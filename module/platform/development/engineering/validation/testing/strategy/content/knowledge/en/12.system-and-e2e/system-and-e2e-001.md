@@ -1,442 +1,442 @@
-# Xác định mục tiêu kiểm thử toàn hệ thống và hành trình đầu cuối
+# Defining System-Wide and End-to-End Testing Objectives
 
-Một thành phần có thể hoạt động đúng khi được kiểm tra riêng nhưng toàn bộ sản phẩm vẫn thất bại khi người dùng thực hiện một công việc hoàn chỉnh. Dữ liệu có thể không được chuyển đúng giữa các dịch vụ, trạng thái có thể không đồng bộ, quyền truy cập có thể thay đổi ở một bước trung gian hoặc một phụ thuộc bên ngoài có thể phản hồi khác dự kiến. Kiểm thử toàn hệ thống và kiểm thử đầu cuối giúp phát hiện những vấn đề chỉ xuất hiện khi nhiều phần phối hợp.
+A component may work correctly when tested in isolation, yet the entire product still fails when a user performs a complete task. Data may not transfer properly between services, state may become out of sync, access permissions may change at an intermediate step, or an external dependency may respond differently than expected. System testing and end-to-end testing help uncover issues that only emerge when multiple parts collaborate.
 
-Để hai loại kiểm thử này tạo ra bằng chứng hữu ích, nhóm cần xác định rõ **hệ thống nào đang được đánh giá, hành trình nào cần hoạt động từ đầu đến cuối, chất lượng nào phải được chứng minh và kết quả nào đủ để kết luận**. Nếu mục tiêu chỉ là "chạy E2E" hoặc "kiểm thử toàn hệ thống" mà không có ranh giới, rủi ro và tiêu chí rõ ràng, bộ kiểm thử dễ trở nên lớn, chậm và khó chẩn đoán.
+For these two types of testing to produce useful evidence, the team must clearly define **which system is being evaluated, which journeys must work from start to finish, which quality attributes must be demonstrated, and what results are sufficient to draw a conclusion**. If the objective is merely to "run E2E" or "test the whole system" without clear boundaries, risks, and criteria, the test suite easily becomes large, slow, and hard to diagnose.
 
-## 1. Kiểm thử toàn hệ thống và kiểm thử đầu cuối
+## 1. System testing and end-to-end testing
 
-### 1.1. Kiểm thử toàn hệ thống (system testing)
+### 1.1. System testing
 
-Kiểm thử toàn hệ thống đánh giá một hệ thống đã tích hợp như một chỉnh thể so với các yêu cầu hệ thống đã xác định. Đối tượng có thể bao gồm giao diện, dịch vụ, cơ sở dữ liệu, cấu hình, các thành phần nội bộ và những tích hợp thuộc ranh giới kiểm thử đã thống nhất.
+System testing evaluates an integrated system as a whole against defined system requirements. The scope may include interfaces, services, databases, configuration, internal components, and integrations within the agreed test boundary.
 
-Mục tiêu thường gồm:
+Typical objectives include:
 
-- Xác minh các chức năng của hệ thống hoạt động đúng khi các thành phần phối hợp.
-- Kiểm tra quy tắc nghiệp vụ và luồng xử lý ở cấp hệ thống.
-- Đánh giá thuộc tính phi chức năng như hiệu năng, bảo mật, độ tin cậy, khả năng phục hồi, khả năng sử dụng và tương thích.
-- Xác minh xử lý lỗi, quyền truy cập, dữ liệu, cấu hình và hành vi khi phụ thuộc không sẵn sàng.
-- Cung cấp bằng chứng rằng hệ thống đáp ứng các yêu cầu và tiêu chí chất lượng đã thống nhất.
+- Verifying that system functions work properly when components collaborate.
+- Checking business rules and processing flows at the system level.
+- Evaluating non-functional attributes such as performance, security, reliability, resilience, usability, and compatibility.
+- Verifying error handling, access permissions, data, configuration, and behavior when dependencies are unavailable.
+- Providing evidence that the system meets agreed requirements and quality criteria.
 
-System testing thường được thực hiện trên một bản dựng tích hợp trong môi trường kiểm thử có kiểm soát. Nó không nhất thiết phải đi qua mọi hệ thống bên ngoài hoặc mọi bước trong hành trình thực tế của người dùng. Ranh giới cụ thể phụ thuộc vào sản phẩm và mục tiêu đánh giá.
+System testing is typically performed on an integrated build in a controlled test environment. It does not necessarily go through every external system or every step in an actual user journey. The specific boundary depends on the product and evaluation goals.
 
-### 1.2. Kiểm thử đầu cuối (end-to-end testing)
+### 1.2. End-to-end testing
 
-Kiểm thử đầu cuối xác minh một hành trình hoặc quy trình hoàn chỉnh từ điểm bắt đầu đến kết quả nghiệp vụ mong đợi, qua những thành phần và ranh giới cần thiết. Hành trình có thể đi qua nhiều dịch vụ nội bộ, giao diện, hệ thống bên ngoài, hàng đợi, nhà cung cấp hoặc vai trò người dùng.
+End-to-end testing verifies a complete journey or process from the starting point to the expected business outcome, across the necessary components and boundaries. A journey may span multiple internal services, user interfaces, external systems, queues, providers, or user roles.
 
-Ví dụ, hành trình mua hàng có thể bắt đầu khi khách chọn sản phẩm và kết thúc khi đơn được xác nhận, thanh toán được ghi nhận, tồn kho được cập nhật và thông tin giao hàng được tạo. Nếu mục tiêu là xác minh trải nghiệm của khách, hành trình có thể bắt đầu từ giao diện người dùng. Nếu mục tiêu là xác minh quy trình tích hợp, hành trình có thể bắt đầu ở API hoặc sự kiện đầu vào.
+For example, a purchasing journey may start when a customer selects a product and end when the order is confirmed, payment is recorded, inventory is updated, and shipping information is created. If the goal is to verify the customer's experience, the journey may start from the user interface. If the goal is to verify an integration process, the journey may start at an API or input event.
 
-E2E không đồng nghĩa với tự động hóa giao diện trình duyệt. Một hành trình đầu cuối có thể được kiểm tra bằng API, sự kiện, dịch vụ hoặc kết hợp nhiều cách. Điều quan trọng là nó xác minh kết quả xuyên suốt các ranh giới có ý nghĩa đối với mục tiêu.
+E2E is not synonymous with browser UI automation. An end-to-end journey can be tested via APIs, events, services, or a combination of approaches. What matters is that it verifies outcomes across boundaries that are meaningful to the objective.
 
-### 1.3. Hai loại kiểm thử bổ sung cho nhau
+### 1.3. Two complementary test types
 
-| Tiêu chí | Kiểm thử toàn hệ thống | Kiểm thử đầu cuối |
+| Criterion | System testing | End-to-end testing |
 |---|---|---|
-| Câu hỏi chính | Hệ thống tích hợp có đáp ứng yêu cầu hệ thống không? | Một hành trình hoặc quy trình hoàn chỉnh có tạo ra kết quả nghiệp vụ mong đợi không? |
-| Phạm vi | Hệ thống trong ranh giới đã xác định | Chuỗi bước qua các thành phần và ranh giới cần thiết |
-| Điểm bắt đầu | Bản dựng hệ thống tích hợp và các yêu cầu hệ thống | Một hành động, sự kiện hoặc nhu cầu khởi tạo hành trình |
-| Trọng tâm | Chức năng và thuộc tính chất lượng của hệ thống | Tính liên tục của hành trình, bàn giao và kết quả cuối |
-| Ví dụ | Kiểm tra phân quyền, hiệu năng, xử lý lỗi và chức năng của hệ thống quản lý đơn | Khách đặt hàng, thanh toán, nhận xác nhận và theo dõi giao hàng |
-| Rủi ro nổi bật | Thiếu yêu cầu hệ thống, cấu hình sai, tương tác nội bộ lỗi | Sai lệch giữa các bước, dữ liệu không đồng bộ, tích hợp bên ngoài thất bại |
+| Primary question | Does the integrated system meet system requirements? | Does a complete journey or process produce the expected business outcome? |
+| Scope | The system within a defined boundary | Sequence of steps across necessary components and boundaries |
+| Starting point | Integrated system build and system requirements | An action, event, or need that initiates the journey |
+| Focus | System functionality and quality attributes | Journey continuity, handoffs, and final outcomes |
+| Example | Testing authorization, performance, error handling, and functions of the order management system | Customer places an order, pays, receives confirmation, and tracks shipping |
+| Prominent risks | Missing system requirements, misconfiguration, faulty internal interactions | Mismatches between steps, out-of-sync data, failed external integrations |
 
-Một bộ system test có thể bao phủ nhiều yêu cầu và thuộc tính chất lượng mà không đi qua một hành trình người dùng dài. Một bộ E2E có thể xác minh hành trình quan trọng nhưng không thể chứng minh mọi yêu cầu hệ thống, mọi nhánh lỗi hoặc mọi thuộc tính phi chức năng.
+A system test suite can cover many requirements and quality attributes without walking through a long user journey. An E2E suite can verify critical journeys but cannot prove every system requirement, every error branch, or every non-functional attribute.
 
-Do đó, hai loại kiểm thử nên được lựa chọn theo rủi ro và bằng chứng cần có. Không nên dùng một vài luồng E2E để đại diện cho toàn bộ system testing, cũng không nên mặc định một bộ system test đã chứng minh mọi hành trình liên hệ thống.
+Therefore, the two test types should be selected based on risk and required evidence. You should not use a few E2E flows to represent all of system testing, nor assume that a system test suite has already proven every cross-system journey.
 
-## 2. Bắt đầu từ mục tiêu chất lượng
+## 2. Starting from quality objectives
 
-Trước khi thiết kế kịch bản, hãy xác định điều gì cần được chứng minh. Mục tiêu nên mô tả kết quả có ý nghĩa, đối tượng được đánh giá, điều kiện kiểm thử và cách đo hoặc quan sát.
+Before designing scenarios, identify what needs to be demonstrated. Objectives should describe meaningful outcomes, the object being evaluated, test conditions, and how to measure or observe them.
 
-Một mục tiêu quá chung như "hệ thống ổn định" khó giúp nhóm lựa chọn kiểm thử. Có thể chuyển thành mục tiêu cụ thể hơn:
+An overly broad objective like "the system is stable" makes it hard for the team to choose tests. It can be turned into more specific objectives:
 
-- Khi có số lượng người dùng đồng thời theo tải dự kiến, thời gian phản hồi của luồng tìm kiếm phải nằm trong ngưỡng đã thống nhất.
-- Người dùng không có quyền không thể xem hoặc thay đổi dữ liệu thuộc tài khoản khác.
-- Khi nhà cung cấp thanh toán timeout sau khi đã tiếp nhận giao dịch, hệ thống không tạo giao dịch trùng và có thể đối soát trạng thái.
-- Khi một dịch vụ nội bộ tạm thời không sẵn sàng, hệ thống phản hồi theo chính sách lỗi và phục hồi được khi dịch vụ hoạt động lại.
-- Khi khách hoàn tất đơn hàng, thông tin đơn, thanh toán và giao hàng phải liên kết đúng với cùng một mã giao dịch.
+- At the expected concurrent user load, search flow response time must remain within the agreed threshold.
+- Unauthorized users cannot view or modify data belonging to another account.
+- When the payment provider times out after accepting a transaction, the system does not create duplicate transactions and can reconcile the status.
+- When an internal service is temporarily unavailable, the system responds according to the error policy and recovers when the service comes back online.
+- When a customer completes an order, order, payment, and shipping details must link properly to the same transaction ID.
 
-Một mục tiêu kiểm thử hữu ích thường trả lời:
+A useful test objective typically answers:
 
-1. **Đối tượng:** hệ thống, chức năng, hành trình, vai trò hoặc tích hợp nào đang được kiểm tra?
-2. **Điều kiện:** phiên bản, cấu hình, dữ liệu, tải và trạng thái ban đầu là gì?
-3. **Hành vi mong đợi:** hệ thống cần làm gì hoặc bảo đảm thuộc tính nào?
-4. **Bằng chứng:** trạng thái, dữ liệu, phản hồi, log, chỉ số hoặc kết quả nào xác nhận điều đó?
-5. **Mức chấp nhận:** ngưỡng hoặc điều kiện nào được dùng để kết luận?
+1. **Subject:** Which system, function, journey, role, or integration is being tested?
+2. **Conditions:** What are the version, configuration, data, load, and initial state?
+3. **Expected behavior:** What must the system do or which attribute must it guarantee?
+4. **Evidence:** Which state, data, response, logs, metrics, or results confirm it?
+5. **Acceptance level:** Which threshold or condition is used to draw a conclusion?
 
-## 3. Xác định ranh giới hệ thống và hành trình
+## 3. Defining system and journey boundaries
 
-### 3.1. Vẽ ranh giới hệ thống
+### 3.1. Drawing the system boundary
 
-Trước tiên, xác định những thành phần thuộc hệ thống đang kiểm thử và những phụ thuộc nằm ngoài ranh giới. Ranh giới có thể bao gồm:
+First, identify which components belong to the system under test and which dependencies lie outside the boundary. The boundary may include:
 
-- Ứng dụng web hoặc di động.
-- API gateway và các dịch vụ nghiệp vụ.
-- Cơ sở dữ liệu, cache và kho tệp.
-- Message broker và các tác vụ nền.
-- Dịch vụ xác thực, phân quyền và quản lý danh tính.
-- Hệ thống bên ngoài như thanh toán, vận chuyển, email hoặc SMS.
-- Hạ tầng triển khai, cấu hình, giám sát và các dịch vụ nền tảng.
+- Web or mobile applications.
+- API gateways and business services.
+- Databases, caches, and file stores.
+- Message brokers and background jobs.
+- Authentication, authorization, and identity management services.
+- External systems such as payment, shipping, email, or SMS.
+- Deployment infrastructure, configuration, monitoring, and platform services.
 
-Không phải tất cả thành phần đều cần chạy thật trong mọi lần kiểm thử. Nhóm có thể thay thế một phụ thuộc để cô lập hoặc tạo tình huống xác định, nhưng phải ghi rõ phần được mô phỏng và bổ sung bằng chứng ở cấp phù hợp cho ranh giới có rủi ro cao.
+Not all components need to run live in every test execution. The team may replace a dependency to isolate behavior or create deterministic conditions, but must document what is simulated and supplement evidence at an appropriate level for high-risk boundaries.
 
-### 3.2. Xác định điểm bắt đầu và kết thúc của hành trình
+### 3.2. Defining journey start and end points
 
-Với mỗi hành trình, cần ghi:
+For each journey, document:
 
-- Ai khởi tạo hành trình: khách hàng, nhân viên, hệ thống khác hay một sự kiện theo lịch?
-- Điều kiện trước khi bắt đầu: tài khoản, quyền, dữ liệu và trạng thái nào cần có?
-- Hành động hoặc sự kiện khởi tạo là gì?
-- Những bước nghiệp vụ và bàn giao nào phải xảy ra?
-- Có nhánh quyết định, xử lý song song, chờ hoặc thử lại nào không?
-- Kết quả nghiệp vụ nào đánh dấu hành trình hoàn tất?
-- Có tác động phụ nào cần xác minh như cập nhật dữ liệu, gửi thông báo hoặc ghi audit?
+- Who initiates the journey: a customer, staff member, another system, or a scheduled event?
+- Preconditions before starting: what accounts, permissions, data, and states are needed?
+- What is the initiating action or event?
+- Which business steps and handoffs must occur?
+- Are there decision branches, parallel processing, waits, or retries?
+- Which business outcome marks the journey as complete?
+- Are there side effects to verify, such as data updates, notifications sent, or audit logs recorded?
 
-Điểm kết thúc không nhất thiết là trang "Thành công" trên giao diện. Một hành trình thanh toán chỉ hiển thị thành công nhưng giao dịch chưa được ghi nhận hoặc chưa đối soát thì chưa chắc đã đạt mục tiêu nghiệp vụ.
+The end point is not necessarily a "Success" page on the UI. A payment journey that only displays success while the transaction has not yet been recorded or reconciled has not necessarily met the business objective.
 
-### 3.3. Phân biệt hành trình chính và hành trình ngoại lệ
+### 3.3. Distinguishing primary journeys and exception journeys
 
-Một hành trình chính thường mô tả đường đi phổ biến hoặc có giá trị cao. Tuy nhiên, hệ thống thường thất bại ở các nhánh ngoại lệ:
+A primary journey usually describes the common or high-value path. However, systems often fail on exception branches:
 
-- Người dùng thiếu quyền hoặc phiên đăng nhập hết hạn.
-- Dữ liệu đầu vào không hợp lệ hoặc thay đổi giữa các bước.
-- Phụ thuộc timeout, từ chối hoặc phản hồi không đúng định dạng.
-- Yêu cầu được gửi lặp hoặc đến sai thứ tự.
-- Một bước thành công nhưng bước tiếp theo thất bại.
-- Người dùng hủy hoặc rời khỏi quy trình giữa chừng.
-- Tác vụ nền chậm, chạy lại hoặc xử lý đồng thời.
+- The user lacks permissions or the login session expires.
+- Input data is invalid or changes between steps.
+- A dependency times out, rejects the request, or returns a malformed response.
+- Requests are sent repeatedly or arrive out of order.
+- One step succeeds, but the next step fails.
+- The user cancels or abandons the process mid-way.
+- Background jobs are slow, rerun, or execute concurrently.
 
-Nhóm nên xác định các hành trình ngoại lệ theo rủi ro và hậu quả, không chỉ kiểm tra một luồng thành công duy nhất.
+The team should identify exception journeys based on risk and consequences, rather than testing only a single happy path.
 
-## 4. Phân tích rủi ro để chọn mục tiêu ưu tiên
+## 4. Risk analysis for prioritizing objectives
 
-Không thể kiểm tra mọi tổ hợp hành vi trong một hệ thống lớn. Hãy chọn mục tiêu và hành trình dựa trên khả năng xảy ra lỗi, mức độ ảnh hưởng, khả năng phát hiện và chi phí khắc phục.
+It is impossible to test every behavioral combination in a large system. Select objectives and journeys based on failure likelihood, impact severity, detectability, and remediation cost.
 
-Các câu hỏi gợi ý:
+Guiding questions:
 
-- Nếu hành trình thất bại, người dùng hoặc nghiệp vụ chịu hậu quả gì?
-- Có liên quan đến tiền, dữ liệu nhạy cảm, quyền truy cập hoặc nghĩa vụ tuân thủ không?
-- Hành trình đi qua bao nhiêu dịch vụ hoặc nhà cung cấp?
-- Có trạng thái bất đồng bộ, retry, timeout hoặc xử lý song song không?
-- Thành phần vừa thay đổi có nhiều phụ thuộc hoặc lịch sử lỗi không?
-- Lỗi có dễ phát hiện từ log và giám sát hay chỉ xuất hiện qua khiếu nại?
-- Có phương án khôi phục, quay lui hoặc xử lý thủ công không?
+- If the journey fails, what consequences do users or the business suffer?
+- Does it involve money, sensitive data, access permissions, or compliance obligations?
+- How many services or providers does the journey cross?
+- Are there asynchronous states, retries, timeouts, or concurrent processing?
+- Does a recently changed component have many dependencies or a history of defects?
+- Is a failure easily detected from logs and monitoring, or does it only surface through complaints?
+- Is there a recovery, rollback, or manual handling plan?
 
-Có thể lập ma trận ưu tiên:
+A priority matrix can be established:
 
-| Mức ưu tiên | Đặc điểm | Cách tiếp cận |
+| Priority level | Characteristics | Approach |
 |---|---|---|
-| Rất cao | Có thể gây mất tiền, sai giao dịch, lộ dữ liệu, vi phạm quy định hoặc mất dịch vụ diện rộng | System test và E2E có bằng chứng rõ cho cả đường thành công và lỗi quan trọng; xem xét kiểm thử bảo mật, phục hồi và đối soát |
-| Cao | Hành trình cốt lõi, nhiều tích hợp hoặc thay đổi có tác động rộng | Bao phủ các nhánh chính, bàn giao, timeout, retry và trạng thái trung gian |
-| Trung bình | Chức năng hỗ trợ, ảnh hưởng có giới hạn và có phương án xử lý | Chọn các tình huống đại diện, kết hợp kiểm thử ở cấp thấp hơn |
-| Thấp | Tác động nhỏ, ít sử dụng hoặc có thể khôi phục dễ dàng | Kiểm thử chọn lọc và ghi nhận lý do về phạm vi |
+| Very high | Could cause financial loss, incorrect transactions, data exposure, regulatory violations, or widespread service outage | System tests and E2E with clear evidence for both success paths and critical failures; consider security, recovery, and reconciliation testing |
+| High | Core journeys, multiple integrations, or changes with wide impact | Cover primary branches, handoffs, timeouts, retries, and intermediate states |
+| Medium | Supporting features, limited impact, and available workarounds | Select representative scenarios combined with testing at lower levels |
+| Low | Minor impact, low usage, or easy recovery | Selective testing with documented scope rationale |
 
-Mức ưu tiên cần được xác nhận với chủ sở hữu nghiệp vụ và kỹ thuật. Một điểm rủi ro thấp về tần suất vẫn có thể cần kiểm soát nghiêm ngặt nếu hậu quả rất lớn.
+Priority levels should be confirmed with business and technical owners. A low-frequency risk point may still require strict controls if the consequences are severe.
 
-## 5. Chuyển mục tiêu thành phạm vi kiểm thử
+## 5. Translating objectives into test scope
 
-### 5.1. Bao phủ chức năng hệ thống
+### 5.1. Functional system coverage
 
-Xác định chức năng và quy tắc quan trọng cần xác minh ở cấp hệ thống:
+Identify key functions and rules to verify at the system level:
 
-- Luồng thao tác chính và các nhánh quyết định.
-- Xác thực, phân quyền và quyền trên tài nguyên.
-- Kiểm tra dữ liệu, ràng buộc và chuyển đổi.
-- Trạng thái nghiệp vụ và tác động phụ.
-- Tích hợp nội bộ, thông điệp và xử lý nền.
-- Hành vi khi lỗi, thử lại, hủy và phục hồi.
+- Primary operation flows and decision branches.
+- Authentication, authorization, and resource-level permissions.
+- Data validation, constraints, and transformations.
+- Business states and side effects.
+- Internal integrations, messaging, and background processing.
+- Behavior on errors, retries, cancellations, and recovery.
 
-Mỗi yêu cầu quan trọng nên liên kết với ít nhất một hoạt động kiểm thử và một kết quả mong đợi có thể quan sát. Nếu một yêu cầu không có bằng chứng hoặc không có người chịu trách nhiệm, đó là khoảng trống cần xử lý.
+Each critical requirement should link to at least one testing activity and an observable expected result. If a requirement lacks evidence or an owner, that is a gap to address.
 
-### 5.2. Bao phủ thuộc tính phi chức năng
+### 5.2. Non-functional attribute coverage
 
-Kiểm thử hệ thống cần xem xét những thuộc tính không thể đánh giá chỉ bằng việc chức năng trả về kết quả đúng:
+System testing must consider attributes that cannot be evaluated merely by whether a function returns the correct output:
 
-| Thuộc tính | Mục tiêu có thể xác định | Bằng chứng phù hợp |
+| Attribute | Definable objective | Appropriate evidence |
 |---|---|---|
-| Hiệu năng | Thời gian phản hồi, thông lượng, mức sử dụng tài nguyên ở tải xác định | Kết quả tải, phân vị thời gian phản hồi, CPU, bộ nhớ, truy vấn chậm |
-| Khả năng mở rộng | Hệ thống duy trì mục tiêu khi tải tăng theo mô hình dự kiến | Kết quả tải tăng dần, giới hạn và điểm bão hòa |
-| Bảo mật | Người dùng và dịch vụ chỉ truy cập tài nguyên được phép | Kết quả kiểm thử quyền, xác thực, kiểm tra lỗ hổng và audit |
-| Độ tin cậy | Hệ thống duy trì hoặc khôi phục dịch vụ theo mục tiêu | Tỷ lệ lỗi, thời gian phục hồi, kết quả kiểm thử lỗi |
-| Khả năng phục hồi | Hệ thống xử lý được sự cố và trở lại trạng thái nhất quán | Kết quả failover, restart, retry, đối soát và phục hồi dữ liệu |
-| Khả năng sử dụng | Người dùng hoàn thành tác vụ với mức khó khăn chấp nhận được | Quan sát tác vụ, tỷ lệ hoàn thành, lỗi thao tác và phản hồi người dùng |
-| Khả năng tiếp cận | Người dùng có thể thao tác bằng phương thức hỗ trợ được yêu cầu | Kiểm tra bàn phím, trình đọc màn hình, tương phản và cấu trúc nội dung |
-| Tương thích | Hành vi đúng trên nền tảng và phiên bản được hỗ trợ | Ma trận trình duyệt, thiết bị, hệ điều hành và kết quả kiểm thử |
-| Khả năng vận hành | Nhóm vận hành phát hiện, chẩn đoán và xử lý sự cố | Log, metric, trace, cảnh báo và runbook |
+| Performance | Response time, throughput, resource usage under defined load | Load test results, response time percentiles, CPU, memory, slow queries |
+| Scalability | System maintains objectives as load increases per the expected model | Step-load test results, limits, and saturation points |
+| Security | Users and services access only permitted resources | Authorization tests, authentication tests, vulnerability scans, and audits |
+| Reliability | System maintains or restores service per objectives | Error rates, recovery time, fault test results |
+| Resilience | System handles incidents and returns to a consistent state | Failover, restart, retry, reconciliation, and data recovery results |
+| Usability | Users complete tasks with an acceptable level of difficulty | Task observation, completion rates, user operation errors, and user feedback |
+| Accessibility | Users can operate using required assistive methods | Keyboard navigation, screen reader, contrast, and content structure checks |
+| Compatibility | Correct behavior across supported platforms and versions | Browser, device, OS matrix, and test results |
+| Operability | Operations team detects, diagnoses, and resolves incidents | Logs, metrics, traces, alerts, and runbooks |
 
-Không nhất thiết mọi thuộc tính đều cần kiểm thử E2E. Chọn cấp và phương pháp phù hợp: hiệu năng có thể cần tải ở API hoặc hệ thống; bảo mật cần kiểm tra nhiều lớp; khả năng sử dụng cần quan sát người dùng; phục hồi cần mô phỏng lỗi trên những thành phần có rủi ro.
+Not every attribute needs E2E testing. Choose the appropriate level and method: performance may need API or system load tests; security needs multi-layer checks; usability needs user observation; resilience needs fault simulation on high-risk components.
 
-### 5.3. Bao phủ theo hành trình
+### 5.3. Journey-based coverage
 
-Với mỗi hành trình E2E, hãy xác định:
+For each E2E journey, define:
 
-- Điều kiện đầu vào và dữ liệu ban đầu.
-- Vai trò hoặc danh tính khởi tạo.
-- Các dịch vụ và hệ thống tham gia.
-- Các bước, sự kiện và bàn giao.
-- Trạng thái mong đợi sau từng bước quan trọng.
-- Kết quả cuối cùng và tác động phụ.
-- Nhánh lỗi hoặc điều kiện dừng.
-- Bằng chứng và nguồn xác nhận.
+- Input conditions and initial data.
+- Initiating role or identity.
+- Participating services and systems.
+- Steps, events, and handoffs.
+- Expected state after each critical step.
+- Final outcome and side effects.
+- Error branches or stop conditions.
+- Evidence and verification sources.
 
-Một hành trình tốt không chỉ kiểm tra giao diện hiển thị đúng mà còn xác minh dữ liệu và trạng thái ở các ranh giới quan trọng.
+A good journey test not only checks that the UI renders properly, but also verifies data and state at critical boundaries.
 
-## 6. Thiết kế mục tiêu đo được và tiêu chí chấp nhận
+## 6. Designing measurable objectives and acceptance criteria
 
-Mục tiêu nên có điều kiện và ngưỡng đủ rõ để người khác có thể đánh giá cùng một kết quả.
+Objectives should have conditions and thresholds clear enough for others to evaluate the same outcome.
 
-Ví dụ về mục tiêu hiệu năng:
+Example performance objective:
 
-> Với tải 300 người dùng đồng thời theo kịch bản sử dụng đã thống nhất, 95% yêu cầu tìm kiếm hoàn tất trong không quá 2 giây trong khoảng đo 15 phút, tỷ lệ lỗi dưới 1% và tài nguyên không vượt ngưỡng vận hành.
+> Under a load of 300 concurrent users following the agreed usage scenario, 95% of search requests complete in no more than 2 seconds over a 15-minute measurement window, with an error rate below 1% and resources within operational thresholds.
 
-Ví dụ về mục tiêu nhất quán nghiệp vụ:
+Example business consistency objective:
 
-> Khi một giao dịch thanh toán được nhà cung cấp xác nhận thành công, đơn hàng được chuyển sang trạng thái đã thanh toán đúng một lần; callback lặp không tạo thêm giao dịch hoặc thông báo trùng.
+> When a payment transaction is confirmed successful by the provider, the order transitions to the paid state exactly once; duplicate callbacks do not create additional transactions or duplicate notifications.
 
-Ví dụ về mục tiêu phân quyền:
+Example authorization objective:
 
-> Người dùng thuộc tài khoản A không thể đọc, cập nhật hoặc tải tệp của tài khoản B bằng giao diện hoặc gọi trực tiếp API.
+> A user belonging to account A cannot read, update, or download files belonging to account B via the UI or direct API calls.
 
-Khi đặt mục tiêu, cần thống nhất:
+When setting objectives, agree on:
 
-- Mức tải và phân bố hành vi đại diện.
-- Thiết bị, nền tảng, vùng triển khai và cấu hình.
-- Mốc thời gian, múi giờ và dữ liệu tham chiếu.
-- Cách đo, công cụ và nguồn log.
-- Ngưỡng đạt, ngưỡng cảnh báo và điều kiện thất bại.
-- Người có thẩm quyền chấp nhận rủi ro còn lại.
+- Load level and representative behavior distribution.
+- Devices, platforms, deployment regions, and configuration.
+- Timeframes, timezones, and reference data.
+- Measurement methods, tools, and log sources.
+- Pass thresholds, warning thresholds, and failure criteria.
+- Authority responsible for accepting residual risk.
 
-Tránh đặt ngưỡng tùy ý chỉ để có con số. Mục tiêu nên xuất phát từ yêu cầu người dùng, SLO/SLA, chính sách, tiêu chuẩn hoặc dữ liệu vận hành.
+Avoid setting arbitrary thresholds just to have numbers. Objectives should derive from user needs, SLOs/SLAs, policies, standards, or operational data.
 
-## 7. Xây dựng kịch bản system test và E2E
+## 7. Building system test and E2E scenarios
 
-### 7.1. Kịch bản system test
+### 7.1. System test scenarios
 
-Một kịch bản system test thường có:
+A system test scenario typically includes:
 
-1. Mã và mục tiêu kiểm thử.
-2. Yêu cầu hoặc rủi ro được liên kết.
-3. Phiên bản hệ thống, cấu hình và môi trường.
-4. Điều kiện bắt đầu và dữ liệu chuẩn bị.
-5. Các bước thực hiện.
-6. Kết quả mong đợi tại những điểm quan trọng.
-7. Kết quả quan sát, log hoặc bằng chứng.
-8. Tiêu chí đạt/không đạt và giới hạn đã biết.
+1. Test ID and objective.
+2. Linked requirement or risk.
+3. System version, configuration, and environment.
+4. Starting conditions and prepared data.
+5. Execution steps.
+6. Expected results at critical checkpoints.
+7. Observed results, logs, or evidence.
+8. Pass/fail criteria and known limitations.
 
-Ví dụ: xác minh hệ thống từ chối truy cập API khi token hết hạn, không trả dữ liệu nhạy cảm, ghi audit phù hợp và cho phép người dùng đăng nhập lại theo chính sách.
+Example: verify the system rejects API access when the token is expired, returns no sensitive data, records an appropriate audit log, and allows the user to re-authenticate according to policy.
 
-### 7.2. Kịch bản E2E
+### 7.2. E2E scenarios
 
-Một kịch bản E2E nên mô tả một mục tiêu người dùng hoặc nghiệp vụ xuyên suốt. Nội dung thường gồm:
+An E2E scenario should describe an end-to-end user or business goal. Typical contents include:
 
-- Persona hoặc vai trò người thực hiện.
-- Điểm bắt đầu của hành trình.
-- Điều kiện và dữ liệu trước khi chạy.
-- Các bước qua những thành phần liên quan.
-- Các điểm bàn giao cần xác minh.
-- Kết quả cuối và tác động phụ.
-- Cách dọn dữ liệu hoặc khôi phục trạng thái sau kiểm thử.
+- Actor persona or role.
+- Journey starting point.
+- Preconditions and pre-run data.
+- Steps across relevant components.
+- Handoff points to verify.
+- Final outcome and side effects.
+- Data cleanup or state restoration after the test.
 
-Ví dụ: khách đăng nhập, chọn sản phẩm, áp dụng mã giảm giá, thanh toán bằng phương thức thử nghiệm, nhận xác nhận đơn và kiểm tra trạng thái giao hàng được tạo.
+Example: customer logs in, selects a product, applies a discount code, pays via test payment method, receives order confirmation, and verifies shipping record creation.
 
-Không nên kiểm tra mọi chi tiết nội bộ qua một kịch bản E2E. Hãy giữ các khẳng định ở mức hành vi nghiệp vụ và kiểm tra chi tiết của từng thành phần ở cấp thấp hơn để khi lỗi xảy ra, nhóm có thể xác định nguyên nhân nhanh.
+Do not try to verify every internal detail through an E2E scenario. Keep assertions at the business behavior level and verify individual component details at lower levels so that when failures occur, the team can pinpoint the root cause quickly.
 
-## 8. Ví dụ xuyên suốt: hành trình đặt hàng trực tuyến
+## 8. End-to-end example: online ordering journey
 
-Giả sử một nền tảng thương mại điện tử có các thành phần: Web App, Order Service, Inventory Service, Payment Service, Shipping Service, Notification Service và nhà cung cấp thanh toán bên ngoài.
+Suppose an e-commerce platform has these components: Web App, Order Service, Inventory Service, Payment Service, Shipping Service, Notification Service, and an external payment provider.
 
-### 8.1. Mục tiêu hệ thống
+### 8.1. System objectives
 
-- Đơn hợp lệ được tạo với mã định danh duy nhất.
-- Tồn kho được giữ hoặc trừ theo đúng quy tắc.
-- Số tiền gửi thanh toán khớp với tổng tiền đơn hàng.
-- Kết quả thanh toán cập nhật trạng thái đơn đúng một lần.
-- Thông tin giao hàng được tạo khi đơn đủ điều kiện.
-- Thông báo được gửi theo trạng thái nghiệp vụ đã xác nhận.
-- Người dùng chỉ truy cập dữ liệu đơn thuộc quyền của mình.
+- Valid orders are created with a unique identifier.
+- Inventory is reserved or deducted according to rules.
+- Payment amount sent matches the order total.
+- Payment result updates the order state exactly once.
+- Shipping information is created when the order qualifies.
+- Notifications are sent based on confirmed business state.
+- Users only access order data within their own permissions.
 
-### 8.2. Hành trình E2E thành công
+### 8.2. Successful E2E journey
 
 ~~~mermaid
 flowchart TD
-    A["Khách đăng nhập"] --> B["Chọn sản phẩm và xác nhận giỏ hàng"]
-    B --> C["Kiểm tra giá và tồn kho"]
-    C --> D["Tạo đơn chờ thanh toán"]
-    D --> E["Gửi yêu cầu thanh toán"]
-    E --> F["Nhận kết quả thanh toán hợp lệ"]
-    F --> G["Xác nhận đơn và cập nhật tồn kho"]
-    G --> H["Tạo thông tin giao hàng"]
-    H --> I["Gửi thông báo xác nhận"]
-    I --> J["Khách xem trạng thái đơn"]
+    A["Customer logs in"] --> B["Selects product and confirms cart"]
+    B --> C["Checks price and inventory"]
+    C --> D["Creates order awaiting payment"]
+    D --> E["Sends payment request"]
+    E --> F["Receives valid payment result"]
+    F --> G["Confirms order and updates inventory"]
+    G --> H["Creates shipping information"]
+    H --> I["Sends confirmation notification"]
+    I --> J["Customer views order status"]
 ~~~
 
-Nhóm cần xác minh tại các điểm quan trọng:
+The team must verify at critical checkpoints:
 
-| Điểm | Dữ liệu hoặc trạng thái cần xác minh |
+| Checkpoint | Data or state to verify |
 |---|---|
-| Tạo đơn | Mã đơn duy nhất, sản phẩm, số lượng, giá và chủ sở hữu |
-| Giữ tồn kho | Số lượng khả dụng thay đổi theo chính sách |
-| Tạo thanh toán | Số tiền, tiền tệ, mã đơn và khóa idempotency đúng |
-| Nhận kết quả | Chữ ký hoặc nguồn callback hợp lệ; giao dịch liên kết đúng đơn |
-| Xác nhận đơn | Trạng thái chỉ chuyển một lần và không ghi nhận trùng |
-| Tạo giao hàng | Địa chỉ, mặt hàng, mã đơn và trạng thái bàn giao chính xác |
-| Gửi thông báo | Đúng người nhận, nội dung và sự kiện nghiệp vụ |
-| Xem đơn | Người dùng thấy trạng thái mới nhất trong phạm vi quyền |
+| Order creation | Unique order ID, products, quantities, prices, and owner |
+| Inventory reservation | Available quantity changes according to policy |
+| Payment creation | Amount, currency, order ID, and idempotency key are correct |
+| Result receipt | Valid signature or callback source; transaction links to the right order |
+| Order confirmation | State transitions only once without duplicate records |
+| Shipping creation | Address, items, order ID, and handoff state are accurate |
+| Notification sent | Correct recipient, content, and business event |
+| Order viewing | User sees latest state within permitted scope |
 
-### 8.3. Hành trình lỗi quan trọng
+### 8.3. Critical failure journeys
 
-Ngoài đường thành công, chọn một số tình huống theo rủi ro:
+Beyond the happy path, select scenarios based on risk:
 
-- Thanh toán bị từ chối: đơn không chuyển sang đã thanh toán; tồn kho được xử lý theo chính sách.
-- Nhà cung cấp timeout sau khi đã nhận yêu cầu: hệ thống không tạo giao dịch thứ hai khi thử lại.
-- Callback thanh toán đến hai lần: trạng thái và số tiền chỉ được ghi nhận một lần.
-- Tồn kho thay đổi trước khi xác nhận đơn: đơn bị từ chối hoặc xử lý theo quy tắc đã duyệt.
-- Notification Service không sẵn sàng: trạng thái đơn vẫn nhất quán và thông báo có thể được thử lại.
-- Người dùng khác gọi API xem đơn: hệ thống từ chối và không tiết lộ dữ liệu.
-- Shipping Service thất bại sau khi thanh toán thành công: đơn được giữ ở trạng thái có thể xử lý tiếp, không làm mất dấu giao dịch.
+- Payment declined: order does not transition to paid; inventory is handled per policy.
+- Provider times out after receiving request: system does not create a second transaction on retry.
+- Payment callback arrives twice: state and amount are recorded only once.
+- Inventory changes before order confirmation: order is rejected or handled per approved rules.
+- Notification Service unavailable: order state remains consistent and notification can be retried.
+- Another user calls API to view order: system denies access and leaks no data.
+- Shipping Service fails after payment succeeds: order remains in a processable state without losing track of the transaction.
 
-Những tình huống này giúp kiểm tra tính nhất quán xuyên suốt và khả năng phục hồi khi một bước không hoàn tất.
+These scenarios test end-to-end consistency and resilience when a step does not complete.
 
-## 9. Dữ liệu và môi trường kiểm thử
+## 9. Test data and environments
 
-System test và E2E phụ thuộc nhiều vào dữ liệu, cấu hình và môi trường. Một kịch bản đúng vẫn có thể cho kết quả không đáng tin nếu dữ liệu cũ, phụ thuộc không ổn định hoặc cấu hình khác với mục tiêu.
+System tests and E2E depend heavily on data, configuration, and environments. A sound scenario can still yield unreliable results if data is stale, dependencies are unstable, or configuration differs from the objective.
 
-### 9.1. Chuẩn bị dữ liệu
+### 9.1. Data preparation
 
-Mỗi kịch bản cần xác định:
+Each scenario must define:
 
-- Dữ liệu đầu vào và dữ liệu tham chiếu.
-- Người dùng, vai trò và quyền.
-- Trạng thái ban đầu của đơn hàng, thanh toán hoặc tài nguyên.
-- Các dữ liệu phụ thuộc như tồn kho, giá, khuyến mãi và địa chỉ.
-- Định danh duy nhất để truy vết và tránh xung đột giữa các lần chạy.
-- Cách làm sạch hoặc khôi phục sau kiểm thử.
+- Input data and reference data.
+- Users, roles, and permissions.
+- Initial state of orders, payments, or resources.
+- Dependent data such as inventory, pricing, promotions, and addresses.
+- Unique identifiers for traceability and avoiding collisions across runs.
+- Cleanup or restoration approach after testing.
 
-Ưu tiên dữ liệu tổng hợp hoặc tài khoản thử nghiệm. Không dùng dữ liệu cá nhân hoặc thông tin bí mật production nếu chưa được phép và bảo vệ phù hợp.
+Prefer synthetic data or test accounts. Do not use production personal data or secrets without authorization and proper protection.
 
-### 9.2. Chọn môi trường
+### 9.2. Environment selection
 
-Môi trường kiểm thử cần phù hợp với mục tiêu:
+The test environment must match the objective:
 
-- Môi trường tích hợp để kiểm tra các dịch vụ nội bộ.
-- Sandbox để xác minh giao tiếp với nhà cung cấp bên ngoài.
-- Staging hoặc môi trường tiền sản xuất để kiểm tra cấu hình và triển khai gần thực tế.
-- Môi trường tải chuyên biệt để đánh giá hiệu năng và giới hạn tài nguyên.
+- Integration environment to test internal services.
+- Sandbox to verify communication with external providers.
+- Staging or pre-production environment to verify near-real configuration and deployment.
+- Dedicated load environment to evaluate performance and resource limits.
 
-Ghi lại khác biệt giữa môi trường kiểm thử và production: phiên bản, cấu hình, dữ liệu, quyền, quota, mạng, vùng triển khai và phụ thuộc. Một kết quả E2E trên sandbox không tự chứng minh rằng production có cùng hành vi.
+Document differences between the test environment and production: versions, configuration, data, permissions, quotas, networking, deployment regions, and dependencies. A passing E2E result in sandbox does not automatically prove production behaves the same way.
 
-### 9.3. Tránh kiểm thử gây tác động thật
+### 9.3. Avoiding tests with real-world side effects
 
-Với hành trình có thể tạo giao dịch, gửi thông báo hoặc thay đổi dữ liệu, dùng tài khoản và dịch vụ thử nghiệm, hoặc cơ chế cô lập được phê duyệt. Bảo đảm thao tác dọn dẹp không làm thay đổi dữ liệu thật. Khi dùng dữ liệu mô phỏng, ghi rõ giới hạn của bằng chứng.
+For journeys that can create transactions, send notifications, or modify data, use test accounts and test services, or approved isolation mechanisms. Ensure cleanup operations do not alter real data. When using simulated data, document the limitations of the evidence.
 
-## 10. Chọn điểm kiểm tra và mức tự động hóa
+## 10. Choosing checkpoints and automation levels
 
-Một bộ E2E quá lớn có thể chậm, dễ lỗi do môi trường và khó xác định nguyên nhân. Hãy chọn điểm kiểm tra ở nơi cung cấp bằng chứng rõ nhất.
+An oversized E2E suite can become slow, brittle due to environment issues, and hard to diagnose. Place checkpoints where they provide the clearest evidence.
 
-- Dùng unit/component test cho logic nội bộ và điều kiện biên.
-- Dùng contract test cho giao tiếp giữa provider và consumer.
-- Dùng integration test cho ranh giới giữa các dịch vụ, cơ sở dữ liệu, broker hoặc nhà cung cấp.
-- Dùng system test để đánh giá các yêu cầu và thuộc tính của hệ thống tích hợp.
-- Dùng E2E cho hành trình nghiệp vụ có giá trị cao và những bàn giao cần xác minh xuyên suốt.
+- Use unit/component tests for internal logic and boundary conditions.
+- Use contract tests for communication between providers and consumers.
+- Use integration tests for boundaries between services, databases, brokers, or providers.
+- Use system tests to evaluate requirements and attributes of the integrated system.
+- Use E2E for high-value business journeys and handoffs requiring end-to-end verification.
 
-Tự động hóa E2E phù hợp khi hành trình ổn định, dữ liệu có thể quản lý, kết quả có thể quan sát và chi phí bảo trì hợp lý. Kiểm thử thăm dò vẫn cần thiết để tìm những vấn đề chưa được mô tả trong kịch bản. Một số đánh giá như khả năng sử dụng, trải nghiệm hoặc quy trình xử lý thủ công cần quan sát con người.
+E2E automation is suitable when journeys are stable, data is manageable, results are observable, and maintenance cost is reasonable. Exploratory testing remains necessary to uncover issues not captured in scripted scenarios. Some evaluations such as usability, experience, or manual workflows require human observation.
 
-## 11. Tiêu chí bắt đầu và kết thúc
+## 11. Entry and exit criteria
 
-### 11.1. Ví dụ tiêu chí bắt đầu
+### 11.1. Example entry criteria
 
-- Bản dựng đúng phiên bản đã được triển khai và xác định.
-- Các dịch vụ và phụ thuộc thiết yếu sẵn sàng.
-- Cấu hình môi trường được kiểm tra.
-- Dữ liệu và tài khoản thử nghiệm đã chuẩn bị.
-- Yêu cầu, oracle và kết quả mong đợi đủ rõ.
-- Các kiểm thử cấp thấp cần thiết đã đạt hoặc lỗi còn lại đã được đánh giá.
-- Có thể thu thập log, metric, trace và bằng chứng cần thiết.
+- Target build version is deployed and identified.
+- Essential services and dependencies are ready.
+- Environment configuration is verified.
+- Test data and accounts are prepared.
+- Requirements, oracles, and expected outcomes are sufficiently clear.
+- Necessary lower-level tests have passed or remaining defects have been evaluated.
+- Required logs, metrics, traces, and evidence can be collected.
 
-### 11.2. Ví dụ tiêu chí kết thúc
+### 11.2. Example exit criteria
 
-- Các mục tiêu ưu tiên cao đã có bằng chứng đạt.
-- Những hành trình quan trọng và nhánh lỗi được chọn đã chạy.
-- Không còn lỗi nghiêm trọng chưa được xử lý hoặc chấp nhận theo quy trình.
-- Các kết quả phi chức năng đã được so sánh với ngưỡng.
-- Dữ liệu, trạng thái và tác động phụ đã được xác minh.
-- Lỗi còn lại, giới hạn môi trường và rủi ro chưa bao phủ được ghi nhận.
-- Người có thẩm quyền đã xem xét bằng chứng và quyết định bước tiếp theo.
+- High-priority objectives have passing evidence.
+- Critical journeys and selected error branches have been executed.
+- No critical defects remain unresolved or unaccepted per process.
+- Non-functional results have been compared against thresholds.
+- Data, states, and side effects have been verified.
+- Remaining defects, environment limitations, and uncovered risks are documented.
+- Authorized owners have reviewed the evidence and decided next steps.
 
-Tiêu chí vào/ra phải tương xứng với rủi ro. Không nên chỉ dùng tỷ lệ pass tổng thể vì một lỗi nghiêm trọng trong luồng thanh toán có thể bị che khuất bởi hàng trăm kiểm thử ít quan trọng đã đạt.
+Entry/exit criteria must be proportional to risk. Do not rely solely on overall pass rate, because one severe defect in the payment flow can be masked by hundreds of passing low-priority tests.
 
-## 12. Theo dõi kết quả và khả năng chẩn đoán
+## 12. Result tracking and diagnosability
 
-Kết quả system test và E2E cần đủ thông tin để tái hiện và xác định ranh giới xảy ra lỗi. Nên thu thập:
+System test and E2E results need enough information to reproduce issues and identify the boundary where failure occurred. Collect:
 
-- Mã hành trình, mã kiểm thử, phiên bản ứng dụng và môi trường.
-- Người dùng thử nghiệm, dữ liệu và trạng thái trước khi chạy.
-- Thời điểm, múi giờ và chuỗi hành động.
-- Request/response hoặc sự kiện tại ranh giới cần thiết, đã loại bỏ bí mật.
-- Log, metric, trace và correlation ID.
-- Trạng thái dữ liệu trước/sau và tác động phụ.
-- Kết quả mong đợi, kết quả thực tế và mức độ ảnh hưởng.
+- Journey ID, test ID, application version, and environment.
+- Test user, data, and pre-run state.
+- Timestamp, timezone, and action sequence.
+- Requests/responses or events at relevant boundaries, with secrets stripped.
+- Logs, metrics, traces, and correlation IDs.
+- Before/after data states and side effects.
+- Expected result, actual result, and impact level.
 
-Với hành trình bất đồng bộ, không nên chỉ đợi một khoảng thời gian cố định rồi kiểm tra. Dùng điều kiện chờ có giới hạn, polling có kiểm soát hoặc tín hiệu hoàn tất phù hợp; khi hết hạn, lưu lại trạng thái và trace để điều tra.
+For asynchronous journeys, do not merely wait a fixed duration before checking. Use bounded wait conditions, controlled polling, or appropriate completion signals; on timeout, capture state and traces for investigation.
 
-## 13. Đo lường mức độ bao phủ và hiệu quả
+## 13. Measuring coverage and effectiveness
 
-Một số chỉ số có thể giúp nhóm đánh giá:
+Metrics that can help the team evaluate:
 
-- Tỷ lệ yêu cầu hệ thống quan trọng có kiểm thử và bằng chứng.
-- Tỷ lệ hành trình ưu tiên cao đã được xác minh.
-- Số nhánh lỗi và điểm bàn giao quan trọng đã được kiểm tra.
-- Số lỗi phát hiện ở system/E2E và số lỗi lọt ra production.
-- Tỷ lệ kiểm thử E2E không ổn định và số lần chạy lại.
-- Thời gian chạy bộ kiểm thử và thời gian điều tra thất bại.
-- Tỷ lệ thất bại do sản phẩm, môi trường, dữ liệu hoặc phụ thuộc bên ngoài.
-- Số rủi ro còn lại chưa có biện pháp kiểm soát hoặc người chấp nhận.
+- Percentage of critical system requirements with tests and evidence.
+- Percentage of high-priority journeys verified.
+- Number of error branches and critical handoffs tested.
+- Defects found in system/E2E vs. defects escaped to production.
+- Flaky E2E test rate and rerun count.
+- Suite execution time and failure investigation time.
+- Failure breakdown by product, environment, data, or external dependency.
+- Number of residual risks lacking controls or owners.
 
-Không nên xem số lượng E2E hoặc tỷ lệ tự động hóa là thước đo chất lượng duy nhất. Một bộ nhỏ các hành trình có rủi ro cao, ổn định và có bằng chứng tốt có thể hữu ích hơn một bộ lớn nhưng khó bảo trì.
+Do not treat E2E count or automation percentage as the sole measure of quality. A small set of high-risk, stable journeys with strong evidence can be far more useful than a large, hard-to-maintain suite.
 
-## 14. Những sai lầm thường gặp
+## 14. Common mistakes
 
-- **Nhầm system test với E2E:** system test đánh giá hệ thống trong ranh giới đã xác định; E2E tập trung vào hành trình xuyên suốt. Cần chọn mục tiêu rõ ràng cho từng hoạt động.
-- **Chỉ kiểm tra đường thành công:** bỏ qua timeout, từ chối, retry, hủy, quyền truy cập và trạng thái trung gian.
-- **Xem giao diện thành công là bằng chứng hoàn tất:** cần xác minh trạng thái và tác động nghiệp vụ ở những ranh giới quan trọng.
-- **Đưa mọi kiểm tra vào E2E:** làm bộ kiểm thử chậm, mong manh và khó chẩn đoán. Phân bổ kiểm thử ở cấp phù hợp.
-- **Không xác định điểm kết thúc:** một hành trình có thể dừng ở bước trung gian nhưng vẫn bị xem là thành công.
-- **Dùng dữ liệu dùng chung:** các lần chạy có thể ảnh hưởng lẫn nhau, gây lỗi ngẫu nhiên.
-- **Bỏ qua khác biệt môi trường:** sandbox và staging không nhất thiết giống production.
-- **Không thu thập trace và trạng thái:** lỗi liên dịch vụ khó tái hiện nếu thiếu correlation ID và bằng chứng.
-- **Dùng ngưỡng không có căn cứ:** tiêu chí cần gắn với nhu cầu, SLO/SLA hoặc rủi ro đã xác nhận.
-- **Bỏ qua rủi ro còn lại:** kết quả pass không có nghĩa mọi rủi ro đã được loại bỏ.
+- **Confusing system tests with E2E:** system tests evaluate the system within defined boundaries; E2E focuses on end-to-end journeys. Define clear objectives for each activity.
+- **Testing only the happy path:** ignoring timeouts, rejections, retries, cancellations, permissions, and intermediate states.
+- **Treating UI success as proof of completion:** state and business effects must be verified at critical boundaries.
+- **Putting every check into E2E:** makes the suite slow, brittle, and hard to diagnose. Distribute checks to the appropriate levels.
+- **Not defining the end point:** a journey may stop at an intermediate step yet still be counted as passed.
+- **Using shared data:** runs can interfere with each other, causing random failures.
+- **Ignoring environment differences:** sandbox and staging do not necessarily match production.
+- **Failing to collect traces and state:** cross-service failures are hard to reproduce without correlation IDs and evidence.
+- **Using arbitrary thresholds:** criteria should tie to needs, SLOs/SLAs, or confirmed risks.
+- **Ignoring residual risks:** a passing result does not mean all risks have been eliminated.
 
-## 15. Checklist xác định mục tiêu system test và E2E
+## 15. Checklist for defining system test and E2E objectives
 
-- [ ] Hệ thống và ranh giới kiểm thử được mô tả rõ.
-- [ ] Mục tiêu chất lượng gắn với yêu cầu, người dùng hoặc rủi ro cụ thể.
-- [ ] Hành trình có điểm bắt đầu, điều kiện trước và kết quả cuối rõ ràng.
-- [ ] Các thành phần, dịch vụ và nhà cung cấp tham gia đã được xác định.
-- [ ] Nhánh lỗi, retry, timeout, hủy và quyền truy cập quan trọng được xem xét.
-- [ ] Kết quả mong đợi và nguồn xác nhận có thẩm quyền.
-- [ ] Tiêu chí đo được và ngưỡng đạt/không đạt đã thống nhất.
-- [ ] Dữ liệu, môi trường và cấu hình phù hợp với mục tiêu.
-- [ ] Có log, metric, trace và cách truy vết hành trình.
-- [ ] Kiểm thử được phân bổ ở cấp phù hợp, tránh dồn mọi thứ vào E2E.
-- [ ] Tiêu chí vào/ra và người quyết định được xác định.
-- [ ] Rủi ro, giới hạn và phần chưa được bao phủ được ghi nhận.
+- [ ] System and test boundaries are clearly described.
+- [ ] Quality objectives link to specific requirements, users, or risks.
+- [ ] Journeys have clear starting points, preconditions, and final outcomes.
+- [ ] Participating components, services, and providers are identified.
+- [ ] Critical error branches, retries, timeouts, cancellations, and permissions are considered.
+- [ ] Expected outcomes and authoritative verification sources are defined.
+- [ ] Measurable criteria and pass/fail thresholds are agreed upon.
+- [ ] Data, environments, and configurations match the objective.
+- [ ] Logs, metrics, traces, and journey traceability are available.
+- [ ] Tests are distributed at appropriate levels, avoiding dumping everything into E2E.
+- [ ] Entry/exit criteria and decision-makers are defined.
+- [ ] Risks, limitations, and uncovered areas are documented.
 
-## 16. Luồng xây dựng mục tiêu và bằng chứng
+## 16. Flow for building objectives and evidence
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu, người dùng và mục tiêu chất lượng"]
-    B["Xác định ranh giới hệ thống"]
-    C["Lập bản đồ hành trình và điểm bàn giao"]
-    D["Đánh giá rủi ro và ưu tiên"]
-    E["Chọn system test, E2E và cấp kiểm thử bổ trợ"]
-    F["Xác định dữ liệu, môi trường, oracle và ngưỡng"]
-    G["Thực thi và thu thập bằng chứng"]
-    H["Đánh giá đạt, lỗi và rủi ro còn lại"]
-    I["Quyết định phát hành hoặc hành động tiếp"]
+    A["Requirements, users, and quality objectives"]
+    B["Define system boundaries"]
+    C["Map journeys and handoff points"]
+    D["Assess risk and prioritize"]
+    E["Select system tests, E2E, and supporting test levels"]
+    F["Define data, environment, oracles, and thresholds"]
+    G["Execute and collect evidence"]
+    H["Evaluate passes, defects, and residual risks"]
+    I["Release decision or next action"]
     A --> B --> C --> D --> E --> F --> G --> H --> I
-    H -. "Khoảng trống hoặc thay đổi" .-> C
-    I -. "Phản hồi vận hành" .-> A
+    H -. "Gaps or changes" .-> C
+    I -. "Operational feedback" .-> A
 ~~~
 
-Kiểm thử toàn hệ thống và đầu cuối có giá trị khi mục tiêu, ranh giới và bằng chứng được xác định trước. System testing cho biết hệ thống tích hợp có đáp ứng các yêu cầu và thuộc tính chất lượng hay không; E2E cho biết hành trình quan trọng có đi qua các thành phần và tạo ra kết quả nghiệp vụ hoàn chỉnh hay không. Khi lựa chọn theo rủi ro, kiểm tra cả nhánh lỗi và thu thập bằng chứng có thể truy vết, nhóm có cơ sở đáng tin cậy hơn để đánh giá chất lượng trước khi phát hành.
+System and end-to-end testing deliver value when objectives, boundaries, and evidence are defined upfront. System testing tells whether the integrated system meets requirements and quality attributes; E2E tells whether critical journeys cross components and produce complete business outcomes. By selecting based on risk, testing error branches, and collecting traceable evidence, the team gains a much more reliable basis for evaluating quality before release.

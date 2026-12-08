@@ -1,130 +1,130 @@
-# Bổ sung phương thức, thuộc tính hoặc giao diện khi công cụ hỗ trợ
+# Adding Methods, Properties, or Interfaces When Supported by Tools
 
-## 1. Từ can thiệp hành vi đến thay đổi cấu trúc
+## 1. From behavioral interception to structural change
 
-Trong **Aspect-Oriented Programming (AOP)**, người học thường bắt đầu với pointcut và advice: chọn các join point, sau đó thực hiện logic trước, sau hoặc bao quanh một hoạt động vốn đã tồn tại. Đó là **can thiệp vào hành vi thực thi**. Tuy nhiên, một số mô hình/công cụ AOP còn hỗ trợ **bổ sung cấu trúc** cho chương trình: giới thiệu phương thức mới, thuộc tính/trạng thái mới hoặc giao diện/supertypes mới cho những kiểu được chọn.
+In **Aspect-Oriented Programming (AOP)**, learners usually start with pointcuts and advice: selecting join points, then executing logic before, after, or around an existing operation. That is **intervening in execution behavior**. However, some AOP models/tools also support **structural additions** to a program: introducing new methods, new properties/state, or new interfaces/supertypes to selected types.
 
-Nhóm khả năng này thường được gọi là **introduction**, **inter-type declaration (ITD)**, **mixin**, **type/member introduction** hoặc **structural crosscutting** tùy ngữ cảnh công cụ. Các thuật ngữ liên hệ với nhau nhưng **không đồng nghĩa tuyệt đối**: một interface proxy có thể “introduce” một giao diện chỉ trên object proxy; một code generator có thể tạo subclass với methods/fields bổ sung; một source/bytecode weaver có thể thực sự thay đổi định nghĩa class nếu engine và giai đoạn xử lý hỗ trợ. Không được gộp các mô hình này thành cùng một cơ chế.
+This group of capabilities is often called **introduction**, **inter-type declaration (ITD)**, **mixin**, **type/member introduction**, or **structural crosscutting** depending on the tool context. The terms are related but **not strictly synonymous**: an interface proxy can "introduce" an interface only on the proxy object; a code generator can produce a subclass with extra methods/fields; a source/bytecode weaver can genuinely alter a class definition if the engine and processing phase support it. These models must not be conflated into a single mechanism.
 
-### Câu hỏi trung tâm
+### Central question
 
-> Một aspect có thể khiến đối tượng “có thêm khả năng” theo nghĩa nào: **caller nhìn thấy một giao diện mới trên wrapper**, **runtime tạo một lớp con mới**, hay **kiểu đích thật sự có thêm khai báo trong chương trình đã được weave**?
+> In what sense can an aspect make an object "gain additional capabilities": **the caller sees a new interface on a wrapper**, **the runtime generates a new subclass**, or **the target type genuinely gains declarations in the woven program**?
 
-Đây là câu hỏi về **structural capability**, không phải chỉ đổi thứ tự advice. Việc “công cụ hỗ trợ” là điều kiện then chốt: nhiều cơ chế AOP chỉ intercept method có sẵn và **không cung cấp** cách bổ sung field, method hay interface vào class gốc.
+This is a question about **structural capability**, not just changing advice order. "When supported by tools" is a crucial condition: many AOP mechanisms only intercept existing methods and **provide no way** to add fields, methods, or interfaces to the original class.
 
-### Mục tiêu bài học
+### Lesson objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **behavioral crosscutting** với **structural crosscutting**.
-2. Giải thích interface introduction, mixin, inter-type method, inter-type field và thêm quan hệ implements/extends theo khả năng engine.
-3. Phân biệt thay đổi **type gốc**, **subclass**, **proxy**, **decorator**, **metadata registry** và **mã generated**.
-4. Hiểu tác động lên Java type system, compile-time visibility, runtime casts, reflection, generics, serialization và binary compatibility.
-5. Đánh giá các giới hạn của final classes/methods, records, sealed hierarchies, constructors, visibility và JVM class loading.
-6. Thiết kế state/lifecycle cho những thuộc tính được bổ sung, nhất là shared/per-object state và thread safety.
-7. Giải quyết conflict khi nhiều aspects cùng khai báo method hoặc field, trùng signature/erasure và vấn đề thứ tự.
-8. Chọn lúc nào nên introduction, lúc nào nên composition/decorator hoặc mở rộng API theo cách thông thường.
-9. Chạy một ví dụ **Java 17 hoàn chỉnh** chứng minh JDK dynamic proxy triển khai thêm interface và methods trên proxy, **không sửa bytecode hay field của target**.
-10. Xây dựng ma trận test xác nhận cả **hình dạng kiểu** và **hợp đồng hành vi** sau áp dụng aspect.
+1. Distinguish **behavioral crosscutting** from **structural crosscutting**.
+2. Explain interface introduction, mixin, inter-type method, inter-type field, and adding `implements`/`extends` relationships per engine capabilities.
+3. Distinguish changes to the **original type**, **subclass**, **proxy**, **decorator**, **metadata registry**, and **generated code**.
+4. Understand the impact on the Java type system, compile-time visibility, runtime casts, reflection, generics, serialization, and binary compatibility.
+5. Evaluate constraints of final classes/methods, records, sealed hierarchies, constructors, visibility, and JVM class loading.
+6. Design state/lifecycle for added properties, especially shared/per-object state and thread safety.
+7. Resolve conflicts when multiple aspects declare methods or fields, signature/erasure collisions, and ordering issues.
+8. Choose when to use introduction versus composition/decorator or extending the API in the standard way.
+9. Run a complete **Java 17 example** proving that a JDK dynamic proxy implements extra interfaces and methods on the proxy **without modifying the target's bytecode or fields**.
+10. Build a test matrix verifying both **type shape** and **behavioral contracts** after applying an aspect.
 
-**Phạm vi:** Đây là kiến thức Aspect/AOP cơ bản và nâng cao **nói chung**. Không suy hành vi hoặc cú pháp của một AOP engine thành quy tắc chung cho mọi công cụ.
+**Scope:** This is **general** basic and advanced Aspect/AOP knowledge. Do not generalize the behavior or syntax of one AOP engine into a universal rule for all tools.
 
-## 2. Structural crosscutting là gì?
+## 2. What is structural crosscutting?
 
-Nếu một advice ghi log tại mọi lần gọi `save()`, nó bổ sung **hành vi quan sát** nhưng không nhất thiết làm public API của class thay đổi. Nếu một công cụ làm cho những object thuộc loại `Document` có thêm `getVersion()`, `setTag(...)` hoặc implements `Auditable`, ta đang nói tới một **thay đổi về cấu trúc** ở cấp thích hợp.
+If an advice logs on every call to `save()`, it adds **observable behavior** without necessarily changing the class's public API. If a tool causes objects of type `Document` to gain `getVersion()`, `setTag(...)`, or implement `Auditable`, we are talking about a **structural change** at the appropriate level.
 
-Ví dụ mong muốn:
+Desired example:
 
 ~~~text
-Trước:
+Before:
     Document
        + title()
        + save()
 
-Sau khi có một phép introduction phù hợp:
-    Document hoặc một kiểu thay thế được công cụ sinh
+After an appropriate introduction:
+    Document or a tool-generated substitute type
        + title()
        + save()
-       + tag()          <-- thành viên mới
-       + setTag(value)  <-- thành viên mới
-       + state tag      <-- trạng thái được cung cấp bởi intro
+       + tag()          <-- new member
+       + setTag(value)  <-- new member
+       + state tag      <-- state provided by intro
        implements Tagged
 ~~~
 
-Sơ đồ là **mục tiêu khái niệm**, không phải lời khẳng định class `Document` trong mọi cách triển khai sẽ thực sự nhận field hay thay đổi `Class` object. Muốn kết luận cần kiểm tra **đối tượng mà caller sử dụng**, **binary thực sự được nạp**, và **metadata mà reflection nhìn thấy**.
+The diagram is a **conceptual goal**, not a claim that the `Document` class in every implementation actually receives fields or changes its `Class` object. To draw conclusions, you must inspect **the object the caller uses**, **the binary actually loaded**, and **the metadata visible to reflection**.
 
-### 2.1. Các phép thay đổi cấu trúc thường gặp
+### 2.1. Common structural modifications
 
-| Khả năng | Nghĩa | Điều kiện quan trọng |
+| Capability | Meaning | Important conditions |
 | --- | --- | --- |
-| **Introduce method** | Thêm callable operation cho một kiểu/đối tượng được chọn. | Visibility, name/signature, implementation, bytecode/API compatibility. |
-| **Introduce field/property** | Thêm state hoặc accessor được liên kết với đối tượng. | Owner, khởi tạo, thread safety, lifecycle, reflection. |
-| **Introduce interface** | Làm đối tượng/kiểu thỏa một protocol bổ sung. | Phải có implementations cho những abstract methods cần thiết. |
-| **Introduce superclass/parent relation** | Thay đổi quan hệ kiểu theo khả năng tool. | Java inheritance restrictions, constructors, verifier, conflicts. |
-| **Introduce implementation/mixin** | Cung cấp hành vi và đôi khi state từ một component khác. | Delegation vs weaving, per-instance vs shared state. |
-| **Introduce metadata/annotation** | Thay đổi metadata mà tool có thể đọc. | Retention, runtime visibility, compile/load time, lookup site. |
+| **Introduce method** | Adds a callable operation to a selected type/object. | Visibility, name/signature, implementation, bytecode/API compatibility. |
+| **Introduce field/property** | Adds state or an accessor associated with the object. | Owner, initialization, thread safety, lifecycle, reflection. |
+| **Introduce interface** | Makes the object/type satisfy an additional protocol. | Must have implementations for required abstract methods. |
+| **Introduce superclass/parent relation** | Changes type relationship per tool capabilities. | Java inheritance restrictions, constructors, verifier, conflicts. |
+| **Introduce implementation/mixin** | Provides behavior and sometimes state from another component. | Delegation vs weaving, per-instance vs shared state. |
+| **Introduce metadata/annotation** | Changes metadata readable by tools. | Retention, runtime visibility, compile/load time, lookup site. |
 
-Không phải mọi công cụ hỗ trợ mọi dòng. Có công cụ hỗ trợ chỉ intercept existing methods; có công cụ hỗ trợ chỉ interface introductions; có công cụ hỗ trợ nhiều dạng inter-type declarations.
+Not every tool supports every row. Some tools only support intercepting existing methods; some support only interface introductions; some support many forms of inter-type declarations.
 
-### 2.2. Thêm một interface khác thêm các phương thức vào target gốc
+### 2.2. Adding an interface differs from adding methods to the original target
 
-Một proxy có thể implement `Tagged` và cung cấp `tag()` ngay trong handler dù `Target.class` không có method đó. Caller cast **proxy** sang `Tagged` thành công; cast **target gốc** sang `Tagged` vẫn thất bại.
+A proxy can implement `Tagged` and provide `tag()` right inside the handler even though `Target.class` lacks that method. A caller casting the **proxy** to `Tagged` succeeds; casting the **original target** to `Tagged` still fails.
 
-Ngược lại, nếu source/bytecode weaving thực sự đưa interface vào class target và thêm method implementations, caller sử dụng class đã weave có thể thấy những thành viên đó tùy compile/runtime visibility. Đây là hai semantics khác nhau.
+Conversely, if source/bytecode weaving actually puts the interface onto the target class and adds method implementations, callers using the woven class may see those members depending on compile/runtime visibility. These are two different semantics.
 
-### 2.3. Field thật khác “property” bên ngoài
+### 2.3. A real field differs from an external "property"
 
-Một `Map<Target,State>` hoặc một field trong proxy handler có thể tạo cảm giác “target có thuộc tính tag”. Nhưng reflection trên `Target.class.getDeclaredFields()` sẽ **không** hiện một field mới chỉ nhờ map/handler tồn tại. Đừng gọi proxy-side association là **field được chèn vào class target**.
+A `Map<Target,State>` or a field in a proxy handler can create the impression that "the target has a tag property." However, reflection on `Target.class.getDeclaredFields()` will **not** show a new field merely because the map/handler exists. Do not call a proxy-side association a **field injected into the target class**.
 
-## 3. Cơ chế 1 — Interface proxy và delegation
+## 3. Mechanism 1 — Interface proxy and delegation
 
-Với JDK dynamic proxy, Java có thể tạo một proxy class runtime implements **một hoặc nhiều interfaces** được cung cấp cho `Proxy.newProxyInstance`. `InvocationHandler` quyết định cách xử lý invocation của từng method.
+With JDK dynamic proxy, Java can create a runtime proxy class implementing **one or more interfaces** passed to `Proxy.newProxyInstance`. The `InvocationHandler` decides how each method invocation is handled.
 
 ~~~text
-Caller có Reader + Tagged
+Caller holds Reader + Tagged
             |
             v
 Proxy implements Reader, Tagged
             |
-            +--> read(key)   -> delegate tới Reader target
+            +--> read(key)   -> delegates to Reader target
             |
-            +--> tag()       -> đọc state của handler
-            +--> setTag(...) -> ghi state của handler
+            +--> tag()       -> reads handler state
+            +--> setTag(...) -> writes handler state
             |
             v
 Original Reader target
    + read(key)
-   (không tự có Tagged, tag/setTag)
+   (does not automatically have Tagged, tag/setTag)
 ~~~
 
-Khả năng này thường được dùng để minh họa **interface introduction qua proxy**. Tuy nhiên phải phát biểu chính xác:
+This capability is often used to illustrate **interface introduction via proxy**. However, it must be stated accurately:
 
-- Object proxy có thêm **interface và callable methods của interface**.
-- Object target gốc không bị thay class và không được chèn field.
-- Implementation cho method mới nằm ở handler/delegate của proxy.
-- Source code của client muốn gọi `tag()` phải biết kiểu `Tagged` hoặc kiểm tra/cast động.
-- Invocation đi thẳng vào target, không qua proxy, không thấy introduced behavior của wrapper.
-- Interface method selection và equality semantics cần được test.
+- The proxy object gains **the interface and callable methods of the interface**.
+- The original target object does not change its class and has no fields injected.
+- The implementation for the new methods lives in the proxy's handler/delegate.
+- Client source code wanting to call `tag()` must know the `Tagged` type or check/cast dynamically.
+- Invocations going directly to the target, bypassing the proxy, do not see the wrapper's introduced behavior.
+- Interface method selection and equality semantics must be tested.
 
-### 3.1. Điều JDK dynamic proxy không làm
+### 3.1. What JDK dynamic proxy does not do
 
-JDK interface proxy **không** tạo một subclass tùy ý của concrete target class. Nó không thay class definition của target đã tồn tại, không thêm một public method trực tiếp vào `Target.class`, và không khiến phép `(ConcreteTarget)proxy` luôn hợp lệ.
+A JDK interface proxy **does not** create an arbitrary subclass of a concrete target class. It does not alter the class definition of an existing target, does not add a public method directly to `Target.class`, and does not always make `(ConcreteTarget)proxy` valid.
 
-Nó cũng không tự expose **một method mới không thuộc interfaces được khai báo** như một callable typed Java method cho client. Muốn giới thiệu operation cho proxy theo cách này, cần interface mang method signature tương ứng.
+It also does not automatically expose **a new method not belonging to the declared interfaces** as a typed callable Java method for clients. To introduce an operation to a proxy this way, an interface carrying the corresponding method signature is required.
 
-### 3.2. Handler phải thực thi được cả hai nhóm methods
+### 3.2. The handler must be able to execute both groups of methods
 
-Một handler delegate mọi method tới target bằng `method.invoke(target,args)` sẽ lỗi khi method thuộc interface mới nhưng target **không implement** interface đó. Phải phân nhánh:
-- Methods thuộc interface gốc → gọi target.
-- Methods thuộc interface mới → gọi implementation/mixin state thích hợp.
-- `equals/hashCode/toString` → quyết định semantics rõ.
-- Nếu trùng chữ ký giữa interfaces → hiểu cách proxy lựa chọn `Method` và dispatch; không dựa mù vào `getDeclaringClass()` khi signature overlap.
+A handler that delegates every method to the target via `method.invoke(target,args)` will fail when a method belongs to the new interface that the target **does not implement**. You must branch:
+- Methods belonging to the original interface -> invoke target.
+- Methods belonging to the new interface -> invoke the appropriate implementation/mixin state.
+- `equals/hashCode/toString` -> decide clear semantics.
+- If signatures overlap between interfaces -> understand how the proxy chooses `Method` and dispatches; do not rely blindly on `getDeclaringClass()` when signatures overlap.
 
-Nếu không xử lý, giới thiệu interface trên giấy nhưng methods không chạy đúng là một **lỗi contract**, không phải introduction thành công.
+Otherwise, introducing an interface on paper whose methods do not run properly is a **contract bug**, not a successful introduction.
 
-## 4. Cơ chế 2 — Decorator hoặc adapter hiện thực tường minh
+## 4. Mechanism 2 — Explicit decorator or adapter implementation
 
-Một class thông thường có thể implements nhiều interfaces rồi chuyển tiếp operations:
+A normal class can implement multiple interfaces and forward operations:
 
 ~~~java
 interface Reader {
@@ -154,111 +154,111 @@ final class TaggedReader implements Reader, Tagged {
 }
 ~~~
 
-Đây là **đoạn minh họa**, không phải chương trình độc lập. Nó **không đòi engine AOP có introduction primitive**. Điểm mạnh:
-- Type relationship thấy rõ lúc compile.
-- Implementation dễ kiểm thử và debug.
-- State ownership theo instance rõ.
-- Có thể dùng IDE/refactoring/lint bình thường.
-- Không có runtime weave/dependency đặc biệt.
+This is an **illustrative snippet**, not a standalone program. It **does not require an AOP engine with an introduction primitive**. Strengths:
+- Type relationships are clearly visible at compile time.
+- The implementation is easy to test and debug.
+- Per-instance state ownership is clear.
+- Standard IDE/refactoring/linting tools work normally.
+- No special runtime weaving/dependency.
 
-Điểm đánh đổi:
-- Phải tự viết/wire wrapper và forwarding logic.
-- Caller phải nhận đúng decorator thay vì target.
-- Target class gốc vẫn không có interface mới.
-- Constructor/decorator chain và resource ownership cần thiết kế rõ.
-- Nếu số loại wrapper lớn có thể tăng boilerplate.
+Trade-offs:
+- Must manually write/wire wrappers and forwarding logic.
+- Callers must receive the decorator instead of the target.
+- The original target class still lacks the new interface.
+- Constructor/decorator chains and resource ownership require clear design.
+- If the number of wrapper types is large, boilerplate can grow.
 
-**Khi nào ưu tiên?** Khi chỉ có vài loại, yêu cầu API rất rõ, không cần crosscutting scope lớn và lợi ích kiểm soát compile time cao hơn tự động introduction.
+**When to prefer it?** When there are only a few types, API requirements are very clear, a broad crosscutting scope is unnecessary, and compile-time control outweighs automatic introduction.
 
-## 5. Cơ chế 3 — Subclass hoặc generated subclass
+## 5. Mechanism 3 — Subclass or generated subclass
 
-Một code generator/runtime library có thể tạo subclass:
+A code generator/runtime library can generate a subclass:
 
 ~~~text
 BaseTarget
     ^
     |
 GeneratedTargetProxy
-   + methods override/intercept
-   + methods mới nếu generator hỗ trợ
-   + fields bổ sung trong subclass
+   + overridden/intercepted methods
+   + new methods if the generator supports them
+   + additional fields in the subclass
 ~~~
 
-Nếu subclass hợp lệ, proxy có thể assignable tới base class. Nhưng phải phân biệt:
-- Một **field mới trong subclass** không phải field được đưa vào định nghĩa **base class**.
-- Một method mới trong subclass có thể cần caller biết generated subtype hoặc một interface.
-- Method `private`, `final` và constructor không có override semantics giống virtual methods.
-- Một class `final` không thể được subclass.
-- Object state đã tồn tại và quá trình constructor/delegation có thể khác nhau giữa các generator.
+If the subclass is valid, the proxy can be assignable to the base class. However, distinguish:
+- A **new field in the subclass** is not a field placed into the **base class** definition.
+- A new method in the subclass may require callers to know the generated subtype or an interface.
+- `private`, `final` methods, and constructors do not have override semantics like virtual methods.
+- A `final` class cannot be subclassed.
+- Existing object state and the constructor/delegation process can vary across generators.
 
-### 5.1. `final`, records và sealed hierarchy
+### 5.1. `final`, records, and sealed hierarchies
 
-- **Final class:** không thể tạo subclass Java hợp lệ của final class. Nhưng vẫn có thể bọc qua interface proxy/decorator nếu abstraction cho phép.
-- **Final method:** subclass không thể override final method. Bổ sung một method **khác tên/chữ ký** là câu chuyện riêng nhưng vẫn bị các ràng buộc class.
-- **Record:** record class ngầm định final; không thể tự nhiên tạo subclass của record như một base class bình thường.
-- **Sealed class/interface:** quan hệ subtype/implementation bị kiểm soát bởi permitted subtypes. Một proxy không thể giả định được phép implement mọi sealed interface hoặc subclass sealed type ngoài danh sách/quy tắc hợp lệ.
-- **Private members:** reflection có thể tìm thấy declarations theo quyền truy cập nhưng điều đó không biến private method thành một điểm override bình thường.
+- **Final class:** a valid Java subclass of a final class cannot be created. However, it can still be wrapped via an interface proxy/decorator if an abstraction allows.
+- **Final method:** a subclass cannot override a final method. Adding a method with a **different name/signature** is a separate matter, though still subject to class constraints.
+- **Record:** a record class is implicitly final; you cannot naturally subclass a record like an ordinary base class.
+- **Sealed class/interface:** subtype/implementation relationships are controlled by permitted subtypes. A proxy cannot assume it is allowed to implement any sealed interface or subclass a sealed type outside the valid permitted list/rules.
+- **Private members:** reflection may find declarations according to access permissions, but that does not turn a private method into a normal override point.
 
-Với source/bytecode weaving, các giới hạn, cách công cụ xử lý và giai đoạn thay đổi có thể khác; không tự suy “final luôn cấm mọi dạng AOP”.
+With source/bytecode weaving, the limits, tool handling, and transformation phases may differ; do not automatically infer that "final always forbids every form of AOP."
 
-### 5.2. Constructor và object initialization
+### 5.2. Constructors and object initialization
 
-Một generated subtype phải có chiến lược khởi tạo superclass state hợp lệ. Không thể giả định constructor của target luôn được chạy đúng một lần trên cùng object theo mọi loại proxy. Những invariant được thiết lập trong constructor, side effects khi tạo object và `this` escaping trong constructor cần được test ở engine thật.
+A generated subtype must have a valid strategy for initializing superclass state. You cannot assume the target's constructor always runs exactly once on the same object across all proxy types. Invariants established in constructors, side effects during object creation, and `this` escaping in constructors must be tested on the real engine.
 
-Không nên dùng introduction chỉ để tránh thiết kế constructor/resource lifecycle có hợp đồng rõ.
+Do not use introduction just to avoid designing a constructor/resource lifecycle with a clear contract.
 
-## 6. Cơ chế 4 — Source hoặc bytecode weaving cấu trúc
+## 6. Mechanism 4 — Structural source or bytecode weaving
 
-Một số engine AOP hỗ trợ **structural introductions thật sự**: tại quá trình source transformation, compile-time weaving, post-compile processing hoặc load-time weaving, nó có thể thay đổi class artifact để có:
+Some AOP engines support **true structural introductions**: during source transformation, compile-time weaving, post-compile processing, or load-time weaving, they can modify the class artifact to have:
 - Method implementations.
-- Fields mới.
+- New fields.
 - Interface declarations.
-- Một số metadata/quan hệ type khác theo khả năng công cụ.
+- Certain other metadata/type relationships depending on tool capabilities.
 
-Trường hợp này khác JDK interface proxy: thay đổi có thể được phản ánh trong **binary class definition được nạp**, không chỉ wrapper object.
+This case differs from JDK interface proxy: the change can be reflected in the **loaded binary class definition**, not merely on a wrapper object.
 
-### 6.1. Bài toán compile-time visibility
+### 6.1. The compile-time visibility problem
 
-Có ít nhất ba góc nhìn cần kiểm:
+There are at least three perspectives to check:
 
-1. **Source gốc:** `Target.java` có khai báo member đó không?
-2. **Compiler của client:** compiler có biết member/interface được introduced nhờ toolchain không?
-3. **Runtime:** class được nạp có binary chứa introduced member không?
+1. **Original source:** does `Target.java` declare that member?
+2. **Client's compiler:** does the compiler know about the introduced member/interface thanks to the toolchain?
+3. **Runtime:** does the loaded class binary contain the introduced member?
 
-Một class artifact đã weave có thể chứa method mà source ban đầu không có, nhưng một file client compile bằng javac theo class path/compile pipeline khác có thể không nhìn thấy member như mong muốn. Ngược lại, client compile với một artifact đã weave nhưng runtime lại nạp **bản chưa weave** có thể gặp lỗi linkage hoặc cast.
+A woven class artifact can contain a method absent from the initial source, yet a client file compiled with `javac` on a different classpath/compile pipeline might not see the member as intended. Conversely, a client compiled against a woven artifact whose runtime loads the **unwoven version** may hit linkage or cast errors.
 
-Không nói “runtime đã introduce nên mọi source đang compile tự động biết method mới”. Hãy kiểm build inputs, compile order, classpath/module path và artifact deployment.
+Do not say "it was introduced at runtime, so all compiling sources automatically know the new method." Check build inputs, compile order, classpath/module path, and artifact deployment.
 
-### 6.2. Class loading và class identity
+### 6.2. Class loading and class identity
 
-Một `Class` object phản ánh **class đã được JVM định nghĩa** bởi loader. Nếu biến đổi xảy ra trước khi class được define, structure mới có thể trở thành một phần của định nghĩa ấy. Nếu class đã được load, những khả năng thay đổi cấu trúc qua instrumentation/redefinition bị giới hạn bởi JVM và công cụ; không được tự suy có thể thêm trường/phương thức/interface vào một class đã load tùy ý.
+A `Class` object reflects the **class defined by the JVM** via a loader. If transformation occurs before the class is defined, the new structure can become part of that definition. Once the class is loaded, structural modification capabilities via instrumentation/redefinition are restricted by the JVM and tools; do not assume fields/methods/interfaces can be arbitrarily added to an already-loaded class.
 
-Cùng tên class nhưng được nạp bởi hai classloaders khác nhau vẫn là **hai runtime types khác nhau**. Weaving/configuration theo classloader có thể dẫn đến một module nhìn thấy introduced members còn module khác thì không.
+Classes with the same name loaded by two different classloaders are still **two distinct runtime types**. Classloader-scoped weaving/configuration can cause one module to see introduced members while another module does not.
 
 ### 6.3. Build consistency
 
-Đảm bảo:
-- Đúng công cụ biến đổi được chạy trong build.
-- Sources và generated artifacts khớp phiên bản.
-- Compiler của client dùng đúng binary/API view.
-- Production nạp cùng artifact (hoặc được biến đổi tương đương ở load time).
-- Cache incremental build được invalidated đúng khi introduction thay đổi.
-- Có integration tests chạy với artifact cuối, không chỉ class trong IDE.
+Ensure:
+- The right transformation tool runs in the build.
+- Sources and generated artifacts match versions.
+- Client compilers use the right binary/API view.
+- Production loads the same artifact (or transforms equivalently at load time).
+- Incremental build caches are properly invalidated when introductions change.
+- Integration tests run against the final artifact, not just classes in the IDE.
 
-### 6.4. Vì sao weaving không tự làm đúng mọi thứ?
+### 6.4. Why does weaving not automatically make everything right?
 
-Thêm member ở binary level chỉ là **type/structure capability**. Nó chưa bảo đảm:
-- Giá trị trả về đúng domain contract.
-- Field có owner/scope phù hợp.
+Adding a member at the binary level is only a **type/structure capability**. It does not guarantee:
+- Return values match the domain contract.
+- Fields have the right owner/scope.
 - Thread safety.
-- Initialization xảy ra đúng thời điểm.
+- Initialization happens at the right time.
 - Serialization/binary compatibility.
-- Không có conflict với các aspect khác.
-- Security/lifecycle không bị bypass.
+- Absence of conflicts with other aspects.
+- Security/lifecycle are not bypassed.
 
-## 7. Giới thiệu giao diện: chỉ “implements” là chưa đủ
+## 7. Interface introduction: "implements" alone is not enough
 
-Giả sử muốn `Invoice` có thêm khả năng:
+Suppose we want `Invoice` to gain a capability:
 
 ~~~java
 interface Auditable {
@@ -266,97 +266,97 @@ interface Auditable {
 }
 ~~~
 
-Một công cụ đưa `implements Auditable` vào kiểu mà không có implementation cho `auditId()` sẽ phải giải quyết nghĩa của một abstract method còn thiếu. Tùy công cụ, phải introduce implementation, trỏ sang một delegate/mixin hoặc có một default implementation hợp lệ.
+A tool that puts `implements Auditable` onto a type without providing an implementation for `auditId()` will have to resolve the missing abstract method. Depending on the tool, you must introduce an implementation, point to a delegate/mixin, or have a valid default implementation.
 
-### 7.1. Interface method mặc định
+### 7.1. Interface default methods
 
-Java interfaces có thể có `default` methods. Nhưng chúng không tự giải quyết mọi conflict:
-- Hai interfaces có default methods cùng signature có thể cần phân giải tường minh.
-- Một class method hợp lệ có thể ưu tiên hơn default implementation theo luật Java.
-- Với JDK dynamic proxy, invocation của default method vẫn có thể đi qua handler; việc gọi default implementation là một thao tác có API/semantics riêng, không tự xảy ra nếu handler chỉ trả null.
-- Nếu method introduced có logic dựa vào field target mà target không có, phải tạo state/bridge phù hợp.
+Java interfaces can have `default` methods. However, they do not automatically resolve all conflicts:
+- Two interfaces having `default` methods with the same signature may require explicit disambiguation.
+- A valid class method can take precedence over a default implementation under Java rules.
+- With JDK dynamic proxy, invoking a default method can still go through the handler; invoking the default implementation is an operation with its own API/semantics, not something that happens automatically if the handler just returns null.
+- If the introduced method relies on a target field that the target lacks, appropriate state/bridging must be created.
 
-### 7.2. Client phải có typing phù hợp
+### 7.2. Clients must have appropriate typing
 
-Nếu chỉ một runtime proxy implements `Auditable`, biến:
+If only a runtime proxy implements `Auditable`, the variable:
 
 ~~~java
 Reader reader = ...;
 ~~~
 
-không tự có method `auditId()` trong compile-time type `Reader`. Client cần:
-- Nhận reference typed as `Auditable`.
-- Kiểm tra `instanceof Auditable` rồi dùng pattern variable/cast.
-- Hoặc có API/factory trả type thể hiện cả hai capabilities.
+does not automatically have the `auditId()` method in the compile-time type `Reader`. The client needs to:
+- Receive a reference typed as `Auditable`.
+- Check `instanceof Auditable` and use a pattern variable/cast.
+- Or have an API/factory returning a type expressing both capabilities.
 
-Một số weaving toolchains có thể tích hợp type model để compiler thấy introduced declarations, nhưng phải dùng đúng toolchain và artifacts.
+Some weaving toolchains can integrate with the type model so the compiler sees introduced declarations, but the right toolchain and artifacts must be used.
 
-### 7.3. Một subtype mới có ý nghĩa nghiệp vụ?
+### 7.3. Does a new subtype have business meaning?
 
-“Đối tượng hỗ trợ `Auditable`” là một lời hứa hành vi. Nếu method `auditId()` luôn trả null hay một ID không ổn định trong khi contract hứa ID bền vững, chỉ thêm interface chưa tạo substitutability. Introduction phải có **behavioral contract tests** tương tự implementation bình thường.
+"The object supports `Auditable`" is a behavioral promise. If `auditId()` always returns null or an unstable ID when the contract promises a persistent ID, merely adding the interface does not achieve substitutability. An introduction must have **behavioral contract tests** just like a normal implementation.
 
-## 8. Giới thiệu phương thức: tên, chữ ký và overload
+## 8. Method introduction: name, signature, and overloading
 
-Một inter-type method có thể thêm operation như `tag()`, `setTag()`, `validate()` hoặc `snapshot()` theo loại target được chọn. Những điểm phải xử lý:
+An inter-type method can add operations such as `tag()`, `setTag()`, `validate()`, or `snapshot()` depending on the selected target type. Points to handle:
 
-1. **Tên method** có thể đã tồn tại trong target.
-2. **Parameter signature** có thể trùng method hiện hữu hoặc method từ aspect khác.
-3. **Return type** có thể không tương thích khi override/implement.
-4. **Generic erasure** có thể khiến hai declarations tưởng khác nhau ở source thành **name clash** ở JVM.
-5. **Visibility** có thể làm một member không thể expose theo mong muốn.
-6. **Exception declaration** có thể không phù hợp hợp đồng của interface.
-7. **Bridge methods** và covariant returns có thể ảnh hưởng reflection/dispatch.
-8. **Default methods** có thể xung đột trong multiple-interface composition.
-9. **Varargs và overloaded methods** cần matching/call-site resolution chính xác.
-10. **Method name mang nghĩa domain:** adding `validate()` không nên vô tình đổi cách một existing API gọi validation.
+1. **Method name** may already exist on the target.
+2. **Parameter signature** may collide with an existing method or a method from another aspect.
+3. **Return type** may be incompatible when overriding/implementing.
+4. **Generic erasure** can make two declarations that look distinct in source become a **name clash** in the JVM.
+5. **Visibility** may prevent exposing a member as desired.
+6. **Exception declarations** may not fit the interface contract.
+7. **Bridge methods** and covariant returns can affect reflection/dispatch.
+8. **Default methods** can conflict in multiple-interface composition.
+9. **Varargs and overloaded methods** require accurate matching/call-site resolution.
+10. **Domain-meaningful method names:** adding `validate()` should not accidentally alter how an existing API invokes validation.
 
-### 8.1. Trùng chữ ký phải có chính sách xung đột
+### 8.1. Signature collisions must have a conflict policy
 
-Ví dụ target đã có:
+For example, the target already has:
 
 ~~~java
 String tag();
 ~~~
 
-Một aspect lại muốn introduce `String tag()`. Không thể chỉ nói “introduction thắng method cũ” cho mọi engine. Cần xem công cụ:
-- Từ chối do duplicate/conflict.
-- Cho phép implementation override theo precedence nếu có hợp đồng cụ thể.
-- Chọn implementation khác theo binding rule.
-- Buộc đổi tên/đổi interface hoặc tái cấu trúc.
+An aspect also wants to introduce `String tag()`. You cannot simply say "the introduction beats the old method" for all engines. Check whether the tool:
+- Rejects due to duplicate/conflict.
+- Allows implementation override by precedence if a specific contract exists.
+- Picks a different implementation per binding rules.
+- Forces renaming/changing the interface or refactoring.
 
-Nếu hai aspects cùng introduce method, cần quyết định ai sở hữu, ai override, hoặc fail fast. Đừng dựa vào classpath scan/weaving order không được công bố.
+If two aspects introduce the same method, decide who owns it, who overrides, or fail fast. Do not rely on undocumented classpath scan/weaving order.
 
-### 8.2. Không dựa vào return type để phân biệt overload
+### 8.2. Do not rely on return type to distinguish overloads
 
-Trong Java source, overload không thể chỉ khác return type. Một introduction có `String status()` và existing `int status()` không phải hai methods có thể cùng tồn tại như hai lựa chọn overload source bình thường. Có thể xuất hiện những vấn đề JVM descriptors/bridge phức tạp, nhưng công cụ phải giải quyết chúng theo luật verifier/compiler và API contract, không tự “thêm cả hai” một cách vô điều kiện.
+In Java source, overloads cannot differ solely by return type. An introduction with `String status()` and an existing `int status()` are not two methods that can coexist as ordinary source overload choices. Complex JVM descriptor/bridge issues may arise, which the tool must resolve per verifier/compiler rules and API contract, rather than unconditionally "adding both."
 
-### 8.3. Generics và erasure
+### 8.3. Generics and erasure
 
-Hai declarations:
+Two declarations:
 
 ~~~java
 void process(java.util.List<String> items);
 void process(java.util.List<Integer> items);
 ~~~
 
-Đây là **mã minh họa xung đột**, không phải mã Java hợp lệ trong cùng class: sau type erasure, cả hai có cùng erasure `process(List)`. Introduction phải được kiểm tra sau erasure chứ không chỉ so text của generic arguments.
+This is **conflict-illustrating code**, not valid Java code in the same class: after type erasure, both share the erasure `process(List)`. Introductions must be checked after erasure, not just by comparing the text of generic arguments.
 
-### 8.4. Phương thức introduced cần được test như API thực
+### 8.4. Introduced methods must be tested like real APIs
 
-Gọi `tag()` không chỉ kiểm “có callable”. Cần test:
-- Giá trị khởi tạo hợp lệ.
-- Input null/invalid.
-- Hợp đồng exception.
-- State isolation giữa objects.
-- Thread safety khi set/get đồng thời.
-- Visibility với clients biên dịch theo artifact cuối.
-- Behavior sau serialization/deserialization khi hỗ trợ.
+Calling `tag()` is not just checking "is it callable." Test:
+- Valid initial values.
+- Null/invalid inputs.
+- Exception contracts.
+- State isolation across objects.
+- Thread safety under concurrent get/set.
+- Visibility to clients compiled against the final artifact.
+- Behavior after serialization/deserialization when supported.
 
-## 9. Giới thiệu thuộc tính hoặc field: state thuộc về ai?
+## 9. Property or field introduction: who owns the state?
 
-Thêm một field được dệt vào target có semantics khác việc tạo một field trong handler hoặc registry.
+Adding a field woven into the target has different semantics from creating a field in a handler or registry.
 
-### 9.1. Trạng thái có thể gắn theo ba nơi
+### 9.1. State can be attached in three places
 
 ~~~text
 (A) Woven target field
@@ -369,52 +369,52 @@ Thêm một field được dệt vào target có semantics khác việc tạo m�
       Registry[Target identity] -> tagState
 ~~~
 
-Cả ba có thể hỗ trợ operations `tag()`/`setTag()` ở một API phù hợp nhưng có đặc tính khác:
+All three can support `tag()`/`setTag()` operations under an appropriate API, but they have different properties:
 
-| Thuộc tính | Field dệt trong target | State của proxy | State trong registry |
+| Property | Field woven in target | Proxy state | State in registry |
 | --- | --- | --- | --- |
-| Owner trực tiếp | Woven target instance. | Proxy/handler instance. | Registry/association. |
-| Hai proxies cùng target | Có thể cùng state khi đọc field trên target. | Có thể tách state theo proxy. | Tùy key theo target hay proxy. |
-| Reflection trên target class | Có thể thấy field nếu thực sự dệt. | Không thấy field của proxy. | Không thấy registry state như field. |
-| Cleanup | Theo target + resource lifecycle. | Theo proxy lifetime. | Cần remove/eviction. |
-| Risk | Initialization, binary/schema changes. | Nhiều wrappers, ownership. | Retention, keys, concurrency. |
+| Direct owner | Woven target instance. | Proxy/handler instance. | Registry/association. |
+| Two proxies, same target | Can share state when reading target field. | Can separate state per proxy. | Depends on keying by target or proxy. |
+| Reflection on target class | Can see field if genuinely woven. | Does not see proxy's field. | Does not see registry state as a field. |
+| Cleanup | Follows target + resource lifecycle. | Follows proxy lifetime. | Requires removal/eviction. |
+| Risk | Initialization, binary/schema changes. | Multiple wrappers, ownership. | Retention, keys, concurrency. |
 
-Không có lựa chọn luôn tốt nhất. Điều quan trọng là **đơn vị identity/lifetime của dữ liệu được introduction**.
+There is no universally best option. What matters is the **identity/lifetime unit of the introduced data**.
 
-### 9.2. Per-instance hay shared?
+### 9.2. Per-instance or shared?
 
-Một introduced field **instance** thường tách dữ liệu giữa các target instances khi đúng model; một field **static** là state cấp class/runtime type, có thể dùng chung nhiều objects. Nhưng classloader và weaving scope có thể khiến cùng tên class tạo nhiều bản riêng.
+An **instance** introduced field typically isolates data across target instances under the right model; a **static** field is class/runtime-type level state, shareable across many objects. However, classloaders and weaving scopes can cause the same class name to produce multiple separate versions.
 
-Nếu muốn mỗi target có ID độc lập, một static mutable field `currentAuditId` là sai. Nếu muốn shared immutable policy, lặp policy vào mỗi target có thể không cần thiết.
+If each target must have an independent ID, a mutable static field `currentAuditId` is wrong. If a shared immutable policy is desired, repeating the policy on every target may be unnecessary.
 
-### 9.3. Field mới cần initialization
+### 9.3. New fields need initialization
 
-Một field kiểu `String tag` có default JVM là null nếu không được khởi tạo tường minh; với primitive `int`, default 0. Nhưng **default JVM không nhất thiết là business default đúng**. Nếu interface hứa `tag()` luôn non-null, phải thiết kế initializer/constructor hook/lazy-safe initialization hoặc accessor logic có contract phù hợp.
+A field of type `String tag` has a JVM default of null if not explicitly initialized; for primitive `int`, default is 0. However, the **JVM default is not necessarily the right business default**. If the interface promises `tag()` is always non-null, design an initializer/constructor hook/lazy-safe initialization or accessor logic with an appropriate contract.
 
 ### 9.4. Thread safety
 
-Nếu target singleton được nhiều threads dùng, introduced instance field vẫn shared bởi nhiều calls. Một `int updates++` không atomic; một `StringBuilder` được chia sẻ không an toàn concurrent; `volatile` hỗ trợ visibility cho một field nhưng không tự biến compound operation thành atomic.
+If a singleton target is used by multiple threads, an introduced instance field is still shared across multiple calls. An `int updates++` is not atomic; a shared `StringBuilder` is not concurrency-safe; `volatile` provides visibility for a single field but does not automatically make compound operations atomic.
 
-Dùng `AtomicInteger`, synchronization, immutable snapshots hoặc state riêng mỗi invocation theo yêu cầu. Per-target không đồng nghĩa per-thread.
+Use `AtomicInteger`, synchronization, immutable snapshots, or per-invocation state as required. Per-target does not mean per-thread.
 
-### 9.5. Lifecycle/resource
+### 9.5. Lifecycle/resources
 
-Nếu introduced field giữ `InputStream`, listener, thread, cache hoặc lock, cần owner/close/unregister rõ. Khi field thật gắn với target, nó có thể giữ resources đến khi target không còn reachable; GC không phải một lifecycle hook xác định để đóng tài nguyên ngoài heap.
+If an introduced field holds an `InputStream`, listener, thread, cache, or lock, a clear owner/close/unregister mechanism is needed. When a real field is attached to the target, it can retain resources until the target is no longer reachable; GC is not a deterministic lifecycle hook for closing off-heap resources.
 
-Nếu registry giữ strong keys từ target tới state, registry có thể giữ target sống vô hạn. Nếu proxy có trường giữ target, proxy lifetime có thể kéo dài target lifetime. Đừng coi introduction là miễn phí về memory.
+If a registry holds strong keys from target to state, the registry can keep targets alive indefinitely. If a proxy has a field holding the target, the proxy lifetime can extend the target lifetime. Do not treat introductions as free regarding memory.
 
-## 10. Ví dụ Java 17 runnable: một proxy giới thiệu interface Tagged
+## 10. Runnable Java 17 example: a proxy introducing the `Tagged` interface
 
-Ví dụ sau cố ý **không dùng weaver đặc biệt**, chỉ sử dụng API Java 17. Nó minh họa **giới thiệu giao diện trên proxy**:
-- Target `BasicReader` chỉ implements `Reader`.
-- Proxy được tạo implements cả `Reader` và `Tagged`.
-- `read` đi tới target; `tag`/`setTag` được xử lý trong invocation handler.
-- Hai proxies bọc **cùng target** nhưng mỗi handler có state `tag` riêng.
-- Object methods `equals`, `hashCode`, `toString` được xử lý với semantics **identity của proxy**, không cố làm proxy và target có cùng identity.
-- Lỗi từ target được gỡ khỏi `InvocationTargetException`, giữ exception gốc cho caller.
-- Reflection trên `BasicReader` không tự xuất hiện method `tag`; introduction chỉ có trên proxy.
+The following example intentionally **uses no special weaver**, relying solely on Java 17 APIs. It illustrates **interface introduction on a proxy**:
+- Target `BasicReader` implements only `Reader`.
+- The created proxy implements both `Reader` and `Tagged`.
+- `read` goes to the target; `tag`/`setTag` are handled in the invocation handler.
+- Two proxies wrap the **same target**, but each handler has its own `tag` state.
+- `Object` methods `equals`, `hashCode`, `toString` are handled with **proxy identity** semantics, without trying to give proxy and target the same identity.
+- Errors from the target are unwrapped from `InvocationTargetException`, preserving the original exception for the caller.
+- Reflection on `BasicReader` does not show a `tag` method; the introduction exists only on the proxy.
 
-Tạo file **`InterfaceIntroductionDemo.java`**:
+Create the file **`InterfaceIntroductionDemo.java`**:
 
 ~~~java
 import java.lang.reflect.InvocationHandler;
@@ -534,14 +534,14 @@ public class InterfaceIntroductionDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ~~~bash
 javac InterfaceIntroductionDemo.java
 java InterfaceIntroductionDemo
 ~~~
 
-**Stdout kỳ vọng, đúng thứ tự:**
+**Expected stdout, in exact order:**
 
 ~~~text
 FIRST Reader=true
@@ -564,515 +564,515 @@ TARGET read BAD
 CLIENT error=bad key
 ~~~
 
-### 10.1. Vì sao `FIRST Tagged=true` nhưng `TARGET Tagged=false`?
+### 10.1. Why is `FIRST Tagged=true` while `TARGET Tagged=false`?
 
-`Proxy.newProxyInstance` tạo object proxy implements hai interfaces được cung cấp. `BasicReader` gốc chỉ implements `Reader` và không bị sửa cấu trúc, nên khi `target` là reference kiểu `Reader`, `target instanceof Tagged` trả false.
+`Proxy.newProxyInstance` creates a proxy object implementing the two supplied interfaces. The original `BasicReader` only implements `Reader` and has not been structurally modified, so when `target` is a reference of type `Reader`, `target instanceof Tagged` returns false.
 
-Đây là bằng chứng trực tiếp về **interface introduction trên wrapper**, không phải interface được dệt vào target class.
+This is direct evidence of **interface introduction on a wrapper**, not an interface woven into the target class.
 
-### 10.2. Vì sao hai proxies có tags khác nhau?
+### 10.2. Why do the two proxies have different tags?
 
-Mỗi lời gọi `attachTag(target)` tạo **một `IntroductionHandler` mới**, có field `tag` riêng. Cho dù hai handlers giữ cùng target, `a.tag()` và `b.tag()` vẫn là `alpha` và `beta`.
+Each call to `attachTag(target)` creates **a new `IntroductionHandler`** with its own `tag` field. Even though both handlers hold the same target, `a.tag()` and `b.tag()` remain `alpha` and `beta`.
 
-Đây là **per-proxy state**, không phải per-target state. Nếu yêu cầu “mỗi Reader target chỉ có một tag, mọi wrappers cùng thấy”, cần owner/map/field khác và test identity association.
+This is **per-proxy state**, not per-target state. If the requirement is "each `Reader` target has only one tag, seen by all wrappers," a different owner/map/field is needed along with tests for identity association.
 
-### 10.3. Vì sao `read()` còn hành vi target gốc?
+### 10.3. Why does `read()` retain the original target behavior?
 
-Handler chuyển tiếp `Reader` methods qua `method.invoke(target,args)`. `read("A")` in `TARGET read A` rồi trả `DATA:A`. Lỗi khi `read("BAD")` được gỡ khỏi `InvocationTargetException`, caller tiếp tục nhận `IllegalArgumentException("bad key")`.
+The handler forwards `Reader` methods via `method.invoke(target,args)`. `read("A")` prints `TARGET read A` and returns `DATA:A`. The error on `read("BAD")` is unwrapped from `InvocationTargetException`, so the caller still receives `IllegalArgumentException("bad key")`.
 
-Giới thiệu interface mới không bắt buộc làm thay đổi semantics của những operations cũ — nhưng điều đó phải được **hiện thực và kiểm thử**, không tự động đúng với mọi handler.
+Introducing a new interface does not necessarily change the semantics of existing operations — but that must be **implemented and tested**, not assumed to happen automatically with every handler.
 
-### 10.4. Vì sao không có `tag` trong target reflection?
+### 10.4. Why is `tag` absent from target reflection?
 
-`Arrays.stream(target.getClass().getDeclaredMethods())` phản ánh methods được khai báo trong `BasicReader` class đã load. Chúng không có `tag` vì handler chỉ cài method cho proxy. Dữ liệu tag cũng là field của `IntroductionHandler`, không phải field mới của `BasicReader`.
+`Arrays.stream(target.getClass().getDeclaredMethods())` reflects methods declared in the loaded `BasicReader` class. They do not include `tag` because the handler only installs the method for the proxy. The tag data is also a field of `IntroductionHandler`, not a new field of `BasicReader`.
 
-Nếu một engine weaving thật sự thêm `tag` vào class artifact, kết quả reflection có thể khác; phải test artifact đó thay vì suy từ demo.
+If a real weaving engine adds `tag` to the class artifact, reflection results may differ; you must test that artifact rather than inferring from this demo.
 
-### 10.5. Identity và equals là hợp đồng phải chọn
+### 10.5. Identity and `equals` are a contract that must be chosen
 
-`first != target` vì là hai objects. Handler định nghĩa `equals` là so identity của proxy, vì vậy `first.equals(first)` true và `first.equals(target)` false. `hashCode` tương thích với identity semantics ấy. `toString` có giá trị riêng của proxy.
+`first != target` because they are two objects. The handler defines `equals` by comparing proxy identity, so `first.equals(first)` is true and `first.equals(target)` is false. `hashCode` matches that identity semantics. `toString` has the proxy's own value.
 
-Nếu API trước kia hứa object identity của target, giao diện mới không khiến proxy trở nên “trong suốt hoàn toàn”. Đây là khác biệt cần giải quyết tại abstraction boundary.
+If an API previously promised the target's object identity, a new interface does not make the proxy "completely transparent." This is a difference that must be resolved at the abstraction boundary.
 
-### 10.6. Demo cố ý không đảm bảo điều gì?
+### 10.6. What does the demo intentionally not guarantee?
 
-- Không chèn một field mới vào target class.
-- Không thêm một Java method declaration mới vào source/bytecode của `BasicReader`.
-- Không dùng syntax của một ITD/weaving engine chuyên biệt.
-- Không tạo subclass của `BasicReader` (lớp này còn được khai báo `final`).
-- Không làm `Reader` interface gốc tự kế thừa `Tagged`.
-- Không xử lý nhiều interfaces có methods trùng signature; `getDeclaringClass` phân nhánh đúng nhờ các methods **không trùng** ở demo.
-- Handler lưu mutable String `tag` và chạy tuần tự; nếu nhiều threads set/read cùng proxy, cần memory-visibility/atomicity contract phù hợp.
-- Không xử lý serialization, module access phức tạp, async stream hoặc production-grade resource lifecycle.
+- Does not inject a new field into the target class.
+- Does not add a new Java method declaration to `BasicReader`'s source/bytecode.
+- Does not use the syntax of a specialized ITD/weaving engine.
+- Does not create a subclass of `BasicReader` (the class is even declared `final`).
+- Does not make the original `Reader` interface extend `Tagged`.
+- Does not handle multiple interfaces with overlapping method signatures; `getDeclaringClass` branches correctly thanks to **non-overlapping** methods in the demo.
+- The handler stores a mutable `String tag` and runs sequentially; if multiple threads set/read the same proxy, an appropriate memory-visibility/atomicity contract is needed.
+- Does not handle serialization, complex module access, async streams, or production-grade resource lifecycles.
 
-### 10.7. Mở rộng bài thực hành
+### 10.7. Practice extension
 
-Bạn có thể thêm method `clearTag()` vào `Tagged`, rồi sửa handler tương ứng. Để giữ contract, hãy kiểm:
-- `clearTag()` trả về trạng thái được định nghĩa.
-- Hai proxy có state độc lập.
-- Target reflection vẫn không thấy added method.
-- Nếu dùng chung một handler cho hai proxies, state **có thể** trở thành shared và cần được công bố.
-- Nếu muốn thread-safe semantics, chỉ rõ linearization/visibility của get/set/clear.
+You can add a `clearTag()` method to `Tagged` and update the handler accordingly. To uphold the contract, verify:
+- `clearTag()` returns to a defined state.
+- Two proxies have independent state.
+- Target reflection still does not see the added method.
+- If sharing a single handler across two proxies, state **can** become shared and must be documented.
+- If thread-safe semantics are desired, specify the linearization/visibility of get/set/clear.
 
-Đây là bài tập thiết kế interface extension **qua proxy**, vẫn không phải field introduction bằng weaving.
+This is an exercise in designing interface extension **via proxy**, still not field introduction via weaving.
 
-## 11. Khi phương thức introduced gọi lại target
+## 11. When an introduced method calls back into the target
 
-Một introduced method có thể triển khai bằng:
-- Đọc state của handler.
-- Gọi một method có sẵn trên target.
-- Delegate sang helper/mixin object.
-- Thực thi behavior mới hoàn toàn.
-- Kết hợp nhiều operations của target.
+An introduced method can be implemented by:
+- Reading handler state.
+- Calling an existing method on the target.
+- Delegating to a helper/mixin object.
+- Executing completely new behavior.
+- Combining multiple target operations.
 
-Ví dụ một `snapshot()` introduced có thể gọi `read()` nhiều lần. Nhưng nên quyết định **gọi qua proxy hay target**:
-- Gọi `target.read()` trực tiếp có thể bypass advice được đặt trên proxy `read()`.
-- Gọi `proxy.read()` có thể đi qua advice nhưng dễ tạo recursion nếu chính `read()` lại gọi `snapshot()`.
-- Nếu introduced method chạy trong class đã weave, self-invocation semantics phụ thuộc join-point model.
+For example, an introduced `snapshot()` could call `read()` multiple times. However, you should decide whether to **call through the proxy or the target**:
+- Calling `target.read()` directly may bypass advice placed on the proxy's `read()`.
+- Calling `proxy.read()` goes through advice, but can easily cause recursion if `read()` itself calls `snapshot()`.
+- If the introduced method runs inside a woven class, self-invocation semantics depend on the join-point model.
 
-Đây là vấn đề **interception path**, độc lập với việc field/method mới có tồn tại. Thêm cấu trúc không tự sửa lỗi self-invocation hoặc recursive advice.
+This is an **interception path** issue, independent of whether the new field/method exists. Adding structure does not automatically fix self-invocation or recursive advice bugs.
 
-### 11.1. Không lặp side effect ngoài ý định
+### 11.1. Avoid unintended duplicate side effects
 
-Một introduced method `saveAndTag()` gọi `save()` rồi cập nhật tag. Nếu aspect retry bên ngoài và `save()` không idempotent, lặp toàn bộ operation có thể tạo duplicate changes. Cần define atomicity, failure/rollback và retry boundary.
+An introduced method `saveAndTag()` calls `save()` and then updates the tag. If an outer aspect retries and `save()` is not idempotent, repeating the entire operation can create duplicate changes. You must define atomicity, failure/rollback, and retry boundaries.
 
-### 11.2. Chú ý transaction/resource scope
+### 11.2. Watch transaction/resource scopes
 
-Nếu introduced method mở một stream/lock hoặc gắn state bên cạnh thao tác nghiệp vụ, ai đóng chúng? Một method trả stream không thể bị wrapper `finally` đóng resource ngay khi return nếu caller còn đọc. Với async, `CompletionStage` completion có thể xảy ra sau method return.
+If an introduced method opens a stream/lock or attaches state alongside a business operation, who closes them? A method returning a stream cannot have the wrapper's `finally` close the resource upon return if the caller still needs to read from it. With async, `CompletionStage` completion may happen after the method returns.
 
-### 11.3. Thực thi field access vs accessor method
+### 11.3. Executing field access vs accessor methods
 
-Một tool AOP có thể hỗ trợ field-get/set join points; tool khác chỉ thấy method calls. Nếu policy dựa vào việc can thiệp mọi lần đọc/ghi field introduced, phải kiểm nó có thực sự observe field access không. Một direct field access không tự trở thành method invocation trên proxy.
+One AOP tool may support field-get/set join points; another tool only sees method calls. If a policy relies on intercepting every read/write of an introduced field, verify whether it actually observes field accesses. A direct field access does not automatically become a method invocation on a proxy.
 
-## 12. Các xung đột khi nhiều aspects cùng thay đổi cấu trúc
+## 12. Conflicts when multiple aspects alter structure
 
-Một chương trình lớn có thể có:
-- Aspect A introduce `getTag()`.
-- Aspect B cũng introduce `getTag()` nhưng khác nghĩa.
-- Một base class đã có `getTag()`.
-- Một mixin yêu cầu property `tag` còn một mixin khác dùng cùng tên.
-- Một interface mới có default method cùng signature.
-- Một generated bridge method trùng descriptor.
+A large program may have:
+- Aspect A introducing `getTag()`.
+- Aspect B also introducing `getTag()` with a different meaning.
+- A base class already having `getTag()`.
+- A mixin requiring a `tag` property while another mixin uses the same name.
+- A new interface having a `default` method with the same signature.
+- A generated bridge method matching the descriptor.
 
-### 12.1. Những chiến lược giải quyết
+### 12.1. Resolution strategies
 
-| Tình huống | Chiến lược cần cân nhắc |
+| Situation | Strategy to consider |
 | --- | --- |
-| Method đã tồn tại | Từ chối, đổi tên/API hoặc precedence nếu tool có semantics rõ. |
-| Hai introductions trùng method | Fail fast hoặc khai override rule tường minh. |
-| Field trùng tên | Đặt owner/namespace rõ hoặc đổi mô hình state. |
-| Interface methods không được implement | Cung cấp delegate/default implementation hợp lệ. |
-| Generic erasure name clash | Đổi signature/API; không kỳ vọng runtime phân biệt generics đã erasure. |
-| Hai advice dùng state khác owner | Tách per-target/per-proxy/per-flow semantics. |
-| Initialization đan xen | Chọn lifecycle owner và xác nhận thứ tự tạo state. |
-| Build artifact lệch version | Rebuild/weave đồng bộ và test binary. |
+| Method already exists | Reject, rename/change API, or precedence if tool has clear semantics. |
+| Two introductions collide on method | Fail fast or declare explicit override rule. |
+| Field name collision | Assign clear owner/namespace or change state model. |
+| Interface methods unimplemented | Provide valid delegate/default implementation. |
+| Generic erasure name clash | Change signature/API; do not expect runtime to distinguish erased generics. |
+| Two advices use state with different owners | Separate per-target/per-proxy/per-flow semantics. |
+| Intertwined initialization | Pick lifecycle owner and verify state creation order. |
+| Build artifact version mismatch | Rebuild/weave synchronously and test the binary. |
 
-Không nên coi source order, alphabetical class name hay registry insertion order là **hợp đồng ưu tiên cấu trúc** nếu công cụ không công bố.
+Do not treat source order, alphabetical class name, or registry insertion order as a **structural priority contract** unless the tool documents it.
 
-### 12.2. Precedence của advice khác conflict resolution của members
+### 12.2. Advice precedence differs from member conflict resolution
 
-Advice order quyết định wrapper nesting cho **một execution join point**. Member introduction conflict liên quan **hình dạng type** và lựa chọn implementation; nó có thể được giải quyết trong compiler/weaver trước runtime. Đảo order advice không tự loại duplicate methods.
+Advice order governs wrapper nesting for **an execution join point**. Member introduction conflicts concern **type shape** and implementation choice; they may be resolved in the compiler/weaver before runtime. Reversing advice order does not automatically eliminate duplicate methods.
 
-### 12.3. Giao diện được introduce có thể thay đổi method overload resolution
+### 12.3. An introduced interface can change method overload resolution
 
-Nếu compile-time view của một type có thêm overload, compiler của client có thể chọn method khác ở những lời gọi ambiguous hoặc overload-dependent. Đây là hệ quả về **source compatibility**, không chỉ runtime dispatch. Cần kiểm trên consumer source code và artifact build cuối.
+If the compile-time view of a type gains an overload, a client's compiler may pick a different method at ambiguous or overload-dependent call sites. This is a **source compatibility** consequence, not just runtime dispatch. It must be tested against consumer source code and the final build artifact.
 
-## 13. Source compatibility, binary compatibility và behavioral compatibility
+## 13. Source compatibility, binary compatibility, and behavioral compatibility
 
-Ba trục này không thay thế nhau:
+These three axes do not substitute for one another:
 
 ### 13.1. Source compatibility
 
-Client source đang compile có còn compile sau khi introduce method/interface không?
-- Một method mới có thể tạo overload ambiguity.
-- Một interface mới có thể mang abstract methods mà implementation cần đáp ứng.
-- Một type đã được giới thiệu có thể ảnh hưởng generic bounds.
-- Client javac thông thường có thể chưa biết introduced member nếu build pipeline không đưa declaration vào compile-time view.
+Does existing compiling client source still compile after introducing a method/interface?
+- A new method can create overload ambiguity.
+- A new interface can bring abstract methods that implementations must satisfy.
+- An introduced type can affect generic bounds.
+- Standard client `javac` may not yet know about the introduced member if the build pipeline does not bring the declaration into the compile-time view.
 
 ### 13.2. Binary compatibility
 
-Class files đã compile trước đó có tiếp tục link/run được với transformed artifacts không?
-- Class/method/field descriptors có khớp không?
-- Có nạp nhầm artifact chưa weave không?
-- Runtime có gặp `NoSuchMethodError`, `NoSuchFieldError`, `AbstractMethodError` hoặc linkage errors khác không?
-- Classloader/module boundaries có đúng không?
+Can previously compiled class files continue to link/run with transformed artifacts?
+- Do class/method/field descriptors match?
+- Was an unwoven artifact accidentally loaded?
+- Does runtime hit `NoSuchMethodError`, `NoSuchFieldError`, `AbstractMethodError`, or other linkage errors?
+- Are classloader/module boundaries right?
 
-Không khẳng định mỗi introduction đều gây các lỗi ấy; đó là **những failure modes cần test** khi build/runtime artifacts không đồng bộ.
+Do not claim every introduction causes these errors; they are **failure modes to test** when build/runtime artifacts are out of sync.
 
 ### 13.3. Behavioral compatibility
 
-Dù code compile và link:
-- Return values có đúng contract?
-- Exception types/cause và nullability có giữ?
-- Đối tượng được gắn state mới có đúng identity/lifetime?
-- Existing methods có bị advice hoặc mixin thay behavior ngoài ý định?
-- Concurrency/serialization/lazy streams/async outcomes có đúng?
-- Các clients dựa vào reflection/equality có còn hoạt động?
+Even if code compiles and links:
+- Do return values match the contract?
+- Are exception types/causes and nullability preserved?
+- Do objects attached with new state have the right identity/lifetime?
+- Did existing methods have their behavior altered unintentionally by advice or mixins?
+- Are concurrency/serialization/lazy streams/async outcomes correct?
+- Do clients relying on reflection/equality still work?
 
-Một introduction thành công ở structural level vẫn có thể thất bại ở behavioral level.
+An introduction that succeeds at the structural level can still fail at the behavioral level.
 
-### 13.4. Compatibility nên được phát biểu theo client boundary
+### 13.4. Compatibility should be stated per client boundary
 
-Một JDK interface proxy implements `Reader,Tagged` có thể thay target tốt ở `Reader` contract nhưng không thay được concrete target type về `getClass`, serialization hoặc casts. Không hứa hoàn toàn trong suốt cho mọi Java observation.
+A JDK interface proxy implementing `Reader,Tagged` can substitute for the target well under the `Reader` contract, yet cannot replace the concrete target type regarding `getClass`, serialization, or casts. Do not promise complete transparency across all Java observations.
 
-## 14. Reflection, annotations và tooling sau introduction
+## 14. Reflection, annotations, and tooling after introduction
 
-### 14.1. Reflection hỏi object nào?
+### 14.1. Which object does reflection inspect?
 
-- `target.getClass()`: class của target gốc.
-- `proxy.getClass()`: generated proxy class.
-- `wovenTarget.getClass()`: class definition thực sự được nạp sau transformation.
+- `target.getClass()`: the original target's class.
+- `proxy.getClass()`: the generated proxy class.
+- `wovenTarget.getClass()`: the class definition actually loaded after transformation.
 
-Nếu introduction chỉ nằm trên proxy, reflection trên target không thấy field của handler. Nếu bytecode đã weave vào target, reflection có thể thấy thành viên theo visibility và loại truy vấn `getMethods`/`getDeclaredMethods` tương ứng.
+If the introduction lives only on the proxy, reflection on the target does not see the handler's fields. If bytecode was woven into the target, reflection may see members per visibility and the corresponding `getMethods`/`getDeclaredMethods` query.
 
 ### 14.2. Annotation lookup
 
-Một annotation có thể nằm ở:
-- Interface mới.
-- Method introduced.
-- Target implementation.
-- Mixin/delegate implementation.
-- Proxy-generated method.
-- Bytecode artifact đã weave.
+An annotation can reside on:
+- The new interface.
+- The introduced method.
+- The target implementation.
+- The mixin/delegate implementation.
+- The proxy-generated method.
+- The woven bytecode artifact.
 
-Java reflection không tự hợp nhất annotations từ mọi chỗ thành một cái nhìn duy nhất. Một advice matching metadata phải xác định nơi lookup, retention và inheritance semantics. Nếu matcher chỉ đọc method của interface gốc, annotation trên mixin có thể không được nhìn thấy.
+Java reflection does not automatically merge annotations from all locations into a single view. An advice matching metadata must specify lookup locations, retention, and inheritance semantics. If the matcher only reads methods of the original interface, annotations on the mixin may go unseen.
 
-### 14.3. IDE, debugger, stack trace
+### 14.3. IDE, debugger, stack traces
 
-Generated methods hoặc code dệt có thể khiến:
-- IDE navigation không mở tới source như một method bình thường.
-- Stack trace thêm frames từ proxy/interceptor/bridge.
-- Source-level breakpoint không khớp vị trí transformed bytecode.
-- Incremental compilation cache sai khi cấu trúc đã thay nhưng artifact chưa cập nhật.
+Generated methods or woven code can cause:
+- IDE navigation not to jump to source like a normal method.
+- Stack traces to add frames from proxies/interceptors/bridges.
+- Source-level breakpoints not to match transformed bytecode locations.
+- Incremental compilation caches to go stale when structure changes while artifacts are not refreshed.
 
-Những giới hạn này là vấn đề **toolchain observability**; không chứng minh introduction không đúng, nhưng cần hướng dẫn debug/build rõ.
+These limitations are **toolchain observability** issues; they do not prove an introduction is wrong, yet clear debugging/build instructions are needed.
 
-## 15. Serialization, state migration và phiên bản
+## 15. Serialization, state migration, and versioning
 
-Nếu class đã weave có thêm instance field, serialized form hoặc reflection-based mapper có thể thay đổi — **tùy serialization mechanism**. Với Java native serialization, default field serialization và serialVersionUID cần cân nhắc; với JSON mapper, các getters/fields mới có thể xuất hiện trong schema khi được tool discover.
+If a woven class gains an instance field, the serialized form or reflection-based mappers can change — **depending on the serialization mechanism**. With Java native serialization, default field serialization and `serialVersionUID` require consideration; with JSON mappers, new getters/fields may appear in schemas when discovered by tools.
 
-Một proxy giữ field ở handler lại có object graph/serializability khác target. Không tự giả định target `Serializable` nghĩa là mọi handler/delegate và proxy setup đều serialize/deserialize như mong đợi.
+A proxy holding fields in a handler also has a different object graph/serializability from the target. Do not assume that a `Serializable` target means every handler/delegate and proxy setup will serialize/deserialize as expected.
 
-### 15.1. Tương thích dữ liệu cũ
+### 15.1. Compatibility with old data
 
-Khi cấu trúc mới được triển khai:
-- Dữ liệu đã lưu trước introduction có field mới mặc định gì?
-- Khi deserialize object cũ, introduced member có invariant nào phải thỏa?
-- Có cần migration/backfill?
-- Một target chưa weave nhưng đọc dữ liệu có field mới sẽ xử lý thế nào?
-- Phiên bản client cũ khi gọi API mới có fail hay bỏ qua fields hợp lệ?
+When a new structure is deployed:
+- For data saved before the introduction, what default does the new field get?
+- When deserializing an old object, what invariants must introduced members satisfy?
+- Is migration/backfill needed?
+- How will an unwoven target handle reading data that contains the new field?
+- Will older client versions fail or safely ignore valid fields when calling the new API?
 
-### 15.2. Object identity sau deserialization
+### 15.2. Object identity after deserialization
 
-Nếu introduced state nằm trong proxy handler, deserialize hoặc tạo wrapper mới có thể tạo state mới. Nếu state nằm trong woven target field, nó có thể theo serialized field tùy cơ chế. Cần xác định **source of truth** và persistence contract, không đồng nhất hai mô hình.
+If introduced state lives in a proxy handler, deserializing or creating a new wrapper can create fresh state. If state lives in a woven target field, it may follow serialized fields depending on the mechanism. Identify the **source of truth** and persistence contract rather than conflating the two models.
 
-### 15.3. Không đưa toàn bộ target vào registry để “giữ thuộc tính”
+### 15.3. Do not put every target into a registry to "hold properties"
 
-Nếu dùng external association, một global strong-key map có thể giữ tất cả targets không còn dùng. Nếu value chứa back-reference tới key, weak-key mapping cũng cần được xem xét retained paths. Có thể cần explicit removal, per-request/per-target owner hoặc ID-based store bounded theo nghiệp vụ.
+If using an external association, a global strong-key map can retain all unused targets. If values hold back-references to keys, even weak-key mappings must be inspected for retained paths. Explicit removal, per-request/per-target owners, or business-bounded ID-based stores may be necessary.
 
-## 16. Security và quyền truy cập khi bổ sung API
+## 16. Security and access permissions when adding APIs
 
-Introduction có thể tăng **attack surface**. Một method `resetAudit()` vốn không tồn tại trên API cũ nay trở thành public method ở wrapper hoặc transformed class có thể bị caller dùng nếu giữ reference phù hợp.
+Introduction can expand the **attack surface**. A method `resetAudit()` that did not exist on the old API and now becomes a public method on a wrapper or transformed class can be invoked by callers holding an appropriate reference.
 
-Cần hỏi:
-1. Method mới có nên public không?
-2. Có authorization và validation phù hợp không?
-3. Nếu mixin truy cập state target, đó có phải quyền truy cập được phép?
-4. Interface mới có vô tình làm object được các serializers/routers/discoverers nhận thành capability nhạy cảm không?
-5. Có đường gọi trực tiếp target bỏ qua proxy enforcement không?
-6. Các pointcuts security có khớp methods mới không?
-7. Một introduced method có thể bypass invariant của domain API cũ không?
-8. Có cần negative tests cho untrusted callers?
+Ask:
+1. Should the new method be public?
+2. Are proper authorization and validation in place?
+3. If the mixin accesses target state, is that access permitted?
+4. Could the new interface accidentally cause serializers/routers/discoverers to treat the object as having a sensitive capability?
+5. Are there direct-target call paths bypassing proxy enforcement?
+6. Do security pointcuts match the new methods?
+7. Can an introduced method bypass invariants of the old domain API?
+8. Are negative tests needed for untrusted callers?
 
-### 16.1. “Implements interface” không phải bằng chứng caller có quyền
+### 16.1. "Implements interface" is not proof the caller has permission
 
-Một marker interface hoặc `Auditable` chỉ mô tả capability/contract ở type level. Nó không xác thực identity người dùng. Nếu có method nhạy cảm, policy phải được bảo vệ ở trusted boundary và trong implementation khi cần.
+A marker interface or `Auditable` only describes a capability/contract at the type level. It does not authenticate user identity. If there are sensitive methods, policies must be enforced at trusted boundaries and inside implementations when needed.
 
-### 16.2. Reflection không phải ranh giới bảo mật duy nhất
+### 16.2. Reflection is not the sole security boundary
 
-Một method public introduced có thể được gọi bằng typed API hoặc reflection. Dựa vào việc “người dùng không biết tên method generated” không phải security policy. Cần thiết kế access modifiers và enforcement thật.
+A public introduced method can be called via typed APIs or reflection. Relying on "users don't know the generated method name" is not a security policy. Design real access modifiers and enforcement.
 
-### 16.3. Không log toàn bộ state introduced
+### 16.3. Do not log all introduced state
 
-Một field như `tenantContext` có thể chứa dữ liệu nhạy cảm. Advice tự động ghi mọi field bằng reflection để debug có thể lộ secrets hoặc gây recursion. Chỉ log những fields được allowlist, sanitize và giới hạn dung lượng.
+A field like `tenantContext` can contain sensitive data. Advice that automatically logs every field via reflection for debugging can leak secrets or cause recursion. Only log allowlisted, sanitized, and size-bounded fields.
 
-## 17. Khởi tạo state, lifecycle và chạy song song
+## 17. State initialization, lifecycle, and concurrency
 
-### 17.1. Một introduction có thể phục vụ nhiều objects
+### 17.1. One introduction can serve multiple objects
 
-Nếu cùng aspect giới thiệu interface cho nhiều targets:
-- Một instance aspect có thể phục vụ nhiều targets.
-- State có thể nằm trong từng proxy/handler.
-- State có thể nằm trong từng target đã weave.
-- State có thể nằm trong registry shared.
-- Một mixin object có thể là singleton hoặc tạo per target tùy cấu hình.
+If the same aspect introduces an interface for multiple targets:
+- One aspect instance can serve multiple targets.
+- State can live inside each proxy/handler.
+- State can live inside each woven target.
+- State can live in a shared registry.
+- A mixin object can be a singleton or created per target depending on configuration.
 
-Phải nêu association key và owner. Không mặc định một aspect declaration sinh đúng một object cho mỗi target.
+You must specify the association key and owner. Do not assume one aspect declaration spawns exactly one object per target.
 
-### 17.2. Trường hợp tạo hai proxies cho cùng target
+### 17.2. Case of creating two proxies for the same target
 
-Trong demo Java, tag được gắn với **handler**, nên hai wrappers có hai tag riêng. Nếu nghiệp vụ yêu cầu một tag duy nhất trên target, cách đó không đủ. Hãy chọn:
-- Một proxy duy nhất có owner ổn định.
-- State gắn vào target qua weaving phù hợp.
-- Per-target identity registry có cleanup.
-- Một adapter quản lý canonical identity.
+In the Java demo, the tag is attached to the **handler**, so two wrappers have two separate tags. If the business logic requires a single unique tag on the target, that approach is insufficient. Choose:
+- A single proxy with a stable owner.
+- State attached to the target via appropriate weaving.
+- A per-target identity registry with cleanup.
+- An adapter managing canonical identity.
 
-Mỗi lựa chọn có rủi ro khác nhau với equality, references và memory.
+Each choice carries different risks for equality, references, and memory.
 
-### 17.3. Đồng thời
+### 17.3. Concurrency
 
-Nếu `setTag()` được gọi trên cùng proxy từ nhiều threads, field `String tag` mutable trong demo không có explicit synchronization/volatile. Reference assignment có atomicity theo Java, nhưng thread đọc có thể gặp visibility/ordering không đúng mong muốn. Dùng `volatile`, `AtomicReference` hoặc lock khi hợp đồng yêu cầu; nếu thao tác gồm nhiều fields, cần synchronization cho toàn invariant.
+If `setTag()` is called on the same proxy from multiple threads, the mutable `String tag` field in the demo lacks explicit synchronization/`volatile`. Reference assignment is atomic per Java rules, but reading threads may see undesired visibility/ordering. Use `volatile`, `AtomicReference`, or locks when the contract requires; if an operation spans multiple fields, synchronize across the entire invariant.
 
 ### 17.4. Lazy initialization
 
-Một introduced member có thể được tạo state khi lần đầu gọi. Với nhiều threads, nếu logic kiểu `if (state==null) state = new State()`, có thể race, tạo nhiều instances hoặc unsafe publication. Chọn một chiến lược safe publication/lazy initialization được kiểm chứng, không chỉ hy vọng first call sẽ tuần tự.
+An introduced member may initialize state on first call. With multiple threads, logic like `if (state==null) state = new State()` can race, creating multiple instances or unsafe publication. Choose a proven safe-publication/lazy-initialization strategy rather than hoping the first call will be sequential.
 
 ### 17.5. Cleanup
 
-Một introduced field giữ connection, stream, listener hoặc executor cần explicit close/unregister. Một proxy wrapper không tự đóng target đúng lúc chỉ vì wrapper được GC. Với hot reload/classloader unload, registries phải xóa references tới class/method/proxy của module cũ.
+An introduced field holding a connection, stream, listener, or executor needs explicit close/unregister. A proxy wrapper does not automatically close the target in time just because the wrapper is GC'd. With hot reload/classloader unloading, registries must remove references to the old module's classes/methods/proxies.
 
-## 18. Khi nào nên dùng introduction, khi nào không?
+## 18. When to use introduction, and when not to?
 
-### 18.1. Những trường hợp có giá trị
+### 18.1. Valuable cases
 
-- Một capability nhỏ, độc lập, áp dụng nhất quán cho nhiều types không cùng hierarchy.
-- Tích hợp interface protocol `Tagged`, `Auditable`, `Identifiable` cho nhiều objects khi tool hỗ trợ và contract rõ.
-- Code generation hoặc weaving làm giảm boilerplate cấu trúc lặp lại có ý nghĩa crosscutting.
-- Một mô hình domain/legacy có nhiều targets mà extension thông qua composition hiện hành khó làm gọn.
-- Test/debug tooling cần một capability phụ, nhưng không làm thay đổi nghiệp vụ cốt lõi.
+- A small, independent capability applied consistently across many types outside a single hierarchy.
+- Integrating interface protocols like `Tagged`, `Auditable`, `Identifiable` for many objects when tools support it and the contract is clear.
+- Code generation or weaving that reduces repetitive structural boilerplate with genuine crosscutting meaning.
+- A domain/legacy model with many targets where extending via existing composition is hard to keep clean.
+- Test/debug tooling needing an auxiliary capability without changing core business logic.
 
-### 18.2. Những trường hợp nên cân nhắc composition trước
+### 18.2. Cases to consider composition first
 
-- Chỉ mở rộng một hoặc hai classes.
-- Có thể sửa trực tiếp source và API một cách rõ ràng.
-- Field introduced giữ state phức tạp hoặc tài nguyên có vòng đời quan trọng.
-- Method mới có logic nghiệp vụ lớn cần riêng dependency/service.
-- Security policy mới đòi trusted boundary rõ.
-- Build/weaving toolchain phức tạp hơn lợi ích tránh boilerplate.
-- Runtime có nhiều classloaders/AOT/native constraints khiến generated structure khó ổn định.
-- Consumers cần compile-time discoverability/refactoring thông thường.
+- Extending only one or two classes.
+- Source and API can be edited directly and clearly.
+- The introduced field holds complex state or resources with critical lifecycles.
+- The new method has substantial business logic needing its own dependencies/services.
+- New security policies require a clear trusted boundary.
+- The build/weaving toolchain is more complex than the benefit of avoiding boilerplate.
+- The runtime has multiple classloaders/AOT/native constraints making generated structure hard to stabilize.
+- Consumers need standard compile-time discoverability/refactoring.
 
-### 18.3. Một quyết định thực dụng
+### 18.3. A pragmatic decision
 
-Nếu mục tiêu là “mọi đối tượng của các loại này có thêm method để trả tag”:
-1. Có thể định nghĩa interface `Tagged` và decorator không?
-2. Có cần **target class thật** implements `Tagged`, hay caller dùng wrapper là đủ?
-3. Caller đang dùng concrete classes hay interfaces?
-4. State nằm ở target/proxy/registry và bao lâu?
-5. Có cần thay đổi hàng nghìn class artifacts hay chỉ vài object wrappers?
-6. Runtime/build tool thật sự hỗ trợ method/field/interface introduction mức nào?
-7. Các tests về reflection, serialization, concurrency, security có đủ không?
+If the goal is "every object of these types gets a method to return a tag":
+1. Can we define a `Tagged` interface and a decorator?
+2. Do we need the **real target class** to implement `Tagged`, or is callers using a wrapper sufficient?
+3. Are callers using concrete classes or interfaces?
+4. Does state live on target/proxy/registry and for how long?
+5. Do thousands of class artifacts need changing, or only a few object wrappers?
+6. To what extent does the runtime/build tool actually support method/field/interface introduction?
+7. Are tests for reflection, serialization, concurrency, and security sufficient?
 
-Chỉ khi câu trả lời cho thấy lợi ích rõ, hãy chọn structural AOP introduction thay vì API/composition bình thường.
+Only when the answers show a clear benefit should you choose structural AOP introduction over ordinary API/composition.
 
-## 19. Ma trận kiểm thử sau khi introduce cấu trúc
+## 19. Testing matrix after structural introduction
 
-| Ca kiểm thử | Điều phải xác nhận |
+| Test case | What to verify |
 | --- | --- |
-| **Interface visibility** | `instanceof IntroducedInterface` đúng trên object kỳ vọng. |
-| **Original target** | Target gốc có hoặc không thay type theo cơ chế thực tế, không đoán. |
-| **Callable methods** | Tất cả introduced abstract methods có implementation hợp lệ. |
-| **Member reflection** | `getMethods/getDeclaredMethods/getDeclaredFields` khớp binary artifact. |
-| **Compile-time client** | Consumer code compile với đúng toolchain và type view. |
-| **Runtime binary** | Đúng transformed/generated class được nạp; không linkage failure. |
-| **Target methods** | Existing return/exception/side effects giữ contract. |
-| **Introduced state** | Defaults, nullability, persistence và mutations đúng. |
-| **Two proxies one target** | Per-proxy vs per-target state rõ và test được. |
-| **Multiple targets** | State không rò giữa instances không liên hệ. |
-| **Method collision** | Duplicate declarations được xử lý rõ hoặc fail fast. |
-| **Erasure** | Không có generic name clash, bridge/override đúng. |
-| **Final/sealed/record** | Không giả định unsupported subtype generation. |
-| **Object methods** | Equals/hashCode/toString có semantics hợp lệ. |
-| **Self-invocation** | Introduced behavior và interception coverage không bị suy sai. |
+| **Interface visibility** | `instanceof IntroducedInterface` is true on expected objects. |
+| **Original target** | Original target does or does not change type per actual mechanism, no guessing. |
+| **Callable methods** | All introduced abstract methods have valid implementations. |
+| **Member reflection** | `getMethods/getDeclaredMethods/getDeclaredFields` match the binary artifact. |
+| **Compile-time client** | Consumer code compiles with the right toolchain and type view. |
+| **Runtime binary** | The right transformed/generated class is loaded; no linkage failure. |
+| **Target methods** | Existing return/exception/side effects preserve contract. |
+| **Introduced state** | Defaults, nullability, persistence, and mutations are correct. |
+| **Two proxies one target** | Per-proxy vs per-target state is clear and tested. |
+| **Multiple targets** | State does not leak between unrelated instances. |
+| **Method collision** | Duplicate declarations are handled clearly or fail fast. |
+| **Erasure** | No generic name clash; bridge/override are correct. |
+| **Final/sealed/record** | No assumption of unsupported subtype generation. |
+| **Object methods** | `equals`/`hashCode`/`toString` have valid semantics. |
+| **Self-invocation** | Introduced behavior and interception coverage are not misinferred. |
 | **Concurrency** | Safe initialization, reads/writes, per-target state. |
-| **Error** | Exceptions được bảo toàn, cleanup thực hiện đúng. |
-| **Serialization** | Round-trip/schema/state migration theo hợp đồng. |
-| **Security** | API mới không bypass authorization hoặc lộ data. |
-| **Hot reload** | Registry/classloader references được cleanup. |
-| **Version upgrade** | Source/binary/behavioral contracts tiếp tục được test. |
+| **Error** | Exceptions are preserved; cleanup executes properly. |
+| **Serialization** | Round-trip/schema/state migration per contract. |
+| **Security** | New API does not bypass authorization or leak data. |
+| **Hot reload** | Registry/classloader references are cleaned up. |
+| **Version upgrade** | Source/binary/behavioral contracts continue to be tested. |
 
-### 19.1. So sánh reflection ở đúng nơi
+### 19.1. Compare reflection in the right place
 
-Đừng test chỉ trên proxy rồi kết luận target class được weave. Với JDK proxy, test:
-- `proxy instanceof Tagged` → true.
-- `target instanceof Tagged` → false.
-- `target.getClass().getDeclaredMethods()` không có `tag`.
-- `proxy.getClass()` khác `target.getClass()`.
+Do not test only on the proxy and conclude the target class was woven. For JDK proxy, test:
+- `proxy instanceof Tagged` -> true.
+- `target instanceof Tagged` -> false.
+- `target.getClass().getDeclaredMethods()` has no `tag`.
+- `proxy.getClass()` differs from `target.getClass()`.
 
-Với structural weaving engine, phải **test binary target thực sau weaving** theo cơ chế đó.
+With a structural weaving engine, you must **test the real target binary after weaving** per that mechanism.
 
-### 19.2. Negative test quan trọng
+### 19.2. Important negative tests
 
-Cố gắng gọi method introduced khi:
-- Không dùng đúng wrapper.
-- Mixin thiếu initialization.
-- Input null/invalid.
-- Có hai aspects cùng trùng signature.
-- Runtime nạp artifact sai version.
-- Caller cast concrete subtype không tương thích.
-- Concurrent threads cùng set state.
-- Một advice khác short-circuit hoặc retry method introduced.
+Try calling the introduced method when:
+- Not using the right wrapper.
+- Mixin lacks initialization.
+- Input is null/invalid.
+- Two aspects have colliding signatures.
+- Runtime loads the wrong artifact version.
+- Caller casts an incompatible concrete subtype.
+- Concurrent threads set state simultaneously.
+- Another advice short-circuits or retries the introduced method.
 
-Đây là các đường dễ lỗi hơn happy path “getter trả đúng”.
+These are more error-prone paths than the happy path "getter returns the right value."
 
-### 19.3. Test theo hợp đồng, không theo mẹo runtime
+### 19.3. Test by contract, not runtime tricks
 
-Nếu tool hứa interface introduction, assert capability mà caller được công bố nhìn thấy. Không cố assert class name generated phải là một chuỗi cụ thể (proxy class names không phải API bền vững). Nếu binary weaving hứa field introduced, kiểm field/behavior trên artifact cuối thay vì chỉ xem source cũ.
+If a tool promises interface introduction, assert the capability visible to published callers. Do not try to assert that the generated class name must be a specific string (proxy class names are not stable APIs). If binary weaving promises an introduced field, check the field/behavior on the final artifact rather than just inspecting the old source.
 
-## 20. Những hiểu lầm thường gặp
+## 20. Common misconceptions
 
-**“AOP nào cũng thêm field/method/interface được.”** Không. Nhiều engines chỉ có interception; structural introduction tùy tool.
+**"Any AOP can add fields/methods/interfaces."** No. Many engines only have interception; structural introduction depends on the tool.
 
-**“Một JDK proxy implement interface mới nghĩa là class target đã đổi implements.”** Không. Chỉ proxy object có giao diện mới.
+**"A JDK proxy implementing a new interface means the target class changed its `implements`."** No. Only the proxy object has the new interface.
 
-**“Có `tag()` qua proxy nghĩa là `Target.class` có declared method `tag`.”** Không nếu method được handler cung cấp.
+**"Having `tag()` via proxy means `Target.class` has a declared method `tag`."** Not if the method is provided by the handler.
 
-**“Field trong handler là field introduced vào target.”** Không. Nó thuộc proxy handler.
+**"A field in the handler is a field introduced into the target."** No. It belongs to the proxy handler.
 
-**“Tạo subclass mới nghĩa là sửa field của base class.”** Không. Field mới thuộc subclass, không thay declaration base class.
+**"Creating a new subclass means modifying fields of the base class."** No. New fields belong to the subclass, not changing the base class declaration.
 
-**“Final class không thể tham gia bất kỳ AOP nào.”** Sai. Nó có thể được bọc qua interface hoặc được biến đổi theo khả năng công cụ thích hợp; chỉ không subclass bằng Java thông thường.
+**"A final class cannot participate in any AOP."** False. It can be wrapped via an interface or transformed per appropriate tool capabilities; it just cannot be subclassed in standard Java.
 
-**“Records và sealed hierarchy không có ràng buộc khi introduce interfaces.”** Sai. Java type rules vẫn phải được tôn trọng.
+**"Records and sealed hierarchies have no restrictions when introducing interfaces."** False. Java type rules must still be respected.
 
-**“Chỉ cần thêm implements thì mọi abstract method tự có logic.”** Không. Cần implementation/delegate/default method hợp lệ.
+**"Just adding `implements` automatically gives every abstract method logic."** No. A valid implementation/delegate/default method is needed.
 
-**“Hai generic method khác `List<String>` và `List<Integer>` chắc chắn không trùng.”** Sai do erasure.
+**"Two generic methods differing by `List<String>` and `List<Integer>` definitely do not collide."** False due to erasure.
 
-**“Đặt aspect A trước B trong source là conflict resolver.”** Không có quy tắc chung ấy.
+**"Placing aspect A before B in source is a conflict resolver."** There is no such general rule.
 
-**“Một source client luôn nhìn thấy introduced method nếu runtime class đã weave.”** Không. Compile-time view/toolchain phải tương thích.
+**"A source client always sees the introduced method if the runtime class was woven."** No. The compile-time view/toolchain must be compatible.
 
-**“`equals` sẽ tự khiến proxy và target có identity giống nhau.”** Không. Toán tử `==` chỉ so references; equality policy phải được thiết kế.
+**"`equals` will automatically make proxy and target have the same identity."** No. The `==` operator only compares references; an equality policy must be designed.
 
-**“State per-target mặc nhiên thread-safe.”** Không. Cùng target có thể nhận nhiều concurrent calls.
+**"Per-target state is inherently thread-safe."** No. The same target can receive multiple concurrent calls.
 
-**“Introduction không ảnh hưởng serialization.”** Không được giả định. New fields/getters và proxy graph có thể đổi schema hoặc serialization behavior.
+**"Introduction does not affect serialization."** Never assume that. New fields/getters and proxy graphs can alter schemas or serialization behavior.
 
-**“Không có read/write mới của field nên privacy không đổi.”** Sai. Public introduced API có thể làm lộ capabilities hoặc dữ liệu trước đó không truy cập được.
+**"Without new field reads/writes, privacy does not change."** False. Public introduced APIs can expose previously inaccessible capabilities or data.
 
-**“Thêm cấu trúc giúp mọi self-call đi qua advice.”** Không. Interception path vẫn tùy proxy/weaving semantics.
+**"Adding structure makes all self-calls go through advice."** No. Interception paths still depend on proxy/weaving semantics.
 
-**“Tool biến đổi class đã load tùy ý.”** Không. Class redefinition/structural changes chịu giới hạn JVM và tool.
+**"Tools transform already-loaded classes arbitrarily."** No. Class redefinition/structural changes are constrained by the JVM and tools.
 
-**“Một test proxy demo chứng minh mọi weaving engine giống vậy.”** Không. Chỉ kết luận trong mô hình được test.
+**"One proxy demo test proves all weaving engines work the same way."** No. Conclude only within the tested model.
 
-## 21. Bài tập vận dụng và đáp án
+## 21. Practice exercises and answers
 
-### Câu 1 — Proxy hay target được thay?
+### Question 1 — Is the proxy or the target modified?
 
-`Reader target` không implements `Tagged`, `Reader proxy` được tạo với cả `Reader` và `Tagged`. Kết quả `proxy instanceof Tagged` true cho biết gì?
+`Reader target` does not implement `Tagged`, `Reader proxy` is created with both `Reader` and `Tagged`. What does `proxy instanceof Tagged` returning true tell us?
 
-**Đáp án:** Proxy object có capability `Tagged`. Không thể kết luận target class đã có interface đó.
+**Answer:** The proxy object has the `Tagged` capability. You cannot conclude that the target class gained that interface.
 
-### Câu 2 — Hai proxies cùng target
+### Question 2 — Two proxies, same target
 
-P1 và P2 cùng delegate vào T, mỗi handler có field `tag` riêng. P1 set `"A"`, P2 set `"B"`. Tag nào thuộc T?
+P1 and P2 both delegate to T, each handler having its own `tag` field. P1 sets `"A"`, P2 sets `"B"`. Which tag belongs to T?
 
-**Đáp án:** Theo mô hình ấy không có field tag trên T; P1/P2 giữ state riêng. Muốn per-target tag phải đổi owner/association.
+**Answer:** Under that model, there is no tag field on T; P1/P2 hold separate state. To have a per-target tag, change the owner/association.
 
-### Câu 3 — Final target
+### Question 3 — Final target
 
-`final class ReadOnlyStore implements Store`. Có thể tạo JDK interface proxy implements `Store` và `Tagged` không?
+`final class ReadOnlyStore implements Store`. Can a JDK interface proxy implementing `Store` and `Tagged` be created?
 
-**Đáp án:** Có thể nếu các interfaces bình thường hợp lệ cho proxy và loader/visibility phù hợp. Final ngăn subclass của `ReadOnlyStore`, không ngăn object wrapper implement interfaces độc lập.
+**Answer:** Yes, if normal interfaces are valid for proxying and loader/visibility match. `final` prevents subclassing `ReadOnlyStore`, not creating a wrapper object implementing independent interfaces.
 
-### Câu 4 — Method conflict
+### Question 4 — Method conflict
 
-Target đã có `status()`; một aspect introduce method cùng signature nhưng nghĩa khác. Có được tự chọn implementation theo alphabet không?
+The target already has `status()`; an aspect introduces a method with the same signature but different meaning. Can an implementation be chosen automatically in alphabetical order?
 
-**Đáp án:** Không nên. Cần conflict rule được công cụ hỗ trợ, ưu tiên fail fast/đổi API khi không thể xác định ngữ nghĩa.
+**Answer:** No. Tool-supported conflict rules are required, preferring fail-fast/API renaming when semantics cannot be determined.
 
-### Câu 5 — Field location
+### Question 5 — Field location
 
-`target.getClass().getDeclaredFields()` không thấy `tag` nhưng `((Tagged)proxy).tag()` trả được. Có mâu thuẫn không?
+`target.getClass().getDeclaredFields()` does not see `tag`, yet `((Tagged)proxy).tag()` returns it. Is this a contradiction?
 
-**Đáp án:** Không. Handler/registry có thể giữ tag mà target class không có field mới.
+**Answer:** No. The handler/registry can hold the tag without the target class having a new field.
 
-### Câu 6 — Compile-time vs runtime
+### Question 6 — Compile-time vs runtime
 
-Client `new Target().tag()` không compile trong javac thông thường, nhưng bản binary được weave ở runtime có `tag`. Vì sao?
+Client `new Target().tag()` fails to compile in standard `javac`, yet the runtime woven binary has `tag`. Why?
 
-**Đáp án:** Compiler không có declaration trong compile-time type view. Cần toolchain/artifact compile tương thích nếu muốn gọi method bằng static typing.
+**Answer:** The compiler lacks the declaration in its compile-time type view. A compatible toolchain/compiled artifact is required if calling the method with static typing.
 
-### Câu 7 — Generic name clash
+### Question 7 — Generic name clash
 
-Một class có hai methods `process(List<String>)` và `process(List<Integer>)`. Vì sao introduction đó không hợp lệ trong cùng Java class?
+A class has two methods `process(List<String>)` and `process(List<Integer>)`. Why is that introduction invalid within the same Java class?
 
-**Đáp án:** Hai signatures có cùng erasure `process(List)`, tạo name clash.
+**Answer:** Both signatures have the same erasure `process(List)`, creating a name clash.
 
-### Câu 8 — State concurrency
+### Question 8 — State concurrency
 
-Một introduced field đếm updates bằng `count++`, cùng target được 100 threads gọi. Có đảm bảo count tăng 100 không?
+An introduced field counts updates with `count++`, and the same target is called by 100 threads. Is the count guaranteed to reach 100?
 
-**Đáp án:** Không; cần atomic/synchronization phù hợp. Introduction không tự đem lại thread safety.
+**Answer:** No; appropriate atomics/synchronization are needed. Introduction does not automatically provide thread safety.
 
-### Câu 9 — Security
+### Question 9 — Security
 
-Một aspect introduce public method `resetState()` cho mọi domain object. Rủi ro?
+An aspect introduces a public `resetState()` method onto every domain object. What is the risk?
 
-**Đáp án:** Tăng attack surface; caller có capability có thể phá invariant nếu method không có authorization/validation. Phải xác định trusted boundary.
+**Answer:** Increases attack surface; callers holding the capability could break invariants if the method lacks authorization/validation. Trusted boundaries must be defined.
 
-### Câu 10 — Binary mismatch
+### Question 10 — Binary mismatch
 
-Client compile với class artifact đã weave có method `tag`, production lại load bản chưa weave. Điều gì có thể xảy ra?
+A client compiles against a woven class artifact having `tag`, while production loads the unwoven version. What can happen?
 
-**Đáp án:** Tùy call site, có thể lỗi linkage như `NoSuchMethodError` hoặc lỗi khác. Cần đồng bộ compile/runtime artifacts.
+**Answer:** Depending on the call site, linkage errors such as `NoSuchMethodError` or other failures can occur. Compile/runtime artifacts must be synchronized.
 
-### Câu 11 — Serialization
+### Question 11 — Serialization
 
-Sau khi introduce field `lastAuditId` vào binary target, dữ liệu serialized cũ có thể cần xử lý gì?
+After introducing the `lastAuditId` field into the binary target, what might old serialized data need?
 
-**Đáp án:** Cần kiểm default/migration/schema/compatibility theo serialization mechanism, không giả định mọi round-trip giữ contract.
+**Answer:** Defaults/migration/schema/compatibility must be checked per the serialization mechanism; do not assume every round-trip preserves the contract.
 
-### Câu 12 — Mixin với async
+### Question 12 — Mixin with async
 
-Một introduced method `fetchAsync()` dùng future, advice quanh nó đóng resource ngay khi method return handle. Có đúng không?
+An introduced method `fetchAsync()` uses a future, and advice around it closes the resource as soon as the method returns the handle. Is that right?
 
-**Đáp án:** Chưa chắc. Task có thể còn pending; resource lifecycle phải theo hợp đồng completion/ownership, không chỉ method return.
+**Answer:** Not necessarily. The task may still be pending; resource lifecycle must follow the completion/ownership contract, not just method return.
 
-### Câu 13 — API hay introduction
+### Question 13 — API vs introduction
 
-Chỉ có một class cần thêm method `tag()` đơn giản, source có thể sửa. Nên nhất thiết dùng structural AOP?
+Only one class needs a simple `tag()` method, and its source can be edited. Should structural AOP necessarily be used?
 
-**Đáp án:** Không. Mở rộng trực tiếp class hoặc dùng decorator có thể đơn giản, rõ type hơn và ít ràng buộc toolchain.
+**Answer:** No. Extending the class directly or using a decorator can be simpler, clearer in typing, and carry fewer toolchain constraints.
 
-### Câu 14 — Reflection metadata
+### Question 14 — Reflection metadata
 
-Một proxy implements interface `Tagged` có annotation trên method `tag`, nhưng matcher chỉ đọc annotations từ target implementation class. Có chắc matcher thấy không?
+A proxy implements the `Tagged` interface which has an annotation on the `tag` method, but a matcher only reads annotations from the target implementation class. Is the matcher guaranteed to see it?
 
-**Đáp án:** Không. Metadata lookup site và annotation retention/merging policy phải được xác định rõ.
+**Answer:** No. Metadata lookup sites and annotation retention/merging policies must be clearly defined.
 
-## 22. Checklist trước khi bật một structural introduction
+## 22. Checklist before enabling a structural introduction
 
-1. **Mục tiêu:** Thêm behavior tại join point hay thực sự cần thay đổi type shape?
-2. **Nơi áp dụng:** Proxy, subclass generated, decorator, source hay bytecode weaving?
-3. **Capability của tool:** Có hỗ trợ thêm method, field, interface hoặc parent relation đúng yêu cầu?
-4. **Target identity:** Object nào có capability, wrapper hay target gốc?
-5. **Compile view:** Compiler client có thấy introduced members không?
-6. **Runtime artifact:** Production nạp đúng transformed class không?
+1. **Goal:** Adding behavior at join points, or genuinely needing to alter type shape?
+2. **Where applied:** Proxy, generated subclass, decorator, source, or bytecode weaving?
+3. **Tool capability:** Does it support adding methods, fields, interfaces, or parent relations as required?
+4. **Target identity:** Which object has the capability, wrapper or original target?
+5. **Compile view:** Does the client compiler see the introduced members?
+6. **Runtime artifact:** Does production load the right transformed class?
 7. **Type rules:** Final, record, sealed, visibility, constructors, generics/erasure?
-8. **Conflict:** Duplicate methods/fields, default methods, bridge/overload resolution?
-9. **Implementation:** Tất cả abstract interface methods được implement/delegate đúng?
-10. **State owner:** Field/state nằm ở target, proxy, mixin hay registry?
-11. **Initialization:** Giá trị mặc định/invariant đúng từ trước invocation đầu?
-12. **Thread safety:** Per-target/per-proxy state có concurrent reads/writes không?
-13. **Lifecycle:** Ai close/unregister/remove, khi nào target/proxy/module shutdown?
-14. **Security:** New methods có làm lộ operation/dữ liệu không?
-15. **Existing contract:** Original return/error/side effects có giữ?
-16. **New contract:** Introduced API có tài liệu, nullability, failure semantics?
-17. **Equality:** Identity, equals/hashCode/toString có chính sách?
-18. **Reflection:** Annotations, declared methods/fields và classloader đúng?
+8. **Conflicts:** Duplicate methods/fields, default methods, bridge/overload resolution?
+9. **Implementation:** Are all abstract interface methods implemented/delegated properly?
+10. **State owner:** Does the field/state live on target, proxy, mixin, or registry?
+11. **Initialization:** Are default values/invariants valid before the first invocation?
+12. **Thread safety:** Does per-target/per-proxy state have concurrent reads/writes?
+13. **Lifecycle:** Who closes/unregisters/removes when target/proxy/module shuts down?
+14. **Security:** Do new methods expose operations/data?
+15. **Existing contract:** Are original return/error/side effects preserved?
+16. **New contract:** Does the introduced API have documentation, nullability, failure semantics?
+17. **Equality:** Is there a policy for identity, `equals`/`hashCode`/`toString`?
+18. **Reflection:** Are annotations, declared methods/fields, and classloaders right?
 19. **Serialization:** Schema, version, round-trip/migration?
-20. **AOP coverage:** New methods có được những advice khác quan sát nếu cần?
-21. **Ordering:** Structural conflicts và advice precedence có chính sách riêng?
-22. **Async:** Introduced API trả futures/streams có giữ lifecycle?
-23. **Testing:** Có build+runtime integration tests, positive và negative paths?
-24. **Rollback:** Có thể tắt introduction mà không làm client binary phụ thuộc member mới lỗi?
-25. **Maintainability:** Lợi ích crosscutting có lớn hơn complexity toolchain/debug không?
+20. **AOP coverage:** Are new methods observed by other advice if needed?
+21. **Ordering:** Do structural conflicts and advice precedence have separate policies?
+22. **Async:** Do introduced APIs returning futures/streams preserve lifecycles?
+23. **Testing:** Are there build+runtime integration tests, positive and negative paths?
+24. **Rollback:** Can the introduction be turned off without breaking client binaries that depend on the new member?
+25. **Maintainability:** Does the crosscutting benefit outweigh toolchain/debugging complexity?
 
-## Kết luận
+## Conclusion
 
-**Bổ sung phương thức, thuộc tính hoặc giao diện** là một hình thức **thay đổi cấu trúc** trong những mô hình AOP có hỗ trợ introduction/inter-type declarations. Nhưng “có thêm khả năng” có nhiều mức: **proxy implement interface mới**, **subclass/generated wrapper có members mới**, hoặc **class artifact thật sự được biến đổi bằng weaving**. Các mức ấy không tương đương về `getClass()`, reflection, casts, binary compatibility, initialization và ownership.
+**Adding methods, properties, or interfaces** is a form of **structural change** in AOP models that support introductions/inter-type declarations. However, "gaining capabilities" has multiple levels: **a proxy implementing a new interface**, **a subclass/generated wrapper with new members**, or **a class artifact genuinely transformed by weaving**. Those levels are not equivalent regarding `getClass()`, reflection, casts, binary compatibility, initialization, and ownership.
 
-Một thiết kế tốt xác định rõ **công cụ hỗ trợ loại thay đổi nào**, đối tượng nào sở hữu members/state mới, compiler và runtime có nhìn cùng type definition không, cách xử lý conflict/erasure/inheritance ra sao, và liệu các methods mới có bảo toàn hợp đồng, bảo mật, thread safety và lifecycle không. Ví dụ Java 17 cho thấy interface introduction bằng JDK proxy rất hữu ích khi chỉ cần mở rộng capability của wrapper, nhưng **không được gọi nhầm thành field/method được chèn vào target gốc**. Khi nhu cầu chỉ là một extension nhỏ, class/interface bình thường hoặc composition có thể đơn giản hơn; khi nhiều types thật sự cần một structural concern chung, introduction là công cụ mạnh nếu **được hỗ trợ, khai báo rõ và kiểm thử trên artifact cuối cùng**.
+A good design clearly establishes **what kinds of changes the tool supports**, which object owns the new members/state, whether the compiler and runtime see the same type definition, how conflicts/erasure/inheritance are handled, and whether new methods preserve contracts, security, thread safety, and lifecycles. The Java 17 example shows that interface introduction via JDK proxy is very useful when only extending a wrapper's capability is needed, but **must not be mislabeled as a field/method injected into the original target**. When the need is only a small extension, a normal class/interface or composition can be simpler; when many types truly need a shared structural concern, introduction is a powerful tool if **supported, clearly declared, and tested on the final artifact**.

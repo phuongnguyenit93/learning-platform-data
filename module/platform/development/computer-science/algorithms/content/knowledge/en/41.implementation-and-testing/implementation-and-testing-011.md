@@ -1,39 +1,39 @@
-# Kiểm thử tính chất và quan hệ biến đổi bảo toàn đáp án
+# Property-Based Testing and Answer-Preserving Transformations
 
-**Chủ đề:** Computer Science Algorithms · Cài đặt và kiểm thử
+**Topic:** Computer Science Algorithms · Implementation and Testing
 
-## 1. Kiểm thử thuật toán không chỉ là so một đáp án mẫu
+## 1. Testing Algorithms Is More Than Checking One Sample Output
 
-Giả sử một hàm nhận mảng số nguyên và trả về độ dài **dãy con tăng nghiêm ngặt dài nhất** (strict Longest Increasing Subsequence, LIS). Với mảng:
+Suppose a function takes an integer array and returns the length of its **longest strictly increasing subsequence** (strict Longest Increasing Subsequence, LIS). For the array:
 
 ~~~text
 [3, 1, 2, 2, 5, 4]
 ~~~
 
-đáp án đúng là 3, ví dụ chọn dãy con [1,2,5] hoặc [1,2,4]. Một unit test so kết quả với 3 là cần thiết nhưng chưa đủ. Chương trình còn phải xử lý mảng rỗng, một phần tử, nhiều giá trị bằng nhau, âm/dương, các dữ liệu ở biên kiểu số, dãy tăng/giảm và nhiều trường hợp ngoài những ví dụ được viết tay.
+the right answer is 3, e.g., `[1,2,5]` or `[1,2,4]`. A unit test checking against 3 is necessary yet insufficient. The program must also handle empty arrays, singletons, repeated values, negative/positive numbers, numeric type limits, ascending/descending sequences, and cases well beyond handwritten examples.
 
-Một vấn đề khác là **oracle problem**: khi input có hàng triệu phần tử, ta có thể chạy thuật toán nhanh nhưng không đủ khả năng tính một expected output độc lập cho mỗi dữ liệu thật. Nếu chỉ so kết quả với chính nó, một lỗi nhất quán có thể đi qua tất cả test.
+Another challenge is the **oracle problem**: on inputs of millions of elements, a fast algorithm runs easily, yet computing an independent expected output for every real input is infeasible. Comparing a program only against itself lets a consistent bug pass every test.
 
-Trong nhóm **Cài đặt và kiểm thử**, ba ý tưởng quan trọng là:
-1. **Kiểm thử tính chất (property-based testing):** phát biểu những bất biến phải đúng cho mọi input hợp lệ, sinh nhiều input để kiểm chúng.
-2. **Kiểm thử quan hệ biến đổi (metamorphic testing):** từ input x tạo input mới T(x), rồi kiểm quan hệ toán học bắt buộc giữa f(x) và f(T(x)).
-3. **Kiểm thử đối chiếu (differential testing):** trên input nhỏ, so thuật toán nhanh với một oracle tham chiếu độc lập, thường chậm hơn nhưng dễ kiểm chứng.
+In **Implementation and Testing**, three key ideas are:
+1. **Property-based testing:** state invariants that must hold across all valid inputs and generate diverse inputs to verify them.
+2. **Metamorphic testing:** transform input x into T(x), then check the required mathematical relationship between f(x) and f(T(x)).
+3. **Differential testing:** on small inputs, compare a fast algorithm against an independent reference oracle, typically slower yet easy to verify.
 
-Bài này tập trung vào những phép biến đổi **bảo toàn đáp án**, đồng thời phân biệt chúng với phép biến đổi làm đáp án **thay đổi theo quy luật xác định**. Mọi quan hệ được dùng đều cần **chứng minh và tiền điều kiện**; nếu viết một quan hệ sai, test có thể báo lỗi cho một thuật toán hoàn toàn đúng.
+This lesson focuses on **answer-preserving** transformations while distinguishing them from transformations that **shift the answer predictably**. Every relation used needs a **proof and preconditions**; writing a false relation causes tests to reject a completely correct algorithm.
 
-## 2. Bốn kiểu test và vai trò của mỗi kiểu
+## 2. Four Test Styles and Their Roles
 
-### 2.1. Unit test với đáp án đã biết
+### 2.1. Unit Tests with Known Expected Outputs
 
-Một test truyền thống là một cặp input/expected:
+A traditional test is an input/expected pair:
 
 \[
 f(x)=y.
 \]
 
-Ví dụ strict LIS:
+Strict LIS examples:
 
-| Input | Đáp án |
+| Input | Answer |
 |---|---:|
 | [] | 0 |
 | [7] | 1 |
@@ -42,110 +42,110 @@ Ví dụ strict LIS:
 | [4,3,2,1] | 1 |
 | [3,1,2,2,5,4] | 3 |
 
-Tác dụng: dễ hiểu, tái lập, tốt cho hồi quy. Hạn chế: số ví dụ được chuẩn bị thủ công thường rất nhỏ so với miền input.
+Strengths: clear, deterministic, great for regressions. Limitation: handwritten examples cover a tiny fraction of the input domain.
 
-### 2.2. Property-based testing
+### 2.2. Property-Based Testing
 
-Một **property** là một mệnh đề phải đúng với một lớp input. Với strict LIS L(a):
+A **property** is a predicate that must hold for an entire class of inputs. For strict LIS L(a):
 
 - \(0\le L(a)\le |a|\).
-- Nếu a rỗng, L(a)=0.
-- Nếu a không rỗng, L(a)≥1.
-- L(a) không lớn hơn số giá trị khác nhau.
-- Nếu a tăng nghiêm ngặt, L(a)=|a|.
-- Nếu a không tăng, L(a)=1 khi a không rỗng.
+- If a is empty, L(a)=0.
+- If a is nonempty, L(a)≥1.
+- L(a) never exceeds the number of distinct values.
+- If a is strictly increasing, L(a)=|a|.
+- If a is nonincreasing and nonempty, L(a)=1.
 
-Bộ kiểm thử sinh nhiều mảng và thực hiện assertions trên những mệnh đề đó. Một bộ sinh tốt không chỉ dùng số ngẫu nhiên lớn; nó phải có input rỗng, nhiều giá trị bằng nhau, nhiều số âm, các độ dài sát ranh giới, mảng đã sorted và reverse-sorted.
+Test suites generate many arrays and assert these predicates. Good generators go beyond large random integers: they emit empty arrays, heavy duplicates, negative numbers, boundary lengths, sorted arrays, and reverse-sorted arrays.
 
-**Đơn thuần sinh dữ liệu rồi in kết quả không phải kiểm thử tính chất.** Test chỉ có giá trị khi biết phải assert điều gì.
+**Simply generating data and printing outputs is not property-based testing.** A test adds value only when you know what to assert.
 
-### 2.3. Differential testing
+### 2.3. Differential Testing
 
-Tạo hai lời giải độc lập cho **cùng một đặc tả**:
-- Bản nhanh strict LIS O(n log n) bằng mảng tails và lower_bound.
-- Bản đơn giản strict LIS O(n²) bằng quy hoạch động dp[i].
+Build two independent solutions for **the exact same specification**:
+- Fast strict LIS in O(n log n) using a `tails` array and `lower_bound`.
+- Simple strict LIS in O(n²) using `dp[i]` dynamic programming.
 
-Với input nhỏ, nếu hai đáp án khác nhau, ta có phản ví dụ cần điều tra. Một oracle độc lập nên sử dụng ý tưởng khác thuật toán được kiểm: viết hai bản giống hệt logic và lỗi chỉ tạo **cảm giác an toàn giả**.
+On small inputs, any discrepancy yields a counterexample to investigate. An independent oracle should rely on a different algorithmic idea from the code under test: two implementations sharing the same logic and bug create only **a false sense of safety**.
 
-Differential testing không phải chứng minh hình thức; cả hai thuật toán vẫn có thể cùng mắc một bug hoặc áp dụng khác đặc tả. Vì vậy cần kết hợp chứng minh, unit tests và các quan hệ biến đổi.
+Differential testing is not a formal proof; both algorithms could still share a bug or follow a wrong spec. Combine proofs, unit tests, and metamorphic relations.
 
-### 2.4. Metamorphic testing
+### 2.4. Metamorphic Testing
 
-Khi khó biết y chính xác, thay vì chỉ hỏi “f(x)=bao nhiêu?”, ta hỏi:
+When exact y is hard to compute, instead of asking only "what does f(x) equal?", ask:
 
-> Khi biến x thành T(x), đầu ra mới **bắt buộc** liên hệ thế nào với đầu ra cũ?
+> After transforming x into T(x), how **must** the new output relate to the old output?
 
-Một quan hệ biến đổi tổng quát là:
+A general metamorphic relation has the form:
 
 \[
 P(x)\Longrightarrow
 R(x,T(x),f(x),f(T(x))),
 \]
 
-với:
-- P là tiền điều kiện để biến đổi hợp lệ.
-- T là phép biến đổi input.
-- f là hàm cần test.
-- R là điều kiện bắt buộc giữa input/output trước và sau.
+where:
+- P is the precondition making the transformation valid.
+- T is the input transformation.
+- f is the function under test.
+- R is the required relation between original and transformed inputs/outputs.
 
-Hai dạng quan trọng:
+Two major forms:
 
-**Bảo toàn đáp án:**
+**Answer-preserving:**
 
 \[
 \boxed{f(T(x))=f(x).}
 \]
 
-**Đáp án thay đổi có thể dự đoán:**
+**Predictably changing answer:**
 
 \[
 \boxed{f(T(x))=g(f(x)).}
 \]
 
-Không phải mọi metamorphic relation đều bất biến. Đôi khi đáp án phải tăng đúng một, nhân theo một hệ số, biến đổi nhãn hoặc thỏa một bất đẳng thức. Ngược lại, một quan hệ “tưởng đúng” nhưng chưa chứng minh có thể là **lỗi của test**.
+Not every metamorphic relation is an invariance. Sometimes the output must increment by one, scale by a factor, relabel identifiers, or satisfy an inequality. Conversely, an unproved "plausible-looking" relation can be **a bug in the test itself**.
 
-## 3. Đặc tả của bài toán minh họa: strict LIS
+## 3. Specification of the Running Example: Strict LIS
 
-Cho dãy \(a[0],\ldots,a[n-1]\). Ta cần chọn các chỉ số:
+Given sequence \(a[0],\ldots,a[n-1]\), choose indices:
 
 \[
 0\le i_1<i_2<\cdots<i_k<n
 \]
 
-với:
+such that:
 
 \[
 a[i_1]<a[i_2]<\cdots<a[i_k],
 \]
 
-sao cho k lớn nhất. Gọi đáp án là L(a); nếu n=0 thì L(a)=0.
+maximizing k. Let the answer be L(a); if n=0, L(a)=0.
 
-**Dãy con (subsequence) không phải đoạn con (subarray):**
-- Subsequence giữ nguyên thứ tự nhưng được phép bỏ vị trí.
-- Subarray phải có vị trí liên tiếp.
-- Strict tăng dùng **<**, không phải ≤.
-- Dãy con không giảm cho phép các phần tử bằng nhau, là bài toán khác.
+**Subsequence is not subarray:**
+- A subsequence preserves relative order while allowing skipped positions.
+- A subarray requires contiguous positions.
+- Strictly increasing uses **`<`**, not ≤.
+- Longest nondecreasing subsequence allows equal elements and is a different problem.
 
-Ví dụ:
+Example:
 
 ~~~text
 Input:     [3, 1, 2, 2, 5, 4]
 Valid LIS: [1, 2, 5]   (length 3)
 Valid LIS: [1, 2, 4]   (length 3)
-Invalid:   [1, 2, 2, 5]  vì 2 không nhỏ hơn 2
+Invalid:   [1, 2, 2, 5]  because 2 is not < 2
 ~~~
 
-### 3.1. Thuật toán nhanh O(n log n)
+### 3.1. Fast O(n log n) Algorithm
 
-Duy trì tails[len−1] là giá trị kết thúc **nhỏ nhất có thể** của một dãy con tăng nghiêm ngặt độ dài len trong tiền tố đã duyệt.
+Maintain `tails[len−1]` as the **smallest possible ending value** of a strictly increasing subsequence of length `len` in the processed prefix.
 
-Với mỗi x:
-1. Binary search **vị trí đầu tiên** tails[pos]≥x, gọi là lower_bound.
-2. Gán tails[pos]=x.
-3. Nếu pos bằng size hiện tại thì tăng size.
-4. Sau khi duyệt mọi x, trả size.
+For each x:
+1. Binary search for the **first position** `tails[pos]≥x` (`lower_bound`).
+2. Assign `tails[pos]=x`.
+3. If `pos` equals the current `size`, increment `size`.
+4. After scanning all elements, return `size`.
 
-Tails là bảng các **giá trị kết thúc tối ưu** theo độ dài, không nhất thiết chính là một subsequence dài nhất trong input.
+`tails` stores optimal **ending values** by length; it is not necessarily an actual longest subsequence of the input.
 
 ~~~text
 strict LIS:
@@ -155,90 +155,90 @@ strict LIS:
       hi = mid
 ~~~
 
-Dấu so sánh rất quan trọng. Nếu thay bằng tails[mid]≤x, chương trình chuyển thành **longest non-decreasing subsequence**; trên [1,1] nó trả 2 thay vì strict LIS bằng 1.
+The comparison sign is critical. Changing it to `tails[mid]≤x` turns the algorithm into **longest nondecreasing subsequence**; on `[1,1]` it returns 2 instead of strict LIS 1.
 
-### 3.2. Oracle chậm O(n²) độc lập
+### 3.2. Independent Slow O(n²) Oracle
 
-Đặt dp[i] là độ dài strict LIS **kết thúc tại i**:
+Let `dp[i]` be the length of the strict LIS **ending at i**:
 
 \[
 dp[i]=1+
 \max_{\substack{j<i\\a[j]<a[i]}}dp[j],
 \]
 
-với max của tập rỗng bằng 0. Đáp án là \(\max_i dp[i]\), riêng mảng rỗng trả 0.
+with max of an empty set equal to 0. The answer is \(\max_i dp[i]\), returning 0 on an empty array.
 
-Oracle dùng hai vòng lặp và điều kiện so sánh trực tiếp, không dùng binary search. Nó đơn giản để kiểm trên n nhỏ nhưng không nên chạy trên dữ liệu quá lớn trong pipeline production.
+The oracle uses two nested loops and direct comparison, without binary search or `tails`. It is straightforward to audit on small n, though unsuited for huge production inputs.
 
-## 4. Quan hệ biến đổi thứ nhất: dịch mọi giá trị cùng một hằng số
+## 4. First Transformation: Shifting Every Value by a Constant
 
-Định nghĩa:
+Define:
 
 \[
 T_c(a)=[a_0+c,a_1+c,\ldots,a_{n-1}+c].
 \]
 
-Nếu các phép cộng **không overflow** và cùng kiểu thứ tự:
+Provided additions **do not overflow** and preserve type ordering:
 
 \[
 a_i<a_j\iff a_i+c<a_j+c.
 \]
 
-Vì mọi cặp giá trị giữ quan hệ < và các vị trí không đổi, tập các subsequence tăng hợp lệ giữ nguyên. Do đó:
+Because every pair preserves `<` and indices stay fixed, the set of valid strictly increasing subsequences is unchanged. Therefore:
 
 \[
 \boxed{L(T_c(a))=L(a).}
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
 Original: [3, 1, 2, 2, 5, 4]         LIS = 3
 Add +10:  [13, 11, 12, 12, 15, 14]  LIS = 3
 ~~~
 
-**Tiền điều kiện không được bỏ:** nếu int overflow, thứ tự có thể bị đảo. Trong Java, Math.addExact phát hiện overflow và test phải phân biệt “transform không hợp lệ” với “thuật toán tính sai”. Cộng những offset khác nhau theo vị trí **không** có bảo đảm tương tự.
+**Do not drop the precondition:** if `int` overflows, order can invert. In Java, `Math.addExact` catches overflow so tests distinguish an "invalid transformation" from an "algorithm bug." Adding position-dependent offsets offers **no** such guarantee.
 
-## 5. Quan hệ thứ hai: phép affine có hệ số dương
+## 5. Second Transformation: Positive Affine Scaling
 
-Với k>0, b bất kỳ:
+For k>0 and arbitrary b:
 
 \[
 T(a_i)=k\,a_i+b.
 \]
 
-Khi số học biểu diễn chính xác:
+When arithmetic is exact without overflow:
 
 \[
 a_i<a_j\iff ka_i+b<ka_j+b.
 \]
 
-Nên:
+Hence:
 
 \[
 \boxed{L([ka_i+b]_i)=L(a)}.
 \]
 
-Demo dùng k=3, b=7:
+Demo uses k=3, b=7:
 
 ~~~text
 Original: [3, 1, 2, 2, 5, 4]       LIS = 3
 3x + 7:   [16, 10, 13, 13, 22, 19] LIS = 3
 ~~~
 
-Tổng quát, mọi ánh xạ **tăng nghiêm ngặt** trên tập giá trị của input đều bảo toàn strict LIS length.
+In general, any **strictly increasing** map on the input's value set preserves strict LIS length.
 
-Những trường hợp không thể tự suy rộng:
-- k=0 làm mọi giá trị bằng nhau, nên mảng không rỗng có strict LIS length 1.
-- k<0 đảo chiều so sánh, có thể thay LIS length.
-- Làm tròn hoặc ép kiểu có thể biến hai giá trị khác nhau thành bằng nhau.
-- Arithmetic overflow làm hỏng phép biến đổi.
+Cases that fail to generalize:
+- k=0 makes all values equal, collapsing any nonempty array to strict LIS length 1.
+- k<0 reverses comparisons, changing LIS length.
+- Rounding or truncation can collapse distinct values to equal ones.
+- Arithmetic overflow breaks the transformation.
 
-Phản ví dụ cho hệ số âm: [1,2,3] có LIS length 3; [-1,-2,-3] có LIS length 1. **Không được dùng negative scaling như một phép bảo toàn LIS.**
+Counterexample for negative scaling: `[1,2,3]` has LIS length 3; `[-1,-2,-3]` has LIS length 1. **Never use negative scaling as an LIS-preserving transformation.**
 
-## 6. Quan hệ thứ ba: nén tọa độ bảo toàn thứ tự
+## 6. Third Transformation: Order-Preserving Coordinate Compression
 
-**Coordinate compression** ánh xạ các giá trị phân biệt theo thứ tự tăng thành các thứ hạng 0,1,2,...
+**Coordinate compression** maps distinct values in ascending order to ranks 0,1,2,...
 
 ~~~text
 Original:          [3, 1, 2, 2, 5, 4]
@@ -247,41 +247,41 @@ Compressed ranks:  [2, 0, 1, 1, 4, 3]
 LIS length: 3 -> 3
 ~~~
 
-Vì các giá trị bằng nhau nhận cùng rank và thứ tự của các giá trị khác nhau được giữ:
+Since equal values receive equal ranks and relative order of distinct values is preserved:
 
 \[
 a_i<a_j\iff rank(a_i)<rank(a_j).
 \]
 
-Suy ra:
+Thus:
 
 \[
 \boxed{L(compress(a))=L(a).}
 \]
 
-Quan hệ này kiểm liệu implementation có phụ thuộc sai vào giá trị tuyệt đối, dấu hay khoảng cách giữa các khóa không. Nó cũng giúp rút một input lớn về các giá trị nhỏ dễ đọc **mà vẫn bảo toàn cấu trúc so sánh**.
+This checks whether the implementation mistakenly depends on absolute values, signs, or gaps between keys. It also reduces huge inputs to small readable values **while preserving comparison structure**.
 
-Cần phân biệt:
-- Xếp hạng theo **giá trị**: đúng.
-- Gán rank theo **thứ tự xuất hiện đầu tiên**: không nhất thiết bảo toàn <.
-- Gán rank riêng cho hai giá trị bằng nhau: làm hỏng strict relation.
+Distinguish carefully:
+- Ranking by **sorted value**: valid.
+- Assigning ranks by **first-appearance order**: does not preserve `<`.
+- Assigning distinct ranks to equal values: breaks strict inequality semantics.
 
-## 7. Quan hệ thứ tư: nhân đôi từng phần tử ngay cạnh nó
+## 7. Fourth Transformation: Adjacent Element Duplication
 
-Tạo:
+Construct:
 
 \[
 duplicateAdjacent(a)=
 [a_0,a_0,a_1,a_1,\ldots,a_{n-1},a_{n-1}].
 \]
 
-Với strict LIS:
+For strict LIS:
 
 \[
 \boxed{L(duplicateAdjacent(a))=L(a).}
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
 Original: [3, 1, 2, 2, 5, 4]
@@ -289,116 +289,116 @@ Doubled:  [3, 3, 1, 1, 2, 2, 2, 2, 5, 5, 4, 4]
 Length:   3 -> 3
 ~~~
 
-### 7.1. Chứng minh bằng hai bất đẳng thức
+### 7.1. Proof via Two Inequalities
 
-**Cận dưới:** lấy một bản sao của mỗi vị trí được chọn trong bất kỳ strict LIS nào của dãy gốc. Chúng vẫn xuất hiện đúng thứ tự và có cùng giá trị, nên:
+**Lower bound:** pick one copy of each index chosen in any strict LIS of the original array. They stay in the same relative order with identical values, so:
 
 \[
 L(new)\ge L(old).
 \]
 
-**Cận trên:** trong một subsequence tăng nghiêm ngặt của dãy mới, không thể chọn cả hai bản sao bằng nhau của cùng một vị trí. Thay các bản sao được chọn bằng index gốc tạo một subsequence tăng nghiêm ngặt của dãy gốc có cùng độ dài. Do đó:
+**Upper bound:** in any strictly increasing subsequence of the doubled array, at most one of the two equal copies from any original position can be chosen. Replacing each chosen copy with its original index produces a strictly increasing subsequence of the original array of equal length. Hence:
 
 \[
 L(new)\le L(old).
 \]
 
-Hai cận suy ra bằng nhau.
+Both inequalities imply equality.
 
-**Quan hệ này đặc biệt hữu ích để bắt nhầm strict LIS với non-decreasing LIS**, vì thuật toán non-decreasing có thể dùng cả hai giá trị bằng nhau và kéo dài đáp án.
+**This relation is especially effective at catching strict LIS vs. nondecreasing LIS confusion**, because a nondecreasing implementation can pick both equal copies and inflate the answer.
 
-Không suy rộng rằng **mọi phép chèn** đều bảo toàn LIS. Ví dụ [1,3] có LIS2, chèn 2 giữa thành [1,2,3] có LIS3.
+Do not generalize to **arbitrary insertions**. For instance, `[1,3]` has LIS 2; inserting 2 between them gives `[1,2,3]` with LIS 3.
 
-## 8. Quan hệ thứ năm: thêm một giá trị nhỏ nhất ở đầu
+## 8. Fifth Transformation: Prepending a Strict Minimum
 
-Nếu a không rỗng, chọn z<min(a). Tạo:
+If `a` is nonempty, choose z<min(a) and form:
 
 \[
 T_{\mathrm{left}}(a)=[z]\mathbin{+\!\!+}a.
 \]
 
-Mọi strict LIS của a có thể được mở rộng bằng z ở đầu, nên L(new)≥L(old)+1.
+Every strict LIS of `a` extends by prepending `z`, so L(new)≥L(old)+1.
 
-Ngược lại, một subsequence tăng của dãy mới:
-- Hoặc không dùng z, nên dài không quá L(old).
-- Hoặc có dùng z; bỏ z thì còn một subsequence của a dài không quá L(old), nên tổng dài không quá L(old)+1.
+Conversely, any increasing subsequence of the new array:
+- Either excludes `z`, having length at most L(old).
+- Or starts with `z`; dropping `z` leaves an increasing subsequence of `a` of length at most L(old), so total length is at most L(old)+1.
 
-Suy ra:
+Hence:
 
 \[
 \boxed{L(T_{\mathrm{left}}(a))=L(a)+1.}
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
 Before: [3, 1, 2, 2, 5, 4]     LIS = 3
 After:  [0, 3, 1, 2, 2, 5, 4]  LIS = 4
 ~~~
 
-Với a rỗng, thêm một phần tử bất kỳ tạo dãy singleton, nên 0→1 và công thức vẫn đúng.
+When `a` is empty, prepending any element creates a singleton, moving 0→1 and still matching the formula.
 
-**Tiền điều kiện:** z<min(a), không chỉ z≤min(a). Với input chứa Integer.MIN_VALUE không tồn tại int nhỏ hơn min; Math.subtractExact phát hiện không thể thực hiện phép biến đổi như đã định nghĩa.
+**Precondition:** `z<min(a)`, not merely `z≤min(a)`. For inputs containing `Integer.MIN_VALUE`, no smaller `int` exists; `Math.subtractExact` flags that the transformation cannot be applied as defined.
 
-## 9. Quan hệ thứ sáu: thêm một giá trị lớn nhất ở cuối
+## 9. Sixth Transformation: Appending a Strict Maximum
 
-Chọn z>max(a), tạo:
+Choose z>max(a) and form:
 
 \[
 T_{\mathrm{right}}(a)=a\mathbin{+\!\!+}[z].
 \]
 
-Bất kỳ strict LIS nào của a có thể thêm z ở cuối, nên chiều dài tăng ít nhất 1. Mọi subsequence của dãy mới dùng nhiều nhất **một** phần tử mới, nên chiều dài tăng nhiều nhất 1:
+Any strict LIS of `a` can append `z` at the end, increasing length by at least 1. Any subsequence of the new array uses at most **one** new element, increasing length by at most 1:
 
 \[
 \boxed{L(T_{\mathrm{right}}(a))=L(a)+1.}
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
 Before: [3, 1, 2, 2, 5, 4]     LIS = 3
 After:  [3, 1, 2, 2, 5, 4, 6]  LIS = 4
 ~~~
 
-Nếu input rỗng, chọn singleton [0] và length tăng 0→1. Nếu input chứa Integer.MAX_VALUE, việc tạo z=max+1 trên int **không hợp lệ**.
+If input is empty, pick singleton `[0]` and length goes 0→1. If input contains `Integer.MAX_VALUE`, forming `z=max+1` in `int` is **invalid**.
 
-**Hai quan hệ thêm sentinel không bảo toàn đáp án**; chúng **biến đổi đáp án theo quy luật +1**. Việc kiểm cả quan hệ bất biến và quan hệ tăng 1 giúp bộ test mạnh hơn.
+**These two sentinel-addition relations do not preserve the answer**; they **shift the answer predictably by +1**. Combining invariant relations with +1 relations strengthens the suite.
 
-## 10. Sáu quan hệ trong cùng một bộ test
+## 10. Six Relations Together in One Test Suite
 
-Với một input a, gọi L=fastLIS(a):
+For an input `a`, let `L=fastLIS(a)`:
 
-| Biến đổi T(a) | Kết quả bắt buộc | Điều kiện |
+| Transformation T(a) | Required Output | Condition |
 |---|---|---|
-| Cộng cùng +10 | L | Không overflow |
-| Nhân 3 rồi cộng 7 | L | Hệ số dương, không overflow |
-| Nhân đôi mỗi phần tử sát nhau | L | strict LIS; đủ chỗ cho mảng kết quả |
-| Coordinate compression | L | Giữ thứ tự và equality |
-| Prepend min−1 | L+1 | Không overflow; empty dùng singleton |
-| Append max+1 | L+1 | Không overflow; empty dùng singleton |
+| Add constant +10 | L | No overflow |
+| Multiply by 3 then add 7 | L | Positive multiplier, no overflow |
+| Duplicate each element adjacently | L | Strict LIS; array capacity fits |
+| Coordinate compression | L | Preserves `<` and equality |
+| Prepend `min−1` | L+1 | No overflow; empty uses singleton |
+| Append `max+1` | L+1 | No overflow; empty uses singleton |
 
-Một vòng kiểm thử điển hình:
-1. Sinh input a và tính fastLIS(a).
-2. Với input nhỏ, tính oracle O(n²) và đòi hai kết quả bằng nhau.
-3. Tạo **sáu transformed inputs**.
-4. Kiểm từng metamorphic relation so với L.
-5. Tính oracle cho **từng transformed input** để phát hiện cả lỗi fast implementation lẫn lỗi cài phép biến đổi.
-6. Khi lỗi, xuất seed, chỉ số test, tên quan hệ, input gốc, input mới, expected và actual.
+A typical test iteration:
+1. Generate `a` and compute `fastLIS(a)`.
+2. On small inputs, compute the O(n²) oracle and assert equality.
+3. Build **six transformed inputs**.
+4. Check all six metamorphic relations against `L`.
+5. Run the oracle on **every transformed input** too, catching bugs in either the fast implementation or the transformations themselves.
+6. On failure, print seed, test index, relation name, original input, transformed input, expected, and actual.
 
-Với 1.200 mảng:
-- 1.200×6=**7.200 metamorphic assertions**.
-- 1.200×7=**8.400 oracle comparisons** (gốc và sáu input biến đổi).
+Across 1,200 arrays:
+- 1,200×6=**7,200 metamorphic assertions**.
+- 1,200×7=**8,400 oracle comparisons** (original plus six transformed inputs).
 
-**Không nhầm “đã chạy nhiều assertions” với “đã chứng minh đúng cho mọi input”.** Test chỉ khảo sát những input được sinh; thêm proofs, boundary cases và mutant tests vẫn cần thiết.
+**Never confuse "many assertions ran" with "proved correct for all inputs."** Tests explore generated samples; proofs, boundary tests, and mutant checks remain essential.
 
-## 11. Một mutant: dùng upper_bound thay vì lower_bound
+## 11. A Mutant: Using `upper_bound` Instead of `lower_bound`
 
-Trong strict LIS dùng tails:
-- **Đúng:** tìm vị trí đầu tiên tails[pos]≥x.
-- **Sai cho strict LIS:** tìm vị trí đầu tiên tails[pos]>x.
+In strict LIS with `tails`:
+- **Correct:** first position with `tails[pos]≥x`.
+- **Wrong for strict LIS:** first position with `tails[pos]>x`.
 
-Nếu dùng phép so sánh sai, các phần tử bằng nhau có thể được đưa vào những vị trí mới và thuật toán tính **non-decreasing LIS**.
+Using the wrong comparison allows equal elements into fresh slots, computing **nondecreasing LIS**.
 
 ~~~text
 Input: [1, 1]
@@ -406,72 +406,72 @@ Correct strict LIS:       1
 Buggy non-decreasing LIS: 2
 ~~~
 
-Bản code Java có hàm **nonDecreasingBug** cố ý sai để minh họa mutation testing, không sử dụng làm lời giải.
+The Java code includes `nonDecreasingBug` as an intentionally wrong mutant to demonstrate mutation testing, never to be used as a solution.
 
-### 11.1. Vì sao một MR đơn lẻ có thể bỏ sót lỗi?
+### 11.1. Why Can a Single MR Miss a Bug?
 
-Mutant vừa nêu vẫn có thể bảo toàn:
-- Phép dịch mọi giá trị cùng c.
-- Phép affine tăng.
+That mutant still satisfies:
+- Constant shifting by c.
+- Positive affine scaling.
 - Coordinate compression.
 
-Vì nó đang giải một bài toán khác nhưng vẫn phụ thuộc vào thứ tự tương đối của giá trị, những MR ấy có thể PASS khi base đã sai. Cần:
-- Unit test [1,1] với expected 1.
-- Oracle O(n²) sử dụng điều kiện < độc lập.
-- Quan hệ duplicateAdjacent và các kiểm thử strict semantics.
+Because it solves a different problem that still depends only on relative value ordering, those MRs pass even though the base logic is wrong. You still need:
+- Unit test `[1,1]` expecting 1.
+- Independent O(n²) oracle enforcing `<`.
+- The `duplicateAdjacent` relation and strict-semantics checks.
 
-**Metamorphic testing bổ sung cho oracle, không tự thay thế oracle.** Một implementation sai nhất quán đôi khi cũng thỏa nhiều quan hệ hợp lệ.
+**Metamorphic testing complements oracles; it never replaces them.** A consistently wrong implementation can still satisfy many valid relations.
 
-## 12. Sinh dữ liệu kiểm thử có chủ đích
+## 12. Purposeful Test Data Generation
 
-### 12.1. Seed tái lập
+### 12.1. Reproducible Seeds
 
-Dùng một seed cố định cho những bài hồi quy:
+Use a fixed seed for regressions:
 
 ~~~java
 Random random = new Random(5452026L);
 ~~~
 
-Với lỗi xảy ra trên test số 417, ghi đủ seed=5452026, test index=417, mảng gốc, mảng biến đổi, tên MR và hai đáp án. Cùng JDK và cùng cách gọi Random sẽ tạo lại chuỗi input.
+When test #417 fails, log `seed=5452026`, `test index=417`, original array, transformed array, MR name, and both answers. On the same JDK and `Random` call sequence, the exact failing input replays deterministically.
 
-Nếu chạy random seed mới trong CI, cũng phải **lưu seed thực tế**. Không nên để test thất bại một lần rồi không thể tái lập.
+Even when rotating seeds in CI, **always log the seed actually used**. Never allow a test to fail once unrepeatably.
 
-### 12.2. Phân phối có nhiều duplicate
+### 12.2. Duplicate-Rich Distributions
 
-Một mảng với n giá trị lấy từ miền rất lớn có thể hiếm khi trùng. Trong khi đó, lỗi strict/non-decreasing thường chỉ lộ ra khi có phần tử bằng nhau.
+Sampling n elements from a huge range rarely creates duplicates. Yet strict vs. nondecreasing bugs surface primarily on equal values.
 
-Demo sinh n trong [0,25] và các giá trị trong [-15,15]. Cách chọn này:
-- Có nhiều duplicate.
-- Có số âm, 0 và dương.
-- Có mảng rỗng và rất ngắn.
-- Cho phép affine(3x+7), dịch +10, min−1/max+1 mà không overflow.
-- Giữ transformed arrays đủ nhỏ cho oracle O(n²).
+The demo draws n in `[0,25]` and values in `[-15,15]`. This choice:
+- Produces plenty of duplicates.
+- Includes negatives, 0, and positives.
+- Covers empty and tiny arrays.
+- Allows `3x+7`, `+10`, `min−1`, and `max+1` without overflowing `int`.
+- Keeps transformed arrays small enough for the O(n²) oracle.
 
-Nên bổ sung các test thủ công: toàn tăng, toàn giảm, toàn bằng nhau, nhiều plateau, high-low alternating, Integer.MIN_VALUE và Integer.MAX_VALUE (chỉ dùng những MR hợp lệ trên các cực trị).
+Supplement with handwritten tests: all-increasing, all-decreasing, all-equal, long plateaus, alternating high-low, `Integer.MIN_VALUE`, and `Integer.MAX_VALUE` (running only MRs valid on extremes).
 
-### 12.3. Generator phải tôn trọng tiền điều kiện
+### 12.3. Generators Must Respect Preconditions
 
-Thuật toán LIS phải làm việc với mọi int[] không null. Nhưng một **transform cụ thể** có thể không hợp lệ nếu cộng/nhân bị overflow, hoặc không tồn tại giá trị sentinel nhỏ hơn min/lớn hơn max.
+The LIS algorithm must handle any non-null `int[]`. However, a **specific transformation** can be undefined when arithmetic overflows or no sentinel exists below min or above max.
 
-Cần tách:
-- **Kiểm thuật toán trên miền tổng quát:** gồm số cực trị, dữ liệu dài và các trường hợp khó.
-- **Kiểm quan hệ có số học:** dùng input an toàn, hoặc bỏ qua phép biến đổi khi không thỏa tiền điều kiện.
+Separate:
+- **General-domain algorithm tests:** extremes, long inputs, hard shapes.
+- **Arithmetic-MR tests:** use safe ranges, or skip a transformation when its precondition fails.
 
-Không được tính một phép biến đổi đã overflow là “phát hiện lỗi LIS”.
+Never treat an overflowing transformation as an "LIS bug."
 
-## 13. Shrinking: thu nhỏ phản ví dụ
+## 13. Shrinking: Minimizing Counterexamples
 
-Nếu một test random với 200 phần tử thất bại, chẩn đoán nguyên nhân rất khó. **Shrinking** tìm một input nhỏ hơn vẫn gây cùng lỗi.
+If a 200-element random test fails, diagnosing the root cause is tedious. **Shrinking** finds a smaller input still triggering the same bug.
 
-Quy trình đơn giản:
-1. Thử xóa một nửa mảng.
-2. Nếu lỗi còn, giữ nửa nhỏ hơn.
-3. Thử xóa từng đoạn hoặc từng phần tử.
-4. Thử thay giá trị lớn bằng 0, ±1 hoặc các giá trị gần nhau.
-5. **Tính lại T(x)** từ input đã shrink, không cắt transformed input tùy tiện.
-6. Chỉ chấp nhận một bước shrink khi tiền điều kiện vẫn thỏa và lỗi còn tái hiện.
+Simple procedure:
+1. Try dropping half the array.
+2. If the failure persists, keep the smaller half.
+3. Try deleting slices or individual elements.
+4. Try shrinking large numbers toward 0, ±1, or closer values.
+5. **Recompute T(x)** from the shrunk input rather than slicing an old transformed array arbitrarily.
+6. Accept a shrink step only when preconditions still hold and the failure still reproduces.
 
-Với mutant non-decreasing, một phản ví dụ rất nhỏ là:
+For the nondecreasing mutant, a minimal counterexample is:
 
 ~~~text
 Input: [1, 1]
@@ -479,25 +479,25 @@ Expected: strict LIS = 1
 Actual buggy result: 2
 ~~~
 
-Sau khi sửa bug, giữ input này làm **regression test cố định**.
+After fixing the bug, preserve this input as a **permanent regression test**.
 
-### 13.1. Tại sao cần giữ tiền điều kiện khi shrink?
+### 13.1. Why Preserve Preconditions During Shrinking?
 
-Nếu quan hệ yêu cầu z<min(a), việc xóa phần tử có thể thay đổi min. z cũ có thể không còn đúng hoặc transform mới phải chọn lại z. Nếu không tái tạo transformed input, một test không hợp lệ sẽ bị báo như lỗi thuật toán (false positive).
+If an MR requires `z<min(a)`, deleting elements can change `min`. An old `z` may no longer satisfy the precondition unless `T(x)` is recomputed. Skipping re-generation can turn an invalid test into a false positive.
 
-Tương tự với đồ thị, shrinker phải bảo toàn điều kiện cần kiểm như kết nối, không âm của trọng số, hoặc quy tắc labeling.
+Likewise for graphs, a shrinker must preserve preconditions such as connectivity, nonnegative weights, or labeling constraints.
 
-## 14. Java 17 hoàn chỉnh: MetamorphicLISDemo.java
+## 14. Complete Java 17 Program: `MetamorphicLISDemo.java`
 
-Chương trình chạy độc lập bằng Java standard library; không dùng framework test ngoài. Các phần:
-- strictLisFast: O(n log n), lower_bound.
-- lisQuadratic: O(n²) làm independent oracle.
-- translate, affinePositive, duplicateAdjacent, compressRanks.
-- prependSmaller, appendLarger.
-- nonDecreasingBug: **mã cố ý sai** dùng để kiểm độ mạnh của test.
-- require: ném AssertionError nếu assertion sai; không dùng từ khóa assert cần bật riêng.
-- runRandomTests: 1.200 input, mỗi input có 6 MR và 7 oracle checks.
-- main: ví dụ cụ thể, mutation check, test ngẫu nhiên và stdout xác định.
+Standalone program using only the Java standard library, no external test frameworks:
+- `strictLisFast`: O(n log n), `lower_bound`.
+- `lisQuadratic`: O(n²) independent oracle.
+- `translate`, `affinePositive`, `duplicateAdjacent`, `compressRanks`.
+- `prependSmaller`, `appendLarger`.
+- `nonDecreasingBug`: **intentionally wrong code** demonstrating test-suite strength.
+- `require`: throws `AssertionError` directly without needing `-ea`.
+- `runRandomTests`: 1,200 inputs, each with 6 MRs and 7 oracle checks.
+- `main`: concrete examples, mutation check, random tests, and deterministic stdout.
 
 ~~~java
 import java.util.Arrays;
@@ -783,16 +783,16 @@ public final class MetamorphicLISDemo {
 }
 ~~~
 
-### 14.1. Biên dịch và chạy
+### 14.1. Compile and Run
 
-Yêu cầu **JDK 17 trở lên**, tệp đúng tên **MetamorphicLISDemo.java**:
+Requires **JDK 17 or higher**, file named **MetamorphicLISDemo.java**:
 
 ~~~bash
 javac -encoding UTF-8 MetamorphicLISDemo.java
 java MetamorphicLISDemo
 ~~~
 
-**Stdout dự kiến:**
+**Expected stdout:**
 
 ~~~text
 Input: [3, 1, 2, 2, 5, 4]
@@ -816,332 +816,332 @@ Oracle comparisons: 8400
 ALL TESTS PASS
 ~~~
 
-### 14.2. Giải thích stdout
+### 14.2. Explaining Stdout
 
-**Strict LIS 3 và Oracle 3:** thuật toán nhanh và DP đồng ý với kết quả đã biết của mảng mẫu.
+**Strict LIS 3 and Oracle 3:** fast algorithm and DP agree with the known result on the sample array.
 
-**Translate/Affine/Adjacent duplicates/Coordinate compression đều 3:** bốn phép biến đổi bảo toàn strict LIS length vì giữ đúng các quan hệ so sánh cần thiết.
+**Translate/Affine/Adjacent duplicates/Coordinate compression all 3:** the four transformations preserve strict LIS length by keeping all relevant comparisons intact.
 
-**Prepend smaller/Append larger đều 4:** một phần tử mới có thể nối vào mọi LIS cũ, và không thể tăng quá một vì chỉ thêm một phần tử.
+**Prepend smaller/Append larger both 4:** a new extreme element extends every existing LIS and can add at most one element.
 
-**Sorted input 5:** mảng mẫu có năm giá trị phân biệt; sau sort tăng, strict LIS có độ dài 5. **Hoán vị/sort input không phải metamorphic relation bảo toàn LIS**.
+**Sorted input 5:** the sample has five distinct values; after sorting ascending, strict LIS becomes 5. **Permuting/sorting input is NOT an LIS-preserving metamorphic relation.**
 
-**Nondecreasing bug 2 / Strict correct 1:** bản upper_bound dùng sai dấu; test [1,1] phát hiện lỗi khác semantics.
+**Nondecreasing bug 2 / Strict correct 1:** `upper_bound` uses the wrong comparison sign; `[1,1]` catches the semantic bug.
 
-**Mutation caught true:** oracle và bản strict fast đồng ý là 1, khác 2 của mutant. Đây là minh họa kiểm độ mạnh của test, không phải phần lời giải.
+**Mutation caught true:** oracle and strict fast agree on 1, differing from the mutant's 2. This demonstrates checking test-suite strength, not part of the algorithm solution.
 
-**Empty LIS 0:** mảng không có phần tử trả 0.
+**Empty LIS 0:** empty array returns 0.
 
-**Random seed 5452026 / 1200 cases:** bộ sinh có thể tái lập; input dài 0..25 và giá trị [-15,15] có nhiều duplicate.
+**Random seed 5452026 / 1200 cases:** reproducible generator; lengths 0..25 and values `[-15,15]` yield frequent duplicates.
 
-**7200 metamorphic assertions:** sáu quan hệ cho mỗi mảng. **8400 oracle comparisons:** oracle cho cả input gốc và sáu mảng biến đổi.
+**7200 metamorphic assertions:** six relations per array. **8400 oracle comparisons:** oracle run on both the original and all six transformed arrays.
 
-**ALL TESTS PASS:** chỉ được in nếu mọi require thành công; nếu lỗi, chương trình ném AssertionError có thông tin seed, input, phép biến đổi và expected/actual.
+**ALL TESTS PASS:** printed only if all `require` checks succeed; otherwise an `AssertionError` logs seed, input, relation, and expected/actual.
 
-### 14.3. Những chi tiết triển khai cần kiểm tra
+### 14.3. Implementation Details Worth Checking
 
-- **strictLisFast:** tails[mid]<x quyết định nhánh tăng lo; đây là lower_bound cho strict LIS. Thay bằng ≤ sẽ tạo mutant.
-- **lisQuadratic:** dùng điều kiện a[j]<a[i] trong hai vòng lặp, không phụ thuộc mảng tails.
-- **translate:** Math.addExact tránh wrap.
-- **affinePositive:** Math.multiplyExact + Math.addExact, kiểm k>0.
-- **duplicateAdjacent:** mỗi a[i] được đặt tại b[2i] và b[2i+1], không đảo vị trí phần tử gốc.
-- **compressRanks:** sort bản sao rồi tạo prefix unique; các khóa bằng nhau nhận cùng rank.
-- **prependSmaller/appendLarger:** giá trị mới nằm nghiêm ngặt ngoài min/max; dùng Math.subtractExact/addExact.
-- **runRandomTests:** kiểm oracle **trước và sau** biến đổi, không chỉ so hai output của một implementation.
-- **require:** dùng AssertionError thay từ khóa assert, vì Java assertions có thể bị tắt nếu không chạy với -ea.
+- **`strictLisFast`:** `tails[mid]<x` advances `lo`; this is `lower_bound` for strict LIS. Changing to `<=` creates the mutant.
+- **`lisQuadratic`:** uses `a[j]<a[i]` in nested loops, independent of `tails`.
+- **`translate`:** `Math.addExact` prevents silent wraparound.
+- **`affinePositive`:** `Math.multiplyExact` + `Math.addExact`, checks `k>0`.
+- **`duplicateAdjacent`:** puts each `a[i]` at `b[2i]` and `b[2i+1]` without reordering original items.
+- **`compressRanks`:** sorts a copy, deduplicates, and maps equal keys to identical ranks.
+- **`prependSmaller`/`appendLarger`:** new values strictly outside min/max; uses `Math.subtractExact`/`addExact`.
+- **`runRandomTests`:** checks oracle **before and after** transformations, rather than comparing one implementation solely with itself.
+- **`require`:** throws `AssertionError` directly instead of Java `assert`, which can be disabled without `-ea`.
 
-Bộ code mang tính giáo dục, không phụ thuộc timing hay trạng thái shared memory; tất cả output mẫu là deterministic với cùng code.
+The code is educational and independent of timing or shared mutable state; all sample outputs are deterministic.
 
-## 15. Những biến đổi KHÔNG bảo toàn LIS
+## 15. Transformations That Do NOT Preserve LIS
 
-Đây là phần không thể bỏ qua khi thiết kế metamorphic tests: **quan hệ sai tạo false positive cho một thuật toán đúng**.
+This is essential when designing metamorphic tests: **false relations produce false positives against right code**.
 
-| Biến đổi | Bảo toàn strict LIS? | Ví dụ/giải thích |
+| Transformation | Preserves Strict LIS? | Example / Explanation |
 |---|---|---|
-| Cộng cùng c, không overflow | Có | Giữ mọi so sánh < |
-| Nhân với k>0 và dịch, không overflow | Có | Ánh xạ tăng nghiêm ngặt |
-| Coordinate compression | Có | Giữ so sánh và equality |
-| Duplicate adjacent | Có | Không thể dùng hai bản sao bằng nhau |
-| Prepend giá trị nhỏ hơn mọi phần tử | **Không**, đáp án tăng 1 | MR có quy luật L+1 |
-| Append giá trị lớn hơn mọi phần tử | **Không**, đáp án tăng 1 | MR có quy luật L+1 |
-| Hoán vị các vị trí tùy ý | Không | Sample L=3; sau sort L=5 |
-| Đảo ngược mảng | Không | [1,2,3] L=3; [3,2,1] L=1 |
-| Nhân với hệ số âm | Không | Thứ tự giá trị đảo |
-| Chèn một số bất kỳ | Không | [1,3] L=2; chèn 2 giữa cho L=3 |
-| Xóa một phần tử bất kỳ | Không | [1,2,3] L=3; xóa 2 còn L=2 |
-| Thay mọi giá trị thành hằng số | Không | Mảng không rỗng còn L=1 |
+| Add constant c, no overflow | Yes | Preserves all `<` comparisons |
+| Scale by k>0 and shift, no overflow | Yes | Strictly increasing map |
+| Coordinate compression | Yes | Preserves `<` and equality |
+| Duplicate adjacent | Yes | Cannot use two equal copies |
+| Prepend value < all elements | **No**, answer increases by 1 | MR follows rule L+1 |
+| Append value > all elements | **No**, answer increases by 1 | MR follows rule L+1 |
+| Arbitrary position permutation | No | Sample L=3; sorted L=5 |
+| Reverse array | No | `[1,2,3]` L=3; `[3,2,1]` L=1 |
+| Scale by negative factor | No | Reverses value ordering |
+| Insert arbitrary number | No | `[1,3]` L=2; insert 2 in middle gives L=3 |
+| Delete arbitrary element | No | `[1,2,3]` L=3; delete 2 leaves L=2 |
+| Replace all values with constant | No | Nonempty array drops to L=1 |
 
-Không được lấy một MR đúng cho **sorting** rồi gán cho **LIS**. Sorting không phụ thuộc thứ tự input cuối cùng nếu chỉ hỏi output sorted values; LIS lại phụ thuộc thứ tự **vị trí** của những phần tử trong input.
+Never take an MR valid for **sorting** and apply it to **LIS**. Sorting ignores input positions in the sorted value multiset; LIS depends directly on **positional order** in the input.
 
-## 16. Một số metamorphic relations ở thuật toán khác
+## 16. Metamorphic Relations in Other Algorithms
 
 ### 16.1. Sorting
 
-Với sort theo giá trị:
-- **Hoán vị input:** sorted values output giữ nguyên (multiset không đổi).
-- **Tịnh tiến các khóa cùng c:** sorted output cũng được tịnh tiến, khi không overflow.
-- **Idempotence:** sort(sort(a))=sort(a).
-- **Thêm một phần tử:** output mới có đúng một occurrence mới và vẫn sorted.
+For value sorting:
+- **Input permutation:** sorted values stay identical (multiset conserved).
+- **Shift all keys by c:** sorted output shifts by c, when overflow-free.
+- **Idempotence:** `sort(sort(a))=sort(a)`.
+- **Insert one element:** output adds one occurrence and stays sorted.
 
-Nếu sort yêu cầu **stable**, phải kiểm thứ tự tương đối của những records có **cùng key** bằng original IDs/payload; chỉ so sorted keys không đủ.
+If **stability** is required, verify relative order of equal-key records via original IDs/payloads; checking sorted keys alone is insufficient.
 
-### 16.2. Binary search
+### 16.2. Binary Search
 
-Với input sorted và query về **sự tồn tại** của khóa x:
-- Dịch cả mảng và query x cùng c, không overflow ⇒ boolean exists bảo toàn.
-- Scale tất cả giá trị và query bằng k>0 ⇒ boolean exists bảo toàn.
+For sorted input and **existence** queries on key x:
+- Shift array and query x by c without overflow ⇒ boolean exists is preserved.
+- Scale values and query by k>0 ⇒ boolean exists is preserved.
 
-Nhưng nếu output là **index**, thêm một phần tử trước target có thể làm index thay đổi. MR phải nêu đúng contract: first index, last index hay exists, không dùng một boolean property để bảo đảm index đúng.
+When the output is an **index**, inserting an element before target shifts the index. MRs must match the exact contract (first index, last index, or exists) rather than checking existence when index accuracy matters.
 
-### 16.3. Shortest path
-
-Với graph có trọng số **không âm** dùng Dijkstra:
-- Hoán vị nhãn đỉnh một-một và đổi source/target tương ứng ⇒ distance không đổi.
-- Nhân mọi trọng số với k>0 ⇒ khoảng cách hữu hạn nhân k, khi không overflow.
-- Thêm một đỉnh cô lập không thay đổi distance giữa các đỉnh cũ.
-- Thêm cạnh có thể **giảm** khoảng cách, không phải bảo toàn.
-
-Với đỉnh không thể tới, cần giữ trạng thái unreachable thay vì nhân một giá trị infinity/sentinel gây overflow.
-
-### 16.4. Minimum spanning tree
-
-Trong graph vô hướng liên thông:
-- Đổi tên các đỉnh bằng một hoán vị bijective ⇒ tổng trọng số MST không đổi.
-- Nhân mọi trọng số với k>0 ⇒ tổng trọng số MST nhân k.
-- Cộng c vào **mọi cạnh** ⇒ tổng trọng số mỗi cây khung tăng \((n-1)c\), vì tất cả spanning trees có đúng n−1 cạnh. Đây là MR **thay đổi output theo công thức**, không phải bảo toàn.
-
-Nếu graph không liên thông, cần xác định bài toán muốn kiểm là minimum spanning forest hay báo không có MST.
-
-### 16.5. Bài toán đếm
-
-- Đếm tần suất từng khóa: hoán vị thứ tự input giữ tần suất; nhân đôi input làm tần suất nhân hai.
-- Đếm **số khóa phân biệt**: nhân đôi input **không đổi** kết quả.
-
-Cùng một biến đổi duplicate nhưng tác động khác nhau lên **đầu ra khác nhau**. Do đó phải đọc đặc tả chính xác trước khi viết MR.
-
-### 16.6. Hình học và số học
-
-- Khoảng cách Euclid: dịch tất cả điểm cùng một vector bảo toàn khoảng cách; phép quay trong mô hình số thực cũng bảo toàn khoảng cách.
-- Diện tích đa giác: scale mọi tọa độ bởi k>0 làm diện tích tăng theo \(k^2\), không bất biến.
-- GCD của một dãy số nguyên: hoán vị input không đổi gcd; nhân tất cả phần tử với số nguyên k khác 0 làm gcd không âm nhân |k|, chú ý cực trị kiểu số và định nghĩa gcd của số 0.
-
-Một metamorphic relation cần xác định **đầu ra muốn đo**, không chỉ nói chung “chất lượng thuật toán”.
-
-## 17. Kiểm thử trên output xấp xỉ và số thực
-
-Với double:
-- Phép cộng không associative tuyệt đối về bit do rounding.
-- Hai thuật toán toán học tương đương có thể trả giá trị lệch nhau vài ulp.
-- Có thể kiểm \(|actual-expected|\le atol+rtol\cdot|expected|\) khi tolerance có cơ sở, kết hợp xử lý NaN/infinity/signed zero.
-- Tolerance quá lớn có thể che bug, quá nhỏ có thể tạo flaky test.
-
-Trong demo strict LIS, kết quả int và biến đổi số học được kiểm overflow, nên dùng **equality chính xác**. Không cần tolerance cho độ dài LIS.
+### 16.3. Shortest Path
+
+For graphs with **nonnegative** weights using Dijkstra:
+- Bijective relabeling of vertex IDs and corresponding source/target ⇒ distances preserved.
+- Scaling all weights by k>0 ⇒ finite distances scale by k, without overflow.
+- Adding an isolated vertex leaves distances among existing vertices unchanged.
+- Adding edges can **decrease** distances, not preserve them.
+
+Keep unreachable vertices marked unreachable rather than scaling a sentinel infinity value and overflowing.
+
+### 16.4. Minimum Spanning Tree
+
+In a connected undirected graph:
+- Bijective vertex renaming ⇒ MST total weight unchanged.
+- Scaling all weights by k>0 ⇒ MST weight scales by k.
+- Adding c to **every edge** ⇒ every spanning tree weight shifts by \((n-1)c\), since every spanning tree has n−1 edges. This MR **transforms the output by formula**, rather than preserving it.
+
+If the graph can be disconnected, clarify whether the problem expects a minimum spanning forest or rejects disconnected graphs.
+
+### 16.5. Counting Problems
+
+- Per-key frequency count: permuting input preserves frequencies; duplicating input doubles frequencies.
+- Counting **distinct keys**: duplicating input **does not change** the count.
+
+The exact same duplication transforms **two distinct outputs differently**. Read the spec carefully before writing MRs.
+
+### 16.6. Geometry and Number Theory
+
+- Euclidean distance: translating all points by one vector preserves distances; exact real-arithmetic rotation preserves distances too.
+- Polygon area: scaling all coordinates by k>0 scales area by \(k^2\), not invariant.
+- GCD of an integer list: permuting input preserves gcd; scaling all terms by nonzero integer k scales nonnegative gcd by |k|, minding integer extremes and `gcd(0,0)`.
+
+Every metamorphic relation must specify **the exact output metric measured**, never vague "algorithm quality."
+
+## 17. Testing Approximate and Floating-Point Outputs
+
+For `double`:
+- Addition is not bitwise associative due to rounding.
+- Two mathematically equivalent paths can differ by a few ULPs.
+- Check \(|actual-expected|\le atol+rtol\cdot|expected|\) with justified tolerances plus explicit NaN/Infinity/signed-zero rules.
+- Overly loose tolerances mask bugs; overly tight ones create flaky tests.
+
+In the strict LIS demo, outputs are `int` and arithmetic transforms check overflow, so **exact equality** applies without tolerance.
 
-## 18. Test dữ liệu có state và concurrency
+## 18. Testing Stateful APIs and Concurrency
 
-Với hàm thuần f(x), quan hệ biến đổi dễ định nghĩa. Với API stateful hay distributed, cần tính cả:
-- Lịch sử thao tác trước khi gọi.
-- Thứ tự và phụ thuộc giữa insert/delete/update.
-- Side effects ngoài output.
-- Timeout, retry và eventual consistency.
-- Metadata như timestamp/request ID không thuộc cùng semantics.
-- Snapshot và các race conditions.
+For pure functions f(x), metamorphic relations are easy to state. For stateful or distributed APIs, account for:
+- Operation history prior to the call.
+- Ordering and dependencies among insert/delete/update.
+- Side effects beyond return values.
+- Timeouts, retries, and eventual consistency.
+- Metadata like timestamps or request IDs outside core semantics.
+- Snapshots and race conditions.
 
-Ví dụ một set có thao tác insert idempotent thì gọi insert(x) hai lần giữ state logic như một lần, nhưng **không nhất thiết** giữ nguyên metric “number of requests processed”. Không được tuyên bố mọi trường output cũng bất biến.
+For example, in a set with idempotent `insert(x)`, calling `insert(x)` twice leaves logical set state identical to once, yet **does not necessarily** leave a `"requests_processed"` metric unchanged. Never claim every output field is invariant.
 
-Với queue có thứ tự, hoán đổi hai enqueue không giữ output dequeue. Với một hệ thống được thiết kế commutative, phép hoán đổi có thể hợp lệ trong phạm vi đã mô tả.
+In an ordered queue, swapping two enqueues alters dequeue output. In a deliberately commutative system, swapping may hold within documented scope.
 
-## 19. Checklist để MR đáng tin cậy
+## 19. Checklist for Trustworthy Metamorphic Relations
 
-Trước khi đưa vào CI, nên trả lời:
+Before adding an MR to CI, answer:
 
-1. **Đặc tả f là gì?** Chính xác output nào đang được kiểm?
-2. **Input hợp lệ gồm những gì?** Có sortedness, connectivity, không âm, no overflow không?
-3. **Phép T là gì?** Có dễ hiểu và cài đặt độc lập không?
-4. **Quan hệ R có chứng minh không?** Hay chỉ là trực giác?
-5. **Output phải giữ nguyên hay đổi theo công thức?**
-6. **Có counterexample làm R sai không?** Nếu có, phải sửa tiền điều kiện hoặc loại R.
-7. **Có oracle trên input nhỏ không?** Kết hợp differential testing khi được.
-8. **Có đủ duplicate, empty và giá trị biên không?**
-9. **Có lưu seed, input và transformed input khi fail không?**
-10. **Shrinker có giữ tiền điều kiện không?**
-11. **Có kiểm transform không mutate input gốc ngoài ý muốn không?**
-12. **Kiểm số thực có tolerance hợp lý không?**
-13. **Một mutant đơn giản có qua relation này không?**
-14. **Chi phí test có nằm trong ngân sách CI không?**
-15. **Lỗi được giữ lại làm regression test chưa?**
+1. **What is the spec of f?** Which exact output is checked?
+2. **What makes an input valid?** Sortedness, connectivity, nonnegativity, overflow limits?
+3. **What is transformation T?** Is it simple and independently implemented?
+4. **Is relation R proved?** Or merely guessed?
+5. **Must output stay unchanged or transform by a formula?**
+6. **Is there a counterexample breaking R?** If so, tighten preconditions or drop R.
+7. **Is a small-input oracle available?** Combine with differential testing when feasible.
+8. **Are duplicates, empty inputs, and boundary values well represented?**
+9. **Are seed, input, and transformed input logged on failure?**
+10. **Does shrinking preserve preconditions?**
+11. **Does T avoid mutating the original input unintentionally?**
+12. **Do floating-point checks use justified tolerances?**
+13. **Would a simple mutant violate this relation?**
+14. **Does test cost fit within CI budgets?**
+15. **Are failing counterexamples archived as regression tests?**
 
-Một MR nên được viết thành phát biểu đầy đủ: “Với mọi input x thỏa điều kiện P, sau biến đổi T, kết quả phải thỏa R”. Cách viết này giúp reviewer kiểm tra **chất lượng của test** trước khi test chạy.
+Write each MR as a complete statement: "For every input x satisfying P, after transformation T, outputs must satisfy R." This lets reviewers audit **test quality** before tests run.
 
-## 20. Lỗi phổ biến
+## 20. Common Mistakes
 
-1. **Chỉ sinh random rồi in output** mà không assert bất kỳ property nào.
-2. **Gọi mọi property là MR** dù không có input biến đổi.
-3. **Cho rằng mọi MR đều bảo toàn đáp án**.
-4. **Không ghi tiền điều kiện P**, khiến transform đôi khi vô nghĩa.
-5. **Hoán vị tùy ý input của strict LIS rồi đòi output không đổi**.
-6. **Nhân với k âm và đòi LIS length giữ nguyên**.
-7. **Để int overflow trong affine/translate**, phá trật tự giá trị.
-8. **Dùng upper_bound cho strict LIS**, đếm giá trị bằng nhau.
-9. **Dùng cùng thuật toán tails làm cả oracle và implementation**, hai bản có thể cùng bug.
-10. **Quên mảng rỗng**, assert LIS length luôn dương.
-11. **Nhầm subsequence với subarray**, kiểm bài toán khác.
-12. **Tự ý chèn giá trị và đòi LIS bảo toàn** mà không chứng minh.
-13. **Đôi khi duplicate không kề nhau**, áp một chứng minh không còn phù hợp.
-14. **Nén tọa độ theo thứ tự xuất hiện**, không giữ <.
-15. **Dùng min−1 khi min=Integer.MIN_VALUE**, overflow.
-16. **Coi MR PASS là proof correctness tuyệt đối**, bỏ oracle.
-17. **Không lưu seed/input thất bại**, mất khả năng tái lập.
-18. **Shrinking làm mất tiền điều kiện**, tạo false positive.
-19. **Sinh phạm vi quá rộng nên hiếm duplicate**, bỏ bug strict/non-decreasing.
-20. **Không kiểm mảng độ dài 0/1 và các biên 2^k**.
-21. **Kiểm sorted keys nhưng không kiểm stability của records**.
-22. **Đòi binary-search index bất biến sau khi chèn phần tử phía trước**, sai.
-23. **Dùng Dijkstra với graph trọng số âm**, vi phạm tiền điều kiện.
-24. **Tăng trọng số rồi bỏ overflow**, tính distance sai.
-25. **Dùng tolerance quá lỏng**, che lỗi số học.
-26. **So equality bit cho double khi rounding khác nhau là hợp lệ**, tạo false failure.
-27. **Transform sửa trực tiếp mảng gốc**, khiến lần so trước/sau không còn độc lập.
-28. **Chạy oracle O(n²) trên input rất lớn**, làm CI quá chậm.
-29. **Coi số lượng assertions là coverage 100%**, không phải.
-30. **Không giữ counterexample làm regression test**, bug dễ quay lại.
-31. **Chỉ dùng một MR**, mutant có thể tình cờ vẫn thỏa.
-32. **Không thử mutation lỗi dấu so sánh**, bỏ qua kiểm sức mạnh test.
-33. **Nhầm idempotence của phép toán với idempotence của API có side effects**.
-34. **Đảo thứ tự các thao tác phụ thuộc trong hệ stateful** rồi đòi invariant.
-35. **Không phân biệt deterministic và nondeterministic metadata**, so sai output.
-36. **Không cách ly môi trường khi test hệ thống**, dễ flaky.
-37. **Không kiểm transform bằng oracle**, có thể lỗi ở chính T.
-38. **Bỏ điều kiện sorted/connected/nonnegative trong transformed input**.
-39. **Trộn strict với non-decreasing**, expected thuộc bài khác.
-40. **Coi kiểm thử hữu hạn như chứng minh toán học**, suy diễn quá mức.
+1. **Generating random inputs and printing outputs** without asserting properties.
+2. **Calling every property an MR** when no input transformation exists.
+3. **Assuming every MR preserves the exact answer.**
+4. **Omitting preconditions P**, making transformations undefined or invalid.
+5. **Arbitrarily permuting strict LIS inputs and expecting unchanged length.**
+6. **Scaling by negative k and expecting LIS length to stay invariant.**
+7. **Allowing `int` overflow in affine/translate**, corrupting value ordering.
+8. **Using `upper_bound` for strict LIS**, counting equal values.
+9. **Using the same `tails` algorithm for both oracle and implementation**, sharing bugs.
+10. **Forgetting empty arrays**, asserting LIS length is always positive.
+11. **Confusing subsequence with subarray**, testing the wrong problem.
+12. **Inserting arbitrary values and expecting LIS invariance** without proof.
+13. **Duplicating non-adjacently**, invalidating the proof.
+14. **Compressing coordinates by appearance order**, breaking `<`.
+15. **Computing `min−1` when `min=Integer.MIN_VALUE`**, overflowing.
+16. **Treating passing MRs as absolute proof of correctness**, skipping oracles.
+17. **Failing to log seeds/failing inputs**, losing reproducibility.
+18. **Shrinking past preconditions**, causing false positives.
+19. **Sampling from an overly wide range so duplicates rarely occur**, missing strict/nondecreasing bugs.
+20. **Skipping lengths 0/1 and `2^k` boundaries.**
+21. **Checking sorted keys without checking record stability.**
+22. **Expecting a binary-search index to stay invariant after prepending elements**, which shifts indices.
+23. **Running Dijkstra on negative-weight graphs**, violating preconditions.
+24. **Scaling weights without checking overflow**, corrupting distances.
+25. **Using overly loose tolerances**, hiding numerical bugs.
+26. **Asserting bitwise float equality across valid rounding reorderings**, causing false failures.
+27. **Having T mutate the original array in-place**, breaking independence of before/after comparisons.
+28. **Running O(n²) oracles on huge inputs**, stalling CI.
+29. **Equating high assertion counts with 100% coverage**, which is false.
+30. **Failing to save counterexamples as regression tests**, letting bugs return.
+31. **Relying on only one MR**, which a mutant can satisfy accidentally.
+32. **Never testing comparison-sign mutants**, failing to verify test power.
+33. **Confusing pure-operation idempotence with side-effecting API idempotence.**
+34. **Reordering dependent stateful operations** and expecting invariants to hold.
+35. **Failing to separate deterministic outputs from nondeterministic metadata**, miscomparing outputs.
+36. **Failing to isolate test environments**, causing flaky runs.
+37. **Never testing T itself against an oracle**, hiding bugs in T.
+38. **Violating sorted/connected/nonnegative preconditions in transformed inputs.**
+39. **Mixing strict and nondecreasing specs**, giving wrong expectations.
+40. **Treating finite tests as mathematical proofs**, overclaiming.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**Câu 1.** Property-based testing kiểm điều gì?
+**Q1.** What does property-based testing verify?
 
-**Đáp án:** Các tính chất bắt buộc đúng trên nhiều input được sinh, không chỉ expected cho vài ví dụ.
+**Answer:** Required properties holding across many generated inputs, rather than hardcoded expected values for a few examples.
 
-**Câu 2.** Metamorphic testing khác unit test thế nào?
+**Q2.** How does metamorphic testing differ from unit testing?
 
-**Đáp án:** Nó kiểm quan hệ giữa outputs của input gốc và input biến đổi; có thể không cần biết output chính xác ban đầu.
+**Answer:** It checks relationships between outputs of original and transformed inputs, often without knowing the exact ground-truth output upfront.
 
-**Câu 3.** Oracle problem là gì?
+**Q3.** What is the oracle problem?
 
-**Đáp án:** Khó biết đáp án chính xác để so output với input lớn hoặc phức tạp.
+**Answer:** Difficulty determining the exact expected output for large or complex inputs.
 
-**Câu 4.** Differential testing là gì?
+**Q4.** What is differential testing?
 
-**Đáp án:** So một implementation với lời giải độc lập của cùng đặc tả, thường dùng oracle chậm trên input nhỏ.
+**Answer:** Comparing an implementation against an independent solution to the same spec, typically a slow oracle on small inputs.
 
-**Câu 5.** MR có bắt buộc giữ nguyên output không?
+**Q5.** Must an MR always keep the output identical?
 
-**Đáp án:** Không; có thể đổi theo công thức như +1 hoặc nhân k.
+**Answer:** No; output may change predictably by a formula such as `+1` or `×k`.
 
-**Câu 6.** Strict LIS khác non-decreasing LIS thế nào?
+**Q6.** How does strict LIS differ from nondecreasing LIS?
 
-**Đáp án:** Strict dùng <, non-decreasing cho phép ≤.
+**Answer:** Strict uses `<`, whereas nondecreasing allows `≤`.
 
-**Câu 7.** Strict LIS của [1,1] là bao nhiêu?
+**Q7.** What is the strict LIS of `[1,1]`?
 
-**Đáp án:** 1.
+**Answer:** 1.
 
-**Câu 8.** Dịch mọi giá trị cùng c bảo toàn LIS vì sao?
+**Q8.** Why does shifting all values by c preserve LIS?
 
-**Đáp án:** Giữ quan hệ < của mọi cặp, khi không overflow.
+**Answer:** It preserves `<` across all pairs, provided no overflow occurs.
 
-**Câu 9.** Nhân với k>0 bảo toàn LIS vì sao?
+**Q9.** Why does scaling by k>0 preserve LIS?
 
-**Đáp án:** Phép affine tăng nghiêm ngặt giữ trật tự giá trị.
+**Answer:** A strictly increasing affine map preserves value order.
 
-**Câu 10.** Nhân với k<0 bảo toàn LIS không?
+**Q10.** Does scaling by k<0 preserve LIS?
 
-**Đáp án:** Không; [1,2,3] chuyển [-1,-2,-3], 3 thành 1.
+**Answer:** No; `[1,2,3]` becomes `[-1,-2,-3]`, turning 3 into 1.
 
-**Câu 11.** Coordinate compression giữ điều gì?
+**Q11.** What does coordinate compression preserve?
 
-**Đáp án:** Quan hệ < và =, nên strict LIS length không đổi.
+**Answer:** `<` and `=`, keeping strict LIS length unchanged.
 
-**Câu 12.** Nhân đôi mỗi phần tử kề nhau tác động strict LIS thế nào?
+**Q12.** How does adjacent duplication affect strict LIS?
 
-**Đáp án:** Không đổi độ dài, vì không thể lấy hai bản sao bằng nhau trong subsequence tăng nghiêm ngặt.
+**Answer:** Leaves length unchanged, because two equal copies cannot both appear in a strictly increasing subsequence.
 
-**Câu 13.** Prepend min−1 tác động LIS ra sao?
+**Q13.** How does prepending `min−1` affect LIS?
 
-**Đáp án:** Tăng đúng 1 nếu có thể biểu diễn giá trị mới.
+**Answer:** Increases length by exactly 1 when the new value is representable.
 
-**Câu 14.** Append max+1 tác động LIS ra sao?
+**Q14.** How does appending `max+1` affect LIS?
 
-**Đáp án:** Tăng đúng 1 nếu có thể biểu diễn giá trị mới.
+**Answer:** Increases length by exactly 1 when the new value is representable.
 
-**Câu 15.** Sort input có bảo toàn strict LIS length không?
+**Q15.** Does sorting the input preserve strict LIS length?
 
-**Đáp án:** Không; mảng mẫu có LIS3 nhưng sau sort có LIS5.
+**Answer:** No; the sample array has LIS 3 yet sorting yields LIS 5.
 
-**Câu 16.** Tại sao phải có oracle O(n²)?
+**Q16.** Why include an O(n²) oracle?
 
-**Đáp án:** Để phát hiện lỗi của bản fast bằng một cách tính độc lập trên input nhỏ.
+**Answer:** To catch bugs in the fast solution via an independent algorithm on small inputs.
 
-**Câu 17.** Vì sao translation MR chưa đủ phát hiện mutant non-decreasing?
+**Q17.** Why isn't the translation MR enough to catch the nondecreasing mutant?
 
-**Đáp án:** Mutant cũng có thể giữ cùng output khi mọi giá trị được dịch, dù output ban đầu sai.
+**Answer:** The mutant also preserves output under value shifts, even though its base output is wrong.
 
-**Câu 18.** Seed có ích gì?
+**Q18.** Why use a seed?
 
-**Đáp án:** Tái lập input random gây lỗi.
+**Answer:** To replay failing random inputs deterministically.
 
-**Câu 19.** Shrinking là gì?
+**Q19.** What is shrinking?
 
-**Đáp án:** Thu nhỏ counterexample nhưng giữ nguyên lỗi và tiền điều kiện.
+**Answer:** Reducing a counterexample while preserving both the failure and preconditions.
 
-**Câu 20.** Vì sao phải kiểm overflow trong MR?
+**Q20.** Why check overflow inside MRs?
 
-**Đáp án:** Overflow có thể phá thứ tự, làm quan hệ toán học không còn hợp lệ.
+**Answer:** Overflow can invert ordering, invalidating the mathematical relation.
 
-**Câu 21.** 1.200 test có sáu MR thì có bao nhiêu assertions quan hệ?
+**Q21.** 1,200 tests with six MRs yield how many relation assertions?
 
-**Đáp án:** 7.200.
+**Answer:** 7,200.
 
-**Câu 22.** Nếu kiểm oracle cho gốc và sáu input mới thì bao nhiêu comparisons?
+**Q22.** Running the oracle on original plus six transformed inputs yields how many comparisons?
 
-**Đáp án:** 8.400.
+**Answer:** 8,400.
 
-**Câu 23.** MR nào hữu ích cho shortest path không âm?
+**Q23.** Name a useful MR for nonnegative shortest paths.
 
-**Đáp án:** Hoán vị bijective các nhãn đỉnh và đổi source/target tương ứng bảo toàn distance.
+**Answer:** Bijective vertex relabeling with corresponding source/target remapping preserves distances.
 
-**Câu 24.** Một chương trình vượt qua mọi MR có chắc chắn đúng không?
+**Q24.** If a program passes all MRs, is it guaranteed bug-free?
 
-**Đáp án:** Không; mọi MR chỉ kiểm các quan hệ nhất định trên input hữu hạn.
+**Answer:** No; MRs verify specific relations on finite tested inputs.
 
-**Câu 25.** Nên làm gì với counterexample đã được shrink?
+**Q25.** What should you do with a shrunk counterexample?
 
-**Đáp án:** Giữ làm regression test cố định.
+**Answer:** Keep it as a permanent regression test.
 
-## 22. Bài tập thực hành
+## 22. Hands-On Practice
 
-**Bài 1 — Chứng minh:** tự chứng minh translation và coordinate compression bảo toàn strict LIS với mọi input thỏa tiền điều kiện.
+**Exercise 1 — Proof:** prove independently that translation and coordinate compression preserve strict LIS on all precondition-satisfying inputs.
 
-**Bài 2 — Phản ví dụ:** tìm ba input rất ngắn bác bỏ các quan hệ “reverse/permutation/negative scale bảo toàn strict LIS”.
+**Exercise 2 — Counterexamples:** construct three tiny inputs refuting "reversing / permuting / negative scaling preserves strict LIS."
 
-**Bài 3 — Mutation:** thay tails[mid]<x bằng tails[mid]<=x. Tìm phản ví dụ nhỏ nhất và chỉ ra các MR vẫn PASS với mutant này.
+**Exercise 3 — Mutation:** replace `tails[mid]<x` with `tails[mid]<=x`. Find the minimal counterexample and identify which MRs still PASS on this mutant.
 
-**Bài 4 — Shrinking:** tự cài shrinker xóa từng đoạn cho input làm mutant fail, mỗi lần sinh lại transformed input.
+**Exercise 4 — Shrinking:** implement a slice-deleting shrinker for inputs failing the mutant, recomputing transformed inputs at every step.
 
-**Bài 5 — Sort testing:** sinh mảng random, kiểm sortedness, bảo toàn multiset, idempotence và permutation invariance; thêm stable test nếu record có payload.
+**Exercise 5 — Sort testing:** generate random arrays, assert sortedness, multiset conservation, idempotence, and permutation invariance; add stability checks with record payloads.
 
-**Bài 6 — Graph relabel:** tạo graph không âm và kiểm Dijkstra trước/sau bijective vertex renaming, giữ nguyên khoảng cách source–target.
+**Exercise 6 — Graph relabel:** generate nonnegative graphs and verify Dijkstra before/after bijective vertex renaming preserves source–target distances.
 
-**Bài 7 — Binary search:** dịch mảng sorted và query target cùng c, kiểm boolean existence không đổi, đồng thời tìm phản ví dụ với MR sai cho index sau khi chèn.
+**Exercise 7 — Binary search:** shift sorted arrays and query targets by c to check boolean existence invariance, and construct a counterexample breaking an invalid index-invariance MR after insertion.
 
-**Bài 8 — Số thực:** thiết kế tolerance có căn cứ cho một thuật toán hình học; kiểm NaN, infinity, input lớn và các trường hợp rounding khó.
+**Exercise 8 — Floating point:** design a justified tolerance for a geometry algorithm; test NaN, Infinity, large magnitudes, and tricky rounding cases.
 
-**Bài 9 — CI:** tích hợp fixed examples, seed cố định, vài seed biến đổi có lưu lại, oracle nhỏ, shrinker và mutation tests.
+**Exercise 9 — CI:** integrate fixed examples, fixed seeds, logged rotating seeds, small oracles, shrinking, and mutation checks.
 
-## 23. Kết luận
+## 23. Conclusion
 
-**Kiểm thử tính chất** đặt câu hỏi “điều gì bắt buộc đúng với mọi input hợp lệ?”, còn **kiểm thử quan hệ biến đổi** đặt câu hỏi “sau khi input đổi theo cách có chứng minh, output phải đổi thế nào?”. Chúng đặc biệt hữu ích khi expected output khó tính trực tiếp.
+**Property-based testing** asks "what must always hold across all valid inputs?", while **metamorphic testing** asks "after a proved input transformation, how must the output relate?" Both are especially valuable when ground-truth outputs are hard to compute directly.
 
-Với **strict LIS**, translation, affine tăng, coordinate compression và adjacent duplication **bảo toàn độ dài**. Thêm phần tử nhỏ hơn tất cả ở đầu hoặc lớn hơn tất cả ở cuối làm độ dài **tăng đúng một**. Hoán vị input, đảo mảng hoặc nhân hệ số âm **không bảo toàn** nói chung.
+For **strict LIS**, translation, positive affine scaling, coordinate compression, and adjacent duplication **preserve length**. Prepending a strict minimum or appending a strict maximum **increases length by exactly one**. Arbitrary permutations, reversals, and negative scaling **do not preserve it** in general.
 
-Một bộ kiểm thử đáng tin không chỉ có nhiều assertions: nó phải có **đặc tả và tiền điều kiện rõ, chứng minh MR, oracle độc lập khi khả thi, random seeds tái lập, shrinking và counterexamples regression, kiểm mutation và dữ liệu biên**. Metamorphic testing là một nguồn bằng chứng mạnh, nhưng không phải sự thay thế tuyệt đối cho chứng minh tính đúng hoặc thử nghiệm độc lập.
+A reliable test suite needs more than high assertion counts: it requires **explicit specs and preconditions, proved MRs, independent oracles where feasible, reproducible random seeds, counterexample shrinking and regressions, mutation checks, and boundary data**. Metamorphic testing offers powerful evidence, yet never replaces correctness proofs or independent verification.

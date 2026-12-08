@@ -1,33 +1,33 @@
-# Nhánh, hợp nhất, xung đột và cộng tác qua bản thay đổi
+# Branches, Merging, Conflicts, and Collaborating Through Changes
 
-Trong phát triển phần mềm, nhiều người thường cùng sửa một hệ thống: một người bổ sung chức năng, người khác sửa lỗi, người thứ ba cải thiện kiểm thử. Nếu tất cả cùng sửa trực tiếp trên một phiên bản duy nhất mà không có cách theo dõi, rất khó biết ai thay đổi điều gì, vì sao thay đổi và làm thế nào để kết hợp công việc mà vẫn giữ chương trình đúng. **Hệ thống quản lý phiên bản**, tiêu biểu là Git, giải quyết bài toán này bằng lịch sử các bản thay đổi (commit), nhánh (branch) và cơ chế hợp nhất (merge).
+In software development, multiple people often edit the same system simultaneously: one person adds a feature, another fixes a bug, and a third improves tests. If everyone edits a single version directly without tracking, it becomes very hard to know who changed what, why it changed, and how to combine the work while keeping the program correct. **Version control systems**, exemplified by Git, solve this problem through change histories (commits), branches, and merge mechanisms.
 
-Bài học thuộc chương **Công cụ và môi trường** trong nền tảng **COMPUTER_SCIENCE_FUNDAMENTALS**. Ngoài việc học lệnh Git, mục tiêu là hiểu các khái niệm khoa học máy tính đứng sau chúng: trạng thái, tham chiếu, đồ thị lịch sử, phép kết hợp thay đổi, tính nhất quán và kiểm chứng hành vi chương trình.
+This lesson belongs to the **Tools and Environments** chapter in **COMPUTER_SCIENCE_FUNDAMENTALS**. Beyond learning Git commands, the goal is to understand the computer science concepts behind them: state, references, history graphs, combining changes, consistency, and verifying program behavior.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích commit, branch, HEAD, nhánh theo dõi từ xa và quan hệ tổ tiên trong lịch sử Git.
-- Tạo nhánh, thực hiện commit, xem sự khác biệt và hợp nhất công việc một cách có kiểm soát.
-- Phân biệt hợp nhất tiến thẳng (fast-forward) với hợp nhất tạo merge commit.
-- Nhận diện, phân tích và giải quyết xung đột cả ở mức văn bản lẫn ý nghĩa chương trình.
-- Thực hiện quy trình cộng tác qua pull request/merge request, code review và kiểm thử.
-- Chọn giữa merge, rebase và squash theo mục tiêu và quy ước nhóm.
+- Explain commits, branches, HEAD, remote-tracking branches, and ancestor relationships in Git history.
+- Create branches, make commits, inspect diffs, and merge work in a controlled way.
+- Distinguish fast-forward merges from merges that create a merge commit.
+- Recognize, analyze, and resolve conflicts at both the text level and the program-semantics level.
+- Follow a collaboration workflow via pull requests / merge requests, code review, and testing.
+- Choose among merge, rebase, and squash based on goals and team conventions.
 
-## 2. Mô hình nền tảng: commit, nhánh và đồ thị lịch sử
+## 2. Foundational model: commits, branches, and the history graph
 
-### 2.1. Commit là ảnh chụp có liên kết lịch sử
+### 2.1. A commit is a snapshot with historical links
 
-Git lưu các trạng thái dự án thành các **commit**. Mỗi commit mô tả một trạng thái của cây tệp, có thông điệp, thông tin tác giả và tham chiếu đến commit cha (trừ commit gốc). Trong phần lớn trường hợp, commit có một cha; merge commit thường có từ hai cha. Vì mỗi commit có thể liên kết đến những commit đi trước, lịch sử tạo thành một **đồ thị có hướng không chu trình** (DAG).
+Git stores project states as **commits**. Each commit describes a state of the file tree, carries a message and author metadata, and references parent commits (except the root commit). In most cases, a commit has one parent; a merge commit usually has two or more parents. Because each commit links back to preceding commits, history forms a **directed acyclic graph** (DAG).
 
-Một commit là một đơn vị lịch sử có định danh bằng hàm băm. Thay đổi nội dung hoặc lịch sử cha sẽ tạo định danh commit mới. Đây là lý do rebase có thể viết lại lịch sử commit, dù nội dung chương trình cuối cùng trông giống nhau.
+A commit is a unit of history identified by a cryptographic hash. Changing its content or parent history produces a new commit ID. This is why rebasing rewrites commit history even when the final program contents look identical.
 
-### 2.2. Nhánh là tham chiếu có thể di chuyển
+### 2.2. A branch is a movable reference
 
-Một **branch** trong Git về cơ bản là tên trỏ tới một commit. Khi tạo commit mới trên nhánh đang làm việc, tham chiếu của nhánh tiến tới commit mới. Tạo nhánh không đồng nghĩa với sao chép toàn bộ thư mục dự án thành một bản độc lập.
+A **branch** in Git is essentially a name pointing to a commit. When a new commit is created on the active branch, that branch reference advances to the new commit. Creating a branch does not mean copying the entire project folder into an independent duplicate.
 
-Ví dụ:
+Example:
 
 ```text
           C                 (main)
@@ -37,98 +37,98 @@ A ------ B
           D ------ E        (feature/search)
 ```
 
-Hai nhánh cùng có lịch sử chung tại `B`. Sau đó, `main` có commit `C`, còn `feature/search` có các commit `D` và `E`. Ta gọi `B` là **tổ tiên chung** (common ancestor), và trong tình huống này cũng là điểm hợp nhất cơ sở (merge base).
+Both branches share history at `B`. Then `main` has commit `C`, while `feature/search` has commits `D` and `E`. We call `B` the **common ancestor**, and in this situation also the merge base.
 
-**HEAD** là tham chiếu cho biết vị trí hiện được checkout; thông thường HEAD trỏ tới nhánh hiện tại. **Working tree** là các tệp đang thấy trên đĩa, còn **staging area** (index) là tập thay đổi được chọn để đưa vào commit kế tiếp. Phân biệt ba lớp này giúp tránh hiểu lầm rằng “sửa tệp” đồng nghĩa với “đã commit”.
+**HEAD** is a reference indicating the currently checked-out location; normally HEAD points to the current branch. The **working tree** is the files visible on disk, while the **staging area** (index) is the set of changes selected for the next commit. Separating these three layers prevents the misconception that "editing a file" means "committed."
 
-| Khái niệm | Ý nghĩa thực hành |
+| Concept | Practical meaning |
 | --- | --- |
-| Working tree | Nội dung tệp đang chỉnh sửa; có thể chứa thay đổi chưa staging. |
-| Staging area | Nội dung dự kiến đưa vào commit tiếp theo. |
-| Commit | Trạng thái được ghi lại trong lịch sử, kèm liên kết đến cha. |
-| Branch | Tên tham chiếu trỏ tới commit đầu nhánh. |
-| HEAD | Vị trí Git coi là đang checkout. |
-| `origin/main` | Tham chiếu theo dõi nhánh `main` trên remote `origin`, được cập nhật khi fetch. |
+| Working tree | File contents currently being edited; may contain unstaged changes. |
+| Staging area | Contents planned for the next commit. |
+| Commit | State recorded in history, with links to parents. |
+| Branch | Reference name pointing to a branch's tip commit. |
+| HEAD | The position Git considers currently checked out. |
+| `origin/main` | Remote-tracking reference for `main` on remote `origin`, updated on fetch. |
 
-> Git là hệ thống quản lý phiên bản phân tán: mỗi bản clone thường có lịch sử commit cục bộ. GitHub, GitLab hoặc nền tảng tương tự cung cấp nơi lưu trữ chung và quy trình review; chúng không phải là bản thân Git.
+> Git is a distributed version control system: each clone typically has a local commit history. GitHub, GitLab, or similar platforms provide shared hosting and review workflows; they are not Git itself.
 
-## 3. Làm việc trên một nhánh riêng
+## 3. Working on a separate branch
 
-Giả sử nhóm đang phát triển hệ thống đặt hàng và cần bổ sung chức năng tìm kiếm. Với một repository đã clone, quy trình cơ bản có thể là:
+Suppose a team is developing an ordering system and needs to add search functionality. With an already-cloned repository, a basic workflow might be:
 
 ```bash
-# Xem trạng thái trước khi chuyển nhánh.
+# Check status before switching branches.
 git status
 
-# Lấy thông tin mới từ remote và cập nhật main bằng fast-forward.
+# Fetch updates from remote and fast-forward main.
 git fetch origin
 git switch main
 git merge --ff-only origin/main
 
-# Tạo nhánh mới từ main hiện tại.
+# Create a new branch from current main.
 git switch -c feature/search
 
-# Sau khi chỉnh sửa và kiểm tra các tệp:
+# After editing and checking files:
 git diff
 git add src/search.py tests/test_search.py
 git diff --cached
 git commit -m "Add product search"
 
-# Đẩy nhánh lên remote để chia sẻ.
+# Push branch to remote to share.
 git push -u origin feature/search
 ```
 
-Trong ví dụ, các đường dẫn `src/search.py` và `tests/test_search.py` là minh họa, cần thay bằng tệp thực tế. `git diff` xem thay đổi chưa staging; `git diff --cached` xem thay đổi đã staging. Tùy công cụ và phiên bản, lệnh `git switch` có thể thay bằng `git checkout`, nhưng `switch` diễn đạt rõ hơn mục đích đổi nhánh.
+In this example, `src/search.py` and `tests/test_search.py` are illustrative paths to replace with real files. `git diff` shows unstaged changes; `git diff --cached` shows staged changes. Depending on tools and Git versions, `git switch` may be written as `git checkout`, though `switch` expresses branch-switching intent more clearly.
 
-Một vài nguyên tắc hữu ích:
+A few helpful guidelines:
 
-1. Mỗi nhánh nên phục vụ một mục tiêu rõ, chẳng hạn `feature/search` hoặc `fix/empty-cart`.
-2. Commit thay đổi tương đối nhỏ, có ý nghĩa và thông điệp nêu được kết quả.
-3. Không đưa khóa bí mật, mật khẩu, tệp sinh tự động không cần thiết hoặc dữ liệu riêng tư vào commit.
-4. Kiểm tra `git status` trước khi chuyển nhánh hoặc hợp nhất. Nếu có sửa đổi dở dang, hãy commit hợp lý hoặc cất tạm bằng `git stash` sau khi hiểu tác động của nó.
+1. Each branch should serve one clear goal, such as `feature/search` or `fix/empty-cart`.
+2. Commit relatively small, meaningful changes with messages stating the outcome.
+3. Never commit secret keys, passwords, unnecessary generated files, or private data.
+4. Check `git status` before switching branches or merging. If incomplete edits exist, commit them sensibly or temporarily stash them with `git stash` after understanding its effects.
 
-Tên nhánh và tần suất commit là quy ước phối hợp; Git không bắt buộc mọi nhóm dùng cùng một cách đặt tên.
+Branch naming and commit frequency are team conventions; Git does not require all teams to use the same naming style.
 
-## 4. Hợp nhất các nhánh diễn ra như thế nào?
+## 4. How does merging branches work?
 
-**Merge** là thao tác kết hợp lịch sử và nội dung từ nhánh nguồn vào nhánh đang checkout. Khi chạy `git merge feature/search` trên `main`, mục đích là đưa các thay đổi của `feature/search` vào `main`.
+**Merge** is the operation that combines history and content from a source branch into the currently checked-out branch. Running `git merge feature/search` while on `main` aims to bring `feature/search`'s changes into `main`.
 
 ### 4.1. Fast-forward merge
 
-Nếu `main` chưa có commit riêng kể từ khi tạo nhánh tính năng, Git có thể chỉ cần di chuyển con trỏ `main` về commit mới nhất của nhánh tính năng:
+If `main` has no new commits of its own since the feature branch was created, Git can simply advance the `main` pointer to the latest commit of the feature branch:
 
 ```text
-Trước:
+Before:
 A --- B                  (main)
        \
         C --- D          (feature/search)
 
-Sau fast-forward:
+After fast-forward:
 A --- B --- C --- D      (main, feature/search)
 ```
 
-Không cần tạo merge commit mới vì commit cũ của `main` đã là tổ tiên của commit đích. Có thể yêu cầu kiểu hợp nhất này bằng:
+No new merge commit is needed because `main`'s old commit is already an ancestor of the target commit. You can enforce this merge style with:
 
 ```bash
 git switch main
 git merge --ff-only feature/search
 ```
 
-Lệnh `--ff-only` sẽ dừng nếu hai nhánh đã phân kỳ, thay vì tự tạo merge commit. Điều này hữu ích khi nhóm muốn lịch sử tuyến tính và yêu cầu đồng bộ trước khi tích hợp.
+`--ff-only` stops if the two branches have diverged instead of creating a merge commit automatically. This is useful when a team wants linear history and requires synchronizing before integration.
 
-### 4.2. Three-way merge và merge commit
+### 4.2. Three-way merge and merge commits
 
-Nếu cả hai nhánh đều có commit mới, Git phải kết hợp ba trạng thái: **tổ tiên chung**, đầu nhánh hiện tại và đầu nhánh muốn hợp nhất. Khi hợp nhất thành công theo cách thông thường, Git tạo **merge commit** có hai cha:
+If both branches have new commits, Git must combine three states: the **common ancestor**, the tip of the current branch, and the tip of the branch being merged. When a standard merge succeeds, Git creates a **merge commit** with two parents:
 
 ```text
-          C ---------- M        (main sau merge)
+          C ---------- M        (main after merge)
          /            /
 A ------ B           /
          \          /
           D ------- E            (feature/search)
 ```
 
-`M` chứa trạng thái sau khi tích hợp thay đổi và ghi nhận cả hai nhánh lịch sử. Ví dụ:
+`M` holds the integrated state and records both lines of history. Example:
 
 ```bash
 git switch main
@@ -136,26 +136,26 @@ git merge feature/search
 git log --oneline --graph --decorate --all
 ```
 
-Nếu nhóm muốn giữ dấu mốc hợp nhất ngay cả khi có thể fast-forward, có thể dùng `git merge --no-ff feature/search`. Việc chọn có lưu merge commit hay không thuộc chính sách lịch sử của dự án.
+If a team wants to preserve a merge milestone even when fast-forward is possible, it can use `git merge --no-ff feature/search`. Whether to record merge commits belongs to the project's history policy.
 
-### 4.3. Khi nào merge tự động thành công?
+### 4.3. When does automatic merging succeed?
 
-Git có thể tự tích hợp khi các thay đổi không xung đột theo cơ chế hợp nhất của nó. Chẳng hạn, một nhánh thêm bộ kiểm thử mới, nhánh kia sửa tài liệu ở tệp khác: thông thường có thể tự hợp nhất.
+Git can integrate automatically when changes do not conflict under its merge algorithm. For instance, one branch adds a new test suite while another edits documentation in a different file: usually these merge cleanly.
 
-Tuy nhiên, **merge thành công không bảo đảm phần mềm đúng**. Hai nhánh có thể sửa hai tệp khác nhau nhưng tạo ra lỗi logic, thay đổi hợp đồng API không tương thích hoặc làm hỏng một giả định trong hệ thống. Vì vậy, kiểm thử sau merge vẫn bắt buộc theo quy trình chất lượng của nhóm.
+However, **a successful merge does not guarantee the software is correct**. Two branches may edit different files yet introduce a logic bug, an incompatible API contract change, or break an assumption in the system. Therefore, post-merge testing remains mandatory under a team's quality process.
 
-## 5. Xung đột: khi Git không thể tự chọn kết quả
+## 5. Conflicts: when Git cannot automatically choose a result
 
-**Merge conflict** xuất hiện khi Git không thể tự tạo kết quả hợp nhất hợp lệ, điển hình là hai nhánh thay đổi cùng vùng nội dung theo những cách không thể kết hợp tự động. Xung đột cũng có thể xảy ra với tệp bị xóa ở một nhánh và chỉnh sửa ở nhánh khác, đổi tên tệp, hoặc tệp nhị phân.
+A **merge conflict** arises when Git cannot automatically produce a valid merged result, typically because two branches modified the same region of content in incompatible ways. Conflicts can also happen when a file is deleted on one branch and edited on another, when files are renamed, or with binary files.
 
-Ví dụ, cùng từ một hàm tính phí vận chuyển ban đầu:
+For example, starting from an initial shipping-fee function:
 
 ```python
 def shipping_fee(total):
     return 30_000
 ```
 
-Nhánh `feature/free-shipping` thêm quy tắc miễn phí cho đơn hàng từ 500.000 đồng. Nhánh `feature/express-shipping` thêm giao hàng nhanh có phí 60.000 đồng. Khi hợp nhất, Git có thể để lại các dấu phân cách trong vùng chưa phân giải, chẳng hạn:
+Branch `feature/free-shipping` adds a free-shipping rule for orders from 500,000 VND. Branch `feature/express-shipping` adds express shipping with a 60,000 VND fee. When merging, Git may leave conflict markers in the unresolved region, such as:
 
 ```python
 <<<<<<< HEAD
@@ -167,11 +167,11 @@ Nhánh `feature/free-shipping` thêm quy tắc miễn phí cho đơn hàng từ 
 >>>>>>> feature/express-shipping
 ```
 
-Trong phép merge thông thường, `HEAD` chỉ phía nhánh đang checkout; phần sau `=======` đại diện cho phía đang được đưa vào. Đây là đoạn minh họa cho **thân hàm** bị xung đột; chữ ký hàm cũng cần được kiểm tra để có tham số `express` phù hợp. Những dấu `<<<<<<<`, `=======`, `>>>>>>>` không phải mã Python hợp lệ và phải được xử lý trước khi hoàn tất merge.
+In a normal merge, `HEAD` indicates the currently checked-out branch side; the section after `=======` represents the incoming side. This illustrates a conflict in the **function body**; the function signature also needs checking to include the `express` parameter properly. The markers `<<<<<<<`, `=======`, and `>>>>>>>` are not valid Python syntax and must be resolved before completing the merge.
 
-### 5.1. Giải quyết bằng ngữ nghĩa, không chỉ xóa dấu xung đột
+### 5.1. Resolve by semantics, not just deleting conflict markers
 
-Không thể quyết định chọn một bên chỉ vì mã của bên đó ngắn hơn. Hai yêu cầu nghiệp vụ đều có giá trị. Giả sử nhóm thống nhất rằng giao hàng nhanh **không** được hưởng miễn phí, phiên bản đã kết hợp có thể là:
+You cannot pick one side merely because its code is shorter. Both business rules are valid. Suppose the team agrees that express shipping **does not** qualify for free shipping; the combined version can be:
 
 ```python
 def shipping_fee(total, express=False):
@@ -182,7 +182,7 @@ def shipping_fee(total, express=False):
     return 30_000
 ```
 
-Sau khi sửa, cần chứng minh rằng các trường hợp quan trọng vẫn hoạt động:
+After editing, verify that important cases still work:
 
 ```python
 assert shipping_fee(100_000) == 30_000
@@ -190,136 +190,136 @@ assert shipping_fee(500_000) == 0
 assert shipping_fee(600_000, express=True) == 60_000
 ```
 
-Nếu yêu cầu kinh doanh quy định đơn hàng lớn vẫn được miễn phí cả khi giao nhanh, kết quả sẽ khác. **Người giải quyết xung đột phải hiểu ý định của cả hai bản thay đổi** và xác nhận quy tắc với người liên quan khi cần.
+If business requirements instead dictate that large orders remain free even with express shipping, the result will differ. **Whoever resolves a conflict must understand the intent of both changes** and confirm rules with stakeholders when needed.
 
-### 5.2. Quy trình xử lý xung đột an toàn
+### 5.2. Safe conflict resolution workflow
 
-Giả sử đang ở nhánh `feature/free-shipping` và chạy merge từ nhánh `feature/express-shipping`:
+Suppose you are on `feature/free-shipping` and merge from `feature/express-shipping`:
 
 ```bash
 git switch feature/free-shipping
 git merge feature/express-shipping
 
-# Nếu Git báo conflict:
+# If Git reports a conflict:
 git status
 git diff
 
-# Mở các tệp đang conflict, sửa thành kết quả cuối cùng,
-# xóa các conflict marker và kiểm thử chương trình.
+# Open conflicted files, edit to the final intended result,
+# remove conflict markers, and test the program.
 git add src/shipping.py
 git diff --cached
 git diff --check
 git commit
 ```
 
-Khi xảy ra xung đột, `git status` cho biết tệp nào chưa được giải quyết. `git add` đánh dấu một tệp là đã được giải quyết sau khi chỉnh sửa; khi tất cả xung đột đã được xử lý, `git commit` hoàn tất merge. Trước lúc commit, kiểm tra thêm rằng không còn dấu conflict marker và không vô tình xóa logic hợp lệ của đồng đội.
+When conflicts occur, `git status` shows which files are unresolved. `git add` marks a file as resolved after editing; once all conflicts are resolved, `git commit` completes the merge. Before committing, also verify no conflict markers remain and no valid teammate logic was accidentally deleted.
 
-Nếu quyết định bỏ phép hợp nhất đang diễn ra, thường có thể dùng `git merge --abort`. Nên bắt đầu merge từ working tree sạch để thao tác quay lại an toàn hơn. Với xung đột phức tạp, công cụ so sánh ba phía (base, ours, theirs) giúp nhìn được cả nguồn gốc và hai phương án thay đổi.
+If you decide to abandon an in-progress merge, you can usually run `git merge --abort`. Start merges from a clean working tree so backing out is safer. For complex conflicts, three-way comparison tools (base, ours, theirs) help you view both the original ancestor and the two competing changes.
 
-### 5.3. Xung đột văn bản khác xung đột ngữ nghĩa
+### 5.3. Textual conflicts vs. semantic conflicts
 
-| Trường hợp | Git có thể báo conflict? | Việc nhóm cần làm |
+| Scenario | Can Git report a conflict? | What the team must do |
 | --- | --- | --- |
-| Hai người sửa cùng biểu thức theo hai hướng khác nhau | Thường có | Chọn hoặc kết hợp quy tắc đúng, kiểm thử. |
-| Một người đổi kiểu dữ liệu trả về, người khác sửa bên gọi ở tệp khác | Có thể không | Kiểm thử tích hợp, kiểm tra hợp đồng API. |
-| Hai nhánh cùng thêm chức năng có tên trùng | Tùy cấu trúc thay đổi | Xác định thiết kế cuối và tránh chức năng trùng. |
-| Một nhánh sửa tệp, nhánh kia xóa tệp | Có thể có | Quyết định tệp có còn cần thiết không. |
-| Hai nhánh thay đổi tệp nhị phân | Có thể có | Dùng công cụ phù hợp hoặc thống nhất giữ phiên bản nào. |
+| Two people edit the same expression in different ways | Usually yes | Choose or combine the right rule, then test. |
+| One person changes a return type; another edits a caller in another file | Possibly no | Run integration tests, verify API contracts. |
+| Both branches add a feature with colliding names | Depends on change layout | Decide final design and avoid duplicate functionality. |
+| One branch modifies a file, the other deletes it | Possibly yes | Decide whether the file is still needed. |
+| Both branches modify a binary file | Possibly yes | Use appropriate tooling or agree which version to keep. |
 
-Xung đột mà Git phát hiện là tín hiệu kỹ thuật về việc kết hợp dữ liệu; xung đột ngữ nghĩa là vấn đề về hành vi và yêu cầu phần mềm, có thể tồn tại dù merge không báo lỗi.
+Conflicts detected by Git are technical signals about combining data; semantic conflicts are issues of software behavior and requirements, which can exist even when a merge reports no errors.
 
-## 6. Merge, rebase và squash khác nhau ở đâu?
+## 6. How do merge, rebase, and squash differ?
 
-`git rebase` đặt lại các commit của nhánh hiện tại lên một điểm nền mới, bằng cách áp dụng lại chuỗi thay đổi. Việc này thường tạo **commit mới với hash mới**, khiến lịch sử trông tuyến tính hơn. `squash` gộp nhiều commit thành một thay đổi tích hợp; nhiều nền tảng hỗ trợ squash khi merge pull request.
+`git rebase` replays the current branch's commits onto a new base commit by reapplying the sequence of changes. This usually creates **new commits with new hashes**, making history appear linear. `squash` combines multiple commits into a single integrated change; many platforms support squashing when merging pull requests.
 
-| Cách tích hợp | Đặc điểm lịch sử | Phù hợp khi |
+| Integration method | History characteristic | Suitable when |
 | --- | --- | --- |
-| Fast-forward merge | Di chuyển con trỏ, không có merge commit mới. | Nhánh đích chưa phân kỳ; nhóm muốn lịch sử đơn giản. |
-| Merge commit | Giữ hai tuyến lịch sử và điểm tích hợp có hai cha. | Muốn bảo toàn các mốc cộng tác hoặc lịch sử phân nhánh. |
-| Rebase rồi merge | Tái tạo commit của nhánh tính năng trên nền mới. | Muốn lịch sử tuyến tính trước khi hợp nhất. |
-| Squash merge | Đưa nhiều commit thay đổi thành một commit trên nhánh đích. | Muốn mỗi pull request là một đơn vị lịch sử dễ đọc. |
+| Fast-forward merge | Moves pointer, no new merge commit. | Target branch has not diverged; team wants simple history. |
+| Merge commit | Preserves both history lines and two-parent integration point. | Wanting to retain collaboration milestones or branch history. |
+| Rebase then merge | Recreates feature branch commits on a new base. | Wanting linear history before merging. |
+| Squash merge | Turns multiple change commits into one commit on target branch. | Wanting each pull request to appear as one readable history unit. |
 
-Ví dụ cập nhật nhánh tính năng theo `main`:
+Example of updating a feature branch with `main`:
 
 ```bash
 git fetch origin
 git switch feature/search
 git rebase origin/main
 
-# Nếu xảy ra conflict trong rebase:
-# sửa tệp, git add tệp đã giải quyết, rồi:
+# If a conflict occurs during rebase:
+# fix files, git add resolved files, then:
 git rebase --continue
 
-# Hoặc bỏ toàn bộ rebase đang thực hiện:
+# Or abort the entire ongoing rebase:
 git rebase --abort
 ```
 
-Chỉ chạy `--continue` khi Git đã dừng vì xung đột và việc sửa đã hoàn tất. Đối với nhánh đã được nhiều người cùng sử dụng, cần phối hợp trước khi rebase vì commit đã công bố có thể bị thay bằng commit mang hash mới. Không tùy tiện force push lịch sử mới lên nhánh dùng chung.
+Only run `--continue` once Git has paused for a conflict and fixes are complete. For branches shared by multiple contributors, coordinate before rebasing because published commits will be replaced by commits with new hashes. Never force-push rewritten history onto a shared branch recklessly.
 
-**Merge và rebase có thể đạt cùng nội dung cuối nhưng tạo lịch sử khác nhau.** Không có chiến lược nào luôn tốt nhất cho mọi dự án; điều quan trọng là cả nhóm thống nhất cách tích hợp và có khả năng truy vết thay đổi.
+**Merge and rebase can yield the same final contents while producing different histories.** No single strategy is always best for every project; what matters is that the whole team agrees on integration conventions and can trace changes.
 
-## 7. Cộng tác qua pull request và bản thay đổi có thể review
+## 7. Collaborating via pull requests and reviewable changes
 
-Trong Git, `git diff` thể hiện chênh lệch giữa hai trạng thái. Trên các nền tảng lưu trữ repository, **pull request (PR)** hoặc **merge request (MR)** biến bản thay đổi đó thành một đơn vị thảo luận: có mô tả mục đích, diff, bình luận theo dòng, kết quả kiểm thử và quyết định tích hợp.
+In Git, `git diff` shows the difference between two states. On repository hosting platforms, a **pull request (PR)** or **merge request (MR)** turns that change into a unit of discussion: containing a purpose description, diff, line-by-line comments, test results, and an integration decision.
 
-Một quy trình nhóm phổ biến:
+A common team workflow:
 
-1. **Cập nhật nền và tạo nhánh** từ phiên bản ổn định của `main`; xác định vấn đề hoặc yêu cầu mà nhánh sẽ giải quyết.
-2. **Sửa mã và kiểm tra tại máy**: chạy kiểm thử liên quan, xem diff, tránh thêm tệp không thuộc phạm vi công việc.
-3. **Đẩy nhánh và mở PR/MR** với tiêu đề, bối cảnh, tác động, cách thử và những điểm cần người review chú ý.
-4. **Review và phản hồi**: kiểm tra hành vi, thiết kế, bảo mật, trường hợp biên; sửa theo phản hồi và đẩy commit bổ sung lên nhánh.
-5. **Tự động kiểm tra (CI)**: build, lint, unit test và kiểm thử tích hợp tùy cấu hình dự án; xử lý những lỗi liên quan.
-6. **Cập nhật theo nhánh đích nếu cần**, xử lý conflict và kiểm thử lại phiên bản kết hợp.
-7. **Hợp nhất theo chính sách nhóm**, xác nhận trạng thái nhánh đích, rồi dọn nhánh tính năng khi phù hợp.
+1. **Update base and create a branch** from a stable version of `main`; define the issue or requirement the branch will solve.
+2. **Edit code and test locally**: run relevant tests, inspect diffs, avoid including unrelated files.
+3. **Push branch and open a PR/MR** with a clear title, context, impact, how to test, and areas reviewers should check.
+4. **Review and respond**: verify behavior, design, security, and edge cases; update per feedback and push additional commits to the branch.
+5. **Automated checks (CI)**: build, lint, unit tests, and integration tests per project config; address any reported failures.
+6. **Sync with target branch if needed**, resolve conflicts, and re-test the combined version.
+7. **Merge according to team policy**, verify the target branch state, and clean up the feature branch as appropriate.
 
-Nếu PR đang mở mà `main` xuất hiện commit mới, một cách cập nhật nhánh tính năng bằng merge là:
+If a PR is open and new commits land on `main`, one way to update the feature branch via merge is:
 
 ```bash
 git fetch origin
 git switch feature/search
 git merge origin/main
 
-# Sau khi xử lý conflict (nếu có), chạy kiểm thử rồi:
+# After resolving any conflicts, run tests then:
 git push origin feature/search
 ```
 
-Lưu ý: `git fetch` chỉ lấy thông tin và đối tượng mới từ remote; nó không tự thay đổi nội dung nhánh làm việc. `git pull` về cơ bản thực hiện fetch rồi tích hợp theo cấu hình (merge hoặc rebase). Việc hiểu sự khác biệt này giúp kiểm soát thời điểm có thể phát sinh conflict.
+Note: `git fetch` only retrieves new objects and references from the remote; it does not modify your working branch. `git pull` essentially performs fetch followed by integration per configuration (merge or rebase). Understanding this difference helps control when conflicts can occur.
 
-### 7.1. Reviewer cần xem gì?
+### 7.1. What should a reviewer check?
 
-Một review tốt không chỉ xét định dạng mã. Cần đặt câu hỏi: thay đổi có giải quyết đúng yêu cầu không, ảnh hưởng đường chạy cũ ra sao, trường hợp lỗi được xử lý thế nào, và thử nghiệm có đủ khả năng phát hiện hồi quy không? Với thay đổi cơ sở dữ liệu hoặc API, cần kiểm tra tương thích ngược, migration và thứ tự triển khai. Một review có giá trị còn đánh giá độ dễ hiểu và khả năng bảo trì của giải pháp.
+A good review does more than check formatting. Ask: does the change solve the right requirement, how does it affect existing execution paths, how are error cases handled, and are tests strong enough to catch regressions? For database or API changes, verify backward compatibility, migrations, and deployment order. A valuable review also evaluates readability and maintainability of the solution.
 
-Để review hiệu quả, PR nên có phạm vi tập trung. Một PR chứa cùng lúc nâng cấp lớn, đổi tên hàng loạt và thêm chức năng thường khó xác định đâu là lỗi nghiệp vụ mới xuất hiện.
+For effective reviews, a PR should have a focused scope. A PR mixing a major upgrade, bulk renames, and a new feature makes it hard to spot where a new business-logic bug slipped in.
 
-### 7.2. Kiểm soát phiên bản chung
+### 7.2. Shared version control rules
 
-Nhóm có thể bảo vệ `main` bằng yêu cầu PR được chấp thuận, CI thành công và cấm push trực tiếp. Đây là **quy tắc của nền tảng/quy trình cộng tác**, không phải tính chất cố định của lệnh `git merge`. Quy tắc cụ thể cần phù hợp với kích thước nhóm và mức độ quan trọng của hệ thống.
+Teams can protect `main` by requiring approved PRs, passing CI, and forbidding direct pushes. These are **platform/collaboration process rules**, not fixed properties of the `git merge` command. Specific rules should match team size and system criticality.
 
-## 8. Thói quen giúp giảm xung đột và lỗi tích hợp
+## 8. Habits that reduce conflicts and integration bugs
 
-- **Chia phạm vi thay đổi rõ ràng:** các tính năng độc lập giúp giảm số vùng nội dung bị nhiều người sửa đồng thời.
-- **Trao đổi sớm về giao diện chung:** tên hàm, cấu trúc dữ liệu, hợp đồng API và hành vi nghiệp vụ cần có thỏa thuận trước khi các nhánh phát triển quá xa nhau.
-- **Tích hợp thường xuyên:** nhánh sống quá lâu thường khó review và khó hợp nhất hơn vì khoảng cách với nhánh đích tăng lên.
-- **Giữ commit có ý nghĩa:** thông điệp và diff dễ đọc giúp xác định nguyên nhân lỗi bằng `git log`, `git blame` và `git bisect` khi phù hợp.
-- **Chạy kiểm thử sau khi tích hợp:** ưu tiên những kịch bản giao nhau giữa các tính năng, không chỉ kiểm thử riêng từng nhánh.
-- **Kiểm tra trạng thái và lịch sử trước khi thao tác:** dùng `git status`, `git log --graph` và `git diff` để biết chính xác mình đang đứng ở đâu.
-- **Hạn chế xử lý xung đột bằng chọn toàn bộ một phía:** lựa chọn `ours` hay `theirs` có thể bỏ sót chức năng; trong ngữ cảnh rebase, cách diễn giải hai phía còn khác với merge thường.
+- **Define clear change scopes:** independent features reduce regions edited by multiple people at once.
+- **Agree early on shared interfaces:** function names, data structures, API contracts, and business behaviors need alignment before branches drift too far apart.
+- **Integrate frequently:** long-lived branches become harder to review and merge as distance from the target branch grows.
+- **Keep commits meaningful:** readable messages and diffs help pinpoint bug causes with `git log`, `git blame`, and `git bisect` when appropriate.
+- **Run tests after integration:** prioritize scenarios where features intersect, not just testing each branch in isolation.
+- **Check status and history before acting:** use `git status`, `git log --graph`, and `git diff` to know exactly where you stand.
+- **Avoid resolving conflicts by blindly picking one entire side:** choosing `ours` or `theirs` can drop features; in a rebase context, the meaning of those two sides also reverses relative to a normal merge.
 
-Tình huống quan trọng: hai nhánh cùng cập nhật một kiểu dữ liệu dùng chung, nhưng thay đổi ở hai tệp khác nhau nên Git tự merge thành công. Chỉ khi chạy kiểm thử hoặc chạy thử luồng thực tế mới lộ ra lỗi. Đây là lý do quản lý phiên bản và bảo đảm chất lượng phải phối hợp với nhau.
+Key scenario: two branches both update a shared data type, yet make edits in different files so Git auto-merges cleanly. Only when running tests or exercising the full flow does the bug surface. That is why version control and quality assurance must work hand in hand.
 
-## 9. Bài thực hành: tạo phân kỳ và giải quyết xung đột
+## 9. Hands-on exercise: creating divergence and resolving a conflict
 
-Bài thực hành này có thể làm trên một repository Git mới, không cần tài khoản GitHub hay GitLab.
+This exercise can be completed in a new Git repository without needing a GitHub or GitLab account.
 
-**Chuẩn bị:** tạo repository rỗng, nhánh `main`, một tệp `shipping.py` có hàm `shipping_fee` trả về 30.000 đồng, rồi commit trạng thái gốc. Nếu Git yêu cầu tên và email tác giả, cấu hình bằng `git config user.name` và `git config user.email` trong repository thực hành.
+**Setup:** create an empty repository, branch `main`, a file `shipping.py` containing a `shipping_fee` function returning 30,000 VND, and commit the initial state. If Git prompts for author name and email, configure them with `git config user.name` and `git config user.email` inside the practice repository.
 
-**Thử nghiệm:**
+**Experiment:**
 
-1. Từ `main`, tạo `feature/free-shipping`. Sửa hàm để trả về 0 khi `total >= 500_000`, rồi commit.
-2. Quay lại `main`, tạo `feature/express-shipping`. Thêm tham số `express=False` và phí 60.000 đồng cho giao nhanh, rồi commit.
-3. Quay lại `feature/free-shipping` và chạy `git merge feature/express-shipping`. Quan sát `git status` và các vùng conflict nếu Git báo.
-4. Kết hợp hai yêu cầu thành hàm đúng quy tắc đã thống nhất ở mục 5; chạy ba phép kiểm tra `assert`; hoàn thành merge.
-5. Chạy các lệnh sau để quan sát kết quả và giải thích vì sao lịch sử có hai nhánh cùng một tổ tiên:
+1. From `main`, create `feature/free-shipping`. Edit the function to return 0 when `total >= 500_000`, then commit.
+2. Return to `main` and create `feature/express-shipping`. Add the `express=False` parameter and 60,000 VND fee for express shipping, then commit.
+3. Switch back to `feature/free-shipping` and run `git merge feature/express-shipping`. Observe `git status` and conflict regions if Git reports them.
+4. Combine both requirements into the function following the rule agreed upon in section 5; run the three `assert` checks; finish the merge.
+5. Run the following commands to observe the result and explain why history has two branches sharing one ancestor:
 
 ```bash
 git status
@@ -327,32 +327,32 @@ git log --oneline --graph --decorate --all
 git diff main...feature/free-shipping
 ```
 
-Trong lệnh `git diff main...feature/free-shipping`, cú pháp ba dấu chấm của `git diff` so sánh nhánh tính năng với **merge base** của hai nhánh, thường hữu ích để xem thay đổi mà nhánh tính năng đưa vào. Nó khác với việc so sánh trực tiếp hai đầu nhánh bằng `git diff main feature/free-shipping`.
+In `git diff main...feature/free-shipping`, the triple-dot syntax of `git diff` compares the feature branch against the **merge base** of the two branches, which is often useful to inspect the changes introduced by the feature branch. This differs from comparing the two branch tips directly with `git diff main feature/free-shipping`.
 
-**Tiêu chí hoàn thành:** có thể chỉ ra commit tổ tiên chung, thấy merge commit sau khi giải quyết xung đột, không còn tệp ở trạng thái unmerged, kiểm tra chức năng giao hàng tiêu chuẩn và giao nhanh đều đạt. Nếu Git tự merge mà không tạo conflict do cách chỉnh sửa, hãy chủ động sửa cùng một dòng trên cả hai nhánh rồi thử lại để quan sát dấu conflict marker.
+**Completion criteria:** you can point out the common ancestor commit, see the merge commit after resolving the conflict, have no unmerged files remaining, and verify both standard and express shipping tests pass. If Git auto-merges without conflict due to how edits were placed, intentionally modify the same line on both branches and retry so you can observe conflict markers.
 
-## 10. Tự kiểm tra kiến thức
+## 10. Self-check questions
 
-**Câu 1.** Vì sao tạo branch không cần sao chép toàn bộ lịch sử sang một thư mục mới?
+**Question 1.** Why does creating a branch not require copying the entire history into a new folder?
 
-*Gợi ý trả lời:* branch là tên tham chiếu trỏ vào DAG commit đã tồn tại; các nhánh có thể dùng chung cùng những commit tổ tiên.
+*Suggested answer:* A branch is a reference name pointing into an existing commit DAG; branches can share the same ancestor commits.
 
-**Câu 2.** Khi nào Git có thể fast-forward merge?
+**Question 2.** When can Git perform a fast-forward merge?
 
-*Gợi ý trả lời:* khi commit hiện tại của nhánh đích là tổ tiên của commit đầu nhánh nguồn, nên chỉ cần di chuyển tham chiếu mà không phải kết hợp hai tuyến lịch sử đã phân kỳ.
+*Suggested answer:* When the target branch's current commit is an ancestor of the source branch's tip commit, so Git only needs to move the reference rather than combining two diverged history lines.
 
-**Câu 3.** Nếu merge chạy thành công và không báo xung đột, đã có thể kết luận chương trình đúng chưa?
+**Question 3.** If a merge finishes cleanly without reporting conflicts, can we conclude the program is correct?
 
-*Gợi ý trả lời:* chưa. Git không chứng minh tính đúng đắn của nghiệp vụ; các lỗi tích hợp và xung đột ngữ nghĩa vẫn có thể tồn tại.
+*Suggested answer:* No. Git does not verify business-logic correctness; integration bugs and semantic conflicts can still exist.
 
-**Câu 4.** Tại sao rebase nhánh nhiều người đang cùng sử dụng cần thận trọng?
+**Question 4.** Why does rebasing a branch used by multiple people require caution?
 
-*Gợi ý trả lời:* rebase có thể tái tạo commit với hash khác, làm lịch sử của nhánh địa phương và nhánh đã công bố không còn khớp.
+*Suggested answer:* Rebasing recreates commits with different hashes, causing local branch history and already-published history to diverge.
 
-**Câu 5.** Một PR có kiểm thử tự động thành công còn cần code review không?
+**Question 5.** If a PR has passing automated tests, does it still need code review?
 
-*Gợi ý trả lời:* thường vẫn cần. Kiểm thử chỉ bao phủ các trường hợp được mã hóa thành kiểm tra; reviewer còn xem thiết kế, yêu cầu, khả năng bảo trì và những rủi ro chưa có test.
+*Suggested answer:* Usually yes. Automated tests only cover cases encoded as checks; reviewers also evaluate design, requirements, maintainability, and untested risks.
 
-## 11. Ghi nhớ để áp dụng
+## 11. Takeaways to apply
 
-Branch giúp tách công việc nhưng vẫn chia sẻ lịch sử; merge là quá trình tích hợp các trạng thái dựa trên quan hệ tổ tiên; conflict yêu cầu con người quyết định cách kết hợp khi Git không thể tự chọn. PR/MR biến thay đổi kỹ thuật thành quy trình cộng tác có mô tả, thảo luận, kiểm thử và trách nhiệm review. Người dùng Git hiệu quả luôn kiểm tra cả **lịch sử thay đổi** lẫn **hành vi cuối cùng của phần mềm**.
+Branches separate lines of work while sharing history; merging integrates states based on ancestor relationships; conflicts require human judgment when Git cannot decide automatically. PRs/MRs turn technical changes into a collaborative workflow with description, discussion, testing, and review accountability. Effective Git users always check both the **change history** and the **final software behavior**.

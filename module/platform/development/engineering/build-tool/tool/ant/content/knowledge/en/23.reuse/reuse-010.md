@@ -1,17 +1,17 @@
-# Thiết kế macro có đầu vào rõ ràng và property cục bộ
+# Designing Macros with Clear Inputs and Local Properties
 
-Apache Ant cho phép đóng gói một chuỗi task thường dùng thành một macro bằng **macrodef**. Macro giúp build file tránh lặp lại cùng một đoạn XML khi nhiều module cần thực hiện quy trình tương tự, chẳng hạn tạo thư mục, copy resource, biên dịch hoặc chạy kiểm tra.
+Apache Ant lets you encapsulate a frequently used sequence of tasks into a macro using **macrodef**. Macros help avoid repeating the same XML blocks across build files when multiple modules need to execute a similar workflow, such as creating directories, copying resources, compiling, or running checks.
 
-Một macro dễ tái sử dụng cần có giao diện rõ ràng: những giá trị nào người gọi phải truyền, giá trị nào có mặc định, những task con nào người gọi được chèn vào và dữ liệu tạm nào chỉ nên tồn tại trong một lần gọi. Hai cơ chế hỗ trợ trực tiếp việc đó là:
+A reusable macro needs a clear interface: which values the caller must pass, which values have defaults, which child tasks the caller may insert, and which temporary data should exist only for a single invocation. Two mechanisms support this directly:
 
-- **attribute** và **element** của macrodef định nghĩa đầu vào của macro.
-- **local** khai báo property trong phạm vi target hoặc khối sequential, giúp mỗi lần gọi macro có thể dùng tên property tạm giống nhau mà không làm nhiễm không gian property toàn project.
+- **attribute** and **element** of `macrodef` define the macro's inputs.
+- **local** declares properties scoped to a target or `sequential` block, allowing every macro invocation to reuse the same temporary property names without polluting the project-wide property space.
 
-## 1. Macro là gì và khi nào nên dùng?
+## 1. What is a macro and when should it be used?
 
-Macro là một task do người viết build file định nghĩa bằng task **macrodef**. Macrodef dùng một phần tử **sequential** làm mẫu; khi macro được gọi, Ant thay các tham số trong mẫu rồi thực thi chuỗi task đó.
+A macro is a task defined by the build-file author using the **macrodef** task. `macrodef` uses a **sequential** element as a template; when the macro is invoked, Ant substitutes parameters into the template and executes the task sequence.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~xml
 <macrodef name="say-hello">
@@ -22,33 +22,33 @@ Ví dụ đơn giản:
 </macrodef>
 ~~~
 
-Sau khi định nghĩa, có thể gọi macro như một task Ant:
+Once defined, the macro can be invoked like an Ant task:
 
 ~~~xml
 <say-hello name="Inventory"/>
 <say-hello name="Billing"/>
 ~~~
 
-Phần triển khai echo chỉ viết một lần; mỗi lần gọi cung cấp giá trị riêng cho attribute name.
+The `echo` implementation is written once; each invocation supplies its own value for the `name` attribute.
 
-Macro phù hợp khi nhiều nơi cần chạy cùng một chuỗi task với một vài đầu vào thay đổi. Ví dụ:
+Macros fit when multiple places need to run the same task sequence with a few varying inputs. For example:
 
-- Copy resource của nhiều module theo cùng quy tắc.
-- Tạo thư mục cha cho các tệp đầu ra.
-- Chuẩn bị classpath và chạy một nhóm kiểm tra.
-- Tạo archive với cùng cấu trúc nhưng tên, thư mục hoặc phiên bản khác nhau.
-- Ghi log và tạo marker theo cùng một quy trình.
+- Copying resources across modules using identical rules.
+- Creating parent directories for output files.
+- Preparing classpaths and running a check suite.
+- Building archives with identical structure but different names, directories, or versions.
+- Logging and creating markers via the same workflow.
 
-Nếu cần một bước build có thể được gọi độc lập bằng tên target, có dependency graph riêng hoặc được chọn làm target mặc định, hãy dùng **target**. Macro tập trung vào tái sử dụng một chuỗi task như một đơn vị thao tác.
+If you need a build step that can be invoked independently by target name, has its own dependency graph, or can be selected as a default target, use a **target**. Macros focus on reusing a task sequence as a single unit of operation.
 
-## 2. Phân biệt attribute của macro với property của Ant
+## 2. Distinguishing macro attributes from Ant properties
 
-Trong macro có hai cú pháp dễ nhầm:
+Inside macros, two syntaxes are easily confused:
 
-- **@{name}** là tham số attribute của macro. Giá trị được thay thế khi macro được gọi.
-- **${name}** là property của Ant. Giá trị được tra cứu theo quy tắc và phạm vi property tại thời điểm task chạy.
+- **@{name}** is a macro attribute parameter. Its value is substituted when the macro is called.
+- **${name}** is an Ant property. Its value is looked up according to property rules and scope when the task runs.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <property name="build.dir" location="build"/>
@@ -64,18 +64,18 @@ Ví dụ:
 <show-output module="catalog"/>
 ~~~
 
-Ở đây:
+Here:
 
-- **@{module}** lấy giá trị từ lời gọi macro, trong ví dụ là catalog.
-- **${build.dir}** lấy property toàn project đã khai báo trước đó.
+- **@{module}** takes its value from the macro invocation—in this example, `catalog`.
+- **${build.dir}** reads the project-wide property declared earlier.
 
-Cách ghi nhớ: dấu **@** đại diện cho đầu vào của lần gọi macro; dấu **$** đại diện cho property trong project hoặc phạm vi cục bộ.
+A handy mnemonic: **@** represents the input of the macro call; **$** represents a property in the project or local scope.
 
-Tên attribute và element của macro không phân biệt chữ hoa thường. Dù vậy, nên thống nhất cách viết chữ thường để build file dễ đọc.
+Macro attribute and element names are case-insensitive. Still, stick to lowercase consistently so the build file remains easy to read.
 
-## 3. Khai báo attribute bắt buộc và giá trị mặc định
+## 3. Declaring required attributes and default values
 
-Mỗi phần tử **attribute** của macrodef có tên. Nếu không khai báo default, người gọi phải truyền attribute đó. Nếu khai báo default, người gọi có thể bỏ qua và macro sử dụng giá trị mặc định.
+Every **attribute** element in `macrodef` has a name. If `default` is not declared, callers must pass that attribute. If `default` is declared, callers may omit it and the macro uses the default value.
 
 ~~~xml
 <macrodef name="make-dir">
@@ -88,39 +88,39 @@ Mỗi phần tử **attribute** của macrodef có tên. Nếu không khai báo 
 </macrodef>
 ~~~
 
-Hai cách gọi:
+Two ways to invoke:
 
 ~~~xml
 <make-dir dir="build/classes"/>
 <make-dir dir="build/generated" mode="generated"/>
 ~~~
 
-Trong lần gọi đầu, **mode** nhận giá trị normal. Trong lần gọi thứ hai, người gọi truyền giá trị generated để thay thế mặc định.
+In the first invocation, **mode** receives `normal`. In the second invocation, the caller passes `generated` to override the default.
 
-Một attribute không có default là bắt buộc. Nếu thiếu attribute bắt buộc, Ant báo lỗi khi cấu hình hoặc thực thi macro instance.
+An attribute without `default` is required. If a required attribute is missing, Ant raises an error when configuring or executing the macro instance.
 
-### Đặt mô tả cho từng attribute
+### Adding descriptions for each attribute
 
-Có thể thêm **description** để giải thích ý nghĩa của đầu vào:
+You can add **description** to document the meaning of an input:
 
 ~~~xml
 <macrodef name="package-module">
     <attribute name="module"
-               description="Tên module được đóng gói"/>
+               description="Name of module to package"/>
     <attribute name="version"
                default="1.0.0"
-               description="Phiên bản artifact"/>
+               description="Artifact version"/>
     <sequential>
         <echo message="Package @{module}, version @{version}"/>
     </sequential>
 </macrodef>
 ~~~
 
-Mô tả không thay đổi cách chạy macro; nó là tài liệu cho người đọc build file và công cụ trợ giúp.
+Descriptions do not alter macro execution; they serve as documentation for build file readers and tooling.
 
-### Dùng attribute trước đó làm default
+### Using a previous attribute in a default
 
-Giá trị mặc định của attribute có thể tham chiếu một attribute được khai báo trước đó:
+An attribute's default value can reference a previously declared attribute:
 
 ~~~xml
 <macrodef name="module-path">
@@ -133,21 +133,21 @@ Giá trị mặc định của attribute có thể tham chiếu một attribute 
 </macrodef>
 ~~~
 
-Khi gọi:
+When invoked:
 
 ~~~xml
 <module-path module="catalog"/>
 ~~~
 
-macro dùng đường dẫn mặc định **modules/catalog/src**. Người gọi vẫn có thể truyền **src** nếu module có cấu trúc đặc biệt.
+the macro uses the default path **modules/catalog/src**. Callers can still pass **src** if a module has a custom layout.
 
-Nên khai báo attribute được tham chiếu trước attribute dùng nó làm default để ý nghĩa của giao diện dễ theo dõi.
+Declare referenced attributes before attributes that use them in defaults so the interface stays easy to follow.
 
-## 4. Nhận task con bằng element
+## 4. Accepting child tasks with element
 
-Attribute phù hợp với giá trị đơn như tên, đường dẫn, phiên bản hoặc cờ bật/tắt. Khi người gọi cần truyền một nhóm task hoặc resource collection có cấu trúc, hãy khai báo **element**.
+Attributes suit single values such as names, paths, versions, or toggle flags. When callers need to pass a group of tasks or a structured resource collection, declare an **element**.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <macrodef name="run-checks">
@@ -161,7 +161,7 @@ Ví dụ:
 </macrodef>
 ~~~
 
-Lời gọi macro cung cấp phần tử checks:
+The macro call supplies the `checks` element:
 
 ~~~xml
 <run-checks module="catalog">
@@ -174,9 +174,9 @@ Lời gọi macro cung cấp phần tử checks:
 </run-checks>
 ~~~
 
-Nội dung bên trong **checks** được đặt vào vị trí **<checks/>** trong mẫu macro. Nhờ vậy, macro kiểm soát trình tự chung nhưng người gọi vẫn có thể đưa task cụ thể vào.
+The contents inside **checks** are placed at **<checks/>** in the macro template. That way, the macro controls overall sequencing while callers supply specific tasks.
 
-Element là bắt buộc theo mặc định. Nếu macro cần nhận một khối task tùy chọn, khai báo **optional="true"**:
+Elements are required by default. If a macro needs to accept an optional task block, declare **optional="true"**:
 
 ~~~xml
 <macrodef name="prepare-module">
@@ -190,7 +190,7 @@ Element là bắt buộc theo mặc định. Nếu macro cần nhận một kh�
 </macrodef>
 ~~~
 
-Có thể gọi với hoặc không có before:
+It can be called with or without `before`:
 
 ~~~xml
 <prepare-module module="catalog">
@@ -202,13 +202,13 @@ Có thể gọi với hoặc không có before:
 <prepare-module module="billing"/>
 ~~~
 
-Với lời gọi thứ hai, phần tử before không được cung cấp và vị trí tương ứng trong mẫu không thực hiện task tùy chọn nào.
+In the second call, `before` is omitted and no optional tasks execute at that position in the template.
 
-Nếu không khai báo optional, người gọi phải cung cấp element đã định nghĩa. Đây là cách macrodef thể hiện rõ phần nào là bắt buộc trong hợp đồng đầu vào.
+Without `optional`, callers must provide the defined element. This is how `macrodef` makes required parts of the input contract explicit.
 
-## 5. Element implicit để nhận task con trực tiếp
+## 5. Implicit elements for accepting child tasks directly
 
-Nếu macro chỉ có một vùng nhận task con, có thể khai báo element với **implicit="true"**. Khi đó, người gọi không cần bọc các task bằng một thẻ element có tên riêng.
+If a macro has only one area for child tasks, you can declare the element with **implicit="true"**. Callers then do not need to wrap tasks inside a separately named element tag.
 
 ~~~xml
 <macrodef name="with-build-log">
@@ -222,7 +222,7 @@ Nếu macro chỉ có một vùng nhận task con, có thể khai báo element v
 </macrodef>
 ~~~
 
-Lời gọi:
+Invocation:
 
 ~~~xml
 <with-build-log label="compile">
@@ -231,45 +231,45 @@ Lời gọi:
 </with-build-log>
 ~~~
 
-Các task lồng trực tiếp trong **with-build-log** được đưa vào vị trí **<tasks/>** của macro.
+Tasks nested directly inside **with-build-log** are inserted at the **<tasks/>** position in the macro.
 
-Một macro chỉ được có một element implicit. Vì vậy, chỉ dùng cách này khi có một vùng nội dung task con rõ ràng. Nếu macro có nhiều vùng nội dung như before, checks và after, hãy khai báo element tường minh để người gọi đặt đúng task vào đúng vị trí.
+A macro may have only one implicit element. Therefore, use this only when there is a single clear child-task region. If the macro has multiple regions such as `before`, `checks`, and `after`, declare explicit elements so callers place tasks in the exact right spots.
 
-## 6. Nhận văn bản trực tiếp bằng text
+## 6. Accepting text directly with text
 
-Macrodef có thể nhận nội dung văn bản trực tiếp thông qua phần tử **text**. Nếu macro không khai báo text, phần văn bản lồng trực tiếp trong lời gọi macro là không hợp lệ.
+`macrodef` can receive direct text content through a **text** element. If a macro does not declare `text`, nested text directly inside the macro call is invalid.
 
 ~~~xml
 <macrodef name="log-message">
     <text name="message" trim="true"
-          description="Thông điệp cần ghi log"/>
+          description="Message to log"/>
     <sequential>
         <echo message="BUILD: @{message}"/>
     </sequential>
 </macrodef>
 ~~~
 
-Lời gọi:
+Invocation:
 
 ~~~xml
 <log-message>Preparing release</log-message>
 ~~~
 
-Ant đưa phần văn bản lồng vào attribute **message** của macro. **trim="true"** loại bỏ khoảng trắng ở đầu và cuối nội dung. Nếu cần giữ nguyên khoảng trắng, bỏ trim hoặc đặt false.
+Ant places the nested text into the macro's **message** parameter. **trim="true"** strips leading and trailing whitespace. If whitespace must be preserved, omit `trim` or set it to `false`.
 
-Có thể cho phép văn bản không bắt buộc:
+Text can also be optional:
 
 ~~~xml
 <text name="message" optional="true" trim="true"/>
 ~~~
 
-Không dùng text cho một cấu trúc task phức tạp. Nếu người gọi cần truyền nhiều task hoặc resource collection, element thường rõ ràng và dễ bảo trì hơn.
+Do not use `text` for complex task structures. If callers need to pass multiple tasks or resource collections, `element` is clearer and easier to maintain.
 
-## 7. Kiểm soát việc mở rộng property trong attribute
+## 7. Controlling property expansion in attributes
 
-Khi macro nhận một attribute, Ant xử lý property reference trong giá trị attribute. Theo mặc định, macrodef có thể mở rộng property hai lần để hỗ trợ các trường hợp giá trị macro chứa tham chiếu property được tạo ra sau bước thay thế attribute.
+When a macro receives an attribute, Ant evaluates property references inside the attribute value. By default, `macrodef` can expand properties twice to support cases where a macro value contains a property reference formed after attribute substitution.
 
-Từ Ant 1.8.3, có thể đặt **doubleexpanding="false"** để chỉ mở rộng một lần:
+Since Ant 1.8.3, you can set **doubleexpanding="false"** to expand only once:
 
 ~~~xml
 <macrodef name="show-literal">
@@ -280,17 +280,17 @@ Từ Ant 1.8.3, có thể đặt **doubleexpanding="false"** để chỉ mở r�
 </macrodef>
 ~~~
 
-Ví dụ truyền một property reference như văn bản cần giữ nguyên:
+Example passing a property reference as literal text to preserve:
 
 ~~~xml
 <show-literal message="$${basedir}"/>
 ~~~
 
-Với doubleexpanding tắt, macro có thể giữ **${basedir}** như chuỗi literal thay vì tiếp tục mở rộng nó ở lần xử lý thứ hai. Cần chọn cách escape phù hợp với nơi giá trị đi qua; nếu muốn macro nhận giá trị property đã phân giải, hãy dùng cách viết property thông thường.
+With `doubleexpanding` turned off, the macro preserves **${basedir}** as a literal string instead of expanding it on a second pass. Choose escaping appropriate to every layer the value passes through; if the macro should receive the resolved property value, use standard property syntax.
 
-### Escape ký hiệu @ trong thân macro
+### Escaping the @ symbol in the macro body
 
-Trong mẫu macro, **@{name}** là cú pháp thay thế attribute. Nếu cần ghi ra ký tự literal **@{name}** mà không muốn macro thay thế, dùng **@@{name}**:
+Inside the macro template, **@{name}** is attribute substitution syntax. If you need to emit literal **@{name}** without macro substitution, use **@@{name}**:
 
 ~~~xml
 <macrodef name="show-syntax">
@@ -300,13 +300,13 @@ Trong mẫu macro, **@{name}** là cú pháp thay thế attribute. Nếu cần g
 </macrodef>
 ~~~
 
-Cách escape này hữu ích khi macro tạo tài liệu hoặc sinh một tệp khác có chứa cú pháp macro.
+This escaping is useful when a macro generates documentation or writes another file containing macro syntax.
 
-## 8. Vì sao property toàn cục gây lỗi khi macro được gọi nhiều lần?
+## 8. Why do global properties break when a macro is called multiple times?
 
-Property Ant thông thường có tính chất chỉ thiết lập một lần. Sau khi một property đã có giá trị, task property tiếp theo cùng tên không thay thế giá trị đó.
+Standard Ant properties follow write-once semantics. Once a property has a value, subsequent property tasks with the same name do not replace that value.
 
-Xét macro sau:
+Consider the following macro:
 
 ~~~xml
 <macrodef name="make-parent">
@@ -318,37 +318,37 @@ Xét macro sau:
 </macrodef>
 ~~~
 
-Gọi hai lần:
+Invoked twice:
 
 ~~~xml
 <make-parent file="build/catalog/catalog.jar"/>
 <make-parent file="build/billing/billing.jar"/>
 ~~~
 
-Ở lần gọi đầu, property **parent** được thiết lập thành **build/catalog**. Lần gọi thứ hai cố thiết lập cùng property thành **build/billing**, nhưng property đã tồn tại nên giá trị đầu tiên vẫn được giữ. Macro có thể tiếp tục tạo sai thư mục **build/catalog**.
+On the first call, the **parent** property is set to **build/catalog**. The second call tries to set the same property to **build/billing**, but the property already exists so the first value remains. The macro ends up reusing the wrong directory **build/catalog**.
 
-Đây là lỗi thường gặp khi macro dùng các property tạm có tên cố định. Nó có thể không xuất hiện khi chỉ gọi macro một lần, nhưng sẽ lộ ra khi tái sử dụng cho nhiều module hoặc nhiều đường dẫn.
+This is a common pitfall when macros use fixed-name temporary properties. It may stay hidden when a macro is called only once, but surfaces as soon as the macro is reused across multiple modules or paths.
 
-Một cách cũ là tạo tên property duy nhất bằng cách nối tên property với attribute đầu vào:
+An older workaround was constructing unique property names by appending input attributes:
 
 ~~~xml
 <dirname property="parent.@{file}" file="@{file}"/>
 <mkdir dir="${parent.@{file}}"/>
 ~~~
 
-Cách này tránh đụng tên nhưng làm không gian property toàn project bị tích lũy nhiều tên khó quản lý. Cơ chế **local** giải quyết vấn đề này trực tiếp hơn.
+That avoids collisions but clutters the global project property namespace with many hard-to-manage names. The **local** mechanism solves this problem directly.
 
-## 9. Khai báo property cục bộ bằng local
+## 9. Declaring local properties with local
 
-Task **local** khai báo một property trong phạm vi hiện tại. Property cục bộ có thể che khuất (shadow) property cùng tên ở phạm vi cao hơn, nhưng không làm thay đổi giá trị của property ở phạm vi cao hơn đó.
+The **local** task declares a property scoped to the current block. A local property can shadow a property of the same name in an outer scope without modifying that outer property's value.
 
-Cú pháp:
+Syntax:
 
 ~~~xml
 <local name="parent"/>
 ~~~
 
-Phải khai báo local **trước** task thiết lập property:
+`local` must be declared **before** the task that sets the property:
 
 ~~~xml
 <macrodef name="make-parent">
@@ -361,35 +361,35 @@ Phải khai báo local **trước** task thiết lập property:
 </macrodef>
 ~~~
 
-Bây giờ mỗi lần gọi macro có phạm vi local riêng cho property **parent**:
+Now each macro invocation gets its own local scope for the **parent** property:
 
 ~~~xml
 <make-parent file="build/catalog/catalog.jar"/>
 <make-parent file="build/billing/billing.jar"/>
 ~~~
 
-Lần đầu property local **parent** là **build/catalog**. Khi macro invocation kết thúc, phạm vi local kết thúc. Lần gọi tiếp theo tạo một property local **parent** mới với giá trị **build/billing**.
+On the first call, the local property **parent** is **build/catalog**. When the macro invocation finishes, the local scope ends. The next call creates a fresh local property **parent** with value **build/billing**.
 
-Không có property **parent** toàn cục bị tạo hoặc bị thay đổi. Mỗi lần gọi có thể dùng cùng tên tạm mà không va chạm.
+No global **parent** property is created or modified. Every call can reuse the same temporary name without collision.
 
-### Local không làm property trở thành mutable
+### Local does not make properties mutable
 
-Local chỉ thay đổi **phạm vi tồn tại**, không thay đổi nguyên tắc một property chỉ được thiết lập một lần trong phạm vi của nó.
+`local` changes only the **lifetime scope**, not the rule that a property can only be set once within its scope.
 
-Ví dụ, trong cùng một macro invocation, nếu property local **parent** đã được thiết lập thì một task property sau đó không thể ghi đè nó theo cơ chế thông thường. Nếu cần một giá trị khác, hãy dùng tên property local khác hoặc thiết kế lại trình tự tính toán.
+For example, within a single macro invocation, if the local property **parent** has already been set, a subsequent property task cannot normally overwrite it. If you need another value, use a different local property name or redesign the computation sequence.
 
-## 10. Các phạm vi local trong Ant
+## 10. Local scopes in Ant
 
-Ant hỗ trợ local property ở các phạm vi block như:
+Ant supports local properties in block scopes such as:
 
-- **target**: property tồn tại trong target nơi nó được khai báo.
-- **sequential**: property tồn tại trong khối sequential.
-- **macrodef body**: phần sequential của macro tạo phạm vi phù hợp để mỗi lần gọi có các property tạm riêng.
-- **parallel/sequential task containers**: các block này cũng có thể tạo phạm vi property cục bộ theo cấu trúc thực thi.
+- **target**: the property exists within the target where it is declared.
+- **sequential**: the property exists within the `sequential` block.
+- **macrodef body**: a macro's `sequential` body provides a scope so each invocation gets isolated temporary properties.
+- **parallel/sequential task containers**: these blocks can also establish local property scopes per execution structure.
 
-Một local property có thể che khuất property cùng tên ở phạm vi cao hơn. Khi thoát khỏi block, property local không còn được nhìn thấy từ các target hoặc block khác.
+A local property can shadow a same-named property in a higher scope. Upon exiting the block, the local property is no longer visible from other targets or blocks.
 
-Ví dụ local trong target:
+Example of `local` inside a target:
 
 ~~~xml
 <target name="prepare-report">
@@ -400,29 +400,29 @@ Ví dụ local trong target:
 </target>
 ~~~
 
-Property **report.dir** chỉ được dùng trong target này. Một target khác có thể khai báo local property cùng tên với giá trị khác mà không ảnh hưởng target trên.
+The **report.dir** property is used only within this target. Another target can declare a local property of the same name with a different value without affecting the target above.
 
-Lưu ý: nếu khai báo local ở cấp project, property đó thuộc phạm vi target ẩn (anonymous target) dùng để xử lý các thao tác top-level; nó không trở thành property dùng chung cho mọi target. Vì vậy, hãy khai báo local tại đúng target hoặc block cần sử dụng.
+Note: if `local` is declared at the project level, it belongs to the anonymous target used for top-level operations; it does not become a shared property across targets. Therefore, declare `local` inside the exact target or block that uses it.
 
-## 11. Kết hợp macro attribute và local property trong một macro thực tế
+## 11. Combining macro attributes and local properties in a practical macro
 
-Ví dụ sau định nghĩa macro copy resource của một module. Người gọi cung cấp thư mục nguồn, thư mục đích và pattern. Macro đếm số resource được chọn bằng property cục bộ rồi ghi log.
+The following example defines a macro to copy a module's resources. The caller provides source directory, destination directory, and pattern. The macro counts selected resources using a local property and logs the count.
 
 ~~~xml
 <macrodef name="copy-module-resources">
     <attribute name="from"
-               description="Thư mục resource nguồn"/>
+               description="Source resource directory"/>
     <attribute name="to"
-               description="Thư mục đầu ra"/>
+               description="Output directory"/>
     <attribute name="pattern"
                default="**/*"
-               description="Pattern chọn resource"/>
+               description="Resource selection pattern"/>
     <attribute name="overwrite"
                default="false"
-               description="Có ghi đè tệp đích hay không"/>
+               description="Whether to overwrite destination files"/>
 
     <sequential>
-        <!-- Property chỉ tồn tại trong lần gọi macro này -->
+        <!-- Property exists only for this macro invocation -->
         <local name="resource.count"/>
 
         <mkdir dir="@{to}"/>
@@ -444,7 +444,7 @@ Ví dụ sau định nghĩa macro copy resource của một module. Người g�
 </macrodef>
 ~~~
 
-Gọi macro cho hai module:
+Invoking the macro for two modules:
 
 ~~~xml
 <copy-module-resources
@@ -459,18 +459,18 @@ Gọi macro cho hai module:
     overwrite="true"/>
 ~~~
 
-Mỗi invocation có cùng giao diện nhưng dữ liệu khác nhau:
+Each invocation shares the same interface with different data:
 
-- **from** và **to** là đầu vào bắt buộc.
-- **pattern** mặc định chọn mọi resource nếu không truyền.
-- **overwrite** mặc định false.
-- **resource.count** được khai báo local, vì vậy kết quả đếm của module catalog không làm ảnh hưởng lần gọi billing.
+- **from** and **to** are required inputs.
+- **pattern** defaults to selecting all resources if omitted.
+- **overwrite** defaults to `false`.
+- **resource.count** is declared local, so the count for `catalog` does not affect the `billing` call.
 
-Macro giúp tập trung quy tắc copy ở một nơi. Nếu sau này cần thêm filter hoặc đổi cách ghi log, chỉ cần sửa macro thay vì sửa từng module.
+The macro centralizes copy rules in one place. If filters or logging format need changing later, only the macro needs updating instead of every module.
 
-## 12. Kết hợp nested element để cho người gọi tùy chỉnh một bước
+## 12. Combining nested elements so callers can customize a step
 
-Macro có thể giữ quy trình chung nhưng cho phép người gọi chèn task đặc thù bằng element:
+A macro can preserve a standard workflow while letting callers inject custom tasks via an element:
 
 ~~~xml
 <macrodef name="build-module">
@@ -478,7 +478,7 @@ Macro có thể giữ quy trình chung nhưng cho phép người gọi chèn tas
     <attribute name="src"/>
     <attribute name="dest"/>
     <element name="before-compile" optional="true"
-             description="Các task cần chạy trước biên dịch"/>
+             description="Tasks to run before compilation"/>
 
     <sequential>
         <local name="module.classes"/>
@@ -495,7 +495,7 @@ Macro có thể giữ quy trình chung nhưng cho phép người gọi chèn tas
 </macrodef>
 ~~~
 
-Một module có thể thêm bước riêng:
+One module can add a custom step:
 
 ~~~xml
 <build-module name="catalog"
@@ -503,12 +503,12 @@ Một module có thể thêm bước riêng:
               dest="build/catalog/classes">
     <before-compile>
         <echo message="Generate catalog sources"/>
-        <!-- Task sinh source riêng của catalog -->
+        <!-- Catalog-specific source generation tasks -->
     </before-compile>
 </build-module>
 ~~~
 
-Module khác không cần bước đặc thù:
+Another module needs no custom step:
 
 ~~~xml
 <build-module name="billing"
@@ -516,61 +516,61 @@ Module khác không cần bước đặc thù:
               dest="build/billing/classes"/>
 ~~~
 
-Macro kiểm soát thứ tự chuẩn; element optional cho phép mở rộng tại đúng vị trí. Local property **module.classes** tránh việc một lần gọi để lại đường dẫn của module trước cho lần gọi sau.
+The macro controls the standard sequence; the optional element permits extension at the exact right point. The local property **module.classes** prevents one invocation from leaking the previous module's path into the next invocation.
 
-## 13. Thiết kế giao diện macro dễ dùng
+## 13. Designing user-friendly macro interfaces
 
-Một macro tốt nên thể hiện rõ đầu vào và hợp đồng sử dụng.
+A well-designed macro makes its inputs and usage contract clear.
 
-### Đặt tên attribute theo vai trò
+### Name attributes by role
 
-Ưu tiên tên diễn đạt mục đích như:
+Prefer names that express purpose, such as:
 
-- **src** hoặc **from** cho đầu vào.
-- **dest** hoặc **to** cho đầu ra.
-- **module** cho tên module.
-- **version** cho phiên bản.
-- **pattern** cho mẫu chọn resource.
-- **overwrite** cho chính sách ghi đè.
+- **src** or **from** for inputs.
+- **dest** or **to** for outputs.
+- **module** for module names.
+- **version** for versions.
+- **pattern** for resource selection patterns.
+- **overwrite** for overwrite policies.
 
-Tránh tên quá chung như **x**, **value1** hoặc **param** nếu macro có nhiều đầu vào.
+Avoid overly generic names like **x**, **value1**, or **param** when a macro has multiple inputs.
 
-### Chỉ đặt default khi giá trị thật sự phổ biến
+### Set defaults only when values are genuinely common
 
-Default giúp lời gọi ngắn hơn, nhưng default sai có thể âm thầm làm build tạo đầu ra không mong muốn. Các giá trị mặc định nên an toàn và có ý nghĩa trong hầu hết lời gọi.
+Defaults shorten invocations, yet a poor default can silently produce unintended build outputs. Default values should be safe and sensible across most calls.
 
-Ví dụ, **overwrite="false"** có thể là mặc định thận trọng; **pattern="**/*"** chỉ phù hợp nếu macro thực sự có ý định copy mọi resource.
+For instance, **overwrite="false"** can be a conservative default; **pattern="\*\*/\*"** is only appropriate if the macro genuinely intends to copy all resources.
 
-### Dùng attribute cho giá trị, element cho cấu trúc
+### Use attributes for values, elements for structure
 
-Nếu đầu vào là một đường dẫn, tên hoặc cờ, dùng attribute. Nếu đầu vào là một tập task hoặc resource collection lồng nhau, dùng element. Không nên biến một chuỗi XML lớn thành attribute văn bản khó đọc.
+If an input is a path, name, or flag, use an attribute. If an input is a set of tasks or nested resource collections, use an element. Do not turn a large XML block into an unreadable text attribute.
 
-### Không đưa mọi chi tiết thành tham số
+### Do not parameterize every detail
 
-Một macro có quá nhiều attribute và element tùy chọn có thể trở thành một API khó hiểu. Nếu hai nhóm lời gọi có quy trình khác nhau đáng kể, hãy cân nhắc tách thành hai macro nhỏ với giao diện rõ hơn.
+A macro with too many attributes and optional elements becomes a confusing API. If two groups of calls follow substantially different workflows, consider splitting into two smaller macros with clearer interfaces.
 
-### Giữ logic tạm trong local scope
+### Keep temporary logic in local scope
 
-Các property chỉ dùng để tính đường dẫn, lưu kết quả đếm hoặc tạo tên tạm nên khai báo bằng local. Property cấu hình dùng chung như build.dir, version hoặc compiler options có thể vẫn là property cấp project nếu các target cần truy cập.
+Properties used only for computing paths, storing counts, or building temporary names should be declared with `local`. Shared configuration properties such as `build.dir`, `version`, or compiler options can remain project-level properties if targets need to access them.
 
-## 14. Những lỗi thường gặp
+## 14. Common errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Gọi macro thiếu tham số bị lỗi | Attribute không có default là bắt buộc | Truyền attribute hoặc đặt default hợp lý |
-| Macro không nhận task lồng | Chưa khai báo element tương ứng hoặc tên element sai | Khai báo element và dùng đúng thẻ khi gọi |
-| Macro báo lỗi vì thiếu element | Element mặc định là bắt buộc | Đặt optional="true" nếu element thực sự không bắt buộc |
-| Task lồng trực tiếp bị từ chối | Macro chưa khai báo implicit element hoặc text | Khai báo một element implicit hoặc phần tử text thích hợp |
-| Lần gọi thứ hai dùng đường dẫn của lần đầu | Property tạm là global và đã được thiết lập | Khai báo local trước task tạo property |
-| Property local vẫn thấy giá trị cũ | Local được khai báo sau khi property đã được thiết lập trong cùng scope, hoặc giá trị đã được tạo ở scope khác | Đặt local trước task định nghĩa property và kiểm tra shadowing |
-| Property local không dùng được ở target khác | Property đã hết phạm vi khi target/block kết thúc | Truyền giá trị qua đầu vào phù hợp hoặc dùng property cấp project nếu thật sự cần chia sẻ |
-| Giá trị macro chứa ${...} bị mở rộng ngoài ý muốn | Attribute đang dùng doubleexpanding mặc định | Cân nhắc doubleexpanding="false" và escape đúng chỗ |
-| Ký hiệu @{...} trong văn bản bị thay thế | Macro hiểu đó là attribute substitution | Dùng @@{...} để ghi literal |
-| Macro quá khó hiểu | Quá nhiều tham số hoặc nhiều trách nhiệm trong một macro | Chia macro theo công việc và giữ giao diện nhỏ |
+| Macro call fails due to missing parameter | Attribute without `default` is required | Pass the attribute or set a sensible default |
+| Macro does not accept nested tasks | Corresponding element is not declared or element name is wrong | Declare the element and use the matching tag at the call site |
+| Macro errors due to missing element | Elements are required by default | Set `optional="true"` if the element is truly optional |
+| Direct nested tasks are rejected | Macro has no implicit element or `text` declared | Declare an implicit element or appropriate `text` element |
+| Second invocation uses the path from the first | Temporary property is global and already set | Declare `local` before the task that sets the property |
+| Local property still sees old value | `local` was declared after the property was already set in the same scope, or value came from another scope | Place `local` before the property-defining task and verify shadowing |
+| Local property is unavailable in another target | Property went out of scope when target/block ended | Pass values via proper inputs or use project-level properties if sharing is truly needed |
+| Macro value containing `${...}` expands unexpectedly | Attribute uses default `doubleexpanding` | Consider `doubleexpanding="false"` and proper escaping |
+| `@{...}` in text gets substituted | Macro interprets it as attribute substitution | Use `@@{...}` to write it literally |
+| Macro is too hard to understand | Too many parameters or responsibilities in one macro | Split the macro by task and keep interfaces small |
 
-## 15. Ví dụ hoàn chỉnh: macro đóng gói nhiều module
+## 15. Complete example: multi-module packaging macro
 
-Ví dụ sau định nghĩa một macro đóng gói class của module. Mỗi lần gọi có tên module, thư mục class và thư mục đích riêng. Property tạm **module.jar** và **module.name** được giữ trong scope của macro.
+The following example defines a macro that packages a module's classes. Each call has its own module name, class directory, and destination directory. Temporary properties **module.jar** and **module.name** are confined to the macro's scope.
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -582,15 +582,15 @@ Ví dụ sau định nghĩa một macro đóng gói class của module. Mỗi l�
 
     <macrodef name="package-module">
         <attribute name="name"
-                   description="Tên module"/>
+                   description="Module name"/>
         <attribute name="classes"
-                   description="Thư mục class đầu vào"/>
+                   description="Input classes directory"/>
         <attribute name="dest"
                    default="${dist.dir}"
-                   description="Thư mục JAR đầu ra"/>
+                   description="Output JAR directory"/>
 
         <element name="extra-resources" optional="true"
-                 description="Resource bổ sung cho JAR"/>
+                 description="Extra resources for JAR"/>
 
         <sequential>
             <local name="module.jar"/>
@@ -626,7 +626,7 @@ Ví dụ sau định nghĩa một macro đóng gói class của module. Mỗi l�
     </macrodef>
 
     <target name="package-all"
-            description="Đóng gói các module">
+            description="Package all modules">
 
         <package-module name="catalog"
                         classes="${build.dir}/catalog/classes">
@@ -651,53 +651,52 @@ Ví dụ sau định nghĩa một macro đóng gói class của module. Mỗi l�
 </project>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-1. **package-module** định nghĩa giao diện gồm name, classes, dest và extra-resources.
-2. **dest** có default là dist.dir, nên người gọi không phải truyền nếu dùng thư mục phát hành chung.
-3. **extra-resources** là element tùy chọn, cho phép từng module bổ sung resource riêng.
-4. **module.jar** và **module.name** là local property, nên mỗi invocation có giá trị độc lập.
-5. **version** là property cấp project vì tất cả module dùng chung.
-6. **duplicate="fail"** làm build phát hiện xung đột entry.
-7. **whenmanifestonly="fail"** ngăn tạo JAR không có nội dung ứng dụng.
+1. **package-module** defines an interface consisting of `name`, `classes`, `dest`, and `extra-resources`.
+2. **dest** defaults to `dist.dir`, so callers do not need to pass it when using the shared distribution directory.
+3. **extra-resources** is an optional element letting each module add custom resources.
+4. **module.jar** and **module.name** are local properties, so each invocation has independent values.
+5. **version** is a project-level property because all modules share it.
+6. **duplicate="fail"** makes the build catch entry conflicts.
+7. **whenmanifestonly="fail"** prevents creating a JAR with no application content.
 
-Khi chạy **ant package-all**, macro được gọi hai lần. Lần catalog và billing có thể dùng cùng tên property local mà không làm lẫn đường dẫn JAR.
+When running **ant package-all**, the macro is invoked twice. Both the `catalog` and `billing` runs can use the same local property names without mixing up JAR paths.
 
-## 16. Phiên bản Ant cần lưu ý
+## 16. Ant version notes
 
-Một số khả năng của macro và local được bổ sung theo phiên bản Ant:
+Several macro and `local` capabilities were added across Ant versions:
 
-| Tính năng | Phiên bản Ant |
+| Feature | Ant version |
 |---|---|
-| macrodef | 1.6 |
-| Mô tả attribute/element và text trong macrodef | 1.6.1 |
-| Element implicit | 1.6.2 |
-| Điều khiển backtrace của macrodef | 1.7 |
-| Task local | 1.8.0 |
-| Attribute doubleexpanding | 1.8.3 |
+| `macrodef` | 1.6 |
+| Attribute/element descriptions and `text` in `macrodef` | 1.6.1 |
+| Implicit elements | 1.6.2 |
+| `macrodef` backtrace control | 1.7 |
+| `local` task | 1.8.0 |
+| `doubleexpanding` attribute | 1.8.3 |
 
-Nếu build cần chạy trên một phiên bản Ant cũ hơn, hãy kiểm tra khả năng hỗ trợ trước khi dùng các thuộc tính này. Đặc biệt, **local** không có trong Ant trước 1.8.0; những build cũ phải dùng cách đặt tên property riêng hoặc nâng cấp Ant để có scope local.
+If builds must run on an older Ant version, verify feature support before using these attributes. In particular, **local** did not exist in Ant prior to 1.8.0; older builds must use unique property naming or upgrade Ant to gain local scoping.
 
-## 17. Nguyên tắc sử dụng
+## 17. Usage principles
 
-- Dùng macrodef để đóng gói chuỗi task có cùng quy trình nhưng khác đầu vào.
-- Khai báo attribute bắt buộc cho dữ liệu mà macro không thể tự suy ra; dùng default cho giá trị phổ biến và an toàn.
-- Dùng element khi người gọi cần chèn task hoặc resource collection; chỉ dùng implicit khi macro có một vùng task con duy nhất.
-- Dùng text khi macro thực sự cần nhận văn bản trực tiếp.
-- Phân biệt **@{attribute}** với **${property}** để tránh nhầm đầu vào macro và property của Ant.
-- Khai báo **local** trước task thiết lập property tạm.
-- Dùng local cho đường dẫn trung gian, kết quả đếm và tên tạm trong mỗi invocation.
-- Giữ property cấp project cho cấu hình thật sự cần chia sẻ giữa nhiều target.
-- Dùng doubleexpanding="false" khi attribute phải giữ nguyên property reference chưa mở rộng.
-- Dùng @@ để escape cú pháp attribute literal trong thân macro.
-- Chọn macro có giao diện nhỏ, tên rõ và một trách nhiệm chính.
+- Use `macrodef` to encapsulate task sequences sharing the same workflow but varying inputs.
+- Declare required attributes for data the macro cannot infer; use defaults for common, safe values.
+- Use `element` when callers need to inject tasks or resource collections; use `implicit` only when the macro has a single child-task region.
+- Use `text` when the macro genuinely needs to receive direct text.
+- Distinguish **@{attribute}** from **${property}** to avoid confusing macro inputs with Ant properties.
+- Declare **local** before tasks that set temporary properties.
+- Use `local` for intermediate paths, counts, and temporary names within each invocation.
+- Keep project-level properties for configuration genuinely shared across multiple targets.
+- Use `doubleexpanding="false"` when an attribute must preserve unexpanded property references.
+- Use `@@` to escape literal attribute syntax inside the macro body.
+- Design macros with small interfaces, clear names, and a single primary responsibility.
 
-Macrodef tạo ra một giao diện tái sử dụng cho chuỗi task; attribute và element xác định dữ liệu người gọi có thể truyền vào. Local property giữ dữ liệu tạm trong đúng target hoặc lần gọi macro, tránh lỗi do property toàn cục chỉ được thiết lập một lần. Khi hai cơ chế được dùng cùng nhau, build file có thể chia sẻ quy trình giữa nhiều module mà vẫn giữ đầu vào, trạng thái trung gian và kết quả của từng lần gọi độc lập.
+`macrodef` creates a reusable interface for task sequences; attributes and elements specify what data callers can pass in. Local properties keep temporary data confined to the proper target or macro call, preventing bugs caused by write-once global properties. When both mechanisms are used together, build files can share workflows across modules while keeping inputs, intermediate state, and outputs isolated per invocation.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant — MacroDef Task](https://ant.apache.org/manual/Tasks/macrodef.html)
 - [Apache Ant — Local Task](https://ant.apache.org/manual/Tasks/local.html)
 - [Apache Ant — Properties and PropertyHelpers](https://ant.apache.org/manual/properties.html)
 - [Apache Ant — Frequently Asked Questions](https://ant.apache.org/faq.html)
-

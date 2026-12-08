@@ -1,1169 +1,1169 @@
-# Điều chỉnh ưu tiên khi phản hồi trái với giả định ban đầu
+# Adjusting Priorities When Feedback Contradicts Initial Assumptions
 
-> **Thông điệp chính:** Agile không yêu cầu nhóm bảo vệ kế hoạch ban đầu bằng mọi giá. Khi phản hồi từ người dùng, dữ liệu sản phẩm hoặc sự cố thực tế **trái với giả định đã dùng để ưu tiên**, nhóm cần **làm rõ tín hiệu → kiểm tra độ tin cậy → đánh giá tác động và rủi ro → quyết định giữ, điều chỉnh, kiểm chứng tiếp hoặc dừng hướng làm → cập nhật thứ tự công việc minh bạch**. Tuy nhiên, **một lời phàn nàn, một chỉ số giảm hoặc một yêu cầu từ stakeholder không tự động là lệnh đổi Product Backlog**. Thích ứng có trách nhiệm dựa trên bằng chứng, mục tiêu sản phẩm và chất lượng, không phải phản ứng theo tiếng nói lớn nhất.
+> **Key message:** Agile does not ask teams to defend their initial plan at all costs. When user feedback, product data, or live incidents **contradict the assumptions used for prioritization**, the team must **clarify the signal → verify reliability → assess impact and risk → decide to keep, adjust, test further, or stop the approach → update work order transparently**. However, **a complaint, a dipping metric, or a stakeholder request is not automatically an order to rewrite the Product Backlog**. Responsible adaptation rests on evidence, product goals, and quality—never reacting to the loudest voice.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **giả định, giả thuyết có thể kiểm chứng, tín hiệu phản hồi, bằng chứng, kết luận và quyết định ưu tiên**.
-2. Nhận diện phản hồi **xác nhận, trái kỳ vọng, mơ hồ hoặc không đủ đại diện**; tránh nhầm một mẫu nhỏ với sự thật về toàn bộ người dùng.
-3. Đối chiếu **output, outcome, impact** và các **guardrails** trước khi tuyên bố một bản phát hành đã tạo giá trị.
-4. Thực hiện quy trình có thể lặp lại để **thu thập, xác minh, phân loại, chọn cách phản ứng, tái ưu tiên và đánh giá lại**.
-5. So sánh các lựa chọn **sửa lỗi, nghiên cứu thêm, thu hẹp phạm vi, thay giải pháp, đảo ưu tiên, dừng thử nghiệm và tiếp tục có kiểm soát**.
-6. Cập nhật **Product Backlog** phù hợp với Product Goal và thích ứng trong Sprint mà không làm mất ý nghĩa **Sprint Goal, Definition of Done hoặc các trách nhiệm Scrum**.
-7. Sử dụng đo lường dòng công việc của **Kanban**, thực hành **XP** và kỹ thuật phát hành nhỏ để rút ngắn thời gian từ giả thuyết tới phản hồi đáng tin.
-8. Ghi lại quyết định và đánh đổi đủ rõ để stakeholder hiểu **vì sao thay thứ tự**, khi nào sẽ xem lại và dấu hiệu nào có thể khiến nhóm đổi quyết định lần nữa.
-9. Phân tích tình huống thực tế mô phỏng khi tăng số người bắt đầu học nhưng không cải thiện tỷ lệ hoàn thành, từ đó xây phương án tái ưu tiên có thể kiểm chứng.
+1. Distinguish **assumptions, testable hypotheses, feedback signals, evidence, conclusions, and prioritization decisions**.
+2. Recognize **confirming, contradicting, ambiguous, or unrepresentative** feedback; avoid mistaking a tiny sample for truth about all users.
+3. Cross-check **outputs, outcomes, impacts, and guardrails** before declaring a release created value.
+4. Execute a repeatable process to **collect, verify, classify, choose a response, re-prioritize, and re-evaluate**.
+5. Compare options: **fixing defects, further research, narrowing scope, changing solutions, re-ordering priorities, stopping trials, and continuing under control**.
+6. Update the **Product Backlog** aligned with the Product Goal and adapt mid-Sprint without eroding the **Sprint Goal, Definition of Done, or Scrum accountabilities**.
+7. Use **Kanban** flow metrics, **XP** practices, and small releases to shorten time from hypothesis to trustworthy feedback.
+8. Document decisions and trade-offs clearly enough so stakeholders grasp **why order changed**, when it will be revisited, and what signals could alter the decision again.
+9. Analyze a simulated scenario where starting lessons rises while completion fails to improve, building a testable re-prioritization plan.
 
-## 2. Câu chuyện mở đầu: phát hành đúng kế hoạch nhưng kết quả trái kỳ vọng
+## 2. Opening Story: Shipped on Plan, Yet Results Contradict Expectations
 
-Một đội phát triển nền tảng học trực tuyến có **Product Goal**: giúp người học mới hoàn thành bài học đầu tiên và có động lực tiếp tục.
+A team building an online learning platform has a **Product Goal**: help new learners finish their first lesson and feel motivated to continue.
 
-Đội giả định:
+The team assumes:
 
-> “Ít người hoàn thành bài đầu vì nút **Bắt đầu học** khó nhìn thấy. Nếu làm nút nổi bật hơn và tối giản bước vào bài, nhiều người sẽ bắt đầu, rồi tỷ lệ hoàn thành cũng tăng.”
+> "Few learners finish the first lesson because the **Start Learning** button is hard to notice. If we make the button stand out and simplify entry steps, more learners will start, and completion rates will rise too."
 
-Product Owner đưa thay đổi giao diện lên đầu Product Backlog. Developers làm một lát cắt nhỏ, kiểm thử và phát hành.
+The Product Owner moves the UI change to the top of the Product Backlog. Developers build a small slice, test, and release it.
 
-Kết quả sau một giai đoạn đo:
+Results after a measurement window:
 
-- Tỷ lệ người học mới **bắt đầu bài đầu tăng** rõ.
-- Tỷ lệ **hoàn thành bài đầu trong bảy ngày không tăng**, thậm chí hơi giảm.
-- Người học phản ánh có trường hợp **mất tiến độ sau khi rời bài hoặc mạng chập chờn**.
-- Một vài stakeholder đề nghị “đầu tư ngay hệ thống gợi ý bài học bằng AI” để tăng mức gắn bó.
+- The share of new learners **starting the first lesson rose** noticeably.
+- **Seven-day first-lesson completion did not rise**—it even dipped slightly.
+- Learners report cases of **losing progress after leaving a lesson or hitting flaky networks**.
+- Several stakeholders propose "investing immediately in an AI lesson recommendation engine" to boost retention.
 
-Giờ đội có ba lựa chọn dễ bị cám dỗ:
+Now the team faces three tempting choices:
 
-1. **Giữ nguyên roadmap** vì giao diện đã phát hành đúng hạn.
-2. **Làm ngay AI recommendation** vì có người yêu cầu lớn tiếng.
-3. **Tuyên bố giải pháp CTA thất bại**, bỏ mọi thay đổi và quay về thiết kế cũ.
+1. **Keep the roadmap unchanged** because the UI shipped on time.
+2. **Build AI recommendations immediately** because someone senior asked loudly.
+3. **Declare the CTA solution a failure**, revert everything, and return to the old design.
 
-Cả ba đều có thể thiếu căn cứ. Đội cần hỏi:
+All three may lack grounding. The team needs to ask:
 
-> “Giả định nào đang bị thách thức, bằng chứng có đáng tin không, rủi ro lớn nhất hiện tại là gì và **việc gì có khả năng giúp người học hoàn thành bài thật sự**?”
+> "Which assumption is being challenged, is the evidence trustworthy, what is the biggest current risk, and **what work is most likely to actually help learners finish lessons**?"
 
-Thích ứng không nhất thiết nghĩa là đảo ngược toàn bộ công việc. Có thể tín hiệu cho thấy **nút Bắt đầu học đã giải quyết một điểm nghẽn thật**, nhưng còn một điểm nghẽn **khác và quan trọng hơn** ở việc lưu/tiếp tục tiến độ. Khi đó quyết định tốt có thể là **giữ cải tiến có ích và đổi ưu tiên tiếp theo**, chứ không chọn giữa “giữ nguyên tất cả” và “đập đi làm lại”.
+Adapting does not necessarily mean undoing everything. The signals might show **the Start Learning button solved a real entry bottleneck**, while a **different, larger bottleneck** exists in saving/resuming progress. In that case, a sound decision may be **keeping the helpful improvement and changing what comes next**, rather than choosing between "change nothing" and "tear everything down."
 
-## 3. Các khái niệm cần tách biệt
+## 3. Concepts to Keep Separate
 
-### 3.1. Từ giả định đến hành động
+### 3.1. From assumption to action
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| **Giả định (assumption)** | Điều gì ta đang tin là đúng nhưng chưa xác nhận đủ? | “Người học bỏ dở vì khó tìm nút Bắt đầu.” |
-| **Giả thuyết (hypothesis)** | Dự đoán cụ thể nào có thể được kiểm chứng và bác bỏ? | “Nếu làm nút nổi bật, tỷ lệ bắt đầu tăng và tỷ lệ hoàn thành bảy ngày cải thiện.” |
-| **Tín hiệu (signal)** | Chúng ta quan sát thấy gì? | Lượt bắt đầu tăng; hoàn thành bảy ngày không tăng. |
-| **Bằng chứng (evidence)** | Dữ liệu, cách đo, mẫu và kiểm tra nào củng cố hoặc hạn chế tín hiệu? | Số người đủ điều kiện, cohort, định nghĩa sự kiện, log và phỏng vấn. |
-| **Diễn giải (interpretation)** | Có những cách giải thích nào, điều gì còn chưa biết? | Khó bắt đầu đã giảm nhưng khó tiếp tục học vẫn tồn tại. |
-| **Quyết định (decision)** | Với mục tiêu, rủi ro, chi phí cơ hội hiện tại, làm gì tiếp? | Đưa sửa mất tiến độ và kiểm chứng nguyên nhân lên trước gợi ý AI. |
-| **Kết quả quyết định** | Sau thay đổi, outcome/guardrails ra sao? | Số mất tiến độ giảm và người học quay lại bài nhiều hơn? |
+| **Assumption** | What do we believe is true without sufficient verification yet? | "Learners drop out because the Start button is hard to find." |
+| **Hypothesis** | What specific prediction can be tested and refuted? | "If we highlight the button, start rate rises and 7-day completion improves." |
+| **Signal** | What did we observe? | Starts rose; 7-day completion did not rise. |
+| **Evidence** | Which data, definitions, samples, and checks support or limit the signal? | Eligible user count, cohorts, event definitions, logs, and interviews. |
+| **Interpretation** | What explanations exist, and what remains unknown? | Entry friction dropped, yet trouble resuming study persists. |
+| **Decision** | Given goals, risks, and opportunity cost, what next? | Put fixing progress loss and diagnosing causes ahead of AI recommendations. |
+| **Decision outcome** | Post-change, how did outcomes/guardrails respond? | Did progress loss drop and learners return to lessons more often? |
 
-Trình tự **không phải đường thẳng một chiều**. Khi kiểm tra dữ liệu thấy định nghĩa “hoàn thành” sai, đội có thể cần quay lại bước đo. Khi thử giải pháp mới mà phát hiện vấn đề khác, giả thuyết được cập nhật.
+This sequence **is not a one-way straight line**. When auditing data reveals a flawed "completion" definition, the team returns to measurement. When testing a fix exposes a different issue, hypotheses update.
 
-### 3.2. Một mong muốn không tự là bằng chứng
+### 3.2. A wish is not automatically evidence
 
-Một người nói “Tôi muốn nút màu xanh” là phản hồi thật về **ý kiến của người đó**, nhưng chưa chứng minh màu xanh giải quyết vấn đề của phần lớn người học.
+Someone saying "I want a blue button" is real feedback about **their preference**, yet does not prove blue solves the problem for most learners.
 
-Một stakeholder nói “Chúng ta cần AI recommendation” là đề xuất **giải pháp**, chưa chứng minh **nguyên nhân** khiến người dùng bỏ dở.
+A stakeholder saying "We need AI recommendations" is proposing a **solution**, without proving the **root cause** of learner dropout.
 
-Một dashboard báo “completion giảm 2 điểm phần trăm” là quan sát cần kiểm tra **mẫu số, cách gắn sự kiện và sự biến động** trước khi kết luận.
+A dashboard showing "completion fell 2 percentage points" is an observation requiring checks on **denominators, event tagging, and noise** before concluding.
 
-Đội cần tôn trọng phản hồi mà vẫn đặt câu hỏi về **vấn đề phía sau**, đặc biệt khi thay đổi có chi phí lớn hoặc ảnh hưởng dữ liệu, quyền riêng tư và trải nghiệm.
+Teams should respect feedback while probing the **underlying problem**, especially when changes carry high cost or affect data, privacy, and user experience.
 
-### 3.3. Output, outcome và impact
+### 3.3. Output, outcome, and impact
 
-| Tầng | Ví dụ | Không nên kết luận |
+| Layer | Example | What not to conclude |
 |---|---|---|
-| **Output** | Đã phát hành nút Bắt đầu mới; hoàn thành 5 PBI. | “Đã giao năm PBI nên tạo nhiều giá trị hơn.” |
-| **Outcome** | Tỷ lệ người học bắt đầu, tiếp tục và hoàn thành bài thay đổi. | “Một chỉ số tăng nên toàn bộ hành trình tốt hơn.” |
-| **Impact** | Người học đạt mục tiêu học tập bền vững hơn, ít phải làm lại; sản phẩm phát triển lành mạnh. | “Impact chắc chắn đạt ngay sau vài ngày quan sát.” |
+| **Output** | Released new Start button; completed 5 PBIs. | "We shipped five PBIs so we created more value." |
+| **Outcome** | Share of learners starting, resuming, and finishing lessons changes. | "One metric rose so the entire journey improved." |
+| **Impact** | Learners hit learning goals sustainably with less rework; healthy product growth. | "Impact is definitely proven after a few days of tracking." |
 
-Trong Agile, **Increment đã đạt Definition of Done** là đầu ra kỹ thuật đáng tin nhưng chưa tự chứng minh giả thuyết sản phẩm. Phản hồi ngoài đời thật giúp nhóm biết **điều cần làm tiếp**.
+In Agile, a **DoD-compliant Increment** is a reliable technical output, yet does not by itself prove product hypotheses. Real-world feedback tells the team **what to do next**.
 
-## 4. Phản hồi trái giả định có những dạng nào?
+## 4. What Forms Does Contradicting Feedback Take?
 
-### 4.1. Phân loại theo nguồn
+### 4.1. Classification by source
 
-| Nguồn | Giá trị nổi bật | Điểm yếu cần lưu ý |
+| Source | Standout value | Weaknesses to watch |
 |---|---|---|
-| **Phỏng vấn/quan sát người dùng** | Hiểu hoàn cảnh, động cơ, trải nghiệm và ngôn ngữ | Mẫu nhỏ, dễ bị dẫn dắt; người nói có thể khác người làm |
-| **Báo cáo hỗ trợ khách hàng** | Phát hiện pain point, sự cố và trường hợp cụ thể | Người gửi phản ánh không đại diện toàn bộ người dùng |
-| **Phân tích sản phẩm/telemetry** | Xem hành vi theo số lượng, thời gian, phân khúc | Lỗi instrumentation, mẫu số hoặc yếu tố gây nhiễu |
-| **Lỗi vận hành/giám sát** | Nhận diện suy giảm độ tin cậy, hiệu năng hoặc dữ liệu | Không thể hiện đầy đủ lý do người dùng bỏ dở |
-| **Thử nghiệm có đối chứng khi phù hợp** | Giúp đánh giá tác động nhân quả tốt hơn trong điều kiện phù hợp | Cần thiết kế, cỡ mẫu, đạo đức, guardrails và kiểm tra hiệu ứng |
-| **Phản hồi của sales/đối tác/stakeholder** | Thấy nghĩa vụ, cơ hội thị trường và rủi ro thương mại | Có thể phản ánh mục tiêu hoặc mẫu khách hàng riêng |
-| **Sprint Review và feedback về Increment** | Kết hợp sản phẩm đang chạy với bối cảnh mới | Không phải mọi ý kiến trong một buổi review đều đủ chứng cứ |
-| **Dữ liệu kỹ thuật về dòng công việc** | Thấy bottleneck, lỗi hồi quy, thời gian đến Done | Không tự đo giá trị người dùng |
+| **User interviews / observation** | Reveals context, motivation, experience, and wording | Small samples, leading prompts; what people say ≠ what they do |
+| **Customer support reports** | Uncovers pain points, incidents, and concrete edge cases | Reporters do not represent the entire user base |
+| **Product analytics / telemetry** | Tracks behavior at scale, timing, and segments | Instrumentation bugs, wrong denominators, confounders |
+| **Operational errors / monitoring** | Spots reliability, performance, or data degradation | Rarely explains full reasons why users abandon |
+| **Controlled experiments when fit** | Better causal impact estimation under valid conditions | Needs design, sample size, ethics, guardrails, spillover checks |
+| **Sales / partner / stakeholder input** | Surfaces obligations, market opportunities, commercial risks | May reflect narrow goals or unrepresentative accounts |
+| **Sprint Review and Increment feedback** | Combines running software with fresh business context | Not every comment in a review carries solid evidence |
+| **Technical workflow metrics** | Reveals bottlenecks, regressions, time to Done | Does not by itself measure user value |
 
-Nguồn mạnh ở câu hỏi này có thể yếu ở câu hỏi khác. **Phỏng vấn** giúp phát hiện vì sao người học bối rối; **telemetry** giúp ước lượng có bao nhiêu người gặp vấn đề; **integration logs** giúp kiểm tra mất tiến độ do API hay do giao diện. Nên **đối chiếu** các nguồn khi rủi ro cao.
+A source strong on one question can be weak on another. **Interviews** reveal why learners get confused; **telemetry** estimates how many hit it; **integration logs** test whether progress loss stems from APIs or UI. **Cross-check** sources when risk is high.
 
-### 4.2. Phân loại theo quan hệ với giả thuyết
+### 4.2. Classification by relation to hypothesis
 
-| Loại | Ví dụ | Phản ứng hợp lý |
+| Type | Example | Reasonable reaction |
 |---|---|---|
-| **Ủng hộ dự đoán** | Bắt đầu bài và hoàn thành bảy ngày đều tăng trong phép đo đủ tin cậy | Có thể tiếp tục/nhân rộng có kiểm soát, vẫn theo dõi guardrails |
-| **Trái dự đoán** | Bắt đầu tăng nhưng hoàn thành không tăng | Xem lại giả thuyết về đường nhân quả; ưu tiên kiểm tra điểm nghẽn tiếp theo |
-| **Mơ hồ** | Hoàn thành tăng nhẹ trong mẫu nhỏ, khoảng biến động lớn | Thu thêm dữ liệu hoặc dùng kiểm chứng định tính đúng chỗ |
-| **Không đáng tin** | Sự kiện hoàn thành đổi định nghĩa giữa hai phiên bản | Sửa cách đo trước khi dùng để tái ưu tiên |
-| **Cảnh báo rủi ro nghiêm trọng** | Lỗi làm người học mất dữ liệu thật hoặc lộ quyền | Kích hoạt ứng cứu/giảm thiểu rủi ro ngay theo chính sách, không chờ thống kê đẹp |
+| **Supports prediction** | Starts and 7-day completion both rise under reliable tracking | Keep/expand under control; keep watching guardrails |
+| **Contradicts prediction** | Starts rise while completion stays flat | Revisit causal-chain hypothesis; diagnose next bottleneck |
+| **Ambiguous** | Completion ticks up slightly in tiny sample with high variance | Gather more data or targeted qualitative checks |
+| **Untrustworthy** | Completion event changed definition between versions | Fix measurement before using it to reprioritize |
+| **Critical risk warning** | Bug loses real learner progress or leaks permissions | Trigger mitigation/risk response per policy immediately; do not wait for clean stats |
 
-**Tín hiệu trái giả định không luôn yêu cầu pivot.** Một thành phần trong giả thuyết có thể đúng, phần còn lại sai; điều quan trọng là **xác định phần nào cần đổi**.
+**Contradicting signals do not always require a pivot.** One link in the hypothesis may hold while another breaks; the key is **isolating which piece needs changing**.
 
-### 4.3. Năm câu hỏi kiểm tra bằng chứng trước khi quyết định
+### 4.3. Five evidence-checking questions before deciding
 
-1. **Định nghĩa:** “Bắt đầu”, “hoàn thành”, “quay lại”, “mất tiến độ” được tính ra sao?
-2. **Mẫu số:** có bao nhiêu người/hạng mục **đủ điều kiện**, có tính lặp nhiều lượt của cùng người không?
-3. **Thời gian/cohort:** so sánh các nhóm ở cùng khoảng quan sát hay chưa? Người mới vào hôm qua chưa thể có kết quả bảy ngày.
-4. **Phân khúc và nhiễu:** thiết bị, nguồn truy cập, mạng, nội dung khóa học, chiến dịch hay bản phát hành khác có thay đổi không?
-5. **Tác động/rủi ro:** nếu dữ liệu chưa chắc, trì hoãn quyết định có nguy hiểm không? Có thể thử biện pháp nhỏ, an toàn và đảo ngược được không?
+1. **Definitions:** How are "start," "complete," "return," and "progress loss" computed?
+2. **Denominator:** How many **eligible** users/items exist, and are repeat attempts by one person deduplicated?
+3. **Time / cohorts:** Are groups compared across full equivalent windows? Yesterday's signups cannot show 7-day results yet.
+4. **Segments and confounders:** Did devices, traffic sources, networks, course content, campaigns, or other releases shift?
+5. **Impact / risk:** If data stays uncertain, is waiting dangerous? Can we test a small, safe, reversible action?
 
-Nếu câu trả lời còn mơ hồ, hãy ghi rõ **độ tự tin và thông tin thiếu**, không điền bằng số liệu tự đoán.
+If answers remain vague, explicitly record **confidence level and missing info**—never plug gaps with guessed numbers.
 
-## 5. Viết giả thuyết để có thể bị phản bác
+## 5. Writing Hypotheses So They Can Be Refuted
 
-### 5.1. Giả định yếu và giả thuyết tốt hơn
+### 5.1. Weak assumptions vs. stronger hypotheses
 
-Giả định mơ hồ:
+Vague assumption:
 
-> “Nếu làm UI đẹp hơn, người dùng sẽ thích hơn.”
+> "If we make the UI prettier, users will like it more."
 
-Giả thuyết có thể kiểm chứng:
+Testable hypothesis:
 
-> “Với người học mới đủ điều kiện xem bài đầu, nếu giảm rào cản bắt đầu học trong luồng hiện tại, **tỷ lệ bắt đầu bài** dự kiến tăng. Chúng ta kỳ vọng **tỷ lệ hoàn thành bài đầu trong bảy ngày** cũng cải thiện, trong khi tỷ lệ lỗi lưu tiến độ và số báo cáo hỗ trợ không xấu đi quá ngưỡng cần điều tra.”
+> "For eligible new learners viewing the first lesson, reducing friction to start learning in the current flow is expected to raise **lesson-start rate**. We expect **7-day first-lesson completion rate** to improve too, while progress-save error rates and support complaints stay below investigation thresholds."
 
-Giả thuyết này gắn:
+This hypothesis connects:
 
-- **Đối tượng:** người học mới đủ điều kiện.
-- **Thay đổi:** giảm rào cản mở bài.
-- **Leading indicator:** tỷ lệ bắt đầu bài.
-- **Outcome:** hoàn thành bài đầu trong bảy ngày.
-- **Guardrails:** chất lượng lưu, hỗ trợ, khả năng tiếp cận.
-- **Điều kiện xem lại:** khoảng quan sát, dữ liệu đủ và ngưỡng được thỏa thuận theo khả năng đo.
+- **Audience:** eligible new learners.
+- **Change:** reduce barriers to opening the lesson.
+- **Leading indicator:** lesson-start rate.
+- **Outcome:** 7-day first-lesson completion.
+- **Guardrails:** save quality, support load, accessibility.
+- **Review criteria:** window, sufficient data, agreed thresholds matching measurement capability.
 
-Không nhất thiết áp một mức phần trăm mặc định cho mọi sản phẩm; có thể bắt đầu bằng kỳ vọng định tính nếu chưa có baseline, nhưng cần **cách xác minh**.
+You do not need an arbitrary universal percentage for every product; you can start with qualitative expectations if no baseline exists, provided **verification criteria** exist.
 
-### 5.2. Mẫu Hypothesis Card
+### 5.2. Hypothesis Card template
 
 ~~~yaml
-# Mẫu minh họa để thảo luận; không phải cấu trúc bắt buộc.
+# Illustrative discussion template; not a mandatory structure.
 hypothesis_id: LEARN-HYP-07
-product_goal: "Người học mới hoàn thành bài đầu thuận lợi"
-user_segment: "Người học mới đủ điều kiện mở bài đầu"
-problem: "Người học gặp rào cản trước khi bắt đầu hoặc tiếp tục bài"
-assumption: "Nút Bắt đầu ít nổi bật là nguyên nhân chính bỏ dở"
-proposed_change: "Làm rõ CTA và giảm bước bắt đầu"
-leading_signal: "Tỷ lệ người học bắt đầu bài đầu"
-desired_outcome: "Tỷ lệ hoàn thành bài đầu trong 7 ngày"
+product_goal: "New learners complete their first lesson smoothly"
+user_segment: "New learners eligible to open the first lesson"
+problem: "Learners hit barriers before starting or resuming a lesson"
+assumption: "Low-visibility Start button is the main cause of dropout"
+proposed_change: "Clarify CTA and remove an extra start step"
+leading_signal: "Share of learners starting first lesson"
+desired_outcome: "7-day first-lesson completion rate"
 guardrails:
-  - "Không tăng rủi ro mất tiến độ đã xác minh"
-  - "Không làm xấu trải nghiệm truy cập cần thiết"
+  - "No increase in verified progress-loss risk"
+  - "No degradation to essential accessibility experience"
 evidence_needed:
-  - "Cohort và định nghĩa sự kiện đáng tin"
-  - "Phản hồi định tính về lý do rời bài"
+  - "Trustworthy cohorts and event definitions"
+  - "Qualitative feedback on why learners leave lessons"
 decision_options:
-  - "Tiếp tục"
-  - "Điều chỉnh"
-  - "Kiểm chứng thêm"
-  - "Dừng hoặc đảo rollout theo rủi ro"
-review_point: "Sau khi các cohort đủ 7 ngày và guardrails được xem"
-owner: "Product Owner phối hợp Scrum Team và stakeholder liên quan"
+  - "Continue"
+  - "Adjust"
+  - "Validate further"
+  - "Stop or revert rollout by risk"
+review_point: "Once cohorts reach 7 full days and guardrails are checked"
+owner: "Product Owner with Scrum Team and relevant stakeholders"
 ~~~
 
-**Ngưỡng quyết định** nên được nhóm thống nhất dựa trên mức tác động, số mẫu, chi phí và khả năng đảo ngược. Đừng đặt “tăng đúng 20%” như sự thật chỉ vì số đó trông cụ thể.
+**Decision thresholds** should be agreed by the team based on impact, sample size, cost, and reversibility. Never write "exact +20% lift" as truth merely because a number looks concrete.
 
-### 5.3. Giữ dấu vết giữa mục tiêu và quyết định
+### 5.3. Keeping traceability from goal to decision
 
 ~~~mermaid
 flowchart TD
-    G["Product Goal"] --> O["Vấn đề / cơ hội người dùng"]
-    O --> H["Giả thuyết về nguyên nhân và giải pháp"]
+    G["Product Goal"] --> O["User problem / opportunity"]
+    O --> H["Cause and solution hypothesis"]
     H --> P["PBI / Increment / release"]
-    P --> E["Phản hồi và dữ liệu thực"]
-    E --> D{"Bằng chứng phù hợp với dự đoán?"}
-    D -->|"Có"| C["Giữ / mở rộng có kiểm soát"]
-    D -->|"Trái hoặc mơ hồ"| V["Kiểm tra chất lượng bằng chứng và rủi ro"]
-    V --> A["Quyết định giữ / sửa / thử / dừng / xử lý khẩn"]
-    A --> B["Sắp lại Product Backlog và kế hoạch"]
+    P --> E["Live feedback and data"]
+    E --> D{"Evidence aligns with prediction?"}
+    D -->|"Yes"| C["Keep / expand under control"]
+    D -->|"Contradicts or ambiguous"| V["Audit evidence quality and risks"]
+    V --> A["Decide keep / fix / test / stop / urgent response"]
+    A --> B["Reorder Product Backlog and plans"]
     B --> H
 ~~~
 
-Không cần biến sơ đồ thành thủ tục phê duyệt nặng nề. Mục tiêu là để khi thứ tự backlog thay đổi, nhóm có thể trả lời: **“Dữ liệu gì mới xuất hiện, giả thuyết nào bị thách thức và vì sao lựa chọn mới tốt hơn?”**
+Do not turn this diagram into heavy approval bureaucracy. The point is that when backlog order shifts, the team can answer: **"What new data emerged, which hypothesis was challenged, and why is the new choice better?"**
 
-## 6. Triaging: không đối xử với mọi phản hồi như nhau
+## 6. Triaging: Do Not Treat Every Piece of Feedback Alike
 
-### 6.1. Phân biệt sự cố, phản hồi sản phẩm và yêu cầu giải pháp
+### 6.1. Distinguish incidents, product feedback, and solution requests
 
-| Tình huống | Bản chất | Hướng xử lý ban đầu |
+| Situation | Nature | Initial handling path |
 |---|---|---|
-| Người học mất tiến độ đã xác minh, nguy cơ mất dữ liệu diện rộng | **Sự cố/chất lượng nghiêm trọng** | Ứng cứu, giảm tác động, khôi phục và bảo vệ dữ liệu theo chính sách |
-| Tỷ lệ hoàn thành không tăng dù lượt bắt đầu tăng | **Bằng chứng trái giả thuyết sản phẩm** | Kiểm tra đo lường, phân khúc, tìm nguyên nhân, đánh giá lựa chọn |
-| Một khách hàng muốn “AI gợi ý khóa học” | **Đề xuất giải pháp** | Hỏi vấn đề, quy mô nhu cầu, bằng chứng và chi phí cơ hội |
-| Một người dùng nói nút khó nhìn | **Phản hồi trải nghiệm cá nhân** | Ghi nhận, kiểm chứng qua quan sát/mẫu phù hợp |
-| Test tích hợp đỏ vì API thay hợp đồng | **Rủi ro kỹ thuật làm mất khả năng giao chất lượng** | Hạn chế lan lỗi, làm rõ contract, sửa trước khi báo Done |
-| Yêu cầu tuân thủ có hạn chót hợp lệ | **Nghĩa vụ/ràng buộc** | Xác minh yêu cầu và hạn, điều chỉnh năng lực theo hậu quả không tuân thủ |
+| Confirmed lost learner progress, wide data-loss risk | **Severe incident / quality issue** | Mitigate, contain impact, recover and protect data per policy |
+| Completion flat even though starts increased | **Evidence contradicting product hypothesis** | Audit tracking, segments, find root cause, weigh options |
+| Customer wants "AI course recommendations" | **Proposed solution** | Ask underlying problem, demand scale, evidence, opportunity cost |
+| One user says button is hard to see | **Individual UX feedback** | Log, verify via observation / suitable sample |
+| Integration test red because API changed contract | **Technical risk blocking quality delivery** | Contain spread, align contracts, fix before marking Done |
+| Compliance mandate with valid deadline | **Obligation / constraint** | Verify requirement and deadline; adjust capacity for non-compliance risk |
 
-Không nên đợi đến Sprint Review mới xử lý sự cố an toàn hoặc mất dữ liệu đang gây hại. Ngược lại, không phải mọi góp ý về bố cục cần chen vào giữa Sprint.
+Never wait until Sprint Review to address active safety or data-loss incidents. Conversely, not every layout opinion deserves interrupting an active Sprint.
 
-### 6.2. Bốn chiều để đánh giá mức ưu tiên phản ứng
+### 6.2. Four dimensions for judging response priority
 
-1. **Mức tác động:** ai bị ảnh hưởng, hậu quả lớn hay nhỏ, có lặp lại không?
-2. **Độ tin cậy:** phản hồi có được xác minh, định nghĩa và tái hiện rõ không?
-3. **Tính khẩn cấp/rủi ro khi chờ:** trì hoãn có làm thiệt hại tăng hoặc mất cơ hội không?
-4. **Khả năng đảo ngược và chi phí kiểm chứng:** có thể thử ít rủi ro trước khi cam kết lớn không?
+1. **Impact:** who is affected, how severe are consequences, is it recurring?
+2. **Credibility:** is feedback verified, clearly defined, and reproducible?
+3. **Urgency / cost of waiting:** will delay compound harm or forfeit a real window?
+4. **Reversibility and verification cost:** can we run a low-risk test before major commitment?
 
-Một lỗi mất dữ liệu có thể cần xử lý **ngay khi có bằng chứng kỹ thuật đáng tin**, dù chưa biết chính xác tỷ lệ người dùng bị ảnh hưởng. Một giả thuyết thiết kế mới có thể cần nghiên cứu thêm trước khi bỏ cả quý công sức.
+A data-loss bug may demand action **the moment credible technical evidence arrives**, even before exact population percentages are known. A new design hypothesis may warrant discovery before spending an entire quarter.
 
-### 6.3. Ma trận hành động minh họa
+### 6.3. Illustrative action matrix
 
-| Tín hiệu | Rủi ro nếu chờ | Bằng chứng hiện có | Quyết định ban đầu hợp lý |
+| Signal | Risk of waiting | Current evidence | Reasonable initial decision |
 |---|---|---|---|
-| Lưu tiến độ mất dữ liệu đã tái hiện | Cao | Có bước tái hiện và log hợp lệ | Ưu tiên bảo vệ người dùng, sửa/giảm tác động, kiểm tra hậu quả |
-| Hoàn thành bảy ngày không cải thiện | Trung bình/cao tùy Product Goal | Cohort đủ thời gian nhưng nguyên nhân chưa rõ | Ưu tiên chẩn đoán và thử giả thuyết mới, không tự kết luận |
-| AI gợi ý khóa học có thể tăng giữ chân | Chưa rõ | Chỉ là ý tưởng | Khám phá nhu cầu/giá trị trước cam kết xây lớn |
-| Một bình luận về màu nút | Thấp, dễ đảo ngược | Một ý kiến | Ghi nhận, xem theo nhóm người dùng; chưa cần đổi ngay |
-| Lỗ hổng nghiêm trọng có thể bị khai thác | Rất cao | Có phát hiện kỹ thuật phù hợp | Kích hoạt quy trình an toàn/bảo mật theo thẩm quyền |
+| Reproducible progress-save data loss | High | Repro steps and valid logs exist | Prioritize user protection, fix/mitigate, audit impact |
+| 7-day completion fails to improve | Medium/high depending on Product Goal | Mature cohorts yet cause unclear | Prioritize diagnosis and fresh hypothesis tests; avoid jumping |
+| AI course recs might boost retention | Unclear | Idea only | Explore demand/value before big build commitment |
+| One comment on button color | Low, easily reversible | Single opinion | Log, watch by user segment; no immediate change needed |
+| Severe exploitable vulnerability | Very high | Credible technical finding | Trigger security/safety workflow per authority |
 
-Đây là hướng suy nghĩ, không phải bảng tự động quyết định. Khi có nghĩa vụ pháp lý hoặc an toàn, nhóm phải tuân thủ quy trình phù hợp chứ không chỉ dựa vào một điểm số backlog.
+This guides thinking, not automated decision-making. Legal or safety obligations follow applicable protocols rather than raw backlog scores.
 
-### 6.4. Không biến “khẩn cấp” thành cửa sau cho mọi yêu cầu
+### 6.4. Do not turn "urgent" into a backdoor for every request
 
-Một chính sách có thể yêu cầu:
+A policy might require:
 
-- Có **tiêu chí cụ thể** cho khẩn cấp như tác động dữ liệu/sự cố sản xuất.
-- Người có **trách nhiệm quyết định** được nêu rõ.
-- Công việc chen ngang và **công việc bị thay thế/tạm dừng** được hiển thị.
-- Rủi ro, tác động Sprint Goal và hậu quả chất lượng được đánh giá.
-- Sau sự cố có **hậu kiểm** và điều chỉnh chính sách nếu cần.
+- **Specific criteria** for emergencies like live data impact or outages.
+- Explicitly named **decision authority**.
+- Visibility of both injected work and **displaced/paused items**.
+- Assessment of risks, Sprint Goal impact, and quality consequences.
+- Post-incident **postmortem** and policy tuning if needed.
 
-Nếu ngày nào cũng “khẩn”, nhóm cần tìm nguyên nhân của dòng công việc mất ổn định, không chỉ tăng số slot khẩn.
+If everything is "urgent" daily, diagnose what destabilizes the workflow instead of merely adding more expedite slots.
 
-## 7. Quy trình điều chỉnh ưu tiên từ phản hồi trái giả định
+## 7. Process for Re-Prioritizing From Contradicting Feedback
 
-### Bước 1 — Ghi nhận tín hiệu cùng bối cảnh
+### Step 1 — Log the signal with context
 
-Không viết đơn thuần “Người dùng không thích bản mới”. Hãy ghi:
+Never write just "Users dislike the new build." Record:
 
-- Ai hoặc phân khúc nào phản hồi?
-- Phản hồi từ sự kiện nào, phiên bản nào, khoảng thời gian nào?
-- Người dùng **đã làm gì** và **đã nói gì**? Có mâu thuẫn không?
-- Ảnh hưởng nào đã được xác minh, ảnh hưởng nào chỉ là suy đoán?
-- Có liên quan rủi ro an toàn, dữ liệu, bảo mật hoặc nghĩa vụ phải xử lý sớm không?
+- Who or which segment reported it?
+- Which event, build version, and timeframe?
+- What did users **do** versus **say**? Any contradiction?
+- Which impacts are verified versus guessed?
+- Any safety, data, security, or compliance risk needing early action?
 
-Một incident có thể cần hành động ngay song song thu thập thông tin; không chờ hoàn thiện mẫu ghi chú mới xử lý sự cố.
+Incidents may need parallel mitigation alongside documentation; never stall emergency response to polish a form.
 
-### Bước 2 — Đối chiếu với giả thuyết và mục tiêu
+### Step 2 — Compare against hypothesis and goal
 
-Hỏi:
+Ask:
 
-1. Ta **đã kỳ vọng điều gì**, dựa trên giả định nào?
-2. Phần nào của dự đoán được ủng hộ, phần nào bị thách thức?
-3. Nếu giả thuyết sai, **Product Goal** có còn phù hợp không?
-4. Có phải kết quả không đạt vì **giải pháp sai, vấn đề sai, triển khai lỗi, đo lường sai hay thời gian quan sát chưa đủ**?
+1. What **did we expect**, based on which assumptions?
+2. Which part of the prediction held, and which was challenged?
+3. If the hypothesis fails, does the **Product Goal** still hold?
+4. Did results miss because of **wrong solution, wrong problem, buggy implementation, flawed tracking, or short observation window**?
 
-Nếu Product Goal vẫn có giá trị, thường nên xem lại **cơ hội và giải pháp trước**. Không thay Product Goal chỉ vì một thử nghiệm đầu tiên không đạt.
+If the Product Goal stays valuable, revisit **opportunities and solutions first**. Never abandon a Product Goal merely because the first experiment missed.
 
-### Bước 3 — Kiểm tra độ tin cậy và rủi ro
+### Step 3 — Verify evidence reliability and risk
 
-Kiểm tra dữ liệu cùng người có chuyên môn:
+Audit data alongside relevant specialists:
 
-- Baseline và định nghĩa sự kiện trước–sau có nhất quán?
-- Các cohort đã đủ thời gian cho outcome?
-- Mẫu số, tỷ lệ, độ lệch phân khúc có được xem?
-- Có thay đổi nào diễn ra đồng thời?
-- Kết quả có thể tái hiện từ log/quan sát hoặc kiểm tra độc lập?
-- Nếu trì hoãn, rủi ro có tăng không?
+- Were baselines and pre/post event rules consistent?
+- Did cohorts complete full outcome windows?
+- Were denominators, rates, and segment skews checked?
+- Did concurrent changes occur?
+- Is the issue reproducible from logs, observations, or independent checks?
+- Does waiting increase risk?
 
-Không phải mọi quyết định cần một thử nghiệm thống kê lớn. **Mức bằng chứng phải tương xứng hậu quả của việc đúng/sai.**
+Not every call needs a massive statistical trial. **Evidence rigor should match the consequences of being right or wrong.**
 
-### Bước 4 — Tách vấn đề khỏi giải pháp được yêu cầu
+### Step 4 — Separate the problem from the requested solution
 
-Một phản hồi “Thêm AI recommendation” có thể xuất phát từ:
+Feedback saying "Add AI recommendations" may stem from:
 
-- Người học không biết học gì tiếp.
-- Bài hiện tại quá khó.
-- Người học mất tiến độ và ngại quay lại.
-- Tìm kiếm nội dung kém.
+- Learners not knowing what to study next.
+- Current lessons being too hard.
+- Learners losing progress and feeling reluctant to return.
+- Weak content search.
 
-Chúng là các **vấn đề khác nhau**; giải pháp tối ưu không nhất thiết là AI. Hãy hỏi thêm về hành vi, điều kiện gây khó và bằng chứng để tránh đặt giải pháp trên một giả định chưa kiểm chứng.
+Those are **different problems**; the best fix is not automatically AI. Probe behavior, friction conditions, and evidence to avoid stacking solutions onto unverified assumptions.
 
-### Bước 5 — Tạo những lựa chọn thực sự có thể so sánh
+### Step 5 — Generate genuinely comparable options
 
-Ít nhất xem:
+At minimum consider:
 
-| Lựa chọn | Khi phù hợp | Đánh đổi |
+| Option | When suitable | Trade-off |
 |---|---|---|
-| **Giữ và theo dõi** | Dữ liệu chưa đủ hoặc tín hiệu chỉ biến động bình thường, rủi ro thấp | Có thể chậm học nếu bỏ qua cảnh báo |
-| **Kiểm chứng thêm** | Nguyên nhân chưa rõ, thay đổi lớn/tốn kém | Tốn thời gian nghiên cứu nhưng giảm quyết định sai |
-| **Sửa lỗi/chất lượng** | Có sai lệch chức năng, mất dữ liệu, lộ quyền, hồi quy | Có thể phải hoãn tính năng mới |
-| **Điều chỉnh lát cắt hiện tại** | Giả thuyết đúng một phần nhưng cần cải thiện hành vi cụ thể | Phải lập kế hoạch lại và kiểm tra kết quả |
-| **Đảo thứ tự backlog** | Vấn đề khác có tác động và bằng chứng mạnh hơn | Lùi các hạng mục từng được hứa hẹn |
-| **Dừng/thu hẹp rollout** | Guardrail xấu hoặc rủi ro vượt mức chấp nhận | Giảm phạm vi tiếp xúc, có thể chậm học/ra mắt |
-| **Pivot giải pháp hoặc mục tiêu** | Có bằng chứng đáng kể rằng hướng cũ không còn hiệu quả/hợp lý | Cần truyền thông, giải thích sunk cost và rủi ro chuyển đổi |
+| **Keep and monitor** | Insufficient data or normal noise, low risk | Risks slow learning if warning signs are missed |
+| **Validate further** | Root cause unclear, change large/expensive | Spends discovery time yet avoids costly wrong builds |
+| **Fix bug / quality** | Broken behavior, data loss, permission leaks, regressions | May delay new feature work |
+| **Adjust current slice** | Hypothesis partially right yet specific flow needs polish | Requires re-planning and re-verification |
+| **Reorder backlog** | Another problem carries stronger impact and evidence | Pushes back previously promised items |
+| **Pause / narrow rollout** | Guardrails degrade or risks exceed tolerance | Shrinks exposure; may slow learning/launch |
+| **Pivot solution or goal** | Substantial evidence shows old path is ineffective/unviable | Requires comms, handling sunk cost, transition risk |
 
-**Pivot không phải đích đến mặc định.** Nhiều trường hợp chỉ cần đổi thứ tự giữa hai PBI, chia nhỏ một việc hoặc ưu tiên xác minh vấn đề trước khi xây lớn.
+**Pivoting is not the default destination.** Often reordering two PBIs, slicing work smaller, or verifying the problem before building big is all that is needed.
 
-### Bước 6 — Chọn thứ tự theo giá trị, độ tin cậy, rủi ro và chi phí cơ hội
+### Step 6 — Order by value, confidence, risk, and opportunity cost
 
-Đừng xếp backlog chỉ theo “người yêu cầu có chức vụ cao”, “việc nào viết vào roadmap trước” hoặc “việc nào dev thích hơn”.
+Never sort the backlog merely by "highest-ranking requester," "what hit the roadmap first," or "what devs prefer."
 
-Các yếu tố thường cần cân nhắc:
+Typical factors to weigh:
 
-- Mức đóng góp dự kiến vào **Product Goal/outcome**.
-- **Mức tác động** tới người dùng và rủi ro không hành động.
-- **Độ tin cậy của bằng chứng**, khả năng kiểm chứng tiếp.
-- **Độ khẩn cấp** do lỗi/sự cố/nghĩa vụ hoặc cửa sổ cơ hội thật.
-- **Chi phí/nỗ lực/độ phức tạp** và năng lực thực tế.
-- **Phụ thuộc, kỹ thuật nền và chất lượng** cần thiết để giao Increment.
-- **Khả năng đảo ngược**, tác dụng phụ và chi phí cơ hội.
-- **Thời điểm nhận phản hồi** từ một lựa chọn.
+- Expected contribution to **Product Goal / outcomes**.
+- **User impact** and risk of inaction.
+- **Evidence confidence** and ability to test further.
+- **Urgency** from defects, incidents, obligations, or real opportunity windows.
+- **Cost / effort / complexity** and realistic capacity.
+- **Dependencies, foundational engineering, and quality** needed for a usable Increment.
+- **Reversibility**, side effects, and opportunity cost.
+- **Time to feedback** from choosing an option.
 
-Khung chấm điểm có thể hữu ích để trao đổi, nhưng kết quả điểm **không thay quyết định sản phẩm có trách nhiệm**, nhất là với lỗi an toàn hoặc nghĩa vụ pháp lý.
+Scoring frameworks aid discussion, yet numbers **never replace responsible product judgment**, especially for safety bugs or legal duties.
 
-### Bước 7 — Cập nhật backlog, giải thích đánh đổi và kế hoạch học
+### Step 7 — Update backlog, explain trade-offs, and set learning plan
 
-Một quyết định chưa đầy đủ nếu chỉ đổi thứ tự thẻ trên bảng:
+A decision is incomplete if you merely drag cards on a board:
 
-- Điều gì được **đưa lên**, điều gì **bị lùi hoặc dừng**, vì sao?
-- Bằng chứng/giả thuyết nào dẫn tới lựa chọn?
-- Ai chịu trách nhiệm sản phẩm, ai chịu trách nhiệm kỹ thuật/chất lượng?
-- Mốc kiểm chứng tiếp theo và **tín hiệu thành công/thất bại** là gì?
-- Có ảnh hưởng Sprint Goal, năng lực đội, nghĩa vụ, phát hành hoặc sự phụ thuộc không?
+- What moved **up**, what moved **back or stopped**, and why?
+- Which evidence/hypothesis drove the choice?
+- Who owns product accountability, and who owns engineering/quality?
+- What is the next verification checkpoint and **success/failure signal**?
+- Does it affect the Sprint Goal, capacity, commitments, releases, or dependencies?
 
-Việc ghi lại quyết định không cần tạo báo cáo dài. Một **decision log ngắn, tìm được** thường hiệu quả hơn trao đổi miệng rồi không ai nhớ tại sao backlog đổi.
+Documentation needs no long report. A brief, searchable **decision log** beats verbal chats nobody recalls weeks later.
 
-### Bước 8 — Phát hành hoặc thử có kiểm soát; kiểm tra lại giả thuyết
+### Step 8 — Release or test under control; re-check hypotheses
 
-Sau khi làm một lát cắt mới, đừng chỉ đóng PBI. Cần:
+After delivering a new slice, do not just close the PBI. Verify:
 
-1. Kiểm tra **Definition of Done** và chất lượng.
-2. Chọn cách đưa tới người dùng hợp mức rủi ro.
-3. Quan sát **outcome, guardrails, vận hành và phản hồi định tính**.
-4. So sánh với giả thuyết, ghi độ tin cậy và yếu tố gây nhiễu.
-5. Giữ, sửa, dừng hoặc tái ưu tiên thêm khi có bằng chứng mới.
+1. **Definition of Done** and quality.
+2. Delivery mechanism matching risk.
+3. Observe **outcomes, guardrails, operations, and qualitative feedback**.
+4. Compare with hypotheses; log confidence and confounders.
+5. Keep, fix, stop, or re-prioritize again as fresh evidence arrives.
 
-Agile là **chuỗi quyết định học hỏi**, không phải một lần pivot lớn rồi xem kế hoạch mới là bất biến.
+Agile is a **sequence of learning decisions**, not one grand pivot followed by locking the new plan in stone.
 
-## 8. Đọc dữ liệu trái kỳ vọng mà không kết luận vội
+## 8. Reading Unexpected Data Without Jumping to Conclusions
 
-### 8.1. Bắt đầu từ mẫu số và cohort
+### 8.1. Start with denominators and cohorts
 
-Giả sử nhóm theo dõi **1.000 người học mới đủ điều kiện** trong mỗi giai đoạn. Tất cả số liệu dưới đây **hoàn toàn giả định** để thực hành:
+Suppose a team tracks **1,000 eligible new learners** per period. All figures below are **purely hypothetical** for practice:
 
-| Chỉ báo | Trước thay đổi CTA | Sau thay đổi CTA |
+| Indicator | Before CTA change | After CTA change |
 |---|---:|---:|
-| Người học mới đủ điều kiện trong cohort | 1.000 | 1.000 |
-| Người bắt đầu bài đầu | 520 | 650 |
-| Tỷ lệ bắt đầu trên người đủ điều kiện | 52% | 65% |
-| Người hoàn thành bài đầu trong 7 ngày | 250 | 240 |
-| Tỷ lệ hoàn thành 7 ngày trên người đủ điều kiện | 25% | 24% |
-| Tỷ lệ hoàn thành 7 ngày trong số người đã bắt đầu | ≈ 48,1% | ≈ 36,9% |
+| Eligible new learners in cohort | 1,000 | 1,000 |
+| Learners starting first lesson | 520 | 650 |
+| Start rate over eligible | 52% | 65% |
+| Learners finishing first lesson within 7 days | 250 | 240 |
+| 7-day completion over eligible | 25% | 24% |
+| 7-day completion among starters | ≈ 48.1% | ≈ 36.9% |
 
-Các mẫu số này phải được ghi rõ:
+Denominators must stay explicit:
 
 \[
-\text{Tỷ lệ bắt đầu}
-= \frac{\text{Số người đủ điều kiện đã bắt đầu bài}}{\text{Tổng số người đủ điều kiện}}.
+\text{Start rate}
+= \frac{\text{Eligible learners who started lesson}}{\text{Total eligible learners}}.
 \]
 
 \[
-\text{Tỷ lệ hoàn thành 7 ngày}
-= \frac{\text{Số người đủ điều kiện hoàn thành bài trong 7 ngày}}{\text{Tổng số người đủ điều kiện đã đủ thời gian quan sát}}.
+\text{7-day completion rate}
+= \frac{\text{Eligible learners completing within 7 days}}{\text{Total eligible learners with mature window}}.
 \]
 
 \[
-\text{Tỷ lệ hoàn thành trong số đã bắt đầu}
-= \frac{\text{Số người đã bắt đầu và hoàn thành trong cửa sổ đo}}{\text{Số người đã bắt đầu đủ điều kiện theo định nghĩa}}.
+\text{Completion rate among starters}
+= \frac{\text{Starters who completed within window}}{\text{Defined eligible starters}}.
 \]
 
-Ví dụ, ở giai đoạn đầu: \(250/520 \approx 48,1\%\). Ở giai đoạn sau: \(240/650 \approx 36,9\%\).
+For example, before: \(250/520 \approx 48.1\%\). After: \(240/650 \approx 36.9\%\).
 
-**Cách đọc:** thêm nhiều người bắt đầu bài, nhưng số hoàn thành không cải thiện. Giả thuyết “tăng lượt bắt đầu sẽ tự kéo tỷ lệ hoàn thành lên” **không được các số liệu mô phỏng này ủng hộ**.
+**Reading:** more learners started, yet completions did not improve. The hypothesis "raising starts automatically pulls up completion" is **not supported by this simulated data**.
 
-**Điều chưa chứng minh:** không thể kết luận ngay CTA khiến người học hoàn thành ít hơn. Hai cohort có thể khác về mức sẵn sàng học, nguồn đăng ký, thiết bị, mạng hoặc nội dung. Một thay đổi tốt ở bước đầu có thể đưa thêm người có mức cam kết thấp vào nhóm bắt đầu, khiến tỷ lệ hoàn thành *trong số người đã bắt đầu* giảm mà không chứng minh chính CTA tạo hại.
+**Not yet proven:** you cannot immediately conclude the CTA caused fewer completions. Cohorts could differ in readiness, signup channels, devices, networks, or content. A helpful entry change might attract lower-commitment learners into starting, lowering completion *among starters* without the CTA causing harm.
 
-### 8.2. Tránh bẫy “chưa đủ bảy ngày”
+### 8.2. Avoid the "incomplete seven-day window" trap
 
-Nếu outcome định nghĩa là **hoàn thành trong bảy ngày kể từ ngày bắt đầu**, phải chỉ tính các cohort **đã có đủ cửa sổ quan sát**, hoặc dùng phương pháp phân tích thời gian phù hợp.
+If outcome is defined as **completing within seven days of starting**, include only cohorts **with seven elapsed days**, or apply time-to-event analysis.
 
-Sai lầm: ngày 10 tháng này xem người học đăng ký ngày 9, ghi họ “chưa hoàn thành bảy ngày”, rồi kết luận giai đoạn mới tệ hơn.
+Mistake: on day 10 of the month, check learners who signed up on day 9, mark them "not completed in 7 days," and declare the new build worse.
 
-Người học đó **chưa có đủ cơ hội bảy ngày để hoàn thành**. Thay đổi thứ tự backlog từ phép so sánh ấy có thể gây phản ứng sai.
+Those learners **never had seven days to finish**. Reordering the backlog off that comparison triggers wrong reactions.
 
-### 8.3. Dùng phân khúc để tìm nơi giả định sai
+### 8.3. Use segments to spot where assumptions broke
 
-Khi dữ liệu đủ và tuân thủ quyền riêng tư, có thể xem theo:
+With adequate data and privacy compliance, inspect:
 
-| Phân khúc / điều kiện | Câu hỏi |
+| Segment / condition | Question |
 |---|---|
-| Web vs mobile | Chức năng lưu tiến độ có lỗi riêng ở một nền tảng không? |
-| Mạng ổn định vs gián đoạn được ghi nhận | Người học ở mạng yếu có tỷ lệ lỗi hoặc rời bài cao hơn không? |
-| Người học mới vs quay lại | CTA có giúp người mới, nhưng hành trình tiếp tục học vẫn khó? |
-| Bài ngắn vs bài dài | Người dùng bỏ dở chủ yếu vì độ dài và độ khó nội dung? |
-| Phiên bản ứng dụng | Một bản phát hành có làm sai trạng thái “đã lưu” không? |
-| Cohort theo nguồn đăng ký | Chiến dịch đưa về nhóm người có nhu cầu hoặc động lực khác không? |
+| Web vs. mobile | Does progress saving fail specifically on one platform? |
+| Stable vs. logged-interrupted network | Do weak-network learners show higher error or drop rates? |
+| New vs. returning learners | Did CTA help newcomers while resume flows stayed broken? |
+| Short vs. long lessons | Do learners quit mainly due to lesson length and difficulty? |
+| App version | Did one build break the "saved" state? |
+| Acquisition cohort | Did a campaign bring users with different needs or motivation? |
 
-**Tránh chia quá nhỏ để “săn” một kết quả đẹp.** Mỗi phân khúc có thể ít mẫu và biến động; việc xem nhiều cách chia dễ tạo phát hiện ngẫu nhiên. Nên bắt đầu từ **giả thuyết có lý do**, ghi trước điều muốn kiểm tra khi có thể và thận trọng với kết luận.
+**Avoid hyper-slicing to "hunt" a pretty win.** Tiny cells fluctuate wildly; testing dozens of splits creates false positives. Start from **reasoned hypotheses**, pre-register checks when feasible, and remain cautious.
 
-### 8.4. Phản hồi định tính bổ sung gì?
+### 8.4. What does qualitative feedback add?
 
-Giả sử nhóm phỏng vấn một số người bỏ dở bài. Họ nói:
+Suppose interviews with dropouts reveal:
 
-> “Tôi bắt đầu học được, nhưng lần sau mở lại thì phải tìm chỗ học dở. Có lần ứng dụng báo đã lưu nhưng không thấy tiến độ.”
+> "Starting was easy, yet reopening next time forced me to hunt for where I left off. Once the app said saved, yet my progress disappeared."
 
-Lời nói này giúp hình thành giả thuyết **về trải nghiệm tiếp tục học**. Tuy nhiên:
+This builds a hypothesis **about the resume experience**. Still:
 
-- Một người phản ánh **không đại diện cho toàn bộ cohort**.
-- Cần kiểm tra xem vấn đề tái hiện được không và tác động tới những nhóm nào.
-- Nếu có mất dữ liệu thật, xử lý chất lượng cần dựa trên **rủi ro và bằng chứng kỹ thuật**, không đợi đến khi phỏng vấn đủ nhiều người.
+- One report **does not represent the entire cohort**.
+- Verify reproducibility and which groups are affected.
+- If real data loss exists, base quality action on **risk and technical evidence**, without waiting to interview dozens more people.
 
-Một số câu hỏi phỏng vấn không dẫn dắt:
+Non-leading interview prompts:
 
-- “Lần gần nhất bạn dừng một bài học, chuyện gì xảy ra sau đó?”
-- “Bạn đã thử làm gì để tiếp tục?”
-- “Bạn kỳ vọng thông báo lưu có nghĩa gì?”
-- “Điều nào khiến bạn quyết định quay lại hoặc không quay lại?”
+- "The last time you stopped mid-lesson, what happened afterward?"
+- "What did you try to do to continue?"
+- "What did you expect the save message to mean?"
+- "What made you decide to return or not return?"
 
-Hạn chế hỏi “Bạn có thích nút mới không?” như bằng chứng duy nhất về hành vi sau phát hành.
+Avoid asking "Did you like the new button?" as sole post-release behavioral evidence.
 
-### 8.5. Quan hệ nhân quả cần bằng chứng mạnh hơn tương quan
+### 8.5. Causation requires stronger evidence than correlation
 
-Biểu đồ trước–sau có thể gợi ý, nhưng **không chứng minh nguyên nhân** khi nhiều điều thay đổi cùng lúc.
+Before–after charts suggest shifts, yet **do not prove causation** when multiple things move together.
 
-Nếu phù hợp về đạo đức, quy mô và khả năng kỹ thuật, thử nghiệm phân bổ nhóm ngẫu nhiên hoặc thiết kế so sánh thích hợp có thể tăng độ tin cậy. Cần:
+When ethical, sized, and technically sound, randomized assignment or structured comparisons raise confidence. Require:
 
-- Xác định **giả thuyết và chỉ số chính** trước khi xem kết quả.
-- Xác định **đối tượng đủ điều kiện, cỡ mẫu và thời gian** phù hợp.
-- Đảm bảo phân bổ/đo lường không lệch có hệ thống.
-- Theo dõi **guardrails** như lỗi mất dữ liệu, bảo mật và trải nghiệm.
-- Không cố tình tiếp tục phơi bày người dùng với tác hại nghiêm trọng chỉ để thu đủ mẫu.
+- **Hypotheses and primary metrics** locked before viewing outcomes.
+- Appropriate **eligibility, sample size, and timeframe**.
+- Unbiased assignment and measurement.
+- Tracking **guardrails** like data loss, security, and UX.
+- Never knowingly exposing users to severe harm merely to finish sample quotas.
 
-Không phải mọi đội cần A/B test cho mọi thay đổi. **Sửa lỗi dữ liệu đã xác minh** hoặc đáp ứng nghĩa vụ bắt buộc không nên chờ một thí nghiệm sản phẩm chỉ để có “p-value đẹp”.
+Not every team needs an A/B test for every change. **Fixing verified data bugs** or meeting mandatory obligations never waits for an experiment just to get a "clean p-value."
 
-## 9. Tái ưu tiên Product Backlog theo bằng chứng và đánh đổi
+## 9. Reordering the Product Backlog by Evidence and Trade-offs
 
-### 9.1. Phân biệt ưu tiên vấn đề với ưu tiên giải pháp
+### 9.1. Prioritize problems before prioritizing solutions
 
-Khi phản hồi mới xuất hiện, câu hỏi đầu tiên nên là:
+When fresh feedback arrives, start by asking:
 
-> “**Vấn đề hoặc cơ hội nào đáng giải quyết trước** để tiến tới Product Goal?”
+> "**Which problem or opportunity is most worth solving first** to advance the Product Goal?"
 
-Chỉ sau đó mới đến:
+Only then ask:
 
-> “**Lựa chọn nào** tạo giá trị hoặc giảm rủi ro với nỗ lực, độ tin cậy và thời gian hợp lý?”
+> "**Which option** creates value or cuts risk at reasonable effort, confidence, and timing?"
 
-Nếu nhóm chỉ so sánh “CTA mới, AI recommendation, hiệu ứng animation” mà không bàn vấn đề người dùng, backlog có thể trở thành danh sách giải pháp thiếu mục tiêu chung.
+Comparing "new CTA, AI recommendations, animations" without framing user problems turns the backlog into a solution wish list lacking shared purpose.
 
-### 9.2. Danh sách ứng viên sau phản hồi
+### 9.2. Candidate items after feedback
 
-Ví dụ Product Owner cân nhắc:
+Example Product Owner considerations:
 
-| Mã | Ứng viên Product Backlog | Vấn đề liên quan | Bằng chứng hiện có | Điểm bất định |
+| ID | Candidate Product Backlog item | Related problem | Existing evidence | Uncertainties |
 |---|---|---|---|---|
-| **LEARN-141** | Xác minh và sửa luồng lưu tiến độ sai trên mạng yếu | Mất công sức học, nguy cơ sai dữ liệu | Phản ánh có thể tái hiện và tín hiệu hệ thống | Mức độ ảnh hưởng tới toàn bộ người dùng |
-| **LEARN-142** | Phân tích điểm rơi trong hành trình tiếp tục học | Chưa biết vì sao hoàn thành bảy ngày không tăng | Dữ liệu cohort và lời kể người dùng | Nguyên nhân chính, khác biệt phân khúc |
-| **LEARN-143** | Lát cắt hiển thị trạng thái lưu rõ và an toàn hơn | Người học hiểu nhầm thành công/thất bại | UX feedback, hợp đồng API | Phương án thông điệp phù hợp nhất |
-| **LEARN-144** | Gợi ý bài học bằng AI toàn diện | Có thể cải thiện lựa chọn nội dung | Chủ yếu là đề xuất stakeholder | Nhu cầu, tác động, dữ liệu, chi phí và rủi ro |
-| **LEARN-145** | Tinh chỉnh CTA đã phát hành | Có thể tăng bắt đầu bài | Lượt bắt đầu tăng | Chưa biết thay đổi tiếp có giúp hoàn thành |
-| **LEARN-146** | Mở rộng kiểm thử hợp đồng UI–API cho lưu tiến độ | Phòng hồi quy thông báo sai | Sự cố/điểm thiếu trong kiểm tra | Chi phí duy trì và cách chọn tầng test |
+| **LEARN-141** | Verify and fix wrong progress-save flow on weak networks | Lost study effort; data integrity risk | Reproducible reports & system signals | Share of total users affected |
+| **LEARN-142** | Diagnose drop-off points in resume-learning journey | Unknown why 7-day completion stayed flat | Cohort data & user quotes | Main cause, segment differences |
+| **LEARN-143** | Slice showing clearer, safer save status | Learners misread success/failure | UX feedback, API contract | Best message phrasing |
+| **LEARN-144** | Full AI lesson recommendation engine | Might improve content selection | Mostly stakeholder pitch | Demand, impact, data, cost, risk |
+| **LEARN-145** | Refine already-released CTA | Could boost lesson starts | Starts increased | Unknown if further tweaks lift completion |
+| **LEARN-146** | Expand UI–API contract tests for progress saving | Prevent false-notice regressions | Incident / coverage gap | Maintenance cost & test-layer balance |
 
-**Điều quan trọng:** ứng viên không nhất thiết đều là user stories giao diện. Backlog có thể chứa sửa lỗi, discovery, enabler kỹ thuật và việc giảm rủi ro, miễn chúng có lý do liên hệ mục tiêu hoặc chất lượng.
+**Key point:** candidates need not all be UI user stories. Backlogs include bug fixes, discovery, technical enablers, and risk reduction—provided each ties clearly to goals or quality.
 
-### 9.3. Một quyết định ưu tiên có lý do
+### 9.3. A reasoned prioritization choice
 
-Thứ tự minh họa trong tình huống **đã có bằng chứng mất tiến độ gây tác động**:
+Illustrative order when **verified progress loss is causing active harm**:
 
-1. **LEARN-141 — xử lý nguy cơ mất tiến độ**: ưu tiên bảo vệ người dùng, xác định phạm vi và khôi phục/sửa theo mức tác động; đây có thể là sự cố cần ứng cứu ngay, không chỉ một thẻ “top backlog”.
-2. **LEARN-146 — bổ sung kiểm tra phù hợp** song hành khi sửa lỗi để giảm khả năng tái phát, không phải viết hàng trăm E2E tests cho có.
-3. **LEARN-142 — phân tích hành trình tiếp tục học** để biết các điểm nghẽn còn lại sau khi rủi ro nghiêm trọng được kiểm soát.
-4. **LEARN-143 — điều chỉnh trạng thái UI theo giả thuyết đã làm rõ**, có thể làm song song/lần lượt tùy phụ thuộc với LEARN-141.
-5. **LEARN-145 — tinh chỉnh CTA** nếu có bằng chứng đây vẫn là điểm nghẽn đáng giải quyết.
-6. **LEARN-144 — hệ gợi ý AI** chờ khám phá nhu cầu và thử nghiệm nhỏ hơn, không cam kết xây lớn chỉ vì ý tưởng hấp dẫn.
+1. **LEARN-141 — address progress-loss risk:** protect users first, scope impact, and mitigate/fix per severity; this may trigger immediate incident work, not merely a "top backlog card."
+2. **LEARN-146 — add targeted tests** alongside the fix to prevent recurrence—not hundreds of bloated E2E tests for show.
+3. **LEARN-142 — analyze resume-learning journey** to isolate remaining bottlenecks once critical risk is contained.
+4. **LEARN-143 — improve UI save status** under clarified hypotheses, run in parallel or sequence depending on LEARN-141 dependencies.
+5. **LEARN-145 — CTA refinement** only if evidence shows entry remains a worthwhile bottleneck.
+6. **LEARN-144 — AI recommender** waits for demand discovery and smaller tests rather than committing to full-scale build just because the idea sounds exciting.
 
-**Đây không phải một thứ tự chuẩn cho mọi đội.** Nếu phân tích phát hiện mất tiến độ chỉ là lỗi báo cáo không gây hại, hoặc có nghĩa vụ khác khẩn hơn, quyết định phải thay theo bằng chứng và bối cảnh. Một số việc có thể song hành nhờ năng lực khác nhau; ưu tiên không nhất thiết là hàng đợi tuần tự tuyệt đối.
+**This order is not universal.** If analysis shows progress loss was just a harmless reporting glitch, or another obligation is more urgent, priorities must shift with evidence and context. Teams with distinct capacities can parallelize items; ordering does not force a strict single-file queue.
 
-### 9.4. Khung RICE, WSJF, MoSCoW: công cụ trao đổi, không phải máy quyết định
+### 9.4. RICE, WSJF, MoSCoW: conversation tools, not automated deciders
 
-Các khung ưu tiên có thể giúp so sánh:
+Prioritization frameworks help structure comparisons:
 
-- **RICE** thường dùng Reach, Impact, Confidence và Effort.
-- **WSJF** thường đặt chi phí trì hoãn tương đối cạnh kích thước công việc để thảo luận thứ tự.
-- **MoSCoW** phân loại Must, Should, Could, Won't (cho phạm vi đang xét).
+- **RICE** uses Reach, Impact, Confidence, and Effort.
+- **WSJF** weighs relative cost of delay against job size to discuss sequencing.
+- **MoSCoW** classifies Must, Should, Could, Won't (for the scoped context).
 
-Nhưng cần nêu rõ:
+Watch their caveats:
 
-- Các thang đo **có chủ quan**, đầu vào cần được giải thích.
-- Một việc giảm rủi ro bắt buộc có thể không phù hợp để chấm như tính năng tăng tương tác.
-- Độ tin cậy thấp không nên bị che bằng Reach lớn không có dữ liệu.
-- Chia nhỏ hoặc tăng điểm tùy tiện làm kết quả mất ý nghĩa.
-- Phụ thuộc, giới hạn năng lực và khả năng giao Increment có thể thay thứ tự thực thi.
+- Scales are **subjective**; inputs need explicit justification.
+- Mandatory risk mitigation rarely scores cleanly alongside growth features.
+- Low confidence must not hide behind unverified huge Reach numbers.
+- Arbitrary slicing or score inflation renders rankings meaningless.
+- Dependencies, capacity limits, and Increment boundaries still reshape execution order.
 
-Ví dụ công thức RICE thường được diễn đạt:
+Common RICE formula expression:
 
 \[
 \text{RICE} = \frac{\text{Reach} \times \text{Impact} \times \text{Confidence}}{\text{Effort}}.
 \]
 
-Nếu dùng, nhóm phải **cùng định nghĩa các đơn vị, thời gian, thang tác động và nguồn bằng chứng**. Điểm số không thể tự quyết định cách ứng cứu khi phát hiện lỗ hổng bảo mật hoặc mất dữ liệu.
+If used, the team must **jointly define units, timeframes, impact scales, and evidence sources**. Formulas never dictate incident response for security breaches or data loss.
 
-### 9.5. Chi phí cơ hội cần được nêu ra
+### 9.5. Opportunity cost must be stated explicitly
 
-Khi chọn sửa luồng lưu tiến độ trước khi làm AI recommendation, đội có thể nói:
+When choosing to fix progress saving before building AI recommendations, the team can explain:
 
-> “Nếu dùng năng lực trong giai đoạn này cho AI recommendation, chúng ta sẽ chậm xử lý rủi ro mất tiến độ đã có bằng chứng. Cơ hội AI hiện còn bất định, trong khi việc mất công sức học ảnh hưởng trực tiếp tới Product Goal và niềm tin. Vì vậy ưu tiên giảm rủi ro và kiểm chứng hành trình tiếp tục học; sau đó xem lại cơ hội AI.”
+> "Spending this period's capacity on AI recommendations delays fixing verified progress-loss risk. The AI opportunity remains uncertain, whereas losing study effort directly hurts the Product Goal and trust. Therefore we prioritize reducing risk and diagnosing resume-learning friction, then revisit AI."
 
-Đó là **giải thích đánh đổi**, không phải tuyên bố mọi ý tưởng mới đều kém giá trị hoặc người đề xuất đã sai.
+That **explains trade-offs**, without claiming new ideas lack merit or their proposers erred.
 
-### 9.6. Việc cần làm vì chất lượng cũng phải có lý do sản phẩm
+### 9.6. Quality work also needs a product rationale
 
-Đội có thể cần refactoring, thêm contract tests, cải thiện logging hoặc loại bỏ điểm nghẽn review để phòng lỗi. Những hạng mục này không nhất thiết có giao diện cho người dùng, nhưng có thể:
+Teams may need refactoring, contract tests, better logging, or clearing review bottlenecks. Such items lack visible UI yet can:
 
-- Giảm nguy cơ mất dữ liệu và lỗi hồi quy.
-- Giúp lát cắt tiếp theo đạt DoD nhanh, đáng tin.
-- Tăng khả năng phát hiện và phục hồi sự cố.
-- Giảm chi phí thay đổi khi giả thuyết sản phẩm liên tục được cập nhật.
+- Reduce data-loss and regression risks.
+- Help upcoming slices meet DoD faster and more reliably.
+- Improve incident detection and recovery.
+- Lower cost of change as product hypotheses shift.
 
-Đừng ép mọi việc kỹ thuật thành “user story giả” để hợp mẫu. Hãy mô tả **giá trị gián tiếp, rủi ro giảm và điều kiện kiểm chứng**.
+Never force technical work into fake "user stories" just to fit a template. State **indirect value, reduced risk, and verification criteria**.
 
-## 10. Thích ứng ưu tiên trong Scrum mà vẫn giữ mục tiêu
+## 10. Adapting Priorities in Scrum While Preserving Goals
 
-### 10.1. Product Owner và Product Backlog
+### 10.1. Product Owner and Product Backlog
 
-Theo Scrum Guide, **Product Owner** chịu trách nhiệm tối đa hóa giá trị sản phẩm từ công việc của Scrum Team và **Product Backlog management**, gồm việc sắp thứ tự các Product Backlog Items.
+Per the Scrum Guide, the **Product Owner** is accountable for maximizing product value from the Scrum Team's work and **Product Backlog management**, including ordering Product Backlog Items.
 
-Product Owner có thể ủy quyền hoạt động hỗ trợ phân tích, nghiên cứu hoặc làm rõ backlog, nhưng vẫn chịu trách nhiệm về kết quả quản lý Product Backlog. Developers, stakeholder, người dùng và chuyên gia **cung cấp thông tin quan trọng**, nhưng không phải ai cũng có quyền trực tiếp chen PBI theo ý mình để thay Product Owner.
+The Product Owner may delegate analysis, research, or backlog refinement tasks while remaining accountable. Developers, stakeholders, users, and specialists **contribute vital input**, yet nobody bypasses the Product Owner to inject PBIs arbitrarily.
 
-**Product Backlog là danh sách có thứ tự và liên tục phát triển**, không phải hợp đồng bất biến sau khi được viết lần đầu. Khi phản hồi đáng tin xuất hiện, việc sắp thứ tự có thể thay đổi.
+**The Product Backlog is an emergent, ordered list**, never an immutable contract frozen at creation. As credible feedback arrives, ordering changes.
 
-### 10.2. Product Goal không phải giải pháp
+### 10.2. Product Goal is not a single solution
 
-Trong tình huống bài học:
+In our lesson scenario:
 
-- **Product Goal:** giúp người học hoàn thành bài đầu và tiếp tục học.
-- **Giải pháp ban đầu:** thay CTA để tăng số người bắt đầu.
-- **Bằng chứng mới:** bắt đầu tăng, hoàn thành không tăng; có rủi ro lưu tiến độ.
+- **Product Goal:** help new learners complete their first lesson and keep studying.
+- **Initial solution:** change CTA to lift starts.
+- **New evidence:** starts rose, completion stayed flat; progress-save risks emerged.
 
-Đội có thể thay giải pháp ưu tiên mà **giữ Product Goal**. Product Goal nên được điều chỉnh khi đã đạt được, không còn khả thi hoặc không còn phù hợp theo hiểu biết mới; việc này không nên diễn ra chỉ vì một thử nghiệm không đạt.
+Teams can swap prioritized solutions while **keeping the Product Goal**. Update the Product Goal when achieved, unfeasible, or invalidated by deeper learning—not merely because one early experiment missed.
 
-### 10.3. Sprint Goal bảo vệ định hướng trong Sprint
+### 10.3. Sprint Goal protects direction mid-Sprint
 
-**Sprint Goal** là commitment của Sprint Backlog, tạo trọng tâm và sự linh hoạt về cách đạt mục tiêu.
+The **Sprint Goal** is the commitment for the Sprint Backlog, giving focus alongside implementation flexibility.
 
-Khi phản hồi xuất hiện giữa Sprint:
+When feedback arrives mid-Sprint:
 
-| Tình huống | Cách ứng xử theo Scrum |
+| Situation | Scrum-aligned handling |
 |---|---|
-| Phản hồi mới không ảnh hưởng Sprint Goal hiện tại, không khẩn | Ghi vào Product Backlog; Product Owner xem thứ tự, chuẩn bị Sprint tiếp hoặc thời điểm phù hợp |
-| Phản hồi giúp đạt Sprint Goal tốt hơn | Developers điều chỉnh Sprint Backlog và trao đổi với Product Owner khi phạm vi thay đổi |
-| Phát hiện lỗi nghiêm trọng đang gây hại | Ứng cứu theo rủi ro và chính sách, minh bạch tác động tới Sprint Goal, kế hoạch và chất lượng |
-| Công việc trở nên khó hơn dự đoán | Developers và Product Owner thương lượng phạm vi khi hiểu biết tăng; không hạ chất lượng |
-| Sprint Goal đã trở nên lỗi thời | **Chỉ Product Owner có thẩm quyền hủy Sprint**; việc hủy hiếm và cần lý do rõ |
+| New feedback does not affect active Sprint Goal and isn't urgent | Log to Product Backlog; Product Owner orders for next Sprint or fit timing |
+| Feedback helps better achieve the active Sprint Goal | Developers adapt Sprint Backlog and consult Product Owner if scope shifts |
+| Severe defect causing active harm emerges | Respond per risk and policy; keep Sprint Goal, plan, and quality transparent |
+| Work proves harder than expected | Developers and Product Owner negotiate scope as understanding grows; never lower quality |
+| Sprint Goal becomes obsolete | **Only the Product Owner holds authority to cancel the Sprint**; rare and needs clear rationale |
 
-Trong Sprint, **không thực hiện thay đổi gây nguy hại Sprint Goal**, **chất lượng không được giảm**, và có thể làm rõ/đàm phán phạm vi với Product Owner khi học thêm. Không đồng nhất “Agile thích ứng” với “bất cứ ai cũng đổi mục tiêu trong ngày”.
+During a Sprint, **no changes are made that would endanger the Sprint Goal**, **quality does not decrease**, and scope may be clarified/re-negotiated with the Product Owner as more is learned. Never equate "Agile adaptability" with "anyone can swap Sprint targets daily."
 
-### 10.4. Definition of Done không phải biến điều chỉnh theo áp lực ưu tiên
+### 10.4. Definition of Done does not flex under priority pressure
 
-Nếu LEARN-141 được đưa lên đầu vì nguy cơ mất tiến độ, nhóm vẫn phải:
+If LEARN-141 jumps to the top due to progress-loss risk, the team must still:
 
-- Xác minh hành vi đã sửa ở các mức kiểm thử phù hợp.
-- Tích hợp, kiểm tra tác động dữ liệu, bảo mật và vận hành.
-- Đáp ứng **Definition of Done** áp dụng trước khi gọi Increment hoàn thành.
+- Verify fixed behavior across suitable test tiers.
+- Integrate and verify data, security, and operational impacts.
+- Meet applicable **Definition of Done** before calling the Increment complete.
 
-**Sửa lỗi khẩn có thể cần quy trình phát hành sự cố riêng**, nhưng điều đó không có nghĩa chất lượng được phép giảm tùy tiện. Việc xử lý ứng cứu và chuẩn chất lượng cần theo chính sách an toàn đã thỏa thuận.
+**Urgent bug fixes may use expedited incident release workflows**, yet never arbitrary quality cuts. Mitigation and quality standards must follow agreed safety policies.
 
-### 10.5. Dùng các sự kiện Scrum để kiểm tra và thích ứng
+### 10.5. Using Scrum events to inspect and adapt
 
-| Hoạt động | Cách dùng phản hồi trái giả định |
+| Activity | Using contradicting feedback |
 |---|---|
-| **Product Backlog refinement** | Làm rõ PBI, chia lát cắt, cập nhật rủi ro, giả thuyết và thứ tự; đây là hoạt động liên tục, không phải Scrum Event chính thức |
-| **Sprint Planning** | Thống nhất vì sao Sprint có giá trị, cân nhắc PBI đã được sắp lại và khả năng giao với chất lượng |
-| **Daily Scrum** | Developers kiểm tra tiến độ hướng Sprint Goal, blocker và điều chỉnh kế hoạch |
-| **Sprint Review** | Kiểm tra Increment cùng stakeholder trong bối cảnh sản phẩm, xem phản hồi/outcome và điều chỉnh Product Backlog |
-| **Sprint Retrospective** | Cải thiện cách đo, phát hành, cộng tác và kỹ thuật khiến giả định sai được phát hiện muộn |
+| **Product Backlog refinement** | Clarify PBIs, slice work, update risks, hypotheses, and order; ongoing activity, not a formal Scrum Event |
+| **Sprint Planning** | Align why the Sprint is valuable, weigh reordered PBIs and capacity to deliver quality |
+| **Daily Scrum** | Developers inspect progress toward Sprint Goal, blockers, and adapt plan |
+| **Sprint Review** | Inspect Increment with stakeholders in product context, review feedback/outcomes, adapt Product Backlog |
+| **Sprint Retrospective** | Improve measurement, releases, collaboration, and engineering practices that caught bad assumptions late |
 
-Sprint Review **không phải buổi phê duyệt duy nhất** để nhóm được phép lắng nghe phản hồi. Đội cần học liên tục; Review là điểm kiểm tra, thích ứng quan trọng trong nhịp Scrum.
+Sprint Review **is not the sole approval ceremony** permitting teams to hear feedback. Learning is continuous; Review serves as a formal inspection and adaptation checkpoint in Scrum's cadence.
 
-### 10.6. Một cuộc trao đổi giữa Product Owner và Developers
+### 10.6. Sample dialogue between Product Owner and Developers
 
-Ví dụ kịch bản:
+Example scenario:
 
-> **Product Owner:** “Dữ liệu cho thấy lượt bắt đầu tăng nhưng hoàn thành không tăng. Nhóm hỗ trợ xác minh có trường hợp mất tiến độ. Tôi đề xuất chuyển sửa luồng lưu lên đầu Product Backlog và hoãn khám phá AI recommendation.”
+> **Product Owner:** "Data shows lesson starts rose while completion didn't. Support confirmed progress-loss reports. I propose moving the save-flow fix to the top of the Product Backlog and deferring AI recommendation discovery."
 >
-> **Developers:** “Chúng tôi cần kiểm tra nguyên nhân và phạm vi. Nếu sửa lỗi này trong Sprint hiện tại, Sprint Goal có bị ảnh hưởng không? Chúng tôi có thể chia lát cắt xử lý không báo thành công giả và bảo vệ dữ liệu trước.”
+> **Developers:** "We need to scope the root cause. If we tackle the bug in this Sprint, how does it affect the Sprint Goal? We can first slice removing false save-success messages and protecting data."
 >
-> **Product Owner:** “Mục tiêu Sprint vẫn là trải nghiệm bắt đầu và tiếp tục bài đáng tin. Hãy làm rõ đánh đổi, giảm phạm vi ít quan trọng nếu cần; giữ Definition of Done. Sau khi ổn định, tôi muốn đo lại tỷ lệ tiếp tục học.”
+> **Product Owner:** "Our Sprint Goal remains a trustworthy start-and-resume experience. Let's clarify the trade-off, drop lower-value scope if needed, and keep Definition of Done intact. Once stable, I want to re-measure resume rates."
 
-Trọng tâm không phải mọi người đều đồng ý ngay, mà là **cùng nhìn bằng chứng, trách nhiệm, rủi ro và mục tiêu**.
+The focus is not instant agreement, but **jointly inspecting evidence, accountabilities, risks, and goals**.
 
-## 11. Kanban, XP và Lean hỗ trợ học từ phản hồi
+## 11. Kanban, XP, and Lean Support Learning From Feedback
 
-### 11.1. Kanban: đừng để phản hồi tốt bị tắc trong hàng đợi
+### 11.1. Kanban: do not let good feedback stall in queues
 
-Kanban giúp định nghĩa workflow và quản lý dòng công việc bằng:
+Kanban defines workflow and manages flow via:
 
-- **WIP:** số hạng mục đã bắt đầu nhưng chưa hoàn thành.
-- **Throughput:** số hạng mục hoàn thành trong một khoảng thời gian.
-- **Work item age:** tuổi của hạng mục đang mở.
-- **Cycle time:** thời gian từ khi bắt đầu tới hoàn thành của hạng mục đã Done.
+- **WIP:** started items not yet finished.
+- **Throughput:** items finished per timeframe.
+- **Work item age:** elapsed time for open items.
+- **Cycle time:** start-to-finish duration for Done items.
 
-Khi một phản hồi quan trọng được ghi nhận nhưng chờ ba tuần mới có người xem, vòng học của sản phẩm vẫn chậm dù đội có dashboard tốt. Cần xem cả **thời gian xử lý phản hồi tới quyết định** và dòng công việc từ ý tưởng tới Increment.
+If critical feedback sits three weeks waiting to be reviewed, product learning stays slow regardless of polished dashboards. Watch both **time from feedback to decision** and flow from idea to Increment.
 
-**WIP limit** giúp đội tránh mở thêm quá nhiều hạng mục khi review, test hoặc discovery đang tắc. Tuy nhiên:
+**WIP limits** stop teams from opening too many items while reviews, testing, or discovery choke. Remember:
 
-- Giới hạn WIP không cho phép **giấu blocker** hoặc bỏ việc dở khỏi bảng.
-- Không có một mức WIP chuẩn áp dụng cho mọi đội.
-- Việc khẩn cần chính sách ngoại lệ minh bạch.
-- Không lấy WIP/throughput làm KPI hiệu suất cá nhân.
+- WIP limits never allow **hiding blockers** or pulling unfinished work off the board.
+- No single WIP limit fits every team.
+- Urgent items need explicit exception policies.
+- Never use WIP/throughput as individual performance KPIs.
 
-### 11.2. XP: giữ chi phí thay đổi thấp khi giả thuyết đổi
+### 11.2. XP: keeping cost of change low when hypotheses shift
 
-Các thực hành **Extreme Programming** có thể giúp đội thích ứng mà không phải viết lại toàn bộ code:
+**Extreme Programming** practices help teams pivot without rewriting everything from scratch:
 
-| Rủi ro sau phản hồi | Thực hành XP hỗ trợ | Lợi ích |
+| Post-feedback risk | Supporting XP practice | Benefit |
 |---|---|---|
-| Đổi điều kiện “đã lưu” gây hồi quy | TDD, automated tests, refactoring | Dễ chỉnh quy tắc và phát hiện phá vỡ hành vi |
-| Một người duy nhất hiểu module | Pair programming, collective ownership | Chia kiến thức, giảm chờ đợi |
-| Tích hợp UI–API cuối Sprint | CI, thay đổi nhỏ | Phát hiện sai hợp đồng sớm |
-| Giải pháp ban đầu không có giá trị | Small releases, customer collaboration | Nhận phản hồi sớm trước khi đầu tư lớn |
-| Áp lực pivot làm nhóm quá tải | Sustainable pace, lựa chọn phạm vi hợp lý | Giữ chất lượng và khả năng học lâu dài |
+| Changing "saved" rules breaks existing flows | TDD, automated tests, refactoring | Safely adjusts rules and catches regressions |
+| Single engineer owns critical module | Pair programming, collective ownership | Spreads context; cuts wait queues |
+| UI–API integration waits until Sprint end | CI, small changes | Exposes contract mismatches early |
+| Initial solution fails to create value | Small releases, customer collaboration | Captures early feedback before heavy spend |
+| Pivot pressure burns out the team | Sustainable pace, sensible scoping | Preserves quality and long-term learning speed |
 
-Một đội có test xanh và CI nhanh **vẫn có thể xây sai giả thuyết sản phẩm**. Vì vậy phản hồi kỹ thuật phải gắn với nghiên cứu người dùng, outcome và Product Goal.
+A team with green tests and fast CI **can still build the wrong product hypothesis**. Technical feedback must link tightly to user research, outcomes, and the Product Goal.
 
-### 11.3. Lean: giảm lãng phí do bảo vệ kế hoạch đã lỗi thời
+### 11.3. Lean: eliminating waste of defending obsolete plans
 
-Lean hướng tới tạo giá trị và giảm lãng phí. Khi đã có bằng chứng đáng tin rằng một tính năng không giải quyết vấn đề, tiếp tục đầu tư chỉ vì đã làm nửa chặng đường có thể là **sunk-cost fallacy**.
+Lean targets value delivery and waste reduction. Once credible evidence shows a feature does not solve the problem, pouring more effort in simply because half the work is done is the **sunk-cost fallacy**.
 
-Nhưng cũng không nên liên tục đổi ý mỗi khi xuất hiện một số liệu nhỏ. Lean và Agile đều yêu cầu **học bằng kiểm chứng**, nhìn toàn dòng giá trị, và duy trì nhịp giao phần mềm đáng tin.
+Conversely, do not whip-saw priorities on every tiny metric wiggle. Both Lean and Agile require **validated learning**, end-to-end value-stream thinking, and a reliable delivery cadence.
 
-## 12. Phát hành như một vòng học, không chỉ một mốc “ship”
+## 12. Releasing as a Learning Loop, Not Just a "Ship" Milestone
 
-### 12.1. Phân biệt những trạng thái quan trọng
+### 12.1. Distinguish critical states
 
-| Trạng thái | Ý nghĩa | Không đồng nghĩa với |
+| State | Meaning | Not synonymous with |
 |---|---|---|
-| **Code hoàn thành** | Phần mã cho một nhiệm vụ đã được viết | PBI đạt DoD |
-| **Increment đạt DoD** | Phần sản phẩm tích hợp đáp ứng chuẩn chất lượng chung | Đã phát hành cho mọi người |
-| **Deploy** | Đưa một bản thay đổi tới môi trường nhất định | Tất cả người dùng đã sử dụng |
-| **Release/enable** | Cung cấp khả năng cho nhóm người dùng theo chính sách | Giả thuyết đã được xác nhận |
-| **Feedback** | Tín hiệu và trải nghiệm sau sử dụng | Bằng chứng nhân quả chắc chắn |
-| **Outcome** | Kết quả hành vi người dùng/sản phẩm | Chắc chắn đạt impact dài hạn |
+| **Code complete** | Code for a task has been written | PBI meeting DoD |
+| **Increment meets DoD** | Integrated product piece meets shared quality standard | Released to everyone |
+| **Deploy** | Moving a change into a specific environment | All users using it |
+| **Release / enable** | Making capability available to user groups per policy | Hypothesis validated |
+| **Feedback** | Post-usage signals and experiences | Certain causal proof |
+| **Outcome** | User behavior / product result achieved | Guaranteed long-term impact |
 
-Việc tách rõ giúp đội biết khi nào cần **kiểm chứng chất lượng** và khi nào cần **kiểm chứng giá trị**.
+Clear separation tells the team when to **verify quality** versus when to **validate value**.
 
-### 12.2. Các chiến lược giảm rủi ro khi phát hành
+### 12.2. Risk-reduction strategies when releasing
 
-| Chiến lược | Khi có ích | Điều phải chú ý |
+| Strategy | When useful | What to watch |
 |---|---|---|
-| **Phát hành lát cắt nhỏ** | Muốn học sớm và khoanh vùng thay đổi | Lát cắt vẫn phải đạt chuẩn chất lượng |
-| **Feature flag** | Muốn kiểm soát người dùng được bật tính năng | Phải kiểm tra trạng thái bật/tắt, quản lý và xóa cờ không dùng |
-| **Canary/rollout theo đợt** | Cần quan sát rủi ro trước khi mở rộng | Đảm bảo phân khúc quan sát phù hợp, có khả năng dừng |
-| **Thử nghiệm có đối chứng** | Muốn kiểm tra hiệu ứng một thay đổi khi phù hợp | Thiết kế đạo đức, đo lường, guardrails, mẫu đủ |
-| **Rollback/disable** | Khi thay đổi gây lỗi hoặc rủi ro đã vượt ngưỡng | Dữ liệu migration có thể không đảo ngược dễ; cần kế hoạch khôi phục |
-| **User interview/usability study** | Cần hiểu vì sao hành vi trái dự đoán | Không suy rộng từ vài ý kiến thành tỷ lệ toàn bộ |
+| **Small-slice release** | Learning early and bounding changes | Slices still must meet quality standards |
+| **Feature flags** | Controlling which users see features | Test both ON/OFF, manage and retire stale flags |
+| **Canary / phased rollout** | Watching risk before broad expansion | Ensure representative cohorts and stop ability |
+| **Controlled experiments** | Testing causal effect of a change when fit | Ethics, instrumentation, guardrails, sample size |
+| **Rollback / disable** | When change causes bugs or breaches risk thresholds | DB migrations may not revert cleanly; plan recovery |
+| **User interviews / usability tests** | Understanding why behavior defied expectations | Never extrapolate few quotes into population rates |
 
-**Rollback không phải lúc nào cũng khôi phục dữ liệu đã mất**. Với các thay đổi dữ liệu hoặc giao dịch, phải đánh giá tính đảo ngược và phương án phục hồi trước khi phát hành khi mức rủi ro yêu cầu.
+**Rollback does not always restore lost data.** For data or transaction changes, assess reversibility and recovery plans pre-release when risk warrants.
 
-### 12.3. Guardrails và ngưỡng dừng
+### 12.3. Guardrails and stop thresholds
 
-Giả sử thử một cải tiến CTA. Mục tiêu là tăng tỷ lệ người học bắt đầu và hoàn thành, nhưng cần bảo vệ:
+Suppose testing a CTA improvement. The aim is raising starts and completions while protecting:
 
-- Không làm tăng **lỗi mất tiến độ đã xác minh** vượt mức chấp nhận.
-- Không làm xấu **khả năng tiếp cận** luồng bắt đầu.
-- Không tạo độ trễ hoặc tỷ lệ lỗi API bất thường.
-- Không làm giảm chất lượng/hành vi của nhóm người dùng đang được phục vụ.
+- Verified **progress-loss errors** within acceptable limits.
+- **Accessibility** of the start flow.
+- Normal API latency and error rates.
+- Quality/experience for existing served users.
 
-Một chính sách thử có thể nói:
+A trial policy might state:
 
-> “Nếu có bằng chứng đáng tin về mất dữ liệu nghiêm trọng hoặc vi phạm quyền truy cập, kích hoạt giảm thiểu tác động và xem xét dừng rollout ngay. Với chỉ số hoàn thành biến động nhẹ, kiểm tra cohort và tiếp tục thu dữ liệu trong cửa sổ đã định trước khi quyết định mở rộng.”
+> "Upon credible evidence of serious data loss or permission breaches, trigger harm containment and consider halting rollout immediately. For minor fluctuations in completion metrics, check cohorts and continue collecting across the full window before deciding expansion."
 
-Đây là **hai loại phản ứng khác nhau**: bảo vệ người dùng trước nguy cơ, và học sản phẩm trước bất định thống kê. Không dùng một công thức áp cho cả hai.
+These are **two distinct responses**: protecting users from active hazards versus handling statistical uncertainty in product learning. Never apply one rigid rule to both.
 
-### 12.4. Khi phản hồi xấu xuất hiện sau rollout
+### 12.4. When negative feedback surfaces post-rollout
 
-Một luồng xử lý trách nhiệm có thể gồm:
+A responsible handling flow includes:
 
-1. **Xác minh và phân loại:** lỗi chức năng/sự cố, chỉ số outcome không đạt hay ý kiến trải nghiệm?
-2. **Bảo vệ người dùng:** giới hạn rollout, vô hiệu hóa khả năng hoặc ứng cứu nếu cần.
-3. **Giữ bằng chứng:** phiên bản, cohort, log an toàn, dữ liệu đo và các giả định.
-4. **Chẩn đoán:** kiểm tra kỹ thuật, UX, dữ liệu và tác động tới Product Goal.
-5. **Ra quyết định:** tiếp tục, sửa, giảm phạm vi, dừng hoặc thiết kế thử nghiệm mới.
-6. **Cập nhật Product Backlog:** thứ tự, phụ thuộc, chi phí cơ hội và người chịu trách nhiệm.
-7. **Hậu kiểm/cải tiến:** làm sao phát hiện sớm hơn ở lần sau?
+1. **Verify and classify:** functional bug/incident, missed outcome metric, or UX feedback?
+2. **Protect users:** cap rollout, disable capability, or mitigate if needed.
+3. **Preserve evidence:** build version, cohort, safe logs, metrics, assumptions.
+4. **Diagnose:** inspect engineering, UX, data, and Product Goal impact.
+5. **Decide:** continue, fix, narrow scope, stop, or design a fresh experiment.
+6. **Update Product Backlog:** order, dependencies, opportunity cost, accountable owner.
+7. **Postmortem / improve:** how can we catch this sooner next time?
 
-Không biến phản hồi xấu thành cuộc truy trách nhiệm cá nhân; vẫn phải minh bạch về quyết định và hành động cần thiết.
+Never turn negative feedback into personal blame hunts; maintain transparency on decisions and required actions.
 
-## 13. Case study xuyên suốt: từ nút Bắt đầu học đến ưu tiên sửa mất tiến độ
+## 13. End-to-End Case Study: From Start Button to Fixing Progress Loss
 
-### 13.1. Tình trạng trước phát hành
+### 13.1. Pre-release situation
 
-Một đội có Product Goal:
+A team holds the Product Goal:
 
-> “Tăng tỷ lệ người học mới hoàn thành bài đầu trong bảy ngày, với trải nghiệm học đáng tin trên thiết bị được hỗ trợ.”
+> "Increase the 7-day first-lesson completion rate for new learners with a reliable study experience across supported devices."
 
-Dữ liệu sơ bộ cho thấy nhiều người đủ điều kiện nhưng chưa bắt đầu bài. Đội chọn giải pháp làm nổi bật CTA vì:
+Preliminary data shows many eligible learners never start lessons. The team picks highlighting the CTA because:
 
-- Dễ chia thành lát cắt nhỏ và phát hành tương đối sớm.
-- Có phản hồi từ một số người mới rằng khó tìm điểm bắt đầu.
-- Có giả thuyết lượt bắt đầu cao hơn sẽ dẫn đến nhiều người hoàn thành.
+- It slices small and releases relatively fast.
+- Some newcomers reported trouble finding where to start.
+- They hypothesize higher starts will drive higher completions.
 
-Họ đồng thời nhận ra **chưa có bằng chứng mạnh** rằng CTA là nguyên nhân *chính* gây tỷ lệ hoàn thành thấp. Điều này được ghi là **giả định cần kiểm chứng**, không phải sự thật.
+At the same time, they note **weak evidence** that the CTA is the *primary* cause of low completion. They log this as an **assumption to validate**, not a fact.
 
-### 13.2. Viết giả thuyết và chỉ số trước rollout
+### 13.2. Writing hypothesis and metrics before rollout
 
-| Thành phần | Cách mô tả |
+| Element | Description |
 |---|---|
-| **Đối tượng** | Người học mới đủ điều kiện bắt đầu bài đầu |
-| **Thay đổi** | CTA rõ hơn, bớt một bước không cần thiết trước khi mở bài |
-| **Leading metric** | Tỷ lệ bắt đầu bài đầu |
-| **Primary outcome** | Tỷ lệ hoàn thành bài đầu trong bảy ngày từ mốc đã định |
-| **Guardrails** | Lỗi lưu tiến độ, khả năng tiếp cận, lỗi trang bài, phản hồi tiêu cực nghiêm trọng |
-| **Thời điểm đánh giá** | Khi cohort đủ cửa sổ đo và số liệu có chất lượng phù hợp |
-| **Quyết định có thể có** | Giữ, tinh chỉnh, xác minh điểm nghẽn khác, giảm rollout nếu có tác hại |
+| **Audience** | Eligible new learners starting first lesson |
+| **Change** | Clearer CTA, removing one unnecessary pre-lesson step |
+| **Leading metric** | First-lesson start rate |
+| **Primary outcome** | 7-day first-lesson completion rate from defined entry |
+| **Guardrails** | Progress-save errors, accessibility, lesson-page errors, severe complaints |
+| **Review checkpoint** | Once cohorts reach full window with valid data quality |
+| **Possible decisions** | Keep, tune, investigate another bottleneck, roll back if harmful |
 
-**Lưu ý:** không nên thay primary outcome từ “hoàn thành bài” thành “bắt đầu bài” sau khi thấy số liệu có lợi, chỉ để tuyên bố giả thuyết thành công. Nếu học được mục tiêu mới phù hợp, cần ghi lại lý do thay đổi.
+**Note:** never swap the primary outcome from "completion" to "starts" after seeing favorable numbers just to claim victory. If a new goal makes sense, document why it changed.
 
-### 13.3. Tín hiệu sau phát hành
+### 13.3. Post-release signals
 
-Giả sử hai cohort đủ điều kiện được theo dõi trọn bảy ngày:
+Suppose two eligible cohorts complete a full seven days:
 
-| Tín hiệu | Trước | Sau |
+| Signal | Before | After |
 |---|---:|---:|
-| Người đủ điều kiện trong cohort | 1.000 | 1.000 |
-| Bắt đầu bài | 520 (52%) | 650 (65%) |
-| Hoàn thành bài trong 7 ngày | 250 (25%) | 240 (24%) |
-| Người đã bắt đầu nhưng chưa hoàn thành trong cửa sổ | 270 | 410 |
-| Báo cáo mất tiến độ **được xác minh** trong giai đoạn | 12 | 31 |
+| Eligible users in cohort | 1,000 | 1,000 |
+| Started lesson | 520 (52%) | 650 (65%) |
+| Completed lesson within 7 days | 250 (25%) | 240 (24%) |
+| Started yet uncompleted in window | 270 | 410 |
+| **Verified** progress-loss reports in period | 12 | 31 |
 
-Các số là **dữ liệu giả định** phục vụ bài học. Tỷ lệ bắt đầu tăng **13 điểm phần trăm**, còn tỷ lệ hoàn thành bảy ngày giảm **1 điểm phần trăm**. Số người đã bắt đầu nhưng chưa hoàn thành trong cửa sổ bằng **người bắt đầu trừ người hoàn thành**, với giả định mọi người hoàn thành đều đã bắt đầu trong phạm vi được tính.
+Numbers are **hypothetical data** for study. Start rate rose **13 percentage points**, while 7-day completion dipped **1 percentage point**. Uncompleted starters equal **starters minus completers**, assuming all completers started within counted scope.
 
-**Không thể suy ra từ đây:**
+**Cannot conclude from this alone:**
 
-- CTA **gây ra** 19 báo cáo mất tiến độ tăng thêm.
-- Tất cả người chưa hoàn thành là do lỗi lưu tiến độ.
-- Tỷ lệ lỗi lưu của toàn bộ người học tăng theo cùng tỷ lệ với báo cáo hỗ trợ.
-- Một bản sửa lỗi chắc chắn cải thiện completion ngay 13 điểm phần trăm.
+- That the CTA **caused** the 19 extra progress-loss reports.
+- That all non-completers failed due to save bugs.
+- That platform-wide save error rate rose proportionally to support tickets.
+- That fixing the bug will automatically jump completion by 13 percentage points.
 
-Để kiểm tra, nhóm cần biết cohort có khác nhau không, thay đổi đo lường nào xuất hiện và tỷ lệ người gặp lỗi trên **cùng mẫu số tiếp xúc chức năng lưu**.
+To test properly, check cohort differences, tracking edits, and error rates over the **same save-exposure denominator**.
 
-### 13.4. Xác minh nguồn phản hồi và độ tin cậy
+### 13.4. Verifying feedback sources and reliability
 
-Một vòng xác minh hợp lý:
+A sensible verification pass:
 
-1. **Analytics:** đối chiếu định nghĩa sự kiện “begin first lesson”, “lesson complete”, nhận diện người dùng duy nhất và cửa sổ bảy ngày.
-2. **Dữ liệu sử dụng:** xem theo phiên bản ứng dụng, thiết bị, tình trạng mạng và loại bài học.
-3. **Hỗ trợ khách hàng:** đọc mẫu phản ánh mất tiến độ, phân biệt lỗi đã xác minh với mô tả chưa đủ để kết luận.
-4. **Kiểm tra kỹ thuật:** thử tái hiện tình huống UI báo thành công khi API chưa xác nhận.
-5. **Phỏng vấn/quan sát:** hỏi người học cách họ rời bài và quay lại, tránh dẫn câu trả lời về CTA hay lưu tiến độ.
-6. **Đánh giá rủi ro:** khi đã có mất dữ liệu thật, kích hoạt xử lý chất lượng phù hợp thay vì chờ phân tích sản phẩm hoàn hảo.
+1. **Analytics:** audit `begin_first_lesson`, `lesson_complete`, unique user identification, and 7-day windows.
+2. **Usage data:** segment by app version, device, network state, and lesson type.
+3. **Customer support:** sample progress-loss reports, separating verified bugs from vague notes.
+4. **Technical checks:** attempt reproducing UI reporting success when API didn't confirm.
+5. **Interviews / observation:** ask learners how they leave and resume lessons without leading toward CTA or progress saving.
+6. **Risk assessment:** once real data loss is confirmed, trigger quality response without waiting for perfect product analytics.
 
-Kết quả giả định:
+Hypothetical findings:
 
-- Số liệu cohort sau khi đối chiếu vẫn cho thấy **lượt bắt đầu tăng nhưng hoàn thành không tăng**.
-- Một lỗi **đã được tái hiện**: giao diện có thể báo “Đã lưu” khi backend chưa xác nhận trong một nhánh lỗi.
-- Một số người học phản ánh phải tìm lại vị trí đã học; nhóm **chưa biết** toàn bộ quy mô tác động.
+- Audited cohort data confirms **starts rose while completions stayed flat**.
+- A defect **reproduced**: UI shows "Saved" before backend confirmation in one error branch.
+- Several learners report hunting for their spot; the team **does not yet know** full impact scale.
 
-Kết luận hợp lý:
+Reasonable conclusion:
 
-> “Giả thuyết CTA là đòn bẩy đủ để cải thiện completion **chưa được ủng hộ**. Chúng ta có một rủi ro chất lượng lưu tiến độ đã được xác minh cần xử lý, đồng thời cần kiểm chứng các nguyên nhân khác của việc bỏ dở.”
+> "The hypothesis that the CTA alone drives higher completion **is unsupported**. We confirmed a verified progress-save quality risk requiring action, and still need to validate other dropout causes."
 
-Đây chưa phải kết luận rằng “CTA không có ích”. Nó có thể vẫn giúp người học vào bài dễ dàng hơn.
+This does not mean "the CTA is useless"—it may still reduce initial entry friction.
 
-### 13.5. Tái ưu tiên với các lựa chọn có thể kiểm chứng
+### 13.5. Re-prioritizing with testable options
 
-Nhóm cùng Product Owner xem ba nhóm hành động:
+The team and Product Owner review three buckets:
 
-**Nhóm A — Bảo vệ chất lượng trước:** tìm phạm vi lỗi, sửa nhánh thông báo sai, kiểm thử hợp đồng UI–API và dữ liệu phù hợp, xử lý tác động đã xảy ra theo quy trình. Nếu cần, hạn chế rollout liên quan.
+**Bucket A — Protect quality first:** scope the bug, fix false-success messaging, add fitting UI–API and data contract tests, remediate past impacts per policy. Restrict rollout if needed.
 
-**Nhóm B — Học nguyên nhân hoàn thành thấp:** kiểm tra hành trình tiếp tục bài, phiên học bị gián đoạn, nội dung khó và trải nghiệm qua phỏng vấn/telemetry; chưa tự động chọn một giải pháp.
+**Bucket B — Learn causes of low completion:** examine resume-lesson journeys, interrupted sessions, content difficulty, and UX via interviews/telemetry without jumping straight to one solution.
 
-**Nhóm C — Xây tính năng mới:** AI recommendation và các cải tiến UI tiếp theo chỉ được cân nhắc dựa trên mức liên hệ với Product Goal, bằng chứng và chi phí cơ hội.
+**Bucket C — New features:** AI recommendations and further UI polish are weighed strictly by Product Goal fit, evidence, and opportunity cost.
 
-Product Owner có thể sắp backlog:
+The Product Owner might order the backlog:
 
-| Thứ tự minh họa | Hạng mục | Mục đích | Bằng chứng để coi là hoàn thành/học được |
+| Illustrative order | Item | Purpose | Evidence of done / learning |
 |---:|---|---|---|
-| 1 | Xử lý sự cố lưu tiến độ nếu còn tác động | Giảm nguy cơ làm mất công sức học | Không còn tình huống báo thành công giả theo các kiểm tra đã xác định; có kế hoạch xử lý dữ liệu ảnh hưởng |
-| 2 | Lát cắt sửa trạng thái lưu + kiểm tra hồi quy liên quan | Tạo Increment đáng tin | AC về thành công/thất bại/chưa xác định đạt; DoD đạt |
-| 3 | Phân tích nguyên nhân rời bài sau khi bắt đầu | Kiểm chứng giả thuyết mới | Có kết quả phân khúc, phản hồi định tính và lựa chọn tiếp |
-| 4 | Thử cải thiện cách tiếp tục bài | Giảm rào cản quay lại | Đo resume success và outcome hoàn thành sau cửa sổ phù hợp |
-| 5 | Khám phá nhu cầu gợi ý bài | Đánh giá cơ hội chưa chắc chắn | Có bằng chứng vấn đề cần giải, không cam kết AI full-scale ngay |
+| 1 | Mitigate active progress-save incident if ongoing | Cut risk of losing study work | Zero false-success states across defined checks; affected-data plan ready |
+| 2 | Slice fixing save status + regression tests | Deliver trustworthy Increment | Success/failure/unknown ACs pass; DoD met |
+| 3 | Diagnose post-start dropout causes | Test fresh hypotheses | Segment data, qualitative input, next options |
+| 4 | Pilot improved lesson-resume flow | Lower return friction | Measure resume success and completion post-window |
+| 5 | Discovery on lesson-recommendation demand | Assess uncertain opportunity | Verified problem evidence; no full AI build commitment yet |
 
-Thứ tự này **không áp dụng máy móc** nếu có nghĩa vụ khác, sự cố nghiêm trọng hơn hoặc phụ thuộc bắt buộc. Một số phân tích và sửa lỗi có thể diễn ra song hành; cần xem năng lực và WIP.
+This order **is not rigid** if other obligations, worse incidents, or hard dependencies exist. Parallel discovery and bug fixing are fine depending on capacity and WIP.
 
-### 13.6. Chia nhỏ giải pháp và kiểm tra theo rủi ro
+### 13.6. Slicing the fix and testing by risk
 
-Lát cắt sửa lưu tiến độ không nhất thiết là “viết lại toàn bộ hệ thống đồng bộ”. Có thể bắt đầu:
+Fixing progress saving does not mean "rewriting the entire sync engine." Start with:
 
-> “Trong một phiên học có kết nối, UI chỉ hiển thị ‘Đã lưu’ khi nhận xác nhận hợp lệ; khi dịch vụ báo thất bại hoặc kết quả chưa xác định, thông điệp phản ánh đúng trạng thái.”
+> "In a connected study session, UI displays 'Saved' only upon valid confirmation; when the service fails or result is indeterminate, messaging accurately reflects state."
 
-Ví dụ acceptance criteria:
+Example acceptance criteria:
 
 ~~~gherkin
-Feature: Phản hồi lưu tiến độ đáng tin
+Feature: Reliable progress-save feedback
 
-  Scenario: Có xác nhận lưu thành công
-    Given người học đang học bài hợp lệ
-    When dịch vụ xác nhận tiến độ đã được lưu
-    Then giao diện hiển thị trạng thái "Đã lưu"
-    And dữ liệu được xác minh lại theo chính sách sản phẩm
+  Scenario: Valid save confirmation received
+    Given the learner is studying a valid lesson
+    When the service confirms progress was saved
+    Then the UI displays "Saved" status
+    And data is re-verified per product policy
 
-  Scenario: Dịch vụ xác nhận lưu thất bại
-    Given người học có tiến độ chưa được xác nhận
-    When dịch vụ trả kết quả lưu thất bại
-    Then giao diện không báo "Đã lưu"
-    And có trạng thái hoặc hướng xử lý phù hợp
+  Scenario: Service confirms save failed
+    Given the learner has unconfirmed progress
+    When the service returns a save failure
+    Then the UI does not display "Saved"
+    And provides an accurate status or recovery action
 
-  Scenario: Chưa có kết quả đáng tin
-    Given yêu cầu lưu đã được gửi
-    When kết nối gián đoạn trước khi có kết quả xác thực
-    Then giao diện không khẳng định đã lưu thành công
-    And thể hiện trạng thái chưa xác định theo chính sách
+  Scenario: Result not yet reliably known
+    Given a save request was sent
+    When connection drops before verified response arrives
+    Then the UI does not claim save succeeded
+    And displays an indeterminate state per policy
 ~~~
 
-**Không tự quyết định cơ chế retry/idempotency** nếu chưa có hợp đồng nghiệp vụ và kỹ thuật. Những vấn đề đó có thể cần PBI/kiểm chứng riêng.
+**Never unilaterally invent retry/idempotency rules** without business and technical contracts. Those may need dedicated PBIs/verification.
 
-Developers dùng kiểm thử nhỏ cho logic trạng thái, contract/integration test cho API–database, một số E2E scenarios cho trải nghiệm người học; bảo vệ **Definition of Done** và khả năng vận hành.
+Developers use unit tests for state logic, contract/integration tests for API–DB, and selective E2E scenarios for user experience—protecting **Definition of Done** and operability.
 
-### 13.7. Tái lập giả thuyết sau khi xử lý rủi ro
+### 13.7. Re-stating hypotheses after addressing risk
 
-Sau khi sửa chất lượng, nhóm chưa nên tuyên bố “Product Goal đã đạt”. Họ lập giả thuyết tiếp:
+After fixing quality, do not declare "Product Goal achieved." Formulate the next hypothesis:
 
-> “Khi người học đã bắt đầu và rời bài, nếu hệ thống lưu/khôi phục tiến độ đáng tin và hướng dẫn quay lại rõ ràng, tỷ lệ người học tiếp tục bài trong 48 giờ và hoàn thành bài đầu trong bảy ngày có thể cải thiện.”
+> "Once learners start and pause a lesson, if save/restore is reliable and return guidance is clear, 48-hour lesson resume rate and 7-day first-lesson completion should improve."
 
-Các tín hiệu:
+Signals:
 
-- **Leading:** tỷ lệ phiên học được lưu xác nhận, tỷ lệ tiếp tục đúng vị trí trong 48 giờ.
-- **Outcome:** hoàn thành bài đầu trong bảy ngày theo cohort đúng.
-- **Guardrails:** lỗi mất dữ liệu, thời gian phản hồi, quyền dữ liệu, mức độ hỗ trợ cần thiết.
-- **Chất lượng:** hồi quy và sự cố sau phát hành.
+- **Leading:** confirmed-saved session rate, accurate 48-hour resume rate.
+- **Outcome:** 7-day first-lesson completion in clean cohorts.
+- **Guardrails:** data-loss errors, latency, permissions, support load.
+- **Quality:** post-release regressions and incidents.
 
-Nhóm kiểm tra xem kết quả có cải thiện trong cửa sổ đủ dài và có những yếu tố khác nào cùng thay đổi. Nếu không, Product Backlog tiếp tục thích ứng; không mặc định “sửa bug là câu trả lời cho tất cả”.
+Check whether outcomes improve over a mature window and what else changed concurrently. If not, keep adapting the Product Backlog—never assume "fixing a bug solves everything."
 
-### 13.8. Bài học từ case study
+### 13.8. Lessons from the case study
 
-1. **Không phủ nhận phần đã đúng:** CTA có thể tăng mức bắt đầu.
-2. **Không thay outcome bằng leading indicator:** tăng bắt đầu chưa chứng minh tăng hoàn thành.
-3. **Không phớt lờ rủi ro chất lượng:** mất tiến độ đã xác minh cần hành động phù hợp.
-4. **Không suy luận nhân quả từ hai cohort:** cần kiểm tra khả năng đại diện và yếu tố đồng thời.
-5. **Không chuyển thẳng từ phản hồi sang tính năng lớn:** xác minh vấn đề trước khi xây AI recommendation.
-6. **Không chờ kế hoạch quý đổi mới được học:** Product Backlog có thể được sắp lại theo thông tin mới.
-7. **Không báo Done chỉ vì triển khai xong:** Increment vẫn phải đạt DoD và outcome cần kiểm chứng.
+1. **Do not discard what worked:** the CTA likely improved starts.
+2. **Do not swap outcomes for leading indicators:** higher starts do not prove higher completions.
+3. **Never ignore quality risks:** verified progress loss demands proportional action.
+4. **Never infer causality from two cohorts:** check representativeness and concurrent factors.
+5. **Never jump straight from feedback to giant features:** verify problems before building AI recommenders.
+6. **Never wait for quarterly re-plans to learn:** Product Backlogs reorder as evidence arrives.
+7. **Never mark Done solely on deployment:** Increments still require DoD and outcome checks.
 
-## 14. Ghi dấu vết quyết định và truyền thông thay đổi ưu tiên
+## 14. Recording Decisions and Communicating Priority Changes
 
-### 14.1. Vì sao cần một decision log vừa đủ?
+### 14.1. Why maintain a lightweight decision log?
 
-Khi backlog đổi thứ tự nhiều lần, nhóm dễ rơi vào hai vấn đề:
+When a backlog reorders repeatedly, two traps arise:
 
-- **Mất bối cảnh:** vài tuần sau không ai nhớ tại sao một việc bị lùi.
-- **Đổ lỗi ngược:** nhìn kết quả hiện tại rồi cho rằng người quyết định trước đây “đáng lẽ phải biết”, dù lúc đó bằng chứng chưa có.
+- **Lost context:** weeks later nobody remembers why an item was deferred.
+- **Hindsight blame:** viewing current outcomes and claiming earlier decision-makers "should have known," even though evidence did not exist then.
 
-Một decision log tốt ghi **điều đã biết tại thời điểm quyết định**, phương án được xem và tín hiệu sẽ khiến nhóm đổi ý. Nó hỗ trợ học hỏi và minh bạch, không phải hồ sơ chứng minh quyết định ban đầu “luôn đúng”.
+A good decision log captures **what was known at decision time**, options weighed, and signals that would reverse the call. It supports learning and transparency—not proving initial decisions "always right."
 
-### 14.2. Mẫu ghi quyết định ngắn
+### 14.2. Short decision record template
 
 ~~~yaml
-# Minh họa decision log; không phải schema bắt buộc.
+# Illustrative decision log; not a mandatory schema.
 decision_id: PD-2026-14
-date: "Ngày ra quyết định theo bối cảnh nhóm"
-product_goal: "Người học mới hoàn thành bài đầu thuận lợi"
-original_assumption: "CTA là rào cản chủ yếu của completion thấp"
+date: "Decision date per team context"
+product_goal: "New learners complete first lesson smoothly"
+original_assumption: "CTA visibility was main barrier to completion"
 new_signals:
-  - "Bắt đầu bài tăng, hoàn thành 7 ngày không tăng"
-  - "Có lỗi báo lưu thành công sai đã được tái hiện"
+  - "Starts rose, 7-day completion stayed flat"
+  - "Reproducible false save-success bug confirmed"
 evidence_quality:
-  verified: "Cohort đủ cửa sổ đo; lỗi kỹ thuật tái hiện được"
-  uncertainty: "Quy mô người dùng ảnh hưởng và quan hệ nhân quả"
+  verified: "Mature cohort windows; technical bug reproduced"
+  uncertainty: "Exact share of affected users and causal share"
 options_considered:
-  - "Tiếp tục tối ưu CTA"
-  - "Ưu tiên sửa mất tiến độ và học hành trình tiếp tục"
-  - "Xây hệ gợi ý bài học quy mô lớn"
-decision: "Ưu tiên chất lượng lưu và kiểm chứng điểm nghẽn tiếp tục học"
-tradeoff: "Hoãn khám phá tính năng gợi ý quy mô lớn"
-accountability: "Product Owner chịu trách nhiệm thứ tự Product Backlog"
+  - "Keep tuning CTA"
+  - "Prioritize progress-loss fix & resume-journey diagnosis"
+  - "Build full-scale AI lesson recommender"
+decision: "Prioritize save quality and validate resume bottleneck"
+tradeoff: "Defer large-scale recommender exploration"
+accountability: "Product Owner accountable for Product Backlog order"
 quality_guardrails:
-  - "Không hạ Definition of Done"
-  - "Xử lý sự cố theo mức tác động và chính sách"
-next_evidence: "Lỗi lưu, resume success, completion 7 ngày, phản hồi định tính"
-review_when: "Sau khi xử lý rủi ro và các cohort đủ thời gian đánh giá"
+  - "Do not lower Definition of Done"
+  - "Handle incidents per impact and policy"
+next_evidence: "Save errors, resume success, 7-day completion, qualitative input"
+review_when: "After risk mitigation and mature cohort evaluation"
 ~~~
 
-Không cần dùng YAML thật nếu nhóm làm việc trong công cụ backlog. Một đoạn ghi quyết định ngay trong PBI hoặc trang sản phẩm có thể đủ, miễn **dễ tìm, ít tốn công và được cập nhật**.
+Teams do not have to write actual YAML if working in backlog tools. A brief decision note right inside a PBI or product page works fine, provided it is **searchable, lightweight, and kept current**.
 
-### 14.3. Truyền thông cho stakeholder không chỉ là “chúng tôi đổi ý”
+### 14.3. Communicating to stakeholders beyond "we changed our minds"
 
-Một thông báo hữu ích có bốn thành phần:
+A helpful update includes four parts:
 
-1. **Điều đã kỳ vọng** và kết quả quan sát được.
-2. **Điều đã được xác minh** và điều còn chưa chắc.
-3. **Quyết định ưu tiên mới và công việc bị hoãn**, cùng lý do đánh đổi.
-4. **Khi nào và bằng tín hiệu nào** sẽ đánh giá lại.
+1. **What we expected** and what we observed.
+2. **What is verified** and what remains uncertain.
+3. **New priorities and deferred items**, plus trade-off rationale.
+4. **When and by which signals** we will re-evaluate.
 
-Ví dụ:
+Example:
 
-> “Chúng ta kỳ vọng giao diện Bắt đầu mới làm tăng cả số người mở bài và hoàn thành bài đầu. Dữ liệu cohort cho thấy lượt bắt đầu tăng nhưng hoàn thành bảy ngày chưa cải thiện; nhóm cũng xác minh lỗi có thể báo lưu thành công sai. Vì vậy, chúng ta ưu tiên bảo vệ dữ liệu và sửa luồng lưu, đồng thời kiểm tra nguyên nhân bỏ dở sau khi bắt đầu. Việc xây hệ gợi ý bài học được lùi để tránh đầu tư lớn khi nguyên nhân chưa rõ. Chúng ta sẽ xem lại tỷ lệ tiếp tục học, lỗi lưu và completion sau khi có dữ liệu phù hợp.”
+> "We expected the new Start UI to boost both lesson starts and first-lesson completions. Cohort data shows starts rose while 7-day completion stayed flat; we also reproduced a bug falsely showing progress as saved. Therefore we are prioritizing data safety and fixing the save flow while diagnosing post-start drop-off. Building the lesson recommender is deferred to avoid big spend while root causes remain unclear. We will revisit resume rates, save errors, and completion once clean data matures."
 
-Thông điệp **không cần đổ lỗi** cho người đề xuất CTA. Đội đã thử giả thuyết có căn cứ ở thời điểm đó và thu được bài học; giá trị Agile đến từ việc **dùng bài học để đổi quyết định tiếp**.
+Messaging **avoids blaming** whoever pitched the CTA. The team tested a grounded hypothesis and gained valuable learning; Agile value comes from **using learning to improve the next decision**.
 
-### 14.4. Bảo vệ niềm tin khi roadmap thay đổi
+### 14.4. Protecting trust when roadmaps shift
 
-Stakeholder có thể lo rằng “backlog thay đổi liên tục nghĩa là không có kế hoạch”. Hãy làm rõ:
+Stakeholders may worry "constant backlog changes mean zero planning." Clarify:
 
-- **Product Goal và ràng buộc chất lượng** giữ định hướng đủ ổn định.
-- **Product Backlog và chi tiết giải pháp** được thích ứng khi bằng chứng mới thay đổi giá trị tương đối.
-- **Kế hoạch gần hạn** có mức tin cậy cao hơn phỏng đoán xa hạn; không nên đưa mọi dự báo thành cam kết chắc chắn.
-- Với nghĩa vụ hợp đồng/tuân thủ, cần tham vấn đúng người và cập nhật phạm vi, thời hạn theo thẩm quyền.
-- Mỗi thay đổi ưu tiên quan trọng phải nêu rõ **chi phí cơ hội** và **mốc xem lại**.
+- **Product Goal and quality constraints** provide steady direction.
+- **Product Backlog and solution details** adapt as evidence shifts relative value.
+- **Near-term plans** carry higher confidence than distant forecasts; avoid turning far-off guesses into rigid promises.
+- For contractual/compliance obligations, consult authorized owners to align scope and timelines.
+- Every major priority shift states **opportunity cost** and a **review checkpoint**.
 
-Minh bạch về bất định thường tạo niềm tin bền vững hơn cam kết giữ nguyên một roadmap đã không còn phù hợp.
+Transparency about uncertainty builds more lasting trust than clinging to an obsolete roadmap.
 
-## 15. Những ngộ nhận và bẫy ra quyết định
+## 15. Misconceptions and Decision Traps
 
-| Ngộ nhận / bẫy | Vì sao nguy hiểm? | Cách điều chỉnh |
+| Misconception / trap | Why dangerous? | Correction |
 |---|---|---|
-| “Người dùng nói gì thì cứ làm đúng như vậy.” | Yêu cầu có thể là giải pháp cho vấn đề chưa rõ | Khám phá nhu cầu và hành vi đứng sau đề xuất |
-| “Một ý kiến từ khách hàng lớn đủ để đảo toàn backlog.” | Thiên lệch người có tiếng nói lớn; bỏ qua Product Goal và người dùng khác | Xem nghĩa vụ thật, tác động, mức đại diện và đánh đổi |
-| “Chỉ số giảm nghĩa là bản phát hành gây hại.” | Có thể do cohort, thiết bị, mùa vụ, instrumentation | Kiểm tra mẫu số, định nghĩa, phân khúc và yếu tố gây nhiễu |
-| “Leading metric tăng là giả thuyết thành công.” | Outcome chính có thể không đổi | Giữ nguyên thước đo outcome đã thống nhất, xem guardrails |
-| “Không có ý nghĩa thống kê thì không cần làm gì.” | Sự cố mất dữ liệu/bảo mật cần xử lý theo rủi ro | Phân biệt sự cố nghiêm trọng với tối ưu sản phẩm |
-| “Cứ có feedback mới là phải pivot.” | Phản ứng dao động, mất tập trung, không đủ thời gian học | Phân loại, kiểm chứng và xem Product Goal |
-| “Đã đầu tư nhiều thì phải xây tiếp.” | Sunk-cost fallacy; tiêu thêm năng lực không tạo giá trị | Đánh giá lợi ích và chi phí **từ hiện tại trở đi** |
-| “Kế hoạch đầu quý đã duyệt nên không được đổi.” | Bỏ qua bằng chứng sản phẩm đã đổi | Minh bạch lý do, quyền quyết định và cam kết thật |
-| “Backlog chỉ dành cho tính năng nhìn thấy được.” | Lỗi, discovery và kỹ thuật nền bị giấu | Ghi giá trị hoặc rủi ro của các PBI hỗ trợ |
-| “RICE/WSJF cao nhất luôn phải làm trước.” | Điểm chủ quan, chưa tính sự cố/tuân thủ/phụ thuộc | Dùng score để trao đổi, xét ràng buộc và chất lượng |
-| “Scrum cho phép đổi Sprint Goal bất cứ lúc nào.” | Mất trọng tâm và ý nghĩa commitment | Giữ Sprint Goal, điều chỉnh kế hoạch/phạm vi đúng trách nhiệm |
-| “Muốn ứng biến thì được bỏ bớt DoD.” | Tạo Increment giả và đẩy lỗi tới người dùng | Đàm phán phạm vi, bảo vệ chất lượng |
-| “Sprint Review là nơi duy nhất được nghe feedback.” | Vòng học quá chậm, bỏ qua tín hiệu quan trọng | Thu thập liên tục, Review là điểm kiểm tra/thích ứng |
-| “Sửa bug xong nghĩa là outcome sẽ tăng.” | Giải pháp kỹ thuật có thể chưa đủ cải thiện hành vi | Đo lại hành trình và phản hồi sau phát hành |
-| “Phát hành nhỏ luôn an toàn.” | Dữ liệu, bảo mật, dependency vẫn có thể gây rủi ro | Kiểm chứng theo DoD, guardrails và khả năng rollback |
-| “Rollback tự phục hồi dữ liệu đã mất.” | Một số thao tác dữ liệu không thể đảo ngược đơn giản | Chuẩn bị kế hoạch khôi phục, kiểm tra migration và tác động |
-| “Phỏng vấn năm người đại diện cho hàng triệu người.” | Mẫu nhỏ, chọn mẫu thiên lệch | Dùng để khám phá vấn đề; kiểm chứng độ phổ biến bằng dữ liệu phù hợp |
-| “Không có số liệu thì cứ quyết bằng trực giác rồi gọi là Agile.” | Giả định không được làm rõ, khó học từ sai lầm | Nêu rõ mức tin cậy, rủi ro và cách thu bằng chứng tiếp |
-| “Mọi thứ đều khẩn để được vượt WIP limit.” | Mất cơ chế kiểm soát dòng công việc | Tiêu chí khẩn và ngoại lệ minh bạch |
-| “Người đề xuất giải pháp cũ sai nên bị trách.” | Tạo văn hóa giấu phản hồi trái ý | Hậu kiểm không đổ lỗi, đánh giá quyết định theo bằng chứng tại thời điểm đó |
+| "Build exactly whatever users ask for." | Requests often name solutions to unexamined problems | Uncover underlying need and behavior |
+| "One big customer request flips the whole backlog." | Biased toward loud voices; hurts Product Goal & other users | Weigh true obligations, impact, representativeness, trade-offs |
+| "Metric dipped means release caused harm." | May reflect cohorts, devices, seasons, instrumentation | Audit denominators, rules, segments, confounders |
+| "Leading metric rose means hypothesis succeeded." | Primary outcome may stay flat | Hold agreed primary outcome metrics and watch guardrails |
+| "Not statistically significant means do nothing." | Data loss / security incidents require risk-based action | Separate critical incidents from product optimization |
+| "Every new feedback requires a pivot." | Thrashing loses focus before learning finishes | Classify, verify, check Product Goal |
+| "We already invested lots, so keep building." | Sunk-cost fallacy; wastes further capacity | Weigh benefits and costs **from today forward** |
+| "Quarterly plan was approved so it cannot change." | Ignores changed product evidence | Explain rationale, authority, and real commitments |
+| "Backlogs hold only visible UI features." | Hides bugs, discovery, and foundational work | State value or risk reduction of enabling PBIs |
+| "Highest RICE/WSJF score always goes first." | Subjective scores miss incidents/compliance/dependencies | Use scores as dialogue aids alongside constraints & quality |
+| "Scrum lets us change the Sprint Goal anytime." | Destroys focus and commitment meaning | Keep Sprint Goal; adjust plan/scope cleanly |
+| "To adapt fast, relax DoD." | Ships fake Increments and harms users | Negotiate scope, protect quality |
+| "Sprint Review is the only place for feedback." | Slows learning; misses urgent signals | Collect continuously; Review is an inspect/adapt checkpoint |
+| "Fixing the bug guarantees outcomes will jump." | Technical fixes alone may not change behavior | Re-measure journeys and feedback post-release |
+| "Small releases are always safe." | Data, security, and dependencies still carry risk | Verify DoD, guardrails, and rollback capability |
+| "Rollback automatically restores lost data." | Some data mutations are irreversible | Plan recovery, check migrations and impacts |
+| "Interviewing five users speaks for millions." | Tiny, skewed sample | Use to explore problems; verify scale with data |
+| "Without metrics, decide by gut and call it Agile." | Leaves assumptions implicit; hard to learn from misses | State confidence, risks, and next evidence plan |
+| "Mark everything urgent to bypass WIP limits." | Destroys flow control | Enforce clear emergency criteria and transparent exceptions |
+| "Whoever pitched the failed idea should be blamed." | Breeds fear of sharing contradicting signals | Blameless reviews judging choices by evidence available then |
 
-## 16. Checklist thực hành tái ưu tiên khi phản hồi trái dự đoán
+## 16. Practical Checklist for Re-Prioritizing on Contradicting Feedback
 
-### Trước khi đổi thứ tự Product Backlog
+### Before reordering the Product Backlog
 
-1. **Giả thuyết:** đội có viết rõ điều dự đoán và bằng chứng mong đợi không?
-2. **Tín hiệu:** phản hồi thực tế là gì, đến từ nguồn và phân khúc nào?
-3. **Định nghĩa:** các chỉ số có cùng cách tính trước/sau không?
-4. **Cohort:** mẫu số và cửa sổ quan sát có hợp lệ không?
-5. **Nguyên nhân:** có thể là thay đổi sản phẩm, lỗi kỹ thuật, dữ liệu đo hoặc yếu tố ngoài?
-6. **Rủi ro:** có vấn đề gây hại cần ứng cứu ngay không?
-7. **Mục tiêu:** Product Goal còn đúng và giải pháp nào đang bị thách thức?
-8. **Bất định:** điều gì đã biết, điều gì mới suy đoán?
+1. **Hypothesis:** Did the team state predictions and expected evidence clearly?
+2. **Signals:** What actually arrived, from which sources and segments?
+3. **Definitions:** Are pre/post metrics computed identically?
+4. **Cohorts:** Are denominators and observation windows mature and valid?
+5. **Causes:** Could shifts stem from product change, technical bugs, bad tracking, or external factors?
+6. **Risk:** Is active harm requiring immediate response present?
+7. **Goals:** Does the Product Goal still hold, and which solution assumption broke?
+8. **Uncertainty:** What is known versus guessed?
 
-### Khi ra quyết định
+### When deciding
 
-9. **Phương án:** có xem cả giữ, sửa, kiểm chứng, dừng hoặc giảm rollout không?
-10. **Giá trị:** mỗi phương án giúp người dùng tiến tới mục tiêu thế nào?
-11. **Độ tin cậy:** bằng chứng hỗ trợ và giả định còn thiếu ra sao?
-12. **Chi phí cơ hội:** làm việc này đồng nghĩa hoãn điều gì?
-13. **Năng lực/phụ thuộc:** có thể tạo lát cắt Done với nguồn lực hiện tại không?
-14. **Trách nhiệm:** Product Owner có quản lý thứ tự backlog theo đúng accountability không?
-15. **Sprint Goal:** thay đổi có gây nguy hại mục tiêu Sprint hiện tại không?
-16. **Chất lượng:** có giữ Definition of Done và kiểm soát an toàn bắt buộc không?
+9. **Options:** Did we weigh keep, fix, validate, stop, or narrow rollout?
+10. **Value:** How does each option move users toward the goal?
+11. **Confidence:** How strong is supporting evidence vs. missing assumptions?
+12. **Opportunity cost:** Doing this defers what else?
+13. **Capacity / dependencies:** Can we ship a Done slice with current resources?
+14. **Accountability:** Is the Product Owner managing backlog order properly?
+15. **Sprint Goal:** Does changing anything endanger the active Sprint Goal?
+16. **Quality:** Are DoD and mandatory safety controls preserved?
 
-### Khi giao và học tiếp
+### When delivering and learning next
 
-17. **Phát hành:** có phương án rollout/rollback phù hợp mức rủi ro không?
-18. **Guardrails:** dấu hiệu nào buộc giảm thiểu hoặc dừng trước khi gây hại?
-19. **Phản hồi:** khi nào cohort đủ thời gian và dữ liệu đủ chất lượng?
-20. **Decision log:** lý do ưu tiên, đánh đổi và mốc đánh giá lại có dễ tìm không?
-21. **Stakeholder:** người liên quan có biết việc được đưa lên/bị lùi và vì sao?
-22. **Thích ứng:** nếu kết quả mới vẫn trái kỳ vọng, nhóm có sẵn sàng sửa giả thuyết tiếp không?
+17. **Release:** Do rollout/rollback plans fit risk?
+18. **Guardrails:** What signals force containment or stop before harm spreads?
+19. **Feedback:** When will cohorts mature with clean data?
+20. **Decision log:** Are priority rationale, trade-offs, and review timing searchable?
+21. **Stakeholders:** Do relevant parties know what moved up/down and why?
+22. **Adaptability:** If new results still defy expectations, is the team ready to revise hypotheses again?
 
-Checklist hỗ trợ suy nghĩ, **không phải thủ tục bắt buộc dài 22 bước cho mọi thay đổi nhỏ**. Cường độ kiểm tra cần tỷ lệ với tác động, mức bất định và khả năng đảo ngược.
+Checklists support thinking—**not a mandatory 22-step ritual for every minor tweak**. Verification rigor should match impact, uncertainty, and reversibility.
 
-## 17. Bài tập vận dụng
+## 17. Applied Exercises
 
-### Bài tập 1 — Xác định giả định nào bị thách thức
+### Exercise 1 — Identify which assumption was challenged
 
-Một ứng dụng học phát hành CTA mới với dự đoán “lượt bắt đầu và tỷ lệ hoàn thành đều tăng”. Sau rollout, lượt bắt đầu tăng nhưng tỷ lệ hoàn thành không đổi.
+A learning app launches a new CTA predicting "starts and completions both rise." Post-rollout, starts rise while completions stay flat.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Viết lại giả thuyết ban đầu thành hai dự đoán có thể kiểm chứng.
-2. Chỉ ra phần được ủng hộ và phần chưa được ủng hộ.
-3. Nêu ba nguyên nhân **khác nhau** có thể khiến completion không tăng.
-4. Chọn hai loại bằng chứng cần thu tiếp.
-5. Giải thích vì sao không nên tuyên bố CTA chắc chắn gây ra completion thấp.
+1. Split the initial hypothesis into two testable predictions.
+2. Identify what was supported and what lacked support.
+3. List three **distinct** reasons completion could stay flat.
+4. Pick two types of follow-up evidence to collect.
+5. Explain why you cannot claim the CTA definitely lowered completion.
 
-**Gợi ý:** rào cản ở bước bắt đầu có thể giảm nhưng rào cản ở bước tiếp tục hoặc nội dung vẫn còn; cohort và cách đo cũng có thể khác.
+**Hint:** entry friction may have dropped while resume friction or content difficulty remained; cohorts and tracking may also differ.
 
-### Bài tập 2 — Tính và đọc cohort
+### Exercise 2 — Calculate and interpret cohorts
 
-Hai nhóm người học mới đủ điều kiện được theo dõi đủ bảy ngày:
+Two eligible new-learner cohorts complete seven full days:
 
-| Chỉ báo | Nhóm A | Nhóm B |
-|---|---:|---:|
-| Người đủ điều kiện | 800 | 1.000 |
-| Người bắt đầu bài | 400 | 650 |
-| Người hoàn thành trong bảy ngày | 200 | 240 |
-
-**Yêu cầu:**
-
-1. Tính tỷ lệ bắt đầu của mỗi nhóm.
-2. Tính tỷ lệ hoàn thành trên người đủ điều kiện.
-3. Tính tỷ lệ hoàn thành **trong số người đã bắt đầu**, nêu mẫu số.
-4. Giải thích tại sao chỉ so số tuyệt đối 200 và 240 có thể gây hiểu nhầm.
-5. Nêu hai thông tin còn cần để giải thích nguyên nhân khác biệt.
-
-**Gợi ý:** nhóm A bắt đầu 50%, hoàn thành 25% trên người đủ điều kiện; nhóm B bắt đầu 65%, hoàn thành 24%. Tỷ lệ hoàn thành trên người đã bắt đầu lần lượt 50% và khoảng 36,9%.
-
-### Bài tập 3 — Phân loại phản hồi và hướng xử lý
-
-Nhóm nhận bốn phản hồi trong cùng ngày:
-
-- A. Người dùng báo lỗi mất dữ liệu sau khi ứng dụng hiện “Đã lưu”; QA đã tái hiện.
-- B. Một stakeholder muốn AI recommendation vì sản phẩm đối thủ vừa công bố tính năng tương tự.
-- C. Completion giảm 1 điểm phần trăm trong dashboard nhưng sự kiện đo đã đổi định nghĩa.
-- D. Người học phỏng vấn nói không biết làm sao quay lại đúng vị trí bài cũ.
-
-**Yêu cầu:** phân loại từng phản hồi thành **sự cố/rủi ro, đề xuất giải pháp, tín hiệu đo chưa đáng tin hoặc cơ hội khám phá**, rồi đề xuất bước tiếp theo. Giải thích trường hợp nào có thể cần xử lý trước khi đủ dữ liệu thống kê về toàn bộ người dùng.
-
-### Bài tập 4 — Tái ưu tiên ba PBI
-
-Bạn là Product Owner của một nền tảng học. Backlog sắp tới gồm:
-
-| PBI | Nỗ lực dự kiến | Bằng chứng giá trị/rủi ro |
+| Indicator | Group A | Group B |
 |---|---|---|
-| Sửa lưu tiến độ sai khi mạng yếu | Vừa | Lỗi đã tái hiện, có thể ảnh hưởng dữ liệu người học |
-| AI gợi ý khóa học | Lớn | Ý tưởng stakeholder, chưa kiểm chứng nhu cầu |
-| Phỏng vấn và phân tích hành trình quay lại bài | Nhỏ | Completion thấp, nguyên nhân chưa rõ |
+| Eligible learners | 800 | 1,000 |
+| Started lesson | 400 | 650 |
+| Completed within 7 days | 200 | 240 |
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Đề xuất thứ tự và lý do.
-2. Nêu điều kiện khiến thứ tự **có thể đổi**.
-3. Chỉ ra rủi ro khi áp điểm RICE máy móc cho lỗi mất dữ liệu.
-4. Viết một đoạn truyền thông ngắn cho stakeholder đề xuất AI.
-5. Ghi chi phí cơ hội của lựa chọn bạn đưa lên đầu.
+1. Compute start rate for each group.
+2. Compute completion rate over eligible users.
+3. Compute completion rate **among starters**, stating the denominator.
+4. Explain why comparing raw counts 200 vs. 240 misleads.
+5. List two extra pieces of info needed to explain the gap.
 
-### Bài tập 5 — Phản hồi xuất hiện giữa Sprint
+**Hint:** Group A starts 50%, completes 25% of eligible; Group B starts 65%, completes 24%. Completion among starters is 50% vs. roughly 36.9%.
 
-Sprint Goal là “Người học mở bài đầu và tiếp tục bài học với trạng thái tiến độ đáng tin”. Giữa Sprint, nhóm phát hiện lỗi nghiêm trọng ở lưu tiến độ; đồng thời Product Owner nhận đề xuất cải tiến màu CTA.
+### Exercise 3 — Classify feedback and responses
 
-**Yêu cầu:**
+The team receives four inputs on the same day:
 
-1. Giải thích vì sao hai phản hồi không nên được xử lý cùng mức khẩn.
-2. Mô tả trách nhiệm của Product Owner và Developers khi cập nhật Sprint Backlog.
-3. Đề xuất một điều chỉnh phạm vi vẫn hỗ trợ Sprint Goal.
-4. Nêu điều gì phải giữ trong Definition of Done.
-5. Khi nào và ai có thẩm quyền hủy Sprint theo Scrum?
+- A. Users report lost data after seeing "Saved"; QA reproduced it.
+- B. A stakeholder wants AI recommendations because a rival just announced it.
+- C. Dashboard completion dipped 1 percentage point after event definitions changed.
+- D. Interviewed learners say they don't know how to return to their exact old lesson spot.
 
-**Gợi ý:** chỉ Product Owner có thẩm quyền hủy Sprint khi Sprint Goal trở nên lỗi thời; ứng cứu sự cố không đồng nghĩa mọi Sprint phải bị hủy.
+**Tasks:** Classify each as **incident/risk, solution pitch, untrustworthy measurement signal, or discovery opportunity**, then propose next steps. Explain which may require action before waiting for full-population statistics.
 
-### Bài tập 6 — Thiết kế thử nghiệm giải pháp mới
+### Exercise 4 — Reorder three PBIs
 
-Dữ liệu cho thấy người học thường rời bài sau một phiên dài, nhưng chưa biết đó là lỗi lưu, nội dung khó hay thiếu nhắc nhở.
+You are the Product Owner of a learning platform. Upcoming backlog:
 
-**Yêu cầu:** thiết kế một thử nghiệm nhỏ gồm:
+| PBI | Estimated effort | Value / risk evidence |
+|---|---|---|
+| Fix wrong progress save on weak networks | Medium | Reproducible bug risking learner data |
+| AI course recommender | Large | Stakeholder idea; unverified demand |
+| Interview & analyze lesson-return journey | Small | Low completion; root cause unclear |
+
+**Tasks:**
+
+1. Propose an order and rationale.
+2. State conditions that **could flip the order**.
+3. Show risks of applying mechanical RICE scoring to data-loss bugs.
+4. Write a short update to the stakeholder who pitched AI.
+5. State the opportunity cost of your top choice.
+
+### Exercise 5 — Feedback arrives mid-Sprint
+
+Sprint Goal: "New learners open the first lesson and resume with reliable progress state." Mid-Sprint, a severe progress-save bug appears; concurrently the PO receives a suggestion to improve CTA color.
+
+**Tasks:**
+
+1. Explain why both items should not share the same urgency.
+2. Describe Product Owner and Developer accountabilities when adapting Sprint Backlog.
+3. Propose a scope adjustment that still supports the Sprint Goal.
+4. State what must remain untouched in the Definition of Done.
+5. When and who holds authority to cancel a Sprint in Scrum?
+
+**Hint:** only the Product Owner may cancel a Sprint if the Sprint Goal becomes obsolete; incident mitigation does not automatically mean canceling every Sprint.
+
+### Exercise 6 — Design a new solution experiment
+
+Data shows learners leave after long sessions, yet unclear if from save bugs, hard content, or missing reminders.
+
+**Task:** Design a small experiment:
 
 ~~~text
 Product Goal:
-Vấn đề quan sát và giả thuyết:
-Đối tượng / cohort:
-Thay đổi nhỏ cần kiểm chứng:
+Observed problem & hypothesis:
+Target audience / cohort:
+Small change to test:
 Leading metric:
 Primary outcome:
 Guardrails:
-Thông tin định tính cần thu:
-Rủi ro hoặc hành vi bị cấm thử:
-Cửa sổ và điều kiện xem kết quả:
-Quyết định nếu ủng hộ / trái / mơ hồ:
+Qualitative input needed:
+Prohibited risks or trial behaviors:
+Observation window & review criteria:
+Decision if supported / contradicted / ambiguous:
 ~~~
 
-**Gợi ý:** không nhất thiết chọn ngay AI reminder hoặc gợi ý toàn bộ khóa học. Có thể cần nghiên cứu/đo trước khi xây tính năng lớn.
+**Hint:** no need to jump straight to AI reminders or full-course recommenders. Research/measure first before heavy builds.
 
-### Bài tập 7 — Ghi decision log
+### Exercise 7 — Write a decision log
 
-Giả sử một đội từng ưu tiên cải tiến giao diện tìm kiếm. Sau phát hành, tỷ lệ tìm kiếm có kết quả tăng, nhưng tỷ lệ đăng ký khóa học không đổi. Đồng thời, người dùng phản ánh nhiều kết quả không phù hợp với nhu cầu.
+Suppose a team prioritized search UI polish. Post-release, search-with-results rose while course enrollments stayed flat, and users reported irrelevant results.
 
-**Yêu cầu:** điền:
+**Task:** Complete:
 
 ~~~text
-Decision ID / ngày:
+Decision ID / date:
 Product Goal:
-Giả định ban đầu:
-Phản hồi và bằng chứng:
-Độ tin cậy / thiếu dữ liệu:
-Rủi ro khi chờ:
-Các lựa chọn đã cân nhắc:
-Quyết định ưu tiên:
-Công việc được đưa lên:
-Công việc bị lùi:
-Chi phí cơ hội:
-Chỉ số và mốc xem lại:
-Người có accountability:
+Initial assumption:
+Feedback & evidence:
+Confidence / missing data:
+Risk of waiting:
+Options considered:
+Priority decision:
+Moved up:
+Deferred:
+Opportunity cost:
+Metrics & review checkpoint:
+Accountable owner:
 ~~~
 
-**Gợi ý:** phân biệt “có kết quả tìm kiếm” với “kết quả đáp ứng nhu cầu” và “đăng ký khóa học”.
+**Hint:** separate "returned results" from "results matching needs" and "course enrollments."
 
-### Bài tập 8 — Thực hành truyền thông khi roadmap thay đổi
+### Exercise 8 — Practice communicating roadmap shifts
 
-Một đối tác được thông báo dự kiến có dashboard nâng cao tháng tới. Nhóm sau đó xác minh lỗi bảo mật liên quan quyền truy cập dữ liệu báo cáo và cần ưu tiên xử lý. Đối tác phản đối việc lùi dashboard.
+A partner was told an advanced dashboard was targeted next month. The team then verified a security bug in report-access permissions and must prioritize fixing it. The partner objects to delaying the dashboard.
 
-**Yêu cầu:** soạn thông điệp ngắn:
+**Tasks:** Draft a short message:
 
-- Công nhận kỳ vọng ban đầu và những nghĩa vụ phải xác minh.
-- Nêu rủi ro và điều đã được xác nhận, không công bố chi tiết nhạy cảm không phù hợp.
-- Giải thích vì sao hạng mục bảo vệ dữ liệu được ưu tiên.
-- Nêu phần kế hoạch bị ảnh hưởng và cách xem lại, tránh hứa thời hạn thiếu căn cứ.
-- Giữ thái độ minh bạch, không đổ lỗi cá nhân.
+- Acknowledge initial expectations and obligations to verify.
+- State the risk and confirmed facts without leaking sensitive security details.
+- Explain why data-protection work takes priority.
+- Note affected schedule parts and review plans without making ungrounded ETA promises.
+- Keep a transparent, blameless tone.
 
-### Bài tập 9 — Dòng công việc và chi phí trì hoãn phản hồi
+### Exercise 9 — Workflow and cost of feedback delay
 
-Nhóm Kanban có 11 PBI đang mở; ba PBI liên quan lỗi mới đã nằm chờ review hơn một tuần. Developers muốn bắt đầu thêm năm tính năng vì “không ai rảnh để review”.
+A Kanban team has 11 open PBIs; three bug-related PBIs sat waiting for review over a week. Developers want to start five new features because "nobody is free to review."
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Chỉ ra vì sao tình huống này làm vòng học từ phản hồi đến Increment chậm.
-2. Đề xuất cách dùng WIP limit và quan sát work item age.
-3. Nêu hoạt động hỗ trợ review/test mà không tùy tiện bỏ chuẩn chất lượng.
-4. Phân biệt throughput của đội với outcome người dùng.
-5. Nêu cách quản lý một sự cố khẩn đã được xác minh khi WIP đầy.
+1. Explain why this slows the feedback-to-Increment learning loop.
+2. Propose using WIP limits and inspecting work item age.
+3. Suggest actions supporting review/testing without dropping quality standards.
+4. Distinguish team throughput from user outcomes.
+5. Describe managing a verified urgent incident when WIP is full.
 
-### Bài tập 10 — Phân tích một quyết định pivot
+### Exercise 10 — Analyze a pivot decision
 
-Một ứng dụng học muốn tăng tỷ lệ hoàn thành nên xây tính năng nhắc lịch. Sau ba tuần, số lần mở thông báo tăng nhưng tỷ lệ hoàn thành không đổi. Đội định bỏ toàn bộ chức năng nhắc lịch và chuyển sang xây AI tutor.
+A learning app built study reminders to boost completion. After three weeks, notification opens rose while completion stayed flat. The team plans to scrap reminders entirely and build an AI tutor.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Xác định leading metric, outcome và phần giả thuyết trái kỳ vọng.
-2. Nêu ít nhất bốn yếu tố cần kiểm tra trước khi kết luận nhắc lịch thất bại.
-3. Đưa ra **ba** lựa chọn khác ngoài “giữ nguyên” và “bỏ hết để xây AI”.
-4. Chỉ ra bằng chứng nào sẽ ủng hộ một pivot lớn hơn.
-5. Xây guardrails để không tăng thông báo gây phiền hoặc xâm phạm quyền riêng tư.
+1. Identify leading metric, outcome, and which part of the hypothesis contradicted expectations.
+2. List at least four factors to verify before declaring reminders a failure.
+3. Propose **three** alternatives besides "keep as is" and "scrap everything for AI."
+4. State what evidence would justify a bigger pivot.
+5. Define guardrails against notification spam or privacy intrusion.
 
-**Tự đánh giá:** câu trả lời có nêu rõ **điều đã biết, điều chưa biết, quyết định hiện tại và bằng chứng cần để đổi quyết định** hay chỉ thay một giải pháp chưa kiểm chứng bằng một giải pháp khác?
+**Self-check:** Does your answer specify **knowns, unknowns, current decision, and evidence needed to change it**, or did it simply swap one unverified solution for another?
 
-## 18. Tổng kết
+## 18. Summary
 
-Điều chỉnh ưu tiên khi phản hồi trái với giả định ban đầu là một năng lực quan trọng của phát triển phần mềm **Agile**: giao phần nhỏ, nhận bằng chứng sớm, kiểm tra giả thuyết và thay đổi thứ tự công việc để tiếp tục tạo giá trị.
+Adjusting priorities when feedback contradicts initial assumptions is a core capability of **Agile** software development: ship small slices, gather early evidence, test hypotheses, and reorder work to keep delivering value.
 
-Những điểm cốt lõi:
+Core takeaways:
 
-1. **Phân biệt giả định, giả thuyết, tín hiệu, bằng chứng, diễn giải và quyết định.** Một ý kiến hoặc biểu đồ chưa đủ là mệnh lệnh đổi roadmap.
-2. **Giữ outcome và guardrails bên cạnh output.** Tăng số người bắt đầu chưa chứng minh tăng số người hoàn thành; lỗi mất tiến độ không thể bị che bởi số lượt click đẹp.
-3. **Kiểm tra chất lượng dữ liệu:** mẫu số, cohort, thời gian quan sát, phân khúc, instrumentation và biến gây nhiễu.
-4. **Phân loại phản hồi theo rủi ro:** sự cố nghiêm trọng cần bảo vệ người dùng theo chính sách; bất định sản phẩm có thể cần nghiên cứu hoặc thử nghiệm nhỏ.
-5. **Ưu tiên vấn đề và giá trị trước giải pháp:** so sánh cơ hội, độ tin cậy, chi phí, phụ thuộc, tính khẩn và khả năng đảo ngược.
-6. **Thích ứng Product Backlog nhưng giữ mục tiêu và chất lượng:** Product Owner chịu trách nhiệm thứ tự; Sprint Goal và Definition of Done không được bỏ qua vì có yêu cầu mới.
-7. **Dùng Kanban/XP và phát hành nhỏ để học nhanh hơn:** giảm WIP, chia lát cắt, tích hợp/kiểm thử thường xuyên, theo dõi guardrails và outcome.
-8. **Minh bạch quyết định và chi phí cơ hội:** nói rõ hạng mục được đưa lên, việc bị lùi, bằng chứng và thời điểm xem lại.
-9. **Đừng bảo vệ kế hoạch cũ hay chạy theo tín hiệu mới một cách máy móc.** Kỷ luật Agile là biết điều gì đáng tin, khi nào cần hành động và luôn sẵn sàng học thêm.
+1. **Separate assumptions, hypotheses, signals, evidence, interpretations, and decisions.** One opinion or chart is not a command to overhaul the roadmap.
+2. **Keep outcomes and guardrails alongside outputs.** Higher starts do not prove higher completions; progress loss cannot be masked by pretty clicks.
+3. **Audit data quality:** denominators, cohorts, observation windows, segments, instrumentation, and confounders.
+4. **Triage feedback by risk:** critical incidents protect users per policy; product uncertainty warrants discovery or small experiments.
+5. **Prioritize problems and value ahead of solutions:** compare opportunity, confidence, cost, dependencies, urgency, and reversibility.
+6. **Adapt the Product Backlog while protecting goals and quality:** the Product Owner owns ordering; Sprint Goals and Definition of Done are never bypassed for new requests.
+7. **Use Kanban/XP and small releases to learn faster:** cap WIP, slice small, integrate/test continuously, track guardrails and outcomes.
+8. **Make decisions and opportunity costs explicit:** state what moved up, what waited, supporting evidence, and when to review.
+9. **Neither defend old plans blindly nor chase every new signal mechanically.** Agile discipline knows what is trustworthy, when to act, and always stays ready to learn more.
 
-> **Câu hỏi ghi nhớ:** “Khi kết quả trái với kỳ vọng, chúng ta đang cần **sửa một rủi ro đã xác minh, kiểm tra một giả thuyết chưa chắc, hay đổi thứ tự công việc để tiến gần Product Goal hơn** — và bằng chứng nào sẽ cho biết quyết định ấy có hiệu quả?”
+> **Guiding question:** "When outcomes defy expectations, do we need to **fix a verified risk, test an uncertain hypothesis, or reorder work to move closer to the Product Goal**—and what evidence will tell us whether that decision worked?"
 
-### Tài liệu tham khảo
+### References
 
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Product Goal, Product Backlog, Sprint Goal, Increment, Definition of Done; minh bạch, kiểm tra và thích ứng.
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [12 Principles](https://agilemanifesto.org/principles.html) — đáp ứng thay đổi, giao phần mềm giá trị sớm và cộng tác với khách hàng.
-- [The Kanban Guide](https://kanbanguides.org/) — Definition of Workflow, WIP, throughput, work item age và cycle time để quản lý dòng công việc.
-- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — phản hồi, lập trình cặp, kiểm thử, tích hợp thường xuyên và phát hành nhỏ.
-- Eric Ries, *The Lean Startup* — tư duy Build–Measure–Learn, giả thuyết và thay đổi hướng dựa trên bằng chứng.
-- Teresa Torres, *Continuous Discovery Habits* — khám phá cơ hội, kiểm chứng giả định và liên hệ outcome với quyết định sản phẩm.
-- [Martin Fowler — Feature Toggles](https://martinfowler.com/articles/feature-toggles.html) — tách việc tích hợp code khỏi cung cấp tính năng và quản lý rủi ro rollout.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Product Goal, Product Backlog, Sprint Goal, Increment, Definition of Done; transparency, inspection, and adaptation.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [12 Principles](https://agilemanifesto.org/principles.html) — responding to change, early valuable software, and customer collaboration.
+- [The Kanban Guide](https://kanbanguides.org/) — Definition of Workflow, WIP, throughput, work item age, and cycle time for flow management.
+- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — feedback, pair programming, testing, frequent integration, and small releases.
+- Eric Ries, *The Lean Startup* — Build–Measure–Learn loop, hypotheses, and evidence-based pivoting.
+- Teresa Torres, *Continuous Discovery Habits* — opportunity discovery, assumption testing, and linking outcomes to product decisions.
+- [Martin Fowler — Feature Toggles](https://martinfowler.com/articles/feature-toggles.html) — decoupling code integration from feature delivery and managing rollout risk.

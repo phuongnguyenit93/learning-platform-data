@@ -1,8 +1,8 @@
-# Vị trí nguồn
+# Source Location
 
-Trong một ngôn ngữ miền đặc thù (Domain-Specific Language — DSL), **vị trí nguồn** (*source location* hoặc *source position*) cho biết một token, nút cú pháp, khai báo hay lỗi xuất phát từ đâu trong tài liệu nguồn. Thông tin này giúp công cụ chỉ ra chính xác chỗ sai, đưa người dùng đến đúng dòng trong trình soạn thảo, hiển thị gợi ý sửa, theo dõi nguồn gốc của cấu trúc và liên kết mã được sinh với chương trình DSL ban đầu.
+In a Domain-Specific Language (DSL), a **source location** (or **source position**) indicates where a token, syntax node, declaration, or error originates inside a source document. This information lets tools pinpoint exact mistakes, take users to the right line in an editor, display quick fixes, trace structural origins, and link generated code back to the original DSL program.
 
-Ví dụ, người dùng viết:
+For example, suppose a user writes:
 
 ~~~text
 policy OrderPolicy {
@@ -10,25 +10,25 @@ policy OrderPolicy {
 }
 ~~~
 
-Nếu mô hình miền `Order` không có thuộc tính `totla`, bộ kiểm tra ngữ nghĩa cần báo lỗi ngay tại tên thuộc tính đó. Thông báo chung như “chương trình không hợp lệ” buộc người dùng tự tìm lỗi. Một chẩn đoán hữu ích cần chỉ ra tệp, dòng, cột và đoạn văn bản liên quan, có thể kèm gợi ý `total`.
+If the `Order` domain model has no `totla` property, the semantic checker must report the error right on that property name. Generic messages like "invalid program" force users to hunt for the mistake themselves. A helpful diagnostic points to the file, line, column, and relevant text snippet, potentially suggesting `total`.
 
-Để làm được điều này, lexer, parser, AST, bộ kiểm tra ngữ nghĩa và các công cụ biên tập cần chia sẻ một quy ước vị trí thống nhất. Nếu mỗi thành phần tính offset, dòng và cột theo cách khác nhau, thông báo lỗi có thể trỏ sai ký tự, nhất là khi tệp chứa Unicode, tab, nhiều kiểu xuống dòng, cú pháp mở rộng hoặc mã được sinh tự động.
+To accomplish this, the lexer, parser, AST, semantic checker, and editor tools must share a unified location convention. If each component computes offsets, lines, and columns differently, error messages can point to the wrong character—especially when files contain Unicode, tabs, mixed line endings, macro expansions, or generated code.
 
-## 1. Vị trí nguồn là gì?
+## 1. What Is a Source Location?
 
-Vị trí nguồn là thông tin định vị một phần trong đầu vào đã tạo ra một thành phần của chương trình. Phần đầu vào đó thường là tệp văn bản DSL, nhưng cũng có thể là tài liệu đồ họa, cấu hình trong cơ sở dữ liệu, một đoạn mã được sinh hoặc nội dung nhận từ một dịch vụ.
+A source location identifies the slice of input that produced a program element. That input is usually a textual DSL file, though it can also be a graphical document, database configuration, generated snippet, or payload received from a service.
 
-Với DSL văn bản, vị trí nguồn thường gồm:
+For textual DSLs, a source location typically includes:
 
-- **Định danh nguồn:** tệp, URI, tên tài liệu hoặc ID của nguồn đầu vào.
-- **Offset bắt đầu:** vị trí ký tự hoặc đơn vị mã nơi đoạn nguồn bắt đầu.
-- **Offset kết thúc:** vị trí ngay sau ký tự cuối cùng của đoạn nguồn, nếu dùng quy ước khoảng nửa mở.
-- **Dòng:** số dòng chứa vị trí hoặc đoạn nguồn.
-- **Cột:** vị trí theo chiều ngang trong dòng.
-- **Đoạn nguồn:** văn bản gốc được token hoặc nút cú pháp đại diện.
-- **Phiên bản nguồn:** phiên bản tài liệu mà vị trí đang tham chiếu, hữu ích trong trình soạn thảo và xử lý gia tăng.
+- **Source identifier:** file, URI, document name, or input source ID.
+- **Start offset:** character or code-unit index where the source slice begins.
+- **End offset:** position immediately after the last character of the slice, when using half-open intervals.
+- **Line:** line number containing the position or source slice.
+- **Column:** horizontal position within the line.
+- **Source snippet:** original text represented by the token or syntax node.
+- **Source version:** document version referenced by the location, useful in editors and incremental processing.
 
-Ví dụ, token `totla` có thể được ghi nhận như sau:
+For example, token `totla` might be recorded as:
 
 ~~~text
 Source: policies/order.dsl
@@ -41,100 +41,100 @@ End column: 25
 Text: "totla"
 ~~~
 
-Các con số chỉ mang tính minh họa; vị trí chính xác phụ thuộc vào nội dung đầy đủ của tệp và quy ước đếm được chọn.
+The numbers are purely illustrative; exact values depend on full file contents and the chosen counting convention.
 
-### Source position và source range/span
+### Source position vs. source range/span
 
-Hai khái niệm thường được dùng cùng nhau:
+Two concepts are typically used together:
 
-- **Source position** là một điểm trong nguồn, ví dụ vị trí con trỏ hoặc điểm bắt đầu một token.
-- **Source range** hoặc **source span** là một đoạn nguồn có điểm bắt đầu và kết thúc, ví dụ toàn bộ tên `totla` hoặc toàn bộ biểu thức `order.total > 1000`.
+- **Source position:** a single point in source, such as a cursor location or the start of a token.
+- **Source range** or **source span:** a slice of source with start and end points, such as the entire name `totla` or the whole expression `order.total > 1000`.
 
-Một chẩn đoán thường cần một span để tô sáng đoạn có vấn đề. Một thao tác điều hướng có thể chỉ cần một position. Trong thiết kế API, nên phân biệt rõ để tránh truyền nhầm một điểm với một đoạn.
+A diagnostic usually needs a span to highlight the problematic segment. A navigation action may only need a position. In API design, distinguish them clearly so a point is never confused with a slice.
 
-## 2. Vị trí nguồn được sử dụng ở đâu?
+## 2. Where Are Source Locations Used?
 
-Vị trí nguồn không chỉ phục vụ thông báo lỗi. Nó là thông tin nền tảng xuyên suốt vòng đời xử lý DSL.
+Source locations do more than power error messages. They are foundational metadata across the entire DSL lifecycle.
 
-| Thành phần | Cách sử dụng vị trí nguồn |
+| Component | How source locations are used |
 |---|---|
-| Lexer | Gắn vị trí bắt đầu/kết thúc cho từng token; báo ký tự không hợp lệ. |
-| Parser | Xác định vị trí cấu trúc cú pháp; báo thiếu token hoặc cấu trúc sai. |
-| CST và AST | Liên kết nút cú pháp với đoạn nguồn đã tạo ra nút. |
-| Bộ phân giải tên | Trỏ đến tên biến, kiểu, thuộc tính hoặc hành động không tồn tại. |
-| Bộ kiểm tra kiểu và ngữ nghĩa | Đánh dấu biểu thức sai kiểu, vi phạm quy tắc hoặc tham chiếu không hợp lệ. |
-| Trình thông dịch | Ghi nhận vị trí quy tắc đang thực thi khi xảy ra lỗi lúc chạy. |
-| Trình sinh mã | Tạo ánh xạ từ mã đích về nguồn DSL để gỡ lỗi. |
-| IDE và Language Server | Hiển thị lỗi, điều hướng định nghĩa, hover, gợi ý và tô sáng đoạn mã. |
-| Formatter và refactoring | Giữ comment, định dạng, thay tên hoặc di chuyển cấu trúc đúng vị trí. |
-| Nhật ký và kiểm toán | Ghi lại quy tắc nguồn đã tạo ra một hành động hoặc quyết định. |
+| Lexer | Attaches start/end spans to each token; reports invalid characters. |
+| Parser | Pinpoints syntactic constructs; reports missing tokens or malformed structures. |
+| CST and AST | Links syntax nodes back to the source slices that created them. |
+| Name resolver | Points to nonexistent variables, types, properties, or actions. |
+| Type and semantic checker | Flags ill-typed expressions, rule violations, or invalid references. |
+| Interpreter | Records which rule position was executing during runtime failures. |
+| Code generator | Emits mappings from target code back to DSL source for debugging. |
+| IDE and Language Server | Renders squiggles, go-to-definition, hover, completion, and syntax highlighting. |
+| Formatter and refactoring | Preserves comments, formatting, symbol renames, or structural moves accurately. |
+| Logging and auditing | Records which source rule triggered a given action or decision. |
 
-Nếu lexer không giữ vị trí token, parser có thể không xác định chính xác nơi một cấu trúc bắt đầu. Nếu AST bỏ toàn bộ thông tin nguồn, bộ kiểm tra ngữ nghĩa chỉ có thể báo lỗi ở mức chương trình hoặc phải tìm cách khôi phục vị trí bằng cơ chế khác. Vì vậy, vị trí nguồn nên được thiết kế ngay từ đầu thay vì bổ sung sau khi DSL đã có nhiều thành phần xử lý.
+If the lexer drops token spans, the parser cannot tell precisely where a construct started. If the AST discards all source info, the semantic checker can only report file-level errors or must reconstruct positions through fragile heuristics. Therefore, design source locations upfront instead of retrofitting them after building multiple compiler stages.
 
-## 3. Các hệ tọa độ thường gặp
+## 3. Common Coordinate Systems
 
-Một trong những vấn đề dễ gây lỗi nhất là “offset 10” hoặc “cột 10” có thể mang nhiều ý nghĩa khác nhau. Hệ thống phải định nghĩa đơn vị đo và quy ước sử dụng.
+One of the most bug-prone issues is that "offset 10" or "column 10" can mean different things. A system must define its measurement unit and conventions.
 
 ### Byte offset
 
-Byte offset là số byte tính từ đầu chuỗi byte của tệp. Với UTF-8, một ký tự có thể chiếm từ một đến bốn byte. Byte offset phù hợp khi parser làm việc trực tiếp trên dữ liệu đã mã hóa, khi cần ánh xạ vào tệp nhị phân hoặc khi một thư viện parser trả vị trí theo byte.
+Byte offset counts bytes from the start of a file's byte stream. In UTF-8, a single character can take one to four bytes. Byte offsets work well when the parser scans encoded bytes directly, maps into binary files, or wraps a parser library returning byte positions.
 
-Ví dụ, chuỗi `aéb` có ba ký tự Unicode nhưng khi mã hóa UTF-8 có thể chiếm bốn byte: `a` một byte, `é` hai byte và `b` một byte. Byte offset sau `é` khác chỉ số ký tự sau `é`.
+For example, the string `aéb` has three Unicode characters yet occupies four bytes in UTF-8: `a` takes one byte, `é` takes two bytes, and `b` takes one byte. The byte offset after `é` differs from the character index after `é`.
 
 ### Character/code point offset
 
-Character offset thường được dùng để chỉ số lượng ký tự tính từ đầu chuỗi. Tuy nhiên, “ký tự” cần được định nghĩa rõ. Trong Unicode, một code point là một giá trị mã Unicode; một ký tự mà người dùng nhìn thấy có thể được tạo bởi nhiều code point, ví dụ chữ cái kết hợp với dấu phụ.
+Character offset usually denotes the count of characters from the start of a string. Still, "character" must be defined carefully. In Unicode, a code point is one Unicode code value; a user-perceived character can comprise multiple code points, such as a base letter plus a combining accent.
 
-Nếu đếm code point, một ký tự hiển thị có thể chiếm nhiều đơn vị. Điều này quan trọng khi DSL cho phép Unicode trong định danh hoặc chuỗi.
+When counting code points, one visible character can occupy multiple units. This matters whenever a DSL permits Unicode in identifiers or strings.
 
 ### UTF-16 code unit offset
 
-JavaScript, Java và một số API trình soạn thảo sử dụng đơn vị mã UTF-16 trong biểu diễn chuỗi hoặc giao thức vị trí. Một code point ngoài Basic Multilingual Plane (BMP), chẳng hạn một số emoji, được biểu diễn bằng cặp surrogate và chiếm hai UTF-16 code unit.
+JavaScript, Java, and several editor APIs use UTF-16 code units in string representations or location protocols. A code point outside the Basic Multilingual Plane (BMP), such as certain emoji, is encoded as a surrogate pair and takes two UTF-16 code units.
 
-Vì vậy, offset theo UTF-16 có thể khác offset theo byte UTF-8 và offset theo code point. Nếu parser viết bằng Rust trả byte offset nhưng IDE gửi vị trí theo UTF-16, cần chuyển đổi rõ ràng giữa hai hệ tọa độ.
+Consequently, UTF-16 offsets can differ from UTF-8 byte offsets and code point offsets. If a Rust-based parser returns byte offsets while an IDE sends UTF-16 positions, translate explicitly between the two coordinate systems.
 
-### Dòng và cột
+### Line and column
 
-Dòng và cột dễ đọc với con người nhưng cũng có nhiều quy ước:
+Lines and columns are human-readable yet also have competing conventions:
 
-- Số dòng bắt đầu từ 0 hay từ 1?
-- Số cột bắt đầu từ 0 hay từ 1?
-- Cột được đếm theo byte, code point, UTF-16 code unit hay ô hiển thị?
-- Tab được tính là một ký tự hay được mở rộng thành nhiều cột hiển thị?
-- Ký tự kết hợp và ký tự có độ rộng hiển thị khác nhau được xử lý ra sao?
+- Are line numbers 0-based or 1-based?
+- Are column numbers 0-based or 1-based?
+- Are columns counted in bytes, code points, UTF-16 code units, or display cells?
+- Does a tab count as one character or expand to multiple display columns?
+- How are combining marks and variable-width characters handled?
 
-Không có một quy ước duy nhất phù hợp cho mọi giao diện. Điều quan trọng là quy ước nội bộ và quy ước ở ranh giới API phải được ghi rõ, đồng thời chuyển đổi đúng khi trao đổi với editor hoặc công cụ khác.
+No single convention suits every interface. Document both internal conventions and API-boundary conventions clearly, and convert accurately when exchanging data with editors or external tools.
 
-### Bảng so sánh
+### Comparison table
 
-| Hệ tọa độ | Đơn vị | Trường hợp sử dụng thường gặp | Lưu ý |
+| Coordinate system | Unit | Common use case | Notes |
 |---|---|---|---|
-| Byte offset | Byte | Đọc tệp, parser làm việc trên UTF-8, giao tiếp cấp thấp. | Không đồng nhất với chỉ số ký tự khi có Unicode nhiều byte. |
-| Code point offset | Unicode code point | Xử lý chuỗi theo giá trị Unicode. | Không nhất thiết bằng số ký tự người dùng nhìn thấy. |
-| UTF-16 offset | UTF-16 code unit | Java, JavaScript và nhiều API editor. | Code point ngoài BMP chiếm hai đơn vị. |
-| Line/column | Dòng và đơn vị cột đã quy định | Chẩn đoán và điều hướng trong IDE. | Cần quy ước base, đơn vị cột và cách tính tab. |
-| Visual column | Ô hiển thị | Tô sáng hoặc căn lề giao diện. | Phụ thuộc font, tab width và cách hiển thị Unicode. |
+| Byte offset | Byte | File I/O, UTF-8 parsers, low-level communication. | Diverges from character index with multibyte Unicode. |
+| Code point offset | Unicode code point | String processing by Unicode scalar value. | Does not necessarily equal user-perceived character count. |
+| UTF-16 offset | UTF-16 code unit | Java, JavaScript, and many editor APIs. | Non-BMP code points occupy two units. |
+| Line/column | Line and defined column unit | Diagnostics and IDE navigation. | Requires base, column unit, and tab rules. |
+| Visual column | Display cell | UI highlighting or alignment. | Depends on font, tab width, and Unicode rendering. |
 
-## 4. Quy ước offset và span
+## 4. Offset and Span Conventions
 
-Một quy ước phổ biến là biểu diễn span bằng khoảng nửa mở (*half-open interval*): bắt đầu tại `start` và kết thúc ngay trước `end`. Span được viết là `[start, end)`.
+A widespread convention represents spans as *half-open intervals*: starting at `start` and ending immediately before `end`. The span is written `[start, end)`.
 
-Ví dụ, với chuỗi:
+For example, given the string:
 
 ~~~text
 approveOrder
 ~~~
 
-nếu token bắt đầu ở offset 0 và có 12 đơn vị theo hệ đếm đang dùng, span là `[0, 12)`. Độ dài được tính bằng `end - start`, không cần cộng hoặc trừ thêm một đơn vị.
+if the token begins at offset `0` and has `12` units under the active counting scheme, its span is `[0, 12)`. Length is simply `end - start`, with no `+ 1` or `- 1` adjustments.
 
-Ưu điểm của khoảng nửa mở:
+Advantages of half-open intervals:
 
-- Span rỗng có thể biểu diễn bằng `start == end`.
-- Hai span liền nhau có thể đặt `[0, 5)` và `[5, 9)` mà không chồng lấn.
-- Độ dài luôn bằng `end - start`.
-- Dễ dùng với các API cắt chuỗi phổ biến có chỉ số kết thúc loại trừ.
+- Empty spans can be represented cleanly with `start == end`.
+- Adjacent spans `[0, 5)` and `[5, 9)` abut without overlapping.
+- Length always equals `end - start`.
+- Works naturally with standard slicing APIs that take an exclusive end index.
 
-Một span có thể được mô hình hóa như sau:
+A span can be modeled as:
 
 ~~~java
 public record SourceSpan(int startOffset, int endOffset) {
@@ -150,44 +150,44 @@ public record SourceSpan(int startOffset, int endOffset) {
 }
 ~~~
 
-Đoạn mã này chỉ minh họa kiểu span với một hệ offset duy nhất. Trong hệ thống thực tế, cần biết offset thuộc tài liệu nào, phiên bản nào và đơn vị nào; không nên truyền một cặp số nguyên giữa các thành phần mà không có hợp đồng rõ ràng.
+This snippet illustrates a span under one uniform offset unit. In production systems, you must know which document, version, and unit the offsets belong to; avoid passing raw integer pairs across components without an explicit contract.
 
-### Vị trí điểm và span rỗng
+### Point locations and empty spans
 
-Một lỗi thiếu token thường không có đoạn ký tự sai để tô sáng. Ví dụ:
+A missing-token error often has no invalid characters to underline. Example:
 
 ~~~text
 when order.total > 1000
 ~~~
 
-Nếu ngữ pháp yêu cầu `then Action ;`, parser phát hiện thiếu `then` tại cuối dòng. Có thể biểu diễn vị trí lỗi bằng span rỗng `[n, n)` ngay sau token cuối cùng. Editor có thể hiển thị dấu chèn tại vị trí đó và thông báo “Thiếu từ khóa `then`”.
+If the grammar expects `then Action ;`, the parser detects the missing `then` at the end of the line. The error location can be represented as an empty span `[n, n)` right after the last token. An editor can display an insertion caret there along with the message "Expected keyword `then`".
 
-Không nên tạo span giả bao trùm ký tự trước đó chỉ vì giao diện không biết hiển thị span rỗng. Tầng chẩn đoán nên giữ vị trí chính xác; giao diện có thể chọn cách trình bày phù hợp.
+Do not fabricate a fake span covering the preceding character just because a UI lacks empty-span rendering. The diagnostic layer should hold exact positions; the presentation layer decides how to render them.
 
-### Span của token và span của nút AST
+### Token spans vs. AST node spans
 
-Token thường có span hẹp đúng bằng phần văn bản tạo ra token. Nút AST có thể dùng span bao trùm toàn bộ cấu trúc.
+Tokens usually have tight spans matching the exact slice of text forming the token. AST nodes can use spans encompassing the whole construct.
 
-Với:
+Given:
 
 ~~~text
 when order.total > 1000 then approveOrder;
 ~~~
 
-- Token `when` có span của riêng từ khóa.
-- Token `order` có span của tên `order`.
-- Nút `GreaterThan` có span bao trùm `order.total > 1000`.
-- Nút `ConditionalRule` có thể có span bao trùm từ `when` đến dấu `;`.
+- Token `when` spans only the keyword.
+- Token `order` spans the name `order`.
+- Node `GreaterThan` spans `order.total > 1000`.
+- Node `ConditionalRule` can span from `when` through `;`.
 
-Việc định nghĩa span nút AST cần nhất quán. Thông thường, span của một nút bao trùm phần nguồn tạo ra cấu trúc đó, còn span của từng thành phần con được giữ riêng để có thể báo lỗi ở mức chính xác hơn.
+Define AST node spans consistently. Normally, a parent node's span covers the source text forming that construct, while child components retain narrower spans so errors can pinpoint specific sub-elements.
 
-## 5. Tính dòng và cột từ offset
+## 5. Computing Line and Column from Offsets
 
-Trong lexer hoặc parser, lưu offset thường đơn giản và hiệu quả hơn việc tính dòng/cột cho mọi ký tự. Khi cần chẩn đoán, hệ thống có thể chuyển offset thành dòng/cột bằng bảng vị trí bắt đầu của từng dòng.
+In a lexer or parser, storing offsets is usually simpler and faster than tracking line/column on every character. When producing diagnostics, the system converts offsets to line/column via a line-start offset table.
 
-### Bảng line starts
+### The line-starts table
 
-Giả sử nội dung nguồn là:
+Suppose the source content is:
 
 ~~~text
 policy OrderPolicy {
@@ -195,62 +195,62 @@ policy OrderPolicy {
 }
 ~~~
 
-Một bộ quản lý nguồn có thể lưu các offset bắt đầu dòng:
+A source manager can record the starting offsets of each line:
 
 ~~~text
 lineStarts = [0, 21, 68]
 ~~~
 
-Các số chỉ là ví dụ minh họa cho một văn bản cụ thể. Với một offset bất kỳ, tìm phần tử lớn nhất trong `lineStarts` không vượt quá offset đó để xác định dòng. Cột tương đối bằng offset trừ vị trí bắt đầu dòng, sau đó chuyển sang đơn vị cột mà giao diện yêu cầu.
+Numbers are illustrative for a concrete string. Given any offset, locate the largest entry in `lineStarts` not exceeding that offset to determine the line. The relative column is the offset minus that line's start offset, then converted to the column unit required by the UI.
 
-Nếu dùng binary search trên `lineStarts`, việc chuyển đổi có thể thực hiện trong thời gian `O(log n)`, với `n` là số dòng. Với tài liệu nhỏ, quét tuyến tính cũng có thể đủ; với IDE xử lý tệp lớn và nhiều chẩn đoán, bảng dòng giúp truy vấn nhanh hơn.
+Using binary search over `lineStarts`, conversion runs in `O(log n)` time, where `n` is the line count. For small files, linear scans may suffice; for IDEs handling large files and many diagnostics, a line table speeds up lookups.
 
-### Các kiểu xuống dòng
+### Line-ending styles
 
-Tệp văn bản có thể dùng:
+Text files can use:
 
-- `LF` (`\n`), phổ biến trên Linux và macOS hiện đại.
-- `CRLF` (`\r\n`), phổ biến trên Windows.
-- `CR` (`\r`), xuất hiện trong một số tệp cũ.
+- `LF` (`\n`), standard on modern Linux and macOS.
+- `CRLF` (`\r\n`), standard on Windows.
+- `CR` (`\r`), appearing in some legacy files.
 
-Nếu lexer chỉ nhận diện `\n`, tệp dùng `CR` đơn có thể khiến tính dòng sai. Nếu xử lý `CRLF` như hai lần xuống dòng, mọi dòng sau đó sẽ bị lệch. Bộ quản lý nguồn cần xác định rõ quy tắc nhận diện newline và thường coi `CRLF` là một dấu kết thúc dòng logic duy nhất.
+If the lexer recognizes only `\n`, files with lone `CR` miscount lines. Treating `CRLF` as two line breaks shifts every subsequent line off by one. The source manager must explicitly define newline recognition rules and generally treat `CRLF` as a single logical line break.
 
-### Tab và cột hiển thị
+### Tabs and display columns
 
-Tab thường được lưu thành một ký tự `\t`, nhưng trên màn hình có thể chiếm nhiều ô tùy tab width. Nếu một tab được đặt tại cột 1 và tab width là 4, vị trí hiển thị tiếp theo có thể là cột 4 hoặc 5 tùy quy ước tính cột. Vì vậy, cột offset và cột hiển thị không nên bị đồng nhất.
+A tab is stored as a single `\t` character, yet visually spans multiple cells depending on tab width. If a tab sits at column 1 with tab width 4, the next display position may be column 4 or 5 depending on column numbering. Thus, character offsets and display columns should never be conflated.
 
-Parser nên giữ vị trí theo một đơn vị ổn định. Editor hoặc lớp hiển thị mới tính visual column dựa trên tab width, font và cách hiển thị văn bản.
+The parser should store positions in one stable unit. The editor or rendering layer calculates visual columns from tab width, font, and text layout.
 
-### Unicode và ký tự kết hợp
+### Unicode and combining characters
 
-Một ký tự người dùng nhìn thấy có thể được biểu diễn bởi nhiều code point. Ví dụ chữ `é` có thể được lưu dưới dạng một code point dựng sẵn hoặc chữ `e` cộng với dấu sắc kết hợp. Hai chuỗi có thể nhìn giống nhau nhưng có số đơn vị mã khác nhau.
+One visible character can consist of multiple code points. For example, `é` can be stored as a precomposed code point or as `e` plus a combining acute accent. Visually identical strings can contain different code-unit counts.
 
-Do đó:
+Therefore:
 
-- Không nên giả định một cột hiển thị luôn tương ứng với một byte hoặc một code unit.
-- Cần xác định có chuẩn hóa Unicode đầu vào hay không.
-- Nếu chuẩn hóa, phải giữ ánh xạ về văn bản gốc để vị trí lỗi không bị sai.
-- Nếu không chuẩn hóa, mọi thành phần cần dùng cùng một chuỗi nguồn gốc và quy ước offset.
+- Never assume one display column always equals one byte or one code unit.
+- Decide upfront whether to normalize Unicode input.
+- If normalizing, maintain a mapping back to the original text so error positions stay accurate.
+- If not normalizing, ensure all components operate on the exact same original source string and offset unit.
 
-## 6. Quản lý văn bản nguồn
+## 6. Managing Source Text
 
-Một DSL có thể được phân tích từ nhiều tệp hoặc nhiều tài liệu. Vì vậy, span không chỉ là hai số offset; nó cần gắn với một nguồn cụ thể.
+A DSL program can be parsed across multiple files or documents. Consequently, a span is more than two integers; it must be tied to a specific source.
 
 ### Source identity
 
-Source identity xác định tài liệu mà span tham chiếu đến. Nó có thể là:
+Source identity identifies the document a span refers to. It can be:
 
-- Đường dẫn tệp tương đối hoặc tuyệt đối.
-- URI như `file:///project/policy.dsl`.
-- ID tài liệu do IDE hoặc máy chủ cấp.
-- ID của nội dung được tải từ database hoặc dịch vụ.
-- Tên nguồn ảo như `generated://policy/compiled`.
+- A relative or absolute file path.
+- A URI such as `file:///project/policy.dsl`.
+- A document ID assigned by an IDE or server.
+- An ID of content loaded from a database or service.
+- A virtual source name like `generated://policy/compiled`.
 
-Không nên chỉ lưu tên tệp hiển thị nếu nhiều thư mục có thể chứa cùng tên. Nên tách định danh ổn định dùng nội bộ khỏi tên thân thiện dùng trong thông báo.
+Do not store only a bare display filename if multiple directories can contain identically named files. Separate stable internal IDs from friendly display names used in messages.
 
-### Source file và SourceText
+### Source files and `SourceText`
 
-Một thiết kế thường gặp là có đối tượng quản lý văn bản nguồn:
+A common design uses a dedicated object managing source text:
 
 ~~~java
 public record SourceId(String value) {}
@@ -272,11 +272,11 @@ public final class SourceText {
 }
 ~~~
 
-Ví dụ chỉ minh họa cấu trúc dữ liệu; một triển khai thực tế cần xây dựng `lineStarts`, quy định đơn vị offset, xử lý newline và quản lý phiên bản nội dung. Nên tránh để nhiều thành phần tự đọc lại tệp theo các cách khác nhau vì nội dung có thể đã thay đổi giữa lúc phân tích và lúc hiển thị lỗi.
+This snippet illustrates the data structure; real implementations must build `lineStarts`, specify offset units, handle newlines, and manage content versions. Avoid letting different components re-read files from disk independently because contents could change between analysis and error rendering.
 
-### Nhiều nguồn trong một chương trình
+### Multiple sources in one program
 
-Một dự án DSL có thể gồm nhiều tệp:
+A DSL project can span many files:
 
 ~~~text
 project/
@@ -286,19 +286,19 @@ project/
   policies/shipping.dsl
 ~~~
 
-`main.dsl` có thể import hoặc include các tệp khác. Khi một quy tắc trong `shipping.dsl` tham chiếu đến kiểu khai báo trong `customer.dsl`, lỗi có thể phát sinh trong tệp này nhưng được kích hoạt bởi một tham chiếu ở tệp kia.
+`main.dsl` can import or include other files. When a rule in `shipping.dsl` references a type declared in `customer.dsl`, an error may arise in one file while triggered by a reference in another.
 
-Hệ thống cần giữ source identity cho từng nút, thay vì chỉ dùng offset toàn cục. Có thể định nghĩa `SourceSpan` chứa `SourceId` và hai offset; hoặc định nghĩa `SourceRange` chứa hai `SourcePosition` thuộc cùng một nguồn.
+The system must retain source identity on every node rather than relying on global offsets alone. You can define `SourceSpan` with a `SourceId` and two offsets, or `SourceRange` with two `SourcePosition`s belonging to the same source.
 
-### Nguồn ảo và nội dung được tạo trong bộ nhớ
+### Virtual sources and in-memory content
 
-Không phải mọi nguồn đều có đường dẫn tệp. DSL có thể được nhập trong một biểu mẫu, nhận qua API hoặc tạo từ một mẫu. Trong trường hợp đó, source identity có thể là ID phiên làm việc hoặc URI ảo. Chẩn đoán vẫn cần vị trí để giao diện biết vùng nhập liệu nào cần làm nổi bật.
+Not every source has a file path. A DSL snippet might be entered into a web form, received via an API, or generated from a template. In that case, the source identity can be a session ID or virtual URI. Diagnostics still need positions so the UI knows which input region to highlight.
 
-## 7. Gắn vị trí nguồn cho token
+## 7. Attaching Source Locations to Tokens
 
-Lexer là thành phần đầu tiên có đủ thông tin để gắn span chính xác cho từng token. Lexer nên ghi nhận vị trí trước khi tiêu thụ ký tự và vị trí sau khi tiêu thụ token.
+The lexer is the first component with full information to attach exact spans to every token. Record the position before consuming characters and right after finishing the token.
 
-Một token có thể được mô hình hóa:
+A token can be modeled as:
 
 ~~~java
 public enum TokenKind {
@@ -313,14 +313,14 @@ public record Token(
 ) {}
 ~~~
 
-Với lexer dùng một offset thống nhất, thuật toán cơ bản:
+With a lexer using one unified offset unit, the basic algorithm is:
 
-1. Ghi `start = currentOffset` trước khi đọc token.
-2. Đọc ký tự và tiêu thụ toàn bộ token theo quy tắc từ vựng.
-3. Ghi `end = currentOffset` sau ký tự cuối cùng.
-4. Tạo token với span `[start, end)`.
+1. Record `start = currentOffset` before scanning the token.
+2. Read characters and consume the entire token per lexical rules.
+3. Record `end = currentOffset` after the final character.
+4. Construct the token with span `[start, end)`.
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ~~~text
 scanToken():
@@ -330,23 +330,23 @@ scanToken():
     return Token(kind, lexeme, Span(start, currentOffset))
 ~~~
 
-Token EOF thường có span rỗng tại cuối nguồn. Điều này cho phép parser báo lỗi khi cần thêm token mà đầu vào đã kết thúc.
+The `EOF` token normally carries an empty span at the end of the source. This enables the parser to report an error when more tokens are expected after input ends.
 
-### Giữ lexeme hay chỉ giữ span?
+### Store lexeme or only span?
 
-Token có thể lưu cả chuỗi `lexeme` và span, hoặc chỉ lưu loại token cùng span rồi truy xuất văn bản gốc khi cần. Lựa chọn phụ thuộc vào hiệu năng, bộ nhớ và vòng đời nguồn:
+A token can store both the `lexeme` string and span, or store only the token kind and span while slicing the original text when needed. The trade-off depends on performance, memory, and source lifetime:
 
-- Lưu lexeme giúp xử lý thuận tiện nhưng có thể tạo nhiều chuỗi con.
-- Chỉ lưu span giảm sao chép nhưng cần giữ văn bản nguồn tồn tại đủ lâu.
-- Một số ngôn ngữ runtime tạo substring có sao chép; một số API có cơ chế slice/view. Cần đo đạc thay vì giả định chi phí.
+- Storing `lexeme` makes access convenient, though it allocates many substrings.
+- Storing only the span avoids copying, though it requires keeping the source text alive.
+- Some runtimes copy substrings while others provide zero-copy slices/views. Measure instead of guessing costs.
 
-Nếu lexer bỏ comment và khoảng trắng, có thể lưu chúng như trivia gắn với token trước/sau hoặc giữ trong CST để formatter và IDE không làm mất nội dung.
+If the lexer skips comments and whitespace, you can store them as trivia attached to preceding/following tokens or keep them in a CST so formatters and IDEs do not lose content.
 
-## 8. Gắn vị trí nguồn cho nút CST và AST
+## 8. Attaching Source Locations to CST and AST Nodes
 
-Parser kết hợp token thành cấu trúc lớn hơn. Mỗi nút có thể giữ span bao trùm các thành phần nguồn đã tạo ra nó.
+The parser combines tokens into larger constructs. Each node can retain a span covering the source elements that produced it.
 
-Ví dụ kiểu AST:
+Example AST types:
 
 ~~~java
 public sealed interface Expr
@@ -371,41 +371,41 @@ public record GreaterThanExpr(
 ) implements Expr {}
 ~~~
 
-Ví dụ này dùng record để minh họa. Nút AST có thể giữ span của toàn biểu thức, trong khi các nút con có span riêng. Khi phát hiện `property` không tồn tại, bộ kiểm tra có thể trỏ đến span của `NameExpr` hoặc trường tên thuộc tính trong `PropertyExpr` thay vì tô sáng toàn bộ phép so sánh.
+This example uses Java records for illustration. The AST node holds the span of the entire expression, while child nodes retain their own spans. When detecting a missing `property`, the checker can point to `NameExpr`'s span or the property-name span inside `PropertyExpr` instead of underlining the whole comparison.
 
-### Span của nút cha
+### Parent node spans
 
-Thông thường, span của nút cha bắt đầu tại vị trí đầu tiên của thành phần cú pháp thuộc nút và kết thúc ngay sau thành phần cuối cùng. Cần quy định rõ có bao gồm dấu ngoặc, dấu kết thúc hoặc từ khóa hay không.
+Normally, a parent node's span begins at the start of its first syntactic child and ends immediately after its last child. Specify clearly whether surrounding parentheses, terminators, or keywords are included.
 
-Ví dụ, span của `ConditionalRule` có thể bao gồm `when` và dấu `;`, còn span của `condition` chỉ bao gồm biểu thức. Cách làm này cho phép một lỗi về toàn bộ cấu trúc trỏ đến cả câu lệnh, còn lỗi thuộc tính trỏ đến tên thuộc tính.
+For example, `ConditionalRule`'s span may cover from `when` through `;`, while `condition`'s span covers only the expression. This allows structural errors to highlight the entire statement while property errors pinpoint just the property name.
 
-### Nút tổng hợp và nút không có nguồn trực tiếp
+### Synthetic nodes and nodes without direct source
 
-Một số nút AST được tạo ra trong quá trình chuẩn hóa hoặc desugaring mà không tương ứng trực tiếp với đoạn văn bản riêng. Ví dụ, cú pháp rút gọn `allowPaidOrders` có thể được mở rộng thành điều kiện và hành động chuẩn. Nút tổng hợp có thể:
+Some AST nodes are synthesized during normalization or desugaring without mapping one-to-one to a discrete slice of text. For instance, shorthand `allowPaidOrders` might expand into a standard condition and action. Synthetic nodes can:
 
-- Kế thừa span của cấu trúc nguồn đã tạo ra nó.
-- Mang một loại origin riêng chỉ ra nó được sinh từ cú pháp nào.
-- Không có span trực tiếp nhưng giữ liên kết đến nút cha hoặc nguồn gốc.
+- Inherit the span of the source construct that generated them.
+- Carry a distinct origin kind indicating which syntax expanded into them.
+- Have no direct span while retaining a link to their parent node or original source.
 
-Không nên gán một vị trí tùy tiện như offset 0 cho nút không có nguồn. Điều đó có thể làm lỗi xuất hiện ở đầu tệp và gây hiểu nhầm.
+Do not assign an arbitrary placeholder like offset `0` to sourceless nodes. That causes errors to appear at the top of the file and misleads users.
 
-## 9. Chẩn đoán lỗi dựa trên vị trí nguồn
+## 9. Diagnostics Based on Source Locations
 
-Một **diagnostic** là thông tin có cấu trúc mô tả vấn đề được phát hiện trong chương trình. Diagnostic thường có mức độ, mã lỗi, thông điệp, vị trí chính và các vị trí liên quan.
+A **diagnostic** is structured information describing an issue detected in a program. It typically includes severity, error code, message, primary location, and related locations.
 
-Các trường phổ biến:
+Common fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Severity | `Error`, `Warning`, `Information` hoặc `Hint`. |
-| Code | Mã ổn định để tra tài liệu hoặc lọc lỗi, ví dụ `DSL1004`. |
-| Message | Mô tả ngắn gọn vấn đề theo ngôn ngữ người dùng. |
-| Primary span | Đoạn nguồn chính cần được làm nổi bật. |
-| Related spans | Các vị trí liên quan như khai báo gốc hoặc tham chiếu khác. |
-| Notes | Giải thích thêm hoặc điều kiện gây lỗi. |
-| Fixes | Gợi ý hoặc thao tác sửa có thể áp dụng. |
+| Severity | `Error`, `Warning`, `Information`, or `Hint`. |
+| Code | Stable code for docs or filtering, e.g., `DSL1004`. |
+| Message | Concise description of the problem in user-facing language. |
+| Primary span | Main source slice to highlight. |
+| Related spans | Relevant locations such as original declaration or conflicting references. |
+| Notes | Further explanation or triggering condition. |
+| Fixes | Suggestions or automated edits that can be applied. |
 
-Ví dụ:
+Example:
 
 ~~~text
 policies/order.dsl:2:20: error DSL2003: Unknown property 'totla' on type 'Order'.
@@ -414,53 +414,53 @@ policies/order.dsl:2:20: error DSL2003: Unknown property 'totla' on type 'Order'
   help: Did you mean 'total'?
 ~~~
 
-Vị trí hiển thị thường là dòng/cột bắt đầu từ 1 để người đọc dễ hiểu, trong khi API nội bộ có thể dùng chỉ số bắt đầu từ 0. Lớp trình bày cần chuyển đổi đúng.
+Displayed locations are typically 1-based lines/columns for human readability, whereas internal APIs may use 0-based indices. The presentation layer must convert accurately.
 
-### Primary span và related span
+### Primary span vs. related spans
 
-Một lỗi có thể liên quan đến nhiều vị trí. Ví dụ, một định danh bị khai báo trùng:
+An error can involve multiple locations. For example, a duplicate identifier declaration:
 
 ~~~text
 entity Customer { ... }
 entity Customer { ... }
 ~~~
 
-Span chính có thể trỏ đến khai báo thứ hai; related span trỏ đến khai báo đầu tiên. Thông báo có thể nói “`Customer` đã được khai báo ở đây” và đưa người dùng đến vị trí gốc.
+The primary span can point to the second declaration; a related span points to the first declaration. The message can state "`Customer` was already declared here" and jump the user to the original site.
 
-Với tham chiếu chưa được khai báo, span chính là nơi tham chiếu; related span có thể chỉ đến phạm vi tìm kiếm hoặc không có nếu không tồn tại khai báo phù hợp.
+For an undeclared reference, the primary span is the reference site; a related span can indicate the searched scope or be omitted if no matching declaration exists.
 
-### Chẩn đoán cú pháp, ngữ nghĩa và lúc chạy
+### Lexical, syntax, semantic, and runtime diagnostics
 
-- **Lỗi từ vựng:** ký tự hoặc chuỗi ký tự không tạo thành token hợp lệ.
-- **Lỗi cú pháp:** token không thể kết hợp theo ngữ pháp.
-- **Lỗi cấu trúc:** AST không thỏa metamodel hoặc thiếu thành phần bắt buộc.
-- **Lỗi phân giải tên:** tên được dùng nhưng không có khai báo phù hợp.
-- **Lỗi kiểu:** biểu thức hoặc đối số không tương thích kiểu.
-- **Vi phạm quy tắc miền:** cấu trúc hoặc dữ liệu vi phạm chính sách nghiệp vụ.
-- **Lỗi lúc chạy:** thao tác thực thi thất bại; cần liên kết lỗi với quy tắc nguồn đã kích hoạt thao tác.
+- **Lexical errors:** character or sequence fails to form a valid token.
+- **Syntax errors:** tokens fail to combine under the grammar.
+- **Structural errors:** AST violates metamodel constraints or misses required components.
+- **Name-resolution errors:** name used without a matching declaration.
+- **Type errors:** expression or argument has an incompatible type.
+- **Domain rule violations:** structure or data violates business policies.
+- **Runtime errors:** execution fails; link the error back to the source rule that triggered the operation.
 
-Mỗi loại lỗi nên gắn với span phù hợp. Không nên gán mọi lỗi vào toàn bộ dòng hoặc toàn bộ tệp.
+Each error category should attach to an appropriate span. Avoid attaching every error to the entire line or whole file.
 
-## 10. Thông báo lỗi và gợi ý sửa
+## 10. Error Messages and Quick Fixes
 
-Vị trí chính xác là nền tảng để tạo trải nghiệm sửa lỗi tốt. Một diagnostic có thể cung cấp một hoặc nhiều gợi ý sửa (*code actions* hoặc *quick fixes*).
+Accurate locations form the foundation for great fix experiences. A diagnostic can offer one or more suggested edits (*code actions* or *quick fixes*).
 
-Ví dụ, DSL:
+Example DSL:
 
 ~~~text
 when order.totla > 1000 then approveOrder;
 ~~~
 
-Diagnostic có thể cung cấp thay thế `totla` bằng `total`. Để thực hiện, công cụ cần biết span chính xác của tên thuộc tính. Nếu chỉ biết dòng 2, việc thay thế có thể vô tình ghi đè cả biểu thức hoặc khoảng trắng.
+A diagnostic can offer replacing `totla` with `total`. To apply it safely, the tool needs the exact span of the property name. Knowing only line 2 could accidentally overwrite surrounding expressions or whitespace.
 
-Một gợi ý sửa nên chứa:
+A quick fix should contain:
 
-- Span cần thay đổi.
-- Văn bản thay thế hoặc thao tác cấu trúc.
-- Tiêu đề dễ hiểu.
-- Điều kiện áp dụng, nếu chỉ hợp lệ trong một ngữ cảnh.
+- Span to edit.
+- Replacement text or structural edit.
+- Human-readable title.
+- Applicability conditions, if valid only in a specific context.
 
-Ví dụ dạng dữ liệu:
+Illustrative data representation:
 
 ~~~text
 Diagnostic:
@@ -473,88 +473,88 @@ Diagnostic:
     newText: "total"
 ~~~
 
-Đây là dạng minh họa, không phải định dạng chuẩn của một giao thức cụ thể.
+This is an illustrative layout, not a mandatory wire format for a specific protocol.
 
-## 11. Vị trí nguồn trong Language Server và IDE
+## 11. Source Locations in Language Servers and IDEs
 
-Một DSL thường cần tích hợp với trình soạn thảo để hiển thị lỗi và hỗ trợ người dùng khi viết mã. Language Server Protocol (LSP) là một giao thức phổ biến để tách logic ngôn ngữ khỏi IDE.
+A DSL typically integrates with editors to display errors and assist authors. The Language Server Protocol (LSP) is a popular standard decoupling language logic from IDEs.
 
-Trong LSP, tài liệu được định danh bằng URI. Vị trí được biểu diễn bằng dòng và ký tự, với chỉ số bắt đầu từ 0; trường `character` sử dụng UTF-16 code unit theo quy ước của giao thức. Diagnostic có range gồm vị trí bắt đầu và kết thúc.
+In LSP, documents are identified by URI. Positions use 0-based `line` and `character`; `character` counts UTF-16 code units by default in the base protocol. Diagnostics carry ranges consisting of start and end positions.
 
-Điều này tạo ra một yêu cầu quan trọng: nếu lexer hoặc parser lưu byte offset UTF-8, server phải chuyển byte offset sang dòng và UTF-16 column trước khi gửi diagnostic. Không được gửi byte offset trực tiếp vào trường `character`.
+This introduces a crucial requirement: if the lexer or parser stores UTF-8 byte offsets, the language server must convert byte offsets into lines and UTF-16 columns before sending diagnostics. Never pass raw byte offsets directly into the `character` field.
 
-### Các tính năng IDE dùng vị trí nguồn
+### IDE features powered by source locations
 
-| Tính năng | Cách sử dụng vị trí |
+| Feature | How locations are used |
 |---|---|
-| Diagnostics | Tô sáng đoạn có lỗi và hiển thị thông điệp. |
-| Go to Definition | Điều hướng từ tham chiếu đến span khai báo. |
-| Find References | Liệt kê span của mọi tham chiếu đến một định nghĩa. |
-| Hover | Xác định token hoặc nút tại con trỏ để hiển thị kiểu và tài liệu. |
-| Completion | Xác định vị trí và ngữ cảnh cú pháp hiện tại để gợi ý hợp lệ. |
-| Rename | Tìm và thay các span tham chiếu chính xác. |
-| Code Action | Thay thế hoặc chèn văn bản tại span cần sửa. |
-| Semantic Highlighting | Ánh xạ token hoặc nút AST thành đoạn cần tô màu theo vai trò ngữ nghĩa. |
+| Diagnostics | Underlines erroneous slices and displays messages. |
+| Go to Definition | Navigates from a reference to the declaration span. |
+| Find References | Lists spans of every reference to a definition. |
+| Hover | Identifies the token or node under the cursor to show types and docs. |
+| Completion | Determines cursor position and syntactic context for valid suggestions. |
+| Rename | Finds and replaces exact reference spans. |
+| Code Action | Replaces or inserts text at the target fix span. |
+| Semantic Highlighting | Maps tokens or AST nodes to segments colored by semantic role. |
 
-### Đồng bộ tài liệu và phiên bản nguồn
+### Document synchronization and source versions
 
-Trong IDE, người dùng có thể sửa tài liệu trong lúc server đang phân tích. Diagnostic được tính từ phiên bản cũ có thể trỏ sai sau khi người dùng chèn hoặc xóa văn bản ở phía trước.
+In an IDE, users can edit a document while the server is analyzing it. Diagnostics computed against an older version can point to shifted locations after edits earlier in the file.
 
-Server cần gắn kết quả phân tích với phiên bản tài liệu. Khi nhận thay đổi mới, nó có thể hủy hoặc bỏ qua kết quả cũ và phân tích lại. Nếu gửi diagnostic cho phiên bản không còn hiện hành, giao diện có thể tô sáng nhầm vị trí.
+The server must tag analysis results with the document version. When new edits arrive, it can cancel or discard stale results and re-analyze. Emitting diagnostics for an outdated version causes the UI to highlight the wrong text.
 
-## 12. Xử lý Unicode, encoding và BOM
+## 12. Handling Unicode, Encoding, and BOMs
 
-Vị trí nguồn cần được thiết kế cùng với cách đọc văn bản. Tệp DSL có thể được mã hóa UTF-8, UTF-16 hoặc một encoding khác tùy quy ước dự án.
+Source locations must be designed alongside text decoding. DSL files may use UTF-8, UTF-16, or another encoding per project convention.
 
-### Giải mã trước khi phân tích
+### Decode before parsing
 
-Một kiến trúc thường gặp là:
+A common architecture is:
 
-1. Đọc byte từ tệp.
-2. Nhận diện encoding theo quy ước hoặc cấu hình.
-3. Giải mã thành chuỗi nội bộ.
-4. Xây dựng ánh xạ giữa byte offset và offset chuỗi nếu cần.
-5. Lexer làm việc theo hệ tọa độ đã chọn.
+1. Read bytes from file.
+2. Determine encoding per convention or configuration.
+3. Decode into internal strings.
+4. Build a mapping between byte offsets and string offsets if needed.
+5. Run the lexer in the chosen coordinate system.
 
-Nếu giải mã gặp chuỗi byte không hợp lệ, cần báo lỗi ở lớp đọc/giải mã và gắn vị trí byte nếu có thể. Không nên âm thầm thay ký tự lỗi bằng ký hiệu thay thế rồi tiếp tục như thể nội dung ban đầu vẫn chính xác, trừ khi DSL quy định rõ cách phục hồi.
+If decoding encounters invalid byte sequences, report the error at the reader/decoder layer with a byte offset if possible. Do not silently swap invalid bytes for replacement characters and continue parsing as if original content were intact, unless the DSL explicitly defines recovery rules.
 
-### Byte offset và UTF-16 offset không thể thay thế nhau
+### Byte offsets and UTF-16 offsets are not interchangeable
 
-Ví dụ, một tệp UTF-8 chứa ký tự tiếng Việt hoặc emoji có thể có số byte lớn hơn số code point. Nếu một thư viện trả về byte offset 20, còn IDE cần UTF-16 column 18, phải dùng ánh xạ dựa trên văn bản đã giải mã để chuyển đổi.
+For example, a UTF-8 file containing Vietnamese characters or emoji has more bytes than code points. If a library returns byte offset `20` while the IDE expects UTF-16 column `18`, convert using a mapping derived from the decoded text.
 
 ### Byte Order Mark
 
-Một số tệp có BOM ở đầu. Hệ thống cần quyết định BOM có được xem là phần văn bản hay chỉ là dấu nhận diện encoding. Nếu lexer bỏ BOM, offset nguồn phải nhất quán với quy ước đó; nếu công cụ cần giữ nguyên tệp khi ghi lại, cần bảo toàn thông tin encoding/BOM ở lớp quản lý nguồn.
+Some files start with a BOM. The system must decide whether the BOM counts as part of the text or purely as an encoding marker. If the lexer strips the BOM, source offsets must stay consistent with that rule; if tools preserve files on write, retain encoding/BOM metadata in the source manager.
 
-### Chuẩn hóa Unicode
+### Unicode normalization
 
-Hai chuỗi có thể hiển thị giống nhau nhưng khác chuỗi code point do cách biểu diễn Unicode. Nếu DSL chuẩn hóa tên trước khi so sánh, cần xác định dạng chuẩn và giữ ánh xạ về đoạn nguồn gốc. Nếu không, việc báo lỗi hoặc đổi tên vẫn phải dựa trên văn bản nguyên gốc mà người dùng nhìn thấy.
+Two strings can look identical yet have different code point sequences due to Unicode representations. If the DSL normalizes names before comparison, specify the canonical form and retain a mapping back to original source text. Otherwise, error reporting and renaming must still operate on the verbatim text the user sees.
 
-## 13. Source location trong macro, include và cú pháp mở rộng
+## 13. Source Locations in Macros, Includes, and Syntax Extensions
 
-Một DSL có thể hỗ trợ macro, template, include, import, alias hoặc cú pháp rút gọn. Khi mở rộng một cấu trúc, AST kết quả có thể không còn ánh xạ đơn giản một-một với đoạn nguồn.
+A DSL may support macros, templates, includes, imports, aliases, or shorthand syntax. When expanding a construct, the resulting AST may no longer map one-to-one to a single source slice.
 
-Ví dụ:
+Example:
 
 ~~~text
 standardOrderPolicy;
 ~~~
 
-Macro `standardOrderPolicy` có thể mở rộng thành nhiều quy tắc. Nếu một quy tắc mở rộng gây lỗi, người dùng cần biết lỗi xuất phát từ macro ở tệp nào, dòng nào, và có thể cần xem cả định nghĩa macro.
+Macro `standardOrderPolicy` might expand into multiple rules. If an expanded rule triggers an error, users need to know which macro invocation file and line caused it, and may also need to inspect the macro definition.
 
-### Nguồn gọi và nguồn định nghĩa
+### Call site vs. definition site
 
-Với macro hoặc template, cần phân biệt:
+For macros or templates, distinguish:
 
-- **Call site:** nơi người dùng gọi macro hoặc sử dụng template.
-- **Definition site:** nơi macro hoặc template được định nghĩa.
-- **Expansion site:** cấu trúc sau khi mở rộng, có thể không có đoạn văn bản độc lập.
+- **Call site:** where the user invokes the macro or uses the template.
+- **Definition site:** where the macro or template is defined.
+- **Expansion site:** the expanded structure, which may lack independent source text.
 
-Một chẩn đoán có thể chỉ ra vị trí gọi là vị trí chính, đồng thời thêm vị trí định nghĩa làm thông tin liên quan. Với lỗi do đối số truyền vào, span có thể trỏ đến đối số ở call site.
+A diagnostic can make the call site its primary span while attaching the definition site as related info. For errors caused by passed arguments, the span can point directly to the argument at the call site.
 
 ### Source origin chain
 
-Khi cấu trúc được biến đổi nhiều lần, nên giữ chuỗi nguồn gốc (*origin chain*) thay vì chỉ giữ một span cuối cùng. Ví dụ:
+When constructs undergo multiple transformations, preserve a *source origin chain* instead of overwriting a single final span. Example:
 
 ~~~text
 Generated node
@@ -563,32 +563,32 @@ Generated node
   <- argument supplied at main.dsl:12
 ~~~
 
-Chuỗi này giúp chẩn đoán giải thích cả nơi sử dụng lẫn nơi định nghĩa. Không phải lỗi nào cũng cần hiển thị toàn bộ chuỗi; diagnostic có thể chọn vị trí phù hợp và cung cấp các vị trí liên quan.
+This chain helps diagnostics explain both usage and definition sites. Not every error needs to render the entire chain; diagnostics can highlight the primary site and expose related origins on demand.
 
-### Include và import
+### Includes and imports
 
-Khi một tệp include tệp khác, mỗi token hoặc nút AST phải giữ nguồn của chính nó. Không nên chuyển mọi vị trí về tệp gốc vì điều đó làm mất khả năng điều hướng đến nội dung thực sự gây lỗi.
+When one file includes another, every token or AST node must retain its own originating source. Never rewrite all positions to the root file, as that breaks navigation to the actual faulty content.
 
-Nếu một khai báo trong tệp A không hợp lệ vì xung đột với khai báo ở tệp B, diagnostic có thể có primary span ở B và related span ở A, tùy nơi phát hiện và quy tắc báo lỗi của DSL.
+If a declaration in file A fails due to a conflict with a declaration in file B, the diagnostic can place the primary span in B and a related span in A, depending on where the conflict is detected and the DSL's reporting conventions.
 
-## 14. Source map cho mã được sinh
+## 14. Source Maps for Generated Code
 
-Một số DSL không được thực thi trực tiếp mà được chuyển thành Java, JavaScript, SQL, cấu hình hoặc mã của nền tảng khác. Khi lỗi xuất hiện trong mã đích, người dùng thường muốn biết dòng DSL ban đầu nào đã tạo ra đoạn mã đó.
+Some DSLs do not execute directly but compile into Java, JavaScript, SQL, config, or another platform's code. When an error occurs in the target code, users typically want to know which original DSL line produced it.
 
-**Source map** là cơ chế ánh xạ vị trí trong tài liệu được sinh hoặc biến đổi về vị trí trong nguồn gốc. Source map có thể liên kết:
+A **source map** maps positions in generated or transformed artifacts back to positions in the original source. A source map can link:
 
-- Vị trí trong tệp mã đích.
-- Vị trí trong tệp DSL nguồn.
-- Tên nguồn và tên định danh liên quan.
-- Các bước biến đổi hoặc thông tin bổ sung nếu định dạng hỗ trợ.
+- Location in the target code file.
+- Location in the source DSL file.
+- Source name and related identifier names.
+- Transformation steps or extra metadata if supported by the format.
 
-Ví dụ, DSL:
+For example, the DSL snippet:
 
 ~~~text
 when order.total > 1000 then approveOrder;
 ~~~
 
-có thể được chuyển thành Java:
+might translate into Java:
 
 ~~~java
 if (order.getTotal().compareTo(new BigDecimal("1000")) > 0) {
@@ -596,107 +596,107 @@ if (order.getTotal().compareTo(new BigDecimal("1000")) > 0) {
 }
 ~~~
 
-Nếu dòng gọi `orderService.approve(order)` ném lỗi, stack trace Java chỉ cho biết vị trí trong mã sinh. Source map cho phép công cụ gỡ lỗi dẫn người dùng về câu lệnh DSL ban đầu.
+If the call `orderService.approve(order)` throws an exception, the Java stack trace points only to generated code. A source map lets debugging tools trace back to the original DSL statement.
 
-### Ánh xạ một-nhiều và nhiều-một
+### One-to-many and many-to-one mappings
 
-Một câu lệnh DSL có thể sinh nhiều dòng mã đích; nhiều câu lệnh DSL có thể được gộp thành một đoạn mã đích. Vì vậy, ánh xạ không nhất thiết là một-một.
+One DSL statement can generate many lines of target code; multiple DSL statements can fold into a single block of target code. Thus, mappings are not necessarily one-to-one.
 
-Ví dụ, một khai báo chính sách có thể sinh lớp Java, hàm kiểm tra, cấu hình và mã đăng ký. Nếu lỗi xảy ra trong một phần sinh ra, công cụ cần xác định nguồn DSL phù hợp nhất.
+For example, one policy declaration can emit a Java class, validation helper, config entry, and registration code. When an error occurs in generated output, tooling must locate the most relevant DSL source.
 
-### Vị trí tổng hợp và mã sinh tự động
+### Synthetic locations and boilerplate generated code
 
-Một số mã đích không tương ứng trực tiếp với câu lệnh nguồn, chẳng hạn mã khởi tạo hoặc mã hỗ trợ. Công cụ có thể:
+Some target code does not map directly to any user statement, such as initialization or runtime plumbing. Tools can:
 
-- Đánh dấu mã là generated và không gán span nguồn giả.
-- Gắn mã với khai báo DSL bao quanh đã tạo ra cấu trúc.
-- Cung cấp thông tin origin trong metadata hoặc source map.
-- Ẩn một số frame mã sinh trong stack trace thân thiện với người dùng.
+- Mark code as generated instead of fabricating fake source spans.
+- Associate code with the enclosing DSL declaration that triggered generation.
+- Provide origin metadata in source maps.
+- Hide internal generated stack frames in user-friendly traces.
 
-Không nên giả vờ rằng mọi dòng mã đích đều đến từ một dòng DSL cụ thể nếu thực tế không có quan hệ đó.
+Do not pretend every line of target code came from a specific DSL line when no such correspondence exists.
 
-## 15. Vị trí nguồn trong formatter và refactoring
+## 15. Source Locations in Formatters and Refactoring
 
-Formatter và refactoring thay đổi cách biểu diễn mã nhưng cần giữ ý nghĩa và nội dung mà người dùng không yêu cầu thay đổi.
+Formatters and refactorings alter code layout while preserving semantics and untouched user content.
 
-### Formatter
+### Formatters
 
-Formatter đọc CST hoặc AST cùng thông tin nguồn để chuẩn hóa khoảng trắng, thụt lề, dấu ngoặc và xuống dòng. Nếu cần giữ comment, formatter phải có cách gắn comment với cấu trúc hoặc token liên quan.
+A formatter reads a CST or AST plus source info to normalize whitespace, indentation, brackets, and line breaks. To preserve comments, the formatter needs a way to attach comments to nearby constructs or tokens.
 
-Ví dụ:
+Example:
 
 ~~~text
 when(order.total>1000)then approveOrder;
 ~~~
 
-có thể được định dạng thành:
+can be formatted into:
 
 ~~~text
 when order.total > 1000 then approveOrder;
 ~~~
 
-AST có thể không đổi, nhưng văn bản nguồn và span của các token thay đổi. Sau khi formatter chạy, mọi vị trí được lưu từ phiên bản cũ không còn hợp lệ cho văn bản mới. Cần xây dựng lại hoặc cập nhật ánh xạ vị trí.
+The AST may stay unchanged, yet source text and token spans change. Once formatted, any spans stored from the prior version become invalid for the new text. Rebuild or update location tables afterward.
 
-### Rename symbol
+### Renaming symbols
 
-Khi đổi tên `approveOrder` thành `confirmOrder`, công cụ cần tìm mọi tham chiếu đúng với định nghĩa và thay đúng span. Không nên thay mọi chuỗi có cùng ký tự, vì một chuỗi literal hoặc comment có thể chứa cùng văn bản nhưng không phải tham chiếu.
+When renaming `approveOrder` to `confirmOrder`, the tool must find all references resolving to that definition and edit their exact spans. Never do blind string replacement, because a string literal or comment may contain the same text without being a reference.
 
-### Di chuyển hoặc tái cấu trúc cấu trúc
+### Moving or restructuring constructs
 
-Khi di chuyển một khai báo giữa các tệp, source identity và span của nó thay đổi. Các tham chiếu, lỗi và thông tin điều hướng phải được cập nhật dựa trên mô hình ngữ nghĩa mới.
+When moving a declaration across files, its source identity and spans change. References, diagnostics, and navigation indices must update based on the refreshed semantic model.
 
-## 16. Phân tích gia tăng và chỉnh sửa tài liệu
+## 16. Incremental Analysis and Document Editing
 
-IDE thường không phân tích lại toàn bộ dự án sau mỗi ký tự người dùng gõ. Nó có thể nhận một vùng thay đổi và cập nhật lexer, parser, AST cùng chẩn đoán theo cách gia tăng.
+IDEs rarely re-parse an entire project on every keystroke. Instead, they accept edit ranges and update the lexer, parser, AST, and diagnostics incrementally.
 
-Ví dụ, người dùng chèn 5 ký tự ở đầu tệp. Mọi offset phía sau điểm chèn sẽ tăng thêm 5 đơn vị trong hệ tọa độ tương ứng. Nếu người dùng xóa một đoạn, các vị trí phía sau sẽ dịch ngược lại.
+For example, if a user inserts 5 characters at the top of a file, every offset after the insertion point shifts forward by 5 units in that coordinate system. Deleting a slice shifts subsequent positions backward.
 
-Một hệ thống phân tích gia tăng cần:
+An incremental analysis system must:
 
-- Xác định span thay đổi trong phiên bản tài liệu cũ.
-- Áp dụng chỉnh sửa theo thứ tự và quy ước offset của giao thức.
-- Cập nhật bảng dòng và thông tin nguồn.
-- Tái sử dụng token hoặc nút AST không bị ảnh hưởng nếu có thể.
-- Vô hiệu hóa span và diagnostic thuộc phiên bản cũ.
-- Phát hành kết quả mới gắn với phiên bản tài liệu hiện tại.
+- Identify the edited span in the previous document version.
+- Apply edits in protocol order and offset units.
+- Update line tables and source metadata.
+- Reuse unaffected tokens or AST nodes where possible.
+- Invalidate spans and diagnostics belonging to stale versions.
+- Publish fresh results tagged with the current document version.
 
-Không nên lưu một span rồi sử dụng vô thời hạn sau khi văn bản thay đổi. Span là vị trí trong một phiên bản nguồn cụ thể. Nếu cần giữ tham chiếu bền vững qua nhiều lần chỉnh sửa, cần dùng cơ chế tracking riêng như anchor, syntax node identity hoặc mapping giữa các phiên bản.
+Never retain a span indefinitely across text edits. A span belongs to one specific source version. To track positions persistently across edits, use dedicated mechanisms like anchors, syntax node identities, or version-to-version offset mappings.
 
-## 17. Hiệu năng và bộ nhớ
+## 17. Performance and Memory
 
-Lưu vị trí cho mọi token và nút AST làm tăng bộ nhớ, nhưng thường là chi phí cần thiết cho công cụ phát triển tốt. Có nhiều cách tối ưu:
+Storing locations on every token and AST node increases memory usage, yet is typically a necessary cost for high-quality tooling. Common optimizations include:
 
-- Lưu hai offset nguyên thay vì lặp lại cả dòng và cột trên mọi nút.
-- Lưu `SourceId` ở cấp tài liệu hoặc trong bảng nguồn dùng chung.
-- Dùng cấu trúc compact cho token nếu số lượng rất lớn.
-- Tính dòng/cột khi cần dựa trên bảng line starts.
-- Chỉ giữ CST đầy đủ khi cần formatter hoặc IDE; compiler đơn giản có thể giữ AST và span.
-- Chia sẻ văn bản nguồn bất biến giữa các token thay vì sao chép lexeme liên tục.
-- Dùng chỉ số hoặc ID nút để lưu liên kết nguồn gốc thay vì tạo nhiều đối tượng lặp lại.
+- Store two integer offsets instead of repeating line and column on every node.
+- Store `SourceId` at the document level or in a shared source table.
+- Use compact structures for tokens when token counts are huge.
+- Compute line/column lazily using the `lineStarts` table.
+- Retain a full CST only when formatters or IDEs need it; simple compilers can keep AST plus spans.
+- Share immutable source text across tokens instead of copying lexeme strings repeatedly.
+- Use indices or node IDs for origin links instead of allocating duplicate wrapper objects.
 
-Tối ưu hóa không nên làm mất khả năng chẩn đoán. Có thể chọn giữ thông tin nguồn chi tiết trong chế độ IDE/debug và giảm metadata trong bản phát hành thực thi, miễn là hành vi được quy định rõ.
+Optimizations must not cripple diagnostics. You can keep detailed source info in IDE/debug modes and trim metadata in execution-only builds, provided behavior is clearly specified.
 
-## 18. Kiểm thử vị trí nguồn
+## 18. Testing Source Locations
 
-Vị trí nguồn cần được kiểm thử độc lập với kiểm thử ngữ nghĩa. Một chương trình có thể phân tích đúng nhưng chẩn đoán sai dòng/cột, đặc biệt với Unicode hoặc newline khác nhau.
+Source locations must be tested independently from semantic tests. A program can parse cleanly yet report wrong line/column coordinates, especially with Unicode or mixed newlines.
 
-Các nhóm kiểm thử hữu ích:
+Useful test categories:
 
-| Nhóm | Trường hợp cần kiểm tra |
+| Category | Cases to verify |
 |---|---|
-| Token cơ bản | Span của định danh, số, toán tử và từ khóa đúng đầu/cuối. |
-| Span rỗng | EOF và vị trí thiếu token được biểu diễn chính xác. |
-| Dòng | LF, CRLF, CR và tệp không có newline cuối. |
-| Cột | Offset ở đầu dòng, cuối dòng, sau tab và trước/sau Unicode. |
-| Encoding | UTF-8 nhiều byte, UTF-16 surrogate pair và BOM theo chính sách. |
-| CST/AST | Span cha bao trùm con và span nút con đúng đoạn nguồn. |
-| Nhiều tệp | Diagnostic trỏ đúng source identity khi import/include. |
-| Biến đổi | Macro, desugaring và code generation giữ origin phù hợp. |
-| IDE | Chuyển đổi đúng giữa offset nội bộ và vị trí LSP/editor. |
-| Chỉnh sửa gia tăng | Span và diagnostic cũ không bị dùng sau khi tài liệu thay đổi. |
-| Refactoring | Rename hoặc quick fix chỉ sửa đúng đoạn nguồn. |
+| Basic tokens | Start/end spans of identifiers, numbers, operators, and keywords are exact. |
+| Empty spans | `EOF` and missing-token locations are represented accurately. |
+| Lines | LF, CRLF, CR, and files lacking a trailing newline. |
+| Columns | Offsets at line start, line end, after tabs, and before/after Unicode. |
+| Encoding | Multibyte UTF-8, UTF-16 surrogate pairs, and BOM per policy. |
+| CST/AST | Parent spans enclose children, and child spans match exact source slices. |
+| Multi-file | Diagnostics point to the right source identity across imports/includes. |
+| Transformations | Macros, desugaring, and code generation preserve appropriate origins. |
+| IDE | Accurate conversion between internal offsets and LSP/editor positions. |
+| Incremental edits | Stale spans and diagnostics are never reused after document edits. |
+| Refactoring | Renames or quick fixes modify only the exact target source slices. |
 
-### Ví dụ kiểm thử span
+### Span test example
 
 ~~~java
 @Test
@@ -711,60 +711,60 @@ void identifierTokenHasHalfOpenSpan() {
 }
 ~~~
 
-Đây là ví dụ minh họa cho một lexer dùng offset theo đơn vị của chuỗi. Bộ kiểm thử đầy đủ cần xác định rõ helper `source`, quy tắc token hóa và đơn vị offset.
+This example illustrates a lexer using string-unit offsets. Full test suites must clearly define the `source` helper, tokenization rules, and offset units.
 
-### Kiểm thử chuyển đổi Unicode
+### Testing Unicode conversions
 
-Giả sử nguồn chứa ký tự ngoài BMP trước một token cần báo lỗi. Hãy xác nhận:
+Suppose source contains a non-BMP character before a token triggering an error. Verify that:
 
-1. Byte offset của token được tính đúng theo UTF-8 nếu lexer dùng byte.
-2. UTF-16 offset được tính đúng khi gửi cho editor theo LSP.
-3. Dòng và cột hiển thị trỏ đến đúng token.
-4. Span cắt chuỗi nội bộ vẫn trả về đúng lexeme.
+1. The token's byte offset is exact in UTF-8 if the lexer uses bytes.
+2. The UTF-16 offset is accurate when sent to an editor over LSP.
+3. Rendered line and column point to the exact token.
+4. Slicing the internal source text with the span still yields the exact lexeme.
 
-Không nên chỉ kiểm thử với văn bản ASCII vì mọi hệ tọa độ thường trùng nhau trong trường hợp đó và có thể che giấu lỗi chuyển đổi.
+Do not test solely with ASCII text, because all coordinate systems coincide on ASCII and hide conversion bugs.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-**Không định nghĩa đơn vị offset.** Một thành phần dùng byte, thành phần khác dùng UTF-16 code unit. Kết quả là lỗi lệch cột hoặc span cắt sai văn bản.
+**Leaving offset units undefined.** One component uses bytes while another uses UTF-16 code units, causing shifted columns or broken text slicing.
 
-**Trộn chỉ số bắt đầu từ 0 và bắt đầu từ 1.** API nội bộ và giao diện người dùng có thể dùng quy ước khác nhau. Chuyển đổi cần được thực hiện tại ranh giới và có kiểm thử.
+**Mixing 0-based and 1-based indices.** Internal APIs and user interfaces often use different bases. Convert explicitly at boundaries and write tests for them.
 
-**Coi cột là số ký tự hiển thị.** Unicode, tab và font có độ rộng khác nhau khiến visual column không đồng nhất với offset.
+**Treating columns as visual character counts.** Unicode, tabs, and variable-width fonts cause visual columns to diverge from offsets.
 
-**Xử lý CRLF như hai dòng.** Nếu tăng số dòng cả ở `\r` và `\n`, mọi vị trí sau đó có thể bị lệch.
+**Counting CRLF as two lines.** Incrementing line count on both `\r` and `\n` shifts every subsequent location.
 
-**Không giữ source identity.** Offset 100 trong `a.dsl` không có ý nghĩa tương đương offset 100 trong `b.dsl`.
+**Dropping source identity.** Offset 100 in `a.dsl` has no equivalence to offset 100 in `b.dsl`.
 
-**Dùng span của nút cha cho mọi lỗi.** Điều này khiến editor tô sáng cả câu lệnh dù lỗi chỉ nằm ở một tên thuộc tính hoặc một toán tử.
+**Using parent-node spans for every error.** This makes editors underline an entire statement when the mistake sits on one property name or operator.
 
-**Bỏ vị trí khi tạo AST.** Bộ kiểm tra ngữ nghĩa và interpreter không thể đưa người dùng trở lại đoạn nguồn có vấn đề.
+**Discarding locations when constructing the AST.** Semantic checkers and interpreters can no longer take users back to the offending source slice.
 
-**Gán vị trí giả cho nút sinh tự động.** Nút không có nguồn trực tiếp cần giữ origin hoặc vị trí gọi/định nghĩa, không nên trỏ tùy tiện đến đầu tệp.
+**Assigning fake locations to generated nodes.** Sourceless nodes should track origin or call/definition sites rather than pointing arbitrarily to file offset `0`.
 
-**Giữ diagnostic của phiên bản tài liệu cũ.** Sau khi người dùng chỉnh sửa, span cũ có thể trỏ sang đoạn hoàn toàn khác.
+**Retaining diagnostics from stale document versions.** After user edits, old spans can point to completely unrelated text.
 
-**Không kiểm thử Unicode.** Chương trình chỉ chạy đúng với ASCII có thể thất bại khi người dùng viết tên tiếng Việt hoặc ký tự ngoài BMP.
+**Skipping Unicode tests.** Tools working cleanly on ASCII often break once users write Vietnamese names or non-BMP characters.
 
-## 20. Quy trình triển khai vị trí nguồn trong DSL
+## 20. Process for Implementing Source Locations in a DSL
 
-Một quy trình triển khai thực tế có thể gồm:
+A practical implementation workflow:
 
-1. **Chọn mô hình nguồn:** định nghĩa `SourceId`, `SourceText`, `SourcePosition` và `SourceSpan`.
-2. **Chọn hệ tọa độ nội bộ:** quy định offset theo byte, code point hoặc UTF-16 code unit; xác định rõ điểm bắt đầu và điểm kết thúc.
-3. **Xác định encoding và newline:** quy định cách giải mã, BOM, LF/CRLF/CR và chính sách Unicode.
-4. **Xây dựng bảng dòng:** lưu offset bắt đầu dòng và cơ chế chuyển đổi sang line/column.
-5. **Gắn span cho token:** lexer ghi nhận vị trí trước và sau mỗi token.
-6. **Lan truyền span vào CST/AST:** parser gắn span cho nút cha và giữ span riêng cho nút con.
-7. **Giữ source origin:** xác định cách biểu diễn macro, include, cú pháp rút gọn và mã sinh.
-8. **Chuẩn hóa diagnostic:** dùng cấu trúc chung gồm severity, code, message, primary span và related spans.
-9. **Tích hợp editor:** chuyển đổi chính xác sang giao thức hoặc API vị trí của IDE.
-10. **Kiểm thử ranh giới:** kiểm tra Unicode, newline, EOF, nhiều tệp, chỉnh sửa gia tăng và code generation.
-11. **Tối ưu có kiểm soát:** giảm bộ nhớ hoặc tăng tốc tra cứu nhưng giữ đủ thông tin phục vụ chẩn đoán.
+1. **Design the source model:** define `SourceId`, `SourceText`, `SourcePosition`, and `SourceSpan`.
+2. **Choose the internal coordinate system:** standardize offsets as bytes, code points, or UTF-16 code units; define start and end conventions.
+3. **Define encoding and newlines:** specify decoding, BOM, LF/CRLF/CR, and Unicode policies.
+4. **Build the line table:** track line-start offsets and line/column conversion helpers.
+5. **Attach spans to tokens:** have the lexer record positions before and after each token.
+6. **Propagate spans to CST/AST:** attach parent spans enclosing children while keeping granular child spans.
+7. **Preserve source origins:** define representation for macros, includes, shorthands, and generated code.
+8. **Standardize diagnostics:** adopt a shared structure with severity, code, message, primary span, and related spans.
+9. **Integrate editors:** translate accurately to IDE protocols and position APIs.
+10. **Test boundaries:** test Unicode, newlines, EOF, multi-file projects, incremental edits, and source maps.
+11. **Optimize carefully:** trim memory or speed up lookups without sacrificing diagnostic fidelity.
 
-## 21. Mẫu mô hình dữ liệu vị trí nguồn
+## 21. Sample Source Location Data Model
 
-Một mô hình khái niệm có thể gồm các kiểu sau:
+A conceptual model can include the following types:
 
 ~~~text
 SourceDocument
@@ -798,35 +798,35 @@ Diagnostic
   fixes: List<CodeFix>
 ~~~
 
-Đây là mô hình khái niệm, không phải một API bắt buộc. Dấu `?` biểu thị trường có thể không có giá trị. Một số diagnostic cấp hệ thống có thể không gắn với một span cụ thể, ví dụ lỗi không đọc được tệp hoặc lỗi cấu hình môi trường.
+This is a conceptual model, not a mandatory API. The `?` denotes optional fields. Some system-level diagnostics may not attach to a specific span, such as unreadable files or environment configuration errors.
 
-Khi triển khai, cần tránh để một `SourceSpan` tham chiếu đến phiên bản tài liệu khác với phiên bản mà diagnostic được tạo ra. Có thể lưu version trong `SourceDocument` và gắn diagnostic với version đó, hoặc tạo ID bất biến cho mỗi snapshot nguồn.
+When implementing, prevent a `SourceSpan` from referencing a different document version than the one that produced the diagnostic. Store versions inside `SourceDocument` and bind diagnostics to that version, or assign immutable IDs per source snapshot.
 
-## 22. Vị trí nguồn trong các công cụ và giao thức
+## 22. Source Locations Across Tools and Protocols
 
-Các hệ sinh thái khác nhau có quy ước vị trí riêng. Khi tích hợp, cần đọc hợp đồng của công cụ thay vì giả định tất cả đều dùng cùng đơn vị.
+Different ecosystems follow different location conventions. When integrating, check each tool's contract rather than assuming shared units.
 
-| Môi trường | Dạng vị trí thường gặp | Điểm cần chú ý |
+| Environment | Common location form | Key consideration |
 |---|---|---|
-| Compiler/parser tự xây dựng | Byte hoặc character offset; có thể có line/column. | Ghi rõ đơn vị và quy ước span. |
-| Java `String` | Chỉ số theo UTF-16 code unit. | Cần lưu ý surrogate pair khi so với code point hoặc UTF-8. |
-| JavaScript string | Chỉ số theo UTF-16 code unit. | Không đồng nhất với số code point hoặc byte UTF-8. |
-| Language Server Protocol | `line` và `character`, bắt đầu từ 0; `character` theo UTF-16 code unit trong quy ước cơ bản. | Cần chuyển đổi từ hệ tọa độ parser nếu khác. |
-| Parser dựa trên UTF-8 | Thường trả byte offset. | Cần bảng ánh xạ sang editor hoặc chuỗi UTF-16. |
-| Công cụ đồ họa | ID phần tử, tọa độ, vùng chọn hoặc vị trí trong tài liệu. | Phân biệt tọa độ hiển thị với định danh và cấu trúc ngữ nghĩa. |
+| Custom compiler/parser | Byte or character offset; optionally line/column. | Document unit and span convention explicitly. |
+| Java `String` | Indexed by UTF-16 code unit. | Account for surrogate pairs when mapping to code points or UTF-8. |
+| JavaScript string | Indexed by UTF-16 code unit. | Diverges from code point counts and UTF-8 byte counts. |
+| Language Server Protocol | 0-based `line` and `character`; `character` in UTF-16 code units by default. | Convert from parser coordinates if different. |
+| UTF-8-based parser | Often returns byte offsets. | Needs mapping tables for editors or UTF-16 strings. |
+| Graphical tools | Element IDs, coordinates, selections, or document positions. | Separate visual layout coordinates from semantic IDs and structures. |
 
-Nếu DSL hỗ trợ nhiều editor hoặc nhiều client, nên đặt một mô hình vị trí nội bộ ổn định và viết adapter cho từng giao thức. Không nên để logic ngôn ngữ phụ thuộc trực tiếp vào một định dạng vị trí của giao diện cụ thể.
+If a DSL supports multiple editors or clients, establish one stable internal location model and write adapters for each protocol. Do not couple core language logic directly to a single UI's coordinate format.
 
-## 23. Kết quả cần có sau khi thiết kế vị trí nguồn
+## 23. Expected Deliverables from Source Location Design
 
-Một thiết kế vị trí nguồn đầy đủ thường tạo ra:
+A complete source-location design typically delivers:
 
-1. **Quy ước tọa độ:** định nghĩa offset, span, base của dòng/cột, đơn vị cột và newline.
-2. **Mô hình nguồn:** định danh tài liệu, văn bản, encoding, phiên bản và bảng dòng.
-3. **Thông tin token và AST:** cách gắn span cho token, CST, AST và nút tổng hợp.
-4. **Cơ chế origin:** cách truy vết macro, include, desugaring và mã được sinh.
-5. **Mô hình diagnostic:** mã lỗi, mức độ, thông điệp, vị trí chính, vị trí liên quan và gợi ý sửa.
-6. **Bộ chuyển đổi vị trí:** ánh xạ giữa byte, code point, UTF-16, line/column và giao thức IDE.
-7. **Bộ kiểm thử:** trường hợp ASCII, Unicode, tab, CRLF, EOF, nhiều tệp, chỉnh sửa và source map.
+1. **Coordinate conventions:** definitions of offsets, spans, line/column base, column units, and newlines.
+2. **Source model:** document identity, text, encoding, version, and line-start table.
+3. **Token and AST metadata:** how spans attach to tokens, CST, AST, and synthetic nodes.
+4. **Origin tracking:** tracing macros, includes, desugaring, and generated code.
+5. **Diagnostic model:** error codes, severities, messages, primary spans, related spans, and quick fixes.
+6. **Coordinate converters:** mappings across bytes, code points, UTF-16, line/column, and IDE protocols.
+7. **Test suite:** cases covering ASCII, Unicode, tabs, CRLF, EOF, multi-file setups, edits, and source maps.
 
-Vị trí nguồn là cầu nối giữa cấu trúc nội bộ của DSL và văn bản hoặc giao diện mà người dùng nhìn thấy. Khi định nghĩa rõ nguồn, đơn vị tọa độ, span, phiên bản và nguồn gốc của cấu trúc, các thành phần lexer, parser, AST, bộ kiểm tra và IDE có thể cùng chỉ đến một vị trí nhất quán. Điều đó giúp thông báo lỗi chính xác, hỗ trợ chỉnh sửa tốt và làm cho DSL dễ sử dụng, gỡ lỗi và bảo trì hơn.
+Source locations bridge the internal structure of a DSL and the text or UI seen by users. When sources, coordinate units, spans, versions, and structural origins are clearly defined, the lexer, parser, AST, checkers, and IDEs point consistently to the same place. That makes error messages accurate, powers seamless editing, and makes the DSL far easier to use, debug, and maintain.

@@ -1,246 +1,246 @@
-# Ước lượng dung lượng index, replica, snapshot và tăng trưởng
+# Estimating Index, Replica, Snapshot Storage, and Growth
 
-Bài học thuộc chương **Tối ưu ghi và dung lượng** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn dùng Elasticsearch để lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search. Nội dung cũng thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java hoặc Spring Data Elasticsearch.
+This lesson belongs to the **Indexing and Storage Optimization** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module teaches how to use Elasticsearch for indexing, full-text search, and document analytics—from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search. It also covers hands-on shard administration, query optimization, security, backups, and Java or Spring Data Elasticsearch integration.
 
-Khi thiết kế một cluster Elasticsearch, dung lượng ổ đĩa cần thiết không bằng tổng kích thước JSON đầu vào. Lucene tạo inverted index, doc values, stored fields và các cấu trúc phụ trợ; replica lưu thêm bản sao shard; segment merge và recovery cần dung lượng trống tạm thời; snapshot lại có cách lưu trữ riêng trong repository. Nếu chỉ nhân kích thước dữ liệu gốc với số replica, kế hoạch rất dễ thiếu dung lượng hoặc dự phòng sai chỗ.
+When designing an Elasticsearch cluster, the required disk space does not equal the total size of input JSON payloads. Lucene builds inverted indexes, doc values, stored fields, and auxiliary structures; replicas store additional shard copies; segment merges and recovery need temporary free space; snapshots have their own storage behavior in a repository. Simply multiplying raw source data size by the number of replicas makes it easy to under-provision storage or allocate space in the wrong place.
 
-Bài học này xây dựng cách đo dung lượng thực tế, dự báo tăng trưởng theo retention, tính phần lưu trữ của replica, lập kế hoạch snapshot và kiểm tra khả năng phân bổ trên từng node.
+This lesson builds a practical method for measuring actual storage usage, forecasting growth across retention, sizing replica storage, planning snapshots, and verifying allocation feasibility on each node.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kích thước dữ liệu nguồn, primary index, toàn bộ shard copy và snapshot repository.
-- Đo hệ số tăng dung lượng của index bằng dữ liệu mẫu đại diện.
-- Ước lượng dung lượng primary, replica và tổng dung lượng cluster theo thời gian lưu giữ.
-- Tính số shard và dung lượng trung bình mỗi shard để lập kế hoạch phân bổ.
-- Dự báo dung lượng snapshot theo cơ chế incremental và retention.
-- Theo dõi tốc độ tăng trưởng, nhận biết áp lực đĩa và điều chỉnh retention hoặc capacity.
+- Distinguish source data size, primary index size, total shard copy footprint, and snapshot repository usage.
+- Measure an index's storage expansion ratio using representative sample data.
+- Estimate primary, replica, and total cluster storage across a retention window.
+- Calculate shard counts and average size per shard for allocation planning.
+- Forecast snapshot repository size based on incremental behavior and retention.
+- Monitor growth rates, recognize disk pressure, and adjust retention or capacity.
 
-## 1. Phân biệt các loại dung lượng
+## 1. Distinguishing Storage Types
 
-Trước khi tính toán, cần xác định con số đang đo đại diện cho phần nào.
+Before calculating, identify what each measured figure represents.
 
-| Thành phần | Ý nghĩa | Dùng để lập kế hoạch |
+| Component | Meaning | Used in Planning |
 |---|---|---|
-| Dữ liệu nguồn | Kích thước JSON hoặc payload trước khi Elasticsearch lập chỉ mục | Ước lượng lượng dữ liệu đầu vào |
-| Primary store | Dung lượng các primary shard sau khi Lucene lưu dữ liệu | Ước lượng footprint logic của index |
-| Replica store | Dung lượng các replica shard | Tính phần dung lượng bổ sung cho tính sẵn sàng |
-| Live index store | Tổng dung lượng primary và replica đã được phân bổ | Tính nhu cầu đĩa cho dữ liệu đang phục vụ |
-| Snapshot repository | Segment và metadata được snapshot tham chiếu trong kho backup | Tính dung lượng backup và retention |
-| Disk sử dụng trên node | Index, translog, metadata, log, file tạm và dữ liệu khác trên filesystem | Kiểm tra khả năng vận hành thực tế |
+| Source data | JSON or payload size before Elasticsearch indexes it | Estimating incoming data volume |
+| Primary store | Size of primary shards after Lucene stores the data | Estimating the logical footprint of the index |
+| Replica store | Size of replica shards | Calculating extra capacity for high availability |
+| Live index store | Total size of allocated primaries and replicas | Calculating disk demand for actively served data |
+| Snapshot repository | Segments and metadata referenced by snapshots in backup storage | Sizing backup capacity and retention |
+| Node disk usage | Indexes, translogs, metadata, logs, temporary files, and other filesystem data | Checking real operational viability |
 
-### 1.1. Vì sao index thường lớn hơn hoặc nhỏ hơn JSON đầu vào?
+### 1.1. Why is an index often larger or smaller than input JSON?
 
-Kích thước primary index phụ thuộc vào mapping và cách truy vấn:
+Primary index size depends on mappings and query requirements:
 
-- **Inverted index:** lưu cấu trúc term-to-document để tìm kiếm văn bản. Analyzer, số token, độ dài token và mức lặp lại của từ ảnh hưởng đến dung lượng.
-- **Doc values:** cấu trúc dạng cột phục vụ sort, aggregation và truy cập field hiệu quả. Số field có doc values và cardinality ảnh hưởng đến kích thước.
-- **Stored fields và `_source`:** giữ nội dung cần trả về hoặc tái dựng document. `_source` thường được lưu theo cơ chế nén; kích thước sau nén không bằng kích thước JSON ban đầu.
-- **Norms, term vectors và cấu trúc phụ trợ:** có thể tăng dung lượng nếu mapping bật các tính năng này.
-- **Vector fields:** vector embedding có thể chiếm dung lượng đáng kể; số chiều, kiểu dữ liệu và cấu trúc tìm kiếm vector ảnh hưởng mạnh đến footprint.
-- **Nested documents:** một document nguồn có thể tạo nhiều Lucene document nội bộ, làm số document được lập chỉ mục tăng lên.
+- **Inverted index:** stores term-to-document mappings for text search. Analyzers, token counts, token lengths, and word repetition affect footprint.
+- **Doc values:** columnar structures for sorting, aggregations, and efficient field access. The number of fields with doc values and their cardinality affect size.
+- **Stored fields and `_source`:** hold content needed to return or reconstruct documents. `_source` is typically stored compressed; compressed size does not equal raw JSON size.
+- **Norms, term vectors, and auxiliary structures:** can increase footprint if enabled in mappings.
+- **Vector fields:** vector embeddings can consume substantial storage; dimensionality, data type, and vector search structures strongly affect footprint.
+- **Nested documents:** a single source document can generate multiple internal Lucene documents, inflating the indexed document count.
 
-Do đó, không có một hệ số cố định áp dụng cho mọi index. Index chứa văn bản dài, nhiều field có doc values, nested object hoặc vector sẽ có tỷ lệ khác với index chỉ lưu một số thuộc tính đơn giản.
+Consequently, there is no universal multiplier for every index. An index with long text, many doc-value fields, nested objects, or vectors will have a very different ratio from an index storing a few simple attributes.
 
-Ngoài ra, update và delete tạo document mới hoặc đánh dấu document cũ đã xóa trong segment. Dung lượng không nhất thiết giảm ngay khi xóa; phần dữ liệu cũ được thu hồi trong các lần merge phù hợp.
+Furthermore, updates and deletes create new documents or mark old documents as deleted within segments. Disk usage does not necessarily drop immediately on deletion; old data is reclaimed during subsequent merges.
 
-### 1.2. Primary store và tổng store
+### 1.2. Primary store vs. total store
 
-Với index có replica đã được phân bổ đầy đủ:
+For an index with fully allocated replicas:
 
-- `pri.store.size` biểu thị dung lượng của các primary shard.
-- `store.size` biểu thị tổng dung lượng shard copy, bao gồm primary và replica.
+- `pri.store.size` represents the size of primary shards.
+- `store.size` represents the total size of shard copies, including both primaries and replicas.
 
-Ví dụ, một index có primary store 100 GB và một replica cho mỗi primary có tổng store xấp xỉ 200 GB khi các replica đã được phân bổ. Nếu replica chưa được phân bổ, tổng store thực tế có thể thấp hơn mức dự kiến.
+For instance, an index with a 100 GB primary store and one replica per primary has a total store of roughly 200 GB once replicas are allocated. If replicas are unassigned, the actual total store may be lower than projected.
 
-Không cộng replica thêm lần nữa nếu con số đang dùng đã là `store.size`. Hãy xác định rõ đang dùng primary store hay tổng store trước khi áp dụng hệ số replica.
+Do not multiply by replicas a second time if the figure in use is already `store.size`. Always verify whether a metric reports primary store or total store before applying a replica factor.
 
-## 2. Đo hệ số tăng dung lượng bằng dữ liệu mẫu
+## 2. Measuring the Storage Expansion Ratio with Sample Data
 
-Cách đáng tin cậy nhất là tạo một index thử nghiệm bằng mapping, analyzer, pipeline và cấu hình tương tự môi trường thật, sau đó nạp một tập dữ liệu đại diện.
+The most reliable method is creating a test index with production-like mappings, analyzers, pipelines, and settings, then loading a representative sample dataset.
 
-Đo kích thước payload nguồn trước khi gửi và primary store sau khi index đã ổn định. Có thể định nghĩa hệ số tăng dung lượng:
+Measure the source payload size before sending and the primary store after the index settles. You can define an expansion ratio:
 
 ```text
 index_amplification =
     primary_store_bytes / source_payload_bytes
 ```
 
-Ví dụ, nếu 10 GB JSON nguồn tạo ra 14 GB primary store thì hệ số đo được là 1,4. Với dữ liệu cùng phân bố, có thể dùng hệ số này để dự báo sơ bộ.
+For example, if 10 GB of source JSON yields 14 GB of primary store, the measured ratio is 1.4. For data with the same distribution, this ratio can produce a preliminary forecast.
 
-Để phép đo có ý nghĩa:
+To make the measurement meaningful:
 
-1. Chọn mẫu có tỷ lệ field, độ dài văn bản, cardinality, nested object và vector gần với dữ liệu production.
-2. Dùng đúng mapping, analyzer, ingest pipeline, codec và tùy chọn lưu trữ dự kiến.
-3. Nạp đủ dữ liệu để các loại document và shard có phân bố đại diện.
-4. Đo primary store sau khi indexing và merge đã ổn định tương đối.
-5. Lặp lại phép đo khi schema, pipeline, model embedding hoặc cách phân tích văn bản thay đổi.
+1. Choose a sample whose field ratios, text lengths, cardinality, nested objects, and vectors match production data.
+2. Use the exact planned mappings, analyzers, ingest pipelines, codecs, and storage options.
+3. Ingest enough data so document varieties and shards exhibit representative distribution.
+4. Measure primary store after indexing and merges have relatively stabilized.
+5. Repeat measurements whenever schemas, pipelines, embedding models, or text analysis change.
 
-Không nên lấy một vài document ngắn rồi ngoại suy cho toàn bộ tập dữ liệu lớn. Mẫu thiếu vector hoặc thiếu những field cardinality cao có thể làm dự báo thấp hơn nhiều so với thực tế.
+Do not extrapolate from a handful of tiny documents to a massive dataset. A sample missing vectors or high-cardinality fields can severely underpredict real-world storage.
 
-### API đo kích thước index
+### APIs for measuring index size
 
-Xem dung lượng primary và tổng shard copy:
+View primary and total shard copy sizes:
 
 ```http
 GET /_cat/indices/catalog?v&h=index,docs.count,pri.store.size,store.size
 ```
 
-Xem thống kê store chi tiết:
+View detailed store statistics:
 
 ```http
 GET /catalog/_stats/store,docs
 ```
 
-Trong response của Index Stats API, chú ý:
+In the Index Stats API response, note:
 
-- `primaries.store.size_in_bytes`: dung lượng primary shard.
-- `total.store.size_in_bytes`: dung lượng primary và replica shard.
-- `primaries.docs.count`: số document trên primary shard.
-- `primaries.docs.deleted`: số document đã đánh dấu xóa nhưng có thể chưa được thu hồi qua merge.
+- `primaries.store.size_in_bytes`: size of primary shards.
+- `total.store.size_in_bytes`: size of primary and replica shards.
+- `primaries.docs.count`: document count on primary shards.
+- `primaries.docs.deleted`: documents marked deleted that may not yet have been reclaimed by merges.
 
-Khi tính hệ số tăng dung lượng, sử dụng primary store để tránh nhân replica hai lần.
+When computing the storage expansion ratio, use the primary store to avoid double-counting replicas.
 
-## 3. Công thức ước lượng dung lượng live index
+## 3. Formulas for Estimating Live Index Storage
 
-Đặt các biến:
+Define variables:
 
-- `N_d`: số document mới mỗi ngày.
-- `B_s`: kích thước payload trung bình của một document nguồn.
-- `A`: hệ số tăng dung lượng đo được từ primary store.
-- `T`: số ngày retention.
-- `R`: số replica cho mỗi primary.
+- `N_d`: new documents per day.
+- `B_s`: average payload size of one source document.
+- `A`: measured storage expansion ratio from primary store.
+- `T`: retention days.
+- `R`: replicas per primary.
 
-Dung lượng payload nguồn mỗi ngày:
+Daily source payload volume:
 
 ```text
 D_source/day = N_d * B_s
 ```
 
-Dung lượng primary index tăng mỗi ngày:
+Daily primary index growth:
 
 ```text
 D_primary/day = N_d * B_s * A
 ```
 
-Nếu dữ liệu được giữ trong `T` ngày và tốc độ ingest tương đối ổn định:
+If data is retained for `T` days and the ingest rate is relatively steady:
 
 ```text
 D_primary ~= D_primary/day * T
 ```
 
-Tổng dung lượng shard copy cần cho live index:
+Total shard copy footprint required for live indexes:
 
 ```text
 D_live ~= D_primary * (1 + R)
 ```
 
-Hệ số `(1+R)` chỉ áp dụng cho dữ liệu live index khi các shard copy đã được phân bổ. Nó không đại diện cho dung lượng snapshot repository.
+The `(1+R)` factor applies only to live index data once shard copies are allocated. It does not represent snapshot repository size.
 
-Nếu tốc độ ingest thay đổi theo ngày, nên cộng dung lượng từng ngày thay vì dùng một giá trị trung bình duy nhất:
+If ingest rates vary by day, sum daily volumes instead of relying on a single average:
 
 ```text
 D_primary ~= sum(D_primary/day[d]) for d = 1..T
 ```
 
-Đối với index đã tồn tại, cộng footprint hiện tại với phần tăng trưởng dự báo trong khoảng thời gian lập kế hoạch. Khi retention xóa dữ liệu cũ, mô hình cần tính phần dữ liệu được giữ lại và phần được loại bỏ theo lifecycle.
+For existing indexes, add the current footprint to projected growth over the planning horizon. When retention expires older data, the model must reflect both retained data and data removed via lifecycle policies.
 
-### 3.1. Từ live index đến dung lượng ổ đĩa cần cấp phát
+### 3.1. From live index footprint to provisioned disk capacity
 
-Không nên cấp phát ổ đĩa đúng bằng `D_live`. Node còn cần không gian cho:
+Never provision disk space strictly equal to `D_live`. Nodes also require room for:
 
-- Translog và các file metadata.
-- Segment merge, trong đó dữ liệu segment mới có thể được ghi trước khi segment cũ được thu hồi.
-- Shard recovery và relocation khi node khởi động lại hoặc cluster cân bằng lại.
-- Log, file hệ thống và các workload khác dùng chung filesystem.
-- Tăng trưởng đột biến và sai số của phép đo mẫu.
+- Translogs and metadata files.
+- Segment merges, where new segment data may be written before old segments are reclaimed.
+- Shard recovery and relocation during node restarts or cluster rebalancing.
+- Logs, OS files, and other workloads sharing the filesystem.
+- Sudden growth spikes and sample measurement error.
 
-Có thể dùng mục tiêu mức sử dụng đĩa `U` để lập kế hoạch sơ bộ:
+You can use a target disk utilization `U` for preliminary capacity planning:
 
 ```text
 D_provisioned >= D_live / U
 ```
 
-`U` là tỷ lệ sử dụng đĩa mục tiêu do đội vận hành lựa chọn, thấp hơn ngưỡng gây áp lực phân bổ shard và còn đủ headroom cho merge, recovery. Đây là giả định quy hoạch, không phải một giá trị mặc định của Elasticsearch.
+`U` is a target disk utilization ratio chosen by operations—kept below thresholds that trigger shard allocation pressure while leaving headroom for merges and recovery. This is a planning assumption, not an Elasticsearch default constant.
 
-Disk watermark được đánh giá trên từng node. Một cluster còn nhiều dung lượng trống cộng dồn vẫn có thể gặp sự cố nếu một node hoặc một data tier bị đầy. Vì vậy, sau phép tính tổng cluster phải kiểm tra cả phân bố shard và dung lượng khả dụng trên từng node.
+Disk watermarks are evaluated per node. A cluster with plenty of aggregate free space can still run into trouble if one node or data tier fills up. Therefore, after cluster-wide calculations, check shard distribution and available space per node.
 
-## 4. Ví dụ tính toán
+## 4. Worked Calculation Example
 
-Giả sử một hệ thống catalog có các số liệu sau:
+Suppose a catalog system has these metrics:
 
-| Thông số | Giá trị giả định |
+| Parameter | Assumed Value |
 |---|---:|
-| Document mới mỗi ngày | 2.000.000 |
-| Payload trung bình | 1,5 KB |
-| Primary store đo được mỗi ngày | 4,2 GB |
-| Hệ số tăng dung lượng (A) | 1,4 |
-| Retention | 30 ngày |
-| Replica (R) | 1 |
-| Mục tiêu sử dụng đĩa (U) | 70% |
+| New documents per day | 2,000,000 |
+| Average payload | 1.5 KB |
+| Measured primary store per day | 4.2 GB |
+| Expansion ratio (A) | 1.4 |
+| Retention | 30 days |
+| Replicas (R) | 1 |
+| Target disk utilization (U) | 70% |
 
-Payload nguồn mỗi ngày xấp xỉ:
+Daily source payload is approximately:
 
 ```text
 2,000,000 * 1.5 KB ~= 3 GB
 ```
 
-Primary store tăng 4,2 GB/ngày theo phép đo mẫu. Trong 30 ngày:
+Primary store grows by 4.2 GB/day based on sample measurement. Over 30 days:
 
 ```text
 D_primary = 4.2 * 30 = 126 GB
 ```
 
-Với một replica:
+With one replica:
 
 ```text
 D_live = 126 * (1 + 1) = 252 GB
 ```
 
-Theo giả định mục tiêu sử dụng đĩa 70%:
+At a 70% target disk utilization assumption:
 
 ```text
 D_provisioned >= 252 / 0.70 = 360 GB
 ```
 
-Con số 360 GB là tổng dung lượng data-node minh họa theo giả định phân bố đều. Khi triển khai thật, cần cộng hoặc tách riêng hệ điều hành, log và workload khác; đồng thời kiểm tra mỗi node có đủ dung lượng cho các shard được phân bổ và quá trình recovery.
+The 360 GB figure is an illustrative total data-node capacity assuming even distribution. In real deployments, add or isolate OS, log, and other workload footprints, and verify each node has enough space for allocated shards and recovery.
 
-Nếu tăng replica lên 2, live index store dự kiến thành:
+If replicas increase to 2, projected live index store becomes:
 
 ```text
 126 * (1 + 2) = 378 GB
 ```
 
-Nếu tạm thời đặt replica bằng 0, primary store vẫn khoảng 126 GB, nhưng index không có bản sao dự phòng trong thời gian đó. Giảm replica không làm giảm dung lượng primary và không loại bỏ nhu cầu dung lượng để tạo replica trở lại.
+If replicas are temporarily set to 0, primary store stays around 126 GB, though the index lacks redundant copies during that window. Reducing replicas does not shrink primary size and does not eliminate the disk space needed when restoring replicas later.
 
-Các số liệu trên là ví dụ minh họa. Hệ số 1,4 và mục tiêu 70% phải được thay bằng kết quả đo và chính sách capacity thực tế.
+These numbers are illustrative examples. Replace the 1.4 ratio and 70% target with actual measurements and capacity policies.
 
-## 5. Ước lượng số shard và dung lượng mỗi shard
+## 5. Estimating Shard Count and Size per Shard
 
-Sau khi có dự báo primary store, chia cho số primary shard để ước lượng kích thước trung bình:
+Once you have a primary store forecast, divide by the primary shard count to estimate average shard size:
 
 ```text
 D_primary_shard ~= D_primary / P
 ```
 
-Trong đó `P` là số primary shard.
+Where `P` is the number of primary shards.
 
-Ví dụ, primary store 126 GB với 6 primary shard tạo ra kích thước trung bình khoảng 21 GB mỗi shard. Đây chỉ là trung bình; routing skew hoặc document có kích thước không đồng đều có thể khiến một shard lớn hơn đáng kể.
+For example, a 126 GB primary store across 6 primary shards yields an average of about 21 GB per shard. This is only an average; routing skew or uneven document sizes can make one shard considerably larger.
 
-Khi chọn số primary shard, cân nhắc:
+When selecting the primary shard count, weigh:
 
-- Dung lượng mỗi shard và thời gian recovery sau sự cố.
-- Số node có thể phân bổ primary và replica.
-- Mức độ song song của indexing và search.
-- Số shard tổng cộng mà cluster phải quản lý.
-- Khả năng tăng trưởng và thay đổi topology trong tương lai.
+- Size per shard and post-failure recovery duration.
+- Number of nodes available to hold primaries and replicas.
+- Indexing and search parallelism.
+- Total shard count the cluster must manage.
+- Future growth and topology changes.
 
-Quá nhiều shard nhỏ làm tăng chi phí metadata, heap và quản lý cluster. Quá ít shard lớn có thể hạn chế mức song song hoặc kéo dài recovery. Không có một kích thước shard tối ưu cho mọi workload; hãy benchmark với phần cứng, truy vấn và yêu cầu recovery thực tế.
+Too many small shards inflate metadata, heap, and cluster management overhead. Too few large shards can throttle parallelism or drag out recovery. There is no single optimal shard size for every workload; benchmark with real hardware, queries, and recovery targets.
 
-Số primary shard thường được xác định khi tạo index. Với index tăng liên tục, có thể thiết kế rollover để tạo backing index mới khi đạt ngưỡng tuổi hoặc kích thước primary shard. Với data stream, rollover và ILM giúp giới hạn kích thước backing index và quản lý vòng đời dữ liệu.
+Primary shard count is usually fixed at index creation. For continuously growing indexes, configure rollover to create a new backing index when an age or primary shard size threshold is reached. With data streams, rollover and ILM bound backing index sizes and manage data lifecycles.
 
-Ví dụ tạo index với sáu primary shard và một replica:
+Example creating an index with six primary shards and one replica:
 
 ```http
 PUT /catalog-000001
@@ -259,7 +259,7 @@ PUT /catalog-000001
 }
 ```
 
-Đối với index hiện có, có thể thay đổi số replica động:
+For existing indexes, replica count can be changed dynamically:
 
 ```http
 PUT /catalog-000001/_settings
@@ -270,26 +270,26 @@ PUT /catalog-000001/_settings
 }
 ```
 
-Việc thay đổi replica có thể kích hoạt shard allocation và recovery, nên cần tính cả thời gian và I/O phát sinh khi thay đổi.
+Changing replicas can trigger shard allocation and recovery, so account for the resulting time and I/O overhead.
 
-## 6. Ước lượng dung lượng snapshot
+## 6. Estimating Snapshot Storage
 
-Snapshot là bản sao lưu ở cấp Elasticsearch, được lưu trong snapshot repository đã đăng ký. Snapshot không phải bản copy trực tiếp của thư mục data trên node.
+A snapshot is an Elasticsearch-level backup stored in a registered snapshot repository. A snapshot is not a direct file copy of a node's data directory.
 
-Elasticsearch dùng cơ chế incremental ở cấp segment:
+Elasticsearch uses a segment-level incremental mechanism:
 
-- Snapshot đầu tiên ghi các segment cần thiết cho trạng thái index được chụp.
-- Snapshot tiếp theo có thể tham chiếu lại segment đã tồn tại trong repository.
-- Chỉ những segment mới hoặc chưa có trong repository mới cần được tải lên.
-- Segment cũ chỉ được giải phóng khỏi repository khi không còn snapshot nào tham chiếu đến chúng và quá trình xóa metadata hoàn tất.
+- The first snapshot writes the segments needed for the captured index state.
+- Subsequent snapshots can reference segments already present in the repository.
+- Only new segments or segments absent from the repository need to be uploaded.
+- Old segments are freed from the repository only when no remaining snapshots reference them and metadata cleanup completes.
 
-Vì vậy, tổng dung lượng repository phụ thuộc vào số segment được tạo mới, merge, thay đổi dữ liệu, số snapshot còn giữ và thời gian retention. Không nên lấy dung lượng live index nhân với số snapshot để dự báo. Cũng không nên giả định mỗi snapshot chỉ lưu phần document mới trong ngày: merge có thể tạo segment mới chứa nhiều dữ liệu đã tồn tại.
+Therefore, total repository usage depends on newly created segments, merges, data churn, retained snapshot counts, and retention duration. Do not multiply live index size by snapshot count to forecast backups. Nor should you assume each snapshot stores only that day's new documents: merges can produce new segments containing substantial existing data.
 
-Snapshot lưu dữ liệu index cần thiết để khôi phục, không tạo thêm replica shard trong cluster đang chạy. Khi restore, Elasticsearch phân bổ primary và replica theo setting được áp dụng cho index được khôi phục và topology hiện tại.
+Snapshots store the index data needed to restore; they do not add replica shards inside the running cluster. On restore, Elasticsearch allocates primaries and replicas according to the restored index's settings and current cluster topology.
 
-### 6.1. Mô hình dự báo repository
+### 6.1. Repository forecasting model
 
-Một mô hình gần đúng để lập kế hoạch:
+An approximate planning model:
 
 ```text
 D_repo ~= D_initial_snapshot
@@ -297,25 +297,25 @@ D_repo ~= D_initial_snapshot
        + D_metadata
 ```
 
-Trong đó:
+Where:
 
-- `D_initial_snapshot` là dung lượng thực tế của snapshot đầu tiên.
-- `D_new_segments_retained` là dung lượng segment mới được các snapshot còn retention tham chiếu.
-- `D_metadata` là metadata và phần overhead của repository.
+- `D_initial_snapshot` is the actual size of the first snapshot.
+- `D_new_segments_retained` is the size of new segments referenced by snapshots still within retention.
+- `D_metadata` is repository metadata and overhead.
 
-Đây là mô hình dự báo, không phải công thức đảm bảo chính xác. Dung lượng thực tế cần được đo trên repository sau các chu kỳ snapshot và merge đại diện.
+This is a forecasting model, not an exact guaranteed formula. Measure actual usage on the repository across representative snapshot and merge cycles.
 
-Ví dụ, repository dùng 90 GB sau snapshot đầu tiên. Trong giai đoạn quan sát, các snapshot kế tiếp làm repository tăng trung bình 1,8 GB mỗi ngày. Nếu giữ khoảng 30 snapshot ngày, một dự báo thô là:
+For example, suppose a repository uses 90 GB after the first snapshot. During an observation period, subsequent snapshots grow the repository by an average of 1.8 GB per day. If keeping roughly 30 daily snapshots, a rough estimate is:
 
 ```text
 90 + 1.8 * 29 = 142.2 GB
 ```
 
-Con số này chỉ dùng để minh họa cách ngoại suy từ mức tăng repository đã đo. Khi segment merge tạo nhiều dữ liệu mới hoặc retention thay đổi, mức tăng mỗi ngày có thể khác. Cần thêm headroom và kiểm tra dung lượng thực tế của kho lưu trữ.
+This figure merely illustrates extrapolating from measured repository growth. When segment merges rewrite large amounts of data or retention changes, daily growth can differ. Add headroom and monitor the backup store's actual capacity.
 
-### 6.2. Tạo và kiểm tra snapshot
+### 6.2. Creating and inspecting snapshots
 
-Giả sử repository `production_repo` đã được đăng ký và kiểm tra hợp lệ. Tạo snapshot cho các index catalog:
+Assume the `production_repo` repository is registered and verified. Take a snapshot of catalog indexes:
 
 ```http
 PUT /_snapshot/production_repo/catalog-20261129?wait_for_completion=true
@@ -325,21 +325,21 @@ PUT /_snapshot/production_repo/catalog-20261129?wait_for_completion=true
 }
 ```
 
-Kiểm tra danh sách snapshot:
+List snapshots:
 
 ```http
 GET /_snapshot/production_repo/_all
 ```
 
-Xem chi tiết một snapshot:
+View details of a specific snapshot:
 
 ```http
 GET /_snapshot/production_repo/catalog-20261129
 ```
 
-Snapshot API trả về trạng thái, thời điểm, index được chụp và thông tin shard. Để lấy số byte thực tế, theo dõi dung lượng bucket hoặc filesystem repository bằng metrics của hệ thống lưu trữ; so sánh mức tăng giữa các chu kỳ snapshot.
+The Snapshot API returns status, timestamps, captured indexes, and shard details. To track actual byte usage, monitor bucket or repository filesystem size via storage system metrics and compare growth across snapshot cycles.
 
-Có thể thử restore sang tên index mới để xác minh snapshot mà vẫn giữ index đang chạy:
+You can test restoring to a new index name to validate a snapshot while keeping live indexes untouched:
 
 ```http
 POST /_snapshot/production_repo/catalog-20261129/_restore
@@ -351,13 +351,13 @@ POST /_snapshot/production_repo/catalog-20261129/_restore
 }
 ```
 
-Sau restore, kiểm tra số document, mapping, alias và truy vấn đại diện. Restore cần dung lượng trống cho các shard mới, đồng thời có thể kích hoạt replica recovery; đưa cả hai yếu tố vào bài kiểm tra RTO.
+After restoring, check document counts, mappings, aliases, and representative queries. Restoring requires free disk space for the new shards and can trigger replica recovery; include both factors in RTO testing.
 
-### 6.3. Lập lịch và retention bằng SLM
+### 6.3. Scheduling and retention with SLM
 
-Snapshot Lifecycle Management (SLM) cho phép lập lịch snapshot và xóa snapshot hết hạn theo chính sách.
+Snapshot Lifecycle Management (SLM) lets you schedule snapshots and delete expired snapshots by policy.
 
-Ví dụ chính sách snapshot hằng ngày lúc 01:30, giữ tối đa 45 snapshot và ít nhất 7 snapshot:
+Example daily snapshot policy at 01:30, retaining at most 45 snapshots and at least 7 snapshots:
 
 ```http
 PUT /_slm/policy/catalog-daily
@@ -377,48 +377,48 @@ PUT /_slm/policy/catalog-daily
 }
 ```
 
-Chính sách retention cần khớp với yêu cầu khôi phục, thời hạn lưu trữ và dung lượng repository. Số snapshot còn giữ không chỉ là số ngày retention; `min_count` và `max_count` cũng ảnh hưởng kết quả.
+Retention policies must align with recovery objectives, storage duration, and repository capacity. Retained snapshot count depends not only on retention days; `min_count` and `max_count` also shape the outcome.
 
-Snapshot repository cần nằm trong failure domain phù hợp. Với filesystem repository, filesystem phải được chia sẻ và mount đúng cách cho các node đủ điều kiện truy cập, đồng thời cấu hình `path.repo`. Trong production, có thể dùng repository plugin cho object storage phù hợp với hạ tầng. Không thao tác trực tiếp, đổi tên hoặc xóa file bên trong repository bằng công cụ filesystem thông thường.
+The snapshot repository should sit in an appropriate failure domain. For filesystem repositories, the filesystem must be shared and properly mounted across all eligible nodes, with `path.repo` configured. In production, repository plugins for object storage suited to your infrastructure are often used. Never manually modify, rename, or delete files inside a repository using standard filesystem tools.
 
-### 6.4. Replica và snapshot bảo vệ những rủi ro khác nhau
+### 6.4. Replicas and snapshots protect against different risks
 
-| Cơ chế | Mục đích | Giới hạn |
+| Mechanism | Purpose | Limitations |
 |---|---|---|
-| Replica shard | Duy trì shard copy để phục vụ khi node chứa một shard copy gặp sự cố; hỗ trợ tải đọc | Không bảo vệ tốt trước thao tác xóa nhầm hoặc dữ liệu sai đã được đồng bộ |
-| Snapshot | Khôi phục dữ liệu về một thời điểm đã chụp, hỗ trợ phục hồi sau xóa nhầm hoặc sự cố lớn | Có độ trễ so với dữ liệu hiện tại; cần repository độc lập và quy trình restore |
-| Nguồn dữ liệu gốc | Có thể tái tạo index hoặc đối soát nghiệp vụ | Có thể không chứa đầy đủ trạng thái đã xử lý trong Elasticsearch |
+| Replica shard | Maintains shard copies to keep serving if a node holding a copy fails; helps read load | Does not protect well against accidental deletion or bad data already replicated |
+| Snapshot | Restores data to a captured point in time, enabling recovery after accidental deletion or major outages | Lags behind live data; requires an independent repository and restore procedure |
+| Original data source | Can rebuild indexes or reconcile business state | May lack full state transformed inside Elasticsearch |
 
-Replica không phải backup. Snapshot không thay thế replica để phục vụ truy vấn liên tục. Một thiết kế tin cậy thường cần cả bản sao shard, snapshot có retention phù hợp và quy trình kiểm tra restore.
+Replicas are not backups. Snapshots do not replace replicas for continuous query serving. A reliable design generally requires shard replicas, snapshots with appropriate retention, and periodic restore drills.
 
-## 7. Quản lý tăng trưởng theo thời gian
+## 7. Managing Growth Over Time
 
-Dung lượng tăng trưởng cần được theo dõi theo xu hướng, không chỉ theo một lần đo.
+Storage growth must be tracked as a trend, not a one-time measurement.
 
-### 7.1. Tính tốc độ tăng trưởng thực tế
+### 7.1. Calculating actual growth rate
 
-Có thể đo primary store tại hai thời điểm sau khi cùng index đã ổn định:
+Measure primary store at two points in time after the same index set has stabilized:
 
 ```text
 G_primary/day = (D_primary(t2) - D_primary(t1)) / (t2 - t1)
 ```
 
-Với `t2 - t1` tính theo ngày. Nếu có biến động theo ngày trong tuần, chiến dịch kinh doanh hoặc mùa vụ, dùng trung bình trượt và kịch bản tăng trưởng cao để lập capacity.
+With `t2 - t1` measured in days. If weekly patterns, business campaigns, or seasonality exist, use moving averages and high-growth scenarios for capacity planning.
 
-Khi đo, giữ nguyên phạm vi index và loại trừ các thay đổi lớn như reindex, thay mapping, thêm vector field hoặc thay analyzer nếu mục tiêu là đo tăng trưởng ingest thông thường. Nếu có những thay đổi này, ghi lại như một kịch bản tăng dung lượng riêng.
+When measuring, keep index scope constant and exclude major changes like reindexing, mapping updates, adding vector fields, or changing analyzers if your goal is measuring normal ingest growth. Record such changes as separate capacity-step scenarios.
 
-### 7.2. Retention và ILM
+### 7.2. Retention and ILM
 
-Nếu dữ liệu chỉ cần lưu trong một khoảng thời gian, retention là cách trực tiếp để kiểm soát dung lượng live index. Index Lifecycle Management (ILM) có thể rollover index theo kích thước, tuổi hoặc số document, rồi chuyển index qua các phase phù hợp và xóa khi hết thời hạn.
+If data only needs to be retained for a fixed window, retention is the most direct way to bound live index storage. Index Lifecycle Management (ILM) can roll over indexes by size, age, or document count, transition them across phases, and delete them upon expiration.
 
-Ví dụ một policy có thể:
+For example, a policy might:
 
-1. Rollover backing index khi đạt ngưỡng kích thước primary shard hoặc tuổi tối đa.
-2. Giữ dữ liệu mới trên hot tier để tối ưu indexing và truy vấn thường xuyên.
-3. Chuyển dữ liệu ít truy cập sang warm hoặc cold tier nếu kiến trúc cho phép.
-4. Xóa index sau thời gian retention đã thống nhất.
+1. Roll over a backing index when it hits a primary shard size or maximum age threshold.
+2. Keep fresh data on the hot tier to optimize indexing and frequent queries.
+3. Move less-accessed data to warm or cold tiers if architecture permits.
+4. Delete indexes after the agreed retention period.
 
-Ví dụ policy dưới đây minh họa cách đặt ngưỡng rollover và retention; các phase và ngưỡng cần được điều chỉnh theo data tier, phiên bản và workload:
+The example policy below illustrates setting rollover and retention thresholds; adjust phases and thresholds for your data tiers, version, and workload:
 
 ```http
 PUT /_ilm/policy/catalog-retention
@@ -444,123 +444,122 @@ PUT /_ilm/policy/catalog-retention
 }
 ```
 
-Policy cần được gắn vào index template hoặc cấu hình phù hợp của data stream để index mới kế thừa. Không áp dụng máy móc ngưỡng 40 GB cho mọi hệ thống; đây chỉ là giá trị minh họa để thể hiện cách rollover theo primary shard size.
+Attach the policy to an index template or data stream configuration so new indexes inherit it. Do not blindly apply a 40 GB threshold to every system; this is merely an illustrative value demonstrating rollover by primary shard size.
 
-### 7.3. Update, delete và merge
+### 7.3. Updates, deletes, and merges
 
-Xóa document không đồng nghĩa giải phóng ngay dung lượng tương ứng. Lucene đánh dấu document đã xóa; segment merge sẽ loại bỏ dữ liệu đó khi tạo segment mới. Vì vậy:
+Deleting documents does not immediately free equivalent disk space. Lucene marks documents as deleted; segment merges remove that data when building new segments. Consequently:
 
-- Dung lượng có thể tiếp tục tăng trong một thời gian dù số document hiện tại không tăng nhiều.
-- Update liên tục có thể làm phát sinh nhiều document cũ đã xóa và tăng công việc merge.
-- Merge cần I/O và có thể cần thêm dung lượng tạm trong quá trình tạo segment mới.
-- Không nên cưỡng ép force merge thường xuyên trên index đang tiếp tục nhận ghi.
+- Disk usage may keep climbing for a while even if live document counts barely grow.
+- Heavy updates generate many older deleted documents and increase merge work.
+- Merges require I/O and can temporarily consume extra space while writing new segments.
+- Avoid forcing merges frequently on indexes still receiving writes.
 
-Nếu workload có churn cao, đưa số document deleted, segment count, merge time và disk usage vào dashboard. Khi so sánh tốc độ tăng trưởng, nên quan sát cả giai đoạn trước và sau merge để tránh kết luận sai.
+For high-churn workloads, put deleted document counts, segment counts, merge times, and disk usage on your dashboard. When comparing growth rates, observe intervals both before and after merges to avoid skewed conclusions.
 
-## 8. Theo dõi dung lượng cluster và repository
+## 8. Monitoring Cluster and Repository Storage
 
-Các API sau giúp thu thập số liệu để đối chiếu mô hình dự báo.
+These APIs help collect metrics to reconcile against forecasting models.
 
-Xem shard allocation và dung lượng từng node:
+View shard allocation and per-node disk space:
 
 ```http
 GET /_cat/allocation?v
 ```
 
-Xem shard và kích thước shard:
+View shards and shard sizes:
 
 ```http
 GET /_cat/shards/catalog?v
 ```
 
-Xem thống kê filesystem và index trên node:
+View filesystem and index stats across nodes:
 
 ```http
 GET /_nodes/stats/fs,indices
 ```
 
-Xem thống kê cluster:
+View cluster statistics:
 
 ```http
 GET /_cluster/stats
 ```
 
-Một dashboard capacity nên theo dõi ít nhất:
+A capacity dashboard should monitor at least:
 
-| Nhóm | Chỉ số |
+| Group | Metrics |
 |---|---|
 | Index | Primary store, total store, document count, deleted docs |
-| Shard | Kích thước từng shard, shard unassigned, recovery và relocation |
-| Node | Disk total, used, available, tỷ lệ sử dụng theo từng data node |
-| Ingest | Document/ngày, byte/ngày, bulk rejection, update/delete rate |
-| Merge | Segment count, merge time, merge throttling và I/O |
-| Snapshot | Snapshot success/failure, thời gian chạy, repository bytes, mức tăng mỗi ngày |
-| Lifecycle | Số index theo phase, tuổi index, retention và rollover |
+| Shard | Per-shard size, unassigned shards, recovery, and relocation |
+| Node | Disk total, used, available, and utilization percentage per data node |
+| Ingest | Documents/day, bytes/day, bulk rejections, update/delete rates |
+| Merge | Segment count, merge time, merge throttling, and I/O |
+| Snapshot | Snapshot success/failure, duration, repository bytes, daily growth |
+| Lifecycle | Index count per phase, index age, retention, and rollover |
 
-Theo dõi xu hướng theo từng data tier. Một cluster có hot node đầy trong khi cold node còn nhiều chỗ trống vẫn có thể bị gián đoạn ingest. Tổng dung lượng còn trống không thể thay thế cho kiểm tra khả năng phân bổ shard ở từng node.
+Track trends by data tier. A cluster whose hot nodes are full while cold nodes have plenty of free space can still suffer ingest disruption. Total cluster free space cannot substitute for verifying shard allocation capacity on individual nodes.
 
-## 9. Quy trình lập kế hoạch capacity
+## 9. Capacity Planning Workflow
 
-Một quy trình có thể áp dụng cho index mới hoặc đợt tăng trưởng lớn:
+A practical workflow for new indexes or major growth phases:
 
-1. **Thu thập đầu vào:** số document/ngày, payload trung bình, retention, replica, data tier, yêu cầu restore và mức tăng trưởng dự kiến.
-2. **Tạo mẫu đại diện:** dùng mapping và pipeline gần production; đo primary store và tổng store sau khi dữ liệu ổn định.
-3. **Tính hệ số index:** lấy primary store chia payload nguồn, lưu lại giả định và phạm vi dữ liệu mẫu.
-4. **Dự báo primary:** nhân primary store/ngày với retention hoặc cộng từng khoảng tăng trưởng.
-5. **Tính replica:** nhân primary footprint với `(1+R)`, xác nhận số replica có thể được phân bổ theo topology.
-6. **Tính headroom:** chọn mức sử dụng đĩa mục tiêu thấp hơn các ngưỡng vận hành; dành chỗ cho merge, recovery, relocation và tăng trưởng đột biến.
-7. **Dự báo snapshot riêng:** đo repository sau snapshot đầu tiên và các chu kỳ kế tiếp; tính retention cùng segment được giữ tham chiếu.
-8. **Phân bố theo node:** kiểm tra dung lượng từng node, shard size, awareness, tier và khả năng chịu lỗi khi mất một node.
-9. **Thiết lập cảnh báo:** cảnh báo theo tốc độ tăng trưởng và thời gian còn lại trước khi chạm ngưỡng capacity.
-10. **Kiểm tra restore:** phục hồi snapshot vào index thử nghiệm, đo thời gian và xác minh dữ liệu trước khi xem kế hoạch backup là đạt.
+1. **Gather inputs:** daily document count, average payload, retention, replicas, data tiers, restore targets, and expected growth.
+2. **Build a representative sample:** use production-like mappings and pipelines; measure primary store and total store after data stabilizes.
+3. **Compute index ratio:** divide primary store by source payload; record assumptions and sample scope.
+4. **Forecast primary storage:** multiply daily primary store by retention or sum period-by-period growth.
+5. **Compute replicas:** multiply primary footprint by `(1+R)` and confirm replicas can be allocated given cluster topology.
+6. **Add headroom:** choose a target disk utilization below operational thresholds; reserve space for merges, recovery, relocation, and spikes.
+7. **Forecast snapshots separately:** measure repository size after the first snapshot and subsequent cycles; account for retention and retained segment references.
+8. **Check per-node distribution:** verify per-node capacity, shard sizes, awareness, tiers, and fault tolerance when losing a node.
+9. **Set alerts:** alert on growth rate and remaining runway before hitting capacity thresholds.
+10. **Test restores:** restore a snapshot to a test index, time it, and validate data before signing off on the backup plan.
 
-Đối với capacity alert, có thể ước lượng thời gian còn lại:
+For capacity alerts, you can estimate remaining runway:
 
 ```text
 T_remaining = (D_available - D_reserved) / G_disk/day
 ```
 
-Trong đó `D_available` là dung lượng khả dụng, `D_reserved` là phần cần giữ làm headroom, còn `G_disk/day` là tốc độ tăng disk usage đã quan sát. Đây là phép ước lượng tuyến tính; cần điều chỉnh khi ingest có tính mùa vụ, rollover, retention hoặc merge lớn.
+Where `D_available` is usable free space, `D_reserved` is space held back as headroom, and `G_disk/day` is the observed daily disk growth rate. This is a linear estimate; adjust for seasonal ingest, rollovers, retention expirations, or large merges.
 
-## 10. Bài thực hành
+## 10. Hands-On Exercise
 
-Giả sử nhóm vận hành nhận yêu cầu lưu 45 ngày dữ liệu sự kiện. Mỗi ngày có 5 triệu document, payload trung bình 900 byte. Một lần nạp thử với mapping và pipeline production cho thấy primary store lớn gấp 1,6 lần payload nguồn. Index cần một replica.
+Suppose the operations team needs to store 45 days of event data. Each day brings 5 million documents averaging 900 bytes per payload. A test ingest using production mappings and pipelines shows primary store is 1.6× source payload size. The index requires one replica.
 
-Thực hiện các bước:
+Perform these steps:
 
-1. Tính payload nguồn mỗi ngày và primary store tăng mỗi ngày.
-2. Ước lượng primary store cho 45 ngày.
-3. Tính tổng live index store khi có một replica.
-4. Chọn một mục tiêu sử dụng đĩa giả định, ví dụ 70%, rồi tính dung lượng data node cần cấp phát ở mức cluster-wide.
-5. Chọn số primary shard ban đầu và tính kích thước shard trung bình. Giải thích vì sao cần kiểm tra phân bố thực tế.
-6. Tạo snapshot đầu tiên, ghi lại repository usage; tiếp tục quan sát mức tăng sau các snapshot tiếp theo.
-7. Thiết lập retention cho snapshot và index; xác minh rằng thời gian lưu backup đáp ứng yêu cầu khôi phục.
-8. Thử restore vào tên index khác, xác nhận số document và truy vấn mẫu.
-9. Ghi lại thời gian restore, replica recovery và dung lượng tạm cần thiết trong quá trình khôi phục.
+1. Calculate daily source payload and daily primary store growth.
+2. Estimate primary store for 45 days.
+3. Calculate total live index store with one replica.
+4. Pick a hypothetical disk utilization target, such as 70%, and compute cluster-wide provisioned data-node capacity.
+5. Choose an initial primary shard count and calculate average shard size. Explain why actual distribution must still be checked.
+6. Take the first snapshot and record repository usage; observe growth over subsequent snapshots.
+7. Configure snapshot and index retention; verify backup retention satisfies recovery requirements.
+8. Test restoring into a different index name, confirming document counts and sample queries.
+9. Record restore duration, replica recovery, and temporary disk space consumed during restoration.
 
-Câu hỏi thảo luận:
+Discussion questions:
 
-- Vì sao không thể lấy kích thước JSON nguồn làm dung lượng primary index?
-- Khi nào nên dùng `pri.store.size`, khi nào dùng `store.size`?
-- Replica và snapshot khác nhau như thế nào về mục tiêu bảo vệ dữ liệu?
-- Vì sao repository có thể tăng dung lượng sau một lần merge dù lượng document mới không lớn?
-- Nếu cluster-wide còn trống nhiều dung lượng nhưng một hot node đã gần watermark, điều gì có thể xảy ra?
-- Vì sao cần thử restore thay vì chỉ kiểm tra snapshot có trạng thái thành công?
+- Why cannot raw source JSON size be used as primary index size?
+- When should `pri.store.size` be used versus `store.size`?
+- How do replicas and snapshots differ in their data protection goals?
+- Why can a repository grow after a merge even when new document volume is modest?
+- If cluster-wide free space is ample yet one hot node approaches a watermark, what can happen?
+- Why is testing a restore necessary instead of just checking that a snapshot status reports success?
 
-## 11. Checklist trước khi đưa capacity plan vào production
+## 11. Pre-Production Capacity Plan Checklist
 
-- [ ] Đã đo primary store trên dữ liệu mẫu đại diện.
-- [ ] Đã ghi rõ hệ số tăng dung lượng và giả định về mapping, analyzer, pipeline, vector.
-- [ ] Đã phân biệt primary store với tổng store có replica.
-- [ ] Đã tính retention và tốc độ tăng trưởng theo ngày.
-- [ ] Đã tính dung lượng replica và khả năng phân bổ shard theo topology.
-- [ ] Đã dành headroom cho merge, translog, recovery và relocation.
-- [ ] Đã kiểm tra disk usage trên từng node và từng data tier.
-- [ ] Đã đo mức tăng thực tế của snapshot repository qua nhiều chu kỳ.
-- [ ] Đã cấu hình retention cho index và snapshot theo yêu cầu nghiệp vụ.
-- [ ] Đã thử restore và đo thời gian khôi phục.
-- [ ] Đã thiết lập dashboard, cảnh báo tăng trưởng và ngưỡng capacity.
-- [ ] Đã xác định người chịu trách nhiệm xử lý khi dự báo thời gian còn lại xuống thấp.
+- [ ] Measured primary store on representative sample data.
+- [ ] Documented the expansion ratio and assumptions around mappings, analyzers, pipelines, and vectors.
+- [ ] Distinguished primary store from total store including replicas.
+- [ ] Accounted for retention and daily growth rates.
+- [ ] Calculated replica storage and shard allocatability under cluster topology.
+- [ ] Reserved headroom for merges, translogs, recovery, and relocation.
+- [ ] Checked disk usage across every individual node and data tier.
+- [ ] Measured actual snapshot repository growth across multiple cycles.
+- [ ] Configured index and snapshot retention matching business requirements.
+- [ ] Tested a restore and measured recovery time.
+- [ ] Set up dashboards, growth alerts, and capacity thresholds.
+- [ ] Assigned ownership for action when remaining capacity runway drops low.
 
-Ước lượng dung lượng Elasticsearch cần kết hợp dữ liệu đo được, retention, replica, snapshot và khả năng phân bổ trên từng node. Hãy dùng mẫu đại diện để đo hệ số index, theo dõi tốc độ tăng trưởng sau khi vận hành và kiểm tra restore định kỳ. Một capacity plan tốt phải đảm bảo index tiếp tục ghi, shard có thể phục hồi và snapshot có thể khôi phục trong giới hạn thời gian mà hệ thống yêu cầu.
-
+Elasticsearch capacity estimation combines empirical measurements, retention, replicas, snapshots, and per-node allocatability. Use representative samples to measure the index ratio, track growth rates in operation, and run periodic restore tests. A solid capacity plan ensures indexes keep taking writes, shards can recover, and snapshots restore within required time limits.

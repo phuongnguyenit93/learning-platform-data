@@ -1,132 +1,132 @@
-# Kiểm tra cải tiến bằng bằng chứng trước và sau
+# Verifying Improvements with Before-and-After Evidence
 
-Một nhóm phát triển thấy API liệt kê đơn hàng trả kết quả chậm và quyết định “tối ưu truy vấn”. Sau khi sửa, một lần chạy trên máy cá nhân cho kết quả 120 ms thay vì 400 ms. Nhóm kết luận hiệu năng đã tăng hơn ba lần. Nhưng lần chạy đầu có thể vừa khởi động JVM, lần sau được hưởng cache; dữ liệu truy vấn có thể khác, số người dùng đồng thời khác hoặc phép đo chỉ tính thời gian ở controller mà bỏ qua bước serialize.
+A development team notices an order-listing API returning results slowly and decides to "optimize the query". After editing, a single run on a personal laptop takes 120 ms instead of 400 ms. The team concludes performance more than tripled. Yet the first run might have just booted the JVM while the second benefited from warm caches; queried data might differ, concurrency might differ, or timing might measure only inside the controller while skipping serialization.
 
-**Một cải tiến hiệu năng chỉ đáng tin khi ta chứng minh được điều gì đã thay đổi, đo trong điều kiện có thể so sánh và xác nhận hành vi vẫn đúng.** Đôi khi mã mới nhanh hơn nhưng tiêu tốn nhiều bộ nhớ hơn, làm tăng lỗi dưới tải, hoặc chỉ cải thiện một phép tính rất nhỏ trong khi phần lớn độ trễ đến từ database.
+**A performance improvement is credible only when you prove what changed, measure under comparable conditions, and confirm behavior remains correct.** Sometimes newer code runs faster yet consumes more memory, increases errors under load, or speeds up a tiny calculation while most latency still comes from the database.
 
-Bài học thuộc chương **Hiệu năng và tài nguyên** của module `CODE_QUALITY_FUNDAMENTALS`, nơi chất lượng mã được xem xét trên ba mục tiêu: **đáng tin cậy, dễ hiểu và dễ thay đổi**. Việc đo lường trước và sau giúp lựa chọn cải tiến dựa trên bằng chứng, phát hiện đánh đổi và tránh duy trì các tối ưu hóa phức tạp mà lợi ích không rõ ràng.
+This lesson belongs to the **Performance and Resources** chapter of the `CODE_QUALITY_FUNDAMENTALS` module, where code quality is evaluated across three goals: **reliable, understandable, and easy to change**. Before-and-after measurement guides evidence-based improvements, exposes trade-offs, and keeps teams from maintaining complex optimizations with unproven value.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết giả thuyết hiệu năng cụ thể và định nghĩa điều kiện thành công trước khi sửa mã.
-- Chọn thước đo đúng cho thời gian phản hồi, thông lượng, CPU, bộ nhớ, I/O, GC và mức sử dụng phụ thuộc.
-- Thu thập số liệu **baseline** có thể lặp lại, thay đổi một nguyên nhân có chủ đích và đo lại bằng cùng phương pháp.
-- Phân biệt cải thiện thật với sai khác do cache, JIT, dữ liệu, môi trường hoặc tải.
-- Dùng ví dụ Java để phát hiện truy vấn N+1, giảm số lần truy cập database và kiểm chứng hành vi.
-- Nhận biết giới hạn của microbenchmark, unit test và load test; kết hợp chúng khi phù hợp.
-- Quyết định giữ, điều chỉnh hoặc hoàn tác một tối ưu hóa dựa trên lợi ích, rủi ro và chi phí bảo trì.
+- Write a concrete performance hypothesis and define pass criteria before editing code.
+- Choose the right metrics for response time, throughput, CPU, memory, I/O, GC, and dependency utilization.
+- Collect reproducible **baseline** measurements, change one intended factor, and re-measure with the same method.
+- Distinguish real improvements from artifacts caused by caches, JIT, data differences, environment shifts, or load changes.
+- Use a Java example to spot N+1 queries, cut database round trips, and verify behavioral equivalence.
+- Recognize the limits of microbenchmarks, unit tests, and load tests, combining them appropriately.
+- Decide whether to keep, tune, or revert an optimization based on benefits, risks, and maintenance cost.
 
-## 1. “Nhanh hơn” là một kết luận cần điều kiện
+## 1. "Faster" Is a Conditional Conclusion
 
-Tuyên bố “phiên bản B nhanh hơn phiên bản A” thiếu thông tin nếu không trả lời:
+Claiming "version B is faster than version A" lacks essential context unless you answer:
 
-1. **Nhanh hơn ở thao tác nào?** Một phép tìm kiếm trong bộ nhớ, API HTTP, tác vụ xuất báo cáo hay toàn bộ hành trình người dùng?
-2. **Với dữ liệu và tải nào?** 100 bản ghi hay 1 triệu bản ghi, một request đơn lẻ hay hàng trăm request mỗi giây?
-3. **Theo thước đo nào?** Trung vị độ trễ, p95, thông lượng cực đại, CPU hoặc thời gian batch hoàn tất?
-4. **Khác biệt lớn tới mức nào?** 1 ms, 100 ms hay 30% ở p95?
-5. **Có giữ đúng hành vi không?** Kết quả, thứ tự, quyền truy cập, giao dịch và cách xử lý lỗi có tương đương?
-6. **Cái giá là gì?** Bộ nhớ, số kết nối, độ phức tạp mã, tiền hạ tầng hay độ ổn định dưới tải?
+1. **Faster at which operation?** An in-memory lookup, an HTTP API, a report export job, or a full user journey?
+2. **With what data and load?** 100 records or 1 million records; a single isolated request or hundreds per second?
+3. **By which metric?** Median latency, p95, peak throughput, CPU, or batch completion time?
+4. **How large is the difference?** 1 ms, 100 ms, or 30% at p95?
+5. **Was behavior preserved?** Are results, ordering, permissions, transactions, and error handling equivalent?
+6. **At what cost?** Memory, connection counts, code complexity, infrastructure spend, or stability under load?
 
-Cùng một thay đổi có thể cải thiện một chỉ số và làm xấu chỉ số khác. Ví dụ cache giảm số truy vấn nhưng sử dụng thêm RAM và có nguy cơ trả dữ liệu cũ. Batch request giảm số lần gọi mạng nhưng có thể tạo response lớn và tăng thời gian chờ của từng phần tử.
+A single change can improve one metric while worsening another. For example, caching cuts query count yet consumes RAM and risks serving stale data. Batching requests cuts network calls yet can inflate response payloads and increase per-item wait times.
 
-Đừng bắt đầu bằng tên giải pháp như “phải thêm cache” hay “phải dùng parallel stream”. Hãy bắt đầu bằng **triệu chứng có thể đo** và một giả thuyết có khả năng bị kiểm chứng là sai.
+Never start with a solution name like "let's add a cache" or "let's use parallel streams". Start with a **measurable symptom** and a falsifiable hypothesis.
 
-## 2. Đặt giả thuyết và tiêu chí trước khi tối ưu
+## 2. State a Hypothesis and Criteria Before Optimizing
 
-Giả sử API `GET /orders?customerId=...` có p95 khoảng 700 ms dưới tải dự kiến. Tracing cho thấy phần lớn thời gian dùng ở việc lấy mặt hàng của từng đơn hàng.
+Suppose `GET /orders?customerId=...` shows p95 around 700 ms under expected load. Tracing reveals most of the time is spent fetching line items for each order.
 
-Một giả thuyết tốt:
+A strong hypothesis:
 
-> Khi một trang có 100 đơn hàng, mỗi đơn đang tạo một truy vấn lấy mặt hàng riêng. Nếu gom phần lấy mặt hàng thành một truy vấn theo danh sách ID, số lượt truy vấn thường giảm từ 101 xuống 2 và p95 của API có thể giảm, miễn là dữ liệu trả về và thứ tự vẫn tương đương.
+> When a page holds 100 orders, each order triggers a separate query for its items. If we fetch items in one query across the page's order ID list, query count typically drops from 101 to 2 and API p95 should fall, provided returned data and ordering stay equivalent.
 
-Đây là **dự đoán**, chưa phải kết quả đã đo. Nó nêu được nguyên nhân, thay đổi dự định và bằng chứng cần tìm.
+This is a **prediction**, not a measured result yet. It states the cause, planned change, and expected evidence.
 
-Có thể đặt một tiêu chí chấp nhận minh họa:
+Illustrative acceptance criteria:
 
-- Dưới workload 40 request/giây trên cùng tập dữ liệu, p95 phải giảm đáng kể và đạt mục tiêu đã thống nhất.
-- Số truy vấn lấy dữ liệu cho mỗi trang 100 đơn giảm theo kỳ vọng.
-- Không tăng tỷ lệ lỗi và không làm xấu đáng kể p99 hay mức tiêu thụ bộ nhớ.
-- Kết quả đơn hàng, mặt hàng, thứ tự và quyền truy cập phải giữ nguyên.
+- Under a 40 requests/second workload on the same dataset, p95 must drop substantially and meet the agreed target.
+- Data-fetching queries per 100-order page drop as predicted.
+- Error rates do not rise, and p99 and memory usage do not degrade significantly.
+- Orders, line items, ordering, and access controls stay identical.
 
-Cần thống nhất **mức thay đổi có ý nghĩa thực tế**. Giảm 2 ms ở một API vốn mất 1 giây có thể chưa đáng tạo thêm bộ nhớ và cấu trúc. Ngược lại, giảm 2 ms cho một bước được gọi hàng triệu lần mỗi phút có thể rất có giá trị.
+Agree on **practical significance**. Saving 2 ms on a 1-second API rarely justifies extra memory and complexity. Conversely, saving 2 ms on a step called millions of times per minute can be highly worthwhile.
 
-### Phân biệt mục tiêu với số đo
+### Distinguishing Goals from Measurements
 
-| Loại thông tin | Ví dụ | Vai trò |
+| Information Type | Example | Role |
 | --- | --- | --- |
-| Mục tiêu nghiệp vụ | 95% request trong tải mục tiêu hoàn tất dưới 300 ms | Xác định chất lượng người dùng cần |
-| Giả thuyết kỹ thuật | Giảm 101 truy vấn xuống 2 bằng batch fetch | Giải thích vì sao thay đổi có thể có ích |
-| Chỉ số quan sát | p50, p95, p99, query count, database CPU | Kiểm chứng giả thuyết và đánh đổi |
-| Điều kiện so sánh | Cùng dữ liệu, tải, phiên bản JVM, tài nguyên | Giúp kết quả có ý nghĩa |
-| Hàng rào an toàn | Không sai dữ liệu, không tăng lỗi hoặc OOM | Ngăn cải tiến hiệu năng phá chất lượng khác |
+| Business goal | 95% of requests under target load finish under 300 ms | Defines user-facing quality requirement |
+| Technical hypothesis | Cut 101 queries down to 2 via batch fetch | Explains why the change should help |
+| Observed metrics | p50, p95, p99, query count, database CPU | Tests hypothesis and trade-offs |
+| Comparison conditions | Identical data, load, JVM version, resources | Keeps results meaningful |
+| Safety guardrails | No corrupted data, no error spike, no OOM | Prevents speed gains from breaking other quality attributes |
 
-Không nên đưa con số mục tiêu của ví dụ thành chuẩn cho mọi hệ thống. Độ trễ chấp nhận được của API tương tác khác một công việc tổng hợp dữ liệu chạy nền.
+Do not treat the example's numeric target as a universal standard. Acceptable latency for an interactive API differs from a background batch aggregation job.
 
-## 3. Chọn đúng chỉ số cho loại hiệu năng đang xét
+## 3. Pick the Right Metrics for the Performance Aspect Under Review
 
-### Độ trễ và phân vị
+### Latency and Percentiles
 
-**Latency** là khoảng thời gian một thao tác mất để hoàn tất, ví dụ từ lúc server nhận request đến lúc gửi xong response theo điểm đo đã định. Nếu đo từ client, độ trễ còn bao gồm một phần mạng và các tầng trung gian.
+**Latency** is how long an operation takes to finish—for example, from server receipt until response completion at the chosen measurement point. Client-side measurements also include network transit and intermediate hops.
 
-- `p50`: khoảng 50% các quan sát có độ trễ không lớn hơn giá trị phân vị này.
-- `p95`: khoảng 95% các quan sát không lớn hơn mức này; hữu ích để thấy trải nghiệm nhóm request chậm.
-- `p99`: cho biết phần đuôi chậm hơn nữa, nhưng có thể biến động mạnh khi số mẫu ít.
+- `p50`: roughly 50% of observations have latency no greater than this value.
+- `p95`: roughly 95% of observations do not exceed this mark; useful for seeing slow-cohort experience.
+- `p99`: reveals the slower tail, though it fluctuates sharply when sample counts are small.
 
-**Trung bình không thay thế được phân vị.** Một số request rất chậm có thể gây ảnh hưởng lớn cho người dùng dù trung bình trông ổn.
+**Averages cannot replace percentiles.** A few very slow requests can heavily hurt user experience even when averages look healthy.
 
-Không so sánh p95 từ 50 request ở bản cũ với p95 từ 100.000 request ở bản mới mà bỏ qua sai khác về độ tin cậy và mẫu tải. Cũng không lấy trung bình số học của p95 theo từng phút rồi gọi đó là p95 của toàn bộ request; phân vị cần được tính từ phân phối hoặc histogram có thể gộp đúng cách.
+Never compare p95 from 50 requests on the old build against p95 from 100,000 requests on the new build without accounting for sample confidence and load differences. Nor should you average per-minute p95s and call that the overall p95; percentiles must come from raw distributions or properly mergeable histograms.
 
-### Thông lượng và mức bão hòa
+### Throughput and Saturation
 
-**Throughput** là số công việc hoàn tất trong một đơn vị thời gian: request/giây, bản ghi/phút hay job/giờ. **Saturation** là mức tài nguyên đang tiệm cận giới hạn: CPU bận, connection pool chờ, hàng đợi dài hoặc thread bị chặn.
+**Throughput** is completed work per unit time: requests/second, records/minute, or jobs/hour. **Saturation** is how close a resource is to its limit: busy CPU, waiting connection pools, growing queues, or blocked threads.
 
-Một thay đổi có thể làm p95 tốt hơn ở mức 10 request/giây nhưng không giúp hệ thống chịu được 200 request/giây. Ngược lại, tăng song song có thể nâng thông lượng tổng nhưng tăng độ trễ của một request dưới mức tải cao.
+A change might improve p95 at 10 requests/second yet fail to sustain 200 requests/second. Conversely, raising parallelism can boost aggregate throughput while lengthening individual request latency under high load.
 
-### Tài nguyên và độ tin cậy
+### Resources and Reliability
 
-| Chỉ số | Khi nào quan trọng | Cần tránh hiểu sai |
+| Metric | When It Matters | Pitfalls to Avoid |
 | --- | --- | --- |
-| p50/p95/p99 latency | API tương tác, trải nghiệm người dùng | Phải biết điểm bắt đầu/kết thúc phép đo |
-| Throughput | Khả năng phục vụ tổng | Không đánh đồng “server trả nhiều hơn” với “từng người nhanh hơn” |
-| CPU time/utilization | Tối ưu tính toán, tải CPU | CPU thấp có thể vì thread đang chờ I/O |
-| Allocation rate, heap, GC pauses | Áp lực bộ nhớ, thời gian dừng GC | Heap thấp không có nghĩa phân bổ ít |
-| Số query, thời gian SQL, connection wait | API phụ thuộc database | Ít query hơn chưa chắc tổng SQL nhanh hơn |
-| Network calls/bytes | Chi phí kết nối, gọi dịch vụ ngoài | Gọi ít lần có thể trả payload lớn hơn |
-| Queue depth, active workers | Tác vụ nền và tải đồng thời | Queue rỗng có thể do từ chối request |
-| Tỷ lệ lỗi và timeout | Độ tin cậy dưới tải | Nhanh hơn vì bỏ qua công việc hoặc trả lỗi là kết quả sai |
+| p50/p95/p99 latency | Interactive APIs, user experience | Know exact start/end boundaries of measurement |
+| Throughput | Overall serving capacity | Do not equate "server finishes more" with "each user gets faster responses" |
+| CPU time / utilization | Compute optimization, CPU load | Low CPU may simply mean threads are waiting on I/O |
+| Allocation rate, heap, GC pauses | Memory pressure, GC stop times | Low live heap does not mean low allocation rate |
+| Query count, SQL time, connection wait | Database-bound APIs | Fewer queries do not guarantee lower total SQL time |
+| Network calls / bytes | Connection cost, external service calls | Fewer calls can return larger payloads |
+| Queue depth, active workers | Background tasks and concurrency | Empty queues can mean requests are being rejected |
+| Error and timeout rates | Reliability under load | Looking faster by skipping work or failing early is invalid |
 
-Để chọn chỉ số, hỏi “nút thắt nào đang giới hạn yêu cầu?” trước khi quyết định dùng profiler CPU, DB query logs, tracing hay load test.
+When picking metrics, ask "which bottleneck limits requests?" before choosing between CPU profilers, DB query logs, tracing, or load tests.
 
-## 4. Xây dựng baseline trước khi sửa mã
+## 4. Establish a Baseline Before Changing Code
 
-**Baseline** là bộ số đo của phiên bản hiện tại trong điều kiện được mô tả rõ. Nếu không ghi baseline, sau khi sửa rất dễ so sánh với trí nhớ hoặc với một lần chạy ngẫu nhiên.
+A **baseline** is the measurement set of the current version under clearly documented conditions. Without a recorded baseline, after-the-fact comparisons rely on memory or arbitrary single runs.
 
-Một baseline tối thiểu nên ghi:
+A minimal baseline should record:
 
-- **Phiên bản:** commit hoặc build ID đang chạy, cấu hình và cách khởi động.
-- **Môi trường:** CPU, bộ nhớ, JVM/JDK, pool kết nối, database và các phụ thuộc liên quan.
-- **Tập dữ liệu:** số đơn hàng, mặt hàng mỗi đơn, phân bố kích thước, chỉ mục và trạng thái cache.
-- **Workload:** tỷ lệ các loại request, tốc độ đến, số kết nối/luồng client và thời lượng đo.
-- **Cách đo:** điểm bắt đầu/kết thúc latency, cách thu histogram, công cụ và thời điểm thu.
-- **Kết quả:** latency, throughput, lỗi và tài nguyên trên nhiều lần chạy.
+- **Version:** running commit or build ID, configuration, and startup flags.
+- **Environment:** CPU, memory, JVM/JDK, connection pools, database, and related dependencies.
+- **Dataset:** order count, items per order, size distributions, indexes, and cache state.
+- **Workload:** request mix, arrival rate, concurrent clients/threads, and measurement duration.
+- **Measurement method:** latency start/end points, histogram collection, tools, and timing.
+- **Results:** latency, throughput, errors, and resources across multiple runs.
 
-Nếu một thay đổi được thực hiện trên cùng máy, hãy cố giữ các điều kiện khác ổn định. Nếu cần đổi môi trường (ví dụ nâng JDK hoặc tăng số CPU), coi đó là một yếu tố thay đổi riêng và không quy toàn bộ chênh lệch cho bản sửa thuật toán.
+If testing on the same host, keep everything else stable. If the environment also changed (e.g., upgrading JDK or adding CPUs), treat that as a separate factor rather than attributing the entire delta to your algorithm edit.
 
-### Các loại workload cần phân biệt
+### Workload Shapes to Separate
 
-Một tập dữ liệu “100 đơn hàng” chưa đủ đại diện. Có thể cần kiểm tra:
+A dataset of "100 orders" is rarely representative enough. You may need to test:
 
-- **Trường hợp điển hình:** trang 20–100 đơn, mỗi đơn có vài mặt hàng.
-- **Trường hợp nặng hợp lệ:** nhiều mặt hàng, nhiều dòng dữ liệu hoặc bộ lọc khó.
-- **Trường hợp rỗng:** không có đơn, không có mặt hàng; tránh thêm query thừa.
-- **Tải đồng thời:** nhiều client gọi cùng lúc, có thể cùng dùng một pool.
-- **Điều kiện lạnh và ấm:** cache/bộ nhớ/JIT chưa được làm nóng so với trạng thái ổn định.
+- **Typical case:** pages of 20–100 orders, each with several line items.
+- **Valid heavy case:** many line items, high row counts, or selective/heavy filters.
+- **Empty case:** zero orders or zero items; ensure no redundant queries fire.
+- **Concurrent load:** many clients calling concurrently, sharing pools.
+- **Cold vs. warm conditions:** unstabilized caches/memory/JIT vs. steady state.
 
-Không nên chọn dữ liệu nhỏ nhất chỉ vì đo dễ. Một tối ưu hóa chỉ có lợi ở dữ liệu rất lớn cần được đánh giá cùng chi phí ở trường hợp thường xuyên hơn.
+Avoid choosing only the smallest dataset because it is easy to test. An optimization that helps only on massive datasets must be weighed against any overhead on common small cases.
 
-## 5. Tình huống Java: phát hiện truy vấn N+1
+## 5. Java Scenario: Spotting N+1 Queries
 
-Giả sử mỗi yêu cầu trả một trang đơn hàng và danh sách mặt hàng của từng đơn. Repository cung cấp các thao tác sau:
+Suppose each request returns a page of orders and each order's item list. The repository exposes these methods:
 
 ```java
 import java.util.List;
@@ -142,7 +142,7 @@ interface OrderRepository {
 }
 ```
 
-Trong phiên bản đầu, code duyệt từng đơn để lấy mặt hàng:
+In the initial version, code loops over every order to fetch its items:
 
 ```java
 final class OrderReader {
@@ -165,30 +165,30 @@ final class OrderReader {
 }
 ```
 
-Nếu `findPageByCustomer` thực hiện một query và mỗi lần `findItemsForOrder` thực hiện thêm một query, một trang có `N` đơn hàng cần khoảng `1 + N` lần truy vấn. Với `N = 100`, đó là **101 query** theo mô hình giả định.
+If `findPageByCustomer` runs one query and each `findItemsForOrder` runs another query, a page of `N` orders issues roughly `1 + N` queries. For `N = 100`, that is **101 queries** in this model.
 
-Vấn đề này thường gọi là **N+1 query**. Dưới tải, các chuyến đi qua mạng tới database, việc mượn connection và chi phí xử lý truy vấn có thể cộng dồn.
+This is commonly called an **N+1 query**. Under load, database network round trips, connection borrowing, and query overhead accumulate.
 
-Nhưng **không được kết luận N+1 chỉ từ vòng lặp**. Repository có thể cache, dùng batch fetch hoặc ORM có cơ chế tải khác. Trước khi sửa, cần đo số statement và thời gian SQL thực sự tại ranh giới database.
+Still, **never assume N+1 solely from reading a loop**. The repository might cache, use batch fetching, or rely on ORM fetch rules. Measure actual SQL statements and times at the database boundary before editing.
 
-### Vì sao chỉ nhìn thời gian controller có thể bỏ sót nguyên nhân?
+### Why Controller-Only Timing Misses the Root Cause
 
-Giả sử tracing cho thấy:
+Suppose tracing shows:
 
 ```text
 HTTP request:             710 ms
-  ├─ xác thực/quyền:       15 ms
-  ├─ truy vấn đơn hàng:    35 ms
-  ├─ lặp lấy item:        580 ms
-  ├─ tạo DTO/serialize:   45 ms
-  └─ phần còn lại:        35 ms
+  ├─ auth / permissions:   15 ms
+  ├─ order list query:     35 ms
+  ├─ item fetch loop:     580 ms
+  ├─ DTO / serialization:  45 ms
+  └─ remainder:            35 ms
 ```
 
-Các con số này **chỉ là minh họa để đọc trace**, không phải kết quả của một hệ thống đã đo. Chúng gợi ý phần lấy item có thể là điểm đáng tối ưu, nhưng vẫn phải xác nhận trace bao gồm những khoảng thời gian nào và có chồng lấn khi xử lý bất đồng bộ hay không.
+These numbers are **illustrative trace examples only**, not measurements from a live system. They suggest item fetching is a prime optimization candidate, though you must still verify which spans overlap under async execution.
 
-## 6. Phiên bản cải tiến: lấy dữ liệu theo lô và giữ nguyên hành vi
+## 6. Improved Version: Batch Loading While Preserving Behavior
 
-Một hướng thay đổi là lấy trang đơn hàng trước, sau đó truy vấn danh sách mặt hàng cho **tập ID của trang đó**:
+One improvement fetches the page of orders first, then queries items for **that page's set of order IDs**:
 
 ```java
 import java.util.List;
@@ -228,26 +228,26 @@ final class BatchedOrderReader {
 }
 ```
 
-Nếu repository thực hiện **một query cho trang** và **một query cho tất cả mặt hàng**, số query theo giả định giảm từ `1 + N` còn `2` khi trang có dữ liệu. Với trang rỗng, chỉ còn query lấy trang, không gọi truy vấn mặt hàng.
+If the repository runs **one query for the page** and **one query for all items**, query count drops conceptually from `1 + N` to `2` for non-empty pages. For empty pages, only the page query runs, skipping the item query altogether.
 
-Tác dụng cụ thể:
+Concrete effects:
 
-1. Giảm số lần gọi qua ranh giới ứng dụng–database.
-2. Tập hợp item theo `orderId` trong một `Map` để dựng kết quả nhanh hơn.
-3. Giữ thứ tự đơn hàng theo danh sách `orders` đã lấy.
-4. Trả danh sách item rỗng cho đơn không có mặt hàng thay vì `null`.
+1. Reduces round trips across the application–database boundary.
+2. Groups items by `orderId` in a `Map` for fast lookup when assembling views.
+3. Preserves the order sequence from the fetched `orders` list.
+4. Returns an empty item list rather than `null` for orders with no items.
 
-**Không nên dùng số query làm đại diện duy nhất cho hiệu năng.** Một truy vấn `IN` lớn có thể tốn tài nguyên, trả nhiều dòng và làm tăng bộ nhớ Java. Trang cần giới hạn kích thước; repository có thể phải chia batch theo giới hạn tham số của database. Cũng cần chỉ định thứ tự item trong SQL nếu giao diện hoặc hợp đồng yêu cầu item có thứ tự ổn định.
+**Do not treat query count as the sole proxy for performance.** A huge `IN` query can be resource-heavy, return large row volumes, and inflate Java heap. Page sizes must stay bounded; the repository may need to split batches to respect database parameter limits. Also specify item ordering in SQL if the UI or contract requires deterministic item ordering.
 
-### Ranh giới đúng của thay đổi
+### Keeping Boundaries Right
 
-Các phương thức repository thực tế phải dùng **tham số có bind**, không nối trực tiếp chuỗi từ client vào SQL. Truy vấn batch phải tiếp tục áp kiểm tra phạm vi dữ liệu/quyền truy cập như bản cũ. Nếu dữ liệu bị chỉnh đồng thời giữa hai query, cần xem xét transaction, mức cô lập và kỳ vọng nhất quán của API.
+Real repository implementations must use **bound parameters**, never concatenating client input into SQL strings. Batch queries must enforce the exact same tenant/data scope and permission checks as the single-order query. If data updates concurrently between the two queries, inspect transaction boundaries, isolation levels, and API consistency expectations.
 
-`List.copyOf` tạo danh sách không thể chỉnh sửa qua API, khác với một repository trước đây có thể trả danh sách mutable. Nếu khả năng chỉnh sửa là phần hợp đồng công khai, phải xem xét tương thích. Mã chỉ nhanh hơn mà thay đổi hành vi hoặc quyền truy cập là **một thay đổi chưa đạt yêu cầu**.
+`List.copyOf` returns an unmodifiable list, whereas an earlier repository might have returned a mutable list. If mutability was part of the public contract, check compatibility. Code that runs faster by altering behavior or permissions is **an unacceptable change**.
 
-## 7. Kiểm tra tính đúng trước khi so sánh hiệu năng
+## 7. Verify Correctness Before Comparing Performance
 
-Một test theo hành vi có thể xác nhận hai phiên bản tạo cùng kết quả trong tình huống được kiểm soát. Ví dụ JUnit 5:
+Behavioral tests verify both versions produce identical outputs under controlled scenarios. JUnit 5 example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -308,119 +308,119 @@ class OrderReaderTest {
 }
 ```
 
-Test này chỉ cho thấy **tính tương đương trên bộ dữ liệu giả** và sự khác biệt trong số lời gọi repository. Nó **không phải phép đo thời gian**, cũng không chứng minh bản triển khai SQL thật chỉ thực hiện đúng hai query. Muốn xác nhận SQL, cần integration test với database hoặc bộ đo số statement ở tầng JDBC/ORM.
+This test demonstrates **equivalence on fake data** and the reduction in repository call count. It **is not a timing measurement**, nor does it prove the real SQL implementation runs exactly two queries. Confirming SQL execution requires database integration tests or JDBC/ORM statement counters.
 
-Bổ sung các trường hợp quan trọng: trang rỗng; nhiều item/trùng SKU; item cần thứ tự; trang có giới hạn; dữ liệu nhiều tenant; kết quả dưới cập nhật đồng thời và lỗi database. Cần kiểm tra cả response HTTP nếu API có hợp đồng serialization hoặc phân trang.
+Add critical edge cases: empty pages, many items/duplicate SKUs, ordered items, page limits, multi-tenant isolation, concurrent updates, and DB failures. Check HTTP responses too if serialization or pagination contracts apply.
 
-Đặt việc xác nhận hành vi **trước khi tuyên bố cải tiến hiệu năng**. Mã trả thiếu dữ liệu thường nhanh, nhưng không được coi là tối ưu hóa hợp lệ.
+Always verify behavior **before announcing performance gains**. Code returning missing data is often faster, yet never counts as a valid optimization.
 
-## 8. Thiết kế thí nghiệm trước–sau công bằng
+## 8. Designing Fair Before–After Experiments
 
-Một quy trình thực tế có thể đi theo thứ tự:
+A practical sequence follows these steps:
 
-### Bước 1: Chọn một câu hỏi đo được
+### Step 1: Pick a Measurable Question
 
-Ví dụ: “Batch fetch có giảm p95 của API liệt kê trang 100 đơn ở mức 40 request/giây mà không tăng tỷ lệ lỗi không?”
+For example: "Does batch fetching reduce p95 of the 100-order listing API at 40 requests/second without increasing error rates?"
 
-Không trộn cùng lúc việc thay query, nâng phiên bản JVM, đổi connection pool và mở thêm instance. Nếu thay nhiều yếu tố, kết quả khó quy về một nguyên nhân.
+Do not mix changing queries, upgrading the JVM, tuning connection pools, and adding instances at the same time. Changing multiple factors makes attribution impossible.
 
-### Bước 2: Chốt phiên bản và dữ liệu
+### Step 2: Lock Code Versions and Data
 
-Lưu commit/build của hai phiên bản, cấu hình, schema và snapshot dữ liệu thử. Thống nhất tỷ lệ trang rỗng, trang đủ 100 đơn và số item mỗi đơn. Tránh thay dữ liệu giữa lúc chạy nếu mục tiêu là so sánh thuật toán trên cùng đầu vào.
+Record commits/builds of both versions, configurations, schemas, and test data snapshots. Fix the ratio of empty pages, full 100-order pages, and items per order. Avoid mutating data between runs when comparing algorithms on fixed inputs.
 
-### Bước 3: Giữ môi trường và workload có thể so sánh
+### Step 3: Keep Environment and Workload Comparable
 
-Sử dụng cùng giới hạn CPU/RAM, JDK, pool kết nối, chỉ mục và database. Nếu hệ thống tự co giãn hoặc có dịch vụ dùng chung, ghi nhận các tác động này. Khởi tạo load generator với **tốc độ request đến đã xác định**, không chỉ “chạy càng nhanh càng tốt” nếu mục tiêu là so độ trễ tại cùng tải.
+Use identical CPU/RAM limits, JDK, connection pools, indexes, and databases. If autoscaling or shared services exist, record their impact. Configure the load generator with a **fixed arrival rate**, rather than "as fast as possible", when comparing latency at equal load.
 
-### Bước 4: Làm nóng và đo nhiều lần
+### Step 4: Warm Up and Repeat Runs
 
-Java có JIT compiler, cơ chế class loading, cache và GC. Một phép đo ngay khi vừa khởi động có thể phản ánh khởi động lạnh nhiều hơn hiệu năng ổn định. Hãy ghi rõ phần warm-up, khoảng đo và trạng thái cache cần kiểm tra.
+Java relies on JIT compilation, class loading, caches, and GC. Measuring immediately upon startup reflects cold start more than steady state. Explicitly state warm-up duration, measurement window, and target cache state.
 
-Chạy mỗi phiên bản nhiều lần trong điều kiện tương đương. Có thể xen kẽ thứ tự A–B–A/B khi phù hợp để phát hiện sự thay đổi do môi trường theo thời gian. Đừng chỉ chọn lần chạy đẹp nhất.
+Run each build multiple times under equivalent conditions. Alternating order (A–B–A–B) helps reveal environmental drift over time. Never report only the single best run.
 
-### Bước 5: Thu số liệu ở nhiều tầng
+### Step 5: Collect Metrics Across Layers
 
-Cùng một lần đo nên thu tối thiểu:
+In each run, capture at minimum:
 
-- Latency p50/p95/p99 và phân phối theo route/loại request.
-- RPS hoàn tất, mã phản hồi, timeout và tỷ lệ lỗi.
-- Số SQL statement, tổng thời gian SQL, connection wait.
-- CPU, heap/allocation rate, GC, queue hoặc thread nếu có liên quan.
+- Latency p50/p95/p99 and distributions by route/request type.
+- Completed RPS, response codes, timeouts, and error rates.
+- SQL statement counts, total SQL duration, connection wait times.
+- CPU, heap/allocation rate, GC, queues, or threads where relevant.
 
-Mỗi chỉ số cần được thu **cùng khoảng thời gian** với workload để có thể diễn giải mối liên hệ.
+Collect every metric over the **exact same time window** as the workload so relationships can be interpreted accurately.
 
-### Bước 6: Kiểm tra khác biệt và tính ổn định
+### Step 6: Inspect Deltas and Stability
 
-So sánh mức chênh lệch, độ biến động giữa các lần chạy và xem có hồi quy ở trường hợp nào không. Một cải thiện p50 nhưng p99 xấu đi có thể không đạt yêu cầu nếu người dùng nhạy với độ trễ đuôi.
+Compare differences, run-to-run variance, and check for regressions anywhere. Improving p50 while worsening p99 may fail goals if users are sensitive to tail latency.
 
-### Bước 7: Quyết định và lưu bằng chứng
+### Step 7: Decide and Archive Evidence
 
-Ghi lại kết quả, điều kiện thử, mã nguồn thay đổi, các giới hạn chưa đo và lý do quyết định giữ hay không giữ giải pháp. Việc này giúp người bảo trì sau này hiểu **vì sao cấu trúc hiện tại tồn tại**.
+Document results, test conditions, modified code, unmeasured limits, and why the solution was kept or rejected. This helps future maintainers understand **why the current structure exists**.
 
-## 9. Ví dụ đọc bảng số liệu trước và sau
+## 9. Example: Reading a Before-and-After Table
 
-Bảng sau là **số liệu hoàn toàn giả định để luyện cách phân tích**, không phải kết quả đo từ chương trình Java ở trên.
+The table below uses **purely hypothetical data to practice analysis**, not measurements from the Java snippet above.
 
-Giả sử mỗi phiên bản được chạy 5 lần; mỗi lần warm-up 5 phút, đo 10 phút, với cùng dữ liệu và tải tạo 40 request/giây. Bảng lấy kết quả điển hình đã tổng hợp theo cùng quy tắc cho cả hai phiên bản.
+Suppose each version ran 5 times: 5 minutes warm-up, 10 minutes measurement, with identical data and a 40 requests/second load. The table summarizes typical aggregated values under the same rules for both builds.
 
-| Chỉ số tại cùng workload | Trước (A) | Sau (B) | Diễn giải |
+| Metric at Equal Workload | Before (A) | After (B) | Interpretation |
 | --- | ---: | ---: | --- |
-| Latency p50 | 170 ms | 90 ms | Request điển hình hoàn tất nhanh hơn |
-| Latency p95 | 710 ms | 240 ms | Nhóm request chậm cải thiện rõ |
-| Latency p99 | 1.300 ms | 420 ms | Phần đuôi độ trễ cũng cải thiện |
-| Query mỗi trang 100 đơn | 101 | 2 | Khớp giả thuyết nếu không có cache/batch ẩn |
-| DB CPU utilization | 65% | 46% | Giảm tải database tại điều kiện thử |
-| Allocation/request | 1,4 MiB | 1,8 MiB | Chi phí cấp phát tăng, cần xem lý do |
-| Tỷ lệ lỗi | 0,1% | 0,1% | Không thấy tăng trong bài đo giả định |
+| Latency p50 | 170 ms | 90 ms | Typical requests finish faster |
+| Latency p95 | 710 ms | 240 ms | Slow request cohort improved markedly |
+| Latency p99 | 1,300 ms | 420 ms | Latency tail also improved |
+| Queries per 100-order page | 101 | 2 | Matches hypothesis assuming no hidden caching/batching |
+| DB CPU utilization | 65% | 46% | Lower database load under test conditions |
+| Allocation/request | 1.4 MiB | 1.8 MiB | Allocation cost increased; inspect why |
+| Error rate | 0.1% | 0.1% | No observed increase in hypothetical run |
 
-Với p95, mức giảm tuyệt đối là `710 − 240 = 470 ms`. Mức giảm tương đối:
+For p95, the absolute drop is `710 − 240 = 470 ms`. The relative reduction is:
 
 \[
-\frac{710-240}{710}\times100\%\approx66{,}2\%.
+\frac{710-240}{710}\times100\%\approx66.2\%.
 \]
 
-Đây là cải thiện có ý nghĩa **nếu** phương pháp đo, tập dữ liệu và tải thực sự tương đương. Cùng lúc, cấp phát mỗi request tăng từ 1,4 lên 1,8 MiB. Có thể bản batch tạo thêm danh sách và map trong bộ nhớ; cần kiểm tra xem áp lực GC hoặc bộ nhớ có trở nên đáng ngại ở tải cao hơn không.
+This is a meaningful gain **if** measurement methodology, datasets, and loads were truly equivalent. Meanwhile, allocation per request rose from 1.4 to 1.8 MiB—likely because batching builds extra lists and maps in memory; verify whether GC or memory pressure becomes concerning at higher loads.
 
-Không nên viết “cải thiện 66,2% hiệu năng toàn hệ thống”. Chỉ số trên nói rõ **p95 của API tại workload đã thử giảm khoảng 66,2%**. Nó không chứng minh throughput cực đại tăng cùng tỷ lệ, không bảo đảm trên tập dữ liệu khác và không đại diện cho mọi endpoint.
+Never write "66.2% overall system performance improvement". The figure specifically shows **API p95 at the tested workload dropped by roughly 66.2%**. It does not prove peak throughput rose by the same percentage, does not guarantee other datasets, and does not generalize to every endpoint.
 
-### Hai dấu hiệu cần điều tra trước khi kết luận
+### Two Signals That Require Investigation Before Concluding
 
-**Một:** số query giảm như kỳ vọng, nhưng p95 không giảm. Khi đó có thể vấn đề nằm ở serialize, locking, connection, network hoặc batch query quá nặng. Hãy tìm nút thắt mới thay vì khẳng định tối ưu đã thành công chỉ vì ít query.
+**First:** query count dropped as expected, yet p95 stayed flat. Serialization, locking, connections, network, or an overly heavy batch query may dominate. Locate the new bottleneck rather than declaring victory just because queries dropped.
 
-**Hai:** p95 giảm nhưng allocation tăng mạnh và p99 xấu đi ở mức 200 request/giây. Có thể chiến lược batch đang tiêu nhiều bộ nhớ, gây GC hoặc bão hòa. Cần so sánh thêm ở các mức tải khác trước khi chọn triển khai sản xuất.
+**Second:** p95 dropped, yet allocations surged and p99 worsened at 200 requests/second. The batch strategy may consume too much memory, driving GC or saturation. Compare across higher load tiers before rolling out to production.
 
-## 10. Chênh lệch quan sát được có phải cải thiện thật?
+## 10. Is the Observed Difference a Real Improvement?
 
-Các phép đo hiệu năng có nhiễu. Một số nguồn thường gặp:
+Performance measurements carry noise. Common sources include:
 
-- **JIT và class loading:** mã Java ban đầu chưa được tối ưu hóa giống lúc chạy ổn định.
-- **GC:** thời điểm và số lần dừng khác nhau giữa các lượt đo.
-- **Cache:** bộ nhớ ứng dụng, ORM, query cache, buffer cache database, cache hệ điều hành.
-- **Dữ liệu:** số record, phân bố giá trị, mức phân mảnh và kế hoạch truy vấn thay đổi.
-- **Nền hệ thống:** tiến trình khác chiếm CPU, disk, network hoặc tài nguyên cloud dùng chung.
-- **Tải:** tỷ lệ request và số lượng client thực tế khác nhau.
-- **Công cụ đo:** sampling, overhead của profiler, lỗi đồng hồ và cách tính phân vị.
+- **JIT and class loading:** early Java execution is not yet optimized like steady state.
+- **GC:** pause timings and counts differ across runs.
+- **Caches:** app memory, ORM, query caches, DB buffer caches, OS page caches.
+- **Data:** record counts, distributions, fragmentation, and shifting query plans.
+- **System background:** competing processes taking CPU, disk, network, or shared cloud capacity.
+- **Load:** variations in actual request rates and active clients.
+- **Tooling:** sampling, profiler overhead, clock issues, and percentile estimation rules.
 
-Một khác biệt nhỏ hơn độ dao động giữa các lần chạy chưa đủ để kết luận. Có thể báo cáo từng lần đo, trung vị của các lần chạy, khoảng giá trị quan sát được và khi phù hợp dùng khoảng tin cậy hoặc kỹ thuật thống kê tương ứng.
+A difference smaller than run-to-run variance is insufficient to conclude. Report individual runs, medians across runs, observed ranges, and confidence intervals or proper statistical summaries where helpful.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
-p95 (ms) — năm lần chạy trên cùng điều kiện
+p95 (ms) — five runs under identical conditions
 
 A: 704, 718, 690, 713, 709
 B: 236, 245, 240, 251, 238
 ```
 
-Hai nhóm rõ ràng khác nhau hơn mức dao động bên trong từng nhóm, nhưng vẫn cần xác nhận cùng cách thu mẫu và tránh sự khác biệt môi trường có hệ thống. Với thay đổi chỉ từ 300 ms xuống 297 ms trong khi mỗi lần chạy dao động ±20 ms, bằng chứng có thể chưa đủ.
+The two groups clearly differ beyond within-group variance, though you still must verify identical sampling and rule out systematic environmental shifts. By contrast, a shift from 300 ms to 297 ms when runs fluctuate by ±20 ms is insufficient evidence.
 
-**Không biến tương quan thành nhân quả** chỉ bằng việc thấy một biểu đồ đi xuống. Một phép đo đáng tin cần gắn khác biệt với thay đổi đang thử, trong điều kiện đủ kiểm soát và có thể lặp lại.
+**Never turn correlation into causation** merely because a chart dipped. Credible measurements tie the delta to the tested change under controlled, repeatable conditions.
 
-## 11. Microbenchmark với JMH: đo một thuật toán trong bộ nhớ
+## 11. Microbenchmarking with JMH: Measuring an In-Memory Algorithm
 
-Khi câu hỏi là “hai thuật toán Java có chi phí khác nhau thế nào theo kích thước đầu vào?”, một microbenchmark phù hợp hơn việc bấm đồng hồ quanh một lần gọi.
+When asking "how do two Java algorithms compare in cost across input sizes?", a microbenchmark beats timing a single call.
 
-Ví dụ so sánh việc tìm ID trùng bằng cách dò tuyến tính nhiều lần và bằng cách xây `HashSet`. Cả hai phải làm **cùng một công việc**; bản dùng set cần tính cả chi phí tạo set nếu trong sản phẩm set cũng được tạo mỗi lần gọi.
+Example comparing checking duplicate IDs via repeated linear scan vs. building a `HashSet`. Both must perform **the same total work**; the set variant must include building the set if production builds it per call.
 
 ```java
 import java.util.ArrayList;
@@ -478,211 +478,211 @@ public class MembershipBenchmark {
 }
 ```
 
-Đây là **mẫu benchmark JMH cần dependency và runner JMH của dự án**; đoạn mã không tự chạy chỉ bằng `java MembershipBenchmark.java`. Khi thực hiện, cấu hình warm-up, các vòng đo, fork JVM và tham số benchmark phù hợp. Không dùng kết quả của một lần chạy để kết luận.
+This is a **JMH benchmark template requiring project JMH dependencies and runner**; it will not run directly via `java MembershipBenchmark.java`. When executing, configure warm-up, measurement iterations, JVM forks, and parameters properly. Never conclude from a single run.
 
-Cả hai phương thức trả số lượng ID được chấp nhận, nên có thể kiểm tra chúng cho cùng kết quả trước khi đo. JMH xử lý nhiều cạm bẫy của phép đo JVM như khởi động, lặp lại và việc compiler loại bỏ công việc không quan sát được tốt hơn đo thủ công một lần bằng `System.nanoTime()`.
+Both methods return the matched ID count, letting you verify equal output before timing. JMH handles JVM quirks like warm-up, repetition, and dead-code elimination far better than one manual `System.nanoTime()` loop.
 
-### Những điều microbenchmark không thể trả lời
+### What Microbenchmarks Cannot Answer
 
-JMH không cho biết API thực dưới tải có nhanh hơn không nếu thời gian chủ yếu nằm ở database, mạng hoặc serialization. Mẫu kiểm tra membership trong bộ nhớ cũng có thể nhanh hơn nhưng tiêu thêm bộ nhớ cho set. Kết luận cần được xác thực ở cấp cao hơn, gần với workload sản xuất.
+JMH cannot tell you if the live API under load got faster when most time sits in databases, networks, or serialization. In-memory membership checks may also run faster while using extra memory for the set. Validate conclusions at a higher tier closer to production workloads.
 
-Một thay đổi nhỏ có lợi trong `@Benchmark` vẫn có thể không cải thiện độ trễ đầu cuối. Hãy xác định **tỷ lệ thời gian** mà phần đó chiếm trước khi dành nhiều công tối ưu.
+A favorable `@Benchmark` delta may still leave end-to-end latency unchanged. Determine **the share of total time** that segment occupies before investing heavily in optimizing it.
 
-## 12. Phân tích nút thắt trước khi chọn giải pháp
+## 12. Analyze Bottlenecks Before Picking Solutions
 
-Tối ưu phần không chiếm nhiều thời gian thường cho lợi ích hạn chế. Nếu một request mất 1 giây, trong đó 900 ms đợi database và 10 ms tính toán Java, làm phép tính nhanh gấp đôi chỉ tiết kiệm tối đa khoảng 5 ms nếu mọi phần khác giữ nguyên.
+Optimizing code that takes little time yields limited benefit. If a request takes 1 second—900 ms waiting on the database and 10 ms computing in Java—doubling computation speed saves at most roughly 5 ms if everything else stays unchanged.
 
-Có thể dùng một sơ đồ lập luận:
+A reasoning flowchart:
 
 ```text
-Triệu chứng: p95 cao
+Symptom: high p95
         |
         v
-Quan sát trace + metrics + profile
+Inspect traces + metrics + profiles
         |
-        +-- Chủ yếu chờ database? -> query plan, N+1, index, lock
+        +-- Mostly DB wait? --------> query plan, N+1, index, locks
         |
-        +-- Chủ yếu CPU? ---------> algorithm, profiler, JMH nếu cần
+        +-- Mostly CPU? ------------> algorithm, profiler, JMH if needed
         |
-        +-- Chủ yếu GC/bộ nhớ? ---> allocation, object lifetime, heap
+        +-- Mostly GC/memory? ------> allocation, object lifetimes, heap
         |
-        +-- Chủ yếu chờ mạng? ----> số call, payload, timeout, batching
+        +-- Mostly network wait? ---> call count, payload, timeouts, batching
         |
-        +-- Chủ yếu chờ queue? ---> concurrency, capacity, backpressure
+        +-- Mostly queue wait? -----> concurrency, capacity, backpressure
         |
         v
-Đặt giả thuyết cụ thể -> thay đổi -> đo lại
+Form concrete hypothesis -> change -> re-measure
 ```
 
-Với một phép đo, cần phân biệt **wall-clock time** (thời gian trôi qua) với **CPU time** (thời gian CPU thực thi). Một lời gọi HTTP có thể mất 500 ms wall-clock nhưng tiêu rất ít CPU vì thread chủ yếu chờ.
+Always separate **wall-clock time** (elapsed time) from **CPU time** (active CPU execution). An HTTP call taking 500 ms wall-clock may consume almost no CPU while the thread waits.
 
-Số lượng request đồng thời cũng thay đổi hình dạng nút thắt. Ở tải thấp, thao tác chậm do latency từng lời gọi; ở tải cao, connection pool và hàng đợi có thể trở thành nguyên nhân lớn nhất.
+Concurrent load also reshapes bottlenecks. At light load, slowness comes from single-call latency; under heavy load, connection pools and queues often dominate.
 
-### Chú ý giới hạn lợi ích
+### Mind the Upper Bound on Gains
 
-Nếu phần cần cải tiến chỉ chiếm 20% tổng thời gian, dù làm nó nhanh vô hạn, tổng thời gian lý thuyết vẫn chỉ có thể giảm tối đa 20% khi mọi thứ khác giữ nguyên. Đây là trực giác của **định luật Amdahl**, hữu ích để kiểm tra liệu mục tiêu cải tiến có thực tế hay không.
+If the target segment accounts for 20% of total time, even making it infinitely fast cuts total theoretical time by at most 20% while everything else holds steady. That is the intuition behind **Amdahl's Law**, checking whether improvement targets are realistic.
 
-Tỷ lệ thời gian lấy từ trace chỉ là ước lượng cho workload đó; khi thay đổi thuật toán, nút thắt có thể chuyển sang nơi khác. Không nên dùng một tỷ lệ duy nhất để dự đoán mọi mức tải.
+Time shares observed in a trace apply only to that workload; once you fix one bottleneck, another component can become the new limit. Never use a single fixed percentage to predict behavior across every load tier.
 
-## 13. Hiệu năng và tài nguyên thường đánh đổi lẫn nhau
+## 13. Performance and Resources Often Trade Off Against Each Other
 
-Một phiên bản nhanh hơn có thể dùng nhiều tài nguyên hơn:
+A faster implementation may consume more of another resource:
 
-- **Cache:** giảm độ trễ đọc nhưng tăng RAM, chi phí vô hiệu hóa và nguy cơ dữ liệu cũ.
-- **Batching:** giảm số lần gọi DB/mạng nhưng tăng lượng dữ liệu giữ trong một lần và có thể tăng thời gian chờ để gom batch.
-- **Song song hóa:** giảm thời gian xử lý khi có tài nguyên rảnh, nhưng tăng thread, cạnh tranh và áp lực pool.
-- **Tạo index database:** tăng tốc truy vấn đọc nhưng tốn dung lượng và có chi phí ghi/cập nhật.
-- **Precompute:** giảm tính toán lúc đọc nhưng tăng chi phí cập nhật và nguy cơ kết quả không đồng bộ.
-- **Streaming:** giảm bộ nhớ đỉnh nhưng có thể tăng số thao tác I/O hoặc thời gian xử lý tổng.
+- **Caching:** lowers read latency yet increases RAM, invalidation overhead, and stale-data risk.
+- **Batching:** cuts DB/network calls yet holds larger payloads per batch and may raise batch-accumulation wait time.
+- **Parallelism:** cuts runtime when idle resources exist yet increases threads, contention, and pool pressure.
+- **Database indexes:** speed up read queries yet consume storage and slow down writes/updates.
+- **Precomputation:** cuts read-time compute yet raises update cost and desynchronization risk.
+- **Streaming:** lowers peak memory yet can increase I/O operations or total processing time.
 
-Vì vậy, báo cáo chỉ “p95 giảm 60%” là chưa đủ nếu tác vụ mới đòi gấp bốn lần RAM hoặc làm hỏng dữ liệu cạnh tranh.
+Saying only "p95 dropped 60%" is incomplete if the new code uses four times more RAM or corrupts data under concurrency.
 
-Một bảng quyết định có thể đặt **lợi ích, chi phí và rủi ro** cạnh nhau:
+A decision table places **benefits, costs, and risks** side by side:
 
-| Lựa chọn | Lợi ích kỳ vọng | Chi phí/rủi ro cần đo |
+| Option | Expected Benefit | Costs / Risks to Measure |
 | --- | --- | --- |
-| Batch fetch item | Ít round trip tới DB | Payload lớn, RAM và query plan |
-| Thêm cache theo ID | Ít truy vấn lặp | Memory, invalidation, stale data |
-| Tăng thread pool | Có thể tăng throughput khi còn tài nguyên | Context switching, connection pool, queue |
-| Dùng thuật toán có cấu trúc dữ liệu tốt hơn | Giảm CPU khi dữ liệu lớn | Allocation và chi phí xây cấu trúc |
-| Chuyển báo cáo sang job nền | API trả nhanh, kiểm soát tải | Trạng thái job, queue, lưu trữ, trải nghiệm chờ |
+| Batch fetch items | Fewer DB round trips | Large payloads, RAM, and query plans |
+| Add ID cache | Fewer repeated queries | Memory, invalidation, stale data |
+| Enlarge thread pool | Potential throughput gain if headroom exists | Context switching, connection pool contention, queues |
+| Better algorithm & data structure | Lower CPU on large datasets | Allocation and structure-building cost |
+| Move reports to async job | Fast API response, controlled load | Job state, queues, storage, waiting experience |
 
-Không tự chọn giải pháp có bảng lợi ích dài nhất; cần số đo trên nhu cầu và môi trường thực.
+Do not pick whichever row has the longest list of benefits; base the choice on real needs and measured numbers.
 
-## 14. Kiểm chứng sau triển khai: canary và quan sát thực tế
+## 14. Post-Deployment Verification: Canaries and Live Observability
 
-Kết quả trên máy thử có thể khác sản xuất do dữ liệu, network, cache, phân bố tải và phụ thuộc ngoài. Với thay đổi ảnh hưởng đáng kể, có thể triển khai theo giai đoạn:
+Test-environment numbers can diverge from production due to real data, networks, caches, traffic skew, and external dependencies. For impactful changes, roll out in stages:
 
-1. **Đặt ngưỡng bảo vệ:** lỗi, timeout, p95/p99, CPU, bộ nhớ, DB load và các chỉ số nghiệp vụ liên quan.
-2. **Triển khai canary:** một phần nhỏ lưu lượng dùng phiên bản mới, có khả năng hoàn tác nhanh.
-3. **So sánh cùng cửa sổ thời gian:** cân nhắc khác biệt người dùng, request mix và tài nguyên giữa canary/control.
-4. **Kiểm tra tính đúng:** không chỉ latency mà cả dữ liệu kết quả, số đơn hoàn tất và lỗi nghiệp vụ.
-5. **Tăng dần lưu lượng:** chỉ khi số liệu đủ ổn định; theo dõi trong thời gian đại diện cho chu kỳ tải.
-6. **Ghi quyết định:** giữ, điều chỉnh hoặc rollback khi vượt ngưỡng.
+1. **Set safety thresholds:** errors, timeouts, p95/p99, CPU, memory, DB load, and relevant business metrics.
+2. **Canary deployment:** route a small traffic share to the new build with fast rollback ready.
+3. **Compare identical time windows:** check for user, request-mix, and hardware differences between canary and control.
+4. **Verify correctness:** not just latency, but returned data, completed orders, and business error counts.
+5. **Ramp traffic gradually:** only once metrics stabilize; observe across representative load cycles.
+6. **Record final decision:** keep, adjust, or roll back if thresholds breach.
 
-Canary hữu ích vì cùng thời điểm giảm ảnh hưởng của một số biến môi trường, nhưng **không tự tạo một thí nghiệm công bằng**. Nếu canary nhận khách hàng ít dữ liệu hơn hoặc được đặt trên máy mạnh hơn, số đo chênh lệch vẫn có thể do khác biệt đó.
+Canaries help control for time-of-day variance, yet **do not automatically create a fair experiment**. If the canary receives lighter customers or runs on stronger hardware, observed differences may reflect those factors.
 
-Nếu hai phiên bản dùng chung database, một thay đổi có thể ảnh hưởng cả nhóm control. Cần ghi nhận các hiệu ứng liên đới trước khi suy luận nguyên nhân.
+When both builds share the same database, one build's change can impact the control group too. Account for cross-effects before inferring causality.
 
-### Đo đúng thứ người dùng quan tâm
+### Measure What Users Actually Care About
 
-Giảm latency của một endpoint chưa chắc cải thiện thời gian hoàn tất hành trình người dùng. Ví dụ trang đơn hàng còn phụ thuộc thêm một API báo giá vận chuyển hoặc việc render trên trình duyệt. Có thể cần kết hợp số liệu backend với chỉ số trải nghiệm thực tế.
+Lowering latency on one endpoint may not speed up the full user journey. An order page may also depend on a shipping-quote API or browser rendering. Combine backend metrics with real user-experience signals where appropriate.
 
-Tương tự, tăng throughput mà làm tăng tỷ lệ lỗi hoặc giảm độ chính xác của dữ liệu không phải thành công.
+Likewise, boosting throughput while raising error rates or corrupting data is never a success.
 
-## 15. Các cách “tối ưu” dễ gây kết luận sai
+## 15. Practices That Easily Lead to Wrong Performance Conclusions
 
-**Chỉ đo một lần.** Kết quả chịu ảnh hưởng ngẫu nhiên của JIT, cache, GC và tải nền; cần lặp lại.
+**Measuring only once.** Results swing with JIT, caches, GC, and background load; always repeat.
 
-**Thay nhiều thứ rồi so sánh.** Nếu vừa thêm cache, đổi SQL và tăng CPU, không thể biết nguyên nhân chính. Tách thay đổi khi có thể.
+**Changing multiple things before comparing.** Adding a cache, rewriting SQL, and adding CPU together hides which change mattered. Isolate changes where possible.
 
-**So dữ liệu khác nhau.** Bản trước xử lý 1.000 bản ghi, bản sau chỉ xử lý 100 bản ghi thì kết quả không chứng minh mã mới nhanh hơn.
+**Comparing mismatched datasets.** If old handled 1,000 records and new handled 100, faster timings prove nothing.
 
-**Lấy thời gian chạy unit test làm benchmark.** Unit test dùng để kiểm tra hành vi; thời gian test còn bị ảnh hưởng fixture, JIT và framework. Dùng phép đo được thiết kế cho hiệu năng.
+**Treating unit test runtime as a benchmark.** Unit tests verify behavior; runtimes reflect fixtures, JIT, and test runners. Use dedicated performance measurements.
 
-**Chỉ tối ưu p50.** Nhóm request chậm có thể tệ hơn; cần xem p95/p99 và lỗi phù hợp với mục tiêu.
+**Optimizing only p50.** Slow requests can worsen while median improves; monitor p95/p99 and errors aligned with goals.
 
-**Chỉ đếm query hoặc dòng mã.** Query ít hơn có thể nặng hơn; mã ngắn hơn có thể dùng nhiều bộ nhớ hơn.
+**Counting only queries or lines of code.** Fewer queries can still be heavier; shorter code can allocate more memory.
 
-**Tắt validation, logging quan trọng hoặc cơ chế an toàn để “nhanh hơn”.** Nếu làm thay đổi hợp đồng và rủi ro, đó không phải so sánh tương đương.
+**Disabling validation, critical logging, or safeguards to go "faster".** Altering contracts and risk means the comparison is no longer equivalent.
 
-**Tăng cache không giới hạn.** Hit rate có thể tăng nhưng bộ nhớ, thời gian GC và rủi ro dữ liệu cũ cũng tăng. Cần quota/TTL/eviction phù hợp.
+**Growing caches without limits.** Hit rate may rise while memory, GC pauses, and staleness risks climb. Enforce quotas, TTLs, and eviction.
 
-**So thông lượng ở hai mức tải khác nhau.** Một hệ thống nhận 100 RPS và một hệ thống nhận 50 RPS không thể so trực tiếp độ trễ nếu không nêu rõ tải.
+**Comparing latency across mismatched loads.** A system serving 100 RPS and one serving 50 RPS cannot have latencies compared directly without stating load.
 
-**Bỏ qua chi phí tối ưu hóa trong mã nguồn.** Nếu lợi ích rất nhỏ còn code mới tạo thêm nhiều tầng, cấu hình và trạng thái, tổng chất lượng bảo trì có thể giảm.
+**Ignoring optimization cost in source code.** Tiny speedups adding extra layers, flags, and hidden state degrade long-term maintainability.
 
-**Tin chỉ số giả lập thay cho sản xuất.** Test và benchmark là bằng chứng quan trọng trong ngữ cảnh đã kiểm soát, nhưng không thể đại diện hoàn toàn cho mọi điều kiện thực tế.
+**Trusting synthetic numbers over production reality.** Controlled tests and benchmarks are essential evidence, yet cannot mirror every live condition.
 
-## 16. Mẫu báo cáo trước–sau cho một thay đổi
+## 16. Before–After Report Template for a Change
 
-Một báo cáo ngắn nhưng đủ kiểm chứng có thể theo cấu trúc:
+A concise yet verifiable report can follow this structure:
 
 ```text
-Vấn đề:
-  GET /orders p95 cao khi trả trang có nhiều đơn hàng.
+Problem:
+  GET /orders p95 is high when returning pages with many orders.
 
-Giả thuyết:
-  Repository gọi một truy vấn items cho mỗi order (N+1).
+Hypothesis:
+  The repository runs one items query per order (N+1).
 
-Thay đổi:
-  Tải items theo danh sách order IDs, nhóm kết quả theo orderId.
+Change:
+  Fetch items for the list of order IDs and group results by orderId.
 
-Điều kiện so sánh:
-  Commit A và B; cùng JDK, CPU/RAM, DB snapshot/index.
-  Cùng tỷ lệ trang, 40 RPS, warm-up 5 phút, đo 10 phút.
-  Mỗi phiên bản chạy 5 lần và lưu kết quả từng lần.
+Comparison conditions:
+  Commits A and B; identical JDK, CPU/RAM, DB snapshot/indexes.
+  Identical page mix, 40 RPS, 5-min warm-up, 10-min measurement.
+  Each version run 5 times with per-run results saved.
 
-Bằng chứng:
-  Query/request: A ... ; B ...
+Evidence:
+  Queries/request: A ... ; B ...
   p50/p95/p99: A ... ; B ...
-  Throughput/error: A ... ; B ...
+  Throughput/errors: A ... ; B ...
   DB CPU, allocation, GC: A ... ; B ...
 
-Kiểm tra tính đúng:
-  Test đơn hàng rỗng, nhiều item, thứ tự, quyền và lỗi DB.
-  Không phát hiện khác biệt kết quả ngoài thay đổi có chủ đích.
+Correctness checks:
+  Tests for empty orders, many items, ordering, permissions, and DB errors.
+  No output differences detected beyond intended behavior.
 
-Giới hạn:
-  Chưa kiểm tra tải lớn hơn ... hoặc cấu hình ...
-  Cần đo lại khi dữ liệu tăng gấp ...
+Limitations:
+  Untested above ... load or under ... configuration.
+  Re-measure when data grows by ...x.
 
-Quyết định:
-  Giữ/điều chỉnh/hoàn tác, kèm lý do và ngưỡng theo dõi.
+Decision:
+  Keep/adjust/revert, with rationale and monitoring thresholds.
 ```
 
-Chỉ điền số sau khi đã thực sự đo. Những dấu `...` trong mẫu là chỗ dành cho dữ liệu thực tế; không nên biến ví dụ giả định thành “bằng chứng” khi chưa có phép đo.
+Fill in numbers only after actually running measurements. The `...` placeholders represent real readings; never present hypothetical numbers as "evidence" without actual runs.
 
-Điểm mạnh của báo cáo là **khả năng tái hiện lập luận**. Người đọc biết thay đổi nào được đo, trên dữ liệu nào, hiệu quả ra sao và giới hạn của kết luận.
+A strong report enables **reproducible reasoning**. Readers know what changed, on which data, how effective it was, and where conclusions stop.
 
-## 17. Bài tập tình huống
+## 17. Scenario Exercises
 
-### Tình huống A: thay vòng lặp bằng parallel stream
+### Scenario A: Replacing a Loop with a Parallel Stream
 
-Một nhóm chuyển phép biến đổi danh sách sang `parallelStream()`. Trên máy phát triển với 10.000 phần tử, thời gian giảm từ 200 ms còn 120 ms. Nhưng khi chạy cùng nhiều request, CPU gần 100% và p99 tăng.
+A team switches a list transformation to `parallelStream()`. On a developer laptop with 10,000 items, runtime drops from 200 ms to 120 ms. Under concurrent requests, however, CPU hits nearly 100% and p99 rises.
 
-Hãy viết giả thuyết ban đầu, các chỉ số cần đo ở mức một thao tác và toàn hệ thống, cùng những điều kiện tải phải giữ cố định. Trong trường hợp nào nên giữ cách xử lý tuần tự?
+Write an initial hypothesis, metrics to capture at both operation and whole-system levels, and load conditions to hold fixed. When should sequential processing be kept?
 
-### Tình huống B: thêm cache cho bảng giá
+### Scenario B: Adding a Price Table Cache
 
-API tính giá gọi dịch vụ phụ thuộc mỗi lần. Sau khi thêm cache, p95 giảm, nhưng một số khách nhìn thấy giá cũ sau khi cập nhật. Nhóm muốn tuyên bố tối ưu hóa thành công.
+A pricing API calls a dependency on every request. After adding a cache, p95 drops, yet some customers see old prices after updates. The team wants to declare the optimization a success.
 
-Hãy xác định hành vi nghiệp vụ bị thay đổi, cách đo cache hit/miss, latency, RAM, stale data và kế hoạch kiểm tra độ mới dữ liệu. Khi nào cache phù hợp với hợp đồng giá?
+Identify the altered business behavior, how to measure cache hits/misses, latency, RAM, stale data, and a plan to test freshness. When does caching fit a pricing contract?
 
-### Tình huống C: giảm query nhờ batch
+### Scenario C: Cutting Queries with Batching
 
-API liệt kê đơn trước đây 101 query, bản sau còn 2. Ở trang 10 đơn, latency giảm rõ; ở trang 1.000 đơn, batch query trả lượng item rất lớn và GC tăng.
+An order-listing API previously ran 101 queries and now runs 2. On 10-order pages, latency drops clearly; on 1,000-order pages, the batch query returns massive item lists and GC rises.
 
-Hãy đề xuất tập workload để so sánh, giới hạn phân trang, chỉ số bộ nhớ và cách đọc kết quả theo từng loại trang. Nếu không thể nâng `pageSize` tùy ý, ranh giới này nên được thực thi ở đâu?
+Propose a comparison workload suite, pagination limits, memory metrics, and how to read results per page tier. If `pageSize` cannot grow arbitrarily, where should that boundary be enforced?
 
-### Tình huống D: tối ưu hàm tính thuế
+### Scenario D: Optimizing a Tax Function
 
-Profiler cho thấy hàm tính thuế chiếm 2% tổng CPU và 1% thời gian request. Nhóm dành một tuần viết lại thành phiên bản nhanh gấp ba trong JMH.
+A profiler shows the tax method uses 2% of total CPU and 1% of request time. The team spends a week rewriting it to run 3x faster in JMH.
 
-Hãy ước lượng mức ảnh hưởng tối đa lên request khi phần còn lại không đổi, rồi nêu những bằng chứng khác cần có để quyết định có đáng tăng độ phức tạp mã hay không.
+Estimate the maximum impact on request time if everything else stays constant, then list what additional evidence is needed to decide whether added code complexity is justified.
 
-### Tình huống E: truy vấn nhanh hơn nhưng database lỗi nhiều
+### Scenario E: Faster Reads, More Database Errors
 
-Sau khi tạo index, p95 truy vấn đọc giảm, nhưng thời gian ghi và số lần deadlock tăng vào giờ cao điểm. Hãy đánh giá thành công theo toàn bộ workload thay vì riêng truy vấn đọc, đề xuất các chỉ số trước–sau và điều kiện rollback.
+After adding an index, read query p95 drops, yet write durations and deadlocks rise at peak hours. Evaluate success across the whole workload rather than reads alone, proposing before–after metrics and rollback conditions.
 
-### Tình huống F: đo bằng hai môi trường khác nhau
+### Scenario F: Measuring in Two Different Environments
 
-Phiên bản A được đo trên máy 2 CPU với cơ sở dữ liệu chưa warm-up; B trên máy 8 CPU với buffer cache nóng. B nhanh hơn 70%.
+Version A was measured on a 2-CPU machine with a cold database; B ran on an 8-CPU machine with a warm buffer cache. B ran 70% faster.
 
-Hãy chỉ ra vì sao chưa thể quy kết chênh lệch cho thay đổi mã. Thiết kế lại thí nghiệm, ghi rõ yếu tố nào cần cố định và phép đo nào có thể kiểm tra giả thuyết.
+Explain why the difference cannot be attributed to the code change. Redesign the experiment, listing which factors to fix and what measurements test the hypothesis.
 
-Với mỗi tình huống, trả lời theo chuỗi: **mục tiêu → giả thuyết → baseline → điều kiện thử → bằng chứng trước/sau → tính đúng và đánh đổi → quyết định**.
+For each scenario, answer along: **goal → hypothesis → baseline → test conditions → before/after evidence → correctness & trade-offs → decision**.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-Đánh giá cải tiến hiệu năng bằng bằng chứng là một vòng lặp kỹ thuật có thể kiểm chứng:
+Evaluating performance improvements with evidence is a verifiable engineering loop:
 
-1. **Quan sát:** xác định người dùng hoặc thành phần nào đang gặp vấn đề, ở workload nào.
-2. **Giả thuyết:** nêu nguyên nhân có thể đo và kết quả kỳ vọng.
-3. **Baseline:** đo nhiều lần, ghi rõ môi trường, dữ liệu, tải và cách đo.
-4. **Thay đổi:** sửa đúng phần liên quan, giữ hành vi nghiệp vụ.
-5. **Đo lại:** dùng cùng phương pháp, xem cả latency, thông lượng, lỗi và tài nguyên.
-6. **Đánh giá:** phân biệt cải thiện với nhiễu, kiểm tra hồi quy và chi phí bảo trì.
-7. **Theo dõi:** xác minh trong điều kiện thực tế, lưu bằng chứng để quyết định sau này.
+1. **Observe:** identify which users or components face problems under which workload.
+2. **Hypothesize:** state a measurable cause and expected outcome.
+3. **Baseline:** measure multiple times, recording environment, data, load, and method.
+4. **Change:** modify only the relevant part while preserving business behavior.
+5. **Re-measure:** use the identical method, inspecting latency, throughput, errors, and resources.
+6. **Evaluate:** separate real gains from noise, checking regressions and maintenance cost.
+7. **Monitor:** verify in live conditions and archive evidence for future decisions.
 
-**Tối ưu hóa tốt là tối ưu hóa có thể giải thích và chứng minh được.** Mã nhanh hơn nhưng khó hiểu, thiếu kiểm chứng hoặc phá hành vi chưa chắc có chất lượng cao hơn. Bằng chứng trước và sau giúp nhóm giữ những cải tiến thực sự có ích, đồng thời tránh tối ưu vì cảm giác hoặc vì một phép đo thiếu kiểm soát.
+**A good optimization is one you can explain and prove.** Faster code that is obscure, unverified, or breaks behavior is rarely higher quality. Before-and-after evidence helps teams keep genuinely valuable improvements while avoiding optimizations driven by gut feel or uncontrolled numbers.

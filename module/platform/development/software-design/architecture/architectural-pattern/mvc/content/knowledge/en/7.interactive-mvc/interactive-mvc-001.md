@@ -1,145 +1,145 @@
-# Đặc điểm MVC trong giao diện tương tác chạy dài
+# Characteristics of MVC in Long-Lived Interactive UIs
 
-Một trang web truyền thống thường gửi request lên máy chủ rồi nhận về một trang HTML mới. Sau mỗi lần điều hướng, trình duyệt tải trang và người dùng tiếp tục thao tác. Với giao diện tương tác chạy dài, trang hoặc màn hình có thể được giữ nguyên trong suốt một phiên làm việc: người dùng lọc danh sách, mở chi tiết, sửa dữ liệu, nhận thông báo và chuyển giữa các khu vực mà không tải lại toàn bộ trang.
+A traditional web page typically sends a request to the server and receives a new HTML page in return. After each navigation, the browser loads the page and the user continues interacting. With a long-lived interactive UI, the page or screen can remain mounted throughout a session: the user filters a list, opens details, edits data, receives notifications, and switches between areas without reloading the entire page.
 
-Ví dụ, trên màn hình quản lý công việc, người dùng có thể tìm kiếm theo thời gian thực, đánh dấu một công việc đã hoàn thành, mở hộp thoại chỉnh sửa rồi quay lại danh sách. Giao diện cần phản hồi ngay với từng thao tác, đồng bộ dữ liệu với máy chủ và duy trì trạng thái hợp lý trong suốt thời gian màn hình hoạt động.
+For example, on a task management screen, the user can search in real time, mark a task as completed, open an edit dialog, and then return to the list. The interface needs to respond immediately to each action, synchronize data with the server, and maintain a valid state for as long as the screen is active.
 
-Mô hình **Model–View–Controller (MVC)** vẫn giúp phân tách trạng thái, trình bày và xử lý tương tác trong loại giao diện này. Điểm khác biệt là luồng xử lý diễn ra nhiều lần trong vòng đời của cùng một màn hình. View thường được cập nhật từng phần; Controller tiếp nhận các sự kiện liên tục; Model giữ trạng thái đang hiển thị và phối hợp đồng bộ với dữ liệu phía máy chủ.
+The **Model–View–Controller (MVC)** pattern still helps separate state, presentation, and interaction handling in this kind of interface. The difference is that the processing flow happens repeatedly within the lifecycle of the same screen. The View is usually updated partially; the Controller receives continuous events; the Model holds the currently displayed state and coordinates synchronization with server-side data.
 
-## 1. Giao diện tương tác chạy dài là gì?
+## 1. What Is a Long-Lived Interactive UI?
 
-Trong bài học này, “chạy dài” mô tả một giao diện được khởi tạo một lần rồi tồn tại qua nhiều lượt tương tác, chẳng hạn một trang ứng dụng đơn trang (Single Page Application – SPA), màn hình quản trị hoặc giao diện desktop. Nó không có nghĩa một request HTTP chạy mãi hoặc một tác vụ máy chủ không bao giờ kết thúc.
+In this lesson, “long-lived” describes an interface initialized once and persisting across many interaction turns, such as a Single Page Application (SPA) screen, an admin dashboard, or a desktop UI. It does not mean an HTTP request that runs forever or a server task that never finishes.
 
-Một giao diện chạy dài thường có các đặc điểm:
+A long-lived interface typically has the following characteristics:
 
-- **Nhiều sự kiện liên tiếp:** nhấn nút, nhập liệu, chọn bộ lọc, kéo thả, chuyển tab hoặc mở hộp thoại.
-- **Cập nhật một phần:** chỉ danh sách, badge, biểu mẫu hoặc vùng thông báo cần thay đổi được kết xuất lại.
-- **Trạng thái tồn tại qua nhiều thao tác:** bộ lọc, lựa chọn hiện tại, dữ liệu đã tải và trạng thái chỉnh sửa có thể được giữ trong bộ nhớ giao diện.
-- **Xử lý bất đồng bộ:** dữ liệu được tải hoặc lưu qua HTTP request, WebSocket hay một nguồn sự kiện khác trong khi người dùng vẫn có thể tương tác.
-- **Có vòng đời rõ ràng:** màn hình được mount, hoạt động, có thể tạm ẩn, chuyển route rồi unmount; các listener và subscription cần được quản lý tương ứng.
+- **Continuous stream of events:** button clicks, text input, filter selection, drag-and-drop, switching tabs, or opening dialogs.
+- **Partial updates:** only the list, badge, form, or notification area that needs to change is re-rendered.
+- **State persisting across operations:** filters, current selection, loaded data, and editing state can be kept in UI memory.
+- **Asynchronous processing:** data is loaded or saved via HTTP requests, WebSockets, or another event source while the user can still interact.
+- **Explicit lifecycle:** the screen is mounted, active, possibly temporarily hidden, switched to another route, and then unmounted; listeners and subscriptions must be managed accordingly.
 
-So sánh hai cách tương tác:
+Comparison of the two interaction styles:
 
-| Khía cạnh | Trang kết xuất theo request | Giao diện tương tác chạy dài |
+| Aspect | Request-Rendered Page | Long-Lived Interactive UI |
 |---|---|---|
-| Nhịp xử lý | Request thường dẫn đến một response trang | Một màn hình xử lý nhiều sự kiện trong suốt vòng đời |
-| Cập nhật giao diện | Thường thay thế toàn bộ tài liệu | Thường cập nhật vùng hoặc component liên quan |
-| Trạng thái phía client | Chủ yếu nằm trong URL, form hoặc session phía máy chủ | Có thêm state trong bộ nhớ giao diện hoặc store |
-| Giao tiếp máy chủ | Thường gắn với điều hướng trang | Có thể dùng fetch/XHR, WebSocket hoặc cơ chế bất đồng bộ khác |
-| Vấn đề cần quan tâm | Điều hướng, validation và PRG | Đồng bộ state, request đến sai thứ tự, vòng đời listener và cập nhật đồng thời |
+| Processing cadence | A request usually leads to one page response | One screen handles many events throughout its lifecycle |
+| UI updates | Usually replaces the entire document | Usually updates the relevant region or component |
+| Client-side state | Mostly lives in URL, form, or server-side session | Also includes state in UI memory or a store |
+| Server communication | Usually tied to page navigation | Can use fetch/XHR, WebSocket, or other async mechanisms |
+| Key concerns | Navigation, validation, and PRG | State synchronization, out-of-order requests, listener lifecycle, and concurrent updates |
 
-Hai kiểu có thể cùng tồn tại trong một ứng dụng. Một trang kết xuất phía máy chủ vẫn có thể dùng JavaScript để cập nhật một phần; một SPA vẫn có thể điều hướng URL và tải lại trang khi cần.
+Both styles can coexist in the same application. A server-rendered page can still use JavaScript for partial updates; an SPA can still navigate URLs and reload the page when needed.
 
-## 2. Ba vai trò MVC trong màn hình tương tác
+## 2. The Three MVC Roles in an Interactive Screen
 
-### Model: giữ trạng thái và dữ liệu có ý nghĩa
+### Model: holding meaningful state and data
 
-Model đại diện cho dữ liệu và trạng thái mà giao diện cần làm việc. Trong giao diện tương tác, Model thường có cả dữ liệu miền được tải từ máy chủ và trạng thái trình bày tạm thời.
+The Model represents the data and state that the UI needs to work with. In an interactive UI, the Model often holds both domain data loaded from the server and temporary presentation state.
 
-Ví dụ màn hình công việc có thể giữ:
+For example, a task screen might hold:
 
-- Danh sách công việc và thông tin của từng công việc.
-- Bộ lọc tìm kiếm, trạng thái đang chọn và trang hiện tại.
-- Trạng thái tải dữ liệu, lỗi và thông báo.
-- Danh sách ID đang được lưu hoặc xử lý.
-- Dữ liệu biểu mẫu chưa gửi và trạng thái chỉnh sửa.
+- The list of tasks and each task's details.
+- Search filter, selected status, and current page.
+- Data loading status, errors, and notifications.
+- List of IDs currently being saved or processed.
+- Unsubmitted form data and editing state.
 
-Model có thể cung cấp các thao tác như thay thế danh sách, cập nhật một công việc, đặt trạng thái tải hoặc đăng ký người quan sát. Model không nên phụ thuộc vào DOM, CSS selector hay chi tiết của một template cụ thể.
+The Model can expose operations such as replacing the list, updating a task, setting loading status, or registering observers. The Model should not depend on the DOM, CSS selectors, or details of a specific template.
 
-Trong thiết kế lớn, nên phân biệt **Domain Model** với **UI state**. Domain Model biểu diễn ý nghĩa và quy tắc nghiệp vụ; UI state lưu các trạng thái tạm thời như tab đang mở, từ khóa tìm kiếm hoặc spinner đang hiển thị. Chúng có thể được chứa trong cùng một store nhỏ, nhưng không nên nhầm UI state với dữ liệu nghiệp vụ đã được máy chủ xác nhận.
+In larger designs, **Domain Model** should be distinguished from **UI state**. The Domain Model expresses business meaning and rules; UI state stores temporary states such as the active tab, search keyword, or visible spinner. They may live inside the same small store, but UI state must not be confused with business data confirmed by the server.
 
-### View: hiển thị state và phát sinh sự kiện
+### View: displaying state and emitting events
 
-View kết xuất trạng thái hiện tại thành giao diện và cung cấp các điều khiển cho người dùng. Khi người dùng nhập từ khóa hoặc nhấn nút, View phát sinh sự kiện để Controller xử lý.
+The View renders the current state into the UI and provides controls for the user. When the user types a keyword or clicks a button, the View emits events for the Controller to handle.
 
-View nên tập trung vào:
+The View should focus on:
 
-- Hiển thị dữ liệu và các trạng thái như loading, empty, success, error.
-- Gắn điều khiển với hành động có tên rõ ràng.
-- Cung cấp phản hồi trực quan và khả năng truy cập.
-- Kết xuất lại phần cần thiết khi state thay đổi.
+- Displaying data and states such as loading, empty, success, and error.
+- Binding controls to clearly named actions.
+- Providing visual feedback and accessibility.
+- Re-rendering the necessary parts when state changes.
 
-View không nên tự quyết định một thao tác có hợp lệ theo nghiệp vụ hay người dùng có quyền thực hiện hay không. Nó có thể vô hiệu hóa nút khi request đang chạy để tránh thao tác lặp, nhưng máy chủ vẫn phải xác minh quyền và trạng thái.
+The View should not decide on its own whether an operation is valid according to business rules or whether the user is authorized to perform it. It may disable a button while a request is running to prevent duplicate clicks, but the server must still verify permissions and state.
 
-### Controller: xử lý sự kiện và điều phối hành động
+### Controller: handling events and coordinating actions
 
-Controller nhận sự kiện từ View, đọc dữ liệu cần thiết, gọi Model hoặc Application Service, rồi quyết định phản hồi tiếp theo. Trong giao diện chạy dài, Controller thường tồn tại trong suốt vòng đời màn hình và xử lý nhiều sự kiện khác nhau.
+The Controller receives events from the View, reads the necessary data, calls the Model or Application Service, and decides what response comes next. In a long-lived UI, the Controller usually exists throughout the screen lifecycle and handles many different events.
 
-Controller có thể:
+The Controller can:
 
-- Xử lý sự kiện tìm kiếm, chọn bộ lọc, phân trang và mở chi tiết.
-- Kiểm tra dữ liệu đầu vào ở phía giao diện để phản hồi sớm.
-- Gọi API để tải, tạo, cập nhật hoặc xóa dữ liệu.
-- Quản lý trạng thái pending, lỗi và kết quả của thao tác bất đồng bộ.
-- Điều phối điều hướng, xác nhận rời trang hoặc đồng bộ state sau khi server trả kết quả.
+- Handle search, filter selection, pagination, and opening details.
+- Validate input on the UI side for early feedback.
+- Call APIs to load, create, update, or delete data.
+- Manage pending state, errors, and results of asynchronous operations.
+- Coordinate navigation, leave-page confirmation, or state synchronization after the server returns a result.
 
-Controller không nên chứa markup, thao tác DOM rải rác hoặc toàn bộ quy tắc nghiệp vụ. Nó điều phối sự kiện; Model hoặc lớp nghiệp vụ chịu trách nhiệm bảo vệ trạng thái đúng.
+The Controller should not contain markup, scattered DOM manipulation, or the entirety of business rules. It coordinates events; the Model or business layer is responsible for protecting valid state.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> V[View]
-    V -->|Sự kiện| C[Controller]
-    C -->|Lệnh / truy vấn| M[Model]
-    M -->|State thay đổi| V
+    U[User] --> V[View]
+    V -->|Events| C[Controller]
+    C -->|Commands / queries| M[Model]
+    M -->|State changed| V
     C -->|HTTP request| S[Server API]
-    S -->|Kết quả / lỗi| C
-    C -->|Cập nhật Model| M
+    S -->|Result / error| C
+    C -->|Update Model| M
 ```
 
-Sơ đồ mô tả một biến thể MVC hướng sự kiện. Ở một số triển khai, Model chủ động thông báo cho View qua observer hoặc subscription. Ở biến thể khác, Controller yêu cầu View kết xuất lại sau khi cập nhật Model. Không có một cơ chế thông báo duy nhất bắt buộc cho mọi MVC; điều quan trọng là luồng thay đổi state có thể theo dõi và kiểm thử.
+The diagram illustrates an event-driven MVC variant. In some implementations, the Model actively notifies the View via observers or subscriptions. In another variant, the Controller instructs the View to re-render after updating the Model. There is no single notification mechanism mandated for all MVC; what matters is that the state change flow is traceable and testable.
 
-## 3. Vòng đời của một màn hình tương tác
+## 3. Lifecycle of an Interactive Screen
 
-Một màn hình chạy dài có nhiều giai đoạn. Nếu không xác định vòng đời, ứng dụng dễ đăng ký listener nhiều lần, giữ dữ liệu cũ hoặc tiếp tục cập nhật một View đã bị tháo khỏi giao diện.
+A long-lived screen goes through multiple phases. Without defining the lifecycle, an application easily registers listeners multiple times, holds stale data, or continues updating a View that has already been removed from the UI.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Created
-    Created --> Mounted: Gắn View và đăng ký sự kiện
-    Mounted --> Active: Tải dữ liệu ban đầu
-    Active --> Active: Nhận sự kiện và cập nhật state
-    Active --> Suspended: Tạm ẩn hoặc chuyển khu vực
-    Suspended --> Active: Quay lại màn hình
-    Active --> Disposed: Rời màn hình
-    Suspended --> Disposed: Hủy màn hình
-    Disposed --> [*]: Giải phóng listener và tài nguyên
+    Created --> Mounted: Attach View and register events
+    Mounted --> Active: Load initial data
+    Active --> Active: Receive events and update state
+    Active --> Suspended: Temporarily hide or switch area
+    Suspended --> Active: Return to screen
+    Active --> Disposed: Leave screen
+    Suspended --> Disposed: Destroy screen
+    Disposed --> [*]: Release listeners and resources
 ```
 
-Các giai đoạn thường gặp:
+Common phases:
 
-1. **Khởi tạo:** tạo Model, Controller và View; xác định state ban đầu.
-2. **Mount:** gắn View vào DOM hoặc vùng hiển thị; đăng ký event listener và subscription.
-3. **Tải dữ liệu:** Controller gọi API hoặc truy vấn Model để lấy dữ liệu ban đầu.
-4. **Hoạt động:** người dùng tạo sự kiện; Controller xử lý; Model thay đổi; View phản ánh state mới.
-5. **Tạm dừng hoặc ẩn:** màn hình có thể giữ state để người dùng quay lại, tùy chính sách của ứng dụng.
-6. **Unmount / dispose:** hủy subscription, event listener, timer và request không còn cần thiết; giải phóng tài nguyên.
+1. **Creation:** create the Model, Controller, and View; establish initial state.
+2. **Mount:** attach the View to the DOM or display container; register event listeners and subscriptions.
+3. **Data loading:** the Controller calls an API or queries the Model to fetch initial data.
+4. **Active:** the user generates events; the Controller handles them; the Model changes; the View reflects the new state.
+5. **Suspended or hidden:** the screen may retain state so the user can return, depending on application policy.
+6. **Unmount / dispose:** cancel subscriptions, event listeners, timers, and requests that are no longer needed; release resources.
 
-Không phải framework nào cũng dùng tên `mount` hoặc `dispose`, nhưng trách nhiệm quản lý vòng đời vẫn tồn tại. Một component bị tháo khỏi giao diện không nên tiếp tục cập nhật DOM hoặc giữ tham chiếu khiến bộ nhớ không được giải phóng.
+Not every framework uses the names `mount` or `dispose`, but the responsibility of lifecycle management still exists. A component removed from the UI should not keep updating the DOM or holding references that prevent memory from being freed.
 
-## 4. Phân loại state trong giao diện chạy dài
+## 4. Classifying State in Long-Lived UIs
 
-Tách các loại state giúp xác định dữ liệu nào được lưu lâu, dữ liệu nào có thể khôi phục và dữ liệu nào phải lấy lại từ máy chủ.
+Separating types of state helps determine which data is persisted long-term, which can be restored, and which must be fetched again from the server.
 
-| Loại state | Ví dụ | Vị trí hoặc cách quản lý thường gặp |
+| State Type | Examples | Typical Location or Management |
 |---|---|---|
-| Domain state | Tiêu đề, người phụ trách, trạng thái công việc | Server là nguồn dữ liệu có thẩm quyền; client giữ bản sao/cache |
-| UI state | Tab đang mở, bộ lọc đang chọn, panel đang đóng/mở | Model hoặc store của màn hình |
-| Form state | Nội dung chưa lưu, lỗi validation cục bộ, trường đang focus | Form model hoặc state riêng của component |
-| Request state | Đang tải, đang lưu, lỗi mạng, request đang chờ | Controller phối hợp với Model/store |
-| Navigation state | Route, ID tài nguyên, bộ lọc có thể chia sẻ | URL/history và router |
-| Session state | Người dùng hiện tại, quyền đã được xác thực, thông tin phiên | Cơ chế xác thực phía máy chủ và client theo thiết kế bảo mật |
+| Domain state | Task title, assignee, task status | The server is the authoritative source; the client holds a copy/cache |
+| UI state | Active tab, selected filter, open/closed panel | Screen Model or store |
+| Form state | Unsaved input, local validation errors, focused field | Form model or component-local state |
+| Request state | Loading, saving, network error, pending requests | Controller coordinating with Model/store |
+| Navigation state | Route, resource ID, shareable filters | URL/history and router |
+| Session state | Current user, authenticated permissions, session info | Server-side and client-side authentication mechanisms per security design |
 
-Không phải mọi state đều cần đưa vào một global store. State chỉ dùng trong một biểu mẫu có thể ở ngay component biểu mẫu. Bộ lọc cần giữ khi chuyển giữa các trang có thể nằm trong route hoặc store cấp màn hình. Dữ liệu nhạy cảm không nên được lưu tùy tiện trong URL hoặc bộ nhớ phía client.
+Not every piece of state belongs in a global store. State used only inside a form can live right in the form component. Filters that need to be preserved across page transitions can live in the route or a screen-level store. Sensitive data must not be stored arbitrarily in the URL or client-side memory.
 
-Một nguyên tắc hữu ích là xác định **nguồn có thẩm quyền** cho từng dữ liệu. Ví dụ, trạng thái hoàn thành của công việc do server xác nhận; tab đang mở chỉ là lựa chọn trình bày của người dùng. Client có thể dự đoán kết quả để giao diện phản hồi nhanh, nhưng phải xử lý trường hợp server từ chối hoặc trả về trạng thái khác.
+A useful principle is to identify the **authoritative source** for each piece of data. For example, a task's completion status is confirmed by the server; the active tab is merely a presentation choice by the user. The client may predict the outcome for a fast-responding UI, but it must handle cases where the server rejects or returns a different state.
 
-## 5. Ví dụ: màn hình danh sách công việc
+## 5. Example: Task List Screen
 
-Giả sử màn hình có danh sách công việc, ô tìm kiếm và nút **Hoàn thành**. Khi mở màn hình, ứng dụng tải dữ liệu. Khi nhập từ khóa, danh sách được lọc. Khi nhấn Hoàn thành, giao diện hiển thị trạng thái đang xử lý, gửi request tới server rồi cập nhật dữ liệu theo kết quả.
+Suppose a screen has a task list, a search box, and a **Complete** button. When the screen opens, the application loads data. When typing a keyword, the list is filtered. When clicking Complete, the UI shows a processing state, sends a request to the server, and then updates the data according to the result.
 
-### Model giữ state và thông báo thay đổi
+### Model holding state and notifying changes
 
-Ví dụ JavaScript rút gọn:
+Abbreviated JavaScript example:
 
 ```javascript
 class TaskModel {
@@ -205,11 +205,11 @@ class TaskModel {
 }
 ```
 
-`TaskModel` giữ state trong bộ nhớ và thông báo cho listener sau mỗi lần cập nhật. `getSnapshot()` trả bản sao các collection để View không vô tình thay đổi trực tiếp state nội bộ. Đây là một cách triển khai observer đơn giản; ứng dụng có thể dùng store hoặc thư viện reactive thay cho mã tự viết.
+`TaskModel` holds state in memory and notifies listeners after each update. `getSnapshot()` returns copies of collections so the View does not accidentally mutate internal state directly. This is a simple observer implementation; an application can use a store or reactive library instead of hand-written code.
 
-### Controller xử lý sự kiện và request bất đồng bộ
+### Controller handling events and asynchronous requests
 
-Controller gọi API, đặt trạng thái pending và cập nhật Model khi có kết quả:
+The Controller calls the API, sets pending state, and updates the Model when the result arrives:
 
 ```javascript
 class TaskController {
@@ -227,7 +227,7 @@ class TaskController {
             this.model.setTasks(tasks);
             this.model.setLoadStatus(tasks.length ? "success" : "empty");
         } catch (error) {
-            this.model.setError("Không thể tải danh sách công việc.");
+            this.model.setError("Unable to load task list.");
             this.model.setLoadStatus("error");
         }
     }
@@ -242,7 +242,7 @@ class TaskController {
             const updatedTask = await this.taskApi.complete(taskId);
             this.model.replaceTask(updatedTask);
         } catch (error) {
-            this.model.setError("Không thể hoàn thành công việc. Hãy thử lại.");
+            this.model.setError("Unable to complete task. Please try again.");
         } finally {
             this.model.setPending(taskId, false);
         }
@@ -250,18 +250,18 @@ class TaskController {
 }
 ```
 
-Controller không tự sửa DOM. Nó thay đổi Model để View nhận thông báo và kết xuất lại. Khi request thất bại, Model giữ dữ liệu trước đó và cung cấp lỗi để View hiển thị. Ví dụ này dùng cách chờ server xác nhận rồi mới cập nhật trạng thái công việc; phần pending chỉ thể hiện thao tác đang chạy.
+The Controller does not modify the DOM itself. It mutates the Model so the View receives notifications and re-renders. When a request fails, the Model preserves previous data and provides an error for the View to display. This example waits for server confirmation before updating the task status; the pending state only indicates that the operation is in flight.
 
-### View hiển thị state và chuyển sự kiện cho Controller
+### View displaying state and forwarding events to the Controller
 
-View có thể đăng ký một listener khi được mount và dùng event delegation để xử lý các nút được tạo lại trong quá trình kết xuất:
+The View can register one listener when mounted and use event delegation to handle buttons recreated during rendering:
 
-Markup tối thiểu mà `TaskView` sử dụng:
+Minimal markup used by `TaskView`:
 
 ```html
 <section id="task-screen">
     <p data-error role="alert"></p>
-    <section data-task-list aria-label="Danh sách công việc"></section>
+    <section data-task-list aria-label="Task list"></section>
 </section>
 ```
 
@@ -301,8 +301,8 @@ class TaskView {
             button.dataset.action = "complete";
             button.dataset.taskId = String(task.id);
             button.textContent = state.pendingTaskIds.has(String(task.id))
-                ? "Đang lưu..."
-                : "Hoàn thành";
+                ? "Saving..."
+                : "Complete";
             button.disabled = state.pendingTaskIds.has(String(task.id));
 
             item.append(title, button);
@@ -320,15 +320,15 @@ class TaskView {
 }
 ```
 
-Ví dụ tập trung vào luồng MVC nên lược bỏ phần hiển thị loading, empty và thông báo thành công. `textContent` được dùng để đưa dữ liệu vào DOM dưới dạng văn bản; không nên nối dữ liệu người dùng vào HTML thô. Trong ứng dụng thực tế, cần giữ nguyên các vùng DOM không cần cập nhật để tránh mất focus, vị trí con trỏ hoặc state nội bộ của component.
+The example focuses on the MVC flow, so it omits displaying loading, empty, and success messages. `textContent` is used to insert data into the DOM as text; user data should not be concatenated into raw HTML. In real applications, DOM regions that do not need updating should be preserved to avoid losing focus, cursor position, or internal component state.
 
-`mount()` đăng ký listener và subscription đúng một lần cho vòng đời View. `unmount()` gỡ cả hai. Nếu màn hình còn timer, WebSocket hoặc request đang chạy, cần giải phóng chúng trong cùng bước dọn dẹp.
+`mount()` registers the listener and subscription exactly once for the View's lifecycle. `unmount()` removes both. If the screen also has timers, WebSockets, or running requests, they must be released in the same cleanup step.
 
-## 6. Cập nhật bất đồng bộ và thứ tự phản hồi
+## 6. Asynchronous Updates and Response Ordering
 
-Trong giao diện tương tác, request có thể hoàn thành theo thứ tự khác với thứ tự người dùng gửi. Ví dụ, người dùng gõ `ma`, rồi nhanh chóng gõ tiếp `may`. Request tìm kiếm thứ hai có thể trả về trước request thứ nhất. Nếu ứng dụng áp dụng kết quả cũ sau cùng, danh sách sẽ hiển thị kết quả không còn khớp với từ khóa hiện tại.
+In an interactive UI, requests can complete in a different order from the order the user sent them. For example, the user types `ma`, then quickly types `may`. The second search request may return before the first request. If the application applies the older result last, the list will display results that no longer match the current keyword.
 
-Đây là **race condition** ở phía giao diện. Có thể giải quyết bằng số thứ tự request hoặc hủy request cũ:
+This is a client-side **race condition**. It can be solved using request sequence numbers or canceling the older request:
 
 ```javascript
 class TaskSearchController {
@@ -358,158 +358,158 @@ class TaskSearchController {
         } catch (error) {
             if (error.name === "AbortError") return;
             if (version !== this.searchVersion) return;
-            this.model.setError("Tìm kiếm không thành công.");
+            this.model.setError("Search failed.");
             this.model.setLoadStatus("error");
         }
     }
 }
 ```
 
-Số phiên bản bảo đảm chỉ kết quả của lần tìm kiếm mới nhất được áp dụng. `AbortController` yêu cầu trình duyệt hủy request cũ; việc hủy ở client không bảo đảm máy chủ đã dừng xử lý nếu request đã đến server. Vì vậy, với thao tác thay đổi dữ liệu, vẫn cần quy tắc nghiệp vụ và cơ chế kiểm soát ở phía máy chủ.
+The version number ensures that only the result of the latest search is applied. `AbortController` asks the browser to cancel the old request; canceling on the client does not guarantee the server has stopped processing if the request already reached the server. Therefore, for operations that mutate data, business rules and server-side controls are still necessary.
 
-Với tìm kiếm theo từng ký tự, có thể thêm **debounce** để chỉ gửi request sau khi người dùng ngừng nhập một khoảng ngắn. Debounce giảm số request, còn kiểm tra phiên bản hoặc hủy request giải quyết việc phản hồi đến sai thứ tự; hai kỹ thuật có mục đích khác nhau.
+For search-as-you-type, **debounce** can be added to send requests only after the user pauses typing briefly. Debounce reduces the number of requests, while version checking or request cancellation solves out-of-order responses; the two techniques serve different purposes.
 
-## 7. Đồng bộ state giữa client và server
+## 7. Synchronizing State Between Client and Server
 
-Giao diện chạy dài thường giữ một bản sao dữ liệu trên client để phản hồi nhanh. Bản sao này có thể cũ do người dùng khác cập nhật, do request trước thất bại hoặc do mạng bị ngắt.
+Long-lived UIs often keep a copy of data on the client for fast responsiveness. This copy can become stale because another user updated it, a previous request failed, or the network disconnected.
 
-Một luồng đồng bộ cơ bản:
+A basic synchronization flow:
 
-1. Client gửi command hoặc query đến API.
-2. Server xác thực, kiểm tra quyền và thực hiện quy tắc nghiệp vụ.
-3. Server trả dữ liệu mới hoặc lỗi có cấu trúc.
-4. Controller cập nhật Model phía client theo kết quả.
-5. View kết xuất state mới và thông báo phù hợp.
+1. The client sends a command or query to the API.
+2. The server authenticates, checks permissions, and executes business rules.
+3. The server returns new data or a structured error.
+4. The Controller updates the client-side Model according to the result.
+5. The View renders the new state and appropriate notifications.
 
-Server vẫn là nguồn có thẩm quyền đối với dữ liệu nghiệp vụ được lưu trữ. Client không được coi một thay đổi cục bộ là đã thành công chỉ vì View đã hiển thị trạng thái mới.
+The server remains the authoritative source for persisted business data. The client must not treat a local change as succeeded merely because the View already displayed the new state.
 
-### Chờ xác nhận rồi cập nhật
+### Wait for confirmation before updating
 
-Ví dụ `completeTask` ở phần trước giữ trạng thái công việc cho đến khi API trả kết quả. Cách này đơn giản và phù hợp khi thao tác không cần cảm giác phản hồi tức thì. Có thể hiển thị trạng thái pending trên nút để người dùng biết request đang chạy.
+The `completeTask` example earlier holds the task status until the API returns a result. This approach is simple and suitable when an operation does not require an instant-feedback feel. A pending state can be shown on the button so the user knows the request is running.
 
 ### Optimistic UI
 
-Với thao tác đơn giản, ứng dụng có thể cập nhật giao diện ngay trước khi server xác nhận. Đây là **optimistic update**. Nếu server chấp nhận, client đồng bộ lại bằng response mới nhất. Nếu server từ chối, client khôi phục state trước đó hoặc tải lại dữ liệu chuẩn.
+For simple operations, the application can update the UI immediately before server confirmation. This is an **optimistic update**. If the server accepts it, the client reconciles with the latest response. If the server rejects it, the client rolls back to the previous state or reloads authoritative data.
 
-Quy trình cần có:
+The process needs to:
 
-- Lưu đủ state trước thay đổi để có thể rollback.
-- Đánh dấu thao tác đang chờ và ngăn gửi lặp không chủ ý.
-- Áp dụng response server để đồng bộ dữ liệu cuối cùng.
-- Khi lỗi, khôi phục state và hiển thị thông báo có thể hành động.
-- Nếu nhiều thay đổi đồng thời, tránh rollback một thao tác làm mất kết quả của thao tác mới hơn.
+- Save enough pre-change state to allow rollback.
+- Mark the operation as pending and prevent unintended duplicate submissions.
+- Apply the server response to synchronize the final data.
+- On error, restore the state and display an actionable message.
+- If multiple changes happen concurrently, avoid letting one rollback overwrite the result of a newer operation.
 
-Không nên dùng optimistic UI cho mọi thao tác. Những thao tác thanh toán, phân quyền, xóa dữ liệu quan trọng hoặc có tác động khó đảo ngược thường cần xác nhận rõ ràng và xử lý thận trọng hơn.
+Optimistic UI should not be used for every operation. Payments, permission assignments, deleting critical data, or actions with hard-to-reverse effects usually require explicit confirmation and more cautious handling.
 
-### Xung đột do nhiều người cùng cập nhật
+### Conflicts from concurrent updates by multiple users
 
-Hai người dùng có thể cùng mở một công việc và sửa gần như đồng thời. Client A cập nhật trước; client B gửi bản dữ liệu cũ sau đó. Nếu server ghi đè mà không kiểm tra phiên bản, thay đổi của A có thể bị mất.
+Two users can open the same task and edit it almost simultaneously. Client A updates first; client B sends an outdated version afterward. If the server overwrites without checking versions, A's changes can be lost.
 
-Một cách phổ biến là optimistic locking. Server lưu trường version; client gửi version đang có; server chỉ cập nhật nếu version vẫn khớp. Nếu đã có thay đổi mới, server trả xung đột như `409 Conflict` hoặc status theo hợp đồng API. Controller phía client có thể yêu cầu tải lại dữ liệu và cho người dùng quyết định cách xử lý.
+A common approach is optimistic locking. The server stores a version field; the client sends the version it currently holds; the server only updates if the version still matches. If newer changes exist, the server returns a conflict such as `409 Conflict` or a status defined by the API contract. The client-side Controller can prompt a data reload and let the user decide how to proceed.
 
-## 8. Điều hướng trong giao diện chạy dài
+## 8. Navigation in Long-Lived UIs
 
-Giao diện không tải lại toàn bộ trang vẫn cần điều hướng rõ ràng. Router phía client có thể ánh xạ URL tới màn hình hoặc trạng thái hiển thị. URL nên phản ánh những phần state mà người dùng cần bookmark, chia sẻ hoặc khôi phục khi refresh, chẳng hạn mã tài nguyên, bộ lọc và trang hiện tại.
+An interface that does not reload the full page still needs clear navigation. A client-side router can map URLs to screens or display states. The URL should reflect the parts of state that users need to bookmark, share, or restore on refresh, such as resource IDs, filters, and current page.
 
-Không phải mọi state đều cần ghi vào URL. Trạng thái đang mở hộp thoại, trường đang focus hoặc nội dung chưa lưu thường chỉ tồn tại trong màn hình. Hãy chọn nơi lưu state theo vòng đời và nhu cầu khôi phục của nó.
+Not all state needs to be written into the URL. Whether a dialog is open, which field is focused, or unsaved content usually belongs only inside the screen. Choose where to store state based on its lifecycle and restoration needs.
 
-Khi chuyển route:
+When switching routes:
 
-- Xác định phần state cần giữ, phần state cần tải mới và phần cần xóa.
-- Hủy hoặc bỏ qua response của request thuộc màn hình cũ khi không còn phù hợp.
-- Gỡ listener và subscription của View cũ.
-- Kiểm tra quyền truy cập ở server cho tài nguyên của route mới.
-- Hỗ trợ nút Back/Forward và URL có thể tải trực tiếp.
+- Determine which state to keep, which to reload, and which to clear.
+- Cancel or ignore responses from requests belonging to the old screen when they are no longer relevant.
+- Remove listeners and subscriptions of the old View.
+- Verify access permissions on the server for the new route's resources.
+- Support Back/Forward buttons and directly loadable URLs.
 
-## 9. Vòng đời sự kiện và tránh rò rỉ tài nguyên
+## 9. Event Lifecycle and Avoiding Resource Leaks
 
-Một màn hình hoạt động lâu có thể tạo nhiều listener, timer và subscription. Nếu mỗi lần render lại đều đăng ký thêm listener mà không gỡ listener cũ, một lần nhấn nút có thể kích hoạt nhiều handler. Nếu component đã unmount nhưng subscription còn tồn tại, Model vẫn giữ tham chiếu đến View và có thể gây rò rỉ bộ nhớ.
+A long-running screen can create many listeners, timers, and subscriptions. If every re-render registers an additional listener without removing the old one, a single button click can trigger multiple handlers. If a component has unmounted but its subscription remains alive, the Model still holds a reference to the View and can cause a memory leak.
 
-Các nguyên tắc nên áp dụng:
+Principles to apply:
 
-- Đăng ký listener ở một điểm rõ ràng trong lifecycle, không đăng ký lặp lại trong mỗi lần render.
-- Dùng event delegation khi danh sách phần tử thay đổi thường xuyên.
-- Lưu hàm unsubscribe và gọi khi View bị tháo khỏi màn hình.
-- Hủy timer, interval, observer, WebSocket subscription hoặc request không còn cần thiết.
-- Không cập nhật DOM sau khi component đã dispose.
-- Tránh tạo subscription toàn cục cho dữ liệu chỉ cần trong một màn hình.
+- Register listeners at one clear point in the lifecycle, not repeatedly on every render.
+- Use event delegation when lists of elements change frequently.
+- Store the unsubscribe function and call it when the View is removed from the screen.
+- Cancel timers, intervals, observers, WebSocket subscriptions, or requests that are no longer needed.
+- Do not update the DOM after the component has been disposed.
+- Avoid creating global subscriptions for data needed only on a single screen.
 
-Với request bất đồng bộ, việc unmount không nhất thiết phải dừng server đang xử lý. Có thể hủy request ở client hoặc đánh dấu kết quả không còn được phép cập nhật Model của màn hình cũ.
+For asynchronous requests, unmounting does not necessarily stop the server from processing. The client can abort the request or mark the result as no longer permitted to update the old screen's Model.
 
-## 10. Hiệu năng và khả năng phản hồi
+## 10. Performance and Responsiveness
 
-Giao diện chạy dài có thể cập nhật rất thường xuyên. Nếu mỗi thay đổi nhỏ khiến toàn bộ cây giao diện kết xuất lại, hiệu năng và trải nghiệm có thể giảm.
+Long-lived UIs can update very frequently. If every small change causes the entire UI tree to re-render, performance and user experience can degrade.
 
-- Chỉ cập nhật vùng giao diện bị ảnh hưởng khi có thể xác định rõ.
-- Chia state theo phạm vi sử dụng để tránh mọi component nhận thông báo không cần thiết.
-- Dùng debounce cho tìm kiếm theo ký tự và throttle cho sự kiện phát sinh quá thường xuyên như scroll hoặc resize khi phù hợp.
-- Phân trang hoặc virtualize danh sách lớn để không tạo hàng nghìn phần tử DOM cùng lúc.
-- Hiển thị loading, pending và trạng thái disabled rõ ràng để tránh người dùng nhấn lặp.
-- Tránh gọi API liên tục cho cùng dữ liệu; cân nhắc cache, thời hạn hợp lệ và cơ chế làm mới.
-- Đo hiệu năng trước khi tối ưu để xác định nút thắt thực tế.
+- Update only the affected UI region when it can be clearly identified.
+- Scope state by usage area to prevent every component from receiving unnecessary notifications.
+- Use debounce for per-keystroke search and throttle for high-frequency events like scroll or resize where appropriate.
+- Paginate or virtualize large lists to avoid creating thousands of DOM elements at once.
+- Clearly show loading, pending, and disabled states to prevent repeated user clicks.
+- Avoid calling the API repeatedly for the same data; consider caching, validity lifetimes, and refresh mechanisms.
+- Measure performance before optimizing to identify actual bottlenecks.
 
-Không nên tối ưu bằng cách gom mọi state vào một biến toàn cục lớn. Cấu trúc state theo màn hình hoặc miền dữ liệu giúp giới hạn phạm vi cập nhật và làm luồng phụ thuộc dễ hiểu hơn.
+Do not optimize by dumping all state into one giant global variable. Structuring state by screen or data domain helps limit update scope and makes dependency flows easier to understand.
 
-## 11. Khả năng truy cập trong tương tác liên tục
+## 11. Accessibility in Continuous Interaction
 
-Khi giao diện cập nhật mà không tải lại trang, người dùng bàn phím và công nghệ hỗ trợ cần biết điều gì đã thay đổi.
+When the UI updates without a full page reload, keyboard users and assistive technologies need to know what changed.
 
-- Giữ thứ tự focus hợp lý khi mở và đóng dialog; khi đóng dialog, trả focus về điều khiển đã mở nó.
-- Nút và liên kết phải có tên dễ hiểu, có thể kích hoạt bằng bàn phím.
-- Dùng vùng thông báo phù hợp như `aria-live` hoặc `role="status"` cho kết quả cập nhật động.
-- Khi form có lỗi, liên kết thông báo với trường tương ứng và đưa focus đến vị trí cần sửa khi phù hợp.
-- Không dùng màu hoặc animation làm tín hiệu duy nhất cho trạng thái.
-- Tôn trọng tùy chọn giảm chuyển động và tránh thông báo liên tục gây nhiễu.
+- Maintain a logical focus order when opening and closing dialogs; when closing a dialog, return focus to the control that opened it.
+- Buttons and links must have understandable names and be keyboard-activatable.
+- Use appropriate notification regions such as `aria-live` or `role="status"` for dynamically updated results.
+- When a form has errors, associate messages with the corresponding fields and move focus to the location needing correction when appropriate.
+- Do not use color or animation as the sole indicator of state.
+- Respect reduced-motion preferences and avoid noisy continuous announcements.
 
-Khả năng truy cập cần được thiết kế trong component dùng chung để mọi màn hình sử dụng component đều nhận được hành vi nhất quán.
+Accessibility should be designed into shared components so every screen using them receives consistent behavior.
 
-## 12. Kiểm thử MVC tương tác
+## 12. Testing Interactive MVC
 
-Giao diện chạy dài cần được kiểm thử ở nhiều mức vì lỗi có thể xuất hiện trong Model, Controller, View hoặc khi các phần phối hợp bất đồng bộ.
+Long-lived UIs must be tested at multiple levels because bugs can appear in the Model, Controller, View, or when parts coordinate asynchronously.
 
-| Mức kiểm thử | Điều cần xác nhận | Ví dụ |
+| Test Level | What to Verify | Examples |
 |---|---|---|
-| Model unit test | State và quy tắc cập nhật | Thay công việc theo ID; pending được thêm rồi xóa; lỗi được lưu đúng |
-| Controller test | Sự kiện gọi đúng hành động và API | Nhấn Hoàn thành gọi đúng endpoint; lỗi API cập nhật error state |
-| View test | State được phản ánh đúng và sự kiện được phát sinh đúng | Nút bị disable khi pending; click tạo command đúng ID |
-| Integration test | Model, Controller, View và API phối hợp đúng | Tải danh sách, hoàn thành công việc và hiển thị kết quả server |
-| Browser / E2E test | Hành vi trong trình duyệt thực tế | Tìm kiếm nhanh liên tiếp, Back/Forward, refresh, mất mạng và khôi phục |
+| Model unit test | State and update rules | Replace task by ID; pending is added then removed; errors are stored properly |
+| Controller test | Events trigger the right actions and APIs | Clicking Complete calls the right endpoint; API error updates error state |
+| View test | State is reflected accurately and events are emitted properly | Button is disabled when pending; click emits command with right ID |
+| Integration test | Model, Controller, View, and API coordinate properly | Load list, complete task, and display server result |
+| Browser / E2E test | Behavior in a real browser | Rapid consecutive searches, Back/Forward, refresh, network loss and recovery |
 
-Các tình huống đáng kiểm tra gồm:
+Scenarios worth testing include:
 
-1. Hai request tìm kiếm trả về sai thứ tự; chỉ kết quả mới nhất được hiển thị.
-2. Người dùng nhấn nút nhiều lần; thao tác không bị gửi lặp ngoài ý muốn.
-3. API từ chối thao tác; giao diện không giữ trạng thái thành công giả.
-4. Màn hình unmount trong lúc request đang chạy; response cũ không cập nhật màn hình khác.
-5. Người dùng khác cập nhật cùng tài nguyên; client xử lý xung đột và tải lại dữ liệu.
-6. Listener không bị đăng ký lặp sau nhiều lần mount/unmount.
-7. Focus và thông báo vẫn hợp lý khi danh sách được cập nhật.
+1. Two search requests return out of order; only the latest result is displayed.
+2. User clicks a button multiple times; the operation is not sent repeatedly by mistake.
+3. API rejects the operation; the UI does not retain a false success state.
+4. Screen unmounts while a request is in flight; stale response does not update another screen.
+5. Another user updates the same resource; client handles conflict and reloads data.
+6. Listeners are not registered repeatedly across multiple mount/unmount cycles.
+7. Focus and announcements remain sensible when the list updates.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to Improve |
 |---|---|---|
-| View tự cập nhật nhiều bản sao dữ liệu | Các vùng giao diện hiển thị trạng thái không nhất quán | Dùng Model/store làm nguồn state chung cho phạm vi phù hợp |
-| Controller thao tác DOM ở khắp nơi | Logic sự kiện và trình bày bị trộn lẫn | Để View kết xuất từ state; Controller điều phối hành động |
-| Mọi state đặt trong global store | Phụ thuộc rộng và khó xác định vòng đời | Chia state theo miền, route hoặc component |
-| Bỏ qua request cũ | Kết quả cũ ghi đè kết quả mới | Dùng request version, cancellation hoặc cơ chế hợp nhất |
-| Coi client state là dữ liệu đã lưu | UI có thể báo thành công dù server từ chối | Phân biệt optimistic state với server-confirmed state |
-| Không dọn listener và subscription | Sự kiện chạy nhiều lần, rò rỉ bộ nhớ | Quản lý mount/unmount và unsubscribe |
-| Cập nhật toàn bộ DOM sau mọi sự kiện | Mất focus, chậm và tốn tài nguyên | Giới hạn vùng render và giữ state của điều khiển |
-| Chỉ kiểm thử đường đi thành công | Lỗi mạng, xung đột và lifecycle không được phát hiện | Kiểm thử thứ tự request, lỗi, unmount và retry |
+| View updates multiple local copies of data | UI regions display inconsistent state | Use Model/store as shared state source for the appropriate scope |
+| Controller manipulates DOM everywhere | Event logic and presentation become tangled | Let the View render from state; Controller coordinates actions |
+| Putting all state in a global store | Broad dependencies and unclear lifecycles | Split state by domain, route, or component |
+| Ignoring stale requests | Old results overwrite new results | Use request version, cancellation, or reconciliation |
+| Treating client state as persisted data | UI may report success even when server rejects | Distinguish optimistic state from server-confirmed state |
+| Failing to clean up listeners and subscriptions | Events fire multiple times, memory leaks | Manage mount/unmount and unsubscribe |
+| Updating the entire DOM after every event | Lost focus, slow performance, wasted resources | Limit render scope and preserve control state |
+| Testing only the happy path | Network errors, conflicts, and lifecycle bugs go undetected | Test request ordering, errors, unmount, and retry |
 
-## 14. Cách thiết kế một luồng MVC tương tác
+## 14. How to Design an Interactive MVC Flow
 
-Khi xây dựng một màn hình mới, hãy lần lượt trả lời các câu hỏi sau:
+When building a new screen, answer the following questions in order:
 
-1. Màn hình cần hiển thị dữ liệu nào và nguồn có thẩm quyền của dữ liệu đó ở đâu?
-2. Những state nào là dữ liệu nghiệp vụ, UI state, form state hoặc request state?
-3. Người dùng có thể tạo những sự kiện nào và Controller cần xử lý chúng ra sao?
-4. Model thay đổi theo hành động nào, và View nhận biết state mới bằng cách nào?
-5. Request bất đồng bộ có thể trả về sai thứ tự hoặc thất bại như thế nào?
-6. Nếu người dùng rời màn hình giữa lúc request đang chạy, cần hủy hoặc bỏ qua điều gì?
-7. Khi server trả xung đột, client sẽ khôi phục, tải lại hay yêu cầu người dùng quyết định?
-8. Listener, subscription và timer được giải phóng ở đâu?
-9. Có thể kiểm thử riêng Model, Controller, View và toàn bộ luồng ở trình duyệt không?
+1. Which data does the screen need to display, and where is the authoritative source for that data?
+2. Which pieces of state are business data, UI state, form state, or request state?
+3. Which events can the user generate, and how should the Controller handle them?
+4. On which actions does the Model change, and how does the View learn about the new state?
+5. How can asynchronous requests return out of order or fail?
+6. If the user leaves the screen while a request is running, what needs to be canceled or ignored?
+7. When the server returns a conflict, will the client roll back, reload, or ask the user to decide?
+8. Where are listeners, subscriptions, and timers released?
+9. Can the Model, Controller, View, and full browser flow be tested independently?
 
-MVC trong giao diện tương tác chạy dài vẫn phân tách Model, View và Controller, nhưng cần quan tâm nhiều hơn đến state phía client, sự kiện liên tục, request bất đồng bộ và vòng đời màn hình. Model giữ trạng thái có cấu trúc; View phản ánh trạng thái và phát sinh sự kiện; Controller điều phối hành động và đồng bộ với server. Khi nguồn dữ liệu có thẩm quyền, thứ tự phản hồi, vòng đời và trách nhiệm của từng phần được xác định rõ, giao diện có thể phản hồi nhanh mà vẫn giữ dữ liệu nhất quán và dễ bảo trì.
+MVC in long-lived interactive UIs still separates Model, View, and Controller, but requires greater attention to client-side state, continuous events, asynchronous requests, and screen lifecycles. The Model holds structured state; the View reflects state and emits events; the Controller coordinates actions and synchronizes with the server. When the authoritative data source, response ordering, lifecycle, and responsibilities of each part are clearly defined, the interface can respond quickly while keeping data consistent and maintainable.

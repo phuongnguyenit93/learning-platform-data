@@ -1,188 +1,188 @@
-# Privileged action dual control: kiểm soát kép cho hành động đặc quyền
+# Privileged action dual control
 
-Trong chương **Separation of Duties**, dual control là cơ chế buộc một hành động nhạy cảm phải có sự tham gia hợp lệ của ít nhất hai người độc lập theo chính sách trước khi được thực hiện. Với hành động đặc quyền, mục tiêu là ngăn một cá nhân dùng quyền của mình để tự tạo, tự chấp thuận và hoàn tất một thay đổi có hậu quả lớn.
+In the **Separation of Duties** chapter, dual control is a mechanism requiring a sensitive action to receive valid participation from at least two independent people according to policy before execution. For privileged actions, the goal is to prevent a single individual from using their privileges to self-create, self-approve, and complete a high-consequence change.
 
-Trong module bảo vệ logic nghiệp vụ, kiểm soát kép cần được thực thi bằng business invariants, trạng thái, quyền theo đối tượng và transaction. Hai nút trên giao diện hoặc hai tài khoản khác tên không tự tạo thành hai bên kiểm soát độc lập. Quyết định còn phải gắn với đúng nội dung và tiếp tục có hiệu lực khi hệ thống thực hiện thay đổi.
+In the business logic protection module, dual control must be enforced through business invariants, states, object-level permissions, and transactions. Two UI buttons or two differently named accounts do not automatically constitute two independent controllers. The decision must also bind to the exact content and remain valid when the system applies the change.
 
-Bài học sử dụng ví dụ cấp vai trò triển khai lên môi trường sản xuất trong thời gian giới hạn. Cùng cách tiếp cận có thể áp dụng cho thay đổi cấu hình bảo mật, xuất dữ liệu nhạy cảm, thay tài khoản nhận tiền hoặc thao tác quản trị có rủi ro cao.
+This lesson uses the example of granting a temporary production deployment role. The same approach applies to security configuration changes, sensitive data exports, changing payout accounts, or high-risk administrative operations.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kiểm soát kép với xác thực nhiều yếu tố và việc có nhiều vai trò.
-- Xác định ai được tính là người yêu cầu, người duyệt và người hưởng quyền.
-- Ràng buộc quyết định với đúng hành động đặc quyền và phiên bản nội dung.
-- Thiết kế cổng thực thi, retry và thu hồi mà không làm mất tính độc lập.
-- Kiểm thử việc tự duyệt bằng tài khoản khác, sửa nội dung và gọi đường quản trị trực tiếp.
+- Distinguish dual control from multi-factor authentication and holding multiple roles.
+- Identify who counts as the requester, approver, and beneficiary.
+- Bind decisions to the exact privileged action and content version.
+- Design the execution gate, retries, and revocation without losing independence.
+- Test self-approval via alternate accounts, content modification, and direct admin paths.
 
-## 1. Một người có nhiều quyền có thể tạo ra đường vòng
+## 1. One person with multiple permissions can create a bypass
 
-Giả sử một quản trị viên được phép tạo yêu cầu cấp quyền và cũng thuộc nhóm duyệt. Nếu hệ thống chỉ kiểm tra từng endpoint độc lập:
+Suppose an administrator is permitted to create grant requests and also belongs to the approval group. If the system only checks each endpoint independently:
 
 ```text
-POST /privileged-grants             → có quyền tạo: cho phép
-POST /privileged-grants/g-17/approve → có quyền duyệt: cho phép
-POST /privileged-grants/g-17/execute → có quyền thực hiện: cho phép
+POST /privileged-grants              → has create permission: allowed
+POST /privileged-grants/g-17/approve → has approve permission: allowed
+POST /privileged-grants/g-17/execute → has execute permission: allowed
 ```
 
-Cả ba kiểm tra vai trò đều có thể đúng, nhưng toàn bộ quy trình vẫn do một người kiểm soát. Người đó có thể tự cấp quyền đặc quyền cho mình hoặc cho một tài khoản mình quản lý.
+All three role checks may pass, yet the entire workflow remains controlled by one person. That person can grant privileged access to themselves or to an account they manage.
 
-Ngay cả điều kiện `requesterAccountId != approverAccountId` cũng chưa đủ nếu một nhân sự có hai tài khoản: tài khoản vận hành và tài khoản quản trị. Đổi tài khoản không làm xuất hiện người kiểm soát thứ hai.
+Even `requesterAccountId != approverAccountId` is insufficient if a staff member holds two accounts: an operational account and an administrative account. Switching accounts does not introduce a second controller.
 
-Câu hỏi cần trả lời ở mức nghiệp vụ là:
+The question to answer at the business level is:
 
-> Có đủ sự tham gia độc lập theo chính sách cho đúng thay đổi sắp thực hiện, và còn đường nào cho một cá nhân tự tạo ra toàn bộ bằng chứng đó không?
+> Is there sufficient independent participation under policy for the exact change about to be executed, and is there any path left for one individual to manufacture all of that evidence alone?
 
-Kiểm soát kép làm giảm khả năng một cá nhân tự ý hành động hoặc một tài khoản bị chiếm dụng đơn lẻ gây hậu quả. Nó không tự ngăn thông đồng giữa hai người, hai danh tính cùng bị chiếm dụng hoặc việc người duyệt chỉ bấm đồng ý mà không xem nội dung.
+Dual control reduces the risk of one individual acting unilaterally or a single compromised account causing damage. It does not by itself prevent collusion between two people, compromise of both identities, or an approver clicking approve without inspecting the content.
 
-## 2. Dual control khác với những cơ chế gần giống
+## 2. How dual control differs from similar mechanisms
 
-| Cơ chế | Điều nó chứng minh | Giới hạn đối với kiểm soát kép |
-| --- | --- | --- |
-| Xác thực nhiều yếu tố | Một chủ thể đáp ứng nhiều yếu tố xác thực | Vẫn có thể chỉ là một người |
-| Hai tài khoản | Có hai định danh đăng nhập | Có thể cùng thuộc một cá nhân |
-| Hai vai trò | Có hai tập quyền khác nhau | Một người có thể giữ cả hai vai trò |
-| Đăng nhập lại trước thao tác | Phiên thao tác có mức bảo đảm phù hợp hơn | Không tạo ra một người duyệt độc lập |
-| Người yêu cầu và người duyệt độc lập | Có sự phân tách trách nhiệm theo chính sách | Cần ràng buộc đúng hành động và chặn đường đi vòng |
-| Hai người duyệt ngoài người yêu cầu | Có thêm một mức đồng thuận nếu đúng chính sách | Đây là yêu cầu mạnh hơn mô hình hai người cơ bản |
+| Mechanism | What it proves | Limitation regarding dual control |
+|---|---|---|
+| Multi-factor authentication | One principal satisfied multiple authentication factors | May still be the exact same person |
+| Two accounts | Two login identifiers exist | Both may belong to the same individual |
+| Two roles | Two distinct permission sets exist | One person may hold both roles |
+| Re-authenticating before action | The session has an appropriate assurance level | Does not introduce an independent approver |
+| Independent requester and approver | Separation of responsibilities per policy | Requires binding to the exact action and blocking bypass paths |
+| Two approvers besides requester | An extra level of consensus if policy requires it | Stronger requirement than the basic two-person model |
 
-Trong ví dụ của bài, hai vai trò kiểm soát là:
+In this lesson's example, the two control roles are:
 
-- **Maker**: người tạo và gửi đề nghị cấp quyền.
-- **Checker**: người độc lập xét duyệt đúng đề nghị đó.
+- **Maker**: the person who creates and submits the privilege grant proposal.
+- **Checker**: the independent person who reviews that exact proposal.
 
-Dịch vụ thực thi cấp quyền sau khi đủ điều kiện. Dịch vụ này không được tính là một người thứ hai chỉ vì nó có một service account riêng.
+The service executes the grant after conditions are met. That service must not be counted as a second person merely because it has its own service account.
 
-Nếu một hệ thống yêu cầu người tạo, hai người duyệt và một người vận hành khác nhau, phải mô hình hóa đủ các điều kiện đó. Không dùng cùng nhãn “hai người” cho những quy tắc có số lượng và quan hệ độc lập khác nhau.
+If a system requires a creator, two approvers, and a separate operator, all of those conditions must be explicitly modeled. Never apply the same "two-person" label to rules with different headcounts and independence relationships.
 
-## 3. Ví dụ: cấp quyền triển khai sản xuất tạm thời
+## 3. Example: temporary production deployment privilege grant
 
-Giả sử ứng dụng quản lý các đề nghị cấp `PROD_DEPLOYER` cho một tài khoản nhân sự trong một dự án và môi trường cụ thể. Vai trò này cho phép thực hiện một nhóm thao tác triển khai đã xác định, không được tùy ý hiểu là mọi quyền quản trị sản xuất.
+Suppose an application manages proposals to grant `PROD_DEPLOYER` to a staff account within a specific project and environment. This role permits performing a defined set of deployment operations and must not be arbitrarily interpreted as all production administrative privileges.
 
-Chính sách ví dụ:
+Example policy:
 
-1. Maker phải là người dùng cá nhân đã xác thực và có quyền yêu cầu trong phạm vi dự án.
-2. Checker phải có quyền phê duyệt loại cấp quyền này trên đúng dự án và môi trường.
-3. Checker không được là maker hoặc người đã sửa nội dung quan trọng của đề nghị.
-4. Checker không được là người hưởng quyền, kể cả dùng tài khoản khác để duyệt.
-5. Một người có thể đề nghị cấp quyền cho chính mình nếu chính sách cho phép, nhưng vẫn cần checker độc lập.
-6. Nội dung phải xác định chính xác tài khoản nhận, vai trò, định nghĩa vai trò và thời gian được cấp.
-7. Phê duyệt có thời hạn riêng; việc cấp quyền chỉ được bắt đầu trong cửa sổ được phép.
-8. Mỗi đề nghị và phiên bản nội dung chỉ tạo một thao tác cấp quyền có định danh ổn định.
-9. Quyền được cấp phải có thời điểm kết thúc và cơ chế thực thi hết hạn phù hợp ở hệ thống đích.
+1. The maker must be an authenticated individual user with request permissions within the project scope.
+2. The checker must hold permission to approve this grant type on the exact project and environment.
+3. The checker must not be the maker or anyone who modified material content of the proposal.
+4. The checker must not be the beneficiary, including approving via another account.
+5. One person may request access for themselves if policy permits, but still requires an independent checker.
+6. The content must specify the exact target account, role, role definition version, and granted time window.
+7. Approval has its own expiration; provisioning may only begin within the permitted window.
+8. Each proposal and content version produces only one provisioning operation with a stable identifier.
+9. The granted privilege must have an end time and appropriate expiration enforcement on the target system.
 
-Đường đi này dành cho tài khoản nhân sự. Nếu cấp cho service principal, cần chính sách riêng xác định người kiểm soát hoặc chủ sở hữu của principal đó; không dùng một `personId` rỗng để vượt điều kiện người hưởng quyền.
+This path is intended for human staff accounts. When granting to a service principal, a dedicated policy is required to identify the controller or owner of that principal; never use an empty `personId` to bypass the beneficiary check.
 
-Các invariant chính:
+Core invariants:
 
 ```text
 checker.personId != maker.personId
-checker.personId không thuộc tập người đã sửa nội dung quan trọng
+checker.personId is not in the set of material content editors
 checker.personId != beneficiary.personId
 
 approvedSpec == executedSpec
-approval còn hiệu lực tại ranh giới nhận quyền thực hiện
-thao tác thực hiện không vượt phạm vi hoặc thời gian đã được duyệt
+approval is still valid at the execution-claim boundary
+executed operation does not exceed approved scope or time window
 ```
 
-Đây là các điều kiện bổ sung cho quyền theo đối tượng. Hai người khác nhau nhưng đều không có quyền trên môi trường đích không tạo thành một thay đổi hợp lệ.
+These are conditions layered on top of object-level authorization. Two different people who both lack permissions on the target environment do not constitute a valid change.
 
-## 4. Danh tính độc lập phải đến từ nguồn đáng tin cậy
+## 4. Independent identities must come from a trusted source
 
-Một mô hình danh tính có thể phân biệt:
+An identity model may distinguish:
 
-| Trường | Ý nghĩa |
-| --- | --- |
-| `accountId` | Tài khoản hoặc principal dùng để xác thực |
-| `personId` | Cá nhân mà tổ chức xác định tài khoản thuộc về |
-| `tenantId` | Phạm vi tổ chức của quan hệ danh tính |
-| `principalType` | Người dùng cá nhân, dịch vụ hoặc loại principal khác |
-| Ngữ cảnh ủy quyền | Ai thực sự thao tác và đang đại diện cho ai nếu có |
+| Field | Meaning |
+|---|---|
+| `accountId` | Account or principal used for authentication |
+| `personId` | Individual whom the organization identifies as owning the account |
+| `tenantId` | Organizational scope of the identity relationship |
+| `principalType` | Individual human user, service, or other principal type |
+| Delegation context | Who is actually acting and on whose behalf, if applicable |
 
-Máy chủ phải lấy quan hệ tài khoản–cá nhân từ nguồn danh tính được quản lý, không lấy `personId` trong request body. ID cần ổn định trong phạm vi chính sách; không dùng email có thể đổi hoặc tên hiển thị để quyết định hai người có khác nhau không.
+The server must obtain account–person relationships from a managed identity source, never taking `personId` from the request body. IDs must be stable within the policy scope; do not use mutable email addresses or display names to decide whether two people are different.
 
-Ví dụ:
+For example:
 
 ```text
 person-21
   ├─ account-ops-21
   └─ account-admin-21
 
-Hai tài khoản trên vẫn là một cá nhân cho kiểm soát kép.
+These two accounts are still one individual for dual control.
 ```
 
-Tài khoản dùng chung làm mất khả năng chứng minh người nào đã thực hiện một vai trò kiểm soát. Một bot nhận lệnh từ maker rồi gọi API duyệt cũng không tự tạo ra checker độc lập.
+Shared accounts destroy the ability to prove which person fulfilled a control role. A bot receiving commands from a maker and calling the approve API also does not automatically create an independent checker.
 
-Với ủy quyền hoặc thao tác thay mặt, cần lưu cả người thực sự thao tác và người được đại diện. Chính sách phải xác định các quan hệ nào làm mất tính độc lập; không chỉ so sánh một trường `effectiveUserId` rồi bỏ qua người điều khiển phiên.
+For delegation or acting on behalf of others, store both the actual actor and the represented person. Policy must define which relationships break independence; never compare only an `effectiveUserId` field and ignore who controls the session.
 
-Nếu không xác định được một danh tính cần thiết hoặc quan hệ danh tính có mâu thuẫn, không tự coi hai tài khoản là hai người khác nhau để cho qua. Chặn thao tác theo hợp đồng lỗi phù hợp và xử lý dữ liệu danh tính trước.
+If a required identity cannot be resolved or identity relationships conflict, never assume two accounts are different people to let the call through. Block the action per the error contract and fix the identity data first.
 
-## 5. Nội dung được duyệt phải mô tả chính xác quyền sẽ cấp
+## 5. Approved content must precisely describe the privilege to grant
 
-Một đề nghị chỉ ghi “cấp quyền triển khai” là quá mơ hồ nếu worker có thể tự chọn môi trường hoặc vai trò lúc thực hiện.
+A proposal stating only "grant deployment access" is far too vague if a worker can pick the environment or role at execution time.
 
-Snapshot cần bao phủ các trường quyết định phạm vi:
+The snapshot must cover all scope-determining fields:
 
-| Nội dung | Rủi ro nếu không ràng buộc |
-| --- | --- |
-| Tenant, dự án và môi trường bằng ID chuẩn | Duyệt ở môi trường thử nghiệm nhưng thực hiện ở sản xuất |
-| Tài khoản đích và cá nhân hưởng quyền | Đổi người nhận sau khi được duyệt |
-| ID vai trò và phiên bản định nghĩa quyền | Giữ tên vai trò nhưng mở rộng các quyền bên trong |
-| Thời điểm bắt đầu và kết thúc | Cấp lâu hơn hoặc gia hạn mỗi khi retry |
-| Loại hành động | Dùng bằng chứng cấp một quyền để xóa hoặc thay chính sách khác |
-| Lý do và phạm vi công việc khi chính sách yêu cầu | Người duyệt không có căn cứ đánh giá hành động |
-| Phiên bản chính sách áp dụng | Không giải thích được điều kiện và tuyến duyệt đã dùng |
+| Content | Risk if unbound |
+|---|---|
+| Tenant, project, and environment by canonical ID | Approved for staging but executed in production |
+| Target account and beneficiary individual | Recipient swapped after approval |
+| Role ID and permission definition version | Role name kept while underlying permissions expand |
+| Start and end timestamps | Granted longer or extended on every retry |
+| Action type | Using approval for one grant to delete or alter another policy |
+| Justification and work scope when policy requires | Checker lacks basis to evaluate the action |
+| Applicable policy version | Unable to explain which conditions and approval route were used |
 
-Máy chủ chuẩn hóa và kiểm chứng các dữ liệu được đề xuất trước khi chốt snapshot. Checker phải xem đúng bản này; executor phải thực hiện đúng bản đã duyệt.
+The server normalizes and validates proposed data before sealing the snapshot. The checker must view that exact version; the executor must apply that exact approved version.
 
-Nếu định nghĩa `PROD_DEPLOYER` thay đổi sau duyệt, hệ thống phải có quy tắc rõ: thực thi một phiên bản quyền bất biến còn được hỗ trợ, hoặc yêu cầu xem xét lại. Không mặc định rằng cùng một tên vai trò đồng nghĩa cùng phạm vi quyền.
+If the definition of `PROD_DEPLOYER` changes after approval, the system must have a clear rule: execute the immutable approved permission version if still supported, or require re-review. Never assume the same role name implies the same privilege scope.
 
-Hash có thể hỗ trợ so khớp nội dung chuẩn hóa. Một hash client tự gửi không chứng minh đã có phê duyệt. ID snapshot cũng chỉ đáng tin khi nội dung phía sau không bị sửa âm thầm.
+A hash can assist with matching normalized content. A client-supplied hash does not prove approval exists. A snapshot ID is also only trustworthy when the underlying content cannot be silently mutated.
 
-Phân biệt ba thời hạn:
+Distinguish three expirations:
 
 ```text
-approvalValidUntil: quyết định duyệt còn có thể được sử dụng đến lúc nào
-executionDeadline: được nhận quyền thực hiện thao tác đến lúc nào
-grantEndsAt: quyền được cấp hết hiệu lực lúc nào
+approvalValidUntil: until when the approval decision may still be used
+executionDeadline: until when the execution claim may still be accepted
+grantEndsAt: when the granted privilege itself expires
 ```
 
-Không suy rằng phê duyệt còn hạn thì được kéo dài quyền đích. Khi retry, giữ thời điểm kết thúc tuyệt đối đã được duyệt, không tính lại “thêm 30 phút kể từ lần thử mới nhất”.
+Do not infer that a still-valid approval extends the target privilege. On retry, preserve the approved absolute end time rather than recalculating "another 30 minutes from the latest attempt."
 
-## 6. Luồng và ranh giới tin cậy
+## 6. Workflow and trust boundaries
 
 ```mermaid
 flowchart TD
-    M["Maker: đề nghị trong phạm vi được phép"] --> S["Snapshot bất biến và phiên bản chính sách"]
-    S --> C["Checker: độc lập, đủ quyền, xem đúng nội dung"]
-    C -->|Từ chối| R["Kết thúc vòng, không cấp quyền"]
-    C -->|Đồng ý| A["Lưu bằng chứng phê duyệt"]
-    A --> G["Cổng thực thi: kiểm tra quyền, phiên bản và hiệu lực"]
-    G --> O["Ghi operationId và ý định thực hiện bền vững"]
-    O --> E["Executor có quyền kỹ thuật giới hạn"]
-    E --> T["Hệ thống đích thực thi phạm vi và thời hạn"]
-    T --> V["Xác nhận kết quả, audit và thu hồi khi đến hạn"]
+    M["Maker: proposal within permitted scope"] --> S["Immutable snapshot & policy version"]
+    S --> C["Checker: independent, authorized, views exact content"]
+    C -->|Reject| R["End round, no privilege granted"]
+    C -->|Approve| A["Persist approval evidence"]
+    A --> G["Execution gate: check permissions, version, and validity"]
+    G --> O["Write durable operationId & execution intent"]
+    O --> E["Executor with narrow technical privilege"]
+    E --> T["Target system enforces scope & duration"]
+    T --> V["Confirm outcome, audit, and revoke on expiration"]
 ```
 
-Các trạng thái có thể gồm:
+States may include:
 
-| Trạng thái | Ý nghĩa bảo vệ |
-| --- | --- |
-| `DRAFT` | Còn được sửa theo quyền; chưa có bằng chứng cấp quyền |
-| `PENDING_APPROVAL` | Snapshot đã chốt, chờ checker hợp lệ |
-| `APPROVED` | Có quyết định cho snapshot cụ thể, chưa đồng nghĩa đã cấp quyền |
-| `EXECUTION_QUEUED` | Đã nhận quyền thực hiện và ghi ý định bền vững |
-| `EXECUTING` | Đang gọi hoặc chờ kết quả từ hệ thống đích |
-| `APPLIED` | Có bằng chứng thay đổi đã áp dụng |
-| `REJECTED`, `EXPIRED`, `REVOKED` | Không được tạo lần thực hiện mới theo đường thông thường |
-| `RECONCILING` | Kết quả bên ngoài chưa rõ, cần đối soát |
+| State | Protective meaning |
+|---|---|
+| `DRAFT` | Still editable per permissions; no grant evidence yet |
+| `PENDING_APPROVAL` | Snapshot sealed, awaiting eligible checker |
+| `APPROVED` | Decision exists for a specific snapshot; not yet equivalent to granted access |
+| `EXECUTION_QUEUED` | Execution claim acquired and intent durably recorded |
+| `EXECUTING` | Calling or awaiting response from target system |
+| `APPLIED` | Evidence confirms change was applied |
+| `REJECTED`, `EXPIRED`, `REVOKED` | Cannot spawn new execution attempts via normal paths |
+| `RECONCILING` | External outcome unclear; reconciliation required |
 
-Sửa nội dung quan trọng sau khi gửi duyệt phải tạo phiên bản mới và làm mất hiệu lực bằng chứng phụ thuộc theo chính sách. Nếu chỉ đổi `targetAccountId` nhưng giữ `APPROVED`, kiểm soát kép đã bị vô hiệu hóa về ý nghĩa.
+Editing material content after submission must create a new version and invalidate dependent evidence per policy. If only `targetAccountId` changes while keeping `APPROVED`, dual control is effectively nullified.
 
-Giao diện có thể gợi ý người duyệt, nhưng máy chủ phải kiểm tra người được chọn có đủ quyền và độc lập. Client không được tự chọn một tuyến duyệt yếu hơn bằng cách đổi `approverGroupId`.
+The UI may suggest approvers, but the server must verify the chosen person has sufficient permission and independence. Clients must not pick a weaker approval route by changing `approverGroupId`.
 
-## 7. API không được cho ghi trực tiếp bằng chứng phê duyệt
+## 7. APIs must not allow direct writes of approval evidence
 
-Ví dụ tạo đề nghị:
+Example proposal creation:
 
 ```http
 POST /privileged-grants
@@ -195,13 +195,13 @@ Content-Type: application/json
   "roleId": "PROD_DEPLOYER",
   "requestedStartsAt": "2026-11-22T03:00:00Z",
   "requestedEndsAt": "2026-11-22T03:30:00Z",
-  "justification": "Triển khai bản sửa đã được lên kế hoạch"
+  "justification": "Scheduled hotfix deployment"
 }
 ```
 
-Đây là đề xuất của maker. Máy chủ xác minh phạm vi, tra tài khoản đích, xác định cá nhân hưởng quyền, giới hạn thời gian và chốt phiên bản vai trò. Không nhận `makerPersonId`, `beneficiaryPersonId` hoặc `approved=true` làm sự thật từ body.
+This is the maker's proposal. The server verifies scope, looks up the target account, resolves the beneficiary individual, enforces time bounds, and locks the role version. Never accept `makerPersonId`, `beneficiaryPersonId`, or `approved=true` as truth from the body.
 
-Checker gửi một lệnh riêng:
+The checker submits a separate command:
 
 ```http
 POST /privileged-grants/g-17/approve
@@ -211,17 +211,17 @@ Content-Type: application/json
 {
   "expectedRequestVersion": 8,
   "expectedSpecRevision": 3,
-  "comment": "Đã đối chiếu phạm vi công việc và thời gian cấp"
+  "comment": "Verified work scope and grant window"
 }
 ```
 
-Máy chủ lấy danh tính checker từ phiên đã xác thực và kiểm tra quyền theo đối tượng. Nếu cần xác thực lại hoặc mức bảo đảm cao hơn, đó là điều kiện bổ sung, không thay cho kiểm tra checker khác maker và người hưởng quyền.
+The server obtains the checker's identity from the authenticated session and checks object-level permissions. If re-authentication or higher assurance is required, that is an additional condition, not a replacement for verifying the checker differs from the maker and beneficiary.
 
-Lệnh duyệt không được nhận kèm thay đổi vai trò, tài khoản đích hoặc thời hạn. Nếu checker muốn sửa các trường quan trọng, hệ thống phải xử lý như thay đổi nội dung và đánh giá lại tính độc lập cùng vòng duyệt, không vừa sửa vừa duyệt một bản khác.
+The approve command must not accept bundled changes to the role, target account, or time window. If the checker wants to change material fields, the system must treat that as a content edit and re-evaluate independence and the approval round, never editing and approving a different version simultaneously.
 
-## 8. Minh họa Java: kiểm tra tính độc lập và ràng buộc nội dung
+## 8. Java illustration: checking independence and content binding
 
-Đoạn mã sau kiểm tra một phần invariant trên dữ liệu máy chủ đã tải và xác minh. Các record là mô hình nội bộ, không phải DTO để client tự tạo bằng chứng. Ví dụ dùng record của Java 16 trở lên.
+The following code checks part of the invariants over server-loaded and verified data. The records are internal domain models, not DTOs for clients to fabricate evidence. The example uses Java 16+ records.
 
 ```java
 import java.time.Instant;
@@ -293,217 +293,217 @@ final class DualControlPolicy {
 }
 ```
 
-`GrantSpec` là bất biến trong mô hình này. So sánh toàn bộ record giúp minh họa rằng phê duyệt cho tài khoản, môi trường, vai trò hoặc thời hạn khác không được dùng cho nội dung hiện tại. Trong triển khai thực tế, có thể đối chiếu ID snapshot được cơ sở dữ liệu bảo vệ thay vì lặp toàn bộ nội dung.
+`GrantSpec` is immutable in this model. Comparing the entire record illustrates that an approval for a different account, environment, role, or time window cannot be used for the current content. In real implementations, you may compare a database-protected snapshot ID instead of repeating every field.
 
-Hàm không tự xác minh quyền checker, nguồn quan hệ danh tính, trạng thái vòng duyệt, `executionDeadline` hoặc quyền kỹ thuật của executor. Nó cũng không quyết định có được bắt đầu trước `startsAt` để lên lịch hay chỉ được thực thi trong khoảng thời gian đó; quy tắc này phải được cổng thực thi và hệ thống đích áp dụng rõ ràng.
+This function does not itself verify checker permissions, the source of identity links, round state, `executionDeadline`, or the executor's technical privileges. Nor does it decide whether provisioning may start ahead of `startsAt` for scheduling or only execute inside that window; that rule must be explicitly enforced by the execution gate and target system.
 
-Các trường bắt buộc cần được xác thực khi dựng dữ liệu miền. Nếu thiếu bằng chứng hoặc dữ liệu có mâu thuẫn, chặn thao tác; không bắt mọi ngoại lệ rồi mặc định coi là được duyệt.
+Required fields must be validated when constructing domain data. If evidence is missing or data conflicts, block the action; never catch all exceptions and default to approved.
 
-## 9. Nhận phê duyệt trong transaction
+## 9. Receiving approval inside a transaction
 
-Luồng nhận quyết định có thể thực hiện:
+The decision-intake flow can execute as follows:
 
 ```text
 BEGIN TRANSACTION
-  nhận quyền xử lý idempotency key
-  tải và bảo vệ đề nghị, snapshot và vòng duyệt hiện tại
-  kiểm tra expectedRequestVersion và expectedSpecRevision
-  kiểm tra trạng thái vẫn PENDING_APPROVAL
-  kiểm tra checker có quyền trên đúng dự án và môi trường
-  lấy danh tính cá nhân và các quan hệ đại diện từ nguồn tin cậy
-  kiểm tra độc lập với maker, người sửa và người hưởng quyền
-  kiểm tra mức bảo đảm xác thực và guard khác theo chính sách
-  ghi quyết định gắn với snapshot và phiên bản chính sách
-  chuyển trạng thái sang APPROVED, tăng version
-  ghi audit, outbox nếu cần và kết quả idempotency
+  claim idempotency key processing right
+  load and protect current proposal, snapshot, and approval round
+  check expectedRequestVersion and expectedSpecRevision
+  verify state is still PENDING_APPROVAL
+  verify checker has permission on the exact project and environment
+  resolve human identity and representation links from trusted source
+  verify independence from maker, editors, and beneficiary
+  verify authentication assurance level and other policy guards
+  record decision bound to snapshot and policy version
+  transition state to APPROVED, increment version
+  write audit, outbox if needed, and idempotency result
 COMMIT
 ```
 
-Ràng buộc duy nhất giúp chặn ghi lặp quyết định cho cùng nhiệm vụ. Cập nhật có điều kiện hoặc khóa giúp ngăn một request sửa nội dung đồng thời với request duyệt tạo ra một bản đã sửa nhưng vẫn mang quyết định cũ.
+Unique constraints prevent duplicate decision writes for the same duty. Conditional updates or locks prevent a concurrent edit request from producing a modified version that still carries the old decision.
 
-Một phê duyệt đã commit chưa phải bằng chứng rằng hành động đã áp dụng. Nếu gửi email thông báo thất bại, retry thông báo từ ý định đã lưu; không đưa đề nghị trở lại chưa duyệt chỉ vì lỗi gửi email.
+A committed approval is not proof that the action has been applied. If sending a notification email fails, retry notification from saved intent; never revert the proposal back to unapproved merely due to an email failure.
 
-Chính sách ví dụ yêu cầu checker vẫn đủ quyền khi nhận quyền thực hiện. Vì vậy, cổng thực thi cần kiểm tra lại hiệu lực quyền theo nguồn có thẩm quyền và một ranh giới nhất quán đã xác định. Một bản sao membership cũ trong cache có thể không đủ nếu hệ thống yêu cầu thu hồi quyền có hiệu lực ngay tại ranh giới đó.
+The example policy requires the checker to still hold sufficient permission when execution is claimed. Therefore, the execution gate must re-verify permission validity against an authoritative source and a defined consistency boundary. A stale cached membership copy may be insufficient if the system requires permission revocation to take immediate effect at that boundary.
 
-## 10. Cổng thực thi là nơi tiêu thụ quyền thực hiện
+## 10. The execution gate is where the execution claim is consumed
 
-Trước khi cấp quyền đặc quyền, cần kiểm tra nhiều hơn `status == APPROVED`:
+Before granting privileged access, check more than `status == APPROVED`:
 
 ```text
-snapshot hiện tại đúng snapshot đã duyệt
-AND vòng và quyết định vẫn có hiệu lực
-AND maker, checker và người hưởng quyền thỏa điều kiện độc lập
-AND checker và chủ thể thực hiện có phạm vi quyền còn phù hợp
-AND chưa quá thời hạn nhận quyền thực hiện
-AND định nghĩa vai trò chưa thay đổi trái chính sách
-AND tài khoản đích và môi trường vẫn hợp lệ
-AND chưa có thao tác thực hiện loại trừ lần cấp mới
-AND trạng thái quyền hiện tại không tạo tổ hợp quyền bị cấm
+current snapshot matches approved snapshot
+AND round and decision remain valid
+AND maker, checker, and beneficiary satisfy independence conditions
+AND checker and executing principal still hold appropriate permission scope
+AND execution claim deadline has not passed
+AND role definition has not changed contrary to policy
+AND target account and environment remain valid
+AND no existing execution precludes a new grant
+AND current privilege state does not form a prohibited permission combination
 ```
 
-Điều kiện cuối quan trọng khi hai đề nghị riêng lẻ có thể tạo một tổ hợp nguy hiểm. Chẳng hạn cùng một người nhận hai vai trò xung đột qua hai yêu cầu chạy đồng thời. Kiểm tra mỗi đề nghị độc lập không tự bảo vệ trạng thái quyền tổng hợp của người nhận.
+The final condition is vital when two separate proposals could create a dangerous combination—for instance, the same person receiving two conflicting roles via two concurrent requests. Checking each proposal in isolation does not protect the recipient's combined privilege state.
 
-Cổng thực thi có thể cần bảo vệ phiên bản tập quyền hoặc tài nguyên dùng chung của đối tượng đích. Cách dùng khóa, cập nhật có điều kiện hoặc nguồn quyết định quyền phải phù hợp với nơi thực sự lưu và áp dụng quyền.
+The execution gate may need to protect the version of the target's privilege set or shared resource. Locking, conditional updates, or permission-decision sources must align with where privileges are actually stored and enforced.
 
-Trong transaction cục bộ, hệ thống nhận quyền thực hiện bằng cách tạo một `operationId` duy nhất cho đề nghị và revision, chuyển trạng thái phù hợp, rồi ghi outbox. Đó là lúc ý định thực hiện trở nên bền vững.
+In the local transaction, the system claims execution by generating a unique `operationId` for the proposal and revision, transitioning state appropriately, and writing to the outbox. That is when execution intent becomes durable.
 
 ```text
 APPROVED
-  → ghi operationId và ý định thực hiện cùng transaction
+  → write operationId and execution intent in same transaction
   → EXECUTION_QUEUED
-  → worker thực hiện cùng operationId
+  → worker executes with the same operationId
 ```
 
-Không đánh dấu một token là đã dùng rồi mới ghi ý định thực hiện ở một transaction không liên kết. Crash ở giữa có thể làm mất thao tác hợp lệ. Ngược lại, không cho phép nhiều worker tạo nhiều operation mới từ cùng phê duyệt.
+Do not mark a token consumed and then write execution intent in an unrelated transaction. Crashing in between can drop a valid operation. Conversely, never allow multiple workers to spawn multiple new operations from the same approval.
 
-## 11. Thực hiện bên ngoài, retry và kết quả chưa rõ
+## 11. External execution, retries, and ambiguous outcomes
 
-Khi hệ thống đích là dịch vụ quản lý danh tính hoặc nền tảng triển khai khác, transaction trong ứng dụng không bao trùm thay đổi bên ngoài.
+When the target system is an external IAM service or deployment platform, application database transactions do not span external changes.
 
-Một giao thức cần xác định:
+A protocol must specify:
 
-- Định danh thao tác ổn định để nhận diện cùng một lần cấp quyền.
-- Payload bất biến, gồm tài khoản, phạm vi, vai trò và thời điểm kết thúc đã duyệt.
-- Thời hạn mà hệ thống đích còn được phép chấp nhận thao tác, nếu giao thức hỗ trợ.
-- Cơ chế idempotency hoặc đối soát để không tạo quyền hoặc gia hạn trùng.
-- Bằng chứng áp dụng và cách xử lý khi kết quả không rõ.
+- A stable operation identifier to recognize the same grant attempt.
+- An immutable payload containing target account, scope, role, and approved end timestamp.
+- A deadline until which the target system may still accept the operation, if supported by the protocol.
+- Idempotency or reconciliation mechanisms to avoid duplicate grants or extensions.
+- Evidence of application and handling when outcomes are unknown.
 
-Ví dụ, timeout sau khi gửi yêu cầu không chứng minh quyền chưa được cấp. Retry phải tiếp tục cùng operation, giữ cùng `grantEndsAt` và kiểm tra kết quả thực tế; không tạo một đề nghị kỹ thuật mới có thời gian sống bắt đầu lại.
+For example, a timeout after sending a request does not prove the privilege was not granted. Retries must continue the exact same operation, preserve the exact `grantEndsAt`, and check the real outcome; never create a fresh technical proposal whose lifetime starts over.
 
-Một message cũ đến sau deadline không được tự cấp quyền chỉ vì từng được xếp hàng hợp lệ. Executor và điểm thực thi cần có quy tắc xử lý thao tác trễ. Nếu không bảo đảm được giới hạn thời gian tại hệ thống đích, phải đánh giá và xử lý khoảng trễ đó trong thiết kế thay vì coi thời hạn cục bộ là bảo đảm đầy đủ.
+A stale message arriving after the deadline must not grant access simply because it was once validly queued. Executors and enforcement points need rules for late operations. If time bounds cannot be guaranteed on the target system, evaluate and handle that lag in the design rather than treating a local deadline as a full guarantee.
 
-Khi nhận callback, đối chiếu operation, snapshot, tài khoản, phạm vi và kết quả. Callback đã áp dụng phải được xử lý idempotent. Một bằng chứng thành công thực sự đến muộn cần được ghi nhận và đối soát; không bỏ qua để giữ một nhãn trạng thái đẹp nhưng sai thực tế.
+When receiving callbacks, match operation, snapshot, target account, scope, and outcome. Already-applied callbacks must be processed idempotently. Genuinely late success evidence must be recorded and reconciled; never discard it just to preserve a tidy but inaccurate status label.
 
-## 12. Thu hồi trước và sau khi đã nhận quyền thực hiện
+## 12. Revocation before and after execution is claimed
 
-Phải xác định điểm thu hồi còn có thể chặn tác dụng phụ:
+Determine the exact point at which revocation can still stop side effects:
 
-| Thời điểm | Ý nghĩa xử lý |
-| --- | --- |
-| Còn chờ duyệt | Hủy hoặc từ chối vòng theo chính sách, không tạo operation |
-| Đã duyệt nhưng chưa nhận quyền thực hiện | Có thể thu hồi phê duyệt bằng cập nhật loại trừ việc xếp hàng |
-| Đã xếp hàng hoặc đang gửi | Cần giao thức dừng, kiểm tra operation và đối soát; không giả định chưa có hiệu ứng |
-| Đã áp dụng | Thu hồi quyền đã cấp là hành động nghiệp vụ mới |
+| Timing | Handling semantics |
+|---|---|
+| Pending approval | Cancel or reject round per policy; no operation created |
+| Approved but not yet claimed for execution | May revoke approval via an update that excludes queuing |
+| Queued or in flight | Requires stop protocol, operation check, and reconciliation; never assume no side effect |
+| Already applied | Revoking granted access is a new business action |
 
-Thu hồi và nhận quyền thực hiện phải cạnh tranh qua dữ liệu có thẩm quyền. Nếu thu hồi thắng, không được tạo operation mới từ phê duyệt đó. Nếu operation đã đi qua ranh giới không thể dừng tức thời, trả trạng thái phản ánh việc đang xử lý và theo dõi đến kết quả.
+Revocation and claiming execution must contend over authoritative data. If revocation wins, no new operation may be created from that approval. If the operation already crossed a point that cannot be halted instantaneously, return a status reflecting in-progress handling and track through to resolution.
 
-Việc hết `grantEndsAt` cũng cần được thực thi tại nơi kiểm tra quyền. Một job đặt trạng thái trong ứng dụng thành “hết hạn” không đủ nếu hệ thống đích tiếp tục chấp nhận vai trò hoặc token cũ.
+Expiring at `grantEndsAt` must also be enforced wherever permissions are checked. A job marking status "expired" in the app is insufficient if the target system keeps accepting old roles or tokens.
 
-Thiết kế phải xét session, token, cache quyền và các tác vụ đang chạy theo ngữ nghĩa của hệ thống đích. Có thể cần ràng buộc thời hạn trong entitlement, kiểm tra quyền trực tiếp hoặc quy trình thu hồi bổ sung; không suy rằng xóa một dòng membership luôn vô hiệu hóa ngay mọi credential đã phát hành.
+The design must account for sessions, tokens, permission caches, and running tasks according to target-system semantics. Time-bounded entitlements, live permission checks, or supplemental revocation flows may be needed; never assume deleting a membership row immediately invalidates all issued credentials.
 
-## 13. Chặn đường đi vòng và bảo vệ chính cơ chế phê duyệt
+## 13. Blocking bypass paths and protecting the approval mechanism itself
 
-Dual control mất tác dụng nếu vẫn tồn tại một đường cấp quyền trực tiếp cho cùng người vận hành:
+Dual control fails if a direct provisioning path remains available to the same operator:
 
-- API quản trị nhận `approved=true` hoặc cho sửa tùy ý `status`.
-- CLI, script, công cụ xử lý hàng loạt hoặc pipeline dùng credential có thể tự cấp quyền.
-- Worker tin message mà không kiểm tra snapshot và operation.
-- Quản trị viên có thể đổi nhóm checker thành chính mình rồi duyệt ngay.
-- Một người có thể sửa mapping `personId` để hai tài khoản của mình trông như hai người.
-- Một thay đổi định nghĩa vai trò làm quyền đã duyệt trở nên rộng hơn.
+- An admin API accepting `approved=true` or allowing arbitrary `status` edits.
+- A CLI, script, bulk tool, or pipeline holding credentials capable of self-granting privileges.
+- A worker trusting messages without checking snapshot and operation.
+- An administrator able to change the checker group to themselves and approve immediately.
+- A person able to alter `personId` mappings so their two accounts look like two people.
+- A role definition edit widening an already-approved privilege.
 
-Các đường thực thi phải dùng cùng cơ chế bảo vệ hoặc được giới hạn tại một điểm thực thi có thẩm quyền. Executor cần quyền kỹ thuật đủ hẹp để thực hiện loại thay đổi được giao, thay vì một khóa quản trị toàn năng có thể dùng cho mọi hành động.
+All execution paths must share the same safeguards or be funneled through an authoritative enforcement point. The executor needs technical privileges narrow enough for its assigned change type rather than an omnipotent admin key usable for any action.
 
-Chính sách phê duyệt, nhóm người duyệt, mapping danh tính và credential của executor là phần của ranh giới tin cậy. Những thay đổi nhạy cảm lên chúng cần kiểm soát tương xứng; nếu maker có thể tự tắt chính sách rồi thực hiện, invariant không còn được bảo đảm.
+Approval policies, reviewer groups, identity mappings, and executor credentials are part of the trust boundary. Sensitive changes to them require commensurate controls; if a maker can turn off policy and execute, the invariant is no longer guaranteed.
 
-Ứng dụng cũng phải nêu rõ phạm vi bảo đảm. Nếu một tài khoản quản trị nền tảng bên ngoài có quyền bỏ qua toàn bộ dịch vụ, chỉ thêm workflow trong ứng dụng không thể kiểm soát đường đó. Cần áp dụng giới hạn và quy trình tại đúng tầng nắm quyền thực thi, đồng thời theo dõi các ngoại lệ.
+The application must also state its assurance scope clearly. If an external platform super-admin can bypass the entire service, adding an application workflow cannot control that path. Apply restrictions and processes at the layer holding real execution power, and monitor exceptions.
 
-## 14. Khẩn cấp và ủy quyền không được trở thành tự duyệt ngầm
+## 14. Emergencies and delegation must not become implicit self-approval
 
-Khi checker vắng mặt, một số hệ thống tự chọn maker làm người thay thế hoặc tự đồng ý sau timeout. Cách này phá vỡ ngay điều kiện độc lập mà kiểm soát kép đặt ra.
+When a checker is unavailable, some systems fall back to letting the maker substitute or auto-approving on timeout. That immediately breaks the independence condition dual control demands.
 
-Một chính sách thay thế có thể chuyển nhiệm vụ tới người có thẩm quyền khác nhưng vẫn phải kiểm tra đầy đủ:
+A substitution policy may route the task to another authorized person while still performing all checks:
 
-- Người thực sự đưa ra quyết định là ai.
-- Người đó có quyền cho phạm vi và loại hành động này không.
-- Có quan hệ xung đột với maker, người sửa hoặc người hưởng quyền không.
-- Việc ủy quyền còn hiệu lực và có được dùng cho hành động đặc quyền không.
+- Who is actually making the decision.
+- Whether that person holds permission for this scope and action type.
+- Whether any conflict exists with the maker, editors, or beneficiary.
+- Whether delegation is valid and permitted for privileged actions.
 
-Nếu có đường khẩn cấp, hãy mô hình hóa rõ phạm vi, điều kiện kích hoạt, thời gian, quyền cần thiết, audit và việc xem xét sau sự kiện. Ưu tiên giữ yêu cầu hai người khi quy trình khẩn cấp được thiết kế như vậy.
+If an emergency path exists, explicitly model its scope, activation criteria, duration, required permissions, auditing, and post-event review. Prefer preserving a two-person requirement when the emergency workflow is designed for it.
 
-Nếu doanh nghiệp chủ động cho phép một cá nhân thực hiện trong một tình huống đặc biệt, đó là ngoại lệ ngoài bảo đảm kiểm soát kép của đường thông thường. Ngoại lệ phải được nhận diện và theo dõi; không báo cáo rằng điều kiện hai người vẫn được đáp ứng chỉ vì có một service account tham gia.
+If the business intentionally permits one individual to act in an extraordinary situation, that is an exception outside normal dual-control guarantees. Exceptions must be identified and tracked; never report that two-person requirements were met merely because a service account participated.
 
-Timeout chờ duyệt phải dẫn tới trạng thái còn chờ, hết hạn hoặc chuyển người theo chính sách. Nó không tự tạo ra một quyết định đồng ý.
+An approval timeout must transition to pending, expired, or escalated per policy. It must never automatically produce an approval decision.
 
-## 15. Kiểm thử độc lập, nội dung và quyền theo đối tượng
+## 15. Testing independence, content binding, and object permissions
 
-| Ca kiểm thử | Kết quả cần giữ |
-| --- | --- |
-| Hai người hợp lệ xử lý đúng đề nghị | Chỉ tạo operation cho đúng snapshot và phạm vi |
-| Maker có thêm vai trò checker | Vẫn không tự duyệt được đề nghị của mình |
-| Maker dùng tài khoản quản trị khác cùng `personId` | Bị chặn vì vẫn là cùng cá nhân |
-| Checker là người hưởng quyền qua tài khoản khác | Bị chặn theo danh tính người hưởng quyền |
-| Người sửa nội dung quan trọng chuyển sang duyệt | Không được dùng làm checker độc lập theo chính sách ví dụ |
-| Hai người khác nhau nhưng checker ngoài dự án hoặc tenant | Bị từ chối quyền, không tạo bằng chứng hợp lệ |
-| Body tự khai `personId` khác | Không thay đổi danh tính do máy chủ xác định |
-| Tài khoản dịch vụ tự gửi lệnh duyệt | Không được tính là checker cá nhân trong đường này |
-| Thiếu mapping danh tính | Không mặc định coi là người độc lập |
-| Người gọi chọn nhóm duyệt yếu hơn | Không thay đổi tuyến duyệt có thẩm quyền |
+| Test case | Result to preserve |
+|---|---|
+| Two valid people process an exact proposal | Creates operation only for the exact snapshot and scope |
+| Maker also holds checker role | Still cannot self-approve their own proposal |
+| Maker uses another admin account sharing `personId` | Blocked as the same individual |
+| Checker is the beneficiary via another account | Blocked by beneficiary identity |
+| Material content editor switches to approving | Cannot act as independent checker under example policy |
+| Two different people, checker outside project or tenant | Permission denied; no valid evidence created |
+| Body self-declares a different `personId` | Does not alter server-resolved identity |
+| Service account sends approve command itself | Not counted as a human checker on this path |
+| Missing identity mapping | Not treated as an independent person by default |
+| Caller selects a weaker approval group | Does not alter the authoritative approval route |
 
-Các ca sửa nội dung cần bao gồm:
+Content modification tests must include:
 
-- Đổi tài khoản đích, dự án hoặc môi trường sau khi đã duyệt.
-- Giữ tên vai trò nhưng đổi phiên bản hoặc nội dung quyền bên trong.
-- Kéo dài `endsAt` hoặc thay thời điểm bắt đầu trong một lần retry.
-- Dùng phê duyệt của revision cũ cho revision mới.
-- Dùng bằng chứng cấp vai trò này để yêu cầu một loại hành động khác.
-- Tạo hai đề nghị riêng tạo tổ hợp quyền bị cấm cho cùng người nhận.
+- Changing target account, project, or environment after approval.
+- Keeping the role name while changing the underlying permission version or content.
+- Extending `endsAt` or shifting start time during a retry.
+- Reusing an approval from an old revision for a new revision.
+- Using evidence of this role grant to request a different action type.
+- Creating two separate proposals that form a prohibited privilege combination for the same recipient.
 
-Không chỉ khẳng định API trả lỗi. Kiểm tra không có operation, outbox cấp quyền hoặc thay đổi quyền đích phát sinh ngoài ý định hợp lệ.
+Do not assert only that the API returns an error. Verify no unintended operation, provisioning outbox entry, or target privilege change occurred.
 
-## 16. Kiểm thử tranh chấp, retry và đường quản trị
+## 16. Testing contention, retries, and administrative paths
 
-| Kịch bản | Kết quả cần giữ |
-| --- | --- |
-| Sửa nội dung đồng thời với duyệt | Không có snapshot mới mang phê duyệt của bản cũ |
-| Hai worker cùng nhận đề nghị đã duyệt | Chỉ một logical operation cho đề nghị và revision |
-| Retry duyệt cùng key sau khi mất phản hồi | Trả kết quả cũ, không tạo quyết định mới |
-| Cùng key nhưng đổi revision hoặc payload có ý nghĩa | Từ chối tái sử dụng key cho ý định khác |
-| Thu hồi đồng thời với xếp hàng thực hiện | Kết quả tuân theo ranh giới quyết định đã định nghĩa |
-| Checker mất quyền trước khi nhận quyền thực hiện | Chặn theo chính sách kiểm tra hiệu lực tại thời điểm đó |
-| Crash sau commit outbox nhưng trước gọi hệ thống đích | Tiếp tục cùng operation, không tạo lần cấp mới |
-| Hệ thống đích đã cấp nhưng phản hồi timeout | Đối soát hoặc retry idempotent, không gia hạn lại quyền |
-| Message cũ tới sau cửa sổ thực thi | Không cấp mới trái thời hạn đã duyệt |
-| Callback lặp hoặc sai operation | Không áp dụng trùng hoặc gán cho đề nghị khác |
-| Credential hoặc cấu hình chính sách bị sửa qua đường khác | Kiểm soát tại tầng tương ứng phát hiện hoặc chặn theo thiết kế |
-| Quyền đã đến hạn nhưng session cũ còn tồn tại | Hành vi thực tế khớp bảo đảm hết hạn mà hệ thống công bố |
+| Scenario | Result to preserve |
+|---|---|
+| Content edit concurrent with approval | No new snapshot carries the old version's approval |
+| Two workers claim the same approved proposal | Only one logical operation for the proposal and revision |
+| Approve retry with same key after lost response | Returns old result; creates no new decision |
+| Same key with changed revision or meaningful payload | Rejects key reuse for a different intent |
+| Revocation concurrent with execution queuing | Outcome follows the defined decision boundary |
+| Checker loses permission before execution claim | Blocked per validity policy at that moment |
+| Crash after outbox commit but before calling target | Resumes the same operation; creates no new grant |
+| Target system applied grant but response timed out | Reconciles or retries idempotently; does not extend duration |
+| Stale message arrives after execution window | Does not grant access past approved expiration |
+| Duplicate or mismatched callback operation | Never double-applied or attributed to another proposal |
+| Credentials or policy config altered via another path | Controls at corresponding layer detect or block per design |
+| Privilege expired while old session still exists | Actual behavior matches the system's documented expiration guarantee |
 
-Các kiểm thử transaction và tranh chấp cần chạy với cơ chế lưu trữ và kiểm tra quyền phù hợp. Mock repository trả thành công không chứng minh việc nhận quyền thực hiện, kiểm soát version hoặc ràng buộc duy nhất hoạt động khi chạy đồng thời.
+Transaction and contention tests must run against an appropriate storage and authorization mechanism. Mock repositories returning success do not prove execution claiming, version checks, or unique constraints work under concurrency.
 
-Phạm vi kiểm thử phải bao phủ API, CLI, pipeline, thao tác hàng loạt, worker và callback có thể tạo cùng quyền. Nếu chỉ kiểm tra màn hình phê duyệt, đường quản trị trực tiếp vẫn có thể là nơi bỏ qua cơ chế.
+Test coverage must span APIs, CLIs, pipelines, bulk operations, workers, and callbacks capable of creating the same privilege. Testing only the approval UI leaves direct admin paths as potential bypasses.
 
-## 17. Audit để chứng minh hai bên đã kiểm soát điều gì
+## 17. Auditing to prove what both parties controlled
 
-Một audit hữu ích cần liên kết được:
+A useful audit trail must link:
 
 ```text
-requestId, snapshotId hoặc revision, phiên bản chính sách
-makerAccountId và makerPersonId
-người đã sửa nội dung quan trọng
-checkerAccountId và checkerPersonId
-quan hệ ủy quyền nếu có, thời điểm và bằng chứng xác thực phù hợp
-tài khoản hưởng quyền, dự án, môi trường và vai trò cùng phiên bản
-approvalValidUntil, executionDeadline và grantEndsAt
-operationId, trạng thái trước–sau và bằng chứng kết quả hệ thống đích
-lý do, mã tương quan và sự kiện thu hồi hoặc hết hạn liên quan
+requestId, snapshotId or revision, policy version
+makerAccountId and makerPersonId
+material content editors
+checkerAccountId and checkerPersonId
+delegation relationship if any, timestamps, and appropriate auth evidence
+beneficiary account, project, environment, and role with version
+approvalValidUntil, executionDeadline, and grantEndsAt
+operationId, before/after state, and target-system outcome evidence
+justification, correlation ID, and related revocation or expiration events
 ```
 
-Không ghi “đã đủ hai người” bằng một cờ không thể truy ra danh tính và nội dung đã xét. Cần phân biệt lần cố tự duyệt bị chặn, quyết định đã commit, ý định đã xếp hàng và quyền thực sự đã áp dụng.
+Never record "two people satisfied" via an opaque flag that cannot be traced back to identities and reviewed content. Distinguish blocked self-approval attempts, committed decisions, queued intents, and privileges actually applied.
 
-Thông tin quyền và danh tính có thể nhạy cảm. Giới hạn người xem audit, giữ dữ liệu cần thiết và không ghi token, credential hoặc bí mật của executor vào log.
+Permission and identity data can be sensitive. Restrict audit viewers, retain necessary fields, and never log executor tokens, credentials, or secrets.
 
-Các tín hiệu đáng quan sát gồm nhiều lần dùng tài khoản khác để tự duyệt, sửa nội dung sau duyệt, message quá hạn, operation bị lặp và thay đổi nhóm checker trước một hành động đặc quyền. Chúng hỗ trợ điều tra; cổng thực thi vẫn phải chặn vi phạm ngay khi xử lý.
+Signals worth monitoring include repeated alternate-account self-approval attempts, post-approval edits, expired messages, duplicate operations, and checker-group changes right before a privileged action. They aid investigation; the execution gate must still block violations at processing time.
 
-## 18. Cách áp dụng kiểm soát kép vào một hành động đặc quyền
+## 18. Applying dual control to a privileged action
 
-1. Xác định hành động, hậu quả và nơi thực sự nắm quyền áp dụng thay đổi.
-2. Ghi rõ ai được tính là maker, checker, người hưởng quyền và executor; định nghĩa quan hệ độc lập bằng danh tính đáng tin cậy.
-3. Mô tả đầy đủ snapshot của hành động, gồm đối tượng, phạm vi, quyền và thời hạn.
-4. Xác định quyền theo đối tượng, mức bảo đảm xác thực và hiệu lực cần kiểm tra tại lúc duyệt và lúc thực hiện.
-5. Thiết kế transaction nhận quyết định và transaction nhận quyền thực hiện, cùng ràng buộc chống trùng.
-6. Gắn mọi retry và kết quả ngoài với cùng operation, giữ nguyên nội dung và thời hạn đã duyệt.
-7. Chặn các đường cấp trực tiếp và bảo vệ cấu hình, danh tính cùng credential có thể vô hiệu hóa chính sách.
-8. Thiết kế thu hồi, hết hạn và ngoại lệ khẩn cấp bằng những hành động có điều kiện rõ ràng.
-9. Kiểm thử một người dùng nhiều tài khoản, thay nội dung, tranh chấp và thao tác qua mọi đường quản trị.
+1. Identify the action, its consequences, and where the real power to apply changes resides.
+2. Document who counts as maker, checker, beneficiary, and executor; define independence using trusted identities.
+3. Fully specify the action snapshot: target object, scope, privileges, and time bounds.
+4. Define object-level permissions, auth assurance levels, and validity checks required at approval and execution time.
+5. Design the decision-intake transaction and execution-claim transaction with anti-duplication constraints.
+6. Bind all retries and external outcomes to the same operation, preserving approved content and expirations.
+7. Block direct provisioning paths and protect configs, identity mappings, and credentials that could defeat policy.
+8. Design revocation, expiration, and emergency exceptions as explicit conditional actions.
+9. Test single-person multi-account attempts, content tampering, contention, and operations across all admin paths.
 
-Kiểm soát kép có giá trị khi hai người độc lập cùng kiểm soát một thay đổi được xác định chính xác, và hệ thống chỉ thực hiện thay đổi đó trong phạm vi đã duyệt. Danh tính, bằng chứng phê duyệt và điểm thực thi cần liên kết thành cùng một chuỗi quyết định có thể kiểm chứng.
+Dual control has value when two independent people jointly govern a precisely defined change, and the system executes that change strictly within the approved scope. Identity, approval evidence, and the execution point must link into one verifiable decision chain.

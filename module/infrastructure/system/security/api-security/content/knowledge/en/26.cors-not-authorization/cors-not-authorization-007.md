@@ -1,132 +1,132 @@
-# Rà soát endpoint nội bộ và job
+# Reviewing Internal Endpoints and Jobs
 
-Một endpoint không xuất hiện trong tài liệu public, chỉ được route qua mạng private hoặc không trả `Access-Control-Allow-Origin` vẫn có thể bị gọi trái phép. Một service khác có thể bị xâm nhập, một workload có thể có credential quá rộng, một ingress phụ có thể vô tình public route quản trị, hoặc một worker có thể nhận message do principal không được phép tạo. Từ góc nhìn bảo mật, nhãn “internal” mô tả vị trí triển khai; nó không chứng minh caller có quyền.
+An endpoint that does not appear in public documentation, is routed solely over a private network, or does not return `Access-Control-Allow-Origin` can still be called without authorization. Another service may be compromised, a workload may hold overly broad credentials, a secondary ingress may accidentally expose administrative routes, or a worker may consume messages created by an unauthorized principal. From a security perspective, the label "internal" describes deployment placement; it does not prove the caller is authorized.
 
-CORS chỉ điều khiển việc browser có được chia sẻ response cross-origin cho JavaScript hay không. Nó không chặn `curl`, mobile app, backend service, worker, script tự động hoặc request đi trực tiếp tới private network. Vì vậy, rà soát endpoint nội bộ và background job phải tập trung vào authentication, authorization, workload identity, tenant boundary và quyền trên từng hành động.
+CORS only controls whether a browser allows cross-origin responses to be shared with JavaScript. It does not block `curl`, mobile apps, backend services, workers, automated scripts, or requests traveling directly over a private network. Therefore, reviewing internal endpoints and background jobs must focus on authentication, authorization, workload identity, tenant boundaries, and per-action permissions.
 
-Trong module `SECURITY_API_SECURITY`, cần thiết kế bảo mật theo endpoint, đối tượng dữ liệu và luồng nghiệp vụ. Bài này hướng dẫn lập inventory cho route nội bộ, kiểm tra trust boundary, xác minh quyền service-to-service và bảo vệ toàn bộ vòng đời job: tạo, xếp hàng, thực thi, xem trạng thái, tải kết quả, hủy, retry và callback.
+In the `SECURITY_API_SECURITY` module, security must be designed per endpoint, data object, and business flow. This article guides you through building an internal route inventory, inspecting trust boundaries, verifying service-to-service permissions, and protecting the entire job lifecycle: creation, queuing, execution, status viewing, result downloading, cancellation, retries, and callbacks.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this article, learners can:
 
-- Giải thích vì sao private network, hidden route và CORS policy không thay thế authorization.
-- Lập inventory endpoint nội bộ từ source code, gateway, ingress, service mesh và runtime.
-- Phân loại endpoint public, partner, internal, admin, diagnostic và machine-to-machine.
-- Thiết kế workload identity, audience, scope và authorization cho service-to-service call.
-- Phát hiện confused deputy, quyền service quá rộng và lỗi tin tưởng header do caller tự gửi.
-- Rà soát API tạo job, job status, result download, cancel, retry và scheduler.
-- Ngăn IDOR, cross-tenant access, replay và message injection trong hệ thống queue/worker.
-- Xây dựng test matrix và monitoring để phát hiện endpoint/job bị expose hoặc cấp quyền sai.
+- Explain why private networks, hidden routes, and CORS policies do not replace authorization.
+- Build an internal endpoint inventory from source code, gateways, ingress, service meshes, and runtime.
+- Classify public, partner, internal, admin, diagnostic, and machine-to-machine endpoints.
+- Design workload identity, audience, scope, and authorization for service-to-service calls.
+- Detect confused deputy vulnerabilities, overly broad service privileges, and blind trust in caller-supplied headers.
+- Review job creation, job status, result download, cancel, retry, and scheduler APIs.
+- Prevent IDOR, cross-tenant access, replay, and message injection in queue/worker systems.
+- Build a test matrix and monitoring to detect exposed or mis-permissioned endpoints/jobs.
 
-## 1. “Internal” không đồng nghĩa với “được phép”
+## 1. "Internal" does not mean "authorized"
 
-### 1.1. CORS không kiểm soát mọi loại caller
+### 1.1. CORS does not control all caller types
 
-Browser áp dụng same-origin policy và CORS khi một trang web muốn đọc response từ origin khác. Các client ngoài browser không bị ràng buộc bởi CORS theo cách đó. Một request không có `Origin`, hoặc có `Origin` giả do client tự tạo, vẫn có thể tới endpoint nếu network route và server cho phép.
+Browsers apply the same-origin policy and CORS when a web page attempts to read a response from another origin. Non-browser clients are not bound by CORS in that manner. A request with no `Origin`, or with a client-fabricated `Origin`, can still reach an endpoint if network routes and the server allow it.
 
-Do đó, các giả định sau đều không an toàn:
+Consequently, all of the following assumptions are unsafe:
 
-- “Endpoint không bật CORS nên attacker không gọi được.”
-- “Route chỉ có DNS nội bộ nên không cần authentication.”
-- “Service nằm trong cùng VPC/VNet nên mọi service đều tin nhau.”
-- “Endpoint không có trong OpenAPI public nên không ai biết.”
-- “Job chỉ được worker nội bộ xử lý nên không cần kiểm tra message producer.”
-- “Job ID đủ dài và khó đoán nên ai biết ID cũng được xem kết quả.”
+- "The endpoint doesn't enable CORS so attackers can't call it."
+- "The route only has internal DNS so authentication isn't needed."
+- "Services are in the same VPC/VNet so all services trust one another."
+- "The endpoint isn't in the public OpenAPI spec so nobody knows about it."
+- "Jobs are only processed by internal workers so checking the message producer isn't needed."
+- "Job IDs are long and hard to guess so anyone who knows the ID can view the result."
 
-Mỗi request vẫn phải được xác thực và kiểm tra quyền tại server. Network restriction giảm số đường có thể tiếp cận; nó không thay thế việc xác định caller là ai và caller được làm gì.
+Every request must still be authenticated and authorized on the server. Network restrictions reduce reachable paths; they do not replace identifying who the caller is and what the caller is permitted to do.
 
-### 1.2. Endpoint nội bộ vẫn có thể bị tiếp cận qua nhiều đường
+### 1.2. Internal endpoints can still be reached via multiple paths
 
-Một endpoint nội bộ có thể bị lộ hoặc bị gọi từ:
+An internal endpoint can be exposed or called from:
 
-- Workload khác trong cùng cluster, VPC hoặc subnet.
-- Service bị xâm nhập rồi dùng quyền mạng để gọi service kế tiếp.
-- VPN, bastion, corporate network hoặc máy developer.
-- Ingress/controller phụ, port quản trị hoặc load balancer cũ.
-- Gateway route rewrite, DNS alias, IPv4/IPv6 listener hoặc hostname staging.
-- SSRF trong một service có quyền truy cập mạng nội bộ.
-- Queue producer, scheduler, event bus hoặc automation account.
-- CI/CD runner, monitoring agent và integration partner.
+- Another workload in the same cluster, VPC, or subnet.
+- A compromised service abusing its network access to call downstream services.
+- VPNs, bastions, corporate networks, or developer machines.
+- Secondary ingresses/controllers, management ports, or legacy load balancers.
+- Gateway route rewrites, DNS aliases, IPv4/IPv6 listeners, or staging hostnames.
+- SSRF inside a service with internal network access.
+- Queue producers, schedulers, event buses, or automation accounts.
+- CI/CD runners, monitoring agents, and integration partners.
 
-Vì vậy, cần rà soát cả HTTP endpoint lẫn message/job entry point. Một job consumer không có HTTP route vẫn là một giao diện nhận lệnh và phải có trust boundary, authorization và validation.
+Therefore, review both HTTP endpoints and message/job entry points. A job consumer without an HTTP route is still a command-receiving interface and must enforce trust boundaries, authorization, and validation.
 
-### 1.3. Defense in depth cho endpoint nội bộ
+### 1.3. Defense in depth for internal endpoints
 
-Một thiết kế tốt thường kết hợp:
+A sound design typically combines:
 
-1. Network segmentation và egress/ingress policy để giới hạn đường kết nối.
-2. Workload identity để xác minh service hoặc process gọi.
-3. Authentication ở mỗi trust boundary, kể cả khi request đi trong private network.
-4. Authorization theo action, resource, tenant và data scope.
-5. Validation schema và business rule phía nhận.
-6. Audit, rate/concurrency limit và monitoring.
+1. Network segmentation and egress/ingress policies to limit connection paths.
+2. Workload identity to verify the calling service or process.
+3. Authentication at every trust boundary, even when traffic stays within a private network.
+4. Authorization by action, resource, tenant, and data scope.
+5. Schema validation and business rules on the receiving side.
+6. Auditing, rate/concurrency limits, and monitoring.
 
-Không cần mọi endpoint có cùng cơ chế. Endpoint health tối thiểu, endpoint admin, API nội bộ xử lý dữ liệu khách hàng và queue consumer có rủi ro khác nhau. Hãy chọn policy dựa trên tác động khi endpoint bị gọi sai.
+Not every endpoint needs identical mechanisms. Minimal health endpoints, admin endpoints, internal APIs handling customer data, and queue consumers carry different risks. Select policies based on the impact if an endpoint is misused.
 
-## 2. Lập inventory endpoint nội bộ
+## 2. Building an internal endpoint inventory
 
-### 2.1. Vì sao inventory dễ bị thiếu?
+### 2.1. Why are inventories easily incomplete?
 
-Tài liệu OpenAPI public thường chỉ liệt kê API dành cho client. Các route khác có thể được thêm trong controller, actuator, management port, internal gateway, service mesh, batch service hoặc một module cũ. Một số endpoint chỉ tồn tại trong môi trường production hoặc chỉ được tạo bởi cấu hình deployment.
+Public OpenAPI documentation usually lists only client-facing APIs. Other routes may be added in controllers, actuators, management ports, internal gateways, service meshes, batch services, or legacy modules. Some endpoints exist only in production or are generated solely by deployment configuration.
 
-Inventory phải bao gồm cả:
+The inventory must include:
 
-- REST/HTTP endpoints, GraphQL, gRPC và WebSocket.
-- Management, health, metrics, debug và admin endpoints.
-- Internal callbacks, webhook receiver và service-to-service routes.
-- Job submission, job status, result download, cancel và retry APIs.
-- Queue/topic consumers, scheduled jobs, cron tasks và event handlers.
-- Presigned upload/download và object storage callbacks.
-- Legacy routes, alternate API versions và route alias.
+- REST/HTTP endpoints, GraphQL, gRPC, and WebSockets.
+- Management, health, metrics, debug, and admin endpoints.
+- Internal callbacks, webhook receivers, and service-to-service routes.
+- Job submission, job status, result download, cancel, and retry APIs.
+- Queue/topic consumers, scheduled jobs, cron tasks, and event handlers.
+- Presigned upload/download flows and object storage callbacks.
+- Legacy routes, alternate API versions, and route aliases.
 
-### 2.2. Nguồn phát hiện
+### 2.2. Discovery sources
 
-| Nguồn | Có thể phát hiện | Giới hạn |
+| Source | Can discover | Limitations |
 |---|---|---|
-| Source code và route annotations | Controller, filter, router, RPC method | Có thể bỏ sót route được tạo từ config hoặc plugin |
-| OpenAPI/AsyncAPI/protobuf | Contract được công bố | Có thể cũ hoặc chỉ mô tả public surface |
-| API gateway/ingress config | Public/private route, host, path rewrite, listener | Không thấy endpoint chỉ gọi nội bộ hoặc queue consumer |
-| Service mesh/service registry | Service identity, destination và traffic giữa workload | Không mô tả đầy đủ quyền nghiệp vụ |
-| Runtime access logs/traces | Route thực sự được gọi, caller và tần suất | Không chứng minh route chưa thấy là không tồn tại |
-| DNS/cloud/network inventory | Private hostname, load balancer, port và security group | Có thể có tài nguyên cũ hoặc không còn active |
-| Scheduler/queue/broker config | Job producer, consumer, topic, retry và dead-letter queue | Cần nối message với code handler và owner |
-| CI/CD và deployment manifests | Port, environment, replica, service account và secret mount | Có thể khác runtime nếu drift |
+| Source code and route annotations | Controllers, filters, routers, RPC methods | May miss routes generated by config or plugins |
+| OpenAPI/AsyncAPI/protobuf | Published contracts | May be stale or describe only public surface |
+| API gateway/ingress config | Public/private routes, hosts, path rewrites, listeners | Misses internal-only endpoints or queue consumers |
+| Service mesh/service registry | Service identity, destinations, and inter-workload traffic | Does not fully describe business permissions |
+| Runtime access logs/traces | Actually invoked routes, callers, and frequency | Unseen routes are not guaranteed absent |
+| DNS/cloud/network inventory | Private hostnames, load balancers, ports, and security groups | May contain stale or inactive resources |
+| Scheduler/queue/broker config | Job producers, consumers, topics, retries, and dead-letter queues | Requires mapping messages to code handlers and owners |
+| CI/CD and deployment manifests | Ports, environments, replicas, service accounts, and secret mounts | Can drift from runtime |
 
-Kết hợp nhiều nguồn để đối chiếu. Không xem một nguồn đơn lẻ là danh sách đầy đủ. Mọi endpoint hoặc consumer mới nên được đưa vào inventory qua review code/deployment và cập nhật owner.
+Cross-reference multiple sources. Never treat a single source as exhaustive. Every new endpoint or consumer should enter the inventory during code/deployment review with updated ownership.
 
-### 2.3. Phân loại exposure
+### 2.3. Exposure classification
 
-Có thể dùng các nhóm sau:
+Use categories such as:
 
-| Nhóm | Caller dự kiến | Kiểm soát tối thiểu cần xem xét |
+| Category | Expected callers | Minimum controls to consider |
 |---|---|---|
-| Public API | Browser, mobile, public integration | User/client authentication, function/object authorization, validation, abuse controls |
-| Partner API | Đối tác đã đăng ký | Client identity, audience/scope, partner/tenant isolation, quota |
-| Internal service API | Workload được chỉ định | Workload identity, service/action authorization, network policy |
-| Admin/operations | Operator hoặc automation được ủy quyền | Strong authentication, privileged role, audit, restricted network và step-up khi cần |
-| Diagnostic/management | Monitoring hoặc operator | Chỉ expose thông tin tối thiểu, authentication và network restriction |
-| Job/message entry point | Producer/scheduler/event source | Broker ACL, producer identity, message validation, replay/idempotency |
-| Worker-to-service call | Workload xử lý job | Workload identity và quyền tối thiểu cho operation cụ thể |
+| Public API | Browsers, mobile apps, public integrations | User/client authentication, function/object authorization, validation, abuse controls |
+| Partner API | Registered partners | Client identity, audience/scope, partner/tenant isolation, quotas |
+| Internal service API | Designated workloads | Workload identity, service/action authorization, network policy |
+| Admin/operations | Authorized operators or automation | Strong authentication, privileged roles, audit, restricted network, and step-up when needed |
+| Diagnostic/management | Monitoring or operators | Expose minimal info only, authentication, and network restriction |
+| Job/message entry point | Producers/schedulers/event sources | Broker ACL, producer identity, message validation, replay/idempotency |
+| Worker-to-service call | Job-processing workloads | Workload identity and least privilege for specific operations |
 
-“Private” là thuộc tính network exposure, còn “internal service API” là nhóm caller và trust relationship. Hai khái niệm này có liên quan nhưng không đồng nhất.
+"Private" is a network exposure attribute, whereas "internal service API" describes the caller group and trust relationship. These two concepts are related but not identical.
 
-### 2.4. Các trường cần có trong endpoint inventory
+### 2.4. Required fields in an endpoint inventory
 
-Mỗi entry nên ghi tối thiểu:
+Each entry should record at minimum:
 
-- Service, route/operation và version.
-- Owner kỹ thuật và owner nghiệp vụ.
-- Exposure class, hostname/listener và đường đi qua gateway/ingress.
-- Caller/workload được phép và cách xác minh identity.
-- Authentication mechanism, issuer, audience và credential lifetime.
-- Action, resource, tenant scope và authorization policy.
-- Data classification, field nhạy cảm và side effect.
-- Rate, concurrency, body/message size và timeout limits.
-- Logging/audit, alert, retention và runbook.
-- Lifecycle: active, deprecated, temporary, ownerless hoặc planned removal.
+- Service, route/operation, and version.
+- Technical owner and business owner.
+- Exposure class, hostname/listener, and path through gateway/ingress.
+- Permitted callers/workloads and how identity is verified.
+- Authentication mechanism, issuer, audience, and credential lifetime.
+- Action, resource, tenant scope, and authorization policy.
+- Data classification, sensitive fields, and side effects.
+- Rate, concurrency, body/message size, and timeout limits.
+- Logging/audit, alerts, retention, and runbook.
+- Lifecycle: active, deprecated, temporary, ownerless, or planned removal.
 
-Ví dụ inventory rút gọn:
+Abbreviated inventory example:
 
 ```yaml
 service: billing-api
@@ -149,21 +149,21 @@ audit:
   required: true
 ```
 
-Đây là ví dụ cấu trúc để thảo luận; tên service, action và giới hạn cần được thay bằng contract thật của hệ thống. Không lưu secret hoặc token trong inventory.
+This is a structural example for discussion; service names, actions, and limits must be replaced with actual system contracts. Never store secrets or tokens in the inventory.
 
-## 3. Rà soát trust boundary và network exposure
+## 3. Reviewing trust boundaries and network exposure
 
-### 3.1. Vẽ đường đi thực tế của request
+### 3.1. Mapping actual request paths
 
-Với từng endpoint, xác định:
+For each endpoint, determine:
 
-1. Caller bắt đầu ở đâu: Internet, partner network, cluster, scheduler hay CI/CD?
-2. DNS name, listener, port và protocol nào được dùng?
-3. Request có đi qua CDN, WAF, gateway, ingress hoặc service mesh không?
-4. Có thể gọi trực tiếp origin/backend bỏ qua lớp kiểm soát không?
-5. Proxy có rewrite path, host hoặc forwarding header không?
-6. Backend dựa vào credential nào để xác minh caller?
-7. Service downstream nhận identity gốc, identity của service trung gian hay cả hai?
+1. Where does the caller originate: Internet, partner network, cluster, scheduler, or CI/CD?
+2. Which DNS name, listener, port, and protocol are used?
+3. Does the request traverse a CDN, WAF, gateway, ingress, or service mesh?
+4. Can the origin/backend be called directly, bypassing control layers?
+5. Do proxies rewrite paths, hosts, or forwarding headers?
+6. Which credential does the backend rely on to verify the caller?
+7. Do downstream services receive the original user identity, the intermediate service identity, or both?
 
 ```mermaid
 flowchart TD
@@ -178,154 +178,154 @@ flowchart TD
     M --> Q
 ```
 
-Sơ đồ cần thể hiện các đường gọi trực tiếp, không chỉ đường đi “đúng thiết kế”. Hãy tìm ingress phụ, port quản trị, service account dùng chung, queue producer ngoài dự kiến và direct-origin path.
+Diagrams must show direct call paths, not just the "intended" path. Look for secondary ingresses, management ports, shared service accounts, unexpected queue producers, and direct-origin paths.
 
-### 3.2. Network policy là lớp giảm exposure
+### 3.2. Network policy is an exposure-reduction layer
 
-Network policy, security group, firewall và private endpoint có thể giới hạn nguồn kết nối. Ví dụ chỉ cho gateway gọi application listener hoặc chỉ worker thuộc namespace được phép kết nối broker.
+Network policies, security groups, firewalls, and private endpoints can restrict connection sources. For example, allowing only the gateway to call the application listener or allowing only workers in a specific namespace to connect to the broker.
 
-Tuy nhiên, nếu một workload hợp lệ bị xâm nhập, attacker có thể thừa hưởng network reachability của workload đó. Vì vậy, backend vẫn cần xác minh workload identity và quyền operation. Không dùng subnet hoặc source IP làm danh tính duy nhất cho service.
+However, if a legitimate workload is compromised, an attacker can inherit that workload's network reachability. Therefore, backends must still verify workload identity and operation permissions. Never use subnet or source IP as a service's sole identity.
 
-### 3.3. Không tin forwarded header hoặc metadata tự khai báo
+### 3.3. Do not trust forwarded headers or self-declared metadata
 
-Các header như `X-Internal-Caller`, `X-User-Id`, `X-Tenant-Id`, `X-Forwarded-For` hoặc `X-Original-URL` không tự chứng minh caller có quyền. Nếu client có thể gửi trực tiếp hoặc proxy không xóa/ghi đè header, attacker có thể giả mạo danh tính hoặc route.
+Headers such as `X-Internal-Caller`, `X-User-Id`, `X-Tenant-Id`, `X-Forwarded-For`, or `X-Original-URL` do not inherently prove caller permissions. If clients can send them directly or proxies fail to strip/overwrite headers, attackers can spoof identity or routes.
 
-Thông tin actor/tenant cần lấy từ token đã xác minh hoặc security context do một trust boundary đáng tin tạo ra. Nếu service trung gian truyền context người dùng, phải xác minh chữ ký, issuer, audience, thời hạn và mục đích sử dụng; không tin một JSON header chỉ vì tên của nó có chữ “internal”.
+Actor/tenant information must come from verified tokens or security contexts produced by a trusted boundary. If an intermediary service forwards user context, verify signature, issuer, audience, lifetime, and intended use; never trust a JSON header simply because its name contains "internal."
 
-### 3.4. Health, metrics và management port
+### 3.4. Health, metrics, and management ports
 
-Health endpoint nên trả thông tin tối thiểu cần cho load balancer. Diagnostics sâu như environment, configuration properties, beans, mappings, heap dump, thread dump, database detail và dependency topology chỉ nên dành cho operator/monitoring đã xác thực và có network policy phù hợp.
+Health endpoints should return only the minimum information required by load balancers. Deep diagnostics such as environment, configuration properties, beans, mappings, heap dumps, thread dumps, database details, and dependency topology should be restricted to authenticated operators/monitoring with appropriate network policies.
 
-Rà soát cả management port riêng, actuator path, debug listener và endpoint do framework tự động tạo. Một route không nằm dưới `/api/**` vẫn có thể truy cập qua cùng hostname hoặc listener khác. Tắt endpoint không cần thiết; không chỉ dựa vào việc giấu path.
+Review separate management ports, actuator paths, debug listeners, and framework-auto-generated endpoints. A route not under `/api/**` may still be reachable via the same hostname or another listener. Disable unnecessary endpoints; never rely solely on hiding paths.
 
-## 4. Workload identity cho service-to-service
+## 4. Workload identity for service-to-service calls
 
-### 4.1. Xác minh workload gọi là ai
+### 4.1. Verifying which workload is calling
 
-Service-to-service authentication cần xác minh workload/process, không chỉ kiểm tra request đến từ private IP. Một số lựa chọn:
+Service-to-service authentication must verify the calling workload/process, not just check that the request came from a private IP. Options include:
 
-- Mutual TLS với certificate riêng cho workload/service.
-- OAuth 2.0 client credentials hoặc token exchange với access token ngắn hạn.
-- Workload identity do nền tảng cấp và có thể đổi lấy token cho audience cụ thể.
-- Signed request cho một số giao thức/tích hợp cần xác minh tính toàn vẹn request.
+- Mutual TLS with per-workload/service certificates.
+- OAuth 2.0 client credentials or token exchange with short-lived access tokens.
+- Platform-issued workload identity exchangeable for audience-specific tokens.
+- Signed requests for protocols/integrations requiring request integrity verification.
 
-Mỗi cơ chế cần có lifecycle: issuance, rotation, expiry, revocation và audit. Tránh API key dùng chung lâu dài cho cả cluster hoặc nhiều service vì khó xác định nguồn khi credential bị lộ.
+Every mechanism requires lifecycle management: issuance, rotation, expiry, revocation, and auditing. Avoid long-lived API keys shared across an entire cluster or multiple services because identifying the source upon credential compromise is difficult.
 
-### 4.2. Audience, issuer, expiry và scope
+### 4.2. Audience, issuer, expiry, and scope
 
-Khi dùng access token, service nhận cần xác minh ít nhất:
+When using access tokens, the receiving service must verify at least:
 
-- Chữ ký và thuật toán được phép.
-- Issuer (`iss`) đúng trust configuration.
-- Audience (`aud`) dành cho service đang nhận.
-- Thời hạn (`exp`, `nbf`) và clock skew trong giới hạn.
-- Subject/client identity (`sub`, `client_id`) phù hợp workload.
-- Scope/role/permission cần cho operation.
-- Tenant hoặc delegation context nếu contract yêu cầu.
+- Signature and allowed algorithms.
+- Issuer (`iss`) matching trust configuration.
+- Audience (`aud`) targeting the receiving service.
+- Validity window (`exp`, `nbf`) and bounded clock skew.
+- Subject/client identity (`sub`, `client_id`) matching the workload.
+- Scopes/roles/permissions required for the operation.
+- Tenant or delegation context if required by contract.
 
-Token cấp cho `report-service` không nên tự động dùng được tại `billing-service`. Audience giúp ngăn token bị replay sang service khác. Scope nên giới hạn theo action, ví dụ `invoice:read` hoặc `invoice:recalculate`, thay vì quyền tổng quát `admin`.
+A token issued for `report-service` must not automatically work at `billing-service`. Audience prevents tokens from being replayed against other services. Scopes should be constrained per action, such as `invoice:read` or `invoice:recalculate`, rather than a broad `admin` privilege.
 
-### 4.3. mTLS xác thực peer, không tự cấp quyền nghiệp vụ
+### 4.3. mTLS authenticates the peer, not business permissions
 
-mTLS xác minh hai đầu kết nối có certificate được tin cậy. Nó có thể chứng minh request đến từ workload `invoice-scheduler`, nhưng không có nghĩa workload đó được phép đọc mọi invoice hoặc thực hiện refund.
+mTLS verifies both ends of a connection hold trusted certificates. It can prove a request came from workload `invoice-scheduler`, yet that does not mean the workload may read every invoice or execute refunds.
 
-Service nhận cần ánh xạ workload identity sang permission cụ thể và kiểm tra resource/tenant. Nếu service mesh tự động thiết lập mTLS, cần xác minh policy authorization của mesh và application; mã hóa kết nối không đồng nghĩa đã kiểm tra quyền.
+The receiving service must map the workload identity to specific permissions and check resource/tenant boundaries. If a service mesh establishes mTLS automatically, verify both mesh authorization policies and application authorization; encrypting the connection does not mean permissions were checked.
 
-### 4.4. Service identity và user identity
+### 4.4. Service identity and user identity
 
-Trong một request thay mặt người dùng, có thể có hai identity:
+In a request acting on behalf of a user, two identities may exist:
 
-- **Actor/user:** người đã yêu cầu hành động.
-- **Caller/workload:** service đang thực hiện network call.
+- **Actor/user:** the person who requested the action.
+- **Caller/workload:** the service performing the network call.
 
-Không nên ghi đè một identity lên identity còn lại. Audit cần giữ được ai khởi tạo hành động và service nào thực thi. Authorization cần xác định service được phép gọi operation đó và user có quyền trên resource hay không.
+Do not overwrite one identity with the other. Audits must preserve both who initiated the action and which service executed it. Authorization must verify both that the service may call that operation and that the user has permission on the resource.
 
-Ví dụ: `order-api` gọi `billing-api` để tạo invoice thay mặt user. `billing-api` cần xác minh `order-api` là workload được phép gọi `invoice:create`, đồng thời kiểm tra user/tenant context được ủy quyền có quyền tạo invoice cho order tương ứng. Nếu chỉ tin `X-User-Id` do `order-api` gửi, một service bị xâm nhập có thể giả mạo user khác.
+For example: `order-api` calls `billing-api` to create an invoice on a user's behalf. `billing-api` must verify `order-api` is an authorized workload for `invoice:create`, while also verifying the delegated user/tenant context has permission to create an invoice for that order. If `billing-api` blindly trusts `X-User-Id` sent by `order-api`, a compromised service can impersonate any user.
 
-### 4.5. Ngăn confused deputy
+### 4.5. Preventing confused deputy attacks
 
-Confused deputy xảy ra khi một service có quyền rộng sử dụng quyền đó theo chỉ thị của caller không đủ quyền. Ví dụ một internal export service có thể đọc mọi tenant; public API nhận `tenantId` từ client rồi yêu cầu export service tải dữ liệu tenant đó mà không xác minh quyền của user.
+Confused deputy occurs when a broadly privileged service exercises its authority at the direction of an under-privileged caller. For example, an internal export service can read all tenants; a public API accepts `tenantId` from the client and asks the export service to pull that tenant's data without checking user permissions.
 
-Biện pháp:
+Countermeasures:
 
-- Không để caller tự chọn tenant/resource tùy ý rồi service đặc quyền thực hiện.
-- Ràng buộc token với audience, scope và delegation context.
-- Service có quyền rộng phải kiểm tra authorization theo actor và resource.
-- Ưu tiên API hẹp như `export-my-tenant-report` thay vì endpoint tổng quát nhận tên bảng/query tùy ý.
-- Giới hạn dữ liệu trả về và ghi audit actor, caller, tenant, resource và purpose.
-- Không dùng service account admin chung cho mọi worker.
+- Never let callers choose arbitrary tenants/resources for a privileged service to act upon.
+- Bind tokens to audience, scopes, and delegation context.
+- Broadly privileged services must enforce authorization against both actor and resource.
+- Prefer narrow APIs like `export-my-tenant-report` over generic endpoints accepting arbitrary table names/queries.
+- Limit returned data and audit actor, caller, tenant, resource, and purpose.
+- Never use a shared admin service account across all workers.
 
-## 5. Authorization cho endpoint nội bộ
+## 5. Authorization for internal endpoints
 
-### 5.1. Kiểm tra theo action và resource
+### 5.1. Checking by action and resource
 
-Mỗi endpoint cần trả lời:
+Every endpoint must answer:
 
-- Principal nào được gọi?
-- Principal được thực hiện action nào?
-- Trên loại resource nào và resource cụ thể nào?
-- Có tenant, owner, region hoặc data classification constraint không?
-- Có cần điều kiện trạng thái hoặc approval không?
+- Which principals are allowed to call it?
+- Which actions may each principal perform?
+- On which resource types and specific resources?
+- Are there tenant, owner, region, or data classification constraints?
+- Are state preconditions or approvals required?
 
-Ví dụ:
+Examples:
 
-| Endpoint | Caller được phép | Authorization cần có |
+| Endpoint | Permitted caller | Required authorization |
 |---|---|---|
-| `GET /internal/customers/{id}` | `support-case-service` | Scope đọc hồ sơ và tenant/case context hợp lệ |
-| `POST /internal/invoices/{id}/recalculate` | `invoice-scheduler` | Action recalculate, invoice đúng tenant và trạng thái cho phép |
-| `POST /internal/users/{id}/disable` | `identity-admin-service` | Action disable, reason/audit và approval theo policy |
-| `GET /actuator/health` | Load balancer | Chỉ trạng thái tối thiểu, không có diagnostics sâu |
-| `GET /actuator/env` | Không public; operator cụ thể nếu thật sự cần | Strong auth, privileged role, audit và network restriction |
+| `GET /internal/customers/{id}` | `support-case-service` | Profile read scope and valid tenant/case context |
+| `POST /internal/invoices/{id}/recalculate` | `invoice-scheduler` | Recalculate action, invoice in valid tenant and allowed state |
+| `POST /internal/users/{id}/disable` | `identity-admin-service` | Disable action, reason/audit, and approval per policy |
+| `GET /actuator/health` | Load balancer | Minimal status only, no deep diagnostics |
+| `GET /actuator/env` | Not public; specific operators if genuinely needed | Strong auth, privileged role, audit, and network restriction |
 
-Endpoint nội bộ không nên có một rule chung kiểu “mọi service trong cluster đều được gọi”. Hãy định nghĩa allowlist caller và action theo operation.
+Internal endpoints must not rely on a blanket rule like "any service in the cluster can call." Define per-operation caller and action allowlists.
 
-### 5.2. Least privilege theo service
+### 5.2. Least privilege per service
 
-Tạo identity riêng cho từng workload hoặc nhóm workload có cùng chức năng. Cấp quyền tối thiểu:
+Create distinct identities for each workload or functionally identical workload group. Grant minimum privileges:
 
-- Chỉ gọi service đích cần thiết.
-- Chỉ dùng method/action cần thiết.
-- Chỉ truy cập resource/tenant trong phạm vi nhiệm vụ.
-- Chỉ đọc hoặc ghi field cần thiết.
-- Chỉ publish/consume topic cần thiết.
-- Chỉ dùng secret và database permission cần cho operation.
+- Call only necessary target services.
+- Use only necessary methods/actions.
+- Access only resources/tenants within the task's scope.
+- Read or write only required fields.
+- Publish/consume only required topics.
+- Use only secrets and database permissions required for the operation.
 
-Tránh credential `internal-admin` được mount vào mọi pod. Nếu một worker chỉ cần đọc invoice và ghi file export, nó không cần quyền quản lý user hoặc truy cập toàn bộ database.
+Avoid mounting an `internal-admin` credential into every pod. If a worker only needs to read invoices and write export files, it needs neither user management privileges nor full database access.
 
-### 5.3. Authorization tại service nhận
+### 5.3. Authorization at the receiving service
 
-Gateway hoặc service gọi trước đó có thể thực hiện một phần authorization, nhưng service sở hữu resource nên tự kiểm tra quyền cần thiết. Đây là nơi biết resource, tenant và trạng thái nghiệp vụ chính xác nhất.
+Gateways or upstream callers may perform partial authorization, yet the service owning the resource should verify required permissions itself. It knows the exact resource, tenant, and business state.
 
-Không tin `X-Authorized: true`, role do client gửi hoặc quyết định authorization được truyền qua một header không ký. Nếu dùng authorization decision token, cần có issuer đáng tin, audience, expiry và context đủ hẹp; service nhận vẫn phải bảo đảm token áp dụng đúng resource/action.
+Never trust `X-Authorized: true`, client-sent roles, or authorization decisions passed via unsigned headers. If using authorization decision tokens, require a trusted issuer, audience, expiry, and narrow context; the receiving service must still ensure the token applies to the exact resource/action.
 
-### 5.4. Admin và operational endpoints
+### 5.4. Admin and operational endpoints
 
-Các route admin thường có tác động lớn: thay đổi feature flag, replay event, purge cache, chạy migration, tạo user, xem config hoặc trigger job. Cần:
+Admin routes typically have high impact: toggling feature flags, replaying events, purging caches, running migrations, creating users, viewing configs, or triggering jobs. Requirements:
 
-- Tách admin API khỏi public API nếu có thể.
-- Strong authentication và role/permission riêng.
-- Network restriction bổ sung, không dùng làm kiểm soát duy nhất.
-- Step-up/MFA hoặc approval cho thao tác rủi ro cao.
-- Audit actor, target, reason, timestamp và kết quả.
-- Rate limit, confirmation và protection chống thao tác lặp.
-- Không expose debug/diagnostic endpoint chỉ để tiện support.
+- Separate admin APIs from public APIs where feasible.
+- Strong authentication and dedicated roles/permissions.
+- Additional network restrictions, never as the sole control.
+- Step-up/MFA or approvals for high-risk actions.
+- Audit actor, target, reason, timestamp, and outcome.
+- Rate limits, confirmations, and protection against duplicate invocations.
+- Never expose debug/diagnostic endpoints solely for support convenience.
 
-## 6. Background job là một API bất đồng bộ
+## 6. Background jobs are asynchronous APIs
 
-### 6.1. Job có nhiều điểm vào và điểm đọc kết quả
+### 6.1. Jobs have multiple entry points and result-reading points
 
-Một job thường đi qua các thành phần:
+A job typically flows across components:
 
-1. Client hoặc scheduler yêu cầu tạo job.
-2. API xác thực caller và kiểm tra quyền tạo loại job.
-3. Service ghi job record và publish message vào broker.
-4. Worker xác minh message, workload identity và job context.
-5. Worker gọi service/storage khác để thực thi.
-6. Worker cập nhật trạng thái và lưu output.
-7. Client gọi API xem trạng thái, tải kết quả, hủy hoặc retry.
-8. Hệ thống có thể gửi callback/webhook khi job hoàn tất.
+1. A client or scheduler requests job creation.
+2. The API authenticates the caller and checks permission to create that job type.
+3. The service saves the job record and publishes a message to the broker.
+4. The worker verifies the message, workload identity, and job context.
+5. The worker calls downstream services/storage to execute.
+6. The worker updates status and saves output.
+7. The client calls APIs to view status, download results, cancel, or retry.
+8. The system may send callbacks/webhooks upon job completion.
 
-Mỗi bước là một trust boundary. Việc API tạo job đã authorization không tự động bảo đảm mọi thao tác sau đó an toàn; message có thể bị sửa, replay, publish bởi producer khác hoặc worker có quyền rộng hơn caller ban đầu.
+Every step is a trust boundary. Authorizing the job-creation API does not automatically secure everything downstream; messages can be tampered with, replayed, published by other producers, or executed by a worker with broader privileges than the original caller.
 
 ```mermaid
 sequenceDiagram
@@ -348,36 +348,36 @@ sequenceDiagram
     A-->>U: Status/result reference
 ```
 
-### 6.2. Phân loại job theo mức rủi ro
+### 6.2. Classifying jobs by risk level
 
-| Loại job | Ví dụ | Kiểm soát chính |
+| Job type | Examples | Primary controls |
 |---|---|---|
-| Read/export | Tạo báo cáo, export dữ liệu | Tenant/object authorization, data minimization, quota, result access |
-| Write/update | Đồng bộ hồ sơ, cập nhật trạng thái | Action authorization, idempotency, state validation, audit |
-| Privileged/admin | Disable account, purge hoặc replay | Strong caller identity, approval, scope hẹp, audit |
-| Scheduled/system | Reconcile, cleanup, billing run | Workload identity riêng, fixed scope, safe parameters |
-| External callback | Gửi webhook hoặc gọi partner | Destination allowlist, signing, retry policy, SSRF controls |
+| Read/export | Generating reports, exporting data | Tenant/object authorization, data minimization, quotas, result access |
+| Write/update | Syncing profiles, updating statuses | Action authorization, idempotency, state validation, audit |
+| Privileged/admin | Disabling accounts, purging, or replaying | Strong caller identity, approvals, narrow scope, audit |
+| Scheduled/system | Reconciliation, cleanup, billing runs | Dedicated workload identity, fixed scope, safe parameters |
+| External callback | Sending webhooks or calling partners | Destination allowlist, signing, retry policy, SSRF controls |
 
-Job “system” vẫn cần owner, purpose, permission và giới hạn. Không dùng nhãn system để bỏ qua kiểm tra.
+"System" jobs still require owners, purposes, permissions, and limits. Never use the system label to bypass checks.
 
-## 7. Bảo vệ API tạo job
+## 7. Protecting job-creation APIs
 
-### 7.1. Xác minh quyền trước khi enqueue
+### 7.1. Verify permissions before enqueuing
 
-Trước khi tạo job, kiểm tra:
+Before creating a job, verify:
 
-- Caller đã được xác thực.
-- Caller được phép tạo đúng loại job/action.
-- Resource và tenant thuộc phạm vi caller.
-- Các field đầu vào nằm trong contract và không chứa quyền do client tự cấp.
-- Job không vượt quota, concurrency hoặc giới hạn cost.
-- Có idempotency key nếu client có thể retry sau timeout.
+- The caller is authenticated.
+- The caller is permitted to create the exact job type/action.
+- The resource and tenant fall within the caller's scope.
+- Input fields conform to the contract and contain no client-granted privileges.
+- The job does not exceed quotas, concurrency, or cost limits.
+- An idempotency key is provided if clients may retry after timeouts.
 
-Không enqueue job rồi mới kiểm tra quyền ở worker nếu việc enqueue đã tạo side effect hoặc chiếm quota. Worker vẫn cần kiểm tra lại trust context, nhưng API phải từ chối yêu cầu không hợp lệ ngay từ đầu.
+Do not enqueue a job first and check permissions only in the worker if enqueuing already causes side effects or consumes quota. Workers must still re-verify trust context, yet the API must reject invalid requests up front.
 
-### 7.2. Không nhận tên job hoặc class tùy ý
+### 7.2. Do not accept arbitrary job names or classes
 
-Không tạo endpoint dạng:
+Never build endpoints like:
 
 ```json
 {
@@ -386,9 +386,9 @@ Không tạo endpoint dạng:
 }
 ```
 
-Client không được chọn class, handler, shell command hoặc tên queue tùy ý. Hãy dùng một tập operation ID cố định do server định nghĩa, mỗi operation có schema, permission và resource scope riêng.
+Clients must not choose classes, handlers, shell commands, or arbitrary queue names. Use a fixed set of server-defined operation IDs, each with its own schema, permissions, and resource scope.
 
-Ví dụ:
+Example:
 
 ```http
 POST /api/reports/export
@@ -401,45 +401,45 @@ Idempotency-Key: 7dcb...
 }
 ```
 
-Server lấy tenant và actor từ security context đã xác minh, sau đó kiểm tra user có quyền export loại report này. Không tin `tenantId`, `ownerId` hoặc `requestedBy` nếu client gửi chúng trong body.
+The server derives tenant and actor from the verified security context, then checks whether the user is allowed to export that report type. Never trust `tenantId`, `ownerId`, or `requestedBy` if supplied by the client in the body.
 
-### 7.3. Ghi job record và publish message nhất quán
+### 7.3. Consistent job record persistence and message publishing
 
-Nếu database ghi job thành công nhưng publish message thất bại, job có thể bị treo. Nếu publish message thành công nhưng transaction database rollback, worker có thể nhận một job record không tồn tại. Có thể dùng transactional outbox hoặc cơ chế tương đương để lưu job và event trong cùng transaction, rồi publisher đáng tin chuyển event sang broker.
+If the database writes the job successfully but publishing the message fails, the job can get stuck. If publishing succeeds while the database transaction rolls back, the worker may receive a nonexistent job record. Use a transactional outbox or equivalent mechanism to save the job and event in the same transaction, then let a trusted publisher relay the event to the broker.
 
-Outbox không thay thế authorization. Producer vẫn phải kiểm tra quyền; publisher cần broker credential riêng; consumer phải xác minh schema, event type và job reference trước khi thực thi.
+An outbox does not replace authorization. The producer must still check permissions; the publisher needs dedicated broker credentials; the consumer must verify schema, event type, and job reference before executing.
 
-## 8. Authorization trong worker và message broker
+## 8. Authorization in workers and message brokers
 
-### 8.1. Broker ACL và producer identity
+### 8.1. Broker ACLs and producer identity
 
-Queue/topic là một giao diện nhận lệnh. Cần giới hạn:
+Queues/topics are command-receiving interfaces. Restrict:
 
-- Workload nào được publish vào topic nào.
-- Workload nào được consume và ack/retry/dead-letter.
-- Ai được tạo queue, binding, subscription hoặc consumer group.
-- Ai được đọc dead-letter queue vì message có thể chứa dữ liệu nhạy cảm.
-- Ai được purge, replay hoặc thay đổi retention.
+- Which workloads may publish to which topics.
+- Which workloads may consume and ack/retry/dead-letter.
+- Who may create queues, bindings, subscriptions, or consumer groups.
+- Who may read dead-letter queues because messages may contain sensitive data.
+- Who may purge, replay, or modify retention.
 
-Không để mọi service dùng chung broker credential có quyền publish/consume mọi topic. Dùng identity riêng và ACL theo topic/operation; mã hóa kết nối và xác thực broker khi phù hợp.
+Do not let all services share a single broker credential with publish/consume rights on every topic. Use separate identities and per-topic/operation ACLs; encrypt connections and authenticate to the broker appropriately.
 
-### 8.2. Xác minh message ở consumer
+### 8.2. Verifying messages at the consumer
 
-Worker nên kiểm tra:
+Workers should check:
 
-- Message schema và version.
-- Event/job type nằm trong allowlist.
-- Job record tồn tại và trạng thái cho phép thực thi.
-- Tenant, actor và resource reference được ràng buộc với record đã tạo.
-- Producer identity hoặc provenance phù hợp với topic.
-- Timestamp, expiry và replay/deduplication key.
-- Payload size và parameter constraints.
+- Message schema and version.
+- Event/job type against an allowlist.
+- Job record existence and whether its state allows execution.
+- Tenant, actor, and resource references bound to the created record.
+- Producer identity or provenance matching the topic.
+- Timestamp, expiry, and replay/deduplication keys.
+- Payload size and parameter constraints.
 
-Không coi message là đáng tin chỉ vì nó đến từ broker. Producer có thể bị xâm nhập, message có thể cũ, bị replay hoặc được publish nhầm topic. Với message nội bộ, broker ACL và authenticated producer là nền tảng; consumer vẫn cần kiểm tra semantic context.
+Do not treat a message as trustworthy merely because it came from the broker. Producers can be compromised, or messages can be stale, replayed, or published to the wrong topic. For internal messages, broker ACLs and authenticated producers form the baseline; consumers must still validate semantic context.
 
-### 8.3. Giữ actor và workload identity tách biệt
+### 8.3. Keeping actor and workload identity separate
 
-Message nên lưu actor đã yêu cầu job và workload producer/worker dưới các trường riêng, ví dụ:
+Messages should store the requesting actor and the producer/worker workload in distinct fields, for example:
 
 ```json
 {
@@ -454,162 +454,162 @@ Message nên lưu actor đã yêu cầu job và workload producer/worker dưới
 }
 ```
 
-Ví dụ chỉ minh họa cấu trúc. Không đưa access token, cookie hoặc secret vào message. Actor context phải do server tạo từ identity đã xác minh, không lấy nguyên `actor` object do client gửi.
+This example illustrates structure only. Never place access tokens, cookies, or secrets inside messages. Actor context must be constructed by the server from verified identity, never copied verbatim from a client-sent `actor` object.
 
-Worker dùng workload identity riêng để gọi downstream. Nếu operation thay mặt user, worker cần thực thi đúng delegation/scope được lưu và kiểm tra lại điều kiện cần thiết. Không biến worker thành service account có quyền admin chỉ vì job chạy nền.
+Workers use their own workload identity when calling downstream services. When operating on a user's behalf, the worker must enforce the stored delegation/scope and re-verify required conditions. Never turn a worker into an admin service account simply because jobs run in the background.
 
-### 8.4. Revalidate quyền khi job thực thi
+### 8.4. Revalidating permissions at job execution time
 
-Quyền có thể thay đổi giữa lúc job được tạo và lúc worker chạy: user bị khóa, tenant bị suspend, resource đổi owner hoặc approval bị thu hồi. Với job nhạy cảm hoặc chạy lâu, cần xác định policy revalidation:
+Permissions can change between job creation and worker execution: a user may be locked, a tenant suspended, a resource's owner changed, or an approval revoked. For sensitive or long-running jobs, define a revalidation policy:
 
-- Job đọc dữ liệu riêng tư: xác minh actor/tenant còn quyền trước khi truy xuất hoặc trước khi phát hành kết quả.
-- Job thay đổi trạng thái: kiểm tra lại state transition và invariant tại thời điểm commit.
-- Job admin/financial: kiểm tra approval, scope và trạng thái credential gần thời điểm thực thi.
-- Job có snapshot semantics rõ ràng: lưu policy/version và phạm vi được duyệt, nhưng phải định nghĩa khi nào snapshot hết hiệu lực.
+- Jobs reading private data: verify the actor/tenant still holds permission before fetching or releasing output.
+- State-changing jobs: re-check state transitions and invariants at commit time.
+- Admin/financial jobs: verify approvals, scopes, and credential status close to execution time.
+- Jobs with explicit snapshot semantics: record policy/version and approved scope, while defining when snapshots expire.
 
-Không mặc định role snapshot lúc enqueue có hiệu lực vô thời hạn. Ngược lại, nếu nghiệp vụ yêu cầu hoàn tất một giao dịch đã được chấp thuận, hãy định nghĩa rõ quyền và thời điểm commit để tránh thay đổi giữa chừng gây kết quả không nhất quán.
+Never assume role snapshots taken at enqueue time remain valid indefinitely. Conversely, if business requirements mandate completing an already-approved transaction, explicitly define the authorization and commit timing to avoid mid-flight changes causing inconsistent results.
 
-## 9. Bảo vệ job status, result, cancel và retry APIs
+## 9. Protecting job status, result, cancel, and retry APIs
 
-### 9.1. Job ID không phải authorization
+### 9.1. A Job ID is not authorization
 
-Một endpoint như `GET /jobs/{jobId}` có thể bị IDOR nếu chỉ kiểm tra job ID tồn tại. UUID khó đoán giúp giảm khả năng dò ID nhưng không thay thế authorization.
+An endpoint like `GET /jobs/{jobId}` is vulnerable to IDOR if it only checks whether the job ID exists. Hard-to-guess UUIDs reduce ID enumeration risk but do not replace authorization.
 
-Mỗi lần đọc hoặc thay đổi job cần kiểm tra:
+Every read or mutation on a job must verify:
 
-- Job thuộc actor/tenant nào?
-- Caller có permission xem loại job đó không?
-- Job có chứa dữ liệu của nhiều tenant không?
-- Caller có quyền xem kết quả hay chỉ xem trạng thái tổng quát?
-- Job đang ở trạng thái nào và action có hợp lệ không?
+- Which actor/tenant owns the job?
+- Does the caller have permission to view that job type?
+- Does the job contain multi-tenant data?
+- Is the caller allowed to see results or only high-level status?
+- What state is the job in and is the requested action valid?
 
-Không trả thông tin job của tenant khác, kể cả tên file, report type, số record hoặc error detail. Tùy policy, có thể trả `404` để che sự tồn tại hoặc `403` khi contract cho phép phân biệt.
+Never return another tenant's job info, including file names, report types, record counts, or error details. Depending on policy, return `404` to conceal existence or `403` when the contract permits distinguishing.
 
-### 9.2. Result download
+### 9.2. Result downloads
 
-Kết quả export thường nhạy cảm hơn status. Hãy:
+Export results are typically more sensitive than status. Ensure you:
 
-- Kiểm tra authorization tại thời điểm tải.
-- Ràng buộc object storage key với job/tenant record do server quản lý.
-- Dùng bucket private và URL ký có thời hạn ngắn nếu cần presigned download.
-- Không để client truyền object key tùy ý để tải file.
-- Thiết lập content type, filename và cache policy an toàn.
-- Thu hồi/xóa file theo retention và yêu cầu privacy.
-- Tránh đưa PII hoặc dữ liệu export vào log.
+- Check authorization at download time.
+- Bind object storage keys to server-managed job/tenant records.
+- Use private buckets and short-lived signed URLs when presigned downloads are needed.
+- Never let clients pass arbitrary object keys to download files.
+- Set safe content types, filenames, and cache policies.
+- Revoke/delete files per retention and privacy requirements.
+- Avoid putting PII or exported data into logs.
 
-Presigned URL là bearer capability: ai có URL có thể dùng trong thời hạn và phạm vi được ký. Không log URL đầy đủ, không cấp thời hạn dài không cần thiết và không tái sử dụng URL cho nhiều tenant.
+Presigned URLs are bearer capabilities: anyone holding the URL can use it within the signed lifetime and scope. Never log full URLs, never grant unnecessarily long lifetimes, and never reuse URLs across tenants.
 
-### 9.3. Cancel và retry là operation có quyền riêng
+### 9.3. Cancel and retry are separately authorized operations
 
-`POST /jobs/{id}/cancel` và `POST /jobs/{id}/retry` cần authorization riêng. Không phải ai xem được status cũng được hủy hoặc retry. Retry có thể tạo chi phí, gửi email, tạo payment hoặc thực thi side effect lần nữa.
+`POST /jobs/{id}/cancel` and `POST /jobs/{id}/retry` require separate authorization. Not everyone permitted to view status should be allowed to cancel or retry. Retries can incur costs, send emails, trigger payments, or re-execute side effects.
 
-Kiểm tra state machine:
+Enforce the state machine:
 
-| Trạng thái hiện tại | Action | Điều kiện |
+| Current state | Action | Conditions |
 |---|---|---|
-| `QUEUED` | Cancel | Actor có quyền trên job; worker chưa claim |
-| `RUNNING` | Cancel | Có cơ chế cooperative cancellation và operation cho phép dừng |
-| `SUCCEEDED` | Retry | Chỉ khi job type idempotent hoặc có workflow replay được duyệt |
-| `FAILED` | Retry | Retry count, error class, quota và permission còn hợp lệ |
-| `CANCELLED` | Retry | Chỉ theo policy; không tự động phục hồi side effect đã xảy ra |
-| `EXPIRED` | Download | Từ chối hoặc yêu cầu tạo job mới theo retention policy |
+| `QUEUED` | Cancel | Actor has permission on job; worker has not claimed it |
+| `RUNNING` | Cancel | Cooperative cancellation exists and operation supports stopping |
+| `SUCCEEDED` | Retry | Only when job type is idempotent or an approved replay workflow exists |
+| `FAILED` | Retry | Retry count, error class, quota, and permissions remain valid |
+| `CANCELLED` | Retry | Strictly per policy; does not automatically undo prior side effects |
+| `EXPIRED` | Download | Deny or require creating a new job per retention policy |
 
-Việc hủy một job không đảm bảo side effect đã được rollback. API cần trả trạng thái rõ như `CANCEL_REQUESTED` và worker phải xử lý cancellation tại các điểm an toàn.
+Cancelling a job does not guarantee prior side effects were rolled back. The API should return a clear status such as `CANCEL_REQUESTED` and workers must handle cancellation at safe checkpoints.
 
-### 9.4. Tenant isolation trong job result
+### 9.4. Tenant isolation in job results
 
-Job record, queue message, object storage path và audit event phải giữ tenant context nhất quán. Không xây dựng storage key chỉ từ file name do client gửi. Với batch chứa nhiều tenant, phải có policy riêng, approval và partitioning rõ; tránh worker có quyền đọc toàn bộ tenant rồi lọc ở cuối.
+Job records, queue messages, object storage paths, and audit events must maintain consistent tenant context. Never construct storage keys solely from client-supplied filenames. For multi-tenant batch jobs, enforce dedicated policies, approvals, and strict partitioning; avoid workers with rights to read all tenants and filter at the end.
 
-## 10. Idempotency, replay và concurrency
+## 10. Idempotency, replay, and concurrency
 
-### 10.1. Job submission cần idempotency
+### 10.1. Job submission requires idempotency
 
-Client có thể retry `POST /jobs` khi timeout mà không biết server đã tạo job hay chưa. Idempotency key giúp request lặp trả về cùng job/result thay vì tạo nhiều job.
+Clients may retry `POST /jobs` after a timeout without knowing whether the server created the job. Idempotency keys ensure repeated requests return the same job/result rather than spawning duplicate jobs.
 
-Key cần được scope theo actor/tenant và operation; payload hash phải khớp. Không cho một tenant dùng key của tenant khác để đọc job. TTL cần phù hợp với thời gian retry và retention.
+Keys must be scoped to actor/tenant and operation, with matching payload hashes. Never let one tenant use another tenant's key to read a job. TTLs should match retry windows and retention policies.
 
-### 10.2. Consumer phải chịu được delivery lặp
+### 10.2. Consumers must tolerate duplicate deliveries
 
-Broker thường có semantics at-least-once hoặc có thể redeliver khi worker mất kết nối. Consumer cần:
+Brokers commonly provide at-least-once semantics or redeliver messages when workers disconnect. Consumers must:
 
-- Deduplicate theo event/job execution ID.
-- Lưu trạng thái claim/lease nguyên tử.
-- Giới hạn retry và dùng backoff.
-- Phân loại transient/permanent error.
-- Đưa poison message vào dead-letter queue có quyền truy cập hạn chế.
-- Đảm bảo side effect idempotent hoặc có transaction/outbox.
+- Deduplicate by event/job execution ID.
+- Persist claim/lease states atomically.
+- Cap retries and apply backoff.
+- Classify transient vs. permanent errors.
+- Route poison messages to restricted dead-letter queues.
+- Ensure side effects are idempotent or backed by transactions/outbox.
 
-Không coi “broker chỉ gửi một lần” là giả định an toàn nếu nền tảng không bảo đảm exactly-once end-to-end. Ngay cả broker có exactly-once semantics cũng không tự đảm bảo database và external API side effect chỉ xảy ra một lần.
+Never assume "the broker only delivers once" unless the platform guarantees end-to-end exactly-once semantics. Even brokers with exactly-once semantics do not automatically ensure database and external API side effects occur only once.
 
-### 10.3. Concurrency và quota
+### 10.3. Concurrency and quotas
 
-Giới hạn số job theo actor, tenant, job type và global capacity. Một user không nên có thể enqueue hàng nghìn export chỉ vì mỗi HTTP request nhỏ. Dùng atomic quota reservation khi enqueue; release hoặc consume reservation theo trạng thái terminal. Worker cần concurrency limit và timeout để job không chiếm worker vô hạn.
+Limit job counts by actor, tenant, job type, and global capacity. One user should not be able to enqueue thousands of exports simply because each HTTP request is small. Use atomic quota reservations on enqueue, releasing or consuming reservations upon terminal states. Workers require concurrency limits and timeouts so jobs cannot occupy workers indefinitely.
 
-Với job tài chính hoặc thao tác một lần, dùng business idempotency key và invariant ở database. Không dựa riêng vào queue deduplication để bảo vệ thanh toán, refund hoặc chuyển trạng thái quan trọng.
+For financial or one-time operations, enforce business idempotency keys and database invariants. Never rely solely on queue deduplication to protect payments, refunds, or critical state transitions.
 
-## 11. Scheduler, cron và administrative job
+## 11. Schedulers, cron, and administrative jobs
 
-### 11.1. Scheduler là principal
+### 11.1. Schedulers are principals
 
-Cron, workflow engine và scheduler cũng là workload cần identity. Mỗi scheduled task nên có:
+Cron, workflow engines, and schedulers are workloads that require identity. Every scheduled task should define:
 
-- Owner nghiệp vụ/kỹ thuật.
-- Schedule và môi trường được phép chạy.
-- Workload identity riêng.
-- Permission/action và tenant/resource scope cố định.
-- Timeout, concurrency, retry và maximum runtime.
-- Audit cho lần chạy, tham số và kết quả.
-- Cách disable/rollback an toàn.
+- Business and technical owners.
+- Allowed schedules and environments.
+- Dedicated workload identity.
+- Fixed permissions/actions and tenant/resource scope.
+- Timeouts, concurrency, retries, and maximum runtime.
+- Audits for each run, parameters, and outcomes.
+- Safe disable/rollback procedures.
 
-Không dùng credential admin chung cho mọi cron job. Job reconcile invoice không cần quyền disable user; cleanup job không cần quyền gửi payment.
+Never use a shared admin credential for all cron jobs. An invoice reconciliation job does not need user-disabling privileges; a cleanup job does not need payment-sending privileges.
 
-### 11.2. Không nhận tham số shell hoặc query tùy ý
+### 11.2. Do not accept arbitrary shell or query parameters
 
-Scheduler API không nên nhận shell command, class name, SQL query hoặc script path do caller cung cấp. Nếu cần tham số, dùng schema typed và allowlist enum/range. Tránh nối input vào shell, SQL hoặc template expression.
+Scheduler APIs must not accept caller-supplied shell commands, class names, SQL queries, or script paths. When parameters are needed, use typed schemas and enum/range allowlists. Avoid concatenating input into shells, SQL, or template expressions.
 
-Ví dụ an toàn hơn là operation `reconcile-invoices` với `period` đã validate, thay vì endpoint `POST /internal/run?command=...`. Các operation đặc quyền cần approval và audit.
+A safer example is an operation `reconcile-invoices` with a validated `period`, rather than an endpoint `POST /internal/run?command=...`. Privileged operations require approvals and auditing.
 
 ### 11.3. Environment separation
 
-Job production không được lấy queue, secret hoặc database của staging theo cấu hình nhầm; staging không được dùng credential production. Tách broker namespace, service account, secret, storage bucket và network policy theo environment. Không cho developer hoặc CI job có quyền chạy arbitrary production job nếu không có quy trình phê duyệt.
+Production jobs must never pick up staging queues, secrets, or databases through misconfiguration; staging must never use production credentials. Separate broker namespaces, service accounts, secrets, storage buckets, and network policies by environment. Never allow developers or CI jobs to run arbitrary production jobs without an approval process.
 
-## 12. Callback, webhook và job output
+## 12. Callbacks, webhooks, and job output
 
-Một số job gửi callback khi hoàn tất hoặc tải dữ liệu từ URL do caller cung cấp. Đây là outbound request và có thể tạo SSRF.
+Some jobs send callbacks upon completion or fetch data from caller-supplied URLs. These are outbound requests and can introduce SSRF.
 
-Nếu job nhận callback URL:
+If a job accepts a callback URL:
 
-- Ưu tiên destination allowlist hoặc partner registration.
-- Chỉ cho scheme/port cần thiết; kiểm tra DNS/IP và redirect theo SSRF policy.
-- Không cho callback tới loopback, private, link-local hoặc metadata endpoint.
-- Không forward internal token/cookie tới callback URL.
-- Ký callback bằng secret/key riêng cho recipient và thêm timestamp/event ID để chống replay.
-- Retry có giới hạn, backoff, timeout và circuit breaker.
-- Không để callback response điều khiển arbitrary job state.
+- Prefer destination allowlists or partner registrations.
+- Permit only needed schemes/ports; validate DNS/IPs and redirects per SSRF policy.
+- Block callbacks to loopback, private, link-local, or metadata endpoints.
+- Never forward internal tokens/cookies to callback URLs.
+- Sign callbacks with a recipient-specific secret/key and include timestamps/event IDs against replay.
+- Use bounded retries, backoff, timeouts, and circuit breakers.
+- Never let callback responses drive arbitrary job states.
 
-Nếu worker tải file hoặc tài liệu từ URL, áp dụng cùng policy SSRF: canonicalize, resolve/validate/pin destination, kiểm tra redirect từng hop, giới hạn bytes và timeout. Queue không làm URL trở nên đáng tin hơn.
+If a worker fetches files or documents from URLs, apply the same SSRF policy: canonicalize, resolve/validate/pin destinations, inspect redirects hop-by-hop, and enforce byte and timeout limits. Queuing does not make a URL any safer.
 
-Output của job cũng phải được lọc. Không trả stack trace, SQL, internal hostname hoặc credential trong `errorMessage`. Dùng error code ổn định và correlation/job ID; diagnostic đầy đủ nằm trong log có kiểm soát.
+Job outputs must also be filtered. Never return stack traces, SQL, internal hostnames, or credentials in `errorMessage`. Use stable error codes and correlation/job IDs; full diagnostics belong in controlled logs.
 
-## 13. Rà soát bằng authorization matrix
+## 13. Reviewing with an authorization matrix
 
-Với endpoint nội bộ và job, tạo ma trận principal-action-resource. Ví dụ:
+For internal endpoints and jobs, build a principal-action-resource matrix. For example:
 
 | Principal | Submit export | Read status | Download result | Cancel | Retry |
 |---|---:|---:|---:|---:|---:|
-| User thuộc tenant A | Có, theo scope | Job tenant A của mình/được chia sẻ | Theo quyền dữ liệu | Job của mình nếu còn queued | Theo policy |
-| User tenant B | Chỉ job tenant B | Không xem job A | Không tải result A | Không hủy job A | Không retry job A |
-| `report-api` workload | Tạo job theo delegated user | Đọc record cần thiết | Không tự cấp quyền user | Theo workflow | Không mặc định |
-| `report-worker` workload | Không submit arbitrary job | Cập nhật execution state | Ghi output vào key được cấp | Cooperative cancel | Retry nội bộ theo policy |
-| Operator | Theo role/approval | Theo phạm vi vận hành | Chỉ khi được phê duyệt | Theo incident/change policy | Có audit và reason |
+| User in tenant A | Yes, within scope | Own/shared tenant A jobs | Per data permissions | Own jobs while queued | Per policy |
+| User in tenant B | Tenant B jobs only | Cannot view job A | Cannot download result A | Cannot cancel job A | Cannot retry job A |
+| `report-api` workload | Creates jobs per delegated user | Reads needed records | Never self-grants user access | Per workflow | Not by default |
+| `report-worker` workload | Cannot submit arbitrary jobs | Updates execution state | Writes output to assigned key | Cooperative cancel | Internal retry per policy |
+| Operator | Per role/approval | Per operational scope | Only when approved | Per incident/change policy | With audit and reason |
 
-Ma trận thực tế cần thêm job type, data classification, tenant scope và trạng thái. Không để quyền của operator hoặc worker tự động được kế thừa bởi mọi caller.
+Real matrices should add job types, data classification, tenant scope, and states. Never let operator or worker privileges be inherited automatically by all callers.
 
-## 14. Ví dụ Spring Security cho internal endpoint
+## 14. Spring Security examples for internal endpoints
 
-### 14.1. Bảo vệ route theo workload scope
+### 14.1. Protecting routes by workload scope
 
-Ví dụ minh họa Spring Security resource server với JWT scope:
+Illustrative Spring Security resource server example using JWT scopes:
 
 ```java
 @Bean
@@ -629,9 +629,9 @@ SecurityFilterChain internalApi(HttpSecurity http) throws Exception {
 }
 ```
 
-Ví dụ chỉ thể hiện function-level permission. Resource server vẫn phải cấu hình issuer/audience/claim validation đúng; service method cần kiểm tra invoice thuộc tenant/scope của caller. Không coi `hasAuthority` là object authorization đầy đủ.
+This example shows function-level permissions only. The resource server must still configure proper issuer/audience/claim validation; service methods must verify the invoice belongs to the caller's tenant/scope. Never treat `hasAuthority` as complete object authorization.
 
-### 14.2. Kiểm tra object và tenant trong service
+### 14.2. Checking objects and tenants in services
 
 ```java
 Invoice invoice = invoiceRepository.findById(invoiceId)
@@ -649,124 +649,124 @@ if (!caller.allowedTenantIds().contains(invoice.getTenantId())) {
 invoiceService.recalculate(invoice);
 ```
 
-Trong hệ thống có nhiều tenant, tránh nạp object bất kỳ rồi quên check. Có thể truy vấn trực tiếp theo ID và tenant scope, ví dụ `findByIdAndTenantId`, để giảm nguy cơ trả nhầm resource. Không đưa tenant ID do client tự gửi vào principal.
+In multi-tenant systems, avoid loading arbitrary objects and forgetting checks. Query directly by ID and tenant scope, such as `findByIdAndTenantId`, to reduce the risk of returning the wrong resource. Never populate the principal with client-supplied tenant IDs.
 
-### 14.3. Tách security chain cho management endpoint
+### 14.3. Separating the security chain for management endpoints
 
-Nếu dùng management port hoặc actuator riêng, cấu hình network binding và security chain riêng theo framework version. Chỉ expose health tối thiểu cho load balancer; endpoint diagnostics cần authentication/authorization và network policy. Không `permitAll()` toàn bộ actuator chỉ để probe hoạt động.
+When using a separate management port or actuator, configure dedicated network bindings and security chains per your framework version. Expose only minimal health for load balancers; diagnostic endpoints require authentication/authorization and network policies. Never `permitAll()` the entire actuator just to keep probes working.
 
-## 15. Kiểm thử endpoint nội bộ và job
+## 15. Testing internal endpoints and jobs
 
-Kiểm thử phải xác minh cả đường gọi hợp lệ và đường gọi vượt trust boundary.
+Tests must verify both legitimate call paths and paths crossing trust boundaries.
 
-| Nhóm kiểm thử | Kịch bản | Kết quả mong đợi |
+| Test category | Scenario | Expected outcome |
 |---|---|---|
-| CORS misconception | Gọi endpoint nội bộ bằng client không phải browser, không có Origin | Server vẫn yêu cầu authentication/authorization |
-| Direct route | Gọi backend port/hostname bỏ qua gateway | Network policy chặn hoặc backend vẫn xác minh identity và quyền |
-| Spoofed header | Gửi `X-Internal-Caller`, `X-User-Id`, `X-Tenant-Id` giả | Bị bỏ qua hoặc từ chối; identity lấy từ credential đã xác minh |
-| Workload identity | Token sai issuer/audience/expiry/signature | Request bị từ chối |
-| Scope | Service A gọi action chỉ cấp cho service B | `403` hoặc từ chối tương ứng |
-| Object authorization | Workload có scope nhưng truy cập resource ngoài tenant | Bị từ chối |
-| Confused deputy | Caller yêu cầu service quyền rộng truy xuất tenant khác | Service kiểm tra actor/delegation/resource và từ chối |
-| Admin endpoint | Anonymous hoặc service thường gọi endpoint admin | Bị từ chối; action có audit |
-| Diagnostic endpoint | Public client gọi env/beans/heapdump | Không thể truy cập |
-| Job submission | User tạo job type hoặc tenant ngoài scope | Không enqueue và không tiêu thụ quota |
-| Job IDOR | User B đọc job ID của user/tenant A | Không lộ status/result hoặc metadata |
-| Result download | Client truyền object key tùy ý | Chỉ tải key gắn với job được authorize |
-| Cancel/retry | User không sở hữu job hoặc state không hợp lệ | Bị từ chối theo state machine |
-| Queue ACL | Workload không được phép publish vào topic | Broker từ chối |
-| Message tampering | Message sai schema, tenant/job mismatch hoặc producer không hợp lệ | Consumer reject/quarantine, không thực thi |
-| Replay/duplicate | Broker redeliver cùng event/job ID | Side effect không bị nhân đôi |
-| Revocation | User/tenant bị khóa sau enqueue | Revalidation policy ngăn job nhạy cảm tiếp tục hoặc phát hành kết quả |
-| Scheduler | Principal khác trigger job admin | Bị từ chối; scheduler identity có scope riêng |
-| Callback SSRF | Callback URL trỏ tới private/metadata hoặc redirect nội bộ | Destination policy từ chối trước khi kết nối |
-| Resource abuse | Enqueue hàng nghìn job hoặc payload quá lớn | Quota, concurrency, size và timeout được áp dụng |
-| Error disclosure | Worker lỗi và job status được truy vấn | Client chỉ thấy mã lỗi an toàn, không thấy stack/SQL/topology |
+| CORS misconception | Call internal endpoint with non-browser client without Origin | Server still requires authentication/authorization |
+| Direct route | Call backend port/hostname bypassing gateway | Network policy blocks or backend still verifies identity and permissions |
+| Spoofed headers | Send fake `X-Internal-Caller`, `X-User-Id`, `X-Tenant-Id` | Ignored or rejected; identity taken from verified credentials |
+| Workload identity | Token with wrong issuer/audience/expiry/signature | Request denied |
+| Scope | Service A calls action granted only to service B | `403` or corresponding denial |
+| Object authorization | Workload has scope but accesses out-of-tenant resource | Denied |
+| Confused deputy | Caller instructs privileged service to fetch another tenant | Service checks actor/delegation/resource and denies |
+| Admin endpoint | Anonymous or regular service calls admin endpoint | Denied; action audited |
+| Diagnostic endpoint | Public client calls env/beans/heapdump | Inaccessible |
+| Job submission | User creates out-of-scope job type or tenant | Not enqueued and consumes no quota |
+| Job IDOR | User B reads user/tenant A's job ID | Leaks no status/result or metadata |
+| Result download | Client passes arbitrary object key | Downloads only keys bound to authorized jobs |
+| Cancel/retry | Non-owner user or invalid state | Denied per state machine |
+| Queue ACL | Unauthorized workload publishes to topic | Broker rejects |
+| Message tampering | Invalid schema, tenant/job mismatch, or invalid producer | Consumer rejects/quarantines without executing |
+| Replay/duplicate | Broker redelivers same event/job ID | Side effects are not duplicated |
+| Revocation | User/tenant suspended after enqueue | Revalidation policy stops sensitive job from continuing or releasing output |
+| Scheduler | Another principal triggers admin job | Denied; scheduler identity has dedicated scope |
+| Callback SSRF | Callback URL points to private/metadata or internal redirect | Destination policy rejects before connecting |
+| Resource abuse | Enqueue thousands of jobs or oversized payloads | Quotas, concurrency, size, and timeouts enforced |
+| Error disclosure | Worker fails and job status is queried | Client sees only safe error code, no stack/SQL/topology |
 
-### 15.1. Kiểm thử quyền theo ma trận
+### 15.1. Matrix-based permission testing
 
-Với mỗi endpoint/job action, chạy ít nhất các principal:
+For every endpoint/job action, test at least these principals:
 
 - Anonymous.
-- User hợp lệ cùng tenant.
-- User hợp lệ khác tenant.
-- Service đúng identity nhưng thiếu scope.
-- Service đúng scope nhưng resource ngoài tenant.
-- Operator có quyền phù hợp.
-- Credential hết hạn/thu hồi hoặc sai audience.
+- Valid user in the same tenant.
+- Valid user in a different tenant.
+- Service with valid identity but lacking scope.
+- Service with valid scope but out-of-tenant resource.
+- Operator with appropriate permissions.
+- Expired/revoked or wrong-audience credentials.
 
-Kiểm tra cả HTTP route và message path. Nếu cùng một use case có thể được kích hoạt qua API, scheduler và queue replay, mọi đường vào phải có policy tương đương.
+Test both HTTP routes and message paths. If the same use case can be triggered via API, scheduler, and queue replay, all entry points must enforce equivalent policies.
 
-## 16. Logging, monitoring và incident response
+## 16. Logging, monitoring, and incident response
 
-### 16.1. Log/audit cần có
+### 16.1. Required logs/audits
 
-Với internal endpoint và job, ghi:
+For internal endpoints and jobs, record:
 
-- Request ID, trace ID, job ID và event ID.
-- Workload identity, actor/user identity và tenant đã xác minh.
-- Action, resource reference và authorization decision.
-- Producer/topic/consumer identity và schema version.
-- Job state transition, retry count, cancellation và result access.
-- Policy denial reason, source service và destination service.
-- Approval/change reference cho thao tác đặc quyền.
+- Request ID, trace ID, job ID, and event ID.
+- Verified workload identity, actor/user identity, and tenant.
+- Action, resource reference, and authorization decision.
+- Producer/topic/consumer identity and schema version.
+- Job state transitions, retry count, cancellations, and result access.
+- Policy denial reasons, source service, and destination service.
+- Approval/change references for privileged operations.
 
-Không log access token, API key, cookie, secret, raw job payload hoặc file output. Với dữ liệu nhạy cảm, log ID tham chiếu và metadata đủ điều tra; giới hạn quyền đọc và retention.
+Never log access tokens, API keys, cookies, secrets, raw job payloads, or file outputs. For sensitive data, log reference IDs and metadata sufficient for investigation; restrict read access and retention.
 
-### 16.2. Metrics và cảnh báo
+### 16.2. Metrics and alerts
 
-Theo dõi:
+Monitor:
 
-- Internal endpoint traffic theo caller/service/action.
-- Request từ source không nằm trong caller allowlist.
-- 401/403 tăng đột biến hoặc token audience/scope mismatch.
-- Direct-origin attempt và truy cập management/diagnostic route.
-- Job enqueue, queue depth, oldest message age, execution duration và failure rate.
-- Job theo tenant/actor/type, retry, cancel và result download.
-- Cross-tenant denial, job IDOR attempt và message schema rejection.
-- DLQ growth, replay, duplicate event và broker ACL failure.
-- Worker privilege use, callback destination denial và outbound egress anomaly.
+- Internal endpoint traffic by caller/service/action.
+- Requests from sources outside the caller allowlist.
+- Spikes in 401/403 or token audience/scope mismatches.
+- Direct-origin attempts and accesses to management/diagnostic routes.
+- Job enqueues, queue depth, oldest message age, execution duration, and failure rate.
+- Jobs by tenant/actor/type, retries, cancellations, and result downloads.
+- Cross-tenant denials, job IDOR attempts, and message schema rejections.
+- DLQ growth, replays, duplicate events, and broker ACL failures.
+- Worker privilege usage, callback destination denials, and outbound egress anomalies.
 
-Không dùng job ID, user ID hoặc raw path làm metric label có cardinality vô hạn. Dùng route template, job type, service identity và error category.
+Do not use job IDs, user IDs, or raw paths as metric labels with unbounded cardinality. Use route templates, job types, service identities, and error categories.
 
-### 16.3. Khi phát hiện endpoint/job bị truy cập trái phép
+### 16.3. When unauthorized endpoint/job access is detected
 
-1. Xác định endpoint, job type, actor, workload, tenant và đường gọi.
-2. Thu thập audit event, token metadata, broker event và trace liên quan.
-3. Thu hồi credential/workload identity bị lộ và thu hẹp network/broker ACL.
-4. Dừng scheduler hoặc consumer có hành vi bất thường nếu cần.
-5. Đánh giá job đã đọc dữ liệu, tạo side effect hoặc phát hành file nào.
-6. Thu hồi presigned URL, xóa output nhạy cảm hoặc khóa result access khi phù hợp.
-7. Kiểm tra downstream service và tenant khác có bị ảnh hưởng không.
-8. Thêm regression test, sửa inventory và cập nhật permission owner.
+1. Identify the endpoint, job type, actor, workload, tenant, and call path.
+2. Gather relevant audit events, token metadata, broker events, and traces.
+3. Revoke compromised credentials/workload identities and tighten network/broker ACLs.
+4. Pause anomalous schedulers or consumers if needed.
+5. Assess which jobs read data, produced side effects, or released files.
+6. Revoke presigned URLs, delete sensitive outputs, or lock result access where appropriate.
+7. Check whether downstream services and other tenants were impacted.
+8. Add regression tests, update the inventory, and update permission owners.
 
-Không chỉ chặn một IP hoặc xóa queue message rồi kết thúc. Cần xác định credential nào đã được dùng và phạm vi dữ liệu/side effect đã xảy ra.
+Do not stop at blocking an IP or deleting queue messages. Determine which credentials were used and the full scope of data/side effects that occurred.
 
-## 17. Checklist trước khi phát hành
+## 17. Pre-release checklist
 
-- [ ] Inventory gồm public, partner, internal, admin, diagnostic, job API, queue consumer và scheduler.
-- [ ] Mỗi endpoint/job có owner, exposure class, caller, action, resource và tenant scope.
-- [ ] Private network, hidden path và CORS không được dùng thay authentication/authorization.
-- [ ] Direct origin, ingress phụ, management port, IPv4/IPv6 và legacy route đã được rà soát.
-- [ ] Workload identity riêng, token audience/issuer/expiry và scope được xác minh.
-- [ ] mTLS hoặc service mesh identity không bị nhầm với business authorization.
-- [ ] Actor và workload identity được giữ riêng trong request context, audit và job message.
-- [ ] Service có quyền rộng kiểm tra delegation/resource để tránh confused deputy.
-- [ ] Internal endpoint có function, object, tenant và property authorization phù hợp.
-- [ ] Admin/diagnostic endpoints có strong auth, least privilege, network restriction và audit.
-- [ ] Job submission kiểm tra permission, schema, tenant, quota và idempotency trước enqueue.
-- [ ] Client không thể chọn class, command, handler, topic hoặc SQL tùy ý.
-- [ ] Broker ACL giới hạn producer, consumer, replay, purge và DLQ access.
-- [ ] Worker xác minh message schema, provenance, job record, expiry và replay/deduplication.
-- [ ] Quyền được revalidate tại thời điểm thực thi/phát hành kết quả theo risk.
-- [ ] Job status, result download, cancel và retry có authorization riêng; job ID không được coi là quyền.
-- [ ] Object storage key, presigned URL và retention được ràng buộc với job/tenant.
-- [ ] Scheduler có workload identity và permission riêng; không dùng admin credential chung.
-- [ ] Callback/URL fetch tuân thủ SSRF policy và không nhận internal credential.
-- [ ] Job có quota, concurrency, timeout, retry limit và state machine rõ ràng.
-- [ ] Logs/metrics đủ điều tra nhưng không lộ token, secret, payload hoặc file output.
-- [ ] Có test cross-tenant, IDOR, spoofed header, token audience, queue ACL, replay, revocation và direct-origin.
+- [ ] Inventory covers public, partner, internal, admin, diagnostic, job APIs, queue consumers, and schedulers.
+- [ ] Every endpoint/job has an owner, exposure class, callers, actions, resources, and tenant scope.
+- [ ] Private networks, hidden paths, and CORS are not used in place of authentication/authorization.
+- [ ] Direct origins, secondary ingresses, management ports, IPv4/IPv6, and legacy routes have been reviewed.
+- [ ] Per-workload identities, token audience/issuer/expiry, and scopes are verified.
+- [ ] mTLS or service mesh identity is not confused with business authorization.
+- [ ] Actor and workload identities are kept separate in request contexts, audits, and job messages.
+- [ ] Broadly privileged services verify delegation/resources to avoid confused deputy issues.
+- [ ] Internal endpoints enforce appropriate function, object, tenant, and property authorization.
+- [ ] Admin/diagnostic endpoints have strong auth, least privilege, network restrictions, and auditing.
+- [ ] Job submission verifies permissions, schema, tenant, quotas, and idempotency before enqueuing.
+- [ ] Clients cannot select arbitrary classes, commands, handlers, topics, or SQL.
+- [ ] Broker ACLs restrict producers, consumers, replays, purges, and DLQ access.
+- [ ] Workers verify message schema, provenance, job record, expiry, and replay/deduplication.
+- [ ] Permissions are revalidated at execution/result-release time according to risk.
+- [ ] Job status, result download, cancel, and retry have separate authorization; job IDs are never treated as permissions.
+- [ ] Object storage keys, presigned URLs, and retention are bound to the job/tenant.
+- [ ] Schedulers have dedicated workload identities and permissions; never shared admin credentials.
+- [ ] Callbacks/URL fetches follow SSRF policies and receive no internal credentials.
+- [ ] Jobs enforce quotas, concurrency, timeouts, retry limits, and explicit state machines.
+- [ ] Logs/metrics support investigation without exposing tokens, secrets, payloads, or file outputs.
+- [ ] Tests cover cross-tenant access, IDOR, spoofed headers, token audience, queue ACLs, replay, revocation, and direct-origin paths.
 
-## Kết luận
+## Conclusion
 
-Rà soát endpoint nội bộ và job cần xem mọi route, message consumer và scheduler như một giao diện có thể nhận lệnh. Private network, CORS và URL khó đoán chỉ giảm một phần khả năng tiếp cận; quyền phải được xác minh tại service sở hữu operation và resource. Lập inventory đầy đủ, dùng workload identity riêng, giữ actor và caller tách biệt, kiểm tra tenant/object scope và bảo vệ mọi bước của job lifecycle giúp ngăn service bị xâm nhập hoặc worker quyền rộng trở thành đường vượt authorization.
+Reviewing internal endpoints and jobs requires treating every route, message consumer, and scheduler as a command-accepting interface. Private networks, CORS, and hard-to-guess URLs only partially reduce reachability; permissions must be verified at the service owning the operation and resource. Maintaining a complete inventory, using dedicated workload identities, keeping actor and caller separate, enforcing tenant/object scope, and protecting every stage of the job lifecycle prevent compromised services or overly privileged workers from becoming authorization bypass paths.

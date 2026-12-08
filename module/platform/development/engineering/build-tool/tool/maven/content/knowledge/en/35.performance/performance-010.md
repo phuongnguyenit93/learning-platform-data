@@ -1,43 +1,43 @@
-# Extension cache build và điều kiện khai báo đầu vào đúng trong Maven
+# Build Cache Extension and Proper Input Declaration Conditions in Maven
 
-## 1. Build cache nhanh hơn khi nào, nguy hiểm khi nào?
+## 1. When Is Build Caching Faster, and When Is It Dangerous?
 
-Trong một ứng dụng Java nhiều module, Maven thường phải biên dịch, kiểm thử và đóng gói lại các module dù một phần lớn mã nguồn không đổi. **Apache Maven Build Cache Extension** cho phép lưu kết quả build để dùng lại khi đầu vào của một module tương đương với lần đã build trước.
+In a multi-module Java application, Maven often recompiles, retests, and repackages modules even though most of the codebase has not changed. **Apache Maven Build Cache Extension** lets you store build results and reuse them whenever a module's inputs match an earlier build.
 
-Vấn đề cốt lõi không chỉ là tốc độ. Nếu một plugin sinh Java source từ `schemas/order.proto` nhưng extension không đưa `order.proto` vào dấu vân tay đầu vào, việc sửa schema có thể không làm cache key đổi. Maven có thể **HIT cache và lấy output cũ**, dù một build không cache sẽ tạo code khác. Kết quả có thể là `BUILD SUCCESS` nhưng JAR **sai**.
+The central challenge is not merely speed. If a plugin generates Java sources from `schemas/order.proto` without the extension including `order.proto` in the input fingerprint, editing the schema may leave the cache key unchanged. Maven could **HIT the cache and restore old outputs**, even though an uncached build would generate different code. The result could be `BUILD SUCCESS` with the **wrong** JAR.
 
-> **Chỉ tái sử dụng cache khi mọi đầu vào có ảnh hưởng tới output mà dự án quan tâm đều được nhận diện, hoặc được kiểm tra bằng một cơ chế tương đương đủ đáng tin.**
+> **Only reuse cached results when every input affecting the outputs your project cares about is tracked, or verified by an equivalently trustworthy mechanism.**
 
-Bài thuộc nhóm **Hiệu năng – Build Tool Maven**, giải thích phiên bản **Apache Maven Build Cache Extension 1.3.0**, Maven **3.9.x**, Java **17+**. Phiên bản 1.3.0 có trong danh mục Apache Maven phát hành vào tháng 8/2026. Cấu hình demo dùng đúng model XML 1.3.0 và một project Java 17/JUnit Jupiter 5 thực sự biên dịch được.
+This lesson belongs to the **Performance – Build Tool Maven** track and explains **Apache Maven Build Cache Extension 1.3.0**, Maven **3.9.x**, and Java **17+**. Version 1.3.0 appears in Apache Maven's August 2026 release catalog. The demo uses the valid 1.3.0 XML model along with a genuinely compilable Java 17 / JUnit Jupiter 5 project.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-- Phân biệt Maven dependency cache `~/.m2/repository` với build result cache.
-- Hiểu fingerprint/cache key, HIT, MISS, false HIT và false MISS.
-- Khai extension trong `.mvn/extensions.xml`, không nhầm với Maven dependency/plugin bình thường.
-- Sử dụng `.mvn/maven-build-cache-config.xml`, input `glob`, `includes`, `excludes` và plugin `dirScan`.
-- Nhận diện source/resources, dependencies, effective POM, plugin parameters và môi trường là các đầu vào có thể ảnh hưởng build.
-- Kiểm `buildinfo.xml` thay vì chỉ suy đoán file nào đã được hash.
-- Thử thay đổi resource ngoài `src/main/resources` và quan sát cache invalidation.
-- Phân biệt chính xác `skipCache`, `skipSave`, `enabled=false` và remote cache switches.
-- Kiểm outputs được restore, goals có side effects và quyền truy cập remote cache.
-- Xây quy trình kiểm correctness so với clean build không cache trước khi tối ưu hit rate.
+- Distinguish Maven's dependency cache `~/.m2/repository` from a build result cache.
+- Understand fingerprints/cache keys, HIT, MISS, false HIT, and false MISS.
+- Declare the extension in `.mvn/extensions.xml`, without confusing it with normal Maven dependencies or plugins.
+- Configure `.mvn/maven-build-cache-config.xml`, input `glob`, `includes`, `excludes`, and plugin `dirScan`.
+- Identify sources/resources, dependencies, effective POM, plugin parameters, and environment factors that can affect builds.
+- Inspect `buildinfo.xml` instead of guessing which files were hashed.
+- Modify a resource outside `src/main/resources` and observe cache invalidation.
+- Distinguish `skipCache`, `skipSave`, `enabled=false`, and remote cache switches accurately.
+- Verify restored outputs, goals with side effects, and remote cache access controls.
+- Establish a workflow comparing correctness against clean uncached builds before optimizing hit rate.
 
-## 2. Maven local repository khác Maven build cache
+## 2. Maven Local Repository vs. Maven Build Cache
 
-| Loại cache | Nội dung | Mục đích |
+| Cache Type | Contents | Purpose |
 | --- | --- | --- |
-| Maven local repository | JAR/POM/plugins tải từ repositories hoặc `mvn install` | Không phải tải dependencies lặp lại |
-| Build Cache Extension local cache | Records, input hashes, cached project outputs | Không phải compile/test/package lại phần tương đương |
-| Remote build cache | Records và outputs dùng chung giữa agents | Tăng reuse giữa CI runners và developers |
-| IDE compiler cache | Index và class/analysis của IDE | Tăng tốc thao tác trong IDE |
+| Maven local repository | JARs/POMs/plugins downloaded from repositories or via `mvn install` | Avoid re-downloading dependencies repeatedly |
+| Build Cache Extension local cache | Records, input hashes, cached project outputs | Avoid recompiling/retesting/repackaging equivalent work |
+| Remote build cache | Shared records and outputs across agents | Increase reuse across CI runners and developers |
+| IDE compiler cache | IDE indexes and compiled classes/analysis | Speed up actions inside the IDE |
 
-Maven local repository thường nằm ở `~/.m2/repository`. Build Cache Extension mặc định sử dụng thư mục `build-cache` cạnh local Maven repository (thường `~/.m2/build-cache`). Hai nơi phục vụ mục đích khác nhau. Khi xóa dependency cache, Maven phải tải dependencies lại; khi xóa build cache, Maven mất records có thể giúp skip build. Không dùng thao tác xóa toàn `~/.m2` để giải quyết một cache miss thông thường.
+The Maven local repository normally lives at `~/.m2/repository`. Build Cache Extension defaults to a `build-cache` directory next to the local Maven repository (typically `~/.m2/build-cache`). Both serve distinct purposes. Deleting the dependency cache forces Maven to re-download dependencies; deleting the build cache removes records that allow skipping build work. Never wipe all of `~/.m2` just to fix an ordinary cache miss.
 
-### 2.1. Luồng xử lý
+### 2.1. Processing Flow
 
 ```text
-Git checkout + POM + resource + schema + dependencies
+Git checkout + POM + resources + schemas + dependencies
                        |
                        v
              Maven Build Cache Extension
@@ -64,91 +64,91 @@ Git checkout + POM + resource + schema + dependencies
                  Build result
 ```
 
-Cache Extension sử dụng **hash của nội dung file**, không đơn thuần là timestamp. Theo tài liệu Apache, thuật toán tạo key xét **sources, project dependencies, effective POM và plugin parameters**; một số plugin properties còn được kiểm ở runtime qua reconciliation. Khi có cache record tương đương, extension có thể khôi phục artifact và tránh lặp một số build goals.
+Build Cache Extension uses **file content hashes**, not naive timestamps. Per Apache documentation, key computation accounts for **sources, project dependencies, effective POM, and plugin parameters**; certain plugin properties are also checked at runtime via reconciliation. When a matching cache record exists, the extension can restore artifacts and skip repeating build goals.
 
-Tuy nhiên, Maven build historically không phải hệ thống khai báo đầy đủ mọi input/output của mỗi plugin. Custom plugins có thể đọc file ngoài project, biến môi trường, network API hoặc sinh file ở thư mục bất thường. Vì vậy **build owner chịu trách nhiệm xác minh input contract thực tế**, không chỉ bật extension rồi mặc định tin cache.
+However, Maven builds historically were not built around fully declared input/output contracts for every plugin. Custom plugins can read files outside the project, environment variables, network APIs, or write to unusual directories. Therefore, **the build owner is responsible for verifying the real input contract** rather than enabling the extension and trusting the cache blindly.
 
-### 2.2. Cache HIT, MISS và hai lỗi khác nhau
+### 2.2. Cache HIT, MISS, and Two Very Different Errors
 
-**HIT đúng:** Cùng input được dùng lại một artifact tương đương với output của build thông thường.
+**True HIT:** Identical inputs reuse an artifact equivalent to a normal build's output.
 
-**MISS đúng:** Đầu vào quan trọng đổi, extension chạy lại công việc để tạo output mới.
+**True MISS:** A meaningful input changed, so the extension re-runs the work to produce updated outputs.
 
-**False MISS:** Cache key đổi do thay đổi vô hại, chẳng hạn `scratch/run.log`, nên tốn thời gian build lại. Đây là vấn đề hiệu năng.
+**False MISS:** The cache key changed due to a harmless edit, such as `scratch/run.log`, wasting time on a rebuild. This is a performance issue.
 
-**False HIT:** Đầu vào chức năng đổi nhưng key vẫn được xem tương đương, dẫn tới output stale. Đây là vấn đề **correctness**, có thể làm mất kiểm chứng test hoặc phát hành binary sai.
+**False HIT:** A functional input changed yet the key stayed identical, yielding stale outputs. This is a **correctness** bug that can bypass tests or ship broken binaries.
 
-Khi lựa chọn giữa một số lần cache miss dư thừa và khả năng false HIT, **ưu tiên loại bỏ false HIT**. Chỉ loại thêm input để nâng hit rate khi chứng minh được nó không ảnh hưởng output/validation mà policy yêu cầu.
+When choosing between occasional extra cache misses and risking a false HIT, **always prioritize eliminating false HITs**. Only exclude additional inputs to raise hit rate once you prove they do not affect any output or validation required by policy.
 
-## 3. Cache key: những gì phải được nhận diện
+## 3. Cache Key: What Must Be Recognized
 
-Hãy xem build là một hàm trừu tượng:
+Think of a build as an abstract function:
 
 ```text
 Output = Build(Source, Dependencies, BuildModel, Environment, ExternalState)
 ```
 
-Trong đó:
+Where:
 - **Source:** Java, resources, tests, templates, SQL, Proto, OpenAPI YAML/JSON.
-- **Dependencies:** các JAR và POM được resolve, transitive graph, annotation processors, plugin dependencies.
+- **Dependencies:** resolved JARs and POMs, transitive graph, annotation processors, plugin dependencies.
 - **BuildModel:** effective POM, parent/BOM, active Maven profiles, compiler/surefire/resources settings.
 - **Environment:** JDK version/vendor, OS/architecture, encoding, locale, filesystem behavior, toolchains.
-- **ExternalState:** dữ liệu API/schema server, env variables, credentials làm thay build behavior, clock/random inputs.
+- **ExternalState:** API/schema server data, env variables, credentials altering build behavior, clocks/random inputs.
 
-Không nhất thiết tất cả thành phần trên được hash bằng cùng một cách. Một số được phản ánh ở effective POM hoặc dependencies; một số được kiểm qua **plugin reconciliation**; một số phải **pin môi trường** hoặc không thể cache đáng tin.
+Not all components are hashed identically. Some are captured in the effective POM or dependencies; some are checked via **plugin reconciliation**; others must be **environment-pinned** or cannot be cached reliably.
 
-### 3.1. Những file dễ bị bỏ sót
+### 3.1. Easily Overlooked Files
 
-| Path | Ảnh hưởng tiềm năng | Cách xử lý |
+| Path | Potential Impact | How to Handle |
 | --- | --- | --- |
-| `src/main/java` | Bytecode | Thường auto discovered; vẫn xem metadata |
-| `src/test/java` | Test behavior | Theo dõi sources và test execution policy |
-| `src/main/resources` | File trong artifact | Kiểm packaging và input list |
-| `src/test/resources` | Fixtures và tests | Đưa vào fingerprint |
-| `build-input/label.properties` | Config được đóng gói vào JAR | Explicit `include` hoặc kiểm auto discovery |
-| `schemas/*.proto` | Generated Java | Bổ sung `*.proto`, folder, generator options |
-| `openapi/*.yaml` | OpenAPI-generated sources | Thêm YAML path/glob và plugin config |
-| `templates/*.ftl` | Generated resources | Thêm templates folder/type |
-| `db/migration/*.sql` | Test schema/resources | Include nếu build/tests tiêu thụ |
+| `src/main/java` | Bytecode | Usually auto-discovered; still inspect metadata |
+| `src/test/java` | Test behavior | Track sources and test execution policy |
+| `src/main/resources` | Files inside artifact | Check packaging and input list |
+| `src/test/resources` | Fixtures and tests | Include in fingerprint |
+| `build-input/label.properties` | Config packaged into JAR | Explicit `include` or verify auto-discovery |
+| `schemas/*.proto` | Generated Java | Add `*.proto`, directory, and generator options |
+| `openapi/*.yaml` | OpenAPI-generated sources | Add YAML path/glob and plugin config |
+| `templates/*.ftl` | Generated resources | Add templates folder/type |
+| `db/migration/*.sql` | Test schemas/resources | Include if consumed by build or tests |
 | `assembly/*.xml` | JAR/WAR/ZIP layout | Include descriptor |
-| `frontend/package-lock.json` | Frontend bundle dependencies | Include lockfile và phụ thuộc ngoài Maven |
-| `docs/*.md` | Maven Site output | Include nếu site là output cần cache, không tự ép cho JAR |
-| `scratch/*.log` | Log tạm | Có thể exclude nếu chứng minh không ảnh hưởng output |
+| `frontend/package-lock.json` | Frontend bundle dependencies | Include lockfile and non-Maven dependencies |
+| `docs/*.md` | Maven Site output | Include if site is a cached output, not forced into JARs |
+| `scratch/*.log` | Temporary logs | Safe to exclude once proven not to affect outputs |
 
-**Đưa vào một directory mà quên mở rộng file glob vẫn có thể bỏ sót file.** Ví dụ `<include>schemas</include>` nhưng `<glob>{*.java,*.xml}</glob>` có nguy cơ bỏ qua `*.proto`. Hãy kiểm filename/path xuất hiện trong `buildinfo.xml`.
+**Including a directory while forgetting to extend the file glob still misses files.** For instance, `<include>schemas</include>` paired with `<glob>{*.java,*.xml}</glob>` risks omitting `*.proto`. Always inspect filenames and paths listed in `buildinfo.xml`.
 
-### 3.2. BuildModel không chỉ là pom.xml
+### 3.2. `BuildModel` Is More Than `pom.xml`
 
-Một POM effective có thể tổng hợp từ parent, BOM, active profiles, pluginManagement và properties. Sửa `maven.compiler.release`, `resources filtering` hoặc `surefire skipTests` có thể thay output hay mức validation ngay cả khi `src/main/java` không đổi.
+An effective POM aggregates parent POMs, BOMs, active profiles, `pluginManagement`, and properties. Changing `maven.compiler.release`, resource filtering, or Surefire `skipTests` alters outputs or validation even when `src/main/java` is untouched.
 
-Đặc biệt, nếu một cached build có `skipTests=true`, không được dùng record đó làm bằng chứng rằng tests đã chạy cho invocation yêu cầu `skipTests=false`. Plugin runtime reconciliation hoặc chính sách **always-run tests** phải được xem xét.
+Specifically, a cached build created with `skipTests=true` must never satisfy an invocation requiring `skipTests=false`. Plugin runtime reconciliation or **always-run tests** policies must be enforced.
 
-### 3.3. External inputs không thể mặc định tự phát hiện
+### 3.3. External Inputs Are Not Discovered Automatically
 
-Một codegen plugin đọc `/opt/company/schema.json` hoặc một API service, nhưng Maven build không khai báo giá trị external đó. Không thể chỉ hash source tree rồi khẳng định build tương đương. Cách xử lý:
-1. Đưa schema thành dependency/file được version hóa.
-2. Khai input hoặc plugin parameter sao cho cache engine theo dõi.
-3. Pin external tool/service versions và environment.
-4. Nếu không làm được, tắt cache cho module/goal hoặc luôn chạy bước đó.
+A codegen plugin might read `/opt/company/schema.json` or call an API service without declaring that external dependency to Maven. Hashing the source tree alone cannot guarantee equivalence. Options:
+1. Package the schema as a versioned dependency or file.
+2. Declare the input or plugin parameter so the cache engine tracks it.
+3. Pin external tool/service versions and environment.
+4. If impossible, disable caching for that module/goal or run that step every time.
 
-Đừng “tối ưu” bằng cách exclude external config khỏi key chỉ vì nó làm hit rate thấp.
+Never "optimize" by excluding external config from the key simply because it lowers the hit rate.
 
-## 4. Cài Apache Maven Build Cache Extension 1.3.0
+## 4. Installing Apache Maven Build Cache Extension 1.3.0
 
-### 4.1. Điều kiện môi trường
+### 4.1. Environment Prerequisites
 
-Apache Maven Build Cache Extension yêu cầu **Maven 3.9.0 trở lên**, có tài liệu cho Maven 4. Bài mẫu dùng JDK 17.
+Apache Maven Build Cache Extension requires **Maven 3.9.0 or newer**, with Maven 4 documentation available. This lab uses JDK 17.
 
 ```bash
 mvn -version
 java -version
 ```
 
-`mvn -version` cho biết Maven thực sự chạy bằng JDK nào; `java -version` có thể khác nếu PATH/JAVA_HOME không đồng nhất. Maven cache extension 1.3.0 và cấu hình của nó nên được pin cùng Maven toolchain/CI image để tránh thay đổi behavior giữa agents.
+`mvn -version` shows which JDK Maven actually runs on; `java -version` can differ if `PATH` and `JAVA_HOME` disagree. Pin Maven Cache Extension 1.3.0 and its config alongside your Maven toolchain / CI image so behavior stays uniform across agents.
 
-### 4.2. .mvn/extensions.xml
+### 4.2. `.mvn/extensions.xml`
 
-Từ root project tạo `.mvn/extensions.xml`:
+At the project root, create `.mvn/extensions.xml`:
 
 ```xml
 <extensions>
@@ -160,13 +160,13 @@ Từ root project tạo `.mvn/extensions.xml`:
 </extensions>
 ```
 
-Đây là **Maven core extension**, không đặt trong `<dependencies>` của application. Apache còn hỗ trợ `<build><extensions>` trong POM, nhưng `.mvn/extensions.xml` là cách được khuyến nghị để extension có thể tương tác với Maven APIs từ sớm.
+This is a **Maven core extension**, never placed in application `<dependencies>`. Apache also supports `<build><extensions>` inside a POM, yet `.mvn/extensions.xml` is recommended so the extension integrates early with Maven APIs.
 
-Commit file này vào Git. Khi nâng extension, chạy lại kiểm thử cache key, output restore và version compatibility. Không dùng `LATEST` hoặc snapshot extension không kiểm thử trong pipeline release.
+Commit this file to Git. When upgrading the extension, re-test cache keys, output restoration, and version compatibility. Never use `LATEST` or untested snapshot extensions in release pipelines.
 
-### 4.3. .mvn/maven-build-cache-config.xml
+### 4.3. `.mvn/maven-build-cache-config.xml`
 
-File cấu hình tùy chọn nằm tại `.mvn/maven-build-cache-config.xml`. Đối với **1.3.0**, dùng root namespace/schema version phù hợp:
+Optional configuration lives at `.mvn/maven-build-cache-config.xml`. For **1.3.0**, use the matching root namespace and schema version:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -200,27 +200,27 @@ File cấu hình tùy chọn nằm tại `.mvn/maven-build-cache-config.xml`. Đ
 </cache>
 ```
 
-**Ý nghĩa từng thành phần:**
-- `enabled=true` bật extension.
-- `SHA-256` dùng thuật toán hash được schema hỗ trợ, nhưng có thể tốn CPU hơn thuật toán `XX` mặc định. Đây là lựa chọn bài lab, không phải khẳng định SHA-256 luôn nhanh nhất.
-- `maxBuildsCached=3` giữ số cache records local có hạn cho mỗi artifact, không quyết định số Maven dependencies.
-- `FileHash` cho phép lưu per-file digests trong build metadata.
-- `EffectivePom` lưu effective POM cho việc tìm lý do MISS; metadata có thể nhạy cảm, xem trước khi chia sẻ remote.
-- `glob` chỉ chọn một số file types. Trong project có YAML/Proto/Groovy/templates, **phải bổ sung types ấy nếu chúng là inputs**.
-- `include build-input` thêm đường dẫn custom resource vào danh sách kiểm.
-- `exclude scratch` bỏ folder demo chứa log tạm; chỉ đúng khi folder không ảnh hưởng output.
+**Explanation of each element:**
+- `enabled=true` enables the extension.
+- `SHA-256` uses a schema-supported hash algorithm, though it can use more CPU than default `XX`. This is a lab choice, not a claim that SHA-256 is fastest.
+- `maxBuildsCached=3` bounds local cache records per artifact; it does not limit Maven dependencies.
+- `FileHash` records per-file digests in build metadata.
+- `EffectivePom` saves the effective POM to diagnose misses; metadata may be sensitive, so inspect before sharing remotely.
+- `glob` selects specific file types. Projects using YAML, Proto, Groovy, or templates **must add those extensions if they are inputs**.
+- `include build-input` adds the custom resource path to tracked inputs.
+- `exclude scratch` skips the demo folder holding temporary logs; safe only when that folder never affects outputs.
 
-Đây là **một file XML hoàn chỉnh** có thể đặt trực tiếp trong lab. Các fragment nâng cao ở phần sau sẽ được ghi rõ nếu **không phải file đầy đủ**.
+This is a **complete XML file** ready to drop into the lab. Advanced fragments in later sections will note clearly when they are **not standalone files**.
 
-### 4.4. Có nên dùng XX hay SHA-256?
+### 4.4. Should You Use `XX` or `SHA-256`?
 
-Maven Build Cache Extension dùng một số thuật toán nhanh như `XX`, `XXMM`, `METRO` bên cạnh SHA-1/SHA-256/SHA-384/SHA-512. `XX` là default hướng hiệu năng. SHA-256 giảm lo ngại collision từ thuật toán phi mật mã, nhưng **không tự xác thực danh tính máy ghi remote cache**.
+Maven Build Cache Extension supports fast non-cryptographic hashes such as `XX`, `XXMM`, and `METRO` alongside SHA-1/SHA-256/SHA-384/SHA-512. `XX` is the performance-oriented default. SHA-256 addresses collision concerns of non-cryptographic hashes, yet **does not authenticate who wrote to a remote cache**.
 
-Một cache remote chịu nguy cơ actor không đáng tin phải được bảo vệ bằng **TLS/ACL, quyền ghi tách biệt, integrity/provenance của artifacts**, không chỉ thay hashAlgorithm. Quyết định hash algorithm dựa trên hiệu năng và threat model, không nhầm với chữ ký số.
+A remote cache exposed to untrusted actors must be protected by **TLS/ACLs, separated write permissions, and artifact integrity/provenance**, not merely by changing `hashAlgorithm`. Choose hash algorithms based on speed and threat model without confusing them with digital signatures.
 
-## 5. Điều kiện include/glob/exclude đúng
+## 5. Proper `include` / `glob` / `exclude` Rules
 
-### 5.1. Global glob
+### 5.1. Global `glob`
 
 ```xml
 <input>
@@ -230,11 +230,11 @@ Một cache remote chịu nguy cơ actor không đáng tin phải được bảo
 </input>
 ```
 
-Đây là **fragment**, không phải root config đầy đủ. Nó dùng để minh họa project có thêm YAML/JSON/Proto. Trong thực tế cần chỉ định file types đang được codegen/plugins tiêu thụ, thay vì liệt kê tùy tiện mọi định dạng.
+This is a **fragment**, not a complete root config. It illustrates projects adding YAML, JSON, and Proto. In practice, list only file types actually consumed by codegen/plugins rather than arbitrarily matching everything.
 
-**Sai phổ biến:** glob chỉ `*.java` nhưng project dùng file `*.proto` để sinh Java. Schema đổi mà cache key không đổi có thể làm HIT sai.
+**Common mistake:** `glob` contains only `*.java` while the project generates Java from `*.proto`. Editing the schema leaves the cache key unchanged and causes a false HIT.
 
-### 5.2. Global include
+### 5.2. Global `include`
 
 ```xml
 <input>
@@ -247,9 +247,9 @@ Một cache remote chịu nguy cơ actor không đáng tin phải được bảo
 </input>
 ```
 
-Relative paths được tính từ **module basedir**. Với multi-module, cùng chuỗi `schemas/` trong module A và B có thể trỏ tới hai locations khác nhau. Không mặc định một `include` trong root sẽ luôn đọc đúng sibling folder ở mọi module.
+Relative paths resolve against the **module basedir**. In a multi-module build, the same `schemas/` string in modules A and B points to two different module directories. Never assume a root `include` automatically points to a single shared sibling directory for all modules.
 
-### 5.3. Exclude cẩn thận
+### 5.3. Use `exclude` Carefully
 
 ```xml
 <input>
@@ -261,22 +261,22 @@ Relative paths được tính từ **module basedir**. Với multi-module, cùng
 </input>
 ```
 
-Chỉ exclude nếu folder thực sự không được tiêu thụ bởi build. Nếu `scratch/report.json` lại được một plugin dùng để tạo artifact hoặc test reports, exclude nó gây false HIT. Một file được tạo trong `target` thường là **output**, không phải input, nhưng cũng phải xem các custom plugins sử dụng nó như thế nào.
+Exclude only directories genuinely unused by the build. If `scratch/report.json` is consumed by a plugin producing artifacts or test reports, excluding it causes false HITs. Files generated inside `target` are normally **outputs**, not inputs, though verify how custom plugins interact with them.
 
-### 5.4. Auto discovery có thể đã đủ
+### 5.4. Auto-Discovery May Already Suffice
 
-Maven cache extension introspect Maven project, sources, resources và plugin configuration để tự xác định nhiều input paths. Nếu bạn đã khai một custom resource directory trong POM, extension **có thể tự phát hiện** nó.
+Maven Cache Extension introspects the Maven project, sources, resources, and plugin configurations to discover many input paths automatically. If you declared a custom resource directory in the POM, the extension **may detect it automatically**.
 
-Do đó, bài thực hành **không tuyên bố cứ xóa include là sẽ có false HIT**. Hãy dựa vào `buildinfo.xml`:
-1. Kiểm cache metadata có `build-input/label.properties` không.
-2. Nếu đã có, explicit include có thể là redundant nhưng có ích như cam kết đọc được.
-3. Nếu không có, điều chỉnh include/glob/plugin dirScan.
-4. Thay đổi file và kiểm lần build sau không dùng artifact cũ.
-5. Xác minh bằng stdout và clean build không cache.
+Accordingly, this lab **does not claim deleting `include` is guaranteed to cause a false HIT**. Verify via `buildinfo.xml`:
+1. Check whether cache metadata lists `build-input/label.properties`.
+2. If already listed, explicit `include` may be redundant yet serves as readable documentation.
+3. If missing, adjust `include`, `glob`, or plugin `dirScan`.
+4. Edit the file and verify the next build does not serve the stale artifact.
+5. Confirm with stdout and a clean uncached build.
 
-### 5.5. Plugin dirScan khi introspection thiếu
+### 5.5. Plugin `dirScan` When Introspection Falls Short
 
-Một plugin có property `protoBaseDirectory` không được scanner nhận đúng có thể cần rule:
+A plugin using a `protoBaseDirectory` property missed by the scanner may need a rule:
 
 ```xml
 <input>
@@ -297,24 +297,24 @@ Một plugin có property `protoBaseDirectory` không được scanner nhận đ
 </input>
 ```
 
-**Đây là fragment nâng cao** dựa trên một plugin có property tên như trên; tên thật phụ thuộc plugin/version của project. Chỉ dùng sau khi kiểm plugin configuration và input metadata. Không copy vào POM lab nếu project không có Proto generator.
+**This is an advanced fragment** assuming a plugin with a parameter named as above; exact tag names depend on the project's plugin and version. Use only after inspecting plugin configuration and input metadata. Do not paste into the lab POM if there is no Proto generator.
 
-### 5.6. Project-level overrides
+### 5.6. Project-Level Overrides
 
-Maven Build Cache Extension còn hỗ trợ các properties trên POM/module:
-- `maven.build.cache.input.glob`: ghi đè global glob ở module.
-- `maven.build.cache.input.*`: thêm paths ở module.
+Maven Build Cache Extension also supports module/POM properties:
+- `maven.build.cache.input.glob`: overrides global glob for a module.
+- `maven.build.cache.input.*`: adds module paths.
 - `maven.build.cache.exclude.*`: excludes.
-- `maven.build.cache.processPlugins`: bật/tắt introspection plugins.
-- `maven.build.cache.skipCache` và `maven.build.cache.skipSave`: behavior ở project cụ thể.
+- `maven.build.cache.processPlugins`: toggles plugin introspection.
+- `maven.build.cache.skipCache` and `maven.build.cache.skipSave`: project-specific behavior.
 
-Sử dụng chỉ khi module có input contract khác. Nếu người khác đặt `input.glob` chỉ còn `*.java` trong child POM, global config có thể không bao phủ YAML/Proto của module đó; xem effective properties và build metadata để nhận diện.
+Use these only when a module has a distinct input contract. If someone overrides `input.glob` to `*.java` in a child POM, global settings will no longer cover YAML or Proto files in that module; check effective properties and build metadata to catch this.
 
-## 6. Dự án Java 17/JUnit Jupiter để kiểm đúng resource input
+## 6. Java 17 / JUnit Jupiter Project to Verify Resource Input Tracking
 
-Mẫu dưới đây đặt `label.properties` trong folder `build-input` bên ngoài source resource path chuẩn. Maven Resources Plugin đóng gói nó vào JAR. Nếu đổi `alpha` thành `beta`, **đầu ra ứng dụng cũng phải đổi** — đây là một negative test đơn giản cho cache correctness.
+This sample places `label.properties` in `build-input` outside the standard resource directory. Maven Resources Plugin packages it into the JAR. Changing `alpha` to `beta` **must change the application output**—providing a simple negative test for cache correctness.
 
-### 6.1. Cây thư mục
+### 6.1. Directory Tree
 
 ```text
 cache-input-lab/
@@ -330,9 +330,9 @@ cache-input-lab/
 └── .gitignore
 ```
 
-Các file XML extension/cache đã có toàn văn ở mục 4.2–4.3; các file còn lại được cung cấp bên dưới. Không cần database, Docker hay repository riêng để chạy local cache demo.
+The extension and cache XML files appear in full in sections 4.2-4.3; the remaining files are provided below. No database, Docker, or separate repository is needed to run the local cache demo.
 
-### 6.2. pom.xml hoàn chỉnh
+### 6.2. Complete `pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -399,24 +399,24 @@ Các file XML extension/cache đã có toàn văn ở mục 4.2–4.3; các file
 </project>
 ```
 
-**Điểm cần đọc kỹ:**
-- `<resources>` nói Maven Resources Plugin lấy file từ `build-input`, không phải `src/main/resources`.
-- `<filtering>false</filtering>` giữ nguyên bytes của resource.
-- `<include>*.properties</include>` là **resource selector trong POM**; nó khác `<input><global><includes>` của cache config.
-- Extension 1.3.0 **không** cần khai như `<dependency>` hoặc build plugin.
-- Build bình thường dùng Java 17/JUnit 5, Maven Compiler/Resources/Surefire/JAR Plugin versions được pin.
-- Khi project thật có `src/main/resources` và `build-input` cùng lúc, cần khai cả hai resource roots trong `<resources>` để không vô tình bỏ standard resources.
-- POM không khai deploy repository/credentials; lệnh demo chỉ compile/test/package, không publish.
+**Read carefully:**
+- `<resources>` tells Maven Resources Plugin to read from `build-input` instead of `src/main/resources`.
+- `<filtering>false</filtering>` preserves raw resource bytes.
+- `<include>*.properties</include>` is a **POM resource selector**; it differs from `<input><global><includes>` in the cache config.
+- Extension 1.3.0 **does not** belong in `<dependencies>` or `<build><plugins>`.
+- Normal builds use Java 17 / JUnit 5 with pinned Compiler, Resources, Surefire, and JAR Plugin versions.
+- When a real project uses both `src/main/resources` and `build-input`, declare both resource roots inside `<resources>` so standard resources are not accidentally dropped.
+- The POM defines no deploy repositories or credentials; demo commands only compile, test, and package without publishing.
 
-### 6.3. build-input/label.properties
+### 6.3. `build-input/label.properties`
 
 ```properties
 demo.label=alpha
 ```
 
-Đây là input cần đưa vào fingerprint. Thay file này phải làm resource copy/packaged JAR tương ứng thay đổi.
+This is the input tracked in the fingerprint. Modifying this file must change the copied resource and packaged JAR accordingly.
 
-### 6.4. src/main/java/dev/example/cache/CacheExample.java
+### 6.4. `src/main/java/dev/example/cache/CacheExample.java`
 
 ```java
 package dev.example.cache;
@@ -471,11 +471,11 @@ public final class CacheExample {
 }
 ```
 
-Maven Resources Plugin sẽ copy `label.properties` tới root classpath trong JAR. `getResourceAsStream` đọc đúng resource đó. Chương trình không dùng clock, network, database, random hay environment variables, nên khi output khác, dễ kiểm đầu vào nào đã thay đổi.
+Maven Resources Plugin copies `label.properties` to the classpath root inside the JAR. `getResourceAsStream` loads that resource. The code uses no clocks, network, database, randomness, or environment variables, making it straightforward to verify which input caused output changes.
 
-`Properties.load(Reader)` kết hợp `UTF-8` giúp xử lý text resource có dấu Unicode. `String.isBlank/strip` có trong Java 17. Nếu resource hoặc key không tồn tại, code báo lỗi thay vì âm thầm dùng một giá trị default khiến stale result khó nhận ra.
+`Properties.load(Reader)` with `UTF-8` handles Unicode characters properly. `String.isBlank/strip` come from Java 17. Missing resources or keys throw immediately rather than falling back silently and masking stale artifacts.
 
-### 6.5. src/test/java/dev/example/cache/CacheExampleTest.java
+### 6.5. `src/test/java/dev/example/cache/CacheExampleTest.java`
 
 ```java
 package dev.example.cache;
@@ -509,9 +509,9 @@ final class CacheExampleTest {
 }
 ```
 
-Có **3 JUnit Jupiter unit tests**. Test cuối chấp nhận cả `alpha` và `beta` có chủ đích: khi đổi input hợp lệ, build không bị đánh fail chỉ vì test pin cứng giá trị ban đầu. Nếu `label.properties` bị bỏ khỏi JAR, test phải fail ngay. Production tests có thể chặt hơn tùy business requirements.
+There are **3 JUnit Jupiter unit tests**. The last test intentionally accepts both `alpha` and `beta`: when switching between valid inputs, the build does not fail merely for hardcoding the initial value. If `label.properties` is missing from the JAR, the test fails immediately. Production tests may be stricter per business requirements.
 
-### 6.6. .gitignore
+### 6.6. `.gitignore`
 
 ```gitignore
 target/
@@ -520,9 +520,9 @@ scratch/
 *.log
 ```
 
-Không ignore `build-input` hoặc `.mvn/*.xml`. Đây là **các file cấu hình đầu vào cần commit/review**, không phải cache output. Thư mục build-cache mặc định nằm ngoài project dưới `~/.m2`.
+Do not ignore `build-input` or `.mvn/*.xml`. These are **input/configuration files to commit and review**, not cache outputs. The default `build-cache` folder lives outside the project under `~/.m2`.
 
-### 6.7. Chạy build đầu tiên
+### 6.7. Running the First Build
 
 ```bash
 mvn -version
@@ -530,9 +530,9 @@ mvn -B -ntp clean verify
 java -cp target/cache-input-lab-1.0.0-SNAPSHOT.jar dev.example.cache.CacheExample
 ```
 
-Khi Maven 3.9.x, Java 17+ và dependencies/plugins có thể resolve, build chạy 3 tests và tạo JAR. Build Cache Extension có thể ghi local record sau build thành công.
+With Maven 3.9.x, Java 17+, and working dependency/plugin resolution, the build runs 3 tests and creates the JAR. Build Cache Extension stores a local record on success.
 
-**Các dòng log Maven minh họa (không cam kết nguyên văn):**
+**Illustrative Maven log lines (not guaranteed verbatim):**
 
 ```text
 [INFO] Loading cache configuration from .../.mvn/maven-build-cache-config.xml
@@ -540,24 +540,24 @@ Khi Maven 3.9.x, Java 17+ và dependencies/plugins có thể resolve, build ch�
 [INFO] BUILD SUCCESS
 ```
 
-**Stdout chính xác của ứng dụng:**
+**Exact application stdout:**
 
 ```text
 cache-label=alpha
 ```
 
-`java -cp ...jar ClassName` không đòi thiết lập `Main-Class` trong manifest, khác với `java -jar`.
+`java -cp ...jar ClassName` does not require `Main-Class` in the manifest, unlike `java -jar`.
 
-### 6.8. Chạy lại với cùng input
+### 6.8. Re-Running with the Same Input
 
 ```bash
 mvn -B -ntp clean verify
 java -cp target/cache-input-lab-1.0.0-SNAPSHOT.jar dev.example.cache.CacheExample
 ```
 
-Nếu cache record đủ phù hợp, có thể xuất hiện log `[CACHE]` thông báo restore/reuse và công việc được skip. Ứng dụng vẫn phải in **cache-label=alpha**. Đừng tuyên bố chắc chắn cache HIT chỉ vì `BUILD SUCCESS` hay thời gian nhanh hơn: Maven dependency cache cũng làm build lần hai nhanh dù extension chưa HIT.
+When a valid cache record matches, `[CACHE]` logs appear indicating restore/reuse and skipped work. The application must still print **`cache-label=alpha`**. Never claim a cache HIT solely from `BUILD SUCCESS` or faster execution: Maven's dependency cache also speeds up second runs even without an extension HIT.
 
-### 6.9. Đổi input từ alpha thành beta
+### 6.9. Changing Input from `alpha` to `beta`
 
 Linux/macOS:
 
@@ -579,30 +579,30 @@ mvn -B -ntp clean verify
 java -cp target/cache-input-lab-1.0.0-SNAPSHOT.jar dev.example.cache.CacheExample
 ```
 
-**Stdout chính xác nếu resource mới được đưa vào JAR:**
+**Exact stdout when the updated resource is packaged into the JAR:**
 
 ```text
 cache-label=beta
 ```
 
-Khi input contract đúng, sửa resource làm fingerprint khác và không được tái sử dụng JAR cũ có alpha. Nếu cache vẫn HIT hay stdout vẫn alpha, kiểm các khả năng: sửa nhầm folder, POM resource root sai, file không được hash, artifact restore stale, chạy nhầm JAR, hoặc cache engine có lỗi. **Không suy kết luận chỉ từ một dòng log.**
+When the input contract is right, editing the resource alters the fingerprint and prevents reusing the old `alpha` JAR. If the cache still HITS or stdout stays `alpha`, check whether you edited the wrong folder, misconfigured POM resource roots, excluded the file from hashing, restored a stale artifact, ran the wrong JAR, or hit an engine bug. **Never draw conclusions from a single log line.**
 
-### 6.10. Đối chiếu với build không cache
+### 6.10. Comparing Against an Uncached Build
 
 ```bash
 mvn -B -ntp -Dmaven.build.cache.enabled=false clean verify
 java -cp target/cache-input-lab-1.0.0-SNAPSHOT.jar dev.example.cache.CacheExample
 ```
 
-Kết quả application phải là `cache-label=beta` khi file input đang là beta. Đây là **baseline correctness**. So cached build với uncached clean build cho cùng input, kiểm JAR resources và tests, không chỉ Maven exit code.
+The application must output `cache-label=beta` when the input file says `beta`. This is your **correctness baseline**. Compare cached builds against uncached clean builds on identical inputs, checking JAR resources and tests—not just Maven's exit code.
 
-Nếu muốn so hash nhị phân JAR, cân nhắc `project.build.outputTimestamp`, archive ordering và plugin reproducibility. Các file JAR có thể có timestamp metadata khác nhau ngay cả khi functional behavior giống nhau. Tùy policy, có thể yêu cầu byte-for-byte equality hoặc functional equivalence; cần ghi rõ tiêu chí.
+When comparing binary JAR hashes, consider `project.build.outputTimestamp`, archive entry ordering, and plugin reproducibility. Two JARs can differ in timestamp metadata while behaving identically. Depending on policy, require byte-for-byte equality or functional equivalence, and state the criterion clearly.
 
-## 7. Làm sao biết input đã nằm trong cache key?
+## 7. How Do You Know an Input Is Inside the Cache Key?
 
-### 7.1. Quan sát buildinfo.xml
+### 7.1. Inspecting `buildinfo.xml`
 
-Sau khi extension build/lưu record, mở thư mục build cache. Tài liệu Apache khuyến nghị đọc `buildinfo.xml` để kiểm những source files và plugin inputs thực sự được tính.
+After the extension builds and saves a record, open the build cache directory. Apache docs recommend reading `buildinfo.xml` to verify which source files and plugin inputs were actually hashed.
 
 Linux/macOS:
 
@@ -616,25 +616,25 @@ PowerShell:
 Get-ChildItem -Path "$HOME/.m2/build-cache" -Filter buildinfo.xml -Recurse -File
 ```
 
-Nếu cấu hình location tùy biến bằng `maven.build.cache.location`, dùng đường dẫn thực từ logs. Đừng kết luận extension không chạy chỉ vì không có thư mục mặc định.
+If a custom location was set via `maven.build.cache.location`, check the actual path printed in logs. Never conclude the extension failed to run simply because the default folder is empty.
 
-### 7.2. Những thứ cần xác minh trong record
+### 7.2. What to Verify in the Record
 
-Đối với project demo:
+For the demo project:
 - `build-input/label.properties`;
 - `CacheExample.java`;
 - `CacheExampleTest.java`;
 - relevant effective POM;
 - Maven Resources Plugin settings;
-- Compiler release 17, plugins versions;
-- dependency graph/JUnit test settings;
-- cache key/digest và kết quả build record.
+- Compiler release 17, plugin versions;
+- dependency graph / JUnit test settings;
+- cache key/digest and build outcome.
 
-Nếu `build-input/label.properties` đã có nhờ auto discovery, explicit include là **bổ sung bảo đảm cấu hình**, không thể chứng minh nó là yếu tố duy nhất khiến file được theo dõi.
+If `build-input/label.properties` was already included via auto-discovery, explicit `include` serves as **defensive configuration hardening** rather than proof it was the sole reason the file was tracked.
 
-### 7.3. FileHash và EffectivePom
+### 7.3. `FileHash` and `EffectivePom`
 
-Trong cache config:
+In cache config:
 
 ```xml
 <debugs>
@@ -643,57 +643,57 @@ Trong cache config:
 </debugs>
 ```
 
-Hai option giúp xem:
-- File nào đổi digest.
-- Effective POM/plugin settings nào khác.
-- Vì sao hai machines hoặc profiles không dùng chung record.
+These two options reveal:
+- Which file's digest changed.
+- Which effective POM or plugin setting differed.
+- Why two machines or profiles failed to share a record.
 
-Không bật debug quá rộng trong remote cache production khi metadata có thể chứa internal paths, repository URLs hoặc cấu hình nội bộ nhạy cảm. Quản lý retention và quyền đọc.
+Do not turn on overly verbose debug metadata in production remote caches if it exposes internal paths, repository URLs, or sensitive configuration. Manage retention and read permissions.
 
-### 7.4. Diff với baseline remote
+### 7.4. Diffing Against a Remote Baseline
 
-Tài liệu mô tả `failFast` và `baselineUrl` để phát hiện mismatch giữa build hiện tại và một baseline report có thật. Ví dụ **không thể chạy nguyên văn** nếu chưa có remote cache URL:
+Documentation describes `failFast` and `baselineUrl` for diagnosing mismatches against a real baseline report. Example command (**cannot run verbatim** without a real remote cache URL):
 
 ```bash
 mvn verify -Dmaven.build.cache.failFast=true -Dmaven.build.cache.baselineUrl=https://cache.example.invalid/project/build-cache-report.xml
 ```
 
-Khi có baseline phù hợp, extension có thể ghi `buildsdiff.xml` và `buildinfo-*.xml` trong `target/incremental-maven`. Đọc lý do mismatch: file hash, effective POM, plugin property, dependency hay runtime environment. Không xóa một tracked property chỉ vì muốn tăng hit rate.
+With a valid baseline, the extension can write `buildsdiff.xml` and `buildinfo-*.xml` in `target/incremental-maven`. Inspect the mismatch cause: file hash, effective POM, plugin property, dependency, or runtime environment. Never drop a tracked property just to inflate hit rates.
 
-## 8. Compiler, Surefire và runtime plugin reconciliation
+## 8. Compiler, Surefire, and Runtime Plugin Reconciliation
 
-### 8.1. Tại sao file hashes chưa đủ?
+### 8.1. Why File Hashes Alone Are Insufficient
 
-Hai lần build cùng source có thể khác vì:
-- `maven.compiler.release` đổi từ 17 sang 21;
-- annotation processor path hoặc generator version đổi;
-- Maven Resources filtering bật/tắt;
-- Surefire `skipTests`, includes/excludes, `argLine`, system properties thay;
-- Maven Shade/Assembly layout thay;
-- source timestamp/locale/encoding thay;
-- profiles khác nhau bật plugin execution;
-- version normalization làm manifest khác.
+Two builds from identical source files can still differ because:
+- `maven.compiler.release` changed from 17 to 21;
+- annotation processor paths or generator versions changed;
+- Maven Resources filtering toggled on/off;
+- Surefire `skipTests`, includes/excludes, `argLine`, or system properties changed;
+- Maven Shade/Assembly layout changed;
+- source timestamp, locale, or encoding changed;
+- different profiles activated plugin executions;
+- version normalization modified manifest metadata.
 
-Nhiều thông tin nằm trong effective POM, nhưng có runtime properties không thể được đảm bảo chỉ qua file scan. Build Cache Extension có runtime reconciliation để kiểm plugin parameters quan trọng. Xem implementation và báo cáo thực tế thay vì giả định mọi tham số tự phát hiện hoàn hảo.
+Much of this lives in the effective POM, yet runtime properties cannot always be verified by file scans alone. Build Cache Extension provides runtime reconciliation to validate critical plugin parameters. Check actual implementation and reports rather than assuming every parameter is tracked automatically.
 
-### 8.2. Functional và non-functional differences
+### 8.2. Functional vs. Non-Functional Differences
 
-| Khác biệt | Có thể đổi output/test? | Quyết định |
+| Difference | Can Change Output/Tests? | Decision |
 | --- | --- | --- |
-| Java compiler release 17 vs 21 | Có | Track hoặc tách cache |
-| Resources filtering true/false | Có | Track |
-| Codegen version/schema | Có | Track |
-| Surefire skipTests true/false | Có, test validation | Reconcile/always-run |
-| Test JVM argLine agent/properties | Có thể | Không exclude tùy tiện |
-| Log verbosity `-X` | Thường không | Có thể loại khỏi key khi đã kiểm |
-| Temporary work directory path | Thường không | Normalize/exclude có điều kiện |
-| Number of threads | Có thể tác động race order | Đo/test trước khi bỏ |
-| Locale/timezone | Có thể | Pin hoặc đưa vào contract |
-| Version embedded in manifest | Có | Track project version hoặc điều chỉnh output |
+| Java compiler release 17 vs. 21 | Yes | Track or separate caches |
+| Resources filtering true/false | Yes | Track |
+| Codegen version/schema | Yes | Track |
+| Surefire `skipTests` true/false | Yes (test validation) | Reconcile / always-run |
+| Test JVM `argLine` agents/properties | Potentially | Do not exclude blindly |
+| Log verbosity `-X` | Usually no | Safe to omit once verified |
+| Temporary work directory path | Usually no | Normalize/exclude conditionally |
+| Thread count | Can affect race ordering | Measure/test before ignoring |
+| Locale/timezone | Potentially | Pin or include in contract |
+| Version embedded in manifest | Yes | Track project version or adjust output |
 
-### 8.3. Plugin effective POM property exclusion
+### 8.3. Excluding Plugin Effective POM Properties
 
-Tài liệu cache extension đưa ra ví dụ loại `argLine` để giảm misses khi giá trị thay nhưng output tương đương:
+Extension documentation illustrates excluding `argLine` to reduce misses when its value changes without altering output equivalence:
 
 ```xml
 <input>
@@ -709,36 +709,36 @@ Tài liệu cache extension đưa ra ví dụ loại `argLine` để giảm miss
 </input>
 ```
 
-Đây là **fragment nâng cao, không phải default khuyến nghị**. Nếu `argLine` thay JaCoCo agent, JVM system property hoặc test execution, loại nó có thể gây false HIT. Chỉ áp dụng sau khi biết thay đổi parameter không ảnh hưởng equivalence và tests theo chính sách dự án.
+This is an **advanced fragment, not a recommended default**. If `argLine` alters a JaCoCo agent, JVM system property, or test behavior, excluding it causes false HITs. Apply only after confirming parameter variations do not affect output equivalence or required test policies.
 
-### 8.4. Test execution khi cache HIT
+### 8.4. Test Execution on Cache HIT
 
-Một cache HIT có thể bỏ qua việc chạy lại một số Maven goals. Trong CI PR yêu cầu mỗi commit được kiểm thử đầy đủ, cần kiểm:
-- Có test report mới/chính xác cho run này không?
-- Nếu cached test result được cho phép, provenance có chứng minh cùng source/input/environment không?
-- `skipTests` và test selectors có được reconcile không?
-- Các test cần thật sự chạy mỗi lần (flaky/external integration) có dùng runAlways không?
-- Artifact test không được lấy từ trust domain kém tin cậy.
+A cache HIT can skip re-running certain Maven goals. In PR CI requiring every commit to be thoroughly tested, verify:
+- Is there a fresh/valid test report for this run?
+- If cached test results are permitted, does provenance prove identical sources, inputs, and environment?
+- Are `skipTests` and test selectors reconciled?
+- Do tests that must execute every time (flaky/external integration) use `runAlways`?
+- Test artifacts must never come from a lower-trust domain.
 
-Không nhầm `mvn verify` thành “Surefire chắc chắn chạy lần này” khi extension restore cached results. Nếu policy buộc real execution, điều chỉnh cache executionControl hoặc chạy kiểm thử riêng không cache.
+Do not mistake `mvn verify` for "Surefire definitely ran this time" when the extension restores cached results. Where policy requires real execution, configure cache `executionControl` or run an uncached test check separately.
 
-## 9. Build outputs và generated sources
+## 9. Build Outputs and Generated Sources
 
-### 9.1. Không phải mọi file đều được restore
+### 9.1. Not Every File Is Restored
 
-Cache record thường lưu Maven artifacts và một phần build state. Nhưng project có thể tạo:
-- class files trong `target/classes`;
-- generated Java trong `target/generated-sources`;
-- files ở `generated/` ngoài target;
-- test reports, coverage data;
-- archive/custom plugin outputs;
-- side effects như database migration hoặc network upload.
+A cache record normally stores Maven artifacts and partial build state. Yet a project may emit:
+- class files in `target/classes`;
+- generated Java in `target/generated-sources`;
+- files in `generated/` outside `target`;
+- test reports and coverage data;
+- custom archive or plugin outputs;
+- side effects such as database migrations or network uploads.
 
-Không được mặc định mọi path đều được restore như lúc chạy normal Maven lifecycle. Tài liệu IDE support cảnh báo partial restoration. Bài lab chủ động chạy class từ **JAR artifact** đã build/restore, thay vì giả định `target/classes` luôn có đủ.
+Never assume every path is restored exactly as if a normal Maven lifecycle ran. IDE support docs warn about partial restoration. The lab intentionally runs the class from the built/restored **JAR artifact** instead of assuming `target/classes` is always populated.
 
-### 9.2. Attached outputs
+### 9.2. Attached Outputs
 
-Nếu project cần restore thêm generated source directories, cấu hình `attachedOutputs` trong `configuration` của cache config:
+If a project needs generated-source directories restored as well, configure `attachedOutputs` inside `<configuration>` of the cache config:
 
 ```xml
 <configuration>
@@ -751,20 +751,20 @@ Nếu project cần restore thêm generated source directories, cấu hình `att
 </configuration>
 ```
 
-Đây là **fragment**, không phải root file đầy đủ. `dirName` thường tính tương đối từ Maven build output directory (`target`). Cần kiểm đường dẫn thật và permissions. Đừng coi `target/generated-sources` là source input hash thay cho schema/template gốc; output được tạo *sau* codegen và bản chất không phải đầu vào độc lập.
+This is a **fragment**, not a complete root file. `dirName` is typically relative to the Maven build output directory (`target`). Verify real paths and permissions. Never hash `target/generated-sources` as an input in place of the original schema/template; outputs generated *after* codegen are not independent inputs.
 
-### 9.3. Side-effect goals không thể “restore thay vì chạy”
+### 9.3. Side-Effect Goals Cannot Be "Restored Instead of Executed"
 
-Ví dụ:
+Examples:
 - `maven-deploy-plugin:deploy`;
-- `maven-install-plugin:install` khi muốn cập nhật local repo;
-- ký artifact;
-- upload container/image;
-- migration database;
+- `maven-install-plugin:install` when local repo updates are needed;
+- artifact signing;
+- container/image uploads;
+- database migrations;
 - live integration checks;
-- compliance reports bắt buộc chạy mỗi lần.
+- mandatory per-run compliance reports.
 
-Maven cache config có `executionControl/runAlways` cho plugins/goals cần thực thi ngay cả khi có cache HIT. Fragment:
+Maven cache config provides `executionControl/runAlways` for plugins/goals that must execute even on a cache HIT. Fragment:
 
 ```xml
 <executionControl>
@@ -777,65 +777,65 @@ Maven cache config có `executionControl/runAlways` cho plugins/goals cần th�
 </executionControl>
 ```
 
-**RunAlways không cấp quyền publish và không thay security approval.** Với production/release mà correctness và audit quan trọng hơn tốc độ, cách dễ đảm bảo hơn thường là disable cache, clean build, verify outputs rồi deploy.
+**`runAlways` neither grants publishing permissions nor replaces security approvals.** For production releases where correctness and auditability outweigh speed, disabling caching, running a clean build, verifying outputs, and then deploying is far easier to guarantee.
 
-## 10. Các tham số điều khiển cache thường dùng
+## 10. Commonly Used Cache Control Properties
 
-| Tham số | Tác dụng chính | Điểm dễ nhầm |
+| Property | Primary Effect | Common Pitfall |
 | --- | --- | --- |
-| `maven.build.cache.enabled=false` | Tắt build cache | Dùng làm no-cache baseline |
-| `maven.build.cache.skipCache=true` | Bỏ tìm/restore cache | **Vẫn có thể ghi** cache mới |
-| `maven.build.cache.skipSave=true` | Không save cache mới | **Vẫn có thể đọc** cache cũ |
-| `maven.build.cache.remote.enabled=false` | Không đọc remote cache | Local cache vẫn hoạt động |
-| `maven.build.cache.remote.save.enabled=true` | Cho phép ghi lên remote nếu cấu hình | Chỉ dùng cho trusted writers |
-| `maven.build.cache.remote.save.final=true` | Tránh override record remote tương ứng | Không thay server ACL |
-| `maven.build.cache.location=...` | Đổi thư mục local build-cache | Khác `maven.repo.local` |
-| `maven.build.cache.mandatoryClean=true` | Đòi clean lifecycle theo cache-save policy | Giảm lưu output lẫn build cũ |
-| `maven.build.cache.cacheCompile=false` | Không cache compile-only phases | Theo docs hiện hành |
-| `maven.build.cache.alwaysRunPlugins=...` | Chỉ định plugin/goal phải chạy | Dùng cho side effects/verification |
-| `maven.build.cache.maxLocalBuildsCached=...` | Giới hạn số records per project | Ảnh hưởng disk/hit rate |
+| `maven.build.cache.enabled=false` | Disables build caching | Use as uncached baseline |
+| `maven.build.cache.skipCache=true` | Skips lookup/restoration | **Still allows saving** a new cache entry |
+| `maven.build.cache.skipSave=true` | Skips saving new entry | **Still allows reading** existing cache entries |
+| `maven.build.cache.remote.enabled=false` | Disables remote cache reads | Local cache still active |
+| `maven.build.cache.remote.save.enabled=true` | Enables remote writes if configured | Use only for trusted writers |
+| `maven.build.cache.remote.save.final=true` | Prevents overwriting corresponding remote record | Does not replace server ACLs |
+| `maven.build.cache.location=...` | Changes local `build-cache` folder | Distinct from `maven.repo.local` |
+| `maven.build.cache.mandatoryClean=true` | Requires `clean` lifecycle per cache-save policy | Reduces saving dirty build leftovers |
+| `maven.build.cache.cacheCompile=false` | Disables caching compile-only phases | Per current docs |
+| `maven.build.cache.alwaysRunPlugins=...` | Forces specific plugins/goals to run | For side effects or verification |
+| `maven.build.cache.maxLocalBuildsCached=...` | Caps stored records per project | Affects disk usage and hit rate |
 
-### 10.1. Buộc rebuild nhưng vẫn có thể ghi record
+### 10.1. Forcing a Rebuild While Still Allowing Saving
 
 ```bash
 mvn -B -ntp -Dmaven.build.cache.skipCache=true clean verify
 ```
 
-Đúng semantics: `skipCache=true` không đọc/restore existing cache, **không tự cấm save**. Đừng dùng nó khi bạn muốn loại bỏ hoàn toàn cache side effects.
+Exact semantics: `skipCache=true` skips reading/restoring existing cache entries, **without blocking saving**. Do not use it when you want zero cache side effects.
 
-### 10.2. Chỉ đọc, không ghi cache
+### 10.2. Read-Only Caching (No Writes)
 
 ```bash
 mvn -B -ntp -Dmaven.build.cache.skipSave=true clean verify
 ```
 
-Thích hợp khi PR job được phép đọc local/remote cache nhưng không được upload kết quả vào shared trust domain của release. Tuy vậy nếu remote server cấp PUT credentials cho runner, flag không phải biện pháp bảo vệ duy nhất: phải cấp quyền đọc ở server, không cấp write.
+Useful when PR jobs may read local/remote caches without writing into a shared release trust domain. However, if the runner holds PUT credentials for the remote server, a CLI flag is not a sufficient security control: enforce read-only permissions on the server itself.
 
-### 10.3. Bypass cache toàn bộ để so correctness
+### 10.3. Bypassing the Cache Completely to Verify Correctness
 
 ```bash
 mvn -B -ntp -Dmaven.build.cache.enabled=false clean verify
 ```
 
-Lệnh này yêu cầu normal Maven lifecycle, là baseline để xem kết quả chính xác khi không có cache. Tắt remote bằng `remote.enabled=false` **không tương đương** với disable cache vì local cache vẫn có thể HIT.
+This runs the normal Maven lifecycle as the baseline for exact uncached behavior. Disabling remote caching via `remote.enabled=false` **is not equivalent** to disabling caching because the local cache can still HIT.
 
-## 11. JDK, OS, line endings và environment
+## 11. JDK, OS, Line Endings, and Environment
 
-### 11.1. JDK/compiler toolchain
+### 11.1. JDK / Compiler Toolchain
 
-Source cùng commit nhưng Maven dùng JDK 17 trên CI A, JDK 21 trên CI B: bytecode, annotation processors, classpath/API behavior hoặc test results có thể khác. Dù POM `maven.compiler.release=17`, mọi khía cạnh JDK vendor/runtime không tự động tương đương.
+Identical source commit built with JDK 17 on CI A and JDK 21 on CI B: bytecode, annotation processors, classpath APIs, or test outcomes can differ. Even with `maven.compiler.release=17` in the POM, runtime and vendor differences are not guaranteed identical.
 
-Cách quản trị:
-- Pin Maven Wrapper/JDK trong CI.
-- Track compiler release/options và plugin versions.
-- Tách remote cache theo toolchain nếu cần.
-- So output từ two environments trước khi cho phép reuse.
+Governance practices:
+- Pin Maven Wrapper and JDK in CI.
+- Track compiler release/options and plugin versions.
+- Partition remote caches by toolchain if needed.
+- Cross-check outputs across environments before allowing reuse.
 
-### 11.2. CRLF/LF
+### 11.2. CRLF vs. LF
 
-Apache Maven Build Cache Extension hash **raw file bytes**, không tự normalize line endings. Git checkout cùng commit trên Windows có CRLF, Linux có LF sẽ tạo file digests khác, gây false MISS.
+Apache Maven Build Cache Extension hashes **raw file bytes**, without normalizing line endings. Checking out the same commit with CRLF on Windows and LF on Linux yields different digests and causes false MISSes.
 
-Một `.gitattributes` ví dụ:
+An example `.gitattributes`:
 
 ```gitattributes
 *.java text eol=lf
@@ -843,42 +843,42 @@ Một `.gitattributes` ví dụ:
 *.properties text eol=lf
 ```
 
-Áp dụng vào repo hiện có cần review vì có thể làm Git diff nhiều file. Không tự chỉnh toàn bộ source chỉ để cải thiện cache trong một commit không có kế hoạch.
+Applying this to an existing repository requires review since it can touch many files in Git. Never reformat an entire codebase haphazardly in an unplanned commit just to boost cache hits.
 
-### 11.3. Environment/clock/randomness
+### 11.3. Environment, Clocks, and Randomness
 
-Nếu một plugin nhúng `BUILD_NUMBER`, git SHA, timezone, locale hoặc timestamp vào output mà giá trị đó không được fingerprint hoặc reconcile, hai builds có cùng file inputs vẫn có thể cho outputs khác.
+If a plugin embeds `BUILD_NUMBER`, Git SHA, timezone, locale, or timestamps into outputs without fingerprinting or reconciling them, identical file inputs can produce differing outputs.
 
-Cần:
-- Đưa property chức năng vào POM/plugin configuration được theo dõi.
-- Chọn reproducible `project.build.outputTimestamp` nếu thích hợp.
-- Pin locale/JDK/OS theo policy.
-- Tách một bước integration test phụ thuộc external API khỏi cached package.
-- Không cache task inherently non-hermetic nếu không thể quản lý external inputs.
+Mitigations:
+- Move functional properties into tracked POM/plugin configurations.
+- Set a reproducible `project.build.outputTimestamp` where appropriate.
+- Pin locale, JDK, and OS per policy.
+- Separate external-API-dependent integration tests from cached packaging.
+- Never cache inherently non-hermetic tasks unless external inputs are controlled.
 
-### 11.4. Project version normalization
+### 11.4. Project Version Normalization
 
-Build Cache Extension hỗ trợ reuse giữa các project versions; model có `projectVersioning`:
+Build Cache Extension supports reuse across project versions via `projectVersioning`:
 
 ```xml
 <projectVersioning adjustMetaInf="true"
                    calculateProjectVersionChecksum="true"/>
 ```
 
-Đây là **fragment trong configuration**. `calculateProjectVersionChecksum=true` làm project version tham gia key, giảm reuse nhưng an toàn hơn khi output chứa version. `adjustMetaInf` có thể xử lý manifest metadata trong một số trường hợp, không bảo đảm mọi generated file có version đều được sửa đúng. Với release production, không mặc định version-agnostic cache luôn an toàn.
+This is a **configuration fragment**. `calculateProjectVersionChecksum=true` includes the project version in the key, reducing reuse while preventing stale versions inside outputs. `adjustMetaInf` updates manifest metadata in certain cases, though it is not guaranteed to rewrite every generated file containing a version string. For production releases, do not blindly assume version-agnostic caching is safe.
 
-## 12. Remote cache: hiệu năng và quyền truy cập
+## 12. Remote Caching: Performance and Access Control
 
-### 12.1. Bật remote chỉ sau khi local correct
+### 12.1. Enable Remote Only After Local Correctness Works
 
-Local HIT/MISS và changed-input negative tests phải đạt trước. Remote cache giúp chia output qua CI agents, nhưng còn có:
-- Permission/authentication;
-- Network/HTTP PUT/GET/HEAD;
-- Cache storage/retention;
+Local HIT/MISS and changed-input negative tests must pass first. Remote caching shares outputs across CI agents, adding concerns for:
+- Authentication and permissions;
+- Network HTTP PUT/GET/HEAD latency;
+- Cache storage and retention;
 - Cross-platform portability;
-- Untrusted write/cache poisoning.
+- Untrusted writes and cache poisoning.
 
-### 12.2. Remote config fragment
+### 12.2. Remote Configuration Fragment
 
 ```xml
 <remote enabled="true" saveToRemote="false"
@@ -887,7 +887,7 @@ Local HIT/MISS và changed-input negative tests phải đạt trước. Remote c
 </remote>
 ```
 
-Đây **không phải URL thật**; fragment nằm trong `<configuration>` khi có remote cache server tương thích. `saveToRemote=false` phù hợp khi chỉ muốn read. Apache docs mô tả các backend như Nexus raw repository, Artifactory generic hoặc HTTP server hỗ trợ các thao tác cần thiết.
+This is **not a real URL**; place this fragment inside `<configuration>` when using a compatible remote cache server. `saveToRemote=false` suits read-only consumers. Apache docs describe backends such as a Nexus raw repository, Artifactory generic repo, or an HTTP server supporting required operations.
 
 Maven settings server authentication (fragment):
 
@@ -901,23 +901,23 @@ Maven settings server authentication (fragment):
 </servers>
 ```
 
-Dấu `${env.CACHE_TOKEN}` sẽ được thay bằng Maven environment property syntax trong bài sau xử lý. Trong CI thật, secret phải được tiêm vào job có quyền, không commit vào POM/settings public.
+`${env.CACHE_TOKEN}` uses Maven's environment property syntax. In real CI, inject secrets only into authorized jobs and never commit credentials into public POMs or settings files.
 
-### 12.3. Quyền ghi cache là một trust boundary
+### 12.3. Cache Write Access Is a Trust Boundary
 
-PR từ fork có thể chạy Maven plugins/code do contributor chưa được duyệt kiểm soát. Nếu runner có quyền PUT lên cache dùng bởi pipeline release, actor có thể cố tình đưa records/artifacts không đáng tin vào shared store.
+Pull requests from forks can run Maven plugins or code authored by unvetted contributors. If PR runners hold PUT access to a cache consumed by release pipelines, an attacker could inject poisoned records or artifacts into the shared store.
 
-Chính sách đề xuất:
-- PR pipeline: runner ít quyền, không có remote cache write credentials; có thể đọc cache chỉ khi policy chấp nhận.
-- Trusted CI trên protected branch: quyền ghi riêng, có audit.
-- Release: cân nhắc no-cache build hoặc verify provenance/identities của restored artifacts.
-- Storage: access control, TLS, monitoring, immutable record policy khi cần.
+Recommended policy:
+- PR pipelines: least-privilege runners with no remote cache write credentials; allow cache reads only if policy permits.
+- Trusted CI on protected branches: dedicated write credentials with auditing.
+- Releases: consider uncached builds or verify provenance and signatures of restored artifacts.
+- Storage: enforce access control, TLS, monitoring, and immutable record policies where needed.
 
-Các cờ `skipSave` và `remote.save.final` hữu ích nhưng **không thay thế server-side ACL**. `hashAlgorithm=SHA-256` cũng không xác thực người đã tạo cache record.
+`skipSave` and `remote.save.final` are helpful flags, **not substitutes for server-side ACLs**. Likewise, `hashAlgorithm=SHA-256` does not verify the identity of the writer.
 
-## 13. Multi-module và subtrees
+## 13. Multi-Module Builds and Subtrees
 
-Một Maven reactor:
+Consider a Maven reactor:
 
 ```text
 parent/
@@ -927,14 +927,14 @@ parent/
 └── docs/
 ```
 
-Nếu `api` đổi, `service` và `cli` có thể bị ảnh hưởng thông qua dependency graph; `docs` có thể reuse output nếu thực sự độc lập. Build Cache Extension có incremental/subtree support nhưng không tự sửa một graph khai sai.
+If `api` changes, `service` and `cli` are affected through the dependency graph, while `docs` can reuse cached outputs if genuinely independent. Build Cache Extension supports incremental/subtree builds, yet cannot fix an incorrectly declared dependency graph.
 
-Với source nằm ngoài module basedir:
-- Kiểm relative `include` đang trỏ đúng folder khi chạy từ module nào.
-- Nếu shared schema có thể được đóng gói thành Maven module/artifact versioned, phương án ấy thường minh bạch hơn references `../..`.
-- Kiểm active profiles và full reactor discovery. Schema có `multiModule/discovery/scanProfiles` khi cần tìm modules trong profile riêng.
+For sources outside a module's basedir:
+- Verify relative `include` paths resolve properly regardless of which module runs.
+- Packaging shared schemas as a versioned Maven module/artifact is usually cleaner than `../..` relative references.
+- Check active profiles and full reactor discovery. The schema provides `multiModule/discovery/scanProfiles` when modules live inside specific profiles.
 
-Fragment ví dụ:
+Example fragment:
 
 ```xml
 <configuration>
@@ -948,146 +948,146 @@ Fragment ví dụ:
 </configuration>
 ```
 
-Không copy vào project mẫu một module vì không có profile `full-reactor`. Chỉ dùng khi project thật có profile này.
+Do not copy this into the single-module sample project, which has no `full-reactor` profile. Use it only in real projects defining that profile.
 
-## 14. Benchmark tốc độ công bằng
+## 14. Fair Speed Benchmarking
 
-So sánh:
-1. **Warm Maven dependencies, cache disabled:** thời gian Maven build lifecycle bình thường.
-2. **Warm dependencies, cache enabled cùng inputs:** thời gian khi cache HIT thực sự.
-3. **Warm dependencies, một input thay đổi:** thời gian MISS/rebuild hợp lệ.
+Compare:
+1. **Warm Maven dependencies, cache disabled:** baseline Maven lifecycle build duration.
+2. **Warm dependencies, cache enabled with identical inputs:** genuine cache HIT duration.
+3. **Warm dependencies, one input edited:** valid MISS/rebuild duration.
 
-Tránh lấy lần Maven tải JUnit/plugins đầu tiên làm baseline duy nhất, vì download cache cải thiện lần hai dù Build Cache Extension chưa hoạt động. Đo nhiều runs, lấy median, ghi CI runner CPU/RAM/disk, JDK/Maven versions, file count, remote latency.
+Avoid using the very first run downloading JUnit and plugins as your sole baseline, since dependency caching speeds up the second run even without Build Cache Extension. Run multiple repetitions, take the median, and record CI runner CPU/RAM/disk, JDK/Maven versions, file count, and remote latency.
 
-Chỉ số cần theo dõi:
-- HIT rate theo module và type.
-- False HIT incidents (mục tiêu bằng 0).
-- Miss reason (source hash, effective POM, plugin parameter).
-- Build wall time/CPU/CI minutes.
-- Remote cache network traffic và retention size.
-- Output equivalence và test execution coverage.
+Metrics to track:
+- HIT rate by module and build type.
+- False HIT incidents (target: 0).
+- Miss reasons (source hash, effective POM, plugin parameter).
+- Build wall time, CPU, and CI minutes.
+- Remote cache network traffic and storage footprint.
+- Output equivalence and test execution coverage.
 
-Nếu cache HIT quá ít, dùng `buildinfo.xml`/`buildsdiff.xml` để tìm false MISS. Không cắt bớt input chức năng một cách cảm tính.
+If HIT rates are low, inspect `buildinfo.xml` and `buildsdiff.xml` to hunt down false MISSes rather than trimming functional inputs blindly.
 
-## 15. Những lỗi thường gặp
+## 15. Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách giải quyết |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Maven không load extension | Maven cũ, extension coordinates sai | Kiểm Maven 3.9+, extensions.xml, version |
-| Không có cache logs | File đặt sai `.mvn`, extension disabled | Kiểm root và enabled |
-| Không có `buildinfo.xml` | Cache location khác hoặc chưa save | Xem log/location |
-| Lần hai luôn MISS | Temp file/POM/profile/env đổi | FileHash/EffectivePom/diff |
-| Sửa resource nhưng vẫn in alpha | File không fingerprint hoặc JAR cũ | buildinfo, glob, include, artifact path |
-| Sửa Proto không invalidate | `*.proto` thiếu trong glob/dirScan | Bổ sung path + extension |
-| Include không hiệu lực | Path tương đối sai module basedir | Xem resolved paths |
-| HIT nhưng target/classes thiếu | Partial restore | Kiểm output/attachedOutputs/IDE |
-| Cache HIT từ build skipTests | Reconciliation không đủ | Theo dõi skip flags/always-run |
-| Cache HIT nhưng JDK đổi | Toolchain không phân biệt | Pin JDK hoặc tách namespace |
-| Windows không HIT Linux cache | CRLF/LF/path differences | .gitattributes, config tương thích |
-| Cache miss vì scratch log | Input thừa | Exclude khi chứng minh vô hại |
-| `skipCache=true` vẫn save | Flag chỉ bỏ đọc | Dùng thêm skipSave nếu cần |
-| `skipSave=true` vẫn HIT | Flag chỉ bỏ ghi | enabled=false nếu cần không cache |
-| Disable remote vẫn HIT | Local cache hoạt động | enabled=false |
-| Remote 401/403 | Credentials/server ID/ACL | Kiểm settings, quyền |
-| Remote cache dùng dữ liệu PR | Cache poisoning | Tách trust domains, server-side ACL |
-| Generated files không restore | Output directory đặc biệt | attachedOutputs hoặc always-run generator |
-| Deploy goal bị skip | Side-effect execution bị cache | runAlways hoặc no-cache release |
-| Build nhanh nhưng JAR sai | False HIT | So no-cache baseline, điều tra input |
-| Không tăng tốc | Hash/IO overhead lớn | Benchmark, cải thiện false MISS có kiểm chứng |
+| Maven does not load extension | Maven too old, wrong extension coordinates | Check Maven 3.9+, `.mvn/extensions.xml`, version |
+| No cache logs appear | File placed outside `.mvn`, extension disabled | Verify root location and `enabled` |
+| No `buildinfo.xml` found | Custom cache location or never saved | Check logs and `location` |
+| Second run always MISSES | Temp file, POM, profile, or env changes | Inspect `FileHash`, `EffectivePom`, diff |
+| Edited resource yet still prints `alpha` | File not fingerprinted or stale JAR | Inspect `buildinfo`, `glob`, `include`, artifact path |
+| Edited Proto does not invalidate | `*.proto` missing from `glob`/`dirScan` | Add path and extension |
+| `include` has no effect | Relative path wrong for module basedir | Inspect resolved paths |
+| HIT yet `target/classes` missing | Partial restoration | Check outputs, `attachedOutputs`, IDE setup |
+| Cache HIT from a `skipTests` build | Insufficient reconciliation | Track skip flags and `alwaysRun` |
+| Cache HIT across different JDKs | Toolchain not distinguished | Pin JDK or split namespaces |
+| Windows misses Linux cache | CRLF/LF or path differences | `.gitattributes`, portable config |
+| Cache miss from scratch log | Noisy untracked/extra input | Exclude once proven harmless |
+| `skipCache=true` still saves | Flag only skips reading | Add `skipSave` if needed |
+| `skipSave=true` still HITS | Flag only skips saving | Use `enabled=false` to bypass cache completely |
+| Disabling remote still HITS | Local cache still active | Use `enabled=false` |
+| Remote 401/403 | Credentials, server ID, or ACL issue | Inspect `settings.xml` and permissions |
+| Remote cache contains PR data | Cache poisoning | Isolate trust domains, enforce server ACLs |
+| Generated files not restored | Non-standard output directory | Configure `attachedOutputs` or always-run generator |
+| Deploy goal gets skipped | Side-effecting execution cached | Configure `runAlways` or uncached release |
+| Fast build yet wrong JAR | False HIT | Compare uncached baseline, audit inputs |
+| No speedup observed | Hashing/I/O overhead outweighs small work | Benchmark and fix false MISSes cleanly |
 
-### 15.1. Runbook khi nghi false HIT
+### 15.1. Runbook When Suspecting a False HIT
 
-1. Dừng dùng cached artifact cho release.
-2. Ghi Maven/JDK/extension/plugin versions và commit SHA.
-3. Xác định expected output từ input thật, ví dụ `cache-label=beta`.
-4. Chạy `mvn -Dmaven.build.cache.enabled=false clean verify`.
-5. So output uncached với cached theo tiêu chí được phê duyệt.
-6. Kiểm `buildinfo.xml`: file/resource/schema có tham gia hash không?
-7. Kiểm global glob, includes, excludes và plugin dirScan.
-8. Kiểm effective POM và reconciliation của compiler/resources/surefire.
-9. Kiểm env/OS/JDK/line endings/external inputs.
-10. Chạy lại changed-input negative test và same-input HIT test.
-11. Với remote cache, kiểm permissions và records đã publish; xử lý records lỗi theo policy.
-12. Chỉ bật lại sau khi correctness được tái xác nhận.
+1. Halt using cached artifacts for releases.
+2. Record Maven, JDK, extension, and plugin versions plus commit SHA.
+3. Determine expected output from real inputs, e.g., `cache-label=beta`.
+4. Run `mvn -Dmaven.build.cache.enabled=false clean verify`.
+5. Compare uncached vs. cached outputs against approved criteria.
+6. Inspect `buildinfo.xml`: did the file, resource, or schema participate in hashing?
+7. Inspect global `glob`, `includes`, `excludes`, and plugin `dirScan`.
+8. Inspect effective POM and compiler/resources/surefire reconciliation.
+9. Check env, OS, JDK, line endings, and external inputs.
+10. Re-run both the changed-input negative test and same-input HIT test.
+11. For remote caches, audit permissions and published records, quarantining bad entries per policy.
+12. Re-enable caching only after correctness is re-confirmed.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1.** Build cache có giống `~/.m2/repository` không? **Không.** Một bên lưu dependencies, một bên lưu kết quả build.
+**1.** Is the build cache the same as `~/.m2/repository`? **No.** One stores downloaded/installed dependencies; the other stores build outputs.
 
-**2.** False MISS là gì? **Input vô hại khiến key đổi**, build chậm hơn nhưng không nhất thiết sai.
+**2.** What is a false MISS? **A harmless input edit changes the key**, slowing builds down without necessarily breaking correctness.
 
-**3.** False HIT là gì? **Input quan trọng đổi nhưng cache vẫn được dùng**, có thể trả artifact stale.
+**3.** What is a false HIT? **A functional input changes yet the cache still hits**, risking stale artifacts.
 
-**4.** Extension khai ở đâu? `.mvn/extensions.xml` hoặc supported Maven build extension location, không phải application dependency.
+**4.** Where is the extension declared? `.mvn/extensions.xml` or a supported Maven build extension location—not an application dependency.
 
-**5.** Build Cache Extension 1.3.0 yêu cầu Maven tối thiểu nào? Maven **3.9.0**.
+**5.** What is the minimum Maven version required for Build Cache Extension 1.3.0? Maven **3.9.0**.
 
-**6.** Config mặc định ở đâu? `.mvn/maven-build-cache-config.xml`.
+**6.** Where does the default configuration file live? `.mvn/maven-build-cache-config.xml`.
 
-**7.** Chỉ viết `<include>schemas</include>` mà global glob loại `*.proto` có đủ không? Không, phải kiểm cả file type glob.
+**7.** Is writing `<include>schemas</include>` enough if the global `glob` excludes `*.proto`? No; check file-type globs too.
 
-**8.** Vì sao không khẳng định bỏ include `build-input` chắc chắn gây false HIT? Vì extension có thể auto detect POM resource directory.
+**8.** Why shouldn't you claim removing the `build-input` include definitely causes a false HIT? Because the extension can auto-discover POM resource directories.
 
-**9.** Khi label đổi alpha → beta, stdout đúng là gì? `cache-label=beta`.
+**9.** When `label` changes from `alpha` to `beta`, what is the right stdout? `cache-label=beta`.
 
-**10.** Vì sao tests chấp nhận cả alpha và beta? Vì cả hai giá trị là input hợp lệ của negative test; ta kiểm change detection qua output.
+**10.** Why do the tests accept both `alpha` and `beta`? Both are valid negative-test inputs; we verify change detection via the printed output.
 
-**11.** `-Dmaven.build.cache.skipCache=true` có ngăn save không? Không; nó bỏ cache lookup, vẫn có thể save.
+**11.** Does `-Dmaven.build.cache.skipCache=true` prevent saving? No; it skips cache lookup and can still save.
 
-**12.** `-Dmaven.build.cache.skipSave=true` có ngăn cache restore không? Không; nó chỉ bỏ save.
+**12.** Does `-Dmaven.build.cache.skipSave=true` prevent restoring from cache? No; it only skips saving.
 
-**13.** Tắt remote có đồng nghĩa tắt local không? Không; dùng `enabled=false` để bypass toàn bộ.
+**13.** Does disabling remote caching disable local caching? No; use `enabled=false` to bypass the cache entirely.
 
-**14.** Vì sao SHA-256 không chứng minh remote cache record đáng tin? Vì hash không xác minh danh tính actor ghi cache.
+**14.** Why doesn't SHA-256 prove a remote cache record is trustworthy? Because a hash does not authenticate who wrote the entry.
 
-**15.** Vì sao compiler `release` là input chức năng? Nó có thể đổi bytecode/API compatibility.
+**15.** Why is compiler `release` a functional input? It can change bytecode and API compatibility.
 
-**16.** Vì sao CRLF/LF khác nhau gây MISS? Hash dựa raw bytes, không auto normalize.
+**16.** Why do CRLF vs. LF differences cause MISSes? Hashing operates on raw bytes without automatic line-ending normalization.
 
-**17.** Chỉ có `BUILD SUCCESS` có chứng minh cache HIT? Không; xem log/metadata.
+**17.** Does `BUILD SUCCESS` alone prove a cache HIT occurred? No; check logs and metadata.
 
-**18.** Build không cache dùng để làm gì? Đưa ra baseline output độc lập với restored cache record.
+**18.** What is an uncached build used for? Providing a clean baseline output independent of restored cache records.
 
-**19.** Codegen sinh generated Java trong `target` nên hash output đó làm input là đủ? Không; cần hash source schema/template/generator config.
+**19.** If codegen emits generated Java into `target`, is hashing that output enough? No; hash the source schema, template, and generator config.
 
-**20.** PR code chưa review có nên ghi shared release cache? Không theo policy least privilege; tách quyền đọc/ghi ở server.
+**20.** Should unreviewed PR code write to a shared release cache? No under least-privilege policy; enforce read/write separation on the server.
 
-**21.** Có thể luôn exclude Surefire `argLine` để tăng hit rate không? Không nếu nó ảnh hưởng JVM/tests.
+**21.** Can you always exclude Surefire `argLine` to raise hit rates? No, not if it affects JVM options or test behavior.
 
-**22.** Khi project version đổi, cache luôn tái sử dụng an toàn? Không; kiểm version embedded metadata và projectVersioning policy.
+**22.** When the project version changes, is reusing the cache always safe? No; inspect version-embedded metadata and `projectVersioning` policy.
 
-## 17. Checklist trước khi triển khai cho nhóm
+## 17. Team Rollout Checklist
 
-- [ ] Maven version hỗ trợ extension và được pin trong CI.
-- [ ] Extension 1.3.0 đặt trong `.mvn/extensions.xml`.
-- [ ] Cache config có đúng namespace/schema và được commit.
-- [ ] File types và source/resource roots đầy đủ.
-- [ ] Global glob không bỏ Proto/YAML/JSON/templates đang được dùng.
-- [ ] Explicit includes đúng module basedir khi cần.
-- [ ] Excludes chỉ áp dụng cho file đã chứng minh vô hại.
-- [ ] `buildinfo.xml` có toàn bộ các input quan trọng.
-- [ ] Plugin parameters ảnh hưởng output được reconcile.
-- [ ] Surefire skip/test selectors và test policy rõ ràng.
-- [ ] JDK/OS/locale/line endings/env được pin hoặc quản lý.
-- [ ] Generated sources và attached outputs được restore phù hợp.
-- [ ] Side-effect goals không bị cache skip sai.
-- [ ] Same-input HIT được kiểm bằng logs/metadata.
-- [ ] Changed-input MISS tạo output đúng.
-- [ ] Cached build đã được so với clean uncached build.
-- [ ] Remote cache chỉ dùng sau khi local correctness được chứng minh.
-- [ ] PR/untrusted jobs không có quyền ghi cache của trusted release.
-- [ ] Remote cache có TLS/ACL/provenance/retention policy.
-- [ ] Release build có cơ chế bypass cache khi cần audit.
-- [ ] Có thống kê wall time, HIT/MISS và phát hiện false HIT.
-- [ ] Định kỳ kiểm lại khi đổi plugins, JDK, Maven, CI image hoặc source layout.
+- [ ] Maven version supports the extension and is pinned in CI.
+- [ ] Extension 1.3.0 is declared in `.mvn/extensions.xml`.
+- [ ] Cache config uses the matching namespace/schema and is committed.
+- [ ] File types and source/resource roots are complete.
+- [ ] Global `glob` does not omit active Proto, YAML, JSON, or template files.
+- [ ] Explicit `includes` match module `basedir` where required.
+- [ ] `excludes` apply only to files proven harmless.
+- [ ] `buildinfo.xml` includes every critical input.
+- [ ] Output-affecting plugin parameters are reconciled.
+- [ ] Surefire skip/selector flags and test execution policies are clear.
+- [ ] JDK, OS, locale, line endings, and env are pinned or controlled.
+- [ ] Generated sources and attached outputs restore properly.
+- [ ] Side-effecting goals are not wrongly skipped by the cache.
+- [ ] Same-input HITs are verified via logs and metadata.
+- [ ] Changed-input MISSes produce updated outputs properly.
+- [ ] Cached builds were validated against clean uncached builds.
+- [ ] Remote caching is enabled only after local correctness is proven.
+- [ ] Untrusted/PR jobs lack write permissions to trusted release caches.
+- [ ] Remote cache enforces TLS, ACLs, provenance, and retention policies.
+- [ ] Release builds retain a way to bypass caching for audits.
+- [ ] Wall time, HIT/MISS rates, and false HIT detection are monitored.
+- [ ] Re-verify periodically when upgrading plugins, JDK, Maven, CI images, or source layout.
 
-## 18. Kết luận
+## 18. Conclusion
 
-**Maven Build Cache Extension là công cụ tối ưu khi và chỉ khi mô hình đầu vào đủ đúng.** Nó dùng fingerprint từ sources, dependencies và build configuration để tránh lặp công việc, nhưng không thể đoán đúng mọi custom generator, environment variable hoặc external state. Một false MISS làm chậm, còn **false HIT có thể làm sai artifact mà vẫn BUILD SUCCESS**.
+**Maven Build Cache Extension is an effective optimization if and only if the input model is accurate.** It fingerprints sources, dependencies, and build configuration to avoid redundant work, yet cannot automatically guess every custom generator, environment variable, or external dependency. A false MISS merely wastes time, whereas a **false HIT can produce wrong artifacts behind a green `BUILD SUCCESS`**.
 
-Cách thực hành chuẩn là ghim extension, đọc `buildinfo.xml`, xác nhận file types/paths và plugin parameters, thay từng input quan trọng để kiểm invalidate, rồi so cached output với clean uncached build. Với ví dụ `build-input/label.properties`, đổi `alpha` thành `beta` bắt buộc tạo artifact in **cache-label=beta**. Tốc độ chỉ có ý nghĩa khi kết quả đó vẫn đúng.
+The disciplined workflow is to pin the extension, inspect `buildinfo.xml`, verify file types, paths, and plugin parameters, mutate each critical input to confirm invalidation, and compare cached outputs against clean uncached builds. In the `build-input/label.properties` example, switching `alpha` to `beta` must produce an artifact printing **`cache-label=beta`**. Speed only matters when the output remains right.
 
-### Tài liệu chính thức của Apache Maven
+### Official Apache Maven Documentation
 
 - [Apache Maven — Available Extensions](https://maven.apache.org/extensions/index.html)
 - [Maven Build Cache Extension — Getting Started](https://maven.apache.org/extensions/maven-build-cache-extension/)

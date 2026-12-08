@@ -1,66 +1,66 @@
-# deployOnStartup, autoDeploy và cơ chế phát hiện thay đổi
+# deployOnStartup, autoDeploy, and Change Detection Mechanisms
 
-Tomcat có thể triển khai một web application khi Host khởi động, phát hiện artifact mới trong lúc server đang chạy hoặc nhận lệnh triển khai từ công cụ quản trị. Hai thuộc tính của `Host`, `deployOnStartup` và `autoDeploy`, quyết định hai thời điểm quét triển khai tự động khác nhau. Nếu hiểu nhầm chúng, ứng dụng có thể không được triển khai, tự reload ngoài ý muốn hoặc bị redeploy ngay lúc đang phục vụ request.
+Tomcat can deploy a web application when a Host starts, detect new artifacts while the server is running, or receive deployment commands from administrative tools. Two attributes of `Host`, `deployOnStartup` and `autoDeploy`, control two distinct automatic deployment scanning phases. Misunderstanding them can result in applications not being deployed, reloading unexpectedly, or redeploying while actively serving requests.
 
-Bài học này giải thích cách Tomcat tìm WAR, thư mục ứng dụng và Context descriptor; phân biệt phát hiện lúc startup với lúc runtime; nhận diện thay đổi gây deploy, reload hoặc redeploy; và xây dựng cách phát hành có kiểm soát cho môi trường production.
+This lesson explains how Tomcat locates WARs, application directories, and Context descriptors; distinguishes startup detection from runtime detection; identifies changes that trigger deploy, reload, or redeploy; and establishes a controlled release workflow for production environments.
 
-## 1. Bức tranh chung về triển khai tự động
+## 1. Overview of automatic deployment
 
-Một Tomcat instance có thể chứa nhiều `Host`. Mỗi Host có thư mục đặt ứng dụng (`appBase`), có thể có thư mục cấu hình Context riêng và dùng cơ chế triển khai để tạo các `Context` tương ứng với web application.
+A Tomcat instance can contain multiple `Host` elements. Each Host has an application directory (`appBase`), may have its own Context configuration directory, and uses deployment mechanisms to create `Context` instances corresponding to web applications.
 
-Có ba đường phổ biến để đưa ứng dụng vào Tomcat:
+There are three common ways to introduce an application into Tomcat:
 
-1. **Triển khai khi Host khởi động:** Tomcat quét những nguồn triển khai đã có sẵn; hành vi này do `deployOnStartup` kiểm soát.
-2. **Triển khai tự động trong lúc Host chạy:** Tomcat định kỳ kiểm tra nguồn triển khai để phát hiện thêm, sửa, xóa; hành vi này do `autoDeploy` kiểm soát.
-3. **Triển khai chủ động:** người vận hành hoặc pipeline dùng Tomcat Manager, API quản trị hoặc quy trình restart/deploy được kiểm soát.
+1. **Deployment at Host startup:** Tomcat scans deployment sources that are already present; this behavior is controlled by `deployOnStartup`.
+2. **Automatic deployment while the Host is running:** Tomcat periodically checks deployment sources to detect additions, modifications, and deletions; this behavior is controlled by `autoDeploy`.
+3. **Explicit deployment:** operators or pipelines use Tomcat Manager, administrative APIs, or controlled restart/deploy workflows.
 
-`deployOnStartup` và `autoDeploy` không có nghĩa “Tomcat sẽ tự nạp lại mọi thay đổi cấu hình”. Chúng là cơ chế của Host deployer, chủ yếu theo dõi nguồn triển khai ứng dụng.
+`deployOnStartup` and `autoDeploy` do not mean "Tomcat will automatically reload every configuration change." They are mechanisms of the Host deployer that primarily monitor application deployment sources.
 
-### 1.1. Những thành phần tham gia
+### 1.1. Participating components
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `Server` | Container cấp cao nhất của một Tomcat instance |
-| `Service` | Nhóm Connector cùng Engine |
-| `Engine` | Chọn Host phù hợp cho request |
-| `Host` | Quản lý các web application/Context trong virtual host |
-| `HostConfig` | Thành phần triển khai tự động gắn với lifecycle của Host |
-| `Context` | Một web application đang được triển khai |
-| `appBase` | Thư mục Host dùng để tìm WAR hoặc exploded application |
-| Thư mục cấu hình Host | Chứa Context descriptor XML nằm ngoài WAR |
-| Tomcat Manager | Giao diện/API thao tác deploy, reload, undeploy theo quyền quản trị |
+| `Server` | Top-level container of a Tomcat instance |
+| `Service` | Groups Connectors with an Engine |
+| `Engine` | Selects the appropriate Host for a request |
+| `Host` | Manages web applications/Contexts within a virtual host |
+| `HostConfig` | Automatic deployment component tied to the Host lifecycle |
+| `Context` | A deployed web application |
+| `appBase` | Directory used by a Host to locate WARs or exploded applications |
+| Host configuration directory | Holds external Context descriptor XML files outside WARs |
+| Tomcat Manager | Interface/API for deploy, reload, and undeploy operations with admin permissions |
 
-Khi Host startup, cơ chế triển khai có thể đọc Context descriptor, WAR và thư mục ứng dụng. Trong thời gian Host đang chạy, nếu bật `autoDeploy`, Host tiếp tục kiểm tra thay đổi trong những nguồn này.
+During Host startup, the deployment mechanism can read Context descriptors, WARs, and application directories. While the Host is running, if `autoDeploy` is enabled, the Host continues checking those sources for changes.
 
-### 1.2. Sơ đồ thời điểm triển khai
+### 1.2. Deployment timing diagram
 
 ~~~mermaid
 flowchart TD
-    A["Host bắt đầu khởi động"] --> B{"deployOnStartup?"}
-    B -->|true| C["Quét nguồn triển khai ban đầu"]
-    B -->|false| D["Bỏ qua lượt quét lúc startup"]
-    C --> E["Tạo các Context tìm thấy"]
-    D --> F["Host tiếp tục chạy"]
+    A["Host starts initializing"] --> B{"deployOnStartup?"}
+    B -->|true| C["Scan initial deployment sources"]
+    B -->|false| D["Skip startup scan"]
+    C --> E["Create discovered Contexts"]
+    D --> F["Host continues running"]
     E --> F
     F --> G{"autoDeploy?"}
-    G -->|true| H["Kiểm tra định kỳ nguồn triển khai"]
-    H --> I{"Có thêm / sửa / xóa?"}
-    I -->|Có| J["Deploy, reload, redeploy hoặc undeploy tùy nguồn"]
-    I -->|Không| H
+    G -->|true| H["Periodically check deployment sources"]
+    H --> I{"Added / modified / deleted?"}
+    I -->|Yes| J["Deploy, reload, redeploy, or undeploy depending on source"]
+    I -->|No| H
     J --> H
-    G -->|false| K["Không tự quét thay đổi runtime"]
-    K --> L["Vẫn có thể dùng Manager / quy trình quản trị"]
+    G -->|false| K["Do not auto-scan runtime changes"]
+    K --> L["Manager / admin workflows remain available"]
 ~~~
 
-Sơ đồ mô tả cơ chế ở mức vận hành. Thao tác cụ thể khi phát hiện một thay đổi còn phụ thuộc loại resource, cấu hình `Context`, trạng thái WAR/exploded directory và phiên bản Tomcat.
+This diagram illustrates the mechanism at an operational level. The exact action taken when a change is detected depends on the resource type, `Context` configuration, WAR/exploded directory state, and Tomcat version.
 
-## 2. Host, appBase và thư mục cấu hình Context
+## 2. Host, appBase, and Context configuration directory
 
-Trước khi phân tích hai cờ, cần xác định Tomcat đang quét ở đâu.
+Before analyzing the two flags, you must identify where Tomcat is scanning.
 
 ### 2.1. appBase
 
-`appBase` là thư mục gốc để Host tìm ứng dụng. Với cấu hình phổ biến:
+`appBase` is the root directory where a Host searches for applications. With a common configuration:
 
 ~~~xml
 <Host name="localhost"
@@ -71,7 +71,7 @@ Trước khi phân tích hai cờ, cần xác định Tomcat đang quét ở đ�
 </Host>
 ~~~
 
-`appBase="webapps"` là đường dẫn tương đối đến `CATALINA_BASE` theo cấu hình thông thường. Nếu instance dùng `CATALINA_BASE=/srv/tomcat/shop`, thư mục ứng dụng thường là:
+`appBase="webapps"` is a path relative to `CATALINA_BASE` in standard configurations. If the instance uses `CATALINA_BASE=/srv/tomcat/shop`, the application directory is typically:
 
 ~~~text
 /srv/tomcat/shop/webapps/
@@ -80,21 +80,21 @@ Trước khi phân tích hai cờ, cần xác định Tomcat đang quét ở đ�
 └── reports/
 ~~~
 
-- `ROOT.war` biểu diễn ứng dụng root ở context path `/`.
-- `orders.war` thường biểu diễn context path `/orders`.
-- `reports/` là một exploded application, thường biểu diễn `/reports`.
+- `ROOT.war` represents the root application at context path `/`.
+- `orders.war` typically represents context path `/orders`.
+- `reports/` is an exploded application, typically representing `/reports`.
 
-Tomcat có thể sử dụng `appBase` tùy chỉnh; không mặc định mọi server đều dùng `$CATALINA_HOME/webapps`. Luôn xác định `CATALINA_BASE` và cấu hình Host thực tế.
+Tomcat can use a custom `appBase`; do not assume every server uses `$CATALINA_HOME/webapps`. Always verify `CATALINA_BASE` and the actual Host configuration.
 
-### 2.2. Context descriptor ngoài WAR
+### 2.2. External Context descriptors outside WARs
 
-Một ứng dụng cũng có thể được mô tả bằng XML bên ngoài WAR, đặt trong thư mục cấu hình Host, ví dụ:
+An application can also be described by an XML file outside the WAR, placed in the Host configuration directory, for example:
 
 ~~~text
 $CATALINA_BASE/conf/Catalina/localhost/orders.xml
 ~~~
 
-Trong đó `Catalina` là tên Engine mặc định thường gặp và `localhost` là tên Host. Descriptor có thể tham chiếu tới artifact ở nơi khác:
+Here `Catalina` is the common default Engine name and `localhost` is the Host name. The descriptor can reference an artifact elsewhere:
 
 ~~~xml
 <Context docBase="/opt/releases/orders-2.4.1.war">
@@ -106,25 +106,25 @@ Trong đó `Catalina` là tên Engine mặc định thường gặp và `localho
 </Context>
 ~~~
 
-Đây là ví dụ minh họa vị trí `docBase` và cách Context tham chiếu resource; để sử dụng thật cần đầy đủ cấu hình DataSource, driver và thông tin kết nối được cấp an toàn từ môi trường. Với Context descriptor tự động triển khai, context path thường được suy ra từ tên file XML, không đặt tùy tiện thuộc tính `path` trong XML.
+This example illustrates `docBase` placement and how a Context references resources; actual production use requires complete DataSource configuration, drivers, and credentials supplied securely from the environment. For automatically deployed Context descriptors, the context path is typically derived from the XML filename—do not arbitrarily set the `path` attribute inside the XML.
 
-Nếu WAR hoặc thư mục cũng có tên tương ứng trong `appBase`, phải hiểu quy tắc ưu tiên và quan hệ giữa descriptor với artifact để tránh trùng Context hoặc triển khai lại không mong muốn.
+If a WAR or directory with a matching name also exists in `appBase`, you must understand the precedence rules and relationship between the descriptor and the artifact to avoid duplicate Contexts or unwanted redeployments.
 
-### 2.3. Các nguồn mà Host có thể nhận diện
+### 2.3. Sources a Host can recognize
 
-| Nguồn | Vị trí điển hình | Ví dụ |
+| Source | Typical location | Example |
 |---|---|---|
 | Context descriptor XML | `conf/<Engine>/<Host>/` | `orders.xml` |
 | WAR archive | `appBase` | `orders.war` |
 | Exploded directory | `appBase` | `orders/` |
-| Context XML nhúng | `META-INF/context.xml` bên trong WAR hoặc directory | Cấu hình riêng của artifact |
-| Lệnh quản trị | Manager text API hoặc công cụ tương đương | Deploy artifact đến `/orders` |
+| Embedded Context XML | `META-INF/context.xml` inside WAR or directory | Artifact-specific configuration |
+| Administrative command | Manager text API or equivalent tool | Deploy artifact to `/orders` |
 
-Không phải tất cả các nguồn đều có tính ưu tiên và chính sách xử lý giống nhau. Hãy chọn một nguồn triển khai chính thức cho từng ứng dụng; các file còn lại phải nhất quán với nguồn đó.
+Not all sources share the same precedence and processing policy. Choose one canonical deployment source per application; any other files must remain consistent with that source.
 
-## 3. deployOnStartup là gì?
+## 3. What is deployOnStartup?
 
-`deployOnStartup` là thuộc tính của Host điều khiển việc tự động triển khai các ứng dụng tìm thấy trong lúc Host bắt đầu chạy.
+`deployOnStartup` is a Host attribute that controls automatic deployment of applications discovered when the Host starts running.
 
 ~~~xml
 <Host name="localhost"
@@ -134,11 +134,11 @@ Không phải tất cả các nguồn đều có tính ưu tiên và chính sác
       unpackWARs="true" />
 ~~~
 
-Trong ví dụ, khi Host khởi động, Tomcat vẫn quét các ứng dụng đã có sẵn trong `appBase` và nguồn cấu hình Host. Sau đó, vì `autoDeploy="false"`, Host không tiếp tục tự phát hiện các thay đổi trong lúc đang chạy.
+In this example, when the Host starts, Tomcat still scans applications already present in `appBase` and Host configuration sources. Afterward, because `autoDeploy="false"`, the Host does not continue auto-detecting changes at runtime.
 
-### 3.1. Khi deployOnStartup=true
+### 3.1. When deployOnStartup=true
 
-Nếu đã tồn tại:
+If the following exist:
 
 ~~~text
 webapps/
@@ -147,36 +147,36 @@ webapps/
 └── reports/
 ~~~
 
-Tomcat có thể tạo các Context tương ứng trong quá trình startup mà không cần người vận hành gọi Manager cho từng ứng dụng.
+Tomcat can create the corresponding Contexts during startup without requiring an operator to invoke Manager for each application.
 
-Hệ quả:
+Consequences:
 
-- Thời gian Host startup có thể tăng theo số lượng và độ phức tạp của ứng dụng.
-- Lỗi deploy thường xuất hiện sớm trong log startup.
-- Ứng dụng eager-start Servlet, Filter hoặc Listener có thể làm startup chậm hơn.
-- Source artifact và quyền file phải đúng ngay từ trước khi startup.
+- Host startup time may increase with the number and complexity of applications.
+- Deployment errors usually surface early in startup logs.
+- Applications with eager-start Servlets, Filters, or Listeners can slow down startup.
+- Source artifacts and file permissions must be valid prior to startup.
 
-### 3.2. Khi deployOnStartup=false
+### 3.2. When deployOnStartup=false
 
-Tomcat bỏ qua lượt triển khai tự động ban đầu của Host. Tuy vậy, các cơ chế triển khai rõ ràng bằng API/quản trị vẫn có thể được sử dụng.
+Tomcat skips the Host's initial automatic deployment scan. However, explicit deployment mechanisms via API/administration can still be used.
 
-Nếu đồng thời bật `autoDeploy=true`, các artifact đã có có thể được phát hiện ở chu kỳ quét sau khi Host chạy. Vì vậy `deployOnStartup=false` không đồng nghĩa với việc “ứng dụng sẽ không bao giờ tự deploy”.
+If `autoDeploy=true` is enabled at the same time, existing artifacts may be detected in subsequent background scan cycles after the Host is running. Therefore, `deployOnStartup=false` does not mean "applications will never auto-deploy."
 
-### 3.3. deployOnStartup không điều khiển JVM bootstrap
+### 3.3. deployOnStartup does not control JVM bootstrap
 
-Thuộc tính này không có tác dụng với:
+This attribute has no effect on:
 
-- Thay đổi JVM arguments, heap hoặc Java runtime.
-- Việc Tomcat đọc `server.xml` để tạo Server/Service/Connector.
-- Cấu hình TLS cấp Connector.
-- Cấu hình bootstrap trong `catalina.properties`.
-- Những thành phần không phải nguồn deploy ứng dụng.
+- Changes to JVM arguments, heap, or Java runtime.
+- Tomcat reading `server.xml` to create Server/Service/Connector.
+- Connector-level TLS configuration.
+- Bootstrap configuration in `catalina.properties`.
+- Components that are not application deployment sources.
 
-Với các thay đổi cấp bootstrap/Server, thường phải restart instance để cấu hình được nạp lại. Cơ chế triển khai tự động của Host không thay thế restart.
+For bootstrap/Server-level changes, an instance restart is typically required to reload the configuration. The Host's automatic deployment mechanism does not replace a restart.
 
-## 4. autoDeploy là gì?
+## 4. What is autoDeploy?
 
-`autoDeploy` là thuộc tính của Host cho biết Tomcat có tiếp tục kiểm tra nguồn triển khai khi Host đang chạy hay không.
+`autoDeploy` is a Host attribute indicating whether Tomcat continues checking deployment sources while the Host is running.
 
 ~~~xml
 <Host name="localhost"
@@ -186,90 +186,90 @@ Với các thay đổi cấp bootstrap/Server, thường phải restart instance
       unpackWARs="true" />
 ~~~
 
-Khi bật, Tomcat định kỳ xem xét các resource deployment. Nếu phát hiện thay đổi đáng kể, nó có thể deploy ứng dụng mới, redeploy ứng dụng đã thay đổi, reload một Context hoặc undeploy ứng dụng đã bị xóa, tùy loại resource và trạng thái liên quan.
+When enabled, Tomcat periodically inspects deployment resources. If it detects significant changes, it can deploy new applications, redeploy modified applications, reload a Context, or undeploy deleted applications, depending on the resource type and related state.
 
-### 4.1. autoDeploy không có nghĩa cập nhật tức thời
+### 4.1. autoDeploy does not mean instant updates
 
-Khả năng phát hiện phụ thuộc chu kỳ xử lý nền của container, timestamp của file, cách filesystem đồng bộ và chính sách triển khai. Bởi vậy:
+Detection capability depends on the container's background processing cycle, file timestamps, filesystem synchronization behavior, and deployment policy. Consequently:
 
-- Sửa file không bảo đảm Context đổi ngay tại thời điểm ghi file.
-- Có thể có độ trễ trước khi log xuất hiện.
-- Một lần copy WAR lớn có thể kéo dài qua nhiều chu kỳ kiểm tra.
-- Timestamp giữ nguyên hoặc thay đổi không nhất quán có thể gây khó xác định chính xác lúc phát hiện.
+- Modifying a file does not guarantee the Context updates at the exact moment of the write.
+- There may be a delay before log entries appear.
+- Copying a large WAR can span multiple check intervals.
+- Preserved or inconsistent timestamps can make exact detection timing hard to predict.
 
-Không dựa vào một khoảng chờ cố định như “5 giây chắc chắn sẽ redeploy”. Hãy quan sát log và trạng thái Context để xác nhận.
+Do not rely on a fixed wait time like "5 seconds will definitely redeploy." Observe logs and Context state to confirm.
 
-### 4.2. autoDeploy không theo dõi mọi file
+### 4.2. autoDeploy does not watch every file
 
-Host deployer không phải một config watcher tổng quát. Ví dụ:
+The Host deployer is not a general-purpose file watcher. For example:
 
-- Sửa `server.xml` không tự đổi Connector port đang chạy.
-- Sửa JVM option không tự thay heap.
-- Thay biến môi trường không tự cập nhật process hiện tại.
-- Sửa file cấu hình nghiệp vụ nằm ngoài các watched resource không bảo đảm được nạp lại.
-- Đổi giá trị đã được ứng dụng đọc trong `init()` thường cần lifecycle refresh của ứng dụng.
+- Editing `server.xml` does not automatically change a running Connector port.
+- Editing JVM options does not change heap size automatically.
+- Changing environment variables does not update the running process automatically.
+- Editing business configuration files outside watched resources is not guaranteed to reload.
+- Changing values read once by the application during `init()` usually requires an application lifecycle refresh.
 
-Chỉ những thay đổi thuộc nguồn triển khai hoặc resource mà Tomcat/framework được cấu hình theo dõi mới có thể kích hoạt hành vi tự động tương ứng.
+Only changes to deployment sources or resources that Tomcat/frameworks are configured to watch can trigger corresponding automatic behavior.
 
-### 4.3. Vì sao production thường hạn chế autoDeploy?
+### 4.3. Why does production often restrict autoDeploy?
 
-Khi `autoDeploy=true`, một tác động lên thư mục deployment có thể làm ứng dụng ngừng phục vụ ngoài thời điểm release đã lên kế hoạch:
+When `autoDeploy=true`, any manipulation of the deployment directory can take the application out of service outside planned release windows:
 
-- Công cụ đồng bộ đẩy WAR từng phần.
-- Pipeline copy nhầm artifact cũ lên file hiện tại.
-- Một script sửa Context descriptor trong lúc đang chạy.
-- File timestamp bị cập nhật do backup, packaging hoặc thao tác thủ công.
-- Nhiều người cùng quản lý `appBase` hoặc `configBase`.
+- A sync tool pushes a partial WAR.
+- A pipeline accidentally copies an older artifact over the current file.
+- A script edits a Context descriptor while running.
+- File timestamps get updated by backups, packaging, or manual actions.
+- Multiple people share management of `appBase` or `configBase`.
 
-Với production có quy trình CI/CD, nhiều đội chọn `autoDeploy=false` và dùng Manager hoặc rolling deployment có kiểm soát. Nếu cần giữ autoDeploy, phải bảo đảm upload hoàn chỉnh trước khi đặt artifact vào đường dẫn được quét và có monitoring cho mỗi sự kiện deploy.
+In production environments with CI/CD pipelines, many teams choose `autoDeploy=false` and use Manager or controlled rolling deployments. If `autoDeploy` must remain enabled, ensure uploads are complete before placing artifacts in scanned paths and monitor every deployment event.
 
-## 5. Bốn tổ hợp deployOnStartup và autoDeploy
+## 5. Four combinations of deployOnStartup and autoDeploy
 
-Hai thuộc tính độc lập nên tạo thành bốn cách vận hành.
+The two attributes are independent, yielding four operational modes.
 
-| deployOnStartup | autoDeploy | Lúc Host startup | Sau khi Host đã chạy |
+| deployOnStartup | autoDeploy | At Host startup | After Host is running |
 |---|---|---|---|
-| `true` | `true` | Quét và deploy artifact hiện có | Tiếp tục quét, có thể phát hiện thêm/sửa/xóa |
-| `true` | `false` | Quét và deploy artifact hiện có | Không tự quét thay đổi; triển khai chủ động |
-| `false` | `true` | Bỏ lượt quét startup | Có thể deploy artifact ở lượt quét nền tiếp theo |
-| `false` | `false` | Không tự quét khi startup | Không tự quét runtime; cần cơ chế deploy chủ động |
+| `true` | `true` | Scans and deploys existing artifacts | Continues scanning; can detect additions/edits/deletions |
+| `true` | `false` | Scans and deploys existing artifacts | Does not auto-scan runtime changes; explicit deployment |
+| `false` | `true` | Skips startup scan | Can deploy artifacts on subsequent background scan cycles |
+| `false` | `false` | Does not auto-scan at startup | Does not auto-scan at runtime; requires explicit deployment |
 
-### 5.1. Tổ hợp cho development
+### 5.1. Combination for development
 
-Khi phát triển local, `deployOnStartup=true` và `autoDeploy=true` có thể thuận tiện vì thả WAR mới vào `appBase` và chờ Tomcat xử lý.
+In local development, `deployOnStartup=true` and `autoDeploy=true` can be convenient because you drop a new WAR into `appBase` and wait for Tomcat to process it.
 
-Hạn chế: việc tự redeploy có thể mất session hoặc làm đứt request; build tool tạo file trung gian ngay trong `appBase` có thể kích hoạt thay đổi chưa hoàn chỉnh.
+Drawbacks: automatic redeploys can drop sessions or break in-flight requests; build tools creating intermediate files directly in `appBase` can trigger incomplete deployments.
 
-### 5.2. Tổ hợp cho production dùng artifact có phiên bản
+### 5.2. Combination for production with versioned artifacts
 
-`deployOnStartup=true` và `autoDeploy=false` thường phù hợp khi artifact được chuẩn bị đầy đủ trước khi node start, ví dụ container image bất biến hoặc một instance được cấu hình trước khi restart.
+`deployOnStartup=true` and `autoDeploy=false` is often suitable when artifacts are fully prepared before the node starts, such as immutable container images or instances provisioned prior to restart.
 
-Ứng dụng được triển khai lúc startup; thay đổi về sau phải đi qua pipeline, Manager hoặc restart có kiểm soát theo thiết kế.
+Applications are deployed at startup; subsequent changes must go through the pipeline, Manager, or controlled restarts by design.
 
-### 5.3. Tổ hợp chỉ deploy khi có lệnh quản trị
+### 5.3. Combination for admin-command-only deployment
 
-`deployOnStartup=false` và `autoDeploy=false` phù hợp khi tổ chức muốn mọi ứng dụng được tạo bằng thao tác triển khai rõ ràng. Cần bảo đảm chính công cụ quản trị thực sự triển khai các Context bắt buộc và quy trình recovery sau restart không phụ thuộc vào quét tự động.
+`deployOnStartup=false` and `autoDeploy=false` fits organizations that want every application created by an explicit deployment operation. Ensure the administrative tooling itself deploys required Contexts and that recovery procedures after a restart do not depend on automatic scanning.
 
-## 6. Cơ chế tìm nguồn và xác định tên Context
+## 6. Source discovery and Context naming
 
-Tomcat cần quyết định một WAR, directory hoặc XML tương ứng với web application nào.
+Tomcat must determine which web application a WAR, directory, or XML corresponds to.
 
-### 6.1. Suy context path từ tên artifact
+### 6.1. Deriving context path from artifact name
 
-| Tên trong appBase hoặc configBase | Context path thường gặp |
+| Name in appBase or configBase | Common context path |
 |---|---|
-| `ROOT.war` hoặc `ROOT.xml` | `/` |
-| `shop.war` hoặc `shop.xml` | `/shop` |
+| `ROOT.war` or `ROOT.xml` | `/` |
+| `shop.war` or `shop.xml` | `/shop` |
 | `admin#metrics.war` | `/admin/metrics` |
-| `shop##v2.war` | `/shop` với deployment version `v2` |
+| `shop##v2.war` | `/shop` with deployment version `v2` |
 
-Cơ chế dấu `#` và `##` phục vụ nested context path và parallel deployment theo quy tắc đặt tên của Tomcat. Không tự đặt `path` tùy tiện trong Context descriptor cho ứng dụng auto-deploy và giả định nó sẽ ghi đè quy tắc tên.
+The `#` and `##` conventions serve nested context paths and parallel deployment under Tomcat naming rules. Do not arbitrarily set `path` in a Context descriptor for an auto-deployed application assuming it will override naming rules.
 
-### 6.2. Thứ tự nguồn deployment
+### 6.2. Deployment source precedence
 
-Khi một Context có nhiều khả năng đại diện, Host deployer phải áp dụng quy tắc xử lý Context descriptor, WAR và exploded directory để tránh triển khai cùng Context nhiều lần. Về nguyên tắc, descriptor XML ngoài có thể xác định `docBase`, còn WAR và directory là các nguồn artifact.
+When multiple entries could represent a Context, the Host deployer applies rules to handle Context descriptors, WARs, and exploded directories to avoid deploying the same Context multiple times. In principle, an external XML descriptor can define `docBase`, while WARs and directories are artifact sources.
 
-Ví dụ một Host có:
+For example, a Host has:
 
 ~~~text
 conf/Catalina/localhost/shop.xml
@@ -277,21 +277,21 @@ webapps/shop.war
 webapps/shop/
 ~~~
 
-Ba entry không mặc nhiên là ba ứng dụng độc lập. Chúng có thể thuộc cùng một Context và bị ảnh hưởng bởi cách Tomcat chọn nguồn chính, theo dõi thay đổi hoặc giải nén lại.
+These three entries are not automatically three independent applications. They may belong to the same Context and be affected by how Tomcat picks the primary source, monitors changes, or unpacks again.
 
-Trong production, xác định rõ:
+In production, clearly determine:
 
-1. Context có do XML ngoài quản lý không?
-2. `docBase` thực sự nằm ở đâu?
-3. WAR hay directory là nguồn artifact chính?
-4. `unpackWARs` bật hay tắt?
-5. Có file cũ để lại từ một lần deploy trước không?
+1. Is the Context managed by an external XML?
+2. Where is the actual `docBase` located?
+3. Is the WAR or directory the primary artifact source?
+4. Is `unpackWARs` enabled or disabled?
+5. Are there stale files left over from a previous deployment?
 
-Không sửa đồng thời WAR, exploded directory và XML của cùng ứng dụng khi chưa nắm rõ quan hệ giữa chúng.
+Do not modify the WAR, exploded directory, and XML of the same application simultaneously without fully understanding their relationship.
 
-## 7. WAR và exploded directory với unpackWARs
+## 7. WARs and exploded directories with unpackWARs
 
-`unpackWARs` điều khiển việc Tomcat có giải nén WAR khi deploy hay không.
+`unpackWARs` controls whether Tomcat unpacks a WAR during deployment.
 
 ~~~xml
 <Host name="localhost"
@@ -303,7 +303,7 @@ Không sửa đồng thời WAR, exploded directory và XML của cùng ứng d�
 
 ### 7.1. unpackWARs=true
 
-Một `shop.war` có thể được giải nén thành:
+A `shop.war` can be unpacked into:
 
 ~~~text
 webapps/
@@ -317,80 +317,80 @@ webapps/
     └── META-INF/
 ~~~
 
-WAR vẫn có thể được coi là artifact gốc. Nếu WAR thay đổi, Tomcat có thể redeploy và giải nén lại directory, tùy quy tắc triển khai. Do đó không chỉnh sửa thủ công file trong exploded directory rồi kỳ vọng sửa đổi đó tồn tại sau lần deploy tiếp theo.
+The WAR can still be treated as the source artifact. If the WAR changes, Tomcat may redeploy and re-unpack the directory depending on deployment rules. Therefore, do not manually edit files in the exploded directory expecting those edits to survive the next deployment.
 
 ### 7.2. unpackWARs=false
 
-Tomcat có thể phục vụ ứng dụng từ WAR mà không tạo exploded directory tương ứng theo cách thông thường. Hành vi cụ thể đối với JSP, static resource hoặc tài nguyên cần giải nén phụ thuộc implementation.
+Tomcat can serve the application from the WAR without creating the corresponding exploded directory in the usual way. Exact behavior for JSPs, static resources, or resources requiring extraction depends on the implementation.
 
-Thay `unpackWARs` không phải cách kích hoạt reload code đang chạy. Thuộc tính thuộc Host configuration, vì vậy khi thay cấu hình Host trong `server.xml`, cần restart để cấu hình mới được tạo và áp dụng nhất quán.
+Changing `unpackWARs` is not a way to trigger reloading running code. The attribute belongs to Host configuration, so when changing Host settings in `server.xml`, a restart is required for the new configuration to be created and applied consistently.
 
-### 7.3. Directory không kèm WAR
+### 7.3. Directory without an accompanying WAR
 
-Nếu chỉ có thư mục `webapps/shop/` chứa ứng dụng đã giải nén, nó có thể là nguồn deploy trực tiếp. Tuy nhiên, thay file bên trong directory không luôn đồng nghĩa redeploy toàn ứng dụng. Cần phân biệt những tài nguyên được Tomcat theo dõi riêng và những tài nguyên được đọc trực tiếp hoặc cache.
+If only `webapps/shop/` exists containing an unpacked application, it can be a direct deployment source. However, changing a file inside the directory does not always mean redeploying the entire application. You must distinguish resources watched specifically by Tomcat from resources read directly or cached.
 
-## 8. Phát hiện thêm, sửa và xóa artifact
+## 8. Detecting added, modified, and deleted artifacts
 
-Có ba lớp sự kiện chính: nguồn mới xuất hiện, nguồn hiện có thay đổi và nguồn bị loại bỏ.
+There are three main event classes: a new source appears, an existing source changes, and a source is removed.
 
-| Sự kiện | Hành vi có thể xảy ra khi autoDeploy bật | Điều cần kiểm tra |
+| Event | Possible behavior when autoDeploy is enabled | What to check |
 |---|---|---|
-| WAR mới xuất hiện trong appBase | Deploy Context mới | Context path có trùng ứng dụng hiện có không |
-| WAR đang là nguồn deploy được thay bằng bản khác | Redeploy Context | Có gián đoạn request/session và artifact có hoàn chỉnh không |
-| Context descriptor XML mới xuất hiện | Deploy Context từ descriptor | `docBase`, resource và path |
-| Context descriptor XML bị sửa | Redeploy hoặc tái tạo Context theo quy tắc phiên bản | Resource, classloader và log |
-| WAR hoặc descriptor nguồn bị xóa | Có thể undeploy hoặc đổi nguồn deploy | Có exploded directory hoặc descriptor còn lại không |
-| Thay watched resource | Có thể reload Context | Resource đó được theo dõi ở đâu và theo cơ chế nào |
-| Thay static file trong exploded directory | Có thể phản ánh ở lần đọc sau | Cache Tomcat, proxy, CDN và browser |
-| Thay class/JAR khi reloadable không bật | Không nên mặc định reload tự động | Cần redeploy/reload có kiểm soát |
+| New WAR appears in `appBase` | Deploys new Context | Whether context path conflicts with existing apps |
+| Deployed WAR is replaced with another build | Redeploys Context | Whether requests/sessions are disrupted and artifact is complete |
+| New Context descriptor XML appears | Deploys Context from descriptor | `docBase`, resources, and path |
+| Context descriptor XML is modified | Redeploys or recreates Context per version rules | Resources, classloader, and logs |
+| Source WAR or descriptor is deleted | May undeploy or switch deployment source | Whether exploded directory or descriptor remains |
+| Watched resource changes | May reload Context | Where and how that resource is watched |
+| Static file in exploded directory changes | May reflect on subsequent reads | Tomcat, proxy, CDN, and browser caches |
+| Class/JAR changes when `reloadable` is off | Should not assume automatic reload | Requires controlled redeploy/reload |
 
-Cột “có thể xảy ra” là chủ đích: hành vi phụ thuộc vào chính xác nguồn deployment được Host ghi nhận, quan hệ giữa WAR/descriptor/directory và phiên bản Tomcat. Không coi bảng này là cam kết về từng file bất kỳ.
+The "Possible behavior" column is intentional: behavior depends on the exact deployment source recognized by the Host, the relationship between WAR/descriptor/directory, and the Tomcat version. Do not treat this table as a guarantee for every individual file.
 
-### 8.1. Tại sao timestamp quan trọng?
+### 8.1. Why do timestamps matter?
 
-Tomcat cần một tín hiệu để xác định resource đã đổi. Mốc sửa file và thông tin resource là một phần của quá trình phát hiện.
+Tomcat needs a signal to determine that a resource has changed. File modification times and resource metadata are part of detection.
 
-Các thao tác có thể làm kiểm tra trở nên khó hiểu:
+Operations that can make checks confusing:
 
-- Copy đè file nhưng giữ nguyên timestamp.
-- Đồng bộ file qua filesystem có độ phân giải thời gian thấp.
-- Ghi WAR trong nhiều bước.
-- Công cụ build thay file theo cách cập nhật metadata ngoài dự đoán.
-- Nhiều nguồn deployment cùng chỉ vào một Context.
+- Overwriting a file while preserving its old timestamp.
+- Syncing files over a filesystem with coarse timestamp resolution.
+- Writing a WAR in multiple steps.
+- Build tools updating file metadata in unexpected ways.
+- Multiple deployment sources pointing to the same Context.
 
-Khi nghi ngờ phát hiện sai, kiểm tra timestamp, kích thước, checksum của artifact cùng log HostConfig. Đừng chỉ xem tên file và cho rằng phiên bản mới đã chạy.
+When suspecting misdetection, inspect the artifact's timestamp, size, and checksum alongside `HostConfig` logs. Do not just look at the filename and assume the new version is running.
 
-## 9. Phân biệt deploy, reload, redeploy và restart
+## 9. Distinguishing deploy, reload, redeploy, and restart
 
-Đây là các thao tác khác nhau về phạm vi và hệ quả.
+These operations differ in scope and consequence.
 
-| Thao tác | Ý nghĩa | Phạm vi thường ảnh hưởng |
+| Operation | Meaning | Typical scope of impact |
 |---|---|---|
-| Deploy | Tạo và khởi động một Context từ nguồn ứng dụng | Một web application |
-| Reload | Dừng và khởi động lại Context đang có, tạo lại vòng đời của web app | Một web application |
-| Redeploy | Tháo bỏ và triển khai lại Context từ nguồn deployment | Một web application/artifact |
-| Undeploy | Gỡ Context khỏi Host, có thể thay đổi file deployment tùy công cụ | Một web application |
-| Restart Tomcat | Dừng và tạo lại JVM/server instance | Toàn bộ ứng dụng trong instance |
+| Deploy | Creates and starts a Context from an application source | One web application |
+| Reload | Stops and restarts an existing Context, recreating the web app lifecycle | One web application |
+| Redeploy | Removes and redeploys a Context from a deployment source | One web application/artifact |
+| Undeploy | Removes a Context from the Host; may alter deployment files depending on tool | One web application |
+| Restart Tomcat | Stops and recreates the JVM/server instance | All applications in the instance |
 
-### 9.1. Reload khi cấu hình ứng dụng cần được nạp lại
+### 9.1. Reload when application configuration needs refreshing
 
-Reload có thể khởi tạo lại các Servlet, Filter, Listener và classloader của Context, đồng thời đọc lại resource ứng dụng theo lifecycle. Nó có thể được kích hoạt bằng Manager hoặc qua resource mà Tomcat theo dõi cho reload.
+Reload can reinitialize Servlets, Filters, Listeners, and the Context classloader, as well as reread application resources according to lifecycle. It can be triggered via Manager or via a resource watched by Tomcat for reloads.
 
-Reload không thay thế việc triển khai một WAR mới nếu nguồn artifact và metadata deployment đã thay đổi và cần kiểm soát release.
+Reload does not replace deploying a new WAR when source artifacts and deployment metadata have changed and release control is required.
 
-### 9.2. Redeploy khi WAR hoặc descriptor thay đổi
+### 9.2. Redeploy when a WAR or descriptor changes
 
-Redeploy phù hợp khi thay artifact, Context descriptor hoặc metadata triển khai. Nó có thể tạo Context mới và bỏ Context cũ. Điều này ảnh hưởng đến session trong bộ nhớ, async task, WebSocket và resource riêng của web application.
+Redeploy is appropriate when replacing an artifact, Context descriptor, or deployment metadata. It can create a new Context and discard the old Context. This affects in-memory sessions, async tasks, WebSockets, and web-application-scoped resources.
 
-### 9.3. Restart khi thay cấu hình Server
+### 9.3. Restart when Server configuration changes
 
-Thay các thành phần cấp `Server`, `Service`, `Connector`, `Engine` hoặc `Host` trong `server.xml` thường cần restart Tomcat. Việc thay `deployOnStartup` hoặc `autoDeploy` trong file này cũng cần startup/configuration lifecycle phù hợp để thay đổi được áp dụng.
+Changing `Server`, `Service`, `Connector`, `Engine`, or `Host` components in `server.xml` typically requires restarting Tomcat. Changing `deployOnStartup` or `autoDeploy` in this file also requires the appropriate startup/configuration lifecycle for changes to take effect.
 
-Không kỳ vọng Host phát hiện sửa `server.xml` rồi tự cập nhật cờ đang chạy.
+Do not expect the Host to detect edits to `server.xml` and update running flags automatically.
 
-## 10. WatchedResource và cơ chế reload của Context
+## 10. WatchedResource and Context reload mechanisms
 
-Tomcat có thể theo dõi những resource được chỉ định bởi Context. Ví dụ một Context descriptor có thể khai báo:
+Tomcat can monitor resources specified by a Context. For example, a Context descriptor can declare:
 
 ~~~xml
 <Context>
@@ -399,42 +399,42 @@ Tomcat có thể theo dõi những resource được chỉ định bởi Context
 </Context>
 ~~~
 
-Các đường dẫn trong ví dụ tương đối với web application. Khi cấu hình theo dõi phù hợp và Host đang xử lý kiểm tra tự động, thay đổi ở một watched resource có thể làm Context reload.
+Paths in the example are relative to the web application. When monitoring is configured appropriately and the Host is running automatic checks, changing a watched resource can trigger a Context reload.
 
-### 10.1. WatchedResource không phải file watcher tùy ý
+### 10.1. WatchedResource is not an arbitrary file watcher
 
-Không thêm mọi file nghiệp vụ vào `WatchedResource` rồi mặc định sẽ có “hot refresh”. Reload có nghĩa dừng và khởi động lại Context, không có nghĩa thay trực tiếp giá trị trên object đang chạy.
+Do not add every business file to `WatchedResource` expecting "hot refresh." Reload means stopping and restarting the Context, not mutating values directly on running objects.
 
-Hãy phân biệt:
+Distinguish:
 
-- Thay file và ứng dụng tự đọc lại qua API/config service: **runtime refresh** do ứng dụng thiết kế.
-- Tomcat nhận thấy `WatchedResource` đổi và reload Context: **lifecycle reload**.
-- WAR hoặc Context descriptor nguồn đổi: thường là **deployment/redeployment**.
-- JVM/Server configuration đổi: thường cần **restart**.
+- File changes and application re-reads via API/config service: **runtime refresh** designed by the application.
+- Tomcat detects a `WatchedResource` change and reloads the Context: **lifecycle reload**.
+- Source WAR or Context descriptor changes: typically **deployment/redeployment**.
+- JVM/Server configuration changes: typically requires **restart**.
 
 ### 10.2. Context reloadable
 
-Thuộc tính `reloadable` có thể cho Tomcat theo dõi thay đổi class và JAR trong `WEB-INF/classes` và `WEB-INF/lib`:
+The `reloadable` attribute lets Tomcat monitor class and JAR changes in `WEB-INF/classes` and `WEB-INF/lib`:
 
 ~~~xml
 <Context reloadable="true" />
 ~~~
 
-Điều này hữu ích trong development, nhưng gây overhead và có thể reload Context ngoài dự kiến khi file thay đổi. Trên production, thông thường đặt `reloadable="false"` (hoặc để mặc định) và phát hành artifact có phiên bản.
+This is useful in development, but incurs overhead and can cause unexpected Context reloads when files change. In production, `reloadable="false"` (or the default) is normally set and versioned artifacts are released.
 
-`reloadable` không tương đương `autoDeploy`:
+`reloadable` is not equivalent to `autoDeploy`:
 
-| Thuộc tính | Phạm vi | Mục đích |
+| Attribute | Scope | Purpose |
 |---|---|---|
-| `autoDeploy` | Host | Theo dõi nguồn deployment khi Host chạy |
-| `deployOnStartup` | Host | Quét nguồn deployment tại startup |
-| `reloadable` | Context | Theo dõi một số class/JAR của ứng dụng |
-| `WatchedResource` | Context | Xác định resource có thể kích hoạt reload |
-| `unpackWARs` | Host | Quyết định cách giải nén WAR |
+| `autoDeploy` | Host | Monitors deployment sources while the Host runs |
+| `deployOnStartup` | Host | Scans deployment sources at startup |
+| `reloadable` | Context | Monitors certain application classes/JARs |
+| `WatchedResource` | Context | Specifies resources that can trigger a reload |
+| `unpackWARs` | Host | Determines how WARs are unpacked |
 
-## 11. Context XML nhúng và deployXML/copyXML
+## 11. Embedded Context XML and deployXML/copyXML
 
-Một WAR có thể chứa:
+A WAR can contain:
 
 ~~~text
 shop.war
@@ -442,77 +442,77 @@ shop.war
     └── context.xml
 ~~~
 
-Tomcat có chính sách về việc chấp nhận descriptor nhúng trong artifact.
+Tomcat enforces policies on accepting embedded descriptors inside artifacts.
 
-- `deployXML` liên quan đến việc Tomcat có sử dụng Context XML nhúng trong web application hay không.
-- `copyXML` điều khiển hành vi sao chép descriptor XML nhúng sang vị trí cấu hình Host trong trường hợp phù hợp.
+- `deployXML` relates to whether Tomcat uses the embedded Context XML inside a web application.
+- `copyXML` controls copying the embedded Context XML to the Host configuration location when appropriate.
 
-Hai thuộc tính này khác `autoDeploy` và `deployOnStartup`. Một Host có thể bật quét deployment nhưng áp dụng chính sách hạn chế descriptor XML nhúng.
+These two attributes differ from `autoDeploy` and `deployOnStartup`. A Host can enable deployment scanning while enforcing a policy restricting embedded XML descriptors.
 
-### 11.1. Vì sao cần kiểm soát descriptor nhúng?
+### 11.1. Why must embedded descriptors be controlled?
 
-Context XML có thể tham chiếu tới JNDI resource, đường dẫn file, cấu hình Session Manager hoặc các thành phần ảnh hưởng đến ứng dụng. Nếu cho phép artifact tùy ý cung cấp những cấu hình này, người tạo WAR có thể tác động ngoài ý muốn đến môi trường server.
+Context XML can reference JNDI resources, file paths, Session Manager configuration, or components affecting the application. Allowing arbitrary artifacts to supply these configurations enables WAR creators to unintentionally impact the server environment.
 
-Vì vậy:
+Therefore:
 
-1. Xác định có cho phép Context XML nhúng không.
-2. Đảm bảo mọi nguồn WAR được xây dựng và phê duyệt từ pipeline tin cậy.
-3. Tách resource và secret phụ thuộc môi trường khỏi artifact khi phù hợp.
-4. Hiểu quan hệ giữa bản XML nhúng và descriptor đã được copy ra `configBase`.
-5. Kiểm tra log deploy để biết descriptor nào đang thực sự có hiệu lực.
+1. Decide whether embedded Context XMLs are permitted.
+2. Ensure all WAR sources are built and approved from trusted pipelines.
+3. Separate environment-dependent resources and secrets from artifacts where appropriate.
+4. Understand the relationship between embedded XML and descriptors copied to `configBase`.
+5. Check deployment logs to verify which descriptor is actually effective.
 
-Sửa `META-INF/context.xml` trong WAR không đảm bảo Tomcat dùng bản mới nếu Context bên ngoài hoặc bản đã copy đang là nguồn cấu hình chính thức.
+Editing `META-INF/context.xml` inside a WAR does not guarantee Tomcat uses the new version if an external Context or a copied version is the active configuration source.
 
-## 12. Quy trình phát hành WAR khi autoDeploy=true
+## 12. WAR release workflow when autoDeploy=true
 
-Cơ chế tự deploy thuận tiện nhưng tạo nguy cơ phát hiện file chưa hoàn tất. Quy trình cần ngăn Host quét phải artifact đang được ghi.
+Automatic deployment is convenient but creates the risk of detecting incomplete files. The workflow must prevent the Host from scanning an artifact still being written.
 
-### 12.1. Không copy dở WAR vào appBase
+### 12.1. Do not copy a partial WAR into appBase
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~bash
 cp /build/orders.war /srv/tomcat/webapps/orders.war
 ~~~
 
-Nếu `autoDeploy=true`, Tomcat có thể kiểm tra trong khi file đang được copy; tùy thời điểm và filesystem, deployment có thể bắt gặp artifact chưa hoàn chỉnh. Hệ quả có thể là lỗi ZIP, lỗi giải nén hoặc redeploy ngoài ý muốn.
+If `autoDeploy=true`, Tomcat may check while the file is being copied; depending on timing and filesystem, deployment can encounter an incomplete artifact. Consequences include ZIP errors, extraction failures, or unintended redeploys.
 
-### 12.2. Chuẩn bị ngoài thư mục được quét
+### 12.2. Prepare outside scanned directories
 
-Quy trình an toàn hơn:
+A safer workflow:
 
-1. Build WAR và chạy kiểm tra archive.
-2. Tính SHA-256 của artifact đã phê duyệt.
-3. Copy artifact đến khu vực staging không bị Host scan.
-4. Xác minh checksum ở server đích.
-5. Đưa node ra khỏi load balancer nếu cần.
-6. Di chuyển/rename artifact hoàn chỉnh vào vị trí deployment bằng thao tác nguyên tử khi filesystem hỗ trợ.
-7. Theo dõi log HostConfig, Context startup và application health.
-8. Đưa node trở lại nhận traffic khi mọi kiểm tra đạt.
+1. Build the WAR and run archive validation.
+2. Compute the SHA-256 of the approved artifact.
+3. Copy the artifact to a staging area not scanned by the Host.
+4. Verify the checksum on the target server.
+5. Remove the node from the load balancer if needed.
+6. Move/rename the complete artifact into the deployment location using an atomic operation where supported by the filesystem.
+7. Monitor `HostConfig` logs, Context startup, and application health.
+8. Return the node to traffic once all checks pass.
 
-Rename nguyên tử chỉ được bảo đảm trong những điều kiện cụ thể, thường khi source và destination ở cùng filesystem. Không giả định thao tác copy qua network share hay giữa hai volume là nguyên tử.
+Atomic rename is guaranteed only under specific conditions, usually when source and destination are on the same filesystem. Do not assume copy operations over network shares or across two volumes are atomic.
 
-### 12.3. Bản artifact có version
+### 12.3. Versioned artifacts
 
-Khi sử dụng parallel deployment của Tomcat, tên WAR có thể chứa version, chẳng hạn `orders##20261128.war`. Cách này hỗ trợ nhiều phiên bản Context cùng context path và có thể giúp chuyển phiên bản cho request mới.
+When using Tomcat's parallel deployment, the WAR filename can include a version, such as `orders##20261128.war`. This supports multiple Context versions on the same context path and helps transition new requests.
 
-Nó không tự giải quyết mọi vấn đề migration database, session format hoặc client compatibility. Phải kiểm thử cách session được gắn với phiên bản và thời điểm loại bỏ bản cũ.
+It does not automatically solve database migrations, session formats, or client compatibility. You must test how sessions bind to versions and when old versions are retired.
 
-## 13. Quy trình phát hành khi autoDeploy=false
+## 13. Release workflow when autoDeploy=false
 
-Trong môi trường kiểm soát chặt, pipeline có thể tắt auto-deploy trong lúc chạy và dùng deploy chủ động.
+In tightly controlled environments, pipelines can disable runtime auto-deploy and use explicit deployment.
 
 ### 13.1. Manager text API
 
-Nếu đã cài Tomcat Manager và có quyền phù hợp, API quản trị cho phép deploy WAR. Ví dụ endpoint:
+If Tomcat Manager is installed and proper permissions are configured, the admin API allows deploying WARs. Example endpoint:
 
 ~~~text
 /manager/text/deploy?path=/orders&update=true
 ~~~
 
-`update=true` cho phép thay ứng dụng hiện có theo cơ chế Manager. Cách dùng endpoint, quyền Manager và đường dẫn upload phải phù hợp Tomcat version cùng cấu hình bảo mật của instance.
+`update=true` allows replacing an existing application via Manager. Endpoint usage, Manager roles, and upload paths must match the Tomcat version and the instance's security configuration.
 
-Các thao tác khác thường gặp:
+Other common operations:
 
 ~~~text
 /manager/text/list
@@ -520,130 +520,130 @@ Các thao tác khác thường gặp:
 /manager/text/undeploy?path=/orders
 ~~~
 
-- `list` quan sát ứng dụng đang triển khai.
-- `reload` khởi động lại Context đã có.
-- `undeploy` gỡ ứng dụng; tùy phương thức và nguồn deploy, có thể xóa file đã triển khai.
+- `list` inspects deployed applications.
+- `reload` restarts an existing Context.
+- `undeploy` removes the application; depending on the deployment method and source, it may delete deployed files.
 
-Không dùng `undeploy` như bước thử nghiệm tùy tiện trên production. Luôn biết rõ artifact nào do Manager quản lý và có bản rollback trước khi gỡ.
+Do not use `undeploy` casually for experimentation in production. Always know which artifacts are managed by Manager and have a rollback artifact before removing one.
 
-### 13.2. Giới hạn quyền Manager
+### 13.2. Restricting Manager permissions
 
-Tomcat Manager là bề mặt quản trị mạnh. Cần:
+Tomcat Manager is a powerful administrative surface. You must:
 
-- Giới hạn truy cập từ mạng quản trị.
-- Dùng TLS và xác thực phù hợp.
-- Cấp đúng role quản lý qua text API.
-- Không lưu password quản trị vào shell history hoặc CI log.
-- Audit người và pipeline đã triển khai phiên bản nào.
-- Tránh hai pipeline cùng thao tác trên một Context.
+- Restrict access to management networks.
+- Use TLS and proper authentication.
+- Grant only the appropriate role for text API management.
+- Avoid storing administrative passwords in shell history or CI logs.
+- Audit who or which pipeline deployed which version.
+- Prevent two pipelines from operating on the same Context concurrently.
 
-Đặt `autoDeploy=false` không làm Manager mất khả năng deploy; đây là hai cơ chế khác nhau.
+Setting `autoDeploy=false` does not disable Manager deployment; they are separate mechanisms.
 
 ### 13.3. Startup-based deployment
 
-Với instance được đóng gói bất biến, quy trình khác là tạo image hoặc thư mục ứng dụng hoàn chỉnh trước khi Tomcat start, bật `deployOnStartup=true` và cho instance startup. Khi cần release mới, tạo node mới rồi chuyển traffic theo rolling rollout.
+For immutably packaged instances, another workflow is assembling the image or complete application directory before Tomcat starts, enabling `deployOnStartup=true`, and starting the instance. When a new release is needed, spin up new nodes and shift traffic via rolling rollout.
 
-Cách này giúp mỗi node chạy đúng bộ artifact gắn với phiên bản đã kiểm tra và tránh chỉnh sửa thư mục app đang phục vụ.
+This ensures each node runs the exact tested artifact set and avoids modifying live application directories.
 
-## 14. Hệ quả đối với request, session và tài nguyên
+## 14. Consequences for requests, sessions, and resources
 
-Mọi lần reload/redeploy đều có phạm vi ảnh hưởng đến ứng dụng, kể cả khi JVM Tomcat vẫn chạy.
+Every reload/redeploy impacts the application even while the Tomcat JVM keeps running.
 
-### 14.1. Request đang chạy
+### 14.1. In-flight requests
 
-Request đồng bộ đang được xử lý có thể bị gián đoạn hoặc thất bại. Kết nối WebSocket, long polling và asynchronous processing có thể bị đóng. Nếu deployment xảy ra tự động mà không drain traffic, client có thể thấy lỗi 5xx hoặc connection reset.
+Synchronous requests currently being processed may be interrupted or fail. WebSocket, long polling, and asynchronous processing connections may be closed. If deployment occurs automatically without traffic draining, clients may see 5xx errors or connection resets.
 
-Nên:
+Best practices:
 
-- Ngừng gửi request mới đến node.
-- Drain connection trong thời hạn được đo.
-- Đặt timeout cho request và dependency.
-- Triển khai từng node khi có nhiều replica.
-- Xác minh health và error rate sau mỗi lần deploy.
+- Stop sending new requests to the node.
+- Drain connections within a measured timeout.
+- Set timeouts for requests and dependencies.
+- Deploy one node at a time when multiple replicas exist.
+- Verify health and error rates after each deployment.
 
-### 14.2. Session
+### 14.2. Sessions
 
-Session có thể bị mất hoặc được phục hồi tùy session manager, persistence/replication và khả năng serialize của attribute. Không mặc định auto-redeploy sẽ giữ nguyên session.
+Sessions may be lost or restored depending on the session manager, persistence/replication, and attribute serializability. Do not assume auto-redeploy always preserves sessions.
 
-Nếu hệ thống cần zero-downtime ở cấp người dùng, hãy kiểm tra:
+If the system requires user-level zero downtime, verify:
 
-- Session cookie và route affinity.
-- Khả năng khôi phục hoặc chia sẻ session.
-- Session schema giữa hai phiên bản.
-- WebSocket reconnect.
-- Idempotency của request có thể được retry.
-- Tính tương thích dữ liệu khi chạy nhiều phiên bản ứng dụng cùng lúc.
+- Session cookies and route affinity.
+- Session recovery or sharing capability.
+- Session schema compatibility between versions.
+- WebSocket reconnection.
+- Idempotency of requests that might be retried.
+- Data compatibility when multiple application versions run simultaneously.
 
-### 14.3. Classloader và thread leak
+### 14.3. Classloader and thread leaks
 
-Reload/redeploy tạo vòng đời mới cho ứng dụng. Thread, scheduler, JDBC connection hoặc ThreadLocal không được dọn dẹp có thể giữ classloader cũ, gây memory leak khi deploy lặp lại.
+Reload/redeploy creates a new application lifecycle. Threads, schedulers, JDBC connections, or `ThreadLocal`s that are not cleaned up can retain references to the old classloader, causing memory leaks across repeated deployments.
 
-Ứng dụng phải thực hiện cleanup qua `ServletContextListener.contextDestroyed()`, `Servlet.destroy()` hoặc lifecycle của framework và bảo đảm các task có thể nhận interrupt.
+Applications must perform cleanup via `ServletContextListener.contextDestroyed()`, `Servlet.destroy()`, or framework lifecycles, and ensure tasks honor interruption.
 
-## 15. Kiểm tra cấu hình đang dùng trên server
+## 15. Inspecting the active server configuration
 
-Trước khi kết luận một thay đổi “không được auto-deploy”, phải xác minh cấu hình thực tế.
+Before concluding a change "was not auto-deployed," verify the actual configuration.
 
-### 15.1. Xác định instance và Host
+### 15.1. Identify the instance and Host
 
-Ghi nhận:
+Record:
 
-- `CATALINA_HOME` và `CATALINA_BASE`.
-- Engine/Host đang phục vụ request.
-- `appBase` đang dùng, kể cả nếu không phải `webapps`.
-- `deployOnStartup`, `autoDeploy` và `unpackWARs`.
-- Nguồn chính của Context: XML ngoài, WAR hay directory.
-- `docBase` và context path thực tế.
-- Có Manager, pipeline hoặc operator nào cũng có quyền deploy không.
+- `CATALINA_HOME` and `CATALINA_BASE`.
+- The Engine/Host serving the request.
+- The active `appBase`, even if it is not `webapps`.
+- `deployOnStartup`, `autoDeploy`, and `unpackWARs`.
+- Primary Context source: external XML, WAR, or directory.
+- Actual `docBase` and context path.
+- Whether Manager, pipelines, or other operators also have deploy access.
 
-Một máy chủ có thể chạy nhiều Tomcat instance hoặc nhiều Host, nên sửa sai `appBase` sẽ không ảnh hưởng ứng dụng người dùng đang truy cập.
+One server can run multiple Tomcat instances or multiple Hosts, so editing the wrong `appBase` will not affect the application users are accessing.
 
-### 15.2. Kiểm tra log
+### 15.2. Check logs
 
-Các log cần xem, tùy cấu hình logging:
+Logs to inspect, depending on logging configuration:
 
-- Catalina log hoặc stdout/stderr của service.
-- Log deployment của HostConfig.
-- Log ứng dụng khi Context start/stop.
-- Lỗi Servlet, Filter, Listener hoặc JNDI.
-- Lỗi unpack WAR, archive, classloading và tài nguyên.
+- Catalina log or service stdout/stderr.
+- `HostConfig` deployment logs.
+- Application logs during Context start/stop.
+- Servlet, Filter, Listener, or JNDI errors.
+- WAR unpacking, archive, classloading, and resource errors.
 
-Tìm những chuỗi sự kiện cho biết Tomcat đang deploy WAR, deploy directory, deploy descriptor, reload hoặc undeploy. Đối chiếu timestamp với lần sửa artifact và trạng thái request.
+Look for event sequences showing Tomcat deploying a WAR, deploying a directory, deploying a descriptor, reloading, or undeploying. Correlate timestamps with artifact modifications and request states.
 
-### 15.3. Xác minh đúng binary
+### 15.3. Verify the exact binary
 
-Không chỉ nhìn tên `orders.war`. Kiểm tra SHA-256 của WAR, version được ứng dụng expose và build revision được ghi vào manifest hoặc metadata. Nếu Context được deploy từ exploded directory, xác định nguồn artifact tạo ra directory đó.
+Do not just look at the filename `orders.war`. Check the WAR's SHA-256, the version exposed by the application, and the build revision recorded in the manifest or metadata. If the Context is deployed from an exploded directory, identify the source artifact that created that directory.
 
-Nếu một WAR mới đã xuất hiện nhưng response vẫn ở version cũ, hãy kiểm tra Context thực tế, log, proxy cache, routing và liệu ứng dụng có chạy ở node khác không.
+If a new WAR is present yet responses still reflect the old version, check the actual Context, logs, proxy caches, routing, and whether requests are hitting another node.
 
-## 16. Troubleshooting các tình huống phổ biến
+## 16. Troubleshooting common scenarios
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh / xử lý |
+| Symptom | Possible cause | Verification / resolution |
 |---|---|---|
-| WAR có sẵn lúc start nhưng không deploy | `deployOnStartup=false`, sai `appBase`, artifact lỗi | Kiểm tra Host thực tế, Manager list và startup log |
-| Copy WAR mới mà không có thay đổi | `autoDeploy=false` hoặc nguồn deploy không được quét | Kiểm tra cờ Host, vị trí artifact và lệnh deploy chủ động |
-| deployOnStartup=false nhưng app vẫn tự xuất hiện | `autoDeploy=true` đã quét sau startup | Kiểm tra log thời điểm deploy và hai cờ |
-| App tự restart lúc đang chạy | Thay WAR, Context XML hoặc watched resource | Kiểm tra HostConfig log, timestamp và script đồng bộ |
-| Sửa `server.xml` nhưng Connector không đổi | Host auto-deploy không áp dụng cho config bootstrap | Restart có kiểm soát sau khi validate cấu hình |
-| Đã thay WAR nhưng class cũ vẫn chạy | Sửa sai artifact, Context deploy từ XML `docBase` khác, request đến node khác | Xác định docBase, checksum, version endpoint và routing |
-| Exploded directory mất file đã chỉnh tay | WAR được deploy/giải nén lại | Không sửa output exploded; sửa source và phát hành WAR mới |
-| WAR báo lỗi ZIP khi deploy | File bị copy dở hoặc archive lỗi | Kiểm tra `unzip -t`, checksum và quy trình atomic promotion |
-| Hai nguồn cùng đại diện một app | XML ngoài, WAR và directory có quan hệ không rõ | Xác định nguồn chính thức, tránh duplicate Context |
-| Sửa web.xml nhưng không reload | autoDeploy hoặc watched resource không hoạt động như kỳ vọng | Kiểm tra HostConfig/Context config và reload chủ động |
-| Thay JAR không kích hoạt reload | `reloadable=false` và file không thuộc cơ chế theo dõi đang bật | Redeploy WAR có phiên bản |
-| Session mất sau redeploy | Không có persistence/replication tương thích hoặc request bị ngắt | Kiểm tra session manager, drain và rollout |
-| WAR deploy được nhưng API lỗi | Context start không đồng nghĩa ứng dụng hoạt động | Smoke test, JNDI, connection pool, log và readiness |
-| Manager deploy thành công nhưng autoDeploy lại can thiệp | Hai cơ chế thao tác cùng nguồn ứng dụng | Chọn một quy trình quản lý và thống nhất artifact ownership |
+| WAR present at startup but not deployed | `deployOnStartup=false`, wrong `appBase`, faulty artifact | Check effective Host, Manager list, and startup logs |
+| New WAR copied with no change | `autoDeploy=false` or deployment source not scanned | Check Host flags, artifact path, and explicit deploy commands |
+| `deployOnStartup=false` yet app still appears | `autoDeploy=true` scanned after startup | Check deploy timestamps in logs and both flags |
+| App restarts unexpectedly at runtime | WAR, Context XML, or watched resource changed | Check `HostConfig` logs, timestamps, and sync scripts |
+| Edited `server.xml` but Connector unchanged | Host auto-deploy does not apply to bootstrap configs | Perform controlled restart after validating config |
+| WAR replaced but old classes still run | Wrong artifact edited, Context deployed from another XML `docBase`, requests routed to another node | Identify `docBase`, checksum, version endpoint, and routing |
+| Exploded directory lost manual edits | WAR redeployed/re-unpacked | Do not edit exploded output; edit source and release a new WAR |
+| WAR reports ZIP error on deploy | Partial file copy or corrupted archive | Check `unzip -t`, checksum, and atomic promotion workflow |
+| Two sources represent one app | Unclear relationship among external XML, WAR, and directory | Identify canonical source and avoid duplicate Contexts |
+| Edited `web.xml` but no reload | `autoDeploy` or watched resource not behaving as expected | Check `HostConfig`/Context config and trigger explicit reload |
+| JAR replacement does not trigger reload | `reloadable=false` and file is outside active watch mechanisms | Redeploy a versioned WAR |
+| Sessions lost after redeploy | No compatible persistence/replication or requests interrupted | Check session manager, draining, and rollout |
+| WAR deploys but API errors occur | Context start does not mean application works | Run smoke tests, check JNDI, connection pool, logs, and readiness |
+| Manager deploy succeeds but `autoDeploy` interferes | Two mechanisms manipulating the same app source | Choose one management workflow and unify artifact ownership |
 
-## 17. Bài lab: quan sát deployOnStartup và autoDeploy
+## 17. Lab: observing deployOnStartup and autoDeploy
 
-Thực hiện trong Tomcat local hoặc staging dành riêng cho học tập. Không thử bằng Context phục vụ traffic production.
+Perform this in a local or staging Tomcat dedicated to learning. Do not test against a Context serving production traffic.
 
-### Bước 1: Chuẩn bị ứng dụng nhỏ
+### Step 1: Prepare a small application
 
-Build `demo.war` có endpoint `/demo/version` trả về version như `v1` hoặc `v2`. Log rõ sự kiện khởi tạo và dừng web application bằng `ServletContextListener`.
+Build `demo.war` with a `/demo/version` endpoint returning versions like `v1` or `v2`. Clearly log web application initialization and destruction events using a `ServletContextListener`.
 
-Chuẩn bị các file:
+Prepare the files:
 
 ~~~text
 lab/
@@ -651,11 +651,11 @@ lab/
 └── demo-v2.war
 ~~~
 
-Kiểm tra hai WAR đều đọc được và xác định version bằng checksum.
+Verify both WARs are readable and identify each version by checksum.
 
-### Bước 2: Chỉ deploy lúc startup
+### Step 2: Deploy only at startup
 
-Cấu hình Host:
+Configure the Host:
 
 ~~~xml
 <Host name="localhost"
@@ -665,104 +665,103 @@ Cấu hình Host:
       autoDeploy="false" />
 ~~~
 
-Đặt bản v1 dưới tên `webapps/demo.war` trước khi start Tomcat. Khởi động và xác minh `/demo/version` trả `v1`.
+Place `v1` as `webapps/demo.war` before starting Tomcat. Start it and verify `/demo/version` returns `v1`.
 
-Thay WAR bằng v2 trong lúc Tomcat đang chạy theo quy trình lab. Quan sát rằng Host không tự quét runtime vì `autoDeploy=false`. Sau khi restart, startup deployment có thể nhận v2. Ghi lại log và thời gian thay đổi.
+Replace the WAR with `v2` while Tomcat is running per the lab procedure. Observe that the Host does not auto-scan at runtime because `autoDeploy=false`. After restarting, startup deployment can pick up `v2`. Record logs and change timestamps.
 
-### Bước 3: Bật autoDeploy
+### Step 3: Enable autoDeploy
 
-Đổi Host configuration sang `autoDeploy=true`, restart để áp dụng cấu hình mới. Thực hiện thay WAR v1 bằng v2 bằng một thao tác an toàn trong lab.
+Change the Host configuration to `autoDeploy=true` and restart to apply the new setting. Replace WAR `v1` with `v2` using a safe lab operation.
 
-Theo dõi:
+Observe:
 
-- Log phát hiện WAR thay đổi.
-- Thời điểm Context dừng và khởi động lại.
-- Response của `/demo/version`.
-- Request bị ảnh hưởng và thời gian ngừng phục vụ.
+- Log indicating WAR change detection.
+- Timestamps when the Context stops and restarts.
+- Response from `/demo/version`.
+- Affected requests and downtime duration.
 
-Không giả định việc phát hiện sẽ tức thời hoặc có độ trễ cố định.
+Do not assume detection is instantaneous or has a fixed delay.
 
-### Bước 4: Kiểm tra tổ hợp chỉ chạy autoDeploy
+### Step 4: Test the autoDeploy-only combination
 
-Đặt `deployOnStartup=false` và `autoDeploy=true` rồi restart Tomcat với `demo.war` đã nằm trong `appBase`. Quan sát Host bỏ lượt deploy startup nhưng có thể nhận diện artifact trong chu kỳ kiểm tra nền sau đó.
+Set `deployOnStartup=false` and `autoDeploy=true`, then restart Tomcat with `demo.war` already in `appBase`. Observe the Host skipping the startup deploy pass while picking up the artifact during a subsequent background check cycle.
 
-Ghi rõ mốc startup, mốc deploy và version response.
+Record the startup timestamp, deploy timestamp, and version response.
 
-### Bước 5: Thử WatchedResource và reloadable
+### Step 5: Test WatchedResource and reloadable
 
-Trong lab riêng, cấu hình `WatchedResource` cho `WEB-INF/web.xml` hoặc `reloadable=true` để theo dõi class/JAR. Chỉnh đúng resource theo hướng dẫn của bài lab.
+In an isolated lab, configure `WatchedResource` for `WEB-INF/web.xml` or `reloadable=true` to monitor classes/JARs. Modify the exact resource according to lab instructions.
 
-So sánh log và hành vi với lúc thay WAR:
+Compare logs and behavior with replacing a WAR:
 
-- Thay WAR thường đi theo đường deployment.
-- Thay watched resource có thể kích hoạt Context reload.
-- Thay class/JAR chỉ được theo dõi theo quy tắc `reloadable` và môi trường.
+- Replacing a WAR generally follows the deployment path.
+- Modifying a watched resource can trigger a Context reload.
+- Modifying classes/JARs is only monitored according to `reloadable` rules and environment.
 
-Khôi phục `reloadable=false` sau lab và tránh để cơ chế này bật ngoài ý muốn trên production.
+Restore `reloadable=false` after the lab and avoid leaving it enabled unintentionally in production.
 
-### Bước 6: Ghi kết quả
+### Step 6: Record results
 
-| Thử nghiệm | deployOnStartup | autoDeploy | Thay đổi | Kết quả quan sát |
+| Experiment | deployOnStartup | autoDeploy | Change | Observed result |
 |---|---|---|---|---|
-| A | true | false | WAR đã có trước startup | Ghi log và version |
-| B | true | false | Thay WAR lúc đang chạy | Ghi có/không redeploy |
-| C | true | true | Thay WAR lúc đang chạy | Ghi thời điểm redeploy |
-| D | false | true | WAR có sẵn trước startup | Ghi mốc quét nền |
-| E | Theo cấu hình | true | Thay watched resource | Ghi reload/redeploy thực tế |
+| A | `true` | `false` | WAR present before startup | Record log and version |
+| B | `true` | `false` | Replace WAR while running | Record whether redeploy occurred |
+| C | `true` | `true` | Replace WAR while running | Record redeploy timestamp |
+| D | `false` | `true` | WAR present before startup | Record background scan timestamp |
+| E | As configured | `true` | Modify watched resource | Record actual reload/redeploy |
 
-Kết luận nên dựa vào log và trạng thái Context của phiên bản Tomcat đã thử, không chỉ dựa vào việc endpoint trả về dữ liệu mới.
+Base conclusions on the logs and Context state of the tested Tomcat version, not solely on whether the endpoint returns new data.
 
-## 18. Checklist triển khai cho production
+## 18. Production deployment checklist
 
-### Trước khi phát hành
+### Before release
 
-- [ ] Xác định chính xác Tomcat instance, Host và `appBase`.
-- [ ] Xác nhận `deployOnStartup` và `autoDeploy` đang được cấu hình đúng chính sách.
-- [ ] Xác định nguồn artifact duy nhất của Context: WAR, directory hay XML + `docBase`.
-- [ ] Xác minh checksum, Java/Tomcat compatibility và WAR integrity.
-- [ ] Kiểm tra `unpackWARs`, `deployXML`, `copyXML`, `WatchedResource` và `reloadable` khi có sử dụng.
-- [ ] Bảo đảm không có watcher hoặc pipeline khác vô tình thao tác cùng Context.
-- [ ] Chuẩn bị health check, log, metric và artifact rollback.
+- [ ] Identify the exact Tomcat instance, Host, and `appBase`.
+- [ ] Confirm `deployOnStartup` and `autoDeploy` match policy.
+- [ ] Identify the single artifact source for the Context: WAR, directory, or XML + `docBase`.
+- [ ] Verify checksum, Java/Tomcat compatibility, and WAR integrity.
+- [ ] Check `unpackWARs`, `deployXML`, `copyXML`, `WatchedResource`, and `reloadable` where used.
+- [ ] Ensure no other watcher or pipeline unintentionally touches the same Context.
+- [ ] Prepare health checks, logs, metrics, and rollback artifacts.
 
-### Trong lúc phát hành
+### During release
 
-- [ ] Upload WAR hoàn chỉnh ngoài thư mục auto-scanned trước khi promotion.
-- [ ] Drain traffic nếu triển khai ảnh hưởng request đang chạy.
-- [ ] Theo dõi sự kiện deploy/reload/redeploy trong log.
-- [ ] Xác minh đúng context path, `docBase` và build revision.
-- [ ] Không can thiệp đồng thời vào WAR và exploded directory.
-- [ ] Rollout lần lượt từng node khi có nhiều replica.
+- [ ] Upload the complete WAR outside auto-scanned directories before promotion.
+- [ ] Drain traffic if deployment affects in-flight requests.
+- [ ] Monitor deploy/reload/redeploy events in logs.
+- [ ] Verify exact context path, `docBase`, and build revision.
+- [ ] Do not touch the WAR and exploded directory simultaneously.
+- [ ] Roll out one node at a time when multiple replicas exist.
 
-### Sau khi phát hành
+### After release
 
-- [ ] Kiểm tra Manager list hoặc công cụ quan sát tương đương.
-- [ ] Kiểm tra endpoint version, health/readiness và các luồng nghiệp vụ quan trọng.
-- [ ] Theo dõi HTTP 5xx, latency, session, thread pool và connection pool.
-- [ ] Đảm bảo không xảy ra deploy lặp ngoài dự kiến.
-- [ ] Ghi nhận checksum của artifact thực tế và thời điểm deploy.
-- [ ] Giữ artifact cũ cùng quy trình rollback đã xác minh.
+- [ ] Check Manager list or equivalent observation tool.
+- [ ] Check version endpoint, health/readiness, and critical business flows.
+- [ ] Monitor HTTP 5xx, latency, sessions, thread pool, and connection pool.
+- [ ] Ensure no unexpected repeated deployments occur.
+- [ ] Record the actual artifact checksum and deployment timestamp.
+- [ ] Retain the old artifact along with a verified rollback procedure.
 
-## 19. Kết quả cần đạt
+## 19. Expected learning outcomes
 
-Sau bài học, người học cần có thể:
+After this lesson, learners should be able to:
 
-- Giải thích sự khác nhau giữa `deployOnStartup` và `autoDeploy`.
-- Dự đoán hành vi cơ bản của bốn tổ hợp giá trị true/false.
-- Xác định `appBase`, Context descriptor, `docBase`, WAR và exploded directory.
-- Phân biệt deploy, reload, redeploy, undeploy và restart Tomcat.
-- Hiểu phạm vi của `WatchedResource`, `reloadable`, `unpackWARs`, `deployXML` và `copyXML`.
-- Phân tích vì sao một thay đổi file được hoặc không được phát hiện.
-- Tránh redeploy ngoài ý muốn khi copy WAR và vận hành `autoDeploy=true`.
-- Xây dựng quy trình phát hành chủ động với Manager, staging, rolling deployment và rollback.
-- Dùng log, checksum, build revision và health check để xác minh phiên bản đang phục vụ.
+- Explain the difference between `deployOnStartup` and `autoDeploy`.
+- Predict the basic behavior of the four `true`/`false` combinations.
+- Identify `appBase`, Context descriptors, `docBase`, WARs, and exploded directories.
+- Distinguish deploy, reload, redeploy, undeploy, and Tomcat restart.
+- Understand the scope of `WatchedResource`, `reloadable`, `unpackWARs`, `deployXML`, and `copyXML`.
+- Analyze why a file change is or is not detected.
+- Avoid unintended redeploys when copying WARs and operating `autoDeploy=true`.
+- Build an explicit release workflow using Manager, staging, rolling deployment, and rollback.
+- Use logs, checksums, build revisions, and health checks to verify the served version.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat 10.1 – Host Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/host.html): thuộc tính `autoDeploy`, `deployOnStartup`, `appBase` và chính sách Host.
-- [Apache Tomcat 10.1 – Automatic Deployment](https://tomcat.apache.org/tomcat-10.1-doc/config/automatic-deployment.html): các nguồn deployment và hành vi khi artifact thay đổi.
-- [Apache Tomcat 10.1 – Context Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): `reloadable`, `WatchedResource` và Context descriptor.
-- [Apache Tomcat 10.1 – Manager App HOW-TO](https://tomcat.apache.org/tomcat-10.1-doc/manager-howto.html): các thao tác deploy, reload, list và undeploy.
-- [Apache Tomcat 10.1 – Application Developer's Guide](https://tomcat.apache.org/tomcat-10.1-doc/appdev/): cách đóng gói và tổ chức web application.
+- [Apache Tomcat 10.1 – Host Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/host.html): `autoDeploy`, `deployOnStartup`, `appBase`, and Host policies.
+- [Apache Tomcat 10.1 – Automatic Deployment](https://tomcat.apache.org/tomcat-10.1-doc/config/automatic-deployment.html): deployment sources and behavior when artifacts change.
+- [Apache Tomcat 10.1 – Context Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): `reloadable`, `WatchedResource`, and Context descriptors.
+- [Apache Tomcat 10.1 – Manager App HOW-TO](https://tomcat.apache.org/tomcat-10.1-doc/manager-howto.html): deploy, reload, list, and undeploy operations.
+- [Apache Tomcat 10.1 – Application Developer's Guide](https://tomcat.apache.org/tomcat-10.1-doc/appdev/): packaging and organizing web applications.
 
-**Nguyên tắc vận hành:** `deployOnStartup` quyết định lượt quét khi Host bắt đầu; `autoDeploy` quyết định các lượt kiểm tra trong lúc Host chạy. Cần nhìn thêm nguồn deployment, resource được theo dõi và cơ chế quản trị thực tế để xác định thay đổi nào sẽ kích hoạt reload, redeploy hay cần restart. Trong production, ưu tiên artifact đã xác minh, quyền sở hữu rõ ràng và rollout có kiểm soát.
-
+**Operational principle:** `deployOnStartup` governs the scan when the Host starts; `autoDeploy` governs checks while the Host is running. You must also examine deployment sources, watched resources, and actual administrative mechanisms to determine which changes trigger reload, redeploy, or require a restart. In production, prioritize verified artifacts, clear ownership, and controlled rollouts.

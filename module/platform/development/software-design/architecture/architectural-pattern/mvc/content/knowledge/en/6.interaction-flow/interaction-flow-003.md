@@ -1,147 +1,147 @@
-# Luồng xóa và xác nhận thao tác
+# Delete and Action Confirmation Flow
 
-Trong module **MODEL_VIEW_CONTROLLER**, thao tác xóa là một luồng tương tác có ảnh hưởng trực tiếp đến dữ liệu và thường khó đảo ngược. Người dùng chọn một đối tượng, yêu cầu xóa, xem lại thông tin liên quan, xác nhận ý định, rồi gửi request đến Controller. Controller kiểm tra quyền và điều phối ca sử dụng; Model cùng tầng lưu trữ thực thi chính sách xóa; kết quả được phản hồi để giao diện cập nhật.
+In the **MODEL_VIEW_CONTROLLER** module, deletion is an interaction flow with direct impact on data and is often difficult to reverse. The user selects an object, requests deletion, reviews related details, confirms intent, and sends a request to the Controller. The Controller checks permissions and coordinates the use case; the Model and persistence layer execute the deletion policy; and the outcome is returned so the UI can update.
 
-Bài học thuộc chương **Luồng tương tác**. Trọng tâm là cách thiết kế toàn bộ luồng xóa từ giao diện đến server: xác nhận đúng đối tượng, phân biệt hủy với xác nhận, bảo vệ endpoint, xử lý xung đột và lỗi, cũng như lựa chọn xóa mềm hay xóa vĩnh viễn. Một hộp thoại xác nhận chỉ là một phần của quy trình; tính đúng đắn vẫn phải được bảo đảm ở phía server.
+This lesson belongs to the **Interaction Flow** chapter. The focus is on designing the complete deletion flow from the UI to the server: confirming the right object, distinguishing cancellation from confirmation, protecting endpoints, handling conflicts and errors, and choosing between soft delete and permanent deletion. A confirmation dialog is only one part of the workflow; correctness must still be guaranteed on the server side.
 
-## 1. Vì sao thao tác xóa cần một luồng riêng?
+## 1. Why Does Deletion Need a Dedicated Flow?
 
-Xóa thường có hậu quả lớn hơn một thao tác đọc hoặc cập nhật thông thường. Người dùng có thể bấm nhầm, chọn nhầm dòng, hiểu sai phạm vi xóa hoặc không biết dữ liệu đang được đối tượng khác sử dụng. Hệ thống cũng phải đối mặt với request lặp, quyền truy cập không hợp lệ, dữ liệu thay đổi đồng thời và các ràng buộc lưu trữ.
+Deletion typically carries greater consequences than a routine read or update. Users can click accidentally, pick the wrong row, misunderstand the deletion scope, or be unaware that data is referenced by other objects. The system must also handle repeated requests, invalid permissions, concurrent data changes, and storage constraints.
 
-Ví dụ, trong ứng dụng thư viện, người dùng muốn xóa một cuốn sách khỏi danh mục. Trước khi xóa, hệ thống cần biết:
+For example, in a library application, a user wants to remove a book from the catalog. Before deleting, the system needs to know:
 
-- Người dùng đã chọn đúng cuốn sách chưa?
-- Sách có đang được mượn hoặc được tham chiếu bởi giao dịch khác không?
-- Người dùng có quyền xóa sách thuộc thư viện này không?
-- Chính sách là ẩn khỏi danh mục, chuyển vào thùng rác hay xóa vĩnh viễn?
-- Có thể khôi phục trong một khoảng thời gian không?
-- Nếu một người dùng khác vừa thay đổi trạng thái sách thì request xóa có còn hợp lệ không?
+- Did the user select the right book?
+- Is the book currently borrowed or referenced by other transactions?
+- Does the user have permission to delete books belonging to this library?
+- Is the policy to hide it from the catalog, move it to trash, or delete it permanently?
+- Can it be restored within a given timeframe?
+- If another user just changed the book's status, is the delete request still valid?
 
-Một luồng xóa rõ ràng giúp người dùng hiểu hậu quả, đồng thời giúp server bảo vệ tính toàn vẹn dữ liệu. Xác nhận trên giao diện không thay thế xác thực, phân quyền hoặc kiểm tra quy tắc nghiệp vụ.
+A clear deletion flow helps users understand the consequences while enabling the server to protect data integrity. UI confirmation never replaces authentication, authorization, or business rule validation.
 
-## 2. Các bước của luồng xóa
+## 2. Steps of the Deletion Flow
 
-Một luồng xóa điển hình gồm các bước:
+A typical deletion flow consists of:
 
-1. Người dùng chọn đối tượng và khởi tạo thao tác xóa.
-2. Giao diện hiển thị thông tin nhận diện đối tượng cùng hậu quả của thao tác.
-3. Người dùng chọn **Hủy** hoặc **Xác nhận xóa**.
-4. Nếu hủy, hộp thoại đóng và dữ liệu không bị thay đổi.
-5. Nếu xác nhận, giao diện gửi request có chủ đích đến endpoint xóa.
-6. Server định tuyến request đến Controller, xác thực danh tính và kiểm tra quyền trên đối tượng.
-7. Application Service kiểm tra điều kiện nghiệp vụ, thực hiện chính sách xóa trong transaction.
-8. Repository và database lưu thay đổi hoặc trả lỗi ràng buộc.
-9. Controller trả kết quả; giao diện cập nhật danh sách và thông báo cho người dùng.
+1. The user selects an object and initiates the delete action.
+2. The UI displays identifying details of the object along with the consequences of the action.
+3. The user selects **Cancel** or **Confirm delete**.
+4. If canceled, the dialog closes and data remains unchanged.
+5. If confirmed, the UI sends an intentional request to the delete endpoint.
+6. The server routes the request to the Controller, authenticates the identity, and checks object-level permissions.
+7. The Application Service verifies business conditions and executes the deletion policy inside a transaction.
+8. The Repository and database persist the changes or return a constraint error.
+9. The Controller returns the result; the UI updates the list and notifies the user.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng chọn Xóa"] --> B["Giao diện lấy đúng đối tượng"]
-    B --> C["Hiển thị hộp thoại xác nhận"]
-    C --> D{"Người dùng quyết định"}
-    D -- "Hủy" --> E["Đóng hộp thoại, giữ nguyên dữ liệu"]
-    D -- "Xác nhận" --> F["Gửi request xóa"]
-    F --> G["Router và Controller"]
-    G --> H["Xác thực và phân quyền"]
-    H --> I{"Được phép?"}
-    I -- "Không" --> J["Trả lỗi phù hợp"]
-    I -- "Có" --> K["Kiểm tra quy tắc nghiệp vụ"]
-    K --> L{"Có thể xóa?"}
-    L -- "Không" --> M["Trả xung đột hoặc lỗi nghiệp vụ"]
-    L -- "Có" --> N["Thực hiện xóa trong transaction"]
-    N --> O["Commit và trả kết quả"]
-    O --> P["Cập nhật giao diện, thông báo"]
+    A["User selects Delete"] --> B["UI resolves the exact object"]
+    B --> C["Display confirmation dialog"]
+    C --> D{"User decides"}
+    D -- "Cancel" --> E["Close dialog, keep data unchanged"]
+    D -- "Confirm" --> F["Send delete request"]
+    F --> G["Router and Controller"]
+    G --> H["Authentication and authorization"]
+    H --> I{"Allowed?"}
+    I -- "No" --> J["Return appropriate error"]
+    I -- "Yes" --> K["Check business rules"]
+    K --> L{"Can delete?"}
+    L -- "No" --> M["Return conflict or business error"]
+    L -- "Yes" --> N["Execute delete in transaction"]
+    N --> O["Commit and return result"]
+    O --> P["Update UI, notify user"]
 ~~~
 
-Luồng này mô tả một request đồng bộ. Nếu xóa cần xử lý nhiều tài nguyên hoặc chạy nền, server có thể trả trạng thái đã tiếp nhận và giao diện cần theo dõi tiến trình riêng.
+This flow describes a synchronous request. If deletion must process many resources or run in the background, the server can return an accepted status and the UI needs to track progress separately.
 
-### 2.1. Phân biệt chọn Xóa, xác nhận và thực thi
+### 2.1. Distinguishing Selecting Delete, Confirming, and Executing
 
-Ba bước này có mục đích khác nhau:
+These three steps serve different purposes:
 
-- **Chọn Xóa** biểu thị người dùng bắt đầu một ý định. Chưa có thay đổi dữ liệu nào xảy ra.
-- **Xác nhận** cho biết người dùng đã xem thông tin và muốn tiếp tục. Đây là quyết định ở giao diện.
-- **Thực thi xóa** là hành động phía server sau khi kiểm tra quyền và quy tắc. Chỉ server mới có thể quyết định request có được phép hoàn tất hay không.
+- **Selecting Delete** indicates the user is initiating an intent. No data changes have occurred yet.
+- **Confirming** indicates the user has reviewed the details and wishes to proceed. This is a UI-level decision.
+- **Executing deletion** is a server-side action performed after verifying permissions and rules. Only the server can decide whether the request is permitted to complete.
 
-Không nên xóa dữ liệu ngay khi người dùng bấm biểu tượng thùng rác rồi mới hỏi xác nhận. Tương tự, không được xem việc hộp thoại đã được xác nhận là bằng chứng người dùng có quyền xóa.
+Never delete data immediately when the user clicks a trash icon and ask for confirmation afterward. Similarly, never treat a confirmed dialog as proof that the user has permission to delete.
 
-### 2.2. Hủy phải không tạo tác dụng phụ
+### 2.2. Canceling Must Have No Side Effects
 
-Nút **Hủy** chỉ đóng hộp thoại hoặc đưa giao diện về trạng thái trước đó. Nó không gửi request xóa, không cập nhật database và không tạo một bản ghi “đã xóa”.
+The **Cancel** button must only close the dialog or return the UI to its previous state. It must not send a delete request, update the database, or create a "deleted" record.
 
-Nếu giao diện đã gọi API để tải thông tin xác nhận, đó chỉ nên là request đọc. Việc mở hộp thoại không được tạo thay đổi nghiệp vụ. Điều này đặc biệt quan trọng khi người dùng mở hộp thoại rồi đóng lại, nhấn Escape hoặc click ra ngoài.
+If the UI calls an API to load details for confirmation, it must be strictly a read request. Opening the dialog must not mutate business state. This is especially important when users open a dialog and close it, press Escape, or click outside.
 
-## 3. Thiết kế hộp thoại xác nhận
+## 3. Designing the Confirmation Dialog
 
-Hộp thoại xác nhận có nhiệm vụ giúp người dùng nhận biết chính xác hành động sắp thực hiện. Một hộp thoại chỉ ghi “Bạn có chắc không?” thường thiếu thông tin để người dùng đưa ra quyết định có ý nghĩa.
+A confirmation dialog serves to help users recognize the exact action about to occur. A dialog that only asks "Are you sure?" usually lacks sufficient context for a meaningful decision.
 
-Một hộp thoại tốt nên có:
+A good dialog should include:
 
-- **Đối tượng cụ thể:** tên hoặc mã của bản ghi sắp xóa.
-- **Hậu quả:** dữ liệu sẽ bị ẩn, chuyển vào thùng rác hay xóa vĩnh viễn.
-- **Phạm vi ảnh hưởng:** các bản ghi liên quan có bị xóa theo hay không.
-- **Khả năng khôi phục:** có thể khôi phục và trong thời hạn nào.
-- **Hai lựa chọn rõ ràng:** Hủy và Xác nhận xóa; nút xác nhận cần có nhãn thể hiện hành động.
-- **Trạng thái đang xử lý:** khóa nút xác nhận hoặc hiển thị tiến trình để tránh gửi nhiều request do click liên tục.
+- **Specific target:** name or code of the record about to be deleted.
+- **Consequence:** whether data will be hidden, moved to trash, or permanently deleted.
+- **Impact scope:** whether related records will also be deleted.
+- **Recoverability:** whether it can be restored and within what timeframe.
+- **Two clear choices:** Cancel and Confirm delete; the confirm button should have a label describing the action.
+- **In-progress state:** disable the confirm button or show a progress indicator to avoid sending multiple requests from repeated clicks.
 
-Ví dụ:
+Example:
 
 ~~~text
-Xóa cuốn sách?
+Delete book?
 
-Bạn sắp chuyển “Clean Code” (mã BK-1042) vào thùng rác.
-Sách sẽ không còn xuất hiện trong danh mục thông thường.
-Bạn có thể khôi phục sách trong 30 ngày.
+You are about to move "Clean Code" (code BK-1042) to the trash.
+The book will no longer appear in the regular catalog.
+You can restore the book within 30 days.
 
-[Hủy]  [Chuyển vào thùng rác]
+[Cancel]  [Move to trash]
 ~~~
 
-Nếu hệ thống xóa vĩnh viễn, nội dung cần nói rõ điều đó. Nếu thao tác kéo theo việc xóa nhiều dữ liệu liên quan, hộp thoại phải mô tả phạm vi ảnh hưởng bằng ngôn ngữ dễ hiểu.
+If the system deletes permanently, the message must explicitly state that. If the operation cascades to deleting multiple related items, the dialog must explain the impact scope in clear language.
 
-### 3.1. Hộp thoại cần hỗ trợ bàn phím và trình đọc màn hình
+### 3.1. Dialogs Must Support Keyboards and Screen Readers
 
-Khi hộp thoại mở, focus nên được chuyển vào trong hộp thoại, thường đến tiêu đề hoặc nút an toàn như Hủy. Người dùng có thể di chuyển focus bằng bàn phím; khi đóng hộp thoại, focus được trả về nút đã mở nó.
+When the dialog opens, focus should move inside the dialog, typically to the heading or a safe action such as Cancel. Users must be able to move focus via keyboard; upon closing the dialog, focus should return to the trigger button that opened it.
 
-Cần cung cấp tên truy cập được, vai trò dialog, tiêu đề và mô tả phù hợp. Escape có thể đóng hộp thoại và được hiểu như hủy. Không đặt focus mặc định vào nút xóa trong các thao tác có hậu quả lớn, vì người dùng có thể nhấn Enter theo thói quen.
+Provide an accessible name, dialog role, title, and appropriate description. Escape should close the dialog and be treated as cancellation. Do not set initial default focus on the destructive delete button for high-impact actions, as users may press Enter out of habit.
 
-Trên giao diện cảm ứng, nút Hủy và Xác nhận cần đủ lớn và có khoảng cách để giảm thao tác nhầm. Màu đỏ có thể biểu thị hành động nguy hiểm, nhưng màu sắc không được là tín hiệu duy nhất; nhãn hành động phải rõ ràng.
+On touch interfaces, Cancel and Confirm buttons should be adequately sized and spaced to reduce accidental taps. Red can indicate a destructive action, but color must not be the sole signal; the action label must be explicit.
 
-### 3.2. Xác nhận tăng cường cho thao tác rủi ro cao
+### 3.2. Enhanced Confirmation for High-Risk Operations
 
-Với một thao tác xóa hàng loạt, xóa tài khoản, xóa dữ liệu không thể phục hồi hoặc xóa trong hệ thống quản trị, có thể yêu cầu xác nhận mạnh hơn:
+For bulk deletions, account deletion, irreversible data removal, or deletions in administrative systems, stronger confirmation may be required:
 
-- Nhập lại tên đối tượng hoặc một cụm từ được chỉ định.
-- Nhập mật khẩu hoặc xác thực lại khi thao tác có rủi ro cao.
-- Hiển thị số lượng bản ghi và phạm vi ảnh hưởng.
-- Yêu cầu người có vai trò đặc biệt phê duyệt.
-- Tạo bản xem trước (preview) cho thao tác hàng loạt.
+- Re-typing the object's name or a specified phrase.
+- Re-entering a password or re-authenticating for high-risk actions.
+- Displaying the count of affected records and impact scope.
+- Requiring approval from a user with a privileged role.
+- Generating a preview for bulk operations.
 
-Không cần áp dụng xác nhận nhiều bước cho mọi thao tác. Mức xác nhận nên tương xứng với hậu quả, khả năng khôi phục và mức độ khó đảo ngược.
+Multi-step confirmation is not necessary for every operation. The level of confirmation should be proportional to the consequences, recoverability, and irreversibility.
 
-## 4. Từ giao diện đến Controller
+## 4. From UI to Controller
 
-Khi người dùng xác nhận, giao diện gửi request xóa. Với API, cách phổ biến là HTTP DELETE trên URL định danh tài nguyên:
+Once the user confirms, the UI sends the delete request. For APIs, the common convention is HTTP DELETE on the resource-identifying URL:
 
 ~~~http
 DELETE /api/books/1042
 Authorization: Bearer <access-token>
 ~~~
 
-Với form HTML, trình duyệt chỉ hỗ trợ trực tiếp GET và POST trong thuộc tính method của form. Ứng dụng có thể dùng POST tới một endpoint thể hiện rõ ý định xóa, hoặc dùng cơ chế method override do framework hỗ trợ. Dù cách biểu diễn khác nhau, server vẫn phải kiểm tra CSRF nếu xác thực dựa trên cookie session.
+With HTML forms, browsers directly support only GET and POST in the form's `method` attribute. Applications can use POST to an endpoint clearly expressing delete intent, or use a framework-supported method override mechanism. Regardless of representation, the server must verify CSRF if authentication relies on session cookies.
 
-Ví dụ form gửi POST:
+Example POST form:
 
 ~~~html
 <form method="post" action="/books/1042/delete">
-  <input type="hidden" name="_csrf" value="csrf-token-do-framework-cap" />
-  <button type="submit">Xác nhận xóa</button>
+  <input type="hidden" name="_csrf" value="framework-issued-csrf-token" />
+  <button type="submit">Confirm delete</button>
 </form>
 ~~~
 
-Trong ứng dụng thật, token CSRF phải được tạo và kiểm tra bởi cơ chế bảo mật của framework; không tự đặt một chuỗi cố định như ví dụ minh họa.
+In a real application, the CSRF token must be generated and validated by the framework's security mechanism; never hardcode a static string as in this illustrative snippet.
 
-### 4.1. Controller chỉ tiếp nhận và điều phối
+### 4.1. Controller Only Receives and Coordinates
 
-Một Controller Spring MVC có thể ánh xạ request DELETE đến action:
+A Spring MVC Controller can map a DELETE request to an action:
 
 ~~~java
 @RestController
@@ -161,9 +161,9 @@ public class BookController {
 }
 ~~~
 
-Controller nhận định danh, gọi ca sử dụng và chọn response. Nó không tự thực hiện câu SQL, tự xóa file hoặc tự quyết định mọi quy tắc nghiệp vụ. Application Service có thể tải Aggregate, kiểm tra điều kiện, yêu cầu repository xóa hoặc đánh dấu đã xóa, rồi hoàn tất transaction.
+The Controller receives the identifier, invokes the use case, and selects the response. It does not run SQL statements directly, delete files directly, or decide every business rule itself. The Application Service can load the Aggregate, verify conditions, ask the repository to delete or mark as deleted, and complete the transaction.
 
-Với HTML MVC, action thường chuyển hướng về danh sách sau khi xóa thành công:
+In HTML MVC, the action typically redirects to the list after successful deletion:
 
 ~~~java
 @PostMapping("/{bookId}/delete")
@@ -172,165 +172,165 @@ public String delete(
     RedirectAttributes redirect
 ) {
     books.delete(bookId);
-    redirect.addFlashAttribute("message", "Đã chuyển sách vào thùng rác");
+    redirect.addFlashAttribute("message", "Book moved to trash");
     return "redirect:/books";
 }
 ~~~
 
-Ví dụ rút gọn chưa bao gồm xử lý lỗi. Trong ứng dụng thực tế, lỗi không tìm thấy, không đủ quyền hoặc không thể xóa do ràng buộc nghiệp vụ cần được ánh xạ thành response hoặc thông báo phù hợp.
+This abbreviated example omits error handling. In a real application, errors such as not found, insufficient permissions, or inability to delete due to business constraints must be mapped to appropriate responses or messages.
 
-### 4.2. Không thực hiện xóa qua GET
+### 4.2. Never Perform Deletion via GET
 
-Không tạo route kiểu GET /books/1042/delete để xóa ngay khi mở URL. Trình duyệt, crawler, link preview hoặc cơ chế prefetch có thể tự gửi GET. Người dùng cũng có thể vô tình mở liên kết từ lịch sử hoặc bookmark.
+Never create a route like `GET /books/1042/delete` that deletes immediately upon opening the URL. Browsers, crawlers, link previews, or prefetching mechanisms may automatically send GET requests. Users might also accidentally reopen a link from history or bookmarks.
 
-GET phải giữ ngữ nghĩa đọc an toàn. Thao tác thay đổi dữ liệu cần dùng method phù hợp như DELETE hoặc POST/PATCH theo hợp đồng. Hộp thoại xác nhận là bước giao diện trước request thay đổi, không phải lý do để biến hành động xóa thành GET.
+GET must preserve safe read semantics. Data-mutating operations must use appropriate methods such as DELETE or POST/PATCH per the contract. The confirmation dialog is a UI step preceding the mutating request, not a reason to turn deletion into a GET.
 
-## 5. Kiểm tra quyền và điều kiện nghiệp vụ phía server
+## 5. Server-Side Permission and Business Rule Checks
 
-Một request xóa có thể được gửi trực tiếp bằng công cụ HTTP mà không mở giao diện. Vì vậy, server phải tự kiểm tra tất cả điều kiện quan trọng.
+A delete request can be sent directly using HTTP tools without opening the UI. Therefore, the server must independently verify all critical conditions.
 
-### 5.1. Xác thực và phân quyền trên đúng đối tượng
+### 5.1. Authentication and Object-Level Authorization
 
-Xác thực xác định ai đang gửi request. Phân quyền kiểm tra người đó có được xóa đối tượng cụ thể không. Kiểm tra quyền cần gắn với đối tượng, tổ chức hoặc phạm vi dữ liệu thực tế.
+Authentication identifies who is sending the request. Authorization verifies whether that person is allowed to delete that specific object. Permission checks must bind to the actual object, organization, or data scope.
 
-Ví dụ, nhân viên có quyền xóa sách thuộc chi nhánh của mình nhưng không có quyền xóa sách thuộc chi nhánh khác. Chỉ kiểm tra role ADMIN hoặc STAFF ở cấp Controller có thể không đủ nếu quyền còn phụ thuộc quyền sở hữu hoặc phạm vi tổ chức.
+For instance, a staff member may have permission to delete books belonging to their branch, but not books belonging to another branch. Checking only an `ADMIN` or `STAFF` role at the Controller level may be insufficient if permissions also depend on ownership or organizational scope.
 
-Không dựa vào việc nút Xóa chỉ hiển thị với một số vai trò. Giao diện chỉ hỗ trợ trải nghiệm; kiểm soát truy cập có thẩm quyền phải diễn ra ở server.
+Do not rely on showing the Delete button only to certain roles. The UI only assists user experience; authoritative access control must happen on the server.
 
-### 5.2. Kiểm tra trạng thái hiện tại
+### 5.2. Checking Current State
 
-Một đối tượng có thể đã thay đổi kể từ khi hộp thoại được mở. Ví dụ, người dùng mở xác nhận xóa một cuốn sách chưa có giao dịch mượn; trong lúc đó, một người khác tạo giao dịch mượn. Khi request xóa đến server, điều kiện ban đầu không còn đúng.
+An object may have changed since the confirmation dialog was opened. For example, a user opens confirmation to delete a book with no active loans; meanwhile, someone else creates a loan transaction. When the delete request reaches the server, the initial condition is no longer true.
 
-Application Service hoặc Model cần kiểm tra lại trạng thái hiện tại trong lúc thực thi. Không dùng kết quả preview cũ làm bằng chứng rằng thao tác vẫn hợp lệ.
+The Application Service or Model must re-check current state at execution time. Never rely on a stale preview result as proof that the operation remains valid.
 
-### 5.3. CSRF và request giả mạo
+### 5.3. CSRF and Forged Requests
 
-Nếu ứng dụng dùng cookie tự động gửi kèm request, một trang bên ngoài có thể tìm cách khiến trình duyệt gửi request xóa dưới danh nghĩa người dùng đang đăng nhập. Với HTML form và session cookie, cần bật token CSRF hoặc biện pháp bảo vệ tương đương.
+If the application uses cookies automatically sent with requests, an external site may attempt to trick the browser into sending a delete request under the logged-in user's identity. For HTML forms and session cookies, enable CSRF tokens or equivalent protections.
 
-Đối với API dùng bearer token được client chủ động gắn vào header, mô hình rủi ro CSRF khác với cookie tự động gửi; tuy vậy vẫn cần bảo vệ token, CORS và quyền truy cập theo thiết kế xác thực. Không nên tắt CSRF toàn ứng dụng chỉ vì có một số endpoint API.
+For APIs using bearer tokens explicitly attached by the client in headers, the CSRF risk model differs from auto-sent cookies; however, tokens, CORS, and access controls must still be secured per the authentication design. Never disable CSRF globally just because some API endpoints exist.
 
-## 6. Chọn chính sách xóa: mềm, cứng hay lưu trữ
+## 6. Choosing a Deletion Policy: Soft, Hard, or Archive
 
-Từ “xóa” có thể đại diện cho nhiều chính sách dữ liệu. UI và API phải thể hiện đúng chính sách được chọn.
+The word "delete" can represent several data policies. Both UI and API must accurately reflect the chosen policy.
 
-| Chính sách | Cách thực hiện | Khi phù hợp | Điểm cần cân nhắc |
+| Policy | Implementation | When Appropriate | Considerations |
 |---|---|---|---|
-| Xóa mềm (soft delete) | Đánh dấu deletedAt, deletedBy hoặc trạng thái đã xóa | Cần khôi phục, audit hoặc giữ tham chiếu lịch sử | Truy vấn thông thường phải lọc dữ liệu đã xóa |
-| Xóa vĩnh viễn (hard delete) | Xóa bản ghi khỏi nơi lưu trữ chính | Dữ liệu không còn cần thiết và không bị ràng buộc giữ lại | Khó khôi phục; cần xử lý quan hệ và backup |
-| Lưu trữ (archive) | Chuyển sang trạng thái hoặc vùng lưu trữ ít hoạt động | Cần giữ lịch sử nhưng loại khỏi luồng làm việc thường ngày | Cần định nghĩa quyền đọc và thời hạn lưu |
-| Ẩn (hide/unpublish) | Thay đổi khả năng hiển thị hoặc trạng thái công khai | Người dùng muốn ngừng hiển thị nhưng vẫn giữ dữ liệu hoạt động | Không được gọi nhầm là xóa nếu dữ liệu vẫn còn |
+| Soft delete | Mark `deletedAt`, `deletedBy`, or deleted status | Need recovery, auditing, or preserving historical references | Regular queries must filter out deleted records |
+| Hard delete (permanent) | Remove record from primary storage | Data is no longer needed and has no retention constraints | Hard to recover; must handle associations and backups |
+| Archive | Move to an inactive status or archival storage | Need to retain history while removing from daily workflows | Must define read permissions and retention periods |
+| Hide / Unpublish | Change visibility or public status | User wants to stop showing item while keeping data active | Should not be mislabeled as delete if data remains intact |
 
-### 6.1. Xóa mềm
+### 6.1. Soft Delete
 
-Xóa mềm thường cập nhật một số trường như deletedAt, deletedBy và trạng thái. Bản ghi vẫn còn trong database nhưng các truy vấn thông thường bỏ qua nó.
+Soft delete typically updates fields such as `deletedAt`, `deletedBy`, and status. The record remains in the database, but ordinary queries exclude it.
 
-Ưu điểm là có thể khôi phục, giữ lịch sử và tránh phá vỡ tham chiếu. Tuy nhiên, cần thiết kế nhất quán:
+Advantages include recoverability, history retention, and avoiding broken references. However, it requires consistent design:
 
-- Repository mặc định không trả bản ghi đã xóa trong truy vấn thông thường.
-- Màn hình thùng rác có truy vấn riêng để xem và khôi phục.
-- Unique constraint cần xem xét dữ liệu đã xóa có được phép dùng lại khóa nghiệp vụ hay không.
-- Các báo cáo và truy vấn tổng hợp cần xác định có tính bản ghi đã xóa hay không.
-- Cần quy định thời hạn dọn dẹp và người được phép xóa vĩnh viễn.
+- Repositories exclude deleted records by default in standard queries.
+- A trash screen uses a dedicated query to view and restore items.
+- Unique constraints must account for whether deleted data allows reusing business keys.
+- Reports and aggregate queries must define whether deleted records are included.
+- Cleanup schedules and who can permanently purge records must be defined.
 
-Không chỉ thêm cột deleted_at rồi để mọi truy vấn tự quyết định. Một truy vấn quên điều kiện lọc có thể làm bản ghi đã xóa xuất hiện trở lại ngoài ý muốn.
+Do not merely add a `deleted_at` column and leave every query to remember it ad hoc. A single query forgetting the filter condition can cause deleted records to reappear unexpectedly.
 
-### 6.2. Xóa vĩnh viễn
+### 6.2. Hard Delete
 
-Xóa cứng loại bỏ bản ghi khỏi database chính. Trước khi thực hiện, cần hiểu các quan hệ:
+Hard delete removes the record from the primary database. Before executing, understand its relationships:
 
-- **RESTRICT / NO ACTION:** database từ chối xóa khi còn bản ghi tham chiếu.
-- **CASCADE:** xóa bản ghi cha có thể xóa các bản ghi con.
-- **SET NULL:** tham chiếu ở bản ghi con được đặt thành null nếu schema cho phép.
-- **Xử lý theo nghiệp vụ:** application service có thể yêu cầu hoàn tất hoặc hủy các đối tượng liên quan trước khi xóa.
+- **RESTRICT / NO ACTION:** the database rejects deletion while referencing records exist.
+- **CASCADE:** deleting the parent record automatically deletes child records.
+- **SET NULL:** references in child records are set to null if the schema allows.
+- **Business-level handling:** the application service may require completing or canceling related objects before deleting.
 
-Không chọn CASCADE chỉ vì nó tiện. Xóa một cuốn sách không nên vô tình xóa lịch sử mượn, hóa đơn hoặc audit record nếu các dữ liệu đó cần được giữ lại. Chính sách xóa phải xuất phát từ ý nghĩa dữ liệu và yêu cầu lưu giữ.
+Never choose CASCADE merely for convenience. Deleting a book should not accidentally wipe out loan history, invoices, or audit records if that data must be retained. Deletion policies must stem from data semantics and retention requirements.
 
-Xóa bản ghi trong database cũng không tự động xóa file đính kèm, bản sao cache, chỉ mục tìm kiếm hoặc dữ liệu ở hệ thống bên ngoài. Những tài nguyên này cần một quy trình dọn dẹp phù hợp và có thể chạy bất đồng bộ.
+Deleting a database record also does not automatically remove attached files, cache copies, search indexes, or data in external systems. These resources require a proper cleanup process, potentially running asynchronously.
 
-### 6.3. Lưu trữ và ẩn dữ liệu
+### 6.3. Archiving and Hiding Data
 
-Có trường hợp người dùng nói “xóa” nhưng ý định thực là ngừng hiển thị. Ví dụ, một sách đã ngừng kinh doanh cần được ẩn khỏi danh mục nhưng lịch sử giao dịch vẫn phải tra cứu được. Khi đó, trạng thái archived hoặc unpublished diễn đạt đúng hơn việc xóa.
+Sometimes users say "delete" when their actual intent is to stop displaying something. For example, a discontinued book needs to be hidden from the catalog while transaction history remains queryable. In that case, `archived` or `unpublished` status expresses intent more accurately than deletion.
 
-Tên nút và thông báo cần phản ánh hành vi thực tế. Không nói “đã xóa vĩnh viễn” nếu dữ liệu chỉ được đánh dấu ẩn; cũng không nói “đã chuyển vào thùng rác” nếu server đã xóa không thể phục hồi.
+Button labels and messages must reflect actual behavior. Never say "permanently deleted" if data is merely marked hidden; likewise, never say "moved to trash" if the server irreversibly purged it.
 
-## 7. Transaction, ràng buộc và xử lý đồng thời
+## 7. Transactions, Constraints, and Concurrency Handling
 
-Xóa một đối tượng có thể ảnh hưởng nhiều bản ghi. Application Service cần xác định đơn vị công việc phải nhất quán và thực hiện trong transaction phù hợp.
+Deleting an object can affect multiple records. The Application Service must define the unit of work that must remain consistent and execute it within an appropriate transaction.
 
-Ví dụ, khi xóa một danh mục, hệ thống có thể cần gỡ liên kết đến sản phẩm, ghi audit event và đánh dấu danh mục đã xóa. Nếu một bước thất bại, transaction cần rollback các thay đổi thuộc cùng ranh giới nhất quán.
+For example, deleting a category may require detaching products, recording an audit event, and marking the category as deleted. If one step fails, the transaction must roll back changes within the same consistency boundary.
 
-Tuy nhiên, transaction không tự giải quyết mọi cạnh tranh. Một request có thể đọc trạng thái, sau đó request khác thay đổi dữ liệu trước khi thao tác xóa commit. Có thể cần:
+However, transactions alone do not prevent all race conditions. One request may read a state, and another request may modify the data before the delete commits. You may need:
 
-- Optimistic locking bằng version để phát hiện bản ghi đã thay đổi.
-- Pessimistic locking khi cần khóa dữ liệu trong phạm vi ngắn.
-- Điều kiện cập nhật nguyên tử, ví dụ chỉ xóa nếu trạng thái hiện vẫn là DRAFT.
-- Ràng buộc khóa ngoại và unique constraint ở database.
-- Chính sách retry có giới hạn cho xung đột có thể phục hồi.
+- Optimistic locking via a version field to detect if a record changed.
+- Pessimistic locking when short-scoped exclusive locks are needed.
+- Atomic conditional updates, e.g., delete only if current status is still `DRAFT`.
+- Foreign key and unique constraints in the database.
+- Bounded retry policies for recoverable conflicts.
 
-Nếu version không khớp, server có thể trả 409 Conflict hoặc thông báo yêu cầu người dùng tải lại dữ liệu. Không tự động xóa tiếp bằng dữ liệu cũ vì điều đó có thể ghi đè một thay đổi hợp lệ khác.
+If versions mismatch, the server can return `409 Conflict` or a message prompting the user to reload. Never automatically proceed with deletion using stale data, as it may overwrite another valid modification.
 
-### 7.1. Xóa nhiều đối tượng
+### 7.1. Deleting Multiple Objects
 
-Xóa hàng loạt cần xác định rõ danh sách ID và số lượng. Trước khi xác nhận, UI nên hiển thị số đối tượng được chọn và phạm vi ảnh hưởng. Server phải kiểm tra quyền trên từng đối tượng, vì một danh sách ID có thể chứa bản ghi mà người dùng không được phép xóa.
+Bulk deletion must clearly identify the list of IDs and count. Before confirming, the UI should show how many items are selected and the impact scope. The server must check permissions on every single item, because a list of IDs might include records the user is not allowed to delete.
 
-Nếu thao tác có thể hoàn tất nguyên tử, có thể dùng một transaction với giới hạn hợp lý. Nếu danh sách rất lớn hoặc có tác vụ ngoài, nên xử lý theo batch/job, lưu trạng thái tiến trình và báo rõ đối tượng nào thành công hoặc thất bại. Không trả “đã xóa tất cả” nếu chỉ một phần được xử lý.
+If the operation can complete atomically, a single transaction with reasonable size limits can be used. If the list is very large or involves external tasks, process via batch/job, track progress state, and report clearly which items succeeded or failed. Never report "all deleted" if only part was processed.
 
-### 7.2. Xóa tài nguyên bên ngoài database
+### 7.2. Deleting Resources Outside the Database
 
-Một đối tượng có thể tham chiếu file trong object storage hoặc bản ghi trong search index. Không thể luôn gộp thao tác database và dịch vụ ngoài vào cùng một transaction ACID.
+An object may reference files in object storage or records in a search index. Database operations and external services cannot always be wrapped in a single ACID transaction.
 
-Một mẫu thường dùng là đánh dấu yêu cầu xóa trong database và ghi outbox event cùng transaction. Worker đọc event để xóa file hoặc cập nhật search index; thao tác cần có retry và tính lặp an toàn. Giao diện có thể hiển thị trạng thái “đang xóa” cho đến khi công việc nền hoàn tất.
+A common pattern is marking the delete request in the database and writing an outbox event in the same transaction. A worker consumes the event to delete files or update the search index; operations must support retries and idempotency. The UI can display a "deleting" state until background work finishes.
 
-## 8. Phản hồi sau khi xóa
+## 8. Responses After Deletion
 
-Controller cần trả kết quả phù hợp với loại client và chính sách xóa.
+The Controller must return a result matching the client type and deletion policy.
 
-| Kết quả | API | HTML MVC |
+| Outcome | API | HTML MVC |
 |---|---|---|
-| Xóa thành công | 204 No Content hoặc 200 với representation | Redirect về danh sách và hiển thị thông báo |
-| Đã tiếp nhận tác vụ nền | 202 Accepted, có URL theo dõi nếu cần | Redirect đến trang trạng thái |
-| Không tìm thấy | 404 Not Found | Trang/thông báo không tìm thấy |
-| Không có quyền | 403 Forbidden hoặc 404 theo chính sách che giấu | Trang từ chối truy cập |
-| Không thể xóa do ràng buộc | 409 Conflict | Hiển thị lý do và hướng xử lý |
-| Dữ liệu đã thay đổi | 409 Conflict hoặc 412 Precondition Failed | Yêu cầu tải lại và xác nhận lại |
-| Request không hợp lệ | 400 Bad Request | Trả lại form hoặc trang lỗi |
+| Delete succeeded | `204 No Content` or `200` with representation | Redirect to list and display notice |
+| Background job accepted | `202 Accepted`, with tracking URL if needed | Redirect to status page |
+| Not found | `404 Not Found` | Not-found page/message |
+| Unauthorized | `403 Forbidden` or `404` per concealment policy | Access denied page |
+| Blocked by constraints | `409 Conflict` | Display reason and next steps |
+| Stale data / changed | `409 Conflict` or `412 Precondition Failed` | Prompt to reload and re-confirm |
+| Invalid request | `400 Bad Request` | Return form or error page |
 
-### 8.1. Không tìm thấy và request lặp
+### 8.1. Not Found and Repeated Requests
 
-HTTP DELETE có ngữ nghĩa idempotent: gửi cùng yêu cầu nhiều lần không nên làm phát sinh thêm hiệu ứng ngoài ý muốn. Điều đó không bắt buộc mọi lần đều trả cùng status code. Lần đầu có thể trả 204; lần sau có thể trả 404 vì tài nguyên đã không còn, hoặc trả 204 nếu API định nghĩa xóa lặp là thành công.
+HTTP DELETE has idempotent semantics: sending the same request multiple times should not produce unintended additional side effects. This does not strictly mandate returning the exact same status code every time. The first call may return 204; subsequent calls may return 404 because the resource is gone, or return 204 if the API defines repeated deletion as success.
 
-Hãy chọn một hợp đồng nhất quán và tài liệu hóa. Với xóa mềm, lần gửi lại có thể nhận biết bản ghi đã ở trạng thái deleted và không cập nhật lại audit metadata ngoài chính sách. Với tác vụ xóa nền, cần mã tác vụ hoặc khóa idempotency để tránh tạo nhiều công việc dọn dẹp trùng lặp.
+Choose a consistent contract and document it. With soft delete, re-submissions can recognize the record is already deleted and avoid overwriting audit metadata outside policy. For background delete jobs, use a job ID or idempotency key to avoid spawning duplicate cleanup tasks.
 
-### 8.2. Thông báo không tiết lộ dữ liệu nhạy cảm
+### 8.2. Messages Must Not Disclose Sensitive Data
 
-Thông báo nên nói rõ kết quả mà người dùng cần biết. Không hiển thị câu SQL, tên bảng, stack trace hoặc chi tiết nội bộ khi thao tác thất bại. Log nội bộ có thể ghi mã tương quan, danh tính người thao tác, đối tượng và nguyên nhân kỹ thuật theo chính sách bảo mật.
+Messages should clearly state the outcome the user needs to know. Never expose SQL queries, table names, stack traces, or internal details when an operation fails. Internal logs can capture correlation IDs, actor identity, target object, and technical cause in accordance with security policy.
 
-Với trường hợp không đủ quyền, thông báo cần tuân theo chính sách của ứng dụng. Một số hệ thống trả 404 để không tiết lộ sự tồn tại của tài nguyên; nếu chọn cách này, cần nhất quán giữa các endpoint.
+For insufficient permissions, messages must follow application policy. Some systems return 404 to avoid revealing resource existence; if chosen, apply this consistently across endpoints.
 
-## 9. Khôi phục và Undo
+## 9. Restoration and Undo
 
-Nếu dùng xóa mềm, hệ thống có thể cung cấp khả năng khôi phục. Có hai trải nghiệm thường gặp:
+When using soft delete, the system can offer restoration capabilities. Two common UX patterns are:
 
-- **Undo ngay sau thao tác:** sau khi xóa, giao diện hiển thị thông báo có nút Hoàn tác trong một khoảng thời gian ngắn.
-- **Thùng rác:** người dùng vào một màn hình riêng để xem và khôi phục các bản ghi đã xóa.
+- **Immediate Undo:** right after deletion, the UI shows a notification with an Undo button for a short window.
+- **Trash bin:** users visit a separate screen to browse and restore deleted records.
 
-Undo không nên chỉ đảo giao diện. Nó phải gọi endpoint khôi phục, kiểm tra quyền, kiểm tra bản ghi còn trong thời hạn và xác minh trạng thái hiện tại có cho phép khôi phục không.
+Undo must not merely flip the UI state. It must invoke a restore endpoint, verify permissions, check whether the record is still within the retention window, and confirm current state permits restoration.
 
-Ví dụ, nếu một ISBN đã được dùng bởi bản ghi khác sau khi sách cũ bị xóa mềm, thao tác khôi phục có thể xung đột unique constraint. Server cần trả lỗi có ý nghĩa và hướng dẫn người dùng xử lý, không tự ghi đè bản ghi mới.
+For example, if an ISBN was reused by another record after the old book was soft-deleted, restoring it may violate a unique constraint. The server must return a meaningful error guiding the user rather than overwriting the new record.
 
-Với xóa vĩnh viễn, Undo thông thường không khả thi. Khôi phục chỉ có thể dựa trên backup hoặc cơ chế lưu trữ riêng, nên không nên quảng bá một nút Hoàn tác nếu hệ thống không bảo đảm thực hiện được.
+With permanent deletion, Undo is normally impossible. Recovery can only rely on backups or dedicated archival mechanisms, so never advertise an Undo button if the system cannot guarantee execution.
 
-## 10. Ví dụ luồng xác nhận trong giao diện
+## 10. Example UI Confirmation Flow
 
-Pseudocode dưới đây minh họa cách giữ đối tượng được chọn, hiển thị xác nhận và chỉ gửi request khi người dùng xác nhận. Đây là ví dụ khái niệm; ứng dụng thực tế cần dùng framework UI và cơ chế quản lý state phù hợp.
+The pseudocode below illustrates holding the selected object, showing confirmation, and sending the request only upon user confirmation. This is a conceptual example; real applications should use an appropriate UI framework and state management mechanism.
 
 ~~~javascript
 async function requestDelete(book) {
   const confirmed = await showConfirmDialog({
-    title: "Xóa cuốn sách?",
-    message: "Bạn muốn chuyển " + book.title + " vào thùng rác?",
-    confirmLabel: "Chuyển vào thùng rác",
-    cancelLabel: "Hủy"
+    title: "Delete book?",
+    message: "Do you want to move " + book.title + " to trash?",
+    confirmLabel: "Move to trash",
+    cancelLabel: "Cancel"
   });
 
   if (!confirmed) {
@@ -352,88 +352,88 @@ async function requestDelete(book) {
     }
 
     removeBookFromList(book.id);
-    showMessage("Đã chuyển sách vào thùng rác");
+    showMessage("Book moved to trash");
   } catch (error) {
-    showError("Không thể xóa sách. Hãy tải lại và thử lại.");
+    showError("Unable to delete book. Please reload and try again.");
   } finally {
     setDeleteState(book.id, "idle");
   }
 }
 ~~~
 
-Đoạn code chỉ mô tả luồng phía client. Nếu ứng dụng xác thực bằng cookie session, request phải kèm token CSRF theo cách framework quy định. Không nên đặt token bí mật vào URL. Client cũng cần tránh gửi lại khi request đang pending và nên giữ dữ liệu để phục hồi giao diện nếu server trả lỗi.
+This snippet only illustrates client-side flow. If the application authenticates via session cookies, the request must include a CSRF token as required by the framework. Never place secret tokens in the URL. The client must also prevent re-submission while pending and retain data to restore the UI if the server returns an error.
 
-### 10.1. Trạng thái giao diện khi request đang chạy
+### 10.1. UI State While Request Is Running
 
-Sau khi người dùng xác nhận, nút xóa nên chuyển sang trạng thái đang xử lý. Có thể vô hiệu hóa nút xác nhận và hiển thị spinner hoặc nhãn “Đang xóa…”. Khi server trả thành công, loại bỏ dòng khỏi danh sách hoặc cập nhật trạng thái. Khi lỗi, giữ dữ liệu trên màn hình và hiển thị cách xử lý.
+After the user confirms, the delete button should transition to a processing state. Disable the confirm button and show a spinner or label such as "Deleting…". When the server returns success, remove the row from the list or update its status. On error, preserve data on screen and display recovery guidance.
 
-Nếu người dùng có thể mở nhiều hộp thoại hoặc chọn nhiều dòng, trạng thái pending cần gắn với đúng đối tượng hoặc đúng batch. Không dùng một cờ chung khiến thao tác xóa một dòng vô hiệu hóa nhầm toàn bộ danh sách.
+If the user can open multiple dialogs or select multiple rows, pending state should be tied to the specific object or batch. Do not use a global flag that inadvertently disables the entire list while deleting a single row.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Dấu hiệu | Hệ quả | Cách cải thiện |
+| Symptom | Consequence | Improvement |
 |---|---|---|
-| Xóa ngay khi bấm biểu tượng mà không có bước xem lại | Dễ xóa nhầm đối tượng | Hiển thị xác nhận có tên và mã đối tượng |
-| Hộp thoại chỉ hỏi “Bạn có chắc không?” | Người dùng không hiểu hậu quả | Nêu chính sách xóa, phạm vi và khả năng khôi phục |
-| Chỉ dựa vào xác nhận phía client | Request trực tiếp vẫn có thể xóa dữ liệu | Kiểm tra quyền và quy tắc ở server |
-| Dùng GET để xóa | Crawler/prefetch có thể kích hoạt hành động | Dùng DELETE hoặc POST có CSRF |
-| Chỉ ẩn nút Xóa theo role | Endpoint vẫn có thể bị gọi trực tiếp | Authorization trên từng tài nguyên |
-| Dùng CASCADE không xem xét dữ liệu liên quan | Có thể mất lịch sử hoặc dữ liệu cần giữ | Xác định rõ chính sách quan hệ và retention |
-| Xóa mềm nhưng quên lọc truy vấn | Bản ghi đã xóa vẫn xuất hiện | Chuẩn hóa truy vấn mặc định và màn hình thùng rác |
-| Không xử lý request lặp | Audit hoặc job dọn dẹp bị nhân đôi | Thiết kế idempotency và trạng thái xóa |
-| Không xử lý cạnh tranh | Xóa một đối tượng vừa được thay đổi hoặc sử dụng | Kiểm tra version/trạng thái trong transaction |
-| Xóa database nhưng quên file/cache/index | Dữ liệu mồ côi hoặc kết quả tìm kiếm sai | Dùng outbox/job dọn dẹp có retry |
-| Giao diện loại bỏ dòng ngay trước khi server xác nhận | UI thể hiện thành công giả khi server từ chối | Chỉ xác nhận trạng thái sau response thành công hoặc dùng optimistic UI có rollback |
+| Deleting immediately on icon click without review | Easy to delete the wrong object | Show confirmation with object name and code |
+| Dialog only asks "Are you sure?" | User does not understand consequences | State deletion policy, scope, and recoverability |
+| Relying only on client-side confirmation | Direct requests can still delete data | Verify permissions and rules on the server |
+| Using GET to delete | Crawlers/prefetching can trigger the action | Use DELETE or POST with CSRF |
+| Only hiding Delete button by role | Endpoint can still be called directly | Object-level authorization per resource |
+| Using CASCADE without checking related data | Can lose history or required records | Explicitly define relationship and retention policy |
+| Soft delete but forgetting query filters | Deleted records reappear | Standardize default queries and trash screen |
+| Not handling repeated requests | Duplicate audits or cleanup jobs | Design idempotency and delete state handling |
+| Not handling concurrency | Deleting an object just modified or in use | Check version/state inside a transaction |
+| Deleting database row but forgetting files/cache/index | Orphaned data or stale search results | Use outbox/cleanup jobs with retry |
+| UI removes row before server confirms | UI shows false success when server rejects | Confirm state only after success response or use optimistic UI with rollback |
 
-## 12. Kiểm thử luồng xóa và xác nhận
+## 12. Testing the Delete and Confirmation Flow
 
-Kiểm thử nên bao phủ cả quyết định ở giao diện, request đến Controller và thay đổi dữ liệu ở tầng nghiệp vụ.
+Testing should cover UI decisions, Controller requests, and data changes in the business layer.
 
-### 12.1. Kiểm thử giao diện
+### 12.1. UI Testing
 
-- Mở hộp thoại đúng đối tượng đã chọn.
-- Tên, mã và hậu quả hiển thị chính xác.
-- Chọn Hủy hoặc nhấn Escape không gửi request xóa.
-- Chọn Xác nhận gửi đúng ID và đúng method.
-- Nút xác nhận bị khóa khi request đang xử lý.
-- Thành công cập nhật danh sách và thông báo.
-- Lỗi giữ lại dữ liệu hoặc phục hồi trạng thái giao diện.
-- Focus được quản lý đúng khi mở và đóng dialog.
+- Dialog opens for the exact selected object.
+- Name, code, and consequences display accurately.
+- Selecting Cancel or pressing Escape sends no delete request.
+- Selecting Confirm sends the right ID and HTTP method.
+- Confirm button is disabled while the request is processing.
+- Success updates the list and displays a notification.
+- Errors retain data or restore UI state.
+- Focus is managed properly on dialog open and close.
 
-### 12.2. Kiểm thử Controller và bảo mật
+### 12.2. Controller and Security Testing
 
-- Request DELETE hợp lệ được ánh xạ đến action đúng.
-- GET tới URL xóa không làm thay đổi dữ liệu.
-- Người dùng chưa xác thực không thể thực hiện thao tác.
-- Người dùng đã xác thực nhưng không có quyền nhận kết quả từ chối.
-- Người dùng không thể xóa đối tượng ngoài phạm vi được phép.
-- Request thiếu CSRF token bị từ chối khi dùng cookie session.
-- Request ID sai định dạng hoặc không tồn tại được xử lý theo hợp đồng.
+- Valid DELETE request maps to the right action.
+- GET to the delete URL does not mutate data.
+- Unauthenticated users cannot perform the action.
+- Authenticated but unauthorized users receive a rejection response.
+- Users cannot delete objects outside their permitted scope.
+- Requests missing CSRF tokens are rejected when using session cookies.
+- Malformed or non-existent IDs are handled per contract.
 
-### 12.3. Kiểm thử nghiệp vụ và lưu trữ
+### 12.3. Business and Storage Testing
 
-- Đối tượng có thể xóa được chuyển sang trạng thái đúng.
-- Đối tượng đang được tham chiếu bị từ chối hoặc xử lý theo chính sách đã định.
-- Xóa mềm có thể khôi phục trong thời hạn.
-- Xóa vĩnh viễn xử lý đúng foreign key và dữ liệu liên quan.
-- Hai request đồng thời không làm mất tính toàn vẹn.
-- Gửi lại DELETE tuân theo hợp đồng idempotency.
-- Transaction rollback khi một bước bắt buộc thất bại.
-- Outbox/job dọn dẹp có retry và không tạo tác dụng phụ trùng lặp.
+- Deletable objects transition to the expected state.
+- Referenced objects are rejected or handled per defined policy.
+- Soft-deleted items can be restored within the retention window.
+- Permanent deletion handles foreign keys and related data properly.
+- Concurrent requests do not break integrity.
+- Re-sending DELETE conforms to the idempotency contract.
+- Transaction rolls back when a mandatory step fails.
+- Outbox/cleanup jobs support retries without duplicate side effects.
 
-## 13. Checklist thiết kế thao tác xóa
+## 13. Delete Operation Design Checklist
 
-- [ ] Giao diện xác định rõ đối tượng trước khi mở xác nhận.
-- [ ] Hộp thoại mô tả hậu quả, phạm vi và khả năng khôi phục.
-- [ ] Hủy chỉ đóng hộp thoại và không gửi request thay đổi dữ liệu.
-- [ ] Xác nhận gửi đúng endpoint, đúng ID và đúng HTTP method.
-- [ ] Không dùng GET cho hành động xóa.
-- [ ] Server xác thực, phân quyền và kiểm tra quyền trên đúng tài nguyên.
-- [ ] Model hoặc ca sử dụng kiểm tra trạng thái và quy tắc nghiệp vụ hiện tại.
-- [ ] Chính sách soft delete, hard delete, archive và retention được xác định rõ.
-- [ ] Quan hệ dữ liệu, transaction và cạnh tranh đồng thời được xử lý.
-- [ ] Request lặp, lỗi và thao tác bất đồng bộ có hợp đồng phản hồi rõ.
-- [ ] UI chỉ hiển thị thành công sau khi có kết quả đáng tin cậy từ server.
-- [ ] Có kiểm thử cho hủy, xác nhận, quyền, CSRF, lỗi, khôi phục và request lặp.
+- [ ] UI clearly identifies the target object before opening confirmation.
+- [ ] Dialog describes consequences, scope, and recoverability.
+- [ ] Cancel closes only the dialog and sends no data-mutating request.
+- [ ] Confirm sends to the right endpoint, with the right ID and HTTP method.
+- [ ] GET is never used for deletion.
+- [ ] Server authenticates, authorizes, and checks object-level permissions.
+- [ ] Model or use case checks current state and business rules.
+- [ ] Soft delete, hard delete, archive, and retention policies are clearly defined.
+- [ ] Data relationships, transactions, and concurrency are handled.
+- [ ] Repeated requests, errors, and async operations have clear response contracts.
+- [ ] UI indicates success only after a trustworthy server response.
+- [ ] Tests cover cancel, confirm, permissions, CSRF, errors, restore, and repeated requests.
 
-Luồng xóa an toàn kết hợp ba điều: người dùng hiểu rõ đối tượng và hậu quả trước khi xác nhận; Controller chuyển request đến đúng ca sử dụng; server kiểm tra quyền và chính sách dữ liệu trước khi thay đổi trạng thái. Khi ba phần này nhất quán, thao tác xóa trở nên dễ dự đoán, có thể kiểm thử và phù hợp với vòng đời dữ liệu của ứng dụng.
+A safe deletion flow combines three things: the user understands the exact object and consequences before confirming; the Controller routes the request to the right use case; and the server validates permissions and data policies before mutating state. When these three parts align, deletion becomes predictable, testable, and aligned with the application's data lifecycle.

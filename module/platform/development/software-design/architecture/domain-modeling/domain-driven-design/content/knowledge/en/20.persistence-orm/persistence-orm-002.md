@@ -1,46 +1,46 @@
-# Ánh xạ aggregate với JPA và Hibernate trong Java
+# Mapping Aggregates with JPA and Hibernate in Java
 
-## Vì sao ánh xạ Aggregate cần được thiết kế cẩn thận?
+## Why Must Aggregate Mapping Be Designed Carefully?
 
-Trong Domain-Driven Design (DDD), Aggregate là ranh giới nhất quán của một nhóm đối tượng miền. Aggregate Root chịu trách nhiệm bảo vệ các bất biến và là điểm truy cập từ bên ngoài. Khi dùng JPA và Hibernate để lưu aggregate, nhóm cần giữ được ranh giới đó trong mô hình đối tượng, quan hệ ORM và transaction.
+In Domain-Driven Design (DDD), an Aggregate is the consistency boundary of a group of domain objects. The Aggregate Root is responsible for protecting invariants and serves as the external entry point. When using JPA and Hibernate to persist aggregates, the team needs to preserve that boundary in the object model, ORM relationships, and transactions.
 
-Một ánh xạ thiếu kiểm soát có thể làm mất ý nghĩa của aggregate: caller sửa trực tiếp entity con, cascade xóa lan sang aggregate khác, lazy loading kéo theo một đồ thị đối tượng lớn, hoặc một thay đổi ở dòng hàng không được bảo vệ bởi cơ chế đồng thời của root. Ngược lại, nếu hiểu rõ trách nhiệm của từng quan hệ, JPA có thể giúp lưu và khôi phục aggregate mà không buộc domain model trở thành một tập getter/setter thuần dữ liệu.
+Uncontrolled mapping can defeat the purpose of an aggregate: callers modify child entities directly, cascades delete into other aggregates, lazy loading pulls in a massive object graph, or a change to an order line is not protected by the root's concurrency mechanism. Conversely, when the responsibilities of each relationship are well understood, JPA can persist and reconstitute aggregates without forcing the domain model to become a pure set of data getters and setters.
 
-Bài học này tập trung vào cách ánh xạ aggregate bằng Java Persistence API (JPA) và Hibernate. JPA định nghĩa các annotation và hợp đồng persistence; Hibernate là một implementation phổ biến, đồng thời cung cấp một số tính năng mở rộng riêng. Các ví dụ dùng namespace `jakarta.persistence` thường gặp trong ứng dụng Jakarta EE hoặc Spring Boot 3 trở lên. Với dự án cũ dùng JPA 2 và Spring Boot 2, package có thể là `javax.persistence`; không trộn hai namespace trong cùng một ứng dụng.
+This lesson focuses on mapping aggregates with the Java Persistence API (JPA) and Hibernate. JPA defines the annotations and persistence contracts; Hibernate is a popular implementation that also provides several proprietary extensions. Examples use the `jakarta.persistence` namespace common in Jakarta EE or Spring Boot 3+ applications. For older projects using JPA 2 and Spring Boot 2, the package may be `javax.persistence`; do not mix both namespaces in the same application.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Ánh xạ Aggregate Root và entity con bằng `@Entity`, `@OneToMany` và `@ManyToOne`.
-- Biểu diễn Value Object bằng `@Embeddable`, `@Embedded` hoặc `@ElementCollection`.
-- Giữ aggregate reference qua định danh thay vì liên kết ORM xuyên aggregate.
-- Chọn cascade, orphan removal và fetch strategy theo vòng đời nghiệp vụ.
-- Dùng repository và transaction để tải, thay đổi, lưu aggregate qua root.
-- Bảo vệ cập nhật đồng thời bằng `@Version` và hiểu giới hạn của version ở aggregate có entity con.
-- Tránh các lỗi thường gặp khi kết hợp domain model với JPA/Hibernate.
+- Map an Aggregate Root and child entities using `@Entity`, `@OneToMany`, and `@ManyToOne`.
+- Represent Value Objects using `@Embeddable`, `@Embedded`, or `@ElementCollection`.
+- Maintain cross-aggregate references by identifier instead of cross-aggregate ORM associations.
+- Choose cascades, orphan removal, and fetch strategies according to the business lifecycle.
+- Use repositories and transactions to load, mutate, and save aggregates through the root.
+- Protect concurrent updates with `@Version` and understand the limits of versioning in aggregates with child entities.
+- Avoid common mistakes when combining a domain model with JPA/Hibernate.
 
-## Nguyên tắc ánh xạ Aggregate
+## Aggregate Mapping Principles
 
-### Aggregate Root là điểm truy cập và lưu trữ
+### The Aggregate Root is the entry and persistence point
 
-Một aggregate có một root. Repository miền nên tải và lưu root; các entity con được tải cùng hoặc theo cách mà persistence mapping cần để bảo vệ hành vi của root. Thành phần bên ngoài không nên lấy entity con rồi sửa độc lập.
+An aggregate has one root. Domain repositories should load and save the root; child entities are loaded alongside it or in whatever way the persistence mapping requires to protect root behavior. External components should not fetch child entities and modify them independently.
 
-Ví dụ, `Order` có thể là root và chứa `OrderLine`. Bên ngoài gọi `order.addLine(...)`, `order.removeLine(...)` hoặc `order.place()`. Root kiểm tra trạng thái và bất biến trước khi thay đổi collection. Repository có thể lưu cả root và các dòng hàng trong một transaction.
+For example, `Order` can be the root containing `OrderLine`. External callers invoke `order.addLine(...)`, `order.removeLine(...)`, or `order.place()`. The root checks state and invariants before mutating the collection. The repository can save both the root and its order lines within a single transaction.
 
-### Chỉ ánh xạ quan hệ thuộc cùng ranh giới Aggregate
+### Only map relationships within the same Aggregate boundary
 
-Trong cùng aggregate, JPA relationship có thể diễn tả quan hệ sở hữu vòng đời. `Order` và `OrderLine` thường được ánh xạ bằng `@OneToMany`/`@ManyToOne` vì dòng hàng không có vòng đời độc lập với đơn.
+Within the same aggregate, JPA relationships can express lifecycle ownership. `Order` and `OrderLine` are commonly mapped with `@OneToMany`/`@ManyToOne` because an order line has no independent lifecycle outside the order.
 
-Giữa hai aggregate, ưu tiên lưu ID của root được tham chiếu. Ví dụ, `Order` giữ `customerId`, `OrderLine` giữ `productId`; không cần ánh xạ `@ManyToOne Customer` hoặc `@ManyToOne Product` chỉ để nối các aggregate. Cách này giữ quyền sở hữu và tránh một lần tải đơn hàng kéo theo nhiều aggregate khác.
+Between two aggregates, prefer storing the ID of the referenced root. For example, `Order` holds `customerId`, `OrderLine` holds `productId`; there is no need to map `@ManyToOne Customer` or `@ManyToOne Product` just to connect aggregates. This preserves ownership and prevents loading an order from pulling in many other aggregates.
 
-### Persistence mapping không quyết định mô hình miền
+### Persistence mapping does not dictate the domain model
 
-JPA mô tả cách lưu và khôi phục đối tượng. Nó không nên quyết định entity nào tồn tại, aggregate có ranh giới ở đâu hoặc quy tắc nghiệp vụ được đặt ở đâu. Hãy xác định danh tính, vòng đời, bất biến và quan hệ trước, sau đó mới chọn annotation phù hợp.
+JPA describes how objects are stored and reconstituted. It should not dictate which entities exist, where aggregate boundaries lie, or where business rules are placed. Define identities, lifecycles, invariants, and relationships first, then choose the appropriate annotations.
 
-## Ánh xạ Aggregate Root bằng `@Entity`
+## Mapping an Aggregate Root with `@Entity`
 
-### Một Aggregate Root đơn giản
+### A simple Aggregate Root
 
-Ví dụ sau mô tả `Order` là Aggregate Root. Đơn hàng giữ `customerId` như một định danh, trạng thái và collection các dòng hàng thuộc cùng aggregate.
+The following example models `Order` as an Aggregate Root. The order holds `customerId` as an identifier, a status, and a collection of order lines belonging to the same aggregate.
 
 ```java
 import jakarta.persistence.Access;
@@ -67,7 +67,7 @@ public class Order {
     @Column(name = "id", nullable = false, updatable = false)
     private UUID id;
 
-    // Tham chiếu aggregate Customer bằng ID, không giữ Customer entity.
+    // Reference the Customer aggregate by ID, do not hold a Customer entity.
     @Column(name = "customer_id", nullable = false, updatable = false)
     private UUID customerId;
 
@@ -84,7 +84,7 @@ public class Order {
             orphanRemoval = true)
     private List<OrderLine> lines = new ArrayList<>();
 
-    // JPA cần constructor không tham số với visibility public/protected.
+    // JPA requires a no-argument constructor with public/protected visibility.
     protected Order() {
     }
 
@@ -136,9 +136,9 @@ public class Order {
 }
 ```
 
-Đây là ví dụ minh họa, giả định `OrderStatus`, `OrderLine`, `Quantity` và `Money` được định nghĩa trong cùng mô hình. ID được sinh ở application/domain khi tạo đơn nên không cần `@GeneratedValue`. Với dự án dùng ID do database hoặc Hibernate cấp, có thể cấu hình generator tương ứng; lựa chọn đó không làm thay đổi vai trò của ID trong domain.
+This is an illustrative example assuming `OrderStatus`, `OrderLine`, `Quantity`, and `Money` are defined in the same model. The ID is generated in the application/domain when creating the order, so `@GeneratedValue` is not needed. For projects using database- or Hibernate-assigned IDs, an appropriate generator can be configured; that choice does not change the ID's role in the domain.
 
-Enum trạng thái được lưu bằng tên để tránh phụ thuộc vào thứ tự khai báo:
+The status enum is stored by name to avoid depending on declaration order:
 
 ```java
 public enum OrderStatus {
@@ -148,27 +148,27 @@ public enum OrderStatus {
 }
 ```
 
-`@Access(AccessType.FIELD)` cho biết JPA truy cập các field trực tiếp. Vì `@Id` đặt trên field, các annotation mapping khác cũng được đặt trên field để tránh trộn field access và property access ngoài ý muốn. Không cần public setter chỉ để ORM có thể ghi dữ liệu khi field access được dùng.
+`@Access(AccessType.FIELD)` tells JPA to access fields directly. Because `@Id` is placed on a field, other mapping annotations are also placed on fields to avoid accidentally mixing field access and property access. Public setters are not needed merely for the ORM to write data when field access is used.
 
-### Vì sao entity JPA không nên là `final`?
+### Why should a JPA entity not be `final`?
 
-JPA yêu cầu entity class, các phương thức persistent và persistent instance fields không bị `final` theo quy tắc portability; Hibernate cũng thường cần proxy hoặc enhancement để hỗ trợ lazy loading. Entity thường cần constructor không tham số `public` hoặc `protected`. Vì vậy, domain entity được ánh xạ trực tiếp bằng JPA thường không thể được thiết kế giống hệt một immutable value object thuần.
+JPA requires entity classes, persistent methods, and persistent instance fields not to be `final` for portability; Hibernate also typically needs proxies or bytecode enhancement to support lazy loading. Entities usually require a `public` or `protected` no-argument constructor. Therefore, a domain entity mapped directly with JPA generally cannot be designed identically to a pure immutable value object.
 
-Có thể giảm rò rỉ persistence bằng cách:
+Persistence leakage can be reduced by:
 
-- Dùng constructor không tham số `protected` dành cho JPA.
-- Giữ constructor tạo mới và hành vi miền có tên, không công khai setter tổng quát.
-- Dùng field access và chỉ cung cấp các phương thức đọc cần thiết.
-- Không dùng Lombok `@Data` cho entity vì nó thường sinh setter và `equals`/`hashCode` dựa trên toàn bộ field.
-- Không trả entity trực tiếp qua REST hoặc serialize toàn bộ object graph.
+- Using a `protected` no-argument constructor reserved for JPA.
+- Keeping named creation constructors and domain behaviors, without exposing general-purpose setters.
+- Using field access and exposing only necessary read methods.
+- Avoiding Lombok `@Data` on entities since it commonly generates setters and `equals`/`hashCode` over all fields.
+- Not returning entities directly over REST or serializing the entire object graph.
 
-Nếu các ràng buộc của JPA làm domain model bị biến dạng đáng kể, có thể dùng persistence model riêng và mapper để chuyển đổi. Đó là một lựa chọn kiến trúc có chi phí; không phải ứng dụng nào cũng cần tách hai mô hình.
+If JPA constraints significantly distort the domain model, a separate persistence model and mapper can be used for conversion. That is an architectural choice with a cost; not every application needs to separate the two models.
 
-## Ánh xạ Entity con thuộc Aggregate
+## Mapping Child Entities Belonging to an Aggregate
 
-### `@OneToMany` và `@ManyToOne`
+### `@OneToMany` and `@ManyToOne`
 
-Trong quan hệ một đơn có nhiều dòng hàng, cột khóa ngoại `order_id` nằm ở bảng `order_lines`. Vì vậy, phía `OrderLine` là phía sở hữu quan hệ trong JPA và dùng `@ManyToOne`; collection `Order.lines` dùng `mappedBy = "order"` để chỉ ra field sở hữu ở phía con.
+In a one-order-to-many-lines relationship, the `order_id` foreign key column resides in the `order_lines` table. Therefore, the `OrderLine` side is the owning side of the JPA relationship and uses `@ManyToOne`; the `Order.lines` collection uses `mappedBy = "order"` to point to the owning field on the child side.
 
 ```java
 import jakarta.persistence.Access;
@@ -198,7 +198,7 @@ public class OrderLine {
     @JoinColumn(name = "order_id", nullable = false, updatable = false)
     private Order order;
 
-    // Product là aggregate khác: chỉ lưu định danh của nó.
+    // Product is another aggregate: store only its identifier.
     @Column(name = "product_id", nullable = false, updatable = false)
     private UUID productId;
 
@@ -253,39 +253,39 @@ public class OrderLine {
 }
 ```
 
-`OrderLine` không có API công khai để tự chuyển sang đơn hàng khác. Constructor tạo dòng hàng chỉ được gọi từ package/domain root; root quản lý việc thêm dòng và bảo vệ trạng thái đơn. Trong dự án thật, có thể đặt các entity này trong package nội bộ của aggregate để hạn chế nơi sử dụng.
+`OrderLine` has no public API to move itself to another order. The line creation constructor is only called from the aggregate's package/domain root; the root manages adding lines and protecting order state. In a real project, these entities can be placed in an internal aggregate package to restrict access.
 
-JPA coi `OrderLine.order` là phía sở hữu vì field đó chứa khóa ngoại. Khi thêm một dòng, cần thiết lập cả hai phía trong bộ nhớ: tạo `OrderLine` với `this` làm order rồi thêm vào collection. Chỉ thêm vào `Order.lines` mà không đặt `OrderLine.order` sẽ làm quan hệ không được lưu như mong đợi.
+JPA considers `OrderLine.order` the owning side because that field holds the foreign key. When adding a line, both sides must be set in memory: create `OrderLine` with `this` as the order and add it to the collection. Only adding to `Order.lines` without setting `OrderLine.order` will prevent the relationship from being persisted as expected.
 
-### `cascade` và `orphanRemoval`
+### `cascade` and `orphanRemoval`
 
-Trong ví dụ, `cascade = CascadeType.ALL` cho phép thao tác persistence trên root lan đến các dòng hàng thuộc vòng đời của nó. `orphanRemoval = true` có nghĩa khi một dòng bị loại khỏi quan hệ sở hữu, provider sẽ xóa bản ghi con khi flush.
+In the example, `cascade = CascadeType.ALL` allows persistence operations on the root to propagate to the lines belonging to its lifecycle. `orphanRemoval = true` means that when a line is removed from the owning collection, the provider deletes the child record upon flush.
 
-Chỉ dùng các tùy chọn này khi entity con thực sự thuộc quyền sở hữu vòng đời của root. Chúng thường phù hợp với `OrderLine` vì dòng hàng không tồn tại độc lập sau khi bị loại khỏi đơn. Chúng không phù hợp để xóa `Customer` hoặc `Product` khi một đơn hàng bị xóa.
+Only use these options when the child entity truly falls under the root's lifecycle ownership. They are typically appropriate for `OrderLine` because an order line does not exist independently once removed from an order. They are not appropriate for deleting `Customer` or `Product` when an order is deleted.
 
-| Tùy chọn | Ý nghĩa | Khi nên dùng |
+| Option | Meaning | When to Use |
 |---|---|---|
-| `CascadeType.PERSIST` | Persist root kéo theo persist entity con | Entity con mới thuộc aggregate |
-| `CascadeType.MERGE` | Merge root kéo theo merge entity con | Khi thực sự dùng merge trên graph detached |
-| `CascadeType.REMOVE` | Xóa root kéo theo xóa entity con | Vòng đời con phụ thuộc root |
-| `CascadeType.ALL` | Bao gồm các thao tác cascade phổ biến | Quan hệ sở hữu chặt, đã hiểu rõ tác động |
-| `orphanRemoval = true` | Xóa bản ghi con khi bị loại khỏi quan hệ | Con không có vòng đời độc lập |
+| `CascadeType.PERSIST` | Persisting the root cascades to persisting child entities | New child entities belonging to the aggregate |
+| `CascadeType.MERGE` | Merging the root cascades to merging child entities | When actually merging detached graphs |
+| `CascadeType.REMOVE` | Removing the root cascades to removing child entities | Child lifecycle depends on the root |
+| `CascadeType.ALL` | Includes common cascade operations | Tight ownership relationship whose impact is well understood |
+| `orphanRemoval = true` | Deletes child record when removed from the relationship | Child has no independent lifecycle |
 
-Không nên chọn `ALL` theo thói quen cho mọi quan hệ. Đặc biệt, tránh cascade remove qua ranh giới aggregate. Một khách hàng có thể có hàng trăm đơn hàng; xóa hoặc đóng hồ sơ khách hàng không đồng nghĩa với việc xóa lịch sử đơn hàng.
+Do not choose `ALL` out of habit for every relationship. In particular, avoid cascading removal across aggregate boundaries. A customer may have hundreds of orders; deleting or closing a customer profile does not mean deleting order history.
 
-### Không dùng `@ManyToMany` để che giấu mô hình nghiệp vụ
+### Do not use `@ManyToMany` to hide the business model
 
-Quan hệ nhiều-nhiều trực tiếp có thể tiện cho bảng liên kết đơn giản, nhưng nếu mối quan hệ có thuộc tính hoặc vòng đời riêng, hãy mô hình hóa nó thành entity/aggregate phù hợp. Ví dụ, việc nhân viên tham gia dự án có ngày bắt đầu, vai trò và tỷ lệ phân bổ nên được biểu diễn bằng `ProjectAssignment` thay vì một collection `@ManyToMany` không thể chứa quy tắc.
+A direct many-to-many relationship can be convenient for a simple link table, but if the relationship has attributes or its own lifecycle, model it as an appropriate entity/aggregate. For example, an employee participating in a project with a start date, role, and allocation percentage should be represented by `ProjectAssignment` instead of a `@ManyToMany` collection that cannot hold rules.
 
-Giữa hai aggregate, cũng không nên tạo `@ManyToMany` chỉ để ORM tự quản lý bảng nối. Hãy xác định context nào sở hữu mối liên hệ và dùng ID hoặc một mô hình liên kết có trách nhiệm rõ ràng.
+Between two aggregates, you should also avoid creating `@ManyToMany` just to let the ORM manage a join table automatically. Determine which context owns the link and use IDs or a link model with clear responsibilities.
 
-## Ánh xạ Value Object
+## Mapping Value Objects
 
-### `@Embeddable` và `@Embedded`
+### `@Embeddable` and `@Embedded`
 
-Value Object được xác định bằng giá trị và không có danh tính độc lập. Với JPA, một value object có thể được ánh xạ bằng `@Embeddable` và nhúng vào entity bằng `@Embedded`. Các field của nó được lưu thành các cột trong bảng của entity sở hữu.
+A Value Object is defined by its values and has no independent identity. With JPA, a value object can be mapped using `@Embeddable` and embedded into an entity using `@Embedded`. Its fields are stored as columns in the owning entity's table.
 
-Ví dụ `Money`:
+Example `Money`:
 
 ```java
 import jakarta.persistence.Access;
@@ -339,13 +339,13 @@ public class Money {
 }
 ```
 
-Đây là value object rút gọn; mô hình thật cần xác định mã tiền tệ hợp lệ, số chữ số thập phân và chính sách cho phép số âm. Ví dụ này cho phép số âm vì `Money` có thể biểu diễn khoản điều chỉnh; nếu một khái niệm như đơn giá không được âm, hãy bảo vệ điều kiện đó ở `UnitPrice` hoặc hành vi miền tương ứng. `equals` dùng `compareTo` để coi `10.0` và `10.00` là cùng giá trị, còn `hashCode` chuẩn hóa scale tương ứng. Để giữ ví dụ tương thích với cách ánh xạ JPA phổ biến, class có constructor không tham số `protected` và field không `final`. Không cung cấp setter công khai; domain code thay toàn bộ value object bằng một instance hợp lệ khi cần thay đổi.
+This is a simplified value object; a real model needs to validate valid currency codes, decimal places, and whether negative values are allowed. This example allows negative numbers because `Money` might represent an adjustment; if a concept like unit price must not be negative, enforce that condition in `UnitPrice` or the corresponding domain behavior. `equals` uses `compareTo` to treat `10.0` and `10.00` as equal values, and `hashCode` normalizes scale accordingly. To keep the example compatible with standard JPA mapping, the class has a `protected` no-argument constructor and non-`final` fields. No public setters are provided; domain code replaces the entire value object with a new valid instance when a change is needed.
 
-Khi một entity chứa nhiều `Money`, dùng `@AttributeOverrides` để đặt tên cột riêng cho từng instance. Ví dụ `OrderLine` ở trên ánh xạ `agreedUnitPrice.amount` thành `unit_price_amount` và `agreedUnitPrice.currency` thành `unit_price_currency`.
+When an entity contains multiple `Money` instances, use `@AttributeOverrides` to assign distinct column names to each instance. For instance, `OrderLine` above maps `agreedUnitPrice.amount` to `unit_price_amount` and `agreedUnitPrice.currency` to `unit_price_currency`.
 
-### Quantity được nhúng vào OrderLine
+### `Quantity` embedded in `OrderLine`
 
-`OrderLine` ở ví dụ trước dùng `Quantity` với hai field `amount` và `unitCode`. Một ánh xạ tương ứng có thể như sau:
+`OrderLine` in the previous example uses `Quantity` with two fields `amount` and `unitCode`. A corresponding mapping can look like this:
 
 ```java
 import jakarta.persistence.Access;
@@ -397,11 +397,11 @@ public class Quantity {
 }
 ```
 
-Quy tắc `amount > 0` phù hợp với số lượng của một dòng đơn hàng; một `StockBalance` hoặc `StockAdjustment` có thể cần quy tắc khác. `unitCode` cần được kiểm tra với danh mục đơn vị và dimension phù hợp trong miền. Như với mọi Value Object, cần định nghĩa `equals`/`hashCode` theo số lượng và đơn vị; đoạn mã tập trung vào các field mà JPA ánh xạ.
+The `amount > 0` rule fits an order line quantity; a `StockBalance` or `StockAdjustment` might need different rules. `unitCode` should be validated against the unit catalog and appropriate dimensions in the domain. As with every Value Object, `equals`/`hashCode` must be defined over amount and unit; the snippet focuses on the fields JPA maps.
 
-### `@ElementCollection` cho tập hợp Value Object
+### `@ElementCollection` for a collection of Value Objects
 
-Nếu aggregate chứa một tập value object không có danh tính độc lập, có thể dùng `@ElementCollection`. Ví dụ, một hồ sơ có nhiều số điện thoại liên hệ hoặc một sản phẩm có nhiều kích thước đóng gói được mô hình như các value object.
+If an aggregate contains a collection of value objects without independent identities, `@ElementCollection` can be used. For example, a profile with multiple contact phone numbers or a product with multiple packaging dimensions modeled as value objects.
 
 ```java
 @ElementCollection
@@ -410,9 +410,9 @@ Nếu aggregate chứa một tập value object không có danh tính độc l�
 private Set<Dimensions> dimensions = new HashSet<>();
 ```
 
-`Dimensions` cần được ánh xạ bằng `@Embeddable`. Các phần tử được lưu trong bảng collection với khóa ngoại về entity sở hữu. Không có repository riêng cho từng `Dimensions`; việc thêm/xóa giá trị được quản lý qua aggregate root.
+`Dimensions` must be mapped with `@Embeddable`. Elements are stored in a collection table with a foreign key back to the owning entity. There is no separate repository for individual `Dimensions`; adding and removing values is managed through the aggregate root.
 
-Ví dụ một embeddable đơn giản:
+Example of a simple embeddable:
 
 ```java
 import jakarta.persistence.Access;
@@ -467,78 +467,78 @@ public class Dimensions {
 }
 ```
 
-Ví dụ lược bỏ đơn vị đo để tập trung vào cách ánh xạ. Mô hình thật nên gắn đơn vị hoặc quy ước đơn vị rõ ràng; nếu không, ba số đo có thể bị hiểu nhầm giữa centimet, milimet hoặc inch. Value Object cũng cần `equals`/`hashCode` theo các thành phần có ý nghĩa để collection hoạt động đúng theo giá trị.
+The example omits the unit of measurement to focus on mapping. A real model should include an explicit unit or clear unit convention; otherwise, the three measurements could be confused between centimeters, millimeters, or inches. Value Objects also need `equals`/`hashCode` based on meaningful components so collections operate properly by value.
 
-Nếu phần tử cần định danh riêng, được tham chiếu độc lập, có trạng thái hoặc vòng đời riêng, hãy cân nhắc entity con thay vì `@ElementCollection`. Không nên dùng `@ElementCollection` cho một khái niệm thực chất là entity chỉ vì nó dễ ánh xạ hơn.
+If an element needs its own identifier, is referenced independently, or has its own state or lifecycle, consider a child entity instead of `@ElementCollection`. Do not use `@ElementCollection` for a concept that is actually an entity merely because it is easier to map.
 
-### Chọn giữa `@Embedded`, `@ElementCollection` và entity con
+### Choosing between `@Embedded`, `@ElementCollection`, and child entities
 
-| Mô hình miền | Mapping thường phù hợp | Dấu hiệu nhận biết |
+| Domain Model | Typical Mapping | Identifying Signs |
 |---|---|---|
-| Một Value Object đơn lẻ | `@Embedded` | Được xác định bằng các giá trị và thuộc về entity sở hữu |
-| Tập hợp Value Object | `@ElementCollection` | Phần tử không có danh tính/vòng đời độc lập |
-| Entity con trong cùng Aggregate | `@OneToMany`/`@ManyToOne` | Có danh tính trong aggregate và được root quản lý |
-| Aggregate khác | Lưu ID hoặc kiểu ID nhúng | Có root và bất biến riêng, không thuộc vòng đời của aggregate hiện tại |
+| Single Value Object | `@Embedded` | Defined by its values and belongs to an owning entity |
+| Collection of Value Objects | `@ElementCollection` | Elements have no independent identity or lifecycle |
+| Child Entity in the same Aggregate | `@OneToMany`/`@ManyToOne` | Has identity within the aggregate and is managed by the root |
+| Another Aggregate | Store ID or embedded ID type | Has its own root and invariants, not part of the current aggregate's lifecycle |
 
-## Tham chiếu Aggregate khác bằng định danh
+## Referencing Other Aggregates by Identifier
 
-### Tránh liên kết ORM xuyên Aggregate
+### Avoid cross-Aggregate ORM associations
 
-Giả sử `Order` cần biết khách hàng đặt đơn. Có thể viết:
+Suppose `Order` needs to know which customer placed the order. One could write:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 private Customer customer;
 ```
 
-Nhưng cách này tạo một object relationship trực tiếp giữa hai aggregate. Nó có thể khiến `Order` tải `Customer`, cho phép code đi qua quan hệ để truy cập dữ liệu ngoài ranh giới, và khuyến khích cascade hoặc thao tác graph không phù hợp.
+However, this creates a direct object relationship between two aggregates. It can cause `Order` to load `Customer`, allow code to traverse the association to access data outside the boundary, and encourage inappropriate cascades or graph operations.
 
-Thông thường, nên lưu ID:
+Usually, it is better to store the ID:
 
 ```java
 @Column(name = "customer_id", nullable = false, updatable = false)
 private UUID customerId;
 ```
 
-Khi use case cần thông tin khách hàng, application service hoặc query service truy vấn theo ID. `Order` không sở hữu vòng đời của `Customer` và không cần biết cấu trúc nội bộ của aggregate đó.
+When a use case needs customer information, the application service or query service looks it up by ID. `Order` does not own `Customer`'s lifecycle and does not need to know that aggregate's internal structure.
 
-### Khi nào foreign key vật lý vẫn phù hợp?
+### When are physical foreign keys still appropriate?
 
-Lưu ID không có nghĩa phải bỏ mọi foreign key trong database. Nếu hai bảng nằm trong cùng database và việc tham chiếu phải luôn trỏ đến bản ghi tồn tại, có thể tạo foreign key ở schema mà không ánh xạ thành object association trong domain model. Đây là quyết định ở tầng lưu trữ; nó không buộc domain code phải giữ object của aggregate khác.
+Storing an ID does not mean removing every foreign key in the database. If both tables live in the same database and references must always point to an existing record, you can create a foreign key at the schema level without mapping it as an object association in the domain model. That is a storage-layer decision; it does not force domain code to hold another aggregate's object.
 
-Nếu hai bounded context có database độc lập hoặc vòng đời triển khai riêng, foreign key xuyên context thường không phù hợp. Khi đó, định danh được trao đổi qua hợp đồng tích hợp và tính hợp lệ của tham chiếu được xử lý theo chính sách đồng bộ của các context.
+If two bounded contexts have independent databases or separate deployment lifecycles, cross-context foreign keys are generally inappropriate. In that case, identifiers are exchanged via integration contracts, and reference validity is handled according to the contexts' synchronization policies.
 
-## Fetch Strategy: tải đúng dữ liệu cần thiết
+## Fetch Strategy: Loading Exactly the Data Needed
 
-### Lazy và Eager
+### Lazy and Eager
 
-Fetch strategy quyết định khi nào quan hệ được tải. JPA có mặc định khác nhau: `@ManyToOne` và `@OneToOne` mặc định `EAGER`; `@OneToMany` và `@ManyToMany` mặc định `LAZY`. Để tránh tải không chủ đích, thường nên khai báo `fetch = FetchType.LAZY` rõ ràng cho các quan hệ entity, đặc biệt là `@ManyToOne`.
+The fetch strategy determines when a relationship is loaded. JPA has different defaults: `@ManyToOne` and `@OneToOne` default to `EAGER`; `@OneToMany` and `@ManyToMany` default to `LAZY`. To avoid unintended loading, it is generally good practice to explicitly declare `fetch = FetchType.LAZY` on entity relationships, especially `@ManyToOne`.
 
-`LAZY` có nghĩa dữ liệu quan hệ có thể được tải khi truy cập trong phạm vi persistence context còn hoạt động. Nếu truy cập sau khi session/entity manager đã đóng, có thể gặp `LazyInitializationException` trong Hibernate. Không nên giải quyết bằng cách bật EAGER cho mọi quan hệ; hãy xác định dữ liệu cần cho use case và tải rõ ràng.
+`LAZY` means relationship data can be loaded when accessed while the persistence context is active. If accessed after the session/entity manager is closed, Hibernate may throw `LazyInitializationException`. Do not solve this by turning on `EAGER` for every relationship; instead, determine the data needed for the use case and load it explicitly.
 
-### N+1 query
+### N+1 queries
 
-Giả sử màn hình danh sách tải 50 đơn hàng rồi đọc `order.customer` hoặc collection của từng đơn. Nếu mỗi lần truy cập kích hoạt một truy vấn riêng, hệ thống có thể thực hiện một truy vấn lấy danh sách và thêm nhiều truy vấn cho từng hàng — vấn đề thường gọi là N+1.
+Suppose a list screen loads 50 orders and then reads `order.customer` or a collection on each order. If each access triggers a separate query, the system may execute one query for the list plus many additional queries for each row — commonly called the N+1 problem.
 
-Các cách xử lý thường gặp:
+Common solutions:
 
-- Dùng projection/DTO query lấy đúng trường cần hiển thị.
-- Dùng `JOIN FETCH` cho quan hệ cần thiết trong một use case cụ thể.
-- Dùng `@EntityGraph` để mô tả graph cần tải cho một phương thức repository.
-- Chia truy vấn theo batch hoặc cấu hình batch fetching của Hibernate khi phù hợp.
-- Tránh serialize entity trực tiếp, vì serializer có thể vô tình truy cập lazy association.
+- Use projection/DTO queries to select only the fields needed for display.
+- Use `JOIN FETCH` for relationships needed in a specific use case.
+- Use `@EntityGraph` to declare the graph to load for a repository method.
+- Split queries in batches or configure Hibernate batch fetching when appropriate.
+- Avoid serializing entities directly, because a serializer can inadvertently trigger lazy associations.
 
-Không nên fetch join nhiều collection to-many cùng lúc mà không kiểm tra kết quả. Join có thể nhân số dòng, gây dữ liệu lặp, làm pagination sai hoặc tạo truy vấn rất lớn. Với màn hình đọc, projection thường đơn giản và hiệu quả hơn việc tải toàn bộ aggregate.
+Do not fetch-join multiple to-many collections simultaneously without inspecting the output. Joins can multiply rows, cause duplicate data, break pagination, or produce huge queries. For read screens, projections are usually simpler and more efficient than loading the full aggregate.
 
-### Query Model không cần là Aggregate
+### Query Models do not need to be Aggregates
 
-DDD không yêu cầu mọi truy vấn đọc phải tải aggregate root. Với danh sách, dashboard hoặc báo cáo, query service có thể trả về projection được tối ưu theo nhu cầu đọc. Repository miền tập trung vào tải/lưu aggregate cho hành vi ghi; query model phục vụ đọc có thể dùng SQL, JPQL, Criteria API hoặc công cụ tìm kiếm phù hợp.
+DDD does not require every read query to load an aggregate root. For lists, dashboards, or reports, a query service can return projections tailored to read needs. Domain repositories focus on loading/saving aggregates for write behavior; query models serving reads can use SQL, JPQL, Criteria API, or an appropriate search tool.
 
-## Repository và transaction với JPA
+## Repositories and Transactions with JPA
 
-### Repository nên làm việc ở cấp Aggregate Root
+### Repositories should operate at the Aggregate Root level
 
-Một repository miền thường có các thao tác như tìm root theo ID và thêm root mới. Không nên tạo repository công khai cho mọi entity con nếu chúng chỉ có ý nghĩa trong aggregate.
+A domain repository typically provides operations like finding a root by ID and adding a new root. Do not create public repositories for every child entity if they only have meaning inside the aggregate.
 
 ```java
 import java.util.Optional;
@@ -550,7 +550,7 @@ public interface OrderRepository {
 }
 ```
 
-JPA adapter triển khai interface này:
+A JPA adapter implements this interface:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -574,11 +574,11 @@ public class JpaOrderRepository implements OrderRepository {
 }
 ```
 
-Adapter này giả định `add` chỉ dùng cho aggregate mới và `findById` được gọi trong transaction. Khi một aggregate đã được load và đang managed, các thay đổi qua hành vi miền được Hibernate theo dõi (dirty checking); không cần gọi `persist` lại. Nếu dùng `merge` với entity detached, phải sử dụng instance được trả về bởi `merge`, vì `merge` sao chép trạng thái sang một managed instance khác.
+This adapter assumes `add` is only used for new aggregates and `findById` is called within a transaction. When an aggregate is loaded and managed, changes made via domain behavior are tracked by Hibernate (dirty checking); calling `persist` again is unnecessary. If `merge` is used with a detached entity, you must use the instance returned by `merge`, because `merge` copies state onto a separate managed instance.
 
-### Transaction nằm ở Application Service
+### Transactions belong in the Application Service
 
-Application Service điều phối use case và đặt transaction boundary:
+The Application Service orchestrates the use case and establishes the transaction boundary:
 
 ```java
 import jakarta.transaction.Transactional;
@@ -596,20 +596,20 @@ public class PlaceOrderHandler {
         Order order = orders.findById(orderId)
                 .orElseThrow(() -> new IllegalArgumentException("Order not found"));
         order.place();
-        // Hibernate dirty checking ghi trạng thái và các thay đổi liên quan khi flush.
+        // Hibernate dirty checking writes state and related changes on flush.
     }
 }
 ```
 
-Annotation trong ví dụ dùng `jakarta.transaction.Transactional`; dự án Spring cũng có thể dùng `org.springframework.transaction.annotation.Transactional`. Hãy dùng một cách nhất quán với transaction manager của ứng dụng. Transaction phải bao quanh thời gian aggregate được load, hành vi được gọi và thay đổi được flush/commit.
+The annotation in the example uses `jakarta.transaction.Transactional`; Spring projects may also use `org.springframework.transaction.annotation.Transactional`. Use one consistently with your application's transaction manager. The transaction must encompass loading the aggregate, invoking behavior, and flushing/committing changes.
 
-Không nên mở transaction trong từng phương thức nhỏ của entity. Entity không biết về EntityManager hoặc transaction manager. Cũng không nên giữ aggregate managed lâu qua nhiều request; persistence context và transaction nên có phạm vi rõ, thường là một use case ghi.
+Do not open transactions inside individual small entity methods. Entities know nothing about `EntityManager` or the transaction manager. Nor should aggregates be kept managed across multiple requests; the persistence context and transaction should have a clear scope, typically one write use case.
 
-## Optimistic Locking với `@Version`
+## Optimistic Locking with `@Version`
 
-### Ngăn ghi đè thay đổi đồng thời
+### Preventing concurrent overwrites
 
-Khi hai transaction cùng tải một đơn hàng, cả hai có thể thấy version 4. Transaction đầu tiên cập nhật và commit, version tăng lên 5. Transaction thứ hai cố ghi với version 4 sẽ không cập nhật được và nhận lỗi optimistic locking. Ứng dụng cần tải lại trạng thái và quyết định trả lỗi xung đột hoặc thử lại theo chính sách.
+When two transactions load the same order, both may see version 4. The first transaction updates and commits, incrementing the version to 5. The second transaction attempts to write with version 4, fails to update, and receives an optimistic locking error. The application must reload state and decide whether to return a conflict error or retry according to policy.
 
 ```java
 @Version
@@ -617,15 +617,15 @@ Khi hai transaction cùng tải một đơn hàng, cả hai có thể thấy ver
 private long version;
 ```
 
-`@Version` có thể dùng với các kiểu được JPA hỗ trợ như số nguyên hoặc timestamp tùy provider. Trường version do provider quản lý; không cho domain code tự đặt giá trị version.
+`@Version` can be used with JPA-supported types such as integers or timestamps depending on the provider. The version field is managed by the provider; do not let domain code set the version value directly.
 
-### Lưu ý quan trọng với Aggregate có Entity con
+### Important note for Aggregates with Child Entities
 
-Đặt `@Version` trên root là bước cần thiết nhưng không nên mặc định rằng mọi thay đổi trên mọi entity con đều tự động làm tăng version của root. Trong quan hệ hai chiều `@OneToMany(mappedBy = ...)`, phía collection của root là inverse side; việc cập nhật một entity con có thể chỉ làm thay đổi hàng của entity con và không buộc root version tăng theo cách nhóm mong muốn.
+Placing `@Version` on the root is necessary, but do not assume every change to every child entity automatically increments the root's version. In a bidirectional `@OneToMany(mappedBy = ...)` relationship, the root's collection is the inverse side; updating a child entity may only update the child row and fail to bump the root version in the way the team expects.
 
-Nếu bất biến yêu cầu mọi thay đổi trong aggregate phải cạnh tranh trên cùng một version của root, cần chọn mapping và chiến lược khóa bảo đảm điều đó. Có thể dùng `EntityManager.lock(root, LockModeType.OPTIMISTIC_FORCE_INCREMENT)` để yêu cầu tăng version của root, hoặc dùng khóa pessimistic/thiết kế cập nhật phù hợp. Hãy kiểm thử hành vi với mapping và Hibernate version thực tế; không suy luận chỉ từ việc có annotation `@Version`.
+If an invariant requires every change within the aggregate to contend on the same root version, choose a mapping and locking strategy that guarantees it. You can use `EntityManager.lock(root, LockModeType.OPTIMISTIC_FORCE_INCREMENT)` to force incrementing the root's version, or use pessimistic locking or an appropriate update design. Test the behavior against your actual mapping and Hibernate version; do not infer it solely from the presence of `@Version`.
 
-Ví dụ yêu cầu force increment:
+Example forcing a version increment:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -640,19 +640,19 @@ public void addLineWithAggregateVersion(Order order,
 }
 ```
 
-Đoạn mã là minh họa cho persistence/application adapter; `order` cần là entity đang managed và lời gọi phải nằm trong transaction. Không đặt `EntityManager` bên trong domain entity. Dùng force increment khi cần kiểm soát cạnh tranh ở cấp aggregate, không bật một cách máy móc cho mọi thao tác đọc.
+This snippet illustrates a persistence/application adapter; `order` must be a managed entity and the call must occur within a transaction. Do not put `EntityManager` inside the domain entity. Use force increment when aggregate-level concurrency control is needed, not mechanically on every read operation.
 
-### Xử lý lỗi optimistic locking
+### Handling optimistic locking failures
 
-Khi version không khớp, transaction thường phải rollback. Ứng dụng có thể chuyển lỗi persistence thành kết quả như `ConcurrentModification` hoặc yêu cầu người dùng tải lại dữ liệu. Chỉ retry tự động khi thao tác có thể lặp an toàn, không tạo side effect trùng và có giới hạn số lần thử.
+When a version mismatch occurs, the transaction typically must roll back. The application can translate the persistence error into an outcome like `ConcurrentModification` or prompt the user to reload data. Only retry automatically when the operation is safe to repeat, causes no duplicate side effects, and has a bounded retry limit.
 
-Với các thao tác như trừ tồn kho, giữ chỗ hoặc chuyển trạng thái, có thể cần thêm constraint hoặc conditional update ở database. Optimistic locking không thay thế mọi ràng buộc toàn vẹn.
+For operations such as deducting inventory, reserving stock, or transitioning state, additional database constraints or conditional updates may be needed. Optimistic locking does not replace all integrity constraints.
 
-## Ràng buộc Database và mapping
+## Database Constraints and Mapping
 
-JPA annotation có thể mô tả một phần schema như `nullable = false`, `unique = true` và `@UniqueConstraint`. Hibernate còn cung cấp annotation mở rộng như `@Check`, nhưng đây không phải annotation chuẩn của JPA. Schema migration nên là nguồn kiểm soát chính trong môi trường triển khai thực tế.
+JPA annotations can describe part of the schema such as `nullable = false`, `unique = true`, and `@UniqueConstraint`. Hibernate also offers proprietary extensions like `@Check`, though it is not a standard JPA annotation. Schema migrations should be the primary source of truth in real deployment environments.
 
-Ví dụ DDL minh họa:
+Illustrative DDL example:
 
 ```sql
 CREATE TABLE orders (
@@ -673,69 +673,69 @@ CREATE TABLE order_lines (
 );
 ```
 
-Ví dụ không tạo foreign key tới `customer` hoặc `product` vì chúng được mô hình như aggregate khác và có thể thuộc context/kho dữ liệu khác. Nếu các bảng cùng một database và chính sách lưu trữ yêu cầu bảo đảm tham chiếu, có thể thêm FK vật lý mà vẫn giữ scalar ID trong domain model.
+The example omits foreign keys to `customer` or `product` because they are modeled as separate aggregates and may belong to different contexts/data stores. If the tables share a database and storage policy requires referential enforcement, physical foreign keys can be added while keeping scalar IDs in the domain model.
 
-Các constraint bảo vệ dữ liệu ở tầng database; aggregate vẫn phải kiểm tra quy tắc nghiệp vụ để đưa ra hành vi và lỗi có ý nghĩa. Không phải mọi bất biến đều có thể biểu diễn bằng `CHECK` trên một hàng. Ví dụ “đơn đã đặt phải có ít nhất một dòng” cần logic ở root hoặc cơ chế lưu trữ bổ sung phù hợp.
+Constraints protect data at the database layer; the aggregate must still enforce business rules to provide meaningful behavior and errors. Not every invariant can be expressed as a row-level `CHECK`. For example, "a placed order must have at least one line" requires logic in the root or an appropriate additional storage mechanism.
 
-Trong production, nên dùng migration có phiên bản để thay đổi schema có kiểm soát. Hibernate schema generation hữu ích khi phát triển hoặc kiểm tra, nhưng không nên để `ddl-auto=update` tự thay đổi schema production mà không qua review. Nhiều ứng dụng đặt Hibernate ở chế độ `validate` để kiểm tra mapping so với schema do migration quản lý.
+In production, use versioned migrations for controlled schema changes. Hibernate schema generation is useful during development or testing, but `ddl-auto=update` should not automatically modify a production schema without review. Many applications set Hibernate to `validate` mode to verify mappings against migration-managed schemas.
 
-## JPA Lifecycle Callback không thay thế Domain Behavior
+## JPA Lifecycle Callbacks Do Not Replace Domain Behavior
 
-JPA cung cấp callback như `@PrePersist`, `@PreUpdate`, `@PostLoad` và `@PostPersist`. Chúng phù hợp với một số việc kỹ thuật như gán timestamp lưu trữ hoặc chuẩn bị dữ liệu persistence đơn giản. Không nên đặt chính sách miền quan trọng vào callback.
+JPA provides callbacks such as `@PrePersist`, `@PreUpdate`, `@PostLoad`, and `@PostPersist`. They fit certain technical tasks like assigning persistence timestamps or preparing simple persistence data. Important domain policies should not be placed in callbacks.
 
-Ví dụ, không nên dựa vào `@PreUpdate` để quyết định đơn hàng có được hủy hay không. Callback có thể chạy trong ngữ cảnh flush, không diễn đạt rõ ý định nghiệp vụ và không thay thế hành vi `order.cancel(reason)`. Tương tự, không nên publish domain event trực tiếp từ `@PostPersist`: callback không tự bảo đảm message được gửi cùng transaction một cách bền vững.
+For example, do not rely on `@PreUpdate` to decide whether an order can be cancelled. Callbacks may run during flush context, fail to express business intent clearly, and do not replace `order.cancel(reason)`. Similarly, do not publish domain events directly from `@PostPersist`: callbacks do not guarantee messages are sent reliably alongside the transaction.
 
-Nếu aggregate phát sinh Domain Event, có thể thu thập sự kiện sau khi hành vi miền thành công và ghi outbox record trong cùng transaction với aggregate. Một relay riêng gửi integration event sau commit. Cách này tránh việc database commit thành công nhưng message bị mất hoặc message được gửi cho một thay đổi sau đó rollback.
+If an aggregate raises Domain Events, events can be collected after domain behavior succeeds and written to an outbox record in the same transaction as the aggregate. A separate relay sends integration events after commit. This avoids situations where the database commits successfully but the message is lost, or a message is sent for a change that later rolls back.
 
-## Những lỗi thường gặp khi ánh xạ Aggregate
+## Common Mistakes When Mapping Aggregates
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 |---|---|---|
-| Tạo repository cho từng entity con | Bỏ qua Aggregate Root và bất biến | Repository công khai ở cấp root; root quản lý entity con |
-| Cho phép setter công khai trên mọi field | Caller có thể tạo trạng thái không hợp lệ | Dùng hành vi miền có tên và field access |
-| Dùng `@ManyToOne` tới aggregate khác theo thói quen | Tạo liên kết object và tải dữ liệu xuyên ranh giới | Lưu ID của aggregate root được tham chiếu |
-| Cascade `REMOVE` sang Customer/Product | Xóa nhầm dữ liệu thuộc aggregate khác | Cascade chỉ trong phạm vi sở hữu vòng đời |
-| Bật `orphanRemoval` cho mọi collection | Xóa dữ liệu khi chỉ bỏ tham chiếu | Chỉ bật khi entity con thực sự không tồn tại độc lập |
-| Không cập nhật phía sở hữu quan hệ | Hibernate không lưu quan hệ như mong muốn | Root cập nhật collection và field owning side |
-| Dùng EAGER cho mọi quan hệ | Tải đồ thị lớn, truy vấn khó kiểm soát | Mặc định rõ LAZY và fetch theo use case |
-| Trả entity trực tiếp qua API | Lazy loading, vòng tham chiếu và lộ cấu trúc nội bộ | Dùng DTO/projection |
-| Dùng `@Data` cho entity | Setter, equals/hashCode và toString có thể kéo cả graph | Viết API và equality có chủ đích |
-| Nghĩ `@Version` ở root tự bao phủ mọi thay đổi child | Có thể bỏ sót xung đột ở cấp aggregate | Kiểm tra mapping; force increment hoặc khóa phù hợp |
-| Đặt domain logic trong callback ORM | Quy tắc khó nhìn thấy và khó kiểm thử | Đặt hành vi trong entity/aggregate/domain policy |
-| Để Hibernate tự sửa schema production | Thay đổi schema khó review và rollback | Dùng migration có phiên bản, Hibernate validate |
+| Creating repositories for individual child entities | Bypasses the Aggregate Root and invariants | Expose repositories at the root level; the root manages child entities |
+| Exposing public setters on all fields | Callers can create invalid state | Use named domain behaviors and field access |
+| Using `@ManyToOne` to another aggregate out of habit | Creates object links and loads data across boundaries | Store the ID of the referenced aggregate root |
+| Cascading `REMOVE` to Customer/Product | Accidentally deletes data owned by other aggregates | Cascade only within lifecycle ownership scope |
+| Enabling `orphanRemoval` on every collection | Deletes data when merely removing a reference | Enable only when the child truly cannot exist independently |
+| Not updating the owning side of a relationship | Hibernate does not persist the relationship as expected | Root updates both the collection and the owning-side field |
+| Using EAGER on every relationship | Loads large graphs, queries hard to control | Explicitly default to LAZY and fetch per use case |
+| Returning entities directly over APIs | Lazy loading errors, circular references, leaking internals | Use DTOs/projections |
+| Using `@Data` on entities | Generated setters, equals/hashCode, and toString may traverse the graph | Write APIs and equality deliberately |
+| Assuming `@Version` on root automatically covers all child changes | May miss aggregate-level concurrency conflicts | Test mapping; force increment or use appropriate locking |
+| Putting domain logic in ORM callbacks | Rules are hard to see and hard to test | Place behavior in entities/aggregates/domain policies |
+| Letting Hibernate auto-alter production schemas | Schema changes hard to review and roll back | Use versioned migrations and Hibernate validate |
 
-## Quy trình ánh xạ một Aggregate
+## Process for Mapping an Aggregate
 
-1. **Xác định ranh giới miền:** liệt kê root, entity con, value object và aggregate reference trước khi viết annotation.
-2. **Xác định vòng đời:** quyết định đối tượng nào được tạo/xóa cùng root và đối tượng nào có vòng đời độc lập.
-3. **Chọn mapping:** `@Entity` cho entity, `@Embeddable` cho value object, `@ElementCollection` cho tập value object, quan hệ entity cho thành phần sở hữu trong aggregate.
-4. **Chỉ định owning side:** xác định field chứa khóa ngoại và viết helper để cập nhật cả hai phía trong bộ nhớ.
-5. **Giữ root làm cổng truy cập:** repository tải root; entity con không được sửa độc lập từ bên ngoài.
-6. **Chọn cascade và fetch:** cascade theo vòng đời, orphan removal theo quyền sở hữu; tải quan hệ theo use case.
-7. **Thiết kế transaction và concurrency:** transaction bao trùm một use case ghi; version/lock bảo vệ các thay đổi cạnh tranh.
-8. **Bổ sung constraint và migration:** bảo vệ tính toàn vẹn dữ liệu ở DB và kiểm thử schema thực tế.
-9. **Kiểm thử hành vi và mapping:** kiểm tra bất biến miền, cascade, orphan removal, lazy loading, optimistic lock và rollback.
+1. **Define domain boundaries:** list the root, child entities, value objects, and aggregate references before writing annotations.
+2. **Define lifecycles:** decide which objects are created/deleted with the root and which have independent lifecycles.
+3. **Choose mappings:** `@Entity` for entities, `@Embeddable` for value objects, `@ElementCollection` for sets of value objects, entity relationships for owned components within the aggregate.
+4. **Designate the owning side:** identify the field holding the foreign key and write helpers to update both sides in memory.
+5. **Keep the root as the access gate:** repositories load the root; child entities cannot be modified independently from outside.
+6. **Choose cascades and fetches:** cascade by lifecycle, orphan removal by ownership; load relationships per use case.
+7. **Design transactions and concurrency:** transactions span a write use case; versions/locks protect concurrent modifications.
+8. **Add constraints and migrations:** protect data integrity in the DB and test against the real schema.
+9. **Test behavior and mapping:** test domain invariants, cascades, orphan removal, lazy loading, optimistic locks, and rollbacks.
 
-## Checklist rà soát
+## Review Checklist
 
-- [ ] Aggregate Root được ánh xạ thành entity và có định danh ổn định.
-- [ ] Repository làm việc ở cấp Aggregate Root.
-- [ ] Entity con chỉ được thay đổi qua hành vi của root.
-- [ ] Quan hệ ORM chỉ mô tả ownership trong aggregate khi phù hợp.
-- [ ] Aggregate khác được tham chiếu bằng ID, không cần object graph trực tiếp.
-- [ ] Value Object dùng `@Embedded`, `@Embeddable` hoặc `@ElementCollection` phù hợp.
-- [ ] Owning side và inverse side được cập nhật nhất quán.
-- [ ] Cascade và orphan removal phản ánh đúng vòng đời nghiệp vụ.
-- [ ] Không cascade xóa qua ranh giới aggregate.
-- [ ] Fetch strategy được chọn rõ; đã xem xét N+1 và projection cho read use case.
-- [ ] Entity tuân thủ yêu cầu constructor và proxy của JPA/Hibernate.
-- [ ] Không dùng setter tổng quát hoặc Lombok `@Data` làm suy yếu bất biến.
-- [ ] `@Version` và chiến lược khóa phù hợp với mapping thực tế, kể cả entity con.
-- [ ] Transaction bao quanh việc tải, thay đổi và lưu aggregate.
-- [ ] Domain Event được công bố sau commit hoặc qua outbox đáng tin cậy.
-- [ ] Database constraints và migration bảo vệ tính toàn vẹn dữ liệu.
-- [ ] Mapping được kiểm thử với phiên bản JPA/Hibernate và database thực tế.
+- [ ] The Aggregate Root is mapped as an entity with a stable identifier.
+- [ ] Repositories operate at the Aggregate Root level.
+- [ ] Child entities are modified only through root behavior.
+- [ ] ORM relationships only model ownership within the aggregate when appropriate.
+- [ ] Other aggregates are referenced by ID without direct object graphs.
+- [ ] Value Objects use `@Embedded`, `@Embeddable`, or `@ElementCollection` appropriately.
+- [ ] Owning side and inverse side are updated consistently.
+- [ ] Cascade and orphan removal accurately reflect business lifecycles.
+- [ ] Deletion does not cascade across aggregate boundaries.
+- [ ] Fetch strategies are explicitly chosen; N+1 and projections have been considered for read use cases.
+- [ ] Entities comply with JPA/Hibernate constructor and proxy requirements.
+- [ ] General-purpose setters or Lombok `@Data` are not used in ways that weaken invariants.
+- [ ] `@Version` and locking strategies match actual mappings, including child entities.
+- [ ] Transactions encompass loading, mutating, and saving the aggregate.
+- [ ] Domain Events are published after commit or via a reliable outbox.
+- [ ] Database constraints and migrations protect data integrity.
+- [ ] Mappings are tested against the actual JPA/Hibernate version and database.
 
-## Kết luận
+## Conclusion
 
-Ánh xạ Aggregate với JPA và Hibernate cần giữ rõ quyền sở hữu và ranh giới nhất quán của mô hình miền. Aggregate Root là điểm truy cập và lưu trữ; entity con thuộc vòng đời của root có thể dùng quan hệ ORM cùng cascade phù hợp; Value Object được nhúng hoặc lưu như collection giá trị; aggregate khác thường được tham chiếu bằng ID. Khi kết hợp fetch strategy có chủ đích, repository ở cấp root, transaction rõ ràng, optimistic locking và database constraints, persistence layer có thể hỗ trợ mô hình DDD mà không làm mất ý nghĩa nghiệp vụ.
+Mapping Aggregates with JPA and Hibernate requires preserving the ownership and consistency boundaries of the domain model. The Aggregate Root is the entry and persistence point; child entities belonging to the root's lifecycle can use ORM relationships with suitable cascades; Value Objects are embedded or stored as value collections; other aggregates are typically referenced by ID. When combined with deliberate fetch strategies, root-level repositories, clear transactions, optimistic locking, and database constraints, the persistence layer can support a DDD model without losing business meaning.

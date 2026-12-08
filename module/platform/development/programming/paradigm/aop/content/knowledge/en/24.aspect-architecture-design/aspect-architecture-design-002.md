@@ -1,139 +1,139 @@
-# Xác định nơi áp dụng và nơi tuyệt đối không được can thiệp trong kiến trúc AOP
+# Determining Where to Apply Advice and Where Interception Is Strictly Forbidden in AOP Architecture
 
-## 1. Vì sao đây là quyết định kiến trúc quan trọng?
+## 1. Why is this a critical architectural decision?
 
-Trong lập trình hướng khía cạnh (Aspect-Oriented Programming, **AOP**), một **aspect** gom một mối quan tâm cắt ngang nhiều thành phần, chẳng hạn đo thời gian, ghi log, tracing, kiểm tra quyền hoặc quản lý một chính sách thực thi. **Pointcut** chọn các **join point** mà **advice** được áp dụng. Vì vậy, thiết kế AOP không chỉ là viết logic trong advice; phần quan trọng hơn là xác định **chính xác tập điểm được phép can thiệp** và **tập điểm phải loại trừ**.
+In Aspect-Oriented Programming (**AOP**), an **aspect** centralizes a concern that cuts across multiple components, such as timing, logging, tracing, permission checking, or managing an execution policy. A **pointcut** selects the **join points** to which **advice** is applied. Therefore, AOP design is not merely writing logic inside advice; the more critical part is defining **the exact set of points permitted for interception** and **the set of points that must be excluded**.
 
-Can thiệp quá hẹp khiến một số đường gọi bỏ qua chính sách. Can thiệp quá rộng có thể làm chậm chương trình, lộ dữ liệu, tạo vòng lặp đệ quy trong logging, làm thay đổi ngoại lệ hoặc vô tình thực thi lại tác dụng phụ. Nghiêm trọng hơn, một lời khuyên chung kiểu “áp dụng cho mọi phương thức” có thể bao quanh chính công cụ mà advice cần gọi để hoạt động.
+Intervening too narrowly allows some call paths to skip the policy. Intervening too broadly can slow down the program, leak data, create recursive loops in logging, alter exceptions, or accidentally re-execute side effects. More severely, a sweeping rule like "apply to every method" can wrap the very tools that the advice itself needs to call in order to function.
 
-Câu hỏi kiến trúc cần trả lời trước khi viết pointcut:
+Architectural questions to answer before writing a pointcut:
 
-1. **Chính sách nhằm bảo vệ hoặc quan sát điều gì?** Một nghiệp vụ, một yêu cầu, một giao dịch, một lần retry, một tài nguyên hay một callback?
-2. **Join point nào đại diện đúng ranh giới đó?** Method call, method execution, constructor hay điểm khác tùy mô hình AOP?
-3. **Có thể thay đổi kết quả không?** Advice chỉ quan sát, có thể từ chối, có thể gọi lại hành vi đích hay có thể thay đổi đầu ra?
-4. **Những đối tượng nào tuyệt đối phải loại trừ khỏi pointcut đang xét?** Logger/exporter, công cụ đo chính advice, một số phương thức hạ tầng, code nhạy cảm hoặc phương thức có hợp đồng không chấp nhận việc can thiệp ấy.
-5. **Làm cách nào chứng minh điểm đúng được bao phủ và điểm cấm không bị can thiệp?** Phải có test và quan sát cơ chế thực thi thực tế.
+1. **What does the policy aim to protect or observe?** A business operation, a request, a transaction, a retry attempt, a resource, or a callback?
+2. **Which join point accurately represents that boundary?** Method call, method execution, constructor, or another point depending on the AOP model?
+3. **Can it alter outcomes?** Does the advice only observe, can it deny, can it re-invoke the target behavior, or can it modify the output?
+4. **Which targets must be strictly excluded from the pointcut under consideration?** Loggers/exporters, the aspect's own measurement tools, certain infrastructure methods, sensitive code, or methods whose contracts do not permit such interception.
+5. **How do we prove that the right points are covered and forbidden points are not intercepted?** Tests and observation of the actual runtime execution mechanism are mandatory.
 
-**Nguyên tắc:** không có danh sách “mọi AOP đều tuyệt đối cấm” độc lập với loại advice. Một điểm rất phù hợp cho tracing có thể không phù hợp cho retry; một thao tác nghiệp vụ thích hợp cho kiểm tra quyền vẫn có thể không được phép để advice tự sửa kết quả. Do đó, phải định nghĩa các *vùng cấm theo từng chính sách*. Một số bất biến về bảo mật và tính đúng đắn phải được bảo vệ tại ranh giới đáng tin cậy, bất kể AOP có hoạt động hay không.
+**Principle:** there is no list of points "universally forbidden for all AOP" independent of the advice type. A point well suited for tracing may be unsuitable for retry; a business operation appropriate for permission checks may still forbid advice from modifying its return value. Consequently, *forbidden zones must be defined per policy*. Critical security and correctness invariants must be protected at trustworthy boundaries regardless of whether AOP is active.
 
-## 2. Phân biệt nơi áp dụng, nơi không áp dụng và nơi chưa xác minh
+## 2. Distinguishing where to apply, where not to apply, and unverified areas
 
-Khi đánh giá một join point, nên phân thành ba trạng thái thiết kế:
+When evaluating a join point, classify it into three design states:
 
-| Trạng thái | Ý nghĩa | Hành động |
+| State | Meaning | Action |
 | --- | --- | --- |
-| **ALLOW / áp dụng** | Có lý do rõ ràng để advice chạy; hành vi được phép thay đổi trong phạm vi hợp đồng | Đưa vào pointcut có chủ đích, có test |
-| **DENY / loại trừ** | Advice được xét có thể gây đệ quy, sai ngữ nghĩa, rủi ro bảo mật hoặc effect không an toàn | Loại trừ tường minh và kiểm thử không bị intercept |
-| **REVIEW / chưa kết luận** | Thiếu thông tin về kiểu join point, tác dụng phụ, transaction, async hoặc khả năng weave | Không mở rộng pointcut đến khi có bằng chứng |
+| **ALLOW / Apply** | Clear reason for advice to run; behavior changes stay within contract | Include in pointcut intentionally, backed by tests |
+| **DENY / Exclude** | Advice under consideration could cause recursion, wrong semantics, security risk, or unsafe effects | Explicitly exclude and test that it is not intercepted |
+| **REVIEW / Inconclusive** | Missing info on join point kind, side effects, transactions, async, or weaving capability | Do not expand pointcut until evidence is established |
 
-Ví dụ:
+Examples:
 
-- **Timing advice**: phù hợp với các entry point nghiệp vụ có thời lượng đáng quan tâm; có thể cần loại trừ chính bộ ghi metric để tránh recursion và đo lường nhiễu.
-- **Retry advice**: chỉ áp dụng khi đã xác định lỗi retryable và effect được thiết kế an toàn khi lặp; phải loại trừ các thao tác không idempotent chưa có chống trùng.
-- **Authorization advice**: phù hợp ở các ranh giới yêu cầu quyền; nhưng không được coi đó là rào chắn duy nhất nếu đường gọi có thể bypass interception.
-- **Transaction advice**: phù hợp quanh một đơn vị công việc giao dịch; không tự bao phủ mọi tài nguyên ngoài giao dịch, và không nên mở transaction kéo dài qua khoảng chờ backoff một cách vô ý.
-- **Result-recording advice**: phải đứng ở đúng ranh giới outcome; không ghi “committed” khi transaction chưa commit hoặc “async success” khi phương thức mới trả về future.
+- **Timing advice**: suitable for business entry points with meaningful duration; may need to exclude the metric recorder itself to prevent recursion and noisy measurements.
+- **Retry advice**: applies only when retryable errors are defined and effects are designed to repeat safely; must exclude non-idempotent operations lacking deduplication.
+- **Authorization advice**: suitable at boundaries requiring permission checks; however, must not serve as the sole barrier if call paths can bypass interception.
+- **Transaction advice**: suitable around a transactional unit of work; does not automatically cover non-transactional external resources, and must not unintentionally hold transactions open across backoff waits.
+- **Result-recording advice**: must sit at the exact outcome boundary; do not record "committed" before the transaction commits or "async success" when a method merely returns a future.
 
-Quyết định ALLOW/DENY/REVIEW cần ghi **lý do và loại advice**, tránh một nhãn “không AOP” mơ hồ áp lên toàn bộ hệ thống.
+ALLOW/DENY/REVIEW decisions should document **the rationale and the advice kind**, avoiding a vague system-wide "no AOP" label.
 
-## 3. Bắt đầu từ concern và đơn vị đo, không bắt đầu từ tên package
+## 3. Start from the concern and unit of measurement, not package names
 
-Một cách tiếp cận thiếu an toàn là chọn toàn bộ một package rồi áp cùng một advice cho mọi phương thức. Cách này dễ tạo phạm vi can thiệp ngoài dự kiến khi thêm lớp hoặc refactor.
+An unsafe approach is selecting an entire package and applying the same advice to every method. This easily creates unintended interception scopes as classes are added or refactored.
 
-Hãy định nghĩa mối quan tâm trước:
+Define the concern first:
 
-- **Quan sát yêu cầu:** ranh giới từ tiếp nhận đến trả kết quả; cần biết một request có thể qua nhiều hàm con và callback.
-- **Quan sát nghiệp vụ:** ranh giới thao tác logic như đặt hàng hoặc duyệt tài liệu; một phương thức có thể chỉ khởi tạo tác vụ nên chưa đại diện completion.
-- **Đếm truy cập dữ liệu:** chọn những operation đã được định nghĩa rõ; tránh mỗi getter nhỏ đều tạo một event.
-- **Kiểm soát quyền:** chọn các entry point nhạy cảm và ranh giới thực thi effect; đảm bảo quyền dựa trên principal, action, resource đáng tin cậy.
-- **Chính sách retry:** chọn toàn operation có thể lặp an toàn hoặc một bước có semantics lặp rõ ràng, không chỉ vì phương thức có thể ném exception.
-- **Giao dịch:** chọn đơn vị cập nhật dữ liệu cần commit/rollback đồng bộ, với quy tắc propagation rõ ràng.
+- **Request observation:** boundary from intake to response; note that one request may traverse many helper functions and callbacks.
+- **Business observation:** boundary of a logical operation such as placing an order or approving a document; a method may only initiate a task and thus not represent completion.
+- **Data access counting:** select well-defined operations; avoid emitting an event for every tiny getter.
+- **Access control:** select sensitive entry points and effect-execution boundaries; ensure decisions rely on trusted principal, action, and resource.
+- **Retry policy:** select either an entire safely repeatable operation or a step with clear retry semantics, not merely because a method can throw an exception.
+- **Transactions:** select the unit of data updates requiring atomic commit/rollback, with clear propagation rules.
 
-Một đơn vị nghiệp vụ thường có ranh giới quan sát tốt hơn các phương thức nhỏ như getX(), setY(), hashCode() hoặc toString(). Tuy nhiên, nếu cần instrument một nhóm hàm nhỏ phục vụ profiling chuyên sâu, đó vẫn có thể là quyết định có chủ đích và được kiểm soát hiệu năng.
+A business unit generally provides a better observation boundary than tiny methods like `getX()`, `setY()`, `hashCode()`, or `toString()`. Still, if instrumenting a group of small functions is required for specialized profiling, that can be a deliberate decision with controlled performance overhead.
 
-## 4. Phân tích điểm can thiệp thật sự có sẵn
+## 4. Analyzing the interception points actually available
 
-Mô hình AOP không đồng nhất. Không được xây quy tắc kiến trúc dựa trên giả định rằng mọi lời gọi Java đều có thể bị bắt.
+AOP models are not uniform. Do not build architectural rules on the assumption that every Java call can be intercepted.
 
 ### 4.1. Proxy-based interception
 
-Một proxy nhận lời gọi rồi có thể chạy advice trước khi chuyển tiếp đến target:
+A proxy receives a call and may run advice before forwarding to the target:
 
 ~~~text
 caller ---> proxy [advice] ---> target.method()
-caller -----------------------> target.method()  (đường trực tiếp)
+caller -----------------------> target.method()  (direct path)
 ~~~
 
-Nếu một đối tượng khác giữ tham chiếu tới **target gốc**, nó có thể gọi trực tiếp và không qua proxy. Một số hình thức **self-invocation** trên chính target cũng không quay lại proxy. Cơ chế proxy qua interface, subclass hoặc adapter có giới hạn khác nhau về method có thể can thiệp.
+If another object holds a reference to the **raw target**, it can invoke it directly without going through the proxy. Certain forms of **self-invocation** on the target itself also do not route back through the proxy. Interface proxies, subclass proxies, or adapters have different limits on which methods they can intercept.
 
-### 4.2. Weaving tại điểm thực thi hoặc điểm gọi
+### 4.2. Weaving at execution or call sites
 
-Một cơ chế weaving có thể ghép advice vào bytecode tại những join point đã chọn. Ví dụ, weaving tại **method execution** có thể bao phủ thực thi phương thức được chọn dù đường vào không qua proxy. Nhưng điều đó phụ thuộc mã nào được weave, classloader nào tải lớp, thời điểm weaving và loại join point mà công cụ hỗ trợ.
+A weaving mechanism can inject advice into bytecode at selected join points. For example, weaving at **method execution** can cover executing a selected method even when entry does not go through a proxy. However, that depends on which code is woven, which classloader loads the class, when weaving occurs, and what join point kinds the tool supports.
 
-Phương thức final/private/static, constructor, method handle, native code và code nạp động cần được đánh giá theo **cơ chế cụ thể**. Không thể khẳng định tất cả loại điểm ấy luôn bị bỏ qua hoặc luôn được hỗ trợ trong mọi AOP.
+`final`/`private`/`static` methods, constructors, method handles, native code, and dynamically loaded code must be evaluated according to the **specific mechanism**. One cannot claim all such points are always skipped or always supported across every AOP tool.
 
-### 4.3. Cấu hình và thứ tự cũng thuộc phạm vi
+### 4.3. Configuration and ordering are also part of scope
 
-Một pointcut hợp lệ về cú pháp chưa bảo đảm runtime đã intercept:
+A syntactically valid pointcut does not guarantee runtime interception:
 
-- Có thể không match chữ ký, visibility, kiểu hoặc call site được mong đợi.
-- Có thể chưa đăng ký aspect ở build/deployment đang chạy.
-- Có thể có lớp không được weave, đối tượng được khởi tạo theo đường khác.
-- Có thể advice ngoài cùng trả kết quả mà không gọi proceed(), nên advice bên trong không chạy.
-- Có thể chương trình có đường vào khác tới cùng side effect.
+- It may fail to match the expected signature, visibility, type, or call site.
+- The aspect might not be registered in the running build/deployment.
+- Classes might be unwoven, or objects instantiated via another path.
+- Outer advice might return a result without calling `proceed()`, preventing inner advice from running.
+- The program might have an alternate entry path reaching the same side effect.
 
-**Phải kiểm tra đường gọi ở runtime**, không chỉ nhìn vào việc khai báo aspect.
+**Runtime call paths must be verified**, not just aspect declarations on paper.
 
-## 5. Nơi thường phù hợp để áp dụng AOP
+## 5. Places typically suitable for applying AOP
 
-### 5.1. Entry point có ý nghĩa nghiệp vụ
+### 5.1. Business-meaningful entry points
 
-Các phương thức ở biên một use case, chẳng hạn placeOrder(), approveDocument() hoặc calculateQuote(), thường thích hợp cho tracing, correlation ID, kiểm tra quyền, đo thời lượng và ghi kết quả.
+Methods at the boundary of a use case, such as `placeOrder()`, `approveDocument()`, or `calculateQuote()`, are often suitable for tracing, correlation IDs, permission checks, duration measurement, and outcome recording.
 
-Ưu điểm là có đơn vị quan sát rõ: một lượt operation, outcome và effect liên quan. Nếu một use case bao gồm nhiều bước bất đồng bộ, cần phân biệt lúc phương thức trả handle với lúc tác vụ thật sự hoàn tất.
+The advantage is a clear unit of observation: a single operation execution, its outcome, and related effects. If a use case spans multiple asynchronous steps, distinguish when the method returns a handle from when the task actually finishes.
 
-### 5.2. Ranh giới truy cập tài nguyên
+### 5.2. Resource access boundaries
 
-Có thể dùng aspect để thu thập số liệu truy cập hoặc áp chính sách nhất quán tại các lời gọi tới kho dữ liệu, dịch vụ từ xa, file hoặc hàng đợi. Nhưng phải biết sự kiện được đo là **attempt**, **giao dịch**, **request gửi đi** hay **kết quả đã xác nhận**.
+Aspects can collect access metrics or enforce consistent policies on calls to data stores, remote services, files, or queues. However, you must know whether the measured event is an **attempt**, a **transaction**, an **outbound request**, or a **confirmed result**.
 
-Ví dụ, ghi log “database updated” tại thời điểm phương thức gọi SQL trả về có thể sai nếu transaction chưa commit. Nếu cần khẳng định dữ liệu đã cam kết, phải quan sát mốc commit thực.
+For example, logging "database updated" when a SQL-calling method returns can be wrong if the transaction has not committed yet. If you need to assert committed data, observe the actual commit milestone.
 
-### 5.3. Điểm kiểm soát tập trung có đường đi xác định
+### 5.3. Centralized control points with deterministic paths
 
-AOP hữu ích khi một nhóm hành vi phải dùng chung các chính sách như xác thực ngữ cảnh, logging cấu trúc, chuẩn hóa lỗi hoặc kiểm tra điều kiện kỹ thuật. Điều kiện là tập join point được quản lý chặt và không có đường bypass quan trọng.
+AOP is useful when a group of behaviors must share policies such as context validation, structured logging, error normalization, or technical precondition checks. The condition is that the join point set is tightly governed and has no critical bypass paths.
 
-Với chính sách bảo mật, điểm can thiệp có thể giúp giảm lặp, nhưng **nguồn tin cậy và cưỡng chế quyền** phải tồn tại tại ranh giới phù hợp với tài nguyên, không dựa duy nhất vào sự may mắn rằng lời gọi luôn qua proxy.
+For security policies, interception points can reduce duplication, but **the source of truth and permission enforcement** must exist at boundaries appropriate to the resource, rather than relying solely on luck that calls always pass through a proxy.
 
-### 5.4. Các thao tác có hợp đồng retry/idempotency rõ
+### 5.4. Operations with explicit retry/idempotency contracts
 
-Retry advice phù hợp với một số thao tác đọc không tạo effect, hoặc thao tác ghi được thiết kế idempotent với khóa ổn định và đối soát kết quả. Nếu retry bao cả giao dịch, mỗi attempt thường cần ranh giới transaction mới theo chính sách của resource manager.
+Retry advice fits side-effect-free read operations, or write operations designed to be idempotent with stable keys and outcome reconciliation. If retry wraps transactions, each attempt usually needs a fresh transaction boundary per the resource manager's policy.
 
-Phải xác định lỗi nào retryable, số attempts, backoff, deadline, cancellation, trạng thái commit chưa chắc chắn và mọi effect ngoài transaction.
+You must specify which errors are retryable, attempt counts, backoff, deadlines, cancellation, uncertain commit states, and any effects outside the transaction.
 
-## 6. Những vùng phải loại trừ khỏi một số loại advice
+## 6. Areas that must be excluded from specific advice types
 
-Bảng dưới đây là **ma trận theo loại chính sách**; “loại trừ” không có nghĩa cấm mọi hình thức quan sát trong mọi hoàn cảnh.
+The table below is a **policy-specific matrix**; "exclude" does not mean forbidding all forms of observation under all circumstances.
 
-| Vùng/hoạt động | Advice rủi ro | Vì sao phải loại trừ hoặc xem xét cực kỳ cẩn thận? | Thay thế hoặc điều kiện cho phép |
+| Area / Activity | Risky Advice | Why Exclude or Inspect Very Carefully? | Alternative or Permitted Condition |
 | --- | --- | --- | --- |
-| Chính logger, exporter, metric registry hoặc hàm publish telemetry của aspect | Log/tracing/metrics quá rộng | Advice gọi logger; logger lại match pointcut; gây vòng đệ quy, tràn stack hoặc khuếch đại event | Loại trừ hạ tầng observability, dùng guard chống reentrancy và kiểm thử |
-| Hàm mà advice dùng để lấy quyền hoặc truy vấn policy | Authorization advice cùng đường | Guard cần policy evaluator; evaluator lại bị cùng guard chặn, có thể đệ quy hoặc bế tắc | Tách trusted policy engine khỏi pointcut hoặc định nghĩa chain rõ |
-| Bộ tạo proxy, weaving, classloader, bootstrap lõi | Advice tổng quát | Hạ tầng cần hoạt động để advice tồn tại; instrumentation không kiểm soát có thể gây lỗi khởi tạo | Giới hạn rõ tập lớp hỗ trợ, kiểm tra vòng phụ thuộc và initialization |
-| equals/hashCode/toString hoặc getter rất nhỏ | Retry, transaction, logging tần suất cao | Có thể được gọi vô số lần từ collection/logging; tăng overhead, recursion và làm đổi contract | Chỉ instrument có chủ đích khi có nhu cầu profiling/diagnostics cụ thể |
-| Hàm gửi tiền, thanh toán, email hoặc phát event chưa chống trùng | Retry | Mỗi proceed() có thể lặp effect không rollback được | Chỉ retry sau khi có idempotency/deduplication và hiểu failure semantics |
-| Method trả future/publisher nhưng advice chỉ bắt return đồng bộ | Transaction, timeout, recorder cuối | Return handle không đồng nghĩa hoàn thành logic; commit/ghi success có thể quá sớm | Dùng cơ chế theo dõi completion và lifecycle tài nguyên tương ứng |
-| Hàm dọn dẹp, rollback, close tài nguyên | Retry hoặc observer gây throw | Lặp cleanup có thể không an toàn; lỗi mới có thể che lỗi gốc | Cơ chế cleanup chuyên trách, exception policy rõ |
-| Phần cập nhật trạng thái bất biến nghiệp vụ | Advice biến đổi kết quả hoặc skip | Có thể bỏ qua validation/authorization và invariant cốt lõi | Đưa bất biến bắt buộc vào domain/resource boundary đáng tin |
-| API có dữ liệu nhạy cảm | Logging đầu vào/đầu ra tự động | Có thể lộ token, thông tin cá nhân hoặc payload mật | Chỉ ghi trường allowlisted; redaction theo hợp đồng |
-| Code nền chạy trước lúc cấu hình context sẵn sàng | Context/authorization phụ thuộc ThreadLocal | Thiếu principal hoặc mang context cũ | Khởi tạo scope đúng, xác định service principal rõ ràng |
-| Thread pool, scheduler, callback/worker chung | Advice giữ state mutable/thread-bound | Có thể rò context giữa các request hoặc giải phóng tài nguyên sai thời điểm | Snapshot bất biến, bind/restore per-task, instrument đúng nơi execute |
-| Native/external code không thuộc tập join point | Policy dựa hoàn toàn vào interception | Chính sách có thể không chạy | Dùng guard ở API/tài nguyên đáng tin hoặc adapter kiểm soát đường vào |
+| The aspect's own logger, exporter, metric registry, or telemetry publisher | Overly broad log/tracing/metrics | Advice calls logger; logger matches pointcut; causes recursion, stack overflow, or event amplification | Exclude observability infrastructure, use reentrancy guards, and test |
+| Functions used by advice to fetch permissions or query policy | Same-path authorization advice | Guard needs policy evaluator; evaluator gets blocked by same guard, risking recursion or deadlock | Separate trusted policy engine from pointcut or define explicit chain |
+| Proxy builders, weaving, classloaders, core bootstrap | General-purpose advice | Infrastructure must work for advice to exist; uncontrolled instrumentation can break initialization | Clearly bound helper classes, check dependency cycles and initialization |
+| `equals`/`hashCode`/`toString` or tiny getters | High-frequency retry, transaction, logging | Can be called millions of times by collections/logging; adds overhead, recursion, and alters contracts | Instrument deliberately only for specific profiling/diagnostic needs |
+| Functions sending money, payments, emails, or emitting events without dedup | Retry | Each `proceed()` can repeat non-rollbackable effects | Retry only after idempotency/deduplication and failure semantics are established |
+| Methods returning future/publisher when advice only catches sync return | Transaction, timeout, final recorder | Returning handle does not mean logical completion; commit/success recording may happen too early | Use completion tracking and matching resource lifecycle |
+| Cleanup, rollback, resource close functions | Retry or throwing observers | Repeating cleanup may be unsafe; new errors can mask original error | Dedicated cleanup mechanism, explicit exception policy |
+| Code updating core business invariants | Advice transforming results or skipping | May skip validation/authorization and core invariants | Place mandatory invariants at trusted domain/resource boundaries |
+| APIs carrying sensitive data | Automatic input/output logging | May leak tokens, PII, or confidential payloads | Log allowlisted fields only; redact per contract |
+| Background code running before context setup is ready | `ThreadLocal`-dependent context/authorization | Missing principal or stale context | Initialize scope properly, specify explicit service principal |
+| Shared thread pools, schedulers, callbacks/workers | Advice holding mutable/thread-bound state | Can leak context across requests or release resources at wrong time | Immutable snapshot, bind/restore per task, instrument at execution point |
+| Native/external code outside join point set | Policy relying solely on interception | Policy may never execute | Place guards at trusted APIs/resources or entry-controlling adapters |
 
-Một quy tắc có tính **bắt buộc** đối với kiến trúc là: *không được để những hành vi nhạy cảm dựa hoàn toàn vào một interceptor mà đường thực thi có thể bỏ qua*. Điều này khác với việc cấm tuyệt đối mọi advice tại chính hành vi đó.
+An **architecturally mandatory** rule is: *never make sensitive behavior depend solely on an interceptor that execution paths can bypass*. This differs from banning all advice on that behavior outright.
 
-## 7. Chống đệ quy và vòng phụ thuộc của instrumentation
+## 7. Preventing instrumentation recursion and dependency cycles
 
-Một lỗi điển hình:
+A classic bug:
 
 ~~~text
 around anyMethod():
@@ -142,7 +142,7 @@ around anyMethod():
     log("exit")
 ~~~
 
-Nếu chính log() match pointcut “anyMethod”, chuỗi có thể trở thành:
+If `log()` itself matches the "anyMethod" pointcut, the chain can become:
 
 ~~~text
 advice for business()
@@ -153,11 +153,11 @@ advice for business()
                   ...
 ~~~
 
-Hậu quả có thể là StackOverflowError, treo ứng dụng, log storm hoặc tiêu thụ tài nguyên lớn. Tương tự nếu metric collector, exporter, tracer, cache hay authorization evaluator nằm trong cùng tập điểm bị instrument.
+Consequences include `StackOverflowError`, application hangs, log storms, or massive resource consumption. The same applies if a metric collector, exporter, tracer, cache, or authorization evaluator falls inside the instrumented point set.
 
-### 7.1. Ưu tiên loại trừ tường minh
+### 7.1. Prefer explicit exclusions
 
-Thiết kế pointcut có danh sách ALLOW theo hành vi đích cùng danh sách DENY đối với hạ tầng:
+Design pointcuts with an ALLOW condition for target behaviors paired with a DENY condition for infrastructure:
 
 ~~~text
 selectedJoinPoints =
@@ -167,128 +167,128 @@ selectedJoinPoints =
     AND NOT instrumentationBootstrap
 ~~~
 
-Đây là **biểu thức khái niệm**, không phải cú pháp cụ thể. Tên các khối cần được ánh xạ thành pointcut của mô hình AOP được chọn.
+This is a **conceptual expression**, not concrete syntax. Block names must be mapped to the pointcut syntax of the chosen AOP model.
 
-### 7.2. Reentrancy guard chỉ là lớp dự phòng
+### 7.2. Reentrancy guards are only a fallback layer
 
-Có thể dùng cờ theo scope để tránh advice xử lý lặp trên chính thread hoặc chuỗi gọi mà nó tạo ra. Nhưng guard phải có finally để khôi phục trạng thái. Guard dựa trên ThreadLocal không tự bảo vệ callback trên thread khác; một số hệ thống cần context propagation riêng.
+A scope-based flag can prevent advice from processing repeatedly on the same thread or call chain it spawned. However, the guard must use `finally` to restore state. A `ThreadLocal`-based guard does not automatically protect callbacks on other threads; some systems need dedicated context propagation.
 
-Một guard chống reentrancy có thể vô tình che event hợp lệ ở lời gọi lồng nhau. Vì vậy cần phân biệt **đệ quy không chủ đích của instrumentation** với **lời gọi nghiệp vụ lồng nhau hợp lệ**. Ưu tiên thiết kế pointcut đúng rồi dùng guard như một biện pháp phòng vệ bổ sung.
+A reentrancy guard can also accidentally suppress valid events in nested business calls. Therefore, distinguish **unintended instrumentation recursion** from **valid nested business calls**. Prefer getting the pointcut design right, then use a guard as an additional defense.
 
-### 7.3. Tách luồng dữ liệu quan sát
+### 7.3. Isolate the observation data stream
 
-Nếu mọi lần ghi metric đi ngược qua cùng pipeline được instrument, hệ thống có thể tự khuếch đại. Cần thiết kế telemetry path có phạm vi riêng, cơ chế giới hạn tải và chính sách xử lý lỗi observer. Dữ liệu quan sát không nên phụ thuộc vào chính dữ liệu quan sát đến mức tạo vòng không có điểm dừng.
+If every metric write flows back through the same instrumented pipeline, the system can self-amplify. Design a dedicated telemetry path with bounded scope, load shedding, and an observer error-handling policy. Observability data must not depend on observability data in an unbounded loop.
 
-## 8. Giữ nguyên hợp đồng của những phương thức không cho phép thay đổi
+## 8. Preserving contracts of methods that must not be altered
 
-Một số method có hợp đồng rất nhạy cảm về tính thuần, tính quyết định hoặc không có side effect. Ví dụ:
+Some methods have very strict contracts regarding purity, determinism, or absence of side effects. Examples:
 
-- equals() phải thể hiện quan hệ tương đương thích hợp, nhất quán với hashCode().
-- hashCode() nên ổn định khi trạng thái dùng để tính hash không đổi.
-- toString() có thể được gọi từ công cụ log; lời gọi này không nên tạo effect nghiệp vụ nguy hiểm.
-- Các getter hoặc phép toán số học thuần có thể được dùng trong thuật toán có giả định chặt về độ trễ và lỗi.
+- `equals()` must represent a proper equivalence relation consistent with `hashCode()`.
+- `hashCode()` should remain stable while hash-relevant state does not change.
+- `toString()` may be called by logging tools; this call must not trigger dangerous business effects.
+- Getters or pure arithmetic operations may be used in algorithms with tight latency and failure assumptions.
 
-Một advice chỉ đo thời lượng một cách an toàn có thể chấp nhận được trong profiling, nhưng advice **retry**, **cache có biến đổi dữ liệu**, **ghi effect bắt buộc**, **thay thế giá trị** hoặc **ném lỗi mới** có thể phá hợp đồng phương thức.
+Advice that safely measures duration may be acceptable during profiling, whereas advice that **retries**, **caches with data mutation**, **writes mandatory effects**, **substitutes return values**, or **throws new exceptions** can break the method contract.
 
-Không có nghĩa tất cả những method này tuyệt đối không bao giờ được instrument: một profiler có thể cần chúng. Nhưng chính sách can thiệp phải được chứng minh không làm mất các bất biến về ý nghĩa, hiệu năng và tài nguyên của chúng.
+This does not mean these methods can never be instrumented: a profiler may need them. However, the interception policy must be proven not to violate their semantic, performance, and resource invariants.
 
-### 8.1. Không dùng AOP để “vá” bất biến lõi một cách vô hình
+### 8.1. Do not use AOP to invisibly "patch" core invariants
 
-Ví dụ một thao tác chuyển tiền phải bảo đảm số dư đủ, tài khoản hợp lệ và hạn mức không bị vượt. Nếu chỉ đặt kiểm tra trong advice, một đường gọi không qua proxy/weaving có thể bỏ qua tất cả.
+For example, a money transfer operation must ensure sufficient balance, valid accounts, and limit compliance. If checks live only inside advice, a call path bypassing proxies/weaving can skip all of them.
 
-Bất biến nghiệp vụ cần được bảo vệ ở ranh giới thực hiện effect hoặc trong giao dịch/resource layer thích hợp. AOP có thể bổ sung đo lường, trace và tái sử dụng một số kiểm tra, nhưng không được biến nó thành điểm thất bại đơn duy nhất cho tính đúng đắn cốt lõi.
+Business invariants belong at the boundary where effects occur or in the appropriate transaction/resource layer. AOP can add telemetry, tracing, and reuse certain checks, but must never become a single point of failure for core correctness.
 
-## 9. Loại advice quyết định mức can thiệp được phép
+## 9. Advice kind determines the permitted level of intervention
 
 ### 9.1. Before advice
 
-Before advice thường làm việc **trước** hành vi đích: kiểm tra tham số kỹ thuật, ghi sự kiện bắt đầu hoặc quyết định từ chối nếu chính sách cho phép. Rủi ro là side effect của before advice có thể xảy ra ngay cả khi hành vi đích thất bại hoặc bị từ chối ở lớp trong.
+Before advice typically executes **before** the target behavior: checking technical parameters, recording start events, or denying access when policy permits. The risk is that side effects of before advice may occur even if the target fails or is rejected by an inner layer.
 
 ### 9.2. After returning advice
 
-Thấy một lượt thực thi trả về bình thường; không tự có nghĩa nghiệp vụ đã commit hoặc future đã hoàn tất. Nếu cần đo “operation success”, phải xác định mốc completion thực tế.
+Observes normal return of an execution; does not automatically mean business work committed or a future completed. If you need to measure "operation success", identify the actual completion milestone.
 
 ### 9.3. After throwing advice
 
-Có thể thấy ngoại lệ được ném đồng bộ từ join point theo ngữ nghĩa mô hình. Không tự thấy lỗi được gửi qua CompletionStage, callback hoặc terminal signal về sau.
+Observes exceptions thrown synchronously from the join point per model semantics. Does not automatically observe errors delivered later via `CompletionStage`, callbacks, or terminal signals.
 
 ### 9.4. After/finally advice
 
-Phù hợp dọn scope ngắn hạn nếu nó bao quanh đúng lifecycle. Nhưng “finally của lời gọi tạo future” có thể chạy khi công việc nền vẫn tiếp tục. Không đóng tài nguyên mà worker còn sử dụng chỉ vì phương thức tạo future đã return.
+Suitable for cleaning up short-lived scopes if it wraps the proper lifecycle. However, the "finally of a future-creating call" can run while background work continues. Do not close resources still used by a worker merely because the future-creating method returned.
 
 ### 9.5. Around advice
 
-Có quyền lực lớn nhất: có thể không gọi proceed(), gọi một lần, gọi nhiều lần, thay exception, thay giá trị trả về hoặc thay đổi thời điểm thực thi. Đây là nơi cần kiểm soát nghiêm nhất.
+Has the greatest power: it can skip `proceed()`, call it once, call it multiple times, replace exceptions, alter return values, or shift execution timing. This requires the strictest control.
 
-Đối với các operation không được phép retry hoặc skip, hợp đồng của around advice phải được quy định rõ như:
+For operations that must not be retried or skipped, the around advice contract must be explicitly specified as:
 
 ~~~text
-- proceed() đúng một lần
-- không thay đổi danh tính/cấu trúc giá trị trả về
-- không nuốt ngoại lệ của target
-- observer failure không thay outcome của nghiệp vụ
-- không kéo dài hoặc đóng sai lifecycle tài nguyên
+- proceed() called exactly once
+- return value identity/structure unchanged
+- target exceptions not swallowed
+- observer failures do not alter business outcome
+- resource lifecycle not extended or closed prematurely
 ~~~
 
-Nếu có chính sách chủ đích cho phép khác đi, như cache/fallback/retry, phải chứng minh điều kiện tương ứng và ghi rõ trong thiết kế.
+If an intentional policy permits otherwise—such as caching, fallback, or retry—the governing conditions must be proven and documented in the design.
 
-## 10. Tương tác giữa nhiều aspect: nơi được can thiệp thay đổi theo thứ tự
+## 10. Interaction among multiple aspects: interception boundaries shift with order
 
-Các advice có thể lồng nhau:
+Advice layers can nest:
 
 ~~~text
 Outer(Middle(Inner(operation)))
 ~~~
 
-Lớp ngoài đi vào trước và ra sau. Nếu một advice ngoài **không gọi proceed()**, toàn bộ advice phía trong có thể bị bỏ qua. Vì vậy, bảng pointcut đúng vẫn có thể không đủ nếu thứ tự áp dụng không phù hợp.
+The outer layer enters first and exits last. If an outer advice **does not call `proceed()`**, all inner advice layers may be skipped. Thus, a correct pointcut table can still be insufficient if application order is wrong.
 
-### 10.1. Kiểm tra quyền và cache
+### 10.1. Authorization and cache
 
 ~~~text
 Cache(Authorization(readPrivateData))
 ~~~
 
-Khi cache hit, Cache có thể trả dữ liệu mà không chạy Authorization bên trong. Với dữ liệu riêng tư, đây là vùng phải review nghiêm ngặt. Cần đảm bảo guard bao phủ cả cache hit/miss, cache key gắn đúng context, và mọi tài nguyên được bảo vệ ở ranh giới tin cậy.
+On a cache hit, `Cache` may return data without executing `Authorization` inside. For private data, this area requires strict review. Ensure guards cover both cache hits and misses, cache keys bind proper context, and every resource is protected at a trusted boundary.
 
-### 10.2. Retry và giao dịch
+### 10.2. Retry and transaction
 
 ~~~text
 Retry(Transaction(operation))
 ~~~
 
-Nếu Transaction thực sự tạo giao dịch mới mỗi lần proceed(), mỗi attempt có scope commit/rollback riêng.
+If `Transaction` actually starts a new transaction on each `proceed()`, each attempt gets its own commit/rollback scope.
 
 ~~~text
 Transaction(Retry(operation))
 ~~~
 
-Mọi attempt có thể nằm trong cùng transaction; sau lỗi đầu, transaction có thể trở thành rollback-only hoặc aborted. Đặc biệt không nên để backoff dài làm giữ lock trong transaction mà không có chủ ý.
+All attempts may share the same transaction; after the first failure, the transaction may become rollback-only or aborted. In particular, never let long backoff waits unintentionally hold locks inside a transaction.
 
-Một pointcut retry đúng **không được mặc nhiên áp vào mọi method ghi dữ liệu**. Nó phải đi cùng idempotency và trạng thái commit.
+A proper retry pointcut **must not blindly match every data-writing method**. It must be paired with idempotency and commit-state semantics.
 
-### 10.3. Recorder và lỗi telemetry
+### 10.3. Recorder and telemetry failures
 
 ~~~text
 Retry(RecordAttempt(Transaction(operation)))
 ~~~
 
-Nếu RecordAttempt ném lỗi sau khi transaction đã commit, Retry có thể vô tình chạy lại nghiệp vụ chỉ vì recorder gặp sự cố. Với log/metric best effort, cần cô lập lỗi observer. Nếu recorder bắt buộc, phải định nghĩa một chính sách lỗi và transactional consistency riêng.
+If `RecordAttempt` throws after the transaction has committed, `Retry` could inadvertently re-run the business operation simply because the recorder failed. For best-effort logs/metrics, isolate observer errors. If the recorder is mandatory, define a separate failure policy and transactional consistency model.
 
-### 10.4. Fallback và kiểm tra quyền
+### 10.4. Fallback and authorization
 
 ~~~text
 Fallback(Authorization(operation))
 ~~~
 
-Nếu Fallback bắt luôn lỗi từ chối quyền và tạo một đường chạy thay thế có tác dụng phụ, nó có thể làm vô hiệu hóa chính sách. Fallback cần phân loại exception, không tự áp cho authorization errors.
+If `Fallback` catches authorization denials and executes an alternate path with side effects, it can neutralize the security policy. Fallback must classify exceptions and must not apply blindly to authorization errors.
 
-## 11. Một ví dụ Java 17+: can thiệp có chọn lọc và loại trừ telemetry
+## 11. Java 17+ example: selective interception and telemetry exclusion
 
-Ví dụ dùng Java Dynamic Proxy để **mô phỏng một interceptor áp dụng có chủ đích**. Chỉ phương thức được gắn annotation @Observed trên interface mới được advice quan sát. Hai phương thức health() và emitMetric() không thuộc pointcut; đặc biệt emitMetric() phải được loại khỏi advice ghi metric để tránh instrumentation tự gọi lại chính nó.
+This example uses a Java Dynamic Proxy to **simulate an intentionally applied interceptor**. Only methods annotated with `@Observed` on the interface are observed by the advice. Both `health()` and `emitMetric()` are outside the pointcut; in particular, `emitMetric()` must be excluded from metric-recording advice to prevent instrumentation from recursively calling itself.
 
-Đây là ví dụ về **phạm vi interception**, không phải lời khuyên biến annotation thành quy tắc bảo mật tự động hay một ví dụ bytecode weaving tổng quát.
+This demonstrates **interception scope**, not advice to turn annotations into automatic security rules or a general bytecode weaving example.
 
-Tạo file **SelectiveAspectDemo.java**:
+Create file **SelectiveAspectDemo.java**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -358,12 +358,12 @@ public final class SelectiveAspectDemo {
                                 target, method, arguments);
                         System.out.println("advice after execute");
 
-                        // emitMetric KHÔNG thuộc tập method được quan sát.
-                        // Gọi trực tiếp target giúp demo tránh vòng proxy.
+                        // emitMetric is NOT in the observed method set.
+                        // Calling target directly avoids the proxy loop in this demo.
                         try {
                             target.emitMetric("execute.success");
                         } catch (RuntimeException ignored) {
-                            // Telemetry best effort trong demo.
+                            // Best-effort telemetry in demo.
                         }
                         return result;
                     } catch (Throwable error) {
@@ -379,14 +379,14 @@ public final class SelectiveAspectDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac SelectiveAspectDemo.java
 java SelectiveAspectDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 advice before execute
@@ -399,23 +399,23 @@ health=UP
 metric manual
 ~~~
 
-Phân tích:
+Analysis:
 
-1. execute() có @Observed trong interface; InvocationHandler chạy advice, sau đó chuyển lời gọi tới target.
-2. health() không match, vì vậy không có dòng “advice before/after” cho lời gọi health.
-3. emitMetric() cũng không match. Dòng “metric manual” được in mà không kích hoạt advice.
-4. Advice có thể phát metric mà không tự lặp vô hạn qua chính pointcut của nó.
-5. Demo giữ nguyên giá trị trả về “done-A” và chỉ quan sát, không retry, không cache, không thay đổi kết quả.
+1. `execute()` carries `@Observed` on the interface; the `InvocationHandler` runs advice and forwards the call to the target.
+2. `health()` does not match, so no "advice before/after" lines appear for the `health` call.
+3. `emitMetric()` also does not match. The line `metric manual` prints without triggering advice.
+4. The advice can emit metrics without infinitely recursing through its own pointcut.
+5. The demo preserves the return value `"done-A"` and only observes—no retry, no caching, no result mutation.
 
-**Giới hạn:** Java Dynamic Proxy của ví dụ là một dạng interception qua interface; lời gọi trực tiếp target không đi qua proxy. Trong production, không nên tùy tiện truy cập target thô ở các đường nghiệp vụ nhạy cảm. Ví dụ gọi target.emitMetric() trực tiếp để minh họa vùng telemetry được cô lập, không phải mẫu cho phép bỏ kiểm soát quyền.
+**Limitation:** the Java Dynamic Proxy in this example is interface-based interception; direct calls to the raw target bypass the proxy. In production, raw targets should not be freely exposed on sensitive business paths. Calling `target.emitMetric()` directly illustrates isolating the telemetry zone, not a pattern for bypassing access control.
 
-Ví dụ cũng cố ý chỉ in log/metric đơn giản. Một hệ thống đo lường thật cần thêm giới hạn dữ liệu, quản lý lỗi ghi log, xử lý cạnh tranh, context và thiết kế quan sát bất đồng bộ.
+The example also intentionally prints simple logs/metrics. A real telemetry system requires data limits, log failure handling, concurrency handling, context, and asynchronous observation design.
 
-## 12. Xác định vùng cấm bằng chính sách pointcut
+## 12. Defining forbidden zones via pointcut policies
 
-Một pointcut nên có **điều kiện dương** xác định công việc cần bao phủ và **điều kiện âm** dành cho các phần đã biết phải loại.
+A pointcut should combine **positive conditions** identifying work to cover and **negative conditions** for parts known to require exclusion.
 
-Mẫu giả mã độc lập công cụ:
+Tool-independent pseudocode pattern:
 
 ~~~text
 observedBusinessOperation(joinPoint) =
@@ -426,7 +426,7 @@ observedBusinessOperation(joinPoint) =
     AND NOT isExplicitlyExcluded(joinPoint)
 ~~~
 
-Tùy loại advice, còn có điều kiện:
+Depending on the advice kind, additional conditions apply:
 
 ~~~text
 retryableOperation(joinPoint) =
@@ -443,122 +443,122 @@ authorizationBoundary(joinPoint) =
     AND canDenyBeforeSensitiveEffect(joinPoint)
 ~~~
 
-Các biểu thức trên chỉ trình bày **ý tưởng policy**, không thay thế việc xác minh ngữ nghĩa pointcut trong công cụ đang dùng. Đặc biệt, điều kiện “has safe effect contract” không phải điều mà một engine AOP bất kỳ tự nhận biết được; nó phải được chứng minh từ thiết kế và kiểm thử.
+These expressions express **policy intent**, not a substitute for verifying pointcut semantics in the tool being used. In particular, "has safe effect contract" is not something any AOP engine can automatically detect; it must be proven through design and testing.
 
-### 12.1. Allowlist và denylist
+### 12.1. Allowlist and denylist
 
-**Allowlist** là danh sách ranh giới được phê duyệt: tên operation, annotation có nghĩa rõ ràng, package/module ổn định hoặc tập signature đã kiểm toán.
+An **Allowlist** lists approved boundaries: operation names, unambiguous annotations, stable packages/modules, or audited signature sets.
 
-**Denylist** loại trừ các vùng nguy hiểm: instrumenter, exporter, phương thức lifecycle và những loại thao tác mà advice tương ứng không được đụng tới.
+A **Denylist** excludes dangerous regions: instrumenters, exporters, lifecycle methods, and operation kinds that the corresponding advice must not touch.
 
-Hai lớp nên bổ trợ nhau: allowlist thu hẹp phạm vi theo mục đích; denylist phòng ngừa các vùng chắc chắn không an toàn. Chỉ dựa vào denylist trên pointcut “mọi method” dễ bỏ sót những thành phần mới chưa biết; chỉ dựa vào allowlist nhưng không xác minh proxy/weaving có thể bỏ qua những đường cần được bảo vệ.
+Both layers should complement each other: the allowlist narrows scope by intent; the denylist guards against regions known to be unsafe. Relying solely on a denylist over an "all methods" pointcut easily misses unknown new components; relying solely on an allowlist without verifying proxies/weaving can miss paths that need protection.
 
-### 12.2. Quyền thay đổi danh sách áp dụng
+### 12.2. Authority to modify the application list
 
-Với aspect có thể làm thay đổi hành vi (authorization, retry, transaction, fallback), việc thêm một method vào allowlist không phải thay đổi trang trí. Cần review:
+For aspects capable of altering behavior (authorization, retry, transaction, fallback), adding a method to an allowlist is not a cosmetic change. Review must cover:
 
-- Effect và mức độ nhạy cảm.
-- Phạm vi transaction và async.
-- Loại lỗi, giá trị trả về.
-- Rủi ro lặp, skip hoặc can thiệp sai lifecycle.
-- Test chứng minh pointcut match đúng method và không match vùng cấm.
+- Side effects and sensitivity level.
+- Transaction and async scope.
+- Error types and return values.
+- Risks of repetition, skipping, or mismanaging lifecycle.
+- Tests proving the pointcut matches the right method and excludes forbidden zones.
 
-Tài liệu kiến trúc nên chỉ rõ **owner của policy** và cách đánh giá thay đổi đó.
+Architecture documentation should identify the **policy owner** and how such changes are evaluated.
 
-## 13. Bảo mật: nơi không được chỉ dựa vào advice
+## 13. Security: where you must not rely on advice alone
 
-Với ranh giới truy cập nhạy cảm, câu “tuyệt đối không được can thiệp” có hai nghĩa khác nhau:
+For sensitive access boundaries, "strictly forbidden to intervene" has two distinct meanings:
 
-1. **Không được đưa vào một advice nguy hiểm**, như retry không idempotent hoặc log payload bí mật.
-2. **Không được để một thao tác nhạy cảm chỉ phụ thuộc vào advice để cưỡng chế quyền**, khi có khả năng đường gọi bỏ qua interceptor.
+1. **Do not inject dangerous advice**, such as non-idempotent retries or logging confidential payloads.
+2. **Do not make a sensitive operation depend solely on advice for permission enforcement** when call paths can bypass the interceptor.
 
-Một phép kiểm tra quyền đáng tin cậy cần thông tin về **principal**, **action**, **resource** và **ngữ cảnh** đã được xác minh. Nếu một worker, job, callback hoặc caller khác có thể gọi thẳng target, việc kiểm tra ở proxy bên ngoài không đủ.
+A trustworthy permission check requires verified **principal**, **action**, **resource**, and **context**. If a worker, job, callback, or another caller can invoke the target directly, checking only at an outer proxy is insufficient.
 
-Những điểm cần xét:
+Points to examine:
 
-- Self-invocation không qua proxy trong một số mô hình.
-- Caller giữ target gốc hoặc tự tạo object không có interceptor.
-- Pointcut chỉ match interface nhưng đường gọi thực tế dùng method ngoài interface.
-- Method không có khả năng override dưới cơ chế subclass proxy.
-- Code không được weave hoặc không được instrument tại thời điểm chạy.
-- Cache hoặc fallback trả kết quả trước khi guard bên trong có cơ hội chạy.
-- Background worker chạy với context thiếu danh tính hoặc dùng principal đã lỗi thời.
+- Self-invocation bypassing proxies in certain models.
+- Callers holding raw targets or instantiating objects without interceptors.
+- Pointcuts matching only interfaces when real call paths invoke non-interface methods.
+- Non-overridable methods under subclass-proxy mechanisms.
+- Code left unwoven or uninstrumented at runtime.
+- Caches or fallbacks returning results before an inner guard has a chance to run.
+- Background workers running without identity context or using stale principals.
 
-Không thể tuyên bố một hệ thống an toàn chỉ vì “annotation đã có”. Hãy kiểm tra điều kiện quyền tại ranh giới có khả năng ngăn **effect thực sự**, bổ sung kiểm soát ở tài nguyên khi thích hợp, và kiểm thử các đường vào khác nhau.
+You cannot declare a system secure merely because "the annotation is there." Check permissions at boundaries capable of preventing **actual side effects**, add resource-level controls where appropriate, and test all entry paths.
 
-### Dữ liệu nhạy cảm và log
+### Sensitive data and logging
 
-Một advice ghi đối số/tất cả giá trị trả về có thể thu thập mật khẩu, secret, token, dữ liệu sức khỏe, thông tin thanh toán hoặc dữ liệu cá nhân. Do vậy cần policy dữ liệu tách khỏi pointcut:
+Advice logging arguments or all return values can capture passwords, secrets, tokens, health data, payment details, or personal data. Hence a data policy separate from the pointcut is needed:
 
-- Chỉ ghi trường được phép bằng allowlist.
-- Loại bỏ hoặc che thông tin nhạy cảm theo hợp đồng.
-- Hạn chế kích thước, retention và phạm vi chia sẻ.
-- Kiểm tra lỗi format/toString có thể tiết lộ dữ liệu hoặc sinh effect.
-- Không ghi mặc định toàn bộ payload chỉ vì aspect có thể lấy nó.
+- Log only allowlisted fields.
+- Strip or mask sensitive data per contract.
+- Limit payload size, retention, and sharing scope.
+- Check whether formatting/`toString()` can leak data or trigger side effects.
+- Do not log full payloads by default simply because the aspect has access to them.
 
-## 14. Ngữ cảnh, thread và bất đồng bộ quyết định nơi kết thúc advice
+## 14. Context, threads, and asynchrony determine where advice ends
 
-Khi method trả về một Future hoặc CompletionStage, around advice thường hoàn tất lượt **gọi phương thức** khi nhận handle. Tác vụ logic có thể kết thúc trên thread khác muộn hơn.
+When a method returns a `Future` or `CompletionStage`, around advice typically finishes the **method invocation** when receiving the handle. The logical task may finish later on another thread.
 
 ~~~text
 t0 advice before
-t1 method tạo future
-t2 method trả future
+t1 method creates future
+t2 method returns future
 t3 advice after return
 ...
 t4 future complete/fail/cancel
 ~~~
 
-Nếu mục tiêu là đo thời gian **invocation**, t0–t3 có thể đúng. Nếu mục tiêu là đo **operation end-to-end**, việc ghi success tại t3 là quá sớm.
+If the goal is measuring **invocation** duration, `t0–t3` may be accurate. If the goal is measuring **end-to-end operation** duration, recording success at `t3` is premature.
 
-Một số rủi ro:
+Common risks:
 
-- Transaction bị đóng trong finally ở t3 nhưng worker còn đang dùng tài nguyên đó.
-- ThreadLocal chứa correlation/principal bị xóa trước khi task capture context.
-- Không khôi phục ThreadLocal ở worker sau callback khiến tác vụ sau dùng context cũ.
-- Timeout chỉ dừng chờ, nhưng task vẫn đang chạy và có thể tạo effect.
-- Publisher có nhiều subscription; mỗi subscription có ranh giới khác nhau, không có một completion duy nhất cho mọi người dùng.
+- Closing the transaction in `finally` at `t3` while a worker is still using that resource.
+- Clearing `ThreadLocal` holding correlation/principal before the task captures context.
+- Failing to restore `ThreadLocal` on the worker after a callback, causing subsequent tasks to use stale context.
+- A timeout only stops waiting while the task keeps running and producing effects.
+- A `Publisher` may have multiple subscriptions; each subscription has a different boundary, with no single completion for all consumers.
 
-**Quyết định áp dụng:** instrument ở đúng ranh giới thực thi phù hợp (ví dụ nơi worker thực sự chạy) hoặc theo dõi completion qua hợp đồng async của API. Không kéo dài thread-bound resource tùy ý qua callback chỉ để làm cho một advice “bao đủ” thao tác.
+**Application decision:** instrument at the appropriate execution boundary (e.g., where the worker actually runs) or observe completion via the API's async contract. Do not arbitrarily extend thread-bound resources across callbacks merely to make one advice "cover" the whole operation.
 
-## 15. Tác dụng phụ, retry và transaction: vùng không được phép lặp mù
+## 15. Side effects, retries, and transactions: zones forbidden from blind repetition
 
-Nếu advice retry có quyền gọi proceed() nhiều lần, mọi effect trong phạm vi ấy phải được kiểm tra:
+If retry advice has authority to invoke `proceed()` multiple times, every side effect inside its scope must be audited:
 
-| Tác dụng phụ | Nếu proceed() chạy nhiều lần | Ranh giới an toàn cần có |
+| Side Effect | If `proceed()` Runs Multiple Times | Required Safe Boundary |
 | --- | --- | --- |
-| Đọc dữ liệu thuần | Chủ yếu tăng tải, có thể đọc phiên bản khác | Deadline, retry budget, consistency phù hợp |
-| Ghi bản ghi database | Có thể tạo bản ghi trùng, tăng counter nhiều lần | Transaction và idempotency/unique key |
-| Chuyển tiền | Có thể thu/chuyển nhiều lần | Idempotency key bền, reconciliation |
-| Gửi email | Có thể gửi nhiều bản | Outbox, event ID, deduplication |
-| Công bố message | Có thể phát trùng hoặc sai thứ tự | Outbox/consumer idempotency, sequencing |
-| Tạo audit event | Có thể đếm trùng hoặc mất bản ghi | Cấp độ audit rõ, độ bền và khóa chống trùng |
-| Cleanup/compensation | Có thể hoàn tác hai lần hoặc phá trạng thái | Hợp đồng idempotent riêng, chính sách lỗi cụ thể |
+| Pure data read | Mostly extra load, may read different version | Deadline, retry budget, suitable consistency |
+| Database record write | May create duplicate rows, increment counters multiple times | Transaction and idempotency/unique key |
+| Money transfer | May charge/transfer multiple times | Durable idempotency key, reconciliation |
+| Send email | May send multiple copies | Outbox, event ID, deduplication |
+| Publish message | May publish duplicates or out of order | Outbox/consumer idempotency, sequencing |
+| Create audit event | May double-count or lose records | Clear audit level, durability, dedup key |
+| Cleanup/compensation | May undo twice or corrupt state | Dedicated idempotent contract, specific failure policy |
 
-Một transaction database không tự rollback email, thanh toán ngoài hay message đã rời tiến trình. Nếu commit trả lỗi không chắc chắn, retry không có idempotency có thể gây effect trùng ngay cả khi attempt trước đã commit.
+A database transaction does not automatically roll back emails, external payments, or messages that have left the process. If commit returns an ambiguous error, retrying without idempotency can cause duplicate effects even when the prior attempt committed.
 
-Không đưa method có effect nguy hiểm vào pointcut retry vì thấy nó dùng cùng annotation hoặc cùng package. Chỉ mở rộng khi operation đã có hợp đồng chống lặp rõ ràng và được kiểm thử bằng tình huống crash, timeout, commit unknown.
+Do not place methods with dangerous effects into a retry pointcut just because they share an annotation or package. Expand scope only when the operation has an explicit deduplication contract tested under crash, timeout, and unknown-commit scenarios.
 
-## 16. Hiệu năng và độ tin cậy: tránh can thiệp mọi lời gọi nhỏ
+## 16. Performance and reliability: avoid intercepting every tiny call
 
-Một method có thể được gọi hàng triệu lần, ví dụ equals(), hashCode(), các getter nhỏ, serializer hoặc vòng lặp tính toán. Advice trước/sau mỗi lượt có thể gây:
+A method may be called millions of times—for example `equals()`, `hashCode()`, tiny getters, serializers, or tight computation loops. Running advice before/after every invocation can cause:
 
-- Thời gian overhead vượt quá phần việc thật.
-- Tăng cấp phát object/context, áp lực garbage collection.
-- Tranh chấp lock/bộ đếm tập trung.
-- Log/trace cardinality quá cao và lưu trữ đắt.
-- Sai kết quả đo do chính đo lường chiếm phần lớn thời gian.
-- Reentrancy khi formatter hoặc logger gọi lại phương thức bị instrument.
+- Overhead exceeding the actual work.
+- Increased object/context allocation and garbage collection pressure.
+- Contention on shared locks or centralized counters.
+- Excessive log/trace cardinality and expensive storage.
+- Skewed measurements because instrumentation dominates execution time.
+- Reentrancy when formatters or loggers call instrumented methods themselves.
 
-Nếu cần profiling sâu, hãy đặt **mục tiêu, sampling và giới hạn hiệu năng**, có chiến lược tắt/giảm instrumentation và đo overhead. Điều này khác với dùng cùng một pointcut rộng trong đường production bình thường.
+If deep profiling is required, set **targets, sampling, and performance budgets**, include switches to disable/reduce instrumentation, and measure overhead. This differs from applying the same broad pointcut on normal production paths.
 
-Một số advice cần tuyệt đối không block trong luồng latency-sensitive theo hợp đồng. Nếu ghi log qua exporter chậm, phải quyết định rõ overflow policy: drop, backpressure hay fail operation. Với telemetry best effort, việc exporter lỗi không nên trở thành lỗi nghiệp vụ.
+Some advice must strictly never block on latency-sensitive paths by contract. If logging goes through a slow exporter, explicitly choose an overflow policy: drop, backpressure, or fail the operation. For best-effort telemetry, exporter failures must not become business failures.
 
-## 17. Vòng đời tài nguyên: nơi phải tránh can thiệp không đúng thời điểm
+## 17. Resource lifecycles: avoiding ill-timed interception
 
-Trong hệ thống có connection, lock, file handle, transaction hoặc scope context, advice có thể nắm một ranh giới ngắn hơn hoặc dài hơn vòng đời tài nguyên thực.
+In systems managing connections, locks, file handles, transactions, or context scopes, advice may span a boundary shorter or longer than the resource's actual lifecycle.
 
-Ví dụ:
+Example:
 
 ~~~text
 around method:
@@ -568,151 +568,151 @@ around method:
     return future
 ~~~
 
-Nếu future tiếp tục dùng resource, close xảy ra quá sớm. Ngược lại, nếu advice giữ resource mãi cho tới khi một event hoàn tất không bảo đảm được gửi, có thể rò tài nguyên.
+If the future keeps using the resource, closing happens too early. Conversely, if advice holds the resource indefinitely until an event whose delivery is unguaranteed completes, resources can leak.
 
-Cần xác định:
+Determine:
 
-1. Ai sở hữu resource?
-2. Resource được dùng bởi thread/callback nào?
-3. Tín hiệu nào chứng minh mọi thao tác sử dụng đã xong?
-4. Có đường throw đồng bộ, exception async, timeout, cancel hoặc shutdown không?
-5. Cleanup lỗi có che nguyên nhân lỗi nghiệp vụ không?
-6. Có transaction nào đã ở trạng thái rollback-only hoặc kết thúc trước khi advice giả định không?
+1. Who owns the resource?
+2. Which threads/callbacks use the resource?
+3. What signal proves all usage has finished?
+4. Are there synchronous throws, async exceptions, timeouts, cancellations, or shutdown paths?
+5. Could cleanup failures mask the prior business error?
+6. Might a transaction already be rollback-only or terminated before the advice assumes?
 
-Các điểm như close(), rollback(), unlock(), cleanup() không nhất thiết cấm mọi instrumentation, nhưng phải **loại khỏi retry hoặc advice thay đổi thực thi** nếu không có hợp đồng cho phép gọi lặp và không phá tính an toàn.
+Points like `close()`, `rollback()`, `unlock()`, and `cleanup()` do not necessarily ban all instrumentation, but they must be **excluded from retries or execution-altering advice** unless a contract permits repeated calls without breaking safety.
 
-## 18. Kiểm thử đúng nơi áp dụng và đúng vùng cấm
+## 18. Testing both allowed sites and forbidden zones
 
-Một test chỉ thấy phương thức nghiệp vụ trả kết quả đúng là chưa đủ. Phải kiểm tra **advice có chạy ở nơi được chọn và không chạy ở nơi bị loại**.
+A test that merely checks a business method returns the right value is insufficient. You must verify **whether advice runs where selected and does not run where excluded**.
 
-### 18.1. Kiểm thử độ bao phủ dương tính
+### 18.1. Positive coverage testing
 
-- Với operation thuộc allowlist, xác minh advice chạy đúng số lần.
-- Nếu có authorization, xác minh quyền được kiểm tra trước side effect.
-- Nếu có transaction, xác minh begin/commit/rollback đúng thứ tự thực tế.
-- Nếu có recorder cuối, xác minh outcome phản ánh cả commit hoặc async completion theo hợp đồng.
-- Nếu có retry, xác minh số attempts và các lần tạo transaction phù hợp.
+- For allowlisted operations, verify advice executes the exact expected number of times.
+- If authorization exists, verify permissions are checked before side effects.
+- If transactions exist, verify begin/commit/rollback occur in actual expected order.
+- If final recorders exist, verify outcomes reflect commits or async completions per contract.
+- If retries exist, verify attempt counts and corresponding transaction creations.
 
-### 18.2. Kiểm thử vùng loại trừ
+### 18.2. Exclusion zone testing
 
-- Gọi trực tiếp logger, exporter hoặc emitMetric(), xác minh không kích hoạt advice đang dùng nó.
-- Gọi health(), infrastructure utility và method bị đánh dấu loại trừ; xác minh không có thêm advice.
-- Kiểm tra equals()/hashCode()/toString() nếu chúng nằm trong vùng cấm của pointcut liên quan.
-- Nếu có cơ chế proxy, kiểm tra self-invocation, target thô và các đường khởi tạo khác.
-- Nếu có weaving, kiểm tra class/method thực sự được weave trong build đang triển khai.
-- Khi cache hit hoặc fallback, kiểm tra có bỏ qua guard/recorder bắt buộc hay không.
+- Call the logger, exporter, or `emitMetric()` directly and verify they do not trigger the advice that uses them.
+- Call `health()`, infrastructure utilities, and explicitly excluded methods; verify no extra advice runs.
+- Test `equals()`/`hashCode()`/`toString()` if they sit in the forbidden zone of the relevant pointcut.
+- With proxies, test self-invocation, raw targets, and alternate instantiation paths.
+- With weaving, verify classes/methods are actually woven in the deployed build.
+- On cache hits or fallbacks, verify mandatory guards/recorders are not skipped.
 
-### 18.3. Kiểm thử lỗi và ảnh hưởng phụ
+### 18.3. Failure and side-effect testing
 
-Dùng fault injection ở các điểm:
+Use fault injection at these points:
 
-- Lỗi target trước khi có effect.
-- Lỗi sau khi effect bên ngoài đã xảy ra.
-- Commit thất bại hoặc không rõ kết quả.
-- Logger/metric exporter ném exception.
-- Retry sau timeout, cancellation trong lúc worker vẫn chạy.
-- Nhiều request đồng thời, nhiều callback hoặc task dùng lại thread.
+- Target fails before side effects.
+- Failure after external side effects have occurred.
+- Commit fails or yields unknown outcome.
+- Logger/metric exporter throws an exception.
+- Retry after timeout or cancellation while worker keeps running.
+- Concurrent requests, multiple callbacks, or tasks reusing threads.
 
-Một chính sách chỉ được chấp nhận khi test xác minh **kết quả, lỗi, số lượt effect, thứ tự sự kiện và bảo toàn tài nguyên**, không chỉ assert một exception được ném.
+A policy is only accepted when tests verify **results, errors, effect counts, event order, and resource preservation**, not merely asserting an exception was thrown.
 
-### 18.4. Test ma trận
+### 18.4. Test matrix
 
-| Nhóm đường | Expected ALLOW | Expected DENY | Tín hiệu cần quan sát |
+| Path Group | Expected ALLOW | Expected DENY | Signal to Observe |
 | --- | --- | --- | --- |
-| Business entry point | Tracing/metric operation | Advice không liên quan | Event bắt đầu/kết thúc đúng scope |
-| Telemetry exporter | Hoạt động bình thường | Chính advice đang gọi exporter | Không recursion, một lần ghi |
-| Authorization boundary | Guard chạy | Bypass guard | Principal/action/resource và không có effect trái quyền |
-| Sensitive mutation | Transaction thích hợp | Retry thiếu idempotency | Commit/rollback và số side effect |
-| Async worker | Context/guard đúng lúc thực thi | Giả định chỉ method submit đã đủ | Completion outcome và context khôi phục |
-| Cleanup/lifecycle | Dọn dẹp chuẩn | Retry/biến đổi không được duyệt | Resource release đúng một lần theo hợp đồng |
+| Business entry point | Operation tracing/metrics | Unrelated advice | Start/end events in proper scope |
+| Telemetry exporter | Normal execution | Advice calling exporter | No recursion, single write |
+| Authorization boundary | Guard executes | Guard bypass | Principal/action/resource and no unauthorized effect |
+| Sensitive mutation | Appropriate transaction | Retry lacking idempotency | Commit/rollback and side-effect count |
+| Async worker | Context/guard at execution time | Assuming submit method alone suffices | Completion outcome and restored context |
+| Cleanup/lifecycle | Standard cleanup | Unapproved retry/mutation | Resource released once per contract |
 
-## 19. Quy trình ra quyết định theo kiến trúc
+## 19. Architectural decision process
 
-Có thể thực hiện qua chín bước:
+This can be carried out in nine steps:
 
-**Bước 1 — Liệt kê concern.** Phân biệt observability, security, transaction, retry, caching, fallback và lifecycle. Không gom tất cả thành một “general aspect”.
+**Step 1 — Inventory concerns.** Separate observability, security, transactions, retries, caching, fallback, and lifecycle. Do not bundle everything into a "general aspect".
 
-**Bước 2 — Xác định hợp đồng hành vi.** Method có side effect không? Có thể gọi lặp hoặc skip không? Giá trị trả về có đại diện cho kết quả cuối không?
+**Step 2 — Define behavioral contracts.** Does the method have side effects? Can it be repeated or skipped? Does its return value represent the final outcome?
 
-**Bước 3 — Chọn ranh giới logic.** Chọn operation/service boundary có ý nghĩa, thay vì chọn mọi method trong một package. Với async, xác định cả ranh giới completion.
+**Step 3 — Choose logical boundaries.** Pick meaningful operation/service boundaries instead of every method in a package. For async flows, also identify completion boundaries.
 
-**Bước 4 — Xác định cơ chế AOP và join point thực sự.** Proxy hay weaving, method call hay execution, ràng buộc method modifier/classloader và đường gọi nội bộ.
+**Step 4 — Identify the AOP mechanism and real join points.** Proxy or weaving, method call or execution, method modifier/classloader constraints, and internal call paths.
 
-**Bước 5 — Tạo bảng ALLOW/DENY/REVIEW theo từng policy.** Ghi rõ phương thức và lý do. Đặc biệt loại trừ hạ tầng của chính advice và các operation không phù hợp retry/transaction.
+**Step 5 — Build a per-policy ALLOW/DENY/REVIEW table.** Record methods and rationales. Specifically exclude the advice's own infrastructure and operations unsuitable for retry/transaction.
 
-**Bước 6 — Vẽ thứ tự advice.** Ví dụ RecordFinal(Retry(Transaction(operation))). Xác định lớp nào có thể bỏ qua proceed(), gọi nhiều lần hoặc chuyển đổi lỗi.
+**Step 6 — Diagram advice ordering.** E.g., `RecordFinal(Retry(Transaction(operation)))`. Identify which layers may skip `proceed()`, invoke multiple times, or translate errors.
 
-**Bước 7 — Xác định ownership và trust boundary.** Tài nguyên sống đến khi nào? Principal có đáng tin cậy? Kiểm tra quyền có điểm cưỡng chế không thể bypass không?
+**Step 7 — Define ownership and trust boundaries.** How long do resources live? Is the principal trusted? Do permission checks have an unbypassable enforcement point?
 
-**Bước 8 — Kiểm thử cả điểm được áp dụng và điểm bị loại.** Bao gồm self-call, target trực tiếp, worker, callback, retry, timeout, commit lỗi và telemetry failure.
+**Step 8 — Test both applied points and excluded points.** Cover self-calls, raw targets, workers, callbacks, retries, timeouts, commit failures, and telemetry failures.
 
-**Bước 9 — Giám sát và review khi đổi hệ thống.** Mỗi method mới, thay đổi interface, build/weaving scope hoặc đường vào mới đều có thể làm thay đổi tập join point. Phải cập nhật chính sách và test cùng thay đổi.
+**Step 9 — Monitor and review as the system evolves.** Every new method, interface change, build/weaving scope change, or new entry path can shift the join point set. Update policies and tests alongside changes.
 
-## 20. Những sai lầm thường gặp
+## 20. Common mistakes
 
-**Sai lầm 1: pointcut chọn toàn bộ package và mọi method.** Khi thêm lớp telemetry hoặc utility, chúng cũng bị can thiệp. Khắc phục bằng allowlist theo hành vi và loại trừ hạ tầng, cùng test độ bao phủ.
+**Mistake 1: pointcuts matching entire packages and all methods.** When telemetry or utility classes are added, they get intercepted too. Fix with behavior-based allowlists, infrastructure exclusions, and coverage tests.
 
-**Sai lầm 2: kiểm tra quyền chỉ ở proxy.** Một đường đi tới target gốc hoặc lời gọi nội bộ có thể bypass. Đưa quyết định quyền tới ranh giới thực thi effect đáng tin cậy, rồi dùng AOP hỗ trợ nhất quán.
+**Mistake 2: checking permissions only in a proxy.** A path reaching the raw target or an internal call can bypass it. Move authorization decisions to trustworthy effect-execution boundaries, then use AOP to support consistency.
 
-**Sai lầm 3: retry mọi lời gọi ghi dữ liệu.** Lặp effect ngoài transaction có thể tạo thanh toán/email trùng. Chỉ retry nơi idempotency/đối soát đã được bảo đảm.
+**Mistake 3: retrying every data-writing call.** Repeating effects outside transactions can cause duplicate payments or emails. Retry only where idempotency/reconciliation is guaranteed.
 
-**Sai lầm 4: instrument logger của chính aspect.** Tạo vòng đệ quy và tăng tải không kiểm soát. Loại trừ telemetry internals và dùng reentrancy guard khi cần.
+**Mistake 4: instrumenting the aspect's own logger.** Creates recursive loops and uncontrolled load. Exclude telemetry internals and add reentrancy guards when needed.
 
-**Sai lầm 5: coi method return là task success.** Future có thể hoàn tất lỗi sau khi method trả về. Phải theo dõi đúng completion nếu policy yêu cầu outcome logic.
+**Mistake 5: treating method return as task success.** A `Future` can complete exceptionally after the method returns. Track completion properly if policy requires logical outcomes.
 
-**Sai lầm 6: xem mọi lỗi là retryable.** Authorization denial, validation failure, business rejection hay lỗi exporter không nên bị retry mù.
+**Mistake 6: treating all errors as retryable.** Authorization denials, validation failures, business rejections, or exporter errors should not be blindly retried.
 
-**Sai lầm 7: đóng tài nguyên trong finally khi worker vẫn dùng.** Sai ownership/lifecycle. Đặt cleanup tại ranh giới sử dụng cuối thật sự.
+**Mistake 7: closing resources in `finally` while a worker still uses them.** Wrong ownership/lifecycle. Place cleanup at the true final usage boundary.
 
-**Sai lầm 8: dùng tên annotation thay cho chứng cứ interception.** Một aspect khai báo tồn tại không chứng minh pointcut match và runtime can thiệp mọi đường cần bảo vệ. Cần test trên cơ chế/artefact thực.
+**Mistake 8: treating annotation presence as proof of interception.** Declaring an aspect does not prove the pointcut matches and intercepts every path needing protection at runtime. Test against real mechanisms/artifacts.
 
-**Sai lầm 9: log toàn bộ đối số và kết quả.** Có thể lộ dữ liệu mật, gây chi phí lớn hoặc kích hoạt toString() nguy hiểm. Chỉ ghi metadata allowlisted.
+**Mistake 9: logging all arguments and results.** Can expose confidential data, incur high cost, or trigger dangerous `toString()` calls. Log only allowlisted metadata.
 
-**Sai lầm 10: chỉ kiểm tra nơi phải có advice.** Không kiểm tra nơi **không được** có advice sẽ bỏ sót recursion, chi phí và effect ngoài ý muốn.
+**Mistake 10: testing only where advice must run.** Failing to test where advice **must not** run misses recursion, overhead, and unintended side effects.
 
-## 21. Tình huống tự kiểm tra
+## 21. Self-check scenarios
 
-**Tình huống A.** Một timing aspect match tất cả method, bao gồm chính MetricsExporter.publish(). Advice gọi publish() để ghi metric. Rủi ro gì?
+**Scenario A.** A timing aspect matches all methods, including `MetricsExporter.publish()` itself. The advice calls `publish()` to record metrics. What is the risk?
 
-**Đáp án:** publish() có thể lại kích hoạt timing aspect và gọi publish() tiếp, sinh đệ quy. Cần loại trừ exporter khỏi pointcut và kiểm thử không có reentrancy không mong muốn.
+**Answer:** `publish()` can re-trigger the timing aspect and call `publish()` again, causing recursion. Exclude the exporter from the pointcut and test against unwanted reentrancy.
 
-**Tình huống B.** Một retry aspect được gắn cho chargeCard(). Lần đầu phía thanh toán đã ghi nhận giao dịch nhưng caller timeout. Có thể gọi lại an toàn chỉ nhờ transaction database nội bộ không?
+**Scenario B.** Retry advice is attached to `chargeCard()`. On the first attempt, the payment gateway records the charge, but the caller times out. Is it safe to retry solely because of an internal database transaction?
 
-**Đáp án:** Không. Transaction database nội bộ không tự rollback effect ở bên thanh toán. Cần idempotency key/kiểm tra kết quả và reconciliation theo hợp đồng.
+**Answer:** No. An internal database transaction cannot roll back effects at an external payment provider. Idempotency keys, status checks, and reconciliation per contract are needed.
 
-**Tình huống C.** Authorization advice chạy khi gọi target qua proxy, nhưng bên trong target một method gọi this.delete(). Guard có chắc chạy?
+**Scenario C.** Authorization advice runs when calling a target through a proxy, yet inside the target a method calls `this.delete()`. Is the guard guaranteed to run?
 
-**Đáp án:** Không thể chắc với proxy-based interception. Lời gọi this.delete() có thể không đi qua proxy. Với weaving tại method execution, hành vi có thể khác; phải kiểm chứng join point thực tế và cưỡng chế quyền tại ranh giới đáng tin cậy.
+**Answer:** Not guaranteed under proxy-based interception. The `this.delete()` call may bypass the proxy. With method-execution weaving, behavior can differ; verify real join points and enforce permissions at a trustworthy boundary.
 
-**Tình huống D.** Recorder after-returning thấy một CompletableFuture đã được trả về, rồi log “completed successfully”. Điều gì sai?
+**Scenario D.** An after-returning recorder sees a `CompletableFuture` returned and logs "completed successfully". What is wrong?
 
-**Đáp án:** Lần gọi đã trả handle không có nghĩa future hoàn tất thành công. Muốn đo operation outcome phải quan sát completion của đối tượng kết quả theo hợp đồng.
+**Answer:** Returning a handle does not mean the future completed successfully. To measure operation outcomes, observe completion of the result object per contract.
 
-**Tình huống E.** Một advice caching được đặt ngoài authorization; cache hit trả dữ liệu riêng tư ngay. Cần đánh giá gì?
+**Scenario E.** Caching advice is placed outside authorization; a cache hit returns private data immediately. What must be evaluated?
 
-**Đáp án:** Authorization bên trong có thể bị bỏ qua vì cache không gọi proceed(). Cần kiểm tra quyền cả nhánh hit/miss, key phân vùng đúng và guard dữ liệu nhạy cảm.
+**Answer:** Inner authorization may be skipped because the cache does not call `proceed()`. Permissions must be enforced across both hit and miss paths, with properly partitioned keys and guards on sensitive data.
 
-**Tình huống F.** Có nên cấm toàn bộ instrumentation trên hashCode()?
+**Scenario F.** Should all instrumentation on `hashCode()` be banned?
 
-**Đáp án:** Không có quy tắc phổ quát. Trong monitoring production thông thường, nên tránh advice tạo effect lớn, retry hay thay đổi kết quả. Một công cụ profiling chuyên biệt vẫn có thể cần đo hashCode() nếu đã kiểm soát overhead và semantics.
+**Answer:** There is no universal rule. In normal production monitoring, avoid advice causing heavy effects, retries, or result changes. A specialized profiler may still need to measure `hashCode()` if overhead and semantics are controlled.
 
-**Tình huống G.** Test chỉ assert method nằm trong allowlist được intercept một lần. Đã đủ chưa?
+**Scenario G.** Tests only assert that allowlisted methods are intercepted once. Is that enough?
 
-**Đáp án:** Chưa. Cần test vùng loại trừ không bị instrument, đường gọi khác tới same effect không bypass security, và error/async/resource lifecycle đúng.
+**Answer:** Not yet. You must test that excluded regions are not instrumented, alternate paths to the same effect do not bypass security, and error/async/resource lifecycles behave properly.
 
-**Tình huống H.** Một cleanup method ném lỗi khi đóng resource, advice trong finally cũng ném lỗi log. Người gọi có thể mất thông tin gì?
+**Scenario H.** A cleanup method throws while closing a resource, and advice in `finally` also throws a logging error. What information might the caller lose?
 
-**Đáp án:** Lỗi của observer có thể che mất lỗi cleanup hoặc lỗi nghiệp vụ trước đó. Cần chính sách bảo toàn nguyên nhân/suppressed exception hoặc xử lý observer best effort, tùy hợp đồng.
+**Answer:** The observer error can mask the cleanup failure or prior business error. Define a policy to preserve root causes/suppressed exceptions or handle observers best-effort, depending on contract.
 
-## 22. Kết luận kỹ thuật
+## 22. Technical conclusion
 
-Xác định nơi áp dụng AOP là bài toán **chọn đúng ranh giới hành vi**; xác định nơi không được can thiệp là bài toán **bảo vệ hợp đồng, hiệu năng, an toàn truy cập và vòng đời tài nguyên**. Không nên bắt đầu bằng pointcut quá rộng rồi hy vọng các ngoại lệ sẽ tự được xử lý.
+Determining where to apply AOP is a problem of **choosing the right behavioral boundaries**; determining where not to intervene is a problem of **protecting contracts, performance, access safety, and resource lifecycles**. Do not start with an overly broad pointcut and hope exceptions take care of themselves.
 
-Một thiết kế tốt xác định rõ:
+A sound design clearly defines:
 
-- **ALLOW:** các operation/join point có lý do can thiệp và policy được phê duyệt.
-- **DENY:** những thành phần mà loại advice đó có thể gây đệ quy, lặp effect, sai outcome hoặc thay đổi bất biến.
-- **REVIEW:** những trường hợp chưa chứng minh được semantics của phương thức, proxy/weaving, transaction hoặc async.
-- **VALIDATION:** test độ bao phủ dương tính, vùng loại trừ, đường bypass, thứ tự advice, lỗi và tác dụng phụ.
+- **ALLOW:** operations/join points with clear rationale for intervention and approved policy.
+- **DENY:** components where that advice kind could cause recursion, repeated effects, wrong outcomes, or broken invariants.
+- **REVIEW:** cases whose method semantics, proxy/weaving behavior, transactions, or async behavior are not yet proven.
+- **VALIDATION:** tests for positive coverage, excluded zones, bypass paths, advice ordering, errors, and side effects.
 
-AOP hữu ích khi các concern cắt ngang được áp dụng có chủ đích. Chất lượng kiến trúc nằm ở việc **nơi được chọn thực sự cần advice, nơi bị loại không vô tình chạy advice và mọi bất biến quan trọng vẫn được bảo vệ ở ranh giới đáng tin cậy**.
+AOP is valuable when cross-cutting concerns are applied deliberately. Architectural quality lies in ensuring **selected points truly need advice, excluded points never run advice accidentally, and all critical invariants remain protected at trustworthy boundaries**.

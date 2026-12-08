@@ -1,18 +1,18 @@
-# Kết nối đóng gói container qua task hoặc plugin có phạm vi rõ ràng trong Gradle
+# Connecting Scoped Container Packaging via Tasks or Plugins in Gradle
 
-## 1. Bài toán: từ một dự án Java đến container image
+## 1. The Problem: From a Java Project to a Container Image
 
-Gradle biên dịch Java, chạy test, tạo JAR và bản phân phối ứng dụng. Nhưng **container image** là một sản phẩm khác: nó chứa application files, Java runtime/base image metadata, filesystem layers, launcher, environment mặc định và cấu hình quyền chạy. Khi dự án cần đóng gói container, câu hỏi không chỉ là “gọi `docker build` ở đâu?”, mà còn là:
+Gradle compiles Java, runs tests, and builds JARs and application distributions. However, a **container image** is a different deliverable: it holds application files, Java runtime / base image metadata, filesystem layers, a launcher, default environment settings, and execution permissions. When a project needs container packaging, the question is not merely "where do I invoke `docker build`?"—it is also:
 
-1. **Task nào tạo đầu vào cho container?** Java classes, JAR, distribution hay executable script?
-2. **Ai thực sự xây image?** Docker CLI/BuildKit, Jib hay buildpack plugin?
-3. **Task graph có đúng không?** Không được dùng JAR cũ hoặc thiếu dependency vì build chạy sai thứ tự.
-4. **Phạm vi nào được phép?** Chỉ module ứng dụng cần image; `test` hoặc `build` thông thường không nên mặc nhiên đòi Docker daemon hoặc quyền push registry.
-5. **Đầu ra ở đâu?** Image có thể nằm trong Docker daemon/registry, không giống file `build/libs/app.jar` mà Gradle theo dõi dễ dàng.
-6. **Tính tin cậy và bảo mật ra sao?** Base image tag/digest, image labels, secrets, registry permissions, build context, vulnerabilities, user không có quyền root.
-7. **CI phát hành như thế nào?** Test → build image → smoke test → inspect/scan/sign → push/deploy dưới một policy riêng.
+1. **Which task produces the container's inputs?** Java classes, a JAR, a distribution, or an executable script?
+2. **Who actually builds the image?** Docker CLI/BuildKit, Jib, or a buildpack plugin?
+3. **Is the task graph accurate?** Never use a stale JAR or miss dependencies because tasks ran out of order.
+4. **What scope is permitted?** Only the application module needs an image; `test` or normal `build` should not implicitly require a Docker daemon or registry push permissions.
+5. **Where does the output live?** An image lives inside a Docker daemon or registry, unlike a `build/libs/app.jar` file that Gradle tracks easily.
+6. **What about trust and security?** Base image tags/digests, image labels, secrets, registry permissions, build context, vulnerabilities, and non-root users.
+7. **How does CI release it?** Test → build image → smoke test → inspect/scan/sign → push/deploy under a dedicated policy.
 
-**Trọng tâm bài:** kết nối **bước đóng gói container có phạm vi rõ ràng** với Gradle qua hai cách: dùng `Sync` + `Exec` để gọi Docker CLI, hoặc áp dụng một plugin chuyên dụng như **Jib**. Không biến mọi Gradle task thành một bước container build/push ngầm.
+**Focus of this lesson:** connecting **a clearly scoped container-packaging step** to Gradle via two approaches: using `Sync` + `Exec` to invoke the Docker CLI, or applying a dedicated plugin such as **Jib**. Never turn every Gradle task into an implicit container build/push step.
 
 ~~~text
 Java source + resources
@@ -41,55 +41,55 @@ containerSmokeTest (Exec -> docker run)
 Separate, authorized release/push step
 ~~~
 
-Một hướng thay thế: Jib sẽ tạo container layers từ Gradle Java sources/classes/runtime dependencies **không cần Dockerfile**. Task `jibDockerBuild` đưa image vào local Docker daemon; `jibBuildTar` tạo TAR; `jib` đẩy image đến registry khi được gọi tường minh và có quyền.
+An alternative path: Jib creates container layers directly from Gradle Java sources, classes, and runtime dependencies **without needing a Dockerfile**. Task `jibDockerBuild` loads the image into the local Docker daemon; `jibBuildTar` writes a TAR; `jib` pushes the image to a registry when explicitly invoked with proper credentials.
 
-## 2. Các khái niệm và ranh giới cần tách bạch
+## 2. Concepts and Boundaries to Keep Separate
 
-| Khái niệm | Quản lý gì? | Ví dụ |
+| Concept | What it manages | Example |
 | --- | --- | --- |
-| Java compilation | Chuyển source thành `.class` | `compileJava` |
+| Java compilation | Turns source into `.class` files | `compileJava` |
 | Runtime classpath | Classes/resources + runtime dependencies | `sourceSets.main.runtimeClasspath` |
-| JAR | Archive của classes/resources theo Java plugin | `jar` |
-| Application distribution | Start scripts, app JAR và libraries | `installDist`, `distZip` |
-| Docker build context | Những file Docker builder được quyền thấy | `build/container/context` |
-| Dockerfile | Cách xếp các layers, base image, user, entrypoint | `src/container/Dockerfile` |
-| Docker image | Tập layers và cấu hình chạy container | `hello-cli:local` |
-| Container | Instance runtime từ image | `docker run --rm ...` |
-| Registry | Nơi lưu/publish image theo repository/tag/digest | Registry nội bộ hoặc nhà cung cấp cloud |
-| Gradle `Sync` | Staging đúng files vào thư mục riêng | `stageContainerContext` |
-| Gradle `Exec` | Chạy một external process | `containerBuild` |
-| Jib | Gradle plugin chuyên tạo image Java | `jibDockerBuild`, `jibBuildTar`, `jib` |
-| Build Cache của Gradle | Cache outputs Gradle có model | Không đồng nhất Docker layer cache |
-| Docker/BuildKit cache | Reuse các image layers/build steps | `docker build` có thể dùng layers cũ |
+| JAR | Archive of classes/resources per Java plugin | `jar` |
+| Application distribution | Start scripts, app JAR, and libraries | `installDist`, `distZip` |
+| Docker build context | Files the Docker builder is allowed to see | `build/container/context` |
+| Dockerfile | Layer order, base image, user, entrypoint | `src/container/Dockerfile` |
+| Docker image | Set of layers and container runtime config | `hello-cli:local` |
+| Container | Runtime instance started from an image | `docker run --rm ...` |
+| Registry | Store/publish location keyed by repo/tag/digest | Internal or cloud registry |
+| Gradle `Sync` | Stages exact files into a dedicated directory | `stageContainerContext` |
+| Gradle `Exec` | Executes an external process | `containerBuild` |
+| Jib | Dedicated Gradle plugin for Java images | `jibDockerBuild`, `jibBuildTar`, `jib` |
+| Gradle Build Cache | Caches modeled Gradle task outputs | Not the same as Docker layer cache |
+| Docker/BuildKit cache | Reuses image layers and build steps | `docker build` may reuse old layers |
 
-**Chú ý:** `docker build` làm thay đổi trạng thái Docker daemon (hoặc remote builder), không giống một Gradle task tạo file thuần túy. Đừng giả định Gradle tự biết image local `hello-cli:local` đã tồn tại, chưa bị xóa hoặc đang có digest nào, chỉ từ một chuỗi tag.
+**Note:** `docker build` mutates state inside the Docker daemon (or a remote builder), unlike a pure file-producing Gradle task. Never assume Gradle automatically knows whether local image `hello-cli:local` still exists, was pruned, or has a given digest based solely on a tag string.
 
-### 2.1. Ba phạm vi cần phân biệt
+### 2.1. Three Scopes to Distinguish
 
-- **Phạm vi dự án:** build container cho module executable `:app`, không tự áp dụng plugin cho `:library` hoặc mọi subproject.
-- **Phạm vi task:** chỉ khi gọi `containerBuild` hoặc `jibDockerBuild` mới thực hiện image build; lệnh `test` không phụ thuộc Docker.
-- **Phạm vi hệ thống:** build local chỉ ghi vào local Docker daemon; push lên registry là bước khác, cần credentials và quyền release riêng.
+- **Project scope:** build containers only for the executable module `:app`; do not auto-apply the plugin to `:library` or every subproject.
+- **Task scope:** only invoking `containerBuild` or `jibDockerBuild` triggers an image build; `test` must not depend on Docker.
+- **System scope:** local builds write only to the local Docker daemon; pushing to a registry is a separate step requiring separate credentials and release authorization.
 
-Một script có cú pháp đúng nhưng vô tình đăng ký `build.dependsOn(containerPush)` ở root vẫn là **thiết kế kém** vì mỗi developer chạy `./gradlew build` có thể bị yêu cầu registry credentials hoặc thực hiện side effects không mong muốn.
+A syntactically valid script that accidentally wires `build.dependsOn(containerPush)` at the root is still **poor design**, because every developer running `./gradlew build` could be prompted for registry credentials or trigger unwanted side effects.
 
-## 3. Chọn công cụ phù hợp: task Exec hay plugin?
+## 3. Choosing the Right Tool: `Exec` Task or Plugin?
 
-| Tình huống | Lựa chọn hợp lý | Ưu điểm | Đánh đổi |
+| Situation | Reasonable choice | Advantages | Trade-offs |
 | --- | --- | --- | --- |
-| Có Dockerfile được tổ chức quản lý | `Sync`/`Copy` + `Exec` gọi `docker build` | Dễ đọc đúng CLI/build context, dùng Dockerfile thống nhất | Cần Docker CLI + daemon/BuildKit; trách nhiệm cache/tag/security tự quản |
-| Chỉ muốn containerize Java app | Jib Gradle plugin | Hiểu Java classpath, tạo layers, hỗ trợ tar/daemon/registry | Thêm plugin và metadata/config riêng; không phù hợp mọi nhu cầu hệ điều hành |
-| Dự án Spring Boot đã dùng plugin Spring Boot | `bootBuildImage` | Tích hợp buildpacks và lifecycle Spring | Chỉ phù hợp khi đã có Spring Boot plugin và builder/runtime tương thích |
-| Tổ chức đã dùng Cloud Native Buildpacks | Buildpack plugin/`pack`/CI pipeline | Xây image theo buildpack contracts | Builder image, network/cache/policy phải quản lý |
-| Cần multi-stage Dockerfile phức tạp, native tools | Dockerfile/BuildKit | Linh hoạt từng OS package/layer | Dễ tăng build context, kích thước, bề mặt tấn công |
-| Chỉ chạy Java trên máy dev | `application.run` | Không cần container | Không thử tính tương thích image/runtime |
-| Chỉ đóng JAR gửi Maven repository | `jar`/publishing | Đúng mục đích thư viện | Không tạo image |
-| Cần push production registry | Release pipeline/task tách biệt | Rõ quyền và audit | Cần authentication, scanning, approval/attestation |
+| Organization maintains a standard Dockerfile | `Sync`/`Copy` + `Exec` invoking `docker build` | Explicit CLI/build context, unified Dockerfile | Requires Docker CLI + daemon/BuildKit; cache/tag/security managed manually |
+| Simply containerizing a Java app | Jib Gradle plugin | Understands Java classpath, splits layers, supports tar/daemon/registry | Adds plugin and separate metadata/config; not suited to arbitrary OS needs |
+| Spring Boot project using Spring Boot plugin | `bootBuildImage` | Integrates Cloud Native Buildpacks and Spring lifecycle | Fits only when Spring Boot plugin and compatible builder/runtime are used |
+| Organization standardized on Cloud Native Buildpacks | Buildpack plugin / `pack` / CI pipeline | Builds images per buildpack contracts | Must manage builder images, network/cache/policies |
+| Complex multi-stage Dockerfile or native tools | Dockerfile / BuildKit | Full control over OS packages and layers | Easy to bloat context, image size, and attack surface |
+| Running Java locally during dev | `application.run` | No container needed | Does not verify image/runtime compatibility |
+| Packaging a JAR for Maven repository | `jar` / publishing | Matches library purpose | Does not build an image |
+| Pushing to a production registry | Separate release pipeline/task | Clear authorization and auditability | Requires authentication, scanning, approval/attestation |
 
-Không có plugin nào thay thế hoàn toàn việc hiểu **base image**, **image tag/digest**, **runtime user**, **secret injection**, **network policy** và **image provenance**. Plugin chỉ giúp đóng gói đúng task model.
+No plugin replaces understanding **base images**, **image tags/digests**, **runtime users**, **secret injection**, **network policies**, and **image provenance**. Plugins only model the packaging tasks cleanly.
 
-## 4. Thiết kế Gradle task graph có ranh giới rõ
+## 4. Designing a Gradle Task Graph with Clear Boundaries
 
-Với hướng Dockerfile, một pipeline nhỏ nên có quan hệ:
+With a Dockerfile approach, a small pipeline should have these relationships:
 
 ~~~text
 :compileJava
@@ -115,19 +115,19 @@ Với hướng Dockerfile, một pipeline nhỏ nên có quan hệ:
                    :containerSmokeTest
 ~~~
 
-Task `installDist` do Application plugin cung cấp. Nó tạo một directory có launcher scripts và runtime libraries. Task `stageContainerContext` chỉ lấy directory đó và Dockerfile, đặt vào một **build context chuyên dụng**, không copy toàn bộ source repository. Task `containerBuild` là `Exec` gọi Docker CLI.
+`installDist` comes from the Application plugin and creates a directory holding launcher scripts and runtime libraries. `stageContainerContext` takes only that directory and the Dockerfile, placing them in a **dedicated build context** without copying the entire source repository. `containerBuild` is an `Exec` task invoking the Docker CLI.
 
-Trong mô hình này:
+In this model:
 
-- `stageContainerContext` là Gradle `Sync`, có đầu ra thư mục thật, dễ theo dõi incremental.
-- `containerBuild` là external side-effect task, phải có dependency tường minh vào staging.
-- `containerSmokeTest` chạy image và chỉ có nghĩa khi image build đã thành công.
-- `test` độc lập với `containerBuild`, trừ khi tổ chức chọn một **release verification lifecycle** riêng có yêu cầu cả hai.
-- **Không** tự nối `containerBuild` vào `build` hoặc `check` mặc định chỉ vì thấy task mới đã có.
+- `stageContainerContext` is a Gradle `Sync` with a real directory output, straightforward for incremental checks.
+- `containerBuild` is an external side-effect task and must declare an explicit dependency on staging.
+- `containerSmokeTest` runs the image and only makes sense after the image build succeeds.
+- `test` stays independent of `containerBuild`, unless an organization defines a dedicated **release verification lifecycle** requiring both.
+- **Never** wire `containerBuild` into default `build` or `check` just because the task exists.
 
-### 4.1. Task dependency và data flow
+### 4.1. Task Dependencies and Data Flow
 
-Khi dùng `from(tasks.named("installDist"))` trong `Sync`, CopySpec lấy **task outputs** làm nguồn; Gradle có thể giữ quan hệ task producer/consumer. Với `Exec` chỉ gọi chuỗi lệnh bên ngoài, Gradle không thể suy ra dependency từ argument `"."`, nên cần:
+Using `from(tasks.named("installDist"))` inside `Sync` passes **task outputs** as a `CopySpec` source, allowing Gradle to preserve producer/consumer relationships. With `Exec` running an external command line, Gradle cannot infer dependencies from the `"."` argument, so you need:
 
 ~~~kotlin
 tasks.register<Exec>("containerBuild") {
@@ -136,21 +136,21 @@ tasks.register<Exec>("containerBuild") {
 }
 ~~~
 
-Đây là **snippet giải thích**; định nghĩa `stageContainerContext` và phần chạy đầy đủ nằm ở demo sau. `mustRunAfter` không đủ vì chỉ sắp xếp nếu hai task đã ở trong graph, không buộc producer chạy.
+This is an **explanatory snippet**; the full `stageContainerContext` definition and execution appear in the demo below. `mustRunAfter` is insufficient because it only orders tasks if both are already in the graph rather than forcing the producer to run.
 
-## 5. Demo hoàn chỉnh A: Java 17 + Application plugin + Dockerfile + Exec
+## 5. Complete Demo A: Java 17 + Application Plugin + Dockerfile + `Exec`
 
-Demo dùng một ứng dụng CLI Java rất nhỏ. Gradle tạo distribution qua `installDist`, copy vào build context bằng `Sync`, rồi gọi Docker qua `Exec`. Bạn có thể biên dịch/chạy Java riêng ngay cả khi Docker chưa cài để phân biệt lỗi Gradle với lỗi daemon.
+This demo uses a tiny Java CLI application. Gradle builds the distribution via `installDist`, stages it into the build context via `Sync`, and calls Docker via `Exec`. You can still compile and run the Java code directly even without Docker installed to separate Gradle issues from daemon issues.
 
-### 5.1. Yêu cầu môi trường
+### 5.1. Environment Prerequisites
 
-- JDK 17, Gradle Wrapper tương thích và đã được tổ chức phê duyệt.
-- Docker CLI cùng **Docker Engine/daemon** hoặc backend tương thích đang chạy và user hiện tại có quyền truy cập. Trên Windows dùng Docker Desktop ở chế độ Linux containers hoặc builder Linux tương ứng.
-- Có mạng để tải Java base image lần đầu, hoặc base image đã có từ mirror/cache được kiểm soát.
-- Không có registry credentials cần thiết cho `docker build` local public-base demo, nhưng mạng/proxy vẫn phải hợp lệ.
-- Không chạy ví dụ trên production Docker daemon khi chưa có quyền; `docker run` tạo process/container với quyền được daemon cấp.
+- JDK 17 and a compatible, organization-approved Gradle Wrapper.
+- Docker CLI with a running **Docker Engine/daemon** (or compatible backend) accessible to the current user. On Windows, run Docker Desktop in Linux containers mode or an appropriate Linux builder.
+- Network access to pull the Java base image on the first run, or a pre-populated controlled mirror/cache.
+- No registry credentials are needed for this local public-base `docker build` demo, though network/proxy settings must still work.
+- Do not run sample builds against an unauthorized production Docker daemon; `docker run` starts processes/containers with permissions granted by the daemon.
 
-Cấu trúc dự án:
+Project structure:
 
 ~~~text
 hello-container/
@@ -165,20 +165,20 @@ hello-container/
 ├── src/
 │   ├── main/java/demo/Main.java
 │   └── container/Dockerfile
-└── build/                      (Gradle tự tạo khi build)
+└── build/                      (generated by Gradle during build)
     ├── install/hello-cli/...
     └── container/context/...
 ~~~
 
-Không tự tạo file Wrapper giả. Dùng các file Wrapper đúng version của dự án, có checksum distribution khi policy yêu cầu.
+Do not fabricate dummy Wrapper files. Use Wrapper files matching your project's version, with distribution checksum verification when policy requires.
 
-### 5.2. settings.gradle.kts
+### 5.2. `settings.gradle.kts`
 
 ~~~kotlin
 rootProject.name = "hello-container"
 ~~~
 
-### 5.3. Toàn bộ build.gradle.kts
+### 5.3. Complete `build.gradle.kts`
 
 ~~~kotlin
 import org.gradle.api.tasks.Exec
@@ -208,12 +208,12 @@ application {
     applicationName = "hello-cli"
 }
 
-// Chỉ thư mục này được gửi tới Docker builder.
+// Only this directory is sent to the Docker builder.
 val containerContextDir =
     layout.buildDirectory.dir("container/context")
 
-// Chuẩn bị app distribution + Dockerfile.
-// installDist là task do Application plugin tạo.
+// Stage the app distribution + Dockerfile.
+// installDist is created by the Application plugin.
 val stageContainerContext =
     tasks.register<Sync>("stageContainerContext") {
         group = "distribution"
@@ -227,8 +227,8 @@ val stageContainerContext =
         into(containerContextDir)
     }
 
-// Docker image là side effect của Docker daemon, không phải một
-// OutputFile mà Gradle tự quản lý.
+// The Docker image is a Docker daemon side effect, not an
+// OutputFile managed directly by Gradle.
 val containerBuild =
     tasks.register<Exec>("containerBuild") {
         group = "distribution"
@@ -244,7 +244,7 @@ val containerBuild =
         )
     }
 
-// Smoke test tách riêng, chỉ chạy khi yêu cầu.
+// Standalone smoke test, executed only when requested.
 tasks.register<Exec>("containerSmokeTest") {
     group = "verification"
     description = "Run local image to check its launcher"
@@ -257,22 +257,22 @@ tasks.register<Exec>("containerSmokeTest") {
 }
 ~~~
 
-**Hợp đồng của từng phần:**
+**Contract of each part:**
 
-1. `plugins { application }` tạo `installDist`, `run`, `jar` và model source set Java.
-2. `applicationName = "hello-cli"` làm launcher cài đặt có tên `hello-cli`, còn class Java là `demo.Main`.
-3. `containerContextDir` là `Provider<Directory>` dưới `build`; không dùng thư mục root làm context.
-4. `stageContainerContext` là `Sync`. Nó lấy outputs của `installDist` và đặt dưới `app/`; đồng thời đưa Dockerfile vào context root.
-5. `from(tasks.named("installDist"))` giữ thông tin producer task khi `Sync` là task type chính thức.
-6. `dependsOn(stageContainerContext)` quan trọng vì lệnh `docker build` là external command không tự mang task dependency.
-7. `workingDir` của `containerBuild` là context root, nên dấu `.` trong Docker command chính là `build/container/context`.
-8. `containerSmokeTest` phụ thuộc image build, gọi `docker run --rm` với argument `Ada`, nhưng không tự chạy khi gọi `build` hoặc `test`.
-9. `Exec` dùng default failure behavior: nếu `docker` trả non-zero exit status, Gradle task thất bại; không bật `isIgnoreExitValue` chỉ để CI có màu xanh.
-10. `Sync` sẽ làm sạch file dư trong **destination của chính task**. Vì vậy tuyệt đối không đặt `into` ở project root, home hoặc một shared directory có files của task khác.
+1. `plugins { application }` creates `installDist`, `run`, `jar`, and the Java source-set model.
+2. `applicationName = "hello-cli"` names the installed launcher `hello-cli`, while the Java class remains `demo.Main`.
+3. `containerContextDir` is a `Provider<Directory>` inside `build`; the root directory is never used as the context.
+4. `stageContainerContext` is a `Sync` task. It takes outputs from `installDist` into `app/` and copies the Dockerfile into the context root.
+5. `from(tasks.named("installDist"))` preserves producer task provenance because `Sync` is a first-class Gradle task type.
+6. `dependsOn(stageContainerContext)` is essential because `docker build` is an external command that does not infer task dependencies automatically.
+7. `workingDir` of `containerBuild` points to the context root, so `.` in the Docker command resolves to `build/container/context`.
+8. `containerSmokeTest` depends on the image build and runs `docker run --rm` with argument `Ada`, yet never runs automatically during `build` or `test`.
+9. `Exec` uses default failure behavior: if `docker` exits non-zero, the Gradle task fails; never set `isIgnoreExitValue = true` just to keep CI green.
+10. `Sync` deletes extraneous files inside **its own destination directory**. Therefore, never set `into` to the project root, home directory, or a shared directory holding other tasks' files.
 
-Lưu ý: `containerContextDir.get()` ở đây chỉ resolve đường dẫn do `layout.buildDirectory` quản lý khi **cấu hình một task được yêu cầu**, không duyệt/tải file của task producer trong configuration phase. `containerBuild` không gọi `docker` khi Gradle chỉ đang đọc build script.
+Note: `containerContextDir.get()` here resolves only a path managed by `layout.buildDirectory` when **the requested task is configured**; it does not read or materialize producer task files during the configuration phase. `containerBuild` does not invoke `docker` while Gradle merely evaluates the build script.
 
-### 5.4. Java source: src/main/java/demo/Main.java
+### 5.4. Java Source: `src/main/java/demo/Main.java`
 
 ~~~java
 package demo;
@@ -288,9 +288,9 @@ public final class Main {
 }
 ~~~
 
-Không dùng external dependencies, network, random hoặc đồng hồ. Đầu ra có thể xác định chính xác theo arguments.
+Uses no external dependencies, network, randomness, or system clock. Output is strictly deterministic based on arguments.
 
-### 5.5. Dockerfile: src/container/Dockerfile
+### 5.5. Dockerfile: `src/container/Dockerfile`
 
 ~~~dockerfile
 FROM eclipse-temurin:17-jre
@@ -306,21 +306,21 @@ USER 10001:10001
 ENTRYPOINT ["/opt/app/bin/hello-cli"]
 ~~~
 
-Giải thích:
+Explanation:
 
-- `FROM` dùng một **Linux Java 17 JRE** có JVM đủ cho demo. Đây là **tag minh họa**, chưa pin digest nên không bảo đảm byte-for-byte reproducibility lâu dài.
-- `WORKDIR /opt/app` là working directory trong container, không phải `workingDir` của Gradle Exec task.
-- `COPY app/ /opt/app/` lấy **thư mục app/** trong Docker build context do Gradle stage; nó không đọc path ngoài context.
-- Application plugin đã tạo `app/bin/hello-cli` và `app/lib/hello-container-1.0.0.jar`; launcher biết tìm classpath tương đối.
-- `RUN chmod +x` đảm bảo launcher Unix có executable bit trong Linux image, đặc biệt hữu ích khi context được stage trên Windows.
-- `USER 10001:10001` giảm quyền của process runtime so với root. Demo không cần ghi file vào image filesystem nên UID/GID numeric có thể chạy được nếu files có quyền đọc/thực thi.
-- `ENTRYPOINT` gọi generated shell launcher; arguments sau image name trong `docker run` sẽ được truyền xuống Java Main.
-- Không `EXPOSE` vì chương trình CLI không mở cổng mạng. Không thêm port mapping tùy tiện.
-- Demo giả định base image có shell/Java đủ để chạy Gradle launcher script; khi chọn distroless image không có shell, cần thiết kế Java entrypoint khác.
+- `FROM` uses a **Linux Java 17 JRE** base with a JVM sufficient for the demo. This is an **illustrative tag**, not digest-pinned, so long-term byte-for-byte reproducibility is not guaranteed.
+- `WORKDIR /opt/app` sets the working directory inside the container, distinct from `workingDir` on the Gradle `Exec` task.
+- `COPY app/ /opt/app/` reads the **`app/` directory** inside the Gradle-staged Docker build context, never paths outside the context.
+- The Application plugin generated `app/bin/hello-cli` and `app/lib/hello-container-1.0.0.jar`; the launcher resolves its relative classpath automatically.
+- `RUN chmod +x` guarantees the Unix launcher has its execute bit set inside the Linux image, especially helpful when staging the context on Windows.
+- `USER 10001:10001` drops runtime privileges relative to `root`. Since the demo writes no files to the image filesystem, a numeric UID/GID runs cleanly as long as files are readable/executable.
+- `ENTRYPOINT` invokes the generated shell launcher; arguments appended after the image name in `docker run` pass straight to Java `Main`.
+- No `EXPOSE` is declared because a CLI app opens no network ports. Never add arbitrary port declarations.
+- The demo assumes the base image provides a shell and Java to run the Gradle launcher script; when choosing a shell-less distroless image, design a direct Java entrypoint instead.
 
-**Không đặt** `RUN gradle build` trong Dockerfile của demo: Gradle đã tạo app distribution trước. Dockerfile chỉ đóng gói runtime distribution, tránh đưa Gradle Wrapper/source/compilers vào runtime image.
+**Never put** `RUN gradle build` inside the demo's Dockerfile: Gradle has already built the app distribution beforehand. The Dockerfile packages only the runtime distribution, keeping the Gradle Wrapper, sources, and compilers out of the runtime image.
 
-### 5.6. Build và chạy
+### 5.6. Building and Running
 
 Linux/macOS:
 
@@ -340,38 +340,38 @@ Windows PowerShell:
 .\gradlew.bat containerSmokeTest
 ~~~
 
-**Dòng stdout do Java Main in khi truyền Ada:**
+**Stdout line printed by Java `Main` when passed `Ada`:**
 
 ~~~text
 Hello from container, Ada!
 ~~~
 
-Trong `./gradlew containerBuild` và `containerSmokeTest`, console có thêm logs Gradle/Docker. Docker image name dự kiến là `hello-cli:local` nếu Docker build thành công; không có giá trị image ID/digest cố định để bịa ra.
+During `./gradlew containerBuild` and `containerSmokeTest`, the console also shows Gradle/Docker logs. The resulting Docker image name is `hello-cli:local` if the build succeeds; there is no fixed image ID or digest to fabricate.
 
-Chạy image trực tiếp:
+Running the image directly:
 
 ~~~bash
 docker run --rm hello-cli:local
 docker run --rm hello-cli:local Ada
 ~~~
 
-Dòng do Java in khi không truyền argument:
+Line printed by Java without arguments:
 
 ~~~text
 Hello from container, World!
 ~~~
 
-Dòng do Java in khi truyền `Ada`:
+Line printed by Java when passed `Ada`:
 
 ~~~text
 Hello from container, Ada!
 ~~~
 
-Nếu đang dùng Docker Desktop Linux backend, shell launcher bên trong image chạy theo Linux, dù Gradle được gọi từ Windows PowerShell.
+When using Docker Desktop's Linux backend, the shell launcher inside the image executes under Linux even when Gradle was invoked from Windows PowerShell.
 
-### 5.7. Chạy Java source độc lập bằng javac/java
+### 5.7. Running Java Source Standalone with `javac`/`java`
 
-Câu lệnh dưới đây **không cần Gradle, Docker hoặc thư viện ngoài JDK**, hữu ích để xác nhận app logic:
+The commands below **require no Gradle, Docker, or libraries beyond the JDK**, useful for confirming app logic:
 
 Linux/macOS:
 
@@ -390,17 +390,17 @@ javac --release 17 -encoding UTF-8 -d out src\main\java\demo\Main.java
 java -cp out demo.Main Ada
 ~~~
 
-Stdout Java chính xác:
+Exact Java stdout:
 
 ~~~text
 Hello from container, Ada!
 ~~~
 
-Tên output giống ví dụ trong container vì nội dung Java giống nhau, **không có nghĩa** lệnh `javac/java` đã tạo container image. Nó chỉ tách biệt lỗi application code với Gradle/Docker integration.
+Matching the container example's output because the Java source is identical **does not mean** `javac`/`java` built a container image. It simply isolates application code issues from Gradle/Docker integration.
 
-## 6. Kiểm tra build context trước docker build
+## 6. Inspecting the Build Context Before `docker build`
 
-Sau khi chạy `./gradlew stageContainerContext`, cấu trúc dự kiến:
+After running `./gradlew stageContainerContext`, expected structure:
 
 ~~~text
 build/container/context/
@@ -413,60 +413,60 @@ build/container/context/
         └── hello-container-1.0.0.jar
 ~~~
 
-Runtime dependencies bổ sung (nếu khai báo) được Application plugin đưa vào `app/lib`. Tên JAR hoặc layout có thể thay đổi nếu project tùy biến archives/applicationDistribution.
+Additional runtime dependencies (when declared) are placed by the Application plugin into `app/lib`. The JAR name or layout can vary if the project customizes archives or `applicationDistribution`.
 
-Điểm an toàn quan trọng: Docker builder chỉ nhận context `build/container/context`, **không nhận toàn bộ thư mục dự án**. Context này không nên có:
+Key security benefit: the Docker builder sees only `build/container/context`, **never the entire project directory**. This context must never contain:
 
-- `.git` và lịch sử commit;
-- `gradle.properties` có credentials;
+- `.git` and commit history;
+- `gradle.properties` holding credentials;
 - `~/.gradle`, caches, init scripts;
-- `.env` chứa secrets;
-- test reports/logs/source code không cần chạy;
-- private keys, SSH configs, CI token files;
-- artifacts cũ của job khác.
+- `.env` files holding secrets;
+- test reports, logs, or unneeded source code;
+- private keys, SSH configs, or CI token files;
+- stale artifacts from other jobs.
 
-Một `.dockerignore` rất hữu ích khi build trực tiếp từ repository root. Trong mô hình **staged context**, phương án an toàn hơn là **allowlist bằng `Sync.from(...)`**: không đưa file nhạy cảm vào ngay từ đầu. Có thể thêm `.dockerignore` trong context để phòng vệ nhiều lớp, nhưng không thay thế việc giới hạn files ở nguồn.
+A `.dockerignore` helps when building directly from a repository root. With a **staged context**, the safer model is **allowlisting via `Sync.from(...)`**: sensitive files never enter the context in the first place. You can still add `.dockerignore` inside the context for defense in depth, without treating it as a substitute for restricting inputs at the source.
 
-### 6.1. Tại sao Sync thay vì Copy?
+### 6.1. Why `Sync` Instead of `Copy`?
 
-`Sync` copy files cần thiết rồi loại files dư ở destination theo semantics của nó. Điều này có ích nếu runtime dependency JAR bị loại ở lần build tiếp theo: context không giữ một JAR cũ vô tình bị đóng vào image.
+`Sync` copies required files and deletes stale extra files from the destination by definition. This prevents a removed runtime dependency JAR from lingering in the context and sneaking into the next image build.
 
-`Copy` chỉ bổ sung/ghi đè, có thể để files không còn trong source tồn tại ở destination. Trong pipeline container, **stale files trong context** là một rủi ro đáng chú ý.
+`Copy` only adds and overwrites, leaving deleted source files behind in the destination. In container pipelines, **stale files in the context** pose a serious risk.
 
-Tuy nhiên, `Sync` có thể **xóa files trong destination** mà nó không copy. Vì vậy, chỉ định một dedicated output directory bên trong `layout.buildDirectory` mà **duy nhất task staging quản lý**, không dùng chung với reports, user data hoặc files của CI.
+However, `Sync` **deletes any files in its destination** that it did not copy. Always assign a dedicated output directory inside `layout.buildDirectory` **owned solely by the staging task**—never share it with reports, user data, or CI files.
 
-### 6.2. Dockerfile luôn nhìn theo context root
+### 6.2. The Dockerfile Always Resolves Relative to Context Root
 
-Trong Dockerfile:
+In the Dockerfile:
 
 ~~~dockerfile
 COPY app/ /opt/app/
 ~~~
 
-`app/` là đường dẫn tương đối với **Docker build context**, không phải project root, không phải thư mục chứa Dockerfile gốc. Nếu bạn gọi `docker build` với context `.` ở root dự án mà không stage, Dockerfile sẽ không tự thấy `app/` theo layout này.
+`app/` is relative to the **Docker build context**, not the project root and not the folder holding the source Dockerfile. If you run `docker build` with context `.` at the project root without staging, the Dockerfile will not find `app/` at that path.
 
-Đây là lý do `workingDir` của Exec phải khớp với context đã chuẩn bị hoặc lệnh Docker phải truyền đúng context path.
+That is why `Exec`'s `workingDir` must match the staged context, or the Docker command must pass the exact context directory path.
 
-## 7. Những lỗi wiring phổ biến giữa Gradle và Docker
+## 7. Common Wiring Errors Between Gradle and Docker
 
-| Dấu hiệu | Nguyên nhân có thể | Cách sửa |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| `COPY app/ ...` báo không tìm thấy | Docker build context thiếu `app/` | Chạy `stageContainerContext` và dùng đúng context |
-| Build qua Docker trực tiếp PASS, Gradle task FAIL | Gradle Exec working directory khác | Kiểm tra `workingDir`, daemon env và CLI path |
-| Gradle `containerBuild` chạy trước `installDist` | Thiếu quan hệ task producer/consumer | `Sync.from(installDist)` và `Exec.dependsOn(stage)` |
-| Image có JAR cũ | Context giữ output stale, task upstream chưa chạy | Dùng `Sync` với outputs từ `installDist` |
-| `docker: command not found` | Docker CLI không trên PATH | Cài/provision CLI hoặc dùng plugin/CI builder khác |
-| `Cannot connect to Docker daemon` | Engine/Desktop chưa chạy, socket permission, remote context sai | Kiểm tra `docker info` và quyền daemon |
-| `permission denied` chạy launcher | Unix script thiếu executable bit | `chmod +x` trong Dockerfile hoặc nguồn |
-| `Unable to access jarfile` / ClassNotFound | Launcher/lib layout bị đổi hoặc runtime dependencies thiếu | Inspect `app/bin`, `app/lib`; dùng distribution đúng |
-| `exec format error` | Image platform/CPU arch không tương thích | Chọn base/platform và builder phù hợp |
-| `no such file or directory` dù script tồn tại | Shebang/interpreter thiếu, CRLF hoặc base distroless | Kiểm tra shell, line endings, binary architecture |
-| CI image build thành công nhưng `docker run` lỗi | Java JRE, env, working dir, permissions hoặc external service sai | Smoke test image đã build, xem logs |
-| `docker build` luôn chạy khi `build` | Task được mắc vào lifecycle rộng | Bỏ `build.dependsOn(containerBuild)` ngoài policy rõ |
-| Docker build cache “thành công” nhưng image sai | Cache/layers/source context hoặc tag dùng nhầm | Inspect image ID/digest, context và đúng daemon |
-| `Sync` xóa file ngoài ý muốn | Destination dùng chung | Dedicated build output directory, không dùng project root |
+| `COPY app/ ...` reports not found | Docker build context lacks `app/` | Run `stageContainerContext` and pass the right context |
+| Direct Docker build passes, Gradle task fails | Gradle `Exec` working directory differs | Check `workingDir`, daemon env, and CLI `PATH` |
+| Gradle `containerBuild` runs before `installDist` | Missing producer/consumer task relationship | `Sync.from(installDist)` and `Exec.dependsOn(stage)` |
+| Image contains a stale JAR | Context retained stale outputs or upstream didn't run | Use `Sync` consuming `installDist` outputs |
+| `docker: command not found` | Docker CLI absent from `PATH` | Install/provision CLI or use a plugin/another CI builder |
+| `Cannot connect to Docker daemon` | Engine/Desktop stopped, socket permissions, wrong remote context | Inspect `docker info` and daemon permissions |
+| `permission denied` running launcher | Unix script lacks execute bit | `chmod +x` in Dockerfile or source |
+| `Unable to access jarfile` / `ClassNotFound` | Altered launcher/lib layout or missing runtime deps | Inspect `app/bin`, `app/lib`; use proper distribution |
+| `exec format error` | Incompatible image platform / CPU architecture | Choose matching base/platform and builder |
+| `no such file or directory` even though script exists | Missing shebang/interpreter, CRLF, or distroless base | Check shell, line endings, and binary architecture |
+| CI image builds yet `docker run` fails | Wrong Java JRE, env, working dir, permissions, or external service | Smoke test built image and check logs |
+| `docker build` runs on every `build` | Task wired to broad lifecycle | Remove `build.dependsOn(containerBuild)` outside explicit policy |
+| Docker build cache "succeeds" yet image is wrong | Wrong cached layer, context, or tag | Inspect image ID/digest, context, and target daemon |
+| `Sync` deletes unintended files | Shared destination directory | Use a dedicated build output directory, never project root |
 
-### 7.1. Lệnh chẩn đoán tương ứng
+### 7.1. Corresponding Diagnostic Commands
 
 ~~~bash
 ./gradlew stageContainerContext --dry-run
@@ -479,59 +479,59 @@ docker image inspect hello-cli:local
 docker run --rm hello-cli:local Ada
 ~~~
 
-`--dry-run` cho biết task graph dự kiến, không thật sự gọi Docker hoặc tạo context. `docker image inspect` trả metadata thực tế, không có stdout bất biến. Lỗi Docker daemon cần xử lý theo môi trường; thay Java source khi daemon tắt sẽ không giúp.
+`--dry-run` shows the planned task graph without invoking Docker or creating the context. `docker image inspect` prints live metadata with no fixed stdout. Docker daemon failures must be resolved at the environment level; editing Java sources while the daemon is down will not help.
 
-### 7.2. Đừng che exit code của Docker
+### 7.2. Never Mask Docker's Exit Code
 
-Với `Exec`, non-zero exit code thông thường làm task Gradle FAIL. Nếu cấu hình `isIgnoreExitValue = true` một cách vô trách nhiệm, Gradle có thể báo thành công dù Docker build đã lỗi.
+With `Exec`, non-zero exit codes normally fail the Gradle task. Setting `isIgnoreExitValue = true` irresponsibly lets Gradle report success even when the Docker build failed.
 
-Khi dùng command wrapper hoặc custom task type phức tạp, phải check process exit code và bảo toàn stderr. Không dùng `try/catch` nuốt mọi lỗi để image release pipeline có màu xanh.
+When wrapping commands or writing custom task types, always inspect the process exit code and preserve `stderr`. Never swallow errors in a `try/catch` block just to keep an image release pipeline green.
 
-## 8. Exec task: điểm mạnh và giới hạn
+## 8. `Exec` Tasks: Strengths and Limitations
 
-`Exec` là task built-in chạy external process. Nó rất hợp lý khi:
+`Exec` is a built-in task for running external processes. It fits well when:
 
-- Tổ chức đã có Dockerfile/BuildKit tiêu chuẩn.
-- Gradle chỉ cần điều phối **một bước tích hợp có tên rõ ràng**.
-- CI có Docker CLI/builder hợp lệ.
-- Không cần một plugin Java riêng để phân lớp classpath.
-- Developer muốn reproduce chính xác lệnh Docker bên ngoài Gradle.
+- Your organization already standardizes on Dockerfiles/BuildKit.
+- Gradle only needs to orchestrate **a clearly named integration step**.
+- CI provides a valid Docker CLI and builder.
+- No Java-specific plugin is needed to split classpath layers.
+- Developers want to reproduce the exact Docker command outside Gradle.
 
-Nhưng `Exec` **không tự biết semantics của Docker image**:
+However, `Exec` **does not understand Docker image semantics**:
 
-1. Docker daemon có thể dùng cache riêng, không thuộc Gradle Build Cache.
-2. Tag `hello-cli:local` có thể bị một process khác thay thế.
-3. Image ở Docker daemon không phải một file Gradle output đã khai báo.
-4. Gradle có thể rerun Exec task, còn Docker vẫn reuse layers.
-5. Docker command có thể cần network, socket permission hoặc credentials không được Gradle tự provision.
-6. Side effects của `docker push` không nên được gắn nhầm với task output cacheable.
+1. The Docker daemon uses its own cache outside the Gradle Build Cache.
+2. Tag `hello-cli:local` can be overwritten by another process.
+3. An image inside the Docker daemon is not a declared Gradle file output.
+4. Gradle may re-run the `Exec` task while Docker still reuses cached layers.
+5. The Docker command may depend on network, socket permissions, or credentials Gradle does not provision.
+6. Side effects of `docker push` must never be modeled as cacheable task outputs.
 
-**Không đánh dấu raw `Exec` build Docker image là `@CacheableTask` rồi tự tạo một output file giả để “skip” image build**, vì file giả còn đó không chứng minh Docker daemon vẫn giữ đúng image. Nếu muốn một artifact kiểm chứng được trên disk, xem `docker save` hoặc Jib `jibBuildTar` và quản lý outputs/provenance theo mô hình có thể kiểm tra.
+**Never annotate a raw Docker-building `Exec` task with `@CacheableTask` and emit a dummy flag file to "skip" image builds**, because a flag file on disk does not prove the Docker daemon still holds the image. When a verifiable on-disk artifact is needed, look into `docker save` or Jib's `jibBuildTar` and manage outputs/provenance verifiably.
 
-### 8.1. Tắt container build trong build task thông thường
+### 8.1. Keeping Container Builds Out of Regular `build`
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~kotlin
-// KHONG NEN neu moi build/test deu phai can Docker/registry:
+// AVOID if normal build/test runs should not require Docker or a registry:
 tasks.named("build") {
     dependsOn("containerBuild")
 }
 ~~~
 
-Nó buộc lệnh `./gradlew build` tại mọi developer workstation yêu cầu Docker daemon. Nếu containerBuild còn gọi push, mọi developer có thể cần registry credentials.
+This forces `./gradlew build` on every developer workstation to require a Docker daemon. If `containerBuild` also pushes, every developer might even need registry credentials.
 
-Chỉ khi **policy cụ thể** yêu cầu build thông thường luôn tạo image mới, mới nên nối lifecycle. Phương án an toàn hơn: tạo task `containerBuild` và một CI job gọi **tường minh** sau khi tests đã PASS.
+Only wire it into the normal lifecycle when an **explicit policy** requires every build to produce an image. A safer approach: define `containerBuild` and have an explicit CI job invoke it after tests pass.
 
-## 9. Demo hoàn chỉnh B: Jib Gradle plugin, không cần Dockerfile
+## 9. Complete Demo B: Jib Gradle Plugin Without a Dockerfile
 
-Nếu mục tiêu là một **Java application** và không cần OS packages/custom Dockerfile phức tạp, **Jib** là lựa chọn đáng cân nhắc. Jib đọc Java classes/resources/runtime dependencies và tạo container layers, thường phân tầng dependency/class files để giảm công việc khi chỉ thay source code.
+When the target is a **Java application** with no complex OS packages or custom multi-stage Dockerfile needs, **Jib** is worth considering. Jib reads Java classes, resources, and runtime dependencies to assemble container layers, separating dependency layers from class files to minimize work when only source code changes.
 
-Theo Gradle Plugin Portal tháng 11/2026, plugin ID là `com.google.cloud.tools.jib` và phiên bản phát hành mới được xác nhận trong bài là **3.5.4** (phát hành 14/07/2026). Đối với dự án thực tế, pin phiên bản được tổ chức phê duyệt và kiểm tra compatibility với Gradle Wrapper/JDK; không nhầm plugin version với Java version.
+Per the Gradle Plugin Portal as of November 2026, the plugin ID is `com.google.cloud.tools.jib` and the latest confirmed release covered here is **3.5.4** (released 14/07/2026). In real projects, pin an organization-approved version and check compatibility with your Gradle Wrapper and JDK; never confuse the plugin version with the Java version.
 
-**Hướng Jib là phương án THAY THẾ cho hướng Dockerfile/Exec.** Đừng paste cả hai configurations vào một project rồi buộc chúng tự chạy cùng nhau, trừ khi bạn chủ động duy trì hai pipeline độc lập.
+**The Jib approach is an ALTERNATIVE to the Dockerfile/`Exec` approach.** Never paste both configurations into one project and force them to run together unless you deliberately maintain two independent pipelines.
 
-### 9.1. Project Java dùng Kotlin DSL và Jib
+### 9.1. Java Project Using Kotlin DSL and Jib
 
 `settings.gradle.kts`:
 
@@ -582,62 +582,62 @@ jib {
 }
 ~~~
 
-`src/main/java/demo/Main.java` chính là file Java đã khai báo ở **mục 5.4**, không phải một class khác. Jib dùng cùng logic Java Main nhưng cách tạo image **không cần `installDist` hoặc `Dockerfile`**. `container.mainClass` được set tường minh để tránh mơ hồ khi project có nhiều main methods.
+`src/main/java/demo/Main.java` is the exact same Java file from **section 5.4**, not a different class. Jib uses the same Java `Main` logic yet builds the image **without `installDist` or a `Dockerfile`**. `container.mainClass` is set explicitly to avoid ambiguity when a project contains multiple `main` methods.
 
-### 9.2. Các task Jib và điều kiện chạy
+### 9.2. Jib Tasks and Prerequisites
 
-| Task | Sản phẩm/side effect | Docker daemon? |
+| Task | Output / side effect | Docker daemon? |
 | --- | --- | --- |
-| `jibDockerBuild` | Đưa image tới local Docker daemon | **Cần** daemon/client phù hợp |
-| `jibBuildTar` | Tạo image TAR trên disk (thường `build/jib-image.tar`) | **Không cần** Docker daemon để tạo TAR |
-| `jib` | Build và push image đến container registry | **Không cần** Docker daemon; **cần registry/network/credentials** |
-| `run` | Chạy Java app trong môi trường Gradle | Không cần daemon |
-| `build` | Build/test thông thường | Không tự chạy Jib tasks nếu không nối lifecycle |
+| `jibDockerBuild` | Loads image into local Docker daemon | **Requires** matching daemon/client |
+| `jibBuildTar` | Writes image TAR to disk (typically `build/jib-image.tar`) | **No** Docker daemon needed to create TAR |
+| `jib` | Builds and pushes image to a container registry | **No** Docker daemon needed; **requires registry/network/credentials** |
+| `run` | Runs Java app inside Gradle | No daemon needed |
+| `build` | Standard build/test | Does not automatically run Jib tasks unless wired |
 
-Chạy local image:
+Running the local image:
 
 ~~~bash
 ./gradlew jibDockerBuild
 docker run --rm hello-cli:jib-local Ada
 ~~~
 
-Java Main dự kiến in:
+Java `Main` is expected to print:
 
 ~~~text
 Hello from container, Ada!
 ~~~
 
-Nếu không có Docker daemon, có thể tạo TAR:
+When no Docker daemon is available, you can build a TAR:
 
 ~~~bash
 ./gradlew jibBuildTar
 ~~~
 
-Khi muốn tải TAR vào Docker daemon ở một bước riêng:
+To load the TAR into a Docker daemon in a separate step:
 
 ~~~bash
 docker load --input build/jib-image.tar
 ~~~
 
-**Không** coi `jibBuildTar` là lệnh push registry. Task `jib` chỉ nên được gọi tại bước release được cấp quyền. Nếu registry target chưa được cấu hình phù hợp, Gradle/Jib có thể yêu cầu image name/credentials và thất bại — không tự suy một repository hợp lệ.
+**Do not** mistake `jibBuildTar` for a registry push. Invoke `jib` only in authorized release stages. If no valid registry target is configured, Gradle/Jib will ask for image coordinates/credentials and fail—never guess a valid registry automatically.
 
-### 9.3. Ưu điểm về layers
+### 9.3. Layering Advantages
 
-Jib có thể tách dependency JARs và classes/resources thành các layers khác nhau. Khi chỉ thay Java source, các dependency layers không nhất thiết phải rebuild; cache behavior còn phụ thuộc metadata, base image và phiên bản plugin.
+Jib separates dependency JARs, classes, and resources into distinct layers. When only Java sources change, dependency layers do not necessarily rebuild; actual caching also depends on metadata, base images, and plugin versions.
 
-Jib mặc định cố gắng tạo images tái lập bằng timestamps ổn định (epoch-based). Nhưng **base image tag vẫn có thể đổi** và các đầu vào khác cũng cần khóa/xác minh để đạt reproducibility thật sự. Jib cung cấp image digest/image ID outputs, thường dưới `build/jib-image.digest` và `build/jib-image.id` theo tài liệu.
+Jib attempts to produce reproducible images by default using stable (epoch-based) timestamps. Still, **base image tags can mutate** and other inputs must be pinned/verified for true reproducibility. Jib also writes image digest and ID outputs, typically under `build/jib-image.digest` and `build/jib-image.id` per its documentation.
 
-### 9.4. Không dùng Jib như một lệnh chạy Dockerfile
+### 9.4. Do Not Treat Jib as a Dockerfile Runner
 
-Jib và `docker build` là **hai cách đóng gói khác nhau**. Jib không đọc Dockerfile ở mục 5 khi tạo layers Java theo cơ chế riêng. Nếu bắt buộc cài OS packages hay có multi-stage Dockerfile phức tạp, dùng Dockerfile/BuildKit hoặc extension chuyên dụng đã được đánh giá.
+Jib and `docker build` are **two different packaging mechanisms**. Jib ignores the Dockerfile from section 5 when assembling Java layers its own way. If OS packages must be installed or a complex multi-stage Dockerfile is required, use Dockerfile/BuildKit or a vetted extension.
 
-Cũng không giả định Jib luôn tự biết JVM main class chính xác: có thể infer trong một số dự án nhưng với nhiều main classes, cấu hình `jib.container.mainClass` rõ ràng là an toàn hơn.
+Also avoid assuming Jib always infers the right JVM main class: while it can infer in simple cases, setting `jib.container.mainClass` explicitly is safer whenever multiple main classes exist.
 
-## 10. Groovy DSL tương đương
+## 10. Equivalent Groovy DSL
 
-### 10.1. Docker CLI/Exec với Groovy DSL
+### 10.1. Docker CLI/`Exec` in Groovy DSL
 
-Giả sử Application plugin đã được áp dụng, Groovy build script có thể wiring các tasks tương đương:
+Assuming the Application plugin is applied, a Groovy build script can wire the corresponding tasks:
 
 ~~~groovy
 plugins {
@@ -666,9 +666,9 @@ tasks.register('containerBuild', Exec) {
 }
 ~~~
 
-Đây là **bộ khung Groovy DSL có nhiệm vụ tương đương**, để chạy cần cùng `settings.gradle`, `Main.java`, Dockerfile, JDK và Docker Engine như demo A. Không trộn Groovy syntax `id 'application'` trong `build.gradle.kts`.
+This is an **equivalent Groovy DSL skeleton**; running it requires the same `settings.gradle`, `Main.java`, Dockerfile, JDK, and Docker Engine as demo A. Never mix Groovy syntax like `id 'application'` into `build.gradle.kts`.
 
-### 10.2. Jib với Groovy DSL
+### 10.2. Jib in Groovy DSL
 
 ~~~groovy
 plugins {
@@ -694,11 +694,11 @@ jib {
 }
 ~~~
 
-Đây là phương án **thay thế** với plugin Jib. Nếu dùng Groovy demo cho Java 17, cần phần toolchain/encoding tương tự Kotlin DSL (hoặc dùng JDK build thích hợp), chứ không chỉ copy từng snippet rồi xem như cấu hình production hoàn chỉnh.
+This is the **alternative** approach with the Jib plugin. When adapting the Groovy demo for Java 17, include the matching toolchain/encoding configuration as in Kotlin DSL (or build with an appropriate JDK) rather than treating a snippet as a full production config.
 
-## 11. Multi-project: chỉ module executable tạo image
+## 11. Multi-Project Builds: Only Executable Modules Build Images
 
-Giả sử repository gồm:
+Suppose a repository has:
 
 ~~~text
 workspace/
@@ -719,7 +719,7 @@ rootProject.name = "workspace"
 include(":api", ":core", ":app")
 ~~~
 
-`app/build.gradle.kts` có thể viết:
+`app/build.gradle.kts` can declare:
 
 ~~~kotlin
 plugins {
@@ -736,9 +736,9 @@ application {
 }
 ~~~
 
-Sau đó đặt **container staging/Exec tasks chỉ trong module `:app`**, tương tự demo A. Những code snippets trên chỉ là phần dependency/plugin setup, không phải ứng dụng runnable khi chưa có `com.example.app.Main` và source từ các modules liên quan.
+Then place the **container staging/`Exec` tasks strictly inside `:app`**, just like demo A. Those snippets show only dependency/plugin wiring and are not runnable until `com.example.app.Main` and the related module sources exist.
 
-Lệnh:
+Commands:
 
 ~~~bash
 ./gradlew :app:run
@@ -746,199 +746,199 @@ Lệnh:
 ./gradlew :app:containerSmokeTest
 ~~~
 
-Java plugin và project dependency model nối `:app` với `:core`/`:api`. Không viết:
+The Java plugin and project dependency model connect `:app` to `:core` and `:api`. Never write:
 
 ~~~kotlin
-// ANTI-PATTERN neu moi subproject deu bi ep tao image.
+// ANTI-PATTERN if every subproject is forced to build an image.
 subprojects {
     apply(plugin = "com.google.cloud.tools.jib")
 }
 ~~~
 
-Vì module `:core` có thể là library không có main method. Nếu chỉ ứng dụng cần image, apply Jib **chỉ ở `:app`**, hoặc dùng convention plugin có điều kiện rõ và được áp dụng tường minh tại modules executable.
+because `:core` may be a library with no `main` method. If only the application needs an image, apply Jib **only in `:app`**, or use a clearly scoped convention plugin applied explicitly to executable modules.
 
-### 11.1. Convention plugins có ích khi nào?
+### 11.1. When Are Convention Plugins Useful?
 
-Khi tổ chức có nhiều microservices cùng cần policy container (base image, labels, non-root, registry, scanning), nên tạo một **convention plugin** cung cấp Gradle task/configuration thống nhất. Các ứng dụng apply plugin đó tường minh, thay vì copy/paste arbitrary `allprojects` blocks.
+When an organization has many microservices sharing container policies (base image, labels, non-root user, registry, scanning), create a **convention plugin** providing standardized Gradle tasks and configuration. Services apply that plugin explicitly instead of copy-pasting arbitrary `allprojects` blocks.
 
-Convention plugin cần:
+A convention plugin should provide:
 
-- task names không xung đột;
-- properties cho image repo/tag/platform;
-- output providers cho staging artifacts;
-- clear separation giữa build local, publish và deploy;
-- validation của registry/tag input và không lộ credentials;
-- compatibility với Gradle Configuration Cache khi có thể;
-- test cho plugin ở sample consumer projects.
+- non-colliding task names;
+- properties for image repo/tag/platform;
+- output providers for staging artifacts;
+- clear separation among local build, publish, and deploy;
+- validation of registry/tag inputs without leaking credentials;
+- compatibility with Gradle Configuration Cache where possible;
+- plugin tests using sample consumer projects.
 
-**Không** tạo một plugin nội bộ chỉ để wrap một dòng `docker build` nếu dự án đơn rất nhỏ; có thể giữ `Exec` task rõ ràng. Tăng abstraction khi nó thực sự loại bỏ duplication và enforce policy.
+**Do not** create an internal plugin just to wrap a single `docker build` line for a tiny project; a clear `Exec` task suffices. Introduce abstraction only when it genuinely eliminates duplication and enforces policy.
 
-## 12. Phân biệt local build, push và deploy
+## 12. Distinguishing Local Build, Push, and Deploy
 
-| Hành động | Lệnh ví dụ | Side effect | Rủi ro |
+| Action | Example command | Side effect | Risks |
 | --- | --- | --- | --- |
-| Compile/test | `./gradlew test` | Output Gradle | Tests không đáng tin, thiếu dependencies |
-| Docker build local | `./gradlew containerBuild` | Image trong local daemon | Docker socket và base image trust |
-| Jib local | `./gradlew jibDockerBuild` | Image trong daemon | Cần daemon |
-| Jib image TAR | `./gradlew jibBuildTar` | `build/jib-image.tar` | Artifact chứa code/deps, phải kiểm soát truy cập |
-| Image smoke test | `docker run --rm ...` | Container process | Side effects của app |
-| Push | `docker push ...` hoặc `./gradlew jib` | Image trên registry | Credentials, overwrite tag, audit |
-| Deploy | Tool Kubernetes/Cloud/Helm/CI riêng | Hệ thống đang chạy thay đổi | Rollout/rollback, quyền production |
+| Compile/test | `./gradlew test` | Gradle outputs | Unreliable tests, missing dependencies |
+| Local Docker build | `./gradlew containerBuild` | Image in local daemon | Docker socket access and base image trust |
+| Local Jib | `./gradlew jibDockerBuild` | Image in daemon | Requires daemon |
+| Jib image TAR | `./gradlew jibBuildTar` | `build/jib-image.tar` | Artifact holds code/deps; control access |
+| Image smoke test | `docker run --rm ...` | Container process | App side effects |
+| Push | `docker push ...` or `./gradlew jib` | Image in registry | Credentials, tag overwrite, auditing |
+| Deploy | Separate Kubernetes/Cloud/Helm/CI tool | Alters live running systems | Rollout/rollback, production privileges |
 
-**Build không phải deploy.** Đừng cho rằng image xây xong là được publish/triển khai. Registry và production cần giai đoạn phê duyệt, scan/sign, policy kiểm soát và có thể tách thành một job với credentials khác.
+**Building is not deploying.** Never treat image creation as permission to publish or roll out. Registry pushes and production deployments need approval gates, scanning/signing, policies, and often separate jobs with isolated credentials.
 
-### 12.1. Vì sao image tag không đủ?
+### 12.1. Why Image Tags Are Not Enough
 
-Một tag như `hello-cli:local` hoặc `service:latest` là **con trỏ có thể thay đổi**. Hai lệnh build có cùng tag không bảo đảm cùng digest. Với CI nên dùng tag bất biến gắn commit SHA/version build, ví dụ:
+A tag such as `hello-cli:local` or `service:latest` is a **mutable pointer**. Two builds using the same tag do not guarantee the same digest. In CI, use immutable tags tied to a commit SHA or release version, for example:
 
 ~~~text
 registry.example.com/team/hello-cli:<commit-sha>
 ~~~
 
-Đây là **mẫu đặt tên**, không phải lệnh push và không phải digest thật. Trong môi trường production, sử dụng image **digest** ở deployment reference khi policy yêu cầu pin chính xác bytes. Image digest chỉ được lấy từ **image đã build/push thật**, không bịa một hash trông có vẻ hợp lệ.
+This is a **naming pattern**, not a push command or real digest. In production, reference the image **digest** in deployment manifests when policy requires pinning exact bytes. Always obtain digests from **actually built/pushed images**, never invent a plausible-looking hash.
 
-### 12.2. Base image tag cũng có thể thay đổi
+### 12.2. Base Image Tags Can Also Change
 
-Dockerfile demo dùng `eclipse-temurin:17-jre` vì dễ học, nhưng tag này có thể được nhà cung cấp cập nhật. Khi cần reproducibility/chứng minh provenance, pin base image theo digest được xác minh:
+The demo Dockerfile uses `eclipse-temurin:17-jre` for readability, yet that tag can be updated upstream by the vendor. When reproducibility or provenance is required, pin the base image by verified digest:
 
 ~~~dockerfile
-# Minh hoa DINH DANG, khong phai digest thuc:
+# FORMAT illustration, not a real digest:
 # FROM eclipse-temurin:17-jre@sha256:<trusted-digest>
 FROM eclipse-temurin:17-jre
 ~~~
 
-**Không copy dòng có `<trusted-digest>` thành Dockerfile thật**; đó chỉ là format. Hãy lấy digest từ registry đáng tin, quản lý cập nhật để tiếp tục nhận security patches và kiểm tra vulnerability scan.
+**Never paste `<trusted-digest>` into a real Dockerfile**; it only shows the format. Obtain real digests from a trusted registry, manage updates so you keep receiving security patches, and run vulnerability scans.
 
-## 13. Security: giới hạn context, secrets, runtime quyền thấp
+## 13. Security: Limiting Context, Secrets, and Low-Privilege Runtime
 
-### 13.1. Docker daemon socket là quyền mạnh
+### 13.1. Docker Daemon Socket Access Is High Privilege
 
-Truy cập Docker daemon trên một máy thường cấp khả năng ảnh hưởng sâu tới host/container runtime; không cho untrusted PR jobs dùng privileged Docker daemon có secrets hoặc quyền production. Trong CI, sử dụng runners/builders tách biệt và quyền tối thiểu.
+Access to a host Docker daemon normally grants deep control over the host and container runtime; never let untrusted PR jobs access a privileged Docker daemon holding secrets or production rights. In CI, use isolated builders/runners with least privilege.
 
-### 13.2. Không đưa secrets vào Docker image layers
+### 13.2. Never Put Secrets into Docker Image Layers
 
-Không dùng:
+Avoid:
 
 ~~~dockerfile
-# KHONG AN TOAN de dua token vao image.
+# UNSAFE way to pass tokens into an image.
 ARG API_TOKEN
 ENV API_TOKEN=some-private-token
 RUN echo "$API_TOKEN" > /opt/app/token.txt
 ~~~
 
-`ARG`/`ENV` hoặc nội dung file có thể lộ qua image metadata/layers/build logs/cache. Với build-time secrets, dùng **BuildKit secret mounts** hoặc cơ chế registry/cloud secret phù hợp, truyền trên CI được cấp quyền; không dùng build arguments để giấu credentials. Với runtime secrets, inject khi deploy qua secret manager, không đóng gói vào image.
+`ARG`, `ENV`, and layer files can leak through image metadata, layers, build logs, or caches. For build-time secrets, use **BuildKit secret mounts** or authorized registry/cloud mechanisms in CI—never use build arguments to hide credentials. For runtime secrets, inject them at deploy time via a secret manager instead of baking them into images.
 
-Khi dùng Jib, tương tự không viết username/password vào `jib.to.auth` trong source hoặc Gradle logs. Dùng credential helpers/CI service accounts và các phương thức authentication được plugin hỗ trợ, không in token hay đẩy image sang registry lạ.
+Similarly with Jib, never hardcode usernames or passwords inside `jib.to.auth` in source or Gradle logs. Use credential helpers, CI service accounts, and plugin-supported auth mechanisms, and never log tokens or push to untrusted registries.
 
-### 13.3. Bảo vệ container runtime
+### 13.3. Hardening Container Runtime
 
-- Chạy dưới UID/GID không phải root khi image/app hỗ trợ.
-- Chỉ cấp file permissions cần thiết.
-- Không để JVM ghi vào source/image layer read-only; dùng writable volumes/temp theo policy.
-- Không `EXPOSE`/publish port nếu ứng dụng CLI không cần.
-- Không add OS packages/compiler/build tools vào runtime image nếu không dùng.
-- Chỉ chọn base image từ trusted registry và có vulnerability patch policy.
-- Chạy image scanner/provenance/signing theo release pipeline đã được phê duyệt.
-- Nếu chạy service, cấu hình health checks và graceful shutdown theo ứng dụng cụ thể.
+- Run under a non-root UID/GID whenever the image and app allow.
+- Grant only necessary file permissions.
+- Do not let the JVM write into source or read-only image layers; use writable volumes/temp mounts per policy.
+- Do not `EXPOSE`/publish ports if a CLI app needs none.
+- Do not install OS packages, compilers, or build tools into the runtime image unless needed.
+- Select base images only from trusted registries with a vulnerability-patching policy.
+- Run image scanners, provenance generation, and signing per the approved release pipeline.
+- For services, configure health checks and graceful shutdown for the specific app.
 
-### 13.4. .dockerignore không phải mật mã bảo vệ
+### 13.4. `.dockerignore` Is Not Cryptography
 
-Một Dockerfile có thể nhận toàn bộ build context mà CLI gửi. `.dockerignore` giúp loại files không cần, nhưng **không thay thế** việc tạo context allowlist từ staged artifacts. Trong demo, Gradle staging chỉ copy app distribution và Dockerfile; không đưa cả repository root vào Docker builder.
+A Dockerfile can receive the entire build context sent by the CLI. `.dockerignore` filters out unneeded files, yet **does not replace** building an allowlisted context from staged artifacts. In the demo, Gradle staging copies only the app distribution and Dockerfile, keeping the repository root away from the Docker builder.
 
-Nếu dùng direct root context (một phương án khác), review `.dockerignore` để loại `.git`, `.gradle`, build reports, `.env`, credentials, private keys và files không cần, nhưng phải bảo đảm **không loại chính artifacts sẽ COPY**.
+If using a direct root context (an alternative pattern), audit `.dockerignore` to exclude `.git`, `.gradle`, build reports, `.env`, credentials, private keys, and unneeded files while ensuring **artifacts meant for `COPY` are not excluded**.
 
-## 14. Gradle Build Cache, Docker cache và Jib cache
+## 14. Gradle Build Cache, Docker Cache, and Jib Cache
 
-Ba lớp cache tách biệt:
+Three distinct caching layers:
 
-| Cơ chế | Đầu vào/đầu ra | Khi nào có ích |
+| Mechanism | Inputs / outputs | When helpful |
 | --- | --- | --- |
-| Gradle incremental/Build Cache | Inputs/outputs của `compileJava`, `jar`, `installDist`, `Sync` khi đủ điều kiện | Không rebuild Java artifacts/staging không đổi |
-| Docker/BuildKit layer cache | Dockerfile instruction, build context contents/metadata, base image | Reuse layers khi không cần build lại |
-| Jib layer/cache | Java classes/resources/dependencies, base layers và Jib metadata | Tách dependency layer khỏi frequently changed source |
+| Gradle incremental / Build Cache | Inputs/outputs of `compileJava`, `jar`, `installDist`, `Sync` when cacheable | Skips rebuilding unchanged Java artifacts/staging |
+| Docker/BuildKit layer cache | Dockerfile instructions, build context contents/metadata, base image | Reuses layers when rebuilds are unneeded |
+| Jib layer/cache | Java classes/resources/dependencies, base layers, Jib metadata | Separates dependency layers from fast-changing source |
 
-**Cấm suy luận sai:** nếu `:containerBuild` được chạy lại, không có nghĩa Docker phải rebuild toàn bộ layers; Docker builder có thể cache. Ngược lại, Gradle `UP-TO-DATE` cho `stageContainerContext` không bảo đảm image trong daemon tồn tại.
+**Invalid inference:** re-running `:containerBuild` does not force Docker to rebuild every layer; the Docker builder may hit its cache. Conversely, Gradle reporting `UP-TO-DATE` for `stageContainerContext` does not guarantee the image still exists in the daemon.
 
-### 14.1. Không lạm dụng outputs giả
+### 14.1. Do Not Abuse Fake Outputs
 
-Đừng khai báo:
+Never declare:
 
 ~~~kotlin
-// ANTI-PATTERN: file gia khong chung minh image ton tai.
+// ANTI-PATTERN: a fake flag file does not prove the image exists.
 tasks.register("fakeDockerBuild") {
     outputs.file(layout.buildDirectory.file("image-built.flag"))
     doLast {
-        // Chua thuc su build image hoac doi chieu daemon state.
+        // Did not verify image or compare daemon state.
     }
 }
 ~~~
 
-Nếu flag file còn, Gradle có thể skip task, trong khi Docker daemon bị xóa image hoặc tag đã trỏ tới thứ khác. Một container build task làm side effect phải được quản lý đúng loại công việc. Khi cần artifact file thật, xuất image TAR và công bố output/archive digest.
+If that flag file remains, Gradle skips the task even if the Docker daemon dropped the image or someone retagged it. A container-build task with daemon side effects must be modeled honestly. When a concrete artifact file is needed, export an image TAR and publish the archive digest.
 
-### 14.2. Image reproducibility
+### 14.2. Image Reproducibility
 
-Để so image digests có ý nghĩa, cần kiểm soát:
+For image digests to be meaningfully comparable, control:
 
-- Java/Gradle Wrapper/toolchains.
-- Runtime dependencies/plugins và verified checksums.
-- Base image digest/platform.
+- Java, Gradle Wrapper, and toolchains.
+- Runtime dependencies/plugins and verified checksums.
+- Base image digest and platform.
 - Dockerfile/Jib configuration, entrypoint, environment, UID/GID.
-- Archive timestamps/order/permissions.
-- Build arguments, source version, labels, creation time và tool version.
-- Registry/mirror, builder platform và compression/media format.
+- Archive timestamps, ordering, and permissions.
+- Build arguments, source version, labels, creation time, and tool versions.
+- Registry/mirror, builder platform, and compression/media format.
 
-Hai images chạy giống nhau **không nhất thiết có cùng digest** nếu metadata/layers/timestamps khác. Jib có hỗ trợ timestamps ổn định; Docker BuildKit có các cơ chế reproducible build nhưng không có phép màu nào bảo đảm mọi external input đã pin.
+Two identically behaving images **do not necessarily share the same digest** if metadata, layers, or timestamps differ. Jib supports deterministic timestamps; Docker BuildKit offers reproducible build options, yet no magic flag pins uncontrolled external inputs.
 
-## 15. Multi-platform containers: khác biệt giữa build và run
+## 15. Multi-Platform Containers: Differences Between Build and Run
 
-Một image cho `linux/amd64` có thể không chạy native trên `linux/arm64`, trừ khi base image có architecture thích hợp hoặc emulator được cấu hình. Error thường gặp:
+An image built for `linux/amd64` will not run natively on `linux/arm64` unless a matching platform variant or emulation is configured. Common error:
 
 ~~~text
 exec format error
 ~~~
 
-Với Docker Buildx, CI có thể tạo multi-platform image bằng công cụ phù hợp:
+With Docker Buildx, CI can build multi-platform images using proper tooling:
 
 ~~~bash
 docker buildx version
 docker buildx ls
 ~~~
 
-Tùy builder/multi-platform support, `docker buildx build` có `--platform` và các tùy chọn export/push. **Không tự thêm `--push` vào Gradle `containerBuild` local**: registry publication là hành động khác với credentials/audit. Phải kiểm tra base image có variants cho mọi architecture, và JVM native libraries/OS dependencies tương thích.
+Depending on builder and multi-platform support, `docker buildx build` provides `--platform` and export/push flags. **Do not casually add `--push` to local Gradle `containerBuild`**: registry publication is a separate authorized action with credentials and auditing. Verify that the base image provides variants for every target architecture and that native JVM libraries/OS dependencies are compatible.
 
-Với Jib, một số phiên bản có cơ chế lựa chọn base platforms; hãy kiểm tra version/docs cụ thể, không giả định mọi cấu hình tự tạo image multi-arch.
+With Jib, certain versions support selecting base platforms; check your version's docs rather than assuming every config emits multi-arch images automatically.
 
-## 16. Chạy image và verify runtime thay vì chỉ xem BUILD SUCCESSFUL
+## 16. Running the Image and Verifying Runtime Instead of Trusting `BUILD SUCCESSFUL`
 
-Sau khi container build:
+After container build:
 
 ~~~bash
 docker image inspect hello-cli:local
 docker run --rm hello-cli:local Ada
 ~~~
 
-Với demo, application in:
+For the demo, the app prints:
 
 ~~~text
 Hello from container, Ada!
 ~~~
 
-Nhưng một smoke test production nên kiểm tra rộng hơn:
+Yet a production smoke test should verify more thoroughly:
 
-1. Java version thực tế trong image có phù hợp class file major version không?
-2. Classpath và runtime dependency JARs có đủ?
-3. User không-root đọc/ghi được đúng directories cần?
-4. Configuration được inject ở runtime chứ không hardcode trong image?
-5. Service startup/health readiness có đúng điều kiện?
-6. Container dừng đúng exit code và giải phóng tài nguyên?
-7. External services được mock/isolated hoặc test instance riêng?
-8. OCI image metadata, digest, provenance, SBOM/scan records có được lưu theo policy?
+1. Does the actual Java version inside the image support the class file major version?
+2. Are the classpath and all runtime dependency JARs intact?
+3. Can the non-root user read and write required directories?
+4. Is configuration injected at runtime rather than hardcoded into the image?
+5. Do service startup and health readiness checks pass under real conditions?
+6. Does the container exit cleanly with the expected code and release resources?
+7. Are external services mocked/isolated or pointed at dedicated test instances?
+8. Are OCI image metadata, digest, provenance, and SBOM/scan records stored per policy?
 
-**Không dùng image build success như bằng chứng app đúng.** Dockerfile có thể build thành công dù ENTRYPOINT path sai; smoke test sẽ bắt được.
+**Never treat image build success as proof the app works.** A Dockerfile can build cleanly even with a broken `ENTRYPOINT` path; only a smoke test catches that.
 
-### 16.1. Khi muốn CI test trước image build
+### 16.1. Running CI Tests Before Building the Image
 
-CI có thể gọi:
+CI can run:
 
 ~~~bash
 ./gradlew clean test
@@ -946,11 +946,11 @@ CI có thể gọi:
 ./gradlew containerSmokeTest
 ~~~
 
-Đây là workflow minh họa cho dự án đơn. Nếu `test` fail, CI nên dừng stage trước khi build image theo policy. Không cần viết `containerBuild.dependsOn(test)` trong mọi môi trường nếu pipeline đã điều phối quality gates rõ ràng. Nếu tổ chức muốn guarantee ngay trong task graph cho một release target, có thể tạo một lifecycle task riêng, **không tác động tới `build` mặc định**.
+This is an illustrative workflow for a single project. If `test` fails, CI stops before the image stage per policy. You do not have to hardcode `containerBuild.dependsOn(test)` everywhere when CI already orchestrates quality gates cleanly. If an organization wants a graph-enforced guarantee for a dedicated release target, register a separate lifecycle task **without touching default `build`**.
 
-## 17. Thiết kế một release task có chủ đích
+## 17. Designing an Explicit Release Task
 
-Có thể tạo một task tổng hợp rõ ràng chỉ dùng khi CI gọi:
+You can register a dedicated composite task invoked solely by CI:
 
 ~~~kotlin
 tasks.register("verifyContainerRelease") {
@@ -960,42 +960,42 @@ tasks.register("verifyContainerRelease") {
 }
 ~~~
 
-**Đây là snippet bổ sung cho demo A.** Nó đưa cả `test` và `containerSmokeTest` vào graph, nhưng Gradle không bảo đảm `test` phải hoàn tất **trước** `containerBuild` nếu hai branches độc lập. Nếu policy thực sự yêu cầu tests PASS trước khi Docker build, hãy:
+**This is a supplementary snippet for demo A.** It pulls both `test` and `containerSmokeTest` into the graph, yet Gradle does not guarantee `test` finishes **before** `containerBuild` starts since the two branches are independent. If policy strictly requires tests to pass prior to Docker build, either:
 
-- Dùng hai stage CI tuần tự, stage test fail thì không chạy stage image; **hoặc**
-- Khai báo một dependency graph rõ ràng trong một task chuyên dùng cho release, ví dụ `containerBuild.dependsOn("test")` trong module/release configuration phù hợp.
+- Use two sequential CI stages where failing tests skip the image stage; **or**
+- Declare an explicit dependency edge inside a release-specific configuration, such as `containerBuild.dependsOn("test")` in the module/release setup.
 
-Đừng dùng `mustRunAfter` để thay cho một gate cần buộc chạy: nó chỉ định thứ tự khi cả hai tasks đã có trong graph, không tự schedule test.
+Never rely on `mustRunAfter` as a mandatory gate: it orders tasks only when both are already scheduled, without scheduling `test` itself.
 
-### 17.1. Các task quyền cao chỉ chạy khi được yêu cầu
+### 17.1. High-Privilege Tasks Run Only When Explicitly Requested
 
-- `containerBuild`: chỉ tạo local image.
-- `containerSmokeTest`: chạy local image/assumptions.
-- `containerPush` hoặc `jib`: chỉ ở release stage có quyền registry.
-- `containerDeploy`: chỉ ở deployment stage đã được phê duyệt.
+- `containerBuild`: creates only the local image.
+- `containerSmokeTest`: runs the local image and validates assumptions.
+- `containerPush` or `jib`: runs only in authorized registry release stages.
+- `containerDeploy`: runs only in approved deployment stages.
 
-Tách task names theo verbs là một cách bảo vệ developer khỏi những tác dụng phụ bất ngờ của lifecycle.
+Separating task names by action verbs protects developers from unexpected lifecycle side effects.
 
-## 18. Khi dùng Buildpacks hoặc Spring Boot thay vì Jib/Dockerfile
+## 18. Using Buildpacks or Spring Boot Instead of Jib/Dockerfile
 
-Một dự án Spring Boot đã áp dụng plugin Spring Boot có thể được cấp task `bootBuildImage` (tùy plugin version). Nó dùng buildpacks để containerize executable application và một builder phù hợp.
+A Spring Boot project applying the Spring Boot plugin gains the `bootBuildImage` task (depending on plugin version). It uses Cloud Native Buildpacks with an appropriate builder to containerize the executable application.
 
-**Không viết `tasks.named("bootBuildImage")` trong dự án chỉ có Java/Application plugin**, vì task đó không tồn tại. Cần:
+**Never write `tasks.named("bootBuildImage")` in a project using only the Java/Application plugin**, because that task does not exist. You need:
 
-1. Plugin Spring Boot đúng version đã áp dụng.
-2. Compatible boot artifact và builder image.
-3. Docker/buildpack daemon hoặc remote builder theo plugin requirements.
-4. Runtime metadata/base image policy và target image tagging.
-5. Quản lý buildpack/env variables không chứa secrets.
-6. CI workflow scan/sign/push riêng.
+1. The right version of the Spring Boot plugin applied.
+2. A compatible Boot artifact and builder image.
+3. A Docker/buildpack daemon or remote builder per plugin requirements.
+4. Runtime metadata/base image policy and target image tagging.
+5. Secret-free management of buildpack environment variables.
+6. A separate CI workflow for scanning, signing, and pushing.
 
-Buildpacks phù hợp khi tổ chức quản lý builder stacks và muốn tránh viết Dockerfile; Jib phù hợp với Java classpath layers; Dockerfile phù hợp khi cần toàn quyền quyết định filesystem/runtime. **Chọn một primary path có chủ đích** để giảm duplicate image behaviors.
+Buildpacks shine when organizations manage builder stacks and want to avoid maintaining Dockerfiles; Jib shines for Java classpath layering; Dockerfiles shine when full control over the OS filesystem/runtime is needed. **Pick one intentional primary path** to avoid diverging image behaviors.
 
-## 19. Container artifact và Gradle publication là hai hệ khác nhau
+## 19. Container Artifacts and Gradle Publications Are Two Separate Systems
 
-`maven-publish` dùng cho Maven artifacts như JAR/POM/Gradle Module Metadata; registry OCI dùng image manifest/layers/digests. Việc `publish` JAR đến Maven không tự push image.
+`maven-publish` handles Maven artifacts (JAR/POM/Gradle Module Metadata), whereas OCI registries handle image manifests, layers, and digests. Publishing a JAR to Maven does not push an image.
 
-Trong CI:
+In CI:
 
 ~~~text
 Java source
@@ -1013,156 +1013,156 @@ Java source
                                                +--> deployment
 ~~~
 
-Mỗi bước có artifact/provenance/permission riêng. Không suy “JAR upload thành công” đồng nghĩa registry image đã cập nhật, hoặc container image build thành công đồng nghĩa Maven publication đã có.
+Each stage has its own artifact, provenance, and permissions. Never assume "JAR upload succeeded" means the registry image was updated, or that building a container image created a Maven publication.
 
-Nếu artifact signing/attestations cần dùng, tránh tự log private keys. Dùng OCI-aware tooling được tổ chức cho phép, policy scan và identity-based auth nơi có thể.
+When artifact signing or attestations are required, never log private keys. Use organization-approved OCI-aware tooling, scanning policies, and identity-based authentication wherever possible.
 
-## 20. Multi-module và convention plugin: các lỗi thường gặp
+## 20. Multi-Module Builds and Convention Plugins: Common Pitfalls
 
-| Vấn đề | Nguyên nhân | Hướng khắc phục |
+| Issue | Cause | Resolution |
 | --- | --- | --- |
-| Mỗi subproject đều có `containerBuild` | Apply container plugin trong `allprojects` | Chỉ apply ở executable module |
-| Image chứa code module library thiếu | App chưa khai báo project dependency | `implementation(project(":core"))` tại app |
-| Consumer đọc đường dẫn `../lib/build/libs/*.jar` | Hardcode output của project khác | Dùng Gradle dependency/artifact providers |
-| Task `build` bị chậm vì Docker | Tự nối lifecycle root | Tách container tasks và CI stage |
-| Jib mainClass infer sai | Nhiều entry points, plugin khác | Set `jib.container.mainClass` |
-| Docker image tag bị overwrite giữa jobs | Dùng cùng `:latest`/`:local` trong shared daemon | Per-commit tag, isolated builder/namespace |
-| Docker build trên Windows nhưng image Linux lỗi | Shell/permissions/CRLF/cross-platform | Kiểm tra Linux Docker backend và launcher |
-| Registry push đòi password local | Push nối nhầm vào build | Tách publish job và secret scope |
-| Generated context thiếu dependency JAR | Dùng `jar` thay vì `installDist` | Dùng distribution hoặc Jib runtime classpath |
-| Two tasks ghi cùng Docker context | Overlapping outputs | Một Sync task sở hữu destination |
-| CI dùng Docker daemon của host không tin cậy | Socket quá nhiều quyền | Dedicated isolated builder |
-| Container chỉ chạy bằng root | Dockerfile/base mặc định | Chọn non-root UID/GID và kiểm tra filesystem |
+| Every subproject gets `containerBuild` | Applied container plugin inside `allprojects` | Apply only to executable modules |
+| Image lacks library module code | App lacks project dependency | Add `implementation(project(":core"))` in app |
+| Consumer reads `../lib/build/libs/*.jar` | Hardcoded output path of another project | Use Gradle dependency/artifact providers |
+| `build` task slowed down by Docker | Wired into root lifecycle | Separate container tasks and CI stages |
+| Jib infers wrong `mainClass` | Multiple entry points or plugins | Set `jib.container.mainClass` explicitly |
+| Docker image tags overwritten across jobs | Shared `:latest`/`:local` in a shared daemon | Per-commit tags, isolated builders/namespaces |
+| Docker build on Windows fails on Linux image | Shell/permissions/CRLF/cross-platform issues | Check Linux Docker backend and launcher |
+| Registry push prompts for password locally | Push wired accidentally into `build` | Isolate publish job and secret scope |
+| Generated context lacks dependency JARs | Used `jar` instead of `installDist` | Use distribution or Jib runtime classpath |
+| Two tasks write to same Docker context | Overlapping outputs | Let one `Sync` task own the destination |
+| CI uses untrusted shared host Docker daemon | Over-privileged socket | Dedicated isolated builder |
+| Container runs as root | Default Dockerfile/base behavior | Set non-root UID/GID and check filesystem permissions |
 
-### 20.1. Library module không cần image
+### 20.1. Library Modules Do Not Need Images
 
-Một library Gradle module tạo JAR được các apps sử dụng. Nó **không có một main class** để trực tiếp chạy trong container. Không auto-apply Jib cho mọi module thư viện; khi đó Jib có thể không biết entrypoint hoặc tạo image vô nghĩa. Chỉ những modules thực sự là deployable app/service mới nên có container packaging config.
+A library Gradle module emits a JAR for apps to consume. It **has no main class** to execute directly inside a container. Never auto-apply Jib to every library module; Jib would lack an entry point or create meaningless images. Only deployable apps/services belong in container packaging configs.
 
-### 20.2. Lỗi duplicate Docker output trong concurrent builds
+### 20.2. Concurrent Builds Colliding on Shared Docker Tags
 
-Hai Gradle builds hoặc CI jobs cùng dùng Docker daemon chung và tag `hello-cli:local` có thể ghi đè lên nhau. Workspaces khác nhau vẫn không giúp nếu **daemon image tag** chung.
+Two Gradle builds or CI jobs sharing one Docker daemon and targeting tag `hello-cli:local` can overwrite each other. Separate workspaces do not help when **the daemon's image tag** is shared.
 
-Giải pháp: per-run/per-commit unique tags, isolated Docker contexts/builders, và không dựa vào image tag shared để làm một phép kiểm thử security/reproducibility. Với release, xác định digest và push registry theo staging/prod policy.
+Solution: use per-run/per-commit unique tags, isolated Docker contexts/builders, and never rely on a shared mutable tag for security or reproducibility checks. For releases, record exact digests and push to registries per staging/prod policy.
 
-## 21. Bài tập thực hành có đáp án
+## 21. Practice Exercises with Answers
 
-**Bài 1 — Phân biệt artifact.** `./gradlew jar` đã tạo JAR. Có nghĩa Docker image tự xuất hiện không?  
-**Đáp án:** không. Container image cần Docker/Jib/buildpack stage riêng.
+**Exercise 1 — Distinguishing artifacts.** `./gradlew jar` built a JAR. Does a Docker image automatically appear?  
+**Answer:** No. Container images require a separate Docker, Jib, or buildpack stage.
 
-**Bài 2 — Lựa chọn task.** Dự án đã có Dockerfile và Docker daemon trong CI. Có thể dùng task Gradle nào để gọi Docker?  
-**Đáp án:** `Exec`, với `commandLine("docker", "build", ...)` và task dependencies chính xác.
+**Exercise 2 — Choosing a task.** A project already has a Dockerfile and a Docker daemon in CI. Which Gradle task can invoke Docker?  
+**Answer:** `Exec`, with `commandLine("docker", "build", ...)` and accurate task dependencies.
 
-**Bài 3 — Phạm vi.** Một multi-project có `:core` library và `:app` executable. Module nào nên cấu hình `containerBuild`?  
-**Đáp án:** `:app`, không phải mọi subproject.
+**Exercise 3 — Scope.** A multi-project build has library `:core` and executable `:app`. Which module should configure `containerBuild`?  
+**Answer:** `:app`, not every subproject.
 
-**Bài 4 — Input của image.** Vì sao demo dùng `installDist` thay vì chỉ `jar`?  
-**Đáp án:** distribution có launcher scripts, JAR ứng dụng và runtime dependencies, phù hợp đóng gói CLI.
+**Exercise 4 — Image input.** Why does the demo use `installDist` instead of just `jar`?  
+**Answer:** The distribution includes launcher scripts, the application JAR, and runtime dependencies, well suited for packaging a CLI.
 
-**Bài 5 — Context.** Dockerfile có `COPY app/ /opt/app/`. `app/` đến từ đâu?  
-**Đáp án:** từ `build/container/context/app` do Sync stage; Docker builder nhìn đường dẫn tương đối theo context root.
+**Exercise 5 — Context.** The Dockerfile has `COPY app/ /opt/app/`. Where does `app/` come from?  
+**Answer:** From `build/container/context/app` created by the `Sync` staging task; the Docker builder resolves paths relative to the context root.
 
-**Bài 6 — Thứ tự.** `containerBuild` chỉ có `mustRunAfter(stageContainerContext)`. Có đủ để stage luôn chạy không?  
-**Đáp án:** không; cần `dependsOn(stageContainerContext)` vì Docker CLI không có provider provenance tự động.
+**Exercise 6 — Ordering.** `containerBuild` has only `mustRunAfter(stageContainerContext)`. Is that enough to guarantee staging always runs?  
+**Answer:** No; use `dependsOn(stageContainerContext)` because the Docker CLI lacks automatic provider provenance.
 
-**Bài 7 — Runtime output.** Chạy `docker run --rm hello-cli:local Ada` với demo Java thì in gì?  
-**Đáp án:** `Hello from container, Ada!`.
+**Exercise 7 — Runtime output.** Running `docker run --rm hello-cli:local Ada` with the Java demo prints what?  
+**Answer:** `Hello from container, Ada!`.
 
-**Bài 8 — Chưa có Docker.** Có thể kiểm tra Java Main bằng công cụ gì?  
-**Đáp án:** `javac --release 17` và `java -cp ... demo.Main`; đây không kiểm tra image.
+**Exercise 8 — Without Docker.** Which tools can test Java `Main` directly?  
+**Answer:** `javac --release 17` and `java -cp ... demo.Main`; this does not test the container image.
 
-**Bài 9 — Docker daemon.** `jibDockerBuild` có cần local daemon không?  
-**Đáp án:** có, cần Docker daemon/client phù hợp.
+**Exercise 9 — Docker daemon.** Does `jibDockerBuild` need a local daemon?  
+**Answer:** Yes, it needs an accessible Docker daemon/client.
 
-**Bài 10 — Jib TAR.** `jibBuildTar` tạo gì?  
-**Đáp án:** image TAR, thường `build/jib-image.tar`, không cần Docker daemon để tạo TAR.
+**Exercise 10 — Jib TAR.** What does `jibBuildTar` produce?  
+**Answer:** An image TAR, typically `build/jib-image.tar`, requiring no Docker daemon to create.
 
-**Bài 11 — Registry.** Task Jib nào push image tới registry?  
-**Đáp án:** `jib`, cần target registry/credentials phù hợp; không nên chạy ngầm cùng `build`.
+**Exercise 11 — Registry.** Which Jib task pushes the image to a registry?  
+**Answer:** `jib`, requiring valid target registry and credentials; never trigger it implicitly inside `build`.
 
-**Bài 12 — Local image ID.** Có thể ghi sẵn image digest “chắc chắn đúng” vào README mà chưa build không?  
-**Đáp án:** không. Digest phải lấy từ image thực tế và được xác minh.
+**Exercise 12 — Local image ID.** Can you hardcode a "guaranteed" image digest into a README before building?  
+**Answer:** No. Digests must be observed from an actually built image and verified.
 
-**Bài 13 — Tag.** Dùng `latest` có bảo đảm reproducible image không?  
-**Đáp án:** không; tag có thể thay đổi. Pin base image digest và theo dõi output digest khi cần.
+**Exercise 13 — Tags.** Does using `:latest` guarantee a reproducible image?  
+**Answer:** No; tags are mutable. Pin base image digests and track output digests when needed.
 
-**Bài 14 — Security.** Vì sao không dùng `ARG PASSWORD` để nhúng secret vào Docker image?  
-**Đáp án:** có thể lộ trong layers/metadata/logs/cache; dùng BuildKit secrets hoặc secret injection được kiểm soát.
+**Exercise 14 — Security.** Why avoid `ARG PASSWORD` to pass secrets into a Docker image?  
+**Answer:** Values can leak in layers, metadata, logs, and caches; use BuildKit secrets or controlled secret injection.
 
-**Bài 15 — Least privilege.** Dockerfile demo dùng `USER 10001:10001` để làm gì?  
-**Đáp án:** chạy JVM dưới UID/GID không phải root khi filesystem/ứng dụng cho phép.
+**Exercise 15 — Least privilege.** Why does the demo Dockerfile specify `USER 10001:10001`?  
+**Answer:** To run the JVM under a non-root UID/GID when filesystem and application needs allow.
 
-**Bài 16 — Cache.** Gradle `stageContainerContext` UP-TO-DATE có chứng minh Docker image vẫn có trong daemon không?  
-**Đáp án:** không. Stage output là files; daemon image là trạng thái khác.
+**Exercise 16 — Caching.** Does Gradle reporting `stageContainerContext` `UP-TO-DATE` prove the Docker image still exists in the daemon?  
+**Answer:** No. The staging output is files on disk; the daemon's image store is separate state.
 
-**Bài 17 — Sync.** Có nên để `stageContainerContext` ghi vào thư mục root có mã nguồn và dữ liệu user không?  
-**Đáp án:** không; Sync có thể xóa files dư. Dùng dedicated build directory.
+**Exercise 17 — `Sync`.** Should `stageContainerContext` write into the root directory containing sources and user files?  
+**Answer:** No; `Sync` deletes unowned files. Always use a dedicated build directory.
 
-**Bài 18 — Build.** Có nên gắn `build.dependsOn(containerBuild)` vô điều kiện cho mọi developer?  
-**Đáp án:** thường không; điều này biến Docker thành phụ thuộc của toàn bộ build dù không phải ai cũng cần image.
+**Exercise 18 — `build`.** Should `build.dependsOn(containerBuild)` be wired unconditionally for all developers?  
+**Answer:** Usually no; it forces Docker as a prerequisite across the entire build even when developers do not need images.
 
-**Bài 19 — Spring Boot.** Một Java project không áp dụng Spring Boot plugin có tự có `bootBuildImage` không?  
-**Đáp án:** không. Task thuộc integration của Spring Boot plugin.
+**Exercise 19 — Spring Boot.** Does a plain Java project without the Spring Boot plugin automatically have `bootBuildImage`?  
+**Answer:** No. That task belongs to the Spring Boot plugin integration.
 
-**Bài 20 — Jib scope.** Một library module không có main class có nên áp dụng Jib mặc định không?  
-**Đáp án:** không; cần container executable entry point, không auto-apply trên toàn bộ modules.
+**Exercise 20 — Jib scope.** Should a library module without a main class apply Jib by default?  
+**Answer:** No; container packaging requires an executable entry point and should not auto-apply to all modules.
 
-**Bài 21 — CI.** Image build thành công nhưng `docker run` fail. Có thể kết luận task Gradle compile lỗi không?  
-**Đáp án:** chưa; inspect ENTRYPOINT, launcher permissions, classpath, runtime Java, env và runtime service dependencies.
+**Exercise 21 — CI.** An image builds cleanly, yet `docker run` fails. Can you conclude Gradle's compile task failed?  
+**Answer:** No; inspect `ENTRYPOINT`, launcher permissions, classpath, container Java version, env vars, and runtime service dependencies.
 
-**Bài 22 — Docker context.** Ưu điểm của staged context so với `docker build .` tại repository root?  
-**Đáp án:** chỉ gửi artifacts và Dockerfile cần thiết, giảm nguy cơ leak secrets/source/logs và giảm build context size.
+**Exercise 22 — Docker context.** What is the advantage of a staged context over `docker build .` at the repository root?  
+**Answer:** Sends only required artifacts and the Dockerfile, reducing build context size and preventing leaks of secrets, sources, and logs.
 
-**Bài 23 — Smoke test.** Có thể gọi trực tiếp task nào trong demo A để build rồi chạy kiểm tra?  
-**Đáp án:** `./gradlew containerSmokeTest`; dependency graph yêu cầu `containerBuild` và staging trước.
+**Exercise 23 — Smoke test.** Which single task in demo A builds and executes the verification test?  
+**Answer:** `./gradlew containerSmokeTest`; the task graph pulls in `containerBuild` and staging first.
 
-**Bài 24 — CI gate.** Một lifecycle task phụ thuộc `test` và `containerBuild` có bảo đảm test PASS xong mới build image không?  
-**Đáp án:** không tự bảo đảm, vì Gradle có thể thực thi hai branches độc lập song song. Dùng CI stages tuần tự hoặc dependency graph tường minh.
+**Exercise 24 — CI gate.** Does a lifecycle task depending on both `test` and `containerBuild` guarantee `test` passes before the image builds?  
+**Answer:** Not automatically, as Gradle can execute independent branches in parallel. Use sequential CI stages or an explicit dependency edge.
 
-**Bài 25 — Publication.** Maven `publish` có đẩy OCI image lên registry không?  
-**Đáp án:** không; Maven artifacts và OCI images có publication model khác nhau.
+**Exercise 25 — Publication.** Does Maven `publish` push an OCI image to a registry?  
+**Answer:** No; Maven artifacts and OCI images use distinct publication models.
 
-## 22. Checklist chuẩn bị container pipeline
+## 22. Container Pipeline Preparation Checklist
 
-- [ ] Dự án có executable entry point, không phải chỉ library?
-- [ ] Đã chọn đúng một primary path: Dockerfile/Exec, Jib hoặc buildpack?
-- [ ] `containerBuild`/Jib plugin chỉ áp dụng ở module deployable?
-- [ ] Container tasks có tên và group rõ, không tự nối mọi `build`/`test`?
-- [ ] Source app/dist/JAR đã được tạo trước khi Docker/Jib tiêu thụ?
-- [ ] Có TaskProvider/output provenance hoặc `dependsOn` chính xác?
-- [ ] Docker build context chỉ có những files cần thiết, không leak `.git`/secrets?
-- [ ] Nếu dùng Sync, destination là directory chỉ task đó sở hữu?
-- [ ] Docker CLI/daemon hoặc Jib plugin/registry prerequisites được kiểm tra?
-- [ ] Java runtime trong base image đủ version cho bytecode ứng dụng?
-- [ ] Với app có runtime dependencies, launcher/classpath đã đầy đủ?
-- [ ] ENTRYPOINT chạy được và container smoke test kiểm tra output/exit code?
-- [ ] Container chạy non-root theo khả năng filesystem/ứng dụng?
-- [ ] Base image tag/digest và policy security updates được xác định?
-- [ ] Không đưa credentials vào Dockerfile ARG/ENV, image layers hoặc Gradle logs?
-- [ ] Local build, image push và deploy là các bước có quyền tách biệt?
-- [ ] Registry target, tag, digest và release provenance được ghi rõ?
-- [ ] Không dùng image tag shared giữa concurrent CI jobs?
-- [ ] Đã kiểm tra Docker/BuildKit cache khác Gradle Build Cache?
-- [ ] Nếu dùng Jib, phân biệt `jibDockerBuild`/`jibBuildTar`/`jib`?
-- [ ] Nếu dùng buildpack, plugin/builder/runtime policy là điều kiện riêng?
-- [ ] Multi-platform image chỉ xuất khi builder/base image hỗ trợ?
-- [ ] CI quality gate kiểm tra test và image trước authorized publish?
-- [ ] Có kế hoạch image vulnerability scan/SBOM/signing/rollback phù hợp?
+- [ ] Does the project have an executable entry point rather than being only a library?
+- [ ] Have you selected one primary path: Dockerfile/`Exec`, Jib, or buildpack?
+- [ ] Are `containerBuild`/Jib plugins applied only to deployable modules?
+- [ ] Do container tasks have clear names and groups without hijacking `build`/`test`?
+- [ ] Are source app/dist/JAR outputs built before Docker/Jib consumes them?
+- [ ] Are `TaskProvider`/output provenance or `dependsOn` edges accurate?
+- [ ] Does the Docker build context contain only necessary files without leaking `.git`/secrets?
+- [ ] When using `Sync`, does the task exclusively own its destination directory?
+- [ ] Have Docker CLI/daemon or Jib plugin/registry prerequisites been verified?
+- [ ] Does the Java runtime in the base image support the application's bytecode version?
+- [ ] For apps with runtime dependencies, are the launcher and classpath complete?
+- [ ] Does `ENTRYPOINT` run and does a container smoke test check output and exit code?
+- [ ] Does the container run non-root where filesystem and app permissions permit?
+- [ ] Are base image tags/digests and security update policies defined?
+- [ ] Are credentials kept out of Dockerfile `ARG`/`ENV`, image layers, and Gradle logs?
+- [ ] Are local build, image push, and deploy separated with distinct privileges?
+- [ ] Are registry target, tag, digest, and release provenance clearly recorded?
+- [ ] Are shared mutable image tags avoided across concurrent CI jobs?
+- [ ] Have Docker/BuildKit cache boundaries vs. Gradle Build Cache been accounted for?
+- [ ] If using Jib, are `jibDockerBuild`, `jibBuildTar`, and `jib` properly distinguished?
+- [ ] If using buildpacks, are plugin, builder, and runtime policies handled separately?
+- [ ] Are multi-platform images built only when builder and base image support them?
+- [ ] Does the CI quality gate verify tests and image before authorized publishing?
+- [ ] Is an appropriate image vulnerability scan, SBOM, signing, and rollback plan in place?
 
-## 23. Tài liệu chính thức
+## 23. Official Documentation
 
-- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run`, `installDist`, `startScripts`, runtime distribution.
-- [Gradle — Working with Files](https://docs.gradle.org/current/userguide/working_with_files.html): `Sync`, `CopySpec.from(TaskProvider)`, build directory và task outputs.
+- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run`, `installDist`, `startScripts`, runtime distributions.
+- [Gradle — Working with Files](https://docs.gradle.org/current/userguide/working_with_files.html): `Sync`, `CopySpec.from(TaskProvider)`, build directory, and task outputs.
 - [Gradle — Exec task DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.Exec.html): `commandLine`, `workingDir`, exit behavior.
-- [Gradle — Controlling Task Execution](https://docs.gradle.org/current/userguide/controlling_task_execution.html): `dependsOn` vs `mustRunAfter`, task graph.
-- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `tasks.register`, `TaskProvider` và lazy configuration.
+- [Gradle — Controlling Task Execution](https://docs.gradle.org/current/userguide/controlling_task_execution.html): `dependsOn` vs. `mustRunAfter`, task graph.
+- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `tasks.register`, `TaskProvider`, and lazy configuration.
 - [Gradle Plugin Portal — Jib](https://plugins.gradle.org/plugin/com.google.cloud.tools.jib): plugin ID, version 3.5.4 (2026).
-- [Jib Gradle Plugin — README](https://github.com/GoogleContainerTools/jib/blob/master/jib-gradle-plugin/README.md): `jib`, `jibDockerBuild`, `jibBuildTar`, image config và layers.
-- [Jib — FAQ](https://github.com/GoogleContainerTools/jib/blob/master/docs/faq.md): Docker daemon, tar, entrypoint và troubleshooting.
-- [Docker Docs — Build Context](https://docs.docker.com/build/concepts/context/): ý nghĩa context, file visibility và `.dockerignore`.
+- [Jib Gradle Plugin — README](https://github.com/GoogleContainerTools/jib/blob/master/jib-gradle-plugin/README.md): `jib`, `jibDockerBuild`, `jibBuildTar`, image config, and layers.
+- [Jib — FAQ](https://github.com/GoogleContainerTools/jib/blob/master/docs/faq.md): Docker daemon, tar, entrypoint, and troubleshooting.
+- [Docker Docs — Build Context](https://docs.docker.com/build/concepts/context/): context semantics, file visibility, and `.dockerignore`.
 - [Docker Docs — Dockerfile Reference](https://docs.docker.com/reference/dockerfile/): `FROM`, `COPY`, `RUN`, `USER`, `ENTRYPOINT`.
-- [Docker Docs — Build Best Practices](https://docs.docker.com/build/building/best-practices/): pin base image digest, giảm context, cache và cập nhật bảo mật.
-- [Docker Docs — Build Secrets](https://docs.docker.com/build/building/secrets/): BuildKit secret mounts thay cho secrets trong `ARG`/`ENV`.
-- [Docker Docs — Cache Optimization](https://docs.docker.com/build/cache/optimize/): Docker layer cache và build context.
-- [Spring Boot — Gradle Plugin Packaging](https://docs.spring.io/spring-boot/gradle-plugin/packaging.html): `bootBuildImage`/buildpacks khi có Spring Boot plugin.
+- [Docker Docs — Build Best Practices](https://docs.docker.com/build/building/best-practices/): pinning base image digests, minimizing context, caching, and security updates.
+- [Docker Docs — Build Secrets](https://docs.docker.com/build/building/secrets/): BuildKit secret mounts instead of secrets in `ARG`/`ENV`.
+- [Docker Docs — Cache Optimization](https://docs.docker.com/build/cache/optimize/): Docker layer caching and build context.
+- [Spring Boot — Gradle Plugin Packaging](https://docs.spring.io/spring-boot/gradle-plugin/packaging.html): `bootBuildImage`/buildpacks when using the Spring Boot plugin.
 
-**Kết luận:** kết nối đóng gói container với Gradle tốt nhất là **mô hình hóa một pipeline nhỏ, có tên và ranh giới rõ**. Với Dockerfile, `installDist` tạo application distribution, `Sync` stage context an toàn và `Exec` gọi `docker build` khi được yêu cầu; task graph thể hiện dependencies nhưng không ép mọi `build`/`test` dùng Docker. Với Java thuần, Jib cho phép build layers, image TAR, local Docker image hoặc registry image bằng các tasks chuyên dụng. Trong cả hai hướng, tách **build local** khỏi **push/deploy**, giới hạn quyền và build context, pin/truy vết base image cùng output digest, rồi smoke-test image trước khi phát hành.
+**Conclusion:** The cleanest way to integrate container packaging into Gradle is **modeling a small, explicitly named, well-scoped pipeline**. With a Dockerfile, `installDist` builds the application distribution, `Sync` stages a safe context, and `Exec` runs `docker build` only on demand; the task graph encodes dependencies without forcing Docker on every `build` or `test`. For pure Java apps, Jib builds layered images, image TARs, local Docker images, or registry images through dedicated tasks. In both models, keep **local builds** separate from **pushes and deploys**, restrict privileges and build contexts, pin and track base images and output digests, and smoke-test the container image before releasing.

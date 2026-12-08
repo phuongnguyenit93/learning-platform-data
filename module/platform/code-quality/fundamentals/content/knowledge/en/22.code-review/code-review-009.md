@@ -1,186 +1,186 @@
-# Đề xuất hướng sửa nhưng giữ quyền giải thích của tác giả
+# Proposing Fixes While Preserving the Author's Right to Explain
 
-> **Chương:** Rà soát mã  
-> **Học phần:** CODE_QUALITY_FUNDAMENTALS — hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Code Review  
+> **Module:** CODE_QUALITY_FUNDAMENTALS — understanding the attributes that determine whether source code is reliable, understandable, and easy to change.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích code review là hoạt động cộng tác để kiểm tra hành vi, rủi ro và khả năng bảo trì, không phải cuộc thi tìm lỗi hoặc áp đặt phong cách cá nhân.
-2. Viết nhận xét có **quan sát cụ thể, tác động, lý do và hướng xử lý có thể hành động**, đồng thời để tác giả có cơ hội giải thích bối cảnh.
-3. Phân biệt yêu cầu bắt buộc, đề xuất cải thiện, câu hỏi làm rõ và nhận xét hình thức; nêu rõ mức độ ưu tiên để tác giả biết điều gì đang chặn merge.
-4. Đề xuất hướng sửa mà không biến cách triển khai ưa thích của reviewer thành yêu cầu duy nhất khi có nhiều phương án hợp lệ.
-5. Phản hồi phù hợp khi tác giả giải thích một quyết định, cung cấp bằng chứng hoặc không đồng ý với đề xuất.
-6. Xử lý bất đồng dựa trên hợp đồng, rủi ro, tiêu chí chất lượng và quy ước nhóm; biết khi nào cần thêm test, trao đổi trực tiếp hoặc nhờ người sở hữu quyết định.
-7. Giữ trách nhiệm của reviewer đối với rủi ro đã nhận diện, đồng thời tôn trọng quyền tác giả cung cấp ngữ cảnh và lựa chọn cách sửa phù hợp.
-8. Viết và xử lý review comment sao cho cuộc trao đổi tập trung vào mã và hành vi, không đánh giá con người.
+1. Explain code review as a collaborative activity to inspect behavior, risk, and maintainability, not a bug-hunting contest or imposition of personal style.
+2. Write comments containing **specific observations, impact, rationale, and actionable next steps**, while giving the author room to explain context.
+3. Distinguish mandatory requirements, improvement suggestions, clarifying questions, and formatting notes; state priority clearly so the author knows what blocks merge.
+4. Propose fix directions without turning the reviewer's preferred implementation into the sole requirement when multiple valid options exist.
+5. Respond constructively when the author explains a decision, supplies evidence, or disagrees with a suggestion.
+6. Handle disagreements based on contracts, risk, quality criteria, and team conventions; know when to add tests, talk synchronously, or involve the decision owner.
+7. Maintain the reviewer's accountability for identified risks while respecting the author's right to supply context and choose an appropriate fix.
+8. Write and process review comments so discussions stay focused on code and behavior, not judging people.
 
-## 1. Code review là cuộc trao đổi về chất lượng và rủi ro
+## 1. Code Review Is an Exchange About Quality and Risk
 
-Một pull request thay đổi cách tính tiền VIP. Reviewer thấy điều kiện dùng toán tử lớn hơn và cho rằng phải là lớn hơn hoặc bằng. Nếu chỉ viết:
+A pull request changes VIP pricing calculation. The reviewer sees a greater-than operator and believes it should be greater-than-or-equal. If they only write:
 
-> “Sai rồi. Sửa thành lớn hơn hoặc bằng.”
+> “Wrong. Change to greater-than-or-equal.”
 
-tác giả có thể không biết reviewer đang dựa trên chính sách nào. Có thể đặc tả thực sự là “lớn hơn ngưỡng”, hoặc có quy tắc riêng cho một chương trình khác. Reviewer có thể đúng, nhưng comment chưa tạo đủ cơ hội để xác nhận ngữ cảnh.
+the author may not know which policy the reviewer is referencing. Perhaps the specification truly is “greater than the threshold,” or a separate rule exists for another program. The reviewer might be right, yet the comment leaves little room to confirm context.
 
-Một nhận xét tốt hơn:
+A better comment:
 
-> “Theo chính sách VIP hiện được mô tả là áp dụng từ 1.000.000 VND trở lên, điều kiện lớn hơn sẽ bỏ sót đơn đúng ngưỡng. Đây có phải là chủ ý của chương trình này không? Nếu vẫn theo chính sách chung, mình đề xuất đổi thành lớn hơn hoặc bằng và thêm test ở đúng ngưỡng.”
+> “Under the VIP policy currently described as applying from 1,000,000 VND and up, greater-than misses orders right at the threshold. Was that intentional for this campaign? If we follow the general policy, I suggest changing to greater-than-or-equal and adding a test at the exact threshold.”
 
-Nhận xét thứ hai làm rõ:
+The second comment clarifies:
 
-- **Quan sát:** điều kiện đang dùng toán tử lớn hơn.
-- **Tác động:** bỏ sót trường hợp đúng bằng ngưỡng.
-- **Cơ sở:** chính sách đang được hiểu là “từ ... trở lên”.
-- **Câu hỏi:** tác giả có ngữ cảnh khác không?
-- **Hướng xử lý:** đổi điều kiện và thêm test nếu cùng chính sách.
+- **Observation:** the condition uses greater-than.
+- **Impact:** misses the case equal to the threshold.
+- **Basis:** the policy as understood is “from ... and up.”
+- **Question:** does the author have different context?
+- **Direction:** change the condition and add a test if following the same policy.
 
-Reviewer đã nêu rủi ro, nhưng chưa giả định rằng mình biết toàn bộ bối cảnh. Tác giả có thể xác nhận đặc tả, chỉ ra ngoại lệ hoặc cung cấp bằng chứng để cả hai thống nhất cách xử lý.
+The reviewer stated the risk without assuming they hold the entire context. The author can confirm the spec, point out an exception, or provide evidence so both align on how to proceed.
 
-**Code review tốt vừa bảo vệ chất lượng, vừa giữ không gian cho tri thức của người trực tiếp thực hiện thay đổi.** Tác giả thường biết lý do sản phẩm, lịch sử quyết định, giới hạn hệ thống hoặc điều kiện triển khai mà reviewer chưa thấy trong diff. Reviewer có trách nhiệm đặt câu hỏi và kiểm tra rủi ro; tác giả có trách nhiệm giải thích và xử lý những vấn đề đã được xác minh.
+**Good code review both protects quality and leaves room for the knowledge of the person directly making the change.** Authors often know product reasons, decision history, system constraints, or deployment conditions not visible in the diff. Reviewers are responsible for asking questions and checking risks; authors are responsible for explaining and resolving verified issues.
 
-### Hai vai trò bổ sung nhau
+### Two Complementary Roles
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary Responsibility |
 | --- | --- |
-| **Tác giả (author)** | Giải thích mục tiêu, bối cảnh, lựa chọn thiết kế, test và tác động của thay đổi; phản hồi các rủi ro được nêu |
-| **Reviewer** | Kiểm tra tính đúng đắn, bảo mật, hợp đồng, khả năng đọc, test và rủi ro; trình bày nhận xét có căn cứ |
-| **Người sở hữu module/maintainer** | Giúp giải quyết quyết định về kiến trúc, quy ước và ranh giới sở hữu khi nhóm chưa thống nhất |
-| **Nhóm** | Duy trì quy ước review, mức độ chặn, cách xử lý ngoại lệ và tiêu chí merge |
+| **Author** | Explain goal, context, design choices, tests, and impact of the change; respond to raised risks |
+| **Reviewer** | Check correctness, security, contracts, readability, tests, and risks; present evidence-backed feedback |
+| **Module owner / maintainer** | Help resolve decisions on architecture, conventions, and ownership boundaries when the team is not aligned |
+| **Team** | Maintain review conventions, blocking levels, exception handling, and merge criteria |
 
-Tôn trọng quyền giải thích của tác giả **không có nghĩa reviewer phải chấp nhận mọi lựa chọn**. Nếu có lỗi bảo mật, dữ liệu sai hoặc vi phạm hợp đồng đã xác nhận, reviewer cần nói rõ điều kiện phải được giải quyết trước khi merge. Tôn trọng ở đây là yêu cầu bằng chứng và trao đổi công bằng, không phải bỏ qua rủi ro.
+Respecting the author's right to explain **does not mean reviewers must accept every choice**. If there is a confirmed security flaw, wrong data, or contract violation, the reviewer must state clearly what must be resolved before merge. Respect here means demanding evidence and fair dialogue, not overlooking risk.
 
-## 2. Bắt đầu từ mục tiêu thay đổi, không chỉ từ từng dòng diff
+## 2. Start from the Goal of the Change, Not Only Individual Diff Lines
 
-Một diff chỉ cho biết những dòng đã đổi. Nó không tự giải thích **vì sao** thay đổi cần thiết hoặc điều gì phải được giữ nguyên.
+A diff only shows which lines changed. It does not explain **why** the change is necessary or what must remain unchanged.
 
-Trước khi nhận xét, reviewer nên tìm câu trả lời cho các câu hỏi:
+Before commenting, reviewers should seek answers to:
 
-1. PR giải quyết vấn đề hoặc nhu cầu nào?
-2. Hành vi nào thay đổi, hành vi nào phải giữ nguyên?
-3. Những module, API, dữ liệu hoặc người dùng nào bị ảnh hưởng?
-4. Tác giả đã chọn giải pháp này vì giới hạn hay quyết định nào?
-5. Có test hoặc bằng chứng nào bảo vệ hợp đồng?
-6. Có rủi ro nào không được thể hiện trong diff, ví dụ migration, cấu hình, quyền, retry hoặc rollout?
+1. Which problem or need does the PR solve?
+2. Which behavior changes, and which must stay intact?
+3. Which modules, APIs, data, or users are affected?
+4. Why did the author pick this solution given constraints or past decisions?
+5. What tests or evidence protect the contract?
+6. Are there risks not shown in the diff, such as migrations, config, permissions, retries, or rollout?
 
-Nếu mô tả PR chưa đủ, hãy hỏi trước khi phán đoán:
+If the PR description is insufficient, ask before judging:
 
-> “Mình chưa thấy lý do thay đổi cách retry ở đây. Bạn có thể mô tả tình huống lỗi mà PR muốn xử lý và hành vi mong đợi sau timeout không?”
+> “I don't see the reason for changing the retry behavior here yet. Could you describe the failure scenario this PR targets and the expected behavior after a timeout?”
 
-Câu hỏi này không buộc tác giả chọn sẵn một cách cài đặt. Nó yêu cầu làm rõ **hợp đồng và vấn đề** để reviewer đánh giá được giải pháp.
+This question does not force a specific implementation upfront. It asks to clarify **the contract and problem** so the reviewer can evaluate the solution.
 
-### Đọc diff theo bốn lớp
+### Reading Diffs Across Four Layers
 
-| Lớp | Điều cần xem | Ví dụ |
+| Layer | What to Look For | Example |
 | --- | --- | --- |
-| **Ý định** | Vấn đề và hành vi cần thay đổi | Hỗ trợ hoàn tiền một phần |
-| **Hợp đồng** | Đầu vào, đầu ra, lỗi, quyền, trạng thái | Chỉ hoàn tiền đơn đã thanh toán |
-| **Cài đặt** | Cấu trúc, thuật toán, dependency, transaction | Tạo lệnh hoàn tiền có idempotency key |
-| **Bằng chứng** | Test, log, migration, tài liệu, rollout | Test timeout sau khi provider đã nhận lệnh |
+| **Intent** | Problem and behavior to change | Support partial refunds |
+| **Contract** | Inputs, outputs, errors, permissions, state | Only refund paid orders |
+| **Implementation** | Structure, algorithms, dependencies, transactions | Create refund command with idempotency key |
+| **Evidence** | Tests, logs, migrations, docs, rollout | Timeout test after provider received request |
 
-Một nhận xét chỉ ở lớp cài đặt như “dùng stream cho gọn” có thể bỏ lỡ lỗi ở hợp đồng. Ngược lại, không phải mọi PR đều cần review kiến trúc toàn hệ thống; hãy tập trung vào các lớp liên quan đến rủi ro của thay đổi.
+A comment focused only at the implementation layer like “use stream to make it shorter” can miss a contract bug. Conversely, not every PR needs a system-wide architecture review; focus on the layers tied to the change's risk.
 
-## 3. Một review comment hữu ích có cấu trúc rõ
+## 3. A Useful Review Comment Has Clear Structure
 
-Không cần mọi comment đều dài. Nhưng với nhận xét có ảnh hưởng đến hành vi, nên làm rõ bốn thành phần:
+Not every comment must be long. Yet for comments affecting behavior, clarify four components:
 
-1. **Vị trí/quan sát:** đoạn mã hoặc điều kiện cụ thể nào đang được nói tới?
-2. **Tác động:** điều gì có thể xảy ra, ai hoặc phần nào bị ảnh hưởng?
-3. **Lý do/cơ sở:** hợp đồng, dữ liệu, quy ước hay bằng chứng nào khiến vấn đề đáng quan tâm?
-4. **Đề xuất hoặc câu hỏi:** tác giả có thể kiểm tra, thay đổi hoặc giải thích điều gì?
+1. **Location/observation:** which specific snippet or condition is being discussed?
+2. **Impact:** what could go wrong, and who or what is affected?
+3. **Reason/basis:** what contract, data, convention, or evidence makes this worth attention?
+4. **Suggestion or question:** what can the author verify, change, or explain?
 
-### Ví dụ ngắn
+### Short Example
 
-**Thiếu hữu ích:**
+**Less helpful:**
 
-> “Code này không ổn.”
+> “This code isn't good.”
 
-**Hữu ích hơn:**
+**More helpful:**
 
-> “Nếu thao tác lưu repository thất bại sau khi gateway đã nhận lệnh thanh toán, request retry có thể tạo giao dịch thứ hai. Mình chưa thấy idempotency key được giữ qua lần retry. Bạn có thể xác nhận gateway xử lý key này ở đâu và bổ sung test cho timeout sau khi provider đã nhận request không?”
+> “If repository persistence fails after the gateway has accepted the payment command, a retried request could create a second transaction. I don't see the idempotency key preserved across retries yet. Could you confirm where the gateway handles this key and add a test for timeout after the provider receives the request?”
 
-Nhận xét thứ hai nêu một failure mode có thể tái hiện, chỉ rõ điều chưa biết và yêu cầu bằng chứng phù hợp. Nó không áp đặt một cấu trúc class cụ thể nếu tác giả có một cơ chế tương đương.
+The second comment states a reproducible failure mode, highlights what is unknown, and requests fitting evidence. It does not impose a specific class design if the author has an equivalent mechanism.
 
-### Đề xuất nên nói rõ mục tiêu, không chỉ cách viết
+### Suggestions Should State the Goal, Not Only How to Write It
 
-Thay vì:
+Instead of:
 
-> “Tách hàm này ra.”
+> “Extract this method.”
 
-Có thể viết:
+Write:
 
-> “Đoạn này đang vừa kiểm tra quyền sở hữu vừa cập nhật trạng thái. Tách phần quyết định quyền thành một policy có tên có thể giúp test trường hợp khác tenant độc lập. Bạn thấy có phù hợp với ranh giới hiện tại của service không?”
+> “This block checks ownership and updates state together. Extracting the authorization decision into a named policy might make cross-tenant cases easier to test independently. Does that fit the service's current boundaries?”
 
-Tác giả vẫn có thể chọn cách khác, miễn giải quyết được vấn đề mà comment chỉ ra.
+The author can still choose another way, provided it solves the issue the comment identified.
 
-## 4. Phân loại nhận xét để tác giả biết điều gì thực sự chặn merge
+## 4. Classify Comments So Authors Know What Actually Blocks Merge
 
-Một comment có thể đúng nhưng gây khó xử nếu không nói rõ mức độ quan trọng. Nhóm nên thống nhất cách gắn nhãn. Ví dụ:
+A comment can be right yet confusing if its severity is unspoken. Teams should agree on labels. For example:
 
-| Loại nhận xét | Ý nghĩa | Cách tác giả xử lý |
+| Comment Type | Meaning | How the Author Responds |
 | --- | --- | --- |
-| **Blocking / Required** | Rủi ro hoặc yêu cầu phải giải quyết trước khi merge | Sửa, cung cấp bằng chứng rằng không có vấn đề, hoặc thống nhất phương án thay thế |
-| **Suggestion** | Đề xuất cải thiện, không phải điều kiện bắt buộc | Cân nhắc lợi ích và chi phí; có thể nhận hoặc giải thích lý do chưa làm |
-| **Question** | Reviewer cần hiểu bối cảnh hoặc hành vi | Trả lời, bổ sung tài liệu/test hoặc điều chỉnh code nếu phát hiện vấn đề |
-| **Nit** | Chi tiết nhỏ về trình bày hoặc cách diễn đạt | Sửa nếu hợp lý; không nên làm chậm thay đổi quan trọng |
-| **Praise / Observation** | Ghi nhận một lựa chọn tốt hoặc một đặc điểm đáng chú ý | Giúp chia sẻ cách làm có ích, không yêu cầu sửa |
+| **Blocking / Required** | Risk or requirement that must be resolved before merge | Fix, supply evidence there is no issue, or agree on an alternative |
+| **Suggestion** | Improvement proposal, not a mandatory condition | Weigh benefit vs. cost; can accept or explain why deferred |
+| **Question** | Reviewer needs to understand context or behavior | Answer, add docs/tests, or adjust code if an issue is uncovered |
+| **Nit** | Minor detail of presentation or phrasing | Fix if convenient; should not slow down important changes |
+| **Praise / Observation** | Recognizes a good choice or notable trait | Helps share useful practices, no edit required |
 
-Tên nhãn cụ thể có thể khác nhau giữa các nhóm. Điều quan trọng là **một suggestion không bị diễn giải thành blocker**, và một blocker không bị che dưới giọng điệu mơ hồ như “có lẽ nên xem lại”.
+Specific label names can vary across teams. What matters is that **a suggestion is not misread as a blocker**, and a blocker is not hidden under vague phrasing like “maybe consider revisiting.”
 
-### Khi nào cần blocker?
+### When Is a Blocker Needed?
 
-Nên chặn merge khi có bằng chứng đáng tin rằng thay đổi:
+Block merge when there is credible evidence that the change:
 
-- Vi phạm yêu cầu hoặc bất biến nghiệp vụ đã xác nhận.
-- Tạo nguy cơ bảo mật hoặc truy cập dữ liệu trái quyền.
-- Làm hỏng hợp đồng API, schema hoặc dữ liệu được consumer sử dụng.
-- Có thể làm mất, nhân đôi hoặc ghi sai giao dịch.
-- Thiếu bằng chứng bắt buộc theo chính sách của repository/nhóm.
-- Gây hồi quy nghiêm trọng về độ tin cậy hoặc hiệu năng theo tiêu chí đã thống nhất.
+- Violates confirmed requirements or business invariants.
+- Creates a security risk or unauthorized data access.
+- Breaks API contracts, schemas, or data relied upon by consumers.
+- Could lose, duplicate, or corrupt transactions.
+- Lacks mandatory evidence per repository/team policy.
+- Causes a serious reliability or performance regression under agreed criteria.
 
-Không nên dùng blocker chỉ vì reviewer thích một tên biến, thư viện hoặc mẫu thiết kế khác. Nếu có nhiều cách triển khai hợp lệ, hãy nói rõ tiêu chí nào khiến lựa chọn hiện tại không đáp ứng yêu cầu.
+Do not use blockers merely because the reviewer prefers another variable name, library, or design pattern. If multiple valid implementations exist, state which criterion the current choice fails to satisfy.
 
-### Cách ghi mức độ trong comment
+### Writing Severity into Comments
 
 ~~~text
-[BLOCKER] Request retry có thể gửi lệnh hoàn tiền lần hai.
-[QUESTION] Trường hợp gateway timeout sau khi xử lý được phân biệt thế nào?
-[SUGGESTION] Có thể đặt tên biến kèm đơn vị Vnd để tránh nhầm scale.
-[NIT] Có thể bỏ dòng trống thừa giữa hai import.
+[BLOCKER] Retried requests may send the refund command a second time.
+[QUESTION] How is gateway timeout after processing distinguished?
+[SUGGESTION] We could suffix variable names with Vnd to avoid scale confusion.
+[NIT] Extra blank line between two imports can be removed.
 ~~~
 
-Đây là quy ước minh họa. Nếu nhóm đã có nhãn hoặc mức ưu tiên khác, hãy dùng một cách nhất quán.
+This is an illustrative convention. If the team already uses different labels or priority tiers, apply one system consistently.
 
-## 5. Đề xuất hướng sửa mà không áp đặt một implementation duy nhất
+## 5. Proposing Fix Directions Without Imposing One Implementation
 
-Reviewer thường thấy một cách giải quyết quen thuộc và muốn tác giả dùng đúng cách ấy. Nhưng **cách reviewer từng dùng thành công không tự trở thành tiêu chuẩn duy nhất**.
+Reviewers often know a familiar solution and want the author to use that exact one. Yet **what worked for the reviewer before is not automatically the sole standard**.
 
-Ví dụ có ba lựa chọn để ngăn đọc đơn hàng ngoài tenant:
+For example, three options to prevent cross-tenant order reads:
 
-- Repository luôn truy vấn theo mã đơn và tenant.
-- Service tải đối tượng trong phạm vi rồi kiểm tra policy.
-- Database dùng Row-Level Security (RLS) với ngữ cảnh tenant được thiết lập an toàn.
+- The repository always queries by order ID and tenant.
+- The service loads within scope and evaluates a policy.
+- The database enforces Row-Level Security (RLS) with a safely established tenant context.
 
-Mỗi cách có điều kiện và giới hạn riêng. Reviewer nên tập trung vào yêu cầu:
+Each option has its own conditions and limits. Reviewers should focus on the requirement:
 
-> “Mọi đường đọc phải giới hạn theo tenant đã được xác minh, kể cả query list và export. Phương án hiện tại bảo đảm điều đó ở những ranh giới nào?”
+> “Every read path must be scoped to the verified tenant, including list and export queries. At which boundaries does the current approach enforce that?”
 
-Nếu tác giả đưa ra bằng chứng rằng RLS được cấu hình đúng, connection pool không rò rỉ ngữ cảnh và các query đi qua transaction phù hợp, reviewer cần đánh giá bằng chứng ấy. Không nên buộc tác giả sao chép giải pháp repository mà reviewer quen dùng nếu phương án hiện tại đáp ứng hợp đồng.
+If the author supplies evidence that RLS is properly configured, connection pools do not leak context, and queries run in the right transactions, the reviewer should evaluate that evidence. Do not force the author to copy the repository approach the reviewer prefers if the current solution meets the contract.
 
-### Ba cấp đề xuất
+### Three Levels of Proposal
 
-| Cấp | Cách viết | Khi nên dùng |
+| Level | How to Write | When to Use |
 | --- | --- | --- |
-| **Nêu kết quả cần đạt** | “Không được trả dữ liệu của tenant khác.” | Khi nhiều implementation hợp lệ |
-| **Gợi ý hướng giải quyết** | “Có thể giới hạn tenant ngay trong query để tránh tải dữ liệu ngoài phạm vi.” | Khi có một hướng đáng cân nhắc |
-| **Đề xuất implementation cụ thể** | “Dùng phương thức truy vấn theo mã đơn và tenant, rồi test hai tenant.” | Khi giải pháp phù hợp với kiến trúc hiện có và có thể giải thích |
+| **State desired outcome** | “Must not return another tenant's data.” | When multiple implementations are valid |
+| **Suggest solution direction** | “Could scope by tenant directly in the query to avoid loading out-of-bounds rows.” | When one direction is worth considering |
+| **Propose concrete implementation** | “Use a query method taking order ID and tenant, then test two tenants.” | When the solution fits existing architecture and can be justified |
 
-Càng đi xuống, đề xuất càng cụ thể. Nhưng mức độ cụ thể nên tương xứng với **độ chắc chắn về bối cảnh**. Nếu reviewer chưa biết schema hoặc policy, bắt đầu bằng câu hỏi về hợp đồng sẽ tốt hơn.
+Further down, proposals become more concrete. Yet specificity should match **certainty about context**. If the reviewer does not yet know the schema or policy, starting with a contract question works better.
 
-## 6. Ví dụ Java: nhận xét về quyền truy cập theo đối tượng
+## 6. Java Example: Commenting on Object-Level Authorization
 
-Giả sử một endpoint trả đơn hàng:
+Suppose an endpoint returns an order:
 
 ~~~java
 OrderResponse getOrder(String actorId, long orderId) {
@@ -189,31 +189,31 @@ OrderResponse getOrder(String actorId, long orderId) {
 }
 ~~~
 
-Reviewer thấy hàm nhận mã người gọi nhưng không dùng. Chỉ nhìn đoạn này, chưa thể biết kiểm tra quyền đã xảy ra ở filter, service phía trước hay database policy. Tuy nhiên, việc tham số không được sử dụng là tín hiệu cần làm rõ.
+The reviewer sees the method takes `actorId` without using it. Looking only here, one cannot tell whether authorization happened in a filter, an upstream service, or a database policy. Still, an unused parameter signals something worth clarifying.
 
-**Comment chưa tốt:**
+**Poor comment:**
 
-> “Thêm điều kiện so sánh actor với owner vào đây.”
+> “Add a condition comparing actor to owner right here.”
 
-Cách viết này giả định chỉ chủ sở hữu được đọc đơn. Có thể nhân viên hỗ trợ cùng tenant cũng được quyền xem, hoặc policy được kiểm tra ở một lớp khác.
+This assumes only the owner can read an order. Perhaps support staff in the same tenant may also view it, or the policy is enforced in another layer.
 
-**Comment tốt hơn:**
+**Better comment:**
 
-> “Mình thấy mã người gọi chưa được dùng trong phương thức này. Quyền đọc đơn được kiểm tra ở lớp nào? Nếu chưa có kiểm tra theo đối tượng/tenant, người dùng biết mã đơn có thể đọc đơn ngoài phạm vi. Bạn có thể chỉ ra policy đang áp dụng và test trường hợp hai tài khoản truy cập chéo không?”
+> “I noticed `actorId` is unused in this method. Where is order-read authorization checked? If there is no per-object/tenant check yet, a user who knows an `orderId` could read orders outside their scope. Could you point to the active policy and add a cross-account access test?”
 
-Tác giả có thể trả lời:
+The author may reply:
 
-> “Controller có annotation kiểm tra scope đọc đơn, nhưng đúng là scope chỉ xác nhận quyền gọi chức năng, chưa kiểm tra owner hoặc tenant. Mình sẽ bổ sung policy ở service và test hai tenant.”
+> “The controller has an annotation checking order-read scope, yet you're right—that scope only verifies permission to call the endpoint, not owner or tenant. I'll add a policy in the service and test two tenants.”
 
-Hoặc tác giả có thể giải thích:
+Or the author may explain:
 
-> “Repository này chỉ được gọi từ một handler đã kiểm tra quyền trong transaction; mã người gọi được truyền để ghi audit nhưng chưa cần trong method. Tuy vậy, tham số hiện đặt sai chỗ, mình sẽ chuyển audit context sang interceptor.”
+> “This repository is only called from a handler that checks permissions inside the transaction; `actorId` was passed for audit logging but isn't needed in this method. Still, the parameter is misplaced here, so I'll move the audit context into an interceptor.”
 
-Cả hai câu trả lời đều giúp review tiến lên. Reviewer không cần bảo vệ đề xuất ban đầu bằng mọi giá; điều cần bảo vệ là **hợp đồng phân quyền thực sự được thực thi**.
+Both replies move the review forward. The reviewer does not need to defend their initial suggestion at all costs; what needs defending is **that the authorization contract is actually enforced**.
 
-### Một hướng sửa có thể kiểm chứng
+### A Verifiable Fix Direction
 
-Nếu chính sách được xác nhận là chủ sở hữu hoặc nhân viên có quyền trong cùng tenant được đọc, có thể dùng một service như sau:
+If the confirmed policy allows the owner or authorized staff in the same tenant to read, a service like this can work:
 
 ~~~java
 import java.util.Objects;
@@ -250,9 +250,9 @@ final class OrderReader {
 }
 ~~~
 
-Đây chỉ là một **implementation minh họa**. Actor phải được dựng từ danh tính và quyền đã được server xác minh, không lấy trực tiếp từ body do client gửi. API thật còn phải quy định 403/404, DTO, audit và hành vi khi policy service không khả dụng.
+This is only an **illustrative implementation**. `Actor` must be built from server-verified identity and permissions, never taken directly from a client-supplied body. Real APIs must also define 403/404, DTOs, audit trails, and behavior when the policy service is unavailable.
 
-Test có thể kiểm tra cả trường hợp được và bị từ chối:
+Tests can verify both allowed and denied cases:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -301,468 +301,468 @@ class OrderReaderTest {
 }
 ~~~
 
-Một comment review nên hướng tác giả tới **bằng chứng cần có** như test hai tenant. Reviewer không nhất thiết phải viết toàn bộ implementation thay tác giả.
+A review comment should guide the author toward **the needed evidence**, such as a two-tenant test. Reviewers do not have to write the entire implementation for the author.
 
-## 7. Hỏi để hiểu trước khi đề nghị thay đổi
+## 7. Ask to Understand Before Demanding Changes
 
-Câu hỏi có giá trị khi reviewer thật sự chưa biết câu trả lời và sẵn sàng cập nhật nhận định sau khi nghe giải thích.
+Questions are valuable when the reviewer genuinely does not know the answer and is ready to update their view after hearing the explanation.
 
-### Câu hỏi tốt thường nhắm tới điều chưa rõ
+### Good Questions Target Unclear Points
 
-- “Đầu vào này có thể null từ client hay đã được validate ở boundary?”
-- “Trường hợp timeout sau khi gateway đã xử lý được biểu diễn như thế nào?”
-- “Mốc thời gian ở đây là UTC hay ngày địa phương của cửa hàng?”
-- “Hai field này có cùng ý nghĩa, hay một field là giá trước giảm?”
-- “Đoạn code này được gọi từ job nền nào ngoài controller?”
-- “Có lý do giữ thứ tự cập nhật này để tương thích dữ liệu cũ không?”
-- “Test hiện tại xác nhận trạng thái sau commit hay chỉ xác nhận method được gọi?”
+- “Can this input arrive as null from clients, or is it validated at the boundary?”
+- “How is a timeout after the gateway processed the request represented?”
+- “Is the timestamp here UTC or the store's local date?”
+- “Do these two fields mean the same thing, or is one a pre-discount price?”
+- “Which background jobs invoke this code outside the controller?”
+- “Is this update order kept for compatibility with legacy data?”
+- “Do current tests verify post-commit state or only that a method was called?”
 
-### Tránh câu hỏi mang tính kết tội
+### Avoid Accusatory Questions
 
-| Không nên viết | Nên viết |
+| Do Not Write | Write Instead |
 | --- | --- |
-| “Tại sao lại viết như thế này?” | “Bạn có thể chia sẻ giả định hoặc ràng buộc dẫn tới cách này không?” |
-| “Bạn có đọc đặc tả không?” | “Mình đang hiểu đặc tả yêu cầu X; phần này có chủ ý khác không?” |
-| “Sao không dùng cách đơn giản hơn?” | “Có ràng buộc nào khiến cách hiện tại cần thiết? Mình muốn hiểu trade-off trước khi đề xuất phương án khác.” |
-| “Đây là bug rõ ràng.” | “Với input X, mình dự đoán kết quả Y; code hiện có vẻ trả Z. Bạn có thể xác nhận kỳ vọng không?” |
-| “Cái này phải viết lại.” | “Phần này đang có hai trách nhiệm thay đổi độc lập; liệu tách ranh giới có giúp kiểm tra và bảo trì tốt hơn không?” |
+| “Why did you write it like this?” | “Could you share the assumptions or constraints that led to this approach?” |
+| “Did you read the spec?” | “I understand the spec requires X; is this part intentionally different?” |
+| “Why not use a simpler way?” | “Is there a constraint making this approach necessary? I'd like to understand the trade-off before suggesting alternatives.” |
+| “This is an obvious bug.” | “For input X, I expect Y; the code appears to return Z. Could you confirm the expectation?” |
+| “This needs to be rewritten.” | “This section handles two independently changing responsibilities; would splitting boundaries improve testability and maintenance?” |
 
-Giọng điệu lịch sự không có nghĩa làm nhạt mức độ nghiêm trọng. Nếu một đường truy cập có thể làm lộ dữ liệu, hãy nói rõ đó là blocker và vì sao. Chỉ tránh gắn vấn đề kỹ thuật với phẩm chất cá nhân.
+Polite tone does not mean watering down severity. If an access path could leak data, state clearly that it is a blocker and why. Simply avoid tying technical issues to personal character.
 
-## 8. Tác giả có thể giải thích khác với giả định ban đầu
+## 8. Authors May Explain Things Differently from Initial Assumptions
 
-Một reviewer có trách nhiệm **thay đổi kết luận khi có bằng chứng mới**. Điều đó không làm reviewer yếu đi; nó cho thấy mục tiêu là hiểu đúng hệ thống.
+A responsible reviewer **updates conclusions when new evidence arrives**. That does not make the reviewer weak; it shows the goal is understanding the system accurately.
 
-Ví dụ:
+Example:
 
-1. Reviewer thấy nhánh bắt timeout rồi trả kết quả rỗng, nghi ngờ lỗi hạ tầng bị biến thành không tìm thấy.
-2. Tác giả giải thích timeout ở đây chỉ áp dụng cho cache lookup tùy chọn; database fallback vẫn chạy và test tích hợp chứng minh hợp đồng.
-3. Reviewer xem code fallback và test, xác nhận trường hợp này không vi phạm hợp đồng.
-4. Reviewer rút lại blocker, có thể đề nghị đổi tên hoặc thêm log để người đọc hiểu rõ hơn nếu còn mơ hồ.
+1. The reviewer sees a branch catching timeout and returning empty, suspecting an infrastructure error is masked as not found.
+2. The author explains that timeout here applies only to an optional cache lookup; database fallback still runs and integration tests prove the contract.
+3. The reviewer checks the fallback code and tests, confirming the case does not violate the contract.
+4. The reviewer withdraws the blocker, perhaps suggesting a rename or log entry so future readers understand clearly if ambiguity remains.
 
-Nếu bằng chứng chưa đủ, reviewer có thể giữ câu hỏi hoặc yêu cầu test cụ thể. **Không cần giữ một nhận xét chỉ để bảo vệ thể diện**.
+If evidence is still insufficient, the reviewer can keep the question open or ask for a concrete test. **Never cling to a comment just to save face.**
 
-### Phân biệt giải thích với bằng chứng
+### Distinguishing Explanations from Evidence
 
-Một lời giải thích có thể làm rõ ý định nhưng chưa chứng minh hành vi. Ví dụ:
+An explanation clarifies intent yet does not prove behavior. For example:
 
-> “Gateway luôn chống gửi trùng.”
+> “The gateway always prevents duplicates.”
 
-Đây là thông tin hữu ích, nhưng với thanh toán, reviewer có thể cần hợp đồng provider, cách gửi idempotency key và test timeout/retry. Ngược lại, không phải mọi comment đều cần tài liệu ngoài; một giải thích về tên biến hoặc lý do chọn cấu trúc có thể đã đủ.
+That is useful context, yet for payments a reviewer may need the provider contract, how idempotency keys are sent, and timeout/retry tests. Conversely, not every comment needs external docs; explaining a variable name or structural choice may suffice.
 
-Hãy yêu cầu **mức bằng chứng tương xứng với hậu quả**.
+Request **evidence proportional to the consequence**.
 
-## 9. Khi tác giả không đồng ý với đề xuất
+## 9. When the Author Disagrees with a Suggestion
 
-Không đồng ý không đồng nghĩa thiếu hợp tác. Có thể reviewer đang ưu tiên readability, tác giả đang ưu tiên tương thích; hoặc reviewer chưa biết một constraint production.
+Disagreement does not mean lack of cooperation. Perhaps the reviewer prioritizes readability while the author prioritizes compatibility; or the reviewer is unaware of a production constraint.
 
-Một cách xử lý:
+One way to handle it:
 
-1. **Tóm tắt điểm bất đồng:** hai bên đang hiểu khác nhau ở yêu cầu hay cách triển khai?
-2. **Tách mục tiêu khỏi giải pháp:** mục tiêu là gì, implementation nào đang được tranh luận?
-3. **Đưa ra bằng chứng:** đặc tả, test, trace, benchmark, schema hoặc lịch sử tương thích.
-4. **Xem phương án thay thế:** có cách nào đáp ứng mục tiêu với chi phí/rủi ro thấp hơn?
-5. **Xác định người quyết định:** nếu là quy ước module, nhờ maintainer; nếu là chính sách nghiệp vụ, hỏi chủ sở hữu nghiệp vụ.
-6. **Ghi lại kết luận:** lý do chọn phương án và điều kiện xem lại khi phù hợp.
+1. **Summarize the point of disagreement:** do the two sides differ on requirements or implementation?
+2. **Separate goal from solution:** what is the goal, and which implementation is under debate?
+3. **Present evidence:** specs, tests, traces, benchmarks, schemas, or compatibility history.
+4. **Explore alternatives:** is there a way to meet the goal at lower cost or risk?
+5. **Identify the decision maker:** if it is a module convention, ask the maintainer; if it is business policy, ask the business owner.
+6. **Record the decision:** rationale for the chosen approach and revisit triggers when appropriate.
 
-### Ví dụ bất đồng về abstraction
+### Example Disagreement About Abstraction
 
-Reviewer đề nghị trích xuất một lớp PricingPolicy. Tác giả phản hồi rằng hai đoạn code hiện giống nhau nhưng một bên là giá báo trước, bên kia là giá giao dịch đã chốt; chúng có vòng đời khác nhau.
+The reviewer suggests extracting a `PricingPolicy` class. The author replies that although both blocks currently look similar, one computes live quotes while the other reads finalized prices on historical transactions; they have different lifecycles.
 
-Reviewer nên kiểm tra:
+The reviewer should verify:
 
-- Báo giá có được phép thay đổi khi policy mới có hiệu lực không?
-- Giao dịch đã chốt có phải giữ nguyên giá lịch sử không?
-- Hai đoạn có dùng cùng công thức nhưng **khác thời điểm áp dụng**?
-- Có thể chia sẻ phép toán thấp hơn nhưng giữ policy/contract riêng không?
+- Are quotes allowed to change when a new policy takes effect?
+- Must finalized transactions preserve historical prices?
+- Do both blocks share a formula yet **differ in when they apply**?
+- Can lower-level math be shared while keeping policies/contracts separate?
 
-Nếu khác biệt được xác nhận, giữ tách có thể là lựa chọn tốt hơn. Review không nên biến DRY thành yêu cầu gộp mọi đoạn code tương tự.
+If the difference is confirmed, keeping them separate may be the better choice. Reviews should not turn DRY into a mandate to merge every lookalike snippet.
 
-### Khi vẫn chưa thống nhất
+### When Still Unresolved
 
-Không nên kéo dài hàng chục comment lặp lại. Có thể chuyển sang cuộc trao đổi ngắn có agenda:
+Do not drag out dozens of repetitive comments. Switch to a brief synchronous discussion with an agenda:
 
-- Tình huống cần giải quyết.
-- Các lựa chọn và trade-off.
-- Ràng buộc bắt buộc.
-- Bằng chứng còn thiếu.
-- Người chịu trách nhiệm ra quyết định.
+- Scenario to resolve.
+- Options and trade-offs.
+- Mandatory constraints.
+- Missing evidence.
+- Who owns the decision.
 
-Sau cuộc trao đổi, ghi kết luận vào PR hoặc tài liệu phù hợp để lần sau không phải tranh luận lại từ đầu.
+Afterward, record the conclusion in the PR or relevant doc so next time nobody argues from scratch.
 
-## 10. Phản hồi review từ phía tác giả
+## 10. Responding to Reviews from the Author's Side
 
-Tác giả cũng có vai trò chủ động giúp reviewer hiểu thay đổi. Một phản hồi tốt thường:
+Authors also take an active role in helping reviewers understand changes. A good reply typically:
 
-- Trả lời đúng câu hỏi.
-- Nêu giả định hoặc constraint liên quan.
-- Dẫn tới test, tài liệu hoặc đoạn code chứng minh khi cần.
-- Nói rõ đã sửa ở commit nào.
-- Nếu không làm theo đề xuất, giải thích lý do và cách khác đang bảo vệ cùng mục tiêu.
+- Answers the question directly.
+- States relevant assumptions or constraints.
+- Points to tests, docs, or code proving the point when needed.
+- Clarifies which commit holds the fix.
+- If declining a suggestion, explains why and what alternative protects the same goal.
 
-### Ví dụ phản hồi
+### Response Examples
 
 **Reviewer:**
 
-> “amount ở đây là tổng trước hay sau giảm? Tên hiện tại có thể khiến caller gửi sai số tiền.”
+> “Is `amount` here the pre-discount or post-discount total? The current name might cause callers to pass the wrong amount.”
 
-**Tác giả:**
+**Author:**
 
-> “Đây là số tiền sau giảm và trước phí vận chuyển. Mình sẽ đổi tên thành amountDueBeforeShippingVnd để phản ánh đúng phạm vi, đồng thời thêm assertion trong test checkout.”
+> “It is post-discount and pre-shipping. I'll rename it to `amountDueBeforeShippingVnd` to reflect the exact scope, and add an assertion in the checkout test.”
 
-Hoặc:
+Or:
 
-> “Tên amount là một phần của interface thư viện bên ngoài nên mình không thể đổi trực tiếp. Adapter nội bộ đã ánh xạ sang amountDueBeforeShippingVnd; mình sẽ liên kết test mapping trong PR.”
+> “`amount` is part of an external library interface so I can't rename it directly. The internal adapter already maps it to `amountDueBeforeShippingVnd`; I'll link the mapping test in the PR.”
 
-Câu trả lời thứ hai giữ nguyên interface bên ngoài nhưng cung cấp cách bảo vệ hợp đồng nội bộ. Reviewer nên đánh giá **kết quả và bằng chứng**, không chỉ đếm số đề xuất của mình được áp dụng.
+The second answer preserves the external interface while showing how the internal contract is guarded. Reviewers should evaluate **outcomes and evidence**, not merely count how many of their suggestions were adopted.
 
-### Không trả lời bằng cách chỉ đóng thread
+### Do Not Reply Simply by Resolving Threads
 
-Đánh dấu thread đã resolved nên đi kèm thay đổi hoặc lời giải thích có thể kiểm tra. Nếu tác giả chưa đồng ý hoặc câu hỏi còn mở, nên tiếp tục trao đổi hoặc ghi rõ ai sẽ theo dõi. Mục tiêu là **giải quyết vấn đề**, không phải làm cho giao diện PR hết comment.
+Marking a thread resolved should come with an edit or verifiable explanation. If the author disagrees or a question remains open, continue the dialogue or record who will follow up. The goal is **solving the problem**, not clearing comments from the PR UI.
 
-## 11. Cách xử lý comment theo từng mức độ
+## 11. Handling Comments by Severity Level
 
-| Mức | Reviewer nên làm | Tác giả nên làm |
+| Level | What Reviewer Should Do | What Author Should Do |
 | --- | --- | --- |
-| Blocker có bằng chứng | Nêu failure mode, tác động và điều kiện chấp nhận | Sửa hoặc cung cấp bằng chứng thuyết phục rằng không vi phạm |
-| Required theo quy ước | Trích dẫn quy ước và phạm vi áp dụng | Tuân thủ hoặc đề xuất ngoại lệ qua người có thẩm quyền |
-| Suggestion | Nêu lợi ích và chi phí dự kiến | Cân nhắc; có thể từ chối với lý do hợp lý |
-| Question | Hỏi điều chưa rõ, chưa kết luận sớm | Giải thích và bổ sung bằng chứng nếu cần |
-| Nit | Ghi rõ không chặn merge | Sửa nếu thuận tiện, không làm lệch ưu tiên |
-| Praise | Nêu cụ thể điều gì tốt và vì sao | Có thể giữ pattern hoặc chia sẻ cho nhóm |
+| Evidence-backed Blocker | State failure mode, impact, and acceptance criteria | Fix or supply convincing evidence of no violation |
+| Convention-based Required | Cite convention and applicable scope | Comply or propose exception via authorized owner |
+| Suggestion | State expected benefit and cost | Consider; may decline with sound rationale |
+| Question | Ask what is unclear without jumping to conclusions | Explain and add evidence if needed |
+| Nit | State clearly it does not block merge | Fix if convenient without skewing priorities |
+| Praise | Specify what is good and why | Can preserve the pattern or share with the team |
 
-Một số nhóm dùng priority như P0/P1/P2 hoặc nhãn blocking/non-blocking. Dù dùng tên nào, hãy tránh để **mức độ phải được đoán từ giọng điệu**.
+Some teams use priorities like P0/P1/P2 or blocking/non-blocking labels. Whatever names are used, avoid making **severity something to guess from tone**.
 
-### Không lạm dụng blocker
+### Do Not Overuse Blockers
 
-Nếu reviewer đặt blocker cho mọi sở thích, tác giả sẽ khó phân biệt nguy cơ thực với ý kiến cá nhân. Điều đó làm giảm niềm tin và kéo dài review.
+If a reviewer marks every preference as a blocker, authors struggle to separate real risks from personal opinions. That erodes trust and slows reviews down.
 
-### Không làm nhẹ blocker thực sự
+### Do Not Downplay Real Blockers
 
-Nếu có nguy cơ mất dữ liệu hoặc lộ thông tin, đừng viết “có thể cân nhắc xem lại”. Hãy nói rõ mức độ, đường tái hiện và yêu cầu phải đáp ứng trước merge. **Sự tôn trọng thể hiện ở cách trao đổi, không ở việc che giấu mức rủi ro.**
+If there is a risk of data loss or information leakage, do not write “maybe consider revisiting.” State the severity, reproduction path, and condition that must be met before merge. **Respect shows in how you communicate, not in hiding risk levels.**
 
-## 12. Đưa ra đề xuất có nhiều lựa chọn khi trade-off là thật
+## 12. Offering Multiple Options When Trade-Offs Are Real
 
-Một số vấn đề không có một đáp án duy nhất. Ví dụ một API cần tránh trả dữ liệu ngoài quyền:
+Some problems do not have a single right answer. For example, an API needing to prevent returning unauthorized data:
 
-- Cách A: lọc theo tenant trong repository.
-- Cách B: policy service kiểm tra object-level sau khi truy vấn trong phạm vi an toàn.
-- Cách C: database RLS.
+- Option A: filter by tenant in the repository.
+- Option B: policy service performs object-level checks after safely scoped query.
+- Option C: database RLS.
 
-Thay vì yêu cầu một cách duy nhất, reviewer có thể viết:
+Instead of demanding one fixed way, the reviewer can write:
 
-> “Mục tiêu là không tải hoặc trả dữ liệu ngoài tenant đã xác thực. Repository scoping có thể làm phạm vi rõ ngay tại query; RLS có thể thêm lớp bảo vệ nếu connection context được quản lý an toàn. Bạn đang chọn cách nào trong kiến trúc hiện tại, và test nào chứng minh list/export cũng được giới hạn?”
+> “The goal is never loading or returning data outside the verified tenant. Repository scoping makes scope explicit in the query; RLS can add a safeguard if connection context is safely managed. Which option fits your current architecture, and which tests verify list/export are scoped too?”
 
-Câu hỏi giúp tác giả trình bày lựa chọn. Reviewer vẫn có thể yêu cầu **bằng chứng ở các đường truy cập cụ thể**, thay vì chấp nhận một mô tả chung.
+The question lets the author present their choice. The reviewer can still require **evidence on specific access paths**, rather than accepting a generic description.
 
-### Khi nào chỉ nên đưa một phương án?
+### When Should Only One Approach Be Proposed?
 
-- Hợp đồng hoặc tiêu chuẩn đã quy định rõ.
-- Một lựa chọn khác tạo lỗi đã biết.
-- Có giới hạn kỹ thuật khiến phương án còn lại không khả thi.
-- Rủi ro cao cần một điều kiện bắt buộc, dù implementation cụ thể vẫn linh hoạt.
+- A contract or standard explicitly prescribes it.
+- Other options introduce known defects.
+- Technical constraints render alternatives infeasible.
+- High risk demands a mandatory condition, even if implementation details stay flexible.
 
-Ngay cả khi chỉ có một hướng đáp ứng yêu cầu, hãy giải thích **vì sao**. “Làm theo cách tôi nói” không phải cơ sở review.
+Even when only one direction satisfies requirements, explain **why**. “Do what I say” is not a review basis.
 
-## 13. Tập trung vào hành vi, không phán xét tác giả
+## 13. Focus on Behavior, Not Judging the Author
 
-Ngôn ngữ review có thể vô tình chuyển từ đánh giá code sang đánh giá người.
+Review wording can accidentally shift from evaluating code to evaluating people.
 
-| Cách diễn đạt gây phòng thủ | Cách diễn đạt tập trung vào vấn đề |
+| Defensive-Triggering Phrasing | Issue-Focused Phrasing |
 | --- | --- |
-| “Bạn không hiểu transaction à?” | “Nếu exception xảy ra sau lần ghi đầu, transaction hiện tại có rollback cả hai thao tác không?” |
-| “Bạn luôn quên test.” | “PR này chưa có test cho trường hợp timeout; mình cần bằng chứng cho đường lỗi đó.” |
-| “Cách này lười và khó bảo trì.” | “Phương thức đang xử lý validation, persistence và gửi event; thay đổi một phần có thể ảnh hưởng hai trách nhiệm còn lại.” |
-| “Code này ngớ ngẩn.” | “Với input rỗng, vòng lặp trả kết quả khác hợp đồng được mô tả. Ta có thể bổ sung test và xử lý trường hợp này không?” |
-| “Tôi đã nói phải dùng X.” | “Điều kiện cần bảo vệ là Y. Phương án hiện tại chưa chứng minh Y; bạn có thể đề xuất cách khác đáp ứng nó không?” |
+| “Don't you understand transactions?” | “If an exception occurs after the first write, does the current transaction roll back both operations?” |
+| “You always forget tests.” | “This PR doesn't have a timeout test yet; I need evidence for that error path.” |
+| “This approach is lazy and unmaintainable.” | “This method handles validation, persistence, and event publishing; editing one part may affect the other two responsibilities.” |
+| “This code is silly.” | “On empty input, the loop returns a result differing from the described contract. Can we add a test and handle this case?” |
+| “I told you to use X.” | “The condition to guard is Y. The current approach doesn't prove Y yet; could you propose an alternative that satisfies it?” |
 
-Từ “luôn”, “không bao giờ”, “rõ ràng” thường khái quát quá mức. Hãy nói về **đoạn mã và trường hợp cụ thể**.
+Words like “always,” “never,” and “obviously” overgeneralize. Talk about **specific snippets and scenarios**.
 
-### Khen ngợi cũng nên cụ thể
+### Praise Should Also Be Specific
 
-Thay vì “Good job”, có thể viết:
+Instead of “Good job,” write:
 
-> “Test ở đúng ngưỡng này rất hữu ích: nó bắt được khác biệt giữa toán tử lớn hơn và lớn hơn hoặc bằng mà happy path không phát hiện.”
+> “This test right at the threshold is very helpful: it catches the difference between greater-than and greater-than-or-equal that the happy path misses.”
 
-Nhận xét cụ thể giúp tác giả và người đọc sau biết **pattern nào đáng giữ**.
+Specific praise helps the author and future readers recognize **which patterns are worth keeping**.
 
-## 14. Phạm vi review: không yêu cầu tác giả sửa mọi vấn đề nhìn thấy
+## 14. Review Scope: Do Not Force Authors to Fix Everything Spotted
 
-Trong một PR sửa lỗi thanh toán, reviewer phát hiện thêm:
+In a payment bugfix PR, the reviewer also notices:
 
-- Một tên biến có thể rõ hơn.
-- Một lớp cũ dài.
-- Một module khác có nhiều duplicate code.
-- Một vấn đề bảo mật đang ảnh hưởng tới route khác.
+- A variable name could be clearer.
+- An old class is long.
+- Another module has duplicated code.
+- A security issue affects a different route.
 
-Không nên gom tất cả thành cùng một mức yêu cầu. Cần phân biệt:
+Do not lump everything into the same level of demand. Distinguish:
 
-1. **Vấn đề do PR tạo ra hoặc làm lộ:** xử lý trong thay đổi hiện tại nếu cần để bảo vệ correctness.
-2. **Vấn đề cũ có liên quan trực tiếp:** cân nhắc sửa cùng nếu phạm vi và rủi ro phù hợp.
-3. **Vấn đề ngoài phạm vi:** ghi nhận riêng với vị trí, tác động và người sở hữu; không làm PR thành một cuộc viết lại không giới hạn.
-4. **Rủi ro nghiêm trọng đang tồn tại:** báo đúng quy trình/owner ngay cả khi không phải tác giả PR tạo ra.
+1. **Issues introduced or exposed by the PR:** resolve in the current change if needed to protect correctness.
+2. **Closely related pre-existing issues:** consider fixing together if scope and risk fit.
+3. **Out-of-scope issues:** track separately with location, impact, and owner; do not turn the PR into an unbounded rewrite.
+4. **Serious pre-existing risks:** report through the right process/owner even if this PR's author did not create them.
 
-Giữ phạm vi review rõ giúp tránh cả hai cực: bỏ qua vấn đề nghiêm trọng vì “không thuộc PR”, hoặc bắt tác giả sửa toàn bộ codebase trước khi merge một thay đổi nhỏ.
+Keeping review scope clear avoids both extremes: ignoring serious flaws because “not part of this PR,” or forcing authors to fix the whole codebase before merging a small edit.
 
-### Đề xuất follow-up có thể hành động
+### Actionable Follow-Up Suggestions
 
-Một comment ngoài phạm vi nên nêu:
+An out-of-scope comment should state:
 
-- File/module hoặc vị trí.
-- Hậu quả đã quan sát hoặc rủi ro cần xác minh.
-- Lý do không sửa trong PR hiện tại.
-- Việc tiếp theo và người/nhóm sở hữu nếu đã biết.
+- File/module or location.
+- Observed consequence or risk needing verification.
+- Why not fixed in the current PR.
+- Next action and owner/team if known.
 
-Không cần tạo issue cho mọi nit. Chỉ tách việc khi có giá trị theo dõi thật.
+Do not file issues for every nit. Split out work only when tracking brings real value.
 
-## 15. Review test và bằng chứng, không chỉ review implementation
+## 15. Review Tests and Evidence, Not Only Implementation
 
-Một đoạn code có thể trông hợp lý nhưng test chưa bảo vệ hành vi. Reviewer nên xem:
+Code can look reasonable while tests fail to protect behavior. Reviewers should check:
 
-- Test có phản ánh **đặc tả độc lập** hay chỉ sao chép công thức implementation?
-- Có test ở ngưỡng, dữ liệu rỗng, giá trị biên và lỗi phụ thuộc không?
-- Test có kiểm tra kết quả quan sát được, không chỉ verify lời gọi nội bộ?
-- Các phụ thuộc được mock có che đúng ranh giới đang cần kiểm tra không?
-- Có test âm tính cho phân quyền, tenant, trạng thái hoặc retry không?
-- Có integration/contract test nếu thay đổi schema, transaction hoặc API?
-- Test có ổn định, dữ liệu độc lập và dễ chẩn đoán không?
+- Do tests reflect an **independent specification** or merely copy the implementation formula?
+- Are there tests at thresholds, empty inputs, boundaries, and dependency failures?
+- Do tests assert observable outcomes, not merely verify internal calls?
+- Do mocked dependencies cover the exact boundary needing verification?
+- Are there negative tests for authorization, tenants, states, or retries?
+- Are integration/contract tests present when schemas, transactions, or APIs change?
+- Are tests deterministic, data-independent, and easy to diagnose?
 
-### Ví dụ comment
+### Example Comment
 
-> “Test hiện xác nhận calculate được gọi, nhưng chưa kiểm tra số tiền cuối. Nếu implementation truyền subtotal thay vì amount sau giảm, test vẫn xanh. Bạn có thể assert giá trị gateway nhận ở trường hợp VIP đúng ngưỡng không?”
+> “Current tests verify `calculate` was called, yet don't check the final amount. If the implementation passes subtotal instead of post-discount amount, tests still pass. Could you assert the amount passed to the gateway for a VIP right at the threshold?”
 
-Đây là một yêu cầu có căn cứ. Tác giả có thể chọn unit/component/integration test phù hợp, miễn **đúng ranh giới rủi ro** được kiểm tra.
+This is a grounded request. The author can choose fitting unit/component/integration tests, provided **the right risk boundary** is checked.
 
-## 16. Review thay đổi cấu trúc và quy ước
+## 16. Reviewing Structural and Convention Changes
 
-Khi PR đổi tên, tách lớp hoặc hợp nhất code, reviewer cần phân biệt:
+When a PR renames, extracts classes, or consolidates code, reviewers must distinguish:
 
-- **Refactor bảo toàn hành vi:** cấu trúc thay đổi, contract giữ nguyên.
-- **Sửa defect:** kết quả sai được sửa theo đặc tả.
-- **Thay đổi nghiệp vụ:** quy tắc hoặc hành vi được điều chỉnh.
-- **Thay đổi tương thích:** API, schema, dữ liệu hoặc event thay đổi với consumer.
-- **Thay đổi vận hành:** config, rollout, migration, monitoring hoặc quyền triển khai.
+- **Behavior-preserving refactor:** structure changes, contract stays intact.
+- **Defect fix:** wrong output corrected per spec.
+- **Business change:** rules or behavior adjusted.
+- **Compatibility change:** API, schema, data, or events change for consumers.
+- **Operational change:** config, rollout, migration, monitoring, or deployment permissions.
 
-Nếu nhiều loại bị trộn trong một PR, có thể hỏi:
+If multiple types are mixed in one PR, ask:
 
-> “PR đang vừa chuyển logic tính giá, vừa đổi ngưỡng VIP. Có thể tách phần bảo toàn hành vi khỏi phần thay đổi chính sách không? Nếu cần đi cùng nhau, hãy nêu rõ test nào bảo vệ từng quyết định.”
+> “This PR moves pricing calculation while also changing the VIP threshold. Could we separate the behavior-preserving part from the policy change? If they must travel together, please specify which tests protect each decision.”
 
-Không bắt buộc phải tách mọi thứ thành nhiều PR; đôi khi migration và code cần phát hành cùng nhau. Điều cần có là **mô tả rõ phần nào thay đổi hành vi và bằng chứng nào bảo vệ nó**.
+Splitting into multiple PRs is not always mandatory; sometimes migrations and code must deploy together. What is needed is **explicitly describing which parts change behavior and which evidence guards them**.
 
-### Với thay đổi lớn
+### For Large Changes
 
-Có thể yêu cầu:
+You may ask for:
 
-- Tóm tắt mục tiêu và phương án đã cân nhắc.
-- Sơ đồ luồng hoặc ranh giới module khi cần.
-- Kế hoạch migration/rollback.
-- Contract tests cho client.
-- Tác động bảo mật, hiệu năng và dữ liệu.
-- Phần nào chưa làm và lý do.
+- Summary of goal and options weighed.
+- Flow diagrams or module boundaries when needed.
+- Migration/rollback plan.
+- Contract tests for clients.
+- Security, performance, and data impacts.
+- What was left undone and why.
 
-Review nên tăng độ sâu theo **mức rủi ro và phạm vi**, không chỉ theo số dòng diff.
+Review depth should scale with **risk level and scope**, not merely diff line count.
 
-## 17. Khi reviewer đề xuất sai: cách sửa nhận xét
+## 17. When Reviewers Propose Wrongly: Updating Your Comment
 
-Reviewer cũng có thể hiểu nhầm code. Khi tác giả cung cấp bằng chứng phản bác:
+Reviewers can also misread code. When the author provides counter-evidence:
 
-1. Đọc lại câu trả lời và xác định giả định nào ban đầu không đúng.
-2. Kiểm tra test/tài liệu/luồng thực tế được dẫn.
-3. Nếu nhận xét không còn phù hợp, nói rõ đã hiểu và resolve.
-4. Nếu một phần rủi ro vẫn còn, giữ lại đúng phần chưa được giải quyết.
-5. Cập nhật kết luận về blocker/approval cho nhất quán.
+1. Re-read the reply and identify which initial assumption was wrong.
+2. Inspect the cited tests, docs, or actual flow.
+3. If the comment no longer applies, acknowledge clearly and resolve.
+4. If part of the risk remains, retain only the unresolved portion.
+5. Update blocker/approval status consistently.
 
-Ví dụ:
+Example:
 
-> “Cảm ơn bạn đã chỉ ra rằng OrderReader chỉ được gọi sau middleware tenant. Mình đã xem test tích hợp và xác nhận phạm vi được áp dụng cả cho endpoint này. Mình rút lại blocker ban đầu. Mình vẫn đề nghị đổi tên tham số tenant thành verifiedTenant để thể hiện nguồn tin cậy.”
+> “Thanks for pointing out `OrderReader` is only invoked after the tenant middleware. I checked the integration test and confirmed scoping applies to this endpoint too. Withdrawing the initial blocker. I still suggest renaming the `tenant` parameter to `verifiedTenant` to signal its trusted source.”
 
-Không nên để một comment đã bị phản biện tiếp tục như blocker chỉ vì reviewer không muốn đổi ý.
+Never keep a disproven comment as a blocker simply because the reviewer dislikes changing their mind.
 
-### Tác giả không phải lúc nào cũng đúng
+### Authors Are Not Always Right Either
 
-Nếu giải thích không có bằng chứng, hoặc test không bao phủ failure mode đã nêu, reviewer có thể giữ yêu cầu. Khi đó nên nói rõ **bằng chứng nào còn thiếu** và tiêu chí nào sẽ làm blocker được giải quyết.
+If an explanation lacks evidence, or tests fail to cover the stated failure mode, the reviewer may keep the requirement open. State clearly **what evidence is missing** and what criteria will resolve the blocker.
 
-## 18. Review bất đồng về style và sở thích cá nhân
+## 18. Reviewing Style and Personal Preference Disagreements
 
-Nhiều comment không phải về chất lượng thực mà là khác biệt phong cách:
+Many comments are not about real quality, but stylistic differences:
 
-- Dùng vòng lặp hay stream.
-- Đặt tên load hay find.
-- Chọn một lớp helper hay phương thức private.
-- Đặt thứ tự method theo visibility hay theo use case.
-- Dùng early return hay một nhánh else.
+- Using loops vs. streams.
+- Naming `load` vs. `find`.
+- Choosing a helper class vs. private method.
+- Ordering methods by visibility vs. use case.
+- Early return vs. an `else` branch.
 
-Nếu repository đã có quy ước rõ, hãy dẫn quy ước và phạm vi. Nếu chưa có, đừng tự tạo blocker từ sở thích cá nhân.
+If the repository has an explicit convention, cite the convention and scope. If none exists, do not turn personal taste into a blocker.
 
-### Ví dụ
+### Example
 
-**Comment áp đặt:**
+**Prescriptive comment:**
 
-> “Dùng stream đi, Java hiện đại rồi.”
+> “Use stream, this is modern Java.”
 
-**Comment có căn cứ hơn:**
+**More grounded comment:**
 
-> “Ở đây stream không làm luồng biến đổi rõ hơn vì có hai nhánh side effect. Vòng lặp hiện tại có thể dễ debug hơn. Mình không thấy cần đổi; nếu nhóm có convention cụ thể thì mình sẽ theo convention đó.”
+> “Here stream doesn't clarify the transformation flow because there are two side-effect branches. The current loop may be easier to debug. I don't see a need to change; if the team has a specific convention, I'll follow that convention.”
 
-Hoặc nếu có vấn đề readability thật:
+Or if a real readability issue exists:
 
-> “Chuỗi filter/map/peek này có side effect ở peek, nên người đọc khó biết lúc nào dữ liệu được ghi. Có thể chuyển side effect thành bước rõ ràng sau khi lọc không?”
+> “This filter/map/peek chain has a side effect inside `peek`, making it hard for readers to see when data is persisted. Could we move the side effect into an explicit step after filtering?”
 
-Khác biệt là comment thứ hai nêu **tác động tới cách hiểu và hành vi**, không chỉ yêu cầu dùng cú pháp ưa thích.
+The difference is that the second comment states **impact on comprehension and behavior**, not simply demanding a favored syntax.
 
-## 19. Kết thúc review: xác nhận vấn đề đã được giải quyết
+## 19. Concluding a Review: Confirming Issues Are Resolved
 
-Một PR có thể có nhiều comment đã trả lời nhưng chưa rõ trạng thái cuối. Trước khi approve hoặc merge, cần kiểm tra:
+A PR may have many answered comments whose final status remains unclear. Before approving or merging, verify:
 
-- Các blocker đã được sửa hoặc có bằng chứng giải quyết.
-- Những câu hỏi ảnh hưởng đến hợp đồng đã được trả lời.
-- Test phù hợp đã chạy trên commit cuối.
-- Các suggestion không bắt buộc được chấp nhận hoặc từ chối có lý do khi cần.
-- Không có thay đổi mới làm mất hiệu lực của review trước.
-- Người có trách nhiệm phê duyệt đã xem đúng diff cuối cùng.
+- Blockers have been fixed or resolved with evidence.
+- Questions affecting contracts have been answered.
+- Relevant tests ran on the final commit.
+- Non-mandatory suggestions were accepted or declined with rationale when needed.
+- No new edits invalidated earlier review checks.
+- Responsible approvers inspected the exact final diff.
 
-### Approve không có nghĩa bảo đảm tuyệt đối
+### Approval Does Not Mean an Absolute Guarantee
 
-Một approval có nghĩa reviewer đã xem thay đổi trong **phạm vi và mức độ hiểu biết tại thời điểm review**, thấy đủ điều kiện theo quy trình nhóm. Nó không chứng minh không còn bug. Với thay đổi rủi ro cao, có thể cần reviewer chuyên môn, kiểm thử bổ sung, rollout có giám sát hoặc kế hoạch rollback.
+An approval means the reviewer inspected the change within the **scope and understanding at review time** and found it meets team process criteria. It does not prove zero bugs remain. For high-risk changes, specialist reviewers, extra testing, monitored rollouts, or rollback plans may be needed.
 
-### Sau khi merge
+### After Merge
 
-Nếu lỗi xuất hiện sau merge, review nên là một phần của quá trình học:
+If defects appear post-merge, review should feed learning:
 
-- Có tín hiệu nào trong diff/test mà nhóm đã bỏ qua?
-- Tiêu chí hoặc checklist có thiếu?
-- Comment đã không rõ mức độ?
-- Tác giả/reviewer thiếu bối cảnh nào?
-- Cần bổ sung test, telemetry hoặc quy ước để lỗi khó lặp lại?
+- Were there signals in the diff/tests that the team missed?
+- Were criteria or checklists missing something?
+- Were comments unclear on severity?
+- What context did the author/reviewer lack?
+- Should tests, telemetry, or conventions be added so the bug does not recur?
 
-Không dùng incident để hồi tố kết luận rằng một cá nhân “đáng lẽ phải biết”. Tập trung vào **cải thiện vòng phản hồi và lớp phòng vệ**.
+Do not use incidents retrospectively to conclude someone “should have known.” Focus on **improving feedback loops and layers of defense**.
 
-## 20. Checklist cho reviewer và tác giả
+## 20. Checklist for Reviewers and Authors
 
 ### Reviewer
 
-- [ ] Tôi hiểu mục tiêu PR và hành vi cần giữ/thay đổi.
-- [ ] Tôi phân biệt điều đã xác minh với giả định của mình.
-- [ ] Comment chỉ rõ vị trí, tác động và cơ sở.
-- [ ] Tôi hỏi khi thiếu bối cảnh thay vì khẳng định sớm.
-- [ ] Tôi ghi rõ blocker, suggestion, question hay nit.
-- [ ] Tôi đề xuất mục tiêu và tiêu chí chấp nhận, không áp đặt sở thích nếu có nhiều cách hợp lệ.
-- [ ] Tôi xem test ở ranh giới rủi ro và không chỉ dựa vào coverage.
-- [ ] Tôi cân nhắc API, DB, quyền, transaction, dữ liệu lịch sử và rollout nếu bị tác động.
-- [ ] Tôi sẵn sàng rút lại hoặc sửa comment khi có bằng chứng mới.
-- [ ] Tôi tập trung vào code và hành vi, không gán nhãn con người.
-- [ ] Tôi giữ phạm vi review phù hợp nhưng không bỏ qua rủi ro nghiêm trọng.
-- [ ] Tôi kiểm tra lại diff cuối trước khi approve.
+- [ ] I understand the PR goal and behaviors to preserve/change.
+- [ ] I distinguish what I verified from my assumptions.
+- [ ] Comments specify location, impact, and basis.
+- [ ] I ask when context is missing instead of asserting prematurely.
+- [ ] I clearly mark blocker, suggestion, question, or nit.
+- [ ] I propose goals and acceptance criteria, without forcing preferences when multiple valid ways exist.
+- [ ] I inspect tests at risk boundaries rather than relying on coverage alone.
+- [ ] I consider APIs, DB, permissions, transactions, historical data, and rollout when impacted.
+- [ ] I am ready to withdraw or revise comments when new evidence arrives.
+- [ ] I focus on code and behavior, not labeling people.
+- [ ] I keep review scope fitting without overlooking severe risks.
+- [ ] I re-check the final diff before approving.
 
-### Tác giả
+### Author
 
-- [ ] PR mô tả mục tiêu, phạm vi và hành vi thay đổi.
-- [ ] Tôi giải thích các constraint không hiển thị trong diff.
-- [ ] Tôi phản hồi câu hỏi bằng thông tin hoặc bằng chứng cụ thể.
-- [ ] Tôi không coi mọi suggestion là blocker.
-- [ ] Nếu không làm theo đề xuất, tôi giải thích cách khác bảo vệ cùng tiêu chí.
-- [ ] Tôi bổ sung test phù hợp với rủi ro.
-- [ ] Tôi chỉ resolve thread khi vấn đề đã được xử lý hoặc có kết luận rõ.
-- [ ] Tôi tách refactor, sửa lỗi và thay đổi hợp đồng khi việc tách giúp review an toàn hơn.
-- [ ] Tôi cập nhật mô tả PR nếu phạm vi thay đổi trong quá trình review.
+- [ ] The PR describes goal, scope, and behavioral changes.
+- [ ] I explain constraints not visible in the diff.
+- [ ] I answer questions with specific information or evidence.
+- [ ] I do not treat every suggestion as a blocker.
+- [ ] When declining a suggestion, I explain the alternative guarding the same criterion.
+- [ ] I add tests proportional to risk.
+- [ ] I resolve threads only once the issue is addressed or has a clear conclusion.
+- [ ] I separate refactors, bug fixes, and contract changes when splitting makes review safer.
+- [ ] I update the PR description if scope shifts during review.
 
-## 21. Những ngộ nhận thường gặp
+## 21. Common Misconceptions
 
-**“Reviewer phải đưa ra code sửa hoàn chỉnh.”** Reviewer cần chỉ rõ vấn đề và tiêu chí; tác giả có thể chọn implementation phù hợp hơn với bối cảnh.
+**“Reviewers must provide complete fix code.”** Reviewers need to pinpoint the issue and criteria; authors may choose an implementation better suited to context.
 
-**“Giữ quyền giải thích nghĩa là tác giả luôn có quyền quyết định cuối.”** Tác giả cung cấp bối cảnh và đề xuất; nhóm/maintainer vẫn chịu trách nhiệm về tiêu chuẩn merge và rủi ro hệ thống.
+**“Preserving the right to explain means the author always gets the final say.”** Authors provide context and proposals; the team/maintainers remain accountable for merge standards and system risk.
 
-**“Comment càng trực tiếp càng tốt.”** Rõ ràng là cần thiết, nhưng kết luận không có cơ sở hoặc công kích cá nhân làm giảm chất lượng trao đổi.
+**“The blunter the comment, the better.”** Clarity is essential, yet ungrounded claims or personal attacks degrade communication quality.
 
-**“Đặt câu hỏi là thiếu quyết đoán.”** Khi thiếu bối cảnh, câu hỏi cụ thể giúp tránh yêu cầu sửa sai hướng.
+**“Asking questions shows indecisiveness.”** When context is missing, concrete questions prevent demanding fixes in the wrong direction.
 
-**“Mọi đề xuất của reviewer đều phải được thực hiện.”** Suggestion và sở thích không phải blocker; cần phân biệt mức độ.
+**“Every reviewer suggestion must be implemented.”** Suggestions and preferences are not blockers; severity must be distinguished.
 
-**“Không đồng ý với reviewer là chống đối.”** Bất đồng có thể cung cấp thông tin quan trọng về constraint, lịch sử hoặc hợp đồng.
+**“Disagreeing with a reviewer is being uncooperative.”** Disagreements can surface vital context about constraints, history, or contracts.
 
-**“Reviewer phải giữ ý kiến ban đầu để nhất quán.”** Khi bằng chứng mới làm giả định cũ sai, cần cập nhật kết luận.
+**“Reviewers must stick to their first opinion to stay consistent.”** When new evidence disproves old assumptions, update your conclusion.
 
-**“Tôn trọng tác giả nghĩa là nói nhẹ mọi rủi ro.”** Rủi ro nghiêm trọng phải được nêu rõ và chặn khi cần; điều chỉnh là cách nói và cơ sở, không phải che mức độ.
+**“Respecting authors means softening all risks.”** Severe risks must be stated plainly and blocked when necessary; adjust phrasing and grounding, not risk severity.
 
-**“Code review chỉ xem các dòng đã thay.”** Thay đổi có thể tác động tới caller, schema, quyền, dữ liệu lịch sử, job nền và rollout.
+**“Code review only looks at changed lines.”** Changes can impact callers, schemas, permissions, historical data, background jobs, and rollout.
 
-**“Một test xanh là đủ nếu reviewer tin tác giả.”** Niềm tin không thay thế bằng chứng phù hợp; mức kiểm tra phải theo rủi ro.
+**“One green test is enough if the reviewer trusts the author.”** Trust does not replace appropriate evidence; inspection depth must match risk.
 
-**“Số comment nhiều chứng minh review kỹ.”** Một comment đúng trọng tâm có thể hữu ích hơn nhiều nit và trao đổi lặp lại.
+**“Many comments prove a thorough review.”** One well-targeted comment can add more value than dozens of nits and repetitive back-and-forth.
 
-**“Approve nghĩa là bảo đảm không có lỗi.”** Approval chỉ là đánh giá theo phạm vi, bằng chứng và quy trình hiện có.
+**“Approve means a zero-bug guarantee.”** Approval is an evaluation within existing scope, evidence, and process.
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-### Bài tập A — viết lại comment áp đặt
+### Exercise A — Rewriting a Prescriptive Comment
 
-Tình huống: một method dùng if/else thay vì stream. Reviewer viết:
+Scenario: a method uses `if/else` instead of `stream`. Reviewer writes:
 
-> “Đổi sang stream cho hiện đại và gọn hơn.”
+> “Switch to stream so it's modern and cleaner.”
 
-Hãy viết lại comment sao cho:
-- Nếu chỉ là sở thích, nói rõ không chặn merge.
-- Nếu có vấn đề readability thực sự, nêu tác động cụ thể.
-- Cho tác giả cơ hội giải thích constraint hoặc giữ cách hiện tại.
+Rewrite the comment so that:
+- If it is pure preference, it clearly states non-blocking.
+- If there is a real readability issue, it states concrete impact.
+- It gives the author room to explain constraints or keep the current style.
 
-### Bài tập B — hỏi về rủi ro quyền truy cập
+### Exercise B — Asking About Access-Control Risk
 
-Một endpoint tải hóa đơn chỉ kiểm tra token hợp lệ rồi gọi phương thức tìm theo mã hóa đơn. Hãy viết comment:
-- Không khẳng định ngay rằng hệ thống chắc chắn có lỗ hổng nếu chưa xem các lớp khác.
-- Nêu nguy cơ object-level authorization.
-- Hỏi nơi policy được thực thi.
-- Yêu cầu bằng chứng/test hai tài khoản hoặc hai tenant.
+An invoice-download endpoint only checks a valid token and queries by invoice ID. Write a comment that:
+- Does not immediately claim the system definitely has a vulnerability without inspecting other layers.
+- Points out the object-level authorization risk.
+- Asks where policy is enforced.
+- Requests evidence/tests with two accounts or two tenants.
 
-### Bài tập C — phân loại mức độ
+### Exercise C — Classifying Severity
 
-Phân loại mỗi nhận xét là blocker, required, suggestion, question hoặc nit; giải thích lý do:
+Classify each comment as blocker, required, suggestion, question, or nit; explain why:
 
-1. Thay đổi làm lộ dữ liệu của tenant khác.
-2. Tên biến x trong một công thức tiền khiến đơn vị không rõ.
-3. Reviewer thích switch hơn chuỗi if.
-4. Test không có trường hợp đúng ngưỡng đã được đặc tả.
-5. PR thiếu mô tả lý do thay đổi một public API.
-6. Có dòng trống thừa giữa hai method.
+1. The change leaks data belonging to another tenant.
+2. Variable name `x` in a monetary formula leaves units unclear.
+3. The reviewer prefers `switch` over chained `if`s.
+4. Tests omit the exact specified threshold case.
+5. The PR lacks an explanation for changing a public API.
+6. There is an extra blank line between two methods.
 
-### Bài tập D — tác giả giải thích hợp lý
+### Exercise D — Author Explains Reasonably
 
-Reviewer yêu cầu hợp nhất hai hàm vì công thức giống nhau. Tác giả giải thích một hàm tính báo giá hiện tại, hàm kia đọc giá đã chốt của giao dịch lịch sử. Hãy viết phản hồi tiếp theo:
-- Thông tin nào xác nhận sự khác biệt?
-- Còn rủi ro nào cần kiểm tra?
-- Có thể chia sẻ phần nào mà không gộp hai chính sách?
-- Khi nào nên rút lại comment ban đầu?
+The reviewer asks to merge two functions because their formulas match. The author explains one computes live quotes while the other reads finalized prices on historical transactions. Write the follow-up response:
+- What information confirms the distinction?
+- What remaining risks need checking?
+- What parts can be shared without merging both policies?
+- When should the original comment be withdrawn?
 
-### Bài tập E — bất đồng về transaction
+### Exercise E — Transaction Disagreement
 
-Reviewer cho rằng gửi event sau commit là bắt buộc. Tác giả nói hệ thống dùng transactional outbox và worker phát event sau đó. Hãy xác định bằng chứng cần xem (ghi outbox trong transaction, retry, idempotency, publish status, test crash/restart) trước khi giữ hoặc rút blocker.
+The reviewer insists publishing events after commit is mandatory. The author says the system uses a transactional outbox and a worker publishes afterward. Identify the evidence to inspect (outbox write in transaction, retries, idempotency, publish status, crash/restart tests) before keeping or withdrawing the blocker.
 
-### Bài tập F — review có phạm vi
+### Exercise F — Scoped Review
 
-Trong PR sửa lỗi hiển thị giá, reviewer phát hiện một module báo cáo cũ có nhiều duplicate code nhưng không liên quan tới lỗi. Hãy viết một comment follow-up ngắn có vị trí, tác động cần xác minh và đề xuất cách theo dõi, không biến việc ngoài phạm vi thành blocker tùy tiện.
+In a price-display bugfix PR, the reviewer spots an unrelated legacy reporting module with lots of duplicated code. Write a short follow-up comment with location, impact to verify, and tracking proposal, without turning out-of-scope work into an arbitrary blocker.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Vì sao code review cần cả tri thức của tác giả và góc nhìn độc lập của reviewer?
-2. Một comment tốt nên có những thành phần nào?
-3. Phân biệt blocker, suggestion và question bằng ví dụ.
-4. Khi nào nên hỏi để làm rõ thay vì đưa ra một implementation cụ thể?
-5. Vì sao đề xuất hướng sửa nên tập trung vào hợp đồng và tác động?
-6. Tôn trọng quyền giải thích của tác giả khác gì với chấp nhận mọi quyết định?
-7. Khi nào reviewer nên rút lại một blocker?
-8. Nếu tác giả giải thích bằng lời nhưng chưa có test cho failure mode quan trọng, reviewer nên làm gì?
-9. Vì sao không nên dùng blocker cho sở thích về stream, tên hoặc số dòng?
-10. Một rủi ro bảo mật thực sự nên được diễn đạt thế nào để rõ mức độ nhưng không công kích cá nhân?
-11. Cách xử lý bất đồng khi hai implementation đều hợp lệ là gì?
-12. Ai nên quyết định khi bất đồng liên quan tới quy ước module hoặc chính sách nghiệp vụ?
-13. Làm sao tránh review trở thành cuộc trao đổi lặp lại trên hàng chục comment?
-14. Vì sao phải xem caller, API contract, migration và job nền khi chỉ một method được sửa?
-15. Một test so sánh hai implementation có thể bỏ sót điều gì nếu cả hai cùng sai?
-16. Tại sao reviewer cần xem lại diff cuối trước khi approve?
-17. Một PR có nhiều nit nhưng thiếu test rủi ro cao nên được đánh giá thế nào?
-18. Sau incident, nhóm nên cải thiện điều gì trong review process thay vì tìm người để đổ lỗi?
-19. Làm thế nào để phân biệt suggestion ngoài phạm vi với một rủi ro nghiêm trọng cần xử lý ngay?
-20. Hãy viết một comment có đủ quan sát, tác động, cơ sở và hướng xử lý cho một lỗi bạn từng gặp.
+1. Why does code review need both the author's knowledge and the reviewer's independent perspective?
+2. Which components should a good comment contain?
+3. Distinguish blocker, suggestion, and question with examples.
+4. When should you ask for clarification instead of proposing a concrete implementation?
+5. Why should fix proposals focus on contracts and impact?
+6. How does respecting the author's right to explain differ from accepting every decision?
+7. When should a reviewer withdraw a blocker?
+8. If the author explains verbally yet lacks tests for a critical failure mode, what should the reviewer do?
+9. Why should blockers not be used for preferences around streams, names, or line counts?
+10. How should a real security risk be phrased to convey severity without attacking people?
+11. How should disagreements be resolved when two implementations are both valid?
+12. Who should decide when disagreements involve module conventions vs. business policies?
+13. How do you keep reviews from turning into repetitive debates across dozens of comments?
+14. Why inspect callers, API contracts, migrations, and background jobs when only one method changed?
+15. What can a test comparing two implementations miss if both share the same bug?
+16. Why should reviewers re-check the final diff before approving?
+17. How should a PR with many nits yet missing high-risk tests be evaluated?
+18. After an incident, what should the team improve in the review process instead of blaming people?
+19. How do you distinguish an out-of-scope suggestion from a severe risk needing immediate action?
+20. Write a comment containing observation, impact, basis, and fix direction for a bug you have encountered.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Đề xuất hướng sửa tốt giúp tác giả nhìn rõ rủi ro và tiêu chí cần bảo vệ, đồng thời để họ giải thích bối cảnh và lựa chọn cách triển khai phù hợp.** Reviewer cần nêu quan sát cụ thể, tác động, cơ sở và mức độ; tác giả cần trả lời bằng ngữ cảnh hoặc bằng chứng. Hãy phân biệt blocker với suggestion, hỏi khi chưa rõ, sẵn sàng cập nhật ý kiến và giữ bất đồng tập trung vào hợp đồng cùng hành vi. Tôn trọng tác giả không làm giảm trách nhiệm bảo vệ chất lượng; nó giúp nhóm đưa ra quyết định tốt hơn với đầy đủ thông tin, để mã **đáng tin cậy, dễ hiểu và dễ thay đổi**.
+**Proposing fixes well helps the author clearly see the risks and criteria to guard, while leaving them room to explain context and pick a fitting implementation.** Reviewers must state concrete observations, impact, basis, and severity; authors must reply with context or evidence. Distinguish blockers from suggestions, ask when unclear, stay open to updating your view, and keep disagreements anchored in contracts and behavior. Respecting the author does not weaken quality stewardship; it helps the team make better, fully informed decisions so code stays **reliable, understandable, and easy to change**.

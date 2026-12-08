@@ -1,20 +1,20 @@
-# Đo thời gian, bộ nhớ và tách chi phí chuẩn bị dữ liệu
+# Measuring Time, Memory, and Separating Data-Preparation Costs
 
-Khi so sánh hai thuật toán, câu hỏi **“thuật toán nào nhanh hơn, dùng ít bộ nhớ hơn?”** chỉ có ý nghĩa nếu ta biết **đã đo những công đoạn nào**, **đầu vào có tương đương không**, **môi trường thực thi ra sao** và **đơn vị đo đại diện cho điều gì**. Một thuật toán truy vấn rất nhanh nhưng cần xây chỉ mục tốn thời gian có thể thua cách quét trực tiếp khi chỉ hỏi một lần; một phương pháp có bộ nhớ cuối thấp không nhất thiết có **đỉnh bộ nhớ (peak)** thấp; và một lần chạy Java có thể bị ảnh hưởng mạnh bởi JIT, GC, cache, hệ điều hành.
+When comparing two algorithms, the question **"which algorithm is faster and uses less memory?"** is meaningful only if we know **which phases were measured**, **whether inputs were equivalent**, **how the execution environment behaved**, and **what each unit represents**. A query-fast algorithm requiring expensive index construction can lose to direct scanning on a single query; an approach with low final heap usage need not have low **peak memory**; and a single Java run can be heavily skewed by JIT compilation, GC, CPU caches, and OS scheduling.
 
-Bài thuộc nhóm **Cài đặt và kiểm thử** của **Computer Science Algorithms**, chủ đề **Đo thời gian, bộ nhớ và tách chi phí chuẩn bị dữ liệu**. Mục tiêu là thiết kế phép đo **có thể tái hiện, công bằng, giải thích được**, không phải đọc một con số nanosecond rồi vội kết luận.
+This lesson belongs to **Implementation and Testing** in **Computer Science Algorithms**, covering **Measuring Time, Memory, and Separating Data-Preparation Costs**. The goal is designing **reproducible, fair, explainable** measurements rather than reading one nanosecond number and jumping to conclusions.
 
-Ta sẽ phân biệt bốn phạm vi đo:
-1. **Chuẩn bị dữ liệu:** sinh/đọc input, parse, clone, validate, chuẩn hóa và tạo tập truy vấn.
-2. **Tiền xử lý hoặc xây cấu trúc:** sort, nén tọa độ, xây prefix sums, index, graph adjacency, sieve, DP table, cache.
-3. **Xử lý truy vấn hoặc nhân thuật toán:** chạy cùng một tập query trên cấu trúc đã có, tách khỏi build.
-4. **End-to-end:** từ input thô đến kết quả cuối cùng, gồm các công đoạn mà người sử dụng thực sự phải trả.
+We distinguish four measurement scopes:
+1. **Data preparation:** generating/reading input, parsing, cloning, validating, normalizing, and generating query batches.
+2. **Preprocessing / structure construction:** sorting, coordinate compression, building prefix sums, indices, graph adjacency lists, sieves, DP tables, caches.
+3. **Query execution / algorithm kernel:** running the exact same query batch on an already-built structure, isolated from build cost.
+4. **End-to-end:** from raw input to final result, encompassing all work a real user pays.
 
-Bài có ví dụ **quét đoạn trực tiếp** và **prefix sum** để minh họa việc tách chi phí, chương trình **Java 17 chạy độc lập**, stdout xác định, thời gian thực ghi riêng vào stderr vì thay đổi theo máy, kiểm chứng từng query bằng oracle và checklist dành cho bài thi thuật toán, thư viện, backend và benchmark.
+The lesson contrasts **direct range scanning** and **prefix sums** to illustrate cost separation, featuring a **standalone Java 17 program** with deterministic stdout, actual timings written separately to stderr since they vary by machine, per-query oracle verification, and checklists for contests, libraries, backends, and benchmarks.
 
-## 1. Định nghĩa chính xác thứ đang đo
+## 1. Defining Exactly What Is Measured
 
-Một công việc thường có sơ đồ:
+A typical pipeline follows:
 
 ~~~text
 raw input
@@ -33,7 +33,7 @@ format / serialize / write result
                               T_output
 ~~~
 
-Với một lượt xử lý, phương trình khái niệm là:
+For a single pass, the conceptual equation is:
 
 \[
 T_{\mathrm{total}}
@@ -41,23 +41,23 @@ T_{\mathrm{total}}
 T_{\mathrm{query}}+T_{\mathrm{output}}+T_{\mathrm{overhead}}.
 \]
 
-Dấu **xấp xỉ** quan trọng: các pha có thể chồng lấp trong pipeline song song, chi phí nền như GC không dễ gán vào một công đoạn, và tổng các **median của các lần đo riêng biệt** không bắt buộc bằng median của phép đo **end-to-end độc lập**.
+The **approximation** matters: phases can overlap in parallel pipelines, background work like GC cannot always be pinned cleanly to one phase, and the sum of **medians of separately measured phases** does not necessarily equal the median of an **independent end-to-end** measurement.
 
-**Hỏi trước khi đo:**
-- So sánh **một query**, **100.000 query**, hay toàn bộ quá trình chạy từ file tới output?
-- Input đã có sẵn ở RAM hay phải đọc từ disk/network?
-- Thuật toán được phép giữ index giữa nhiều request hay phải build mới mỗi request?
-- Build chạy khi khởi động hệ thống, khi cập nhật dữ liệu, hay trước mỗi query?
-- Đáp án được tiêu thụ thế nào để trình biên dịch không loại bỏ công việc?
-- Cần đo **wall-clock latency**, **CPU time**, **throughput**, **allocation**, **retained heap**, hay **peak RSS**?
+**Ask before measuring:**
+- Are we comparing **one query**, **100,000 queries**, or the full file-to-output run?
+- Is input already in RAM or read from disk/network?
+- Can the index persist across requests, or must it rebuild per request?
+- Does building run at startup, on data updates, or before every query?
+- How is the answer consumed so the compiler cannot eliminate the work?
+- Are we measuring **wall-clock latency**, **CPU time**, **throughput**, **allocations**, **retained heap**, or **peak RSS**?
 
-Không ghi rõ phạm vi khiến kết luận dễ bị đổi nghĩa. Ví dụ “prefix sum trả lời nhanh hơn quét” có thể đúng về **query-only** nhưng sai về **single-query end-to-end**.
+Omitting scope flips conclusions. Saying "prefix sums answer faster than scanning" can be true for **query-only** yet false for **single-query end-to-end**.
 
-## 2. Một ví dụ chuẩn: tổng đoạn bằng quét và prefix sum
+## 2. Standard Example: Range Sums via Scan vs. Prefix Sums
 
-Giả sử có mảng số nguyên a độ dài n và q truy vấn tổng đoạn nửa mở `[l,r)`, nghĩa là lấy các chỉ số l,l+1,...,r−1.
+Given integer array `a` of length n and q half-open range sum queries `[l,r)` covering indices l,l+1,...,r−1.
 
-**Cách A — quét trực tiếp cho từng query:**
+**Method A — direct scan per query:**
 
 ~~~text
 rangeSumScan(a,l,r):
@@ -67,15 +67,15 @@ rangeSumScan(a,l,r):
     return sum
 ~~~
 
-Tiền xử lý gần như không có, mỗi query có thời gian \(O(r-l)\). Tổng q truy vấn có thời gian:
+Virtually no preprocessing; each query takes \(O(r-l)\). Total time across q queries:
 
 \[
 T_A=O\left(n_{\mathrm{load}}+\sum_{j=1}^q(r_j-l_j)\right).
 \]
 
-Ký hiệu \(n_{\mathrm{load}}\) chỉ phần chi phí nạp/chuẩn bị nếu cần; trong **query-only** sau khi input đã sẵn có, chi phí là tổng chiều dài các đoạn.
+Here \(n_{\mathrm{load}}\) denotes loading/preparation if applicable; in **query-only** after input is ready, cost is the total span of queried elements.
 
-**Cách B — prefix sum:**
+**Method B — prefix sums:**
 
 ~~~text
 prefix[0]=0
@@ -85,71 +85,71 @@ rangeSumPrefix(prefix,l,r):
     return prefix[r]-prefix[l]
 ~~~
 
-Xây index \(O(n)\) thời gian và O(n) bộ nhớ bổ sung; mỗi truy vấn \(O(1)\). Nếu tất cả query dùng **cùng mảng bất biến**:
+Builds the index in \(O(n)\) time and O(n) extra space; each query takes \(O(1)\). When all queries read **the same immutable array**:
 
 \[
 T_B=O(n+q).
 \]
 
-Không có một cách **luôn tốt hơn**. Với n=100.000 và một query dài 10 phần tử, quét 10 phần tử thường đáng hơn việc build 100.001 số prefix. Với 100.000 query dài trung bình 1.000 phần tử trên cùng mảng, xây prefix một lần thường có lợi rất lớn. Đây là nhận định **về khối lượng phép toán theo mô hình**, không phải lời hứa thời gian chạy tuyệt đối cho mọi phần cứng.
+Neither method is **universally better**. At n=100,000 with one 10-element query, scanning 10 elements beats building 100,001 prefix entries. With 100,000 queries averaging 1,000 elements on one array, building prefix sums once pays off enormously. This is a statement about **operation counts under the cost model**, not an absolute wall-clock promise across all hardware.
 
-### 2.1. Công thức điểm hòa vốn
+### 2.1. Break-Even Formula
 
-Đặt:
-- \(B\): chi phí build prefix thực, tính theo cùng đơn vị thời gian;
-- \(s\): thời gian một query quét trung bình;
-- \(f\): thời gian một query prefix trung bình;
-- \(q\): số query trên một phiên bản input.
+Let:
+- \(B\): actual prefix build cost in consistent time units;
+- \(s\): average time of one scan query;
+- \(f\): average time of one prefix query;
+- \(q\): query count on one input version.
 
-Nếu chỉ xét build + query:
+Considering only build + query:
 
 \[
 T_A(q)\approx q\,s,\quad
 T_B(q)\approx B+q\,f.
 \]
 
-Khi \(s>f\), prefix bắt đầu có lợi theo mô hình gần đúng nếu:
+When \(s>f\), prefix becomes advantageous under this approximate model when:
 
 \[
 \boxed{q>\frac{B}{s-f}}.
 \]
 
-Nếu \(s\le f\), mô hình này không cho điểm hòa vốn tích cực cho prefix. **Chỉ nên ước lượng B,s,f bằng phép đo có kiểm soát** hoặc bằng cost model có kiểm chứng; thay \(B\) bằng số nanosecond của một lần chạy đơn lẻ là rất nhiễu.
+If \(s\le f\), the model gives no positive break-even point for prefix. **Estimate B,s,f only via controlled measurements** or validated cost models; plugging in one noisy single-run nanosecond count for \(B\) is unreliable.
 
-**Khi input bị cập nhật:** prefix snapshot có thể không còn phù hợp; nếu mỗi query có một lần update cần build lại, tổng chi phí thay đổi. Fenwick tree/segment tree hỗ trợ update và range query với đánh đổi O(log n) và bộ nhớ khác. Phải phân tích **tỷ lệ query/update** thay vì đánh đồng mọi workload.
+**When input mutates:** a prefix snapshot no longer fits; if every query sees an update requiring a rebuild, total cost changes. Fenwick or segment trees support updates and range queries with O(log n) and different memory trade-offs. Analyze **the query-to-update ratio** rather than treating all workloads identically.
 
-## 3. Chi phí chuẩn bị dữ liệu: cần đo riêng và đúng phạm vi
+## 3. Data Preparation Costs: Measure Separately and Fairly
 
-“Chuẩn bị” có thể bao gồm:
-- Tạo mảng, sinh dữ liệu giả có seed xác định;
-- Đọc tệp, parse JSON/CSV/binary, giải nén;
-- Tạo đồ thị từ edge list, chuẩn hóa chỉ số, loại trùng cạnh;
-- Clone input để giữ hợp đồng không được mutate;
-- Tạo danh sách truy vấn, random shuffle, lọc trường hợp hợp lệ;
-- Chuyển `List<Integer>` sang `int[]`, chuyển string sang char/codepoint;
-- Sort, coordinate compression, map key -> ID;
-- Khởi tạo buffer, thread pool, connection, object cache.
+"Preparation" can include:
+- Creating arrays, seeded pseudo-random data generation;
+- Reading files, parsing JSON/CSV/binary, decompression;
+- Building graphs from edge lists, normalizing indices, deduplicating edges;
+- Cloning inputs to preserve non-mutation contracts;
+- Generating query lists, shuffling, filtering valid cases;
+- Converting `List<Integer>` to `int[]`, or strings to chars/code points;
+- Sorting, coordinate compression, key-to-ID mapping;
+- Initializing buffers, thread pools, connections, object caches.
 
-Phải quyết định thao tác nào là **chuẩn bị chung cho mọi thuật toán** và thao tác nào là **tiền xử lý bắt buộc riêng của một phương án**. Không được âm thầm đưa **sort của thuật toán A ra ngoài vùng đo** rồi đưa **build index của thuật toán B vào trong**, vì so sánh end-to-end sẽ thiên vị A.
+Decide which steps are **shared preparation for all algorithms** and which are **algorithm-specific preprocessing**. Never exclude **algorithm A's sort** from timing while including **algorithm B's index build**, biasing end-to-end comparisons toward A.
 
-**Hai kiểu câu hỏi hợp lệ nhưng khác nhau:**
+**Two distinct yet valid questions:**
 
-1. *Query-only:* giả sử dữ liệu và index đã sẵn sàng, một truy vấn mất bao lâu?
-2. *End-to-end:* từ dữ liệu chưa có cấu trúc tới tất cả đáp án mất bao lâu, kể cả xây index?
+1. *Query-only:* given prepared data and index, how fast is a query batch?
+2. *End-to-end:* starting from unstructured data through final answers, including index construction, how long does it take?
 
-Kết quả query-only không thay thế được kết quả end-to-end. Hai phép đo cần **đặt tên khác nhau**, tránh gọi chung là “runtime thuật toán”.
+Query-only numbers cannot substitute for end-to-end numbers. **Name the two measurements separately** instead of lumping both under "algorithm runtime."
 
-### 3.1. Chuẩn bị dữ liệu không được tạo bias
+### 3.1. Preparation Must Not Introduce Bias
 
-Giả sử A cần array đã sort, B chạy trực tiếp trên unsorted array. Nếu chỉ A nhận mảng đã sort từ bên ngoài mà không tính thời gian sort, đây không còn so sánh hai pipeline đầu vào tương đương.
+Suppose A expects a sorted array while B runs on an unsorted array. Passing A a pre-sorted array without charging sort time breaks pipeline equivalence.
 
-Nếu hai phương án đều nhận một input **bất biến đã chuẩn hóa** theo hợp đồng, việc đo build/query riêng là công bằng vì chuẩn bị chung đã được công bố. Nếu hợp đồng người dùng là input thô, phải đo **toàn bộ pipeline** hoặc giải thích rõ điều kiện loại trừ.
+If both methods share an **immutable normalized input** by contract, measuring build/query separately is fair because shared prep is declared. If the user contract starts from raw input, measure **the full pipeline** or clearly document what was excluded.
 
-**Đối với benchmark có mutation:** mỗi phương án phải nhận bản dữ liệu tương đương trước mỗi trial. Không để thuật toán in-place sort/sửa input rồi dùng chính input đã biến đổi cho phương án tiếp theo. Có thể clone có chủ đích và tính thời gian clone vào pha setup hoặc vào pipeline tùy hợp đồng; nêu rõ trong báo cáo.
+**For mutating benchmarks:** each method must receive equivalent input copies before every trial. Never let an in-place sort/mutation alter the array handed to the next method. Clone deliberately and charge cloning either to setup or to the pipeline per contract, stating it explicitly.
 
-## 4. `System.nanoTime()` dùng thế nào cho đúng?
+## 4. Using `System.nanoTime()` Properly
 
-Java cung cấp:
+Java provides:
 
 ~~~java
 long start = System.nanoTime();
@@ -157,52 +157,52 @@ doWork();
 long elapsedNanos = System.nanoTime() - start;
 ~~~
 
-`System.nanoTime()` phù hợp để đo **khoảng thời gian trôi qua (elapsed time)** trong cùng JVM. Giá trị tuyệt đối của nó không phải Unix timestamp và không được giải thích là “đã chạy lúc mấy giờ”. Độ phân giải hiển thị bằng **nanosecond** không có nghĩa đồng hồ đạt **độ chính xác tuyệt đối 1 ns**.
+`System.nanoTime()` measures **elapsed intervals** within the same JVM. Its absolute value is not a Unix timestamp and never indicates wall time of day. Displaying **nanosecond** units does not mean the hardware timer has **1 ns absolute accuracy**.
 
-**Đừng dùng `System.currentTimeMillis()` cho benchmark ngắn:** đây là wall-clock time có thể bị đồng bộ/chỉnh giờ và độ phân giải thường kém hơn. `nanoTime()` đo **thời gian thực trôi qua**, bao gồm cả lúc thread bị OS tạm ngừng, chờ lock, GC pause hoặc block I/O.
+**Do not use `System.currentTimeMillis()` for short benchmarks:** wall-clock time can jump on clock sync/adjustments and typically has coarser resolution. `nanoTime()` measures **elapsed wall time**, including OS preemption, lock contention, GC pauses, and I/O blocking.
 
-**Ba loại thời gian khác nhau:**
+**Three distinct time metrics:**
 
-| Chỉ số | Nó trả lời | Điều không thể suy ra |
+| Metric | What It Answers | What It Does Not Imply |
 | --- | --- | --- |
-| Wall-clock/elapsed | Người dùng chờ bao lâu từ start tới finish | Không chỉ riêng thời gian CPU |
-| Thread CPU time | Một thread dùng bao nhiêu thời gian CPU | Không bao quát worker threads khác |
-| Process CPU time | Tất cả thread của process tiêu tốn bao nhiêu CPU | Không phải tổng thời gian chờ của người dùng |
+| Wall-clock / elapsed | How long the user waited from start to finish | Not solely CPU time |
+| Thread CPU time | CPU time consumed by one thread | Excludes other worker threads |
+| Process CPU time | Total CPU time across all process threads | Not user-perceived wait time |
 
-Trong chương trình đa luồng, process CPU time có thể **lớn hơn** wall-clock vì nhiều core làm việc cùng lúc. Một thread đang chờ I/O có wall time tăng nhưng CPU time có thể thấp. `ThreadMXBean` có thể cung cấp CPU time **nếu JVM hỗ trợ và đã bật**, nhưng không mặc nhiên đại diện cho toàn process; để profile chuẩn cần công cụ phù hợp.
+In multithreaded runs, process CPU time can **exceed** wall-clock time because multiple cores execute simultaneously. A thread blocked on I/O gains wall time without gaining CPU time. `ThreadMXBean` can report CPU time **when supported and enabled by the JVM**, though it does not automatically cover the entire process; use proper profilers for deep analysis.
 
-## 5. JIT, warm-up, tiered compilation và dead-code elimination
+## 5. JIT, Warm-Up, Tiered Compilation, and Dead-Code Elimination
 
-Java code thường không có chi phí ổn định ngay từ vòng chạy đầu. Khi JVM hoạt động, JIT có thể:
-- Biên dịch bytecode nóng thành mã máy;
-- Inline method;
-- Tối ưu vòng lặp và range checks;
-- Chuyên biệt theo profile của các nhánh đã thấy;
-- Thay đổi garbage collection/caches khi allocation tăng.
+Java code rarely runs at steady speed on its first execution. As the JVM runs, JIT compilers may:
+- Compile hot bytecode to native machine code;
+- Inline methods;
+- Optimize loops and hoist bounds checks;
+- Specialize for observed branch profiles;
+- Trigger GC/cache shifts as allocations grow.
 
-Vì vậy đo một lần từ lúc process mới khởi động và kết luận chắc chắn thuật toán A “nhanh gấp 3” thường không đáng tin.
+Measuring once from cold startup and declaring A "3× faster" is rarely reliable.
 
-**Warm-up** chạy công việc trước các trial đo để tạo profile và giảm ảnh hưởng biên dịch JIT. Warm-up không bảo đảm mọi tầng JIT đã ổn định; so sánh nghiêm túc nên dùng nhiều **JVM forks** độc lập, nhiều iterations và kiểm tra độ biến thiên.
+**Warm-up** runs the workload before timed trials to establish JIT profiles and reduce compilation noise. Warm-up does not guarantee every JIT tier has stabilized; rigorous comparisons use multiple independent **JVM forks**, many iterations, and variance reporting.
 
-### 5.1. Nguy cơ bị tối ưu bỏ công việc
+### 5.1. Risk of Dead-Code Elimination
 
-Benchmark sai:
+Flawed benchmark:
 
 ~~~java
 long t = System.nanoTime();
 for (int i = 0; i < 100000; i++) {
-    somePureComputation(i); // ket qua bi bo qua
+    somePureComputation(i); // result discarded
 }
 long elapsed = System.nanoTime() - t;
 ~~~
 
-Nếu kết quả không được quan sát, JVM có thể loại bỏ hoặc tái cấu trúc đáng kể phép tính. Tốc độ đo được có thể là tốc độ của **vòng lặp đã bị tối ưu**, không phải thuật toán định đo.
+If results are never observed, the JVM can eliminate or drastically simplify the computation, measuring an **optimized-away loop** instead of the algorithm.
 
-Trong demo, kết quả query được **cộng thành checksum**, kiểm tra với oracle và đưa vào một field **`volatile` sink** để làm kết quả có thể quan sát. Điều này giảm nguy cơ dead-code elimination, nhưng vẫn **không đảm bảo** một benchmark vi mô không bị các tối ưu khác tác động. Đối với phép đo nanosecond nghiêm túc, **JMH** thích hợp hơn một vòng `nanoTime()` tự viết, vì nó xử lý warm-up, forks, benchmark state và cách tiêu thụ kết quả chuyên biệt.
+In the demo, query results feed a **checksum**, get verified against an oracle, and write to a **`volatile` sink** so results stay observable. This lowers dead-code elimination risk, yet still **does not guarantee** microbenchmarks are immune to all compiler optimizations. For serious nanosecond-level microbenchmarks, **JMH** is far preferable to hand-rolled `nanoTime()` loops because it manages warm-up, forks, benchmark state, and blackholes properly.
 
-### 5.2. Gọi nhiều lần trong một sample
+### 5.2. Batching Multiple Repetitions per Sample
 
-Nếu một query chỉ tốn rất ít nanosecond, chi phí gọi đồng hồ có thể cùng bậc hoặc lớn hơn công việc cần đo. Hãy đo **một batch đủ lớn**:
+When a single query takes only nanoseconds, timer invocation overhead can rival or exceed the work itself. Time a **sufficiently large batch**:
 
 ~~~text
 start = nanoTime()
@@ -212,57 +212,57 @@ elapsed = nanoTime() - start
 average_approx = elapsed / (R * Q)
 ~~~
 
-Giá trị `average_approx` là **trung bình trong batch**, không phải phân vị latency từng request, và không phản ánh queue/lock/GC của production nếu các yếu tố đó chưa được mô phỏng.
+`average_approx` is a **batch mean**, not per-request latency percentiles, nor does it capture production queueing, locks, or GC unless modeled.
 
-Một batch vẫn có cache/JIT effects; cần chọn workload đủ thực, số samples đủ, và tránh in ra console **bên trong** vùng đo. I/O console thường đắt và khó dự đoán hơn phép tính nhỏ.
+Batches still exhibit cache/JIT effects; choose realistic workloads, gather enough samples, and never print to console **inside** timed regions. Console I/O is far costlier and noisier than small computations.
 
-## 6. Chạy nhiều trial, dùng median và phân vị đúng nghĩa
+## 6. Running Multiple Trials, Medians, and Honest Percentiles
 
-Một quy trình đơn giản:
-1. Chuẩn bị bộ input/query cố định, có seed rõ.
-2. Kiểm correctness trước khi benchmark.
-3. Warm-up cả A và B.
-4. Đo nhiều trial độc lập; **đổi thứ tự A/B** để hạn chế bias vì thermal/caches/JIT.
-5. Ghi raw samples, median/p50, min và một phân vị cao phù hợp.
-6. Nếu muốn kết luận thống kê, tăng số lần chạy và dùng confidence intervals/thử nghiệm nhiều JVM forks.
+A straightforward protocol:
+1. Build fixed, seeded inputs and queries.
+2. Verify correctness before timing.
+3. Warm up both A and B.
+4. Measure multiple independent trials; **alternate A/B order** to reduce thermal/cache/JIT ordering bias.
+5. Report raw samples, median/p50, min, and an appropriate high percentile.
+6. For statistical claims, increase sample counts and use confidence intervals or multiple JVM forks.
 
-**Median/p50** là mẫu giữa sau khi sort thời gian đo, ít nhạy với outlier hơn mean. **p95** là giá trị tại một thứ hạng theo định nghĩa phân vị mà ta chọn; với **chỉ 7 samples**, nearest-rank p95 thực chất gần như **max** và không nên coi đó là ước lượng ổn định cho p95 production.
+**Median/p50** is the middle sorted sample, more resistant to outliers than the mean. **p95** depends on sample count and percentile definition; with **only 7 samples**, nearest-rank p95 is essentially **the max** and must never be mistaken for a stable production p95 estimate.
 
-**Đọc số liệu có ngữ cảnh:** nếu median A=8 ms, B=7,9 ms nhưng độ dao động mỗi bên ±2 ms, không được diễn giải bằng lời chắc chắn “B nhanh hơn”. Cần tăng cỡ mẫu, kiểm sự khác nhau về dataset, GC/JIT và đặt cận ý nghĩa thực tế.
+**Interpret numbers in context:** if A's median is 8 ms and B's is 7.9 ms with ±2 ms variance, never claim "B is faster." Increase sample size, inspect datasets and GC/JIT behavior, and set practical significance thresholds.
 
-### 6.1. Những yếu tố làm trial khó tái hiện
+### 6.1. Factors Hurting Trial Reproducibility
 
-| Yếu tố | Ảnh hưởng | Cách kiểm soát hoặc công bố |
+| Factor | Impact | Control or Disclosure |
 | --- | --- | --- |
-| JIT compilation | Những trial đầu có thể chậm hơn | Warm-up, nhiều JVM forks |
-| GC | Pause, heap footprint thay đổi | Ghi collector/heap, GC logs/JFR |
-| CPU scaling/thermal | Xung nhịp biến thiên | Máy ít nhiễu, test xen kẽ |
-| OS scheduling | Thread bị preempt | Lặp trials, môi trường ổn định |
-| Data distribution | Branch/cache/độ dài đoạn khác | Seed, histogram và input cố định |
-| Order bias | Cách chạy sau hưởng cache nóng | Đảo thứ tự hoặc randomize balanced |
-| Allocations | Memory pressure/GC khác nhau | Đo allocation và retained memory riêng |
-| Dead-code elimination | Công việc biến mất | Checksum/blackhole/JMH |
-| I/O/serialization | Che chi phí thuật toán | Đo end-to-end và kernel riêng |
-| JVM flags/JDK | Optimizer/GC khác nhau | Ghi JDK, OS, flags |
-| Background load | Nhiễu CPU/disk | Công bố môi trường, test lại |
-| Worker/thread count | Throughput khác latency | Phân biệt wall/CPU, báo concurrency |
+| JIT compilation | Early trials run slower | Warm-up, multiple JVM forks |
+| GC | Pauses and heap footprint fluctuate | Log collector/heap, GC logs/JFR |
+| CPU scaling / thermal | Clock frequencies shift | Quiet host, interleaved trials |
+| OS scheduling | Threads get preempted | Repeated trials, stable environment |
+| Data distribution | Branching/caches/range lengths vary | Fixed seeds, histograms, identical inputs |
+| Order bias | Later runs inherit warm caches | Alternate or balance execution order |
+| Allocations | Memory pressure/GC differ | Measure allocation and retained heap separately |
+| Dead-code elimination | Work vanishes | Checksums / blackholes / JMH |
+| I/O / serialization | Masks algorithm cost | Measure end-to-end and kernel separately |
+| JVM flags / JDK | Optimizer and GC differ | Document JDK, OS, flags |
+| Background load | CPU/disk noise | Disclose environment, re-run |
+| Worker / thread count | Throughput diverges from latency | Separate wall vs. CPU, report concurrency |
 
-**Không “xóa” tùy tiện outlier** chỉ vì chúng khiến biểu đồ xấu. Đối với latency thật, GC pause hoặc contention có thể chính là thứ cần đo. Nếu đo microkernel và loại outlier do sự kiện ngoài phạm vi, phải định nghĩa quy tắc trước khi xem kết quả.
+**Do not arbitrarily discard outliers** just to make charts prettier. For real latency, GC pauses or contention may be the exact phenomenon under study. When filtering outliers in microkernels, define exclusion rules before viewing results.
 
-## 7. Bộ nhớ: ít nhất bốn khái niệm khác nhau
+## 7. Memory: At Least Four Distinct Concepts
 
-Một phép đo “RAM dùng bao nhiêu?” có thể đề cập bốn đại lượng rất khác:
+Asking "how much RAM does it use?" conflates four very different metrics:
 
-1. **Logical payload / kích thước dữ liệu logic:** tổng byte của các primitive elements theo cấu trúc đã khai báo. Chưa tính headers, alignment, references, allocator, JIT, metadata.
-2. **Allocated bytes:** tổng byte đã được JVM cấp phát qua toàn bộ thời gian đo; một chương trình có thể allocate hàng GB đối tượng ngắn sống nhưng retained heap cuối thấp.
-3. **Live/retained heap:** những đối tượng còn reachable/sống sau một mốc hoặc sau một lần GC; khác với tổng đã allocate.
-4. **Peak heap / process RSS:** mức bộ nhớ tối đa JVM heap hoặc bộ nhớ resident toàn process trong một khoảng; bao gồm/không bao gồm các vùng khác nhau tùy công cụ.
+1. **Logical payload:** total bytes of primitive elements in declared arrays/fields, excluding headers, alignment, references, allocator overhead, JIT, and metadata.
+2. **Allocated bytes:** cumulative bytes allocated by the JVM over the run; a program can allocate gigabytes of short-lived objects while ending with tiny retained heap.
+3. **Live/retained heap:** objects remaining reachable/alive at a checkpoint or post-GC, distinct from total cumulative allocations.
+4. **Peak heap / process RSS:** maximum JVM heap or process resident memory over an interval, covering different regions depending on tooling.
 
-Ví dụ prefix sum `long[n+1]` có **payload** `(n+1)*8` bytes, nhưng Java array thực còn **header, length, alignment** và có thể phải cấp phát thêm trong quá trình xây. Không được coi chính xác payload là “đỉnh RAM của chương trình”.
+For example, `long[n+1]` has a **payload** of `(n+1)*8` bytes, yet a Java array also carries an **object header, length field, alignment padding**, and temporary allocations during construction. Never treat element payload as "total program peak RAM."
 
-### 7.1. `Runtime.totalMemory()-freeMemory()` đo gì?
+### 7.1. What Does `Runtime.totalMemory()-freeMemory()` Measure?
 
-Trong Java:
+In Java:
 
 ~~~java
 Runtime runtime = Runtime.getRuntime();
@@ -270,109 +270,109 @@ long usedHeapEstimate =
     runtime.totalMemory() - runtime.freeMemory();
 ~~~
 
-Đây là một **ước lượng snapshot của heap đang sử dụng** theo báo cáo JVM. Nó **không** phải:
-- Số byte object một đoạn code vừa allocate;
-- **Đỉnh heap** trong suốt một thao tác;
-- Native/off-heap memory của direct buffers;
-- Thread stacks, JIT code cache hay toàn bộ process RSS;
-- Bảo đảm chính xác byte retained sau một lần build;
-- Thước đo ổn định khi GC diễn ra giữa hai lần gọi.
+This is an **instantaneous JVM-reported used-heap estimate**. It is **not**:
+- Exact bytes allocated by a recent code block;
+- **Peak heap** during an operation;
+- Native/off-heap memory such as direct buffers;
+- Thread stacks, JIT code cache, or total process RSS;
+- Exact retained bytes guaranteed after building a structure;
+- Stable if GC runs between two snapshots.
 
-Chênh lệch `usedHeapAfter−usedHeapBefore` **có thể âm** nếu GC thu gom đối tượng giữa hai snapshot. Không nên kết luận “thuật toán trả lại RAM” từ một delta âm. Không dùng `System.gc()` như một lệnh “bắt buộc dọn sạch và đo chính xác”: đó chỉ là lời đề nghị tới JVM và có thể làm thay đổi hành vi benchmark.
+The difference `usedHeapAfter−usedHeapBefore` **can be negative** if GC collects objects between snapshots. Never claim an algorithm "freed negative memory" from a negative delta. Avoid calling `System.gc()` to "clean up and measure precisely": it is only a hint to the JVM and perturbs benchmark behavior.
 
-**Công cụ đúng mục tiêu:** Memory profiler/heap dump khi cần retained objects; JFR để quan sát allocation/GC và sự kiện runtime; JMH GC profiler khi đo microbenchmark allocations; Native Memory Tracking và công cụ OS để phân tích vùng ngoài heap hoặc process footprint (nếu môi trường hỗ trợ). Phải hiểu phạm vi số đo mỗi công cụ.
+**Right tools for the job:** memory profilers / heap dumps for retained objects; JFR for allocation/GC/runtime events; JMH GC profiler for microbenchmark allocation rates; Native Memory Tracking and OS tools for off-heap or process-level footprints (where supported). Know what each tool actually measures.
 
-### 7.2. Ví dụ payload chính xác nhưng không phải footprint
+### 7.2. Exact Payload Is Not Full Footprint
 
-Chương trình cuối bài dùng:
-- `int[20000] data`: \(20.000\times4=80.000\) payload bytes.
-- `int[10000] left`: \(10.000\times4=40.000\) bytes.
-- `int[10000] right`: thêm 40.000 bytes.
-- `long[20001] prefix`: \(20.001\times8=160.008\) bytes.
+The program at the end allocates:
+- `int[20000] data`: \(20,000\times4=80,000\) payload bytes.
+- `int[10000] left`: \(10,000\times4=40,000\) bytes.
+- `int[10000] right`: another 40,000 bytes.
+- `long[20001] prefix`: \(20,001\times8=160,008\) bytes.
 
-Tổng **primitive-array payload**:
+Total **primitive-array payload**:
 
 \[
-80.000+40.000+40.000+160.008
-=\boxed{320.008\ \text{bytes}}.
+80{,}000+40{,}000+40{,}000+160{,}008
+=\boxed{320{,}008\ \text{bytes}}.
 \]
 
-Đây là **lower bound theo element payload** cho bốn mảng này, **không** phải tổng RAM của tiến trình và không phải peak heap. `Workload` object, headers/alignment và mã runtime chưa được tính.
+This is a **lower bound on element payload** for those four arrays, **not** total process RAM or peak heap. The `Workload` wrapper, array headers/alignment, and runtime memory are excluded.
 
-### 7.3. Tiền xử lý có thể cần đỉnh bộ nhớ lớn hơn đầu ra
+### 7.3. Preprocessing Can Peak Higher Than Final Output
 
-Ví dụ sort out-of-place tạo một array mới; build adjacency từ edge list có thể tạm giữ cả edge list và adjacency; build trie/index có thể tạo nhiều node rồi bỏ các bản trung gian. Dù kết quả cuối nhỏ, trong giai đoạn build có thể cả input, copy, temporary buffers, hash table và index tồn tại đồng thời.
+For example, out-of-place sorting allocates a second array; building adjacency lists from edge lists temporarily holds both; building a trie or index allocates temporary structures. Even if the final structure is compact, during construction the input, copies, temporary buffers, hash tables, and index may all coexist.
 
-Nếu hệ thống có giới hạn RAM, cần đo **peak trong toàn pipeline**, không chỉ “đầu chương trình” và “cuối chương trình”. Đặt `-Xmx` là một giới hạn **Java heap**, không phải giới hạn RSS tổng tiến trình.
+Under tight RAM limits, measure **peak memory across the entire pipeline**, not just start and end. Remember `-Xmx` caps **Java heap**, not total process RSS.
 
-## 8. Độ phức tạp không phải con số benchmark
+## 8. Complexity Is Not a Benchmark Number
 
-Big-O mô tả tốc độ tăng tiệm cận theo kích thước input; nó **không** dự đoán trực tiếp một con số nanosecond. Hai thuật toán O(n) có thể khác hằng số hàng chục lần vì locality, allocation, branch prediction hoặc vectorization. Một thuật toán O(n log n) có thể thắng O(n²) ở n đủ lớn nhưng thua ở n rất nhỏ.
+Big-O describes asymptotic scaling with input size; it **does not** predict exact nanoseconds. Two O(n) algorithms can differ by an order of magnitude due to cache locality, allocations, branch prediction, or vectorization. An O(n log n) method beats O(n²) at large n while losing at tiny n.
 
-**Khi trình bày kết quả, nên có hai bảng riêng:**
+**Present two separate tables:**
 
-| Phần lý thuyết | Quét trực tiếp | Prefix sum |
+| Theoretical Model | Direct Scan | Prefix Sums |
 | --- | --- | --- |
-| Chuẩn bị mảng/truy vấn | O(n+q) trong demo | O(n+q) giống nhau |
-| Xây cấu trúc bổ sung | Không có | O(n) |
-| Một query `[l,r)` | O(r−l) | O(1) |
-| q query | O(tổng độ dài các đoạn) | O(q) sau khi build |
-| Bộ nhớ bổ sung cho cấu trúc | O(1) | O(n) |
-| Khi data update | Đọc trực tiếp data mới | Phải rebuild hoặc dùng cấu trúc động khác |
+| Array/query prep | O(n+q) in demo | O(n+q) identical |
+| Extra structure build | None | O(n) |
+| Single query `[l,r)` | O(r−l) | O(1) |
+| q queries | O(sum of range lengths) | O(q) after build |
+| Extra space for index | O(1) | O(n) |
+| When data updates | Reads new data directly | Must rebuild or switch to dynamic tree |
 
-Bảng runtime đo thực cần ghi **machine/JDK**, `N`, `Q`, phân phối độ dài query, `warmup`, `trials`, số repetitions, phạm vi từng metric, kết quả ở đơn vị rõ. Không chép lại cột complexity rồi gọi đó là đo thực.
+The empirical runtime table must list **machine/JDK**, `N`, `Q`, query-length distribution, `warmup`, `trials`, repetitions, metric scope, and results with units. Never copy the complexity column and call it a benchmark.
 
-### 8.1. Không so hai bài toán khác nhau
+### 8.1. Do Not Compare Two Different Problems
 
-Nếu A đếm cả parse input còn B nhận sẵn mảng đã xử lý, kết luận “B nhanh hơn A” không công bằng. Nếu A tính đúng cho mọi input còn B giả định input sorted/unique nhưng không validate, cũng không cùng contract.
+If A includes input parsing while B starts with pre-parsed arrays, concluding "B is faster than A" is unfair. If A handles arbitrary inputs while B assumes sorted/unique inputs without validating, their contracts differ too.
 
-Benchmark nên dùng **cùng tập queries, cùng expected answers**, kiểm bằng oracle trước khi đo. Đối với randomness, **cố định seed** cho khả năng tái hiện, đồng thời dùng **nhiều seed/phân phối** khi muốn đánh giá khái quát.
+Benchmarks must use **the same query batch and expected answers**, verified by oracle beforehand. For randomness, **fix seeds** for reproducibility, and test **multiple seeds/distributions** when generalizing.
 
-## 9. Đo query-only và end-to-end trong cùng chương trình
+## 9. Measuring Query-Only and End-to-End Together
 
-Ta sẽ đo hai pipeline cho **mảng bất biến trong cả batch**:
-- **Scan-only**: tạo data/query, không build index, trực tiếp quét.
-- **Prefix-based**: tạo đúng data/query đó, build prefix, trả cùng queries.
+We measure two pipelines on **an array immutable across the batch**:
+- **Scan-only**: generate data/queries, build no index, scan directly.
+- **Prefix-based**: generate the exact same data/queries, build prefix sums, answer the same queries.
 
-Chương trình dùng `n=20000`, `q=10000`, độ dài đoạn tối đa 512. Data tại i bằng `(i*17+3)%101−50`, và hai endpoint mỗi query sinh bởi một LCG 32-bit có seed **2026**. Tập query giống hệt ở tất cả trial, nên không có tình huống phương án này nhận range dài hơn phương án kia.
+The program sets `n=20000`, `q=10000`, maximum range length 512. `data[i] = (i*17+3)%101−50`, and each query's endpoints come from a 32-bit LCG with seed **2026**. The exact same query batch runs in every trial so neither method sees longer ranges.
 
-**Dữ kiện toán học của workload:**
+**Mathematical invariants of the workload:**
 
-| Đại lượng | Giá trị kiểm độc lập |
+| Quantity | Independently Verified Value |
 | --- | ---: |
-| n | 20.000 |
-| q | 10.000 |
+| n | 20,000 |
+| q | 10,000 |
 | maxLen | 512 |
-| Tổng giá trị trong data | −77 |
-| Tổng số phần tử được quét trên tất cả query | 2.538.192 |
-| Độ dài đoạn trung bình | 253,8192 |
-| Checksum có trọng số mỗi query | 36.641.646 |
-| Payload 4 mảng primitive | 320.008 byte |
+| Sum of all values in `data` | −77 |
+| Total elements scanned across all queries | 2,538,192 |
+| Average range length | 253.8192 |
+| Weighted checksum across queries | 36,641,646 |
+| Payload of 4 primitive arrays | 320,008 bytes |
 
-**Checksum** tính:
+**Checksum** computes:
 
 \[
 H=\sum_{j=0}^{q-1}(j+1)\,
 \operatorname{rangeSum}(l_j,r_j).
 \]
 
-Dùng trọng số `(j+1)` làm kết quả nhạy hơn với thứ tự query so với tổng đơn giản. Nó **không** phải hash mật mã; hai chương trình còn kiểm **từng query**, không chỉ checksum, để tránh kết luận nhầm vì va chạm checksum.
+Weight `(j+1)` makes the checksum sensitive to query ordering compared to a plain sum. It is **not** a cryptographic hash; the program also verifies **every single query**, avoiding false confidence from checksum collisions.
 
-### 9.1. Các pha đo cụ thể
+### 9.1. Specific Measurement Phases
 
-- `prep_once_ns`: thời gian sinh mảng data và hai mảng endpoint **một lần**.
-- `prefix_build_once_ns`: thời gian xây prefix **một lần**, không bao gồm prep.
-- `query_only`: đo trên workload và prefix **đã tạo**, warm-up rồi chạy nhiều lần, báo median/p95.
-- `full_pipeline_scan`: **mỗi trial** tạo workload mới rồi trả q query bằng quét.
-- `full_pipeline_prefix`: **mỗi trial** tạo workload mới, build prefix rồi trả q query bằng index.
+- `prep_once_ns`: time to generate `data` and both endpoint arrays **once**.
+- `prefix_build_once_ns`: time to build prefix sums **once**, excluding prep.
+- `query_only`: timed on the **already-built** workload and prefix, warmed up and repeated, reporting median/p95.
+- `full_pipeline_scan`: **each trial** generates a fresh workload and runs all q queries via scan.
+- `full_pipeline_prefix`: **each trial** generates a fresh workload, builds prefix sums, and runs all q queries via index.
 
-Trong end-to-end demo, ta chưa có file I/O hoặc serialization output, nên **end-to-end ở đây nghĩa là toàn pipeline tính toán từ generator tới checksum**, không phải end-to-end của hệ thống đọc file và gửi network thật. Scope này được công bố rõ để không gây hiểu nhầm.
+In this end-to-end demo, there is no file I/O or output serialization, so **end-to-end here means the full compute pipeline from generator through checksum**, not real disk/network I/O. Declaring this scope prevents misinterpretation.
 
-`query_only` có ý nghĩa khi index có thể được tái sử dụng. `full_pipeline_*` cho biết trade-off khi phải tự tạo dữ liệu và index từ đầu mỗi lần. **Không cộng các median của từng pha để suy ra median total**; dùng phép đo full pipeline riêng.
+`query_only` applies when an index is reused. `full_pipeline_*` captures trade-offs when data and index must be built from scratch each time. **Never add separate phase medians to infer a total median**; measure the full pipeline directly.
 
-### 9.2. Mã Java 17 hoàn chỉnh
+### 9.2. Complete Java 17 Code
 
-Lưu toàn bộ code dưới đây trong **BenchmarkPreparationDemo.java**. Mọi stdout đều là giá trị xác định từ workload và phép kiểm; các **con số thời gian/heap đo thực xuất ra stderr** vì không thể biết trước.
+Save the full code below as **BenchmarkPreparationDemo.java**. Everything printed to stdout consists of deterministic workload properties and verification checks; **actual observed timings and heap snapshots print to stderr** since they vary across machines.
 
 ~~~java
 import java.util.Arrays;
@@ -386,7 +386,7 @@ public class BenchmarkPreparationDemo {
     static final int TRIALS = 7;
     static final int REPEATS = 8;
 
-    // Lam ket qua benchmark co the quan sat tu ben ngoai.
+    // Keeps benchmark results externally observable.
     static volatile long blackhole;
 
     static final class Workload {
@@ -409,7 +409,7 @@ public class BenchmarkPreparationDemo {
         for (int i = 0; i < N; i++)
             data[i] = (i * 17 + 3) % 101 - 50;
 
-        // LCG voi arithmetic modulo 2^32 (mask explicit).
+        // LCG with explicit modulo 2^32 masking.
         long state = 2026L;
         for (int i = 0; i < Q; i++) {
             state = (state * 1_664_525L
@@ -505,7 +505,7 @@ public class BenchmarkPreparationDemo {
         return rt.totalMemory() - rt.freeMemory();
     }
 
-    // Nearest-rank p95; voi 7 trial no gan nhu max.
+    // Nearest-rank p95; with 7 trials this is nearly max.
     static long percentile95(long[] values) {
         long[] copy = values.clone();
         Arrays.sort(copy);
@@ -536,7 +536,7 @@ public class BenchmarkPreparationDemo {
         return elapsed;
     }
 
-    // Moi full pipeline sinh workload moi, cung seed/cung data.
+    // Each full pipeline trial generates a fresh workload with the same seed/data.
     static long fullPipelineTrial(
             boolean indexed, long expected) {
         long start = System.nanoTime();
@@ -633,7 +633,7 @@ public class BenchmarkPreparationDemo {
         System.out.println(
             "primitivePayloadBytes=" + payloadBytes);
 
-        // D. WARM-UP: ca query-only va end-to-end.
+        // D. WARM-UP: both query-only and end-to-end.
         for (int i = 0; i < WARMUPS; i++) {
             if (scanAll(w) != scan
                 || prefixAll(w, pref) != indexed)
@@ -642,7 +642,7 @@ public class BenchmarkPreparationDemo {
             fullPipelineTrial(true, scan);
         }
 
-        // E. QUERY-ONLY: data + prefix da duoc tao.
+        // E. QUERY-ONLY: data + prefix already created.
         long[] scanQueryNs = new long[TRIALS];
         long[] prefixQueryNs = new long[TRIALS];
 
@@ -651,7 +651,7 @@ public class BenchmarkPreparationDemo {
         long[] prefixFullNs = new long[TRIALS];
 
         for (int trial = 0; trial < TRIALS; trial++) {
-            // Dao thu tu de giam bias vi cache/nhiet/JIT.
+            // Alternate order to reduce cache/thermal/JIT bias.
             if (trial % 2 == 0) {
                 scanQueryNs[trial] =
                     queryTrial(w, pref, false, scan);
@@ -680,7 +680,7 @@ public class BenchmarkPreparationDemo {
             "variableMeasurements=stderr");
         System.out.println("verification=PASS");
 
-        // So do qua thuc te KHONG co stdout co dinh.
+        // Actual measurements have NO fixed stdout.
         System.err.printf(Locale.ROOT,
             "observed_ns_once prep=%d prefixBuild=%d%n",
             prepNs, buildNs);
@@ -705,24 +705,24 @@ public class BenchmarkPreparationDemo {
 }
 ~~~
 
-### 9.3. Biên dịch và chạy
+### 9.3. Compile and Run
 
 ~~~bash
 javac BenchmarkPreparationDemo.java
 java BenchmarkPreparationDemo
 ~~~
 
-Có thể chạy với giới hạn heap Java cố định nếu muốn nghiên cứu ảnh hưởng kích cỡ heap:
+You can run with a fixed Java heap limit to study heap-size effects:
 
 ~~~bash
 java -Xms256m -Xmx256m BenchmarkPreparationDemo
 ~~~
 
-Nhưng phải công bố các JVM flags đã dùng, không thay đổi giữa hai thuật toán mà vẫn gọi là phép so công bằng. `-Xmx256m` là giới hạn Java heap, **không** đồng nghĩa tổng bộ nhớ process chỉ tối đa 256 MB.
+Always disclose all JVM flags used, and never change flags between two competing algorithms while claiming a fair comparison. `-Xmx256m` bounds the Java heap, **not** total process memory at 256 MB.
 
-### 9.4. Stdout chính xác theo dữ liệu và oracle
+### 9.4. Exact Stdout Derived from Workload and Oracle
 
-**Stdout** của Java demo được thiết kế là các giá trị xác định:
+**Stdout** of the Java demo consists solely of deterministic values:
 
 ~~~text
 n=20000, queries=10000, maxLen=512
@@ -740,80 +740,80 @@ variableMeasurements=stderr
 verification=PASS
 ~~~
 
-**Stderr** có bốn dòng nhóm số đo `observed_ns_once`, `observed_query_ns`, `observed_full_ns`, `observed_heap_used_bytes`. Các giá trị thay đổi theo JDK/CPU/GC/hệ điều hành, nên không có một con số mẫu nào có thể được coi là **stdout đo thời gian chuẩn**. Khi mở terminal, stdout và stderr có thể xen kẽ tùy buffering; đây không phải đổi thứ tự của các phép tính.
+**Stderr** prints four lines labeled `observed_ns_once`, `observed_query_ns`, `observed_full_ns`, and `observed_heap_used_bytes`. Because those depend on JDK/CPU/GC/OS, no sample numbers can be treated as **canonical timing stdout**. On a terminal, stdout and stderr can interleave depending on buffering; that does not change computation order.
 
-### 9.5. Vì sao ví dụ này kiểm chứng được mà không bịa số đo?
+### 9.5. Why Is This Example Verifiable Without Fabricating Timings?
 
-- Data do công thức xác định sinh ra; queries dùng seed LCG và mask modulo 2³² rõ ràng.
-- Mỗi truy vấn được tính bằng **quét thật trên array** và bằng **hiệu hai số prefix**, sau đó so **từng kết quả**.
-- Tổng 10.000 query quét đúng 2.538.192 phần tử; giá trị input sum là −77.
-- Checksum có trọng số của hai thuật toán đều là 36.641.646; đây là số học **xác định**, không phụ thuộc tốc độ máy.
-- Các mảng input được clone để so lại bằng `Arrays.equals`, đảm bảo hai thuật toán không vô tình sửa workload.
-- `edgeCases()` kiểm mảng rỗng, một phần tử, toàn âm, dữ liệu hỗn hợp, đoạn rỗng và hai đoạn invalid.
-- Query-only chạy trên **cùng data và prefix đã build**. Full pipeline tạo lại dataset xác định cho mỗi trial; không để một thuật toán dùng input đã bị phương án khác biến đổi.
-- Các phép đo ghi ra stderr đều có nhãn **observed**, không được dùng để khẳng định thời gian tuyệt đối ở máy người khác.
+- `data` comes from a deterministic formula; queries use a fixed-seed LCG with explicit modulo 2³² masking.
+- Every query runs both via **actual array scanning** and **prefix subtraction**, checking **every individual result**.
+- Across 10,000 queries, exactly 2,538,192 elements are scanned; input sum is −77.
+- Both algorithms produce weighted checksum 36,641,646; this is **deterministic arithmetic**, independent of machine speed.
+- Input arrays are cloned and checked with `Arrays.equals` afterward to confirm neither algorithm mutated the workload.
+- `edgeCases()` checks empty, singleton, all-negative, mixed arrays, empty ranges, and two invalid ranges.
+- Query-only executes on **the exact same prebuilt data and prefix**. Full-pipeline regenerates the deterministic dataset for every trial so neither algorithm receives data altered by the other.
+- Measurements sent to stderr are explicitly marked **observed**, never used to claim absolute timings on another machine.
 
-Trong lúc biên soạn, công thức và mọi query đã được đối chiếu bằng một mô hình JavaScript độc lập; mã Java 17 được rà soát tĩnh. Không tuyên bố đã biên dịch/chạy Java bằng `javac` trên máy người dùng.
+During authoring, the formulas and all queries were verified against an independent JavaScript model, and the Java 17 source was statically audited. No claim is made of executing `javac` on the user's machine.
 
-## 10. Tại sao chỉ đo phần query có thể làm đổi kết luận?
+## 10. Why Measuring Only Queries Can Reverse Conclusions
 
-Giả sử thời gian đo trên một môi trường giả định:
+Suppose hypothetical timings in one environment were:
 
-| Hạng mục | Quét trực tiếp | Prefix |
+| Phase | Direct Scan | Prefix Sums |
 | --- | ---: | ---: |
-| Chuẩn bị chung | 5 ms | 5 ms |
-| Build cấu trúc | 0 ms | 8 ms |
-| 1.000 query | 4 ms | 0,2 ms |
-| End-to-end không output | 9 ms | 13,2 ms |
-| 100.000 query, nếu phân phối không đổi | khoảng 400 ms | khoảng 20 ms + 8 ms build |
+| Shared preparation | 5 ms | 5 ms |
+| Structure build | 0 ms | 8 ms |
+| 1,000 queries | 4 ms | 0.2 ms |
+| End-to-end excluding output | 9 ms | 13.2 ms |
+| 100,000 queries, same distribution | ~400 ms | ~20 ms + 8 ms build |
 
-**Đây là con số minh họa được giả định**, không phải kết quả đo từ Java demo. Nó chỉ cho thấy:
-- Với ít query, thời gian build prefix có thể **lớn hơn** phần query tiết kiệm được.
-- Với nhiều query trên **cùng input snapshot**, chi phí build được **amortized** qua nhiều query.
-- Nếu mỗi request xây index lại, advantage query-only dễ bị hiểu sai.
-- Nếu input cập nhật nhiều lần, cần tính lại chi phí bảo trì index.
+**These are illustrative hypothetical figures**, not observed measurements from the Java demo. They demonstrate:
+- With few queries, prefix build time can **exceed** total query savings.
+- With many queries against **one input snapshot**, build cost is **amortized** across those queries.
+- Rebuilding the index per request distorts query-only advantages.
+- Frequent input updates require factoring in index maintenance cost.
 
-Đối với ứng dụng thực, cần đo cả **latency một request**, **throughput nhiều request**, và **batch build + query** theo tỷ lệ cập nhật thực; không chỉ dựa một trục Q.
+Real applications need measurements of **single-request latency**, **multi-request throughput**, and **batch build + query** matching real update ratios rather than looking only at axis Q.
 
-### 10.1. Amortized cost theo vòng đời dữ liệu
+### 10.1. Amortized Cost Over Data Lifetime
 
-Nếu một index mất B để build, được tái sử dụng cho q query, thì chi phí build bình quân trên một query là B/q. Tổng chi phí bình quân:
+If building an index takes B and serves q queries before invalidation, average build cost per query is B/q. Average total cost per query:
 
 \[
 \frac{B+qf}{q}=\frac{B}{q}+f.
 \]
 
-Đây là **amortized time** theo giả thiết đã build một lần rồi dùng lại. Nếu input thay đổi làm phải build lại sau mỗi m query, chi phí build bình quân thực gần B/m thay vì B/q. Đừng lấy q là tổng query của cả ứng dụng nếu index không tồn tại qua toàn bộ chúng.
+This is **amortized time** under the assumption of building once and reusing across q queries. If data changes every m queries requiring a rebuild, real build cost per query is closer to B/m than B/q. Never divide by total system-wide queries q if the index does not survive across all of them.
 
-Với bài toán thực hiện **một lần duy nhất**, đo end-to-end gần với người dùng hơn. Với hệ thống có cache/index dùng lại hàng triệu lần, query-only và throughput query quan trọng hơn, nhưng chi phí build lúc startup hoặc sau update vẫn cần báo riêng.
+For **one-shot** tasks, end-to-end reflects user experience. For services holding persistent caches/indices across millions of requests, query-only latency and throughput dominate, while startup or rebuild costs still require separate reporting.
 
-## 11. Đo bộ nhớ trước, trong và sau preprocessing
+## 11. Measuring Memory Before, During, and After Preprocessing
 
-Khi xây cấu trúc, có thể tạo tạm nhiều array/map/node hơn lượng còn lại khi kết thúc. Một phép đo đầu-cuối có thể không quan sát được **peak** trong giữa.
+Building structures often creates temporary arrays, maps, or nodes exceeding final retained size. An end-to-end snapshot can miss **the intermediate peak**.
 
-**Các chỉ tiêu nên tách riêng:**
-- **Input retained:** memory của dữ liệu đầu vào phải giữ lâu.
-- **Index retained:** memory cấu trúc phụ sau build, ví dụ `long[n+1]`.
-- **Temporary allocation:** tổng cấp phát để tạo index, có thể rất lớn.
-- **Peak live set:** lượng object cần sống cùng lúc, quan trọng khi giới hạn heap.
-- **Peak RSS:** resident memory toàn process, gồm vùng ngoài Java heap.
-- **Allocation rate:** byte/s hoặc byte/operation, dự báo áp lực GC.
+**Separate these metrics:**
+- **Input retained:** long-lived memory of input data.
+- **Index retained:** auxiliary structure memory after construction, e.g., `long[n+1]`.
+- **Temporary allocation:** cumulative allocations during construction, potentially huge.
+- **Peak live set:** simultaneously live objects, critical under tight heap caps.
+- **Peak RSS:** resident memory of the whole process, including off-heap regions.
+- **Allocation rate:** bytes/s or bytes/op, predicting GC pressure.
 
-Nếu bảng benchmark chỉ có `usedHeapAfter−usedHeapBefore`, chưa đủ để kết luận mảng prefix thật “cấp phát đúng từng ấy byte”. Chênh lệch có thể bị GC, class loading, compilation và những allocation khác chi phối.
+A table reporting only `usedHeapAfter−usedHeapBefore` cannot prove the prefix array "allocated exactly X bytes." Deltas are distorted by GC, class loading, JIT compilation, and unrelated allocations.
 
-### 11.1. Cách dùng profiler hợp lý
+### 11.1. Using Profilers Properly
 
-- **JFR (Java Flight Recorder):** quan sát allocations, GC pauses, thread activity, hotspot theo sự kiện runtime khi cấu hình phù hợp.
-- **Heap dump / memory profiler:** tìm object còn giữ, retained sizes và đường tham chiếu.
-- **JMH GC profiler:** hữu ích cho allocation/operation trong microbenchmark; phải hiểu profiler thu thập metric nào.
-- **OS process tools:** RSS/working set/peak ở cấp tiến trình, không nhầm với heap.
-- **Native Memory Tracking khi có hỗ trợ:** xem một số phần bộ nhớ native mà JVM theo dõi, không phải mọi byte toàn hệ thống.
+- **JFR (Java Flight Recorder):** observes allocations, GC pauses, thread activity, and runtime hotspots when properly configured.
+- **Heap dumps / memory profilers:** identify retained objects, retained sizes, and reference paths.
+- **JMH GC profiler:** measures per-operation allocation in microbenchmarks; understand what each counter captures.
+- **OS process tools:** measure process-level RSS/working set/peak without confusing them with heap.
+- **Native Memory Tracking (where supported):** inspects JVM-tracked native allocations, though not every byte system-wide.
 
-Nếu mục tiêu là **giới hạn 128 MB trong online judge**, nên test toàn pipeline với input tối đa, đo đỉnh nhớ thực tế dưới memory limit và có dư địa cho runtime/JVM; không chỉ tính byte của một mảng.
+When targeting a **128 MB online-judge memory limit**, test the entire pipeline at maximum input size and measure true peak process memory leaving headroom for the JVM/runtime — never rely on element payload bytes alone.
 
-## 12. Những sai lầm làm benchmark trông “quá đẹp”
+## 12. Mistakes That Make Benchmarks Look "Too Good"
 
-### 12.1. Khởi tạo dữ liệu trong vùng đo của chỉ một thuật toán
+### 12.1. Generating Data Inside Only One Algorithm's Timed Region
 
 ~~~java
 long a = System.nanoTime();
@@ -827,66 +827,66 @@ algorithmB(dataB);
 long elapsedB = System.nanoTime() - b;
 ~~~
 
-Đây là **so hai phạm vi khác nhau**. Muốn so query-only, chuẩn bị chung trước cả A/B. Muốn so end-to-end, cả hai phải nhận input thô tương đương và chịu cùng loại chi phí chuẩn bị.
+This compares **two different scopes**. For query-only, prepare shared inputs before both A and B. For end-to-end, give both equivalent raw inputs and charge full preparation equally.
 
-### 12.2. Cho thuật toán này input đã được thuật toán kia sửa
+### 12.2. Passing Algorithm B an Input Already Mutated by Algorithm A
 
-Nếu A sort array in-place rồi B query array đã sort, B có thể được “miễn phí” preprocessing hoặc thậm chí nhận **bài toán khác**. Mỗi trial cần data snapshot tương đương, kiểm input ownership, clone/regen khi cần.
+If A sorts an array in-place and B queries that already-sorted array, B gets "free" preprocessing or solves **a different problem**. Give each trial equivalent input snapshots, checking ownership and cloning/regenerating when needed.
 
-### 12.3. Không dùng kết quả tính toán
+### 12.3. Ignoring Computed Results
 
-Nếu result bị bỏ qua, JIT có thể loại bỏ/tối giản công việc. Dùng checksum, kiểm correctness, blackhole. Đừng xem `volatile` đơn lẻ là một phép màu; vẫn cần phương pháp benchmark chuẩn.
+Discarding results allows JIT dead-code elimination or folding. Use checksums, correctness assertions, and blackholes. Never treat a single `volatile` variable as magic; follow proper benchmarking methodology.
 
-### 12.4. In/log hoặc allocate vô tình bên trong vòng đo
+### 12.4. Accidental Logging or Allocations Inside Timed Loops
 
-`System.out.println`, format string, tạo random mới, clone array hay dựng `List` trong một phương án nhưng không trong phương án kia sẽ làm phép đo chủ yếu phản ánh logging/allocation. Nếu việc đó là phần **contract người dùng** thì đưa vào end-to-end; nếu đang đo kernel, tách nó ra.
+`System.out.println`, string formatting, instantiating RNGs, cloning arrays, or allocating `List`s inside one algorithm's loop but not the other's turns the benchmark into a logging/allocation test. Include such work in end-to-end only if it belongs to **the user contract**; isolate it out of kernel measurements.
 
-### 12.5. Chỉ chạy một lần, chỉ xem thời gian nhỏ nhất
+### 12.5. Single Run or Reporting Only Minimum Time
 
-Giá trị min có thể phản ánh một trial may mắn, không đại diện cho phân phối latency. Median giúp giảm nhạy outlier nhưng không thay confidence interval. P95 với bảy samples không đáng tin cho production SLO.
+Minimum time captures one lucky run rather than latency distribution. Median resists outliers without replacing confidence intervals. p95 from 7 samples is unreliable for production SLOs.
 
-### 12.6. Đo nhầm độ phân giải đồng hồ với độ chính xác
+### 12.6. Confusing Timer Resolution with Accuracy
 
-`nanoTime` trả đơn vị ns nhưng hệ thống có timer resolution và jitter; con số `17 ns` không có nghĩa phép đo đúng ±1 ns. Hãy gom đủ phép toán trong một batch hoặc dùng JMH.
+`nanoTime` returns nanosecond units, yet timers have finite resolution and jitter; `17 ns` does not imply ±1 ns measurement accuracy. Batch enough operations or use JMH.
 
-### 12.7. Đọc `Runtime.freeMemory()` như RSS
+### 12.7. Reading `Runtime.freeMemory()` as RSS
 
-Heap đang dùng, heap committed và process RSS là các metric khác. Heap có thể giảm sau GC còn process RSS không giảm tương ứng; điều đó không phải memory leak tự động.
+Used heap, committed heap, and process RSS are distinct metrics. Used heap can shrink after GC while process RSS remains unchanged; that is not automatically a memory leak.
 
-### 12.8. Dùng `System.gc()` làm chuẩn hóa bộ nhớ
+### 12.8. Calling `System.gc()` to Normalize Memory
 
-`System.gc()` không bảo đảm đã dọn hết object ngay lập tức. Gọi GC trước từng trial có thể làm benchmark đo chính hiệu ứng GC thay vì chi phí thuật toán. Để biết allocation/retained, dùng profiler hoặc phương pháp đã chuẩn hóa.
+`System.gc()` does not guarantee immediate full collection. Triggering GC before trials can benchmark GC effects rather than algorithm cost. Use profilers or standardized measurement methodologies for allocations/retained heap.
 
-### 12.9. Kiểm bằng checksum duy nhất
+### 12.9. Validating with Checksums Alone
 
-Hai chuỗi output khác nhau có thể vô tình cho cùng tổng hoặc checksum; cần so từng query trên input nhỏ với oracle, như ví dụ Java đã làm. Với thuật toán phức tạp, nên thêm randomized differential test và property-based assertions.
+Two distinct output sequences can collide to the same checksum; check individual queries on small inputs against an oracle, as the Java demo does. For complex algorithms, add randomized differential tests and property-based checks.
 
-### 12.10. Nhầm throughput và latency
+### 12.10. Confusing Throughput and Latency
 
-Bổ sung thread có thể tăng throughput nhưng làm **tail latency** xấu vì queue/GC/lock. Một số đo tổng thời gian batch không tự mô tả P95 của request riêng. Phân biệt `operations/sec`, `latency/op`, `wall time toàn batch` và `CPU seconds`.
+Adding threads can boost throughput while degrading **tail latency** via queueing, GC, or lock contention. Total batch duration does not describe per-request p95. Distinguish `ops/sec`, `latency/op`, `batch wall time`, and `CPU seconds`.
 
-## 13. Tính công bằng khi benchmark đa luồng
+## 13. Fairness in Multithreaded Benchmarks
 
-Với nhiều worker, cần xác định:
-- **Thời điểm bắt đầu**: lúc submit toàn bộ task hay lúc mỗi worker bắt đầu thực sự?
-- **Thời điểm kết thúc**: khi submit xong, hay khi Future/CountDownLatch của **tất cả task** đã hoàn tất?
-- **Warm-up thread pool**: tạo worker có overhead startup, phải tách startup khỏi steady-state nếu đo lâu dài.
-- **Số CPU core thực dụng**: P thread không có nghĩa có P core rảnh và băng thông vô hạn.
-- **Synchronization**: khóa/queue/atomic có thể chi phối runtime.
-- **Fair scheduling**: một worker bận nền làm tail dài dù thuật toán đúng.
-- **Đường găng**: tổng CPU work cao nhưng DAG dependencies làm wall-clock không thể giảm dưới span.
+With multiple workers, specify:
+- **Start time**: when tasks are submitted, or when workers actually begin executing?
+- **End time**: when submission finishes, or when all task `Future`s / `CountDownLatch`es **complete**?
+- **Thread-pool warm-up**: spawning worker threads adds startup overhead; separate startup from steady-state measurements.
+- **Usable CPU cores**: P threads do not guarantee P idle cores or unlimited memory bandwidth.
+- **Synchronization**: locks/queues/atomics can dominate runtime.
+- **Fair scheduling**: one busy background core stretches tail latency even for sound algorithms.
+- **Critical path**: high aggregate CPU work with DAG dependencies cannot finish faster in wall time than its span.
 
-**Sai lầm điển hình:**
+**Classic bug:**
 
 ~~~java
 long start = System.nanoTime();
 for (Runnable task : tasks)
     executor.submit(task);
 long elapsed = System.nanoTime() - start;
-// elapsed chi la THOI GIAN SUBMIT, KHONG phai makespan.
+// elapsed measures ONLY SUBMISSION TIME, NOT makespan.
 ~~~
 
-Muốn wall-time toàn batch, phải chờ **tất cả Future** hoặc synchronization primitive phù hợp:
+To measure batch makespan, wait for **all `Future`s** or an explicit barrier:
 
 ~~~java
 long start = System.nanoTime();
@@ -894,265 +894,265 @@ List<Future<?>> futures = new ArrayList<>();
 for (Runnable task : tasks)
     futures.add(executor.submit(task));
 for (Future<?> f : futures)
-    f.get(); // cho moi task hoan tat (hoac nem loi)
+    f.get(); // wait for every task to finish (or throw)
 long elapsed = System.nanoTime() - start;
 ~~~
 
-Đây là **mã minh họa**, không phải một chương trình đầy đủ độc lập. Đừng quên shutdown executor phù hợp, xử lý exception và input không bị sửa đồng thời. Nếu muốn đo riêng phần kernel worker, có thể đồng bộ start bằng barrier và vẫn phải công bố phạm vi.
+This is an **illustrative snippet**, not a standalone program. Remember to shut down executors cleanly, propagate exceptions, and avoid concurrent input mutation. To isolate worker compute kernels, synchronize start with a barrier and document the exact scope.
 
-## 14. Đo thời gian khi có chuẩn bị bằng I/O
+## 14. Timing When Preparation Involves I/O
 
-Với dữ liệu đọc từ file/database/network, thời gian chuẩn bị có thể lấn át phần thuật toán:
+When reading from files, databases, or networks, preparation can dwarf algorithmic work:
 
 ~~~text
 file -> parse -> validate -> build index -> query -> serialize
  35ms    20ms      5ms         15ms      2ms      10ms
 ~~~
 
-Các số này chỉ minh họa. Nếu mục tiêu là xử lý một file duy nhất, end-to-end gồm 87 ms, không nên chỉ báo “query mất 2 ms” rồi xem đó là thời gian hoàn thành bài toán.
+These numbers are illustrative. If the goal is processing one file, end-to-end is 87 ms; never report only "query took 2 ms" as the total task time.
 
-Nhưng nếu cùng index được phục vụ hàng triệu queries sau khi build, người dùng quan tâm cả **2 ms mỗi query** và **75 ms startup chuẩn bị/build trước khi phục vụ**, tùy workload.
+Yet if the same index serves millions of queries post-build, both **2 ms per query** and **75 ms startup prep/build** matter depending on workload.
 
-**Phân biệt caching:** file có thể nằm trong OS page cache từ trial thứ hai; database có buffer pool; mạng có connection reuse; JVM có JIT/loaded classes. Cần công bố đo **cold-start** hay **warm-cache** và cách tạo điều kiện lặp lại. Không tuyên bố “đọc disk 1 ms” nếu toàn bộ file đã được OS cache sẵn.
+**Account for caching:** files may sit in OS page cache by trial two; databases have buffer pools; networks reuse connections; JVMs warm JIT and loaded classes. Disclose whether measurements are **cold-start** or **warm-cache** and how conditions were reset. Never claim "disk read took 1 ms" when the file was cached in RAM.
 
-**Tách parse và algorithm:** nếu A và B dùng chung format, có thể parse một lần rồi so kernel để nghiên cứu algorithmic difference. Nhưng báo cáo end-to-end phải cộng vào hoặc đo pipeline đầy đủ khi ứng dụng thực cần parse.
+**Separating parse and algorithm:** if A and B share an identical input format, parsing once to isolate algorithmic kernel differences is valid for kernel studies, while full end-to-end reports must include parsing whenever real applications incur it.
 
-## 15. Thiết kế báo cáo benchmark đúng
+## 15. Designing a Proper Benchmark Report
 
-Một báo cáo có thể tái hiện nên bao gồm các trường:
+A reproducible report should capture:
 
-| Hạng mục | Nội dung nên ghi |
+| Field | What to Record |
 | --- | --- |
-| Bài toán và correctness | Loại query, oracle, kết quả kiểm tính đúng |
-| Input size | n, q, số cạnh, độ dài dữ liệu, phân phối kích thước |
-| Input generation | Seed, công thức, nguồn dữ liệu, cold/warm cache |
-| Máy/JVM | CPU, RAM, OS, JDK version, flags, GC |
-| Đơn vị | ns, µs, ms, bytes, MiB, ops/s |
-| Pha đo | prep, build, query-only, end-to-end, output |
-| Warm-up/trials | Số warmups, samples, số repetitions, forks |
-| Thống kê | Raw samples, median/p50, p95 nếu đủ dữ liệu, độ biến thiên |
-| Bộ nhớ | Payload, allocation, retained heap, peak/RSS, đo bằng công cụ nào |
-| Correctness | Per-query equality, input mutation, edge cases, overflow |
-| Giới hạn | Chỗ dùng input giả, single-thread, thiếu I/O, noisy GC |
-| Kết luận | Với workload nào A/B tốt, điều kiện đổi chiều kết luận |
+| Problem & correctness | Query type, oracle, correctness verification results |
+| Input scale | n, q, edge count, data lengths, size distribution |
+| Input generation | Seed, formula, data source, cold/warm cache |
+| Machine / JVM | CPU, RAM, OS, JDK version, flags, GC |
+| Units | ns, µs, ms, bytes, MiB, ops/s |
+| Measured phases | prep, build, query-only, end-to-end, output |
+| Warm-up / trials | Warm-up iterations, samples, repetitions, forks |
+| Statistics | Raw samples, median/p50, p95 if sample size suffices, variance |
+| Memory | Payload, allocation, retained heap, peak/RSS, measurement tool |
+| Correctness | Per-query equality, input immutability, edge cases, overflow |
+| Limitations | Synthetic inputs, single-threaded, no I/O, noisy GC |
+| Conclusion | Which workloads favor A vs. B, crossover conditions |
 
-**Ví dụ diễn giải đúng:**
+**Well-grounded interpretation example:**
 
-> “Với 20.000 phần tử và 10.000 truy vấn có độ dài trung bình khoảng 254, xét mô hình query-only trên dữ liệu đã chuẩn bị, prefix sum có O(1) mỗi query trong khi quét cần duyệt tổng 2.538.192 phần tử. Thời gian thực của hai pipeline sẽ được đo tách riêng ở stderr khi chạy trên máy mục tiêu; chưa có con số tốc độ tuyệt đối nào được suy từ Big-O.”
+> "With 20,000 elements and 10,000 queries averaging length ~254, under a query-only model on prepared inputs, prefix sums run in O(1) per query whereas scanning traverses 2,538,192 total elements. Actual execution times of both pipelines are measured separately on stderr on the target host; no absolute speedup number is inferred from Big-O."
 
-**Ví dụ diễn giải thiếu cơ sở:** “Prefix sum luôn nhanh hơn quét 100 lần và chỉ dùng 160.008 byte RAM”. Số 160.008 chỉ là payload của riêng mảng prefix ở n=20.000; không tính input, endpoints hay overhead Java.
+**Unsupported interpretation example:** "Prefix sums are always 100× faster than scanning and use only 160,008 bytes of RAM." 160,008 covers only the prefix array's element payload at n=20,000, ignoring inputs, query endpoints, and JVM overhead.
 
-## 16. Chẩn đoán kết quả bất thường
+## 16. Diagnosing Anomalous Measurements
 
-**A nhanh hơn ở lần đầu, chậm hơn ở lần thứ 20.** Xem JIT/warm-up, cache, GC, thermal và test order; không vội thay code.
+**A is faster at first, slower on run 20.** Inspect JIT/warm-up, caches, GC, thermal throttling, and trial ordering before touching code.
 
-**Mỗi query chỉ mất 0 ns hoặc vài ns phi lý.** Kiểm dead-code elimination, constant folding, clock resolution, batch size và việc có thật đang tính query hay không.
+**Every query takes 0 ns or implausibly few ns.** Suspect dead-code elimination, constant folding, timer resolution, tiny batch sizes, or code not executing queries at all.
 
-**Sau build, usedHeap giảm.** Có thể GC xảy ra giữa hai snapshot. Dùng profiler để theo allocation/retained, không diễn giải delta âm là số byte index “âm”.
+**`usedHeap` drops after build.** GC likely ran between snapshots. Use a profiler for allocations/retained size instead of reading a negative delta as "negative bytes."
 
-**Index thắng query-only nhưng thua full pipeline.** Hoàn toàn có thể đúng: build tốn thời gian được trả một lần. Tính điểm hòa vốn theo q.
+**Index wins query-only yet loses full pipeline.** Entirely plausible: build cost is paid once. Compute the break-even query count q.
 
-**Một input random đạt hiệu năng tốt, input thật rất xấu.** Chi phí của thuật toán có thể phụ thuộc phân phối range lengths, số cạnh, độ phân nhánh, key collisions, độ sâu recursion hoặc dữ liệu bị lệch. Cần benchmark **nhiều shape và adversarial cases**, không chỉ uniform random.
+**Uniform random inputs look fast, real inputs are slow.** Algorithm cost may depend on range-length distributions, edge counts, branching factors, key collisions, recursion depth, or data skew. Benchmark **diverse shapes and adversarial inputs**, not just uniform random.
 
-**Tăng worker mà wall-time không giảm.** Kiểm serial fraction, critical path, memory bandwidth, contention, thread count và task granularity; tổng CPU time tăng có thể là overhead.
+**Adding workers does not reduce wall time.** Check serial fractions, critical paths, memory bandwidth, contention, thread counts, and task granularity; higher total CPU time may reflect coordination overhead.
 
-**RSS tăng mãi dù heap used ổn định.** Có thể do heap committed, native/direct buffers, thread stacks, JIT hoặc allocator. Cần công cụ OS + JVM diagnostics, không kết luận memory leak chỉ từ RSS.
+**RSS climbs steadily while used heap stays flat.** Suspect committed heap growth, native/direct buffers, thread stacks, JIT code cache, or native allocators. Use OS + JVM diagnostics rather than diagnosing a heap leak from RSS alone.
 
-**Benchmark đôi khi fail correctness.** Dừng diễn giải performance cho đến khi xác định race, mutation, overflow hoặc input mismatch; thuật toán sai không được công nhận “nhanh hơn”.
+**Benchmarks intermittently fail correctness.** Halt performance interpretation immediately until races, mutations, overflows, or input mismatches are resolved; a broken algorithm cannot be credited as "faster."
 
-## 17. Checklist trước khi công bố kết quả
+## 17. Pre-Publication Measurement Checklist
 
-1. [ ] Viết rõ **đang đo query-only hay end-to-end**, có tính build/index/copy/parse không.
-2. [ ] Xác định input size, distribution và số query/update.
-3. [ ] Hai thuật toán nhận cùng một **hợp đồng input/output**.
-4. [ ] Sinh data ngoài vùng timed kernel khi đo query-only.
-5. [ ] Tính chi phí chuẩn bị riêng; không miễn phí preprocessing cho một phương án nếu so full pipeline.
-6. [ ] Nếu dữ liệu mutable, clone/regenerate để không làm ô nhiễm phương án chạy sau.
-7. [ ] Kiểm tính đúng bằng oracle độc lập, từng query nếu kích thước cho phép.
-8. [ ] Dùng `System.nanoTime()` cho khoảng elapsed trong cùng JVM.
-9. [ ] Không suy đơn vị nanosecond thành độ chính xác tuyệt đối nanosecond.
-10. [ ] Warm-up cả hai phương án; chạy nhiều trial và cân bằng thứ tự A/B.
-11. [ ] Ghi phiên bản JDK, flags, CPU, OS, GC và mức tải nền.
-12. [ ] Dùng checksum/blackhole hoặc công cụ JMH để giảm nguy cơ bị tối ưu bỏ công việc.
-13. [ ] Tránh logging, format output hoặc allocate ngẫu nhiên trong timed kernel nếu không thuộc scope.
-14. [ ] Báo raw samples + median, phân vị cao chỉ khi có đủ sample.
-15. [ ] Phân biệt elapsed/wall, CPU time và throughput.
-16. [ ] Phân biệt payload arrays, allocation, retained heap, peak heap và RSS.
-17. [ ] Không lấy `totalMemory−freeMemory` làm số byte vừa cấp phát.
-18. [ ] Không dùng một lần `System.gc()` làm bằng chứng bộ nhớ đã sạch.
-19. [ ] Dùng profiler phù hợp nếu câu hỏi là peak memory hoặc allocation.
-20. [ ] Tính amortized build cost theo **số query dùng chung một phiên bản index**.
-21. [ ] Nếu benchmark đa luồng, chờ **tất cả** task hoàn tất trước khi lấy kết quả.
-22. [ ] Đo nhiều kích thước input để nhìn crossover, không chỉ một điểm.
-23. [ ] Thử input nhỏ, input sát giới hạn và input lệch phân phối.
-24. [ ] Viết rõ giới hạn của demo và không bịa thời gian thực khi chưa chạy trên máy đích.
+1. [ ] State clearly whether measuring **query-only or end-to-end**, and whether build/index/copy/parse are included.
+2. [ ] Specify input size, distribution, and query/update counts.
+3. [ ] Give both algorithms identical **input/output contracts**.
+4. [ ] Generate data outside the timed kernel when measuring query-only.
+5. [ ] Account for preparation separately; never make preprocessing free for one method in full-pipeline comparisons.
+6. [ ] For mutable data, clone/regenerate so earlier trials never pollute later ones.
+7. [ ] Verify correctness against an independent oracle per query where size permits.
+8. [ ] Use `System.nanoTime()` for elapsed intervals within one JVM.
+9. [ ] Never mistake nanosecond units for 1 ns absolute clock precision.
+10. [ ] Warm up both methods; run multiple trials and alternate A/B order.
+11. [ ] Record JDK version, flags, CPU, OS, GC, and background load.
+12. [ ] Use checksums/blackholes or JMH to prevent dead-code elimination.
+13. [ ] Keep logging, formatting, and stray allocations out of timed kernels unless part of scope.
+14. [ ] Report raw samples + median, and high percentiles only with enough samples.
+15. [ ] Distinguish elapsed/wall time, CPU time, and throughput.
+16. [ ] Distinguish element payload, cumulative allocations, retained heap, peak heap, and RSS.
+17. [ ] Do not treat `totalMemory−freeMemory` deltas as bytes allocated.
+18. [ ] Do not rely on `System.gc()` as proof of clean memory.
+19. [ ] Use appropriate profilers for peak memory or allocation studies.
+20. [ ] Amortize build cost only over **queries sharing one index version**.
+21. [ ] In multithreaded benchmarks, wait for **all** tasks to finish before stopping the timer.
+22. [ ] Measure multiple input sizes to observe crossover points, not just one size.
+23. [ ] Test small inputs, boundary-scale inputs, and skewed distributions.
+24. [ ] Document demo limits and never fabricate wall-clock numbers without running on the target machine.
 
-## 18. Bài tập có đáp án
+## 18. Exercises with Answers
 
-**Bài 1.** Vì sao không thể chỉ so thời gian một query của prefix sum với quét trực tiếp rồi kết luận phương pháp nào tốt nhất cho toàn bài?
+**Exercise 1.** Why can't you compare single-query runtime of prefix sums vs. direct scan and declare one universally best for the whole problem?
 
-*Đáp án:* Prefix sum tốn O(n) để build. Kết luận full pipeline phụ thuộc q, độ dài các đoạn và vòng đời index.
+*Answer:* Prefix sums incur O(n) build cost. Full-pipeline winners depend on q, query lengths, and index lifetime.
 
-**Bài 2.** Bốn pha chủ đạo trong bài là gì?
+**Exercise 2.** What are the four main phases in this lesson?
 
-*Đáp án:* Chuẩn bị data, build/preprocess, query/compute và output/end-to-end (end-to-end bao gồm các pha cần thiết).
+*Answer:* Data preparation, build/preprocess, query/compute, and output/end-to-end (end-to-end spans all required phases).
 
-**Bài 3.** `System.nanoTime()` đo được gì?
+**Exercise 3.** What does `System.nanoTime()` measure?
 
-*Đáp án:* Dùng để đo elapsed-time interval giữa hai lần gọi; không phải thời gian lịch Unix.
+**Answer:** Elapsed time intervals between two calls in the same JVM; not Unix calendar time.
 
-**Bài 4.** Nanosecond unit có đảm bảo clock chính xác đến 1 ns không?
+**Exercise 4.** Do nanosecond units guarantee 1 ns clock accuracy?
 
-*Đáp án:* Không. Cần xét timer resolution, jitter và quy mô batch.
+*Answer:** No. Account for timer resolution, jitter, and batch scale.
 
-**Bài 5.** Vì sao nên warm-up Java benchmark?
+**Exercise 5.** Why warm up Java benchmarks?
 
-*Đáp án:* Để giảm ảnh hưởng JIT/class-loading và đưa mã nóng vào trạng thái điển hình hơn.
+*Answer:** To reduce JIT/class-loading startup effects and measure steady-state compiled code.
 
-**Bài 6.** Warm-up một lần có đảm bảo JIT hoàn toàn ổn định không?
+**Exercise 6.** Does warming up once guarantee JIT stability?
 
-*Đáp án:* Không; nên dùng nhiều iterations, forks và công cụ phù hợp khi cần kết luận nghiêm túc.
+*Answer:** No; use multiple iterations, forks, and proper tooling like JMH for rigorous claims.
 
-**Bài 7.** Dead-code elimination ảnh hưởng benchmark ra sao?
+**Exercise 7.** How does dead-code elimination skew benchmarks?
 
-*Đáp án:* JVM có thể bỏ phép tính không có kết quả quan sát được; số đo không còn đại diện thuật toán.
+*Answer:** The JVM can remove computations whose results are unobserved, so timings no longer reflect the algorithm.
 
-**Bài 8.** Vì sao giữ checksum?
+**Exercise 8.** Why keep a checksum?
 
-*Đáp án:* Để kiểm correctness và buộc output có thể quan sát, giảm nguy cơ loại bỏ toàn bộ tính toán.
+*Answer:** To check correctness and force outputs to stay observable, preventing dead-code elimination.
 
-**Bài 9.** Checksum bằng nhau đã đủ chứng minh mọi query giống nhau chưa?
+**Exercise 9.** Do matching checksums prove every query matched?
 
-*Đáp án:* Không; có thể collision. Demo còn so từng query.
+*Answer:** No; collisions are possible. The demo also compares every individual query.
 
-**Bài 10.** Với mảng n=100.000 và một query dài 10, query-only cách nào ít phép cộng hơn?
+**Exercise 10.** On an array of n=100,000 and a single query of length 10, which query-only method performs fewer additions?
 
-*Đáp án:* Prefix O(1) ở query nhưng phải có prefix sẵn; nếu tính build từ đầu, quét chỉ 10 phần tử thường hợp lý hơn.
+*Answer:** Prefix query is O(1) once built, yet if building from scratch, scanning just 10 elements is far more sensible.
 
-**Bài 11.** Nếu có q query dài trung bình L, tổng phần quét có bậc gì?
+**Exercise 11.** With q queries of average length L, what is the asymptotic scan work?
 
-*Đáp án:* Khoảng O(qL), chính xác theo tổng độ dài \(\sum_j(r_j-l_j)\).
+*Answer:** Roughly O(qL), specifically the sum of lengths \(\sum_j(r_j-l_j)\).
 
-**Bài 12.** Prefix sum cần bao nhiêu thời gian để build và mỗi query?
+**Exercise 12.** How much time does prefix sums take to build and per query?
 
-*Đáp án:* O(n) build, O(1) mỗi query sau build.
+*Answer:** O(n) build, O(1) per query post-build.
 
-**Bài 13.** Prefix sum cần bao nhiêu bộ nhớ bổ sung?
+**Exercise 13.** How much auxiliary memory do prefix sums require?
 
-*Đáp án:* O(n) phần tử, thường n+1 số prefix.
+*Answer:** O(n) elements, typically n+1 prefix values.
 
-**Bài 14.** Điểm hòa vốn gần đúng khi scan/query s, prefix/query f, build B là gì?
+**Exercise 14.** Approximate break-even point with scan/query s, prefix/query f, and build B?
 
-*Đáp án:* Với s>f, khoảng q>B/(s−f).
+*Answer:** When s>f, roughly q>B/(s−f).
 
-**Bài 15.** Nếu dữ liệu đổi sau mỗi 10 query, tính amortized build theo q tổng toàn hệ thống có đúng không?
+**Exercise 15.** If data updates every 10 queries, is amortizing build cost across system-wide q valid?
 
-*Đáp án:* Không. Build thực được trả theo mỗi phiên bản dữ liệu, gần B/10 mỗi query trong giả thiết này.
+*Answer:** No. Build cost is paid per data version, roughly B/10 per query under that assumption.
 
-**Bài 16.** Với n=20.000, q=10.000 của demo, payload bốn mảng primitive là bao nhiêu?
+**Exercise 16.** At n=20,000, q=10,000 in the demo, what is the payload of the four primitive arrays?
 
-*Đáp án:* 320.008 bytes, chưa tính headers/alignment hay VM overhead.
+*Answer:** 320,008 bytes, excluding headers, alignment, and VM overhead.
 
-**Bài 17.** Mảng `long[20001]` có payload bao nhiêu?
+**Exercise 17.** What is the payload of `long[20001]`?
 
-*Đáp án:* 20.001×8=160.008 bytes.
+*Answer:** 20,001×8=160,008 bytes.
 
-**Bài 18.** Có thể kết luận peak heap bằng chênh lệch `usedHeapAfter−usedHeapBefore` không?
+**Exercise 18.** Can peak heap be deduced from `usedHeapAfter−usedHeapBefore`?
 
-*Đáp án:* Không. Snapshot không ghi lại đỉnh và GC có thể thay đổi đối tượng sống.
+*Answer:** No. Two snapshots miss intermediate peaks and GC can reclaim objects in between.
 
-**Bài 19.** Nếu delta heap âm, có nghĩa cấu trúc build “tốn âm bộ nhớ” không?
+**Exercise 19.** If heap delta is negative, did building the structure use "negative memory"?
 
-*Đáp án:* Không. Có thể GC hoặc các biến động heap khác xen giữa.
+*Answer:** No. GC or concurrent heap fluctuations occurred between snapshots.
 
-**Bài 20.** RSS có phải Java heap không?
+**Exercise 20.** Is RSS the same as Java heap?
 
-*Đáp án:* Không. RSS là resident memory cấp tiến trình, có thể chứa heap, stack, JIT/native và vùng khác.
+*Answer:** No. RSS is process-wide resident memory, including heap, stacks, JIT/native code, and other regions.
 
-**Bài 21.** Tổng **allocated bytes** và **retained heap** có giống nhau không?
+**Exercise 21.** Are cumulative **allocated bytes** and **retained heap** identical?
 
-*Đáp án:* Không. Nhiều object được allocate rồi thu gom có thể làm allocated lớn nhưng retained nhỏ.
+*Answer:** No. High short-lived allocations that get collected can yield huge allocated bytes alongside tiny retained heap.
 
-**Bài 22.** Vì sao nên đảo thứ tự A/B qua các trial?
+**Exercise 22.** Why alternate A/B order across trials?
 
-*Đáp án:* Để giảm thiên lệch do phương án chạy sau hưởng warm-cache/JIT hoặc chịu thermal ảnh hưởng khác.
+*Answer:** To reduce bias from later runs inheriting warm caches/JIT or differing thermal states.
 
-**Bài 23.** Với 7 samples, nearest-rank p95 có ổn định như p95 production không?
+**Exercise 23.** With 7 samples, is nearest-rank p95 as reliable as production p95?
 
-*Đáp án:* Không; nó gần như lấy max của bảy sample và có độ bất định cao.
+*Answer:** No; it essentially picks the maximum of 7 samples and carries high variance.
 
-**Bài 24.** Median của prep đo riêng + median query đo riêng có bắt buộc bằng median full pipeline không?
+**Exercise 24.** Does median prep measured alone + median query measured alone necessarily equal median full pipeline?
 
-*Đáp án:* Không. Cần đo full pipeline riêng vì phân phối và tương quan của các pha khác nhau.
+*Answer:** No. Measure full pipeline separately because phase distributions and correlations differ.
 
-**Bài 25.** Data sum và checksum của demo là bao nhiêu?
+**Exercise 25.** What are the demo's data sum and checksum?
 
-*Đáp án:* Data sum −77; weighted query checksum 36.641.646 ở cả scan và prefix.
+*Answer:** Data sum −77; weighted query checksum 36,641,646 for both scan and prefix.
 
-**Bài 26.** Demo quét tổng bao nhiêu phần tử qua 10.000 query?
+**Exercise 26.** How many total elements does the demo scan across 10,000 queries?
 
-*Đáp án:* 2.538.192 phần tử.
+*Answer:** 2,538,192 elements.
 
-**Bài 27.** `rangeSum(l,r)` nửa mở với l=r trả bao nhiêu?
+**Exercise 27.** What does half-open `rangeSum(l,r)` return when l=r?
 
-*Đáp án:* 0 cho cả scan và prefix.
+*Answer:** 0 for both scan and prefix.
 
-**Bài 28.** Vì sao demo kiểm mọi query trước khi đo?
+**Exercise 28.** Why does the demo verify every query before benchmarking?
 
-*Đáp án:* Để bảo đảm so hai thuật toán trả cùng kết quả, không so độ nhanh của code sai.
+*Answer:** To ensure both algorithms compute identical results rather than timing buggy code.
 
-**Bài 29.** Nếu chỉ đo thời gian `submit` 10.000 task rồi kết thúc timer, đã đo makespan chưa?
+**Exercise 29.** If you time only submitting 10,000 tasks and stop the timer, have you measured makespan?
 
-*Đáp án:* Chưa. Phải chờ mọi Future/task hoàn tất.
+*Answer:** No. You must wait until all `Future`s/tasks finish.
 
-**Bài 30.** Vì sao in log bên trong timed loop làm benchmark sai lệch?
+**Exercise 30.** Why does logging inside a timed loop distort benchmarks?
 
-*Đáp án:* Chi phí I/O/format có thể lấn át tính toán; trừ khi logging là một phần hợp đồng cần đo.
+*Answer:** I/O and formatting overhead can swamp computation unless logging itself is part of the benchmarked contract.
 
-**Bài 31.** Khi nào nên chọn JMH thay một vòng `nanoTime()` đơn giản?
+**Exercise 31.** When prefer JMH over a simple `nanoTime()` loop?
 
-*Đáp án:* Khi đo microbenchmark rất ngắn, cần forks/warm-up/blackhole và kiểm soát optimizer đáng tin hơn.
+*Answer:** For short microbenchmarks needing reliable forks, warm-up, blackholes, and optimizer control.
 
-**Bài 32.** `Runtime.totalMemory()-freeMemory()` có tính direct buffer/native memory không?
+**Exercise 32.** Does `Runtime.totalMemory()-freeMemory()` include direct buffers or native memory?
 
-*Đáp án:* Không; nó nói về Java heap ước lượng ở một thời điểm.
+*Answer:** No; it estimates only Java heap usage at one instant.
 
-**Bài 33.** Khi build index cần rất nhiều mảng tạm, metric nào quan trọng để tránh OOM?
+**Exercise 33.** When building an index allocates huge temporary arrays, which metric matters for avoiding OOM?
 
-*Đáp án:* Peak live heap/peak process memory trong toàn pipeline, không chỉ size index cuối.
+*Answer:** Peak live heap / peak process memory across the full pipeline, not merely final index size.
 
-**Bài 34.** Nếu B query-only nhanh hơn A nhưng full pipeline B chậm hơn, liệu có mâu thuẫn?
+**Exercise 34.** If B wins query-only against A yet loses full pipeline, is that contradictory?
 
-*Đáp án:* Không. Chi phí build/prepare của B có thể lớn hơn phần query tiết kiệm được trong workload đó.
+*Answer:** No. B's build/preparation cost can outweigh query savings on that workload.
 
-**Bài 35.** Một trial chạy nhanh hơn 1% khi jitter ±10% cho phép kết luận chắc chắn không?
+**Exercise 35.** If one trial is 1% faster amid ±10% jitter, can you draw a firm conclusion?
 
-*Đáp án:* Không. Cần nhiều trial, môi trường ổn định và đánh giá độ bất định.
+*Answer:** No. Run more trials in a stable environment and evaluate uncertainty.
 
-**Bài 36.** Nếu hai phiên bản dùng input random khác nhau, phép đo có công bằng không?
+**Exercise 36.** If two versions run on different random inputs, is the comparison fair?
 
-*Đáp án:* Không đủ cơ sở. Cần input/query tương đương hoặc kiểm soát phân phối, seed và workload.
+*Answer:** Unsupported. Use equivalent inputs/queries or strictly matched distributions, seeds, and workloads.
 
-**Bài 37.** CPU time và elapsed time khác nhau như thế nào khi thread bị block I/O?
+**Exercise 37.** How do CPU time and elapsed time diverge when a thread blocks on I/O?
 
-*Đáp án:* Elapsed tăng trong lúc chờ; CPU time của thread thường không tăng tương ứng.
+*Answer:** Elapsed time climbs while waiting; thread CPU time barely moves.
 
-**Bài 38.** Đặt `-Xmx256m` có bảo đảm RSS tiến trình không vượt 256 MB không?
+**Exercise 38.** Does `-Xmx256m` guarantee process RSS stays under 256 MB?
 
-*Đáp án:* Không. Xmx chỉ giới hạn heap Java, không phải toàn bộ process.
+*Answer:** No. `-Xmx` caps only the Java heap, not the whole process.
 
-**Bài 39.** Vì sao `System.gc()` không phải cách đo allocation chuẩn?
+**Exercise 39.** Why isn't `System.gc()` a reliable allocation-measurement tool?
 
-*Đáp án:* Nó là đề nghị GC, không bảo đảm thời điểm hay số object dọn sạch, đồng thời gây nhiễu benchmark.
+*Answer:** It is merely a hint with no guarantee on timing or completeness, and it perturbs benchmarks.
 
-**Bài 40.** Cần ghi thêm gì ngoài thời gian median khi công bố kết quả?
+**Exercise 40.** What else must accompany median timings when publishing results?
 
-*Đáp án:* Bài toán, input/query distribution, scope phases, JDK/máy/flags, warm-up, số samples, correctness, memory metric, phương pháp đo và giới hạn ngoại suy.
+*Answer:** Problem statement, input/query distributions, phase scopes, JDK/hardware/flags, warm-up, sample count, correctness checks, memory metrics, methodology, and extrapolation limits.
 
-## Tổng kết
+## Summary
 
-**Đo thuật toán** cần bắt đầu từ **hợp đồng và phạm vi**, không phải từ một lời gọi timer. Với cùng đầu vào, tách **chuẩn bị**, **xây cấu trúc**, **truy vấn** và **end-to-end** sẽ giải thích vì sao một thuật toán thắng trong query-only nhưng thua khi phải tự xây dữ liệu từ đầu. Khi index được dùng lại nhiều lần, đưa chi phí build vào phân tích **amortized** theo số query trên đúng một phiên bản dữ liệu.
+**Benchmarking algorithms** begins with **contracts and scope**, not timer calls. Given identical inputs, separating **preparation**, **structure building**, **querying**, and **end-to-end** explains why one method wins query-only yet loses when rebuilding from scratch. When indices persist across reuse, analyze **amortized** build cost per query on a single data version.
 
-Trong Java, `System.nanoTime()` thích hợp cho elapsed interval nhưng cần warm-up, repeated batches, nhiều trial và tiêu thụ kết quả để chống phép tính bị optimizer loại bỏ. Các số đo nanosecond thực **phụ thuộc máy**; không được bịa stdout benchmark. Đối với bộ nhớ, **payload arrays, allocations, retained heap, peak heap và RSS** là các đại lượng khác nhau; delta của hai lần `totalMemory−freeMemory` không thay thế profiler/peak measurement.
+In Java, `System.nanoTime()` measures elapsed intervals, requiring warm-up, batched repetitions, multiple trials, and result consumption to guard against dead-code elimination. Actual nanosecond timings are **machine-dependent**; never fabricate benchmark stdout. In memory analysis, **element payload, cumulative allocations, retained heap, peak heap, and RSS** are distinct quantities; `totalMemory−freeMemory` deltas never replace profilers or peak measurements.
 
-Một báo cáo tin cậy gồm **thuật toán đúng, workload tương đương, công đoạn đo minh bạch, nhiều lần lấy mẫu, kiểm soát JIT/GC và kết luận có điều kiện**. Đây là nền tảng để tối ưu hóa mà không tự đánh lừa mình bằng một con số “nhanh hơn” thiếu phạm vi.
+A credible report pairs **verified correctness, equivalent workloads, transparent phase boundaries, multi-sample statistics, JIT/GC controls, and qualified conclusions** — keeping optimization grounded in reality rather than a misleading "faster" number lacking context.

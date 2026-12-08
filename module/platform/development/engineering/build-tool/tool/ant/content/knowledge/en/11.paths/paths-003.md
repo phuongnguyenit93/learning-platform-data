@@ -1,12 +1,12 @@
-# Tái sử dụng đường dẫn bằng refid và classpathref
+# Reusing paths with refid and classpathref
 
-Trong Apache Ant, nhiều task cần sử dụng cùng một danh sách đường dẫn. Khi biên dịch Java, task `javac` cần biết nơi tìm các class và thư viện phụ thuộc. Khi chạy ứng dụng, task `java` cũng cần một classpath phù hợp. Nếu khai báo lại danh sách JAR ở từng task, cấu hình dễ bị trùng lặp và có thể lệch nhau khi dependency thay đổi.
+In Apache Ant, many tasks need to use the same list of paths. When compiling Java, the `javac` task needs to know where to find classes and dependent libraries. When running the application, the `java` task also needs an appropriate classpath. If the JAR list is declared repeatedly in every task, the configuration becomes duplicated and can drift out of sync when dependencies change.
 
-Ant giải quyết vấn đề này bằng data type `path` và cơ chế reference. Ta định nghĩa một path có tên bằng `id`, sau đó tái sử dụng nó bằng `refid` hoặc thuộc tính tiện dụng `classpathref` của task hỗ trợ classpath. Cách làm này giúp build script có một nơi quản lý đường dẫn và nhiều task cùng sử dụng một cấu hình nhất quán.
+Ant solves this problem using the `path` data type and the reference mechanism. You define a named path using `id`, then reuse it with `refid` or the convenience attribute `classpathref` on tasks that support a classpath. This approach gives the build script a single place to manage paths and lets multiple tasks share one consistent configuration.
 
-## 1. Khai báo path có id
+## 1. Declaring a path with id
 
-`path` là data type mô tả một danh sách đường dẫn. Có thể khai báo nó ở cấp project, bên ngoài các target, rồi gán một tên duy nhất bằng thuộc tính `id`.
+`path` is a data type that describes a list of paths. It can be declared at the project level, outside of targets, and assigned a unique name using the `id` attribute.
 
 ```xml
 <project name="catalog-app" default="compile" basedir=".">
@@ -30,21 +30,21 @@ Ant giải quyết vấn đề này bằng data type `path` và cơ chế refere
 </project>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `<path>` tạo một cấu trúc đường dẫn.
-- `id="application.classpath"` đặt tên reference cho cấu trúc đó.
-- `<pathelement>` thêm một vị trí cụ thể vào path.
-- `<fileset>` tìm các file JAR trong thư mục `lib`.
-- `classpathref` yêu cầu task `javac` dùng path đã được định nghĩa.
+- `<path>` creates a path structure.
+- `id="application.classpath"` assigns a reference name to that structure.
+- `<pathelement>` adds a specific location to the path.
+- `<fileset>` finds JAR files inside the `lib` directory.
+- `classpathref` tells the `javac` task to use the defined path.
 
-`path` không phải task biên dịch. Nó chỉ mô tả dữ liệu. Task `javac` mới thực hiện việc biên dịch và sử dụng path làm classpath đầu vào.
+`path` is not a compilation task. It only describes data. The `javac` task is what performs compilation and uses the path as its input classpath.
 
-## 2. Reference là gì?
+## 2. What is a Reference?
 
-Ant có cơ chế lưu các đối tượng được đặt tên trong project. Một data type có thể đăng ký đối tượng của nó bằng `id`; thành phần khác có thể lấy lại đối tượng đó bằng `refid` nếu nó hỗ trợ kiểu reference tương ứng.
+Ant has a mechanism for storing named objects in a project. A data type can register its object using `id`; another component can retrieve that object using `refid` if it supports the corresponding reference type.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```xml
 <path id="shared.libs">
@@ -58,13 +58,13 @@ Ví dụ đơn giản:
 </path>
 ```
 
-Ở đây, `compile.path` kết hợp path đã khai báo trong `shared.libs` với thư mục class đã biên dịch. Phần tử `<path refid="shared.libs"/>` đưa các phần tử của reference có sẵn vào path mới.
+Here, `compile.path` combines the path declared in `shared.libs` with the compiled classes directory. The `<path refid="shared.libs"/>` element brings the entries of the existing reference into the new path.
 
-Reference không phải là một property chuỗi. `id` định danh một đối tượng Ant, còn `refid` yêu cầu dùng lại đối tượng đó. Vì vậy, không thể tùy ý thay một reference kiểu `fileset` vào vị trí cần `path`, hoặc ngược lại. Kiểu của reference phải tương thích với phần tử đang nhận nó.
+A reference is not a string property. `id` identifies an Ant object, while `refid` requests reusing that object. Therefore, you cannot arbitrarily substitute a `fileset` reference where a `path` is expected, or vice versa. The type of the reference must be compatible with the element receiving it.
 
-## 3. Dùng refid trong nested classpath
+## 3. Using refid in a nested classpath
 
-Nhiều task Ant hỗ trợ nested element có tên `classpath`. Bên trong phần tử đó, có thể dùng `refid` để tham chiếu path đã định nghĩa.
+Many Ant tasks support a nested element named `classpath`. Inside that element, you can use `refid` to reference a defined path.
 
 ```xml
 <path id="compile.classpath">
@@ -82,9 +82,9 @@ Nhiều task Ant hỗ trợ nested element có tên `classpath`. Bên trong ph�
 </target>
 ```
 
-Trong trường hợp này, `<classpath>` là nested path-like element của task `javac`. `refid` liên kết nó với reference `compile.classpath`. Có thể dùng cách này khi muốn nhìn thấy rõ classpath ngay bên trong task hoặc khi task hỗ trợ nested classpath nhưng không có thuộc tính tham chiếu trực tiếp tương ứng.
+In this case, `<classpath>` is a nested path-like element of the `javac` task. `refid` links it to the `compile.classpath` reference. You can use this style when you want the classpath to be clearly visible inside the task or when a task supports a nested classpath without having a corresponding direct reference attribute.
 
-Nested classpath cũng có thể tự khai báo phần tử đường dẫn thay vì tham chiếu:
+A nested classpath can also declare path elements directly instead of using a reference:
 
 ```xml
 <javac srcdir="src/main/java"
@@ -99,11 +99,11 @@ Nested classpath cũng có thể tự khai báo phần tử đường dẫn thay
 </javac>
 ```
 
-Hai cách đều mô tả classpath cho compiler. Khi nhiều task cần cùng danh sách, định nghĩa path có `id` rồi tham chiếu thường dễ bảo trì hơn.
+Both approaches describe the classpath for the compiler. When multiple tasks need the same list, defining a path with an `id` and referencing it is generally easier to maintain.
 
-## 4. Dùng classpathref trên task
+## 4. Using classpathref on a task
 
-Một số task cung cấp thuộc tính `classpathref` như cách viết ngắn để tham chiếu path có sẵn. Với `javac`, có thể viết:
+Some tasks provide the `classpathref` attribute as a shorthand for referencing an existing path. With `javac`, you can write:
 
 ```xml
 <javac srcdir="src/main/java"
@@ -112,29 +112,29 @@ Một số task cung cấp thuộc tính `classpathref` như cách viết ngắn
        classpathref="compile.classpath"/>
 ```
 
-Thay vì mở một nested element `<classpath>`, task nhận trực tiếp tên reference qua thuộc tính `classpathref`.
+Instead of opening a nested `<classpath>` element, the task directly accepts the reference name through the `classpathref` attribute.
 
-So sánh hai cách:
+Comparing the two styles:
 
 ```xml
-<!-- Cách 1: thuộc tính tiện dụng trên task -->
+<!-- Approach 1: convenience attribute on the task -->
 <javac srcdir="src/main/java"
        destdir="build/classes"
        classpathref="compile.classpath"/>
 
-<!-- Cách 2: nested element dùng refid -->
+<!-- Approach 2: nested element using refid -->
 <javac srcdir="src/main/java" destdir="build/classes">
     <classpath refid="compile.classpath"/>
 </javac>
 ```
 
-Với task `javac`, cả hai đều tham chiếu cùng một path. Hãy kiểm tra tài liệu task cụ thể để biết task đó hỗ trợ thuộc tính `classpathref`, nested `classpath` hay cả hai. Không phải mọi task đều có cùng bộ thuộc tính.
+For the `javac` task, both reference the same path. Check the specific task's documentation to see whether it supports the `classpathref` attribute, a nested `classpath`, or both. Not all tasks share the same set of attributes.
 
-## 5. Tách compile classpath và runtime classpath
+## 5. Separating compile classpath and runtime classpath
 
-Classpath khi biên dịch và khi chạy ứng dụng có thể khác nhau. Compile classpath chứa thư viện cần để compiler phân giải các kiểu được tham chiếu trong source. Runtime classpath chứa class ứng dụng và các thư viện cần thiết khi JVM thực thi.
+The classpath at compile time and at application runtime can differ. The compile classpath contains libraries needed for the compiler to resolve types referenced in source code. The runtime classpath contains application classes and libraries needed when the JVM executes.
 
-Ví dụ khai báo hai path riêng:
+Example declaring two separate paths:
 
 ```xml
 <property name="classes.dir" location="${basedir}/build/classes"/>
@@ -156,7 +156,7 @@ Ví dụ khai báo hai path riêng:
 </path>
 ```
 
-Task compile sử dụng compile classpath:
+The compile task uses the compile classpath:
 
 ```xml
 <target name="compile">
@@ -168,7 +168,7 @@ Task compile sử dụng compile classpath:
 </target>
 ```
 
-Task chạy ứng dụng sử dụng runtime classpath:
+The application execution task uses the runtime classpath:
 
 ```xml
 <target name="run" depends="compile">
@@ -180,11 +180,11 @@ Task chạy ứng dụng sử dụng runtime classpath:
 </target>
 ```
 
-Không nên mặc định rằng một classpath dùng cho compile luôn đủ cho runtime. Một thư viện có thể cần ở thời điểm chạy dù source chỉ tham chiếu gián tiếp, hoặc một thư viện chỉ phục vụ compile/test không cần được phát hành cùng ứng dụng.
+Do not assume that a classpath used for compilation is always sufficient for runtime. A library might be needed at runtime even if the source only references it indirectly, or a library used solely for compilation/testing may not need to be distributed with the application.
 
-## 6. Mở rộng path dùng chung bằng path refid
+## 6. Extending shared paths with path refid
 
-Có thể xây dựng path từ các path nhỏ hơn. Cách này phù hợp khi dự án có nhiều nhóm dependency hoặc nhiều module dùng chung một tập thư viện nền.
+You can build a path from smaller paths. This approach works well when a project has multiple dependency groups or multiple modules sharing a common set of base libraries.
 
 ```xml
 <path id="logging.libs">
@@ -203,9 +203,9 @@ Có thể xây dựng path từ các path nhỏ hơn. Cách này phù hợp khi 
 </path>
 ```
 
-`service.classpath` kết hợp các phần tử của hai path dependency và thư mục class. Nếu cần thêm một thư viện logging hoặc driver, có thể sửa path con tương ứng mà không phải tìm và sửa mọi task tiêu thụ classpath.
+`service.classpath` combines the elements of the two dependency paths and the class directory. If you need to add a logging library or driver, you can modify the corresponding child path without hunting down and editing every task that consumes the classpath.
 
-Một path có thể được mở rộng thêm bằng các phần tử khác:
+A path can be further extended with additional elements:
 
 ```xml
 <path id="test.classpath">
@@ -217,11 +217,11 @@ Một path có thể được mở rộng thêm bằng các phần tử khác:
 </path>
 ```
 
-Ở đây, test classpath kế thừa các dependency runtime/compile của service, thêm test classes và thư viện chỉ dùng cho test. Task test có thể tham chiếu `test.classpath` bằng nested `<classpath refid="test.classpath"/>` nếu task runner hỗ trợ cấu trúc này.
+Here, the test classpath inherits the service's compile/runtime dependencies, adds test classes, and includes test-only libraries. A test task can reference `test.classpath` with a nested `<classpath refid="test.classpath"/>` if the task runner supports this structure.
 
-## 7. Tái sử dụng classpath ở nhiều task
+## 7. Reusing a classpath across multiple tasks
 
-Một lợi ích lớn của reference là các task có thể cùng sử dụng một path mà không phải khai báo lại danh sách JAR.
+A major advantage of references is that tasks can share a path without redeclaring the JAR list.
 
 ```xml
 <project name="reuse-classpath" default="run" basedir=".">
@@ -252,13 +252,13 @@ Một lợi ích lớn của reference là các task có thể cùng sử dụng
 </project>
 ```
 
-Trong ví dụ này, `javac` và `java` cùng dùng `app.classpath`. Nếu dự án có sự khác nhau giữa dependency compile và runtime, hãy tạo các path riêng thay vì cố ép mọi task dùng một path chung.
+In this example, `javac` and `java` both use `app.classpath`. If a project has differences between compile and runtime dependencies, create separate paths instead of forcing every task to use a single shared path.
 
-## 8. Hiểu thứ tự phần tử trong classpath
+## 8. Understanding element order in a classpath
 
-Classpath là danh sách vị trí được JVM hoặc compiler tìm kiếm theo thứ tự. Nếu cùng một class xuất hiện trong nhiều vị trí, thứ tự có thể ảnh hưởng đến class nào được nạp hoặc được dùng để biên dịch.
+A classpath is a list of locations searched in order by the JVM or compiler. If the same class appears in multiple locations, order can affect which class gets loaded or used for compilation.
 
-Ví dụ:
+Example:
 
 ```xml
 <path id="application.classpath">
@@ -268,13 +268,13 @@ Ví dụ:
 </path>
 ```
 
-Nếu hai JAR cùng chứa một class có tên đầy đủ giống nhau, việc để cả hai trong classpath có thể tạo ra kết quả khó dự đoán khi thay đổi thứ tự hoặc môi trường. Hãy loại dependency trùng phiên bản và giữ classpath tối thiểu cần thiết.
+If two JARs contain a class with the same fully qualified name, having both on the classpath can produce unpredictable results when order or environments change. Remove duplicate-version dependencies and keep the classpath minimal.
 
-Khi dùng `fileset` để tìm JAR, thứ tự file có thể phụ thuộc vào quy tắc duyệt resource collection và hệ thống file. Nếu thứ tự là yếu tố quan trọng, hãy khai báo các phần tử cần ưu tiên một cách tường minh thay vì dựa vào thứ tự ngẫu nhiên của thư mục.
+When using `fileset` to locate JARs, file ordering may depend on resource collection traversal rules and the file system. If order matters, declare priority entries explicitly instead of relying on arbitrary directory ordering.
 
-## 9. Đường dẫn tương đối và property
+## 9. Relative paths and properties
 
-Khi định nghĩa path, nên dùng property cho các thư mục quan trọng để tránh lặp lại chuỗi đường dẫn:
+When defining paths, use properties for important directories to avoid repeating path strings:
 
 ```xml
 <property name="basedir.root" location="${basedir}"/>
@@ -289,22 +289,22 @@ Khi định nghĩa path, nên dùng property cho các thư mục quan trọng đ
 </path>
 ```
 
-`location` giúp Ant chuẩn hóa giá trị đường dẫn. Đường dẫn tương đối trong path được hiểu theo base directory của project hoặc theo ngữ cảnh khai báo tương ứng. Dùng property có tên rõ ràng giúp giảm nhầm lẫn khi build được gọi từ thư mục khác hoặc khi nhiều build file được import.
+`location` lets Ant normalize path values. Relative paths inside a path are interpreted relative to the project's base directory or the corresponding declaration context. Using clearly named properties reduces confusion when a build is invoked from another directory or when multiple build files are imported.
 
-Property của Ant có tính bất biến. Nếu `build.classes` đã được thiết lập trước đó, khai báo lại property cùng tên sẽ không thay thế giá trị cũ. Hãy chọn tên property có phạm vi rõ ràng và đặt giá trị mặc định trước khi tạo path tham chiếu đến chúng.
+Ant properties are immutable. If `build.classes` has already been set earlier, redeclaring a property with the same name will not replace the old value. Choose clearly scoped property names and set default values before creating paths that reference them.
 
-## 10. Khi nào dùng refid và khi nào dùng classpathref?
+## 10. When to use refid and when to use classpathref?
 
-Hai cách này có quan hệ nhưng không thay thế nhau trong mọi vị trí:
+These two forms are related, but they are not interchangeable in every position:
 
-| Cách viết | Vị trí | Ý nghĩa |
+| Syntax | Where used | Meaning |
 |---|---|---|
-| `id="compile.classpath"` | Khi định nghĩa `<path>` | Đăng ký path với tên reference |
-| `refid="compile.classpath"` | Trên nested path-like element hoặc data type hỗ trợ reference | Dùng lại đối tượng reference |
-| `classpathref="compile.classpath"` | Thuộc tính của task có hỗ trợ classpathref | Gán trực tiếp reference làm classpath của task |
-| `<classpath refid="compile.classpath"/>` | Nested element của task hỗ trợ nested classpath | Cung cấp path qua phần tử cấu hình bên trong task |
+| `id="compile.classpath"` | When defining `<path>` | Registers the path under a reference name |
+| `refid="compile.classpath"` | On a nested path-like element or data type supporting references | Reuses the referenced object |
+| `classpathref="compile.classpath"` | Attribute on a task that supports `classpathref` | Directly assigns the reference as the task's classpath |
+| `<classpath refid="compile.classpath"/>` | Nested element of a task that supports a nested `classpath` | Supplies the path via a configuration element inside the task |
 
-Ví dụ:
+Example:
 
 ```xml
 <path id="compile.classpath">
@@ -313,31 +313,31 @@ Ví dụ:
     </fileset>
 </path>
 
-<!-- Task có thuộc tính classpathref -->
+<!-- Task with classpathref attribute -->
 <javac srcdir="src" destdir="build/classes"
        classpathref="compile.classpath"/>
 
-<!-- Task nhận nested classpath -->
+<!-- Task accepting nested classpath -->
 <java classname="com.example.App" fork="true">
     <classpath refid="compile.classpath"/>
 </java>
 ```
 
-Điểm quan trọng là kiểm tra hợp đồng của task đang dùng. `refid` là cơ chế tham chiếu chung của các cấu trúc hỗ trợ reference; `classpathref` là tên thuộc tính riêng của một số task để nhận path làm classpath.
+The key point is to check the contract of the task you are using. `refid` is the general reference mechanism for structures supporting references; `classpathref` is a task-specific attribute name on certain tasks for accepting a path as a classpath.
 
-## 11. Lỗi thường gặp khi tái sử dụng path
+## 11. Common errors when reusing paths
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | What to check |
 |---|---|---|
-| `Reference ... not found` | Dùng `refid` hoặc `classpathref` trước khi reference được định nghĩa hoặc tên bị sai | Kiểm tra chính tả `id`, thứ tự khai báo và phạm vi project |
-| `You must not specify both ...` | Cùng lúc cấu hình thuộc tính classpath và nested classpath theo cách task không cho phép | Chọn một cách cấu hình theo tài liệu task |
-| Compiler không tìm thấy class | Path thiếu thư viện hoặc fileset không chọn được JAR | Kiểm tra thư mục, include pattern và path reference |
-| Chạy ứng dụng bị `ClassNotFoundException` | Runtime classpath thiếu class ứng dụng hoặc dependency | Tạo runtime path có class output và thư viện cần thiết |
-| Một phiên bản class không mong muốn được nạp | Có dependency trùng class hoặc classpath sai thứ tự | Kiểm tra các phần tử trong path và loại JAR trùng |
-| Path không phản ánh thư mục mới | Property đường dẫn đã được đặt trước với giá trị khác | Kiểm tra thứ tự nạp property và tính bất biến của property |
-| Nested reference sai kiểu | Dùng reference không tương thích với nested element | Kiểm tra data type mà task yêu cầu |
+| `Reference ... not found` | Using `refid` or `classpathref` before the reference is defined, or misspelling the name | Check `id` spelling, declaration order, and project scope |
+| `You must not specify both ...` | Configuring both a classpath attribute and a nested classpath in a way the task does not allow | Choose one configuration style according to the task documentation |
+| Compiler cannot find a class | The path is missing a library or the fileset did not match the JAR | Check the directory, include pattern, and path reference |
+| Running the app throws `ClassNotFoundException` | The runtime classpath is missing application classes or dependencies | Create a runtime path with class output and required libraries |
+| An unwanted class version is loaded | Duplicate dependencies contain the same class, or classpath order is wrong | Check path elements and remove duplicate JARs |
+| Path does not reflect a new directory | The path property was already set earlier with a different value | Check property loading order and property immutability |
+| Nested reference has wrong type | Using a reference incompatible with the nested element | Check the data type required by the task |
 
-Để chẩn đoán, có thể dùng task `pathconvert` để chuyển một path reference thành chuỗi và in ra log:
+For diagnostics, you can use the `pathconvert` task to convert a path reference into a string and print it to the log:
 
 ```xml
 <pathconvert property="compile.classpath.text"
@@ -345,27 +345,27 @@ Ví dụ:
 <echo message="Compile classpath: ${compile.classpath.text}"/>
 ```
 
-`pathconvert` hữu ích khi cần nhìn thấy các phần tử đường dẫn sau khi Ant giải quyết path. Không nên in classpath có chứa thông tin nhạy cảm hoặc đường dẫn nội bộ ra log công khai.
+`pathconvert` is helpful when you need to see the path elements after Ant resolves the path. Avoid printing classpaths containing sensitive information or internal paths to public logs.
 
-## 12. Bài tập thực hành
+## 12. Practice exercise
 
-Tạo dự án có thư mục `src/main/java`, `src/test/java`, `lib`, `lib/test` và `build`.
+Create a project with `src/main/java`, `src/test/java`, `lib`, `lib/test`, and `build` directories.
 
-1. Tạo path `third-party.libs` chứa tất cả JAR trong `lib`.
-2. Tạo path `compile.classpath` tham chiếu `third-party.libs` bằng nested `<path refid="..."/>`.
-3. Dùng `javac classpathref="compile.classpath"` để biên dịch source chính.
-4. Tạo path `test.classpath` gồm compile classpath, thư mục test classes và các JAR trong `lib/test`.
-5. Dùng nested `<classpath refid="test.classpath"/>` trong test runner phù hợp.
-6. Tạo path `runtime.classpath` có class ứng dụng và các thư viện cần khi chạy.
-7. Dùng cùng runtime path cho task `java` và xác nhận chương trình chạy được.
-8. Dùng `pathconvert` in classpath ra log, sau đó thử loại một JAR cần thiết để quan sát lỗi và khôi phục lại.
+1. Create a `third-party.libs` path containing all JARs in `lib`.
+2. Create a `compile.classpath` path referencing `third-party.libs` using a nested `<path refid="..."/>`.
+3. Use `javac classpathref="compile.classpath"` to compile the main source code.
+4. Create a `test.classpath` path containing the compile classpath, the test classes directory, and the JARs in `lib/test`.
+5. Use a nested `<classpath refid="test.classpath"/>` in an appropriate test runner.
+6. Create a `runtime.classpath` path containing the application classes and the libraries needed at runtime.
+7. Use the same runtime path for the `java` task and verify that the program runs.
+8. Use `pathconvert` to print the classpath to the log, then try removing a required JAR to observe the error and restore it.
 
-Sau khi thực hành, người học cần tự giải thích được `id` đăng ký reference như thế nào, `refid` tái sử dụng path ở đâu, `classpathref` kết nối path với task ra sao và vì sao compile/test/runtime nên có thể cần các classpath khác nhau.
+After practicing, you should be able to explain how `id` registers a reference, where `refid` reuses a path, how `classpathref` connects a path to a task, and why compile, test, and runtime stages may need different classpaths.
 
-## 13. Nguyên tắc thiết kế đường dẫn có thể tái sử dụng
+## 13. Principles for designing reusable paths
 
-Hãy đặt tên path theo mục đích sử dụng như `compile.classpath`, `test.classpath` hoặc `runtime.classpath`. Tách các nhóm dependency có vòng đời khác nhau, sau đó kết hợp chúng bằng nested `<path refid="..."/>` khi cần. Dùng `classpathref` nếu task hỗ trợ thuộc tính đó; dùng nested `<classpath refid="..."/>` khi phù hợp với API của task.
+Name paths according to their purpose, such as `compile.classpath`, `test.classpath`, or `runtime.classpath`. Separate dependency groups with different lifecycles, then combine them using nested `<path refid="..."/>` when needed. Use `classpathref` if the task supports that attribute; use a nested `<classpath refid="..."/>` when appropriate for the task's API.
 
-Giữ classpath ngắn, rõ và không có dependency trùng phiên bản. Dùng property để quản lý thư mục, dùng `fileset` để chọn JAR theo quy tắc nhất quán, và dùng `pathconvert` khi cần quan sát đường dẫn đã được Ant giải quyết.
+Keep classpaths short, clear, and free of duplicate library versions. Use properties to manage directories, use `fileset` to select JARs according to consistent rules, and use `pathconvert` when you need to inspect paths resolved by Ant.
 
-Khi làm theo các nguyên tắc này, build script có thể tái sử dụng cấu hình đường dẫn ở nhiều target mà vẫn thể hiện rõ thư viện nào phục vụ biên dịch, kiểm thử hoặc chạy ứng dụng.
+By following these principles, a build script can reuse path configurations across multiple targets while clearly showing which libraries serve compilation, testing, or running the application.

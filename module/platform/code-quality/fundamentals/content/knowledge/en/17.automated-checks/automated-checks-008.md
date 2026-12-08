@@ -1,14 +1,14 @@
-# Phạm vi phân tích mã nguồn, bytecode và cấu hình
+# Scope of Source, Bytecode, and Configuration Analysis
 
-Khi một pipeline báo **“static analysis passed”**, thông báo đó chưa đủ để kết luận ứng dụng an toàn hoặc hoạt động đúng. Công cụ có thể chỉ kiểm tra cách đặt tên trong các tệp Java, phân tích những lớp **.class** đã biên dịch, hoặc quét cấu hình để phát hiện một số thiết lập nguy hiểm. Mỗi cách nhìn thấy **một phần khác nhau của hệ thống** và cũng có những điều không thể quan sát.
+When a pipeline reports **"static analysis passed,"** that message alone is insufficient to conclude the application is safe or behaves correctly. A tool might only inspect naming conventions in Java files, analyze compiled **.class** files, or scan configurations for risky settings. Each view sees **a different slice of the system** and misses things outside it.
 
-Trong chương **Kiểm tra tự động** của module **CODE_QUALITY_FUNDAMENTALS**, mục tiêu là hiểu cách các thuộc tính của mã nguồn ảnh hưởng tới độ tin cậy, khả năng đọc và khả năng thay đổi. Vì vậy, khi sử dụng công cụ tự động, cần biết **đối tượng được kiểm tra**, **loại lỗi có khả năng phát hiện**, **phần không được kiểm tra** và **cách diễn giải bằng chứng**. Bài này tập trung vào ba phạm vi quan trọng: **mã nguồn**, **bytecode** và **cấu hình**.
+In the **Automated Checks** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, the goal is to understand how source-code properties affect reliability, readability, and modifiability. Therefore, when using automated tools, know **what artifact is inspected**, **which flaw classes can be found**, **what stays unchecked**, and **how to interpret evidence**. This lesson focuses on three core scopes: **source code**, **bytecode**, and **configuration**.
 
-> Một kết quả kiểm tra chỉ có ý nghĩa khi đi kèm phạm vi: công cụ đọc cái gì, áp dụng quy tắc nào, ở phiên bản nào, và đã bỏ qua những phần nào?
+> A check result only has meaning alongside its scope: what did the tool read, which rules did it apply, at which version, and what did it exclude?
 
-## 1. Ba dạng đầu vào, ba góc nhìn
+## 1. Three input forms, three perspectives
 
-Trong một dự án Java thông thường, các công cụ có thể được đặt ở những điểm khác nhau:
+In a typical Java project, tools can sit at different points:
 
 ~~~text
                   Repository
@@ -16,47 +16,47 @@ Trong một dự án Java thông thường, các công cụ có thể được �
           +-----------+-----------+
           |                       |
           v                       v
-    Tệp nguồn Java         Tệp cấu hình / build
+    Java source files      Config / build files
    (.java, source AST)    (.yml, .properties,
           |               build.gradle, pom.xml,
           v               Dockerfile, IaC, ...)
-   Biên dịch + xử lý             |
-   annotation/generate          v
-          |                Quét cấu hình,
-          v                phụ thuộc, chính sách
-    Bytecode JVM
-   (.class, .jar)
+   Compile + annotation           |
+   processing/generation          v
+          |                Config, dependency,
+          v                and policy scanning
+     JVM bytecode
+    (.class, .jar)
           |
           v
-    Chạy với JVM,
-    thư viện, dữ liệu,
-    hạ tầng thực tế
+    Run with JVM,
+    libraries, data,
+    live infrastructure
 ~~~
 
-Các lớp kiểm tra không nhất thiết chạy theo đúng thứ tự trên; một số công cụ nguồn chạy trong quá trình biên dịch, còn quét cấu hình có thể diễn ra trước hoặc sau build. Sơ đồ thể hiện **những dạng dữ liệu được quan sát**, không quy định một pipeline duy nhất.
+Checking layers need not run strictly in the order above; some source tools run during compilation, while configuration scans may run before or after build. The diagram shows **the forms of data observed**, not one mandatory pipeline.
 
-| Phạm vi | Đầu vào tiêu biểu | Phù hợp để kiểm tra | Không trực tiếp kết luận được |
+| Scope | Typical inputs | Well-suited to check | Cannot directly conclude |
 | --- | --- | --- | --- |
-| **Mã nguồn** | Tệp **.java**, cú pháp và cây cú pháp trừu tượng (**AST**) | Tên, định dạng, cấu trúc mã, một số mẫu lỗi và quy tắc phụ thuộc | Mọi bytecode cuối cùng, hành vi với môi trường thật |
-| **Bytecode** | Tệp **.class**, thư viện **.jar**, classpath cần thiết | Một số luồng dữ liệu và thao tác JVM sau biên dịch; mẫu lỗi và lời gọi API | Bình luận, cách xuống dòng, toàn bộ ngữ nghĩa nghiệp vụ |
-| **Cấu hình** | YAML, properties, build scripts, manifest, khai báo phụ thuộc | Các tùy chọn, quyền, cấu hình rủi ro, dependency và chính sách build | Giá trị runtime chưa được cung cấp, kết quả tích hợp thật |
+| **Source code** | **.java** files, syntax, and abstract syntax trees (**AST**) | Naming, formatting, structure, certain bug patterns and dependency rules | All final bytecode, behavior in live environments |
+| **Bytecode** | **.class** files, **.jar** libraries, required classpath | Certain post-compile JVM flows and operations; bug patterns and API calls | Comments, line-wrapping style, full business semantics |
+| **Configuration** | YAML, properties, build scripts, manifests, dependency declarations | Options, permissions, risky settings, dependencies, build policies | Unsupplied runtime values, real integration outcomes |
 
-Cả ba là **phân tích tĩnh** nếu công cụ chỉ đọc đầu vào và suy luận mà không chạy phần mềm theo các tình huống nghiệp vụ. Để quan sát kết quả thật, thường cần **kiểm thử động**, kiểm thử tích hợp hoặc giám sát khi vận hành.
+All three are **static analysis** when tools only read inputs and reason without executing business scenarios. To observe live outcomes, **dynamic testing**, integration tests, or runtime monitoring are generally required.
 
-## 2. Phân tích mã nguồn kiểm tra được những gì?
+## 2. What can source-code analysis inspect?
 
-**Phân tích mã nguồn** đọc văn bản lập trình hoặc cấu trúc được trích ra từ văn bản đó. Với Java, công cụ có thể hoạt động ở những mức khác nhau:
+**Source-code analysis** reads program text or structures extracted from that text. For Java, tools operate at various levels:
 
-- **Mức văn bản và token:** kiểm tra khoảng trắng, độ dài dòng, quy ước đặt tên, import.
-- **Mức AST:** hiểu cấu trúc class, phương thức, biểu thức, nhánh **if**, **switch**, **try**.
-- **Mức ngữ nghĩa có thông tin kiểu:** tra cứu kiểu, chữ ký phương thức, lời gọi và quan hệ dữ liệu với sự hỗ trợ của compiler hoặc bộ phân giải kiểu.
-- **Mức luồng điều khiển/luồng dữ liệu:** suy luận một giá trị có thể là null, có thể không được đóng hoặc có thể đi tới điểm sử dụng nhạy cảm.
+- **Text and token level:** whitespace, line length, naming conventions, imports.
+- **AST level:** class structure, methods, expressions, **if**, **switch**, **try** branches.
+- **Type-resolved semantic level:** looking up types, method signatures, calls, and data relations aided by the compiler or a type resolver.
+- **Control-flow / data-flow level:** inferring whether a value might be null, stay unclosed, or reach sensitive operations.
 
-Không nên gộp các mức này thành “công cụ đọc source nên tự hiểu mọi hành vi”. Công cụ khác nhau có mức hiểu cú pháp, kiểu và đường đi dữ liệu rất khác nhau.
+Do not lump these levels into "source tools read code so they understand all behavior." Different tools differ dramatically in syntactic, type, and path depth.
 
-### 2.1. Quy ước và khả năng đọc
+### 2.1. Conventions and readability
 
-Giả sử dự án có quy ước đặt tên hằng số như sau:
+Suppose a project adopts the following constant-naming convention:
 
 ~~~java
 public final class ShippingSettings {
@@ -64,7 +64,7 @@ public final class ShippingSettings {
 }
 ~~~
 
-Một quy tắc đặt tên có thể yêu cầu hằng số kiểu này dùng **UPPER_SNAKE_CASE**, chẳng hạn:
+A naming rule may require constants like this to use **UPPER_SNAKE_CASE**, for instance:
 
 ~~~java
 public final class ShippingSettings {
@@ -74,11 +74,11 @@ public final class ShippingSettings {
 }
 ~~~
 
-Với ví dụ sau, chỉ riêng văn bản nguồn đã cho công cụ đủ dữ liệu để phát hiện một số vi phạm định dạng hoặc tên gọi. Nhưng tên đẹp **không chứng minh** phí vận chuyển 30.000 VND là chính sách đúng.
+In the second case, source text alone gives the tool enough data to detect formatting or naming violations. Yet clean naming **does not prove** 30,000 VND is the right shipping fee policy.
 
-Các công cụ phân tích nguồn có thể thuộc nhóm kiểm tra phong cách như **Checkstyle**, hoặc cung cấp thêm phân tích cấu trúc, mẫu lỗi như **PMD**. Khả năng chính xác phải được kiểm tra theo phiên bản công cụ, bộ rule và cấu hình đang sử dụng.
+Source analyzers include style checkers like **Checkstyle**, or structural/bug-pattern tools like **PMD**. Exact capabilities must be verified for the tool version, rule set, and configuration in use.
 
-### 2.2. Nhánh điều khiển và lỗi có thể suy luận
+### 2.2. Control branches and inferable errors
 
 ~~~java
 public final class CustomerCode {
@@ -91,11 +91,11 @@ public final class CustomerCode {
 }
 ~~~
 
-Trong nhánh **code == null**, lệnh **code.length()** chắc chắn gây **NullPointerException** khi được thực thi. Một bộ phân tích có hiểu luồng điều khiển và quan hệ null có thể cảnh báo lỗi này ngay khi chưa có kiểm thử cụ thể.
+Inside the **code == null** branch, calling **code.length()** will inevitably throw **NullPointerException** when executed. An analyzer understanding control flow and null relations can warn about this bug without running a dedicated test.
 
-Tuy nhiên, không phải mọi công cụ phân tích source đều có khả năng suy luận null như nhau. Một linter chỉ kiểm tra định dạng sẽ không phát hiện vì mã vẫn đúng phong cách. Một công cụ phân tích sâu có thể phát hiện nhiều mẫu null khác, nhưng cũng có giới hạn về thư viện, alias, phản xạ và các đường đi phức tạp.
+However, not every source analyzer shares equal null reasoning. A formatting-only linter will miss it because the style is fine. A deeper analyzer catches many null patterns, yet still has limits on libraries, aliasing, reflection, and complex paths.
 
-### 2.3. Lỗi nghiệp vụ khó nhận ra bằng quy tắc cú pháp
+### 2.3. Business bugs hard to spot via syntactic rules
 
 ~~~java
 public static boolean getsFreeShipping(long subtotalVnd) {
@@ -103,9 +103,9 @@ public static boolean getsFreeShipping(long subtotalVnd) {
 }
 ~~~
 
-Nếu hợp đồng nghiệp vụ quy định **“từ 500.000 VND trở lên”**, điều kiện **>** là sai tại đúng ngưỡng. Mã có thể hoàn toàn hợp lệ về cú pháp, tên và kiểu. Công cụ tĩnh không có hợp đồng nghiệp vụ sẽ khó biết phải dùng **>=**.
+If the business contract says **"from 500,000 VND and up,"** using **>** is wrong right at the threshold. The code is fully valid in syntax, naming, and types. A static tool without the business contract cannot know **>=** is needed.
 
-Để có bằng chứng cho lỗi này, cần **kiểm thử dựa trên yêu cầu**, ví dụ:
+To prove or catch this bug, **requirements-based tests** are required, e.g.:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -119,21 +119,21 @@ class ShippingRuleTest {
 }
 ~~~
 
-**ShippingRules** trong ca kiểm thử là thành phần minh họa chứa quy tắc đang được kiểm tra. Trường hợp này cho thấy phân tích mã nguồn giúp tìm nhiều lỗi cấu trúc, nhưng **không thay thế oracle nghiệp vụ**.
+**ShippingRules** in the test case is an illustrative holder for the rule under test. This case shows source analysis finds many structural mistakes, yet **never replaces a business oracle**.
 
-## 3. Bytecode là gì và vì sao kiểm tra ở mức bytecode?
+## 3. What is bytecode and why check at the bytecode level?
 
-Với Java, trình biên dịch **javac** chuyển mã nguồn thành các tệp **.class** chứa **JVM bytecode**, metadata và các thông tin khác tùy cách build. Bytecode là dạng mà JVM có thể tải và thực thi theo hợp đồng của nền tảng.
+In Java, the **javac** compiler turns source code into **.class** files holding **JVM bytecode**, metadata, and other build-dependent details. Bytecode is the format the JVM loads and executes under platform contracts.
 
-Một phân tích bytecode thường xem:
+Bytecode analysis typically inspects:
 
-- Các lớp, phương thức và trường thực sự có mặt sau biên dịch.
-- Lệnh JVM, lời gọi phương thức, thao tác với đối tượng và giá trị.
-- Đường điều khiển ở mức bytecode, vị trí xử lý ngoại lệ.
-- Một số annotation và metadata được lưu trong class file.
-- Quan hệ tới thư viện nếu classpath đủ để công cụ suy luận.
+- Classes, methods, and fields actually present after compilation.
+- JVM instructions, method invocations, and object/value operations.
+- Control-flow paths at the bytecode level and exception-handler locations.
+- Certain annotations and metadata stored inside class files.
+- Library relationships when classpath resolution is sufficient to reason.
 
-Ví dụ, với phương thức:
+For example, for the method:
 
 ~~~java
 public static long totalVnd(long unitPriceVnd, int quantity) {
@@ -141,25 +141,25 @@ public static long totalVnd(long unitPriceVnd, int quantity) {
 }
 ~~~
 
-Bytecode sẽ chứa biểu diễn tương ứng của việc nhận tham số và gọi **Math.multiplyExact**. Công cụ phân tích không cần dựa vào cách đoạn mã được xuống dòng hoặc tên biến cục bộ có dễ hiểu hay không.
+Bytecode contains the corresponding representation of receiving parameters and invoking **Math.multiplyExact**. An analyzer does not depend on how the code was line-wrapped or how readable local variable names are.
 
-Một công cụ nổi tiếng trong nhóm này là **SpotBugs**: nó phân tích mã Java đã biên dịch để tìm các mẫu lỗi tiềm ẩn. Một số bộ kiểm tra khác thực hiện phân tích ngay trong compiler hoặc trên mô hình trung gian; không nên tự động coi tất cả chúng đều là “bytecode scanners”.
+A well-known tool in this category is **SpotBugs**: it analyzes compiled Java code for potential bug patterns. Other checkers run inside the compiler or on intermediate models; do not automatically label all of them "bytecode scanners."
 
-### 3.1. Những lỗi bytecode có thể gợi ý
+### 3.1. What bytecode analysis can suggest
 
-Phân tích bytecode có thể giúp phát hiện những tình huống như:
+Bytecode analysis can help surface situations such as:
 
-- Khả năng dereference một giá trị có thể null theo luồng đã phân tích.
-- Một số cách dùng so sánh, equals, hashCode hoặc lời gọi API dễ gây nhầm lẫn.
-- Một số tài nguyên được tạo nhưng không được đóng trên đường đi nhất định.
-- Những mẫu lỗi liên quan tới đồng thời hoặc trạng thái dùng chung.
-- Một số thao tác không nhất quán giữa cách dùng kiểu và phương thức.
+- Possible dereference of a potentially null value along analyzed flows.
+- Confusing uses of comparison, equals, hashCode, or API calls.
+- Resources created without being closed along certain paths.
+- Patterns tied to concurrency or shared state.
+- Inconsistent operations across types and methods.
 
-Đây là **khả năng phụ thuộc bộ rule và điều kiện suy luận**; không phải mọi công cụ bytecode đều phát hiện mọi loại lỗi kể trên, và cũng không phải mọi cảnh báo là lỗi chắc chắn trong ứng dụng cụ thể.
+These are **capabilities dependent on rule sets and inference conditions**; not every bytecode tool detects every flaw above, nor is every warning a guaranteed defect in a particular application.
 
-### 3.2. Khác biệt giữa source và bytecode
+### 3.2. Differences between source and bytecode
 
-Đoạn Java:
+The Java snippet:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path)) {
@@ -167,42 +167,42 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ~~~
 
-được compiler chuyển thành một chuỗi lệnh và đường xử lý ngoại lệ để đóng stream theo ngữ nghĩa **try-with-resources**. Phân tích bytecode nhìn thấy cấu trúc đã biên dịch; phân tích nguồn nhìn thấy cú pháp và mục đích được biểu đạt bởi **try-with-resources**.
+is compiled into an instruction sequence and exception-handling edges to close the stream under **try-with-resources** semantics. Bytecode analysis sees the compiled structure; source analysis sees the syntax and intent expressed by **try-with-resources**.
 
-Hai công cụ có thể đánh giá cùng hành vi từ các biểu diễn khác nhau:
+Two tools can examine the same behavior from different representations:
 
-- Công cụ nguồn có thể kiểm tra quy tắc “sử dụng try-with-resources khi mở tài nguyên”.
-- Công cụ bytecode có thể suy luận những đường đi mà tài nguyên được đóng hoặc còn khả năng bị rò rỉ.
-- Kiểm thử động có thể xác nhận stream thực sự được đóng trong các tình huống đã thiết lập.
+- A source tool can enforce a rule "use try-with-resources when opening resources."
+- A bytecode tool can infer paths where a resource is closed or might still leak.
+- Dynamic tests can confirm the stream actually closes in configured scenarios.
 
-Không nên tuyên bố bytecode “tốt hơn source” hoặc ngược lại. **Mỗi dạng có tín hiệu và mất mát thông tin khác nhau.**
+Do not declare bytecode "better than source" or vice versa. **Each representation carries different signals and information loss.**
 
-### 3.3. Thông tin không còn ở dạng dễ quan sát
+### 3.3. Information no longer easily observable
 
-Bytecode thường không giữ nguyên:
+Bytecode typically drops or obscures:
 
-- Khoảng trắng, cách xuống dòng và phần lớn bố cục mã nguồn.
-- Bình luận giải thích quy tắc nghiệp vụ.
-- Ý định đặt tên một số biến cục bộ nếu build không giữ metadata phù hợp.
-- Toàn bộ cấu trúc cấp cao của source theo đúng cách người lập trình đã viết.
+- Whitespace, line breaks, and most source layout.
+- Comments explaining business rules.
+- Certain local variable names if the build omits corresponding metadata.
+- Full high-level source structure exactly as the programmer wrote it.
 
-Thông tin dòng nguồn hoặc tên biến cục bộ **có thể được giữ** nếu cấu hình biên dịch phát ra metadata tương ứng; không nên giả định luôn có hoặc luôn bị loại bỏ.
+Source line numbers or local variable names **can be retained** if compiler flags emit that metadata; never assume they are always present or always stripped.
 
-Vì vậy, một bytecode analyzer có thể đưa ra cảnh báo đúng về đường thực thi nhưng không thể thay thế formatter hoặc đánh giá chất lượng tài liệu Javadoc.
+Thus, a bytecode analyzer can raise accurate execution-path warnings, yet cannot replace a formatter or assess Javadoc quality.
 
-## 4. Kiểm tra mã do compiler hoặc công cụ sinh ra
+## 4. Checking compiler- or tool-generated code
 
-Trong một dự án Java hiện đại, mã được chạy không nhất thiết chỉ đến từ tệp **.java** do lập trình viên viết tay.
+In a modern Java project, executed code does not necessarily come only from handwritten **.java** files.
 
-Ví dụ:
+Examples:
 
-- **Annotation processor** sinh thêm lớp Java hoặc mã hỗ trợ khi biên dịch.
-- Một số framework tạo proxy, bridge, accessor hoặc thành phần phụ trợ.
-- Compiler có thể tạo phương thức synthetic hoặc bridge để thực hiện quy tắc ngôn ngữ.
-- Một module có thể chứa thư viện viết bằng ngôn ngữ JVM khác rồi đóng gói thành **.class**.
-- Plugin build có thể tạo source hoặc biến đổi bytecode trong một bước riêng.
+- **Annotation processors** generate extra Java classes or helper code during compilation.
+- Frameworks generate proxies, bridges, accessors, or auxiliary components.
+- The compiler can synthesize synthetic or bridge methods to satisfy language rules.
+- A module may contain libraries written in other JVM languages packaged into **.class** files.
+- Build plugins can generate sources or transform bytecode in a separate step.
 
-### 4.1. Vì sao phạm vi dễ bị lệch?
+### 4.1. Why scopes easily drift out of alignment
 
 ~~~text
 src/main/java  -----> source scanner
@@ -219,32 +219,32 @@ src/main/java  -----> source scanner
          packaged application
 ~~~
 
-Nếu source scanner chỉ nhận **src/main/java**, nó có thể **không nhìn thấy generated source**. Ngược lại, bytecode analyzer chạy trên thư mục class sau compilation có thể thấy nhiều lớp đã được sinh ra, tùy cách build tạo artifact và đường dẫn được quét.
+If a source scanner only reads **src/main/java**, it can **miss generated sources**. Conversely, a bytecode analyzer running on compiled class directories may see generated classes, depending on how the build creates artifacts and which paths are scanned.
 
-Điều cần kiểm tra trong dự án thật:
+Things to check in real projects:
 
-1. Tệp nguồn nào được đưa vào công cụ phân tích?
-2. Thư mục generated source có được tính không, và nếu có thì ai chịu trách nhiệm sửa cảnh báo?
-3. Thư mục class nào được quét: main, test, integration test hay tất cả?
-4. Có module hoặc JAR nào không được build/quét trong pipeline?
-5. Có bước biến đổi bytecode **sau** lần phân tích không?
+1. Which source files are fed into analysis tools?
+2. Are generated-source directories included, and if so, who owns fixing warnings in them?
+3. Which class directories are scanned: main, test, integration test, or all?
+4. Are any modules or JARs omitted from building/scanning in the pipeline?
+5. Do bytecode transformations happen **after** the analysis step?
 
-Một scanner chạy xanh trên một phần đầu vào **không thể chứng minh** các phần còn lại không có vấn đề.
+A green scanner run over partial inputs **cannot prove** the remaining parts are free of issues.
 
-## 5. Phân tích cấu hình: nhìn vào điều kiện vận hành và triển khai
+## 5. Configuration analysis: looking at operational and deployment conditions
 
-Cấu hình cũng có thể làm một ứng dụng đúng về logic trở nên khó vận hành hoặc có rủi ro bảo mật. Ví dụ:
+Configuration can also render a logically sound application hard to operate or insecure. Examples:
 
-- Mở rộng phạm vi endpoint quản trị được expose qua HTTP.
-- Bật chế độ debug hoặc logging nhạy cảm trong môi trường production.
-- Dùng timeout hoặc số connection thiếu phù hợp với tải.
-- Khai báo image container hoặc dependency với phiên bản không được kiểm soát.
-- Cấp quyền quá rộng cho workload hoặc service account.
-- Đặt thông tin bí mật trực tiếp trong tệp cấu hình được commit.
+- Overly broad web exposure of administrative endpoints.
+- Enabling debug mode or sensitive logging in production.
+- Using timeouts or connection pool sizes mismatched to load.
+- Declaring container images or dependencies with uncontrolled versions.
+- Granting overly broad permissions to workloads or service accounts.
+- Committing secrets directly inside configuration files.
 
-**Phân tích cấu hình** thường đọc **YAML, properties, JSON, XML, build scripts, Dockerfile, manifest hoặc Infrastructure as Code** để tìm cấu trúc và giá trị theo chính sách.
+**Configuration analysis** commonly reads **YAML, properties, JSON, XML, build scripts, Dockerfiles, manifests, or Infrastructure as Code** to check structures and values against policy.
 
-### 5.1. Ví dụ Spring Boot: lựa chọn cấu hình có ý nghĩa
+### 5.1. Spring Boot example: meaningful configuration choices
 
 ~~~yaml
 management:
@@ -254,11 +254,11 @@ management:
         include: "*"
 ~~~
 
-Đây là cấu hình minh họa có thể khiến nhiều endpoint quản trị được đưa vào phạm vi exposure web, tùy phiên bản và cấu hình ứng dụng. Một rule tĩnh có thể yêu cầu xem xét việc sử dụng ký tự **"*"** vì đây là cấu hình rộng.
+This illustrative configuration can place many management endpoints under web exposure, depending on framework version and app config. A static rule might flag **"*"** as overly broad.
 
-Tuy nhiên, **cấu hình exposure không tự chứng minh endpoint truy cập được bởi người không có quyền**. Còn cần xét cấu hình xác thực, phân quyền, network, reverse proxy, profile đang chạy và phiên bản framework.
+However, **exposure config alone does not prove unauthorized users can reach those endpoints**. Authentication, authorization, networking, reverse proxies, active profiles, and framework versions also matter.
 
-Một cách khai báo chặt hơn, khi ứng dụng chỉ cần một tập nhỏ endpoint:
+A tighter declaration when an app only needs a small endpoint set:
 
 ~~~yaml
 management:
@@ -268,83 +268,83 @@ management:
         include: health,info
 ~~~
 
-Ngay cả cấu hình này vẫn cần cân nhắc **nội dung dữ liệu được trả về**, quyền truy cập và chính sách vận hành. Công cụ quét cấu hình giúp phát hiện rủi ro từ giá trị khai báo, **không thay thế kiểm thử truy cập thực tế**.
+Even this setting requires evaluating **returned payload contents**, access control, and operational policy. Config scanners spot declared risks; **they do not replace real access testing**.
 
-### 5.2. Cấu hình động và profile
+### 5.2. Dynamic configuration and profiles
 
-Một file có thể không phản ánh giá trị cuối cùng khi chạy:
+One file may not reflect final runtime values:
 
 ~~~yaml
 service:
   timeout-ms: 1500
 ~~~
 
-Giá trị thực có thể đến từ biến môi trường như **SERVICE_TIMEOUT_MS**, tham số dòng lệnh hoặc cấu hình ở tầng cao hơn theo quy tắc ưu tiên của framework. Nếu scanner chỉ đọc file này, nó biết giá trị khai báo **1500**, nhưng không thể biết chắc production hiện dùng bao nhiêu nếu không có thông tin môi trường tương ứng.
+The actual value may come from an environment variable like **SERVICE_TIMEOUT_MS**, command-line flags, or higher-precedence config per framework rules. If a scanner only reads this file, it sees the declared value **1500**, yet cannot be certain what production actually uses without environment context.
 
-Các nguồn cấu hình có thể ghi đè nhau:
+Configuration sources can override one another:
 
-- Tệp mặc định của ứng dụng.
-- Tệp hoặc profile riêng theo môi trường.
-- Biến môi trường và tham số dòng lệnh.
-- Cấu hình được inject từ hệ thống triển khai.
-- Secret manager hoặc config service ngoài repository.
+- Application default files.
+- Environment-specific files or profiles.
+- Environment variables and command-line arguments.
+- Config injected by deployment orchestration.
+- External secret managers or config services outside the repository.
 
-Vì vậy, cần phân biệt **cấu hình khai báo trong repository** với **cấu hình hiệu lực tại runtime**. Một quy tắc có thể dùng dữ liệu runtime nếu công cụ được cung cấp, nhưng không nên giả định scanner tĩnh tự nhìn thấy mọi nguồn ghi đè.
+Thus, distinguish **repository-declared configuration** from **effective runtime configuration**. Rules can use runtime data if supplied, yet never assume a static scanner automatically sees every override source.
 
-## 6. Cấu hình build và dependency là một phạm vi riêng
+## 6. Build and dependency configuration is its own scope
 
-Các tệp như **pom.xml**, **build.gradle**, version catalog và lockfile cho thấy cách dự án chọn thư viện, plugin, compiler option và nguồn artifact. Quét những tệp này có thể phát hiện:
+Files such as **pom.xml**, **build.gradle**, version catalogs, and lockfiles dictate how a project picks libraries, plugins, compiler flags, and artifact origins. Scanning them can reveal:
 
-- Dependency hoặc plugin có phiên bản đã biết có lỗ hổng theo cơ sở dữ liệu tư vấn của công cụ.
-- Sử dụng phiên bản không xác định hoặc cơ chế resolve thiếu kiểm soát, tùy chính sách.
-- Cấu hình bỏ qua test hoặc phân tích trong một số job.
-- Sự khác nhau giữa dependency chính và dependency chỉ dùng cho kiểm thử.
-- Những quy định về nguồn tải, checksum hoặc xác minh artifact chưa được thực hiện.
+- Dependencies or plugins on versions with known vulnerabilities per the tool's advisory database.
+- Unpinned versions or uncontrolled resolution mechanisms, depending on policy.
+- Settings that skip tests or analysis in certain jobs.
+- Differences between main dependencies and test-only dependencies.
+- Unenforced rules for repository origins, checksums, or artifact verification.
 
-### 6.1. Phân tích thành phần phần mềm khác phân tích bytecode
+### 6.1. Software Composition Analysis differs from bytecode analysis
 
-**Software Composition Analysis (SCA)** thường dựa vào danh sách thư viện, phiên bản, dependency tree, lockfile hoặc **Software Bill of Materials (SBOM)**. Nó có thể báo rằng một phiên bản thư viện nằm trong danh sách có lỗ hổng đã công bố.
+**Software Composition Analysis (SCA)** typically relies on library inventories, versions, dependency trees, lockfiles, or **Software Bill of Materials (SBOM)**. It can report that a library version matches published vulnerability advisories.
 
-Điều này **không đồng nghĩa** bytecode analyzer đã chứng minh ứng dụng gọi tới đoạn mã dễ bị khai thác. Ngược lại, một bản JAR có cấu trúc bytecode “không có cảnh báo” vẫn có thể chứa thư viện với CVE đã biết.
+This **does not mean** a bytecode analyzer proved the app calls the exploitable function. Conversely, a JAR with "zero bytecode warnings" can still embed a library carrying a known CVE.
 
-| Phân tích | Câu hỏi chính |
+| Analysis | Core question |
 | --- | --- |
-| Quét **source Java** | Cách viết, lời gọi, luồng dữ liệu và cấu trúc mã có biểu hiện lỗi không? |
-| Quét **bytecode JVM** | Mã đã biên dịch có mẫu lỗi hoặc đường thực thi đáng ngờ nào không? |
-| **SCA/dependency scan** | Artifact hoặc dependency ở phiên bản nào, có tư vấn lỗ hổng hay vi phạm chính sách không? |
-| **Configuration scan** | Các thiết lập khai báo có đáp ứng chính sách bảo mật/vận hành không? |
-| **Runtime test** | Hệ thống ở môi trường đã thiết lập có hoạt động như hợp đồng không? |
+| **Java source** scan | Do coding style, calls, data flow, and structure reveal flaws? |
+| **JVM bytecode** scan | Does compiled code contain suspicious bug patterns or execution paths? |
+| **SCA/dependency scan** | Which versions are artifacts/dependencies on, and are there advisories or policy breaches? |
+| **Configuration scan** | Do declared settings comply with security/operational policies? |
+| **Runtime test** | Does the system in the configured environment honor its contract? |
 
-Kết quả SCA còn phụ thuộc mức độ đầy đủ của cây dependency, dữ liệu tư vấn, cách ánh xạ package/version và ngữ cảnh sử dụng. Một cảnh báo có thể cần đánh giá mức độ ảnh hưởng và khả năng khai thác thực tế; **không được xóa cảnh báo chỉ vì không thấy lời gọi trực tiếp trong mã ứng dụng**.
+SCA results also depend on dependency-tree completeness, advisory feeds, package/version mapping, and usage context. Findings may need impact and reachability assessment; **never dismiss an alert merely because no direct call appears in app source code**.
 
-### 6.2. Source set, scope và phần mềm được đóng gói
+### 6.2. Source sets, scopes, and packaged software
 
-Một thư viện chỉ dùng cho test có thể không nằm trong sản phẩm chạy production. Một dependency được khai báo có thể không được đóng gói theo đúng cách người đọc suy đoán. Ngược lại, một JAR được đưa vào container qua bước đóng gói ngoài repository có thể không được liệt kê trong source tree.
+A test-only library may never enter the production artifact. A declared dependency might not package the way a reader guesses. Conversely, a JAR copied into a container image outside the build may not appear in the source tree.
 
-Do đó, khi đánh giá SCA cần xác định mục tiêu:
+When evaluating SCA, clarify the target:
 
-- Kiểm tra **mọi dependency trong quá trình phát triển** hay chỉ dependency runtime?
-- Kiểm tra **artifact được deploy thật** hay chỉ file khai báo?
-- Có dependency bắc cầu (*transitive*) và plugin build được đưa vào không?
-- Có JAR được sao chép thủ công vào image hoặc thư mục triển khai không?
+- Check **all development dependencies** or only runtime dependencies?
+- Check **actual deployed artifacts** or only declaration files?
+- Are **transitive** dependencies and build plugins covered?
+- Are any JARs manually copied into images or deployment folders?
 
-Đây là câu hỏi về **phạm vi đầu vào**, không chỉ là lựa chọn công cụ.
+These are questions about **input scope**, not merely tool choice.
 
-## 7. Một lỗi có thể được phát hiện ở những lớp nào?
+## 7. At which layers can a single flaw be caught?
 
-Xem một ví dụ truy vấn dữ liệu dùng chuỗi từ bên ngoài:
+Consider a database query built using an external string:
 
 ~~~java
-// Minh họa cách viết cần tránh với input do client cung cấp:
+// Anti-pattern illustration with client-supplied input:
 String sql = "SELECT id FROM orders WHERE customer_id = '"
         + customerId + "'";
 Statement statement = connection.createStatement();
 ResultSet result = statement.executeQuery(sql);
 ~~~
 
-Một số công cụ phân tích nguồn có khả năng theo dõi dữ liệu từ input tới SQL execution có thể cảnh báo nguy cơ injection. Một số công cụ phân tích bytecode hoặc data-flow cũng có thể phát hiện mẫu rủi ro tương ứng nếu đủ ngữ cảnh. Nhưng một linter về định dạng sẽ không phát hiện, và scanner cấu hình cũng không chứng minh câu truy vấn an toàn.
+Source analyzers tracking input data to SQL execution can warn of injection risk. Bytecode or data-flow analyzers may also spot the pattern given enough context. Yet a formatting linter will miss it, and a configuration scanner cannot prove the query safe.
 
-Cách viết tách dữ liệu khỏi cấu trúc:
+Separating data from query structure:
 
 ~~~java
 String sql = "SELECT id FROM orders WHERE customer_id = ?";
@@ -359,58 +359,58 @@ try (PreparedStatement query =
 }
 ~~~
 
-**process** và các biến thuộc môi trường repository là thành phần minh họa; đoạn mã tập trung vào cơ chế bind và đóng tài nguyên. PreparedStatement giúp xử lý injection đối với **giá trị customerId**, nhưng vẫn chưa cho biết người dùng được phép xem các đơn hàng đó hay không.
+**process** and surrounding repository variables are illustrative; the snippet focuses on parameter binding and resource closing. PreparedStatement addresses injection for the **customerId value**, yet says nothing about whether the caller is authorized to view those orders.
 
-| Câu hỏi review | Lớp kiểm tra có thể hỗ trợ |
+| Review question | Checking layer that can help |
 | --- | --- |
-| Mã ghép dữ liệu vào SQL bằng nối chuỗi? | Phân tích source/data-flow hoặc bytecode với rule phù hợp |
-| Cấu trúc truy vấn có bind giá trị? | Review source, kiểm thử tích hợp và công cụ phân tích chuyên biệt |
-| Tài nguyên JDBC có đường đi không đóng? | Phân tích source/bytecode, kiểm thử lỗi và giám sát pool |
-| Cấu hình DB có timeout hợp lý? | Quét cấu hình và kiểm thử vận hành |
-| Driver và thư viện có bản vá phù hợp? | SCA và kiểm kê artifact triển khai |
-| Người gọi có được phép đọc customerId này? | Thiết kế authorization, kiểm thử quyền truy cập |
-| Truy vấn có hoạt động đúng trên DB thực? | Kiểm thử tích hợp với schema và dữ liệu phù hợp |
+| Does code concatenate data into SQL? | Source/data-flow or bytecode analysis with matching rules |
+| Does the query bind values? | Source review, integration tests, and targeted analyzers |
+| Can JDBC resources skip closing? | Source/bytecode analysis, failure tests, pool monitoring |
+| Does DB config have sensible timeouts? | Configuration scans and operational tests |
+| Are drivers and libraries patched? | SCA and deployed artifact inventory |
+| Is the caller allowed to read this customerId? | Authorization design, access-control tests |
+| Does the query work on the real DB? | Integration tests against matching schema and data |
 
-**Kết luận:** nhiều phạm vi kiểm tra tạo bằng chứng bổ trợ, nhưng không phạm vi nào tự động bao trùm toàn bộ tính đúng đắn và bảo mật.
+**Conclusion:** multiple checking scopes yield complementary evidence, yet no single scope covers full correctness and security automatically.
 
-## 8. Giới hạn chung của phân tích tĩnh
+## 8. General limits of static analysis
 
-Một phân tích tĩnh thường không thể liệt kê chính xác mọi tình huống runtime, đặc biệt khi có:
+Static analysis usually cannot enumerate every runtime scenario accurately, especially with:
 
-- **Reflection:** tên class hoặc phương thức được chọn động từ chuỗi.
-- **Dynamic class loading/plugin:** mã mới chỉ được tải khi vận hành.
-- **Dependency injection:** đối tượng thực tế phụ thuộc cấu hình hoặc profile.
-- **Native method hoặc external service:** tác dụng phụ xảy ra bên ngoài phần mã đang quét.
-- **Concurrency:** các lịch chạy và interleaving có thể rất lớn.
-- **Dữ liệu runtime:** giá trị biến môi trường, cơ sở dữ liệu và yêu cầu người dùng không cố định.
-- **Generated code và build variants:** artifact cuối có thể khác phần nguồn mà công cụ đã đọc.
+- **Reflection:** class or method names chosen dynamically from strings.
+- **Dynamic class loading / plugins:** code loaded only at runtime.
+- **Dependency injection:** concrete objects determined by config or profiles.
+- **Native methods or external services:** side effects occurring outside scanned code.
+- **Concurrency:** vast numbers of execution schedules and interleavings.
+- **Runtime data:** environment variables, database records, and live user requests are not fixed.
+- **Generated code and build variants:** final artifacts may differ from what the tool scanned.
 
-Hệ quả là:
+Consequences:
 
-1. Có thể có **false positive**: công cụ cảnh báo một đường đi thực tế không thể xảy ra trong hợp đồng ứng dụng.
-2. Có thể có **false negative**: lỗi thật không được rule nhận ra hoặc nằm ngoài phần đầu vào được quét.
-3. Không có cảnh báo **không phải bằng chứng** phần mềm không có lỗi.
+1. **False positives** can occur: the tool warns on a path impossible under application contracts.
+2. **False negatives** can occur: real bugs go unrecognized by rules or lie outside scanned inputs.
+3. Zero warnings is **not proof** the software is bug-free.
 
-### 8.1. Ví dụ false positive có thể cần xem xét
+### 8.1. Example false positive worth inspecting
 
-Giả sử một scanner thấy giá trị null có thể truyền tới một phương thức yêu cầu không null. Nhưng ở điểm gọi, ứng dụng đã kiểm tra một bất biến mà scanner không mô hình hóa được. Đây **có thể** là false positive.
+Suppose a scanner sees a null value possibly flowing into a non-null method, yet the caller already enforces an invariant the scanner cannot model. That **may** be a false positive.
 
-Không nên lập tức tắt cảnh báo. Cách xử lý tốt là:
+Do not immediately silence the warning. Better steps:
 
-- Kiểm chứng bất biến thực sự tồn tại trên mọi đường đi.
-- Làm hợp đồng rõ hơn trong mã nếu khả thi, ví dụ validation hoặc kiểu dữ liệu chặt hơn.
-- Thêm kiểm thử phù hợp nếu rủi ro quan trọng.
-- Chỉ suppression có lý do tại phạm vi nhỏ nếu công cụ vẫn không hiểu.
+- Verify the invariant truly holds on every path.
+- Express the contract more clearly in code if practical, via validation or tighter types.
+- Add appropriate tests if the risk matters.
+- Only apply justified, narrowly scoped suppression if the tool still cannot understand it.
 
-### 8.2. Ví dụ false negative do thiếu phạm vi
+### 8.2. Example false negative from missing scope
 
-Nếu rule về secrets chỉ quét **src/main/resources**, một giá trị nhạy cảm được viết trong file cấu hình triển khai nằm ở vị trí khác có thể không được xét. Scanner có thể báo 0 phát hiện nhưng nguyên nhân là **không đọc tệp đó**, không phải giá trị an toàn.
+If a secrets rule scans only **src/main/resources**, a sensitive credential placed in a deployment config file elsewhere may go unexamined. The scanner reports 0 findings simply because **it never read that file**, not because the value is safe.
 
-Đây là lý do phải kiểm soát danh sách include/exclude, source set, module và các bước sinh artifact.
+That is why include/exclude lists, source sets, modules, and artifact-generation steps must be controlled.
 
-## 9. Chuỗi kiểm tra trong CI: mỗi lớp có một trách nhiệm
+## 9. CI checking chain: each layer owns a responsibility
 
-Một pipeline có thể sử dụng nhiều loại kiểm tra:
+A pipeline can combine multiple check types:
 
 ~~~text
 Checkout source + build/config
@@ -420,46 +420,46 @@ Checkout source + build/config
    (style, AST, data-flow)
              |
              v
-        Compile
-     (javac, processors)
+          Compile
+    (javac, processors)
              |
              v
       Bytecode checks
-     (.class và classpath)
+   (.class and classpath)
              |
              v
-      Unit/component tests
+    Unit/component tests
              |
              v
-   Package / inspect artifacts
+  Package / inspect artifacts
              |
              v
-       Integration tests
+     Integration tests
              |
              v
-       Deploy theo chính sách
+   Deploy per policy
 
-  Configuration/SCA scans có thể được chạy song song
-  ở những điểm có đủ đầu vào tương ứng.
+  Configuration/SCA scans can run in parallel
+  wherever corresponding inputs are ready.
 ~~~
 
-Một số kiểm tra source cần compiler hoặc type resolution nên có thể chạy cùng giai đoạn compile. SCA trên artifact được đóng gói có thể cần đợi packaging; quét file khai báo có thể chạy sớm. Không nên coi sơ đồ này là thứ tự bắt buộc.
+Some source checks require compilation or type resolution and thus run alongside compile. SCA on packaged artifacts may wait for packaging, while declaration-file scans run earlier. Never treat this diagram as one rigid mandatory sequence.
 
-### 9.1. Ví dụ bảng phạm vi trong một dự án đa module
+### 9.1. Example scope table in a multi-module project
 
-| Bước | Đầu vào đã chọn | Bằng chứng tạo ra | Cần tránh hiểu nhầm |
+| Step | Selected inputs | Evidence produced | Misconceptions to avoid |
 | --- | --- | --- | --- |
-| Style/AST | Mọi tệp main Java thuộc các module mục tiêu | Vi phạm quy ước và rule source | Không chứng minh test source và generated source đã được quét |
-| Compile | Source set và dependency của build | Cú pháp, kiểu và class files biên dịch được | Không chứng minh hành vi runtime đúng |
-| Bytecode | Các class main mới build | Mẫu lỗi trong bytecode được phân tích | Không bao trùm tất cả thư viện hoặc code động |
-| Configuration | Các file config, Dockerfile/IaC được khai báo | Cảnh báo policy trên các giá trị nguồn | Không biết hết override production |
-| SCA | Cây phụ thuộc và artifact đã chọn | Package/version, cảnh báo tư vấn | Không xác nhận đường khai thác thực sự |
-| Unit test | Code + dữ liệu test đã định nghĩa | Kết quả của các oracle cụ thể | Không kiểm chứng mọi tổ hợp |
-| Integration test | Hạ tầng và cấu hình test | Hành vi tích hợp quan sát được | Môi trường test vẫn có thể khác production |
+| Style/AST | All main Java files in target modules | Convention and source rule violations | Does not prove test or generated sources were scanned |
+| Compile | Build source sets and dependencies | Syntax, types, and compilable class files | Does not prove runtime behavior is right |
+| Bytecode | Newly built main classes | Bug patterns in analyzed bytecode | Does not cover all libraries or dynamic code |
+| Configuration | Declared config files, Dockerfiles/IaC | Policy alerts on source values | Does not know all production overrides |
+| SCA | Dependency tree and selected artifacts | Packages/versions, advisory warnings | Does not confirm real exploit reachability |
+| Unit tests | Code + defined test data | Outcomes for specific oracles | Does not verify every combination |
+| Integration tests | Test infrastructure and config | Observed integration behavior | Test environment can still differ from production |
 
-### 9.2. Vì sao một module bị bỏ sót là vấn đề
+### 9.2. Why omitting one module matters
 
-Giả sử repository có các module:
+Suppose a repository has three modules:
 
 ~~~text
 checkout-api
@@ -467,15 +467,15 @@ checkout-domain
 checkout-batch
 ~~~
 
-Nếu cấu hình scanner chỉ chạy trên **checkout-api** và **checkout-domain**, một lỗi trong **checkout-batch** không thể được phát hiện bởi lần chạy đó. Kết luận chính xác phải là:
+If scanner configuration covers only **checkout-api** and **checkout-domain**, a bug in **checkout-batch** cannot be detected by that run. An accurate conclusion must be:
 
-> Những check được cấu hình đã hoàn thành trên hai module được chọn; module batch chưa có bằng chứng tương đương.
+> Configured checks completed on the two selected modules; the batch module lacks equivalent evidence.
 
-Không nên viết “toàn bộ hệ thống sạch cảnh báo” khi pipeline chưa chứng minh đã quét toàn bộ phần mềm trong phạm vi phát hành.
+Never state "the entire system is clean of warnings" when the pipeline has not proven it scanned everything in release scope.
 
-## 10. Đọc báo cáo theo nguyên nhân, không theo nhãn màu
+## 10. Reading reports by root cause, not colored badges
 
-Một báo cáo tự động có thể nêu:
+An automated report may state:
 
 ~~~text
 RULE: POSSIBLE_NULL_DEREFERENCE
@@ -485,96 +485,96 @@ SEVERITY: warning
 CONFIDENCE: medium
 ~~~
 
-Đây là **mẫu mô tả giả định** để minh họa thông tin cần đọc, không phải đầu ra từ một công cụ đã chạy. Điều cần rút ra:
+This is a **hypothetical description sample** illustrating what details to read, not output from an executed tool. Key items to extract:
 
-- **Rule:** phát hiện loại biểu hiện gì?
-- **Target:** công cụ nhìn thấy tệp, module, class hay artifact nào?
-- **Vị trí:** có thể lần về mã nguồn/điểm cấu hình nào?
-- **Severity:** mức ưu tiên do công cụ/chính sách gán, không đồng nghĩa mức độ ảnh hưởng tuyệt đối.
-- **Confidence:** độ tin cậy mà công cụ đánh giá cho suy luận, nếu công cụ có thuộc tính này.
-- **Bằng chứng đường đi:** công cụ có chỉ ra luồng dữ liệu hoặc nhánh liên quan không?
+- **Rule:** what symptom type was detected?
+- **Target:** which files, modules, classes, or artifacts did the tool inspect?
+- **Location:** where in source or config does it trace back?
+- **Severity:** tool/policy priority rating, not absolute impact.
+- **Confidence:** tool's confidence in its inference, if provided.
+- **Path evidence:** does the tool show data flow or related branches?
 
-Một cảnh báo “high severity” từ cấu hình nhưng không áp dụng ở môi trường đang chạy vẫn cần đánh giá phạm vi. Một cảnh báo mức thấp nhưng lặp lại ở đường xử lý quan trọng có thể cần ưu tiên. **Không nên chỉ đếm số cảnh báo mà bỏ qua bản chất và mức độ ảnh hưởng.**
+A "high severity" config warning inapplicable to the active runtime environment still needs scope assessment. Conversely, a low-rated warning recurring on a critical path may deserve priority. **Never count raw warning totals while ignoring nature and impact.**
 
-### 10.1. Quy trình xử lý cảnh báo
+### 10.1. Warning triage workflow
 
-1. **Xác nhận phạm vi:** công cụ đọc tệp, class và cấu hình phiên bản nào?
-2. **Hiểu rule:** điều kiện phát hiện và giả định của công cụ là gì?
-3. **Tái hiện lý do:** kiểm tra source, bytecode liên quan hoặc giá trị cấu hình.
-4. **Đối chiếu hợp đồng:** có đường đi thực tế nào dẫn tới lỗi không?
-5. **Quyết định sửa hoặc giảm rủi ro:** ưu tiên sửa mã/hợp đồng trước khi suppression.
-6. **Nếu suppression cần thiết:** ghi lý do, phạm vi tối thiểu, người review và điều kiện xem lại.
-7. **Giữ bằng chứng hồi quy:** thêm test, rule hoặc cấu hình phù hợp để lỗi không tái diễn.
+1. **Confirm scope:** which files, classes, and config versions did the tool read?
+2. **Understand the rule:** what are the detection conditions and tool assumptions?
+3. **Reproduce rationale:** inspect relevant source, bytecode, or config values.
+4. **Cross-check contracts:** does an actual execution path lead to failure?
+5. **Decide fix or risk reduction:** prefer fixing code/contracts before suppressing.
+6. **If suppression is needed:** record rationale, minimal scope, reviewer, and review conditions.
+7. **Keep regression evidence:** add tests, rules, or config guards so the bug does not return.
 
-Một cảnh báo “đã xử lý” có thể mang nhiều trạng thái: đã sửa, được chấp nhận có thời hạn, false positive có giải thích, hoặc còn chờ phân tích. Không nên gộp tất cả vào “không còn lỗi”.
+A "handled" warning can hold distinct states: fixed, time-bound accepted risk, justified false positive, or awaiting analysis. Never lump them all into "no bugs left."
 
-## 11. Baseline và quality gate phải phản ánh phạm vi
+## 11. Baselines and quality gates must reflect scope
 
-Khi đưa phân tích tĩnh vào codebase có nhiều cảnh báo tồn đọng, nhóm có thể dùng **baseline** để ưu tiên không đưa thêm vấn đề mới. Nhưng baseline cũng dễ làm kết quả đẹp trên bảng điều khiển trong khi nợ kỹ thuật cũ vẫn còn nguyên.
+When introducing static analysis to a codebase with heavy backlog warnings, teams often use a **baseline** to block newly introduced issues first. Yet baselines easily make dashboards look clean while legacy debt remains intact.
 
-Một cách đặt quality gate có căn cứ:
+A grounded approach to quality gates:
 
-- **Mã mới:** chặn các lỗi nghiêm trọng có độ tin cậy cao theo chính sách.
-- **Mã cũ:** duy trì danh sách cảnh báo đã xác nhận và có kế hoạch giảm dần.
-- **Cấu hình mới:** kiểm tra các quy tắc rủi ro trước khi được merge.
-- **Phụ thuộc:** có quy trình đánh giá lỗ hổng và cập nhật, kể cả dependency bắc cầu.
-- **Quyền miễn trừ:** có lý do, người phê duyệt, thời hạn hoặc điều kiện xem lại.
+- **New code:** block high-confidence critical bugs per policy.
+- **Legacy code:** maintain a confirmed warning inventory with a reduction plan.
+- **New config:** enforce risk policies before merge.
+- **Dependencies:** maintain vulnerability triage and update workflows, including transitive dependencies.
+- **Waivers:** require rationale, approver, expiration date, or review condition.
 
-Chú ý rằng công cụ báo **“0 new issues”** có thể chỉ là so sánh với baseline, **không đồng nghĩa “0 issues trong toàn bộ phần mềm”**.
+Remember that **"0 new issues"** may only reflect comparison against a baseline, **not "0 issues across the software."**
 
-### 11.1. Cấu hình và phiên bản của chính công cụ cũng là đầu vào
+### 11.1. Tool configuration and version are also inputs
 
-Kết quả phụ thuộc:
+Results depend on:
 
-- Phiên bản scanner và tập quy tắc được bật.
-- JDK và bytecode version mà scanner hỗ trợ.
-- Các path include/exclude và scope module.
-- Classpath, dependency resolution và dữ liệu cấu hình.
-- Profile build, annotation processor, generated source.
-- Baseline, suppression và ngưỡng quality gate.
+- Scanner version and enabled rule set.
+- JDK and bytecode versions supported by the scanner.
+- Include/exclude paths and module scopes.
+- Classpath, dependency resolution, and config data.
+- Build profiles, annotation processors, and generated sources.
+- Baselines, suppressions, and quality-gate thresholds.
 
-Nếu nâng cấp công cụ, số cảnh báo có thể tăng vì rule mới chứ không phải mã đột nhiên xấu hơn. Nếu giảm cảnh báo vì có rule bị tắt, đó không chứng minh chất lượng đã cải thiện. Cần xem xét **độ bao phủ và phiên bản quy tắc** cùng với số lượng cảnh báo.
+When upgrading a tool, warning counts may climb due to new rules rather than code suddenly worsening. When warnings drop because rules were disabled, quality did not improve. Always check **coverage and rule versions** alongside warning counts.
 
-## 12. Khi nào kiểm tra mã nguồn, bytecode hay cấu hình trước?
+## 12. When to check source, bytecode, or configuration first?
 
-Có thể chọn lớp kiểm tra theo câu hỏi cần trả lời:
+Pick checking layers based on the question to answer:
 
-| Mục tiêu | Kiểm tra ưu tiên | Cần bổ sung |
+| Goal | Priority check | What to add |
 | --- | --- | --- |
-| Thống nhất tên, định dạng, cấu trúc Java | Source/style/AST | Review khả năng đọc và ngoại lệ hợp lý |
-| Phát hiện mẫu null hoặc sử dụng API sai | Source có thông tin kiểu và/hoặc bytecode analyzer | Unit test cho các đường đi quan trọng |
-| Rà soát class sinh ra và mã đã biên dịch | Bytecode sau build | Phân tích phần generated source khi cần |
-| Kiểm soát endpoint, quyền, timeout khai báo | Configuration scan | Kiểm tra effective configuration tại runtime |
-| Rà soát dependency dễ tổn thương | SCA/manifest/SBOM hoặc artifact scan | Đánh giá ảnh hưởng và quy trình cập nhật |
-| Đúng ngưỡng nghiệp vụ, lỗi và trạng thái | Unit/component/integration test có oracle | Review hợp đồng và các ca biên |
-| Ngăn hai yêu cầu cùng ghi đè dữ liệu | Concurrency/integration test, DB constraints | Thiết kế giao dịch và giám sát |
-| Xác nhận tính năng thực sự chạy trong production | Smoke/monitoring/quan sát runtime | Kết hợp kiểm tra tĩnh và quy trình phát hành |
+| Unify Java naming, formatting, structure | Source/style/AST | Readability review and sensible exceptions |
+| Spot null patterns or API misuse | Type-aware source and/or bytecode analyzer | Unit tests for critical paths |
+| Audit generated classes and compiled code | Post-build bytecode | Inspect generated sources when needed |
+| Control exposed endpoints, privileges, timeouts | Configuration scan | Verify effective runtime configuration |
+| Audit vulnerable dependencies | SCA/manifest/SBOM or artifact scan | Impact assessment and update workflow |
+| Enforce business thresholds, errors, states | Unit/component/integration tests with oracle | Contract reviews and edge cases |
+| Prevent two concurrent requests overwriting data | Concurrency/integration tests, DB constraints | Transaction design and monitoring |
+| Confirm features really run in production | Smoke tests / monitoring / runtime observability | Combine static checks with release procedures |
 
-**Không cần chọn chỉ một loại.** Source analysis và bytecode analysis có thể phát hiện những rủi ro khác nhau trên cùng một mã; quét cấu hình giúp thấy một nhóm rủi ro mà hai loại kia thường không xử lý đủ.
+**You do not need to pick only one.** Source and bytecode analysis uncover different risks on the same code; configuration scans surface a risk class the other two often miss.
 
-## 13. Những hiểu nhầm thường gặp
+## 13. Common misconceptions
 
-**“Static analysis đã xanh nên mã chắc chắn đúng.”** Công cụ chỉ kiểm tra những rule và đầu vào được cấu hình. Lỗi nghiệp vụ ở ngưỡng hoặc sai tác dụng phụ vẫn cần kiểm thử.
+**"Static analysis is green so the code is definitely right."** Tools only check configured rules and inputs. Business threshold bugs or wrong side effects still need testing.
 
-**“Phân tích source cũng nhìn thấy đúng mọi class sau build.”** Mã sinh ra, annotation processing, compiler-generated methods và biến thể build có thể làm class cuối khác vùng source được quét.
+**"Source analysis sees every class after build."** Generated code, annotation processing, compiler-generated methods, and build variants can make final classes differ from scanned source.
 
-**“Bytecode có hết thông tin từ source.”** Bytecode không giữ nguyên bình luận, định dạng và mọi chi tiết cấp cao để đánh giá khả năng đọc.
+**"Bytecode holds all source information."** Bytecode drops comments, formatting, and high-level clues needed to judge readability.
 
-**“Quét bytecode thay thế kiểm tra kiểu khi compile.”** Compilation xác nhận một tập tính chất ngôn ngữ; bytecode analyzer dùng rule khác để tìm mẫu rủi ro. Hai lớp không thể thay thế cho nhau.
+**"Bytecode scanning replaces compile-time type checking."** Compilation verifies language properties; bytecode analyzers run different rules for risk patterns. Neither replaces the other.
 
-**“Quét YAML đã xanh nên cấu hình production an toàn.”** Biến môi trường, profile, override và hạ tầng có thể khiến cấu hình hiệu lực khác repository.
+**"YAML scan is green so production config is safe."** Environment variables, profiles, overrides, and infrastructure can make effective config differ from the repository.
 
-**“Có CVE trong dependency nghĩa là ứng dụng chắc chắn khai thác được.”** Cần đánh giá thành phần, cách sử dụng, phạm vi triển khai và dữ liệu tư vấn. Nhưng cũng không được bỏ qua chỉ vì chưa thấy lời gọi trực tiếp.
+**"A CVE in a dependency means the app is definitely exploitable."** Evaluate component, usage, deployment scope, and advisory details—while never ignoring alerts merely because no direct call is obvious.
 
-**“Ít cảnh báo hơn luôn là tốt hơn.”** Số cảnh báo có thể giảm vì exclude, tắt rule, thay baseline hoặc không build được module. Cần kiểm tra phạm vi trước khi kết luận.
+**"Fewer warnings is always better."** Counts can drop due to exclusions, disabled rules, baseline resets, or unbuilt modules. Verify scope before concluding.
 
-**“Mọi cảnh báo đều là bug chắc chắn.”** Phân tích tĩnh có false positive. Điều tra, giải thích và bổ sung bằng chứng thích hợp trước khi quyết định.
+**"Every warning is a guaranteed bug."** Static analysis has false positives. Investigate, document, and gather proper evidence before acting.
 
-**“Công cụ không báo gì nghĩa là không có lỗ hổng.”** Công cụ không tìm những gì không được mô hình hóa, không được cấu hình hoặc nằm ngoài phạm vi dữ liệu của nó.
+**"Tool reported nothing so there are no vulnerabilities."** Tools do not find what is unmodeled, unconfigured, or outside their data scope.
 
-## 14. Tình huống thực hành
+## 14. Practice scenario
 
-Một nhóm phát triển dịch vụ đặt hàng Java có ba module:
+A team builds a Java ordering service with three modules:
 
 ~~~text
 orders-api
@@ -582,40 +582,40 @@ orders-domain
 orders-worker
 ~~~
 
-Ứng dụng dùng **Spring Boot**, xây dựng bằng công cụ build Java, có JAR của thư viện bên ngoài và các file cấu hình theo môi trường. Pipeline hiện tại:
+The application uses **Spring Boot**, builds via a Java build tool, ships external library JARs, and uses per-environment config files. Current pipeline:
 
-1. Chạy formatter và rule đặt tên trên **orders-api** cùng **orders-domain**.
-2. Biên dịch toàn bộ ba module.
-3. Chạy bytecode analyzer chỉ với lớp của **orders-api**.
-4. Quét **application.yml** mặc định nhưng không nhận các file override của môi trường.
-5. Kiểm tra dependency khai báo trong file build của module API.
-6. Chạy một số unit test cho phép tính tổng tiền.
+1. Runs formatter and naming rules on **orders-api** and **orders-domain**.
+2. Compiles all three modules.
+3. Runs a bytecode analyzer only on **orders-api** classes.
+4. Scans default **application.yml** without reading environment override files.
+5. Inspects declared dependencies in the API module's build file.
+6. Runs several unit tests for subtotal addition.
 
-Trang CI báo **“Quality Gate: PASS”**.
+The CI page reports **"Quality Gate: PASS."**
 
-### Câu hỏi
+### Questions
 
-1. Kết quả PASS đang cung cấp bằng chứng cụ thể cho những **module** và **loại kiểm tra** nào?
-2. Module **orders-worker** có được phân tích bytecode không? Vì sao điều này quan trọng nếu nó chạy tác vụ gửi email hoặc cập nhật trạng thái?
-3. Nếu có lớp được annotation processor tạo ra, những bước hiện tại đã kiểm tra nó ở đâu? Có chắc mọi lớp sinh ra được đưa vào bytecode scanner không?
-4. Vì sao quét **application.yml** mặc định chưa đủ để kết luận cấu hình production hợp lệ?
-5. Một thư viện được đưa vào JAR của worker qua dependency bắc cầu có chắc đã được kiểm tra đầy đủ không?
-6. Nếu quy tắc miễn phí vận chuyển sai ở ngưỡng **500.000 VND**, kiểm tra nào có cơ hội phát hiện chắc chắn nhất khi có oracle?
-7. Hãy đề xuất thay đổi phạm vi scan và cách viết lại thông điệp PASS cho chính xác.
+1. Which **modules** and **check types** does the PASS result actually provide evidence for?
+2. Is **orders-worker** covered by bytecode analysis? Why does that matter if it runs email sending or status updates?
+3. If classes are generated by annotation processors, where do current steps check them? Is it certain all generated classes reach the bytecode scanner?
+4. Why is scanning default **application.yml** insufficient to conclude production configuration is valid?
+5. Is a library pulled into the worker JAR via a transitive dependency guaranteed to be fully checked?
+6. If the free-shipping rule fails at the **500,000 VND** threshold, which check has the best chance of catching it given an oracle?
+7. Propose scan scope improvements and how to rewrite the PASS message accurately.
 
-### Gợi ý đối chiếu
+### Self-check hints
 
-- Rule style chỉ có bằng chứng trên hai module được khai báo; worker chưa có bằng chứng style tương ứng.
-- Analyzer bytecode chỉ nhận class của API, nên không thể suy ra chất lượng bytecode của domain và worker. Nếu có generated class trong API, cần xác nhận class đó thực sự nằm trong đường quét.
-- Cấu hình runtime có thể được ghi đè bởi profile, biến môi trường hoặc cấu hình triển khai; cần kiểm tra phạm vi effective configuration khi đánh giá rủi ro vận hành.
-- SCA chỉ dựa trên dependency khai báo của API có thể bỏ qua dependency của worker và artifact được đóng gói ở bước khác.
-- Lỗi nghiệp vụ tại ngưỡng cần unit test có oracle độc lập, ví dụ xác nhận đúng giá trị **500.000 VND** được miễn phí nếu hợp đồng nói “từ 500.000 trở lên”.
-- Có thể mở rộng scan tới các module cần phát hành, ghi rõ phạm vi main/test/generated, quét phụ thuộc và cấu hình thực sự triển khai, rồi kết hợp unit/integration tests. Thông điệp PASS nên nói rõ **những policy được áp dụng trên những artifact được chọn**, không gọi đó là chứng nhận hệ thống không có lỗi.
+- Style rules cover only the two declared modules; worker has no equivalent style evidence.
+- The bytecode analyzer only reads API classes, so it tells nothing about domain and worker bytecode. If API contains generated classes, confirm they actually sit inside the scanned path.
+- Runtime configuration can be overridden by profiles, environment variables, or deployment manifests; check effective configuration scope when evaluating operational risk.
+- SCA inspecting only declared API dependencies can miss worker dependencies and artifacts packaged in other steps.
+- Threshold business bugs require unit tests with an independent oracle, e.g., verifying **500,000 VND** gets free shipping if the contract specifies "from 500,000 and up."
+- Expand scans to all deliverable modules, state main/test/generated scope explicitly, scan actual packaged dependencies and deployment config, and pair with unit/integration tests. The PASS message should state **which policies ran on which selected artifacts**, never claiming certification that the system has zero bugs.
 
-## 15. Ghi nhớ
+## 15. Key takeaways
 
-- **Phân tích nguồn** quan sát mã và cấu trúc cú pháp/kiểu; **phân tích bytecode** quan sát mã JVM sau biên dịch; **quét cấu hình** quan sát khai báo build, vận hành và triển khai. Mỗi lớp cung cấp bằng chứng khác nhau.
-- Công cụ chỉ kiểm tra **đầu vào, module, rule, classpath và phiên bản** đã được cấu hình. Phần không được quét không thể được suy ra là an toàn.
-- Generated source, bytecode do compiler tạo, profile runtime và dependency bắc cầu làm **phạm vi thực tế** phức tạp hơn tên một công cụ.
-- **False positive, false negative, baseline và suppression** phải được quản lý minh bạch để báo cáo có ý nghĩa.
-- Kết hợp kiểm tra source, bytecode, cấu hình và **kiểm thử có oracle** giúp giảm rủi ro; không nên biến một trạng thái CI màu xanh thành lời khẳng định phần mềm đã đúng hoàn toàn.
+- **Source analysis** observes code and syntactic/type structure; **bytecode analysis** observes compiled JVM code; **configuration scanning** observes build, operational, and deployment declarations. Each layer provides distinct evidence.
+- Tools check only the **inputs, modules, rules, classpath, and versions** configured. Unscanned parts cannot be inferred safe.
+- Generated sources, compiler-generated bytecode, runtime profiles, and transitive dependencies make **actual scope** trickier than a tool's name suggests.
+- **False positives, false negatives, baselines, and suppressions** must be managed transparently for reports to retain meaning.
+- Combining source, bytecode, configuration checks, and **oracle-backed tests** lowers risk; never turn a green CI badge into a claim that software is completely correct.

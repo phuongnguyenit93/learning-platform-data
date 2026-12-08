@@ -1,27 +1,27 @@
-# Cú pháp dễ đọc
+# Readable Syntax
 
-Trong một **Domain-Specific Language (DSL)**, cú pháp là cách người dùng biểu đạt các khái niệm và quy tắc của miền bằng một hình thức mà công cụ có thể phân tích. Một cú pháp dễ đọc giúp người viết diễn đạt đúng ý định, người review hiểu được hành vi và người bảo trì nhận ra tác động của thay đổi. Nó cũng giúp phát hiện lỗi sớm vì cấu trúc và quan hệ trong chương trình được thể hiện rõ ràng.
+In a **Domain-Specific Language (DSL)**, syntax is how users express domain concepts and rules in a form that tools can parse. Readable syntax helps writers convey intent accurately, reviewers understand behavior, and maintainers recognize the impact of changes. It also helps catch errors early because structure and relationships in the program are expressed clearly.
 
-Dễ đọc không có nghĩa là biến DSL thành ngôn ngữ tự nhiên hoặc làm cho mọi khai báo ngắn nhất có thể. Một cú pháp tốt cần cân bằng giữa sự quen thuộc, tính nhất quán, độ rõ nghĩa, khả năng kiểm tra và chi phí học. Nếu cú pháp quá ngắn, người đọc phải đoán ý nghĩa. Nếu cú pháp quá dài và nhiều từ khóa, việc viết và rà soát trở nên nặng nề. Mục tiêu là để cấu trúc của chương trình phản ánh đúng cấu trúc của miền nghiệp vụ.
+Readability does not mean turning a DSL into natural language or making every declaration as short as possible. Good syntax balances familiarity, consistency, clarity of meaning, checkability, and learning cost. If syntax is too terse, readers must guess meaning. If syntax is too verbose with excessive keywords, writing and reviewing become burdensome. The goal is for the program's structure to faithfully mirror the structure of the business domain.
 
-## 1. Cú pháp dễ đọc có ý nghĩa gì?
+## 1. What Does Readable Syntax Mean?
 
-Một DSL dễ đọc thường có các đặc điểm:
+A readable DSL typically exhibits the following traits:
 
-- **Từ vựng gần với miền**: tên từ khóa, thao tác và thuộc tính dùng thuật ngữ mà người dùng mục tiêu hiểu.
-- **Cấu trúc nhất quán**: các khai báo cùng loại có hình thức tương tự, quy tắc đặt tên và sắp xếp không thay đổi tùy tiện.
-- **Quan hệ được thể hiện rõ**: người đọc nhận ra thành phần nào thuộc thành phần nào, điều kiện nào áp dụng cho hành động nào và thứ tự nào có ý nghĩa.
-- **Ít mơ hồ**: một biểu thức hoặc khai báo có cách hiểu ổn định; trường hợp có thể hiểu theo nhiều cách được quy định rõ.
-- **Dễ quét bằng mắt**: khoảng trắng, xuống dòng, nhóm và chú thích giúp nhận ra phần quan trọng.
-- **Có thể phát hiện lỗi**: cấu trúc hỗ trợ parser và bộ kiểm tra đưa ra thông báo cụ thể khi chương trình không hợp lệ.
+- **Domain-aligned vocabulary**: keywords, operations, and properties use terminology understood by target users.
+- **Consistent structure**: declarations of the same kind share a similar form; naming and ordering rules do not vary arbitrarily.
+- **Explicit relationships**: readers can tell which element belongs to which, which condition applies to which action, and which order is significant.
+- **Minimal ambiguity**: an expression or declaration has a stable interpretation; cases open to multiple readings are specified clearly.
+- **Easy to scan visually**: whitespace, line breaks, grouping, and comments highlight important sections.
+- **Error-detectable**: structure enables the parser and checker to emit specific messages when a program is invalid.
 
-Khả năng đọc còn phụ thuộc người đọc. Một cú pháp tự nhiên với chuyên gia nghiệp vụ có thể xa lạ với lập trình viên; một cú pháp giống Java có thể quen thuộc với kỹ sư phần mềm nhưng khó dùng với người không lập trình. Vì vậy, trước khi thiết kế cú pháp, cần xác định ai sẽ viết, đọc, review và bảo trì chương trình DSL.
+Readability also depends on the reader. Syntax that feels natural to a business expert may seem foreign to a programmer; Java-like syntax may feel familiar to a software engineer yet awkward to non-programmers. Therefore, before designing syntax, identify who will write, read, review, and maintain DSL programs.
 
-## 2. Bắt đầu từ ngôn ngữ của miền nghiệp vụ
+## 2. Start from the Business Domain Language
 
-Từ vựng của DSL nên xuất phát từ cách người trong miền gọi tên sự vật, trạng thái và thao tác. Nếu một hệ thống quản lý triển khai dùng các khái niệm `service`, `replica`, `health check` và `environment`, các tên này thường dễ hiểu hơn những tên kỹ thuật chung chung như `nodeA`, `item2` hoặc `operationX`.
+The DSL vocabulary should derive from how people in the domain name things, states, and operations. If a deployment management system uses concepts like `service`, `replica`, `health check`, and `environment`, those names are usually far easier to understand than generic technical names like `nodeA`, `item2`, or `operationX`.
 
-Ví dụ, một DSL mô tả dịch vụ có thể dùng:
+For example, a service-description DSL might use:
 
 ```text
 service "orders-api" {
@@ -32,26 +32,26 @@ service "orders-api" {
 }
 ```
 
-Người đọc có thể nhận ra đây là một dịch vụ, image được triển khai, số bản sao và cổng được mở. Các từ khóa có ý nghĩa theo miền và không đòi hỏi người đọc phải biết tên lớp hay cấu trúc nội bộ của chương trình xử lý DSL.
+Readers can immediately identify a service, the deployed image, the replica count, and the exposed port. The keywords carry domain meaning and do not require readers to know class names or internal structures of the DSL processor.
 
-### 2.1. Dùng thuật ngữ ổn định
+### 2.1. Use Stable Terminology
 
-Một khái niệm nên có một tên thống nhất trong toàn bộ DSL. Nếu cùng một khái niệm lúc được gọi là `service`, lúc là `application`, lúc là `workload` mà không có khác biệt ngữ nghĩa, người dùng sẽ phải học nhiều từ cho cùng một việc.
+A concept should have one consistent name across the entire DSL. If the same concept is sometimes called `service`, sometimes `application`, and sometimes `workload` without semantic distinction, users must learn multiple terms for the same thing.
 
-Trước khi chốt từ khóa, nên lập bảng thuật ngữ gồm tên khái niệm, định nghĩa, từ đồng nghĩa đang được dùng trong nghiệp vụ và tên được chọn trong DSL. Nếu một thuật ngữ có nhiều nghĩa theo ngữ cảnh, cần chọn tên cụ thể hơn hoặc xác định rõ phạm vi.
+Before finalizing keywords, build a glossary listing concept names, definitions, synonyms used in business, and the chosen DSL name. If a term has multiple meanings depending on context, pick a more specific name or define its scope clearly.
 
-| Khái niệm miền | Tên nên dùng nhất quán | Tránh dùng lẫn lộn khi cùng nghĩa |
+| Domain Concept | Preferred Consistent Name | Avoid Mixing When Identical in Meaning |
 |---|---|---|
-| Dịch vụ được triển khai | `service` | `app`, `unit`, `component` |
-| Số bản sao | `replicas` | `count`, `instances`, `copies` |
-| Cổng được mở | `port` | `endpoint`, `socket` nếu không cùng nghĩa |
-| Môi trường triển khai | `environment` | `stage`, `target`, `profile` nếu không phân biệt rõ |
+| Deployed service | `service` | `app`, `unit`, `component` |
+| Replica count | `replicas` | `count`, `instances`, `copies` |
+| Exposed port | `port` | `endpoint`, `socket` if not identical in meaning |
+| Deployment environment | `environment` | `stage`, `target`, `profile` if not clearly distinguished |
 
-### 2.2. Chọn tên thể hiện đúng vai trò
+### 2.2. Choose Names That Convey Role
 
-Tên định danh nên cho biết nó đại diện cho gì. Một tên như `maxRetries` cho thấy đây là số lần thử lại tối đa; tên `n` không cho biết vai trò nếu không có ngữ cảnh rõ. Tên hành động nên dùng động từ hoặc cụm động từ; tên sự kiện nên diễn tả điều đã xảy ra; tên trạng thái nên là một danh từ hoặc tính từ ổn định.
+An identifier should indicate what it represents. A name like `maxRetries` shows it is the maximum retry count; `n` does not reveal its role without clear context. Action names should use verbs or verb phrases; event names should describe what occurred; state names should be stable nouns or adjectives.
 
-Ví dụ:
+For example:
 
 ```text
 action restartService(serviceName)
@@ -59,13 +59,13 @@ event ServiceRestarted(serviceName, occurredAt)
 state Running
 ```
 
-Quy ước này giúp người đọc phân biệt yêu cầu, kết quả và trạng thái mà không cần suy luận từ vị trí của chúng.
+This convention helps readers distinguish requests, outcomes, and states without inferring them from position.
 
-## 3. Làm rõ cấu trúc bằng nhóm và phạm vi
+## 3. Clarify Structure Through Grouping and Scope
 
-Một chương trình DSL thường chứa nhiều khai báo lồng nhau. Cú pháp cần thể hiện rõ ranh giới của từng nhóm và phạm vi mà một thuộc tính hoặc quy tắc áp dụng.
+A DSL program often contains multiple nested declarations. Syntax must clearly delineate the boundaries of each group and the scope within which a property or rule applies.
 
-Ví dụ:
+For example:
 
 ```text
 service "orders-api" {
@@ -85,25 +85,25 @@ service "orders-api" {
 }
 ```
 
-Các khối `resources` và `health_check` nằm bên trong `service`, nên người đọc hiểu chúng là cấu hình của dịch vụ này. Dấu ngoặc nhọn đánh dấu phạm vi bắt đầu và kết thúc. Việc thụt lề làm quan hệ lồng nhau dễ nhận biết hơn, dù trong ví dụ này dấu ngoặc mới là yếu tố xác định cấu trúc cú pháp.
+The `resources` and `health_check` blocks sit inside `service`, so readers understand they configure this service. Curly braces mark the opening and closing scope boundaries. Indentation makes nesting easier to spot visually, even though in this example the braces define the syntactic structure.
 
-### 3.1. Chọn quy tắc lồng nhau rõ ràng
+### 3.1. Choose Clear Nesting Rules
 
-Nếu DSL cho phép một khối chứa các khối con, cần xác định rõ loại khai báo nào được phép xuất hiện bên trong. Ví dụ, `resources` có thể chỉ chứa `cpu` và `memory`; `health_check` có thể chứa `path`, `interval` và `timeout`. Một khối không nên chấp nhận mọi loại khai báo nếu chúng không có ý nghĩa trong ngữ cảnh đó.
+If a DSL lets a block contain sub-blocks, specify clearly which declaration types may appear inside. For instance, `resources` may allow only `cpu` and `memory`; `health_check` may allow `path`, `interval`, and `timeout`. A block should not accept arbitrary declarations that lack meaning in that context.
 
-Phạm vi rõ giúp công cụ phát hiện trường hợp đặt nhầm thuộc tính. Chẳng hạn, nếu `replicas` chỉ hợp lệ ở cấp `service`, parser hoặc semantic validator có thể báo lỗi khi thuộc tính này xuất hiện trong `health_check`.
+Clear scoping lets tools catch misplaced properties. For example, if `replicas` is only valid at the `service` level, the parser or semantic validator can report an error if it appears inside `health_check`.
 
-### 3.2. Nhóm những thuộc tính có quan hệ
+### 3.2. Group Related Properties
 
-Các thuộc tính nên được nhóm theo ý nghĩa, không chỉ theo thứ tự chúng được thêm vào chương trình. Ví dụ, cấu hình tài nguyên, kiểm tra sức khỏe và biến môi trường là những nhóm khác nhau. Khi số lượng thuộc tính tăng, nhóm rõ ràng giúp người đọc tìm được phần cần sửa mà không phải quét toàn bộ file.
+Properties should be grouped by meaning, not merely in the order they were added to the program. For example, resource configuration, health checks, and environment variables belong to distinct groups. As the number of properties grows, clear grouping helps readers find what they need to edit without scanning the whole file.
 
-Không nên tạo quá nhiều cấp lồng nhau cho những nhóm chỉ có một thuộc tính. Cấu trúc quá sâu làm tăng dấu ngoặc và khiến người đọc phải di chuyển mắt nhiều hơn. Chỉ tạo khối con khi nó đại diện cho một nhóm khái niệm hoặc phạm vi có ý nghĩa.
+Avoid creating too many nesting levels for single-property groups. Deeply nested structures add braces and force readers' eyes to jump excessively. Create sub-blocks only when they represent a meaningful conceptual group or scope.
 
-## 4. Thiết kế biểu thức và toán tử dễ hiểu
+## 4. Design Understandable Expressions and Operators
 
-DSL có thể hỗ trợ biểu thức số học, so sánh, logic hoặc điều kiện. Khi có nhiều toán tử, cần xác định độ ưu tiên và tính kết hợp. Nếu người đọc không chắc biểu thức được nhóm như thế nào, nên dùng ngoặc hoặc cấu trúc điều kiện tường minh.
+A DSL can support arithmetic, comparison, logical, or conditional expressions. With multiple operators, specify precedence and associativity. When readers might be unsure how an expression groups, use parentheses or explicit conditional constructs.
 
-Ví dụ:
+For example:
 
 ```text
 when (environment == "production" and replicas >= 3) {
@@ -111,38 +111,38 @@ when (environment == "production" and replicas >= 3) {
 }
 ```
 
-Ngoặc làm rõ rằng cả hai điều kiện phải đúng. Nếu DSL có toán tử `and`, `or` và `not`, đặc tả cần xác định thứ tự đánh giá và hành vi short-circuit nếu có.
+Parentheses clarify that both conditions must hold. If the DSL provides `and`, `or`, and `not`, the specification must define evaluation order and short-circuit behavior if applicable.
 
-### 4.1. Tránh dựa vào quy tắc ưu tiên khó nhớ
+### 4.1. Avoid Relying on Hard-to-Remember Precedence Rules
 
-Một biểu thức như:
+An expression like:
 
 ```text
 enabled and production or emergency
 ```
 
-có thể được hiểu là `(enabled and production) or emergency` hoặc `enabled and (production or emergency)` nếu người đọc không nhớ quy tắc ưu tiên. Khi biểu thức ảnh hưởng đến quyền, triển khai hoặc quyết định nghiệp vụ, nên viết rõ:
+could be read as `(enabled and production) or emergency` or `enabled and (production or emergency)` if readers forget precedence rules. When expressions affect permissions, deployments, or business decisions, write them explicitly:
 
 ```text
 (enabled and production) or emergency
 ```
 
-Hoặc tách thành các điều kiện có tên:
+Or split into named conditions:
 
 ```text
 isAllowed = enabled and production
 mayProceed = isAllowed or emergency
 ```
 
-### 4.2. Dùng toán tử theo ngữ nghĩa miền
+### 4.2. Use Operators Matching Domain Semantics
 
-Không nên tạo ký hiệu ngắn chỉ vì có thể. Nếu `in`, `contains`, `startsWith` hoặc `matches` thể hiện rõ ý nghĩa hơn một ký hiệu tự chế, hãy ưu tiên dạng dễ đọc. Với biểu thức có tính toán phức tạp, cần định nghĩa rõ kiểu dữ liệu và cách xử lý giá trị null hoặc thiếu.
+Do not invent terse symbols just because you can. If `in`, `contains`, `startsWith`, or `matches` convey meaning more clearly than a custom symbol, prefer the readable form. For complex expressions, clearly define data types and how null or missing values are handled.
 
-Ví dụ, `user.roles contains "admin"` thường dễ hiểu hơn một lời gọi hàm có tên chung chung như `check(user, 7)`. Tuy nhiên, nếu DSL được dùng chủ yếu bởi lập trình viên và cú pháp biểu thức quen thuộc đã đủ rõ, toán tử chuẩn có thể ngắn gọn và dễ đọc hơn.
+For example, `user.roles contains "admin"` is usually clearer than a generic function call like `check(user, 7)`. However, if the DSL is primarily used by programmers and familiar expression syntax is already clear, standard operators can be both concise and readable.
 
-## 5. Thể hiện rõ dữ liệu, literal và đơn vị
+## 5. Represent Data, Literals, and Units Clearly
 
-Các giá trị trong DSL nên có hình thức dễ nhận biết. Chuỗi, số, boolean, ngày giờ, đường dẫn và định danh cần có quy tắc biểu diễn ổn định.
+Values in a DSL should have easily recognizable forms. Strings, numbers, booleans, dates/times, paths, and identifiers need stable representation rules.
 
 ```text
 service "orders-api" {
@@ -154,39 +154,39 @@ service "orders-api" {
 }
 ```
 
-Người đọc có thể nhận ra số bản sao là số nguyên, `enabled` là boolean, thời gian có đơn vị giây và bộ nhớ có đơn vị MiB. Nếu một giá trị cần đơn vị, nên thể hiện đơn vị trong cú pháp hoặc quy định rõ đơn vị mặc định. Tránh để người dùng đoán `timeout = 30` là 30 giây, 30 mili giây hay 30 phút.
+Readers can immediately tell the replica count is an integer, `enabled` is boolean, duration is in seconds, and memory is in MiB. If a value requires a unit, express the unit in syntax or explicitly document the default unit. Avoid forcing users to guess whether `timeout = 30` means 30 seconds, 30 milliseconds, or 30 minutes.
 
-### 5.1. Phân biệt giá trị mặc định, thiếu và null
+### 5.1. Distinguish Defaults, Missing Values, and Null
 
-Ba trạng thái này có thể mang ý nghĩa khác nhau:
+These three states can carry different meanings:
 
-- **Không khai báo**: người dùng không cung cấp giá trị; hệ thống có thể áp dụng mặc định.
-- **Null**: người dùng chủ động chỉ định không có giá trị, nếu DSL hỗ trợ khái niệm này.
-- **Giá trị mặc định tường minh**: người dùng yêu cầu một giá trị cụ thể giống hoặc khác mặc định hiện tại.
+- **Omitted (not declared)**: the user did not supply a value; the system may apply a default.
+- **Null**: the user explicitly specifies there is no value, if the DSL supports this concept.
+- **Explicit default value**: the user specifies a concrete value matching or overriding the current default.
 
-Ví dụ, nếu `replicas` không được khai báo thì mặc định là 1. Nếu DSL hỗ trợ `replicas = null`, cần nói rõ null có nghĩa là tự động quyết định, kế thừa từ môi trường hay xóa cấu hình. Không nên để cùng một cú pháp có nhiều cách hiểu theo từng công cụ.
+For example, if `replicas` is omitted, the default is 1. If the DSL supports `replicas = null`, specify whether null means auto-scaling, inheriting from the environment, or clearing the setting. Never leave the same syntax open to differing interpretations across tools.
 
-### 5.2. Hạn chế chuỗi không có cấu trúc
+### 5.2. Limit Unstructured Strings
 
-Nếu một giá trị có cấu trúc rõ, nên cung cấp cú pháp để thể hiện cấu trúc đó. Ví dụ, danh sách cổng nên là danh sách số thay vì chuỗi phân tách bằng dấu phẩy:
+If a value has clear structure, provide syntax to express that structure. For instance, a list of ports should be a list of numbers rather than a comma-separated string:
 
 ```text
 ports = [8080, 8443]
 ```
 
-Điều này giúp parser kiểm tra từng phần tử, formatter trình bày nhất quán và công cụ hỗ trợ hoàn thành giá trị. Chuỗi tự do vẫn phù hợp cho nội dung thực sự là văn bản như mô tả hoặc thông điệp.
+This lets the parser validate each item, the formatter lay it out consistently, and tooling provide value autocompletion. Freeform strings remain appropriate for content that is genuinely text, such as descriptions or messages.
 
-## 6. Cân bằng giữa ngắn gọn và tường minh
+## 6. Balance Conciseness and Explicitness
 
-Một cú pháp ngắn có thể giảm số ký tự phải gõ nhưng làm tăng lượng kiến thức ngầm mà người đọc cần có. Ngược lại, lặp lại quá nhiều từ khóa khiến chương trình dài và nặng nề.
+Terse syntax reduces keystrokes but increases the implicit knowledge readers must carry. Conversely, repeating too many keywords makes programs verbose and tedious.
 
-So sánh:
+Compare:
 
 ```text
 svc "orders" img "example/orders:2.4" rep 3 port 8080
 ```
 
-và:
+with:
 
 ```text
 service "orders-api" {
@@ -196,49 +196,49 @@ service "orders-api" {
 }
 ```
 
-Dạng thứ hai dài hơn nhưng tự mô tả tốt hơn. Người đọc không phải học rằng `svc`, `img` và `rep` là viết tắt của khái niệm nào. Với file được review, lưu trữ lâu dài hoặc dùng bởi nhiều nhóm, tính tường minh thường có giá trị cao.
+The second form is longer yet far more self-describing. Readers do not need to memorize what `svc`, `img`, and `rep` abbreviate. For files subject to review, long-term storage, or cross-team usage, explicitness carries high value.
 
-Tuy nhiên, không phải mọi từ khóa đều cần lặp lại. Một danh sách ngắn có thể dùng cú pháp gọn nếu ngữ cảnh đã rõ:
+Still, not every keyword must be repeated. A short list can use compact syntax when context is already clear:
 
 ```text
 ports = [8080, 8443]
 ```
 
-Nguyên tắc thực tế là giữ cú pháp ngắn ở nơi ý nghĩa đã rõ và dùng cấu trúc tường minh ở nơi có nhiều cách hiểu hoặc nơi quyết định có tác động lớn.
+The practical rule is to keep syntax concise where meaning is obvious and use explicit structure where multiple interpretations exist or decisions have high impact.
 
-## 7. Giữ nhất quán trong toàn bộ ngôn ngữ
+## 7. Maintain Consistency Across the Language
 
-Người dùng học DSL bằng cách nhận ra quy luật. Khi cùng một loại thao tác có cú pháp giống nhau, họ có thể dự đoán cách viết cấu trúc mới. Khi quy tắc thay đổi tùy tiện, họ phải nhớ từng ngoại lệ.
+Users learn a DSL by spotting patterns. When similar operations share the same syntax, they can predict how to write new constructs. When rules change arbitrarily, they must memorize individual exceptions.
 
-Những điểm nên thống nhất gồm:
+Elements to standardize include:
 
-- Cách khai báo khối và kết thúc khối.
-- Cách gán thuộc tính và truyền tham số.
-- Cách viết danh sách, map và biểu thức.
-- Quy tắc đặt tên cho hành động, sự kiện, trạng thái và thuộc tính.
-- Cách ghi chú thích và chú thích nhiều dòng.
-- Quy tắc chữ hoa, chữ thường và từ khóa dành riêng.
-- Cách viết giá trị mặc định, thời gian, đơn vị và đường dẫn.
+- How blocks are opened and closed.
+- How properties are assigned and parameters passed.
+- How lists, maps, and expressions are written.
+- Naming rules for actions, events, states, and properties.
+- How single-line and multi-line comments are written.
+- Case sensitivity rules and reserved keywords.
+- How defaults, durations, units, and paths are formatted.
 
-Ví dụ, nếu thuộc tính thông thường dùng dấu `=`, không nên có thuộc tính tương tự lại dùng dấu `:` mà không có lý do ngữ nghĩa. Nếu các khối đều dùng `{}` thì không nên dùng một loại dấu kết thúc khác cho một khối chỉ vì lịch sử triển khai.
+For example, if normal properties use `=`, avoid making similar properties use `:` without a semantic reason. If blocks use `{}`, avoid using a different closing delimiter for one block solely due to implementation history.
 
-### 7.1. Quy ước đặt tên
+### 7.1. Naming Conventions
 
-Chọn một kiểu đặt tên cho định danh, chẳng hạn `lower_snake_case` hoặc `camelCase`, rồi áp dụng nhất quán. Từ khóa dành riêng nên có danh sách rõ ràng; tên người dùng định nghĩa không nên xung đột với từ khóa hoặc tên hàm tích hợp.
+Pick a naming convention for identifiers, such as `lower_snake_case` or `camelCase`, and apply it consistently. Maintain a clear list of reserved keywords; user-defined names should not collide with keywords or built-in function names.
 
-Nếu DSL có phân biệt chữ hoa và chữ thường, cần thể hiện rõ trong tài liệu và thông báo lỗi. Nếu không phân biệt, formatter nên chuẩn hóa một cách viết để tránh cùng một định danh xuất hiện dưới nhiều hình thức.
+If the DSL is case-sensitive, reflect that clearly in docs and error messages. If case-insensitive, the formatter should normalize casing so the same identifier does not appear in multiple forms.
 
-### 7.2. Quy ước dấu câu và xuống dòng
+### 7.2. Punctuation and Line-Break Conventions
 
-Nên xác định dấu phẩy, dấu chấm phẩy, dấu ngoặc và khoảng trắng có vai trò gì. Nếu dấu phẩy là bắt buộc giữa các phần tử danh sách, parser cần báo thiếu dấu phẩy rõ ràng. Nếu cho phép dấu phẩy cuối danh sách, formatter nên giữ một kiểu nhất quán.
+Specify the roles of commas, semicolons, brackets, and whitespace. If commas are required between list elements, the parser should report missing commas clearly. If trailing commas are allowed, the formatter should enforce a consistent style.
 
-Với DSL dạng văn bản, thường nên cho phép xuống dòng và thụt lề để cải thiện khả năng đọc mà không làm thay đổi ý nghĩa. Nếu ngôn ngữ dùng indentation để xác định khối như một số ngôn ngữ lập trình, quy tắc tab, space và độ sâu thụt lề cần được đặc tả chính xác.
+For textual DSLs, usually allow newlines and indentation to improve readability without altering meaning. If the language uses indentation to define blocks like some programming languages, rules for tabs, spaces, and indent depth must be specified precisely.
 
-## 8. Dùng khoảng trắng, dòng trống và chú thích có chủ đích
+## 8. Use Whitespace, Blank Lines, and Comments Purposefully
 
-Khoảng trắng có thể giúp chia chương trình thành các phần dễ quét. Một khối nên nhóm các khai báo liên quan; dòng trống có thể tách nhóm cấu hình; chú thích nên giải thích lý do hoặc quy tắc khó suy ra từ mã.
+Whitespace breaks a program into scannable sections. A block should group related declarations; blank lines can separate configuration groups; comments should explain intent or rules not obvious from code.
 
-Ví dụ:
+For example:
 
 ```text
 service "orders-api" {
@@ -259,49 +259,49 @@ service "orders-api" {
 }
 ```
 
-Chú thích tốt bổ sung thông tin mà tên hoặc giá trị không thể hiện, chẳng hạn vì sao một ngưỡng được chọn hoặc vì sao một ngoại lệ nghiệp vụ tồn tại. Chú thích chỉ lặp lại câu lệnh như `# Set replicas to 3` ít giúp ích khi chính dòng lệnh đã thể hiện điều đó.
+Good comments add information that names or values cannot express, such as why a threshold was chosen or why a business exception exists. Comments that merely repeat the statement, like `# Set replicas to 3`, add little value when the line itself already says so.
 
-Không nên yêu cầu người dùng phải tự căn chỉnh thủ công để chương trình hợp lệ nếu có thể để formatter đảm nhận. Một formatter chuẩn giúp nhiều người viết cùng một DSL có phong cách thống nhất và làm diff dễ review hơn.
+Do not force users to align code manually just to keep a program valid if a formatter can handle it. A canonical formatter keeps style uniform across authors and makes diffs easier to review.
 
-## 9. Cú pháp và thông báo lỗi có thể hiểu được
+## 9. Understandable Syntax and Error Messages
 
-Độ dễ đọc không chỉ thể hiện ở chương trình hợp lệ. Khi người dùng mắc lỗi, công cụ cần giải thích vấn đề bằng thuật ngữ của DSL và chỉ ra vị trí liên quan.
+Readability applies not only to valid programs. When users make mistakes, tools must explain the problem in DSL terminology and point to the relevant location.
 
-Thông báo chung chung:
+Generic message:
 
 ```text
 Parse error at line 8
 ```
 
-Thông báo hữu ích hơn:
+More helpful message:
 
 ```text
 line 8, column 5: expected an integer after 'replicas', but found "three".
 Use a number, for example: replicas = 3
 ```
 
-Một thông báo lỗi tốt thường gồm:
+A good error message typically includes:
 
-1. Vị trí lỗi: file, dòng và cột hoặc vùng ký tự.
-2. Điều parser hoặc validator mong đợi.
-3. Giá trị hoặc cấu trúc thực tế gây lỗi.
-4. Gợi ý sửa khi có thể xác định chắc chắn.
+1. Error location: file, line, and column or character span.
+2. What the parser or validator expected.
+3. The actual offending value or construct.
+4. A fix suggestion when it can be determined reliably.
 
-Phân biệt lỗi cú pháp và lỗi ngữ nghĩa cũng giúp người dùng hiểu vấn đề. Thiếu dấu `}` là lỗi cú pháp; tham chiếu đến một service không tồn tại có thể là lỗi ngữ nghĩa. Công cụ nên tránh báo một lỗi thứ cấp ở cuối file khi nguyên nhân thực sự nằm ở một khối chưa đóng trước đó.
+Distinguishing syntax errors from semantic errors also helps users understand the issue. A missing `}` is a syntax error; referencing a nonexistent service may be a semantic error. Tools should avoid reporting a secondary cascade error at the end of a file when the true cause is an earlier unclosed block.
 
-## 10. Ví dụ: từ cú pháp khó đọc đến cú pháp rõ ràng
+## 10. Example: From Hard-to-Read Syntax to Clear Syntax
 
-Giả sử DSL cần mô tả việc triển khai một dịch vụ với điều kiện chỉ triển khai lên production khi có ít nhất ba bản sao và đã được phê duyệt.
+Suppose a DSL must describe deploying a service with the condition that production deployments require at least three replicas and prior approval.
 
-Một cách viết quá ngắn và phụ thuộc vào quy ước ngầm:
+An overly terse form relying on implicit conventions:
 
 ```text
 svc orders prod 3 ok true img "orders:2.4"
 ```
 
-Người đọc không biết `prod` là môi trường hay cờ bật, `3` là số bản sao hay số cổng, và `ok true` có nghĩa là đã được phê duyệt hay kiểm tra sức khỏe.
+Readers cannot tell whether `prod` is an environment or a flag, whether `3` is the replica count or port number, and whether `ok true` means approved or health-checked.
 
-Cú pháp tường minh hơn:
+More explicit syntax:
 
 ```text
 service "orders-api" {
@@ -318,7 +318,7 @@ service "orders-api" {
 }
 ```
 
-Nếu có quy tắc điều kiện, có thể khai báo riêng:
+If conditional rules exist, they can be declared separately:
 
 ```text
 when environment == "production" {
@@ -327,13 +327,13 @@ when environment == "production" {
 }
 ```
 
-Hai phần có vai trò rõ ràng: khối `service` mô tả cấu hình dịch vụ; khối `when` mô tả điều kiện và yêu cầu áp dụng. Người đọc có thể review từng nhóm và công cụ có thể kiểm tra từng quy tắc.
+Both parts have clear roles: the `service` block describes service configuration; the `when` block describes conditions and enforced requirements. Readers can review each group and tools can validate each rule.
 
-## 11. Đặc tả grammar hỗ trợ khả năng đọc
+## 11. Grammar Specifications Support Readability
 
-Grammar là mô tả hình thức về cách các thành phần cú pháp được kết hợp. Một grammar rõ ràng giúp parser hoạt động nhất quán và là tài liệu tham chiếu cho người xây dựng công cụ.
+A grammar is a formal description of how syntactic elements combine. A clear grammar keeps parser behavior consistent and serves as a reference specification for tool builders.
 
-Ví dụ EBNF rút gọn cho khai báo dịch vụ:
+Simplified EBNF example for a service declaration:
 
 ```ebnf
 serviceDecl = "service", string, "{", { serviceMember }, "}" ;
@@ -353,15 +353,15 @@ healthCheckDecl = "health_check", "{",
                   "}" ;
 ```
 
-Grammar cho biết thành phần nào có thể xuất hiện bên trong `service`, từ khóa nào bắt buộc và kiểu dữ liệu của một số giá trị. Các quy tắc như `replicas` phải lớn hơn 0 hoặc `path` phải bắt đầu bằng `/` thường cần kiểm tra ở bước ngữ nghĩa.
+The grammar states which elements may appear inside `service`, which keywords are required, and data types of certain values. Rules such as `replicas` must be greater than 0 or `path` must start with `/` usually belong in semantic checking.
 
-Một grammar dễ bảo trì nên tránh các quy tắc quá rộng khiến parser chấp nhận nhiều cấu trúc không có ý nghĩa. Nếu một từ khóa có thể xuất hiện ở nhiều vị trí với ngữ nghĩa khác nhau, cần cân nhắc đổi tên hoặc giới hạn ngữ cảnh để chương trình dễ hiểu hơn.
+A maintainable grammar avoids overly permissive rules that let the parser accept meaningless constructs. If a keyword can appear in multiple positions with different meanings, consider renaming it or restricting its context to keep programs understandable.
 
-## 12. Formatter và quy ước trình bày
+## 12. Formatters and Layout Conventions
 
-Khi nhiều người cùng viết DSL, chỉ tài liệu hóa phong cách có thể chưa đủ. Formatter tự động giúp chuẩn hóa thụt lề, khoảng trắng, dấu phẩy, xuống dòng và cách trình bày biểu thức.
+When multiple people write a DSL, documenting style guidelines alone may not suffice. An automated formatter normalizes indentation, spacing, commas, newlines, and expression layout.
 
-Ví dụ, hai đoạn sau có thể mang cùng ý nghĩa:
+For example, the following two snippets carry the same meaning:
 
 ```text
 service "orders-api" { image="example/orders:2.4"; replicas=3; expose port 8080 }
@@ -375,74 +375,74 @@ service "orders-api" {
 }
 ```
 
-Formatter có thể chuyển dạng đầu thành dạng thứ hai theo một quy tắc chuẩn. Điều này giúp review tập trung vào thay đổi ngữ nghĩa thay vì khác biệt trình bày.
+The formatter can convert the first into the second under canonical rules. This lets reviews focus on semantic changes rather than formatting differences.
 
-Để formatter đáng tin cậy, cần xác định:
+For a formatter to be trustworthy, determine:
 
-- Formatter có giữ nguyên chú thích và vị trí tương đối của chúng không?
-- Formatter có chuẩn hóa thứ tự khai báo không, hay chỉ chuẩn hóa khoảng trắng?
-- Có bảo toàn các dòng trống mà người viết dùng để chia nhóm không?
-- Khi gặp cú pháp lỗi, formatter từ chối toàn bộ file hay định dạng phần hợp lệ?
-- Kết quả định dạng có ổn định qua nhiều lần chạy không?
+- Does the formatter preserve comments and their relative positions?
+- Does the formatter normalize declaration ordering, or only whitespace?
+- Does it preserve blank lines that authors use to separate groups?
+- On syntax errors, does the formatter reject the whole file or format valid portions?
+- Is formatting output idempotent across repeated runs?
 
-Một formatter tốt nên có tính ổn định: định dạng file đã chuẩn hóa thêm lần nữa không làm thay đổi kết quả. Nếu formatter sắp xếp lại khai báo, chỉ nên làm vậy khi thứ tự khai báo không mang ý nghĩa và việc sắp xếp không gây bất ngờ.
+A good formatter should be idempotent: formatting an already formatted file a second time produces no further changes. If a formatter reorders declarations, it should only do so when declaration order is semantically insignificant and reordering will not surprise users.
 
-## 13. Cân nhắc khả năng đọc và khả năng mở rộng
+## 13. Balancing Readability and Extensibility
 
-Khi DSL phát triển, các từ khóa mới và cú pháp mới có thể làm tăng độ phức tạp. Thiết kế ban đầu nên dành chỗ cho mở rộng có kiểm soát, nhưng không cần dự đoán mọi tính năng tương lai.
+As a DSL evolves, new keywords and constructs can increase complexity. Initial design should leave room for controlled growth without trying to anticipate every future feature.
 
-Một số nguyên tắc hữu ích:
+Helpful principles include:
 
-- Dành một không gian tên rõ ràng cho từ khóa dành riêng và tên người dùng định nghĩa.
-- Ưu tiên thêm cấu trúc mới có thể hiểu độc lập thay vì thay đổi ý nghĩa cấu trúc cũ.
-- Tránh thêm alias cú pháp nếu chúng không giải quyết nhu cầu cụ thể.
-- Có quy tắc phiên bản khi thay đổi cú pháp hoặc ngữ nghĩa ảnh hưởng đến chương trình cũ.
-- Cung cấp cảnh báo và công cụ chuyển đổi khi một cú pháp cũ sắp bị loại bỏ.
-- Kiểm tra rằng cú pháp mới không tạo ra cách phân tích mơ hồ với cú pháp đã có.
+- Reserve clean namespaces for reserved keywords and user-defined names.
+- Prefer adding independent, self-explanatory constructs over changing the meaning of existing ones.
+- Avoid adding syntax aliases unless they solve a concrete need.
+- Maintain versioning rules when syntax or semantic changes affect existing programs.
+- Provide deprecation warnings and migration tools before retiring legacy syntax.
+- Verify that new syntax introduces no parsing ambiguity with existing constructs.
 
-Nếu DSL hỗ trợ extension hoặc plugin, cần xác định cách extension khai báo từ khóa, kiểu và hành vi để tránh xung đột. Một extension không nên âm thầm thay đổi cách hiểu của chương trình đã tồn tại.
+If the DSL supports extensions or plugins, specify how extensions declare keywords, types, and behaviors to avoid conflicts. An extension must never silently alter how existing programs are interpreted.
 
-## 14. Quy trình thiết kế và đánh giá cú pháp dễ đọc
+## 14. Process for Designing and Evaluating Readable Syntax
 
-Có thể triển khai việc thiết kế cú pháp theo các bước sau:
+Syntax design can follow these steps:
 
-1. **Xác định người đọc và người viết**: ghi rõ kỹ năng, nhiệm vụ và ngữ cảnh sử dụng của từng nhóm.
-2. **Thu thập ví dụ nghiệp vụ**: lấy các tình huống thật, bao gồm trường hợp phổ biến và ngoại lệ.
-3. **Lập từ vựng miền**: thống nhất tên thực thể, hành động, sự kiện, trạng thái và thuộc tính.
-4. **Phác thảo nhiều cách biểu đạt**: thử dạng tường minh, dạng gọn và dạng lồng nhau.
-5. **Định nghĩa grammar và ngữ nghĩa**: xác định cấu trúc hợp lệ, kiểu dữ liệu, độ ưu tiên và ràng buộc.
-6. **Viết ví dụ và phản ví dụ**: thể hiện cả cách dùng đúng và lỗi thường gặp.
-7. **Thử đọc với người dùng mục tiêu**: yêu cầu họ giải thích chương trình và chỉnh sửa một tình huống mà không cần hướng dẫn từng dòng.
-8. **Xây dựng parser, diagnostics và formatter**: kiểm tra rằng công cụ hỗ trợ đúng quy ước đã chọn.
-9. **Điều chỉnh theo phản hồi**: sửa những từ khóa khó hiểu, cấu trúc khó đoán hoặc lỗi khó chẩn đoán.
+1. **Identify readers and writers**: document skills, tasks, and usage contexts for each group.
+2. **Collect business examples**: gather real scenarios, including common cases and exceptions.
+3. **Establish domain vocabulary**: standardize names for entities, actions, events, states, and properties.
+4. **Draft multiple representations**: experiment with explicit, concise, and nested styles.
+5. **Define grammar and semantics**: specify valid structures, data types, precedence, and constraints.
+6. **Write examples and counter-examples**: demonstrate both proper usage and common mistakes.
+7. **Conduct reading tests with target users**: ask them to explain a program and modify a scenario without line-by-line guidance.
+8. **Build parser, diagnostics, and formatter**: verify tools enforce the chosen conventions accurately.
+9. **Refine from feedback**: fix confusing keywords, unpredictable constructs, or hard-to-diagnose errors.
 
-Khi đánh giá, có thể quan sát thời gian người dùng cần để hiểu một ví dụ, số lần họ phải tra cứu tài liệu, khả năng dự đoán kết quả và số lỗi do hiểu sai cú pháp. Các phép đo này nên dựa trên tác vụ thật thay vì chỉ hỏi người dùng xem họ có thích cú pháp hay không.
+During evaluation, observe how long users take to understand an example, how often they consult docs, how accurately they predict outcomes, and how many errors stem from misreading syntax. Base measurements on real tasks rather than merely asking users if they like the syntax.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common Design Pitfalls
 
-| Lỗi | Tác động | Cách cải thiện |
+| Pitfall | Impact | Improvement |
 |---|---|---|
-| Dùng quá nhiều từ viết tắt | Người đọc phải ghi nhớ quy ước ngầm | Dùng tên miền đầy đủ ở vị trí quan trọng |
-| Một khái niệm có nhiều tên | Khó học và khó tìm kiếm | Chuẩn hóa thuật ngữ và từ khóa |
-| Cấu trúc lồng nhau quá sâu | Khó quét và khó nhận ra phạm vi | Nhóm theo khái niệm, giảm cấp không cần thiết |
-| Dựa vào độ ưu tiên toán tử khó nhớ | Biểu thức dễ bị hiểu sai | Dùng ngoặc hoặc điều kiện có tên |
-| Giá trị không có đơn vị rõ ràng | Có thể gây cấu hình sai | Gắn đơn vị hoặc quy định mặc định tường minh |
-| Trộn nhiều quy ước dấu câu | Người viết khó dự đoán grammar | Thống nhất cú pháp cho cùng loại cấu trúc |
-| Cú pháp phụ thuộc vào khoảng trắng nhưng không được nói rõ | File có thể phân tích khác mong đợi | Đặc tả chính xác vai trò của whitespace và indentation |
-| Thông báo lỗi chung chung | Khó tìm vị trí và nguyên nhân | Hiển thị vị trí, kỳ vọng và gợi ý sửa |
-| Formatter làm thay đổi thứ tự có ý nghĩa | Có thể thay đổi hành vi chương trình | Chỉ chuẩn hóa thứ tự khi ngữ nghĩa cho phép |
+| Excessive abbreviations | Readers must memorize implicit conventions | Use full domain names in important positions |
+| Multiple names for one concept | Hard to learn and hard to search | Standardize terminology and keywords |
+| Overly deep nesting | Hard to scan and recognize scope | Group conceptually; remove unnecessary levels |
+| Relying on obscure operator precedence | Expressions easily misinterpreted | Use parentheses or named conditions |
+| Values without clear units | Can cause misconfiguration | Attach units or state explicit defaults |
+| Mixing punctuation conventions | Writers struggle to predict the grammar | Standardize syntax across similar constructs |
+| Undocumented whitespace sensitivity | Files may parse unexpectedly | Precisely specify the role of whitespace and indentation |
+| Generic error messages | Hard to pinpoint location and cause | Show location, expectations, and fix hints |
+| Formatter altering meaningful order | Can alter program behavior | Reorder only when semantics permit |
 
-## 16. Tiêu chí thực tế của một cú pháp dễ đọc
+## 16. Practical Criteria for Readable Syntax
 
-Một cú pháp có thể xem là dễ đọc khi người dùng mục tiêu có thể trả lời nhanh các câu hỏi sau chỉ bằng cách đọc chương trình:
+Syntax can be considered readable when target users can quickly answer these questions simply by reading a program:
 
-- Chương trình đang mô tả đối tượng hoặc quy trình nào?
-- Mỗi thuộc tính, điều kiện và hành động thuộc phạm vi nào?
-- Giá trị nào là bắt buộc, giá trị nào là tùy chọn và đơn vị của chúng là gì?
-- Những điều kiện nào quyết định hành vi?
-- Có những bước hoặc thành phần nào phụ thuộc lẫn nhau?
-- Nếu cần sửa một yêu cầu, phần nào của chương trình cần thay đổi?
+- What object or workflow is this program describing?
+- Which scope does each property, condition, and action belong to?
+- Which values are required, which are optional, and what are their units?
+- Which conditions govern behavior?
+- Which steps or components depend on one another?
+- If a requirement changes, which part of the program needs updating?
 
-Nếu người đọc phải mở mã nguồn parser hoặc hỏi tác giả mới hiểu một khai báo thông thường, cú pháp hoặc tài liệu của DSL cần được xem xét lại. Ngược lại, cú pháp không cần mô phỏng hoàn toàn ngôn ngữ tự nhiên; nó cần đủ chính xác để con người hiểu và máy móc kiểm tra được.
+If readers have to open parser source code or ask the author to understand an ordinary declaration, the DSL syntax or documentation needs revisiting. Conversely, syntax need not mimic natural language completely; it must be precise enough for humans to understand and machines to check.
 
-Một DSL có cú pháp dễ đọc khi từ vựng phản ánh miền, cấu trúc thể hiện đúng quan hệ, quy tắc nhất quán và công cụ hỗ trợ người dùng trong cả lúc viết lẫn lúc sửa lỗi. Những đặc điểm này giúp chương trình DSL trở thành một bản mô tả có thể trao đổi, review và bảo trì lâu dài.
+A DSL achieves readable syntax when vocabulary reflects the domain, structure accurately expresses relationships, rules are consistent, and tooling supports users while writing and debugging. These qualities turn DSL programs into specifications that can be shared, reviewed, and maintained long-term.

@@ -1,16 +1,16 @@
-# Ảnh chụp trạng thái, phát lại sự kiện và tái tạo kết quả
+# State Snapshots, Event Replay, and Result Reconstruction
 
-Trong một hệ thống reactive, trạng thái hiện tại thường được hình thành từ nhiều sự kiện đến theo thời gian. Ví dụ, trạng thái đơn hàng có thể thay đổi qua các sự kiện tạo đơn, xác nhận thanh toán, đóng gói, giao hàng và hủy đơn. Khi dịch vụ khởi động lại hoặc cần dựng lại một bản chiếu dữ liệu, ứng dụng phải đọc lại lịch sử sự kiện và áp dụng chúng theo đúng thứ tự.
+In a reactive system, current state is often formed by many events arriving over time. For example, order state may transition through events for order creation, payment capture, packing, shipment, and cancellation. When a service restarts or needs to rebuild a data projection, the application must re-read the event history and apply events in the exact right order.
 
-Nếu lịch sử rất dài, việc phát lại từ sự kiện đầu tiên mỗi lần khởi động có thể tốn nhiều thời gian. **Ảnh chụp trạng thái** (*snapshot*) lưu lại kết quả đã tính đến một vị trí xác định trong lịch sử. Khi khôi phục, ứng dụng nạp snapshot gần nhất rồi chỉ phát lại các sự kiện xuất hiện sau vị trí đó. Snapshot giúp tăng tốc quá trình khôi phục; nhật ký sự kiện vẫn là nguồn dữ liệu gốc để kiểm chứng và tái tạo trạng thái.
+If history is very long, replaying from the very first event on every startup can take too long. A **state snapshot** (*snapshot*) persists the computed state up to a defined position in history. On recovery, the application loads the latest snapshot and replays only events occurring after that position. Snapshots speed up recovery; the event log remains the source of truth for auditing and reconstructing state.
 
-Bài học thuộc module `REACTIVE_PROGRAMMING`, tập trung vào các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; đồng thời sử dụng `Mono`, `Flux`, operator, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Nội dung trình bày cách xây dựng reducer xác định, tạo và lưu snapshot, phát lại sự kiện bằng Reactor, xử lý sự kiện trùng hoặc sai thứ tự, và kiểm tra tính nhất quán khi khôi phục.
+This lesson belongs to the `REACTIVE_PROGRAMMING` module, focusing on asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure, while using `Mono`, `Flux`, operators, schedulers, error handling, and pipeline testing in the Java ecosystem. It explains how to build deterministic reducers, create and save snapshots, replay events with Reactor, handle duplicate or out-of-order events, and verify consistency during recovery.
 
-## 1. Trạng thái được tái tạo từ lịch sử sự kiện
+## 1. State is reconstructed from event history
 
-Một hệ thống theo hướng sự kiện lưu lại những gì đã xảy ra thay vì chỉ lưu trạng thái cuối cùng. Một sự kiện thường bất biến sau khi được ghi nhận và có định danh, khóa aggregate, số thứ tự hoặc phiên bản cùng dữ liệu cần thiết để diễn giải thay đổi.
+An event-driven system records what happened rather than storing only the final state. Once recorded, an event is typically immutable and carries an identifier, an aggregate key, a sequence number or version, and the data needed to interpret the change.
 
-Ví dụ lịch sử của một đơn hàng:
+Example history of an order:
 
 ```text
 OrderCreated       sequence 1
@@ -19,10 +19,10 @@ ItemsPacked        sequence 3
 OrderShipped       sequence 4
 ```
 
-Reducer nhận trạng thái trước đó và một sự kiện, sau đó tạo ra trạng thái tiếp theo:
+The reducer takes the previous state and an event, then produces the next state:
 
 ```text
-State ban đầu
+Initial state
     |
     | apply(OrderCreated)
     v
@@ -41,31 +41,31 @@ State version 3
 State version 4
 ```
 
-Về mặt khái niệm:
+Conceptually:
 
 \[
 S_n = reduce(S_0, E_1, E_2, \ldots, E_n)
 \]
 
-Trong đó `S0` là trạng thái ban đầu, `E1...En` là các sự kiện theo thứ tự và `Sn` là trạng thái sau khi áp dụng toàn bộ lịch sử. Nếu reducer xác định và các sự kiện được giữ nguyên, cùng một trạng thái ban đầu cùng một chuỗi sự kiện sẽ tạo ra cùng một kết quả.
+Where `S0` is the initial state, `E1...En` are the ordered events, and `Sn` is the state after applying the entire history. If the reducer is deterministic and events remain unchanged, the same initial state and event sequence always yield the same result.
 
-### Reducer nên có tính xác định
+### Reducers should be deterministic
 
-Reducer nên là một phép biến đổi thuần: đầu ra chỉ phụ thuộc trạng thái đầu vào và sự kiện hiện tại. Không nên gọi dịch vụ mạng, đọc đồng hồ hệ thống, tạo số ngẫu nhiên hoặc ghi cơ sở dữ liệu ngay trong reducer. Những yếu tố đó khiến cùng một lịch sử có thể tạo ra kết quả khác nhau khi replay.
+A reducer should be a pure transformation: its output depends solely on the input state and the current event. Do not call network services, read the system clock, generate random numbers, or write to a database directly inside the reducer. Those factors can cause the same history to produce different results upon replay.
 
-Không nên:
+Avoid:
 
 ```java
 OrderState apply(OrderState state, OrderEvent event) {
     if (event.type() == PAYMENT_CAPTURED) {
-        // Giá trị thay đổi theo thời điểm chạy lại.
+        // Value changes depending on when replay runs.
         return state.withPaidAt(Instant.now());
     }
     return state;
 }
 ```
 
-Thay vào đó, dữ liệu thời gian cần thiết phải được ghi trong sự kiện:
+Instead, the required timestamp must be recorded inside the event itself:
 
 ```java
 OrderState apply(OrderState state, OrderEvent event) {
@@ -76,19 +76,19 @@ OrderState apply(OrderState state, OrderEvent event) {
 }
 ```
 
-Nếu trạng thái cần một giá trị được tạo từ bên ngoài, hãy tạo giá trị đó trước khi ghi sự kiện hoặc đưa nó vào dữ liệu sự kiện. Khi replay, reducer chỉ sử dụng dữ liệu đã được lưu.
+If state requires an externally generated value, generate it before recording the event or include it in the event payload. During replay, the reducer relies strictly on already stored data.
 
-## 2. Snapshot lưu trạng thái tại một vị trí cụ thể
+## 2. Snapshots save state at a specific position
 
-Snapshot không chỉ là một bản sao trạng thái. Nó phải ghi rõ trạng thái đó tương ứng với phần nào của lịch sử. Một snapshot thường chứa:
+A snapshot is not merely a copy of state. It must record precisely which portion of history that state corresponds to. A snapshot typically contains:
 
-- `aggregateId`: đối tượng hoặc luồng nghiệp vụ mà snapshot đại diện.
-- `version` hoặc `sequence`: số thứ tự của sự kiện cuối cùng đã được áp dụng.
-- `state`: dữ liệu trạng thái tại phiên bản đó.
-- `createdAt`: thời điểm tạo snapshot để quan sát và quản trị.
-- `schemaVersion`: phiên bản cấu trúc snapshot nếu cần hỗ trợ nâng cấp định dạng.
+- `aggregateId`: the entity or business stream the snapshot represents.
+- `version` or `sequence`: the sequence number of the last applied event.
+- `state`: the state data at that version.
+- `createdAt`: when the snapshot was created, for observability and operations.
+- `schemaVersion`: the snapshot structure version if format upgrades must be supported.
 
-Ví dụ:
+Example:
 
 ```java
 record OrderSnapshot(
@@ -100,7 +100,7 @@ record OrderSnapshot(
 ) {}
 ```
 
-Nếu snapshot có `version = 500`, trạng thái trong snapshot phải phản ánh chính xác các sự kiện từ đầu đến sự kiện số 500. Khi khôi phục, chỉ phát lại các sự kiện có sequence lớn hơn 500.
+If a snapshot has `version = 500`, the state inside the snapshot must accurately reflect all events from the start through event 500. On recovery, only replay events with sequences greater than 500.
 
 ```text
 Event log:
@@ -118,17 +118,17 @@ Recovery:
                  Current state
 ```
 
-Nếu snapshot lưu trạng thái đến version 500 nhưng metadata lại ghi 499, sự kiện 500 sẽ bị áp dụng lần nữa. Nếu metadata ghi 501, sự kiện 501 có thể bị bỏ qua. Vì vậy, trạng thái và checkpoint phải được lưu như một đơn vị nhất quán.
+If a snapshot holds state up to version 500 while metadata records 499, event 500 will be applied a second time. If metadata records 501, event 501 may be skipped. Therefore, state and checkpoint must be persisted as a consistent unit.
 
-### Snapshot là điểm khởi đầu tăng tốc, không phải lịch sử thay thế
+### A snapshot is a recovery shortcut, not a replacement for history
 
-Trong mô hình event sourcing, event log vẫn là nguồn dữ liệu có thẩm quyền. Snapshot là dữ liệu dẫn xuất có thể tạo lại từ log. Nếu snapshot bị hỏng hoặc sai phiên bản, hệ thống có thể bỏ snapshot đó và phát lại từ một snapshot cũ hơn hoặc từ trạng thái ban đầu.
+In event sourcing, the event log remains the authoritative data source. A snapshot is derived data that can be rebuilt from the log. If a snapshot is corrupted or has an incompatible version, the system can discard it and replay from an older snapshot or from the initial state.
 
-Không nên xóa lịch sử sự kiện chỉ vì đã tạo snapshot, trừ khi hệ thống có một chính sách lưu trữ và khả năng phục hồi được thiết kế riêng. Snapshot không thay thế yêu cầu lưu trữ, kiểm toán và đối soát của event log.
+Do not delete event history just because a snapshot was created, unless the system has a dedicated retention and recovery policy designed for it. Snapshots do not replace the retention, auditing, and reconciliation requirements of the event log.
 
-## 3. Phát lại sự kiện bằng `Flux.reduce`
+## 3. Replaying events with `Flux.reduce`
 
-Khi event store cung cấp một `Flux<OrderEvent>` đã được sắp xếp theo sequence, `reduce` là cách trực tiếp để tái tạo trạng thái cuối cùng. Nó giữ một accumulator và chỉ phát kết quả khi nguồn hoàn tất.
+When the event store provides a `Flux<OrderEvent>` ordered by sequence, `reduce` is the direct way to reconstruct the final state. It maintains an accumulator and emits the result only when the source completes.
 
 ```java
 Mono<OrderState> rebuildFromBeginning(String orderId) {
@@ -137,36 +137,36 @@ Mono<OrderState> rebuildFromBeginning(String orderId) {
 }
 ```
 
-`readAll` trả về các sự kiện theo thứ tự. `reduce` áp dụng từng sự kiện vào trạng thái hiện tại và phát một `Mono<OrderState>` khi lịch sử đã được đọc hết. Nếu không có sự kiện, overload có seed phát trạng thái ban đầu.
+`readAll` returns events in order. `reduce` applies each event to the current state and emits a `Mono<OrderState>` once the history is exhausted. If there are no events, the seeded overload emits the initial state.
 
-Nếu cần quan sát trạng thái sau từng sự kiện, dùng `scan`:
+If you need to observe state after every event, use `scan`:
 
 ```java
 Flux<OrderState> stateHistory = eventStore.readAll(orderId)
     .scan(OrderState.initial(orderId), orderReducer::apply);
 ```
 
-`scan` phát cả trạng thái ban đầu rồi phát trạng thái sau mỗi sự kiện. Đây là cách hữu ích để hiển thị tiến trình replay, cập nhật projection hoặc kiểm tra kết quả trung gian. `reduce` phù hợp khi chỉ cần trạng thái cuối; `scan` phù hợp khi cần chuỗi trạng thái.
+`scan` emits both the initial state and the state after each event. This is useful for displaying replay progress, updating projections, or inspecting intermediate results. `reduce` fits when only the final state is needed; `scan` fits when a stream of states is needed.
 
-### `reduce` và `scan` khác nhau ở thời điểm phát
+### `reduce` and `scan` differ in emission timing
 
-| Operator | Đầu ra | Thời điểm phát | Bộ nhớ tích lũy |
+| Operator | Output | Emission timing | Memory accumulation |
 |---|---|---|---|
-| `reduce(seed, reducer)` | Một trạng thái cuối. | Khi nguồn hoàn tất. | Giữ accumulator hiện tại. |
-| `scan(seed, reducer)` | Trạng thái ban đầu và từng trạng thái tiếp theo. | Sau mỗi sự kiện. | Giữ accumulator hiện tại; downstream nhận thêm các trạng thái. |
-| `collectList()` | Danh sách toàn bộ sự kiện. | Khi nguồn hoàn tất. | Giữ mọi phần tử; không phù hợp với lịch sử lớn nếu không giới hạn. |
+| `reduce(seed, reducer)` | One final state. | When the source completes. | Holds current accumulator. |
+| `scan(seed, reducer)` | Initial state and every subsequent state. | After each event. | Holds current accumulator; downstream also receives emitted states. |
+| `collectList()` | List of all events. | When the source completes. | Holds all elements; unsuitable for large histories unless bounded. |
 
-Để tái tạo trạng thái, thường không cần `collectList()` rồi mới lặp qua danh sách. `reduce` áp dụng từng sự kiện khi nó đến và chỉ giữ trạng thái hiện tại, nên bộ nhớ không tăng theo tổng số sự kiện nếu reducer không tự giữ lịch sử.
+To reconstruct state, you usually do not need `collectList()` followed by iterating over the list. `reduce` applies each event as it arrives and retains only the current state, so memory does not grow with total event count unless the reducer itself stores history.
 
-## 4. Khôi phục từ snapshot gần nhất
+## 4. Recovering from the latest snapshot
 
-Quy trình khôi phục phổ biến gồm ba bước:
+A common recovery flow consists of three steps:
 
-1. Tải snapshot mới nhất hợp lệ của aggregate.
-2. Đọc các sự kiện có sequence lớn hơn version trong snapshot.
-3. Áp dụng các sự kiện đó lên trạng thái snapshot bằng reducer.
+1. Load the latest valid snapshot for the aggregate.
+2. Read events with sequence greater than the snapshot's version.
+3. Apply those events onto the snapshot state using the reducer.
 
-Ví dụ:
+Example:
 
 ```java
 Mono<OrderState> rebuild(String orderId) {
@@ -185,23 +185,23 @@ Mono<OrderState> rebuild(String orderId) {
 }
 ```
 
-Đoạn mã giả định:
+Assumptions in this snippet:
 
-- `loadLatest` trả về `Mono<OrderSnapshot>` rỗng nếu chưa có snapshot.
-- `OrderSnapshot.initial` chứa trạng thái ban đầu với version 0.
-- `readAfter(orderId, version)` chỉ phát sự kiện có sequence lớn hơn version, theo thứ tự tăng dần.
-- `OrderState.version()` là sequence cuối cùng đã được áp dụng.
+- `loadLatest` returns an empty `Mono<OrderSnapshot>` if no snapshot exists yet.
+- `OrderSnapshot.initial` holds the initial state with version 0.
+- `readAfter(orderId, version)` emits only events with sequence greater than `version`, in ascending order.
+- `OrderState.version()` is the last applied sequence.
 
-Điểm quan trọng là điều kiện đọc `sequence > snapshot.version`. Không được đọc lại sự kiện đã được phản ánh trong snapshot. Đồng thời, không được bỏ qua sự kiện tiếp theo chỉ vì nó chưa có trong trang dữ liệu hiện tại; việc phân trang phải tiếp tục cho đến checkpoint hoặc điểm cuối đã xác định.
+The critical detail is the condition `sequence > snapshot.version`. Do not re-read events already reflected in the snapshot. At the same time, do not skip the next event merely because it is absent from the current data page; pagination must continue until the checkpoint or defined endpoint.
 
-## 5. Kiểm tra sequence và xử lý sự kiện trùng lặp
+## 5. Checking sequences and handling duplicate events
 
-Event store có thể cung cấp dữ liệu theo cơ chế at-least-once, hoặc một luồng replay có thể gặp lại sự kiện do retry. Reducer cần có quy tắc rõ ràng cho sequence.
+An event store may deliver data with at-least-once semantics, or a replay stream may re-encounter events due to retries. The reducer needs explicit sequence rules.
 
 ```java
 OrderState apply(OrderState current, OrderEvent event) {
     if (event.sequence() <= current.version()) {
-        // Sự kiện đã được phản ánh trong trạng thái hiện tại.
+        // Event is already reflected in current state.
         return current;
     }
 
@@ -226,15 +226,15 @@ OrderState apply(OrderState current, OrderEvent event) {
 }
 ```
 
-Quy tắc này bỏ qua sự kiện có sequence đã được áp dụng và từ chối khoảng trống sequence. Cách xử lý cụ thể phụ thuộc nguồn dữ liệu: một hệ thống có thể cần phát lại từ checkpoint trước, truy vấn lại event store hoặc đưa aggregate vào trạng thái cần đối soát.
+This rule skips events whose sequence has already been applied and rejects sequence gaps. Specific handling depends on the data source: a system might need to replay from an earlier checkpoint, re-query the event store, or mark the aggregate for reconciliation.
 
-Không nên âm thầm bỏ qua mọi sự kiện sai thứ tự. Nếu trạng thái version là 10 mà event 12 đến trước event 11, việc áp dụng event 12 có thể tạo trạng thái không hợp lệ. Với một aggregate, cách đơn giản nhất là đọc theo sequence và áp dụng tuần tự. Nếu nguồn phân phối song song, cần sắp xếp hoặc phân vùng theo aggregate trước khi reducer nhận dữ liệu.
+Never silently ignore arbitrary out-of-order events. If state is at version 10 and event 12 arrives before event 11, applying event 12 can produce invalid state. For a single aggregate, the simplest approach is reading by sequence and applying sequentially. If a source distributes work in parallel, sort or partition by aggregate before the reducer receives data.
 
-Sequence giúp phát hiện sự kiện lặp hoặc thiếu, nhưng không tự giải quyết mọi trường hợp trùng lặp. Event store nên có ràng buộc duy nhất trên cặp `(aggregateId, sequence)` và định danh `eventId`. Nếu cùng sequence xuất hiện với payload khác nhau, đó là lỗi dữ liệu cần được phát hiện, không nên coi như một bản lặp hợp lệ.
+Sequences help detect repeated or missing events, though they do not solve every duplication case alone. The event store should enforce a unique constraint on `(aggregateId, sequence)` and an `eventId` identifier. If the same sequence appears with a different payload, that is a data corruption error that must be surfaced, not treated as a valid duplicate.
 
-## 6. Tạo snapshot định kỳ bằng `scan`
+## 6. Creating periodic snapshots with `scan`
 
-Sau khi tái tạo trạng thái, dịch vụ có thể lưu snapshot theo chu kỳ, chẳng hạn sau mỗi 500 sự kiện. `scan` tạo trạng thái sau mỗi sự kiện; `filter` chọn những version đến ngưỡng; `concatMap` lưu tuần tự để không ghi snapshot vượt thứ tự.
+During state reconstruction or processing, a service can save snapshots periodically, such as every 500 events. `scan` computes state after each event; `filter` picks versions hitting the threshold; `concatMap` saves sequentially so snapshots are never written out of order.
 
 ```java
 Mono<Void> createSnapshots(String orderId) {
@@ -260,44 +260,44 @@ Mono<Void> createSnapshots(String orderId) {
 }
 ```
 
-`scan` phát seed đầu tiên, nên `skip(1)` bỏ trạng thái snapshot ban đầu và chỉ xét trạng thái sau các sự kiện mới. `concatMap` đợi mỗi lần lưu snapshot hoàn tất rồi mới lưu lần tiếp theo. Điều này giữ thứ tự ghi và tránh tạo nhiều thao tác lưu đồng thời cho cùng aggregate.
+`scan` emits the initial seed first, so `skip(1)` skips the starting snapshot state and considers only states after new events. `concatMap` waits for each snapshot save to complete before saving the next. This preserves write order and prevents concurrent save operations for the same aggregate.
 
-Ví dụ dùng `Instant.now()` ở bước tạo snapshot là phù hợp cho metadata `createdAt`, vì đây là thời điểm tạo bản snapshot chứ không phải logic reducer dùng để tái tạo trạng thái. Trạng thái nghiệp vụ vẫn phải được tính hoàn toàn từ snapshot trước đó và chuỗi sự kiện.
+Using `Instant.now()` at the snapshot creation step is appropriate for the `createdAt` metadata, because it records when the snapshot record was written rather than reducer logic used to rebuild business state. Business state itself must still be computed strictly from the prior snapshot and event sequence.
 
-### Snapshot cần ghi có điều kiện
+### Conditional snapshot writes
 
-Trong hệ thống có nhiều consumer hoặc nhiều tiến trình cùng có thể tạo snapshot, việc ghi snapshot cần bảo vệ khỏi ghi lùi version. Một cách là dùng optimistic concurrency:
+In systems where multiple consumers or processes can write snapshots, snapshot writes must guard against version regression. One approach is optimistic concurrency:
 
 ```text
 Save snapshot only if storedVersion < candidateVersion
 ```
 
-Hoặc dùng khóa/transaction theo aggregate. Snapshot version 600 không được bị ghi đè bởi một tiến trình đang replay chậm hơn và chỉ có version 550. Nếu cùng version được ghi lại, nội dung phải tương đương theo schema và reducer tương ứng.
+Alternatively, use per-aggregate locking or transactions. A snapshot at version 600 must never be overwritten by a slower replaying process at version 550. If the same version is written again, its content must be equivalent under the corresponding schema and reducer.
 
-## 7. Tính nhất quán giữa snapshot và event log
+## 7. Consistency between snapshots and the event log
 
-Một snapshot chỉ hữu ích nếu trạng thái và checkpoint được lưu nhất quán. Hãy xem xét tình huống:
+A snapshot is only helpful if state and checkpoint are saved consistently. Consider this scenario:
 
-1. Consumer đã áp dụng đến event 500.
-2. Nó ghi snapshot state version 500.
-3. Ứng dụng crash trước khi lưu metadata checkpoint 500.
-4. Khi khởi động lại, consumer đọc snapshot version 500 nhưng checkpoint bên ngoài vẫn là 480.
+1. The consumer has applied through event 500.
+2. It writes the snapshot state at version 500.
+3. The application crashes before persisting checkpoint metadata 500.
+4. On restart, the consumer reads snapshot version 500, while the external checkpoint is still 480.
 
-Nếu hai giá trị được quản lý độc lập, hệ thống có thể phát lại event 481–500 lần nữa. Nếu reducer bỏ duplicate theo version thì có thể tránh thay đổi trạng thái lần hai, nhưng hệ thống vẫn tốn công đọc lại và có nguy cơ sai nếu side effect nằm trong reducer.
+If the two values are managed independently, the system may replay events 481–500 again. If the reducer deduplicates by version, double state mutation can be avoided, yet the system still wastes work re-reading and risks bugs if side effects sit inside the reducer.
 
-Hãy lưu snapshot và version trong cùng một bản ghi hoặc transaction nếu cùng một cơ sở dữ liệu. Nếu snapshot và offset nằm ở hai hệ thống khác nhau, cần một giao thức checkpoint có thể phục hồi sau crash, chẳng hạn ghi snapshot trước rồi cập nhật offset theo điều kiện version, hoặc lưu một bản ghi snapshot chứa luôn offset nguồn.
+Save the snapshot and version in the same record or transaction when using a single database. If the snapshot and offset reside in separate systems, use a crash-recoverable checkpoint protocol, such as writing the snapshot first and conditionally updating the offset by version, or storing a snapshot record that embeds the source offset.
 
-**Không ghi checkpoint vượt quá trạng thái đã lưu bền vững.** Nếu offset đã tiến đến 700 nhưng snapshot chỉ lưu trạng thái đến 650 và các thay đổi 651–700 chưa được lưu ở nơi khác, khi khởi động lại hệ thống có thể bỏ mất dữ liệu.
+**Never advance a checkpoint past durably persisted state.** If an offset advances to 700 while the snapshot only saved state up to 650 and changes 651–700 are not stored elsewhere, a restart can lose data.
 
-### Replay theo một high-water mark
+### Replaying to a high-water mark
 
-Khi nguồn tiếp tục nhận sự kiện trong lúc khôi phục, cần xác định ranh giới lịch sử mà lần replay đang xử lý. Có thể lấy một high-water mark `H` và phát lại từ `snapshot.version + 1` đến `H`. Sau khi hoàn tất, hệ thống chuyển sang theo dõi sự kiện mới hơn H.
+When the source continues receiving events during recovery, establish the historical boundary that the replay will cover. Capture a high-water mark `H` and replay from `snapshot.version + 1` up to `H`. Once finished, transition to consuming events newer than H.
 
-Để không bỏ lỡ sự kiện phát sinh trong lúc replay, nguồn cần hỗ trợ cursor bền vững hoặc một cơ chế nối lịch sử với luồng live một cách nguyên tử. Ví dụ, broker có thể cho phép subscribe từ offset H rồi tiếp tục đọc sự kiện mới; event store có thể cung cấp một cursor ổn định để đọc đến H và sau đó tail từ vị trí kế tiếp. Nếu chỉ subscribe một hot publisher sau khi replay xong, sự kiện phát ra trong khoảng replay có thể bị bỏ lỡ.
+To avoid missing events emitted during replay, the source must support a durable cursor or an atomic mechanism bridging history to the live stream. For instance, a broker can allow subscribing from offset H and continuing into new events; an event store can provide a stable cursor up to H and tail from the next position. Simply subscribing to a hot publisher after replay finishes can drop events emitted during the replay window.
 
-## 8. Phân biệt replay bền vững với replay trong bộ nhớ của Reactor
+## 8. Distinguishing durable replay from Reactor's in-memory replay
 
-Reactor có các sink và operator giúp nhiều subscriber nhận lại dữ liệu đã phát, nhưng phạm vi của chúng là bộ nhớ của tiến trình.
+Reactor provides sinks and operators that let multiple subscribers receive previously emitted data, yet their scope is process memory.
 
 ```java
 Sinks.Many<OrderEvent> recentEvents = Sinks.many()
@@ -307,47 +307,47 @@ Sinks.Many<OrderEvent> recentEvents = Sinks.many()
 Flux<OrderEvent> liveAndRecent = recentEvents.asFlux();
 ```
 
-Sink replay giữ tối đa 500 sự kiện gần nhất trong bộ nhớ và phát chúng cho subscriber mới theo chính sách replay. Nó hữu ích khi một thành phần mới tham gia cần một đoạn lịch sử ngắn cùng luồng live.
+A replay sink keeps at most the latest 500 events in memory and replays them to new subscribers per its replay policy. It is useful when a newly joining component needs a short history alongside the live stream.
 
-Tuy nhiên, sink này không phải event store bền vững:
+However, this sink is not a durable event store:
 
-- Dữ liệu mất khi tiến trình dừng hoặc khởi động lại.
-- Lịch sử chỉ tồn tại trong giới hạn cấu hình và thời gian sống của sink.
-- Nó không cung cấp transaction, lưu trữ lâu dài hoặc checkpoint qua nhiều tiến trình.
-- Subscriber đến muộn chỉ nhận phần lịch sử mà sink còn giữ.
+- Data is lost when the process stops or restarts.
+- History exists only within the configured bound and sink lifetime.
+- It provides no transactions, long-term persistence, or cross-process checkpoints.
+- Late subscribers receive only the history still retained by the sink.
 
-Các lựa chọn cần phân biệt:
+Distinguish the available mechanisms:
 
-| Cơ chế | Phạm vi lịch sử | Có bền vững qua restart? | Mục đích |
+| Mechanism | History scope | Durable across restarts? | Purpose |
 |---|---|---|---|
-| `Sinks.many().replay().limit(n)` | n phần tử gần nhất trong bộ nhớ. | Không. | Phát lại ngắn hạn cho subscriber mới. |
-| `Flux.cache(n)` | Tín hiệu được cache trong vòng đời publisher. | Không. | Dùng lại kết quả đã phát trong cùng tiến trình. |
-| Event store/database/log | Lịch sử được lưu theo chính sách lưu trữ. | Có, tùy độ bền của hệ thống lưu trữ. | Tái tạo trạng thái và phục hồi sau restart. |
-| Snapshot store | Trạng thái tại một version/checkpoint. | Có, nếu lưu bền vững. | Rút ngắn thời gian replay. |
+| `Sinks.many().replay().limit(n)` | Last n elements in memory. | No. | Short-term replay for new subscribers. |
+| `Flux.cache(n)` | Cached signals within publisher lifetime. | No. | Reusing emitted results in the same process. |
+| Event store/database/log | History stored per retention policy. | Yes, depending on storage durability. | State reconstruction and restart recovery. |
+| Snapshot store | State at a version/checkpoint. | Yes, if durably persisted. | Shortening replay time. |
 
-Trong hệ thống cần phục hồi, snapshot và event log nên được lưu trong hạ tầng bền vững. Sink replay có thể bổ sung trải nghiệm live cho các subscriber trong tiến trình, nhưng không thay thế cơ chế lưu trữ và replay của event store.
+In systems requiring recovery, snapshots and event logs belong in durable infrastructure. Replay sinks can enhance the live experience for in-process subscribers, but they do not replace event store persistence and replay.
 
-## 9. Không dùng `flatMap` để áp dụng song song các sự kiện phụ thuộc thứ tự
+## 9. Do not use `flatMap` to apply order-dependent events in parallel
 
-Một aggregate thường yêu cầu sự kiện được áp dụng theo sequence. Nếu mỗi sự kiện thay đổi trạng thái phụ thuộc kết quả sự kiện trước, không thể áp dụng chúng song song tùy ý.
+An aggregate normally requires events to be applied in sequence order. If each event's state change depends on the prior event's outcome, they cannot be applied concurrently at random.
 
-Không nên:
+Avoid:
 
 ```java
 Flux<OrderState> unsafe = events
     .flatMap(event -> Mono.fromCallable(() -> reducer.apply(sharedState, event)));
 ```
 
-Đoạn mã này còn có vấn đề chia sẻ mutable state và thứ tự hoàn tất không được bảo đảm. Các sự kiện có thể cạnh tranh cập nhật trạng thái.
+This snippet also suffers from shared mutable state and non-deterministic completion order. Events can race to update state.
 
-Với một aggregate, dùng phép tích lũy tuần tự:
+For one aggregate, use sequential accumulation:
 
 ```java
 Mono<OrderState> rebuilt = events
     .reduce(snapshot.state(), orderReducer::apply);
 ```
 
-`reduce` áp dụng từng phần tử theo thứ tự mà publisher phát ra. Nếu cần xử lý nhiều aggregate song song, có thể phân vùng theo `aggregateId`, sau đó xử lý tuần tự bên trong từng phân vùng và giới hạn concurrency giữa các aggregate.
+`reduce` applies each element in the order emitted by the publisher. If many aggregates must be processed in parallel, partition by `aggregateId`, process sequentially within each partition, and bound concurrency across aggregates.
 
 ```java
 Flux<OrderState> rebuiltAggregates = events
@@ -358,24 +358,24 @@ Flux<OrderState> rebuiltAggregates = events
     , 16);
 ```
 
-Ví dụ minh họa xử lý tuần tự trong từng aggregate và tối đa 16 nhóm đồng thời. `groupBy` cần được dùng với cardinality có thể kiểm soát và mọi nhóm phải được tiêu thụ. Nếu số aggregate không giới hạn hoặc luồng dài hạn có nhiều khóa, hãy dùng partition hữu hạn hoặc một cơ chế phân vùng bền vững thay vì tạo publisher con không giới hạn.
+This example illustrates sequential processing per aggregate with at most 16 concurrent groups. `groupBy` must only be used with bounded cardinality, and every group must be consumed. If aggregate counts are unbounded or long-lived streams have many keys, use fixed partitioning or a durable partitioning mechanism rather than spawning unbounded inner publishers.
 
-## 10. Schema evolution của snapshot và sự kiện
+## 10. Schema evolution of snapshots and events
 
-Theo thời gian, cấu trúc trạng thái hoặc sự kiện có thể thay đổi. Một snapshot được ghi bằng phiên bản ứng dụng cũ có thể không đọc được trực tiếp bằng phiên bản mới. Cần lưu `schemaVersion` và có chiến lược nâng cấp.
+Over time, state or event schemas can change. A snapshot written by an older application version may not deserialize directly under a newer version. Persist `schemaVersion` and maintain an upgrade strategy.
 
-Các cách tiếp cận thường gặp:
+Common approaches:
 
-- **Snapshot migration:** chuyển snapshot cũ sang cấu trúc mới trước khi sử dụng.
-- **Snapshot invalidation:** bỏ qua snapshot cũ và replay từ một snapshot mới hơn hoặc từ event log nếu khối lượng cho phép.
-- **Event upcasting:** chuyển sự kiện phiên bản cũ thành dạng domain hiện tại khi đọc.
-- **Backward-compatible fields:** thêm trường có giá trị mặc định và tránh thay đổi ý nghĩa của trường cũ.
+- **Snapshot migration:** transform old snapshots to the new structure before use.
+- **Snapshot invalidation:** discard old snapshots and replay from a newer snapshot or the event log if volume permits.
+- **Event upcasting:** convert old-version events into current domain forms when reading.
+- **Backward-compatible fields:** add fields with default values and avoid changing the meaning of existing fields.
 
-Không nên thay đổi cách diễn giải một event cũ mà không có version hoặc migration rõ ràng. Nếu reducer mới tính event cũ theo quy tắc mới, trạng thái replay có thể khác trạng thái đã được tạo ở quá khứ. Với thay đổi nghiệp vụ có ảnh hưởng lớn, hãy định nghĩa rõ liệu cần tái tạo theo quy tắc hiện tại hay giữ nguyên kết quả lịch sử.
+Do not alter the interpretation of an old event without explicit versioning or migration. If a new reducer evaluates historical events under new rules, replayed state may diverge from state computed in the past. For major business rule changes, define explicitly whether to recompute under current rules or preserve historical outcomes.
 
-## 11. Backpressure khi replay lịch sử lớn
+## 11. Backpressure when replaying large histories
 
-Event log có thể chứa hàng triệu sự kiện. Replay cần đọc theo luồng và tôn trọng demand thay vì nạp toàn bộ lịch sử vào `List`.
+An event log can contain millions of events. Replay must stream events and respect demand rather than loading the entire history into a `List`.
 
 ```java
 Mono<OrderState> rebuildFromSnapshot(String orderId) {
@@ -390,17 +390,17 @@ Mono<OrderState> rebuildFromSnapshot(String orderId) {
 }
 ```
 
-`limitRate(256)` chia request upstream thành các đợt nhỏ hơn tại ranh giới đó. Nó không giới hạn kích thước dữ liệu mà event store tự nạp trước bên trong; repository cũng cần đọc theo cursor hoặc page có giới hạn để tránh giữ toàn bộ log trong bộ nhớ.
+`limitRate(256)` splits upstream requests into smaller batches at that boundary. It does not limit how much data the event store preloads internally; the repository must also read via cursors or bounded pages to avoid holding the entire log in memory.
 
-Nếu replay có bước I/O blocking, hãy chuyển phần blocking đó lên `boundedElastic` tại adapter nguồn. Nếu event store trả về publisher non-blocking, không cần thêm scheduler chỉ để chuyển thread. Trạng thái reducer nên được cập nhật tuần tự cho từng aggregate, trong khi các aggregate độc lập có thể được xử lý đồng thời với concurrency giới hạn.
+If replay involves blocking I/O, offload that blocking work to `boundedElastic` at the source adapter. If the event store returns a non-blocking publisher, do not add extra schedulers just to switch threads. Reducer state should update sequentially per aggregate, while independent aggregates can be processed concurrently with bounded concurrency.
 
-Snapshot có thể được tạo theo số sự kiện hoặc theo thời gian. Chu kỳ quá ngắn làm tăng chi phí ghi snapshot; chu kỳ quá dài khiến thời gian replay sau restart tăng. Hãy chọn chu kỳ dựa trên tốc độ sự kiện, chi phí lưu snapshot, thời gian khôi phục mục tiêu và khả năng chịu tải của event store.
+Snapshots can be triggered by event count or elapsed time. Too short an interval increases snapshot write overhead; too long an interval lengthens restart replay time. Choose the interval based on event rate, snapshot storage cost, target recovery time, and event store capacity.
 
-## 12. Xử lý lỗi trong quá trình tái tạo
+## 12. Error handling during reconstruction
 
-Replay có thể thất bại vì event store không truy cập được, snapshot không hợp lệ, thiếu sequence, payload không tương thích hoặc reducer phát hiện vi phạm bất biến nghiệp vụ.
+Replay can fail because the event store is unreachable, a snapshot is invalid, sequences are missing, payloads are incompatible, or the reducer detects a business invariant violation.
 
-Không nên lưu snapshot mới nếu replay chưa hoàn tất thành công đến checkpoint đã chọn. Nếu một sự kiện giữa chừng bị lỗi, trạng thái accumulator mới chỉ là kết quả một phần. Hãy giữ snapshot trước đó và checkpoint cũ để có thể thử lại.
+Do not save a new snapshot if replay has not completed successfully up to the chosen checkpoint. If an event mid-stream fails, the new accumulator holds only a partial result. Keep the previous snapshot and old checkpoint so recovery can retry.
 
 ```java
 Mono<OrderState> rebuildSafely(String orderId) {
@@ -411,15 +411,15 @@ Mono<OrderState> rebuildSafely(String orderId) {
 }
 ```
 
-`doOnError` chỉ quan sát lỗi; nó không biến replay lỗi thành trạng thái hợp lệ. Nếu snapshot hiện tại không đọc được, có thể thử snapshot cũ hơn hoặc replay từ đầu theo chính sách rõ ràng. Không nên trả về một trạng thái mặc định rồi tiếp tục xử lý đơn hàng như thể dữ liệu đã được khôi phục đầy đủ.
+`doOnError` only observes errors; it does not turn a failed replay into valid state. If the current snapshot cannot be read, try an older snapshot or replay from the beginning under a clear policy. Never return a default state and continue processing orders as though data had been fully restored.
 
-Nếu một event có payload không tương thích, hãy ghi nhận event ID, aggregate ID và sequence để điều tra. Việc bỏ qua event có thể làm trạng thái sai; chỉ được quarantine hoặc skip khi nghiệp vụ có quy tắc bù trừ được xác định.
+If an event has an incompatible payload, log the event ID, aggregate ID, and sequence for investigation. Ignoring an event can corrupt state; quarantine or skip only when the business domain defines an explicit compensating rule.
 
-## 13. Kiểm thử reducer, snapshot và replay
+## 13. Testing reducers, snapshots, and replay
 
-Reducer thuần có thể được kiểm thử độc lập bằng unit test: cùng trạng thái và sự kiện phải tạo cùng kết quả; sequence trùng phải được xử lý theo chính sách; sequence bị thiếu phải phát hiện lỗi.
+Pure reducers can be tested independently with unit tests: the same state and event must produce the same result; duplicate sequences must follow policy; missing sequences must raise an error.
 
-Ví dụ kiểm thử replay bằng `StepVerifier`:
+Example testing replay with `StepVerifier`:
 
 ```java
 OrderState snapshotState = new OrderState(
@@ -446,55 +446,55 @@ StepVerifier.create(rebuilt)
     .verifyComplete();
 ```
 
-Các kiểu `OrderState`, `OrderEvent`, `EventType` và `orderReducer` trong ví dụ đại diện cho domain model đã được định nghĩa trong ứng dụng. Bài kiểm thử xác minh snapshot version 10 được dùng làm điểm bắt đầu và chỉ hai sự kiện 11, 12 được áp dụng.
+Types `OrderState`, `OrderEvent`, `EventType`, and `orderReducer` in the example represent domain models defined in the application. The test verifies that snapshot version 10 serves as the starting point and only events 11 and 12 are applied.
 
-Với kiểm thử đầy đủ hơn, hãy bao gồm:
+For thorough coverage, include:
 
-- Không có snapshot: replay từ trạng thái ban đầu.
-- Snapshot version N: chỉ đọc sự kiện có sequence lớn hơn N.
-- Sự kiện trùng: không làm thay đổi trạng thái lần thứ hai.
-- Thiếu sequence hoặc sai thứ tự: replay thất bại hoặc kích hoạt quy trình đối soát.
-- Snapshot state và version không khớp: không sử dụng snapshot đó.
-- Replay lỗi giữa chừng: không ghi snapshot/checkpoint mới.
-- Snapshot lưu thất bại: event log vẫn giữ nguyên và lần khôi phục sau có thể replay lại.
-- Sự kiện mới xuất hiện trong lúc replay: không bị bỏ lỡ khi chuyển từ lịch sử sang live stream.
-- Schema cũ: migration hoặc upcasting cho kết quả đã định nghĩa.
+- No snapshot: replay from initial state.
+- Snapshot version N: read only events with sequence greater than N.
+- Duplicate events: do not mutate state a second time.
+- Missing sequence or out-of-order event: replay fails or triggers reconciliation.
+- Mismatched snapshot state and version: reject that snapshot.
+- Mid-replay failure: do not write a new snapshot/checkpoint.
+- Snapshot save failure: event log remains intact and later recovery can replay.
+- New events arriving during replay: not missed when transitioning from history to the live stream.
+- Legacy schema: migration or upcasting produces the defined result.
 
-Khi kiểm thử luồng thời gian hoặc nguồn bất đồng bộ, dùng scheduler ảo và tín hiệu đồng bộ hóa thay cho `Thread.sleep`. Khi kiểm thử repository, nên xác minh thứ tự sequence và ranh giới cursor bằng dữ liệu có nhiều trang.
+When testing timed streams or asynchronous sources, use virtual schedulers and synchronization signals instead of `Thread.sleep`. When testing repositories, verify sequence ordering and cursor boundaries with multi-page datasets.
 
-## 14. Tình huống thực tế: khôi phục trạng thái đơn hàng sau khi service khởi động lại
+## 14. Practical scenario: recovering order state after service restart
 
-Một dịch vụ quản lý đơn hàng lưu mọi thay đổi vào event store. Mỗi 500 sự kiện của một đơn hàng, dịch vụ tạo snapshot. Khi service khởi động lại, nó cần dựng lại trạng thái để tiếp tục nhận cập nhật.
+An order management service persists every change to an event store. Every 500 events per order, the service creates a snapshot. When the service restarts, it must reconstruct state to resume processing updates.
 
-Quy trình có thể thực hiện như sau:
+The recovery flow can work as follows:
 
-1. Tải snapshot có version cao nhất đã được lưu hoàn chỉnh.
-2. Kiểm tra schema version, aggregate ID và sự nhất quán giữa metadata với state.
-3. Lấy cursor hoặc high-water mark của event store.
-4. Đọc sự kiện từ `snapshot.version + 1` đến high-water mark theo thứ tự sequence.
-5. Dùng `reduce` để tái tạo trạng thái; kiểm tra duplicate, sequence gap và bất biến nghiệp vụ.
-6. Nếu replay thành công, đưa aggregate vào trạng thái phục vụ và tiếp tục nhận sự kiện mới từ cursor kế tiếp.
-7. Tạo snapshot mới theo chu kỳ, lưu state cùng version bằng thao tác có điều kiện để không ghi lùi.
+1. Load the highest-version completely persisted snapshot.
+2. Validate schema version, aggregate ID, and consistency between metadata and state.
+3. Obtain the event store's cursor or high-water mark.
+4. Read events from `snapshot.version + 1` to the high-water mark in sequence order.
+5. Use `reduce` to rebuild state; verify duplicates, sequence gaps, and business invariants.
+6. If replay succeeds, bring the aggregate into active service and continue consuming new events from the next cursor.
+7. Periodically create new snapshots, saving state and version conditionally to prevent version regression.
 
-Nếu snapshot hỏng, service có thể chọn snapshot cũ hơn hoặc replay từ đầu. Nếu event log có một sequence bị thiếu, service cần dừng khôi phục aggregate đó và kích hoạt đối soát; tiếp tục với trạng thái thiếu dữ liệu có thể làm sai các quyết định nghiệp vụ phía sau.
+If a snapshot is corrupted, the service can fall back to an older snapshot or replay from the start. If the event log has a missing sequence, the service must halt recovery for that aggregate and trigger reconciliation; continuing with incomplete data can corrupt downstream business decisions.
 
-Đối với hệ thống có nhiều aggregate, có thể khôi phục nhiều aggregate độc lập đồng thời, nhưng mỗi aggregate vẫn phải áp dụng sự kiện theo thứ tự của nó. Concurrency cần được giới hạn theo năng lực event store, CPU, bộ nhớ và các dịch vụ downstream.
+For systems with many aggregates, multiple independent aggregates can recover concurrently, while each aggregate still applies its events in order. Concurrency must be bounded according to event store capacity, CPU, memory, and downstream services.
 
-## 15. Checklist thiết kế snapshot và replay
+## 15. Snapshot and replay design checklist
 
-- Reducer xác định, không thực hiện I/O hoặc tạo dữ liệu ngẫu nhiên trong lúc replay.
-- Event có định danh, aggregate ID và sequence/version rõ ràng.
-- Snapshot lưu trạng thái cùng version/checkpoint tương ứng.
-- Event store đọc sự kiện sau snapshot theo thứ tự và có cursor/high-water mark xác định.
-- Replay dùng `reduce` khi chỉ cần trạng thái cuối; dùng `scan` khi cần trạng thái trung gian.
-- Không nạp toàn bộ lịch sử vào collection nếu có thể xử lý theo luồng.
-- Phát hiện duplicate, sequence gap và event sai thứ tự.
-- Chỉ lưu snapshot sau khi replay đến checkpoint đã chọn hoàn tất thành công.
-- Ghi snapshot có điều kiện để tránh version bị lùi khi nhiều consumer hoạt động.
-- Có giao thức chuyển từ replay sang live stream để không bỏ lỡ sự kiện mới.
-- Phân biệt replay bền vững từ event store với replay ngắn hạn trong `Sinks.replay` hoặc `cache`.
-- Có chiến lược schema migration hoặc event upcasting.
-- Kiểm thử complete, error, duplicate, gap, crash boundary và cancel.
-- Giới hạn page, prefetch, concurrency và dung lượng snapshot theo tài nguyên thực tế.
+- Deterministic reducer, performing no I/O or random generation during replay.
+- Events have explicit IDs, aggregate IDs, and sequences/versions.
+- Snapshots store state alongside the corresponding version/checkpoint.
+- Event store reads post-snapshot events in order with a defined cursor/high-water mark.
+- Replay uses `reduce` when only final state is needed; uses `scan` when intermediate states are needed.
+- Never load entire histories into collections when streaming is possible.
+- Detect duplicates, sequence gaps, and out-of-order events.
+- Persist snapshots only after replay to the selected checkpoint succeeds completely.
+- Write snapshots conditionally to avoid version regression under multiple consumers.
+- Define a handoff protocol from replay to the live stream so new events are not missed.
+- Distinguish durable replay from the event store from short-term replay in `Sinks.replay` or `cache`.
+- Provide a schema migration or event upcasting strategy.
+- Test complete, error, duplicate, gap, crash boundary, and cancel scenarios.
+- Bound page size, prefetch, concurrency, and snapshot storage to real resource limits.
 
-Snapshot rút ngắn thời gian khôi phục bằng cách lưu trạng thái tại một version đã biết; replay áp dụng phần lịch sử còn lại để tái tạo trạng thái hiện tại. Khi reducer xác định, checkpoint nhất quán và luồng sự kiện được đọc theo thứ tự, hệ thống có thể khởi động lại hoặc dựng lại projection mà vẫn giữ được tính đúng đắn của dữ liệu. Reactor cung cấp `Flux`, `reduce`, `scan`, `concatMap` và backpressure để tổ chức quá trình này thành một pipeline có thể kiểm soát và kiểm thử.
+Snapshots shorten recovery time by persisting state at a known version; replay applies the remaining history to reconstruct current state. When reducers are deterministic, checkpoints are consistent, and event streams are read in order, systems can restart or rebuild projections while preserving data correctness. Reactor provides `Flux`, `reduce`, `scan`, `concatMap`, and backpressure to organize this process into a controllable and testable pipeline.

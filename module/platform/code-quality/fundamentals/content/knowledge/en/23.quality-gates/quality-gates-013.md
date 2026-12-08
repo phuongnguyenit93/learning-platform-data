@@ -1,169 +1,169 @@
-# Điều chỉnh quy trình khi chi phí kiểm tra vượt giá trị phản hồi
+# Adjusting the Process When Check Costs Exceed Feedback Value
 
-Một nhóm có pipeline chạy gần một giờ cho mỗi pull request. Hầu hết lần chạy đều thất bại vì lỗi format, import hoặc một unit test rất nhỏ — những lỗi lập trình viên có thể phát hiện trong vài giây ở máy cá nhân. Trong khi đó, các kiểm tra tích hợp quan trọng lại thường bị đẩy xuống cuối pipeline, nơi phải chờ lâu mới có kết quả. Nhóm đã đầu tư nhiều vào tự động hóa, nhưng **thời gian chờ tăng mà chất lượng phản hồi không tăng tương ứng**.
+A team runs a pipeline taking nearly an hour per pull request. Most runs fail over formatting errors, unused imports, or tiny unit tests—mistakes a developer could catch in seconds locally. Meanwhile, vital integration checks sit pushed to the very end, where results take ages to arrive. The team invested heavily in automation, yet **wait times climbed without corresponding gains in feedback quality**.
 
-Một nhóm khác chọn cách bỏ các test chậm khỏi pull request để pipeline xanh nhanh hơn. Sau vài tuần, lỗi tương thích database và lỗi retry chỉ được phát hiện sau khi hợp nhất. Họ đã giảm thời gian chạy, nhưng cũng giảm bằng chứng bảo vệ hệ thống.
+Another team drops slow tests from pull requests to get faster green builds. Within weeks, database compatibility bugs and retry errors surface only after merging. They cut runtime, yet also cut the evidence protecting the system.
 
-Hai tình huống cho thấy tối ưu quy trình kiểm tra không đơn giản là **làm pipeline ngắn nhất có thể**. Cần cân bằng chi phí kiểm tra với giá trị của thông tin mà mỗi kiểm tra mang lại, đồng thời bảo vệ những hành vi và rủi ro quan trọng.
+Both cases show that optimizing verification is not simply **making pipelines as short as possible**. Balance check costs against the informational value each check brings, while protecting critical behaviors and risks.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Ở chương **Cổng chất lượng**, bài này trình bày cách **điều chỉnh quy trình khi chi phí kiểm tra vượt giá trị phản hồi**: đo đúng chi phí, phân tầng kiểm tra, lựa chọn theo phạm vi ảnh hưởng và rủi ro, cải thiện cách chạy, giữ kiểm tra toàn diện ở thời điểm phù hợp và xác minh rằng việc tối ưu không làm mất bằng chứng cần thiết.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we explore attributes determining whether source code is **reliable, understandable, and changeable**. In the **Quality Gates** chapter, this lesson explains how to **adjust the process when check costs exceed feedback value**: measuring true costs, tiering checks, selecting by impact scope and risk, improving execution, keeping comprehensive verification at the right milestones, and ensuring optimizations never sacrifice required evidence.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Nhận diện các thành phần chi phí của quy trình kiểm tra: thời gian chạy, thời gian chờ, tài nguyên CI, thời gian điều tra và bảo trì test.
-- Phân biệt **kiểm tra chậm nhưng có giá trị cao** với kiểm tra tốn kém nhưng ít cung cấp thông tin hữu ích.
-- Tổ chức các vòng phản hồi nhanh, trung gian và toàn diện theo mức rủi ro và phạm vi thay đổi.
-- Dùng test impact analysis có giới hạn, biết khi nào phải mở rộng phạm vi hoặc chạy full suite.
-- Áp dụng cache, parallelism, test sharding và cô lập dữ liệu mà không làm kết quả thiếu tin cậy.
-- Theo dõi flaky tests, retry, thời gian phản hồi và lỗi lọt qua để đánh giá chất lượng của chính pipeline.
-- Thiết kế quality gate và ngoại lệ có trách nhiệm, không âm thầm bỏ kiểm tra quan trọng để đạt mục tiêu thời gian.
+- Identify all cost components of a verification process: execution time, queue time, CI resources, diagnosis time, and test maintenance.
+- Distinguish **slow yet high-value checks** from costly checks yielding little actionable signal.
+- Organize fast, intermediate, and comprehensive feedback loops by risk level and change scope.
+- Use bounded test impact analysis, knowing when to widen scope or run full suites.
+- Apply caching, parallelism, test sharding, and data isolation without hurting result reliability.
+- Track flaky tests, retries, feedback times, and escaped defects to evaluate pipeline health itself.
+- Design responsible quality gates and exceptions without silently dropping vital checks to hit speed targets.
 
-## 1. Chi phí kiểm tra gồm nhiều thứ hơn thời gian chạy
+## 1. Check Costs Include More Than Execution Time
 
-Khi nói “pipeline quá chậm”, nhóm thường nhìn vào số phút của job. Nhưng chi phí thực tế còn có những thành phần khác:
+When teams say "the pipeline is too slow," they often look at job minutes. Real costs span several other components:
 
-| Thành phần | Ví dụ | Ảnh hưởng |
+| Component | Examples | Impact |
 | --- | --- | --- |
-| **Thời gian chạy (execution time)** | Unit suite, integration test, SAST mất bao lâu | Tăng lượng runner cần dùng và thời gian tới kết quả |
-| **Thời gian chờ (queue time)** | Job chờ runner hoặc môi trường database | Developer chờ dù test chưa bắt đầu |
-| **Thời gian phản hồi của người phát triển** | Chờ pipeline xong mới biết lỗi đơn giản | Làm gián đoạn tập trung và kéo dài vòng sửa |
-| **Thời gian chẩn đoán** | Log khó đọc, test flaky, lỗi chỉ xảy ra trong suite lớn | Tăng công sức tìm nguyên nhân |
-| **Chi phí bảo trì** | Fixture phức tạp, môi trường phụ thuộc, test trùng lặp | Mỗi lần đổi sản phẩm phải sửa nhiều test |
-| **Chi phí hạ tầng** | Runner CPU/RAM, database tạm, artifact và cache | Tăng chi phí vận hành CI |
-| **Chi phí lỗi lọt qua** | Bug phát hiện muộn, rollback, hỗ trợ khách hàng | Có thể lớn hơn nhiều so với chi phí kiểm tra trước đó |
+| **Execution time** | Duration of unit suite, integration tests, SAST | Increases required runners and time to results |
+| **Queue time** | Jobs waiting for runners or DB environments | Developers wait before tests even begin |
+| **Developer context-switch cost** | Waiting for pipeline completion to learn of trivial errors | Breaks focus and lengthens fix loops |
+| **Diagnosis time** | Hard-to-read logs, flaky tests, suite-only failures | Inflates effort to find root causes |
+| **Maintenance cost** | Complex fixtures, dependent environments, duplicate tests | Every product change forces editing many tests |
+| **Infrastructure cost** | Runner CPU/RAM, ephemeral DBs, artifacts, caches | Raises CI operational expenses |
+| **Escaped-defect cost** | Late bug discovery, rollbacks, customer support | Often dwarfs prior verification costs |
 
-Vì vậy, một pipeline chạy 15 phút chưa chắc rẻ hơn pipeline chạy 25 phút. Nếu pipeline 15 phút thường flaky và cần 20 phút điều tra, tổng chi phí có thể cao hơn. Ngược lại, một kiểm tra hiệu năng kéo dài 40 phút có thể rất đáng giữ trước khi phát hành hệ thống thanh toán có rủi ro lớn.
+Thus, a 15-minute pipeline is not necessarily cheaper than a 25-minute one. If the 15-minute pipeline flakes often and demands 20 minutes of diagnosis, total cost can be higher. Conversely, a 40-minute performance check can be well worth keeping before releasing a high-risk payment system.
 
-### Giá trị phản hồi đến từ điều gì?
+### What Gives Feedback Its Value?
 
-Một kiểm tra có giá trị khi nó:
+A check carries high value when it:
 
-- Phát hiện một lớp lỗi mà các kiểm tra khác khó phát hiện.
-- Phản hồi đủ sớm để sửa lỗi ở nơi tạo ra thay đổi.
-- Cho biết vị trí, điều kiện và nguyên nhân đủ rõ để chẩn đoán.
-- Bảo vệ hợp đồng quan trọng hoặc giảm rủi ro có tác động lớn.
-- Có kết quả ổn định, có thể tái lập và được nhóm tin cậy.
+- Catches a bug class hard for other checks to detect.
+- Feeds back early enough to fix bugs right where changes were made.
+- Pinpoints location, conditions, and causes clearly for diagnosis.
+- Protects key contracts or mitigates high-impact risks.
+- Produces stable, reproducible, team-trusted results.
 
-Một test chạy rất nhanh nhưng assertion không kiểm tra điều gì có giá trị thấp. Một test chậm nhưng phát hiện được lỗi migration phá dữ liệu có thể có giá trị cao. **Không nên xếp hạng test chỉ bằng số giây chạy.**
+A super-fast test whose assertions check nothing has low value. A slow test catching data-destroying migrations can carry high value. **Do not rank checks solely by runtime seconds.**
 
-## 2. Xác định thời gian phản hồi mục tiêu
+## 2. Defining Target Feedback Times
 
-Nhóm cần xác định **thời điểm nào cần nhận loại thông tin nào**. Không phải mọi kết quả đều phải có trong vài giây, nhưng những lỗi đơn giản nên được phát hiện sớm.
+Teams need to decide **when they need each kind of signal**. Not every result must arrive in seconds, yet simple mistakes should surface early.
 
-Một cách phân tầng tham khảo:
+A reference tiering model:
 
-| Vòng kiểm tra | Thời điểm | Ví dụ | Mục tiêu phản hồi |
+| Check Loop | Timing | Examples | Feedback Target |
 | --- | --- | --- | --- |
-| **Local fast feedback** | Trong lúc lập trình | Format, compile, unit test nhỏ, lint nhanh | Vài giây đến vài phút tùy dự án |
-| **Pull request fast gate** | Khi mở/cập nhật PR | Build, unit suite liên quan, kiểm tra mã mới | Sớm đủ để tác giả sửa trước khi review sâu |
-| **PR extended checks** | Trước merge hoặc theo mức rủi ro | Integration, contract, SAST/SCA, migration test | Chấp nhận lâu hơn nếu bằng chứng cần thiết |
-| **Full regression** | Theo lịch, trước release hoặc sau thay đổi rộng | Full suite, compatibility, end-to-end | Toàn diện hơn, không cần chạy sau mọi lần lưu |
-| **Performance/resilience** | Theo lịch, trước release hoặc thay đổi hạ tầng | Load, stress, failover, chaos ở môi trường an toàn | Phục vụ quyết định về tải và khả năng phục hồi |
-| **Post-deploy verification** | Staging/canary/production | Smoke, telemetry, đối soát, health checks | Phát hiện sai lệch sau triển khai |
+| **Local fast feedback** | While coding | Format, compile, small unit tests, fast lint | Seconds to minutes per project |
+| **Pull request fast gate** | On opening/updating PR | Build, relevant unit suite, new-code checks | Early enough to fix before deep review |
+| **PR extended checks** | Pre-merge or risk-triggered | Integration, contract, SAST/SCA, migration tests | Tolerate longer duration when evidence is vital |
+| **Full regression** | Scheduled, pre-release, or wide changes | Full suite, compatibility, end-to-end | Broader coverage, unnecessary on every save |
+| **Performance/resilience** | Scheduled, pre-release, or infra changes | Load, stress, failover, chaos in safe environments | Informs load and recovery decisions |
+| **Post-deploy verification** | Staging/canary/production | Smoke, telemetry, reconciliation, health checks | Catches post-deployment drift |
 
-Các mốc thời gian cụ thể cần dựa trên năng lực runner, kích thước dự án và nhu cầu của nhóm. Bảng này là **mô hình phân tầng**, không phải cam kết rằng mọi dự án phải đạt một ngưỡng phút cố định.
+Specific minute targets depend on runner capacity, project size, and team needs. This table is a **tiering model**, not a promise that every project must hit fixed minute marks.
 
-### Vòng nhanh không thay thế vòng toàn diện
+### Fast Loops Do Not Replace Comprehensive Loops
 
-Nếu chỉ chạy unit test liên quan tới file vừa sửa, có thể bỏ sót:
+Running only unit tests tied to edited files can miss:
 
-- Caller khác sử dụng cùng API.
-- Dependency được nạp qua reflection hoặc dependency injection.
-- Thay đổi schema ảnh hưởng service khác.
-- Serializer/event contract dùng chung.
-- Cấu hình, permission hoặc resource được chọn lúc runtime.
+- Other callers using the same API.
+- Dependencies wired via reflection or dependency injection.
+- Schema edits affecting other services.
+- Shared serializer/event contracts.
+- Config, permissions, or resources resolved at runtime.
 
-Vì thế, test chọn lọc phải có **quy tắc mở rộng phạm vi và fallback**. Full suite vẫn cần chạy theo lịch, trước phát hành hoặc khi thay đổi có ảnh hưởng rộng.
+Therefore, selective testing needs **scope-expansion and fallback rules**. Full suites must still run on schedules, pre-release, or when changes have broad impact.
 
 ~~~text
-              THAY ĐỔI MÃ
-                  |
-                  v
-           Xác định phạm vi
-                  |
-                  v
-       Local fast checks / unit
-                  |
-                  v
-       PR checks theo ảnh hưởng
-                  |
-          +-------+-------+
-          |               |
-     Phạm vi rõ       Phạm vi rộng,
-     và rủi ro thấp   mơ hồ hoặc nhạy cảm
-          |               |
-          v               v
-   Test liên quan      Mở rộng suite /
-   + contract          full regression
-          |               |
-          +-------+-------+
-                  |
-                  v
-         Gate theo rủi ro
-                  |
-                  v
-       Full / release / vận hành
+               CODE CHANGE
+                   |
+                   v
+            Determine scope
+                   |
+                   v
+        Local fast checks / unit
+                   |
+                   v
+       Impact-based PR checks
+                   |
+           +-------+-------+
+           |               |
+      Clear scope       Broad, ambiguous,
+      and low risk      or sensitive scope
+           |               |
+           v               v
+    Related tests      Expand suite /
+    + contracts        full regression
+           |               |
+           +-------+-------+
+                   |
+                   v
+           Risk-based gate
+                   |
+                   v
+       Full / release / operations
 ~~~
 
-## 3. Chọn kiểm tra theo phạm vi thay đổi và rủi ro
+## 3. Selecting Checks by Change Scope and Risk
 
-**Test impact analysis** tìm các bài test có khả năng bị ảnh hưởng bởi một thay đổi, dựa trên quan hệ giữa tệp, module, dependency, API và test. Cách này có thể giảm thời gian chạy, nhưng chỉ an toàn khi đồ thị phụ thuộc và quy tắc lựa chọn đủ đáng tin.
+**Test impact analysis** finds tests likely affected by a change using relationships among files, modules, dependencies, APIs, and tests. This cuts runtime, yet is safe only when dependency graphs and selection rules are sufficiently reliable.
 
-### Những thay đổi có thể chạy phạm vi hẹp
+### Changes Suitable for Narrow Scope
 
-- Sửa một hàm thuần, không đổi chữ ký hoặc dependency bên ngoài.
-- Sửa thông báo hiển thị không ảnh hưởng logic hoặc hợp đồng.
-- Sửa tài liệu hoặc comment không được dùng làm đầu vào sinh mã.
-- Thay đổi trong module có ranh giới và test mapping rõ.
+- Editing a pure function without altering signatures or external dependencies.
+- Updating UI display text without touching logic or contracts.
+- Editing documentation or comments not used as code-generation inputs.
+- Changes inside modules with clear boundaries and test mappings.
 
-Ngay cả những trường hợp này vẫn cần compile và các kiểm tra cơ bản đã được nhóm quy định.
+Even these cases still require compilation and basic team-mandated hygiene checks.
 
-### Những thay đổi nên mở rộng phạm vi
+### Changes Calling for Expanded Scope
 
-| Loại thay đổi | Vì sao cần test rộng hơn? |
+| Change Type | Why Broader Testing Is Needed? |
 | --- | --- |
-| Public API hoặc event schema | Caller và consumer khác có thể bị ảnh hưởng |
-| Database schema, query, transaction | Dữ liệu cũ, isolation và migration có thể thay đổi hành vi |
-| Authentication/authorization | Quyền truy cập đi qua nhiều endpoint và tenant |
-| Serialization, reflection, DI | Quan hệ sử dụng không phải lúc nào cũng thấy qua import trực tiếp |
-| Shared library hoặc domain model | Nhiều module phụ thuộc vào cùng hợp đồng |
-| Build script, compiler, plugin | Phạm vi build/test có thể thay đổi toàn dự án |
-| Retry, cache, concurrency | Lỗi phụ thuộc thời gian và trạng thái chia sẻ |
-| Dependency có advisory hoặc nâng major version | API, hành vi runtime và rủi ro bảo mật có thể đổi |
+| Public API or event schema | Other callers and consumers may be affected |
+| Database schema, queries, transactions | Historical data, isolation, and migrations can shift behavior |
+| Authentication/authorization | Access rules span many endpoints and tenants |
+| Serialization, reflection, DI | Usage links do not always show in direct imports |
+| Shared libraries or domain models | Many modules depend on the same contract |
+| Build scripts, compilers, plugins | Build/test scope can change across the entire project |
+| Retries, caches, concurrency | Timing- and shared-state-dependent bugs |
+| Dependencies with advisories or major bumps | APIs, runtime behavior, and security risks may shift |
 
-### Khi nào không nên tin vào test selection?
+### When Should You Not Trust Test Selection?
 
-Hãy mở rộng sang full suite nếu:
+Expand to the full suite when:
 
-- Đồ thị dependency chưa đầy đủ hoặc chưa được kiểm chứng.
-- Mã dùng reflection, dynamic dispatch, plugin hoặc tên lớp/cấu hình sinh lúc runtime.
-- Có thay đổi ở interface dùng chung nhưng không xác định đủ consumer.
-- Test trước đó từng phát hiện lỗi ngoài phạm vi mà bộ chọn đã dự đoán.
-- Một module nhạy cảm có hậu quả cao, dù diff chỉ nhỏ.
-- Bộ chọn không xác định được tác động hoặc metadata không nhất quán.
+- Dependency graphs are incomplete or unverified.
+- Code relies on reflection, dynamic dispatch, plugins, or runtime-generated class/config names.
+- Shared interfaces change without identifying all consumers.
+- Prior runs caught bugs outside the selector's predicted scope.
+- A sensitive module carries high consequences despite a small diff.
+- Selectors cannot determine impact or metadata is inconsistent.
 
-**Không xác định được phạm vi không có nghĩa là không có tác động.** Với rủi ro cao, lựa chọn an toàn là chạy rộng hơn hoặc yêu cầu review chuyên môn.
+**Unknown impact does not mean zero impact.** For high risk, err on the side of broader runs or specialist review.
 
-### Hiệu chỉnh test selection bằng full run
+### Calibrating Test Selection with Full Runs
 
-Nếu nhóm dùng test impact analysis, nên định kỳ so sánh:
+If using test impact analysis, periodically compare:
 
-1. Tập test mà bộ chọn đề xuất.
-2. Tập test thực sự chạy trong full suite.
-3. Những lỗi chỉ xuất hiện trong test bị bỏ qua.
-4. Thay đổi dependency hoặc cấu hình khiến quan hệ tác động thay đổi.
+1. Tests proposed by the selector.
+2. Tests actually run in the full suite.
+3. Bugs caught only in omitted tests.
+4. Dependency or config shifts altering impact edges.
 
-Nếu full run phát hiện lỗi trong một test đã bị bộ chọn loại, cần điều tra **vì sao đồ thị tác động bỏ sót**, sửa mapping hoặc mở rộng chính sách. Không chỉ thêm một ngoại lệ thủ công cho đúng một test rồi tiếp tục dùng bộ chọn chưa đáng tin.
+If full runs catch a bug inside a test the selector omitted, investigate **why the impact graph missed it**, fix mappings, or widen policy. Never merely add a manual one-off override for that test while continuing to trust a broken selector.
 
-## 4. Ví dụ Java: phân loại test để có phản hồi phù hợp
+## 4. Java Example: Tagging Tests for Appropriate Feedback
 
-Giả sử dự án Java có chính sách phí giao hàng. Unit test tính phí không cần database; kiểm tra caller và repository cần tích hợp; kiểm thử tải cần môi trường riêng.
+Suppose a Java project has a shipping fee policy. Pure fee unit tests need no database; verifying callers and repositories needs integration; load tests need a dedicated environment.
 
-JUnit 5 cho phép gắn **tag** để phân loại test. Tag là metadata; bản thân annotation không tự tạo pipeline hay quyết định test nào được chạy.
+JUnit 5 supports **tags** to categorize tests. Tags are metadata; annotations alone do not build pipelines or decide which tests run.
 
-### Unit test nhanh
+### Fast Unit Tests
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -193,90 +193,90 @@ class DeliveryFeePolicyTest {
 }
 ~~~
 
-### Integration test chậm hơn
+### Slower Integration Tests
 
-Một `CheckoutFeeIntegrationTest` có thể được gắn `@Tag("integration")` và dùng fixture của dự án để:
+A `CheckoutFeeIntegrationTest` can carry `@Tag("integration")` and use project fixtures to:
 
-1. Khởi tạo database test với schema đúng phiên bản.
-2. Tạo đơn giao STANDARD có tổng tiền 500.000 VND.
-3. Gọi luồng checkout qua service và adapter thật.
-4. Đọc bản ghi đã lưu, xác nhận phí giao hàng bằng 0 và trạng thái đơn đúng hợp đồng.
-5. Dọn dữ liệu/tài nguyên sau test để những lần chạy song song không ảnh hưởng nhau.
+1. Initialize a test database with the matching schema version.
+2. Create a STANDARD delivery order with a 500,000 VND subtotal.
+3. Invoke the checkout flow through real services and adapters.
+4. Read the persisted record, asserting shipping fee equals 0 and order state matches contract.
+5. Clean up data/resources post-test so parallel runs do not collide.
 
-Đây là mô tả mục tiêu của integration test, không phải mã triển khai fixture. Dự án có thể dùng test container hoặc môi trường tích hợp phù hợp; điều quan trọng là test đi qua **ranh giới cần kiểm chứng** thay vì chỉ gọi lại hàm chính sách thuần.
+This describes the integration test's goal, not fixture implementation code. Projects may use test containers or suitable integration environments; what matters is exercising **the boundary needing verification** rather than merely calling the pure policy function again.
 
-### Chọn nhóm test trong pipeline
+### Selecting Test Groups in the Pipeline
 
-Với Gradle hoặc Maven, cách lọc theo tag cần được cấu hình trong build. Ví dụ các lệnh khái niệm:
+In Gradle or Maven, filtering by tag requires build configuration. Conceptual commands:
 
 ~~~bash
-# Ví dụ Gradle: chạy task/unit test đã cấu hình chỉ nhận tag fast
+# Gradle example: run test task configured to include only tag fast
 ./gradlew test -PtestGroup=fast
 
-# Ví dụ Maven: chạy profile đã cấu hình cho nhóm integration
+# Maven example: run configured profile for integration group
 ./mvnw verify -Pintegration
 ~~~
 
-Các tham số `testGroup` và profile `integration` ở đây **là ví dụ tên cấu hình**, không phải tùy chọn mặc định của Gradle/Maven. Dự án phải khai báo task/profile tương ứng, cách include/exclude tag và cách tổng hợp kết quả. Nếu không có cấu hình, việc thêm `@Tag("fast")` không tự làm cho lệnh build chạy ít test hơn.
+`testGroup` and profile `integration` here **are illustrative config names**, not built-in Gradle/Maven defaults. Projects must declare matching tasks/profiles, tag include/exclude rules, and result aggregation. Without build wiring, adding `@Tag("fast")` does not make build commands run fewer tests.
 
-## 5. Tối ưu bằng song song hóa và chia nhóm test
+## 5. Optimizing via Parallelism and Test Sharding
 
-**Parallel execution** cho phép chạy các job hoặc test độc lập cùng lúc. **Sharding** chia một tập test thành nhiều phần để chạy trên các runner khác nhau.
+**Parallel execution** runs independent jobs or tests concurrently. **Sharding** splits a test set across multiple runners.
 
-Ví dụ, 300 test độc lập có thể được chia thành ba nhóm theo thời gian ước lượng. Nhưng lợi ích chỉ có khi các test **không tranh chấp tài nguyên dùng chung** hoặc đã được cô lập.
+For instance, 300 independent tests can split into three groups by estimated duration. However, gains materialize only when tests **do not contend over shared resources** or are properly isolated.
 
-### Điều kiện để parallelism có ích
+### Conditions for Parallelism to Help
 
-- Mỗi test có dữ liệu riêng hoặc cơ chế phân vùng dữ liệu.
-- Test không phụ thuộc thứ tự thực thi.
-- File, port, queue, database schema và tài khoản dùng chung được cô lập.
-- Không dùng biến static mutable hoặc singleton chứa trạng thái test không kiểm soát.
-- Test có timeout hợp lý và dọn tài nguyên khi thất bại.
-- Log có đủ thông tin nhận diện shard/test để điều tra.
+- Each test owns isolated data or partitioned records.
+- Tests do not depend on execution order.
+- Shared files, ports, queues, DB schemas, and accounts are isolated.
+- No mutable static variables or uncontrolled stateful singletons.
+- Tests enforce sensible timeouts and clean up on failure.
+- Logs capture enough shard/test identity for investigation.
 
-Nếu hai test cùng cập nhật một bản ghi hoặc dùng chung một thư mục tạm, chạy song song có thể tạo flaky tests. Khi đó tăng số runner đôi khi làm pipeline **chậm hơn và kém tin cậy hơn**.
+If two tests update the same row or share one temp directory, running in parallel spawns flaky tests. Adding runners can then make pipelines **slower and less reliable**.
 
-### Sharding không được bỏ sót test
+### Sharding Must Never Drop Tests
 
-Nếu chia test theo tên lớp hoặc hash, cần xác minh:
+When splitting tests by class name or hash, verify:
 
-- Mọi test bắt buộc được gán vào đúng một shard.
-- Khi thêm/xóa/đổi tên test, phân phối được cập nhật.
-- Test thất bại ở shard nào có thể truy vết và chạy lại riêng.
-- Kết quả tổng hợp chỉ đạt khi **tất cả shard bắt buộc** đạt.
-- Timeout hoặc runner mất kết nối được phân biệt với test đã chạy thành công.
+- Every mandatory test maps to exactly one shard.
+- Adding/deleting/renaming tests updates distribution.
+- Failing tests in any shard can be traced and re-run individually.
+- Aggregated status passes only when **all required shards** pass.
+- Timeouts or lost runner connections stay distinct from passed tests.
 
-Đừng đánh đồng “không có kết quả” với “pass”.
+Never equate "no result" with "pass."
 
-## 6. Dùng cache để giảm việc lặp lại, không làm mất tính tái lập
+## 6. Using Caches to Cut Repetition Without Losing Reproducibility
 
-Cache dependency, build output hoặc test fixture có thể giảm thời gian CI, nhưng cache cần có khóa và điều kiện vô hiệu hóa phù hợp.
+Caching dependencies, build outputs, or test fixtures cuts CI time, provided keys and invalidation rules are sound.
 
-| Loại cache | Khóa hoặc điều kiện nên xét | Rủi ro nếu cấu hình sai |
+| Cache Type | Keys or Conditions to Include | Risk When Misconfigured |
 | --- | --- | --- |
-| Dependency cache | Lockfile, wrapper, repository và nền tảng | Dùng dependency không đúng phiên bản hoặc artifact cũ |
-| Build cache | Input của task, compiler, plugin và biến môi trường liên quan | Dùng output sinh từ đầu vào khác |
-| Docker/image cache | Base image, package lock, build definition | Image không tương ứng cấu hình mới |
-| Test data cache | Phiên bản schema, dữ liệu fixture, test code | Dữ liệu cũ làm test xanh giả hoặc gây phụ thuộc chéo |
-| Analysis cache | Commit, rule set, phạm vi và phiên bản analyzer | Bỏ qua finding mới do cache không hợp lệ |
+| Dependency cache | Lockfiles, wrapper, repositories, platform | Uses wrong dependency versions or stale artifacts |
+| Build cache | Task inputs, compiler, plugins, relevant env vars | Reuses outputs built from different inputs |
+| Docker/image cache | Base image, package locks, build definition | Image mismatches current config |
+| Test data cache | Schema version, fixture data, test code | Stale data causes false greens or cross-test coupling |
+| Analysis cache | Commit, ruleset, scope, analyzer version | Misses new findings due to invalid cache |
 
-Một nguyên tắc an toàn là **cache chỉ tối ưu công việc có thể tái tạo; nó không được trở thành nguồn sự thật duy nhất**. Khi nghi ngờ cache sai, cần có cách chạy clean hoặc invalidate để so sánh.
+A safe rule is **caches optimize reproducible work; they must never become the sole source of truth**. When doubting a cache, support clean runs or targeted invalidation for comparison.
 
-Với dependency, dùng lockfile hoặc cơ chế pin phiên bản phù hợp giúp local và CI tải cùng tập thư viện. Với build cache, cần bảo đảm task khai báo đầy đủ input/output; nếu task đọc biến môi trường nhưng không khai báo input, cache có thể trả kết quả cũ.
+For dependencies, lockfiles or version pinning ensure local and CI fetch identical libraries. For build caches, ensure tasks declare all inputs/outputs; if a task reads an undeclared environment variable, caching can return stale results.
 
-## 7. Giảm thời gian chẩn đoán, không chỉ giảm thời gian chạy
+## 7. Cutting Diagnosis Time, Not Just Execution Time
 
-Một test thất bại có giá trị thấp nếu log chỉ ghi `FAILED` mà không chỉ ra điều kiện. Nhóm có thể cải thiện:
+A failing test has low value if logs only print `FAILED` without context. Teams can improve by:
 
-- In rõ expected/actual, input và tên kịch bản.
-- Lưu log, trace, artifact và phiên bản môi trường có liên quan.
-- Chia test theo suite/module để khoanh vùng nhanh.
-- Báo cáo test thất bại đầu tiên và những test bị bỏ qua vì dependency.
-- Dùng định danh dữ liệu duy nhất và trace ID cho test tích hợp.
-- Phân biệt lỗi sản phẩm, lỗi test, lỗi môi trường và lỗi runner.
-- Giữ lịch sử retry, không ghi đè kết quả thất bại ban đầu.
+- Printing expected/actual values, inputs, and scenario names clearly.
+- Retaining relevant logs, traces, artifacts, and environment versions.
+- Organizing tests by suite/module to narrow blame quickly.
+- Surfacing the first failing test and tests skipped due to dependencies.
+- Using unique data IDs and trace IDs in integration tests.
+- Separating product bugs, test bugs, environment errors, and runner faults.
+- Preserving retry history without overwriting initial failures.
 
-Ví dụ:
+Example:
 
 ~~~text
 Test: standardDeliveryIsFreeAtThreshold
@@ -288,211 +288,211 @@ Environment: JDK, OS, timezone, build revision
 Result: FAILED
 ~~~
 
-Thông tin này giúp nhóm nhận ra lỗi điều kiện ngưỡng nhanh hơn nhiều so với một dòng “unit suite failed”. Tuy nhiên, không ghi secret, dữ liệu cá nhân hoặc nội dung nhạy cảm vào artifact test.
+This helps spot the threshold bug far faster than a line saying "unit suite failed." Never log secrets, personal data, or sensitive payloads in test artifacts.
 
-## 8. Flaky tests và retry: đừng mua thời gian bằng cách mất niềm tin
+## 8. Flaky Tests and Retries: Do Not Buy Time by Losing Trust
 
-Test không ổn định có thể thất bại rồi xanh khi chạy lại mà không có thay đổi mã. Nguyên nhân thường gặp:
+Unstable tests fail then turn green on re-run without code edits. Common causes:
 
-- Phụ thuộc đồng hồ thực, timezone hoặc locale mặc định.
-- Chia sẻ database, file hoặc trạng thái static giữa test.
-- Chờ bằng `Thread.sleep()` thay vì chờ tín hiệu hoàn thành.
-- Dùng mạng hoặc dịch vụ ngoài không được kiểm soát.
-- Phụ thuộc thứ tự chạy hoặc scheduling.
-- Timeout quá sát hoặc tài nguyên runner thiếu ổn định.
+- Relying on real clocks, default timezones, or locales.
+- Sharing databases, files, or static state across tests.
+- Waiting with `Thread.sleep()` instead of completion signals.
+- Using uncontrolled networks or external services.
+- Relying on execution order or scheduling.
+- Overly tight timeouts or unstable runner resources.
 
-Retry có thể giúp xác định một lỗi tạm thời, nhưng **một test xanh sau retry không xóa kết quả đỏ đầu tiên**.
+Retries can help confirm transient faults, yet **a green test after retry never erases the first red result**.
 
-### Chính sách retry có trách nhiệm
+### Responsible Retry Policy
 
-1. Lưu kết quả và log lần chạy đầu.
-2. Retry giới hạn trong những tình huống được quy định, không lặp vô hạn.
-3. Phân loại lỗi hạ tầng và lỗi test/sản phẩm bằng bằng chứng.
-4. Nếu test có flaky behavior, mở công việc sửa với owner và thời hạn.
-5. Nếu phải quarantine, ghi phạm vi, lý do, rủi ro và điều kiện gỡ.
-6. Không cho phép test quan trọng bị quarantine vô thời hạn mà không có quyết định chấp nhận rủi ro.
+1. Preserve first-run results and logs.
+2. Bound retries to defined scenarios, never looping endlessly.
+3. Separate infrastructure errors from test/product bugs using evidence.
+4. For flaky behavior, file a fix task with owner and deadline.
+5. If quarantining, record scope, rationale, risk, and exit criteria.
+6. Never leave critical tests quarantined indefinitely without explicit risk acceptance.
 
-Với kiểm thử thanh toán, quyền truy cập hoặc migration, cần đánh giá kỹ trước khi tạm bỏ gate. Có thể dùng kiểm tra thay thế hoặc hạn chế phát hành, nhưng không nên giả định retry nhiều lần sẽ làm kết quả đáng tin.
+For payment, authorization, or migration checks, think carefully before temporarily lifting gates. Use alternative checks or rollout limits rather than assuming multiple retries make results trustworthy.
 
-## 9. Đánh giá giá trị của một kiểm tra
+## 9. Evaluating the Value of a Check
 
-Để quyết định giữ, chuyển tầng, tối ưu hay loại bỏ một test, hãy đặt câu hỏi:
+To decide whether to keep, re-tier, optimize, or retire a test, ask:
 
-| Tiêu chí | Câu hỏi |
+| Criterion | Question |
 | --- | --- |
-| **Khả năng phát hiện** | Test có phát hiện lớp lỗi cụ thể mà test khác khó phát hiện không? |
-| **Tác động nếu bỏ** | Nếu không chạy test này trước merge/release, hậu quả có thể là gì? |
-| **Tần suất liên quan** | Thành phần này thay đổi hoặc được sử dụng thường xuyên tới đâu? |
-| **Độ ổn định** | Kết quả có lặp lại được trong điều kiện giống nhau không? |
-| **Khả năng chẩn đoán** | Khi thất bại, có xác định được nguyên nhân không? |
-| **Chi phí toàn phần** | Thời gian chạy, queue, bảo trì, môi trường và công điều tra là bao nhiêu? |
-| **Tính duy nhất** | Test có bảo vệ một hợp đồng chưa được kiểm tra ở nơi khác không? |
-| **Mức tin cậy** | Expected có độc lập với implementation và có nguồn từ yêu cầu không? |
+| **Detection power** | Does the test catch a specific bug class hard for others to catch? |
+| **Impact if dropped** | If omitted before merge/release, what consequences follow? |
+| **Relevance frequency** | How often does this component change or get used? |
+| **Stability** | Do results repeat consistently under identical conditions? |
+| **Diagnosability** | When failing, can teams pinpoint root causes? |
+| **Total cost** | What are runtime, queue, maintenance, infra, and investigation costs? |
+| **Uniqueness** | Does it guard a contract unverified elsewhere? |
+| **Oracle trustworthiness** | Are expectations independent of implementation and tied to requirements? |
 
-### Ma trận quyết định minh họa
+### Illustrative Decision Matrix
 
-| Giá trị phát hiện | Chi phí thấp | Chi phí cao |
+| Detection Value | Low Cost | High Cost |
 | --- | --- | --- |
-| **Cao** | Giữ trong vòng nhanh nếu phù hợp | Tối ưu cách chạy hoặc chuyển sang vòng rộng hơn; giữ trước mốc phát hành cần thiết |
-| **Thấp** | Xem xét gộp, loại bỏ hoặc cải thiện assertion nếu trùng lặp | Điều tra test có còn cần thiết, có flaky hay đang bảo vệ rủi ro hiếm nhưng lớn |
+| **High** | Keep in fast loop where suitable | Optimize execution or move to broader tier; keep before needed release milestones |
+| **Low** | Consider merging, retiring, or sharpening assertions if redundant | Check whether still needed, flaky, or guarding rare yet catastrophic risks |
 
-Không được quyết định chỉ bằng ma trận. Một kiểm tra hiếm khi phát hiện lỗi nhưng lỗi đó có thể làm mất dữ liệu hoặc vi phạm quyền truy cập thì vẫn có giá trị cao. Cần xét **tác động và mức rủi ro**, không chỉ tần suất test đỏ.
+Never decide solely via the matrix. A check that rarely fails yet prevents data loss or unauthorized access remains high-value. Weigh **impact and risk**, not just red-run frequency.
 
-## 10. Đo hiệu quả tối ưu quy trình
+## 10. Measuring Process Optimization Effectiveness
 
-Sau khi thay đổi pipeline, đo trước và sau bằng định nghĩa nhất quán:
+Before and after changing pipelines, measure with consistent definitions:
 
-| Chỉ số | Ý nghĩa | Cần thận trọng |
+| Metric | Meaning | Caution |
 | --- | --- | --- |
-| **Feedback latency p50/p95** | Thời gian tới kết quả ở mức trung vị và nhóm chạy chậm | Đừng chỉ báo trung bình nếu có job rất chậm |
-| **Queue time** | Thời gian chờ runner | Có thể là vấn đề hạ tầng chứ không phải test |
-| **Execution time** | Thời gian job thực chạy | Song song hóa có thể giảm wall-clock nhưng tăng runner-minutes |
-| **Runner-minutes / PR** | Tài nguyên CI tiêu thụ | Cần tính cả retry và job thất bại |
-| **Flaky rate** | Tỷ lệ test có kết quả không ổn định theo định nghĩa của nhóm | Cần phân biệt test flaky và lỗi hạ tầng |
-| **Mean time to diagnose** | Thời gian xác định nguyên nhân sau thất bại | Phụ thuộc chất lượng log và phân loại |
-| **Escaped defects** | Lỗi phát hiện sau mốc gate/phát hành | Cần mẫu số, mức sử dụng và cách phát hiện |
-| **Gate bypass / quarantine** | Mức độ ngoại lệ trong quy trình | Số thấp không đảm bảo ngoại lệ đều hợp lý |
+| **Feedback latency p50/p95** | Median and tail time to results | Do not report only averages when slow jobs exist |
+| **Queue time** | Wait time for runners | Often an infra capacity issue rather than test cost |
+| **Execution time** | Actual job run duration | Parallelism cuts wall-clock time while potentially raising runner-minutes |
+| **Runner-minutes / PR** | CI compute consumed | Include retries and failed jobs |
+| **Flaky rate** | Share of unstable test outcomes per team definition | Separate flaky tests from infra errors |
+| **Mean time to diagnose** | Time to identify cause after failure | Depends on log quality and classification |
+| **Escaped defects** | Bugs caught post-gate or post-release | Requires denominators, usage volume, and detection context |
+| **Gate bypass / quarantine** | Exception rate in process | Low counts do not prove every exception is justified |
 
-Ví dụ số liệu minh họa:
+Illustrative measurement table:
 
-| Chỉ số | Trước tối ưu | Sau tối ưu |
+| Metric | Before Optimization | After Optimization |
 | --- | ---: | ---: |
-| PR feedback p50 | 32 phút | 14 phút |
-| PR feedback p95 | 58 phút | 29 phút |
+| PR feedback p50 | 32 minutes | 14 minutes |
+| PR feedback p95 | 58 minutes | 29 minutes |
 | Runner-minutes / PR | 74 | 62 |
-| Flaky test rate | 4,0% | 1,5% |
-| Full suite trước release | Có | Có |
-| Test tích hợp về quyền truy cập | Có | Có |
+| Flaky test rate | 4.0% | 1.5% |
+| Full suite pre-release | Yes | Yes |
+| Access-control integration tests | Yes | Yes |
 
-Các số liệu này chỉ minh họa cách báo cáo. Trước khi kết luận cải tiến thành công, cần xác nhận cùng phạm vi PR, cấu hình runner, định nghĩa flaky, số lần chạy và loại test bắt buộc. Nếu sau tối ưu nhóm bỏ integration test, thời gian giảm không phải bằng chứng quy trình tốt hơn.
+These numbers merely illustrate reporting structure. Before declaring success, confirm matching PR scopes, runner configs, flaky definitions, run counts, and required test types. If faster times came from dropping integration tests, lower duration is not proof of a better process.
 
-### Phản hồi nhanh hơn có thể đi cùng tổng chi phí cao hơn
+### Faster Feedback Can Raise Total Compute Cost
 
-Giả sử nhóm chuyển một test dài sang chạy ở mỗi PR trên nhiều runner song song. Wall-clock giảm, nhưng runner-minutes và chi phí hạ tầng tăng. Đây có thể vẫn là quyết định tốt nếu giảm đáng kể thời gian chờ của nhiều người và giữ được bằng chứng cần thiết. Nhưng phải công bố cả hai chiều.
+Suppose a team parallelizes a long test across many runners on every PR. Wall-clock time shrinks while runner-minutes and infra spend rise. That can still be a smart trade-off if it saves many developers' wait time while keeping vital evidence—just report both sides openly.
 
-Ngược lại, chỉ chạy test chọn lọc có thể giảm runner-minutes nhưng làm tăng rủi ro bỏ sót dependency. Cần theo dõi lỗi phát hiện bởi full suite hoặc sau merge để hiệu chỉnh lựa chọn.
+Conversely, selective tests cut runner-minutes yet raise missed-dependency risk. Watch bugs caught in full suites or post-merge to calibrate selection.
 
-## 11. Chuyển test giữa các vòng mà không hạ mức bảo vệ
+## 11. Re-Tiering Tests Without Lowering Protection
 
-Không phải cứ test chậm là nên xóa. Có thể:
+Slow tests need not be deleted. Options:
 
-- Chuyển test end-to-end trùng lặp xuống một số contract/integration test có phạm vi nhỏ hơn, nếu các hợp đồng được bảo vệ đầy đủ.
-- Giữ một số test smoke đại diện ở PR, chạy full end-to-end theo lịch hoặc trước release.
-- Chạy performance test trên môi trường chuyên biệt khi thay đổi liên quan tới hiệu năng hoặc trước mốc phát hành.
-- Chạy full SAST/SCA theo lịch, đồng thời giữ kiểm tra nhanh trên phần mã mới và dependency thay đổi.
-- Tách test migration vào suite riêng và bắt buộc chạy khi schema hoặc query liên quan thay đổi.
-- Chạy test theo module và dependency graph, nhưng fallback full suite khi tác động không xác định.
+- Replace redundant E2E tests with smaller-scope contract/integration tests, provided contracts remain fully guarded.
+- Keep representative smoke tests on PRs, running full E2E on schedule or pre-release.
+- Run performance tests in dedicated environments on performance-related edits or release milestones.
+- Run full SAST/SCA on schedule while keeping fast checks on new code and changed dependencies.
+- Split migration tests into a dedicated suite mandatory whenever schemas or related queries change.
+- Run tests by module and dependency graph, falling back to full suite when impact is uncertain.
 
-Việc chuyển tầng chỉ hợp lý nếu **giá trị bảo vệ không biến mất ở mốc cần thiết**. Nếu một test bảo vệ quy tắc phân quyền trên endpoint công khai bị chuyển sang chạy mỗi đêm, có thể tồn tại một khoảng thời gian dài giữa merge và phát hiện lỗi. Cần đánh giá rủi ro của khoảng trống đó.
+Re-tiering works only if **protection is not missing at the milestone where it is needed**. Moving a public-endpoint authorization test to nightly runs opens a long window between merge and detection. Assess the risk of that gap.
 
-### Test trùng lặp có thể được thay thế bằng test nhỏ hơn
+### Redundant Tests Can Shift to Smaller Tiers
 
-Nhiều end-to-end tests có thể đi qua cùng một logic và chỉ khác dữ liệu đầu vào. Nếu chúng đều thất bại vì cùng một quy tắc nhỏ, có thể chuyển một phần kiểm tra sang unit/contract test và giữ số ít end-to-end tests để bảo vệ đường tích hợp. Nhưng chỉ nên làm khi:
+Many E2E tests often traverse identical business logic with slight input variations. When they fail over the same small rule, move portions to unit/contract tests while keeping a few E2E tests guarding integration paths. Do so only when:
 
-- Unit/contract tests thực sự kiểm tra hợp đồng cần bảo vệ.
-- Các adapter và đường gọi quan trọng vẫn có integration coverage.
-- Không bỏ mất hành vi phát sinh từ cấu hình, auth, transaction hoặc serialization.
-- Kết quả sau chuyển đổi được review và so sánh với bộ test cũ trong phạm vi phù hợp.
+- Unit/contract tests truly assert the contract needing protection.
+- Adapters and critical call paths keep integration coverage.
+- Behaviors tied to config, auth, transactions, or serialization are not dropped.
+- Post-migration results are reviewed and compared against the old suite within scope.
 
-**Không được dùng test pyramid như luật cứng** để ép mọi hệ thống có số unit test lớn hơn integration test. Kiến trúc và rủi ro quyết định phân bổ hợp lý.
+**Never treat the test pyramid as rigid law** forcing every system to have more unit tests than integration tests. Architecture and risk dictate the right mix.
 
-## 12. Quality gate sau tối ưu
+## 12. Quality Gates After Optimization
 
-Một gate hiệu quả nên nói rõ:
+An effective gate specifies:
 
-1. **Kiểm tra nào bắt buộc với mọi PR?** Ví dụ compile, unit suite nền tảng, secret scan và review.
-2. **Điều kiện nào kích hoạt kiểm tra rộng?** Schema, public API, auth, concurrency, dependency, build configuration.
-3. **Kiểm tra nào bắt buộc trước release?** Full regression, migration, performance hoặc resilience tùy hệ thống.
-4. **Kết quả nào chặn merge?** Test bắt buộc thất bại, finding đã xác nhận ở mức rủi ro quy định, thiếu review.
-5. **Ngoại lệ được quyết định bởi ai?** Chủ sở hữu hệ thống hoặc người có thẩm quyền theo quy trình.
-6. **Ngoại lệ hết hạn khi nào?** Có ticket, owner, biện pháp thay thế và mốc xem lại.
+1. **Which checks are mandatory on every PR?** E.g., compile, core unit suite, secret scan, and review.
+2. **What triggers broader checks?** Schema, public API, auth, concurrency, dependencies, build config.
+3. **Which checks are mandatory pre-release?** Full regression, migrations, performance, or resilience per system.
+4. **Which outcomes block merge?** Mandatory test failures, confirmed findings at defined risk levels, missing reviews.
+5. **Who approves exceptions?** System owners or authorized roles per process.
+6. **When do exceptions expire?** Ticket, owner, compensating checks, and review date.
 
-### Ví dụ chính sách minh họa
+### Illustrative Policy Examples
 
-| Tình huống | Kiểm tra/gate |
+| Situation | Checks/Gates |
 | --- | --- |
-| Sửa hàm thuần trong module nhỏ | Format, compile, unit test liên quan và suite module |
-| Đổi public API | Unit + contract test cho caller/consumer, compatibility review |
-| Đổi schema hoặc query | Migration/integration test trên database phù hợp |
-| Đổi authentication/authorization | Test quyền âm/dương qua ranh giới HTTP và repository |
-| Đổi retry/transaction/concurrency | Test trạng thái lỗi, retry, idempotency và tranh chấp |
-| Đổi build tool hoặc dependency nền tảng | Full build, dependency/security checks và suite rộng |
-| Chuẩn bị release | Full regression và các kiểm tra chuyên biệt theo rủi ro |
+| Edit pure function in small module | Format, compile, relevant unit tests, and module suite |
+| Change public API | Unit + caller/consumer contract tests, compatibility review |
+| Change schema or query | Migration/integration tests on matching database |
+| Change authentication/authorization | Positive/negative permission tests across HTTP and repository boundaries |
+| Change retries/transactions/concurrency | Failure-state, retry, idempotency, and contention tests |
+| Change build tools or core dependencies | Full build, dependency/security checks, and broad suite |
+| Prepare release | Full regression and risk-targeted specialized checks |
 
-Chính sách phải được ghi thành **required checks và quy tắc branch protection** ở nền tảng repository. Nếu chỉ ghi trong tài liệu nhưng hệ thống vẫn cho merge khi job bắt buộc thất bại, gate không được thực thi.
+Policies must be codified into **required checks and branch protection rules** on the repository platform. Writing policies in docs while platforms allow merges when mandatory jobs fail leaves gates unenforced.
 
-## 13. Ngoại lệ khi chi phí kiểm tra thực sự vượt khả năng
+## 13. Exceptions When Verification Costs Truly Exceed Capacity
 
-Đôi khi một dịch vụ ngoài không sẵn sàng, runner thiếu tài nguyên hoặc môi trường kiểm thử chưa thể tái tạo. Nhóm có thể cần một ngoại lệ tạm thời, nhưng phải quản lý nó như **một rủi ro được chấp nhận**, không phải kết quả pass.
+Sometimes external services are down, runners starve, or test environments cannot be recreated. Teams may need temporary exceptions, managed as **accepted risks**, never passing outcomes.
 
-Ghi nhận tối thiểu:
+Minimum record:
 
-| Trường | Cần ghi |
+| Field | What to Record |
 | --- | --- |
-| Kiểm tra bị miễn | Tên job/test/rule và commit cụ thể |
-| Nguyên nhân | Bằng chứng lỗi môi trường hoặc chi phí bất thường |
-| Phạm vi chưa kiểm tra | Hành vi, adapter hoặc rủi ro nào còn thiếu bằng chứng |
-| Người chấp thuận | Chủ sở hữu có quyền quyết định |
-| Biện pháp thay thế | Test khác, review chuyên môn, staging hoặc giới hạn rollout |
-| Thời hạn | Ngày hoặc điều kiện phải xem lại |
-| Hành động khắc phục | Owner và ticket cụ thể |
+| Exempted check | Exact job/test/rule and commit |
+| Cause | Evidence of environment outage or abnormal cost |
+| Unverified scope | Which behaviors, adapters, or risks lack evidence |
+| Approver | Owner authorized to decide |
+| Compensating measures | Alternate tests, specialist review, staging, or rollout limits |
+| Expiration | Review date or termination condition |
+| Remediation action | Specific owner and ticket |
 
-Không nên miễn một kiểm tra có tác động cao chỉ vì nó làm chậm PR. Có thể điều chỉnh lịch chạy, cải thiện môi trường hoặc chia test; nếu không có bằng chứng thay thế, cần cân nhắc trì hoãn merge/release.
+Never waive high-impact checks simply because they slow PRs. Adjust run schedules, improve environments, or split tests; if no alternative evidence exists, consider delaying merge/release.
 
-## 14. Quy trình điều chỉnh khi pipeline trở nên quá đắt
+## 14. Process for Adjusting an Overly Expensive Pipeline
 
-Một vòng cải tiến có thể thực hiện theo thứ tự:
+An improvement loop can proceed in order:
 
-1. **Lập baseline:** đo p50/p95 feedback, queue time, execution time, runner-minutes, flaky rate và loại lỗi đang được phát hiện.
-2. **Xác định nút thắt:** job nào chiếm nhiều thời gian, test nào flaky, runner chờ lâu hay môi trường setup tốn kém?
-3. **Đánh giá giá trị:** test đó bảo vệ hợp đồng gì, có lớp test nào khác kiểm tra tương đương không, lỗi bỏ sót có tác động gì?
-4. **Chọn biện pháp:** tối ưu fixture, cache, parallelism, sharding, test selection, phân tầng hoặc cải thiện log.
-5. **Giữ đường lui:** có clean run/full suite và cách fallback khi test selection không chắc chắn.
-6. **Thử trên phạm vi nhỏ:** so sánh cùng loại PR, cùng cấu hình và thời gian quan sát phù hợp.
-7. **Kiểm tra tác dụng phụ:** runner-minutes, flakiness, lỗi lọt qua, gate bypass và chất lượng chẩn đoán có xấu đi không?
-8. **Điều chỉnh chính sách:** giữ thay đổi có lợi; hoàn tác nếu thời gian giảm nhưng rủi ro hoặc chi phí điều tra tăng.
-9. **Ghi nhận:** cập nhật owner, định nghĩa metric, lịch full suite và các ngoại lệ còn hiệu lực.
+1. **Establish baseline:** measure feedback p50/p95, queue time, execution time, runner-minutes, flaky rate, and defect classes caught.
+2. **Find bottlenecks:** which jobs take longest, which tests flake, where runners queue, or where setup costs spike?
+3. **Assess value:** what contract does the test protect, do other tiers cover it equally, what if missed?
+4. **Pick interventions:** optimize fixtures, caches, parallelism, sharding, test selection, tiering, or better logs.
+5. **Keep fallbacks:** maintain clean runs/full suites and fall back when selection is uncertain.
+6. **Pilot narrowly:** compare similar PRs, configs, and sufficient observation windows.
+7. **Check side effects:** did runner-minutes, flakiness, escaped bugs, gate bypasses, or diagnostics worsen?
+8. **Tune policy:** keep beneficial changes; revert if speed gains increased risk or investigation costs.
+9. **Document:** update owners, metric definitions, full-suite schedules, and active exceptions.
 
-Không nên thay đổi nhiều yếu tố cùng lúc nếu nhóm muốn biết yếu tố nào thực sự tạo ra khác biệt. Ví dụ vừa chuyển integration tests, vừa thay runner, vừa nâng JDK khiến việc so sánh trước–sau khó giải thích.
+Avoid changing many variables simultaneously if you want to know which change actually helped. Moving integration tests, swapping runners, and upgrading JDKs at once obscures before–after comparisons.
 
-## 15. Bài tập tình huống
+## 15. Case Study Exercise
 
-Một nhóm có pipeline PR với kết quả trung bình như sau:
+A team's PR pipeline shows average metrics:
 
-| Job | Thời gian chạy | Tỷ lệ thất bại đầu tiên | Ghi chú |
+| Job | Runtime | First-Failure Rate | Notes |
 | --- | ---: | ---: | --- |
-| Format + compile | 2 phút | 3% | Lỗi thường được phát hiện local |
-| Unit suite | 7 phút | 8% | Có test giá trị biên quan trọng |
-| Integration suite | 24 phút | 5% | Một số test database flaky |
-| Full end-to-end | 31 phút | 1% | Nhiều test đi qua cùng logic checkout |
-| SAST + SCA | 10 phút | 2% | Có finding cần triage theo rủi ro |
+| Format + compile | 2 min | 3% | Mistakes usually catchable locally |
+| Unit suite | 7 min | 8% | Includes key boundary tests |
+| Integration suite | 24 min | 5% | Some DB tests flaky |
+| Full end-to-end | 31 min | 1% | Many tests traverse identical checkout logic |
+| SAST + SCA | 10 min | 2% | Findings require risk-based triage |
 
-Nhóm đề xuất bỏ integration suite và full end-to-end khỏi PR, chỉ chạy nightly để rút thời gian phản hồi.
+The team proposes removing the integration suite and full end-to-end from PRs, running them nightly only to speed up feedback.
 
-**Câu hỏi A.** Có thể chấp nhận đề xuất này chỉ dựa trên tổng thời gian 74 phút không? Vì sao?
+**Question A.** Can this proposal be accepted based solely on the 74-minute sum? Why?
 
-**Câu hỏi B.** Những kiểm tra nào nên giữ trong vòng PR, và điều kiện nào cần kích hoạt suite rộng hơn?
+**Question B.** Which checks should remain in the PR loop, and what conditions should trigger broader suites?
 
-**Câu hỏi C.** Nên điều tra gì trước khi kết luận integration suite có chi phí cao vì test kém chất lượng?
+**Question C.** What should be investigated before concluding the integration suite is expensive due to poor test quality?
 
-**Câu hỏi D.** Làm sao giảm thời gian end-to-end mà vẫn giữ bằng chứng bảo vệ checkout?
+**Question D.** How can end-to-end runtime drop while retaining checkout protection evidence?
 
-**Câu hỏi E.** Đề xuất bộ chỉ số để đánh giá thay đổi pipeline sau một giai đoạn thử nghiệm.
+**Question E.** Propose metrics to evaluate pipeline changes after a trial period.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**A.** Chưa thể. Tổng thời gian không cho biết job chạy tuần tự hay song song, queue time, runner-minutes, lớp lỗi mỗi suite phát hiện và tác động nếu bỏ. Integration test database có thể đang bảo vệ migration/transaction; end-to-end có thể là bằng chứng duy nhất cho một số đường checkout. Cần đánh giá giá trị trước khi chuyển tầng.
+**A.** Not yet. Total duration does not show whether jobs run sequentially or in parallel, queue time, runner-minutes, bug classes each suite catches, or impact if removed. DB integration tests may guard migrations/transactions; E2E may be sole proof for certain checkout paths. Assess value before re-tiering.
 
-**B.** Giữ format/compile, unit suite và những kiểm tra nhanh có giá trị cao; SAST/SCA nên giữ phần phù hợp với mã/dependency mới theo chính sách. Integration tests cần chạy khi thay đổi database, transaction, adapter hoặc checkout; full end-to-end có thể chạy ở một tập đại diện trước merge và full suite theo lịch/release, nếu hợp đồng quan trọng vẫn được bảo vệ tại mốc cần thiết.
+**B.** Keep format/compile, unit suite, and high-value fast checks; SAST/SCA should cover new code/changed dependencies per policy. Integration tests must run when DB, transactions, adapters, or checkout change; E2E can run a representative subset pre-merge with full suites scheduled/pre-release, provided vital contracts stay guarded where needed.
 
-**C.** Xem test nào flaky, fixture có dùng chung database không, setup có lặp, dữ liệu có cô lập, log có đủ thông tin, runner có thiếu tài nguyên và phiên bản database có nhất quán không. Tách lỗi hạ tầng khỏi lỗi sản phẩm trước khi loại test.
+**C.** Inspect which tests flake, whether fixtures share a DB, whether setup repeats unnecessarily, whether data is isolated, whether logs suffice, whether runners lack resources, and whether DB versions stay consistent. Separate infra errors from product bugs before retiring tests.
 
-**D.** Xác định end-to-end test nào thực sự kiểm tra hợp đồng xuyên tầng; chuyển một số tổ hợp sang unit/contract/integration tests có oracle độc lập; giữ test đại diện cho luồng checkout chính và các ranh giới quan trọng. Chỉ giảm tập end-to-end sau khi review phạm vi bằng chứng còn lại.
+**D.** Identify which E2E tests genuinely verify cross-layer contracts; move redundant combinations to unit/contract/integration tests with independent oracles; keep representative E2E for core checkout flows and critical boundaries. Trim E2E only after reviewing remaining evidence coverage.
 
-**E.** Đo feedback p50/p95, queue time, execution time, runner-minutes/PR, flaky rate, thời gian chẩn đoán, số lần retry, gate bypass và lỗi checkout phát hiện sau merge trên số giao dịch phù hợp. Ghi cùng phạm vi PR, cấu hình runner, kỳ quan sát và giới hạn mẫu để diễn giải.
+**E.** Measure feedback p50/p95, queue time, execution time, runner-minutes/PR, flaky rate, diagnosis time, retry counts, gate bypasses, and post-merge checkout bugs per suitable transaction volume. Record PR scope, runner config, observation window, and sample limits for interpretation.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Điều chỉnh quy trình kiểm tra là tối ưu chi phí để nhận được phản hồi có giá trị, không phải loại bỏ kiểm tra chậm bằng mọi giá.** Vòng local nên bắt lỗi nhanh; pre-merge giữ các bằng chứng cần thiết cho thay đổi; full regression, kiểm thử chuyên biệt và quan sát sau triển khai bảo vệ những rủi ro rộng hơn.
+**Adjusting the verification process means optimizing cost to get valuable feedback, not stripping out slow checks at all costs.** Local loops catch errors quickly; pre-merge keeps necessary change evidence; full regression, specialized testing, and post-deploy observability guard broader risks.
 
-Hãy đo cả thời gian chờ, tài nguyên, độ ổn định và lỗi lọt qua; chọn test theo phạm vi ảnh hưởng và hậu quả; tối ưu bằng cache, song song hóa, sharding hoặc test selection chỉ khi kết quả vẫn đáng tin. Khi phạm vi chưa rõ hoặc rủi ro cao, mở rộng kiểm tra. **Pipeline tốt không chỉ chạy nhanh hơn: nó giúp nhóm nhận đúng thông tin sớm hơn mà vẫn giữ được bằng chứng cần thiết để thay đổi phần mềm an toàn.**
+Measure wait times, resources, stability, and escaped defects; choose tests by blast radius and consequence; optimize with caching, parallelism, sharding, or test selection only while results stay trustworthy. When scope is unclear or risk is high, widen verification. **A good pipeline does not merely run faster: it gets the right information to the team sooner while preserving the evidence needed to change software safely.**

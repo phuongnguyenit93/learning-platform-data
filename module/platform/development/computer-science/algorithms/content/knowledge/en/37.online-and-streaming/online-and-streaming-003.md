@@ -1,70 +1,70 @@
-# Bài toán thuê hay mua (ski rental)
+# The Ski Rental Problem
 
-**Bài toán thuê hay mua (ski rental problem)** là một ví dụ kinh điển của **thuật toán trực tuyến (online algorithms)**: người ra quyết định phải hành động khi dữ liệu tương lai chưa được biết. Mỗi ngày còn sử dụng một dịch vụ, ta có thể **thuê** trong ngày với giá R, hoặc **mua** một lần với giá B và từ đó không phải thuê nữa. Ta **không biết trước sẽ còn bao nhiêu ngày sử dụng D**. Câu hỏi không phải chỉ là chọn một đáp án rẻ nhất nếu biết D, mà là thiết kế một chính sách ra quyết định ngày qua ngày với chi phí không quá tệ so với người có quyền biết D từ đầu.
+**The ski rental problem** is a classic example of **online algorithms**: the decision-maker must act while future data is still unknown. On each day a service is still used, you can either **rent** for that day at price R, or **buy** once at price B and never pay rent again. You **do not know in advance how many days D you will end up using it**. The question is not merely choosing the cheapest option if D were known, but designing a day-by-day decision policy whose cost is not too far from someone allowed to know D from the start.
 
-Bài **“Bài toán thuê hay mua (ski rental)”** thuộc nhóm **Trực tuyến và luồng** của Computer Science Algorithms. Đây là một trong những mô hình dễ hiểu nhất để học **competitive analysis**: so chi phí thuật toán online với **OPT offline**, phân biệt quyết định theo thông tin hiện tại với việc nhìn trước tương lai, xây một chính sách **2-competitive**, chứng minh giới hạn tỷ số và hiểu vai trò của chiến lược ngẫu nhiên.
+The lesson **"The Ski Rental Problem"** belongs to the **Online and Streaming** group of Computer Science Algorithms. It is one of the easiest models for learning **competitive analysis**: comparing online algorithm cost with **offline OPT**, distinguishing decisions made with current information from looking ahead into the future, constructing a **2-competitive** policy, proving the ratio bound, and understanding the role of randomized strategies.
 
-Trong bài, thuật toán chính là **thuê cho k−1 ngày rồi mua vào ngày k**, với k=ceil(B/R). Đây là một chiến lược tất định đơn giản, có bảo đảm chi phí **nhỏ hơn 2 lần OPT** khi D≥1. Bài cũng làm rõ rằng k=ceil(B/R) là một lựa chọn có chứng minh 2-competitive, **không phải lúc nào cũng là ngưỡng tối ưu về competitive ratio trong mô hình ngày rời rạc nếu B/R không nguyên**. Phần Java 17+ có mô phỏng từng ngày và oracle offline độc lập; đã chạy thành công **11.808 bộ vét cạn**, **2.500 trường hợp có seed** và kiểm tra số nguyên rất lớn bằng BigInteger.
+In this lesson, the main algorithm is **rent for k−1 days and buy on day k**, where k=ceil(B/R). This is a simple deterministic strategy guaranteed to cost **less than 2 times OPT** whenever D≥1. The lesson also clarifies that k=ceil(B/R) is a choice with a simple 2-competitive proof, **not always the optimal threshold for competitive ratio in the discrete-day model when B/R is non-integer**. The Java 17+ section includes a day-by-day simulator and an independent offline oracle; it has passed **11,808 exhaustive cases**, **2,500 seeded cases**, and huge-integer checks with `BigInteger`.
 
-## 1. Phát biểu mô hình chi phí
+## 1. Cost Model Formulation
 
-Các đại lượng:
+Quantities:
 
 ~~~text
-R = giá thuê một ngày, R > 0.
-B = giá mua một lần, B > 0.
-D = tổng số ngày thực sự sử dụng, D >= 0.
+R = daily rental price, R > 0.
+B = one-time purchase price, B > 0.
+D = total number of days actually used, D >= 0.
 ~~~
 
-Mỗi ngày được đánh số 1,2,3,... và chỉ phát sinh nếu người dùng còn cần thiết bị/dịch vụ ngày đó.
+Each day is numbered 1,2,3,... and occurs only if the user still needs the equipment/service on that day.
 
-Tại **đầu một ngày sử dụng**, nếu chưa mua, thuật toán online có hai lựa chọn:
+At the **start of a usage day**, if not yet purchased, the online algorithm has two choices:
 
-- **RENT:** trả R cho ngày hiện tại; ngày sau nếu còn dùng phải quyết định tiếp.
-- **BUY:** trả B một lần **ở đầu ngày hiện tại**, dùng ngay ngày đó và các ngày về sau **không tốn tiền thuê nữa**.
+- **RENT:** pay R for the current day; on the next day, if still needed, decide again.
+- **BUY:** pay B once **at the start of the current day**, use it that day and on all future days **with no further rental fee**.
 
-Nếu đã mua, hành động những ngày tiếp theo chỉ là **OWN**, không trả thêm tiền. Không có chi phí bán lại, phí giữ thiết bị, lãi suất, khấu hao, khuyến mại hoặc hoàn tiền trong mô hình gốc.
+Once purchased, the action on subsequent days is simply **OWN**, paying nothing more. There is no resale value, holding cost, interest, depreciation, discount, or refund in the base model.
 
-Điểm then chốt: **D chỉ được biết sau khi quá trình kết thúc**, không được dùng trong quyết định của từng ngày. Giá R và B được biết trước và không đổi trong toàn bộ thời gian.
+Key point: **D is known only after the process finishes**, and must not be used in any single day's decision. Prices R and B are known upfront and remain constant throughout.
 
-## 2. Online khác offline ở chỗ nào?
+## 2. How Does Online Differ from Offline?
 
-**Online:** buổi sáng ngày t, ta biết các ngày 1..t−1 đã trải qua và biết ngày t có nhu cầu. Nhưng chưa biết ngày t+1 có xuất hiện hay không. Quyết định mua/thuê phải được đưa ra mà **không tra D tương lai**.
+**Online:** on the morning of day t, we know days 1..t−1 have passed and know day t has demand. We do not yet know whether day t+1 will occur. The buy/rent decision must be made **without inspecting future D**.
 
-**Offline:** được biết chính xác D ngay từ đầu, nên chọn phương án rẻ nhất cho toàn bộ chuỗi sử dụng.
+**Offline:** knows D exactly from the beginning, so it picks the cheapest option for the entire usage sequence.
 
-Ví dụ R=1, B=5:
+Example R=1, B=5:
 
 ~~~text
-Nếu biết D=2:
-    thuê 2 ngày, tốn 2.
+If D=2 is known:
+    rent 2 days, cost 2.
 
-Nếu biết D=100:
-    mua ngay ngày 1, tốn 5.
+If D=100 is known:
+    buy on day 1, cost 5.
 ~~~
 
-Người ra quyết định online **không thể** đồng thời biết từ ngày 1 rằng tình huống nào sắp xảy ra. Vì thế một thuật toán được đánh giá theo **mức thiệt hại tối đa tương đối với OPT**, không phải kỳ vọng là sẽ luôn làm đúng như người biết trước tương lai.
+The online decision-maker **cannot** know from day 1 which scenario is about to happen. Therefore, an algorithm is evaluated by its **maximum penalty relative to OPT**, not by expecting it to always act as if it knew the future.
 
-## 3. Lời giải tối ưu offline
+## 3. Offline Optimal Solution
 
-Với D ngày, offline có hai dạng phương án hữu ích:
+For D days, offline has two useful types of plans:
 
-1. **Thuê cả D ngày:** chi phí D·R.
-2. **Mua ngay ngày 1:** chi phí B.
+1. **Rent all D days:** cost D·R.
+2. **Buy immediately on day 1:** cost B.
 
-Một phương án mua ở ngày t>1 sau khi đã thuê t−1 ngày có chi phí (t−1)R+B, không thể rẻ hơn mua ngay ngày 1 vì R>0. Do đó nếu biết chắc D, không có lý do kinh tế để **thuê trước rồi mới mua**, trừ khi đã ràng buộc thông tin/điều kiện khác ngoài mô hình.
+A plan that buys on day t>1 after renting t−1 days costs (t−1)R+B, which cannot be cheaper than buying on day 1 since R>0. Hence when D is known, there is no economic reason to **rent first and buy later**, unless additional information/constraints outside the model exist.
 
-Vì vậy công thức exact:
+Thus the exact formula is:
 
 ~~~text
-OPT(D) = min(D*R, B) khi D>=1.
+OPT(D) = min(D*R, B) when D>=1.
 
 OPT(0) = 0.
 ~~~
 
-Với D=0, chưa có ngày sử dụng nên offline và online đều không trả tiền. Trong trường hợp này không nên tính tỷ số 0/0; báo cạnh riêng là không xác định hoặc dùng bất đẳng thức chi phí.
+When D=0, there are no usage days, so neither offline nor online pays anything. In this case, do not compute the ratio 0/0; report the ratio separately as undefined or use cost inequalities.
 
-Ví dụ R=3,B=10:
+Example R=3, B=10:
 
 ~~~text
 D=1: OPT=min(3,10)=3.
@@ -74,65 +74,65 @@ D=4: OPT=min(12,10)=10.
 D=5: OPT=min(15,10)=10.
 ~~~
 
-Từ ngày 4 trở đi, offline chọn mua ngay từ đầu với giá 10.
+From day 4 onward, offline chooses to buy right from the start for price 10.
 
-## 4. Tại sao luôn thuê hoặc luôn mua đều có thể tệ?
+## 4. Why Can Always Renting or Always Buying Both Be Bad?
 
-Một chính sách **luôn thuê**, dù tiết kiệm khi D nhỏ, sẽ có:
+An **always-rent** policy, though economical for small D, incurs:
 
 ~~~text
 C_online(D)=D*R.
-OPT(D)=B với D đủ lớn.
+OPT(D)=B for sufficiently large D.
 C_online/OPT = D*R/B.
 ~~~
 
-Khi D tăng không giới hạn, tỷ số tăng không giới hạn. Vì vậy **thuê mãi không có competitive ratio hằng số** trong bài ski rental với B hữu hạn.
+As D grows unboundedly, the ratio grows unboundedly. Therefore **renting forever has no constant competitive ratio** in ski rental with finite B.
 
-Một chính sách **mua ngay ngày 1** có chi phí B cho mọi D≥1. Nếu B rất lớn so với R nhưng việc sử dụng chấm dứt ngay sau một ngày, offline chỉ tốn R:
+A **buy-on-day-1** policy costs B for all D≥1. If B is very large compared to R yet usage stops after just one day, offline pays only R:
 
 ~~~text
 C_online/OPT = B/R.
 ~~~
 
-Nếu tỷ số B/R rất lớn, mua ngay là quyết định online tệ khi hành trình ngắn.
+If B/R is huge, buying immediately is a bad online choice for a short trip.
 
-Một chính sách có bảo đảm tốt phải **thuê một thời gian có giới hạn để tránh mua quá sớm**, rồi **mua trước khi chi phí thuê quá lớn so với giá mua**.
+A policy with a good guarantee must **rent for a bounded period to avoid buying too early**, then **buy before rental costs grow too large relative to the purchase price**.
 
-## 5. Quy tắc cân bằng chi phí: chọn ngày mua k
+## 5. Cost-Balancing Rule: Choosing Purchase Day k
 
-Chính sách chuẩn dễ nhớ:
+A simple, memorable standard policy:
 
 ~~~text
 k = ceil(B/R).
 
-Ngày t < k: RENT.
-Ngày t = k: BUY nếu ngày k thực sự xuất hiện.
-Ngày t > k: OWN (đã mua ở ngày k).
+Day t < k: RENT.
+Day t = k: BUY if day k actually occurs.
+Day t > k: OWN (already bought on day k).
 ~~~
 
-Tức **thuê trong k−1 ngày đầu**, rồi mua vào đầu ngày k nếu vẫn có nhu cầu.
+That is, **rent for the first k−1 days**, then buy at the start of day k if demand still exists.
 
-`ceil(B/R)` là **làm tròn lên tới số nguyên**, không làm tròn xuống theo kiểu ép số thực. Trên Java với long dương, có thể tính an toàn:
+`ceil(B/R)` means **rounding up to an integer**, not rounding down by floating-point truncation. In Java with positive `long`s, this can be computed safely as:
 
 ~~~java
 long k = B / R + (B % R == 0 ? 0 : 1);
 ~~~
 
-Không dùng công thức `(B+R−1)/R` khi B và R có thể gần Long.MAX_VALUE vì phép cộng B+R−1 có thể tràn trước khi chia.
+Do not use `(B+R−1)/R` when B and R may be near `Long.MAX_VALUE`, because adding B+R−1 can overflow before dividing.
 
-Nếu B≤R thì k=1, nghĩa là **mua ngay ngày sử dụng đầu tiên**. Khi giá mua không cao hơn một ngày thuê, đây cũng là hành động tối ưu offline cho mọi D≥1.
+If B≤R then k=1, meaning **buy immediately on the first usage day**. When the purchase price is no higher than one day of rent, this is also offline optimal for all D≥1.
 
-## 6. Chính sách không hề nhìn trước D
+## 6. The Policy Never Looks Ahead at D
 
-Một lỗi phổ biến khi viết mã giải bài ski rental là tính:
+A common bug when coding ski rental is writing:
 
 ~~~text
 if (D*R < B) rent else buy
 ~~~
 
-Tính toán trên **D** là lời giải offline, không phải thuật toán online. Đó là hành vi nhìn trước tương lai.
+Computing using **D** is an offline solution, not an online algorithm. That is looking ahead into the future.
 
-Hàm quyết định đúng trong bài:
+The correct decision function in this lesson:
 
 ~~~text
 actionForDay(contract, currentDay):
@@ -142,59 +142,59 @@ actionForDay(contract, currentDay):
     otherwise: OWN.
 ~~~
 
-Hàm này **không nhận D**, không được biết sau ngày hiện tại sẽ còn nhu cầu hay không. Ngày thực sự cuối cùng D chỉ được truyền vào hàm **evaluate** để **đánh giá chi phí** sau khi biết kết quả thực tế, không được đưa vào logic ra quyết định.
+This function **does not accept D** and cannot know whether demand continues after the current day. The actual final day D is passed only to **`evaluate`** to **assess cost** after the real outcome is known, never into decision logic.
 
-Nếu chưa có ngày sử dụng nào (D=0), chính sách không được gọi cho ngày 1 và không tốn chi phí. Đây là khác biệt giữa việc **lên kế hoạch sẽ mua nếu còn nhu cầu tới ngày k** với việc **trả tiền mua ngay từ đầu**.
+If there are no usage days (D=0), the policy is never called for day 1 and incurs zero cost. This is the difference between **planning to buy if demand reaches day k** and **paying the purchase price upfront**.
 
-## 7. Công thức chi phí online theo D
+## 7. Online Cost Formula in Terms of D
 
-Với k=ceil(B/R):
+With k=ceil(B/R):
 
-**Trường hợp 1: D<k.** Ngày mua không xuất hiện. Thuật toán thuê đúng D ngày:
+**Case 1: D<k.** The buy day never arrives. The algorithm rents for all D days:
 
 ~~~text
 ONLINE(D) = D*R.
 ~~~
 
-**Trường hợp 2: D≥k.** Thuật toán thuê k−1 ngày rồi mua ở đầu ngày k:
+**Case 2: D≥k.** The algorithm rents for k−1 days and buys at the start of day k:
 
 ~~~text
 ONLINE(D) = (k−1)*R + B.
 ~~~
 
-Hai trường hợp nối nhau đúng theo quy ước mua **trước khi sử dụng ngày k**. Không được vừa tính tiền thuê ngày k lại vừa tính tiền mua ngày k nếu mô hình cho phép mua ngay đầu ngày.
+The two cases align with the convention of buying **before using day k**. Do not charge both rent on day k and purchase on day k when the model allows buying right at the start of the day.
 
-Tóm tắt:
+Summary:
 
 ~~~text
 ONLINE(D) =
-    D*R                  nếu 0 <= D < k.
-    (k−1)*R + B          nếu D >= k.
+    D*R                  if 0 <= D < k.
+    (k−1)*R + B          if D >= k.
 
 OPT(D) =
-    0                    nếu D=0.
-    min(D*R, B)          nếu D>=1.
+    0                    if D=0.
+    min(D*R, B)          if D>=1.
 ~~~
 
-Chi phí online sau ngày k **không tăng thêm**, vì đã mua. Với D cực lớn, số ngày sử dụng nhiều không làm phát sinh tiền thuê mới.
+Online cost after day k **never increases further**, since the item is owned. For extremely large D, many usage days incur no new rental charges.
 
-## 8. Chứng minh bảo đảm 2-competitive
+## 8. Proof of the 2-Competitive Guarantee
 
-Đặt k=ceil(B/R). Theo định nghĩa làm tròn lên:
+Set k=ceil(B/R). By definition of ceiling:
 
 ~~~text
 (k−1)*R < B <= k*R.
 ~~~
 
-**Nếu D<k:** do D≤k−1, ta có D·R≤(k−1)R<B. Offline cũng chọn thuê, nên:
+**If D<k:** since D≤k−1, we have D·R≤(k−1)R<B. Offline also rents, so:
 
 ~~~text
 ONLINE(D)=D*R=OPT(D).
 ~~~
 
-Tỷ số bằng 1 với D≥1.
+The ratio is 1 for D≥1.
 
-**Nếu D≥k:** ta có D·R≥kR≥B, nên OPT(D)=B. Chi phí online:
+**If D≥k:** we have D·R≥kR≥B, so OPT(D)=B. Online cost:
 
 ~~~text
 ONLINE(D) = (k−1)*R + B
@@ -202,61 +202,61 @@ ONLINE(D) = (k−1)*R + B
           = 2*OPT(D).
 ~~~
 
-Vì vậy với mọi D≥1:
+Hence for all D≥1:
 
 ~~~text
 OPT(D) <= ONLINE(D) < 2*OPT(D).
 ~~~
 
-Đây là **bảo đảm tất định theo trường hợp tệ nhất**, không cần xác suất, không phụ thuộc giá trị D hay đối thủ kết thúc ngay trước/ngay sau một ngày cụ thể.
+This is a **worst-case deterministic guarantee**, requiring no probability, independent of D's value or whether an adversary stops right before or right after a specific day.
 
-Tại D=0, cả hai chi phí bằng 0; phát biểu bằng **ONLINE(0)≤2 OPT(0)** vẫn đúng, nhưng tỷ số cạnh tranh không được lấy vì có phép chia cho 0.
+At D=0, both costs are 0; the statement **ONLINE(0)≤2 OPT(0)** still holds, though the competitive ratio is not taken due to division by 0.
 
-## 9. Competitive ratio nghĩa là gì?
+## 9. What Does Competitive Ratio Mean?
 
-Một thuật toán online được gọi là **c-competitive** nếu trên mọi chuỗi đầu vào hợp lệ (ở đây đặc trưng bởi D) có:
+An online algorithm is called **c-competitive** if over all valid input sequences (characterized here by D):
 
 ~~~text
 ONLINE(D) <= c*OPT(D) + alpha.
 ~~~
 
-Trong đó `alpha` là một hằng số cộng độc lập với độ dài đầu vào trong định nghĩa tổng quát. Với chính sách ở đây, ta có c=2 và **alpha=0**, tức bảo đảm thuần nhân.
+Here `alpha` is an additive constant independent of input length in the general definition. For the policy here, c=2 and **alpha=0**, i.e., a purely multiplicative guarantee.
 
-Với các input OPT>0, tỷ số của một trường hợp:
+For inputs with OPT>0, the ratio of a single instance is:
 
 ~~~text
 ratio(D) = ONLINE(D)/OPT(D).
 ~~~
 
-Competitive ratio ở worst case là **cận trên của ratio(D) khi D thay đổi**. Không phải tỷ số trung bình trên một bộ dữ liệu ngẫu nhiên và không phải mức sai lệch tuyệt đối bằng 2 đơn vị tiền.
+The worst-case competitive ratio is an **upper bound on ratio(D) as D varies**. It is not the average ratio over a random dataset, nor an absolute difference of 2 currency units.
 
-Điểm khác với thuật toán xấp xỉ offline: online không được biết chuỗi tương lai khi ra quyết định, còn thuật toán xấp xỉ offline biết toàn bộ đầu vào nhưng có thể không tìm nghiệm tối ưu vì giới hạn tính toán.
+Difference from offline approximation algorithms: online does not know the future sequence when deciding, whereas an offline approximation algorithm knows the entire input but may settle for near-optimality due to computational limits.
 
-## 10. Ví dụ R=1, B=5
+## 10. Example R=1, B=5
 
-Với giá thuê 1 mỗi ngày và giá mua 5:
+With rent 1 per day and purchase price 5:
 
 ~~~text
 k = ceil(5/1) = 5.
-Thuê ngày 1,2,3,4.
-Nếu vẫn dùng ngày 5, mua ở đầu ngày 5.
+Rent days 1,2,3,4.
+If still used on day 5, buy at the start of day 5.
 ~~~
 
-Bảng chi phí:
+Cost table:
 
-| D | Quyết định thực tế | ONLINE(D) | OPT(D) | Tỷ số |
+| D | Actual decisions | ONLINE(D) | OPT(D) | Ratio |
 | ---: | --- | ---: | ---: | ---: |
-| 0 | Không sử dụng | 0 | 0 | Không xác định |
-| 1 | Thuê 1 ngày | 1 | 1 | 1 |
-| 3 | Thuê 3 ngày | 3 | 3 | 1 |
-| 4 | Thuê 4 ngày | 4 | 4 | 1 |
-| 5 | Thuê 4 ngày rồi mua | 9 | 5 | 1,8 |
-| 6 | Thuê 4 ngày rồi mua | 9 | 5 | 1,8 |
-| 100 | Thuê 4 ngày rồi mua | 9 | 5 | 1,8 |
+| 0 | Not used | 0 | 0 | Undefined |
+| 1 | Rent 1 day | 1 | 1 | 1 |
+| 3 | Rent 3 days | 3 | 3 | 1 |
+| 4 | Rent 4 days | 4 | 4 | 1 |
+| 5 | Rent 4 days then buy | 9 | 5 | 1.8 |
+| 6 | Rent 4 days then buy | 9 | 5 | 1.8 |
+| 100 | Rent 4 days then buy | 9 | 5 | 1.8 |
 
-Trường hợp D=5 làm ta thấy rủi ro của online: vừa trả bốn ngày thuê rồi phải trả đủ giá mua. Tuy nhiên tỷ số chỉ 9/5=1,8, nằm dưới 2.
+The D=5 case illustrates online risk: just after paying four days of rent, it must pay the full purchase price. Yet the ratio is only 9/5=1.8, below 2.
 
-Hàm `actionForDay` trong Java in cụ thể:
+`actionForDay` in Java prints specifically:
 
 ~~~text
 Day 4 -> RENT.
@@ -264,18 +264,18 @@ Day 5 -> BUY.
 Day 6 -> OWN.
 ~~~
 
-Nếu hành trình dừng ở ngày 4, lệnh BUY ở ngày 5 **không được thực thi**. Tỷ số ở D=4 vẫn là 1.
+If the trip stops at day 4, the BUY action on day 5 **is never executed**. The ratio at D=4 stays 1.
 
-## 11. Ví dụ R=3, B=10: B/R không nguyên
+## 11. Example R=3, B=10: Non-Integer B/R
 
-Giá thuê R=3, giá mua B=10:
+Rent R=3, purchase price B=10:
 
 ~~~text
 B/R = 10/3 ≈ 3.333...
 k = ceil(10/3) = 4.
 ~~~
 
-Chính sách cơ sở thuê ngày 1,2,3; nếu ngày 4 xuất hiện thì mua.
+The baseline policy rents days 1,2,3; if day 4 occurs, it buys.
 
 ~~~text
 D=3:
@@ -289,57 +289,57 @@ D=4:
     ratio = 1.9.
 ~~~
 
-Tỷ số 1,9 vẫn dưới 2 nhưng khá sát cận trên. Đây là ví dụ cho thấy nên làm tròn ngày mua **một cách có chủ đích**, không áp máy móc các công thức tối ưu dành riêng cho trường hợp B chia hết cho R.
+The ratio 1.9 is still below 2, though close to the upper bound. This example shows why the purchase day must be rounded **deliberately**, rather than blindly applying optimal formulas derived only for cases where R divides B.
 
-Quan trọng: chính sách k=ceil(B/R) **đủ** để chứng minh 2-competitive, nhưng không luôn là chính sách **tối ưu hóa worst-case ratio** trong mô hình ngày nguyên; vấn đề này được tách riêng ở phần tiếp theo.
+Important: the k=ceil(B/R) policy is **sufficient** to prove 2-competitiveness, yet not always the policy **optimizing the worst-case ratio** in the integer-day model; this issue is separated out in the next section.
 
-## 12. Ngưỡng tối ưu trong mô hình ngày rời rạc
+## 12. Optimal Threshold in the Discrete-Day Model
 
-Xét cả họ chính sách tất định **thuê tới trước ngày t, mua ở ngày t nếu còn dùng**, với t là một số nguyên dương.
+Consider the entire family of deterministic policies **rent before day t, buy on day t if still used**, for a positive integer t.
 
-Nếu D<t, chi phí bằng D·R. Nếu D≥t, chi phí bằng (t−1)R+B. Với B>R, tỷ số tệ nhất của chính sách t đạt tại D=t và bằng:
+If D<t, cost equals D·R. If D≥t, cost equals (t−1)R+B. When B>R, the worst-case ratio of policy t is attained at D=t and equals:
 
 ~~~text
 W(t) = [B+(t−1)R] / min(tR, B).
 ~~~
 
-Lý do: trước t, tỷ số thuê/OPT không giảm khi D tăng; từ t trở đi, chi phí online đã cố định còn OPT không giảm, nên tỷ số lớn nhất xuất hiện ngay tại thời điểm mua.
+Reason: before t, the rent/OPT ratio is non-decreasing as D increases; from t onward, online cost is fixed while OPT is non-decreasing, so the maximum ratio occurs right at the purchase time.
 
-Gọi q=floor(B/R), k=ceil(B/R). Khi B/R không nguyên và B>R:
+Let q=floor(B/R), k=ceil(B/R). When B/R is non-integer and B>R:
 
-- Với t≤q, mẫu số tR; công thức W(t)=1+(B−R)/(tR), **giảm khi t tăng**.
-- Với t≥k, mẫu số B; công thức W(t)=1+(t−1)R/B, **tăng khi t tăng**.
+- For t≤q, denominator is tR; `W(t)=1+(B−R)/(tR)`, **decreasing as t increases**.
+- For t≥k, denominator is B; `W(t)=1+(t−1)R/B`, **increasing as t increases**.
 
-Do đó nếu muốn tìm ngưỡng **tối ưu trong họ chính sách mua vào một ngày cố định**, chỉ cần so **t=q hoặc t=k** (khi q≥1). Khi B/R nguyên, q=k là ứng viên tự nhiên; khi B≤R, mua ngày 1 là tối ưu.
+Thus, to find the **optimal threshold among fixed-day-buy policies**, one only needs to compare **t=q and t=k** (when q≥1). When B/R is an integer, q=k is the natural candidate; when B≤R, buying on day 1 is optimal.
 
-Ví dụ R=3,B=10:
+Example R=3, B=10:
 
 ~~~text
 q=3, k=4.
 
-Mua ngày 3:
+Buy on day 3:
     D=3: ONLINE=2*3+10=16, OPT=9.
     W(3)=16/9≈1.7778.
 
-Mua ngày 4:
+Buy on day 4:
     D=4: ONLINE=3*3+10=19, OPT=10.
     W(4)=19/10=1.9.
 ~~~
 
-Ở đây **ngày 3 tốt hơn về worst-case ratio**, dù chiến lược cơ sở của bài chọn ngày 4 để có một chứng minh 2-competitive trực tiếp rất đơn giản. Đừng nói mọi lựa chọn k=ceil(B/R) đều là chiến lược tất định tối ưu cho tất cả R,B.
+Here **day 3 has a better worst-case ratio**, even though the lesson's baseline strategy picks day 4 for a very simple direct 2-competitive proof. Never claim k=ceil(B/R) is the optimal deterministic strategy for all R, B.
 
-## 13. Khi B≤R: mua ngay là tối ưu
+## 13. When B≤R: Buying Immediately Is Optimal
 
-Nếu giá mua B nhỏ hơn hoặc bằng **một ngày thuê R**, việc thuê ngày đầu đã không có lợi so với mua:
+If purchase price B is at most **one day of rent R**, renting on the first day already brings no advantage over buying:
 
 ~~~text
 B <= R.
 k=ceil(B/R)=1.
 ~~~
 
-Nếu D≥1, online mua ngay ngày 1 với giá B; offline cũng trả min(DR,B)=B. Do đó tỷ số bằng 1 cho mọi D≥1.
+If D≥1, online buys immediately on day 1 for B; offline also pays min(DR,B)=B. Hence the ratio equals 1 for all D≥1.
 
-Ví dụ:
+Example:
 
 ~~~text
 R=4, B=3, D=7.
@@ -349,11 +349,11 @@ OPT=min(7*4,3)=3.
 ratio=1.
 ~~~
 
-Nếu D=0, không có ngày 1 nên **không mua** và chi phí bằng 0. Mua trước khi biết có sử dụng ít nhất một ngày là một mô hình khác, cần phát biểu lại.
+If D=0, there is no day 1, so it **does not buy** and costs 0. Buying before knowing whether at least one usage day exists is a different model that requires restating.
 
-## 14. Chặn 2 có sát không?
+## 14. Is the Bound of 2 Tight?
 
-Với R=1 và B nguyên k≥1, chính sách mua vào đầu ngày k sau k−1 ngày thuê. Nếu horizon D=k, ta có:
+With R=1 and integer B=k≥1, the policy buys at the start of day k after k−1 rental days. If horizon D=k, we have:
 
 ~~~text
 ONLINE(k) = (k−1)+k = 2k−1.
@@ -362,58 +362,58 @@ OPT(k)=k.
 ratio(k)=(2k−1)/k=2−1/k.
 ~~~
 
-Khi k tăng, tỷ số tiến dần tới 2 từ phía dưới. Vì vậy **không thể chứng minh một cận đồng đều nhỏ hơn 2** cho **chính chiến lược k=ceil(B/R)** trên mọi B/R.
+As k increases, the ratio approaches 2 from below. Therefore **no uniform bound strictly smaller than 2 can be proved** for **the specific strategy k=ceil(B/R)** across all B/R.
 
-Lưu ý đây là **mệnh đề về chiến lược cụ thể**, không phải tự động chứng minh cận dưới 2 cho mọi chính sách randomized trong mọi mô hình. Các thuật toán ngẫu nhiên và mức thông tin của đối thủ có thể đạt bảo đảm khác.
+Note this is a **statement about a specific strategy**, not automatically a lower bound of 2 for all randomized policies in all models. Randomized algorithms and different adversary knowledge levels can achieve different guarantees.
 
-## 15. Đối thủ kết thúc bất ngờ ngay trước/sau ngày mua
+## 15. An Adversary Stopping Right Before or After the Buy Day
 
-Ta có thể hình dung một **adversary** chọn horizon D để làm online mất lợi thế. Với một ngưỡng ngày mua k, hai trường hợp đối lập:
+We can picture an **adversary** choosing horizon D to put online at a disadvantage. For a purchase-day threshold k, two opposing cases arise:
 
 ~~~text
 D=k−1:
-    Online chỉ thuê (k−1) ngày.
-    Nếu k=ceil(B/R), chi phí bằng OPT.
+    Online only rents (k−1) days.
+    If k=ceil(B/R), cost equals OPT.
 
 D=k:
-    Online đã thuê k−1 ngày và mua.
-    Offline biết D nên có thể mua từ ngày 1.
+    Online rented k−1 days and bought.
+    Offline knew D so could buy on day 1.
 ~~~
 
-Nếu thuật toán mua quá sớm, đối thủ dừng ngay sau ngày mua để làm phí mua lãng phí. Nếu thuật toán mua quá muộn, đối thủ kéo dài hành trình để làm phí thuê tích lũy lớn.
+If the algorithm buys too early, the adversary stops right after the purchase day to waste the purchase cost. If the algorithm buys too late, the adversary extends the horizon to pile up rental fees.
 
-**Competitive analysis** không yêu cầu biết D trước; nó xem **mọi D có thể xảy ra** và chứng minh rằng dù adversary chọn trường hợp nào, chi phí online vẫn nằm trong cận đã phát biểu.
+**Competitive analysis** does not require knowing D upfront; it examines **every possible D** and proves that regardless of which case the adversary picks, online cost remains within the stated bound.
 
-Nếu thêm khuyến mại thay đổi theo ngày, hoặc đối thủ được thay giá mỗi ngày, cách chứng minh dựa trên R,B cố định không còn áp dụng trực tiếp.
+If daily changing promotions are added, or the adversary may alter prices daily, the proof based on fixed R, B no longer applies directly.
 
-## 16. Randomized ski rental: ý tưởng giảm tỷ số kỳ vọng
+## 16. Randomized Ski Rental: Idea for Lowering the Expected Ratio
 
-Một chính sách tất định có thời điểm mua dự kiến rõ ràng nên đối thủ có thể chọn horizon tệ nhất ngay quanh thời điểm ấy. **Ngẫu nhiên hóa thời điểm mua** giúp đối thủ không biết trước chính xác lúc mua, nếu horizon được chọn **không dựa trên kết quả random của thuật toán**.
+A deterministic policy has a predictable buy time, so an adversary can pick the worst horizon right around that moment. **Randomizing the buy time** keeps the adversary from knowing the exact moment of purchase, provided the horizon is chosen **without observing the algorithm's random outcome**.
 
-Trong mô hình **thời gian liên tục**, với đơn vị chi phí thuê R mỗi đơn vị thời gian, giá mua B, có một chiến lược cổ điển đạt competitive ratio **kỳ vọng e/(e−1)≈1,582** đối với đối thủ oblivious (chọn horizon mà không quan sát random nội bộ).
+In the **continuous-time** model, with rental rate R per unit time and purchase price B, a classic strategy achieves an **expected competitive ratio of e/(e−1)≈1.582** against an oblivious adversary (choosing the horizon without seeing internal randomness).
 
-Đặt x=R·t/B, tức thời gian thuê được chuẩn hóa sao cho mua ở t=B/R tương ứng x=1. Chọn thời điểm mua ngẫu nhiên X trong [0,B/R] với hàm phân phối:
+Set x=R·t/B, i.e., normalized rental time so buying at t=B/R corresponds to x=1. Draw a random buy time X in [0,B/R] with cumulative distribution function:
 
 ~~~text
 F_X(t) = (exp(R*t/B)−1)/(e−1),
          0 <= t <= B/R.
 ~~~
 
-Mật độ:
+Density:
 
 ~~~text
 f_X(t) = (R/B)*exp(R*t/B)/(e−1).
 ~~~
 
-Hành động là thuê tới thời điểm X và mua tại X nếu nhu cầu vẫn còn. Nếu horizon ngắn hơn X thì không mua. Đây là chính sách **của mô hình liên tục**, không phải code Java chính của bài.
+The action is to rent until time X and buy at X if demand remains. If the horizon is shorter than X, never buy. This is a policy **of the continuous model**, not the lesson's main Java code.
 
-Không tự tuyên bố rằng làm tròn X sang ngày nguyên sẽ giữ nguyên cận e/(e−1). Phân phối tối ưu cho mô hình ngày rời rạc với R,B tùy ý phải được phân tích riêng.
+Do not claim without proof that rounding X to an integer day preserves the e/(e−1) bound. The optimal distribution for the discrete-day model with arbitrary R, B must be analyzed separately.
 
-## 17. Phác thảo chứng minh tỷ số ngẫu nhiên liên tục
+## 17. Proof Sketch of the Continuous Randomized Ratio
 
-Gọi D là thời lượng sử dụng thực, với chi phí thuê R mỗi đơn vị thời gian và B là giá mua.
+Let D be the actual usage duration, with rental cost R per unit time and purchase price B.
 
-Nếu D≤B/R:
+If D≤B/R:
 
 ~~~text
 E[ONLINE(D)] =
@@ -421,7 +421,7 @@ E[ONLINE(D)] =
     + (R*D)*(1−F_X(D)).
 ~~~
 
-Thay mật độ và hàm phân phối ở trên, ta có:
+Substituting the density and distribution above:
 
 ~~~text
 integral_0^D (R*t+B)*f_X(t) dt
@@ -431,14 +431,14 @@ integral_0^D (R*t+B)*f_X(t) dt
     = R*D*(e−exp(R*D/B))/(e−1).
 ~~~
 
-Hai vế cộng lại:
+Adding both terms:
 
 ~~~text
 E[ONLINE(D)] = (e/(e−1))*R*D.
-OPT(D) = R*D nếu D<=B/R.
+OPT(D) = R*D if D<=B/R.
 ~~~
 
-Nếu D≥B/R thì luôn mua trước hoặc đúng thời điểm B/R:
+If D≥B/R, purchase always occurs at or before B/R:
 
 ~~~text
 E[ONLINE(D)] = E[R*X+B]
@@ -447,53 +447,53 @@ E[ONLINE(D)] = E[R*X+B]
 OPT(D)=B.
 ~~~
 
-Do đó với mọi D>0, tỷ số kỳ vọng là e/(e−1) trong mô hình liên tục đã nêu. **Giả thiết quan trọng:** adversary không được nhìn thấy thời điểm mua ngẫu nhiên rồi chọn D phụ thuộc trực tiếp vào lần tung random ấy; nếu đối thủ có quyền thích nghi như vậy, cách đánh giá cần thay đổi.
+Hence for all D>0, the expected ratio is e/(e−1) in the continuous model stated. **Crucial assumption:** the adversary must not observe the random purchase time and choose D depending directly on that random draw; if the adversary has such adaptive power, the evaluation changes.
 
-## 18. Khác biệt giữa chiến lược xác suất và chiến lược trong Java
+## 18. Differences Between the Probabilistic Strategy and the Java Strategy
 
-Bài Java cố ý cài một **thuật toán tất định dễ kiểm chứng**:
+The Java lesson deliberately implements an **easily verifiable deterministic algorithm**:
 
 ~~~text
 k = ceil(B/R).
 actionForDay(day) ∈ {RENT, BUY, OWN}.
 ~~~
 
-Nó có bảo đảm **ONLINE(D)<2 OPT(D)** cho D>0 và bằng nhau bằng 0 khi D=0, không cần seed.
+It guarantees **ONLINE(D)<2 OPT(D)** for D>0 and equality at 0 when D=0, needing no seed.
 
-Phần ngẫu nhiên ở mục trước là **kiến thức mở rộng**: chọn thời điểm mua ngẫu nhiên trong mô hình liên tục và chứng minh theo kỳ vọng. Không được nhầm:
+The randomized section above is **extension material**: picking a random buy time in a continuous model and proving an expectation bound. Do not confuse:
 
-- Cận tất định của policy Java với cận kỳ vọng của policy random.
-- Thời gian liên tục với ngày nguyên.
-- Expected competitive ratio với việc mỗi lần chạy chắc chắn có tỷ số không quá e/(e−1).
-- Adversary oblivious với đối thủ nhìn được random của thuật toán.
-- Random sinh dữ liệu **kiểm thử** với random để chọn **hành động của thuật toán**; code Java ở đây chỉ dùng random cho test cases.
+- The Java policy's deterministic bound with the random policy's expected bound.
+- Continuous time with integer days.
+- Expected competitive ratio with every single run having ratio at most e/(e−1).
+- An oblivious adversary with an adversary that sees the algorithm's randomness.
+- Randomness generating **test data** with randomness choosing **algorithm actions**; the Java code here uses random only for test cases.
 
-## 19. Bài toán mở rộng: thuê/mua trong đời thực
+## 19. Extensions: Rent/Buy in Real-World Scenarios
 
-Ski rental là một mô hình trừu tượng cho nhiều tình huống:
+Ski rental is an abstraction for many situations:
 
-- Thuê máy chủ theo giờ hay mua một máy vật lý.
-- Thuê thiết bị theo ngày hay mua thiết bị để sử dụng dài hạn.
-- Trả phí theo lần truy cập hay mua giấy phép trọn đời.
-- Dùng gói dịch vụ theo ngày hay mua vé tháng.
-- Trả phí vận hành linh hoạt hay đầu tư cố định.
+- Renting servers by the hour vs. buying a physical machine.
+- Renting equipment daily vs. buying equipment for long-term use.
+- Paying per access vs. buying a lifetime license.
+- Using a daily service pass vs. buying a monthly pass.
+- Flexible operating expenses vs. fixed capital investment.
 
-Những tình huống thực có thể có các biến thể vượt mô hình:
+Real situations may include variants beyond the model:
 
-1. **Giá thuê biến đổi theo ngày:** R không còn hằng số, ngưỡng B/R cần được thay bằng chính sách khác dựa trên tổng chi phí đã phát sinh và mức độ thông tin.
-2. **Giá mua tăng/giảm theo thời gian:** mua ở ngày k tốn B_k, nên chứng minh trên B cố định không còn đúng.
-3. **Chi phí bảo trì sau khi mua:** offline tối ưu không còn đơn giản là min(DR,B).
-4. **Có giá trị bán lại:** chi phí sở hữu ròng khác B.
-5. **Giảm giá, coupon, hoàn tiền:** thời điểm chiết khấu và điều kiện áp dụng ảnh hưởng quyết định.
-6. **Không biết liệu ngày hiện tại có nhu cầu:** nếu mua trước khi có một ngày sử dụng chắc chắn, D=0 cũng có thể chịu phí; mô hình phải phát biểu lại.
+1. **Time-varying rental prices:** R is no longer constant; the B/R threshold must be replaced by another policy based on cumulative rent paid and available information.
+2. **Purchase price rising/falling over time:** buying on day k costs B_k, so the fixed-B proof no longer holds.
+3. **Maintenance costs after purchase:** offline optimum is no longer simply min(DR,B).
+4. **Resale value:** net ownership cost differs from B.
+5. **Discounts, coupons, refunds:** discount timing and eligibility affect decisions.
+6. **Uncertainty about whether today has demand:** if buying before confirming a demand day, D=0 could incur cost; the model must be restated.
 
-Trước khi áp dụng chiến lược, hãy xác định đúng **mô hình chi phí và thông tin**. Sự đơn giản của ski rental nằm ở việc **có hai hành động, giá cố định, không biết horizon**.
+Before applying a strategy, verify the **cost and information model**. The simplicity of ski rental lies in having **two actions, fixed prices, and an unknown horizon**.
 
-## 20. Overflow và tính toán tỷ số chính xác
+## 20. Overflow and Exact Ratio Computation
 
-Nếu R, B và D là các số nguyên long lớn, phép nhân D·R có thể vượt **Long.MAX_VALUE**, ngay cả khi từng toán hạng nằm trong long.
+If R, B, and D are large `long` integers, the product D·R can exceed **Long.MAX_VALUE**, even though each operand fits in `long`.
 
-Ví dụ:
+Example:
 
 ~~~text
 R=1.
@@ -505,7 +505,7 @@ ONLINE=(B−1)*1+B
       =2*Long.MAX_VALUE−1.
 ~~~
 
-Giá trị ONLINE này **không thể lưu trong long**, dù k và D có thể. Code Java dùng:
+This ONLINE value **cannot fit in `long`**, even though k and D can. The Java code uses:
 
 ~~~java
 BigInteger online = BigInteger.valueOf(rentedDays)
@@ -515,47 +515,47 @@ if (purchased) {
 }
 ~~~
 
-Tương tự, OPT được tính bằng BigInteger để không tràn trước khi lấy min. Ngày mua k được tính bằng **chia nguyên và phần dư** chứ không lấy Math.ceil trên double, vì double có thể không biểu diễn chính xác những số nguyên 64-bit lớn.
+Similarly, OPT is computed with `BigInteger` to avoid overflowing before taking `min`. Purchase day k is computed via **integer division and remainder** rather than `Math.ceil` on `double`, because `double` cannot represent large 64-bit integers exactly.
 
-Để kiểm tra bảo đảm 2-competitive, code so hai số nguyên:
+To verify the 2-competitive guarantee, the code compares two integers:
 
 ~~~text
-ONLINE < 2*OPT khi D>0.
+ONLINE < 2*OPT when D>0.
 ~~~
 
-Không cần chia floating-point. Chỉ khi **hiển thị tỷ số** mới dùng BigDecimal với 4 chữ số thập phân; nếu OPT=0 in **n/a** để tránh chia cho 0.
+No floating-point division is needed. Only when **displaying the ratio** does it use `BigDecimal` to 4 decimal places; if OPT=0 it prints **n/a** to avoid dividing by zero.
 
-## 21. Tại sao chọn BigInteger trong ví dụ Java?
+## 21. Why Choose BigInteger in the Java Example?
 
-Bài thực hành Java hướng tới cả **đúng toán học** lẫn **an toàn số học**:
+The Java lab targets both **mathematical correctness** and **numeric safety**:
 
-- Ngày sử dụng là long không âm.
-- R, B là long dương.
-- k=ceil(B/R) tính bằng phép chia và phần dư trên long.
-- Số ngày đã thuê khi mua là k−1, không bao giờ âm.
-- Chi phí online và offline là **BigInteger**, vì tổng chi phí có thể lớn hơn long.
-- Không khởi tạo một vòng mô phỏng từng ngày cho D cực lớn; thay bằng công thức chi phí đóng.
-- Khi D nhỏ, một **mô phỏng ngày-by-ngày độc lập** được dùng làm phép kiểm thử so với công thức đóng.
-- Kiểm tra kết quả bằng bất đẳng thức nguyên thay vì ratio double làm tròn.
+- Usage days are nonnegative `long`.
+- R, B are positive `long`.
+- k=ceil(B/R) is computed using `long` division and remainder.
+- Rented days when buying is k−1, never negative.
+- Online and offline costs are **`BigInteger`**, since total cost can exceed `long`.
+- Avoids running a day-by-day simulation loop for huge D; uses the closed-form cost formula instead.
+- For small D, an **independent day-by-day simulation** cross-checks the closed-form formula.
+- Verifies results using integer inequalities rather than rounded `double` ratios.
 
-Nếu bài thi chỉ có R,B,D≤10^6, kiểu long thường đã đủ cho tất cả phép cộng/nhân trong mô hình này. BigInteger trong demo là lựa chọn phòng thủ cho **toàn miền long dương** và giúp tránh phụ thuộc vào giới hạn input chưa được cung cấp.
+If an exam guarantees R, B, D≤10^6, `long` usually suffices for all additions/multiplications in this model. Using `BigInteger` in the demo is a defensive choice for **the entire positive `long` domain** and avoids depending on unstated input bounds.
 
-## 22. Java 17+: chương trình chạy độc lập
+## 22. Java 17+: Standalone Program
 
-Lưu mã dưới đây thành **SkiRentalOnlineLesson.java**. Chương trình gồm:
+Save the code below as **SkiRentalOnlineLesson.java**. The program includes:
 
-- `Contract(rentPerDay,buyPrice)` kiểm tra giá dương.
-- `Action` với ba trạng thái RENT, BUY, OWN.
-- `purchaseDay(c)` tính k=ceil(B/R) không tràn ở bước cộng.
-- `actionForDay(c,day)` quyết định **không nhận D tương lai**.
-- `evaluate(c,days)` tổng kết sau khi biết horizon bằng công thức đóng, trả Outcome gồm ngày mua, số ngày thuê, trạng thái mua, online và offline.
-- `exhaustiveOffline`: oracle liệt kê mọi thời điểm mua khả dĩ **và phương án không mua** cho horizon nhỏ.
-- `simulateOnline`: mô phỏng từng ngày bằng hành động của policy, độc lập với công thức đóng.
-- `check`: so cả hai oracle, xác nhận bất đẳng thức 2-competitive theo **BigInteger**.
-- `verify`: vét cạn giá/horizon nhỏ, kiểm thử random seed, input cực trị và input sai.
-- `description`: in tỷ số ở dạng thập phân với RoundingMode.HALF_UP và không chia cho 0.
+- `Contract(rentPerDay,buyPrice)` validating positive prices.
+- `Action` with three states RENT, BUY, OWN.
+- `purchaseDay(c)` computing k=ceil(B/R) without addition overflow.
+- `actionForDay(c,day)` deciding **without receiving future D**.
+- `evaluate(c,days)` summarizing after the horizon is known via the closed-form formula, returning an `Outcome` containing purchase day, rented days, purchase status, online cost, and offline cost.
+- `exhaustiveOffline`: oracle enumerating every possible purchase day **plus the never-buy plan** for small horizons.
+- `simulateOnline`: simulates day by day using the policy's action, independent of the closed-form formula.
+- `check`: compares both oracles and verifies the 2-competitive inequality using **`BigInteger`**.
+- `verify`: exhaustively tests small prices/horizons, seeded random tests, extreme inputs, and invalid inputs.
+- `description`: prints the ratio in decimal with `RoundingMode.HALF_UP` without dividing by zero.
 
-Code hiện thực **chính sách cơ sở k=ceil(B/R)**, không cài phân phối randomized liên tục ở các phần lý thuyết trước. Mỗi quyết định online phụ thuộc vào giá hợp đồng và số thứ tự ngày sử dụng, **không phụ thuộc D**.
+The code implements **the baseline k=ceil(B/R) policy**, not the continuous randomized distribution from earlier theoretical sections. Each online decision depends only on contract prices and current day index, **never on D**.
 
 ~~~java
 import java.math.*;
@@ -779,14 +779,14 @@ public final class SkiRentalOnlineLesson {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 17 hoặc mới hơn:
+Compile/run with JDK 17 or newer:
 
 ~~~bash
 javac SkiRentalOnlineLesson.java
 java SkiRentalOnlineLesson
 ~~~
 
-**Stdout chính xác từ lần chạy kiểm thử:**
+**Exact stdout from the test run:**
 
 ~~~text
 R=1 B=5 D=4 -> buyDay=5, rentals=4, purchased=false, online=4, offline=4, ratio=1.0000
@@ -803,57 +803,57 @@ Seeded large-horizon cases: 2500 PASS
 BigInteger extremes and invalid inputs: PASS
 ~~~
 
-Các dòng `PASS` được in sau khi nhóm phép kiểm tra tương ứng đã hoàn tất; nếu vi phạm quy tắc chọn ngày, sai oracle hoặc sai hệ số cạnh tranh, chương trình ném AssertionError.
+The `PASS` lines are printed after the corresponding check group completes; if the day-selection rule, oracle, or competitive factor is violated, the program throws `AssertionError`.
 
-## 23. Kiểm thử vét cạn 11.808 trường hợp
+## 23. Exhaustive Testing of 11,808 Cases
 
-Code duyệt các bộ số nguyên dương:
+The code iterates over positive integers:
 
 ~~~text
-R thuộc {1,2,...,12}.
-B thuộc {1,2,...,24}.
-D thuộc {0,1,...,40}.
+R in {1,2,...,12}.
+B in {1,2,...,24}.
+D in {0,1,...,40}.
 ~~~
 
-Tổng số trường hợp:
+Total cases:
 
 ~~~text
 12 * 24 * 41 = 11808.
 ~~~
 
-Với từng bộ (R,B,D), chạy:
+For each tuple (R,B,D), it runs:
 
-1. `evaluate` dùng công thức đóng cho online và offline.
-2. `simulateOnline` mô phỏng **từng ngày 1..D**, gọi đúng `actionForDay` mà không dùng horizon tương lai khi quyết định.
-3. `exhaustiveOffline` thử **thuê tất cả D ngày** và thử **mua ở mọi ngày t=1..D** để tìm chi phí nhỏ nhất.
-4. So kết quả từng byte số nguyên BigInteger của hai cách tính online và offline.
-5. Kiểm tra số ngày thuê trước khi mua, số lần mua và hành động sau mua.
-6. Kiểm tra `ONLINE>=OPT`, `ONLINE<2 OPT` cho D>0 và cả hai bằng 0 khi D=0.
+1. `evaluate` using the closed-form formulas for online and offline.
+2. `simulateOnline` simulating **day by day 1..D**, calling `actionForDay` directly without using future horizon in decisions.
+3. `exhaustiveOffline` trying **renting all D days** and **buying on every day t=1..D** to find the minimum cost.
+4. Byte-exact `BigInteger` comparison between the two online and offline calculations.
+5. Checking rented days before buying, number of purchases, and post-purchase actions.
+6. Checking `ONLINE>=OPT`, `ONLINE<2 OPT` for D>0, and both equal to 0 when D=0.
 
-Do brute offline không dùng công thức `min(DR,B)` làm cách tìm chính mà liệt kê các lịch mua, nó là một **oracle độc lập** phù hợp cho miền D nhỏ. Kết quả đã chạy thực tế: **11.808 trường hợp PASS**.
+Since brute offline does not rely on `min(DR,B)` as its primary search method and instead enumerates purchase schedules, it serves as an **independent oracle** suited for small D. Actual run result: **11,808 PASS**.
 
-## 24. Kiểm thử 2.500 bộ chi phí và horizon có seed
+## 24. Seeded Testing of 2,500 Cost and Horizon Tuples
 
-Ngoài miền vét cạn nhỏ, chương trình dùng:
+Beyond the small exhaustive domain, the program uses:
 
 ~~~text
 Random seed: 4852026.
 
-Số bộ: 2500.
-R được chọn trong [1,1_000_000].
-B được chọn trong [1,1_000_000].
-D được chọn trong [0,1_000_000].
+Count: 2500.
+R chosen in [1,1_000_000].
+B chosen in [1,1_000_000].
+D chosen in [0,1_000_000].
 ~~~
 
-Với D lớn, code không mô phỏng từng ngày vì điều này không cần thiết; nó kiểm tra `evaluate` bằng công thức chuẩn của mô hình và các bất biến của chính sách. Với D≤40, còn chạy oracle liệt kê và mô phỏng như bộ thử vét cạn.
+For large D, the code skips day-by-day simulation as unnecessary; it verifies `evaluate` against the model's closed-form formula and policy invariants. For D≤40, it also runs the enumerating oracle and simulator as in the exhaustive suite.
 
-Kiểm thử random giúp bao phủ nhiều cấu hình B<R, B=R, B>R, tỷ số B/R nguyên và không nguyên, hành trình dừng trước/sau ngày k. Kết quả **2.500 bộ PASS**.
+Random testing covers many configurations with B<R, B=R, B>R, integer and non-integer B/R ratios, and horizons stopping before/after day k. Result: **2,500 PASS**.
 
-**Lưu ý:** Random ở đây chỉ để **tạo test case**. Policy ski rental vẫn **tất định**, nên kết quả quyết định trên cùng R,B và ngày t không thay đổi theo seed.
+**Note:** `Random` here is used only to **generate test cases**. The ski rental policy remains **deterministic**, so decisions on the same R, B, and day t do not change with the seed.
 
-## 25. Kiểm thử số nguyên rất lớn và input lỗi
+## 25. Testing Huge Integers and Invalid Inputs
 
-Các ca riêng gồm:
+Dedicated edge cases include:
 
 ~~~text
 R=1, B=Long.MAX_VALUE, D=Long.MAX_VALUE.
@@ -865,109 +865,109 @@ R=2, B=Long.MAX_VALUE, D=Long.MAX_VALUE.
 R=Long.MAX_VALUE, B=2, D=0.
 ~~~
 
-Đặc biệt trường hợp R=1, B=D=Long.MAX_VALUE có ONLINE=2B−1 lớn hơn `Long.MAX_VALUE`, nên nó xác nhận phép tính BigInteger thật sự cần thiết. Bảo đảm online<2 OPT vẫn được xác nhận bằng phép nhân BigInteger, không dùng double.
+In particular, R=1, B=D=Long.MAX_VALUE produces ONLINE=2B−1 exceeding `Long.MAX_VALUE`, confirming `BigInteger` arithmetic is genuinely needed. The `online < 2*OPT` guarantee is still verified via `BigInteger` multiplication, without using `double`.
 
-Mã cũng từ chối `R<=0`, `B<=0`, hợp đồng null, horizon âm, ngày hành động bằng 0 và lời gọi policy với hợp đồng null bằng **IllegalArgumentException**.
+The code also rejects `R<=0`, `B<=0`, null contract, negative horizon, day 0 action queries, and policy calls with null contract via **`IllegalArgumentException`**.
 
-Đầu vào hợp lệ D=0 không tạo ra chi phí. Không nên thử lấy tỷ số ONLINE/OPT trong trường hợp này.
+The valid input D=0 incurs zero cost. Do not attempt to take the ratio ONLINE/OPT in this case.
 
-## 26. Độ phức tạp của các phương pháp trong code
+## 26. Complexity of Methods in the Code
 
-| Phương pháp | Thời gian | Bộ nhớ phụ | Ghi chú |
+| Method | Time | Auxiliary Space | Notes |
 | --- | --- | --- | --- |
-| `purchaseDay` | O(1) thao tác số học | O(1) | Tính ceil(B/R) bằng chia/phần dư |
-| `actionForDay` | O(1) | O(1) | Không cần horizon |
-| `evaluate` | O(1) thao tác số học | O(1) đối tượng kích thước giới hạn | Không lặp D ngày |
-| `simulateOnline` | O(D) | O(1) ngoài kết quả | Oracle mô phỏng cho test D nhỏ |
-| `exhaustiveOffline` | O(D) | O(1) ngoài kết quả | Duyệt mọi ngày mua để kiểm tra |
-| `verify` | Phụ thuộc số bộ test | Phụ thuộc dữ liệu test | Không thuộc chi phí chính sách online |
+| `purchaseDay` | O(1) arithmetic ops | O(1) | Computes ceil(B/R) via division/remainder |
+| `actionForDay` | O(1) | O(1) | Needs no horizon |
+| `evaluate` | O(1) arithmetic ops | O(1) bounded objects | Does not loop D days |
+| `simulateOnline` | O(D) | O(1) beyond output | Simulation oracle for small-D tests |
+| `exhaustiveOffline` | O(D) | O(1) beyond output | Checks all buy days to verify |
+| `verify` | Depends on test count | Depends on test data | Not part of online policy cost |
 
-Khi phân tích ở mô hình RAM, mỗi thao tác trên những số nguyên có độ rộng cố định được coi O(1). BigInteger/BigDecimal có chi phí phụ thuộc số bit và số chữ số, nhưng trong code đầu vào đều là **long** nên kết quả của một lần evaluate chỉ cần nhiều nhất cỡ **128 bit**; kích thước biểu diễn được chặn và tính toán vẫn là hằng số theo D.
+Under the RAM model, operations on fixed-width integers are treated as O(1). `BigInteger`/`BigDecimal` have costs depending on bit/digit counts, but in this code inputs are **`long`**, so one `evaluate` result needs at most roughly **128 bits**; representation size is bounded and computation remains constant with respect to D.
 
-Chi phí đời thực là số tiền thuê/mua, **không phải độ phức tạp thời gian chạy Java**. Hai khái niệm này hoàn toàn khác nhau: thuật toán đánh giá O(1) có thể tạo chi phí mua rất lớn, nhưng vẫn cạnh tranh tốt so với OPT offline.
+Real-world cost is the rental/purchase money spent, **not Java runtime complexity**. These two concepts are completely different: an O(1)-evaluation algorithm can incur a huge purchase cost yet still remain competitive against offline OPT.
 
-## 27. Sai lầm thường gặp
+## 27. Common Mistakes
 
-1. **Dùng D trong hàm ra quyết định**, vô tình giải bài offline.
-2. **Mua ngay dù D=0**, sai mô hình chỉ hành động khi có nhu cầu.
-3. **Tính thêm tiền thuê ở ngày mua**, trong khi đã mua ở đầu ngày đó.
-4. **Dùng floor(B/R) nhưng vẫn áp trực tiếp chứng minh dành cho ceil**, không kiểm tra ngưỡng.
-5. **Kết luận ceil(B/R) tối ưu mọi trường hợp R,B**, sai khi B/R không nguyên trong mô hình ngày rời rạc.
-6. **Quên B≤R**, dù mua ngày 1 mới là tối ưu.
-7. **Coi thuật toán luôn thuê là c-competitive với c cố định**, sai khi D tăng tùy ý.
-8. **Tính OPT bằng lịch thuê rồi mua với thông tin online**, làm lẫn nghĩa offline.
-9. **Quên phương án mua ở ngày 1 trong offline**, khiến OPT bị đánh giá lớn hơn thực tế.
-10. **Dùng tỷ số với OPT=0**, gặp 0/0 ở D=0.
-11. **Nhầm competitive ratio là sai số cộng 2 đơn vị**, thay vì nhân với OPT.
-12. **Phân tích tỷ số trung bình trên dữ liệu test rồi kết luận worst-case**, không đúng loại bảo đảm.
-13. **Suy luận từ chiến lược randomized liên tục sang ngày rời rạc bằng làm tròn mà không chứng minh**.
-14. **Không phân biệt đối thủ oblivious và adaptive** khi nói cận kỳ vọng.
-15. **Cho rằng randomized luôn đạt e/(e−1) ở mỗi lần chạy**, dù đó là cận kỳ vọng.
-16. **Dùng Math.ceil((double)B/R) cho long cực lớn**, nguy cơ mất chính xác vì double.
-17. **Tính (B+R−1)/R trong long cực lớn**, có thể tràn ở phép cộng.
-18. **Tính D*R trong long rồi mới đổi sang BigInteger**, tràn đã xảy ra trước khi đổi.
-19. **Dùng một vòng lặp D ngày chỉ để tính tổng tiền**, gây thời gian vô ích khi D cực lớn.
-20. **Dùng một ngày mua đã quyết định nhưng không kiểm tra hôm đó có còn sử dụng hay không**, làm phát sinh mua không cần thiết.
-21. **Mua nhiều lần** do không theo dõi trạng thái đã mua.
-22. **Trả thuê sau khi đã mua**, làm chi phí tăng sai.
-23. **Không kiểm tra R,B dương**, dẫn tới chia 0 hoặc mô hình có tiền âm.
-24. **Tính tỷ số bằng chia nguyên**, ví dụ 9/5 thành 1 thay vì 1,8.
-25. **Dùng chiến lược này khi có giá bán lại hay chi phí bảo trì**, dù công thức OPT đã thay đổi.
-26. **Nhầm hành trình D với số ngày đã thuê**, vì khi mua số ngày thuê chỉ là k−1.
-27. **Gọi bảo đảm c<2 cho mọi B,R với một c cố định độc lập tham số**, dù khi B/R lớn tỷ số có thể tiến sát 2.
-28. **Không mô tả thời điểm thanh toán**, khiến công thức ONLINE lệch đúng một ngày thuê.
-29. **Cho rằng policy dùng random vì test dùng Random**, nhầm thuật toán với bộ sinh dữ liệu kiểm thử.
-30. **Không đối chiếu với oracle liệt kê lịch mua** trên D nhỏ, dễ bỏ lỗi off-by-one.
+1. **Using D in the decision function**, accidentally solving the offline problem.
+2. **Buying immediately even when D=0**, violating the demand-triggered model.
+3. **Adding rent on the purchase day**, when purchase happens at the start of that day.
+4. **Using floor(B/R) while directly applying the proof meant for ceil**, without checking the threshold.
+5. **Concluding ceil(B/R) is optimal for all R, B**, false when B/R is non-integer in the discrete-day model.
+6. **Forgetting B≤R**, where buying on day 1 is optimal.
+7. **Treating always-rent as c-competitive for a fixed c**, false as D grows arbitrarily.
+8. **Computing OPT using a rent-then-buy schedule with online info**, misunderstanding offline.
+9. **Forgetting the buy-on-day-1 plan in offline**, overestimating OPT.
+10. **Taking the ratio when OPT=0**, hitting 0/0 at D=0.
+11. **Confusing competitive ratio with an additive error of 2 units**, instead of a multiple of OPT.
+12. **Analyzing average ratio on test data and concluding worst-case**, wrong type of guarantee.
+13. **Inferring discrete-day behavior from the continuous randomized strategy by rounding without proof**.
+14. **Failing to distinguish oblivious vs. adaptive adversaries** when stating expectation bounds.
+15. **Thinking randomized always achieves e/(e−1) on every single run**, when that is an expected bound.
+16. **Using `Math.ceil((double)B/R)` for huge `long`**, risking precision loss in `double`.
+17. **Computing `(B+R−1)/R` in huge `long`**, risking addition overflow.
+18. **Computing `D*R` in `long` before converting to `BigInteger`**, where overflow happens before conversion.
+19. **Using a D-day loop just to sum money**, wasting time when D is huge.
+20. **Using a chosen buy day without checking whether that day still has demand**, causing an unnecessary purchase.
+21. **Buying multiple times** by failing to track owned state.
+22. **Paying rent after already buying**, inflating cost erroneously.
+23. **Not validating positive R, B**, leading to division by zero or negative-money models.
+24. **Computing ratios via integer division**, e.g., 9/5 becoming 1 instead of 1.8.
+25. **Applying this strategy when resale value or maintenance fees exist**, even though OPT's formula changed.
+26. **Confusing trip length D with rented days**, since after buying, rented days is only k−1.
+27. **Claiming c<2 for all B, R with a parameter-independent constant c**, even though for large B/R the ratio approaches 2.
+28. **Omitting payment timing**, shifting the ONLINE formula by one rental day.
+29. **Thinking the policy uses randomness because tests use `Random`**, confusing the algorithm with the test generator.
+30. **Not cross-checking against an oracle enumerating purchase schedules** for small D, easily missing off-by-one bugs.
 
-## 28. Bài tập tự luyện
+## 28. Practice Exercises
 
-**Bài 1 — Offline:** với R=2,B=7, tính OPT(D) cho D=0..7. Tại D nào offline chuyển từ thuê sang mua?
+**Exercise 1 — Offline:** with R=2, B=7, compute OPT(D) for D=0..7. At which D does offline switch from renting to buying?
 
-**Bài 2 — Online cơ sở:** với R=2,B=7, tính k=ceil(B/R), lập lịch RENT/BUY/OWN cho D=3,4,8.
+**Exercise 2 — Baseline Online:** with R=2, B=7, compute k=ceil(B/R) and write the RENT/BUY/OWN schedule for D=3,4,8.
 
-**Bài 3 — Ví dụ chuẩn:** với R=1,B=5, tính ONLINE và OPT cho D=4 và D=5; giải thích vì sao tỷ số nhảy từ 1 lên 9/5.
+**Exercise 3 — Standard Example:** with R=1, B=5, compute ONLINE and OPT for D=4 and D=5; explain why the ratio jumps from 1 to 9/5.
 
-**Bài 4 — Chứng minh:** đặt k=ceil(B/R); chứng minh (k−1)R<B≤kR rồi dùng hai trường hợp D<k, D≥k suy ra ONLINE<2OPT khi D>0.
+**Exercise 4 — Proof:** let k=ceil(B/R); prove (k−1)R<B≤kR and use the two cases D<k, D≥k to deduce ONLINE<2OPT when D>0.
 
-**Bài 5 — Ngưỡng rời rạc:** với R=3,B=10, tính W(3) và W(4); vì sao mua ngày 3 tốt hơn về tỷ số tệ nhất dù k cơ sở là 4?
+**Exercise 5 — Discrete Threshold:** with R=3, B=10, compute W(3) and W(4); why is buying on day 3 better in worst-case ratio even though baseline k is 4?
 
-**Bài 6 — B≤R:** đặt R=8,B=5; chứng minh mua ngày 1 tối ưu cho mọi D≥1 và D=0 vẫn không trả phí.
+**Exercise 6 — B≤R:** set R=8, B=5; prove buying on day 1 is optimal for all D≥1 and D=0 still pays nothing.
 
-**Bài 7 — Ngưỡng cố định:** với B>R, suy ra công thức W(t)=[B+(t−1)R]/min(tR,B) của chính sách mua ngày t và chứng minh tối ưu trong họ threshold chỉ cần xét floor hoặc ceil của B/R.
+**Exercise 7 — Fixed Threshold:** with B>R, derive W(t)=[B+(t−1)R]/min(tR,B) for the policy buying on day t and prove the optimum in the threshold family only needs checking floor or ceil of B/R.
 
-**Bài 8 — Adversary:** mô tả horizon làm chính sách thuê mãi và mua ngay tệ; so với chính sách cân bằng chi phí.
+**Exercise 8 — Adversary:** describe horizons making always-rent and buy-immediately perform badly; compare with the cost-balancing policy.
 
-**Bài 9 — Competitive vs approximation:** phát biểu vì sao ski rental không thể giải bằng việc đưa toàn bộ D vào quyết định online.
+**Exercise 9 — Competitive vs. Approximation:** explain why ski rental cannot be solved by passing full D into the online decision.
 
-**Bài 10 — Kiểm thử:** viết brute-force offline liệt kê ngày mua 1..D và phương án không mua, so với min(DR,B).
+**Exercise 10 — Testing:** write a brute-force offline enumerating buy days 1..D plus the never-buy plan, and compare with min(DR,B).
 
-**Bài 11 — Mô phỏng:** chạy actionForDay từng ngày và so tổng với công thức ONLINE(D) cho D≤50 và nhiều R,B.
+**Exercise 11 — Simulation:** run `actionForDay` day by day and compare the total with `ONLINE(D)` for D≤50 and multiple R, B.
 
-**Bài 12 — Overflow:** với R=1,B=D=Long.MAX_VALUE, tính ONLINE=2B−1 bằng BigInteger và kiểm tra bất đẳng thức với OPT.
+**Exercise 12 — Overflow:** with R=1, B=D=Long.MAX_VALUE, compute ONLINE=2B−1 with `BigInteger` and check the inequality against OPT.
 
-**Bài 13 — Randomized liên tục:** thay mật độ vào công thức kỳ vọng và kiểm chứng e/(e−1), giải thích vai trò của đối thủ oblivious.
+**Exercise 13 — Continuous Randomized:** substitute the density into the expectation formula to verify e/(e−1), and explain the role of the oblivious adversary.
 
-**Bài 14 — Discount:** giả sử giá mua B giảm ở ngày 10. Xác định bước nào của chứng minh k=ceil(B/R) không còn áp dụng nguyên dạng.
+**Exercise 14 — Discount:** suppose purchase price B drops on day 10. Identify which step of the k=ceil(B/R) proof no longer holds verbatim.
 
-**Bài 15 — Chi phí thuê thay đổi:** nếu R_t khác nhau theo ngày, đề xuất một quy tắc dựa trên tổng chi phí thuê đã trả và chỉ ra những yếu tố cần chứng minh lại.
+**Exercise 15 — Varying Rental Cost:** if R_t varies by day, propose a rule based on cumulative rent paid and point out what must be re-proved.
 
-**Bài 16 — Thực tế:** chọn một dịch vụ thuê hay mua và liệt kê giả thiết của ski rental không còn đúng (bảo trì, lãi suất, bán lại, nhu cầu không theo ngày). Đừng áp cận 2 nếu chưa điều chỉnh mô hình.
+**Exercise 16 — Real World:** pick a rent-or-buy service and list which ski-rental assumptions fail (maintenance, interest, resale, non-daily demand). Do not apply the bound of 2 without adjusting the model.
 
-## 29. Checklist triển khai và tổng kết
+## 29. Implementation Checklist and Summary
 
-Một lời giải ski rental trực tuyến cần đáp ứng:
+An online ski rental solution should satisfy:
 
-- Giá **R,B>0**, D≥0 và D không biết khi ra quyết định.
-- Quy ước **BUY ở đầu ngày mua**, nên không thuê trong chính ngày ấy.
-- Policy chỉ dùng `currentDay` cùng R,B, **không dùng D**.
-- Dùng k=ceil(B/R), tính bằng **chia nguyên và phần dư** tránh overflow.
-- Nếu D<k, chỉ thuê D ngày và trùng OPT.
-- Nếu D≥k, thuê k−1 ngày rồi mua; OPT=B.
-- Suy ra với D≥1, **OPT≤ONLINE<2OPT**.
-- Với D=0, cả hai bằng 0 và tỷ số không xác định.
-- Khi B/R không nguyên, có thể **so ngưỡng floor và ceil** nếu tối ưu worst-case ratio trong họ threshold, không khẳng định ceil luôn tối ưu.
-- Randomized continuous ratio e/(e−1) là phần mở rộng có **giả thiết mô hình riêng**.
-- Khi chi phí lớn, dùng BigInteger cho tổng tiền và kiểm tra cận bằng phép so số nguyên.
-- Kiểm thử có oracle độc lập thử **mọi ngày mua** cho horizon nhỏ, bên cạnh mô phỏng online từng ngày.
+- Prices **R,B>0**, D≥0, and D unknown at decision time.
+- Convention **BUY at the start of the buy day**, so no rent is paid on that day itself.
+- Policy uses only `currentDay` along with R, B, **never D**.
+- Uses k=ceil(B/R), computed via **integer division and remainder** to avoid overflow.
+- If D<k, rents only D days and matches OPT.
+- If D≥k, rents k−1 days then buys; OPT=B.
+- Hence for D≥1, **OPT≤ONLINE<2OPT**.
+- For D=0, both equal 0 and the ratio is undefined.
+- When B/R is non-integer, **compare floor and ceil thresholds** if optimizing worst-case ratio in the threshold family; do not claim ceil is always optimal.
+- Continuous randomized ratio e/(e−1) is an extension with **separate model assumptions**.
+- When costs are large, use `BigInteger` for totals and verify bounds via integer comparison.
+- Testing includes an independent oracle trying **all buy days** for small horizons alongside day-by-day online simulation.
 
-**Kết luận:** Ski rental dạy cách ra quyết định **mà không biết tương lai** và cách đánh giá bằng **competitive ratio**, thay vì so nghiệm trên một đầu vào đã biết đầy đủ. Chính sách thuê trước tới sát mức giá mua rồi mua nếu vẫn cần sử dụng có bảo đảm mạnh, rất dễ triển khai và chứng minh bằng hai trường hợp D<k và D≥k. Điểm quan trọng nhất không phải nhớ một công thức rời rạc cụ thể, mà là **giữ đúng thông tin online, thời điểm trả tiền và cận so với OPT offline**. Những kiến thức này là nền tảng cho các thuật toán trực tuyến về mua tài nguyên, cấp phát năng lực và quản lý quyết định dưới tương lai chưa biết.
+**Conclusion:** Ski rental teaches how to make decisions **without knowing the future** and how to evaluate them using **competitive ratio**, rather than comparing solutions on a fully known input. The policy of renting up to near the purchase price and buying if demand persists offers a strong guarantee, is easy to implement, and is proved via two cases D<k and D≥k. What matters most is not memorizing a specific discrete formula, but **preserving proper online information, payment timing, and bounds relative to offline OPT**. These concepts form the foundation for online algorithms in resource acquisition, capacity provisioning, and decision-making under an unknown future.

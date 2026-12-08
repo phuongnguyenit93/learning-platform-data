@@ -1,113 +1,113 @@
-# Nhất quán tuyến tính và nhất quán tuần tự
+# Linearizability and Sequential Consistency
 
-## 1. Vì sao hệ thống cần mô hình nhất quán?
+## 1. Why Do Systems Need Consistency Models?
 
-Trong hệ thống đồng thời và hệ phân tán, nhiều tiến trình có thể đọc hoặc ghi cùng một dữ liệu. Các thao tác diễn ra xen kẽ, message đi qua mạng có độ trễ khác nhau và bản sao dữ liệu có thể được cập nhật ở những thời điểm khác nhau. Vì vậy, câu hỏi “giá trị hiện tại là gì?” không phải lúc nào cũng có một câu trả lời đơn giản.
+In concurrent and distributed systems, multiple processes can read or write the same data. Operations interleave, messages travel across networks with varying latencies, and data replicas can be updated at different times. Therefore, the question "what is the current value?" does not always have a simple answer.
 
-**Mô hình nhất quán (consistency model)** mô tả những kết quả mà một hệ thống cho phép khi nhiều thao tác đọc và ghi diễn ra đồng thời. Mô hình này là hợp đồng giữa hệ thống lưu trữ và ứng dụng: ứng dụng có thể dựa vào những quan hệ thứ tự nào, và hệ thống được phép trả về kết quả cũ trong những tình huống nào.
+A **consistency model** describes the outcomes a system permits when multiple reads and writes occur concurrently. This model is a contract between the storage system and the application: what ordering guarantees the application can rely on, and under what circumstances the system is allowed to return stale results.
 
-Hai mô hình quan trọng là:
+Two important models are:
 
-- **Nhất quán tuần tự (sequential consistency)**: kết quả tương đương với một thứ tự tuần tự duy nhất của tất cả thao tác, trong đó thứ tự thao tác của từng tiến trình được giữ nguyên.
-- **Nhất quán tuyến tính (linearizability)**: ngoài các yêu cầu trên, thứ tự tuần tự còn phải tôn trọng thứ tự thời gian thực giữa các thao tác không chồng lấn.
+- **Sequential consistency**: results are equivalent to a single sequential order of all operations, in which each process's operation order is preserved.
+- **Linearizability**: in addition to the requirements above, the sequential order must also respect the real-time order between non-overlapping operations.
 
-Linearizability đặt ra yêu cầu mạnh hơn sequential consistency. Khác biệt cốt lõi là linearizability quan tâm đến việc một thao tác đã hoàn tất trước khi thao tác khác bắt đầu hay chưa. Sequential consistency chỉ yêu cầu giữ thứ tự chương trình bên trong từng tiến trình; nó có thể sắp xếp lại các thao tác của những tiến trình khác nhau ngay cả khi chúng không chồng lấn theo thời gian thực.
+Linearizability imposes a stronger requirement than sequential consistency. The core difference is that linearizability cares whether one operation completed before another operation began. Sequential consistency only requires preserving program order within each process; it can reorder operations across different processes even when they do not overlap in real time.
 
-Trong Computer Science System Foundations, chủ đề này kết nối đồng bộ hóa, bộ nhớ dùng chung, replication, giao tiếp mạng và hệ phân tán. Hiểu đúng hai mô hình giúp lựa chọn cách đọc/ghi, thiết kế API và đánh giá đánh đổi giữa tính đúng đắn, độ trễ và khả năng phục vụ khi có sự cố.
+In Computer Science System Foundations, this topic connects synchronization, shared memory, replication, network communication, and distributed systems. Understanding both models accurately helps choose read/write strategies, design APIs, and evaluate trade-offs among correctness, latency, and availability during failures.
 
-## 2. Từ thao tác đơn lẻ đến lịch sử thực thi
+## 2. From Individual Operations to Execution Histories
 
-Để mô tả nhất quán, trước hết cần ghi lại lịch sử các thao tác trên một đối tượng dùng chung, chẳng hạn một thanh ghi có thể đọc và ghi.
+To specify consistency, we first record the history of operations on a shared object, such as a readable and writable register.
 
-Một thao tác thường có hai sự kiện:
+An operation typically has two events:
 
-- **Invocation**: tiến trình gọi thao tác.
-- **Response**: thao tác trả kết quả hoặc hoàn tất.
+- **Invocation**: the process invokes the operation.
+- **Response**: the operation returns a result or completes.
 
-Ví dụ, `read(x)` có invocation khi client gửi yêu cầu đọc và response khi client nhận giá trị. `write(x, 5)` có invocation khi bắt đầu ghi và response khi hệ thống xác nhận thao tác ghi hoàn tất.
+For example, `read(x)` has an invocation when the client sends the read request and a response when the client receives the value. `write(x, 5)` has an invocation when the write starts and a response when the system acknowledges that the write completed.
 
-Một **history** (lịch sử) là chuỗi các invocation và response của nhiều tiến trình, có thể xen kẽ nhau. Lịch sử thể hiện thao tác nào chồng lấn, thao tác nào hoàn tất trước khi thao tác khác bắt đầu, và mỗi thao tác trả kết quả gì.
+A **history** is a sequence of invocations and responses across multiple processes, potentially interleaved. The history shows which operations overlap, which finish before others begin, and what result each operation returns.
 
-### 2.1. Thứ tự thời gian thực
+### 2.1. Real-Time Order
 
-Ta nói thao tác A xảy ra trước thao tác B theo thời gian thực nếu response của A xuất hiện trước invocation của B. Có thể viết:
+We say operation A precedes operation B in real-time order if A's response appears before B's invocation. We can write:
 
 ~~~text
 response(A) < invocation(B)
 ~~~
 
-Điều đó có nghĩa A đã hoàn tất trước khi B bắt đầu. Hai thao tác như vậy **không chồng lấn** (non-overlapping).
+This means A completed before B began. Such two operations are **non-overlapping**.
 
-Nếu invocation của B xảy ra trước response của A, hai thao tác có thể chồng lấn. Khi đó, chỉ nhìn thời điểm bắt đầu hoặc kết thúc không đủ để kết luận thao tác nào phải đứng trước trong một thứ tự tuần tự hợp lệ.
+If B's invocation occurs before A's response, the two operations may overlap. In that case, merely looking at start or end instants is insufficient to conclude which operation must come first in a valid sequential order.
 
 ~~~mermaid
 sequenceDiagram
-    participant P1 as Tiến trình P1
-    participant P2 as Tiến trình P2
+    participant P1 as Process P1
+    participant P2 as Process P2
     P1->>P1: Invocation A
     P1->>P1: Response A
     P2->>P2: Invocation B
     P2->>P2: Response B
-    Note over P1,P2: A hoàn tất trước khi B bắt đầu
+    Note over P1,P2: A completes before B starts
 ~~~
 
-Trong ví dụ này, mọi thứ tự tuần tự tôn trọng thời gian thực phải đặt A trước B.
+In this example, every sequential order respecting real time must place A before B.
 
-### 2.2. Thứ tự chương trình
+### 2.2. Program Order
 
-Mỗi tiến trình có thứ tự thao tác riêng. Nếu P1 gọi A rồi mới gọi B, một mô hình nhất quán phải giữ A trước B trong thứ tự quan sát của P1.
+Each process has its own order of operations. If P1 invokes A and then invokes B, a consistency model must preserve A before B in P1's observed order.
 
 ~~~text
 P1: write(x, 1) -> read(x)
 P2: read(x) -> write(y, 1)
 ~~~
 
-Sequential consistency bảo toàn thứ tự thao tác bên trong mỗi tiến trình, nhưng không nhất thiết giữ thứ tự thời gian giữa hai tiến trình khác nhau.
+Sequential consistency preserves operation order within each process, but does not necessarily preserve time order between two different processes.
 
-### 2.3. Đặc tả tuần tự
+### 2.3. Sequential Specification
 
-Một đối tượng thường có **sequential specification** (đặc tả tuần tự) mô tả hành vi khi các thao tác được thực hiện lần lượt, không chồng lấn. Ví dụ với thanh ghi ban đầu bằng 0:
+An object typically has a **sequential specification** describing its behavior when operations execute one after another without overlapping. For example, for a register initially at 0:
 
-| Thao tác | Hành vi theo đặc tả |
+| Operation | Behavior per specification |
 |---|---|
-| `write(x, v)` | Đặt giá trị của x thành v |
-| `read(x)` | Trả về giá trị hiện tại của x |
+| `write(x, v)` | Sets the value of x to v |
+| `read(x)` | Returns the current value of x |
 
-Một lịch sử đồng thời hợp lệ phải có thể giải thích bằng một thứ tự tuần tự mà từng thao tác vẫn tuân thủ đặc tả này. Hai mô hình đang xét khác nhau ở các ràng buộc đặt lên thứ tự tuần tự đó.
+A valid concurrent history must be explainable by a sequential order in which each operation obeys this specification. The two models under study differ in the constraints placed on that sequential order.
 
-## 3. Nhất quán tuần tự (sequential consistency)
+## 3. Sequential Consistency
 
-Sequential consistency yêu cầu kết quả của một chương trình đồng thời tương đương với việc tất cả thao tác được thực hiện theo một thứ tự tuần tự duy nhất, đồng thời thứ tự thao tác của từng tiến trình được giữ nguyên.
+Sequential consistency requires that the result of a concurrent execution be equivalent to executing all operations in some single sequential order, while keeping each individual process's operation order intact.
 
-Có hai điều kiện chính:
+There are two main conditions:
 
-1. Có thể sắp xếp tất cả thao tác thành một thứ tự toàn phần (total order).
-2. Thứ tự đó bảo toàn thứ tự chương trình của từng tiến trình và phù hợp với đặc tả tuần tự của đối tượng.
+1. All operations can be arranged into a total order.
+2. That order preserves each process's program order and conforms to the object's sequential specification.
 
-Sequential consistency **không yêu cầu** thứ tự toàn phần phải giữ thứ tự thời gian thực giữa các tiến trình khác nhau. Một thao tác đọc có thể được đặt trước một thao tác ghi trong thứ tự tuần tự, dù trên đồng hồ thực thao tác ghi đã hoàn tất trước khi thao tác đọc bắt đầu.
+Sequential consistency **does not require** the total order to preserve real-time order across different processes. A read operation can be placed before a write operation in the sequential order, even if on a real clock the write completed before the read began.
 
-### 3.1. Ví dụ một thanh ghi
+### 3.1. Single-Register Example
 
-Ban đầu `x = 0`.
+Initially `x = 0`.
 
 ~~~text
-P1: write(x, 1)   // hoàn tất
-P2: read(x)       // bắt đầu sau đó, trả về 0
+P1: write(x, 1)   // completes
+P2: read(x)       // begins afterward, returns 0
 ~~~
 
-Kết quả đọc 0 có thể thỏa sequential consistency nếu thứ tự tuần tự được chọn là:
+Returning 0 can satisfy sequential consistency if the chosen sequential order is:
 
 ~~~text
 read_P2(x) -> write_P1(x, 1)
 ~~~
 
-Thứ tự chương trình của mỗi tiến trình vẫn được giữ vì mỗi tiến trình chỉ có một thao tác. Sequential consistency không đặt ràng buộc rằng thao tác ghi của P1 phải đứng trước thao tác đọc của P2 chỉ vì nó hoàn tất trước trên thời gian thực.
+Each process's program order is preserved because each process has only one operation. Sequential consistency imposes no constraint that P1's write must precede P2's read simply because it finished earlier in real time.
 
-Đây là điểm nhiều người thấy bất ngờ: sequential consistency không đồng nghĩa với “mọi client luôn thấy dữ liệu mới nhất đã được ghi trước khi họ bắt đầu đọc”.
+This surprises many people: sequential consistency does not mean "every client always sees the latest data written before they started reading."
 
-### 3.2. Ví dụ hai biến: kết quả không thể giải thích bằng một thứ tự tuần tự
+### 3.2. Two-Variable Example: Results Unexplainable by Any Sequential Order
 
-Ban đầu `x = 0`, `y = 0`. Hai tiến trình chạy:
+Initially `x = 0`, `y = 0`. Two processes execute:
 
 ~~~text
 P1: write(x, 1)
@@ -117,14 +117,14 @@ P2: read(y) -> 1
     read(x) -> 0
 ~~~
 
-Không có thứ tự tuần tự nào vừa giữ thứ tự chương trình của P1 và P2 vừa tạo ra hai kết quả đọc trên:
+No sequential order can both preserve P1's and P2's program orders and produce the two read results above:
 
-- P1 yêu cầu `write(x, 1)` đứng trước `write(y, 1)`.
-- P2 đọc `y = 1`, nên `write(y, 1)` phải đứng trước lần đọc y.
-- P2 đọc `x = 0`, nên lần đọc x phải đứng trước `write(x, 1)` nếu không có lần ghi khác.
-- P2 yêu cầu lần đọc y đứng trước lần đọc x.
+- P1 requires `write(x, 1)` before `write(y, 1)`.
+- P2 reads `y = 1`, so `write(y, 1)` must precede the read of y.
+- P2 reads `x = 0`, so the read of x must precede `write(x, 1)` assuming no other writes.
+- P2 requires the read of y before the read of x.
 
-Ghép các ràng buộc:
+Combining the constraints:
 
 ~~~text
 write(x, 1)
@@ -134,168 +134,168 @@ write(x, 1)
     < write(x, 1)
 ~~~
 
-Ta có một chu trình thứ tự, nên không thể tạo ra thứ tự toàn phần hợp lệ. Lịch sử này vi phạm sequential consistency.
+We get an ordering cycle, so no valid total order exists. This history violates sequential consistency.
 
-Ví dụ cho thấy sequential consistency vẫn ngăn những kết quả mâu thuẫn với thứ tự chương trình, dù nó cho phép một số lần đọc cũ giữa các tiến trình.
+This example shows that sequential consistency still prevents outcomes that contradict program order, even though it allows certain stale reads across processes.
 
-## 4. Nhất quán tuyến tính (linearizability)
+## 4. Linearizability
 
-Linearizability yêu cầu mỗi thao tác có thể được xem như có hiệu lực tại một thời điểm tức thời nằm giữa invocation và response của chính thao tác đó. Thời điểm trừu tượng này gọi là **linearization point**.
+Linearizability requires that each operation appear to take effect at an instantaneous point between its own invocation and response. This abstract point is called a **linearization point**.
 
-Các thao tác có thể chồng lấn trong thực tế, nhưng hệ thống phải giải thích kết quả như thể chúng xảy ra theo một thứ tự tuần tự duy nhất. Thứ tự đó phải:
+Operations can overlap in reality, yet the system must explain results as if they occurred in a single sequential order. That order must:
 
-- Tuân thủ đặc tả tuần tự của đối tượng.
-- Bảo toàn thứ tự chương trình của từng tiến trình.
-- Bảo toàn thứ tự thời gian thực: nếu A hoàn tất trước khi B bắt đầu thì A phải đứng trước B.
+- Conform to the object's sequential specification.
+- Preserve each process's program order.
+- Preserve real-time order: if A completes before B begins, A must precede B.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
-    participant S as Đối tượng dùng chung
+    participant S as Shared Object
     C->>S: Invocation write(x, 7)
     Note over S: Linearization point
     S-->>C: Response OK
-    Note over C,S: Hiệu lực được xem như xảy ra tại một điểm giữa invocation và response
+    Note over C,S: Effect is treated as occurring at a point between invocation and response
 ~~~
 
-Linearization point là khái niệm trừu tượng. Nó không nhất thiết là một lệnh máy cụ thể hoặc một timestamp được ghi lại; nó chỉ cần tồn tại trong khoảng thời gian thao tác đang diễn ra và giúp chứng minh tính đúng đắn.
+A linearization point is an abstract concept. It does not have to be a specific machine instruction or a recorded timestamp; it merely needs to exist within the interval while the operation is active and help prove correctness.
 
-### 4.1. Ví dụ đọc sau ghi
+### 4.1. Read-After-Write Example
 
-Ban đầu `x = 0`.
+Initially `x = 0`.
 
 ~~~text
-P1: write(x, 1) -> hoàn tất
-P2: read(x)     -> bắt đầu sau khi P1 hoàn tất
+P1: write(x, 1) -> completes
+P2: read(x)     -> starts after P1 completes
 ~~~
 
-Vì lần ghi đã hoàn tất trước khi lần đọc bắt đầu, linearizability buộc lần ghi phải đứng trước lần đọc trong thứ tự tuyến tính. Do đó `read(x)` phải trả về 1, giả sử không có lần ghi nào khác xen vào.
+Because the write completed before the read began, linearizability forces the write to precede the read in the linear order. Thus `read(x)` must return 1, assuming no other writes intervene.
 
-Kết quả trả về 0 vi phạm linearizability, ngay cả khi nó có thể được giải thích theo sequential consistency.
+Returning 0 violates linearizability, even though it could be explained under sequential consistency.
 
-### 4.2. Hai thao tác chồng lấn
+### 4.2. Two Overlapping Operations
 
-Ban đầu `x = 0`:
+Initially `x = 0`:
 
 ~~~text
 P1: invoke write(x, 1) ---------------- response
 P2:       invoke write(x, 2) -- response
 ~~~
 
-Hai lần ghi chồng lấn vì P2 bắt đầu trước khi P1 hoàn tất. Linearizability có thể chọn một trong hai thứ tự nếu mỗi thứ tự phù hợp với thời điểm invocation/response và đặc tả:
+The two writes overlap because P2 starts before P1 finishes. Linearizability can choose either order as long as each order fits the invocation/response intervals and specification:
 
-- P1 trước P2: giá trị cuối là 2.
-- P2 trước P1: giá trị cuối là 1.
+- P1 before P2: final value is 2.
+- P2 before P1: final value is 1.
 
-Một lần đọc bắt đầu sau khi cả hai lần ghi hoàn tất phải thấy giá trị của thao tác được xếp sau trong thứ tự tuyến tính. Hệ thống không được tùy tiện chọn kết quả không thể giải thích bằng một trong hai thứ tự hợp lệ.
+A read starting after both writes complete must observe the value of whichever operation is placed later in the linear order. The system cannot arbitrarily pick an outcome unexplainable by either valid order.
 
-### 4.3. Linearization point trong các cấu trúc dữ liệu
+### 4.3. Linearization Points in Data Structures
 
-Một số ví dụ trực quan:
+Some intuitive examples:
 
-| Cấu trúc hoặc thao tác | Linearization point có thể nằm ở đâu |
+| Structure or operation | Where the linearization point might lie |
 |---|---|
-| Thanh ghi nguyên tử | Thời điểm thao tác atomic load/store có hiệu lực |
-| Compare-and-swap (CAS) | Thời điểm phép CAS thành công hoặc thất bại được quyết định nguyên tử |
-| Bộ đếm nguyên tử | Thời điểm phép fetch-add cập nhật giá trị |
-| Hàng đợi đồng thời | Điểm một phần tử được thêm vào hoặc lấy ra theo thuật toán |
-| Khóa mutex | Điểm luồng nhận quyền sở hữu khóa hoặc nhả khóa theo hợp đồng |
+| Atomic register | The instant the atomic load/store takes effect |
+| Compare-and-swap (CAS) | The instant the CAS success or failure is atomically decided |
+| Atomic counter | The instant fetch-add updates the value |
+| Concurrent queue | The point an item is enqueued or dequeued per the algorithm |
+| Mutex lock | The point a thread acquires ownership or releases the lock per its contract |
 
-Với cấu trúc dữ liệu lock-free, linearization point đôi khi là một phép CAS trên con trỏ hoặc trạng thái nội bộ. Việc tìm ra điểm này giúp chứng minh các thao tác đồng thời tương đương một lịch sử tuần tự.
+In lock-free data structures, the linearization point is sometimes a CAS on an internal pointer or state. Finding this point helps prove concurrent operations are equivalent to a sequential history.
 
-## 5. So sánh trực tiếp hai mô hình
+## 5. Direct Comparison of the Two Models
 
-| Thuộc tính | Sequential consistency | Linearizability |
+| Property | Sequential consistency | Linearizability |
 |---|---|---|
-| Có một thứ tự toàn phần của thao tác | Có | Có |
-| Giữ thứ tự chương trình trong từng tiến trình | Có | Có |
-| Phù hợp đặc tả tuần tự của đối tượng | Có | Có |
-| Giữ thứ tự thời gian thực giữa các thao tác không chồng lấn | Không bắt buộc | Bắt buộc |
-| Có thể trả về giá trị cũ sau khi một ghi đã hoàn tất trước khi đọc bắt đầu | Có thể | Không, nếu không có ghi mới hơn trong thứ tự hợp lệ |
-| Ràng buộc mạnh hơn | Yếu hơn | Mạnh hơn |
+| Has a total order of operations | Yes | Yes |
+| Preserves program order within each process | Yes | Yes |
+| Matches the object's sequential specification | Yes | Yes |
+| Preserves real-time order across non-overlapping operations | Not required | Required |
+| Can return a stale value after a write completed before the read started | Possible | No, unless a newer write exists in a valid order |
+| Stronger constraint | Weaker | Stronger |
 
-Mối quan hệ:
+Relationship:
 
 ~~~text
 Linearizability  =>  Sequential consistency
 Sequential consistency  -X->  Linearizability
 ~~~
 
-Mọi lịch sử tuyến tính đều thỏa sequential consistency vì nó đã giữ thứ tự chương trình và còn giữ thêm thứ tự thời gian thực. Chiều ngược lại không đúng: ví dụ đọc giá trị cũ ở mục 3.1 có thể tuần tự nhưng không tuyến tính.
+Every linearizable history satisfies sequential consistency because it already preserves program order and additionally preserves real-time order. The converse does not hold: the stale-read example in Section 3.1 can be sequentially consistent without being linearizable.
 
-### 5.1. Thứ tự toàn phần không có nghĩa mọi thao tác thực sự chạy lần lượt
+### 5.1. A Total Order Does Not Mean All Operations Actually Run Sequentially
 
-Cả hai mô hình đều cho phép các thao tác chạy đồng thời và chồng lấn. “Tuần tự” ở đây nói về khả năng giải thích kết quả bằng một thứ tự trừu tượng, không có nghĩa hệ thống phải khóa toàn bộ hoạt động và thực thi từng thao tác một.
+Both models allow operations to execute concurrently and overlap. "Sequential" here refers to explaining outcomes via an abstract order, not forcing the system to lock everything and run one operation at a time.
 
-Một thuật toán đồng thời có thể xử lý nhiều thao tác cùng lúc nhưng vẫn linearizable nếu mỗi thao tác có một linearization point và có thể sắp xếp chúng thành thứ tự hợp lệ. Linearizability là thuộc tính về kết quả quan sát được, không phải yêu cầu triển khai phải chạy tuần tự.
+A concurrent algorithm can process many operations simultaneously and still be linearizable if each operation has a linearization point and they can be arranged into a valid order. Linearizability is a property of observable results, not an implementation requirement to execute serially.
 
-### 5.2. Một bảng kết quả đọc
+### 5.2. A Read Outcome Table
 
-Giả sử một thanh ghi ban đầu bằng 0, chỉ có một lần ghi `write(x, 1)` và một lần đọc `read(x)`:
+Suppose a register starts at 0, with only one write `write(x, 1)` and one read `read(x)`:
 
-| Quan hệ thời gian | Kết quả đọc | Sequential consistency | Linearizability |
+| Timing relationship | Read result | Sequential consistency | Linearizability |
 |---|---:|---|---|
-| Ghi hoàn tất trước khi đọc bắt đầu | 1 | Hợp lệ | Hợp lệ |
-| Ghi hoàn tất trước khi đọc bắt đầu | 0 | Có thể hợp lệ | Không hợp lệ |
-| Ghi và đọc chồng lấn | 0 | Có thể hợp lệ | Có thể hợp lệ |
-| Ghi và đọc chồng lấn | 1 | Có thể hợp lệ | Có thể hợp lệ |
+| Write completes before read starts | 1 | Valid | Valid |
+| Write completes before read starts | 0 | Possibly valid | Invalid |
+| Write and read overlap | 0 | Possibly valid | Possibly valid |
+| Write and read overlap | 1 | Possibly valid | Possibly valid |
 
-Khi thao tác chồng lấn, linearizability có thể đặt linearization point của lần đọc trước hoặc sau lần ghi, miễn là điểm đó nằm trong khoảng invocation-response của từng thao tác và thứ tự cuối cùng hợp lệ.
+When operations overlap, linearizability can place the read's linearization point before or after the write's, provided that point lies inside each operation's invocation–response interval and the resulting order is valid.
 
-## 6. Mô tả hình thức bằng history
+## 6. Formal Description via Histories
 
-Một cách kiểm tra chính xác là xem history có thể được sắp xếp thành một sequential history hợp lệ hay không.
+A precise way to check consistency is to see whether a history can be arranged into a valid sequential history.
 
-Gọi:
+Let:
 
-- `H` là history quan sát được của hệ thống.
-- `S` là một sequential history, trong đó các thao tác không chồng lấn.
-- `po` là thứ tự chương trình của từng tiến trình.
-- `rt` là quan hệ thời gian thực giữa các thao tác không chồng lấn.
+- `H` be the observed history of the system.
+- `S` be a sequential history in which operations do not overlap.
+- `po` be the per-process program order.
+- `rt` be the real-time relation between non-overlapping operations.
 
-Với sequential consistency, cần tìm một thứ tự S:
+For sequential consistency, we must find an ordering S that:
 
-1. Chứa các thao tác hoàn tất trong H.
-2. Bảo toàn thứ tự chương trình `po`.
-3. Tuân thủ sequential specification của đối tượng.
+1. Contains the completed operations in H.
+2. Preserves program order `po`.
+3. Obeys the object's sequential specification.
 
-Với linearizability, S phải thỏa các điều kiện đó và thêm:
+For linearizability, S must satisfy those conditions plus:
 
-4. Bảo toàn thứ tự thời gian thực `rt`.
+4. Preserves real-time order `rt`.
 
-Nói cách khác, linearizability tìm một thứ tự tuần tự nằm trong khoảng thời gian mà các thao tác thực tế có thể xảy ra, còn sequential consistency chỉ cần một thứ tự toàn phần giữ trật tự riêng của từng tiến trình.
+In other words, linearizability seeks a sequential order consistent with the intervals during which operations actually occurred, while sequential consistency only needs a total order preserving each individual process's order.
 
-### 6.1. Thao tác đang chờ khi lịch sử kết thúc
+### 6.1. Pending Operations When a History Ends
 
-Một history có thể kết thúc trong khi một số thao tác đã được gọi nhưng chưa có response. Chẳng hạn client gửi yêu cầu ghi rồi mất kết nối trước khi nhận kết quả. Ta không biết thao tác đã có hiệu lực hay chưa.
+A history may end while some operations have been invoked but have not yet received a response. For example, a client sends a write request and loses connectivity before receiving the outcome. We do not know whether the operation took effect.
 
-Trong định nghĩa hình thức, việc kiểm tra có thể xem xét cách hoàn tất hoặc loại bỏ các thao tác đang chờ, miễn là history sau xử lý vẫn thỏa các ràng buộc của mô hình. Trong hệ thống thực tế, trạng thái không rõ kết quả này rất quan trọng: client không nên tự kết luận thao tác thất bại chỉ vì response bị mất.
+In the formal definition, checking can consider completing or dropping pending operations, provided the resulting history still satisfies the model's constraints. In real systems, this uncertain outcome state is crucial: a client should not assume an operation failed merely because the response was lost.
 
-### 6.2. Kiểm tra bằng ràng buộc thứ tự
+### 6.2. Checking via Ordering Constraints
 
-Với lịch sử nhỏ, có thể tạo đồ thị ràng buộc:
+For small histories, one can construct a constraint graph:
 
-- Cạnh từ A đến B nếu thứ tự chương trình yêu cầu A trước B.
-- Với linearizability, thêm cạnh A đến B nếu response của A xảy ra trước invocation của B.
-- Thêm ràng buộc từ đặc tả tuần tự, ví dụ trong history chỉ có một lần ghi từ giá trị ban đầu 0 sang 1, lần đọc trả 0 phải đứng trước lần ghi đó.
+- Add an edge from A to B if program order requires A before B.
+- For linearizability, add an edge from A to B if A's response precedes B's invocation.
+- Add constraints from the sequential specification—for example, in a history with only one write from initial value 0 to 1, a read returning 0 must precede that write.
 
-Nếu đồ thị có chu trình, không tồn tại thứ tự toàn phần thỏa mọi ràng buộc. Nếu không có chu trình, cần tìm thứ tự topo và kiểm tra lần lượt kết quả của từng thao tác theo đặc tả đối tượng.
+If the graph has a cycle, no total order satisfies all constraints. If acyclic, find a topological order and verify each operation's output step by step against the object specification.
 
-Với history lớn và nhiều thao tác đồng thời, checker thường dùng tìm kiếm/backtracking hoặc thuật toán chuyên biệt; chỉ đếm số lần đọc cũ không đủ để chứng minh hay bác bỏ mọi mô hình.
+For large histories with many concurrent operations, checkers typically use search/backtracking or specialized algorithms; merely counting stale reads is not enough to prove or refute every model.
 
-## 7. Linearizability có tính compositional
+## 7. Linearizability Is Compositional
 
-Một thuộc tính hữu ích của linearizability là tính **compositional** (có thể ghép theo từng đối tượng). Nếu mỗi đối tượng trong hệ thống là linearizable, thì hợp các history của các đối tượng đó cũng có thể được xem xét theo từng đối tượng mà không cần tìm một thứ tự toàn cục mới cho tất cả thao tác độc lập.
+A useful property of linearizability is that it is **compositional** (composable per object). If each individual object in a system is linearizable, the union of histories over those objects can also be checked per object without needing to find a new global order across all independent operations.
 
-Ví dụ, một dịch vụ có hai thanh ghi độc lập `account_name` và `last_login`. Nếu thao tác trên từng thanh ghi đều linearizable, mỗi đối tượng có thể được kiểm tra riêng.
+For example, a service has two independent registers `account_name` and `last_login`. If operations on each register are linearizable, each object can be verified independently.
 
-Tuy nhiên, điều này không tự tạo ra transaction nguyên tử trên nhiều đối tượng. Giả sử thao tác chuyển tiền cần giảm số dư tài khoản A và tăng số dư tài khoản B. Nếu hai cập nhật riêng lẻ đều linearizable, một client khác vẫn có thể quan sát trạng thái trung gian sau khi A đã bị trừ nhưng B chưa được cộng.
+However, this does not automatically create multi-object atomic transactions. Suppose a transfer operation must debit account A and credit account B. Even if both individual updates are linearizable, another client can still observe the intermediate state after A has been debited but before B is credited.
 
-Muốn chuyển tiền là một thao tác nguyên tử, hệ thống cần một giao dịch hoặc primitive bao trùm cả hai tài khoản, chẳng hạn transaction có isolation và commit phù hợp. Linearizability của từng object không thay thế atomic transaction nhiều object.
+To make a transfer an atomic operation, the system needs a transaction or primitive spanning both accounts, such as a transaction with proper isolation and commit semantics. Per-object linearizability does not replace multi-object atomic transactions.
 
-## 8. Triển khai linearizability trong hệ phân tán
+## 8. Implementing Linearizability in Distributed Systems
 
-Một cách triển khai phổ biến là dùng một leader điều phối thứ tự ghi. Client gửi thao tác đến leader; leader đưa thao tác vào log, sao chép đến các replica theo giao thức và chỉ xác nhận khi thao tác đạt điểm commit mà hệ thống cam kết.
+A common implementation uses a leader to coordinate write ordering. Clients send operations to the leader; the leader appends operations to a log, replicates them to followers per the protocol, and acknowledges only after the operation reaches the system's commit point.
 
 ~~~mermaid
 sequenceDiagram
@@ -308,41 +308,41 @@ sequenceDiagram
     L->>F2: Replicate log entry
     F1-->>L: Acknowledge
     F2-->>L: Acknowledge
-    Note over L,F2: Entry đạt điều kiện commit
+    Note over L,F2: Entry reaches commit condition
     L-->>C: Success
 ~~~
 
-Nếu hệ thống dùng consensus như Raft hoặc Paxos, các replica có thể thống nhất thứ tự log và điểm commit. Để bảo đảm linearizability cho thao tác ghi, client phải nhận success sau khi ghi đã commit theo quy tắc an toàn của giao thức.
+If the system uses consensus such as Raft or Paxos, replicas can agree on log order and commit points. To guarantee linearizability for writes, clients must receive success only after the write has committed under the protocol's safety rules.
 
-### 8.1. Vì sao đọc từ leader vẫn cần quy tắc?
+### 8.1. Why Do Leader Reads Still Need Rules?
 
-Một leader vừa được bầu có thể chưa biết hết các thao tác đã commit trong term trước hoặc chưa biết mình còn là leader hợp lệ. Nếu nó trả kết quả đọc từ trạng thái cục bộ quá sớm, kết quả có thể cũ so với một thao tác đã hoàn tất trước đó.
+A newly elected leader might not yet know all entries committed in an earlier term or might not know whether it is still a valid leader. If it serves reads from local state too early, the result can be stale relative to an earlier completed operation.
 
-Các hệ thống consensus thường có cơ chế đọc tuyến tính như:
+Consensus systems typically provide linearizable read mechanisms such as:
 
-- **Read index / quorum read barrier**: leader xác nhận quyền điều phối hiện tại với quorum và chỉ đọc sau khi trạng thái đã bắt kịp commit index cần thiết.
-- **Lease-based read**: leader phục vụ đọc trong thời hạn lease khi các giả định về đồng hồ, gia hạn và quyền lãnh đạo được bảo đảm.
-- **Read qua log**: đưa thao tác đọc vào thứ tự log khi cần cách đơn giản hơn về mặt chứng minh, đổi lại có thêm chi phí.
+- **Read index / quorum read barrier**: the leader confirms current leadership with a quorum and serves the read only after its state catches up to the required commit index.
+- **Lease-based read**: the leader serves reads during a lease window when clock assumptions, renewal, and leadership guarantees hold.
+- **Reads through the log**: routing read operations through log order when a simpler proof is preferred, at extra cost.
 
-Chỉ gửi request đến node đang được gắn nhãn leader không tự động bảo đảm linearizable read. Cần biết giao thức xử lý chuyển leader, commit index, read barrier và clock assumption như thế nào.
+Merely sending requests to a node labeled "leader" does not automatically guarantee linearizable reads. You must know how the protocol handles leader transitions, commit index advancement, read barriers, and clock assumptions.
 
-### 8.2. Sequential consistency và đọc từ replica gần
+### 8.2. Sequential Consistency and Reading from Nearby Replicas
 
-Sequential consistency có thể cho phép hệ thống phục vụ đọc từ replica khác leader nếu replica và giao thức phối hợp bảo đảm một thứ tự toàn phần nhất quán với thứ tự chương trình của từng client. Tuy nhiên, không phải cứ đọc local là có sequential consistency.
+Sequential consistency can allow a system to serve reads from a non-leader replica if the replica and protocol coordinate to maintain a total order consistent with each client's program order. However, simply reading locally does not automatically yield sequential consistency.
 
-Ví dụ, một client ghi xong rồi đọc lại từ replica chưa nhận bản ghi có thể thấy giá trị cũ. Nếu thứ tự chương trình của cùng client yêu cầu write trước read, kết quả đó vi phạm sequential consistency. Hệ thống cần session ordering, đồng bộ replica hoặc cơ chế tương đương để giữ thứ tự này.
+For example, a client writes and then reads from a replica that has not yet received the write, seeing stale data. If the same client's program order requires write before read, that outcome violates sequential consistency. The system needs session ordering, replica synchronization, or an equivalent mechanism to preserve that order.
 
-## 9. Sequential consistency trong hệ thống đa bộ xử lý
+## 9. Sequential Consistency in Multiprocessor Systems
 
-Sequential consistency không chỉ xuất hiện trong cơ sở dữ liệu phân tán. Nó còn là mô hình bộ nhớ trong kiến trúc máy tính.
+Sequential consistency does not appear only in distributed databases. It is also a memory model in computer architecture.
 
-Trong chương trình đa luồng, nhiều lõi CPU có thể đọc và ghi các vị trí bộ nhớ chung. Bộ xử lý và compiler tối ưu bằng cách sắp xếp lại hoặc giữ thao tác trong store buffer. Vì vậy, thứ tự thao tác mà một lõi quan sát không nhất thiết giống thứ tự mà lõi khác quan sát.
+In multithreaded programs, multiple CPU cores can read and write shared memory locations. Processors and compilers optimize by reordering operations or buffering them in store buffers. Consequently, the operation order observed by one core is not necessarily identical to that observed by another.
 
-Mô hình bộ nhớ sequentially consistent yêu cầu kết quả có thể được giải thích bằng một thứ tự toàn phần duy nhất của các thao tác bộ nhớ, bảo toàn thứ tự chương trình của từng luồng.
+A sequentially consistent memory model requires that execution results be explainable by a single total order of memory operations preserving each thread's program order.
 
-### 9.1. Ví dụ store buffering
+### 9.1. Store Buffering Example
 
-Ban đầu x và y đều bằng 0:
+Initially both x and y equal 0:
 
 ~~~text
 Thread 1:                 Thread 2:
@@ -350,13 +350,13 @@ write(x, 1)               write(y, 1)
 r1 = read(y)              r2 = read(x)
 ~~~
 
-Nếu cả hai thread đều đọc được 0, ta có:
+If both threads read 0, we have:
 
-- Thread 1 ghi x trước khi đọc y.
-- Thread 2 ghi y trước khi đọc x.
-- Hai lần đọc đều thấy giá trị ban đầu, nên trong một thứ tự tuần tự, mỗi lần đọc phải đứng trước lần ghi tương ứng.
+- Thread 1 writes x before reading y.
+- Thread 2 writes y before reading x.
+- Both reads see the initial value, so in any sequential order, each read must precede the corresponding write.
 
-Các ràng buộc tạo thành chu trình:
+The constraints form a cycle:
 
 ~~~text
 write(x, 1) < read(y, 0)
@@ -365,106 +365,106 @@ write(x, 1) < read(y, 0)
             < write(x, 1)
 ~~~
 
-Do đó kết quả cả hai đọc 0 không phù hợp với sequential consistency. Một số kiến trúc hoặc mô hình bộ nhớ yếu có thể cho phép kết quả này nếu không có fence hoặc thao tác atomic với memory ordering đủ mạnh.
+Therefore, both threads reading 0 is incompatible with sequential consistency. Some architectures or weak memory models allow this outcome unless a fence or atomic operations with sufficiently strong memory ordering are used.
 
-### 9.2. Memory fence và atomic operation
+### 9.2. Memory Fences and Atomic Operations
 
-**Memory fence** (hàng rào bộ nhớ) hạn chế việc sắp xếp lại thao tác bộ nhớ qua một ranh giới theo quy tắc của kiến trúc hoặc ngôn ngữ. Atomic operation với thứ tự `sequentially consistent` có thể cung cấp một thứ tự tổng thể nhất quán cho các thao tác atomic thuộc phạm vi được quy định.
+A **memory fence** restricts reordering of memory operations across a boundary according to architecture or language rules. Atomic operations with `sequentially consistent` ordering can provide a consistent global order for atomic operations within the specified scope.
 
-Không nên cho rằng mọi biến thường trong chương trình đa luồng tự động có sequential consistency. Ngôn ngữ lập trình có memory model riêng; cần dùng mutex, atomic và memory ordering đúng cách để tránh data race và hành vi không xác định.
+Do not assume ordinary variables in multithreaded programs automatically have sequential consistency. Programming languages define their own memory models; use mutexes, atomics, and memory orderings properly to avoid data races and undefined behavior.
 
-### 9.3. Phân biệt mô hình bộ nhớ và mô hình dịch vụ phân tán
+### 9.3. Distinguishing Memory Models from Distributed Service Models
 
-Ý tưởng thứ tự tuần tự tương tự nhau, nhưng phạm vi khác:
+The sequential-ordering idea is similar, but the scope differs:
 
-- Trong mô hình bộ nhớ, thao tác thường là load/store/atomic trên vị trí bộ nhớ.
-- Trong hệ phân tán, thao tác có thể là đọc/ghi object qua mạng, RPC hoặc database.
-- Trong cả hai, sequential consistency giữ thứ tự chương trình nhưng không nhất thiết giữ thứ tự thời gian thực giữa các tiến trình/luồng khác nhau.
+- In memory models, operations are typically loads/stores/atomics on memory locations.
+- In distributed systems, operations can be object reads/writes over a network, RPCs, or database calls.
+- In both, sequential consistency preserves program order without necessarily preserving real-time order across different processes/threads.
 
-## 10. Linearizability, serializability và strict serializability
+## 10. Linearizability, Serializability, and Strict Serializability
 
-Các khái niệm này đều dùng thứ tự tuần tự để mô tả tính đúng đắn, nhưng chúng áp dụng cho những đơn vị khác nhau.
+These concepts all use sequential ordering to define correctness, yet they apply to different units.
 
-| Khái niệm | Đơn vị được sắp xếp | Ràng buộc chính |
+| Concept | Unit ordered | Key constraint |
 |---|---|---|
-| Sequential consistency | Các thao tác của nhiều tiến trình | Một thứ tự toàn phần giữ thứ tự chương trình |
-| Linearizability | Các thao tác trên đối tượng đồng thời | Một thứ tự tuần tự giữ thứ tự thời gian thực |
-| Serializability | Các transaction cơ sở dữ liệu | Kết quả tương đương một lịch chạy tuần tự của transaction |
-| Strict serializability | Các transaction cơ sở dữ liệu | Serializability cộng với thứ tự thời gian thực giữa transaction không chồng lấn |
+| Sequential consistency | Operations of multiple processes | A total order preserving program order |
+| Linearizability | Operations on concurrent objects | A sequential order preserving real-time order |
+| Serializability | Database transactions | Results equivalent to some serial schedule of transactions |
+| Strict serializability | Database transactions | Serializability plus real-time order between non-overlapping transactions |
 
-**Serializability** không tự bảo đảm transaction hoàn tất trước phải đứng trước transaction bắt đầu sau. Strict serializability thêm ràng buộc thời gian thực đó.
+**Serializability** does not by itself guarantee that a transaction finishing earlier must precede a transaction starting later. Strict serializability adds that real-time constraint.
 
-Linearizability thường được trình bày cho các thao tác trên một đối tượng như thanh ghi, hàng đợi hoặc bộ đếm. Strict serializability thường được dùng cho transaction có thể đọc/ghi nhiều bản ghi. Hai khái niệm gần nhau về yêu cầu thời gian thực, nhưng cần xác định rõ đơn vị nguyên tử và phạm vi transaction trước khi so sánh.
+Linearizability is typically formulated for operations on a single object such as a register, queue, or counter. Strict serializability is typically used for transactions that may read/write multiple records. The two are closely related in their real-time requirement, though atomic units and transaction boundaries must be clearly specified before comparing.
 
-Một database có transaction serializable có thể vẫn cho phép một client đọc từ replica cũ sau khi transaction trước đã được xác nhận. Nếu yêu cầu ứng dụng cần đọc phản ánh mọi thao tác đã hoàn tất trước khi đọc bắt đầu, cần mức bảo đảm thời gian thực phù hợp, chẳng hạn strict serializability hoặc API linearizable.
+A database with serializable transactions may still allow a client to read from a stale replica after a prior transaction was acknowledged. If application requirements demand that reads reflect all operations completed before the read began, an appropriate real-time guarantee is needed, such as strict serializability or a linearizable API.
 
-## 11. So sánh với eventual consistency và causal consistency
+## 11. Comparison with Eventual Consistency and Causal Consistency
 
-Sequential consistency và linearizability là hai mô hình tương đối mạnh. Các hệ thống phân tán cũng có thể cung cấp những mô hình yếu hơn để giảm phối hợp giữa replica.
+Sequential consistency and linearizability are relatively strong models. Distributed systems may also offer weaker models to reduce coordination across replicas.
 
-### 11.1. Eventual consistency
+### 11.1. Eventual Consistency
 
-**Eventual consistency** thường cam kết rằng nếu không còn cập nhật mới và quá trình đồng bộ tiếp tục, các replica cuối cùng sẽ hội tụ về cùng một giá trị. Mô hình này không nhất thiết quy định mọi lần đọc phải thấy cùng một thứ tự cập nhật trong lúc hệ thống đang hội tụ.
+**Eventual consistency** generally promises that if no new updates arrive and synchronization continues, replicas will eventually converge to the same value. This model does not necessarily specify that all reads observe updates in the same order while converging.
 
-Ví dụ, một người dùng đổi ảnh đại diện. Trong một khoảng thời gian, một máy chủ trả ảnh mới còn máy chủ khác vẫn trả ảnh cũ. Sau khi replication hoàn tất, các máy chủ sẽ cùng có phiên bản mới.
+For example, a user changes their profile picture. For a period, one server returns the new image while another still returns the old one. After replication completes, both servers hold the new version.
 
-Eventual consistency phù hợp với dữ liệu mà độ trễ hội tụ có thể chấp nhận, như số lượt xem, một số feed hoặc bản sao đọc. Nó không đủ nếu nghiệp vụ cần đọc ngay kết quả mới nhất của một thao tác đã xác nhận.
+Eventual consistency fits data where convergence lag is acceptable, such as view counts, certain feeds, or read replicas. It is insufficient when business logic requires reading the latest confirmed result immediately.
 
-### 11.2. Causal consistency
+### 11.2. Causal Consistency
 
-**Causal consistency** bảo toàn thứ tự nhân quả giữa các thao tác có quan hệ phụ thuộc. Nếu thao tác B được thực hiện dựa trên kết quả của A, mọi tiến trình quan sát B cũng phải quan sát A trước B.
+**Causal consistency** preserves causal order between dependent operations. If operation B is performed based on the result of A, any process observing B must also observe A before B.
 
-Các thao tác độc lập, không có quan hệ nhân quả, có thể được quan sát theo thứ tự khác nhau ở các replica. Causal consistency vì vậy giữ được một phần thứ tự quan trọng mà không nhất thiết tạo một thứ tự toàn phần toàn cục như sequential consistency.
+Independent operations with no causal link can be observed in different orders across replicas. Causal consistency therefore preserves essential ordering without forcing a single global total order like sequential consistency.
 
-Ví dụ, người dùng đăng một bài viết rồi một người khác bình luận vào bài đó. Hệ thống cần bảo đảm người đọc thấy bài viết trước bình luận phụ thuộc vào bài viết, dù các cập nhật độc lập khác có thể đến theo thứ tự khác.
+For instance, a user publishes a post and another user comments on it. The system should ensure readers see the post before the comment that depends on it, even if other independent updates arrive in different orders.
 
-### 11.3. Bảng định hướng
+### 11.3. Guidance Table
 
-| Mô hình | Bảo đảm nổi bật | Điều không nhất thiết được bảo đảm |
+| Model | Key guarantee | What is not necessarily guaranteed |
 |---|---|---|
-| Linearizability | Thứ tự tuần tự và thứ tự thời gian thực | Không bắt buộc mọi thao tác đa object là một transaction |
-| Sequential consistency | Một thứ tự toàn phần giữ thứ tự chương trình | Không bắt buộc giữ thứ tự thời gian thực giữa tiến trình |
-| Causal consistency | Giữ thứ tự giữa các thao tác có quan hệ nhân quả | Không tạo thứ tự toàn phần cho mọi thao tác độc lập |
-| Eventual consistency | Replica hội tụ nếu cập nhật dừng và đồng bộ tiếp tục | Không bảo đảm lần đọc hiện tại thấy giá trị mới nhất hoặc cùng thứ tự |
+| Linearizability | Sequential order and real-time order | Does not make multi-object operations a single transaction |
+| Sequential consistency | A single total order preserving program order | Does not require preserving real-time order across processes |
+| Causal consistency | Preserves order among causally related operations | Does not create a total order for all independent operations |
+| Eventual consistency | Replicas converge if updates stop and sync continues | Does not guarantee current reads see the latest value or the same order |
 
-Tên gọi và mức cam kết cụ thể có thể khác nhau giữa các sản phẩm. Khi chọn database hoặc dịch vụ lưu trữ, cần đọc hợp đồng consistency của API thay vì dựa vào nhãn “strong” hoặc “eventual” một cách chung chung.
+Exact names and guarantees vary across products. When selecting a database or storage service, read the API's consistency contract rather than relying generically on labels like "strong" or "eventual".
 
-## 12. Chi phí và đánh đổi khi chọn linearizability
+## 12. Costs and Trade-offs of Choosing Linearizability
 
-Linearizability đơn giản hóa suy luận của ứng dụng: khi một thao tác trả thành công, thao tác đọc bắt đầu sau đó phải quan sát trạng thái phù hợp với thao tác đã hoàn tất. Điều này hữu ích cho các dữ liệu cần một trạng thái hiện hành duy nhất.
+Linearizability simplifies application reasoning: once an operation returns success, any read starting afterward must observe state consistent with that completed operation. This is valuable for data requiring a single current state.
 
-Để bảo đảm thứ tự thời gian thực trên nhiều replica, hệ thống thường phải phối hợp giữa các node:
+To guarantee real-time ordering across multiple replicas, systems usually must coordinate across nodes:
 
-- Ghi có thể cần leader và quorum hoặc một giao thức consensus.
-- Đọc có thể cần xác nhận leader còn hợp lệ, chờ commit index hoặc dùng read barrier.
-- Khi mạng phân vùng, một số phía có thể phải từ chối hoặc chờ thay vì trả kết quả có nguy cơ cũ.
-- Mỗi vòng phối hợp qua mạng có thể làm tăng latency, nhất là khi các replica ở xa nhau.
+- Writes may require a leader and quorum or a consensus protocol.
+- Reads may require confirming the leader is still valid, waiting for a commit index, or using a read barrier.
+- During a network partition, some sides may have to reject or wait rather than return potentially stale results.
+- Each network coordination round can add latency, especially when replicas are geographically distant.
 
-Sequential consistency bỏ yêu cầu thời gian thực giữa các tiến trình khác nhau, vì vậy hệ thống có thêm tự do trong cách sắp xếp và phục vụ thao tác. Tuy nhiên, nó vẫn yêu cầu một thứ tự toàn phần giữ thứ tự chương trình. Không nên mặc định sequential consistency luôn rẻ hoặc luôn có thể phục vụ đọc local; chi phí thực tế phụ thuộc giao thức, phạm vi đối tượng và cách hệ thống quản lý thứ tự.
+Sequential consistency drops the real-time requirement across different processes, giving the system more freedom in ordering and serving operations. Still, it requires a total order preserving program order. Do not assume sequential consistency is always cheap or can always serve local reads; actual cost depends on the protocol, object scope, and how the system manages ordering.
 
-### 12.1. CAP và network partition
+### 12.1. CAP and Network Partitions
 
-Trong CAP theorem, chữ C thường được hiểu là **linearizability** (nhất quán kiểu atomic/linearizable), A là availability theo định nghĩa lý thuyết và P là khả năng tiếp tục hoạt động khi mạng bị phân vùng. Availability ở đây có nghĩa mỗi yêu cầu gửi đến một node không bị lỗi phải nhận được phản hồi trong thời gian hữu hạn, không phải chỉ là một chỉ số uptime chung.
+In the CAP theorem, C is typically understood as **linearizability** (atomic/linearizable consistency), A as availability under the theoretical definition, and P as the ability to continue operating under network partitions. Availability here means every request sent to a non-failing node must receive a response in finite time, not merely a general uptime metric.
 
-Khi partition xảy ra, các node ở hai phía không thể trao đổi thông tin. Nếu cả hai phía đều trả lời thành công mọi yêu cầu đọc/ghi, chúng có thể tạo ra lịch sử không thể giải thích bằng một thứ tự tuyến tính duy nhất. Để giữ linearizability, hệ thống phải hạn chế một số thao tác, chẳng hạn chỉ cho phía có quorum tiếp tục hoặc trả lỗi/chờ ở phía còn lại.
+When a partition occurs, nodes on the two sides cannot communicate. If both sides succeed on all read/write requests, they can produce a history unexplainable by a single linear order. To preserve linearizability, the system must restrict some operations, such as allowing only the quorum side to proceed while returning errors or waiting on the other side.
 
-Điều này không có nghĩa mọi hệ thống phải luôn chọn một nhãn CP hoặc AP cố định. Hành vi phụ thuộc loại thao tác, trạng thái quorum, cấu hình và định nghĩa availability trong từng tình huống. CAP cũng không nói rằng hệ thống chỉ có thể chọn hai thuộc tính trong mọi thời điểm bình thường; giới hạn nổi bật xuất hiện khi có network partition.
+This does not mean every system must permanently pick a fixed CP or AP label. Behavior depends on operation type, quorum state, configuration, and how availability is defined in each scenario. Nor does CAP say a system can only pick two properties during normal operation; the sharp trade-off arises when a network partition occurs.
 
-### 12.2. Khi nào linearizability đáng giá?
+### 12.2. When Is Linearizability Worth the Cost?
 
-Linearizability thường phù hợp khi kết quả cũ có thể gây sai nghiệp vụ:
+Linearizability is generally worthwhile when stale results cause business errors:
 
-- Kiểm tra và trừ tồn kho khi số lượng còn lại thấp.
-- Cấp số thứ tự hoặc ID cần duy nhất.
-- Điều phối quyền sở hữu tài nguyên hoặc leader.
-- Cập nhật số dư, trạng thái thanh toán hoặc hạn mức.
-- Kiểm tra trạng thái trước khi thực hiện một thao tác không thể đảo ngược.
+- Checking and decrementing inventory when stock is low.
+- Issuing sequence numbers or IDs that must be unique.
+- Coordinating resource ownership or leadership.
+- Updating balances, payment states, or quotas.
+- Checking state before performing an irreversible action.
 
-Với dữ liệu có thể chấp nhận độ trễ hội tụ, mô hình yếu hơn có thể giảm chi phí và tăng khả năng phục vụ trong điều kiện mạng không ổn định.
+For data that can tolerate convergence delay, weaker models can reduce cost and improve availability under unstable network conditions.
 
-## 13. Các tình huống cần phân biệt
+## 13. Scenarios to Distinguish
 
-### 13.1. Đọc ngay sau khi ghi trong cùng tiến trình
+### 13.1. Reading Immediately After Writing in the Same Process
 
 ~~~text
 P1:
@@ -472,132 +472,132 @@ P1:
     read(x)      -> 10
 ~~~
 
-Thứ tự chương trình yêu cầu write trước read. Cả sequential consistency và linearizability đều phải giữ thứ tự này. Nếu đọc trả giá trị cũ, lịch sử vi phạm cả hai mô hình.
+Program order requires write before read. Both sequential consistency and linearizability must preserve this order. Returning an older value violates both models.
 
-### 13.2. Tiến trình khác đọc sau khi ghi đã hoàn tất
+### 13.2. Another Process Reads After the Write Completes
 
 ~~~text
 P1: write(x, 10) -> success
 P2:                    read(x) -> 0
 ~~~
 
-Lần đọc bắt đầu sau khi lần ghi đã hoàn tất. Sequential consistency có thể xếp lần đọc trước lần ghi vì không có thứ tự chương trình chung giữa P1 và P2. Linearizability không thể làm vậy; nó phải xếp lần ghi trước lần đọc.
+The read starts after the write completes. Sequential consistency can order the read before the write because there is no shared program order between P1 and P2. Linearizability cannot do that; it must order the write before the read.
 
-### 13.3. Hai thao tác chồng lấn
+### 13.3. Two Overlapping Operations
 
 ~~~text
 P1: invoke write(x, 10) ---------------- response
 P2:          invoke read(x) -> 0 -- response
 ~~~
 
-Nếu thao tác đọc chồng lấn với thao tác ghi, linearizability có thể đặt lần đọc trước linearization point của lần ghi và trả về 0. Nếu lần đọc bắt đầu sau response của lần ghi, kết quả 0 không còn hợp lệ khi không có lần ghi mới hơn.
+If the read overlaps the write, linearizability can place the read before the write's linearization point and return 0. If the read started after the write's response, 0 is no longer valid unless a newer write occurred.
 
-### 13.4. Client đổi replica giữa hai lần đọc
+### 13.4. Client Switches Replicas Between Two Reads
 
-Client đọc từ replica A thấy giá trị mới, sau đó chuyển sang replica B chưa cập nhật và thấy giá trị cũ. Hành vi này có thể vi phạm thứ tự chương trình của client nếu hai lần đọc thuộc cùng một tiến trình/session và mô hình yêu cầu giữ thứ tự quan sát phù hợp.
+A client reads from replica A and sees a new value, then switches to a lagging replica B and sees an old value. This can violate the client's program order if both reads belong to the same process/session and the model requires preserving observed order.
 
-Một hệ thống muốn cung cấp sequential consistency phải bảo đảm lịch sử toàn cục tương thích với thứ tự từng client. Chỉ giữ từng replica nhất quán cục bộ là chưa đủ.
+A system aiming to provide sequential consistency must ensure the global history is compatible with each client's order. Keeping each individual replica locally consistent is not enough.
 
-### 13.5. Hai object được cập nhật riêng
+### 13.5. Two Objects Updated Separately
 
-Một thao tác cập nhật object A rồi object B có thể để client khác quan sát trạng thái trung gian nếu mỗi object được xử lý độc lập. Linearizability của từng object không tự biến hai thao tác thành một transaction. Nếu ứng dụng cần cả hai thay đổi xuất hiện cùng lúc, cần API giao dịch hoặc một object tổng hợp có thao tác nguyên tử.
+An operation updating object A and then object B can expose an intermediate state to another client if each object is handled independently. Per-object linearizability does not automatically turn two operations into one transaction. If the application requires both changes to appear together, use a transactional API or a composite object with atomic operations.
 
-## 14. Kiểm thử và kiểm chứng tính nhất quán
+## 14. Testing and Verifying Consistency
 
-Không thể kết luận một hệ thống linearizable chỉ vì một số lần đọc thử luôn trả giá trị mới. Cần thu thập history và kiểm tra xem history đó có thể được giải thích bằng một thứ tự hợp lệ hay không.
+You cannot conclude a system is linearizable merely because a few test reads always return fresh values. You must collect a history and check whether that history can be explained by a valid ordering.
 
-### 14.1. Ghi lại history
+### 14.1. Recording Histories
 
-Một test có thể ghi:
+A test can record:
 
-- Tên tiến trình hoặc client.
-- Loại thao tác và tham số.
-- Thời điểm invocation.
-- Thời điểm response.
-- Giá trị trả về hoặc lỗi.
-- ID request để nối các sự kiện qua log và trace.
+- Process or client identifier.
+- Operation type and arguments.
+- Invocation timestamp.
+- Response timestamp.
+- Return value or error.
+- Request ID to link events across logs and traces.
 
-Nên dùng một đồng hồ đo thời gian đáng tin cậy trong môi trường kiểm thử để xác định quan hệ response-before-invocation. Nếu test phân tán ghi timestamp từ nhiều máy, clock skew có thể làm sai thứ tự thời gian quan sát; tốt hơn là ghi sự kiện ở harness điều phối hoặc đồng bộ nguồn thời gian và dành biên sai số phù hợp.
+Use a reliable clock in the test environment to determine response-before-invocation relationships. If a distributed test records timestamps from multiple machines, clock skew can distort observed timing order; it is better to log events in a coordinating harness or synchronize time sources and allow appropriate error margins.
 
-### 14.2. Linearizability checker
+### 14.2. Linearizability Checkers
 
-Checker nhận history, sequential specification và tìm cách đặt linearization point cho từng thao tác trong khoảng invocation-response:
+A checker takes a history and a sequential specification and searches for a valid placement of linearization points within each operation's invocation–response interval:
 
-1. Giữ các ràng buộc thời gian thực giữa thao tác không chồng lấn.
-2. Thử các thứ tự cho thao tác chồng lấn.
-3. Sau mỗi lựa chọn, mô phỏng trạng thái đối tượng theo sequential specification.
-4. Loại thứ tự nào tạo kết quả không khớp response thực tế.
-5. Nếu còn một thứ tự hoàn chỉnh hợp lệ, history có linearization; nếu không, history vi phạm linearizability.
+1. Preserve real-time constraints between non-overlapping operations.
+2. Try candidate orders for overlapping operations.
+3. After each choice, simulate object state per the sequential specification.
+4. Prune any order whose output mismatches the actual response.
+5. If a complete valid order remains, the history is linearizable; otherwise, it violates linearizability.
 
-Một checker sequential consistency bỏ ràng buộc real-time giữa các tiến trình, nhưng vẫn phải giữ thứ tự chương trình và đặc tả tuần tự.
+A sequential consistency checker drops cross-process real-time constraints, while still enforcing program order and the sequential specification.
 
-### 14.3. Kiểm thử dưới sự cố
+### 14.3. Fault Testing
 
-Với dịch vụ replicated, hãy thử:
+For replicated services, test:
 
-- Tắt hoặc khởi động lại leader khi có ghi.
-- Làm chậm, mất kết nối hoặc phân vùng một số replica.
-- Để response bị mất sau khi server có thể đã commit.
-- Chuyển leader trong khi client đang đọc và ghi.
-- Gửi các thao tác đồng thời lên nhiều replica.
-- Đọc lại sau khi thao tác đã trả thành công từ nhiều client khác nhau.
+- Stopping or restarting the leader during writes.
+- Slowing, disconnecting, or partitioning some replicas.
+- Dropping responses after the server may have committed.
+- Changing leaders while clients are reading and writing.
+- Sending concurrent operations to multiple replicas.
+- Reading from multiple different clients after an operation returns success.
 
-Các bài kiểm thử cần xác minh cả kết quả trả về và thứ tự lịch sử. Một hệ thống có thể phục vụ tốt khi không có lỗi nhưng vi phạm linearizability trong lúc chuyển leader hoặc khôi phục mạng.
+Tests must verify both return values and history ordering. A system may behave fine without faults yet violate linearizability during leader transitions or network recovery.
 
-### 14.4. Kiểm thử không thay thế chứng minh
+### 14.4. Testing Does Not Replace Proofs
 
-Checker có thể tìm ra một history vi phạm, nhưng việc không tìm thấy lỗi trong một tập test hữu hạn không chứng minh mọi history đều hợp lệ. Với cấu trúc dữ liệu đồng thời, cần kết hợp kiểm thử, lập luận về linearization point, invariants và phân tích các đường thực thi.
+A checker can uncover a violating history, yet finding no errors in a finite test suite does not prove all histories are valid. For concurrent data structures, combine testing with reasoning about linearization points, invariants, and execution path analysis.
 
-## 15. Các lỗi hiểu và thiết kế thường gặp
+## 15. Common Misconceptions and Design Errors
 
-| Nhầm lẫn hoặc cách làm sai | Vì sao sai | Cách hiểu hoặc sửa đúng |
+| Misconception or mistake | Why it is wrong | Correct understanding or fix |
 |---|---|---|
-| Cho rằng sequential consistency giữ thứ tự thời gian thực | SC chỉ giữ thứ tự chương trình của từng tiến trình | Thêm ràng buộc response-before-invocation khi cần linearizability |
-| Cho rằng linearizability bắt buộc chạy tuần tự | Thao tác vẫn có thể chồng lấn và thực thi song song | Tìm linearization point trong mỗi khoảng invocation-response |
-| Coi mọi lần đọc cũ là vi phạm linearizability | Nếu read chồng lấn write, nó có thể được tuyến tính hóa trước write | Kiểm tra quan hệ thời gian thực trước khi kết luận |
-| Chỉ kiểm tra từng replica riêng lẻ | Replica cục bộ đúng chưa bảo đảm history toàn cục đúng | Kiểm tra history giữa nhiều client và replica |
-| Nghĩ leader luôn trả được đọc tuyến tính | Leader có thể chưa xác nhận quyền lãnh đạo hoặc chưa bắt kịp commit | Dùng read barrier, lease an toàn hoặc đưa read qua log |
-| Đồng nhất linearizability từng object với transaction nhiều object | Các thao tác riêng vẫn có thể để lộ trạng thái trung gian | Dùng transaction hoặc primitive nguyên tử bao trùm nhiều object |
-| Dùng timestamp để sắp mọi thao tác mà bỏ qua clock skew | Đồng hồ các máy có thể lệch | Dùng quan hệ invocation/response, sequence hoặc metadata nhân quả phù hợp |
-| Nghĩ serializability đồng nghĩa linearizability | Serializability không tự giữ thứ tự thời gian thực | Xác định có cần strict serializability hay không |
-| Cho rằng đọc local luôn đạt sequential consistency | Client có thể chuyển replica và thấy thứ tự lùi | Giữ thứ tự session/program order xuyên replica |
+| Thinking sequential consistency preserves real-time order | SC only preserves per-process program order | Add response-before-invocation constraints when linearizability is required |
+| Thinking linearizability forces serial execution | Operations can still overlap and run concurrently | Find a linearization point inside each invocation–response interval |
+| Treating every stale read as a linearizability violation | If a read overlaps a write, it can be linearized before the write | Check real-time relationships before concluding |
+| Checking each replica in isolation | Locally consistent replicas do not ensure a valid global history | Check histories across multiple clients and replicas |
+| Assuming a leader always serves linearizable reads | A leader may not have confirmed leadership or caught up on commits | Use read barriers, safe leases, or route reads through the log |
+| Equating per-object linearizability with multi-object transactions | Separate operations can still expose intermediate states | Use transactions or atomic primitives spanning multiple objects |
+| Using timestamps to order everything while ignoring clock skew | Machine clocks can diverge | Use invocation/response intervals, sequences, or proper causal metadata |
+| Thinking serializability equals linearizability | Serializability does not automatically preserve real-time order | Determine whether strict serializability is needed |
+| Assuming local reads always achieve sequential consistency | A client can switch replicas and see state go backward | Preserve session/program order across replicas |
 
-## 16. Quy trình chọn mô hình nhất quán
+## 16. Process for Choosing a Consistency Model
 
-Khi thiết kế một API hoặc dịch vụ lưu trữ, hãy trả lời các câu hỏi:
+When designing an API or storage service, answer these questions:
 
-1. Đối tượng nào cần một trạng thái hiện hành duy nhất?
-2. Client có cần thấy một lần ghi đã hoàn tất khi bắt đầu lần đọc sau đó không?
-3. Có chấp nhận đọc cũ giữa các tiến trình khác nhau không?
-4. Thứ tự chương trình của một client/session phải được giữ ở phạm vi nào?
-5. Các thao tác có cập nhật nhiều object cần transaction nguyên tử không?
-6. Hệ thống sẽ làm gì khi leader mất kết nối hoặc mạng bị partition?
-7. Đọc cần qua quorum, read barrier, lease hay có thể phục vụ từ replica gần?
-8. Độ trễ bổ sung nào được chấp nhận để đạt mức nhất quán đã chọn?
-9. History sẽ được ghi và kiểm tra như thế nào trong test?
-10. API mô tả rõ điều gì được bảo đảm sau khi trả thành công chưa?
+1. Which objects require a single current state?
+2. Must a client see a completed write when starting a subsequent read?
+3. Are stale reads acceptable across different processes?
+4. Across what scope must a client/session's program order be preserved?
+5. Do operations updating multiple objects require atomic transactions?
+6. What should the system do if the leader loses connectivity or the network partitions?
+7. Must reads go through a quorum, read barrier, or lease, or can they be served from a nearby replica?
+8. What extra latency is acceptable to achieve the chosen consistency level?
+9. How will histories be recorded and checked in tests?
+10. Does the API clearly document what is guaranteed after returning success?
 
-Một lựa chọn hợp lý bắt đầu từ yêu cầu nghiệp vụ. Nếu ứng dụng cần “đã ghi xong thì mọi lần đọc bắt đầu sau phải thấy ghi đó”, linearizability là hợp đồng trực tiếp. Nếu ứng dụng chỉ cần một thứ tự chung giữ thứ tự từng client nhưng chấp nhận khác biệt về thời gian thực giữa client, sequential consistency có thể đủ. Nếu dữ liệu có thể hội tụ sau, causal hoặc eventual consistency có thể phù hợp hơn.
+A sound choice starts from business requirements. If an application requires "once a write finishes, any read starting afterward sees that write," linearizability is the direct contract. If it only needs a shared order preserving each client's order while tolerating real-time differences across clients, sequential consistency may suffice. If data can converge later, causal or eventual consistency may be more suitable.
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-1. Sequential consistency yêu cầu giữ những quan hệ thứ tự nào?
-2. Linearizability bổ sung điều kiện gì?
-3. Vì sao linearizability mạnh hơn sequential consistency?
-4. Linearization point phải nằm ở đâu trong vòng đời một thao tác?
-5. Khi hai thao tác chồng lấn, hệ thống có thể chọn thứ tự của chúng như thế nào?
-6. Vì sao một lần đọc cũ sau khi lần ghi đã hoàn tất trước đó vi phạm linearizability?
-7. Vì sao cùng kết quả đọc cũ đó vẫn có thể thỏa sequential consistency?
-8. Làm thế nào để chứng minh lịch sử hai biến không thỏa sequential consistency?
-9. Linearizability có tự bảo đảm transaction nguyên tử trên nhiều object không?
-10. Vì sao đọc từ leader vẫn có thể cần read barrier?
-11. Sequential consistency trong mô hình bộ nhớ đa lõi nói về điều gì?
-12. Serializability khác strict serializability ra sao?
-13. Eventual consistency và causal consistency bảo đảm những gì?
-14. Checker linearizability cần thông tin nào từ history?
+1. Which ordering relations must sequential consistency preserve?
+2. What extra condition does linearizability add?
+3. Why is linearizability stronger than sequential consistency?
+4. Where must a linearization point lie in an operation's lifecycle?
+5. When two operations overlap, how can the system choose their ordering?
+6. Why does a stale read after a previously completed write violate linearizability?
+7. Why can that exact same stale read still satisfy sequential consistency?
+8. How do you prove the two-variable history violates sequential consistency?
+9. Does linearizability automatically guarantee atomic transactions across multiple objects?
+10. Why might reading from a leader still require a read barrier?
+11. What does sequential consistency describe in multicore memory models?
+12. How does serializability differ from strict serializability?
+13. What do eventual consistency and causal consistency guarantee?
+14. What information does a linearizability checker need from a history?
 
-**Gợi ý trả lời:** SC cần một thứ tự toàn phần giữ thứ tự chương trình của từng tiến trình và đặc tả tuần tự; linearizability thêm thứ tự thời gian thực của thao tác không chồng lấn; linearizability mạnh hơn vì mọi lịch sử linearizable đều SC nhưng chiều ngược lại không đúng; linearization point nằm giữa invocation và response; thao tác chồng lấn có thể được xếp theo một trong các thứ tự hợp lệ; read bắt đầu sau response của write phải đứng sau write trong linearization; SC có thể xếp read trước write vì không giữ real-time order giữa tiến trình; chu trình ràng buộc chứng minh không có thứ tự toàn phần; từng object linearizable không tạo transaction nhiều object; leader cần xác nhận quyền và trạng thái commit trước khi đọc; mô hình bộ nhớ giữ thứ tự toàn phần của load/store theo thứ tự từng luồng; strict serializability thêm real-time order vào serializability; eventual yêu cầu hội tụ còn causal giữ thứ tự nhân quả; checker cần invocation, response, kết quả, tiến trình và sequential specification.
+**Answer hints:** SC requires a total order preserving each process's program order and the sequential specification; linearizability adds real-time order for non-overlapping operations; linearizability is stronger because every linearizable history is SC while the converse is false; the linearization point lies between invocation and response; overlapping operations can be ordered in any valid way; a read starting after a write's response must follow that write in linear order; SC can order the read before the write since it does not enforce cross-process real-time order; an ordering cycle proves no total order exists; per-object linearizability does not create multi-object transactions; a leader must confirm leadership and commit state before reading; the memory model enforces a total order of loads/stores preserving each thread's order; strict serializability adds real-time order to serializability; eventual requires convergence while causal preserves causal order; a checker needs invocations, responses, return values, process IDs, and the sequential specification.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Sequential consistency yêu cầu mọi thao tác có thể được sắp xếp thành một thứ tự toàn phần giữ thứ tự chương trình của từng tiến trình và tuân thủ đặc tả tuần tự. Linearizability thêm ràng buộc thời gian thực: nếu một thao tác hoàn tất trước khi thao tác khác bắt đầu, nó phải đứng trước trong thứ tự tuyến tính. Vì vậy, linearizability cho phép ứng dụng suy luận trực tiếp hơn về trạng thái hiện hành, nhưng thường cần phối hợp leader, quorum hoặc read barrier và có thể tăng độ trễ hay hạn chế phục vụ khi mạng phân vùng. Sequential consistency vẫn giữ một thứ tự toàn cục nhưng cho phép đảo thứ tự giữa các tiến trình khác nhau khi thao tác không bị ràng buộc bởi thứ tự chương trình. Khi thiết kế hệ thống, cần xác định rõ đơn vị nguyên tử, phạm vi thứ tự, hành vi đọc sau ghi và hợp đồng khi sự cố xảy ra.
+Sequential consistency requires that all operations can be arranged into a total order preserving each process's program order and obeying the sequential specification. Linearizability adds a real-time constraint: if one operation completes before another begins, it must precede it in the linear order. Consequently, linearizability lets applications reason more directly about current state, though it often requires leader coordination, quorums, or read barriers and can increase latency or limit availability during partitions. Sequential consistency still maintains a global order while permitting reordering across different processes when unconstrained by program order. When designing systems, clearly define atomic units, ordering scopes, read-after-write behavior, and failure contracts.

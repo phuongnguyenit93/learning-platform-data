@@ -1,70 +1,70 @@
-# Thiết kế document theo mẫu truy vấn và đơn vị cập nhật trong Elasticsearch
+# Designing Documents by Query Patterns and Update Units in Elasticsearch
 
-Thiết kế document là quyết định ảnh hưởng trực tiếp tới chất lượng tìm kiếm, chi phí cập nhật, độ phức tạp truy vấn và khả năng mở rộng của Elasticsearch. Một document JSON có thể biểu diễn một sản phẩm, một biến thể sản phẩm, một báo giá của nhà bán, một sự kiện hoặc một bản ghi đo đạc. Các cách chia này đều hợp lệ về cú pháp, nhưng không có cùng hiệu quả khi ứng dụng cần tìm kiếm, lọc, tổng hợp hay cập nhật dữ liệu.
+Document design is a decision that directly affects search quality, update cost, query complexity, and the scalability of Elasticsearch. A JSON document can represent a product, a product variant, a seller offer, an event, or a measurement record. All of these ways of splitting data are syntactically valid, yet they do not perform equally when an application needs to search, filter, aggregate, or update data.
 
-Bài học thuộc chương **Mô hình tài liệu** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng đến lập chỉ mục, tìm kiếm toàn văn và phân tích document qua mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java/Spring Data Elasticsearch. Bài này tập trung vào một nguyên tắc nền tảng: **chọn ranh giới document dựa trên những gì thường được truy vấn cùng nhau và những gì cần cập nhật độc lập**.
+This lesson belongs to the **Document Modeling** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers indexing, full-text search, and document analysis through mappings, analyzers, Query DSL, relevance scoring, aggregations, and vector search; it also practices shard management, query optimization, security, backup, and integration with Java/Spring Data Elasticsearch. This lesson focuses on a foundational principle: **choose document boundaries based on what is frequently queried together and what needs to be updated independently**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **thực thể nghiệp vụ**, **document tìm kiếm**, **index** và **đơn vị cập nhật**.
-2. Thu thập mẫu truy vấn thực tế để xác định dữ liệu nào nên nằm cùng một document.
-3. So sánh cách biểu diễn dữ liệu liên quan bằng **trường phẳng**, **object**, **nested**, **flattened**, **join** hoặc **document riêng**.
-4. Giải thích vì sao cập nhật một trường trong Elasticsearch thường làm lập chỉ mục lại document Lucene, và vì sao nested có chi phí cập nhật lớn.
-5. Thiết kế mapping và Query DSL cho tình huống sản phẩm có nhiều nhà bán mà không khớp nhầm thuộc tính giữa các phần tử.
-6. Quyết định khi nào nên **denormalize**, khi nào tách thành nhiều document/index, và cách kiểm soát độ trễ đồng bộ.
-7. Đánh giá thiết kế bằng truy vấn thực tế, tốc độ cập nhật, cardinality, kích thước document và yêu cầu nhất quán.
+1. Distinguish between **business entities**, **search documents**, **indices**, and **update units**.
+2. Gather actual query patterns to determine which data should reside in the same document.
+3. Compare ways of representing related data using **flat fields**, **object**, **nested**, **flattened**, **join**, or **separate documents**.
+4. Explain why updating a single field in Elasticsearch typically re-indexes the Lucene document, and why `nested` incurs a high update cost.
+5. Design mappings and Query DSL for a scenario where a product has multiple sellers without mismatched attributes across array elements.
+6. Decide when to **denormalize**, when to split into multiple documents/indices, and how to control synchronization lag.
+7. Evaluate a design using real queries, update rates, cardinality, document size, and consistency requirements.
 
-## 2. Đơn vị document được chọn bằng hai câu hỏi
+## 2. Choosing the Document Unit with Two Questions
 
-Trong cơ sở dữ liệu quan hệ, dữ liệu thường được chuẩn hóa thành các bảng như `products`, `sellers`, `offers`, `inventory`. Elasticsearch cho phép lưu một phần dữ liệu liên quan cạnh nhau trong JSON, nhưng không cung cấp phép `JOIN` quan hệ tổng quát tương đương SQL cho mọi truy vấn phân tán.
+In a relational database, data is typically normalized into tables such as `products`, `sellers`, `offers`, and `inventory`. Elasticsearch allows storing related data side by side in JSON, but it does not provide general-purpose relational `JOIN` operations equivalent to SQL across all distributed queries.
 
-Khi chọn một document, hãy trả lời đồng thời:
+When choosing a document, answer both questions simultaneously:
 
-- **Mẫu truy vấn (query pattern):** Người dùng cần tìm, lọc, sắp xếp và hiển thị những trường nào **trong cùng một lần tìm kiếm**?
-- **Đơn vị cập nhật (update unit):** Trường nào thay đổi cùng nhau, trường nào thay đổi độc lập, và có cần xử lý xung đột giữa những thay đổi đồng thời hay không?
+- **Query pattern:** Which fields do users need to search, filter, sort, and display **within the same search request**?
+- **Update unit:** Which fields change together, which fields change independently, and is it necessary to handle conflicts between concurrent changes?
 
-Ví dụ trang bán hàng cần tìm “điện thoại Galaxy, đang có hàng, giá dưới 20 triệu”; tiêu đề, danh mục, báo giá và tồn kho đều ảnh hưởng kết quả. Nhưng tiêu đề sản phẩm có thể chỉ đổi vài lần mỗi tháng, trong khi tồn kho cập nhật hàng trăm lần một ngày. Gộp toàn bộ dữ liệu vào một document giúp truy vấn thuận tiện nhưng có thể buộc cập nhật lại document lớn chỉ vì một đơn vị tồn kho đổi.
+For example, an e-commerce site needs to search for "Galaxy phone, in stock, price under 20 million"; title, category, offers, and inventory all affect the result. However, the product title might only change a few times a month, while inventory updates hundreds of times a day. Combining all data into one document makes querying convenient, but it can force re-indexing a large document just because a single inventory count changed.
 
-**Một document Elasticsearch không nhất thiết tương đương một row SQL hoặc một thực thể domain.** Nó thường là một **read model** hoặc một bản chiếu phục vụ truy vấn. Một thực thể nghiệp vụ có thể sinh nhiều search document, và một search document có thể mang dữ liệu tổng hợp từ nhiều bảng nguồn.
+**An Elasticsearch document does not necessarily correspond to a SQL row or a domain entity.** It is usually a **read model** or a projection serving queries. One business entity can produce multiple search documents, and one search document can carry aggregated data from multiple source tables.
 
-## 3. Từ yêu cầu nghiệp vụ đến ma trận truy vấn và cập nhật
+## 3. From Business Requirements to a Query and Update Matrix
 
-Trước khi viết mapping, liệt kê các thao tác phổ biến và điều kiện đúng/sai của chúng.
+Before writing a mapping, list the common operations and their correctness conditions.
 
-| Nhu cầu | Trường tham gia | Mức độ thường xuyên | Hàm ý thiết kế |
+| Requirement | Fields Involved | Frequency | Design Implication |
 |---|---|---|---|
-| Tìm theo tên và mô tả | `title`, `description`, `brand` | Cao | Để dữ liệu văn bản trong document trả về kết quả; dùng `text`/multi-field thích hợp |
-| Lọc theo danh mục và giá | `category`, `min_active_price_vnd` | Cao | Có thể đưa thông tin tổng hợp thành trường số/keyword để filter nhanh |
-| Chỉ lấy báo giá đang hoạt động của cùng một nhà bán | `offers.seller_id`, `offers.status`, `offers.price_vnd` | Trung bình | Phải giữ **quan hệ giữa các thuộc tính của một phần tử**; cân nhắc `nested` hoặc document báo giá riêng |
-| Hiển thị một thẻ kết quả sản phẩm | `product_id`, `title`, `thumbnail`, `min_active_price_vnd` | Cao | Tạo read model đủ thông tin; tránh đọc thêm nhiều nguồn trên mỗi hit |
-| Cập nhật tồn kho của một nhà bán | `seller_id`, `stock` | Rất cao | Cân nhắc tách offer/inventory khỏi document sản phẩm lớn |
-| Chỉnh tên/brand sản phẩm | `title`, `brand` | Thấp | Có thể cập nhật một search document hoặc phát sự kiện tái xây dựng |
-| Thống kê số sản phẩm theo brand | `brand`, `product_id` | Cao | Một hit nên đại diện một sản phẩm nếu muốn đếm sản phẩm trực tiếp |
-| Thống kê số báo giá theo trạng thái | `seller_id`, `status` | Trung bình | Document báo giá riêng thuận tiện hơn nếu đơn vị thống kê là offer |
+| Search by title and description | `title`, `description`, `brand` | High | Keep text data in the document that returns results; use appropriate `text`/multi-fields |
+| Filter by category and price | `category`, `min_active_price_vnd` | High | Pre-computed summary values can be stored as numeric/keyword fields for fast filtering |
+| Match only active offers from the same seller | `offers.seller_id`, `offers.status`, `offers.price_vnd` | Medium | Must preserve **the relationship between attributes of a single element**; consider `nested` or separate offer documents |
+| Render a product result card | `product_id`, `title`, `thumbnail`, `min_active_price_vnd` | High | Build a self-contained read model; avoid extra reads from multiple sources per hit |
+| Update a seller's inventory | `seller_id`, `stock` | Very high | Consider separating offer/inventory from a large product document |
+| Edit product title/brand | `title`, `brand` | Low | Can update a single search document or emit a rebuild event |
+| Count products by brand | `brand`, `product_id` | High | Each hit should represent one product if you want to count products directly |
+| Count offers by status | `seller_id`, `status` | Medium | Separate offer documents are more convenient if the aggregation unit is an offer |
 
-Từ bảng trên, có thể đánh giá một số câu hỏi bắt buộc:
+From the table above, you can evaluate several mandatory questions:
 
-1. **Kết quả trả về là gì?** Một hit đại diện cho một sản phẩm, báo giá, cửa hàng hay sự kiện?
-2. **Điều kiện nào phải đúng trên cùng một phần tử?** Ví dụ giá và trạng thái phải thuộc cùng nhà bán.
-3. **Trường nào thay đổi với tốc độ khác nhau?** Tồn kho nhanh hơn tên và mô tả bao nhiêu lần?
-4. **Cần nhất quán tới mức nào?** Giá hiển thị chậm vài giây có chấp nhận được không? Còn số dư hoặc quyết định thanh toán?
-5. **Có bao nhiêu phần tử lặp bên trong một document?** Một sản phẩm có 3 hay 100.000 offer?
-6. **Tổng hợp sẽ đếm gì?** Document sản phẩm, báo giá hay số lần phát sinh sự kiện?
+1. **What does a returned hit represent?** Does one hit represent a product, an offer, a store, or an event?
+2. **Which conditions must hold on the same element?** For example, price and status must belong to the same seller.
+3. **Which fields change at different rates?** How many times faster does inventory change compared to title and description?
+4. **How strict is the consistency requirement?** Is a few seconds of staleness acceptable for displayed prices? What about account balances or checkout decisions?
+5. **How many repeating elements are inside a single document?** Does a product have 3 offers or 100,000 offers?
+6. **What will aggregations count?** Product documents, offers, or event occurrences?
 
-Không nên quyết định chỉ vì JSON có thể lồng mọi thứ. Cần đánh giá đồng thời **chi phí đọc, chi phí ghi và ngữ nghĩa kết quả**.
+Do not make a decision simply because JSON lets you nest anything. You must evaluate **read cost, write cost, and result semantics** together.
 
-## 4. Các kiểu mô hình document và trade-off
+## 4. Document Modeling Patterns and Trade-offs
 
-### 4.1. Trường phẳng (*flat document*)
+### 4.1. Flat Document
 
-Một document giữ các thuộc tính cần hiển thị và tìm kiếm của một sản phẩm:
+A document holds the searchable and displayable attributes of a product:
 
 ```json
 {
   "product_id": "p-101",
-  "title": "Điện thoại Galaxy S24 256GB",
+  "title": "Galaxy S24 256GB Phone",
   "brand": "samsung",
   "category": "dien-thoai",
   "min_active_price_vnd": 15900000,
@@ -72,11 +72,11 @@ Một document giữ các thuộc tính cần hiển thị và tìm kiếm của
 }
 ```
 
-Ưu điểm: đơn giản, dễ `match` trên tên, `term` trên danh mục, `range` trên giá, sort theo `min_active_price_vnd`; một hit thường tương ứng một sản phẩm. Nhược điểm: các trường như giá thấp nhất và trạng thái sẵn hàng là **giá trị suy diễn**, phải được cập nhật khi dữ liệu báo giá thay đổi.
+Pros: simple, easy to run `match` on title, `term` on category, `range` on price, and sort by `min_active_price_vnd`; one hit usually corresponds to one product. Cons: fields such as lowest price and availability status are **derived values** that must be updated whenever offer data changes.
 
-### 4.2. Object và mảng object
+### 4.2. Object and Array of Objects
 
-Cách lưu tự nhiên của JSON là đưa các báo giá vào trường `offers`:
+A natural JSON representation places offers in an `offers` field:
 
 ```json
 {
@@ -88,9 +88,9 @@ Cách lưu tự nhiên của JSON là đưa các báo giá vào trường `offer
 }
 ```
 
-Nếu `offers` có mapping kiểu **`object`** thông thường, Elasticsearch có thể làm phẳng các thuộc tính thành các danh sách giá trị theo trường, ví dụ `offers.seller_id = [seller-a, seller-b]` và `offers.status = [inactive, active]`. Khi kết hợp hai điều kiện độc lập, Elasticsearch không tự giữ mối quan hệ “cùng offer”.
+If `offers` has a regular **`object`** mapping, Elasticsearch flattens the properties into per-field value lists, such as `offers.seller_id = [seller-a, seller-b]` and `offers.status = [inactive, active]`. When combining two independent conditions, Elasticsearch does not automatically preserve the "same offer" relationship.
 
-Truy vấn sau có nguy cơ **khớp sai** với document trên nếu `offers` chỉ là `object`:
+The following query risks **false-positive matching** against the document above if `offers` is just an `object`:
 
 ```http
 GET /products_objects/_search
@@ -106,17 +106,17 @@ GET /products_objects/_search
 }
 ```
 
-Trong dữ liệu ví dụ, seller-a **inactive** và seller-b mới **active**, nhưng hai điều kiện có thể được đáp ứng bởi **hai phần tử khác nhau**. `object` phù hợp khi không cần ràng buộc thuộc tính cùng phần tử hoặc chỉ có một object cố định.
+In the sample data, `seller-a` is **inactive** and `seller-b` is **active**, yet the two conditions can be satisfied by **two different elements**. `object` is suitable when you do not need to bind attributes to the same element or when there is only a single fixed object.
 
-### 4.3. Nested: giữ ranh giới từng phần tử lặp
+### 4.3. Nested: Preserving Boundaries of Repeating Elements
 
-Khi `offers` được mapping là **`nested`**, mỗi phần tử của mảng được lập chỉ mục dưới dạng một Lucene document ẩn, gắn với document cha. `nested query` kiểm tra điều kiện trên **cùng một nested object**, giúp tránh lỗi đối sánh chéo.
+When `offers` is mapped as **`nested`**, each element of the array is indexed as a hidden Lucene document attached to the parent document. A `nested` query evaluates conditions on **the same nested object**, preventing cross-object matching errors.
 
-Ưu điểm: một sản phẩm là một hit ở cấp cha; có thể lọc theo quan hệ seller/status/price chính xác và dùng `inner_hits` để biết offer nào khớp. Hạn chế: tăng số Lucene document; nested query/aggregation có thêm chi phí, và **cập nhật một nested offer thường phải lập chỉ mục lại cả khối document cha cùng nested children**.
+Pros: one product is one hit at the parent level; you can accurately filter by the seller/status/price relationship and use `inner_hits` to see which offer matched. Cons: increases the number of Lucene documents; nested queries and aggregations add overhead; and **updating a single nested offer typically requires re-indexing the entire parent document along with its nested children**.
 
-### 4.4. Document riêng: mỗi offer là một đơn vị ghi
+### 4.4. Separate Documents: Each Offer Is a Write Unit
 
-Nếu tồn kho/giá của từng offer đổi liên tục, có thể xây dựng index mà **mỗi document đại diện một offer**:
+If each offer's inventory or price changes continuously, you can build an index where **each document represents one offer**:
 
 ```json
 {
@@ -126,40 +126,40 @@ Nếu tồn kho/giá của từng offer đổi liên tục, có thể xây dựn
   "status": "active",
   "stock": 6,
   "price_vnd": 15900000,
-  "product_title": "Điện thoại Galaxy S24 256GB"
+  "product_title": "Galaxy S24 256GB Phone"
 }
 ```
 
-Ưu điểm: sửa một offer không phải ghi lại mọi offer của sản phẩm; số liệu “đếm offer” dễ diễn giải; document nhỏ hơn. Hạn chế: tìm một sản phẩm cùng tất cả offer và trả một kết quả duy nhất cần **ghép ở ứng dụng**, denormalize thuộc tính sản phẩm, hoặc áp dụng kỹ thuật khác; một sản phẩm có 10 offer tạo 10 hit nếu không xử lý nhóm. Việc nhân bản `product_title` khiến đổi tên sản phẩm phải cập nhật nhiều offer document.
+Pros: modifying one offer does not require rewriting every offer of the product; "offer count" metrics are easy to interpret; documents are smaller. Cons: searching for a product along with all its offers and returning a single result requires **application-side merging**, denormalizing product attributes, or applying other techniques; a product with 10 offers produces 10 hits if grouping is not handled. Duplicating `product_title` means renaming a product requires updating many offer documents.
 
-### 4.5. Các lựa chọn khác
+### 4.5. Other Options
 
-| Mô hình | Lý do chọn | Cần lưu ý |
+| Model | Reason to Choose | Considerations |
 |---|---|---|
-| **Flat/denormalized** | Truy vấn một document nhanh, cấu trúc ít lồng nhau | Thông tin lặp hoặc giá trị tổng hợp có thể cũ |
-| **Object** | Dữ liệu cấu trúc đơn giản, không cần ràng buộc nhiều object cùng nhóm | Mảng object có thể khớp chéo thuộc tính |
-| **Nested** | Điều kiện trên cùng phần tử con; hiển thị một document cha | Write amplification, nested query và nested aggregation tốn tài nguyên hơn |
-| **Separate document/index** | Thực thể con ghi/đọc độc lập, vòng đời khác nhau | Không có JOIN phân tán tổng quát; cần mô hình read-side hoặc ghép kết quả |
-| **Flattened** | Dữ liệu khóa/giá trị linh hoạt, ví dụ thuộc tính tùy biến nhiều tên | Không tương đương nested; giá trị thường mang ngữ nghĩa keyword, không thay numeric mapping chuyên dụng |
-| **Join field (parent-child)** | Quan hệ cha/con trong cùng index mà child cần cập nhật độc lập | Ràng buộc routing cùng shard; query join tốn bộ nhớ/tính toán; thường chỉ dùng khi có lý do mạnh |
+| **Flat/denormalized** | Fast single-document queries, minimal nesting | Duplicated info or summary values may become stale |
+| **Object** | Simple structured data, no need to correlate multiple objects in a group | Arrays of objects can cross-match attributes |
+| **Nested** | Conditions on the same child element; returns one parent document | Write amplification; nested queries and aggregations consume more resources |
+| **Separate document/index** | Child entities are read/written independently with different lifecycles | No general distributed JOIN; requires a read-side model or result merging |
+| **Flattened** | Flexible key/value data, such as custom attributes with many key names | Not equivalent to nested; values usually carry keyword semantics and do not replace dedicated numeric mappings |
+| **Join field (parent-child)** | Parent/child relationship in the same index where children need independent updates | Same-shard routing constraints; join queries cost memory/compute; typically used only with strong justification |
 
-**Không có mô hình tốt nhất cho mọi hệ thống.** Quyết định phụ thuộc truy vấn trội, tốc độ cập nhật, giới hạn tài nguyên và yêu cầu nhất quán.
+**There is no single best model for every system.** The decision depends on dominant queries, update rates, resource limits, and consistency requirements.
 
-## 5. Ví dụ xuyên suốt: một sản phẩm có nhiều báo giá
+## 5. End-to-End Example: A Product with Multiple Offers
 
-Giả sử ứng dụng có những yêu cầu:
+Suppose the application has these requirements:
 
-- Trang tìm kiếm trả về **một thẻ cho mỗi sản phẩm**.
-- Có thể tìm “Galaxy S24” theo tên, lọc danh mục `dien-thoai` và giá bán khả dụng.
-- Người dùng chọn **seller-b còn hoạt động**, giá không quá 16 triệu; các điều kiện phải thuộc cùng offer.
-- Giá, trạng thái và tồn kho của từng offer có thể cập nhật độc lập.
-- Bộ phận vận hành cần dashboard số lượng sản phẩm theo danh mục; đội kinh doanh đôi khi cần số lượng offer.
+- The search page returns **one card per product**.
+- Users can search "Galaxy S24" by title and filter by category `dien-thoai` and available selling price.
+- Users select **active seller-b**, price at most 16 million; conditions must belong to the same offer.
+- Price, status, and stock of each offer can be updated independently.
+- Operations needs a dashboard of product counts per category; the business team occasionally needs offer counts.
 
-Để minh họa đúng ngữ nghĩa lọc, trước tiên dùng **một document sản phẩm với `offers` nested**. Sau đó phân tích khi nào mô hình này cần tách vì tần suất cập nhật.
+To demonstrate correct filter semantics, first use **one product document with `offers` as `nested`**. Then analyze when this model needs to be split due to update frequency.
 
-### 5.1. Tạo index và mapping cho read model sản phẩm
+### 5.1. Creating the Index and Mapping for the Product Read Model
 
-Các lệnh dưới đây là REST API dùng trong **Kibana Dev Tools/Elasticsearch Console** của một cluster thử nghiệm. Index `products_model_demo` là tên riêng cho bài học.
+The commands below are REST API calls used in **Kibana Dev Tools / Elasticsearch Console** on a test cluster. The index `products_model_demo` is a dedicated name for this lesson.
 
 ```http
 PUT /products_model_demo
@@ -194,31 +194,31 @@ PUT /products_model_demo
 }
 ```
 
-Giải thích mapping:
+Mapping explanation:
 
-| Trường | Kiểu | Vai trò truy vấn/cập nhật |
+| Field | Type | Query/Update Role |
 |---|---|---|
-| `product_id` | `keyword` | Định danh bền vững; thường dùng làm `_id` và khóa đồng bộ |
-| `title` | `text` | Full-text search với `match`/`multi_match` |
-| `title.raw` | `keyword` | Khớp hoặc sort theo tên nguyên giá trị khi thực sự cần |
-| `brand`, `category` | `keyword` | Filter và aggregation theo nhãn chuẩn hóa |
-| `min_active_price_vnd` | `long` | Giá thấp nhất trong các offer hợp lệ, phục vụ sort/filter nhanh |
-| `available` | `boolean` | Trạng thái suy diễn để lọc nhanh |
-| `updated_at` | `date` | Theo dõi thời điểm bản chiếu được cập nhật |
-| `offers` | `nested` | Giữ đúng các trường thuộc cùng một nhà bán |
+| `product_id` | `keyword` | Stable identifier; commonly used as `_id` and synchronization key |
+| `title` | `text` | Full-text search with `match`/`multi_match` |
+| `title.raw` | `keyword` | Exact matching or sorting on raw title when genuinely needed |
+| `brand`, `category` | `keyword` | Filtering and aggregation on normalized labels |
+| `min_active_price_vnd` | `long` | Lowest price among valid offers, for fast sorting/filtering |
+| `available` | `boolean` | Derived status for fast filtering |
+| `updated_at` | `date` | Tracks when the projection was updated |
+| `offers` | `nested` | Preserves fields belonging to the same seller |
 
-`dynamic: "strict"` giúp phát hiện tên field ngoài thiết kế khi ingest; dữ liệu sai field sẽ bị từ chối thay vì tự sinh mapping ngoài ý muốn. Đổi lại, tiến hóa schema cần được quản lý chủ động.
+`dynamic: "strict"` detects undesigned field names at ingest time; data with invalid fields is rejected instead of unintentionally auto-generating mappings. In return, schema evolution must be managed proactively.
 
-Trường `min_active_price_vnd` và `available` là **dữ liệu suy diễn** từ tập offers: phải định nghĩa rõ công thức, ví dụ chỉ tính offer có `status = active` và `stock > 0`. Nếu định nghĩa thay đổi, cần xây dựng lại document bị ảnh hưởng. Elasticsearch không tự tính và duy trì các trường tổng hợp này chỉ vì mảng nested đã thay đổi.
+The fields `min_active_price_vnd` and `available` are **derived data** from the set of offers: you must define the formula clearly, for example considering only offers with `status = active` and `stock > 0`. If the definition changes, affected documents must be rebuilt. Elasticsearch does not automatically compute and maintain these summary fields simply because the nested array changed.
 
-### 5.2. Ghi một document
+### 5.2. Indexing a Document
 
 ```http
 PUT /products_model_demo/_doc/p-101?refresh=wait_for
 {
   "product_id": "p-101",
-  "title": "Điện thoại Galaxy S24 256GB",
-  "description": "Điện thoại chụp ảnh đẹp và màn hình sáng",
+  "title": "Galaxy S24 256GB Phone",
+  "description": "Phone with great camera and bright display",
   "brand": "samsung",
   "category": "dien-thoai",
   "min_active_price_vnd": 15900000,
@@ -241,9 +241,9 @@ PUT /products_model_demo/_doc/p-101?refresh=wait_for
 }
 ```
 
-Với `_id = p-101`, mỗi lần upsert toàn bộ sản phẩm theo ID có thể cập nhật cùng thực thể tìm kiếm. `refresh=wait_for` giúp bài thực hành nhìn thấy document bằng search ngay sau phản hồi; dùng chính sách refresh hợp lý trong ứng dụng có tải ghi lớn.
+With `_id = p-101`, each full-product upsert by ID updates the same search entity. `refresh=wait_for` lets the lab see the document via search immediately after the response; use an appropriate refresh policy in applications with heavy write loads.
 
-### 5.3. Tìm sản phẩm theo nội dung và giá tổng hợp
+### 5.3. Searching Products by Content and Summary Price
 
 ```http
 GET /products_model_demo/_search
@@ -272,11 +272,11 @@ GET /products_model_demo/_search
 }
 ```
 
-Mô hình này cho phép điều kiện filter và sort trên trường ở cấp sản phẩm, không cần mở từng offer trong mọi truy vấn trang danh sách. Tuy nhiên, nếu thông tin `min_active_price_vnd` cập nhật trễ so với giá thực, kết quả cũng trễ theo. Đơn vị thanh toán cần kiểm tra lại giá/tồn kho trên nguồn giao dịch trước khi chốt đơn.
+This model enables filtering and sorting on product-level fields without opening every offer in every listing-page query. However, if `min_active_price_vnd` lags behind the actual price, search results also lag behind. The checkout service must re-verify price and inventory against the transactional source before confirming an order.
 
-### 5.4. Tìm đúng offer thuộc cùng nhà bán
+### 5.4. Matching the Exact Offer Belonging to the Same Seller
 
-Yêu cầu: “sản phẩm có báo giá **seller-b**, **active**, **stock > 0**, **price <= 16 triệu**”. Dùng `nested query` để mọi điều kiện áp dụng lên **cùng một phần tử**:
+Requirement: "products having an offer from **seller-b**, **active**, **stock > 0**, **price <= 16 million**". Use a `nested` query so all conditions apply to **the same element**:
 
 ```http
 GET /products_model_demo/_search
@@ -303,15 +303,15 @@ GET /products_model_demo/_search
 }
 ```
 
-Với dữ liệu mẫu, `p-101` khớp vì seller-b có giá 15.900.000 VND và tồn kho 6. `inner_hits` cho biết nested offer nào gây ra match, hữu ích nếu giao diện phải hiển thị đúng báo giá của nhà bán.
+With the sample data, `p-101` matches because `seller-b` has a price of 15,900,000 VND and stock of 6. `inner_hits` shows which nested offer caused the match, which is useful if the UI needs to display that specific seller's offer.
 
-Nếu đổi điều kiện `offers.seller_id` thành `seller-a` nhưng giữ `status = active`, query phải **không trả về p-101**, vì seller-a đang inactive. Đây chính là tình huống mảng `object` thường khiến kết quả sai.
+If you change `offers.seller_id` to `seller-a` while keeping `status = active`, the query must **not return `p-101`**, because `seller-a` is inactive. This is precisely the scenario where an `object` array produces wrong results.
 
-**Điểm đánh đổi:** nested bảo toàn tương quan trường trong truy vấn nhưng tạo thêm Lucene document ẩn. Nếu có 1 sản phẩm và 2 nested offers, Lucene lưu nhiều document nội bộ cho block đó dù ở cấp Elasticsearch bạn vẫn nhìn thấy **một hit sản phẩm**.
+**Trade-off:** `nested` preserves field correlation in queries but creates hidden Lucene documents. With 1 product and 2 nested offers, Lucene stores multiple internal documents for that block even though at the Elasticsearch level you still see **one product hit**.
 
-### 5.5. Phân biệt aggregation sản phẩm và aggregation nested offer
+### 5.5. Distinguishing Product Aggregations from Nested Offer Aggregations
 
-Đếm sản phẩm theo brand ở cấp cha:
+Counting products by brand at the parent level:
 
 ```http
 GET /products_model_demo/_search
@@ -325,7 +325,7 @@ GET /products_model_demo/_search
 }
 ```
 
-Khi cần đếm **offer theo trạng thái**, đi vào nested scope:
+When you need to count **offers by status**, enter the nested scope:
 
 ```http
 GET /products_model_demo/_search
@@ -346,36 +346,36 @@ GET /products_model_demo/_search
 }
 ```
 
-Ở ví dụ, aggregation cấp cha có 1 sản phẩm brand `samsung`; aggregation nested đếm 2 offer (1 active, 1 inactive). **Không được diễn giải `doc_count` trong nested aggregation như số sản phẩm.** Nếu muốn quay về thống kê cha từ các bucket nested, tìm hiểu `reverse_nested`.
+In the example, the parent-level aggregation has 1 product with brand `samsung`; the nested aggregation counts 2 offers (1 active, 1 inactive). **Do not interpret `doc_count` in a nested aggregation as the number of products.** If you want to return to parent statistics from nested buckets, look into `reverse_nested`.
 
-## 6. Đơn vị cập nhật: chi phí của nested và denormalization
+## 6. Update Unit: The Cost of Nested and Denormalization
 
-### 6.1. Update chỉ một trường vẫn có thể tốn nhiều công việc
+### 6.1. Updating a Single Field Can Still Be Expensive
 
-Elasticsearch hỗ trợ `_update` để chỉ gửi trường cần sửa:
+Elasticsearch supports `_update` so you only have to send the field that needs modification:
 
 ```http
 POST /products_model_demo/_update/p-101
 {
   "doc": {
-    "description": "Điện thoại có camera tốt và màn hình sáng",
+    "description": "Phone with a great camera and bright display",
     "updated_at": "2026-11-29T09:05:00Z"
   }
 }
 ```
 
-Đây là **partial update ở API**, nghĩa là ứng dụng không phải gửi lại toàn bộ JSON. Nhưng ở tầng Lucene, document đã lập chỉ mục về cơ bản được thay bằng một phiên bản mới: Elasticsearch đọc/biến đổi `_source` rồi lập chỉ mục lại kết quả; với nested, block parent và children liên quan cũng bị ảnh hưởng. Vì vậy **partial update không đồng nghĩa cập nhật tại chỗ đúng vài byte trên đĩa**.
+This is a **partial update at the API level**, meaning the application does not have to send the full JSON again. At the Lucene layer, however, an indexed document is essentially replaced with a new version: Elasticsearch reads/transforms `_source` and re-indexes the result; with `nested`, the parent block and related children are affected as well. Therefore, **a partial update does not mean an in-place modification of a few bytes on disk**.
 
-Các hệ quả:
+Consequences:
 
-- Document lớn làm tăng chi phí serialize, parse, indexing và I/O mỗi lần sửa.
-- Một mảng nested dài làm tăng số Lucene document nội bộ phải xây dựng lại.
-- Nhiều client cùng sửa những nested child khác nhau vẫn có thể tranh chấp **cùng parent document**.
-- Update thường xuyên làm phát sinh phiên bản document cũ cần xử lý qua vòng đời segment/merge.
+- Large documents increase serialization, parsing, indexing, and I/O costs on every edit.
+- A long nested array increases the number of internal Lucene documents that must be rebuilt.
+- Multiple clients concurrently modifying different nested children still contend on **the same parent document**.
+- Frequent updates generate old document versions that must be cleaned up through the segment/merge lifecycle.
 
-### 6.2. Ví dụ sửa tồn kho nested
+### 6.2. Example of Updating Nested Inventory
 
-Có thể dùng Painless script để sửa một phần tử nested trong `_source`; ví dụ cập nhật tồn kho seller-b:
+You can use a Painless script to modify a nested element in `_source`; for example, updating `seller-b`'s inventory:
 
 ```http
 POST /products_model_demo/_update/p-101
@@ -391,21 +391,21 @@ POST /products_model_demo/_update/p-101
 }
 ```
 
-Lệnh thay đổi `stock` trong `_source`, nhưng vẫn cần lập chỉ mục lại document cùng các nested children liên quan. Nếu giá trị `available` hoặc `min_active_price_vnd` cần thay đổi theo kết quả mới, script/logic đồng bộ phải cập nhật các trường suy diễn đó một cách nhất quán. Không tự mặc định Elasticsearch có trigger tính lại các trường tổng hợp.
+The command changes `stock` in `_source`, yet it still re-indexes the document along with its related nested children. If `available` or `min_active_price_vnd` needs to change based on the new result, the script or sync logic must consistently update those derived fields. Do not assume Elasticsearch has triggers to recalculate summary fields automatically.
 
-Mọi dữ liệu nghiệp vụ đưa vào script nên thông qua `params`, tránh nối chuỗi script từ đầu vào không tin cậy. Với bài toán tồn kho có nhiều giao dịch đồng thời, không nên coi Elasticsearch là nơi duy nhất đảm bảo trừ tồn kho có tính giao dịch.
+All business data passed into scripts should go through `params`; avoid concatenating scripts from untrusted input. For inventory workloads with many concurrent transactions, do not rely on Elasticsearch as the sole mechanism for transactional stock deduction.
 
-### 6.3. Đơn vị ghi độc lập quyết định ranh giới document
+### 6.3. Independent Write Units Determine Document Boundaries
 
-Giả sử một sản phẩm có 1.000 offer và mỗi offer đổi giá 20 lần/giờ. Một parent document chứa toàn bộ 1.000 nested offers sẽ phải xử lý lượng công việc ghi rất lớn khi từng offer đổi. Trong bối cảnh đó, **mỗi offer là một document độc lập** thường có lợi hơn.
+Suppose a product has 1,000 offers and each offer changes price 20 times per hour. A parent document containing all 1,000 nested offers would incur massive write work whenever an offer changes. In that context, **making each offer an independent document** is usually more advantageous.
 
-Ngược lại, nếu mỗi sản phẩm chỉ có tối đa 3 offer, ít khi cập nhật, và ứng dụng luôn cần tất cả offer trong một thẻ kết quả, nested có thể là lựa chọn hợp lý. Quyết định phải dựa trên **phân bố thực tế** (trung vị và trường hợp có nhiều offer nhất), không chỉ dựa vào trung bình.
+Conversely, if each product has at most 3 offers, updates rarely, and the application always needs all offers in a single result card, `nested` can be a reasonable choice. The decision must be based on the **actual distribution** (median and worst-case offer count), not just the average.
 
-## 7. Tách offer thành document riêng khi tốc độ cập nhật cao
+## 7. Splitting Offers into Separate Documents When Update Rates Are High
 
-Một phương án khác là lưu từng offer trong index `offers_model_demo`, đồng thời vẫn duy trì một read model sản phẩm tối giản phục vụ trang kết quả. Điều này thường là **hai bản chiếu của cùng nguồn nghiệp vụ**, với quy tắc đồng bộ rõ ràng.
+Another option is to store each offer in an `offers_model_demo` index while maintaining a minimal product read model for the search results page. This typically amounts to **two projections of the same business source**, with clear synchronization rules.
 
-### 7.1. Mapping cho offer document
+### 7.1. Mapping for Offer Documents
 
 ```http
 PUT /offers_model_demo
@@ -426,7 +426,7 @@ PUT /offers_model_demo
 }
 ```
 
-Chèn một offer có ID ổn định:
+Inserting an offer with a stable ID:
 
 ```http
 PUT /offers_model_demo/_doc/p-101_seller-b?refresh=wait_for
@@ -437,12 +437,12 @@ PUT /offers_model_demo/_doc/p-101_seller-b?refresh=wait_for
   "status": "active",
   "stock": 6,
   "price_vnd": 15900000,
-  "product_title": "Điện thoại Galaxy S24 256GB",
+  "product_title": "Galaxy S24 256GB Phone",
   "updated_at": "2026-11-29T09:00:00Z"
 }
 ```
 
-Với mô hình này, cập nhật `stock` của seller-b chỉ tác động đến **offer document tương ứng**, không phải toàn bộ offers của sản phẩm:
+With this model, updating `seller-b`'s `stock` affects only **the corresponding offer document**, not all offers of the product:
 
 ```http
 POST /offers_model_demo/_update/p-101_seller-b
@@ -454,9 +454,9 @@ POST /offers_model_demo/_update/p-101_seller-b
 }
 ```
 
-Partial update vẫn phải lập chỉ mục lại **offer document**, nhưng đơn vị dữ liệu nhỏ và không buộc tái xây dựng toàn bộ sibling offers.
+A partial update still re-indexes the **offer document**, but the data unit is small and does not force rebuilding all sibling offers.
 
-### 7.2. Truy vấn offer theo các điều kiện cùng document
+### 7.2. Querying Offers with Same-Document Conditions
 
 ```http
 GET /offers_model_demo/_search
@@ -475,18 +475,18 @@ GET /offers_model_demo/_search
 }
 ```
 
-Vì mỗi offer là một document, các điều kiện nằm cùng document mà không cần `nested`. Đổi lại, một sản phẩm có nhiều offer tạo nhiều hits nếu query không giới hạn seller hoặc không gom nhóm ở tầng ứng dụng.
+Because each offer is a separate document, the conditions reside in the same document without needing `nested`. In return, a product with multiple offers produces multiple hits if the query does not filter by seller or group at the application layer.
 
-### 7.3. Muốn một hit cho mỗi sản phẩm thì sao?
+### 7.3. What If You Want One Hit Per Product?
 
-Có một vài lựa chọn:
+There are several options:
 
-1. **Search index sản phẩm:** duy trì một document/product chứa các trường tìm kiếm và tổng hợp như `min_active_price_vnd`. Trang kết quả truy vấn index này; khi xem chi tiết hoặc đặt hàng, đọc offers từ index/nguồn tương ứng.
-2. **Denormalize dữ liệu sản phẩm vào offer:** mỗi offer có `product_title`/`brand` để tìm kiếm, rồi gom hits theo `product_id` ở ứng dụng. Đổi tiêu đề sản phẩm đòi cập nhật nhiều offer documents.
-3. **Field collapsing:** nếu `product_id` là keyword có doc values, `collapse` có thể giới hạn hits về một hit đại diện cho mỗi product ID. Tuy nhiên **`hits.total` và aggregation không tự trở thành tổng số product duy nhất**; cần thiết kế thống kê riêng.
-4. **Join field parent-child:** cân nhắc khi child thật sự cần cập nhật độc lập trong cùng index mà vẫn cần một số truy vấn quan hệ cha/con; chấp nhận chi phí join và yêu cầu routing.
+1. **Product search index:** maintain one document per product containing searchable fields and summary fields like `min_active_price_vnd`. The results page queries this index; when viewing details or placing an order, read offers from the corresponding index/source.
+2. **Denormalize product data into offers:** each offer carries `product_title`/`brand` for search, and the application groups hits by `product_id`. Renaming a product requires updating many offer documents.
+3. **Field collapsing:** if `product_id` is a `keyword` with doc values, `collapse` can limit hits to one representative hit per product ID. However, **`hits.total` and aggregations do not automatically become the unique product count**; dedicated statistics must be designed.
+4. **Join field parent-child:** consider when children truly need independent updates within the same index while still needing some parent/child queries; accept join costs and routing requirements.
 
-Ví dụ collapse khi search trên offer:
+Example of `collapse` when searching over offers:
 
 ```http
 GET /offers_model_demo/_search
@@ -508,13 +508,13 @@ GET /offers_model_demo/_search
 }
 ```
 
-Với dữ liệu có nhiều offer/product, `collapse` thay đổi cách chọn **hits hiển thị**, không phải phép gộp tất cả các trường hoặc một phép JOIN hai index. Muốn sắp theo **giá thấp nhất trong mỗi nhóm sản phẩm** và có pagination/aggregation chính xác, cần xác định ngữ nghĩa cụ thể rồi chọn read model phù hợp.
+When a product has many offers, `collapse` changes how **displayed hits** are selected; it is not a merge of all fields or a two-index JOIN. If you want to sort by **the lowest price within each product group** and get accurate pagination and aggregations, define exact semantics first and pick the appropriate read model.
 
-## 8. Join field: trường hợp ngoại lệ cần cân nhắc kỹ
+## 8. Join Field: An Exception Requiring Careful Consideration
 
-Elasticsearch hỗ trợ kiểu `join` để biểu diễn parent-child **trong cùng một index**. Child có thể là document độc lập, nhưng parent và child liên quan **phải nằm cùng shard**, thường bằng routing theo parent. Các query như `has_child` và `has_parent` có chi phí cao hơn nhiều trường hợp denormalized/nested; việc duy trì global ordinals và phân bố dữ liệu cũng ảnh hưởng hiệu năng.
+Elasticsearch supports the `join` field type to represent parent-child relationships **within the same index**. Children can be independent documents, but related parents and children **must reside on the same shard**, typically via parent routing. Queries like `has_child` and `has_parent` are significantly more expensive than most denormalized/nested approaches; maintaining global ordinals and data distribution also affects performance.
 
-Ví dụ mapping tối giản:
+Minimal mapping example:
 
 ```http
 PUT /catalog_join_demo
@@ -535,13 +535,13 @@ PUT /catalog_join_demo
 }
 ```
 
-Document cha và con:
+Parent and child documents:
 
 ```http
 PUT /catalog_join_demo/_doc/p-101
 {
   "product_id": "p-101",
-  "title": "Điện thoại Galaxy S24 256GB",
+  "title": "Galaxy S24 256GB Phone",
   "relation": "product"
 }
 
@@ -556,7 +556,7 @@ PUT /catalog_join_demo/_doc/p-101_seller-b?routing=p-101
 }
 ```
 
-Query parent có child phù hợp:
+Querying parents that have a matching child:
 
 ```http
 GET /catalog_join_demo/_search
@@ -577,11 +577,11 @@ GET /catalog_join_demo/_search
 }
 ```
 
-Đây là minh họa cơ chế, **không phải khuyến nghị mặc định**. Khi dùng join, cần quản lý cùng shard, routing khi cập nhật/xóa child, giới hạn quan hệ, chi phí truy vấn và hồi phục. Không thể dùng `join` như một cách nối hai index tùy ý. Các hệ thống có quan hệ đơn giản và số lượng child nhỏ thường nên so sánh với nested/denormalization trước.
+This illustrates the mechanism and is **not a default recommendation**. When using `join`, you must manage shard co-location, routing on child updates/deletes, relationship limits, query cost, and recovery. You cannot use `join` as an arbitrary way to join two indices. Systems with simple relationships and small child counts should usually compare against `nested` or denormalization first.
 
-## 9. Khi nào dùng `flattened`, `nested` hay field tường minh?
+## 9. When to Use `flattened`, `nested`, or Explicit Fields?
 
-Nhiều hệ thống sản phẩm có tập thuộc tính tùy biến như:
+Many product catalogs have customizable attribute sets such as:
 
 ```json
 {
@@ -593,16 +593,16 @@ Nhiều hệ thống sản phẩm có tập thuộc tính tùy biến như:
 }
 ```
 
-Nếu mỗi danh mục có hàng trăm khóa khác nhau, việc tự động tạo field mapping cho mọi khóa có thể gây **mapping explosion**. Kiểu `flattened` (trên các phiên bản hỗ trợ) là lựa chọn để index một tập key/value linh hoạt mà không sinh một field mapping riêng cho từng khóa.
+If each category has hundreds of distinct keys, automatically creating field mappings for every key can cause **mapping explosion**. The `flattened` type (on supported versions) is an option for indexing a flexible key/value set without generating a separate field mapping for each key.
 
-Tuy nhiên:
+However:
 
-- `flattened` không giữ ngữ nghĩa **mảng object có nhiều phần tử** như `nested`.
-- Giá trị được xử lý với hành vi gần với keyword; không nên mặc định truy vấn số học `range` trên chuỗi `"100"` và `"20"` giống so sánh `long`.
-- Những field quan trọng đối với sort/filter số, ngày, địa lý hoặc relevance thường nên được mapping **tường minh**, còn thuộc tính phát sinh ít dùng có thể đưa vào `flattened` nếu phù hợp.
-- Cần giới hạn kích thước/tổ hợp khóa và xác định chính sách validate dữ liệu ngay ở pipeline ingest.
+- `flattened` does not preserve **multi-element object array** semantics like `nested`.
+- Values are processed with keyword-like behavior; do not assume numeric `range` queries on strings `"100"` and `"20"` behave like `long` comparisons.
+- Fields important for numeric, date, or geo sorting/filtering or relevance should typically be mapped **explicitly**, while rarely used ad-hoc attributes can go into `flattened` if appropriate.
+- You should bound key counts/combinations and enforce data validation policies directly in the ingest pipeline.
 
-Ví dụ kết hợp field chính và flattened:
+Example combining core fields and `flattened`:
 
 ```http
 PUT /catalog_attributes_demo
@@ -617,13 +617,13 @@ PUT /catalog_attributes_demo
 }
 ```
 
-Thiết kế này phù hợp khi ứng dụng cần filter nhanh trên giá bằng kiểu số, đồng thời có nhiều nhãn tùy biến ít quan trọng. Không dùng `flattened` chỉ vì muốn tránh phân tích yêu cầu dữ liệu.
+This design works well when the application needs fast numeric filtering on price while holding many low-priority custom labels. Do not use `flattened` simply to avoid analyzing data requirements.
 
-## 10. Tách mô hình ghi nghiệp vụ khỏi mô hình tìm kiếm
+## 10. Separating the Transactional Write Model from the Search Model
 
-Đối với hệ thống bán hàng, **nguồn dữ liệu giao dịch** thường là nơi quyết định chính thức về giá, tồn kho, đơn hàng và các quy tắc nhất quán. Elasticsearch đóng vai trò **search/read projection** được cập nhật từ nguồn đó.
+For e-commerce systems, the **transactional data source** is normally the authoritative record for prices, inventory, orders, and consistency rules. Elasticsearch serves as a **search/read projection** updated from that source.
 
-Một luồng dữ liệu điển hình:
+A typical data flow:
 
 ```mermaid
 flowchart LR
@@ -636,35 +636,35 @@ flowchart LR
     P["Checkout / inventory API"] --> A
 ```
 
-**Ý nghĩa:** người dùng có thể tìm nhanh bằng read model; thao tác cần độ chính xác giao dịch (chốt giá, trừ tồn kho) vẫn cần xác nhận ở dịch vụ nguồn. Search index có thể cập nhật **eventually consistent**, và độ trễ đồng bộ cần được đo/giám sát.
+**Meaning:** users can search quickly using the read model; operations requiring transactional accuracy (locking prices, deducting stock) still verify against the source service. The search index can be updated in an **eventually consistent** manner, and synchronization lag must be measured and monitored.
 
-### 10.1. Thiết kế event để có thể tái lập projection
+### 10.1. Designing Events to Rebuild Projections
 
-- Dùng **ID ổn định** làm `_id`, ví dụ `product_id` hoặc `product_id + seller_id`, để giảm tạo trùng khi xử lý sự kiện lại.
-- Định nghĩa **thứ tự thay đổi** (version, timestamp đáng tin cậy hoặc sequence riêng của nguồn) để sự kiện cũ không ghi đè trạng thái mới.
-- Có xử lý retry, dead-letter queue và replay khi mapping hoặc pipeline thay đổi.
-- Cần khả năng **rebuild toàn bộ read model** từ nguồn chuẩn hoặc lịch sử sự kiện đủ đầy.
-- Xử lý xóa nghiệp vụ rõ ràng: xóa hoặc đánh dấu không còn hiệu lực trong index, không để document “mồ côi”.
-- Phân biệt **đồng bộ thành công** với **search visibility**; Elasticsearch gần thời gian thực và có chu kỳ refresh.
+- Use a **stable ID** as `_id`, such as `product_id` or `product_id + seller_id`, to reduce duplicate creation when events are reprocessed.
+- Define **change ordering** (version, reliable timestamp, or source-specific sequence) so stale events do not overwrite newer state.
+- Implement retries, dead-letter queues, and replay capabilities when mappings or pipelines change.
+- Maintain the ability to **rebuild the entire read model** from the authoritative source or complete event history.
+- Handle business deletions explicitly: delete or mark inactive in the index, leaving no "orphan" documents.
+- Distinguish **sync completion** from **search visibility**; Elasticsearch is near real-time and depends on refresh cycles.
 
-Nếu sự kiện giá và tồn kho của cùng offer đến lệch thứ tự, cập nhật từng field không có kiểm soát có thể tạo tổ hợp giá/tồn kho chưa bao giờ tồn tại ở nguồn. Thiết kế event cần nêu rõ **snapshot trạng thái** hay **delta**, quyền quyết định phiên bản và thứ tự xử lý.
+If price and inventory events for the same offer arrive out of order, uncontrolled field-by-field updates can produce a price/inventory combination that never existed at the source. Event design must specify **state snapshots** vs. **deltas**, version authority, and ordering guarantees.
 
-### 10.2. Dùng version để ngăn cập nhật cũ
+### 10.2. Using Versions to Prevent Stale Updates
 
-Elasticsearch hỗ trợ các cơ chế kiểm soát cạnh tranh như `if_seq_no` và `if_primary_term`. Ví dụ đọc document hiện tại:
+Elasticsearch supports concurrency control mechanisms such as `if_seq_no` and `if_primary_term`. For example, read the current document:
 
 ```http
 GET /products_model_demo/_doc/p-101
 ```
 
-Lấy `_seq_no` và `_primary_term` từ phản hồi, sau đó dùng cặp giá trị này trong yêu cầu cập nhật:
+Retrieve `_seq_no` and `_primary_term` from the response, then pass that pair in the update request:
 
 ```http
 PUT /products_model_demo/_doc/p-101?if_seq_no=<SEQ_NO>&if_primary_term=<PRIMARY_TERM>
 {
   "product_id": "p-101",
-  "title": "Điện thoại Galaxy S24 256GB",
-  "description": "Điện thoại có camera tốt và màn hình sáng",
+  "title": "Galaxy S24 256GB Phone",
+  "description": "Phone with a great camera and bright display",
   "brand": "samsung",
   "category": "dien-thoai",
   "min_active_price_vnd": 15900000,
@@ -687,29 +687,29 @@ PUT /products_model_demo/_doc/p-101?if_seq_no=<SEQ_NO>&if_primary_term=<PRIMARY_
 }
 ```
 
-Hai tham số trong dấu ngoặc nhọn là **placeholder cần thay bằng số thật** từ phản hồi GET. Nếu document đã bị client khác thay đổi, thao tác có thể trả `409 version_conflict_engine_exception`. OCC giúp tránh ghi đè một cách mù quáng; nó **không tự đảm bảo** rằng sự kiện từ hệ thống nguồn được xử lý theo đúng thứ tự nghiệp vụ. Với CDC/event stream, vẫn cần quy tắc version từ nguồn hoặc projection logic chống sự kiện đến muộn.
+The two parameters in angle brackets are **placeholders that must be replaced with actual numbers** from the GET response. If the document was modified by another client in the meantime, the operation returns `409 version_conflict_engine_exception`. Optimistic concurrency control (OCC) prevents blind overwrites; it **does not automatically guarantee** that events from the source system are processed in the correct business order. With CDC/event streams, you still need source version rules or projection logic to reject late-arriving events.
 
-## 11. Thiết kế cho query và aggregation
+## 11. Designing for Queries and Aggregations
 
-### 11.1. Một hit là một đơn vị được đếm
+### 11.1. One Hit Is One Counted Unit
 
-Nếu index sản phẩm có 100 document và mỗi document có 3 offer, `terms aggregation` trên `brand` ở cấp sản phẩm có thể đếm 100 sản phẩm. Nếu mỗi offer là document riêng và có `brand` denormalized, aggregation tương tự sẽ đếm tới 300 **offer documents**. Hai số trả lời hai câu hỏi khác nhau.
+If the product index has 100 documents and each document has 3 offers, a `terms` aggregation on `brand` at the product level counts 100 products. If each offer is a separate document with `brand` denormalized, the same aggregation counts up to 300 **offer documents**. The two numbers answer two different questions.
 
-Muốn số lượng sản phẩm duy nhất trên index offer, có thể dùng `cardinality` của `product_id`, nhưng đây là phép **ước lượng**, không tự đồng nghĩa đếm chính xác toàn bộ ID trong trường hợp lớn. Muốn báo cáo chính xác, cân nhắc read model với một document/product hoặc một pipeline thống kê riêng.
+To get the unique product count on the offer index, you can use `cardinality` on `product_id`, but this is an **approximation** and does not equate to an exact count across all IDs at large scale. For exact reporting, consider a read model with one document per product or a dedicated analytics pipeline.
 
-### 11.2. Một query có thể cần nhiều projection
+### 11.2. One Query Flow May Require Multiple Projections
 
-Ví dụ trang thương mại điện tử:
+Example e-commerce flow:
 
-1. Search trên `products_model_demo` để tìm sản phẩm theo tên, brand, category và sắp giá dự kiến.
-2. Từ một trang hits có `product_id`, đọc thông tin offer hiện tại cho **các ID trong trang** bằng một batch query `terms` phù hợp, thay vì mỗi hit gửi một HTTP request riêng.
-3. Khi checkout, xác nhận lại giá và tồn kho ở nguồn giao dịch.
+1. Search `products_model_demo` to find products by title, brand, category, and sort by expected price.
+2. From a page of hits containing `product_id`s, fetch current offer details for **the IDs on that page** using an appropriate batch `terms` query, rather than sending one HTTP request per hit.
+3. At checkout, re-confirm price and stock against the transactional source.
 
-Ưu điểm: không bắt mọi điều kiện động phải được nhúng vào product document lớn. Đổi lại, hai truy vấn đọc có thể nhìn thấy **hai thời điểm cập nhật khác nhau**; cần xác định UX chấp nhận độ trễ và hiển thị trạng thái dự phòng.
+Advantage: avoids embedding every dynamic condition into a large product document. Trade-off: the two read queries may observe **two different update timestamps**; UX must define acceptable staleness and fallback state displays.
 
-### 11.3. Độ lớn document ảnh hưởng đường truyền và bộ nhớ
+### 11.3. Document Size Affects Network and Memory
 
-Một search hit thường trả về `_source`, có thể chứa nested arrays dài. Với trang danh sách, chỉ cần các field thiết yếu; có thể dùng `_source` filtering:
+A search hit usually returns `_source`, which can contain long nested arrays. For listing pages, only essential fields are needed; you can use `_source` filtering:
 
 ```http
 GET /products_model_demo/_search
@@ -730,88 +730,88 @@ GET /products_model_demo/_search
 }
 ```
 
-Giới hạn trường trả về giúp giảm payload cho client, nhưng **không làm nhỏ document đã lập chỉ mục** và không loại chi phí index lại nested khi cập nhật. Vì vậy, vẫn cần quyết định đúng độ hạt dữ liệu.
+Limiting returned fields reduces client payload size, but **does not shrink the indexed document** and does not eliminate nested re-indexing cost during updates. Therefore, choosing the right data granularity remains essential.
 
-## 12. Quy trình quyết định mô hình một cách có hệ thống
+## 12. A Systematic Modeling Decision Flow
 
-Có thể sử dụng chuỗi quyết định sau:
+You can use the following decision tree:
 
 ```text
-Truy vấn trả một sản phẩm hay một offer/sự kiện?
+Does the query return a product or an offer/event?
        |
-       +-- Sản phẩm: ưu tiên một product search document
+       +-- Product: prefer one product search document
        |      |
-       |      +-- Cần kiểm tra nhiều thuộc tính cùng một offer?
-       |      |      +-- Có: xem nested hoặc query offers riêng
-       |      |      +-- Không: field tổng hợp/flat có thể đủ
+       |      +-- Need to check multiple attributes on the same offer?
+       |      |      +-- Yes: consider nested or querying offers separately
+       |      |      +-- No: summary/flat fields may suffice
        |      |
-       |      +-- Offers cập nhật rất thường xuyên hoặc rất nhiều?
-       |             +-- Có: tách offer document; dùng projection tổng hợp
-       |             +-- Không: nested đáng để benchmark
+       |      +-- Offers updated very frequently or very numerous?
+       |             +-- Yes: split offer documents; use summary projection
+       |             +-- No: nested is worth benchmarking
        |
-       +-- Offer/sự kiện: một document cho từng đơn vị độc lập
+       +-- Offer/event: one document per independent unit
               |
-              +-- Cần hiển thị/truy vấn thuộc tính sản phẩm?
-                     +-- Denormalize có kiểm soát
-                     +-- Hoặc lấy thêm dữ liệu theo batch ở ứng dụng
+              +-- Need to display/query product attributes?
+                     +-- Controlled denormalization
+                     +-- Or batch-fetch extra data in the application
 ```
 
-Sau đó kiểm tra:
+Then validate against these criteria:
 
-| Tiêu chí | Câu hỏi kiểm chứng |
+| Criterion | Validation Question |
 |---|---|
-| **Search correctness** | Query có thể khớp sai thuộc tính từ hai object khác nhau không? |
-| **Update granularity** | Một thay đổi nhỏ làm cập nhật bao nhiêu Lucene document? |
-| **Write frequency** | Bao nhiêu update/giây trên một product ID hoặc shard group? |
-| **Document size** | Kích thước `_source` trung bình/P95/P99 và số nested object lớn nhất? |
-| **Read payload** | Có phải tải hàng nghìn offers chỉ để vẽ một thẻ sản phẩm? |
-| **Aggregations** | Count/bucket đại diện sản phẩm, offer hay nested item? |
-| **Consistency** | Trường tổng hợp và dữ liệu gốc có thể lệch bao lâu? |
-| **Operational cost** | Index/shard count, memory, disk, merge, refresh và khả năng rebuild? |
-| **Evolution** | Khi mapping đổi, có thể reindex và chuyển alias không? |
+| **Search correctness** | Can a query falsely match attributes from two different objects? |
+| **Update granularity** | How many Lucene documents does a small change re-index? |
+| **Write frequency** | How many updates/sec occur per product ID or shard group? |
+| **Document size** | What is the average/P95/P99 `_source` size and max nested object count? |
+| **Read payload** | Must thousands of offers be loaded just to render a product card? |
+| **Aggregations** | Do counts/buckets represent products, offers, or nested items? |
+| **Consistency** | How long can summary fields lag behind source data? |
+| **Operational cost** | What are the index/shard counts, memory, disk, merge, refresh, and rebuild costs? |
+| **Evolution** | When mappings change, can you reindex and swap aliases? |
 
-## 13. Khi nào dùng index khác, routing hoặc rollover?
+## 13. When to Use Separate Indices, Routing, or Rollover?
 
-### 13.1. Không chia index chỉ vì bảng dữ liệu khác nhau
+### 13.1. Do Not Split Indices Merely Because Source Tables Differ
 
-Một bảng quan hệ không mặc nhiên cần một index Elasticsearch. Ngược lại, một bảng nguồn cũng có thể sinh nhiều **read index** cho các luồng query khác nhau, chẳng hạn index sản phẩm cho giao diện tìm kiếm, index offer cho bảng giá và index sự kiện cho phân tích lịch sử.
+One relational table does not automatically require one Elasticsearch index. Conversely, one source table can produce multiple **read indices** for different query flows—such as a product index for search UI, an offer index for pricing tables, and an event index for historical analytics.
 
-Số lượng index và shard có chi phí metadata, file handle, heap và vận hành. Chỉ tách index khi có lợi ích cụ thể về vòng đời dữ liệu, tốc độ cập nhật, mapping, phân quyền, truy vấn hoặc retention.
+Every index and shard incurs metadata, file handle, heap, and operational costs. Split indices only when there is a concrete benefit in data lifecycle, update rate, mapping, access control, query pattern, or retention.
 
-### 13.2. Routing không phải phép JOIN
+### 13.2. Routing Is Not a JOIN
 
-Custom `routing` giúp chọn shard theo khóa (ví dụ `product_id`) nhưng không tự tạo quan hệ bảng hoặc ngữ nghĩa nested. Nếu định tuyến mọi offer của một sản phẩm tới cùng shard, một sản phẩm cực lớn có thể tạo **hot shard**. Nếu dùng custom routing, các truy vấn đọc/update/delete theo ID phải đưa đúng giá trị routing.
+Custom `routing` selects a shard by key (e.g., `product_id`), but it does not create table relationships or nested semantics. If you route all offers of a product to the same shard, an extremely large product can create a **hot shard**. When using custom routing, read/update/delete requests by ID must supply the exact same routing value.
 
-### 13.3. Với event theo thời gian, xem data stream và lifecycle
+### 13.3. For Time-Series Events, Consider Data Streams and Lifecycle
 
-Log, clickstream, telemetry hoặc sự kiện đơn hàng thường có **đơn vị ghi bất biến là một event**, không phải document chứa một mảng mọi sự kiện của khách hàng. Với workload theo thời gian, có thể dùng data stream và lifecycle phù hợp để quản lý backing indices, rollover và retention. Tổ chức này khác với việc nhét hàng triệu event vào một document duy nhất rồi cập nhật liên tục.
+Logs, clickstreams, telemetry, or order events typically have **an event as an immutable write unit**, rather than a single customer document containing a growing array of all events. For time-based workloads, you can use data streams and appropriate lifecycle policies to manage backing indices, rollover, and retention. This differs from stuffing millions of events into a single document and continuously updating it.
 
-### 13.4. Khi mapping thay đổi
+### 13.4. When Mappings Change
 
-Một số thay đổi kiểu field không thể áp trực tiếp lên dữ liệu đã lập chỉ mục theo cách mong muốn. Quy trình phổ biến:
+Certain field type changes cannot be applied directly in place to already-indexed data as desired. The common workflow is:
 
-1. Tạo index mới với mapping đã sửa.
-2. Rebuild/reindex dữ liệu từ nguồn phù hợp.
-3. Kiểm tra số lượng, query quan trọng, aggregation và chất lượng kết quả.
-4. Chuyển alias của ứng dụng sang index mới theo quy trình cutover.
-5. Giữ index cũ trong thời gian rollback cần thiết trước khi xử lý retention.
+1. Create a new index with the revised mapping.
+2. Rebuild/reindex data from the appropriate source.
+3. Verify document counts, critical queries, aggregations, and result quality.
+4. Switch the application alias to the new index via a controlled cutover.
+5. Retain the old index for the required rollback window before applying retention policies.
 
-Việc thay mô hình từ nested sang offer documents riêng là thay đổi **ngữ nghĩa document và query**, không đơn giản chỉ đổi một dòng mapping.
+Changing a model from `nested` to separate offer documents changes **document and query semantics**, not just a single line in the mapping.
 
-## 14. Quan sát hiệu năng và sửa sai mô hình
+## 14. Observing Performance and Fixing Modeling Mistakes
 
-Các chỉ báo cảnh báo mô hình document không còn phù hợp:
+Warning signs that a document model is no longer appropriate:
 
-- Tăng đột biến CPU/indexing pressure khi chỉ có trường tồn kho thay đổi.
-- Thời gian update tăng theo số lượng nested child trong một parent.
-- Document có `_source` rất lớn, quá nhiều nested objects hoặc chạm giới hạn mapping/nested.
-- Có nhiều version conflict vì các client sửa các phần khác nhau của cùng document.
-- Aggregation đếm sai “số sản phẩm” vì đơn vị hit thực chất là offer.
-- Dữ liệu tổng hợp như giá thấp nhất sai lệch vì pipeline cập nhật không đồng bộ.
-- Query cần lọc seller/status trên cùng offer nhưng được viết trên `object` thường.
-- Phải gửi hàng nghìn request đọc bổ sung vì document không chứa dữ liệu hiển thị cần thiết.
+- Spikes in CPU/indexing pressure when only an inventory field changes.
+- Update latency grows with the number of nested children in a parent.
+- Documents have very large `_source`, excessive nested objects, or hit mapping/nested limits.
+- Frequent version conflicts because clients edit different parts of the same document.
+- Aggregations miscount "product counts" because each hit is actually an offer.
+- Summary fields like minimum price drift out of sync due to pipeline lag or failures.
+- Queries requiring seller/status on the same offer are written against a regular `object`.
+- Thousands of extra read requests are needed because documents lack display fields.
 
-Một số API quan sát hữu ích trên index thử nghiệm:
+Useful observation APIs on a test index:
 
 ```http
 GET /products_model_demo/_stats/indexing,merges,refresh,search?pretty
@@ -835,90 +835,90 @@ GET /products_model_demo/_search
 }
 ```
 
-`profile: true` giúp nhìn thấy các thành phần truy vấn và thời gian thực thi theo shard, nhưng có overhead và không thể thay thế benchmark throughput/latency thực tế. Nên thử với kích thước dataset đại diện và nhiều kịch bản: tìm kiếm, lọc, aggregation, cập nhật đồng thời, bulk ingest và refresh.
+`profile: true` reveals query components and per-shard execution times, but it carries overhead and cannot replace real throughput/latency benchmarks. Test with representative dataset sizes and multiple scenarios: search, filtering, aggregations, concurrent updates, bulk ingest, and refresh.
 
-Đặc biệt, cần đo **cả tốc độ update và độ trễ search**, vì mô hình nested có thể đọc tốt nhưng ghi đắt, còn mô hình offer riêng có thể ghi tốt nhưng truy vấn nhóm và thống kê phức tạp hơn.
+In particular, measure **both update throughput and search latency**, because a `nested` model may read well while being expensive to write, whereas separate offer documents may write cheaply while making grouping and statistics more complex.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-**Sai lầm 1 — Coi document là bản sao nguyên xi một row SQL.** Elasticsearch là công cụ tìm kiếm, nên một read model có thể kết hợp dữ liệu từ nhiều bảng. Cần xuất phát từ mẫu truy vấn thay vì ánh xạ một-một theo schema nguồn.
+**Mistake 1 — Treating a document as an exact copy of a SQL row.** Elasticsearch is a search engine, so a read model can combine data from multiple tables. Start from query patterns rather than mapping source schemas one-to-one.
 
-**Sai lầm 2 — Nhét tất cả quan hệ vào một JSON lớn.** Điều này làm cập nhật đắt, tăng kích thước `_source`, số nested objects và khả năng tranh chấp ghi. Chỉ gộp những gì thật sự cần đi cùng nhau.
+**Mistake 2 — Stuffing every relationship into one giant JSON document.** This makes updates costly, inflates `_source` size, increases nested object counts, and raises write contention. Combine only what genuinely needs to travel together.
 
-**Sai lầm 3 — Dùng `object` cho mảng có nhiều điều kiện cùng phần tử.** Có thể xuất hiện match sai từ hai phần tử khác nhau. Dùng `nested` hoặc tách mỗi phần tử thành document riêng.
+**Mistake 3 — Using `object` for an array queried with multiple same-element conditions.** False matches across two different elements can occur. Use `nested` or split each element into a separate document.
 
-**Sai lầm 4 — Tưởng `_update` sửa vài byte tại chỗ.** API nhận partial document nhưng Lucene phải tạo phiên bản đã lập chỉ mục mới; nested child update có thể tái xây dựng cả khối parent/child.
+**Mistake 4 — Assuming `_update` modifies a few bytes in place.** The API accepts a partial document, but Lucene must build a new indexed version; updating a nested child can rebuild the entire parent/child block.
 
-**Sai lầm 5 — Dùng `join` vì “giống SQL hơn”.** Parent-child trong Elasticsearch có giới hạn cùng shard và chi phí query; không phải giải pháp mặc định cho quan hệ bất kỳ.
+**Mistake 5 — Using `join` because it feels "more like SQL."** Parent-child in Elasticsearch enforces same-shard constraints and query overhead; it is not a default solution for arbitrary relationships.
 
-**Sai lầm 6 — Không phân biệt đơn vị aggregation.** Một document/offer và một document/product cho ra số lượng nhóm khác nhau. Nested aggregation lại có scope riêng.
+**Mistake 6 — Ignoring the aggregation unit.** One document per offer and one document per product yield different bucket counts. Nested aggregations also operate in their own scope.
 
-**Sai lầm 7 — Xem trường tổng hợp là chân lý tuyệt đối.** `min_active_price_vnd` hoặc `available` cần có định nghĩa, pipeline cập nhật, chỉ số độ trễ và cơ chế rebuild.
+**Mistake 7 — Treating summary fields as absolute truth.** Fields like `min_active_price_vnd` or `available` require clear definitions, update pipelines, lag metrics, and rebuild mechanisms.
 
-**Sai lầm 8 — Dùng `flattened` cho mọi thuộc tính.** Không thay thế numeric/date/geo mapping hay quan hệ từng object; dữ liệu quan trọng cần kiểu phù hợp.
+**Mistake 8 — Using `flattened` for all attributes.** It does not replace numeric/date/geo mappings or per-object correlation; critical fields need proper types.
 
-**Sai lầm 9 — Retry ghi không xét phiên bản.** Sự kiện cũ hoặc cập nhật đồng thời có thể ghi đè trạng thái mới. Cần ID ổn định, OCC/version từ nguồn và xử lý idempotency.
+**Mistake 9 — Retrying writes without version checks.** Stale events or concurrent updates can overwrite newer state. Use stable IDs, OCC/source versions, and idempotency handling.
 
-**Sai lầm 10 — Đo benchmark chỉ với vài document.** Chi phí nested, join, aggregation, cache và write amplification thường chỉ bộc lộ khi dữ liệu và số cập nhật tăng lên.
+**Mistake 10 — Benchmarking with only a handful of documents.** The costs of `nested`, `join`, aggregations, caching, and write amplification usually emerge only as data volume and update rates grow.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài 1 — Phân tích workload trước khi thiết kế
+### Exercise 1 — Analyze the Workload Before Designing
 
-Một sàn thương mại có 100.000 sản phẩm, mỗi sản phẩm trung bình 8 offer, nhưng có sản phẩm lên tới 20.000 offer; giá và tồn kho cập nhật thường xuyên. Hãy lập ma trận truy vấn/ghi và đề xuất ranh giới document cho trang danh sách sản phẩm, trang chi tiết và dashboard offer.
+A marketplace has 100,000 products, an average of 8 offers per product, and some products with up to 20,000 offers; prices and stock update frequently. Build a query/write matrix and propose document boundaries for the product listing page, detail page, and offer dashboard.
 
-**Kết quả mong đợi:** phân biệt read model sản phẩm và offer cập nhật độc lập; giải thích rủi ro của việc đưa 20.000 offer vào một nested parent.
+**Expected outcome:** distinguish the product read model from independently updated offers; explain the risks of putting 20,000 offers inside one nested parent.
 
-### Bài 2 — Chứng minh lỗi cross-object
+### Exercise 2 — Demonstrate Cross-Object False Matching
 
-Trên index test khác có `offers` kiểu `object`, nhập sản phẩm với seller-a inactive và seller-b active. Truy vấn kết hợp seller-a với active. Sau đó dùng mapping `nested` và chạy query tương ứng.
+On another test index where `offers` is `object`, ingest a product with `seller-a` inactive and `seller-b` active. Query combining `seller-a` and `active`. Then use a `nested` mapping and run the corresponding query.
 
-**Kết quả mong đợi:** giải thích vì sao object có thể match sai và nested buộc điều kiện thỏa trên cùng một offer.
+**Expected outcome:** explain why `object` can produce a false match and why `nested` enforces both conditions on the same offer.
 
-### Bài 3 — So sánh cập nhật nested và offer riêng
+### Exercise 3 — Compare Nested Updates vs. Separate Offer Updates
 
-Tạo dữ liệu cùng nội dung trong `products_model_demo` và `offers_model_demo`, cập nhật tồn kho seller-b. Ghi nhận kích thước JSON cần xử lý, số nested children của parent và ảnh hưởng khi số offer tăng.
+Insert identical data into `products_model_demo` and `offers_model_demo`, and update `seller-b`'s stock. Observe the JSON payload processed, the number of nested children under the parent, and the impact as offer count grows.
 
-**Kết quả mong đợi:** nhận biết đơn vị lập chỉ mục lại khác nhau; không kết luận hiệu năng chỉ từ hai lần chạy.
+**Expected outcome:** recognize that the re-indexing unit differs; do not draw performance conclusions from just two runs.
 
-### Bài 4 — So sánh số sản phẩm và số offer
+### Exercise 4 — Compare Product Counts vs. Offer Counts
 
-Thêm sản phẩm thứ hai có ba offer. Thực hiện aggregation theo brand trên product index, theo trạng thái trong nested, và theo trạng thái trên offer index.
+Add a second product with three offers. Run a `terms` aggregation by `brand` on the product index, by status inside `nested`, and by status on the offer index.
 
-**Kết quả mong đợi:** giải thích đúng `doc_count` ở từng cấp dữ liệu và lý do `cardinality(product_id)` có thể hữu ích nhưng là xấp xỉ.
+**Expected outcome:** correctly explain `doc_count` at each data level and why `cardinality(product_id)` is useful yet approximate.
 
-### Bài 5 — Sửa mô hình từ nhu cầu nghiệp vụ
+### Exercise 5 — Revise the Model Based on Business Needs
 
-Giả sử đội kinh doanh muốn lọc “sản phẩm có ít nhất một offer active dưới 15 triệu”, đồng thời đội vận hành cần thay giá trong vài giây. Hãy chọn một phương án: nested parent, offer documents riêng, hay hai projection kết hợp. Trình bày đánh đổi truy vấn, cập nhật, refresh và consistency.
+Suppose the business team wants to filter "products with at least one active offer under 15 million", while operations needs price changes reflected within seconds. Choose an approach: nested parent, separate offer documents, or two combined projections. Present trade-offs in querying, updating, refresh, and consistency.
 
-**Kết quả mong đợi:** đưa ra quyết định dựa trên mẫu truy vấn và đơn vị cập nhật; nêu biện pháp kiểm soát stale data.
+**Expected outcome:** base the decision on query patterns and update units; specify measures to control stale data.
 
-### Bài 6 — Xây quy trình reindex
+### Exercise 6 — Build a Reindex Procedure
 
-Đề xuất bước chuyển ứng dụng từ `products_model_demo` sang một version read model mới. Nêu cách rebuild, kiểm chứng query/aggregation, chuyển alias, quản lý sự kiện phát sinh trong lúc migration và chuẩn bị rollback.
+Propose steps to migrate an application from `products_model_demo` to a new read model version. Describe rebuilding, validating queries/aggregations, switching aliases, handling events arriving during migration, and preparing rollback.
 
-**Kết quả mong đợi:** tránh mất update giữa các bước và biết rằng đổi mapping/model cần xử lý cả dữ liệu lẫn truy vấn.
+**Expected outcome:** prevent lost updates between steps and recognize that changing mappings/models affects both data and queries.
 
-## 17. Câu hỏi ôn tập
+## 17. Review Questions
 
-1. Tại sao một Elasticsearch document không nhất thiết bằng một thực thể trong cơ sở dữ liệu quan hệ?
-2. Hai câu hỏi quan trọng nhất khi xác định ranh giới document là gì?
-3. Một mảng `object` có thể gây false positive trong tình huống nào?
-4. `nested` giữ quan hệ giữa các thuộc tính như thế nào, và đánh đổi lớn nhất khi update là gì?
-5. Tại sao partial update qua REST không đồng nghĩa cập nhật tại chỗ ở Lucene?
-6. Khi nào mỗi offer nên có một document riêng thay vì nằm trong parent product?
-7. Vì sao denormalize `product_title` vào offer làm việc đổi tên sản phẩm tốn công hơn?
-8. `join` khác với SQL JOIN tổng quát ở những giới hạn nào?
-9. `flattened` phù hợp với kiểu thuộc tính nào và không phù hợp với kiểu truy vấn nào?
-10. Vì sao `hits.total` khi collapse theo `product_id` không được xem là số sản phẩm duy nhất?
-11. Một trường `min_active_price_vnd` được duy trì như thế nào khi giá/tồn kho nguồn thay đổi?
-12. Tại sao một hệ thống có thể vừa cần index sản phẩm vừa cần index offer?
-13. Quy tắc nào giúp ngăn event đến muộn ghi đè dữ liệu mới?
-14. Vì sao giá/tồn kho khi checkout phải được xác nhận ở hệ thống nguồn có tính giao dịch?
-15. Khi benchmarking, tại sao phải đo cả tốc độ cập nhật và độ trễ truy vấn?
+1. Why is an Elasticsearch document not necessarily equal to a relational database entity?
+2. What are the two most important questions when defining document boundaries?
+3. In what scenario can an `object` array cause false positives?
+4. How does `nested` preserve relationships between attributes, and what is its biggest update trade-off?
+5. Why does a partial update via REST not mean an in-place update in Lucene?
+6. When should each offer be its own document instead of residing inside a parent product?
+7. Why does denormalizing `product_title` into offers make renaming a product more expensive?
+8. How does `join` differ from a general-purpose SQL JOIN in terms of limitations?
+9. Which attributes suit `flattened`, and which query types does it not suit?
+10. Why should `hits.total` when collapsing by `product_id` not be treated as the unique product count?
+11. How is a field like `min_active_price_vnd` maintained when source prices or stock change?
+12. Why might a system need both a product index and an offer index?
+13. What rule prevents late-arriving events from overwriting newer data?
+14. Why must price and inventory at checkout be verified against a transactional source system?
+15. When benchmarking, why must you measure both update rate and query latency?
 
-## 18. Ghi nhớ và hướng học tiếp
+## 18. Summary and Next Steps
 
-Thiết kế document tốt bắt đầu bằng **mẫu truy vấn thực tế** và **đơn vị cập nhật độc lập**, sau đó mới chọn mapping. Nếu một trang tìm kiếm cần trả một sản phẩm, document sản phẩm là read model tự nhiên. Nếu các phần tử con phải khớp điều kiện trong cùng nhóm và cập nhật ít, `nested` phù hợp; nếu mỗi phần tử đổi thường xuyên hoặc có số lượng rất lớn, tách document thường đáng cân nhắc. `join` và `flattened` có mục đích riêng, cần hiểu giới hạn trước khi dùng.
+Good document design begins with **actual query patterns** and **independent update units**, before choosing mappings. If a search page needs to return one product per card, a product document is a natural read model. If child elements must match conditions within the same group and update infrequently, `nested` fits well; if each element changes often or occurs in large numbers, splitting documents is usually worth considering. `join` and `flattened` serve specific purposes and require understanding their limits before adoption.
 
-Từ đây có thể học sâu hơn về mapping, analyzer và multi-fields cho text search; Query DSL và relevance scoring; aggregation theo từng đơn vị dữ liệu; shard routing và refresh; reindex/alias cho tiến hóa schema; vector fields cho tìm kiếm ngữ nghĩa; cùng quy trình đồng bộ Java/Spring Data Elasticsearch từ hệ thống nguồn. Mọi quyết định đều hướng đến một mục tiêu có thể kiểm chứng: **kết quả truy vấn đúng, cập nhật có thể kiểm soát và chi phí vận hành phù hợp khi dữ liệu tăng**.
+From here, you can dive deeper into mappings, analyzers, and multi-fields for text search; Query DSL and relevance scoring; aggregations by data unit; shard routing and refresh; reindexing and aliases for schema evolution; vector fields for semantic search; and Java/Spring Data Elasticsearch sync pipelines from source systems. Every decision serves a verifiable goal: **accurate query results, controllable updates, and sustainable operational cost as data grows**.

@@ -1,24 +1,24 @@
-# Job authorization — Phân quyền cho công việc chạy nền
+# Job Authorization — Authorization for Background Jobs
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong chương **Background Jobs**, job authorization là việc xác định một công việc chạy nền được phép làm gì, trên những đối tượng nào, theo quyền của ai và tại thời điểm nào. Đây là yêu cầu bảo vệ logic nghiệp vụ, không chỉ là cấu hình để worker kết nối được tới queue hoặc cơ sở dữ liệu.
+In the **Background Jobs** chapter, job authorization is the process of determining what a background job is allowed to do, on which objects, under whose authority, and at what time. This is a requirement for protecting business logic, not merely a configuration so that a worker can connect to a queue or database.
 
-Bài học thuộc module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, tập trung bảo vệ business invariants, state machine, quyền theo đối tượng, transaction và idempotency khi xử lý bất đồng bộ. Những nguyên tắc này áp dụng cho xuất dữ liệu, hoàn tiền hàng loạt, gửi thông báo, đồng bộ đơn hàng hoặc xử lý một danh sách thao tác quản trị.
+This lesson belongs to the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module, focusing on protecting business invariants, state machines, object-level permissions, transactions, and idempotency during asynchronous processing. These principles apply to data exports, bulk refunds, notification delivery, order synchronization, or processing a list of administrative operations.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt quyền kỹ thuật của worker với quyền nghiệp vụ cho từng job.
-- Chọn hợp đồng phân quyền phù hợp giữa lúc gửi yêu cầu và lúc thực thi.
-- Thiết kế bản ghi job, message và đường đọc kết quả để tránh vượt tenant hoặc vượt phạm vi đối tượng.
-- Phối hợp kiểm tra quyền với transaction, retry, chống trùng và hủy công việc.
-- Kiểm thử các tình huống lạm dụng do hàng đợi trễ, thay đổi vai trò hoặc worker có quyền rộng.
+- Distinguish a worker's technical permissions from the business authority for each job.
+- Choose an appropriate authorization contract between request submission time and execution time.
+- Design job records, messages, and result-reading paths to prevent cross-tenant access or object-scope expansion.
+- Coordinate authorization checks with transactions, retries, deduplication, and job cancellation.
+- Test abuse scenarios caused by queue delays, role changes, or overly broad worker permissions.
 
-## 2. Tình huống: API đúng quyền, worker vẫn làm sai
+## 2. Scenario: Authorized API, Misbehaving Worker
 
-Một nền tảng bán hàng cho phép quản lý cửa hàng xuất dữ liệu đơn hàng. Người dùng A thuộc tenant T1 và được quản lý cửa hàng S1.
+A commerce platform allows store managers to export order data. User A belongs to tenant T1 and is authorized to manage store S1.
 
-API kiểm tra A có quyền `ORDER_EXPORT`, rồi đưa message vào queue:
+The API verifies that A has the `ORDER_EXPORT` permission, then pushes a message into the queue:
 
 ```json
 {
@@ -29,113 +29,113 @@ API kiểm tra A có quyền `ORDER_EXPORT`, rồi đưa message vào queue:
 }
 ```
 
-Worker dùng tài khoản cơ sở dữ liệu có thể đọc mọi tenant. Nếu worker chỉ đọc `storeId` trong message rồi truy vấn dữ liệu, các trường hợp sau có thể làm lộ dữ liệu:
+The worker uses a database account that can read across all tenants. If the worker simply reads `storeId` from the message and queries the data, the following cases can leak data:
 
-- Một producer có quyền gửi message chèn `storeId` thuộc T2.
-- Job được sửa từ S1 sang S2 sau khi API đã kiểm tra quyền.
-- A bị thu hồi quyền trước lúc worker chạy, nhưng worker tiếp tục dùng kết quả kiểm tra cũ.
-- Một đường retry hoặc chạy lại job không đi qua cùng kiểm tra như đường tạo job.
-- File kết quả được lưu đúng nhưng endpoint tải file chỉ kiểm tra người dùng đã đăng nhập.
+- A producer authorized to send messages injects a `storeId` belonging to T2.
+- The job is modified from S1 to S2 after the API already checked permissions.
+- A's permissions are revoked before the worker runs, yet the worker continues using the stale check result.
+- A retry or job rerun path bypasses the same checks enforced by the job creation path.
+- The output file is stored properly, but the download endpoint only checks whether the user is logged in.
 
-Đây là lỗi phân quyền theo đối tượng và luồng xử lý. Mọi message có thể vẫn là JSON hợp lệ; mọi kết nối có thể vẫn được xác thực. Vấn đề là một hành động thực tế không còn nằm trong phạm vi quyền nghiệp vụ được cho phép.
+This is an object-level and workflow authorization flaw. Every message may still be valid JSON; every connection may still be authenticated. The issue is that an actual action no longer falls within the permitted business authority scope.
 
-Một nguyên tắc xuyên suốt bài:
+A core principle throughout this lesson:
 
-> Worker là bên thực thi có năng lực kỹ thuật, không phải nguồn tự cấp quyền cho yêu cầu mà nó nhận được.
+> A worker is an execution agent with technical capabilities, not a source that self-grants authority for the requests it receives.
 
-## 3. Ba lớp danh tính và quyền hạn
+## 3. Three Layers of Identity and Authority
 
-### 3.1. Người yêu cầu: ai khởi phát công việc?
+### 3.1. Requester: Who Initiates the Job?
 
-`requested_by` phục vụ truy vết người hoặc dịch vụ đã yêu cầu tạo job. Trường này phải được backend lấy từ danh tính đã xác thực, không nhận như sự thật từ request body.
+`requested_by` serves to trace the user or service that requested job creation. This field must be derived by the backend from the authenticated identity, not accepted as truth from the request body.
 
-Trong mô hình chạy thay người dùng, người yêu cầu có thể đồng thời là chủ thể mà quyền được kiểm tra. Tuy nhiên, không nên mặc định hai vai trò này luôn giống nhau. Một quản trị viên có thể yêu cầu tác vụ theo một quy trình phê duyệt riêng; một scheduler có thể khởi tạo tác vụ theo chính sách hệ thống.
+In an act-on-behalf-of-user model, the requester may also be the subject whose permissions are evaluated. However, you should not assume these two roles are always identical. An administrator might request a task under a separate approval workflow; a scheduler might initiate a task under a system policy.
 
-Nếu hỗ trợ hành động thay người khác, cần lưu riêng người yêu cầu, chủ thể được đại diện và căn cứ ủy quyền. Không chỉ đổi `requested_by` thành ID của người bị đại diện rồi làm mất người thực sự khởi phát.
+If acting on behalf of someone else is supported, store the requester, the represented subject, and the delegation basis separately. Do not simply overwrite `requested_by` with the represented user's ID and lose track of who actually initiated the action.
 
-### 3.2. Worker: tiến trình nào thực thi?
+### 3.2. Worker: Which Process Executes It?
 
-Worker có service identity để đọc queue, lấy secret cần thiết, truy cập cơ sở dữ liệu và gọi dịch vụ ngoài. Đây là quyền hạ tầng hoặc quyền kỹ thuật.
+A worker has a service identity to read from queues, retrieve required secrets, access databases, and call external services. These are infrastructure or technical permissions.
 
-Quyền này cần được giới hạn theo loại worker và loại thao tác. Worker xuất dữ liệu không nên tự có quyền sửa giá hay hoàn tiền. Tuy nhiên, giảm quyền kỹ thuật vẫn chưa thay thế được kiểm tra người dùng nào được xuất dữ liệu cửa hàng nào.
+These permissions should be scoped by worker type and operation type. A data export worker should not inherently have permissions to modify prices or issue refunds. However, reducing technical permissions does not replace checking which user is authorized to export which store's data.
 
-### 3.3. Căn cứ cho phép: vì sao job được làm việc đó?
+### 3.3. Authorization Basis: Why Is the Job Allowed to Do That?
 
-Job cần một căn cứ được quản lý rõ ràng, chẳng hạn:
+A job needs an explicitly governed authorization basis, such as:
 
-- Quyền hiện tại của một người dùng đối với tập đối tượng cụ thể.
-- Một operation đã được chấp nhận và phê duyệt bền vững trước đó.
-- Một quy tắc hệ thống được cấu hình và phê duyệt, ví dụ đối soát các khoản đã đến hạn.
+- A user's current permissions on a specific set of objects.
+- A previously accepted and durably approved operation.
+- A configured and approved system rule, such as reconciling due balances.
 
-Quyền hiệu lực của một job có thể biểu diễn khái quát:
+The effective authority of a job can be expressed generally as:
 
 ```text
 allowed(job, resource, action, now) =
     trustedJobRecord(job)
     AND validAuthorizationBasis(job, now)
-    AND action nằm trong job.allowed_actions
-    AND resource thuộc job.tenant_id
-    AND resource nằm trong job.resource_scope
+    AND action is in job.allowed_actions
+    AND resource belongs to job.tenant_id
+    AND resource is in job.resource_scope
     AND currentBusinessInvariantsHold(resource, action)
 ```
 
-Có quyền trên một đối tượng không đồng nghĩa trạng thái hiện tại của đối tượng cho phép thao tác. Một khoản hoàn tiền vẫn phải thỏa giới hạn số tiền; một đơn đã hủy không thể bị chuyển sang trạng thái tiếp theo chỉ vì worker có quyền ghi bảng.
+Having permission on an object does not mean the object's current state permits the operation. A refund must still satisfy amount limits; a cancelled order cannot be transitioned to the next state just because the worker has write access to the table.
 
-## 4. Chọn hợp đồng quyền trước khi viết worker
+## 4. Choosing an Authorization Contract Before Writing the Worker
 
-Khoảng cách giữa enqueue và execute có thể kéo dài từ vài giây đến nhiều giờ. Cần định nghĩa việc thay đổi quyền trong khoảng đó có ý nghĩa gì.
+The gap between enqueue and execute can span from a few seconds to many hours. You must define what permission changes during that interval mean.
 
-| Mô hình | Căn cứ thực thi | Khi người yêu cầu bị thu hồi quyền trước lúc chạy |
+| Model | Execution Basis | When Requester's Permission Is Revoked Before Execution |
 | --- | --- | --- |
-| Ủy quyền theo quyền hiện tại | Quyền hiện hành của chủ thể cộng phạm vi đã chốt của job | Dừng hoặc từ chối những phần chưa được chấp nhận |
-| Hoàn tất operation đã được chấp nhận | Bản ghi operation có quyết định và dữ liệu đã chốt | Xử lý theo chính sách hủy của operation; không tự tạo quyết định mới |
-| Tác vụ theo chính sách hệ thống | Quy tắc hệ thống được quản lý, đúng loại tác vụ và tenant | Không mặc nhiên phụ thuộc tài khoản người từng cấu hình; vẫn phải xét hiệu lực quy tắc |
+| Delegation under current permissions | Subject's current permissions plus the job's locked scope | Stop or deny portions not yet accepted |
+| Completion of an accepted operation | Operation record with locked decision and data | Handle according to the operation's cancellation policy; do not autonomously create new decisions |
+| Task under system policy | Governed system rule, matching task type and tenant | Does not inherently depend on the account of whoever configured it; must still evaluate rule validity |
 
-Không có một lựa chọn đúng cho mọi nghiệp vụ. Lỗi xảy ra khi API hiểu theo một mô hình còn worker lại thực hiện theo mô hình khác.
+There is no single right choice for every business workflow. Bugs happen when the API assumes one model while the worker implements another.
 
-### 4.1. Ủy quyền theo quyền hiện tại
+### 4.1. Delegation Under Current Permissions
 
-Đây là mô hình phù hợp cho nhiều công việc thao tác thay người dùng, đặc biệt khi dữ liệu nhạy cảm hoặc có thể chờ lâu. API kiểm tra quyền tạo job; worker kiểm tra lại quyền hiện tại trước khi bắt đầu và tại các điểm quyết định tiếp theo đã quy định.
+This model fits many tasks executed on behalf of users, especially when data is sensitive or queues may wait a long time. The API checks permission to create the job; the worker re-checks current permissions before starting and at subsequent defined decision points.
 
-Ví dụ: A yêu cầu xuất đơn thuộc S1. Trước khi worker lấy dữ liệu, A bị loại khỏi nhóm quản lý S1. Job phải dừng hoặc chuyển sang trạng thái bị từ chối quyền; không được dùng danh sách role lúc enqueue như quyền hiện hành.
+Example: A requests an export of orders belonging to S1. Before the worker reads data, A is removed from the S1 manager group. The job must stop or transition to an authorization-denied state; it must not treat the role list captured at enqueue time as current authority.
 
-Nếu A được cấp thêm quyền S2 sau khi tạo job, job ban đầu cũng không tự được mở rộng sang S2. Quyền hiện tại chỉ giới hạn hoặc cho phép thực hiện phạm vi đã được yêu cầu và chấp nhận; nó không tự viết lại mục đích job.
-
-```text
-Phạm vi hiệu lực = phạm vi job đã chốt ∩ phạm vi hiện tại được phép
-```
-
-Nếu nghiệp vụ yêu cầu xuất trọn bộ hoặc không xuất gì, việc mất một phần quyền có thể dẫn đến từ chối toàn bộ thay vì tạo kết quả thiếu dữ liệu. Phải công bố lựa chọn này trong hợp đồng sản phẩm.
-
-### 4.2. Hoàn tất operation đã được chấp nhận
-
-Một yêu cầu hoàn tiền đã được kiểm tra quyền, phê duyệt, giữ chỗ tiền và ghi operation trong transaction có thể cần tiếp tục xử lý dù người yêu cầu vừa đăng xuất hoặc đổi vai trò.
-
-Trong mô hình này, worker không được tự suy luận “người đó từng là quản lý nên vẫn được làm mọi thứ”. Nó chỉ được hoàn tất operation cụ thể đã được chấp nhận, với số tiền, đơn, tiền tệ, bên nhận và chính sách hủy đã chốt.
+If A is granted additional permission for S2 after the job is created, the original job must not automatically expand to S2 either. Current permissions only constrain or permit executing the requested and accepted scope; they do not rewrite the job's purpose.
 
 ```text
-Được hoàn tất operation R đã chấp nhận
-không suy ra
-Được tạo thêm operation R2 cho cùng người yêu cầu
+Effective scope = locked job scope ∩ currently permitted scope
 ```
 
-Một bản sao role trong payload hoặc một cờ `authorized = true` không đủ để tạo mô hình này. Phải có quyết định bền vững, dữ liệu bất biến phù hợp, liên kết phê duyệt và bằng chứng về bước chấp nhận nghiệp vụ.
+If the business requires exporting the full set or nothing at all, losing partial permission may require denying the entire job rather than producing incomplete data. This choice must be explicitly stated in the product contract.
 
-### 4.3. Tác vụ theo chính sách hệ thống
+### 4.2. Completion of an Accepted Operation
 
-Một job đối soát định kỳ có thể chạy theo chính sách của tenant thay vì mượn quyền hiện tại của người từng bấm nút cấu hình. Khi đó cần xác định:
+A refund request that has already been authorized, approved, had funds reserved, and recorded as an operation within a transaction may need to continue processing even if the requester just logged out or changed roles.
 
-- Ai được tạo, sửa, bật, tắt chính sách.
-- Chính sách áp dụng cho tenant, tài nguyên và hành động nào.
-- Worker nào được thực thi chính sách đó.
-- Mốc hiệu lực, phiên bản và giới hạn của chính sách.
-- Khi chính sách bị vô hiệu hóa, các job đang chờ hoặc đang chạy xử lý thế nào.
+In this model, the worker must not infer "that person used to be a manager so they can still do everything." It is only allowed to complete the specific accepted operation, with the locked amount, order, currency, recipient, and cancellation policy.
 
-Không cho client chọn `authorization_mode = SYSTEM` để đi tắt qua kiểm tra quyền. Backend phải suy ra chế độ từ loại quy trình đã đăng ký và căn cứ hợp lệ.
+```text
+Permitted to complete accepted operation R
+does not imply
+Permitted to create another operation R2 for the same requester
+```
 
-## 5. Business invariants cho job authorization
+A copy of roles in the payload or an `authorized = true` flag is insufficient to establish this model. There must be a durable decision, appropriately immutable data, an approval linkage, and evidence of the business acceptance step.
 
-### 5.1. Tenant phải nhất quán xuyên suốt
+### 4.3. Task Under System Policy
+
+A periodic reconciliation job may run under a tenant policy rather than borrowing the current permissions of whoever clicked the configuration button. In that case, you must define:
+
+- Who is allowed to create, edit, enable, and disable the policy.
+- Which tenant, resources, and actions the policy applies to.
+- Which worker is permitted to execute that policy.
+- Effective timestamps, versions, and limits of the policy.
+- When the policy is disabled, how queued or running jobs are handled.
+
+Do not let the client choose `authorization_mode = SYSTEM` to bypass authorization checks. The backend must derive the mode from the registered workflow type and a valid authorization basis.
+
+## 5. Business Invariants for Job Authorization
+
+### 5.1. Tenant Must Remain Consistent End-to-End
 
 ```text
 job.tenant_id == authorization_basis.tenant_id
@@ -143,21 +143,21 @@ job.tenant_id == resource.tenant_id
 job.tenant_id == result.tenant_id
 ```
 
-Tenant của actor cũng phải có membership hoặc quan hệ truy cập phù hợp, tùy mô hình tài khoản của sản phẩm. Không mặc định một người chỉ có một tenant nếu hệ thống hỗ trợ nhiều membership.
+The actor's tenant must also have appropriate membership or access relationships, depending on the product's account model. Do not assume a user belongs to only one tenant if the system supports multiple memberships.
 
-Các đường đọc job, hủy, retry, xem log và tải kết quả đều phải kiểm tra tenant và quyền đối tượng. Job ID dạng UUID chỉ làm khó đoán; nó không phải cơ chế phân quyền.
+Paths for reading job status, cancelling, retrying, viewing logs, and downloading results must all check tenant and object permissions. A UUID job ID only makes guessing harder; it is not an authorization mechanism.
 
-### 5.2. Phạm vi không được nở ra qua các lần xử lý
+### 5.2. Scope Must Not Expand Across Processing Steps
 
-- Job xuất đơn của S1 không được dùng một bộ lọc rỗng rồi mặc định xuất toàn tenant.
-- Một chunk không được thêm ID ngoài tập đối tượng hoặc điều kiện phạm vi được chấp nhận.
-- Retry giữ nguyên mục tiêu và căn cứ quyền của operation cũ; thay đổi nội dung cần quy trình mới.
-- Trường `allowed_actions` do server tạo từ quyết định quyền, không sao chép tùy ý từ client.
-- Cấp thêm quyền cho actor không tự biến job cũ thành một yêu cầu rộng hơn.
+- An order export job for S1 must not use an empty filter and default to exporting the entire tenant.
+- A chunk must not include IDs outside the accepted object set or scope conditions.
+- A retry preserves the target and authorization basis of the original operation; changing the content requires a new workflow.
+- The `allowed_actions` field is generated by the server from the authorization decision, not copied arbitrarily from the client.
+- Granting additional permissions to an actor does not automatically turn an existing job into a broader request.
 
-### 5.3. Quyền điều khiển job khác quyền trên tài nguyên
+### 5.3. Job Control Permissions Differ from Resource Permissions
 
-Cần phân biệt các hành động:
+You must distinguish these actions:
 
 ```text
 JOB_CREATE
@@ -168,27 +168,27 @@ JOB_READ_RESULT
 JOB_ADMIN_INSPECT
 ```
 
-Người được xem trạng thái có thể không được tải nội dung xuất dữ liệu. Người được hủy có thể là quản trị vận hành, nhưng điều đó không tự cho họ đọc dữ liệu đơn hàng trong kết quả. Quyền quản trị job phải có phạm vi và audit riêng.
+Someone allowed to view job status might not be allowed to download exported data. Someone allowed to cancel might be an operations administrator, which does not automatically grant them permission to read order data in the output. Administrative job permissions must have their own scope and audit trail.
 
-### 5.4. Không được bỏ qua invariant nghiệp vụ
+### 5.4. Business Invariants Must Not Be Bypassed
 
-Với job hoàn tiền, quyền thực thi chỉ là một điều kiện trong nhiều điều kiện:
+For a refund job, execution authority is only one condition among several:
 
 ```text
-actor được phép tạo quyết định hoàn tiền theo hợp đồng quyền
-AND order thuộc đúng tenant và phạm vi
-AND trạng thái đơn cho phép hoàn tiền
+actor is permitted to create refund decision under the authorization contract
+AND order belongs to the right tenant and scope
+AND order state permits refund
 AND refunded_amount + reserved_refund_amount <= captured_amount
-AND phê duyệt và hạn mức được đáp ứng
+AND approvals and limits are satisfied
 ```
 
-Không có cờ `runAsSystem` nào mặc nhiên xóa những ràng buộc này.
+No `runAsSystem` flag implicitly erases these constraints.
 
-## 6. Bản ghi job và message đáng tin cậy
+## 6. Trusted Job Records and Messages
 
-### 6.1. Bản ghi job là nguồn dữ liệu có thẩm quyền
+### 6.1. The Job Record Is the Authoritative Source of Data
 
-Một mô hình tối thiểu có thể gồm:
+A minimal model may include:
 
 ```text
 Job
@@ -212,13 +212,13 @@ Job
   version
 ```
 
-`authorization_basis_version` lưu phiên bản dùng để truy vết. Với mô hình quyền hiện tại, nó không thay thế việc kiểm tra trạng thái mới nhất. `run_generation` phân biệt lần chạy hiện tại với worker cũ đã mất quyền sở hữu job; trường này chỉ có hiệu lực nếu đường ghi kết quả thực sự kiểm tra nó.
+`authorization_basis_version` stores the version for traceability. Under the current-permissions model, it does not replace checking the latest state. `run_generation` distinguishes the current run from a stale worker that lost ownership of the job; this field is only effective if the result-writing path actually checks it.
 
-Các tham số ảnh hưởng quyền như tập cửa hàng, loại dữ liệu và nơi nhận kết quả nên được chốt sau khi job được chấp nhận. Nếu cho phép sửa, thay đổi phải tạo phiên bản mới, kiểm tra quyền lại và ngăn worker tiếp tục dùng dữ liệu cũ không còn được phép.
+Authorization-relevant parameters such as the store set, data types, and result destination should be locked once the job is accepted. If edits are permitted, modifications must create a new version, re-verify permissions, and prevent workers from continuing to use stale data that is no longer authorized.
 
-### 6.2. Message nên tham chiếu, không tự cấp quyền
+### 6.2. Messages Should Reference, Not Self-Grant Authority
 
-Một message đánh thức worker có thể chỉ cần:
+A wake-up message for a worker may only need:
 
 ```json
 {
@@ -228,91 +228,91 @@ Một message đánh thức worker có thể chỉ cần:
 }
 ```
 
-Worker tra job trong kho dữ liệu tin cậy, kiểm tra loại job và trạng thái. Biết `jobId` hoặc gửi lại message không được phép thay đổi tenant, scope hay chế độ quyền.
+The worker looks up the job in the trusted data store and verifies job type and state. Knowing `jobId` or replaying a message must not be able to alter tenant, scope, or authorization mode.
 
-Broker vẫn cần xác thực producer, phân quyền queue hoặc topic và bảo vệ nội dung phù hợp. Nếu dùng message mang đầy đủ dữ liệu và chữ ký, worker vẫn cần kiểm tra hiệu lực, phạm vi và chính sách chống phát lại. Chữ ký bảo vệ nguồn gốc và tính toàn vẹn theo cơ chế ký; nó không làm một quyết định cũ tự có hiệu lực mãi.
+The broker still needs producer authentication, queue or topic authorization, and appropriate payload protection. If using self-contained signed messages, the worker still needs to check validity, scope, and replay protection policy. A signature protects origin and integrity according to the signing mechanism; it does not make an old decision remain valid forever.
 
-Không đưa bearer token, refresh token hoặc mật khẩu người dùng vào queue để “giữ quyền” cho worker. Token có thể rò qua log, dead-letter queue hoặc công cụ vận hành; đồng thời việc lưu token không giải quyết được căn cứ phân quyền nghiệp vụ sau nhiều giờ chờ.
+Do not place user bearer tokens, refresh tokens, or passwords into a queue to "preserve authority" for the worker. Tokens can leak through logs, dead-letter queues, or operational tools; meanwhile, storing a token does not solve the business authorization basis after hours of delay.
 
-Nếu cần dùng credential hệ thống để gọi dịch vụ khác, worker lấy credential qua cơ chế quản lý bí mật, với quyền tối thiểu và đúng audience. Credential đó vẫn chỉ phục vụ phạm vi job đã được chấp nhận.
+If system credentials are needed to call another service, the worker retrieves credentials via a secret management mechanism with least privilege and the proper audience. Those credentials still only serve the accepted job scope.
 
-### 6.3. Tạo job và phát sự kiện không được lệch nhau
+### 6.3. Job Creation and Event Publishing Must Not Drift Apart
 
-API nên ghi job và outbox trong cùng transaction. Một dispatcher phát message từ outbox và có thể gửi lại khi chưa biết broker đã nhận hay chưa.
+The API should write the job and the outbox in the same transaction. A dispatcher publishes messages from the outbox and may resend when broker acknowledgement is uncertain.
 
-Do đó worker phải xử lý message trùng an toàn. Nếu API publish trực tiếp rồi transaction tạo job rollback, worker có thể nhận message trỏ tới job không tồn tại. Nếu job commit nhưng publish thất bại, job có thể bị bỏ quên. Outbox giải quyết mối liên hệ ghi dữ liệu và phát sự kiện; nó không tự giải quyết quyền hoặc tác động trùng ở downstream.
+Therefore, the worker must handle duplicate messages safely. If the API publishes directly and the job-creation transaction rolls back, the worker may receive a message pointing to a non-existent job. If the job commits but publishing fails, the job may be left orphaned. The outbox solves the coupling between writing data and emitting events; it does not by itself solve authorization or duplicate downstream effects.
 
-## 7. Các điểm kiểm tra trong vòng đời job
+## 7. Checkpoints in the Job Lifecycle
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant API as API
-    participant DB as Kho dữ liệu có thẩm quyền
+    participant DB as Authoritative Data Store
     participant Queue as Queue
     participant Worker as Worker
 
-    User->>API: Tạo job cho phạm vi cụ thể
-    API->>DB: Kiểm tra quyền tạo và phạm vi
-    API->>DB: Ghi job + outbox trong transaction
+    User->>API: Create job for specific scope
+    API->>DB: Check creation permission and scope
+    API->>DB: Write job + outbox in transaction
     API-->>User: Job ID
-    DB-->>Queue: Dispatcher phát tham chiếu job
-    Queue->>Worker: Message có thể bị giao lại
-    Worker->>DB: Claim có điều kiện, nhận run_generation
-    Worker->>DB: Kiểm tra căn cứ quyền hiện tại hoặc operation đã chấp nhận
-    loop Mỗi đơn vị hoặc phần xử lý có giới hạn
-        Worker->>DB: Kiểm tra quyền, trạng thái, generation và invariants
-        Worker->>DB: Ghi kết quả phần + checkpoint trong transaction
+    DB-->>Queue: Dispatcher publishes job reference
+    Queue->>Worker: Message may be redelivered
+    Worker->>DB: Conditional claim, receive run_generation
+    Worker->>DB: Verify current authorization basis or accepted operation
+    loop Each bounded unit or chunk
+        Worker->>DB: Check permission, state, generation, and invariants
+        Worker->>DB: Write chunk result + checkpoint in transaction
     end
-    Worker->>DB: Kiểm tra điều kiện công bố kết quả
-    User->>API: Đọc trạng thái hoặc tải kết quả
-    API->>DB: Kiểm tra quyền riêng cho hành động đọc
-    API-->>User: Kết quả trong phạm vi được phép
+    Worker->>DB: Check result publication conditions
+    User->>API: Read status or download result
+    API->>DB: Check separate permission for read action
+    API-->>User: Result within permitted scope
 ```
 
-### 7.1. Lúc tạo job
+### 7.1. At Job Creation Time
 
-API xác thực actor, lấy tenant từ ngữ cảnh đã được kiểm tra membership, chuẩn hóa tham số và kiểm tra quyền trên phạm vi yêu cầu. Không chỉ kiểm tra một role chung rồi cho phép mọi ID do client gửi.
+The API authenticates the actor, resolves the tenant from a membership-verified context, normalizes parameters, and checks permissions over the requested scope. Do not check only a generic role and allow arbitrary client-supplied IDs.
 
-Nếu client gửi danh sách 100 đơn nhưng chỉ có quyền trên 99 đơn, chính sách có thể từ chối toàn bộ hoặc chấp nhận phần được phép và trả thông tin phù hợp. Không âm thầm xử lý cả 100. Cũng cần tránh trả chi tiết về đối tượng mà actor không có quyền biết tồn tại.
+If the client sends a list of 100 orders but only has permission on 99 of them, policy may reject the entire request or accept the permitted subset and return appropriate information. Do not silently process all 100. Also avoid leaking details about objects the actor is not authorized to know exist.
 
-Các giới hạn kích thước, quota và số job đồng thời cũng phải được kiểm tra nguyên tử khi cần. Có quyền tạo job không có nghĩa được tạo vô hạn công việc gây cạn tài nguyên.
+Size limits, quotas, and concurrent job limits must also be checked atomically when necessary. Having permission to create a job does not mean being allowed to create unlimited jobs that exhaust resources.
 
-### 7.2. Lúc claim và bắt đầu chạy
+### 7.2. At Claim and Execution Start Time
 
-Worker kiểm tra job tồn tại, đúng loại worker, có trạng thái được phép chạy và chưa hết hạn chờ. Claim cần cập nhật có điều kiện hoặc khóa phù hợp để hai worker không cùng coi mình là chủ sở hữu.
+The worker checks that the job exists, matches the worker type, is in a runnable state, and has not expired while queued. Claiming requires a conditional update or appropriate lock so two workers do not simultaneously treat themselves as owners.
 
-Một lần nhận message không đồng nghĩa đã claim thành công. Sau claim, worker vẫn phải xác minh căn cứ quyền theo hợp đồng của job. Quyền đọc queue không phải quyền chấp nhận mọi yêu cầu trong queue.
+Receiving a message does not mean a claim succeeded. After claiming, the worker must still verify the authorization basis under the job's contract. Queue-read permission is not permission to accept every request in the queue.
 
-### 7.3. Trước mỗi quyết định nghiệp vụ mới
+### 7.3. Before Each New Business Decision
 
-Với mô hình quyền hiện tại, kiểm tra chỉ ở đầu một job kéo dài nhiều giờ thường không đủ. Cần chọn điểm kiểm tra cho từng operation hoặc chunk có giới hạn.
+Under the current-permissions model, checking only at the start of a multi-hour job is usually insufficient. Checkpoints should be established for each bounded operation or chunk.
 
-Nếu một chunk đọc 500 bản ghi và transaction đó là đơn vị được chấp nhận, việc thu hồi có thể phải chờ transaction kết thúc theo cơ chế phối hợp đã chọn. Khi đó cam kết chính xác là “ngăn các chunk được chấp nhận sau khi thu hồi có hiệu lực”, không phải “xóa mọi byte đã đọc trước đó”.
+If a chunk reads 500 records and that transaction is the accepted unit, revocation may have to wait for the transaction to finish according to the chosen coordination mechanism. In that case, the exact guarantee is "prevent chunks from being accepted after revocation takes effect," not "erase every byte read beforehand."
 
-Không gọi API phân quyền một lần, chờ lâu rồi ghi dữ liệu như thể kết quả đó còn mới. Khi quyền nằm ngoài cơ sở dữ liệu nghiệp vụ, phải định nghĩa độ trễ thu hồi chấp nhận được hoặc có giao thức phiên bản, lease hay quyết định ủy quyền được phía thực thi kiểm tra.
+Do not call an authorization API once, wait a long time, and then write data as if that result were still fresh. When permissions reside outside the business database, you must define acceptable revocation latency or have a version, lease, or authorization-decision protocol verified by the execution side.
 
-### 7.4. Trước công bố và tải kết quả
+### 7.4. Before Publishing and Downloading Results
 
-Một file xuất dữ liệu được tạo hợp lệ không tự cho mọi người quyền tải nó. Với mô hình quyền hiện tại, cần kiểm tra quyền công bố theo chính sách và quyền tải tại thời điểm truy cập.
+A validly generated export file does not automatically grant everyone permission to download it. Under the current-permissions model, both publication policy and download-time permissions must be checked at access time.
 
-URL đã ký thường là một dạng capability cho người giữ URL. Nếu URL còn hiệu lực sau khi actor bị thu hồi quyền, hệ thống có thể không chặn được tải chỉ bằng cách thay role. Cần lựa chọn phù hợp: thời hạn URL ngắn, cơ chế vô hiệu hóa phía lưu trữ hoặc endpoint tải có kiểm tra quyền trực tuyến.
+Signed URLs are typically a form of capability for the bearer of the URL. If the URL remains valid after the actor's permissions are revoked, the system may fail to block downloads merely by changing roles. Choose appropriately: short URL lifetimes, storage-side invalidation mechanisms, or a download endpoint that performs live authorization checks.
 
-Không đặt file nhạy cảm ở bucket công khai. Kết quả tạm, bản ghép dở và file lỗi cũng cần kiểm soát truy cập và thời gian lưu, không chỉ file cuối cùng.
+Never place sensitive files in a public bucket. Temporary results, partial assemblies, and error files also require access control and retention policies, not just the final file.
 
-## 8. Ví dụ Java: xử lý từng phần theo quyền hiện tại
+## 8. Java Example: Chunked Processing Under Current Permissions
 
-Ví dụ sau minh họa job xuất đơn hàng thay người dùng. Job đã chốt tenant, cửa hàng và tập dữ liệu cần đọc. Mỗi phần được chấp nhận trong một transaction ngắn; kết quả tạm được lưu trong kho dữ liệu cùng transaction để minh họa ranh giới nguyên tử.
+The following example illustrates an order export job acting on behalf of a user. The job has locked the tenant, store, and dataset boundary to read. Each chunk is accepted in a short transaction; temporary results are saved in the data store within the same transaction to illustrate the atomic boundary.
 
-Đây là mã mô tả kiến trúc. Các repository và lớp miền là thành phần giả định của ứng dụng, không phải API chuẩn có thể sao chép và chạy ngay.
+This is architectural illustrative code. The repositories and domain classes are hypothetical application components, not standard APIs you can copy and run directly.
 
-### 8.1. Hợp đồng nhất quán dùng trong ví dụ
+### 8.1. Consistency Contract Used in the Example
 
-Giả sử dữ liệu quyền và dữ liệu job cùng nằm trong một cơ sở dữ liệu. Ứng dụng có một bản ghi bảo vệ phiên bản quyền theo tenant. Mọi thao tác thay đổi quyền liên quan đều phải lấy khóa tương ứng; worker cũng lấy khóa đó trước khi kiểm tra quyền.
+Suppose authorization data and job data reside in the same database. The application maintains an authorization-version guard record per tenant. Every relevant permission mutation must acquire the corresponding lock; the worker also acquires that lock before checking permissions.
 
-Nhờ vậy, một quyết định xử lý phần và một lần thu hồi quyền có thứ tự rõ ràng. Chỉ thêm một cột phiên bản mà các đường ghi quyền không cùng phối hợp sẽ không tạo ra tính nhất quán này.
+As a result, a chunk-processing decision and a permission revocation have a clear ordering. Merely adding a version column without coordinating permission write paths will not provide this consistency.
 
-Để giữ ví dụ dễ theo dõi, khóa ở mức tenant. Trong hệ thống lớn, khóa như vậy có thể gây nghẽn. Có thể thiết kế phạm vi khóa nhỏ hơn hoặc giao thức kiểm tra phiên bản phù hợp, nhưng phải chứng minh vẫn bao phủ các thay đổi quyền và thuộc tính đối tượng ảnh hưởng quyết định.
+To keep the example easy to follow, locking is at the tenant level. In a large system, such a lock could create contention. You can design a finer-grained lock scope or an appropriate version-checking protocol, provided you prove it still covers permission changes and object attribute changes affecting the decision.
 
 ```java
 @Transactional
@@ -322,7 +322,7 @@ public ChunkOutcome exportNextChunk(
     Job job = jobs.lockById(token.jobId());
     workerPolicy.requireJobType(worker, job.type());
 
-    // Token lần chạy cũ không được ghi thêm checkpoint hoặc kết quả.
+    // A stale run token must not write additional checkpoints or results.
     job.requireRunningGeneration(token.generation());
     job.requireAuthorizationMode(AuthorizationMode.CURRENT_USER);
 
@@ -331,12 +331,12 @@ public ChunkOutcome exportNextChunk(
         return ChunkOutcome.cancelled();
     }
 
-    // Mọi đường thay đổi quyền liên quan phải phối hợp cùng khóa này.
+    // All relevant authorization write paths must coordinate on this same lock.
     var guard = authorizationGuards.lockTenant(job.tenantId());
     Actor actor = actors.loadCurrent(job.requestedBy());
 
-    // Chỉ truy vấn trong tenant và phạm vi bất biến của job.
-    // Dữ liệu đọc có cơ chế khóa hoặc snapshot đã được định nghĩa.
+    // Query only within the job's tenant and immutable scope.
+    // Read data has a defined locking or snapshot mechanism.
     var rows = orders.readNextChunkWithinScope(
             job.tenantId(),
             job.resourceScope(),
@@ -359,13 +359,13 @@ public ChunkOutcome exportNextChunk(
             guard.version());
 
     if (!decision.allowed()) {
-        // Lưu từ chối trong transaction thành công; không throw rồi rollback.
+        // Persist denial in a committed transaction; do not throw and roll back.
         audit.appendAuthorizationDenied(job, actor, decision, decisionAt);
         jobs.markAuthorizationDenied(job, decision.safeReasonCode());
         return ChunkOutcome.authorizationDenied();
     }
 
-    // Chỉ ghi nội bộ trong transaction; staging không được public.
+    // Write internally only within transaction; staging must not be public.
     exportChunks.insertIfAbsent(
             job.id(),
             job.nextChunkNumber(),
@@ -376,7 +376,7 @@ public ChunkOutcome exportNextChunk(
     jobs.advanceCursorAndProgress(job, rows);
     audit.appendChunkAccepted(job, actor, decision, decisionAt);
 
-    // Đọc xong dữ liệu chưa đồng nghĩa đã công bố file.
+    // Finishing reads does not yet mean the file has been published.
     if (rows.isLastChunk()) {
         jobs.markReadyToFinalize(job);
     }
@@ -384,77 +384,77 @@ public ChunkOutcome exportNextChunk(
 }
 ```
 
-Những điều kiện quan trọng của ví dụ:
+Key conditions of this example:
 
-- `expiresAt` bắt buộc có giá trị theo chính sách của loại job này. Điểm lấy giờ nằm sau các bước chờ khóa cần thiết.
-- Worker chỉ đọc dữ liệu nhạy cảm trong phạm vi hệ thống cho phép nội bộ; không trả `rows` cho actor trước khi quyết định quyền được chấp nhận. Nếu yêu cầu cấm cả đọc nội bộ trước quyết định, cần kiểm tra quyền phạm vi trước truy vấn và thiết kế truy vấn áp dụng quyền ngay tại lớp dữ liệu.
-- `canExportOrdersNow` kiểm tra tài khoản còn hoạt động, membership, quyền hành động, phạm vi cửa hàng và các điều kiện đối tượng liên quan; không chỉ so sánh một chuỗi role.
-- Khóa bảo vệ quyền phải bao phủ cả những thay đổi thuộc tính làm ảnh hưởng quyền. Nếu đơn có thể chuyển cửa hàng hoặc tenant, cần cấm thao tác đó hoặc có cơ chế khóa, snapshot và kiểm tra tương ứng.
-- Từ chối được lưu bằng đường transaction commit bình thường. Nếu chọn ném exception, cần một đường audit độc lập có thiết kế rõ ràng để không mất log do rollback.
-- `insertIfAbsent` chỉ chấp nhận bản ghi cũ nếu nội dung và định danh phần phù hợp; khác nội dung phải conflict. Một thao tác bỏ qua conflict tùy tiện có thể che lỗi và làm checkpoint tiến sai.
-- Ghi phần kết quả, tiến cursor và audit cùng transaction giúp crash trước commit không làm mất đồng bộ. Nếu lưu file ở object storage, phải có trạng thái staging và quy trình xác nhận riêng; transaction cơ sở dữ liệu không bao trùm object storage.
-- Mọi phương thức cập nhật của worker phải kiểm tra quyền sở hữu lần chạy hoặc được bảo vệ bởi cùng khóa đã xác nhận generation. Một phương thức ghi khác bỏ kiểm tra sẽ tạo đường đi tắt.
+- `expiresAt` must be populated according to the policy for this job type. The timestamp is sampled after any required lock-acquisition waits.
+- The worker reads sensitive data only within the internally permitted system scope; it never returns `rows` to the actor before the authorization decision is accepted. If even internal reads prior to the decision are forbidden, check scope permissions before querying and design queries to enforce authorization directly at the data layer.
+- `canExportOrdersNow` verifies that the account is active, membership holds, action permission holds, store scope matches, and relevant object conditions hold—not merely comparing a role string.
+- The authorization guard lock must also cover attribute changes that affect authorization. If an order can move between stores or tenants, prohibit that operation or implement appropriate locking, snapshotting, and checks.
+- Denials are persisted through a normal committed transaction path. If you choose to throw an exception, ensure a well-designed independent audit path so logs are not lost on rollback.
+- `insertIfAbsent` accepts an existing record only if its content and chunk identifier match; differing content must conflict. Arbitrarily ignoring conflicts can mask bugs and advance checkpoints incorrectly.
+- Writing chunk results, advancing the cursor, and auditing in the same transaction prevents a pre-commit crash from causing desynchronization. If storing files in object storage, maintain staging states and a separate confirmation workflow; database transactions do not span object storage.
+- Every worker update method must verify run ownership or be protected by the same lock that verified the generation. Any alternate write method that skips the check creates a bypass.
 
-### 8.2. Vì sao không gọi dịch vụ bên ngoài trong transaction dài?
+### 8.2. Why Not Call External Services Inside Long Transactions?
 
-Giữ khóa quyền, job và dữ liệu trong lúc upload file lớn hoặc chờ nhà cung cấp thanh toán có thể làm thu hồi và hủy bị treo lâu. Tách phần chấp nhận nghiệp vụ khỏi phần gọi bên ngoài bằng operation và outbox khi phù hợp.
+Holding authorization, job, and data locks while uploading large files or waiting on a payment provider can stall revocations and cancellations for a long time. Separate business acceptance from external calls using operations and an outbox where appropriate.
 
-Với hoàn tiền:
+For refunds:
 
 ```text
 Transaction:
-  kiểm tra căn cứ quyền và invariants
-  giữ chỗ tiền
-  tạo refund_operation với dữ liệu đã chốt
-  ghi outbox
+  check authorization basis and invariants
+  reserve funds
+  create refund_operation with locked data
+  write outbox
 
-Worker tác động bên ngoài:
-  tải refund_operation
-  kiểm tra trạng thái và chính sách hủy của operation
-  gọi provider với khóa idempotency ổn định của operation
-  cập nhật kết quả hoặc chuyển sang đối soát
+External-effect worker:
+  load refund_operation
+  check operation state and cancellation policy
+  call provider with the operation's stable idempotency key
+  update result or move to reconciliation
 ```
 
-Khi operation đã được chấp nhận, phần hoàn tất theo mô hình operation không được lẫn với việc dùng lại quyền người dùng để tạo hoàn tiền mới. Nếu nghiệp vụ yêu cầu kiểm tra quyền ngay trước tác động bên ngoài, phải định nghĩa cách phối hợp với downstream; khoảng trống giữa kiểm tra và gọi mạng vẫn tồn tại nếu phía nhận không tham gia giao thức.
+Once an operation is accepted, completion under the operation model must not be mixed with reusing user permissions to create a new refund. If the business requires an authorization check immediately before the external effect, define how to coordinate with downstream; a gap between check and network call remains if the receiver does not participate in the protocol.
 
-### 8.3. Cạnh tranh giữa thu hồi và xử lý
+### 8.3. Race Between Revocation and Processing
 
-Với cơ chế khóa minh họa:
+With the illustrated locking mechanism:
 
 ```text
-Trường hợp A:
-  Worker lấy khóa bảo vệ quyền
-  Worker kiểm tra và chấp nhận chunk C
-  Worker commit
-  Quản trị viên lấy khóa, thu hồi quyền và commit
-  Chunk tiếp theo bị từ chối
+Case A:
+  Worker acquires authorization guard lock
+  Worker checks and accepts chunk C
+  Worker commits
+  Administrator acquires lock, revokes permission, and commits
+  Next chunk is denied
 
-Trường hợp B:
-  Quản trị viên lấy khóa, thu hồi quyền và commit
-  Worker lấy khóa và đọc quyền mới
-  Chunk C bị từ chối trước khi ghi kết quả được chấp nhận
+Case B:
+  Administrator acquires lock, revokes permission, and commits
+  Worker acquires lock and reads updated permissions
+  Chunk C is denied before accepted results are written
 ```
 
-Đây là cam kết về thứ tự quyết định, không phải khả năng lấy lại dữ liệu người dùng đã tải trước lúc thu hồi. Để thu hồi không bị chậm quá lâu, cần giới hạn kích thước chunk và thời gian transaction.
+This is a guarantee about decision ordering, not the ability to take back data a user already downloaded before revocation. To keep revocation latency bounded, limit chunk size and transaction duration.
 
-Nếu quyền được quản lý ở một dịch vụ định danh khác, một lần gọi HTTP kiểm tra quyền không tự tham gia khóa của cơ sở dữ liệu job. Khi đó phải lựa chọn rõ mô hình nhất quán, mức trễ cho phép và cách fail khi không xác minh được quyền.
+If permissions are managed in a separate identity service, an HTTP permission check does not automatically participate in the job database's lock. In that case, you must explicitly choose the consistency model, allowable latency, and failure behavior when authorization cannot be verified.
 
-## 9. State machine, hủy và worker cũ
+## 9. State Machine, Cancellation, and Stale Workers
 
 ```mermaid
 stateDiagram-v2
     [*] --> QUEUED
-    QUEUED --> RUNNING: Claim thành công
-    QUEUED --> CANCELLED: Hủy trước khi chạy
-    QUEUED --> EXPIRED: Quá hạn chờ
-    RUNNING --> WAITING_RETRY: Lỗi tạm thời
-    WAITING_RETRY --> RUNNING: Claim mới và xét quyền lại
-    RUNNING --> AUTHORIZATION_DENIED: Không còn căn cứ quyền
-    RUNNING --> CANCELLED: Dừng an toàn tại checkpoint
-    RUNNING --> FAILED: Lỗi không thể tiếp tục
-    RUNNING --> READY_TO_FINALIZE: Hoàn tất các phần
-    READY_TO_FINALIZE --> SUCCEEDED: Công bố theo đúng chính sách
-    READY_TO_FINALIZE --> AUTHORIZATION_DENIED: Không được công bố
+    QUEUED --> RUNNING: Claim succeeded
+    QUEUED --> CANCELLED: Cancelled before running
+    QUEUED --> EXPIRED: Wait timeout exceeded
+    RUNNING --> WAITING_RETRY: Transient error
+    WAITING_RETRY --> RUNNING: New claim and re-check authorization
+    RUNNING --> AUTHORIZATION_DENIED: Authorization basis no longer valid
+    RUNNING --> CANCELLED: Safely stopped at checkpoint
+    RUNNING --> FAILED: Unrecoverable error
+    RUNNING --> READY_TO_FINALIZE: Chunks completed
+    READY_TO_FINALIZE --> SUCCEEDED: Published per policy
+    READY_TO_FINALIZE --> AUTHORIZATION_DENIED: Not permitted to publish
     SUCCEEDED --> [*]
     AUTHORIZATION_DENIED --> [*]
     CANCELLED --> [*]
@@ -462,48 +462,48 @@ stateDiagram-v2
     FAILED --> [*]
 ```
 
-Sơ đồ là mô hình tối giản. Chính sách thời hạn và hủy cũng cần áp dụng cho các trạng thái chờ retry hoặc hoàn thiện kết quả nếu sản phẩm cho phép; không suy ra rằng chỉ `QUEUED` mới có thể hết hạn.
+This diagram is a minimal model. Expiration and cancellation policies must also apply to retry-wait or finalization states if the product allows them; do not infer that only `QUEUED` can expire.
 
-### 9.1. Hủy là yêu cầu có phân quyền
+### 9.1. Cancellation Is an Authorized Request
 
-Endpoint hủy phải kiểm tra quyền trên job. Sau đó, hệ thống ghi `cancel_requested_at` hoặc chuyển trạng thái theo điều kiện, thay vì chỉ gửi tín hiệu dễ mất tới một tiến trình worker.
+The cancel endpoint must check permissions on the job. Then the system records `cancel_requested_at` or performs a conditional state transition, rather than only sending an easily lost signal to a worker process.
 
-Worker kiểm tra yêu cầu hủy tại các checkpoint đã công bố. Không báo “đã hủy hoàn toàn” nếu tác động bên ngoài đã diễn ra hoặc chưa rõ kết quả. Có thể cần trạng thái chi tiết như `CANCEL_REQUESTED`, `CANCELLING` hoặc `PARTIALLY_COMPLETED`, tùy nghiệp vụ.
+The worker checks for cancellation requests at published checkpoints. Do not report "fully cancelled" if external effects have already occurred or outcomes remain unknown. More granular states such as `CANCEL_REQUESTED`, `CANCELLING`, or `PARTIALLY_COMPLETED` may be needed depending on the business domain.
 
-Hủy job không tự xóa audit, operation hoặc bản ghi chống trùng. Những dữ liệu này vẫn cần để xác định điều gì đã xảy ra.
+Cancelling a job does not delete audit logs, operations, or deduplication records. That data is still required to determine what happened.
 
-### 9.2. Lease hết hạn không có nghĩa worker cũ đã dừng
+### 9.2. Lease Expiration Does Not Mean the Old Worker Stopped
 
-Worker W1 bị treo; hệ thống cho W2 claim lại job. Khi W1 tỉnh lại, cả hai có thể tiếp tục chạy nếu chỉ dựa vào thời gian lease.
+Worker W1 hangs; the system lets W2 reclaim the job. When W1 wakes up, both could continue running if relying solely on lease duration.
 
-Một token lần chạy tăng dần giúp phát hiện W1 đã cũ, nhưng chỉ khi mọi nơi chấp nhận tác động kiểm tra token. Với ghi nội bộ, có thể kiểm tra `run_generation` dưới khóa hoặc trong điều kiện cập nhật. Với downstream, cần fencing được phía nhận thực thi hoặc idempotency và trạng thái operation phù hợp.
+An incrementing run token helps detect stale W1, but only if every place accepting effects checks the token. For internal writes, `run_generation` can be checked under a lock or in an update condition. For downstream systems, fencing enforced by the receiver or appropriate idempotency and operation state checks are required.
 
-Không cho phép W1 ghi đè kết quả mới chỉ vì nó từng claim hợp lệ trước đây.
+Never allow W1 to overwrite newer results just because it held a valid claim earlier.
 
-### 9.3. Phân quyền thất bại không phải lỗi tạm thời thông thường
+### 9.3. Authorization Failure Is Not a Normal Transient Error
 
-Nếu quyền đã bị thu hồi, retry mù mỗi phút không làm job hợp lệ hơn. Đưa job vào trạng thái thể hiện lý do, giữ audit và yêu cầu một quy trình tiếp tục rõ ràng nếu nghiệp vụ cho phép.
+If permissions have been revoked, blind retries every minute will not make the job valid again. Transition the job to a state that reflects the reason, retain audit logs, and require an explicit continuation workflow if the business allows it.
 
-Một nút “retry” dành cho quản trị viên cũng không được âm thầm chuyển sang chạy bằng toàn quyền quản trị. Nếu chạy theo căn cứ quyền mới, cần ghi actor mới, kiểm tra lại phạm vi và tạo quyết định hoặc job mới theo chính sách.
+An administrator "retry" button must not silently switch to executing with full admin privileges. If running under a new authorization basis, record the new actor, re-verify scope, and create a new decision or job per policy.
 
-## 10. Phạm vi batch và dữ liệu thay đổi trong lúc chạy
+## 10. Batch Scope and Data Changing During Execution
 
-### 10.1. Chốt phạm vi quyền không đồng nghĩa chốt tập dữ liệu
+### 10.1. Locking Authorization Scope Does Not Lock the Dataset
 
-Job có scope “đơn thuộc S1” vẫn cần trả lời: xuất những đơn nào trong S1?
+A job with scope "orders belonging to S1" still needs to answer: which orders in S1 should be exported?
 
-- Các đơn tồn tại lúc tạo job?
-- Các đơn tồn tại lúc bắt đầu chạy?
-- Mọi đơn thỏa điều kiện lúc từng chunk được đọc?
-- Một danh sách ID đã được người dùng chọn?
+- Orders existing when the job was created?
+- Orders existing when execution started?
+- All orders matching criteria when each chunk is read?
+- A user-selected list of IDs?
 
-Đây là lựa chọn về tính nhất quán dữ liệu. Nó độc lập với câu hỏi actor còn được quản lý S1 hay không.
+This is a data-consistency choice. It is independent of whether the actor is still authorized to manage S1.
 
-Một danh sách ID chốt trước vẫn phải được kiểm tra tenant và quyền theo hợp đồng đã chọn. Ngược lại, kiểm tra quyền hiện tại đúng không bảo đảm kết quả xuất là một snapshot nhất quán của dữ liệu.
+A pre-locked list of IDs must still be checked for tenant and permissions under the chosen contract. Conversely, a valid current-permission check does not guarantee the exported output is a consistent snapshot of the data.
 
-### 10.2. Pagination và checkpoint không được làm mất ràng buộc quyền
+### 10.2. Pagination and Checkpoints Must Preserve Authorization Constraints
 
-Mỗi truy vấn tiếp theo phải giữ điều kiện tenant, scope và giới hạn tập dữ liệu. Không để truy vấn đầu có `tenant_id` nhưng truy vấn lấy trang sau chỉ dùng `id > cursor`.
+Every subsequent query must preserve tenant, scope, and dataset-boundary conditions. Never include `tenant_id` on the first query while fetching later pages using only `id > cursor`.
 
 ```text
 queryNextChunk(
@@ -515,72 +515,72 @@ queryNextChunk(
 )
 ```
 
-Keyset pagination có thể giảm một số lỗi bỏ sót hoặc lặp do offset thay đổi, nhưng tự nó không tạo snapshot. Dùng mốc ID hoặc thời gian cũng chỉ hợp lệ khi dữ liệu và quy tắc thay đổi đáp ứng giả định của cách chốt đó. Nếu cần snapshot chính xác, phải dùng cơ chế snapshot hoặc tập thành viên được vật chất hóa phù hợp.
+Keyset pagination can reduce certain skipped- or duplicate-row bugs caused by shifting offsets, but by itself it does not create a snapshot. Using ID or timestamp watermarks is only valid when the data and mutation rules satisfy that boundary's assumptions. If an exact snapshot is needed, use an appropriate snapshot mechanism or materialized membership set.
 
-Checkpoint cần gắn với đúng phiên bản job và lần chạy. Không nhận cursor tùy ý từ một endpoint retry để bỏ qua những mục đã bị từ chối hoặc đổi sang phần dữ liệu ngoài phạm vi.
+Checkpoints must be bound to the specific job version and run generation. Never accept an arbitrary cursor from a retry endpoint to skip denied items or shift into out-of-scope data.
 
-### 10.3. Nếu chỉ một phần dữ liệu còn được phép
+### 10.3. When Only Part of the Data Remains Permitted
 
-Có hai lựa chọn thường gặp:
+There are two common options:
 
-| Chính sách | Hành vi | Điều phải làm rõ |
+| Policy | Behavior | What Must Be Clarified |
 | --- | --- | --- |
-| Toàn bộ hoặc từ chối | Không công bố kết quả nếu không đủ quyền trên phạm vi yêu cầu | Xử lý phần staging đã tạo, lý do an toàn và khả năng yêu cầu lại |
-| Chấp nhận kết quả một phần | Chỉ công bố phần được phép theo hợp đồng | Đánh dấu kết quả thiếu, tránh lộ tên hoặc số lượng đối tượng bị cấm |
+| All or deny | Do not publish results without sufficient permissions across the requested scope | Cleanup of created staging parts, safe reason codes, and re-request capability |
+| Accept partial results | Publish only the portion permitted under the contract | Mark results as incomplete; avoid leaking names or counts of forbidden objects |
 
-Không đặt `SUCCEEDED` cho một job yêu cầu xuất đủ dữ liệu nếu hệ thống âm thầm bỏ qua nhiều phần do mất quyền. Trạng thái và thông báo phải phản ánh đúng kết quả thực tế trong phạm vi người xem được biết.
+Do not mark a job `SUCCEEDED` if it required a complete export and the system silently skipped multiple parts due to lost permissions. Statuses and notifications must accurately reflect actual outcomes within what the viewer is authorized to know.
 
-## 11. Retry và idempotency không được mở rộng quyền
+## 11. Retries and Idempotency Must Not Expand Authority
 
-Hệ thống bất đồng bộ thường gặp giao message trùng, worker crash hoặc phản hồi mạng bị mất. Cần tách hai câu hỏi:
+Asynchronous systems frequently experience duplicate message delivery, worker crashes, or lost network responses. Separate two questions:
 
-1. Có được tạo quyết định hoặc tác động mới không?
-2. Quyết định cũ đã được thực hiện tới đâu?
+1. Is creating a new decision or effect permitted?
+2. How far did the previous decision get?
 
-### 11.1. Retry phần chưa được chấp nhận
+### 11.1. Retrying Portions Not Yet Accepted
 
-Với mô hình quyền hiện tại, nếu một phần chưa được chấp nhận trước khi quyền bị thu hồi, lần retry phải kiểm tra lại và có thể bị từ chối. Việc message được tạo khi actor còn quyền không làm lần thực thi sau tự hợp lệ.
+Under the current-permissions model, if a portion was not accepted before permissions were revoked, the retry must re-check and may be denied. The fact that the message was created while the actor still had permissions does not automatically make a later execution valid.
 
-### 11.2. Hoàn tất phần đã được chấp nhận
+### 11.2. Completing Accepted Portions
 
-Nếu operation đã commit và downstream có thể đã thực hiện, không tạo operation mới chỉ vì lần gọi trước timeout. Tra trạng thái, dùng cùng khóa idempotency của operation và đối soát kết quả.
+If an operation already committed and downstream may have executed it, do not create a new operation just because the previous call timed out. Query status, use the operation's same idempotency key, and reconcile the outcome.
 
-Khóa cho tác động ngoài nên gắn với ý nghĩa nghiệp vụ ổn định, ví dụ `refund_operation_id`. Nếu mỗi lần retry tạo một khóa mới theo `attempt_number`, provider có thể coi đó là những khoản hoàn tiền khác nhau.
+Keys for external effects should bind to stable business meaning, such as `refund_operation_id`. If each retry generates a new key using `attempt_number`, the provider may treat them as separate refunds.
 
-### 11.3. Kiểm tra nội dung của một retry
+### 11.3. Checking the Content of a Retry
 
-Một khóa idempotency chỉ có ý nghĩa trong phạm vi định nghĩa rõ, chẳng hạn tenant, actor và loại thao tác. Server tính fingerprint từ dữ liệu nghiệp vụ đã chuẩn hóa.
+An idempotency key only has meaning within a well-defined scope, such as tenant, actor, and operation type. The server computes a fingerprint from normalized business data.
 
 ```text
-Cùng key + cùng nội dung -> tìm operation cũ, không tạo tác động thứ hai
-Cùng key + nội dung khác -> conflict
-Chưa có operation được chấp nhận -> kiểm tra quyền như yêu cầu mới
+Same key + same content -> look up old operation, do not create a second effect
+Same key + different content -> conflict
+No accepted operation yet -> check permissions like a new request
 ```
 
-Các trường như tenant, loại job, tập đối tượng, số tiền và nơi nhận dữ liệu không được thay đổi dưới cùng một key rồi được coi là retry tương đương.
+Fields such as tenant, job type, target objects, amount, and data destination must not be changed under the same key and treated as an equivalent retry.
 
-Trả trạng thái hoặc kết quả của job cũ vẫn cần kiểm tra quyền đọc hiện tại. Biết khóa idempotency không cho phép xem dữ liệu của actor khác.
+Returning the status or result of an old job still requires checking current read permissions. Knowing an idempotency key does not grant access to view another actor's data.
 
-## 12. Các đường lạm dụng cần chặn
+## 12. Abuse Paths to Block
 
-### 12.1. Worker trở thành confused deputy
+### 12.1. Worker Becoming a Confused Deputy
 
-Confused deputy là tình huống một thành phần có quyền rộng bị dẫn dắt dùng quyền đó để phục vụ yêu cầu vượt quyền của bên gọi.
+A confused deputy occurs when a component with broad permissions is tricked into using those permissions to serve an unauthorized request from a caller.
 
-Ví dụ, A không được đọc đơn của T2 nhưng gửi job chứa ID một cửa hàng thuộc T2. Worker có quyền đọc mọi tenant nên vô tình xuất dữ liệu thay A.
+For example, A is not allowed to read T2's orders, yet submits a job containing the ID of a store belonging to T2. Because the worker can read all tenants, it inadvertently exports data on A's behalf.
 
-Biện pháp kết hợp:
+Combined defenses:
 
-- Lấy phạm vi từ job đã được backend chấp nhận.
-- Ràng buộc tenant trong truy vấn và kiểm tra trên đối tượng thực tế.
-- Dùng đúng căn cứ quyền của job, không tự rơi về toàn quyền worker khi actor thiếu quyền.
-- Chia worker hoặc credential theo chức năng khi phù hợp để giảm tác động nếu một đường kiểm tra bị lỗi.
+- Read scope from the backend-accepted job record.
+- Enforce tenant constraints in queries and verify against the actual target objects.
+- Use the job's proper authorization basis; never fall back to full worker permissions when the actor lacks authority.
+- Separate workers or credentials by function where appropriate to limit blast radius if a check path fails.
 
-Row-level security hoặc cơ chế cô lập tenant ở cơ sở dữ liệu có thể bổ sung bảo vệ, nhưng phải kiểm soát ngữ cảnh tenant và quyền của role worker. Không giả định một worker dùng role có thể bỏ qua chính sách vẫn được bảo vệ như role thông thường.
+Row-level security or database-level tenant isolation can add defense-in-depth, provided you control tenant context and the worker role's privileges. Never assume a worker using a policy-bypassing role is protected like a regular role.
 
-### 12.2. Giả mạo chế độ hệ thống hoặc phê duyệt
+### 12.2. Spoofing System Mode or Approvals
 
-Các trường sau không nên được client tự quyết định:
+The following fields should never be decided by the client:
 
 ```json
 {
@@ -591,145 +591,145 @@ Các trường sau không nên được client tự quyết định:
 }
 ```
 
-Nếu API nhận những tên trường này để phục vụ một cấu trúc request chung, phải có schema và xử lý rõ ràng để không bind trực tiếp chúng vào bản ghi quyết định quyền. Chỉ đọc chúng rồi tin là đúng là một đường nâng quyền logic.
+If the API accepts these field names for a shared request structure, enforce explicit schemas and handling so they are never bound directly into authorization decision records. Simply reading them and trusting them as true is a logical privilege-escalation vector.
 
-### 12.3. Đổi nơi nhận dữ liệu
+### 12.3. Changing the Data Destination
 
-Một job xuất dữ liệu đúng phạm vi vẫn có thể gây rò rỉ nếu client được đổi `destinationEmail`, object-storage bucket hoặc callback URL tùy ý.
+A properly scoped export job can still leak data if the client can arbitrarily change `destinationEmail`, the object-storage bucket, or a callback URL.
 
-Đích nhận phải thuộc phạm vi được phép, được xác minh và chốt như một phần yêu cầu. Thay đổi đích nhận cần kiểm tra lại. Không cho worker gửi dữ liệu bằng credential hệ thống tới mọi địa chỉ do payload chỉ định.
+The destination must be within permitted scope, verified, and locked as part of the request. Changing the destination requires re-authorization. Do not let workers send data using system credentials to arbitrary addresses specified in a payload.
 
-Nếu sản phẩm hỗ trợ webhook, việc đăng ký và sửa webhook cần quyền riêng cùng kiểm soát đích mạng phù hợp. Job chỉ tham chiếu cấu hình đích đã được chấp nhận, thay vì dùng một URL bất kỳ như bằng chứng cho phép gửi dữ liệu.
+If the product supports webhooks, registering and editing webhooks requires separate permissions along with appropriate network destination controls. Jobs should only reference pre-approved destination configurations rather than using an arbitrary URL as proof of permission to exfiltrate data.
 
-### 12.4. Đi tắt qua các endpoint phụ
+### 12.4. Bypassing via Secondary Endpoints
 
-Các đường thường bị bỏ quên gồm:
+Commonly overlooked paths include:
 
-- Clone job, retry, resume hoặc chạy lại từ dead-letter queue.
-- API xem progress và thông báo lỗi chi tiết.
-- Tải từng phần kết quả trước khi ghép file.
-- Xem log xử lý hoặc tải manifest chứa ID tài nguyên.
-- Công cụ hỗ trợ cho phép nhân viên vận hành sửa tham số job.
+- Cloning, retrying, resuming, or re-running jobs from a dead-letter queue.
+- APIs for viewing progress and detailed error messages.
+- Downloading individual result chunks before file assembly.
+- Viewing processing logs or downloading manifests containing resource IDs.
+- Support tools allowing operations staff to edit job parameters.
 
-Mỗi đường đều cần quyết định quyền rõ ràng. Không để một endpoint phụ mở rộng khả năng của endpoint chính mà không có audit và căn cứ hợp lệ.
+Every path needs an explicit authorization decision. Never let a secondary endpoint expand the capabilities of the primary endpoint without auditability and a valid basis.
 
-## 13. Fail an toàn, audit và quan sát
+## 13. Fail-Safe Behavior, Auditing, and Observability
 
-### 13.1. Không xác minh được quyền thì xử lý thế nào?
+### 13.1. What If Authorization Cannot Be Verified?
 
-Với quyết định mới cần quyền hiện tại, khi dịch vụ phân quyền không phản hồi hoặc trạng thái cần thiết không đọc được, mặc định không cho phép tạo tác động mới. Có thể chuyển sang chờ xác minh thay vì đánh dấu actor chắc chắn không có quyền.
+For new decisions requiring current permissions, when the authorization service is unresponsive or required state cannot be read, deny creating new effects by default. You may transition to awaiting verification rather than marking the actor definitively unauthorized.
 
-Phân biệt:
+Distinguish:
 
 ```text
-AUTHORIZATION_DENIED: đã xác minh và không được phép
-AUTHORIZATION_UNAVAILABLE: chưa thể xác minh
+AUTHORIZATION_DENIED: verified and not permitted
+AUTHORIZATION_UNAVAILABLE: could not yet be verified
 ```
 
-Lỗi tạm thời có thể retry với backoff và giới hạn. Trước lần thử lại vẫn kiểm tra căn cứ quyền mới nhất. Không biến cache `allow` vô thời hạn thành cơ chế dự phòng.
+Transient errors can be retried with backoff and limits. Before each retry, still check the latest authorization basis. Never turn an indefinite `allow` cache into a fallback mechanism.
 
-Với operation đã được chấp nhận, việc tiếp tục hoặc dừng khi dịch vụ quyền lỗi phải theo hợp đồng operation. Không áp dụng máy móc một mô hình cho tất cả job.
+For accepted operations, whether to continue or pause when the authorization service fails must follow the operation contract. Do not mechanically apply one model to all jobs.
 
-### 13.2. Audit quyết định, không chỉ log worker đã chạy
+### 13.2. Audit Decisions, Not Just That the Worker Ran
 
-Một bản ghi audit hữu ích cần liên kết được:
+A useful audit record should link:
 
-- Job, tenant, loại thao tác và người yêu cầu thực tế.
-- Chủ thể được đại diện nếu có.
-- Worker thực thi, lần chạy, chunk hoặc operation.
-- Mô hình quyền, căn cứ quyền, phiên bản chính sách và phạm vi đã xét.
-- Thời điểm quyết định, kết quả cho phép hoặc từ chối và mã lý do an toàn.
-- Thay đổi trạng thái, retry, hủy, thu hồi, công bố và tải kết quả.
+- Job, tenant, operation type, and actual requester.
+- Represented subject, if any.
+- Executing worker, run generation, chunk, or operation.
+- Authorization model, authorization basis, policy version, and evaluated scope.
+- Decision timestamp, allow/deny outcome, and safe reason code.
+- State transitions, retries, cancellations, revocations, publication, and result downloads.
 
-Không ghi access token hoặc toàn bộ nội dung dữ liệu xuất vào log. Các log có chứa tên tài nguyên hoặc lỗi chi tiết cũng cần phạm vi truy cập phù hợp. Audit từ chối phải được lưu theo cách không mất khi transaction nghiệp vụ rollback.
+Do not log access tokens or full exported payloads. Logs containing resource names or detailed errors also need appropriate access scopes. Denial audits must be persisted so they are not lost when a business transaction rolls back.
 
-### 13.3. Chỉ số quan sát nên có
+### 13.3. Recommended Observability Metrics
 
-| Chỉ số | Ý nghĩa cần theo dõi |
+| Metric | What to Monitor |
 | --- | --- |
-| Độ tuổi job trong queue | Khoảng cách enqueue–execute có làm giả định quyền trở nên lỗi thời? |
-| Số job hoặc chunk bị từ chối quyền | Có thay đổi vai trò, lỗi scope hoặc hành vi thăm dò? |
-| Số lần không xác minh được quyền | Dịch vụ quyền hoặc kho chính sách có sự cố? |
-| Độ trễ từ thu hồi có hiệu lực đến lần từ chối tiếp theo | Cam kết thu hồi thực tế có được giữ? |
-| Số ghi bị từ chối do generation cũ | Có worker treo hoặc claim lại thường xuyên? |
-| Số retry trùng và conflict fingerprint | Có lỗi chống trùng hoặc thay đổi tham số trái phép? |
-| Số lần tải kết quả bị từ chối | Kết quả có đang bị truy cập ngoài phạm vi? |
-| Số job quá hạn hoặc xử lý một phần | Hệ thống có che giấu công việc dang dở? |
+| Job age in queue | Does the enqueue–execute gap make authorization assumptions stale? |
+| Jobs or chunks denied authorization | Are there role changes, scope bugs, or probing behavior? |
+| Authorization verification failures | Is the authorization service or policy store experiencing issues? |
+| Latency from revocation effective time to next denial | Are actual revocation guarantees being met? |
+| Writes rejected due to stale generation | Are workers hanging or jobs being frequently reclaimed? |
+| Duplicate retries and fingerprint conflicts | Are there deduplication bugs or unauthorized parameter changes? |
+| Denied result downloads | Are results being accessed out of scope? |
+| Expired or partially processed jobs | Is the system hiding unfinished work? |
 
-Tránh dùng ID người dùng, job hoặc tài nguyên như nhãn metric có số lượng giá trị tăng không giới hạn. Dùng log hoặc trace có kiểm soát để tra chi tiết từng trường hợp.
+Avoid using user IDs, job IDs, or resource IDs as unbounded metric labels. Use controlled logs or traces to inspect individual cases.
 
-## 14. Ma trận kiểm thử tấn công logic
+## 14. Logic Attack Testing Matrix
 
-Kiểm thử cần bao phủ từng ranh giới tạo, chạy, thay đổi trạng thái và đọc kết quả. Một test xác nhận request không có token bị từ chối chưa chứng minh job authorization đúng.
+Tests must cover every boundary: creation, execution, state transitions, and reading results. A test confirming an unauthenticated request is rejected does not prove job authorization is correct.
 
-| Tình huống | Cách tái hiện | Kết quả cần chứng minh |
+| Scenario | How to Reproduce | Expected Outcome to Verify |
 | --- | --- | --- |
-| Đổi tenant trong request | Actor T1 yêu cầu tài nguyên T2 | Không tạo job hợp lệ cho dữ liệu T2 |
-| Chèn message giả | Gửi job ID không tồn tại hoặc không được chạy | Worker không tạo công việc mới từ payload |
-| Sửa payload sau kiểm tra | Đổi scope hoặc đích nhận | Bị từ chối hoặc yêu cầu quyết định quyền mới |
-| Thu hồi trước lúc chạy | Tạo job rồi loại actor khỏi cửa hàng | Mô hình quyền hiện tại từ chối trước phần xử lý đầu |
-| Cấp thêm quyền sau enqueue | Actor được thêm cửa hàng S2 | Job chốt S1 không tự xuất S2 |
-| Vô hiệu hóa tài khoản | Job chờ trong queue, actor bị khóa | Hành vi đúng hợp đồng quyền, không tự dùng toàn quyền worker |
-| Thu hồi giữa hai chunk | Chấp nhận chunk 1 rồi commit thu hồi | Chunk 2 bị từ chối theo thứ tự quyết định |
-| Thu hồi cạnh tranh với chunk | Điều khiển thứ tự lấy khóa | Kết quả khớp cam kết nhất quán đã mô tả |
-| Quyền nằm ở dịch vụ ngoài | Giả lập dữ liệu cũ hoặc timeout | Không vượt mức trễ đã công bố; chưa xác minh thì không tạo quyết định mới |
-| Chuyển đối tượng khỏi scope | Thay đổi cửa hàng của đơn lúc job chạy | Không đọc hoặc công bố đối tượng ngoài phạm vi hợp lệ |
-| Giao message trùng | Hai worker cùng nhận job | Claim và checkpoint ngăn tác động trùng |
-| Worker cũ tỉnh lại | W2 claim sau khi W1 mất lease, rồi cho W1 ghi | Generation cũ bị từ chối tại nơi ghi tác động |
-| Crash trước commit chunk | Dừng sau tạo phần tạm nhưng trước commit | Không có checkpoint đã tiến mà thiếu dữ liệu được chấp nhận |
-| Crash sau commit | Giao lại cùng phần đã ghi | Không tạo phần hoặc operation thứ hai |
-| Key trùng khác nội dung | Đổi đối tượng, số tiền hoặc nơi nhận | Conflict, không coi là retry tương đương |
-| Hủy job người khác | Actor chỉ biết job ID | Không hủy được nếu thiếu quyền trên job |
-| Retry bằng quyền quản trị | Nhân viên vận hành bấm retry | Không tự đổi căn cứ thành toàn quyền quản trị |
-| Tải sau thu hồi | File đã tạo, actor mất quyền | Endpoint tải xử lý đúng quyền hiện tại và chính sách kết quả |
-| Đoán URL hoặc job ID | Dùng tài khoản tenant khác | Không lộ file, manifest, trạng thái nhạy cảm hoặc log |
-| Đích nhận trái phép | Sửa email, bucket hoặc webhook | Không chuyển dữ liệu tới đích ngoài phạm vi |
-| Quy tắc hệ thống bị tắt | Tắt policy trước lúc job định kỳ chạy | Job xét hiệu lực policy theo hợp đồng đã chọn |
-| Operation đã chấp nhận | Thu hồi quyền sau khi operation commit | Chỉ hoàn tất operation cũ nếu chính sách cho phép; không tạo operation mới |
-| Dữ liệu thay đổi lúc phân trang | Thêm, xóa hoặc đổi đối tượng giữa các trang | Không mất tenant/scope; kết quả đúng cam kết snapshot hoặc dữ liệu động |
+| Tamper tenant in request | T1 actor requests T2 resources | No valid job created for T2 data |
+| Inject fake message | Send non-existent or non-runnable job ID | Worker does not create new work from payload |
+| Modify payload after check | Change scope or destination | Rejected or requires a new authorization decision |
+| Revoke before execution | Create job, then remove actor from store | Current-permissions model denies before first chunk |
+| Grant extra permission after enqueue | Add store S2 to actor | Job locked to S1 does not automatically export S2 |
+| Disable account | Job waiting in queue, actor gets locked | Behavior follows authorization contract; never falls back to worker's broad permissions |
+| Revoke between two chunks | Accept chunk 1, then commit revocation | Chunk 2 denied per decision ordering |
+| Concurrent revocation and chunk | Control lock acquisition order | Result matches the stated consistency guarantee |
+| External authorization service | Simulate stale data or timeout | Does not exceed published latency; does not make new decisions while unverified |
+| Move object out of scope | Change order's store while job runs | Object outside valid scope is neither read nor published |
+| Duplicate message delivery | Two workers receive the same job | Claim and checkpoint prevent duplicate effects |
+| Stale worker wakes up | W2 claims after W1's lease expires, then W1 writes | Stale generation rejected at effect-writing point |
+| Crash before chunk commit | Stop after creating temp part, before commit | No advanced checkpoint without accepted data |
+| Crash after commit | Redeliver the same completed chunk | Does not create a second chunk or operation |
+| Duplicate key, different content | Change target, amount, or destination | Conflict; not treated as an equivalent retry |
+| Cancel another user's job | Actor only knows job ID | Cannot cancel without permission on the job |
+| Retry with admin privileges | Operations staff clicks retry | Does not implicitly switch basis to full admin privileges |
+| Download after revocation | File created, actor loses permission | Download endpoint enforces current permissions and result policy |
+| Guess URL or job ID | Use an account from another tenant | Does not leak files, manifests, sensitive statuses, or logs |
+| Unauthorized destination | Modify email, bucket, or webhook | Does not send data to out-of-scope destinations |
+| System rule disabled | Disable policy before scheduled job runs | Job evaluates policy validity per chosen contract |
+| Accepted operation | Revoke permission after operation commits | Completes only old operation if policy allows; does not create new operations |
+| Data changes during pagination | Add, delete, or move objects between pages | Does not drop tenant/scope; output matches snapshot or dynamic guarantee |
 
-Unit test phù hợp để kiểm tra quyết định quyền với actor, tài nguyên và chính sách giả lập. Kiểm thử tích hợp cần chứng minh cơ chế khóa, claim, unique constraint và transaction trên cơ sở dữ liệu thực tế. Kiểm thử từ API tới worker và endpoint tải giúp phát hiện đường phụ quên kiểm tra quyền.
+Unit tests are suitable for testing authorization decisions with mocked actors, resources, and policies. Integration tests must verify locking, claiming, unique constraints, and transactions against a real database. End-to-end tests from API through worker to download endpoint help catch secondary paths missing permission checks.
 
-Với cuộc đua thu hồi hoặc worker cũ, dùng barrier hoặc latch để chủ động điều khiển thứ tự. Không dựa vào `sleep` dài để hy vọng xuất hiện lỗi.
+For revocation or stale-worker races, use barriers or latches to explicitly control ordering. Never rely on long `sleep` calls hoping a race will manifest.
 
-## 15. Các lỗi thiết kế thường gặp
+## 15. Common Design Pitfalls
 
-| Thiết kế | Vì sao nguy hiểm | Hướng sửa |
+| Design | Why It Is Dangerous | Fix |
 | --- | --- | --- |
-| Chỉ kiểm tra ở API tạo job | Quyền có thể đổi trước lúc chạy | Chọn hợp đồng rõ ràng và kiểm tra tại điểm quyết định thích hợp |
-| Worker dùng toàn quyền cho mọi message | Trở thành nơi nâng quyền hộ bên gọi | Căn cứ quyền theo job cộng phạm vi tenant và đối tượng |
-| Lưu role vào message rồi dùng mãi | Role cũ bị coi thành quyền hiện tại | Kiểm tra hiện hành hoặc dùng operation được chấp nhận đúng nghĩa |
-| Cho client chọn chế độ hệ thống | Người dùng tự nâng căn cứ quyền | Backend quyết định từ quy trình và chính sách hợp lệ |
-| Dùng UUID làm cơ chế bảo vệ | Biết ID là đọc hoặc điều khiển được job | Kiểm tra quyền đối tượng cho mọi endpoint liên quan |
-| Chỉ lọc tenant ở trang đầu | Các trang sau có thể lẫn dữ liệu tenant khác | Giữ tenant và scope trong mọi truy vấn |
-| Retry tạo key provider mới | Tác động ngoài có thể bị nhân đôi | Key ổn định theo operation và đối soát khi kết quả không rõ |
-| Lease hết hạn là đủ an toàn | Worker cũ có thể tiếp tục ghi | Kiểm tra generation, fencing hoặc trạng thái operation tại nơi nhận |
-| Chỉ bảo vệ file cuối | Phần staging hoặc manifest vẫn làm lộ dữ liệu | Bảo vệ toàn bộ vòng đời kết quả |
-| Lỗi dịch vụ quyền thì cho chạy | Mất khả năng xác minh trở thành cấp quyền | Chờ xác minh hoặc dừng quyết định mới theo hợp đồng |
+| Check only at job-creation API | Permissions may change before execution | Choose an explicit contract and check at appropriate decision points |
+| Worker uses full permissions for all messages | Becomes a privilege-escalation proxy for callers | Job authorization basis plus tenant and object scope |
+| Store roles in message and trust forever | Stale roles treated as current authority | Perform live checks or use genuinely accepted operations |
+| Let client select system mode | Users self-escalate authorization basis | Backend determines mode from valid workflows and policies |
+| Use UUIDs as protection | Knowing the ID allows reading or controlling the job | Enforce object-level authorization on every related endpoint |
+| Filter tenant only on first page | Later pages may mix in other tenants' data | Preserve tenant and scope in every query |
+| Retry generates a new provider key | External effects may be duplicated | Keep key stable per operation and reconcile when outcomes are unknown |
+| Lease expiration is treated as safe enough | Old worker may continue writing | Check generation, fencing, or operation state at the receiver |
+| Protect only the final file | Staging chunks or manifests still leak data | Protect the entire result lifecycle |
+| Allow execution on auth service error | Inability to verify turns into granting access | Await verification or stop new decisions per contract |
 
-## 16. Bài tập thực hành
+## 16. Practical Exercise
 
-Thiết kế chức năng xuất đơn hàng chạy nền với API tạo job, worker xử lý theo chunk, endpoint xem trạng thái và endpoint tải file. Dùng hai tenant, mỗi tenant có ít nhất hai cửa hàng và các actor có phạm vi khác nhau.
+Design a background order export feature with a job-creation API, a chunked worker, a status endpoint, and a file-download endpoint. Use two tenants, each with at least two stores, and actors with varying scopes.
 
-Yêu cầu:
+Requirements:
 
-1. Chọn mô hình quyền hiện tại cho job xuất dữ liệu; mô tả riêng thời điểm chốt tập dữ liệu.
-2. Actor chỉ tạo job trong tenant và phạm vi được phép; server chốt loại job, scope và căn cứ quyền.
-3. Worker tải job từ kho tin cậy, claim có điều kiện và kiểm tra quyền tại các checkpoint đã định nghĩa.
-4. Thu hồi quyền giữa hai chunk làm dừng những phần chưa được chấp nhận. Giải thích rõ thứ tự khi thu hồi cạnh tranh với một chunk đang xử lý.
-5. Message trùng, crash và worker cũ không tạo phần kết quả hoặc tác động mới ngoài ý muốn.
-6. Kết quả tạm không công khai; tải file cần quyết định quyền riêng tại thời điểm truy cập.
-7. Retry, resume và công cụ vận hành không đổi job sang quyền hệ thống một cách ngầm định.
-8. Audit cho phép truy vết actor, worker, căn cứ quyền, phạm vi, checkpoint và người tải kết quả mà không chứa credential.
+1. Choose the current-permissions model for the export job; separately specify when the dataset is locked.
+2. Actors can only create jobs within their permitted tenant and scope; the server locks job type, scope, and authorization basis.
+3. The worker loads the job from the trusted store, claims conditionally, and checks permissions at defined checkpoints.
+4. Revoking permission between two chunks stops portions not yet accepted. Clearly explain ordering when revocation races with an in-progress chunk.
+5. Duplicate messages, crashes, and stale workers do not produce unintended result chunks or effects.
+6. Temporary results are never public; downloading files requires a separate authorization decision at access time.
+7. Retries, resumes, and operational tools never implicitly switch the job to system privileges.
+8. Audit logs trace actor, worker, authorization basis, scope, checkpoints, and downloader without storing credentials.
 
-Sau đó mở rộng với một job hoàn tiền. Tách operation đã được chấp nhận khỏi phần gọi provider và giải thích vì sao thay đổi role của người yêu cầu không tự tạo hoặc tự xóa một khoản hoàn tiền đã commit.
+Next, extend the design with a refund job. Separate the accepted operation from the provider call and explain why changing the requester's role does not automatically create or erase a committed refund.
 
-Tự kiểm tra thiết kế bằng các câu hỏi:
+Self-check your design with these questions:
 
-- Nếu job nằm trong queue qua đêm, dữ liệu nào chứng minh nó được phép chạy vào sáng hôm sau?
-- Nếu worker có thể đọc mọi tenant, điều kiện cụ thể nào ngăn nó xuất dữ liệu tenant khác?
-- Nếu người dùng mất quyền sau khi file đã được tạo, đường nào quyết định họ còn được tải file hay không?
-- Nếu quản trị viên bấm retry, hệ thống dùng căn cứ quyền cũ hay một quyết định mới, và bằng chứng nằm ở đâu?
-- Nếu worker cũ tỉnh lại, thành phần nào thực sự từ chối lần ghi hoặc tác động của nó?
+- If a job sits in the queue overnight, what data proves it is permitted to run the next morning?
+- If the worker can read all tenants, what concrete condition stops it from exporting another tenant's data?
+- If a user loses permission after the file is generated, which path decides whether they can still download it?
+- If an admin clicks retry, does the system use the old authorization basis or a new decision, and where is the evidence?
+- If a stale worker wakes up, which component actually rejects its write or effect?
 
-Một thiết kế hoàn chỉnh phải trả lời bằng bản ghi, điều kiện kiểm tra và thứ tự transaction cụ thể. Việc worker kết nối được queue hoặc service account có đủ quyền không chứng minh từng job được phép thực hiện.
+A complete design must answer with concrete records, check conditions, and transaction ordering. The fact that a worker can connect to a queue or holds a sufficiently privileged service account does not prove any individual job is authorized to execute.

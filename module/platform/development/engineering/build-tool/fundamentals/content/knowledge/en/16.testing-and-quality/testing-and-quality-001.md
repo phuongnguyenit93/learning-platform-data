@@ -1,39 +1,39 @@
-# Vai trò của kiểm thử tự động trong hợp đồng build
+# The Role of Automated Testing in the Build Contract
 
-Một lệnh build thành công cần mang lại một mức bảo đảm có thể hiểu và kiểm tra được. Với dự án Java, người dùng build thường mong đợi mã nguồn hợp lệ, dependency được phân giải, các bài kiểm thử quan trọng đều đạt, quy tắc chất lượng được thỏa mãn và artifact được tạo đúng cách. Tập hợp những kỳ vọng đó có thể xem là **hợp đồng build** của dự án.
+A successful build command should provide an understandable and verifiable level of assurance. For a Java project, build users typically expect valid source code, resolved dependencies, passing critical tests, satisfied quality rules, and properly created artifacts. This set of expectations can be viewed as the project's **build contract**.
 
-Kiểm thử tự động là một phần quan trọng của hợp đồng này. Nó biến các yêu cầu về hành vi thành những kiểm tra có thể chạy lặp lại trong mỗi lần build hoặc trên CI. Khi kiểm thử thất bại, build phải phản ánh thất bại đó bằng trạng thái không thành công để người dùng và pipeline biết artifact chưa đạt điều kiện phát hành.
+Automated testing is a key part of this contract. It turns behavioral requirements into repeatable checks that can run on every build or in CI. When tests fail, the build must reflect that failure with an unsuccessful status so that users and pipelines know the artifact is not eligible for release.
 
-Hợp đồng build không phải một chuẩn riêng của Gradle hay Maven. Đây là cách mô tả thỏa thuận của dự án: lệnh nào được xem là kiểm tra đầy đủ, những điều kiện nào phải đạt, và kết quả nào được phép phát hành. Gradle/Maven cung cấp task, lifecycle và plugin để hiện thực hóa thỏa thuận đó.
+The build contract is not a Gradle- or Maven-specific standard. It is a way of describing the project's agreement: which command counts as a full check, which conditions must pass, and which outcomes are eligible for release. Gradle and Maven provide tasks, lifecycles, and plugins to implement that agreement.
 
-## 1. Hợp đồng build gồm những gì?
+## 1. What Does a Build Contract Include?
 
-Một hợp đồng build thường mô tả đầu vào, các bước kiểm tra và đầu ra được chấp nhận.
+A build contract typically describes inputs, verification steps, and accepted outputs.
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to Answer | Example |
 |---|---|---|
-| Đầu vào | Build sử dụng source, dependency và cấu hình nào? | Java source, resource, version dependency, JDK toolchain |
-| Biên dịch | Mã nguồn có biên dịch được không? | `compileJava`, `compileTestJava` |
-| Kiểm thử | Hành vi cần thiết có được xác minh không? | Unit test, integration test, API contract test |
-| Chất lượng | Quy tắc kỹ thuật có được thỏa mãn không? | Static analysis, formatting, dependency verification |
-| Đóng gói | Artifact có được tạo đúng không? | JAR, WAR, distribution ZIP |
-| Kết quả | Điều kiện nào làm build thành công hoặc thất bại? | Test failure làm task thất bại và CI chặn merge/release |
-| Tính tái lập | Cùng đầu vào có thể tạo kết quả nhất quán không? | Dependency lock, toolchain, test data ổn định |
+| Inputs | Which sources, dependencies, and configurations does the build use? | Java sources, resources, dependency versions, JDK toolchain |
+| Compilation | Does the source code compile? | `compileJava`, `compileTestJava` |
+| Testing | Is the required behavior verified? | Unit tests, integration tests, API contract tests |
+| Quality | Are technical rules satisfied? | Static analysis, formatting, dependency verification |
+| Packaging | Is the artifact created properly? | JAR, WAR, distribution ZIP |
+| Outcome | Which conditions make the build succeed or fail? | Test failures fail the task and CI blocks merge/release |
+| Reproducibility | Can the same inputs produce consistent results? | Dependency locks, toolchains, stable test data |
 
-Một hợp đồng build tốt cần rõ ràng với cả lập trình viên lẫn CI. Ví dụ, dự án có thể quy định:
+A good build contract should be clear to both developers and CI. For example, a project might specify:
 
-- `./gradlew check` chạy biên dịch và tất cả kiểm tra bắt buộc, bao gồm unit test và integration test.
-- `./gradlew build` tạo artifact sau khi các kiểm tra bắt buộc thành công.
-- CI không publish artifact release nếu `check` thất bại.
-- Các test cần dịch vụ ngoài phải dùng môi trường kiểm thử được quản lý, không phụ thuộc dữ liệu ngẫu nhiên trên máy cá nhân.
+- `./gradlew check` runs compilation and all required checks, including unit tests and integration tests.
+- `./gradlew build` creates artifacts after the required checks succeed.
+- CI does not publish a release artifact if `check` fails.
+- Tests requiring external services must use a managed test environment and not depend on random data on a personal machine.
 
-Khi mọi người dùng cùng một lệnh và cùng quy tắc, kết quả build trở thành một tín hiệu đáng tin cậy hơn về trạng thái dự án.
+When everyone uses the same commands and rules, the build result becomes a more reliable signal about the state of the project.
 
-## 2. Kiểm thử tự động biến yêu cầu thành hành vi có thể kiểm tra
+## 2. Automated Testing Turns Requirements into Verifiable Behavior
 
-Kiểm thử tự động là chương trình thực thi một tình huống và xác nhận kết quả thực tế phù hợp với kỳ vọng. Test có thể kiểm tra giá trị trả về, trạng thái dữ liệu, ngoại lệ, tương tác giữa các thành phần hoặc hợp đồng giao tiếp.
+An automated test is a program that executes a scenario and verifies that the actual outcome matches expectations. Tests can check return values, data state, exceptions, interactions between components, or communication contracts.
 
-Ví dụ, yêu cầu “đơn hàng không được xác nhận nếu không có dòng sản phẩm” có thể được thể hiện bằng test:
+For example, the requirement "an order cannot be confirmed if it has no line items" can be expressed with a test:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -53,52 +53,52 @@ class OrderServiceTest {
 }
 ```
 
-Test này ghi lại một quy tắc nghiệp vụ. Nếu ai đó thay đổi `OrderService` khiến đơn hàng rỗng được chấp nhận, test sẽ thất bại và build báo lỗi.
+This test records a business rule. If someone changes `OrderService` so that an empty order is accepted, the test will fail and the build will report an error.
 
-Kiểm thử tự động đem lại một số lợi ích:
+Automated testing provides several benefits:
 
-- Phát hiện hồi quy khi thay đổi code.
-- Ghi lại hành vi mong đợi bằng ví dụ thực thi được.
-- Hỗ trợ refactor vì có thể chạy lại các kiểm tra sau khi thay đổi cấu trúc code.
-- Cung cấp bằng chứng cho CI trước khi merge hoặc phát hành.
-- Giúp người dùng thư viện hiểu hành vi được hỗ trợ và các trường hợp biên.
+- Detecting regressions when code changes.
+- Documenting expected behavior through executable examples.
+- Supporting refactoring because checks can be re-run after restructuring code.
+- Providing evidence for CI before merging or releasing.
+- Helping library users understand supported behavior and edge cases.
 
-Tuy nhiên, test chỉ kiểm tra những tình huống đã được thiết kế. Build xanh không chứng minh chương trình không còn bug; nó cho biết các kiểm tra đã chạy đều đạt trong phạm vi dữ liệu, môi trường và giả định của chúng.
+However, tests only verify the scenarios that have been designed. A green build does not prove the program is bug-free; it indicates that the checks executed passed within the scope of their data, environment, and assumptions.
 
-## 3. Các lớp kiểm thử trong một dự án Java
+## 3. Testing Layers in a Java Project
 
-Không phải mọi test đều có cùng phạm vi hoặc chi phí. Dự án thường kết hợp nhiều lớp kiểm thử.
+Not all tests have the same scope or cost. Projects typically combine multiple testing layers.
 
-| Loại kiểm thử | Phạm vi | Ví dụ | Đặc điểm |
+| Test Type | Scope | Example | Characteristics |
 |---|---|---|---|
-| Unit test | Một lớp hoặc đơn vị logic nhỏ | Kiểm tra tính toán giá, validate dữ liệu | Nhanh, thường cô lập dependency |
-| Integration test | Nhiều thành phần làm việc cùng nhau | Repository với database, HTTP client với server test | Kiểm tra tích hợp thực tế hơn |
-| Component test | Một thành phần lớn với dependency được kiểm soát | Kiểm tra service module qua API công khai | Phạm vi lớn hơn unit test |
-| Contract test | Hợp đồng giữa hai hệ thống/thành phần | Consumer-provider API contract | Phát hiện sai lệch schema hoặc giao thức |
-| End-to-end test | Luồng từ đầu đến cuối | Tạo đơn hàng qua HTTP rồi xác nhận trong database | Gần hành vi người dùng, thường chậm và nhạy môi trường |
-| Smoke test | Một số đường chạy cốt lõi sau đóng gói/triển khai | Khởi động ứng dụng và gọi health endpoint | Xác nhận artifact có thể khởi động và hoạt động cơ bản |
+| Unit test | A single class or small unit of logic | Checking price calculation, validating data | Fast, usually isolates dependencies |
+| Integration test | Multiple components working together | Repository with a database, HTTP client with a test server | Verifies more realistic integration |
+| Component test | A large component with controlled dependencies | Testing a service module through its public API | Larger scope than unit tests |
+| Contract test | Agreement between two systems/components | Consumer-provider API contract | Detects schema or protocol mismatches |
+| End-to-end test | Full end-to-end flow | Creating an order via HTTP and verifying it in the database | Close to user behavior, usually slow and environment-sensitive |
+| Smoke test | A few core paths after packaging/deployment | Starting the application and calling the health endpoint | Confirms the artifact can start and function basically |
 
-Một mô hình thường dùng là ưu tiên nhiều unit test, ít integration test hơn và một số lượng nhỏ end-to-end test có giá trị cao. Đây là hướng tổ chức phổ biến, không phải tỷ lệ bắt buộc cho mọi hệ thống.
+A common model is to prioritize many unit tests, fewer integration tests, and a small number of high-value end-to-end tests. This is a common organizational approach, not a mandatory ratio for every system.
 
 ```text
              End-to-end tests
-            Ít hơn, chi phí cao
+            Fewer, higher cost
           -----------------------
              Contract tests
           -----------------------
             Integration tests
           -----------------------
                 Unit tests
-          Nhiều hơn, chạy nhanh
+           More, fast execution
 ```
 
-Mỗi lớp kiểm thử bổ sung một góc nhìn. Unit test không thay thế kiểm tra database thật nếu dự án phụ thuộc vào SQL behavior; integration test cũng không thay thế kiểm tra logic biên ở các hàm nhỏ.
+Each testing layer adds a different perspective. Unit tests do not replace testing against a real database if the project depends on SQL behavior; integration tests also do not replace testing edge-case logic in small functions.
 
-### 3.1. Unit test
+### 3.1. Unit Tests
 
-Unit test kiểm tra logic nhỏ trong điều kiện có thể kiểm soát. Test thường tránh mạng, filesystem dùng chung và dịch vụ thật để chạy nhanh, ổn định.
+Unit tests verify small units of logic under controlled conditions. Tests usually avoid the network, shared filesystems, and real services so they run quickly and reliably.
 
-Ví dụ:
+Example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -115,46 +115,46 @@ class PriceCalculatorTest {
 }
 ```
 
-Unit test phù hợp để kiểm tra quy tắc nghiệp vụ, điều kiện biên, xử lý null, chuyển đổi dữ liệu và lỗi đầu vào. Nếu test cần tạo database hoặc gọi dịch vụ ngoài, có thể nó đang kiểm tra phạm vi tích hợp lớn hơn.
+Unit tests are well suited for checking business rules, boundary conditions, null handling, data transformations, and input errors. If a test needs to spin up a database or call an external service, it may be testing a broader integration scope.
 
-### 3.2. Integration test
+### 3.2. Integration Tests
 
-Integration test xác nhận nhiều thành phần hoạt động cùng nhau. Ví dụ, một repository có thể chạy với database test để xác minh mapping, transaction, index hoặc truy vấn thực tế.
+Integration tests confirm that multiple components work together. For example, a repository might run against a test database to verify mappings, transactions, indexes, or real queries.
 
-Integration test có thể sử dụng:
+Integration tests can use:
 
-- Database/container tạm thời.
-- HTTP server hoặc message broker kiểm thử.
-- File system trong thư mục tạm.
-- Service giả lập (mock server) có hợp đồng rõ ràng.
+- Ephemeral databases/containers.
+- Test HTTP servers or message brokers.
+- Filesystems in temporary directories.
+- Mock servers with clear contracts.
 
-Điều quan trọng là test phải quản lý vòng đời tài nguyên: khởi tạo, chuẩn bị dữ liệu, thực thi và dọn dẹp. Không nên phụ thuộc vào một database cá nhân có trạng thái từ lần chạy trước.
+Importantly, tests must manage resource lifecycles: initialization, data preparation, execution, and cleanup. They should not depend on a personal database containing state from a previous run.
 
-### 3.3. Contract test
+### 3.3. Contract Tests
 
-Contract test kiểm tra sự tương thích giữa hai phía giao tiếp. Ví dụ, consumer mong đợi endpoint trả về trường `orderId` kiểu chuỗi; provider phải tiếp tục đáp ứng hợp đồng đó.
+Contract tests verify compatibility between two communicating parties. For example, a consumer expects an endpoint to return a string `orderId` field; the provider must continue to fulfill that contract.
 
-Contract test có thể kiểm tra:
+Contract tests can verify:
 
-- Tên và kiểu trường trong JSON.
-- HTTP method, path và status code.
-- Quy tắc xác thực request/response.
-- Message schema trong hệ thống sự kiện.
-- Các lỗi và điều kiện biên đã thỏa thuận.
+- Field names and types in JSON.
+- HTTP methods, paths, and status codes.
+- Request/response validation rules.
+- Message schemas in event-driven systems.
+- Agreed-upon errors and boundary conditions.
 
-Contract test có giá trị khi các service được phát triển hoặc triển khai độc lập. Nó giúp phát hiện thay đổi API có thể phá vỡ consumer trước khi triển khai lên môi trường thật.
+Contract tests are valuable when services are developed or deployed independently. They help detect API changes that could break consumers before deploying to production.
 
-### 3.4. Smoke test sau đóng gói
+### 3.4. Post-Packaging Smoke Tests
 
-Unit/integration test có thể chạy trên classpath của source set. Nhưng artifact được phát hành còn có thể gặp lỗi do thiếu resource, manifest sai, dependency không được đóng gói hoặc cấu hình runtime không đúng.
+Unit and integration tests may run on the source set classpath. However, a released artifact can still fail due to missing resources, an incorrect manifest, unpackaged dependencies, or incorrect runtime configuration.
 
-Smoke test có thể chạy artifact đã đóng gói, khởi động ứng dụng trong môi trường thử nghiệm rồi gọi một số endpoint cốt lõi. Đây là cách kiểm tra gần hơn với sản phẩm mà người dùng sẽ nhận.
+A smoke test can run the packaged artifact, start the application in a test environment, and call a few core endpoints. This is a check closer to the product users will receive.
 
-## 4. Test là một phần của task graph, không phải bước tùy chọn ngoài quy trình
+## 4. Tests Are Part of the Task Graph, Not an Optional Out-of-Band Step
 
-Build tool cần kết nối các task kiểm thử vào lifecycle chuẩn. Nếu test chỉ được gọi thủ công, một người có thể chạy `build` và tạo artifact mà không thực hiện bất kỳ test nào.
+The build tool must connect test tasks into the standard lifecycle. If tests are only invoked manually, someone could run `build` and produce an artifact without executing any tests.
 
-Với Gradle Java plugin, các task thường liên quan:
+With the Gradle Java plugin, the tasks commonly involved are:
 
 ```text
 compileJava -----------+
@@ -173,22 +173,22 @@ compileTestJava ------------+
                            build
 ```
 
-Đây là sơ đồ khái quát. Gradle Java plugin có các dependency mặc định và plugin khác có thể bổ sung task vào graph.
+This is a conceptual diagram. The Gradle Java plugin has default dependencies, and other plugins can add tasks to the graph.
 
-Các task quan trọng:
+Key tasks:
 
-| Task | Vai trò |
+| Task | Role |
 |---|---|
-| `test` | Chạy test của source set chính mặc định là `test` |
-| `check` | Task lifecycle tổng hợp cho các kiểm tra |
-| `assemble` | Tạo artifact của project |
-| `build` | Tổng hợp verification và assembly |
+| `test` | Runs tests of the default primary test source set, `test` |
+| `check` | Aggregating lifecycle task for verification checks |
+| `assemble` | Creates the project's artifacts |
+| `build` | Aggregates verification and assembly |
 
-Nếu dự án thêm task `integrationTest`, task đó nên được nối vào `check` nếu integration test là điều kiện bắt buộc của build.
+If a project adds an `integrationTest` task, that task should be wired into `check` if integration tests are a mandatory condition of the build.
 
-### 4.1. Cấu hình JUnit 5 trong Gradle
+### 4.1. Configuring JUnit 5 in Gradle
 
-Ví dụ với Groovy DSL:
+Example with Groovy DSL:
 
 ```groovy
 plugins {
@@ -204,25 +204,25 @@ tasks.named('test') {
 }
 ```
 
-`testImplementation` đưa JUnit vào compile/runtime classpath của test. `useJUnitPlatform()` cấu hình Gradle Test task sử dụng JUnit Platform, cần thiết khi chạy JUnit Jupiter theo cấu hình phổ biến.
+`testImplementation` places JUnit on the test compile/runtime classpath. `useJUnitPlatform()` configures the Gradle `Test` task to use the JUnit Platform, which is required when running JUnit Jupiter under common configurations.
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew test
 ```
 
-Hoặc chạy toàn bộ verification:
+Or run full verification:
 
 ```bash
 ./gradlew check
 ```
 
-Khi chạy `check`, Gradle sẽ thực hiện `test` và các task verification khác được gắn vào lifecycle.
+When running `check`, Gradle executes `test` and other verification tasks attached to the lifecycle.
 
-### 4.2. Thêm integration test vào `check`
+### 4.2. Adding Integration Tests to `check`
 
-Một dự án có thể định nghĩa source set và task integration test riêng. Ví dụ dưới đây minh họa cấu hình cơ bản trong Groovy DSL:
+A project can define a separate integration test source set and task. The example below illustrates a basic configuration in Groovy DSL:
 
 ```groovy
 plugins {
@@ -254,32 +254,32 @@ tasks.named('check') {
 }
 ```
 
-Trong ví dụ, source set `integrationTest` có thư mục mặc định `src/integrationTest/java` và resource tương ứng. Task `integrationTest` chạy các test đã biên dịch từ source set này. `shouldRunAfter` đề xuất chạy sau unit test nếu cả hai cùng được chọn; `dependsOn` trong `check` bảo đảm integration test được kéo vào graph khi chạy `check`.
+In this example, the `integrationTest` source set has the default directory `src/integrationTest/java` and corresponding resources. The `integrationTest` task runs compiled tests from this source set. `shouldRunAfter` suggests running after unit tests if both are selected; `dependsOn` in `check` ensures integration tests are pulled into the graph when running `check`.
 
-Với dự án lớn, có thể dùng plugin convention hoặc cấu hình source set dùng chung để tránh lặp lại cấu hình này ở nhiều module. Cũng cần bảo đảm test framework được khai báo đúng trong configuration của integration test.
+For large projects, a convention plugin or shared source set configuration can be used to avoid repeating this setup across multiple modules. You also need to ensure the test framework is properly declared in the integration test configuration.
 
-## 5. Maven lifecycle và vị trí chạy test
+## 5. Maven Lifecycle and Where Tests Run
 
-Maven tổ chức build theo lifecycle và phase. Các plugin gắn goal vào phase phù hợp.
+Maven organizes builds into lifecycles and phases. Plugins bind goals to the appropriate phases.
 
-Các phase quan trọng trong default lifecycle:
+Important phases in the default lifecycle:
 
-| Phase | Vai trò liên quan đến test |
+| Phase | Test-Related Role |
 |---|---|
-| `test-compile` | Biên dịch mã nguồn kiểm thử |
-| `test` | Chạy unit test |
-| `package` | Đóng gói artifact sau test |
-| `pre-integration-test` | Chuẩn bị môi trường cho integration test |
-| `integration-test` | Chạy integration test |
-| `post-integration-test` | Dọn dẹp hoặc thu hồi môi trường test |
-| `verify` | Xác minh kết quả và các điều kiện sau tích hợp |
-| `install` | Cài artifact vào local repository sau các phase trước |
+| `test-compile` | Compiles test source code |
+| `test` | Runs unit tests |
+| `package` | Packages the artifact after tests |
+| `pre-integration-test` | Prepares the environment for integration tests |
+| `integration-test` | Runs integration tests |
+| `post-integration-test` | Cleans up or tears down the test environment |
+| `verify` | Verifies results and post-integration conditions |
+| `install` | Installs the artifact into the local repository after previous phases |
 
-### 5.1. Unit test với Maven Surefire
+### 5.1. Unit Tests with Maven Surefire
 
-Maven Surefire Plugin thường chạy unit test ở phase `test`.
+The Maven Surefire Plugin typically runs unit tests in the `test` phase.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```xml
 <build>
@@ -293,22 +293,22 @@ Ví dụ cấu hình:
 </build>
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 mvn test
 ```
 
-Maven thực hiện các phase trước `test`, biên dịch source/test source và chạy unit test theo cấu hình Surefire.
+Maven executes phases prior to `test`, compiles main/test sources, and runs unit tests according to the Surefire configuration.
 
-### 5.2. Integration test với Maven Failsafe
+### 5.2. Integration Tests with Maven Failsafe
 
-Failsafe Plugin được thiết kế cho integration test và thường gắn hai goal:
+The Failsafe Plugin is designed for integration tests and typically binds two goals:
 
-- `integration-test`: thực hiện integration test.
-- `verify`: kiểm tra kết quả test và làm build thất bại nếu có lỗi.
+- `integration-test`: executes integration tests.
+- `verify`: checks test results and fails the build if errors occurred.
 
-Ví dụ:
+Example:
 
 ```xml
 <build>
@@ -330,112 +330,112 @@ Ví dụ:
 </build>
 ```
 
-Failsafe tách việc chạy test khỏi việc báo lỗi cuối cùng để các phase `post-integration-test` và `verify` có cơ hội thực hiện dọn dẹp và tổng kết. Vì vậy, khi dùng Failsafe, nên chạy:
+Failsafe separates test execution from final failure reporting so that the `post-integration-test` and `verify` phases have an opportunity to perform cleanup and summarization. Therefore, when using Failsafe, you should run:
 
 ```bash
 mvn verify
 ```
 
-Không nên chỉ gọi `mvn integration-test` rồi xem đó là kết quả cuối cùng của toàn bộ quy trình integration test.
+Do not only invoke `mvn integration-test` and treat that as the final result of the entire integration test process.
 
-### 5.3. `mvn package` và `mvn verify` khác nhau
+### 5.3. Differences Between `mvn package` and `mvn verify`
 
-Nếu Failsafe được cấu hình cho integration test, `mvn package` đi đến phase package nhưng chưa đi hết các phase `pre-integration-test`, `integration-test`, `post-integration-test`, `verify` vốn nằm sau package trong default lifecycle. Vì vậy, `mvn package` không thay thế `mvn verify` khi hợp đồng build yêu cầu integration test.
+If Failsafe is configured for integration tests, `mvn package` reaches the `package` phase but does not run through the `pre-integration-test`, `integration-test`, `post-integration-test`, and `verify` phases that follow `package` in the default lifecycle. Therefore, `mvn package` does not replace `mvn verify` when the build contract requires integration tests.
 
-Trong CI, `mvn clean verify` thường là lựa chọn phù hợp để chạy unit test, integration test và các bước verification đã cấu hình trước khi artifact được xem là đạt điều kiện.
+In CI, `mvn clean verify` is often a suitable choice to run unit tests, integration tests, and configured verification steps before an artifact is considered eligible.
 
-## 6. Test failure phải làm build thất bại
+## 6. Test Failures Must Fail the Build
 
-Một test thất bại có ý nghĩa khi nó làm cho kết quả build phản ánh đúng trạng thái đó. Nếu task test in ra lỗi nhưng build vẫn exit code `0`, pipeline có thể tiếp tục publish artifact không đạt điều kiện.
+A failing test is only meaningful when it causes the build outcome to reflect that state. If a test task prints errors but the build still exits with code `0`, the pipeline might continue to publish an ineligible artifact.
 
-Thông thường:
+Typically:
 
-- Test pass: task test thành công.
-- Assertion thất bại hoặc test ném lỗi không được xử lý: task test thất bại.
-- Task kiểm thử thất bại: lifecycle task phụ thuộc vào nó không thể hoàn thành thành công.
-- CI nhận exit code khác `0` và đánh dấu job thất bại.
+- Tests pass: the test task succeeds.
+- An assertion fails or a test throws an unhandled error: the test task fails.
+- A test task fails: lifecycle tasks that depend on it cannot complete successfully.
+- CI receives a non-`0` exit code and marks the job as failed.
 
-Không nên vô hiệu hóa failure chỉ để pipeline màu xanh. Nếu một test không phù hợp hoặc đang được thay thế, cần xử lý rõ ràng bằng cách sửa test, phân loại test, hoặc thay đổi hợp đồng có review.
+Do not disable failures just to make the pipeline green. If a test is inappropriate or being replaced, handle it explicitly by fixing the test, categorizing it, or changing the contract with review.
 
-### 6.1. Gradle: không bỏ qua test trong build chuẩn
+### 6.1. Gradle: Do Not Skip Tests in Standard Builds
 
-Lệnh sau loại task `test` khỏi graph:
+The following command excludes the `test` task from the graph:
 
 ```bash
 ./gradlew build -x test
 ```
 
-Nó hữu ích cho một số tình huống chẩn đoán hoặc build tạm, nhưng không nên dùng làm lệnh CI xác nhận chất lượng nếu test là một phần hợp đồng build.
+It is useful for certain diagnostic scenarios or temporary builds, but it should not be used as the CI command for quality verification if tests are part of the build contract.
 
-Gradle cũng có tùy chọn `ignoreFailures` trên Test task. Nếu bật, task có thể ghi nhận test failure nhưng không làm task thất bại theo cách thông thường. Chỉ dùng khi có quy trình riêng để xử lý kết quả và không để artifact release vượt qua quality gate chỉ vì failure bị bỏ qua.
+Gradle also has an `ignoreFailures` option on the `Test` task. When enabled, the task can record test failures without failing the task in the usual way. Only use it when there is a dedicated process for handling results and never let release artifacts bypass quality gates simply because failures were ignored.
 
-### 6.2. Maven: phân biệt skip test và skip test compilation
+### 6.2. Maven: Distinguish Skipping Tests from Skipping Test Compilation
 
-Surefire hỗ trợ:
+Surefire supports:
 
 ```bash
 mvn test -DskipTests
 ```
 
-Tùy chọn này bỏ qua thực thi test nhưng vẫn biên dịch test source theo quy trình thông thường.
+This option skips test execution while still compiling test sources as usual.
 
-Tùy chọn:
+The option:
 
 ```bash
 mvn package -Dmaven.test.skip=true
 ```
 
-có thể bỏ qua cả biên dịch test source và chạy test thông qua các plugin hỗ trợ property này. Đây là hai hành vi khác nhau.
+can skip both test source compilation and test execution via plugins that support this property. These are two different behaviors.
 
-Các tùy chọn skip có thể hữu ích khi điều tra build hoặc tạo artifact tạm trong một workflow được kiểm soát. Nhưng chúng không nên thay thế lệnh verify chuẩn của CI/release.
+Skip options can be helpful when investigating a build or creating a temporary artifact in a controlled workflow. However, they should not replace the standard CI/release verify command.
 
-## 7. Test report là bằng chứng của build
+## 7. Test Reports Are Build Evidence
 
-Khi test chạy, build tool và test framework tạo báo cáo để người phát triển biết test nào thành công, thất bại, bị bỏ qua hoặc gặp lỗi khởi tạo.
+When tests run, the build tool and test framework generate reports so developers can see which tests passed, failed, were skipped, or encountered initialization errors.
 
-Gradle Java plugin thường tạo báo cáo HTML tại:
+The Gradle Java plugin typically generates HTML reports at:
 
 ```text
 build/reports/tests/test/index.html
 ```
 
-và dữ liệu kết quả nhị phân/XML trong các thư mục output của task test, tùy phiên bản và cấu hình.
+and binary/XML result data in the test task's output directories, depending on the version and configuration.
 
-Maven Surefire thường ghi báo cáo tại:
+Maven Surefire typically writes reports to:
 
 ```text
 target/surefire-reports/
 ```
 
-Maven Failsafe thường ghi báo cáo tại:
+Maven Failsafe typically writes reports to:
 
 ```text
 target/failsafe-reports/
 ```
 
-Các báo cáo có thể chứa:
+Reports can contain:
 
-- Tổng số test được chạy.
-- Số test thành công, thất bại và bị bỏ qua.
-- Stack trace và assertion message.
-- Thời gian chạy từng test.
-- Thông tin test suite và môi trường.
+- Total number of tests executed.
+- Counts of passed, failed, and skipped tests.
+- Stack traces and assertion messages.
+- Execution duration for each test.
+- Test suite and environment information.
 
-CI nên lưu test report như artifact của job, kể cả khi build thất bại. Nhờ đó, nhóm có thể xem nguyên nhân mà không phải chạy lại ngay trên máy cá nhân.
+CI should store test reports as job artifacts, even when the build fails. That way, the team can inspect the root cause without immediately re-running everything locally.
 
-## 8. Kiểm thử tự động và quality gate
+## 8. Automated Testing and Quality Gates
 
-Test là một phần của quality gate, nhưng không phải phần duy nhất. Một dự án có thể kết hợp:
+Tests are part of a quality gate, but not the only part. A project can combine:
 
-- Compile với compiler warnings được kiểm soát.
+- Compilation with controlled compiler warnings.
 - Unit/integration/contract tests.
-- Static analysis và lint.
-- Kiểm tra format.
-- Kiểm tra dependency/license/security.
-- Kiểm tra coverage theo ngưỡng có ý nghĩa.
-- Kiểm tra artifact sau đóng gói.
+- Static analysis and linting.
+- Formatting checks.
+- Dependency/license/security checks.
+- Coverage checks against meaningful thresholds.
+- Post-packaging artifact checks.
 
-Trong Gradle, các task kiểm tra thường được nối vào `check`. Ví dụ:
+In Gradle, verification tasks are typically wired into `check`. For example:
 
 ```groovy
 tasks.named('check') {
@@ -444,78 +444,78 @@ tasks.named('check') {
 }
 ```
 
-Task `check` trở thành điểm gọi thống nhất cho các kiểm tra của dự án. CI có thể chạy:
+The `check` task becomes the unified entry point for the project's checks. CI can run:
 
 ```bash
 ./gradlew clean check
 ```
 
-Với Maven, các plugin kiểm tra có thể được gắn vào phase `verify`. CI chạy:
+With Maven, check plugins can be bound to the `verify` phase. CI runs:
 
 ```bash
 mvn clean verify
 ```
 
-Không nên để mỗi lập trình viên phải nhớ một danh sách dài các lệnh test, lint và check riêng. Đưa các kiểm tra bắt buộc vào một entry point chuẩn giúp hợp đồng build dễ hiểu và nhất quán.
+Do not force every developer to remember a long list of separate test, lint, and check commands. Placing mandatory checks behind a single standard entry point keeps the build contract understandable and consistent.
 
-### 8.1. Coverage không phải thước đo duy nhất của chất lượng
+### 8.1. Coverage Is Not the Sole Measure of Quality
 
-Code coverage đo phần code được thực thi trong test theo một tiêu chí như line, branch hoặc instruction coverage. Coverage cao không đảm bảo assertion có ý nghĩa; test có thể chạy qua một dòng mà không kiểm tra kết quả đúng.
+Code coverage measures the portion of code executed during tests according to a criterion such as line, branch, or instruction coverage. High coverage does not guarantee meaningful assertions; a test can execute a line without verifying the right outcome.
 
-Nên dùng coverage để tìm vùng code chưa được kiểm thử và theo dõi xu hướng, không dùng một con số duy nhất để kết luận chất lượng. Nếu đặt ngưỡng, cần chọn phạm vi và ngưỡng phù hợp, đồng thời bảo đảm report được tạo từ đúng source/test set.
+Use coverage to find untested code areas and track trends, not as a single number to declare quality. If setting thresholds, choose an appropriate scope and threshold, and ensure reports are generated from the right source and test sets.
 
-### 8.2. Static analysis bổ sung cho test
+### 8.2. Static Analysis Complements Testing
 
-Test kiểm tra hành vi khi code chạy. Static analysis có thể phát hiện một số lỗi hoặc rủi ro mà test chưa kích hoạt, như nullability, code smell, API nguy hiểm, lỗi format hoặc vi phạm quy tắc nội bộ.
+Tests verify behavior when code runs. Static analysis can detect certain bugs or risks that tests have not triggered yet, such as nullability issues, code smells, dangerous APIs, formatting errors, or violations of internal rules.
 
-Hai loại kiểm tra bổ sung cho nhau. Static analysis không thay thế test runtime; test runtime cũng không thay thế kiểm tra source và dependency.
+The two types of checks complement each other. Static analysis does not replace runtime testing, and runtime testing does not replace checking sources and dependencies.
 
-## 9. Tính ổn định và khả năng lặp lại của test
+## 9. Test Stability and Repeatability
 
-Một hợp đồng build chỉ đáng tin nếu cùng một thay đổi không lúc pass, lúc fail vì trạng thái ngẫu nhiên không liên quan đến code.
+A build contract is only trustworthy if the same change does not sometimes pass and sometimes fail due to random state unrelated to the code.
 
-Test ổn định nên:
+Stable tests should:
 
-- Tạo dữ liệu riêng cho mỗi lần chạy.
-- Dọn dẹp tài nguyên sau khi hoàn thành.
-- Không phụ thuộc thứ tự test khác.
-- Không dùng thời gian, timezone hoặc locale mặc định nếu kết quả phụ thuộc chúng.
-- Kiểm soát random seed khi dùng dữ liệu ngẫu nhiên.
-- Tránh gọi dịch vụ production hoặc tài nguyên dùng chung không được kiểm soát.
-- Có timeout hợp lý cho thao tác mạng và chờ đợi.
-- Chạy được trên môi trường CI sạch.
+- Create isolated data for each run.
+- Clean up resources after completion.
+- Not depend on the execution order of other tests.
+- Not use the default wall-clock time, timezone, or locale if results depend on them.
+- Control the random seed when using random data.
+- Avoid calling production services or uncontrolled shared resources.
+- Have reasonable timeouts for network operations and waits.
+- Run reliably on a clean CI environment.
 
-Ví dụ, thay vì giả định timezone của máy luôn là UTC, test nên đặt timezone hoặc truyền `Clock` cụ thể cho logic cần tính thời gian. Thay vì dùng một database cá nhân, integration test nên tạo database/container tạm hoặc schema riêng.
+For example, instead of assuming the machine's timezone is always UTC, a test should set the timezone or pass an explicit `Clock` to time-dependent logic. Instead of using a personal database, integration tests should spin up an ephemeral database/container or an isolated schema.
 
-## 10. Flaky test và ảnh hưởng đến hợp đồng build
+## 10. Flaky Tests and Their Impact on the Build Contract
 
-Flaky test là test có thể pass hoặc fail không ổn định dù code và đầu vào được cho là không thay đổi. Nguyên nhân thường gặp:
+A flaky test is a test that can pass or fail inconsistently even though the code and inputs are supposedly unchanged. Common causes include:
 
-- Test phụ thuộc thời gian hoặc timezone.
-- Race condition trong test đa luồng.
-- Dùng port cố định hoặc tài nguyên chia sẻ.
-- Gọi API bên ngoài không ổn định.
-- Không dọn dữ liệu sau lần chạy trước.
-- Giả định thứ tự test.
-- Timeout quá ngắn hoặc phụ thuộc tải máy.
+- Tests depending on wall-clock time or timezone.
+- Race conditions in multithreaded tests.
+- Using fixed ports or shared resources.
+- Calling unstable external APIs.
+- Failing to clean up data from a previous run.
+- Assuming test execution order.
+- Timeouts that are too short or sensitive to machine load.
 
-Flaky test làm giảm niềm tin vào CI. Nếu mọi người quen với việc rerun job cho đến khi pass, tín hiệu test failure sẽ mất giá trị.
+Flaky tests erode trust in CI. If people get used to re-running jobs until they pass, the signal of a test failure loses its value.
 
-Khi phát hiện flaky test:
+When a flaky test is detected:
 
-1. Lưu log, seed, thời gian và môi trường của lần fail.
-2. Xác định phụ thuộc không ổn định.
-3. Tạo điều kiện tái hiện cục bộ hoặc trong CI.
-4. Sửa nguyên nhân gốc như race, shared state, timeout hoặc external dependency.
-5. Theo dõi test sau sửa để bảo đảm không còn dao động.
+1. Save the logs, seed, timestamp, and environment of the failing run.
+2. Identify the unstable dependency.
+3. Reproduce the failure locally or in CI.
+4. Fix the root cause such as a race, shared state, timeout, or external dependency.
+5. Monitor the test after the fix to ensure it no longer oscillates.
 
-Có thể dùng retry có giới hạn như biện pháp tạm thời trong một số pipeline, nhưng retry không sửa nguyên nhân và có thể che lỗi thật. Nếu phải quarantine test, cần ghi nhận owner, lý do, phạm vi ảnh hưởng và điều kiện đưa test trở lại quality gate.
+Limited retries can be used as a temporary measure in some pipelines, but retries do not fix the root cause and can mask real bugs. If a test must be quarantined, record the owner, reason, impact scope, and conditions for returning the test to the quality gate.
 
-## 11. Test isolation và chạy song song
+## 11. Test Isolation and Parallel Execution
 
-Build tool có thể chạy nhiều test hoặc test suite song song để rút ngắn thời gian. Điều này chỉ an toàn nếu test độc lập hoặc tài nguyên được cô lập.
+Build tools can run multiple tests or test suites in parallel to reduce execution time. This is only safe if tests are independent or resources are isolated.
 
-Trong Gradle:
+In Gradle:
 
 ```groovy
 tasks.named('test') {
@@ -523,26 +523,26 @@ tasks.named('test') {
 }
 ```
 
-`maxParallelForks` cho phép Gradle chạy nhiều test worker process cho một Test task. Số lượng phù hợp phụ thuộc CPU, RAM và khả năng cô lập dữ liệu. Tăng song song có thể làm lộ race condition hoặc tranh chấp port/file nếu test dùng chung tài nguyên.
+`maxParallelForks` allows Gradle to run multiple test worker processes for a single `Test` task. The appropriate count depends on CPU, RAM, and data isolation. Increasing parallelism can expose race conditions or port/file contention if tests share resources.
 
-Với Maven Surefire, có các tùy chọn fork và parallel execution. Cần chọn chế độ dựa trên test framework, mức cô lập và khả năng thread safety của code.
+With Maven Surefire, fork and parallel execution options are available. Choose a mode based on the test framework, level of isolation, and code thread safety.
 
-Một test không nên dựa vào test khác chạy trước để chuẩn bị dữ liệu. Mỗi test hoặc test fixture phải tạo trạng thái cần thiết và dọn dẹp sau khi chạy.
+A test should not rely on another test running beforehand to prepare data. Each test or test fixture must create the necessary state and clean up afterward.
 
-## 12. Test trước và sau đóng gói
+## 12. Testing Before and After Packaging
 
-Phần lớn unit test chạy trên classpath của source set, trước khi artifact được publish. Nhưng một số lỗi chỉ xuất hiện sau đóng gói:
+Most unit tests run on the source set classpath before the artifact is published. However, some bugs only appear after packaging:
 
-- Thiếu resource trong JAR.
-- Manifest không có `Main-Class` hoặc `Class-Path` phù hợp.
-- Service descriptor `META-INF/services` bị ghi đè khi tạo fat JAR.
-- Dependency runtime không được đóng gói hoặc phân giải đúng.
-- Cấu hình module path/JPMS không đúng.
-- Script khởi động trỏ sai classpath.
+- Missing resources in the JAR.
+- Manifest missing `Main-Class` or an appropriate `Class-Path`.
+- `META-INF/services` service descriptors overwritten when building a fat JAR.
+- Runtime dependencies not packaged or resolved correctly.
+- Incorrect module path / JPMS configuration.
+- Startup scripts pointing to the wrong classpath.
 
-Vì vậy, một build contract đầy đủ có thể có bước smoke test hoặc kiểm tra artifact sau `jar`/`assemble`.
+Therefore, a complete build contract may include a smoke test or artifact verification step after `jar`/`assemble`.
 
-Ví dụ task kiểm tra JAR có tồn tại:
+Example task checking whether the JAR exists:
 
 ```groovy
 tasks.register('verifyApplicationJar') {
@@ -562,22 +562,22 @@ tasks.named('check') {
 }
 ```
 
-Ví dụ trên chỉ kiểm tra sự tồn tại/kích thước artifact, chưa phải smoke test thực thi ứng dụng. Một smoke test thực sự cần khởi chạy artifact trong môi trường thử nghiệm và kiểm tra hành vi cần thiết.
+The example above only checks artifact existence and size; it is not yet a smoke test that executes the application. A real smoke test needs to launch the artifact in a test environment and verify the required behavior.
 
-## 13. CI dùng hợp đồng build để quyết định merge và release
+## 13. CI Uses the Build Contract to Decide Merges and Releases
 
-CI chạy cùng các bước build đã định nghĩa trong repository. Khi pull request được tạo, pipeline có thể:
+CI executes the same build steps defined in the repository. When a pull request is created, the pipeline can:
 
-1. Checkout source.
-2. Chọn JDK/toolchain và build tool version.
-3. Phân giải dependency.
-4. Compile source và test source.
-5. Chạy unit test, integration test và contract test.
-6. Chạy static analysis và quality checks.
-7. Đóng gói artifact.
-8. Lưu báo cáo và artifact để review.
+1. Check out the source.
+2. Select the JDK/toolchain and build tool version.
+3. Resolve dependencies.
+4. Compile main and test sources.
+5. Run unit tests, integration tests, and contract tests.
+6. Run static analysis and quality checks.
+7. Package the artifact.
+8. Save reports and artifacts for review.
 
-Luồng:
+Flow:
 
 ```text
 Pull request / commit
@@ -609,133 +609,133 @@ Pull request / commit
  stage
 ```
 
-Ví dụ lệnh CI cho Gradle:
+Example CI command for Gradle:
 
 ```bash
 ./gradlew clean check build
 ```
 
-Với Maven:
+For Maven:
 
 ```bash
 mvn clean verify
 ```
 
-Trong Gradle, `build` vốn phụ thuộc vào các task tổng hợp verification và assembly; gọi cả `check build` có thể dư thừa về mặt task graph nhưng có thể làm ý định pipeline rõ hơn. Nên chọn một lệnh chuẩn nhất quán với cấu hình dự án.
+In Gradle, `build` already depends on the aggregating verification and assembly tasks; calling both `check build` may be redundant in the task graph, though it can make the pipeline's intent explicit. Choose one standard command consistent with the project's configuration.
 
-Chỉ khi job đạt điều kiện, pipeline mới chuyển artifact sang bước publish/deploy. Không nên để test failure bị bỏ qua nhưng vẫn cho release chạy như bình thường.
+Only when the job meets all conditions should the pipeline advance the artifact to the publish/deploy step. Never let test failures be ignored while still allowing releases to proceed normally.
 
-## 14. Build contract cho thư viện và ứng dụng
+## 14. Build Contracts for Libraries and Applications
 
-Hợp đồng build có thể khác nhau theo loại sản phẩm.
+The build contract can differ depending on the product type.
 
-**Thư viện dùng chung** thường cần:
+**Shared libraries** typically need:
 
-- Unit test cho API và logic.
-- Compatibility test cho public API nếu có yêu cầu hỗ trợ version.
-- Test publication để xác nhận POM/module metadata và artifact đúng.
-- Consumer test hoặc sample project để xác nhận thư viện có thể được sử dụng từ bên ngoài.
-- Kiểm tra sources/Javadoc artifact nếu dự án phát hành chúng.
+- Unit tests for APIs and logic.
+- Compatibility tests for public APIs if version support is required.
+- Publication tests to confirm POM/module metadata and artifacts are correct.
+- Consumer tests or sample projects to verify the library can be consumed externally.
+- Checks for sources/Javadoc artifacts if the project publishes them.
 
-**Ứng dụng** thường cần:
+**Applications** typically need:
 
-- Unit test và integration test cho business logic, database, messaging và HTTP.
-- Contract test cho API với consumer/provider.
-- Smoke test cho JAR/WAR hoặc container image đã đóng gói.
-- Kiểm tra cấu hình và migration cần thiết.
-- Kiểm tra startup/shutdown và health endpoint trong môi trường thử nghiệm.
+- Unit tests and integration tests for business logic, databases, messaging, and HTTP.
+- Contract tests for APIs with consumers/providers.
+- Smoke tests for the packaged JAR/WAR or container image.
+- Checks for required configurations and migrations.
+- Startup/shutdown and health endpoint checks in a test environment.
 
-Không phải dự án nào cũng cần mọi loại test. Hợp đồng build nên chọn kiểm tra theo rủi ro và hành vi quan trọng của sản phẩm.
+Not every project needs every type of test. The build contract should select checks based on the product's risks and critical behaviors.
 
-## 15. Kiểm thử dependency và môi trường build
+## 15. Testing Dependencies and the Build Environment
 
-Một số lỗi không nằm trong business logic mà nằm ở dependency graph hoặc toolchain:
+Some bugs lie not in business logic, but in the dependency graph or toolchain:
 
-- Version dependency được chọn khác dự kiến.
-- Runtime classpath thiếu thư viện.
-- Một API chỉ có ở JDK mới hơn.
-- Artifact publish thiếu classifier hoặc metadata.
-- Generated source không được biên dịch.
+- A different dependency version is selected than expected.
+- The runtime classpath is missing a library.
+- An API is only available in a newer JDK.
+- A published artifact is missing a classifier or metadata.
+- Generated sources are not compiled.
 
-Build contract có thể bao gồm các kiểm tra dependency/toolchain:
+The build contract can include dependency/toolchain checks:
 
-- Khai báo Java toolchain và version compiler/runtime được hỗ trợ.
-- Dùng dependency locking để kiểm soát version được chọn.
-- Dùng dependency verification khi cần kiểm tra checksum/signature.
-- Chạy consumer test trên artifact đã publish vào repository tạm.
-- Kiểm tra dependency tree trong CI khi cập nhật thư viện quan trọng.
+- Declaring the Java toolchain and supported compiler/runtime versions.
+- Using dependency locking to control selected versions.
+- Using dependency verification when checksums/signatures need to be checked.
+- Running consumer tests against artifacts published to a temporary repository.
+- Reviewing the dependency tree in CI when updating important libraries.
 
-Các kiểm tra này bổ sung cho test chức năng. Một test pass trên classpath của project chưa chắc chứng minh artifact được publish có metadata và dependency đúng.
+These checks complement functional tests. A test passing on the project's own classpath does not necessarily prove a published artifact has the right metadata and dependencies.
 
-## 16. Không biến hợp đồng build thành quy trình quá nặng
+## 16. Avoid Making the Build Contract Overly Heavy
 
-Nếu mọi test end-to-end, kiểm tra bảo mật sâu và benchmark dài đều chạy trên mỗi lần compile, vòng phản hồi của lập trình viên sẽ chậm. Ngược lại, nếu build chuẩn chỉ compile mà không chạy test nào, CI có thể bỏ lọt hồi quy quan trọng.
+If every end-to-end test, deep security scan, and long benchmark runs on every compile, developer feedback loops become slow. Conversely, if the standard build only compiles without running any tests, CI can miss critical regressions.
 
-Có thể chia mức kiểm tra:
+Checks can be divided into tiers:
 
-| Mức | Khi chạy | Nội dung điển hình |
+| Tier | When It Runs | Typical Contents |
 |---|---|---|
-| Fast feedback | Trong quá trình phát triển | Compile, unit test nhanh, format cơ bản |
-| Pull request gate | Trước merge | Unit test đầy đủ, integration test thiết yếu, static analysis |
-| Release verification | Trước publish/deploy | Full test suite, contract/smoke test, security/license checks, artifact verification |
-| Scheduled checks | Theo lịch | Test dài, compatibility matrix, benchmark, kiểm tra dependency định kỳ |
+| Fast feedback | During development | Compilation, fast unit tests, basic formatting |
+| Pull request gate | Before merge | Full unit tests, essential integration tests, static analysis |
+| Release verification | Before publish/deploy | Full test suite, contract/smoke tests, security/license checks, artifact verification |
+| Scheduled checks | On a schedule | Long-running tests, compatibility matrices, benchmarks, periodic dependency checks |
 
-Các mức này cần được gọi từ task/lifecycle hoặc CI job có tên rõ ràng. Điều quan trọng là người dùng biết lệnh nào là kiểm tra nhanh và lệnh nào là hợp đồng đầy đủ trước khi phát hành.
+These tiers should be invoked through clearly named tasks/lifecycles or CI jobs. What matters is that users know which command is a quick check and which command represents the full contract before release.
 
-## 17. Những lỗi thường gặp khi đưa test vào build
+## 17. Common Pitfalls When Integrating Tests into a Build
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `build` thành công dù test không chạy | Test task chưa được nối vào lifecycle hoặc bị loại khỏi graph | Kiểm tra `check`, task dependencies và lệnh CI |
-| Test chạy trên máy cá nhân nhưng không chạy trên CI | Test source/configuration không được phát hiện hoặc framework engine thiếu | Kiểm tra test runtime classpath và báo cáo test |
-| Maven `package` không chạy integration test | Failsafe được gắn ở phase sau `package` | Dùng `mvn verify` cho hợp đồng có integration test |
-| Test failure nhưng pipeline vẫn publish | Có tùy chọn skip/ignore hoặc pipeline không kiểm tra exit code | Bỏ qua cờ skip và yêu cầu quality gate thành công |
-| Test lúc pass lúc fail | Flaky test, shared state, race hoặc external service | Cô lập dữ liệu, kiểm soát thời gian/seed và sửa nguyên nhân |
-| Test report không được lưu khi job thất bại | CI chỉ upload artifact khi job thành công | Cấu hình lưu report trong cả trường hợp failure |
-| Unit test quá chậm | Test làm nhiều I/O hoặc gọi dịch vụ thật | Tách integration test và giảm phạm vi unit test |
-| Integration test ảnh hưởng dữ liệu dùng chung | Không tạo schema/database riêng hoặc cleanup thiếu | Dùng tài nguyên tạm và quản lý lifecycle |
-| Test chạy song song gây lỗi | Test chia sẻ file, port, database hoặc static state | Cô lập tài nguyên hoặc giới hạn parallelism |
-| Coverage cao nhưng vẫn có bug | Assertion không kiểm tra hành vi quan trọng hoặc thiếu tình huống biên | Thiết kế test theo rủi ro và yêu cầu, không chỉ theo coverage |
-| Test pass nhưng JAR chạy lỗi | Test không kiểm tra artifact đóng gói/runtime classpath | Thêm smoke test hoặc consumer test sau packaging |
+| `build` succeeds even though tests did not run | The test task is not wired into the lifecycle or was excluded from the graph | Check `check`, task dependencies, and CI commands |
+| Tests run locally but not in CI | Test sources/configuration not discovered or framework engine missing | Check the test runtime classpath and test reports |
+| Maven `package` does not run integration tests | Failsafe is bound to phases after `package` | Use `mvn verify` for contracts with integration tests |
+| Tests fail but pipeline still publishes | Skip/ignore options are active or pipeline ignores exit codes | Remove skip flags and require quality gates to pass |
+| Tests sometimes pass and sometimes fail | Flaky tests, shared state, races, or external services | Isolate data, control time/seeds, and fix the root cause |
+| Test reports are missing when a job fails | CI only uploads artifacts on job success | Configure report upload even on failure |
+| Unit tests are too slow | Tests perform heavy I/O or call real services | Separate integration tests and narrow unit test scope |
+| Integration tests affect shared data | No dedicated schema/database or missing cleanup | Use ephemeral resources and manage lifecycles |
+| Parallel test execution causes failures | Tests share files, ports, databases, or static state | Isolate resources or limit parallelism |
+| High coverage yet bugs still occur | Assertions do not verify key behavior or edge cases are missing | Design tests around risks and requirements, not just coverage |
+| Tests pass locally in IDE/classpath, but JAR fails | Tests do not verify packaged artifact/runtime classpath | Add post-packaging smoke tests or consumer tests |
 
-## 18. Quy trình thiết kế hợp đồng build cho dự án
+## 18. Process for Designing a Project Build Contract
 
-Khi thiết lập build contract, có thể thực hiện theo trình tự:
+When establishing a build contract, you can follow this sequence:
 
-1. **Xác định hành vi quan trọng:** liệt kê quy tắc nghiệp vụ, API và tích hợp cần bảo vệ.
-2. **Chọn lớp test phù hợp:** unit cho logic nhỏ, integration cho tương tác, contract cho giao tiếp và smoke cho artifact.
-3. **Chọn entry point chuẩn:** Gradle `check`/`build` hoặc Maven `verify` theo yêu cầu.
-4. **Nối task đúng lifecycle:** test và kiểm tra bắt buộc phải được kéo vào graph/lifecycle tương ứng.
-5. **Quy định failure behavior:** test fail phải làm job không thành công; skip phải là ngoại lệ được kiểm soát.
-6. **Quản lý môi trường test:** dữ liệu, service, port, timezone và credential phải có cách cung cấp rõ ràng.
-7. **Lưu báo cáo:** bảo đảm test report có thể xem lại khi CI thất bại.
-8. **Đặt quality gate:** xác định điều kiện merge, publish và deploy.
-9. **Theo dõi flaky test:** xử lý nguyên nhân và không để retry che lỗi kéo dài.
-10. **Kiểm tra artifact:** bổ sung smoke/consumer test khi rủi ro đóng gói hoặc publication đáng kể.
+1. **Identify critical behaviors:** list the business rules, APIs, and integrations to protect.
+2. **Choose appropriate test layers:** unit for small logic, integration for interactions, contract for interfaces, and smoke for artifacts.
+3. **Choose standard entry points:** Gradle `check`/`build` or Maven `verify` as required.
+4. **Wire tasks into the right lifecycle:** mandatory tests and checks must be pulled into the corresponding graph/lifecycle.
+5. **Define failure behavior:** test failures must fail the job; skipping must be a controlled exception.
+6. **Manage the test environment:** data, services, ports, timezones, and credentials must have clear provisioning mechanisms.
+7. **Save reports:** ensure test reports can be reviewed when CI fails.
+8. **Set quality gates:** define conditions for merging, publishing, and deploying.
+9. **Track flaky tests:** fix root causes and do not let retries mask persistent bugs.
+10. **Verify artifacts:** add smoke/consumer tests when packaging or publication risks are significant.
 
-## 19. Ví dụ một hợp đồng build được tài liệu hóa
+## 19. Example of a Documented Build Contract
 
-Một thư viện Java có thể công bố hợp đồng như sau:
+A Java library might publish a contract like this:
 
 ```text
 Local development:
   ./gradlew test
-  Chạy unit test nhanh.
+  Run fast unit tests.
 
 Pull request:
   ./gradlew clean check
-  Compile, unit test, integration test và static analysis.
+  Compile, unit tests, integration tests, and static analysis.
 
 Release candidate:
   ./gradlew clean build
-  Tạo JAR, sources/Javadoc nếu cấu hình, chạy verification.
+  Produce JAR, sources/Javadoc if configured, run verification.
 
 Publication:
-  Chỉ publish khi CI verification thành công.
-  Kiểm tra POM/module metadata và artifact trong repository thử nghiệm.
+  Publish only when CI verification succeeds.
+  Verify POM/module metadata and artifacts in a staging repository.
 ```
 
-Một dự án Maven tương ứng có thể quy định:
+A corresponding Maven project might specify:
 
 ```text
 Local development:
@@ -745,15 +745,15 @@ Pull request / release verification:
   mvn clean verify
 
 Publication:
-  Chỉ deploy artifact sau khi verify thành công.
+  Deploy artifacts only after verify succeeds.
 ```
 
-Các lệnh cụ thể phụ thuộc plugin và task mà dự án cấu hình. Điều quan trọng là hợp đồng được viết rõ trong tài liệu đóng góp hoặc README và CI thực thi cùng quy tắc đó.
+The exact commands depend on the plugins and tasks the project configures. What matters is that the contract is clearly written in contributor documentation or README and CI enforces those same rules.
 
-## 20. Tổng kết
+## 20. Summary
 
-Kiểm thử tự động biến yêu cầu về hành vi thành các kiểm tra thực thi được và giúp phát hiện hồi quy trong mỗi lần build. Unit, integration, contract, end-to-end và smoke test kiểm tra những phạm vi khác nhau; chúng bổ sung cho nhau và cần được chọn theo rủi ro của sản phẩm.
+Automated testing turns behavioral requirements into executable checks and helps detect regressions on every build. Unit, integration, contract, end-to-end, and smoke tests verify different scopes; they complement each other and should be chosen based on product risk.
 
-Trong Gradle, test và các kiểm tra bắt buộc nên được nối vào `check`; `build` tổng hợp verification và assembly. Trong Maven, Surefire thường chạy unit test ở phase `test`, còn Failsafe chạy integration test ở `integration-test` và xác nhận kết quả ở `verify`. Vì vậy, lệnh CI phải đi đến phase/task bao phủ đủ những kiểm tra mà dự án cam kết.
+In Gradle, tests and mandatory checks should be wired into `check`; `build` aggregates verification and assembly. In Maven, Surefire typically runs unit tests in the `test` phase, while Failsafe runs integration tests in `integration-test` and verifies results in `verify`. Therefore, CI commands must reach the phase or task that covers all checks the project commits to.
 
-Một build contract đáng tin cần bảo đảm test failure làm build thất bại, báo cáo được lưu, môi trường test có thể tái lập và artifact chỉ được phát hành sau khi quality gate đạt. Test xanh không chứng minh không còn lỗi, nhưng nó cung cấp bằng chứng tự động, lặp lại được rằng những hành vi quan trọng đã được kiểm tra trong phạm vi đã định.
+A reliable build contract must ensure test failures fail the build, reports are saved, test environments are reproducible, and artifacts are only released after quality gates pass. Green tests do not prove zero bugs, but they provide automated, repeatable evidence that critical behaviors have been verified within the defined scope.

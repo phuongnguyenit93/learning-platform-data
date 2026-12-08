@@ -1,8 +1,8 @@
-# Kết hợp nhiều thao tác bất đồng bộ và xử lý lỗi
+# Combining Multiple Asynchronous Operations and Handling Errors
 
-## 1. Một request có thể cần nhiều kết quả bất đồng bộ
+## 1. One Request May Require Multiple Asynchronous Outcomes
 
-Trong Netty, một thao tác như `connect()`, `writeAndFlush()` hoặc TLS handshake thường chưa phải toàn bộ công việc của một request. Một gateway có thể cần xác thực, truy vấn dữ liệu từ hai dịch vụ, tổng hợp kết quả, ghi phản hồi, rồi xử lý khả năng một giai đoạn bị lỗi hoặc bị timeout.
+In Netty, a single operation such as `connect()`, `writeAndFlush()`, or a TLS handshake is often not the entire work of a request. A gateway may need to authenticate, query data from two services, aggregate the results, write a response, and handle the possibility of any stage failing or timing out.
 
 ~~~text
 Client -> Netty ChannelPipeline -> Handler
@@ -20,46 +20,46 @@ Client -> Netty ChannelPipeline -> Handler
                                                 ChannelFuture                  Respond / close
 ~~~
 
-**Kết hợp bất đồng bộ** là mô tả quan hệ hoàn tất giữa các thao tác *mà không giữ thread để chờ*. Nếu một thao tác phụ thuộc kết quả của thao tác trước, dùng **chuỗi tuần tự**. Nếu nhiều thao tác độc lập, có thể chạy chúng đồng thời rồi **gom kết quả (fan-in)**.
+**Asynchronous composition** expresses completion relationships between operations *without holding a thread waiting*. When one operation depends on the previous one's output, use a **sequential chain**. When multiple operations are independent, run them concurrently and **fan-in their results**.
 
-Bài học này thuộc chương **Future và Promise** của **RUNTIME_NETWORK_ENGINE_NETTY**. Nó nối kết việc thiết kế client/server TCP/UDP, `EventLoop`, `Channel`, pipeline/codec, TLS, quản lý `ByteBuf`, backpressure và kiểm thử `EmbeddedChannel`. Một thiết kế bất đồng bộ đúng phải trả lời đủ bốn câu hỏi:
+This lesson belongs to the **Futures and Promises** chapter of **RUNTIME_NETWORK_ENGINE_NETTY**. It ties together TCP/UDP client/server design, `EventLoop`, `Channel`, pipeline/codecs, TLS, `ByteBuf` management, backpressure, and `EmbeddedChannel` testing. A sound asynchronous design must answer four questions:
 
-1. Thao tác nào cần hoàn tất trước khi bắt đầu thao tác tiếp theo?
-2. Khi nào toàn bộ công việc được coi là thành công?
-3. Lỗi, hủy và timeout được truyền, ghi nhận, dọn tài nguyên thế nào?
-4. Callback được thực thi ở đâu để không làm nghẽn I/O EventLoop?
+1. Which operation must finish before the next can begin?
+2. When is the overall job considered successful?
+3. How are errors, cancellations, and timeouts propagated, recorded, and cleaned up?
+4. Where do callbacks execute so the I/O EventLoop never stalls?
 
-## 2. Phân biệt Future, Promise và ChannelFuture
+## 2. Distinguishing Future, Promise, and ChannelFuture
 
-Netty 4.x có các abstraction:
+Netty 4.x provides these abstractions:
 
-| Kiểu | Chức năng | Ví dụ |
+| Type | Purpose | Example |
 | --- | --- | --- |
-| `io.netty.util.concurrent.Future<V>` | Quan sát kết quả chưa hoàn tất, lỗi và cancellation | Một tác vụ chạy trên EventExecutor |
-| `io.netty.util.concurrent.Promise<V>` | Một Future có API để **đặt kết quả** | Tổng hợp hai lời gọi dịch vụ |
-| `ChannelFuture` | Future cho thao tác của Channel; kết quả thành công thường là `Void` | `connect()`, `bind()`, `writeAndFlush()`, `close()` |
-| `ChannelPromise` | Future của Channel đồng thời cho phép báo success/failure | Future tổng hợp cho một chuỗi ghi |
-| `CompletableFuture<V>` của Java | Ghép kết quả các thao tác Java hoặc dịch vụ bất đồng bộ | `allOf()`, `thenCompose()`, `whenComplete()` |
-| `PromiseCombiner` của Netty | Tổng hợp nhiều Netty Future vào một Promise | Hai thao tác ghi đều phải thành công |
+| `io.netty.util.concurrent.Future<V>` | Observe pending/completed results, failures, and cancellation | A task running on an EventExecutor |
+| `io.netty.util.concurrent.Promise<V>` | A Future with APIs to **set the outcome** | Aggregating two service calls |
+| `ChannelFuture` | Future for a Channel operation; success type is usually `Void` | `connect()`, `bind()`, `writeAndFlush()`, `close()` |
+| `ChannelPromise` | Channel Future that also allows reporting success/failure | Aggregate future for a sequence of writes |
+| Java `CompletableFuture<V>` | Combine outcomes of Java tasks or async services | `allOf()`, `thenCompose()`, `whenComplete()` |
+| Netty `PromiseCombiner` | Aggregate multiple Netty Futures into one Promise | Two write operations must both succeed |
 
-**Future là quyền quan sát, Promise là quyền hoàn tất.** Netty trả Future cho caller nhưng sở hữu thời điểm thao tác mạng thật sự hoàn tất. Ứng dụng không được tự báo success cho `ChannelFuture` mà Netty đang kiểm soát.
+**Future is observation authority; Promise is completion authority.** Netty returns a Future to the caller while owning when the actual network operation finishes. The application must never force success on a `ChannelFuture` controlled by Netty.
 
 ~~~java
-// Caller quan sát kết quả.
+// Caller observes outcome.
 ChannelFuture connected = bootstrap.connect("127.0.0.1", 9000);
 
-// Khi tự xây một operation tổng hợp, ứng dụng sở hữu Promise.
+// When building a custom composite operation, the application owns the Promise.
 ChannelPromise total = channel.newPromise();
 
-// Ví dụ Promise có kết quả String, gắn với EventExecutor:
+// Example Promise with a String result, bound to an EventExecutor:
 Promise<String> task = eventLoop.newPromise();
 ~~~
 
-`ChannelPromise` phù hợp biểu diễn một chuỗi hoạt động trên channel; `Promise<V>` tổng quát phù hợp khi kết quả có giá trị nghiệp vụ kiểu V. Không buộc mọi operation nghiệp vụ phải dùng `ChannelPromise` nếu nó không thật sự đại diện cho thao tác channel.
+`ChannelPromise` fits representing a chain of Channel operations; general `Promise<V>` fits when the result has a business value of type V. Do not force every business operation to use `ChannelPromise` if it does not truly represent a channel operation.
 
-## 3. Trạng thái kết thúc và listener
+## 3. Terminal States and Listeners
 
-Một Future có bốn trạng thái logic:
+A Future has four logical states:
 
 ~~~text
                    PENDING
@@ -68,24 +68,24 @@ Một Future có bốn trạng thái logic:
              SUCCESS FAILURE CANCELLED
                  \     |     /
                   TERMINAL
-           (không thể hoàn tất lần hai)
+           (cannot complete a second time)
 ~~~
 
-| API | Cách sử dụng |
+| API | How It Is Used |
 | --- | --- |
-| `isDone()` | Đã hoàn tất theo một trong ba kết quả cuối |
-| `isSuccess()` | Đã hoàn tất thành công |
-| `isCancelled()` | Đã bị hủy |
-| `cause()` | Nguyên nhân thất bại nếu có |
-| `addListener(...)` | Được thông báo khi Future hoàn tất |
-| `promise.setSuccess(value)` | Hoàn tất success; nếu đã hoàn tất có thể ném lỗi |
-| `promise.trySuccess(value)` | Thử success; trả `false` nếu đã có kết quả |
-| `promise.setFailure(cause)` | Hoàn tất failure; nếu đã hoàn tất có thể ném lỗi |
-| `promise.tryFailure(cause)` | Thử failure; dùng khi các nhánh có thể về cùng lúc |
+| `isDone()` | Completed in one of the three terminal outcomes |
+| `isSuccess()` | Completed successfully |
+| `isCancelled()` | Cancelled |
+| `cause()` | Failure cause if any |
+| `addListener(...)` | Notified when the Future finishes |
+| `promise.setSuccess(value)` | Completes with success; may throw if already finished |
+| `promise.trySuccess(value)` | Attempts success; returns `false` if already resolved |
+| `promise.setFailure(cause)` | Completes with failure; may throw if already finished |
+| `promise.tryFailure(cause)` | Attempts failure; use when branches may race |
 
-Không xem `cause() == null` là bằng chứng success nếu Future vẫn pending hoặc đã bị hủy. Hãy kiểm tra trạng thái phù hợp.
+Never treat `cause() == null` as proof of success if the Future is still pending or was cancelled. Check the proper state methods.
 
-Ví dụ theo dõi một thao tác ghi:
+Example tracking a write operation:
 
 ~~~java
 ChannelFuture write = channel.writeAndFlush("PONG\n");
@@ -101,13 +101,13 @@ write.addListener((ChannelFutureListener) done -> {
 });
 ~~~
 
-Các hàm `record...()` thuộc ứng dụng và phải ngắn, không blocking. Netty sẽ thông báo listener kể cả khi Future đã hoàn tất trước lúc gắn listener.
+The `record...()` methods belong to the application and must be short and non-blocking. Netty notifies listeners even if the Future completed before the listener was attached.
 
-**Future của write thành công không đồng nghĩa ứng dụng phía peer đã đọc, lưu hay xử lý dữ liệu.** Muốn xác nhận nghiệp vụ, giao thức phải có response/acknowledgement riêng.
+**Write future success does not mean the peer application read, persisted, or processed the data.** If business confirmation is required, the protocol must have its own response/acknowledgment.
 
-## 4. Vì sao không được chờ Future trên EventLoop?
+## 4. Why Must You Never Wait on a Future on the EventLoop?
 
-Callback Netty thường chạy trên EventLoop hoặc executor được gán cho handler/channel. Nếu gọi `sync()`, `await()` hoặc `get()` để chờ một Future chưa xong trong handler, chính thread điều phối I/O có thể bị giữ lại.
+Netty callbacks normally run on the EventLoop or the executor assigned to the handler/channel. Calling `sync()`, `await()`, or `get()` to wait for an incomplete Future inside a handler can hold up the I/O-coordinating thread itself.
 
 ~~~java
 @Override
@@ -115,12 +115,12 @@ protected void channelRead0(
         ChannelHandlerContext ctx, String msg) throws Exception {
 
     ChannelFuture f = ctx.writeAndFlush("ACK\n");
-    f.sync();   // SAI: có nguy cơ chặn EventLoop/deadlock.
+    f.sync();   // WRONG: risks blocking the EventLoop / deadlock.
     nextStep();
 }
 ~~~
 
-Thay bằng:
+Replace with:
 
 ~~~java
 ctx.writeAndFlush("ACK\n")
@@ -133,15 +133,15 @@ ctx.writeAndFlush("ACK\n")
     });
 ~~~
 
-Nếu callback gọi JDBC đồng bộ, RPC blocking, `Thread.sleep()`, `Future.get()` hay thực hiện CPU-heavy work, hệ thống vẫn có thể nghẽn dù “đã dùng listener”.
+If a callback makes synchronous JDBC calls, blocking RPCs, `Thread.sleep()`, `Future.get()`, or CPU-heavy work, the system can still stall even though it "used a listener."
 
-Một số thao tác `sync()`/`await()` không phù hợp có thể khiến Netty phát `BlockingOperationException`; đừng dựa vào ngoại lệ như biện pháp bảo vệ duy nhất. Sử dụng API composition hoặc executor riêng cho blocking work.
+Improper `sync()`/`await()` calls can cause Netty to throw `BlockingOperationException`; never rely on that exception as your sole safeguard. Use async composition APIs or a dedicated executor for blocking work.
 
-**Ngoại lệ thực tế:** thread `main` có thể gọi `bootstrap.bind(port).sync()` để xác nhận khởi động, rồi `serverChannel.closeFuture().sync()` để chờ lúc ứng dụng ngừng. Đây là thread quản lý vòng đời, không phải I/O EventLoop.
+**Practical exception:** the `main` thread may call `bootstrap.bind(port).sync()` to confirm startup and then `serverChannel.closeFuture().sync()` to wait until the application stops. That is a lifecycle management thread, not an I/O EventLoop.
 
-## 5. Chuỗi phụ thuộc: viết B khi A đã thành công
+## 5. Sequential Chaining: Write B Only After A Succeeds
 
-Giả sử server cần gửi `WELCOME\n` rồi chỉ gửi `READY\n` **sau khi thao tác ghi WELCOME được Netty báo thành công**:
+Suppose a server must send `WELCOME\n` and only send `READY\n` **after Netty reports that writing WELCOME succeeded**:
 
 ~~~text
 write WELCOME
@@ -157,9 +157,9 @@ write WELCOME
                          combined OK   combined error
 ~~~
 
-Đây là **sequencing**, khác với việc phát hai lệnh ghi liền nhau mà không xét kết quả của lệnh đầu.
+This is **sequencing**, distinct from issuing two consecutive writes without checking the first one's outcome.
 
-### Code hoàn chỉnh: hai write tuần tự
+### Complete Code: Two Sequential Writes
 
 ~~~java
 import io.netty.channel.Channel;
@@ -183,7 +183,7 @@ public final class SequentialWrites {
                 return;
             }
 
-            // Nếu caller đã hủy composite, không bắt đầu bước tiếp.
+            // If caller already cancelled composite, do not start next step.
             if (combined.isDone()) {
                 return;
             }
@@ -204,16 +204,16 @@ public final class SequentialWrites {
 }
 ~~~
 
-Hàm này sử dụng outbound `String`, nên pipeline của channel phải chứa `StringEncoder` phù hợp. Gọi `channel.writeAndFlush(...)` khởi phát outbound từ TAIL; message sẽ đi qua các outbound encoder nằm về phía HEAD.
+This method writes outbound `String`s, so the channel's pipeline must contain a compatible `StringEncoder`. Calling `channel.writeAndFlush(...)` starts outbound from TAIL; the message passes through outbound encoders toward HEAD.
 
-Các tính chất cần đọc đúng:
+Properties to interpret accurately:
 
-- Nếu write đầu thất bại, **write thứ hai không được khởi phát**.
-- Nếu write thứ hai thất bại, composite thất bại, nhưng **byte của write đầu có thể đã được gửi**.
-- Nếu caller hủy composite trong lúc write đầu đang chạy, việc hủy không rút lại các byte đã gửi; ví dụ kiểm tra `isDone()` trước khi bắt đầu stage kế tiếp.
-- Không có giao dịch nguyên tử giữa hai write, và cũng không có bằng chứng client đã xử lý cả hai chỉ từ hai Netty Future.
+- If the first write fails, **the second write is never initiated**.
+- If the second write fails, the composite fails, yet **the bytes from the first write may already have been sent**.
+- If the caller cancels the composite while the first write is in flight, cancellation does not retract already-sent bytes; the example checks `isDone()` before starting the next stage.
+- There is no atomic transaction spanning the two writes, and two Netty Futures alone do not prove the client processed either message.
 
-Nếu giao thức yêu cầu đóng connection khi composite thất bại:
+If the protocol requires closing the connection when the composite fails:
 
 ~~~java
 SequentialWrites.welcomeThenReady(channel)
@@ -225,11 +225,11 @@ SequentialWrites.welcomeThenReady(channel)
     });
 ~~~
 
-`recordOperationFailure(...)` là hook ứng dụng. Đóng khi lỗi là **chính sách** của protocol; không phải mọi lỗi nghiệp vụ đều buộc phải đóng channel.
+`recordOperationFailure(...)` is an application hook. Closing on error is a protocol **policy**; not every business error requires closing the channel.
 
-## 6. Fan-out/fan-in: tổng hợp nhiều Netty Future
+## 6. Fan-Out / Fan-In: Aggregating Multiple Netty Futures
 
-Với các thao tác **không phụ thuộc nhau**, ứng dụng có thể khởi phát cả hai rồi gom kết quả:
+For **independent** operations, the application can launch both and aggregate their outcomes:
 
 ~~~text
            +--> Future A --+
@@ -237,9 +237,9 @@ START -----+               +--> Aggregate Future
            +--> Future B --+
 ~~~
 
-Một Future tổng hợp thường biểu diễn “**tất cả thành công**” hoặc “**bất kỳ nhánh nào thất bại**”, nhưng phải định nghĩa rõ điều kiện hoàn tất và ảnh hưởng tới các nhánh đang chạy.
+An aggregate Future usually represents "**all succeeded**" or "**any branch failed**," and you must define completion conditions and effects on still-running branches.
 
-### PromiseCombiner cho hai thao tác ghi
+### PromiseCombiner for Two Write Operations
 
 ~~~java
 import io.netty.channel.ChannelFuture;
@@ -250,7 +250,7 @@ import io.netty.util.concurrent.PromiseCombiner;
 public final class CombinedWrites {
 
     public static ChannelFuture writeBoth(ChannelHandlerContext ctx) {
-        // Gọi từ handler bình thường trên đúng EventLoop của channel.
+        // Called from a normal handler on the channel's proper EventLoop.
         ChannelPromise result = ctx.newPromise();
         PromiseCombiner combiner =
             new PromiseCombiner(ctx.executor());
@@ -267,21 +267,21 @@ public final class CombinedWrites {
 }
 ~~~
 
-Điều kiện: pipeline có `StringEncoder` về phía HEAD so với context gọi. `PromiseCombiner` gom các future đã được thêm; thao tác cấu hình combiner nên thực hiện trong ngữ cảnh executor phù hợp, không gọi `add()`/`finish()` đồng thời từ nhiều thread. Không thêm Future mới sau `finish()`.
+Precondition: the pipeline has a `StringEncoder` toward HEAD from the calling context. `PromiseCombiner` collects the added futures; configuring the combiner must happen in the appropriate executor context—never call `add()`/`finish()` concurrently from multiple threads. Never add more Futures after `finish()`.
 
-**Hai write trên cùng channel là hai thao tác được tổng hợp kết quả, không có nghĩa chúng chạy song song trên dây TCP.** Netty bảo toàn thứ tự byte đã gửi qua kết nối; composite báo success sau khi cả hai write hoàn tất thành công. Nếu một write thất bại, composite cũng thất bại sau khi tập future thành phần đã được xử lý theo cơ chế của combiner.
+**Two writes on the same channel have their outcomes aggregated; it does not mean they run in parallel on the TCP wire.** Netty preserves byte order over the connection; the composite reports success after both writes complete successfully. If one write fails, the composite fails once the constituent futures settle per combiner behavior.
 
-Nếu cần phát message cho **nhiều channel**, `ChannelGroup` và `ChannelGroupFuture` có thể là abstraction phù hợp hơn; các channel khác nhau có thể gắn với những EventLoop khác nhau.
+When broadcasting a message across **multiple channels**, `ChannelGroup` and `ChannelGroupFuture` may fit better, as different channels can belong to different EventLoops.
 
-### PromiseCombiner không cung cấp rollback
+### PromiseCombiner Does Not Provide Rollback
 
-Một nhánh gửi xong rồi nhánh kia lỗi thì dữ liệu đã ra ngoài không tự biến mất. Với tác vụ tạo side effect như trừ tiền hoặc cập nhật dữ liệu, cần cơ chế transaction/compensation hoặc idempotency ở tầng nghiệp vụ. Không dùng một aggregate success/failure để ngụ ý tính nguyên tử của cả hệ thống.
+If one branch finishes sending and the other fails, data already written to the wire does not vanish. For operations with side effects such as debiting funds or mutating state, you need application-level transactions/compensation or idempotency. Never use aggregate success/failure to imply system-wide atomicity.
 
-## 7. Ghép hai dịch vụ bất đồng bộ với CompletableFuture
+## 7. Combining Two Async Services with CompletableFuture
 
-Tại tầng nghiệp vụ, một gateway có thể gọi hai API độc lập và chỉ trả response khi cả hai thành công. `CompletableFuture.allOf(...)` của Java phù hợp trong trường hợp này.
+At the business layer, a gateway may invoke two independent APIs and return a response only when both succeed. Java's `CompletableFuture.allOf(...)` fits this case.
 
-Đoạn sau là **khung mã bên trong handler**, với hai dịch vụ thực sự bất đồng bộ và kiểu DTO của ứng dụng:
+Below is a **handler skeleton** using two genuinely async services and application DTO types:
 
 ~~~java
 @Override
@@ -299,8 +299,8 @@ protected void channelRead0(
 
     joined.whenComplete((ignored, failure) -> {
         try {
-            // Backend callback có thể chạy trên thread của backend.
-            // Đưa phần cập nhật kết nối/ghi ngắn về Netty EventLoop.
+            // Backend callback may run on a backend thread.
+            // Dispatch short connection update/write back to Netty EventLoop.
             ctx.channel().eventLoop().execute(() -> {
                 if (!ctx.channel().isActive()) {
                     return;
@@ -311,8 +311,8 @@ protected void channelRead0(
                     return;
                 }
 
-                // Chỉ đọc kết quả sau nhánh allOf thành công.
-                // getNow không chờ một future chưa xong.
+                // Only read values in the successful allOf branch.
+                // getNow does not wait on an incomplete future.
                 UserInfo user = userFuture.getNow(null);
                 Permissions permissions = permissionFuture.getNow(null);
 
@@ -327,19 +327,19 @@ protected void channelRead0(
 }
 ~~~
 
-Các tên `UserInfo`, `Permissions`, `userService`, `permissionService`, `formatResponse()` và `recordRejectedCallback()` do ứng dụng định nghĩa. Đoạn này cần import Java tương ứng; pipeline phải mã hóa outbound String.
+`UserInfo`, `Permissions`, `userService`, `permissionService`, `formatResponse()`, and `recordRejectedCallback()` are application-defined. The snippet needs standard Java imports, and the pipeline must encode outbound Strings.
 
-Điểm quan trọng:
+Key points:
 
-- Hai dịch vụ phải thực sự async/non-blocking từ góc nhìn thread gọi. Một phương thức trả `CompletableFuture` nhưng tự block trước khi trả future **vẫn có thể chặn EventLoop**.
-- `allOf()` đợi mọi future hoàn tất; nếu có nhánh exceptional, joined cũng exceptional. Nó không tự rollback hay hủy các nhánh còn lại.
-- `whenComplete()` có thể chạy trên thread hoàn tất future, không nhất thiết là Netty EventLoop.
-- Nếu hai backend hoàn thành ngược thứ tự request, ứng dụng cần correlation ID hoặc bộ điều phối thứ tự response theo protocol.
-- Future của write phản hồi vẫn phải được theo dõi nếu ứng dụng cần xử lý lỗi ghi.
+- Both services must be genuinely async/non-blocking from the caller thread's perspective. A method returning `CompletableFuture` that blocks before returning the future **still blocks the EventLoop**.
+- `allOf()` waits for all futures to complete; if any branch finishes exceptionally, `joined` also finishes exceptionally. It does not automatically roll back or cancel remaining branches.
+- `whenComplete()` can execute on whichever thread completed the future, not necessarily the Netty EventLoop.
+- If two backends finish out of request order, the application needs correlation IDs or an ordering coordinator per protocol.
+- The response write future should still be observed if the application needs to handle write errors.
 
-### Khi cần kết hợp theo phụ thuộc
+### When Composing by Dependency
 
-Nếu Permission Service **cần user ID từ User Service**, không thể gọi độc lập theo request rồi hy vọng đúng. Dùng composition tuần tự:
+If Permission Service **needs the user ID from User Service**, you cannot call them independently on the request and hope it works. Use sequential composition:
 
 ~~~java
 CompletableFuture<Result> operation =
@@ -350,24 +350,24 @@ CompletableFuture<Result> operation =
                     buildResult(user, permissions)));
 ~~~
 
-`thenCompose()` làm phẳng future phụ thuộc, khác với việc `join()` để chờ. Nếu bước transform `buildResult()` tốn CPU, chỉ định executor phù hợp (ví dụ biến thể `thenApplyAsync(..., cpuPool)`), không mặc định cho nó chạy trên event loop.
+`thenCompose()` flattens dependent futures, unlike blocking with `join()`. If `buildResult()` is CPU-heavy, specify an appropriate executor (such as `thenApplyAsync(..., cpuPool)`) rather than letting it run on the event loop by default.
 
-## 8. Truyền lỗi mà không mất nguyên nhân
+## 8. Propagating Errors Without Losing the Root Cause
 
-Một chuỗi operation có thể lỗi ở nhiều tầng:
+An operation chain can fail at several layers:
 
-| Bước | Ví dụ lỗi | Phản ứng thường gặp |
+| Step | Example Error | Typical Reaction |
 | --- | --- | --- |
-| Connect/bind | Connection refused, cổng bận | Báo lỗi mạng/khởi động, retry có điều kiện |
-| TLS handshake | Chứng chỉ không hợp lệ, handshake timeout | Từ chối/đóng kênh, không fallback sang plaintext tùy tiện |
-| Framing/codec | Frame quá dài, schema sai | Trả lỗi protocol hoặc đóng theo chính sách |
-| Authentication | Token sai/hết hạn | Trả lỗi xác thực, không cho qua bước nghiệp vụ |
-| DB/RPC async | Timeout, server lỗi, circuit breaker mở | Propagate failure, retry có giới hạn nếu idempotent |
-| Worker executor | Queue đầy, task bị từ chối | Admission control, trả BUSY hoặc ngắt theo policy |
-| Write | Channel inactive, outbound error | Ghi metric, đóng/dọn connection khi phù hợp |
-| Client disconnect | Response không còn nơi gửi | Hủy công việc nếu có thể, cleanup ownership |
+| Connect/bind | Connection refused, port in use | Report network/startup error, conditional retry |
+| TLS handshake | Invalid certificate, handshake timeout | Reject/close channel, never fall back to plaintext arbitrarily |
+| Framing/codec | Oversized frame, invalid schema | Return protocol error or close per policy |
+| Authentication | Invalid/expired token | Return auth error, block business execution |
+| Async DB/RPC | Timeout, server error, open circuit breaker | Propagate failure, bounded retry if idempotent |
+| Worker executor | Queue full, task rejected | Admission control, return BUSY or shed load per policy |
+| Write | Channel inactive, outbound error | Record metric, close/clean up connection when appropriate |
+| Client disconnect | Nowhere to send response | Cancel work if possible, clean up ownership |
 
-Đừng gộp tất cả thành `new RuntimeException("failed")` và làm mất stack/cause gốc. Khi hoàn tất promise tổng hợp thất bại, truyền `future.cause()` nếu hợp lệ, hoặc bọc nó với ngữ cảnh và giữ cause.
+Do not collapse everything into `new RuntimeException("failed")` and lose the original stack/cause. When failing a composite promise, pass `future.cause()` if valid, or wrap it with context while preserving the cause.
 
 ~~~java
 if (step.isSuccess()) {
@@ -379,35 +379,35 @@ if (step.isSuccess()) {
 }
 ~~~
 
-Chỉ dùng mẫu này trong listener của Future đã hoàn tất. `trySuccess()`/`tryFailure()` hữu ích khi timeout, kết quả backend và client disconnect có thể xảy ra gần nhau: chỉ một nhánh thắng việc hoàn tất. Nhánh thua vẫn có nghĩa vụ dọn tài nguyên mình giữ.
+Use this pattern only inside the listener of a completed Future. `trySuccess()`/`tryFailure()` are essential when timeouts, backend results, and client disconnects can arrive close together: only one branch wins completion. Losing branches remain responsible for cleaning up resources they hold.
 
-**Không mặc định retry ngay khi write báo lỗi:** peer có thể đã nhận một phần dữ liệu. Với nghiệp vụ có side effect, cần request ID, idempotency và cơ chế xác nhận riêng.
+**Never automatically retry immediately when write reports failure:** the peer may already have received part of the data. For side-effecting operations, use request IDs, idempotency, and separate confirmation.
 
-## 9. Timeout và deadline tổng cho nhiều stage
+## 9. Overall Timeout and Deadline Across Multiple Stages
 
-Một operation tổng hợp cần định nghĩa **deadline end-to-end** thay vì cộng vô hạn các timeout từng bước:
+A composite operation should define an **end-to-end deadline** instead of summing per-step timeouts unboundedly:
 
 ~~~text
 request accepted                         deadline 500 ms
        |---------------------------------------|
           auth       query A/B       write
              \_______________________/
-                  chung ngân sách
+                   shared budget
 ~~~
 
-Các timeout thường gặp:
+Common timeouts:
 
-- `ChannelOption.CONNECT_TIMEOUT_MILLIS` cho giai đoạn kết nối client.
-- `SslHandler.handshakeFuture()` cùng timeout handshake khi dùng TLS.
-- `ReadTimeoutHandler`/`IdleStateHandler` cho read/idle theo quy tắc ứng dụng.
-- `WriteTimeoutHandler` cho việc phát hiện write kéo dài bất thường.
-- **Deadline nghiệp vụ** cho toàn bộ auth → RPC → response, thường phải tự điều phối.
+- `ChannelOption.CONNECT_TIMEOUT_MILLIS` for the client connect phase.
+- `SslHandler.handshakeFuture()` with handshake timeout when using TLS.
+- `ReadTimeoutHandler`/`IdleStateHandler` for read/idle per application rules.
+- `WriteTimeoutHandler` for detecting abnormally slow writes.
+- **Business deadline** covering auth → RPC → response, usually coordinated manually.
 
-Timeout đánh dấu một công việc không đáp ứng ngân sách, **không đồng nghĩa các side effect đã được rollback**.
+A timeout marks that work exceeded its budget; **it does not mean side effects were rolled back**.
 
-### Ví dụ race giữa write và deadline
+### Example Race Between Write and Deadline
 
-Đoạn Java sau trả một `ChannelFuture` tổng hợp, báo failure khi deadline thắng; trong ví dụ này server chủ động đóng channel sau timeout:
+The Java snippet below returns a composite `ChannelFuture`, failing when the deadline wins; in this example, the server closes the channel on timeout:
 
 ~~~java
 import io.netty.channel.Channel;
@@ -429,7 +429,7 @@ public final class TimedWrite {
         ScheduledFuture<?> timer = ch.eventLoop().schedule(() -> {
             if (result.tryFailure(
                     new TimeoutException("Write deadline exceeded"))) {
-                ch.close(); // Chính sách của ví dụ.
+                ch.close(); // Policy of this example.
             }
         }, timeoutMillis, TimeUnit.MILLISECONDS);
 
@@ -449,55 +449,55 @@ public final class TimedWrite {
 }
 ~~~
 
-**Giới hạn của ví dụ:** giả định channel đã đăng ký với event loop còn chạy và `schedule()` không bị từ chối. Production cần xử lý `RejectedExecutionException` khi shutdown, validate timeout, và hủy timer khi caller hủy promise nếu cần. Timeout không chắc chắn ngăn peer nhận một phần dữ liệu.
+**Limitations of the example:** assumes the channel is registered to an active event loop and `schedule()` is not rejected. Production code must handle `RejectedExecutionException` on shutdown, validate timeouts, and cancel the timer if the caller cancels the promise when needed. A timeout cannot guarantee preventing the peer from receiving partial data.
 
-Không dùng timeout rồi “báo success” chỉ vì không thấy ngoại lệ; phải gắn completion đúng trạng thái.
+Never let a timeout "report success" merely because no exception was observed; bind completion to the true status.
 
-## 10. Cancellation không phải phép hủy mạng hoặc rollback
+## 10. Cancellation Is Not Network Retraction or Rollback
 
-`future.cancel(false)` có thể chuyển một Future còn cho phép hủy sang trạng thái cancelled. Nhưng hủy Future **không bảo đảm**:
+`future.cancel(false)` can transition a cancellable Future to cancelled. Yet cancelling a Future **does not guarantee**:
 
-- Rút byte đã gửi khỏi TCP socket.
-- Thu hồi một datagram UDP đã được gửi.
-- Chấm dứt RPC đã đến backend.
-- Dừng ngay JDBC blocking trên thread worker.
-- Tự release `ByteBuf` mà ứng dụng giữ riêng.
+- Pulling already-sent bytes back from a TCP socket.
+- Retracting a UDP datagram already dispatched.
+- Aborting an RPC that already reached the backend.
+- Stopping blocking JDBC on a worker thread immediately.
+- Automatically releasing `ByteBuf`s held separately by the application.
 
-Vì vậy nên dùng **cooperative cancellation**:
+Therefore use **cooperative cancellation**:
 
-1. Khi request hủy/timeout, đánh dấu kết quả tổng hợp không còn cần phản hồi.
-2. Không bắt đầu stage tiếp theo nếu promise đã hoàn tất/hủy.
-3. Yêu cầu backend hủy khi API hỗ trợ và phù hợp.
-4. Để mỗi stage hoàn tất cleanup riêng, kể cả khi kết quả bị bỏ.
-5. Tránh write phản hồi tới channel đã đóng.
-6. Ghi nhận kết quả đã xảy ra nếu side effect yêu cầu theo dõi.
+1. When a request cancels/times out, mark the composite outcome as no longer needing a response.
+2. Do not start subsequent stages once the promise is already completed/cancelled.
+3. Ask the backend to cancel where supported and appropriate.
+4. Ensure each stage cleans up its own resources even when its result is discarded.
+5. Avoid writing responses to a closed channel.
+6. Record already-applied outcomes if side effects require tracking.
 
-Một hàm async cần tách biệt **trạng thái giao thức ứng dụng** khỏi trạng thái Future. Ví dụ Future gửi tiền qua mạng bị cancel không chứng minh giao dịch chuyển tiền ở backend chưa xảy ra.
+An async pipeline must separate **application protocol state** from Future state. For instance, a money-transfer network Future being cancelled does not prove the backend transfer did not happen.
 
-## 11. Tách kết quả nghiệp vụ khỏi kết quả ghi
+## 11. Separating Business Outcomes from Write Outcomes
 
-Không nên dùng một promise duy nhất với ý nghĩa mơ hồ “request đã xong”. Cần phân biệt các mốc:
+Do not use a single promise with a vague "request done" meaning. Separate the milestones:
 
 ~~~text
 queryFuture success:
-   backend đã trả dữ liệu
+   backend returned data
 
 writeFuture success:
-   thao tác write qua Netty/transport đã hoàn tất
+   write operation through Netty/transport completed
 
 ackFuture success:
-   peer đã gửi ACK hợp lệ cho request ID tương ứng
+   peer sent a valid ACK for the corresponding request ID
 ~~~
 
-Ba mốc khác nhau. Một response có thể ghi thành công nhưng client bị ngắt trước khi gửi ACK. Ngược lại, callback nghiệp vụ có thể đến sau khi channel đã đóng; khi đó không nên ghi response nữa.
+These three milestones are distinct. A response may be written successfully yet the client disconnects before sending an ACK. Conversely, a business callback may arrive after the channel closed; at that point, do not write a response anymore.
 
-Nếu protocol có nhiều request in-flight trên một TCP Channel, kết quả async có thể hoàn tất **khác thứ tự nhận request**. Khi yêu cầu response đúng thứ tự, cần correlation ID hoặc bộ đệm reordering có giới hạn. Nếu cho phép out-of-order, client phải có phương thức ghép response đúng request.
+If a protocol allows multiple in-flight requests on one TCP Channel, async results may finish **out of request-arrival order**. When ordered responses are required, use correlation IDs or a bounded reordering buffer. If out-of-order replies are permitted, the client must match responses to requests.
 
-Sử dụng `channel.eventLoop().execute(...)` cho bước cập nhật state/write ngắn có thể làm rõ thứ tự thread; không chuyển xử lý JDBC/CPU nặng lên event loop chỉ để “an toàn”.
+Using `channel.eventLoop().execute(...)` for short state updates and writes clarifies thread ordering; do not move heavy JDBC or CPU work onto the event loop just for "safety."
 
-## 12. ByteBuf và quyền sở hữu khi nối nhiều Future
+## 12. ByteBuf and Ownership When Chaining Multiple Futures
 
-Nối Future không tự quản lý reference counting của `ByteBuf`. Ví dụ buffer outbound tạo sẵn cho bước sau sẽ bị leak nếu bước trước lỗi và không bao giờ dùng nó:
+Chaining Futures does not automatically manage `ByteBuf` reference counts. For instance, an outbound buffer allocated ahead of time for a later step will leak if an earlier step fails and never uses it:
 
 ~~~java
 ByteBuf next = Unpooled.copiedBuffer(
@@ -505,49 +505,49 @@ ByteBuf next = Unpooled.copiedBuffer(
 
 channel.writeAndFlush(first).addListener(done -> {
     if (!done.isSuccess()) {
-        // Nếu next chưa chuyển cho Netty, caller còn sở hữu:
+        // If next was not handed to Netty yet, caller still owns it:
         next.release();
         return;
     }
-    channel.writeAndFlush(next); // Chuyển quyền sở hữu.
+    channel.writeAndFlush(next); // Transfer ownership.
 });
 ~~~
 
-Đây là **khung minh họa**, cần bảo đảm `first` cũng có ownership rõ ràng và xử lý trường hợp listener/nhánh ghi bất thường. Cách dễ kiểm soát hơn: **chỉ tạo ByteBuf của stage tiếp theo ngay khi stage đó thật sự bắt đầu**.
+This is an **illustrative skeleton**; ensure `first` also has clear ownership and handle listener/write anomalies. An easier-to-control approach: **allocate the next stage's ByteBuf only when that stage actually begins**.
 
-| Tình huống | Ai cần release? |
+| Situation | Who Must Release? |
 | --- | --- |
-| Inbound `SimpleChannelInboundHandler<ByteBuf>` mặc định autoRelease | Handler/framework auto-release sau callback; muốn dùng sau phải copy/retain |
-| Handler giữ retained duplicate cho worker | Worker/chủ sở hữu reference mới phải release trong `finally` |
-| Tạo ByteBuf nhưng chưa đưa vào write và stage bị hủy | Caller còn sở hữu nên phải release |
-| Đã chuyển ByteBuf vào outbound pipeline | Tuân theo hợp đồng ownership của outbound; không double-release |
-| Aggregate failure khi nhánh A đã hoàn tất, nhánh B treo | Cleanup/cancel hợp lý các kết quả còn giữ, tránh giữ bộ nhớ vô hạn |
-| Test lấy ByteBuf từ `EmbeddedChannel.readOutbound()` | Test nhận quyền sở hữu và phải release |
+| Inbound `SimpleChannelInboundHandler<ByteBuf>` default autoRelease | Handler/framework auto-releases after callback; copy/retain to keep longer |
+| Handler holds retained duplicate for worker | Worker / new reference owner must release in `finally` |
+| ByteBuf created but not yet written and stage cancelled | Caller still owns it and must release |
+| ByteBuf handed to outbound pipeline | Follow outbound ownership contract; never double-release |
+| Aggregate failure when branch A finished and branch B hangs | Clean up/cancel held results sensibly to avoid unbounded memory |
+| Test reads ByteBuf from `EmbeddedChannel.readOutbound()` | Test receives ownership and must release |
 
-Với UDP, `DatagramPacket` cũng có nội dung reference-counted. Đừng bỏ qua sender/recipient khi transform thành DTO hoặc khi retry.
+With UDP, `DatagramPacket` also has reference-counted content. Do not drop sender/recipient details when converting to DTOs or retrying.
 
-## 13. Backpressure: số Future đang chờ cũng là tải
+## 13. Backpressure: Pending Futures Are Also Load
 
-Một API async có thể khởi phát nhanh nhưng backend chậm. Nếu mỗi request tạo hai RPC mà có 20.000 request mới mỗi giây, hệ thống có thể phải duy trì lượng lớn callback, buffer và trạng thái pending.
+An async API can launch requests rapidly while a backend is slow. If every request spawns two RPCs and 20,000 new requests arrive per second, the system may retain vast numbers of callbacks, buffers, and pending state objects.
 
-Các giới hạn cần thiết:
+Necessary limits:
 
-- **In-flight limit** trên mỗi channel và toàn dịch vụ.
-- **Bounded queue** cho executor bắt buộc thực thi JDBC/HTTP blocking.
-- **Timeout/deadline** để giải phóng state chờ mãi.
-- **Admission control** khi worker queue đầy; không tạo vô hạn request.
-- **Outbound watermark** từ `Channel.isWritable()` / `channelWritabilityChanged()`.
-- **Giới hạn inbound** bằng frame decoder, `autoRead` và quota nghiệp vụ.
+- **In-flight limit** per channel and service-wide.
+- **Bounded queue** for any executor required to run blocking JDBC/HTTP.
+- **Timeout/deadline** to reclaim stalled state.
+- **Admission control** when worker queues fill; do not spawn unbounded requests.
+- **Outbound watermarks** via `Channel.isWritable()` / `channelWritabilityChanged()`.
+- **Inbound limits** via frame decoders, `autoRead`, and business quotas.
 
-`Channel.isWritable()` phản ánh áp lực pending outbound bytes; nó **không** đo số RPC/DB task chờ. Vì vậy, ngoài writable state, cần quan sát metric số Future pending, queue wait, memory/direct memory và EventLoop lag.
+`Channel.isWritable()` reflects pending outbound byte pressure; it **does not** measure queued RPC/DB tasks. Alongside writability, monitor pending Future counts, queue wait times, heap/direct memory, and EventLoop lag.
 
-**Bẫy CallerRunsPolicy:** khi worker pool đầy, chính EventLoop gọi `execute()` có thể phải chạy task blocking. Dùng chính sách rejection rõ và trả BUSY/giảm tải thích hợp thay vì vô tình chặn I/O thread.
+**CallerRunsPolicy trap:** when a worker pool fills up, the EventLoop calling `execute()` may end up running the blocking task itself. Use an explicit rejection policy and return BUSY or shed load instead of accidentally blocking the I/O thread.
 
-## 14. TLS, TCP/UDP và semantics Future
+## 14. TLS, TCP/UDP, and Future Semantics
 
-### TLS handshake
+### TLS Handshake
 
-Với TCP dùng TLS, `SslHandler.handshakeFuture()` là tín hiệu cho giai đoạn TLS. Không lấy `channel.isActive()` làm bằng chứng handshake đã thành công. Nếu bắt tay thất bại, chuỗi operation phải chuyển sang failure và cleanup; không fallback sang plaintext tùy tiện khi security policy yêu cầu TLS.
+For TCP with TLS, `SslHandler.handshakeFuture()` signals the TLS phase. Never treat `channel.isActive()` as proof the handshake succeeded. If the handshake fails, transition the operation chain to failure and clean up; never arbitrarily fall back to plaintext when security policy mandates TLS.
 
 ~~~text
 TCP connect future
@@ -559,19 +559,19 @@ TLS handshake future
        +-- failure -> close / report / cleanup
 ~~~
 
-### TCP framing
+### TCP Framing
 
-TCP cung cấp **byte stream**, không giữ ranh giới request. `LineBasedFrameDecoder` hoặc `LengthFieldBasedFrameDecoder` cần đặt trước handler khi tương ứng với protocol. Write future success không đảm bảo peer đã decode được message nếu phần encoding/framing chưa đúng.
+TCP provides a **byte stream**, not request boundaries. `LineBasedFrameDecoder` or `LengthFieldBasedFrameDecoder` must precede handlers as required by the protocol. Write future success does not ensure the peer decoded the message if encoding/framing is misconfigured.
 
 ### UDP
 
-Future của thao tác gửi `DatagramPacket` không phải xác nhận delivery. UDP không tự bảo đảm đến đích, thứ tự hay retransmission. Một future nghiệp vụ chờ ACK qua UDP phải do ứng dụng tự hoàn tất dựa trên message phản hồi, timeout, request ID và chính sách retry/deduplication.
+The Future for sending a `DatagramPacket` is not delivery confirmation. UDP does not guarantee delivery, ordering, or retransmission. A business future awaiting a UDP ACK must be completed explicitly by the application based on reply messages, timeouts, request IDs, and retry/deduplication policies.
 
-## 15. EmbeddedChannel: kiểm tra success và failure của chuỗi
+## 15. EmbeddedChannel: Testing Success and Failure Paths of a Chain
 
-`EmbeddedChannel` cho phép tạo pipeline trong bộ nhớ, kiểm tra output, phản ứng của listener và nhánh lỗi mà không cần socket thật.
+`EmbeddedChannel` lets you build an in-memory pipeline and test outputs, listener reactions, and failure paths without real sockets.
 
-Dưới đây là test độc lập, tái sử dụng `SequentialWrites.welcomeThenReady(...)` từ phần 5. Một outbound handler giả lập lỗi để chứng minh stage thứ hai không được bắt đầu khi write đầu thất bại.
+Below is a standalone test reusing `SequentialWrites.welcomeThenReady(...)` from Section 5. An outbound handler injects a failure to prove the second stage never starts when the first write fails.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -600,7 +600,7 @@ public final class SequentialWritesCheck {
                     "Expected " + expected + ", got " + actual);
             }
         } finally {
-            buf.release(); // Test sở hữu ByteBuf đọc ra.
+            buf.release(); // Test owns the read ByteBuf.
         }
     }
 
@@ -609,7 +609,7 @@ public final class SequentialWritesCheck {
         @Override
         public void write(ChannelHandlerContext ctx,
                 Object msg, ChannelPromise promise) {
-            // Consume message outbound và báo thất bại rõ ràng.
+            // Consume outbound message and report failure explicitly.
             ReferenceCountUtil.release(msg);
             promise.tryFailure(new IOException("forced write failure"));
         }
@@ -660,84 +660,84 @@ public final class SequentialWritesCheck {
 }
 ~~~
 
-Điều cần chú ý:
+Points to note:
 
-- `RejectWrites` đặt về phía TAIL hơn `StringEncoder`, nên outbound đi từ TAIL sẽ gặp nó trước và bị từ chối.
-- Khi outbound handler tự **tiêu thụ** message, nó phải release nếu message reference-counted và hoàn tất `ChannelPromise` với lỗi; không được bỏ promise khiến caller chờ vô hạn.
-- Test giải phóng mọi `ByteBuf` lấy ra từ `readOutbound()`.
-- Test xác nhận logic callback và pipeline trong bộ nhớ; **không** chứng minh TCP kernel, TLS handshake thật hay throughput sản xuất.
+- `RejectWrites` sits closer to TAIL than `StringEncoder`, so outbound traveling from TAIL hits it first and gets rejected.
+- When an outbound handler **consumes** a message itself, it must release it if reference-counted and complete `ChannelPromise` with failure; never abandon the promise and leave the caller waiting forever.
+- The test releases every `ByteBuf` pulled via `readOutbound()`.
+- The test verifies callback and pipeline logic in memory; it **does not** prove kernel TCP, real TLS handshakes, or production throughput.
 
-## 16. Test matrix cho nhiều thao tác bất đồng bộ
+## 16. Test Matrix for Multiple Asynchronous Operations
 
-| Test | Kết quả mong đợi |
+| Test | Expected Result |
 | --- | --- |
-| Hai write phụ thuộc đều success | Composite success; đúng thứ tự và số message |
-| Write đầu fail | Composite fail; không khởi động write thứ hai |
-| Write thứ hai fail | Composite fail; không giả định write đầu bị rollback |
-| Caller cancel trước stage kế tiếp | Stage sau không được bắt đầu khi đã thấy cancellation |
-| Timeout và write completion về gần nhau | Một kết quả cuối; không double completion |
-| Nhánh RPC A fail, B vẫn chạy | Failure policy rõ; B được cancel/cleanup khi thích hợp |
-| Channel đóng trước khi backend trả kết quả | Không write phản hồi lên channel đóng; không leak |
-| Worker pool từ chối task | Không block EventLoop, có phản hồi/giảm tải phù hợp |
-| Payload `ByteBuf` tạo cho stage không được chạy | Buffer còn thuộc caller được release |
-| PromiseCombiner có một nhánh fail | Composite phản ánh thất bại, không rollback nhánh đã ghi |
-| TLS handshake fail | Không xử lý payload như kết nối đã xác thực |
-| Write success nhưng thiếu ACK ứng dụng | Không đánh dấu request nghiệp vụ thành công giả |
-| UDP send success nhưng datagram thất lạc | Deadline/ACK/retry nếu protocol yêu cầu |
-| Hai backend trả kết quả ngược thứ tự | Response đúng correlation/order của protocol |
+| Both dependent writes succeed | Composite succeeds; correct message order and count |
+| First write fails | Composite fails; second write is never started |
+| Second write fails | Composite fails; do not assume first write rolled back |
+| Caller cancels before next stage | Next stage is not started once cancellation is observed |
+| Timeout and write completion arrive close together | Single terminal outcome; no double completion |
+| RPC branch A fails while B is still running | Clear failure policy; B cancelled/cleaned up appropriately |
+| Channel closes before backend returns | Never write response to closed channel; no leaks |
+| Worker pool rejects task | Does not block EventLoop; appropriate rejection/load-shed response |
+| `ByteBuf` payload allocated for unexecuted stage | Caller-held buffer is released |
+| `PromiseCombiner` has one failing branch | Composite reflects failure; does not roll back written branch |
+| TLS handshake fails | Does not process payloads as an authenticated connection |
+| Write succeeds yet application ACK is missing | Do not falsely mark business request successful |
+| UDP send succeeds yet datagram is lost | Deadline/ACK/retry if protocol requires |
+| Two backends return results out of order | Response obeys protocol correlation/ordering |
 
-### Kiểm thử tích hợp
+### Integration Testing
 
-Để xác nhận toàn đường truyền, có thể dựng Netty TCP server trên `127.0.0.1:0` để OS cấp cổng tạm, tạo client thật, kiểm tra connect, TLS nếu có, write, response/ACK, close, timeout và backpressure dưới tải. Khi kiểm thử deadline, không đòi JVM timer chạy đúng từng mili giây; đo theo ngưỡng có dung sai và chờ tại **thread test**, không chặn I/O EventLoop.
+To verify the full path, spin up a Netty TCP server on `127.0.0.1:0` for an OS-assigned ephemeral port, connect a real client, and verify connect, TLS if applicable, writes, responses/ACKs, closes, timeouts, and backpressure under load. When testing deadlines, do not demand millisecond precision from JVM timers; assert within tolerances and block only on the **test thread**, never the I/O EventLoop.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Pitfalls
 
-| Cách làm sai | Hệ quả | Cách đúng |
+| Wrong Practice | Consequence | Right Practice |
 | --- | --- | --- |
-| `sync()`/`await()` trong handler | Nghẽn EventLoop hoặc deadlock | Listener/composition |
-| `CompletableFuture.join()` ngay sau lời gọi async | Biến API async thành blocking | `thenCompose()`/`allOf()`/`whenComplete()` |
-| Gọi `promise.setSuccess()` ngay sau `writeAndFlush()` | Báo thành công khi write chưa hoàn tất | Theo dõi write future |
-| Bỏ qua `cause()` của stage lỗi | Mất nguyên nhân, khó chẩn đoán | Propagate lỗi có ngữ cảnh |
-| Hai callback cùng `setSuccess()`/`setFailure()` | Lỗi hoàn tất hai lần | Dùng `trySuccess()`/`tryFailure()` |
-| Tưởng cancel Future thu hồi byte đã ghi | Duplicate hoặc sai side effect | ACK/idempotency cấp ứng dụng |
-| Timeout rồi bỏ mặc các worker | Leak, task thừa | Cancellation có phối hợp và cleanup |
-| Cho rằng PromiseCombiner là transaction | Dữ liệu có thể đã ra mạng trước lỗi | Tách atomicity nghiệp vụ |
-| Dùng PromiseCombiner ngoài executor không phối hợp | Race/order khó kiểm soát | Điều phối cùng executor thích hợp |
-| Giữ ByteBuf chờ nhiều Future không giới hạn | Direct memory tăng | Ownership và memory budget |
-| Đặt JDBC blocking trong listener | EventLoop bị nghẽn | Offload pool có giới hạn |
-| Coi write future success là peer ACK | Trả success sai nghĩa | Message/ACK có correlation ID |
-| Không giới hạn số RPC/future in-flight | Backlog và RAM tăng vô hạn | Admission control, deadline |
-| Để RPC hoàn tất ngược thứ tự mà ghi tùy ý | Sai protocol yêu cầu ordering | Reorder buffer/correlation ID |
-| Chỉ kiểm thử nhánh thành công | Lỗi race, timeout, release bị bỏ sót | Fault injection và test tất cả nhánh |
+| `sync()`/`await()` inside handler | Stalls EventLoop or deadlocks | Listeners/composition |
+| `CompletableFuture.join()` right after async call | Turns async API into blocking | `thenCompose()`/`allOf()`/`whenComplete()` |
+| Calling `promise.setSuccess()` right after `writeAndFlush()` | Reports success before write completes | Observe the write future |
+| Ignoring `cause()` of failed stage | Loses root cause, hard to diagnose | Propagate contextualized errors |
+| Two callbacks both calling `setSuccess()`/`setFailure()` | Double-completion error | Use `trySuccess()`/`tryFailure()` |
+| Assuming cancelling Future retracts written bytes | Duplicate or wrong side effects | Application-level ACK/idempotency |
+| Timing out and abandoning workers | Leaks, wasted tasks | Cooperative cancellation and cleanup |
+| Treating `PromiseCombiner` as a transaction | Data may already be on the wire before failure | Separate business atomicity |
+| Using `PromiseCombiner` across uncoordinated executors | Hard-to-control races/ordering | Coordinate on the appropriate single executor |
+| Holding `ByteBuf` across unbounded Futures | Direct memory growth | Explicit ownership and memory budgets |
+| Running blocking JDBC in a listener | EventLoop stalls | Offload to bounded pool |
+| Treating write future success as peer ACK | Reports success with wrong semantics | Messages/ACKs with correlation IDs |
+| Leaving in-flight RPC/future counts unbounded | Unbounded backlog and RAM growth | Admission control, deadlines |
+| Writing out-of-order RPC completions blindly | Violates protocols requiring ordering | Reorder buffer / correlation IDs |
+| Testing only the happy path | Misses race, timeout, and release bugs | Fault injection and test all branches |
 
-## 18. Bài tập tình huống
+## 18. Scenario Exercise
 
-**Tình huống:** một gateway Netty nhận yêu cầu `GET_PROFILE` qua TCP. Nó cần User Service và Permission Service, có SLA 500 ms. Client có thể disconnect trong lúc hai service đang chạy.
+**Scenario:** A Netty gateway receives `GET_PROFILE` over TCP. It requires User Service and Permission Service, with a 500 ms SLA. The client may disconnect while both services are running.
 
-1. **Khi nào fan-out được?** Khi hai dịch vụ độc lập; nếu tra cứu quyền cần user ID thì dùng chuỗi `thenCompose()`.
-2. **Có nên chờ `get(500, MILLISECONDS)` ngay trong `channelRead0()`?** Không. Điều đó có thể chặn EventLoop.
-3. **Một nhánh lỗi trước còn nhánh kia vẫn đang chạy thì làm gì?** Định nghĩa quy tắc hoàn tất, cancellation best-effort và cleanup kết quả/tài nguyên của nhánh còn lại.
-4. **Nếu timeout và success đến gần như cùng lúc, làm sao chỉ một bên được báo kết quả?** Dùng promise completion một lần với `trySuccess()`/`tryFailure()` hoặc state machine tương đương.
-5. **CloseFuture của Channel có tự cancel RPC không?** Không. Ứng dụng phải điều phối hủy và dọn state theo lifecycle.
-6. **Nếu write Future success, client đã xử lý profile chưa?** Chưa chứng minh. Cần ACK nghiệp vụ nếu đó là yêu cầu.
-7. **Nếu giữ một ByteBuf retained trong lúc chờ Permission Service, ai release?** Thành phần sở hữu reference đó phải release trên success/failure/timeout/cancel.
-8. **Nếu permission fail nhưng user service đã thực hiện side effect, promise failure có hoàn tác side effect không?** Không. Cần idempotency/compensation hoặc giao dịch do nghiệp vụ định nghĩa.
-9. **Nếu dùng thread pool cho JDBC mà hàng đợi không giới hạn thì đã giải quyết xong overload chưa?** Chưa. Cần giới hạn in-flight, bounded queue, timeout và xử lý reject.
-10. **Nếu thay TCP bằng UDP, write future có chứng minh datagram đã được peer nhận không?** Không. UDP không bảo đảm delivery hay ordering.
+1. **When can you fan out?** When the two services are independent; if permission lookup needs the user ID, chain with `thenCompose()`.
+2. **Should you wait with `get(500, MILLISECONDS)` inside `channelRead0()`?** No. That can block the EventLoop.
+3. **If one branch fails early while the other is still running, what should you do?** Define the completion rule, trigger best-effort cancellation, and clean up the other branch's result/resources.
+4. **If timeout and success arrive nearly simultaneously, how do you ensure only one outcome is reported?** Use single-shot promise completion via `trySuccess()`/`tryFailure()` or an equivalent state machine.
+5. **Does the Channel's `closeFuture` automatically cancel RPCs?** No. The application must coordinate cancellation and state cleanup on lifecycle events.
+6. **If the write Future succeeds, has the client processed the profile?** Not proven. Needs a business ACK if required.
+7. **If a retained `ByteBuf` is held while awaiting Permission Service, who releases it?** The component owning that reference must release it on success/failure/timeout/cancel.
+8. **If permission fails after user service already performed a side effect, does failing the promise undo that side effect?** No. Needs idempotency/compensation or business-defined transactions.
+9. **If using a thread pool for JDBC with an unbounded queue, is overload solved?** No. You need in-flight limits, bounded queues, timeouts, and rejection handling.
+10. **If replacing TCP with UDP, does write future prove the peer received the datagram?** No. UDP guarantees neither delivery nor ordering.
 
-### Checklist khi thiết kế Future/Promise
+### Checklist When Designing Futures/Promises
 
-- [ ] Mỗi Future có ý nghĩa completion rõ ràng (connect, TLS, nghiệp vụ, write, ACK).
-- [ ] Không chờ blocking trên EventLoop bằng `sync()`, `await()`, `get()` hoặc `join()`.
-- [ ] Sử dụng chuỗi khi có dependency, fan-out/fan-in khi độc lập.
-- [ ] Chỉ báo composite success khi mọi điều kiện đã được xác minh.
-- [ ] Propagate nguyên nhân failure; phân biệt failure, cancel, timeout.
-- [ ] Dùng API try-complete khi có thể có nhiều callback đua nhau hoàn tất.
-- [ ] Có deadline tổng và cleanup timer, worker task và kết quả giữ tạm.
-- [ ] Không giả định cancel/timeout rollback I/O hoặc side effect nghiệp vụ.
-- [ ] Ownership của `ByteBuf` rõ trên từng nhánh success và error.
-- [ ] Có in-flight limit, worker queue hữu hạn, backpressure và metric EventLoop lag.
-- [ ] Test thành công, lỗi từng stage, cancellation, timeout, peer disconnect và race.
-- [ ] Kiểm tra bằng `EmbeddedChannel` và thêm test socket thật khi cần xác nhận transport/TLS.
+- [ ] Every Future has a clear completion meaning (connect, TLS, business, write, ACK).
+- [ ] No blocking waits on the EventLoop via `sync()`, `await()`, `get()`, or `join()`.
+- [ ] Sequential chaining used for dependencies, fan-out/fan-in for independent tasks.
+- [ ] Composite success reported only when every precondition is verified.
+- [ ] Failure causes propagated; failure, cancellation, and timeout distinguished.
+- [ ] Try-complete APIs used wherever callbacks can race to finish.
+- [ ] Overall deadline and cleanup for timers, worker tasks, and buffered results.
+- [ ] Never assume cancel/timeout rolls back I/O or business side effects.
+- [ ] Clear `ByteBuf` ownership across every success and error branch.
+- [ ] In-flight limits, bounded worker queues, backpressure, and EventLoop lag metrics.
+- [ ] Tests for success, per-stage failures, cancellation, timeouts, peer disconnect, and races.
+- [ ] Verified with `EmbeddedChannel` plus real-socket tests when transport/TLS confirmation is needed.
 
-**Ghi nhớ:** `Future` cho phép **quan sát** kết quả một thao tác bất đồng bộ; `Promise` cho phép **hoàn tất** một operation tổng hợp do ứng dụng điều phối. Muốn kết hợp chúng an toàn trong Netty phải xác định thứ tự phụ thuộc, điều kiện thành công, chính sách lỗi và deadline, đồng thời tránh chặn EventLoop. Future success không tự bảo đảm ACK nghiệp vụ, cancellation không rollback dữ liệu đã gửi và aggregate failure không thay thế việc cleanup `ByteBuf` hay kiểm soát backpressure.
+**Key takeaway:** `Future` lets you **observe** an async operation's outcome; `Promise` lets you **complete** a composite operation coordinated by your application. Combining them safely in Netty requires explicit dependency order, success conditions, error policies, and deadlines while keeping the EventLoop unblocked. Future success does not guarantee a business ACK, cancellation does not roll back sent data, and aggregate failures do not replace `ByteBuf` cleanup or backpressure control.

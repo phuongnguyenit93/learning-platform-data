@@ -1,57 +1,57 @@
-# Cấu hình ứng dụng khi primary hoặc topology Redis thay đổi
+# Configuring Applications When the Redis Primary or Topology Changes
 
-Trong hệ thống Redis đang vận hành, **primary (master)** có thể thay đổi sau failover, bảo trì hoặc nâng cấp. Với Redis Cluster, một nhóm hash slot còn có thể chuyển sang node khác do failover hoặc resharding. Nếu ứng dụng Java chỉ giữ cố định một địa chỉ Redis, các lệnh ghi dễ gặp timeout, `READONLY` hoặc gửi đến node không còn sở hữu dữ liệu.
+In a running Redis system, the **primary (master)** can change after failover, maintenance, or upgrades. With Redis Cluster, a group of hash slots can also move to another node due to failover or resharding. If a Java application pins a single fixed Redis address, write commands easily hit timeouts, `READONLY` errors, or nodes that no longer own the data.
 
-Bài học này thuộc chương **Triển khai** của module Redis: từ cấu trúc String, Hash, Set, Sorted Set và Streams, TTL, cache, giao dịch, replication đến clustering và Java client. Trọng tâm là **thiết lập kết nối và hành vi ứng dụng để thích ứng khi vai trò node hoặc sơ đồ phân bố dữ liệu thay đổi**.
+This lesson belongs to the **Deployment** chapter of the Redis module: spanning String, Hash, Set, Sorted Set, and Streams structures, TTL, caching, transactions, replication, clustering, and Java clients. The focus is on **configuring connections and application behavior to adapt when node roles or data distribution maps change**.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt cách ứng dụng tìm primary trong Redis standalone, Redis Sentinel và Redis Cluster.
-- Cấu hình Spring Boot/Lettuce để khám phá primary mới hoặc cập nhật sơ đồ hash slot.
-- Xử lý kết nối cũ, timeout, redirect, retry và trường hợp không biết lệnh đã thực thi hay chưa.
-- Kiểm thử failover, resharding và theo dõi khả năng phục hồi thực tế của ứng dụng.
+- Distinguish how applications locate the primary in Redis standalone, Redis Sentinel, and Redis Cluster.
+- Configure Spring Boot/Lettuce to discover a new primary or refresh the hash slot map.
+- Handle stale connections, timeouts, redirects, retries, and unknown command execution outcomes.
+- Test failover, resharding, and monitor actual application recovery.
 
-## 1. Topology thay đổi nghĩa là gì đối với client?
+## 1. What Does a Topology Change Mean to the Client?
 
-**Topology** là tập hợp Redis node, vai trò primary/replica, địa chỉ kết nối và (với Cluster) ánh xạ hash slot đến node. Một thay đổi có thể xảy ra dù tên dịch vụ ứng dụng sử dụng không đổi.
+**Topology** is the set of Redis nodes, primary/replica roles, connection addresses, and (in Cluster) hash-slot-to-node mappings. Changes can happen even while the service name used by the application stays unchanged.
 
-| Kiểu triển khai | Ai xác định node nhận lệnh ghi? | Ứng dụng cần cấu hình | Điều có thể thay đổi |
+| Deployment mode | Who determines the node handling writes? | What the application must configure | What can change |
 |---|---|---|---|
-| Standalone một node | Chính node đã cấu hình | Host/port hoặc endpoint do hạ tầng quản lý | IP/DNS, pod/container, node được thay thế; không có failover Redis tự động nếu chỉ có một node. |
-| Primary + replica, không có Sentinel | Hệ thống vận hành hoặc dịch vụ quản lý bên ngoài | Endpoint theo vai trò hoặc cơ chế khám phá do hệ thống cung cấp | Node primary; địa chỉ replica. Client kết nối trực tiếp cố định sẽ không tự biết node mới. |
-| Redis Sentinel | Các Sentinel công bố primary của một **master name** | Danh sách Sentinel, master name, xác thực và TLS tương ứng | Primary được promote, địa chỉ node và các kết nối đang mở. |
-| Redis Cluster | Mỗi node biết cách phân bố **16.384 hash slot** | Nhiều seed node và **cluster-aware client** | Chủ sở hữu slot, vai trò primary, node được thêm/bớt hoặc reshard. |
-| Redis có proxy/managed endpoint | Dịch vụ hoặc proxy công bố endpoint logic | Endpoint theo hợp đồng của nhà cung cấp, client mode thích hợp | Backend có thể đổi mà endpoint vẫn ổn định; khả năng che giấu redirect phụ thuộc dịch vụ. |
+| Single-node standalone | The configured node itself | Host/port or infra-managed endpoint | IP/DNS, pod/container, replaced node; no automatic Redis failover with one node. |
+| Primary + replica, no Sentinel | Operations team or external management layer | Role-based endpoints or system-provided discovery | Primary node; replica addresses. Clients pinned directly to an IP will not detect the new node automatically. |
+| Redis Sentinel | Sentinels announce the primary for a **master name** | Sentinel list, master name, matching auth and TLS | Promoted primary, node addresses, and open connections. |
+| Redis Cluster | Every node knows the **16,384 hash slot** map | Multiple seed nodes and a **cluster-aware client** | Slot owners, primary roles, added/removed or resharded nodes. |
+| Redis with proxy/managed endpoint | Service or proxy exposes a logical endpoint | Provider-contracted endpoint and suitable client mode | Backends can swap behind a stable endpoint; whether redirects are hidden depends on the service. |
 
-Một địa chỉ **seed** chỉ dùng để tìm topology lúc khởi động; nó không đồng nghĩa với địa chỉ duy nhất mà ứng dụng sẽ trao đổi dữ liệu lâu dài. Đặc biệt, một load balancer TCP chung trước các node Redis Cluster **không tự biến chúng thành một Redis endpoint duy nhất**: client còn phải định tuyến theo slot, trừ khi có proxy thực sự hỗ trợ giao thức Cluster.
+A **seed** address is only used to discover topology at startup; it is not necessarily the sole address the application exchanges data with long-term. Specifically, a generic TCP load balancer in front of Redis Cluster nodes **does not turn them into a single Redis endpoint**: clients still must route by slot unless a proxy genuinely speaks the Cluster protocol.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng Java"] --> B{"Chế độ Redis?"}
-    B -->|Sentinel| C["Hỏi Sentinel bằng master name"]
-    C --> D["Kết nối primary hiện tại"]
-    B -->|Cluster| E["Hỏi seed node lấy slot map"]
-    E --> F["Định tuyến đến node giữ hash slot"]
-    B -->|Managed endpoint| G["Theo cơ chế discovery/proxy của dịch vụ"]
-    D --> H["Failover: kết nối lại và khám phá"]
-    F --> I["MOVED/ASK: điều hướng và cập nhật topology"]
-    G --> J["DNS/reconnect hoặc cơ chế do dịch vụ quy định"]
+    A["Java application"] --> B{"Redis mode?"}
+    B -->|Sentinel| C["Query Sentinel by master name"]
+    C --> D["Connect to current primary"]
+    B -->|Cluster| E["Query seed node for slot map"]
+    E --> F["Route to node holding hash slot"]
+    B -->|Managed endpoint| G["Follow service discovery/proxy mechanism"]
+    D --> H["Failover: reconnect and rediscover"]
+    F --> I["MOVED/ASK: redirect and refresh topology"]
+    G --> J["DNS/reconnect or service-defined mechanism"]
 ```
 
-## 2. Khi dùng Redis Sentinel: kết nối bằng tên primary
+## 2. Using Redis Sentinel: Connecting by Primary Name
 
-Sentinel cung cấp failover tự động cho Redis **không chạy Redis Cluster**. Một nhóm primary/replica được đặt tên, ví dụ `appcache`. Ứng dụng khai báo **tên nhóm** cùng nhiều endpoint Sentinel, thay vì gắn địa chỉ của primary ban đầu trong file cấu hình.
+Sentinel provides automatic failover for Redis **not running Redis Cluster**. A primary/replica group is given a name, such as `appcache`. Applications declare the **group name** alongside multiple Sentinel endpoints rather than hardcoding the initial primary's address in config files.
 
-Luồng kết nối điển hình:
+Typical connection flow:
 
-1. Client Sentinel kết nối đến một Sentinel còn hoạt động, hỏi `SENTINEL get-master-addr-by-name appcache`.
-2. Client nhận IP/port primary hiện tại, kết nối đến node dữ liệu; client tuân thủ Sentinel spec có thể xác thực vai trò bằng `ROLE`.
-3. Khi primary lỗi và một replica được promote, kết nối cũ có thể bị đóng hoặc một số lệnh gặp lỗi.
-4. Khi tái kết nối, Sentinel-aware client khám phá lại primary theo `appcache`, rồi gửi các lệnh mới đến địa chỉ đã cập nhật.
+1. The Sentinel client connects to a live Sentinel and asks `SENTINEL get-master-addr-by-name appcache`.
+2. The client receives the current primary's IP/port and connects to the data node; clients compliant with the Sentinel spec may verify its role via `ROLE`.
+3. When the primary fails and a replica is promoted, existing connections may close or commands may fail.
+4. On reconnect, the Sentinel-aware client rediscovers the primary for `appcache` and sends new commands to the updated address.
 
-### 2.1. Ví dụ Spring Boot với Sentinel
+### 2.1. Spring Boot Example with Sentinel
 
-Ví dụ cho ứng dụng dùng Spring Boot 3.x với `spring-boot-starter-data-redis` (Lettuce), cấu hình trong profile dành riêng cho Sentinel:
+Example for a Spring Boot 3.x app using `spring-boot-starter-data-redis` (Lettuce), configured in a dedicated Sentinel profile:
 
 ```yaml
 # application-redis-sentinel.yml
@@ -68,9 +68,9 @@ spring:
       timeout: 2s
 ```
 
-Ba hostname trên là ví dụ, cần thay bằng địa chỉ truy cập được từ mạng chạy ứng dụng. `master: appcache` phải **khớp với tên master mà Sentinel theo dõi**, không phải tên pod Redis. Tùy cấu hình ACL/TLS, cần cấp thông tin xác thực phù hợp cho **Sentinel** và **Redis data node**; không giả định hai nơi dùng cùng tài khoản. Lấy secret từ cơ chế quản lý bí mật của môi trường chạy, không đưa password vào tài liệu hoặc commit.
+These three hostnames are illustrative and must be replaced with addresses reachable from the application's network. `master: appcache` must **match the master name monitored by Sentinel**, not a Redis pod name. Depending on ACL/TLS setup, provide proper credentials for both **Sentinel** and **Redis data nodes**; do not assume both use the same account. Load secrets from the runtime secret manager rather than putting passwords into docs or commits.
 
-Trong Spring Data Redis, cấu hình tương ứng có thể tạo bằng Java:
+In Spring Data Redis, the equivalent setup can be built in Java:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -89,44 +89,44 @@ public class SentinelRedisConfig {
                 .sentinel("sentinel-b.internal", 26379)
                 .sentinel("sentinel-c.internal", 26379);
 
-        // Với dự án thật: thêm ACL, TLS, timeout theo môi trường.
+        // For real projects: add ACL, TLS, timeouts per environment.
         return new LettuceConnectionFactory(sentinel);
     }
 }
 ```
 
-**Chọn một cách cấu hình**: với Spring Boot auto-configuration hoạt động bình thường, YAML đã đủ cho hầu hết trường hợp; khi tự định nghĩa `RedisConnectionFactory`, cần quản lý toàn bộ cấu hình liên quan trong bean đó. Đừng đồng thời duy trì một factory tự tạo và kỳ vọng mọi thuộc tính Boot tự động áp vào nó.
+**Pick one configuration approach:** when Spring Boot auto-configuration works normally, YAML suffices for most cases; if defining a custom `RedisConnectionFactory`, manage all related settings inside that bean. Do not maintain a custom factory while expecting all Boot auto-properties to apply automatically.
 
-Kiểm tra bằng lệnh quản trị trong môi trường được phép:
+Verify via admin commands in an authorized environment:
 
 ```bash
 redis-cli -h sentinel-a.internal -p 26379 \
   SENTINEL get-master-addr-by-name appcache
 
-# Thay HOST/PORT bằng địa chỉ vừa được Sentinel trả về.
+# Replace HOST/PORT with the address just returned by Sentinel.
 redis-cli -h primary-host.internal -p 6379 ROLE
 ```
 
-Sau failover, địa chỉ do `SENTINEL get-master-addr-by-name` trả về có thể khác. Không dùng kết quả câu lệnh trên để ghi cứng lại IP mới vào mã ứng dụng: client phải **tự làm discovery mỗi khi cần kết nối lại**.
+After failover, the address returned by `SENTINEL get-master-addr-by-name` can change. Never hardcode that returned IP into application config: the client must **re-run discovery on every reconnect**.
 
-**Giới hạn:** failover cần thời gian phát hiện lỗi, bầu chọn và cấu hình lại. Trong khoảng chuyển tiếp có thể có lỗi tạm thời; không có cam kết kết nối liên tục hay mọi lệnh ghi đều thành công. Replication thông thường là bất đồng bộ, vì vậy lệnh ghi đã được primary cũ xác nhận vẫn có nguy cơ không xuất hiện trên primary mới nếu chưa được sao chép kịp.
+**Limitation:** failover takes time for failure detection, election, and reconfiguration. Transient errors can occur during the switchover; there is no guarantee of uninterrupted connections or every write succeeding. Replication is normally asynchronous, so writes acknowledged by the old primary may still be absent on the new primary if not replicated in time.
 
-## 3. Khi dùng Redis Cluster: cập nhật hash slot và node
+## 3. Using Redis Cluster: Refreshing Hash Slots and Nodes
 
-Redis Cluster sử dụng **16.384 hash slot**. Mỗi key được ánh xạ vào một slot; client tương thích Cluster dùng sơ đồ slot → primary để gửi lệnh đến node thích hợp. Khi một primary bị thay thế hoặc đang chuyển slot, sơ đồ lưu ở client có thể tạm thời lỗi thời.
+Redis Cluster uses **16,384 hash slots**. Every key maps to a slot; Cluster-compatible clients use a slot → primary map to route commands to the right node. When a primary is replaced or migrating slots, the client's cached map can briefly become stale.
 
-Hai loại redirect quan trọng:
+Two important redirect types:
 
-| Phản hồi | Ý nghĩa | Hành vi đúng của client Cluster |
+| Response | Meaning | Proper Cluster client behavior |
 |---|---|---|
-| `MOVED <slot> <host:port>` | Slot đã thuộc node khác, thay đổi có tính dài hạn. | Gửi lại đến đích và cập nhật slot map; thường nên làm mới topology để phản ánh thay đổi nhiều slot. |
-| `ASK <slot> <host:port>` | Slot đang được chuyển giữa node nguồn và đích; chỉ lệnh này cần đi sang đích. | Gửi `ASKING` trước lệnh được chuyển hướng; **không** thay đổi lâu dài slot map chỉ vì ASK. |
-| `TRYAGAIN` / `CLUSTERDOWN` | Cluster chưa thể xử lý lệnh trong trạng thái hiện tại. | Áp dụng chính sách timeout/retry có giới hạn theo tính an toàn của thao tác; phát cảnh báo khi kéo dài. |
-| `CROSSSLOT` | Lệnh nhiều key không đáp ứng yêu cầu cùng hash slot. | Sửa thiết kế key hoặc lệnh; retry nguyên lệnh không giải quyết lỗi. |
+| `MOVED <slot> <host:port>` | The slot permanently belongs to another node. | Resend to the target and update the slot map; usually refresh topology to capture multi-slot shifts. |
+| `ASK <slot> <host:port>` | The slot is actively migrating between source and target; only this command goes to the target. | Send `ASKING` before the redirected command; **do not** permanently alter the slot map just for `ASK`. |
+| `TRYAGAIN` / `CLUSTERDOWN` | Cluster cannot process the command in its current state. | Apply bounded timeout/retry policies matching operation safety; alert if prolonged. |
+| `CROSSSLOT` | Multi-key command violates the same-hash-slot requirement. | Fix key design or command; retrying the same command will not fix it. |
 
-Lettuce và các client **cluster-aware** được hỗ trợ sẽ xử lý `MOVED`/`ASK` theo giao thức. Không tự phân tích các lỗi này ở tầng business nếu driver đã thực hiện định tuyến. Redis Cluster chỉ hỗ trợ logical database `0`; không cấu hình `SELECT 1` như triển khai standalone.
+Lettuce and supported **cluster-aware** clients handle `MOVED`/`ASK` at the protocol level. Do not manually parse these errors in business code when the driver handles routing. Redis Cluster supports only logical database `0`; do not configure `SELECT 1` as in standalone deployments.
 
-### 3.1. Ví dụ Spring Boot với Redis Cluster
+### 3.1. Spring Boot Example with Redis Cluster
 
 ```yaml
 # application-redis-cluster.yml
@@ -143,13 +143,13 @@ spring:
       timeout: 2s
 ```
 
-Đây là **seed node**, không phải danh sách primary cố định. Client sẽ khám phá các node/slot thực tế. Mỗi hostname/IP mà Cluster công bố trong topology và redirect phải truy cập được từ ứng dụng; cấu hình `cluster-announce-ip`/`cluster-announce-hostname`, NAT, DNS, routing, TLS và firewall có thể ảnh hưởng đến điều này.
+These are **seed nodes**, not a fixed list of primaries. The client discovers the actual nodes/slots. Every hostname/IP advertised by Cluster in topology and redirects must be reachable from the application; `cluster-announce-ip`/`cluster-announce-hostname`, NAT, DNS, routing, TLS, and firewalls all affect this.
 
-Trong Kubernetes, việc ứng dụng truy cập thành công một Service địa chỉ đơn **chưa chứng minh** nó sẽ truy cập được từng node mà Redis Cluster công bố. Hãy kiểm tra từ bên trong pod ứng dụng. Tương tự, nếu dịch vụ managed cung cấp endpoint riêng hoặc proxy, cần sử dụng chế độ client mà nhà cung cấp quy định; không mặc định mọi endpoint đều thay thế được cluster-aware discovery.
+In Kubernetes, reaching a single ClusterIP Service **does not prove** the app can reach every individual node advertised by Redis Cluster. Test from inside the application pod. Likewise, if a managed service provides a dedicated endpoint or proxy, use the client mode specified by the provider; do not assume every endpoint replaces cluster-aware discovery.
 
-### 3.2. Bật topology refresh với Lettuce
+### 3.2. Enabling Topology Refresh in Lettuce
 
-Lettuce nhận redirect khi thao tác với Cluster. Để giảm khoảng thời gian giữ sơ đồ cũ sau failover/reshard, có thể bật **adaptive refresh** (khi thấy redirect, reconnect liên tục, node chưa biết, v.v.) và **periodic refresh** (làm mới theo chu kỳ). Ví dụ với API Lettuce 6.x/phiên bản tương thích:
+Lettuce receives redirects while interacting with Cluster. To shorten the window of holding a stale map after failover/reshard, enable **adaptive refresh** (triggered by redirects, persistent reconnects, unknown nodes, etc.) and **periodic refresh**. Example with Lettuce 6.x / compatible API:
 
 ```java
 import io.lettuce.core.RedisURI;
@@ -185,7 +185,7 @@ public final class ClusterGateway implements AutoCloseable {
     }
 
     public String read(String key) {
-        // Driver định tuyến key theo hash slot hiện hành.
+        // Driver routes the key based on the current hash slot map.
         return connection.sync().get(key);
     }
 
@@ -197,13 +197,13 @@ public final class ClusterGateway implements AutoCloseable {
 }
 ```
 
-Đoạn mã tập trung vào **refresh topology**. Môi trường thật cần thêm TLS (`rediss://` khi phù hợp), xác thực ACL, thời gian chờ, xử lý exception, logging và quản lý lifecycle. Tạo `RedisClusterClient`/kết nối dùng chung theo vòng đời ứng dụng, không tạo một client cho từng HTTP request. `30 giây` là giá trị ví dụ cần đo và điều chỉnh; refresh quá thường xuyên cũng tạo lưu lượng điều khiển. Cần kiểm tra API tương ứng với phiên bản Lettuce đang dùng.
+This snippet focuses on **topology refresh**. Real environments must add TLS (`rediss://` where appropriate), ACL auth, timeouts, exception handling, logging, and lifecycle management. Share one `RedisClusterClient`/connection over the application lifecycle rather than creating a client per HTTP request. `30 seconds` is an illustrative value that should be measured and tuned; refreshing too aggressively also generates control-plane traffic. Verify exact APIs for your Lettuce version.
 
-Nếu ứng dụng dùng Spring Boot và `RedisTemplate`, thay vì tự tạo `ClusterGateway`, có thể cấu hình tùy biến client của Boot (phụ thuộc phiên bản được chọn) để cấp `ClusterClientOptions` có topology refresh; tránh hai bộ client chạy song song không cần thiết.
+If using Spring Boot and `RedisTemplate`, instead of building a separate `ClusterGateway`, customize Boot's client configuration (depending on Boot version) to supply `ClusterClientOptions` with topology refresh; avoid running two parallel client stacks unnecessarily.
 
-### 3.3. Nhiều key, Lua và transaction khi resharding
+### 3.3. Multi-Key, Lua, and Transactions During Resharding
 
-Cluster yêu cầu các lệnh đa key hoặc thao tác nguyên tử liên quan nhiều key nằm trong **cùng slot**. Có thể sử dụng **hash tag** để nhóm key:
+Cluster requires multi-key commands or atomic multi-key operations to share the **same slot**. Use **hash tags** to co-locate keys:
 
 ```text
 order:{492}:state
@@ -211,137 +211,137 @@ order:{492}:items
 order:{492}:events
 ```
 
-Phần `{492}` khiến các key trên có cùng hash slot. Với Redis Cluster, `MULTI/EXEC`, script Lua và nhiều lệnh đọc/ghi nhiều key cần được thiết kế phù hợp giới hạn slot; chia lại shard có thể tạm thời phát sinh lỗi mà client phải phản ứng. Không dùng cùng một hash tag cho **tất cả** key, vì sẽ dồn tải lên một slot, mất lợi ích phân tán.
+The `{492}` portion places all three keys in the same hash slot. In Redis Cluster, `MULTI/EXEC`, Lua scripts, and multi-key reads/writes must respect slot boundaries; resharding can temporarily produce errors clients must handle. Never put the same hash tag on **all** keys, as that concentrates all load onto one slot and defeats sharding.
 
-Script được cache trên từng Redis node. Khi primary thay đổi hoặc node mới xuất hiện, `EVALSHA` có thể trả về `NOSCRIPT`; cơ chế dùng script của ứng dụng phải có khả năng tải lại script hợp lệ. Kể cả khi client tự định tuyến chính xác, một giao dịch nhiều bước ở tầng Java vẫn không tự trở thành giao dịch phân tán qua các shard.
+Scripts are cached per Redis node. When a primary changes or a new node joins, `EVALSHA` can return `NOSCRIPT`; the application's script mechanism must support reloading valid scripts. Even when the client routes commands accurately, a multi-step Java workflow does not become a distributed transaction across shards.
 
-## 4. Cấu hình thời gian chờ, reconnect và retry
+## 4. Configuring Timeouts, Reconnects, and Retries
 
-Hai điều kiện phải được tách rõ:
+Two conditions must be separated clearly:
 
-1. **Ứng dụng biết lệnh chắc chắn chưa được gửi đi**, chẳng hạn chưa kết nối được đến bất kỳ Redis node nào.
-2. **Ứng dụng không biết lệnh đã chạy hay chưa**, chẳng hạn lệnh đã đi qua socket nhưng phản hồi bị mất vì kết nối đứt. Trường hợp thứ hai đặc biệt quan trọng đối với lệnh có tác dụng phụ.
+1. **The application knows for sure the command was never sent**, e.g., it could not connect to any Redis node.
+2. **The application does not know whether the command ran**, e.g., the command went over the socket yet the reply was lost due to disconnection. The second case is critical for side-effecting commands.
 
-Do đó, tự động kết nối lại **không có nghĩa là tự động phát lại mọi lệnh**. Một số driver có hàng đợi hoặc cơ chế replay khi reconnect; cần đọc kỹ chính sách mặc định và cấu hình sao cho phù hợp yêu cầu dữ liệu và thời hạn request. Đừng kết hợp hàng đợi không giới hạn với vòng retry ở nhiều tầng.
+Therefore, automatic reconnect **does not mean automatically replaying every command**. Some drivers maintain command queues or replay logic on reconnect; read the defaults carefully and configure them to match data safety and request deadlines. Never stack unbounded queues with multi-layer retry loops.
 
-| Nhóm thao tác | Ví dụ | Lưu ý khi retry sau timeout |
+| Operation group | Examples | Retry notes after timeout |
 |---|---|---|
-| Đọc | `GET`, `HGET`, `ZRANGE` | Có thể thử lại có giới hạn nếu nghiệp vụ chịu được dữ liệu thay đổi giữa hai lần đọc. |
-| Ghi đặt giá trị | `SET cache:key payload EX 60` | Ghi lại có thể chấp nhận với cùng nội dung, nhưng TTL sẽ được tính lại; cần xem xét kỳ vọng nghiệp vụ. |
-| Ghi tăng/đẩy/xếp hàng | `INCR`, `LPUSH`, `XADD`, `ZINCRBY` | Retry mù có thể tạo hai lần tăng, hai phần tử hoặc hai sự kiện. Cần idempotency key/định danh duy nhất và quy trình xác nhận trạng thái. |
-| Khóa phân tán | `SET lock:key token NX PX 10000` | Failover có thể làm mất trạng thái khóa do replica chưa nhận đủ dữ liệu. Không dựa vào khóa Redis thông thường làm bảo đảm tuyệt đối cho giao dịch quan trọng. |
-| Consumer Stream | `XREADGROUP`, `XACK` | Consumer cần thiết kế xử lý lại, kiểm tra pending/claim và tính idempotent; failover không bảo đảm exactly-once. |
+| Reads | `GET`, `HGET`, `ZRANGE` | Bounded retries allowed if business logic tolerates data changing between attempts. |
+| Idempotent value writes | `SET cache:key payload EX 60` | Rewriting the same payload may be acceptable, though TTL resets; verify business expectations. |
+| Increments/pushes/queues | `INCR`, `LPUSH`, `XADD`, `ZINCRBY` | Blind retries can double-increment, double-push, or duplicate events. Needs idempotency keys/unique IDs and state verification. |
+| Distributed locks | `SET lock:key token NX PX 10000` | Failover can lose lock state if replicas lacked writes. Do not treat plain Redis locks as absolute guarantees for critical transactions. |
+| Stream consumers | `XREADGROUP`, `XACK` | Consumers must tolerate reprocessing, inspect pending/claim entries, and be idempotent; failover does not guarantee exactly-once. |
 
-**Ví dụ tác dụng phụ:** một request gọi `INCR orders:counter`, Redis đã tăng số đếm nhưng kết nối đứt trước khi ứng dụng nhận phản hồi. Nếu ứng dụng retry vô điều kiện, counter có thể tăng hai lần. Nếu đây là nghiệp vụ thanh toán/đơn hàng, cần dùng mã giao dịch duy nhất, lưu kết quả idempotent tại nguồn có độ bền phù hợp và đối chiếu với trạng thái authoritative; không coi Redis cache là nơi duy nhất bảo đảm chính xác.
+**Side-effect example:** a request invokes `INCR orders:counter`, Redis increments the counter, yet the connection drops before the app receives the reply. If the app retries unconditionally, the counter increments twice. For payment/order flows, use unique transaction IDs, store idempotent results in a suitably durable store, and reconcile against authoritative state; never treat Redis cache as the sole correctness guarantee.
 
-Các tham số cấu hình phải dựa trên SLO của dịch vụ và thời gian failover đo được:
+Configuration parameters must derive from service SLOs and measured failover durations:
 
-| Tham số | Mục đích | Nguyên tắc lựa chọn |
+| Parameter | Purpose | Selection principle |
 |---|---|---|
-| **Connect timeout** | Giới hạn thời gian thiết lập TCP/TLS đến một endpoint. | Không để một node chết chặn request vô hạn; tính đến độ trễ liên vùng và TLS. |
-| **Command timeout** | Giới hạn thời gian chờ lệnh/response. | Phân biệt thao tác nhanh và lệnh chặn như `XREAD BLOCK`; gắn với request deadline. |
-| **Retry budget** | Số lần/thời gian có thể thử lại. | Dùng exponential backoff kèm jitter, giới hạn tổng thời gian, tránh retry storm khi nhiều instance cùng reconnect. |
-| **Max redirects** | Số lần client được theo `MOVED`/`ASK`. | Đặt ngưỡng hữu hạn; nếu vượt ngưỡng, log/metric để phát hiện topology không ổn định. |
-| **Topology refresh** | Cập nhật slot map và địa chỉ node. | Kết hợp adaptive + periodic phù hợp; giám sát số lần redirect và refresh. |
-| **DNS cache TTL** | Quy định thời gian JVM/OS giữ IP đã resolve. | Nếu endpoint đổi IP, bảo đảm TTL hữu hạn và driver thực sự resolve lại khi reconnect; xác minh với cơ chế DNS/service discovery của môi trường. |
-| **Pool/connection lifecycle** | Hạn chế dùng kết nối cũ hoặc tạo quá nhiều kết nối. | Đánh giá pooling theo loại thao tác; sau lỗi, tránh tái sử dụng kết nối đã mất hiệu lực. |
+| **Connect timeout** | Bounds TCP/TLS setup to an endpoint. | Prevent dead nodes from blocking requests indefinitely; account for cross-AZ latency and TLS. |
+| **Command timeout** | Bounds wait time for command/response. | Separate fast operations from blocking commands like `XREAD BLOCK`; align with request deadlines. |
+| **Retry budget** | Maximum retry attempts/duration. | Use exponential backoff with jitter, cap total time, and prevent retry storms when many instances reconnect. |
+| **Max redirects** | Maximum `MOVED`/`ASK` hops followed. | Set a finite cap; exceeding it should log/emit metrics to flag unstable topology. |
+| **Topology refresh** | Updates slot map and node addresses. | Combine adaptive + periodic refresh sensibly; monitor redirect and refresh counts. |
+| **DNS cache TTL** | Controls how long JVM/OS caches resolved IPs. | When endpoints change IPs, enforce finite TTL and confirm the driver re-resolves on reconnect; verify against environment DNS/service discovery. |
+| **Pool/connection lifecycle** | Limits stale connections or excessive connections. | Evaluate pooling by operation type; after errors, avoid reusing invalidated connections. |
 
-Giá trị `connect-timeout: 1s` và `timeout: 2s` trong ví dụ YAML chỉ mang tính minh họa. Với ứng dụng có SLO ngắn, thời hạn của mọi lần retry phải nằm trong deadline của yêu cầu. Đối với cache, nên có cách hạ cấp hợp lý (ví dụ đọc nguồn dữ liệu chính nếu được phép) khi Redis chưa phục hồi; không tạo thêm tải không kiểm soát lên database phía sau.
+`connect-timeout: 1s` and `timeout: 2s` in the YAML examples are illustrative only. For services with tight SLOs, all retry budgets must fit inside the request deadline. For caches, design graceful fallback (e.g., reading the origin database if permitted) while Redis recovers without sending uncontrolled load spikes downstream.
 
-## 5. Các thay đổi topology ảnh hưởng đến chức năng ứng dụng
+## 5. How Topology Changes Affect Application Functionality
 
-### 5.1. Primary mới và tính nhất quán dữ liệu
+### 5.1. New Primary and Data Consistency
 
-Redis replication thường **bất đồng bộ**. Một primary có thể trả về thành công trước khi replica nhận đủ lệnh ghi; khi replica được promote, một phần thay đổi mới nhất có thể bị mất. Client tự reconnect đúng node **không loại bỏ** rủi ro này.
+Redis replication is normally **asynchronous**. A primary can return success before replicas receive the write; when a replica promotes, recent changes can be lost. Having clients reconnect to the right node **does not eliminate** this risk.
 
-Xem lại yêu cầu của từng nhóm dữ liệu:
+Review requirements per data group:
 
-- **Cache String/Hash/Set**: chấp nhận miss, làm mới cache, xử lý lỗi khi invalidate; tránh diễn giải cache miss thành “dữ liệu nghiệp vụ không tồn tại”.
-- **Sorted Set bảng xếp hạng**: có thể cần dựng lại điểm/định dạng từ nguồn authoritative nếu dữ liệu bị lùi.
-- **TTL và session**: key có thể hết hạn hoặc mất sau failover; ứng dụng cần xử lý session không tìm thấy và không phụ thuộc vào một thời hạn chính xác tuyệt đối ở thời điểm chuyển primary.
-- **Redis Streams**: sự kiện ghi gần thời điểm failover có thể không có trên primary mới; consumer có thể xử lý lặp khi kết nối hoặc ack gián đoạn. Với sự kiện quan trọng, dùng nguồn sự kiện bền vững hoặc thiết kế outbox/idempotency phù hợp.
+- **String/Hash/Set cache:** tolerate misses, refresh cache, handle invalidation failures; never interpret a cache miss as "business entity does not exist."
+- **Sorted Set leaderboards:** may need rebuilding scores/rankings from an authoritative source if data rolls back.
+- **TTLs and sessions:** keys may expire or vanish after failover; apps must handle missing sessions and not depend on exact expiration timing across primary switches.
+- **Redis Streams:** events written right before failover may be absent on the new primary; consumers may reprocess items across disconnects or interrupted ACKs. For critical events, back them with durable storage or outbox/idempotency designs.
 
-Lệnh `WAIT` hoặc cơ chế đồng bộ bổ sung có thể giảm xác suất mất dữ liệu trong một số điều kiện, nhưng không biến Redis replication thành giao dịch đồng thuận bảo đảm mọi ghi vẫn còn sau mọi loại failover. Hãy xác định mức mất dữ liệu có thể chấp nhận và thử tình huống thực tế.
+`WAIT` or extra sync mechanisms can lower data-loss probability under certain conditions, yet do not turn Redis replication into a consensus transaction preserving every write across all failovers. Define acceptable loss and test real scenarios.
 
-### 5.2. Replica reads và dữ liệu cũ
+### 5.2. Replica Reads and Stale Data
 
-Nếu ứng dụng dùng `ReadFrom.REPLICA_PREFERRED` hoặc chế độ đọc replica của driver, dữ liệu đọc có thể chậm hơn primary. Trong lúc chuyển vai trò, tuyến đọc có thể thay đổi. Các luồng cần **read-after-write** hoặc so sánh phiên bản nên ưu tiên đọc primary hoặc sử dụng thiết kế nhất quán tương ứng.
+If an application uses `ReadFrom.REPLICA_PREFERRED` or driver replica-read modes, read data can lag behind the primary. During role switches, read routing can shift. Flows needing **read-after-write** or version comparisons should read from the primary or use matching consistency designs.
 
-Không coi `READONLY` là một “lỗi mạng chung”. Khi một write bị gửi đến node giờ là replica, có thể nhận lỗi kiểu `READONLY You can't write against a read only replica`. Đó là tín hiệu cần xác định lại primary hoặc kiểm tra cấu hình định tuyến. Trong Redis Cluster còn có lệnh `READONLY` dành cho client được phép đọc replica; lệnh này khác với thông báo lỗi khi ghi nhầm replica.
+Do not dismiss `READONLY` as a "generic network error." Sending a write to a node now acting as a replica triggers errors like `READONLY You can't write against a read only replica`. That signals you must rediscover the primary or fix routing config. Note that Redis Cluster also has a `READONLY` command for clients authorized to read from replicas; that command differs from the error returned when writing to a replica by mistake.
 
-### 5.3. Pub/Sub, blocking commands và kết nối dài
+### 5.3. Pub/Sub, Blocking Commands, and Long-Lived Connections
 
-Một kết nối Pub/Sub hoặc lệnh blocking như `XREAD BLOCK` có thể bị cắt khi failover. Reconnect thành công không tự khôi phục những thông điệp Pub/Sub đã phát trong thời gian mất kết nối. Ứng dụng phải quản lý việc đăng ký lại, health của consumer, timeout, consumer group, pending entries và cơ chế phát lại phù hợp.
+A Pub/Sub connection or blocking command like `XREAD BLOCK` can drop on failover. Successful reconnection does not recover Pub/Sub messages published while disconnected. Applications must handle re-subscribing, consumer health, timeouts, consumer groups, pending entries, and replay workflows.
 
-Với connection pool, có thể gặp tình trạng socket còn được ứng dụng giữ nhưng node đã đổi vai trò hoặc mất kết nối. Driver cần xác thực/reconnect theo cơ chế hỗ trợ; tránh giữ riêng `Socket` hoặc một địa chỉ primary đã resolve trong cache ứng dụng rồi bỏ qua discovery của driver.
+With connection pools, sockets held by the app may point to a node that switched roles or disconnected. Drivers must validate/reconnect per supported mechanisms; never cache raw `Socket` objects or resolved primary IPs in app code, bypassing driver discovery.
 
-## 6. DNS, bảo mật và vận hành trong môi trường triển khai
+## 6. DNS, Security, and Operations in Deployment Environments
 
-- **DNS/Kubernetes:** địa chỉ pod thay đổi thường xuyên. Sử dụng DNS ổn định và discovery đúng chế độ; kiểm tra JVM DNS cache, thời gian TTL, việc driver resolve lại và khả năng node Cluster công bố địa chỉ truy cập được. Đừng thay thế topology Cluster bằng một Service cân bằng tải ngẫu nhiên giữa các shard.
-- **TLS và ACL:** khi node mới được thêm hoặc replica được promote, ứng dụng phải xác thực được với node mới. Đồng bộ chính sách ACL/chứng thư theo quy trình triển khai; kiểm tra CA trust, tên máy/SNI và quyền lệnh cần thiết. Retry kết nối không thể sửa lỗi `WRONGPASS`/`NOAUTH`.
-- **Readiness:** trạng thái process “đang chạy” chưa chắc chứng minh mọi shard đều truy cập được. Đặt readiness theo năng lực phục vụ giao dịch thiết yếu, dùng probe có giới hạn thời gian; cân nhắc không biến một lỗi Redis ngắn thành vòng khởi động lại toàn bộ dịch vụ.
-- **Rolling deployment:** ứng dụng mới phải nhận đúng cấu hình mode, seed và secret trước khi nhận lưu lượng. Với Cluster, các kết nối đến shard mới đôi khi được mở lazily; có thể warm-up có kiểm soát ở startup để tránh độ trễ ở request đầu tiên.
-- **Giám sát:** thu thập reconnect, error/timeout, `MOVED`/`ASK`, thời gian cập nhật topology, tỷ lệ lỗi theo node/shard, độ trễ p95/p99, số lệnh retry, kích thước hàng đợi, replica lag và thời gian dịch vụ phục hồi sau failover.
+- **DNS/Kubernetes:** pod IPs change frequently. Use stable DNS and proper discovery modes; check JVM DNS cache TTLs, verify drivers re-resolve on reconnect, and ensure Cluster nodes advertise reachable addresses. Never replace Cluster topology with a Service randomly load-balancing across shards.
+- **TLS and ACL:** when new nodes join or replicas promote, apps must authenticate against them. Sync ACL/certificate policies across deployments; verify CA trust, hostname/SNI, and required command permissions. Connection retries cannot fix `WRONGPASS`/`NOAUTH`.
+- **Readiness:** a "running" process does not prove every shard is reachable. Base readiness on serving essential operations with bounded probes; avoid turning a brief Redis blip into full service restart loops.
+- **Rolling deployments:** new app instances must receive accurate mode, seed, and secret configs before taking traffic. In Cluster, connections to shards are sometimes opened lazily; controlled startup warm-up can prevent latency spikes on first requests.
+- **Monitoring:** collect reconnects, errors/timeouts, `MOVED`/`ASK`, topology refresh duration, per-node/shard error rates, p95/p99 latency, retries, queue sizes, replica lag, and app recovery time after failover.
 
-Các lỗi nên được phân loại để xử lý đúng:
+Classify errors for fast triage:
 
-| Tín hiệu | Nghi ngờ chính | Hướng kiểm tra |
+| Signal | Primary suspect | What to check |
 |---|---|---|
-| `MOVED` lặp lại quá nhiều | Slot map lỗi thời, refresh thất bại hoặc topology liên tục đổi | Driver cluster mode, seed, reachability của node công bố, refresh events. |
-| `ASK` tăng khi reshard | Các slot đang migrate | Tiến độ migrate, client hỗ trợ `ASKING` và giới hạn redirect. |
-| `READONLY` khi ghi sau failover | Ghi đến node đã bị demote | Sentinel discovery/connection cache, địa chỉ primary hiện tại. |
-| `Connection refused`/timeout đến node mới | Sai hostname/IP công bố, ACL mạng, DNS, firewall hoặc node chưa sẵn sàng | Kiểm tra từ mạng ứng dụng đến từng endpoint. |
-| `NOAUTH`/`WRONGPASS`, TLS handshake failure | Credentials/certificates không khớp node mới | Quản lý secret, ACL, truststore, SNI và thời hạn chứng chỉ. |
-| `CROSSSLOT` sau chuyển từ standalone sang Cluster | Thiết kế đa key trải nhiều slot | Đặt hash tag phù hợp hoặc thay đổi luồng thao tác. |
-| `NOSCRIPT` sau promote | Script chưa có trong cache của node mới | Cho phép script manager nạp lại và chạy theo quy tắc an toàn. |
+| Excessive repeated `MOVED` | Stale slot map, failed refreshes, or flapping topology | Driver cluster mode, seeds, reachability of announced nodes, refresh events. |
+| Rising `ASK` during reshard | Slots actively migrating | Migration progress, client `ASKING` support, and redirect limit. |
+| `READONLY` on writes after failover | Writes hitting demoted node | Sentinel discovery/connection cache, current primary address. |
+| `Connection refused`/timeouts to new node | Wrong announced hostname/IP, network ACL, DNS, firewall, or node unready | Test reachability from app network to each advertised endpoint. |
+| `NOAUTH`/`WRONGPASS`, TLS handshake failure | Credentials/certificates mismatch new node | Secret management, ACL, truststore, SNI, and cert expiration. |
+| `CROSSSLOT` after standalone-to-Cluster move | Multi-key operations spanning multiple slots | Add hash tags or redesign access flow. |
+| `NOSCRIPT` after promotion | Script not cached on new node | Ensure script manager reloads and runs safely. |
 
-## 7. Diễn tập khi primary hoặc topology thay đổi
+## 7. Drilling Primary or Topology Changes
 
-Một thiết lập có failover tự động chỉ đáng tin khi **kiểm thử từ góc nhìn ứng dụng**, vì Redis phục hồi vai trò primary không đồng nghĩa request Java đã thành công. Dùng staging có topology, dữ liệu và chính sách kết nối gần sản xuất; không chạy lệnh dừng node hoặc reshard trên production nếu chưa có quy trình thay đổi được duyệt.
+An auto-failover setup is only trustworthy when **tested from the application's perspective**, because Redis promoting a primary does not guarantee Java requests succeed. Use staging with production-like topology, data, and connection policies; never stop nodes or reshard production without an approved change process.
 
-| Kịch bản thử nghiệm | Thao tác có kiểm soát | Bằng chứng mong đợi |
+| Test scenario | Controlled action | Expected evidence |
 |---|---|---|
-| Sentinel primary failover | Promote replica bằng quy trình Sentinel đã chuẩn bị trong staging | App phát hiện mất kết nối, discovery lại primary, ghi/đọc tiếp tục; không phải sửa IP thủ công. |
-| Redis Cluster primary failover | Chuyển primary của một shard trong staging | Cluster-aware client làm mới slot map, thao tác trên shard đó phục hồi trong thời gian đo được. |
-| Cluster resharding | Di chuyển nhóm slot giữa hai primary | `ASK`/`MOVED` được xử lý; không có vòng redirect vô hạn hoặc `CROSSSLOT` ngoài dự kiến. |
-| Node thay IP/DNS | Thay endpoint theo mô hình triển khai | Kết nối mới resolve đúng, các node công bố địa chỉ truy cập được. |
-| Redis trả lời chậm/mất mạng | Mô phỏng timeout/packet loss có giới hạn | Retry có trần, request timeout theo deadline; không có retry storm hay pool cạn kiệt. |
-| Mất kết nối sau khi gửi ghi | Ngắt kết nối đúng cửa sổ phản hồi của `INCR`, `XADD` hoặc thao tác nghiệp vụ | Không nhân đôi tác dụng phụ nhờ cơ chế idempotency/đối chiếu được thiết kế. |
+| Sentinel primary failover | Promote replica via prepared Sentinel workflow in staging | App detects disconnect, rediscovers primary, resumes read/write; no manual IP edits. |
+| Redis Cluster primary failover | Switch primary of one shard in staging | Cluster-aware client refreshes slot map; shard operations recover within measured time. |
+| Cluster resharding | Move slot range between two primaries | `ASK`/`MOVED` handled cleanly; no infinite redirect loops or unexpected `CROSSSLOT`. |
+| Node IP/DNS change | Change endpoint per deployment model | New connections resolve cleanly; nodes advertise reachable addresses. |
+| Slow Redis / packet loss | Simulate bounded timeouts/packet loss | Bounded retries, deadline-respecting timeouts; no retry storms or pool exhaustion. |
+| Disconnect right after write | Drop connection inside reply window of `INCR`, `XADD`, or business op | No duplicated side effects thanks to designed idempotency/reconciliation. |
 
-Quy trình kiểm thử:
+Testing workflow:
 
-1. Ghi baseline: topology, mốc primary, thời gian trả lời, tỷ lệ lỗi, backlog Stream, trạng thái replica lag và dữ liệu mẫu.
-2. Phát luồng tải có đọc và ghi với **request ID**; ghi nhận lệnh đã gửi, kết quả ứng dụng đã nhận và trạng thái cuối trong Redis.
-3. Kích hoạt một thay đổi duy nhất ở staging; quan sát driver log/metrics trong suốt quá trình.
-4. Đo **thời gian ngừng phục vụ ở tầng ứng dụng**, số request lỗi, số redirect, thời gian cập nhật topology và độ trễ trước/sau.
-5. Đối chiếu dữ liệu: sự kiện trùng, lệnh tăng đếm, bản ghi bị mất, TTL, consumer pending và tính toàn vẹn nghiệp vụ.
-6. Kiểm tra ứng dụng phục hồi sau khi đưa node/đường mạng trở lại, không giữ kết nối cũ hỏng hoặc lặp retry không giới hạn.
+1. Record baseline: topology, primary state, latency, error rate, Stream backlog, replica lag, and sample data.
+2. Drive read/write traffic tagged with **request IDs**; log sent commands, app-observed outcomes, and final Redis state.
+3. Trigger a single controlled change in staging; watch driver logs/metrics throughout.
+4. Measure **application-level downtime**, failed request count, redirect count, topology refresh time, and before/after latency.
+5. Reconcile data: duplicate events, double increments, lost records, TTLs, pending consumers, and business integrity.
+6. Verify app recovery after restoring the node/network without clinging to broken connections or infinite retries.
 
-### Ví dụ diễn giải một lần thử
+### Example Walkthrough of a Test Run
 
-Một dịch vụ Java lưu session bằng String có TTL 30 phút, Hash giỏ hàng và Stream `orders`. Redis Cluster có ba primary. Khi một primary bị thay thế trong staging:
+A Java service stores sessions in Strings with 30-minute TTL, shopping carts in Hashes, and an `orders` Stream. Redis Cluster has three primaries. When one primary is replaced in staging:
 
-- Trước thay đổi, client đọc được dữ liệu trên cả ba shard; các lệnh `SET`/`HSET`/`XADD` chạy với thời gian phản hồi ổn định.
-- Trong chuyển đổi, một số request timeout hoặc nhận redirect. Driver nhận sơ đồ mới, kết nối đến primary mới và tiếp tục xử lý.
-- Những request ghi có trạng thái **không rõ đã thực thi hay chưa** phải được đối chiếu bằng request ID/idempotency; `XADD` không được phát lại mù.
-- Sau thay đổi, kiểm tra dữ liệu giỏ hàng, session theo TTL và consumer Stream; số lệnh lỗi và thời gian phục hồi phải đáp ứng SLO đã thống nhất.
+- Before the change, the client reads data across all three shards; `SET`/`HSET`/`XADD` maintain steady latency.
+- During switchover, some requests time out or receive redirects. The driver fetches the new map, connects to the new primary, and resumes processing.
+- Writes with **unknown execution outcome** must be reconciled by request ID/idempotency; `XADD` must not be blindly replayed.
+- Afterward, verify cart data, session TTLs, and Stream consumers; error counts and recovery time must satisfy agreed SLOs.
 
-Một phép kiểm tra sức khỏe chỉ chạy `PING` đến một seed node sẽ bỏ sót lỗi ở các shard khác. Bài kiểm thử cần tạo truy cập có chủ đích đến những nhóm key thuộc nhiều slot, đồng thời xác minh kết quả ở tầng nghiệp vụ.
+A health check running only `PING` against one seed node misses failures on other shards. Tests must intentionally exercise keys across multiple slots and verify business-level results.
 
-## 8. Checklist trước khi đưa cấu hình vào sản xuất
+## 8. Pre-Production Checklist
 
-1. Xác định chính xác chế độ Redis: standalone, Sentinel, Cluster hay managed/proxy. Ứng dụng dùng driver tương ứng.
-2. Sentinel có nhiều endpoint và master name chính xác; Cluster có seed node đa dạng, slot map và refresh phù hợp.
-3. Địa chỉ node được khám phá và trả về qua redirect truy cập được từ mạng ứng dụng; TLS/ACL/DNS hoạt động sau thay primary.
-4. Connect timeout, command timeout, retry budget và max redirects hữu hạn; không bật retry mù cho lệnh có tác dụng phụ.
-5. Multi-key/Lua/transaction thiết kế đúng hash slot; ứng dụng không giả định replication là đồng bộ tuyệt đối.
-6. Monitoring thể hiện số lần reconnect, redirect, lỗi theo shard và thời gian phục hồi; có cảnh báo khi vượt SLO.
-7. Đã diễn tập failover/reshard và ghi lại tác động đến dữ liệu String, Hash, Set, Sorted Set, Streams và TTL theo nhu cầu thực tế.
+1. Confirm exact Redis mode: standalone, Sentinel, Cluster, or managed/proxy. App uses the matching driver mode.
+2. Sentinel has multiple endpoints and exact master name; Cluster has diverse seed nodes, slot map, and proper refresh settings.
+3. Discovered and redirect-returned node addresses are reachable from the app network; TLS/ACL/DNS work after primary changes.
+4. Connect timeout, command timeout, retry budget, and max redirects are bounded; blind retries disabled for side-effecting commands.
+5. Multi-key/Lua/transactions obey hash-slot rules; app never assumes synchronous replication.
+6. Monitoring tracks reconnects, redirects, per-shard errors, and recovery duration; alerts fire on SLO breaches.
+7. Failover/reshard drills completed, documenting impact on String, Hash, Set, Sorted Set, Streams, and TTL data per real requirements.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis — Sentinel client specification](https://redis.io/docs/latest/develop/reference/sentinel-clients/): khám phá primary, kiểm tra role và tái kết nối.
-- [Redis — High availability with Sentinel](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/): bầu chọn primary và trạng thái failover.
-- [Redis — Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/): hash slots, `MOVED`, `ASK` và chuyển slot.
-- [Redis — Lettuce production usage](https://redis.io/docs/latest/develop/clients/lettuce/produsage/): timeout, topology refresh, DNS và warm-up.
-- [Spring Data Redis — Connection modes](https://docs.spring.io/spring-data/redis/reference/redis/connection-modes.html): cấu hình Redis standalone, Sentinel và Cluster.
+- [Redis — Sentinel client specification](https://redis.io/docs/latest/develop/reference/sentinel-clients/): primary discovery, role checks, and reconnection.
+- [Redis — High availability with Sentinel](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/): primary election and failover states.
+- [Redis — Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/): hash slots, `MOVED`, `ASK`, and slot migration.
+- [Redis — Lettuce production usage](https://redis.io/docs/latest/develop/clients/lettuce/produsage/): timeouts, topology refresh, DNS, and warm-up.
+- [Spring Data Redis — Connection modes](https://docs.spring.io/spring-data/redis/reference/redis/connection-modes.html): configuring standalone, Sentinel, and Cluster Redis.

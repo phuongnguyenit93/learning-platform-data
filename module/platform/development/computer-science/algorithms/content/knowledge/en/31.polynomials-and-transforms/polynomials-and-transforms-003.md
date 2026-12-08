@@ -1,43 +1,43 @@
-# Nhân số lớn bằng chia để trị Karatsuba
+# Large Integer Multiplication via Karatsuba Divide and Conquer
 
-**Karatsuba** là thuật toán **nhân hai số nguyên lớn bằng chia để trị** (*divide and conquer*) nhằm giảm số phép nhân của các nửa số từ **bốn xuống ba**. Trong phép nhân thông thường giữa hai số có n chữ số, ta kết hợp từng chữ số của số này với từng chữ số của số kia, dẫn tới khoảng **O(n²)** phép toán trên chữ số. Karatsuba biểu diễn mỗi số thành **phần cao và phần thấp**, sử dụng một đẳng thức đại số để tính kết quả chỉ từ **ba phép nhân kích thước xấp xỉ một nửa**, rồi cộng, trừ và dịch vị trí để ghép lại. Nhờ vậy, thời gian tiệm cận là **O(n^{log₂3}) ≈ O(n^{1,585})**, tốt hơn bậc hai khi n đủ lớn.
+**Karatsuba** is a **divide-and-conquer** algorithm for **multiplying two large integers** that reduces the number of half-sized sub-multiplications from **four to three**. In standard schoolbook multiplication of two n-digit numbers, every digit of one number is paired with every digit of the other, yielding roughly **O(n²)** digit operations. Karatsuba splits each number into a **high part and a low part**, applies an algebraic identity to compute the result using only **three multiplications of roughly half size**, and combines them with additions, subtractions, and positional shifts. As a result, its asymptotic running time is **O(n^{log₂3}) ≈ O(n^{1.585})**, beating quadratic scaling for sufficiently large n.
 
-Bài nằm trong nhóm **Đa thức và biến đổi** của Computer Science Algorithms, với chủ đề trực tiếp **Nhân số lớn bằng chia để trị Karatsuba**. Mục tiêu không chỉ là ghi nhớ công thức. Ta sẽ bắt đầu từ cách nhân theo cột, mô hình số lớn dưới dạng dãy chữ số và sự liên hệ với **nhân đa thức/chập (convolution)**, dẫn ra ba tích của Karatsuba, truy vết ví dụ **1234 × 5678**, chứng minh tính đúng và độ phức tạp, phân biệt tách theo hệ thập phân với tách theo **bit**, xử lý số âm/0/số có độ dài lệch nhau, và tự cài một chương trình **Java 17+ chạy được**. Mã dùng BigInteger **để cộng, trừ, dịch bit và biểu diễn số lớn**, còn các phép nhân lớn được thực hiện bằng **đệ quy Karatsuba**, không gọi `BigInteger.multiply` trong chính thuật toán. `BigInteger.multiply` chỉ xuất hiện như **oracle độc lập trong kiểm thử**, bên cạnh một hàm nhân từng chữ số dùng để kiểm chéo.
+This lesson belongs to **Polynomials and Transforms** in Computer Science Algorithms, focusing directly on **Large Integer Multiplication via Karatsuba Divide and Conquer**. The goal goes beyond memorizing the formula. We start from column multiplication, model big integers as digit arrays and connect them to **polynomial multiplication / convolution**, derive Karatsuba's three products, trace **1234 × 5678**, prove correctness and complexity, contrast decimal splitting with **bit** splitting, handle negative numbers, zero, and unbalanced lengths, and implement a **runnable Java 17+ program**. The code uses `BigInteger` **for addition, subtraction, bit shifting, and large-integer representation**, while large multiplications are carried out via **Karatsuba recursion** without calling `BigInteger.multiply` inside the algorithm itself. `BigInteger.multiply` appears only as an **independent test oracle**, alongside a digit-by-digit schoolbook multiplier for cross-verification.
 
-**Kết quả cần nắm:** biết giải thích vì sao `z₁=(a+b)(c+d)−z₂−z₀` là hạng giữa, áp dụng `T(n)=3T(n/2)+O(n)`, xử lý đúng cơ số và vị trí dịch, biết điều kiện mà phép nhân `long` ở ngưỡng cơ sở không tràn, có chiến lược kiểm thử so với nhân từng chữ số và nhân BigInteger chuẩn, và đánh giá liệu Karatsuba có thực sự đáng dùng ở kích thước đầu vào cụ thể hay không.
+**Key takeaways:** explain why `z₁=(a+b)(c+d)−z₂−z₀` gives the middle term, apply `T(n)=3T(n/2)+O(n)`, handle base and shift positions accurately, know when `long` multiplication in the base case cannot overflow, design test strategies against digit-wise schoolbook and standard `BigInteger` multiplication, and evaluate whether Karatsuba actually pays off at a given input size.
 
-## 1. Vấn đề: tại sao phép nhân số rất lớn cần thuật toán riêng?
+## 1. The Problem: Why Does Multiplying Very Large Numbers Need a Dedicated Algorithm?
 
-Máy tính có kiểu nguyên cố định, ví dụ `int` và `long` trong Java. Một `long` có dấu có giá trị tối đa:
+Computers provide fixed-width integer types such as `int` and `long` in Java. A signed `long` has a maximum value of:
 
-**9.223.372.036.854.775.807**.
+**9,223,372,036,854,775,807**.
 
-Nếu nhân hai số có vài trăm, vài nghìn hoặc hàng triệu chữ số, ta **không thể** giữ toàn bộ số hay tích trong một `long`. Cần biểu diễn số lớn bằng một dãy **chữ số theo cơ số B** hoặc một đối tượng số nguyên đa độ chính xác như `BigInteger`.
+When multiplying two numbers with hundreds, thousands, or millions of digits, we **cannot** store the operands or their product in a single `long`. Instead, a large integer must be represented as an array of **digits in base B** or an arbitrary-precision integer object such as `BigInteger`.
 
-Một số nguyên không âm có các chữ số `d₀,d₁,...,d_{n−1}` theo **thứ tự từ thấp lên cao**:
+A non-negative integer with digits `d₀,d₁,...,d_{n−1}` in **least-significant-first order** is written:
 
-**`X=d₀+d₁B+d₂B²+...+d_{n−1}B^{n−1}`**, với `0≤dᵢ<B`.
+**`X=d₀+d₁B+d₂B²+...+d_{n−1}B^{n−1}`**, with `0≤dᵢ<B`.
 
-Nếu chọn B=10, dᵢ là chữ số thập phân. Nếu chọn B=10⁴, một phần tử mảng mang bốn chữ số thập phân. Nếu chọn B=2³⁰, một phần tử mang 30 bit; dữ liệu thực tế có thể lưu trong `int` hoặc `long` tùy toán tử.
+Choosing B=10 gives decimal digits `dᵢ`. Choosing B=10⁴ packs four decimal digits per array element. Choosing B=2³⁰ stores 30 bits per element; in practice these fit in `int` or `long` depending on intermediate arithmetic.
 
-Để tính X·Y, hệ số của `B^k` trước khi xử lý nhớ (*carry*) là tổng:
+In `X·Y`, the coefficient of `B^k` before carry propagation is the sum:
 
 **`c_k=Σ_{i+j=k}d_i e_j`**.
 
-Đây chính là **phép chập** hai dãy chữ số, đồng thời là **phép nhân hai đa thức tại B**. Vì vậy Karatsuba có liên hệ tự nhiên với nhóm **Đa thức và biến đổi**, mặc dù mục tiêu thực tế của bài là tính tích hai số nguyên lớn.
+This is precisely the **convolution** of two digit sequences, as well as **multiplying two polynomials evaluated at B**. Thus Karatsuba connects naturally to **Polynomials and Transforms**, even though our immediate goal is computing exact products of large integers.
 
-### Hai yêu cầu khác nhau
+### Two Distinct Requirements
 
-- **Tính đúng:** tích phải chính xác tới mọi chữ số, không được dùng `double` rồi làm tròn khi độ dài lớn.
-- **Tính hiệu quả:** khi số có hàng nghìn chữ số, tránh thực hiện tất cả cặp tích chữ số nếu có phép biến đổi đại số giúp giảm công việc.
+- **Correctness:** the product must be exact down to every digit; you cannot use `double` and round when numbers grow large.
+- **Efficiency:** when numbers have thousands of digits, avoid multiplying every pair of digits if an algebraic transformation can reduce the work.
 
-Karatsuba giải yêu cầu thứ hai **mà không đánh đổi tính chính xác**: nó dùng phép cộng, trừ và các phép nhân con chính xác, nên cho tích nguyên chính xác tuyệt đối.
+Karatsuba addresses the second requirement **without sacrificing accuracy**: it relies solely on exact additions, subtractions, and smaller multiplications, yielding an exact integer product.
 
-## 2. Nhân theo cột (schoolbook multiplication) có gì chậm?
+## 2. Why Is Schoolbook Multiplication Slow?
 
-Xét số X có n chữ số và Y có m chữ số theo cùng cơ số B. Cách nhân theo cột thử **mỗi chữ số của X với mỗi chữ số của Y**, tổng n·m tích đơn chữ số. Sau đó cộng các tích vào cột tương ứng và xử lý carry.
+Consider X with n digits and Y with m digits in the same base B. Column (schoolbook) multiplication pairs **every digit of X with every digit of Y**, producing `n·m` single-digit products, then sums them into their corresponding columns and propagates carries.
 
-Ví dụ:
+Example:
 
 ~~~text
       1234
@@ -51,80 +51,80 @@ Ví dụ:
    7006652
 ~~~
 
-Với hai số cùng độ dài n chữ số, thời gian **O(n²)**. Với độ dài khác nhau n và m, thời gian **O(nm)**. Bộ nhớ phụ cho các cột kết quả thường O(n+m), nếu có thể thực hiện carry tại chỗ.
+For two n-digit numbers, time complexity is **O(n²)**. For unequal lengths n and m, time complexity is **O(nm)**. Auxiliary space for result columns is typically O(n+m) when carries are handled in place.
 
-Nhân theo cột rất đáng dùng khi mỗi số ngắn:
+Schoolbook multiplication remains valuable for short numbers:
 
-- Thuật toán dễ triển khai, dễ test.
-- Số thao tác nhỏ, vùng dữ liệu liên tiếp nên thường tận dụng cache tốt.
-- Không có chi phí tạo hàng loạt đối tượng đệ quy.
-- Là **base case** cho Karatsuba và nhiều thuật toán nhân nhanh hơn.
+- Simple to implement and test.
+- Low operation count and contiguous memory access give good cache locality.
+- Zero recursion or object-allocation overhead.
+- Serves as the **base case** for Karatsuba and even faster algorithms.
 
-**Karatsuba không loại bỏ schoolbook**. Nó chia bài lớn cho đến khi các bài con đủ nhỏ, rồi dùng phép nhân trực tiếp ở lá đệ quy. Đó là một **hybrid algorithm**: cấp cao chọn chia để trị; cấp thấp chọn nhân thường.
+**Karatsuba does not eliminate schoolbook multiplication.** It splits large inputs until subproblems become small enough, then hands them off to direct multiplication at the recursion leaves. It is a **hybrid algorithm**: divide-and-conquer at the top, direct multiplication at the bottom.
 
-## 3. Tách hai số thành phần cao và phần thấp
+## 3. Splitting Two Numbers into High and Low Parts
 
-Chọn một cơ số B và một số lượng chữ số m (hoặc số bit k). Đặt **`M=B^m`**. Mỗi số không âm X,Y được tách thành:
+Choose a base B and a split count m of digits (or k bits). Set **`M=B^m`**. Any non-negative integers X and Y can be split as:
 
-**`X=aM+b`**, với `0≤b<M`,  
-**`Y=cM+d`**, với `0≤d<M`.
+**`X=aM+b`**, with `0≤b<M`,  
+**`Y=cM+d`**, with `0≤d<M`.
 
-Ở đây:
+Here:
 
-- `a`: phần cao của X.
-- `b`: phần thấp của X.
-- `c`: phần cao của Y.
-- `d`: phần thấp của Y.
-- `M`: giá trị vị trí mà phần cao bắt đầu, ví dụ 100 nếu tách hai chữ số cuối theo thập phân.
+- `a`: high part of X.
+- `b`: low part of X.
+- `c`: high part of Y.
+- `d`: low part of Y.
+- `M`: positional weight where the high part begins, e.g., 100 when splitting off the last two decimal digits.
 
-Theo phép phân phối:
+By distributivity:
 
 **`XY=(aM+b)(cM+d)=acM²+(ad+bc)M+bd`**.
 
-Đặt các tích:
+Define the components:
 
-- **`z₂=ac`**, tích hai phần cao.
-- **`z₀=bd`**, tích hai phần thấp.
-- **`z₁=ad+bc`**, hạng giữa.
+- **`z₂=ac`**, product of the two high parts.
+- **`z₀=bd`**, product of the two low parts.
+- **`z₁=ad+bc`**, the middle cross term.
 
-Một cách trực tiếp phải tính **bốn tích**: ac, ad, bc, bd. Nếu mỗi tích có khoảng n/2 chữ số, ta nhận truy hồi:
+A naive split computes **four products**: `ac`, `ad`, `bc`, `bd`. If each subproblem has roughly `n/2` digits, we get the recurrence:
 
 **`T(n)=4T(n/2)+O(n)=O(n²)`**.
 
-Vậy chỉ chia đôi số mà vẫn giữ bốn tích **không làm giảm số mũ tiệm cận** so với schoolbook. Ý tưởng đặc biệt của Karatsuba là **tính hạng giữa bằng một tích kết hợp**, không nhân ad và bc riêng.
+Merely halving the numbers while keeping four recursive multiplications **does not improve the asymptotic exponent** over schoolbook multiplication. Karatsuba's breakthrough is **computing the middle term via a single combined product**, rather than multiplying `ad` and `bc` separately.
 
-## 4. Công thức Karatsuba: ba phép nhân thay cho bốn
+## 4. Karatsuba's Identity: Three Multiplications Instead of Four
 
-Ta đã cần hai phép nhân con:
+We already need two sub-multiplications:
 
 **`z₂=ac`**,  
 **`z₀=bd`**.
 
-Hãy tính thêm **duy nhất một tích**:
+Compute **just one additional product**:
 
 **`z_S=(a+b)(c+d)`**.
 
-Khai triển:
+Expanding it:
 
 **`z_S=ac+ad+bc+bd=z₂+(ad+bc)+z₀`**.
 
-Chuyển vế:
+Rearranging:
 
 **`z₁=ad+bc=z_S−z₂−z₀`**.
 
-Do đó:
+Therefore:
 
 **`XY=z₂M²+z₁M+z₀`**.
 
-Ta chỉ cần **ba phép nhân lớn**:
+We need only **three large multiplications**:
 
 1. `z₀=Karatsuba(b,d)`.
 2. `z₂=Karatsuba(a,c)`.
 3. `z_S=Karatsuba(a+b,c+d)`.
 
-Các phép toán còn lại là cộng/trừ và dịch vị trí, có chi phí tuyến tính theo số chữ số của toán hạng ở mỗi nút.
+All remaining work consists of additions, subtractions, and positional shifts, costing linear time in the operand digit count at each recursion node.
 
-### Sơ đồ phân rã
+### Decomposition Diagram
 
 ~~~text
                 X * Y
@@ -143,31 +143,31 @@ Các phép toán còn lại là cộng/trừ và dịch vị trí, có chi phí 
        result = z2*M*M + z1*M + z0
 ~~~
 
-**Ghi nhớ chính xác:** không phải `z₁=(a+b)(c+d)`, mà:
+**Remember accurately:** `z₁` is not `(a+b)(c+d)`, it is:
 
 **`z₁=(a+b)(c+d)−ac−bd`**.
 
-Quên hai phép trừ sẽ khiến hạng giữa chứa **trùng** các phần ac, bd, cho kết quả quá lớn.
+Forgetting the two subtractions leaves **duplicate** copies of `ac` and `bd` in the middle term, making the result too large.
 
-### Tại sao hạng giữa không âm với các phần không âm?
+### Why Is the Middle Term Non-Negative for Non-Negative Parts?
 
-Vì `z₁=ad+bc` và a,b,c,d đều không âm, nên **z₁≥0**. Trong phép trừ `z_S−z₂−z₀`, các số trung gian có thể rất lớn, nhưng kết quả toán học không âm. Nếu code sử dụng số có dấu cố định bị tràn, có thể thấy một z₁ âm giả; đó là lỗi biểu diễn số, **không** phải do Karatsuba có hạng giữa âm.
+Because `z₁=ad+bc` and `a,b,c,d` are all non-negative, **z₁≥0**. In `z_S−z₂−z₀`, intermediate terms can be huge, yet the true mathematical difference is non-negative. If code uses fixed-width signed integers that overflow, a spurious negative `z₁` may appear; that is a numeric-representation bug, **not** an inherent negative middle term in Karatsuba.
 
-Một biến thể Karatsuba khác dùng những hiệu như `(a−b)(d−c)` có thể sinh giá trị âm trung gian hợp lệ. Bản cơ bản ở đây dùng tổng để giữ ba tích không âm cho phần trị tuyệt đối, dễ chứng minh và triển khai hơn.
+Another Karatsuba variant uses differences like `(a−b)(d−c)`, which can legitimately produce negative intermediates. The basic version here uses sums to keep all three magnitude products non-negative, making proofs and implementation simpler.
 
-## 5. Truy vết tay 1234 × 5678
+## 5. Hand Trace of 1234 × 5678
 
-Chọn B=10, m=2 chữ số, nên **M=10²=100**:
+Choose B=10, m=2 digits, so **M=10²=100**:
 
 **`1234=12·100+34`**;  
 **`5678=56·100+78`**.
 
-Vậy:
+Thus:
 
 - `a=12`, `b=34`.
 - `c=56`, `d=78`.
 
-Tính ba tích:
+Compute the three products:
 
 ~~~text
 z0 = b*d             = 34*78    = 2652
@@ -176,7 +176,7 @@ zS = (a+b)*(c+d)     = 46*134   = 6164
 z1 = zS-z2-z0        = 6164-672-2652 = 2840
 ~~~
 
-Ghép theo giá trị vị trí:
+Combine by positional weights:
 
 ~~~text
 result = z2*M*M + z1*M + z0
@@ -185,85 +185,85 @@ result = z2*M*M + z1*M + z0
        = 7006652
 ~~~
 
-**`1234×5678=7.006.652`**.
+**`1234×5678=7,006,652`**.
 
-Lưu ý: **z₀=2652** dài hơn hai chữ số thấp đã tách. Đó là điều bình thường. Không được cắt z₀ còn “52” hoặc tự bỏ carry trước khi cộng. Các phần `z₀,z₁,z₂` là **số nguyên đầy đủ**, có thể dài hơn nửa ban đầu. Công thức dịch rồi cộng **tự xử lý phần nhớ** đúng về mặt số học.
+Notice: **z₀=2652** is longer than the two low digits that were split off. That is completely normal. Do not truncate `z₀` to "52" or discard carries before adding. The terms `z₀,z₁,z₂` are **full integers** that may exceed half the original length. Shifting and adding **automatically handles carries** arithmetically.
 
-### Một phương án kiểm tra bằng phép nhân thường
+### Cross-Check via Standard Multiplication
 
-Có thể tính:
+You can compute:
 
-**`1234×(5000+600+70+8)`**, cộng các tích một chữ số với các hàng đã dịch, ra cùng 7.006.652. Phép kiểm này **độc lập** với cách sử dụng công thức ba tích, rất có ích khi viết unit test cho thuật toán Karatsuba.
+**`1234×(5000+600+70+8)`**, adding the shifted single-digit products to get the same 7,006,652. This check is **independent** of the three-product identity and is ideal for unit testing Karatsuba.
 
-### Bẫy viết nhầm cơ số
+### Base-Mismatch Pitfall
 
-Nếu đã tách m=2 chữ số thập phân, giá trị dịch là **M=100**, không phải 10. Nếu tách **k bit**, giá trị dịch là **M=2^k**, không phải 10^k. Dùng nhầm M làm sai mọi ví dụ ngoài trường hợp đặc biệt.
+If you split off `m=2` decimal digits, the shift factor is **M=100**, not 10. If you split off **k bits**, the shift factor is **M=2^k**, not `10^k`. Using the wrong M breaks every example outside special degenerate cases.
 
-## 6. Vì sao thuật toán nhanh hơn: truy hồi và định lý Master
+## 6. Why It Is Faster: Recurrence and the Master Theorem
 
-Giả sử hai số có độ dài n **chữ số cơ số B** và ta chia khoảng n/2 chữ số thấp và n/2 chữ số cao. Mỗi cấp đệ quy tính ba phép nhân kích thước xấp xỉ n/2:
+Assume both numbers have n **digits in base B** and we split into roughly `n/2` low digits and `n/2` high digits. Each recursive level performs three multiplications of size approximately `n/2`:
 
 **`T(n)=3T(n/2)+O(n)`**.
 
-Phần O(n) gồm tách phần cao/thấp khi dùng biểu diễn thích hợp, cộng/trừ các số có O(n) chữ số, và ghép/dịch giá trị vị trí. Trong một triển khai dùng `BigInteger`, các phép cộng, trừ, bitmask và shift cũng có chi phí phụ thuộc độ dài bit, không phải O(1). Cận vẫn biểu diễn đúng khi mỗi phép ấy tốn O(n) và các tích con được tính đệ quy.
+The O(n) term covers splitting high/low parts under an appropriate representation, adding/subtracting O(n)-digit numbers, and shifting/recombining by positional weights. In a `BigInteger` implementation, addition, subtraction, bitmasking, and shifting also take time proportional to bit length rather than O(1). The bound still holds as long as those operations take O(n) and sub-products are computed recursively.
 
-Theo định lý Master:
+By the Master Theorem:
 
-- a=3 bài con.
-- b=2 là hệ số thu nhỏ kích thước.
-- f(n)=O(n).
-- `n^{log_b a}=n^{log₂3}≈n^{1,5849625}`.
+- `a=3` subproblems.
+- `b=2` size-reduction factor.
+- `f(n)=O(n)`.
+- `n^{log_b a}=n^{log₂3}≈n^{1.5849625}`.
 
-Vì `n^{log₂3}` lớn hơn n theo số mũ, phần đệ quy chi phối:
+Since `n^{log₂3}` dominates n polynomially, the recursion work dominates:
 
-**`T(n)=Θ(n^{log₂3})≈Θ(n^{1,585})`**.
+**`T(n)=Θ(n^{log₂3})≈Θ(n^{1.585})`**.
 
-### Đếm số phép nhân ở các cấp
+### Counting Multiplications Across Levels
 
-Giả sử n=2^k và mọi bài con nhỏ tới đúng một chữ số:
+Assume `n=2^k` and recursion bottoms out at single-digit leaves:
 
-- Nhân thường sau chia đôi bốn tích: **`4^k=n²` phép nhân một chữ số**.
-- Karatsuba: **`3^k=n^{log₂3}` phép nhân một chữ số**.
+- Naive four-product halving: **`4^k=n²` single-digit multiplications**.
+- Karatsuba: **`3^k=n^{log₂3}` single-digit multiplications**.
 
-Ví dụ n=1024=2¹⁰:
+For example, when `n=1024=2¹⁰`:
 
-- Trường hợp mô hình nhân thường: `1024²=1.048.576` tích lá.
-- Karatsuba thuần túy: `3¹⁰=59.049` tích lá.
+- Four-way schoolbook model: `1024²=1,048,576` leaf products.
+- Pure Karatsuba: `3¹⁰=59,049` leaf products.
 
-Sự khác biệt tăng nhanh khi n lớn. Tuy nhiên **đếm phép nhân lá không đủ để dự đoán thời gian thực**: các phép cộng/trừ, bộ nhớ tạm, đối tượng, cache, chi phí cắt số và chọn ngưỡng dừng vẫn ảnh hưởng nhiều.
+The gap widens rapidly as n grows. However, **counting leaf multiplications alone does not predict wall-clock runtime**: additions/subtractions, temporary allocations, object overhead, cache behavior, splitting cost, and base-case threshold all play major roles.
 
-### Không phải O(log n)
+### Not O(log n)
 
-Độ sâu đệ quy là O(log n), nhưng ở mỗi nút lại có **ba lời gọi con**, không phải một. Nhiều người suy nhầm “chia đôi n nên thuật toán O(log n)” — đây là độ sâu của **một đường đi trong cây đệ quy**, không phải tổng công việc của toàn cây.
+The recursion depth is O(log n), but each node spawns **three recursive calls**, not one. A common mistake is thinking "halving n means O(log n)" — that measures the depth of **a single path in the recursion tree**, not the total work across the whole tree.
 
-### Không phải lúc nào cũng nhanh hơn phép nhân thường
+### Not Always Faster Than Schoolbook
 
-Karatsuba có nhiều đối tượng và phép cộng/trừ trung gian hơn nhân trường học. Với số chỉ vài chữ số hoặc vài machine words, overhead đệ quy có thể lớn hơn phần tiết kiệm từ ba thay vì bốn tích. Vì vậy thư viện số lớn thực tế thường:
+Karatsuba creates more intermediate objects and performs more additions/subtractions than schoolbook multiplication. For numbers spanning only a few digits or a few machine words, recursion overhead outweighs saving one out of four products. Therefore, practical bignum libraries typically:
 
-- Dùng schoolbook với số nhỏ.
-- Chuyển sang Karatsuba khi vượt một **ngưỡng đã đo**.
-- Có thể chuyển tiếp sang Toom–Cook hoặc FFT/NTT cho số rất lớn.
+- Use schoolbook for small sizes.
+- Switch to Karatsuba above a **measured crossover threshold**.
+- Optionally switch to Toom–Cook or FFT/NTT for very large inputs.
 
-Ngưỡng cụ thể phụ thuộc phần cứng, dạng dữ liệu, cách lưu limbs và implementation; **không có một ngưỡng chuẩn tối ưu cho mọi JVM**.
+The exact threshold depends on hardware, data representation, limb layout, and implementation; **there is no single optimal threshold across all JVMs**.
 
-## 7. Tách theo bit: cách thuận tiện trong Java
+## 7. Bit Splitting: The Natural Approach in Java
 
-Ví dụ thập phân giúp hiểu công thức, nhưng trong mã Java có `BigInteger`, thao tác bit rõ ràng hơn.
+Decimal examples clarify the math, but in Java code using `BigInteger`, bitwise splitting is cleaner.
 
-Cho hai số nguyên **không âm** x,y. Đặt:
+Given two **non-negative** integers x and y, set:
 
 **`n=max(bitLength(x),bitLength(y))`**,  
 **`k=⌊n/2⌋`**,  
 **`M=2^k`**.
 
-Khi đó:
+Then:
 
 **`xHigh=x>>k`**,  
 **`xLow=x mod 2^k`**,  
 **`yHigh=y>>k`**,  
 **`yLow=y mod 2^k`**.
 
-Trong Java BigInteger:
+In Java `BigInteger`:
 
 ~~~java
 int half = n / 2;
@@ -277,11 +277,11 @@ BigInteger yLow = y.and(mask);
 BigInteger yHigh = y.shiftRight(half);
 ~~~
 
-Đoạn này là minh họa tách số và **không phải chương trình Java độc lập**. Nó giả thiết x,y không âm và n đủ lớn để half≥1. Code chạy đầy đủ ở mục 11 xử lý các trường hợp cơ sở trước.
+This snippet illustrates the split only and **is not a standalone Java program**. It assumes x and y are non-negative and n is large enough that `half≥1`. The full runnable code in Section 11 handles base cases first.
 
-Vì:
+Since:
 
-**`x=xHigh·2^k+xLow`** và tương tự cho y, ta ghép:
+**`x=xHigh·2^k+xLow`** (and similarly for y), we recombine with:
 
 ~~~java
 BigInteger result = z2.shiftLeft(2 * half)
@@ -289,82 +289,82 @@ BigInteger result = z2.shiftLeft(2 * half)
         .add(z0);
 ~~~
 
-Ở đây `shiftLeft(k)` là nhân **2^k**, không phải dịch **k chữ số thập phân**. Điều này đúng vì phiên bản này tách **bit**.
+Here `shiftLeft(k)` multiplies by **2^k**, not **10^k**. That matches because this implementation splits by **bits**.
 
-### Tại sao dùng bit mask?
+### Why Use a Bit Mask?
 
-`mask=2^k−1` có đúng k bit thấp bằng 1. Với x≥0:
+`mask=2^k−1` has exactly the lowest k bits set to 1. For `x≥0`:
 
 **`x.and(mask)=x mod 2^k`**.
 
-Còn `x.shiftRight(k)=⌊x/2^k⌋`, nên phần cao/phần thấp tách chính xác.
+And `x.shiftRight(k)=⌊x/2^k⌋`, so high and low parts split cleanly.
 
-**Cảnh báo với số âm:** BigInteger bitwise `and` và `shiftRight` trên số âm dựa trên biểu diễn dấu kiểu hai phần bù mở rộng. Bởi vậy bản mã **tách trị tuyệt đối trước khi đệ quy**; không áp dụng công thức mask đơn giản trên số âm rồi giả định phần cao/thấp là các chữ số không âm.
+**Warning on negative numbers:** `BigInteger` bitwise `and` and `shiftRight` on negative numbers operate on an infinite two's-complement sign-extended representation. Therefore, our code **strips signs to take absolute values before recursing**; do not apply simple bitmask formulas directly to negative integers and assume non-negative limbs.
 
-## 8. Xử lý các trường hợp đặc biệt
+## 8. Handling Special Cases
 
-### 8.1. Một số bằng 0
+### 8.1. One Operand Is Zero
 
-**`0×y=0`**. Kiểm tra ngay trước khi đệ quy giúp tránh sinh cả cây ba phép nhân khi một nhánh con có giá trị 0. Trong nhiều ca độ dài hai số rất lệch nhau, điều này cũng giảm chi phí vô ích.
+**`0×y=0`**. Checking immediately before recursing avoids building an entire three-way recursion tree when one factor is 0. For unbalanced lengths, this also prunes useless work.
 
-### 8.2. Số âm
+### 8.2. Negative Numbers
 
-Karatsuba chuẩn tách các **phần trị tuyệt đối không âm**. Với x,y có dấu:
+Standard Karatsuba splits **non-negative magnitudes**. For signed x and y:
 
-1. Lấy a=|x|, b=|y|.
-2. Tính p=KaratsubaPositive(a,b).
-3. Nếu hai dấu **khác nhau**, trả −p; nếu cùng dấu, trả p.
+1. Take `a=|x|`, `b=|y|`.
+2. Compute `p=KaratsubaPositive(a,b)`.
+3. If the signs **differ**, return `−p`; otherwise return `p`.
 
-Vì Java `BigInteger` không giới hạn ở 64-bit, `abs` xử lý được những số âm rất lớn. Với `long` đơn thuần, `Math.abs(Long.MIN_VALUE)` có thể tràn và vẫn âm; đây là lý do dùng BigInteger để biểu diễn số lớn dễ an toàn hơn.
+Because Java `BigInteger` is not limited to 64 bits, `abs` handles arbitrarily negative numbers safely. With raw `long`, `Math.abs(Long.MIN_VALUE)` overflows and remains negative; that is another reason `BigInteger` is safer for general large integers.
 
-Ví dụ:
+Examples:
 
 **`−12345×6789=−83810205`**,  
 **`−1×−1=1`**,  
 **`0×−999...=0`**.
 
-### 8.3. Độ dài lẻ
+### 8.3. Odd Lengths
 
-Nếu n=65 bit, chọn k=⌊65/2⌋=32. Phần thấp có tối đa 32 bit, phần cao có tối đa 33 bit. Không cần n chẵn; biểu diễn `xHigh·2^32+xLow` vẫn đúng.
+If `n=65` bits, choose `k=⌊65/2⌋=32`. The low part has at most 32 bits and the high part at most 33 bits. Even n is not required; `xHigh·2^32+xLow` still holds.
 
-Tổng `xHigh+xLow` có thể dài **hơn phần lớn nhất một bit**. Vì vậy bài con tính `z_S` đôi khi có kích thước `⌈n/2⌉+1`, không phải chính xác n/2. Sự khác biệt O(1) bit mỗi cấp **không đổi số mũ O(n^{log₂3})** của phân tích tiệm cận, miễn ngưỡng cơ sở bảo đảm kích thước thực sự giảm.
+The sum `xHigh+xLow` can be **one bit longer than the larger half**. Thus the `z_S` subproblem may have size `⌈n/2⌉+1` rather than exactly `n/2`. This O(1)-bit discrepancy per level **does not change the asymptotic exponent `O(n^{log₂3})`**, as long as the base-case threshold guarantees strict size reduction.
 
-### 8.4. Hai số dài khác nhau rất nhiều
+### 8.4. Severely Unbalanced Operand Lengths
 
-Nếu x có 1000 bit còn y chỉ 10 bit, việc luôn chia theo n=1000 vẫn **đúng**, nhưng có thể tạo nhiều phần cao/thấp bằng 0 và chi phí phụ không cần thiết. Một thuật toán sản xuất có thể:
+If x has 1000 bits and y has only 10 bits, splitting by `n=1000` remains **correct**, but produces many zero high/low parts and extra overhead. A production implementation can:
 
-- Nhân số lớn với **một limb nhỏ** trực tiếp trong O(n).
-- Chia operand dài theo các khối rồi nhân với operand ngắn.
-- Điều chỉnh ngưỡng schoolbook, tránh tạo những nhánh nhiều số 0.
-- Dùng thư viện `BigInteger.multiply` đã tối ưu, nếu mục tiêu là hiệu năng thực tế chứ không phải tự cài Karatsuba.
+- Multiply a large integer by **one small limb** directly in O(n).
+- Split the long operand into chunks and multiply each by the short operand.
+- Tune the schoolbook threshold to avoid zero-filled branches.
+- Use the optimized library `BigInteger.multiply` when real-world throughput matters more than writing Karatsuba yourself.
 
-Bản bài học ưu tiên tính đúng và tính minh bạch. Nó có kiểm tra 0 ngay ở mỗi lời gọi đệ quy, nhưng **không** tuyên bố nhanh nhất cho mọi cặp số lệch độ dài.
+The educational version prioritizes correctness and clarity. It checks for 0 at each recursive call, but **does not** claim peak speed for heavily skewed operand sizes.
 
-### 8.5. Số 1 và tiền tố 0
+### 8.5. One and Leading Zeros in Input Strings
 
-Nhân với 1 phải cho lại đúng toán hạng. Khi parse chuỗi thập phân:
+Multiplying by 1 must return the other operand unchanged. When parsing decimal strings:
 
-- `"00000120"` có giá trị 120.
-- `"-0030"` có giá trị −30.
-- Tích là −3600, không có quy tắc tự giữ số 0 đứng đầu.
+- `"00000120"` represents 120.
+- `"-0030"` represents −30.
+- Their product is −3600; there is no rule preserving leading zeros.
 
-BigInteger biểu diễn **giá trị nguyên**, không bảo tồn định dạng chữ số ban đầu. Nếu ứng dụng cần giữ số 0 đầu để hiển thị theo một độ rộng cố định, đó là **vấn đề format đầu ra**, không thuộc phép nhân số học.
+`BigInteger` stores **integer values**, not original formatting. If an application needs fixed-width leading zeros on display, that is an **output formatting concern**, outside arithmetic multiplication.
 
-## 9. Ngưỡng cơ sở: tại sao 30 bit an toàn với long?
+## 9. Base-Case Threshold: Why 30 Bits Is Safe with `long`
 
-Để dừng đệ quy, bản mã chọn:
+To terminate recursion, the code sets:
 
 **`BASE_CASE_BITS=30`**.
 
-Khi hai số không âm đều có nhiều nhất 30 bit:
+When both non-negative operands have at most 30 bits:
 
 **`0≤a,b≤2³⁰−1`**.
 
-Tích lớn nhất là:
+The largest possible product is:
 
 **`(2³⁰−1)²<2⁶⁰<2⁶³−1`**.
 
-Vì vậy ta có thể đưa hai toán hạng nhỏ sang `long` rồi nhân bằng `Math.multiplyExact` mà **không tràn long**. Lấy `BigInteger.valueOf` để đưa tích trở lại kiểu đa độ chính xác.
+Therefore we can convert both small operands to `long` and multiply using `Math.multiplyExact` **without overflowing `long`**. `BigInteger.valueOf` then converts the product back to `BigInteger`.
 
 ~~~java
 if (n <= BASE_CASE_BITS) {
@@ -374,17 +374,17 @@ if (n <= BASE_CASE_BITS) {
 }
 ~~~
 
-Nếu đổi ngưỡng thành 64 bit nhưng vẫn dùng `long * long`, tích hai số có gần 64 bit **không thể chứa trong long**. Kết quả sẽ sai hoặc ném `ArithmeticException`. Không tăng threshold tùy tiện khi chưa đổi cách nhân cơ sở.
+Raising the threshold to 64 bits while keeping `long * long` would fail because products of ~64-bit numbers **cannot fit in `long`**, causing wrong answers or `ArithmeticException`. Never raise the threshold arbitrarily without adapting base-case multiplication.
 
-### Base case cũng có thể là schoolbook mảng limbs
+### Base Case on Limb Arrays
 
-Nếu tự xây thư viện số lớn từ mảng `int[]`, ngưỡng dừng có thể là số lượng limbs (ví dụ 16 hoặc 32 limb). Base case khi đó dùng nhân theo cột trên các limb; đảm bảo tích hai limb cộng carry vào kiểu chứa trung gian đủ rộng, thường `long` nếu chọn B phù hợp.
+If you build a bignum library from scratch on `int[]` limbs, the cutoff can be a limb count (such as 16 or 32 limbs). The base case uses column multiplication over limbs, ensuring limb products plus carries fit in a wider accumulator type (usually `long` for a well-chosen base B).
 
-Chọn threshold bằng **benchmark trên môi trường thực**, không bằng một con số đọc từ bài khác mà không kiểm chứng.
+Choose the threshold via **benchmarking on your target environment**, not by copying a constant blindly from another source.
 
-## 10. Pseudocode Karatsuba đầy đủ
+## 10. Complete Karatsuba Pseudocode
 
-Bản dưới đây là thủ tục toán học trên **số nguyên không âm** dùng biểu diễn nhị phân:
+Below is the mathematical procedure on **non-negative integers** in binary representation:
 
 ~~~text
 KARATSUBA_POSITIVE(x, y):
@@ -414,7 +414,7 @@ KARATSUBA_POSITIVE(x, y):
     return (z2 << (2*k)) + (cross << k) + z0
 ~~~
 
-Bộ bao ngoài xử lý dấu:
+Outer wrapper handling signs:
 
 ~~~text
 MULTIPLY_SIGNED(x, y):
@@ -425,23 +425,23 @@ MULTIPLY_SIGNED(x, y):
            else answer
 ~~~
 
-Có ba lời gọi nhân đệ quy, không phải bốn. Phần `xLow+xHigh`/`yLow+yHigh` có thể tăng một bit, nên điều kiện dừng phải chắc chắn sẽ đạt được. Với ngưỡng 30 bit và k=⌊n/2⌋ cho n>30, kích thước bài con giảm hữu hạn, do đó thuật toán kết thúc.
+There are three recursive multiplications, not four. Because `xLow+xHigh` / `yLow+yHigh` can grow by one bit, termination requires strict size reduction. With a 30-bit base case and `k=⌊n/2⌋` for `n>30`, subproblem bit lengths strictly decrease, guaranteeing termination.
 
-**Không** sử dụng phép nhân BigInteger mặc định trong z0/z2/zS nếu muốn thực sự minh họa Karatsuba: phải gọi **chính hàm đệ quy**. Dùng BigInteger để cộng, trừ, mask, shift **không làm biến ba tích thành một lời gọi nhân built-in**.
+**Do not** use the built-in `BigInteger` multiply inside `z0`/`z2`/`zS` if you intend to demonstrate Karatsuba: call **the recursive function itself**. Using `BigInteger` for add, subtract, mask, and shift **does not collapse the three sub-products into a built-in multiply call**.
 
-## 11. Java 17+ chạy độc lập: Karatsuba, schoolbook và kiểm thử
+## 11. Standalone Java 17+: Karatsuba, Schoolbook, and Testing
 
-Chương trình Java dưới đây có ba thành phần tách biệt:
+The Java program below separates three components:
 
-1. **`karatsuba` và `positiveKaratsuba`:** phép nhân chính, tách bit rồi gọi **ba phép nhân đệ quy**. Phần biểu diễn số lớn, phép cộng/trừ/shift dùng BigInteger; **không gọi BigInteger.multiply trong hai hàm này**.
-2. **`schoolbookDecimal`:** oracle độc lập nhân **từng chữ số thập phân** bằng mảng `long[]`, xử lý carry từ phải sang trái. Chỉ dùng để kiểm thử/so sánh, không phải hàm đệ quy của Karatsuba.
-3. **`BigInteger.multiply`:** oracle thứ hai trong kiểm thử, do thư viện chuẩn cung cấp. Nó **không** được dùng để tính các tích trung gian trong thuật toán Karatsuba đang học.
+1. **`karatsuba` and `positiveKaratsuba`:** the core multiplier, splitting bits and making **three recursive calls**. `BigInteger` handles big-integer storage and add/subtract/shift; **`BigInteger.multiply` is never called inside these two methods**.
+2. **`schoolbookDecimal`:** an independent oracle multiplying **decimal digits** via a `long[]` array with right-to-left carry propagation. Used strictly for testing/comparison, not inside Karatsuba recursion.
+3. **`BigInteger.multiply`:** a second test oracle provided by the standard library. It is **not** used to compute intermediate products inside the Karatsuba algorithm being studied.
 
-Java 17 hỗ trợ đầy đủ `BigInteger`, `Random` và `Math.multiplyExact` dùng ở đây. Không cần thư viện ngoài.
+Java 17 provides `BigInteger`, `Random`, and `Math.multiplyExact` out of the box with no external dependencies.
 
-**Hợp đồng:** nhận hai BigInteger có dấu, không null; trả tích chính xác. Code demo dùng chuỗi thập phân làm input thử nghiệm và có kết quả xuất ra chuẩn hóa (không giữ leading zeros). `schoolbookDecimal` giả thiết chuỗi số **hợp lệ ở dạng chuẩn do `BigInteger.toString()` sinh ra**, không phải parser tổng quát cho mọi ký hiệu số; parse chuỗi người dùng được xử lý bởi `new BigInteger(text)`.
+**Contract:** takes two non-null signed `BigInteger`s and returns their exact product. The demo uses decimal strings as test inputs and produces canonical output (no leading zeros). `schoolbookDecimal` assumes **canonical decimal strings produced by `BigInteger.toString()`**, rather than arbitrary user-input parsing; user strings are parsed via `new BigInteger(text)`.
 
-Lưu thành **`KaratsubaDemo.java`**:
+Save as **`KaratsubaDemo.java`**:
 
 ~~~java
 import java.math.BigInteger;
@@ -680,14 +680,14 @@ public final class KaratsubaDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 KaratsubaDemo.java
 java KaratsubaDemo
 ~~~
 
-**Stdout chính xác** (theo đúng thứ tự của main):
+**Exact stdout** (in the exact order of `main`):
 
 ~~~text
 multiply(1234, 5678) = 7006652
@@ -702,66 +702,66 @@ Random comparisons: 800 PASS (150 schoolbook cross-checks)
 Power-of-two boundaries: 12 PASS
 ~~~
 
-### Vì sao các dòng output này đáng kiểm?
+### Why Are These Output Lines Worth Verifying?
 
-- **1234×5678:** buộc công thức ba tích và cách ghép cơ số đúng; trace thập phân xác nhận 7.006.652.
-- **Dấu âm:** `−12345×6789` phải âm; không được áp dụng bitmask lên số âm trực tiếp.
-- **0:** trả về ngay, không sinh cây đệ quy vô ích.
-- **18 chữ số 9 bình phương:** có carry nhiều cột; nếu ghép sai z₁ hoặc bỏ carry, kết quả dễ sai.
-- **2^64 bình phương:** cả hai toán hạng đã vượt khả năng long có dấu; đáp án đúng là **2^128**, chứng minh phép nhân thật sự dùng số lớn.
-- **Độ dài rất lệch:** số dài nhiều số 0 nhân 12345; vẫn đúng dù không cân bằng.
-- **Leading zeros:** chuỗi “00000120” mang giá trị 120 và “−0030” mang giá trị −30, tích chuẩn hóa là −3600.
-- **800 random + 12 ranh giới:** không chứng minh tuyệt đối, nhưng bắt được nhiều sai lệch ở split, dấu, carry, ngưỡng base case và bit lengths.
+- **1234×5678:** forces the three-product identity and base recombination to be correct; the decimal trace confirms 7,006,652.
+- **Negative sign:** `−12345×6789` must be negative; bitmasking must not be applied directly to negative values.
+- **0:** returns immediately without spawning a useless recursion tree.
+- **Eighteen 9s squared:** triggers multi-column carries; any error in recombining `z₁` or dropping carries shows up immediately.
+- **2^64 squared:** both operands exceed signed `long`; the exact answer is **2^128**, proving true bignum multiplication.
+- **Heavily skewed lengths:** a long number with many trailing zeros times 12345; still exact despite imbalance.
+- **Leading zeros:** `"00000120"` has value 120 and `"-0030"` has value −30, giving canonical product −3600.
+- **800 random + 12 boundary cases:** not an absolute proof, yet catches subtle bugs in splitting, signs, carries, base-case threshold, and bit lengths.
 
-**Các lần gọi `a.multiply(b)` trong `example` và `randomizedChecks` là oracle kiểm thử, không phải thành phần của `positiveKaratsuba`.** Nếu bỏ toàn bộ kiểm thử/printing, thuật toán nhân chính vẫn hoạt động với ba lời gọi đệ quy cùng các phép cộng/trừ/shift.
+**The `a.multiply(b)` calls in `example` and `randomizedChecks` are test oracles, not part of `positiveKaratsuba`.** Removing all tests and printing leaves the core multiplier working strictly via its three recursive calls plus additions, subtractions, and shifts.
 
-## 12. Chứng minh tính đúng
+## 12. Proof of Correctness
 
-Ta chứng minh bằng quy nạp theo kích thước bit của hai trị tuyệt đối không âm.
+We prove correctness by induction on the maximum bit length of the two non-negative magnitudes.
 
-### Cơ sở
+### Base Case
 
-Khi một toán hạng là 0, trả 0 = x·y. Khi cả hai có bit length≤30, chuyển sang long rồi nhân trực tiếp. Vì tích luôn <2^60, phép nhân không tràn long, nên kết quả trả là x·y chính xác.
+When either operand is 0, the method returns `0 = x·y`. When both have bit length `≤30`, they convert to `long` and multiply directly. Since the product is `<2^60`, multiplication cannot overflow `long`, returning exact `x·y`.
 
-### Bước quy nạp
+### Inductive Step
 
-Với n>30, thuật toán chọn `k=⌊n/2⌋` và `M=2^k`, tách:
+For `n>30`, the algorithm sets `k=⌊n/2⌋` and `M=2^k`, splitting:
 
 **`x=aM+b`**, **`y=cM+d`**.
 
-Các toán hạng a,b,c,d và các tổng a+b,c+d có bit length nhỏ hơn n khi n>30, nên cả ba lời gọi đệ quy thật sự tiến tới bài toán nhỏ hơn. Theo giả thiết quy nạp:
+The operands `a,b,c,d` and sums `a+b,c+d` all have bit length strictly less than n when `n>30`, so all three recursive calls reduce strictly to smaller inputs. By the inductive hypothesis:
 
 **`z₂=ac`**,  
 **`z₀=bd`**,  
 **`z_S=(a+b)(c+d)`**.
 
-Do đó:
+Therefore:
 
 **`cross=z_S−z₂−z₀=ad+bc`**.
 
-Thuật toán ghép:
+The algorithm combines:
 
 **`z₂M²+cross·M+z₀=acM²+(ad+bc)M+bd=(aM+b)(cM+d)=xy`**.
 
-Vậy kết quả đúng với mọi số nguyên không âm ở cấp n.
+Thus the result is exact for all non-negative integers at size n.
 
-### Mở rộng cho số có dấu
+### Extension to Signed Integers
 
-Với x,y bất kỳ, đặt X=|x|,Y=|y|. Thuật toán con trả X·Y đúng. Tích x·y có trị tuyệt đối X·Y và dấu âm đúng khi **chính xác một** toán hạng âm. Bộ bao ngoài áp dụng quy tắc ấy; trường hợp 0 đã trả 0. Vì vậy hàm `karatsuba` cho tích chính xác của mọi cặp BigInteger hợp lệ.
+For arbitrary x and y, let `X=|x|, Y=|y|`. The recursive helper returns exact `X·Y`. The signed product `x·y` has magnitude `X·Y` and is negative when **exactly one** operand is negative. The outer wrapper applies this sign rule, while zero was handled upfront. Hence `karatsuba` computes the exact product for any valid pair of `BigInteger` inputs.
 
-### Vì sao thuật toán dừng?
+### Termination
 
-Nếu n>30, k≥15. Phần cao có tối đa n−k bit, phần thấp có tối đa k bit; tổng cao+thấp có tối đa max(n−k,k)+1 bit. Với n>30, độ dài lớn nhất đó **nhỏ hơn n**, nên kích thước các bài toán con giảm. Cuối cùng mọi nhánh chạm ngưỡng≤30 hoặc 0. Không có chu trình gọi vô hạn.
+If `n>30`, then `k≥15`. The high part has at most `n−k` bits and the low part at most `k` bits; `high+low` has at most `max(n−k,k)+1` bits. For `n>30`, that maximum bit length is **strictly less than n**, so subproblem sizes strictly shrink. Eventually every branch reaches `≤30` or 0. No infinite recursion can occur.
 
-## 13. Kiểm thử độc lập và property-based testing
+## 13. Independent Oracles and Property-Based Testing
 
-Khi tự cài thuật toán chia để trị, rất dễ có bug chỉ lộ ở số lẻ bit, số có nhiều 1, số có nhiều 0, hoặc đúng điểm kích thước thay đổi. Vì vậy cần **oracle độc lập**, không chỉ chạy một ví dụ thủ công.
+When implementing divide-and-conquer algorithms, bugs often hide only in odd bit lengths, all-ones patterns, many zeros, or right around split boundaries. Relying on a single hand-computed example is unsafe; **independent oracles** are essential.
 
-### 13.1. So với nhân BigInteger chuẩn
+### 13.1. Comparing Against Standard `BigInteger`
 
-Trong Java, `a.multiply(b)` là phép nhân số lớn của thư viện chuẩn. Dù implementation có thể tự dùng các thuật toán nhanh, kết quả **được coi là oracle về giá trị toán học** cho việc học và test bản Karatsuba.
+In Java, `a.multiply(b)` is the standard library's big-integer multiplier. Even if its internals switch between multiple fast algorithms, its result serves as a **mathematical value oracle** for studying and testing Karatsuba.
 
-Test:
+Test pattern:
 
 ~~~text
 for random signed BigInteger a,b:
@@ -770,71 +770,71 @@ for random signed BigInteger a,b:
     assert got.equals(expected)
 ~~~
 
-Tạo số có bitLength 0..512, gán dấu ngẫu nhiên, so nhiều cặp. Những ca quan trọng gồm 0, ±1, số nguyên tố lớn, powers of two, giá trị ngay trên và dưới 2^k, và hai số có độ dài rất khác.
+Generate numbers with `bitLength` 0..512, assign random signs, and compare many pairs. Important cases include 0, ±1, large primes, powers of two, values just above and below `2^k`, and pairs with wildly different lengths.
 
-### 13.2. So với nhân từng chữ số độc lập
+### 13.2. Comparing Against Independent Digit-by-Digit Multiplication
 
-Nếu chỉ so với BigInteger.multiply, một số người e ngại sự phụ thuộc vào cùng thư viện. Vì vậy chương trình còn có **schoolbookDecimal**, không dùng công thức Karatsuba:
+Relying exclusively on `BigInteger.multiply` might feel circular if both belong to the same runtime library. For that reason, the program also includes **`schoolbookDecimal`**, which uses zero Karatsuba logic:
 
-- Duyệt từng chữ số thập phân của a,b.
-- Cộng tích chữ số vào cột i+j+1.
-- Dồn carry từ phải sang trái.
-- Ghép chuỗi số thập phân, xử lý dấu.
+- Iterate through decimal digits of a and b.
+- Add digit products into column `i+j+1`.
+- Propagate carries right-to-left.
+- Format decimal string and attach sign.
 
-Với đầu vào đủ ngắn để kiểm thử, so:
+On inputs small enough for fast checking, assert:
 
 **`karatsuba(a,b).toString()==schoolbookDecimal(a,b)`**.
 
-Đây là **hai cách giải khác nhau**, giúp giảm nguy cơ hai cài đặt cùng mắc lỗi công thức ghép z₁.
+These are **two completely different algorithms**, reducing the risk that both share a bug in recombining `z₁`.
 
-### 13.3. Các bất biến cần kiểm ở mỗi nút
+### 13.3. Local Invariants at Every Node
 
-Với một nút có x,y không âm, k≥1:
+At any node with non-negative `x,y` and `k≥1`:
 
 1. `x=xHigh·2^k+xLow`.
 2. `y=yHigh·2^k+yLow`.
 3. `0≤xLow,yLow<2^k`.
-4. `z₀≥0`, `z₂≥0` và `cross≥0`.
+4. `z₀≥0`, `z₂≥0`, and `cross≥0`.
 5. `cross=zSum−z0−z2`.
-6. Giá trị trả đúng `z₂·2^{2k}+cross·2^k+z₀`.
-7. Mỗi lời gọi đệ quy con có kích thước **nhỏ hơn** lời gọi cha khi n>30.
-8. Ở base case, hai toán hạng đều <2^30 và tích <2^60.
+6. Return value equals `z₂·2^{2k}+cross·2^k+z₀`.
+7. Every child recursive call is **strictly smaller** than its parent when `n>30`.
+8. At the base case, both operands are `<2^30` and the product is `<2^60`.
 
-Đây là các **local invariants** rất hữu ích khi đặt breakpoint hoặc in debug cho một cặp số gây sai.
+These **local invariants** are invaluable when setting breakpoints or printing debug traces for a failing pair.
 
-### 13.4. Sinh số kiểm thử theo các họ biên
+### 13.4. Boundary Test Families
 
-- **0, 1, −1** và các số rất nhỏ.
-- **`2^k`**, **`2^k−1`**, **`2^k+1`** gần ngưỡng chia, ví dụ k=29,30,31,32,60,61,127,128.
-- Hai số toàn bit 1: `2^k−1` nhân `2^k−1`.
-- Số độ dài không cân bằng: 1024-bit × 4-bit.
-- Cả hai số âm, chỉ một âm, và 0 nhân số âm.
-- Tương ứng decimal: `999...9`, `1000...0`, `1010...01`.
-- Số có leading zeros trong **chuỗi nhập**, để kiểm parser/format.
-- Số có độ dài **lẻ** và số có phần cao hoặc phần thấp bằng 0.
+- **0, 1, −1** and very small values.
+- **`2^k`**, **`2^k−1`**, **`2^k+1`** near split boundaries, e.g., k=29, 30, 31, 32, 60, 61, 127, 128.
+- All-ones bit patterns: `(2^k−1) × (2^k−1)`.
+- Unbalanced lengths: 1024-bit × 4-bit.
+- Both negative, one negative, and 0 times a negative number.
+- Decimal equivalents: `999...9`, `1000...0`, `1010...01`.
+- Strings with leading zeros in **input**, testing parsing/formatting.
+- **Odd** bit lengths and inputs where either high or low half is 0.
 
-Một bộ đối chiếu ngoài Java có thể mô phỏng đệ quy theo BigInt bất kỳ độ chính xác rồi kiểm nhiều dữ liệu. Trên **3.000 cặp có dấu ngẫu nhiên** tới khoảng 700 bit, một mô hình đệ quy ba tích cho kết quả trùng phép nhân BigInt trực tiếp; **1.100 trường hợp** đồng thời trùng nhân thập phân từng chữ số độc lập, và **400 ca ranh giới bit** trùng tích chuẩn. Những kiểm tra này chứng thực công thức triển khai, nhưng **không thay thế chứng minh quy nạp** ở mục 12.
+An external reference model outside Java can mirror the arbitrary-precision recursion across broad datasets. Across **3,000 random signed pairs** up to roughly 700 bits, a three-product recursive model matched direct BigInt multiplication; **1,100 cases** simultaneously matched independent digit-by-digit decimal multiplication, and **400 bit-boundary cases** matched exact products. Such checks validate the implementation, though **they do not replace the inductive proof** in Section 12.
 
-### 13.5. Kiểm thử tốc độ đúng cách
+### 13.5. Proper Performance Benchmarking
 
-Để đo hiệu năng, không chỉ chạy một phép nhân:
+To benchmark accurately, do not time a single multiplication:
 
-1. Chọn các nhóm độ dài n (ví dụ 32,64,128,256,512,1024,4096 bit).
-2. Dùng nhiều cặp random độc lập với **độ dài thật** mong muốn; tránh toàn số 0 và 1 khi mục tiêu đo nhánh chung.
-3. **Warm up JVM/JIT** trước khi ghi số đo.
-4. Không in kết quả hoặc chuyển toàn bộ số sang chuỗi trong vòng đo.
-5. Kiểm kết quả bằng oracle **ngoài** đoạn thời gian đang đo.
-6. So schoolbook, Karatsuba tự cài và BigInteger.multiply chuẩn trên **cùng dữ liệu**.
-7. Chạy nhiều lần, lấy median/distribution và báo phiên bản JDK, heap/CPU.
-8. Phân biệt thời gian **parse decimal**, thời gian **multiply**, và thời gian **format decimal**.
+1. Select length buckets n (e.g., 32, 64, 128, 256, 512, 1024, 4096 bits).
+2. Generate multiple independent random pairs of the target **actual bit length**; avoid all-zeros or ones when measuring general branches.
+3. **Warm up the JVM/JIT** before recording timings.
+4. Do not print outputs or convert large numbers to strings inside the timed loop.
+5. Verify correctness with an oracle **outside** the timed section.
+6. Compare schoolbook, your Karatsuba, and standard `BigInteger.multiply` on the **exact same dataset**.
+7. Run multiple iterations, report median/distribution, and record JDK version, heap, and CPU.
+8. Separate **decimal parsing**, **multiplication**, and **decimal formatting** times.
 
-Karatsuba lý thuyết tốt hơn không có nghĩa bản Java dùng nhiều BigInteger tạm sẽ nhanh hơn phép nhân native được tối ưu ở mọi n.
+Karatsuba's superior asymptotic complexity does not imply that a Java version allocating many temporary `BigInteger` objects will beat optimized native multiplication at every n.
 
-## 14. Chia để trị trên chữ số mảng: thiết kế cho bài lập trình yêu cầu tự cài
+## 14. Array-Based Divide and Conquer: Designing for From-Scratch Assignments
 
-Trong một số bài lập trình hoặc khi tự làm thư viện BigInt, đề **không cho dùng BigInteger.multiply** hoặc không có kiểu số lớn có sẵn. Ta có thể dùng mảng các **limb** theo cơ số B.
+In some coding problems or when building a BigInt library from scratch, using `BigInteger.multiply` is prohibited or no bignum type exists. Instead, you represent numbers as arrays of **limbs** in base B.
 
-Ví dụ chọn **B=10⁴**. Số thập phân lớn được tách thành nhóm bốn chữ số, lưu **little-endian**:
+For example, choosing **B=10⁴**, a large decimal integer is split into four-digit chunks stored in **little-endian** order:
 
 ~~~text
 Number: 1234567890123
@@ -846,31 +846,30 @@ little-endian limbs = [123, 6789, 2345, 1]
 B = 10000
 ~~~
 
-Cách viết để bảo đảm đúng:
-`123+6789·B+2345·B²+1·B³`.
+This represents `123+6789·B+2345·B²+1·B³`.
 
-Một thiết kế đầy đủ cần:
+A complete limb-based design needs:
 
-- `trimLeadingZeros(limbs)`: bỏ các limb cao bằng 0, giữ biểu diễn 0 thống nhất.
-- `add(a,b)`: cộng hai dãy limb, xử lý carry nếu cần.
-- `subtractNonNegative(a,b)`: trừ khi a≥b, xử lý borrow; nếu muốn trừ tùy ý cần sign.
-- `schoolbook(a,b)`: nhân từng cặp limb bằng kiểu trung gian đủ rộng, chuẩn hóa carry.
-- `karatsubaLimbs(a,b)`: tách theo **số lượng limb**, dùng ba tích đệ quy, cộng kết quả với các offset limb tương đương `B^k`.
-- `normalizeResult`: bảo đảm mỗi limb cuối nằm trong [0,B−1] và không có leading zero thừa.
+- `trimLeadingZeros(limbs)`: drop high zero limbs to maintain a canonical 0 representation.
+- `add(a,b)`: add two limb arrays with carry propagation.
+- `subtractNonNegative(a,b)`: subtract when `a≥b`, handling borrows; general subtraction requires sign tracking.
+- `schoolbook(a,b)`: multiply limb pairs into a sufficiently wide intermediate type, normalizing carries.
+- `karatsubaLimbs(a,b)`: split by **limb count**, perform three recursive calls, and combine results at limb offsets corresponding to `B^k`.
+- `normalizeResult`: ensure every final limb lies in `[0,B−1]` with no redundant leading zeros.
 
-### Vì sao phải chú ý carry/borrow?
+### Why Worry About Carry and Borrow?
 
-Trong phiên bản BigInteger, các toán tử `add/subtract/shiftLeft` đã xử lý **carry, borrow và dấu** cho ta. Trong mảng limb, `zS−z0−z2` có thể gây borrow qua nhiều limb và `z₂B^{2k}+z₁B^k+z₀` có thể sinh carry. Không thể chỉ cộng từng phần tử mảng mà không chuẩn hóa.
+In the `BigInteger` version, `add`/`subtract`/`shiftLeft` handle **carry, borrow, and sign** automatically. On raw limb arrays, `zS−z0−z2` can borrow across multiple limbs and `z₂B^{2k}+z₁B^k+z₀` can propagate carries. You cannot just add elements without normalizing.
 
-Nếu ta lưu tạm các **hệ số chưa carry**, những hệ số ở giữa có thể lớn hơn B−1 hoặc âm trước khi tổng được chuẩn hóa. Cần quy tắc truyền nhớ nhất quán, đặc biệt với phép trừ. Một phương án đơn giản là xây các hàm cộng/trừ **luôn trả mảng limb đã chuẩn hóa**, rồi ghép các mảng đã dịch và cộng theo thứ tự.
+If you temporarily keep **unnormalized limbs**, intermediate coefficients may exceed `B−1` or go negative before carries settle. A consistent carry-propagation rule is mandatory, especially for subtraction. One clean strategy is to make `add`/`subtract` **always return normalized limb arrays**, then shift and add them in order.
 
-### Chọn B sao cho tích limb và tổng tạm không tràn
+### Choosing B So Limb Products and Partial Sums Do Not Overflow
 
-Nếu chọn B=10⁴, tích hai limb tối đa `(9999)²<10^8`; dùng `long` cho tổng các tích và carry có vùng an toàn đáng kể trong dữ liệu bình thường. Nhưng nếu gom rất nhiều tích vào cùng một `int` trước khi truyền carry, **vẫn có thể overflow**. Không suy rằng “một tích limb vừa int” thì tổng hàng trăm/nghìn tích cũng vừa int.
+With `B=10⁴`, the product of two limbs is at most `(9999)²<10^8`; accumulating sums and carries in `long` provides huge headroom on normal sizes. Still, summing excessively many products into a single `int` before propagating carries **can overflow**. Never assume that because one limb product fits in `int`, a sum of hundreds or thousands of them also fits in `int`.
 
-Nếu chọn B=2³² và lưu limb trong int có dấu, tích hai limb theo nghĩa unsigned cần các phép nhân/ghép được thiết kế cẩn thận; `long` có dấu không chứa đủ mọi tích unsigned 32×32 dưới dạng **giá trị dương**. Chọn B nhỏ hơn hoặc dùng kỹ thuật unsigned/high-part thích hợp.
+If choosing `B=2³²` with signed `int` limbs, unsigned 32×32 multiplication requires careful arithmetic; a signed `long` cannot represent all unsigned 32×32 products as **positive values**. Pick a smaller base B or use dedicated unsigned/high-part techniques.
 
-### Pseudocode mảng limb
+### Limb-Array Pseudocode
 
 ~~~text
 KARATSUBA_LIMBS(A, B):
@@ -898,183 +897,183 @@ KARATSUBA_LIMBS(A, B):
     )
 ~~~
 
-Ở đây `SHIFT_LIMBS(X,k)` là nhân X với **B^k** bằng cách thêm k limb 0 ở **đầu thấp** của dãy little-endian. Nó **khác** `shiftLeft(k)` khi dùng BigInteger và cơ số B không phải 2.
+Here `SHIFT_LIMBS(X,k)` multiplies X by **B^k** by prepending k zero limbs at the **low end** of the little-endian array. That differs from `BigInteger.shiftLeft(k)` when base B is not 2.
 
-**Tại sao base case ở đây dùng min length?** Nếu một operand chỉ có vài limb mà operand còn lại dài, nhân schoolbook với số limb nhỏ có thể rẻ hơn phân rã cả số dài. Đây là **tối ưu thực thi**, không thay đổi đẳng thức Karatsuba; phải đo ngưỡng phù hợp. Bản Java tham khảo ở mục 11 dùng max bit length và kiểm 0 để đơn giản hóa bất biến.
+**Why does this base case check `min length`?** When one operand has only a few limbs while the other is huge, schoolbook multiplication against the short operand is cheaper than decomposing the long one. This is an **implementation optimization** that preserves Karatsuba's algebraic identity; measure the optimal cutoff empirically. The Java reference in Section 11 uses max bit length and a zero check to keep invariants simpler.
 
-## 15. Liên hệ với đa thức và phép chập
+## 15. Connection to Polynomials and Convolution
 
-Biểu diễn số theo cơ số B là một phép đánh giá đa thức:
+Representing an integer in base B is polynomial evaluation:
 
 **`A(t)=a₀+a₁t+...+a_{n−1}t^{n−1}`**,  
 **`X=A(B)`**.
 
-Nhân hai số X=A(B),Y=C(B) tương ứng với:
+Multiplying `X=A(B)` and `Y=C(B)` corresponds to:
 
 **`X·Y=(A·C)(B)`**,
 
-trong đó hệ số của đa thức tích là convolution của các chữ số. Sau đó cần xử lý carry để chuyển hệ số chưa chuẩn hóa về đúng các chữ số trong [0,B−1].
+where the product polynomial's coefficients are the convolution of the digit arrays. Carry propagation then normalizes those unnormalized coefficients back into `[0,B−1]`.
 
-Karatsuba có thể được xem là **nhân hai đa thức bậc một theo biến M**:
+Karatsuba itself can be viewed as **multiplying two degree-1 polynomials in M**:
 
 **`(aM+b)(cM+d)`**.
 
-Ta chỉ cần tính ba giá trị tích tại những kết hợp phù hợp rồi suy ra hệ số giữa. Phép biến đổi giảm **rank số phép nhân** từ 4 xuống 3 và áp dụng đệ quy cho các hệ số nhiều chữ số.
+We evaluate at three convenient points/combinations and recover the middle coefficient. This reduces the **bilinear rank (multiplication count)** from 4 to 3 and applies recursively to multi-digit coefficients.
 
-### Karatsuba có phải FFT không?
+### Is Karatsuba the Same as FFT?
 
-**Không.** Karatsuba là chia để trị với đẳng thức ba tích ở hai nửa. **FFT/NTT** tính convolution bằng biến đổi giữa miền hệ số và miền giá trị/miền tần số rồi nhân từng điểm, sau đó biến đổi ngược. Đối với đa thức hoặc số có số lượng limb rất lớn, các thuật toán dựa trên FFT/NTT hoặc các phương pháp nhân nhanh khác có thể có độ phức tạp tốt hơn Karatsuba.
+**No.** Karatsuba is divide-and-conquer using a three-product identity over two halves. **FFT/NTT** computes convolution by transforming coefficients into point-values/frequency domain, multiplying pointwise, and transforming back. For polynomials or integers with huge limb counts, FFT/NTT-based methods achieve better asymptotic scaling than Karatsuba.
 
-Karatsuba phù hợp ở **kích thước trung bình** trong nhiều thư viện vì công thức tương đối đơn giản và overhead thấp hơn các biến đổi phức tạp. Nhưng ngưỡng chuyển thuật toán phụ thuộc implementation.
+Karatsuba shines at **medium sizes** in many libraries because its formula is simple and carries much lower overhead than complex transforms. The exact crossover point is implementation-dependent.
 
-### So sánh Toom–Cook ở mức ý tưởng
+### Conceptual Comparison with Toom–Cook
 
-Toom–Cook tách mỗi operand thành **nhiều phần hơn hai**, xem chúng là hệ số của một đa thức, đánh giá tại một số điểm, nhân các giá trị, rồi nội suy. Ví dụ Toom-3 có thể đạt số mũ thời gian thấp hơn Karatsuba trong mô hình phù hợp, nhưng cần nhiều phép cộng/trừ/nội suy hơn và có overhead lớn hơn ở dữ liệu nhỏ.
+Toom–Cook splits each operand into **more than two parts**, treats them as polynomial coefficients, evaluates at multiple points, multiplies pointwise, and interpolates. For instance, Toom-3 achieves a lower asymptotic exponent than Karatsuba in the appropriate model, at the cost of more additions, subtractions, and interpolation overhead on small inputs.
 
-Karatsuba chính là một **trường hợp cơ bản quan trọng của tư duy đánh giá–tái tổ hợp** trong nhân đa thức, nhưng không nên gọi mọi Toom–Cook hay FFT là “Karatsuba”.
+Karatsuba is a **foundational special case of evaluation–interpolation thinking** in polynomial multiplication, though you should not conflate every Toom–Cook or FFT algorithm with "Karatsuba".
 
-## 16. So sánh các lựa chọn nhân số lớn
+## 16. Comparing Large-Integer Multiplication Options
 
-| Thuật toán | Tư tưởng | Bậc thời gian thường nêu | Khi có ích |
+| Algorithm | Core idea | Typical stated complexity | When useful |
 |---|---|---|---|
-| Nhân từng chữ số (schoolbook) | Xét mọi cặp chữ số | **O(n²)** | Số nhỏ, base case, code đơn giản |
-| Karatsuba | Chia đôi, **3 tích con** | **O(n^{log₂3})≈O(n^{1,585})** | Số trung bình/lớn, kích thước có lợi cho đệ quy |
-| Toom–Cook | Chia nhiều phần và nội suy | Phụ thuộc số phần; có biến thể tốt hơn Karatsuba | Kích thước lớn hơn ngưỡng crossover |
-| Nhân bằng FFT/NTT | Convolution trong miền biến đổi | Thường gần **O(n log n)** trong mô hình phù hợp | Dãy rất dài, tối ưu hiệu năng cao |
-| `BigInteger.multiply` | API thư viện, có tối ưu nội bộ | Phụ thuộc kích thước/JDK/cài đặt | Ứng dụng Java thật khi không cần tự cài |
+| Schoolbook digit-by-digit | Multiply all digit pairs | **O(n²)** | Small numbers, base cases, simple code |
+| Karatsuba | Split in two, **3 sub-products** | **O(n^{log₂3})≈O(n^{1.585})** | Medium/large numbers where recursion pays off |
+| Toom–Cook | Split into k parts and interpolate | Depends on k; better exponents than Karatsuba | Sizes above crossover threshold |
+| FFT/NTT multiplication | Convolution in transform domain | Typically near **O(n log n)** in suitable models | Very long sequences, high-performance libraries |
+| `BigInteger.multiply` | Standard library API, internally optimized | Depends on size/JDK/implementation | Real Java apps when custom implementation isn't required |
 
-**Chú ý khi so độ phức tạp:** n là độ dài theo **bit hoặc limb**, không phải giá trị nguyên của số. Nếu x≈10^1000, n theo chữ số thập phân là khoảng 1001, chứ không phải 10^1000. Không nói “O(x^{1,585})” nếu x là giá trị số.
+**Watch units in complexity bounds:** n is the length in **bits or limbs**, not the numeric value of the integer. If `x≈10^1000`, n in decimal digits is ~1001, not `10^1000`. Never write `O(x^{1.585})` when x denotes the numeric value.
 
-Ngoài ra, thao tác **đọc và in** số dài n chữ số cũng tốn ít nhất Ω(n) ký tự, và chuyển đổi giữa cơ số nhị phân và thập phân có chi phí thực tế riêng. Khi benchmark phải tách thao tác parse/format khỏi phép nhân lõi.
+Furthermore, **reading and printing** an n-digit number takes at least Ω(n) characters, and binary-to-decimal conversion adds its own practical cost. Always isolate parsing/formatting from core multiplication during benchmarks.
 
-## 17. Bộ nhớ, đệ quy và chi phí cấp phát BigInteger
+## 17. Memory, Recursion Depth, and `BigInteger` Allocation Overhead
 
-### Độ sâu và kích thước kết quả
+### Depth and Result Size
 
-Mỗi lần chia làm độ dài bit của toán hạng giảm xấp xỉ một nửa, nên độ sâu một nhánh đệ quy là **O(log n)**. Tích của hai số n bit có thể cần tối đa khoảng **2n bit** để biểu diễn chính xác; không được ép kết quả trở lại n bit và mất phần cao.
+Each split roughly halves operand bit length, so recursion depth along any branch is **O(log n)**. The product of two n-bit numbers can require up to **2n bits** to store exactly; never truncate results back to n bits and drop high bits.
 
-Với implementation đệ quy lưu các kết quả z0,z2,zSum và BigInteger trung gian, tổng dữ liệu **đang sống** dọc một đường đệ quy có thể được kiểm soát ở mức tuyến tính theo n trong mô hình lưu trữ đơn giản, bên cạnh stack O(log n). Tuy nhiên số đối tượng và bộ đệm **cấp phát trong toàn bộ quá trình** lớn hơn rất nhiều; garbage collector của Java có thể khiến **peak heap thực tế** khác đáng kể dự đoán lý thuyết.
+In a recursive implementation storing `z0`, `z2`, `zSum`, and temporary `BigInteger`s, live memory along an active recursion path can remain linear in n under simple storage assumptions, alongside O(log n) stack frames. However, **total objects and buffers allocated across the full run** are substantially larger; Java garbage collection can make **actual peak heap usage** differ markedly from theoretical bounds.
 
-**Không coi chương trình dùng BigInteger là một cách tối ưu RAM.** Nó là cách viết rõ ràng, tránh phải tự code carry/borrow khi học công thức. Một thư viện sản xuất thường dùng mảng limb và quản lý buffer chuyên dụng để giảm cấp phát.
+**Do not treat the `BigInteger` version as RAM-optimal.** It is written for clarity so carries and borrows don't obscure the algorithm. Production bignum engines use flat limb arrays and preallocated scratch buffers to minimize allocations.
 
-### Tràn kích thước dịch bit
+### Shift-Count Overflow
 
-BigInteger hỗ trợ số rất lớn, nhưng tham số `shiftLeft(int n)` vẫn là **int**, và mảng bên trong phải cấp phát được. Với đầu vào khổng lồ đến mức `2*half` không biểu diễn được hoặc bộ nhớ không đủ, bản cài này **không cam kết** xử lý. Các giới hạn vật lý và API vẫn tồn tại dù kiểu dữ liệu được gọi là “arbitrary precision”.
+Although `BigInteger` handles huge integers, `shiftLeft(int n)` takes an **`int`**, and backing arrays must still fit in memory. For inputs so massive that `2*half` overflows `int` or exhausts RAM, this implementation **makes no guarantee**. Physical and API limits still apply even to "arbitrary-precision" types.
 
-### Stack overflow?
+### Stack Overflow?
 
-Độ sâu O(log n) thường không lớn cho số có kích thước thực tế, nhưng không có thuật toán đệ quy nào được miễn hoàn toàn giới hạn stack của JVM. Nếu phát triển hệ thống khắt khe, có thể quản lý stack tường minh hoặc đặt ràng buộc input/heap rõ ràng. Với bài học cỡ vài trăm/vài nghìn bit, đây không phải vấn đề lớn nhất; overhead cấp phát và ngưỡng base case quan trọng hơn.
+O(log n) depth is modest for practical input sizes, yet no recursive algorithm is immune to JVM stack limits. Production systems under strict constraints can convert to explicit stacks or enforce input/heap quotas. For learning-sized inputs of hundreds or thousands of bits, stack depth is rarely the bottleneck; allocation overhead and the base-case threshold matter much more.
 
-### Đầu vào không đáng tin cậy
+### Untrusted Inputs
 
-Nếu API nhận số thập phân dài hàng triệu ký tự từ client, hãy đặt giới hạn độ dài và kiểm soát tài nguyên. Không nên cho phép một yêu cầu tùy ý tạo cây hàng triệu BigInteger trung gian mà không có quota CPU/heap. Kích thước input là một tham số bảo vệ hệ thống, không chỉ bài toán lý thuyết.
+If a service accepts decimal strings millions of characters long from clients, enforce length caps and resource quotas. Never let an untrusted request spawn millions of intermediate `BigInteger` objects without CPU/heap limits. Input size is a system-protection parameter, not just a theoretical detail.
 
-## 18. Các sai lầm thường gặp khi cài Karatsuba
+## 18. Common Mistakes When Implementing Karatsuba
 
-1. **Dùng bốn tích con thay vì ba:** vẫn đúng phép nhân, nhưng không có lợi thế số mũ Karatsuba.
-2. **Nhầm z₁ với (a+b)(c+d):** thiếu trừ z0 và z2, đếm trùng các tích cao/thấp.
-3. **Gắn z0 với ac và z2 với bd rồi dịch sai:** phải thống nhất thấp×thấp ở B^0, cao×cao ở B^{2m}.
-4. **Tách số theo 10^m nhưng ghép bằng dịch bit:** sai cơ số.
-5. **Tách theo 2^k nhưng ghép bằng cách nối chuỗi thập phân:** sai vị trí.
-6. **Dịch z₂ một lần k thay vì 2k:** hệ số cao cần nhân B^{2k}.
-7. **Bỏ carry của z0 vì tưởng phần thấp chỉ có k chữ số:** z0 có thể dài tới 2k chữ số.
-8. **Giả định tổng (a+b) luôn có đúng n/2 chữ số:** có thể dài hơn một chữ số/bit.
-9. **Chỉ xử lý độ dài chẵn:** số có n lẻ vẫn cần tách với floor/ceil.
-10. **Đệ quy không giảm kích thước:** có thể treo hoặc StackOverflowError, nhất là ngưỡng quá thấp.
-11. **Không có base case:** Karatsuba đệ quy vô hạn ở các số nhỏ.
-12. **Base case dùng long nhưng giữ 64 bit mỗi toán hạng:** tích có thể vượt long, sai dù phần còn lại dùng BigInteger.
-13. **Nhầm 30 bit với 30 chữ số thập phân:** hai kích thước rất khác.
-14. **Coi 0 là số có bit length không nhỏ:** BigInteger.ZERO.bitLength()==0.
-15. **Không kiểm 0 sớm:** tạo nhiều nhánh nhân với 0 vô ích khi độ dài lệch nhau.
-16. **Tách số âm trực tiếp bằng bitmask:** biểu diễn hai phần bù khiến low/high không còn theo giả thiết không âm đơn giản.
-17. **Dùng Math.abs(Long.MIN_VALUE) cho input long âm:** overflow và giữ dấu âm.
-18. **Quên dấu khi hai toán hạng trái dấu:** kết quả đáng ra âm.
-19. **Quên trường hợp hai số cùng âm:** tích đáng ra dương.
-20. **Cho phép null âm thầm đi vào recursive method:** ném NullPointerException khó hiểu thay vì hợp đồng rõ.
-21. **Nhầm BigInteger.shiftLeft(k) với nhân 10^k:** nó nhân 2^k.
-22. **Tưởng BigInteger có độ phức tạp O(1) khi cộng/trừ số n bit:** chúng cần đi qua các word, chi phí phụ thuộc n.
-23. **Tính T(n)=3T(n/2) rồi quên O(n) ghép:** thiếu chi phí thực tế dù bậc số mũ không đổi.
-24. **Tưởng chia đôi đồng nghĩa O(log n) thời gian:** có ba nhánh đệ quy tại mỗi nút.
-25. **Nói Karatsuba luôn nhanh hơn nhân thường:** overhead có thể chi phối ở n nhỏ.
-26. **Không benchmark crossover threshold:** dùng ngưỡng tùy tiện có thể chậm.
-27. **So Karatsuba với BigInteger.multiply mà không warm-up JVM:** số đo JIT không đáng tin.
-28. **Đưa toString/println vào vùng benchmark:** đo formatting thay vì multiply.
-29. **Tạo BigInteger mới cho từng chữ số và sao chép toàn chuỗi ở mọi nút:** tăng overhead đáng kể.
-30. **Quên chuẩn hóa leading zeros trong mảng limbs:** tạo nhiều nhánh 0 và có thể tính sai bit length.
-31. **Lưu số dưới dạng chuỗi rồi cắt không xét dấu:** dấu '-' không phải chữ số.
-32. **Dùng double/Math.pow để tính lũy thừa 10 của số lớn:** có thể mất tính chính xác.
-33. **Dồn tích digit vào int[] không kiểm số lần cộng:** số trung gian có thể overflow trước khi truyền carry.
-34. **Không xử lý borrow khi tự cài zS−z0−z2 trên mảng:** tạo hệ số âm giả.
-35. **Không dùng kiểu đủ rộng cho limb product:** một tích limb có thể overflow.
-36. **Nhầm các phép dịch của mảng little-endian với big-endian:** thêm limb 0 sai đầu.
-37. **So hai thuật toán cùng dùng một công thức lỗi:** nên có schoolbook và oracle thư viện độc lập.
-38. **Chỉ test số nhỏ nằm dưới threshold:** không hề chạy nhánh Karatsuba, chưa kiểm zS/cross.
-39. **Chỉ test số chẵn bit length:** bỏ bug n lẻ và lệch high/low.
-40. **Chỉ test số dương:** bỏ bug dấu.
-41. **Dùng số có nhiều chữ số 9 nhưng không kiểm carry:** lỗi có thể ẩn ở trường hợp khác.
-42. **In tất cả kết quả ngẫu nhiên trong test:** xuất I/O khổng lồ, làm chậm kiểm thử.
-43. **Không kiểm độ dài kết quả có thể tới 2n bit:** nguy cơ truncate nếu lưu mảng cố định n.
-44. **Nhầm nhân đa thức/chập với phép cộng từng hệ số không carry:** số nguyên còn cần chuẩn hóa cơ số.
-45. **Coi BigInteger.multiply trong code kiểm thử là bằng chứng tự cài Karatsuba:** phép nhân chính phải tách rành mạch với oracle.
-46. **Tuyên bố chương trình luôn O(n^{1,585}) bao gồm cả parse/string conversion:** phân tích lõi nhân khác toàn pipeline.
-47. **Dùng Karatsuba cho số 64-bit bình thường không cần:** `Math.multiplyExact` hoặc BigInteger trực tiếp thường đơn giản hơn.
-48. **Kỳ vọng dùng Karatsuba giải mọi bài modulo lớn:** cần xác định mục tiêu là tích nguyên đầy đủ hay tích modulo M; đôi khi có thuật toán modular trực tiếp tốt hơn.
-49. **Không chặn input quá lớn trên service:** CPU/heap denial-of-service.
-50. **Không có test số độ dài lệch nhau:** bỏ bug khi high của operand ngắn bằng 0.
+1. **Computing four sub-products instead of three:** still multiplies correctly, but loses Karatsuba's asymptotic speedup.
+2. **Setting `z₁ = (a+b)(c+d)`:** forgets to subtract `z0` and `z2`, double-counting high and low products.
+3. **Mixing up `z0` with `ac` and `z2` with `bd` then shifting wrongly:** low×low belongs at `B^0` and high×high at `B^{2m}`.
+4. **Splitting by `10^m` but recombining with bit shifts:** mismatched bases.
+5. **Splitting by `2^k` but recombining via decimal string concatenation:** wrong positional weights.
+6. **Shifting `z₂` by `k` instead of `2k`:** the high-part product needs `B^{2k}`.
+7. **Dropping carries from `z0` assuming the low half stays k digits wide:** `z0` can reach 2k digits.
+8. **Assuming `a+b` always fits in `n/2` digits:** sums can carry an extra digit or bit.
+9. **Handling only even lengths:** odd n still works cleanly using floor/ceil splits.
+10. **Non-shrinking recursion:** can hang or throw `StackOverflowError`, especially if the threshold is set too low.
+11. **Missing base case:** Karatsuba recurses infinitely on small integers.
+12. **Using `long` in the base case for 64-bit operands:** products overflow `long`, failing even though the rest uses `BigInteger`.
+13. **Confusing 30 bits with 30 decimal digits:** completely different magnitudes.
+14. **Assuming 0 has non-trivial bit length:** `BigInteger.ZERO.bitLength()==0`.
+15. **Skipping early zero checks:** spawns pointless zero-multiplication subtrees on unbalanced inputs.
+16. **Applying bitmasks directly to negative numbers:** two's-complement representation violates non-negative limb assumptions.
+17. **Calling `Math.abs(Long.MIN_VALUE)` on signed `long` inputs:** overflows and stays negative.
+18. **Forgetting the minus sign when operand signs differ:** product should be negative.
+19. **Forgetting two negatives make a positive:** product should be positive.
+20. **Letting `null` slip into the recursive helper:** causes confusing `NullPointerException`s instead of clear contract checks.
+21. **Confusing `BigInteger.shiftLeft(k)` with multiplying by `10^k`:** it multiplies by `2^k`.
+22. **Assuming `BigInteger` addition/subtraction is O(1) on n-bit numbers:** they traverse words, scaling with n.
+23. **Writing `T(n)=3T(n/2)` without the O(n) combine step:** omits real linear work even though the exponent stays the same.
+24. **Thinking halving implies O(log n) total time:** there are three recursive branches per node.
+25. **Claiming Karatsuba is always faster than schoolbook:** overhead dominates at small n.
+26. **Never benchmarking the crossover threshold:** an arbitrary threshold can hurt performance.
+27. **Benchmarking Karatsuba against `BigInteger.multiply` without JVM warm-up:** JIT measurements will be unreliable.
+28. **Including `toString`/`println` inside timed loops:** measures formatting instead of multiplication.
+29. **Allocating fresh `BigInteger`s per digit and copying strings at every node:** adds massive overhead.
+30. **Forgetting to trim leading zero limbs in array representations:** spawns zero subtrees and miscomputes lengths.
+31. **Slicing string representations without checking the sign:** `'-'` is not a digit.
+32. **Using `double`/`Math.pow` for large powers of 10:** loses precision.
+33. **Accumulating digit products in `int[]` without bounding additions:** intermediates can overflow before carry propagation.
+34. **Mishandling borrows in manual `zS−z0−z2` on arrays:** produces invalid negative limbs.
+35. **Using too narrow a type for limb products:** single limb products can overflow.
+36. **Confusing little-endian vs. big-endian limb shifts:** prepends zeros at the wrong end.
+37. **Comparing two implementations using the same buggy formula:** pair with schoolbook and independent library oracles.
+38. **Testing only numbers below the threshold:** Karatsuba recursion never executes, leaving `zS`/`cross` untested.
+39. **Testing only even bit lengths:** misses odd-n and asymmetric high/low bugs.
+40. **Testing only positive numbers:** misses sign bugs.
+41. **Testing numbers full of 9s without checking carries:** masks carry bugs on other inputs.
+42. **Printing every random test result:** creates massive I/O slowdown.
+43. **Assuming the product fits in n bits:** risks truncation in fixed-size arrays instead of allowing `2n` bits.
+44. **Confusing polynomial convolution with carry-free addition:** integer products require base carry normalization.
+45. **Using `BigInteger.multiply` inside Karatsuba itself instead of just the oracle:** defeats implementing the algorithm.
+46. **Claiming O(n^{1.585}) for the whole pipeline including decimal parsing/formatting:** core multiplication and string conversion have different costs.
+47. **Using Karatsuba on ordinary 64-bit numbers unnecessarily:** `Math.multiplyExact` or direct `BigInteger` is simpler.
+48. **Expecting Karatsuba to solve every large modular multiplication:** often direct modular algorithms are better than multiplying in full and reducing afterward.
+49. **Failing to cap input sizes in services:** exposes CPU/heap denial-of-service.
+50. **Skipping heavily unbalanced test lengths:** misses bugs when the shorter operand's high half is 0.
 
-## 19. Bài tập áp dụng
+## 19. Applied Exercises
 
-**Bài 1 — Tự tính ba tích.** Với X=2468 và Y=1357, tách theo M=100 và tính z0, z2, zS, cross, rồi ghép. So với nhân thường. Không được nhân trực tiếp X·Y làm phương pháp chính.
+**Exercise 1 — Trace the three products.** For X=2468 and Y=1357, split with M=100, compute `z0`, `z2`, `zS`, `cross`, and recombine. Compare against column multiplication without multiplying `X·Y` directly as the main method.
 
-**Bài 2 — Đổi cơ số.** Viết công thức Karatsuba khi tách theo M=2^16. Cho số có độ dài bit lẻ và minh họa high/low; giải thích tại sao `shiftLeft(16)` tương ứng nhân M, không nhân 10^16.
+**Exercise 2 — Change of base.** Write Karatsuba's formula when splitting at `M=2^16`. Pick an odd-bit-length example, show its high/low parts, and explain why `shiftLeft(16)` multiplies by M rather than `10^16`.
 
-**Bài 3 — Kiểm threshold.** Thử `BASE_CASE_BITS` lần lượt 15, 20, 25, 30 trên cùng bộ số 64..4096 bit, đối chiếu kết quả BigInteger.multiply, đo thời gian median. Đừng tăng lên 64 mà không sửa phép nhân long ở base case.
+**Exercise 3 — Threshold experiment.** Test `BASE_CASE_BITS` at 15, 20, 25, and 30 across 64..4096-bit inputs, verify results against `BigInteger.multiply`, and measure median runtimes. Do not raise it to 64 without changing base-case `long` multiplication.
 
-**Bài 4 — Số âm.** Kiểm `−1×−1`, `−12345×6789`, `0×số rất lớn`, `số rất lớn×−1`. Viết chứng minh tách trị tuyệt đối rồi gắn dấu là đủ.
+**Exercise 4 — Negative inputs.** Verify `−1×−1`, `−12345×6789`, `0×huge`, and `huge×−1`. Write out the proof that stripping signs before recursion and reapplying the sign afterward is sufficient.
 
-**Bài 5 — Đếm số lời gọi.** Bổ sung bộ đếm số lời gọi recursive và số base-case multiplications. So tốc độ tăng của số lá với `n^{log₂3}` ở n=2^k, có dừng ở ngưỡng>1. Nêu vì sao số lời gọi không xác định duy nhất từ n nếu một số phần con bằng 0.
+**Exercise 5 — Call counters.** Add counters for recursive calls and base-case multiplications. Compare leaf growth against `n^{log₂3}` at `n=2^k` (stopping above 1). Explain why call counts aren't uniquely determined by n alone when some sub-parts evaluate to 0.
 
-**Bài 6 — Xây BigInt theo B=10⁴.** Cài parse decimal → little-endian limbs; các hàm add/subtract/shiftLimbs, schoolbook; sau đó thay phần nhân lớn bằng Karatsuba. Đối chiếu với BigInteger.multiply trên hàng nghìn cặp random.
+**Exercise 6 — Build a `B=10⁴` BigInt.** Implement decimal parsing into little-endian limbs, `add`/`subtract`/`shiftLimbs`, and schoolbook multiplication; then swap in Karatsuba for large inputs. Cross-check against `BigInteger.multiply` on thousands of random pairs.
 
-**Bài 7 — Thử toàn chữ số 9.** Cho X=10^k−1, Y=10^k−1, chứng minh:
+**Exercise 7 — All-nines identity.** For `X=10^k−1`, `Y=10^k−1`, prove:
 
 **`XY=10^{2k}−2·10^k+1`**.
 
-Dùng công thức này làm oracle không phụ thuộc phép nhân lớn khi test k=1..1000.
+Use this formula as a multiplication-free oracle to test `k=1..1000`.
 
-**Bài 8 — Karatsuba cho đa thức.** Với A(t)=a0+a1t và B(t)=b0+b1t, tính ba tích hệ số a0b0,a1b1,(a0+a1)(b0+b1), rồi suy ra hệ số t^1. Mở rộng chia mảng đa thức thành hai nửa.
+**Exercise 8 — Karatsuba for polynomials.** Given `A(t)=a0+a1t` and `B(t)=b0+b1t`, compute the three coefficient products `a0b0`, `a1b1`, and `(a0+a1)(b0+b1)`, and deduce the `t^1` coefficient. Generalize to splitting polynomial arrays in half.
 
-**Bài 9 — So ngưỡng cơ sở khi mất cân bằng.** Tạo một số 4096-bit và một số 16-bit. Đo performance khi dùng thuật toán mặc định và phiên bản nhân với limb nhỏ theo O(n). Giải thích vì sao tổng quát O(n^{1,585}) không buộc lựa chọn đầu tiên nhanh nhất cho mọi hình dạng input.
+**Exercise 9 — Unbalanced threshold comparison.** Generate a 4096-bit number and a 16-bit number. Benchmark the default recursive multiplier against an O(n) big-by-small-limb multiplier. Explain why `O(n^{1.585})` does not automatically win on skewed shapes.
 
-**Bài 10 — Lựa chọn thuật toán theo miền.** Một ứng dụng chỉ nhân hai `long`, ứng dụng khác nhân 10.000 chữ số một lần, ứng dụng thứ ba nhân 1000 cặp dài 100.000 chữ số. Đề xuất lựa chọn giữa long+overflow check, BigInteger.multiply và nhân nhanh chuyên dụng, kèm tiêu chí xác minh chính xác và benchmark.
+**Exercise 10 — Domain-based selection.** One app multiplies two `long`s, another multiplies one pair of 10,000-digit numbers, and a third multiplies 1,000 pairs of 100,000-digit numbers. Recommend `long`+overflow checks, `BigInteger.multiply`, or specialized fast multiplication, along with verification and benchmarking criteria.
 
-## 20. Checklist trước khi nộp
+## 20. Pre-Submission Checklist
 
-- Đã xác định input là số nguyên có dấu, số không âm, hay chuỗi/mảng digits?
-- Đã ghi rõ n là **độ dài bit/limb**, không phải giá trị số?
-- Đã có base case đủ nhỏ và không tràn khi nhân trực tiếp?
-- Với đầu vào 0, có trả 0 ngay?
-- Với số âm, có tách `abs` trước bit mask rồi gắn lại dấu?
-- Khi n lẻ, cách tách high/low còn bảo toàn `x=xHigh·2^k+xLow`?
-- Đã chọn đúng cơ số M=2^k khi dùng `shiftLeft`?
-- Đã lấy đúng z0=low×low, z2=high×high?
-- Đã tính **zS=(high+low)(high+low)** của hai toán hạng bằng lần gọi nhân thứ ba?
-- Đã trừ cả z0 và z2 để có `cross=zS−z0−z2`?
-- Đã ghép **`z2·M²+cross·M+z0`** đúng vị trí?
-- Đã xử lý carry/borrow nếu tự cài arrays limbs?
-- Đã bảo đảm bài con của zS nhỏ hơn cha khi n>threshold?
-- Đã phân tích `T(n)=3T(n/2+O(1))+O(n)` và kết luận O(n^{log₂3})?
-- Đã tính overhead cấp phát/shift/add khi so thời gian thực?
-- Có benchmark trước khi khẳng định Karatsuba nhanh hơn nhân thường?
-- Đã tách BigInteger.multiply trong **oracle**, không dùng nó để thay ba phép nhân của thuật toán?
-- Đã so ít nhất với một thuật toán độc lập như schoolbook?
-- Đã test âm, 0, 1, số toàn bit 1, số gần lũy thừa 2, số lẻ bit length, số có độ dài rất khác?
-- Khi trả kết quả, có hỗ trợ đến **2n bit** và không mất chữ số cao?
-- Nếu làm hệ thống thật, có giới hạn độ dài input và theo dõi heap/CPU?
-- Nếu bài yêu cầu nhân modulo hoặc đa thức, đã xác định đúng phép toán và cơ số dữ liệu?
+- Are inputs clearly defined as signed integers, non-negative integers, or digit strings/arrays?
+- Is `n` stated to be the **bit/limb length**, not the numeric value?
+- Is the base case small enough to avoid overflow during direct multiplication?
+- Does zero input return 0 immediately?
+- Are negative inputs stripped via `abs` before bit masking, with the sign reapplied afterward?
+- When n is odd, does the high/low split preserve `x=xHigh·2^k+xLow`?
+- Is the shift factor `M=2^k` matched properly with `shiftLeft`?
+- Are `z0=low×low` and `z2=high×high` assigned consistently?
+- Is **`zS=(high+low)(high+low)`** computed via the third recursive call?
+- Are both `z0` and `z2` subtracted to obtain `cross=zS−z0−z2`?
+- Are terms recombined at the right weights in **`z2·M²+cross·M+z0`**?
+- Are carries and borrows handled cleanly in custom limb-array implementations?
+- Is the `zS` subproblem guaranteed smaller than the parent whenever `n>threshold`?
+- Have you derived `T(n)=3T(n/2+O(1))+O(n)` and concluded `O(n^{log₂3})`?
+- Have you accounted for allocation, shifting, and addition overhead in practical performance?
+- Did you benchmark before claiming Karatsuba beats schoolbook?
+- Is `BigInteger.multiply` isolated strictly to the **oracle**, never replacing the algorithm's three recursive calls?
+- Have you cross-checked against at least one independent algorithm like schoolbook?
+- Have you tested negative numbers, 0, 1, all-ones, near powers of 2, odd bit lengths, and heavily skewed lengths?
+- Does the output accommodate up to **2n bits** without truncating high digits?
+- For production services, are input length caps and heap/CPU limits enforced?
+- For modular or polynomial variants, are the exact operation and base clearly specified?
 
-**Kết luận:** Karatsuba biến bài toán nhân hai số lớn thành **ba phép nhân trên các nửa** nhờ đẳng thức:
+**Conclusion:** Karatsuba turns large-integer multiplication into **three half-sized multiplications** via the identity:
 
 **`(aM+b)(cM+d)=acM²+[(a+b)(c+d)−ac−bd]M+bd`**.
 
-So với bốn phép nhân tự nhiên của phép khai triển, ba phép nhân giúp đạt **O(n^{log₂3})≈O(n^{1,585})** thay vì O(n²). Thuật toán đúng với số nguyên có dấu nếu tính trên trị tuyệt đối rồi gắn dấu, đúng với độ dài lẻ nếu tách/ghép theo cùng cơ số, và cần một base case tránh overflow. Đây cũng là ví dụ tiêu biểu cho việc **giảm số tích bằng một biến đổi đại số**, liên hệ trực tiếp với nhân đa thức và convolution. Muốn dùng trong thực tế, hãy đối chiếu với phép nhân độc lập, đo hiệu năng tại những kích thước thật, và cân nhắc thư viện `BigInteger.multiply` đã được tối ưu khi không bắt buộc tự cài.
+Compared to the four natural products of direct expansion, three products yield **O(n^{log₂3})≈O(n^{1.585})** instead of O(n²). The algorithm works for signed integers by separating magnitudes and restoring the sign, handles odd lengths by splitting and recombining in the same base, and relies on an overflow-safe base case. It is a classic demonstration of **reducing multiplications through an algebraic identity**, connecting directly to polynomial multiplication and convolution. In real applications, validate against independent multipliers, benchmark at realistic sizes, and prefer the optimized `BigInteger.multiply` library routine unless a custom implementation is required.

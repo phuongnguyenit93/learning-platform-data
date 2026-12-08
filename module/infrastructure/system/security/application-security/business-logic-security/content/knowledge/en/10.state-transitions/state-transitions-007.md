@@ -1,117 +1,117 @@
-# Transition rollback — Đảo ngược chuyển trạng thái an toàn
+# Transition rollback — Safe reversal of state transitions
 
-## 1. Vì sao rollback là một vấn đề bảo mật nghiệp vụ?
+## 1. Why is rollback a business logic security concern?
 
-Trong một hệ thống nghiệp vụ, trạng thái không chỉ là nhãn hiển thị. Nó quyết định một hồ sơ còn được sửa hay không, bằng chứng phê duyệt nào có hiệu lực và tác vụ nào được phép tạo ra tác động tài chính.
+In a business system, state is not merely a display label. It governs whether a record can still be edited, which approval evidence is valid, and which jobs are allowed to produce financial effects.
 
-Giả sử một lệnh chi đã đi qua các bước:
+Suppose a payment order has moved through these steps:
 
 ```text
 DRAFT → PENDING_APPROVAL → APPROVED → EXECUTING → PAID
 ```
 
-Khi phát hiện sai thông tin, người dùng có thể muốn “quay lại bước trước”. Nếu ứng dụng chỉ thực hiện `state = previousState`, thao tác này có thể mở ra một đường tấn công:
+Upon discovering incorrect details, a user may want to "go back to the previous step." If the application simply executes `state = previousState`, this operation can open an attack path:
 
-- Đưa lệnh chi đã thanh toán về trạng thái được phép thanh toán lần nữa.
-- Thu hồi phê duyệt nhưng vẫn giữ tác vụ chuyển tiền đang chờ chạy.
-- Cho sửa số tiền rồi tiếp tục dùng phê duyệt dành cho số tiền cũ.
-- Phát lại yêu cầu thu hồi cũ để tác động vào một vòng phê duyệt mới.
-- Dùng quyền tạo hồ sơ để gọi chức năng thu hồi vốn chỉ dành cho người quản lý phê duyệt.
+- Moving an already paid payment order back into a state permitted to pay again.
+- Revoking approval while leaving a pending funds-transfer job queued to run.
+- Allowing amount edits and then continuing to use an approval meant for the old amount.
+- Replaying an old revocation request to affect a new approval round.
+- Using record-creation permissions to invoke a revocation feature meant only for approval managers.
 
-Trong phạm vi bảo vệ logic nghiệp vụ, **transition rollback sau khi commit phải được thiết kế như một hành động nghiệp vụ mới**, với quyền, điều kiện, tác động và dấu vết riêng. Không thể suy ra quyền thực hiện hành động này chỉ từ quyền thực hiện bước tiến trước đó.
+Within business logic security, **a post-commit transition rollback must be designed as a new business action**, with its own permissions, conditions, effects, and audit trail. Permission to perform this action cannot be inferred solely from permission to perform the prior forward step.
 
-Sau bài học, bạn cần phân biệt được các loại rollback, định nghĩa điều kiện thu hồi an toàn, xử lý cuộc đua với tác vụ thực thi và kiểm thử các cách lạm dụng đường quay lui của state machine.
+After this lesson, you should be able to distinguish types of rollback, define safe revocation conditions, handle races with execution tasks, and test abuse vectors targeting backward paths in a state machine.
 
-## 2. Phân biệt bốn khái niệm dễ nhầm
+## 2. Distinguishing four easily confused concepts
 
-| Khái niệm | Xảy ra khi nào? | Ý nghĩa | Giới hạn cần nhớ |
+| Concept | When does it happen? | Meaning | Limits to remember |
 | --- | --- | --- | --- |
-| Rollback transaction cơ sở dữ liệu | Các thay đổi còn thuộc transaction chưa commit | Hủy các thay đổi dữ liệu trong phạm vi transaction đó | Không tự thu hồi email, HTTP request hay giao dịch bên ngoài đã được thực hiện |
-| Chuyển trạng thái đảo ngược | Một bước nghiệp vụ đã commit nhưng chính sách còn cho phép thu hồi | Tạo một transition mới để hủy hiệu lực hoặc đưa hồ sơ về trạng thái cần xử lý lại | Phải đánh giá trạng thái hiện tại, quyền hiện tại và các tác động đã phát sinh |
-| Giao dịch bù, hay compensation | Một tác động đã xảy ra và không thể xóa bằng rollback cục bộ | Thực hiện một hành động mới, chẳng hạn hoàn tiền cho một khoản đã thu | Có thể bất đồng bộ, có thể thất bại và không nhất thiết khôi phục thế giới về đúng trạng thái ban đầu |
-| Khôi phục snapshot hoặc backup | Vận hành khôi phục dữ liệu sau sự cố | Phục hồi một phần hay toàn bộ dữ liệu theo quy trình vận hành | Không thay thế API thu hồi nghiệp vụ; cần đối soát với các tác động bên ngoài |
+| Database transaction rollback | Changes belong to an uncommitted transaction | Discards data changes within that transaction's scope | Does not automatically undo emails, HTTP requests, or external transactions already executed |
+| Reverse state transition | A business step committed yet policy still permits revocation | Creates a new transition to invalidate or move the record into a rework state | Must evaluate current state, current permissions, and already-triggered effects |
+| Compensating transaction (compensation) | An effect already occurred and cannot be erased by local rollback | Executes a new action, such as refunding a captured charge | Can be asynchronous, can fail, and does not necessarily restore the world to its exact initial state |
+| Snapshot or backup restore | Operational data recovery after an incident | Restores part or all of data per operational procedures | Does not replace business revocation APIs; requires reconciliation against external effects |
 
-Ví dụ, nếu transaction cập nhật lệnh chi và ghi audit thất bại trước commit, cơ sở dữ liệu có thể hủy cả hai thay đổi. Nếu ứng dụng đã gọi nhà cung cấp và tiền đã được chuyển, rollback transaction tiếp theo không làm tiền tự quay lại.
+For example, if a transaction updating a payment order and writing an audit fails before commit, the database can discard both changes. If the application already called the provider and funds moved, rolling back a subsequent transaction does not pull the money back.
 
-Một tình huống khác là kẻ tấn công cố đưa hệ thống về trạng thái cũ để tận dụng quyền hoặc bằng chứng cũ. Đây là lạm dụng đường rollback, không phải một lần hoàn tác hợp lệ chỉ vì trạng thái đích từng tồn tại trong lịch sử.
+Another scenario is an attacker trying to push the system back into an old state to exploit old permissions or old evidence. That is rollback-path abuse, not a valid undo simply because the target state existed earlier in history.
 
-## 3. Mô hình nghiệp vụ xuyên suốt
+## 3. Running business model
 
-Xét lệnh chi có các trạng thái sau:
+Consider a payment order with these states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `DRAFT` | Người lập đang chuẩn bị nội dung |
-| `PENDING_APPROVAL` | Nội dung đã được gửi để phê duyệt |
-| `APPROVED` | Có phê duyệt hợp lệ cho nội dung và vòng phê duyệt hiện tại |
-| `REVIEW_REQUIRED` | Phê duyệt đã bị thu hồi; hồ sơ phải được rà soát và gửi duyệt lại |
-| `EXECUTING` | Hệ thống đã nhận trách nhiệm thực thi một lệnh chuyển tiền cụ thể |
-| `PAID` | Đã có bằng chứng thanh toán thành công |
+| `DRAFT` | Creator is preparing the content |
+| `PENDING_APPROVAL` | Content has been submitted for approval |
+| `APPROVED` | Valid approval exists for current content and approval round |
+| `REVIEW_REQUIRED` | Approval was revoked; record must be reviewed and resubmitted |
+| `EXECUTING` | System has claimed responsibility for executing a specific transfer instruction |
+| `PAID` | Evidence of successful payment exists |
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING_APPROVAL: Gửi duyệt
-    PENDING_APPROVAL --> APPROVED: Phê duyệt hợp lệ
-    APPROVED --> REVIEW_REQUIRED: Thu hồi phê duyệt
-    REVIEW_REQUIRED --> PENDING_APPROVAL: Rà soát và gửi lại
-    APPROVED --> EXECUTING: Nhận thực thi nguyên tử
-    EXECUTING --> PAID: Xác nhận thanh toán
+    DRAFT --> PENDING_APPROVAL: Submit for approval
+    PENDING_APPROVAL --> APPROVED: Valid approval
+    APPROVED --> REVIEW_REQUIRED: Revoke approval
+    REVIEW_REQUIRED --> PENDING_APPROVAL: Review and resubmit
+    APPROVED --> EXECUTING: Atomic execution claim
+    EXECUTING --> PAID: Confirm payment
 ```
 
-Sơ đồ chỉ trình bày các cạnh cần cho bài học. Các nhánh từ chối, hủy hồ sơ, lỗi thực thi, đối soát và hoàn tiền cần được thiết kế riêng khi triển khai hệ thống thực tế.
+The diagram shows only edges needed for this lesson. Rejection, cancellation, execution failure, reconciliation, and refund branches must be designed separately when implementing a real system.
 
-Ở đây, rollback của bước phê duyệt là `APPROVED → REVIEW_REQUIRED`. Ta cố ý không quay về `DRAFT` rồi giữ nguyên mọi thuộc tính khác: việc thu hồi phải làm mất hiệu lực phê duyệt cũ và buộc hồ sơ đi qua các kiểm tra cần thiết lần nữa.
+Here, the rollback of the approval step is `APPROVED → REVIEW_REQUIRED`. We intentionally do not return to `DRAFT` while leaving all other attributes intact: revocation must invalidate the old approval and force the record through required checks again.
 
-Quy tắc ví dụ:
+Example rules:
 
-1. Chỉ người có quyền thu hồi phê duyệt trên chính lệnh chi đó mới được thực hiện.
-2. Lệnh chi phải còn ở `APPROVED` và chưa có tiến trình thực thi nhận quyền xử lý.
-3. Mọi phê duyệt đang có hiệu lực của vòng hiện tại bị đánh dấu thu hồi.
-4. `version` và `approval_round` đều tăng; không quay ngược bộ đếm.
-5. Thu hồi, audit, outbox và kết quả idempotency được commit trong cùng transaction cục bộ.
-6. Từ `EXECUTING` trở đi, phải dùng quy trình xử lý thực thi hoặc đối soát phù hợp, không gọi lại đường thu hồi trước thực thi.
+1. Only an actor with permission to revoke approval on that exact payment order may perform it.
+2. The payment order must still be `APPROVED` and no execution process may have claimed processing rights yet.
+3. All active approvals for the current round are marked revoked.
+4. Both `version` and `approval_round` increment; counters never roll backward.
+5. Revocation, audit, outbox, and idempotency result commit in the same local transaction.
+6. From `EXECUTING` onward, appropriate execution-handling or reconciliation workflows must be used rather than calling the pre-execution revocation path.
 
-Đây là chính sách của ví dụ, không phải khẳng định mọi tổ chức đều phải có cùng tên trạng thái hoặc cùng người có thẩm quyền.
+This is the policy of the example, not an assertion that every organization must use the same state names or authorized roles.
 
-## 4. Những bất biến phải còn đúng sau rollback
+## 4. Invariants that must remain true after rollback
 
-Trước khi viết endpoint, hãy mô tả các điều kiện phải đúng với mọi lịch thực thi được cho phép.
+Before writing endpoints, describe the conditions that must hold across every allowed execution schedule.
 
-| Bất biến | Điều có thể hỏng nếu chỉ đổi nhãn trạng thái | Biện pháp trong thiết kế |
+| Invariant | What can break if only changing the state label | Design measure |
 | --- | --- | --- |
-| Không thực thi khi thiếu phê duyệt còn hiệu lực | Worker dùng tác vụ được tạo trước khi phê duyệt bị thu hồi | Ràng buộc tác vụ với vòng phê duyệt và nhận quyền thực thi bằng cập nhật nguyên tử |
-| Phê duyệt chỉ áp dụng cho đúng nội dung | Đổi người nhận hoặc số tiền sau rollback nhưng tái dùng chữ ký cũ | Gắn phê duyệt với vòng và dấu vân tay của dữ liệu nghiệp vụ được duyệt |
-| Một hiệu ứng tài chính không bị nhân đôi bởi retry | Cùng một lệnh chuyển tiền được gửi nhiều lần với mã mới | Lệnh thực thi bền vững và idempotency của hiệu ứng bên ngoài |
-| Quyền bị giới hạn theo đối tượng | Người có vai trò chung thu hồi hồ sơ của tenant khác | Lấy tenant từ danh tính tin cậy và kiểm tra quyền trên đối tượng |
-| Lịch sử không bị viết lại | Xóa phê duyệt cũ làm mất bằng chứng đã từng phê duyệt | Giữ bản ghi cũ, ghi trạng thái thu hồi và thêm sự kiện mới |
-| Phiên bản tiến về phía trước | Đặt lại version khiến request cũ trở nên hợp lệ | Tăng version sau mỗi thay đổi có liên quan |
-| Hiệu lực có thời hạn không được hồi sinh | Snapshot cũ khôi phục quyền, hạn mức hoặc báo giá đã hết hạn | Đánh giá lại theo thời gian và chính sách hiện tại |
-| Tài nguyên được hoàn trả đúng một lần nếu có | Retry thu hồi làm cộng số dư hoặc tồn kho hai lần | Sổ giao dịch hoặc bản ghi giải phóng có khóa duy nhất theo nghiệp vụ |
+| No execution without an active approval | Worker uses a task created before approval was revoked | Bind tasks to approval round and claim execution via atomic update |
+| Approval applies only to exact content | Changing payee or amount after rollback while reusing old signature | Bind approval to round and fingerprint of approved business data |
+| A financial effect is not duplicated by retries | Same transfer instruction sent multiple times with new IDs | Durable execution commands and external-effect idempotency |
+| Permissions scoped to the object | User with general role revokes another tenant's record | Take tenant from trusted identity and check object-level permissions |
+| History is not rewritten | Deleting old approvals erases evidence that approval once occurred | Keep old records, record revoked status, and append new events |
+| Versions move forward | Resetting version makes stale requests match again | Increment version after each relevant change |
+| Time-limited validity is not resurrected | Old snapshot restores expired permissions, limits, or quotes | Re-evaluate against current time and current policies |
+| Resources are refunded once if applicable | Retrying revocation credits balances or inventory twice | Ledger or release records with business-unique keys |
 
-### 4.1. Trạng thái quay lui, lịch sử vẫn tiến tới
+### 4.1. State steps back, history moves forward
 
-Ví dụ một hồ sơ có:
+Example record:
 
 ```text
-Trước thu hồi: state=APPROVED,        version=18, approval_round=3
-Sau thu hồi:   state=REVIEW_REQUIRED, version=19, approval_round=4
+Before revocation: state=APPROVED,        version=18, approval_round=3
+After revocation:  state=REVIEW_REQUIRED, version=19, approval_round=4
 ```
 
-Vòng 3 vẫn xuất hiện trong lịch sử nhưng các phê duyệt của vòng đó không còn cấp quyền thực thi. Lần gửi duyệt tiếp theo dùng vòng 4 theo chính sách của ví dụ.
+Round 3 still appears in history, but approvals from that round no longer grant execution authority. The next submission for approval uses round 4 per the example policy.
 
-Nếu phiên bản cũng quay từ 18 về 12, một request từng mang `expectedVersion=12` có thể vô tình khớp trở lại. Bộ đếm đơn điệu giúp phân biệt những lần hồ sơ có cùng nhãn trạng thái nhưng thuộc các thời điểm nghiệp vụ khác nhau.
+If version also rolled back from 18 to 12, a request carrying `expectedVersion=12` could accidentally match again. Monotonic counters distinguish times a record shares the same state label across different business moments.
 
-### 4.2. Không phục hồi toàn bộ snapshot một cách mù quáng
+### 4.2. Do not blindly restore entire snapshots
 
-Giả sử snapshot trước phê duyệt ghi người nhận A, số tiền 10 triệu và địa chỉ liên hệ cũ. Sau đó có thay đổi hợp lệ về địa chỉ, cờ chống gian lận hoặc quyền truy cập.
+Suppose the pre-approval snapshot recorded payee A, amount 10 million, and an old contact address. Afterward, legitimate updates occurred to contact address, anti-fraud flags, or access permissions.
 
-Khôi phục cả snapshot để “undo approve” có thể xóa những thay đổi độc lập đó. Hành động thu hồi nên chỉ cập nhật các trường mà hợp đồng nghiệp vụ của nó sở hữu. Nếu cần sửa nội dung lệnh chi, đó là hành động khác với kiểm tra và phiên bản riêng.
+Restoring the whole snapshot to "undo approve" can wipe out those independent changes. A revocation action should update only the fields owned by its business contract. Editing payment order content is a separate action with its own checks and versioning.
 
-## 5. Một thiết kế nguy hiểm trông như thế nào?
+## 5. What does a dangerous design look like?
 
 ```java
-// Ví dụ không an toàn: client quyết định trạng thái đích.
+// Unsafe example: client decides target state.
 public void rollback(UUID requestId, String previousState) {
     PurchaseRequest request = repository.findById(requestId).orElseThrow();
     request.setState(previousState);
@@ -119,29 +119,29 @@ public void rollback(UUID requestId, String previousState) {
 }
 ```
 
-Các vấn đề không nằm ở cú pháp Java:
+The problems do not lie in Java syntax:
 
-- Không xác định người gọi được phép thao tác trên hồ sơ nào.
-- Tin `previousState` do client cung cấp.
-- Không kiểm tra phiên bản và trạng thái nguồn.
-- Không vô hiệu hóa phê duyệt, lệnh thực thi hoặc token của vòng cũ.
-- Không xét tác động bên ngoài đã bắt đầu hay chưa.
-- Không có hợp đồng cho retry và không ghi rõ ý định nghiệp vụ.
+- Fails to identify which records the caller is allowed to operate on.
+- Trusts client-supplied `previousState`.
+- Does not check version or source state.
+- Does not invalidate approvals, execution commands, or tokens from the old round.
+- Does not check whether external effects have already begun.
+- Lacks a retry contract and does not capture business intent.
 
-Đổi `previousState` thành `history.getLastState()` vẫn chưa giải quyết được vấn đề. Trạng thái từng xuất hiện trong quá khứ không chứng minh rằng việc quay lại trạng thái đó hiện còn được phép.
+Replacing `previousState` with `history.getLastState()` still does not solve the problem. A state that existed in the past does not prove returning to that state is currently allowed.
 
-Một thiết kế nguy hiểm khác là xử lý ngoại lệ bằng cách mở transaction mới để ghi trả `oldState`:
+Another dangerous pattern is handling exceptions by opening a new transaction to write back `oldState`:
 
 ```text
-Transaction A: cập nhật một số dữ liệu rồi gặp lỗi
-Catch exception: Transaction B đặt state về oldState
+Transaction A: updates some data then hits an error
+Catch exception: Transaction B sets state back to oldState
 ```
 
-Nếu A đã rollback đúng, B có thể ghi đè thay đổi mới của tiến trình khác. Nếu A đã commit hoặc tạo tác động bên ngoài, B chỉ che khuất tác động đó. Phải xác định ranh giới commit và tình trạng hiệu ứng trước khi chọn rollback cục bộ hay compensation.
+If A properly rolled back, B can overwrite newer changes from another process. If A committed or triggered external effects, B merely obscures those effects. Commit boundaries and effect status must be determined before choosing local rollback or compensation.
 
-## 6. Thiết kế API theo ý định nghiệp vụ
+## 6. Designing business-intent APIs
 
-Thay vì cung cấp API chung kiểu `PATCH state=...`, hãy biểu diễn hành động cụ thể:
+Instead of exposing a generic `PATCH state=...` API, express the specific action:
 
 ```http
 POST /purchase-requests/8a81.../approval-revocations
@@ -151,13 +151,13 @@ Content-Type: application/json
 
 {
   "expectedVersion": 18,
-  "reason": "Thông tin người nhận cần được xác minh lại"
+  "reason": "Payee details need re-verification"
 }
 ```
 
-Server tự xác định trạng thái đích và danh tính người thao tác. Nếu hệ thống có bước chọn tenant trên giao diện, tenant được chọn vẫn phải được đối chiếu với danh tính và quyền; không được tin một `tenantId` tùy ý trong body.
+The server determines the target state and the acting user's identity. If the system includes a UI tenant selector, the selected tenant must still be verified against identity and permissions; never trust an arbitrary `tenantId` in the body.
 
-Một kết quả đã commit có thể được biểu diễn như sau:
+A committed result can be represented as:
 
 ```json
 {
@@ -169,103 +169,103 @@ Một kết quả đã commit có thể được biểu diễn như sau:
 }
 ```
 
-`stateAfterCommand` là kết quả tại thời điểm lệnh được áp dụng. Khi phát lại request nhiều giờ sau, kết quả idempotency này không hứa rằng trạng thái hiện tại của hồ sơ vẫn là `REVIEW_REQUIRED`. Client cần đọc tài nguyên hiện tại nếu muốn cập nhật giao diện theo thời gian thực.
+`stateAfterCommand` is the outcome at the time the command was applied. When replaying the request hours later, this idempotency result does not promise the record's current state is still `REVIEW_REQUIRED`. Clients should read the current resource to update UI in real time.
 
-Các nhóm kết quả cần được định nghĩa rõ trong hợp đồng API:
+Outcome groups must be clearly defined in the API contract:
 
-| Tình huống | Hành vi mong muốn |
+| Scenario | Desired behavior |
 | --- | --- |
-| Danh tính không hợp lệ | Từ chối trước khi xử lý nghiệp vụ |
-| Không có quyền trên hồ sơ | Từ chối theo chính sách phản hồi của hệ thống; tránh tiết lộ dữ liệu đối tượng |
-| Phiên bản không khớp | Báo xung đột; yêu cầu người dùng xem lại dữ liệu |
-| Đã vào `EXECUTING` hoặc `PAID` | Từ chối thu hồi trước thực thi; hướng đến quy trình xử lý phù hợp |
-| Cùng key, cùng nội dung, đã thành công | Trả lại kết quả của lệnh cũ sau khi kiểm tra quyền truy cập phù hợp |
-| Cùng key nhưng nội dung khác | Báo xung đột idempotency; không diễn giải thành một lệnh mới |
+| Invalid identity | Reject before business processing |
+| No permission on the record | Reject per system response policy; avoid object data disclosure |
+| Version mismatch | Report conflict; require user to review data again |
+| Already entered `EXECUTING` or `PAID` | Reject pre-execution revocation; direct to appropriate handling flow |
+| Same key, same content, already succeeded | Return prior command result after appropriate access checks |
+| Same key but different content | Report idempotency conflict; do not interpret as a new command |
 
-Ví dụ có thể dùng HTTP `409` cho xung đột phiên bản hoặc trạng thái. Việc chọn mã cụ thể cần nhất quán với chuẩn API của hệ thống; mã HTTP tự nó không bảo vệ bất biến.
+For example, HTTP `409` can be used for version or state conflicts. Specific status codes must align with the system's API standards; HTTP codes alone do not protect invariants.
 
-## 7. Guard của transition phải kiểm tra điều gì?
+## 7. What must transition guards check?
 
-Một guard đầy đủ thường kết hợp nhiều loại điều kiện:
+A complete guard typically combines multiple condition classes:
 
 ```text
-được_thu_hồi =
-    danh_tính_hợp_lệ
-    AND đúng_phạm_vi_tenant
-    AND có_quyền_trên_đối_tượng
-    AND thỏa_chính_sách_phân_tách_nhiệm_vụ
+can_revoke =
+    valid_identity
+    AND matching_tenant_scope
+    AND has_object_permission
+    AND satisfies_segregation_of_duties
     AND state == APPROVED
     AND version == expectedVersion
-    AND chưa_nhận_thực_thi
-    AND còn_trong_điều_kiện_thu_hồi_của_nghiệp_vụ
+    AND not_yet_claimed_for_execution
+    AND within_business_revocation_conditions
 ```
 
-Các điều kiện đó phải còn đúng tại thời điểm cập nhật có hiệu lực. Kiểm tra ở controller rồi vài câu lệnh sau mới ghi dữ liệu mà không khóa hoặc không dùng cập nhật có điều kiện sẽ để lại khoảng đua.
+Those conditions must remain true when the update takes effect. Checking in a controller and writing a few statements later without locks or conditional updates leaves a race window.
 
-Một số điểm dễ bỏ sót:
+Easy-to-miss points:
 
-- **Quyền theo đối tượng:** Có vai trò quản lý ở đơn vị A không đồng nghĩa được thu hồi lệnh chi của đơn vị B.
-- **Phân tách nhiệm vụ:** Nếu chính sách không cho người lập tự phê duyệt, đường thu hồi và gửi lại không được làm mất danh tính người lập hoặc lịch sử sửa nội dung để vượt quy tắc này.
-- **Thời hạn:** Mốc thời gian thu hồi phải do server đánh giá. Không lấy giờ từ request và không khôi phục thời hạn hết hiệu lực từ snapshot.
-- **Bằng chứng phê duyệt:** Chữ ký, mã xác nhận hoặc approval token cũ không cấp quyền cho vòng mới.
-- **Mức nhạy cảm:** Với thao tác cần xác thực tăng cường hoặc phê duyệt kép, rollback cũng phải tuân thủ chính sách tương ứng.
+- **Object-level permissions:** holding a manager role in unit A does not mean authority to revoke payment orders in unit B.
+- **Segregation of duties:** if policy forbids creators from self-approving, revocation and resubmission paths must not drop creator identity or edit history to bypass this rule.
+- **Deadlines:** revocation time limits must be evaluated by the server. Never take clocks from requests or restore expired deadlines from snapshots.
+- **Approval evidence:** old signatures, confirmation codes, or approval tokens must not authorize a new round.
+- **Sensitivity level:** for operations requiring step-up authentication or dual approval, rollback must follow corresponding policies as well.
 
-Nếu quyền lấy từ một hệ thống bên ngoài và không thể cùng tham gia transaction, cần định nghĩa rõ độ trễ thu hồi quyền được chấp nhận. Không được tuyên bố tính nguyên tử xuyên hai hệ thống chỉ vì hàm kiểm tra quyền nằm bên trong một method có annotation transaction.
+If permissions come from an external system that cannot participate in the same transaction, explicitly define the acceptable revocation lag. Never claim atomicity across two systems simply because the permission check runs inside a transaction-annotated method.
 
-## 8. Thiết kế transaction cục bộ
+## 8. Local transaction design
 
-### 8.1. Dữ liệu tối thiểu của ví dụ
+### 8.1. Minimum data in the example
 
-Ví dụ dùng các nhóm bản ghi sau trong cùng một cơ sở dữ liệu hỗ trợ transaction:
+The example uses these record groups inside a single transaction-capable database:
 
-| Nhóm dữ liệu | Các trường đáng chú ý |
+| Data group | Notable fields |
 | --- | --- |
 | `purchase_request` | `id`, `tenant_id`, `state`, `version`, `approval_round`, `execution_ref` |
-| `request_approval` | Hồ sơ, vòng phê duyệt, dấu vân tay nội dung, trạng thái, thông tin thu hồi |
-| `rollback_command` | Tenant, hồ sơ, actor, operation, key, fingerprint, kết quả đã áp dụng |
-| `workflow_audit` | Command, actor, trạng thái nguồn/đích, phiên bản nguồn/đích, lý do, thời điểm |
-| `outbox` | Event ID, command ID, loại sự kiện và payload cần phát sau commit |
+| `request_approval` | Request, approval round, content fingerprint, status, revocation info |
+| `rollback_command` | Tenant, request, actor, operation, key, fingerprint, applied result |
+| `workflow_audit` | Command, actor, source/target state, source/target version, reason, timestamp |
+| `outbox` | Event ID, command ID, event type, and payload to emit after commit |
 
-Đối với ví dụ này, khóa idempotency có phạm vi:
+For this example, the idempotency key is scoped as:
 
 ```text
 UNIQUE(tenant_id, request_id, actor_id, operation, idempotency_key)
 ```
 
-Phạm vi theo hồ sơ là một lựa chọn có chủ ý. Cùng một key dùng trên hồ sơ khác thuộc phạm vi khác. Nếu API chọn phạm vi rộng hơn, chẳng hạn tenant + actor + operation, cần xử lý cả xung đột key giữa các hồ sơ và có ràng buộc unique tương ứng.
+Scoping by request is an intentional choice. Using the same key on another request belongs to a different scope. If an API chooses a broader scope, such as tenant + actor + operation, cross-request key conflicts must be handled with a matching unique constraint.
 
-Mọi đường xử lý lệnh thu hồi của cùng hồ sơ trong ví dụ đều khóa bản ghi `purchase_request` trước khi đọc hoặc ghi `rollback_command`. Nhờ đó, các lần gọi cùng phạm vi được tuần tự hóa trên cùng một bản ghi; ràng buộc unique vẫn là lớp bảo vệ ở cơ sở dữ liệu.
+Every revocation path for the same request in the example locks the `purchase_request` row before reading or writing `rollback_command`. Thus calls within the same scope are serialized on the same record; the unique constraint remains the database defense layer.
 
-### 8.2. Thứ tự xử lý
+### 8.2. Processing order
 
 ```text
 BEGIN
-  1. Khóa hồ sơ theo tenant và id.
-  2. Kiểm tra quyền hiện tại trên hồ sơ.
-  3. Tìm kết quả idempotency cùng phạm vi.
-     - Nếu có và fingerprint khớp: trả lại kết quả cũ.
-     - Nếu có nhưng fingerprint khác: báo xung đột.
-  4. Kiểm tra version, trạng thái và điều kiện thu hồi.
-  5. Thu hồi các phê duyệt đang có hiệu lực của vòng cũ.
-  6. Cập nhật trạng thái, tăng version và approval_round.
-  7. Ghi audit, outbox và kết quả command.
+  1. Lock the record by tenant and id.
+  2. Check current permissions on the record.
+  3. Look up idempotency result within the same scope.
+     - If found and fingerprint matches: return stored result.
+     - If found with different fingerprint: report conflict.
+  4. Check version, state, and revocation conditions.
+  5. Revoke active approvals from the old round.
+  6. Update state, increment version and approval_round.
+  7. Write audit, outbox, and command result.
 COMMIT
 ```
 
-Kiểm tra idempotency trước guard phiên bản giúp một request thành công được retry với `expectedVersion` ban đầu. Nếu đảo thứ tự, lần retry hợp lệ sẽ bị từ chối vì chính lần thực thi đầu đã tăng version.
+Checking idempotency before the version guard allows a succeeded request to be retried with its original `expectedVersion`. Reversing that order would reject a valid retry because the first execution itself incremented the version.
 
-Kiểm tra quyền vẫn phải có trước khi trả dữ liệu đã lưu. Một idempotency key không phải thông tin xác thực và không thay thế quyền truy cập. Chính sách đọc lại kết quả cũng cần rõ ràng khi quyền của actor đã thay đổi.
+Permission checks must still precede returning stored data. An idempotency key is not an authentication credential and does not replace access permissions. Result-reading policies must also be explicit when an actor's permissions have changed.
 
-### 8.3. Ví dụ service Java
+### 8.3. Java service example
 
-Đoạn mã sau minh họa thiết kế service theo Spring transaction. Các repository, policy và kiểu dữ liệu là thành phần cần triển khai cho hệ thống cụ thể; đây không phải một ứng dụng hoàn chỉnh có thể chạy độc lập.
+The snippet below illustrates a service design using Spring transactions. Repositories, policies, and types are components to implement for a specific system; this is not a complete standalone application.
 
-Giả định tất cả repository dùng chung transaction manager và cơ sở dữ liệu; `lockForUpdate` thực hiện khóa bản ghi thật, giữ đến cuối transaction. Ví dụ chưa có giữ chỗ hạn mức, ghi sổ tiền hoặc giữ tồn kho. Nếu nghiệp vụ có các hiệu ứng đó, phải bổ sung xử lý tương ứng thay vì sao chép nguyên mẫu này.
+Assume all repositories share a transaction manager and database; `lockForUpdate` acquires a real row lock held until transaction end. The example does not yet include quota reservations, ledger postings, or inventory holds. If the business includes such effects, add corresponding handling instead of copying this template verbatim.
 
 ```java
 @Service
 public class ApprovalRevocationService {
-    // Constructor injection cho các dependency được lược bỏ.
+    // Constructor injection for dependencies omitted.
     private final PurchaseRequestRepository requests;
     private final ApprovalRepository approvals;
     private final RollbackCommandRepository commands;
@@ -286,8 +286,8 @@ public class ApprovalRevocationService {
                 actor.tenantId(), command.requestId())
             .orElseThrow(RequestNotFoundException::new);
 
-        // Kiểm tra quyền hiện tại và phạm vi đối tượng.
-        // Guard trạng thái được kiểm tra riêng ở bên dưới.
+        // Check current permissions and object scope.
+        // State guard is checked separately below.
         policy.requireApprovalRevocationPermission(actor, current);
 
         CommandScope scope = new CommandScope(
@@ -297,8 +297,8 @@ public class ApprovalRevocationService {
                 "REVOKE_APPROVAL",
                 command.idempotencyKey());
 
-        // Fingerprint từ biểu diễn canonical ổn định của operation,
-        // requestId, expectedVersion và reason theo hợp đồng API.
+        // Fingerprint from stable canonical representation of operation,
+        // requestId, expectedVersion, and reason per API contract.
         String fingerprint = fingerprints.forRevocation(command);
 
         var existing = commands.find(scope);
@@ -318,7 +318,7 @@ public class ApprovalRevocationService {
             throw new TransitionNotAllowedException();
         }
 
-        // Bao gồm thời hạn và các điều kiện riêng của nghiệp vụ.
+        // Includes deadlines and business-specific conditions.
         policy.requireRevocationConditions(actor, current);
 
         UUID commandId = UUID.randomUUID();
@@ -358,9 +358,9 @@ public class ApprovalRevocationService {
 }
 ```
 
-Các dependency `final` cần được khởi tạo bằng constructor trong mã thực tế. Với cách quản lý transaction qua proxy thông thường của Spring, lời gọi phải đi qua bean được quản lý để annotation có hiệu lực; một lời gọi nội bộ trong cùng instance không tự tạo ranh giới transaction mới.
+`final` dependencies must be initialized via constructor in real code. With standard Spring proxy-based transaction management, calls must pass through the managed bean for the annotation to take effect; an internal call within the same instance does not start a new transaction boundary.
 
-Method cập nhật chính có thể dùng câu lệnh dạng sau, minh họa theo PostgreSQL:
+The main update method can use a statement like the following, illustrated in PostgreSQL:
 
 ```sql
 UPDATE purchase_request
@@ -375,34 +375,34 @@ WHERE tenant_id = :tenantId
   AND execution_ref IS NULL;
 ```
 
-Các giá trị có dấu `:` là tham số bind của thư viện truy cập dữ liệu, không phải chuỗi được nối từ input. Chỉ chấp nhận thành công khi số dòng cập nhật bằng 1.
+Values prefixed with `:` are data-access bind parameters, not strings concatenated from input. Treat as successful only when the updated row count equals 1.
 
-Ví dụ vừa khóa bản ghi vừa dùng điều kiện cập nhật để hợp đồng của repository thể hiện rõ điều kiện chuyển. Có thể chọn thiết kế optimistic concurrency chỉ dùng cập nhật có điều kiện, nhưng khi đó toàn bộ thao tác liên quan, xung đột idempotency và retry transaction phải được thiết kế tương ứng. Một lần đọc trạng thái không khóa rồi ghi đè không đạt cùng tính chất.
+The example both locks the row and uses conditional update predicates so the repository contract states transition conditions explicitly. You may choose an optimistic concurrency design using only conditional updates, but then all related operations, idempotency conflicts, and transaction retries must be designed accordingly. An unlocked read followed by an overwrite does not achieve the same properties.
 
-### 8.4. Các điều kiện để transaction thực sự bảo vệ được bất biến
+### 8.4. Conditions for transactions to genuinely protect invariants
 
-- Không gọi hệ thống chuyển tiền trong transaction thu hồi này.
-- Không gửi sự kiện ra broker trực tiếp trước commit; ghi outbox cùng transaction.
-- Không nuốt ngoại lệ rồi trả về thành công khi một bước bắt buộc thất bại.
-- Không lưu audit bắt buộc ở một transaction độc lập rồi xem đó là bằng chứng transaction chính đã commit.
-- Bảo đảm những đường ghi khác cũng tuân theo giao thức chuyển trạng thái và phiên bản. Một đoạn SQL quản trị bỏ qua quy tắc có thể phá bất biến.
-- Giữ transaction ngắn và thứ tự khóa nhất quán. Nếu có deadlock hoặc lỗi serialization, chỉ retry các lỗi tạm thời được phân loại, với số lần hữu hạn và cùng định danh command thích hợp.
+- Never call the funds-transfer system inside this revocation transaction.
+- Never publish events straight to a broker before commit; write to the outbox in the same transaction.
+- Never swallow exceptions and return success when a mandatory step fails.
+- Never persist mandatory audits in an independent transaction and treat that as proof the main transaction committed.
+- Ensure other write paths also follow the state transition and version protocol. Admin SQL bypassing the rules can break invariants.
+- Keep transactions short with consistent lock ordering. On deadlocks or serialization failures, retry only classified transient errors, bounded in count, using the appropriate command identifier.
 
-Nếu ghi audit bắt buộc thất bại, ví dụ này hủy cả thu hồi và kết quả idempotency. Lần gọi tiếp theo có thể thử lại vì chưa có command thành công được commit. Hệ thống có thể ghi riêng dấu vết lần thử thất bại, nhưng phải phân biệt với sự kiện thu hồi đã hoàn tất.
+If writing the mandatory audit fails, this example cancels both the revocation and the idempotency result. A subsequent call can retry because no successful command committed. The system may separately log the failed attempt, kept distinct from a completed revocation event.
 
-## 9. Cuộc đua giữa thu hồi và thực thi
+## 9. Race between revocation and execution
 
-Tình huống nguy hiểm:
+Dangerous scenario:
 
 ```text
-Worker đọc APPROVED.
-Người quản lý thu hồi, commit REVIEW_REQUIRED.
-Worker dùng kết quả đọc cũ để gửi tiền.
+Worker reads APPROVED.
+Manager revokes, commits REVIEW_REQUIRED.
+Worker uses the stale read to disburse funds.
 ```
 
-Kiểm tra lại ngay trước HTTP request vẫn để lại khoảng thời gian giữa kiểm tra và gửi. Cần một điểm phân định trong cơ sở dữ liệu: **nhận quyền thực thi bằng transition nguyên tử**.
+Re-checking right before the HTTP request still leaves a gap between check and send. A decisive database boundary is needed: **claiming execution rights via an atomic transition**.
 
-Ví dụ worker tạo `executionId` và thực hiện trong transaction riêng:
+For example, the worker generates `executionId` and executes in its own transaction:
 
 ```sql
 UPDATE purchase_request
@@ -418,24 +418,24 @@ WHERE tenant_id = :tenantId
   AND execution_ref IS NULL;
 ```
 
-Chỉ khi cập nhật được đúng một dòng, worker mới ghi lệnh thực thi bền vững và outbox tương ứng trong cùng transaction. Sau commit, bộ gửi lệnh dùng định danh thực thi đã lưu để làm việc với nhà cung cấp.
+Only when exactly one row is updated does the worker write the durable execution instruction and corresponding outbox entry in the same transaction. After commit, the dispatcher uses the stored execution identifier to interact with the provider.
 
-Hai kết quả hợp lệ của cuộc đua là:
+Two valid outcomes of the race:
 
-| Bên giành được quyền thay đổi trước | Kết quả thu hồi | Kết quả thực thi |
+| Side winning the mutation first | Revocation outcome | Execution outcome |
 | --- | --- | --- |
-| Thu hồi | Commit `REVIEW_REQUIRED`, tăng version và vòng | Không nhận được quyền thực thi từ phê duyệt cũ |
-| Worker thực thi | Bị từ chối vì hồ sơ đã vào `EXECUTING` | Có thể tiếp tục xử lý lệnh thực thi đã nhận |
+| Revocation | Commits `REVIEW_REQUIRED`, increments version and round | Fails to claim execution rights from the old approval |
+| Execution worker | Rejected because record already moved to `EXECUTING` | Proceeds to process the claimed execution instruction |
 
-Worker được coi là đã bắt đầu thực thi tại điểm nhận quyền này, ngay cả khi HTTP request chưa được gửi. Đó là ranh giới nghiệp vụ được chọn để loại bỏ khoảng đua. Nếu muốn hủy sau điểm này, cần giao thức hủy riêng với cơ chế phối hợp worker và nhà cung cấp.
+The worker is considered to have started execution at this claim point, even before the HTTP request is sent. That is the business boundary chosen to eliminate the race window. Cancelling after this point requires a dedicated cancellation protocol coordinating the worker and provider.
 
-Nếu worker chết sau khi commit `EXECUTING`, cơ chế phục hồi phải tiếp tục hoặc đối soát **cùng lệnh thực thi**. Không tự đưa về `APPROVED` để tạo một lệnh mới. Retry ra nhà cung cấp dùng cùng idempotency key của hiệu ứng chuyển tiền nếu nhà cung cấp hỗ trợ, theo phạm vi và thời hạn bảo đảm thực tế của họ.
+If the worker crashes after committing `EXECUTING`, recovery must resume or reconcile **the exact same execution instruction**. Never flip back to `APPROVED` to create a new instruction. Retrying to the provider uses the same transfer-effect idempotency key if supported by the provider, subject to their actual scope and retention guarantees.
 
-## 10. Vô hiệu hóa tác vụ, token và callback cũ
+## 10. Invalidating stale tasks, tokens, and callbacks
 
-Thay đổi trạng thái trong bảng chính chưa đủ nếu hệ thống có hàng đợi hoặc cơ chế cấp quyền tạm thời.
+Changing state in the main table is not enough if the system has queues or temporary authorization mechanisms.
 
-Một sự kiện hoặc tác vụ có thể mang:
+An event or task might carry:
 
 ```json
 {
@@ -447,55 +447,55 @@ Một sự kiện hoặc tác vụ có thể mang:
 }
 ```
 
-Sau thu hồi, hồ sơ có vòng 4 và version 19. Tác vụ của vòng 3 không được cấp quyền thực thi ở vòng 4, kể cả khi sự kiện đến muộn hoặc bị phát lại.
+After revocation, the record is at round 4 and version 19. Tasks from round 3 must not grant execution rights in round 4, even if the event arrives late or is replayed.
 
-Các lớp kiểm soát có vai trò khác nhau:
+Control layers serve distinct roles:
 
-- Xác thực nguồn thông điệp cho biết thông điệp đến từ nguồn được tin cậy.
-- Dedupe theo event ID giúp tránh xử lý lặp cùng một thông điệp.
-- Kiểm tra vòng, phiên bản và trạng thái hiện tại giúp loại bỏ thông điệp đã lỗi thời.
-- Transition nhận quyền thực thi nguyên tử giải quyết cuộc đua với thu hồi.
+- Message source authentication tells whether the message came from a trusted source.
+- Deduplication by event ID avoids processing the same message twice.
+- Checking round, version, and current state rejects stale messages.
+- Atomic execution-claim transition resolves races with revocation.
 
-Chỉ dedupe không đủ: một sự kiện cũ chưa từng được xử lý vẫn là sự kiện mới đối với bảng dedupe. Chỉ kiểm tra chữ ký cũng không đủ: chữ ký hợp lệ chứng minh nguồn và tính toàn vẹn theo cơ chế ký, không chứng minh rằng hành động vẫn được phép ở thời điểm hiện tại.
+Deduplication alone is not enough: an old event never seen before is still new to the dedupe table. Signature checks alone are not enough either: a valid signature proves source and integrity under the signing scheme, not that the action remains permitted right now.
 
-Nếu dùng approval token, nên gắn token với hồ sơ, tenant, hành động, vòng phê duyệt, hạn dùng và nội dung cần bảo vệ. Phần kiểm tra cấp quyền phải đối chiếu với hiệu lực hiện tại ở server. Một token tự chứa còn hạn không nên tự làm sống lại phê duyệt đã bị thu hồi.
+If using approval tokens, bind tokens to request, tenant, action, approval round, expiration, and protected content. Authorization checks must verify against current server-side validity. An unexpired self-contained token must never resurrect a revoked approval.
 
-Callback thanh toán được xử lý theo lệnh thực thi mà nó tham chiếu, sau khi xác thực nguồn và kiểm tra trạng thái tương ứng. Không dùng callback đến muộn để tự ý đặt hồ sơ về một trạng thái cũ, cũng không được bỏ qua bằng chứng tiền thực sự đã chuyển chỉ vì nhãn trạng thái trong một bản ghi đang không như mong đợi; tình huống bất nhất cần được đối soát.
+Payment callbacks are processed against the execution instruction they reference, after authenticating the source and verifying corresponding state. Never use a late callback to arbitrarily revert a record to an old state, nor ignore evidence that funds actually moved just because a record's status label looks unexpected; discrepancies require reconciliation.
 
-## 11. Khi nào cần compensation?
+## 11. When is compensation needed?
 
-Với tác động vượt ranh giới transaction cục bộ, câu hỏi không còn chỉ là “đổi state về đâu”. Cần biết điều gì thực sự đã xảy ra.
+For effects crossing local transaction boundaries, the question is no longer merely "where to set state back to." You must know what actually happened.
 
-| Tình trạng quan sát được | Hướng xử lý |
+| Observed condition | Handling direction |
 | --- | --- |
-| Chưa nhận quyền thực thi, chưa có hiệu ứng bên ngoài | Có thể thu hồi cục bộ nếu thỏa guard |
-| Đã nhận quyền, chưa biết yêu cầu bên ngoài có được nhận hay không | Giữ trạng thái phản ánh việc đang xử lý hoặc chưa xác định; đối soát theo định danh thực thi |
-| Nhà cung cấp xác nhận thất bại dứt điểm và không có hiệu ứng | Chuyển theo quy trình xử lý thất bại; chỉ mở lại khi lệnh cũ đã được kết thúc an toàn |
-| Nhà cung cấp xác nhận thành công | Ghi nhận thanh toán; nếu cần hoàn tác, khởi tạo nghiệp vụ hoàn tiền riêng |
-| Compensation đã gửi nhưng chưa rõ kết quả | Theo dõi và đối soát chính lệnh compensation đó; không tạo lệnh mới chỉ vì timeout |
+| Execution not claimed, no external effects | Can revoke locally if guards hold |
+| Execution claimed, unknown whether external request was received | Keep a state reflecting in-progress or unknown; reconcile by execution identifier |
+| Provider confirms definitive failure and no effect | Transition via failure-handling workflow; reopen only after old instruction is safely closed |
+| Provider confirms success | Record payment; if reversal is needed, initiate a separate refund workflow |
+| Compensation sent yet outcome unknown | Track and reconcile that exact compensation instruction; never create a new instruction merely due to timeout |
 
-**Timeout không chứng minh thất bại.** Có thể nhà cung cấp đã chuyển tiền nhưng response bị mất. Đưa hồ sơ về `APPROVED` hoặc `DRAFT` lúc này có thể cho phép tạo lần chi thứ hai.
+**Timeouts do not prove failure.** The provider may have moved money while the response was lost. Moving the record back to `APPROVED` or `DRAFT` at this moment could allow a second disbursement.
 
-Một nghiệp vụ hoàn tiền có thể có vòng đời riêng:
+A refund workflow can have its own lifecycle:
 
 ```text
 REFUND_REQUESTED → REFUND_PROCESSING → REFUNDED
                                   ↘ REFUND_RECONCILING
 ```
 
-Nó cần quyền riêng, tham chiếu giao dịch gốc, giới hạn số tiền được hoàn, idempotency riêng và audit riêng. Hoàn tiền cũng có thể có phí, chênh lệch tỷ giá hoặc thời gian chờ; do đó compensation không đồng nghĩa khôi phục chính xác mọi thứ như chưa từng giao dịch.
+It requires its own permissions, reference to the original transaction, refundable amount limits, separate idempotency, and separate auditing. Refunds may also incur fees, exchange rate differences, or settlement delays; therefore compensation does not mean restoring everything exactly as if no transaction occurred.
 
-Khi quy trình trải qua nhiều dịch vụ, saga có thể tổ chức các bước tiến và bước bù. Mỗi bước bù vẫn là một nghiệp vụ có điều kiện, có thể thất bại, cần retry an toàn và có thể cần can thiệp thủ công. Việc đặt tên method là `compensate()` không tạo ra transaction phân tán.
+When a process spans multiple services, a saga can coordinate forward and compensating steps. Each compensating step remains a conditional business operation that can fail, requires safe retries, and may need manual intervention. Naming a method `compensate()` does not create a distributed transaction.
 
-## 12. Nếu rollback liên quan tiền, tồn kho hoặc hạn mức
+## 12. When rollback involves money, inventory, or limits
 
-Ví dụ service phía trên không có các tài nguyên này. Khi bổ sung, cần mở rộng bất biến và mô hình dữ liệu.
+The service example above did not include these resources. When adding them, expand invariants and the data model.
 
-### 12.1. Hoàn trả hạn mức hoặc số dư giữ chỗ
+### 12.1. Releasing reserved limits or balances
 
-Giả sử một lần phê duyệt đã giữ chỗ 10 triệu. Thu hồi có thể cần giải phóng đúng khoản giữ chỗ đó, không phải cộng 10 triệu vào một số dư tổng hợp mỗi lần request đến.
+Suppose an approval reserved 10 million. Revocation may need to release that exact reservation, rather than adding 10 million to an aggregate balance per incoming request.
 
-Một cách mô hình hóa:
+One way to model this:
 
 ```text
 Reservation R-431:
@@ -505,130 +505,130 @@ Reservation R-431:
   status = HELD
 
 Release:
-  chuyển R-431 từ HELD sang RELEASED bằng cập nhật có điều kiện
-  ghi hiệu ứng giải phóng với định danh nghiệp vụ duy nhất
+  transition R-431 from HELD to RELEASED via conditional update
+  record release effect with a unique business identifier
 ```
 
-Nếu tài nguyên cùng cơ sở dữ liệu, việc đổi trạng thái reservation và hồ sơ có thể thuộc cùng transaction. Nếu reservation thuộc dịch vụ khác, cần lệnh giải phóng có idempotency và trạng thái theo dõi; không tuyên bố đã giải phóng xong ngay khi mới đưa lệnh vào outbox.
+If resources share the same database, updating reservation state and request state can share one transaction. If reservations live in another service, an idempotent release command and tracked status are required; never declare release finished simply upon inserting an outbox command.
 
-Trong thiết kế sự kiện, cần xử lý cả trường hợp lệnh giải phóng đến trước lệnh giữ chỗ do đảo thứ tự. Không được coi lần giải phóng “chưa thấy reservation” là thành công cuối cùng rồi để lệnh giữ chỗ đến muộn tạo ra khoản treo mới. Giao thức cần thứ tự, phiên bản hoặc dấu vết hủy đủ để ngăn hiệu ứng cũ xuất hiện lại.
+In event-driven designs, handle out-of-order cases where release arrives before reserve. Never treat a release finding "reservation not seen yet" as a final success and let a late reserve command create an orphaned hold. The protocol needs ordering, versioning, or cancellation tombstones sufficient to prevent old effects from reappearing.
 
-### 12.2. Sổ giao dịch
+### 12.2. Ledgers
 
-Nếu hệ thống dùng ledger, hoàn tác một bút toán đã xác lập thường được biểu diễn bằng bút toán đảo hoặc điều chỉnh có tham chiếu, theo quy tắc của ledger đó. Không sửa lịch sử để làm như khoản chi chưa từng tồn tại.
+If the system uses a ledger, undoing a posted entry is typically represented by a reversing or adjusting entry with references, per that ledger's rules. Never edit history to pretend the disbursement never existed.
 
-Bất biến cần được kiểm tra trên số tiền đã ghi nhận và số tiền đang bị các lệnh đồng thời giữ chỗ. Ví dụ, tổng tiền hoàn thành công cộng với khoản hoàn đang được nhận xử lý không được vượt khoản được phép hoàn. Chỉ kiểm tra các khoản hoàn đã hoàn tất sẽ để hai lệnh hoàn đồng thời cùng vượt qua.
+Invariants must be checked against recorded amounts plus amounts held by concurrent commands. For instance, total completed refunds plus refunds currently claimed for processing must not exceed the refundable cap. Checking only completed refunds lets two concurrent refund commands both pass.
 
-### 12.3. Tồn kho và dữ liệu theo thời điểm
+### 12.3. Inventory and point-in-time data
 
-Giải phóng tồn kho phải tham chiếu đúng reservation, số lượng và kho. Một snapshot tồn kho cũ không thể ghi đè số lượng hiện tại vì kho có thể đã xử lý nhiều đơn khác.
+Inventory releases must reference the exact reservation, quantity, and warehouse. An old inventory snapshot cannot overwrite current stock levels because the warehouse may have processed other orders since.
 
-Tương tự, rollback không tự khôi phục mã giảm giá đã hết hạn, báo giá cũ hoặc hạn mức đã bị thu hồi. Khi hồ sơ được gửi lại, server tính toán và kiểm tra theo hợp đồng nghiệp vụ hiện hành; client không được quyết định giá chỉ bằng cách gửi lại dữ liệu từng được chấp nhận.
+Similarly, rollback does not automatically restore expired promo codes, stale quotes, or revoked limits. When a record is resubmitted, the server computes and checks against the active business contract; clients must not lock in prices merely by replaying previously accepted data.
 
-## 13. Idempotency không thay thế bất biến nghiệp vụ
+## 13. Idempotency does not replace business invariants
 
-Có hai lớp idempotency thường bị gộp làm một:
+Two idempotency layers are often conflated:
 
-| Lớp | Câu hỏi giải quyết |
+| Layer | Question solved |
 | --- | --- |
-| Idempotency của API thu hồi | Cùng một ý định thu hồi bị gửi lại thì có tạo thêm hiệu ứng không? |
-| Idempotency của hiệu ứng nghiệp vụ | Một lệnh chuyển tiền hoặc giải phóng tài nguyên bị giao lại thì có thực hiện hai lần không? |
+| Revocation API idempotency | If the same revocation intent is resent, does it produce extra effects? |
+| Business effect idempotency | If a transfer or resource release instruction is redelivered, does it execute twice? |
 
-Một API thu hồi trả lại response cũ không bảo đảm nhà cung cấp không nhận hai lệnh chuyển tiền. Ngược lại, nhà cung cấp hỗ trợ idempotency không bảo đảm ứng dụng đã kiểm tra đúng quyền thu hồi.
+A revocation API returning an old response does not guarantee the provider did not receive two transfer instructions. Conversely, a provider supporting idempotency does not guarantee the application checked revocation permissions properly.
 
-Những quy tắc hữu ích:
+Useful rules:
 
-1. Định nghĩa phạm vi key rõ ràng và ràng buộc bằng unique constraint tương ứng.
-2. Fingerprint bao gồm các dữ liệu quyết định ý định; dùng cách canonical hóa ổn định, không hash tùy tiện chuỗi JSON có thứ tự field không ổn định.
-3. Cùng key nhưng khác nội dung phải bị từ chối, kể cả chỉ khác `expectedVersion` theo hợp đồng trong ví dụ.
-4. Lưu kết quả thành công trong cùng transaction với hiệu ứng cục bộ.
-5. Tách lần thu hồi mới của vòng mới khỏi lần retry cũ; không tự đổi key khi retry do lỗi mạng.
-6. Sau khi dữ liệu idempotency hết thời gian lưu, guard, version và ràng buộc nghiệp vụ vẫn phải ngăn hiệu ứng sai. TTL không phải cơ chế bảo vệ duy nhất.
+1. Define clear key scopes and enforce them with matching unique constraints.
+2. Fingerprints cover intent-defining data; use stable canonicalization, never arbitrary JSON string hashes with unstable field order.
+3. Same key with different content must be rejected, even if only `expectedVersion` differs per the example contract.
+4. Store successful results in the same transaction as local effects.
+5. Separate a new revocation in a new round from retries of an old one; never rotate keys automatically when retrying after network errors.
+6. After idempotency data expires, guards, versions, and business constraints must still prevent wrong effects. TTL is not the sole defense mechanism.
 
-Ví dụ, hồ sơ đã bị thu hồi ở version 19 rồi được duyệt lại ở version 23. Request cũ có key cũ phải trả kết quả command cũ nếu còn được lưu, không thu hồi vòng mới. Nếu bản ghi idempotency đã hết thời gian lưu, `expectedVersion=18` vẫn phải bị từ chối.
+For example, a record was revoked at version 19 and later re-approved at version 23. An old request carrying the old key must return the old command result if still retained, rather than revoking the new round. If the idempotency record has expired, `expectedVersion=18` must still be rejected.
 
-## 14. Audit, quan sát và phục hồi
+## 14. Auditing, observability, and recovery
 
-Audit của một lần thu hồi thành công nên đủ để trả lời:
+An audit of a successful revocation should answer:
 
-- Ai thực hiện, trong tenant và phạm vi tổ chức nào?
-- Thao tác trên hồ sơ và vòng phê duyệt nào?
-- Trạng thái, version, vòng trước và sau là gì?
-- Vì sao thu hồi, bằng command ID nào và liên quan sự kiện nào?
-- Những approval, reservation hoặc execution command nào có liên quan?
+- Who acted, in which tenant and organizational scope?
+- Which record and approval round were operated on?
+- What were the before and after states, versions, and rounds?
+- Why was it revoked, by which command ID, and with which related events?
+- Which approvals, reservations, or execution commands were involved?
 
-Không ghi access token, approval token hoặc thông tin thanh toán nhạy cảm vào log. Trường lý do cần giới hạn độ dài, kiểm soát truy cập và được hiển thị bằng cơ chế escaping phù hợp. Audit có cấu trúc không đồng nghĩa mọi nội dung do người dùng nhập đều an toàn để hiển thị trực tiếp.
+Never log access tokens, approval tokens, or sensitive payment details. Reason fields need length bounds, access controls, and proper output escaping when displayed. Structured audits do not mean every user-supplied string is safe to render raw.
 
-Các tín hiệu đáng theo dõi gồm:
+Signals worth monitoring:
 
-| Tín hiệu | Điều cần kiểm tra |
+| Signal | What to inspect |
 | --- | --- |
-| Nhiều yêu cầu thu hồi bị từ chối vì trạng thái | Có client lỗi, thao tác nhầm hay đang dò các cạnh state machine? |
-| Key lặp với nhiều fingerprint | Client tái dùng key sai hay có chủ ý thay nội dung? |
-| Sự kiện liên tục mang vòng cũ | Queue bị trễ, consumer sai logic hay có replay? |
-| Hồ sơ mắc ở `EXECUTING` | Có worker chết, phản hồi bị mất hoặc lỗi đối soát? |
-| Hồ sơ đã thu hồi nhưng còn hiệu ứng tài nguyên treo | Giao thức giải phóng hoặc consumer có bị thiếu bước? |
+| Many revocations rejected due to state | Buggy client, user mistake, or probing state machine edges? |
+| Repeated key with multiple fingerprints | Misused client key reuse or deliberate payload tampering? |
+| Events continually carrying old rounds | Lagging queue, broken consumer logic, or replays? |
+| Records stuck in `EXECUTING` | Dead worker, lost response, or reconciliation error? |
+| Revoked records with dangling resource holds | Missing step in release protocol or consumer? |
 
-Runbook phục hồi nên dựa vào command và bằng chứng bên ngoài. Nếu cần can thiệp quản trị, dùng một lệnh nghiệp vụ có quyền phù hợp, kiểm tra trạng thái và audit. Sửa tay một cột `state` có thể tạo trạng thái mà các bảng liên quan không thể giải thích.
+Recovery runbooks should rely on commands and external evidence. If administrative intervention is required, execute an appropriately authorized business command checking state and writing audits. Manually editing a `state` column can create states that related tables cannot explain.
 
-## 15. Kiểm thử các tình huống tấn công logic
+## 15. Testing logic-attack scenarios
 
-Kiểm thử không nên dừng ở việc endpoint trả `200` hay trạng thái đổi đúng tên. Cần kiểm tra cả các bản ghi liên quan và hiệu ứng bị cấm.
+Testing should not stop at verifying the endpoint returns `200` or the state name changes. Verify related records and forbidden effects as well.
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to prove |
 | --- | --- |
-| Người không có quyền trên hồ sơ gọi thu hồi | Không đổi state, approval, command hoặc outbox thành công |
-| Actor tenant A dùng ID hồ sơ tenant B | Không đọc hoặc thay đổi dữ liệu ngoài phạm vi được phép |
-| Người lập dùng đường thu hồi để vượt phân tách nhiệm vụ | Không mất danh tính người lập và không được tự phê duyệt trái chính sách |
-| Client gửi thêm `targetState=APPROVED` hoặc trường giá | Không điều khiển transition hoặc dữ liệu không thuộc hợp đồng API |
-| Thu hồi hợp lệ từ `APPROVED` | Tăng version, tăng vòng, vô hiệu hóa approval, ghi đúng một command và sự kiện tương ứng |
-| Gửi lại cùng key và nội dung sau thành công | Nhận cùng kết quả command; không tăng version hoặc giải phóng tài nguyên thêm lần nữa |
-| Dùng cùng key với lý do hoặc version khác | Xung đột idempotency, không có hiệu ứng mới |
-| Dùng key mới nhưng version cũ | Bị từ chối vì dữ liệu cũ |
-| Thu hồi từ `EXECUTING` hoặc `PAID` | Không mở lại khả năng chi; không gọi hoàn tiền ngầm |
-| Phát lại approval token hoặc event của vòng cũ | Không cấp quyền thực thi ở vòng mới |
-| Retry command thu hồi cũ sau khi đã duyệt vòng mới | Không thu hồi vòng mới ngoài ý định |
-| Audit hoặc outbox insert thất bại | Toàn bộ transaction thu hồi rollback; không có thành công nửa vời |
-| Response bị mất sau commit | Retry tìm được command đã lưu và không thực thi lại |
-| Nhà cung cấp timeout khi thực thi | Không tự đưa hồ sơ về trạng thái cho phép chi lần nữa |
-| Hai yêu cầu giải phóng hoặc hoàn tiền chạy đồng thời | Không giải phóng hoặc hoàn vượt số tài nguyên được phép |
-| Quyền actor bị thu hồi trước lần retry | Phản hồi tuân thủ quyền hiện tại; key không trở thành đường truy cập trái phép |
+| Unauthorized user invokes revocation on record | State, approvals, commands, and success outbox remain unchanged |
+| Tenant A actor uses tenant B record ID | Does not read or modify data outside permitted scope |
+| Creator uses revocation path to bypass segregation of duties | Creator identity preserved and policy-violating self-approval blocked |
+| Client adds `targetState=APPROVED` or price fields | Does not control transition or out-of-contract data |
+| Valid revocation from `APPROVED` | Increments version and round, invalidates approvals, writes one command and event |
+| Resending same key and content after success | Receives same command result; does not bump version or release resources again |
+| Using same key with different reason or version | Idempotency conflict, no new effects |
+| Using new key with stale version | Rejected as stale data |
+| Revocation from `EXECUTING` or `PAID` | Does not reopen payment capability; triggers no silent refund |
+| Replaying approval token or event from old round | Grants no execution rights in new round |
+| Retrying old revocation command after new round approval | Does not unintentionally revoke new round |
+| Audit or outbox insert fails | Entire revocation transaction rolls back; no partial success |
+| Response lost after commit | Retry finds stored command and does not re-execute |
+| Provider times out during execution | Does not revert record to a state permitting a second payout |
+| Two release or refund requests run concurrently | Does not release or refund beyond permitted resources |
+| Actor's permissions revoked before retry | Response honors current permissions; key does not become an unauthorized access path |
 
-### 15.1. Kiểm thử cuộc đua thu hồi và thực thi
+### 15.1. Testing the revocation vs. execution race
 
-Dùng hai transaction độc lập trên cơ sở dữ liệu có hành vi khóa tương ứng với môi trường triển khai. Bài kiểm thử nên điều khiển điểm đồng bộ bằng barrier hoặc latch, không dựa vào `sleep` để hy vọng hai luồng đụng nhau.
+Use two independent transactions on a database with locking behavior matching deployment. Tests should coordinate synchronization points with barriers or latches rather than relying on `sleep` and hoping threads collide.
 
-Hai lịch cần kiểm tra có chủ đích:
+Two schedules to test intentionally:
 
 ```text
-Lịch A:
-  T1 khóa hồ sơ APPROVED để thu hồi.
-  T2 thử nhận thực thi và phải chờ hoặc thất bại theo cơ chế khóa.
-  T1 commit REVIEW_REQUIRED.
-  T2 không được tạo execution command hợp lệ từ vòng cũ.
+Schedule A:
+  T1 locks APPROVED record to revoke.
+  T2 attempts to claim execution and must wait or fail per locking mechanics.
+  T1 commits REVIEW_REQUIRED.
+  T2 must not create a valid execution command from the old round.
 
-Lịch B:
-  T2 nhận thực thi và commit EXECUTING cùng execution command.
-  T1 thử thu hồi.
-  T1 phải bị từ chối, không hủy approval hoặc giải phóng tài nguyên ngầm.
+Schedule B:
+  T2 claims execution and commits EXECUTING with execution command.
+  T1 attempts revocation.
+  T1 must be rejected, without cancelling approvals or silently releasing resources.
 ```
 
-Không nhất thiết yêu cầu mọi engine trả cùng một loại lỗi cạnh tranh. Cần chứng minh các kết quả cuối không bao giờ đồng thời bao gồm “thu hồi thành công trước thực thi” và “đã nhận thực thi từ chính phê duyệt bị thu hồi đó”.
+Not every engine must return the exact same concurrency error type. Prove that final committed outcomes never simultaneously include both "revocation succeeded before execution" and "claimed execution from that exact revoked approval."
 
-### 15.2. Kiểm thử lỗi tại ranh giới commit
+### 15.2. Testing faults at commit boundaries
 
-Chèn lỗi có kiểm soát ở các điểm:
+Inject controlled faults at:
 
-1. Sau khi sửa approval nhưng trước khi đổi state.
-2. Sau khi đổi state nhưng trước khi ghi audit hoặc outbox.
-3. Sau khi ghi outbox nhưng trước commit.
-4. Sau commit nhưng trước khi response đến client.
+1. After modifying approvals but before changing state.
+2. After changing state but before writing audit or outbox.
+3. After writing outbox but before commit.
+4. After commit but before response reaches the client.
 
-Ba điểm đầu không được để lại một lần thu hồi thành công bị dở dang. Điểm cuối phải được phục hồi bằng retry và idempotency. Nếu chỉ giả lập repository bằng mock, bạn chưa kiểm tra được các tính chất commit, rollback và khóa của cơ sở dữ liệu thật.
+The first three points must leave no half-completed successful revocation behind. The last point must recover via retry and idempotency. If you only mock repositories, you have not tested real database commit, rollback, and locking properties.
 
-### 15.3. Kiểm thử theo chuỗi hành động
+### 15.3. Action-sequence testing
 
-Ngoài các test riêng lẻ, có thể sinh chuỗi hành động:
+Beyond isolated tests, generate action sequences:
 
 ```text
 submit → approve → revoke → retry revoke
@@ -636,35 +636,35 @@ submit → approve → revoke → retry revoke
        → replay old event → claim execution
 ```
 
-Sau mỗi hành động, kiểm tra bất biến: không có execution hợp lệ thiếu approval đúng vòng; version không giảm; phê duyệt cũ không được tái kích hoạt; tổng hiệu ứng tài nguyên không vượt hạn mức. Cách này giúp phát hiện lỗi chỉ xuất hiện sau nhiều vòng tiến và lùi.
+After every action, check invariants: no valid execution without round-matched approval; versions never decrease; old approvals are never reactivated; total resource effects stay within quota. This uncovers bugs appearing only across multiple forward and backward rounds.
 
-## 16. Các lỗi thiết kế cần tránh khi triển khai
+## 16. Design mistakes to avoid during implementation
 
-| Cách làm | Vì sao dễ gây lỗi | Hướng thay thế |
+| Practice | Why error-prone | Alternative |
 | --- | --- | --- |
-| Đặt lại `state` theo lịch sử | Không kiểm tra khả năng đảo ngược hiện tại | Transition có tên và guard riêng |
-| Giảm version về giá trị cũ | Làm request cũ có thể khớp trở lại | Version và vòng phê duyệt tiến tới |
-| Xóa approval cũ | Mất bằng chứng và khó phân biệt các vòng | Giữ lịch sử, ghi thu hồi rõ ràng |
-| Cho frontend ẩn nút là đủ | Người gọi vẫn tự gửi HTTP request | Kiểm tra quyền và transition ở server |
-| Gọi HTTP trong transaction rồi trông chờ rollback | Hiệu ứng bên ngoài không tự bị hủy | Lệnh bền vững, outbox, idempotency và đối soát |
-| Cho worker đọc `APPROVED` rồi gửi tiền | Có khoảng đua với thu hồi | Nhận quyền thực thi nguyên tử trước |
-| Đánh dấu timeout là thất bại chắc chắn | Có thể tạo thêm lần chi khi lần đầu đã thành công | Lưu trạng thái chưa xác định và đối soát |
-| Cộng trả tài nguyên theo mỗi lần request | Retry làm tăng tài nguyên nhiều lần | Tham chiếu reservation hoặc bút toán cụ thể |
-| Tin event ký hợp lệ còn đủ quyền mãi mãi | Không xét phê duyệt đã bị thu hồi | Kiểm tra vòng, trạng thái và điều kiện hiện tại |
-| Sửa tay trạng thái khi phục hồi | Bỏ qua phê duyệt, ledger, outbox và lệnh đang chạy | Quy trình phục hồi có bằng chứng và audit |
+| Resetting `state` from history | Fails to check whether reversal is currently allowed | Named transition with dedicated guards |
+| Decrementing version to an old value | Allows stale requests to match again | Forward-only version and approval round |
+| Deleting old approvals | Loses evidence and blurs rounds | Preserve history, mark revocation explicitly |
+| Treating UI button hiding as enough | Callers still send raw HTTP requests | Check permissions and transitions server-side |
+| Calling HTTP inside transaction expecting rollback | External effects do not auto-cancel | Durable commands, outbox, idempotency, reconciliation |
+| Having workers read `APPROVED` then disburse | Race window with revocation | Atomic execution claim first |
+| Marking timeouts as definitive failures | Risks double disbursement when first succeeded | Store unknown state and reconcile |
+| Crediting resources back per request | Retries multiply resources | Reference specific reservation or ledger entry |
+| Trusting validly signed events forever | Ignores revoked approvals | Check current round, state, and conditions |
+| Manually editing state during recovery | Bypasses approvals, ledgers, outbox, and active instructions | Evidence-backed recovery workflow with audit |
 
-## 17. Bài tập tự thực hành
+## 17. Self-practice exercise
 
-Thiết kế chức năng thu hồi phê duyệt cho lệnh chi theo mô hình trong bài, rồi mở rộng thêm khoản giữ chỗ hạn mức nằm ở một dịch vụ khác.
+Design approval revocation for a payment order following this lesson's model, then extend it with quota reservations residing in another service.
 
-Hãy mô tả cụ thể:
+Specify concretely:
 
-1. Ai được thu hồi và quyền đó bị giới hạn theo hồ sơ như thế nào?
-2. Thời điểm nào đóng đường thu hồi trước thực thi?
-3. Phê duyệt, token và tác vụ của vòng cũ mất hiệu lực bằng cơ chế nào?
-4. Thu hồi đã commit nhưng lệnh giải phóng hạn mức chưa đến dịch vụ kia thì hệ thống hiển thị trạng thái gì?
-5. Điều gì ngăn một lệnh giữ chỗ đến muộn làm sống lại khoản giữ chỗ đã hủy?
-6. Khi phát lại request cũ sau vòng phê duyệt mới, dữ liệu nào giúp phân biệt retry với một ý định thu hồi mới?
-7. Những bất biến nào phải kiểm tra khi callback thành công đến sau timeout?
+1. Who may revoke and how that permission is scoped per record?
+2. At what point does the pre-execution revocation path close?
+3. By what mechanism are approvals, tokens, and tasks from the old round invalidated?
+4. When revocation has committed yet the quota-release command has not reached the other service, what state does the system display?
+5. What prevents a late reserve command from resurrecting a cancelled reservation?
+6. When replaying an old request after a new approval round, which data distinguishes a retry from a new revocation intent?
+7. Which invariants must be checked when a success callback arrives after a timeout?
 
-Một thiết kế đạt yêu cầu phải giải thích được trạng thái của hồ sơ, bằng chứng phê duyệt, tài nguyên liên quan và tác động bên ngoài tại từng điểm lỗi. Chỉ liệt kê các tên trạng thái hoặc thêm một hàm `rollback()` chưa đủ để chứng minh đường quay lui được bảo vệ.
+A satisfactory design must explain the state of the record, approval evidence, related resources, and external effects at each failure point. Simply listing state names or adding a `rollback()` method is insufficient to prove backward paths are protected.

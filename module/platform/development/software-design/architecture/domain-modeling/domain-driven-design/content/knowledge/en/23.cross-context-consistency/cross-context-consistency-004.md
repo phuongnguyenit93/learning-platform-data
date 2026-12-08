@@ -1,67 +1,67 @@
-# Saga và thao tác bù: vai trò tại ranh giới nhiều giao dịch
+# Saga and Compensating Actions: Roles at Multi-Transaction Boundaries
 
-Trong Domain-Driven Design (DDD), mỗi bounded context sở hữu dữ liệu và quy tắc của mình. Khi một use case cần phối hợp nhiều context, mỗi bên thường thực hiện thay đổi trong một **giao dịch cục bộ (local transaction)** riêng. Một transaction của Sales có thể tạo đơn; một transaction của Inventory có thể giữ hàng; một transaction của Payment có thể ghi nhận thanh toán. Không có một transaction database duy nhất bao trùm tất cả các hệ thống này.
+In Domain-Driven Design (DDD), each bounded context owns its data and rules. When a use case must coordinate multiple contexts, each party typically performs changes inside its own **local transaction**. A Sales transaction may create an order; an Inventory transaction may reserve stock; a Payment transaction may record a payment. There is no single database transaction encompassing all of these systems.
 
-**Saga** là mẫu phối hợp một quy trình nghiệp vụ gồm nhiều bước, trong đó mỗi bước thực hiện một local transaction và phát kết quả cho bước tiếp theo. Nếu một bước không thể tiếp tục, quy trình có thể thực hiện **thao tác bù (compensating action)** để đưa nghiệp vụ về một trạng thái được chấp nhận. Thao tác bù là một hành động nghiệp vụ mới, không phải rollback thời gian hay khôi phục nguyên trạng dữ liệu như thể các bước trước chưa từng xảy ra.
+A **Saga** is a pattern for coordinating a multi-step business workflow, where each step executes a local transaction and emits an outcome for the next step. If a step cannot proceed, the workflow can execute **compensating actions** to bring the business to an acceptable state. A compensating action is a new business action, not turning back time or restoring data verbatim as if earlier steps never happened.
 
-Saga hữu ích ở ranh giới nhiều giao dịch, đặc biệt khi một use case kéo dài qua nhiều bounded context, dịch vụ bên ngoài hoặc các bước không thể giữ chung một transaction. Bài học này giải thích local transaction, vòng đời saga, orchestration và choreography, cách thiết kế thao tác bù, xử lý lỗi và timeout, cùng ví dụ đặt hàng xuyên Sales, Inventory, Payment và Fulfillment.
+Sagas are useful at multi-transaction boundaries, particularly when a use case spans multiple bounded contexts, external services, or steps that cannot share a single transaction. This lesson explains local transactions, the saga lifecycle, orchestration and choreography, how to design compensating actions, error and timeout handling, and an ordering example across Sales, Inventory, Payment, and Fulfillment.
 
-## 1. Vì sao cần Saga?
+## 1. Why Do We Need Sagas?
 
-Một quy trình nghiệp vụ thường vượt qua ranh giới của nhiều context. Ví dụ, để hoàn tất một đơn hàng trực tuyến, hệ thống có thể cần:
+A business workflow often crosses the boundaries of multiple contexts. For example, to fulfill an online order, the system may need to:
 
-1. Sales ghi nhận yêu cầu đặt hàng.
-2. Inventory giữ hàng cho đơn.
-3. Payment xác thực hoặc thu tiền.
-4. Sales xác nhận đơn.
-5. Fulfillment tạo lệnh chuẩn bị và giao hàng.
-6. Notification gửi thông báo cho khách hàng.
+1. Sales records the order request.
+2. Inventory reserves stock for the order.
+3. Payment authorizes or captures funds.
+4. Sales confirms the order.
+5. Fulfillment creates the packing and shipping order.
+6. Notification sends an alert to the customer.
 
-Mỗi context có database, mô hình và quy tắc riêng. Nếu Sales mở transaction database rồi gọi Inventory, Payment và Fulfillment qua mạng, transaction có thể kéo dài, giữ khóa lâu và vẫn không thể rollback các tác động đã commit ở hệ thống khác.
+Each context has its own database, model, and rules. If Sales opens a database transaction and then calls Inventory, Payment, and Fulfillment over the network, the transaction can run long, hold locks for an extended time, and still fail to roll back effects already committed in other systems.
 
-Một lời gọi mạng có thể timeout sau khi provider đã thực hiện xong. Payment có thể đã thu tiền dù Sales chưa nhận response. Inventory có thể đã giữ hàng dù caller nghĩ yêu cầu thất bại. Vì vậy, một transaction ACID cục bộ không thể tự đảm bảo toàn bộ quy trình nhiều context là nguyên tử.
+A network call can time out after the provider has finished executing. Payment may have captured funds even though Sales did not receive the response. Inventory may have reserved stock even though the caller thinks the request failed. Therefore, a local ACID transaction cannot by itself guarantee atomicity across an entire multi-context workflow.
 
-Saga chia quy trình thành các local transaction. Mỗi bước commit dữ liệu trong context sở hữu nó rồi phát tín hiệu để saga tiếp tục. Nếu xảy ra lỗi, saga quyết định tiếp tục, retry, chờ đối soát hoặc khởi chạy các thao tác bù phù hợp.
+A Saga splits the workflow into local transactions. Each step commits data inside its owning context and emits a signal for the saga to continue. If a failure occurs, the saga decides whether to proceed, retry, wait for reconciliation, or initiate appropriate compensating actions.
 
-## 2. Local Transaction và nhất quán liên ngữ cảnh
+## 2. Local Transactions and Cross-Context Consistency
 
-Một local transaction thay đổi dữ liệu trong phạm vi một context hoặc một resource transaction được quản lý. Ví dụ:
+A local transaction modifies data within a single context or managed transactional resource. Examples:
 
-- Sales tạo `Order` ở trạng thái `PENDING`.
-- Inventory tạo `Reservation` ở trạng thái `ACTIVE` và cập nhật lượng hàng đã giữ.
-- Payment tạo `PaymentAttempt` ở trạng thái `AUTHORIZED`.
-- Fulfillment tạo `Shipment` ở trạng thái `READY`.
+- Sales creates `Order` in `PENDING` status.
+- Inventory creates `Reservation` in `ACTIVE` status and updates reserved stock quantity.
+- Payment creates `PaymentAttempt` in `AUTHORIZED` status.
+- Fulfillment creates `Shipment` in `READY` status.
 
-Mỗi context bảo vệ invariant của mình trong transaction cục bộ. Sales không tự sửa bảng tồn kho; Inventory không tự sửa trạng thái đơn hàng; Payment không tự cập nhật aggregate của Sales.
+Each context protects its own invariants inside its local transaction. Sales does not directly edit inventory tables; Inventory does not directly edit order statuses; Payment does not directly update Sales aggregates.
 
-### 2.1. Không có một transaction ACID toàn cục
+### 2.1. There Is No Single Global ACID Transaction
 
-Một saga thường không có rollback nguyên tử xuyên tất cả database. Nếu bước thứ ba thất bại, hai bước đầu có thể đã commit. Hệ thống phải xử lý trạng thái đã được ghi nhận thay vì giả định mọi thay đổi sẽ biến mất.
+A saga generally does not have an atomic rollback across all databases. If the third step fails, the first two steps may already have committed. The system must handle already-recorded state rather than assuming all changes will vanish.
 
-### 2.2. Eventual consistency
+### 2.2. Eventual Consistency
 
-Trong lúc saga chạy, các context có thể nhìn thấy những trạng thái tạm thời khác nhau. Order có thể đang `PENDING`, reservation đã `ACTIVE`, payment đang `AUTHORIZED`. Sau khi saga hoàn tất hoặc bù, các context hội tụ về một trạng thái nghiệp vụ được chấp nhận.
+While a saga is running, contexts may observe different temporary states. The Order may be `PENDING`, the reservation `ACTIVE`, and the payment `AUTHORIZED`. After the saga completes or compensates, the contexts converge toward a business-acceptable state.
 
-Độ trễ này cần được mô hình hóa trong trạng thái và trải nghiệm người dùng. Không nên hiển thị “đơn hàng đã hoàn tất” khi saga mới chỉ ghi nhận yêu cầu.
+This latency must be modeled in states and user experience. Do not display "order completed" when the saga has only recorded the initial request.
 
-### 2.3. Mỗi context vẫn sở hữu quy tắc riêng
+### 2.3. Each Context Still Owns Its Own Rules
 
-Saga điều phối thứ tự và trạng thái của quy trình. Nó không thay thế domain model của các context. Inventory vẫn quyết định có thể giữ hàng hay không; Payment vẫn quyết định giao dịch được ủy quyền/thu tiền; Sales vẫn quyết định trạng thái đơn theo chính sách bán hàng.
+The Saga coordinates workflow ordering and progress. It does not replace the domain models of the contexts. Inventory still decides whether stock can be reserved; Payment still decides whether transactions are authorized/captured; Sales still decides order status according to sales policy.
 
-## 3. Saga là gì?
+## 3. What Is a Saga?
 
-Saga là một chuỗi các bước nghiệp vụ, mỗi bước thực hiện một local transaction. Khi cần, mỗi bước có thể có một thao tác bù tương ứng để xử lý trường hợp quy trình không thể tiếp tục.
+A Saga is a sequence of business steps, each performing a local transaction. When needed, each step can have a corresponding compensating action to handle cases where the workflow cannot continue.
 
-Một saga thường có:
+A saga typically includes:
 
-- **Bước (step):** một hành động nghiệp vụ được thực hiện tại một context.
-- **Local transaction:** thay đổi dữ liệu và ghi nhận kết quả trong context sở hữu.
-- **Kết quả:** event, response hoặc trạng thái cho biết bước thành công/thất bại.
-- **Điều phối:** quyết định bước tiếp theo dựa trên trạng thái saga.
-- **Compensation:** hành động nghiệp vụ để xử lý tác động của bước đã hoàn tất khi quy trình cần dừng hoặc đi theo nhánh khác.
-- **Saga state:** trạng thái bền vững để tiếp tục sau restart, retry hoặc timeout.
+- **Step:** a business action executed within a context.
+- **Local transaction:** modifies data and records outcomes in the owning context.
+- **Outcome:** an event, response, or state indicating step success/failure.
+- **Coordination:** decides the next step based on saga state.
+- **Compensation:** a business action to handle the effects of completed steps when the workflow must stop or take another branch.
+- **Saga state:** durable state to resume after restarts, retries, or timeouts.
 
-Sơ đồ khái quát:
+Overview diagram:
 
 ```mermaid
 flowchart TD
@@ -81,77 +81,77 @@ flowchart TD
     X --> K
 ```
 
-Sơ đồ chỉ thể hiện một nhánh đơn giản. Saga thực tế có thể có retry, timeout, bước song song, nhánh điều kiện, hành động bù thất bại và trạng thái cần con người can thiệp.
+This diagram illustrates only a simple branch. A real saga may include retries, timeouts, parallel steps, conditional branches, failed compensating actions, and states requiring human intervention.
 
-## 4. Thao tác bù không phải rollback
+## 4. Compensating Actions Are Not Rollbacks
 
-Đây là điểm quan trọng nhất khi thiết kế saga. Rollback database khôi phục trạng thái transaction chưa commit như thể thay đổi chưa xảy ra. Compensation là một hành động nghiệp vụ mới, được ghi nhận sau khi thay đổi trước đó đã commit.
+This is the most important point when designing a saga. A database rollback restores uncommitted transaction state as if changes had never occurred. Compensation is a new business action, recorded after previous changes have already committed.
 
-Ví dụ:
+Examples:
 
-- `ReserveStock` được bù bằng `ReleaseReservation`.
-- `AuthorizePayment` có thể được bù bằng `VoidAuthorization`.
-- `CapturePayment` có thể cần `RefundPayment`.
-- `CreateShipment` có thể được bù bằng `CancelShipment` nếu hãng vận chuyển còn cho phép.
-- Một email đã gửi không thể “thu hồi” khỏi hộp thư người nhận; hệ thống chỉ có thể gửi thông báo đính chính nếu nghiệp vụ yêu cầu.
+- `ReserveStock` is compensated by `ReleaseReservation`.
+- `AuthorizePayment` can be compensated by `VoidAuthorization`.
+- `CapturePayment` may require `RefundPayment`.
+- `CreateShipment` can be compensated by `CancelShipment` if the carrier still permits it.
+- A sent email cannot be "recalled" from the recipient's inbox; the system can only send a correction notice if required by the business.
 
-Compensation không nhất thiết đưa hệ thống về đúng dữ liệu ban đầu. Ví dụ hoàn tiền tạo một giao dịch refund mới và lịch sử thanh toán vẫn ghi nhận khoản thu cùng khoản hoàn. Trạng thái cuối cùng có thể là `REFUNDED`, không phải xóa giao dịch `CAPTURED`.
+Compensation does not necessarily restore the exact initial data. For example, a refund creates a new refund transaction, and payment history still records both the capture and the refund. The final state may be `REFUNDED`, rather than deleting the `CAPTURED` transaction.
 
-### 4.1. Compensation có ngữ nghĩa nghiệp vụ
+### 4.1. Compensation Has Business Semantics
 
-Một thao tác bù phải được chuyên gia nghiệp vụ xác nhận:
+A compensating action must be validated by domain experts:
 
-- Nó có thực sự khả thi không?
-- Có giới hạn thời gian hoặc trạng thái nào không?
-- Có phát sinh phí hoặc tác động mới không?
-- Có cần người phê duyệt không?
-- Nếu bù không thành công thì quy trình tiếp tục ra sao?
-- Có cần thông báo cho khách hàng hoặc ghi audit không?
+- Is it actually feasible?
+- Are there time or state limits?
+- Does it incur new fees or side effects?
+- Does it require human approval?
+- If compensation fails, how does the workflow proceed?
+- Must the customer be notified or an audit record written?
 
-Không nên tự suy ra thao tác bù chỉ bằng cách đảo ngược tên method. `Charge` không phải lúc nào cũng được bù bằng `Uncharge`; nếu khoản tiền đã capture, có thể cần refund, còn nếu mới authorize thì có thể void authorization.
+Do not derive compensating actions merely by inverting method names. `Charge` is not always compensated by `Uncharge`; if funds were captured, a refund may be required, whereas if only authorized, voiding authorization may suffice.
 
-### 4.2. Không phải bước nào cũng bù được
+### 4.2. Not Every Step Is Compensable
 
-Một số hành động không thể đảo ngược hoàn toàn:
+Some actions cannot be fully reversed:
 
-- Email hoặc SMS đã gửi.
-- Hàng đã được bàn giao cho hãng vận chuyển.
-- Một thông báo đã được công bố ra bên ngoài.
-- Một quyết định pháp lý hoặc phê duyệt đã có hiệu lực.
-- Một dịch vụ vật lý đã được thực hiện.
+- Sent emails or SMS messages.
+- Goods already handed over to a carrier.
+- An externally published announcement.
+- A legal decision or approval that has taken effect.
+- A physical service already rendered.
 
-Với các bước này, quy trình có thể cần hành động khắc phục, đền bù, điều chỉnh hoặc chuyển sang xử lý thủ công. Thiết kế saga phải xác định điểm nào còn có thể bù và điểm nào là cam kết không thể đảo ngược.
+For these steps, the workflow may require remediation, reimbursement, adjustments, or escalation to manual handling. Saga design must identify which point is still compensable and which point represents an irreversible commitment.
 
-## 5. Phân loại bước: compensatable, pivot và retriable
+## 5. Step Classification: Compensatable, Pivot, and Retriable
 
-Một cách phân tích hữu ích là chia các bước trong saga thành ba nhóm:
+A useful analysis technique splits saga steps into three categories:
 
-- **Compensatable transaction:** bước có thể được bù bằng một hành động nghiệp vụ khác. Ví dụ giữ hàng có thể được giải phóng.
-- **Pivot transaction:** điểm quyết định mà sau đó quy trình khó hoặc không thể quay lại nhánh trước. Ví dụ hàng đã được bàn giao cho vận chuyển hoặc khoản tiền đã capture theo chính sách không thể void.
-- **Retriable transaction:** bước sau pivot được thiết kế để có thể thử lại cho đến khi hoàn tất, trong giới hạn chính sách. Ví dụ tạo hồ sơ giao hàng nội bộ có idempotency.
+- **Compensatable transaction:** a step that can be compensated by another business action. For example, reserved stock can be released.
+- **Pivot transaction:** the decision point after which the workflow can no longer easily—or at all—revert to the prior branch. For example, goods handed over to shipping or funds captured under a policy that forbids voiding.
+- **Retriable transaction:** a step following the pivot designed to be retried until completion, within policy limits. For example, creating an idempotent internal delivery record.
 
-Một saga thường cố gắng đặt các bước có thể bù trước pivot và các bước có thể retry sau pivot. Tuy nhiên, cách phân loại phụ thuộc nghiệp vụ; không phải mọi quy trình đều có một pivot đơn giản.
+A saga generally tries to place compensatable steps before the pivot and retriable steps after the pivot. However, classification depends on the business; not every workflow has a single simple pivot.
 
-Ví dụ trong quy trình đặt hàng:
+Example in the ordering workflow:
 
-| Bước | Phân loại minh họa | Lý do |
+| Step | Illustrative Classification | Reason |
 |---|---|---|
-| Tạo Order Pending | Có thể bù | Có thể hủy đơn đang chờ |
-| Giữ hàng | Có thể bù | Có thể giải phóng reservation còn hiệu lực |
-| Authorize payment | Có thể bù | Có thể void authorization nếu provider hỗ trợ và chưa capture |
-| Capture payment | Pivot hoặc có compensation | Có thể cần refund, tạo giao dịch mới và chi phí liên quan |
-| Tạo shipment label | Có thể bù có điều kiện | Có thể hủy label trước khi bàn giao, tùy carrier |
-| Bàn giao hàng cho carrier | Thường là pivot | Không thể đơn giản thu hồi thao tác đã xảy ra; cần quy trình vận chuyển ngược nếu cần |
+| Create Pending Order | Compensatable | Can cancel a pending order |
+| Reserve stock | Compensatable | Can release an active reservation |
+| Authorize payment | Compensatable | Can void authorization if supported by provider and not yet captured |
+| Capture payment | Pivot or compensatable | May require refund, creating a new transaction and associated costs |
+| Create shipment label | Conditionally compensatable | Label can be cancelled prior to handover, depending on carrier |
+| Hand over goods to carrier | Usually pivot | Cannot simply recall what occurred; requires reverse logistics if needed |
 
-Phân loại giúp nhóm quyết định thứ tự bước, thời điểm cam kết với khách hàng và phương án phục hồi.
+Classification helps teams decide step ordering, when to commit to the customer, and recovery strategies.
 
-## 6. Orchestration và Choreography
+## 6. Orchestration and Choreography
 
-Có hai cách tổ chức phối hợp saga thường gặp.
+There are two common ways to organize saga coordination.
 
-### 6.1. Orchestration — điều phối tập trung
+### 6.1. Orchestration — Centralized Coordination
 
-Một thành phần điều phối (orchestrator/process manager) giữ trạng thái saga và gửi command tới các context. Nó nhận kết quả, quyết định bước tiếp theo hoặc yêu cầu bù.
+A coordinator (orchestrator/process manager) maintains saga state and sends commands to contexts. It receives outcomes and decides the next step or requests compensation.
 
 ```mermaid
 flowchart TD
@@ -170,24 +170,24 @@ flowchart TD
     F -->|ShipmentCreated / Failed| O
 ```
 
-Ưu điểm:
+Advantages:
 
-- Nhìn thấy toàn bộ trạng thái và thứ tự của quy trình tại một nơi.
-- Quy tắc retry, timeout, compensation và nhánh lỗi được thể hiện rõ.
-- Dễ trả lời “đơn đang mắc ở bước nào?” khi vận hành.
-- Phù hợp với quy trình nhiều bước, nhiều nhánh và có yêu cầu audit.
+- Complete visibility of workflow status and ordering in one place.
+- Retry, timeout, compensation, and error-branch rules are explicitly expressed.
+- Easy to answer "which step is the order stuck on?" during operations.
+- Suits workflows with many steps, branches, and audit requirements.
 
-Đánh đổi:
+Trade-offs:
 
-- Orchestrator có thể trở thành nơi chứa quá nhiều logic nghiệp vụ nếu thiết kế sai.
-- Cần quản lý state và khả năng sẵn sàng của thành phần điều phối.
-- Các context có thể bị phụ thuộc vào contract command/result của orchestrator.
+- The orchestrator can become overloaded with business logic if poorly designed.
+- State management and availability of the coordinator must be handled.
+- Contexts may become coupled to the orchestrator's command/result contracts.
 
-Orchestrator nên điều phối quy trình, không sở hữu thay các context quy tắc nội bộ như cách tính tồn, xác thực thanh toán hoặc điều kiện giao hàng.
+The orchestrator should coordinate the workflow, not take over internal context rules like inventory calculation, payment validation, or shipping eligibility.
 
-### 6.2. Choreography — phối hợp qua sự kiện
+### 6.2. Choreography — Event-Driven Coordination
 
-Trong choreography, mỗi context phản ứng với event mà nó quan tâm và phát event tiếp theo. Không có một orchestrator trung tâm ra lệnh cho toàn bộ chuỗi.
+In choreography, each context reacts to events it cares about and emits subsequent events. There is no central orchestrator dictating the entire sequence.
 
 ```mermaid
 flowchart LR
@@ -200,60 +200,60 @@ flowchart LR
     F -->|ShipmentCreated| B
 ```
 
-Ưu điểm:
+Advantages:
 
-- Các context ít phụ thuộc trực tiếp vào nhau về thời điểm.
-- Dễ thêm consumer mới cho một event đã công bố.
-- Mỗi context tự phản ứng theo mô hình và trách nhiệm của mình.
+- Contexts have less direct temporal coupling to one another.
+- Easy to add new consumers for an already published event.
+- Each context reacts according to its own model and responsibilities.
 
-Đánh đổi:
+Trade-offs:
 
-- Luồng tổng thể khó nhìn thấy nếu sự kiện và subscription phân tán.
-- Quy tắc điều phối có thể bị rải rác ở nhiều consumer.
-- Khó xác định ai chịu trách nhiệm timeout, compensation và kết thúc quy trình.
-- Nguy cơ tạo vòng lặp event hoặc chuỗi phụ thuộc khó theo dõi.
+- Overall flow is hard to see when events and subscriptions are scattered.
+- Coordination rules can become fragmented across many consumers.
+- Hard to tell who is responsible for timeouts, compensation, and workflow completion.
+- Risk of event loops or hard-to-trace dependency chains.
 
-Choreography phù hợp với quy trình tương đối đơn giản, các phản ứng độc lập và ít nhánh bù. Khi quy trình nhiều bước, nhiều ngoại lệ hoặc cần trạng thái tổng thể, orchestration thường dễ kiểm soát hơn.
+Choreography suits relatively simple workflows with independent reactions and few compensation branches. When workflows involve many steps, exceptions, or need global state visibility, orchestration is usually easier to control.
 
-### 6.3. Không có lựa chọn tuyệt đối
+### 6.3. No Absolute Choice
 
-Một hệ thống có thể dùng orchestration cho quy trình đặt hàng chính, nhưng dùng choreography cho thông báo, analytics hoặc đồng bộ read model. Hãy chọn theo độ phức tạp điều phối và khả năng quan sát, không theo xu hướng công nghệ.
+A system may use orchestration for its core ordering workflow while using choreography for notifications, analytics, or read model synchronization. Choose based on coordination complexity and observability, not technology trends.
 
-## 7. Ví dụ xuyên suốt: đặt hàng qua nhiều bounded context
+## 7. End-to-End Example: Ordering Across Multiple Bounded Contexts
 
-Giả sử một nền tảng bán lẻ có các context:
+Suppose a retail platform has these contexts:
 
-- **Sales:** sở hữu Order và trạng thái đơn hàng.
-- **Inventory:** sở hữu Stock và Reservation.
-- **Payment:** sở hữu Payment Attempt, authorization, capture và refund.
-- **Fulfillment:** sở hữu Shipment và trạng thái bàn giao.
+- **Sales:** owns Order and order status.
+- **Inventory:** owns Stock and Reservations.
+- **Payment:** owns Payment Attempts, authorization, capture, and refunds.
+- **Fulfillment:** owns Shipments and handover status.
 
-Mục tiêu là tạo đơn, giữ hàng, xác thực thanh toán và yêu cầu chuẩn bị giao hàng. Quy trình cần xử lý khi một bước thất bại.
+The goal is to create an order, reserve stock, verify payment, and request shipment preparation. The workflow must handle failures at any step.
 
-### 7.1. Luồng thành công
+### 7.1. Happy Path
 
-1. Sales tạo Order ở trạng thái `PENDING`.
-2. Inventory nhận command `ReserveStock` và tạo reservation.
-3. Payment nhận command `AuthorizePayment` và trả kết quả authorization.
-4. Sales chuyển Order sang `CONFIRMED` theo chính sách đã thống nhất.
-5. Payment có thể capture tiền ở bước phù hợp với cam kết nghiệp vụ.
-6. Fulfillment tạo shipment.
-7. Saga chuyển sang `COMPLETED` khi các điều kiện kết thúc được thỏa mãn.
+1. Sales creates Order in `PENDING` status.
+2. Inventory receives `ReserveStock` command and creates a reservation.
+3. Payment receives `AuthorizePayment` command and returns the authorization outcome.
+4. Sales transitions Order to `CONFIRMED` per agreed policy.
+5. Payment may capture funds at the step aligned with business commitments.
+6. Fulfillment creates a shipment.
+7. Saga transitions to `COMPLETED` once termination conditions are met.
 
-Thứ tự cụ thể phụ thuộc vào chính sách thanh toán và cam kết giao hàng. Một số doanh nghiệp chỉ authorize trước rồi capture khi chuẩn bị giao; số khác capture ngay khi xác nhận. Không nên xem một trình tự duy nhất là đúng cho mọi mô hình bán hàng.
+The exact order depends on payment policies and delivery commitments. Some businesses authorize first and capture upon shipment preparation; others capture immediately upon confirmation. Do not treat a single sequence as right for every retail model.
 
-### 7.2. Luồng lỗi và thao tác bù
+### 7.2. Failure Flow and Compensating Actions
 
-Giả sử Inventory giữ hàng thành công nhưng Payment từ chối authorization:
+Suppose Inventory successfully reserves stock, but Payment declines authorization:
 
-1. Saga nhận `PaymentAuthorizationFailed`.
-2. Saga yêu cầu Inventory `ReleaseReservation`.
-3. Sales chuyển Order sang `REJECTED` hoặc `CANCELLED` theo chính sách.
-4. Saga kết thúc với trạng thái `COMPENSATED` nếu các thao tác bù đã hoàn tất.
+1. Saga receives `PaymentAuthorizationFailed`.
+2. Saga asks Inventory to `ReleaseReservation`.
+3. Sales transitions Order to `REJECTED` or `CANCELLED` per policy.
+4. Saga terminates with `COMPENSATED` once compensating actions complete.
 
-Nếu release reservation thất bại tạm thời, saga retry. Nếu reservation đã hết hạn hoặc đã được giải phóng trước đó, command cần idempotent và trả kết quả phù hợp để không tạo lỗi mới.
+If releasing the reservation fails transiently, the saga retries. If the reservation already expired or was previously released, the command must be idempotent and return an appropriate result so no new error is raised.
 
-### 7.3. Sơ đồ luồng và compensation
+### 7.3. Flow and Compensation Diagram
 
 ```mermaid
 flowchart TD
@@ -272,13 +272,13 @@ flowchart TD
     K -->|No| M[Retry or Manual Handling]
 ```
 
-Trong thực tế, nếu đã capture tiền hoặc đã bàn giao hàng, nhánh lỗi có thể cần refund, hủy vận chuyển hoặc quy trình hoàn trả. Compensation phải dựa trên trạng thái thực tế của từng context.
+In practice, if funds were already captured or goods handed over, the failure branch may require a refund, shipment cancellation, or return workflow. Compensation must be based on the actual state of each context.
 
-## 8. Thiết kế state machine cho Saga
+## 8. Designing the State Machine for a Saga
 
-Saga cần một trạng thái bền vững để biết đã hoàn tất bước nào, đang chờ gì và cần thực hiện hành động nào tiếp theo. Không nên chỉ dựa vào biến trong bộ nhớ của một process.
+A Saga needs durable state to know which steps completed, what it is waiting on, and what action to take next. Do not rely solely on in-memory variables of a process.
 
-Một state machine minh họa:
+An illustrative state machine:
 
 ```text
 STARTED
@@ -290,129 +290,129 @@ STARTED
   -> WAITING_FOR_SHIPMENT
   -> COMPLETED
 
-Nhánh lỗi:
+Failure branch:
   -> COMPENSATING
   -> COMPENSATED
   -> FAILED_REQUIRES_ATTENTION
 ```
 
-Trạng thái nên thể hiện sự thật về tiến trình, không chỉ tên kỹ thuật của message. Ví dụ `WAITING_FOR_PAYMENT` có thể lưu `paymentAttemptId`, thời điểm gửi command và deadline. Khi nhận event, saga kiểm tra event có khớp với operation đang chờ hay không.
+States should express facts about progress, not merely technical message names. For instance, `WAITING_FOR_PAYMENT` can store `paymentAttemptId`, command dispatch time, and deadline. Upon receiving an event, the saga verifies whether the event matches the awaited operation.
 
-### 8.1. Dữ liệu Saga cần lưu
+### 8.1. Data a Saga Needs to Persist
 
-Một saga instance có thể cần:
+A saga instance may need:
 
-- `sagaId`: định danh duy nhất của một quy trình.
-- `businessReference`: Order ID hoặc mã nghiệp vụ liên quan.
-- `currentState`: trạng thái hiện tại.
-- `completedSteps`: các bước đã hoàn tất và có thể cần bù.
-- `pendingAction`: command đang chờ kết quả.
-- `correlationId`/`causationId`: liên kết message và trace.
-- `deadline`/`timeoutAt`: thời hạn xử lý bước hiện tại.
-- `attemptCount`: số lần thử.
-- `lastFailure`: lỗi gần nhất và phân loại lỗi.
-- `version`: phiên bản để kiểm soát cập nhật đồng thời saga.
-- `createdAt`, `updatedAt`, `completedAt`: thời điểm vòng đời.
+- `sagaId`: unique identifier of a workflow execution.
+- `businessReference`: Order ID or relevant business identifier.
+- `currentState`: current status.
+- `completedSteps`: steps already completed that may need compensation.
+- `pendingAction`: command awaiting response.
+- `correlationId`/`causationId`: message linkage and tracing.
+- `deadline`/`timeoutAt`: time limit for processing the current step.
+- `attemptCount`: number of attempts.
+- `lastFailure`: most recent error and error classification.
+- `version`: version for saga concurrency control.
+- `createdAt`, `updatedAt`, `completedAt`: lifecycle timestamps.
 
-Chỉ lưu thông tin cần thiết để tiếp tục và kiểm toán. Không sao chép toàn bộ dữ liệu của các Aggregate khác vào saga nếu không cần; lưu ID và snapshot tối thiểu có ý nghĩa cho quy trình.
+Store only the information necessary to resume and audit. Do not copy full data from other Aggregates into the saga unless needed; store IDs and minimal snapshots meaningful to the workflow.
 
-### 8.2. Chuyển trạng thái có điều kiện
+### 8.2. Conditional State Transitions
 
-Mỗi event chỉ được áp dụng khi saga đang ở trạng thái phù hợp và tham chiếu đúng operation. Ví dụ `PaymentAuthorized` đến sau khi saga đã chuyển sang `CANCELLING` không nên tự động xác nhận đơn. Saga phải xác định cách xử lý race giữa thành công và hủy.
+Each event should only be applied when the saga is in an eligible state and references the right operation. For example, `PaymentAuthorized` arriving after the saga transitioned to `CANCELLING` should not automatically confirm the order. The saga must define how to resolve races between completion and cancellation.
 
-Có thể dùng optimistic version hoặc khóa trên saga record để tránh hai consumer cùng cập nhật một saga instance. Message trùng phải được deduplicate bằng message ID hoặc idempotency key.
+Optimistic versioning or locking on the saga record prevents two consumers from updating a saga instance concurrently. Duplicate messages must be deduplicated by message ID or idempotency key.
 
-## 9. Thiết kế thao tác bù
+## 9. Designing Compensating Actions
 
-Một thao tác bù cần được thiết kế như một use case thực sự trong context sở hữu dữ liệu.
+A compensating action must be designed as a genuine use case in the data-owning context.
 
-### 9.1. Bù theo trạng thái thực tế
+### 9.1. Compensate Based on Actual State
 
-Không nên gửi `ReleaseReservation` chỉ vì bước Payment thất bại mà không biết reservation đang ở trạng thái nào. Inventory cần kiểm tra reservation:
+Do not send `ReleaseReservation` just because the Payment step failed without knowing what state the reservation is in. Inventory must check the reservation:
 
-- `ACTIVE`: có thể giải phóng.
-- `RELEASED`: đã giải phóng, lần gọi lặp có thể trả kết quả thành công theo idempotency.
-- `EXPIRED`: đã hết hạn, không cần giảm lượng giữ thêm.
-- `CONSUMED` hoặc đã xuất kho: cần quy trình khác, không thể giải phóng như reservation chưa sử dụng.
+- `ACTIVE`: can be released.
+- `RELEASED`: already released; repeated calls can return a success outcome per idempotency.
+- `EXPIRED`: already expired; no need to decrement reserved quantity further.
+- `CONSUMED` or dispatched: requires a different workflow; cannot be released as an unused reservation.
 
-Tương tự, Payment cần phân biệt `AUTHORIZED`, `CAPTURED`, `VOIDED`, `REFUNDED` và `UNKNOWN`. Compensation phải chọn hành động phù hợp với trạng thái đã xác minh.
+Similarly, Payment must distinguish `AUTHORIZED`, `CAPTURED`, `VOIDED`, `REFUNDED`, and `UNKNOWN`. Compensation must choose the action matching the verified state.
 
-### 9.2. Bù không phải lúc nào cũng đối xứng
+### 9.2. Compensation Is Not Always Symmetric
 
-Một bước `CreateShipment` có thể có thao tác bù `CancelShipment`, nhưng hủy có thể bị từ chối nếu kiện hàng đã được carrier nhận. Khi đó cần hành động khác như yêu cầu intercept, tạo return hoặc chuyển cho nhân viên xử lý.
+A `CreateShipment` step may have `CancelShipment` as compensation, but cancellation may be rejected if the parcel was already picked up by the carrier. In that case, a different action is required, such as requesting an intercept, creating a return, or escalating to staff.
 
-Một bước gửi email thường không thể bù bằng cách xóa email. Có thể cần gửi email đính chính, nhưng đó là hành động mới có chi phí và tác động riêng.
+A send-email step generally cannot be compensated by deleting the email. Sending a correction email may be needed, which is a new action with its own costs and effects.
 
-### 9.3. Compensation phải idempotent
+### 9.3. Compensation Must Be Idempotent
 
-Saga có thể gửi lại thao tác bù do timeout hoặc crash. Vì vậy, `ReleaseReservation` cần nhận `ReservationId` và đảm bảo gọi lặp không làm giảm lượng tồn nhiều lần. `RefundPayment` cần một refund operation ID để không hoàn tiền hai lần.
+A saga may resend a compensating action due to timeouts or crashes. Therefore, `ReleaseReservation` must accept `ReservationId` and ensure repeated calls do not adjust stock levels multiple times. `RefundPayment` needs a refund operation ID so it does not refund twice.
 
-Idempotency key của thao tác bù nên ổn định cho cùng một compensation step. Không tạo key mới mỗi lần retry cùng thao tác bù.
+The idempotency key of a compensating action must remain stable for the same compensation step. Do not generate a new key on every retry of the same compensation.
 
-### 9.4. Compensation có thể thất bại
+### 9.4. Compensation Can Fail
 
-Không thể giả định mọi thao tác bù đều thành công. Saga cần:
+You cannot assume every compensating action will succeed. The saga must:
 
-- Retry lỗi tạm thời có giới hạn hoặc theo chính sách.
-- Tra cứu trạng thái khi kết quả chưa xác định.
-- Phân biệt business rejection với lỗi hạ tầng.
-- Ghi trạng thái `COMPENSATION_FAILED` hoặc `REQUIRES_MANUAL_ACTION`.
-- Cảnh báo và cung cấp công cụ để nhân viên xử lý.
-- Lưu lịch sử ai đã can thiệp và quyết định nào được thực hiện.
+- Retry transient errors within bounds or per policy.
+- Query status when the outcome is unknown.
+- Distinguish business rejections from infrastructure errors.
+- Record `COMPENSATION_FAILED` or `REQUIRES_MANUAL_ACTION`.
+- Alert and provide tooling for staff to intervene.
+- Record history of who intervened and what decision was made.
 
-Nếu bù thất bại, không nên đánh dấu saga `COMPENSATED`. Trạng thái cuối phải phản ánh đúng điều đã xảy ra.
+If compensation fails, do not mark the saga `COMPENSATED`. The final status must accurately reflect what happened.
 
-## 10. Forward Recovery và Backward Recovery
+## 10. Forward Recovery and Backward Recovery
 
-Khi một bước thất bại, saga có thể chọn một trong hai hướng chính:
+When a step fails, a saga can choose one of two primary directions:
 
-- **Backward recovery:** bù các bước trước đó để hủy hoặc thu hồi quy trình theo chính sách.
-- **Forward recovery:** giữ trạng thái hiện tại và tiếp tục thử bước bị lỗi cho đến khi hoàn tất hoặc chuyển sang phương án nghiệp vụ khác.
+- **Backward recovery:** compensate previous steps to cancel or unwind the workflow per policy.
+- **Forward recovery:** preserve current state and keep retrying the failed step until completion or switching to an alternative business path.
 
-Ví dụ:
+Examples:
 
-- Nếu không đủ hàng, có thể hủy đơn và giải phóng các tài nguyên đã giữ ở bước trước: backward recovery.
-- Nếu dịch vụ phát hành hóa đơn tạm thời không sẵn sàng sau khi giao dịch đã hoàn tất, có thể retry phát hành hóa đơn thay vì hủy đơn và hoàn tiền: forward recovery.
+- If stock is insufficient, cancel the order and release resources held in earlier steps: backward recovery.
+- If the invoice-issuing service is temporarily unavailable after payment succeeded, retry issuing the invoice instead of cancelling the order and refunding: forward recovery.
 
-Không phải lỗi kỹ thuật nào cũng nên kích hoạt compensation. Nếu một bước có thể retry an toàn và nghiệp vụ vẫn muốn hoàn tất, forward recovery thường hợp lý hơn. Nếu điều kiện nghiệp vụ đã bị từ chối hoặc quy trình không thể tiếp tục, compensation có thể cần thiết.
+Not every technical failure should trigger compensation. If a step can be retried safely and the business still wants to complete it, forward recovery is usually more sensible. If business conditions are rejected or the workflow cannot continue, compensation may be required.
 
-## 11. Timeout và kết quả chưa xác định
+## 11. Timeouts and Unknown Outcomes
 
-Timeout là tình huống đặc biệt nguy hiểm trong saga. Khi command timeout, saga không biết consumer đã xử lý hay chưa. Nếu lập tức gửi compensation, có thể bù một bước chưa xảy ra; nếu gửi lại command không idempotent, có thể tạo tác động lặp.
+Timeouts are an especially dangerous scenario in sagas. When a command times out, the saga does not know whether the consumer processed it or not. Sending compensation immediately risks compensating a step that never happened; resending a non-idempotent command risks creating duplicate effects.
 
-Một quy trình an toàn:
+A safe workflow:
 
-1. Gửi command với `commandId` hoặc idempotency key ổn định.
-2. Ghi trạng thái chờ và deadline.
-3. Nếu quá hạn, truy vấn trạng thái operation hoặc gửi lại cùng command ID.
-4. Nếu xác định đã thành công, tiếp tục bước tiếp theo.
-5. Nếu xác định thất bại, chọn retry hoặc compensation.
-6. Nếu chưa thể xác định, giữ trạng thái `UNKNOWN`/`RECONCILING` và đối soát.
+1. Send the command with a stable `commandId` or idempotency key.
+2. Persist waiting state and deadline.
+3. On expiration, query operation status or resend with the same command ID.
+4. If confirmed succeeded, advance to the next step.
+5. If confirmed failed, choose retry or compensation.
+6. If still undetermined, keep `UNKNOWN`/`RECONCILING` status and reconcile.
 
-Không nên coi timeout là bằng chứng thất bại. Điều này đặc biệt quan trọng với thanh toán, giao hàng và thao tác có tác động vật lý.
+Never treat a timeout as proof of failure. This is especially critical for payments, shipping, and actions with physical impact.
 
-## 12. Transactional Outbox và Inbox trong Saga
+## 12. Transactional Outbox and Inbox in Sagas
 
-Saga thường giao tiếp qua message broker. Có hai khoảng trống cần xử lý:
+Sagas commonly communicate via a message broker. Two gaps must be addressed:
 
-- Context commit dữ liệu nhưng không publish được message.
-- Consumer xử lý message nhưng crash trước khi acknowledge, khiến message được giao lại.
+- A context commits data but fails to publish the message.
+- A consumer processes a message but crashes before acknowledging, causing redelivery.
 
-### 12.1. Outbox phía producer
+### 12.1. Producer-Side Outbox
 
-Producer lưu thay đổi Aggregate và event/command outbox trong cùng transaction. Một publisher đọc outbox và gửi message. Như vậy, ý định phát message được lưu bền vững cùng thay đổi nghiệp vụ.
+The producer persists Aggregate changes and outbox events/commands in the same transaction. A publisher reads the outbox and sends messages. Thus, the intent to emit a message is durably stored alongside the business change.
 
-### 12.2. Inbox phía consumer
+### 12.2. Consumer-Side Inbox
 
-Consumer lưu message ID vào inbox và thay đổi Aggregate trong cùng transaction. Unique constraint trên `(consumer, messageId)` giúp bỏ qua message đã xử lý. Điều này cho phép hệ thống xử lý at-least-once delivery với consumer idempotent.
+The consumer stores the message ID in an inbox and applies Aggregate changes in the same transaction. A unique constraint on `(consumer, messageId)` ignores already-processed messages. This allows the system to handle at-least-once delivery with idempotent consumers.
 
-### 12.3. Outbox không tạo exactly-once end-to-end
+### 12.3. Outbox Does Not Create End-to-End Exactly-Once
 
-Outbox/inbox giúp xử lý khoảng trống giữa database và broker, nhưng không biến toàn bộ saga thành một giao dịch exactly-once xuyên context. Message có thể được gửi lại; consumer và compensation vẫn cần idempotency. Cần thiết kế dựa trên retry, deduplication và trạng thái bền vững.
+Outbox/inbox bridges the gap between database and broker, but does not turn an entire saga into an exactly-once cross-context transaction. Messages can still be redelivered; consumers and compensations still need idempotency. Design around retries, deduplication, and durable state.
 
-## 13. Orchestrator Java minh họa
+## 13. Illustrative Java Orchestrator
 
-Ví dụ dưới đây chỉ minh họa cách mô hình hóa quyết định điều phối. Trong ứng dụng thật, việc gửi command và lưu saga state cần được kết hợp với transaction/outbox; không gọi dịch vụ mạng trực tiếp bên trong transaction giữ khóa dài.
+The example below only illustrates how coordination decisions can be modeled. In a real application, dispatching commands and persisting saga state must be integrated with transactions/outbox; do not make network calls directly inside a transaction holding long locks.
 
 ```java
 public enum OrderSagaState {
@@ -436,7 +436,7 @@ public record OrderSaga(
 ) {}
 ```
 
-Một handler nhận kết quả giữ hàng:
+A handler receiving the stock reservation result:
 
 ```java
 public void onStockReserved(StockReserved event) {
@@ -458,9 +458,9 @@ public void onStockReserved(StockReserved event) {
 }
 ```
 
-Đoạn code cần các phương thức hỗ trợ như `withReservation`, `withState`, `getForUpdate` và `outbox.append` do ứng dụng định nghĩa. `sagaRepository.save` và ghi outbox cần commit cùng transaction. Việc nhận message nên đi qua inbox/deduplication trước khi handler cập nhật saga.
+This snippet requires helper methods such as `withReservation`, `withState`, `getForUpdate`, and `outbox.append` defined by the application. `sagaRepository.save` and writing to the outbox must commit in the same transaction. Message reception should pass through inbox/deduplication before the handler updates the saga.
 
-### 13.1. Handler khi thanh toán thất bại
+### 13.1. Handler When Payment Fails
 
 ```java
 public void onPaymentAuthorizationFailed(PaymentAuthorizationFailed event) {
@@ -479,36 +479,36 @@ public void onPaymentAuthorizationFailed(PaymentAuthorizationFailed event) {
 }
 ```
 
-Khi nhận `ReservationReleased`, saga mới chuyển sang `COMPENSATED` và có thể phát command cập nhật Order thành trạng thái bị hủy. Nếu release thất bại, saga giữ trạng thái compensation pending hoặc cần can thiệp; không được đánh dấu đã bù thành công.
+Only upon receiving `ReservationReleased` does the saga transition to `COMPENSATED` and optionally emit a command updating the Order to cancelled. If release fails transiently, the saga stays in compensation-pending or requires intervention; never mark compensation successful prematurely.
 
-## 14. Tránh race condition giữa tiến trình chính và compensation
+## 14. Preventing Race Conditions Between Forward Progress and Compensation
 
-Một saga có thể nhận các kết quả gần như đồng thời:
+A saga may receive outcomes nearly concurrently:
 
-- Người dùng yêu cầu hủy đơn.
-- Payment provider gửi callback thành công.
-- Timeout handler cho rằng bước thanh toán đã quá hạn.
-- Worker retry command cũ.
+- The user requests order cancellation.
+- The payment provider sends a success callback.
+- The timeout handler thinks the payment step expired.
+- A worker retries an old command.
 
-Nếu không kiểm soát, saga có thể vừa xác nhận đơn vừa giải phóng reservation, hoặc vừa hoàn tiền vừa tiếp tục giao hàng.
+Without control, the saga could both confirm the order and release the reservation, or both issue a refund and continue shipping.
 
-Các biện pháp:
+Safeguards:
 
-- Dùng state transition có điều kiện và version/optimistic locking cho saga record.
-- Gắn `sagaId`, `commandId`, `correlationId` và business reference vào message.
-- Chỉ chấp nhận event phù hợp với trạng thái hiện tại và operation đang chờ.
-- Thiết kế trạng thái trung gian như `CANCELLING`, `COMPENSATING`, `RECONCILING`.
-- Định nghĩa rõ ưu tiên giữa yêu cầu hủy và kết quả thành công đến muộn.
-- Đảm bảo command và compensation idempotent.
-- Tra cứu trạng thái có thẩm quyền ở context sở hữu trước khi đưa ra quyết định không thể đảo ngược.
+- Use conditional state transitions and version/optimistic locking on the saga record.
+- Attach `sagaId`, `commandId`, `correlationId`, and business references to messages.
+- Accept only events matching the current state and pending operation.
+- Design intermediate states such as `CANCELLING`, `COMPENSATING`, `RECONCILING`.
+- Explicitly define precedence between cancellation requests and late success outcomes.
+- Ensure commands and compensations are idempotent.
+- Query authoritative state at the owning context before making irreversible decisions.
 
-Không nên chỉ bỏ qua event đến muộn. Một `PaymentCaptured` đến sau khi saga chuyển sang `CANCELLING` có thể biểu thị tiền đã thực sự bị thu; cần xử lý refund hoặc đối soát thay vì im lặng bỏ message.
+Do not simply ignore late events. A `PaymentCaptured` arriving after the saga entered `CANCELLING` may indicate funds were actually collected; handle refunds or reconciliation instead of silently dropping the message.
 
-## 15. Compensation và lịch sử nghiệp vụ
+## 15. Compensation and Business History
 
-Vì compensation là hành động mới, lịch sử phải phản ánh cả hành động ban đầu và hành động bù.
+Because compensation is a new action, history must reflect both the initial action and the compensating action.
 
-Ví dụ lịch sử Payment:
+Example Payment history:
 
 ```text
 PaymentAuthorizationRequested
@@ -517,7 +517,7 @@ PaymentVoidRequested
 PaymentVoided
 ```
 
-Hoặc:
+Or:
 
 ```text
 PaymentCaptureRequested
@@ -526,145 +526,145 @@ RefundRequested
 RefundCompleted
 ```
 
-Không xóa `PaymentCaptured` để giả vờ giao dịch chưa từng xảy ra. Giữ lịch sử giúp đối soát, audit, giải thích với khách hàng và xử lý tranh chấp.
+Do not delete `PaymentCaptured` to pretend the transaction never happened. Preserving history supports reconciliation, auditing, customer explanations, and dispute handling.
 
-Tương tự, Inventory có thể ghi `StockReserved` rồi `ReservationReleased`. Hai sự kiện đều đúng và có ý nghĩa. Số lượng khả dụng hiện tại được tính theo trạng thái hiện hành, còn lịch sử thể hiện quá trình đã diễn ra.
+Similarly, Inventory can record `StockReserved` followed by `ReservationReleased`. Both facts are true and meaningful. Current available quantity is computed from current state, while history shows what transpired.
 
-## 16. Khi nào nên dùng Saga và khi nào không?
+## 16. When Should You Use a Saga and When Not?
 
-Saga phù hợp khi:
+A Saga is appropriate when:
 
-- Use case trải qua nhiều local transaction hoặc bounded context.
-- Không thể hoặc không nên dùng một distributed transaction.
-- Có trạng thái trung gian được nghiệp vụ chấp nhận.
-- Các bước có thể retry hoặc có thao tác bù/khắc phục rõ.
-- Quy trình có thời gian kéo dài và cần phục hồi sau restart.
-- Cần audit tiến trình và kết quả từng bước.
+- A use case spans multiple local transactions or bounded contexts.
+- A distributed transaction cannot or should not be used.
+- Intermediate states are acceptable to the business.
+- Steps can be retried or have clear compensating/remediation actions.
+- The workflow is long-running and must recover across restarts.
+- Step-by-step progress and outcomes need auditing.
 
-Saga có thể không cần thiết khi:
+A Saga may be unnecessary when:
 
-- Tất cả dữ liệu thuộc cùng một bounded context và có thể thay đổi trong một transaction cục bộ.
-- Một thao tác đọc đơn giản không tạo tác động xuyên context.
-- Quy trình chỉ có một bước gọi idempotent và không cần state orchestration riêng.
-- Chi phí điều phối, lưu trạng thái và vận hành lớn hơn lợi ích.
+- All data belongs to the same bounded context and can change inside one local transaction.
+- A simple read operation creates no cross-context side effects.
+- The workflow consists of a single idempotent call and requires no separate state orchestration.
+- Coordination, state storage, and operational costs outweigh benefits.
 
-Không nên áp dụng saga chỉ vì hệ thống có microservices. Nếu một use case có thể được xử lý rõ ràng trong một local transaction của một context, hãy giữ nó đơn giản.
+Do not apply sagas merely because a system uses microservices. If a use case can be handled cleanly inside a single context's local transaction, keep it simple.
 
-## 17. Quan sát và vận hành Saga
+## 17. Observing and Operating Sagas
 
-Saga là một quy trình sống lâu, có thể tồn tại qua nhiều request và nhiều lần deploy. Nó cần công cụ quan sát ở mức business process.
+A Saga is a long-lived process that can span multiple requests and deployments. It needs observability at the business-process level.
 
-Các thông tin nên theo dõi:
+Metrics and details to monitor:
 
-- Số saga đang chạy theo loại và trạng thái.
-- Thời gian ở mỗi trạng thái và tổng thời gian hoàn tất.
-- Số lần retry từng command.
-- Số timeout và operation có kết quả chưa xác định.
-- Số compensation thành công/thất bại.
-- Số saga cần can thiệp thủ công.
-- Backlog message, consumer lag và DLQ.
-- Saga quá hạn hoặc không có tiến triển.
+- Active sagas by type and state.
+- Duration in each state and total completion time.
+- Retry counts per command.
+- Timeouts and operations with unknown outcomes.
+- Successful vs. failed compensations.
+- Sagas requiring manual intervention.
+- Message backlogs, consumer lag, and DLQ counts.
+- Overdue or stalled sagas.
 
-Mỗi log/message nên có `sagaId`, `orderId` hoặc business reference, `commandId`, `eventId`, correlation/causation ID và tên bước. Tránh ghi dữ liệu cá nhân hoặc thông tin thanh toán nhạy cảm không cần thiết.
+Every log/message should carry `sagaId`, `orderId` or business reference, `commandId`, `eventId`, correlation/causation IDs, and step name. Avoid logging unnecessary personal data or sensitive payment details.
 
-### 17.1. Công cụ vận hành
+### 17.1. Operational Tooling
 
-Với quy trình quan trọng, có thể cần màn hình tra cứu saga để nhân viên:
+For critical workflows, an operational saga lookup screen may be needed so staff can:
 
-- Xem các bước đã hoàn tất và bước đang chờ.
-- Xem lỗi gần nhất và lịch sử retry.
-- Kiểm tra trạng thái thực tế ở context sở hữu.
-- Yêu cầu retry một bước an toàn.
-- Khởi chạy compensation được phê duyệt.
-- Đánh dấu cần xử lý thủ công và ghi lý do.
+- View completed steps and pending steps.
+- View the latest error and retry history.
+- Check actual state in the owning context.
+- Trigger a safe retry of a step.
+- Initiate an approved compensation.
+- Flag for manual handling and record a reason.
 
-Không nên cung cấp nút “retry tất cả” hoặc “compensate tất cả” mà không hiểu trạng thái từng context. Thao tác vận hành cũng cần audit và quyền hạn.
+Do not provide a "retry all" or "compensate all" button without understanding each context's state. Operational actions also require auditing and permissions.
 
-## 18. Kiểm thử Saga và thao tác bù
+## 18. Testing Sagas and Compensating Actions
 
-Kiểm thử không chỉ tập trung vào luồng thành công. Các lỗi xảy ra giữa các local transaction mới là nơi saga thể hiện giá trị.
+Testing must not focus solely on the happy path. Failures occurring between local transactions are where sagas prove their value.
 
-### 18.1. Kiểm thử luồng thành công
+### 18.1. Testing the Happy Path
 
-- Order được tạo ở trạng thái chờ.
-- Reservation thành công.
-- Payment authorization thành công.
-- Order được xác nhận.
-- Shipment được tạo.
-- Saga kết thúc `COMPLETED`.
+- Order is created in pending status.
+- Reservation succeeds.
+- Payment authorization succeeds.
+- Order is confirmed.
+- Shipment is created.
+- Saga ends in `COMPLETED`.
 
-### 18.2. Kiểm thử lỗi tại từng bước
+### 18.2. Testing Failures at Each Step
 
-Với mỗi bước, kiểm tra:
+For each step, verify:
 
 - Business rejection.
-- Lỗi tạm thời và retry thành công.
-- Timeout với kết quả chưa xác định.
-- Consumer dừng sau khi commit nhưng trước acknowledge.
-- Message đến trùng hoặc sai thứ tự.
-- Compensation thành công và compensation thất bại.
-- Saga restart giữa quy trình.
+- Transient error followed by successful retry.
+- Timeout with unknown outcome.
+- Consumer stops after committing but before acknowledging.
+- Duplicate or out-of-order messages.
+- Successful compensation and failed compensation.
+- Saga restart mid-workflow.
 
-### 18.3. Kiểm thử idempotency
+### 18.3. Testing Idempotency
 
-Gửi cùng command hoặc event nhiều lần và xác minh:
+Send the same command or event multiple times and verify:
 
-- Không tạo reservation hoặc payment attempt trùng.
-- Compensation không giải phóng hoặc hoàn tiền hai lần.
-- Event trùng không làm saga chuyển trạng thái sai.
-- Kết quả replay nhất quán với contract.
+- No duplicate reservations or payment attempts are created.
+- Compensation does not release or refund twice.
+- Duplicate events do not move the saga into invalid states.
+- Replay outcomes align with the contract.
 
-### 18.4. Kiểm thử race giữa hủy và hoàn tất
+### 18.4. Testing Races Between Cancellation and Completion
 
-Cho callback thanh toán thành công và yêu cầu hủy đến gần như đồng thời. Xác minh state transition có điều kiện chọn được một đường đi hợp lệ; nếu tiền đã capture thì saga tạo yêu cầu refund hoặc đối soát phù hợp, không đồng thời xác nhận giao hàng và giải phóng reservation.
+Deliver a payment success callback and a cancellation request nearly simultaneously. Verify conditional state transitions select one valid path; if funds were captured, the saga creates a refund or reconciliation request rather than simultaneously confirming shipping and releasing the reservation.
 
-### 18.5. Kiểm thử phục hồi
+### 18.5. Testing Recovery
 
-Khởi động lại worker/orchestrator sau mỗi điểm commit quan trọng. Saga phải tải lại state và tiếp tục từ bước phù hợp, không dựa vào biến trong bộ nhớ hoặc giả định message chỉ được giao một lần.
+Restart the worker/orchestrator after every significant commit point. The saga must reload persisted state and resume from the right step without relying on in-memory variables or assuming exactly-once message delivery.
 
-## 19. Các lỗi thường gặp khi thiết kế Saga
+## 19. Common Mistakes When Designing Sagas
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Coi compensation là rollback | Xóa hoặc đảo lịch sử nghiệp vụ sai cách | Mô hình hóa compensation như hành động mới |
-| Giả định mọi bước đều bù được | Quy trình bị kẹt ở tác động không thể đảo ngược | Xác định pivot và phương án xử lý thủ công |
-| Compensation không idempotent | Retry có thể hoàn tiền/giải phóng nhiều lần | Dùng operation ID và kiểm tra trạng thái tại context sở hữu |
-| Timeout bị xem là thất bại | Có thể bù một bước đã thành công hoặc lặp tác động | Tra cứu/đối soát trạng thái trước khi quyết định |
-| Saga state chỉ nằm trong memory | Restart làm mất tiến trình | Lưu state bền vững và cập nhật cùng outbox |
-| Event phát trước commit | Context khác phản ứng với thay đổi chưa tồn tại | Dùng transactional outbox |
-| Consumer không deduplicate | Message giao lại tạo tác động lặp | Inbox và idempotent handler |
-| Orchestrator chứa quy tắc của mọi context | Mất quyền sở hữu domain và tạo god service | Orchestrator chỉ điều phối, context tự quyết định quy tắc của mình |
-| Choreography quá phân tán | Khó nhìn luồng và xử lý nhánh lỗi | Dùng process manager khi cần trạng thái tổng thể |
-| Retry vô hạn | Tạo tải và che giấu lỗi vĩnh viễn | Retry có giới hạn, DLQ và manual intervention |
-| Đánh dấu saga hoàn tất khi compensation chưa xong | Trạng thái báo cáo sai | Chỉ hoàn tất bù khi mọi bước cần thiết đã được xác nhận |
-| Bỏ qua event đến muộn | Có thể bỏ lỡ tác động đã xảy ra như payment capture | Reconcile với context sở hữu và xử lý trạng thái thực tế |
+| Treating compensation as rollback | Incorrectly deletes or rewrites business history | Model compensation as a new action |
+| Assuming every step is compensable | Workflow stalls on irreversible effects | Identify pivot steps and manual handling paths |
+| Non-idempotent compensation | Retries can refund/release multiple times | Use operation IDs and check state at the owning context |
+| Treating timeout as failure | May compensate a step that succeeded or repeat side effects | Query/reconcile state before deciding |
+| Keeping saga state only in memory | Restarts lose progress | Persist state durably and update alongside outbox |
+| Emitting events before commit | Other contexts react to changes that never persisted | Use transactional outbox |
+| Consumers failing to deduplicate | Redelivered messages cause duplicate effects | Inbox and idempotent handlers |
+| Orchestrator holding every context's rules | Breaks domain ownership and creates a god service | Orchestrator only coordinates; contexts decide their own rules |
+| Overly scattered choreography | Hard to trace flow and handle error branches | Use a process manager when global state is needed |
+| Infinite retries | Creates load and masks permanent errors | Bounded retries, DLQ, and manual intervention |
+| Marking saga complete before compensation finishes | Misleading status reporting | Complete compensation only once all required steps are confirmed |
+| Ignoring late-arriving events | Can miss real side effects like payment capture | Reconcile with the owning context and handle actual state |
 
-## 20. Checklist thiết kế Saga
+## 20. Saga Design Checklist
 
-Trước khi đưa saga vào vận hành, hãy kiểm tra:
+Before putting a saga into production, check:
 
-- [ ] Quy trình thực sự vượt qua nhiều local transaction hoặc bounded context.
-- [ ] Mỗi bước có context sở hữu và contract rõ.
-- [ ] Mỗi local transaction bảo vệ invariant của context đó.
-- [ ] State machine có trạng thái trung gian, thành công, thất bại và bù.
-- [ ] Đã chọn orchestration hoặc choreography theo độ phức tạp.
-- [ ] Các bước compensatable, pivot và retriable đã được xác định.
-- [ ] Mỗi compensation có ngữ nghĩa nghiệp vụ và được chuyên gia xác nhận.
-- [ ] Compensation idempotent và dựa trên trạng thái thực tế.
-- [ ] Timeout được phân biệt với business failure; unknown outcome có đối soát.
-- [ ] Saga state được lưu bền vững và có version/concurrency control.
-- [ ] Outbox/inbox bảo vệ khoảng trống database-message khi cần.
-- [ ] Command/event có ID, correlation và causation phù hợp.
-- [ ] Retry có giới hạn, backoff, DLQ và cơ chế can thiệp.
-- [ ] Có xử lý event trùng, sai thứ tự và đến muộn.
-- [ ] Có quy tắc xử lý race giữa hủy, hoàn tất và compensation.
-- [ ] Có metric, tracing, dashboard và audit theo saga ID.
-- [ ] Đã kiểm thử lỗi tại từng bước, crash recovery và compensation failure.
+- [ ] Does the workflow genuinely cross multiple local transactions or bounded contexts?
+- [ ] Does each step have a clear owning context and contract?
+- [ ] Does each local transaction protect that context's invariants?
+- [ ] Does the state machine have intermediate, success, failure, and compensation states?
+- [ ] Was orchestration or choreography chosen based on complexity?
+- [ ] Have compensatable, pivot, and retriable steps been identified?
+- [ ] Does each compensation have business meaning validated by domain experts?
+- [ ] Is compensation idempotent and based on actual state?
+- [ ] Are timeouts distinguished from business failures, with reconciliation for unknown outcomes?
+- [ ] Is saga state persisted durably with version/concurrency control?
+- [ ] Do outbox/inbox protect database-messaging gaps where needed?
+- [ ] Do commands/events have appropriate IDs, correlation, and causation?
+- [ ] Do retries have bounds, backoff, DLQ, and intervention mechanisms?
+- [ ] Are duplicate, out-of-order, and late events handled?
+- [ ] Are there rules for resolving races between cancellation, completion, and compensation?
+- [ ] Are metrics, tracing, dashboards, and auditing available by saga ID?
+- [ ] Have per-step failures, crash recovery, and compensation failures been tested?
 
-## 21. Kết nối với các khái niệm DDD khác
+## 21. Connection to Other DDD Concepts
 
-Saga kết nối nhiều Aggregate hoặc bounded context mà vẫn giữ quyền sở hữu dữ liệu tại từng nơi. Aggregate Root bảo vệ invariant trong local transaction; Repository lưu Aggregate; Domain Event công bố sự kiện đã xảy ra; Application Service hoặc Process Manager điều phối các bước của quy trình. Transactional Outbox và Inbox giúp truyền message bền vững và xử lý giao nhận lặp.
+A Saga connects multiple Aggregates or bounded contexts while keeping data ownership inside each boundary. Aggregate Roots protect invariants within local transactions; Repositories persist Aggregates; Domain Events publish facts that occurred; Application Services or Process Managers coordinate workflow steps. Transactional Outbox and Inbox enable durable messaging and safe handling of redeliveries.
 
-Context Map giúp hiểu quan hệ giữa các bounded context và các hợp đồng tích hợp. Saga là một cách hiện thực quy trình nghiệp vụ xuyên những ranh giới đó khi không thể dùng một transaction duy nhất. Nó không làm mất eventual consistency và cũng không tự bảo đảm mọi bước thành công; thay vào đó, nó làm rõ trạng thái, cách tiếp tục, cách bù và cách can thiệp khi cần.
+A Context Map helps clarify relationships between bounded contexts and integration contracts. A Saga is a way to implement business workflows across those boundaries when a single transaction cannot be used. It does not eliminate eventual consistency nor guarantee every step succeeds; instead, it makes state, continuation, compensation, and intervention explicit.
 
-Thiết kế saga tốt bắt đầu từ câu hỏi nghiệp vụ: điều gì đã xảy ra, điều gì có thể tiếp tục, điều gì cần bù và điều gì không thể đảo ngược? Khi mỗi bước có chủ sở hữu, trạng thái bền vững, idempotency và compensation được định nghĩa rõ, hệ thống có thể phối hợp nhiều giao dịch một cách có kiểm soát mà không giả vờ rằng chúng là một transaction toàn cục.
+Good saga design starts with business questions: what happened, what can continue, what must be compensated, and what is irreversible? When each step has a clear owner, durable state, idempotency, and defined compensation, the system can coordinate multiple transactions in a controlled manner without pretending they are a single global transaction.

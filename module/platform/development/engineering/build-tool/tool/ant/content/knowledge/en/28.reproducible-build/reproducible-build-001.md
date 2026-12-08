@@ -1,32 +1,32 @@
-# Kiểm soát phiên bản Ant, JDK, thư viện và công cụ ngoài
+# Controlling Versions of Ant, JDK, Libraries, and External Tools
 
-Trong dự án sử dụng **Apache Ant**, cùng mã nguồn và cùng `build.xml` chưa bảo đảm hai máy build ra cùng kết quả. Bản Ant khác nhau có thể thực thi task khác nhau; JDK khác nhau có thể tạo bytecode, thông báo lỗi hoặc metadata khác nhau; thư viện và công cụ ngoài có thể thay đổi dù câu lệnh build không đổi.
+In a project using **Apache Ant**, having the same source code and the same `build.xml` does not guarantee that two machines will build the same output. Different Ant versions can execute tasks differently; different JDKs can produce different bytecode, error messages, or metadata; libraries and external tools can change even when the build command does not change.
 
-Trong phạm vi **Build tái lập**, kiểm soát phiên bản là quá trình **khai báo, cố định, kiểm tra và ghi nhận tất cả thành phần ảnh hưởng tới build**. Cần cố định cả số phiên bản lẫn **nội dung binary**, vì tên file hay chuỗi version không phải bằng chứng rằng bytes giống nhau.
+Within the scope of **Reproducible Builds**, version control is the process of **declaring, pinning, verifying, and recording every component that affects the build**. Both the version number and the **binary content** must be pinned, because a filename or version string is not proof that the bytes are identical.
 
-## 1. Những thành phần cần kiểm soát
+## 1. Components That Must Be Controlled
 
-| Thành phần | Nếu không khóa | Cơ chế kiểm soát |
+| Component | If Not Pinned | Control Mechanism |
 |---|---|---|
-| **Apache Ant** | Task, cách giải quyết classpath hoặc hành vi đóng gói có thể thay đổi | Chốt bản Ant cụ thể; phân phối từ nguồn tin cậy, đối chiếu checksum, kiểm tra lúc chạy |
-| **JDK chạy Ant** | Khác JVM, compiler, thư viện chuẩn, encoding hoặc xử lý TLS | Chốt vendor, phiên bản đầy đủ, nền tảng và SHA-256; đặt `JAVA_HOME` tường minh |
-| **Java release đầu ra** | Có thể dùng API quá mới hoặc bytecode không tương thích | Chọn `javac release="..."` và xác minh runtime đích |
-| **JAR ứng dụng** | Dependency trực tiếp/transitive biến động, cùng tên nhưng khác bytes | Dùng phiên bản cố định, dependency lock/manifest và checksum từng JAR |
-| **Thư viện dành cho Ant task** | Một máy có task bổ sung trong `~/.ant/lib`, máy khác không có | Khai báo `taskdef` với classpath riêng, pin JAR của task |
-| **Công cụ ngoài** | `protoc`, `git`, `node`, `zip`… được lấy tùy ý từ `PATH` | Gọi binary bằng đường dẫn có quản lý; xác minh version và checksum |
-| **Kho tải và môi trường** | Cùng build nhưng repository, OS, locale, timestamp hoặc biến môi trường khác | Pin nguồn và artifact, kiểm soát môi trường, lưu thông tin build |
+| **Apache Ant** | Tasks, classpath resolution, or packaging behavior may change | Pin a specific Ant version; distribute from a trusted source, verify checksum, check at runtime |
+| **JDK running Ant** | Different JVM, compiler, standard library, encoding, or TLS handling | Pin vendor, full version, platform, and SHA-256; set `JAVA_HOME` explicitly |
+| **Output Java release** | May use overly new APIs or incompatible bytecode | Set `javac release="..."` and verify the target runtime |
+| **Application JARs** | Direct/transitive dependencies fluctuate, same name but different bytes | Use fixed versions, a dependency lock/manifest, and a checksum per JAR |
+| **Libraries for Ant tasks** | One machine has extra tasks in `~/.ant/lib`, another does not | Declare `taskdef` with a dedicated classpath and pin task JARs |
+| **External tools** | `protoc`, `git`, `node`, `zip`… picked arbitrarily from `PATH` | Invoke binaries via managed paths; verify version and checksum |
+| **Download repositories and environment** | Same build but different repository, OS, locale, timestamp, or environment variables | Pin sources and artifacts, control the environment, record build information |
 
-Cần phân biệt ba mức kết quả:
+Three levels of results should be distinguished:
 
-1. **Có thể dựng lại:** lấy đúng những đầu vào đã sử dụng.
-2. **Kết quả chức năng nhất quán:** cùng phiên bản công cụ, code và cấu hình cho kết quả kiểm thử/chạy tương đương.
-3. **Tái lập từng byte:** hai lần build tạo artifact có cùng SHA-256.
+1. **Rebuildable:** retrieves the exact inputs that were used.
+2. **Functionally consistent results:** the same tool versions, code, and configuration yield equivalent test/runtime behavior.
+3. **Byte-for-byte reproducible:** two builds produce artifacts with the same SHA-256.
 
-Khóa phiên bản là nền tảng cho cả ba, nhưng mục tiêu thứ ba còn đòi hỏi kiểm soát timestamp, thứ tự file, ZIP/JAR metadata và nguồn bất định khác.
+Version pinning is the foundation for all three, but the third goal also requires controlling timestamps, file ordering, ZIP/JAR metadata, and other sources of non-determinism.
 
-## 2. Tạo danh mục phiên bản của dự án
+## 2. Creating a Project Version Catalog
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 project/
@@ -35,7 +35,7 @@ project/
 ├── scripts/
 │   ├── antw.sh
 │   └── antw.ps1
-├── .toolchains/                # bootstrap tạo và xác minh
+├── .toolchains/                # created and verified by bootstrap
 │   ├── apache-ant-1.10.14/
 │   └── jdk-17.0.12+7/
 ├── vendor/lib/
@@ -50,7 +50,7 @@ project/
 `versions.properties`:
 
 ~~~properties
-# Giá trị chỉ để minh họa một bộ đã được chọn, không phải khuyến nghị bản mới nhất.
+# Values only illustrate a selected set, not a recommendation for the latest version.
 ant.required=1.10.14
 
 jdk.vendor=Eclipse Adoptium
@@ -61,23 +61,23 @@ commons.lang3.version=3.14.0
 protoc.version=25.3
 ~~~
 
-Ngoài phiên bản, nên có manifest bootstrap ghi **tên artifact, URL/kho nguồn, OS/architecture, SHA-256** của Ant, JDK, các thư viện và công cụ. SHA-256 là dữ liệu kiểm tra toàn vẹn; không dùng chuỗi hash giả trong cấu hình thật. Mỗi binary khác hệ điều hành/kiến trúc có digest riêng.
+In addition to versions, there should be a bootstrap manifest recording the **artifact name, source URL/repository, OS/architecture, and SHA-256** of Ant, the JDK, libraries, and tools. SHA-256 is integrity verification data; do not use dummy hash strings in real configurations. Each binary for a different operating system/architecture has its own digest.
 
-**Điểm cần chú ý:** Ant cho phép truyền `-Dten.thuoc.tinh=gia-tri` trên CLI, và user property có thể ưu tiên hơn giá trị trong `<property file="versions.properties"/>`. Vì vậy `versions.properties` chỉ là khai báo; CI chính thức phải kiểm soát tham số đầu vào và xác minh toolchain thực tế.
+**Important note:** Ant allows passing `-Dproperty.name=value` on the CLI, and a user property can take precedence over values in `<property file="versions.properties"/>`. Therefore, `versions.properties` is only a declaration; official CI must control input parameters and verify the actual toolchain.
 
-## 3. Cố định bản Ant thực thi
+## 3. Pinning the Ant Executable
 
-Lệnh `ant` trong terminal thường lấy từ `PATH`. Một máy có Ant của IDE, máy khác có Ant cài qua package manager hoặc bản được thêm vào `PATH` trước. Cùng một lệnh nhưng khác executable.
+The `ant` command in a terminal is usually resolved from `PATH`. One machine may have an IDE-bundled Ant, while another has Ant installed via a package manager or an earlier version on `PATH`. The same command invokes different executables.
 
-Quy trình nên dùng:
+Recommended workflow:
 
-1. Chọn phiên bản **chính xác**, chẳng hạn Apache Ant 1.10.14.
-2. Tải bản phân phối ở nguồn đã phê duyệt, xác minh checksum **trước khi giải nén**.
-3. Đặt tại thư mục chuẩn, chẳng hạn `.toolchains/apache-ant-1.10.14/`, hoặc dùng image đã pin digest.
-4. Gọi bằng wrapper của dự án: `scripts/antw.sh` hoặc `scripts/antw.ps1`.
-5. Có bước kiểm tra runtime bên trong `build.xml` để fail sớm nếu phiên bản khác.
+1. Choose an **exact** version, such as Apache Ant 1.10.14.
+2. Download the distribution from an approved source and verify its checksum **before extracting**.
+3. Place it in a standard directory, such as `.toolchains/apache-ant-1.10.14/`, or use a digest-pinned image.
+4. Invoke it through the project wrapper: `scripts/antw.sh` or `scripts/antw.ps1`.
+5. Include a runtime check inside `build.xml` to fail early if the version differs.
 
-Ant cung cấp `<antversion>`:
+Ant provides `<antversion>`:
 
 ~~~xml
 <project name="version-demo" default="verify-ant" basedir=".">
@@ -92,19 +92,19 @@ Ant cung cấp `<antversion>`:
 </project>
 ~~~
 
-Kiểm tra phiên bản phát hiện lệch cấu hình, còn **checksum bản phân phối Ant** giúp xác nhận nội dung binary. Không dùng kết quả `ant -version` làm thay thế cho kiểm tra checksum.
+The version check detects configuration drift, while the **checksum of the Ant distribution** confirms the binary content. Do not use `ant -version` output as a substitute for checksum verification.
 
-### Ngăn thư viện Ant ngầm từ máy cá nhân
+### Preventing Implicit Ant Libraries from Personal Machines
 
-Ant có thể nạp task hoặc thư viện từ các vị trí cài đặt và thư viện người dùng. Lệnh chính thức có thể dùng:
+Ant can load tasks or libraries from installation locations and user libraries. The official command can use:
 
 ~~~bash
 "$ANT_HOME/bin/ant" -nouserlib -noclasspath -noinput -f build.xml clean package
 ~~~
 
-`-nouserlib` ngăn dùng thư viện riêng trong thư mục Ant của người dùng; `-noclasspath` ngăn nạp classpath từ môi trường. Những task bổ sung phải được khai báo với classpath tường minh và kiểm tra binary giống các dependency khác.
+`-nouserlib` prevents using personal libraries in the user's Ant directory; `-noclasspath` prevents loading `CLASSPATH` from the environment. Additional tasks must be declared with an explicit classpath and binary-verified like any other dependency.
 
-Ví dụ khi dự án thật sự có một task tùy biến:
+Example when the project actually has a custom task:
 
 ~~~xml
 <path id="build.tasks.classpath">
@@ -116,17 +116,17 @@ Ví dụ khi dự án thật sự có một task tùy biến:
          classpathref="build.tasks.classpath"/>
 ~~~
 
-Tên class/JAR trong ví dụ là minh họa; khi triển khai phải thay bằng task thực và đưa file JAR của nó vào manifest checksum. Việc dùng classpath tường minh làm rõ task đến từ đâu và giảm phụ thuộc vào cấu hình IDE.
+The class/JAR names in the example are illustrative; during implementation, replace them with the real task and include its JAR file in the checksum manifest. Using an explicit classpath makes it clear where the task comes from and reduces reliance on IDE settings.
 
-## 4. Phân biệt JDK chạy Ant với phiên bản Java được sinh ra
+## 4. Distinguishing the JDK Running Ant from the Target Java Version
 
-Cần kiểm soát đồng thời:
+You must control simultaneously:
 
-- **JVM chạy Ant:** được chọn qua script khởi động và thường gắn với `JAVA_HOME`. Nó ảnh hưởng đến các task chạy trong cùng JVM và Java system properties.
-- **JDK của compiler:** `<javac>` có thể dùng compiler của JVM chạy Ant, hoặc một compiler riêng khi dùng `fork`/`executable`.
-- **Release của mã biên dịch:** phiên bản bytecode và API chuẩn mà chương trình được phép dùng.
+- **The JVM running Ant:** selected via the launcher script and usually tied to `JAVA_HOME`. It affects tasks running in the same JVM and Java system properties.
+- **The compiler's JDK:** `<javac>` can use the compiler of the JVM running Ant, or a separate compiler when `fork`/`executable` is used.
+- **The release of compiled code:** the bytecode version and standard API surface that the program is allowed to use.
 
-Ví dụ khóa runtime JDK và Java 17 đích:
+Example pinning the runtime JDK and targeting Java 17:
 
 ~~~xml
 <target name="verify-jdk">
@@ -155,11 +155,11 @@ Ví dụ khóa runtime JDK và Java 17 đích:
 </target>
 ~~~
 
-Các system property trên phản ánh **JVM đang chạy Ant**. Chuỗi `java.runtime.version` và `java.vendor` có thể khác tùy vendor/phân phối; phải điền giá trị thực của JDK đã chọn, xem bằng `java -XshowSettings:properties -version` từ đúng `JAVA_HOME`. Khóa đến bản vá yêu cầu xác minh binary của JDK, không chỉ so chuỗi.
+The system properties above reflect the **JVM currently running Ant**. The strings `java.runtime.version` and `java.vendor` can differ by vendor/distribution; you must fill in the actual values of the chosen JDK, inspected via `java -XshowSettings:properties -version` from the exact `JAVA_HOME`. Pinning down to patch level requires verifying the JDK binary, not just comparing strings.
 
-`release="17"` giúp compiler giới hạn API chuẩn và bytecode cho Java 17. Nó không khóa JDK và cũng không kiểm soát thư viện bên ngoài. Không kết hợp tùy tiện `release` với `source`/`target`; khi dùng compiler hỗ trợ `--release`, ưu tiên một chính sách rõ ràng.
+`release="17"` tells the compiler to restrict the standard APIs and bytecode to Java 17. It does not pin the JDK and does not control external libraries. Do not arbitrarily combine `release` with `source`/`target`; when using a compiler that supports `--release`, prefer one clear policy.
 
-Nếu dùng compiler tách riêng khỏi JVM Ant, cần kiểm tra cả hai:
+If using a compiler separate from Ant's JVM, both must be checked:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -171,31 +171,31 @@ Nếu dùng compiler tách riêng khỏi JVM Ant, cần kiểm tra cả hai:
        includeantruntime="false"/>
 ~~~
 
-Đường dẫn executable trên dành cho hệ Unix; Windows cần đúng binary và phần mở rộng. Khi cấu hình `fork="true"`, kiểm tra `JAVA_HOME` của Ant **không đủ** để khẳng định compiler được gọi có đúng phiên bản.
+The executable path above is for Unix systems; Windows requires the proper binary and file extension. When `fork="true"` is configured, checking Ant's `JAVA_HOME` is **not sufficient** to guarantee the invoked compiler has the right version.
 
-### Khóa hệ điều hành và bản JDK ở cấp binary
+### Pinning the Operating System and JDK at the Binary Level
 
-Hai JDK cùng nhãn “17” có thể đến từ hai vendor khác nhau hoặc bản cập nhật khác nhau. Một directory tên `jdk-17` cũng có thể bị thay binary bên trong. Cần ghi nhận vendor, bản phát hành/bản vá, OS/architecture và digest gói JDK.
+Two JDKs with the same "17" label can come from different vendors or different update releases. A directory named `jdk-17` can also have its internal binaries replaced. You must record the vendor, release/patch version, OS/architecture, and JDK package digest.
 
-Trong CI dùng container, nên khóa image bằng digest, chẳng hạn `registry.example/build-jdk@sha256:<digest>`, thay vì chỉ dùng tag động `jdk:17`. Image cũng cần có Ant và công cụ ngoài đúng phiên bản; khóa image không thay thế việc kiểm tra manifest đầu vào.
+In containerized CI, pin images by digest, such as `registry.example/build-jdk@sha256:<digest>`, instead of using only a mutable tag like `jdk:17`. The image must also contain the exact versions of Ant and external tools; pinning the image does not replace verifying the input manifest.
 
-## 5. Khóa các thư viện và dependency transitive
+## 5. Pinning Libraries and Transitive Dependencies
 
-Một thư viện được mô tả bằng `group:artifact:version`, nhưng **tọa độ không chứng minh bytes**. Kho artifact cho phép overwrite, proxy, cache lỗi hoặc mirror sai có thể trả về JAR khác dù tên không đổi.
+A library is described by `group:artifact:version`, but **coordinates do not prove bytes**. An artifact repository that allows overwrites, a proxy, a corrupted cache, or a bad mirror can return a different JAR even when the name is unchanged.
 
-Manifest cho một dependency nên có tối thiểu:
+A manifest for a dependency should contain at minimum:
 
 ~~~text
 Artifact: org.apache.commons:commons-lang3:3.14.0
 Filename: commons-lang3-3.14.0.jar
-Source: <kho artifact được phê duyệt>
-SHA-256: <64 ký tự hex của đúng JAR đã phê duyệt>
+Source: <approved artifact repository>
+SHA-256: <64 hex characters of the exact approved JAR>
 Scope: compile/runtime
 ~~~
 
-Với ví dụ vendoring, lưu `vendor/lib/commons-lang3-3.14.0.jar` và file checksum tương ứng `vendor/lib/commons-lang3-3.14.0.jar.sha256`. File checksum chứa giá trị thực theo định dạng mà Ant đọc; không được tự động “chấp nhận” binary mới bằng cách ghi đè checksum khi verify thất bại.
+In a vendoring example, store `vendor/lib/commons-lang3-3.14.0.jar` and its corresponding checksum file `vendor/lib/commons-lang3-3.14.0.jar.sha256`. The checksum file contains the real value in the format Ant reads; never automatically "accept" a new binary by overwriting the checksum when verification fails.
 
-Ant hỗ trợ điều kiện `<checksum>`:
+Ant supports the `<checksum>` condition:
 
 ~~~xml
 <property name="lib.dir" location="vendor/lib"/>
@@ -216,7 +216,7 @@ Ant hỗ trợ điều kiện `<checksum>`:
 </target>
 ~~~
 
-File `.sha256` phải tồn tại trước bước verify và chứa digest chính xác (thông thường một dòng hex theo pattern mặc định của Ant). Nên khai báo classpath từ tập dependency đã khóa:
+The `.sha256` file must exist before the verify step and contain the exact digest (typically a single hex line following Ant's default pattern). Declare the classpath from the pinned dependency set:
 
 ~~~xml
 <path id="compile.classpath">
@@ -232,25 +232,25 @@ File `.sha256` phải tồn tại trước bước verify và chứa digest chí
        classpathref="compile.classpath"/>
 ~~~
 
-Cẩn thận với `<fileset dir="lib" includes="**/*.jar"/>`: nó có thể hút thêm JAR không nằm trong manifest. Nếu phải dùng fileset, cần đối chiếu **cả tập tên file lẫn digest** với lock file và fail khi có JAR ngoài danh mục.
+Be careful with `<fileset dir="lib" includes="**/*.jar"/>`: it can pull in extra JARs not listed in the manifest. If you must use a fileset, compare **both the filename set and the digests** against a lock file and fail if an unlisted JAR is present.
 
-### Dùng Apache Ivy hoặc cơ chế resolve động
+### Using Apache Ivy or Dynamic Resolution Mechanisms
 
-Nếu Ant dùng Ivy để tải dependency, khóa danh sách khai báo trực tiếp vẫn chưa đủ. Build phát hành nên:
+If Ant uses Ivy to download dependencies, pinning only the directly declared list is still insufficient. A release build should:
 
-1. Tránh `latest.integration`, dải phiên bản mở và `SNAPSHOT` có thể thay đổi.
-2. Khóa cả **dependency transitive** đã chọn, classifier, artifact đặc biệt và checksum từng file.
-3. Ghi rõ repository/resolver được phép, chính sách cache và mirror.
-4. Xác minh tập artifact sau resolve với lock/manifest được duyệt; khi drift thì dừng build.
-5. Thử khả năng dựng lại từ cache sạch hoặc môi trường offline đã chuẩn bị để phát hiện đầu vào ngầm.
+1. Avoid `latest.integration`, open version ranges, and mutable `SNAPSHOT`s.
+2. Pin all resolved **transitive dependencies**, classifiers, special artifacts, and per-file checksums.
+3. Explicitly specify allowed repositories/resolvers, cache policies, and mirrors.
+4. Verify the resolved artifact set against an approved lock/manifest; halt the build on drift.
+5. Test rebuildability from a clean cache or a prepared offline environment to uncover hidden inputs.
 
-Nếu công cụ resolve chưa hỗ trợ lock bất biến theo yêu cầu, có thể tạo manifest từ lần resolve đã phê duyệt và viết bước kiểm tra danh sách/digest; không giả định việc khai báo một version trong `ivy.xml` tự động khóa toàn bộ đồ thị dependency.
+If the resolution tool does not natively support immutable locking as required, you can generate a manifest from an approved resolution and write a verification step for the file list and digests; do not assume declaring a single version in `ivy.xml` automatically locks the entire dependency graph.
 
-**Thư viện của Ant task**, code generator và plugin build cũng phải được pin như thư viện ứng dụng. Chúng ảnh hưởng tới kết quả build dù không được đóng gói vào artifact cuối.
+**Ant task libraries**, code generators, and build plugins must also be pinned just like application libraries. They affect the build output even if they are not packaged into the final artifact.
 
-## 6. Khóa các công cụ ngoài gọi qua `<exec>`
+## 6. Pinning External Tools Invoked via `<exec>`
 
-Một lệnh như sau lấy binary `protoc` từ `PATH` và phụ thuộc vào máy đang chạy:
+A command like the following pulls the `protoc` binary from `PATH` and depends on the machine running it:
 
 ~~~xml
 <exec executable="protoc" failonerror="true">
@@ -258,7 +258,7 @@ Một lệnh như sau lấy binary `protoc` từ `PATH` và phụ thuộc vào m
 </exec>
 ~~~
 
-Cách được kiểm soát là provision `protoc` đúng OS/architecture từ một artifact có checksum, rồi dùng đường dẫn cụ thể:
+The controlled approach is to provision `protoc` for the exact OS/architecture from a checksum-verified artifact, then use an explicit path:
 
 ~~~xml
 <property name="protoc.executable"
@@ -286,15 +286,15 @@ Cách được kiểm soát là provision `protoc` đúng OS/architecture từ m
 </target>
 ~~~
 
-Đây là ví dụ cho Linux x86_64. Trên Windows hoặc macOS, bootstrap phải chọn artifact đúng nền tảng. Kiểm tra `--version` phát hiện sai phiên bản khi chạy, còn SHA-256 xác minh đúng binary **trước khi chạy**. Hai binary khác nhau có thể in cùng một chuỗi version.
+This example is for Linux x86_64. On Windows or macOS, bootstrap must select the artifact for the appropriate platform. Checking `--version` catches version mismatches at runtime, while SHA-256 verifies the exact binary **before execution**. Two different binaries can print the exact same version string.
 
-Nguyên tắc tương tự áp dụng cho `node`, `npm`, `git`, công cụ ký, generator và trình nén. Công cụ có plugin riêng thì cần khóa cả plugin, không chỉ executable chính.
+The same principle applies to `node`, `npm`, `git`, signing tools, generators, and archivers. Tools that have their own plugins must also have their plugins pinned, not just the main executable.
 
-## 7. Wrapper của dự án để loại bỏ sự phụ thuộc vào `PATH`
+## 7. Project Wrapper to Eliminate Dependence on `PATH`
 
-Ant không có wrapper tiêu chuẩn tích hợp như Gradle Wrapper. Có thể viết script mỏng dùng toolchain đã được bootstrap và kiểm tra checksum.
+Ant does not have a built-in standard wrapper like the Gradle Wrapper. You can write a thin script that uses the bootstrapped, checksum-verified toolchain.
 
-Ví dụ `scripts/antw.sh`:
+Example `scripts/antw.sh`:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -311,7 +311,7 @@ exec "$ANT_HOME/bin/ant" \
   -f "$repo_dir/build.xml" "$@"
 ~~~
 
-Ví dụ `scripts/antw.ps1` cho Windows:
+Example `scripts/antw.ps1` for Windows:
 
 ~~~powershell
 $repoDir = Split-Path -Parent $PSScriptRoot
@@ -327,27 +327,27 @@ Remove-Item Env:CLASSPATH -ErrorAction SilentlyContinue
 exit $LASTEXITCODE
 ~~~
 
-Đường dẫn trong hai ví dụ là minh họa. Thực tế phải dùng các bản phân phối phù hợp hệ điều hành và đặt checksum pinning trong bước bootstrap. Cũng cần thống nhất version trong wrapper với manifest, tránh sửa một nơi mà bỏ sót nơi khác.
+The paths in both examples are illustrative. In practice, use distributions appropriate for the operating system and place checksum pinning in the bootstrap step. Also keep versions consistent between the wrapper and the manifest, avoiding updating one place while missing another.
 
-Có thể kiểm tra SHA-256 của gói tải về bằng:
+You can check the SHA-256 of a downloaded package using:
 
 ~~~bash
 sha256sum apache-ant-1.10.14-bin.tar.gz
 ~~~
 
-hoặc PowerShell:
+or PowerShell:
 
 ~~~powershell
 (Get-FileHash -LiteralPath '.\apache-ant-1.10.14-bin.zip' -Algorithm SHA256).Hash
 ~~~
 
-**Phải so sánh tự động với digest được phê duyệt và dừng khi khác**. Chỉ in digest ra console chưa bảo vệ được build.
+**You must automatically compare against the approved digest and halt if it differs**. Merely printing the digest to the console does not protect the build.
 
-## 8. Tạo cổng xác minh trước mọi công việc biên dịch
+## 8. Creating a Verification Gate Before All Compilation Work
 
-Các target chính cần phụ thuộc vào một cổng xác minh, để không có nhánh phát hành nào vượt qua kiểm tra môi trường.
+Main targets should depend on a verification gate so that no release path bypasses environment checks.
 
-Ví dụ sau cho thấy cách nối các target **đã định nghĩa tại các phần trước**; khi dùng phải hợp nhất vào một `build.xml` hoàn chỉnh, không khai báo lặp project hoặc target:
+The following example shows how to wire the targets **defined in previous sections**; when using it, merge them into one complete `build.xml` without duplicate project or target declarations:
 
 ~~~xml
 <target name="verify"
@@ -369,82 +369,81 @@ Ví dụ sau cho thấy cách nối các target **đã định nghĩa tại các
 </target>
 ~~~
 
-Luồng xử lý:
+Processing flow:
 
 ~~~mermaid
 flowchart TD
-    A["Nạp manifest phiên bản và checksum"] --> B["Bootstrap Ant, JDK, JAR và công cụ đã khóa"]
-    B --> C{"Bytes và môi trường hợp lệ?"}
-    C -->|Không| X["Dừng: báo đầu vào lệch"]
-    C -->|Có| D["Chạy Ant verify-*"]
-    D --> E{"Version và classpath đúng?"}
-    E -->|Không| X
-    E -->|Có| F["Sinh mã, biên dịch, kiểm thử, đóng gói"]
-    F --> G["Lưu SHA-256 artifact và thông tin build"]
+    A["Load version manifest and checksums"] --> B["Bootstrap pinned Ant, JDK, JARs, and tools"]
+    B --> C{"Valid bytes and environment?"}
+    C -->|No| X["Stop: report input mismatch"]
+    C -->|Yes| D["Run Ant verify-*"]
+    D --> E{"Correct versions and classpath?"}
+    E -->|No| X
+    E -->|Yes| F["Generate code, compile, test, package"]
+    F --> G["Save artifact SHA-256 and build metadata"]
 ~~~
 
-Đối với build phát hành, không cho phép target tạo artifact bỏ qua `verify`. Tránh cơ chế tự tải “phiên bản mới nhất” ngay trong target build; nếu buộc tải dữ liệu, phải dùng artifact ID và hash đã khóa.
+For release builds, do not allow artifact-producing targets to bypass `verify`. Avoid mechanisms that auto-download the "latest version" inside a build target; if data must be fetched, use a pinned artifact ID and hash.
 
-## 9. Những yếu tố còn có thể phá tính tái lập
+## 9. Remaining Factors That Can Break Reproducibility
 
-Khóa Ant/JDK/JAR/tool là chưa đủ khi các đầu vào khác vẫn thay đổi:
+Pinning Ant/JDK/JARs/tools is not enough if other inputs still vary:
 
-| Yếu tố | Ví dụ ảnh hưởng | Hướng kiểm soát |
+| Factor | Example Impact | Control Direction |
 |---|---|---|
-| `ANT_OPTS`, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` | Truyền JVM flags, encoding hoặc agent ngoài ý muốn | Quy định chính sách biến môi trường và chỉ log thông tin không nhạy cảm |
-| `CLASSPATH`, `ANT_HOME`, `PATH` | Chọn task, JDK hoặc executable khác | Wrapper và classpath tường minh |
-| Locale, timezone, charset | Sinh text, ngày giờ, sắp xếp khác nhau | Quy định locale/timezone; đặt encoding cho mọi task đọc/ghi text |
-| Workspace bẩn | File đã build từ lần trước lọt vào output | Tạo workspace sạch, xác định đúng thư mục input/output |
-| Repository và cache | Đọc binary khác cùng version hoặc phụ thuộc cache cũ | Pin digest và thử bootstrap từ cache sạch |
-| ZIP/JAR timestamp, file order | Class giống nhau nhưng SHA-256 JAR khác | Chuẩn hóa metadata, mốc thời gian và thứ tự entry |
-| OS và kiến trúc | Thư viện native và tool khác bytes | Khóa build platform hoặc chuẩn hóa được các đầu ra |
-| Mã sinh tự động | Generator chèn thời gian, path hoặc version động | Cố định input của generator và làm cho output ổn định |
+| `ANT_OPTS`, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` | Injects unintended JVM flags, encoding, or agents | Define an environment variable policy and log only non-sensitive details |
+| `CLASSPATH`, `ANT_HOME`, `PATH` | Selects different tasks, JDK, or executables | Wrapper and explicit classpaths |
+| Locale, timezone, charset | Produces different text formatting, date/time, or sorting | Standardize locale/timezone; set encoding for all tasks reading/writing text |
+| Dirty workspace | Files built from a previous run leak into output | Create a clean workspace and strictly define input/output directories |
+| Repositories and caches | Reads a different binary with the same version or relies on stale cache | Pin digests and test bootstrapping from a clean cache |
+| ZIP/JAR timestamps, file order | Same classes but different JAR SHA-256 | Normalize metadata, timestamps, and entry ordering |
+| OS and architecture | Native libraries and tools have different bytes | Pin the build platform or normalize the outputs |
+| Generated code | Generator embeds timestamps, paths, or dynamic versions | Fix generator inputs and make outputs deterministic |
 
-Đối với tái lập từng byte, có thể dùng `SOURCE_DATE_EPOCH` như mốc thời gian thống nhất **nếu từng task/tool thực sự hỗ trợ hoặc được cấu hình dùng giá trị đó**. Chỉ đặt biến này không tự động loại bỏ timestamp trong JAR/ZIP. Manifest, chữ ký, thứ tự entry và compiler output cũng cần kiểm soát.
+For byte-for-byte reproducibility, `SOURCE_DATE_EPOCH` can be used as a unified timestamp **if each task/tool actually supports it or is configured to use that value**. Setting this variable alone does not automatically strip timestamps from JAR/ZIP archives. Manifests, signatures, entry order, and compiler output must also be controlled.
 
-Một chương trình có hành vi giống nhau chưa chắc có JAR cùng hash. Nên đánh giá chức năng và tính đồng nhất byte bằng hai phép kiểm tra riêng khi chính sách phát hành yêu cầu.
+A program with identical behavior does not necessarily produce a JAR with the same hash. Functional equivalence and byte identity should be evaluated with two separate checks when release policy requires it.
 
-## 10. Quy trình nâng phiên bản có kiểm soát
+## 10. Controlled Version Upgrade Procedure
 
-1. **Lập thay đổi:** ghi thành phần được nâng, phiên bản cũ/mới và lý do; xem tương thích giữa Ant, JDK, Ant tasks và compiler.
-2. **Nhận và xác minh binary:** ghi URL hoặc artifact ID, SHA-256, vendor, OS/architecture của mọi gói được thay.
-3. **Cập nhật đồng bộ:** sửa `versions.properties`, manifest bootstrap, sidecar checksum, lock dependency, wrapper và các đường dẫn cần thiết trong một thay đổi có thể review.
-4. **Build từ môi trường sạch:** dùng đúng wrapper, xóa ảnh hưởng của thư viện cục bộ, restore dependency từ nguồn được duyệt.
-5. **Kiểm tra kết quả:** chạy compiler, test, code generator và đóng gói; nếu yêu cầu tái lập byte, so SHA-256 artifact từ hai build sạch.
-6. **Lưu dấu vết:** commit các file khóa cùng nhau, giữ log và hash artifact có thể truy nguyên.
+1. **Plan the change:** document the component being upgraded, old/new versions, and rationale; check compatibility among Ant, JDK, Ant tasks, and the compiler.
+2. **Acquire and verify binaries:** record the URL or artifact ID, SHA-256, vendor, and OS/architecture of every replaced package.
+3. **Update synchronously:** update `versions.properties`, the bootstrap manifest, checksum sidecars, dependency locks, wrappers, and necessary paths in a single reviewable change.
+4. **Build from a clean environment:** use the proper wrapper, remove local library interference, and restore dependencies from approved sources.
+5. **Verify the result:** run the compiler, tests, code generators, and packaging; if byte reproducibility is required, compare artifact SHA-256 hashes from two clean builds.
+6. **Preserve the audit trail:** commit lock files together and keep traceable logs and artifact hashes.
 
-Không chấp nhận thao tác chỉ đổi tên folder từ `jdk-17.0.11` sang `jdk-17.0.12` mà không xác minh binary, hoặc tải lại JAR mới rồi tự ghi checksum mới không qua review. Khi đổi JDK major, phiên bản Ant và task hiện tại có thể cần nâng tương ứng; không được suy luận chỉ từ Java release của ứng dụng.
+Do not allow practices such as merely renaming a folder from `jdk-17.0.11` to `jdk-17.0.12` without verifying the binary, or re-downloading a new JAR and overwriting the checksum without review. When changing the major JDK version, the current Ant and task versions may also need corresponding upgrades; do not infer compatibility solely from the application's Java release.
 
-### Các tình huống chẩn đoán thường gặp
+### Common Diagnostic Scenarios
 
-| Hiện tượng | Nguyên nhân nên kiểm tra |
+| Symptom | Likely Cause to Check |
 |---|---|
-| Máy cá nhân chạy được, CI báo `taskdef not found` | Task JAR đang lấy từ thư viện Ant cục bộ |
-| Lỗi `Unsupported class file major version` | JVM Ant hoặc compiler không tương thích bytecode của task/thư viện |
-| Code dùng nhầm API Java mới | `release` chưa được chỉ định, hoặc compiler không phải bản đã khóa |
-| Lỗi `ClassNotFoundException` không nhất quán | Classpath bị thay đổi, thiếu transitive JAR hoặc JAR không đúng digest |
-| `protoc` tạo file khác ở CI | Executable được tìm từ `PATH` hoặc toolchain khác OS/version |
-| Hai JAR giống chức năng nhưng khác SHA-256 | Timestamp, metadata ZIP, thứ tự file, manifest hoặc compiler khác |
-| Chỉ build được khi cache đã ấm | Dependency chưa pin hoặc nguồn tải/cấu hình resolver thiếu rõ ràng |
+| Works on personal machine, CI reports `taskdef not found` | Task JAR is being loaded from local Ant libraries |
+| `Unsupported class file major version` error | Ant JVM or compiler is incompatible with task/library bytecode |
+| Code accidentally uses newer Java APIs | `release` was not specified, or compiler is not the pinned version |
+| Intermittent `ClassNotFoundException` | Classpath altered, missing transitive JAR, or JAR digest mismatch |
+| `protoc` generates different files on CI | Executable found via `PATH` or toolchain differs in OS/version |
+| Two functionally identical JARs have different SHA-256 | Timestamps, ZIP metadata, file order, manifest, or different compiler |
+| Build succeeds only with a warm cache | Dependencies are unpinned or download source/resolver config lacks clarity |
 
-## 11. Lưu bằng chứng cho mỗi bản build chính thức
+## 11. Recording Evidence for Every Official Build
 
-Một build có thể tái hiện cần có thông tin để người khác khôi phục **đúng đầu vào**:
+A reproducible build needs enough information for others to restore the **exact inputs**:
 
 ~~~text
-Source commit: <Git commit cụ thể>
-Build: <target, tham số được phép, trạng thái>
-Ant: <version, checksum bản phân phối>
+Source commit: <specific Git commit>
+Build: <target, allowed parameters, status>
+Ant: <version, distribution checksum>
 JDK: <vendor, runtime version, OS/architecture, checksum>
-Java release: <giá trị biên dịch>
-Libraries: <danh sách resolved dependency và SHA-256 từng artifact>
-Ant tasks: <phiên bản, SHA-256 JAR task>
+Java release: <compilation target value>
+Libraries: <list of resolved dependencies and SHA-256 per artifact>
+Ant tasks: <version, task JAR SHA-256>
 External tools: <binary, version, OS/architecture, SHA-256>
-Environment: <image digest hoặc toolchain manifest>
-Output: <tên artifact, SHA-256>
+Environment: <image digest or toolchain manifest>
+Output: <artifact name, SHA-256>
 ~~~
 
-Nếu lưu bản ghi tự động, loại bỏ token, mật khẩu và dữ liệu nhạy cảm khỏi log. Có thể đóng gói manifest máy đọc được cùng artifact hoặc lưu trong hệ thống phát hành để tra cứu sau này.
+If saving logs automatically, strip tokens, passwords, and sensitive data from the logs. A machine-readable manifest can be packaged alongside the artifact or stored in the release system for later traceability.
 
-Khi kiểm soát tốt, nhóm phát triển trả lời được năm câu hỏi: **Ant nào đã chạy? JDK nào đã biên dịch? Những JAR và binary nào thực sự được dùng? Chúng có đúng checksum được duyệt không? Có thể dựng lại cùng đầu vào trên một máy sạch như thế nào?** Cổng xác minh tự động khiến những câu trả lời đó trở thành bằng chứng kiểm chứng được, thay vì phụ thuộc vào cấu hình của từng máy.
-
+When properly controlled, the engineering team can answer five questions: **Which Ant ran? Which JDK compiled? Which JARs and binaries were actually used? Did they match approved checksums? How can the same inputs be reconstructed on a clean machine?** Automated verification gates turn those answers into verifiable evidence rather than relying on individual machine setups.

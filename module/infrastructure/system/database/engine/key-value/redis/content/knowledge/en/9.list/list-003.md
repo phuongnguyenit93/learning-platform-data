@@ -1,37 +1,37 @@
-# LRANGE, LINDEX, LLEN và LSET trong Redis List
+# LRANGE, LINDEX, LLEN, and LSET in Redis List
 
-Redis **List** là cấu trúc dữ liệu lưu một dãy phần tử **có thứ tự**, cho phép phần tử trùng nhau và hỗ trợ thêm, lấy hoặc loại bỏ phần tử ở hai đầu. Trong các hệ thống sử dụng Redis làm cache, hàng đợi đơn giản, danh sách công việc hay bộ đệm sự kiện, ứng dụng thường cần **xem một đoạn**, **đọc một vị trí**, **đếm số phần tử** hoặc **sửa một phần tử đã có**. Bốn lệnh tương ứng là **`LRANGE`, `LINDEX`, `LLEN` và `LSET`**.
+A Redis **List** is a data structure that stores an **ordered** sequence of elements, allows duplicate values, and supports inserting, retrieving, or removing elements at both ends. In systems using Redis for caching, simple queues, task lists, or event buffers, applications frequently need to **view a slice**, **read a single position**, **count elements**, or **update an existing element**. The four corresponding commands are **`LRANGE`, `LINDEX`, `LLEN`, and `LSET`**.
 
-Trong chương **List** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`, bài học này đặt các lệnh trong bối cảnh thiết kế dữ liệu, TTL, Java client và chẩn đoán hiệu năng. Mỗi lệnh Redis thực thi nguyên tử theo phạm vi lệnh, nhưng **đọc độ dài rồi đọc/sửa theo chỉ số bằng nhiều lệnh riêng** vẫn có thể chịu tác động của các client ghi đồng thời.
+In the **List** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module, this lesson places these commands in the context of data design, TTL, Java clients, and performance diagnostics. Each Redis command executes atomically at the command level, but **reading length and then reading/modifying by index in separate commands** is still subject to concurrent writers.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt `LRANGE` (đọc đoạn), `LINDEX` (đọc một vị trí), `LLEN` (đếm) và `LSET` (thay phần tử).
-2. Tính chỉ số bắt đầu từ 0, xử lý chỉ số âm và hiểu rằng `stop` của `LRANGE` là **bao gồm**.
-3. Dự đoán kết quả khi List rỗng, key không tồn tại, chỉ số vượt biên hoặc key sai kiểu dữ liệu.
-4. Chọn lệnh phù hợp với List lớn và tránh phân trang/ghi theo chỉ số không an toàn khi nhiều client thay đổi List.
-5. Thực hành bằng `redis-cli` và sử dụng các API tương ứng trong Spring Data Redis.
+1. Distinguish `LRANGE` (read a range), `LINDEX` (read one position), `LLEN` (count), and `LSET` (replace an element).
+2. Calculate 0-based indices, handle negative indices, and understand that `stop` in `LRANGE` is **inclusive**.
+3. Predict results when a List is empty, a key does not exist, an index is out of bounds, or a key has the wrong data type.
+4. Choose commands suitable for large Lists and avoid unsafe index-based pagination/writes when multiple clients modify the List.
+5. Practice with `redis-cli` and use the corresponding APIs in Spring Data Redis.
 
-## 1. Redis List lưu phần tử theo thứ tự nào?
+## 1. How Does Redis List Order Elements?
 
-Một List có dạng:
+A List looks like this:
 
 ```text
 Key: lab:list:colors
-Vị trí từ đầu:      0        1         2        3        4
-Phần tử:         "red"   "green"   "blue"   "yellow"  "black"
-Chỉ số từ cuối:    -5       -4        -3       -2       -1
+Index from start:   0        1         2        3        4
+Element:          "red"   "green"   "blue"   "yellow"  "black"
+Index from end:    -5       -4        -3       -2       -1
 ```
 
-**Đầu List** ở phía chỉ số `0`; **cuối List** ở phía chỉ số `-1`. Thứ tự này quan trọng khi sử dụng các lệnh:
+The **head of the List** is at index `0`; the **tail of the List** is at index `-1`. This ordering matters when using commands:
 
-- `LPUSH key a b`: đưa các phần tử vào **đầu** List, theo quy tắc phần tử được đưa vào sau nằm gần đầu hơn.
-- `RPUSH key a b`: đưa các phần tử vào **cuối** List, giữ thứ tự đối số khi nối thêm vào đuôi.
-- `LPOP` và `RPOP`: lấy và **xóa** phần tử ở hai đầu.
-- `LRANGE` và `LINDEX`: chỉ **đọc**, không tiêu thụ phần tử.
-- `LSET`: thay giá trị tại một vị trí, **không chèn** và **không xóa** phần tử.
+- `LPUSH key a b`: inserts elements at the **head** of the List, so later arguments end up closer to the head.
+- `RPUSH key a b`: appends elements at the **tail** of the List, preserving argument order when appending to the end.
+- `LPOP` and `RPOP`: retrieve and **remove** elements from either end.
+- `LRANGE` and `LINDEX`: **read-only**, do not consume elements.
+- `LSET`: replaces the value at a position, **does not insert** and **does not delete** elements.
 
-Tạo List cố định cho ví dụ trong bài:
+Create a fixed List for the examples in this lesson:
 
 ```bash
 redis-cli DEL lab:list:colors
@@ -39,9 +39,9 @@ redis-cli RPUSH lab:list:colors red green blue yellow black
 redis-cli LRANGE lab:list:colors 0 -1
 ```
 
-List lúc này chứa đúng năm phần tử theo thứ tự `red`, `green`, `blue`, `yellow`, `black`. Lệnh `RPUSH` trả số phần tử sau khi thêm, ở đây là `5`; `DEL` trước đó giúp kết quả có thể tái lập trên một instance lab.
+The List now contains exactly five elements in the order `red`, `green`, `blue`, `yellow`, `black`. `RPUSH` returns the element count after insertion, here `5`; the preceding `DEL` keeps the result reproducible on a lab instance.
 
-### 1.1. Phân biệt LPUSH và RPUSH
+### 1.1. Distinguishing LPUSH and RPUSH
 
 ```bash
 redis-cli DEL lab:list:push
@@ -49,45 +49,45 @@ redis-cli LPUSH lab:list:push A B C
 redis-cli LRANGE lab:list:push 0 -1
 ```
 
-Kết quả theo thứ tự từ đầu đến cuối là `C, B, A`, **không** phải `A, B, C`. Nếu thay bằng `RPUSH lab:list:push A B C`, thứ tự từ đầu đến cuối là `A, B, C`.
+The head-to-tail order is `C, B, A`, **not** `A, B, C`. If replaced with `RPUSH lab:list:push A B C`, the head-to-tail order is `A, B, C`.
 
-Tất cả phần tử trong Redis List được lưu dưới dạng chuỗi byte. Một phần tử có thể là chuỗi rỗng, số biểu diễn bằng chữ, JSON hoặc dữ liệu nhị phân tùy serializer của client; Redis không mặc định biến List thành mảng object Java.
+All elements in a Redis List are stored as byte strings. An element can be an empty string, a text-encoded number, JSON, or binary data depending on the client serializer; Redis does not automatically turn a List into a Java object array.
 
-## 2. Quy tắc chỉ số: 0, số âm và biên
+## 2. Index Rules: 0, Negative Numbers, and Bounds
 
-Các lệnh trong bài sử dụng chỉ số nguyên có dấu:
+The commands in this lesson use signed integer indices:
 
-| Chỉ số | Ý nghĩa với List năm phần tử |
+| Index | Meaning for a five-element List |
 | --- | --- |
-| `0` | Phần tử đầu: `red` |
-| `1` | Phần tử thứ hai: `green` |
-| `4` | Phần tử cuối: `black` |
-| `-1` | Phần tử cuối: `black` |
-| `-2` | Phần tử kế cuối: `yellow` |
-| `-5` | Phần tử đầu: `red` |
-| `5` hoặc `-6` | Vượt biên với List này |
+| `0` | First element: `red` |
+| `1` | Second element: `green` |
+| `4` | Last element: `black` |
+| `-1` | Last element: `black` |
+| `-2` | Second-to-last element: `yellow` |
+| `-5` | First element: `red` |
+| `5` or `-6` | Out of bounds for this List |
 
-Với độ dài `n > 0`, chỉ số âm `-k` tương ứng vị trí `n-k` khi nó nằm trong phạm vi hợp lệ. Nhưng cách xử lý **chỉ số vượt biên** còn phụ thuộc lệnh:
+For length `n > 0`, negative index `-k` maps to position `n-k` when within valid bounds. However, **out-of-bounds index** handling depends on the command:
 
-- `LINDEX`: trả Null Reply khi vị trí không tồn tại.
-- `LSET`: trả lỗi khi vị trí không tồn tại.
-- `LRANGE`: có quy tắc điều chỉnh biên để trả đoạn hợp lệ hoặc mảng rỗng.
+- `LINDEX`: returns a Null Reply when the position does not exist.
+- `LSET`: returns an error when the position does not exist.
+- `LRANGE`: applies boundary-clamping rules to return a valid slice or an empty array.
 
-Không nên suy ra rằng các lệnh này sẽ tự mở rộng List nếu chỉ số lớn hơn độ dài.
+Do not assume these commands automatically extend the List if an index exceeds its length.
 
-## 3. LRANGE: đọc một đoạn List
+## 3. LRANGE: Reading a Slice of a List
 
-Cú pháp:
+Syntax:
 
 ```text
 LRANGE key start stop
 ```
 
-`LRANGE` trả về các phần tử từ vị trí `start` tới vị trí `stop` **bao gồm cả stop**; kết quả là một dãy theo thứ tự của List và **không** xóa phần tử. Đây là điểm khác với nhiều API Java dùng khoảng nửa mở `[start, end)`.
+`LRANGE` returns elements from position `start` through position `stop`, **inclusive of stop**; the result is a sequence in List order and **does not** delete elements. This differs from many Java APIs that use half-open intervals `[start, end)`.
 
-### 3.1. Ví dụ cơ bản
+### 3.1. Basic examples
 
-Với `lab:list:colors` có năm phần tử:
+With `lab:list:colors` containing five elements:
 
 ```bash
 redis-cli LRANGE lab:list:colors 0 2
@@ -97,25 +97,25 @@ redis-cli LRANGE lab:list:colors -3 -1
 redis-cli LRANGE lab:list:colors -2 -2
 ```
 
-| Lệnh | Kết quả theo thứ tự | Giải thích |
+| Command | Ordered result | Explanation |
 | --- | --- | --- |
-| `LRANGE k 0 2` | `red, green, blue` | Ba phần tử, vì stop=2 được **bao gồm** |
-| `LRANGE k 1 3` | `green, blue, yellow` | Bắt đầu từ phần tử thứ hai |
-| `LRANGE k 0 -1` | Cả năm phần tử | Từ đầu đến cuối |
-| `LRANGE k -3 -1` | `blue, yellow, black` | Ba phần tử cuối |
-| `LRANGE k -2 -2` | `yellow` | Một vị trí, dùng chỉ số âm |
+| `LRANGE k 0 2` | `red, green, blue` | Three elements, because stop=2 is **inclusive** |
+| `LRANGE k 1 3` | `green, blue, yellow` | Starts from the second element |
+| `LRANGE k 0 -1` | All five elements | From start to end |
+| `LRANGE k -3 -1` | `blue, yellow, black` | Last three elements |
+| `LRANGE k -2 -2` | `yellow` | Single position using negative indices |
 
-Trong bảng, `k` là viết tắt của khóa `lab:list:colors`. Ví dụ để lấy đúng `n` phần tử kể từ chỉ số `start`, dùng:
+In the table, `k` stands for the key `lab:list:colors`. For example, to fetch exactly `n` elements starting from index `start`, use:
 
 ```text
 LRANGE key start (start + n - 1)
 ```
 
-Chẳng hạn `LRANGE key 10 19` lấy tối đa **10 phần tử**, không phải 9. Khi dùng tham số trang từ ứng dụng, cần chuyển từ `pageSize` sang `stop = start + pageSize - 1`.
+For instance, `LRANGE key 10 19` retrieves at most **10 elements**, not 9. When translating application page parameters, compute `stop = start + pageSize - 1`.
 
-### 3.2. Start/stop vượt biên
+### 3.2. Out-of-bounds start/stop
 
-Redis điều chỉnh các biên của `LRANGE` theo quy tắc của lệnh: phần vị trí nằm ngoài phạm vi không tạo lỗi chỉ vì vượt giới hạn List.
+Redis clamps `LRANGE` boundaries according to the command rules: out-of-range positions do not raise an error simply for exceeding List bounds.
 
 ```bash
 redis-cli LRANGE lab:list:colors 2 99
@@ -124,34 +124,34 @@ redis-cli LRANGE lab:list:colors 3 2
 redis-cli LRANGE lab:list:colors -100 100
 ```
 
-Với List năm phần tử:
+For a five-element List:
 
-- `2 99` → `blue, yellow, black`; stop xa hơn cuối được giới hạn về cuối.
-- `9 15` → mảng rỗng; start vượt khỏi cuối.
-- `3 2` → mảng rỗng; start đứng sau stop.
-- `-100 100` → toàn bộ List; điểm bắt đầu âm quá xa có thể được giới hạn về đầu.
+- `2 99` → `blue, yellow, black`; a stop past the end is clamped to the end.
+- `9 15` → empty array; start is beyond the end.
+- `3 2` → empty array; start is after stop.
+- `-100 100` → the entire List; overly negative starts can be clamped to the beginning.
 
-Kết quả rỗng của `LRANGE` **không nhất thiết có nghĩa key không tồn tại**. Có thể key tồn tại nhưng khoảng được yêu cầu không chứa phần tử.
+An empty result from `LRANGE` **does not necessarily mean the key does not exist**. The key may exist while the requested range contains no elements.
 
-### 3.3. Cẩn thận với LRANGE 0 -1
+### 3.3. Be careful with LRANGE 0 -1
 
-`LRANGE key 0 -1` rất tiện khi debug một List nhỏ, nhưng **không nên mặc định dùng trên mọi List trong production**:
+`LRANGE key 0 -1` is handy when debugging a small List, but **should not be used by default on every List in production**:
 
-- Nếu List chứa hàng trăm nghìn phần tử, Redis phải đọc và trả tất cả.
-- Nếu mỗi phần tử là JSON lớn, response có thể làm tăng băng thông, bộ nhớ ở client và độ trễ.
-- Trong khi trả response lớn, Redis và client còn mất thời gian mã hóa/giải mã, làm chậm request khác.
+- If the List contains hundreds of thousands of elements, Redis must read and return all of them.
+- If each element is a large JSON document, the response can spike bandwidth, client memory, and latency.
+- While returning a huge response, Redis and the client also spend time encoding/decoding, slowing down other requests.
 
-Vì vậy, trong API hiển thị dữ liệu, nên áp dụng **giới hạn số phần tử** có thể trả về và đo p95/p99 latency. Với lượng dữ liệu quá lớn hoặc yêu cầu truy vấn phân trang sâu, cần cân nhắc thiết kế khác thay vì đọc toàn bộ List rồi cắt ở Java.
+Therefore, in data-display APIs, enforce a **limit on the number of elements** returned and measure p95/p99 latency. For very large datasets or deep pagination queries, consider another design instead of reading the entire List and slicing in Java.
 
-## 4. LINDEX: đọc đúng một phần tử
+## 4. LINDEX: Reading Exactly One Element
 
-Cú pháp:
+Syntax:
 
 ```text
 LINDEX key index
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 redis-cli LINDEX lab:list:colors 0
@@ -162,47 +162,47 @@ redis-cli LINDEX lab:list:colors 99
 redis-cli LINDEX lab:list:colors -99
 ```
 
-Kết quả:
+Result:
 
-| Chỉ số | Kết quả |
+| Index | Result |
 | --- | --- |
 | `0` | `red` |
 | `2` | `blue` |
 | `-1` | `black` |
 | `-2` | `yellow` |
-| `99` | Null Reply, không phải lỗi |
-| `-99` | Null Reply, không phải lỗi |
+| `99` | Null Reply, not an error |
+| `-99` | Null Reply, not an error |
 
-`LINDEX` **không xóa phần tử**. Nó khác `LPOP` hay `RPOP`, vốn tiêu thụ và loại bỏ phần tử khỏi List.
+`LINDEX` **does not delete the element**. It differs from `LPOP` or `RPOP`, which consume and remove the element from the List.
 
-### 4.1. Vì sao chỉ số giữa List có thể chậm hơn chỉ số đầu/cuối?
+### 4.1. Why can mid-List indices be slower than head/tail indices?
 
-Redis List được tối ưu cho thao tác tại **hai đầu**. Việc tra một vị trí bất kỳ có thể cần di chuyển qua các phần tử/cấu trúc bên trong. Độ phức tạp của `LINDEX` là **O(N)** theo số phần tử phải duyệt để tới vị trí, còn vị trí gần đầu hoặc cuối có thể rẻ hơn.
+Redis Lists are optimized for operations at **both ends**. Looking up an arbitrary index may require traversing internal elements/structures. The complexity of `LINDEX` is **O(N)** in the number of elements traversed to reach the position, whereas positions near the head or tail can be cheaper.
 
-Nếu ứng dụng liên tục truy cập phần tử thứ 500.000 trong List, `LINDEX` không phải giải pháp tra cứu ngẫu nhiên tối ưu như một mảng trong RAM của JVM. Trường hợp cần truy vấn theo định danh nên cân nhắc Redis Hash hoặc String theo key; nếu cần sắp xếp theo score/thời gian, đánh giá Sorted Set hoặc Streams phù hợp.
+If an application repeatedly accesses the 500,000th element in a List, `LINDEX` is not an optimal random-access lookup like an array in JVM RAM. When lookups by identifier are needed, consider a Redis Hash or per-key String; if ordering by score/time is required, evaluate a Sorted Set or Streams accordingly.
 
-### 4.2. Khi chỉ cần một giá trị, nên dùng LINDEX
+### 4.2. When you only need one value, use LINDEX
 
 ```redis
 LINDEX lab:list:colors 2
 ```
 
-Lệnh này trực tiếp thể hiện ý định “đọc phần tử ở chỉ số 2”, thay vì gọi `LRANGE lab:list:colors 2 2` rồi lấy phần tử đầu từ mảng một phần tử. Cả hai đều có thể trả cùng dữ liệu khi vị trí hợp lệ, nhưng kiểu phản hồi khác nhau:
+This command directly expresses the intent "read the element at index 2", rather than calling `LRANGE lab:list:colors 2 2` and taking the first element from a one-element array. Both can return the same data when the index is valid, but their response types differ:
 
-- `LINDEX` trả **một Bulk String hoặc Null**.
-- `LRANGE` trả **một Array**, có thể gồm một phần tử hoặc rỗng.
+- `LINDEX` returns **a Bulk String or Null**.
+- `LRANGE` returns **an Array**, which may have one element or be empty.
 
-Khi dùng RESP và Java client, khác biệt về kiểu phản hồi này ảnh hưởng cách giải mã.
+When using RESP and Java clients, this difference in response type affects decoding.
 
-## 5. LLEN: lấy độ dài List
+## 5. LLEN: Getting List Length
 
-Cú pháp:
+Syntax:
 
 ```text
 LLEN key
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 redis-cli LLEN lab:list:colors
@@ -211,37 +211,37 @@ redis-cli LLEN lab:list:colors
 redis-cli LINDEX lab:list:colors -1
 ```
 
-Nếu ban đầu List có năm phần tử, `LLEN` trước `RPUSH` trả **5**; sau khi nối thêm `white`, `LLEN` trả **6**, và `LINDEX -1` trả `white`.
+If the List initially had five elements, `LLEN` before `RPUSH` returns **5**; after appending `white`, `LLEN` returns **6**, and `LINDEX -1` returns `white`.
 
-**Độ phức tạp:** `LLEN` là **O(1)**, không cần quét từng phần tử để đếm. Đây là lệnh phù hợp để kiểm tra kích thước hiện tại của List, theo dõi backlog đơn giản hoặc kiểm tra ngưỡng tải.
+**Complexity:** `LLEN` is **O(1)**, requiring no element-by-element scan to count. This is the right command to check current List size, monitor simple backlogs, or check load thresholds.
 
-Tuy nhiên:
+However:
 
-- `LLEN` cho biết số lượng **tại thời điểm lệnh thực thi**; client khác có thể thay đổi List ngay sau đó.
-- `LLEN` **không** cho biết List đang được tiêu thụ nhanh tới đâu; cần thêm metric producer/consumer, latency và tốc độ xử lý.
-- Một List dài không đồng nghĩa chứa nhiều byte nếu mỗi phần tử nhỏ; ngược lại, List ngắn vẫn có thể chiếm nhiều RAM nếu phần tử lớn.
-- Không nên dựa vào chuỗi `LLEN` → kiểm tra → `LPUSH`/`LSET` như một transaction nếu điều kiện phải đúng trong môi trường đồng thời.
+- `LLEN` reports the count **at the instant the command executes**; another client may change the List immediately afterward.
+- `LLEN` **does not** tell you how fast the List is being consumed; you also need producer/consumer, latency, and throughput metrics.
+- A long List does not necessarily consume many bytes if each element is small; conversely, a short List can still occupy substantial RAM if elements are large.
+- Do not rely on `LLEN` → check → `LPUSH`/`LSET` as a transaction if the condition must hold under concurrency.
 
-### Dùng LLEN để xác định phần tử cuối
+### Using LLEN to find the last element
 
-Một cách thông thường:
+A common pattern:
 
 ```redis
 LLEN lab:list:colors
 LINDEX lab:list:colors -1
 ```
 
-**Không cần** tính `lastIndex = LLEN - 1` để đọc phần tử cuối; `LINDEX key -1` ngắn hơn và tránh khoảng trống tranh chấp khi List bị push/pop giữa hai lệnh.
+**There is no need** to compute `lastIndex = LLEN - 1` to read the last element; `LINDEX key -1` is shorter and avoids the race window if the List is pushed/popped between the two commands.
 
-## 6. LSET: thay một phần tử tại chỉ số đã tồn tại
+## 6. LSET: Replacing an Element at an Existing Index
 
-Cú pháp:
+Syntax:
 
 ```text
 LSET key index element
 ```
 
-`LSET` thay **giá trị tại vị trí có sẵn** trong List. Nó không thêm phần tử mới, không xóa phần tử và không đổi thứ tự các vị trí.
+`LSET` replaces the **value at an existing position** in the List. It does not add a new element, remove an element, or shift positions.
 
 ```bash
 redis-cli LSET lab:list:colors 1 emerald
@@ -251,34 +251,34 @@ redis-cli LINDEX lab:list:colors -1
 redis-cli LLEN lab:list:colors
 ```
 
-Với danh sách đã có `white` được nối ở ví dụ `LLEN`, các thao tác trên đổi `green` thành `emerald` và phần tử cuối `white` thành `silver`; độ dài vẫn là **6**.
+With the list that had `white` appended in the `LLEN` example, these operations change `green` to `emerald` and the last element `white` to `silver`; the length remains **6**.
 
-### 6.1. LSET trả gì khi thành công hoặc sai chỉ số?
+### 6.1. What does LSET return on success or invalid index?
 
-Nếu ghi thành công, `LSET` trả **`OK`**. Nếu chỉ số nằm ngoài List, nó trả **lỗi**, thay vì mở rộng List bằng những phần tử rỗng:
+If the write succeeds, `LSET` returns **`OK`**. If the index is outside the List, it returns an **error** instead of padding the List with empty elements:
 
 ```bash
 redis-cli LSET lab:list:colors 999 "too-far"
 redis-cli LSET lab:list:colors -999 "too-far"
 ```
 
-Với List sáu phần tử, cả hai ví dụ đều tạo lỗi dạng `ERR index out of range` (thông báo cụ thể có thể thay đổi theo phiên bản). Không có phần tử nào được tự sinh để lấp chỗ trống.
+With a six-element List, both examples produce an error like `ERR index out of range` (exact message may vary by version). No elements are auto-generated to fill gaps.
 
-**So sánh quan trọng:** `LINDEX key 999` → Null Reply; `LSET key 999 value` → Error Reply.
+**Important comparison:** `LINDEX key 999` → Null Reply; `LSET key 999 value` → Error Reply.
 
-### 6.2. LSET không phải “chèn tại vị trí”
+### 6.2. LSET is not "insert at index"
 
 ```text
-Trước:  [A, B, C]
+Before: [A, B, C]
 LSET k 1 X
-Sau:    [A, X, C]   (độ dài vẫn = 3)
+After:  [A, X, C]   (length still = 3)
 ```
 
-Nếu muốn **chèn** một phần tử tương đối với phần tử đã có, Redis có `LINSERT` theo pivot value; nếu muốn nối đầu/cuối, dùng `LPUSH`/`RPUSH`. `LSET` chỉ **thay thế** phần tử.
+If you want to **insert** an element relative to an existing element, Redis provides `LINSERT` by pivot value; if you want to prepend/append, use `LPUSH`/`RPUSH`. `LSET` only **replaces** an element.
 
-### 6.3. LSET và TTL
+### 6.3. LSET and TTL
 
-TTL trong Redis List gắn với **key List**, không phải từng phần tử riêng lẻ. Nếu `lab:list:colors` có TTL trước khi `LSET`, lệnh thay thế **không tự xóa hoặc gia hạn TTL của key**.
+TTL on a Redis List is attached to the **List key**, not individual elements. If `lab:list:colors` has a TTL before `LSET`, the replacement command **does not clear or extend the key's TTL**.
 
 ```bash
 redis-cli EXPIRE lab:list:colors 120
@@ -287,24 +287,24 @@ redis-cli LSET lab:list:colors 0 crimson
 redis-cli TTL lab:list:colors
 ```
 
-TTL sau `LSET` tiếp tục đếm ngược theo deadline cũ. Điều này khác với `SET` của kiểu String, nơi thao tác ghi đè không có tùy chọn giữ TTL thường xóa TTL cũ.
+The TTL after `LSET` continues counting down toward the existing deadline. This differs from String `SET`, where an overwrite without a keep-TTL option normally removes the old TTL.
 
-## 7. Bảng so sánh bốn lệnh
+## 7. Comparison Table of the Four Commands
 
-| Lệnh | Tác dụng | Đổi nội dung? | Phản hồi chính | Độ phức tạp |
+| Command | Effect | Modifies content? | Primary response | Complexity |
 | --- | --- | --- | --- | --- |
-| `LRANGE key start stop` | Đọc nhiều phần tử theo đoạn | Không | Mảng phần tử (có thể rỗng) | O(S+N), S là chi phí tới start, N là số phần tử trả |
-| `LINDEX key index` | Đọc một phần tử | Không | Một giá trị hoặc Null | O(N) theo quãng cần duyệt |
-| `LLEN key` | Đếm phần tử hiện có | Không | Số nguyên | O(1) |
-| `LSET key index value` | Thay phần tử đã có | Có | `OK` hoặc lỗi | O(N) theo quãng cần duyệt |
+| `LRANGE key start stop` | Read multiple elements by range | No | Array of elements (possibly empty) | O(S+N), S is cost to reach start, N is elements returned |
+| `LINDEX key index` | Read one element | No | Single value or Null | O(N) by distance traversed |
+| `LLEN key` | Count current elements | No | Integer | O(1) |
+| `LSET key index value` | Replace existing element | Yes | `OK` or error | O(N) by distance traversed |
 
-Độ phức tạp của `LRANGE` thường được biểu diễn **O(S+N)**: chi phí tìm điểm đầu `S` cộng chi phí đọc `N` phần tử trong đoạn. Redis có thể tối ưu hướng duyệt tùy vị trí và cách mã hóa List; không nên hiểu đây là bảo đảm thời gian thực thi tuyệt đối.
+The complexity of `LRANGE` is commonly expressed as **O(S+N)**: the cost to locate start `S` plus the cost to read `N` elements in the slice. Redis can optimize traversal direction depending on position and List encoding; do not treat this as an absolute execution-time guarantee.
 
-Tất cả bốn lệnh làm việc trên **một key List**. Nếu key tồn tại nhưng mang kiểu String, Hash, Set... thì lệnh List không phù hợp sẽ trả `WRONGTYPE`.
+All four commands operate on **a single List key**. If the key exists with type String, Hash, Set, etc., these List commands return `WRONGTYPE`.
 
-## 8. Trường hợp key không tồn tại, List hết hạn và sai kiểu
+## 8. Missing Keys, Expired Lists, and Wrong Types
 
-Một List Redis thông thường không được duy trì như một key “List rỗng” độc lập sau khi xóa phần tử cuối: khi hết phần tử, key có thể biến mất. Điều này có nghĩa một List chưa từng tạo và một List đã bị pop hết thường có cùng hành vi đối với các lệnh đọc.
+A normal Redis List is not kept as a standalone "empty List" key after removing its last element: when empty, the key disappears. This means a List that was never created and a List that was completely popped behave identically for read commands.
 
 ```bash
 redis-cli DEL lab:list:missing
@@ -314,14 +314,14 @@ redis-cli LLEN lab:list:missing
 redis-cli LSET lab:list:missing 0 anything
 ```
 
-| Lệnh trên key không tồn tại | Kết quả |
+| Command on non-existent key | Result |
 | --- | --- |
-| `LRANGE missing 0 -1` | Mảng rỗng |
+| `LRANGE missing 0 -1` | Empty array |
 | `LINDEX missing 0` | Null Reply |
-| `LLEN missing` | Số nguyên `0` |
-| `LSET missing 0 value` | Lỗi vì key chưa có List để thay phần tử |
+| `LLEN missing` | Integer `0` |
+| `LSET missing 0 value` | Error because key has no List to update |
 
-Ví dụ key sai kiểu:
+Wrong-type key example:
 
 ```bash
 redis-cli SET lab:list:not-a-list hello
@@ -332,9 +332,9 @@ redis-cli LINDEX lab:list:not-a-list 0
 redis-cli LSET lab:list:not-a-list 0 world
 ```
 
-Sau `SET`, `TYPE` trả `string` và các lệnh List trên đều trả lỗi `WRONGTYPE`. Không nên chuyển kiểu bằng cách tự động `DEL` rồi tạo lại List trên production nếu key thuộc nghiệp vụ khác; hãy kiểm tra namespace và điểm phát sinh dữ liệu trước.
+After `SET`, `TYPE` returns `string` and the List commands above all return `WRONGTYPE`. Do not convert types by automatically running `DEL` and recreating the List in production if the key belongs to another workflow; inspect namespaces and data producers first.
 
-### Phân biệt List rỗng và phần tử chuỗi rỗng
+### Distinguishing an empty List from an empty-string element
 
 ```bash
 redis-cli DEL lab:list:empty-string
@@ -344,11 +344,11 @@ redis-cli LINDEX lab:list:empty-string 0
 redis-cli LRANGE lab:list:empty-string 0 -1
 ```
 
-Đây là **List có một phần tử là chuỗi rỗng**, nên `LLEN` trả **1**. `LINDEX 0` trả chuỗi rỗng, không phải Null. Khi đọc qua API Java, phải phân biệt chuỗi rỗng với giá trị không tồn tại.
+This is a **List with one element whose value is the empty string**, so `LLEN` returns **1**. `LINDEX 0` returns an empty string, not Null. When reading through Java APIs, distinguish an empty string from a missing value.
 
-## 9. Đọc phân trang bằng LRANGE: giới hạn và điểm dễ sai
+## 9. Paginating with LRANGE: Limits and Pitfalls
 
-Giả sử muốn hiển thị tối đa 20 phần tử mỗi trang:
+Suppose you want to display up to 20 elements per page:
 
 ```text
 pageSize = 20
@@ -357,49 +357,49 @@ stop = start + pageSize - 1
 LRANGE key start stop
 ```
 
-Với cách đánh số trang từ 0:
+With 0-based page numbering:
 
-| Trang | Start | Stop | Số phần tử tối đa |
+| Page | Start | Stop | Max elements |
 | --- | --- | --- | --- |
 | 0 | 0 | 19 | 20 |
 | 1 | 20 | 39 | 20 |
 | 2 | 40 | 59 | 20 |
 
-Đây là **phân trang theo chỉ số**. Nó đơn giản với List nhỏ hoặc ít thay đổi, nhưng không tạo một ảnh chụp ổn định khi nhiều client `LPUSH`/`LPOP` trong lúc người dùng đang xem các trang.
+This is **index-based pagination**. It is simple for small or rarely changing Lists, but it does not provide a stable snapshot when multiple clients call `LPUSH`/`LPOP` while users browse pages.
 
-### 9.1. Vì sao phân trang có thể trùng hoặc mất phần tử?
+### 9.1. Why can pagination duplicate or skip elements?
 
-Giả sử trang đầu đọc:
+Suppose the first page reads:
 
 ```text
 List:   [A, B, C, D, E]
 Page 1: LRANGE k 0 2 -> [A, B, C]
 ```
 
-Ngay sau đó một client thực hiện `LPUSH k X`:
+Immediately afterward, a client executes `LPUSH k X`:
 
 ```text
-List mới: [X, A, B, C, D, E]
-Page 2:  LRANGE k 3 5 -> [C, D, E]
+New List: [X, A, B, C, D, E]
+Page 2:   LRANGE k 3 5 -> [C, D, E]
 ```
 
-Phần tử `C` xuất hiện ở cả hai trang. Ngược lại, nếu phần tử bị `LPOP` giữa hai request, có thể xảy ra trường hợp một phần tử bị bỏ qua. **Mỗi lệnh `LRANGE` riêng lẻ nhất quán với trạng thái tại lúc thực thi, nhưng nhiều lệnh không có snapshot chung.**
+Element `C` appears on both pages. Conversely, if an element is removed via `LPOP` between two requests, an element may be skipped. **Each individual `LRANGE` command is consistent with the state at execution time, but multiple commands do not share a snapshot.**
 
-Nếu yêu cầu một luồng dữ liệu có ID ổn định và phân trang liên tục, hãy cân nhắc:
+If you need a data stream with stable IDs and continuous pagination, consider:
 
-- **Redis Streams** với ID sự kiện tăng dần khi dữ liệu là event/log cần theo dõi và có yêu cầu retention/consumer.
-- **Sorted Set** khi cần sắp xếp theo score/thời điểm và truy vấn dựa trên giá trị sắp xếp.
-- Cơ sở dữ liệu có cơ chế snapshot/transaction nếu yêu cầu danh sách nhất quán mạnh cho báo cáo.
+- **Redis Streams** with monotonically increasing event IDs when data is an event/log requiring tracking, retention, and consumers.
+- **Sorted Set** when ordering by score/timestamp and querying by sort value is needed.
+- A database with snapshot/transaction support if reporting requires strongly consistent lists.
 
-### 9.2. Phân trang sâu có thể tốn CPU
+### 9.2. Deep pagination can consume CPU
 
-Khi start rất lớn, Redis vẫn cần tìm vị trí bắt đầu của đoạn. Nếu ứng dụng lặp nhiều trang từ đầu đến cuối bằng `LRANGE` và mỗi trang có start tăng dần, tổng chi phí định vị có thể lớn. `LRANGE` không phải con trỏ duyệt kiểu `SCAN` hoặc `XREAD` và không cung cấp khóa truy vấn có ID ổn định.
+When `start` is very large, Redis still has to locate the beginning of the slice. If an application loops through many pages from start to end using `LRANGE` with ever-increasing starts, total traversal cost can become large. `LRANGE` is not a cursor scan like `SCAN` or `XREAD` and does not provide stable ID-based query keys.
 
-Với nhiệm vụ phân tích List lớn, hãy giới hạn phạm vi tải, đo chi phí tại server và cân nhắc cấu trúc dữ liệu khác để không lặp đi lặp lại việc duyệt sâu.
+For analyzing large Lists, cap the fetched range, measure server cost, and consider another data structure to avoid repeated deep scans.
 
-## 10. LSET và tranh chấp khi nhiều client thay đổi List
+## 10. LSET and Contention When Multiple Clients Modify a List
 
-`LSET` ghi tại **vị trí**, không ghi theo **định danh phần tử**. Điều này nguy hiểm khi có producer/consumer thêm hoặc lấy dữ liệu ở hai đầu List.
+`LSET` writes at a **position**, not by **element identifier**. This is risky when producers/consumers add or remove data at the ends of the List.
 
 ```mermaid
 sequenceDiagram
@@ -409,35 +409,35 @@ sequenceDiagram
     A->>R: LINDEX k 1
     R-->>A: B
     B->>R: LPUSH k X
-    Note over R: List từ [A,B,C] thành [X,A,B,C]
+    Note over R: List changes from [A,B,C] to [X,A,B,C]
     A->>R: LSET k 1 edited-B
     R-->>A: OK
-    Note over R: Vị trí 1 giờ là A, không còn là B
+    Note over R: Index 1 is now A, no longer B
 ```
 
-Worker A dự định sửa `B` nhưng thực tế đã sửa `A`. Mặc dù `LINDEX` và `LSET` **đều là những lệnh nguyên tử riêng lẻ**, cặp lệnh **không tạo thành một transaction**.
+Worker A intended to update `B` but actually updated `A`. Although `LINDEX` and `LSET` **are each atomic individually**, the pair **does not form a transaction**.
 
-### 10.1. Khi chỉ số có thể dịch chuyển
+### 10.1. When indices can shift
 
-Các thao tác như `LPUSH`, `LPOP`, `LTRIM`, `LINSERT` hoặc một số thao tác xóa có thể thay đổi vị trí phần tử. `RPUSH` không làm dịch chuyển các vị trí hiện tại ở đầu List, nhưng vẫn làm thay đổi độ dài và có thể ảnh hưởng logic đếm/tính biên.
+Operations such as `LPUSH`, `LPOP`, `LTRIM`, `LINSERT`, or some deletions can shift element positions. `RPUSH` does not shift existing positions at the front of the List, though it still changes the length and can affect counting/boundary logic.
 
-Nếu nghiệp vụ thật sự là “cập nhật trạng thái của task có ID 123” thì thiết kế `List` chứa đối tượng task và gọi `LSET` theo chỉ số tìm được trước đó không ổn định trong môi trường đồng thời. Phương án thường tốt hơn là:
+If the actual requirement is "update the status of task ID 123", storing task objects directly in a `List` and calling `LSET` at a previously found index is unstable under concurrency. Better options usually are:
 
-- Để **ID task** trong List, còn nội dung/trạng thái task ở `Hash`/`String` theo key riêng.
-- Dùng Redis **Streams** nếu cần consumer group, xử lý lại và xác nhận đã xử lý.
-- Dùng cơ sở dữ liệu chính khi cần ràng buộc giao dịch và độ bền nghiệp vụ cao.
+- Store **task IDs** in the List, and store task content/status in a `Hash`/`String` under its own key.
+- Use Redis **Streams** if consumer groups, redelivery, and processing acknowledgements are required.
+- Use a primary database when strong transactional constraints and high business durability are required.
 
-### 10.2. WATCH và Lua khi cần kiểm tra rồi cập nhật
+### 10.2. WATCH and Lua for check-and-update
 
-Nếu muốn thay một vị trí **chỉ khi giá trị hiện tại đúng như mong đợi**, có thể dùng `WATCH`/`MULTI`/`EXEC` với xử lý retry, hoặc Lua script kiểm tra và thay trong một lần thực thi.
+If you want to replace a position **only when the current value matches what is expected**, you can use `WATCH`/`MULTI`/`EXEC` with retry handling, or a Lua script that checks and replaces in one execution.
 
-Ví dụ Lua minh họa, chỉ làm việc với một key List:
+Illustrative Lua example, operating on a single List key:
 
 ```lua
--- KEYS[1] = tên List
--- ARGV[1] = chỉ số (có thể âm)
--- ARGV[2] = giá trị cũ mong đợi
--- ARGV[3] = giá trị mới
+-- KEYS[1] = List name
+-- ARGV[1] = index (can be negative)
+-- ARGV[2] = expected old value
+-- ARGV[3] = new value
 local current = redis.call('LINDEX', KEYS[1], tonumber(ARGV[1]))
 if current == false or current ~= ARGV[2] then
     return 0
@@ -446,13 +446,13 @@ redis.call('LSET', KEYS[1], tonumber(ARGV[1]), ARGV[3])
 return 1
 ```
 
-Script trả `1` nếu cập nhật thành công, `0` nếu vị trí không tồn tại hoặc giá trị khác. Nó bảo đảm phép kiểm tra và ghi **không bị lệnh khác chen vào giữa** trên instance thực thi script. Nhưng script này vẫn gắn với **vị trí**, không biết định danh nghiệp vụ; nếu một phần tử khác tình cờ có cùng value, bài toán nhận diện vẫn chưa được giải quyết.
+The script returns `1` if the update succeeded, or `0` if the position does not exist or the value differs. It guarantees the check and write **cannot have another command interleaved between them** on the executing instance. Still, this script remains tied to **position**, unaware of business identity; if another element happens to have the same value, identification ambiguity remains unresolved.
 
-Không giữ Lua script chạy lâu trên một Redis đang phục vụ tải cao. Với Redis Cluster, các key được script truy cập phải tuân thủ quy tắc chỉ định `KEYS` và hash slot; script minh họa chỉ dùng một key.
+Do not run long-running Lua scripts on a Redis instance under heavy load. With Redis Cluster, keys accessed by a script must follow the `KEYS` declaration and hash-slot rules; the illustrative script uses only a single key.
 
-## 11. List, Queue và cách dùng đúng lệnh
+## 11. Lists, Queues, and Choosing the Right Commands
 
-Redis List thường được dùng như hàng đợi đơn giản:
+Redis Lists are often used as simple queues:
 
 ```redis
 RPUSH queue:notifications job-1 job-2 job-3
@@ -462,19 +462,19 @@ LLEN queue:notifications
 LPOP queue:notifications
 ```
 
-Theo thứ tự trên, `LRANGE` dùng để **xem** các job, `LINDEX 0` xem job đầu, `LLEN` đo số job, còn `LPOP` mới là thao tác **lấy và xóa** job đầu.
+In this sequence, `LRANGE` is for **viewing** jobs, `LINDEX 0` views the head job, `LLEN` measures job count, and `LPOP` is the operation that **retrieves and removes** the head job.
 
-**Không dùng `LSET` như thao tác xác nhận hoàn tất job** nếu consumer/producer đang pop hoặc push List khiến chỉ số có thể đổi. Với cơ chế xử lý tin cậy hơn cần đánh giá:
+**Do not use `LSET` as a job-completion acknowledgement** if consumers/producers are popping or pushing on the List and shifting indices. For more reliable processing mechanisms, evaluate:
 
-- `BLPOP`/`BRPOP` để chờ dữ liệu thay vì polling liên tục, nhưng thao tác pop thông thường **không tự có ack hoặc lịch sử xử lý lại**.
-- Redis Streams và `XREADGROUP`/`XACK` nếu cần consumer group và cơ chế pending/ack thích hợp; vẫn phải thiết kế idempotency, retry và retention.
-- Kafka/RabbitMQ hoặc hệ thống queue chuyên dụng khi yêu cầu throughput, retention, re-delivery hoặc vận hành vượt khả năng thiết kế đơn giản từ Redis List.
+- `BLPOP`/`BRPOP` to wait for data instead of continuous polling, noting that standard pops **do not provide built-in ack or redelivery history**.
+- Redis Streams and `XREADGROUP`/`XACK` when consumer groups and proper pending/ack tracking are needed; idempotency, retries, and retention must still be designed.
+- Kafka/RabbitMQ or dedicated queue systems when throughput, retention, redelivery, or operational requirements exceed what simple Redis Lists can provide.
 
-Redis lưu List chủ yếu trong RAM, nên kích thước queue dài có thể tăng tiêu thụ bộ nhớ. RDB/AOF/replication quyết định khả năng phục hồi riêng; `RPUSH` trả thành công không đồng nghĩa mọi dữ liệu đã được đồng bộ bền vững lên đĩa hoặc replica.
+Redis stores Lists primarily in RAM, so long queues increase memory consumption. RDB/AOF/replication determine durability independently; a successful `RPUSH` does not mean data has been durably synced to disk or replicas.
 
-## 12. Java/Spring Data Redis: đọc, đếm và thay phần tử
+## 12. Java/Spring Data Redis: Reading, Counting, and Replacing Elements
 
-Ứng dụng Java thường sử dụng Lettuce, Jedis hoặc Spring Data Redis. Ví dụ với `StringRedisTemplate`:
+Java applications commonly use Lettuce, Jedis, or Spring Data Redis. Example with `StringRedisTemplate`:
 
 ```java
 import java.util.List;
@@ -488,7 +488,7 @@ public final class RedisListReader {
     }
 
     public List<String> readFirstPage(String key) {
-        // LRANGE key 0 19: stop là inclusive.
+        // LRANGE key 0 19: stop is inclusive.
         return redis.opsForList().range(key, 0, 19);
     }
 
@@ -508,23 +508,23 @@ public final class RedisListReader {
     }
 
     public void replaceSecond(String key, String value) {
-        // LSET key 1 value, key phải có ít nhất 2 phần tử.
+        // LSET key 1 value; key must have at least 2 elements.
         redis.opsForList().set(key, 1, value);
     }
 }
 ```
 
-Tên method ở đây thuộc `ListOperations` của Spring Data Redis. Kiểu trả về thực tế phụ thuộc cấu hình serializer, ngữ cảnh pipeline/transaction và phiên bản thư viện. Với `StringRedisTemplate`, các phần tử văn bản thông thường được giải mã thành `String`.
+The method names here belong to Spring Data Redis `ListOperations`. Actual return behavior depends on serializer configuration, pipeline/transaction context, and library version. With `StringRedisTemplate`, ordinary text elements are decoded into `String`.
 
-Lưu ý khi triển khai:
+Implementation notes:
 
-- `range(key, 0, -1)` có thể đưa toàn bộ List vào bộ nhớ JVM. Chỉ làm khi có giới hạn kích thước đã kiểm soát.
-- `index(key, 100000)` không có chi phí O(1) chỉ vì nhìn giống cú pháp truy cập mảng Java.
-- `set(key, index, value)` có thể ném exception khi List thiếu phần tử, key sai kiểu hoặc kết nối gặp lỗi; cần xử lý theo nghiệp vụ.
-- `size(key)` cho số lượng tại thời điểm Redis xử lý lệnh, **không khóa** List để một lần `set`/`range` tiếp theo dùng cùng ảnh chụp.
-- Không đưa credential, dữ liệu cá nhân hoặc payload nhạy cảm vào log khi in cả List để debug.
+- `range(key, 0, -1)` can load the entire List into JVM memory. Only do this when size limits are controlled.
+- `index(key, 100000)` does not have O(1) cost just because it resembles Java array indexing.
+- `set(key, index, value)` can throw an exception when the List lacks elements, the key has the wrong type, or a connection fails; handle according to business logic.
+- `size(key)` gives the count at the moment Redis processes the command; it **does not lock** the List so a subsequent `set`/`range` sees the same snapshot.
+- Do not log credentials, personal data, or sensitive payloads when printing an entire List for debugging.
 
-### 12.1. Java phân trang đúng stop inclusive
+### 12.1. Java pagination with inclusive stop
 
 ```java
 public List<String> readPage(String key, long page, long pageSize) {
@@ -537,33 +537,33 @@ public List<String> readPage(String key, long page, long pageSize) {
 }
 ```
 
-Phương thức minh họa thuộc class có trường `redis` ở ví dụ trước. `Math.multiplyExact`/`addExact` giúp phát hiện overflow khi nhân/cộng tham số trang; giới hạn `pageSize` giúp giảm nguy cơ một yêu cầu kéo quá nhiều dữ liệu.
+This illustrative method belongs to the class with the `redis` field from the previous example. `Math.multiplyExact`/`addExact` catch arithmetic overflow when multiplying/adding page parameters; capping `pageSize` reduces the risk of a single request pulling too much data.
 
-Tuy nhiên, cách phân trang này **không đảm bảo snapshot** khi List thay đổi đồng thời. Với feed hoặc event stream, cần thiết kế theo ID/time cursor phù hợp thay vì lấy offset List làm ID ổn định.
+However, this pagination approach **does not guarantee a snapshot** when the List changes concurrently. For feeds or event streams, design an appropriate ID/time cursor instead of treating List offsets as stable IDs.
 
-## 13. Hiệu năng: chọn lệnh theo cách truy cập
+## 13. Performance: Choosing Commands by Access Pattern
 
-| Nhu cầu | Lệnh gợi ý | Điều phải nhớ |
+| Need | Recommended command | Key reminder |
 | --- | --- | --- |
-| Đếm số phần tử backlog | `LLEN key` | O(1), kết quả có thể cũ ngay sau khi trả |
-| Xem phần tử đầu hoặc cuối | `LINDEX key 0` / `LINDEX key -1` | Không xóa phần tử; truy cập gần đầu/cuối thường rẻ |
-| Xem 20 phần tử đầu | `LRANGE key 0 19` | Giới hạn số phần tử đọc |
-| Xem 10 phần tử cuối | `LRANGE key -10 -1` | Không phải range “10 tới cuối” |
-| Lấy tất cả phần tử từ List rất nhỏ | `LRANGE key 0 -1` | Chỉ khi kích thước đã được kiểm soát |
-| Thay phần tử hiện có | `LSET key idx val` | Có thể lỗi vượt biên; không thêm phần tử |
-| Thêm phần tử | `LPUSH` / `RPUSH` | Không dùng LSET để thêm |
-| Tiêu thụ queue | `LPOP` / `RPOP` hoặc biến thể blocking | `LRANGE`/`LINDEX` chỉ nhìn, không pop |
-| Cập nhật trạng thái theo ID | `HSET` hoặc key riêng theo ID | Tránh chỉ số List bị dịch chuyển |
+| Count backlog elements | `LLEN key` | O(1), result may become stale immediately after returning |
+| Inspect first or last element | `LINDEX key 0` / `LINDEX key -1` | Does not delete element; accesses near ends are usually cheap |
+| View first 20 elements | `LRANGE key 0 19` | Limits number of elements read |
+| View last 10 elements | `LRANGE key -10 -1` | Not "from 10 to end" |
+| Fetch all elements from a tiny List | `LRANGE key 0 -1` | Only when size is strictly bounded |
+| Replace existing element | `LSET key idx val` | May error if out of bounds; does not add elements |
+| Add elements | `LPUSH` / `RPUSH` | Do not use LSET to append |
+| Consume a queue | `LPOP` / `RPOP` or blocking variants | `LRANGE`/`LINDEX` only inspect, never pop |
+| Update status by ID | `HSET` or separate key per ID | Avoids shifting List indices |
 
-### 13.1. Những yếu tố khiến độ trễ tăng
+### 13.1. Factors that increase latency
 
-- **Phản hồi lớn:** `LRANGE 0 -1` trên hàng trăm nghìn phần tử tạo băng thông lớn và tăng áp lực bộ nhớ client.
-- **Truy cập vị trí sâu:** `LINDEX`/`LSET` tới phần tử sâu thường tốn thêm CPU so với vị trí gần đầu/cuối.
-- **Payload lớn:** dù số phần tử trong range nhỏ, mỗi phần tử có thể dài nhiều MB.
-- **Hot key:** nhiều client cùng thao tác một List có thể khiến một key trở thành điểm nóng trên Redis Cluster.
-- **Tác vụ nền hoặc tài nguyên host:** RAM, network, CPU và RDB/AOF rewrite có thể làm p99 latency tăng.
+- **Large responses:** `LRANGE 0 -1` over hundreds of thousands of elements consumes high bandwidth and increases client memory pressure.
+- **Deep positional access:** `LINDEX`/`LSET` to deep elements typically consumes more CPU than positions near the ends.
+- **Large payloads:** even if few elements are in the range, each element can be several MB long.
+- **Hot keys:** many clients operating on one List can make a single key a hotspot on Redis Cluster.
+- **Background tasks or host resources:** RAM, network, CPU, and RDB/AOF rewrites can elevate p99 latency.
 
-Lệnh chẩn đoán tham khảo trên instance lab:
+Diagnostic commands for reference on a lab instance:
 
 ```bash
 redis-cli LLEN lab:list:colors
@@ -573,13 +573,13 @@ redis-cli SLOWLOG GET 10
 redis-cli LATENCY LATEST
 ```
 
-`SLOWLOG` phản ánh thời gian thực thi lệnh theo cách Redis đo tại server; không bao gồm toàn bộ network RTT, giải mã Java hoặc thời gian client chờ pool. Cần đối chiếu cả latency phía ứng dụng và số byte response.
+`SLOWLOG` reflects command execution time as measured by Redis on the server; it excludes full network RTT, Java decoding, or client pool wait time. Cross-reference application-side latency and response byte sizes as well.
 
-## 14. Thực hành từng bước trên Redis lab
+## 14. Step-by-Step Practice on a Redis Lab
 
-Sử dụng các key `lab:list:03:*` để tránh đụng dữ liệu ứng dụng. Chạy trên instance **thử nghiệm**, không thực hiện `DEL` đối với key production.
+Use `lab:list:03:*` keys to avoid colliding with application data. Run on a **test** instance; do not run `DEL` on production keys.
 
-### Bài A — Tự kiểm chứng chỉ số âm và LRANGE inclusive
+### Exercise A — Verify negative indices and inclusive LRANGE
 
 ```bash
 redis-cli DEL lab:list:03:items
@@ -592,15 +592,15 @@ redis-cli LINDEX lab:list:03:items -5
 redis-cli LINDEX lab:list:03:items -6
 ```
 
-Dự đoán:
+Predictions:
 
 - `0 2` → `A, B, C`.
 - `-3 -1` → `C, D, E`.
 - `2 -2` → `C, D`.
-- `4 3` → mảng rỗng.
+- `4 3` → empty array.
 - `LINDEX -5` → `A`; `LINDEX -6` → Null Reply.
 
-### Bài B — LLEN và LSET không đổi độ dài
+### Exercise B — LLEN and LSET do not change length
 
 ```bash
 redis-cli LLEN lab:list:03:items
@@ -611,9 +611,9 @@ redis-cli LSET lab:list:03:items -1 Z
 redis-cli LRANGE lab:list:03:items 0 -1
 ```
 
-Kết quả sau hai `LSET`: `A, B, X, D, Z`; `LLEN` vẫn bằng **5**.
+Result after two `LSET` commands: `A, B, X, D, Z`; `LLEN` remains **5**.
 
-### Bài C — Thử giới hạn lỗi
+### Exercise C — Testing error boundaries
 
 ```bash
 redis-cli LINDEX lab:list:03:items 200
@@ -624,9 +624,9 @@ redis-cli LRANGE lab:list:03:missing 0 -1
 redis-cli LSET lab:list:03:missing 0 nope
 ```
 
-Hãy phân loại: **Null**, **Error**, **0** hay **Array rỗng**. Đừng coi phản hồi lỗi là chuỗi dữ liệu bình thường trong client.
+Classify each output: **Null**, **Error**, **0**, or **Empty Array**. Do not treat error replies as normal data strings in the client.
 
-### Bài D — Theo dõi TTL sau LSET
+### Exercise D — Observing TTL after LSET
 
 ```bash
 redis-cli EXPIRE lab:list:03:items 90
@@ -635,11 +635,11 @@ redis-cli LSET lab:list:03:items 0 Y
 redis-cli TTL lab:list:03:items
 ```
 
-TTL sau thay đổi vẫn tiếp tục đếm ngược, không biến thành `-1` và cũng không tự gia hạn 90 giây. Kiểm chứng này khác hành vi mặc định của lệnh `SET` trên String.
+After replacement, TTL keeps counting down; it neither turns into `-1` nor resets to 90 seconds. Verify how this differs from the default behavior of String `SET`.
 
-### Bài E — Quan sát phân trang khi List thay đổi
+### Exercise E — Observing pagination while the List changes
 
-Trên một terminal:
+In one terminal:
 
 ```bash
 redis-cli DEL lab:list:03:pages
@@ -647,48 +647,48 @@ redis-cli RPUSH lab:list:03:pages A B C D E
 redis-cli LRANGE lab:list:03:pages 0 2
 ```
 
-Trên một terminal khác thực hiện:
+In another terminal, run:
 
 ```bash
 redis-cli LPUSH lab:list:03:pages X
 ```
 
-Quay về terminal đầu:
+Back in the first terminal:
 
 ```bash
 redis-cli LRANGE lab:list:03:pages 3 5
 ```
 
-Quan sát rằng `C` có thể xuất hiện ở cả hai trang, dù mỗi lệnh `LRANGE` đều hoạt động đúng. Đây là một ví dụ cụ thể về **phân trang không nhất quán khi List biến động**.
+Observe that `C` can appear on both pages, even though each `LRANGE` worked accurately. This is a concrete example of **inconsistent pagination when a List mutates**.
 
-## 15. Lỗi hiểu sai thường gặp
+## 15. Common Misconceptions
 
-| Hiểu lầm | Điều cần nhớ |
+| Misconception | What to remember |
 | --- | --- |
-| “LRANGE 0 2 trả hai phần tử.” | `stop` được bao gồm → trả tối đa ba phần tử |
-| “Chỉ số -1 nghĩa là không hợp lệ.” | `-1` biểu thị phần tử cuối |
-| “LRANGE 0 -1 luôn an toàn.” | Có thể trả toàn bộ List rất lớn và gây phản hồi nặng |
-| “LRANGE ngoài biên báo lỗi.” | Thường trả đoạn được giới hạn hoặc mảng rỗng |
-| “LINDEX ngoài biên là lỗi.” | `LINDEX` trả Null Reply |
-| “LSET ngoài biên sẽ thêm phần tử mới.” | `LSET` trả lỗi; chỉ thay phần tử đang có |
-| “LSET làm LLEN tăng một.” | Thay một phần tử nên không đổi độ dài |
-| “LSET tự xóa TTL.” | Thường giữ TTL của key List đang tồn tại |
-| “LLEN + LSET là một thao tác nguyên tử.” | Hai lệnh riêng có thể bị thay đổi chen giữa |
-| “LRANGE nhiều trang là snapshot.” | Offset có thể dịch chuyển khi có LPUSH/LPOP |
-| “List trên Cluster tự tách phần tử ra nhiều node.” | Một List là một key Redis, được gán vào một hash slot |
-| “Đọc bằng LINDEX sẽ tiêu thụ job.” | Chỉ `LPOP`/`RPOP` hoặc thao tác pop tương đương mới loại bỏ phần tử |
+| "LRANGE 0 2 returns two elements." | `stop` is inclusive → returns up to three elements |
+| "Index -1 means invalid." | `-1` denotes the last element |
+| "LRANGE 0 -1 is always safe." | Can return an entire huge List and cause heavy responses |
+| "Out-of-bounds LRANGE raises an error." | Typically returns a clamped slice or empty array |
+| "Out-of-bounds LINDEX is an error." | `LINDEX` returns a Null Reply |
+| "Out-of-bounds LSET appends a new element." | `LSET` returns an error; only replaces existing elements |
+| "LSET increases LLEN by one." | Replaces one element so length does not change |
+| "LSET clears TTL automatically." | Normally preserves the existing List key's TTL |
+| "LLEN + LSET is an atomic operation." | Two separate commands can have changes interleaved between them |
+| "Multi-page LRANGE is a snapshot." | Offsets can shift when LPUSH/LPOP occur |
+| "A List on Cluster auto-splits elements across nodes." | One List is one Redis key, assigned to one hash slot |
+| "Reading with LINDEX consumes a job." | Only `LPOP`/`RPOP` or equivalent pop operations remove elements |
 
-## 16. Câu hỏi tự kiểm tra và vận dụng
+## 16. Self-Test and Application Questions
 
-1. Một List có `[A, B, C, D, E]`. `LRANGE key 1 3`, `LRANGE key -2 -1` và `LINDEX key -5` trả gì?
-2. Vì sao `LRANGE key 10 19` lấy tối đa 10 phần tử thay vì 9?
-3. Lệnh nào lấy số phần tử mà không phải duyệt toàn bộ List? Độ phức tạp là gì?
-4. `LINDEX key 100` và `LSET key 100 X` khác nhau ra sao khi List chỉ có năm phần tử?
-5. `LSET key -1 X` có làm List dài thêm hoặc xóa TTL đang có không?
-6. Một client đọc `LINDEX key 2`, client khác `LPUSH` vào đầu List, sau đó client đầu `LSET key 2 X`. Rủi ro là gì?
-7. Vì sao phân trang bằng `LRANGE` theo offset có thể lặp hoặc bỏ qua phần tử khi List bị thay đổi?
-8. Muốn cập nhật trạng thái của job theo mã job cố định, vì sao có thể tốt hơn nếu lưu ID trong List và trạng thái ở Redis Hash?
-9. Khi nào bạn nên chuyển từ Redis List sang Streams, Sorted Set hoặc hệ thống queue có ack/retry?
-10. Một ứng dụng Java gọi `range(key, 0, -1)` trên một List tăng mãi. Rủi ro bộ nhớ và độ trễ là gì, và bạn sẽ sửa API thế nào?
+1. A List holds `[A, B, C, D, E]`. What do `LRANGE key 1 3`, `LRANGE key -2 -1`, and `LINDEX key -5` return?
+2. Why does `LRANGE key 10 19` fetch at most 10 elements instead of 9?
+3. Which command gets the element count without scanning the entire List? What is its complexity?
+4. How do `LINDEX key 100` and `LSET key 100 X` differ when the List only has five elements?
+5. Does `LSET key -1 X` lengthen the List or clear an existing TTL?
+6. A client reads `LINDEX key 2`, another client `LPUSH`es at the head of the List, and then the first client runs `LSET key 2 X`. What is the risk?
+7. Why can offset pagination with `LRANGE` duplicate or skip elements when a List is modified?
+8. To update a job's status by fixed job ID, why can it be better to store IDs in a List and status in a Redis Hash?
+9. When should you move from Redis List to Streams, Sorted Set, or a queue system with ack/retry?
+10. A Java application calls `range(key, 0, -1)` on an endlessly growing List. What are the memory and latency risks, and how would you fix the API?
 
-**Ghi nhớ:** `LRANGE` đọc đoạn có **stop bao gồm**, `LINDEX` đọc một phần tử tại chỉ số có thể âm, `LLEN` lấy độ dài với chi phí O(1), còn `LSET` thay phần tử **đã tồn tại** và không thay độ dài List. Với List lớn, hãy tránh tải toàn bộ hoặc truy cập sâu liên tục. Với List thay đổi đồng thời, đừng nhầm tính nguyên tử của từng lệnh với snapshot hoặc transaction nhiều lệnh; hãy chọn cách lưu dữ liệu theo ID, mô hình queue và cơ chế đồng bộ phù hợp với yêu cầu nghiệp vụ.
+**Key takeaway:** `LRANGE` reads a slice with **inclusive stop**, `LINDEX` reads one element at a possibly negative index, `LLEN` retrieves length in O(1), and `LSET` replaces an **existing** element without changing List length. For large Lists, avoid loading everything or repeatedly accessing deep positions. For concurrently modified Lists, do not confuse per-command atomicity with snapshots or multi-command transactions; choose ID-based storage, queue models, and synchronization mechanisms suited to business requirements.

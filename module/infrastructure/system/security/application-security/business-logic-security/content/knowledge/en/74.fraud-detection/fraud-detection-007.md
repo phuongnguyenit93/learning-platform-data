@@ -1,135 +1,135 @@
-# Fraud decision audit: truy nguyên quyết định chống gian lận
+# Fraud decision audit: tracing fraud prevention decisions
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Fraud decision audit là khả năng truy nguyên một quyết định chống gian lận từ dữ liệu đã được biết tại thời điểm đánh giá, qua chính sách hoặc người ra quyết định, đến hành động thực sự được áp dụng và kết quả được quan sát sau đó.
+Fraud decision audit is the ability to trace a fraud prevention decision from the data known at evaluation time, through the policy or human decision-maker, to the action actually applied and the outcome observed afterward.
 
-Bài học thuộc chương **Fraud Detection** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. Phạm vi là bảo vệ quy tắc nghiệp vụ trước hành vi bỏ qua phê duyệt, sửa giá, thao tác sai quyền và gửi yêu cầu trùng. Audit phải liên kết với business invariants, state machine, quyền theo đối tượng, transaction và idempotency.
+This lesson belongs to the **Fraud Detection** chapter of module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. The scope covers protecting business rules against approval bypass, price tampering, unauthorized actions, and duplicate requests. Audits must link with business invariants, state machines, object-level authorization, transactions, and idempotency.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt kết quả đánh giá rủi ro với quyết định có hiệu lực và hiệu ứng nghiệp vụ.
-- Thiết kế bản ghi quyết định đủ để giải thích dữ liệu, phiên bản và lý do.
-- Giữ liên kết giữa quyết định tự động, xem xét thủ công, ghi đè và kết quả điều tra.
-- Xử lý quyết định cũ, gửi lại, lỗi áp dụng và thiếu dữ liệu audit.
-- Tái dựng quyết định trong phạm vi dữ liệu còn giữ mà không phát sinh giao dịch thật.
-- Kiểm thử khả năng che giấu, làm sai lệch hoặc lợi dụng lịch sử quyết định.
+- Distinguish risk evaluation outputs from effective decisions and business side effects.
+- Design decision records sufficient to explain data, versions, and rationale.
+- Maintain links across automated decisions, manual reviews, overrides, and investigation outcomes.
+- Handle stale decisions, resends, enforcement failures, and missing audit data.
+- Reconstruct decisions within retained data limits without triggering real transactions.
+- Test against hiding, tampering with, or abusing decision history.
 
-Các mã định danh, thời hạn, điểm số và cấu trúc dữ liệu trong bài là thiết kế minh họa. Chúng không phải chính sách chống gian lận hay ngưỡng vận hành dùng chung cho mọi hệ thống.
+Identifiers, deadlines, scores, and data structures in this lesson are illustrative designs. They are not universal fraud prevention policies or operational thresholds for all systems.
 
-## 2. Tình huống dẫn nhập: vì sao yêu cầu hoàn bị giữ lại?
+## 2. Introductory scenario: why was the refund request held?
 
-Một khách hàng hỏi vì sao yêu cầu hoàn 700.000 VND chưa được xử lý. Nhân viên hỗ trợ thấy một dòng “risk score = 0,82” và một trạng thái đang chờ. Sau đó, một người xem xét cho phép tiếp tục nhưng giao dịch vẫn chưa được gửi.
+A customer asks why their 700,000 VND refund request has not been processed. A support agent sees a line saying "risk score = 0.82" and a pending status. Later, a reviewer allows proceeding, yet the transaction still has not been sent.
 
-Chỉ hai giá trị điểm số và trạng thái không trả lời được các câu hỏi quan trọng:
+Just two values—a score and a status—cannot answer the critical questions:
 
-- Điểm 0,82 được tính từ những dữ liệu nào và có ý nghĩa gì?
-- Chính sách nào chọn giữ lại, ai triển khai chính sách đó và khi nào?
-- Dữ liệu thanh toán lúc đánh giá có đầy đủ và còn mới không?
-- Quyết định giữ lại đã được áp dụng hay chỉ được đề xuất?
-- Người cho phép tiếp tục có quyền trên đúng tenant, giao dịch và số tiền không?
-- Sau khi qua bước kiểm tra gian lận, yêu cầu có còn thiếu phê duyệt nghiệp vụ khác không?
+- Which data produced the 0.82 score, and what does it mean?
+- Which policy chose to hold it, who deployed that policy, and when?
+- Was payment data at evaluation time complete and fresh?
+- Was the hold decision actually enforced or merely proposed?
+- Did the person allowing it have authorization over the exact tenant, transaction, and amount?
+- After clearing fraud checks, is the request still missing another business approval?
 
-Một audit tốt phải giải thích được chuỗi quyết định mà không suy diễn từ trạng thái hiện tại. Cùng một trạng thái chờ có thể đến từ xem xét gian lận, chờ phê duyệt nghiệp vụ, lỗi hạ tầng hoặc đang đối soát giao dịch bên ngoài.
+A good audit must explain the decision chain without guessing from current state. The same pending status could stem from fraud review, pending business approval, infrastructure errors, or external transaction reconciliation.
 
-Đối tượng cần audit gồm cả quyết định cho phép, yêu cầu xác minh thêm, giữ để xem xét, từ chối và hành vi dự phòng khi bộ đánh giá gặp lỗi. Chỉ lưu quyết định từ chối sẽ bỏ mất các lần hệ thống đã cho qua rồi phát sinh vấn đề.
+Audit scope must cover allow decisions, step-up verification requests, holds for review, denials, and fallback behaviors when the evaluator fails. Logging only denials misses cases the system let through that later caused issues.
 
-## 3. Tách các lớp quyết định và kết quả
+## 3. Separating decision layers and outcomes
 
-### 3.1. Những lớp cần được ghi riêng
+### 3.1. Layers that must be recorded separately
 
-| Lớp | Câu hỏi được trả lời | Ví dụ |
+| Layer | Question answered | Example |
 | --- | --- | --- |
-| Kiểm tra quyền | Actor có được yêu cầu hành động trên đối tượng này không? | Nhân viên có quyền xử lý hồ sơ thuộc tenant A |
-| Kiểm tra bất biến nghiệp vụ | Hành động có hợp lệ với trạng thái, tiền và phê duyệt hiện tại không? | Không hoàn vượt hạn mức; không bỏ bước duyệt |
-| Đánh giá rủi ro | Dữ liệu quan sát cho thấy mức rủi ro nào? | Engine trả chỉ số 0,82, có một feature đã cũ |
-| Quyết định xử lý | Chính sách chọn hành động nào từ kết quả đánh giá? | `HOLD_FOR_REVIEW` |
-| Áp dụng quyết định | Dịch vụ đích đã áp dụng được hành động chưa? | Risk gate chuyển sang `REVIEW_REQUIRED` |
-| Hiệu ứng nghiệp vụ | Tiền hoặc trạng thái nghiệp vụ thực tế thay đổi ra sao? | Chưa có execution gửi đến nhà cung cấp |
-| Kết quả điều tra | Điều gì được biết sau khi xem xét thêm? | Chưa đủ bằng chứng gian lận; phát hiện dữ liệu chậm cập nhật |
+| Authorization check | Is the actor permitted to request this action on this object? | Staff is authorized to handle cases in tenant A |
+| Business invariant check | Is the action valid given current state, money, and approvals? | Never refund over limit; never skip approval steps |
+| Risk evaluation | What risk level do observed data show? | Engine returns 0.82 with one stale feature |
+| Handling decision | Which action does policy select from evaluation results? | `HOLD_FOR_REVIEW` |
+| Decision enforcement | Did the target service apply the action yet? | Risk gate transitions to `REVIEW_REQUIRED` |
+| Business effect | How did money or actual business state change? | No execution sent to the provider yet |
+| Investigation outcome | What was learned after further review? | Insufficient fraud proof; discovered delayed data updates |
 
-Quyết định rủi ro thấp không tự cấp quyền truy cập hoặc bỏ phê duyệt nghiệp vụ. Tương tự, người xem xét có thể gỡ một chặn về rủi ro nhưng vẫn không có quyền sửa giá hoặc tạo khoản hoàn vượt số tiền cho phép.
+A low-risk decision does not automatically grant access or waive business approvals. Similarly, a reviewer may lift a risk hold yet still lack permission to alter prices or issue refunds beyond the permitted amount.
 
-### 3.2. Hành động phải có ngữ nghĩa rõ
+### 3.2. Actions must have clear semantics
 
-Một hợp đồng quyết định minh họa có thể dùng:
+An illustrative decision contract may use:
 
-| Hành động | Ý nghĩa |
+| Action | Meaning |
 | --- | --- |
-| `CLEAR_RISK_GATE` | Qua bước kiểm tra rủi ro trong phạm vi và thời hạn đã xác định |
-| `HOLD_FOR_REVIEW` | Giữ thao tác nhạy cảm để người có trách nhiệm xem xét |
-| `REQUIRE_STEP_UP` | Cần hoàn thành một bước xác minh cụ thể trước khi đánh giá tiếp |
-| `DECLINE_OPERATION` | Từ chối thao tác theo chính sách được ghi nhận |
-| `DEFER` | Chưa thể kết luận, chẳng hạn vì dữ liệu hoặc dịch vụ chưa sẵn sàng |
+| `CLEAR_RISK_GATE` | Pass the risk check within the defined scope and timeframe |
+| `HOLD_FOR_REVIEW` | Hold sensitive operation for an authorized human to review |
+| `REQUIRE_STEP_UP` | Require completing a specific verification step before further evaluation |
+| `DECLINE_OPERATION` | Decline operation per recorded policy |
+| `DEFER` | Cannot conclude yet, e.g., because data or services are unavailable |
 
-Không dùng từ `ALLOW` chung chung nếu mỗi dịch vụ hiểu nó theo một cách. Nếu sử dụng tên đó, phải định nghĩa rõ nó cho qua lớp nào và các điều kiện còn phải kiểm tra.
+Avoid generic `ALLOW` if every service interprets it differently. If used, define clearly which layer it clears and which remaining conditions must still be checked.
 
-Trong ví dụ hoàn tiền, `workflowState` và `riskDisposition` là hai chiều riêng. Yêu cầu có thể ở trạng thái `PENDING_APPROVAL` và có risk disposition `CLEARED`. Trạng thái này vẫn chưa cho phép chuyển tiền vì phê duyệt nghiệp vụ chưa hoàn tất.
+In the refund example, `workflowState` and `riskDisposition` are two separate dimensions. A request may be in `PENDING_APPROVAL` while carrying risk disposition `CLEARED`. That state still does not allow transferring funds because business approval is incomplete.
 
-## 4. Những câu hỏi một hồ sơ audit cần trả lời
+## 4. Questions an audit record must answer
 
-Một hồ sơ quyết định nên trả lời được tám nhóm câu hỏi:
+A decision record should answer eight groups of questions:
 
-1. **Ai và cái gì:** người yêu cầu, chủ thể bị đánh giá, dịch vụ thực thi, tenant, command và đối tượng nghiệp vụ.
-2. **Khi nào:** dữ liệu phát sinh khi nào, sẵn sàng khi nào, được đánh giá khi nào và có hiệu lực khi nào.
-3. **Đã biết gì:** feature, nguồn, độ mới, mức đầy đủ và các bằng chứng được dùng tại thời điểm đó.
-4. **Dùng chính sách nào:** rule set, model nếu có, ngưỡng, thứ tự ưu tiên, cấu hình và phiên bản triển khai.
-5. **Vì sao chọn hành động:** rule nào có hiệu lực, lý do có cấu trúc, nhánh dự phòng hoặc ngoại lệ nào được dùng.
-6. **Đã áp dụng gì:** quyết định có được dịch vụ đích chấp nhận, có bị lỗi, hết hạn hoặc từ chối vì ngữ cảnh thay đổi không.
-7. **Ai thay đổi quyết định:** người xem xét, thẩm quyền, bằng chứng, phê duyệt và liên kết với quyết định trước.
-8. **Biết thêm gì về sau:** kết quả giao dịch, điều tra, khiếu nại hoặc sửa kết luận, cùng nguồn và thời điểm.
+1. **Who and what:** requester, evaluated subject, executing service, tenant, command, and business object.
+2. **When:** when data originated, became available, was evaluated, and took effect or expired.
+3. **What was known:** features, sources, freshness, completeness, and evidence used at that moment.
+4. **Which policy applied:** rule set, model if any, thresholds, precedence order, config, and deployment version.
+5. **Why this action was chosen:** which rules took effect, structured reason codes, fallbacks, or exceptions used.
+6. **What was enforced:** whether the target service accepted the decision, errored, expired, or rejected due to changed context.
+7. **Who changed the decision:** reviewer, authority, evidence, approvals, and links to prior decisions.
+8. **What was learned later:** transaction outcomes, investigations, appeals, or label revisions, with source and timestamp.
 
-Kiểm soát AU-3 trong [NIST SP 800-53 Revision 5](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r5.pdf) đề cập nội dung bản ghi audit như loại sự kiện, thời điểm, nơi phát sinh, nguồn, kết quả và các chủ thể liên quan. Bài này mở rộng các trường đó thành hợp đồng riêng cho quyết định chống gian lận.
+Control AU-3 in [NIST SP 800-53 Revision 5](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r5.pdf) covers audit record content such as event type, timestamp, origin, source, outcome, and involved subjects. This lesson extends those fields into a dedicated contract for fraud prevention decisions.
 
-Một mã `decisionId` giúp liên kết nhưng không thay thế nội dung. Nếu hồ sơ chỉ trỏ đến các bảng có thể bị ghi đè, người điều tra vẫn có thể mất dữ liệu lịch sử cần thiết.
+A `decisionId` helps correlate records but does not replace content. If a record only points to mutable tables that can be overwritten, investigators can still lose essential historical data.
 
-## 5. Thiết kế dữ liệu cho một quyết định có thể giải thích
+## 5. Designing data for an explainable decision
 
-### 5.1. Các nhóm thông tin chính
+### 5.1. Key information groups
 
-| Nhóm | Trường hoặc tham chiếu minh họa | Yêu cầu |
+| Group | Illustrative fields or references | Requirement |
 | --- | --- | --- |
-| Định danh | `decisionId`, `evaluationId`, `commandId`, `attemptId` | Phân biệt đánh giá, quyết định, lượt gọi và lệnh nghiệp vụ |
-| Phạm vi | Tenant, accountRef, paymentRef, số tiền, tiền tệ | Có nguồn và quan hệ được backend xác thực |
-| Ngữ cảnh | Phiên bản command, trạng thái, digest nội dung quan trọng | Phát hiện quyết định đã cũ hoặc áp dụng sai đối tượng |
-| Dữ liệu đầu vào | Feature snapshot, giá trị, nguồn, chất lượng, thời điểm sẵn sàng | Phản ánh điều đã biết lúc ra quyết định |
-| Chính sách | Rule set, artifact digest, ngưỡng, cấu hình, chiến lược ưu tiên | Giữ phiên bản thực sự đã chạy |
-| Engine | Kiểu đánh giá, bản build, model artifact nếu có | Không bắt buộc có model khi hệ thống chỉ dùng rule |
-| Lý do | Rule có hiệu lực, reason code, nhánh dự phòng | Phân biệt điều kiện khớp với lý do thực sự quyết định hành động |
-| Kết quả | Hành động, phạm vi, thời hạn, điều kiện cần hoàn thành | Không trộn với hiệu ứng giao dịch |
-| Áp dụng | Enforcement ID, trạng thái trước/sau, lỗi và thời điểm | Cho biết quyết định có hiệu lực thực tế hay chưa |
-| Xem xét | Nhân viên, grant, bằng chứng, quyết định liên quan | Truy nguyên trách nhiệm và quyền theo đối tượng |
+| Identifiers | `decisionId`, `evaluationId`, `commandId`, `attemptId` | Distinguish evaluation, decision, invocation, and business command |
+| Scope | Tenant, accountRef, paymentRef, amount, currency | Provenance and relationships verified by backend |
+| Context | Command version, state, critical content digest | Detect stale decisions or misapplied targets |
+| Input data | Feature snapshot, values, provenance, quality, availability time | Reflect what was known at decision time |
+| Policy | Rule set, artifact digest, thresholds, config, precedence strategy | Preserve exact version executed |
+| Engine | Evaluation type, build version, model artifact if any | Models are not required when rule-only |
+| Rationale | Effective rules, reason codes, fallback paths | Separate matching conditions from the deciding rule |
+| Outcome | Action, scope, expiration, obligations to fulfill | Never mix with transaction effects |
+| Enforcement | Enforcement ID, before/after state, errors, and timestamp | Show whether the decision actually took effect |
+| Review | Staff, grant, evidence, linked decisions | Trace accountability and object-level authority |
 
-### 5.2. Feature snapshot phải có thời điểm và chất lượng
+### 5.2. Feature snapshots must include timing and quality
 
-Một giá trị như `refund_attempts_15m = 8` chưa đủ. Cần biết nó đếm attempt hay command, trong cửa sổ nào, đã chống giao lại chưa và có đủ dữ liệu không.
+A value like `refund_attempts_15m = 8` is not enough. One must know whether it counts attempts or commands, in which window, whether redeliveries were deduplicated, and whether data was complete.
 
-Snapshot có thể giữ các giá trị cần thiết trực tiếp hoặc trỏ đến một đối tượng bất biến có phiên bản, phân quyền và thời hạn giữ phù hợp. Nếu chỉ giữ tham chiếu đến một feature store luôn cập nhật, giá trị ngày mai có thể khác dữ liệu từng được dùng hôm nay.
+Snapshots can embed required values directly or point to an immutable, versioned, access-controlled object with matching retention. Pointing only to a continuously updated feature store means tomorrow's read may differ from what was used today.
 
-Các trường thời gian hữu ích gồm:
+Useful timestamp fields include:
 
-- `eventTime`: thời điểm sự kiện gốc được ghi nhận theo nguồn.
-- `availableAt`: thời điểm dữ liệu thực sự sẵn sàng cho việc ra quyết định.
-- `evaluatedAt`: thời điểm engine đánh giá.
-- `recordedAt`: thời điểm quyết định được lưu bền vững.
-- `effectiveAt`: thời điểm dịch vụ đích áp dụng thành công.
-- `validUntil`: giới hạn hiệu lực nếu loại quyết định có thời hạn.
+- `eventTime`: when the original event was recorded per source.
+- `availableAt`: when the data actually became available for decision-making.
+- `evaluatedAt`: when the engine evaluated.
+- `recordedAt`: when the decision was durably persisted.
+- `effectiveAt`: when the target service successfully enforced it.
+- `validUntil`: validity limit if the decision type expires.
 
-Một feature có thể tồn tại trong lịch sử nhưng chưa đến hệ thống lúc quyết định được đưa ra. Không đưa dữ liệu đến muộn vào snapshot cũ rồi trình bày như hệ thống đã biết nó từ trước.
+A feature may exist in historical reality yet not have reached the system at decision time. Never insert late-arriving data into an old snapshot and present it as if the system knew it beforehand.
 
-### 5.3. Lý do phải phản ánh nhánh thực sự được dùng
+### 5.3. Reasons must reflect the branch actually taken
 
-Nếu rule A có điểm ưu tiên cao hơn rule B, audit cần chỉ ra rule nào quyết định hành động cuối cùng. Danh sách mọi rule khớp chưa chứng minh tại sao hệ thống chọn giữ lại thay vì yêu cầu xác minh.
+If rule A outranks rule B, the audit must indicate which rule decided the final action. Listing every matching rule does not prove why the system chose to hold rather than challenge.
 
-Mã lý do nên có từ vựng được quản lý, chẳng hạn `REFUND_VELOCITY_REVIEW`, `FEATURE_STALE`, `MANUAL_REVIEW_REQUIRED` hoặc `ENGINE_TIMEOUT_FALLBACK`. Mô tả tự do có thể bổ sung ngữ cảnh, nhưng không thay thế reason code ổn định.
+Reason codes should use a managed vocabulary, such as `REFUND_VELOCITY_REVIEW`, `FEATURE_STALE`, `MANUAL_REVIEW_REQUIRED`, or `ENGINE_TIMEOUT_FALLBACK`. Free-text descriptions can add context, but do not replace stable reason codes.
 
-Nếu có model, điểm 0,82 phải đi cùng định nghĩa thang đo. Chỉ số rủi ro trong khoảng 0–1 không tự đồng nghĩa xác suất gian lận 82%. Feature attribution hoặc một câu giải thích được tạo sau đó cũng không tự chứng minh nguyên nhân thực tế của hành vi.
+If a model is used, a score of 0.82 must accompany its scale definition. A 0–1 risk index does not mean 82% fraud probability. Post-hoc feature attributions or generated explanations do not prove actual causality either.
 
-Nếu một công cụ sinh văn bản được dùng để tóm tắt hồ sơ, bản tóm tắt cần dẫn đến bằng chứng đã lưu. Không dùng nội dung được tạo sau làm nguồn gốc giả cho một lý do mà engine chưa từng sử dụng.
+If a text-generation tool summarizes a case, the summary must cite persisted evidence. Never use post-hoc generated text as fake provenance for a reason the engine never used.
 
-## 6. Ví dụ bản ghi quyết định và bản ghi áp dụng
+## 6. Example decision record and enforcement record
 
-Ví dụ dưới đây mô tả một engine chỉ dùng rule. Rule cho trường hợp dữ liệu thanh toán cũ có ưu tiên cao hơn rule về tốc độ gửi đề nghị. Không có model hoặc xác suất được suy diễn thêm.
+The example below illustrates a rule-only engine. The rule for stale payment data outranks the rule for submission velocity. No model or probability is inferred.
 
 ```json
 {
@@ -182,11 +182,11 @@ Ví dụ dưới đây mô tả một engine chỉ dùng rule. Rule cho trườn
 }
 ```
 
-`refundCommandCount15m` đếm command khác nhau theo định nghĩa feature, không phải số message broker nhận được. Giá trị stale của trạng thái thanh toán được thể hiện rõ; hệ thống đang giữ lại theo chính sách chất lượng dữ liệu, chưa kết luận gian lận.
+`refundCommandCount15m` counts distinct commands per feature definition, not broker messages received. The stale payment status is explicitly flagged; the system holds per data-quality policy without concluding fraud.
 
-Trong thiết kế này, `validUntil` giới hạn thời điểm có thể bắt đầu áp dụng quyết định. Nếu hành động giữ lại đã được áp dụng, việc đến thời hạn không tự gỡ chặn; việc tiếp tục cần quyết định mới theo chính sách. Các loại quyết định khác phải định nghĩa riêng thời hạn của hành động được cho phép.
+In this design, `validUntil` bounds when enforcement of the decision may begin. Once a hold action has been enforced, reaching expiration does not automatically lift the block; proceeding requires a new decision per policy. Other decision types must separately define the validity duration of permitted actions.
 
-Bản ghi áp dụng là một đối tượng khác:
+The enforcement record is a separate object:
 
 ```json
 {
@@ -204,15 +204,15 @@ Bản ghi áp dụng là một đối tượng khác:
 }
 ```
 
-Bản ghi này chứng minh bước giữ để xem xét đã được áp dụng. Nó đồng thời cho thấy chưa có execution tài chính. Nếu thao tác áp dụng thất bại, cần một sự kiện lỗi tương ứng; không sửa `APPLIED` thành thất bại sau đó mà làm mất lịch sử.
+This record proves the hold-for-review step was applied. It simultaneously shows no financial execution exists. If enforcement fails, emit a corresponding failure event; never mutate `APPLIED` to failed later and erase history.
 
-Tài liệu [OPA Decision Logs](https://www.openpolicyagent.org/docs/management-decision-logs) là một ví dụ triển khai thực tế về định danh quyết định, metadata phiên bản chính sách và che dữ liệu nhạy cảm trước khi xuất log. Schema trên độc lập với OPA và được thiết kế cho ngữ cảnh nghiệp vụ của bài.
+[OPA Decision Logs](https://www.openpolicyagent.org/docs/management-decision-logs) provides a practical implementation example for decision IDs, policy version metadata, and redacting sensitive data before log export. The schema above is OPA-independent and designed for this lesson's business context.
 
-## 7. Chuỗi sự kiện và vòng đời quyết định
+## 7. Event chain and decision lifecycle
 
-### 7.1. Lưu lịch sử theo sự kiện bổ sung
+### 7.1. Recording history via append-only events
 
-Một chuỗi điển hình có thể gồm:
+A typical chain might look like:
 
 ```text
 fraud.evaluation.completed
@@ -220,57 +220,57 @@ fraud.evaluation.completed
     -> fraud.enforcement.applied
     -> fraud.review.recorded
     -> fraud.override.authorized
-    -> fraud.decision.recorded (quyết định mới)
+    -> fraud.decision.recorded (new decision)
     -> fraud.enforcement.applied
     -> fraud.outcome.observed
 ```
 
-Các sự kiện không nhất thiết nằm trong cùng dịch vụ hoặc cùng transaction. Audit phải lưu liên kết, nguồn và trạng thái; không hứa tính nguyên tử xuyên toàn bộ chuỗi chỉ vì có cùng correlation ID.
+Events need not occur in the same service or transaction. Audits must store links, provenance, and status; never promise cross-chain atomicity merely because events share a correlation ID.
 
-Quyết định mới tham chiếu quyết định trước, cùng lý do thay thế hoặc thay đổi phạm vi. Một sự kiện bổ sung xác nhận việc thay thế có thể dùng để dựng trạng thái hiện tại. Bản ghi lịch sử ban đầu vẫn phản ánh điều hệ thống từng quyết định.
+A new decision references the prior decision along with replacement rationale or scope changes. An append-only event confirming supersession can construct the current view while original historical records continue reflecting what the system decided at the time.
 
-### 7.2. State machine cho việc áp dụng
+### 7.2. Enforcement state machine
 
 ```mermaid
 stateDiagram-v2
     [*] --> RECORDED
-    RECORDED --> APPLIED: Đúng phạm vi và tiền điều kiện
-    RECORDED --> REJECTED_STALE_CONTEXT: Ngữ cảnh quan trọng đã đổi
-    RECORDED --> EXPIRED_UNUSED: Quá hạn trước áp dụng
-    RECORDED --> APPLY_FAILED: Lỗi áp dụng
-    APPLY_FAILED --> APPLIED: Retry an toàn với điều kiện còn đúng
-    APPLY_FAILED --> REJECTED_STALE_CONTEXT: Điều kiện đã thay đổi
-    APPLY_FAILED --> EXPIRED_UNUSED: Hết thời hạn
-    APPLIED --> SUPERSEDED: Quyết định thay thế được áp dụng
+    RECORDED --> APPLIED: Valid scope and preconditions
+    RECORDED --> REJECTED_STALE_CONTEXT: Critical context changed
+    RECORDED --> EXPIRED_UNUSED: Expired before enforcement
+    RECORDED --> APPLY_FAILED: Enforcement error
+    APPLY_FAILED --> APPLIED: Safe retry with valid conditions
+    APPLY_FAILED --> REJECTED_STALE_CONTEXT: Conditions changed
+    APPLY_FAILED --> EXPIRED_UNUSED: Expired
+    APPLIED --> SUPERSEDED: Replacement decision applied
     APPLIED --> [*]
     SUPERSEDED --> [*]
     REJECTED_STALE_CONTEXT --> [*]
     EXPIRED_UNUSED --> [*]
 ```
 
-Đây là trạng thái dựng từ các sự kiện áp dụng, không yêu cầu ghi đè bản ghi quyết định bất biến. Nếu backend chỉ lưu một cột “quyết định hiện tại”, người điều tra sẽ khó biết lần áp dụng nào bị lỗi hoặc quyết định nào từng có hiệu lực.
+This state is derived from enforcement events without overwriting immutable decision records. If the backend stores only a single "current decision" column, investigators struggle to see which enforcement failed or which decisions ever took effect.
 
-Hết hạn trước áp dụng phải khác việc một quyết định đã có hiệu lực rồi được thay thế. Hành vi với một chặn đang tồn tại phải được chính sách định nghĩa; không tự cho phép hành động tiền chỉ vì bản ghi đánh giá cũ đã quá hạn.
+Expiring unused must remain distinct from an effective decision being superseded. Behavior toward an existing block must be policy-defined; never auto-allow monetary actions simply because an old evaluation record expired.
 
-## 8. Transaction, ngữ cảnh cũ và điểm áp dụng
+## 8. Transactions, stale context, and enforcement points
 
-### 8.1. Tách đánh giá từ xa khỏi transaction ngắn
+### 8.1. Separating remote evaluation from short transactions
 
-Quy trình minh họa có ba giai đoạn:
+An illustrative three-phase workflow:
 
-1. Tạo snapshot ngữ cảnh từ dữ liệu được phép và ghi phiên bản liên quan.
-2. Gọi engine, nhận kết quả đã xác thực và lưu bằng chứng đánh giá ở nguồn tương ứng.
-3. Mở transaction ngắn để kiểm tra lại ngữ cảnh, lưu quyết định, áp dụng risk gate, ghi audit và outbox.
+1. Build a context snapshot from authorized data and record relevant versions.
+2. Call the engine, receive authenticated results, and store evaluation evidence at its source.
+3. Open a short transaction to re-check context, persist the decision, enforce the risk gate, and write audit and outbox.
 
-Không giữ khóa database trong suốt thời gian chờ engine từ xa. Khi quay lại, phải kiểm tra các thuộc tính quan trọng có thể đổi, như số tiền, tiền tệ, người nhận, tenant, phiên bản command hoặc tình trạng phê duyệt.
+Never hold database locks while waiting on a remote engine. Upon return, verify critical mutable attributes such as amount, currency, recipient, tenant, command version, or approval status.
 
-Nếu snapshot không còn khớp, lưu kết quả “đã cũ, chưa áp dụng” và đánh giá lại theo chính sách. Không lấy một quyết định cho 700.000 VND để áp dụng sau khi command đã đổi thành 900.000 VND.
+If the snapshot no longer matches, persist a "stale context, not enforced" outcome and re-evaluate per policy. Never apply a decision for 700,000 VND after the command changed to 900,000 VND.
 
-Digest giúp so sánh nội dung nhưng phải được tạo từ biểu diễn chuẩn hóa phía server và bao phủ các trường quan trọng. Digest do client tự gửi không thay thế được dữ liệu có thẩm quyền hoặc kiểm tra quan hệ đối tượng.
+Digests help compare content, but must be computed from a server-side canonical representation covering critical fields. Client-submitted digests do not replace authoritative data or object-relationship checks.
 
-### 8.2. Mã giả Java cho điểm áp dụng
+### 8.2. Java pseudocode for the enforcement point
 
-Đoạn sau minh họa áp dụng **risk disposition**, chưa tạo giao dịch hoàn tiền. Các kiểu và repository là mã giả; việc khóa, uniqueness và ghi outbox cần triển khai thật.
+The snippet below illustrates enforcing **risk disposition**, not creating a refund transaction. Types and repositories are pseudocode; locking, uniqueness, and outbox persistence require real implementations.
 
 ```java
 ApplyReceipt applyDecision(
@@ -300,7 +300,7 @@ ApplyReceipt applyDecision(
             return rejected;
         }
 
-        // Chỉ thay risk disposition; không bỏ phê duyệt nghiệp vụ.
+        // Only changes risk disposition; does not skip business approvals.
         command.applyRiskDisposition(plan.disposition());
         ApplyReceipt applied = enforcement.appendApplied(
                 evaluation, command, now);
@@ -310,234 +310,234 @@ ApplyReceipt applyDecision(
 }
 ```
 
-`decisionGate.plan` phải kiểm tra thời hạn, phiên bản và digest ngữ cảnh, hành động được phép, ràng buộc thay thế và các điều kiện liên quan. `RecordedEvaluation` đến từ kênh được xác thực; nó không được tạo bằng cách tin mọi trường trong request bên ngoài.
+`decisionGate.plan` must verify expiration, context version and digest, permitted actions, replacement constraints, and related conditions. `RecordedEvaluation` arrives over an authenticated channel; never construct it by trusting arbitrary fields in external requests.
 
-Kiểm tra idempotency xảy ra trước việc so sánh phiên bản sau áp dụng, vì lần áp dụng đầu có thể đã tăng phiên bản command. Gửi lại cùng quyết định cần trả kết quả cũ, trong khi cùng `decisionId` nhưng khác nội dung phải bị từ chối.
+Idempotency checks occur before post-apply version comparisons, because the first application may have incremented the command version. Resending the same decision returns the old receipt, whereas the same `decisionId` with different contents must be rejected.
 
-Nếu transaction thất bại, bản ghi áp dụng và thay đổi risk disposition cùng rollback. Kết quả đánh giá đã xảy ra ở engine vẫn cần có nguồn audit riêng để không bị mất dấu. Những lỗi không thể commit vào transaction đó phải được ghi qua kênh lỗi hoặc journal riêng theo chính sách.
+If the transaction fails, the enforcement record and risk disposition change roll back together. The evaluation that already ran in the engine still needs its own audit source so it is not lost. Failures that cannot commit in that transaction must be logged via a separate error channel or journal per policy.
 
-### 8.3. Hạn chế bảo đảm xuyên dịch vụ
+### 8.3. Cross-service guarantee limitations
 
-Việc engine đã ghi `evaluation.completed` không chứng minh dịch vụ nghiệp vụ đã áp dụng. Ngược lại, dịch vụ nghiệp vụ có thể đã commit nhưng phản hồi cho caller bị mất.
+Seeing `evaluation.completed` in the engine does not prove the business service enforced it. Conversely, the business service may have committed while the response to the caller was lost.
 
-Cần đối chiếu theo `evaluationId`, `decisionId` và enforcement ID để tìm các trường hợp đánh giá chưa nhận được quyết định, quyết định chưa có kết quả áp dụng hoặc áp dụng thành công nhưng mất phản hồi. Retry và đối soát phải dùng các định danh ổn định.
+Reconcile using `evaluationId`, `decisionId`, and enforcement IDs to locate evaluations missing decisions, decisions missing enforcement outcomes, or successful enforcements with lost responses. Retries and reconciliation must rely on stable identifiers.
 
-Ngay trước một hành động tiền, backend vẫn kiểm tra quyền, hạn mức, phê duyệt và trạng thái hiện tại. Risk gate đã qua không phải giấy phép vô thời hạn cho mọi phiên bản command sau đó.
+Immediately before any monetary action, the backend still verifies authorization, limits, approvals, and current state. Clearing the risk gate is not an indefinite license for every subsequent command version.
 
-## 9. Idempotency và các quyết định cạnh tranh
+## 9. Idempotency and competing decisions
 
-### 9.1. Đơn vị chống trùng
+### 9.1. Deduplication units
 
-| Tình huống | Đơn vị cần giữ ổn định | Hành vi audit |
+| Scenario | Unit to keep stable | Audit behavior |
 | --- | --- | --- |
-| Broker giao lại cùng sự kiện | Producer và event ID | Không tạo thêm sự kiện logic hoặc tăng bộ đếm quyết định |
-| Caller gửi lại cùng quyết định | Decision ID và digest nội dung | Trả kết quả áp dụng đã có |
-| Đánh giá lại bằng dữ liệu mới | Evaluation ID và decision ID mới | Tham chiếu quyết định hoặc ngữ cảnh trước |
-| Người xem xét sửa kết luận | Review ID và quyết định mới | Bổ sung lịch sử, giữ kết luận cũ |
-| Giao dịch tài chính retry | Command, nghĩa vụ và execution | Không coi retry là quyết định hoàn tiền mới |
+| Broker redelivers same event | Producer and event ID | Create no extra logical event or inflate decision counters |
+| Caller resends same decision | Decision ID and content digest | Return existing enforcement receipt |
+| Re-evaluation with new data | New evaluation ID and decision ID | Reference prior decision or context |
+| Reviewer revises conclusion | Review ID and new decision | Append history, retain old conclusion |
+| Financial transaction retry | Command, obligation, and execution | Never treat retries as new refund decisions |
 
-Một lần gửi lại không nên bị đếm như một lần engine mới đánh giá. Một lần đánh giá lại hợp lệ cũng không được bị mất vì chỉ chống trùng theo account hoặc payment.
+A resend must not count as a fresh engine evaluation. A valid re-evaluation must not be dropped because deduplication was scoped too broadly to account or payment.
 
-Nếu consumer đánh dấu đã xử lý sự kiện tách rời việc cập nhật trạng thái dựng lại, crash có thể gây thiếu hoặc đếm trùng. Thiết kế consumer phải có cơ chế nhất quán giữa dấu xử lý và thay đổi tương ứng.
+If a consumer tracks processed events separately from updating derived state, crashes can drop or double-count records. Consumer design must keep processing markers and corresponding state updates consistent.
 
-### 9.2. Hai quyết định cho cùng một phiên bản
+### 9.2. Two decisions for the same version
 
-Giả sử hai engine cùng đánh giá command phiên bản 5. Một bên chọn giữ lại, bên kia cho qua risk gate. Không nên để thứ tự message đến tình cờ quyết định kết quả.
+Suppose two engines simultaneously evaluate command version 5. One holds it; the other clears the risk gate. Never let accidental message arrival order decide the outcome.
 
-Cần quy tắc có thẩm quyền rõ ràng, ví dụ chỉ chấp nhận đánh giá từ orchestration hiện tại, kiểm tra evaluation generation và cập nhật có điều kiện theo phiên bản. Quyết định đến sau có thể bị từ chối vì ngữ cảnh đã đổi hoặc đi qua luồng thay thế được phép.
+Establish clear authority rules—for example, accepting evaluations only from the active orchestration, checking evaluation generation, and conditional versioned updates. Later-arriving decisions may be rejected for stale context or routed through an authorized replacement flow.
 
-Dùng timestamp lớn nhất làm quy tắc duy nhất là chưa đủ khi đồng hồ lệch hoặc dữ liệu đầu vào khác nhau. Audit phải ghi vì sao một quyết định được chọn và quyết định cạnh tranh bị loại theo cơ chế nào.
+Relying solely on maximum timestamp is insufficient when clocks skew or inputs differ. Audits must record why one decision won and how the competing decision was discarded.
 
-## 10. Xem xét thủ công, ghi đè và khiếu nại
+## 10. Manual review, overrides, and appeals
 
-### 10.1. Một lần ghi đè là một quyết định có trách nhiệm
+### 10.1. An override is an accountable decision
 
-Người xem xét cần quyền theo tenant, hồ sơ, hành động và hạn mức. Danh tính nhân viên lấy từ ngữ cảnh xác thực, không lấy từ trường `reviewerId` do client tự khai.
+Reviewers need authorization scoped by tenant, case, action, and limits. Staff identity comes from the authenticated context, never from a self-declared `reviewerId` field.
 
-Một hồ sơ ghi đè nên chứa:
+An override record should contain:
 
-- Quyết định bị tác động, command và phiên bản được xem xét.
-- Người đề nghị, người xem xét và người duyệt nếu chính sách yêu cầu độc lập.
-- Mã lý do, bằng chứng đã xem và thời điểm dữ liệu được biết.
-- Hành động mới, phạm vi, thời hạn và các điều kiện còn phải hoàn thành.
-- Grant hoặc chính sách tạo thẩm quyền, cùng kết quả áp dụng thực tế.
+- Affected decision, command, and reviewed version.
+- Proposer, reviewer, and approver if policy requires independence.
+- Reason code, inspected evidence, and when data became known.
+- New action, scope, expiration, and remaining obligations.
+- Grant or policy authorizing the privilege, plus actual enforcement result.
 
-Một ghi chú “khách VIP, cho qua” không đủ để chứng minh quyền hoặc bằng chứng. Những trường hợp ngoại lệ cần lý do có cấu trúc và quy trình thích hợp cho sản phẩm.
+A note reading "VIP customer, let through" is not sufficient authorization or evidence. Exceptions require structured reasons and product-appropriate workflows.
 
-### 10.2. Không xóa lịch sử để biểu diễn sửa kết luận
+### 10.2. Never erase history to represent revised conclusions
 
-Khi người xem xét xác nhận dữ liệu cũ gây giữ nhầm, tạo quyết định mới liên kết với quyết định cũ. Không sửa snapshot cũ thành dữ liệu mới rồi làm như hệ thống đã có kết luận đúng ngay từ đầu.
+When reviewers confirm stale data caused a mistaken hold, create a new decision linked to the old one. Never edit the old snapshot to hold new data and pretend the system had the right conclusion all along.
 
-Nếu phát hiện lỗi dữ liệu trong bản ghi, có thể bổ sung sự kiện hiệu chỉnh, trường bị ảnh hưởng, nguồn xác nhận và người thực hiện. View hiện tại có thể hiển thị kết luận đã sửa, đồng thời cho phép người có quyền xem lịch sử.
+If a data error is discovered in a record, append a correction event listing affected fields, verification source, and actor. Current views can display the revised conclusion while allowing authorized users to inspect history.
 
-### 10.3. Khiếu nại và phân biệt nội dung công khai
+### 10.3. Appeals and separating public messaging
 
-Hồ sơ khiếu nại cần liên kết đến quyết định liên quan, bằng chứng bổ sung, người xử lý và kết quả. Kết luận mới không tự động khẳng định mọi quyết định trước đó đều thiếu căn cứ; phải xem dữ liệu nào đã có tại từng thời điểm.
+Appeal records must link to relevant decisions, supplemental evidence, handlers, and outcomes. A new conclusion does not automatically imply prior decisions lacked basis; inspect what data was available at each point in time.
 
-Thông báo cho khách hàng nên được dựng từ một lớp thông tin được phép công bố, có phiên bản mẫu hoặc tham chiếu thông báo. Không gửi nguyên rule, ngưỡng, dữ liệu của tài khoản liên quan hoặc ghi chú điều tra nội bộ.
+Customer notifications should be rendered from an authorized public information layer using template versions or message references. Never send raw rules, thresholds, linked account details, or internal investigation notes.
 
-Nếu thông báo bên ngoài và quyết định nội bộ khác nhau về mức chi tiết, audit cần giải thích quan hệ đó. Không tạo thông báo khẳng định gian lận đã được xác nhận khi hồ sơ chỉ đang ở trạng thái cần xem xét.
+If external messaging and internal decisions differ in granularity, audits should explain the mapping. Never send a notice claiming confirmed fraud when the case is merely pending review.
 
-## 11. Tái dựng, replay và đánh giá lại
+## 11. Reconstruction, replay, and re-evaluation
 
-### 11.1. Ba hoạt động khác nhau
+### 11.1. Three distinct activities
 
-| Hoạt động | Câu hỏi | Dữ liệu sử dụng |
+| Activity | Question | Data used |
 | --- | --- | --- |
-| Tái dựng lịch sử | Hệ thống đã biết và làm gì? | Bản ghi và snapshot thực tế đã lưu |
-| Tính lại lịch sử | Cùng phiên bản và đầu vào cũ có tái tạo kết quả được không? | Artifact, cấu hình, dữ liệu và runtime phù hợp |
-| Đánh giá giả định | Chính sách mới sẽ quyết định thế nào trên dữ liệu cũ? | Snapshot cũ cùng phiên bản đánh giá thử mới |
+| Historical reconstruction | What did the system know and do? | Actual persisted records and snapshots |
+| Historical recomputation | Do the old version and inputs reproduce the result? | Matching artifact, config, data, and runtime |
+| What-if evaluation | How would a new policy decide on old data? | Old snapshots with new candidate evaluator version |
 
-Kết quả giả định phải có namespace hoặc loại bản ghi riêng và tham chiếu quyết định gốc. Nó không thay thế sự thật lịch sử và không được tự gửi lệnh đến dịch vụ tài chính.
+What-if results must use a separate namespace or record type and reference the original decision. They do not replace historical truth and must never dispatch commands to financial services.
 
-### 11.2. Ghi rõ giới hạn tái tạo
+### 11.2. Explicitly stating reproduction limits
 
-Muốn tính lại cần giữ được rule hoặc model artifact, cấu hình, định nghĩa feature, snapshot, cách chuẩn hóa và phiên bản engine cần thiết. Một nhãn phiên bản chỉ có ích khi có thể xác định đúng artifact đã chạy; nên lưu digest và nguồn artifact được bảo vệ.
+Recomputation requires retaining rule or model artifacts, configs, feature definitions, snapshots, normalization logic, and engine versions. A version label is useful only if it uniquely resolves the exact executed artifact; store digests and protected artifact origins.
 
-Digest chứng minh nội dung khớp với một giá trị tham chiếu còn tin cậy, nhưng không tự khẳng định artifact an toàn hoặc được phê duyệt. Quyền triển khai và lịch sử phê duyệt chính sách cũng cần được truy nguyên.
+Digests prove content matches a trusted reference, not that the artifact is safe or approved. Deployment permissions and policy approval history must also remain traceable.
 
-Không phải hệ thống nào cũng tái tạo được kết quả giống từng bit: có thể tồn tại xử lý ngẫu nhiên, phụ thuộc môi trường hoặc dịch vụ ngoài thay đổi. Audit phải ghi cấp độ tái tạo đạt được và các thành phần còn thiếu.
+Not every system reproduces results bit-for-bit: randomness, environment dependencies, or changing external services may exist. Audits must document the level of reproducibility achieved and any missing components.
 
-Nếu dữ liệu đã hết thời hạn giữ, tham chiếu và digest còn lại có thể giúp đối chiếu tính toàn vẹn nhưng không khôi phục được nội dung đầu vào. Báo cáo cần nói rõ giới hạn này thay vì hứa replay đầy đủ.
+Once data expires past retention, remaining references and digests can check integrity but cannot restore input content. Reports must state this limitation clearly instead of promising full replay.
 
-### 11.3. Tránh dùng dữ liệu tương lai
+### 11.3. Avoiding future data leakage
 
-Một phản hồi điều tra hoặc tranh chấp đến sau nhiều ngày chỉ được dùng làm kết quả hậu kiểm tại thời điểm nó được biết. Không dùng nó như feature sẵn có trong quyết định ban đầu.
+An investigation finding or dispute arriving days later must only serve as a post-hoc outcome at the time it became known. Never treat it as a feature available in the initial decision.
 
-Khi tính sai dương hoặc sai âm, cần ghi nguồn nhãn, độ trễ, phạm vi hồ sơ đã được xem xét và phiên bản định nghĩa. Quyết định bị khiếu nại chưa chắc là sai; quyết định không bị khiếu nại cũng chưa chắc đúng.
+When computing false positives or false negatives, document label provenance, lag, reviewed case scope, and definition versions. A disputed decision is not necessarily wrong; an undisputed decision is not necessarily right.
 
-## 12. Bảo vệ audit và giới hạn dữ liệu nhạy cảm
+## 12. Protecting audits and limiting sensitive data
 
-### 12.1. Tách dữ liệu thường dùng khỏi bằng chứng hạn chế
+### 12.1. Separating routine data from restricted evidence
 
-Có thể chia thành ba lớp:
+Divide into three tiers:
 
-| Lớp | Nội dung | Quyền điển hình |
+| Tier | Contents | Typical access |
 | --- | --- | --- |
-| Chỉ mục quyết định | ID, loại hành động, reason code, thời gian, trạng thái áp dụng | Nhóm hỗ trợ hoặc vận hành trong phạm vi cần thiết |
-| Snapshot có kiểm soát | Feature, chất lượng, phiên bản, ngữ cảnh đã chuẩn hóa | Nhóm đánh giá và điều tra có quyền |
-| Bằng chứng nhạy cảm | Chứng từ hoặc dữ liệu gốc cần cho điều tra | Quyền riêng, có ghi nhận truy cập và thời hạn giữ |
+| Decision index | ID, action type, reason codes, timestamps, enforcement status | Support or ops within needed scope |
+| Controlled snapshot | Features, quality, versions, normalized context | Authorized evaluation and investigation teams |
+| Sensitive evidence | Supporting documents or raw data needed for investigation | Separate privileges, access logging, and retention |
 
-Không ghi mật khẩu, OTP, access token, cookie phiên, khóa bí mật hoặc dữ liệu thanh toán nguyên bản vào hồ sơ quyết định. Các trường nhập tự do phải được giới hạn và xử lý an toàn khi ghi hoặc hiển thị.
+Never write passwords, OTPs, access tokens, session cookies, secret keys, or raw payment credentials into decision records. Bound free-text fields and handle safely during persistence and display.
 
-Tham chiếu và dữ liệu đã giả danh vẫn có thể liên kết đến cá nhân hoặc quan hệ kinh doanh. Chúng cần phân quyền và vòng đời phù hợp. Một hash không tự làm cho dữ liệu nhạy cảm trở thành dữ liệu công khai.
+Pseudonymized references can still link to individuals or business relationships. They require proper access controls and lifecycles. A hash does not turn sensitive data into public data.
 
-### 12.2. Phân quyền ghi, đọc và quản trị
+### 12.2. Separating write, read, and admin privileges
 
-Người có quyền xem xét một giao dịch không tự có quyền xóa lịch sử quyết định. Người triển khai rule không nên có thể tự che giấu toàn bộ hoạt động triển khai và áp dụng của mình.
+Someone authorized to review a transaction does not automatically have permission to delete decision history. Rule deployers should not be able to hide all traces of their deployments and enforcements.
 
-AU-9 trong [NIST SP 800-53 Revision 5](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r5.pdf) đề cập bảo vệ thông tin và công cụ audit trước truy cập, sửa hoặc xóa trái phép. Áp dụng vào thiết kế này, cần tách quyền thao tác nghiệp vụ khỏi quyền quản trị kho bằng chứng và theo dõi các hành động đặc quyền trên audit.
+AU-9 in [NIST SP 800-53 Revision 5](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r5.pdf) addresses protecting audit information and tools from unauthorized access, modification, or deletion. Applied here, separate business operational privileges from evidence-store administration and monitor privileged audit actions.
 
-Tìm kiếm theo tenant, xem chi tiết, xuất dữ liệu và truy cập bằng chứng đều cần kiểm tra quyền riêng. Một ID khó đoán không thay thế được quyền theo đối tượng. Các truy vấn hoặc export nhạy cảm nên tạo dấu vết sử dụng.
+Tenant searches, detail views, exports, and evidence accesses each require separate authorization checks. An unguessable ID does not replace object-level authorization. Sensitive queries or exports should emit usage trails.
 
-### 12.3. Tính toàn vẹn và giới hạn của cơ chế mật mã
+### 12.3. Integrity and limitations of cryptographic mechanisms
 
-Có thể dùng lưu trữ chỉ bổ sung, bản sao tách quyền, sequence và cơ chế kiểm chứng tính toàn vẹn. Một hash chain theo partition có dạng minh họa:
+Append-only storage, privilege-separated replicas, sequence numbers, and integrity verification may be used. An illustrative per-partition hash chain has the form:
 
 ```text
 H_i = Hash(H_(i-1) || CanonicalEncode(event_i) || sequence_i)
 ```
 
-Nếu một người có thể sửa toàn bộ log và mọi giá trị kiểm chứng, họ có thể tính lại cả chuỗi. Vì vậy, muốn phát hiện việc viết lại hoặc cắt bỏ lịch sử, cần điểm kiểm chứng được bảo vệ độc lập, quản lý khóa nếu có chữ ký và cơ chế đối chiếu sequence hoặc số lượng.
+If someone can alter all logs and verification values, they can recompute the entire chain. Detecting history rewrites or truncation therefore requires independently protected checkpoints, key management if signed, and sequence or count reconciliation.
 
-Chuỗi hash theo partition cũng không tự tạo thứ tự tổng thể xuyên mọi dịch vụ. Cần lưu phạm vi sequence, timestamp, liên kết nhân quả và trạng thái đối chiếu phù hợp.
+Per-partition hash chains do not establish a global total order across all services. Record sequence scopes, timestamps, causal links, and reconciliation states appropriately.
 
-Một hồ sơ có tính toàn vẹn chứng minh được rằng nội dung không bị thay đổi theo bảo đảm của cơ chế. Nó không tự chứng minh feature chính xác, rule hợp lý hoặc người xem xét không thông đồng.
+An intact record proves content has not changed under the mechanism's guarantees. It does not prove features were accurate, rules were sound, or reviewers did not collude.
 
-### 12.4. Lưu giữ và hiệu chỉnh
+### 12.4. Retention and redaction
 
-Chính sách lưu giữ phải bao gồm record, snapshot, artifact, bằng chứng, bản sao và export. Thiết kế “chỉ bổ sung” phục vụ tính truy nguyên trong thời gian lưu; việc hết hạn hoặc xóa có thẩm quyền vẫn cần quy trình theo chính sách áp dụng.
+Retention policies must cover records, snapshots, artifacts, evidence, replicas, and exports. "Append-only" serves traceability within the retention window; expiration or authorized deletion still requires policy-compliant workflows.
 
-Nếu cần ẩn hoặc loại bỏ dữ liệu nhạy cảm, ghi nhận việc xử lý và giới hạn tái dựng còn lại bằng metadata được phép giữ. Không để retention của snapshot ngắn hơn nhu cầu audit mà không công bố rằng khả năng giải thích sẽ giảm.
+When masking or purging sensitive data is required, record the operation and remaining reconstruction limits using permitted metadata. Never set snapshot retention shorter than audit needs without disclosing that explainability will degrade.
 
-## 13. Xử lý lỗi audit và đối chiếu độ đầy đủ
+## 13. Handling audit failures and completeness reconciliation
 
-### 13.1. Quyết định khi thành phần bị lỗi
+### 13.1. Decisions when components fail
 
-| Lỗi | Hành vi minh họa |
+| Failure | Illustrative behavior |
 | --- | --- |
-| Không lưu được record bắt buộc tại điểm áp dụng | Không commit thay đổi risk disposition trong kiến trúc minh họa |
-| Bộ thu audit tập trung ngừng nhưng local journal/outbox còn bền vững | Tiếp tục theo chính sách, theo dõi tồn đọng và đồng bộ lại |
-| Engine timeout | Tạo quyết định dự phòng có mã lý do và phiên bản chính sách phù hợp |
-| Thiếu hoặc stale feature | Ghi trạng thái chất lượng và nhánh quyết định thực sự được dùng |
-| Commit đã thành công nhưng phản hồi mất | Retry cùng decision ID, trả kết quả cũ |
-| Nhận cùng decision ID nhưng nội dung khác | Từ chối, ghi xung đột và điều tra nguồn |
-| Kênh xem xét thủ công ngừng | Giữ trách nhiệm và tuyến xử lý dự phòng; không giả tạo một phê duyệt |
+| Cannot persist mandatory record at enforcement point | Do not commit risk disposition change in this illustrative architecture |
+| Central audit collector down while local journal/outbox durable | Continue per policy, monitor backlog, and resync |
+| Engine timeout | Emit fallback decision with appropriate reason code and policy version |
+| Missing or stale feature | Record quality status and actual decision branch taken |
+| Enforcement committed but response lost | Retry with same decision ID, return old receipt |
+| Same decision ID received with different contents | Reject, log conflict, and investigate source |
+| Manual review channel down | Preserve ownership and fallback escalation path; never fabricate an approval |
 
-Một lỗi hệ thống không nên bị ghi thành “đã xác nhận gian lận”. Nếu chính sách yêu cầu giữ lại khi không đánh giá được, reason code phải thể hiện tình trạng không đánh giá được.
+A system error must never be recorded as "confirmed fraud." If policy requires holding when unable to evaluate, reason codes must reflect the unevaluated state.
 
-OWASP khuyến nghị kiểm thử lỗi logging, bảo vệ dữ liệu nhạy cảm và tránh để cơ chế log bị lợi dụng gây chặn nhầm người dùng trong [Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html). Với audit quyết định, điều này đòi hỏi cả chính sách lỗi lẫn khả năng xác minh hành động đã áp dụng.
+OWASP recommends testing logging failures, protecting sensitive data, and preventing log mechanisms from being abused to wrongly block users in the [Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html). For decision audits, this requires both failure policies and the ability to verify enforced actions.
 
-### 13.2. Đối chiếu các tập dữ liệu
+### 13.2. Reconciling datasets
 
-Có thể đối chiếu theo thời gian chờ phát tán đã định nghĩa:
+Reconcile after a defined propagation delay:
 
-- Evaluation đã hoàn tất nhưng chưa có record quyết định tương ứng.
-- Quyết định đã ghi nhưng chưa có kết quả áp dụng hoặc từ chối áp dụng.
-- Risk disposition đã đổi nhưng không tìm thấy enforcement có thẩm quyền.
-- Ghi đè đã được phê duyệt nhưng chưa có quyết định thay thế được áp dụng.
-- Execution tiền được chấp nhận nhưng thiếu liên kết với quyết định rủi ro bắt buộc cho phiên bản đó.
-- Record tham chiếu snapshot, policy artifact hoặc bằng chứng không còn truy cập được như cam kết.
+- Evaluation completed without a matching decision record.
+- Decision recorded without an enforcement applied or rejected outcome.
+- Risk disposition changed without an authoritative enforcement record.
+- Override approved without a replacement decision applied.
+- Financial execution accepted without a link to the mandatory risk decision for that version.
+- Record references a snapshot, policy artifact, or evidence no longer accessible as promised.
 
-Không đồng nhất dữ liệu chậm với mất dữ liệu vĩnh viễn. Trạng thái đối chiếu nên phân biệt đang chờ, quá hạn cần xử lý và đã xác nhận thiếu.
+Do not equate delayed data with permanent data loss. Reconciliation statuses should distinguish pending, overdue for action, and confirmed missing.
 
-Các quyết định ảnh hưởng người dùng hoặc tiền cần chính sách audit đầy đủ theo mức quan trọng đã xác định. Không âm thầm lấy mẫu record rồi báo cáo như đã truy nguyên được mọi quyết định. Nếu telemetry phụ được lấy mẫu, ghi rõ phạm vi và giới hạn.
+Decisions affecting users or money require complete auditing per defined criticality. Never silently sample records and report as if every decision were traceable. If auxiliary telemetry is sampled, explicitly document scope and limits.
 
-## 14. Ví dụ xuyên suốt: giữ lại, xem xét và tiếp tục
+## 14. End-to-end example: hold, review, and proceed
 
-**T0 — Đánh giá ban đầu.** Engine tạo `FD-701` cho `RCMD-19` phiên bản 5. Rule về dữ liệu thanh toán stale được chọn, dẫn đến `HOLD_FOR_REVIEW`. Snapshot, rule set và ngữ nghĩa chất lượng được lưu.
+**T0 — Initial evaluation.** Engine emits `FD-701` for `RCMD-19` version 5. The stale payment data rule is selected, resulting in `HOLD_FOR_REVIEW`. Snapshot, rule set, and quality semantics are persisted.
 
-**T1 — Áp dụng.** Dịch vụ nghiệp vụ xác nhận ngữ cảnh còn khớp, ghi enforcement `ENF-901` và chuyển risk disposition sang `REVIEW_REQUIRED`. Workflow vẫn `PENDING_APPROVAL`. Không có execution tiền.
+**T1 — Enforcement.** The business service confirms matching context, records enforcement `ENF-901`, and moves risk disposition to `REVIEW_REQUIRED`. Workflow remains `PENDING_APPROVAL`. No financial execution occurs.
 
-**T2 — Dữ liệu cập nhật.** Nhóm vận hành xác minh trạng thái thanh toán mới. Dữ liệu đó được ghi với thời điểm sẵn sàng thực tế; snapshot của T0 được giữ nguyên.
+**T2 — Data updated.** Operations verifies fresh payment status. That data is recorded with its actual availability timestamp; T0's snapshot stays untouched.
 
-**T3 — Xem xét.** Nhân viên có quyền trên tenant A tạo review với bằng chứng mới. Chính sách của sản phẩm yêu cầu người duyệt độc lập cho việc gỡ giữ trường hợp này, nên bản ghi phê duyệt liên kết với review và phiên bản command hiện tại.
+**T3 — Review.** Staff authorized on tenant A creates a review with new evidence. Product policy requires an independent approver to lift holds in this case, so the approval record links to the review and current command version.
 
-**T4 — Quyết định mới.** `FD-702` tham chiếu `FD-701`, chọn `CLEAR_RISK_GATE` trong phạm vi xác định. Sau khi áp dụng thành công, lịch sử cho biết quyết định trước đã được thay thế. Các lần gửi lại thông điệp T4 không tạo thêm quyết định hoặc hiệu ứng áp dụng.
+**T4 — New decision.** `FD-702` references `FD-701`, selecting `CLEAR_RISK_GATE` within the defined scope. After successful enforcement, history shows the prior decision was superseded. Redeliveries of T4's message create no extra decisions or enforcement effects.
 
-**T5 — Phê duyệt và thực thi nghiệp vụ.** Hệ thống vẫn yêu cầu phê duyệt hoàn tiền và kiểm tra số tiền có thể hoàn. Khi đủ điều kiện, nó mới tạo execution có idempotency và reservation phù hợp. Kết quả nhà cung cấp được ghi riêng.
+**T5 — Business approval and execution.** The system still requires refund approval and checks refundable capacity. Only when eligible does it create an execution with proper idempotency and reservation. Provider outcomes are recorded separately.
 
-Nếu tại T4 số tiền hoặc đích nhận đã đổi, quyết định mới cần được đánh giá theo ngữ cảnh mới. Nếu tại T5 kết quả gửi ra ngoài chưa rõ, audit ghi trạng thái đang đối soát; không gọi việc qua risk gate là hoàn tiền thành công.
+If at T4 the amount or destination changed, a new decision must evaluate the new context. If at T5 the outbound call outcome is unclear, the audit records reconciliation-pending state; passing the risk gate is never called a successful refund.
 
-Khi khách hàng hỏi lý do chậm, người hỗ trợ có thể thấy rằng yêu cầu đã từng được giữ vì chất lượng dữ liệu, sau đó qua bước rủi ro nhưng còn chờ phê duyệt nghiệp vụ. Thông tin này giúp trả lời đúng mà không công bố rule chi tiết hoặc dữ liệu của tài khoản khác.
+When the customer asks why it was delayed, support can see the request was held for data quality, later cleared risk, and still awaits business approval. This enables an accurate answer without exposing detailed rules or another account's data.
 
-## 15. Kiểm thử và checklist vận hành
+## 15. Testing and operational checklist
 
-Các kiểm thử dưới đây dùng dữ liệu giả lập trong môi trường kiểm soát. Cần kiểm tra record, sự kiện, snapshot, trạng thái dựng lại và hiệu ứng nghiệp vụ thực tế.
+Tests below use mock data in a controlled environment. Verify records, events, snapshots, reconstructed states, and actual business effects.
 
-| Tình huống kiểm thử | Kết quả cần chứng minh |
+| Test scenario | Result to prove |
 | --- | --- |
-| Client tự khai reviewer hoặc workload có quyền cao | Danh tính audit và quyền vẫn lấy từ ngữ cảnh đã xác thực |
-| Truy vấn quyết định của tenant khác | Bị từ chối ở API và lớp dữ liệu phù hợp; không làm lộ bằng chứng |
-| Đổi số tiền sau đánh giá trước áp dụng | Quyết định bị từ chối vì ngữ cảnh cũ hoặc được đánh giá lại |
-| Hai quyết định cạnh tranh cho cùng phiên bản | Kết quả theo quy tắc có thẩm quyền, không theo thứ tự message tình cờ |
-| Gửi lại cùng decision ID và cùng nội dung | Trả kết quả cũ, không tăng số lần áp dụng |
-| Cùng decision ID nhưng khác action hoặc snapshot | Từ chối xung đột và giữ bằng chứng |
-| Commit áp dụng thành công nhưng mất phản hồi | Retry không làm thay đổi risk disposition lần nữa |
-| Transaction lỗi trước commit | Không có trạng thái áp dụng thành công giả; evaluation vẫn có nguồn truy nguyên |
-| Snapshot chứa feature stale hoặc missing | Record chỉ rõ chất lượng và nhánh quyết định tương ứng |
-| Engine timeout | Nhìn thấy lý do dự phòng, không biến lỗi thành kết luận gian lận |
-| Người tạo tự duyệt bằng tài khoản khác cùng nhân sự | Quy tắc độc lập vẫn được kiểm tra theo định danh phù hợp |
-| Grant xem xét hết hạn trước áp dụng | Backend từ chối theo mốc hiệu lực được thiết kế |
-| Quyết định giữ đã áp dụng rồi quá hạn | Không tự gỡ chặn nếu chính sách yêu cầu quyết định mới |
-| Rule triển khai mới khi replay lịch sử | Tách tính lại phiên bản cũ với đánh giá giả định phiên bản mới |
-| Dữ liệu điều tra đến sau nhiều ngày | Không trở thành feature được giả định đã biết ở T0 |
-| Sửa hoặc xóa một phần audit | Cơ chế đối chiếu và kiểm chứng phát hiện theo bảo đảm đã thiết kế |
-| Snapshot đã hết thời hạn lưu | Báo cáo giới hạn tái dựng, không khẳng định replay đầy đủ |
-| Export chứa token hoặc trường không được phép | Cơ chế lọc và kiểm tra quyền ngăn dữ liệu nhạy cảm đi ra |
-| Quyết định rủi ro cho qua nhưng thiếu phê duyệt nghiệp vụ | Không tạo giao dịch tiền trái với workflow |
+| Client self-claims high-privilege reviewer or workload | Audit identity and permissions still come from verified auth context |
+| Querying another tenant's decision | Rejected at API and appropriate data layer; no evidence leaked |
+| Amount changed post-evaluation pre-enforcement | Decision rejected for stale context or re-evaluated |
+| Two competing decisions for the same version | Outcome follows authoritative rules, not random message order |
+| Resending same decision ID with identical payload | Returns old receipt, does not increment enforcement count |
+| Same decision ID with different action or snapshot | Rejects conflict and preserves evidence |
+| Enforcement commit succeeds but response lost | Retry does not mutate risk disposition a second time |
+| Transaction fails pre-commit | No fake applied status; evaluation remains traceable |
+| Snapshot contains stale or missing feature | Record explicitly flags quality and corresponding decision branch |
+| Engine timeout | Shows fallback rationale, never turns error into fraud verdict |
+| Maker self-approves via another account of the same person | Independence rules remain enforced by appropriate identity |
+| Review grant expires before enforcement | Backend rejects per designed validity boundary |
+| Enforced hold decision expires past deadline | Does not auto-lift block if policy requires a new decision |
+| New rule deployed during historical replay | Separates old-version recomputation from new-version what-if evaluation |
+| Investigation data arrives days later | Does not become a feature assumed known at T0 |
+| Partial audit modification or deletion | Reconciliation and verification detect tampering per designed guarantees |
+| Snapshot expired past retention | Reports reconstruction limits without claiming full replay |
+| Export contains tokens or unauthorized fields | Filtering and authorization prevent sensitive data egress |
+| Risk decision clears without business approval | Creates no financial transaction violating workflow |
 
-Checklist cho một hồ sơ cần điều tra:
+Checklist for investigating a case:
 
-1. Xác định đúng tenant, command, evaluation, decision và enforcement.
-2. Kiểm tra nội dung quan trọng và phiên bản đối tượng tại thời điểm đánh giá, áp dụng.
-3. Đọc snapshot đã lưu, chất lượng dữ liệu và thời điểm dữ liệu sẵn sàng.
-4. Xác định artifact, rule hoặc model thực sự đã chạy và lý do được chọn.
-5. Đối chiếu quyết định với trạng thái đã áp dụng và các lỗi hoặc lần retry.
-6. Kiểm tra thẩm quyền, bằng chứng và liên kết của mọi review hoặc override.
-7. Tách kết quả tiền, kết quả điều tra và thông tin được biết sau khỏi dữ kiện ban đầu.
-8. Ghi kết luận, giới hạn bằng chứng và hành động khắc phục bằng sự kiện bổ sung.
+1. Identify the exact tenant, command, evaluation, decision, and enforcement.
+2. Verify critical content and object versions at evaluation and enforcement time.
+3. Read the persisted snapshot, data quality, and data availability timestamps.
+4. Identify the exact artifact, rule, or model executed and why it was selected.
+5. Reconcile the decision against enforcement status and any errors or retries.
+6. Verify authority, evidence, and links for every review or override.
+7. Separate financial outcomes, investigation findings, and later facts from initial inputs.
+8. Record conclusions, evidence limits, and remediation actions via append-only events.
 
-Các chỉ số nên theo dõi gồm tỷ lệ quyết định thiếu snapshot hoặc artifact, tuổi của quyết định chưa có kết quả áp dụng, số áp dụng bị từ chối vì ngữ cảnh cũ, số xung đột ID, số ghi đè chưa đủ bằng chứng và thời gian đối chiếu các khoảng thiếu audit.
+Metrics to monitor include rates of decisions missing snapshots or artifacts, age of unenforced decisions, enforcements rejected for stale context, ID conflicts, overrides lacking evidence, and time to reconcile audit gaps.
 
-Một hồ sơ audit hữu ích phải cho phép người có quyền xác định điều hệ thống đã biết, đã quyết định và đã làm, cùng những điều còn chưa xác minh được. Khả năng đó giúp sửa chính sách, phát hiện lạm dụng nội bộ và xử lý sai sót mà vẫn giữ lịch sử nghiệp vụ có thể giải thích.
+A useful audit record lets authorized personnel determine what the system knew, decided, and did, alongside what remains unverified. That capability supports fixing policies, detecting internal abuse, and handling errors while keeping an explainable business history.

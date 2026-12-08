@@ -1,31 +1,31 @@
-# Kiểm tra bất biến và các thuộc tính thay vì chỉ ví dụ cố định
+# Checking Invariants and Properties Instead of Only Fixed Examples
 
-Một hàm có thể vượt qua toàn bộ các ca kiểm thử quen thuộc mà vẫn sai ở dữ liệu biên, tổ hợp hiếm hoặc chuỗi thao tác dài. Ví dụ, chức năng giữ hàng vượt qua các ca “kho có 10, giữ 2” và “kho có 10, giữ 5”, nhưng lại từ chối giữ đúng 10 sản phẩm vì dùng toán tử `>=` thay cho `>`. Bộ test có ví dụ cụ thể đã chứng minh một số trường hợp đúng; nó chưa cho biết **quy luật mà chức năng phải tuân thủ** có được giữ với những trường hợp khác hay không.
+A function can pass every familiar test case and still fail on boundary data, rare combinations, or long operation sequences. For example, an inventory reservation feature passes “stock 10, reserve 2” and “stock 10, reserve 5”, yet rejects reserving all 10 items because it uses `>=` instead of `>`. Example-based tests proved a few specific cases work; they have not yet shown whether the **general rules the feature must obey** hold for other cases.
 
-Trong chương **Bằng chứng kiểm thử** của **CODE_QUALITY_FUNDAMENTALS**, bài học này trình bày cách kiểm tra **bất biến** (*invariants*) và **thuộc tính** (*properties*) để bổ sung cho kiểm thử bằng ví dụ cố định. Cách tiếp cận này phục vụ mục tiêu của học phần: hiểu những thuộc tính khiến mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Một yêu cầu được phát biểu thành quy luật có thể kiểm tra sẽ giúp phát hiện lỗi ngoài những đầu vào lập trình viên dự đoán sẵn và giữ ý nghĩa nghiệp vụ ổn định khi thay đổi cách cài đặt.
+In the **Test Evidence** chapter of **CODE_QUALITY_FUNDAMENTALS**, this lesson presents how checking **invariants** and **properties** complements fixed-example testing. This approach serves the module's goal: understanding the properties that make source code **reliable, understandable, and easy to change**. A requirement expressed as testable rules helps catch bugs outside inputs a developer anticipated and keeps business semantics stable when implementations change.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **kiểm thử theo ví dụ** với **kiểm thử dựa trên thuộc tính** (*property-based testing*).
-2. Chuyển hợp đồng nghiệp vụ thành bất biến, hậu điều kiện và quan hệ giữa các thao tác.
-3. Chọn miền dữ liệu sinh, trường hợp biên và giả định đầu vào để test không kiểm tra nhầm những tình huống ngoài hợp đồng.
-4. Viết ví dụ Java/JUnit 5 và minh họa sử dụng thư viện jqwik để kiểm tra nhiều bộ dữ liệu.
-5. Hiểu vai trò của seed, khả năng tái hiện lỗi (*reproducibility*) và thu nhỏ ca lỗi (*shrinking*).
-6. Nhận ra giới hạn của test: mẫu sinh ngẫu nhiên không phải chứng minh hình thức, và unit test đối tượng không thay thế kiểm thử đồng thời hay tích hợp.
+1. Distinguish **example-based testing** from **property-based testing**.
+2. Turn business contracts into invariants, postconditions, and relationships between operations.
+3. Choose generated data domains, boundary cases, and input assumptions so tests do not accidentally check out-of-contract scenarios.
+4. Write Java/JUnit 5 examples and illustrate using the jqwik library to test across many generated datasets.
+5. Understand the role of seeds, failure **reproducibility**, and **shrinking**.
+6. Recognize test limits: random sampling is not formal proof, and object unit tests do not replace concurrency or integration testing.
 
-## 1. Kiểm thử bằng ví dụ trả lời câu hỏi nào?
+## 1. Which question does example-based testing answer?
 
-**Kiểm thử theo ví dụ** (*example-based testing*) chọn một bộ đầu vào cụ thể và kỳ vọng kết quả cụ thể:
+**Example-based testing** chooses a specific set of inputs and expects a specific outcome:
 
 ```text
-Given tồn kho tổng cộng 10 sản phẩm, đã giữ 3
-When  giữ thêm 2 sản phẩm
-Then  đã giữ 5, còn có thể giữ 5
+Given total inventory of 10 items, 3 reserved
+When  reserving 2 more items
+Then  5 reserved, 5 available
 ```
 
-Đây là một ca có ích: dễ đọc, bám yêu cầu cụ thể và chỉ rõ kết quả sai nếu bị lỗi. Trong Java, test có thể viết:
+This is a useful test case: readable, tied to a concrete requirement, and clearly shows the wrong result if broken. In Java, the test can be written:
 
 ```java
 @Test
@@ -39,62 +39,62 @@ void reservesTwoItems() {
 }
 ```
 
-Nhưng riêng test này không kiểm tra các tình huống như:
+However, this test alone does not check scenarios such as:
 
-- Kho không còn sản phẩm khả dụng.
-- Giữ đúng số sản phẩm còn lại.
-- Giữ số lượng không dương.
-- Giữ rồi hoàn lại số lượng vừa giữ.
-- Gọi nhiều thao tác liên tiếp và giữ bất biến sau mỗi bước.
-- Tổ hợp giá trị sát giới hạn của kiểu dữ liệu.
+- Inventory has no available items left.
+- Reserving the exact remaining available quantity.
+- Reserving a non-positive quantity.
+- Reserving and then releasing the exact same quantity.
+- Calling multiple consecutive operations and keeping invariants after each step.
+- Combinations of values near data-type bounds.
 
-Thêm nhiều ví dụ là cần thiết, nhưng việc liệt kê tất cả tổ hợp có thể là bất khả thi. **Kiểm thử dựa trên thuộc tính** bổ sung một câu hỏi khác: *Có điều gì luôn phải đúng với mọi đầu vào thuộc miền hợp lệ và mọi kết quả của thao tác hay không?*
+Adding more examples is necessary, yet enumerating every possible combination is impossible. **Property-based testing** adds another question: *Is there something that must always hold for every valid input in the domain and every operation outcome?*
 
-### Hai cách kiểm tra bổ sung cho nhau
+### Two complementary testing approaches
 
-| Tiêu chí | Ví dụ cố định | Kiểm thử thuộc tính |
+| Criterion | Fixed examples | Property-based testing |
 | --- | --- | --- |
-| Đầu vào | Một số bộ dữ liệu đã chọn. | Nhiều bộ dữ liệu được sinh theo miền quy định. |
-| Kỳ vọng | Một kết quả chính xác cho từng ví dụ. | Một quy luật phải đúng cho mỗi trường hợp sinh ra. |
-| Thế mạnh | Diễn đạt yêu cầu cụ thể, regression, trường hợp từng gây lỗi. | Tìm ca bất thường, tổ hợp hiếm và quan hệ tổng quát bị vi phạm. |
-| Điểm yếu | Dễ bỏ sót trường hợp chưa nghĩ tới. | Phụ thuộc vào chất lượng thuộc tính và bộ sinh; test chạy hữu hạn. |
-| Khi thất bại | Đã biết ngay ví dụ đầu vào. | Cần ghi lại seed và dữ liệu; công cụ có thể thu nhỏ ca lỗi. |
+| Inputs | A few selected datasets. | Many datasets generated within specified domains. |
+| Expectations | One exact result per example. | A general rule that must hold for each generated case. |
+| Strengths | Expresses concrete requirements, regressions, and past defect cases. | Finds unusual cases, rare combinations, and violated general relationships. |
+| Weaknesses | Easy to miss unforeseen cases. | Depends on property and generator quality; tests run a finite number of times. |
+| On failure | Input example is immediately known. | Needs seed and input recorded; tools can shrink failing cases. |
 
-Không có yêu cầu phải chọn **một trong hai**. Một bộ test tốt thường giữ ví dụ có ý nghĩa nghiệp vụ, bổ sung test biên có chủ đích và sử dụng thuộc tính để khám phá nhiều trường hợp khác.
+There is no requirement to pick **only one**. A strong test suite keeps business-meaningful examples, adds deliberate boundary tests, and uses properties to explore many additional cases.
 
-## 2. Bất biến, hậu điều kiện và thuộc tính khác nhau ra sao?
+## 2. How do invariants, postconditions, and properties differ?
 
-**Bất biến** là điều kiện phải được giữ ở những trạng thái được xem là hợp lệ. **Hậu điều kiện** là điều phải đúng sau một thao tác thành công, nếu tiền điều kiện của thao tác đã được đáp ứng. **Thuộc tính kiểm thử** là một mệnh đề tổng quát có thể kiểm tra trên những đầu vào hoặc chuỗi thao tác được sinh ra.
+An **invariant** is a condition that must hold across all states considered valid. A **postcondition** is what must hold after a successful operation, provided its preconditions were met. A **test property** is a general statement verifiable across generated inputs or operation sequences.
 
-Giả sử một hệ thống chỉ quản lý tổng số hàng có sẵn trong kho và số hàng đã được giữ chỗ:
+Suppose a system tracks only total stock on hand and stock already reserved:
 
 ```text
-onHand   = tổng số sản phẩm kho đang quản lý
-reserved = số đã giữ cho các yêu cầu
+onHand    = total items managed by the warehouse
+reserved  = items reserved for requests
 available = onHand - reserved
 ```
 
-Theo **hợp đồng minh họa** của bài, một yêu cầu giữ hàng phải dương và không vượt số lượng có thể giữ. Thao tác hoàn trả hàng đã giữ cũng phải dương và không vượt số lượng đang giữ. Ví dụ này chưa mô hình hóa nhập kho, xuất kho, hàng hỏng, TTL của giữ hàng hay nhiều kho.
+Under this lesson's **illustrative contract**, a reservation request must be positive and not exceed available quantity. Releasing reserved stock must also be positive and not exceed currently reserved quantity. This example does not yet model restocking, shipping out, damaged goods, reservation TTL, or multiple warehouses.
 
-Những mệnh đề quan trọng có thể viết:
+Key statements can be written as:
 
-| Ký hiệu | Mệnh đề | Nhóm |
+| ID | Statement | Category |
 | --- | --- | --- |
-| I1 | `onHand >= 0`. | Bất biến trạng thái. |
-| I2 | `0 <= reserved <= onHand`. | Bất biến liên trường. |
-| I3 | `available + reserved = onHand`. | Quan hệ bảo toàn theo mô hình. |
-| P1 | Nếu `0 < q <= available`, `reserve(q)` thành công và trạng thái mới vẫn thỏa I1–I3. | Tiền/hậu điều kiện. |
-| P2 | Giữ `q` rồi hoàn trả đúng `q` đưa trạng thái về giá trị ban đầu. | Thuộc tính quan hệ thao tác. |
-| P3 | Nếu hai lượng giữ `a`, `b` đều hợp lệ và `a+b <= available`, thứ tự hai lần giữ không làm đổi trạng thái cuối. | Thuộc tính hoán đổi trong mô hình này. |
-| P4 | Nếu `q <= 0` hoặc `q > available`, thao tác giữ bị từ chối. | Thuộc tính đầu vào sai. |
+| I1 | `onHand >= 0`. | State invariant. |
+| I2 | `0 <= reserved <= onHand`. | Cross-field invariant. |
+| I3 | `available + reserved = onHand`. | Conservation relation in the model. |
+| P1 | If `0 < q <= available`, `reserve(q)` succeeds and the new state satisfies I1–I3. | Pre/postcondition. |
+| P2 | Reserving `q` then releasing `q` restores the initial state. | Operation relationship property. |
+| P3 | If two reservations `a`, `b` are valid and `a+b <= available`, the order of the two reservations does not change the final state. | Commutativity property in this model. |
+| P4 | If `q <= 0` or `q > available`, the reservation is rejected. | Invalid input property. |
 
-I1–I3 là **quy tắc trạng thái**. P1–P4 biến những quy tắc và hành vi thao tác thành **điều có thể thử với nhiều giá trị**.
+I1–I3 are **state rules**. P1–P4 turn those rules and operation behaviors into **claims testable across many values**.
 
-> Những thuộc tính này chỉ đúng trong phạm vi mô hình được nêu. Trong hệ thống thật, giữ hàng có thể tạo mã giữ chỗ, timestamp, sự kiện hoặc thứ tự ưu tiên. Khi đó không thể tự suy rằng hai lần giữ hàng đảo thứ tự cho kết quả giống nhau ở mọi mặt. Hãy phát biểu chính xác **điều mà hợp đồng cần tương đương**.
+> These properties hold only within the stated model scope. In a real system, reserving stock might generate reservation IDs, timestamps, events, or priority ordering. In that case, you cannot assume two reordered reservations produce identical objects in every aspect. State precisely **what the contract requires to be equivalent**.
 
-## 3. Mô hình Java làm đối tượng cần kiểm thử
+## 3. A Java model as the target under test
 
-Ta chọn một kiểu giá trị bất biến trong Java 17. Constructor kiểm tra I1–I2; `available()` được tính từ các trường gốc để tránh lưu hai giá trị có thể mâu thuẫn; mỗi thao tác tạo trạng thái mới.
+We choose an immutable value type in Java 17. The constructor enforces I1–I2; `available()` is derived from the core fields to avoid storing two fields that could diverge; each operation returns a new state.
 
 **`InventoryState.java`:**
 
@@ -127,9 +127,9 @@ public record InventoryState(int onHand, int reserved) {
 }
 ```
 
-Với tiền điều kiện trên, `reserved + quantity <= onHand <= Integer.MAX_VALUE` nên phép cộng không tràn `int`; phép trừ trong `available()` và `release()` cũng không tràn. Nếu sau này thêm nhập/xuất kho hoặc chọn kiểu khác, phải xem lại giới hạn và các phép toán tương ứng.
+Given the preconditions above, `reserved + quantity <= onHand <= Integer.MAX_VALUE`, so addition will not overflow `int`; subtraction in `available()` and `release()` will not overflow either. If restocking/shipping or different types are added later, bounds and arithmetic operations must be re-evaluated.
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 InventoryState initial = new InventoryState(10, 3);
@@ -140,11 +140,11 @@ System.out.println(afterReserve.available()); // 5
 System.out.println(initial.equals(restored));  // true
 ```
 
-Đối tượng `initial` không bị thay đổi sau lời gọi `reserve`. Đây là một thuộc tính quan trọng của cách thiết kế bất biến: khi lời gọi ném ngoại lệ, trạng thái ban đầu cũng không bị sửa dở dang.
+The `initial` object is unchanged after calling `reserve`. This is a valuable property of immutable design: when a call throws an exception, the initial state is not left half-modified either.
 
-### Lỗi điển hình bị ví dụ cố định bỏ sót
+### Typical bug missed by fixed examples
 
-Một phiên bản sai có thể chứa:
+A buggy version might contain:
 
 ```java
 if (quantity <= 0 || quantity >= available()) {
@@ -152,16 +152,16 @@ if (quantity <= 0 || quantity >= available()) {
 }
 ```
 
-Lệnh này từ chối cả trường hợp `quantity == available()`, trong khi hợp đồng cho phép giữ hết phần còn lại. Một test chỉ thử giữ `2` khi còn `7` sẽ không phát hiện lỗi. Test ranh giới “giữ đúng toàn bộ số khả dụng” phải là một ví dụ bắt buộc, và bộ sinh thuộc tính cũng cần **chủ động** tạo giá trị ở ranh giới đó.
+This statement rejects `quantity == available()`, whereas the contract allows reserving the entire remaining amount. A test that only tries reserving `2` when `7` are available will miss the bug. The boundary test “reserve exact available amount” must be a mandatory example, and property generators should **deliberately** produce values at that boundary.
 
-## 4. Từ yêu cầu thành thuộc tính kiểm thử
+## 4. From requirements to testable properties
 
-Để viết property tốt, trước hết phải phân biệt **giả định về dữ liệu trước thao tác** và **điều cần đúng sau thao tác**.
+To write good properties, first separate **assumptions about pre-operation data** from **what must hold after the operation**.
 
-Ví dụ, mệnh đề:
+For example, the statement:
 
 ```text
-Với mọi trạng thái S hợp lệ và mọi q thỏa 1 <= q <= S.available:
+For every valid state S and every q satisfying 1 <= q <= S.available:
     T = S.reserve(q)
     T.onHand == S.onHand
     T.reserved >= 0
@@ -170,37 +170,37 @@ Với mọi trạng thái S hợp lệ và mọi q thỏa 1 <= q <= S.available:
     T.release(q) == S
 ```
 
-Mệnh đề nói rõ phạm vi; nếu bộ sinh đưa `q = 0` vào mà test đòi `reserve(q)` thành công, **test đang sai hợp đồng**, không phải implementation. Tương tự, thuộc tính “giữ hàng làm giảm available” cần điều kiện `q > 0`; nếu không, sẽ mâu thuẫn với chính quy tắc đầu vào.
+The statement defines its scope clearly; if a generator feeds `q = 0` and the test demands `reserve(q)` succeed, **the test violates the contract**, not the implementation. Likewise, the property “reserving decreases available” requires `q > 0`; otherwise it contradicts the input rule itself.
 
-### Nên kiểm tra điều gì?
+### What should be checked?
 
-Có nhiều kiểu thuộc tính bổ sung cho nhau:
+Different property types complement one another:
 
-| Kiểu thuộc tính | Câu hỏi | Minh họa |
+| Property type | Question | Illustration |
 | --- | --- | --- |
-| **Bất biến** | Trạng thái hợp lệ còn hợp lệ sau thao tác không? | `0 <= reserved <= onHand`. |
-| **Bảo toàn** | Đại lượng nào phải được giữ nguyên? | `reserved + available == onHand`. |
-| **Quan hệ nghịch đảo** | Có thao tác nào phục hồi lại trạng thái trước không? | `reserve(q)` rồi `release(q)` trả về trạng thái ban đầu. |
-| **Đơn điệu** | Giá trị nào chỉ có thể tăng/giảm theo thao tác? | `reserve(q)` không làm tăng `available`. |
-| **Hoán đổi** | Thứ tự một số thao tác có làm đổi kết quả không? | Hai lần `reserve` hợp lệ, khi chỉ xét trạng thái tổng hợp, cho kết quả cuối giống nhau. |
-| **Đầu vào sai** | Hệ thống có từ chối và giữ nguyên trạng thái không? | `reserve(0)`, `reserve(-1)`, `reserve(available+1)`. |
-| **Tất định** | Cùng dữ liệu đầu vào có cho cùng kết quả không? | Với kiểu giá trị thuần, hai lời gọi từ cùng một trạng thái tạo giá trị bằng nhau. |
+| **Invariant** | Does a valid state remain valid after an operation? | `0 <= reserved <= onHand`. |
+| **Conservation** | Which quantity must be preserved? | `reserved + available == onHand`. |
+| **Inverse relationship** | Does an operation restore the prior state? | `reserve(q)` then `release(q)` returns the initial state. |
+| **Monotonicity** | Which value can only increase or decrease? | `reserve(q)` cannot increase `available`. |
+| **Commutativity** | Does operation order change the outcome? | Two valid `reserve` calls, considering only aggregate state, give the same final state. |
+| **Invalid input** | Does the system reject and preserve state? | `reserve(0)`, `reserve(-1)`, `reserve(available+1)`. |
+| **Determinism** | Do identical inputs yield identical outputs? | For a pure value type, two calls from the same state produce equal values. |
 
-Không nên lấy chính implementation làm “oracle” cho test. Ví dụ, kiểm tra `after.reserved() == before.reserved() + q` là một hậu điều kiện hữu ích, nhưng nếu chỉ sao chép nguyên biểu thức từ phương thức đang kiểm tra, một sai lầm chung trong đặc tả có thể làm cả code và test cùng xanh. Phối hợp nhiều loại thuộc tính độc lập như **bất biến, quan hệ nghịch đảo, trường hợp biên và yêu cầu nghiệp vụ được xác nhận** sẽ cho bằng chứng mạnh hơn.
+Do not use the implementation itself as the test “oracle”. For example, checking `after.reserved() == before.reserved() + q` is a helpful postcondition, but merely copying the expression from the method under test lets a shared specification mistake pass both code and test. Combining independent properties like **invariants, inverse relations, boundary cases, and confirmed business rules** yields stronger evidence.
 
-### Thuộc tính nhìn có vẻ hợp lý nhưng sai
+### Plausible-sounding properties that are wrong
 
-Không thể áp đặt `reserve(q)` là idempotent:
+You cannot enforce idempotency on `reserve(q)`:
 
 ```text
-S.reserve(q).reserve(q) == S.reserve(q)  // Sai nói chung.
+S.reserve(q).reserve(q) == S.reserve(q)  // False in general.
 ```
 
-Giữ hàng là thao tác tích lũy: gọi hai lần từ trạng thái đủ hàng thì tăng số lượng đã giữ hai lần. Nếu API nghiệp vụ hỗ trợ *idempotency key* để một **ý định giữ hàng** không bị áp dụng hai lần khi retry, thuộc tính đó thuộc **hợp đồng API/dịch vụ có định danh yêu cầu**, không tự xuất hiện trong phương thức `InventoryState.reserve(q)`. Nhầm lẫn phạm vi thuộc tính sẽ tạo test sai hoặc dẫn đến thiết kế sai.
+Reserving is cumulative: calling it twice from a state with enough stock increases the reserved amount twice. If a business API supports an *idempotency key* so a **reservation intent** is not applied twice on retry, that property belongs to the **request-identified service/API contract**, not to `InventoryState.reserve(q)` itself. Confusing property scopes produces wrong tests or flawed designs.
 
-## 5. Kiểm thử thuộc tính với JUnit 5 và dữ liệu sinh có seed
+## 5. Property testing with JUnit 5 and seeded generation
 
-Không bắt buộc có thư viện property-based testing để bắt đầu. Một vòng sinh dữ liệu dùng `java.util.Random` với **seed cố định** có thể kiểm tra nhiều trạng thái:
+A specialized property-based testing library is not required to get started. A loop using `java.util.Random` with a **fixed seed** can check many states:
 
 **`InventoryStateTest.java` (JUnit 5):**
 
@@ -272,21 +272,21 @@ class InventoryStateTest {
 }
 ```
 
-Test thứ nhất chọn nhiều cặp `(onHand, reserved)` hợp lệ, chỉ chọn số lượng `quantity` trong miền cho phép, rồi kiểm tra hàng loạt thuộc tính. Test thứ hai **cố định các ranh giới bắt buộc**; đây là phần mà sinh ngẫu nhiên thuần túy có thể bỏ lỡ.
+The first test picks many valid `(onHand, reserved)` pairs, chooses `quantity` within the allowed domain, and checks a series of properties. The second test **pins mandatory boundaries**, which pure random generation could miss.
 
-### Seed giúp ích gì?
+### How seeds help
 
-- Với cùng `SEED` và cùng thuật toán sinh, vòng test chọn lại cùng chuỗi dữ liệu, giúp tái hiện lỗi.
-- Khi dùng random seed thay đổi giữa các lần chạy, hãy **ghi seed thất bại** và bộ dữ liệu tối thiểu vào báo cáo để điều tra được.
-- Nếu thay thuật toán sinh hoặc phiên bản thư viện, cùng seed không nhất thiết tạo cùng chuỗi dữ liệu; **đầu vào gây lỗi thực tế** vẫn nên được lưu thành ca regression.
+- With the same `SEED` and generator algorithm, the loop reproduces the same sequence of data, aiding bug reproduction.
+- When using a varying random seed across runs, **log the failing seed** and minimal dataset in the report for investigation.
+- If the generator algorithm or library version changes, the same seed does not necessarily yield the same sequence; **actual failing inputs** should still be saved as regression cases.
 
-JUnit test phía trên không có **shrinking tự động**. Nếu một ca lớn thất bại, người viết phải tự thu gọn hoặc ghi từng giá trị rồi rút ra trường hợp đơn giản nhất. Các framework chuyên dụng hỗ trợ tốt hơn công việc này.
+The JUnit test above lacks **automatic shrinking**. If a large case fails, the author must manually simplify it or log values to extract the minimal case. Dedicated frameworks handle this better.
 
-## 6. Sử dụng jqwik để sinh và thu nhỏ trường hợp kiểm thử
+## 6. Using jqwik to generate and shrink test cases
 
-**jqwik** là một thư viện property-based testing cho JVM có thể dùng với hệ sinh thái JUnit Platform. Các annotation `@Property`, `@ForAll` và `@Provide` cho phép định nghĩa nhiều đầu vào từ bộ sinh `Arbitrary`. Cần khai báo jqwik như một dependency kiểm thử trong dự án muốn chạy ví dụ này; chỉ có JUnit Jupiter thì chưa đủ.
+**jqwik** is a JVM property-based testing library usable within the JUnit Platform ecosystem. `@Property`, `@ForAll`, and `@Provide` define inputs via `Arbitrary` generators. Projects wishing to run this example must declare jqwik as a test dependency; JUnit Jupiter alone is not enough.
 
-Ví dụ sau sử dụng **cùng lớp `InventoryState`** nhưng sinh cả trạng thái hợp lệ và lượng cần giữ trong miền:
+The following example uses the **same `InventoryState` class** while generating both valid states and reservation quantities in range:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -331,66 +331,66 @@ class InventoryProperties {
 }
 ```
 
-Bộ sinh trên bảo đảm `onHand >= 1`, `0 <= reserved < onHand` và `1 <= quantity <= available`. Nó không cần phải “lọc bỏ” hàng nghìn bộ dữ liệu sai; mỗi trường hợp được tạo đã đáp ứng tiền điều kiện của `reserve`. Đổi lại, những trạng thái có `available == 0` hay trường hợp số lượng không hợp lệ cần property hoặc ca ví dụ riêng.
+This generator guarantees `onHand >= 1`, `0 <= reserved < onHand`, and `1 <= quantity <= available`. It does not need to “filter out” thousands of invalid tuples; every generated case satisfies `reserve`'s preconditions. Conversely, states with `available == 0` or invalid quantities require separate properties or example tests.
 
-### Shrinking là gì?
+### What is shrinking?
 
-Khi một property thất bại với trạng thái lớn, công cụ có thể thử **thu nhỏ** các giá trị để tìm phản ví dụ dễ đọc hơn. Chẳng hạn:
+When a property fails on a large state, the tool can try to **shrink** values to find a more readable counterexample. For instance:
 
 ```text
-Ca lỗi ban đầu: onHand=987, reserved=24, quantity=963
-Có thể rút gọn: onHand=1, reserved=0, quantity=1
+Initial failing case: onHand=987, reserved=24, quantity=963
+Can shrink to:        onHand=1, reserved=0, quantity=1
 ```
 
-Nếu implementation sai ở trường hợp giữ đúng số còn lại, ca nhỏ `(1, 0, 1)` giúp người đọc nhìn ra điều kiện `>=` bị viết sai. Đây là ví dụ về **kiểu phản ví dụ mong muốn**, không phải cam kết rằng jqwik luôn rút đúng chuỗi số đó. Hiệu quả shrinking phụ thuộc cách bộ sinh được xây dựng; các chuỗi `flatMap` có ràng buộc chéo có thể khó thu nhỏ hơn kiểu cấu trúc được thiết kế riêng.
+If the implementation fails when reserving the exact remaining stock, the tiny case `(1, 0, 1)` immediately reveals the erroneous `>=` condition. This illustrates the **desired kind of counterexample**, not a guarantee that jqwik always shrinks to that exact tuple. Shrinking effectiveness depends on how generators are built; cross-constrained `flatMap` chains can shrink less cleanly than purpose-built structured generators.
 
-Hãy xem đầu vào nhỏ được công cụ báo và lưu nó thành **regression test có tên diễn đạt lỗi**. Property tiếp tục có giá trị để khám phá những trường hợp khác, còn ca regression giúp bất cứ người sửa code nào hiểu nhanh bug đã từng xảy ra.
+Inspect the minimized input reported by the tool and save it as a **regression test with a descriptive name**. The property remains valuable for exploring other cases, while the regression case helps future maintainers quickly grasp the past defect.
 
-## 7. Chọn miền và bộ sinh để phát hiện lỗi thật
+## 7. Choosing domains and generators to catch real bugs
 
-Một property được lặp 100.000 lần trên các số trong khoảng `1..10` chưa chắc tốt hơn property chạy 500 lần nhưng tạo đúng các vùng dữ liệu rủi ro. Chất lượng kiểm thử phụ thuộc vào **cách chọn miền, phân bố và ranh giới**.
+A property run 100,000 times on numbers in `1..10` is not necessarily better than one run 500 times that targets risky data regions. Test quality depends on **domain selection, distribution, and boundaries**.
 
-| Miền cần kiểm | Giá trị/nhóm nên sinh có chủ đích | Lỗi có thể phát hiện |
+| Domain to check | Values/groups to generate deliberately | Bugs likely detected |
 | --- | --- | --- |
-| Số nguyên | 0, 1, -1, giới hạn kiểu, giá trị ngay sát ngưỡng. | Sai dấu so sánh, tràn số. |
-| Quan hệ hai số | Bằng nhau, chênh 1, đảo thứ tự. | Bỏ sót điều kiện biên, bất biến liên trường. |
-| Collection | Rỗng, một phần tử, nhiều phần tử, phần tử lặp, thứ tự khác nhau. | Giả định sai về kích thước/duy nhất/thứ tự. |
-| Chuỗi | Rỗng, khoảng trắng, Unicode, ký tự đặc biệt, chuỗi dài. | Chuẩn hóa sai, giới hạn độ dài, xử lý encoding. |
-| Thời gian | Mốc bằng nhau, trước/sau, ngày chuyển tháng/năm, offset khác nhau. | So sánh và múi giờ sai. |
-| Tiền tệ | 0, số lẻ, số lớn, nhiều đơn vị tiền nếu được hỗ trợ. | Nhầm đơn vị, làm tròn, tràn. |
-| Trạng thái nghiệp vụ | Mọi trạng thái hợp lệ và chuyển trạng thái không hợp lệ. | Đi đường tắt, bỏ qua điều kiện vòng đời. |
-| Hệ thống phân tán | Gửi trùng, đảo thứ tự, timeout sau commit, chạy đồng thời. | Tác dụng phụ lặp, mất cập nhật, không nhất quán. |
+| Integers | 0, 1, -1, type limits, values right at thresholds. | Wrong comparison operators, overflow. |
+| Pairs of numbers | Equal, differing by 1, reversed order. | Missed boundary conditions, cross-field invariants. |
+| Collections | Empty, single item, many items, duplicates, varying order. | Wrong assumptions about size, uniqueness, or ordering. |
+| Strings | Empty, whitespace, Unicode, special chars, long strings. | Bad normalization, length limits, encoding bugs. |
+| Time | Equal timestamps, before/after, month/year rollovers, differing offsets. | Wrong comparisons and time zones. |
+| Money | 0, fractional values, large amounts, multiple currencies if supported. | Unit confusion, rounding, overflow. |
+| Business states | Every valid state and invalid state transitions. | Shortcuts bypassing lifecycle rules. |
+| Distributed systems | Duplicate deliveries, reordered messages, post-commit timeouts, concurrency. | Duplicate side effects, lost updates, inconsistency. |
 
-Với `InventoryState`, cần **ép sinh** những lớp đặc biệt: `available = 0`, `quantity = available`, `quantity = 1`, `reserved = 0` và `reserved = onHand`. Bộ sinh hợp lệ và bộ sinh không hợp lệ nên tách rõ để expected outcome không mơ hồ.
+For `InventoryState`, **force generation** of special classes: `available = 0`, `quantity = available`, `quantity = 1`, `reserved = 0`, and `reserved = onHand`. Valid and invalid generators should stay clearly separated so expected outcomes are unambiguous.
 
-### Đừng lạm dụng giả định làm test bỏ qua dữ liệu
+### Do not abuse assumptions that discard data
 
-Một cách viết property kém hiệu quả:
-
-```text
-sinh hai int bất kỳ a, b
-nếu a < 0 hoặc b < 0 hoặc b > a: bỏ qua
-kiểm tra thuộc tính trên phần còn lại
-```
-
-Hầu hết giá trị trong miền `int` có thể bị loại. Test trông như đã chạy nhiều lần nhưng rất ít trường hợp hợp lệ được kiểm tra. Nên sinh trực tiếp `onHand >= 0` rồi sinh `reserved` trong `[0, onHand]`. Nếu dùng bộ lọc/assumption, hãy theo dõi số trường hợp bị loại để biết test có thật sự thử được miền quan tâm.
-
-## 8. Quan hệ biến đổi và kiểm thử metamorphic
-
-Đôi khi không có cách dễ dàng để tính **đáp án chính xác** cho mọi đầu vào. *Metamorphic testing* kiểm tra quan hệ giữa **nhiều lần thực thi**, thay vì cần biết trước một giá trị kết quả riêng lẻ.
-
-Ví dụ trong mô hình tồn kho:
+An inefficient way to write a property:
 
 ```text
-reserve(q) rồi release(q)  →  khôi phục trạng thái ban đầu
-
-reserve(a) rồi reserve(b)  →  cùng trạng thái cuối với
-reserve(b) rồi reserve(a), nếu cả hai trình tự đều hợp lệ
+generate two arbitrary ints a, b
+if a < 0 or b < 0 or b > a: discard
+check property on the remainder
 ```
 
-Thuộc tính thứ nhất là **nghịch đảo**. Thuộc tính thứ hai là **hoán đổi thao tác** trong mô hình chỉ giữ tổng số lượng, không lưu mã giữ hàng và thứ tự thực hiện.
+Most values across the `int` range will be discarded. The test looks like it ran many iterations while testing very few valid cases. Directly generate `onHand >= 0` and then `reserved` within `[0, onHand]`. If using filters/assumptions, monitor discard counts to verify the test actually exercises the domain of interest.
 
-Ví dụ JUnit 5 kiểm tra tính hoán đổi ở một ca cụ thể:
+## 8. Transformation relations and metamorphic testing
+
+Sometimes there is no easy way to compute the **exact expected answer** for every input. *Metamorphic testing* checks relationships across **multiple executions**, instead of needing a standalone expected output beforehand.
+
+Example in the inventory model:
+
+```text
+reserve(q) then release(q)  →  restores initial state
+
+reserve(a) then reserve(b)  →  same final state as
+reserve(b) then reserve(a), if both sequences are valid
+```
+
+The first property is an **inverse**. The second is **operation commutativity** in a model that tracks only aggregate counts rather than reservation IDs and execution order.
+
+JUnit 5 example testing commutativity on a concrete case:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -410,30 +410,30 @@ class InventoryOrderTest {
 }
 ```
 
-Khi sinh ngẫu nhiên `a` và `b`, cần bảo đảm tổng `a+b <= available` **mà không tràn số**, chẳng hạn giới hạn miền nhỏ hoặc tính tổng bằng `long`. Nếu muốn mở rộng sang đối tượng giữ hàng có định danh, thứ tự nghiệp vụ và thời điểm tạo, phải điều chỉnh thuộc tính thành “tổng số lượng cuối giống nhau” thay vì “toàn bộ đối tượng bằng nhau”.
+When randomly generating `a` and `b`, ensure `a+b <= available` **without overflowing**, such as by keeping domains small or summing with `long`. If extending to reservation objects with IDs, business ordering, and creation timestamps, adjust the property to “same final aggregate quantity” rather than “entire objects equal”.
 
-Một số quan hệ metamorphic thường hữu ích:
+Commonly useful metamorphic relations:
 
-- **Định dạng và phân tích cú pháp:** với các giá trị được hỗ trợ, `parse(format(x))` phải khôi phục giá trị tương đương `x`.
-- **Sắp xếp:** sắp xếp danh sách đã sắp xếp lại không đổi kết quả; kết quả được sắp xếp và giữ nguyên số lần xuất hiện của mỗi phần tử.
-- **Mã hóa và giải mã:** với dữ liệu thuộc miền được hỗ trợ, `decode(encode(x))` trả lại dữ liệu gốc.
-- **Chia nhỏ rồi gộp:** một phép tính có tính kết hợp có thể cho kết quả tương đương khi chia nhóm; cần xem kỹ làm tròn và tràn số.
+- **Formatting and parsing:** for supported values, `parse(format(x))` restores a value equivalent to `x`.
+- **Sorting:** sorting an already sorted list does not change the result; the output is sorted and preserves element multiplicities.
+- **Encoding and decoding:** for data within the supported domain, `decode(encode(x))` returns the original data.
+- **Splitting and merging:** an associative computation can produce equivalent results when grouped differently; examine rounding and overflow carefully.
 
-Các quan hệ này **không đúng cho mọi hàm**. Ví dụ phép cộng số thực dấu phẩy động không bảo đảm kết hợp chính xác theo từng bit; thứ tự làm tròn có thể thay đổi kết quả. Trước khi dùng một quan hệ làm oracle, hãy kiểm tra nó thực sự được hợp đồng cho phép.
+These relations **do not hold for every function**. For example, floating-point addition is not strictly bitwise associative; rounding order can alter the result. Before using a relation as an oracle, verify the contract truly allows it.
 
-## 9. Kiểm thử chuỗi thao tác và mô hình trạng thái
+## 9. Testing operation sequences and state models
 
-Một bất biến có thể đúng sau **một** thao tác nhưng bị phá sau **một chuỗi dài**: giữ hàng, hoàn một phần, giữ tiếp, hoàn hết, thử giữ quá số tồn. Khi đó có thể dùng *stateful property testing* hoặc *model-based testing*.
+An invariant might hold after **one** operation yet break after a **long sequence**: reserve, partial release, reserve again, release all, attempt over-reservation. In such cases, use *stateful property testing* or *model-based testing*.
 
-Quy trình chung:
+General workflow:
 
-1. Định nghĩa trạng thái ban đầu hợp lệ.
-2. Định nghĩa những command được phép ở trạng thái hiện tại.
-3. Sinh một chuỗi command với lượng dữ liệu hợp lệ hoặc có chủ đích không hợp lệ.
-4. Thực thi từng command và kiểm tra bất biến sau **mỗi bước**.
-5. Khi thất bại, thu ngắn chuỗi đến phần nhỏ nhất vẫn tái hiện lỗi.
+1. Define a valid initial state.
+2. Define which commands are permitted in the current state.
+3. Generate a command sequence with valid or intentionally invalid amounts.
+4. Execute each command and assert invariants after **every step**.
+5. On failure, minimize the sequence to the shortest one reproducing the bug.
 
-Ví dụ Java/JUnit 5 chạy nhiều chuỗi giữ và hoàn trả:
+Java/JUnit 5 example running multiple reserve/release sequences:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -472,120 +472,120 @@ class InventorySequenceTest {
 }
 ```
 
-Test trên kiểm tra **40.000 bước chuyển trạng thái** trong những chuỗi sinh từ seed cố định. Số bước lớn không tự bảo đảm đã thử mọi trạng thái; bộ sinh có thể thiên lệch một số kiểu chuỗi. Có thể bổ sung command bất hợp lệ, thay đổi tồn kho tổng theo hợp đồng và test trình tự biên có chủ đích. Khi property thất bại, ghi lại seed, scenario, step và chuỗi command giúp tái hiện nhanh hơn.
+This test checks **40,000 state transitions** across sequences generated from a fixed seed. A high step count does not guarantee every state was reached; generators can be biased toward certain sequence shapes. You can add invalid commands, total-stock adjustments per contract, and deliberate boundary sequences. When a property fails, recording seed, scenario, step, and command sequence speeds up reproduction.
 
-### So sánh với một mô hình tham chiếu
+### Comparing against a reference model
 
-Với thao tác phức tạp, có thể xây dựng **một mô hình tham chiếu đơn giản** và so kết quả trạng thái của hệ thống thật sau mỗi command. Chẳng hạn, mô hình dùng một tập `Set<String>` chứa mã giữ hàng đang hoạt động, còn hệ thống thật lưu ở DB. Từ cùng chuỗi lệnh, cả hai phải cho cùng số lượng đang giữ và cùng khả năng nhận/từ chối yêu cầu.
+For complex operations, you can build **a simple reference model** and compare the real system's state against it after each command. For example, the model uses a `Set<String>` holding active reservation IDs, while the real system persists in a DB. Given the same command sequence, both must report the same reserved count and accept/reject the same requests.
 
-Mô hình tham chiếu phải **độc lập đủ mức** với cách cài đặt cần kiểm tra. Nếu sao chép cùng thuật toán hoặc cùng lỗi vào mô hình, phép so sánh không phát hiện được vấn đề.
+The reference model must be **sufficiently independent** of the implementation under test. Copying the same algorithm or same defect into the model prevents the comparison from catching bugs.
 
-## 10. Khi có đồng thời và tác dụng phụ, cần mở rộng phạm vi
+## 10. Expanding scope when concurrency and side effects exist
 
-Unit test của `InventoryState` kiểm tra giá trị thuần trong bộ nhớ. Nó chưa chứng minh **một dịch vụ tồn kho thực sự** không giữ vượt tổng khi hai request đồng thời. Hai request có thể cùng đọc còn 5, mỗi request giữ 4 và cùng được chấp nhận nếu lớp lưu trữ thiếu cập nhật nguyên tử.
+Unit tests on `InventoryState` verify pure values in memory. They do not prove that **a real inventory service** avoids over-reserving when two requests arrive concurrently. Two requests could both read 5 remaining, each reserve 4, and both succeed if the storage layer lacks atomic updates.
 
-Để kiểm chứng bất biến ở cấp hệ thống, cần xác định:
+To verify invariants at the system level, identify:
 
-| Cấp kiểm chứng | Ví dụ thuộc tính | Cơ chế cần thử |
+| Verification level | Example property | Mechanism to test |
 | --- | --- | --- |
-| Value object | `0 <= reserved <= onHand` sau mỗi thao tác. | Unit/property test của Java object. |
-| Repository/DB | Tổng số lượng giữ không vượt tồn kho sau các transaction. | Integration test với DB và cập nhật có điều kiện/khóa phù hợp. |
-| API có retry | Một ý định giữ hàng với cùng idempotency key không bị áp dụng hai lần. | Kiểm thử duplicate request và timeout sau commit. |
-| Event consumer | Cùng event được phát lại không tạo thêm tác dụng phụ nghiệp vụ. | Kiểm thử giao sự kiện lặp và transaction đánh dấu đã xử lý. |
-| Quy trình nghiệp vụ | Sau hủy giữ hàng, hàng trở lại khả dụng theo hợp đồng. | Integration/E2E và kiểm thử bù trừ/lỗi trung gian. |
+| Value object | `0 <= reserved <= onHand` after each operation. | Unit/property tests of the Java object. |
+| Repository/DB | Total reserved never exceeds stock across transactions. | Integration tests with DB and conditional updates/proper locking. |
+| API with retry | A reservation intent with the same idempotency key is not applied twice. | Duplicate request tests and post-commit timeout tests. |
+| Event consumer | Replaying the same event creates no extra business side effects. | Duplicate event delivery tests and processed-marker transactions. |
+| Business workflow | After cancelling a reservation, stock becomes available again per contract. | Integration/E2E and compensation/mid-step failure tests. |
 
-Với tính đúng đắn đồng thời, thuộc tính có thể là:
+For concurrent correctness, properties can be:
 
 ```text
-Sau khi mọi thao tác hoàn tất:
-    tổng lượng đã giữ thành công <= tồn kho được phép sử dụng
-    mỗi request được chấp nhận có biên nhận tương ứng
-    request bị từ chối không làm giảm tồn kho
+After all operations complete:
+    total successfully reserved <= usable inventory
+    every accepted request has a corresponding receipt
+    rejected requests do not reduce inventory
 ```
 
-Thử một vài request song song không phải chứng minh đầy đủ mọi lịch thực thi (*interleaving*). Có thể dùng stress test, cơ chế chèn lỗi, công cụ kiểm tra đồng thời phù hợp và ràng buộc DB để tăng độ tin cậy. **Một thuộc tính có ý nghĩa phải được đo ở đúng phạm vi trạng thái mà nó mô tả.**
+Trying a couple of parallel requests is not exhaustive proof over all execution *interleavings*. Use stress tests, fault injection, suitable concurrency verification tools, and DB constraints to build confidence. **A meaningful property must be measured at the exact state scope it describes.**
 
-## 11. Đánh giá sức mạnh của bằng chứng kiểm thử
+## 11. Evaluating the strength of test evidence
 
-Không nên diễn giải “10.000 ca random đã xanh” thành “đã chứng minh không còn bug”. Test chỉ kiểm tra những trường hợp được tạo trong môi trường và thời điểm thực thi cụ thể. Bằng chứng mạnh hơn khi kết hợp nhiều mặt:
+Do not interpret “10,000 random cases passed” as “proven bug-free”. Tests only check the cases generated in a specific environment and execution window. Evidence is stronger when combining multiple facets:
 
-| Bằng chứng | Nó giúp thấy gì? | Giới hạn |
+| Evidence | What does it show? | Limits |
 | --- | --- | --- |
-| Ví dụ nghiệp vụ cụ thể | Kết quả mong đợi dễ hiểu, có thể truy vết về yêu cầu. | Dễ bỏ sót dữ liệu chưa được chọn. |
-| Giá trị biên có chủ đích | Các nhầm lẫn `<` / `<=`, trạng thái rỗng và ngưỡng. | Chưa bao phủ mọi tổ hợp. |
-| Property-based testing | Quy luật có còn đúng ở nhiều bộ dữ liệu sinh ra? | Phụ thuộc cách sinh và tính đúng của thuộc tính. |
-| Stateful/model-based testing | Bất biến còn đúng sau chuỗi chuyển trạng thái? | Mô hình tham chiếu hoặc bộ sinh command có thể thiếu trường hợp. |
-| Mutation testing | Test có phát hiện được những thay đổi lỗi có chủ đích trong code? | Mutant sống không tự chứng minh test sai; cần phân tích trường hợp tương đương. |
-| Integration/concurrency testing | Ràng buộc có được duy trì qua DB, mạng và nhiều luồng? | Giới hạn bởi môi trường, lịch thực thi và tải. |
-| Phân tích tĩnh/chứng minh hình thức | Một số loại vi phạm được chứng minh hoặc loại bỏ theo mô hình. | Cần giả định và mô hình chính xác; có chi phí triển khai. |
+| Concrete business examples | Expected outcomes are readable and traceable to requirements. | Easy to miss unchosen inputs. |
+| Deliberate boundary values | Mix-ups of `<` / `<=`, empty states, and thresholds. | Does not cover all combinations. |
+| Property-based testing | Do rules hold across many generated datasets? | Depends on generator quality and property accuracy. |
+| Stateful/model-based testing | Do invariants hold across state transition sequences? | Reference model or command generator may miss scenarios. |
+| Mutation testing | Do tests catch intentional faulty code changes? | Surviving mutants do not automatically prove bad tests; analyze equivalence. |
+| Integration/concurrency testing | Are constraints upheld across DB, network, and multiple threads? | Bounded by environment, interleavings, and load. |
+| Static analysis/formal proof | Certain violation classes are proven absent or ruled out under a model. | Requires accurate assumptions and models; carries setup cost. |
 
-Ví dụ mutation testing thay `quantity > available()` thành `quantity >= available()`. Nếu không có test nào thất bại, bộ kiểm thử đang thiếu ca ranh giới hoặc oracle chưa đủ mạnh. Thêm test `reserve(available())` là cải thiện trực tiếp, không cần tăng số random vô hạn.
+For example, mutation testing changes `quantity > available()` to `quantity >= available()`. If no test fails, the test suite lacks boundary coverage or has a weak oracle. Adding a `reserve(available())` test is a direct improvement—no need to raise random iterations endlessly.
 
-**Code coverage cao chỉ nói những dòng/nhánh nào đã chạy**, không chứng minh các assertion thể hiện đúng nghiệp vụ. Một property sai có thể chạy hàng triệu lần mà vẫn cho cảm giác an toàn giả tạo.
+**High code coverage only tells which lines/branches ran**, not whether assertions reflect business rules accurately. A wrong property can run millions of times while giving a false sense of security.
 
-## 12. Những sai lầm thường gặp
+## 12. Common mistakes
 
-**“Viết nhiều test cùng công thức với implementation là đủ.”** Nếu code và test cùng hiểu nhầm yêu cầu, cả hai đều có thể sai giống nhau. Hãy lấy thuộc tính từ hợp đồng, ví dụ nghiệp vụ và quan hệ độc lập.
+**“Writing many tests with the same formula as the implementation is enough.”** If code and tests share the same misunderstanding of the requirement, both can be wrong together. Derive properties from contracts, business examples, and independent relations.
 
-**“Chạy nhiều trường hợp ngẫu nhiên tự động tìm được trường hợp biên.”** Một bộ sinh đều trên miền rộng có thể rất hiếm tạo đúng ngưỡng. Cần chỉ định ranh giới và các nhóm dữ liệu quan trọng.
+**“Running many random cases automatically finds boundary cases.”** A uniform generator over a wide range may rarely hit exact thresholds. Explicitly specify boundaries and critical data groups.
 
-**“Mọi dữ liệu bất kỳ đều phải được chấp nhận.”** Nhiều phương thức có tiền điều kiện. Property cho đường thành công phải sinh dữ liệu hợp lệ; property cho đầu vào sai phải kiểm tra quy tắc từ chối riêng.
+**“All arbitrary inputs must be accepted.”** Many methods have preconditions. Happy-path properties must generate valid inputs; invalid-input properties must check rejection rules separately.
 
-**“Một ca test thất bại khi random chạy lại được là đủ.”** Phản ví dụ cần seed và đầu vào cụ thể để người khác tái hiện. Sau khi sửa, hãy giữ test regression cho lỗi đã tìm ra.
+**“A failing random test that can re-run is enough.”** Counterexamples need seeds and concrete inputs so others can reproduce them. After fixing, keep a regression test for the discovered bug.
 
-**“Một thuộc tính càng tổng quát càng mạnh.”** Thuộc tính vượt quá phạm vi nghiệp vụ, như bắt một lệnh giữ hàng phải idempotent, có thể sai và dẫn đến thiết kế sai.
+**“A more general property is always stronger.”** A property exceeding business scope, like forcing a reservation command to be idempotent, can be wrong and drive a flawed design.
 
-**“Hàm thuần đúng thì service cũng đúng.”** DB, retry, concurrency và tác dụng phụ ngoài tiến trình cần test và biện pháp bảo vệ ở cấp tương ứng.
+**“If pure functions are right, the service is right.”** DB, retries, concurrency, and out-of-process side effects need tests and safeguards at their respective levels.
 
-**“Shrinking luôn đưa ra lỗi nhỏ nhất.”** Công cụ thường cố gắng thu nhỏ phản ví dụ theo thuật toán của bộ sinh, nhưng không cam kết tìm tối ưu toàn cục. Dữ liệu có ràng buộc chéo có thể cần bộ sinh tốt hơn.
+**“Shrinking always yields the smallest possible error.”** Tools try to shrink counterexamples via generator algorithms, without guaranteeing global optimality. Cross-constrained data may need better generators.
 
-**“Property test thay thế mọi test ví dụ.”** Những kịch bản nghiệp vụ, lỗi đã từng xảy ra và hợp đồng API cụ thể vẫn nên được biểu diễn bằng ví dụ dễ đọc.
+**“Property tests replace all example tests.”** Key business scenarios, past defects, and concrete API contracts should still be expressed as readable examples.
 
-## 13. Quy trình thực hành khi kiểm tra một chức năng mới
+## 13. Practical workflow when testing a new feature
 
-1. **Xác định phạm vi và hợp đồng.** Đầu vào nào hợp lệ, bất biến nào phải giữ và trạng thái nào được quan sát?
-2. **Viết ví dụ chấp nhận quan trọng.** Ghi các ca thông thường, đầu vào không hợp lệ và đúng ranh giới theo yêu cầu.
-3. **Rút ra các thuộc tính.** Bảo toàn, đơn điệu, nghịch đảo, tương đương, thứ tự và kết quả khi thao tác bị từ chối.
-4. **Kiểm tra tính đúng của từng mệnh đề.** Thử tìm phản ví dụ về mặt nghiệp vụ trước khi đưa vào test.
-5. **Thiết kế bộ sinh có ý thức.** Sinh trực tiếp miền hợp lệ, bổ sung miền sai và các phân bố có chủ đích ở ngưỡng.
-6. **Gắn khả năng tái hiện.** Lưu seed, input, chuỗi command và phiên bản môi trường khi thất bại.
-7. **Thu nhỏ, sửa và lưu ca regression.** Biến một lần tìm được lỗi thành bảo vệ lâu dài.
-8. **Kiểm tra đúng tầng trách nhiệm.** Bất biến của object kiểm bằng unit test; bất biến liên DB, API và concurrency cần kiểm chứng tích hợp phù hợp.
-9. **Đánh giá sức mạnh test theo lỗi có thể bắt.** Kết hợp review thuộc tính, boundary test và mutation testing nếu có ích.
-10. **Cập nhật test khi hợp đồng đổi.** Nếu nghiệp vụ cho phép giữ quá tồn kho theo hạn mức, không giữ property cũ như một “chân lý” bất biến.
+1. **Define scope and contract.** Which inputs are valid, which invariants must hold, and what state is observable?
+2. **Write key acceptance examples.** Record normal cases, invalid inputs, and exact boundaries per requirements.
+3. **Derive properties.** Conservation, monotonicity, inverses, equivalence, ordering, and outcomes on rejected operations.
+4. **Validate each statement.** Try finding business counterexamples before putting a property into tests.
+5. **Design generators deliberately.** Generate valid domains directly, add invalid domains, and bias distributions toward thresholds.
+6. **Ensure reproducibility.** Save seeds, inputs, command sequences, and environment versions on failure.
+7. **Shrink, fix, and save regression cases.** Turn a discovered bug into permanent protection.
+8. **Test at the right layer of responsibility.** Object invariants in unit tests; cross-DB, API, and concurrency invariants via proper integration tests.
+9. **Evaluate test strength by catchable bugs.** Combine property reviews, boundary tests, and mutation testing where helpful.
+10. **Update tests when contracts change.** If the business begins allowing over-reservation up to a credit limit, do not treat the old property as an immutable “truth”.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-**Câu 1.** Một test xác nhận `reserve(2)` thành công khi còn 7 sản phẩm. Test này có bắt được lỗi dùng `quantity >= available` để từ chối không?
+**Question 1.** A test confirms `reserve(2)` succeeds when 7 items remain. Will this test catch a bug that uses `quantity >= available` to reject?
 
-*Gợi ý:* Không. Cần thử `reserve(7)` khi `available=7`, hoặc sinh lượng giữ đúng ranh giới. Thuộc tính phải cho phép giữ toàn bộ lượng có thể giữ.
+*Hint:* No. You need `reserve(7)` when `available=7`, or a generator hitting the exact boundary. Properties must allow reserving the entire available amount.
 
-**Câu 2.** Thuộc tính “`release(q)` là phép nghịch đảo của `reserve(q)`” cần giả định gì?
+**Question 2.** What assumptions does the property “`release(q)` is the inverse of `reserve(q)`” require?
 
-*Gợi ý:* `reserve(q)` phải hợp lệ, trạng thái không bị thao tác khác xen vào và `release(q)` có thể hoàn đúng lượng đã giữ. Với hệ thống có mã giữ chỗ, thu phí hoặc sự kiện, cần nói rõ những phần trạng thái được mong đợi phục hồi.
+*Hint:* `reserve(q)` must be valid, no other operation interferes with state in between, and `release(q)` can return the exact reserved amount. In systems with reservation IDs, fees, or events, specify which parts of state are expected to be restored.
 
-**Câu 3.** Khi sinh `onHand` và `reserved` độc lập từ toàn bộ miền `int`, rồi bỏ các cặp không hợp lệ, có vấn đề gì?
+**Question 3.** What problem occurs when generating `onHand` and `reserved` independently across the entire `int` range and filtering out invalid pairs?
 
-*Gợi ý:* Phần lớn dữ liệu có thể bị loại; test thực tế kiểm quá ít trạng thái hợp lệ. Nên sinh `reserved` dựa trên `onHand` để dữ liệu đáp ứng tiền điều kiện.
+*Hint:* Most inputs will be discarded; the test ends up checking very few valid states. Generate `reserved` based on `onHand` so inputs satisfy preconditions.
 
-**Câu 4.** Một property chạy 100.000 lần và đều xanh. Có thể khẳng định chương trình đúng với mọi đầu vào không?
+**Question 4.** A property runs 100,000 times and passes every time. Can we state the program is correct for all inputs?
 
-*Gợi ý:* Không. Kết quả là bằng chứng trên tập dữ liệu đã sinh, trong môi trường đã chạy; có thể còn miền chưa được sinh hoặc mệnh đề test đang thiếu/hiểu sai yêu cầu.
+*Hint:* No. The result is evidence only over the generated dataset in the run environment; uncovered domains may remain or the test statement might miss or misinterpret requirements.
 
-**Câu 5.** Vì sao unit property test của `InventoryState` chưa đủ để kết luận hai HTTP request giữ hàng đồng thời không thể vượt tồn kho?
+**Question 5.** Why is a unit property test on `InventoryState` insufficient to conclude that two concurrent HTTP reservation requests cannot exceed stock?
 
-*Gợi ý:* Đối tượng thuần không mô hình hóa giao dịch, dữ liệu chia sẻ và lịch thực thi đồng thời. Cần kiểm thử và cơ chế cập nhật nguyên tử ở cấp repository/dịch vụ.
+*Hint:* Pure value objects do not model transactions, shared data, or concurrent execution schedules. Atomic updates and tests at the repository/service level are required.
 
-**Câu 6.** Khi jqwik tìm một input gây lỗi rồi thu gọn nó, nên làm gì sau khi sửa implementation?
+**Question 6.** After jqwik finds a failing input and shrinks it, what should you do after fixing the implementation?
 
-*Gợi ý:* Lưu ca tối giản thành regression test có tên rõ, giữ property test để tiếp tục khám phá, và ghi nguyên nhân cùng thay đổi hợp đồng nếu có.
+*Hint:* Save the minimized case as a clearly named regression test, keep the property test for ongoing exploration, and document the root cause and any contract updates.
 
-## Ghi nhớ
+## Key takeaways
 
-- **Ví dụ cố định** cho biết một vài tình huống mong đợi; **thuộc tính** mô tả quy luật cần đúng trong toàn miền được đặc tả.
-- Bất biến, hậu điều kiện, quan hệ bảo toàn, nghịch đảo và metamorphic relation là nguồn xây dựng oracle có giá trị.
-- **Chất lượng bộ sinh quan trọng hơn số lần chạy đơn thuần**: hãy chủ động có ranh giới, trường hợp rỗng, giá trị lớn và trình tự nghiệp vụ đáng ngờ.
-- Seed, shrinking và regression test giúp biến lỗi ngẫu nhiên thành ca tái hiện và bảo vệ lâu dài.
-- Bằng chứng kiểm thử luôn có **phạm vi và giới hạn**. Hãy kết hợp property test với ví dụ nghiệp vụ, kiểm thử tích hợp, kiểm tra đồng thời và review hợp đồng khi cần.
+- **Fixed examples** show specific expected scenarios; **properties** describe rules that must hold across the entire specified domain.
+- Invariants, postconditions, conservation laws, inverses, and metamorphic relations are valuable sources for building oracles.
+- **Generator quality matters more than iteration count alone**: deliberately include boundaries, empty cases, large values, and suspicious business sequences.
+- Seeds, shrinking, and regression tests turn random failures into reproducible cases and lasting protection.
+- Test evidence always has **scope and limits**. Combine property tests with business examples, integration tests, concurrency checks, and contract reviews as needed.
 
-**Câu hỏi thực hành:** “Ngoài vài đầu vào đã viết trong test, điều gì về kết quả hoặc trạng thái **bắt buộc luôn đúng** với mọi đầu vào hợp lệ?” Câu trả lời là nơi bắt đầu để thiết kế những thuộc tính kiểm thử đáng giá.
+**Practice prompt:** “Beyond the few inputs already written in tests, what about the result or state **must always hold** for every valid input?” That answer is where designing valuable test properties begins.

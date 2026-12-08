@@ -1,26 +1,26 @@
-# Điểm xử lý ngoại lệ và các giới hạn theo công cụ
+# Exception Handler Join Points and Tool-Specific Limitations
 
-## 1. Vì sao điểm xử lý ngoại lệ là một điểm can thiệp đáng tìm hiểu?
+## 1. Why Are Exception Handler Points Worth Studying as Join Points?
 
-Trong lập trình hướng khía cạnh (**Aspect-Oriented Programming — AOP**), một **join point (điểm nối/điểm can thiệp)** là vị trí trong luồng thực thi mà cơ chế AOP có thể cho phép gắn thêm hành vi. Các điểm liên quan đến ngoại lệ đặc biệt quan trọng vì chúng quyết định *lỗi được quan sát lúc nào*, *ai thực sự nhận lỗi*, và *lỗi đã được xử lý hay vẫn tiếp tục lan truyền*.
+In Aspect-Oriented Programming (**AOP**), a **join point** is a location in the execution flow where an AOP mechanism may allow attaching additional behavior. Exception-related points are especially important because they determine *when an error is observed*, *who actually receives the error*, and *whether the error has been handled or continues propagating*.
 
-Java phân biệt rõ hai hiện tượng:
+Java clearly distinguishes two phenomena:
 
-- **Một thao tác kết thúc bằng ngoại lệ:** ngoại lệ thoát khỏi lời gọi/phương thức đang được quan sát; advice kiểu **after throwing** có thể được kích hoạt ở ranh giới này nếu công nghệ AOP hỗ trợ.
-- **Một exception handler được đi vào:** luồng thực thi đến phần `catch` phù hợp với ngoại lệ; ở những cơ chế có hỗ trợ **exception-handler join point**, chính điểm bước vào handler này có thể là nơi advice chạy.
+- **An operation ending with an exception:** the exception escapes the observed call/method; **after-throwing** advice can trigger at this boundary if the AOP technology supports it.
+- **An exception handler being entered:** execution control enters a `catch` block matching the exception; in mechanisms that support **exception-handler join points**, entering this handler itself can be where advice runs.
 
-Đây là **hai điểm khác nhau**. Một ngoại lệ có thể đã được bắt và xử lý bên trong phương thức, khiến phương thức trả về bình thường: handler đã chạy nhưng **không có after throwing tại ranh giới phương thức ấy**. Ngược lại, một ngoại lệ thoát khỏi phương thức không nhất thiết có handler nằm trong phương thức đó.
+These are **two different points**. An exception may be caught and handled inside a method so that the method returns normally: the handler ran, yet **there is no after-throwing event at that method's boundary**. Conversely, an exception escaping a method does not necessarily have a handler inside that method.
 
-Đề bài này tập trung vào việc hiểu đúng **điểm xử lý ngoại lệ**, những gì advice có thể biết ở đó, và những **giới hạn tùy công cụ** (proxy, weaving, join point model, kiểu ngoại lệ, bất đồng bộ).
+This topic focuses on properly understanding **exception handler join points**, what advice can know there, and **tool-dependent limitations** (proxies, weaving, join point models, exception types, asynchrony).
 
-## 2. Ôn lại vòng đời ngoại lệ ở Java
+## 2. Reviewing the Exception Lifecycle in Java
 
-Xét chương trình ý niệm:
+Consider a conceptual program:
 
 ~~~java
 String readValue() {
     try {
-        return load(); // có thể ném IllegalStateException
+        return load(); // may throw IllegalStateException
     } catch (IllegalStateException problem) {
         return "fallback";
     } finally {
@@ -29,106 +29,106 @@ String readValue() {
 }
 ~~~
 
-Luồng chạy gồm các bước:
+Execution flow proceeds in steps:
 
-1. `load()` được gọi trong `try`.
-2. Nếu `load()` thành công, khối `catch` bị bỏ qua, `finally` vẫn thực thi trước khi phương thức trả về.
-3. Nếu `load()` ném `IllegalStateException`, Java tìm khối `catch` tương thích theo thứ tự khai báo; handler tương ứng được đi vào.
-4. Handler ở ví dụ trả về `"fallback"`, sau đó `finally` chạy; với điều kiện `release()` không ném lỗi, phương thức **trả về bình thường**.
-5. Nếu không có handler phù hợp trong phương thức, hoặc handler ném lại lỗi, ngoại lệ tiếp tục lan lên các lời gọi phía ngoài.
-6. Nếu `release()` trong `finally` ném ngoại lệ, chính ngoại lệ mới có thể thay đổi kết quả quan sát được, thậm chí che lỗi trước đó. Vì thế cần xem toàn bộ cấu trúc xử lý.
+1. `load()` is called inside `try`.
+2. If `load()` succeeds, the `catch` block is skipped, while `finally` still executes before the method returns.
+3. If `load()` throws `IllegalStateException`, Java searches for a compatible `catch` block in declaration order; the matching handler is entered.
+4. The handler in the example returns `"fallback"`, then `finally` runs; provided `release()` does not throw, the method **returns normally**.
+5. If there is no matching handler in the method, or the handler rethrows the error, the exception keeps propagating to outer callers.
+6. If `release()` inside `finally` throws an exception, that new exception can change the observed outcome or even mask the earlier error. Hence the entire handling structure must be considered.
 
-Trong Java, lựa chọn handler dựa trên kiểu ngoại lệ và tính tương thích với khai báo `catch`. Ví dụ, `catch (RuntimeException e)` có thể nhận `IllegalArgumentException` hoặc `IllegalStateException`, vì chúng là kiểu con của `RuntimeException`. Với nhiều `catch`, thứ tự và ràng buộc của ngôn ngữ quyết định handler nào hợp lệ và được chọn.
+In Java, handler selection is based on exception type and compatibility with the `catch` declaration. For example, `catch (RuntimeException e)` can receive `IllegalArgumentException` or `IllegalStateException` because they are subtypes of `RuntimeException`. With multiple `catch` blocks, declaration order and language rules determine which handler is valid and chosen.
 
-**Điểm handler không phải nơi ngoại lệ được tạo ra bằng `throw`.** Nếu một câu lệnh `throw` xuất hiện trong hàm A, còn `catch` xử lý ở hàm B phía ngoài, vị trí tạo ngoại lệ và vị trí vào handler nằm ở hai phần khác nhau của chương trình.
+**A handler point is not where the exception was created with `throw`.** If a `throw` statement occurs in function A while the handling `catch` is in outer function B, the throw site and handler entry live in two different parts of the program.
 
-## 3. Phân biệt bốn loại sự kiện cần quan sát
+## 3. Distinguishing Four Observable Event Types
 
-| Sự kiện | Khi xảy ra | Điểm quan sát phù hợp | Điều không thể suy ra |
+| Event | When it occurs | Appropriate observation point | What cannot be inferred |
 | --- | --- | --- | --- |
-| **Throw** | Mã thực hiện `throw` hoặc thao tác gây ra ngoại lệ | Điểm ném (nếu cơ chế hỗ trợ) | Chưa biết cuối cùng có được xử lý hay không |
-| **Handler entry** | Luồng chuyển vào `catch` phù hợp | Exception-handler join point (nếu có) | Chưa biết handler sẽ nuốt, ném lại hay đổi lỗi |
-| **Exceptional method exit** | Ngoại lệ thoát khỏi phương thức đang quan sát | Advice `after throwing` tại method execution/call | Không thấy các lỗi đã xử lý hoàn toàn bên trong |
-| **Normal method exit** | Phương thức trả kết quả, kể cả kết quả dự phòng sau `catch` | Advice `after returning` | Không chứng minh bên trong chưa từng có ngoại lệ |
+| **Throw** | Code executes `throw` or an operation causes an exception | Throw site (if supported by the mechanism) | Not yet known whether it will ultimately be handled |
+| **Handler entry** | Control transfers into a matching `catch` | Exception-handler join point (if available) | Not yet known whether the handler will swallow, rethrow, or replace the error |
+| **Exceptional method exit** | Exception escapes the observed method | `after throwing` advice at method execution/call | Does not see errors handled completely inside |
+| **Normal method exit** | Method returns a result, including a fallback value after `catch` | `after returning` advice | Does not prove no exception occurred internally |
 
-Ví dụ:
+Example:
 
 ~~~text
 Caller
   |
   +-> operation()
          |
-         +-> riskyCall() ---- ném IllegalStateException ----+
-         |                                                   |
-         +<------------------- catch IllegalStateException <-+
+         +-> riskyCall() ---- throws IllegalStateException ---+
+         |                                                    |
+         +<------------------- catch IllegalStateException <--+
          |                     [handler entry]
          |                     return "fallback"
          |
   <------ "fallback" (normal return)
 ~~~
 
-Tại `operation()`, có **handler entry**, rồi **normal return**. Một aspect chỉ quan sát `after throwing` tại ranh giới `operation()` sẽ không nhận được sự kiện lỗi này. Điều đó không có nghĩa aspect vận hành sai; pointcut đơn giản là nhắm tới **một loại điểm can thiệp khác**.
+At `operation()`, there is a **handler entry** and then a **normal return**. An aspect observing only `after throwing` at `operation()`'s boundary will not receive this error event. That does not mean the aspect malfunctioned; the pointcut simply targets **a different kind of join point**.
 
-Nếu handler thực hiện `throw e;`, lỗi có thể tiếp tục thoát ra và tạo thêm sự kiện exceptional exit ở ranh giới bên ngoài. Nếu handler đổi thành ngoại lệ khác, lời gọi bên ngoài nhìn thấy ngoại lệ mới, còn tại handler entry ban đầu có thể quan sát ngoại lệ cũ. Cần quyết định **muốn đo “đã xảy ra lỗi”, “đã xử lý lỗi”, hay “tác vụ cuối cùng thất bại”** trước khi chọn join point.
+If the handler executes `throw e;`, the error can keep escaping and produce an exceptional exit event at the outer boundary. If the handler replaces it with a different exception, the outer call sees the new exception while the initial handler entry may observe the old one. Decide **whether you want to measure "an error occurred", "an error was handled", or "the operation ultimately failed"** before selecting a join point.
 
-## 4. Exception-handler join point thực chất là gì?
+## 4. What Is an Exception-Handler Join Point Actually?
 
-Với một cơ chế AOP hỗ trợ điểm xử lý ngoại lệ, **exception-handler join point** thường đại diện cho thời điểm điều khiển chuyển đến một handler `catch` được chọn trong chương trình. Đây là điểm theo *cấu trúc xử lý ngoại lệ*, chứ không chỉ là việc một phương thức trả về hoặc ném lỗi.
+In an AOP mechanism supporting exception handler points, an **exception-handler join point** typically represents the moment control transfers to a selected `catch` handler in the program. This is a point tied to *exception-handling structure*, not merely to whether a method returns or throws.
 
-Mô hình khái niệm:
+Conceptual model:
 
 ~~~text
 try {
     perform();
 } catch (SpecificProblem problem) {
-    // [handler join point: khi catch này được đi vào]
+    // [handler join point: when this catch is entered]
     recover(problem);
 }
 ~~~
 
-Một advice gắn vào điểm này có thể được thiết kế để ghi nhận loại lỗi, tên vùng xử lý (nếu cơ chế cung cấp), thông tin truy vết hoặc thống kê số lần handler được sử dụng. Nhưng phải kiểm tra tài liệu của công cụ để biết các chi tiết quan trọng:
+Advice attached to this point can be designed to record error type, handler region name (if provided by the mechanism), trace details, or usage counts of the handler. However, check tool documentation for crucial details:
 
-- **Có hỗ trợ loại join point “handler” hay không?** Một công cụ chỉ bao phương thức bằng proxy thường không có điểm can thiệp ở bên trong khối `catch`.
-- **Có thể chọn handler theo kiểu ngoại lệ không?** Nếu có, quy tắc chọn dựa trên kiểu khai báo `catch`, kiểu lỗi thực tế, hay một tiêu chí khác?
-- **Advice chạy ở vị trí chính xác nào?** Trước thân handler, sau handler, hay bao quanh xử lý? Không tự giả định mọi kiểu advice đều khả dụng ở handler join point.
-- **Advice được cung cấp những giá trị nào?** Có thấy biến ngoại lệ, chữ ký phương thức chứa handler, target và các biến cục bộ khác không? Các biến này không mặc nhiên được công cụ cung cấp.
-- **Nếu advice ném lỗi thì sao?** Nó có thể làm gián đoạn việc phục hồi mà handler dự định thực hiện; đây là thay đổi ngữ nghĩa chương trình.
-- **Handler do trình biên dịch tạo và handler ngầm định có được tính không?** Công nghệ bytecode và cách biên dịch có thể ảnh hưởng các vị trí thực sự có thể quan sát.
+- **Is the "handler" join point kind supported?** A tool that only wraps methods via proxies generally has no join point inside a `catch` block.
+- **Can handlers be selected by exception type?** If so, is selection based on the declared `catch` type, the runtime error type, or another criterion?
+- **Where exactly does advice run?** Before the handler body, after the handler, or wrapping the handling? Do not assume all advice kinds are available on handler join points.
+- **Which values are exposed to advice?** Are the exception variable, enclosing method signature, target, and other local variables visible? These are not guaranteed by default across tools.
+- **What if advice throws an error?** It can disrupt the recovery the handler intended to perform; that alters program semantics.
+- **Are compiler-generated and implicit handlers included?** Bytecode technology and compilation details can affect which points are actually observable.
 
-Chính vì thế, cách nói chính xác là: **handler là một loại join point có thể được hỗ trợ trong một số mô hình AOP**. Không phải mọi AOP engine đều có khả năng chặn `catch`, và không thể coi một phương thức `after throwing` là tương đương với handler join point.
+Therefore, the accurate phrasing is: **handler is a join point kind that may be supported in some AOP models**. Not every AOP engine can intercept `catch`, and method-level `after throwing` cannot be treated as equivalent to a handler join point.
 
-## 5. Giới hạn theo cách kết hợp aspect vào chương trình
+## 5. Limitations by How Aspects Are Combined Into the Program
 
-### 5.1. Cơ chế dựa trên proxy
+### 5.1. Proxy-Based Mechanisms
 
-Một proxy nằm giữa caller và target có thể quan sát sự kiện **lời gọi qua proxy**: tham số, trả về, ngoại lệ thoát ra từ lời gọi. Nhưng nó thường không nhìn được từng câu lệnh bên trong target, bao gồm `try`, `catch` và các handler nội bộ.
+A proxy sitting between caller and target can observe events of **calls through the proxy**: arguments, return values, and exceptions escaping from the call. Yet it typically cannot inspect individual statements inside the target, including `try`, `catch`, and internal handlers.
 
-Ví dụ, phương thức `fetch()` ném lỗi rồi tự `catch` và trả `"cached"`. Với proxy bao quanh `fetch()`, kết quả chỉ là **một lời gọi thành công trả `"cached"`**. Proxy không biết chắc handler có chạy, trừ khi target chủ động phát sự kiện hoặc có cơ chế can thiệp bên trong khác.
+For instance, method `fetch()` throws an error, catches it internally, and returns `"cached"`. To a proxy wrapping `fetch()`, the outcome is simply **a successful call returning `"cached"`**. The proxy cannot know for sure whether a handler ran unless the target explicitly emits an event or another internal interception mechanism exists.
 
-Các giới hạn quen thuộc của proxy còn gồm:
+Familiar proxy limitations also include:
 
-- Lời gọi đi thẳng vào target, bỏ qua proxy, không được can thiệp.
-- Lời gọi nội bộ giữa các phương thức qua `this` có thể không đi qua proxy (**self-invocation**).
-- Loại phương thức can thiệp được phụ thuộc kỹ thuật proxy: interface, class, khả năng override và các ràng buộc truy cập. Không áp dụng một giả định cho mọi kiểu proxy.
-- Một proxy method-call không tự động thêm join point cho constructor, truy cập field, lệnh `throw` hoặc khối `catch`.
+- Calls going straight to the target, bypassing the proxy, are not intercepted.
+- Internal calls between methods via `this` may not pass through the proxy (**self-invocation**).
+- Which methods can be intercepted depends on proxy technique: interfaces, classes, overridability, and access constraints. Do not apply one assumption across all proxy styles.
+- A method-call proxy does not automatically add join points for constructors, field accesses, `throw` statements, or `catch` blocks.
 
-### 5.2. Cơ chế weaving ở mức bytecode/mã biên dịch
+### 5.2. Bytecode / Compile-Time Weaving Mechanisms
 
-Một cơ chế weaving có thể chèn hành vi ở phạm vi sâu hơn, bao gồm các điểm bên trong thân phương thức **nếu mô hình join point của nó hỗ trợ**. Khả năng này cần kiểm tra rõ chứ không thể suy ra chỉ từ tên “weaver”.
+A weaving mechanism can insert behavior at deeper scope, including points inside method bodies **if its join point model supports them**. This capability must be verified explicitly rather than inferred from the name "weaver".
 
-Các yếu tố phụ thuộc công cụ gồm thời điểm kết hợp (biên dịch, hậu biên dịch hoặc nạp lớp), lớp nào nằm trong phạm vi weaving, thư viện bên thứ ba có được biến đổi hay không, các lớp do JDK quản lý và các giới hạn về module/classloader.
+Tool-dependent factors include weaving time (compile-time, post-compile, or load-time), which classes are in weaving scope, whether third-party libraries are transformed, JDK-managed classes, and module/classloader boundaries.
 
-Một join point tồn tại trên lý thuyết nhưng nằm trong lớp **không được weaving** vẫn không tạo advice. Điều này thường gây hiểu nhầm “pointcut đã đúng nhưng không có log”.
+A theoretical join point inside a class that is **not woven** still produces no advice. This commonly causes the misunderstanding "the pointcut is right, yet there is no log".
 
-### 5.3. Giới hạn cú pháp pointcut và kiểu advice
+### 5.3. Pointcut Syntax and Advice Kind Limitations
 
-Không phải mọi ngôn ngữ pointcut đều có toán tử chọn handler; không phải kiểu advice nào cũng áp dụng được lên mọi loại join point. Nếu cần tham chiếu ngoại lệ trong `catch`, phải xác minh cú pháp binding tương ứng. Không dùng cú pháp của một công nghệ để suy đoán rằng công nghệ khác hỗ trợ tương tự.
+Not every pointcut language has an operator for selecting handlers; not every advice kind applies to every join point kind. If you need to reference the exception in `catch`, verify the corresponding binding syntax. Do not use one technology's syntax to guess that another technology supports the same thing.
 
-## 6. Ví dụ Java 17+: chứng minh handler entry khác exceptional exit
+## 6. Java 17+ Example: Proving Handler Entry Differs From Exceptional Exit
 
-Ví dụ chạy độc lập dưới đây dùng **Java thuần**. Dòng `HANDLER` được gọi *tường minh trong `catch`* để mô phỏng sự kiện “đi vào handler”. Các dòng `RETURN` và `THROWING` được ghi bởi **JDK dynamic proxy**, đại diện cho điều proxy có thể quan sát ở ranh giới phương thức. Đây là mô phỏng cơ chế, không phải triển khai một bộ weaving handler join point.
+The standalone runnable example below uses **pure Java**. The `HANDLER` line is called *explicitly inside `catch`* to simulate the "entering handler" event. The `RETURN` and `THROWING` lines are logged by a **JDK dynamic proxy**, representing what a proxy can observe at the method boundary. This is a mechanism simulation, not an implementation of a handler join point weaver.
 
-Tạo file `ExceptionJoinPointDemo.java`:
+Create file `ExceptionJoinPointDemo.java`:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -217,14 +217,14 @@ public final class ExceptionJoinPointDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng Java 17 trở lên:
+Compile and run with Java 17 or newer:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 ExceptionJoinPointDemo.java
 java ExceptionJoinPointDemo
 ~~~
 
-Kết quả tiêu chuẩn đã được đối chiếu sau khi biên dịch:
+Standard verified output after compilation:
 
 ~~~text
 HANDLER recover: offline
@@ -239,22 +239,22 @@ RETURN succeed: done
 CALL succeed: done
 ~~~
 
-Phân tích chính xác bốn trường hợp:
+Exact analysis of the four cases:
 
-1. **`recover()`:** Có ngoại lệ `IllegalStateException`, handler `catch` được đi vào và trả giá trị dự phòng. Proxy quan sát **RETURN**, không có **THROWING** tại ranh giới `recover()`.
-2. **`rethrow()`:** Handler được đi vào rồi ném lại ngoại lệ ban đầu. Proxy quan sát **THROWING** khi ngoại lệ thoát khỏi phương thức. Một handler join point và một sự kiện exceptional exit có thể cùng xuất hiện trong một lời gọi.
-3. **`fail()`:** Ngoại lệ thoát khỏi phương thức mà không có handler nội bộ. Proxy quan sát **THROWING**, còn caller bắt ngoại lệ ở mức cao hơn.
-4. **`succeed()`:** Không có ngoại lệ. Proxy chỉ quan sát **RETURN**.
+1. **`recover()`:** An `IllegalStateException` occurs, the `catch` handler is entered, and a fallback value is returned. The proxy observes **RETURN**, with no **THROWING** at `recover()`'s boundary.
+2. **`rethrow()`:** The handler is entered and then rethrows the original exception. The proxy observes **THROWING** when the exception escapes the method. Both a handler join point and an exceptional exit event can occur in a single call.
+3. **`fail()`:** An exception escapes the method with no internal handler. The proxy observes **THROWING**, while the caller catches the exception at a higher level.
+4. **`succeed()`:** No exception. The proxy observes only **RETURN**.
 
-Phương thức `invokeObserved()` bóc lớp `InvocationTargetException` được tạo bởi reflection, rồi ném lại nguyên nhân gốc. Nếu không bóc, log có thể nhầm ngoại lệ nghiệp vụ thành lỗi của API phản chiếu. Ví dụ dùng các ngoại lệ unchecked để không cần khai báo `throws` trong interface; checked exception cần hợp đồng `throws` hoặc cách chuyển đổi rõ ràng phù hợp với proxy.
+Method `invokeObserved()` unwraps the `InvocationTargetException` created by reflection and rethrows the original cause. Without unwrapping, logs could mistake a business exception for a reflection API error. The example uses unchecked exceptions to avoid declaring `throws` in the interface; checked exceptions require a `throws` contract or explicit handling suited to the proxy.
 
-Điểm quan trọng nhất: **proxy không hề phát hiện trực tiếp câu lệnh `catch`**. Ta chủ động gọi `onHandlerEntry()` trong mã target để minh họa vị trí handler. Muốn can thiệp vào handler không sửa trực tiếp mã nghiệp vụ, phải chọn công cụ có khả năng tương ứng và bảo đảm vùng mã ấy thực sự được kết hợp.
+Most importantly: **the proxy did not directly detect the `catch` statement at all**. We explicitly invoked `onHandlerEntry()` inside target code to illustrate the handler position. To intervene at handlers without editing business code directly, choose a tool with that capability and ensure the code region is actually woven.
 
-## 7. Catch handler, after throwing, finally và “handled” khác nhau ra sao?
+## 7. How Do Catch Handler, After Throwing, Finally, and "Handled" Differ?
 
-Một advice kiểu **after throwing** dùng để quan sát khi join point đang theo dõi kết thúc bằng ngoại lệ, ví dụ lần thực thi phương thức vừa ném lỗi ra ngoài. **Handler join point** là thời điểm một khối `catch` cụ thể bắt đầu xử lý. **Finally** là cơ chế Java đảm bảo chạy khối dọn dẹp trong phạm vi `try` phù hợp; nó không đồng nghĩa với “một handler đã xử lý ngoại lệ”.
+An **after-throwing** advice observes when the tracked join point terminates with an exception—for instance, a method execution throwing an error outward. A **handler join point** is the point when a specific `catch` block begins handling. **Finally** is a Java mechanism guaranteeing cleanup block execution within an enclosing `try`; it does not mean "a handler handled an exception".
 
-Một kịch bản phức tạp:
+A complex scenario:
 
 ~~~java
 String load() {
@@ -262,112 +262,112 @@ String load() {
         return readPrimary();
     } catch (IllegalStateException original) {
         logFailure(original);
-        return readFallback(); // có thể ném ngoại lệ khác
+        return readFallback(); // may throw another exception
     } finally {
-        closeResource(); // cũng có thể ném ngoại lệ
+        closeResource(); // may also throw an exception
     }
 }
 ~~~
 
-Đoạn này là **mã minh họa không độc lập**: `readPrimary()`, `logFailure()`, `readFallback()` và `closeResource()` đại diện cho các thao tác ứng dụng.
+This is a **non-standalone illustrative snippet**: `readPrimary()`, `logFailure()`, `readFallback()`, and `closeResource()` represent application operations.
 
-Từ đoạn mã này không thể kết luận mọi lần vào `catch` đều dẫn đến trả về thành công. `readFallback()` có thể lỗi, hoặc `closeResource()` có thể thay đổi kết quả khi kết thúc. Một advice quan sát **entry vào handler** chỉ biết handler vừa bắt đầu; một advice quan sát **exceptional exit** ở cuối `load()` biết ngoại lệ cuối cùng thoát ra; một advice quan sát **normal return** chỉ biết có kết quả cuối cùng. Các sự kiện có ý nghĩa khác nhau.
+From this code you cannot conclude that every entry into `catch` results in a successful return. `readFallback()` might fail, or `closeResource()` might alter the outcome upon exit. Advice observing **handler entry** only knows the handler just started; advice observing **exceptional exit** at the end of `load()` sees the final escaping exception; advice observing **normal return** only knows there is a final result. These events have different meanings.
 
-Nếu ứng dụng dùng `try-with-resources`, Java cũng có cơ chế quản lý ngoại lệ khi đóng tài nguyên và có thể gắn ngoại lệ đóng thành **suppressed exception** của lỗi chính. Khi muốn audit nguyên nhân thực tế, cần kiểm tra cả `Throwable.getSuppressed()` trong những trường hợp phù hợp, thay vì chỉ nhìn thông điệp của ngoại lệ cuối.
+If the application uses `try-with-resources`, Java also manages exceptions thrown when closing resources and can attach closing exceptions as **suppressed exceptions** on the primary error. When auditing real root causes, check `Throwable.getSuppressed()` in appropriate cases rather than looking solely at the final exception's message.
 
-## 8. Những giới hạn khác thường bị bỏ sót
+## 8. Other Commonly Overlooked Limitations
 
-### 8.1. Checked exception, unchecked exception và `Error`
+### 8.1. Checked Exceptions, Unchecked Exceptions, and `Error`
 
-`catch (Exception e)` không bao quát mọi `Throwable` vì `Error` không là lớp con của `Exception`. Chọn handler cần hiểu hệ phân cấp kiểu ngoại lệ. Một advice `after throwing` có thể được cấu hình lọc các loại lỗi khác nhau tùy công cụ. Không đưa ra giả định “mọi thất bại đều là Exception” khi thiết kế logging hoặc metrics.
+`catch (Exception e)` does not cover every `Throwable` because `Error` is not a subclass of `Exception`. Selecting handlers requires understanding the exception type hierarchy. An `after throwing` advice can be configured to filter different error types depending on the tool. Do not assume "every failure is an Exception" when designing logging or metrics.
 
-Khi proxy xử lý checked exception không nằm trong chữ ký `throws` của interface, cơ chế có thể phải bọc nó theo quy tắc proxy của Java. Phần mềm gọi qua proxy có thể thấy **kiểu lỗi khác với lỗi gốc**. Cần giữ rõ hợp đồng `throws`, kiểm tra loại ngoại lệ thực tế caller quan sát, và phân biệt lỗi của target với lỗi phát sinh từ advice.
+When a proxy handles a checked exception absent from the interface's `throws` signature, Java's proxy rules may force wrapping it. Software calling through the proxy may see **a different exception type than the original error**. Keep `throws` contracts clear, verify the actual exception type observed by callers, and distinguish target errors from errors originating inside advice.
 
-### 8.2. Re-throw, đổi lỗi và ngoại lệ do advice phát sinh
+### 8.2. Re-Throw, Error Translation, and Advice-Thrown Exceptions
 
-Nếu handler `throw original;` thì lời gọi bên ngoài có thể nhận lại nguyên nhân cũ. Nếu handler `throw new DomainFailure(original);` thì sự kiện bên ngoài phản ánh ngoại lệ mới với `cause` là lỗi cũ. Nếu advice tự ném lỗi khi ghi audit, lỗi này cũng có thể khiến phương thức kết thúc khác đi.
+If a handler runs `throw original;`, outer calls can receive the original cause again. If a handler runs `throw new DomainFailure(original);`, the outer event reflects the new exception with `cause` set to the old error. If advice itself throws an error while logging an audit record, that error can also cause the method to exit differently.
 
-Điểm handler có thể dùng để quan sát ngoại lệ được bắt, **không bảo đảm biết trước handler sẽ nuốt hay ném lại**. Muốn biết kết quả cuối, cần quan sát thêm ranh giới hoàn tất của thao tác hoặc có event sau khi handler xử lý, nếu công nghệ hỗ trợ.
+A handler point can observe the caught exception, **without guaranteeing prior knowledge of whether the handler will swallow or rethrow it**. To know the final outcome, observe the operation's completion boundary as well or have an event after handler execution, if supported by the technology.
 
-### 8.3. Bất đồng bộ: lỗi không nhất thiết thoát tại điểm gọi ban đầu
+### 8.3. Asynchrony: Errors Do Not Necessarily Escape at the Initial Call Site
 
-Phương thức có thể trả `CompletableFuture` ngay lập tức rồi tác vụ chạy sau đó mới thất bại. Khi ấy, method `after returning` ở thời điểm tạo Future có thể đã chạy, trong khi kết quả thực của tác vụ chưa có. Ngoại lệ có thể được lưu trong Future và chỉ hiện ra khi chờ/đọc kết quả hoặc trong callback xử lý hoàn tất.
+A method may return a `CompletableFuture` immediately while the task running later fails. At that point, method `after returning` at Future creation time may already have run, while the task's actual outcome does not exist yet. The exception may be stored in the Future and surface only when awaiting/reading the result or in a completion callback.
 
-Nếu muốn đo lỗi cuối cùng của tác vụ, cần quan sát điểm hoàn tất Future hoặc nơi ngoại lệ được xử lý bất đồng bộ. Không thể chỉ đặt `after throwing` lên phương thức trả Future rồi mặc định thu được mọi lỗi của tác vụ bên trong.
+To measure final task failures, observe the Future's completion point or where the exception is handled asynchronously. You cannot simply attach `after throwing` to the Future-returning method and expect to capture all inner task errors.
 
-### 8.4. Handler do công cụ nhìn thấy và handler do người viết mong đợi
+### 8.4. Tool-Visible Handlers vs. Author-Expected Handlers
 
-Trình biên dịch có thể biến đổi mã điều khiển ngoại lệ, tạo cấu trúc phục vụ `finally` hoặc quản lý tài nguyên. Một số công cụ chỉ phát hiện handler trong class đã weaving; một số chỉ can thiệp ranh giới phương thức; một số có giới hạn với lớp thư viện, classloader, module hoặc bytecode được tối ưu hóa.
+The compiler can transform exception-control code, generating structures for `finally` or resource management. Some tools detect handlers only in woven classes; some intervene only at method boundaries; some have limits with library classes, classloaders, modules, or optimized bytecode.
 
-Do đó, khi kiểm thử handler join point, cần đối chiếu **các khối `catch` thực sự được công cụ quan sát** chứ không suy luận từ cú pháp Java. Nếu cơ chế hỗ trợ pointcut theo kiểu handler, vẫn phải kiểm tra kiểu thực tế và phạm vi biên dịch/weaving trước khi tin rằng mọi handler được khớp.
+Therefore, when testing handler join points, cross-check **which `catch` blocks are actually observed by the tool** rather than inferring from Java syntax. Even when the mechanism supports handler-type pointcuts, verify runtime types and compilation/weaving scope before trusting that every handler matches.
 
-### 8.5. Chính sách dữ liệu và lỗi phụ
+### 8.5. Data Policies and Secondary Errors
 
-Một handler có thể chứa thông tin nhạy cảm trong `message`, `cause` hoặc tham số của lời gọi. Hành vi audit tại handler nên ghi thông tin tối thiểu, tránh in toàn bộ payload hoặc stack trace không kiểm soát. Đồng thời, nếu chính cơ chế ghi sự kiện thất bại, hệ thống phải có chính sách không để lỗi phụ vô tình che lỗi nghiệp vụ hay phá luồng phục hồi.
+A handler may carry sensitive data in `message`, `cause`, or call parameters. Audit behavior at a handler should record minimal information, avoiding uncontrolled dumping of full payloads or stack traces. Meanwhile, if the event-recording mechanism itself fails, the system must have a policy preventing secondary errors from accidentally masking business errors or breaking recovery flow.
 
-## 9. Chọn loại điểm can thiệp theo mục tiêu
+## 9. Choosing the Join Point Kind by Goal
 
-| Mục tiêu quan sát | Nên xem xét điểm nào? | Vì sao? |
+| Observation goal | Which point to consider? | Why? |
 | --- | --- | --- |
-| Biết một khối `catch` cụ thể có được sử dụng | Handler entry nếu engine hỗ trợ, hoặc instrumentation tường minh | Sự kiện xảy ra ngay khi bắt đầu xử lý |
-| Biết lời gọi API trả lỗi cho caller | Exceptional exit / `after throwing` ở ranh giới API | Đo thất bại theo hợp đồng caller |
-| Biết số lần xảy ra lỗi dù được phục hồi nội bộ | Điểm ném hoặc điểm handler đủ rộng, có kiểm soát | Lỗi có thể bị xử lý và không thoát ra ngoài |
-| Biết tác vụ cuối cùng thành công hay không | Ranh giới hoàn tất tác vụ hoặc completion của Future | Một `catch` không quyết định kết quả cuối cùng |
-| Đảm bảo cleanup trên cả nhánh lỗi và thành công | `finally` hoặc advice tương đương trong phạm vi phù hợp | Hành vi cần chạy trên mọi đường rời phạm vi |
-| Theo dõi chính sách phục hồi cụ thể | Handler kết hợp kết quả xử lý nếu có khả năng quan sát | Entry handler chưa chứng minh phục hồi thành công |
+| Know whether a specific `catch` block was used | Handler entry if engine supports it, or explicit instrumentation | Event happens right when handling starts |
+| Know whether an API call returned an error to the caller | Exceptional exit / `after throwing` at the API boundary | Measures failure per caller contract |
+| Know error frequency even when recovered internally | Throw site or suitably broad, controlled handler point | Errors may be handled and never escape outward |
+| Know whether a task ultimately succeeded | Task completion boundary or Future completion | A single `catch` does not decide final outcome |
+| Ensure cleanup on both error and success paths | `finally` or equivalent advice within appropriate scope | Behavior needs to run on all exit paths from the scope |
+| Track a specific recovery policy | Handler combined with handling outcome if observable | Handler entry alone does not prove successful recovery |
 
-Một quy trình áp dụng thực tế:
+A practical workflow:
 
-1. **Viết rõ sự kiện muốn đếm:** số lần phát sinh lỗi, số lần vào handler, số lần phương thức thất bại, hay số tác vụ cuối cùng thất bại?
-2. **Chọn điểm theo ngữ nghĩa sự kiện**, không theo tên advice nghe có vẻ giống nhau.
-3. **Kiểm tra khả năng của công cụ:** join point nào được hỗ trợ, tên pointcut và advice hợp lệ, ngữ cảnh ngoại lệ bind được, phạm vi weaving/proxy.
-4. **Thiết kế ranh giới quan sát:** tránh đếm nhiều lần một lỗi khi nó bị ném qua nhiều lớp; quyết định có phân biệt lỗi được phục hồi và lỗi chưa xử lý hay không.
-5. **Kiểm thử tại đường chạy thật:** kiểm tra handler có nuốt lỗi, handler ném lại, không có handler nội bộ, lỗi trong `finally`, và đường bất đồng bộ nếu ứng dụng dùng.
-6. **Giữ hành vi quan sát an toàn:** không tự đổi exception, kết quả và số lần xử lý nếu yêu cầu chỉ là audit hoặc metrics.
+1. **State clearly which event to count:** error occurrences, handler entries, method failures, or final task failures?
+2. **Select the point by event semantics**, not by similar-sounding advice names.
+3. **Check tool capabilities:** which join points are supported, valid pointcut/advice names, bindable exception context, and weaving/proxy scope.
+4. **Design observation boundaries:** avoid multi-counting one error as it bubbles through layers; decide whether recovered errors and unhandled errors should be separated.
+5. **Test along real execution paths:** test handler swallowing errors, handler rethrowing, no internal handler, errors in `finally`, and async paths if the application uses them.
+6. **Keep observation behavior safe:** do not alter exceptions, outcomes, or retry counts when the requirement is solely audit or metrics.
 
-## 10. Các trường hợp kiểm thử cần có
+## 10. Essential Test Cases
 
-| Trường hợp | Handler nội bộ? | Phương thức cuối cùng ra sao? | Điều cần quan sát |
+| Case | Internal handler? | How does the method finish? | What to observe |
 | --- | --- | --- | --- |
-| Không lỗi | Không | Return bình thường | Không có handler event |
-| Lỗi được phục hồi | Có | Return dự phòng | Handler event, không có exceptional exit tại ranh giới đó |
-| Lỗi bị ném lại | Có | Thoát bằng ngoại lệ | Handler event rồi exceptional exit |
-| Không có handler phù hợp bên trong | Không | Thoát bằng ngoại lệ | Exceptional exit, caller có thể bắt ngoài |
-| Handler tự gây lỗi mới | Có | Có thể thoát bằng lỗi mới | Phân biệt lỗi ban đầu và lỗi cuối |
-| `finally` gây lỗi | Có hoặc không | Có thể đổi lỗi cuối | Nguyên nhân gốc và lỗi cleanup |
-| Trả Future, lỗi xuất hiện sau | Có thể không ở call ban đầu | Phương thức trả Future bình thường; task thất bại sau | Quan sát completion, không chỉ method exit |
-| Gọi target trực tiếp bỏ qua proxy | Tùy target | Theo nghiệp vụ | Không kỳ vọng advice chỉ gắn trên proxy xuất hiện |
+| No error | No | Normal return | No handler event |
+| Recovered error | Yes | Fallback return | Handler event, no exceptional exit at that boundary |
+| Rethrown error | Yes | Exits with exception | Handler event then exceptional exit |
+| No matching internal handler | No | Exits with exception | Exceptional exit, outer caller may catch |
+| Handler throws new error | Yes | May exit with new error | Distinguish original error and final error |
+| `finally` throws error | Yes or no | May change final error | Root cause and cleanup error |
+| Returns Future, error appears later | Maybe not at initial call | Method returns Future normally; task fails later | Observe completion, not just method exit |
+| Direct call bypassing proxy | Depends on target | Per business logic | Do not expect proxy-only advice to appear |
 
-Đừng chỉ chạy unit test trên hàm advice. Với AOP, phải kiểm tra **điểm can thiệp thực sự được chọn và chạy**. Cách dễ nhất là kiểm tra cùng một target ở hai đường: gọi qua ranh giới có advice và gọi trực tiếp; đồng thời kiểm tra số lần handler thật sự được thực thi.
+Do not run unit tests solely on the advice function. With AOP, test **that the join point is actually selected and executed**. The easiest check runs the same target along two paths: calling through the advised boundary and calling directly, while verifying how many times the handler actually ran.
 
-## 11. Lỗi hiểu sai thường gặp
+## 11. Common Misunderstandings
 
-- **“Có throw thì chắc chắn có handler join point tại đó.”** Không đúng; `throw` và `catch` là hai vị trí khác nhau.
-- **“After throwing sẽ bắt được mọi lỗi đã từng xảy ra trong phương thức.”** Không đúng nếu lỗi được xử lý nội bộ và phương thức trả bình thường.
-- **“Có handler join point nghĩa là advice biết recovery thành công.”** Không đúng; vào `catch` mới là bắt đầu xử lý.
-- **“Proxy chặn được cả catch bên trong target.”** Thông thường proxy chỉ nhìn ranh giới lời gọi; cần hỗ trợ weaving hoặc phát sự kiện tường minh để nhìn trong handler.
-- **“Bất kỳ công cụ AOP nào cũng có handler pointcut.”** Mô hình join point và ngôn ngữ pointcut phụ thuộc công cụ.
-- **“Bắt Exception tức là bắt mọi Throwable.”** `Error` không thuộc nhánh `Exception`.
-- **“Một after throwing trên hàm trả Future quan sát luôn lỗi bất đồng bộ.”** Future có thể chỉ báo lỗi về sau.
-- **“Ghi log trong advice không thể ảnh hưởng chương trình.”** Lỗi logging, sửa tham số, biến đổi exception hoặc gọi tiếp sai có thể đổi hành vi thật.
+- **"Where there is a `throw`, there is definitely a handler join point there."** Incorrect; `throw` and `catch` are two different locations.
+- **"After throwing catches every error that ever happened inside the method."** Incorrect if the error is handled internally and the method returns normally.
+- **"Having a handler join point means advice knows recovery succeeded."** Incorrect; entering `catch` is only the start of handling.
+- **"A proxy intercepts `catch` inside the target too."** Normally proxies see only the call boundary; weaving support or explicit event emission is needed to see inside handlers.
+- **"Every AOP tool has handler pointcuts."** Join point models and pointcut languages are tool-dependent.
+- **"Catching `Exception` means catching every `Throwable`."** `Error` is not under the `Exception` branch.
+- **"An after-throwing on a Future-returning function always observes async errors."** The Future may report its failure only later.
+- **"Logging inside advice cannot affect the program."** Logging errors, mutating arguments, transforming exceptions, or mis-proceeding can alter real behavior.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** `read()` bắt `IllegalStateException` bên trong rồi trả giá trị dự phòng. `After throwing` ở ranh giới `read()` có chạy vì lỗi đó không?  
-**Trả lời:** Không, nếu `read()` cuối cùng trả về bình thường. Handler bên trong đã chạy nhưng ngoại lệ không thoát khỏi ranh giới quan sát.
+**Question 1.** `read()` catches `IllegalStateException` internally and returns a fallback value. Does `after throwing` at `read()`'s boundary run for that error?  
+**Answer:** No, if `read()` ultimately returns normally. The internal handler ran, but the exception did not escape the observed boundary.
 
-**Câu 2.** Handler đã nhận ngoại lệ và thực hiện `throw e;`. Lúc này có thể quan sát những điểm nào?  
-**Trả lời:** Handler entry ở vị trí `catch` nếu cơ chế hỗ trợ; sau đó exceptional exit tại các ranh giới mà lỗi đi qua và có advice phù hợp.
+**Question 2.** A handler receives an exception and executes `throw e;`. Which points can be observed now?  
+**Answer:** Handler entry at the `catch` site if supported by the mechanism; thereafter exceptional exits at boundaries the error crosses where matching advice is attached.
 
-**Câu 3.** Vì sao lời gọi qua dynamic proxy không đủ quan sát mọi `catch`?  
-**Trả lời:** Proxy can thiệp ở giao diện lời gọi. Một handler xử lý hoàn toàn bên trong target không tạo sự kiện bắt lỗi ở ranh giới phương thức.
+**Question 3.** Why is calling through a dynamic proxy insufficient to observe every `catch`?  
+**Answer:** A proxy intercepts at the call interface. A handler resolving completely inside the target creates no error-exit event at the method boundary.
 
-**Câu 4.** Nếu muốn đo tỷ lệ *tác vụ bất đồng bộ cuối cùng thất bại*, nên theo dõi gì?  
-**Trả lời:** Trạng thái completion cuối cùng của tác vụ/Future, phân biệt với thời điểm phương thức tạo tác vụ trả về.
+**Question 4.** To measure the rate at which *asynchronous tasks ultimately fail*, what should be tracked?  
+**Answer:** The final completion state of the task/Future, distinct from when the task-creating method returns.
 
-**Câu 5.** Khi chọn công cụ AOP để can thiệp vào handler, cần xác minh tối thiểu những gì?  
-**Trả lời:** Công cụ có hỗ trợ handler join point; pointcut chọn đúng handler; advice/binding ngoại lệ được hỗ trợ; mã chứa handler thuộc phạm vi weaving; và kết quả thực tế được kiểm chứng qua chạy chương trình.
+**Question 5.** When choosing an AOP tool to advise handlers, what is the minimum you must verify?  
+**Answer:** Whether the tool supports handler join points; whether pointcuts select the right handlers; whether advice/exception binding is supported; whether code containing handlers is in weaving scope; and actual results verified by running the program.
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-**Điểm xử lý ngoại lệ** là nơi chương trình *bắt đầu xử lý* một ngoại lệ, khác với **điểm ném lỗi** và **lần thoát phương thức bằng ngoại lệ**. Khả năng can thiệp trực tiếp tại handler phụ thuộc mô hình join point và kỹ thuật mà công cụ AOP hỗ trợ. Khi cần theo dõi lỗi chính xác, hãy bắt đầu từ sự kiện muốn quan sát, chọn đúng ranh giới, xác minh khả năng proxy/weaving, và kiểm thử đủ cả phục hồi, ném lại, lỗi cleanup cùng trường hợp bất đồng bộ.
+An **exception handler join point** is where the program *begins handling* an exception, distinct from the **throw site** and **method exceptional exit**. The ability to intervene directly at a handler depends on the join point model and techniques supported by the AOP tool. To track errors accurately, start from the event you want to observe, pick the right boundary, verify proxy/weaving capabilities, and thoroughly test recovery, rethrowing, cleanup errors, and asynchronous cases.

@@ -1,24 +1,24 @@
-# Repository: giao diện truy xuất aggregate theo ngôn ngữ miền
+# Repository: Domain-Language Interface for Accessing Aggregates
 
-Trong Domain-Driven Design (DDD), **Repository** là cơ chế cung cấp giao diện để tìm và lưu các Aggregate trong mô hình miền. Nó giúp mã nghiệp vụ làm việc với Aggregate Root như thể đang truy cập một tập hợp đối tượng, mà không cần biết dữ liệu được lưu trong cơ sở dữ liệu quan hệ, tài liệu, bộ nhớ hay một cơ chế khác.
+In Domain-Driven Design (DDD), a **Repository** is a mechanism that provides an interface for finding and saving Aggregates in the domain model. It allows business code to work with an Aggregate Root as if accessing an in-memory collection of objects, without needing to know whether the data is stored in a relational database, document store, memory, or another mechanism.
 
-Repository không đơn thuần là một lớp bao quanh câu lệnh SQL. Nó biểu diễn nhu cầu truy xuất của mô hình bằng ngôn ngữ của Bounded Context, thường tập trung vào một Aggregate Root. Các quy tắc nghiệp vụ vẫn thuộc Aggregate; Repository chịu trách nhiệm tìm và lưu Aggregate; Infrastructure cung cấp cách thực hiện bằng công nghệ cụ thể.
+A Repository is not merely a wrapper around SQL statements. It expresses the retrieval needs of the model in the language of the Bounded Context, typically centered around an Aggregate Root. Business rules still belong to the Aggregate; the Repository is responsible for finding and saving the Aggregate; Infrastructure provides the implementation using specific technologies.
 
-Ví dụ, Order Context có thể định nghĩa OrderRepository với các thao tác tìm đơn theo OrderId và lưu Order. Application Service tải Order qua Repository, gọi hành vi như order.confirm(), rồi lưu Aggregate. Order không biết JPA, SQL hay bảng dữ liệu nào được dùng.
+For example, the Order Context might define `OrderRepository` with operations to find an order by `OrderId` and save an `Order`. The Application Service loads the `Order` through the Repository, invokes behavior such as `order.confirm()`, and then saves the Aggregate. `Order` does not know about JPA, SQL, or which database tables are used.
 
-## 1. Repository là gì?
+## 1. What is a Repository?
 
-Repository là một abstraction trung gian giữa mô hình miền và cơ chế lưu trữ. Nó cung cấp cách tìm Aggregate theo các tiêu chí có ý nghĩa đối với ứng dụng, đồng thời hỗ trợ lưu thay đổi của Aggregate.
+A Repository is an intermediary abstraction between the domain model and the storage mechanism. It provides a way to find Aggregates based on criteria meaningful to the application while supporting the persistence of Aggregate changes.
 
-Trong DDD, Repository thường có các đặc điểm:
+In DDD, a Repository typically has the following characteristics:
 
-- **Tập trung vào Aggregate Root:** một Repository thường tương ứng với một loại Aggregate Root.
-- **Dùng ngôn ngữ miền:** tên và tham số thể hiện khái niệm như OrderId, CustomerId hoặc trạng thái đơn hàng.
-- **Ẩn chi tiết lưu trữ:** caller không cần biết câu SQL, cấu trúc bảng, ORM hoặc cách ánh xạ dữ liệu.
-- **Trả về mô hình miền:** khi tải dữ liệu, Repository cung cấp Aggregate có thể thực hiện hành vi nghiệp vụ.
-- **Hỗ trợ lưu Aggregate:** thay đổi được lưu theo cơ chế phù hợp với giao dịch và tính nhất quán của hệ thống.
+- **Focused on the Aggregate Root:** one Repository usually corresponds to one type of Aggregate Root.
+- **Uses domain language:** names and parameters express concepts such as `OrderId`, `CustomerId`, or order status.
+- **Hides storage details:** callers do not need to know SQL queries, table structures, ORMs, or how data is mapped.
+- **Returns the domain model:** when loading data, the Repository provides an Aggregate capable of executing business behavior.
+- **Supports saving Aggregates:** changes are persisted according to a mechanism aligned with the system's transactions and consistency.
 
-Ví dụ, các phương thức có thể là:
+For example, the methods might be:
 
 ~~~java
 import java.util.Optional;
@@ -29,79 +29,79 @@ public interface OrderRepository {
 }
 ~~~
 
-Hợp đồng này diễn đạt nhu cầu của Order Context. Nó không tiết lộ Order được lưu trong bảng orders, document store hay một cơ chế khác.
+This contract expresses the needs of the Order Context. It does not reveal whether `Order` is stored in an `orders` table, a document store, or another mechanism.
 
-## 2. Vì sao DDD cần Repository?
+## 2. Why Does DDD Need Repositories?
 
-Nếu mô hình miền tự truy cập cơ sở dữ liệu, các Entity có thể phụ thuộc vào SQL, ORM hoặc framework. Quy tắc nghiệp vụ khi đó khó kiểm thử độc lập và khó thay đổi công nghệ lưu trữ.
+If the domain model accesses the database directly, Entities may depend on SQL, an ORM, or a framework. Business rules then become difficult to test independently, and changing storage technology becomes harder.
 
-Nếu Application Service chứa trực tiếp câu truy vấn và ánh xạ dữ liệu, trách nhiệm truy xuất bị trộn với điều phối use case. Nhiều use case có thể lặp lại cùng cách tìm Aggregate, tạo ra các cách tải và lưu không nhất quán.
+If the Application Service directly contains queries and data mapping, retrieval responsibilities get mixed with use case orchestration. Multiple use cases might repeat the same way of finding Aggregates, leading to inconsistent loading and saving logic.
 
-Repository giúp:
+Repositories help to:
 
-- **Tách mô hình miền khỏi lưu trữ:** Domain không cần biết dữ liệu nằm ở đâu hoặc được ánh xạ thế nào.
-- **Giữ quyền sở hữu Aggregate rõ ràng:** bên ngoài lấy Root rồi gọi hành vi thay vì sửa trực tiếp các bản ghi.
-- **Giảm lặp truy vấn:** các quy tắc tìm Aggregate có thể được tổ chức tại một abstraction phù hợp.
-- **Dễ kiểm thử use case:** có thể thay Repository thật bằng implementation trong bộ nhớ hoặc test double khi cần.
-- **Hỗ trợ thay đổi công nghệ:** thay JDBC bằng JPA hoặc đổi cách lưu trữ ít ảnh hưởng đến hợp đồng miền.
-- **Làm rõ ngôn ngữ truy xuất:** phương thức như findPendingOrdersForCustomer() có ý nghĩa hơn một truy vấn SQL bị lặp trong nhiều nơi.
+- **Decouple the domain model from storage:** the Domain does not need to know where data lives or how it is mapped.
+- **Keep Aggregate ownership clear:** external callers retrieve the Root and invoke behavior rather than modifying records directly.
+- **Reduce query duplication:** Aggregate lookup rules can be organized in an appropriate abstraction.
+- **Simplify use case testing:** real Repositories can be replaced with in-memory implementations or test doubles when needed.
+- **Support technology changes:** replacing JDBC with JPA or changing storage mechanisms has minimal impact on the domain contract.
+- **Clarify retrieval language:** a method like `findPendingOrdersForCustomer()` is more meaningful than a SQL query duplicated in many places.
 
-Repository không tự làm cho mô hình tốt. Một Repository có quá nhiều phương thức chung chung hoặc trả về cấu trúc dữ liệu của ORM có thể làm ranh giới giữa miền và hạ tầng bị mờ.
+A Repository does not automatically make a model good. A Repository with too many generic methods or one that returns ORM data structures can blur the boundary between domain and infrastructure.
 
-## 3. Repository thường được thiết kế quanh Aggregate Root
+## 3. Repositories Are Usually Designed Around the Aggregate Root
 
-Một Aggregate là ranh giới nhất quán gồm Root và các đối tượng bên trong. Bên ngoài Aggregate chỉ tương tác thông qua Root. Vì vậy, Repository thường tải và lưu Aggregate Root như một đơn vị.
+An Aggregate is a consistency boundary consisting of a Root and internal objects. External code interacts with the Aggregate only through the Root. Therefore, a Repository typically loads and saves the Aggregate Root as a single unit.
 
-Ví dụ Order Aggregate có thể chứa:
+For example, an `Order` Aggregate might contain:
 
-- Order: Aggregate Root.
-- OrderLine: các dòng hàng thuộc vòng đời của Order.
-- Money: Value Object biểu diễn tiền.
-- Address: Value Object biểu diễn địa chỉ.
+- `Order`: Aggregate Root.
+- `OrderLine`: order lines belonging to the lifecycle of `Order`.
+- `Money`: Value Object representing money.
+- `Address`: Value Object representing an address.
 
-Trong trường hợp này, thường chỉ cần OrderRepository. Khi cần sửa một OrderLine, Application tải Order, gọi hành vi trên Root như order.changeLineQuantity(...), rồi lưu Order. Không cần tạo OrderLineRepository nếu OrderLine không có vòng đời độc lập và không được truy cập như một Aggregate riêng.
+In this case, usually only `OrderRepository` is needed. When an `OrderLine` needs to be modified, the Application loads `Order`, invokes behavior on the Root such as `order.changeLineQuantity(...)`, and saves `Order`. There is no need to create `OrderLineRepository` if `OrderLine` does not have an independent lifecycle and is not accessed as a separate Aggregate.
 
-### 3.1. Vì sao không tạo Repository cho mọi Entity?
+### 3.1. Why Not Create a Repository for Every Entity?
 
-Nếu tạo Repository cho từng Entity hoặc từng bảng, caller có thể tải một đối tượng con rồi sửa nó mà không thông qua Aggregate Root. Điều đó có thể phá vỡ bất biến của Aggregate.
+If you create a Repository for every Entity or every table, callers can load a child object and modify it without going through the Aggregate Root. That can break the Aggregate's invariants.
 
-Ví dụ, nếu OrderLineRepository cho phép xóa dòng cuối cùng của một đơn đã xác nhận, nó có thể bỏ qua quy tắc mà Order cần bảo vệ. Khi mọi thay đổi đi qua Order Root, mô hình có một điểm kiểm soát nhất quán.
+For example, if `OrderLineRepository` allows deleting the last line of a confirmed order, it might bypass a rule that `Order` needs to protect. When all changes go through the `Order` Root, the model has a single point of consistency control.
 
-Một Entity bên trong Aggregate có thể có định danh riêng nhưng điều đó không tự động khiến nó trở thành Aggregate Root. Hãy xác định ranh giới dựa trên bất biến, vòng đời và quyền sở hữu nghiệp vụ.
+An Entity inside an Aggregate can have its own identifier, but that does not automatically make it an Aggregate Root. Determine boundaries based on invariants, lifecycle, and business ownership.
 
-### 3.2. Khi nào một đối tượng cần Repository riêng?
+### 3.2. When Does an Object Need Its Own Repository?
 
-Một đối tượng có thể là Aggregate Root riêng khi:
+An object can be a separate Aggregate Root when:
 
-- Nó có vòng đời và quy tắc nhất quán độc lập.
-- Các hành vi của nó cần được thay đổi mà không phải tải Aggregate khác.
-- Nó có thể được tham chiếu từ nhiều Aggregate khác.
-- Các cập nhật của nó có nhịp độ hoặc yêu cầu cạnh tranh riêng.
+- It has an independent lifecycle and consistency rules.
+- Its behaviors need to be modified without loading another Aggregate.
+- It can be referenced by multiple other Aggregates.
+- Its updates have a distinct cadence or concurrency requirements.
 
-Ví dụ, Customer có thể là Aggregate Root riêng với CustomerRepository; Order tham chiếu Customer bằng CustomerId. Order không giữ trực tiếp toàn bộ Customer Aggregate chỉ để ghi nhận người mua.
+For example, `Customer` can be a separate Aggregate Root with `CustomerRepository`; `Order` references `Customer` by `CustomerId`. `Order` does not directly hold the entire `Customer` Aggregate just to record the buyer.
 
-## 4. Repository khác DAO và Data Mapper như thế nào?
+## 4. How Does a Repository Differ from a DAO and a Data Mapper?
 
-Repository, DAO và Data Mapper đều có thể xuất hiện trong tầng truy xuất dữ liệu, nhưng chúng mô tả các trách nhiệm khác nhau.
+Repository, DAO, and Data Mapper may all appear in the data access layer, but they describe different responsibilities.
 
-| Khái niệm | Trách nhiệm | Góc nhìn |
+| Concept | Responsibility | Perspective |
 | --- | --- | --- |
-| Repository | Cung cấp giao diện tìm và lưu Aggregate theo nhu cầu của mô hình miền. | Domain/Application |
-| DAO (Data Access Object) | Đóng gói thao tác truy cập dữ liệu hoặc câu truy vấn cụ thể. | Data access |
-| Data Mapper | Chuyển đổi giữa mô hình miền và cấu trúc lưu trữ. | Persistence mapping |
-| ORM | Hỗ trợ ánh xạ đối tượng và dữ liệu quan hệ. | Công nghệ triển khai |
+| Repository | Provides an interface for finding and saving Aggregates according to the domain model's needs. | Domain/Application |
+| DAO (Data Access Object) | Encapsulates specific data access operations or queries. | Data access |
+| Data Mapper | Converts between the domain model and storage structures. | Persistence mapping |
+| ORM | Supports mapping between objects and relational data. | Implementation technology |
 
-Trong một ứng dụng, Repository implementation có thể sử dụng DAO, Data Mapper và ORM. Những khái niệm này có thể phối hợp nhưng không nhất thiết là một thứ.
+In an application, a Repository implementation may use DAOs, Data Mappers, and an ORM. These concepts can work together, though they are not necessarily the same thing.
 
-Ví dụ, JpaOrderRepository có thể dùng Spring Data repository nội bộ và OrderMapper để chuyển đổi giữa Order và OrderEntity. Caller chỉ biết OrderRepository, không biết các thành phần kỹ thuật đó.
+For example, `JpaOrderRepository` can use an internal Spring Data repository and `OrderMapper` to convert between `Order` and `OrderEntity`. Callers only know `OrderRepository`, not those technical components.
 
-## 5. Thiết kế giao diện Repository theo ngôn ngữ miền
+## 5. Designing Repository Interfaces in Domain Language
 
-Giao diện Repository nên thể hiện các cách truy xuất có ý nghĩa với use case hoặc mô hình miền. Hãy tránh để hợp đồng trở thành bản sao của API ORM.
+A Repository interface should express retrieval patterns that are meaningful to the use case or domain model. Avoid letting the contract become a mirror of an ORM API.
 
-### 5.1. Dùng định danh có kiểu
+### 5.1. Use Typed Identifiers
 
-Thay vì truyền String cho mọi loại ID, có thể dùng Value Object như OrderId, CustomerId hoặc ProductId. Kiểu miền giúp tránh nhầm định danh và cho phép xác thực ở một nơi.
+Instead of passing `String` for every kind of ID, use Value Objects such as `OrderId`, `CustomerId`, or `ProductId`. Domain types prevent mixing up identifiers and allow validation in one place.
 
 ~~~java
 public record OrderId(String value) {
@@ -113,9 +113,9 @@ public record OrderId(String value) {
 }
 ~~~
 
-### 5.2. Chọn phương thức tìm kiếm theo nhu cầu thực tế
+### 5.2. Choose Finder Methods Based on Real Needs
 
-Một hợp đồng đơn giản có thể gồm:
+A simple contract might include:
 
 ~~~java
 public interface OrderRepository {
@@ -125,17 +125,17 @@ public interface OrderRepository {
 }
 ~~~
 
-Tùy ngữ cảnh, có thể cần các phương thức như:
+Depending on the context, you may need methods such as:
 
-- findByOrderNumber(OrderNumber number)
-- findOpenOrderForCustomer(CustomerId customerId)
-- existsByOrderNumber(OrderNumber number)
+- `findByOrderNumber(OrderNumber number)`
+- `findOpenOrderForCustomer(CustomerId customerId)`
+- `existsByOrderNumber(OrderNumber number)`
 
-Tên phương thức nên diễn đạt điều kiện nghiệp vụ hoặc nhu cầu truy xuất ổn định. Không nên thêm hàng chục phương thức chỉ vì có thể tưởng tượng ra một bộ lọc; hãy để use case thực tế dẫn dắt thiết kế.
+Method names should express business conditions or stable retrieval needs. Do not add dozens of methods just because you can imagine a filter; let real use cases drive the design.
 
-### 5.3. Tránh giao diện CRUD chung chung
+### 5.3. Avoid Generic CRUD Interfaces
 
-Một interface tổng quát như:
+A generic interface such as:
 
 ~~~java
 interface GenericRepository<T, ID> {
@@ -147,33 +147,33 @@ interface GenericRepository<T, ID> {
 }
 ~~~
 
-có thể hữu ích trong một số framework hoặc lớp hạ tầng, nhưng không nên mặc định dùng nó làm ngôn ngữ Repository của mọi Aggregate. Mỗi Aggregate có nhu cầu và vòng đời riêng. Ví dụ, xóa Order có thể không phải thao tác xóa vật lý mà là hủy đơn theo chính sách; phương thức CRUD chung không diễn đạt được sự khác biệt đó.
+may be useful in some frameworks or infrastructure layers, but should not be used by default as the Repository language for every Aggregate. Each Aggregate has its own needs and lifecycle. For example, deleting an `Order` might not be a physical deletion, but canceling the order according to policy; generic CRUD methods do not express that distinction.
 
-Không phải mọi thao tác đều phải mang tên nghiệp vụ riêng. findById() và save() có thể là abstraction phù hợp. Điều quan trọng là không để hợp đồng ép mô hình vào các thao tác kỹ thuật không phản ánh ý nghĩa miền.
+Not every operation has to have a custom business name. `findById()` and `save()` can be appropriate abstractions. What matters is not letting the contract force the model into technical operations that do not reflect domain meaning.
 
-### 5.4. Xác định rõ ngữ nghĩa của save()
+### 5.4. Define Clear Semantics for save()
 
-Một số Repository dùng save() cho cả tạo mới và cập nhật. Một số khác tách add() và update(). Chọn cách nào tùy vòng đời Aggregate và cơ chế persistence, nhưng hợp đồng cần rõ:
+Some Repositories use `save()` for both creation and updates. Others separate `add()` and `update()`. Which approach to choose depends on the Aggregate lifecycle and persistence mechanism, but the contract must be clear:
 
-- Khi nào một Aggregate được xem là mới?
-- Ai cấp định danh?
-- Lưu một Aggregate đã tồn tại có thể tạo bản ghi mới không?
-- Nếu định danh đã tồn tại nhưng phiên bản cũ, kết quả là gì?
-- Xóa là xóa vật lý, đánh dấu ngừng hoạt động hay thực hiện hành vi nghiệp vụ?
+- When is an Aggregate considered new?
+- Who assigns the identifier?
+- Can saving an existing Aggregate create a new record?
+- If the identifier already exists with an older version, what is the result?
+- Is deletion a physical delete, marking inactive, or performing a business behavior?
 
-Nếu thao tác xóa là quyết định nghiệp vụ, thường nên thể hiện bằng hành vi như order.cancel(reason), còn Repository chỉ lưu trạng thái mới. remove() phù hợp hơn khi thật sự cần loại Aggregate khỏi tập hợp lưu trữ theo quy tắc kỹ thuật hoặc vòng đời đã định nghĩa.
+If deletion is a business decision, it should usually be expressed through a behavior such as `order.cancel(reason)`, with the Repository simply saving the new state. `remove()` is more appropriate when an Aggregate genuinely needs to be removed from the stored collection according to defined technical or lifecycle rules.
 
-### 5.5. Tránh trả về kiểu của ORM hoặc cơ sở dữ liệu
+### 5.5. Avoid Returning ORM or Database Types
 
-Không nên để Domain/Application nhận Page<EntityJpa>, CriteriaQuery, ResultSet, EntityManager hoặc một kiểu phụ thuộc nhà cung cấp. Hãy trả về Aggregate, Value Object hoặc kiểu kết quả thuộc ứng dụng.
+Do not let Domain/Application receive `Page<EntityJpa>`, `CriteriaQuery`, `ResultSet`, `EntityManager`, or provider-specific types. Return Aggregates, Value Objects, or application-owned result types.
 
-Đối với truy vấn báo cáo, có thể dùng projection hoặc read model riêng. Không cần ép mọi kết quả truy vấn thành Aggregate nếu caller chỉ cần dữ liệu hiển thị.
+For reporting queries, use projections or dedicated read models. There is no need to force every query result into an Aggregate if the caller only needs display data.
 
-## 6. Đặt interface và implementation ở đâu?
+## 6. Where Should Interfaces and Implementations Live?
 
-Một cách tổ chức phổ biến là đặt abstraction gần module bên trong sở hữu nhu cầu, còn implementation nằm ở Infrastructure.
+A common organization places the abstraction near the inner module that owns the need, while the implementation resides in Infrastructure.
 
-Ví dụ:
+For example:
 
 ~~~text
 com.example.order
@@ -190,20 +190,20 @@ com.example.order
         └── OrderMapper.java
 ~~~
 
-Domain định nghĩa OrderRepository bằng ngôn ngữ miền. Infrastructure phụ thuộc vào interface đó và cung cấp implementation dùng công nghệ lưu trữ.
+Domain defines `OrderRepository` in domain language. Infrastructure depends on that interface and provides an implementation using the storage technology.
 
-Trong một số kiến trúc, interface Repository được đặt ở Application Layer vì use case là bên trực tiếp cần cổng truy xuất. Cách này cũng có thể phù hợp, miễn là mô hình miền không phụ thuộc vào implementation hạ tầng và hợp đồng không bị lộ chi tiết persistence.
+In some architectures, the Repository interface is placed in the Application Layer because use cases are the direct consumers of the retrieval port. This approach can also work, provided the domain model does not depend on infrastructure implementations and the contract does not leak persistence details.
 
-Không có quy tắc rằng mọi dự án phải đặt interface trong cùng một package. Hãy đặt nó gần nơi sở hữu ý nghĩa và nhu cầu của abstraction, đồng thời duy trì hướng phụ thuộc vào trong.
+There is no rule requiring every project to place the interface in the same package. Place it near what owns the meaning and need of the abstraction, while maintaining inward dependency direction.
 
-## 7. Ví dụ xuyên suốt: OrderRepository với Java
+## 7. End-to-End Example: OrderRepository in Java
 
-Giả sử Order Aggregate có các hành vi:
+Suppose the `Order` Aggregate has the following behaviors:
 
-- Đơn nháp có thể thêm dòng hàng.
-- Chỉ đơn có dòng hàng hợp lệ mới được xác nhận.
-- Đơn đã xác nhận không được chỉnh sửa danh sách dòng theo luồng thông thường.
-- Mỗi đơn có OrderId riêng.
+- Draft orders can have order lines added.
+- Only orders with valid lines can be confirmed.
+- Confirmed orders cannot have their line list edited through the normal flow.
+- Each order has its own `OrderId`.
 
 ### 7.1. Aggregate Root
 
@@ -274,9 +274,9 @@ public final class Order {
 }
 ~~~
 
-Đây là ví dụ rút gọn; trong dự án thật, OrderLine và OrderId có thể được tách thành kiểu riêng. Các quy tắc về giá, thanh toán, tồn kho và hủy đơn cần được bổ sung theo chính sách đã xác nhận.
+This is a simplified example; in a real project, `OrderLine` and `OrderId` might be extracted into separate types. Rules for pricing, payment, inventory, and order cancellation need to be added according to confirmed policies.
 
-### 7.2. Repository interface
+### 7.2. Repository Interface
 
 ~~~java
 import java.util.Optional;
@@ -287,9 +287,9 @@ public interface OrderRepository {
 }
 ~~~
 
-Application chỉ cần biết hợp đồng này. Nó không biết Order được lưu trong một hay nhiều bảng.
+The Application only needs to know this contract. It does not know whether `Order` is stored in one or multiple tables.
 
-### 7.3. Application Service sử dụng Repository
+### 7.3. Application Service Using the Repository
 
 ~~~java
 public final class ConfirmOrderService {
@@ -309,11 +309,11 @@ public final class ConfirmOrderService {
 }
 ~~~
 
-OrderNotFound là exception hoặc kết quả nghiệp vụ được định nghĩa trong ứng dụng. Application Service điều phối tải, gọi hành vi và lưu Aggregate. Nó không tự sửa status hoặc kiểm tra lại toàn bộ quy tắc của Order.
+`OrderNotFound` is an exception or business result defined in the application. The Application Service orchestrates loading, invoking behavior, and saving the Aggregate. It does not modify `status` directly or re-check all of `Order`'s rules.
 
-### 7.4. Infrastructure implementation
+### 7.4. Infrastructure Implementation
 
-Implementation có thể dùng JPA, JDBC hoặc một cơ chế lưu trữ khác. Ví dụ khái niệm:
+The implementation can use JPA, JDBC, or another storage mechanism. Conceptual example:
 
 ~~~java
 public final class JpaOrderRepository implements OrderRepository {
@@ -341,69 +341,69 @@ public final class JpaOrderRepository implements OrderRepository {
 }
 ~~~
 
-SpringDataOrderJpaRepository, OrderMapper và các kiểu persistence là chi tiết hạ tầng được giả định có sẵn. JpaOrderRepository chuyển đổi dữ liệu giữa mô hình lưu trữ và Aggregate. Domain không import các kiểu này.
+`SpringDataOrderJpaRepository`, `OrderMapper`, and the persistence types are assumed infrastructure details. `JpaOrderRepository` converts data between the storage model and the Aggregate. The Domain does not import these types.
 
-### 7.5. Repository lưu Aggregate như một đơn vị
+### 7.5. Repositories Save the Aggregate as a Unit
 
-Order có thể được ánh xạ thành một bản ghi orders và nhiều bản ghi order_lines. Dù cơ sở dữ liệu dùng nhiều bảng, Repository vẫn cung cấp Aggregate Root theo hợp đồng. Khi tải Order, implementation cần khôi phục đủ dữ liệu cần thiết để Root bảo vệ các bất biến trong hành vi tiếp theo.
+An `Order` may be mapped to one `orders` record and multiple `order_lines` records. Even if the database uses multiple tables, the Repository still provides the Aggregate Root per the contract. When loading an `Order`, the implementation needs to restore enough data for the Root to protect invariants in subsequent behaviors.
 
-Không nên trả về một Order chỉ có một phần dữ liệu nhưng vẫn cho phép gọi hành vi cần thông tin chưa được tải. Nếu cần tối ưu hiệu năng, hãy xác định rõ aggregate loading strategy hoặc dùng read model cho truy vấn chỉ đọc.
+Do not return a partially loaded `Order` while still allowing behaviors that require unloaded information. If performance optimization is needed, clearly define an aggregate loading strategy or use a read model for read-only queries.
 
-## 8. Repository và ranh giới giao dịch
+## 8. Repositories and Transaction Boundaries
 
-Repository chịu trách nhiệm truy xuất và lưu Aggregate, nhưng không nhất thiết là nơi quản lý toàn bộ giao dịch của use case. Application Layer thường xác định ranh giới ca sử dụng; transaction manager hoặc framework hạ tầng thực thi giao dịch.
+A Repository is responsible for retrieving and saving Aggregates, but it is not necessarily the place that manages the entire use case transaction. The Application Layer typically defines the use case boundary; a transaction manager or infrastructure framework executes the transaction.
 
-Ví dụ:
+For example:
 
-1. Application bắt đầu transaction.
-2. Repository tải Order.
-3. Application gọi order.confirm().
-4. Repository lưu Aggregate.
-5. Transaction commit.
+1. Application begins a transaction.
+2. Repository loads `Order`.
+3. Application calls `order.confirm()`.
+4. Repository saves the Aggregate.
+5. Transaction commits.
 
-Nếu hành vi thất bại, transaction có thể rollback theo cơ chế triển khai. Chi tiết annotation hoặc API transaction thuộc Application/Infrastructure, không nên đưa vào Entity.
+If behavior fails, the transaction can roll back according to the implementation mechanism. Transaction annotations or APIs belong to Application/Infrastructure and should not be placed in Entities.
 
-### 8.1. Một Repository không đồng nghĩa một transaction
+### 8.1. One Repository Does Not Equal One Transaction
 
-Một use case có thể gọi nhiều Repository trong cùng transaction cơ sở dữ liệu nếu các Aggregate và dữ liệu cùng nằm trong một transaction boundary được hỗ trợ. Nhưng nếu các Repository trỏ đến những cơ sở dữ liệu hoặc Bounded Context độc lập, không thể mặc định rằng một transaction cục bộ sẽ bao phủ tất cả.
+A use case may call multiple Repositories within the same database transaction if the Aggregates and data reside within a single supported transaction boundary. However, if the Repositories point to independent databases or Bounded Contexts, you cannot assume a single local transaction will cover them all.
 
-Khi phối hợp nhiều Aggregate độc lập hoặc nhiều hệ thống, có thể cần Domain Event, Outbox, Saga hoặc quy trình bù trừ. Repository không tự giải quyết tính nhất quán xuyên dịch vụ.
+When coordinating multiple independent Aggregates or systems, Domain Events, Outbox, Sagas, or compensating workflows may be required. Repositories do not automatically solve cross-service consistency.
 
-### 8.2. Xử lý cập nhật đồng thời
+### 8.2. Handling Concurrent Updates
 
-Hai request có thể cùng tải một phiên bản Aggregate rồi cùng sửa. Nếu không kiểm soát, lần ghi sau có thể ghi đè thay đổi của lần ghi trước.
+Two requests may load the same Aggregate version and modify it concurrently. Without control, the later write can overwrite the earlier write's changes.
 
-Một số cơ chế thường dùng:
+Common mechanisms include:
 
-- **Optimistic locking:** Aggregate hoặc bản ghi có version; thao tác lưu kiểm tra version hiện tại.
-- **Pessimistic locking:** cơ sở dữ liệu khóa dữ liệu trong phạm vi transaction khi cần.
-- **Unique constraint:** bảo vệ các điều kiện duy nhất như mã đơn hàng.
-- **Idempotency:** nhận diện yêu cầu lặp để tránh tạo hoặc áp dụng cùng một thay đổi nhiều lần.
+- **Optimistic locking:** the Aggregate or record has a version; the save operation checks the current version.
+- **Pessimistic locking:** the database locks the data within the transaction scope when needed.
+- **Unique constraints:** protect uniqueness conditions such as order numbers.
+- **Idempotency:** recognize duplicate requests to avoid creating or applying the same change multiple times.
 
-Repository implementation có thể chuyển xung đột lưu trữ thành một lỗi hoặc kết quả phù hợp với Application. Chính sách xử lý xung đột cần được xác định theo nghiệp vụ, chẳng hạn yêu cầu người dùng tải lại và thử lại hoặc từ chối hành động.
+The Repository implementation can translate storage conflicts into an error or result appropriate for the Application. Conflict resolution policy should be defined by business needs, such as asking the user to reload and retry or rejecting the action.
 
-## 9. Repository và truy vấn đọc
+## 9. Repositories and Read Queries
 
-Không phải mọi truy vấn đều nên đi qua Repository Aggregate. Repository tập trung vào việc tải và lưu Aggregate để thực hiện hành vi miền. Các màn hình báo cáo hoặc danh sách cần dữ liệu tổng hợp có thể dùng query service, DAO hoặc read model riêng.
+Not every query should go through an Aggregate Repository. Repositories focus on loading and saving Aggregates to execute domain behavior. Reporting screens or list views needing aggregated data can use a dedicated query service, DAO, or read model.
 
-Ví dụ:
+For example:
 
-- Để hủy một đơn: tải Order Aggregate qua OrderRepository, gọi order.cancel(reason), rồi lưu.
-- Để hiển thị danh sách 100 đơn với tên khách, tổng tiền và trạng thái: một query service có thể truy vấn projection tối ưu mà không cần khôi phục 100 Aggregate đầy đủ.
-- Để tạo báo cáo doanh thu theo tháng: dùng truy vấn phân tích hoặc read model phù hợp thay vì gọi findAll() rồi tính trong bộ nhớ.
+- To cancel an order: load the `Order` Aggregate via `OrderRepository`, call `order.cancel(reason)`, and save.
+- To display a list of 100 orders with customer name, total amount, and status: a query service can query an optimized projection without reconstituting 100 full Aggregates.
+- To generate a monthly revenue report: use an analytical query or suitable read model instead of calling `findAll()` and computing in memory.
 
-Sự phân biệt này đặc biệt hữu ích khi áp dụng CQRS:
+This distinction is especially useful when applying CQRS:
 
-- **Command side:** tải Aggregate qua Repository và thực hiện hành vi thay đổi.
-- **Query side:** truy vấn dữ liệu theo nhu cầu hiển thị, có thể dùng projection hoặc read model.
+- **Command side:** load Aggregates via Repository and execute state-changing behavior.
+- **Query side:** query data tailored to display needs, potentially using projections or read models.
 
-Không cần triển khai CQRS đầy đủ cho mọi ứng dụng. Nguyên tắc thực tế là không ép Repository Aggregate thành công cụ cho mọi loại truy vấn.
+Full CQRS is not needed for every application. The practical principle is not forcing an Aggregate Repository to be the tool for every kind of query.
 
-## 10. Tìm kiếm linh hoạt mà vẫn giữ ngôn ngữ miền
+## 10. Flexible Searching While Preserving Domain Language
 
-Khi số lượng điều kiện tìm kiếm tăng, một Repository có thể cần phương thức tìm kiếm hoặc Specification.
+As the number of search conditions grows, a Repository may need search methods or Specifications.
 
-Ví dụ:
+For example:
 
 ~~~java
 public interface OrderRepository {
@@ -413,7 +413,7 @@ public interface OrderRepository {
 }
 ~~~
 
-Nếu điều kiện phức tạp, có thể dùng một đối tượng tiêu chí thuộc Application hoặc Domain tùy ý nghĩa:
+If conditions are complex, a criteria object belonging to Application or Domain depending on its meaning can be used:
 
 ~~~java
 public record OpenOrderCriteria(
@@ -423,113 +423,113 @@ public record OpenOrderCriteria(
 ) {}
 ~~~
 
-Không nên để hợp đồng miền nhận các kiểu như JpaSpecificationExecutor, CriteriaBuilder hoặc SQL fragment. Implementation có thể chuyển tiêu chí thành truy vấn cụ thể.
+Do not let the domain contract accept types like `JpaSpecificationExecutor`, `CriteriaBuilder`, or SQL fragments. The implementation can translate criteria into concrete queries.
 
-Hãy cẩn trọng với findAll(). Tải toàn bộ Aggregate có thể gây tốn bộ nhớ, thời gian và tạo tải không cần thiết. Nên cung cấp phân trang, giới hạn hoặc truy vấn chuyên biệt khi use case yêu cầu.
+Be cautious with `findAll()`. Loading all Aggregates can consume excessive memory, time, and create unnecessary load. Provide pagination, limits, or specialized queries when use cases require them.
 
-## 11. Kiểm thử Repository
+## 11. Testing Repositories
 
-Repository có thể được kiểm thử ở nhiều mức:
+Repositories can be tested at multiple levels:
 
-### 11.1. Kiểm thử Domain độc lập
+### 11.1. Independent Domain Testing
 
-Kiểm thử hành vi Aggregate mà không cần cơ sở dữ liệu. Mục tiêu là xác nhận quy tắc như chỉ đơn nháp mới được sửa hoặc đơn rỗng không thể xác nhận.
+Test Aggregate behavior without a database. The goal is to verify rules such as only draft orders being editable or empty orders not being confirmable.
 
-### 11.2. Kiểm thử implementation
+### 11.2. Implementation Testing
 
-Kiểm thử JpaOrderRepository với cơ sở dữ liệu thử nghiệm để xác nhận:
+Test `JpaOrderRepository` against a test database to verify:
 
-- Aggregate được lưu và tải lại đúng.
-- Entity con và Value Object được ánh xạ đúng.
-- Các thay đổi được ghi nhận theo transaction.
-- Version hoặc unique constraint hoạt động như mong đợi.
-- Trạng thái null, quan hệ và dữ liệu cũ được xử lý phù hợp.
+- Aggregates are saved and reloaded accurately.
+- Child Entities and Value Objects are mapped properly.
+- Changes are recorded according to transactions.
+- Versions or unique constraints behave as expected.
+- Null states, relationships, and legacy data are handled appropriately.
 
-### 11.3. Kiểm thử hợp đồng Repository
+### 11.3. Repository Contract Testing
 
-Nếu có nhiều implementation, có thể dùng cùng bộ kiểm thử hợp đồng để bảo đảm mỗi implementation tuân theo hành vi của interface. Ví dụ, findById() trả Optional.empty() khi không tìm thấy, save() có ngữ nghĩa nhất quán và tải lại Aggregate giữ được dữ liệu cần thiết.
+If there are multiple implementations, the same contract test suite can be used to ensure every implementation adheres to the interface's behavior. For example, `findById()` returns `Optional.empty()` when not found, `save()` has consistent semantics, and reloading an Aggregate preserves necessary data.
 
-### 11.4. Khi nào dùng In-memory Repository?
+### 11.4. When to Use an In-Memory Repository?
 
-Implementation trong bộ nhớ hữu ích cho kiểm thử Application Service hoặc thử nghiệm mô hình. Nó cần mô phỏng đúng ngữ nghĩa cần kiểm tra, chẳng hạn định danh duy nhất và lưu thay đổi. Tuy nhiên, nó không thể thay thế kiểm thử persistence thật về transaction, mapping, locking và constraint.
+An in-memory implementation is useful for testing Application Services or experimenting with the model. It needs to simulate the semantics under test accurately, such as unique identifiers and saving changes. However, it cannot replace real persistence testing for transactions, mapping, locking, and constraints.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-### 12.1. Tạo Repository cho mỗi bảng
+### 12.1. Creating a Repository for Every Table
 
-Repository trong DDD thường xoay quanh Aggregate Root, không phải một lớp cho từng bảng. Tạo repository cho OrderLine hoặc bảng phụ có thể làm lộ cấu trúc lưu trữ và bỏ qua Root.
+Repositories in DDD typically center around Aggregate Roots, not one class per table. Creating repositories for `OrderLine` or auxiliary tables can expose storage structure and bypass the Root.
 
-### 12.2. Để Entity tự gọi Repository
+### 12.2. Letting Entities Call Repositories Directly
 
-Entity không nên tự truy vấn cơ sở dữ liệu để tìm đối tượng khác. Điều này khiến mô hình phụ thuộc persistence và làm hành vi khó kiểm thử. Application hoặc một Domain Service phù hợp có thể tải dữ liệu cần thiết rồi truyền vào mô hình.
+Entities should not query the database themselves to find other objects. This makes the model dependent on persistence and makes behavior hard to test. The Application or an appropriate Domain Service can load required data and pass it into the model.
 
-### 12.3. Đặt SQL trong Domain
+### 12.3. Putting SQL in the Domain
 
-SQL, EntityManager, JDBC và kiểu ORM thuộc Infrastructure. Domain chỉ nên biết hợp đồng truy xuất cần thiết nếu nó thực sự thuộc ngôn ngữ miền.
+SQL, `EntityManager`, JDBC, and ORM types belong to Infrastructure. The Domain should only know the retrieval contract required if it truly belongs to the domain language.
 
-### 12.4. Dùng Repository cho mọi truy vấn báo cáo
+### 12.4. Using Repositories for All Reporting Queries
 
-Khôi phục Aggregate đầy đủ cho một màn hình danh sách hoặc báo cáo có thể không hiệu quả. Hãy dùng query service hoặc projection cho nhu cầu đọc phù hợp.
+Reconstituting full Aggregates for a list screen or report can be inefficient. Use a query service or projection for appropriate read needs.
 
-### 12.5. Trả về persistence entity
+### 12.5. Returning Persistence Entities
 
-Nếu Application nhận OrderEntity hoặc kiểu ORM, chi tiết lưu trữ đã rò rỉ ra ngoài. Hãy ánh xạ về Aggregate hoặc kiểu kết quả phù hợp.
+If the Application receives `OrderEntity` or ORM types, storage details have leaked outward. Map back to Aggregates or appropriate result types.
 
-### 12.6. Đưa mọi bộ lọc thành phương thức Repository
+### 12.6. Turning Every Filter into a Repository Method
 
-Một interface có hàng chục phương thức gần giống nhau khó duy trì. Hãy ưu tiên nhu cầu thực tế, tiêu chí có ý nghĩa và query service khi truy vấn không nhằm tải Aggregate để thay đổi.
+An interface with dozens of near-identical methods is hard to maintain. Prioritize real needs, meaningful criteria, and query services when queries are not meant for loading Aggregates to modify them.
 
-### 12.7. Cho rằng Repository tự bảo đảm transaction
+### 12.7. Assuming Repositories Automatically Guarantee Transactions
 
-Repository không tự giải quyết mọi vấn đề giao dịch, đồng thời hoặc nhất quán phân tán. Cần xác định transaction boundary và cơ chế phối hợp ở cấp use case.
+Repositories do not automatically solve all transactional, concurrency, or distributed consistency issues. Transaction boundaries and coordination mechanisms must be defined at the use case level.
 
-### 12.8. Tạo abstraction quá mức
+### 12.8. Over-Abstraction
 
-Không cần một lớp generic repository, factory và adapter riêng cho mọi kiểu chỉ để tuân theo mẫu. Abstraction cần giải quyết một ranh giới thực sự và làm cho mô hình dễ hiểu hơn.
+There is no need for a generic repository, factory, and separate adapter layer for every type just to follow a pattern. Abstractions should solve a real boundary and make the model easier to understand.
 
-## 13. Quy trình thiết kế Repository
+## 13. Repository Design Process
 
-Khi thiết kế Repository cho một Bounded Context, có thể đi theo các bước:
+When designing Repositories for a Bounded Context, you can follow these steps:
 
-1. **Xác định Aggregate Root:** làm rõ đối tượng nào có vòng đời và bất biến cần được quản lý như một đơn vị.
-2. **Xác định nhu cầu truy xuất:** use case cần tải Aggregate theo ID, mã nghiệp vụ hay điều kiện nào?
-3. **Thiết kế hợp đồng miền:** đặt tên phương thức theo thuật ngữ và nhu cầu thực tế; không để lộ SQL hoặc ORM.
-4. **Xác định ngữ nghĩa lưu:** làm rõ tạo mới, cập nhật, xóa, version và xử lý không tìm thấy.
-5. **Đặt abstraction đúng nơi:** đặt interface gần module sở hữu nhu cầu; implementation ở Infrastructure.
-6. **Thiết kế mapping:** chuyển đổi dữ liệu lưu trữ và Aggregate mà không làm rò rỉ kiểu persistence.
-7. **Xác định transaction và concurrency:** làm rõ transaction boundary, optimistic locking, unique constraint và idempotency.
-8. **Tách truy vấn đọc khi cần:** dùng query service hoặc read model cho màn hình và báo cáo không cần Aggregate.
-9. **Kiểm thử hợp đồng và implementation:** xác nhận hành vi truy xuất, mapping, transaction và lỗi.
+1. **Identify Aggregate Roots:** clarify which objects have lifecycles and invariants that need to be managed as a unit.
+2. **Identify retrieval needs:** does the use case need to load the Aggregate by ID, business key, or what conditions?
+3. **Design the domain contract:** name methods using domain terms and real needs; do not expose SQL or ORM details.
+4. **Define save semantics:** clarify creation, updates, deletion, versioning, and not-found handling.
+5. **Place the abstraction appropriately:** put the interface near the module owning the need; put the implementation in Infrastructure.
+6. **Design mapping:** convert between storage data and Aggregates without leaking persistence types.
+7. **Define transactions and concurrency:** clarify transaction boundaries, optimistic locking, unique constraints, and idempotency.
+8. **Separate read queries when needed:** use query services or read models for screens and reports that do not require Aggregates.
+9. **Test the contract and implementation:** verify retrieval behavior, mapping, transactions, and error cases.
 
 ~~~mermaid
 flowchart TD
-    A[Xác định Aggregate Root] --> B[Liệt kê nhu cầu truy xuất của use case]
-    B --> C[Thiết kế Repository interface theo ngôn ngữ miền]
-    C --> D[Đặt interface ở lớp sở hữu nhu cầu]
-    D --> E[Infrastructure triển khai persistence adapter]
-    E --> F[Kiểm thử mapping, transaction và concurrency]
-    B --> G{Chỉ cần dữ liệu đọc/báo cáo?}
-    G -->|Có| H[Dùng query service hoặc read model]
-    G -->|Không| C
+    A[Identify Aggregate Root] --> B[List use case retrieval needs]
+    B --> C[Design Repository interface in domain language]
+    C --> D[Place interface in the layer owning the need]
+    D --> E[Infrastructure implements persistence adapter]
+    E --> F[Test mapping, transactions, and concurrency]
+    B --> G{Only read/reporting data needed?}
+    G -->|Yes| H[Use query service or read model]
+    G -->|No| C
 ~~~
 
-## 14. Checklist thiết kế Repository
+## 14. Repository Design Checklist
 
-- [ ] Repository được thiết kế quanh Aggregate Root.
-- [ ] Hợp đồng dùng tên và kiểu dữ liệu theo ngôn ngữ miền.
-- [ ] Repository trả về Aggregate hoặc kiểu kết quả phù hợp, không trả persistence entity.
-- [ ] Đối tượng con không bị truy cập và sửa độc lập ngoài Aggregate Root.
-- [ ] Phương thức tìm kiếm phản ánh nhu cầu thực tế của use case.
-- [ ] Ngữ nghĩa save, add, update và remove đã rõ.
-- [ ] Interface không phụ thuộc SQL, ORM hoặc framework cụ thể.
-- [ ] Implementation nằm ở Infrastructure và thực hiện mapping phù hợp.
-- [ ] Transaction boundary do use case hoặc cơ chế ứng dụng xác định rõ.
-- [ ] Đã xem xét optimistic locking, unique constraint và idempotency.
-- [ ] Truy vấn báo cáo hoặc màn hình đọc dùng query service/read model khi phù hợp.
-- [ ] Có kiểm thử Domain, Repository implementation và hợp đồng khi cần.
+- [ ] Repository is designed around the Aggregate Root.
+- [ ] Contract uses names and data types in domain language.
+- [ ] Repository returns Aggregates or appropriate result types, not persistence entities.
+- [ ] Child objects are not accessed and modified independently outside the Aggregate Root.
+- [ ] Finder methods reflect actual use case needs.
+- [ ] Semantics of `save`, `add`, `update`, and `remove` are clear.
+- [ ] Interface does not depend on SQL, ORM, or a specific framework.
+- [ ] Implementation resides in Infrastructure and performs appropriate mapping.
+- [ ] Transaction boundaries are clearly defined by use cases or application mechanisms.
+- [ ] Optimistic locking, unique constraints, and idempotency have been considered.
+- [ ] Reporting queries or read screens use a query service/read model when appropriate.
+- [ ] Domain, Repository implementation, and contract tests exist where needed.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Repository trong DDD cung cấp giao diện truy xuất Aggregate theo ngôn ngữ miền. Nó giúp Application tải Aggregate Root, gọi hành vi và lưu thay đổi mà không phụ thuộc vào cơ chế lưu trữ. Repository thường được thiết kế cho từng Aggregate Root; các Entity con thuộc vòng đời của Root không cần Repository riêng nếu không có ranh giới độc lập.
+Repositories in DDD provide an interface for accessing Aggregates in domain language. They enable the Application to load an Aggregate Root, invoke behavior, and save changes without depending on the storage mechanism. Repositories are usually designed per Aggregate Root; child Entities belonging to the Root's lifecycle do not need separate Repositories if they lack an independent boundary.
 
-Hợp đồng Repository cần diễn đạt nhu cầu truy xuất thực tế, còn implementation ở Infrastructure chịu trách nhiệm SQL, ORM, mapping và chi tiết lưu trữ. Application quản lý luồng use case và transaction; Aggregate bảo vệ bất biến. Với truy vấn báo cáo hoặc dữ liệu chỉ đọc, query service và read model có thể phù hợp hơn việc khôi phục Aggregate đầy đủ. Khi các trách nhiệm này rõ ràng, Repository trở thành ranh giới giúp mô hình miền độc lập, dễ kiểm thử và dễ thay đổi theo thời gian.
+The Repository contract should express real retrieval needs, while the implementation in Infrastructure handles SQL, ORM, mapping, and storage details. The Application manages use case flow and transactions; the Aggregate protects invariants. For reporting queries or read-only data, query services and read models may be more appropriate than reconstituting full Aggregates. When these responsibilities are clear, Repositories become a boundary that keeps the domain model independent, testable, and adaptable over time.

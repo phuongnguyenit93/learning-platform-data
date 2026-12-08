@@ -1,25 +1,25 @@
-# SNAPSHOT, Maven Metadata và artifact có timestamp
+# SNAPSHOT, Maven Metadata, and Timestamped Artifacts
 
-## 1. SNAPSHOT là gì và vì sao cần hiểu metadata?
+## 1. What is a SNAPSHOT and why do you need to understand metadata?
 
-Maven định danh một artifact bằng các tọa độ thường gặp **groupId:artifactId:version**, thêm packaging/type và classifier khi cần. Ví dụ `org.example.learning:snapshot-library:1.0-SNAPSHOT` là một thư viện đang trong quá trình phát triển. Hậu tố **`-SNAPSHOT`** có ý nghĩa đặc biệt: cùng một base version có thể được build/deploy nhiều lần và người tiêu thụ có thể nhận **nội dung mới hơn** khi Maven kiểm tra snapshot repository.
+Maven identifies an artifact using the standard coordinates **groupId:artifactId:version**, plus packaging/type and classifier when needed. For example, `org.example.learning:snapshot-library:1.0-SNAPSHOT` is a library under active development. The **`-SNAPSHOT`** suffix has special semantics: the same base version can be built and deployed multiple times, and consumers can receive **newer contents** when Maven checks the snapshot repository.
 
-Một số điểm cốt lõi:
+Key points:
 
-- **Base version:** `1.0-SNAPSHOT` là tọa độ mà `pom.xml` của producer/consumer thường khai báo.
-- **Timestamped snapshot version:** Khi upload SNAPSHOT lên remote repository với cơ chế snapshot duy nhất thông thường, Maven thay phần `SNAPSHOT` bằng thời điểm UTC và build number, ví dụ `1.0-20261110.143025-3`.
-- **Artifact có timestamp:** JAR có thể được lưu trên remote dưới tên `snapshot-library-1.0-20261110.143025-3.jar`, còn thư mục repository vẫn mang base version `1.0-SNAPSHOT`.
-- **`maven-metadata.xml`:** metadata của repository giúp Maven ánh xạ **`1.0-SNAPSHOT` → bản timestamped hiện đang được công bố** cho từng artifact extension/classifier.
-- **Local repository:** `mvn install` và artifact cache từ remote **không bắt buộc có cùng cách đặt tên** trên đĩa. Bản tự build/install thường dùng base version, trong khi bản cache từ remote có thể dùng timestamped filename.
-- **Tính tái lập:** `1.0-SNAPSHOT` là **moving target**. Hai lần resolve vào những thời điểm khác nhau có thể dùng bytecode khác nhau dù POM consumer không đổi.
+- **Base version:** `1.0-SNAPSHOT` is the coordinate typically declared in the producer's and consumer's `pom.xml`.
+- **Timestamped snapshot version:** When uploading a SNAPSHOT to a remote repository under the standard unique snapshot mechanism, Maven replaces `SNAPSHOT` with a UTC timestamp and a build number, such as `1.0-20261110.143025-3`.
+- **Timestamped artifact:** The JAR may be stored on the remote as `snapshot-library-1.0-20261110.143025-3.jar`, while the repository directory still carries the base version `1.0-SNAPSHOT`.
+- **`maven-metadata.xml`:** repository metadata helps Maven map **`1.0-SNAPSHOT` → the currently published timestamped build** for each artifact extension/classifier.
+- **Local repository:** `mvn install` and artifacts cached from a remote **do not necessarily share the same naming convention** on disk. Locally built/installed copies usually use the base version, whereas copies cached from a remote may use the timestamped filename.
+- **Reproducibility:** `1.0-SNAPSHOT` is a **moving target**. Two resolutions at different times can pick up different bytecode even though the consumer POM has not changed.
 
-SNAPSHOT thuận tiện cho **thử nghiệm và tích hợp liên tục**; **RELEASE** như `1.0.0` phù hợp hơn cho bản phát hành cần nhận diện ổn định. Tên có timestamp không đồng nghĩa có Git commit, cũng không phải mọi timestamp là thời điểm mã được commit.
+SNAPSHOTs are convenient for **testing and continuous integration**; **RELEASEs** like `1.0.0` are better suited for releases requiring stable identification. A timestamped name does not imply a Git commit, nor is every timestamp the time the code was committed.
 
-Mục tiêu của bài: hiểu cơ chế snapshot resolution/deployment, vị trí và nội dung metadata, sự khác nhau giữa local/remote repositories, cách kiểm soát cập nhật và cách phân tích lỗi khi CI hoặc máy khác nhận nhầm phiên bản.
+Objectives of this lesson: understand snapshot resolution/deployment mechanics, metadata location and contents, differences between local/remote repositories, how to control updates, and how to troubleshoot when CI or another machine receives the wrong version.
 
-## 2. Từ 1.0-SNAPSHOT đến artifact timestamped: một ví dụ dễ hình dung
+## 2. From `1.0-SNAPSHOT` to a timestamped artifact: an intuitive example
 
-Giả sử thư viện có:
+Suppose a library has:
 
 ~~~xml
 <groupId>org.example.learning</groupId>
@@ -28,10 +28,10 @@ Giả sử thư viện có:
 <packaging>jar</packaging>
 ~~~
 
-Khi deploy, Maven có thể tạo một snapshot duy nhất với version đã biến đổi:
+On deploy, Maven can produce a unique snapshot with a transformed version:
 
 ~~~text
-POM producer:
+Producer POM:
   org.example.learning:snapshot-library:1.0-SNAPSHOT
                           |
                     mvn deploy
@@ -42,10 +42,10 @@ Remote snapshot repository:
     snapshot-library-1.0-20261110.143025-3.jar
     snapshot-library-1.0-20261110.143025-3.pom
     maven-metadata.xml
-    ... checksum và artifact đính kèm nếu có
+    ... checksums and attached artifacts if any
 ~~~
 
-Đọc version timestamp:
+Reading the timestamp version:
 
 ~~~text
 1.0-20261110.143025-3
@@ -56,53 +56,53 @@ Remote snapshot repository:
  +------------------- version prefix = 1.0
 ~~~
 
-**Các con số ngày/giờ/build number trong toàn bài đều là ví dụ minh họa**, không phải thông tin về repository thật. Với Maven snapshot remote mặc định, timestamp theo **UTC** và có dạng `yyyyMMdd.HHmmss`; build number là số thứ tự tăng gắn với snapshot deployment của base version tại repository đó. Nó **không phải** JDK version, Git commit number, số run toàn hệ thống CI hay số version `1.0.3`.
+**All dates, times, and build numbers throughout this lesson are illustrative examples**, not details from a real repository. In default Maven remote snapshots, the timestamp is in **UTC** formatted as `yyyyMMdd.HHmmss`; the build number is a monotonically increasing sequence tied to snapshot deployments of that base version in that repository. It is **not** a JDK version, Git commit number, global CI run count, or version `1.0.3`.
 
-**Điểm rất quan trọng:** Consumer vẫn thường khai báo `<version>1.0-SNAPSHOT</version>`. Maven đọc metadata để biết cần lấy file JAR/POM có **version thực tế** nào. Consumer không cần sửa POM sau từng lần producer deploy.
+**Crucial point:** Consumers still normally declare `<version>1.0-SNAPSHOT</version>`. Maven reads metadata to know which **actual version** JAR/POM file to fetch. Consumers do not need to edit their POM after every producer deploy.
 
-## 3. Phân biệt baseVersion, version và thư mục lưu trữ
+## 3. Distinguishing `baseVersion`, `version`, and storage directory
 
-Trong Maven Resolver, cách gọi **baseVersion** thường chỉ version tọa độ logic kết thúc bằng `-SNAPSHOT`, ví dụ `1.0-SNAPSHOT`. Một **resolved snapshot version** có thể là bản timestamped `1.0-20261110.143025-3`.
+In Maven Resolver, the term **baseVersion** typically refers to the logical coordinate version ending in `-SNAPSHOT`, such as `1.0-SNAPSHOT`. A **resolved snapshot version** can be the timestamped build `1.0-20261110.143025-3`.
 
-Bảng phân biệt:
+Comparison table:
 
-| Thành phần | Giá trị ví dụ | Vai trò |
+| Component | Example value | Role |
 | --- | --- | --- |
-| Version producer khai báo trong `pom.xml` | `1.0-SNAPSHOT` | Version logic của artifact đang phát triển. |
-| Version consumer thường khai báo | `1.0-SNAPSHOT` | Muốn dùng snapshot hiện có theo cơ chế repository/update policy. |
-| Remote directory của base version | `.../snapshot-library/1.0-SNAPSHOT/` | Nơi lưu metadata và các snapshot builds cùng base version. |
-| Filename một remote JAR đã deploy | `snapshot-library-1.0-20261110.143025-3.jar` | Phiên bản bytecode cụ thể được lưu trên repository. |
-| Filename remote POM tương ứng | `snapshot-library-1.0-20261110.143025-3.pom` | Descriptor artifact của deployment tương ứng. |
-| Version-level metadata | `maven-metadata.xml` | Ánh xạ SNAPSHOT logic sang timestamped artifact mới nhất theo extension/classifier. |
-| Bản `mvn install` ở local repository | Thường `snapshot-library-1.0-SNAPSHOT.jar` | Bản tự build và install cục bộ, dùng baseVersion. |
-| Bản cache khi tải từ remote | Có thể mang timestamped filename | Phụ thuộc Maven Resolver và cách tổ chức local repository. |
+| Version declared in producer `pom.xml` | `1.0-SNAPSHOT` | Logical version of the artifact under development. |
+| Version typically declared by consumer | `1.0-SNAPSHOT` | Requests the current snapshot per repository/update policy rules. |
+| Remote directory of the base version | `.../snapshot-library/1.0-SNAPSHOT/` | Stores metadata and snapshot builds for that base version. |
+| Filename of a deployed remote JAR | `snapshot-library-1.0-20261110.143025-3.jar` | Specific bytecode build stored on the repository. |
+| Corresponding remote POM filename | `snapshot-library-1.0-20261110.143025-3.pom` | Artifact descriptor of the corresponding deployment. |
+| Version-level metadata | `maven-metadata.xml` | Maps logical SNAPSHOT to the latest timestamped artifact per extension/classifier. |
+| `mvn install` copy in local repository | Usually `snapshot-library-1.0-SNAPSHOT.jar` | Locally built and installed copy, using `baseVersion`. |
+| Cached copy downloaded from remote | May carry timestamped filename | Depends on Maven Resolver and local repository organization. |
 
-Không viết code/script giả định rằng mọi máy luôn có đường dẫn `~/.m2/repository/.../artifact-1.0-SNAPSHOT.jar`. Maven local repository là **cache và nơi chứa artifact tự install**, layout có thể thay đổi theo Resolver, cấu hình split repository và nguồn artifact. Nên để Maven giải quyết tọa độ thông qua API/tool hoặc dùng goal có mục đích rõ ràng, thay vì tự nối đường dẫn local repository vào script.
+Do not write code/scripts assuming every machine always has the path `~/.m2/repository/.../artifact-1.0-SNAPSHOT.jar`. The Maven local repository is a **cache and store for locally installed artifacts**; its layout can vary with Resolver, split repository configuration, and artifact origin. Let Maven resolve coordinates via APIs/tools or purposeful goals instead of concatenating local repository paths in scripts.
 
-Cũng không nên suy ra “file có timestamp” nghĩa là artifact đã được publish thành **RELEASE**. Một timestamped snapshot vẫn thuộc chính sách snapshot và có thể bị công cụ release/version validation coi là SNAPSHOT.
+Likewise, do not infer that "a file has a timestamp" means the artifact was published as a **RELEASE**. A timestamped snapshot still falls under snapshot policies and can be rejected by release/version validation tools as a SNAPSHOT.
 
-## 4. maven-metadata.xml có ba cấp: group, artifact và version
+## 4. `maven-metadata.xml` has three levels: group, artifact, and version
 
-Maven repositories có nhiều dạng metadata phục vụ các mục đích khác nhau. Theo phân loại **G/A/V** trong tài liệu Apache Maven:
+Maven repositories store multiple metadata forms for different purposes. According to the **G/A/V** classification in Apache Maven documentation:
 
-| Cấp metadata | Vị trí theo layout Maven | Mục đích chính |
+| Metadata level | Location in Maven layout | Primary purpose |
 | --- | --- | --- |
-| **G (groupId)** | `org/example/learning/maven-metadata.xml` | Ánh xạ **plugin prefix → artifactId** cho Maven plugins có liên quan. Không phải nơi tìm timestamp của library snapshot. |
-| **A (artifactId)** | `org/example/learning/snapshot-library/maven-metadata.xml` | Liệt kê/khám phá versions của artifact (cả release và snapshot tùy repository): `latest`, `release`, `versions`, `lastUpdated`. |
-| **V (version/baseVersion)** | `org/example/learning/snapshot-library/1.0-SNAPSHOT/maven-metadata.xml` | Ánh xạ SNAPSHOT baseVersion thành timestamped artifact, gồm `snapshot` và `snapshotVersions`. |
+| **G (`groupId`)** | `org/example/learning/maven-metadata.xml` | Maps **plugin prefix → `artifactId`** for relevant Maven plugins. Not where library snapshot timestamps live. |
+| **A (`artifactId`)** | `org/example/learning/snapshot-library/maven-metadata.xml` | Lists/discovers artifact versions (both releases and snapshots depending on repo): `latest`, `release`, `versions`, `lastUpdated`. |
+| **V (`version`/`baseVersion`)** | `org/example/learning/snapshot-library/1.0-SNAPSHOT/maven-metadata.xml` | Maps SNAPSHOT `baseVersion` to timestamped artifacts, including `snapshot` and `snapshotVersions`. |
 
-Đối với chủ đề này, **V-level metadata là quan trọng nhất**. Maven cần nó để giải quyết `1.0-SNAPSHOT` sang file JAR/POM đã deploy.
+For this topic, **V-level metadata is the most important**. Maven needs it to resolve `1.0-SNAPSHOT` to deployed JAR/POM files.
 
-**Không nhầm hai mục metadata:**
+**Do not confuse these two metadata sections:**
 
-- `<versioning><versions>...` ở **A level** nói repository biết những **version logic** nào, ví dụ `1.0-SNAPSHOT`, `1.0.0`, `1.1-SNAPSHOT`.
-- `<versioning><snapshotVersions>...` ở **V level** nói **file mới nhất theo từng extension/classifier** của một baseVersion `1.0-SNAPSHOT` đang trỏ tới version timestamped nào.
+- `<versioning><versions>...` at the **A level** tells which **logical versions** the repository knows about, e.g. `1.0-SNAPSHOT`, `1.0.0`, `1.1-SNAPSHOT`.
+- `<versioning><snapshotVersions>...` at the **V level** tells which timestamped version **the latest file for each extension/classifier** of a `1.0-SNAPSHOT` baseVersion points to.
 
-Metadata **không phải artifact được khai báo trực tiếp bằng groupId:artifactId:version**; Maven thao tác với chúng để khám phá và resolve artifact. Metadata cùng artifact có thể được repository manager cung cấp/gộp theo cơ chế riêng, không nên tự sửa trực tiếp trên server.
+Metadata **is not an artifact declared directly via `groupId:artifactId:version`**; Maven operates on it to discover and resolve artifacts. Repository managers may serve/merge metadata via their own mechanisms; never edit it directly on the server.
 
-## 5. Đọc một tệp version-level maven-metadata.xml mẫu
+## 5. Reading a sample version-level `maven-metadata.xml` file
 
-Giả sử producer đã deploy bản `1.0-SNAPSHOT` lúc 14:30:25 UTC ngày 10/11/2026 và được đánh số 3. Metadata remote có thể có dạng:
+Suppose the producer deployed `1.0-SNAPSHOT` at 14:30:25 UTC on 2026-11-10 and it was assigned sequence 3. Remote metadata might look like:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -132,17 +132,17 @@ Giả sử producer đã deploy bản `1.0-SNAPSHOT` lúc 14:30:25 UTC ngày 10/
 </metadata>
 ~~~
 
-Đây là **metadata minh họa**, không phải bản tải từ một server thật. Hãy hiểu các phần tử:
+This is **illustrative metadata**, not downloaded from a real server. Understand the elements:
 
-- `groupId`, `artifactId` và `version`: tọa độ mà metadata mô tả; `version` vẫn là **baseVersion `1.0-SNAPSHOT`**.
-- `<snapshot><timestamp>`: thời điểm snapshot deployment được biểu diễn theo UTC, dạng `yyyyMMdd.HHmmss`.
-- `<snapshot><buildNumber>`: build number tăng theo cơ chế deployment metadata, ví dụ `3`.
-- `<lastUpdated>` và `<snapshotVersion><updated>`: thời điểm cập nhật metadata, dạng `yyyyMMddHHmmss`, **không có dấu chấm**.
-- `snapshotVersions/snapshotVersion/extension`: nhóm artifact theo extension, ví dụ `jar` hoặc `pom`.
-- `snapshotVersions/snapshotVersion/classifier`: nếu có, phân biệt artifact đính kèm như `sources`, `javadoc`, `tests`.
-- `snapshotVersions/snapshotVersion/value`: **resolved timestamped version**, dùng để tạo tên file tương ứng.
+- `groupId`, `artifactId`, and `version`: coordinates described by the metadata; `version` remains **baseVersion `1.0-SNAPSHOT`**.
+- `<snapshot><timestamp>`: snapshot deployment time represented in UTC, formatted as `yyyyMMdd.HHmmss`.
+- `<snapshot><buildNumber>`: build number incremented by the deployment metadata mechanism, e.g. `3`.
+- `<lastUpdated>` and `<snapshotVersion><updated>`: metadata update timestamp, formatted as `yyyyMMddHHmmss`, **without a dot**.
+- `snapshotVersions/snapshotVersion/extension`: groups artifacts by extension, such as `jar` or `pom`.
+- `snapshotVersions/snapshotVersion/classifier`: if present, distinguishes attached artifacts such as `sources`, `javadoc`, `tests`.
+- `snapshotVersions/snapshotVersion/value`: **resolved timestamped version**, used to construct the corresponding filename.
 
-Khi artifact có classifier `sources`, metadata có thể bổ sung:
+When an artifact has the `sources` classifier, metadata may additionally include:
 
 ~~~xml
 <snapshotVersion>
@@ -153,19 +153,19 @@ Khi artifact có classifier `sources`, metadata có thể bổ sung:
 </snapshotVersion>
 ~~~
 
-Tên file tương ứng thường là:
+The corresponding filename is usually:
 
 ~~~text
 snapshot-library-1.0-20261110.143025-3-sources.jar
 ~~~
 
-**Metadata không mặc nhiên là lịch sử đầy đủ của mọi bản đã từng deploy.** V-level `snapshotVersions` mô tả mapping snapshot mới nhất **cho từng cặp extension/classifier**; server có thể vẫn giữ nhiều file timestamped cũ, hoặc đã dọn chúng theo retention policy. Không dùng số lượng `snapshotVersion` để đếm toàn bộ các lần deploy.
+**Metadata is not automatically a complete history of every past deployment.** V-level `snapshotVersions` describes the latest snapshot mapping **for each extension/classifier pair**; the server may still retain older timestamped files or may have purged them per retention policy. Do not count `snapshotVersion` entries to tally total deployments.
 
-Ngoài ra, trong một repo bị upload lỗi giữa chừng, các entry cho `jar`, `pom` và `sources.jar` có thể lệch nhau hoặc thiếu. Điều tra phải xem metadata của **đúng repository** và cả file thực tế, không suy chỉ từ `timestamp`/`buildNumber`.
+Furthermore, in a repo with a mid-flight failed upload, entries for `jar`, `pom`, and `sources.jar` may be out of sync or missing. Investigation must inspect metadata from the **right repository** as well as the actual files, rather than inferring solely from `timestamp`/`buildNumber`.
 
-## 6. Vai trò của Maven metadata khi consumer resolve SNAPSHOT
+## 6. Role of Maven metadata when a consumer resolves a SNAPSHOT
 
-Giả sử `consumer/pom.xml` có:
+Suppose `consumer/pom.xml` contains:
 
 ~~~xml
 <dependency>
@@ -175,32 +175,32 @@ Giả sử `consumer/pom.xml` có:
 </dependency>
 ~~~
 
-Khi Maven cần dependency, quá trình tổng quát:
+When Maven needs the dependency, the general process is:
 
 ~~~text
-Consumer cần:
+Consumer needs:
   org.example.learning:snapshot-library:1.0-SNAPSHOT
                      |
                      v
-Xác định repository có snapshot enabled
+Identify repositories with snapshots enabled
                      |
                      v
-Đọc hoặc sử dụng cache V-level maven-metadata.xml
+Read or use cached V-level maven-metadata.xml
                      |
                      v
-Tra snapshotVersions (jar, classifier rỗng)
+Look up snapshotVersions (jar, empty classifier)
                      |
                      v
 Resolved: 1.0-20261110.143025-3
                      |
                      v
-Tải POM/JAR timestamped hợp lệ và dependencies của POM
+Download valid timestamped POM/JAR and POM's dependencies
                      |
                      v
-Đưa artifact vào compile/test/runtime classpath theo scope
+Place artifact on compile/test/runtime classpath by scope
 ~~~
 
-Dạng đường dẫn remote có thể là:
+The remote path layout may look like:
 
 ~~~text
 https://repository.example.invalid/maven-snapshots/
@@ -210,28 +210,28 @@ https://repository.example.invalid/maven-snapshots/
     snapshot-library-1.0-20261110.143025-3.jar
 ~~~
 
-URL `example.invalid` chỉ dùng để minh họa đường dẫn; **không phải server tồn tại để tải artifact**. Repository manager có thể hiển thị UI/download URL khác với physical storage layout; quan sát Maven repository endpoint, không suy từ trình quản lý file.
+The `example.invalid` URL is only to illustrate the path; **it is not a live server for downloading artifacts**. A repository manager may display UI/download URLs different from physical storage layout; inspect the Maven repository endpoint rather than inferring from a file manager.
 
-Vì ánh xạ `SNAPSHOT → timestamped version` có thể thay đổi sau lần deploy mới, cùng POM consumer có thể lấy JAR mới vào lần build sau. **Đó là lý do SNAPSHOT không tái lập tuyệt đối chỉ bằng một chuỗi `1.0-SNAPSHOT` trong POM.**
+Because the `SNAPSHOT → timestamped version` mapping can change after a new deploy, the same consumer POM can fetch a different JAR on the next build. **That is why a SNAPSHOT is not strictly reproducible using only a `1.0-SNAPSHOT` string in the POM.**
 
-## 7. SNAPSHOT và RELEASE: tính ổn định khác nhau ra sao?
+## 7. SNAPSHOT vs. RELEASE: how stability differs
 
-| Tiêu chí | `1.0-SNAPSHOT` | `1.0.0` (RELEASE) |
+| Criterion | `1.0-SNAPSHOT` | `1.0.0` (RELEASE) |
 | --- | --- | --- |
-| Mục đích | Tích hợp/kiểm thử phiên bản đang phát triển. | Bản phát hành được định danh ổn định. |
-| Có thể deploy nhiều lần cùng version logic? | Thường có, mỗi deploy remote tạo bản timestamped mới nếu repository hỗ trợ. | Nên bất biến; repository manager thường ngăn redeploy release theo policy. |
-| Filename remote | Thường mang timestamp + buildNumber. | Thường giữ version thường như `artifact-1.0.0.jar`. |
-| Metadata version-level | V-level metadata của snapshot dùng cho timestamp mapping. | Không dùng V-level snapshot metadata theo cùng cơ chế. |
-| Resolver update | Có thể kiểm tra bản mới theo `updatePolicy` và `-U`. | Không phải moving target theo cùng kiểu; version release cố định cần được giữ bất biến. |
-| Dùng trong release pipeline | Nên tránh cho artifact cần tái lập/chứng nhận. | Ưu tiên release version đã kiểm thử, có checksum/provenance phù hợp. |
+| Purpose | Integrating/testing in-progress versions. | Stably identified released artifact. |
+| Can deploy multiple times under the same logical version? | Yes, typically each remote deploy creates a new timestamped build if the repo supports it. | Should be immutable; repository managers normally block release redeploys by policy. |
+| Remote filename | Typically includes timestamp + buildNumber. | Typically keeps plain version like `artifact-1.0.0.jar`. |
+| Version-level metadata | Snapshot V-level metadata used for timestamp mapping. | Does not use V-level snapshot metadata by the same mechanism. |
+| Resolver updates | Can check for newer builds per `updatePolicy` and `-U`. | Not a moving target in the same way; fixed release versions must remain immutable. |
+| Use in release pipelines | Should be avoided for artifacts needing reproducibility/certification. | Prefer tested release versions with appropriate checksums/provenance. |
 
-**Một timestamped SNAPSHOT không tự trở thành RELEASE.** Tọa độ được consumer resolve vẫn liên quan đến snapshot version, nên build promotion/release tooling có thể từ chối dự án còn phụ thuộc SNAPSHOT, kể cả khi bạn ghi version dạng timestamped vào dependency.
+**A timestamped SNAPSHOT does not automatically become a RELEASE.** The resolved coordinates still belong to a snapshot version, so build promotion/release tooling may reject a project still depending on a SNAPSHOT—even if you write the timestamped version string in the dependency.
 
-**RELEASE không có nghĩa tuyệt đối an toàn** nếu repository cho overwrite artifact, dùng version ranges hay build không pin plugin/JDK. Nhưng một release repository có chính sách **immutable artifacts** giúp tái lập và truy vết đáng tin cậy hơn so với `-SNAPSHOT`.
+**RELEASE does not mean unconditionally safe** if a repository permits artifact overwrites, uses version ranges, or builds without pinned plugins/JDK. Still, a release repository with an **immutable artifacts** policy enables far more reliable reproducibility and traceability than `-SNAPSHOT`.
 
-## 8. maven install, deploy và snapshot repository: khác nhau
+## 8. `mvn install`, `deploy`, and snapshot repositories: distinct actions
 
-Ba lệnh này phục vụ mục đích khác nhau:
+These three commands serve different purposes:
 
 ~~~bash
 mvn -B -ntp clean package
@@ -239,17 +239,17 @@ mvn -B -ntp clean install
 mvn -B -ntp clean deploy
 ~~~
 
-- `package`: tạo JAR/POM output trong thư mục `target/` (và các artifact liên quan theo plugin).
-- `install`: thực hiện các phase tới `install` và cài artifact vào **local Maven repository** của máy hiện tại. Nó **không upload** cho các máy khác.
-- `deploy`: thực hiện phase tới `deploy`, dùng Maven Deploy Plugin để **upload lên remote repository** đã cấu hình; thường cần quyền ghi, endpoint hợp lệ và credentials nếu repository bảo vệ.
+- `package`: creates JAR/POM outputs inside `target/` (and related plugin artifacts).
+- `install`: executes phases up to `install` and places the artifact into the **local Maven repository** of the current machine. It **does not upload** to other machines.
+- `deploy`: executes phases up to `deploy`, using Maven Deploy Plugin to **upload to the configured remote repository**; normally requires write permissions, a valid endpoint, and credentials if the repository is protected.
 
-Với cùng project version `1.0-SNAPSHOT`:
+For the same project version `1.0-SNAPSHOT`:
 
 ~~~text
 mvn install:
   local Maven repository
   .../snapshot-library/1.0-SNAPSHOT/
-      snapshot-library-1.0-SNAPSHOT.jar   (thường là local install)
+      snapshot-library-1.0-SNAPSHOT.jar   (typically local install)
       snapshot-library-1.0-SNAPSHOT.pom
 
 mvn deploy:
@@ -260,13 +260,13 @@ mvn deploy:
       maven-metadata.xml
 ~~~
 
-Bảng đường dẫn là **minh họa cho layout thông dụng**; không cam kết tất cả resolver versions/local repository settings đều đặt file giống hệt. Official Maven Resolver phân biệt locally installed (base version) với remotely cached timestamped snapshots.
+The path listing is **illustrative of the common layout**; there is no guarantee every resolver version/local repository setting places files identically. Official Maven Resolver distinguishes locally installed (base version) from remotely cached timestamped snapshots.
 
-Nếu người A chạy `mvn install` trên laptop, người B **không tự nhận** JAR đó. Muốn chia sẻ giữa developer/CI, cần deploy vào snapshot remote mà consumer có quyền đọc và được cấu hình resolve.
+If person A runs `mvn install` on their laptop, person B **does not automatically receive** that JAR. To share across developers/CI, deploy to a snapshot remote that consumers have read access to and are configured to resolve from.
 
-## 9. Cấu hình distributionManagement để deploy SNAPSHOT
+## 9. Configuring `distributionManagement` to deploy SNAPSHOTs
 
-Thông thường POM producer có `distributionManagement`:
+Typically the producer POM contains `distributionManagement`:
 
 ~~~xml
 <distributionManagement>
@@ -281,15 +281,15 @@ Thông thường POM producer có `distributionManagement`:
 </distributionManagement>
 ~~~
 
-Đây là **mảnh trong `<project>`**, dùng URL `example.invalid` như một nơi giữ chỗ minh họa, **không phải endpoint có thể deploy thật**. Trên hệ thống thực tế, dùng URL do nhóm vận hành repository cấp.
+This is a **fragment inside `<project>`**, using the `example.invalid` URL as an illustrative placeholder, **not an endpoint you can actually deploy to**. In real systems, use the URL provided by the repository operations team.
 
-- `<repository>` trong `distributionManagement` là nơi deploy **release**.
-- `<snapshotRepository>` là nơi deploy **snapshot** khi được cấu hình.
-- `<id>` gắn với `<server><id>` tương ứng ở Maven `settings.xml` khi cần xác thực.
-- **Không đưa mật khẩu/token vào POM được commit**. Dùng settings/secret manager hoặc cơ chế auth do tổ chức cho phép.
-- Nếu không khai báo `snapshotRepository`, Deploy Plugin có thể sử dụng `repository` theo quy tắc deployment; tuy nhiên server đích có thể từ chối SNAPSHOT. Nên tách rõ release/snapshot repositories.
+- `<repository>` in `distributionManagement` is where **releases** are deployed.
+- `<snapshotRepository>` is where **snapshots** are deployed when configured.
+- `<id>` binds to the matching `<server><id>` in Maven's `settings.xml` when authentication is required.
+- **Never put passwords/tokens in a committed POM**. Use settings/secret managers or organization-approved auth mechanisms.
+- If `snapshotRepository` is omitted, Deploy Plugin may fall back to `repository` per deployment rules; however, the target server may reject SNAPSHOTs. Keep release/snapshot repositories explicitly separate.
 
-Ví dụ cấu trúc credentials **chỉ minh họa id**:
+Example credentials structure **illustrating only the ID**:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -301,23 +301,23 @@ Ví dụ cấu trúc credentials **chỉ minh họa id**:
 </settings>
 ~~~
 
-Tệp trên chỉ thể hiện **cơ chế match ID**, chưa có auth thật và **không đủ để truy cập repository yêu cầu xác thực**. Maven đọc settings user thường ở `~/.m2/settings.xml` (trên Windows trong thư mục người dùng tương ứng) hoặc settings được CI cung cấp. Không lưu secret trực tiếp trong bài học, POM hay log.
+The file above shows only the **ID-matching mechanism**, contains no real auth, and **is insufficient to access an authenticated repository**. Maven reads user settings typically from `~/.m2/settings.xml` (on Windows inside the user's directory) or settings provided by CI. Never store secrets directly in lessons, POMs, or logs.
 
-Với repository đã được cấu hình hợp lệ, lệnh:
+With a validly configured repository, the command:
 
 ~~~bash
 mvn -B -ntp clean deploy
 ~~~
 
-có thể tạo snapshot timestamped remote và cập nhật metadata. **Đừng chạy lệnh deploy này trên repository thực tế nếu chưa có quyền/phân công phát hành**, vì deploy là hành động ghi mới lên server; các hướng dẫn sau dùng local install để thực hành an toàn.
+can create a remote timestamped snapshot and update metadata. **Do not run this deploy command against a real repository without release authorization/assignment**, as deploy writes new artifacts to the server; the exercises below use local install for safe practice.
 
-Một vài repository manager có retention/cleanup hoặc staged deployment riêng. Có thể artifact mới được upload thành công nhưng metadata/index không đồng bộ ngay do server policy hoặc cache trung gian; giải quyết bằng đối chiếu log và server thực tế, không tự sửa metadata thủ công.
+Some repository managers have retention/cleanup or staged deployments. A new artifact might upload successfully while metadata/indexes do not sync immediately due to server policies or intermediate caches; resolve by inspecting logs and the actual server rather than editing metadata manually.
 
-## 10. Consumer cần cấu hình repository hỗ trợ SNAPSHOT
+## 10. Consumers must configure a repository supporting SNAPSHOTs
 
-Nếu consumer phụ thuộc `1.0-SNAPSHOT` từ một remote repository riêng, dependency declaration thôi **chưa đủ** nếu Maven chưa biết repository hoặc snapshot bị tắt.
+If a consumer depends on `1.0-SNAPSHOT` from a private remote repository, the dependency declaration alone **is not enough** if Maven does not know the repository or snapshots are disabled.
 
-Ví dụ mảnh POM **consumer**:
+Example **consumer** POM fragment:
 
 ~~~xml
 <repositories>
@@ -335,25 +335,25 @@ Ví dụ mảnh POM **consumer**:
 </repositories>
 ~~~
 
-Đây là mẫu riêng cho **đọc artifact**, khác `distributionManagement` dùng khi **deploy artifact**:
+This template is specifically for **reading artifacts**, distinct from `distributionManagement` used when **deploying artifacts**:
 
-| Cấu hình | Vai trò |
+| Configuration | Role |
 | --- | --- |
-| `repositories/repository` | Định nghĩa nơi Maven **tải** project dependencies. |
-| `pluginRepositories/pluginRepository` | Định nghĩa nơi Maven **tải Maven plugins** khi cần. |
-| `distributionManagement/snapshotRepository` | Định nghĩa nơi Maven **upload** SNAPSHOT khi deploy. |
-| `settings.xml/servers/server` | Xác thực dựa trên `id` repository/server tương ứng. |
-| `settings.xml/mirrors` | Có thể chuyển hướng requests qua repository manager/mirror, cần xét cấu hình thực tế. |
+| `repositories/repository` | Defines where Maven **downloads** project dependencies. |
+| `pluginRepositories/pluginRepository` | Defines where Maven **downloads Maven plugins** when needed. |
+| `distributionManagement/snapshotRepository` | Defines where Maven **uploads** SNAPSHOTs on deploy. |
+| `settings.xml/servers/server` | Authenticates based on the matching repository/server `id`. |
+| `settings.xml/mirrors` | Can redirect requests through a repository manager/mirror; inspect actual config. |
 
-Không mặc định Maven Central là nơi publish snapshot nội bộ; Maven Central thường phục vụ releases và không phải remote SNAPSHOT repository của dự án bạn.
+Do not assume Maven Central is a place to publish internal snapshots; Maven Central primarily serves releases and is not your project's remote SNAPSHOT repository.
 
-Nếu repository có địa chỉ dùng trong một tổ chức, có thể cấu hình repository/mirror trong `settings.xml` hoặc parent/company build settings thay vì copy URL vào mọi POM. Tránh thêm repository bên ngoài tùy tiện; nó ảnh hưởng **nguồn tin cậy của dependency** và chính sách supply-chain.
+If a repository URL is shared within an organization, configure repositories/mirrors in `settings.xml` or a parent/company build setup instead of copying URLs into every POM. Avoid adding arbitrary external repositories; doing so affects **dependency trust sources** and supply-chain policies.
 
-## 11. updatePolicy, -U, cache và vì sao build không thấy bản SNAPSHOT mới
+## 11. `updatePolicy`, `-U`, caching, and why a build misses a new SNAPSHOT
 
-Snapshot remote là moving target, nhưng Maven không nhất thiết gọi mạng ở mỗi lần build. Repository policy quyết định nhịp kiểm tra.
+A remote snapshot is a moving target, yet Maven does not necessarily hit the network on every build. Repository policies govern the check cadence.
 
-Trong `<repository><snapshots>` có thể đặt:
+Inside `<repository><snapshots>`, you can set:
 
 ~~~xml
 <snapshots>
@@ -363,49 +363,49 @@ Trong `<repository><snapshots>` có thể đặt:
 </snapshots>
 ~~~
 
-Các giá trị `updatePolicy` thông dụng:
+Common `updatePolicy` values:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `always` | Cố kiểm tra cập nhật từ remote mỗi lần phù hợp. |
-| `daily` | Kiểm tra cập nhật theo nhịp mỗi ngày, là giá trị mặc định thường dùng. |
-| `interval:30` | Kiểm tra lại sau khoảng 30 phút kể từ lần kiểm tra phù hợp trước đó. |
-| `never` | Không chủ động làm mới remote snapshot nếu đã có bản phù hợp ở local (theo policy/resolver). |
+| `always` | Attempts to check the remote for updates whenever appropriate. |
+| `daily` | Checks for updates on a daily interval, which is the common default. |
+| `interval:30` | Re-checks after roughly 30 minutes since the previous applicable check. |
+| `never` | Does not proactively refresh remote snapshots if a valid copy exists locally (per policy/resolver). |
 
-Cần phân biệt **“kiểm tra có bản mới không”** với **“luôn tải lại JAR”**. Maven có thể dùng metadata/cache và chỉ download khi resolved version thay đổi; proxy/repository manager có thêm tầng cache riêng.
+Distinguish **"checking whether a newer build exists"** from **"always re-downloading the JAR"**. Maven can consult metadata/cache and download only when the resolved version changes; proxies/repository managers add their own cache layer too.
 
-Tùy chọn dòng lệnh hữu ích cho Maven 3:
+Useful CLI option for Maven 3:
 
 ~~~bash
 mvn -U -B -ntp clean verify
 ~~~
 
-`-U` yêu cầu Maven **buộc kiểm tra bản SNAPSHOT mới hơn** từ remote (và theo bản Maven có thể liên quan cập nhật metadata/chính sách của artifact bị thiếu). Nó không tự sửa repo URL, credentials, DNS, policy server hoặc tương thích binary. Nếu metadata remote vẫn trỏ bản cũ, chạy `-U` không biến một bản snapshot mới thành hiện có.
+`-U` asks Maven to **force checking for newer SNAPSHOTs** from remotes (and depending on Maven version, can update missing-artifact metadata/policies). It cannot fix broken repo URLs, credentials, DNS, server policies, or binary compatibility. If remote metadata still points to the old build, running `-U` will not conjure a newer snapshot into existence.
 
-Ngược lại:
+Conversely:
 
 ~~~bash
 mvn -o -B -ntp clean verify
 ~~~
 
-`-o` là chế độ **offline**: Maven chỉ dùng những artifact, plugin và metadata đã có phù hợp tại local repository; không thể phát hiện một bản SNAPSHOT vừa được deploy từ server trong phiên offline.
+`-o` is **offline** mode: Maven uses only suitable artifacts, plugins, and metadata already present in the local repository; it cannot detect a newly deployed SNAPSHOT from the server during an offline run.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-1. **Producer chỉ chạy `install`:** bản mới nằm trên máy producer, người khác không có. Giải pháp là deploy remote hoặc share bằng cơ chế artifact chuẩn.
-2. **Producer deploy remote nhưng consumer chưa làm mới metadata:** thử `-U` khi đúng repository và quyền đọc đã sẵn có.
-3. **Consumer dùng mirror khác:** metadata mà consumer thấy có thể chưa phải metadata ở repository producer vừa deploy.
-4. **Repository server đã dọn bản timestamped:** metadata/cached metadata có thể trỏ file không còn; cần kiểm tra repository manager và policy.
-5. **Local cache chứa bản tự install:** Maven có thể sử dụng artifact local thay vì remote version bạn mong đợi; cách debug là phân biệt locally installed vs remotely cached.
-6. **Consumer offline:** không thể lấy phiên bản timestamped mới. Đây là dự kiến, không phải lỗi Maven metadata.
+1. **Producer only ran `install`:** the new build sits on the producer's machine; others do not have it. Fix by deploying to a remote or sharing via standard artifact workflows.
+2. **Producer deployed remotely, yet consumer has not refreshed metadata:** try `-U` once the right repository and read permissions are in place.
+3. **Consumer uses a different mirror:** the metadata the consumer sees may not yet match the repository where the producer deployed.
+4. **Repository server purged the timestamped build:** metadata/cached metadata may point to a gone file; inspect the repository manager and retention policies.
+5. **Local cache contains a locally installed copy:** Maven may pick the local artifact instead of the remote version you expect; debug by distinguishing locally installed vs. remotely cached.
+6. **Consumer is offline:** cannot fetch new timestamped builds. This is expected, not a Maven metadata bug.
 
-Không nên xóa toàn bộ `~/.m2/repository` để chữa mọi lỗi; cách đó làm mất cache, tăng thời gian build và có thể gây lỗi mới khi offline. Điều tra chính xác tọa độ/repository trước.
+Do not delete all of `~/.m2/repository` to fix every error; doing so destroys caches, slows builds, and can cause new errors offline. Investigate exact coordinates and repositories first.
 
-## 12. Ví dụ chạy được với Java 17: một producer SNAPSHOT và một consumer
+## 12. Runnable Java 17 example: a SNAPSHOT producer and a consumer
 
-Ví dụ này minh họa **local SNAPSHOT development an toàn**: chạy `mvn install` trên máy và consumer build bằng version `1.0-SNAPSHOT`. Không cần repository remote để hoàn tất phần thực hành. Sau đó giải thích rõ điều gì **thay đổi** khi chuyển sang remote deploy.
+This example illustrates **safe local SNAPSHOT development**: running `mvn install` locally and building a consumer referencing version `1.0-SNAPSHOT`. No remote repository is required to complete the practice. Afterward, we explain clearly what **changes** when moving to remote deploys.
 
-Tạo **hai project độc lập**, ở các thư mục cạnh nhau:
+Create **two standalone projects** in sibling directories:
 
 ~~~text
 snapshot-practice/
@@ -417,9 +417,9 @@ snapshot-practice/
     └── src/main/java/org/example/consumer/Main.java
 ~~~
 
-Yêu cầu: JDK 17+, Maven 3.9.x tương thích và khả năng tải Maven plugins cần thiết nếu local repository chưa cache. Các tọa độ `org.example.learning` là ví dụ cục bộ, **không khẳng định tồn tại trên Maven Central**.
+Requirements: JDK 17+, a compatible Maven 3.9.x, and ability to download required Maven plugins if not yet cached in the local repository. The `org.example.learning` coordinates are local examples, **not claimed to exist on Maven Central**.
 
-### 12.1. Producer POM: snapshot-library/pom.xml
+### 12.1. Producer POM: `snapshot-library/pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -456,11 +456,11 @@ Yêu cầu: JDK 17+, Maven 3.9.x tương thích và khả năng tải Maven plug
 </project>
 ~~~
 
-Đây là POM hoàn chỉnh, **không có `distributionManagement`**, bởi phần thực hành không deploy remote. `maven.compiler.release=17` giúp biên dịch đúng release Java 17 khi JDK hỗ trợ.
+This is a complete POM **without `distributionManagement`**, since the practice does not deploy remotely. `maven.compiler.release=17` compiles cleanly for Java 17 when supported by the JDK.
 
 ### 12.2. Producer Java source
 
-Tệp `snapshot-library/src/main/java/org/example/snapshot/Greeting.java`:
+File `snapshot-library/src/main/java/org/example/snapshot/Greeting.java`:
 
 ~~~java
 package org.example.snapshot;
@@ -475,9 +475,9 @@ public final class Greeting {
 }
 ~~~
 
-Mã chỉ dùng Java standard library; không có dependency bên ngoài.
+The code uses only the Java standard library; there are no external dependencies.
 
-### 12.3. Consumer POM: snapshot-consumer/pom.xml
+### 12.3. Consumer POM: `snapshot-consumer/pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -516,11 +516,11 @@ Mã chỉ dùng Java standard library; không có dependency bên ngoài.
 </project>
 ~~~
 
-Consumer cố tình dùng **version SNAPSHOT** của producer. Với phần thực hành local, không cần `<repositories>` remote vì producer sẽ được install vào cùng local Maven repository.
+The consumer intentionally uses the **SNAPSHOT version** of the producer. For local practice, no remote `<repositories>` are needed because the producer will be installed into the same local Maven repository.
 
 ### 12.4. Consumer Java source
 
-Tệp `snapshot-consumer/src/main/java/org/example/consumer/Main.java`:
+File `snapshot-consumer/src/main/java/org/example/consumer/Main.java`:
 
 ~~~java
 package org.example.consumer;
@@ -537,19 +537,19 @@ public final class Main {
 }
 ~~~
 
-Consumer import trực tiếp `Greeting` từ artifact producer, nên đã khai báo dependency ở `snapshot-consumer/pom.xml`.
+The consumer directly imports `Greeting` from the producer artifact, so the dependency was declared in `snapshot-consumer/pom.xml`.
 
-### 12.5. Build ở máy local, không cần remote repository riêng
+### 12.5. Build locally without needing a separate remote repository
 
-Ở terminal thứ nhất, vào thư mục `snapshot-practice/snapshot-library`:
+In the first terminal, enter `snapshot-practice/snapshot-library`:
 
 ~~~bash
 mvn -B -ntp clean install
 ~~~
 
-Maven tạo JAR rồi install `snapshot-library:1.0-SNAPSHOT` vào local repository. Không có timestamped remote deployment vì **chưa chạy `deploy`**.
+Maven builds the JAR and installs `snapshot-library:1.0-SNAPSHOT` into the local repository. There is no timestamped remote deployment because **`deploy` was not run**.
 
-Sau đó vào `snapshot-practice/snapshot-consumer`:
+Next, enter `snapshot-practice/snapshot-consumer`:
 
 ~~~bash
 mvn -B -ntp clean package
@@ -557,37 +557,37 @@ mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependen
 java -cp "target/classes:target/dependency/*" org.example.consumer.Main
 ~~~
 
-Những dòng trên dành cho **Bash/Zsh** ở Linux/macOS. Trên **Windows PowerShell/CMD**, dùng lệnh chạy Java tương ứng:
+The lines above are for **Bash/Zsh** on Linux/macOS. On **Windows PowerShell/CMD**, use the corresponding Java run command:
 
 ~~~text
 java -cp "target\classes;target\dependency\*" org.example.consumer.Main
 ~~~
 
-**Stdout chính xác của riêng lệnh `java`**:
+**Exact stdout of the `java` command alone**:
 
 ~~~text
 Hello from SNAPSHOT v1
 ~~~
 
-Không lẫn đoạn stdout của app với log `mvn`; Maven có thể in nhiều dòng từ Compiler/Resources/JAR/Install plugins và tải plugin lần đầu.
+Do not mix app stdout with `mvn` logs; Maven may print many lines from Compiler/Resources/JAR/Install plugins and first-time plugin downloads.
 
-### 12.6. Chứng minh SNAPSHOT là một tên có thể được cập nhật
+### 12.6. Demonstrating that SNAPSHOT is an updatable name
 
-Sửa **chính một dòng** trong producer `Greeting.java`:
+Edit **exactly one line** in producer `Greeting.java`:
 
 ~~~java
 return "Hello from SNAPSHOT v2";
 ~~~
 
-Đây là **dòng thay thế trong method `message()`**, không phải một class Java riêng để copy độc lập.
+This is a **replacement line inside the `message()` method**, not a separate standalone Java class to copy.
 
-Trong thư mục producer:
+Inside the producer directory:
 
 ~~~bash
 mvn -B -ntp clean install
 ~~~
 
-Sau đó quay sang consumer và build/copy lại:
+Then switch back to the consumer and rebuild/copy again:
 
 ~~~bash
 mvn -B -ntp clean package
@@ -595,37 +595,37 @@ mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependen
 java -cp "target/classes:target/dependency/*" org.example.consumer.Main
 ~~~
 
-Stdout của riêng lệnh `java` khi copy dependency mới thành công:
+Stdout of the `java` command alone once copying the new dependency succeeds:
 
 ~~~text
 Hello from SNAPSHOT v2
 ~~~
 
-Cả hai lần consumer đều khai báo `1.0-SNAPSHOT`, nhưng binary trong local repository đã được `install` lại. **Đây là minh họa sự thay đổi nội dung theo cùng baseVersion**, không phải demo về timestamped deploy. Timestamped filenames và V-level remote metadata chỉ xuất hiện ở kịch bản deploy từ phần 2–6.
+Both times the consumer declared `1.0-SNAPSHOT`, yet the binary in the local repository was reinstalled. **This illustrates changing contents under the same `baseVersion`**, not a timestamped deploy demo. Timestamped filenames and V-level remote metadata appear only in the deploy scenarios from sections 2–6.
 
-Nếu ở máy consumer khác, việc producer chỉ `install` sẽ **không làm consumer đó nhận v2**. Cần đưa producer vào remote repository phù hợp, sau đó consumer kiểm tra metadata remote theo repository policy.
+On a different consumer machine, having the producer merely run `install` will **not deliver v2 to that consumer**. The producer must push to an appropriate remote repository, and the consumer then checks remote metadata per repository policy.
 
-## 13. Mở rộng demo sang remote deploy có timestamp: các bước khái niệm
+## 13. Extending the demo to timestamped remote deploys: conceptual steps
 
-Sau khi nắm phần thực hành local, có thể xây dựng quy trình snapshot remote trên hệ thống repository manager **do tổ chức kiểm soát**:
+Once comfortable with the local exercise, you can build a remote snapshot workflow on an **organization-controlled** repository manager:
 
-1. Producer có POM version `1.0-SNAPSHOT`.
-2. POM producer hoặc parent khai báo `distributionManagement/snapshotRepository` trỏ tới endpoint được cấp.
-3. CI có cấu hình `settings.xml` với `server/id` khớp và quyền upload riêng.
-4. Chạy `mvn clean verify` trên đúng JDK/Maven; kiểm tra unit/integration tests.
-5. Ở job được phép publish, chạy `mvn deploy`. Maven Deploy Plugin tải metadata remote cần thiết, tính timestamp/buildNumber, upload POM/JAR/attached artifacts và metadata tương ứng.
-6. Trên repository manager, quan sát thư mục `1.0-SNAPSHOT` với file version timestamped; không suy tên file chỉ từ local target output.
-7. Consumer khai báo `1.0-SNAPSHOT` và có repository **snapshots enabled**.
-8. Consumer chạy theo update policy hoặc `mvn -U ...` khi cần kiểm tra bản mới.
-9. Đối chiếu resolved artifact version/checksum và test consumer, thay vì chỉ đọc version logic trong POM.
+1. Producer has POM version `1.0-SNAPSHOT`.
+2. Producer POM or parent declares `distributionManagement/snapshotRepository` pointing to the assigned endpoint.
+3. CI configures `settings.xml` with a matching `server/id` and dedicated upload permissions.
+4. Run `mvn clean verify` on the right JDK/Maven; run unit/integration tests.
+5. In an authorized publish job, run `mvn deploy`. Maven Deploy Plugin fetches needed remote metadata, computes timestamp/buildNumber, and uploads POM/JAR/attached artifacts plus updated metadata.
+6. In the repository manager, observe the `1.0-SNAPSHOT` folder with timestamped version files; do not infer filenames solely from local `target` output.
+7. Consumer declares `1.0-SNAPSHOT` and has a repository with **snapshots enabled**.
+8. Consumer runs per update policy or `mvn -U ...` when checking for new builds.
+9. Compare resolved artifact version/checksum and run consumer tests, rather than reading only the logical version in the POM.
 
-Đối với CI release, nên có một bước **promote thành release version riêng** sau khi kiểm thử, thay vì coi tên timestamped snapshot là release chính thức. Việc publish artefact release mới cần quy trình phê duyệt/bảo mật và repository policy tương ứng.
+For release CI, establish a separate **promote-to-release-version step** after testing, instead of treating a timestamped snapshot name as an official release. Publishing a new release artifact requires corresponding approval/security workflows and repository policies.
 
-**Không dùng lệnh `mvn deploy` của phần này với URL `example.invalid`**: URL chỉ minh họa và không tồn tại. Không sửa hoặc upload lên repository công ty khi chưa có xác nhận quyền và endpoint thực.
+**Do not run `mvn deploy` from this section with the `example.invalid` URL**: that URL is illustrative and does not exist. Do not modify or upload to a company repository without confirmed permissions and a real endpoint.
 
-## 14. Snapshot attached artifacts: sources, javadoc và classifier
+## 14. Snapshot attached artifacts: sources, javadoc, and classifiers
 
-Một Maven project có thể đính kèm các artifact khác ngoài JAR chính, ví dụ:
+A Maven project can attach artifacts besides the main JAR, for example:
 
 ~~~text
 Main JAR:      snapshot-library-1.0-20261110.143025-3.jar
@@ -635,28 +635,28 @@ Javadoc JAR:   snapshot-library-1.0-20261110.143025-3-javadoc.jar
 Tests JAR:     snapshot-library-1.0-20261110.143025-3-tests.jar
 ~~~
 
-Chỉ những artifact thực sự được tạo và attach bởi Maven plugins tương ứng mới được deploy; không phải mọi SNAPSHOT tự có sources/javadoc/tests JAR.
+Only artifacts actually created and attached by corresponding Maven plugins get deployed; not every SNAPSHOT automatically includes sources/javadoc/tests JARs.
 
-Metadata `snapshotVersions` có thể ghi **mỗi cặp extension/classifier** một entry riêng, chẳng hạn:
+`snapshotVersions` metadata can record a separate entry for **each extension/classifier pair**, for example:
 
-| Extension | Classifier | Ý nghĩa |
+| Extension | Classifier | Meaning |
 | --- | --- | --- |
-| `jar` | rỗng | JAR chính. |
-| `pom` | rỗng | POM artifact. |
-| `jar` | `sources` | Source JAR. |
+| `jar` | empty | Main JAR. |
+| `pom` | empty | POM artifact. |
+| `jar` | `sources` | Sources JAR. |
 | `jar` | `javadoc` | Javadoc JAR. |
-| `jar` | `tests` | JAR chứa test classes nếu được cấu hình tạo. |
+| `jar` | `tests` | JAR containing test classes if configured to generate. |
 
-Nếu một consumer yêu cầu `classifier=sources` mà metadata không có entry tương ứng, nó có thể không tải được sources JAR dù main JAR resolve bình thường. Kiểm tra **classifier, extension, metadata và file upload** chứ không chỉ `snapshot.timestamp`.
+If a consumer requests `classifier=sources` and metadata lacks a matching entry, it may fail to download the sources JAR even though the main JAR resolves fine. Check **classifier, extension, metadata, and uploaded files**, not just `snapshot.timestamp`.
 
-Khi một build tạo nhiều attached artifacts trong cùng deployment session, Maven thường dùng timestamp của session để nhất quán mapping, nhưng metadata cuối cùng có thể ghi các entry khác nhau do attached artifact được cập nhật riêng ở các lượt deploy khác nhau. Đừng tự giả định chỉ cần buildNumber là suy ra mọi file classifier luôn tồn tại.
+When a build creates multiple attached artifacts within one deployment session, Maven usually uses the session's timestamp for consistent mapping, yet final metadata can end up with different entries if attached artifacts were updated separately in different deploys. Never assume buildNumber alone implies every classifier file exists.
 
-## 15. Kiểm tra repository metadata đúng cách
+## 15. Inspecting repository metadata properly
 
-Các nơi cần kiểm tra, với tọa độ `org.example.learning:snapshot-library:1.0-SNAPSHOT`:
+Where to inspect for coordinates `org.example.learning:snapshot-library:1.0-SNAPSHOT`:
 
 ~~~text
-Remote (khái niệm):
+Remote (conceptual):
   /org/example/learning/snapshot-library/
     maven-metadata.xml                        # A level
     /1.0-SNAPSHOT/
@@ -664,110 +664,110 @@ Remote (khái niệm):
       snapshot-library-1.0-<timestamp>-<n>.jar
       snapshot-library-1.0-<timestamp>-<n>.pom
 
-Local repository (biểu diễn thường thấy):
+Local repository (commonly seen representation):
   ~/.m2/repository/org/example/learning/snapshot-library/1.0-SNAPSHOT/
-    maven-metadata-<repository-id>.xml        # metadata cache từ remote
-    maven-metadata-local.xml                  # metadata local/install nếu có
-    *.jar, *.pom                              # tên thực tế tùy nguồn/cách cache
+    maven-metadata-<repository-id>.xml        # cached metadata from remote
+    maven-metadata-local.xml                  # local/install metadata if any
+    *.jar, *.pom                              # exact names vary by origin/caching
 ~~~
 
-**Không hard-code mẫu trên làm đường dẫn tuyệt đối cho chương trình sản xuất**. Nên dùng Maven/Resolver API hoặc plugin chính thức để resolve. Cấu hình `-Dmaven.repo.local=...` có thể đổi local repository, và môi trường CI thường dùng cache khác.
+**Do not hardcode the pattern above as absolute paths in production programs.** Use Maven/Resolver APIs or official plugins to resolve. `-Dmaven.repo.local=...` can change the local repository, and CI environments often use different caches.
 
-Để tìm nguyên nhân snapshot không cập nhật, nên ghi nhận:
+To diagnose why a snapshot is not updating, record:
 
-- GroupId/artifactId/baseVersion chính xác.
-- Repository id và URL mà Maven thực sự sử dụng (có mirror không?).
-- Chính sách `snapshots/enabled` và `updatePolicy`.
-- V-level metadata của repository đó, đặc biệt `snapshotVersions` cho extension/classifier đang cần.
-- Filename/checksum của JAR/POM resolved; file có thực sự tồn tại trên server không?
-- Local cache hoặc bản tự install có trùng baseVersion và được chọn không?
-- Maven/JDK/plugin versions và timestamp của log build (không chứa bí mật).
+- Exact `groupId`/`artifactId`/`baseVersion`.
+- Repository ID and URL actually used by Maven (is a mirror active?).
+- `snapshots/enabled` and `updatePolicy` settings.
+- V-level metadata of that repository, especially `snapshotVersions` for the needed extension/classifier.
+- Resolved JAR/POM filename/checksum; does the file actually exist on the server?
+- Whether a local cache or locally installed copy shares the `baseVersion` and is being picked.
+- Maven/JDK/plugin versions and build log timestamps (without secrets).
 
-Không lấy file metadata của repository **khác** để giải thích một dependency đang được giải quyết từ mirror/virtual repository hiện tại; proxy có thể có cache hoặc metadata đã trộn khác nguồn.
+Do not inspect a metadata file from a **different** repository to explain a dependency currently being resolved from a mirror/virtual repository; proxies may hold stale caches or merged metadata from multiple sources.
 
-## 16. Những lỗi thường gặp và cách chẩn đoán
+## 16. Common errors and troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý phù hợp |
+| Symptom | Common cause | Appropriate action |
 | --- | --- | --- |
-| Consumer dùng `1.0-SNAPSHOT` nhưng không tải được. | Chưa cấu hình snapshot repository hoặc snapshots bị disable. | Kiểm tra `repositories`, `settings.xml`, mirror, `enabled` và endpoint. |
-| Máy A có bản mới nhưng máy B vẫn dùng bản cũ. | A chỉ `install` local, chưa deploy remote. | Deploy trong quy trình được phép hoặc dùng artifact sharing chính thức. |
-| Đã deploy nhưng consumer vẫn dùng bản trước. | Metadata cache/update policy hoặc proxy chưa refresh. | Kiểm tra `maven-metadata.xml` của repo đang sử dụng, thử `-U` khi hợp lý. |
-| `mvn -U` vẫn không thấy snapshot mới. | Repository sai, server chưa có bản mới, quyền/metadata lỗi, CI mirror stale. | So URL/id, remote metadata, credentials và resolved filename. |
-| `-o` không tải bản mới. | Offline không dùng remote. | Dùng online khi cần cập nhật và đảm bảo repository khả dụng. |
-| Repo có JAR timestamped nhưng Maven báo không resolve POM. | POM upload thiếu, metadata cho `pom` không đúng, lỗi deploy/retention. | Kiểm tra cả `jar` và `pom` snapshotVersions và file thực tế. |
-| Metadata trỏ một JAR đã bị xóa. | Cleanup/retention không đồng bộ với metadata hoặc proxy cache stale. | Điều tra repository manager, không tự sửa metadata bằng tay. |
-| Tưởng `buildNumber=3` là CI build #3. | Nhầm metadata snapshot counter với CI pipeline number. | Ghi Git SHA/CI run ID vào build provenance riêng. |
-| Thấy nhiều file timestamped nhưng chỉ một snapshotVersion jar. | Metadata mô tả mapping mới nhất theo extension/classifier, không phải toàn lịch sử. | Xem danh sách artifact trên repository manager riêng. |
-| Local file là `*-SNAPSHOT.jar` còn remote là `*-timestamp-n.jar`. | `install` và remote deploy/caching có cơ chế naming khác. | Phân biệt baseVersion, resolved version, nguồn artifact. |
-| Consumer vẫn đọc bytecode cũ dù project POM không đổi. | `1.0-SNAPSHOT` là moving target; chưa cập nhật/copy lại runtime dependency. | Rebuild consumer và xác minh classpath/runtime JAR đang chạy. |
-| `java -cp target/classes ...` thiếu class từ producer. | JVM không tự đọc POM và thiếu dependency JAR ở runtime. | Dùng `copy-dependencies` hoặc launcher có classpath phù hợp. |
-| Deploy bị HTTP 401/403. | Server id/credentials/quyền upload không đúng. | So `distributionManagement/id` với `settings.xml/servers/id`, xử lý qua admin. |
-| Deploy bị từ chối SNAPSHOT tại release repo. | Repo policy chỉ nhận release. | Dùng `snapshotRepository`/endpoint được cấp. |
-| Dùng SNAPSHOT trong release build gây lỗi policy. | Release tooling cấm snapshot dependency hoặc artifact chưa đạt điều kiện release. | Đổi sang release version hợp lệ, không che lỗi bằng timestamp file name. |
-| Đã chuyển sang release nhưng build vẫn không tái lập. | Plugin/JDK/version ranges, repository mutable, environment khác nhau. | Pin build tool/plugins, kiểm checksum/provenance, kiểm soát repo policy. |
+| Consumer uses `1.0-SNAPSHOT` yet cannot download it. | Snapshot repository not configured or snapshots disabled. | Check `repositories`, `settings.xml`, mirrors, `enabled`, and endpoints. |
+| Machine A has the new build while machine B uses the old one. | A only ran local `install`, not remote `deploy`. | Deploy via authorized pipeline or official artifact sharing. |
+| Deployed already, yet consumer still gets previous build. | Metadata cache/update policy or proxy has not refreshed. | Inspect `maven-metadata.xml` of the active repo; try `-U` when appropriate. |
+| `mvn -U` still does not see the new snapshot. | Wrong repository, server lacks new build, permissions/metadata error, stale CI mirror. | Compare URL/ID, remote metadata, credentials, and resolved filename. |
+| `-o` does not download the new build. | Offline mode does not access remotes. | Run online when updates are needed and ensure repository availability. |
+| Repo has timestamped JAR, yet Maven fails to resolve POM. | Missing POM upload, wrong metadata for `pom`, deploy/retention error. | Check both `jar` and `pom` `snapshotVersions` and actual files. |
+| Metadata points to a deleted JAR. | Cleanup/retention out of sync with metadata or stale proxy cache. | Investigate repository manager; do not edit metadata manually. |
+| Assuming `buildNumber=3` means CI build #3. | Confusing snapshot metadata counter with CI pipeline number. | Record Git SHA/CI run ID in separate build provenance. |
+| Multiple timestamped files exist, yet only one `snapshotVersion` jar. | Metadata tracks the latest mapping per extension/classifier, not full history. | View the artifact list in the repository manager separately. |
+| Local file is `*-SNAPSHOT.jar` while remote is `*-timestamp-n.jar`. | `install` and remote deploy/caching use different naming conventions. | Distinguish `baseVersion`, resolved version, and artifact origin. |
+| Consumer still reads old bytecode even though project POM is unchanged. | `1.0-SNAPSHOT` is a moving target; runtime dependencies were not refreshed/copied again. | Rebuild consumer and verify classpath/runtime JAR actually executed. |
+| `java -cp target/classes ...` misses producer classes. | JVM does not read POMs and lacks dependency JARs at runtime. | Use `copy-dependencies` or a launcher with the proper classpath. |
+| Deploy gets HTTP 401/403. | Wrong server ID/credentials/upload permissions. | Match `distributionManagement/id` with `settings.xml/servers/id`; work with admin. |
+| Deploy rejects SNAPSHOT at release repo. | Repo policy accepts releases only. | Use `snapshotRepository`/assigned endpoint. |
+| Using SNAPSHOT in a release build triggers policy failure. | Release tooling forbids snapshot dependencies or artifact is not release-ready. | Switch to a valid release version; do not mask with timestamped filenames. |
+| Switched to release yet build is still non-reproducible. | Unpinned plugins/JDK/version ranges, mutable repo, differing environments. | Pin build tool/plugins, verify checksums/provenance, enforce repo policy. |
 
-**Thứ tự debug hiệu quả:** xác định đang nói về **producer hay consumer** → **install local hay deploy remote** → **đúng baseVersion/repository id chưa** → **V-level metadata ánh xạ đến file nào** → **artifact/checksum có tồn tại không** → **consumer updatePolicy/cache** → **chạy lại build/test/runtime**.
+**Effective debugging sequence:** identify whether you are looking at **producer or consumer** → **local `install` or remote `deploy`** → **right `baseVersion`/repository ID?** → **which file V-level metadata maps to** → **do artifact/checksum exist?** → **consumer `updatePolicy`/cache** → **re-run build/test/runtime**.
 
-## 17. Checklist phát hành SNAPSHOT và quản lý CI an toàn
+## 17. Checklist for safe SNAPSHOT publishing and CI management
 
-- [ ] Producer khai báo version có hậu tố `-SNAPSHOT` khi thực sự phát triển snapshot.
-- [ ] Đã xác định snapshot repository được phép ghi và release repository tách biệt.
-- [ ] `distributionManagement/snapshotRepository/id` khớp server credentials ở `settings.xml` nếu cần.
-- [ ] Không commit username/password/token vào POM hay pipeline logs.
-- [ ] Producer chạy `verify`/tests thích hợp trước khi publish.
-- [ ] CI pin JDK/Maven/plugin versions cần thiết; dùng Maven Wrapper khi dự án có.
-- [ ] Lưu **Git commit SHA**, CI job/run id, SBOM/checksum và thông tin nguồn build riêng; timestamp snapshot **không** thay cho provenance.
-- [ ] Nếu deployment thành công, đã xác minh V-level metadata và JAR/POM timestamped thực sự tồn tại.
-- [ ] Nếu có attached artifacts, đã kiểm tra extension/classifier riêng.
-- [ ] Consumer có snapshot repository đúng, snapshot enabled, update policy phù hợp với nhu cầu.
-- [ ] Consumer không dựa vào `-SNAPSHOT` như artifact bất biến cho release cần chứng nhận.
-- [ ] CI cache `~/.m2` được quản lý có chủ đích; khi điều tra stale snapshots cần xem cache/metadata.
-- [ ] Repository manager có retention/cleanup policy hợp lý, không làm metadata trỏ file bị dọn.
-- [ ] Không xóa local repository toàn bộ theo thói quen; điều tra đúng tọa độ và nguồn.
-- [ ] Khi cần bản phát hành ổn định, chuyển sang release version theo quy trình riêng và kiểm tra dependency graph.
+- [ ] Producer declares a version with `-SNAPSHOT` suffix when truly doing snapshot development.
+- [ ] Authorized snapshot repository and separate release repository are identified.
+- [ ] `distributionManagement/snapshotRepository/id` matches server credentials in `settings.xml` if needed.
+- [ ] Never commit usernames/passwords/tokens into POMs or pipeline logs.
+- [ ] Producer runs appropriate `verify`/tests before publishing.
+- [ ] CI pins required JDK/Maven/plugin versions; uses Maven Wrapper if the project has one.
+- [ ] Record **Git commit SHA**, CI job/run ID, SBOM/checksum, and build provenance separately; snapshot timestamps do **not** substitute for provenance.
+- [ ] After deployment succeeds, verify V-level metadata and timestamped JAR/POM actually exist.
+- [ ] If attached artifacts exist, verify extensions/classifiers individually.
+- [ ] Consumer has the right snapshot repository, snapshots enabled, and suitable update policy.
+- [ ] Consumer does not rely on `-SNAPSHOT` as an immutable artifact for certified releases.
+- [ ] CI `~/.m2` caches are managed intentionally; inspect cache/metadata when investigating stale snapshots.
+- [ ] Repository manager has sane retention/cleanup policies so metadata never points to deleted files.
+- [ ] Do not wipe the entire local repository out of habit; investigate exact coordinates and origin.
+- [ ] When a stable release is needed, transition to a release version via a separate workflow and inspect the dependency graph.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-check exercises
 
-1. **Producer khai báo `1.0-SNAPSHOT`, remote JAR là `1.0-20261110.143025-3.jar`. Consumer nên viết version nào để dùng cơ chế snapshot tự cập nhật?**  
-   Thường vẫn viết `1.0-SNAPSHOT`; Maven dùng V-level metadata để chọn timestamped artifact phù hợp.
+1. **Producer declares `1.0-SNAPSHOT`, remote JAR is `1.0-20261110.143025-3.jar`. Which version should the consumer write to use automatic snapshot updates?**  
+   Usually still `1.0-SNAPSHOT`; Maven uses V-level metadata to pick the matching timestamped artifact.
 
-2. **Tại sao trong remote directory vẫn có tên `1.0-SNAPSHOT` dù file bên trong mang timestamp?**  
-   Directory được tổ chức theo baseVersion; filename của snapshot deployment cụ thể mang resolved version.
+2. **Why is the remote directory still named `1.0-SNAPSHOT` even though files inside carry timestamps?**  
+   Directories are organized by `baseVersion`; filenames of specific snapshot deployments carry the resolved version.
 
-3. **Khác nhau giữa metadata cấp A và cấp V?**  
-   A-level liệt kê/khám phá các version của artifact; V-level ánh xạ một baseVersion SNAPSHOT sang các file timestamped theo extension/classifier.
+3. **What is the difference between A-level and V-level metadata?**  
+   A-level lists/discovers artifact versions; V-level maps a SNAPSHOT `baseVersion` to timestamped files by extension/classifier.
 
-4. **`snapshotVersions` có phải lịch sử đầy đủ mọi lượt deploy không?**  
-   Không. Nó mô tả mapping snapshot mới nhất cho từng cặp extension/classifier phù hợp.
+4. **Is `snapshotVersions` a complete history of every deploy?**  
+   No. It describes the latest snapshot mapping for each applicable extension/classifier pair.
 
-5. **`mvn install` có tạo remote timestamped artifact cho người khác tải không?**  
-   Không. Install ghi vào local repository; deploy mới upload remote (khi cấu hình và quyền cho phép).
+5. **Does `mvn install` create a remote timestamped artifact for others to download?**  
+   No. Install writes to the local repository; deploy uploads to a remote (when configuration and permissions allow).
 
-6. **Vì sao `-U` không khắc phục được mọi lỗi snapshot?**  
-   Nó yêu cầu kiểm tra cập nhật, nhưng không tạo artifact chưa deploy, không sửa repository URL, credentials, metadata hỏng hoặc proxy không đồng bộ.
+6. **Why does `-U` not fix every snapshot error?**  
+   It requests update checks, yet cannot create undeployed artifacts or fix broken repository URLs, credentials, corrupted metadata, or out-of-sync proxies.
 
-7. **Một tên file có timestamp có phải release đã bất biến?**  
-   Không. Timestamped snapshot vẫn là snapshot; release có version/policy riêng.
+7. **Is a timestamped filename already an immutable release?**  
+   No. A timestamped snapshot is still a snapshot; releases have distinct versions and policies.
 
-8. **Tại sao `20261110.143025` khác `20261110143025`?**  
-   Giá trị `snapshot/timestamp` có dấu chấm giữa ngày và giờ; `updated`/`lastUpdated` dùng dạng liền không dấu chấm.
+8. **Why does `20261110.143025` differ from `20261110143025`?**  
+   `snapshot/timestamp` has a dot between date and time; `updated`/`lastUpdated` uses a continuous format without a dot.
 
-9. **Vì sao sources JAR có classifier khác với main JAR?**  
-   Metadata phân biệt file theo extension/classifier; nguồn được attach riêng khi plugin cấu hình tạo, không phải output bắt buộc.
+9. **Why does a sources JAR have a different classifier from the main JAR?**  
+   Metadata distinguishes files by extension/classifier; sources are attached separately when a plugin is configured to build them, not a mandatory output.
 
-10. **Nếu cùng baseVersion `1.0-SNAPSHOT` chứa mã mới hôm nay, một pipeline release có tự tái lập binary hôm qua?**  
-    Không được bảo đảm. Cần dùng release bất biến hoặc cơ chế chốt đúng artifact/provenance theo chính sách tổ chức.
+10. **If the same `baseVersion` `1.0-SNAPSHOT` contains new code today, will a release pipeline automatically reproduce yesterday's binary?**  
+    Not guaranteed. You must use immutable releases or mechanisms pinning exact artifacts/provenance per organizational policy.
 
-## 19. Tài liệu tham khảo Apache Maven
+## 19. Apache Maven references
 
-- [Maven Remote Repositories](https://maven.apache.org/repositories/remote.html): giải thích `SNAPSHOT → timestamp/build number` khi deploy và ánh xạ khi consumer resolve.
-- [Maven Metadata](https://maven.apache.org/repositories/metadata.html): phân loại G, A, V và vai trò của version-level metadata.
+- [Maven Remote Repositories](https://maven.apache.org/repositories/remote.html): explains `SNAPSHOT → timestamp/build number` on deploy and mapping during consumer resolution.
+- [Maven Metadata](https://maven.apache.org/repositories/metadata.html): G, A, V classification and the role of version-level metadata.
 - [Maven Repository Metadata Model](https://maven.apache.org/ref/3-LATEST/maven-repository-metadata/): schema, `snapshot`, `snapshotVersions`, local/remote metadata filenames.
-- [Maven Repository Metadata 3.9.2 Model](https://maven.apache.org/ref/3.9.2/maven-repository-metadata/repository-metadata.html): định nghĩa chi tiết `timestamp`, `buildNumber`, `snapshotVersion/value`, `updated`.
-- [Maven Local Repositories](https://maven.apache.org/repositories/local.html): phân biệt local install và remote cache, `baseVersion` và timestamped version.
-- [Maven Settings Reference](https://maven.apache.org/settings.html): policies `snapshots/enabled`, `updatePolicy`, `checksumPolicy`, `servers` và `mirrors`.
-- [Maven Deploy Plugin — Usage](https://maven.apache.org/plugins/maven-deploy-plugin-4.x/usage.html): `distributionManagement`, `snapshotRepository` và repository credentials.
-- [Maven Deployment Guide](https://maven.apache.org/guides/mini/guide-deployment-transports.html): repository ids và `settings.xml`.
-- [Maven Dependency Plugin — copy-dependencies](https://maven.apache.org/plugins/maven-dependency-plugin/copy-dependencies-mojo.html): chuẩn bị JAR runtime trong bài thực hành.
+- [Maven Repository Metadata 3.9.2 Model](https://maven.apache.org/ref/3.9.2/maven-repository-metadata/repository-metadata.html): detailed definitions of `timestamp`, `buildNumber`, `snapshotVersion/value`, `updated`.
+- [Maven Local Repositories](https://maven.apache.org/repositories/local.html): distinguishing local install from remote cache, `baseVersion` and timestamped version.
+- [Maven Settings Reference](https://maven.apache.org/settings.html): policies `snapshots/enabled`, `updatePolicy`, `checksumPolicy`, `servers`, and `mirrors`.
+- [Maven Deploy Plugin — Usage](https://maven.apache.org/plugins/maven-deploy-plugin-4.x/usage.html): `distributionManagement`, `snapshotRepository`, and repository credentials.
+- [Maven Deployment Guide](https://maven.apache.org/guides/mini/guide-deployment-transports.html): repository IDs and `settings.xml`.
+- [Maven Dependency Plugin — copy-dependencies](https://maven.apache.org/plugins/maven-dependency-plugin/copy-dependencies-mojo.html): preparing runtime JARs in the hands-on exercise.
 
-**Ghi nhớ:** `-SNAPSHOT` là version logic **có thể đổi nội dung**; remote repository thường lưu các **artifact mang timestamp + build number** và dùng **V-level `maven-metadata.xml`** để chỉ tới file phù hợp. `mvn install` là việc cục bộ, `mvn deploy` là việc công bố remote, còn `updatePolicy`/`-U` ảnh hưởng thời điểm consumer kiểm tra bản mới. Khi cần release tái lập, đừng coi SNAPSHOT là artifact bất biến.
+**Takeaway:** `-SNAPSHOT` is a logical version **whose contents can change**; remote repositories typically store **timestamp + build-number artifacts** and use **V-level `maven-metadata.xml`** to point to the right file. `mvn install` is local, `mvn deploy` is remote publishing, and `updatePolicy`/`-U` control when consumers check for newer builds. When reproducible releases are required, never treat a SNAPSHOT as an immutable artifact.

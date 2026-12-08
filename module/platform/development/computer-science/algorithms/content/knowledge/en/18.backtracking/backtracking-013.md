@@ -1,43 +1,43 @@
-# Phân biệt liệt kê đầy đủ với dừng sau lời giải đầu tiên
+# Enumerating All Solutions vs. Stopping After the First Solution
 
-## 1. Hai mục tiêu khác nhau của quay lui
+## 1. Two Different Goals of Backtracking
 
-**Quay lui (backtracking)** là phương pháp xây dựng lời giải từng bước, kiểm tra ràng buộc, đi sâu vào một nhánh hợp lệ, rồi **hoàn tác lựa chọn** để thử nhánh tiếp theo. Thông thường, ta tổ chức các lựa chọn thành **cây tìm kiếm** và dùng duyệt theo chiều sâu (DFS).
+**Backtracking** builds a solution step by step, checks constraints, explores deeper into a valid branch, and then **undoes the choice** to try the next branch. Typically, choices are organized as a **search tree** traversed via depth-first search (DFS).
 
-Cùng một cây tìm kiếm, hai yêu cầu đầu ra sau có ý nghĩa rất khác nhau:
+Over the same search tree, these two output requirements have very different meanings:
 
-1. **Liệt kê đầy đủ (enumerate all):** tìm **mọi lời giải phân biệt** thỏa ràng buộc; chỉ hoàn thành khi đã xét hết các nhánh có thể chứa lời giải hoặc đã được chứng minh không cần xét nhờ cắt tỉa hợp lệ.
-2. **Dừng sau lời giải đầu tiên (find first):** tìm **một lời giải bất kỳ** theo thứ tự duyệt đã định, rồi dừng toàn bộ cuộc tìm kiếm ngay khi đã tìm thấy.
+1. **Enumerate all:** find **every distinct solution** satisfying the constraints; complete only after exploring every branch that could hold a solution or proving a branch unnecessary via valid pruning.
+2. **Stop after first (find first):** find **any single solution** in the chosen traversal order, then halt the entire search immediately upon finding it.
 
-Một nhu cầu liên quan là **kiểm tra sự tồn tại (exists)**: chỉ cần biết có ít nhất một lời giải hay không. Nếu không cần nội dung nghiệm, có thể dùng kiểu trả về boolean; nếu cần một nghiệm cụ thể, dùng Optional hoặc một kiểu kết quả phân biệt rõ **có nghiệm/không có nghiệm**.
+A related need is **existence checking (exists)**: merely knowing whether at least one solution exists. If solution contents are not needed, a boolean return suffices; if one concrete solution is needed, use `Optional` or a result type clearly distinguishing **found vs. unsolvable**.
 
-**Không được nhầm:** “lời giải đầu tiên” chỉ là nghiệm đầu tiên **theo thứ tự duyệt**. Nó **không tự động là lời giải tốt nhất**, ngắn nhất, có chi phí nhỏ nhất hoặc nhỏ nhất theo từ điển; các tính chất này cần điều kiện riêng hoặc chứng minh thứ tự duyệt phù hợp.
+**Do not confuse:** "first solution" is only the first solution **in traversal order**. It is **not automatically the best**, shortest, lowest-cost, or lexicographically smallest solution; those properties require separate conditions or a proof about traversal order.
 
-### Cùng một bài toán, hai đặc tả
+### Same Problem, Two Specifications
 
-| Tiêu chí | Dừng ở nghiệm đầu tiên | Liệt kê mọi nghiệm |
+| Criterion | Stop at first solution | Enumerate all solutions |
 |---|---|---|
-| Câu hỏi cần trả lời | Có nghiệm không? Một nghiệm là gì? | Tất cả nghiệm hợp lệ là gì? |
-| Khi gặp nghiệm | Ghi hoặc trả nghiệm rồi phát tín hiệu **dừng toàn cục** | Ghi nghiệm rồi **quay lui tiếp** |
-| Khi nhánh hiện tại hết cách | Quay về cha để thử nhánh khác, nếu chưa tìm được nghiệm | Quay về cha để thử nhánh khác |
-| Khi tìm được nghiệm thứ nhất | Không xét nhánh còn lại | Tiếp tục xét nhánh còn lại |
-| Khi không có nghiệm | Optional.empty/false | Danh sách rỗng hoặc số lượng 0 |
-| Bộ nhớ đầu ra | Một nghiệm, thường O(độ dài nghiệm) | Phụ thuộc **số lượng và kích thước mọi nghiệm** |
-| Thời gian xấu nhất | Vẫn có thể phải duyệt gần hết cây | Phải bao phủ mọi nhánh có khả năng chứa nghiệm |
-| Tính đầy đủ | Bảo đảm có một nghiệm hợp lệ nếu có nghiệm | Bảo đảm không bỏ sót **bất kỳ nghiệm** nào |
+| Question answered | Does a solution exist? What is one? | What are all valid solutions? |
+| Upon reaching a solution | Record/return solution and signal **global stop** | Record solution and **continue backtracking** |
+| When current branch runs out | Return to parent to try sibling branches, if none found yet | Return to parent to try sibling branches |
+| Upon finding the first solution | Skip all remaining branches | Continue exploring remaining branches |
+| When unsolvable | `Optional.empty` / `false` | Empty list or count 0 |
+| Output memory | One solution, typically O(solution length) | Depends on **count and size of all solutions** |
+| Worst-case time | Still may visit nearly the whole tree | Must cover every branch capable of holding solutions |
+| Completeness | Guarantees one valid solution if one exists | Guarantees **no solution** is missed |
 
-**Đích của thuật toán phải rõ ràng ngay từ giao diện hàm**, bởi quyết định trả về sớm có thể là đúng trong chế độ find-first nhưng sai hoàn toàn trong chế độ enumerate-all.
+**The algorithm's goal must be clear right from the function signature**, since an early return valid in find-first mode is completely wrong in enumerate-all mode.
 
-## 2. Cây tìm kiếm, nghiệm, trạng thái và tín hiệu dừng
+## 2. Search Trees, Solutions, States, and Stop Signals
 
-Một nút trong cây DFS là một **trạng thái tìm kiếm**: những lựa chọn đã thực hiện và thông tin cần thiết để biết lựa chọn nào còn hợp lệ. Một nút lá hoàn chỉnh thỏa toàn bộ ràng buộc là **một nghiệm**.
+A node in the DFS tree is a **search state**: decisions already made plus information needed to know which choices remain valid. A complete leaf satisfying all constraints is **a solution**.
 
-Duyệt DFS có ba hành động:
-1. **Chọn (choose):** đưa một lựa chọn vào trạng thái hiện tại.
-2. **Đi sâu (explore):** gọi đệ quy hoặc xử lý trạng thái con.
-3. **Hoàn tác (unchoose):** khôi phục trạng thái như trước khi chọn để thử nhánh anh em.
+DFS performs three actions:
+1. **Choose:** apply a choice to the current state.
+2. **Explore:** recurse into or process the child state.
+3. **Unchoose:** restore the state as before choosing in order to try sibling branches.
 
-Giả sử một lời gọi dfs đang xét nhiều lựa chọn:
+Suppose a `dfs` call iterates over multiple choices:
 
 ~~~text
 dfs(state):
@@ -47,21 +47,21 @@ dfs(state):
         undo(choice)
 ~~~
 
-Nếu chỉ tìm nghiệm đầu tiên, ta phải biết **một lời gọi con đã tìm thấy nghiệm hay chưa**, và **truyền tín hiệu dừng trở lại mọi lời gọi tổ tiên**. Nếu không truyền tín hiệu này, một lời gọi con có thể trả về sau khi tìm nghiệm, nhưng lời gọi cha vẫn tiếp tục với lựa chọn khác.
+When seeking only the first solution, we must know **whether a child call found a solution**, and **propagate the stop signal back up through all ancestor calls**. Without propagating that signal, a child returns after finding a solution yet the parent keeps trying other choices.
 
-Với enumerate-all, việc một nhánh hoàn thành một nghiệm **không kết thúc toàn cây**. Ta ghi bản sao nghiệm, quay lui và tiếp tục các nhánh chưa được duyệt.
+In enumerate-all, completing one solution in a branch **does not end the whole tree**. We save a copy of the solution, backtrack, and continue unexplored branches.
 
-### Đặt tên đúng cho giá trị trả về
+### Naming Return Values Properly
 
-- Trong hàm **dfsFirst**, boolean true thường mang nghĩa: **đã tìm được nghiệm, cần ngừng tìm ở các mức cha**.
-- Trong hàm **dfsAll**, thường dùng kiểu void hoặc một bộ thu kết quả; nhánh kết thúc sau khi ghi nghiệm, nhưng các nhánh khác tiếp tục.
-- Trong một bộ máy DFS dùng chung, boolean có thể được định nghĩa là **shouldStop**. Khi đó true nghĩa **yêu cầu dừng**, không nhất thiết tương đương “có nghiệm” ở mọi chế độ. Cần đọc đúng hợp đồng.
+- In **`dfsFirst`**, boolean `true` usually means: **solution found, stop searching at ancestor levels**.
+- In **`dfsAll`**, typically use `void` or a collector; the branch finishes after recording a solution, while sibling branches continue.
+- In a shared DFS engine, a boolean might mean **`shouldStop`**. Then `true` means **request stop**, not necessarily "solution exists" in every mode. Read the contract carefully.
 
-Tín hiệu dừng nên tách khỏi nội dung nghiệm: một nghiệm có thể là **cấu trúc rỗng hợp lệ**, nên không được dùng “danh sách rỗng” để biểu thị đồng thời “không có nghiệm”.
+The stop signal should be separate from solution contents: a solution can be a **valid empty structure**, so never overload "empty list" to simultaneously mean "no solution".
 
-## 3. Giả mã: tìm một nghiệm
+## 3. Pseudocode: Finding One Solution
 
-Một mẫu đơn giản dùng boolean lan ngược từ nhánh thành công:
+A simple pattern propagating a boolean back from a successful branch:
 
 ~~~text
 dfsFirst(state):
@@ -76,26 +76,26 @@ dfsFirst(state):
 
         undo(choice)
         if found:
-            return true       // TRUYỀN dừng lên cha
+            return true       // PROPAGATE stop to parent
 
-    return false               // Không nhánh nào thành công
+    return false               // No branch succeeded
 ~~~
 
-**Thứ tự hoàn tác và return:** ở ví dụ này, ta luôn undo trước khi truyền true, nên trạng thái dùng chung trở lại như trước. Nội dung nghiệm phải được **sao chép** khi tới trạng thái hoàn chỉnh, vì sau đó path có thể bị thay đổi bởi các lệnh undo.
+**Order of undo and return:** here we always undo before propagating `true`, leaving shared state clean as before. Solution content must be **copied** upon reaching the complete state, because subsequent undo commands modify `path`.
 
-Có biến thể return true trước khi undo nếu toàn bộ trạng thái chỉ là dữ liệu cục bộ rồi bị hủy ngay, nhưng cách đó gây rủi ro khi trạng thái tiếp tục được tái sử dụng hoặc kiểm tra. Với bộ máy tổng quát, **hoàn tác đối xứng ở cả nhánh thành công lẫn thất bại** dễ duy trì bất biến hơn.
+A variant returns `true` before undoing if all state is local and discarded immediately, yet that risks bugs if state continues to be reused or inspected. In a general engine, **symmetric undo on both successful and failing branches** makes invariants easier to preserve.
 
-**Phân biệt thất bại ở một nhánh với không có nghiệm:** dfsFirst trả false tại một lời gọi con chỉ có nghĩa *nhánh con đó không tìm được nghiệm*. Cha vẫn phải thử các nhánh anh em. Chỉ khi lời gọi **gốc** kết thúc false mới biết toàn bộ cây tìm kiếm (sau cắt tỉa an toàn) không có nghiệm.
+**Distinguishing one failing branch from no solution:** `dfsFirst` returning `false` from a child call only means *that child branch found no solution*. The parent must still try sibling branches. Only when the **root** call ends with `false` do we know the entire search tree (after sound pruning) has no solution.
 
-## 4. Giả mã: liệt kê toàn bộ lời giải
+## 4. Pseudocode: Enumerating All Solutions
 
-Mẫu enumerate-all chỉ ghi nghiệm ở lá, rồi tiếp tục:
+The enumerate-all template records the solution at the leaf and continues:
 
 ~~~text
 dfsAll(state, answer):
     if state is a complete valid solution:
         answer.add(copy(state.solution))
-        return                  // Chỉ kết thúc lời gọi LÁ
+        return                  // Ends ONLY the LEAF call
 
     for choice in legalChoices(state):
         apply(choice)
@@ -103,11 +103,11 @@ dfsAll(state, answer):
         undo(choice)
 ~~~
 
-Ở đây, lệnh return sau khi ghi nghiệm **không phải dừng toàn cục**. Nó chỉ kết thúc **lời gọi đang ở lá**. Các lời gọi cha sau đó tiếp tục các vòng for còn lựa chọn chưa thử.
+Here, `return` after recording a solution **is not a global stop**. It terminates only the **leaf call**. Ancestor calls continue their `for` loops for untried choices.
 
-Một nhầm lẫn phổ biến là cho rằng “có return trong hàm đệ quy” đồng nghĩa “thuật toán đã kết thúc”. Điều đó không đúng nếu cha còn vòng lặp; chỉ việc **truyền tín hiệu** hoặc dùng một cơ chế hủy toàn cục có kiểm soát mới dừng được toàn bộ cây.
+A common misconception is thinking "having a `return` inside recursion" means "the algorithm has finished". That is false while parents still have loops; only **propagating a signal** or controlled global cancellation stops the whole tree.
 
-### Phản ví dụ về return thiếu lan truyền
+### Counterexample: `return` Without Propagation
 
 ~~~text
 dfsWrong(state):
@@ -119,86 +119,86 @@ dfsWrong(state):
         apply(choice)
         dfsWrong(nextState)
         undo(choice)
-        // Cha vẫn tiếp tục mọi choice ở đây!
+        // Parent still continues all remaining choices here!
 ~~~
 
-Hàm trên là một mẫu **liệt kê** (nếu các nhánh đều được duyệt đúng); nó **không** bảo đảm dừng sau nghiệm đầu tiên. Thêm một lệnh break ở **vòng lặp con** cũng chỉ dừng vòng lặp ấy, chưa chắc đã dừng các vòng lặp nằm ở tổ tiên.
+This function is an **enumeration** pattern (if branches are traversed correctly); it **does not** stop after the first solution. Adding `break` inside a **child loop** also exits only that loop, not ancestor loops.
 
-## 5. Ví dụ xuyên suốt: bài toán N quân hậu
+## 5. Running Example: The N-Queens Problem
 
-Cho bàn cờ n×n, đặt **n quân hậu** sao cho không có hai quân hậu nào tấn công nhau theo hàng, cột hoặc đường chéo.
+Given an n×n chessboard, place **n queens** so no two attack each other along rows, columns, or diagonals.
 
-Ta đặt **một quân hậu ở mỗi hàng**, từ hàng 0 đến hàng n−1. Trạng thái là một mảng:
+Place **one queen per row**, from row 0 to row n−1. State is an array:
 
 \[
 queenCol[r]=c,
 \]
 
-nghĩa là quân hậu tại hàng r nằm ở cột c. Một lời giải là mảng có n số nguyên, mỗi số trong [0,n−1], với các cột và đường chéo không xung đột.
+meaning the queen on row r sits in column c. A solution is an array of n integers, each in `[0,n−1]`, with no conflicting columns or diagonals.
 
-Ví dụ n=4 có **hai** lời giải dưới dạng danh sách cột 0-based:
+For example, `n=4` has **two** solutions as 0-based column lists:
 
 ~~~text
-Lời giải 1: [1, 3, 0, 2]
+Solution 1: [1, 3, 0, 2]
 .Q..
 ...Q
 Q...
 ..Q.
 
-Lời giải 2: [2, 0, 3, 1]
+Solution 2: [2, 0, 3, 1]
 ..Q.
 Q...
 ...Q
 .Q..
 ~~~
 
-Dấu Q biểu diễn quân hậu, dấu chấm là ô trống. Hai cách đặt này đều hợp lệ và khác nhau về tọa độ. Trong bài toán đang xét, đối xứng phản chiếu bàn cờ **không** làm chúng trở thành “cùng nghiệm”; nếu một đề coi các phép đối xứng là tương đương, phải đặt thêm quy tắc chuẩn hóa hoặc khử trùng.
+`Q` denotes a queen, `.` an empty square. Both placements are valid and distinct in coordinates. In this problem, mirror symmetry **does not** merge them into "the same solution"; if a spec treats symmetries as equivalent, add normalization or deduplication rules.
 
-### Kết quả theo chế độ
+### Results by Mode
 
-Nếu duyệt hàng tăng từ 0 và trong mỗi hàng thử cột tăng từ 0:
-- **Find first (n=4):** gặp [1,3,0,2] trước, sau đó dừng. Không duyệt tiếp để sinh [2,0,3,1].
-- **Enumerate all (n=4):** sinh cả [1,3,0,2] và [2,0,3,1].
-- **Exists (n=4):** true, có thể dừng ngay khi thấy nghiệm đầu tiên.
-- **Count all (n=4):** 2. Muốn đếm **chính xác**, không được dừng sau nghiệm thứ nhất.
+Iterating rows ascending from 0 and columns ascending from 0 per row:
+- **Find first (n=4):** hits `[1,3,0,2]` first, then stops. Never explores further to generate `[2,0,3,1]`.
+- **Enumerate all (n=4):** produces both `[1,3,0,2]` and `[2,0,3,1]`.
+- **Exists (n=4):** `true`, can stop as soon as the first solution is seen.
+- **Count all (n=4):** 2. To count **accurately**, do not stop after the first solution.
 
-Với n=2 và n=3, không có cách đặt n quân hậu hợp lệ. Cả find-first lẫn enumerate-all **vẫn có thể phải xét toàn bộ cây hợp lệ đến mức cần thiết** trước khi kết luận không có nghiệm.
+For n=2 and n=3, no valid n-queen placement exists. Both find-first and enumerate-all **may still explore the full valid tree as far as unpruned** before concluding no solution exists.
 
-Với n=1 có một lời giải [0]. Với n=0, theo quy ước tổ hợp thường dùng, tồn tại **một cách đặt rỗng hợp lệ**: không có hàng nào cần đặt hậu. Vì vậy enumerate-all(0) trả **[[]]**, không phải danh sách không có kết quả. Find-first(0) trả **một Optional có chứa danh sách rỗng**.
+For n=1 there is one solution `[0]`. For n=0, by standard combinatorial convention, there is **one valid empty placement**: zero rows needing queens. Thus `enumerate-all(0)` returns **[[]]**, not an empty list indicating no results. `find-first(0)` returns **an `Optional` containing an empty list**.
 
-## 6. Kiểm tra tính hợp lệ nhanh bằng cột và đường chéo
+## 6. Fast Validity Checking via Columns and Diagonals
 
-Khi đang đặt tại hàng r và thử cột c:
-- Hai hậu khác hàng là chắc chắn vì mỗi lời gọi xử lý một hàng mới.
-- Dùng usedColumn[c] để biết cột c đã có hậu chưa.
-- Một đường chéo có cùng hiệu hàng−cột. Với n>0, chỉ số hóa bằng \(d_1=r-c+(n-1)\), nằm trong [0,2n−2].
-- Đường chéo hướng còn lại có cùng tổng hàng+cột, chỉ số \(d_2=r+c\), cũng nằm trong [0,2n−2].
+When placing on row r and trying column c:
+- Two queens having different rows is guaranteed because each call processes a new row.
+- `usedColumn[c]` tracks whether column c already has a queen.
+- One diagonal family has constant `row − column`. For n>0, index via \(d_1=r-c+(n-1)\), lying in `[0,2n−2]`.
+- The other diagonal family has constant `row + column`, indexed via \(d_2=r+c\), also in `[0,2n−2]`.
 
-Điều kiện đặt hợp lệ:
+Valid placement condition:
 
 \[
 \neg usedColumn[c]\land \neg diagDiff[d_1]\land \neg diagSum[d_2].
 \]
 
-Khi chọn (r,c), đánh dấu ba mảng boolean tương ứng; khi quay lui, trả ba vị trí ấy về false. Với các mảng đánh dấu, kiểm tra một lựa chọn tốn **O(1)** thay vì duyệt lại mọi quân hậu đã đặt.
+When choosing `(r,c)`, set the three boolean flags; when backtracking, reset those three entries to false. With marker arrays, checking one choice takes **O(1)** instead of rescanning all previously placed queens.
 
-**Bất biến:** trước khi xử lý một hàng r, những quân hậu ở hàng 0..r−1 không tấn công nhau; các mảng used/diag ghi chính xác cột và đường chéo chúng chiếm. Chỉ đi sâu khi kiểm tra hợp lệ, nên mọi trạng thái được truy cập giữ bất biến.
+**Invariant:** before processing row r, queens on rows `0..r−1` do not attack each other; `used`/`diag` arrays accurately record their occupied columns and diagonals. Recursing only when valid preserves the invariant across all visited states.
 
-Sắp xếp thứ tự cột từ nhỏ tới lớn làm thứ tự DFS **xác định**. Nếu đổi thứ tự duyệt, nghiệm đầu tiên có thể thay đổi dù tập nghiệm đầy đủ vẫn không đổi.
+Trying columns in ascending order makes DFS order **deterministic**. Changing traversal order can change the first solution found even while the full solution set remains unchanged.
 
-## 7. Java 17+ độc lập: cùng một DFS, hai chế độ dừng
+## 7. Standalone Java 17+: One DFS, Two Stopping Modes
 
-Chương trình minh họa có hai API:
-- **findFirst(n): Optional<List<Integer>>** — trả một nghiệm nếu có, hoặc Optional.empty nếu không có.
-- **enumerateAll(n): List<List<Integer>>** — trả danh sách toàn bộ nghiệm theo thứ tự DFS.
+The demo program exposes two APIs:
+- **`findFirst(n): Optional<List<Integer>>`** — returns a solution if one exists, or `Optional.empty` otherwise.
+- **`enumerateAll(n): List<List<Integer>>`** — returns all solutions in DFS order.
 
-Cả hai dùng chung hàm search, nhưng tham số **stopAfterFirst** quyết định việc có truyền true sau khi ghi nghiệm hay không. Bộ máy DFS trả boolean với ý nghĩa **shouldStop**, không phải “có ít nhất một nghiệm” trong mọi chế độ.
+Both share `search`, with parameter **`stopAfterFirst`** controlling whether `true` is propagated after recording a solution. The DFS engine returns a boolean meaning **`shouldStop`**, not "at least one solution exists" in every mode.
 
-Code dùng một State chứa mảng cột theo hàng và ba mảng đánh dấu cột/đường chéo. Các lựa chọn được **hoàn tác kể cả khi nhánh con yêu cầu dừng**, nhờ đó trạng thái nội bộ sạch sau mỗi lần gọi. Nghiệm được lưu bằng **List.copyOf**, không tham chiếu tới mảng còn đang bị thay đổi.
+The code uses a `State` holding row-column placements and three column/diagonal marker arrays. Choices are **undone even when a child branch requests stopping**, keeping internal state clean after every call. Solutions are saved via **`List.copyOf`**, never referencing the mutating array.
 
-Để ví dụ không vô tình cấp phát khối lượng đầu ra rất lớn, API giới hạn **0≤n≤12**. Đây là giới hạn của **chương trình minh họa**, không phải định nghĩa toán học của bài toán N quân hậu.
+To avoid accidentally allocating enormous outputs, the API bounds **`0≤n≤12`**. This is a **demo program limit**, not a mathematical definition of N-Queens.
 
-Lưu thành tệp **BacktrackingSearchModesDemo.java**:
+Save as file **BacktrackingSearchModesDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -223,7 +223,7 @@ public final class BacktrackingSearchModesDemo {
             Arrays.fill(queenCol, -1);
             usedColumn = new boolean[n];
 
-            // Hai vị trí dư để n=0 vẫn cấp phát an toàn.
+            // Two extra slots so n=0 still allocates safely.
             diagDiff = new boolean[2 * n + 1];
             diagSum = new boolean[2 * n + 1];
         }
@@ -243,7 +243,7 @@ public final class BacktrackingSearchModesDemo {
         return List.copyOf(result);
     }
 
-    // true: phải dừng toàn bộ DFS. false: tiếp tục duyệt.
+    // true: must stop the entire DFS. false: continue exploring.
     private static boolean search(
             int row, State state, List<List<Integer>> solutions,
             boolean stopAfterFirst) {
@@ -264,23 +264,23 @@ public final class BacktrackingSearchModesDemo {
                 continue;
             }
 
-            // CHỌN.
+            // CHOOSE.
             state.queenCol[row] = col;
             state.usedColumn[col] = true;
             state.diagDiff[d1] = true;
             state.diagSum[d2] = true;
 
-            // ĐI SÂU.
+            // EXPLORE.
             boolean shouldStop = search(
                     row + 1, state, solutions, stopAfterFirst);
 
-            // HOÀN TÁC cả khi shouldStop=true.
+            // UNDO even when shouldStop=true.
             state.queenCol[row] = -1;
             state.usedColumn[col] = false;
             state.diagDiff[d1] = false;
             state.diagSum[d2] = false;
 
-            // Chỉ find-first mới truyền true từ lá lên gốc.
+            // Only find-first propagates true from leaf to root.
             if (shouldStop) {
                 return true;
             }
@@ -323,14 +323,14 @@ public final class BacktrackingSearchModesDemo {
 }
 ~~~
 
-Biên dịch/chạy với **JDK 17 hoặc mới hơn**:
+Compile and run with **JDK 17 or newer**:
 
 ~~~bash
 javac -encoding UTF-8 BacktrackingSearchModesDemo.java
 java BacktrackingSearchModesDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 First n=4: Optional[[1, 3, 0, 2]]
@@ -344,251 +344,251 @@ All n=0: [[]]
 First n=1: Optional[[0]]
 ~~~
 
-### Vì sao một hàm search phục vụ được hai mục tiêu?
+### Why Can One `search` Function Serve Both Goals?
 
-Khi row==n, ta đã đặt đủ n quân hậu và tất cả ràng buộc đã được giữ suốt đường đi. Hàm **ghi một bản sao** của queenCol:
+When `row==n`, all n queens have been placed while maintaining all constraints along the path. The function **records a copy** of `queenCol`:
 
 ~~~java
 solutions.add(snapshot(state.queenCol));
 return stopAfterFirst;
 ~~~
 
-- Với **stopAfterFirst=true**, lá hợp lệ trả true. Mỗi tổ tiên sau khi **undo** sẽ thấy shouldStop=true và return true tiếp, cho tới gốc. Như vậy cả cây dừng sau nghiệm thứ nhất.
-- Với **stopAfterFirst=false**, lá hợp lệ trả false. Cha hoàn tác lựa chọn rồi tiếp tục vòng for, nên mọi nhánh hợp lệ khác vẫn được duyệt.
-- Một lời gọi **không có nhánh thành công** cũng trả false, nhưng ý nghĩa là “không có yêu cầu dừng từ bên dưới”. Trong chế độ enumerate-all, một cây con có thể **đã thêm nhiều nghiệm** mà vẫn trả false để cho phép tìm tiếp.
+- With **`stopAfterFirst=true`**, a valid leaf returns `true`. Each ancestor after **undo** sees `shouldStop=true` and returns `true` up to the root. Thus the entire tree halts after the first solution.
+- With **`stopAfterFirst=false`**, a valid leaf returns `false`. The parent undoes the choice and continues the `for` loop, so all other valid branches are explored.
+- A call with **no successful branches** also returns `false`, meaning "no stop request from below". In enumerate-all mode, a subtree may **have added multiple solutions** while still returning `false` to allow continued search.
 
-**Lưu ý quan trọng:** boolean trả từ search có nghĩa **yêu cầu dừng**, không phải số nghiệm khác 0. Vì vậy hàm công khai findFirst kiểm tra found.isEmpty() để tạo Optional; hàm enumerateAll chỉ dùng danh sách đã được tích lũy.
+**Important note:** the boolean returned by `search` means **stop request**, not nonzero solution count. Hence `findFirst` inspects `found.isEmpty()` to construct `Optional`, while `enumerateAll` uses the accumulated list.
 
-### Vì sao snapshot trước khi undo?
+### Why Snapshot Before Undo?
 
-Nếu lưu tham chiếu tới mảng queenCol (hoặc một List path còn bị sửa), khi quay lui chạy các phép gán lại, những nghiệm đã lưu có thể biến đổi hoặc giống nhau. snapshot tạo một danh sách mới và List.copyOf đảm bảo kết quả đó không đổi.
+Storing a reference to `queenCol` (or a mutating `List` path) would cause saved solutions to mutate or become identical as backtracking runs reassignments. `snapshot` builds a new list and `List.copyOf` ensures the saved result stays immutable.
 
-Trong mẫu này, mọi lời gọi trả về đều đã hoàn tác những lựa chọn nó tự thực hiện. Vì vậy nếu sau này thay cách sử dụng State, quy ước **chọn/hoàn tác đối xứng** vẫn dễ kiểm tra.
+In this template, every returning call has undone the choices it made. Thus if `State` usage changes later, the **symmetric choose/undo** convention remains easy to verify.
 
-### Ý nghĩa của Optional trong trường hợp n=0
+### Meaning of `Optional` When `n=0`
 
-- **Optional.empty:** không có nghiệm. Ví dụ n=2.
-- **Optional.of(List.of()):** có nghiệm, và nghiệm ấy là một **danh sách rỗng hợp lệ**. Ví dụ n=0 theo quy ước toán học.
+- **`Optional.empty`:** no solution exists. E.g., `n=2`.
+- **`Optional.of(List.of())`:** a solution exists, and that solution is a **valid empty list**. E.g., `n=0` by mathematical convention.
 
-Hai trạng thái đó phải phân biệt được. Nếu hàm chỉ trả List và dùng danh sách rỗng cho “không tìm được”, sẽ không biết kết quả trống là nghiệm hợp lệ hay thất bại.
+These two states must be distinguishable. If a function returned only `List` and used an empty list for "not found", one could not tell a valid empty solution apart from failure.
 
-## 8. Chứng minh tính đúng cho hai chế độ
+## 8. Correctness Proofs for Both Modes
 
-### 8.1. Tính hợp lệ của mọi nghiệm được ghi
+### 8.1. Validity of Every Recorded Solution
 
-Một đường đi bắt đầu từ hàng 0 và mỗi lần đặt đúng một quân hậu ở hàng r. Trước khi chọn (r,c), search kiểm tra không trùng cột và không trùng hai đường chéo. Do các hàng khác nhau theo từng mức đệ quy, mọi quân hậu trong đường đi không tấn công nhau.
+A path starts at row 0 and places one queen per row r. Before picking `(r,c)`, `search` checks no column conflict and no conflicts on either diagonal. Since rows differ by recursion level, no queens along a path attack one another.
 
-Khi row==n, đã có đúng n quân hậu, mỗi hàng một quân và không có xung đột. Vì thế **mọi danh sách ghi ở lá đều là nghiệm hợp lệ**.
+When `row==n`, there are n queens, one per row, with no conflicts. Therefore **every list recorded at a leaf is a valid solution**.
 
-### 8.2. Không lặp nghiệm trong enumerate-all
+### 8.2. No Duplicate Solutions in Enumerate-All
 
-Một nghiệm được biểu diễn bằng mảng queenCol dài n. Với một dãy cột cố định, từ hàng 0 tới hàng n−1 chỉ có **một chuỗi lựa chọn** tạo ra dãy ấy. Mỗi vòng for chỉ thử mỗi cột một lần tại hàng đang xét. Vì vậy cùng một dãy queenCol không thể được ghi hai lần.
+A solution is represented by a length-n array `queenCol`. For any fixed column sequence from row 0 to row n−1, there is **one choice sequence** producing it. Each `for` loop tries each column once at the current row. Thus the same `queenCol` array can never be recorded twice.
 
-Hai nghiệm n=4 có thể là ảnh phản chiếu, nhưng **khác dãy vị trí**. Theo định nghĩa bài toán đang dùng, đó vẫn là hai nghiệm phân biệt.
+Two solutions for `n=4` may be mirror images, yet have **different position sequences**. Under this problem's definition, they remain two distinct solutions.
 
-### 8.3. Không bỏ sót nghiệm trong enumerate-all
+### 8.3. No Missed Solutions in Enumerate-All
 
-Xét một nghiệm hợp lệ X. Ở hàng 0, vòng for xét tất cả cột, nên cuối cùng sẽ xét cột X[0]. Vì X hợp lệ, nhánh ấy không bị kiểm tra xung đột loại bỏ. Tại hàng 1, vẫn có nhánh chọn X[1], v.v. Quy nạp theo số hàng đã đặt cho thấy có một đường DFS đi theo **toàn bộ các cột của X** đến row==n.
+Consider any valid solution X. At row 0, the `for` loop examines all columns, eventually trying `X[0]`. Because X is valid, that branch is not pruned by conflict checks. At row 1, the branch choosing `X[1]` still exists, and so on. Induction on placed rows shows a DFS path follows **all columns of X** down to `row==n`.
 
-Khi stopAfterFirst=false, search **không truyền yêu cầu dừng sau một nghiệm**, nên đường đi của X không bị bỏ qua chỉ vì một nghiệm khác xuất hiện trước. Do đó mọi nghiệm hợp lệ đều được ghi.
+When `stopAfterFirst=false`, `search` **does not propagate a stop signal after one solution**, so X's path is never skipped simply because another solution appeared earlier. Hence every valid solution is recorded.
 
-### 8.4. Find-first đúng khi dừng sớm
+### 8.4. Find-First Is Sound When Stopping Early
 
-Trong chế độ stopAfterFirst=true, nếu tìm được một lá hoàn chỉnh, tính hợp lệ đã được chứng minh. Hàm truyền true qua mọi mức và không cần xem thêm nhánh nào khác, vì hợp đồng **chỉ yêu cầu một nghiệm**.
+In `stopAfterFirst=true` mode, if a complete leaf is found, validity is already proven. The function propagates `true` through all levels without inspecting any more branches, since the contract **requires only one solution**.
 
-Nếu toàn bộ cây đã được duyệt mà không thấy lá hợp lệ, danh sách found vẫn rỗng; thuật toán trả Optional.empty. Không có nghiệm bị bỏ sót trước khi kết luận thất bại, bởi mỗi nhánh hợp lệ đều được duyệt trừ khi đã tìm được một nghiệm.
+If the entire tree is traversed without finding a valid leaf, `found` stays empty and `Optional.empty` is returned. No solution was skipped before concluding failure, since every valid branch was explored unless a solution had already been found.
 
-**Kết luận:** find-first bảo đảm một nghiệm hợp lệ khi tồn tại; enumerate-all bảo đảm đầy đủ tập nghiệm. Dừng sớm là **một phần đặc tả**, không phải mẹo tối ưu vô điều kiện.
+**Conclusion:** find-first guarantees a valid solution whenever one exists; enumerate-all guarantees the complete solution set. Early stopping is **part of the specification**, not an unconditional optimization trick.
 
-## 9. Độ phức tạp: đầu ra quyết định chi phí
+## 9. Complexity: Output Drives Cost
 
-Với N quân hậu, mỗi hàng thử tối đa n cột, và việc kiểm tra một vị trí tốn O(1) nhờ các mảng đánh dấu. Vì không có hai quân hậu cùng cột, một cận trên đơn giản cho số nút thử là theo những hoán vị cột chưa dùng; tổng chi phí duyệt có thể chặn bởi **O(n·n!)** thời gian. Điều kiện đường chéo giúp cắt bỏ nhiều nhánh nhưng không loại bỏ tính tăng trưởng rất nhanh.
+For N-Queens, each row tries up to n columns, with O(1) checks per position using marker arrays. Because no two queens share a column, a simple upper bound on tried nodes follows unused column permutations; total traversal cost is bounded by **O(n·n!)** time. Diagonal constraints prune many branches yet do not eliminate rapid growth.
 
-Gọi S là số nghiệm hợp lệ của bài toán n hậu.
+Let S be the number of valid n-queen solutions.
 
-| Chế độ | Thời gian | Bộ nhớ làm việc | Bộ nhớ lưu kết quả |
+| Mode | Time | Working memory | Result storage memory |
 |---|---|---|---|
-| Find first | Tốt hơn khi gặp nghiệm sớm; **xấu nhất vẫn O(n·n!)** | O(n) cho path, flags và stack | O(n) cho một nghiệm |
-| Enumerate all | Duyệt đầy đủ cây hợp lệ; cận trên **O(n·n!)** | O(n) | **O(nS)** khi lưu mọi nghiệm |
-| Exists | Có thể dừng như find-first, không cần lưu nghiệm nếu chỉ trả boolean | O(n) | O(1) cho đáp án boolean |
-| Count all | Không cần lưu danh sách, nhưng phải đi hết các nhánh có thể chứa nghiệm | O(n) | O(1) cho bộ đếm, ngoài kiểm soát tràn số |
+| Find first | Better when finding a solution early; **worst case still O(n·n!)** | O(n) for path, flags, and stack | O(n) for one solution |
+| Enumerate all | Traverses full valid tree; upper bound **O(n·n!)** | O(n) | **O(nS)** when storing all solutions |
+| Exists | Can stop like find-first, no solution storage needed if returning boolean | O(n) | O(1) for boolean answer |
+| Count all | No list stored, yet must visit all potentially solvable branches | O(n) | O(1) for counter, aside from overflow guards |
 
-Bản Java minh họa dùng enumerateAll(4).size() để đếm, nên **vẫn lưu mọi nghiệm**; đó không phải phiên bản count-only tối ưu bộ nhớ. Muốn đếm mà không lưu, ở lá hợp lệ tăng bộ đếm và **tiếp tục tìm**, thay vì thêm snapshot vào danh sách.
+The Java demo calls `enumerateAll(4).size()` to count, so it **still stores all solutions**; it is not a memory-optimal count-only version. To count without storing, increment a counter at each valid leaf and **continue searching**, instead of appending snapshots to a list.
 
-**Chi phí xuất kết quả:** riêng việc lưu hoặc in S nghiệm dài n đã cần ít nhất \(\Omega(nS)\) thời gian thao tác với dữ liệu. Do đó một thuật toán liệt kê đúng **không thể hứa thời gian độc lập với số nghiệm đầu ra**.
+**Output cost:** merely storing or printing S length-n solutions requires at least \(\Omega(nS)\) data operations. Hence a correct enumeration algorithm **cannot promise runtime independent of output solution count**.
 
-**Không bảo đảm find-first luôn nhanh:** với n=2 hoặc n=3, không có nghiệm nên find-first phải khám phá toàn bộ phần cây không bị cắt tỉa, gần giống enumerate-all. Nếu nghiệm đầu tiên nằm rất muộn trong thứ tự DFS, lợi ích dừng sớm cũng nhỏ.
+**No guarantee find-first is always fast:** for n=2 or n=3, no solution exists so find-first must explore the entire unpruned tree, much like enumerate-all. If the first solution lies very late in DFS order, early-stop savings are also small.
 
-**Độ sâu:** cả hai chế độ đều đi nhiều nhất n hàng, nên stack đệ quy O(n), các mảng cột và đường chéo O(n). Mã giới hạn n≤12 chủ yếu vì việc liệt kê/lưu tất cả nghiệm có thể rất tốn thời gian và RAM khi n tăng.
+**Depth:** both modes descend at most n rows, so recursion stack is O(n), and column/diagonal arrays are O(n). The code caps `n≤12` mainly because enumerating/storing all solutions can take huge time and RAM as n grows.
 
-## 10. “Đầu tiên” phụ thuộc thứ tự duyệt; không đồng nghĩa tối ưu
+## 10. "First" Depends on Traversal Order; Not Synonymous with Optimal
 
-Nếu duyệt cột tăng dần, findFirst(4) trả [1,3,0,2]. Nếu duyệt cột giảm dần, nghiệm đầu tiên có thể là [2,0,3,1]. Cả hai đều thỏa N quân hậu.
+Trying columns ascending makes `findFirst(4)` return `[1,3,0,2]`. Trying columns descending would make the first solution `[2,0,3,1]`. Both satisfy N-Queens.
 
-Thứ tự đầu tiên được xác định bởi:
-- Thứ tự các biến/trạng thái được xử lý.
-- Thứ tự các giá trị được thử ở mỗi bước.
-- Quy tắc kiểm tra và cắt tỉa.
-- Cách xử lý những lựa chọn bằng nhau khi bài có giá trị trùng.
+Which comes first is determined by:
+- The order variables/states are processed.
+- The order values are tried at each step.
+- Checking and pruning rules.
+- How equal choices are handled when duplicates exist.
 
-Trong ví dụ N quân hậu, nếu cố định duyệt hàng tăng và cột tăng, nghiệm đầu tiên tình cờ là **mảng cột nhỏ nhất theo thứ tự từ điển** trong các nghiệm hợp lệ, bởi DFS xét các tiền tố theo thứ tự từ điển. Nhưng đây là tính chất của **thứ tự duyệt được xác định**, không phải bảo đảm chung của mọi chiến lược quay lui.
+In N-Queens, fixing ascending rows and ascending columns happens to make the first solution the **lexicographically smallest column array** among valid solutions, because DFS visits prefixes in lexicographical order. Yet that is a property of this **specific deterministic traversal order**, not a general guarantee of every backtracking strategy.
 
-Nếu bài tối ưu hóa hỏi **chi phí thấp nhất** hay **giá trị lớn nhất**, dừng ở nghiệm hợp lệ đầu tiên thường là sai:
-- Find-first chỉ chứng minh **tồn tại** một nghiệm.
-- Tìm nghiệm tối ưu phải xét mọi ứng viên có thể tốt hơn, hoặc có **cận dưới/cận trên chứng minh** các nhánh còn lại không thể cải thiện nghiệm hiện tại.
-- Trong **branch and bound**, ta có thể cắt bỏ nhánh dựa trên cận an toàn, nhưng điều kiện dừng phải bảo đảm tối ưu, không chỉ là “đã có nghiệm”.
+If an optimization problem asks for **minimum cost** or **maximum value**, stopping at the first valid solution is usually wrong:
+- Find-first proves only **existence** of one solution.
+- Finding an optimal solution must examine every candidate able to beat it, or use **proven lower/upper bounds** showing remaining branches cannot improve the current solution.
+- In **branch and bound**, branches can be pruned by safe bounds, yet stopping must still guarantee optimality, not merely "already have a solution".
 
-Một trường hợp ngoại lệ hợp lệ: nếu duyệt theo **chi phí không giảm được chứng minh**, hoặc ràng buộc đặc biệt bảo đảm nghiệm đầu tiên tối ưu, có thể dừng; phải chứng minh, không suy diễn từ DFS thông thường.
+One valid exception: if exploring in **proven non-decreasing cost order**, or special constraints guarantee the first solution is optimal, stopping is valid; prove this rather than inferring it from plain DFS.
 
-## 11. Cắt tỉa an toàn ở cả hai chế độ
+## 11. Safe Pruning in Both Modes
 
-Cắt tỉa (pruning) có nghĩa loại một nhánh trước khi đi tới lá vì biết nhánh ấy **không thể tạo nghiệm cần tìm**.
+Pruning means eliminating a branch before reaching leaves because we know it **cannot produce a required solution**.
 
-Trong N quân hậu, nếu thử một cột/đường chéo đã bị chiếm, mọi cách hoàn thiện bắt đầu bằng lựa chọn đó đều xung đột, nên có thể bỏ nhánh. Đây là cắt tỉa **đúng cho cả find-first và enumerate-all**.
+In N-Queens, trying an occupied column or diagonal means every completion starting from that choice conflicts, so the branch can be skipped. This pruning is **valid for both find-first and enumerate-all**.
 
-Nhưng điều kiện “đã tìm được một nghiệm” chỉ đủ để bỏ **toàn bộ nhánh còn lại** trong chế độ find-first hoặc exists. Với enumerate-all, chính những nhánh còn lại có thể chứa các nghiệm khác; bỏ chúng sẽ làm mất tính đầy đủ.
+However, "already found one solution" justifies skipping **all remaining branches** only in find-first or exists modes. In enumerate-all, those remaining branches may hold other solutions; skipping them breaks completeness.
 
-### Cắt tỉa cho bài toán tối ưu
+### Pruning for Optimization Problems
 
-Nếu đang tối thiểu hóa chi phí và có nghiệm tốt nhất hiện tại best, chỉ được cắt một nhánh nếu có cận dưới lowerBound của **mọi nghiệm có thể sinh từ nhánh đó**, với lowerBound≥best khi chỉ cần một nghiệm tối ưu. Nếu cần **tất cả nghiệm đồng tối ưu**, cắt khi lowerBound==best có thể bỏ nghiệm tối ưu khác, nên chính sách cắt phải đổi.
+When minimizing cost with current best `best`, prune a branch only with a lower bound `lowerBound` over **all solutions producible from that branch**, using `lowerBound≥best` when needing only one optimal solution. If needing **all co-optimal solutions**, pruning at `lowerBound==best` can drop tied optimal solutions, so the pruning rule must adjust.
 
-Điều này cho thấy cùng một cây tìm kiếm, **yêu cầu đầu ra quyết định điều kiện cắt tỉa hợp lệ**. Tìm một nghiệm, tìm tất cả nghiệm, tìm một nghiệm tối ưu và tìm tất cả nghiệm tối ưu là bốn hợp đồng khác nhau.
+This shows that over the same search tree, **output requirements determine valid pruning conditions**. Finding one solution, finding all solutions, finding one optimal solution, and finding all optimal solutions are four distinct contracts.
 
-### Dừng theo số lượng K là một chế độ khác
+### Stopping After K Solutions Is Another Mode
 
-“Lấy nhiều nhất K nghiệm” (find K) có thể dừng sau khi ghi K nghiệm, nhưng nó **không phải enumerate-all** nếu còn nghiệm chưa duyệt. Để báo cáo rõ, API nên trả cả:
-- Các nghiệm đã lấy.
-- Trạng thái kết thúc (đã duyệt hết hay bị giới hạn K/cancel).
+"Take at most K solutions" (find K) can stop after recording K solutions, yet it **is not enumerate-all** if unexplored solutions remain. To report accurately, the API should return both:
+- Solutions collected.
+- Termination status (exhausted vs. stopped by K/cancel).
 
-Nếu chỉ trả một danh sách dài K, người gọi không thể biết tập nghiệm đầy đủ chỉ có K phần tử hay thuật toán đã **dừng sớm**.
+Returning only a length-K list leaves the caller unable to tell whether the full solution set has only K items or the algorithm **stopped early**.
 
-## 12. Lưu kết quả: bộ nhớ, streaming và đếm
+## 12. Storing Results: Memory, Streaming, and Counting
 
-**Enumerate-all lưu vào List** rất tiện để học và kiểm thử, nhưng có thể tốn O(nS) bộ nhớ cho S nghiệm dài n. Với dữ liệu lớn, có thể dùng:
-- **Callback/Consumer:** ở mỗi lá hợp lệ, gửi một snapshot cho người nhận; không giữ tất cả nghiệm trong RAM.
-- **Iterator/generator tự quản lý trạng thái:** cho phép lấy lần lượt các nghiệm, với yêu cầu quản lý việc tạm dừng và phục hồi DFS.
-- **Đếm nghiệm:** ở mỗi lá tăng một biến đếm, không lưu path; vẫn phải duyệt các nhánh chứa nghiệm.
-- **Giới hạn K nghiệm:** dừng có chủ đích sau K, báo rõ kết quả là danh sách **một phần**.
-- **Hủy theo yêu cầu (cancel):** kiểm tra cờ hủy ở các điểm an toàn và trả trạng thái đã hủy; **không tuyên bố đã liệt kê hết**.
+**Enumerate-all into a List** is convenient for learning and testing, yet costs `O(nS)` memory for S length-n solutions. For large datasets, consider:
+- **Callback/Consumer:** at each valid leaf, pass a snapshot to the consumer; avoid holding all solutions in RAM.
+- **Stateful iterator/generator:** pull solutions one at a time, requiring suspension and resumption of DFS state.
+- **Count solutions:** increment a counter at each leaf without storing `path`; still must explore solvable branches.
+- **Limit K solutions:** intentionally stop after K, explicitly reporting a **partial** list.
+- **Cancellation:** check a cancel flag at safe points and return cancelled status; **never claim exhaustive enumeration**.
 
-Cả callback và streaming vẫn cần định nghĩa **chính sách dừng**. Ví dụ callback có thể trả boolean shouldStop, khi đó cần lan truyền true qua mọi tầng DFS như trong ví dụ Java. Không được để callback giữ một tham chiếu tới path còn đang thay đổi trừ khi hợp đồng quy định rõ việc sao chép.
+Both callbacks and streaming must still define a **stop policy**. For example, a callback may return `boolean shouldStop`, propagating `true` through all DFS levels as in the Java example. Never let a callback retain a reference to a mutating `path` unless copying rules are explicitly specified.
 
-Nếu chỉ muốn trả lời “có nghiệm không”, lưu toàn bộ danh sách rồi kiểm tra isEmpty() là lãng phí. Nên dùng find-first/exists để dừng khi đã có đủ thông tin.
+If only needing "does a solution exist?", building the entire list just to check `isEmpty()` is wasteful. Use find-first/exists to stop as soon as the answer is known.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-1. **Nhầm return tại lá với dừng toàn bộ DFS.** return chỉ kết thúc lời gọi hiện tại; tổ tiên có thể tiếp tục các nhánh khác.
-2. **Quên truyền true qua từng lời gọi cha** ở find-first, khiến thuật toán vẫn liệt kê cả cây.
-3. **Dùng break để dừng toàn bộ:** break thường chỉ kết thúc **vòng lặp gần nhất**, không thoát mọi mức đệ quy.
-4. **Trả false ngay khi một nhánh con thất bại:** kết luận “không có nghiệm” quá sớm, bỏ qua các nhánh anh em.
-5. **Dừng sau nghiệm thứ nhất khi yêu cầu enumerate-all:** làm thiếu các nghiệm còn lại.
-6. **Tiếp tục duyệt khi chỉ cần một nghiệm**, làm phí thời gian và bộ nhớ không cần thiết.
-7. **Coi nghiệm đầu tiên là tối ưu** mà không chứng minh thứ tự duyệt hoặc cận tối ưu.
-8. **Lưu tham chiếu path đang bị sửa** thay vì một snapshot, khiến nghiệm đã ghi thay đổi sau khi undo.
-9. **Không hoàn tác đầy đủ flags/path** khi nhánh trả true hoặc false, làm trạng thái ô nhiễm giữa các nhánh/lượt gọi.
-10. **Dùng danh sách rỗng để biểu thị đồng thời không có nghiệm và nghiệm rỗng.** Cần Optional hoặc cờ riêng.
-11. **Dùng danh sách kết quả trong một biến global không reset** giữa các lần chạy, khiến nghiệm các truy vấn trước lẫn vào truy vấn sau.
-12. **Đếm số nghiệm bằng cách dừng ở nghiệm đầu tiên:** chỉ biết có ít nhất một, không biết tổng số nghiệm.
-13. **Liệt kê có giới hạn K nhưng báo là toàn bộ:** phải nêu rõ bị cắt theo giới hạn.
-14. **Cắt tỉa theo giả định không được chứng minh:** có thể bỏ nghiệm hợp lệ, phá tính đầy đủ của enumerate-all.
-15. **Không quy định thứ tự duyệt** nhưng test cứng đúng một nghiệm đầu tiên, dẫn tới kết quả không tái lập khi đổi lựa chọn.
-16. **Không xác định thế nào là nghiệm phân biệt:** N quân hậu đối xứng có thể được xem là hai nghiệm khác nhau hoặc cùng một lớp tương đương tùy đề bài.
-17. **Coi enum-all luôn đa thức:** số nghiệm có thể rất lớn; chi phí xuất dữ liệu không thể bỏ qua.
-18. **Khẳng định đã không có nghiệm khi chỉ tìm một phần cây** do timeout, hủy hoặc giới hạn bước; phải phân biệt “chưa tìm thấy” với “đã chứng minh không tồn tại”.
-19. **Tái sử dụng State sau khi một nhánh dừng mà chưa undo:** có thể gây lỗi trong những lượt gọi sau.
-20. **Mặc định mọi cơ sở rỗng là thất bại:** nhiều bài tổ hợp có **một nghiệm rỗng hợp lệ** khi đầu vào hoặc mục tiêu là rỗng.
+1. **Confusing `return` at a leaf with stopping the entire DFS.** `return` ends only the current call; ancestors continue other branches.
+2. **Forgetting to propagate `true` up through every parent** in find-first, causing the algorithm to still enumerate the whole tree.
+3. **Using `break` to stop globally:** `break` normally exits only the **innermost loop**, not all recursion levels.
+4. **Returning `false` immediately when one child branch fails:** concluding "no solution" too soon and skipping sibling branches.
+5. **Stopping after the first solution when enumerate-all is required:** missing remaining solutions.
+6. **Continuing search when only one solution is needed**, wasting unnecessary time and memory.
+7. **Treating the first solution as optimal** without proving traversal order or optimality bounds.
+8. **Storing a reference to a mutating `path`** instead of a snapshot, causing saved solutions to change after undo.
+9. **Failing to fully undo flags/`path`** when branches return `true` or `false`, polluting state across branches or calls.
+10. **Using an empty list for both no-solution and empty-solution.** Use `Optional` or a separate status flag.
+11. **Storing results in an un-reset global list** across runs, mixing previous query solutions into later ones.
+12. **Counting solutions by stopping at the first solution:** only tells at least one exists, not the total count.
+13. **Enumerating with cap K while reporting it as complete:** must explicitly state truncation by limit.
+14. **Pruning on unproven assumptions:** can drop valid solutions, breaking enumerate-all completeness.
+15. **Leaving traversal order unspecified** while hardcoding tests for one specific first solution, making results brittle if choice order changes.
+16. **Failing to define what counts as distinct solutions:** symmetric N-Queens placements may be distinct or equivalent depending on the spec.
+17. **Assuming enumerate-all is polynomial:** solution count can be huge; output cost cannot be ignored.
+18. **Claiming unsolvability after exploring only part of the tree** due to timeout, cancel, or step limits; distinguish "not found yet" from "proven absent".
+19. **Reusing `State` after an early stop without undoing:** causes bugs on subsequent runs.
+20. **Assuming every empty base case fails:** many combinatorial problems have **one valid empty solution** when input or target is empty.
 
-## 14. Kiểm thử cả ngữ nghĩa tìm kiếm
+## 14. Testing Both Search Semantics
 
-Không chỉ kiểm thử một giá trị đầu ra; cần kiểm tra **tính hợp lệ, sự đầy đủ và thời điểm dừng**.
+Do not test only a single output value; verify **validity, completeness, and stopping behavior**.
 
-| Đầu vào n | Find-first | Enumerate-all | Diễn giải |
+| Input n | Find-first | Enumerate-all | Interpretation |
 |---|---|---|---|
-| 0 | Optional chứa [] | [[]] | Một nghiệm rỗng theo quy ước |
-| 1 | [0] | [[0]] | Một nghiệm |
-| 2 | Không có | [] | Không có nghiệm |
-| 3 | Không có | [] | Không có nghiệm |
-| 4 | [1,3,0,2] khi duyệt cột tăng | Hai nghiệm | Phân biệt dừng sớm và liệt kê đầy đủ |
+| 0 | `Optional` containing `[]` | `[[]]` | One empty solution by convention |
+| 1 | `[0]` | `[[0]]` | One solution |
+| 2 | None | `[]` | Unsolvable |
+| 3 | None | `[]` | Unsolvable |
+| 4 | `[1,3,0,2]` in ascending column order | Two solutions | Distinguishes early stop from full enumeration |
 
-### Kiểm tra một nghiệm N quân hậu
+### Validating an N-Queens Solution
 
-Với mảng queenCol độ dài n:
-1. Mỗi cột c nằm trong 0..n−1.
-2. Không có hai hàng khác nhau chọn cùng cột.
-3. Không có hai hàng r1,r2 mà \(|r_1-r_2|=|queenCol[r_1]-queenCol[r_2]|\).
-4. Mỗi hàng được gán đúng một cột.
+For length-n `queenCol`:
+1. Every column `c` lies in `0..n−1`.
+2. No two distinct rows pick the same column.
+3. No two rows `r1,r2` satisfy \(|r_1-r_2|=|queenCol[r_1]-queenCol[r_2]|\).
+4. Every row is assigned exactly one column.
 
-Với enumerate-all, kiểm tra thêm không có hai mảng queenCol giống nhau. Với n nhỏ, có thể brute force toàn bộ các hoán vị cột và lọc đường chéo để so tập nghiệm với thuật toán quay lui.
+For enumerate-all, also check no two `queenCol` arrays are identical. For small n, brute-force all column permutations, filter diagonals, and compare the solution set against backtracking.
 
-### Kiểm tra sự dừng sớm
+### Testing Early Termination
 
-Có thể thêm bộ đếm số nút đã thăm vào bản thử nghiệm (không bắt buộc trong mã chính):
-- Ở n=4, find-first phải dừng sau khi thấy [1,3,0,2]; không sinh nghiệm thứ hai.
-- Enumerate-all phải chứa cả hai nghiệm.
-- Ở n=2, do không có nghiệm, find-first không được trả true chỉ vì đã thăm một trạng thái chưa hoàn chỉnh.
-- Gọi nhiều lần phải cho kết quả độc lập, không bị ảnh hưởng bởi trạng thái cũ.
-- Cờ shouldStop chỉ có tác dụng ngừng nếu **mọi mức** kiểm tra và truyền lại nó.
+Add a visited-node counter in test builds (not required in main code):
+- At `n=4`, find-first must stop after seeing `[1,3,0,2]`, without generating the second solution.
+- Enumerate-all must contain both solutions.
+- At `n=2`, since unsolvable, find-first must not return `true` merely from visiting an incomplete state.
+- Repeated calls must yield independent results unaffected by prior state.
+- `shouldStop` halts search only if **every level** checks and propagates it.
 
-**Trường hợp không có nghiệm và tìm kiếm chưa hoàn thành:** nếu người dùng hủy hoặc vượt giới hạn, không được trả Optional.empty như thể đã chứng minh không có nghiệm. Trong hệ thống thật, nên có trạng thái kết quả riêng như FOUND, EXHAUSTED, CANCELLED hoặc LIMIT_REACHED.
+**Unsolvable vs. incomplete search:** if cancelled by user or hitting a limit, never return `Optional.empty` as if unsolvability were proven. In real systems, return an explicit status like `FOUND`, `EXHAUSTED`, `CANCELLED`, or `LIMIT_REACHED`.
 
-## 15. Khi chọn API nào trong dự án thực tế?
+## 15. Which API to Choose in Real Projects?
 
-**Find-first/exists** phù hợp khi:
-- Cần kiểm tra có thể xếp lịch, điền một cấu hình hợp lệ hay không.
-- Cần một nhân chứng để chứng minh ràng buộc khả thi.
-- Một nghiệm bất kỳ đủ để tiếp tục quy trình xử lý.
-- Ưu tiên giảm thời gian trung bình bằng dừng sớm khi gặp nghiệm.
+**Find-first / exists** fits when:
+- Checking whether a valid schedule or configuration exists.
+- Needing a witness to prove constraint feasibility.
+- Any valid solution suffices to continue processing.
+- Prioritizing lower average runtime by stopping early on success.
 
-**Enumerate-all** phù hợp khi:
-- Cần hiển thị mọi cách bố trí/cấu hình hợp lệ.
-- Cần phân tích tất cả khả năng để đưa ra quyết định tiếp theo.
-- Cần đếm, thống kê hoặc kiểm tra phạm vi toàn bộ không gian lời giải.
-- Cần xác nhận **không bỏ sót** các trường hợp trong một phép kiểm thử toàn diện nhỏ.
+**Enumerate-all** fits when:
+- Displaying all valid layouts/configurations.
+- Analyzing all possibilities to inform downstream decisions.
+- Counting, gathering statistics, or inspecting the full solution space.
+- Confirming **zero omissions** in exhaustive small-scale verification.
 
-**Find-optimal** là một mục tiêu khác: cần hàm mục tiêu và chiến lược chứng minh tối ưu. Việc tìm thấy một nghiệm sớm chỉ cung cấp **nghiệm khả thi ban đầu**, chưa phải nghiệm tốt nhất.
+**Find-optimal** is a separate goal: requires an objective function and an optimality proof strategy. Finding an early solution only gives an **initial feasible incumbent**, not yet the best solution.
 
-Trước khi viết DFS, nên làm rõ hợp đồng: **một nghiệm, mọi nghiệm, số nghiệm, nghiệm tối ưu, tất cả nghiệm tối ưu, hay tối đa K nghiệm?** Quyết định đó ảnh hưởng tới kiểu trả về, điều kiện dừng, cắt tỉa và cách quản lý bộ nhớ.
+Before writing DFS, clarify the contract: **one solution, all solutions, solution count, one optimal solution, all optimal solutions, or at most K solutions?** That decision shapes return types, stopping conditions, pruning, and memory management.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Câu 1.** Trong dfsAll, gặp một nghiệm rồi return có làm dừng toàn bộ cây tìm kiếm không?
+**Question 1.** In `dfsAll`, does encountering one solution and executing `return` halt the entire search tree?
 
-**Đáp án:** Không. Lệnh return chỉ kết thúc lời gọi đang ở lá; các mức cha còn có vòng lặp và có thể duyệt tiếp những nhánh anh em.
+**Answer:** No. `return` ends only the leaf call; ancestor levels still have loops and continue exploring sibling branches.
 
-**Câu 2.** Trong dfsFirst, sau khi một lời gọi con trả true, lời gọi cha phải làm gì?
+**Question 2.** In `dfsFirst`, after a child call returns `true`, what must the parent call do?
 
-**Đáp án:** Hoàn tác phần lựa chọn của cha để giữ trạng thái nhất quán nếu cần, rồi **trả true lên tiếp**; không thử lựa chọn khác.
+**Answer:** Undo the parent's own choice to keep state consistent if needed, then **propagate `true` upward** without trying other choices.
 
-**Câu 3.** Tại sao lời gọi con trả false không có nghĩa toàn bài vô nghiệm?
+**Question 3.** Why doesn't a child returning `false` mean the whole problem has no solution?
 
-**Đáp án:** Nó chỉ chứng minh **nhánh con hiện tại** không sinh nghiệm. Các nhánh anh em có thể thành công; chỉ khi gốc đã xét hết các nhánh mà không gặp nghiệm mới kết luận không có.
+**Answer:** It only proves the **current child branch** produces no solution. Sibling branches may still succeed; only when the root exhausts all branches without finding a solution can unsolvability be concluded.
 
-**Câu 4.** N quân hậu n=4 có bao nhiêu lời giải theo vị trí?
+**Question 4.** How many positional solutions does 4-Queens have?
 
-**Đáp án:** Hai: [1,3,0,2] và [2,0,3,1]. Khi duyệt cột tăng dần, nghiệm đầu tiên là [1,3,0,2].
+**Answer:** Two: `[1,3,0,2]` and `[2,0,3,1]`. Trying columns ascending finds `[1,3,0,2]` first.
 
-**Câu 5.** Tại sao n=0 trong ví dụ trả Optional[[]] thay vì Optional.empty?
+**Question 5.** Why does `n=0` in the example return `Optional[[]]` instead of `Optional.empty`?
 
-**Đáp án:** Theo quy ước, cách đặt **không quân hậu lên bàn cờ rỗng** là một nghiệm hợp lệ. Optional[[]] nghĩa là **có** nghiệm rỗng; Optional.empty nghĩa là **không có** nghiệm.
+**Answer:** By convention, placing **zero queens on an empty board** is a valid solution. `Optional[[]]` means **an empty solution exists**; `Optional.empty` means **no solution exists**.
 
-**Câu 6.** Nếu đã tìm thấy một nghiệm tốt, có thể dừng ngay khi đề yêu cầu nghiệm có chi phí thấp nhất không?
+**Question 6.** After finding a good solution, can we stop immediately when asked for the minimum-cost solution?
 
-**Đáp án:** Không, trừ khi có chứng minh nghiệm đó đã tối ưu, ví dụ qua cận của những nhánh chưa duyệt hoặc một thứ tự duyệt đặc biệt.
+**Answer:** No, unless proven optimal—for example via bounds on unexplored branches or a special traversal order.
 
-**Câu 7.** Liệt kê all nhưng chỉ trả 10 nghiệm đầu tiên có đúng đặc tả enumerate-all không?
+**Question 7.** Does enumerating all yet returning only the first 10 solutions match the enumerate-all specification?
 
-**Đáp án:** Không nếu còn nghiệm khác. Đó là chế độ giới hạn K; phải thông báo kết quả chưa đầy đủ khi dừng do K.
+**Answer:** Not if more solutions exist. That is a K-limited mode; report that results were truncated at K.
 
-**Câu 8.** Vì sao bản Java luôn snapshot queenCol trước khi hoàn tác?
+**Question 8.** Why does the Java code always snapshot `queenCol` before undoing?
 
-**Đáp án:** Vì queenCol là trạng thái dùng chung, sẽ bị đặt lại khi quay lui. snapshot giữ cố định nghiệm đã tìm được, không bị thay đổi bởi các nhánh khác.
+**Answer:** Because `queenCol` is shared state reset during backtracking. Snapshotting freezes the found solution so other branches cannot mutate it.
 
-**Câu 9.** Count-all có thể tiết kiệm bộ nhớ hơn enumerate-all không?
+**Question 9.** Can count-all save memory compared to enumerate-all?
 
-**Đáp án:** Có: tăng một bộ đếm tại mỗi lá thay vì lưu cả danh sách nghiệm. Nhưng nếu cần kết quả **đếm chính xác**, vẫn phải khảo sát mọi nhánh có thể chứa nghiệm hoặc dùng phép đếm toán học/DP tương đương.
+**Answer:** Yes: increment a counter at each leaf instead of storing a solution list. However, obtaining an **exact count** still requires visiting all potentially solvable branches or using equivalent mathematical/DP counting.
 
-**Câu 10.** Khi nào false của bộ máy search dùng chung **không** mang nghĩa “không có nghiệm”?
+**Question 10.** When does `false` returned by a shared search engine **not** mean "no solution"?
 
-**Đáp án:** Khi boolean được định nghĩa là **shouldStop**. Trong chế độ enumerate-all, hàm có thể đã ghi nhiều nghiệm nhưng vẫn trả false để cho phép tìm tiếp.
+**Answer:** When the boolean means **`shouldStop`**. In enumerate-all mode, the function may have recorded many solutions while still returning `false` to allow continued search.
 
-**Ghi nhớ:** Quy tắc đi sâu/hoàn tác của quay lui có thể giống nhau trong cả hai chế độ, nhưng **điều kiện dừng khác nhau**. Find-first trả tín hiệu thành công qua mọi tầng và dừng khi gặp một nghiệm; enumerate-all chỉ ghi từng nghiệm rồi tiếp tục duyệt. Luôn tách **một nghiệm hợp lệ**, **mọi nghiệm**, **không có nghiệm**, **nghiệm rỗng** và **tìm kiếm chưa hoàn thành** thành những trạng thái có ý nghĩa rõ ràng.
+**Key Takeaway:** Backtracking's explore/undo mechanics may look identical in both modes, yet **stopping conditions differ**. Find-first propagates a success stop signal through all levels and halts upon seeing one solution; enumerate-all records each solution and continues traversing. Always keep **one valid solution**, **all solutions**, **no solution**, **empty solution**, and **incomplete search** cleanly separated as distinct semantic states.

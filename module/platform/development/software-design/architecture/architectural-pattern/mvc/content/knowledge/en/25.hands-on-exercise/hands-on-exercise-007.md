@@ -1,63 +1,63 @@
-# Tách Controller quá lớn trong một ví dụ có sẵn
+# Refactoring an Oversized Controller in an Existing Example
 
-Trong bài thực hành này, bạn sẽ refactor một `BookController` đang đảm nhận quá nhiều trách nhiệm trong ứng dụng quản lý sách theo kiến trúc **MODEL_VIEW_CONTROLLER (MVC)**. Controller hiện vừa nhận HTTP request, vừa kiểm tra quyền, truy vấn repository, thực hiện quy tắc nghiệp vụ, ghi audit log, chuẩn bị dữ liệu cho View và quyết định thông báo trả về.
+In this hands-on exercise, you will refactor a `BookController` that has accumulated too many responsibilities in a book management application built with **MODEL_VIEW_CONTROLLER (MVC)**. Currently, the Controller handles HTTP requests, checks permissions, queries repositories, executes business rules, writes audit logs, prepares View data, and decides response notices.
 
-Mục tiêu là đưa mỗi trách nhiệm về đúng ranh giới: Controller giữ vai trò adapter HTTP; Application Service điều phối use case; Domain Model bảo vệ trạng thái và bất biến của sách; Repository thực hiện truy cập dữ liệu; Query Service và Presenter chuẩn bị dữ liệu cho View. Trong quá trình refactor, các URL, HTTP method, tên View và hành vi quan sát được của ứng dụng cần được giữ ổn định.
+The goal is to move each responsibility back to its proper boundary: the Controller remains an HTTP adapter; the Application Service orchestrates use cases; the Domain Model protects book state and invariants; Repositories perform data access; and the Query Service and Presenter prepare data for the View. Throughout the refactoring, URLs, HTTP methods, View names, and observable application behavior must remain stable.
 
-Bài tập cung cấp đoạn code hiện trạng, yêu cầu cụ thể, trình tự refactor, gợi ý cấu trúc và tiêu chí nghiệm thu. Bạn có thể áp dụng trực tiếp vào một ứng dụng Spring MVC tương tự hoặc tạo một project nhỏ để thực hành.
+This exercise provides the baseline code, specific requirements, a refactoring sequence, structural suggestions, and acceptance criteria. You can apply it directly to a similar Spring MVC application or create a small project to practice.
 
-## 1. Mục tiêu thực hành
+## 1. Practice Objectives
 
-Sau khi hoàn thành, bạn có thể:
+After completing this exercise, you will be able to:
 
-- Nhận diện dấu hiệu một Controller đang chứa quá nhiều trách nhiệm.
-- Phân biệt xử lý HTTP với điều phối use case và quy tắc nghiệp vụ.
-- Tách dữ liệu form khỏi Domain Entity bằng Form Object/Request DTO.
-- Chuyển logic tạo, sửa và lưu trữ sách sang Application Service.
-- Đưa quy tắc chuyển trạng thái vào Domain Model hoặc Policy phù hợp.
-- Tách truy vấn và dữ liệu trình bày khỏi Controller.
-- Giữ nguyên route, View, redirect, status và thông báo hiện có.
-- Viết test bảo vệ hành vi trước và sau refactor.
+- Recognize signs that a Controller holds too many responsibilities.
+- Separate HTTP handling from use case orchestration and business rules.
+- Decouple form data from Domain Entities using Form Objects/Request DTOs.
+- Move book creation, editing, and archiving logic into Application Services.
+- Move state transition rules into the Domain Model or an appropriate Policy.
+- Separate queries and presentation data from the Controller.
+- Preserve existing routes, Views, redirects, statuses, and notices.
+- Write tests protecting behavior before and after refactoring.
 
-## 2. Bối cảnh và yêu cầu chức năng
+## 2. Context and Functional Requirements
 
-Bạn đang làm việc với trang quản trị thư viện. Người quản trị có thể:
+You are working on a library administration page. Administrators can:
 
-1. Xem danh sách sách, tìm theo từ khóa và lọc theo thể loại.
-2. Mở trang tạo sách mới.
-3. Tạo sách với ISBN, tiêu đề, tác giả, nhà xuất bản, thể loại và ngày xuất bản.
-4. Mở trang chỉnh sửa và cập nhật thông tin sách.
-5. Lưu trữ một sách đang hoạt động.
+1. View the book list, search by keyword, and filter by genre.
+2. Open the add-book form.
+3. Create a book with ISBN, title, author, publisher, genre, and publication date.
+4. Open the edit page and update book information.
+5. Archive an active book.
 
-Quy tắc nghiệp vụ của ví dụ:
+Business rules for this example:
 
-- ISBN phải hợp lệ theo định dạng mà ứng dụng hỗ trợ và không được trùng.
-- Tiêu đề và tác giả không được để trống.
-- Nhà xuất bản và thể loại phải tồn tại và đang hoạt động.
-- Chỉ người có quyền quản lý sách mới được tạo, sửa hoặc lưu trữ.
-- Sách đã lưu trữ không thể tiếp tục chỉnh sửa như sách đang hoạt động.
-- Không cho phép lưu trữ một sách đã được lưu trữ.
-- `id`, `createdAt`, `createdBy`, `status` và thông tin audit do hệ thống quản lý; form tạo/sửa thông thường không được tự gửi để ghi đè các trường này.
+- The ISBN must be valid per the application's supported format and must not be duplicated.
+- Title and author must not be blank.
+- Publisher and genre must exist and be active.
+- Only users with book management permissions may create, edit, or archive books.
+- Archived books cannot continue to be edited like active books.
+- Archiving an already archived book is not permitted.
+- `id`, `createdAt`, `createdBy`, `status`, and audit metadata are system-managed; regular create/edit forms must not be able to submit and overwrite these fields.
 
-Đây là quy tắc của bài tập. Nếu ứng dụng của bạn có chính sách khác, hãy ghi lại sự khác biệt và giữ nhất quán trong toàn bộ refactor.
+These are the exercise rules. If your application has different policies, document the differences and stay consistent throughout the refactoring.
 
-### Hợp đồng HTTP cần giữ
+### HTTP Contract to Preserve
 
-| Method | Route | Mục đích | Kết quả hiện tại cần giữ |
+| Method | Route | Purpose | Current Outcome to Preserve |
 |---|---|---|---|
-| GET | `/admin/books` | Danh sách và bộ lọc | View `admin/books/list` |
-| GET | `/admin/books/new` | Form tạo sách | View `admin/books/form` |
-| POST | `/admin/books` | Tạo sách | Redirect đến `/admin/books/{id}` khi thành công; render lại form khi lỗi input |
-| GET | `/admin/books/{id}/edit` | Form sửa sách | View `admin/books/form` |
-| POST | `/admin/books/{id}` | Cập nhật sách | Redirect đến chi tiết khi thành công; render lại form khi lỗi input |
-| POST | `/admin/books/{id}/archive` | Lưu trữ sách | Redirect đến danh sách với thông báo kết quả |
-| GET | `/admin/books/{id}` | Chi tiết sách | View `admin/books/detail` |
+| GET | `/admin/books` | List and filters | View `admin/books/list` |
+| GET | `/admin/books/new` | Create book form | View `admin/books/form` |
+| POST | `/admin/books` | Create book | Redirect to `/admin/books/{id}` on success; re-render form on input error |
+| GET | `/admin/books/{id}/edit` | Edit book form | View `admin/books/form` |
+| POST | `/admin/books/{id}` | Update book | Redirect to detail on success; re-render form on input error |
+| POST | `/admin/books/{id}/archive` | Archive book | Redirect to list with result notice |
+| GET | `/admin/books/{id}` | Book details | View `admin/books/detail` |
 
-Nếu project hiện tại dùng route khác, hãy ghi nhận hợp đồng thực tế trước khi refactor và dùng hợp đồng đó làm chuẩn nghiệm thu.
+If your current project uses different routes, record the actual contract before refactoring and use it as your acceptance baseline.
 
-## 3. Khảo sát Controller hiện trạng
+## 3. Inspecting the Baseline Controller
 
-Đây là đoạn code cố ý viết theo kiểu Controller quá tải. Một số class phụ thuộc được rút gọn để tập trung vào vấn đề thiết kế.
+Below is code intentionally written as an overloaded Controller. Some dependent classes are omitted to keep the focus on design issues.
 
 ```java
 @Controller
@@ -119,7 +119,7 @@ class BookController {
         model.addAttribute("form", new BookForm());
         model.addAttribute("publishers", publishers.findAllActive());
         model.addAttribute("genres", genres.findAllActive());
-        model.addAttribute("pageTitle", "Thêm sách mới");
+        model.addAttribute("pageTitle", "Add new book");
         return "admin/books/form";
     }
 
@@ -131,23 +131,23 @@ class BookController {
             RedirectAttributes flash) {
 
         if (!currentUser.hasAuthority("BOOK_CREATE")) {
-            throw new AccessDeniedException("Không có quyền tạo sách");
+            throw new AccessDeniedException("No permission to create books");
         }
 
         if (errors.hasErrors()) {
             model.addAttribute("publishers", publishers.findAllActive());
             model.addAttribute("genres", genres.findAllActive());
-            model.addAttribute("pageTitle", "Thêm sách mới");
+            model.addAttribute("pageTitle", "Add new book");
             return "admin/books/form";
         }
 
         String normalizedIsbn = form.getIsbn().replace("-", "").trim();
         if (books.existsByIsbn(normalizedIsbn)) {
             errors.rejectValue("isbn", "book.isbn.duplicate",
-                    "ISBN đã được sử dụng");
+                    "ISBN is already in use");
             model.addAttribute("publishers", publishers.findAllActive());
             model.addAttribute("genres", genres.findAllActive());
-            model.addAttribute("pageTitle", "Thêm sách mới");
+            model.addAttribute("pageTitle", "Add new book");
             return "admin/books/form";
         }
 
@@ -171,7 +171,7 @@ class BookController {
         books.save(book);
         auditLogs.record(currentUser.id(), "BOOK_CREATED", book.getId());
 
-        flash.addFlashAttribute("notice", "Đã tạo sách thành công.");
+        flash.addFlashAttribute("notice", "Book created successfully.");
         return "redirect:/admin/books/" + book.getId();
     }
 
@@ -179,7 +179,7 @@ class BookController {
     String edit(@PathVariable UUID id, Model model) {
         Book book = books.findById(id).orElseThrow();
         if (!currentUser.canEdit(book)) {
-            throw new AccessDeniedException("Không có quyền sửa sách");
+            throw new AccessDeniedException("No permission to edit book");
         }
 
         BookForm form = new BookForm();
@@ -194,7 +194,7 @@ class BookController {
         model.addAttribute("form", form);
         model.addAttribute("publishers", publishers.findAllActive());
         model.addAttribute("genres", genres.findAllActive());
-        model.addAttribute("pageTitle", "Chỉnh sửa sách");
+        model.addAttribute("pageTitle", "Edit book");
         return "admin/books/form";
     }
 
@@ -208,23 +208,23 @@ class BookController {
 
         Book book = books.findById(id).orElseThrow();
         if (!currentUser.canEdit(book)) {
-            throw new AccessDeniedException("Không có quyền sửa sách");
+            throw new AccessDeniedException("No permission to edit book");
         }
 
         if (errors.hasErrors()) {
             model.addAttribute("publishers", publishers.findAllActive());
             model.addAttribute("genres", genres.findAllActive());
-            model.addAttribute("pageTitle", "Chỉnh sửa sách");
+            model.addAttribute("pageTitle", "Edit book");
             return "admin/books/form";
         }
 
         String normalizedIsbn = form.getIsbn().replace("-", "").trim();
         if (books.existsByIsbnAndIdNot(normalizedIsbn, id)) {
             errors.rejectValue("isbn", "book.isbn.duplicate",
-                    "ISBN đã được sử dụng bởi sách khác");
+                    "ISBN is already used by another book");
             model.addAttribute("publishers", publishers.findAllActive());
             model.addAttribute("genres", genres.findAllActive());
-            model.addAttribute("pageTitle", "Chỉnh sửa sách");
+            model.addAttribute("pageTitle", "Edit book");
             return "admin/books/form";
         }
 
@@ -246,7 +246,7 @@ class BookController {
         books.save(book);
         auditLogs.record(currentUser.id(), "BOOK_UPDATED", book.getId());
 
-        flash.addFlashAttribute("notice", "Đã cập nhật sách.");
+        flash.addFlashAttribute("notice", "Book updated.");
         return "redirect:/admin/books/" + id;
     }
 
@@ -254,10 +254,10 @@ class BookController {
     String archive(@PathVariable UUID id, RedirectAttributes flash) {
         Book book = books.findById(id).orElseThrow();
         if (!currentUser.hasAuthority("BOOK_ARCHIVE")) {
-            throw new AccessDeniedException("Không có quyền lưu trữ sách");
+            throw new AccessDeniedException("No permission to archive book");
         }
         if (book.getStatus() == BookStatus.ARCHIVED) {
-            flash.addFlashAttribute("error", "Sách đã được lưu trữ.");
+            flash.addFlashAttribute("error", "Book is already archived.");
             return "redirect:/admin/books";
         }
 
@@ -267,7 +267,7 @@ class BookController {
         books.save(book);
         auditLogs.record(currentUser.id(), "BOOK_ARCHIVED", book.getId());
 
-        flash.addFlashAttribute("notice", "Đã lưu trữ sách.");
+        flash.addFlashAttribute("notice", "Book archived.");
         return "redirect:/admin/books";
     }
 
@@ -282,68 +282,68 @@ class BookController {
 }
 ```
 
-Đoạn code trên cố ý gom nhiều trách nhiệm vào một class. Bạn không cần giữ nguyên tên method hoặc kiểu dữ liệu nếu project thực tế khác; hãy dùng nó làm tình huống để nhận diện vấn đề.
+The code above intentionally packs many responsibilities into a single class. You do not need to keep exact method names or types if your actual project differs; use it as a scenario to identify design problems.
 
-## 4. Phân tích code smell trước khi sửa
+## 4. Analyzing Code Smells Before Refactoring
 
-Đọc Controller và đánh dấu các dòng thuộc từng nhóm:
+Read the Controller and mark lines belonging to each group:
 
-| Dấu hiệu | Ví dụ trong code hiện trạng | Vấn đề phát sinh |
+| Smell | Example in Baseline Code | Resulting Problem |
 |---|---|---|
-| Controller truy cập nhiều repository | `books`, `publishers`, `genres`, `auditLogs` | Handler biết quá nhiều chi tiết persistence |
-| Quy tắc nghiệp vụ nằm trong handler | Kiểm tra ISBN trùng, trạng thái lưu trữ | Khó tái sử dụng và dễ lặp lại ở API khác |
-| Entity được dựng thủ công trong Controller | `new Book()` và nhiều setter | Input, domain và persistence bị trộn |
-| Quyền kiểm tra không nhất quán | `hasAuthority` và `canEdit` ở các method | Dễ bỏ sót hoặc áp dụng chính sách khác nhau |
-| Lặp logic giữa create/update | Chuẩn hóa ISBN, tìm publisher/genre, ghi audit | Thay đổi quy tắc phải sửa nhiều nơi |
-| Controller định dạng View | `formatter.statusLabel(...)` | Trộn truy vấn và presentation mapping |
-| View nhận entity trực tiếp | `model.addAttribute("book", book)` | Template phụ thuộc cấu trúc domain/persistence |
-| Quản lý thời gian ở Controller | `clock.instant()` | Use case khó kiểm thử và tái sử dụng |
-| Xử lý lỗi thiếu ngữ nghĩa | `orElseThrow()` hoặc `IllegalArgumentException` | Khó ánh xạ 404, 409 và lỗi nghiệp vụ nhất quán |
+| Controller accesses multiple repositories | `books`, `publishers`, `genres`, `auditLogs` | Handler knows too many persistence details |
+| Business rules inside handler | Duplicate ISBN check, archive status check | Hard to reuse and prone to duplication in other APIs |
+| Entity constructed manually in Controller | `new Book()` and numerous setters | Input, domain, and persistence are mixed |
+| Inconsistent permission checks | `hasAuthority` and `canEdit` across methods | Easy to miss checks or apply inconsistent policies |
+| Duplicated logic between create/update | ISBN normalization, publisher/genre lookup, audit logging | Changing a rule requires editing multiple places |
+| Controller formats View data | `formatter.statusLabel(...)` | Mixes querying and presentation mapping |
+| View receives entity directly | `model.addAttribute("book", book)` | Template depends on domain/persistence structure |
+| Time management in Controller | `clock.instant()` | Use cases are hard to test and reuse |
+| Unsemantic error handling | `orElseThrow()` or `IllegalArgumentException` | Hard to map 404, 409, and business errors consistently |
 
-### Bài tập phân loại
+### Classification Exercise
 
-Trước khi tiếp tục, hãy ghi mỗi thao tác dưới đây vào một trong các nhóm: HTTP adapter, Application Service, Domain Model/Policy, Repository/Infrastructure hoặc Presentation Mapper.
+Before proceeding, assign each operation below to one of these groups: HTTP adapter, Application Service, Domain Model/Policy, Repository/Infrastructure, or Presentation Mapper.
 
-- Đọc `id` từ path.
-- Kiểm tra request có tiêu đề rỗng không.
-- Xác định actor hiện tại.
-- Kiểm tra actor có quyền lưu trữ sách không.
-- Kiểm tra ISBN đã được dùng chưa.
-- Xác minh publisher đang hoạt động.
-- Chuyển sách từ `ACTIVE` sang `ARCHIVED`.
-- Ghi thay đổi vào database.
-- Chuyển `BookStatus.ACTIVE` thành nhãn “Đang lưu hành”.
-- Chọn View `admin/books/detail`.
+- Reading `id` from the path.
+- Checking whether the request has a blank title.
+- Identifying the current actor.
+- Checking whether the actor has permission to archive a book.
+- Checking whether an ISBN is already in use.
+- Verifying the publisher is active.
+- Transitioning a book from `ACTIVE` to `ARCHIVED`.
+- Writing changes to the database.
+- Converting `BookStatus.ACTIVE` into the label "Active".
+- Selecting the `admin/books/detail` View.
 
-Hãy ghi lý do cho từng lựa chọn. Một số thao tác có thể cần phối hợp: ví dụ Controller lấy actor từ security context, nhưng Application Service/Policy quyết định actor có quyền thực hiện hành động trên sách cụ thể hay không.
+Document the reason for each choice. Some operations require coordination: for example, the Controller obtains the actor from the security context, while the Application Service/Policy decides whether the actor may perform the action on a specific book.
 
-## 5. Chuẩn bị trước khi refactor
+## 5. Preparing Before Refactoring
 
-Trước khi di chuyển code, hãy ghi lại hành vi mà người dùng hoặc client đang quan sát được.
+Before moving code, record the behavior currently observed by users or clients.
 
-### Lập bảng hành vi hiện tại
+### Document Current Behavior
 
-| Tình huống | Kết quả cần ghi nhận |
+| Scenario | Outcome to Record |
 |---|---|
-| GET danh sách không có filter | Danh sách sách và các filter option |
-| GET danh sách có keyword/genre | Kết quả phù hợp, giữ giá trị filter |
-| GET form tạo | Form rỗng và publisher/genre options |
-| POST tạo hợp lệ | Một sách mới, audit record, redirect và flash message |
-| POST tạo thiếu title | Render lại form và lỗi field; không lưu |
-| POST tạo ISBN trùng | Lỗi ISBN; không tạo bản ghi mới |
-| GET form sửa | Form được điền từ sách hiện tại |
-| POST sửa hợp lệ | Cập nhật trường được phép và audit record |
-| POST sửa ISBN trùng với sách khác | Lỗi ISBN; dữ liệu cũ không bị ghi đè |
-| POST lưu trữ sách hoạt động | Trạng thái chuyển sang `ARCHIVED`, có audit record |
-| POST lưu trữ lần nữa | Báo trạng thái đã lưu trữ, không tạo audit trùng |
-| Actor không đủ quyền | Request bị từ chối, không thay đổi dữ liệu |
-| ID không tồn tại | Response 404 theo hợp đồng ứng dụng |
+| GET list without filter | Book list and filter options |
+| GET list with keyword/genre | Matching results, filter values preserved |
+| GET create form | Empty form and publisher/genre options |
+| Valid POST create | New book, audit record, redirect, and flash message |
+| POST create missing title | Re-render form with field error; do not save |
+| POST create duplicate ISBN | ISBN error; no new record created |
+| GET edit form | Form pre-filled from current book |
+| Valid POST update | Permitted fields updated and audit record written |
+| POST update with another book's ISBN | ISBN error; existing data not overwritten |
+| POST archive active book | Status transitions to `ARCHIVED`, audit record written |
+| POST archive again | Reports already archived, no duplicate audit log |
+| Unauthorized actor | Request rejected, data unchanged |
+| Non-existent ID | 404 response per application contract |
 
-### Viết test đặc trưng (characterization tests)
+### Writing Characterization Tests
 
-Nếu project đã có test, hãy chạy và hiểu chúng. Nếu chưa có, tạo các test bảo vệ các hành vi quan trọng trước khi refactor. Test không nhất thiết phải bao phủ mọi dòng; ưu tiên route, validation, quyền, trạng thái và side effect.
+If the project already has tests, run and understand them. If not, write tests protecting critical behaviors before refactoring. Tests do not need 100% line coverage; prioritize routes, validation, permissions, state transitions, and side effects.
 
-Ví dụ test Controller:
+Example Controller test:
 
 ```java
 @WebMvcTest(BookController.class)
@@ -394,11 +394,11 @@ class BookControllerCharacterizationTest {
 }
 ```
 
-Ví dụ này minh họa kiểm thử validation ở MVC slice. Các dependency thực tế của project có thể khác. Nếu Spring Security bật CSRF, POST cần token hợp lệ để request đến được Controller.
+This example illustrates validation testing in an MVC slice. Actual project dependencies may differ. If Spring Security enables CSRF, POST needs a valid token to reach the Controller.
 
-## 6. Thiết kế đích sau refactor
+## 6. Target Design After Refactoring
 
-Bạn không cần tạo nhiều lớp chỉ để làm Controller ngắn. Hãy tạo ranh giới vừa đủ để mỗi lớp có một trách nhiệm rõ.
+You do not need to create excessive classes merely to shrink the Controller. Establish just enough boundaries so each class has a clear responsibility.
 
 ```mermaid
 flowchart TD
@@ -444,22 +444,22 @@ flowchart TD
     AR --> DB
 ```
 
-### Trách nhiệm dự kiến
+### Expected Responsibilities
 
-| Thành phần | Trách nhiệm | Không nên làm |
+| Component | Responsibility | Should Not Do |
 |---|---|---|
-| `BookController` | Route, bind input, gọi use case, chọn View/redirect | Tính quy tắc nghiệp vụ, tự viết query, dựng entity |
-| `BookForm` | Biểu diễn trường người dùng được phép nhập và input validation | Chứa `createdBy`, `status` hoặc quyền có thẩm quyền |
-| `BookCommandService` | Điều phối create/update/archive, transaction và side effect ứng dụng | Biết `Model`, `ModelAndView` hoặc template name |
-| `BookQueryService` | Trả projection cho list/detail/edit | Thay đổi trạng thái nghiệp vụ |
-| `Book` | Bảo vệ trạng thái và hành vi miền | Biết HTTP hoặc template |
-| `BookPermissionPolicy` | Kiểm tra quyền theo actor và sách | Chỉ dựa vào nút đã ẩn trong View |
-| Repository | Truy vấn và lưu dữ liệu | Tự quyết định workflow của người dùng |
-| `BookPresenter` | Chuyển kết quả/query projection thành dữ liệu View | Thực hiện transaction hoặc cập nhật database |
+| `BookController` | Routing, bind input, call use case, select View/redirect | Compute business rules, write queries, assemble entities |
+| `BookForm` | Represent user-permitted fields and input validation | Hold `createdBy`, `status`, or authoritative permissions |
+| `BookCommandService` | Orchestrate create/update/archive, transactions, and app side effects | Know `Model`, `ModelAndView`, or template names |
+| `BookQueryService` | Return projections for list/detail/edit | Mutate business state |
+| `Book` | Protect domain state and behavior | Know HTTP or templates |
+| `BookPermissionPolicy` | Check permissions by actor and book | Rely solely on hidden View buttons |
+| Repository | Query and persist data | Decide user workflows |
+| `BookPresenter` | Convert results/query projections into View data | Execute transactions or update the database |
 
-## 7. Bước 1 — Tách Form Object khỏi Book Entity
+## 7. Step 1 — Separate the Form Object from the Book Entity
 
-Tạo `BookForm` chỉ chứa các trường mà người quản trị được nhập:
+Create `BookForm` containing only fields an admin may enter:
 
 ```java
 public record BookForm(
@@ -488,27 +488,27 @@ public record BookForm(
 ) {}
 ```
 
-Nếu ứng dụng dùng class mutable cho Spring form binding, có thể giữ getter/setter. Nếu dùng Java record, hãy xác minh phiên bản Spring và binder hỗ trợ record phù hợp.
+If the application uses a mutable class for Spring form binding, keep getters and setters. If using Java records, verify your Spring version and binder support records properly.
 
-Không đưa các trường sau vào Form Object thông thường:
+Do not include the following fields in the regular Form Object:
 
-- `id` — lấy từ URL khi sửa.
-- `status` — thay đổi qua use case riêng.
-- `createdAt`, `createdBy`, `updatedAt`, `updatedBy` — do hệ thống quản lý.
-- `canEdit`, `canArchive` — dữ liệu trình bày, không phải input.
+- `id` — taken from the URL when editing.
+- `status` — changed via a dedicated use case.
+- `createdAt`, `createdBy`, `updatedAt`, `updatedBy` — managed by the system.
+- `canEdit`, `canArchive` — presentation flags, not input.
 
-Tạo mapper chuyển form thành command. Không để Controller gọi `new Book()` và gán từng field như trước.
+Create a mapper converting the form into commands. Do not let the Controller call `new Book()` and set fields one by one as before.
 
-**Việc cần làm:**
+**Action items:**
 
-1. Tạo `BookForm`.
-2. Cập nhật GET `/new` và GET `/{id}/edit` để cung cấp form.
-3. Cập nhật POST create/update để nhận `BookForm`.
-4. Viết test gửi thêm `status=ARCHIVED` hoặc `createdBy=other-user` và xác minh các trường này không được áp dụng.
+1. Create `BookForm`.
+2. Update GET `/new` and GET `/{id}/edit` to supply the form.
+3. Update POST create/update to accept `BookForm`.
+4. Write a test submitting extra parameters like `status=ARCHIVED` or `createdBy=other-user` and verify those fields are not applied.
 
-## 8. Bước 2 — Tạo Command và Application Service
+## 8. Step 2 — Create Commands and the Application Service
 
-Tạo các command diễn đạt ý định ứng dụng:
+Create commands expressing application intent:
 
 ```java
 public record CreateBookCommand(
@@ -537,7 +537,7 @@ public record UpdateBookCommand(
 public record ArchiveBookCommand(UUID bookId, String actorId) {}
 ```
 
-Tạo interface use case hoặc một `BookCommandService` nếu project nhỏ:
+Create a use case interface or a `BookCommandService` for smaller projects:
 
 ```java
 public interface BookCommandService {
@@ -547,7 +547,7 @@ public interface BookCommandService {
 }
 ```
 
-Implementation điều phối các thao tác:
+The implementation coordinates the operations:
 
 ```java
 @Service
@@ -648,19 +648,19 @@ class DefaultBookCommandService implements BookCommandService {
 }
 ```
 
-Đây là khung hướng dẫn, các kiểu `ISBN`, exception, repository và method Domain Model cần được định nghĩa trong project. Bạn cần bổ sung kiểm soát concurrency và ràng buộc unique ở database cho ISBN; kiểm tra trước bằng query không tự loại bỏ race condition giữa hai request đồng thời.
+This is a guiding skeleton; `ISBN`, exceptions, repositories, and Domain Model methods must be defined in your project. You must add concurrency control and a database unique constraint for ISBN; pre-checking via query alone does not eliminate race conditions between two concurrent requests.
 
-**Việc cần làm:**
+**Action items:**
 
-1. Di chuyển create/update/archive sang service.
-2. Lấy actor từ `CurrentUser` trong Controller rồi truyền vào command.
-3. Đưa transaction boundary vào use case.
-4. Đưa audit writer thành dependency riêng hoặc một port có ý nghĩa.
-5. Xác minh service không phụ thuộc `Model`, `RedirectAttributes`, `HttpServletRequest` hoặc template name.
+1. Move create/update/archive into the service.
+2. Retrieve the actor from `CurrentUser` in the Controller and pass it into the command.
+3. Place transaction boundaries on the use cases.
+4. Extract the audit writer as a dedicated dependency or meaningful port.
+5. Verify the service does not depend on `Model`, `RedirectAttributes`, `HttpServletRequest`, or template names.
 
-## 9. Bước 3 — Đưa chuyển trạng thái vào Domain Model
+## 9. Step 3 — Move State Transitions into the Domain Model
 
-Controller hiện tự gán `BookStatus.ARCHIVED`. Thay đổi này nên được bảo vệ bởi hành vi miền:
+The Controller currently assigns `BookStatus.ARCHIVED` directly. This change should be protected by domain behavior:
 
 ```java
 public void archive(String actorId, Instant now) {
@@ -677,11 +677,11 @@ public void archive(String actorId, Instant now) {
 }
 ```
 
-Hãy quyết định quy tắc hợp lệ dựa trên domain của bài tập. Nếu có trạng thái `DRAFT`, `ACTIVE`, `ARCHIVED`, hãy xác định transition được phép thay vì gán enum tùy ý.
+Determine valid rules based on the exercise domain. If statuses such as `DRAFT`, `ACTIVE`, and `ARCHIVED` exist, define allowed transitions instead of assigning enums arbitrarily.
 
-Tương tự, `updateDetails()` có thể từ chối cập nhật sách đã lưu trữ. Điều này bảo vệ quy tắc ngay cả khi một use case khác gọi Domain Model mà không đi qua Controller.
+Similarly, `updateDetails()` can reject updating archived books. This enforces the rule even if another use case calls the Domain Model without going through the Controller.
 
-### Test Domain Model
+### Testing the Domain Model
 
 ```java
 @Test
@@ -697,13 +697,13 @@ void archivedBookCannotBeArchivedAgain() {
 }
 ```
 
-Hàm `anActiveBook()` là fixture do bạn tạo. Test này không cần Spring context hoặc database.
+`anActiveBook()` is a fixture you create. This test requires neither a Spring context nor a database.
 
-## 10. Bước 4 — Tách truy vấn và dữ liệu cho View
+## 10. Step 4 — Separate Queries and View Data
 
-Controller hiện truy vấn `Book` entity rồi tự lấy tên thể loại, định dạng status và kiểm tra quyền để tạo row. Hãy chuyển phần đọc sang Query Service và phần chuyển đổi sang ViewModel.
+The Controller currently queries `Book` entities, extracts genre names, formats status labels, and checks permissions to build rows. Move reading into a Query Service and conversion into ViewModels.
 
-Ví dụ contract:
+Example contract:
 
 ```java
 public interface BookQueryService {
@@ -713,7 +713,7 @@ public interface BookQueryService {
 }
 ```
 
-Các ViewModel có thể là:
+ViewModels can look like:
 
 ```java
 public record BookListItemViewModel(
@@ -746,21 +746,21 @@ public record BookDetailViewModel(
 ) {}
 ```
 
-Query Service có thể dùng projection từ database để tránh tải toàn bộ entity graph. Presenter/mapper chuyển enum thành nhãn, ngày thành chuỗi theo locale và ID thành dữ liệu link nếu cần.
+The Query Service can use database projections to avoid loading the entire entity graph. A presenter/mapper converts enums into labels, dates into locale-formatted strings, and IDs into link data if needed.
 
-Lưu ý: `canEdit` hoặc `canArchive` chỉ giúp View ẩn/hiện nút. Use case vẫn phải kiểm tra quyền tại thời điểm thực hiện hành động.
+Note: `canEdit` or `canArchive` only helps the View show or hide buttons. Use cases must still verify permissions at execution time.
 
-**Việc cần làm:**
+**Action items:**
 
-1. Tạo `BookSearchCriteria` cho keyword và genre filter.
-2. Tạo `BookListViewModel` và `BookDetailViewModel`.
-3. Di chuyển truy vấn đọc ra khỏi Controller.
-4. Chuyển dữ liệu View sang projection/DTO thay vì truyền entity trực tiếp.
-5. Test mapper và query service ở phạm vi riêng.
+1. Create `BookSearchCriteria` for keyword and genre filters.
+2. Create `BookListViewModel` and `BookDetailViewModel`.
+3. Move read queries out of the Controller.
+4. Switch View data to projections/DTOs instead of passing entities directly.
+5. Test the mapper and query service within their own scopes.
 
-## 11. Bước 5 — Làm mỏng Controller
+## 11. Step 5 — Slim Down the Controller
 
-Sau khi tách service và query, Controller nên tập trung vào HTTP boundary. Ví dụ POST create sau refactor:
+After extracting services and queries, the Controller should focus on the HTTP boundary. Example POST create after refactoring:
 
 ```java
 @PostMapping
@@ -779,120 +779,120 @@ String create(
             form, currentUser.id());
     UUID id = commandService.create(command);
 
-    flash.addFlashAttribute("notice", "Đã tạo sách thành công.");
+    flash.addFlashAttribute("notice", "Book created successfully.");
     return "redirect:/admin/books/" + id;
 }
 ```
 
-Đoạn code vẫn có thể cần xử lý lỗi nghiệp vụ như ISBN trùng. Bạn có thể bắt exception cụ thể để gắn lỗi vào field, hoặc dùng `@ControllerAdvice`/exception mapper để chuyển lỗi theo hợp đồng ứng dụng. Không bắt mọi `RuntimeException` rồi trả về cùng một thông báo.
+The code may still need to handle business errors such as a duplicate ISBN. You can catch specific exceptions to attach field errors, or use `@ControllerAdvice`/exception mappers to translate errors per the application contract. Never catch every `RuntimeException` and return the same generic message.
 
-Ví dụ xử lý ISBN trùng ngay trong Controller để giữ form:
+Example handling duplicate ISBN directly in the Controller to keep the form:
 
 ```java
 try {
     UUID id = commandService.create(command);
-    flash.addFlashAttribute("notice", "Đã tạo sách thành công.");
+    flash.addFlashAttribute("notice", "Book created successfully.");
     return "redirect:/admin/books/" + id;
 } catch (DuplicateBookIsbnException ex) {
-    errors.rejectValue("isbn", "book.isbn.duplicate", "ISBN đã được sử dụng");
+    errors.rejectValue("isbn", "book.isbn.duplicate", "ISBN is already in use");
     populateCreateForm(model);
     return "admin/books/form";
 }
 ```
 
-Đây là lựa chọn khi cần giữ lại form và hiển thị lỗi cụ thể. Một phương án khác là exception handler chuyên biệt hoặc kết quả use case dạng `Result`. Hãy chọn một quy ước nhất quán cho ứng dụng.
+This is a good choice when you need to preserve the form and display a specific error. Another option is a dedicated exception handler or a typed `Result` from the use case. Pick one consistent convention for the application.
 
-### Tiêu chí Controller sau refactor
+### Criteria for the Refactored Controller
 
-- Không gọi trực tiếp repository.
-- Không tự dựng hoặc cập nhật Domain Entity.
-- Không chứa điều kiện trạng thái nghiệp vụ.
-- Không quản lý transaction.
-- Không ghi audit log trực tiếp.
-- Không định dạng dữ liệu phức tạp cho View.
-- Có thể bind input, gọi use case/query, chọn View hoặc redirect và xử lý lỗi ở ranh giới HTTP.
+- Does not call repositories directly.
+- Does not manually construct or mutate Domain Entities.
+- Contains no business state conditions.
+- Does not manage transactions.
+- Does not write audit logs directly.
+- Does not perform complex formatting for the View.
+- May bind input, call use cases/queries, choose Views or redirects, and handle errors at the HTTP boundary.
 
-Controller vẫn có thể thực hiện các quyết định giao thức như trả `201`, `404`, redirect, thêm flash attribute hoặc render lại form. Đây là trách nhiệm của adapter trình bày.
+The Controller may still make protocol-level decisions such as returning `201`, `404`, redirecting, adding flash attributes, or re-rendering forms. That is the responsibility of a presentation adapter.
 
-## 12. Bước 6 — Giữ lại dữ liệu form khi có lỗi
+## 12. Step 6 — Preserve Form Data on Error
 
-Khi form không hợp lệ, Controller cần nạp lại danh sách publisher và genre để View có thể render. Tạo một helper nhỏ hoặc `BookFormDataService`:
+When the form is invalid, the Controller must reload the publisher and genre lists so the View can render. Create a small helper or `BookFormDataService`:
 
 ```java
 private void populateCreateForm(Model model) {
     model.addAttribute("publishers", formData.publisherOptions());
     model.addAttribute("genres", formData.genreOptions());
-    model.addAttribute("pageTitle", "Thêm sách mới");
+    model.addAttribute("pageTitle", "Add new book");
 }
 ```
 
-Nếu create và edit dùng cùng template, cần cung cấp đúng `formAction`, `pageTitle` và `submitLabel` cho từng chế độ. Không để template tự suy đoán từ entity hoặc gọi repository.
+If create and edit share the same template, provide the appropriate `formAction`, `pageTitle`, and `submitLabel` for each mode. Do not let the template guess from entities or call repositories.
 
-Hãy kiểm thử:
+Verify through tests:
 
-- Validation lỗi vẫn hiển thị giá trị người dùng đã nhập hợp lệ.
-- Danh sách lựa chọn vẫn có dữ liệu.
-- Lỗi được gắn đúng field.
-- Không gọi command service khi lỗi binding/validation.
-- Không giữ lại dữ liệu nhạy cảm nếu form có trường nhạy cảm.
+- Validation errors still display valid user-entered values.
+- Selection dropdowns remain populated.
+- Errors attach to the right fields.
+- The command service is not called on binding/validation errors.
+- Sensitive fields, if any exist on the form, are not retained unnecessarily.
 
-## 13. Bước 7 — Chuẩn hóa lỗi và bảo mật
+## 13. Step 7 — Standardize Errors and Security
 
-Khi di chuyển code, không làm mất các kiểm tra quyền hiện có. Hãy thống nhất nơi thực hiện:
+When moving code, do not drop existing permission checks. Unify where each check happens:
 
-| Kiểm tra | Vị trí đề xuất |
+| Check | Recommended Location |
 |---|---|
-| Người dùng đã đăng nhập | Security filter/framework |
-| Người dùng có quyền quản trị sách nói chung | Authorization config hoặc policy |
-| Người dùng có quyền sửa/lưu trữ cuốn sách cụ thể | Application policy/use case |
-| Form có thiếu title/ISBN sai định dạng | Form validation |
-| ISBN có bị trùng không | Application service + repository/database constraint |
-| Sách có được phép lưu trữ ở trạng thái hiện tại không | Domain Model |
+| User is authenticated | Security filter/framework |
+| User has general book admin permission | Authorization config or policy |
+| User has permission to edit/archive a specific book | Application policy/use case |
+| Form has blank title or invalid ISBN format | Form validation |
+| Is the ISBN duplicated? | Application service + repository/database constraint |
+| Is the book allowed to be archived in its current state? | Domain Model |
 
-Ẩn nút sửa/lưu trữ trên View chỉ là hỗ trợ trải nghiệm. Request trực tiếp vẫn phải bị từ chối nếu actor không đủ quyền.
+Hiding edit/archive buttons in the View is purely a UX aid. Direct requests must still be rejected if the actor lacks permission.
 
-### Ánh xạ lỗi sang HTTP/View
+### Mapping Errors to HTTP/Views
 
-| Lỗi | Response/View phù hợp |
+| Error | Appropriate Response/View |
 |---|---|
-| Form thiếu hoặc sai định dạng | Render lại form, gắn lỗi field |
-| Không tìm thấy sách | 404 hoặc trang không tìm thấy |
-| Không đủ quyền | 403 hoặc 404 theo chính sách bảo vệ tài nguyên |
-| ISBN trùng | Render form với lỗi ISBN hoặc API 409 |
-| Sách đã lưu trữ, không thể sửa | 409 hoặc trang lỗi nghiệp vụ phù hợp |
-| Lỗi ngoài dự kiến | 500 với thông báo an toàn và correlation ID |
+| Missing or malformed form fields | Re-render form, attach field errors |
+| Book not found | 404 or not-found page |
+| Insufficient permission | 403 or 404 per resource-protection policy |
+| Duplicate ISBN | Re-render form with ISBN error or API 409 |
+| Book is archived, cannot edit | 409 or appropriate business error page |
+| Unexpected error | 500 with safe message and correlation ID |
 
-Không dùng `IllegalArgumentException` cho mọi tình huống; exception có ngữ nghĩa giúp mapper xác định response đúng và giúp log rõ hơn.
+Do not use `IllegalArgumentException` for every situation; semantic exceptions help mappers determine the right response and keep logs clearer.
 
-## 14. Bước 8 — Bảo đảm transaction và audit
+## 14. Step 8 — Ensure Transactions and Auditing
 
-Tạo, sửa và lưu trữ là các use case thay đổi dữ liệu. Xác định những thao tác nào phải cùng commit:
+Create, update, and archive are state-changing use cases. Determine which operations must commit together:
 
-- Lưu Book và audit record có cần cùng transaction không?
-- Audit writer ghi cùng database hay gọi hệ thống ngoài?
-- Nếu gửi thông báo sau khi tạo sách, gửi trước hay sau commit?
-- Nếu request được gửi lại do timeout, thao tác có an toàn khi retry không?
+- Must saving the Book and writing the audit record share the same transaction?
+- Does the audit writer write to the same database or call an external system?
+- If sending a notification after creating a book, should it happen before or after commit?
+- If a request is retried due to a timeout, is the operation safe to retry?
 
-Nếu audit record nằm trong cùng database và là yêu cầu bắt buộc, có thể ghi trong transaction của use case. Nếu phát sự kiện hoặc gọi dịch vụ ngoài, cân nhắc transactional outbox hoặc cơ chế retry phù hợp; không kéo dài transaction database trong khi chờ mạng mà không có lý do.
+If the audit record resides in the same database and is mandatory, it can be written inside the use case transaction. If emitting events or calling external services, consider a transactional outbox or appropriate retry mechanism; do not keep a database transaction open while waiting on network calls unnecessarily.
 
-Đừng di chuyển `auditLogs.record()` vào service một cách máy móc nếu chưa xác định tính nguyên tử và failure semantics của nó.
+Do not mechanically move `auditLogs.record()` into the service without determining its atomicity and failure semantics.
 
-## 15. Bước 9 — Hoàn thiện test sau refactor
+## 15. Step 9 — Complete Tests After Refactoring
 
-Tổ chức test theo trách nhiệm:
+Organize tests by responsibility:
 
-| Test | Nội dung | Ví dụ kiểm chứng |
+| Test | Scope | Verification Example |
 |---|---|---|
-| Controller slice | Route, binding, View, redirect | POST hợp lệ gọi đúng command service |
-| Form validation | Input sai và giữ form | Title rỗng hiển thị lỗi và option list |
-| Command service | Quyền, repository, transaction flow | Actor thiếu quyền không lưu sách |
-| Domain unit test | Quy tắc và state transition | Sách archived không thể archive lần nữa |
-| Query service | Dữ liệu cho từng View | List chỉ có field cần thiết |
-| Presenter/Mapper | Format và field exposure | Không trả `createdBy` ra ViewModel |
-| Repository integration | Unique ISBN và persistence mapping | Không thể lưu ISBN trùng khi request đồng thời |
-| End-to-end | Luồng người dùng | Tạo sách, redirect, xem chi tiết và lưu trữ |
+| Controller slice | Routes, binding, Views, redirects | Valid POST calls the exact command service |
+| Form validation | Invalid input and form preservation | Blank title shows error and option lists |
+| Command service | Permissions, repositories, transaction flow | Unauthorized actor does not save book |
+| Domain unit test | Rules and state transitions | Archived book cannot be archived again |
+| Query service | Data per View | List contains only needed fields |
+| Presenter/Mapper | Formatting and field exposure | Does not expose `createdBy` in ViewModel |
+| Repository integration | Unique ISBN and persistence mapping | Cannot save duplicate ISBN under concurrent requests |
+| End-to-end | User journey | Create book, redirect, view details, and archive |
 
-### Ví dụ test Application Service
+### Example Application Service Test
 
 ```java
 @ExtendWith(MockitoExtension.class)
@@ -925,9 +925,9 @@ class DefaultBookCommandServiceTest {
 }
 ```
 
-Test giả định policy ném exception khi không đủ quyền. Trong code thật, hãy điều chỉnh kiểu exception và command theo thiết kế của bạn. Test xác minh service không đọc/ghi repository sau khi policy từ chối.
+The test assumes the policy throws an exception on insufficient permission. In real code, adjust exception and command types to match your design. The test verifies the service does not read or write repositories after the policy rejects the request.
 
-### Ví dụ test Controller sau khi dependency được tách
+### Example Controller Test After Decoupling Dependencies
 
 ```java
 @WebMvcTest(BookController.class)
@@ -963,84 +963,84 @@ class BookControllerTest {
 }
 ```
 
-Đây là test khung. Nếu Form Object có ràng buộc bổ sung, hãy cung cấp đủ input hợp lệ. Cần kiểm tra `CurrentUser` lấy từ security context đúng với cách project triển khai; không để test giả lập danh tính từ một request parameter.
+This is a skeleton test. If the Form Object has additional constraints, supply valid inputs. Verify that `CurrentUser` is sourced from the security context matching your project's setup; never let tests simulate identity via a request parameter.
 
-## 16. Trình tự thực hiện bài tập
+## 16. Exercise Execution Sequence
 
-Hãy làm theo các mốc sau và commit sau mỗi mốc nếu đang dùng Git:
+Follow these milestones and commit after each one if using Git:
 
-1. **Khảo sát:** đọc Controller hiện trạng, liệt kê code smell và ghi hợp đồng HTTP.
-2. **Bảo vệ hành vi:** chạy test hiện có hoặc bổ sung characterization test cho create/update/archive.
-3. **Tách input:** tạo Form Object, giới hạn trường và kiểm tra validation.
-4. **Tách use case:** tạo Command và Application Service cho create/update/archive.
-5. **Bảo vệ Domain Model:** đưa quy tắc trạng thái và hành vi vào `Book`/Policy.
-6. **Tách query:** tạo Query Service và ViewModel cho list/detail/edit.
-7. **Làm mỏng Controller:** chỉ giữ binding, gọi service, chọn View/redirect và xử lý lỗi web.
-8. **Chuẩn hóa lỗi/quyền:** xác minh 404, 403, 409, validation và audit.
-9. **Kiểm thử lại:** chạy Controller, service, domain, repository và end-to-end test phù hợp.
-10. **Rà soát:** tìm repository call, transaction annotation và domain condition còn nằm trong Controller.
+1. **Survey:** read the baseline Controller, list code smells, and document the HTTP contract.
+2. **Protect behavior:** run existing tests or add characterization tests for create/update/archive.
+3. **Separate input:** create the Form Object, restrict fields, and verify validation.
+4. **Extract use cases:** create Commands and Application Services for create/update/archive.
+5. **Protect the Domain Model:** move state rules and behavior into `Book`/Policy.
+6. **Extract queries:** create the Query Service and ViewModels for list/detail/edit.
+7. **Slim the Controller:** keep only binding, service calls, View/redirect selection, and web error handling.
+8. **Standardize errors/permissions:** verify 404, 403, 409, validation, and auditing.
+9. **Re-test:** run appropriate Controller, service, domain, repository, and end-to-end tests.
+10. **Review:** search for repository calls, transaction annotations, and domain conditions left in the Controller.
 
-Không refactor tất cả method cùng lúc nếu chưa có test bảo vệ. Có thể hoàn thành create trước, sau đó áp dụng cùng cấu trúc cho update và archive.
+Do not refactor all methods at once without protective tests. You can finish create first, then apply the same structure to update and archive.
 
-## 17. Tiêu chí nghiệm thu
+## 17. Acceptance Criteria
 
 <badge>Definition of Done</badge>
 
-| Tiêu chí | Đạt khi |
+| Criterion | Passed When |
 |---|---|
-| Controller | Không truy cập repository trực tiếp và không chứa quy tắc trạng thái nghiệp vụ |
-| Form Object | Chỉ nhận trường được phép; không bind ID hệ thống, status hoặc audit field tùy tiện |
-| Application Service | Có use case create/update/archive và quản lý transaction phù hợp |
-| Domain Model | Có hành vi cập nhật/lưu trữ với kiểm tra transition hợp lệ |
-| Query Service | Cung cấp dữ liệu phù hợp cho list/detail/edit |
-| Presentation | View nhận DTO/ViewModel thay vì phụ thuộc entity graph không cần thiết |
-| Authorization | Quyền được kiểm tra ở server cho từng thao tác và tài nguyên |
-| Error handling | Validation, not found, forbidden, conflict và lỗi ngoài dự kiến được phân biệt |
-| Behavior | URL, method, View, redirect và thông báo được giữ theo hợp đồng đã ghi |
-| Tests | Test Controller, use case, domain và query/mapper đều phù hợp với ranh giới |
+| Controller | Does not access repositories directly and contains no business state rules |
+| Form Object | Accepts only permitted fields; does not arbitrarily bind system IDs, status, or audit fields |
+| Application Service | Implements create/update/archive use cases and manages transactions appropriately |
+| Domain Model | Contains update/archive behavior with valid transition checks |
+| Query Service | Provides tailored data for list/detail/edit |
+| Presentation | Views receive DTOs/ViewModels rather than depending on unnecessary entity graphs |
+| Authorization | Permissions are checked server-side per operation and resource |
+| Error handling | Validation, not found, forbidden, conflict, and unexpected errors are distinguished |
+| Behavior | URLs, methods, Views, redirects, and notices match the documented contract |
+| Tests | Controller, use case, domain, and query/mapper tests align with boundaries |
 
-### Bảng tự chấm điểm
+### Self-Scoring Rubric
 
-| Hạng mục | Điểm tối đa |
+| Category | Max Points |
 |---|---:|
-| Phân tích code smell và hợp đồng hiện tại | 10 |
-| Tách Form Object và chống mass assignment | 15 |
-| Tách use case/Application Service | 20 |
-| Domain Model và state transition | 15 |
-| Query Service và ViewModel | 15 |
-| Bảo toàn route, View và lỗi | 10 |
-| Test và xác minh quyền | 15 |
-| **Tổng** | **100** |
+| Code smell analysis and baseline contract | 10 |
+| Form Object separation and mass assignment prevention | 15 |
+| Use case / Application Service extraction | 20 |
+| Domain Model and state transitions | 15 |
+| Query Service and ViewModels | 15 |
+| Preserving routes, Views, and error behavior | 10 |
+| Tests and permission verification | 15 |
+| **Total** | **100** |
 
-Gợi ý tự đánh giá: từ 80 điểm trở lên là hoàn thành tốt; nếu chưa đạt, ưu tiên sửa ranh giới nghiệp vụ và test quyền trước khi tối ưu số lượng class.
+Self-assessment guide: 80 points or higher indicates strong completion; if lower, prioritize fixing business boundaries and permission tests before optimizing class counts.
 
-## 18. Câu hỏi tự đánh giá
+## 18. Self-Assessment Questions
 
-1. Vì sao không nên bind trực tiếp form vào `Book` entity?
-2. Kiểm tra ISBN trùng thuộc input validation hay quy tắc ứng dụng? Vì sao cần ràng buộc database?
-3. Controller nên lấy actor từ đâu và truyền vào use case dưới dạng nào?
-4. Quy tắc không thể lưu trữ sách đã lưu trữ nên nằm ở đâu?
-5. Vì sao `canEdit` trong ViewModel không thay thế authorization ở backend?
-6. Khi validation thất bại, vì sao phải nạp lại publisher và genre options?
-7. Khác biệt giữa `BookListViewModel` và `BookDetailViewModel` là gì?
-8. Transaction của thao tác lưu trữ nên bao gồm những bước nào?
-9. Khi nào nên dùng exception handler chung và khi nào Controller cần giữ form để hiển thị lỗi field?
-10. Làm thế nào chứng minh refactor không làm thay đổi hành vi HTTP?
+1. Why should a form not bind directly to the `Book` entity?
+2. Does duplicate ISBN checking belong to input validation or application rules? Why is a database constraint needed?
+3. Where should the Controller get the actor, and in what form should it pass it to the use case?
+4. Where should the rule forbidding archiving an already archived book reside?
+5. Why does `canEdit` in a ViewModel not replace backend authorization?
+6. When validation fails, why must publisher and genre options be reloaded?
+7. What is the difference between `BookListViewModel` and `BookDetailViewModel`?
+8. Which steps should the archive transaction include?
+9. When should a global exception handler be used, and when should the Controller keep the form to show field errors?
+10. How do you prove that refactoring did not alter HTTP behavior?
 
-## 19. Thử thách mở rộng
+## 19. Extension Challenges
 
-Sau khi hoàn thành yêu cầu chính, chọn một hoặc nhiều phần sau:
+After completing the core requirements, pick one or more of the following:
 
-- **Phân trang và lọc:** chuyển query danh sách sang projection có phân trang; giữ filter trong URL.
-- **ISBN concurrency:** xử lý hai request tạo cùng ISBN gần như đồng thời bằng unique constraint và ánh xạ lỗi phù hợp.
-- **Audit outbox:** nếu audit/event cần phát ra hệ thống ngoài, thiết kế outbox để không mất sự kiện sau commit.
-- **Ảnh bìa:** tách upload khỏi Controller bằng storage port; kiểm tra kích thước, MIME thực tế và tên file.
-- **API JSON:** thêm REST Controller dùng lại cùng Application Service nhưng trả Response DTO khác với HTML ViewModel.
-- **Architecture test:** dùng ArchUnit để ngăn Domain phụ thuộc Spring Web hoặc template framework.
-- **Authorization theo resource:** viết test cho người có quyền quản trị chung nhưng không được sửa một số sách thuộc phạm vi khác.
+- **Pagination and filtering:** convert the list query to a paginated projection; preserve filters in the URL.
+- **ISBN concurrency:** handle two nearly simultaneous requests creating the same ISBN using a unique constraint and proper error mapping.
+- **Audit outbox:** if audits/events must be emitted externally, design an outbox so events are not lost after commit.
+- **Cover images:** decouple uploads from the Controller via a storage port; validate size, actual MIME type, and filenames.
+- **JSON API:** add a REST Controller reusing the same Application Service while returning Response DTOs separate from HTML ViewModels.
+- **Architecture tests:** use ArchUnit to prevent the Domain from depending on Spring Web or template frameworks.
+- **Resource-level authorization:** write tests for a user with general admin rights who is denied editing books belonging to another scope.
 
-## Kết luận
+## Conclusion
 
-Bài tập refactor `BookController` cho thấy Controller lớn thường là kết quả của việc nhiều trách nhiệm bị đặt chung: xử lý HTTP, validation, truy vấn, nghiệp vụ, transaction, audit và trình bày. Hãy bắt đầu bằng việc ghi hợp đồng hiện tại và tạo test bảo vệ hành vi. Sau đó tách Form Object, Command, Application Service, Domain behavior, Query Service và ViewModel theo nhu cầu thực tế.
+Refactoring `BookController` shows that oversized Controllers usually result from mixing many concerns in one place: HTTP handling, validation, querying, business logic, transactions, auditing, and presentation. Start by documenting the current contract and writing tests to protect behavior. Then extract Form Objects, Commands, Application Services, Domain behavior, Query Services, and ViewModels according to actual needs.
 
-Kết quả mong đợi không chỉ là một Controller ít dòng hơn. Một thiết kế tốt giúp use case có thể được gọi từ nhiều adapter, Domain Model tự bảo vệ trạng thái, View nhận dữ liệu phù hợp và test có thể xác minh từng ranh giới. Giữ nguyên hành vi quan sát được trong suốt refactor để cải thiện cấu trúc mà không tạo ra thay đổi ngoài ý muốn cho người dùng.
+The expected outcome is not merely a shorter Controller. A sound design lets use cases be invoked from multiple adapters, lets the Domain Model protect its own state, gives Views tailored data, and allows tests to verify each boundary independently. Preserve observable behavior throughout refactoring so structural improvements never introduce unintended changes for users.

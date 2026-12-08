@@ -1,12 +1,12 @@
-# BITFIELD, độ rộng trường và số có dấu trong Redis
+# BITFIELD, Field Widths, and Signed Integers in Redis
 
-## 1. BITFIELD giải quyết bài toán gì?
+## 1. What Problem Does BITFIELD Solve?
 
-Redis là hệ thống dữ liệu khóa–giá trị hỗ trợ String, Hash, Set, Sorted Set, Streams và các thao tác bit. Trong module `DATABASE_ENGINE_KEY_VALUE_REDIS`, các cấu trúc này được dùng để thiết kế cache, bộ đếm, dữ liệu trạng thái, hệ thống có TTL, persistence, replication, clustering và ứng dụng Java.
+Redis is a key-value data store supporting Strings, Hashes, Sets, Sorted Sets, Streams, and bit-level operations. Within module `DATABASE_ENGINE_KEY_VALUE_REDIS`, these structures are used to design caches, counters, state data, TTL-managed systems, persistence, replication, clustering, and Java applications.
 
-Một Redis String không chỉ chứa văn bản: nó là **dãy byte**. Nếu một ứng dụng cần lưu nhiều số nhỏ, chẳng hạn trạng thái 0–3, số lần thử tối đa 15 hoặc chỉ số cảm biến 0–255, mỗi giá trị có thể được đặt trong một **trường gồm một số bit cố định** của cùng String. Lệnh `BITFIELD` cho phép **đọc, ghi, tăng/giảm** các trường như vậy mà không phải lấy toàn bộ String về Java rồi sửa thủ công.
+A Redis String does not only store text: it is a **sequence of bytes**. When an application needs to store many small numbers—such as statuses 0–3, retry attempts capped at 15, or sensor readings 0–255—each value can be placed into a **fixed-width bit field** inside the same String. The `BITFIELD` command lets you **read, write, and increment/decrement** such fields without fetching the whole String into Java and patching bits manually.
 
-Ví dụ một key chứa hai bộ đếm không dấu, mỗi bộ đếm rộng 8 bit:
+Example of one key holding two unsigned 8-bit counters:
 
 ```text
 Redis key: device:42:metrics          TYPE = string
@@ -15,32 +15,32 @@ Redis key: device:42:metrics          TYPE = string
              +----------------+----------------+
 Bit offset   | 0 .......... 7 | 8 ......... 15 |
              +----------------+----------------+
-Trường       | attempts (u8)  | failures (u8)  |
-Giá trị      |       12       |        3       |
+Field        | attempts (u8)  | failures (u8)  |
+Value        |       12       |        3       |
 
-Các phép:
+Operations:
   GET u8 #0             -> 12
   GET u8 #1             -> 3
   INCRBY u8 #1 1        -> 4
 ```
 
-Nhờ vậy, nhiều trường nhỏ nằm trong cùng một String và có thể được thay đổi qua một Redis command. Nhưng việc tiết kiệm dung lượng byte không đồng nghĩa toàn hệ thống luôn tiết kiệm hơn: phải tính cả **overhead key**, tính phức tạp của schema, giới hạn miền giá trị và chi phí cập nhật đồng thời.
+This keeps multiple small fields in one String and updates them in a single Redis command. Still, saving payload bytes does not automatically mean lower system-wide cost: you must account for **key overhead**, schema complexity, value-range limits, and concurrent update costs.
 
-### Mục tiêu bài học
+### Lesson Objectives
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích cú pháp `BITFIELD` và các thao tác `GET`, `SET`, `INCRBY`.
-2. Phân biệt encoding `uN` (unsigned) với `iN` (signed), tính miền giá trị theo độ rộng bit.
-3. Hiểu **bit offset** bắt đầu từ 0 và cú pháp `#index` theo kích thước trường.
-4. Giải mã số âm bằng **bù hai** (*two's complement*) và phân biệt một dãy bit khi đọc theo kiểu có dấu/không dấu.
-5. Dự đoán chính xác chế độ tràn `WRAP`, `SAT`, `FAIL`, cả giá trị trả về và trạng thái sau lệnh.
-6. Dùng `BITFIELD_RO`, xử lý key thiếu, trường chồng lấp, memory allocation, atomicity và Redis Cluster.
-7. Thiết kế schema packed fields và tích hợp an toàn với Java.
+1. Explain `BITFIELD` syntax and the `GET`, `SET`, and `INCRBY` subcommands.
+2. Distinguish `uN` (unsigned) from `iN` (signed) encodings and calculate valid ranges from bit width.
+3. Understand 0-based **bit offsets** and `#index` field-width addressing.
+4. Decode negative integers using **two's complement** and see how the same bit pattern differs under signed vs. unsigned reads.
+5. Predict exact behavior of `WRAP`, `SAT`, and `FAIL` overflow modes—both return values and resulting state.
+6. Use `BITFIELD_RO`, handle missing keys, overlapping fields, memory allocation, atomicity, and Redis Cluster.
+7. Design packed-field schemas and integrate them safely in Java.
 
-## 2. BITFIELD thao tác trên Redis String, không phải một kiểu dữ liệu riêng
+## 2. BITFIELD Operates on Redis Strings, Not a Separate Data Type
 
-Redis lưu dữ liệu `BITFIELD` bằng **Redis String nhị phân**. Nó không tạo kiểu `bitfield` riêng:
+Redis stores `BITFIELD` data inside a **binary Redis String**. It does not create a distinct `bitfield` key type:
 
 ```redis
 BITFIELD lab:bf:device SET u8 #0 12 SET u8 #1 3
@@ -48,23 +48,23 @@ TYPE lab:bf:device
 STRLEN lab:bf:device
 ```
 
-Nếu key chưa tồn tại, hai thao tác ghi ở trên tạo một String dài **2 byte**. Khi đọc `TYPE`, kết quả là `string`; `STRLEN` trả `2`, không phải số lượng field. Redis không lưu tên `attempts` hoặc `failures`, cũng không ghi metadata rằng byte 0 là u8: **ứng dụng chịu trách nhiệm lưu schema và giải thích các bit**.
+If the key did not exist yet, those two writes create a **2-byte** String. `TYPE` returns `string`, and `STRLEN` returns `2`, not the number of fields. Redis stores neither the names `attempts` and `failures` nor metadata stating byte 0 is `u8`: **the application is responsible for maintaining the schema and interpreting the bits**.
 
-Các lệnh bit liên quan:
+Related bit commands:
 
-| Lệnh | Phạm vi thao tác | Khi nào dùng |
+| Command | Operational scope | When to use |
 |---|---|---|
-| `GETBIT key offset` | Đọc **một bit** | Cờ đúng/sai, trạng thái bật/tắt |
-| `SETBIT key offset value` | Đặt **một bit** | Bitmap presence/flags |
-| `BITCOUNT key` | Đếm bit bằng 1 | Đếm số cờ đang bật trong một String |
-| `BITFIELD key ...` | Đọc/ghi/tăng các **trường nhiều bit** | Bộ đếm nhỏ, trường trạng thái, dữ liệu compact |
-| `BITFIELD_RO key GET ...` | Chỉ đọc trường nhiều bit | Đọc từ ứng dụng/replica theo giao diện read-only |
+| `GETBIT key offset` | Read **one bit** | Boolean flags, on/off states |
+| `SETBIT key offset value` | Set **one bit** | Presence/flag bitmaps |
+| `BITCOUNT key` | Count bits equal to 1 | Count enabled flags in a String |
+| `BITFIELD key ...` | Read/write/increment **multi-bit fields** | Small counters, state fields, compact data |
+| `BITFIELD_RO key GET ...` | Read-only multi-bit fields | Read-only app paths or replicas |
 
-`BITFIELD` không phải công cụ nén tự động cho JSON, không tự hiểu số nguyên từ chuỗi text `"123"` và không có hệ thống field name như Hash. Nó nhìn toàn bộ String như một vùng bit theo offset được chỉ định.
+`BITFIELD` is not an automatic JSON compressor, does not parse integers out of text strings like `"123"`, and has no field-name directory like a Hash. It views the entire String as a raw bit array addressed by offset.
 
-## 3. Cú pháp và các thao tác con của BITFIELD
+## 3. Syntax and Subcommands of BITFIELD
 
-Cú pháp tổng quát:
+General syntax:
 
 ```text
 BITFIELD key
@@ -74,7 +74,7 @@ BITFIELD key
   ...
 ```
 
-Trong cùng một lệnh có thể kết hợp nhiều thao tác con:
+Multiple subcommands can be combined in a single command:
 
 ```redis
 BITFIELD lab:bf:counter
@@ -85,26 +85,26 @@ BITFIELD lab:bf:counter
   INCRBY u8 #0 5
 ```
 
-Ở đây mỗi dòng là phần của **một Redis command**; nếu chạy trong `redis-cli`, đặt đầy đủ trên một dòng, hoặc dùng chế độ nhập lệnh phù hợp:
+Each line above is part of **one Redis command**; in `redis-cli`, put them all on one line or use an appropriate input mode:
 
 ```bash
 redis-cli DEL lab:bf:counter
 redis-cli BITFIELD lab:bf:counter SET u8 '#0' 10 SET i8 '#1' -2 GET u8 '#0' GET i8 '#1' INCRBY u8 '#0' 5
 ```
 
-Kết quả logic trả về là một mảng:
+The logical array returned is:
 
 ```text
 [0, 0, 10, -2, 15]
 ```
 
-Ý nghĩa theo thứ tự:
+Meaning in order:
 
-1. `SET u8 #0 10` trả **giá trị cũ** của trường, ban đầu là 0.
-2. `SET i8 #1 -2` trả giá trị cũ của trường thứ hai, ban đầu là 0.
-3. `GET u8 #0` đọc lại 10.
-4. `GET i8 #1` đọc lại -2.
-5. `INCRBY u8 #0 5` trả **giá trị mới** là 15.
+1. `SET u8 #0 10` returns the **old value** of the field, initially 0.
+2. `SET i8 #1 -2` returns the old value of the second field, initially 0.
+3. `GET u8 #0` reads back 10.
+4. `GET i8 #1` reads back -2.
+5. `INCRBY u8 #0 5` returns the **new value**, 15.
 
 ### 3.1. GET
 
@@ -112,7 +112,7 @@ Kết quả logic trả về là một mảng:
 GET encoding offset
 ```
 
-Đọc một trường có độ rộng và kiểu số được chỉ định, **không sửa dữ liệu**. Giá trị trả về là số nguyên trong phần tử tương ứng của mảng kết quả.
+Reads a field of the specified bit width and numeric type **without modifying data**. The returned value is an integer in the corresponding element of the reply array.
 
 ### 3.2. SET
 
@@ -120,7 +120,7 @@ GET encoding offset
 SET encoding offset value
 ```
 
-Ghi value vào trường có độ rộng bit đã chỉ định, **trả lại giá trị cũ của trường** theo encoding đang sử dụng. Nếu key chưa có, Redis có thể tạo String mới với những bit chưa ghi được điền 0.
+Writes `value` into the field of the specified bit width and **returns the field's old value** interpreted using that encoding. If the key does not exist yet, Redis creates a new String with unwritten bits zero-filled.
 
 ### 3.3. INCRBY
 
@@ -128,32 +128,32 @@ Ghi value vào trường có độ rộng bit đã chỉ định, **trả lại 
 INCRBY encoding offset increment
 ```
 
-Đọc số hiện tại, cộng một số nguyên và ghi lại **trong cùng thao tác**, sau đó **trả giá trị mới**. Có thể truyền increment âm để giảm. Trường có độ rộng nhỏ sẽ nhanh chóng chạm giới hạn, vì vậy phải chọn và hiểu chế độ overflow.
+Reads the current integer, adds a signed increment, and writes it back **in the same operation**, then **returns the new value**. Negative increments can be used to decrement. Narrow fields reach limits quickly, so overflow modes must be chosen and understood carefully.
 
-### 3.4. Các thao tác chạy theo thứ tự được viết
+### 3.4. Subcommands Execute in the Order Written
 
-Toàn bộ các thao tác con của một `BITFIELD` được Redis xử lý **tuần tự theo thứ tự xuất hiện**, và các thao tác ở cùng một command không bị command khác chen vào giữa.
+All subcommands within one `BITFIELD` execute **sequentially in order of appearance**, and no other command can interleave between subcommands of the same command.
 
 ```redis
 BITFIELD lab:bf:order SET u8 #0 10 GET u8 #0 INCRBY u8 #0 2 GET u8 #0
 ```
 
-Giả sử key ban đầu không có, mảng kết quả là `[0, 10, 12, 12]`. Nếu đảo thứ tự `GET` với `SET`, phần tử trả về của `GET` sẽ thay đổi. Đừng chỉ đếm số thao tác, phải đối chiếu từng phần tử kết quả với đúng thao tác con.
+Assuming the key initially did not exist, the result array is `[0, 10, 12, 12]`. Swapping the order of `GET` and `SET` changes what `GET` returns. Do not merely count subcommands; match every reply element position to its exact subcommand.
 
-Redis document mô tả chi phí của từng thao tác con như các phép xử lý có độ phức tạp **O(1)** trong trường hợp thông thường. Tuy nhiên, chi phí tạo một String rất lớn khi ghi ở offset xa, hoặc chi phí truyền nhiều kết quả, vẫn phải được tính riêng.
+Redis documentation describes individual subcommand cost as **O(1)** in the typical case. However, the cost of allocating a very large String when writing at a distant offset, or transferring large reply arrays, must still be accounted for separately.
 
-## 4. Độ rộng trường: uN và iN
+## 4. Field Widths: uN and iN
 
-Encoding cho biết **cần đọc bao nhiêu bit** và **diễn giải các bit đó thành số nguyên như thế nào**:
+The encoding specifies **how many bits to read** and **how to interpret those bits as an integer**:
 
-- `uN`: *unsigned*, số nguyên **không dấu**, gồm `N` bit.
-- `iN`: *signed*, số nguyên **có dấu**, gồm `N` bit, dùng **bù hai**.
+- `uN`: *unsigned* integer of `N` bits.
+- `iN`: *signed* integer of `N` bits using **two's complement**.
 
-Đối với các thao tác thông dụng, có thể dùng unsigned `u1` đến `u63` và signed `i1` đến `i64`. Một số trường hợp unsigned 64-bit có giới hạn lệnh/giá trị trả về, do đó **không giả định `u64` hoạt động giống `u8`** trong mọi thao tác. Khi cần số nguyên không âm lớn hơn giá trị có thể biểu diễn qua Redis Integer reply, nên chọn thiết kế khác hoặc kiểm tra hỗ trợ chính xác của bản phát hành.
+For general operations, Redis supports unsigned `u1` through `u63` and signed `i1` through `i64`. Unsigned 64-bit has command/return-value limits, so **do not assume `u64` behaves like `u8`** across operations. If you need unsigned integers larger than Redis Integer replies can represent, choose another design or check exact release support.
 
-### 4.1. Miền giá trị biểu diễn
+### 4.1. Representable Value Ranges
 
-Với độ rộng `N`:
+For bit width `N`:
 
 \[
 \text{uN}: 0 \le x \le 2^N-1
@@ -163,44 +163,44 @@ Với độ rộng `N`:
 \text{iN}: -2^{N-1} \le x \le 2^{N-1}-1
 \]
 
-| Encoding | Số bit | Giá trị nhỏ nhất | Giá trị lớn nhất | Ví dụ phù hợp |
+| Encoding | Bit count | Minimum value | Maximum value | Suitable examples |
 |---|---:|---:|---:|---|
-| `u1` | 1 | 0 | 1 | Cờ boolean |
-| `i1` | 1 | -1 | 0 | Hiếm dùng; bit 1 được hiểu là -1 |
-| `u4` | 4 | 0 | 15 | Trạng thái hoặc bộ đếm 0–15 |
-| `i4` | 4 | -8 | 7 | Độ lệch nhỏ có âm |
-| `u8` | 8 | 0 | 255 | Bộ đếm 0–255, byte nguyên |
-| `i8` | 8 | -128 | 127 | Giá trị signed byte |
-| `u16` | 16 | 0 | 65.535 | Số không dấu vừa |
-| `i16` | 16 | -32.768 | 32.767 | Số có dấu vừa |
-| `u63` | 63 | 0 | 9.223.372.036.854.775.807 | Trường không dấu lớn trong miền signed 64-bit |
-| `i64` | 64 | -9.223.372.036.854.775.808 | 9.223.372.036.854.775.807 | Số nguyên signed 64-bit |
+| `u1` | 1 | 0 | 1 | Boolean flag |
+| `i1` | 1 | -1 | 0 | Rarely used; bit 1 means -1 |
+| `u4` | 4 | 0 | 15 | Status code or counter 0–15 |
+| `i4` | 4 | -8 | 7 | Small signed delta |
+| `u8` | 8 | 0 | 255 | Counter 0–255, raw byte |
+| `i8` | 8 | -128 | 127 | Signed byte value |
+| `u16` | 16 | 0 | 65,535 | Medium unsigned integer |
+| `i16` | 16 | -32,768 | 32,767 | Medium signed integer |
+| `u63` | 63 | 0 | 9,223,372,036,854,775,807 | Largest unsigned field in signed 64-bit range |
+| `i64` | 64 | -9,223,372,036,854,775,808 | 9,223,372,036,854,775,807 | Signed 64-bit integer |
 
-**Không lưu giá trị số theo byte trùng độ rộng máy tính là bắt buộc.** Với BITFIELD có thể chọn `u3`, `i5`, `u12`, `i13`… để vừa đủ nhu cầu. Nhưng độ rộng càng nhỏ, biên overflow càng gần và việc sửa schema sau này càng phức tạp.
+**You are not forced to pick standard machine byte widths.** With `BITFIELD` you can pick `u3`, `i5`, `u12`, `i13`, and so on to match your exact needs. However, tighter widths bring overflow bounds closer and make later schema changes harder.
 
-### 4.2. Công thức chọn độ rộng
+### 4.2. Formula for Choosing Width
 
-Nếu trạng thái có 6 mã số khác nhau từ 0 đến 5, cần:
+If a status has 6 distinct codes from 0 to 5, you need:
 
 \[
-\left\lceil\log_2(6)\right\rceil = 3 \text{ bit}
+\left\lceil\log_2(6)\right\rceil = 3 \text{ bits}
 \]
 
-Nghĩa là `u3` có thể biểu diễn 0–7 và còn hai mã dự phòng. Nếu một bộ đếm dự kiến tối đa 1.000, `u10` chỉ đạt tối đa 1.023. Nếu yêu cầu tăng tối đa 10.000 trong tương lai, nên chọn độ rộng lớn hơn hoặc có cơ chế nâng schema ngay từ đầu.
+That means `u3` covers 0–7 with two spare values. If a counter is expected to reach 1,000, `u10` only goes up to 1,023. If requirements might grow to 10,000 in the future, pick a wider encoding or plan a schema upgrade path upfront.
 
-Với dữ liệu có âm, ví dụ từ -20 đến 20, `i5` chỉ đạt -16 đến 15 nên không đủ; `i6` đạt -32 đến 31 và phù hợp.
+For signed data ranging from -20 to 20, `i5` only spans -16 to 15 and is insufficient; `i6` spans -32 to 31 and fits.
 
-## 5. Số có dấu và biểu diễn bù hai
+## 5. Signed Numbers and Two's Complement Representation
 
-Đối với signed encoding, Redis diễn giải các bit bằng **two's complement**:
+For signed encodings, Redis interprets bits using **two's complement**:
 
-- Bit có trọng số lớn nhất trong trường là **bit dấu**.
-- Nếu bit dấu = 0, giá trị thuộc nửa không âm của miền.
-- Nếu bit dấu = 1, trường được hiểu là số âm theo bù hai.
+- The most significant bit in the field is the **sign bit**.
+- If the sign bit is 0, the value is in the non-negative half of the range.
+- If the sign bit is 1, the field represents a negative integer in two's complement.
 
-Ví dụ với **4 bit**:
+Example with **4 bits**:
 
-| Dãy bit | Đọc là `u4` | Đọc là `i4` |
+| Bit pattern | Read as `u4` | Read as `i4` |
 |---|---:|---:|
 | `0000` | 0 | 0 |
 | `0001` | 1 | 1 |
@@ -210,9 +210,9 @@ Ví dụ với **4 bit**:
 | `1101` | 13 | -3 |
 | `1111` | 15 | -1 |
 
-Cùng bốn bit `1101` có thể được đọc là 13 (unsigned) hoặc -3 (signed). **Dữ liệu byte không đổi**, chỉ cách diễn giải thay đổi.
+The same four bits `1101` can be read as 13 (unsigned) or -3 (signed). **The underlying bytes do not change**, only the interpretation changes.
 
-### 5.1. Ví dụ cụ thể với hai cách đọc
+### 5.1. Concrete Example with Two Ways of Reading
 
 ```bash
 redis-cli DEL lab:bf:signed
@@ -220,28 +220,28 @@ redis-cli BITFIELD lab:bf:signed SET i4 0 -3
 redis-cli BITFIELD_RO lab:bf:signed GET i4 0 GET u4 0 GET u8 0
 ```
 
-Đầu tiên Redis ghi `-3` vào 4 bit đầu dưới dạng `1101`. Vì String phải có số byte nguyên và phần còn lại điền 0, byte đầu là `11010000` (hex `D0`).
+First Redis writes `-3` into the first 4 bits as `1101`. Because a String must span whole bytes and trailing bits are zero-filled, the first byte becomes `11010000` (hex `D0`).
 
-| Đọc | Kết quả | Giải thích |
+| Read | Result | Explanation |
 |---|---:|---|
-| `GET i4 0` | -3 | Dãy `1101` là signed 4-bit |
-| `GET u4 0` | 13 | Dãy `1101` là unsigned 4-bit |
-| `GET u8 0` | 208 | Toàn byte `11010000` = hex D0 |
+| `GET i4 0` | -3 | `1101` interpreted as signed 4-bit |
+| `GET u4 0` | 13 | `1101` interpreted as unsigned 4-bit |
+| `GET u8 0` | 208 | Full byte `11010000` = hex D0 |
 
-Nếu thay encoding bằng `u4` mà **không ghi lại**, Redis không tự chuyển đổi nội dung: chỉ trả cách diễn giải khác của cùng những bit.
+If you change the reading encoding to `u4` without **rewriting**, Redis does not convert the stored content: it simply returns a different interpretation of the exact same bits.
 
-### 5.2. Vì sao i1 không phù hợp làm boolean?
+### 5.2. Why i1 Is Unsuitable as a Boolean
 
 ```redis
 SETBIT lab:bf:flag 0 1
 BITFIELD_RO lab:bf:flag GET u1 0 GET i1 0
 ```
 
-`u1` trả `1` nhưng `i1` trả `-1`. Với signed 1-bit, miền chỉ có -1 và 0, **không có giá trị +1**. Vì vậy nên dùng `u1` hoặc lệnh `GETBIT`/`SETBIT` cho các cờ nhị phân.
+`u1` returns `1` whereas `i1` returns `-1`. For signed 1-bit, the domain only has -1 and 0, **with no +1**. Therefore, always use `u1` or `GETBIT`/`SETBIT` for binary flags.
 
-### 5.3. Công thức giải mã bù hai
+### 5.3. Two's Complement Decoding Formula
 
-Với mẫu bit có giá trị unsigned là `r` và trường rộng `N`:
+For a bit pattern with unsigned value `r` and field width `N`:
 
 \[
 \operatorname{signed}(r,N)=
@@ -251,114 +251,114 @@ r-2^N, & r \ge 2^{N-1}
 \end{cases}
 \]
 
-Ví dụ `r = 13`, `N = 4`, vì `13 ≥ 8` nên `signed = 13 - 16 = -3`.
+For example, with `r = 13` and `N = 4`, since `13 ≥ 8`, `signed = 13 - 16 = -3`.
 
-Điều này cũng giải thích hiện tượng một byte `FF` có thể là `255` nếu đọc `u8` hoặc `-1` nếu đọc `i8`. Trong Java, `byte` mặc định có dấu; đọc dưới dạng không dấu có thể dùng `value & 0xff`.
+This also explains why byte `FF` is `255` when read as `u8` and `-1` when read as `i8`. In Java, `byte` is signed by default; to interpret it as unsigned, use `value & 0xff`.
 
-## 6. Offset: vị trí bit khác vị trí byte
+## 6. Offsets: Bit Positions Are Not Byte Positions
 
-`BITFIELD` đánh địa chỉ theo **bit**, bắt đầu từ **0**:
+`BITFIELD` addresses by **bit**, starting at **0**:
 
 ```text
              Byte 0                         Byte 1
 bit offset:  0  1  2  3  4  5  6  7        8  9 10 11 12 13 14 15
-             |-- trường A u4 --|          |-- trường C u8 -----|
-                         |-- trường B u4 --|
+             |-- field A u4 ----|          |-- field C u8 -------|
+                         |-- field B u4 ---|
 ```
 
-Bit offset `0` là bit trọng số lớn nhất (**MSB**) trong byte đầu tiên. Offset `7` là bit trọng số nhỏ nhất của byte đầu. Trường nhiều bit được đọc theo thứ tự bit từ trái sang phải của dòng dữ liệu.
+Bit offset `0` is the **MSB** of the first byte. Offset `7` is the least significant bit of the first byte. Multi-bit fields are read left-to-right across the byte stream.
 
-Trong cú pháp `GET u8 8`, số `8` là **offset bit**, tức byte thứ hai; nó không phải “byte số 8”.
+In `GET u8 8`, the `8` is a **bit offset**, meaning the second byte; it is not "byte number 8".
 
-### 6.1. Offset tường minh
+### 6.1. Explicit Offsets
 
 ```redis
 BITFIELD lab:bf:packed SET u4 0 10 SET u4 4 5
 BITFIELD_RO lab:bf:packed GET u4 0 GET u4 4 GET u8 0
 ```
 
-Hai trường không chồng lấp:
+Two non-overlapping fields:
 
 ```text
 u4 offset 0: 1010   (10)
 u4 offset 4: 0101   (5)
-byte gộp:    10100101 = 165 (0xA5)
+merged byte: 10100101 = 165 (0xA5)
 ```
 
-Kết quả `GET` theo thứ tự là `[10, 5, 165]`. Ví dụ cho thấy ghép hai số `u4` thành một byte.
+The `GET` results in order are `[10, 5, 165]`, showing two `u4` integers packed into one byte.
 
-### 6.2. Cú pháp #index
+### 6.2. The #index Syntax
 
-`#index` cho phép chỉ định **chỉ số trường cùng độ rộng** thay vì số bit:
+`#index` specifies **a field index multiplied by the field's width** instead of a raw bit count:
 
 \[
 \text{bitOffset} = \text{index} \times N
 \]
 
-Trong đó `N` là độ rộng của encoding hiện tại.
+where `N` is the bit width of the current encoding.
 
-| Biểu thức | Bit offset thực | Ý nghĩa |
+| Expression | Actual bit offset | Meaning |
 |---|---:|---|
-| `u8 #0` | 0 | Trường 8 bit đầu tiên |
-| `u8 #1` | 8 | Trường 8 bit thứ hai |
-| `i16 #2` | 32 | Trường 16 bit thứ ba |
-| `u4 #3` | 12 | Trường 4 bit thứ tư |
-| `u3 #2` | 6 | Trường 3 bit thứ ba |
+| `u8 #0` | 0 | First 8-bit field |
+| `u8 #1` | 8 | Second 8-bit field |
+| `i16 #2` | 32 | Third 16-bit field |
+| `u4 #3` | 12 | Fourth 4-bit field |
+| `u3 #2` | 6 | Third 3-bit field |
 
-Ví dụ:
+Example:
 
 ```redis
 BITFIELD lab:bf:three SET u8 #0 5 SET u8 #1 9 SET u8 #2 12
 BITFIELD_RO lab:bf:three GET u8 #0 GET u8 #1 GET u8 #2
 ```
 
-Kết quả đọc là `[5, 9, 12]`.
+The read returns `[5, 9, 12]`.
 
-**Cảnh báo:** `#index` nhân với **độ rộng của encoding được dùng trong chính thao tác ấy**. Vì thế `GET u8 #1` đọc từ bit 8, còn `GET u16 #1` đọc từ bit 16. Cùng “#1” không phải cùng vị trí nếu độ rộng khác nhau.
+**Warning:** `#index` multiplies by **the width of the encoding used in that specific subcommand**. Therefore `GET u8 #1` reads from bit 8, whereas `GET u16 #1` reads from bit 16. The same `#1` does not refer to the same position if the bit width changes.
 
-### 6.3. Trường có thể vượt ranh giới byte
+### 6.3. Fields Can Cross Byte Boundaries
 
-Ví dụ một trường `u5` bắt đầu tại bit offset 6 sử dụng các bit 6–10, gồm hai bit cuối byte đầu và ba bit đầu byte sau. Redis vẫn đọc/ghi được vì BITFIELD làm việc trên dãy bit, không giới hạn trường phải khớp byte.
+For example, a `u5` field starting at bit offset 6 spans bits 6–10: the last two bits of byte 0 and the first three bits of byte 1. Redis reads and writes this seamlessly because `BITFIELD` operates on a bit stream without byte-alignment restrictions.
 
-Thiết kế này có thể tiết kiệm bộ nhớ nhưng làm việc debug bằng `GET` hoặc hex dump khó hơn. Nên có **sơ đồ layout**, mã hóa phiên bản schema và kiểm thử encode/decode bằng cùng bộ dữ liệu chuẩn.
+Unaligned packing can save bytes, though debugging with `GET` or hex dumps becomes harder. Maintain a **layout diagram**, encode a schema version, and test encode/decode against shared test vectors.
 
-## 7. Trường chồng lấp: ghi một field có thể sửa field khác
+## 7. Overlapping Fields: Writing One Field Can Alter Another
 
-Redis **không bảo vệ** các field do ứng dụng tự định nghĩa. Nếu hai thao tác dùng các phạm vi bit chồng lấp, một lần ghi sẽ thay đổi phần giao nhau.
+Redis **does not isolate** application-defined fields. If two operations address overlapping bit ranges, writing one alters the shared bits.
 
-Ví dụ:
+Example:
 
 ```bash
 redis-cli DEL lab:bf:overlap
 redis-cli BITFIELD lab:bf:overlap SET u8 0 0 SET u4 4 15 GET u8 0
 ```
 
-Ban đầu byte là `00000000`. `SET u4 4 15` ghi `1111` vào **nửa thấp của byte**, nên `GET u8 0` trả `15`. Việc ghi trường 4 bit đã thay đổi kết quả của trường 8 bit vì chúng chồng lấp.
+Initially the byte is `00000000`. `SET u4 4 15` writes `1111` into the **lower half of the byte**, so `GET u8 0` returns `15`. Writing the 4-bit field changed the 8-bit field because their ranges overlap.
 
-Một layout an toàn nên có bảng:
+A safe layout should be documented in a table:
 
-| Field | Encoding | Offset | Các bit được dùng | Quy tắc |
+| Field | Encoding | Offset | Bits used | Rules |
 |---|---|---:|---|---|
-| `state` | `u3` | 0 | 0–2 | 0–5 dùng, 6–7 dự phòng |
-| `attempts` | `u5` | 3 | 3–7 | Không vượt 31 |
-| `temperatureDelta` | `i8` | 8 | 8–15 | -128 đến 127 |
-| `flags` | `u8` | 16 | 16–23 | Mỗi bit có ý nghĩa riêng |
+| `state` | `u3` | 0 | 0–2 | 0–5 used, 6–7 reserved |
+| `attempts` | `u5` | 3 | 3–7 | Must not exceed 31 |
+| `temperatureDelta` | `i8` | 8 | 8–15 | -128 to 127 |
+| `flags` | `u8` | 16 | 16–23 | Each bit has its own meaning |
 
-Các khoảng trên không giao nhau. Tổng layout rộng 24 bit = **3 byte**. Ở môi trường production, nên có schema version riêng vì đổi một field từ `u5` thành `u6` sẽ làm lệch các field phía sau nếu không có cơ chế chuyển đổi.
+These ranges do not overlap. Total layout width is 24 bits = **3 bytes**. In production, keep an explicit schema version because widening a field from `u5` to `u6` shifts subsequent fields unless a migration plan exists.
 
-## 8. OVERFLOW: WRAP, SAT và FAIL
+## 8. OVERFLOW: WRAP, SAT, and FAIL
 
-Độ rộng cố định luôn có giới hạn. Redis cung cấp ba cách xử lý khi `SET` hoặc `INCRBY` tạo giá trị nằm ngoài miền của encoding:
+Fixed bit widths have finite bounds. Redis provides three policies when `SET` or `INCRBY` produces a value outside the encoding's range:
 
-| Chế độ | Ý nghĩa | Ví dụ trường `i4` đang là 7, tăng 1 |
+| Mode | Meaning | Example: `i4` at 7, increment by 1 |
 |---|---|---|
-| `WRAP` | Quay vòng trong miền biểu diễn (modulo theo số bit) | 7 → **-8** |
-| `SAT` | Bão hòa ở biên gần nhất | 7 → **7** |
-| `FAIL` | Không thực hiện thao tác bị overflow | Trả **null** cho thao tác ấy, giá trị vẫn **7** |
+| `WRAP` | Wraps around within the bit range (modulo `2^N`) | 7 → **-8** |
+| `SAT` | Saturates (clamps) at the nearest boundary | 7 → **7** |
+| `FAIL` | Rejects the overflowing operation without writing | Returns **null** for that operation; value stays **7** |
 
-**Mặc định là `WRAP`** nếu không chỉ định. `OVERFLOW` có hiệu lực cho các thao tác `SET`/`INCRBY` tiếp theo **trong cùng một lệnh BITFIELD**, cho đến khi có `OVERFLOW` khác; đây **không phải** cấu hình được lưu vào key. `GET` chỉ đọc dữ liệu nên không bị thay đổi bởi chính sách overflow.
+**The default is `WRAP`** if unspecified. `OVERFLOW` applies to subsequent `SET`/`INCRBY` subcommands **within the same `BITFIELD` command**, until another `OVERFLOW` appears; it is **not** persisted on the key. `GET` only reads data and is unaffected by overflow policies.
 
-### 8.1. WRAP: quay vòng, không phải lỗi
+### 8.1. WRAP: Modulo Wrap-Around, Not an Error
 
 ```bash
 redis-cli DEL lab:bf:wrap
@@ -366,76 +366,76 @@ redis-cli BITFIELD lab:bf:wrap SET i4 '#0' 7
 redis-cli BITFIELD lab:bf:wrap OVERFLOW WRAP INCRBY i4 '#0' 1 GET i4 '#0'
 ```
 
-Kết quả lệnh cuối là `[-8, -8]`: `INCRBY` trả giá trị **mới** -8 và `GET` cũng đọc -8. Điều này tương ứng mẫu bit `0111` (7) cộng 1 thành `1000`, mà signed 4-bit diễn giải thành -8.
+The last command returns `[-8, -8]`: `INCRBY` returns the **new** value -8 and `GET` reads -8. Bit pattern `0111` (7) plus 1 becomes `1000`, which signed 4-bit interprets as -8.
 
-Ví dụ với unsigned:
+Unsigned example:
 
 ```redis
 BITFIELD lab:bf:unsigned SET u4 #0 15
 BITFIELD lab:bf:unsigned OVERFLOW WRAP INCRBY u4 #0 1 GET u4 #0
 ```
 
-Kết quả lệnh thứ hai là `[0, 0]`, vì `u4` chỉ có các giá trị 0–15 và 15 + 1 quay vòng về 0.
+The second command returns `[0, 0]`, since `u4` covers 0–15 and 15 + 1 wraps back to 0.
 
-**Không dùng WRAP** cho bộ đếm lỗi/tồn kho nếu việc quay vòng sẽ khiến ứng dụng hiểu sai. Ví dụ `u8` từ 255 quay về 0 có thể biến tình huống “đã quá giới hạn” thành “chưa có lần thử nào”.
+**Never use WRAP** for error counters or inventory if wrapping causes misinterpretation. For example, a `u8` wrapping from 255 to 0 can turn "limit exceeded" into "zero attempts so far".
 
-### 8.2. SAT: giữ trong biên an toàn
+### 8.2. SAT: Clamping at Safe Boundaries
 
 ```bash
 redis-cli BITFIELD lab:bf:sat SET i4 '#0' 7
 redis-cli BITFIELD lab:bf:sat OVERFLOW SAT INCRBY i4 '#0' 1 GET i4 '#0'
 ```
 
-Kết quả sau tăng là `[7, 7]`, vì 7 là giá trị lớn nhất của `i4`. Tương tự, khi `i4` đang là -8 mà tiếp tục trừ, SAT giữ lại -8.
+Result after increment is `[7, 7]`, since 7 is the maximum value of `i4`. Likewise, decrementing `i4` when it is -8 clamps at -8 under `SAT`.
 
-SAT thường phù hợp cho một số **chỉ số xấp xỉ, trạng thái đã đầy, bộ đếm cảnh báo** khi nghiệp vụ cho phép bão hòa. Nhưng nó cũng có thể che khuất số lần vượt giới hạn: một biến đang ở 255 và bị tăng thêm 100 lần vẫn trả 255, nên không dùng SAT khi cần biết tổng thực tế.
+`SAT` often works well for **approximate gauges, full indicators, or alert caps** where clamping is acceptable. However, it hides how many times the limit was exceeded: a counter at 255 incremented 100 more times still returns 255, so avoid `SAT` when you need the true unclipped total.
 
-### 8.3. FAIL: không ghi trường bị tràn
+### 8.3. FAIL: Skipping the Overflowing Write
 
 ```bash
 redis-cli BITFIELD lab:bf:fail SET i4 '#0' 7
 redis-cli BITFIELD lab:bf:fail OVERFLOW FAIL INCRBY i4 '#0' 1 GET i4 '#0'
 ```
 
-Kết quả logic là `[null, 7]`: thao tác tăng không diễn ra, còn `GET` đọc lại 7. **Null ở đây không có nghĩa key không tồn tại**; nó biểu thị một phép tính **không thực hiện được theo chế độ FAIL**.
+Logical result is `[null, 7]`: the increment was rejected and `GET` still reads 7. **Null here does not mean the key is missing**; it signals that the specific calculation **failed under FAIL mode**.
 
-Nếu ứng dụng Java nhận mảng kết quả có null, phải đối chiếu **vị trí phần tử** với thao tác con. Không tự thay null bằng 0 hoặc retry vô hạn vì giá trị vẫn có thể ở giới hạn trên.
+When Java receives a result list containing `null`, match **element positions** to subcommands. Never blindly replace `null` with 0 or retry endlessly when the field is already at its ceiling.
 
-### 8.4. SET cũng chịu overflow policy
+### 8.4. SET Is Also Subject to Overflow Policy
 
-Chế độ tràn **không chỉ áp dụng cho INCRBY**:
+Overflow modes **do not apply only to INCRBY**:
 
 ```redis
 BITFIELD lab:bf:set-overflow OVERFLOW SAT SET i4 #0 10 GET i4 #0
 ```
 
-Giả sử key chưa tồn tại, `SET i4 ... 10` theo SAT lưu 7, và kết quả logic là `[0, 7]`.
+Assuming the key did not exist yet, `SET i4 ... 10` under `SAT` clamps and stores 7, returning `[0, 7]`.
 
 ```redis
 BITFIELD lab:bf:set-overflow OVERFLOW FAIL SET i4 #0 10 GET i4 #0
 ```
 
-Kết quả logic là `[null, 7]`: lần `SET` thứ hai bị từ chối vì 10 không biểu diễn được trong `i4`, nhưng dữ liệu 7 trước đó vẫn giữ nguyên.
+Logical result is `[null, 7]`: the second `SET` is rejected because 10 does not fit in `i4`, leaving the prior value 7 intact.
 
-### 8.5. FAIL không rollback mọi thao tác trong cùng BITFIELD
+### 8.5. FAIL Does Not Roll Back Other Operations in the Same BITFIELD
 
-Xem một lệnh có ba thao tác:
+Consider a command with three operations:
 
 ```redis
 BITFIELD lab:bf:partial OVERFLOW FAIL SET i4 #0 100 SET u4 #1 3 GET u4 #1
 ```
 
-Nếu key ban đầu chưa có, `SET i4 #0 100` thất bại theo FAIL; Redis vẫn **tiếp tục** `SET u4 #1 3` và `GET u4 #1`. Phản hồi logic là `[null, 0, 3]`.
+If the key initially does not exist, `SET i4 #0 100` fails under `FAIL`; Redis still **continues** to `SET u4 #1 3` and `GET u4 #1`. The logical response is `[null, 0, 3]`.
 
-Vì vậy:
+Therefore:
 
-- **Một lệnh BITFIELD được xử lý nguyên tử đối với các command khác**, nhưng không nhất thiết mang ngữ nghĩa “tất cả thành công hoặc tất cả thất bại”.
-- Overflow FAIL chỉ từ chối **thao tác con** bị tràn; các thao tác con khác vẫn có thể cập nhật dữ liệu.
-- Nếu nghiệp vụ yêu cầu **all-or-nothing** theo quy tắc nhiều field, cần xác thực trước trong một Lua script/Redis Function hoặc chọn cấu trúc khác phù hợp. Redis script cũng không tự rollback write khi lỗi runtime; phải thiết kế logic để không phát sinh lỗi sau khi đã ghi.
+- **One `BITFIELD` command executes atomically relative to other commands**, but it does not automatically provide "all succeed or all fail" semantics across its subcommands.
+- `OVERFLOW FAIL` only rejects the overflowing **subcommand**; remaining subcommands can still update data.
+- If business logic requires **all-or-nothing** across multiple fields, validate all conditions upfront in a Lua script / Redis Function or pick a more suitable structure. Note that Redis scripts also do not roll back prior writes on a runtime error; structure logic so no error occurs after writes begin.
 
-## 9. Key thiếu, GET mặc định 0 và các lỗi dữ liệu
+## 9. Missing Keys, Default 0 on GET, and Data Errors
 
-Đối với thao tác đọc bit hoặc bitfield, phần dữ liệu **chưa tồn tại** được xem như những bit 0. Vì vậy:
+For bit or bitfield reads, **nonexistent** regions are treated as 0 bits. Thus:
 
 ```bash
 redis-cli DEL lab:bf:missing
@@ -443,35 +443,35 @@ redis-cli BITFIELD_RO lab:bf:missing GET u8 '#0' GET i4 '#1'
 redis-cli EXISTS lab:bf:missing
 ```
 
-Kết quả logic của `BITFIELD_RO` là `[0, 0]` và `EXISTS` vẫn là `0`. Lệnh đọc **không tạo key**. Do đó, đọc ra 0 **không chứng minh** đã có field hoặc key được khởi tạo.
+The logical result of `BITFIELD_RO` is `[0, 0]` and `EXISTS` remains `0`. Read commands **do not create keys**. Consequently, reading 0 **does not prove** the field or key was initialized.
 
-So sánh với Hash:
+Compare with Hash:
 
-- `HGET hash field` có thể trả null nếu field hoặc Hash chưa có.
-- `BITFIELD_RO key GET ...` đọc vùng bit không tồn tại như số 0. BITFIELD không giữ metadata cho biết field đã từng được viết hay chưa.
+- `HGET hash field` returns null if the field or Hash does not exist.
+- `BITFIELD_RO key GET ...` reads a nonexistent bit range as 0. `BITFIELD` stores no metadata recording whether a field was ever written.
 
-Nếu nghiệp vụ phải phân biệt “giá trị bằng 0” với “chưa được khởi tạo”, cần thêm **presence bit**, metadata riêng (Hash/Set), schema version hoặc nguồn dữ liệu khác. Presence bit cũng phải được cập nhật nhất quán với giá trị field.
+If your domain must distinguish "value is 0" from "uninitialized", add a **presence bit**, separate metadata (Hash/Set), schema version, or another source of truth. That presence bit must be updated consistently with the field value.
 
-### 9.1. Một String văn bản vẫn có thể bị BITFIELD đọc như dữ liệu bit
+### 9.1. A Text String Can Still Be Read by BITFIELD as Bit Data
 
 ```redis
 SET lab:bf:text "A"
 BITFIELD_RO lab:bf:text GET u8 #0
 ```
 
-Kết quả là `65` vì byte UTF-8 của ký tự `A` là hex `41`. Redis không kiểm tra đây là “chuỗi văn bản” hay “packed counters”; cả hai đều là kiểu String. Nếu gọi `BITFIELD ... SET ...` trên key ấy, bạn có thể **làm hỏng nội dung văn bản** mà không gặp `WRONGTYPE`.
+The result is `65` because UTF-8 byte for `A` is hex `41`. Redis does not distinguish "text string" from "packed counters"; both are String keys. Calling `BITFIELD ... SET ...` on that key will **corrupt the text** without throwing `WRONGTYPE`.
 
-Do đó phải dùng namespace và contract riêng, ví dụ `bf:device:42:metrics:v1`. Không cho cùng một key lúc thì lưu JSON/text, lúc thì ghi bitfields.
+Therefore, isolate keys by namespace and data contract, such as `bf:device:42:metrics:v1`. Never store JSON/text and bitfields in the same key.
 
-### 9.2. Key có kiểu không phải String
+### 9.2. Keys of Non-String Types
 
-Nếu key đang là Hash, List, Set hay Sorted Set, `BITFIELD`/`BITFIELD_RO` không thể hiểu nó như String và sẽ trả lỗi kiểu dữ liệu, thường là `WRONGTYPE`. Ứng dụng Java cần xử lý đây là **lỗi schema hoặc lệnh**, không phải giá trị 0.
+If a key is a Hash, List, Set, or Sorted Set, `BITFIELD`/`BITFIELD_RO` cannot treat it as a String and returns a type error, typically `WRONGTYPE`. Java applications must treat this as a **schema or command error**, never as a 0 value.
 
-### 9.3. Truy cập ở offset xa: GET rẻ hơn SET về bộ nhớ
+### 9.3. Distant-Offset Access: GET Is Memory-Cheaper Than SET
 
-Redis String là dãy byte **liên tục**. Khi ghi một trường ở bit offset rất lớn, Redis phải mở rộng String đủ chứa bit cao nhất được viết và **điền 0** vào khoảng trước đó.
+A Redis String is a **contiguous** byte array. Writing a field at a very high bit offset forces Redis to expand the String to include the highest written bit and **zero-fill** the gap.
 
-Ví dụ, trong môi trường lab có bộ nhớ phù hợp:
+For instance, in a lab environment with sufficient memory:
 
 ```bash
 redis-cli DEL lab:bf:sparse
@@ -481,92 +481,92 @@ redis-cli BITFIELD lab:bf:sparse SET u8 8000000 1
 redis-cli STRLEN lab:bf:sparse
 ```
 
-Offset `8.000.000 bit` = `1.000.000 byte` từ đầu. Ghi một trường 8 bit ở đó làm String dài **1.000.001 byte**, dù chỉ có một trường được gán 1. Trước lệnh ghi, GET trả 0 và không tạo key.
+Offset `8,000,000 bits` = `1,000,000 bytes` from the start. Writing an 8-bit field there expands the String to **1,000,001 bytes**, even though only one field is set to 1. Before the write, `GET` returned 0 and created no key.
 
-**Nguy cơ:** nếu bit offset được tính trực tiếp từ user ID rất lớn hoặc số nhận từ API chưa kiểm tra, một thao tác nhỏ có thể cấp phát nhiều MB/GB và tạo big key/hot key. Luôn kiểm tra offset, số field, độ rộng, kích thước byte dự kiến và quota trước khi ghi.
+**Risk:** if bit offsets derive directly from huge user IDs or unvalidated API input, a small operation can allocate megabytes or gigabytes and create a big key / hot key. Always validate offsets, field counts, widths, expected byte lengths, and quotas before writing.
 
-Redis có giới hạn kích thước String theo phiên bản và cấu hình; không thiết kế theo giả định “có thể đặt bit tại offset bất kỳ” mà không gặp giới hạn tài nguyên.
+Redis enforces maximum String size limits by version and config; never design assuming you can write at arbitrary offsets without hitting resource limits.
 
-## 10. BITFIELD_RO: đọc nhiều trường an toàn
+## 10. BITFIELD_RO: Reading Multiple Fields Safely
 
-`BITFIELD_RO` là biến thể **read-only** của BITFIELD, dành cho thao tác `GET`:
+`BITFIELD_RO` is the **read-only** variant of `BITFIELD`, exclusively for `GET` operations:
 
 ```text
 BITFIELD_RO key GET encoding offset [GET encoding offset ...]
 ```
 
-Ví dụ:
+Example:
 
 ```redis
 BITFIELD_RO lab:bf:device GET u8 #0 GET u8 #1 GET i8 #2
 ```
 
-Ưu điểm:
+Benefits:
 
-- Nêu rõ ý định **chỉ đọc**, tránh vô tình chèn `SET` hoặc `INCRBY`.
-- Cho phép đọc nhiều field qua **một command**, nên các kết quả tương ứng với cùng trạng thái key tại thời điểm lệnh được thực thi.
-- Phù hợp khi cần sử dụng kết nối read-only/replica theo khả năng server và client.
+- Expresses explicit **read-only** intent, preventing accidental `SET` or `INCRBY`.
+- Reads multiple fields in **one command**, so all results come from the same point-in-time key state.
+- Suitable for read-only connections and replicas as permitted by server and client configuration.
 
-`BITFIELD_RO` được hỗ trợ từ Redis 6.0; cần kiểm tra khả năng hỗ trợ nếu hệ thống chạy nhánh quá cũ hoặc managed service giới hạn lệnh. Nó **không** cho phép `SET`, `INCRBY` hay `OVERFLOW`.
+`BITFIELD_RO` is supported from Redis 6.0 onward; verify support on older deployments or managed services with command restrictions. It **forbids** `SET`, `INCRBY`, and `OVERFLOW`.
 
-Nếu dùng `BITFIELD key GET ...` cho thao tác chỉ đọc, server vẫn trả kết quả tương tự khi không ghi; tuy vậy dùng `BITFIELD_RO` giúp phân biệt đường đọc với đường ghi, đặc biệt trong kiến trúc phân quyền/replica.
+Using `BITFIELD key GET ...` for reads returns the same values when no writes are included; however, `BITFIELD_RO` cleanly separates read and write paths, especially with ACLs and replicas.
 
-## 11. Tính nguyên tử, concurrency và các giới hạn
+## 11. Atomicity, Concurrency, and Limitations
 
-### 11.1. Một BITFIELD command có nhiều thao tác là nguyên tử theo lịch thực thi
+### 11.1. A Single BITFIELD Command with Multiple Subcommands Is Atomic in Execution Order
 
-Giả sử hai worker Java muốn tăng hai bộ đếm trong cùng String:
+Suppose two Java workers increment two counters in the same String:
 
 ```redis
 BITFIELD bf:metrics:42 INCRBY u8 #0 1 INCRBY u8 #1 1
 ```
 
-Redis thực hiện hai thao tác con theo thứ tự trong một command; client khác không thể chen một lệnh vào giữa hai thao tác ấy trên cùng primary. Vì vậy nếu cả hai giá trị có đủ miền biểu diễn và cùng overflow policy phù hợp, kết quả cập nhật theo thứ tự này được nhìn thấy nhất quán như một lệnh.
+Redis executes both subcommands sequentially within one command; no other client can interleave a command between them on the same primary. Thus, provided both values stay within bounds under an appropriate overflow policy, updates appear consistent as one command.
 
-**Khác với** ứng dụng chạy:
+**Contrast this** with an application running:
 
 ```text
 GET wholePackedString
-decode field 0 và 1 trong Java
-increment cả hai
+decode fields 0 and 1 in Java
+increment both
 SET wholePackedString
 ```
 
-Hai instance có thể cùng đọc một giá trị cũ rồi ghi đè nhau (*lost update*). Dùng `BITFIELD INCRBY` cho thao tác tăng field tránh kiểu race này trên một server.
+Two instances can read the same old value and overwrite each other (*lost update*). Using `BITFIELD INCRBY` avoids this read-modify-write race on a single server.
 
-### 11.2. Trường chồng lấp làm đơn vị logic không còn độc lập
+### 11.2. Overlapping Fields Break Logical Independence
 
-Nếu `fieldA` nằm ở bit 0–7, `fieldB` nằm ở bit 4–11, hai thao tác không có lỗi concurrency nhưng vẫn có thể **làm thay đổi giá trị đọc của nhau** do dùng chung bit. Đây là lỗi **thiết kế layout**, không phải lỗi Redis thực thi song song.
+If `fieldA` occupies bits 0–7 and `fieldB` occupies bits 4–11, two operations have no concurrency bug yet still **corrupt each other's read values** because they share bits. This is a **layout design bug**, not a Redis execution race.
 
-Với Packed String đang dùng bởi nhiều service, cần test tự động các khoảng bit không giao nhau và test đọc ngược qua cùng schema sau mỗi lần nâng cấp.
+For packed Strings shared across services, write automated tests verifying non-overlapping bit ranges and round-trip encode/decode on every schema upgrade.
 
-### 11.3. Overflow FAIL tạo kết quả từng phần
+### 11.3. FAIL Overflow Produces Partial Results
 
-Đừng xem một BITFIELD có ba `INCRBY` là giao dịch “tăng được cả ba hoặc không tăng cái nào” nếu dùng `OVERFLOW FAIL`. Một thao tác overflow có thể trả null còn hai thao tác khác vẫn thay đổi, như phần 8.5.
+Do not treat a `BITFIELD` with three `INCRBY` subcommands as an "increment all three or none" transaction under `OVERFLOW FAIL`. One overflowing operation can return null while the other two still mutate data, as shown in Section 8.5.
 
-Nếu domain yêu cầu ràng buộc đồng thời giữa nhiều field như “chỉ tăng attempts khi quota vẫn dưới max và phải tăng cả total”, cần script/transaction có logic kiểm tra đầy đủ và xử lý overflow nhất quán.
+If domain invariants couple multiple fields—such as "increment attempts only if quota remains below max, and increment total as well"—use a script or transaction that performs full validation and handles overflow consistently.
 
-### 11.4. Redis Cluster và replication
+### 11.4. Redis Cluster and Replication
 
-Một String chỉ thuộc **một hash slot** và được xử lý bởi một primary. BITFIELD là thao tác trên **một key**, nên không gặp vấn đề CROSSSLOT ngay trong command. Nhưng nếu ứng dụng cần cập nhật nhiều packed String trên các primary khác nhau, không thể coi nhiều lệnh là một transaction nguyên tử xuyên cluster.
+One String belongs to **one hash slot** managed by one primary. Because `BITFIELD` operates on **one key**, it does not trigger `CROSSSLOT` within the command itself. However, if an application updates multiple packed Strings on different primaries, multiple commands do not form a cross-cluster atomic transaction.
 
-Tính nguyên tử lúc lệnh đang chạy **khác** với độ bền dữ liệu sau sự cố: AOF/RDB, replication và failover quyết định các thay đổi đã được lưu/nhân bản đến đâu. Với dữ liệu quan trọng, cần có nguồn dữ liệu chính, chính sách persistence và khả năng tái dựng phù hợp.
+Command execution atomicity **differs** from post-failure durability: AOF/RDB, replication, and failover determine what edits survive crashes. For critical data, rely on a primary source of truth, appropriate persistence, and rebuild capability.
 
-## 12. Chọn schema packed fields theo nhu cầu
+## 12. Designing a Packed-Fields Schema to Fit Requirements
 
-Ví dụ mô hình một thiết bị có:
+Example modeling a device with:
 
-| Field | Ý nghĩa | Miền nghiệp vụ | Encoding | Offset |
+| Field | Meaning | Business range | Encoding | Offset |
 |---|---|---|---|---|
 | `state` | 0 = idle, 1 = active, 2 = error | 0–2 | `u2` | 0 |
-| `flags` | Bốn cờ độc lập | 0–15 | `u4` | 2 |
-| `attempts` | Số lần thử | 0–63 | `u6` | 6 |
-| `temperatureDelta` | Chênh lệch nhiệt độ đã lượng tử hóa | -128 đến 127 | `i8` | 12 |
-| `errorCode` | Mã lỗi | 0–4.095 | `u12` | 20 |
+| `flags` | Four independent flags | 0–15 | `u4` | 2 |
+| `attempts` | Retry count | 0–63 | `u6` | 6 |
+| `temperatureDelta` | Quantized temperature delta | -128 to 127 | `i8` | 12 |
+| `errorCode` | Error code | 0–4,095 | `u12` | 20 |
 
-Tổng cộng `2 + 4 + 6 + 8 + 12 = 32 bit` = **4 byte** cho phần dữ liệu. Layout không cần căn chỉnh theo byte; các field không chồng lấp.
+Total width is `2 + 4 + 6 + 8 + 12 = 32 bits` = **4 bytes** of payload. The layout need not align on byte boundaries; fields do not overlap.
 
-Để thực hành:
+To try it out:
 
 ```bash
 redis-cli DEL bf:device:42:v1
@@ -575,54 +575,54 @@ redis-cli BITFIELD_RO bf:device:42:v1 GET u2 0 GET u4 2 GET u6 6 GET i8 12 GET u
 redis-cli STRLEN bf:device:42:v1
 ```
 
-Kết quả đọc lần lượt là `[1, 5, 3, -10, 1024]` và chiều dài String là **4 byte**.
+The reads return `[1, 5, 3, -10, 1024]` and the String length is **4 bytes**.
 
-### 12.1. Vì sao không phải lúc nào BITFIELD cũng tốt hơn Hash?
+### 12.1. Why Isn't BITFIELD Always Better Than Hash?
 
-| Tiêu chí | BITFIELD trên String | Redis Hash / String counters |
+| Criterion | BITFIELD on String | Redis Hash / String counters |
 |---|---|---|
-| Dung lượng payload khi nhiều trường nhỏ | Có thể rất gọn theo bit | Có overhead field/key và biểu diễn giá trị |
-| Trường có tên tự mô tả | Không, ứng dụng phải nhớ offset/schema | Có, field name của Hash rõ ràng |
-| Tăng/giảm một số nhỏ | `BITFIELD INCRBY` và overflow policy | `HINCRBY` hoặc `INCRBY` với miền signed 64-bit |
-| Thêm trường vào giữa schema | Khó, có thể phải chuyển layout | Tương đối dễ |
-| Debug bằng redis-cli | Cần hiểu bit width, offset và signedness | `HGET`/`HGETALL` trực quan hơn |
-| Cập nhật nhiều trường cùng key | Một command BITFIELD có nhiều suboperation | Lua, MULTI/EXEC hoặc lệnh phù hợp |
-| TTL | Thông thường ở cấp key String | Hash/key có TTL cấp key; một số phiên bản còn hỗ trợ TTL field |
-| Rủi ro tràn | Gần biên nếu field nhỏ, cần WRAP/SAT/FAIL | Số nguyên rộng hơn nhưng vẫn có giới hạn |
-| Chia dữ liệu trên Redis Cluster | Một packed String ở một primary | Có thể phân vùng nhiều key theo entity/shard |
+| Payload size for many tiny fields | Very compact down to bits | Field/key overhead and value representation |
+| Self-describing field names | No; app must track offsets/schema | Yes; explicit Hash field names |
+| Increment/decrement a small number | `BITFIELD INCRBY` with overflow policies | `HINCRBY` or `INCRBY` in signed 64-bit range |
+| Inserting a field mid-schema | Hard; may require layout migration | Relatively easy |
+| Debugging via redis-cli | Requires knowing widths, offsets, signedness | `HGET`/`HGETALL` are directly readable |
+| Updating multiple fields on one key | Single `BITFIELD` with multiple subcommands | Lua, `MULTI`/`EXEC`, or dedicated commands |
+| TTL | Typically at String key level | Key-level TTL; some versions also support field TTL |
+| Overflow risk | Tight bounds if fields are narrow; needs `WRAP`/`SAT`/`FAIL` | Wider integers, still finite |
+| Partitioning on Redis Cluster | One packed String on one primary | Can split across multiple keys by entity/shard |
 
-**Đừng chỉ so sánh 4 byte với “rất nhiều byte”**: bộ nhớ Redis còn có metadata và allocator overhead cho mỗi key, còn Java codec và chi phí vận hành cũng đáng kể. Cần benchmark với số field/key, pattern truy cập và memory thật.
+**Do not compare 4 bytes in isolation against "many bytes"**: Redis memory also includes per-key metadata and allocator overhead, while Java codecs and operational complexity carry real costs. Benchmark with realistic field counts, key counts, access patterns, and actual memory usage.
 
-### 12.2. Chọn chính sách overflow cho từng trường
+### 12.2. Choosing Overflow Policy Per Field
 
-Các trường có thể yêu cầu khác nhau:
+Different fields can require different policies:
 
-- `attempts`: **SAT** nếu chỉ cần biết đã đạt ngưỡng 63; **FAIL** nếu mọi lần vượt phải được nhận diện là lỗi.
-- `state`: nên **FAIL** khi mã trạng thái vượt quy ước, không WRAP thành một mã hợp lệ khác.
-- `temperatureDelta`: **FAIL** hoặc SAT theo yêu cầu đo lường; không quay vòng từ 127 thành -128.
-- `flags`: thường dùng `GETBIT`/`SETBIT` hoặc thao tác có kiểm tra, không tùy tiện tăng số cờ như một counter.
+- `attempts`: **SAT** if you only care that the cap of 63 was reached; **FAIL** if exceeding the limit must be flagged as an error.
+- `state`: use **FAIL** when a code exceeds valid states rather than wrapping into another valid state code.
+- `temperatureDelta`: **FAIL** or **SAT** depending on measurement semantics; never wrap from 127 to -128.
+- `flags`: usually managed via `GETBIT`/`SETBIT` or checked bitmasks rather than arbitrarily incremented as a counter.
 
-Trong cùng BITFIELD, có thể đổi chế độ giữa các thao tác:
+Within a single `BITFIELD` command, you can switch policies between operations:
 
 ```redis
 BITFIELD bf:device:42:v1 OVERFLOW FAIL SET u2 0 2 OVERFLOW SAT INCRBY u6 6 1
 ```
 
-Quy tắc này bảo vệ riêng `state` và bộ đếm `attempts` theo hai chính sách khác nhau. Phản hồi tương ứng gồm **giá trị cũ** của `SET` và **giá trị mới** của `INCRBY`.
+This protects `state` and increments `attempts` under separate policies. The response returns the **old value** from `SET` and the **new value** from `INCRBY`.
 
-## 13. Java: mô hình hóa field width và signedness
+## 13. Java: Modeling Field Width and Signedness
 
-### 13.1. Hạn chế của primitive Java
+### 13.1. Limitations of Java Primitives
 
-Trong Java:
+In Java:
 
-- `byte` là signed 8-bit: -128 đến 127.
-- `short` là signed 16-bit.
-- `int` là signed 32-bit.
-- `long` là signed 64-bit.
-- Không có primitive `u8`/`u16`/`u32` như encoding Redis.
+- `byte` is signed 8-bit: -128 to 127.
+- `short` is signed 16-bit.
+- `int` is signed 32-bit.
+- `long` is signed 64-bit.
+- There are no `u8`/`u16`/`u32` primitives matching Redis encodings.
 
-Ví dụ Java đọc một byte `0xFF` dưới dạng `byte` sẽ thấy -1; để coi là unsigned 8-bit, dùng:
+For example, reading byte `0xFF` in Java as a `byte` yields -1; to treat it as unsigned 8-bit, mask it:
 
 ```java
 byte raw = (byte) 0xFF;
@@ -634,17 +634,17 @@ System.out.println(asSigned8);
 System.out.println(asUnsigned8);
 ```
 
-Đây là phép chuyển đổi ở Java, giúp hiểu vì sao `GET i8` và `GET u8` trên **cùng bit** cho hai kết quả khác nhau. Khi dùng Lettuce hoặc Jedis, hãy để thư viện giải mã RESP Integer reply thành kiểu số nguyên thích hợp rồi kiểm tra theo schema field.
+This Java conversion illustrates why `GET i8` and `GET u8` on the **exact same bits** return different numbers. With Lettuce or Jedis, let the client decode RESP Integer replies into an appropriate integer type and validate against your field schema.
 
-### 13.2. Hàm Java giải mã bù hai để kiểm thử
+### 13.2. Java Helper to Test Two's Complement Decoding
 
-Để tự kiểm tra các bitfield nhỏ mà không cần Redis, có thể dùng hàm giải mã unsigned raw bits thành signed long:
+To unit-test small bitfields without calling Redis, you can decode raw unsigned bits into a signed `long`:
 
 ```java
 public final class BitFieldMath {
     private BitFieldMath() {}
 
-    // width từ 1 đến 63. i64 đã được biểu diễn trực tiếp bởi Java long.
+    // width from 1 to 63. i64 is already represented directly by Java long.
     public static long asSigned(long raw, int width) {
         if (width < 1 || width > 63) {
             throw new IllegalArgumentException("width must be 1..63");
@@ -663,20 +663,20 @@ public final class BitFieldMath {
 }
 ```
 
-Hàm trên phục vụ **kiểm thử biểu diễn số**, không thay thế mã đọc byte từ Redis, cũng không thay thế thư viện client có hỗ trợ BITFIELD. Khi đọc `i64`, Java `long` đã có đúng miền signed 64-bit; không dùng công thức shift ở trên với `width=64` vì hành vi shift của Java phải được xử lý riêng.
+This helper is for **testing numeric representation**, not replacing byte reads from Redis or a client library's `BITFIELD` support. When reading `i64`, Java `long` already matches signed 64-bit range; never pass `width=64` to the shift formula above because Java shift behavior differs at width 64.
 
-### 13.3. Tích hợp BITFIELD trong Lettuce/Jedis
+### 13.3. Integrating BITFIELD in Lettuce/Jedis
 
-Ứng dụng Java cần thống nhất ba loại thông tin:
+A Java application must align three pieces of information:
 
-1. **Field specification:** encoding, offset, range, overflow policy và schema version.
-2. **Command:** thứ tự `GET`/`SET`/`INCRBY`, được thực thi qua API BITFIELD của client đang dùng hoặc command dispatcher tương ứng.
-3. **Result mapping:** mỗi thao tác có một phần tử phản hồi; `GET` cho số, `SET` trả số cũ, `INCRBY` trả số mới, `FAIL` trả null cho thao tác bị tràn.
+1. **Field specification:** encoding, offset, range, overflow policy, and schema version.
+2. **Command:** order of `GET`/`SET`/`INCRBY`, sent via the client's `BITFIELD` API or command dispatcher.
+3. **Result mapping:** each subcommand produces one reply element; `GET` returns current value, `SET` returns old value, `INCRBY` returns new value, and `FAIL` returns `null` for an overflowing operation.
 
-Pseudocode Java (`BitfieldAdapter` là adapter **do dự án tự định nghĩa**, không phải một phương thức chuẩn của RedisCommands):
+Java pseudocode (`BitfieldAdapter` is a **project-defined** adapter, not a standard method on `RedisCommands`):
 
 ```java
-// PSEUDOCODE: adapter gọi đúng BITFIELD server, giữ nguyên thứ tự reply.
+// PSEUDOCODE: adapter sends exact BITFIELD to server, preserving reply order.
 List<Long> values = bitfieldAdapter.execute(
     "bf:device:42:v1",
     "OVERFLOW", "SAT",
@@ -684,53 +684,53 @@ List<Long> values = bitfieldAdapter.execute(
     "GET", "i8", "12"
 );
 
-Long newAttempts = values.get(0); // Giá trị mới hoặc null nếu FAIL
-Long temperatureDelta = values.get(1); // Giá trị i8
+Long newAttempts = values.get(0); // New value or null on FAIL
+Long temperatureDelta = values.get(1); // i8 value
 
 if (newAttempts == null) {
     throw new IllegalStateException("Counter overflow");
 }
 ```
 
-Vì adapter ở đây chọn SAT, `INCRBY u6 ...` sẽ bão hòa tại 63 và bình thường **không trả null do overflow**; kiểm tra null vẫn hữu ích nếu sau này policy đổi sang FAIL hoặc contract adapter thay đổi.
+Because the adapter uses `SAT` here, `INCRBY u6 ...` clamps at 63 and normally **never returns null for overflow**; the null check remains good defensive practice if the policy later changes to `FAIL` or the adapter contract changes.
 
-Lettuce/Jedis có thể cung cấp helper để dựng `BITFIELD`, nhưng **tên class, enum và kiểu kết quả thay đổi theo phiên bản**. Tránh chép mù một builder API không đúng dependency; kiểm tra tài liệu Java client chính thức trong dự án. Nếu chương trình đang dùng kết nối chỉ đọc hoặc đọc từ replica, cân nhắc `BITFIELD_RO` cho các GET.
+Lettuce and Jedis may provide builders for `BITFIELD`, though **class names, enums, and return types vary across versions**. Never copy an unverified builder snippet blindly; check your exact Java client documentation. On read-only connections or replicas, prefer `BITFIELD_RO` for `GET`s.
 
-### 13.4. Lỗi phổ biến khi dùng Java
+### 13.4. Common Java Mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 |---|---|---|
-| Dùng `int` cho u32/u63 mà không kiểm tra | Tràn hoặc cắt bớt dữ liệu ở Java | Dùng `long` và kiểm tra miền |
-| Gán `byte` Java vào logic `u8` mà không mask | `0xFF` thành -1 | Dùng `& 0xFF` |
-| Bỏ qua null trong mảng phản hồi BITFIELD | NullPointerException hoặc hiểu sai 0 | Ánh xạ theo vị trí, xử lý FAIL riêng |
-| Tự tăng bằng GET packed + SET packed | Lost update khi có nhiều worker | Dùng BITFIELD INCRBY nguyên tử |
-| Hardcode offset ở nhiều service không có schema | Service A/B ghi nhầm bit | Dùng cấu hình/enum chung có version |
-| Dùng user input trực tiếp làm bit offset | Cấp phát String rất lớn | Ràng buộc offset và memory quota |
-| Không kiểm tra return của SET | Tưởng trả giá trị mới thay vì giá trị cũ | Đọc hợp đồng từng suboperation |
-| Đổi uN sang iN mà không migration | Đọc ra số âm bất ngờ | Giữ encoding đồng nhất hoặc migration có kiểm thử |
+| Using `int` for `u32`/`u63` without checks | Overflow or truncation in Java | Use `long` and range checks |
+| Using Java `byte` directly in `u8` logic without masking | `0xFF` becomes -1 | Apply `& 0xFF` |
+| Ignoring `null` in `BITFIELD` reply list | `NullPointerException` or treating null as 0 | Map by position, handle `FAIL` explicitly |
+| Incrementing via `GET` packed + `SET` packed | Lost updates under multiple workers | Use atomic `BITFIELD INCRBY` |
+| Hardcoding offsets across services without a schema | Service A and B overwrite each other's bits | Share a versioned config/enum |
+| Passing raw user input as a bit offset | Massive String allocation | Bound offsets and enforce memory quotas |
+| Misreading `SET` return value | Treating old value as new value | Check each subcommand's contract |
+| Switching `uN` to `iN` without migration | Unexpected negative numbers | Keep encoding consistent or run tested migration |
 
-## 14. Khi nào chọn BITFIELD, khi nào nên dùng kiểu khác?
+## 14. When to Choose BITFIELD vs. Another Data Type
 
-### Phù hợp với BITFIELD
+### Suitable for BITFIELD
 
-- Một tập field kích thước **nhỏ, cố định và đã biết trước**.
-- Nhiều giá trị cần cập nhật trong **cùng một Redis key**.
-- Bộ đếm bị giới hạn miền, có chính sách overflow rõ ràng.
-- Cờ trạng thái/thiết bị với layout ổn định, số lượng key lớn và cần giảm payload.
-- Dữ liệu có thể giải mã bởi nhiều ứng dụng dựa trên **schema đã version hóa**.
+- A set of **small, fixed-width, known** fields.
+- Multiple values updated together on **the same Redis key**.
+- Bounded-range counters with explicit overflow semantics.
+- Device/status flags with stable layouts and high key counts where payload compaction matters.
+- Data decoded across services via a **versioned schema**.
 
-### Nên cân nhắc giải pháp khác
+### Consider Alternatives When
 
-- **Chỉ có boolean:** `SETBIT`/`GETBIT` thường dễ hiểu hơn.
-- **Bộ đếm thông thường 64-bit:** `INCR`/`DECR`/`INCRBY` hoặc `HINCRBY` tiện hơn, nhất là khi không cần packing.
-- **Field linh động/tăng số lượng liên tục:** Hash thường đơn giản hơn.
-- **Cần tìm kiếm hoặc truy vấn theo từng field:** RedisJSON/Search hoặc database phù hợp; BITFIELD không tự cung cấp index/query engine.
-- **Một key rất hot, cần chia tải:** packed String là một key trên một primary; cần cân nhắc shard theo entity/bucket.
-- **Dữ liệu có yêu cầu transaction đa hệ thống:** BITFIELD không thay thế ACID ở database hoặc idempotency của side effect.
+- **Only Booleans are needed:** `SETBIT`/`GETBIT` are usually clearer.
+- **Standard 64-bit counters:** `INCR`/`DECR`/`INCRBY` or `HINCRBY` are simpler when packing is unnecessary.
+- **Dynamic or growing field sets:** Hash is typically much easier.
+- **Searching or filtering by individual field values:** RedisJSON/Search or a database fits better; `BITFIELD` provides no secondary indexing.
+- **One very hot key needs load splitting:** a packed String lives on one primary; consider sharding by entity or bucket.
+- **Multi-system transactional guarantees:** `BITFIELD` does not replace database ACID or side-effect idempotency.
 
-## 15. Chẩn đoán và vận hành
+## 15. Diagnostics and Operations
 
-### 15.1. Lệnh quan sát trong lab
+### 15.1. Lab Inspection Commands
 
 ```bash
 redis-cli TYPE bf:device:42:v1
@@ -743,30 +743,30 @@ redis-cli INFO commandstats
 redis-cli SLOWLOG GET 10
 ```
 
-`STRLEN` cho số byte, `MEMORY USAGE` ước tính dung lượng Redis cấp cho key, bao gồm overhead tùy encoding và allocator. `TTL` là TTL **cấp String key**; Redis không tự gắn TTL riêng cho mỗi trường bit. Nếu key đã hết TTL, đọc vùng bit sẽ trả 0 như key chưa từng được tạo; khi ghi lại, String mới được khởi tạo không tự giữ TTL cũ.
+`STRLEN` shows byte count; `MEMORY USAGE` estimates Redis's allocated memory for the key, including encoding and allocator overhead. `TTL` is at the **String key level**; Redis does not attach separate TTLs to individual bit fields. Once the key expires, reads return 0 as if never created; subsequent writes initialize a fresh String with no prior TTL.
 
-`SLOWLOG` chỉ giúp quan sát lệnh chậm trong thời gian thực thi tại server, không phản ánh toàn bộ network latency hoặc mọi hot key. Một packed String được đọc/ghi liên tục có thể là hot key dù mỗi thao tác BITFIELD khá nhanh.
+`SLOWLOG` only reports server-side execution time, excluding network latency and hot-key queuing effects. A heavily accessed packed String can become a hot key even if each individual `BITFIELD` command executes quickly.
 
-### 15.2. Checklist chống lỗi production
+### 15.2. Production Readiness Checklist
 
-| Cần xác minh | Lý do |
+| Verify | Reason |
 |---|---|
-| Encoding và offset được kiểm soát tập trung | Tránh trùng bit, chồng lấp hoặc đọc sai signedness |
-| Mỗi field có miền đầu vào và overflow policy | Không quay vòng/bão hòa ngoài ý muốn |
-| Không truyền offset từ user chưa kiểm tra | Tránh cấp phát key cực lớn |
-| Kiểm tra Redis version hỗ trợ BITFIELD_RO nếu dùng | Không gặp lỗi unknown command khi triển khai |
-| Phân biệt read-only với write command | Quyền ACL/replica và mục đích truy cập |
-| Xử lý null do OVERFLOW FAIL đúng vị trí | Không suy ra key thiếu hoặc thành công |
-| Có schema version, migration và test round-trip | Các service cùng diễn giải bit như nhau |
-| Có giới hạn độ dài String và tổng số key | Tránh memory pressure |
-| Có mô hình TTL/persistence/replication phù hợp | Tránh mất hoặc đọc lại dữ liệu 0 bất ngờ |
-| Có đo CPU, latency, hot key và lỗi Java client | Kịp phát hiện bottleneck |
+| Encodings and offsets managed centrally | Avoid colliding, overlapping, or mis-signed reads |
+| Input bounds and overflow policy per field | Prevent unintended wrapping or clamping |
+| Never pass unvalidated user offsets | Prevent huge key allocations |
+| Verify Redis version supports `BITFIELD_RO` if used | Avoid unknown-command errors in deployment |
+| Separate read-only and write commands | Proper ACLs, replica routing, and least privilege |
+| Handle `null` from `OVERFLOW FAIL` by index | Do not mistake overflow rejection for missing key or success |
+| Versioned schema, migration plan, round-trip tests | Keep all services decoding bits identically |
+| Cap String length and total key count | Avoid memory pressure |
+| Appropriate TTL, persistence, and replication strategy | Prevent unexpected data loss or zero-reads |
+| Monitor CPU, latency, hot keys, and Java client errors | Spot bottlenecks early |
 
-## 16. Bài tập thực hành
+## 16. Hands-On Exercises
 
-Chỉ chạy các lệnh tạo/xóa dữ liệu dưới đây trên một Redis **lab**; không sử dụng prefix `lab:bf:` trong dữ liệu production.
+Run the following create/delete commands only on a **lab** Redis instance; never use the `lab:bf:` prefix in production data.
 
-### Bài 1 — Ghép hai trường u4 vào một byte
+### Exercise 1 — Packing Two u4 Fields into One Byte
 
 ```redis
 DEL lab:bf:exercise-1
@@ -775,34 +775,30 @@ BITFIELD_RO lab:bf:exercise-1 GET u4 #0 GET u4 #1 GET u8 0
 STRLEN lab:bf:exercise-1
 ```
 
-**Dự đoán:** hai trường là `1001` và `0110`, nên byte là `10010110` (hex `96`) và `u8 = 150`. Hai lệnh SET đầu trả giá trị cũ 0, hai GET u4 trả 9, 6; String dài 1 byte.
+**Prediction:** the two fields are `1001` and `0110`, forming byte `10010110` (hex `96`) and `u8 = 150`. The first two `SET`s return old value 0; the two `GET u4`s return 9 and 6; String length is 1 byte.
 
-### Bài 2 — Cùng bit đọc có dấu và không dấu
+### Exercise 2 — Two's Complement with i4 vs. u4
 
 ```redis
 DEL lab:bf:exercise-2
-BITFIELD lab:bf:exercise-2 SET i8 0 -1
-BITFIELD_RO lab:bf:exercise-2 GET i8 0 GET u8 0
+BITFIELD lab:bf:exercise-2 SET i4 #0 -5
+BITFIELD_RO lab:bf:exercise-2 GET i4 #0 GET u4 #0
 ```
 
-**Đáp án:** đọc signed là -1, unsigned là 255. Vì dãy bit `11111111` được diễn giải khác nhau tùy encoding. Hãy viết thêm ví dụ cho `i4 = -6`, dự đoán `u4` tương ứng là 10 rồi kiểm tra.
+**Prediction:** `-5` in signed 4-bit two's complement is `1011` (`11` unsigned). Verify that `GET i4 #0` returns `-5` while `GET u4 #0` returns `11`.
 
-### Bài 3 — Tràn i4 với cả ba chế độ
+### Exercise 3 — Comparing WRAP, SAT, and FAIL
 
 ```redis
-BITFIELD lab:bf:wrap-3 SET i4 #0 7
-BITFIELD lab:bf:wrap-3 OVERFLOW WRAP INCRBY i4 #0 1
-
-BITFIELD lab:bf:sat-3 SET i4 #0 7
-BITFIELD lab:bf:sat-3 OVERFLOW SAT INCRBY i4 #0 1
-
-BITFIELD lab:bf:fail-3 SET i4 #0 7
-BITFIELD lab:bf:fail-3 OVERFLOW FAIL INCRBY i4 #0 1
+DEL lab:bf:ex-wrap lab:bf:ex-sat lab:bf:ex-fail
+BITFIELD lab:bf:ex-wrap SET i4 #0 7 OVERFLOW WRAP INCRBY i4 #0 1
+BITFIELD lab:bf:ex-sat  SET i4 #0 7 OVERFLOW SAT  INCRBY i4 #0 1
+BITFIELD lab:bf:ex-fail SET i4 #0 7 OVERFLOW FAIL INCRBY i4 #0 1
 ```
 
-**Đáp án:** WRAP trả -8 và lưu -8; SAT trả 7 và lưu 7; FAIL trả null và giữ 7. Xác nhận bằng `BITFIELD_RO ... GET i4 #0` trên từng key. Câu hỏi mở rộng: khi `i4 = -8` rồi giảm 1, ba chế độ cho kết quả gì?
+**Answer:** `WRAP` returns -8 and stores -8; `SAT` returns 7 and stores 7; `FAIL` returns null and keeps 7. Verify with `BITFIELD_RO ... GET i4 #0` on each key. Follow-up: when `i4 = -8` and you decrement by 1, what do the three modes return?
 
-### Bài 4 — #index với độ rộng khác nhau
+### Exercise 4 — #index with Different Widths
 
 ```redis
 DEL lab:bf:exercise-4
@@ -810,9 +806,9 @@ BITFIELD lab:bf:exercise-4 SET u8 #0 10 SET u8 #1 20 SET u8 #2 30
 BITFIELD_RO lab:bf:exercise-4 GET u8 #1 GET u16 #1
 ```
 
-**Đáp án:** `GET u8 #1` đọc bit 8–15, giá trị 20. `GET u16 #1` đọc bit 16–31, bắt đầu ở byte thứ ba, nơi chứa 30, và kết hợp byte tiếp theo đang là 0, nên giá trị là `30 × 256 = 7.680`. Giải thích vì sao cùng `#1` mà hai lệnh đọc vùng khác nhau.
+**Answer:** `GET u8 #1` reads bits 8–15, returning 20. `GET u16 #1` reads bits 16–31, starting at the third byte (holding 30) plus the following zero byte, yielding `30 × 256 = 7,680`. Explain why the same `#1` reads different regions in the two commands.
 
-### Bài 5 — GET key thiếu và cấp phát khi ghi xa
+### Exercise 5 — GET on Missing Key vs. Allocation on Distant Write
 
 ```redis
 DEL lab:bf:exercise-5
@@ -822,22 +818,22 @@ BITFIELD lab:bf:exercise-5 SET u8 1000 1
 STRLEN lab:bf:exercise-5
 ```
 
-**Đáp án:** GET trả 0 mà không tạo key, EXISTS trả 0. Vì offset tính theo bit, lần SET tại bit 1000 ghi vào byte thứ 126 tính từ 1 (1000/8 = 125, cộng 1), nên String dài **126 byte**. Phân tích điều gì xảy ra nếu offset do API nhận trực tiếp và cực kỳ lớn.
+**Answer:** `GET` returns 0 without creating the key, and `EXISTS` returns 0. Because offsets are in bits, `SET` at bit 1000 writes into the 126th byte (1-based: `1000/8 = 125`, plus 1), so the String is **126 bytes** long. Analyze what happens if an API accepts raw external offsets that can be enormous.
 
-### Bài 6 — Thiết kế schema 24 bit
+### Exercise 6 — Designing a 24-Bit Schema
 
-Tạo packed String cho thông tin một cảm biến:
+Create a packed String for sensor telemetry:
 
-- `mode`: 0–7, dùng `u3`.
-- `errors`: 0–31, dùng `u5`; chọn SAT.
-- `delta`: -128 đến 127, dùng `i8`.
-- `flags`: 0–255, dùng `u8`.
+- `mode`: 0–7, using `u3`.
+- `errors`: 0–31, using `u5`; choose `SAT`.
+- `delta`: -128 to 127, using `i8`.
+- `flags`: 0–255, using `u8`.
 
-**Yêu cầu:** bố trí offset không trùng nhau, ghi một bộ giá trị rồi đọc lại bằng `BITFIELD_RO`; chứng minh tổng chiều dài đúng 24 bit = 3 byte. Giải thích tác động nếu muốn nới `errors` từ 5 lên 8 bit mà không migration.
+**Task:** assign non-overlapping offsets, write a sample set of values, read them back with `BITFIELD_RO`, and prove total length is 24 bits = 3 bytes. Explain the impact if `errors` later needs widening from 5 to 8 bits without a migration.
 
-**Đáp án định hướng:** offset lần lượt là 0, 3, 8, 16; script/command cần quy định overflow cho `errors` trước khi tăng. Khi tăng độ rộng, mọi field đứng sau sẽ lệch nếu giữ nguyên layout, nên phải dùng schema version mới hoặc một layout dự phòng.
+**Guidance:** offsets are 0, 3, 8, and 16 respectively; writes should specify `OVERFLOW SAT` before incrementing `errors`. Widening a field shifts all subsequent fields under the same layout, requiring a new schema version or reserved padding.
 
-### Bài 7 — Lỗi khi dùng nhiều thao tác FAIL
+### Exercise 7 — Partial Failure with Multiple FAIL Operations
 
 ```redis
 DEL lab:bf:exercise-7
@@ -845,55 +841,55 @@ BITFIELD lab:bf:exercise-7 OVERFLOW FAIL SET u4 #0 100 SET u4 #1 3 GET u4 #1
 BITFIELD_RO lab:bf:exercise-7 GET u4 #0 GET u4 #1
 ```
 
-**Đáp án:** `SET u4 #0 100` trả null và không ghi; `SET u4 #1 3` thành công, trả old value 0; `GET u4 #1` trả 3. Giá trị đọc cuối là [0, 3]. Vì thế đây là ví dụ **lệnh nguyên tử với kết quả một phần**, không phải transaction rollback toàn bộ.
+**Answer:** `SET u4 #0 100` returns null and does not write; `SET u4 #1 3` succeeds and returns old value 0; `GET u4 #1` returns 3. The final read returns `[0, 3]`. Thus this illustrates **an atomic command with partial results**, not an all-or-nothing rollback transaction.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao `TYPE` của một key được ghi bằng BITFIELD vẫn trả `string`?
-2. `BITFIELD GET u8 8` đọc từ byte nào và vì sao?
-3. `u4` và `i4` có miền giá trị tương ứng thế nào?
-4. Cùng dãy bit `1101`, vì sao `GET u4` trả 13 nhưng `GET i4` trả -3?
-5. Vì sao `i1` có giá trị -1 hoặc 0 chứ không phải 0 hoặc 1?
-6. Cú pháp `#2` được chuyển thành offset bit thế nào với `u8` và `i16`?
-7. Điều gì xảy ra nếu hai trường chồng lấp vùng bit?
-8. `SET` trả giá trị cũ hay mới? `INCRBY` trả giá trị cũ hay mới?
-9. Khi `i4` từ 7 tăng 1, ba chế độ WRAP/SAT/FAIL trả gì?
-10. `OVERFLOW FAIL` có rollback các SET khác cùng lệnh BITFIELD không?
-11. Vì sao `GET` trên key thiếu có thể trả 0 mà `EXISTS key` vẫn là 0?
-12. Vì sao `BITFIELD_RO` phù hợp hơn cho lệnh đọc trên replica?
-13. Ghi vào offset bit rất lớn ảnh hưởng thế nào tới độ dài String và RAM?
-14. Khi nào nên chọn `INCRBY` thay vì `BITFIELD INCRBY`?
-15. Khi đổi encoding từ `u8` sang `i8` có cần chuyển đổi byte không? Khi nào cần migration?
-16. Tại sao một BITFIELD command có nhiều thao tác con nguyên tử nhưng vẫn có thể cập nhật một phần theo FAIL?
-17. Chỉ một packed String có thể tự phân tán field qua nhiều primary Redis Cluster không?
-18. Java `byte` đọc `0xFF` nhận giá trị gì? Làm thế nào hiểu nó thành unsigned 255?
+1. Why does `TYPE` on a key written with `BITFIELD` still return `string`?
+2. Which byte does `BITFIELD GET u8 8` read from, and why?
+3. What are the representable ranges of `u4` and `i4`?
+4. For the same bit pattern `1101`, why does `GET u4` return 13 while `GET i4` returns -3?
+5. Why does `i1` only have values -1 and 0 instead of 0 and 1?
+6. How is `#2` converted to a bit offset for `u8` vs. `i16`?
+7. What happens if two fields have overlapping bit ranges?
+8. Does `SET` return the old or new value? Does `INCRBY` return the old or new value?
+9. When `i4` is 7 and incremented by 1, what do `WRAP`, `SAT`, and `FAIL` return?
+10. Does `OVERFLOW FAIL` roll back earlier or later `SET`s within the same `BITFIELD` command?
+11. Why can `GET` on a missing key return 0 while `EXISTS key` is still 0?
+12. Why is `BITFIELD_RO` better suited for read queries on replicas?
+13. How does writing at a huge bit offset affect String length and RAM?
+14. When should you pick `INCRBY` over `BITFIELD INCRBY`?
+15. When changing encoding from `u8` to `i8`, do bytes change automatically? When is migration required?
+16. Why is a multi-subcommand `BITFIELD` atomic in execution yet capable of partial updates under `FAIL`?
+17. Can a single packed String automatically distribute its fields across multiple Redis Cluster primaries?
+18. What value does a Java `byte` hold for `0xFF`? How do you interpret it as unsigned 255?
 
-## 18. Tổng kết
+## 18. Summary
 
-| Khái niệm | Ghi nhớ |
+| Concept | Takeaway |
 |---|---|
-| **BITFIELD** | Thao tác GET/SET/INCRBY trên nhiều vùng bit của một Redis String |
-| **uN** | Số không dấu N bit: 0 đến `2^N−1` |
-| **iN** | Số có dấu N bit bù hai: `−2^(N−1)` đến `2^(N−1)−1` |
-| **Offset** | Đếm theo **bit**, bắt đầu từ 0, bit đầu là MSB |
-| **#index** | Nhân index với độ rộng N của encoding hiện tại |
-| **GET** | Trả giá trị đang lưu; key thiếu hoặc vùng chưa cấp phát đọc như 0 |
-| **SET** | Ghi field, trả **giá trị cũ** |
-| **INCRBY** | Cộng số nguyên vào field, trả **giá trị mới** |
-| **WRAP** | Overflow quay vòng theo miền biểu diễn; là mặc định |
-| **SAT** | Overflow bão hòa tại biên |
-| **FAIL** | Không ghi thao tác bị tràn, trả null ở vị trí kết quả đó |
-| **BITFIELD_RO** | Chỉ đọc nhiều trường bằng GET |
-| **Atomicity** | Các thao tác trong một command được xử lý liên tiếp; FAIL không có nghĩa rollback mọi thao tác |
-| **Bộ nhớ** | Ghi ở offset xa mở rộng String và điền 0 các byte trung gian |
+| **BITFIELD** | Performs `GET`/`SET`/`INCRBY` on multi-bit regions of a Redis String |
+| **uN** | Unsigned N-bit integer: 0 to `2^N−1` |
+| **iN** | Signed N-bit two's complement integer: `−2^(N−1)` to `2^(N−1)−1` |
+| **Offset** | Measured in **bits**, 0-based, starting at the MSB |
+| **#index** | Multiplies index by the width `N` of the current encoding |
+| **GET** | Returns stored value; missing keys or unallocated bits read as 0 |
+| **SET** | Writes field and returns **old value** |
+| **INCRBY** | Adds integer to field and returns **new value** |
+| **WRAP** | Wraps around modulo bit range; the default mode |
+| **SAT** | Saturates at the boundary |
+| **FAIL** | Skips overflowing operation and returns null in that reply slot |
+| **BITFIELD_RO** | Read-only variant supporting multiple `GET`s |
+| **Atomicity** | Subcommands in one command run sequentially without interleaving; `FAIL` does not roll back other subcommands |
+| **Memory** | Writing at a distant offset expands the String and zero-fills intermediate bytes |
 
-**Nguyên tắc áp dụng:** chọn độ rộng dựa trên **miền giá trị thực**, phân biệt encoding **có dấu/không dấu**, viết schema offset **không chồng lấp**, chọn overflow policy theo đúng nghiệp vụ và **kiểm tra cả kết quả từng suboperation**. BITFIELD phù hợp khi việc packing dữ liệu là một quyết định thiết kế có chủ đích, không phải thay thế mặc định cho mọi counter hay Hash trong Redis.
+**Guiding principles:** choose field widths from **actual domain bounds**, distinguish **signed vs. unsigned** encodings, keep schema offsets **non-overlapping**, pick overflow policies per business rule, and **check every element of the subcommand reply**. `BITFIELD` belongs where bit-packing is an intentional design choice, not as a default replacement for every Redis counter or Hash.
 
-### Tài liệu Redis chính thức
+### Official Redis Documentation
 
-- [BITFIELD](https://redis.io/docs/latest/commands/bitfield/) — cú pháp, encoding, overflow, reply và độ phức tạp.
-- [BITFIELD_RO](https://redis.io/docs/latest/commands/bitfield_ro/) — đọc trường bit mà không ghi.
-- [SETBIT](https://redis.io/docs/latest/commands/setbit/) và [GETBIT](https://redis.io/docs/latest/commands/getbit/) — thao tác một bit.
-- [BITCOUNT](https://redis.io/docs/latest/commands/bitcount/) — đếm bit bằng 1.
-- [Redis Bitmaps](https://redis.io/docs/latest/develop/data-types/bitmaps/) — bitmap trên Redis String, phạm vi ứng dụng.
-- [Redis Strings](https://redis.io/docs/latest/develop/data-types/strings/) — bản chất String dạng byte và các thao tác dữ liệu.
+- [BITFIELD](https://redis.io/docs/latest/commands/bitfield/) — syntax, encodings, overflow, replies, and complexity.
+- [BITFIELD_RO](https://redis.io/docs/latest/commands/bitfield_ro/) — reading bitfields without writes.
+- [SETBIT](https://redis.io/docs/latest/commands/setbit/) and [GETBIT](https://redis.io/docs/latest/commands/getbit/) — single-bit operations.
+- [BITCOUNT](https://redis.io/docs/latest/commands/bitcount/) — counting 1 bits.
+- [Redis Bitmaps](https://redis.io/docs/latest/develop/data-types/bitmaps/) — bitmaps on Redis Strings and use cases.
+- [Redis Strings](https://redis.io/docs/latest/develop/data-types/strings/) — byte-oriented String nature and operations.

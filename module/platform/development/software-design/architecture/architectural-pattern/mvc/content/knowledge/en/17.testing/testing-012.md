@@ -1,28 +1,28 @@
-# Giảm kiểm thử dễ vỡ do bám sát chi tiết triển khai
+# Reducing Brittle Tests Coupled to Implementation Details
 
-Kiểm thử giúp xác nhận ứng dụng MVC tiếp tục đáp ứng đúng yêu cầu khi mã nguồn thay đổi. Tuy nhiên, một bộ kiểm thử có thể trở thành trở ngại nếu nó phụ thuộc quá chặt vào cách lập trình viên tổ chức bên trong Controller, Service, Model hoặc View. Khi đổi tên phương thức private, tách một service thành hai lớp, thay thư viện mapping hoặc sắp xếp lại HTML mà hành vi người dùng không đổi, các kiểm thử như vậy vẫn thất bại.
+Testing helps confirm that an MVC application keeps meeting requirements as source code evolves. However, a test suite becomes an obstacle when it couples too tightly to how developers structure internals inside a Controller, Service, Model, or View. Renaming a private method, splitting a service into two classes, swapping a mapping library, or rearranging HTML markup without changing user behavior can still cause such tests to fail.
 
-Kiểm thử dễ vỡ (brittle test) thường đo cấu trúc hiện tại của mã nguồn thay vì hành vi mà hệ thống cần bảo đảm. Mục tiêu của bài này là thiết kế kiểm thử đủ nhạy để phát hiện lỗi có ý nghĩa, nhưng đủ ổn định để cho phép refactor an toàn. Trong MVC, điều đó có nghĩa là ưu tiên hợp đồng giữa request, nghiệp vụ và response; kiểm tra trạng thái, kết quả và tác dụng phụ quan trọng; chỉ kiểm tra tương tác nội bộ khi tương tác đó thực sự là một phần của yêu cầu.
+Brittle tests typically measure the current structure of the source code rather than the behavior the system must guarantee. The goal of this lesson is designing tests sensitive enough to catch meaningful defects yet stable enough to allow safe refactoring. In MVC, that means prioritizing contracts between requests, business logic, and responses; asserting state, outcomes, and significant side effects; and verifying internal interactions only when those interactions are genuinely part of the requirement.
 
-## 1. Kiểm thử hành vi và kiểm thử chi tiết triển khai
+## 1. Behavior testing vs. implementation-detail testing
 
-Một hệ thống có thể được triển khai theo nhiều cách nhưng vẫn cung cấp cùng một hành vi bên ngoài. Ví dụ, trang chi tiết đơn hàng có thể được xây dựng bằng một query service, nhiều repository hoặc một truy vấn projection. Nếu người dùng vẫn nhận đúng đơn hàng, đúng tổng tiền và đúng quyền truy cập, thay đổi cấu trúc bên trong không nên buộc phải sửa hàng loạt kiểm thử.
+A system can be implemented in many ways while exposing identical external behavior. For example, an order detail page might be built using a query service, multiple repositories, or a single projection query. As long as users still see the right order, right total, and right access permissions, internal restructuring should not force rewriting dozens of tests.
 
-| Kiểm thử tập trung vào | Câu hỏi cần trả lời | Ví dụ |
+| Test focus | Question answered | Example |
 |---|---|---|
-| Hành vi | Người dùng hoặc client quan sát được điều gì? | GET đơn hàng hợp lệ trả 200 và đúng dữ liệu |
-| Hợp đồng | Hai thành phần phải tuân theo điều gì? | API trả mã trạng thái và trường JSON đã công bố |
-| Quy tắc nghiệp vụ | Điều gì phải luôn đúng? | Không thể hủy đơn đã giao |
-| Tương tác có ý nghĩa | Tác dụng phụ nào phải xảy ra hoặc không được xảy ra? | Thanh toán chỉ được gửi một lần |
-| Chi tiết triển khai | Mã nguồn hiện được chia lớp hoặc gọi hàm ra sao? | Controller gọi mapper trước hay sau helper private |
+| Behavior | What does the user or client observe? | `GET` on a valid order returns 200 with the right data |
+| Contract | What must two components honor? | API returns documented status codes and JSON fields |
+| Business rules | What must always remain true? | Shipped orders cannot be cancelled |
+| Meaningful interactions | Which side effects must or must not occur? | Payment charge is sent only once |
+| Implementation details | How is the code currently layered or calling helpers? | Controller calls mapper before or after a private helper |
 
-Các loại kiểm thử đều có thể hữu ích, nhưng kiểm thử chi tiết triển khai không nên chiếm phần lớn. Một bài test chỉ chứng minh rằng phương thức A gọi B rồi gọi C thường không nói được liệu người dùng có nhận đúng kết quả hay không.
+Every kind of test can have value, yet implementation-detail tests should never dominate. A test proving only that method A called B and then C rarely tells you whether the user actually receives the right result.
 
-Một phép thử nhanh khi viết test là: **nếu thay đổi cách tổ chức bên trong nhưng giữ nguyên hành vi và hợp đồng, test có nên tiếp tục pass không?** Nếu câu trả lời là có mà test lại thất bại, có thể test đang gắn với chi tiết không cần thiết.
+A quick litmus test when writing a test is: **if we reorganize internal structure while keeping behavior and contracts intact, should this test still pass?** If the answer is yes yet the test fails, it is likely coupled to unnecessary internals.
 
-## 2. Một ví dụ về test dễ vỡ
+## 2. An example of a brittle test
 
-Giả sử Controller hiển thị đơn hàng bằng cách gọi query service rồi chuyển kết quả thành ViewModel. Một test có thể kiểm tra chính xác chuỗi lời gọi:
+Suppose a Controller renders an order by invoking a query service and transforming the result into a ViewModel. A test might assert the exact call sequence:
 
 ~~~java
 @Test
@@ -37,9 +37,9 @@ void detailCallsRepositoryThenMapperInExpectedOrder() {
 }
 ~~~
 
-Test này gắn với giả định rằng Controller trực tiếp gọi repository và mapper theo đúng thứ tự đó. Nếu sau này nhóm phát triển chuyển việc tải dữ liệu sang OrderQueryService, hoặc query service trả sẵn một projection, hành vi trang không đổi nhưng test thất bại.
+This test locks in the assumption that the Controller directly calls `repository` and `mapper` in that exact sequence. If the team later moves data loading into `OrderQueryService`, or the query service returns a ready-made projection, page behavior stays identical yet the test breaks.
 
-Thay vào đó, kiểm tra response hoặc model ở ranh giới MVC:
+Instead, assert the response or model at the MVC boundary:
 
 ~~~java
 @Test
@@ -57,36 +57,36 @@ void detailShowsTheRequestedOrder() throws Exception {
 }
 ~~~
 
-Test này vẫn có thể chạy khi Controller thay đổi cách lấy hoặc ánh xạ dữ liệu, miễn là hợp đồng của trang còn nguyên. Trong test MVC thực tế, có thể dùng fixture hoặc matcher cho một số trường có ý nghĩa thay vì so sánh toàn bộ object nếu nhiều trường không liên quan.
+This test keeps passing if the Controller changes how it fetches or maps data, provided the page contract remains intact. In real MVC tests, match meaningful fields via fixtures or matchers rather than asserting an entire object if unrelated fields may evolve.
 
-## 3. Xác định hợp đồng trước khi viết test
+## 3. Define contracts before writing tests
 
-Hợp đồng là những điều mà một thành phần cam kết với thành phần khác hoặc với người dùng. Trong MVC, hợp đồng thường xuất hiện ở nhiều ranh giới:
+A contract states what one component commits to deliver to another component or to users. In MVC, contracts appear at multiple boundaries:
 
-- HTTP method, URL, query parameter và path variable.
-- Mã trạng thái, header và redirect URL.
-- Cấu trúc JSON hoặc dữ liệu được đưa vào View.
-- Quy tắc validation và cách lỗi được phản hồi.
-- Quy tắc quyền truy cập.
-- Thay đổi trạng thái nghiệp vụ và tác dụng phụ.
+- HTTP methods, URLs, query parameters, and path variables.
+- Status codes, headers, and redirect URLs.
+- JSON payloads or View Model attributes.
+- Validation rules and error response formats.
+- Access control policies.
+- Business state transitions and side effects.
 
-Ví dụ hợp đồng của endpoint tạo đơn:
+Example contract for an order creation endpoint:
 
-1. Request POST hợp lệ tạo một đơn hàng.
-2. Response chuyển hướng đến trang chi tiết hoặc trả JSON theo API contract.
-3. Request thiếu dữ liệu bắt buộc không tạo đơn.
-4. Người dùng không có quyền không thể xem hoặc sửa đơn của người khác.
-5. Tổng tiền trong response phản ánh quy tắc nghiệp vụ đã áp dụng.
+1. A valid POST request creates an order.
+2. The response redirects to the detail page or returns JSON per API contract.
+3. Requests missing required fields do not create an order.
+4. Unauthorized users cannot view or edit someone else's order.
+5. The total in the response reflects applied business rules.
 
-Khi hợp đồng được viết rõ, test có thể xác nhận các điều đó mà không cần biết Controller dùng bao nhiêu helper hoặc service có bao nhiêu lớp.
+Once the contract is written down, tests verify those guarantees without caring how many helpers the Controller uses or how many classes sit inside the service.
 
-## 4. Kiểm thử Controller qua ranh giới HTTP
+## 4. Testing Controllers at the HTTP boundary
 
-Controller là adapter giữa HTTP và use case. Kiểm thử Controller nên tập trung vào việc ánh xạ request, gọi use case đúng dữ liệu và tạo response đúng hợp đồng.
+Controllers adapt HTTP into use case calls. Controller tests should focus on mapping requests, invoking use cases with the right inputs, and producing responses honoring the contract.
 
-### 4.1. Kiểm tra kết quả HTTP
+### 4.1. Asserting HTTP outcomes
 
-Với Spring MVC, MockMvc cho phép gửi request và kiểm tra status, header, body, View và model mà không cần khởi chạy server thật.
+With Spring MVC, `MockMvc` sends requests and asserts status, headers, body, View, and model without booting a real server.
 
 ~~~java
 @WebMvcTest(OrderApiController.class)
@@ -114,15 +114,15 @@ class OrderApiControllerTest {
 }
 ~~~
 
-Đây là ví dụ minh họa; cấu hình test cần cung cấp CurrentUser hoặc cơ chế principal tương ứng với ứng dụng. Annotation MockitoBean có trong các phiên bản Spring Framework mới; ở dự án dùng phiên bản cũ hơn, dùng cơ chế mock bean được phiên bản đó hỗ trợ.
+This is an illustrative example; test configuration must provide `CurrentUser` or the principal mechanism matching your application. `@MockitoBean` is available in recent Spring Framework releases; in older versions, use the mock bean mechanism supported there.
 
-Hàm authenticationFor là fixture của test, tạo Authentication có principal đúng kiểu CurrentUser mà Controller yêu cầu. Các import và phần cấu hình bảo mật chung được lược bỏ để tập trung vào assertion.
+`authenticationFor` is a test fixture creating an `Authentication` carrying the `CurrentUser` principal expected by the Controller. Imports and shared security setup are omitted to highlight assertions.
 
-Test xác nhận client nhận được JSON với các trường có ý nghĩa. Nó không yêu cầu Controller phải dùng mapper cụ thể, không kiểm tra tên biến cục bộ và không kiểm tra thứ tự các lời gọi private.
+The test confirms the client receives JSON with meaningful fields. It does not dictate which mapper the Controller uses, inspect local variable names, or verify private call ordering.
 
-### 4.2. Kiểm tra validation qua response
+### 4.2. Asserting validation through the response
 
-Với request sai, điều quan trọng là server trả lỗi theo hợp đồng và không thực hiện thay đổi nghiệp vụ:
+For invalid requests, what matters is returning an error per contract and avoiding business mutations:
 
 ~~~java
 @Test
@@ -143,15 +143,15 @@ void rejectsInvalidCreateRequest() throws Exception {
 }
 ~~~
 
-Trong test class này, orderCommandService là bean mock được đăng ký bằng @MockitoBean hoặc cơ chế tương đương của phiên bản Spring đang dùng.
+In this test class, `orderCommandService` is a mock bean registered via `@MockitoBean` or the equivalent mechanism for your Spring version.
 
-Ở đây, xác nhận service không được gọi là một kiểm tra tương tác có ý nghĩa: request không hợp lệ không được tạo đơn. Nó bảo vệ một ranh giới nghiệp vụ, không phải một thứ tự gọi nội bộ tùy ý.
+Here, verifying the service was not called checks a meaningful interaction: invalid requests must not create orders. It guards a business boundary rather than arbitrary internal call order.
 
-Không nên kiểm tra toàn bộ thông điệp lỗi nếu thông điệp có thể được dịch hoặc diễn đạt lại mà hợp đồng không yêu cầu câu chữ cố định. Hãy ưu tiên mã lỗi, trường lỗi và status ổn định; chỉ kiểm tra nội dung nguyên văn khi đó là một phần được công bố của sản phẩm.
+Avoid asserting full error message prose if messages may be localized or reworded without changing the contract. Prefer stable error codes, field identifiers, and status codes; assert verbatim copy only when exact wording is a published product requirement.
 
-### 4.3. Kiểm tra redirect và Post/Redirect/Get
+### 4.3. Testing redirects and Post/Redirect/Get
 
-Nếu ứng dụng dùng PRG, test nên xác nhận response chuyển hướng đến URL kết quả:
+When an application uses PRG, tests should assert that the response redirects to the target result URL:
 
 ~~~java
 @Test
@@ -168,16 +168,16 @@ void redirectsAfterSuccessfulOrderCreation() throws Exception {
 }
 ~~~
 
-Nếu mã trạng thái 303 là một yêu cầu cụ thể, hãy kiểm tra chính xác status 303. Nếu hợp đồng chỉ yêu cầu chuyển hướng mà không quy định mã, kiểm tra is3xxRedirection() có thể ổn định hơn. Mức độ chính xác của assertion nên tương ứng với mức độ chính xác của hợp đồng.
+If status `303` is specifically required, assert `303`. If the contract requires any redirect without fixing the exact 3xx code, `is3xxRedirection()` is more resilient. Match assertion precision to contract precision.
 
-## 5. Không kiểm thử phương thức private trực tiếp
+## 5. Do not test private methods directly
 
-Phương thức private là chi tiết triển khai của lớp. Nếu một phương thức private khó kiểm thử, thường có hai khả năng:
+Private methods are internal class implementation details. When a private method feels hard to test, one of two things is usually true:
 
-- Hành vi đó nên được kiểm tra thông qua public API của lớp.
-- Logic đã đủ lớn để trở thành một thành phần có trách nhiệm riêng và có thể kiểm thử độc lập.
+- Its behavior should be verified through the class's public API.
+- Its logic has grown enough to become a separate component with its own clear responsibility and public API.
 
-Ví dụ không nên dùng reflection để gọi calculateDiscount() private. Hãy kiểm tra kết quả của use case áp dụng giảm giá:
+For example, do not use reflection to invoke a private `calculateDiscount()`. Verify the outcome of the discount-applying use case:
 
 ~~~java
 @Test
@@ -191,17 +191,17 @@ void appliesEligibleDiscountToOrderTotal() {
 }
 ~~~
 
-Test kiểm tra quy tắc miền qua API công khai của Order. Lớp có thể đổi tên hoặc chia nhỏ các helper nội bộ mà test không cần thay đổi.
+This test verifies the domain rule via `Order`'s public API. The class can rename or split internal helpers without breaking tests.
 
-Nếu logic tính giảm giá được dùng ở nhiều nơi và có nhiều quy tắc độc lập, có thể tách thành DiscountPolicy với API công khai. Khi đó, test trực tiếp policy là hợp lý vì policy đã trở thành một đơn vị thiết kế có trách nhiệm rõ ràng.
+If discount calculation is shared across multiple places and carries independent rules, extract a `DiscountPolicy` with a public API. Testing the policy directly then makes sense because it is an explicit design unit.
 
-## 6. Dùng mock đúng ranh giới
+## 6. Use mocks at the right boundaries
 
-Mock hữu ích để cô lập một thành phần khỏi hệ thống bên ngoài hoặc cộng tác viên đắt đỏ, không ổn định. Tuy nhiên, mock quá nhiều lớp nội bộ khiến test phải biết cấu trúc triển khai.
+Mocks isolate a component from external systems or expensive, unstable collaborators. However, mocking excessive internal classes forces tests to mirror implementation structure.
 
-### 6.1. Mock collaborator ở ranh giới
+### 6.1. Mock boundary collaborators
 
-Trong unit test của application service, có thể mock repository hoặc cổng thanh toán để kiểm tra kết quả use case. Ví dụ:
+In an application service unit test, mocking repositories or payment gateways helps verify use case outcomes. Example:
 
 ~~~java
 @Test
@@ -220,42 +220,42 @@ void placesOrderWhenStockIsAvailable() {
 }
 ~~~
 
-Ở đây inventory là collaborator có tác dụng phụ và ranh giới với một tài nguyên khác. Việc xác nhận yêu cầu giữ chỗ đã được gửi có ý nghĩa với use case.
+Here `inventory` is a collaborator with side effects across another resource boundary. Verifying the reservation call was sent is meaningful to the use case.
 
-### 6.2. Tránh mock mọi lớp trong cùng một luồng
+### 6.2. Avoid mocking every class in a single flow
 
-Một test tạo mock cho Controller, Mapper, Assembler, Service, Policy và Repository rồi xác nhận từng lời gọi có thể thất bại sau một refactor thuần túy. Nếu một lớp được tách hoặc gộp nhưng hợp đồng bên ngoài không đổi, các test như vậy tạo chi phí bảo trì mà không tăng nhiều độ tin cậy.
+A test that mocks Controller, Mapper, Assembler, Service, Policy, and Repository and verifies every single call can break on pure refactors. When classes are split or merged without altering external contracts, such tests add maintenance churn without adding confidence.
 
-Hãy chọn một ranh giới để kiểm tra:
+Choose a clean boundary to verify:
 
-- Unit test domain object hoặc policy với dữ liệu thật.
-- Unit test application service với mock các cổng bên ngoài.
-- MVC slice test cho HTTP mapping và response.
-- Integration test cho repository, transaction và cache provider.
+- Unit test domain objects and policies with real data.
+- Unit test application services with mocks at external ports.
+- MVC slice tests for HTTP mappings and responses.
+- Integration tests for repositories, transactions, and cache providers.
 
-Không cần mock mọi dependency trong mọi loại test. Càng nhiều mock được thiết lập theo cấu trúc nội bộ, test càng dễ trở thành bản sao của implementation.
+Do not mock every dependency in every test. The more mocks mimic internal wiring, the more tests turn into brittle duplicates of the implementation.
 
-### 6.3. Khi nào nên verify interaction?
+### 6.3. When should interactions be verified?
 
-Verify interaction phù hợp khi lời gọi hoặc việc không gọi một collaborator là một phần của hành vi:
+Verifying interactions is appropriate when calling or not calling a collaborator is part of the behavior:
 
-- Không gửi lệnh thanh toán nếu dữ liệu đầu vào không hợp lệ.
-- Không gửi email xác nhận khi transaction tạo đơn thất bại.
-- Chỉ gửi một lệnh giữ chỗ cho một lần đặt hàng.
-- Không gọi dịch vụ bên ngoài khi người dùng không được phép.
+- Never send a payment charge if inputs are invalid.
+- Never send a confirmation email when order creation fails.
+- Send only one stock reservation per order placement.
+- Never call an external service when the user is unauthorized.
 
-Tránh verify:
+Avoid verifying:
 
-- Một getter đã được gọi bao nhiêu lần.
-- Mapper nội bộ được gọi trước helper nào.
-- Repository được gọi bằng một phương thức cụ thể khi nhiều truy vấn có thể đáp ứng cùng hợp đồng.
-- Một logger ghi đúng chuỗi debug nội bộ.
+- How many times a getter was called.
+- Whether an internal mapper ran before a private helper.
+- Whether a repository was called through one specific method when another query fulfills the same contract.
+- Whether a logger wrote an exact internal debug string.
 
-Không có quy tắc “không bao giờ dùng verify”. Câu hỏi là tương tác đó có quan trọng với hành vi hoặc tác dụng phụ mà test đang bảo vệ hay không.
+There is no rule saying "never use `verify`." Ask whether that interaction matters to the behavior or side effect the test protects.
 
-## 7. Kiểm thử Model và quy tắc nghiệp vụ độc lập với MVC
+## 7. Test Models and business rules independently from MVC
 
-Model nên được kiểm tra qua trạng thái và hành vi công khai. Những test này thường rất ổn định vì chúng gắn với quy tắc nghiệp vụ thay vì framework.
+Models should be tested through public state and behavior. These tests are usually very stable because they track business rules rather than frameworks.
 
 ~~~java
 @Test
@@ -269,89 +269,89 @@ void shippedOrderCannotBeCancelled() {
 }
 ~~~
 
-Test không cần biết Order dùng enum hay state object, lưu lịch sử trạng thái trong list hay event collection. Nó chỉ xác nhận bất biến: đơn đã giao không thể bị hủy.
+The test does not care whether `Order` uses an enum or a state pattern, or stores history in a list or event stream. It simply confirms the invariant: a shipped order cannot be cancelled.
 
-Đối với state machine, hãy kiểm tra các chuyển trạng thái được phép và bị cấm:
+For state machines, verify allowed and disallowed transitions:
 
-| Trạng thái hiện tại | Lệnh | Kết quả mong đợi |
+| Current state | Command | Expected outcome |
 |---|---|---|
-| PLACED | Pay | PAID |
-| PAID | Ship | SHIPPED |
-| PLACED | Cancel | CANCELLED |
-| SHIPPED | Cancel | Bị từ chối |
-| CANCELLED | Ship | Bị từ chối |
+| `PLACED` | Pay | `PAID` |
+| `PAID` | Ship | `SHIPPED` |
+| `PLACED` | Cancel | `CANCELLED` |
+| `SHIPPED` | Cancel | Rejected |
+| `CANCELLED` | Ship | Rejected |
 
-Có thể dùng parameterized test cho bảng chuyển trạng thái. Test theo bảng nghiệp vụ thường dễ đọc và bền hơn test từng nhánh private.
+Parameterized tests express state transition tables cleanly. Table-driven business tests are easier to read and far more resilient than testing individual private branches.
 
-## 8. Kiểm thử View mà không khóa vào cấu trúc HTML
+## 8. Test Views without locking onto HTML structure
 
-View có thể được chỉnh sửa thường xuyên để cải thiện bố cục, khả năng truy cập hoặc responsive design. Nếu test tìm phần tử bằng chuỗi CSS sâu như div.container > div:nth-child(2) > span.status, thay đổi bố cục vô hại cũng khiến test hỏng.
+Views change frequently for layout, accessibility, or responsive refinements. If tests locate elements via deep CSS selectors like `div.container > div:nth-child(2) > span.status`, harmless layout tweaks break tests.
 
-Ưu tiên xác nhận nội dung và khả năng tương tác có ý nghĩa:
+Prioritize verifying meaningful content and interactions:
 
-- Người dùng nhìn thấy tiêu đề đơn hàng và trạng thái.
-- Trường biểu mẫu có label và validation message phù hợp.
-- Nút thao tác xuất hiện khi người dùng có quyền.
-- Liên kết điều hướng đến tài nguyên đúng.
-- Nội dung quan trọng có thể truy cập bằng tên/role ngữ nghĩa.
+- Users see the order number and status.
+- Form fields carry appropriate labels and validation messages.
+- Action buttons appear when the user is authorized.
+- Navigation links point to expected resources.
+- Key content is reachable by semantic names and roles.
 
-Với browser test, dùng locator theo role, accessible name, label hoặc test ID ổn định được thiết kế có chủ đích. Hạn chế selector phụ thuộc vào thứ bậc DOM, class CSS dùng cho trang trí hoặc vị trí phần tử.
+In browser tests, use locators by role, accessible name, label, or deliberate stable test IDs. Avoid selectors tied to DOM nesting, decorative CSS classes, or element positions.
 
-Ví dụ ý tưởng với Playwright:
+Conceptual Playwright example:
 
 ~~~typescript
-await page.getByRole("heading", { name: "Đơn hàng ORD-42" }).waitFor();
+await page.getByRole("heading", { name: "Order ORD-42" }).waitFor();
 await expect(
-  page.getByText("Đã thanh toán", { exact: true })
+  page.getByText("Paid", { exact: true })
 ).toBeVisible();
 await expect(
-  page.getByRole("button", { name: "Yêu cầu hủy" })
+  page.getByRole("button", { name: "Request cancellation" })
 ).toHaveCount(0);
 ~~~
 
-Test này tập trung vào điều người dùng có thể nhận biết. Nếu nhóm thay đổi từ div sang section hoặc chuyển trạng thái vào một component khác, test vẫn có thể pass.
+This test focuses on what users perceive. If the team switches from a `div` to a `section` or moves the status badge into another component, the test keeps passing.
 
-### 8.1. Tránh snapshot toàn bộ trang một cách máy móc
+### 8.1. Avoid mechanical full-page snapshots
 
-Snapshot có thể hữu ích để phát hiện thay đổi giao diện có chủ đích, nhưng snapshot quá lớn thường thay đổi vì khoảng trắng, thứ tự thuộc tính, nội dung thời gian hoặc dữ liệu ngẫu nhiên. Khi snapshot hỏng, người đọc khó biết thay đổi nào là quan trọng.
+Snapshots can catch intentional UI changes, yet oversized snapshots fail on whitespace, attribute ordering, timestamps, or random IDs. When large snapshots break, reviewers struggle to tell meaningful changes from noise.
 
-Nếu dùng snapshot:
+If using snapshots:
 
-- Giữ phạm vi nhỏ, tập trung vào một component hoặc vùng nội dung.
-- Dùng dữ liệu fixture ổn định.
-- Loại bỏ giá trị động không thuộc hành vi cần kiểm tra.
-- Review diff trước khi cập nhật snapshot.
-- Kết hợp assertion ngữ nghĩa cho hành vi quan trọng.
+- Scope narrowly to a specific component or content block.
+- Use deterministic fixture data.
+- Strip dynamic values outside the behavior under test.
+- Review diffs carefully before updating snapshots.
+- Pair with semantic assertions for critical behavior.
 
-Snapshot là công cụ so sánh, không phải bằng chứng tự động rằng giao diện đúng.
+Snapshots are comparison tools, not automatic proof of UI correctness.
 
-## 9. Chọn đúng loại test cho đúng ranh giới
+## 9. Choose the right test type for each boundary
 
-Không phải mọi yêu cầu đều cần end-to-end test. Một chiến lược MVC cân bằng thường có nhiều lớp:
+Not every requirement needs an end-to-end test. A balanced MVC strategy spans multiple layers:
 
-| Loại test | Phạm vi | Điều nên xác nhận |
+| Test type | Scope | What it should verify |
 |---|---|---|
-| Unit test Model | Entity, value object, policy | Bất biến, tính toán, chuyển trạng thái |
-| Unit test application service | Một use case | Điều phối nghiệp vụ và kết quả |
-| MVC slice test | Controller, binding, serialization, View | HTTP contract, validation, quyền, redirect |
-| Repository integration test | ORM và database | Truy vấn, mapping, transaction, constraint |
-| Component/integration test | Nhiều bean thật trong một luồng | Cộng tác giữa các tầng và cấu hình |
-| Browser end-to-end test | Trình duyệt đến server | Luồng người dùng quan trọng từ đầu đến cuối |
+| Model unit test | Entities, value objects, policies | Invariants, calculations, state transitions |
+| Application service unit test | Single use case | Business orchestration and outcomes |
+| MVC slice test | Controller, binding, serialization, Views | HTTP contracts, validation, permissions, redirects |
+| Repository integration test | ORM and database | Queries, mappings, transactions, constraints |
+| Component/integration test | Multiple real beans in a flow | Cross-layer collaboration and configuration |
+| Browser end-to-end test | Browser to server | Critical user flows from start to finish |
 
-Đặt phần lớn ví dụ kiểm tra quy tắc nghiệp vụ ở unit test vì chúng nhanh và ít phụ thuộc framework. Dùng integration test cho những điều chỉ database hoặc framework thật mới chứng minh được. Giữ end-to-end test cho các hành trình quan trọng vì chúng thường chậm và nhạy với môi trường hơn.
+Keep most business rule checks in unit tests—they are fast and framework-light. Use integration tests for things only a real database or framework can prove. Reserve end-to-end tests for critical journeys, as they are slower and more environment-sensitive.
 
-Không nên cố kiểm tra cùng một chi tiết ở mọi lớp. Ví dụ, quy tắc “không thể hủy đơn đã giao” cần test sâu ở Model/use case; Controller test chỉ cần xác nhận lỗi đó được ánh xạ thành response phù hợp.
+Avoid testing the exact same detail at every layer. For example, verify "shipped orders cannot be cancelled" thoroughly in Model/use case tests; Controller tests only need to confirm that error maps to the expected response.
 
-## 10. Fixture và dữ liệu kiểm thử ổn định
+## 10. Stable fixtures and test data
 
-Dữ liệu kiểm thử khó hiểu làm test dễ vỡ và khó sửa. Tránh tạo object bằng một chuỗi constructor dài với nhiều giá trị không có ý nghĩa:
+Confusing test data makes tests brittle and hard to maintain. Avoid building objects via long constructors filled with unexplained arguments:
 
 ~~~java
 Order order = new Order(42L, 7L, "A", 3, 125000, "VND",
         Instant.parse("2026-01-01T00:00:00Z"), false, null);
 ~~~
 
-Thay vào đó, dùng factory hoặc test data builder:
+Instead, use factories or test data builders:
 
 ~~~java
 Order order = anOrder()
@@ -362,9 +362,9 @@ Order order = anOrder()
         .build();
 ~~~
 
-Builder nên có giá trị mặc định hợp lệ và chỉ nêu những thuộc tính liên quan đến test. Không tạo một framework fixture quá tổng quát khiến người đọc phải học thêm DSL phức tạp.
+Builders should supply valid defaults and highlight only properties relevant to the test. Avoid building overly complex generic fixture DSLs that force readers to learn another framework.
 
-Dùng thời gian cố định thay cho đồng hồ thật:
+Use fixed time instead of the live system clock:
 
 ~~~java
 Clock clock = Clock.fixed(
@@ -373,27 +373,27 @@ Clock clock = Clock.fixed(
 );
 ~~~
 
-Tránh phụ thuộc múi giờ máy chạy test, thứ tự dữ liệu database, ID tăng tự động cụ thể hoặc random không seed. Nếu một thuộc tính không quan trọng với hành vi đang test, đừng assert nó.
+Avoid depending on the runner's time zone, database row ordering, specific auto-increment IDs, or unseeded randomness. Never assert fields irrelevant to the behavior under test.
 
-## 11. Tránh assertion quá rộng hoặc quá chính xác
+## 11. Avoid overly broad or overly rigid assertions
 
-Assertion cần đủ cụ thể để bắt lỗi, nhưng không nên ràng buộc những khác biệt không thuộc hợp đồng.
+Assertions should be specific enough to catch defects without locking down irrelevant variations.
 
-Ví dụ:
+Examples:
 
-- Kiểm tra response có mã đơn và tổng tiền đúng thay vì so sánh toàn bộ JSON nếu thứ tự field không quan trọng.
-- Kiểm tra status 303 nếu PRG yêu cầu 303; nếu chỉ yêu cầu redirect, dùng assertion 3xx.
-- Kiểm tra mã lỗi ổn định thay vì toàn bộ câu thông báo có thể được dịch.
-- Kiểm tra tập kết quả nếu thứ tự không được quy định; nếu thứ tự là yêu cầu, kiểm tra thứ tự rõ ràng.
-- Kiểm tra tiền bằng so sánh số thập phân theo quy tắc scale thay vì so sánh chuỗi hiển thị theo locale.
+- Assert that the response holds the expected order code and total rather than comparing full JSON text when field ordering does not matter.
+- Assert status `303` if PRG specifically mandates `303`; if any redirect satisfies the contract, `3xx` is more resilient.
+- Assert stable error codes rather than full translated prose.
+- Assert set membership when order is unspecified; assert explicit ordering when ordering is required.
+- Compare monetary values using decimal scale rules rather than locale-formatted display strings.
 
-Test không nên quá lỏng. Chỉ kiểm tra status 200 mà không xác nhận nội dung quan trọng có thể để lỗi dữ liệu lọt qua. Hãy xác định chính xác những thuộc tính có ý nghĩa đối với client hoặc quy tắc.
+Do not make assertions too loose either. Asserting only status `200` without verifying payload contents lets data defects slip through. Pinpoint the exact attributes meaningful to clients and rules.
 
-## 12. Kiểm thử phân quyền ở hành vi quan sát được
+## 12. Test authorization through observable behavior
 
-Quyền truy cập là hợp đồng bảo mật, vì vậy test cần xác nhận cả trường hợp được phép và bị từ chối. Không chỉ kiểm tra policy được gọi.
+Access control is a security contract, so tests must cover both allowed and rejected cases rather than only asserting a policy was invoked.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -404,44 +404,44 @@ void customerCannotReadAnotherCustomersOrder() throws Exception {
 }
 ~~~
 
-Test giả định chính sách của ứng dụng cố ý trả 404 để không tiết lộ tài nguyên tồn tại. Nếu hợp đồng chọn 403, hãy kiểm tra 403. Điều quan trọng là test xác nhận chính sách công khai đã chọn.
+This test assumes the application intentionally returns 404 to avoid disclosing resource existence. If the contract uses 403, assert 403. What matters is asserting the published public policy.
 
-Ngoài ra, cần test:
+Also test:
 
-- Người dùng đúng tenant và có quyền được truy cập.
-- Người dùng cùng tenant nhưng không có quyền trên tài nguyên bị từ chối.
-- Người dùng tenant khác không đọc hoặc cập nhật được dữ liệu.
-- Quyền bị thu hồi có hiệu lực theo yêu cầu.
-- Trường nhạy cảm không xuất hiện trong JSON hoặc ViewModel.
+- Authorized users in the right tenant succeed.
+- Users in the same tenant without resource access are denied.
+- Users in another tenant cannot read or mutate data.
+- Revoked permissions take effect as required.
+- Sensitive fields are excluded from JSON and ViewModels.
 
-Tránh kiểm tra chi tiết cách framework lưu SecurityContext; hãy kiểm tra response và tác dụng phụ của request.
+Avoid inspecting how the framework stores `SecurityContext` internally; assert responses and request side effects.
 
-## 13. Kiểm thử cache, transaction và tích hợp
+## 13. Test caching, transactions, and integration with real components
 
-Một số hành vi chỉ có thể được xác nhận đáng tin cậy khi dùng thành phần thật:
+Certain behaviors can only be verified reliably using real components:
 
-- Cache key tách dữ liệu giữa hai tenant.
-- Cache invalidation sau transaction commit.
-- Rollback không để cache phản ánh dữ liệu chưa commit.
-- Optimistic lock ngăn ghi đè cập nhật.
-- Unique constraint chặn dữ liệu trùng.
-- Repository projection trả đúng dữ liệu và không phát sinh N+1 ngoài dự kiến.
+- Cache keys partition data between two tenants.
+- Cache invalidation occurs after transaction commit.
+- Rollbacks never leave uncommitted data inside caches.
+- Optimistic locks prevent concurrent overwrites.
+- Unique constraints block duplicate records.
+- Repository projections return accurate data without unexpected N+1 queries.
 
-Không nên mock CacheManager trong test duy nhất rồi kết luận TTL và serialization hoạt động đúng. Có thể dùng provider phù hợp trong integration test, chẳng hạn cache in-memory cho hành vi cơ bản và provider tương tự production cho tính năng phụ thuộc Redis.
+Never mock `CacheManager` in your sole test and conclude TTLs and serialization work. Use an appropriate cache provider in integration tests—in-memory for basic logic and a production-like provider for Redis-dependent features.
 
-Test tích hợp nên cô lập dữ liệu bằng database riêng, schema riêng hoặc transaction/cleanup rõ ràng. Tránh dựa vào trạng thái do test khác tạo ra.
+Integration tests should isolate data using dedicated databases, schemas, or explicit transactions/cleanup. Never depend on state left behind by other tests.
 
-## 14. Refactor và test: ví dụ trước/sau
+## 14. Refactoring and tests: before/after example
 
-Giả sử ban đầu Controller tự tính tổng tiền và tự tạo response. Sau refactor, nhóm chuyển phép tính vào Order và mapping sang một mapper riêng.
+Suppose a Controller originally calculates totals and builds responses directly. After refactoring, the team moves calculations into `Order` and delegates presentation mapping to a separate mapper.
 
 ~~~mermaid
 flowchart LR
-    subgraph Before[Trước refactor]
+    subgraph Before[Before refactor]
         C1[Controller] --> R1[Repository]
-        C1 --> F1[Tính tổng và tạo View]
+        C1 --> F1[Compute total and build View]
     end
-    subgraph After[Sau refactor]
+    subgraph After[After refactor]
         C2[Controller] --> S2[Query Service]
         S2 --> M2[Domain Model]
         C2 --> P2[Presentation Mapper]
@@ -449,70 +449,70 @@ flowchart LR
     end
 ~~~
 
-Nếu test chỉ kiểm tra kết quả cuối cùng, chúng vẫn có thể pass sau refactor. Nếu test xác nhận Controller gọi repository rồi cộng từng dòng, test phải viết lại dù hành vi không đổi.
+Tests checking only final outcomes keep passing after refactoring. Tests asserting the Controller called the repository and summed line items directly must be rewritten even though external behavior never changed.
 
-Refactor tốt thường làm cấu trúc dễ hiểu hơn mà không thay đổi hợp đồng. Bộ kiểm thử nên cho phép điều đó. Khi test thất bại sau refactor, hãy hỏi:
+Good refactors clarify structure without altering contracts, and the test suite should welcome that. When a test fails after a refactor, ask:
 
-1. Hành vi hoặc hợp đồng có thực sự thay đổi không?
-2. Nếu có, test có cần cập nhật theo yêu cầu mới không?
-3. Nếu không, test có đang phụ thuộc vào một chi tiết triển khai không cần thiết?
-4. Có thể chuyển assertion lên ranh giới công khai hoặc xuống đơn vị có trách nhiệm rõ hơn không?
+1. Did external behavior or the contract actually change?
+2. If yes, should the test be updated for the new requirement?
+3. If no, was the test coupled to an unnecessary implementation detail?
+4. Can assertions move up to a public boundary or down to a clearly responsible unit?
 
-Không cập nhật test một cách máy móc chỉ để làm CI xanh. Đọc failure và xác định nó báo lỗi hành vi hay chỉ báo cấu trúc đã đổi.
+Never update tests mechanically just to turn CI green. Read failures to distinguish behavioral regressions from structural coupling.
 
-## 15. Dấu hiệu nhận biết bộ test đang dễ vỡ
+## 15. Signs of a brittle test suite
 
-| Dấu hiệu | Vì sao đáng ngờ | Hướng cải thiện |
+| Symptom | Why it is suspect | How to improve |
 |---|---|---|
-| Dùng reflection gọi private method | Phụ thuộc cấu trúc lớp | Test qua API công khai hoặc tách policy |
-| Verify nhiều lời gọi nội bộ | Test mô phỏng implementation | Assert kết quả và tác dụng phụ quan trọng |
-| Mock mọi collaborator | Không còn kiểm tra được tích hợp thực | Chọn ranh giới test và dùng thành phần thật phù hợp |
-| Snapshot toàn bộ HTML | Bị ảnh hưởng bởi thay đổi bố cục nhỏ | Assert nội dung và tương tác ngữ nghĩa |
-| Selector CSS phụ thuộc DOM sâu | Refactor markup làm test hỏng | Dùng role, label, accessible name hoặc test ID |
-| So sánh toàn bộ object lớn | Trường không liên quan gây failure | Assert các trường thuộc yêu cầu |
-| Dùng thời gian/random thật | Kết quả không lặp lại | Clock cố định và fixture deterministic |
-| Dựa vào thứ tự chạy test | Test không độc lập | Cô lập dữ liệu và cleanup |
-| Assert câu lỗi nội bộ | Câu chữ thay đổi không có ý nghĩa | Dùng error code và field path ổn định |
-| Test framework thay vì ứng dụng | Khóa vào chi tiết thư viện | Kiểm tra hợp đồng của ứng dụng |
+| Using reflection to call private methods | Coupled to class internals | Test via public APIs or extract a policy |
+| Verifying many internal calls | Test mirrors implementation | Assert outcomes and critical side effects |
+| Mocking every collaborator | Real integration goes untested | Pick clean boundaries and use real collaborators |
+| Full-HTML snapshots | Sensitive to minor layout tweaks | Assert meaningful content and semantic interactions |
+| Deep DOM CSS selectors | Markup refactors break tests | Use roles, labels, accessible names, or test IDs |
+| Asserting equality on large whole objects | Unrelated fields trigger failures | Assert fields tied to the requirement |
+| Using live system time or unseeded randomness | Non-repeatable results | Use fixed `Clock` and deterministic fixtures |
+| Relying on test execution order | Tests are not independent | Isolate data and clean up cleanly |
+| Asserting internal error wording | Harmless copy edits break tests | Assert stable error codes and field paths |
+| Testing framework internals instead of app behavior | Locked to library details | Assert application contracts |
 
-## 16. Quy trình viết một test bền vững
+## 16. Workflow for writing resilient tests
 
-Khi nhận một yêu cầu mới, có thể thực hiện theo các bước:
+When implementing a new requirement, follow these steps:
 
-1. **Mô tả hành vi:** viết điều kiện đầu vào và kết quả quan sát được bằng ngôn ngữ người dùng hoặc nghiệp vụ.
-2. **Chọn ranh giới:** xác định đây là quy tắc Model, use case, HTTP contract, persistence hay luồng trình duyệt.
-3. **Chuẩn bị fixture:** tạo dữ liệu tối thiểu, hợp lệ và dễ hiểu.
-4. **Thực hiện hành động:** gọi API công khai hoặc gửi request qua ranh giới cần kiểm tra.
-5. **Assert kết quả:** kiểm tra trạng thái, dữ liệu, lỗi hoặc tác dụng phụ có ý nghĩa.
-6. **Loại bỏ coupling thừa:** xem test có phụ thuộc private method, thứ tự gọi nội bộ, tên biến hoặc cấu trúc DOM không cần thiết không.
-7. **Thử tư duy refactor:** hình dung thay implementation nhưng giữ hợp đồng; test có nên tiếp tục pass không?
+1. **Describe behavior:** state preconditions and observable results in user or business terms.
+2. **Choose the boundary:** decide if this belongs in Model rules, use cases, HTTP contracts, persistence, or browser flows.
+3. **Prepare fixtures:** construct minimal, valid, readable data.
+4. **Act:** invoke the public API or send a request across the chosen boundary.
+5. **Assert outcomes:** check state, payloads, errors, or meaningful side effects.
+6. **Strip extra coupling:** verify tests do not depend on private methods, internal call order, variable names, or brittle DOM structure.
+7. **Apply the refactor mental check:** imagine changing the implementation while keeping the contract; should the test still pass?
 
-Ví dụ yêu cầu “người dùng không thể đặt hàng khi tồn kho không đủ” nên có:
+For instance, the requirement "users cannot place an order when stock is insufficient" calls for:
 
-- Unit test cho quy tắc giữ chỗ hoặc domain policy.
-- Application service test xác nhận không tạo đơn khi giữ chỗ thất bại.
-- MVC test xác nhận client nhận lỗi phù hợp.
-- Integration test khi cần xác nhận cập nhật tồn kho đồng thời trong database.
+- Unit tests for reservation rules or domain policies.
+- Application service tests confirming no order is created when reservation fails.
+- MVC tests confirming the client receives the expected error response.
+- Integration tests when verifying concurrent stock updates in the database.
 
-Không cần một browser test cho mọi biến thể số lượng nếu các tầng thấp hơn đã kiểm tra đầy đủ. Chỉ cần end-to-end test cho một hành trình đại diện có giá trị cao.
+You do not need browser tests for every quantity permutation once lower layers cover them thoroughly. Keep one high-value representative end-to-end journey.
 
-## 17. Checklist review một bài test MVC
+## 17. Checklist for reviewing an MVC test
 
-Trước khi đưa test vào bộ kiểm thử, hãy tự hỏi:
+Before merging a test into the suite, ask:
 
-- Test đang bảo vệ yêu cầu hoặc hợp đồng nào?
-- Nó quan sát hành vi từ ranh giới phù hợp chưa?
-- Assertion có đủ cụ thể để bắt lỗi thực tế không?
-- Test có phụ thuộc tên phương thức private, field hoặc thứ tự gọi nội bộ không?
-- Các mock có đại diện cho ranh giới bên ngoài hoặc tác dụng phụ quan trọng không?
-- Dữ liệu fixture có rõ nghĩa và ổn định không?
-- Test có phụ thuộc thời gian, locale, timezone, random hoặc trạng thái test khác không?
-- Nếu thay đổi cấu trúc bên trong nhưng giữ hành vi, test có tiếp tục pass không?
-- Nếu test thất bại, thông báo có chỉ rõ hành vi nào bị vi phạm không?
-- Có thể kiểm tra ở lớp thấp hơn nhanh hơn mà vẫn giữ được độ tin cậy không?
+- Which requirement or contract does this test protect?
+- Does it observe behavior at the right boundary?
+- Are assertions specific enough to catch real defects?
+- Does it depend on private method names, fields, or internal call sequences?
+- Do mocks represent genuine external boundaries or critical side effects?
+- Are fixtures clear and deterministic?
+- Does it rely on wall-clock time, locale, time zone, randomness, or other tests' state?
+- If internals change while behavior stays identical, will it still pass?
+- When it fails, does the message pinpoint the violated behavior?
+- Could this be verified faster at a lower layer without losing confidence?
 
-## 18. Kết luận
+## 18. Conclusion
 
-Một bộ kiểm thử tốt không cố đóng băng cấu trúc hiện tại của ứng dụng. Nó bảo vệ những điều người dùng, client và các tầng nghiệp vụ có quyền kỳ vọng. Trong MVC, hãy kiểm tra Model qua bất biến và hành vi, application service qua kết quả use case, Controller qua hợp đồng HTTP, View qua nội dung và tương tác có ý nghĩa, còn persistence và cache qua integration test phù hợp.
+A strong test suite does not freeze an application's current structure in place. It protects what users, clients, and business layers have a right to expect. In MVC, verify Models through invariants and behavior, application services through use case outcomes, Controllers through HTTP contracts, Views through meaningful content and interactions, and persistence and caches through targeted integration tests.
 
-Mock và verify vẫn có chỗ đứng khi chúng bảo vệ một tác dụng phụ hoặc ranh giới quan trọng. Nhưng nếu test biết quá nhiều về các lời gọi nội bộ, phương thức private hoặc cấu trúc DOM, mỗi lần refactor sẽ tạo ra nhiều công việc sửa test mà không tăng chất lượng sản phẩm. Hãy viết test để phát hiện thay đổi hành vi ngoài ý muốn và cho phép thay đổi cách triển khai một cách tự tin.
+Mocks and `verify` retain value when guarding critical side effects or boundaries. Yet when tests know too much about internal call sequences, private methods, or DOM layout, every refactor creates test maintenance churn without improving product quality. Write tests to catch unintended behavioral changes while allowing confident refactoring of internals.

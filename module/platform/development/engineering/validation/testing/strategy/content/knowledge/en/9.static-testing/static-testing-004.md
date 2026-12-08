@@ -1,93 +1,93 @@
-# Phân biệt kiểm tra quy ước, dấu hiệu lỗi và vấn đề kiến trúc
+# Distinguishing Convention Checks, Defect Indicators, and Architectural Issues
 
-Trong module `VALIDATION_TESTING_STRATEGY`, kiểm thử tĩnh giúp phát hiện vấn đề bằng cách xem xét yêu cầu, thiết kế, mã nguồn, cấu hình và các tạo phẩm phát triển mà không cần thực thi phần mềm. Kết quả kiểm tra tĩnh có thể rất khác nhau: có kết quả chỉ phản ánh mã chưa tuân theo quy ước của nhóm; có kết quả là dấu hiệu cho thấy một lỗi có thể xảy ra; có kết quả chỉ ra vấn đề trong cấu trúc hoặc cách tổ chức toàn hệ thống.
+Within the `VALIDATION_TESTING_STRATEGY` module, static testing helps uncover issues by examining requirements, designs, source code, configurations, and development artifacts without executing the software. Static check results can vary widely: some merely reflect code not following team conventions; some serve as indicators of a potential defect; others point to weaknesses in system-wide structure or organization.
 
-Phân biệt ba loại này giúp nhóm đánh giá đúng ý nghĩa của phát hiện, chọn người xử lý phù hợp và tránh biến mọi cảnh báo của công cụ thành lỗi sản phẩm. **Kiểm tra quy ước** tập trung vào tính nhất quán và khả năng đọc hiểu. **Dấu hiệu lỗi** tập trung vào đường thực thi, dữ liệu hoặc điều kiện có thể làm hành vi sai. **Vấn đề kiến trúc** tập trung vào cấu trúc, ranh giới, phụ thuộc và các thuộc tính chất lượng ở phạm vi rộng.
+Distinguishing these three categories helps teams interpret findings accurately, assign the right owners, and avoid turning every tool warning into a product defect. **Convention checks** focus on consistency and readability. **Defect indicators** focus on execution paths, data, or conditions that could cause incorrect behavior. **Architectural issues** focus on structure, boundaries, dependencies, and broad-scope quality attributes.
 
-Một cảnh báo có thể xuất hiện trong cùng một tệp mã nhưng cần cách xử lý khác nhau tùy bản chất. Ví dụ, một lớp quá dài có thể là vấn đề về khả năng bảo trì; một biến có thể null trước khi gọi phương thức là dấu hiệu lỗi; một dịch vụ phụ thuộc trực tiếp vào nhiều tầng bên trong của dịch vụ khác có thể phản ánh vấn đề kiến trúc. Bài học này trình bày cách phân loại, xác minh, ưu tiên và xử lý các phát hiện đó trong hoạt động kiểm thử tĩnh.
+Warnings can appear in the very same source file yet require different handling depending on their nature. For instance, an overly long class may be a maintainability concern; a variable that could be null before a method call is a defect indicator; a service depending directly on multiple internal layers of another service may reflect an architectural issue. This lesson explains how to classify, verify, prioritize, and handle such findings in static testing.
 
-## 1. Kiểm thử tĩnh và phạm vi của các loại phát hiện
+## 1. Static Testing and the Scope of Finding Types
 
-### 1.1. Kiểm thử tĩnh là gì?
+### 1.1. What is static testing?
 
-Kiểm thử tĩnh (static testing) là hoạt động đánh giá tạo phẩm phần mềm mà không thực thi chương trình đang được kiểm tra. Tạo phẩm có thể gồm:
+Static testing is the activity of evaluating software artifacts without executing the program under test. Artifacts can include:
 
-- Yêu cầu, tiêu chí chấp nhận và đặc tả.
-- Mô hình nghiệp vụ, sơ đồ kiến trúc và thiết kế.
-- Mã nguồn, script, truy vấn và cấu hình.
-- Định nghĩa API, schema, hợp đồng tích hợp.
-- Tài liệu triển khai, vận hành và hướng dẫn sử dụng.
+- Requirements, acceptance criteria, and specifications.
+- Business models, architecture diagrams, and designs.
+- Source code, scripts, queries, and configurations.
+- API definitions, schemas, and integration contracts.
+- Deployment guides, operational runbooks, and user documentation.
 
-Các phương pháp phổ biến gồm rà soát tài liệu, walkthrough, inspection, code review, phân tích tĩnh tự động, kiểm tra quy tắc phụ thuộc và rà soát kiến trúc.
+Common methods include document reviews, walkthroughs, inspections, code reviews, automated static analysis, dependency rule checks, and architecture reviews.
 
-Kiểm thử tĩnh có thể phát hiện lỗi trước khi chạy chương trình, khi chi phí sửa thường thấp hơn và thông tin về nguyên nhân còn dễ truy vết. Tuy nhiên, nó không quan sát trực tiếp hành vi trong môi trường thực thi. Một cảnh báo cần được diễn giải trong ngữ cảnh; một kết quả phân tích sạch cũng không chứng minh phần mềm không có lỗi.
+Static testing can detect issues before running the program, when fix costs are usually lower and root-cause information is still easy to trace. However, it does not directly observe behavior in a runtime environment. An alert must be interpreted in context; a clean analysis result also does not prove software is defect-free.
 
-### 1.2. Ba nhóm phát hiện
+### 1.2. Three finding categories
 
-**Kiểm tra quy ước (convention checks)** xác nhận tạo phẩm tuân thủ quy tắc đã thống nhất về cách viết, tổ chức hoặc ghi nhận. Ví dụ: định dạng mã, quy tắc đặt tên, thứ tự import, cấu trúc thư mục, cách viết tài liệu và quy tắc lint.
+**Convention checks** verify that artifacts conform to agreed rules on writing, organization, or documentation. Examples: code formatting, naming conventions, import ordering, folder structure, documentation style, and lint rules.
 
-**Dấu hiệu lỗi (defect indicators)** là đặc điểm trong tạo phẩm cho thấy có khả năng tồn tại lỗi chức năng, lỗi dữ liệu, lỗi bảo mật, lỗi xử lý tài nguyên hoặc hành vi không an toàn. Ví dụ: bỏ kiểm tra null, truy vấn không tham số hóa, tài nguyên không được đóng, nhánh điều kiện không bao phủ trường hợp quan trọng hoặc xử lý ngoại lệ bị bỏ qua.
+**Defect indicators** are characteristics in an artifact suggesting the potential presence of functional defects, data errors, security flaws, resource-handling bugs, or unsafe behavior. Examples: missing null checks, unparameterized queries, unclosed resources, conditional branches missing critical cases, or swallowed exceptions.
 
-**Vấn đề kiến trúc (architectural issues)** là điểm yếu trong cấu trúc tổng thể hoặc quan hệ giữa các thành phần có thể làm tăng rủi ro thay đổi, lỗi lan truyền, khó kiểm thử, khó mở rộng hoặc khó vận hành. Ví dụ: phụ thuộc vòng giữa các module, tầng giao diện truy cập trực tiếp cơ sở dữ liệu của module khác, dịch vụ dùng chung trạng thái toàn cục hoặc ranh giới bảo mật không rõ ràng.
+**Architectural issues** are weaknesses in overall structure or relationships between components that can increase change risk, cascading failures, testing difficulty, scalability limits, or operational difficulty. Examples: circular dependencies between modules, UI layers directly accessing another module's database, services sharing global state, or unclear security boundaries.
 
-### 1.3. So sánh theo mục tiêu và bằng chứng
+### 1.3. Comparing by objective and evidence
 
-| Khía cạnh | Kiểm tra quy ước | Dấu hiệu lỗi | Vấn đề kiến trúc |
+| Aspect | Convention checks | Defect indicators | Architectural issues |
 |---|---|---|---|
-| Mục tiêu | Duy trì tính nhất quán và khả năng đọc hiểu | Phát hiện hành vi sai hoặc điều kiện có thể gây lỗi | Đánh giá cấu trúc và quan hệ giữa các thành phần |
-| Phạm vi thường gặp | Dòng mã, tệp, tài liệu hoặc quy tắc nhóm | Biểu thức, đường dữ liệu, hàm, luồng xử lý | Module, dịch vụ, hệ thống hoặc nhiều nhóm |
-| Căn cứ | Quy ước, style guide, quy tắc lint | Ngữ nghĩa ngôn ngữ, luồng điều khiển, luồng dữ liệu, yêu cầu và bảo mật | Nguyên tắc kiến trúc, ranh giới miền, phụ thuộc và thuộc tính chất lượng |
-| Kết quả điển hình | Vi phạm định dạng, tên gọi, cấu trúc | Có thể null, truy cập sai, rò rỉ tài nguyên, lỗi xác thực | Phụ thuộc vòng, ghép nối cao, ranh giới bị phá vỡ |
-| Cách xác minh | Đối chiếu quy tắc đã thống nhất | Phân tích điều kiện kích hoạt và hậu quả; bổ sung kiểm thử khi cần | Rà soát thiết kế, đồ thị phụ thuộc, luồng dữ liệu và tác động liên thành phần |
-| Người xử lý phù hợp | Tác giả mã, nhóm phát triển, người quản lý quy ước | Developer, QA, security hoặc chuyên gia miền liên quan | Tech lead, architect, chủ sở hữu module và các nhóm phụ thuộc |
-| Cách khắc phục | Format, rename, chuẩn hóa hoặc cập nhật quy tắc | Sửa logic, thêm kiểm tra, xử lý lỗi và kiểm thử xác nhận | Điều chỉnh ranh giới, phụ thuộc, giao diện hoặc phân chia trách nhiệm |
+| Objective | Maintain consistency and readability | Detect incorrect behavior or defect-prone conditions | Evaluate structure and relationships among components |
+| Common scope | Line of code, file, document, or team rule | Expression, data path, function, processing flow | Module, service, system, or multiple teams |
+| Basis | Conventions, style guides, lint rules | Language semantics, control flow, data flow, requirements, and security | Architectural principles, domain boundaries, dependencies, and quality attributes |
+| Typical results | Formatting, naming, or structural violations | Nullable dereference, invalid access, resource leak, authentication flaw | Circular dependencies, tight coupling, broken boundaries |
+| Verification method | Cross-check against agreed rules | Analyze trigger conditions and consequences; add tests if needed | Review design, dependency graphs, data flows, and cross-component impact |
+| Suitable owner | Code author, dev team, convention maintainer | Developer, QA, security, or relevant domain specialist | Tech lead, architect, module owner, and dependent teams |
+| Remediation | Format, rename, standardize, or update rule | Fix logic, add checks, handle errors, and verify with tests | Adjust boundaries, dependencies, interfaces, or split responsibilities |
 
-Đây là cách phân loại theo mục đích chính. Một phát hiện có thể thuộc nhiều nhóm. Chẳng hạn, một quy tắc kiến trúc có thể được tự động hóa thành convention check; một vi phạm kiến trúc cũng có thể tạo ra dấu hiệu lỗi. Khi báo cáo, hãy nêu nhóm chính và các tác động liên quan.
+This classification is based on primary intent. A finding can span multiple categories. For instance, an architectural rule might be automated as a convention check; an architectural violation can also create a defect indicator. When reporting, state the primary category and related impacts.
 
-## 2. Kiểm tra quy ước: bảo đảm tính nhất quán
+## 2. Convention Checks: Ensuring Consistency
 
-### 2.1. Quy ước là gì?
+### 2.1. What are conventions?
 
-Quy ước là các quy tắc được nhóm hoặc tổ chức thống nhất để tạo phẩm có cách trình bày và cấu trúc dễ hiểu, dễ rà soát, dễ bảo trì. Quy ước có thể đến từ tiêu chuẩn ngôn ngữ, hướng dẫn nội bộ, yêu cầu dự án hoặc công cụ tự động.
+Conventions are rules agreed upon by a team or organization so artifacts have a presentation and structure that are easy to understand, review, and maintain. Conventions can come from language standards, internal guidelines, project requirements, or automated tools.
 
-Ví dụ:
+Examples:
 
-- Tên lớp dùng PascalCase, tên biến và phương thức theo quy tắc đặt tên đã thống nhất.
-- Mã được định dạng bằng formatter chung.
-- Import không sử dụng được loại bỏ.
-- Các hằng số, cấu hình và tài liệu tuân theo cấu trúc quy định.
-- Phương thức công khai có tài liệu hoặc annotation cần thiết.
-- Không đưa mật khẩu hoặc khóa bí mật vào kho mã.
-- Mỗi module đặt mã trong cấu trúc thư mục được quy định.
+- Class names use PascalCase; variables and methods follow agreed naming rules.
+- Code is formatted using a shared formatter.
+- Unused imports are removed.
+- Constants, configurations, and documents follow defined structures.
+- Public methods have required documentation or annotations.
+- Passwords or secret keys are never committed into the repository.
+- Each module places code in its designated directory layout.
 
-Quy ước giúp giảm tranh luận về phong cách trong code review và giúp người đọc tập trung vào logic. Tuy nhiên, một vi phạm quy ước không tự động đồng nghĩa với lỗi chức năng.
+Conventions reduce style debates during code review and let readers focus on logic. However, a convention violation does not automatically equal a functional defect.
 
-### 2.2. Các loại quy ước thường kiểm tra
+### 2.2. Commonly checked convention types
 
-| Nhóm | Ví dụ | Công cụ hoặc cách kiểm tra |
+| Category | Examples | Tool or check method |
 |---|---|---|
-| Định dạng | Thụt lề, dấu ngoặc, xuống dòng, khoảng trắng | Formatter |
-| Đặt tên | Tên lớp, biến, hằng số, package | Linter hoặc rule tùy chỉnh |
-| Cấu trúc mã | Kích thước tệp, thứ tự thành phần, import | Linter, kiểm tra cấu trúc |
-| Tài liệu | README, API docs, comment bắt buộc | Rà soát hoặc kiểm tra tự động |
-| Quy tắc ngôn ngữ | Cú pháp lỗi thời, API bị đánh dấu deprecated | Compiler và static analyzer |
-| Quy tắc repository | Tệp bắt buộc, vị trí cấu hình, metadata | Script kiểm tra hoặc CI |
-| Quy tắc nhóm | Cách đặt log, xử lý TODO, quy ước review | Checklist và code review |
+| Formatting | Indentation, braces, line breaks, whitespace | Formatter |
+| Naming | Class, variable, constant, package names | Linter or custom rules |
+| Code structure | File size, member ordering, imports | Linter, structure checks |
+| Documentation | README, API docs, mandatory comments | Review or automated checks |
+| Language rules | Deprecated syntax, APIs marked deprecated | Compiler and static analyzer |
+| Repository rules | Required files, config locations, metadata | Check scripts or CI |
+| Team rules | Logging conventions, TODO handling, review conventions | Checklists and code review |
 
-Một số quy tắc có thể mang ý nghĩa chất lượng sâu hơn. Ví dụ, cấm hard-code secret vừa là quy ước bảo mật vừa là kiểm soát phòng ngừa lỗi nghiêm trọng. Vì vậy, không nên chỉ nhìn tên rule; hãy hiểu mục đích và hậu quả nếu vi phạm.
+Some rules carry deeper quality significance. For example, banning hard-coded secrets is both a security convention and a preventive control against severe defects. Therefore, do not look only at the rule name; understand its purpose and the consequences of violating it.
 
-### 2.3. Ví dụ vi phạm quy ước
+### 2.3. Examples of convention violations
 
-Giả sử nhóm yêu cầu tên biến trong Java dùng lowerCamelCase:
+Suppose a team requires variable names in Java to use lowerCamelCase:
 
 ```java
 int TotalAmount = 0;
 int totalAmount = 0;
 ```
 
-Nếu quy tắc đặt tên chỉ nhằm giữ nhất quán, dòng đầu tiên là vi phạm quy ước. Bản thân tên biến đó không chứng minh phép tính sai. Một formatter hoặc linter có thể phát hiện và đề xuất sửa tự động.
+If the naming rule is solely for consistency, the first line is a convention violation. The variable name itself does not prove the calculation is wrong. A formatter or linter can detect it and suggest an automated fix.
 
-Một ví dụ khác là import không dùng:
+Another example is an unused import:
 
 ```java
 import java.util.List;
@@ -98,49 +98,49 @@ class OrderSummary {
 }
 ```
 
-Import `Map` không được sử dụng là vấn đề sạch mã. Nó thường có mức độ thấp và có thể được công cụ loại bỏ. Nhưng nếu một quy tắc import phản ánh ranh giới module hoặc ngăn phụ thuộc tầng không hợp lệ, vi phạm có thể cần phân loại như vấn đề kiến trúc.
+The unused `Map` import is a code-cleanliness issue. It is usually low severity and can be removed by tooling. However, if an import rule reflects module boundaries or prevents invalid layer dependencies, violating it may require classification as an architectural issue.
 
-### 2.4. Khi nào vi phạm quy ước cần được nâng mức?
+### 2.4. When should a convention violation be escalated?
 
-Một quy tắc tưởng như phong cách có thể bảo vệ thuộc tính quan trọng. Ví dụ:
+An apparently stylistic rule may protect a vital attribute. For example:
 
-- Quy tắc cấm ghi log token truy cập bảo vệ dữ liệu xác thực.
-- Quy tắc bắt buộc tham số hóa truy vấn giúp ngăn SQL injection.
-- Quy tắc không bắt ngoại lệ rồi bỏ qua giúp tránh che giấu lỗi.
-- Quy tắc không gọi trực tiếp module nội bộ khác bảo vệ ranh giới kiến trúc.
+- A rule banning logging access tokens protects authentication data.
+- A rule mandating parameterized queries prevents SQL injection.
+- A rule against catching and ignoring exceptions prevents hiding failures.
+- A rule against calling another module's internals directly protects architectural boundaries.
 
-Hãy xem xét mục đích của quy tắc, phạm vi tác động và hậu quả nếu vi phạm. Nếu vi phạm có thể tạo đường khai thác, làm mất dữ liệu hoặc phá vỡ hợp đồng, cần xử lý theo mức rủi ro tương ứng, không xem là lỗi định dạng thông thường.
+Examine the purpose of the rule, its scope of impact, and consequences if broken. If a violation could create an exploit path, cause data loss, or break contracts, handle it according to the corresponding risk level rather than treating it as a routine formatting error.
 
-## 3. Dấu hiệu lỗi: nhận diện khả năng hành vi sai
+## 3. Defect Indicators: Identifying Potential Misbehavior
 
-### 3.1. Dấu hiệu lỗi không phải lúc nào cũng là lỗi đã được xác nhận
+### 3.1. A defect indicator is not always a confirmed defect
 
-Dấu hiệu lỗi là bằng chứng ban đầu cho thấy một đoạn mã hoặc cấu hình có thể dẫn đến hành vi không mong muốn. Công cụ phân tích tĩnh thường phát hiện mẫu đáng ngờ dựa trên quy tắc, luồng dữ liệu hoặc mô hình ngữ nghĩa. Người rà soát cần xác minh:
+A defect indicator is initial evidence that a piece of code or configuration might lead to unwanted behavior. Static analysis tools typically detect suspicious patterns using rules, data flows, or semantic models. Reviewers must verify:
 
-- Đường mã có thể được thực thi trong điều kiện thực tế không?
-- Dữ liệu có thể mang giá trị gây lỗi không?
-- Có kiểm tra hoặc biện pháp bảo vệ ở nơi khác không?
-- Hành vi có vi phạm yêu cầu, quy tắc nghiệp vụ hoặc thuộc tính bảo mật không?
-- Hậu quả là gì và có thể quan sát bằng cách nào?
+- Can the code path be executed under real conditions?
+- Can data hold values that trigger the error?
+- Are there checks or safeguards elsewhere?
+- Does the behavior violate requirements, business rules, or security properties?
+- What is the consequence, and how can it be observed?
 
-Một cảnh báo có thể là false positive nếu điều kiện kích hoạt không thể xảy ra hoặc công cụ không hiểu được biện pháp bảo vệ bên ngoài. Ngược lại, công cụ không cảnh báo không có nghĩa là không tồn tại lỗi; phân tích tĩnh có thể bỏ sót lỗi phụ thuộc môi trường, cấu hình, thời gian hoặc nghiệp vụ.
+An alert can be a false positive if the trigger condition cannot occur or the tool misses external safeguards. Conversely, the absence of warnings does not mean no defects exist; static analysis can miss issues tied to environment, configuration, timing, or business logic.
 
-### 3.2. Các dấu hiệu thường gặp
+### 3.2. Common indicators
 
-| Dấu hiệu | Nguy cơ | Câu hỏi xác minh |
+| Indicator | Risk | Verification questions |
 |---|---|---|
-| Có thể dereference null | NullPointerException hoặc bỏ dở luồng | Giá trị có thể null trong mọi đường gọi không? Có kiểm tra trước đó không? |
-| Bắt ngoại lệ rồi bỏ qua | Lỗi bị che giấu, trạng thái không nhất quán | Người gọi có biết thao tác thất bại không? Có log hoặc cơ chế phục hồi không? |
-| Tài nguyên không được đóng | Rò rỉ file handle, connection hoặc bộ nhớ | Tài nguyên được đóng trong cả nhánh lỗi không? |
-| Truy vấn ghép chuỗi từ đầu vào | SQL injection hoặc truy vấn sai | Đầu vào có được tham số hóa và kiểm soát không? |
-| So sánh chuỗi hoặc số sai ngữ nghĩa | Nhánh logic chạy sai | Kiểu dữ liệu, locale và quy tắc so sánh có phù hợp không? |
-| Điều kiện không thể đạt hoặc nhánh không được xử lý | Logic thiếu hoặc mã chết | Có trạng thái hợp lệ nào không được bao phủ không? |
-| Dùng dữ liệu sau khi đã thay đổi trạng thái | Race condition hoặc dữ liệu lỗi thời | Có đồng thời, callback hoặc transaction liên quan không? |
-| Ghi log dữ liệu nhạy cảm | Rò rỉ thông tin | Log có chứa token, mật khẩu hoặc dữ liệu cá nhân không cần thiết không? |
-| Kiểm tra quyền ở giao diện nhưng thiếu ở API | Truy cập trái phép | Người dùng có thể gọi trực tiếp endpoint không? |
-| Giá trị mặc định không an toàn | Sai cấu hình hoặc mở quyền ngoài ý muốn | Hành vi khi thiếu cấu hình có an toàn và đúng chính sách không? |
+| Potential null dereference | NullPointerException or aborted flow | Can the value be null across all call paths? Is there a prior check? |
+| Catching and ignoring exceptions | Hidden failures, inconsistent state | Does the caller know the operation failed? Is there logging or recovery? |
+| Unclosed resources | File handle, connection, or memory leak | Is the resource closed along error branches as well? |
+| String-concatenated queries from input | SQL injection or broken queries | Is input parameterized and validated? |
+| Semantically wrong string or number comparison | Wrong logic branch executed | Are data types, locale, and comparison rules appropriate? |
+| Unreachable conditions or unhandled branches | Missing logic or dead code | Are any valid states left uncovered? |
+| Using data after state mutation | Race condition or stale data | Are concurrency, callbacks, or transactions involved? |
+| Logging sensitive data | Information leakage | Do logs contain unnecessary tokens, passwords, or personal data? |
+| Authorization check in UI but missing in API | Unauthorized access | Can users call the endpoint directly? |
+| Unsafe default values | Misconfiguration or unintended access | Is behavior when configuration is missing safe and policy-compliant? |
 
-### 3.3. Ví dụ: truy cập đối tượng có thể null
+### 3.3. Example: accessing a potentially null object
 
 ```java
 public String getCustomerName(Order order) {
@@ -148,11 +148,11 @@ public String getCustomerName(Order order) {
 }
 ```
 
-Nếu `order` hoặc `order.getCustomer()` có thể null, lời gọi có thể gây lỗi tại thời điểm chạy. Phân tích tĩnh có thể cảnh báo đường truy cập không được bảo vệ.
+If `order` or `order.getCustomer()` can be null, the call may fail at runtime. Static analysis can flag this unprotected access path.
 
-Cần kiểm tra hợp đồng của phương thức: liệu `order` luôn hợp lệ không? Một đơn hàng có thể chưa gắn khách hàng không? Dữ liệu cũ hoặc đơn khách có thể tạo trạng thái này không? Nếu null là trạng thái hợp lệ, mã cần xử lý rõ ràng. Nếu null bị cấm theo bất biến, cần xác định nơi bảo đảm bất biến và bằng chứng cho bảo đảm đó.
+Check the method contract: is `order` always valid? Can an order exist without an attached customer? Can legacy data or guest orders produce this state? If null is a valid state, the code must handle it explicitly. If null is forbidden by an invariant, identify where that invariant is enforced and the evidence for it.
 
-### 3.4. Ví dụ: bắt ngoại lệ nhưng bỏ qua
+### 3.4. Example: catching an exception but ignoring it
 
 ```java
 try {
@@ -163,19 +163,19 @@ try {
 markOrderAsPaid(order);
 ```
 
-Đây là dấu hiệu lỗi nghiêm trọng hơn một vi phạm định dạng. Nếu thao tác thu tiền thất bại nhưng đơn vẫn được đánh dấu đã thanh toán, trạng thái nghiệp vụ không nhất quán. Cần kiểm tra hợp đồng của `capture`, các loại ngoại lệ, khả năng giao dịch đã được xử lý ở hệ thống ngoài và quy tắc đối soát.
+This is a far more serious defect indicator than a formatting violation. If capturing payment fails yet the order is still marked paid, business state becomes inconsistent. Check `capture`'s contract, exception types, whether the transaction might already be processed externally, and reconciliation rules.
 
-Không nên sửa máy móc bằng cách chỉ ghi log. Cần xác định hành vi đúng khi kết quả thanh toán không rõ: giữ trạng thái chờ, truy vấn lại giao dịch, thử lại an toàn hay chuyển sang đối soát thủ công.
+Do not fix this mechanically by merely adding logging. Determine the right behavior when payment outcome is unclear: keep a pending state, re-query the transaction, retry safely, or route to manual reconciliation.
 
-### 3.5. Ví dụ: dữ liệu đầu vào không được tham số hóa
+### 3.5. Example: unparameterized input data
 
 ```java
 String sql = "SELECT * FROM account WHERE email = '" + email + "'";
 ```
 
-Nếu `email` chịu ảnh hưởng từ đầu vào người dùng, ghép chuỗi trực tiếp có thể tạo lỗ hổng SQL injection. Đây là dấu hiệu bảo mật cần được xác minh theo luồng dữ liệu từ nguồn đầu vào đến điểm thực thi truy vấn.
+If `email` is influenced by user input, direct string concatenation can create an SQL injection vulnerability. This is a security indicator that must be verified along the data flow from input source to query execution point.
 
-Một cách xử lý phổ biến là dùng prepared statement:
+A common remediation is using a prepared statement:
 
 ```java
 String sql = "SELECT * FROM account WHERE email = ?";
@@ -183,51 +183,51 @@ PreparedStatement statement = connection.prepareStatement(sql);
 statement.setString(1, email);
 ```
 
-Đoạn mã tham số hóa giảm nguy cơ injection cho giá trị này. Việc xác nhận hoàn chỉnh vẫn cần xem xét cách xây dựng truy vấn ở các vị trí khác, quyền cơ sở dữ liệu và kiểm thử bảo mật phù hợp.
+Parameterized code reduces injection risk for this value. Full confirmation still requires checking how queries are built elsewhere, database privileges, and appropriate security testing.
 
-### 3.6. Xác minh dấu hiệu trước khi kết luận
+### 3.6. Verifying an indicator before concluding
 
-Một quy trình xác minh hợp lý:
+A sound verification workflow:
 
-1. Đọc cảnh báo, rule ID, vị trí và mức độ tin cậy của công cụ.
-2. Xem ngữ cảnh mã và các hàm gọi liên quan.
-3. Theo dõi nguồn dữ liệu, điều kiện và đường đi đến điểm có nguy cơ.
-4. Kiểm tra các biện pháp bảo vệ hoặc bất biến đã được xác nhận.
-5. Xác định hậu quả và yêu cầu bị vi phạm.
-6. Nếu cần, thiết kế kiểm thử động hoặc kiểm thử bảo mật để xác nhận hành vi.
-7. Ghi kết luận: lỗi đã xác nhận, cảnh báo hợp lệ nhưng cần kiểm soát khác, false positive có căn cứ hoặc chưa đủ thông tin.
+1. Read the warning, rule ID, location, and tool confidence level.
+2. Inspect surrounding code context and related callers.
+3. Trace the data source, conditions, and path to the risky sink.
+4. Check safeguards or verified invariants.
+5. Identify consequences and violated requirements.
+6. If needed, design dynamic or security tests to confirm behavior.
+7. Record the conclusion: confirmed defect, valid alert requiring other controls, justified false positive, or insufficient info.
 
-Không nên loại bỏ cảnh báo chỉ vì chưa tái hiện được trong một lần chạy. Một đường lỗi hiếm hoặc phụ thuộc dữ liệu có thể khó tái hiện nhưng vẫn là rủi ro thật.
+Do not dismiss an alert simply because it was not reproduced in a single run. A rare or data-dependent failure path may be hard to reproduce yet remain a real risk.
 
-## 4. Vấn đề kiến trúc: nhận diện rủi ro ở cấp cấu trúc
+## 4. Architectural Issues: Identifying Structural Risks
 
-### 4.1. Kiến trúc phần mềm là gì?
+### 4.1. What is software architecture?
 
-Kiến trúc mô tả cấu trúc chính của hệ thống, trách nhiệm của các thành phần, cách chúng tương tác, ranh giới dữ liệu và những quyết định ảnh hưởng lâu dài đến chất lượng. Vấn đề kiến trúc thường không nằm ở một dòng mã riêng lẻ mà thể hiện qua nhiều thành phần hoặc qua cách hệ thống phát triển theo thời gian.
+Architecture describes the system's primary structure, component responsibilities, interactions, data boundaries, and decisions with long-term quality impact. Architectural issues rarely reside on a single line of code; instead, they appear across multiple components or in how the system evolves over time.
 
-Một vấn đề kiến trúc có thể không làm chương trình thất bại ngay hôm nay. Tuy nhiên, nó có thể làm thay đổi sau này trở nên nguy hiểm, kiểm thử khó hơn, sự cố lan rộng hoặc hệ thống không đáp ứng được yêu cầu về hiệu năng, bảo mật và khả năng mở rộng.
+An architectural issue may not break the program today. However, it can make future changes dangerous, testing harder, outages wider, or prevent the system from meeting performance, security, and scalability requirements.
 
-### 4.2. Các dạng vấn đề kiến trúc phổ biến
+### 4.2. Common forms of architectural issues
 
-| Dạng vấn đề | Biểu hiện | Rủi ro lâu dài |
+| Issue pattern | Manifestation | Long-term risk |
 |---|---|---|
-| Phụ thuộc vòng | Module A gọi B, B lại phụ thuộc A | Khó triển khai, kiểm thử và thay đổi độc lập |
-| Ghép nối cao | Một module biết quá nhiều chi tiết nội bộ của module khác | Thay đổi nhỏ lan rộng qua nhiều thành phần |
-| Ranh giới trách nhiệm mờ | Nhiều dịch vụ cùng thực hiện một quy tắc hoặc cùng sở hữu dữ liệu | Kết quả không nhất quán, khó xác định chủ sở hữu |
-| Vi phạm phân tầng | Giao diện truy cập trực tiếp cơ sở dữ liệu hoặc logic nội bộ của module khác | Khó thay thế, kiểm soát và bảo trì |
-| Phụ thuộc hạ tầng xuyên miền | Logic nghiệp vụ gắn chặt với framework hoặc nhà cung cấp | Khó chuyển đổi, thử nghiệm và cô lập |
-| Trạng thái dùng chung không kiểm soát | Nhiều thành phần ghi cùng một trạng thái | Race condition, sai lệch dữ liệu |
-| Ranh giới bảo mật yếu | Dịch vụ tin cậy dữ liệu hoặc quyền do thành phần khác gửi mà không xác minh | Leo thang quyền và truy cập trái phép |
-| Xử lý lỗi lan truyền | Một dịch vụ lỗi khiến nhiều dịch vụ khác treo hoặc cạn tài nguyên | Sự cố diện rộng, khó phục hồi |
-| Thiếu khả năng quan sát | Không có mã tương quan, log hoặc metric phù hợp | Khó phát hiện và chẩn đoán sự cố |
-| Mở rộng không phù hợp | Thành phần có trạng thái cục bộ hoặc phụ thuộc tài nguyên đơn lẻ | Khó mở rộng tải và giảm tính sẵn sàng |
+| Circular dependencies | Module A calls B, and B depends back on A | Hard to deploy, test, and modify independently |
+| Tight coupling | One module knows too many internal details of another | Small changes ripple across many components |
+| Blurred responsibility boundaries | Multiple services enforce the same rule or share data ownership | Inconsistent results, unclear ownership |
+| Layering violations | UI accesses database or internal logic of another module directly | Hard to replace, govern, and maintain |
+| Cross-cutting infrastructure coupling | Business logic tightly bound to framework or vendor | Hard to migrate, test, and isolate |
+| Uncontrolled shared state | Multiple components write to the same state | Race conditions, data divergence |
+| Weak security boundaries | Services trust data or permissions sent by others without verification | Privilege escalation and unauthorized access |
+| Cascading error handling | One failing service stalls or exhausts resources across others | Widespread outages, hard recovery |
+| Lack of observability | Missing correlation IDs, logs, or appropriate metrics | Hard to detect and diagnose incidents |
+| Improper scaling | Components hold local state or depend on single-point resources | Hard to scale under load and reduced availability |
 
-### 4.3. Ví dụ: vi phạm ranh giới module
+### 4.3. Example: violating module boundaries
 
-Giả sử module `Order` cần thông tin giá từ module `Pricing`. Một cách thiết kế là gọi giao diện công khai của Pricing. Một cách khác là truy cập trực tiếp bảng dữ liệu hoặc lớp nội bộ của Pricing.
+Suppose the `Order` module needs pricing information from the `Pricing` module. One design calls Pricing's public interface. Another directly accesses Pricing's database tables or internal classes.
 
 ```text
-Cách có ranh giới rõ:
+Design with clear boundaries:
 
 Order Service
      |
@@ -238,7 +238,7 @@ Pricing API
 Pricing data
 
 
-Cách phụ thuộc nội bộ:
+Internal dependency approach:
 
 Order Service
      |
@@ -249,276 +249,276 @@ Pricing internal repository
 Pricing database
 ```
 
-Cách thứ hai có thể hoạt động trong ngắn hạn nhưng khiến Order phụ thuộc vào chi tiết triển khai của Pricing. Khi Pricing đổi schema hoặc cách tính giá, Order có thể bị ảnh hưởng dù hợp đồng nghiệp vụ không đổi.
+The second approach may work short-term yet couples Order to Pricing's implementation details. When Pricing changes its schema or calculation logic, Order can break even though the business contract did not change.
 
-Đây là vấn đề kiến trúc vì nó liên quan đến quyền sở hữu và ranh giới module. Nó có thể đồng thời tạo ra dấu hiệu lỗi nếu truy cập trực tiếp làm bỏ qua quy tắc kiểm tra giá, thuế hoặc quyền hạn.
+This is an architectural issue because it involves ownership and module boundaries. It can simultaneously create a defect indicator if direct access bypasses pricing, tax, or permission checks.
 
-### 4.4. Phân biệt vấn đề kiến trúc với vấn đề mã cục bộ
+### 4.4. Distinguishing architectural issues from local code issues
 
-Một phương thức dài chưa chắc là vấn đề kiến trúc. Nó có thể là vấn đề khả năng đọc hoặc dấu hiệu logic phức tạp cần rà soát. Ngược lại, một dòng import duy nhất có thể vi phạm ranh giới module và phản ánh vấn đề kiến trúc.
+A long method is not necessarily an architectural issue. It may be a readability issue or an indicator of complex logic needing review. Conversely, a single import line can violate module boundaries and reflect an architectural issue.
 
-Để phân biệt, hãy hỏi:
+To distinguish them, ask:
 
-- Phát hiện có ảnh hưởng đến trách nhiệm hoặc ranh giới giữa các thành phần không?
-- Có tạo ra phụ thuộc khó thay đổi hoặc khó kiểm thử độc lập không?
-- Có ảnh hưởng đến nhiều luồng hoặc nhiều nhóm không?
-- Có làm suy giảm thuộc tính chất lượng ở cấp hệ thống không?
-- Có thể sửa cục bộ mà không cần thay đổi thiết kế hay không?
+- Does the finding affect responsibilities or boundaries between components?
+- Does it create dependencies that are hard to change or test independently?
+- Does it affect multiple flows or multiple teams?
+- Does it degrade system-level quality attributes?
+- Can it be fixed locally without changing the design?
 
-Nếu vấn đề nằm ở cách một thành phần được tổ chức nội bộ và có thể khắc phục trong phạm vi đó, có thể là vấn đề mã cục bộ. Nếu nó xuất phát từ quan hệ giữa thành phần hoặc quyết định cấu trúc dài hạn, cần xem xét ở cấp kiến trúc.
+If the issue lies in how one component is organized internally and can be fixed within that scope, it may be a local code issue. If it stems from relationships between components or long-term structural decisions, it must be examined at the architectural level.
 
-## 5. Các phương pháp phát hiện và kiểm tra
+## 5. Detection and Verification Methods
 
-Không có một công cụ duy nhất phát hiện đầy đủ cả quy ước, dấu hiệu lỗi và vấn đề kiến trúc. Cần phối hợp công cụ tự động với rà soát của con người.
+No single tool detects all conventions, defect indicators, and architectural issues completely. Automated tools must be combined with human review.
 
-### 5.1. Kiểm tra quy ước
+### 5.1. Convention checks
 
-Công cụ phù hợp:
+Suitable tools:
 
-- Formatter để chuẩn hóa cách trình bày.
-- Linter để phát hiện vi phạm quy tắc mã.
-- Compiler hoặc kiểm tra kiểu để phát hiện cú pháp và kiểu không hợp lệ.
-- Kiểm tra cấu trúc repository để xác nhận vị trí và tệp bắt buộc.
-- Hook hoặc pipeline CI để ngăn vi phạm lặp lại.
+- Formatters to standardize presentation.
+- Linters to catch code rule violations.
+- Compilers or type checkers to catch invalid syntax and types.
+- Repository structure checks to confirm required paths and files.
+- Hooks or CI pipelines to prevent repeat violations.
 
-Quy tắc nên được thống nhất, có tài liệu và áp dụng nhất quán. Với quy tắc có thể tự động sửa an toàn, nên dùng formatter hoặc quick fix. Tránh tạo quá nhiều quy tắc tùy ý khiến nhóm tập trung vào hình thức mà bỏ qua chất lượng thực.
+Rules should be agreed upon, documented, and applied consistently. For rules that can be safely auto-fixed, use formatters or quick fixes. Avoid creating too many arbitrary rules that make the team focus on form over real quality.
 
-### 5.2. Phân tích dấu hiệu lỗi
+### 5.2. Defect indicator analysis
 
-Công cụ phân tích tĩnh (static analysis) có thể kiểm tra:
+Static analysis tools can check:
 
-- Luồng điều khiển và đường đi dữ liệu.
-- Giá trị có thể null hoặc không được khởi tạo.
-- Tài nguyên không được giải phóng.
-- Mã chết và nhánh không thể đạt.
-- API nguy hiểm hoặc đã lỗi thời.
-- Lỗ hổng bảo mật theo mẫu đã biết.
-- Độ phức tạp và cấu trúc dễ gây lỗi.
+- Control flows and data paths.
+- Potentially null or uninitialized values.
+- Unreleased resources.
+- Dead code and unreachable branches.
+- Dangerous or deprecated APIs.
+- Security vulnerabilities matching known patterns.
+- Complexity and error-prone structures.
 
-Một số công cụ phân tích luồng dữ liệu từ nguồn không tin cậy đến điểm nhạy cảm, chẳng hạn đầu vào người dùng đến truy vấn SQL hoặc lệnh hệ thống. Kết quả cần được triage vì độ chính xác phụ thuộc vào mô hình, cấu hình và hiểu biết của công cụ về framework.
+Some tools analyze data flow from untrusted sources to sensitive sinks, such as user input reaching SQL queries or system commands. Results require triage because accuracy depends on models, configuration, and the tool's understanding of frameworks.
 
-### 5.3. Kiểm tra kiến trúc
+### 5.3. Architecture checks
 
-Các cách tiếp cận thường dùng:
+Common approaches:
 
-- Rà soát sơ đồ thành phần, luồng dữ liệu và ranh giới triển khai.
-- Phân tích đồ thị phụ thuộc giữa package, module hoặc service.
-- Kiểm tra quy tắc phân tầng và hướng phụ thuộc.
-- Phát hiện chu trình trong đồ thị module.
-- Rà soát hợp đồng API và quyền sở hữu dữ liệu.
-- Đánh giá các quyết định kiến trúc (Architecture Decision Records, ADR).
-- Dùng architecture fitness functions để kiểm tra các quy tắc cấu trúc lặp lại trong CI.
+- Reviewing component diagrams, data flows, and deployment boundaries.
+- Analyzing dependency graphs across packages, modules, or services.
+- Checking layering rules and dependency directions.
+- Detecting cycles in module graphs.
+- Reviewing API contracts and data ownership.
+- Evaluating Architecture Decision Records (ADRs).
+- Using architecture fitness functions to check structural rules repeatedly in CI.
 
-Ví dụ, một quy tắc có thể yêu cầu module giao diện không phụ thuộc trực tiếp vào repository của module dữ liệu. Một kiểm tra kiến trúc tự động có thể phát hiện import vi phạm. Tuy nhiên, công cụ không thể tự quyết định liệu ranh giới đó có đúng với mô hình nghiệp vụ hay không; cần rà soát thiết kế và người chịu trách nhiệm kiến trúc.
+For example, a rule may require that UI modules never depend directly on data-module repositories. An automated architecture check can flag violating imports. However, tools cannot decide whether that boundary aligns with the business model; design review and architecture owners are required.
 
-### 5.4. Vai trò của review thủ công
+### 5.4. Role of manual review
 
-Review thủ công đặc biệt quan trọng khi đánh giá:
+Manual review is especially important when evaluating:
 
-- Yêu cầu và tiêu chí chấp nhận có mâu thuẫn không.
-- Tên và trách nhiệm thành phần có phản ánh đúng miền nghiệp vụ không.
-- Một cảnh báo có hợp lệ trong ngữ cảnh cụ thể không.
-- Thiết kế có xử lý đúng lỗi, phục hồi và tình huống hiếm không.
-- Ranh giới module có phù hợp với quyền sở hữu dữ liệu và thay đổi không.
-- Các đánh đổi kiến trúc có được ghi nhận và chấp nhận không.
+- Whether requirements and acceptance criteria contradict each other.
+- Whether component names and responsibilities accurately reflect the business domain.
+- Whether an alert is valid in a specific context.
+- Whether the design properly handles errors, recovery, and rare cases.
+- Whether module boundaries match data and change ownership.
+- Whether architectural trade-offs are documented and accepted.
 
-Công cụ tự động tốt ở việc áp dụng quy tắc lặp lại và quét số lượng lớn tạo phẩm. Con người tốt hơn ở việc hiểu mục tiêu, bối cảnh và đánh đổi. Hai cách cần bổ trợ nhau.
+Automated tools excel at applying repeatable rules and scanning large numbers of artifacts. Humans excel at understanding goals, context, and trade-offs. Both approaches must complement each other.
 
-## 6. Phân loại và ưu tiên phát hiện
+## 6. Classifying and Prioritizing Findings
 
-Một danh sách cảnh báo dài không đồng nghĩa với hiểu biết rõ về rủi ro. Cần triage từng phát hiện theo bản chất, độ tin cậy, hậu quả và phạm vi.
+A long list of alerts does not equal a clear understanding of risk. Each finding must be triaged by nature, confidence, consequence, and scope.
 
-### 6.1. Ghi nhận thông tin tối thiểu
+### 6.1. Minimum information to record
 
-Mỗi phát hiện nên có:
+Each finding should include:
 
-- ID hoặc mã cảnh báo.
-- Loại chính: quy ước, dấu hiệu lỗi hoặc kiến trúc.
-- Nguồn: công cụ, review, tài liệu hoặc quy tắc.
-- Vị trí và phạm vi ảnh hưởng.
-- Mô tả điều kiện hoặc quy tắc bị vi phạm.
-- Mức độ tin cậy của phát hiện.
-- Hậu quả nếu không xử lý.
-- Đề xuất xác minh hoặc khắc phục.
-- Người phụ trách và trạng thái xử lý.
+- ID or alert code.
+- Primary type: convention, defect indicator, or architecture.
+- Source: tool, review, document, or rule.
+- Location and impacted scope.
+- Description of the violated condition or rule.
+- Confidence level of the finding.
+- Consequence if left unresolved.
+- Proposed verification or remediation.
+- Owner and handling status.
 
-Không chỉ ghi “lint fail” hoặc “architecture warning”. Cần nêu rule, lý do và điều gì có thể xảy ra nếu không xử lý.
+Do not write only "lint fail" or "architecture warning." State the rule, rationale, and what could go wrong if left unaddressed.
 
-### 6.2. Đánh giá mức độ nghiêm trọng và độ tin cậy
+### 6.2. Evaluating severity and confidence
 
-Hai khía cạnh cần tách riêng:
+Two dimensions must be kept separate:
 
-- **Mức độ nghiêm trọng (severity):** hậu quả nếu phát hiện là đúng.
-- **Độ tin cậy (confidence):** mức chắc chắn rằng phát hiện phản ánh vấn đề thật trong bối cảnh hiện tại.
+- **Severity:** the consequence if the finding is true.
+- **Confidence:** certainty that the finding reflects a real issue in the current context.
 
-Ví dụ, cảnh báo có thể có hậu quả rất nghiêm trọng nhưng độ tin cậy thấp vì công cụ chưa hiểu một cơ chế bảo vệ. Cần ưu tiên xác minh nhanh, không tự động coi là lỗi đã xác nhận. Một vi phạm định dạng có độ tin cậy cao nhưng hậu quả thấp có thể được sửa tự động trong pipeline.
+For instance, an alert may carry severe consequences yet low confidence because the tool did not recognize a safeguard. Prioritize rapid verification rather than automatically treating it as a confirmed defect. A formatting violation with high confidence yet low consequence can be auto-fixed in the pipeline.
 
-Có thể dùng ma trận định tính:
+A qualitative matrix can be used:
 
-| Độ tin cậy | Hậu quả thấp | Hậu quả cao |
+| Confidence | Low consequence | High consequence |
 |---|---|---|
-| Cao | Sửa theo quy trình thông thường hoặc tự động | Ưu tiên khắc phục và kiểm tra bằng chứng |
-| Trung bình | Xem xét trong đợt dọn mã hoặc review | Xác minh sớm, đánh giá biện pháp kiểm soát |
-| Thấp | Ghi nhận, tinh chỉnh rule hoặc đóng khi có căn cứ | Chuyển chuyên gia xác minh; không bỏ qua chỉ vì chưa chắc chắn |
+| High | Fix via normal workflow or automatically | Prioritize remediation and verify evidence |
+| Medium | Address during code cleanup or review | Verify early, evaluate controls |
+| Low | Log, tune rule, or close with rationale | Escalate to specialist for verification; do not ignore solely due to uncertainty |
 
-### 6.3. Phân biệt false positive, accepted risk và defect
+### 6.3. Distinguishing false positive, accepted risk, and defect
 
-- **False positive:** cảnh báo không phản ánh vấn đề trong ngữ cảnh cụ thể; cần ghi căn cứ đóng hoặc điều chỉnh rule.
-- **Defect đã xác nhận:** có bằng chứng rằng hành vi hoặc cấu trúc vi phạm yêu cầu, quy tắc hoặc thuộc tính chất lượng.
-- **Accepted risk:** vấn đề hoặc rủi ro được nhận diện nhưng người có thẩm quyền chấp nhận tạm thời hoặc trong phạm vi nhất định, kèm lý do và điều kiện xem xét.
-- **Needs investigation:** chưa đủ bằng chứng để kết luận; cần xác định người xử lý và mốc xác minh.
+- **False positive:** the alert does not reflect an issue in the specific context; record rationale to close or tune the rule.
+- **Confirmed defect:** there is evidence that behavior or structure violates requirements, rules, or quality attributes.
+- **Accepted risk:** an issue or risk is identified, yet authorized personnel accept it temporarily or within a defined scope, with rationale and review conditions.
+- **Needs investigation:** insufficient evidence to conclude; assign an owner and verification milestone.
 
-Không nên dùng trạng thái false positive để tránh xử lý một cảnh báo khó sửa. Nếu phát hiện có thật nhưng được chấp nhận, phải ghi là rủi ro được chấp nhận cùng người phê duyệt.
+Do not use false positive status to avoid fixing a hard-to-resolve alert. If a finding is real yet accepted, record it as an accepted risk with an approver.
 
-### 6.4. Ví dụ triage một nhóm kết quả
+### 6.4. Example of triaging a set of results
 
-| Phát hiện | Phân loại chính | Đánh giá ban đầu | Hành động |
+| Finding | Primary classification | Initial assessment | Action |
 |---|---|---|---|
-| Biến không theo quy tắc lowerCamelCase | Quy ước | Tin cậy cao, tác động thấp nếu chỉ là phong cách | Sửa hoặc formatter tự động |
-| Có thể gọi phương thức trên giá trị null | Dấu hiệu lỗi | Cần kiểm tra đường dữ liệu và điều kiện | Xác minh nullability, bổ sung xử lý và kiểm thử |
-| Truy vấn ghép trực tiếp đầu vào người dùng | Dấu hiệu lỗi bảo mật | Có thể nghiêm trọng; cần xác nhận nguồn dữ liệu và điểm thực thi | Ưu tiên rà soát và kiểm thử bảo mật |
-| Module A import repository nội bộ của Module B | Kiến trúc | Phụ thuộc ranh giới đã thống nhất | Rà soát hợp đồng và hướng phụ thuộc |
-| Một phương thức có nhiều nhánh điều kiện | Dấu hiệu cần xem xét | Có thể chỉ là logic phức tạp; chưa đủ kết luận lỗi | Rà soát yêu cầu, nhánh và khả năng kiểm thử |
-| Một package không có README theo quy ước | Quy ước | Tác động phụ thuộc yêu cầu tài liệu | Bổ sung tài liệu hoặc cập nhật quy tắc nếu không cần |
+| Variable violates lowerCamelCase rule | Convention | High confidence, low impact if purely stylistic | Fix or auto-format |
+| Potential method call on null value | Defect indicator | Need to check data path and conditions | Verify nullability, add handling and tests |
+| Query directly concatenates user input | Security defect indicator | Potentially severe; need to confirm data source and sink | Prioritize security review and testing |
+| Module A imports internal repository of Module B | Architecture | Violates agreed boundary | Review contract and dependency direction |
+| A method has many conditional branches | Indicator needing review | May simply be complex logic; insufficient to conclude defect | Review requirements, branches, and testability |
+| A package lacks a README per convention | Convention | Impact depends on documentation requirements | Add documentation or update rule if unnecessary |
 
-## 7. Kết nối phát hiện tĩnh với kiểm thử động
+## 7. Connecting Static Findings with Dynamic Testing
 
-Kiểm thử tĩnh và kiểm thử động cung cấp các loại bằng chứng khác nhau. Phát hiện tĩnh có thể chỉ ra đường mã nguy hiểm mà kiểm thử hiện tại chưa đi qua. Kiểm thử động có thể xác nhận hành vi trong điều kiện thực thi cụ thể nhưng không bao phủ mọi đường đi.
+Static testing and dynamic testing provide different types of evidence. Static findings can point out risky code paths not yet exercised by current tests. Dynamic testing can confirm behavior under specific runtime conditions yet cannot cover all paths.
 
-### 7.1. Khi nào cần bổ sung kiểm thử động?
+### 7.1. When is additional dynamic testing needed?
 
-Bổ sung kiểm thử khi cần xác nhận:
+Add tests when needing to confirm:
 
-- Điều kiện kích hoạt cảnh báo có thể xảy ra với dữ liệu hợp lệ không.
-- Hành vi sai có thể tái hiện trong môi trường thực thi không.
-- Một thay đổi khắc phục đã xử lý đúng trường hợp lỗi và không gây hồi quy.
-- Một rủi ro bảo mật có thể bị khai thác trong cấu hình thực tế không.
-- Một vấn đề kiến trúc tạo ra tác động đo được đến hiệu năng, độ sẵn sàng hoặc phục hồi không.
+- Whether trigger conditions for an alert can occur with valid data.
+- Whether incorrect behavior is reproducible at runtime.
+- Whether a fix properly handles the error case without causing regressions.
+- Whether a security risk is exploitable under real configurations.
+- Whether an architectural issue causes measurable impacts on performance, availability, or recovery.
 
-Không phải mọi vi phạm quy ước đều cần kiểm thử động. Đổi tên biến hoặc chuẩn hóa định dạng thường chỉ cần xác nhận diff và chạy kiểm tra cơ bản. Nhưng thay đổi xử lý ngoại lệ, quyền hạn hoặc phụ thuộc cần kiểm thử phù hợp.
+Not every convention violation needs dynamic testing. Renaming variables or standardizing formatting usually only needs diff confirmation and basic checks. Changes to exception handling, permissions, or dependencies require appropriate tests.
 
-### 7.2. Ví dụ kết hợp tĩnh và động
+### 7.2. Example combining static and dynamic testing
 
-Giả sử phân tích tĩnh phát hiện một nhánh xử lý thanh toán bắt `PaymentException` nhưng không cập nhật trạng thái đơn.
+Suppose static analysis flags a payment-handling branch that catches `PaymentException` without updating order status.
 
-- Phân tích tĩnh chỉ ra đường mã có thể bỏ qua xử lý khi thanh toán thất bại.
-- Rà soát yêu cầu xác định đơn phải ở trạng thái chờ hoặc thất bại, tùy kết quả đối soát.
-- Kiểm thử tích hợp mô phỏng lỗi từ cổng thanh toán.
-- Kiểm thử E2E xác nhận khách không nhận thông báo thanh toán thành công sai.
-- Kiểm tra dữ liệu xác nhận không có đơn đã thanh toán khi giao dịch chưa thành công.
+- Static analysis points out the code path that can skip handling when payment fails.
+- Requirements review clarifies the order must be pending or failed depending on reconciliation results.
+- Integration tests simulate errors from the payment gateway.
+- E2E tests confirm customers do not receive false payment-success notifications.
+- Data checks confirm no paid orders exist when the transaction has not succeeded.
 
-Bằng chứng từ các hoạt động này giúp xác nhận lỗi, kiểm tra cách sửa và đánh giá tác động đến hành trình.
+Evidence from these activities confirms the defect, verifies the fix, and assesses impact on the journey.
 
-### 7.3. Không dùng kiểm thử động để thay thế rà soát kiến trúc
+### 7.3. Do not replace architectural review with dynamic testing
 
-Một hệ thống có thể vượt qua mọi kiểm thử chức năng hiện tại nhưng vẫn có phụ thuộc vòng, quyền sở hữu dữ liệu mơ hồ hoặc chi phí thay đổi rất cao. Những vấn đề này cần được đánh giá ở cấp cấu trúc, có thể kết hợp kiểm tra phụ thuộc tự động và review kiến trúc.
+A system can pass all current functional tests yet still suffer from circular dependencies, unclear data ownership, or very high change costs. These issues must be evaluated structurally, combining automated dependency checks with architectural review.
 
-Ngược lại, một thiết kế kiến trúc tốt cũng không chứng minh logic từng phương thức không có lỗi. Cần giữ cả hai loại bằng chứng.
+Conversely, a sound architectural design does not prove every method's logic is bug-free. Maintain both types of evidence.
 
-## 8. Đưa kiểm tra tĩnh vào quy trình phát triển
+## 8. Integrating Static Checks into the Development Workflow
 
-### 8.1. Kiểm tra sớm và thường xuyên
+### 8.1. Checking early and often
 
-Nên chạy các kiểm tra nhanh tại máy phát triển hoặc pre-commit khi phù hợp, sau đó chạy bộ kiểm tra đầy đủ hơn trong CI. Điều này giúp tác giả nhận phản hồi gần thời điểm tạo lỗi.
+Run fast checks on developer machines or pre-commit when appropriate, then run fuller suites in CI. This gives authors feedback close to when defects are introduced.
 
-Ví dụ một pipeline khái quát:
+Example overview pipeline:
 
 ```mermaid
 flowchart TD
-    A[Thay đổi mã và tài liệu] --> B[Formatter và convention checks]
-    B --> C[Compiler và static analysis]
-    C --> D[Kiểm tra quy tắc phụ thuộc kiến trúc]
-    D --> E[Code review và triage]
-    E --> F{Phát hiện có rủi ro?}
-    F -- Có --> G[Xác minh, sửa hoặc ghi nhận chấp nhận rủi ro]
-    G --> H[Kiểm thử động phù hợp]
-    F -- Không --> H
-    H --> I[Đánh giá bằng chứng và hoàn tất]
+    A[Code and document changes] --> B[Formatter and convention checks]
+    B --> C[Compiler and static analysis]
+    C --> D[Architecture dependency rule checks]
+    D --> E[Code review and triage]
+    E --> F{Does finding carry risk?}
+    F -- Yes --> G[Verify, fix, or log risk acceptance]
+    G --> H[Appropriate dynamic testing]
+    F -- No --> H
+    H --> I[Evaluate evidence and complete]
 ```
 
-Thứ tự thực tế có thể thay đổi theo thời gian chạy và công cụ. Các kiểm tra rẻ, nhanh nên chạy sớm; phân tích sâu và review có thể chạy ở bước tiếp theo. Các phát hiện nghiêm trọng cần có quy tắc xử lý rõ ràng trước khi hợp nhất hoặc phát hành.
+Actual order can vary by runtime and tools. Cheap, fast checks should run early; deep analysis and reviews follow. Critical findings need clear handling rules before merge or release.
 
-### 8.2. Quản lý baseline
+### 8.2. Managing baselines
 
-Trong hệ thống cũ, có thể tồn tại nhiều cảnh báo trước khi áp dụng công cụ. Nếu bật một rule mới và yêu cầu xử lý toàn bộ ngay lập tức, nhóm có thể bị quá tải.
+In legacy systems, many alerts may exist before adopting tools. Turning on a new rule and demanding everything be fixed immediately can overwhelm the team.
 
-Baseline là tập kết quả đã biết tại một thời điểm để nhóm phân biệt cảnh báo cũ với cảnh báo mới. Cần:
+A baseline is a set of known results at a point in time allowing the team to distinguish old alerts from new ones. You should:
 
-- Ghi phiên bản công cụ và cấu hình rule.
-- Lưu trạng thái baseline có thể truy vết.
-- Ưu tiên không để phát sinh thêm vi phạm nghiêm trọng.
-- Xử lý dần cảnh báo cũ theo rủi ro và kế hoạch.
-- Rà soát lại baseline khi rule hoặc kiến trúc thay đổi.
+- Record tool version and rule configuration.
+- Store traceable baseline state.
+- Prioritize preventing new critical violations.
+- Gradually address old alerts based on risk and planning.
+- Re-review the baseline when rules or architecture change.
 
-Baseline không phải danh sách miễn trừ vĩnh viễn. Mỗi ngoại lệ cần có lý do, chủ sở hữu và thời hạn xem xét nếu rủi ro còn đáng kể.
+A baseline is not a permanent exemption list. Every exception needs a rationale, owner, and review deadline if risk remains significant.
 
-### 8.3. Cấu hình rule phù hợp
+### 8.3. Configuring appropriate rules
 
-Một bộ rule quá rộng có thể tạo nhiều cảnh báo nhiễu; bộ rule quá yếu có thể bỏ sót vấn đề. Nên:
+An overly broad rule set generates noisy warnings; a weak rule set misses issues. You should:
 
-- Chọn rule liên quan đến ngôn ngữ, framework và rủi ro của sản phẩm.
-- Phân biệt rule bắt buộc và rule khuyến nghị.
-- Thống nhất mức độ nghiêm trọng.
-- Kiểm tra false positive và điều kiện loại trừ.
-- Rà soát rule khi có thay đổi công nghệ hoặc sự cố mới.
-- Ghi lý do cho ngoại lệ và tránh tắt rule ở phạm vi rộng khi chỉ có một trường hợp đặc biệt.
+- Choose rules relevant to the language, framework, and product risks.
+- Distinguish mandatory rules from recommended rules.
+- Align on severity levels.
+- Check false positives and exclusion conditions.
+- Review rules when technology changes or new incidents occur.
+- Document reasons for exceptions and avoid disabling rules broadly for a single special case.
 
-### 8.4. Đo lường hiệu quả thay vì chỉ đếm cảnh báo
+### 8.4. Measuring effectiveness instead of just counting alerts
 
-Các chỉ số có thể hữu ích:
+Useful metrics can include:
 
-- Số phát hiện mới theo nhóm và mức độ nghiêm trọng.
-- Tỷ lệ cảnh báo được xác nhận là lỗi.
-- Thời gian từ phát hiện đến xác minh và khắc phục.
-- Số lỗi nghiêm trọng lọt qua kiểm tra tĩnh.
-- Số ngoại lệ hoặc rule bị vô hiệu hóa.
-- Tỷ lệ module tuân thủ quy tắc kiến trúc.
-- Xu hướng phụ thuộc vòng hoặc vi phạm ranh giới.
-- Mức độ giảm lỗi lặp lại sau khi bổ sung rule.
+- New findings by category and severity.
+- Rate of alerts confirmed as defects.
+- Time from detection to verification and remediation.
+- Number of critical defects escaping static checks.
+- Number of exceptions or disabled rules.
+- Percentage of modules complying with architectural rules.
+- Trends in circular dependencies or boundary violations.
+- Reduction in recurring defects after adding rules.
 
-Không nên dùng số lượng cảnh báo thấp làm mục tiêu duy nhất. Một nhóm có thể giảm cảnh báo bằng cách tắt rule, làm giảm khả năng phát hiện. Chỉ số cần phản ánh chất lượng và khả năng kiểm soát rủi ro.
+Do not make a low alert count the sole goal. A team could lower alert counts by disabling rules, weakening detection capability. Metrics must reflect quality and risk control.
 
-## 9. Quy trình xử lý một phát hiện tĩnh
+## 9. Process for Handling a Static Finding
 
-Một quy trình nhất quán giúp phát hiện được xử lý đến cùng:
+A consistent process ensures findings are handled through to completion:
 
-1. **Thu nhận:** lưu rule, vị trí, mô tả, công cụ và phiên bản.
-2. **Phân loại:** xác định quy ước, dấu hiệu lỗi hay vấn đề kiến trúc.
-3. **Triage:** đánh giá độ tin cậy, hậu quả, phạm vi và mức ưu tiên.
-4. **Xác minh:** đọc ngữ cảnh, kiểm tra yêu cầu, phụ thuộc và biện pháp bảo vệ.
-5. **Quyết định:** sửa, tinh chỉnh rule, ghi nhận false positive có căn cứ, chấp nhận rủi ro hoặc chuyển cấp.
-6. **Khắc phục:** thay đổi mã, cấu hình, tài liệu hoặc thiết kế theo quyết định.
-7. **Kiểm tra lại:** chạy rule liên quan và kiểm thử động nếu cần.
-8. **Đóng:** lưu bằng chứng, người xác nhận và trạng thái cuối.
+1. **Intake:** record rule, location, description, tool, and version.
+2. **Classification:** identify convention, defect indicator, or architectural issue.
+3. **Triage:** assess confidence, consequence, scope, and priority.
+4. **Verification:** read context, check requirements, dependencies, and safeguards.
+5. **Decision:** fix, tune rule, record justified false positive, accept risk, or escalate.
+6. **Remediation:** update code, configuration, docs, or design per decision.
+7. **Re-check:** re-run relevant rules and dynamic tests if needed.
+8. **Closure:** store evidence, verifier, and final status.
 
-Một phát hiện kiến trúc có thể cần một quyết định thiết kế và kế hoạch cải tiến dài hạn thay vì sửa ngay trong cùng pull request. Khi đó, cần ghi nhận rủi ro hiện tại, biện pháp tạm thời và công việc tiếp theo có chủ sở hữu.
+An architectural finding may require a design decision and long-term improvement plan rather than an immediate fix in the same pull request. In that case, document the current risk, interim mitigations, and follow-up work with an owner.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-1. **Coi mọi cảnh báo là lỗi:** không phân biệt vi phạm phong cách với nguy cơ hành vi sai.
-2. **Coi cảnh báo công cụ là kết luận cuối cùng:** không kiểm tra ngữ cảnh và điều kiện kích hoạt.
-3. **Bỏ qua cảnh báo vì chưa tái hiện:** quên rằng một số đường lỗi phụ thuộc dữ liệu hoặc thời điểm hiếm.
-4. **Chỉ tập trung vào dòng mã:** bỏ qua phụ thuộc, ranh giới và hậu quả ở cấp hệ thống.
-5. **Nhầm độ phức tạp với lỗi kiến trúc:** một phương thức dài chưa đủ chứng minh cấu trúc toàn hệ thống có vấn đề.
-6. **Tắt rule để giảm nhiễu:** làm mất khả năng phát hiện mà không giải quyết nguyên nhân.
-7. **Không có baseline và quản lý ngoại lệ:** không phân biệt vấn đề mới với nợ kỹ thuật cũ.
-8. **Chỉ chạy kiểm tra trước phát hành:** phát hiện muộn làm tăng chi phí sửa và khó xác định nguồn.
-9. **Không kết hợp bằng chứng tĩnh và động:** kết luận vượt quá phạm vi mà mỗi phương pháp có thể chứng minh.
-10. **Đếm cảnh báo thay cho quản lý rủi ro:** tạo động cơ đóng cảnh báo nhanh thay vì xác minh đúng.
+1. **Treating every alert as a defect:** failing to distinguish style violations from misbehavior risks.
+2. **Treating tool alerts as final conclusions:** failing to verify context and trigger conditions.
+3. **Ignoring alerts because not yet reproduced:** forgetting some error paths depend on rare data or timing.
+4. **Focusing only on lines of code:** overlooking dependencies, boundaries, and system-level consequences.
+5. **Confusing complexity with architectural error:** one long method is insufficient to prove system-wide structural flaws.
+6. **Disabling rules to reduce noise:** losing detection capability without solving root causes.
+7. **Lacking baselines and exception management:** failing to separate new issues from legacy technical debt.
+8. **Running checks only before release:** late detection raises fix costs and obscures origins.
+9. **Not combining static and dynamic evidence:** drawing conclusions beyond what each method can prove.
+10. **Counting alerts instead of managing risk:** creating incentives to close alerts quickly rather than verify accurately.
 
-## 11. Checklist phân loại phát hiện kiểm thử tĩnh
+## 11. Static Testing Finding Classification Checklist
 
-- [ ] Đã xác định tạo phẩm, phiên bản và nguồn phát hiện.
-- [ ] Đã phân loại mục đích chính thành quy ước, dấu hiệu lỗi hoặc vấn đề kiến trúc.
-- [ ] Đã xem xét liệu quy tắc có bảo vệ thuộc tính chất lượng hoặc bảo mật quan trọng không.
-- [ ] Với dấu hiệu lỗi, đã kiểm tra điều kiện kích hoạt, luồng dữ liệu và biện pháp bảo vệ.
-- [ ] Với vấn đề kiến trúc, đã đánh giá ranh giới, phụ thuộc và tác động liên thành phần.
-- [ ] Đã tách mức độ nghiêm trọng khỏi độ tin cậy.
-- [ ] Đã xác định false positive, lỗi đã xác nhận, rủi ro được chấp nhận hoặc mục cần điều tra.
-- [ ] Đã chọn người xử lý phù hợp với phạm vi phát hiện.
-- [ ] Đã xác định có cần kiểm thử động hoặc review chuyên sâu bổ sung không.
-- [ ] Đã lưu bằng chứng, lý do xử lý và quyết định ngoại lệ.
-- [ ] Đã kiểm tra lại sau khắc phục và cập nhật baseline nếu cần.
-- [ ] Đã theo dõi xu hướng để ngăn vấn đề tương tự tái diễn.
+- [ ] Identified artifact, version, and finding source.
+- [ ] Classified primary intent as convention, defect indicator, or architectural issue.
+- [ ] Considered whether the rule protects critical quality or security attributes.
+- [ ] For defect indicators, checked trigger conditions, data flow, and safeguards.
+- [ ] For architectural issues, evaluated boundaries, dependencies, and cross-component impact.
+- [ ] Separated severity from confidence.
+- [ ] Identified false positive, confirmed defect, accepted risk, or item needing investigation.
+- [ ] Selected an owner matching the scope of the finding.
+- [ ] Determined whether additional dynamic testing or specialized review is needed.
+- [ ] Saved evidence, handling rationale, and exception decisions.
+- [ ] Re-checked after remediation and updated the baseline if needed.
+- [ ] Tracked trends to prevent similar issues from recurring.
 
-Kiểm tra quy ước giữ cho tạo phẩm nhất quán và dễ làm việc; dấu hiệu lỗi giúp tìm những đường có thể dẫn đến hành vi sai; phân tích kiến trúc giúp nhận ra rủi ro trong cấu trúc và quan hệ giữa các thành phần. Khi phân biệt rõ ba nhóm và xác minh bằng chứng theo đúng phạm vi, hoạt động kiểm thử tĩnh sẽ hỗ trợ quyết định chất lượng chính xác hơn và giảm chi phí sửa lỗi về sau.
+Convention checks keep artifacts consistent and easy to work with; defect indicators help spot paths that can lead to misbehavior; architectural analysis helps uncover risks in structure and component relationships. When teams clearly distinguish these three groups and verify evidence within the right scope, static testing supports more accurate quality decisions and reduces future defect-fixing costs.

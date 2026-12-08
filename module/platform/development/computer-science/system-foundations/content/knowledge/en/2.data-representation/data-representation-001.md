@@ -1,132 +1,132 @@
-# Bit, byte, từ máy và các đơn vị dung lượng thập phân, nhị phân
+# Bits, Bytes, Machine Words, and Decimal/Binary Storage Units
 
-Trong học phần **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** (Nền tảng hệ thống máy tính), biểu diễn dữ liệu là điểm xuất phát để hiểu CPU tính toán thế nào, bộ nhớ lưu trữ ra sao và dữ liệu di chuyển qua mạng như thế nào. Từ một chuỗi bit, hệ thống có thể diễn giải thành số nguyên, ký tự, lệnh máy, màu của điểm ảnh hoặc một phần của gói tin. Việc hiểu các đơn vị đo còn giúp phân tích dung lượng ổ đĩa, kích thước bộ nhớ, tốc độ truyền và chi phí lưu trữ trong các hệ thống lớn.
+In the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, data representation is the starting point for understanding how the CPU computes, how memory stores data, and how data moves across a network. From a sequence of bits, a system can interpret an integer, a character, a machine instruction, a pixel's color, or part of a packet. Understanding measurement units also helps analyze disk capacity, memory size, transmission speeds, and storage costs in large systems.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích bit, byte, octet và lý do cùng một dãy bit có thể mang nhiều ý nghĩa.
-- Đọc và chuyển đổi những biểu diễn nhị phân, thập phân, thập lục phân cơ bản.
-- Phân biệt **từ máy** (machine word) với byte, con trỏ, thanh ghi, khối bộ nhớ và độ rộng địa chỉ.
-- Chuyển đổi chính xác giữa **kB/MB/GB/TB** (hệ thập phân) và **KiB/MiB/GiB/TiB** (hệ nhị phân).
-- Phân biệt **bit/giây** với **byte/giây** và giải thích chênh lệch dung lượng, tốc độ trong tình huống thực tế.
+- Explain bits, bytes, octets, and why the same sequence of bits can carry multiple meanings.
+- Read and convert basic binary, decimal, and hexadecimal representations.
+- Distinguish a **machine word** from a byte, pointer, register, memory block, and address width.
+- Accurately convert between **kB/MB/GB/TB** (decimal) and **KiB/MiB/GiB/TiB** (binary).
+- Distinguish **bits per second** from **bytes per second** and explain capacity and speed discrepancies in real-world scenarios.
 
-## 1. Từ tín hiệu vật lý đến bit
+## 1. From Physical Signals to Bits
 
-**Bit** (viết tắt của *binary digit*, chữ số nhị phân) là đơn vị thông tin cơ bản có hai trạng thái quy ước: `0` và `1`. Mạch số hiện thực hai trạng thái này thông qua các mức tín hiệu điện, trạng thái của phần tử nhớ hoặc cơ chế vật lý khác. Chúng ta dùng `0` và `1` như một **mô hình logic**; chúng không có nghĩa rằng mọi vị trí lưu trữ đều chứa ký tự văn bản “0” hoặc “1”.
+A **bit** (short for *binary digit*) is the fundamental unit of information with two conventional states: `0` and `1`. Digital circuits implement these two states via electrical signal levels, the state of a memory element, or other physical mechanisms. We use `0` and `1` as a **logical model**; they do not mean that every storage location literally holds the text character "0" or "1".
 
-Ví dụ:
+For example:
 
-- Một bit có thể biểu diễn trạng thái *tắt/bật*, *sai/đúng* hoặc một phần của số.
-- Hai bit có bốn mẫu: `00`, `01`, `10`, `11`.
-- Với `n` bit, số **mẫu bit khác nhau** là `2^n`, nếu mỗi bit có thể độc lập nhận một trong hai giá trị.
+- A bit can represent an *off/on* state, a *false/true* state, or part of a number.
+- Two bits have four patterns: `00`, `01`, `10`, `11`.
+- With `n` bits, the number of **distinct bit patterns** is `2^n`, if each bit can independently take one of two values.
 
-| Số bit | Số mẫu bit | Ví dụ cách sử dụng |
+| Number of bits | Number of bit patterns | Example usage |
 | ---: | ---: | --- |
-| 1 | 2 | Một cờ đúng/sai |
-| 4 | 16 | Một chữ số thập lục phân |
-| 8 | 256 | Một byte trong hệ thống hiện đại |
-| 16 | 65.536 | Một trường dữ liệu 16 bit |
-| 32 | 4.294.967.296 | Một giá trị có 32 bit |
-| 64 | `2^64` | Một giá trị có 64 bit |
+| 1 | 2 | A true/false flag |
+| 4 | 16 | One hexadecimal digit |
+| 8 | 256 | One byte in modern systems |
+| 16 | 65,536 | A 16-bit data field |
+| 32 | 4,294,967,296 | A 32-bit value |
+| 64 | `2^64` | A 64-bit value |
 
-**Lưu ý:** `2^n` là số mẫu có thể có, không tự quyết định miền giá trị số. Chẳng hạn, tám bit có thể được diễn giải thành số nguyên không dấu từ `0` đến `255`, hoặc số nguyên có dấu từ `-128` đến `127` theo biểu diễn *bù hai* (two's complement).
+**Note:** `2^n` is the number of possible patterns; it does not by itself determine the numeric value range. For instance, eight bits can be interpreted as an unsigned integer from `0` to `255`, or a signed integer from `-128` to `127` using *two's complement* representation.
 
-### 1.1. Hệ nhị phân là một hệ đếm theo vị trí
+### 1.1. Binary Is a Positional Number System
 
-Hệ thập phân dùng cơ số 10: các vị trí từ phải sang trái có trọng số `10^0`, `10^1`, `10^2`, … Hệ nhị phân dùng cơ số 2: trọng số lần lượt là `2^0`, `2^1`, `2^2`, …
+The decimal system uses base 10: positions from right to left have weights `10^0`, `10^1`, `10^2`, … The binary system uses base 2: the weights are `2^0`, `2^1`, `2^2`, …
 
-Ví dụ:
+For example:
 
 ```text
-Vị trí bit:     7 6 5 4 3 2 1 0
-Dãy bit:        1 0 1 1 0 1 1 0
-Trọng số:     128 64 32 16 8 4 2 1
+Bit position:   7 6 5 4 3 2 1 0
+Bit sequence:   1 0 1 1 0 1 1 0
+Weight:       128 64 32 16 8 4 2 1
 
 10110110₂ = 128 + 32 + 16 + 4 + 2 = 182₁₀
 ```
 
-Ký hiệu chỉ cơ số: `10110110₂` là số nhị phân; `182₁₀` là số thập phân. Trong mã nguồn, các ngôn ngữ thường viết số nhị phân với tiền tố `0b` và số thập lục phân với tiền tố `0x`:
+Subscript notation indicates the base: `10110110₂` is a binary number; `182₁₀` is a decimal number. In source code, languages commonly write binary numbers with the `0b` prefix and hexadecimal numbers with the `0x` prefix:
 
 ```text
 0b10110110 = 0xB6 = 182
       1011 0110
-         B    6     (mỗi chữ số hex tương ứng 4 bit)
+         B    6     (each hex digit corresponds to 4 bits)
 ```
 
-Thập lục phân (hexadecimal, cơ số 16) dùng `0`–`9` và `A`–`F` tương ứng giá trị 10–15. Vì mỗi chữ số hex mô tả đúng bốn bit nên hex giúp đọc byte, địa chỉ bộ nhớ, mã màu hoặc dữ liệu nhị phân ngắn gọn hơn.
+Hexadecimal (base 16) uses `0`–`9` and `A`–`F` corresponding to values 10–15. Because each hex digit represents exactly four bits, hex makes reading bytes, memory addresses, color codes, or binary data much more concise.
 
-### 1.2. Bit không tự mang kiểu dữ liệu
+### 1.2. Bits Do Not Carry Their Own Data Type
 
-Cùng dãy `11111111` có thể mang các nghĩa khác nhau:
+The same sequence `11111111` can have different meanings:
 
-| Quy tắc diễn giải | Kết quả |
+| Interpretation rule | Result |
 | --- | --- |
-| Số nguyên 8 bit không dấu (unsigned) | `255` |
-| Số nguyên 8 bit có dấu, bù hai | `-1` |
-| Một byte dữ liệu thô | `0xFF` |
-| Một phần của ảnh, âm thanh hoặc mã hóa văn bản | Phụ thuộc định dạng và ngữ cảnh |
+| 8-bit unsigned integer | `255` |
+| 8-bit signed integer, two's complement | `-1` |
+| One byte of raw data | `0xFF` |
+| Part of an image, audio, or text encoding | Depends on format and context |
 
-Bù hai là cách biểu diễn số nguyên có dấu phổ biến: với `n` bit, miền giá trị là `-2^(n-1)` đến `2^(n-1)-1`. Do đó, *biết số bit chưa đủ để biết giá trị*; còn phải biết kiểu, quy ước mã hóa và thứ tự đọc dữ liệu. Đây là điều quan trọng khi trình biên dịch sinh mã máy, khi đọc một tệp nhị phân hoặc khi hai máy trao đổi gói tin.
+Two's complement is the standard signed integer representation: with `n` bits, the value range is `-2^(n-1)` to `2^(n-1)-1`. Therefore, *knowing the number of bits is not enough to know the value*; you also need to know the type, encoding convention, and reading order of the data. This matters when a compiler generates machine code, when reading a binary file, or when two machines exchange packets.
 
-## 2. Byte: nhóm bit dùng để lưu trữ và đánh địa chỉ
+## 2. Byte: A Group of Bits Used for Storage and Addressing
 
-Trong hầu hết các hệ thống máy tính hiện đại, **1 byte (B) = 8 bit (b)**. Một byte có `2^8 = 256` mẫu, từ `00000000` đến `11111111`. Thuật ngữ **octet** luôn chỉ *đúng tám bit*, thường xuất hiện trong đặc tả giao thức mạng; còn về mặt lịch sử, “byte” đã từng có độ rộng khác tám bit trên một số máy.
+In almost all modern computer systems, **1 byte (B) = 8 bits (b)**. One byte has `2^8 = 256` patterns, from `00000000` to `11111111`. The term **octet** always denotes *exactly eight bits* and frequently appears in network protocol specifications; historically, however, a "byte" had widths other than eight bits on some machines.
 
 ```text
 1 bit:     1
-1 byte:    1 0 1 1 0 1 1 0    = 8 bit
+1 byte:    1 0 1 1 0 1 1 0    = 8 bits
             └──── 0xB6 ────┘
 
-4 byte:   [B0][B1][B2][B3]    = 32 bit
-8 byte:   [B0][B1] ... [B7]    = 64 bit
+4 bytes:  [B0][B1][B2][B3]    = 32 bits
+8 bytes:  [B0][B1] ... [B7]   = 64 bits
 ```
 
-Đa số kiến trúc hiện đại tổ chức bộ nhớ theo **địa chỉ byte**: mỗi địa chỉ liên tiếp trỏ đến một byte. Vì thế, địa chỉ `0x1001` thường là byte ngay sau byte ở `0x1000`, dù CPU có thể tải hoặc ghi nhiều byte bằng một lệnh.
+Most modern architectures organize memory as **byte-addressable**: each consecutive address points to one byte. Thus, address `0x1001` is typically the byte immediately following the byte at `0x1000`, even though the CPU can load or store multiple bytes in a single instruction.
 
-### 2.1. Byte là không gian lưu trữ; “ký tự” và “số” là cách diễn giải
+### 2.1. A Byte Is Storage Space; "Characters" and "Numbers" Are Interpretations
 
-Không nên đồng nhất một byte với một ký tự. Trong mã ASCII, ký tự `A` có mã `0x41` nên chiếm một byte khi lưu dưới dạng ASCII hoặc UTF-8. Nhưng trong UTF-8, ký tự `é` được mã hóa bằng hai byte `C3 A9`; nhiều ký tự khác dùng ba hoặc bốn byte. Độ dài văn bản tính theo ký tự, điểm mã Unicode và byte có thể khác nhau.
+A byte should not be equated with a character. In ASCII, the character `A` has code `0x41`, so it occupies one byte when stored as ASCII or UTF-8. In UTF-8, however, the character `é` is encoded using two bytes `C3 A9`; many other characters use three or four bytes. Text length measured in characters, Unicode code points, and bytes can differ.
 
-Tương tự, bốn byte không mặc nhiên là một số nguyên 32 bit. Chúng chỉ trở thành một số khi chương trình áp dụng kiểu và quy tắc giải mã phù hợp. Ví dụ, `00 00 80 3F` có thể là số thực IEEE 754 giá trị `1.0` nếu đọc như một `float` 32 bit ở thứ tự byte *little-endian*.
+Similarly, four bytes are not inherently a 32-bit integer. They only become a number when a program applies the appropriate type and decoding rule. For example, `00 00 80 3F` can be the IEEE 754 floating-point value `1.0` if read as a 32-bit `float` in *little-endian* byte order.
 
-### 2.2. Phân biệt ký hiệu chữ hoa và chữ thường
+### 2.2. Distinguishing Uppercase and Lowercase Symbols
 
-| Ký hiệu | Nghĩa thông dụng | Ví dụ |
+| Symbol | Common meaning | Example |
 | --- | --- | --- |
-| `b` | bit | `100 Mb/s`: một trăm megabit mỗi giây |
-| `B` | byte | `100 MB`: một trăm megabyte |
-| `Mb` | megabit | Dung lượng tính theo bit, hệ thập phân |
-| `MB` | megabyte | Dung lượng tính theo byte, hệ thập phân |
-| `MiB` | mebibyte | Dung lượng tính theo byte, hệ nhị phân |
+| `b` | bit | `100 Mb/s`: one hundred megabits per second |
+| `B` | byte | `100 MB`: one hundred megabytes |
+| `Mb` | megabit | Capacity in bits, decimal |
+| `MB` | megabyte | Capacity in bytes, decimal |
+| `MiB` | mebibyte | Capacity in bytes, binary |
 
-Vì một byte hiện đại gồm tám bit, `1 MB = 8 Mb` khi cả hai đều dùng tiền tố thập phân. Nhưng `1 MiB` không bằng `1 MB`. Chỉ một chữ hoa/thường hoặc chữ `i` bị bỏ sót đã có thể gây sai số trong tính toán dung lượng và băng thông.
+Because a modern byte consists of eight bits, `1 MB = 8 Mb` when both use decimal prefixes. However, `1 MiB` does not equal `1 MB`. A single wrong case or an omitted letter `i` can cause calculation errors in storage capacity and bandwidth.
 
-## 3. Từ máy (machine word) và độ rộng của kiến trúc
+## 3. Machine Word and Architecture Width
 
-**Từ máy** (*machine word*, gọi ngắn là *word*) là một nhóm bit có độ rộng được xác định trong bối cảnh một kiến trúc hoặc tập lệnh máy. Nó thường gắn với độ rộng tự nhiên của phép toán hoặc thanh ghi đa dụng, nhưng **không có một kích thước word chung cho mọi CPU**.
+A **machine word** (often shortened to *word*) is a group of bits whose width is defined within the context of a specific architecture or machine instruction set. It is typically tied to the natural width of arithmetic operations or general-purpose registers, but **there is no single word size common to all CPUs**.
 
-| Bối cảnh minh họa | Độ rộng thường gặp | Số byte nếu 1 byte = 8 bit |
+| Illustrative context | Common width | Number of bytes if 1 byte = 8 bits |
 | --- | ---: | ---: |
-| Kiến trúc 16 bit | 16 bit | 2 B |
-| Kiến trúc 32 bit | 32 bit | 4 B |
-| Kiến trúc 64 bit | 64 bit | 8 B |
+| 16-bit architecture | 16 bits | 2 B |
+| 32-bit architecture | 32 bits | 4 B |
+| 64-bit architecture | 64 bits | 8 B |
 
-Đây là mô hình giúp nhập môn, **không phải quy tắc định nghĩa mọi thuật ngữ trong từng tập lệnh**. Chẳng hạn, tài liệu x86 vẫn gọi `WORD` là 16 bit, `DWORD` là 32 bit và `QWORD` là 64 bit, ngay cả khi chương trình chạy trên CPU x86-64. Trong những tài liệu khác, “word” có thể được định nghĩa theo một kích thước khác; cần đọc định nghĩa của đúng nền tảng.
+This is an introductory model, **not a rule defining every term in every instruction set**. For example, x86 documentation still calls 16 bits a `WORD`, 32 bits a `DWORD`, and 64 bits a `QWORD`, even when a program runs on an x86-64 CPU. In other documentation, "word" may be defined with a different size; always read the definition for the specific platform.
 
-### 3.1. CPU 64 bit không đồng nghĩa “mọi thứ đều dài 8 byte”
+### 3.1. A 64-Bit CPU Does Not Mean "Everything Is 8 Bytes Long"
 
-Một hệ thống 64 bit có thể đồng thời xử lý các giá trị 8, 16, 32, 64 bit và các vector rộng hơn. Kích thước của `char`, `int`, `long`, con trỏ hay cấu trúc dữ liệu còn phụ thuộc ngôn ngữ lập trình, mô hình dữ liệu và ABI (*application binary interface*) của hệ điều hành.
+A 64-bit system can simultaneously process 8-, 16-, 32-, and 64-bit values as well as wider vectors. The sizes of `char`, `int`, `long`, pointers, or data structures also depend on the programming language, data model, and operating system ABI (*application binary interface*).
 
-Đặc biệt, cần tách biệt:
+In particular, you must separate:
 
-- **Độ rộng thanh ghi / phép toán:** số bit một thanh ghi hoặc một lệnh cụ thể xử lý.
-- **Độ rộng con trỏ:** số byte dùng để lưu một địa chỉ trong môi trường chương trình cụ thể.
-- **Độ rộng địa chỉ thực được hỗ trợ:** số bit địa chỉ ảo hoặc vật lý CPU và hệ điều hành triển khai.
-- **Độ rộng đường truyền dữ liệu và kích thước cache line:** đặc tính khác của hệ thống bộ nhớ.
+- **Register / operation width:** the number of bits a specific register or instruction operates on.
+- **Pointer width:** the number of bytes used to store an address in a given program environment.
+- **Supported physical/virtual address width:** the number of virtual or physical address bits implemented by the CPU and operating system.
+- **Data bus width and cache line size:** other characteristics of the memory subsystem.
 
-Trong mô hình đơn giản với địa chỉ theo byte, `32` bit địa chỉ khác nhau có thể đánh địa chỉ `2^32` byte, tức **4 GiB** không gian địa chỉ. Tuy nhiên, không thể từ câu “CPU 64 bit” kết luận máy có thể lắp đúng `2^64` byte RAM: phần cứng, hệ điều hành và cách tổ chức địa chỉ có giới hạn riêng; một số kiến trúc cũng có cơ chế mở rộng địa chỉ vật lý.
+In a simple byte-addressed model, `32` distinct address bits can address `2^32` bytes, i.e., **4 GiB** of address space. However, you cannot conclude from "64-bit CPU" that a machine can physically install exactly `2^64` bytes of RAM: hardware, operating systems, and address organization each impose their own limits; some architectures also have physical address extension mechanisms.
 
-Ví dụ C dưới đây giúp quan sát kích thước dữ liệu trên môi trường thực thi đang dùng:
+The C example below lets you observe data sizes in the active execution environment:
 
 ```c
 #include <limits.h>
@@ -135,222 +135,222 @@ Ví dụ C dưới đây giúp quan sát kích thước dữ liệu trên môi t
 
 int main(void) {
     uint32_t x = 0x12345678u;
-    printf("So bit moi byte C: %d\n", CHAR_BIT);
-    printf("uint32_t chiem: %zu byte C\n", sizeof x);
-    printf("Con tro chiem: %zu byte C\n", sizeof(void *));
+    printf("Bits per C byte: %d\n", CHAR_BIT);
+    printf("uint32_t takes: %zu C bytes\n", sizeof x);
+    printf("Pointer takes: %zu C bytes\n", sizeof(void *));
     return 0;
 }
 ```
 
-Trên hệ thống thông dụng có `CHAR_BIT = 8`, `uint32_t` chiếm 4 byte. Con trỏ thường chiếm 4 byte trong môi trường 32 bit và 8 byte trong môi trường 64 bit, song chương trình nên kiểm tra thay vì giả định. `sizeof` trả về kích thước theo đơn vị *byte của ngôn ngữ C*; `CHAR_BIT` cho biết mỗi byte C có bao nhiêu bit.
+On common systems where `CHAR_BIT = 8`, `uint32_t` takes 4 bytes. A pointer usually takes 4 bytes in a 32-bit environment and 8 bytes in a 64-bit environment, though programs should check rather than assume. `sizeof` returns size in units of *C bytes*; `CHAR_BIT` indicates how many bits each C byte contains.
 
-### 3.2. Một từ máy nhiều byte được sắp xếp ra sao?
+### 3.2. How Is a Multi-Byte Word Arranged?
 
-Một giá trị nhiều byte có thể được đặt vào bộ nhớ theo thứ tự byte khác nhau, gọi là **endianness**. Với giá trị 32 bit `0x12345678` tại các địa chỉ tăng dần:
+A multi-byte value can be placed into memory in different byte orders, called **endianness**. For the 32-bit value `0x12345678` at increasing addresses:
 
 ```text
-Địa chỉ       +0      +1      +2      +3
+Address        +0      +1      +2      +3
 Little-endian  78      56      34      12
 Big-endian     12      34      56      78
-                (mỗi ô là một byte viết theo hex)
+                (each cell is one byte written in hex)
 ```
 
-**Little-endian** đặt byte có trọng số thấp nhất ở địa chỉ thấp nhất; **big-endian** đặt byte có trọng số cao nhất ở địa chỉ thấp nhất. Cả hai đều biểu diễn **cùng một giá trị** nếu được giải mã đúng. Endianness liên quan thứ tự *các byte* của một giá trị nhiều byte, không tự quyết định thứ tự truyền từng bit trên dây dẫn.
+**Little-endian** places the least significant byte at the lowest address; **big-endian** places the most significant byte at the lowest address. Both represent **the exact same value** when decoded properly. Endianness concerns the order of *bytes* in a multi-byte value, and does not by itself determine the transmission order of individual bits on a wire.
 
-Giao thức mạng và định dạng tệp có thể quy định thứ tự byte độc lập với máy đang xử lý. Chương trình cần chuyển đổi hoặc dùng hàm đọc/ghi phù hợp; việc chỉ ghép byte theo thứ tự xuất hiện có thể tạo kết quả sai.
+Network protocols and file formats may specify a byte order independent of the processing machine. Programs must convert or use appropriate read/write functions; simply concatenating bytes in the order they appear can produce incorrect results.
 
-### 3.3. Từ máy không phải đơn vị cấp phát bộ nhớ
+### 3.3. A Machine Word Is Not the Unit of Memory Allocation
 
-Lập trình hệ thống còn thường gặp **page** (trang bộ nhớ) và **cache line** (dòng bộ nhớ đệm). Chúng có mục đích khác nhau:
+Systems programming also frequently encounters **pages** (memory pages) and **cache lines**. They serve different purposes:
 
-| Khái niệm | Vai trò | Ví dụ thường gặp (không cố định) |
+| Concept | Role | Common example (not fixed) |
 | --- | --- | --- |
-| Byte | Đơn vị dữ liệu/địa chỉ cơ bản trên đa số máy hiện đại | 8 bit |
-| Machine word | Độ rộng bit theo quy ước kiến trúc/tập lệnh | 32 hoặc 64 bit |
-| Cache line | Khối dữ liệu chuyển giữa các mức cache | 64 B |
-| Memory page | Đơn vị ánh xạ và bảo vệ bộ nhớ ảo | 4 KiB |
+| Byte | Basic unit of data/addressing on most modern machines | 8 bits |
+| Machine word | Bit width defined by architecture/ISA convention | 32 or 64 bits |
+| Cache line | Block of data transferred between cache levels | 64 B |
+| Memory page | Unit of virtual memory mapping and protection | 4 KiB |
 
-Ngay cả khi CPU xử lý một word 8 byte, tải dữ liệu từ RAM có thể liên quan cache line lớn hơn nhiều, còn hệ điều hành quản lý bộ nhớ ảo theo page. Căn chỉnh địa chỉ (*alignment*) và các byte đệm (*padding*) trong cấu trúc dữ liệu vì thế có thể làm kích thước thực tế lớn hơn tổng kích thước các trường.
+Even when the CPU operates on an 8-byte word, loading data from RAM can involve a much larger cache line, and the operating system manages virtual memory in pages. Address *alignment* and *padding* bytes in data structures can therefore make the actual memory footprint larger than the sum of the field sizes.
 
-## 4. Hai hệ đơn vị dung lượng: thập phân và nhị phân
+## 4. Two Capacity Unit Systems: Decimal and Binary
 
-Cả hai hệ đo đều lấy **byte (B)** làm đơn vị gốc, nhưng quy tắc nhân khác nhau:
+Both measurement systems use the **byte (B)** as the base unit, but their multiplication rules differ:
 
-- **Hệ thập phân (SI):** mỗi bậc lớn hơn gấp **1.000** lần bậc trước. Các tiền tố được viết `k` (kilo), `M` (mega), `G` (giga), `T` (tera).
-- **Hệ nhị phân (IEC):** mỗi bậc lớn hơn gấp **1.024 = 2^10** lần bậc trước. Các tiền tố là `Ki` (kibi), `Mi` (mebi), `Gi` (gibi), `Ti` (tebi).
+- **Decimal system (SI):** each step is **1,000** times larger than the previous one. The prefixes are written `k` (kilo), `M` (mega), `G` (giga), `T` (tera).
+- **Binary system (IEC):** each step is **1,024 = 2^10** times larger than the previous one. The prefixes are `Ki` (kibi), `Mi` (mebi), `Gi` (gibi), `Ti` (tebi).
 
-| Bậc | Hệ thập phân | Số byte | Hệ nhị phân | Số byte |
+| Scale | Decimal | Number of bytes | Binary | Number of bytes |
 | --- | --- | ---: | --- | ---: |
-| Gốc | 1 B | 1 | 1 B | 1 |
-| Nghìn / `2^10` | 1 kB | 1.000 | 1 KiB | 1.024 |
-| Triệu / `2^20` | 1 MB | 1.000.000 | 1 MiB | 1.048.576 |
-| Tỷ / `2^30` | 1 GB | 1.000.000.000 | 1 GiB | 1.073.741.824 |
-| Nghìn tỷ / `2^40` | 1 TB | 1.000.000.000.000 | 1 TiB | 1.099.511.627.776 |
+| Base | 1 B | 1 | 1 B | 1 |
+| Thousand / `2^10` | 1 kB | 1,000 | 1 KiB | 1,024 |
+| Million / `2^20` | 1 MB | 1,000,000 | 1 MiB | 1,048,576 |
+| Billion / `2^30` | 1 GB | 1,000,000,000 | 1 GiB | 1,073,741,824 |
+| Trillion / `2^40` | 1 TB | 1,000,000,000,000 | 1 TiB | 1,099,511,627,776 |
 
-Trong các số ở bảng, dấu chấm chỉ dùng để nhóm ba chữ số theo cách viết tiếng Việt. Ví dụ, **1.024 B** nghĩa là **một nghìn không trăm hai mươi bốn byte**, không phải số thập phân `1,024` byte.
+Note on notation: in large integer counts like **1,024 B**, the separator groups three digits (meaning **one thousand twenty-four bytes**), rather than representing a fractional decimal value.
 
-Tại sao có hai hệ? Lũy thừa của 2 thuận tiện cho những cấu trúc như số ô nhớ, vùng địa chỉ và kích thước page; lũy thừa của 10 thuận tiện cho đo lường theo chuẩn SI và công bố dung lượng sản phẩm. Trong thực tế, cả hai cùng được dùng ở phần cứng, hệ điều hành, mạng và ứng dụng.
+Why are there two systems? Powers of 2 are convenient for structures such as memory cell counts, address ranges, and page sizes; powers of 10 are convenient for SI-standard measurement and advertising product capacities. In practice, both are used across hardware, operating systems, networking, and applications.
 
-### 4.1. Cách đổi đơn vị đúng
+### 4.1. How to Convert Units Properly
 
-Hãy **đổi về byte trước**, rồi chia cho hệ số của đơn vị đích:
+**Convert to bytes first**, then divide by the factor of the target unit:
 
 ```text
-Số kB  = số byte / 1.000
-Số MB  = số byte / 1.000.000
-Số GB  = số byte / 1.000.000.000
+Number of kB  = bytes / 1,000
+Number of MB  = bytes / 1,000,000
+Number of GB  = bytes / 1,000,000,000
 
-Số KiB = số byte / 1.024
-Số MiB = số byte / 1.048.576
-Số GiB = số byte / 1.073.741.824
+Number of KiB = bytes / 1,024
+Number of MiB = bytes / 1,048,576
+Number of GiB = bytes / 1,073,741,824
 ```
 
-Ví dụ **1 GB** được định nghĩa là `1.000.000.000 B`:
+For example, **1 GB** is defined as `1,000,000,000 B`:
 
 ```text
-1 GB = 1.000.000.000 / 1.073.741.824 GiB
-     ≈ 0,9313 GiB
+1 GB = 1,000,000,000 / 1,073,741,824 GiB
+     ≈ 0.9313 GiB
 ```
 
-Chiều ngược lại:
+In the reverse direction:
 
 ```text
-1 GiB = 1.073.741.824 B
-      ≈ 1,0737 GB
+1 GiB = 1,073,741,824 B
+      ≈ 1.0737 GB
 ```
 
-Vì `1.000^3` và `1.024^3` khác nhau, sai lệch trở nên dễ nhận thấy khi đo ở mức GB/TB. Không nên dùng tỷ lệ 1.024 cho mọi phép đổi: `1 GiB = 1.024 MiB`, nhưng `1 GiB` không phải `1.024 GB`.
+Because `1,000^3` and `1,024^3` differ, the discrepancy becomes noticeable at the GB/TB scale. You should not use the ratio 1,024 for all conversions: `1 GiB = 1,024 MiB`, but `1 GiB` is not `1,024 GB`.
 
-### 4.2. Vì sao ổ đĩa “1 TB” có thể hiển thị khoảng “931 GB”?
+### 4.2. Why Can a "1 TB" Drive Show About "931 GB"?
 
-Nhà sản xuất có thể công bố ổ đĩa **1 TB = 1.000.000.000.000 B** theo SI. Nếu hệ điều hành chia đúng số byte đó cho `2^30`, nó thu được:
+A manufacturer may advertise a **1 TB = 1,000,000,000,000 B** drive using SI units. If the operating system divides that exact byte count by `2^30`, it obtains:
 
 ```text
-1.000.000.000.000 B / 1.073.741.824 B/GiB
-≈ 931,32 GiB
+1,000,000,000,000 B / 1,073,741,824 B/GiB
+≈ 931.32 GiB
 ```
 
-Một số giao diện hiển thị giá trị theo bội số 1.024 nhưng vẫn gắn nhãn “GB”, khiến người dùng tưởng rằng ổ đĩa mất gần 69 GB. **Sự khác biệt đơn vị giải thích phần lớn chênh lệch này**; phân vùng, hệ thống tệp, vùng dành riêng và dữ liệu có sẵn trên ổ có thể gây thêm khác biệt. Những hệ điều hành hoặc công cụ khác nhau cũng có cách hiển thị khác nhau.
+Some interfaces display values in multiples of 1,024 while still labeling them "GB", leading users to think the drive is missing nearly 69 GB. **This unit difference explains most of the discrepancy**; partitioning, file systems, reserved regions, and pre-existing data on the drive can cause additional differences. Different operating systems and tools also have different display conventions.
 
-Tương tự:
+Similarly:
 
 ```text
-500 GB (SI) = 500.000.000.000 B ≈ 465,66 GiB
-16 GiB      = 17.179.869.184 B   ≈ 17,18 GB (SI)
+500 GB (SI) = 500,000,000,000 B ≈ 465.66 GiB
+16 GiB      = 17,179,869,184 B  ≈ 17.18 GB (SI)
 ```
 
-Khi đọc thông số RAM, ổ lưu trữ hoặc dịch vụ đám mây, nên kiểm tra tài liệu định nghĩa đơn vị: có sản phẩm dùng nhãn “GB” theo thói quen trong khi kích thước cơ sở lại tính theo lũy thừa của 2.
+When reading RAM, storage drive, or cloud service specifications, check the documentation defining the units: some products use the "GB" label by convention while calculating the underlying size in powers of 2.
 
-## 5. Dung lượng dữ liệu và tốc độ truyền là hai đại lượng khác nhau
+## 5. Data Capacity and Transfer Rate Are Different Quantities
 
-**Dung lượng** trả lời “có bao nhiêu dữ liệu?”. **Tốc độ truyền dữ liệu** (*data rate*) trả lời “có bao nhiêu dữ liệu trong một đơn vị thời gian?”. Đơn vị thường gặp:
+**Capacity** answers "how much data is there?". **Data transfer rate** (*data rate*) answers "how much data per unit of time?". Common units:
 
-- `MB`, `MiB`, `GB`, `GiB`: lượng dữ liệu.
-- `Mb/s`, `Gb/s`: megabit/gigabit mỗi giây; phổ biến trong công bố tốc độ đường truyền mạng, thường theo hệ thập phân.
-- `MB/s`, `MiB/s`: megabyte/mebibyte mỗi giây; thường thấy trong tốc độ sao chép tệp, đọc ghi ổ đĩa và công cụ giám sát.
+- `MB`, `MiB`, `GB`, `GiB`: amount of data.
+- `Mb/s`, `Gb/s`: megabits/gigabits per second; common in network link speed specifications, usually decimal.
+- `MB/s`, `MiB/s`: megabytes/mebibytes per second; commonly seen in file copy speeds, disk read/write speeds, and monitoring tools.
 
-Nếu đơn vị đều theo SI, vì `1 B = 8 b`:
+If all units are SI, since `1 B = 8 b`:
 
 ```text
-100 Mb/s ÷ 8 = 12,5 MB/s
+100 Mb/s ÷ 8 = 12.5 MB/s
 1 Gb/s   ÷ 8 = 125 MB/s
 80 MB/s  × 8 = 640 Mb/s
 ```
 
-Đây là **giới hạn quy đổi theo đơn vị**, không phải cam kết tốc độ tải một tệp thực tế. Giao thức mạng dùng một phần băng thông cho tiêu đề gói tin, xác nhận, truyền lại và điều khiển; mạng, CPU, bộ nhớ đệm, ổ đĩa và máy chủ cũng có thể thành nút thắt.
+This is a **unit conversion limit**, not a guarantee of actual file download speed. Network protocols use part of the bandwidth for packet headers, acknowledgments, retransmissions, and control traffic; the network, CPU, cache, disk, and server can also become bottlenecks.
 
-Giả sử phải chuyển một tệp đúng `1 GB = 10^9 B` qua một kết nối có tốc độ dữ liệu lý tưởng là `100 Mb/s = 10^8 b/s`:
+Suppose you must transfer a file of exactly `1 GB = 10^9 B` over a connection with an ideal data rate of `100 Mb/s = 10^8 b/s`:
 
 ```text
-Lượng cần truyền = 1.000.000.000 × 8 = 8.000.000.000 bit
-Thời gian lý tưởng = 8.000.000.000 / 100.000.000 = 80 giây
+Amount to transfer = 1,000,000,000 × 8 = 8,000,000,000 bits
+Ideal time         = 8,000,000,000 / 100,000,000 = 80 seconds
 ```
 
-Thời gian thực tế thường dài hơn. Nếu thay “1 GB” bằng “1 GiB” thì lượng bit cũng khác và thời gian lý tưởng tăng lên khoảng `85,9` giây.
+Actual time is usually longer. If "1 GB" is replaced with "1 GiB", the bit count changes as well and the ideal time increases to about `85.9` seconds.
 
-**Băng thông không đồng nghĩa độ trễ.** Một đường truyền có tốc độ công bố `1 Gb/s` vẫn có thể mất thời gian chờ đáng kể để thiết lập kết nối hoặc nhận phản hồi. Với hệ phân tán, cần xem đồng thời **số byte mỗi yêu cầu**, **lưu lượng theo giây** và **độ trễ**.
+**Bandwidth is not latency.** A link advertised at `1 Gb/s` can still incur significant wait time to establish a connection or receive a response. For distributed systems, you need to consider **bytes per request**, **throughput per second**, and **latency** together.
 
-## 6. Ba tình huống cần tính đúng đơn vị
+## 6. Three Scenarios Requiring Accurate Unit Calculations
 
-### Tình huống A: Ước lượng bộ đệm hoặc dữ liệu đọc từ ổ
+### Scenario A: Estimating Buffers or Disk Reads
 
-Một hệ thống đọc từng khối **4 KiB**:
+A system reads in **4 KiB** chunks:
 
 ```text
-4 KiB = 4 × 1.024 B = 4.096 B = 32.768 bit
+4 KiB = 4 × 1,024 B = 4,096 B = 32,768 bits
 ```
 
-Nếu tài liệu chỉ viết “4 KB”, cần kiểm tra nó có ý nói **4.000 B** theo SI hay **4.096 B** theo quy ước cũ. Với 10.000 khối 4 KiB, tổng dữ liệu là `40.960.000 B ≈ 39,06 MiB`. Nhầm lẫn 4.000 và 4.096 B trong mỗi khối sẽ tích lũy thành chênh lệch đáng kể khi xử lý nhiều khối.
+If documentation only writes "4 KB", verify whether it means **4,000 B** (SI) or **4,096 B** (legacy convention). For 10,000 blocks of 4 KiB, total data is `40,960,000 B ≈ 39.06 MiB`. Confusing 4,000 and 4,096 B per block accumulates into a significant error when processing many blocks.
 
-Đây cũng là lý do các thông số như kích thước page bộ nhớ hoặc kích thước block của hệ thống tệp phải được đọc theo đơn vị chính xác, thay vì chỉ dựa trên chữ “K”.
+This is also why specifications such as memory page size or file system block size must be read in exact units rather than relying solely on the letter "K".
 
-### Tình huống B: Tính dung lượng thô của ảnh
+### Scenario B: Calculating Raw Image Size
 
-Giả sử ảnh **1.920 × 1.080 pixel**, mỗi pixel RGB dùng **24 bit = 3 byte**, không xét kênh alpha, nén, metadata hoặc byte đệm mỗi hàng:
+Suppose an image is **1,920 × 1,080 pixels**, with each RGB pixel using **24 bits = 3 bytes**, ignoring alpha channels, compression, metadata, or row padding bytes:
 
 ```text
-Số pixel = 1.920 × 1.080 = 2.073.600
-Số byte = 2.073.600 × 3 = 6.220.800 B
-        ≈ 6,22 MB
-        ≈ 5,93 MiB
+Pixel count = 1,920 × 1,080 = 2,073,600
+Byte count  = 2,073,600 × 3 = 6,220,800 B
+            ≈ 6.22 MB
+            ≈ 5.93 MiB
 ```
 
-Một ảnh PNG/JPEG lưu ra đĩa có thể nhỏ hơn hoặc lớn hơn mức dữ liệu pixel thô tùy nội dung, thuật toán mã hóa và thông tin phụ. **Bit trên mỗi pixel** quyết định dữ liệu mẫu trước khi xét định dạng nén.
+A PNG/JPEG image saved to disk can be smaller or larger than the raw pixel data depending on content, encoding algorithm, and auxiliary metadata. **Bits per pixel** determines the sample data before considering compression formats.
 
-### Tình huống C: Ước lượng bộ nhớ cho dữ liệu ứng dụng
+### Scenario C: Estimating Memory for Application Data
 
-Giả sử có 1.000.000 bản ghi, mỗi bản ghi chiếm **đúng 200 B** trong định dạng tuần tự cố định:
+Suppose there are 1,000,000 records, each occupying **exactly 200 B** in a fixed serialization format:
 
 ```text
-1.000.000 × 200 B = 200.000.000 B
+1,000,000 × 200 B = 200,000,000 B
                   = 200 MB
-                  ≈ 190,73 MiB
+                  ≈ 190.73 MiB
 ```
 
-Nếu cùng dữ liệu được nạp thành một triệu đối tượng trong một ngôn ngữ lập trình, RAM thực tế có thể lớn hơn nhiều do header đối tượng, con trỏ, căn chỉnh, bộ cấp phát, bộ sưu tập và cấu trúc chỉ mục. Vì vậy, cần phân biệt **dung lượng dữ liệu đã tuần tự hóa** với **bộ nhớ của biểu diễn trong tiến trình**.
+If the same data is loaded as one million objects in a programming language, actual RAM usage can be much higher due to object headers, pointers, alignment, allocators, collections, and index structures. Therefore, you must distinguish **serialized data size** from **in-process memory representation**.
 
-## 7. Cách kiểm tra một phép tính dung lượng trong hệ thống thật
+## 7. How to Verify a Capacity Calculation in a Real System
 
-Khi gặp một thông số kỹ thuật hoặc con số từ chương trình, hãy xác định lần lượt:
+When encountering a technical specification or a number reported by a program, determine the following in order:
 
-1. **Đang đo cái gì?** Số bit, số byte, số phần tử, số ký tự, kích thước vùng nhớ hay tốc độ mỗi giây?
-2. **Đơn vị gốc là gì?** `b` hay `B`; `MB` hay `MiB`; `Mb/s` hay `MB/s`?
-3. **Hệ nhân là bao nhiêu?** `1.000` theo SI hay `1.024` theo IEC?
-4. **Có chi phí phụ không?** Metadata, padding, page, gói tin, hệ thống tệp, mã hóa, nén hoặc đối tượng trong bộ nhớ?
-5. **Nguồn số liệu có nhất quán không?** Tài liệu thiết bị, API, công cụ đo và giao diện người dùng có thể chọn các quy ước hiển thị khác nhau.
+1. **What is being measured?** Bits, bytes, items, characters, memory region size, or rate per second?
+2. **What is the base unit?** `b` or `B`; `MB` or `MiB`; `Mb/s` or `MB/s`?
+3. **What is the multiplier?** `1,000` (SI) or `1,024` (IEC)?
+4. **Is there overhead?** Metadata, padding, pages, packets, file system structures, encoding, compression, or in-memory objects?
+5. **Are data sources consistent?** Device documentation, APIs, measurement tools, and UIs may choose different display conventions.
 
-Ví dụ, muốn tính dung lượng cần cho `n` giá trị có độ rộng `w` bit được đóng gói liên tục:
+For example, to calculate the capacity needed for `n` tightly packed values of width `w` bits:
 
 ```text
-Tổng bit = n × w
-Số byte tối thiểu = ceil((n × w) / 8)    (nếu mỗi byte có 8 bit)
+Total bits    = n × w
+Minimum bytes = ceil((n × w) / 8)    (assuming 8 bits per byte)
 ```
 
-Nếu lưu mỗi giá trị vào một trường có độ rộng cố định hoặc có thêm căn chỉnh, số byte thực dùng có thể lớn hơn kết quả tối thiểu này. Công thức này cũng giúp hiểu vì sao kiểu dữ liệu, bố trí bộ nhớ và định dạng truyền tin ảnh hưởng trực tiếp đến hiệu năng và chi phí hạ tầng.
+If each value is stored in a fixed-width field or with extra alignment, the actual bytes used may exceed this minimum. This formula also illustrates why data types, memory layout, and wire formats directly impact performance and infrastructure cost.
 
-## 8. Những nhầm lẫn phổ biến
+## 8. Common Misconceptions
 
-| Nhận định dễ nhầm | Cách hiểu chính xác |
+| Common misconception | Accurate understanding |
 | --- | --- |
-| “1 byte là một ký tự.” | Một byte lưu 8 bit trên hệ thống hiện đại; một ký tự UTF-8 có thể cần 1–4 byte. |
-| “8 bit luôn là số từ 0 đến 255.” | Đó là miền số **không dấu**; cùng mẫu bit có thể diễn giải theo kiểu khác. |
-| “Máy 64 bit có word, con trỏ, kiểu `int` và cache line đều 8 B.” | Đây là các khái niệm độc lập, kích thước tùy kiến trúc và ABI. |
-| “1 KB chắc chắn bằng 1.024 byte.” | Theo chuẩn SI, `1 kB = 1.000 B`; `1 KiB = 1.024 B`. Chữ `KB` thiếu chuẩn hóa thường gây mơ hồ. |
-| “1 GB bằng 1 GiB.” | `1 GB = 10^9 B`, còn `1 GiB = 2^30 B`. |
-| “Mạng 100 Mbps tải tệp với 100 MB/s.” | `100 Mb/s` tương đương tối đa `12,5 MB/s` trước chi phí giao thức và giới hạn thực tế. |
-| “Ổ 1 TB chỉ hiện 931 GB là bị mất dữ liệu.” | `1 TB` theo SI tương đương khoảng `931,32 GiB`; còn phải xét quy ước hiển thị và dung lượng dành riêng. |
-| “Little-endian đảo ngược toàn bộ bit của một số.” | Endianness thường mô tả **thứ tự byte** trong giá trị nhiều byte. |
+| "1 byte is one character." | One byte stores 8 bits on modern systems; a UTF-8 character can require 1–4 bytes. |
+| "8 bits is always a number from 0 to 255." | That is the **unsigned** range; the same bit pattern can be interpreted under another type. |
+| "A 64-bit machine has 8-B words, pointers, `int`, and cache lines." | These are independent concepts whose sizes depend on architecture and ABI. |
+| "1 KB definitely equals 1,024 bytes." | Under SI, `1 kB = 1,000 B`; `1 KiB = 1,024 B`. Non-standardized `KB` often causes ambiguity. |
+| "1 GB equals 1 GiB." | `1 GB = 10^9 B`, whereas `1 GiB = 2^30 B`. |
+| "A 100 Mbps network downloads files at 100 MB/s." | `100 Mb/s` corresponds to at most `12.5 MB/s` before protocol overhead and real-world limits. |
+| "A 1 TB drive showing 931 GB has lost data." | `1 TB` in SI equals about `931.32 GiB`; display conventions and reserved space also matter. |
+| "Little-endian reverses all bits of a number." | Endianness usually describes **byte order** within a multi-byte value. |
 
-## 9. Ví dụ tự đối chiếu
+## 9. Self-Check Examples
 
-**Ví dụ 1 — Hai cách hiểu của tám bit.** Dãy `11010010₂` có giá trị không dấu là `128 + 64 + 16 + 2 = 210`, viết hex là `0xD2`. Nếu đây là số nguyên 8 bit có dấu theo bù hai, giá trị là `210 - 256 = -46`.
+**Example 1 — Two interpretations of eight bits.** The sequence `11010010₂` has an unsigned value of `128 + 64 + 16 + 2 = 210`, written in hex as `0xD2`. If this is an 8-bit signed integer in two's complement, the value is `210 - 256 = -46`.
 
-**Ví dụ 2 — Đổi dung lượng.** `2 GiB = 2 × 2^30 = 2.147.483.648 B ≈ 2,147 GB`. Chia cho `10^9` để ra GB theo SI, không chia cho `2^30` một lần nữa.
+**Example 2 — Converting capacity.** `2 GiB = 2 × 2^30 = 2,147,483,648 B ≈ 2.147 GB`. Divide by `10^9` to get SI GB, do not divide by `2^30` again.
 
-**Ví dụ 3 — Đổi tốc độ.** Liên kết `800 Mb/s` có tốc độ quy đổi lý tưởng `800 / 8 = 100 MB/s`. Nếu một công cụ báo `90 MB/s`, cần xét số liệu đo, overhead và các nút thắt trước khi kết luận đường truyền gặp lỗi.
+**Example 3 — Converting speed.** An `800 Mb/s` link has an ideal converted rate of `800 / 8 = 100 MB/s`. If a tool reports `90 MB/s`, examine measurement units, overhead, and bottlenecks before concluding the link is faulty.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Bit** là một chữ số nhị phân; **byte** là nhóm tám bit trên máy tính hiện đại; **machine word** là độ rộng theo ngữ cảnh kiến trúc và không nên suy ra từ một nhãn “64 bit” duy nhất. **kB, MB, GB, TB** đi theo lũy thừa 10; **KiB, MiB, GiB, TiB** đi theo lũy thừa 2. **b** và **B** khác nhau tám lần, còn hậu tố **/s** chuyển từ dung lượng sang tốc độ.
+A **bit** is a binary digit; a **byte** is a group of eight bits on modern computers; a **machine word** is an architecture-context width and should not be inferred from a single "64-bit" label. **kB, MB, GB, TB** follow powers of 10; **KiB, MiB, GiB, TiB** follow powers of 2. **b** and **B** differ by a factor of eight, and the **/s** suffix converts capacity into rate.
 
-Các phân biệt này là nền tảng cho những chủ đề tiếp theo của hệ thống máy tính: mã hóa dữ liệu, thiết kế kiểu dữ liệu và trình biên dịch, bộ nhớ ảo, tối ưu cache, hệ thống tệp, mạng và bài toán lưu trữ hay truyền thông trong hệ phân tán.
+These distinctions form the foundation for subsequent topics in computer systems: data encoding, data type and compiler design, virtual memory, cache optimization, file systems, networking, and storage or communication challenges in distributed systems.

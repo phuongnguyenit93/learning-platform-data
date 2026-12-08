@@ -1,98 +1,98 @@
 # Storage test
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Lập kế hoạch kiểm thử các vùng lưu trữ phía browser: cookies, `localStorage`, `sessionStorage`, IndexedDB và Cache Storage.
-- Xác minh dữ liệu được phân vùng theo origin, browsing context hoặc top-level site theo đúng cơ chế và browser mục tiêu.
-- Kiểm tra quyền truy cập, thời gian tồn tại, đồng bộ giữa tab, quota, eviction và persistence.
-- Phát hiện token hoặc dữ liệu nhạy cảm bị lưu ở nơi JavaScript cùng origin có thể đọc.
-- Kiểm thử logout, đổi tài khoản, thu hồi session và dọn dữ liệu offline.
-- Dùng Playwright cùng browser context riêng để tạo test storage lặp lại và cô lập.
-- Phân biệt hành vi browser storage với cache HTTP, service worker và storage phía server.
+- Plan tests for browser-side storage areas: cookies, `localStorage`, `sessionStorage`, IndexedDB, and Cache Storage.
+- Verify that data is partitioned by origin, browsing context, or top-level site according to the mechanism and target browser.
+- Test access permissions, lifetime, cross-tab synchronization, quota, eviction, and persistence.
+- Detect tokens or sensitive data stored where same-origin JavaScript can read them.
+- Test logout, account switching, session revocation, and offline data cleanup.
+- Use Playwright with isolated browser contexts to build repeatable, isolated storage tests.
+- Distinguish browser storage behavior from HTTP caches, service workers, and server-side storage.
 
-## 1. Vì sao cần kiểm thử storage?
+## 1. Why test storage?
 
-Ứng dụng web lưu trạng thái trong browser để duy trì đăng nhập, ghi nhớ tùy chọn, hỗ trợ offline, giảm request và đồng bộ giữa các tab. Mỗi API có phạm vi, vòng đời, giới hạn và quy tắc bảo mật khác nhau. Một lỗi storage có thể làm dữ liệu của tài khoản cũ xuất hiện sau khi đổi người dùng, khiến token bị đọc khi xảy ra XSS, làm ứng dụng dùng trạng thái lỗi thời hoặc làm mất dữ liệu offline chưa đồng bộ.
+Web applications store state in the browser to maintain login sessions, remember preferences, support offline usage, reduce requests, and synchronize across tabs. Each API has its own scope, lifecycle, limits, and security rules. A storage bug can cause a previous account's data to appear after switching users, allow tokens to be read when XSS occurs, leave the application using stale state, or cause unsynced offline data loss.
 
-Kiểm thử storage cần xác minh hành vi thực tế của browser, không chỉ kiểm tra hàm `setItem()` hoặc schema IndexedDB. Ví dụ, test có thể chứng minh ứng dụng gọi hàm xóa localStorage khi logout nhưng vẫn bỏ sót IndexedDB, Cache Storage hoặc cookie. Một service worker có thể tiếp tục trả response từ Cache Storage sau khi cookie session đã bị thu hồi. Một third-party iframe có thể nhận vùng storage riêng theo top-level site, khác với khi mở cùng origin đó ở top-level.
+Storage testing must verify actual browser behavior, not merely check `setItem()` calls or IndexedDB schemas. For example, a test might confirm that an application clears `localStorage` on logout while overlooking IndexedDB, Cache Storage, or cookies. A service worker might continue serving responses from Cache Storage after a session cookie has been revoked. A third-party iframe might receive a storage area partitioned by top-level site, differing from opening that same origin at top-level.
 
-Hãy bắt đầu từ câu hỏi dữ liệu nào được lưu, ai có thể đọc, dữ liệu sống bao lâu, khi nào cần xóa và browser có thể tự xóa hoặc phân vùng dữ liệu trong trường hợp nào.
+Start by asking what data is stored, who can read it, how long it lives, when it must be cleared, and under what conditions the browser can automatically evict or partition it.
 
-## 2. Phân loại các vùng lưu trữ
+## 2. Classification of storage areas
 
-| Cơ chế | Phạm vi chính | Vòng đời và đặc điểm | Điểm cần kiểm thử |
+| Mechanism | Primary scope | Lifecycle and characteristics | What to test |
 | --- | --- | --- | --- |
-| Cookie | Theo domain/host, path, thuộc tính và chính sách site/partition của browser. | Có thể tồn tại đến thời hạn hết hạn; session cookie có vòng đời theo session browser nhưng cách khôi phục session tùy browser. | `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path`, `Partitioned`, expiration và request context. |
-| `localStorage` | Origin; trong một số ngữ cảnh bên thứ ba còn chịu storage partitioning. | Thường tồn tại qua lần đóng/mở browser cho đến khi bị xóa hoặc browser eviction. Đồng bộ, API blocking. | Origin isolation, XSS exposure, quota, cross-tab `storage` event và logout cleanup. |
-| `sessionStorage` | Origin trong một top-level browsing context/tab. | Thường kết thúc khi tab/window đóng; tab mới có thể nhận bản sao ban đầu khi được mở từ opener theo quy tắc browser. | Cách ly tab, reload, opener copy behavior và dữ liệu còn sau navigation. |
-| IndexedDB | Origin, có thể chịu partitioning trong third-party context. | Database bất đồng bộ, hỗ trợ object store, index và transaction; dữ liệu có thể tồn tại lâu dài. | Schema upgrade, transaction, version conflict, quota, dữ liệu nhạy cảm và cleanup. |
-| Cache Storage | Storage do ứng dụng/service worker quản lý theo origin và storage partition. | Giữ `Request`/`Response` do code ghi vào cache cho đến khi xóa hoặc browser eviction. | Cache key, dữ liệu riêng tư, logout, versioning và khác biệt với HTTP cache. |
-| Storage Buckets / OPFS | API lưu trữ theo origin/bucket tùy browser hỗ trợ. | Dành cho dữ liệu ứng dụng lớn hoặc file; quota và support phụ thuộc browser. | Support matrix, quota, cleanup, persistence và isolation. |
+| Cookie | By domain/host, path, attributes, and browser site/partition policy. | Can persist until expiration; session cookies follow browser session lifetime, though session restoration varies by browser. | `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path`, `Partitioned`, expiration, and request context. |
+| `localStorage` | Origin; in some third-party contexts also subject to storage partitioning. | Usually persists across browser restarts until cleared or evicted by the browser. Synchronous, blocking API. | Origin isolation, XSS exposure, quota, cross-tab `storage` events, and logout cleanup. |
+| `sessionStorage` | Origin within a top-level browsing context/tab. | Usually ends when the tab/window closes; a new tab opened from an opener may receive an initial copy per browser rules. | Tab isolation, reload, opener copy behavior, and data remaining after navigation. |
+| IndexedDB | Origin; may be partitioned in third-party contexts. | Asynchronous database supporting object stores, indexes, and transactions; data can persist long-term. | Schema upgrades, transactions, version conflicts, quota, sensitive data, and cleanup. |
+| Cache Storage | Storage managed by the app/service worker by origin and storage partition. | Retains `Request`/`Response` entries written by code until deleted or evicted by the browser. | Cache keys, private data, logout, versioning, and differences from HTTP cache. |
+| Storage Buckets / OPFS | Origin/bucket-based storage APIs depending on browser support. | Designed for large application data or files; quota and support depend on the browser. | Support matrix, quota, cleanup, persistence, and isolation. |
 
-Cookie thường được dùng để browser gửi credential cùng request; Web Storage và IndexedDB được JavaScript cùng origin đọc trực tiếp. Cache Storage lưu response do ứng dụng chủ động quản lý. Các cơ chế này không thể thay thế cho nhau và cũng không được dọn bằng cùng một lệnh.
+Cookies are primarily used for the browser to attach credentials to requests; Web Storage and IndexedDB are directly readable by same-origin JavaScript. Cache Storage stores responses actively managed by the application. These mechanisms are not interchangeable and are not cleared by a single command.
 
-## 3. Threat model và security invariant
+## 3. Threat model and security invariants
 
-Trước khi viết test, xác định dữ liệu và hành vi cần bảo vệ.
+Before writing tests, identify the data and behaviors that must be protected.
 
-| Dữ liệu/hành vi | Rủi ro | Invariant nên kiểm tra |
+| Data/behavior | Risk | Invariant to test |
 | --- | --- | --- |
-| Access/refresh token | Script cùng origin hoặc XSS đọc và gửi token ra ngoài. | Token nhạy cảm không nằm trong Web Storage/DOM; cookie xác thực dùng thuộc tính phù hợp nếu kiến trúc chọn cookie. |
-| Hồ sơ và dữ liệu tài khoản | User B nhìn thấy dữ liệu user A sau logout/login. | Dữ liệu riêng tư được xóa hoặc phân vùng theo account; server luôn xác thực quyền khi tải lại. |
-| Cache API | Service worker trả response riêng tư đã lưu. | Route riêng tư không được đưa vào Cache Storage nếu không có thiết kế offline được phê duyệt. |
-| Third-party widget | Widget đọc trạng thái của cùng origin ở top-level hoặc site khác. | Storage được phân vùng/chặn theo policy browser; ứng dụng không dựa vào third-party state không được bảo đảm. |
-| Offline draft | Dữ liệu chưa đồng bộ bị mất hoặc bị user khác đọc. | Draft được gắn account, có retention và xử lý đổi tài khoản rõ ràng. |
-| Cookie session | Cookie bị gửi sai host/path/site hoặc JavaScript đọc được. | Cookie chỉ được gửi trong ngữ cảnh dự kiến và không bị script đọc nếu yêu cầu `HttpOnly`. |
-| Dữ liệu lâu dài | Browser tự eviction hoặc quota đầy. | Ứng dụng xử lý lỗi quota, đồng bộ và khôi phục mà không hỏng trạng thái. |
+| Access/refresh tokens | Same-origin script or XSS reads and exfiltrates tokens. | Sensitive tokens are not stored in Web Storage/DOM; auth cookies use appropriate attributes if the architecture selects cookies. |
+| Profile and account data | User B sees User A's data after logout/login. | Private data is deleted or partitioned by account; the server always re-verifies permissions on reload. |
+| Cache API | Service worker returns cached private responses. | Private routes are not placed in Cache Storage without an approved offline design. |
+| Third-party widget | Widget reads state of the same origin at top-level or on another site. | Storage is partitioned/blocked per browser policy; the app does not rely on unguaranteed third-party state. |
+| Offline drafts | Unsynced data is lost or read by another user. | Drafts are bound to an account with clear retention and account-switch handling. |
+| Session cookies | Cookies are sent to the wrong host/path/site or read by JavaScript. | Cookies are sent only in intended contexts and cannot be read by scripts when `HttpOnly` is required. |
+| Persistent data | Browser performs eviction or quota fills up. | Application handles quota errors, syncing, and recovery without corrupting state. |
 
-Một invariant tốt mô tả kết quả quan sát được. Ví dụ: “Sau khi user A logout và user B đăng nhập trong cùng browser profile, không API hoặc cache nào hiển thị dữ liệu A”. Invariant này cần kiểm tra cả storage do ứng dụng quản lý và authorization ở server.
+A good invariant describes an observable outcome. For example: “After User A logs out and User B logs in within the same browser profile, no API or cache displays User A's data.” This invariant requires checking both application-managed storage and server-side authorization.
 
-## 4. Origin, site và partitioning
+## 4. Origin, site, and partitioning
 
-`localStorage`, `sessionStorage` và IndexedDB thường được truy cập theo origin. Origin gồm scheme, host và port. Hai URL có cùng hostname nhưng khác scheme hoặc port vẫn là origin khác.
+`localStorage`, `sessionStorage`, and IndexedDB are generally accessed by origin. An origin consists of scheme, host, and port. Two URLs with the same hostname but different schemes or ports are still different origins.
 
-Cookie sử dụng domain/host, path, Secure, SameSite và các quy tắc cookie riêng; khái niệm site không giống origin. Storage partitioning còn có thể chia vùng dữ liệu bên thứ ba theo top-level site.
+Cookies use domain/host, path, Secure, SameSite, and separate cookie rules; the concept of site is not the same as origin. Storage partitioning can also isolate third-party data by top-level site.
 
-Ví dụ môi trường test:
+Example test environment:
 
 ```text
 https://app.example.test
-  └── Ứng dụng chính
+  └── Main application
 
 https://api.example.test
-  └── API khác origin nhưng cùng schemeful site với app
+  └── Cross-origin API that is same-schemeful-site with app
 
 https://shop.example.test
-  └── Top-level site A, nhúng widget.vendor.test
+  └── Top-level site A, embedding widget.vendor.test
 
 https://news.other.test
-  └── Top-level site B, nhúng cùng widget.vendor.test
+  └── Top-level site B, embedding the same widget.vendor.test
 
 https://widget.vendor.test
-  └── Third-party iframe cần kiểm tra partitioning
+  └── Third-party iframe to test partitioning
 ```
 
-`app.example.test` và `api.example.test` khác origin nhưng thường cùng schemeful site. `shop.example.test` và `news.other.test` là hai site khác nhau. Dùng HTTPS và certificate hợp lệ để kiểm tra cookie `Secure`, `SameSite=None` và các API yêu cầu secure context.
+`app.example.test` and `api.example.test` are cross-origin yet usually same-schemeful-site. `shop.example.test` and `news.other.test` are two different sites. Use HTTPS and valid certificates to test `Secure` cookies, `SameSite=None`, and APIs requiring a secure context.
 
-Không dùng một kết quả từ `localhost` để suy ra hành vi cookie/partitioning trên mọi domain production. `localhost` có một số xử lý đặc biệt đối với secure context. Hãy dùng hostname test riêng, không trỏ đến production và ghi rõ browser/version cùng privacy settings.
+Do not use a result from `localhost` to generalize cookie/partitioning behavior across all production domains. `localhost` receives special handling for secure contexts. Use dedicated test hostnames that never point to production, and record the browser/version along with privacy settings.
 
-## 5. Thiết lập môi trường test cô lập
+## 5. Setting up an isolated test environment
 
-Mỗi test cần trạng thái storage có thể kiểm soát. Playwright browser context là cách hữu ích để cô lập cookie và storage giữa test.
+Each test needs controllable storage state. Playwright browser contexts are useful for isolating cookies and storage across tests.
 
-Nguyên tắc:
+Guidelines:
 
-- Tạo context mới cho test độc lập; không chia sẻ session giữa test không liên quan.
-- Dùng user, tenant, marker và dữ liệu giả.
-- Cố định hostname, HTTPS certificate và browser version trong CI.
-- Tắt service worker cho test không liên quan đến service worker; bật rõ ràng cho test Cache Storage/offline.
-- Tránh chạy song song nếu test dùng chung account hoặc resource mutable.
-- Dọn database, file, cache, user fixture và job sau test.
-- Không sử dụng profile production hoặc cookie/token thật.
+- Create a new context for independent tests; do not share sessions between unrelated tests.
+- Use mock users, tenants, markers, and data.
+- Pin hostnames, HTTPS certificates, and browser versions in CI.
+- Disable service workers for tests unrelated to service workers; enable them explicitly for Cache Storage/offline tests.
+- Avoid running tests in parallel if they share accounts or mutable resources.
+- Clean up databases, files, caches, user fixtures, and jobs after tests.
+- Never use production profiles or real cookies/tokens.
 
-Ví dụ tạo context:
+Example creating contexts:
 
 ```ts
 import { test, expect } from "@playwright/test";
@@ -117,15 +117,15 @@ test("storage state is isolated between browser contexts", async ({ browser }) =
 });
 ```
 
-Hai context có browser storage riêng dù cùng truy cập một origin. Không nhầm context isolation với việc hai tab trong cùng context bị cách ly; các tab trong cùng context thường chia sẻ cookie và localStorage của origin.
+Two contexts have separate browser storage even when accessing the same origin. Do not confuse context isolation with two tabs in the same context being isolated; tabs within the same context typically share cookies and `localStorage` for an origin.
 
-## 6. Kiểm thử localStorage
+## 6. Testing localStorage
 
-`localStorage` là kho key/value đồng bộ theo origin. Nó phù hợp với preference hoặc dữ liệu ít nhạy cảm cần tồn tại qua reload, nhưng mọi JavaScript chạy cùng origin có thể đọc dữ liệu. Nếu ứng dụng có XSS, attacker thường có thể đọc localStorage.
+`localStorage` is a synchronous key/value store scoped by origin. It suits preferences or low-sensitivity data that must survive reloads, but any JavaScript running in the same origin can read it. If the application has XSS, an attacker can usually read `localStorage`.
 
-### 6.1. Kiểm tra origin isolation
+### 6.1. Testing origin isolation
 
-Test ghi marker trên origin A rồi xác nhận origin B không đọc được:
+Test writing a marker on origin A and confirming origin B cannot read it:
 
 ```ts
 test("localStorage is isolated by origin", async ({ page }) => {
@@ -139,13 +139,13 @@ test("localStorage is isolated by origin", async ({ page }) => {
 });
 ```
 
-Không chỉ test hai host. Có thể bổ sung test cùng host khác port hoặc HTTP/HTTPS để xác minh đủ ba thành phần origin. Môi trường phải cấu hình hostname và port ổn định.
+Do not test only two hosts. Supplement with same-host different-port or HTTP/HTTPS tests to verify all three origin components. The environment must configure stable hostnames and ports.
 
-### 6.2. Kiểm tra dữ liệu nhạy cảm
+### 6.2. Testing for sensitive data
 
-Ứng dụng không nên lưu password, session token hoặc refresh token dài hạn trong localStorage nếu không có threat model chấp nhận rủi ro XSS tương ứng. Test có thể duyệt key/value trong test profile để phát hiện tên key hoặc marker nhạy cảm đã biết, nhưng không log toàn bộ nội dung storage vào CI report.
+Applications should not store passwords, session tokens, or long-lived refresh tokens in `localStorage` unless the threat model accepts the corresponding XSS risk. Tests can iterate keys/values in a test profile to detect known sensitive key names or markers, but must never log full storage contents into CI reports.
 
-Ví dụ kiểm tra danh sách key:
+Example inspecting the key list:
 
 ```ts
 test("authentication secrets are not stored in localStorage", async ({ page }) => {
@@ -163,11 +163,11 @@ test("authentication secrets are not stored in localStorage", async ({ page }) =
 });
 ```
 
-Đây là regression test theo quy ước đặt tên của ứng dụng, không phải bằng chứng tuyệt đối không có secret. Token có thể được lưu dưới key khác, mã hóa hoặc nằm trong IndexedDB. Cần rà soát schema và nơi ghi dữ liệu cùng code review.
+This is a regression test based on the application's naming conventions, not absolute proof that no secrets exist. Tokens could be stored under different keys, encoded, or placed in IndexedDB. Review schemas and storage write sites alongside code review.
 
-### 6.3. Kiểm tra storage event giữa tab
+### 6.3. Testing cross-tab storage events
 
-Khi một document thay đổi localStorage, các document khác cùng origin trong phạm vi storage phù hợp có thể nhận `storage` event. Document thực hiện thay đổi không nhận event đó. Test có thể mở hai page trong cùng browser context:
+When one document modifies `localStorage`, other same-origin documents within the appropriate storage scope can receive a `storage` event. The document making the change does not receive that event. A test can open two pages in the same browser context:
 
 ```ts
 test("localStorage changes notify another same-origin tab", async ({ context }) => {
@@ -187,21 +187,21 @@ test("localStorage changes notify another same-origin tab", async ({ context }) 
 });
 ```
 
-Storage event không phải cơ chế xác thực hoặc đồng bộ transaction. Không gửi token qua event. Nếu dùng event để đồng bộ logout, mọi tab vẫn cần xác minh session với server và xóa state riêng của mình.
+Storage events are neither an authentication mechanism nor a transactional sync guarantee. Never transmit tokens through events. If using events to synchronize logout, every tab must still verify its session with the server and clear its own state.
 
-## 7. Kiểm thử sessionStorage
+## 7. Testing sessionStorage
 
-`sessionStorage` được phân vùng theo origin và top-level browsing context. Nó tồn tại qua reload của cùng tab, nhưng thường không chia sẻ như localStorage giữa các tab độc lập. Khi tab được mở với opener, browser có thể khởi tạo tab mới bằng bản sao sessionStorage ban đầu; sau đó hai bản có thể thay đổi độc lập.
+`sessionStorage` is partitioned by origin and top-level browsing context. It persists across reloads of the same tab, but is usually not shared like `localStorage` across independent tabs. When a tab is opened with an opener, the browser may initialize the new tab with an initial copy of `sessionStorage`; afterward the two copies mutate independently.
 
-Test nên xác minh:
+Tests should verify:
 
-- Giá trị còn sau reload trong cùng tab.
-- Tab độc lập không nhìn thấy giá trị sessionStorage của tab khác.
-- Tab được mở từ opener có hành vi copy ban đầu phù hợp với browser mục tiêu.
-- Navigation cross-origin không cho trang đích đọc sessionStorage của origin cũ.
-- Dữ liệu nhạy cảm không bị giữ lâu hơn nhu cầu.
+- Values persist across reloads in the same tab.
+- Independent tabs do not see `sessionStorage` values from another tab.
+- Tabs opened from an opener exhibit initial-copy behavior matching the target browser.
+- Cross-origin navigation does not let the destination page read the previous origin's `sessionStorage`.
+- Sensitive data is not retained longer than necessary.
 
-Ví dụ kiểm tra tab độc lập:
+Example testing independent tabs:
 
 ```ts
 test("sessionStorage is not shared with an independent tab", async ({ context }) => {
@@ -217,23 +217,23 @@ test("sessionStorage is not shared with an independent tab", async ({ context })
 });
 ```
 
-Không dùng `sessionStorage` làm kho token bí mật trước XSS. JavaScript cùng origin trong tab vẫn có thể đọc nó. Tên gọi “session” cũng không đồng nghĩa với session xác thực phía server.
+Do not use `sessionStorage` as a secret token store against XSS. Same-origin JavaScript in the tab can still read it. The word “session” also does not equate to a server-side authenticated session.
 
-## 8. Kiểm thử cookie
+## 8. Testing cookies
 
-Cookie có quy tắc riêng và thường được browser tự gửi trong request. Hãy kiểm tra cả `Set-Cookie` từ server, metadata trong browser context và request thực tế.
+Cookies have their own rules and are commonly sent automatically by the browser with requests. Inspect `Set-Cookie` from the server, metadata in the browser context, and actual requests.
 
-### 8.1. Thuộc tính cookie
+### 8.1. Cookie attributes
 
-Với session cookie, một cấu hình phổ biến là:
+For session cookies, a common configuration is:
 
 ```http
 Set-Cookie: __Host-session=opaque-test-value; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Prefix `__Host-` yêu cầu cookie được tạo từ secure origin, có `Path=/` và không có thuộc tính `Domain`. Browser sẽ từ chối cookie không đáp ứng các điều kiện của prefix này. `SameSite` phải được chọn theo luồng ứng dụng; SSO hoặc embedded use case có thể cần thiết kế khác.
+The `__Host-` prefix requires the cookie to be set from a secure origin, have `Path=/`, and omit the `Domain` attribute. Browsers reject cookies that violate these prefix rules. `SameSite` must be chosen according to the application flow; SSO or embedded use cases may require a different design.
 
-Ví dụ Playwright kiểm tra metadata mà không in giá trị cookie:
+Playwright example inspecting metadata without printing cookie values:
 
 ```ts
 test("session cookie has secure attributes", async ({ page, context }) => {
@@ -253,40 +253,40 @@ test("session cookie has secure attributes", async ({ page, context }) => {
 });
 ```
 
-Không log `cookies` object vì nó chứa giá trị cookie. Nếu ứng dụng dùng `SameSite=None`, kiểm tra thêm `Secure` và thử đúng third-party context. Browser privacy setting vẫn có thể hạn chế cookie bên thứ ba.
+Do not log the `cookies` object because it contains cookie values. If the application uses `SameSite=None`, also check `Secure` and test the exact third-party context. Browser privacy settings may still restrict third-party cookies.
 
-### 8.2. Cookie gửi theo request context
+### 8.2. Cookies sent per request context
 
-Kiểm tra cookie trong các tình huống:
+Test cookies in these scenarios:
 
-- Request same-origin.
-- Request cross-origin nhưng same-site giữa subdomain.
-- Top-level navigation từ site khác.
-- Cross-site form POST.
-- Fetch cross-origin với `credentials: "include"`.
-- Iframe bên thứ ba và cookie có `Partitioned` nếu sản phẩm hỗ trợ CHIPS.
+- Same-origin requests.
+- Cross-origin but same-site requests between subdomains.
+- Top-level navigations from another site.
+- Cross-site form POSTs.
+- Cross-origin fetches with `credentials: "include"`.
+- Third-party iframes and `Partitioned` cookies if the product supports CHIPS.
 
-`document.cookie` không hiển thị cookie `HttpOnly`; điều đó không có nghĩa browser không gửi cookie. Dùng endpoint test chỉ trả về boolean cookie có mặt hay không, hoặc kiểm tra request trong test runner mà không lưu giá trị vào report.
+`document.cookie` does not show `HttpOnly` cookies; that does not mean the browser stops sending them. Use a test endpoint that returns only a boolean indicating whether the cookie was present, or inspect requests in the test runner without saving values into reports.
 
-### 8.3. Logout và thu hồi session
+### 8.3. Logout and session revocation
 
-Logout cần thu hồi session phía server và hết hạn cookie bằng đúng domain/path đã tạo cookie. Xóa cookie ở client mà không revoke session server-side là chưa đủ. Ngược lại, revoke server session mà UI vẫn giữ dữ liệu cache cũng có thể làm lộ thông tin cũ trên màn hình.
+Logout must revoke the session on the server and expire the cookie using the exact domain/path that created it. Deleting the cookie on the client without revoking the session server-side is insufficient. Conversely, revoking the server session while the UI retains cached data can still expose stale information on screen.
 
-Test cần xác minh:
+Tests should verify:
 
-- Cookie session bị xóa/expire sau logout.
-- Request tiếp theo dùng cookie cũ bị server từ chối.
-- Tab khác nhận tín hiệu logout và xóa state cục bộ.
-- User B không thấy dữ liệu của user A trong cùng browser profile.
-- Back/Forward restore không hiển thị dữ liệu cũ mà không revalidate.
+- Session cookies are deleted/expired after logout.
+- Subsequent requests using the old cookie are rejected by the server.
+- Other tabs receive a logout signal and clear local state.
+- User B does not see User A's data in the same browser profile.
+- Back/Forward restoration does not display stale data without revalidating.
 
-## 9. Kiểm thử IndexedDB
+## 9. Testing IndexedDB
 
-IndexedDB là database bất đồng bộ theo origin, phù hợp với dữ liệu có cấu trúc, index và lượng dữ liệu lớn hơn Web Storage. Transaction cung cấp cơ chế nhất quán, nhưng code cần xử lý lỗi, version upgrade và transaction bị abort.
+IndexedDB is an origin-scoped asynchronous database suitable for structured data, indexes, and larger data volumes than Web Storage. Transactions provide consistency, though code must handle errors, version upgrades, and aborted transactions.
 
-### 9.1. Kiểm tra persistence và origin isolation
+### 9.1. Testing persistence and origin isolation
 
-Một test cơ bản có thể tạo database, ghi marker, reload rồi đọc lại:
+A basic test can create a database, write a marker, reload, and read it back:
 
 ```ts
 test("IndexedDB data persists across reload for the same origin", async ({ page }) => {
@@ -334,40 +334,40 @@ test("IndexedDB data persists across reload for the same origin", async ({ page 
 });
 ```
 
-Ví dụ minh họa luồng mở database và transaction; code production cần đóng database khi không dùng, xử lý `versionchange`, `blocked`, `abort` và lỗi quota. Không dùng một tên database cố định chung giữa test song song nếu chúng cùng ghi dữ liệu.
+This example illustrates opening the database and running transactions; production code must close databases when unused, handle `versionchange`, `blocked`, `abort`, and quota errors. Do not share a fixed database name across parallel tests that write data simultaneously.
 
-### 9.2. Version upgrade và nhiều tab
+### 9.2. Version upgrades and multiple tabs
 
-Khi tăng version database, browser phát `versionchange` đến connection cũ. Nếu tab cũ không đóng connection, upgrade ở tab mới có thể bị `blocked`. Test nên mở hai page cùng origin:
+When incrementing the database version, the browser dispatches `versionchange` to older connections. If an older tab does not close its connection, the upgrade in the new tab can become `blocked`. Tests should open two same-origin pages:
 
-1. Page A mở database version 1 và giữ connection.
-2. Page B yêu cầu mở version 2.
-3. Xác nhận Page A nhận `versionchange`.
-4. Đóng connection ở Page A.
-5. Xác nhận upgrade hoàn tất ở Page B.
+1. Page A opens database version 1 and keeps the connection open.
+2. Page B requests opening version 2.
+3. Confirm Page A receives `versionchange`.
+4. Close the connection in Page A.
+5. Confirm the upgrade completes in Page B.
 
-Ứng dụng nên xử lý `db.onversionchange` để đóng connection cũ và thông báo reload/update nếu cần. Không xóa database tự động chỉ vì upgrade bị blocked; có thể làm mất dữ liệu chưa đồng bộ.
+Applications should handle `db.onversionchange` to close old connections and notify the user to reload/update if needed. Do not automatically delete the database simply because an upgrade is blocked; unsynced data could be lost.
 
-### 9.3. Transaction và tính toàn vẹn
+### 9.3. Transactions and integrity
 
-Kiểm thử các trường hợp:
+Test the following cases:
 
-- Nhiều thao tác trong một transaction cùng commit hoặc abort theo mong đợi.
-- Lỗi quota hoặc exception làm transaction không để lại trạng thái nửa chừng.
-- Schema upgrade không làm mất dữ liệu cần giữ.
-- Unique index từ chối dữ liệu trùng.
-- Dữ liệu theo account được phân vùng/namespace đúng.
-- Logout xóa hoặc vô hiệu hóa record riêng tư theo policy.
+- Multiple operations within one transaction commit or abort together as expected.
+- Quota errors or exceptions do not leave transactions in a half-written state.
+- Schema upgrades do not lose data that should be preserved.
+- Unique indexes reject duplicate entries.
+- Per-account data is properly partitioned/namespaced.
+- Logout deletes or invalidates private records per policy.
 
-Không giả định IndexedDB là nơi an toàn để lưu token chỉ vì API bất đồng bộ hoặc khó quan sát hơn localStorage. JavaScript cùng origin có thể truy vấn database.
+Do not assume IndexedDB is a safe place to store tokens simply because the API is asynchronous or less visible than `localStorage`. Same-origin JavaScript can query the database.
 
-## 10. Kiểm thử Cache Storage và Service Worker
+## 10. Testing Cache Storage and Service Workers
 
-Cache Storage cho phép service worker hoặc page lưu `Request`/`Response` theo cache name. Đây là cache do ứng dụng quản lý; nó khác browser HTTP cache. Một response có `Cache-Control: no-store` vẫn có thể bị code chủ động đưa vào Cache Storage bằng `cache.put()`.
+Cache Storage allows a service worker or page to store `Request`/`Response` pairs by cache name. This is application-managed caching; it differs from the browser HTTP cache. A response with `Cache-Control: no-store` can still be explicitly stored into Cache Storage by code calling `cache.put()`.
 
-### 10.1. Kiểm tra không cache response riêng tư
+### 10.1. Verifying private responses are not cached
 
-Test có thể mở ứng dụng rồi liệt kê cache names và request keys:
+A test can open the application and enumerate cache names and request keys:
 
 ```ts
 test("private API responses are not stored in Cache Storage", async ({ page }) => {
@@ -393,55 +393,55 @@ test("private API responses are not stored in Cache Storage", async ({ page }) =
 });
 ```
 
-Nếu ứng dụng có thiết kế offline riêng cho dữ liệu cá nhân, thay assertion bằng policy cụ thể về account partition, encryption, retention và logout cleanup. Không mặc định mọi API riêng tư đều được phép cache chỉ vì service worker tồn tại.
+If the application has an approved offline design for personal data, replace the assertion with specific checks for account partitioning, encryption, retention, and logout cleanup. Do not assume all private APIs are allowed to be cached merely because a service worker exists.
 
-### 10.2. Cache version và cleanup
+### 10.2. Cache versions and cleanup
 
-Khi deploy, service worker thường tạo cache version mới và xóa cache cũ trong `activate`. Test cần xác minh:
+On deployment, service workers typically create a new cache version and delete old caches during `activate`. Tests must verify:
 
-- Cache version mới được tạo sau activation.
-- Cache cũ bị xóa theo allowlist/version policy.
-- Không xóa cache của origin khác hoặc cache không thuộc ứng dụng.
-- Response riêng tư không được thêm vào cache static.
-- Worker đang chờ được activate theo lifecycle dự kiến.
-- Offline fallback không trả nhầm response từ user hoặc tenant khác.
+- The new cache version is created after activation.
+- Old caches are deleted according to the allowlist/version policy.
+- Caches belonging to other origins or other apps are not deleted.
+- Private responses are not added to static caches.
+- Waiting workers activate according to the expected lifecycle.
+- Offline fallbacks do not mistakenly serve responses from another user or tenant.
 
 ### 10.3. Logout
 
-Logout cần dọn các cache do ứng dụng quản lý có chứa dữ liệu theo user. Có thể xóa cache name dành riêng cho account, nhưng cần tránh xóa cache static dùng chung nếu không cần. Nếu nhiều tab đang dùng service worker, gửi thông báo logout và yêu cầu mỗi tab xóa state của mình; server vẫn phải revoke session.
+Logout must clean up application-managed caches containing per-user data. Account-specific cache names can be deleted while avoiding unnecessary deletion of shared static caches. If multiple tabs share a service worker, broadcast a logout signal instructing each tab to clear its state; the server must still revoke the session.
 
-## 11. Storage partitioning và third-party context
+## 11. Storage partitioning and third-party contexts
 
-Browser có thể partition hoặc hạn chế storage trong third-party context để giảm tracking. Cùng một `widget.vendor.test` có thể nhận storage khác nhau khi được nhúng dưới `shop.example.test` và `news.other.test`. Hành vi chính xác phụ thuộc browser, version, API và privacy settings.
+Browsers may partition or restrict storage in third-party contexts to reduce tracking. The same `widget.vendor.test` may receive separate storage when embedded under `shop.example.test` versus `news.other.test`. Exact behavior depends on browser, version, API, and privacy settings.
 
-### 11.1. Thiết kế test
+### 11.1. Test design
 
-1. Tạo một browser context mới.
-2. Mở top-level site A và nhúng `widget.vendor.test`.
-3. Trong iframe, ghi marker vô hại vào storage API cần kiểm tra.
-4. Điều hướng top-level page sang site B và nhúng cùng widget origin.
-5. Kiểm tra marker có xuất hiện hay không.
-6. Ghi rõ browser partition, block hay cho phép state dùng chung.
+1. Create a new browser context.
+2. Open top-level site A and embed `widget.vendor.test`.
+3. Inside the iframe, write a benign marker to the storage API under test.
+4. Navigate the top-level page to site B and embed the same widget origin.
+5. Check whether the marker is present.
+6. Record whether the browser partitions, blocks, or allows shared state.
 
-Không dùng hai browser context riêng cho hai top-level site nếu mục tiêu là kiểm tra partitioning theo top-level site trong cùng profile; context riêng đã tự cô lập storage và có thể làm test mất ý nghĩa.
+Do not use two separate browser contexts for the two top-level sites if the goal is to test partitioning by top-level site within the same profile; separate contexts isolate storage on their own and can invalidate the test.
 
-### 11.2. Cookie partitioning và CHIPS
+### 11.2. Cookie partitioning and CHIPS
 
-Cookie có thuộc tính `Partitioned` (CHIPS) cho phép cookie third-party được phân vùng theo top-level site trong browser hỗ trợ. Test cần xác minh cookie được gửi trong partition tương ứng và không được dùng chung giữa các top-level site ngoài thiết kế.
+Cookies with the `Partitioned` attribute (CHIPS) allow third-party cookies to be partitioned by top-level site in supporting browsers. Tests should verify cookies are sent within their corresponding partition and are not shared across top-level sites outside the design.
 
-Không coi CHIPS là giải pháp chung cho mọi third-party state. Cần kiểm tra browser support, `Secure`, cấu hình cookie và yêu cầu nghiệp vụ. Nếu browser không hỗ trợ, đánh dấu test `unsupported` thay vì coi là pass.
+Do not treat CHIPS as a universal solution for all third-party state. Check browser support, `Secure`, cookie configuration, and business requirements. If a browser lacks support, mark the test `unsupported` rather than treating it as passing.
 
 ### 11.3. Storage Access API
 
-Một số use case embedded cần truy cập state first-party. Storage Access API có thể cho iframe yêu cầu quyền truy cập theo điều kiện browser, user activation và chính sách privacy. Test cần bao gồm cả trường hợp được cấp và bị từ chối, prompt hoặc điều kiện user gesture. Không tự động cấp quyền để làm test pass; ứng dụng phải có fallback khi người dùng từ chối.
+Certain embedded use cases require access to first-party state. The Storage Access API lets an iframe request access subject to browser rules, user activation, and privacy policies. Tests should cover both granted and denied cases, prompts, and user gesture requirements. Do not auto-grant permissions just to make tests pass; the application must have a fallback when the user declines.
 
-## 12. Quota, eviction và persistent storage
+## 12. Quota, eviction, and persistent storage
 
-Browser giới hạn dung lượng storage theo origin, bucket, profile hoặc chính sách nội bộ. Không có một con số quota cố định áp dụng cho mọi browser, thiết bị và chế độ riêng tư.
+Browsers limit storage capacity by origin, bucket, profile, or internal policy. There is no single fixed quota figure applicable to every browser, device, and privacy mode.
 
-### 12.1. Quan sát quota
+### 12.1. Observing quota
 
-`navigator.storage.estimate()` trả về ước lượng `usage` và `quota` khi API được hỗ trợ:
+`navigator.storage.estimate()` returns estimated `usage` and `quota` when the API is supported:
 
 ```js
 const estimate = await navigator.storage.estimate();
@@ -451,19 +451,19 @@ console.log({
 });
 ```
 
-Các giá trị có thể được làm tròn, thay đổi theo thời điểm và không đảm bảo dung lượng còn lại sẽ được cấp cho lần ghi tiếp theo. Không dùng kết quả estimate làm authorization hoặc cam kết dung lượng. Tránh gửi số liệu storage chi tiết về telemetry nếu không cần vì chúng có thể góp phần fingerprinting.
+Values may be rounded, vary over time, and do not guarantee that the remaining capacity will actually be granted on the next write. Never use estimate results for authorization or capacity guarantees. Avoid sending detailed storage metrics in telemetry unless needed, as they can contribute to fingerprinting.
 
-### 12.2. Xử lý QuotaExceededError
+### 12.2. Handling QuotaExceededError
 
-Test không nên cố ghi dữ liệu cho đến khi đầy ổ đĩa hoặc làm cạn quota thật của browser profile. Thay vào đó:
+Tests should not attempt to write data until the disk fills or exhaust the real browser profile quota. Instead:
 
-- Dùng adapter storage có thể giả lập lỗi quota ở unit/integration test.
-- Đặt quota ứng dụng nhỏ trong fixture và xác minh code dừng trước giới hạn.
-- Dùng dữ liệu fixture có kích thước nhỏ, giới hạn tổng byte và cleanup sau test.
-- Xác nhận transaction bị abort không để lại trạng thái không nhất quán.
-- Xác nhận UI thông báo lỗi và cho phép retry/export/xóa dữ liệu theo policy.
+- Use a storage adapter that can simulate quota errors in unit/integration tests.
+- Set a small application-level quota in fixtures and verify code stops before the limit.
+- Use small fixture data, cap total bytes, and clean up after tests.
+- Confirm aborted transactions do not leave inconsistent state.
+- Confirm the UI reports the error and allows retry/export/cleanup per policy.
 
-Ví dụ xử lý lỗi:
+Error handling example:
 
 ```js
 async function saveDraft(store, draft) {
@@ -479,36 +479,36 @@ async function saveDraft(store, draft) {
 }
 ```
 
-Test cần xác minh ứng dụng không báo “đã lưu” khi write thất bại. Với draft quan trọng, hãy giữ nội dung ở memory cho đến khi ghi thành công hoặc thông báo rõ cho người dùng.
+Tests must verify the application does not claim “saved” when writes fail. For critical drafts, retain contents in memory until writes succeed or clearly inform the user.
 
-### 12.3. Eviction và persist()
+### 12.3. Eviction and persist()
 
-Browser có thể xóa dữ liệu best-effort khi thiếu dung lượng hoặc theo chính sách quản lý storage. `navigator.storage.persist()` có thể yêu cầu browser cấp persistent storage; browser quyết định theo policy và có thể trả `false`. `persisted()` cho biết trạng thái hiện tại nếu được hỗ trợ.
+Browsers can evict best-effort data when storage runs low or per storage management policies. `navigator.storage.persist()` can request persistent storage; the browser decides per policy and may return `false`. `persisted()` reports the current status if supported.
 
-Không giả định persistent storage luôn được cấp hoặc ngăn mọi trường hợp người dùng xóa dữ liệu. Test cần kiểm tra cả nhánh được cấp và không được cấp, và ứng dụng phải hoạt động khi storage có thể bị eviction. Dữ liệu quan trọng cần đồng bộ lên server hoặc có cơ chế export/recovery phù hợp.
+Do not assume persistent storage is always granted or prevents all user-initiated clearing. Tests must cover both granted and denied branches, and the application must still function when storage is evictable. Critical data should sync to the server or have appropriate export/recovery mechanisms.
 
-## 13. Clear storage và logout
+## 13. Clearing storage and logout
 
-Logout là ranh giới quan trọng giữa hai danh tính dùng cùng browser profile. Việc xóa localStorage không tự động xóa sessionStorage, IndexedDB, Cache Storage, cookie hoặc state trong JavaScript memory.
+Logout is a crucial boundary between two identities sharing the same browser profile. Clearing `localStorage` does not automatically clear `sessionStorage`, IndexedDB, Cache Storage, cookies, or state in JavaScript memory.
 
-Một quy trình logout có thể cần:
+A logout flow may need to:
 
-1. Revoke session phía server.
-2. Hết hạn cookie session với đúng domain/path/attributes.
-3. Xóa token và state xác thực khỏi memory.
-4. Xóa localStorage/sessionStorage key do ứng dụng quản lý.
-5. Xóa record riêng tư trong IndexedDB hoặc đánh dấu dữ liệu không còn truy cập được.
-6. Xóa Cache Storage có chứa dữ liệu theo user.
-7. Gửi tín hiệu đến tab khác để dọn state và điều hướng về login.
-8. Xác minh API từ chối session cũ và dữ liệu user A không xuất hiện với user B.
+1. Revoke the session on the server.
+2. Expire session cookies with the exact domain/path/attributes.
+3. Clear tokens and auth state from memory.
+4. Clear application-managed `localStorage`/`sessionStorage` keys.
+5. Delete private records in IndexedDB or mark data inaccessible.
+6. Clear Cache Storage entries containing per-user data.
+7. Signal other tabs to clear state and navigate to login.
+8. Verify APIs reject the old session and User A's data does not appear for User B.
 
-Không xóa toàn bộ origin storage một cách mù quáng nếu ứng dụng có dữ liệu offline chưa đồng bộ cần giữ. Phân loại dữ liệu theo account, retention và khả năng phục hồi trước khi cleanup.
+Do not blindly wipe all origin storage if the application holds unsynced offline data that needs to be preserved. Classify data by account, retention, and recoverability before cleanup.
 
-### 13.1. Storage event và BroadcastChannel
+### 13.1. Storage events and BroadcastChannel
 
-`storage` event có thể báo thay đổi localStorage cho document khác cùng origin theo quy tắc của browser. `BroadcastChannel` cho phép các context cùng origin trao đổi thông điệp. Cả hai đều là cơ chế đồng bộ UI, không phải nguồn xác thực.
+The `storage` event notifies other same-origin documents of `localStorage` changes per browser rules. `BroadcastChannel` enables message exchange across same-origin contexts. Both are UI synchronization mechanisms, not authentication sources.
 
-Ví dụ gửi tín hiệu logout không chứa token:
+Example sending a tokenless logout signal:
 
 ```js
 const authChannel = new BroadcastChannel("app-auth");
@@ -525,27 +525,27 @@ authChannel.addEventListener("message", ({ data }) => {
 });
 ```
 
-Mỗi tab vẫn phải gọi server hoặc điều hướng đến endpoint xác minh session. Không truyền access token, cookie hoặc dữ liệu hồ sơ trong BroadcastChannel.
+Each tab must still call the server or navigate to a session verification endpoint. Do not transmit access tokens, cookies, or profile data over `BroadcastChannel`.
 
-## 14. Clear-Site-Data và xóa dữ liệu theo origin
+## 14. Clear-Site-Data and origin-wide clearing
 
-Response header `Clear-Site-Data` có thể yêu cầu browser xóa một số loại dữ liệu liên quan đến origin, ví dụ cache, cookies hoặc storage theo directive được hỗ trợ. Hành vi và phạm vi hỗ trợ cần kiểm tra trên browser mục tiêu; không dùng header này thay cho logout/revocation server-side.
+The `Clear-Site-Data` response header can instruct the browser to clear specific types of origin-related data, such as cache, cookies, or storage, per supported directives. Exact behavior and support must be verified on target browsers; do not use this header instead of server-side logout/revocation.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ```http
 Clear-Site-Data: "cache", "cookies", "storage"
 ```
 
-Header có tác động rộng đến dữ liệu origin. Chỉ sử dụng khi sản phẩm hiểu rõ dữ liệu nào sẽ bị xóa, các subdomain/cookie scope bị ảnh hưởng và khả năng mất dữ liệu offline. Test trong profile riêng, không phát header này trên production để thử nghiệm. Kiểm tra response thực tế, browser support và các vùng dữ liệu sau khi browser xử lý.
+This header has a broad impact on origin data. Use it only when the product understands which data will be erased, which subdomains/cookie scopes are affected, and the potential loss of offline data. Test in a dedicated profile; do not emit this header in production to experiment. Inspect actual responses, browser support, and all storage areas after browser processing.
 
-`Clear-Site-Data` không thay thế việc xóa session trong database, thu hồi refresh token hoặc invalidation cache ở CDN/server. Nó cũng không xóa dữ liệu ở origin khác.
+`Clear-Site-Data` does not replace deleting sessions in the database, revoking refresh tokens, or invalidating CDN/server caches. Nor does it clear data on other origins.
 
-## 15. Kiểm thử storage qua Playwright
+## 15. Testing storage with Playwright
 
-Playwright có thể điều khiển page, browser context và cookie. Dùng `page.evaluate()` để chạy code trong đúng origin browser khi cần kiểm tra Web Storage, IndexedDB hoặc Cache API. Không dùng API request trực tiếp để kết luận browser storage policy.
+Playwright can control pages, browser contexts, and cookies. Use `page.evaluate()` to execute code in the proper browser origin when inspecting Web Storage, IndexedDB, or the Cache API. Do not use direct API requests alone to infer browser storage policies.
 
-### 15.1. Seed localStorage trước khi ứng dụng khởi chạy
+### 15.1. Seeding localStorage before the app starts
 
 ```ts
 test("application handles a stored preference", async ({ page }) => {
@@ -564,9 +564,9 @@ test("application handles a stored preference", async ({ page }) => {
 });
 ```
 
-`addInitScript` chạy trước script của trang trên các navigation phù hợp. Hãy giới hạn theo origin để không seed dữ liệu vào iframe hoặc host khác. Không seed session token thật; dùng fixture state không có quyền truy cập production.
+`addInitScript` runs before page scripts on matching navigations. Scope it by origin so data is not seeded into iframes or other hosts. Never seed real session tokens; use fixture state without production privileges.
 
-### 15.2. Kiểm tra cookie mà không làm lộ giá trị
+### 15.2. Inspecting cookies without exposing values
 
 ```ts
 const cookies = await context.cookies("https://app.example.test");
@@ -580,131 +580,131 @@ const summary = cookies.map(({ name, secure, httpOnly, sameSite, path }) => ({
 expect(summary.some((cookie) => cookie.name === "__Host-session" && cookie.httpOnly && cookie.secure)).toBe(true);
 ```
 
-Chỉ đưa metadata cần thiết vào assertion. Không `console.log(cookies)` hoặc đính kèm giá trị cookie vào report.
+Include only necessary metadata in assertions. Never call `console.log(cookies)` or attach cookie values to reports.
 
-### 15.3. IndexedDB và Cache Storage
+### 15.3. IndexedDB and Cache Storage
 
-Chạy test trong page của origin ứng dụng để gọi `indexedDB.open()` và `caches.keys()`. Với Cache Storage, kiểm tra request keys để phát hiện route riêng tư. Với IndexedDB, kiểm tra schema và record marker; tránh dump toàn bộ record có dữ liệu cá nhân.
+Run tests inside a page on the application origin to invoke `indexedDB.open()` and `caches.keys()`. For Cache Storage, check request keys to detect private routes. For IndexedDB, inspect schemas and marker records; avoid dumping entire records containing personal data.
 
-### 15.4. Kiểm tra logout và đổi tài khoản
+### 15.4. Testing logout and account switching
 
-Một scenario end-to-end:
+An end-to-end scenario:
 
-1. Đăng nhập user A trong context.
-2. Tạo dữ liệu marker trong localStorage, IndexedDB và Cache Storage theo fixture.
-3. Mở tab thứ hai cùng context và xác nhận state A được chia sẻ đúng nơi thiết kế cho phép.
-4. Logout user A.
-5. Xác minh session bị revoke và storage riêng tư được dọn theo policy.
-6. Đăng nhập user B trong cùng context.
-7. Mở lại route và xác nhận chỉ dữ liệu B xuất hiện.
-8. Kiểm tra Back/Forward và offline fallback không hiển thị dữ liệu A.
+1. Log in as User A in a context.
+2. Create fixture marker data in `localStorage`, IndexedDB, and Cache Storage.
+3. Open a second tab in the same context and verify User A's state is shared where designed.
+4. Log out User A.
+5. Verify the session is revoked and private storage is cleaned up per policy.
+6. Log in as User B in the same context.
+7. Revisit routes and confirm only User B's data appears.
+8. Check Back/Forward and offline mode to confirm User A's data is not displayed.
 
-Test cần assert trạng thái server/database hoặc gọi endpoint test để xác minh quyền. Việc key biến mất khỏi localStorage không chứng minh dữ liệu A đã bị xóa khỏi IndexedDB, Cache Storage hoặc server.
+Tests should assert server/database state or call a test endpoint to verify authorization. Keys disappearing from `localStorage` do not prove User A's data was removed from IndexedDB, Cache Storage, or the server.
 
-## 16. Ma trận kiểm thử storage
+## 16. Storage test matrix
 
-| Nhóm | Kịch bản | Kết quả mong đợi |
+| Category | Scenario | Expected result |
 | --- | --- | --- |
-| localStorage | Cùng origin, reload, tab khác | Dữ liệu tồn tại theo thiết kế; tab cùng origin nhận event khi tab khác ghi. |
-| localStorage | Khác scheme/host/port | Origin khác không đọc được dữ liệu. |
-| localStorage | XSS threat review | Không có token/secret nhạy cảm có thể đọc trực tiếp. |
-| sessionStorage | Reload cùng tab | Dữ liệu tồn tại trong session của tab. |
-| sessionStorage | Tab độc lập | Không dùng chung state ngoài hành vi opener-copy được kiểm tra riêng. |
-| Cookie | Secure/HttpOnly/SameSite | Browser gửi cookie đúng request context; JS không đọc HttpOnly cookie. |
-| Cookie | Logout/revoke | Cookie hết hạn và server từ chối session cũ. |
-| IndexedDB | Reload và transaction | Record hợp lệ tồn tại; transaction commit/abort nhất quán. |
-| IndexedDB | Version upgrade nhiều tab | Connection cũ xử lý `versionchange`; upgrade không treo vô hạn. |
-| Cache Storage | Static asset | Chỉ tài nguyên public/allowlist được cache. |
-| Cache Storage | API riêng tư | Không bị `cache.put()` hoặc trả lại cho user khác ngoài policy. |
-| Partitioning | Cùng widget ở hai top-level site | Kết quả block/partition/share phù hợp browser support và privacy policy. |
-| Quota | Write vượt quota ứng dụng | App xử lý lỗi, không báo lưu thành công giả. |
-| Persistence | `persist()` được cấp/từ chối | App hoạt động đúng trong cả hai nhánh. |
-| Eviction | Dữ liệu best-effort bị mất | App phục hồi/sync hoặc yêu cầu tải lại an toàn. |
-| Logout | A → logout → B | Không còn dữ liệu riêng tư của A trong tab, cache hoặc storage được quản lý. |
-| Clear-Site-Data | Test trên profile riêng | Browser xóa đúng loại dữ liệu được yêu cầu theo support. |
+| localStorage | Same origin, reload, another tab | Data persists per design; same-origin tabs receive events when another tab writes. |
+| localStorage | Different scheme/host/port | Other origins cannot read the data. |
+| localStorage | XSS threat review | No sensitive tokens/secrets directly readable. |
+| sessionStorage | Reload in same tab | Data persists within the tab's session. |
+| sessionStorage | Independent tab | State is not shared beyond opener-copy behavior tested separately. |
+| Cookie | Secure/HttpOnly/SameSite | Browser sends cookies only in valid request contexts; JS cannot read HttpOnly cookies. |
+| Cookie | Logout/revoke | Cookie expires and server rejects the old session. |
+| IndexedDB | Reload and transactions | Valid records persist; transactions commit/abort consistently. |
+| IndexedDB | Multi-tab version upgrade | Old connection handles `versionchange`; upgrade does not hang indefinitely. |
+| Cache Storage | Static assets | Only public/allowlisted resources are cached. |
+| Cache Storage | Private APIs | Not stored with `cache.put()` or returned to another user outside policy. |
+| Partitioning | Same widget on two top-level sites | Block/partition/share outcome matches browser support and privacy policy. |
+| Quota | Write exceeding app quota | App handles error cleanly and does not report false save success. |
+| Persistence | `persist()` granted/denied | App functions properly in both branches. |
+| Eviction | Best-effort data evicted | App recovers/syncs or prompts safe reload. |
+| Logout | A → logout → B | None of A's private data remains in tabs, caches, or managed storage. |
+| Clear-Site-Data | Tested on dedicated profile | Browser clears requested data types per support. |
 
-## 17. Cross-browser và privacy testing
+## 17. Cross-browser and privacy testing
 
-Storage behavior có thể khác theo engine, phiên bản, chế độ riêng tư, tracking protection và cài đặt người dùng. Hãy chạy suite cốt lõi trên browser mà sản phẩm hỗ trợ và ghi nhận feature-specific result.
+Storage behavior can differ across engines, versions, private modes, tracking protection, and user settings. Run the core suite on browsers supported by the product and record feature-specific results.
 
-| Nhóm | Chromium | Firefox | WebKit/Safari | Cách báo cáo |
+| Category | Chromium | Firefox | WebKit/Safari | How to report |
 | --- | --- | --- | --- | --- |
-| Web Storage/IndexedDB | Bắt buộc | Bắt buộc | Bắt buộc | Kiểm tra isolation, persistence và transaction. |
-| Cookie flags | Bắt buộc | Bắt buộc | Bắt buộc | Ghi request context và privacy settings. |
-| Third-party storage | Theo version/policy | Theo version/policy | Theo version/policy | Phân biệt blocked, partitioned và granted access. |
-| CHIPS/Partitioned cookie | Feature-specific | Feature-specific | Feature-specific | Đánh dấu unsupported nếu browser chưa hỗ trợ. |
-| Storage Access API | Feature-specific | Feature-specific | Feature-specific | Test cả user grant và deny. |
-| Persistent storage | Theo policy browser | Theo policy browser | Theo policy browser | Không giả định `persist()` luôn trả true. |
-| Cache Storage/service worker | Bắt buộc nếu app dùng | Bắt buộc nếu app dùng | Bắt buộc nếu app dùng | Kiểm tra lifecycle và cleanup. |
+| Web Storage/IndexedDB | Required | Required | Required | Check isolation, persistence, and transactions. |
+| Cookie flags | Required | Required | Required | Record request context and privacy settings. |
+| Third-party storage | Per version/policy | Per version/policy | Per version/policy | Distinguish blocked, partitioned, and granted access. |
+| CHIPS/Partitioned cookies | Feature-specific | Feature-specific | Feature-specific | Mark `unsupported` if browser lacks support. |
+| Storage Access API | Feature-specific | Feature-specific | Feature-specific | Test both user grant and deny. |
+| Persistent storage | Per browser policy | Per browser policy | Per browser policy | Do not assume `persist()` always returns true. |
+| Cache Storage/service worker | Required if app uses | Required if app uses | Required if app uses | Test lifecycle and cleanup. |
 
-Không gộp `unsupported` hoặc `skipped` thành `passed`. Nếu browser không hỗ trợ một API, ghi rõ version, lý do và fallback của ứng dụng. Private browsing có thể thay đổi quota, persistence và vòng đời dữ liệu; test riêng nếu sản phẩm tuyên bố hỗ trợ chế độ đó.
+Do not lump `unsupported` or `skipped` into `passed`. If a browser does not support an API, record the version, reason, and application fallback. Private browsing may change quota, persistence, and data lifetime; test it separately if the product claims support for that mode.
 
-## 18. Tránh test phá hoại và false positive
+## 18. Avoiding destructive tests and false positives
 
-Storage test có thể gây tác dụng phụ nếu ghi lượng dữ liệu lớn, xóa nhầm profile hoặc chạy song song trên cùng account. Hãy dùng quota ứng dụng nhỏ và adapter giả lập thay vì làm đầy storage browser thật.
+Storage tests can cause side effects if they write huge volumes of data, accidentally wipe a profile, or run in parallel on the same account. Use small application quotas and mock adapters rather than filling real browser storage.
 
-Các nguyên tắc:
+Principles:
 
-- Không ghi lặp vô hạn để tìm quota thật.
-- Không xóa site data của profile người dùng thật.
-- Không dùng production account để kiểm tra logout hoặc eviction.
-- Không giả định `navigator.storage.estimate()` trả quota chính xác tuyệt đối.
-- Không kết luận storage event đã đồng bộ server state.
-- Không coi Cache-Control là lệnh ngăn Cache Storage ghi response thủ công.
-- Không coi `HttpOnly` là bảo vệ dữ liệu khỏi mọi script; nó chỉ ngăn JavaScript đọc cookie.
-- Không coi storage partitioning là giống nhau trên mọi browser/version.
-- Không log record, cookie, token hoặc nội dung draft vào test output.
-- Không dùng retry để che race condition trong IndexedDB upgrade hoặc logout.
+- Do not write in infinite loops to discover real quotas.
+- Do not clear site data from real user profiles.
+- Do not use production accounts to test logout or eviction.
+- Do not assume `navigator.storage.estimate()` returns exact quotas.
+- Do not conclude storage events have synchronized server state.
+- Do not treat `Cache-Control` as preventing Cache Storage from manually storing responses.
+- Do not treat `HttpOnly` as protecting data from all scripts; it only prevents JavaScript from reading cookies.
+- Do not assume storage partitioning is identical across all browsers/versions.
+- Do not log records, cookies, tokens, or draft contents into test output.
+- Do not use retries to mask race conditions in IndexedDB upgrades or logout.
 
-Nếu test fail, phân biệt lỗi ứng dụng, lỗi fixture, quota/environment, browser support và privacy setting. Lưu browser/version cùng bước tái hiện tối thiểu.
+If a test fails, distinguish application bugs, fixture bugs, quota/environment issues, browser support, and privacy settings. Save browser/version along with minimal reproduction steps.
 
-## 19. Báo cáo kết quả
+## 19. Reporting results
 
-Mỗi finding nên có:
+Each finding should include:
 
-- Storage API và origin/top-level site liên quan.
-- Browser engine/version, OS và privacy mode.
-- Build/commit, môi trường và test fixture.
-- Account/tenant giả lập và trạng thái trước test.
-- Bước tái hiện, kết quả mong đợi và thực tế.
-- Key/record marker đã làm sạch, không có giá trị bí mật.
-- Kết quả request/server authorization nếu có.
-- Phân biệt `blocked`, `partitioned`, `evicted`, `quota exceeded` và `unsupported`.
-- Ảnh hưởng, hướng khắc phục và regression test.
+- Storage API and relevant origins/top-level sites.
+- Browser engine/version, OS, and privacy mode.
+- Build/commit, environment, and test fixture.
+- Mock account/tenant and pre-test state.
+- Reproduction steps, expected result, and actual result.
+- Sanitized key/record markers without secret values.
+- Request/server authorization results if applicable.
+- Distinction among `blocked`, `partitioned`, `evicted`, `quota exceeded`, and `unsupported`.
+- Impact, remediation guidance, and regression test.
 
-Không đính kèm database dump, cookie jar, storageState JSON, IndexedDB record thật hoặc trace chứa credential. Playwright `storageState` có thể chứa cookie và localStorage; coi file này là bí mật, giới hạn quyền truy cập và xóa sau khi test. Không commit storage state của tài khoản thật vào repository.
+Do not attach database dumps, cookie jars, `storageState` JSONs, real IndexedDB records, or traces containing credentials. Playwright `storageState` can contain cookies and `localStorage`; treat this file as secret, restrict access, and delete it after testing. Never commit real account storage state to repositories.
 
-## 20. Những lỗi thường gặp
+## 20. Common mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ xóa localStorage khi logout | Cookie, IndexedDB, Cache Storage hoặc state trong memory vẫn còn. | Có inventory storage và cleanup theo account; revoke session server-side. |
-| Lưu token trong localStorage | XSS cùng origin có thể đọc và gửi token. | Tránh lưu credential dài hạn trong Web Storage; đánh giá cookie HttpOnly và threat model. |
-| Nghĩ sessionStorage là session xác thực | Dữ liệu chỉ thuộc tab context, không chứng minh server session còn hợp lệ. | Xác minh session với server; dùng storage cho state UI phù hợp. |
-| Tin `HttpOnly` bảo vệ mọi dữ liệu | Script vẫn có thể thực hiện request bằng cookie và đọc response nếu cùng origin. | Kết hợp XSS defense, CSRF defense, authorization và cookie policy. |
-| Nghĩ `no-store` ngăn Cache Storage | Service worker vẫn có thể tự ghi response bằng Cache API. | Kiểm tra code fetch handler và cache allowlist. |
-| Dùng hai context riêng để test partitioning | Test chỉ chứng minh context isolation, không chứng minh partition theo top-level site. | Dùng cùng context, thay top-level site và nhúng cùng third-party origin. |
-| Giả định quota cố định | Test không ổn định giữa thiết bị/browser. | Kiểm tra quota ứng dụng và giả lập QuotaExceededError. |
-| Dùng `persist()` như bảo đảm không mất dữ liệu | Browser có thể từ chối hoặc người dùng xóa storage. | Có sync/recovery và xử lý nhánh không được cấp. |
-| Xóa database khi upgrade bị blocked | Có thể làm mất dữ liệu chưa đồng bộ. | Xử lý `versionchange`, đóng connection và thông báo reload. |
-| Log toàn bộ storageState | Lộ cookie, token và dữ liệu cá nhân trong artifact. | Dùng fixture giả, chỉ assert metadata cần thiết và bảo vệ artifact. |
+| Clearing only `localStorage` on logout | Cookies, IndexedDB, Cache Storage, or in-memory state remain. | Maintain a storage inventory and clean up per account; revoke session server-side. |
+| Storing tokens in `localStorage` | Same-origin XSS can read and exfiltrate tokens. | Avoid storing long-lived credentials in Web Storage; evaluate HttpOnly cookies and threat model. |
+| Thinking `sessionStorage` is an auth session | Data belongs only to the tab context and does not prove the server session is valid. | Verify sessions with the server; use storage for appropriate UI state. |
+| Trusting `HttpOnly` to protect all data | Scripts can still make requests with cookies and read responses if same-origin. | Combine XSS defense, CSRF defense, authorization, and cookie policies. |
+| Thinking `no-store` stops Cache Storage | Service worker can still write responses manually via the Cache API. | Inspect fetch handlers and cache allowlists. |
+| Using two separate contexts to test partitioning | Tests prove context isolation rather than partitioning by top-level site. | Use the same context, change top-level sites, and embed the same third-party origin. |
+| Assuming fixed quotas | Tests are flaky across devices/browsers. | Check application quotas and simulate `QuotaExceededError`. |
+| Treating `persist()` as a zero-loss guarantee | Browsers may deny it or users may clear storage. | Implement sync/recovery and handle the denied branch. |
+| Deleting the database when an upgrade is blocked | May lose unsynced data. | Handle `versionchange`, close connections, and prompt reload. |
+| Logging entire `storageState` | Leaks cookies, tokens, and personal data in artifacts. | Use mock fixtures, assert only necessary metadata, and protect artifacts. |
 
-## 21. Bài thực hành
+## 21. Practice exercise
 
-Xây dựng một staging app có đăng nhập, preference, draft offline và service worker. Dùng hai tài khoản thử A/B, hai top-level site test và dữ liệu marker.
+Build a staging app with login, preferences, offline drafts, and a service worker. Use two test accounts A/B, two test top-level sites, and marker data.
 
-1. Tạo Playwright browser context riêng và chứng minh localStorage được phân vùng giữa context.
-2. Kiểm tra localStorage theo origin và sessionStorage theo tab.
-3. Mở hai tab cùng origin, kiểm tra `storage` event và đồng bộ logout không truyền token.
-4. Kiểm tra cookie session có `Secure`, `HttpOnly`, `SameSite` và prefix phù hợp; xác minh server revoke session sau logout.
-5. Ghi/read một marker trong IndexedDB; thử transaction abort và version upgrade khi tab khác còn connection.
-6. Kiểm tra Cache Storage chỉ chứa asset public và không lưu response API riêng tư.
-7. Nhúng cùng widget origin dưới hai top-level site trong cùng context; ghi nhận storage bị block, partition hay dùng chung theo browser.
-8. Giả lập lỗi quota bằng adapter hoặc ngưỡng ứng dụng nhỏ; xác minh UI không báo lưu thành công khi write thất bại.
-9. Kiểm tra nhánh `navigator.storage.persist()` được cấp và bị từ chối nếu browser hỗ trợ.
-10. Đăng nhập A, tạo dữ liệu ở từng storage, logout, đăng nhập B và xác nhận dữ liệu riêng tư A không còn hiển thị.
-11. Thử Back/Forward và offline mode để bảo đảm cache không phục vụ dữ liệu cũ.
-12. Chạy suite trên Chromium, Firefox và WebKit; ghi rõ `passed`, `failed`, `skipped` và `unsupported`.
-13. Xuất report đã làm sạch, không chứa cookie, token, database dump hoặc storageState thật.
+1. Create isolated Playwright browser contexts and prove `localStorage` is isolated across contexts.
+2. Verify `localStorage` by origin and `sessionStorage` by tab.
+3. Open two same-origin tabs, test `storage` events and tokenless logout synchronization.
+4. Check session cookies for `Secure`, `HttpOnly`, `SameSite`, and appropriate prefixes; verify the server revokes sessions after logout.
+5. Write/read a marker in IndexedDB; test transaction abort and version upgrade while another tab holds a connection.
+6. Verify Cache Storage contains only public assets and does not store private API responses.
+7. Embed the same widget origin under two top-level sites within the same context; record whether storage is blocked, partitioned, or shared by the browser.
+8. Simulate quota errors using an adapter or small application threshold; confirm UI does not falsely report save success when writes fail.
+9. Test both granted and denied branches of `navigator.storage.persist()` if supported by the browser.
+10. Log in as A, create data in each storage area, log out, log in as B, and confirm none of A's private data remains visible.
+11. Test Back/Forward and offline mode to ensure caches do not serve stale data.
+12. Run the suite on Chromium, Firefox, and WebKit; explicitly mark `passed`, `failed`, `skipped`, and `unsupported`.
+13. Export a sanitized report containing no cookies, tokens, database dumps, or real `storageState`.
 
-Hoàn thành bài thực hành khi bạn chứng minh được từng storage API có phạm vi và vòng đời đúng như thiết kế, dữ liệu nhạy cảm không bị lộ qua JavaScript hoặc cache, quota/lỗi được xử lý an toàn, và logout/đổi tài khoản không làm rò dữ liệu giữa hai người dùng.
+Complete the exercise when you have demonstrated that each storage API has its intended scope and lifecycle, sensitive data cannot leak via JavaScript or cache, quota/errors are handled safely, and logout/account switching never leaks data between two users.

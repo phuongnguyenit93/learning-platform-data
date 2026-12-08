@@ -1,54 +1,54 @@
-# Lựa chọn máy ảo, container, nền tảng quản lý hoặc serverless
+# Choosing Virtual Machines, Containers, Managed Platforms, or Serverless
 
-**Phạm vi:** Triển khai dịch vụ trong kiến trúc hệ thống và microservices. Các mô hình được so sánh gồm máy ảo (virtual machine – VM), container, nền tảng được quản lý (managed platform/PaaS), Kubernetes được quản lý, serverless container và hàm serverless (Function as a Service – FaaS).
+**Scope:** Service deployment in system architecture and microservices. The models compared include virtual machines (VM), containers, managed platforms (PaaS), managed Kubernetes, serverless containers, and serverless functions (Function as a Service – FaaS).
 
-Một ứng dụng có thể hoạt động đúng trên máy phát triển nhưng thất bại trong sản xuất vì máy chủ thiếu bộ nhớ, không có cách mở rộng, triển khai gây ngắt dịch vụ, cấu hình bí mật bị lộ hoặc không có phương án khôi phục. **Lựa chọn mô hình chạy ứng dụng** tác động trực tiếp đến độ tin cậy, tốc độ phát hành, chi phí, an toàn dữ liệu và công sức vận hành.
+An application can work properly on a developer's machine yet fail in production because the server runs out of memory, lacks a way to scale, causes service disruption during deployment, exposes secret configurations, or lacks a recovery plan. **Choosing the application runtime model** directly impacts reliability, release velocity, cost, data safety, and operational effort.
 
-Không có lựa chọn mặc định tốt cho mọi hệ thống. Một API Java có lưu lượng đều, một tác vụ chạy mỗi đêm, một consumer đọc hàng đợi liên tục và một bộ xử lý ảnh phát sinh theo sự kiện có đặc tính khác nhau. Cùng một tổ chức có thể sử dụng nhiều mô hình triển khai, miễn là mỗi lựa chọn giải quyết được bài toán cụ thể và đội ngũ có khả năng vận hành.
+There is no single default choice that fits every system. A Java API with steady traffic, a nightly batch job, a continuous queue consumer, and an event-driven image processor all have different characteristics. The same organization can use multiple deployment models, as long as each choice solves a specific problem and the team has the capability to operate it.
 
-Mục tiêu bài học: hiểu điều gì đang được quản lý ở mỗi tầng, chọn mô hình từ đặc tính workload và yêu cầu nghiệp vụ, định lượng những đánh đổi quan trọng, và xây dựng đường triển khai có thể kiểm chứng và chuyển đổi khi hệ thống phát triển.
+Lesson objective: understand what is managed at each layer, select a model based on workload characteristics and business requirements, quantify key trade-offs, and establish a verifiable deployment path that can evolve as the system grows.
 
-## 1. Mô hình tư duy: ứng dụng chạy trên một chuỗi trách nhiệm
+## 1. Mental Model: An Application Runs on a Chain of Responsibilities
 
-Mọi dịch vụ đều cần các lớp cơ sở hạ tầng: phần cứng, hệ điều hành, runtime, mạng, lưu trữ, cấu hình, lịch triển khai, quan sát và phục hồi. Khác biệt chính giữa các mô hình là **ai chịu trách nhiệm cho những lớp đó và giới hạn tùy biến ở đâu**.
+Every service requires underlying infrastructure layers: hardware, operating system, runtime, networking, storage, configuration, deployment scheduling, observability, and recovery. The primary difference between models is **who is responsible for those layers and where customization boundaries lie**.
 
 ~~~text
-Ứng dụng nghiệp vụ + dữ liệu + hợp đồng API
+Business application + data + API contract
                  |
        Runtime / process / container
                  |
-   OS + kết nối mạng + lưu trữ + bảo mật
+   OS + networking + storage + security
                  |
-      Máy tính + datacenter + vùng lỗi
+     Machines + datacenter + failure domains
                  |
-     Triển khai + giám sát + khôi phục
+     Deployment + monitoring + recovery
 ~~~
 
-- **Máy ảo:** người triển khai thường quản lý hệ điều hành khách, bản vá, runtime, service manager, vận hành và phần lớn cấu hình của workload; nhà cung cấp hạ tầng quản lý host vật lý và hypervisor.
-- **Container:** ứng dụng được đóng gói cùng phần lớn phụ thuộc userspace vào image. Container vẫn cần nơi chạy và cơ chế điều phối; **container là định dạng đóng gói và cách cô lập tiến trình, không tự là nền tảng vận hành hoàn chỉnh**.
-- **Nền tảng được quản lý:** người dùng nộp code hoặc image, khai báo tài nguyên và chính sách; nền tảng đảm nhiệm thêm khâu chạy, lịch triển khai, cân bằng tải hay mở rộng tùy dịch vụ.
-- **Serverless:** người dùng tập trung vào code/image, cấu hình nguồn kích hoạt và ngân sách; nhà cung cấp chủ động cấp phát thực thi theo mô hình sự kiện hoặc yêu cầu. Serverless không có nghĩa không có server, cũng không bảo đảm chi phí bằng không lúc ít tải.
+- **Virtual machines:** the deployer typically manages the guest OS, patches, runtime, service manager, operations, and most workload configurations; the infrastructure provider manages the physical host and hypervisor.
+- **Containers:** the application is packaged together with most userspace dependencies into an image. A container still needs somewhere to run and an orchestration mechanism; **a container is a packaging format and process isolation mechanism, not a complete operational platform on its own**.
+- **Managed platforms:** users submit code or an image and declare resources and policies; the platform takes over running, deployment scheduling, load balancing, or scaling depending on the service.
+- **Serverless:** users focus on code/image, trigger configuration, and budgets; the provider proactively provisions execution based on an event or request model. Serverless does not mean there are no servers, nor does it guarantee zero cost at low load.
 
-Phải phân biệt **hình thức đóng gói** với **dịch vụ vận hành**. Một ứng dụng đóng gói Docker có thể chạy trên VM, trên Kubernetes, trên PaaS hoặc trên serverless container. Hai hệ thống đều dùng container vẫn có mức trách nhiệm vận hành rất khác nhau.
+It is essential to distinguish between **packaging format** and **operational service**. An application packaged with Docker can run on a VM, on Kubernetes, on a PaaS, or on serverless containers. Two systems that both use containers can still have vastly different levels of operational responsibility.
 
-## 2. Bốn nhóm lựa chọn thường gặp
+## 2. Four Common Option Groups
 
-| Mô hình | Cách triển khai | Nhóm chịu trách nhiệm nhiều hơn | Phù hợp ban đầu khi |
+| Model | Deployment Approach | Who Bears More Responsibility | Initially Suitable When |
 |---|---|---|---|
-| **VM / IaaS** | Cài ứng dụng/runtime hoặc chạy container trên VM; dùng systemd, load balancer, autoscaling group | Đội ngũ quản lý OS, bản vá, cấu hình và vòng đời tiến trình | Cần kiểm soát hệ điều hành, phụ thuộc đặc biệt, workload ổn định hoặc chuyển từ hệ thống cũ |
-| **Container do đội ngũ tự vận hành** | Đóng image, chạy qua Docker/Compose hoặc orchestrator do đội tự quản | Đội ngũ quản lý host, scheduler, mạng, backup, log, HA | Có năng lực vận hành và yêu cầu tùy biến cao |
-| **Nền tảng quản lý / PaaS / managed orchestrator** | Nộp code/image + khai báo tài nguyên; nền tảng vận hành phần chung | Nhà cung cấp quản lý nhiều lớp hơn, đội ngũ vẫn quản lý ứng dụng, dữ liệu và policy | Cần giảm công vận hành, tăng tốc phát hành, workload phục vụ dài hạn |
-| **Serverless function hoặc serverless container** | Hàm/sự kiện hoặc container xử lý yêu cầu; tự cấp phát theo đặc tính nền tảng | Nhà cung cấp quản lý phân bổ compute, runtime nền, scale | Công việc ngắn/theo sự kiện, tải biến động, API/stateless phù hợp giới hạn dịch vụ |
+| **VM / IaaS** | Install app/runtime or run containers on a VM; use systemd, load balancer, autoscaling group | Team manages OS, patches, configuration, and process lifecycle | OS control is needed, special dependencies exist, workload is steady, or migrating from legacy systems |
+| **Self-managed containers** | Build images, run via Docker/Compose or a team-managed orchestrator | Team manages hosts, scheduler, networking, backups, logs, HA | Strong operational capability and high customization requirements |
+| **Managed platform / PaaS / managed orchestrator** | Submit code/image + declare resources; platform operates shared layers | Provider manages more layers; team still manages app, data, and policies | Need to reduce operational overhead, speed up releases, long-running serving workloads |
+| **Serverless function or serverless container** | Event-driven function or request-handling container; provisioned per platform characteristics | Provider manages compute allocation, underlying runtime, scaling | Short/event-driven tasks, spiky traffic, stateless APIs fitting service limits |
 
-**Managed Kubernetes** không tương đương với PaaS đơn giản: nhà cung cấp có thể quản lý control plane, nhưng người dùng vẫn phải thiết kế Deployment, Service, ingress, RBAC, chính sách mạng, tài nguyên, rollout, observability và đôi khi cả node. “Được quản lý” phải được hỏi cụ thể **nền tảng quản lý những thành phần nào**.
+**Managed Kubernetes** is not equivalent to a simple PaaS: the provider may manage the control plane, but users still have to design Deployments, Services, ingress, RBAC, network policies, resources, rollouts, observability, and sometimes nodes. For anything labeled "managed," you must ask specifically **which components the platform actually manages**.
 
-**Serverless container** có thể chạy một ứng dụng HTTP đầy đủ và tự scale theo request, trong khi **FaaS** thực thi từng handler theo sự kiện. Hai lựa chọn có thể cùng được gọi là serverless nhưng khác rõ về timeout, concurrency, khởi tạo, hỗ trợ background work và cách tính phí.
+**Serverless containers** can run a full HTTP application and scale automatically based on requests, whereas **FaaS** executes individual handlers per event. Both options may be called serverless, yet they differ significantly in timeouts, concurrency, initialization, background work support, and pricing models.
 
-## 3. Bắt đầu từ workload, không bắt đầu từ tên sản phẩm
+## 3. Start from the Workload, Not from Product Names
 
-Trước khi chọn công nghệ, hãy viết ra đặc tính của dịch vụ.
+Before picking a technology, write down the characteristics of the service.
 
-**Mẫu mô tả workload:**
+**Workload description template:**
 
 ~~~yaml
 service: checkout-api
@@ -62,7 +62,7 @@ latency:
   p95TargetMs: 300
   hardDeadlineMs: 3000
 availability:
-  target: "theo SLO đã được phê duyệt"
+  target: "per approved SLO"
 state:
   requestHandling: stateless
   persistentStore: external-database
@@ -77,29 +77,29 @@ team:
   operationalCapacity: small
 ~~~
 
-Các trường là ví dụ mô tả, không phải manifest triển khai. Cần khảo sát thêm CPU, RAM, disk I/O, network, thời gian khởi động, phiên làm việc, lưu lượng đến theo burst, yêu cầu GPU/thiết bị, nhu cầu chạy liên tục, tác vụ nền, phương án backup và kỹ năng đội ngũ.
+These fields are descriptive examples, not a deployment manifest. You also need to examine CPU, RAM, disk I/O, network, startup time, user sessions, bursty traffic patterns, GPU/device requirements, continuous execution needs, background tasks, backup plans, and team skills.
 
-Một API có 20 RPS nhưng mỗi request tốn 5 giây kết nối DB không giống API 200 RPS xử lý trong 10 ms. **RPS không đủ để chọn nền tảng hoặc kích thước tài nguyên.** Cần đo thông lượng bền vững, concurrency, độ trễ, mức tiêu thụ bộ nhớ và các tài nguyên phía sau.
+An API serving 20 RPS where each request holds a DB connection for 5 seconds is very different from an API serving 200 RPS in 10 ms. **RPS alone is not enough to choose a platform or size resources.** You must measure sustainable throughput, concurrency, latency, memory consumption, and downstream resources.
 
-### 3.1. Các nhóm workload tiêu biểu
+### 3.1. Typical Workload Groups
 
-| Workload | Đặc tính cần xét | Những hướng triển khai đáng thử |
+| Workload | Characteristics to Consider | Viable Deployment Directions to Test |
 |---|---|---|
-| API HTTP stateless | RPS, latency, startup, kết nối DB, scale-out | VM + LB, PaaS, managed container, serverless container |
-| WebSocket/streaming lâu | Kết nối giữ lâu, affinity, idle timeout, giới hạn nền tảng | VM, nền tảng container hỗ trợ kết nối dài; kiểm tra giới hạn từng dịch vụ |
-| Consumer Kafka/RabbitMQ liên tục | Duy trì kết nối, partition, consumer group, backpressure | VM, container service, managed Kubernetes; một số nền tảng event-driven tương thích |
-| Cron hoặc batch ngắn | Thời gian chạy, lịch, khả năng retry, concurrency | Managed job, scheduled container, FaaS nếu thời gian/tài nguyên phù hợp |
-| Tác vụ AI/ảnh cần GPU | GPU, thời gian thực thi, disk/cache, chi phí chờ | VM GPU, managed job/container có GPU; serverless chuyên dụng nếu được hỗ trợ |
-| State-intensive database | Độ bền, backup, replication, IOPS, phục hồi | Dịch vụ database managed hoặc kiến trúc stateful được vận hành chuyên biệt |
-| Legacy/ứng dụng phụ thuộc OS | Kernel/package/binary đặc thù, IP cố định | VM hoặc image tùy biến trên nền tảng hỗ trợ |
-| Webhook tải theo đợt | Burst, cold start, deadline, idempotency | Serverless function/container hoặc PaaS autoscaling |
-| Công việc vài phút đến hàng giờ | Thời gian chạy, retry, checkpoint | Job runner, container worker, VM; kiểm tra trần thời gian của FaaS |
+| Stateless HTTP API | RPS, latency, startup, DB connections, scale-out | VM + LB, PaaS, managed container, serverless container |
+| Long-lived WebSocket/streaming | Long-held connections, affinity, idle timeout, platform limits | VM, container platforms supporting long connections; verify per-service limits |
+| Continuous Kafka/RabbitMQ consumer | Persistent connections, partitions, consumer groups, backpressure | VM, container service, managed Kubernetes; some compatible event-driven platforms |
+| Cron or short batch job | Execution duration, schedule, retry capability, concurrency | Managed job, scheduled container, FaaS if time/resources fit |
+| AI/image tasks needing GPU | GPU, execution time, disk/cache, idle wait cost | GPU VM, GPU-enabled managed job/container; specialized serverless if supported |
+| State-intensive database | Durability, backup, replication, IOPS, recovery | Managed database service or specialized stateful architecture |
+| Legacy/OS-dependent application | Specific kernel/packages/binaries, static IP | VM or custom image on a supported platform |
+| Bursty webhook traffic | Bursts, cold starts, deadlines, idempotency | Serverless function/container or autoscaling PaaS |
+| Jobs lasting minutes to hours | Execution time, retries, checkpoints | Job runner, container worker, VM; check FaaS duration caps |
 
-Cần xác định workload **có thể dừng và khởi động lại tùy thời điểm** không. Một tiến trình giữ trạng thái quan trọng trong RAM hoặc phụ thuộc duy nhất vào ổ đĩa cục bộ rất khó scale hoặc di chuyển an toàn, bất kể chạy trên VM hay Kubernetes.
+You need to determine whether the workload **can be stopped and restarted at arbitrary times**. A process holding critical state in RAM or relying exclusively on local disk is very difficult to scale or migrate safely, regardless of whether it runs on a VM or Kubernetes.
 
-## 4. VM: quyền kiểm soát cao đi cùng trách nhiệm vận hành
+## 4. VMs: High Control Paired with Operational Responsibility
 
-Máy ảo cung cấp hệ điều hành khách và tài nguyên tính toán có thể cấu hình. Ví dụ một dịch vụ Spring Boot có thể được cài bằng JAR, chạy dưới tài khoản riêng, được systemd giám sát và đặt sau load balancer.
+Virtual machines provide a guest operating system and configurable compute resources. For example, a Spring Boot service can be installed as a JAR, run under a dedicated account, supervised by systemd, and placed behind a load balancer.
 
 ~~~text
 Client
@@ -115,24 +115,24 @@ Load Balancer / Reverse Proxy
        Managed Database
 ~~~
 
-**Điểm mạnh:**
+**Strengths:**
 
-- Chủ động lựa chọn hệ điều hành, thư viện native, agent, cấu hình kernel được phép và cách quản lý tiến trình.
-- Hữu ích cho hệ thống có ràng buộc đặc biệt hoặc cần di chuyển một ứng dụng vốn chạy trên server truyền thống.
-- Có thể tối ưu chi phí cho tải ổn định trên máy được đặt trước/cam kết, tùy phương án mua compute.
-- Dễ gắn các thành phần hạ tầng quen thuộc như systemd, reverse proxy, log collector hoặc backup agent.
+- Full control over selecting the OS, native libraries, agents, permitted kernel configurations, and process management.
+- Useful for systems with specialized constraints or when migrating an application originally built for traditional servers.
+- Can optimize costs for steady workloads on reserved/committed instances, depending on compute purchasing models.
+- Easy to attach familiar infrastructure components such as systemd, reverse proxies, log collectors, or backup agents.
 
-**Chi phí và rủi ro vận hành:**
+**Operational Costs and Risks:**
 
-- Phải quản lý patch OS/JDK, cập nhật thư viện, chuẩn hóa image VM, tạo tài khoản ít quyền nhất và quản lý secret.
-- Phải thiết kế HA, load balancing, autoscaling, thay VM lỗi, backup, health check và giám sát.
-- Đổi kích thước VM có thể yêu cầu thay/restart; scale-out cần cân bằng tải và giải quyết state phiên.
-- Nếu triển khai trực tiếp lên cùng một VM đang phục vụ, restart có thể gián đoạn. Muốn zero/minimal downtime cần nhiều instance và quy trình rolling hoặc blue/green.
-- “Cài bằng tay” dễ gây configuration drift, khó truy vết phiên bản nào đang chạy.
+- Must manage OS/JDK patching, library updates, VM image standardization, least-privilege accounts, and secret management.
+- Must design HA, load balancing, autoscaling, failed VM replacement, backups, health checks, and monitoring.
+- Resizing VMs may require replacement/restart; scaling out requires load balancing and handling session state.
+- Deploying directly onto a currently serving VM can cause service interruption on restart. Zero/minimal downtime requires multiple instances and rolling or blue/green procedures.
+- "Manual installation" easily causes configuration drift and makes it hard to track which version is running.
 
-### 4.1. Ví dụ đơn vị service cho Spring Boot bằng systemd
+### 4.1. Example systemd Service Unit for Spring Boot
 
-Giả sử artifact đã nằm tại **/opt/checkout/checkout.jar**, có user hệ thống riêng và cấu hình bí mật được cung cấp an toàn.
+Assuming the artifact is located at **/opt/checkout/checkout.jar**, has a dedicated system user, and secret configurations are securely provisioned.
 
 ~~~ini
 [Unit]
@@ -155,17 +155,17 @@ TimeoutStopSec=40
 WantedBy=multi-user.target
 ~~~
 
-Ví dụ này cho thấy hệ điều hành quản lý tiến trình và khởi động lại khi process lỗi. Nó **chưa tự bảo đảm** HA, resource limit, bảo mật thư mục, logging, firewall, TLS, rolling deployment hoặc kiểm soát credential. File môi trường phải được giới hạn quyền đọc; secret manager hoặc cách cấp bí mật chuyên dụng thường thích hợp hơn cho production.
+This example shows the OS managing the process and restarting it when the process fails. It **does not automatically guarantee** HA, resource limits, directory security, logging, firewalls, TLS, rolling deployments, or credential control. The environment file must have restricted read permissions; a secret manager or dedicated secret-injection mechanism is usually more appropriate for production.
 
-Nếu chỉ có một VM, một lỗi vùng máy chủ, bản vá OS hoặc thao tác restart có thể làm dịch vụ ngừng hoàn toàn. Tính sẵn sàng phải đến từ kiến trúc nhiều instance, vùng lỗi độc lập và kiểm tra phục hồi.
+If there is only a single VM, a host zone failure, OS patch, or restart operation can bring the entire service down. High availability must come from a multi-instance architecture, independent failure domains, and recovery testing.
 
-### 4.2. Khi nào VM vẫn là lựa chọn hợp lý?
+### 4.2. When Are VMs Still a Reasonable Choice?
 
-VM vẫn phù hợp nếu đội đã có hạ tầng tự động hóa đáng tin, ứng dụng có nhu cầu hệ điều hành đặc thù, lưu lượng tương đối ổn định, thời gian nâng cấp chấp nhận được và tổng chi phí thấp hơn lựa chọn khác sau khi **tính cả chi phí vận hành**. Không phải mọi hệ thống đều cần orchestrator phức tạp.
+VMs remain suitable if the team already has reliable automation infrastructure, the application has specific OS requirements, traffic is relatively steady, upgrade windows are acceptable, and total cost is lower than alternatives after **factoring in operational effort**. Not every system needs a complex orchestrator.
 
-## 5. Container: đóng gói nhất quán nhưng vẫn cần nơi vận hành
+## 5. Containers: Consistent Packaging That Still Needs an Operational Home
 
-Container image mô tả filesystem/runtime và cách khởi chạy ứng dụng. Với Docker, đội có thể build cùng một image, kiểm thử ở CI rồi chạy image đó trên nhiều môi trường.
+A container image describes the filesystem/runtime and how to launch the application. With Docker, teams can build a single image, test it in CI, and run that exact image across multiple environments.
 
 ~~~text
 Source code
@@ -179,30 +179,30 @@ Build OCI image
    v
 Registry (version/digest)
    |
-   +-- VM chạy container
-   +-- Nền tảng PaaS nhận image
+   +-- VM running containers
+   +-- PaaS platform accepting images
    +-- Managed container service
    +-- Kubernetes cluster
    +-- Serverless container platform
 ~~~
 
-**Lợi ích:**
+**Benefits:**
 
-- Image giúp giảm sai lệch do “máy dev có thư viện A, server có thư viện B”.
-- Artifact có version/digest và quy trình kiểm tra bảo mật.
-- Dễ tạo replica mới nếu ứng dụng stateless và phụ thuộc được quản lý bên ngoài.
-- Phù hợp CI/CD, immutable deployment và tách build khỏi runtime.
+- Images reduce discrepancies caused by "dev machine has library A, server has library B".
+- Artifacts have versions/digests and security scanning workflows.
+- Easy to spin up new replicas if the application is stateless and dependencies are externally managed.
+- Well-suited for CI/CD, immutable deployments, and separating build from runtime.
 
-**Giới hạn:**
+**Limitations:**
 
-- Container không phải VM đầy đủ; thường chia sẻ kernel host. Cô lập phụ thuộc runtime, user namespace, quyền, profile bảo mật và cấu hình host.
-- Image đồng nhất không thay thế network, storage, secret distribution, LB, autoscaling, health probes và monitoring.
-- Docker Compose chạy được nhiều service nhưng tự nó không mang toàn bộ các bảo đảm của một môi trường orchestration nhiều node.
-- Khi image là production artifact, cần tránh tag linh động như latest trong deployment quan trọng; nên gắn digest hoặc version bất biến để biết chính xác binary nào được chạy.
+- A container is not a full VM; it typically shares the host kernel. Isolation depends on the runtime, user namespaces, permissions, security profiles, and host configuration.
+- A uniform image does not replace networking, storage, secret distribution, LBs, autoscaling, health probes, and monitoring.
+- Docker Compose can run multiple services, but on its own it does not provide all the guarantees of a multi-node orchestration environment.
+- When an image is a production artifact, avoid mutable tags like `latest` in critical deployments; pin an immutable digest or version so you know the exact binary running.
 
-### 5.1. Dockerfile minh họa cho ứng dụng Java 21
+### 5.1. Illustrative Dockerfile for a Java 21 Application
 
-Giả sử pipeline đã build được JAR thực thi và đặt tên **checkout.jar** trong ngữ cảnh build image:
+Suppose the pipeline has built an executable JAR named **checkout.jar** in the image build context:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -219,63 +219,63 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/checkout.jar"]
 ~~~
 
-Dockerfile minh họa việc chọn runtime Java, sao chép JAR và chạy dưới user không phải root. Trong sản xuất còn cần quản lý base image theo digest, quét lỗ hổng, hạn quyền filesystem, chặn capability không cần thiết, cấu hình memory của JVM theo container và không đưa secret vào image.
+This Dockerfile illustrates selecting a Java runtime, copying the JAR, and running as a non-root user. In production, you also need to pin base images by digest, scan for vulnerabilities, restrict filesystem permissions, drop unnecessary capabilities, configure JVM memory sizing for containers, and never bake secrets into the image.
 
-**EXPOSE 8080** chỉ cung cấp metadata về port dự kiến; nó không tự công khai port ra Internet. Nền tảng sẽ quyết định network, ingress và cấu hình publish thực tế.
+**EXPOSE 8080** only provides metadata about the intended port; it does not publish the port to the Internet. The platform decides the actual networking, ingress, and publishing configuration.
 
-Một image JVM vẫn có thời gian khởi động và chi phí heap/threads. Khi scale nhanh, cần đo startup, hiệu quả cache và số kết nối DB mà mỗi replica mới tạo.
+A JVM image still has startup time and heap/thread overhead. When scaling rapidly, you must measure startup, cache effectiveness, and the number of DB connections opened by each new replica.
 
-### 5.2. Image bất biến và cấu hình tách riêng
+### 5.2. Immutable Images and Separated Configuration
 
-Không build một image cho mỗi mật khẩu hay mỗi môi trường nếu có thể tránh. Dùng một artifact đã kiểm thử, nhận cấu hình theo cơ chế của nền tảng:
+Avoid building a separate image per password or per environment whenever possible. Use a single tested artifact that receives configuration through the platform's mechanisms:
 
 ~~~text
-checkout-service:1.8.2 (image digest cố định)
+checkout-service:1.8.2 (fixed image digest)
    |
-   +-- staging: endpoint và quota staging
-   +-- production: endpoint và quota production
+   +-- staging: staging endpoints and quotas
+   +-- production: production endpoints and quotas
    |
-   +-- secret tham chiếu theo danh tính workload
+   +-- secrets referenced by workload identity
 ~~~
 
-Cấu hình quan trọng nên có phiên bản và validation; secret cần nguồn chuyên dụng. Với các thay đổi phải restart, nền tảng cần rolling deployment có kiểm soát. Khi cấu hình thay đổi lúc chạy, ứng dụng phải có cơ chế hot reload thực sự chứ không giả định thay environment variable là tiến trình sẽ tự đổi.
+Critical configuration should be versioned and validated; secrets require a dedicated source. For changes requiring a restart, the platform needs controlled rolling deployments. When configuration changes at runtime, the application must have a genuine hot-reload mechanism rather than assuming changing an environment variable updates a running process automatically.
 
-## 6. Managed platform và PaaS: nhận dịch vụ chạy, giảm công xây nền tảng
+## 6. Managed Platforms and PaaS: Get a Running Service, Reduce Platform Engineering Effort
 
-PaaS/managed application platform thường cung cấp một hợp đồng như “đưa code hoặc image, khai báo CPU/RAM, port, số instance, mạng và environment; nền tảng triển khai, theo dõi trạng thái và có thể mở rộng”. Những dịch vụ cụ thể có thể khác nhau đáng kể.
+A PaaS/managed application platform typically offers a contract such as "provide code or an image, declare CPU/RAM, ports, instance count, networking, and environment; the platform deploys, monitors status, and can scale." Specific services can vary significantly.
 
-Các nhóm phổ biến:
+Common categories:
 
-- **PaaS theo source/buildpack:** nhận mã nguồn hoặc artifact và xây ứng dụng theo runtime được hỗ trợ.
-- **Managed container service:** nhận image, cung cấp task/service scheduling, logging, networking và khả năng scale theo cấu hình.
-- **Serverless container:** nhận image hoặc source, cấp phát instance theo request/sự kiện; có thể scale xuống rất thấp hoặc về zero tùy dịch vụ/cấu hình.
-- **Managed Kubernetes:** nhà cung cấp vận hành control plane và một số dịch vụ nền, nhưng đội ngũ vẫn sở hữu phần lớn cấu hình Kubernetes và luồng triển khai của workload.
-- **Managed batch/job:** chạy job có điểm kết thúc và retry/schedule theo hợp đồng riêng.
+- **Source/buildpack-based PaaS:** accepts source code or artifacts and builds the application using supported runtimes.
+- **Managed container service:** accepts an image and provides task/service scheduling, logging, networking, and configurable scaling.
+- **Serverless container:** accepts an image or source and provisions instances per request/event; can scale down very low or to zero depending on service/configuration.
+- **Managed Kubernetes:** the provider operates the control plane and some foundational services, while the team still owns most Kubernetes configurations and workload deployment flows.
+- **Managed batch/job:** executes finite-duration jobs with retries/schedules under a dedicated contract.
 
-Ví dụ công nghệ có thể xuất hiện trong môi trường thực tế là Google Cloud Run, Azure Container Apps, AWS App Runner hoặc các dịch vụ container quản lý khác; Kubernetes thường được cung cấp qua GKE, EKS, AKS hoặc hạ tầng tương đương. Các tên sản phẩm là ví dụ về họ giải pháp, **không phải cam kết mọi tính năng giống nhau**. Trần thời gian request, quy tắc scale, tính phí, mạng riêng, storage và loại CPU/GPU phải được xác nhận với sản phẩm và cấu hình cụ thể.
+Examples of technologies you may encounter in real-world environments include Google Cloud Run, Azure Container Apps, AWS App Runner, or other managed container services; Kubernetes is commonly offered via GKE, EKS, AKS, or equivalent infrastructure. Product names serve as examples of solution families, **not a guarantee of identical features**. Request duration caps, scaling rules, billing, private networking, storage, and CPU/GPU types must be verified against the specific product and configuration.
 
-### 6.1. Những gì đội vẫn phải quản lý
+### 6.1. What the Team Must Still Manage
 
-Ngay cả khi nền tảng tự tạo máy, đội ứng dụng vẫn cần:
+Even when the platform provisions machines automatically, the application team must still:
 
-1. Viết ứng dụng an toàn, có timeout và xử lý lỗi.
-2. Chọn kích thước tài nguyên, giới hạn concurrency, min/max instances.
-3. Thiết kế database, cache, queue và quyền mạng.
-4. Quản lý secret, IAM/RBAC, TLS đối với những lớp mình phụ trách.
-5. Định nghĩa readiness/liveness hoặc health behavior phù hợp.
-6. Thiết lập alert, SLO, dashboard, tracing và log không lộ dữ liệu nhạy cảm.
-7. Kiểm thử rollout, rollback và khôi phục khi phụ thuộc hỏng.
-8. Theo dõi chi phí và quota của dịch vụ managed.
+1. Write safe applications with timeouts and error handling.
+2. Choose resource sizing, concurrency limits, and min/max instances.
+3. Design databases, caches, queues, and network permissions.
+4. Manage secrets, IAM/RBAC, and TLS for the layers they own.
+5. Define appropriate readiness/liveness or health behaviors.
+6. Set up alerts, SLOs, dashboards, tracing, and logs that do not leak sensitive data.
+7. Test rollouts, rollbacks, and recovery when dependencies fail.
+8. Monitor costs and quotas of managed services.
 
-“Managed” có nghĩa trách nhiệm được **chia sẻ và phân định**, không có nghĩa bên cung cấp chịu mọi sự cố ứng dụng hoặc dữ liệu.
+"Managed" means responsibilities are **shared and delineated**, not that the provider absorbs all application or data incidents.
 
-## 7. Kubernetes: sức mạnh điều phối và chi phí phức tạp
+## 7. Kubernetes: Orchestration Power and Complexity Costs
 
-Kubernetes là nền tảng điều phối container. Nó mô tả **desired state**: cần bao nhiêu Pod, image nào, cấu hình gì, health check và network nào. Controller cố gắng đưa thực tế về trạng thái mong muốn.
+Kubernetes is a container orchestration platform. It describes **desired state**: how many Pods are needed, which images, what configurations, health checks, and networking. Controllers continuously work to reconcile actual state toward desired state.
 
 ~~~mermaid
 flowchart TB
-    CICD["CI/CD phát hành image"] --> API["Kubernetes API"]
+    CICD["CI/CD publishes image"] --> API["Kubernetes API"]
     API --> DEP["Deployment"]
     DEP --> P1["Pod A"]
     DEP --> P2["Pod B"]
@@ -287,23 +287,23 @@ flowchart TB
     HPA["Horizontal Pod Autoscaler"] --> DEP
 ~~~
 
-**Kubernetes hữu ích khi:**
-- Có nhiều dịch vụ với quy tắc vận hành tương tự và đội platform đủ năng lực.
-- Cần scheduling, rollout, sidecar, policy, autoscaling hoặc topology phân tán được cấu hình chi tiết.
-- Cần tự vận hành worker, API và job bằng cùng một lớp orchestration.
-- Hệ thống có yêu cầu mạng, phân vùng lỗi và tích hợp điều hành vượt khả năng nền tảng đơn giản hơn.
+**Kubernetes is useful when:**
+- There are many services with similar operational rules and a capable platform team.
+- Granular configuration of scheduling, rollouts, sidecars, policies, autoscaling, or distributed topologies is needed.
+- Workers, APIs, and jobs need to be operated under a unified orchestration layer.
+- The system has networking, fault-domain, and operational integration requirements beyond simpler platforms.
 
-**Chi phí cần chấp nhận:**
-- Các khái niệm như namespace, RBAC, Service, Ingress/Gateway, CNI, CSI, resource requests/limits, HPA, PDB, node pool và admission policy.
-- Cần quan sát và bảo vệ control plane, worker node, registry, secret, backup/restore và GitOps/IaC.
-- Cấu hình sai liveness probe hoặc autoscaler có thể gây vòng restart, tăng tải DB hoặc làm cạn node.
-- Managed control plane vẫn đòi hỏi người hiểu vận hành workload, giới hạn cụm và cập nhật các thành phần phụ thuộc.
+**Costs to accept:**
+- Concepts such as namespaces, RBAC, Services, Ingress/Gateway, CNI, CSI, resource requests/limits, HPA, PDB, node pools, and admission policies.
+- Need to observe and secure the control plane, worker nodes, registry, secrets, backup/restore, and GitOps/IaC.
+- Misconfiguring a liveness probe or autoscaler can trigger restart loops, spike DB load, or exhaust nodes.
+- Even a managed control plane requires people who understand workload operations, cluster limits, and upgrading dependent components.
 
-Không chọn Kubernetes chỉ vì tên “microservices”. Một đội nhỏ với ba API đơn giản có thể phát hành nhanh và ít rủi ro hơn trên managed container platform. Ngược lại, nhiều dịch vụ với yêu cầu scheduling đặc biệt có thể biện minh cho nền tảng này.
+Do not choose Kubernetes simply because of the word "microservices." A small team with three simple APIs can often ship faster and with lower risk on a managed container platform. Conversely, many services with specialized scheduling needs can justify it.
 
-### 7.1. Deployment và Service minh họa
+### 7.1. Illustrative Deployment and Service
 
-Ví dụ tối giản cho ứng dụng Spring Boot đã bật các actuator health endpoint và cấu hình access phù hợp:
+A minimal example for a Spring Boot application with actuator health endpoints enabled and appropriate access configured:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -360,123 +360,123 @@ spec:
       targetPort: 8080
 ~~~
 
-**Lưu ý thực thi:** chuỗi digest REPLACE_WITH_REAL_DIGEST là placeholder, không thể deploy nguyên dạng. Cấu hình actuator probes phụ thuộc ứng dụng; Spring Boot có thể cần kích hoạt probes và cấu hình đường dẫn tương ứng. Các giá trị CPU/RAM là giả định minh họa, phải hiệu chỉnh bằng thử tải thực tế. Ví dụ chưa cấu hình secret, service account, network policy, ingress, anti-affinity, topology spread, PodDisruptionBudget, HPA hay securityContext.
+**Execution note:** the digest string `REPLACE_WITH_REAL_DIGEST` is a placeholder and cannot be deployed as-is. Actuator probe configuration depends on the application; Spring Boot may need probes explicitly enabled and corresponding paths configured. CPU/RAM values are illustrative assumptions and must be tuned via realistic load testing. This example omits secrets, service accounts, network policies, ingress, anti-affinity, topology spread, PodDisruptionBudget, HPA, and securityContext.
 
-**Startup probe** tạo thời gian cho JVM khởi động trước khi liveness đánh giá. **Readiness probe** quyết định Pod có đủ điều kiện nhận traffic; nó không nên phụ thuộc mù vào một hệ thống ngoài khiến toàn bộ Pod đồng loạt bị loại khỏi load balancer trong sự cố ngắn. **Liveness probe** nên phát hiện tiến trình kẹt thật sự, tránh restart vì một database phụ thuộc đang chậm.
+**Startup probe** gives the JVM time to start before liveness begins evaluating. **Readiness probe** determines whether a Pod is eligible to receive traffic; it should not blindly depend on an external system that would cause all Pods to be pulled from the load balancer simultaneously during a brief outage. **Liveness probe** should detect genuinely stuck processes, avoiding restarts simply because a dependent database is slow.
 
-### 7.2. HPA và khả năng mở rộng thực tế
+### 7.2. HPA and Practical Scalability
 
-HPA có thể dùng CPU, memory hoặc metric tùy chỉnh qua các thành phần thích hợp. Khi Pod tăng, database connection pool của từng Pod cũng có thể tăng tổng số kết nối. Vì vậy:
+HPA can use CPU, memory, or custom metrics via appropriate components. As Pods scale up, each Pod's database connection pool can also increase the total number of connections. Therefore:
 
 ~~~text
 maxReplicas × maxDbConnectionsPerReplica
-       <= ngân sách kết nối DB cấp cho dịch vụ
+       <= DB connection budget allocated to the service
 ~~~
 
-Đây là ràng buộc cần xem xét, không phải công thức duy nhất để chọn HPA. Khi node thiếu tài nguyên, HPA tạo Pod mới chưa chắc Pod được schedule; cần cơ chế mở rộng node hoặc capacity dự phòng theo hạ tầng.
+This is a constraint to examine, not the sole formula for configuring HPA. When nodes lack resources, HPA creating new Pods does not guarantee those Pods get scheduled; node scaling or buffer capacity must exist in the infrastructure.
 
-Không tăng replica để chữa một truy vấn DB bị nghẽn nếu nút cổ chai nằm ở DB. Scale-out tầng API có thể làm downstream chịu tải cao hơn.
+Do not add replicas to fix a bottlenecked DB query if the bottleneck is in the database. Scaling out the API tier can put even higher load on downstream dependencies.
 
-## 8. Serverless: cấp phát theo sự kiện, nhưng mỗi nền tảng có hợp đồng riêng
+## 8. Serverless: Event-Driven Provisioning, Each Platform with Its Own Contract
 
-**FaaS** thường cung cấp handler nhận một sự kiện và trả kết quả. **Serverless container** thường nhận request qua HTTP hoặc sự kiện và chạy một tiến trình container với concurrency được kiểm soát. Hai mô hình có thể giảm việc quản lý server nhưng cần đặc biệt quan tâm đến giới hạn thực thi.
+**FaaS** typically provides a handler that receives an event and returns a result. **Serverless containers** typically receive requests over HTTP or events and run a container process with controlled concurrency. Both models can reduce server management, but execution limits require special attention.
 
-Ví dụ luồng xử lý ảnh:
+Example image processing flow:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng tải ảnh"] --> S[("Object Storage")]
-    S --> E["Sự kiện ảnh mới"]
+    U["User uploads image"] --> S[("Object Storage")]
+    S --> E["New image event"]
     E --> F["Function/Serverless Worker"]
-    F --> O[("Lưu ảnh đã xử lý")]
-    F --> Q[("Queue thông báo")]
+    F --> O[("Save processed image")]
+    F --> Q[("Notification Queue")]
 ~~~
 
-**Phù hợp:**
-- Tác vụ ngắn theo sự kiện, webhook, xử lý file, fan-out không yêu cầu giữ trạng thái cục bộ.
-- Traffic rất biến động, có khoảng nhàn rỗi dài và cơ chế scale phù hợp.
-- Đội muốn giảm việc trực ca hạ tầng và chấp nhận giới hạn của sản phẩm.
-- Công việc có tính độc lập, dễ retry và dễ phân chia thành những bước idempotent.
+**Suitable for:**
+- Short event-driven tasks, webhooks, file processing, fan-out without local state requirements.
+- Highly variable traffic with long idle periods and compatible scaling behavior.
+- Teams wanting to reduce infrastructure on-call overhead while accepting product limits.
+- Independent tasks that are easy to retry and decompose into idempotent steps.
 
-**Cần đo và kiểm chứng:**
-- **Cold start:** thời gian cấp instance/runtime, tải class/JIT/khởi tạo dependency, thiết lập kết nối.
-- **Concurrency:** số request mỗi instance, số instance tối đa, độ trễ khi scale.
-- **Thời gian xử lý tối đa:** mỗi dịch vụ có timeout, request lifetime và background execution policy khác nhau.
-- **Memory/CPU:** cách tài nguyên được cấp, tính phí, giới hạn /tmp, có GPU hay không.
-- **Network:** kết nối VPC/private network, egress, địa chỉ IP tĩnh, DNS, NAT và chi phí.
-- **Storage:** filesystem cục bộ có thể là tạm thời; dữ liệu bền vững phải ở external store phù hợp.
-- **Kết nối lâu:** WebSocket, streaming, consumer liên tục, scheduled task có khả năng vượt mô hình.
-- **Thời gian chờ / queued event:** khi scale chậm hoặc đạt quota, request được xếp hàng, từ chối hay retry theo cơ chế nào?
-- **Giới hạn tài khoản/region:** quota là ràng buộc thực tế, không đồng nghĩa “tự scale vô hạn”.
-- **Khả năng kiểm thử:** môi trường cục bộ có tái hiện chính xác trigger, IAM và failure semantics hay không?
+**Must Measure and Verify:**
+- **Cold start:** time to provision instance/runtime, load classes/JIT/initialize dependencies, establish connections.
+- **Concurrency:** requests per instance, maximum instances, scaling latency.
+- **Maximum execution time:** each service has different timeouts, request lifetimes, and background execution policies.
+- **Memory/CPU:** how resources are allocated and billed, `/tmp` limits, whether GPUs are available.
+- **Network:** VPC/private network connectivity, egress, static IP addresses, DNS, NAT, and associated costs.
+- **Storage:** local filesystem may be ephemeral; durable data must live in an appropriate external store.
+- **Long-lived connections:** WebSockets, streaming, continuous consumers, and scheduled tasks may exceed the model.
+- **Wait time / queued events:** when scaling lags or quotas are hit, are requests queued, rejected, or retried, and under what mechanics?
+- **Account/region limits:** quotas are real constraints; "auto-scale" does not mean infinite scale.
+- **Testability:** does the local environment accurately reproduce triggers, IAM, and failure semantics?
 
-Không nên nói “serverless luôn rẻ hơn” hoặc “FaaS luôn chậm với Java”. Cần đo thời gian khởi tạo, cấu hình min instances, bộ nhớ, mức song song và mô hình giá của chính dịch vụ dự kiến sử dụng.
+Never claim "serverless is always cheaper" or "FaaS is always slow with Java." Measure startup time, minimum instance settings, memory, concurrency, and the pricing model of the exact service you plan to use.
 
-### 8.1. Đặc biệt với Spring Boot và JVM
+### 8.1. Specifics for Spring Boot and the JVM
 
-Ứng dụng Spring Boot có thể chạy trong container serverless nếu nền tảng hỗ trợ tiến trình HTTP. Nhưng với FaaS, đôi khi cần handler/adapter và lifecycle phù hợp. Cold start JVM có thể chịu ảnh hưởng của class loading, autoconfiguration, JIT, kết nối DB lúc khởi động và kích thước artifact.
+A Spring Boot application can run inside a serverless container if the platform supports HTTP processes. For FaaS, however, appropriate handlers/adapters and lifecycle integration are sometimes needed. JVM cold starts can be affected by class loading, autoconfiguration, JIT, DB connections at startup, and artifact size.
 
-Các hướng cải thiện tùy nền tảng:
-- Giảm khởi tạo dependency không cần thiết; tránh kết nối downstream nặng tại startup nếu không bắt buộc.
-- Sử dụng health/startup readiness phù hợp với thời gian khởi động.
-- Kiểm tra khả năng dùng snapshot, runtime tối ưu hoặc native image ở hệ sinh thái hỗ trợ.
-- Cân nhắc **minimum warm instances** khi p99 latency yêu cầu chặt; nhưng phải tính chi phí giữ nóng.
-- Giới hạn connection pool theo concurrency thực và khả năng DB, tránh tạo quá nhiều kết nối khi scale nhanh.
-- Xử lý shutdown và timeout, bảo đảm ghi trạng thái công việc bền vững trước khi runtime bị dừng.
+Platform-dependent improvements include:
+- Reduce unnecessary dependency initialization; avoid heavy downstream connections at startup unless strictly required.
+- Use health/startup readiness aligned with actual startup duration.
+- Evaluate snapshots, optimized runtimes, or native images in supported ecosystems.
+- Consider **minimum warm instances** when p99 latency targets are strict; however, account for the cost of keeping instances warm.
+- Cap connection pools according to actual concurrency and DB capacity to avoid opening too many connections during rapid scale-out.
+- Handle shutdown and timeouts, ensuring work state is durably persisted before the runtime terminates.
 
-Chọn GraalVM native image chỉ khi thời gian startup và dấu chân bộ nhớ thực sự là vấn đề đáng giải quyết; native build có tradeoff về thời gian build, reflection/config, tương thích thư viện và cách debug. Cần thử trên workload cụ thể.
+Choose GraalVM native image only when startup time and memory footprint are genuine problems worth solving; native builds carry trade-offs in build time, reflection/configuration, library compatibility, and debugging. Test on your specific workload.
 
-## 9. So sánh có điều kiện: kiểm soát, mở rộng, chi phí và vận hành
+## 9. Conditional Comparison: Control, Scaling, Cost, and Operations
 
-Không có thứ hạng phổ quát. Bảng sau là **xu hướng thường gặp**, không phải số liệu hiệu năng hay giá của một nhà cung cấp.
+There is no universal ranking. The table below reflects **common tendencies**, not performance benchmarks or pricing from a specific vendor.
 
-| Tiêu chí | VM | Container + điều phối tự quản | Managed platform | FaaS / serverless container |
+| Criterion | VM | Container + Self-Managed Orchestration | Managed Platform | FaaS / Serverless Container |
 |---|---|---|---|---|
-| Quyền điều chỉnh OS/runtime | Cao | Tùy quyền host và cluster | Trung bình đến thấp | Theo giới hạn nền tảng |
-| Công vận hành host/scheduler | Cao | Cao | Thấp đến trung bình | Thường thấp |
-| Tạo bản chạy giống nhau | Cần chuẩn hóa image/automation | Tốt qua image bất biến | Tốt qua artifact/deploy revision | Tốt qua function/image revision |
-| Scale theo biến động | Cần autoscaling/LB | Cần orchestrator/autoscaler | Tùy tính năng managed | Thường thuận tiện nếu workload phù hợp |
-| Scale xuống zero | Không tự có | Cần giải pháp bổ sung | Tùy sản phẩm | Có ở nhiều dịch vụ, tùy cấu hình |
-| Thời gian khởi tạo khi scale | Boot VM hoặc container | Boot/schedule container | Tùy nền tảng | Có thể có cold start |
-| Workload chạy liên tục | Phù hợp | Phù hợp | Thường phù hợp | Cần phân biệt container service và function |
-| Quyền network/storage tùy biến | Cao | Cao nếu sở hữu cluster | Tùy nhà cung cấp | Có nhiều giới hạn riêng |
-| Loại chi phí nổi bật | VM giờ chạy, disk, LB, nhân sự | Node/cluster + network + vận hành | Compute/service + request + network | Invocation, CPU/memory-duration, tối thiểu instance, request |
-| Khả năng chuyển nền tảng | Phụ thuộc OS/tooling | Image OCI hỗ trợ nhiều nơi, manifest khác nhau | API/feature có thể tạo khóa phụ thuộc | Event/handler, IAM và giới hạn runtime có thể tạo khóa phụ thuộc |
+| OS/runtime tunability | High | Depends on host and cluster permissions | Medium to low | Within platform limits |
+| Host/scheduler operational effort | High | High | Low to medium | Generally low |
+| Reproducible runtime builds | Requires image standardization/automation | Strong via immutable images | Strong via artifact/deploy revisions | Strong via function/image revisions |
+| Scaling with traffic spikes | Requires autoscaling/LB | Requires orchestrator/autoscaler | Depends on managed features | Often convenient if workload fits |
+| Scale to zero | Not built-in | Requires additional solution | Product-dependent | Available in many services, configuration-dependent |
+| Initialization latency on scale | Boot VM or container | Boot/schedule container | Platform-dependent | May experience cold starts |
+| Continuous long-running workloads | Suitable | Suitable | Usually suitable | Must distinguish container service vs. function |
+| Custom networking/storage control | High | High if owning cluster | Provider-dependent | Many specific restrictions |
+| Prominent cost drivers | VM uptime, disk, LB, staffing | Nodes/cluster + network + operations | Compute/service + requests + network | Invocations, CPU/memory-duration, min instances, requests |
+| Portability | OS/tooling-dependent | OCI images widely supported, manifests differ | APIs/features may create lock-in | Events/handlers, IAM, and runtime limits may create lock-in |
 
-Thay vì hỏi “VM hay serverless tốt hơn?”, hãy hỏi: **trong tải dự kiến và SLO đã cam kết, phương án nào cho tổng chi phí và rủi ro chấp nhận được với năng lực đội?**
+Instead of asking "Is VM or serverless better?", ask: **under projected load and committed SLOs, which option yields acceptable total cost and risk given the team's capabilities?**
 
-## 10. Cây quyết định thực dụng
+## 10. Pragmatic Decision Tree
 
 ~~~text
-Dịch vụ có phụ thuộc kernel/OS/driver hoặc phần cứng đặc biệt?
+Does the service depend on special kernel/OS/drivers or specialized hardware?
     |
-    +-- Có --> Bắt đầu với VM hoặc nền tảng container hỗ trợ quyền/tài nguyên đó.
+    +-- Yes --> Start with a VM or a container platform supporting those permissions/resources.
     |
-    +-- Không
+    +-- No
          |
-         +-- Cần giữ kết nối hoặc tiến trình liên tục rất lâu?
+         +-- Need very long-lived connections or continuous processes?
          |       |
-         |       +-- Có --> Managed container/service, Kubernetes hoặc VM.
+         |       +-- Yes --> Managed container/service, Kubernetes, or VM.
          |       |
-         |       +-- Không
+         |       +-- No
          |            |
-         |            +-- Tải theo sự kiện, ngắn và nhiều thời gian nhàn rỗi?
+         |            +-- Event-driven, short tasks with long idle periods?
          |            |      |
-         |            |      +-- Có --> Thử FaaS hoặc serverless job/container.
+         |            |      +-- Yes --> Try FaaS or serverless job/container.
          |            |      |
-         |            |      +-- Không --> Thử managed HTTP container/PaaS.
+         |            |      +-- No --> Try managed HTTP container/PaaS.
          |
-         +-- Nhiều workload cần scheduling/policy đặc thù và có đội platform?
+         +-- Many workloads needing custom scheduling/policies and a platform team?
                 |
-                +-- Có --> Đánh giá managed Kubernetes.
-                +-- Không --> Ưu tiên nền tảng vận hành đơn giản hơn.
+                +-- Yes --> Evaluate managed Kubernetes.
+                +-- No --> Prefer operationally simpler platforms.
 ~~~
 
-Cây này chỉ **rút ngắn danh sách ứng viên**. Sau đó cần thử tải, kiểm tra mạng/bảo mật, khả năng phục hồi và tính toán tổng chi phí. Ví dụ serverless phù hợp sự kiện ngắn nhưng không đạt điều kiện mạng riêng; lúc đó một managed container service có kết nối VPC có thể thích hợp hơn.
+This tree only **shortlists candidates**. Afterward, run load tests, verify networking/security, resilience, and calculate total cost. For example, serverless may fit short events but fail private networking constraints; in that case, a VPC-connected managed container service may be more appropriate.
 
-## 11. Stateless, stateful và bài toán lưu trữ
+## 11. Stateless, Stateful, and the Storage Problem
 
-**Stateless service** nghĩa là trạng thái cần giữ lâu dài không phụ thuộc duy nhất vào một instance đang chạy. Một instance có thể bị thay thế mà không mất dữ liệu nghiệp vụ.
+A **stateless service** means long-lived state does not depend exclusively on a single running instance. Any instance can be replaced without losing business data.
 
 ~~~text
 Client -> Load Balancer -> Replica A / Replica B / Replica C
@@ -484,154 +484,154 @@ Client -> Load Balancer -> Replica A / Replica B / Replica C
                           Shared DB + Cache + Broker
 ~~~
 
-Để scale và rolling deployment thuận lợi:
+To facilitate scaling and rolling deployments:
 
-- Không ghi file nghiệp vụ quan trọng vào filesystem tạm của Pod/function.
-- Dùng cơ sở dữ liệu hoặc object storage bền vững có backup.
-- Phiên đăng nhập lưu ở token/session store phù hợp, tránh chỉ nằm trong RAM một replica.
-- Job cần ghi checkpoint và trạng thái xử lý nếu có thể bị dừng.
-- Cache cục bộ có thể mất khi instance thay; nó phải là tối ưu hiệu năng, không là nguồn dữ liệu duy nhất.
-- Ứng dụng phải xử lý graceful shutdown, request đang chạy và thông điệp chưa ACK.
+- Do not write critical business files to the ephemeral filesystem of a Pod/function.
+- Use durable databases or object storage with backups.
+- Store login sessions in an appropriate token/session store rather than solely in one replica's RAM.
+- Jobs must persist checkpoints and processing state if they can be interrupted.
+- Local caches may be lost when instances are replaced; they must be performance optimizations, not the single source of truth.
+- Applications must handle graceful shutdown, in-flight requests, and unacknowledged messages.
 
-**Stateful workload** như database, broker hoặc storage đòi hỏi tính bền vững, quorum, replica placement, backup/restore và xử lý split-brain. Kubernetes có StatefulSet/PersistentVolume nhưng bản thân việc khai báo resource không thay thế thiết kế consistency và phục hồi dữ liệu. Trong nhiều trường hợp, managed database/broker phù hợp hơn tự vận hành stateful core trên cùng cluster ứng dụng.
+**Stateful workloads** like databases, brokers, or storage require durability, quorum, replica placement, backup/restore, and split-brain handling. Kubernetes offers StatefulSets/PersistentVolumes, but declaring resources alone does not replace consistency and data recovery design. In many cases, managed databases/brokers are more suitable than self-operating core stateful systems on the same application cluster.
 
-Quyết định “đưa database lên Kubernetes” là một quyết định độc lập với “ứng dụng API chạy Kubernetes”, cần đánh giá năng lực vận hành lưu trữ và tiêu chuẩn khôi phục.
+Deciding to "run databases on Kubernetes" is an independent decision from "running API applications on Kubernetes," requiring evaluation of storage operational maturity and recovery standards.
 
-## 12. Ràng buộc độ trễ và thời gian khởi động
+## 12. Latency Constraints and Startup Time
 
-**Latency của một request** gồm thời gian chờ nhận, queue, xử lý, mạng và downstream. Trong serverless hoặc autoscaling mạnh, có thể có thêm thời gian khởi tạo instance.
-
-~~~text
-Thời gian phản hồi =
-  đợi được tiếp nhận
-  + (khởi tạo runtime nếu cần)
-  + đợi tài nguyên/DB
-  + xử lý nghiệp vụ
-  + truyền dữ liệu
-~~~
-
-Giả sử mục tiêu p95 = 200 ms. Nếu cold start thêm hàng giây cho một tỷ lệ đủ lớn request, mục tiêu không thể đạt chỉ bằng tối ưu logic bên trong handler. Các lựa chọn có thể là giữ một số instance ấm, chuyển sang managed container chạy liên tục, giảm thời gian startup hoặc điều chỉnh kiến trúc async.
-
-**Phải đo p95/p99**, không chỉ trung bình. Hệ thống có thể có 99% request nhanh nhưng 1% chậm vì scale, network hoặc JVM GC. Độ trễ cũng phụ thuộc:
-- Vị trí ứng dụng so với DB và dịch vụ ngoài.
-- Kích thước connection pool và số kết nối được tạo lúc scale.
-- CPU throttling, memory limit, GC pauses.
-- Cơ chế LB/retry và số lần chuyển tiếp mạng.
-- Vùng lỗi hoặc region của nhà cung cấp.
-
-Đặt số instance tối thiểu theo SLO là một lựa chọn kỹ thuật hợp lệ, nhưng nó làm thay đổi mô hình chi phí của serverless. Cần đo lại điểm hòa vốn.
-
-## 13. Tăng giảm quy mô và bảo vệ tài nguyên phía sau
-
-Mở rộng có hai hướng:
-
-- **Vertical scaling:** tăng CPU/RAM/IOPS cho một instance. Giới hạn bởi cỡ máy, chi phí và đôi khi downtime.
-- **Horizontal scaling:** tăng số instance xử lý. Cần ứng dụng stateless hoặc phân chia trạng thái tốt, load balancing và nguồn phụ thuộc chịu tải.
-- **Event-driven scaling:** điều chỉnh số consumer/worker dựa trên queue depth, oldest message age hoặc lag; cần tránh làm broker/DB bị nghẽn.
-
-Một quy tắc ngân sách quan trọng:
+**Request latency** includes accept wait time, queueing, processing, network, and downstream calls. In serverless or aggressive autoscaling environments, instance startup time may also apply.
 
 ~~~text
-Tổng DB connections có thể mở
-  = số replica tối đa × số connection mỗi replica
-    + connection của job, admin, service khác
+Response time =
+  wait to be accepted
+  + (runtime initialization if needed)
+  + wait for resources/DB
+  + business processing
+  + data transmission
 ~~~
 
-Nếu database cho ứng dụng tối đa 300 kết nối và mỗi instance giữ 40, autoscaler từ 4 lên 12 replica có thể yêu cầu tới 480 kết nối chỉ riêng dịch vụ này. Scale thành công ở tầng compute nhưng làm thất bại ở tầng dữ liệu. Cần quản lý pool, proxy, giới hạn tổng và backpressure.
+Suppose the target is p95 = 200 ms. If cold starts add seconds to a large enough fraction of requests, the target cannot be met merely by optimizing logic inside the handler. Options include keeping a baseline of warm instances, switching to continuously running managed containers, reducing startup time, or adjusting toward an async architecture.
 
-**Autoscaling không chữa nút cổ chai bằng phép màu.** Tăng replica khi DB đã quá tải có thể khiến timeout tăng nhanh. Giới hạn concurrency, rate limiting và load shedding vẫn cần thiết.
+**Always measure p95/p99**, not just averages. A system can have 99% fast requests while 1% are slow due to scaling, networking, or JVM GC. Latency also depends on:
+- Proximity of the application to DBs and external services.
+- Connection pool size and connections created during scaling.
+- CPU throttling, memory limits, and GC pauses.
+- LB/retry mechanics and network hop counts.
+- Provider fault domains or regions.
 
-### 13.1. Chọn tín hiệu scale
+Setting a minimum instance count to meet SLOs is a valid engineering choice, though it changes the serverless cost model. Re-evaluate the break-even point.
 
-| Workload | Metric gợi ý | Điểm cần kiểm chứng |
+## 13. Scaling Up/Down and Protecting Downstream Resources
+
+Scaling goes in two directions:
+
+- **Vertical scaling:** increasing CPU/RAM/IOPS for a single instance. Bounded by machine sizes, cost, and sometimes downtime.
+- **Horizontal scaling:** increasing the number of processing instances. Requires stateless apps or well-partitioned state, load balancing, and resilient dependencies.
+- **Event-driven scaling:** adjusting consumer/worker counts based on queue depth, oldest message age, or lag; must avoid overwhelming the broker/DB.
+
+A critical budgeting rule:
+
+~~~text
+Maximum open DB connections
+  = max replicas × connections per replica
+    + connections from jobs, admin tools, other services
+~~~
+
+If a database allows at most 300 application connections and each instance holds 40, autoscaling from 4 to 12 replicas can request up to 480 connections from this service alone. Compute scaling succeeds while the data layer fails. You must manage pools, proxies, total limits, and backpressure.
+
+**Autoscaling does not magically fix bottlenecks.** Adding replicas when the DB is already overloaded can cause timeouts to spike rapidly. Concurrency limits, rate limiting, and load shedding remain necessary.
+
+### 13.1. Choosing Scaling Signals
+
+| Workload | Suggested Metric | What to Verify |
 |---|---|---|
-| API CPU-bound | CPU utilization, RPS/replica | CPU có phản ánh tải thực không? |
-| API I/O-bound | In-flight requests, latency, pool wait | CPU thấp không có nghĩa dư năng lực |
-| Queue worker | Queue age, backlog/replica, lag | Có đủ thời gian xử lý trước deadline không? |
-| Function | Invocation rate, concurrent executions, throttle | Có chạm quota hoặc cold start không? |
-| Batch job | Số job chờ, thời gian hoàn thành | Có làm nghẽn storage/DB chung không? |
+| CPU-bound API | CPU utilization, RPS/replica | Does CPU reflect actual load? |
+| I/O-bound API | In-flight requests, latency, pool wait | Low CPU does not mean spare capacity |
+| Queue worker | Queue age, backlog/replica, lag | Is there enough time to process before deadline? |
+| Function | Invocation rate, concurrent executions, throttles | Is it hitting quotas or cold starts? |
+| Batch job | Pending job count, completion time | Is it bottlenecking shared storage/DB? |
 
-Nên có giới hạn **min/max**, cooldown, hành vi khi metric mất, và cơ chế giảm dao động khi tải thay đổi liên tục.
+Configure **min/max** bounds, cooldowns, missing-metric behavior, and dampening mechanisms when load fluctuates continuously.
 
-## 14. Chi phí: tính cả compute, mạng, lưu trữ và nhân sự
+## 14. Cost: Accounting for Compute, Network, Storage, and Staffing
 
-**Tổng chi phí sở hữu (TCO)** không chỉ là giá CPU/RAM. Một mô hình cần kể đến:
+**Total Cost of Ownership (TCO)** is not just CPU/RAM prices. A model needs to account for:
 
 ~~~text
 TCO =
-  compute đang chạy
-  + lưu trữ / backup / registry / log / metrics
-  + load balancer / NAT / egress / truyền dữ liệu giữa vùng
-  + dịch vụ hỗ trợ / control plane / quota
-  + công vận hành / bảo mật / nâng cấp / ứng phó sự cố
-  + dự phòng cho HA và disaster recovery
+  running compute
+  + storage / backups / registry / logs / metrics
+  + load balancer / NAT / egress / cross-zone data transfer
+  + supporting services / control plane / quotas
+  + operational effort / security / upgrades / incident response
+  + spare capacity for HA and disaster recovery
 ~~~
 
-Các đơn vị tính giá thường khác:
+Billing units often differ:
 
-- VM: instance theo thời gian chạy, disk và network; tải nhàn rỗi vẫn có thể trả compute.
-- Container trên node tự quản: trả tiền node/cụm và các dịch vụ hỗ trợ dù ít Pod đang chạy.
-- PaaS/managed container: có thể tính theo CPU/RAM cấp phát, thời gian active, instance tối thiểu, request và mạng.
-- FaaS: thường tính invocation cùng thời lượng/tài nguyên, nhưng min capacity, lưu trữ, egress hoặc mạng riêng có thể làm chi phí tăng.
+- VM: instances by uptime, disk, and network; idle capacity still incurs compute charges.
+- Self-managed container nodes: pay for nodes/cluster and supporting services even with few Pods running.
+- PaaS/managed containers: may bill by allocated CPU/RAM, active time, minimum instances, requests, and networking.
+- FaaS: typically bills invocations plus duration/resources, though min capacity, storage, egress, or private networking can drive costs up.
 
-**Ví dụ tính tư duy, không phải báo giá:** Một API chạy 24/7 có lưu lượng đều có thể tận dụng VM/container được cấp phát ổn định. Cùng ứng dụng chỉ nhận 10 phút traffic mỗi ngày có thể có lợi khi dùng mô hình theo request nếu cold start và giới hạn thời gian phù hợp. Nhưng nếu cần giữ một instance ấm liên tục và mọi request đi qua NAT đắt, chi phí serverless thực tế có thể không thấp.
+**Thought-experiment example, not a price quote:** An API running 24/7 with steady traffic can leverage stably provisioned VMs/containers. The same app receiving only 10 minutes of traffic per day might benefit from a request-based model if cold starts and time limits fit. However, if you need to keep an instance continuously warm and all traffic routes through an expensive NAT gateway, actual serverless cost may not be low.
 
-### 14.1. Bài toán minh họa theo biến
+### 14.1. Variable-Based Illustrative Problem
 
-Đặt:
+Let:
 
-- **H** = số giờ trong kỳ tính phí.
-- **C_vm** = chi phí compute VM cho một giờ.
-- **C_fixed** = chi phí hạ tầng hỗ trợ và dự phòng của phương án VM.
-- **N** = tổng số request trong kỳ.
-- **D** = tổng thời lượng xử lý đã quy đổi theo đơn vị tính phí của nền tảng.
-- **C_req** = chi phí mỗi request.
-- **C_dur** = chi phí mỗi đơn vị thời lượng/tài nguyên.
-- **C_min** = chi phí giữ instance tối thiểu, network và các khoản cố định khác của phương án serverless.
+- **H** = hours in the billing period.
+- **C_vm** = VM compute cost per hour.
+- **C_fixed** = supporting infrastructure and redundancy costs for the VM option.
+- **N** = total requests in the period.
+- **D** = total processing duration converted to the platform's billing units.
+- **C_req** = cost per request.
+- **C_dur** = cost per duration/resource unit.
+- **C_min** = cost of keeping minimum instances warm, networking, and other fixed items in the serverless option.
 
-Khi đó:
+Then:
 
 ~~~text
 Cost_VM ≈ H × C_vm + C_fixed
 Cost_Serverless ≈ N × C_req + D × C_dur + C_min
 ~~~
 
-Các công thức là mô hình sơ bộ: giá thực tế còn phụ thuộc vùng, lớp tài nguyên, thời gian làm tròn, free tier, lưu lượng ra ngoài, disk, reservations, concurrency và thỏa thuận. Chỉ dùng chúng để lập giả thuyết rồi điền số đo tải và bảng giá hiện hành của nhà cung cấp.
+These formulas are rough mental models: actual pricing depends on region, resource tiers, rounding intervals, free tiers, egress traffic, disks, reservations, concurrency, and enterprise agreements. Use them only to form hypotheses, then plug in measured load numbers and current provider pricing tables.
 
-Để quyết định, tính **hai kịch bản**: bình thường và đỉnh, thêm kịch bản tăng trưởng cùng chi phí khi một vùng lỗi cần chuyển tải. Đừng chọn serverless chỉ dựa trên một ngày traffic thấp hoặc VM chỉ dựa trên giá một instance.
+To decide, calculate **two scenarios**: normal and peak, plus a growth scenario and costs when a zone fails and load shifts. Never pick serverless based solely on one low-traffic day, or VMs based solely on the price of a single instance.
 
-## 15. Độ tin cậy: mô hình triển khai không tự tạo khả năng chịu lỗi
+## 15. Reliability: A Deployment Model Does Not Create Fault Tolerance by Itself
 
-Dù dùng VM, container hay serverless, hệ thống vẫn có phụ thuộc bên ngoài: database, cache, message broker, hệ thống thanh toán, DNS hoặc IAM. Nếu phụ thuộc chính thất bại, việc tạo nhiều bản ứng dụng không bảo đảm phục vụ được request.
+Whether using VMs, containers, or serverless, systems still have external dependencies: databases, caches, message brokers, payment systems, DNS, or IAM. If a critical dependency fails, having many application replicas does not guarantee requests can be served.
 
-Các thành phần của thiết kế chịu lỗi:
+Components of fault-tolerant design:
 
-1. **Nhiều vùng lỗi:** replica ở các zone/nút khác nhau nếu SLO và nền tảng hỗ trợ.
-2. **Health và readiness:** chỉ đưa traffic tới instance sẵn sàng; phân biệt sống với có thể phục vụ.
-3. **Giới hạn tài nguyên:** tránh một instance chiếm hết memory/CPU hoặc mở quá nhiều kết nối.
-4. **Timeout, retry budget và circuit breaker:** bảo vệ downstream; retry có backoff và jitter.
-5. **Idempotency:** xử lý an toàn khi retry, redelivery và sự kiện duplicate.
-6. **Graceful shutdown:** ngừng nhận mới, xử lý công việc đang chạy theo deadline, đóng kết nối.
-7. **Backup và restore drill:** dữ liệu cần được khôi phục thử, không chỉ dựa trên việc có snapshot.
-8. **RPO/RTO:** xác định mức mất dữ liệu và thời gian khôi phục chấp nhận được.
-9. **SLO và alert:** dựa trên kết quả người dùng nhận, không chỉ CPU của platform.
-10. **Canary/rollback:** giảm phạm vi ảnh hưởng của bản build hoặc cấu hình lỗi.
+1. **Multiple failure domains:** replicas across different zones/nodes if SLOs and the platform support it.
+2. **Health and readiness:** route traffic only to ready instances; distinguish alive from able to serve.
+3. **Resource limits:** prevent one instance from consuming all memory/CPU or opening excessive connections.
+4. **Timeouts, retry budgets, and circuit breakers:** protect downstreams; retries must use backoff and jitter.
+5. **Idempotency:** safely handle retries, redeliveries, and duplicate events.
+6. **Graceful shutdown:** stop accepting new work, complete in-flight work within deadlines, close connections.
+7. **Backups and restore drills:** data recovery must be tested, not assumed just because snapshots exist.
+8. **RPO/RTO:** define acceptable data loss and recovery time targets.
+9. **SLOs and alerts:** base them on user-experienced outcomes, not just platform CPU.
+10. **Canary/rollback:** limit the blast radius of a faulty build or configuration.
 
-**Multi-zone** giúp chống một số loại lỗi hạ tầng, nhưng không tự chữa lỗi code được phát cùng lúc cho mọi instance hay lỗi schema DB phá vỡ tương thích. Cần tách kế hoạch khôi phục ứng dụng, dữ liệu và phụ thuộc.
+**Multi-zone** helps protect against certain infrastructure failures, but it will not fix a buggy code release pushed to all instances simultaneously or a breaking DB schema change. Application, data, and dependency recovery plans must be kept separate.
 
-## 16. Triển khai phiên bản: rolling, blue/green và canary
+## 16. Version Rollout: Rolling, Blue/Green, and Canary
 
-Hình thức rollout có thể tồn tại trên nhiều nền tảng, nhưng mức tự động hóa và quyền điều khiển khác nhau.
+Rollout patterns can exist on many platforms, though automation levels and control surfaces vary.
 
-| Chiến lược | Cách hoạt động | Lợi ích | Điều phải chuẩn bị |
+| Strategy | How It Works | Benefits | What Must Be Prepared |
 |---|---|---|---|
-| **Recreate / stop-start** | Dừng bản cũ rồi chạy bản mới | Đơn giản | Có thể có downtime |
-| **Rolling** | Thay dần replica cũ bằng mới | Giảm gián đoạn | Tương thích giữa phiên bản, readiness tốt |
-| **Blue/green** | Duy trì hai môi trường/bộ replica, đổi routing | Chuyển đổi và quay lại nhanh với ứng dụng stateless | Chi phí chạy song song, migration dữ liệu |
-| **Canary** | Phát bản mới cho một phần nhỏ traffic | Quan sát lỗi trước khi mở rộng | Routing theo cohort, guardrail, quan sát riêng |
-| **Feature flag** | Code đã triển khai nhưng bật chức năng theo điều kiện | Giảm rủi ro cho nhánh chức năng | Kiểm soát flag, rollback side effect |
+| **Recreate / stop-start** | Stop old version, then start new version | Simple | Potential downtime |
+| **Rolling** | Gradually replace old replicas with new ones | Minimizes disruption | Cross-version compatibility, solid readiness |
+| **Blue/green** | Maintain two environments/replica sets, switch routing | Fast cutover and fallback for stateless apps | Parallel running cost, data migrations |
+| **Canary** | Direct a small fraction of traffic to the new version | Catch errors before broad expansion | Cohort routing, guardrails, isolated telemetry |
+| **Feature flag** | Code is deployed, but behavior is toggled conditionally | Reduces risk for specific code paths | Flag governance, side-effect rollback |
 
-Một pipeline tối thiểu:
+A minimal pipeline:
 
 ~~~text
 Build -> Unit/Integration Tests -> Image Scan
@@ -643,394 +643,395 @@ Build -> Unit/Integration Tests -> Image Scan
     -> Finish or rollback
 ~~~
 
-Rollback ứng dụng về image cũ không tự rollback DB schema, message đã gửi hoặc secret đã thu hồi. Khi cần thay đổi schema, áp dụng cách **expand → migrate → contract** và kiểm tra các bản ứng dụng có thể cùng tồn tại.
+Rolling back an application to a previous image does not automatically roll back DB schemas, emitted messages, or revoked secrets. When schema changes are needed, apply **expand → migrate → contract** and verify that application versions can coexist.
 
-### 16.1. Với serverless revision
+### 16.1. With Serverless Revisions
 
-Một số nền tảng hỗ trợ traffic splitting giữa các revision. Khi đó, canary có thể đơn giản về mặt điều phối, nhưng vẫn cần đo side effects và xử lý các request/job đã bắt đầu trên revision lỗi. Với FaaS theo sự kiện, nguồn sự kiện và retry policy có thể khiến một event được chạy lại nhiều lần; rollback handler phải xét payload mới đã được lưu trong queue.
+Some platforms support traffic splitting across revisions. In that case, canarying can be simple to orchestrate, but you still need to measure side effects and handle requests/jobs started on a faulty revision. For event-driven FaaS, event sources and retry policies can cause an event to run multiple times; rolling back a handler must account for new payloads already queued.
 
-### 16.2. Với VM tự quản
+### 16.2. With Self-Managed VMs
 
-Có thể triển khai blue/green ở tầng load balancer hoặc nhóm VM. Cần đảm bảo nhóm mới thật sự healthy trước khi chuyển traffic; nhóm cũ chỉ được tắt sau khi hoàn thành drain hoặc đạt deadline. Ghi lại image/AMI, JAR version và cấu hình để có thể khôi phục có chứng cứ.
+Blue/green can be implemented at the load balancer or VM group level. Ensure the new group is genuinely healthy before shifting traffic; the old group should only be shut down after draining completes or a deadline passes. Record the image/AMI, JAR version, and configuration so recovery is evidence-based.
 
-## 17. Quan sát và vận hành sau triển khai
+## 17. Post-Deployment Observability and Operations
 
-Một nền tảng quản lý có dashboard không có nghĩa hệ thống đã có observability đầy đủ. Cần biết **dịch vụ nào, phiên bản nào, ở đâu, vì sao lỗi, và người dùng chịu tác động gì**.
+Having a managed platform dashboard does not mean the system has adequate observability. You must know **which service, which version, where, why it failed, and how users are impacted**.
 
-| Lớp quan sát | Dữ liệu gợi ý | Vấn đề phát hiện |
+| Observability Layer | Suggested Data | Issues Detected |
 |---|---|---|
-| Traffic | RPS, concurrency, request size, tỷ lệ 4xx/5xx | Tăng tải, bị giới hạn, lỗi hành vi |
-| Trải nghiệm | Latency p50/p95/p99, success rate, SLO burn | Chất lượng phục vụ |
-| Tài nguyên | CPU, RSS/heap, GC pause, thread, disk, network | Throttle, OOM, cạn tài nguyên |
-| Kết nối | DB pool in-use/wait, downstream timeout, DNS | Nút cổ chai phụ thuộc |
-| Nền tảng | Instance count, scale event, startup time, restart count | Lỗi scale/schedule/cold start |
-| Container | OOMKilled, readiness failure, image pull error | Vấn đề rollout và runtime |
-| Hàng đợi | Lag, oldest message age, retry, DLQ | Worker chậm hoặc poison message |
-| Phát hành | Artifact digest, revision, config version | Drift, rollback không hoàn tất |
-| Chi phí | Chi phí theo service/namespace/tenant | Tăng chi phí bất thường |
+| Traffic | RPS, concurrency, request size, 4xx/5xx rates | Load spikes, throttling, behavioral bugs |
+| Experience | p50/p95/p99 latency, success rate, SLO burn | Service quality |
+| Resources | CPU, RSS/heap, GC pauses, threads, disk, network | Throttling, OOM, resource exhaustion |
+| Connections | DB pool in-use/wait, downstream timeouts, DNS | Dependency bottlenecks |
+| Platform | Instance count, scale events, startup time, restart count | Scaling/scheduling/cold-start issues |
+| Container | OOMKilled, readiness failures, image pull errors | Rollout and runtime issues |
+| Queues | Lag, oldest message age, retries, DLQ | Slow workers or poison messages |
+| Releases | Artifact digest, revision, config version | Drift, incomplete rollbacks |
+| Cost | Cost by service/namespace/tenant | Abnormal cost spikes |
 
-Gắn **service.name, environment, version** nhất quán vào trace và log; bảo vệ dữ liệu nhạy cảm. Với nhiều replica, quan sát theo phiên bản và cohort giúp thấy bản canary lỗi dù metric toàn cụm bị pha loãng.
+Consistently attach **service.name, environment, and version** to traces and logs while protecting sensitive data. With multiple replicas, observing by version and cohort exposes a failing canary even when cluster-wide metrics dilute the signal.
 
-Nên giữ một lối chẩn đoán khi hạ tầng chính lỗi: ví dụ metrics/log forwarding và quy trình tra cứu không phụ thuộc hoàn toàn vào ứng dụng đang hỏng. Sự cố nền tảng có thể làm cả cơ chế log tập trung chậm, nên cần biết tín hiệu nào còn đáng tin.
+Keep a diagnostic path available when primary infrastructure fails: for example, metrics/log forwarding and lookup procedures that do not depend entirely on the failing application. Platform incidents can slow down centralized logging, so know which signals remain trustworthy.
 
-## 18. Bảo mật và trách nhiệm chia sẻ
+## 18. Security and Shared Responsibility
 
-Thay đổi mô hình triển khai **không xóa trách nhiệm bảo mật của ứng dụng**.
+Changing deployment models **does not eliminate application security responsibilities**.
 
-### 18.1. Các lớp cần kiểm soát
+### 18.1. Layers to Control
 
-- **Danh tính workload:** VM role, service account hoặc identity của function; không nhúng credential dài hạn vào source/image.
-- **Quyền tối thiểu:** API chỉ được đọc secret và truy cập DB cần thiết; worker khác quyền API nếu trách nhiệm khác.
-- **Network:** private endpoint, firewall/security group, network policy, ingress và egress; không mặc định tất cả service trong nội bộ đều đáng tin.
-- **TLS:** xác thực chứng chỉ server, mã hóa đường truyền; bảo vệ key và rotation.
-- **Image/supply chain:** quét dependencies/base image, cố định artifact, hạn chế quyền registry, theo dõi SBOM khi cần.
-- **Runtime:** chạy non-root khi có thể, filesystem chỉ đọc khi phù hợp, giới hạn capability, seccomp/profile theo nền tảng.
-- **Secret:** cấp phát từ secret manager, xoay vòng và thu hồi; không ghi secret trong log hoặc container image.
-- **Audit:** ai đã triển khai, đổi config, thay quyền, truy cập production và rollback.
-- **Backup:** mã hóa, hạn quyền, thử restore và xóa dữ liệu theo chính sách.
+- **Workload identity:** VM roles, service accounts, or function identities; never embed long-lived credentials in source/images.
+- **Least privilege:** APIs should only read required secrets and DB access; workers should have different permissions from APIs if their responsibilities differ.
+- **Network:** private endpoints, firewalls/security groups, network policies, ingress and egress; do not assume all internal services are inherently trustworthy.
+- **TLS:** verify server certificates, encrypt data in transit; protect keys and rotate them.
+- **Image/supply chain:** scan dependencies/base images, pin artifacts, restrict registry permissions, track SBOMs when needed.
+- **Runtime:** run non-root when possible, read-only filesystems where appropriate, drop capabilities, apply seccomp/platform profiles.
+- **Secrets:** provision via a secret manager, rotate, and revoke; never log secrets or bake them into container images.
+- **Audit:** who deployed, changed configs, modified permissions, accessed production, and rolled back.
+- **Backup:** encrypt, restrict access, test restores, and purge data per retention policy.
 
-### 18.2. Khác biệt trách nhiệm
+### 18.2. Differences in Responsibility
 
-Trong VM, đội quản lý patch hệ điều hành khách và nhiều cổng mạng. Trong Kubernetes, đội phải bảo vệ namespace/RBAC và workload dù control plane được quản lý. Trong serverless, đội thường không patch host nhưng vẫn chịu trách nhiệm **mã nguồn, IAM, dữ liệu, package, trigger, cấu hình timeout và secret**.
+On VMs, the team manages guest OS patching and many network ports. On Kubernetes, the team must secure namespaces/RBAC and workloads even when the control plane is managed. In serverless, the team typically does not patch hosts, yet remains responsible for **source code, IAM, data, packages, triggers, timeout configurations, and secrets**.
 
-Một function có quyền đọc mọi bucket vẫn nguy hiểm nếu handler bị khai thác. Một container chạy dưới user không phải root cũng không an toàn nếu service account có quyền xóa mọi database.
+A function with permission to read every bucket is still dangerous if its handler is exploited. A container running as non-root is still unsafe if its service account has permission to drop every database.
 
-## 19. Kết nối riêng, dữ liệu theo vùng và chi phí mạng
+## 19. Private Connectivity, Data Residency, and Network Costs
 
-Tính khả thi về mạng có thể quyết định nền tảng trước cả CPU hoặc giá compute.
+Network feasibility can decide the platform before CPU or compute pricing even enters the picture.
 
-Ví dụ yêu cầu:
-- API chỉ kết nối DB qua private IP.
-- Dữ liệu không được đi ra khỏi một region đã được phê duyệt.
-- Một hệ thống đối tác chỉ cho phép IP egress đã đưa vào allowlist.
-- Service cần kết nối broker bằng giao thức TCP lâu dài.
-- Log và backup phải ở vùng địa lý cụ thể.
+Example requirements:
+- APIs may only connect to the DB over private IPs.
+- Data must not leave an approved region.
+- A partner system only permits allowlisted egress IPs.
+- Services require long-lived TCP connections to a broker.
+- Logs and backups must reside in a specific geographic region.
 
-Phải kiểm tra cụ thể nền tảng có hỗ trợ ingress private, outbound VPC, NAT, private link, IP egress cố định, giao thức cần thiết và cách kết nối xuyên vùng không. Serverless function có thể cần adapter/kết nối mạng riêng; điều này có thể tăng độ trễ, cold start hoặc chi phí.
+You must explicitly verify whether the platform supports private ingress, outbound VPCs, NAT, private links, static egress IPs, required protocols, and cross-region routing. Serverless functions may require VPC connectors/adapters, which can increase latency, cold starts, or cost.
 
-**Cùng một region** chưa chắc là cùng một zone; **cùng một cloud** chưa chắc truyền dữ liệu miễn phí. Chi phí egress, NAT, inter-zone và private connectivity có thể làm thay đổi kết quả so sánh TCO.
+**Being in the same region** does not guarantee being in the same zone; **being in the same cloud** does not guarantee free data transfer. Egress, NAT, inter-zone, and private connectivity charges can alter TCO comparisons.
 
-Việc đặt API gần người dùng nhưng xa database có thể làm tăng tổng latency. Quyết định vùng đặt compute cần đi cùng vị trí dữ liệu, chính sách tuân thủ và mô hình phụ thuộc.
+Placing an API close to users but far from the database can increase overall latency. Compute placement decisions must align with data locality, compliance policies, and dependency topology.
 
-## 20. Java/Spring Boot: tiêu chí triển khai đặc thù
+## 20. Java/Spring Boot: Specific Deployment Criteria
 
-Một ứng dụng Java/Spring Boot cần xem xét:
+A Java/Spring Boot application requires considering:
 
-1. **Version JDK:** runtime phù hợp với mã đã biên dịch; image/VM phải có bản JDK/JRE tương thích.
-2. **Heap và container memory:** heap chỉ là một phần RSS; còn metaspace, thread stacks, direct buffers và native allocations.
-3. **Thời gian startup:** ảnh hưởng rolling deploy, readiness và serverless cold start.
-4. **Garbage collection:** ảnh hưởng p99 latency; cần đo dưới giới hạn CPU/RAM của môi trường thật.
-5. **Connection pool:** mỗi replica có pool riêng; tổng connection tăng theo scale-out.
-6. **Actuator health/probes:** phân biệt startup, readiness và liveness; không đưa endpoint nhạy cảm ra Internet.
-7. **Graceful shutdown:** cho request in-flight hoàn tất trong ngân sách và đóng consumer/connection đúng cách.
-8. **Config/secret:** tách cấu hình khỏi artifact, tránh refresh sai lifecycle của bean.
-9. **Trace/log:** gắn trace context xuyên HTTP và message broker.
-10. **JAR hay native image:** đánh đổi build time, startup, footprint, khả năng debug và compatibility.
+1. **JDK version:** the runtime must match compiled bytecode; images/VMs must include a compatible JDK/JRE.
+2. **Heap and container memory:** heap is only part of RSS; metaspace, thread stacks, direct buffers, and native allocations also consume memory.
+3. **Startup time:** affects rolling deploys, readiness, and serverless cold starts.
+4. **Garbage collection:** impacts p99 latency; must be measured under real-environment CPU/RAM limits.
+5. **Connection pools:** each replica has its own pool; total connections grow with scale-out.
+6. **Actuator health/probes:** distinguish startup, readiness, and liveness; do not expose sensitive endpoints to the Internet.
+7. **Graceful shutdown:** allow in-flight requests to finish within budget and close consumers/connections properly.
+8. **Config/secrets:** separate configuration from artifacts, avoiding unsafe bean refresh lifecycles.
+9. **Tracing/logging:** propagate trace context across HTTP and message brokers.
+10. **JAR vs. native image:** trade-offs between build time, startup, footprint, debuggability, and compatibility.
 
-### 20.1. Tính tài nguyên JVM từ phép đo
+### 20.1. Sizing JVM Resources from Measurements
 
-Giả sử một replica dùng:
-- Heap thực khoảng 550 MiB.
-- Metaspace + native/thread/direct buffer tổng khoảng 200 MiB ở đỉnh.
-- Biên dự phòng theo tải/GC khoảng 200 MiB.
+Suppose a replica uses:
+- Actual heap around 550 MiB.
+- Metaspace + native/threads/direct buffers totaling around 200 MiB at peak.
+- Load/GC headroom buffer around 200 MiB.
 
-Giới hạn memory 600 MiB sẽ có nguy cơ OOM dù heap dưới 600 MiB. Đặt limit cần dựa trên **RSS/peak thực** và profile tải; tránh coi Xmx là toàn bộ bộ nhớ process. Tương tự, CPU limit quá thấp có thể làm chậm JVM startup/JIT và khiến autoscaler phản ứng muộn.
+A 600 MiB memory limit risks OOM even if heap stays below 600 MiB. Set limits based on **actual peak RSS** and load profiling; avoid treating `Xmx` as total process memory. Similarly, overly low CPU limits can slow JVM startup/JIT and delay autoscaler reactions.
 
-Con số trên là ví dụ học tập, không phải cấu hình mặc định cho Spring Boot.
+The figures above are educational examples, not default Spring Boot configurations.
 
-### 20.2. Health check thực tế
+### 20.2. Practical Health Checks
 
-- **Startup:** ứng dụng hoàn tất khởi tạo cần thiết chưa?
-- **Readiness:** có thể nhận công việc mới không? Ví dụ chưa tải được cấu hình bắt buộc thì chưa nên nhận.
-- **Liveness:** tiến trình còn có thể phục hồi không? Không nên restart vô hạn chỉ vì DB tạm mất kết nối.
+- **Startup:** has the application completed necessary initialization?
+- **Readiness:** can it accept new work? For instance, if mandatory configuration hasn't loaded yet, it shouldn't accept traffic.
+- **Liveness:** can the process still recover? Avoid infinite restarts just because a DB temporarily drops connections.
 
-Một nền tảng có thể dùng tín hiệu khác tên, nhưng mục tiêu vẫn là bảo vệ traffic và tránh vòng restart.
+Platforms may name these signals differently, but the goal remains protecting traffic and preventing restart loops.
 
-## 21. Producer/consumer và cron job: không dùng cùng mẫu deploy cho mọi thứ
+## 21. Producers/Consumers and Cron Jobs: Do Not Use the Same Deployment Pattern for Everything
 
-Một microservices system có API đồng bộ và worker bất đồng bộ. Nếu dùng một deployment chung, scale API vì RPS cao có thể kéo theo nhiều consumer hơn cần thiết, tăng số kết nối DB hoặc làm đảo consumer group.
+A microservices system has synchronous APIs and asynchronous workers. Using a single shared deployment means scaling the API for high RPS also spawns more consumers than needed, increasing DB connections or triggering consumer group rebalances.
 
-Thiết kế nên tách:
+Designs should separate:
 
 ~~~text
 Checkout HTTP API
-  - scale theo request/concurrency
-  - deadline HTTP
-  - replica nhiều zone
+  - scales on requests/concurrency
+  - HTTP deadlines
+  - multi-zone replicas
 
 Order event consumer
-  - scale theo partitions/lag/age
-  - retry và idempotency
-  - consumer group và graceful rebalance
+  - scales on partitions/lag/age
+  - retries and idempotency
+  - consumer groups and graceful rebalance
 
 Nightly reconciliation job
-  - chạy theo lịch
-  - có checkpoint
-  - khóa chống chạy trùng nếu nghiệp vụ yêu cầu
+  - runs on schedule
+  - uses checkpoints
+  - deduplication locks if required by business rules
 ~~~
 
-Trên Kubernetes có thể dùng Deployment cho API/worker và Job/CronJob cho tác vụ hoàn tất. Nền tảng managed thường có service và job khác nhau. FaaS phù hợp nếu nguồn trigger, thời gian xử lý và retry semantics tương thích.
+On Kubernetes, you can use Deployments for APIs/workers and Jobs/CronJobs for finite tasks. Managed platforms typically distinguish between services and jobs. FaaS fits if trigger sources, execution duration, and retry semantics align.
 
-**Không dùng một HTTP function tạm thời để chạy công việc nền kéo dài nếu nền tảng không cam kết CPU tiếp tục được cấp sau khi phản hồi.** Tách công việc dài qua queue/job runner đáng tin, lưu trạng thái và trả kết quả bất đồng bộ khi hợp đồng API cho phép.
+**Never use a short-lived HTTP function to run prolonged background work if the platform does not guarantee continued CPU allocation after the response is sent.** Offload long tasks via reliable queues/job runners, persist state, and return results asynchronously when the API contract permits.
 
-Với consumer Kafka, khả năng scale tối đa theo số partition hữu ích cho một consumer group; vượt số partition có thể tạo consumer nhàn rỗi. Việc tăng giảm replica gây rebalance, nên phải kiểm thử thời gian gián đoạn, commit offset và xử lý lại.
+For Kafka consumers, maximum useful scale is bounded by partition count for a given consumer group; exceeding partition counts leaves idle consumers. Scaling replicas triggers rebalances, so test disruption duration, offset commits, and reprocessing.
 
-## 22. Di chuyển giữa các mô hình: tránh gắn chặt nghiệp vụ với nền tảng
+## 22. Migrating Between Models: Avoid Tightly Coupling Business Logic to the Platform
 
-Một đường phát triển thường gặp:
+A common evolutionary path:
 
 ~~~text
-Một VM + JAR
+Single VM + JAR
     |
     v
-VM có load balancer + automation
+VMs with load balancer + automation
     |
     v
 Container image + managed container service
     |
-    +----> Managed Kubernetes khi nhu cầu điều phối tăng
+    +----> Managed Kubernetes as orchestration needs grow
     |
-    +----> Serverless container cho API phù hợp
+    +----> Serverless containers for suitable APIs
     |
-    +----> FaaS/job runner cho một số tác vụ theo sự kiện
+    +----> FaaS/job runners for certain event-driven tasks
 ~~~
 
-Không có nghĩa mọi hệ thống phải đi theo chuỗi này. Có ứng dụng bắt đầu với serverless là tốt nhất; có ứng dụng giữ VM lâu dài vì ràng buộc OS.
+This does not mean every system must follow this sequence. Some applications are best started on serverless; others remain on VMs long-term due to OS constraints.
 
-Để giảm khó khăn khi chuyển đổi:
-- Phân tách code nghiệp vụ khỏi adapter chạy trên nền tảng.
-- Dùng external database/queue/storage với hợp đồng rõ, không dựa vào local filesystem bền vững.
-- Cấu hình từ môi trường và secret manager, không hardcode IP nội bộ.
-- Có Dockerfile hoặc build artifact tái lập, không sửa binary trên server.
-- Có health check, graceful shutdown và log/metrics độc lập nơi chạy.
-- Định nghĩa CI/CD, IaC, rollback và resource policies thành mã cấu hình có version.
-- Tránh dùng dịch vụ chỉ có trên một nền tảng cho logic cốt lõi nếu yêu cầu chuyển đổi thực sự cao; nhưng không loại bỏ managed service có lợi chỉ vì lo ngại phụ thuộc giả định.
+To reduce migration friction:
 
-**Tính di động có mức độ.** Image OCI có thể di chuyển nhiều nơi nhưng cấu hình mạng, IAM, lưu trữ, trigger, autoscaler và logging vẫn khác. Cần chọn phần nào nên trừu tượng hóa dựa trên khả năng sẽ phải di chuyển và chi phí bảo trì trừu tượng đó.
+- Separate business code from platform runtime adapters.
+- Use external databases/queues/storage with clear contracts; avoid relying on durable local filesystems.
+- Configure from environment and secret managers rather than hardcoding internal IPs.
+- Maintain reproducible Dockerfiles or build artifacts; never patch binaries directly on servers.
+- Implement platform-independent health checks, graceful shutdown, and logs/metrics.
+- Define CI/CD, IaC, rollbacks, and resource policies as versioned configuration code.
+- Avoid tying core business logic to single-vendor proprietary services if portability requirements are genuinely high; however, do not reject beneficial managed services purely out of hypothetical lock-in fears.
 
-## 23. Tình huống A: hệ thống đặt hàng lưu lượng đều
+**Portability is a matter of degree.** OCI images move easily across hosts, yet networking, IAM, storage, triggers, autoscalers, and logging still differ. Choose what to abstract based on the realistic likelihood of migrating and the maintenance cost of those abstractions.
 
-**Bối cảnh:** API Checkout xử lý liên tục suốt ngày, nhiều request gọi DB và Payment Service, SLO p95 chặt. Đội có kỹ năng Java và ít nhân sự trực hạ tầng.
+## 23. Scenario A: Ordering System with Steady Traffic
 
-**Ứng viên:** VM nhiều replica sau LB; managed container/PaaS; managed Kubernetes; serverless container giữ một số instance tối thiểu.
+**Context:** A Checkout API handles continuous traffic all day, makes frequent DB and Payment Service calls, and has a tight p95 SLO. The team has Java skills and minimal dedicated infrastructure staff.
 
-**Đánh giá:**
-- VM có thể hợp lý nếu công ty đã có automation, monitoring và quy trình patch OS tốt.
-- Managed container/PaaS giảm khối lượng vận hành host, phù hợp đội nhỏ; vẫn cần giới hạn DB pool và timeout.
-- Kubernetes đem lại khả năng điều phối sâu nhưng có thể làm tăng độ phức tạp so với nhu cầu thực.
-- Serverless container có thể phù hợp nếu thời gian startup, chi phí giữ nóng, private network và concurrency đáp ứng SLO.
+**Candidates:** Multi-replica VMs behind an LB; managed container/PaaS; managed Kubernetes; serverless containers with minimum warm instances.
 
-**Cách quyết định:** chạy thử cùng image với workload mô phỏng traffic thật, đo p95/p99, connection pool, cost và thời gian phục hồi sau kill instance. Ghi rõ điều gì khác biệt ở vận hành, không chỉ so RPS tối đa.
+**Evaluation:**
+- VMs can make sense if the company already has solid automation, monitoring, and OS patching workflows.
+- Managed containers/PaaS cut host operational load and fit small teams; DB pools and timeouts still require bounds.
+- Kubernetes provides deep orchestration but may add unnecessary complexity relative to actual needs.
+- Serverless containers can work if startup time, warm-instance cost, private networking, and concurrency satisfy the SLO.
 
-### 23.1. Phép thử khởi đầu
+**How to decide:** benchmark the exact same image with traffic simulating production load, measuring p95/p99, connection pools, cost, and recovery time after killing an instance. Document operational differences, not just peak RPS.
+
+### 23.1. Initial Verification Test
 
 ~~~text
 Load test:
-  20 RPS baseline trong 30 phút
-  200 RPS peak trong 10 phút
-  1 lần cố ý dừng 1 instance
-  1 lần làm chậm Payment Service
-  đo p95/p99, error rate, CPU/RSS,
-      DB pool wait, startup, scale lag
+  20 RPS baseline for 30 minutes
+  200 RPS peak for 10 minutes
+  1 deliberate kill of 1 instance
+  1 induced slowdown on Payment Service
+  measure p95/p99, error rate, CPU/RSS,
+          DB pool wait, startup, scale lag
 
 Acceptance:
-  theo SLO, retry budget, ngân sách
-  kết nối DB và thời gian phục hồi đã duyệt
+  within approved SLOs, retry budgets,
+  DB connection budgets, and recovery times
 ~~~
 
-Giá trị trên là ví dụ kịch bản; ngưỡng thật phải dựa vào mục tiêu nghiệp vụ.
+These figures are scenario examples; actual thresholds must reflect business objectives.
 
-## 24. Tình huống B: xử lý ảnh đột biến theo sự kiện
+## 24. Scenario B: Bursty Event-Driven Image Processing
 
-**Bối cảnh:** Có những ngày chỉ 100 ảnh nhưng sau một chiến dịch quảng cáo có 100.000 ảnh trong vài giờ. Mỗi ảnh xử lý dưới một phút, tác vụ độc lập và kết quả lưu object storage.
+**Context:** Some days see only 100 images, while promotional campaigns bring 100,000 images within a few hours. Each image processes in under a minute, tasks are independent, and outputs are saved to object storage.
 
-**Ứng viên:** VM worker luôn bật, container job/queue consumer, serverless function hoặc managed event-driven worker.
+**Candidates:** Always-on VM workers, containerized job/queue consumers, serverless functions, or managed event-driven workers.
 
-**Điểm thuận lợi cho serverless:** ít traffic thì không cần giữ nhiều worker; burst có thể được phân tán theo sự kiện nếu quota và downstream chịu được.
+**Advantages for serverless:** low traffic incurs no idle worker fleet; bursts can fan out by event if quotas and downstreams tolerate it.
 
-**Điều phải bảo vệ:**
-- Event có thể bị giao trùng; mỗi ảnh cần idempotency key.
-- Giới hạn concurrency để không làm nghẽn object storage, DB metadata và dịch vụ ML.
-- Đặt timeout, memory và /tmp theo kích thước file thực.
-- Kiểm soát chi phí retry, lỗi phân tích file độc hại và DLQ.
-- Có checkpoint hoặc chia tác vụ nếu thời gian xử lý vượt giới hạn function.
-- Thử burst lớn và quota, không mặc định nền tảng tự mở vô hạn.
+**Safeguards required:**
+- Events may be delivered more than once; each image needs an idempotency key.
+- Cap concurrency to avoid overwhelming object storage, metadata DBs, and ML services.
+- Size timeouts, memory, and `/tmp` based on real file sizes.
+- Control retry costs, malformed/malicious file failures, and DLQs.
+- Use checkpoints or task splitting if processing exceeds function duration caps.
+- Test large bursts and quotas; do not assume infinite automatic scaling.
 
-Một nền tảng serverless có thể giảm công vận hành nhưng vẫn cần thiết kế điều tiết tải và an toàn dữ liệu.
+A serverless platform can cut operational toil, yet load throttling and data safety still require deliberate design.
 
-## 25. Tình huống C: consumer Kafka chạy liên tục
+## 25. Scenario C: Continuously Running Kafka Consumer
 
-**Bối cảnh:** Inventory Service giữ consumer group Kafka 24/7, mỗi partition có thứ tự cần tôn trọng. Mỗi event cập nhật tồn kho trong DB.
+**Context:** Inventory Service runs a Kafka consumer group 24/7 where per-partition ordering must be preserved. Each event updates inventory in the DB.
 
-**Ứng viên ban đầu:** managed container service, Kubernetes Deployment hoặc VM vận hành tốt; một hệ thống event-driven serverless chỉ phù hợp nếu connector/trigger và semantics tương thích rõ.
+**Initial candidates:** managed container service, Kubernetes Deployment, or well-operated VMs; an event-driven serverless platform is only suitable if its connectors/triggers and semantics align clearly.
 
-**Ràng buộc:**
-- Consumer duy trì kết nối và heartbeat theo protocol.
-- Số replica hữu ích liên quan số partition.
-- Scale/restart gây rebalance và có thể redeliver.
-- Offset commit phải phù hợp với mốc ghi DB.
-- Sự kiện có thể trùng; handler cần idempotent.
-- Kết nối DB và tốc độ consumer phải được giới hạn.
-- Cần theo dõi lag, queue age, retry, DLQ và graceful shutdown.
+**Constraints:**
+- Consumers maintain persistent connections and protocol heartbeats.
+- Useful replica count correlates with partition count.
+- Scaling/restarts trigger rebalances and possible redelivery.
+- Offset commits must align with DB write boundaries.
+- Events may duplicate; handlers must be idempotent.
+- DB connections and consumer throughput must be bounded.
+- Monitor lag, queue age, retries, DLQs, and graceful shutdown.
 
-Nếu chỉ có 6 partition và 30 replica cùng group, nhiều replica không nhận partition nào. Thêm Pod không tự nâng thông lượng khi DB là nút cổ chai. Mô hình triển khai tốt là mô hình cho phép quản lý consumer lifecycle và quan sát chính xác, không chỉ khởi tạo được container.
+With 6 partitions and 30 replicas in the same group, many replicas sit idle with zero partitions. Adding Pods will not boost throughput when the DB is the bottleneck. A good deployment model lets you manage the consumer lifecycle and observe it accurately, not merely start containers.
 
-## 26. Tình huống D: ứng dụng phụ thuộc phần mềm hệ điều hành đặc biệt
+## 26. Scenario D: Application with Special OS Dependencies
 
-**Bối cảnh:** Một hệ thống phân tích yêu cầu thư viện native chỉ hỗ trợ trên một bản Linux cụ thể và cần driver GPU được kiểm soát chặt.
+**Context:** An analytics system requires a native library supported only on a specific Linux distribution and demands strictly controlled GPU drivers.
 
-Nếu PaaS không cung cấp runtime đó, VM hoặc managed GPU container platform hỗ trợ driver có thể phù hợp hơn. Cần kiểm tra:
-- Tương thích kernel, driver và thư viện.
-- Cơ chế patch và phát hành image có thể tái lập.
-- Cách cấp GPU giữa nhiều workload, memory và quota.
-- Bảo mật thiết bị và quyền container.
-- Chi phí compute khi GPU nhàn rỗi.
-- Khả năng phục hồi khi node GPU lỗi và thời gian cấp GPU thay thế.
+If a PaaS does not offer that runtime, VMs or a managed GPU container platform supporting custom drivers may be more appropriate. Check:
+- Compatibility across kernel, drivers, and libraries.
+- Reproducible patching and image-release mechanisms.
+- GPU allocation across workloads, memory, and quotas.
+- Device security and container privileges.
+- Compute cost while GPUs sit idle.
+- Recovery when a GPU node fails and replacement provisioning time.
 
-“Container hóa được” không đồng nghĩa tất cả serverless container đều có quyền truy cập GPU/driver cần thiết. Nên xác minh sản phẩm dự kiến hỗ trợ workload trước khi đầu tư chuyển đổi.
+"Containerizable" does not imply every serverless container platform grants access to required GPUs/drivers. Verify workload support with the target product before investing in migration.
 
-## 27. Thiết kế bằng chứng trước khi quyết định
+## 27. Design Evidence Before Deciding
 
-Một proof of concept nên trả lời những câu hỏi rõ ràng:
+A proof of concept should answer clear questions:
 
-| Hạng mục | Cách kiểm chứng | Tiêu chí quyết định |
+| Category | How to Verify | Decision Criterion |
 |---|---|---|
-| Tính tương thích | Chạy artifact và dependency thật | Các chức năng bắt buộc hoạt động |
-| Độ trễ | Load test ở baseline/peak/burst | p95/p99 trong SLO |
-| Scale | Tăng từ min lên max, đo lag | Đạt thông lượng trước deadline |
-| Khôi phục | Kill replica, ngắt zone giả lập nếu có thể | Tự phục hồi trong RTO |
-| Downstream | Làm chậm DB/API, test backpressure | Không tạo retry storm |
-| Bảo mật | Kiểm tra IAM, network, secret, registry | Quyền tối thiểu, không lộ dữ liệu |
-| Triển khai | Canary, rollback, version drift | Không hỏng hợp đồng và có trace |
-| Vận hành | Diễn tập log/alert, on-call, patch | Đội đủ khả năng chẩn đoán |
-| TCO | Dùng số đo resource/traffic và chi phí vận hành | Phù hợp ngân sách theo kịch bản |
-| Ràng buộc | Region, data residency, policy | Đáp ứng yêu cầu bắt buộc |
+| Compatibility | Run real artifacts and dependencies | Mandatory capabilities work |
+| Latency | Load test at baseline/peak/burst | p95/p99 within SLO |
+| Scaling | Scale from min to max, measure lag | Reaches throughput before deadline |
+| Recovery | Kill replicas, simulate zone loss if possible | Self-recovers within RTO |
+| Downstreams | Slow down DB/APIs, test backpressure | No retry storms triggered |
+| Security | Verify IAM, networking, secrets, registry | Least privilege, no data leaks |
+| Deployment | Canary, rollback, version drift | Contracts intact and traceable |
+| Operations | Drill logs/alerts, on-call, patching | Team can diagnose issues effectively |
+| TCO | Use measured resource/traffic data and ops cost | Fits budget across scenarios |
+| Constraints | Region, data residency, policies | Satisfies mandatory requirements |
 
-Không cần xây toàn bộ production để làm PoC, nhưng phải dùng **cùng kiểu workload**, serializer/network/DB gần thực tế và tiêu chí chấp nhận đo được. Một hello-world function phản hồi nhanh chưa chứng minh một Spring Boot API dùng DB sẽ đạt p99 tương tự.
+You do not need to build full production for a PoC, but you must use the **same workload pattern**, realistic serializers/networks/DBs, and measurable acceptance criteria. A fast hello-world function does not prove a DB-backed Spring Boot API will achieve the same p99.
 
-## 28. Mẫu bảng quyết định kiến trúc (ADR)
+## 28. Architecture Decision Record (ADR) Template
 
-Sau PoC, ghi lại quyết định để người mới hiểu được bối cảnh:
+After the PoC, document the decision so newcomers understand the context:
 
 ~~~markdown
-# ADR: Mô hình triển khai Checkout API
+# ADR: Checkout API Deployment Model
 
-## Bối cảnh
+## Context
 - Java 21 / Spring Boot API
-- Traffic ổn định, p95 SLO đã xác định
-- Đội platform nhỏ, cần private DB networking
-- Chấp nhận triển khai rolling và scale-out
+- Steady traffic, defined p95 SLO
+- Small platform team, requires private DB networking
+- Supports rolling deployments and scale-out
 
-## Các phương án
+## Options Considered
 1. VM + load balancer
 2. Managed container/PaaS
 3. Managed Kubernetes
 4. Serverless container
 
-## Tiêu chí
-- Đạt SLO ở baseline, peak và khi hỏng một replica
-- Bảo đảm private connectivity và quyền tối thiểu
-- Có canary, rollback và khả năng quan sát
-- Chi phí theo tải thực và năng lực vận hành
+## Criteria
+- Meet SLOs at baseline, peak, and single-replica failure
+- Ensure private connectivity and least privilege
+- Support canary, rollback, and observability
+- Cost aligned with real load and operational capacity
 
-## Quyết định
-- [Ghi phương án được chọn sau phép đo]
-- [Ghi cấu hình tài nguyên, vùng lỗi và giới hạn]
+## Decision
+- [Record chosen option after measurements]
+- [Record resource sizing, failure domains, and limits]
 
-## Hệ quả
-- [Cái gì đơn giản hơn]
-- [Chi phí và ràng buộc chấp nhận]
-- [Điều kiện cần xem xét lại quyết định]
+## Consequences
+- [What becomes simpler]
+- [Accepted costs and constraints]
+- [Conditions triggering re-evaluation of this decision]
 ~~~
 
-Trong bài, các ô vuông là trường của **mẫu học tập**; quyết định thực tế chỉ được điền sau khi có bằng chứng. ADR không nên biến thành tài liệu quảng bá một nền tảng; cần ghi cả lựa chọn đã cân nhắc và điều kiện thay đổi trong tương lai.
+In this lesson, bracketed items are **learning-template** placeholders; actual decisions are filled in only after gathering evidence. An ADR should never become promotional material for a platform; record all considered options and future conditions that would trigger a revisit.
 
-## 29. Kế hoạch kiểm thử trước khi chuyển môi trường
+## 29. Pre-Promotion Testing Plan Across Environments
 
-Một kế hoạch triển khai mới phải kiểm tra cả lớp ứng dụng và hạ tầng:
+A new deployment plan must verify both application and infrastructure layers:
 
-### 29.1. Kiểm thử chức năng
-- API/consumer thực thi nghiệp vụ đúng và giữ hợp đồng.
-- Database, broker, cache và external API kết nối qua đường mạng dự kiến.
-- Biến môi trường và secret được cấp đúng, không bị log.
-- Timezone, locale, encoding và filesystem behavior phù hợp.
+### 29.1. Functional Tests
+- APIs/consumers execute business logic accurately and uphold contracts.
+- Databases, brokers, caches, and external APIs connect over intended network paths.
+- Environment variables and secrets are injected properly and never logged.
+- Timezone, locale, encoding, and filesystem behaviors are correct.
 
-### 29.2. Kiểm thử hiệu năng
-- Startup/cold start và readiness.
-- Baseline/peak/burst load, p95/p99, error rate.
-- CPU/memory/GC và giới hạn tài nguyên.
-- Kết nối DB, thread pool và timeout downstream.
-- Scale-out/scale-in, khả năng giữ kết nối và tác vụ khi drain.
+### 29.2. Performance Tests
+- Startup/cold start and readiness.
+- Baseline/peak/burst load, p95/p99, error rates.
+- CPU/memory/GC and resource limits.
+- DB connections, thread pools, and downstream timeouts.
+- Scale-out/scale-in, connection retention, and task handling during drain.
 
-### 29.3. Kiểm thử chịu lỗi
-- Dừng một instance hoặc Pod đột ngột.
-- Thử rolling restart và deployment rollback.
-- Làm chậm database hoặc broker; đo retry/throttle.
-- Mất truy cập config/secret manager tạm thời.
-- Phát lại message, xử lý duplicate và kiểm tra DLQ.
-- Khôi phục backup và kiểm tra RPO/RTO khi có dữ liệu bền vững.
+### 29.3. Resilience Tests
+- Abruptly terminate an instance or Pod.
+- Execute rolling restarts and deployment rollbacks.
+- Introduce latency into the database or broker; measure retries/throttling.
+- Simulate temporary loss of config/secret manager access.
+- Replay messages, handle duplicates, and inspect DLQs.
+- Restore from backups and measure RPO/RTO for durable data.
 
-### 29.4. Kiểm thử bảo mật và vận hành
-- Workload identity không có quyền ngoài phạm vi.
-- Network chỉ mở inbound/outbound cần dùng.
-- Log/trace không chứa token, PII hoặc thông điệp bí mật.
-- Runtime/image có quy trình cập nhật bảo mật.
-- CI/CD deploy bằng danh tính giới hạn quyền.
-- Giám sát chi phí, quota và cảnh báo tài nguyên.
-- Diễn tập truy vết phiên bản và rollback dưới áp lực sự cố.
+### 29.4. Security and Operational Tests
+- Workload identity holds no out-of-scope permissions.
+- Network exposes only required inbound/outbound paths.
+- Logs/traces contain no tokens, PII, or secret messages.
+- Runtime/images have a security update process.
+- CI/CD deploys via a scoped, least-privilege identity.
+- Monitor costs, quotas, and resource alerts.
+- Drill version tracing and rollbacks under incident pressure.
 
-Không cần viết test mô phỏng lại chính manifest mà không kiểm chứng hành vi. Ưu tiên những phép thử mà kết quả có thể thay đổi quyết định: downtime thật khi rollout, khả năng DB chịu scale, cold start ở p99 và phục hồi khi node bị mất.
+Do not write tests that merely mirror the manifest without verifying behavior. Prioritize tests whose results could change decisions: actual rollout downtime, DB behavior under scale, p99 cold starts, and recovery on node loss.
 
-## 30. Những ngộ nhận phổ biến
+## 30. Common Misconceptions
 
-1. **“Dùng container là không cần quản lý server.”** Container vẫn cần host, network, storage, runtime bảo mật và nơi điều phối.
-2. **“Kubernetes luôn là chuẩn bắt buộc cho microservices.”** Đó là một lựa chọn orchestration, có chi phí học và vận hành; nhu cầu hệ thống quyết định.
-3. **“Managed nghĩa là không cần DevOps.”** Đội vẫn chịu trách nhiệm deployment policy, IAM, dữ liệu, metrics, SLO, secret và ứng phó lỗi ứng dụng.
-4. **“Serverless luôn scale không giới hạn.”** Quota, downstream, cold start, max concurrency và rate limits tạo trần thực tế.
-5. **“Serverless luôn rẻ khi ít request.”** Min instances, NAT, log, egress và thời gian xử lý có thể thay đổi chi phí.
-6. **“VM không phù hợp hệ thống hiện đại.”** VM với automation, HA và giám sát tốt vẫn là lựa chọn hợp lệ.
-7. **“Một image chạy được ở mọi môi trường nên di chuyển miễn phí.”** Network, IAM, storage và ingress thường khác.
-8. **“Tăng replica thì hệ thống sẽ nhanh hơn.”** Nếu nghẽn DB hoặc broker, replica nhiều hơn có thể làm tình hình xấu đi.
-9. **“Liveness gọi DB cho chắc.”** Khi DB lỗi, hàng loạt instance có thể bị restart vô ích.
-10. **“Cài nhiều instance là đã HA.”** Nếu cùng node/zone, cùng secret sai, cùng DB đơn điểm lỗi thì phạm vi sự cố vẫn lớn.
-11. **“Rollback image là khôi phục hoàn toàn.”** DB migration, message và side effect vẫn cần kế hoạch riêng.
-12. **“Chỉ cần nhìn giá CPU để so TCO.”** Cần cộng cả storage, log, network, on-call, patch và dự phòng.
-13. **“Khi chạy serverless không cần quan tâm process lifecycle.”** Cold start, shutdown, timeout, concurrent invocations và retry vẫn quyết định tính đúng.
-14. **“Cấu hình tốt ở local thì production sẽ giống.”** Cần kiểm thử trên tài nguyên, tải và mạng tương tự sản xuất.
-15. **“Có dashboard nền tảng là đủ observability.”** Phải đo kết quả nghiệp vụ, phiên bản triển khai, dependency và SLO.
+1. **"Using containers means no server management."** Containers still need hosts, networking, storage, secure runtimes, and orchestration.
+2. **"Kubernetes is always mandatory for microservices."** It is one orchestration choice carrying learning and operational costs; system needs dictate the fit.
+3. **"Managed means no DevOps needed."** Teams remain responsible for deployment policies, IAM, data, metrics, SLOs, secrets, and application failure response.
+4. **"Serverless always scales infinitely."** Quotas, downstreams, cold starts, max concurrency, and rate limits impose real ceilings.
+5. **"Serverless is always cheap at low request volumes."** Min instances, NAT, logs, egress, and execution duration can shift costs significantly.
+6. **"VMs have no place in modern systems."** VMs with strong automation, HA, and monitoring remain a valid choice.
+7. **"One image runs everywhere, so migration is free."** Networking, IAM, storage, and ingress still differ across environments.
+8. **"Adding replicas makes the system faster."** If the DB or broker is bottlenecked, more replicas can worsen performance.
+9. **"Have liveness call the DB just to be safe."** When the DB fails, all instances may restart pointlessly.
+10. **"Running multiple instances means HA is achieved."** If they share one node/zone, the same bad secret, or a single-point-of-failure DB, the blast radius remains huge.
+11. **"Rolling back the image is a complete recovery."** DB migrations, emitted messages, and side effects still need separate handling.
+12. **"Compare TCO using CPU prices alone."** You must include storage, logs, networking, on-call, patching, and redundancy.
+13. **"In serverless, process lifecycle doesn't matter."** Cold starts, shutdowns, timeouts, concurrent invocations, and retries still determine correctness.
+14. **"If the config works locally, production will behave the same."** Test under production-like resources, traffic, and networking.
+15. **"Platform dashboards provide enough observability."** You must measure business outcomes, deployed versions, dependencies, and SLOs.
 
-## 31. Bài tập thực hành
+## 31. Practice Exercises
 
-**Bài 1 — API tải đều:** Một Spring Boot API chạy liên tục, 80 RPS trung bình, 500 RPS đỉnh, p95 yêu cầu dưới 250 ms, DB private. Hãy đề xuất hai phương án triển khai, so sánh thời gian startup, kết nối DB, HA, TCO và công vận hành. Xác định thử nghiệm nào khiến bạn đổi lựa chọn.
+**Exercise 1 — Steady-load API:** A Spring Boot API runs continuously with 80 RPS average, 500 RPS peak, p95 target under 250 ms, and a private DB. Propose two deployment options and compare startup time, DB connections, HA, TCO, and operational effort. Identify which test outcome would make you switch choices.
 
-**Bài 2 — function theo sự kiện:** Hệ thống nhận webhook 30 phút mỗi ngày, mỗi công việc 200 ms nhưng thỉnh thoảng cần truy cập database. Hãy đánh giá serverless function và managed container, gồm cold start, số kết nối DB, retry và chi phí khi giữ warm instance.
+**Exercise 2 — Event-driven function:** A system receives webhooks for 30 minutes daily, each job taking 200 ms and occasionally accessing a database. Evaluate serverless functions vs. managed containers, covering cold starts, DB connection counts, retries, and the cost of keeping warm instances.
 
-**Bài 3 — worker xử lý file:** Một job chuyển đổi video có thể chạy 45 phút và dùng nhiều disk tạm. Hãy xác định giới hạn cần kiểm tra trước khi chọn FaaS; đề xuất lựa chọn managed job/container hoặc VM khi cần checkpoint và GPU.
+**Exercise 3 — File-processing worker:** A video transcoding job can run for 45 minutes and uses heavy temporary disk. Identify limits to verify before considering FaaS; propose a managed job/container or VM option when checkpointing and GPUs are needed.
 
-**Bài 4 — năng lực DB:** Có 4 replica, mỗi replica có pool 30 kết nối. Autoscaler có thể tạo 20 replica trong vài phút; DB chỉ cấp 300 kết nối cho dịch vụ. Tính ngân sách kết nối danh nghĩa và giải thích cách thiết kế pool, maxReplicas, proxy và giới hạn tiếp nhận để không gây nghẽn DB.
+**Exercise 4 — DB capacity:** You have 4 replicas, each with a pool of 30 connections. Autoscaling can spin up 20 replicas within minutes, while the DB grants only 300 connections to this service. Calculate nominal connection budgets and explain how to design pools, `maxReplicas`, proxies, and admission limits to avoid overwhelming the DB.
 
-**Bài 5 — chuyển VM sang container:** Một JAR đang chạy trên hai VM bằng systemd. Lập kế hoạch tạo image bất biến, tách config/secret, health probes, CI/CD, canary, rollback và đo downtime. Những chức năng nào không tự xuất hiện chỉ vì có Dockerfile?
+**Exercise 5 — Migrating VMs to containers:** A JAR runs on two VMs via systemd. Plan creating an immutable image, separating config/secrets, health probes, CI/CD, canarying, rollbacks, and downtime measurement. Which operational capabilities do not appear automatically just by adding a Dockerfile?
 
-**Bài 6 — lựa chọn Kubernetes:** Một tổ chức có 5 API stateless, 2 consumer Kafka, 1 job theo lịch và đội platform 2 người. Hãy so managed container platform với managed Kubernetes theo công vận hành, nhu cầu scheduling, khả năng scale và cách khôi phục. Nêu điều kiện cụ thể khiến Kubernetes đáng dùng hơn.
+**Exercise 6 — Choosing Kubernetes:** An organization has 5 stateless APIs, 2 Kafka consumers, 1 scheduled job, and a 2-person platform team. Compare a managed container platform against managed Kubernetes in operational effort, scheduling needs, scaling, and recovery. State concrete conditions under which Kubernetes becomes worthwhile.
 
-**Bài 7 — sự cố rolling deployment:** Sau deploy, readiness pass nhưng checkout error rate tăng do schema DB không tương thích. Hãy mô tả hành động dừng rollout, xử lý traffic, quyết định rollback code/data và những guardrail cần thêm trong lần sau.
+**Exercise 7 — Rolling deployment incident:** After a deploy, readiness passes, yet checkout error rates climb due to an incompatible DB schema. Describe actions to halt the rollout, handle traffic, decide on code/data rollback, and add guardrails for next time.
 
-**Bài 8 — chi phí:** Dùng dữ liệu giả lập về số giờ chạy, số request, thời lượng xử lý, egress, NAT, lưu trữ và on-call để tính TCO VM/managed container/serverless. Hãy vẽ điểm hòa vốn theo lượng traffic; giải thích vì sao chỉ số RPS cao nhất không đủ.
+**Exercise 8 — Cost modeling:** Using simulated data for uptime hours, request volume, execution duration, egress, NAT, storage, and on-call effort, calculate TCO across VMs, managed containers, and serverless. Plot the break-even point by traffic volume and explain why peak RPS alone is insufficient.
 
-**Bài 9 — phân vùng lỗi:** Một API có 3 replica nhưng tất cả ở cùng một zone. Khi zone ngừng hoạt động, chuyện gì xảy ra? Thiết kế lại placement, cơ sở dữ liệu và các phụ thuộc để đạt RTO mong muốn.
+**Exercise 9 — Fault domains:** An API has 3 replicas, all placed in the same zone. When that zone goes down, what happens? Redesign placement, database topology, and dependencies to hit the desired RTO.
 
-**Bài 10 — tổng kết lựa chọn:** Chọn một dịch vụ thực tế, viết ADR theo mẫu ở trên. Ghi dữ liệu đo được hoặc giả định có nhãn, điều kiện phải đạt, lý do loại ứng viên, giới hạn vận hành và thời điểm xem lại kiến trúc.
+**Exercise 10 — Architecture summary:** Pick a real service and write an ADR using the template above. Include measured data or clearly labeled assumptions, acceptance conditions, reasons for rejecting alternatives, operational boundaries, and triggers for revisiting the architecture.
 
-## 32. Ghi nhớ
+## 32. Key Takeaways
 
-- **VM, container, managed platform và serverless khác nhau chủ yếu ở ranh giới trách nhiệm và hợp đồng vận hành.** Container là cách đóng gói, có thể chạy trên nhiều loại hạ tầng.
-- **Chọn theo workload, SLO, dữ liệu, mạng, bảo mật, năng lực đội và TCO**; không chọn theo xu hướng hay số lượng microservice.
-- **Serverless phù hợp nhiều bài toán tải theo sự kiện**, nhưng phải kiểm tra timeout, cold start, concurrency, quota, state và chi phí khi giữ nóng.
-- **Managed platform giảm gánh nặng hạ tầng**, song ứng dụng vẫn phải quản lý quyền, cấu hình, khả năng chịu lỗi, kết nối DB, quan sát và rollout.
-- **Kubernetes mạnh về điều phối**, có lợi khi nhu cầu và năng lực vận hành tương xứng; nó không mặc nhiên là lựa chọn tốt nhất cho đội nhỏ.
-- **VM vẫn hợp lý** khi cần kiểm soát OS/phụ thuộc, đã có automation tốt hoặc tải ổn định với chi phí phù hợp.
-- **Mở rộng compute phải đi cùng ngân sách downstream**: DB pool, broker, API ngoài và backpressure.
-- **Triển khai thành công nghĩa là SLO, bảo mật và phục hồi hoạt động trong điều kiện thật**; trạng thái “Pod Running” hay “Function deployed” chưa chứng minh hệ thống đúng.
-- **Quyết định phải có bằng chứng** qua load test, chaos/failure drill, quyền mạng, tính toán chi phí và ADR có điều kiện xem lại.
+- **VMs, containers, managed platforms, and serverless differ primarily in responsibility boundaries and operational contracts.** Containers are a packaging format that can run across diverse infrastructure types.
+- **Choose based on workloads, SLOs, data, networking, security, team capability, and TCO**—never on hype or microservice counts.
+- **Serverless fits many event-driven workloads**, provided you verify timeouts, cold starts, concurrency, quotas, state, and warm-instance costs.
+- **Managed platforms reduce infrastructure burden**, yet teams still manage permissions, configuration, resilience, DB connections, observability, and rollouts.
+- **Kubernetes brings orchestration power**, worthwhile when requirements and operational capacity match; it is not automatically best for small teams.
+- **VMs remain sensible** when OS/dependency control is required, solid automation exists, or steady loads align favorably on cost.
+- **Compute scaling must respect downstream budgets:** DB pools, brokers, external APIs, and backpressure.
+- **Deployment success means SLOs, security, and recovery hold up under real conditions**; "Pod Running" or "Function deployed" alone proves nothing about correctness.
+- **Decisions require evidence** from load tests, chaos/failure drills, network permissions, cost calculations, and an ADR with review conditions.
 
-Một kiến trúc triển khai tốt cho phép dịch vụ phục vụ đúng nhu cầu hôm nay, tiếp tục hoạt động khi instance lỗi, phát hành phiên bản mới có kiểm soát và thay đổi nền tảng khi những ràng buộc thực sự thay đổi. Công nghệ được chọn là phương tiện để đáp ứng hợp đồng đó, không phải mục tiêu tự thân.
+A solid deployment architecture lets a service meet today's needs, survive instance failures, ship new versions safely, and switch platforms when underlying constraints genuinely shift. Technology choices are tools to fulfill that contract—not ends in themselves.

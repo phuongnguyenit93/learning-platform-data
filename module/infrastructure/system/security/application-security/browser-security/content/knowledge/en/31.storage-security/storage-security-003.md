@@ -1,26 +1,26 @@
-# Token lưu trong localStorage
+# Tokens stored in localStorage
 
-> **Chương:** Storage security  
-> **Chủ đề:** Token lưu trong localStorage  
-> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly. Thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** Storage security  
+> **Topic:** Tokens stored in localStorage  
+> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — analyze security boundaries between the browser, origin, cookies, and web applications to understand Same-Origin Policy, CORS, and isolation mechanisms. Practice defending against XSS, CSRF, and clickjacking using CSP, Trusted Types, security headers, and verifying real-world behavior.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích phạm vi lưu trữ và đặc tính bảo mật của `localStorage`.
-2. Xây dựng threat model cho access token và refresh token được lưu trong browser.
-3. So sánh rủi ro XSS và CSRF giữa localStorage, cookie và bộ nhớ ứng dụng.
-4. Chọn nơi lưu token theo kiến trúc SPA, BFF và yêu cầu sản phẩm.
-5. Thiết kế vòng đời token gồm phát hành, hết hạn, refresh, rotation, phát hiện reuse và logout.
-6. Giảm thiểu tác động khi XSS xảy ra bằng cách giới hạn thời gian sống, quyền và phạm vi token.
-7. Kiểm thử sự khác nhau giữa JavaScript đọc được localStorage và không đọc được cookie `HttpOnly`.
+1. Explain the storage scope and security characteristics of `localStorage`.
+2. Build a threat model for access tokens and refresh tokens stored in the browser.
+3. Compare XSS and CSRF risks across `localStorage`, cookies, and application memory.
+4. Choose a token storage location based on SPA, BFF, and product requirements.
+5. Design a token lifecycle covering issuance, expiration, refresh, rotation, reuse detection, and logout.
+6. Mitigate impact when XSS occurs by limiting token lifetime, permissions, and scope.
+7. Test the difference between JavaScript being able to read `localStorage` and not being able to read `HttpOnly` cookies.
 
-## 1. localStorage lưu trữ điều gì?
+## 1. What does localStorage store?
 
-`localStorage` là Web Storage API cho phép JavaScript lưu các cặp key/value dạng chuỗi trong browser. Dữ liệu được giữ lại sau khi reload tab và thường tồn tại qua nhiều phiên browser cho tới khi ứng dụng hoặc người dùng xóa.
+`localStorage` is a Web Storage API that allows JavaScript to store string key/value pairs in the browser. Data is retained across tab reloads and typically persists across multiple browser sessions until deleted by the application or user.
 
-Ví dụ:
+Example:
 
 ```js
 localStorage.setItem('theme', 'dark');
@@ -28,74 +28,74 @@ const theme = localStorage.getItem('theme');
 localStorage.removeItem('theme');
 ```
 
-Storage được phân vùng theo origin: scheme, hostname và port. Ví dụ `https://app.example.test` và `http://app.example.test` có vùng localStorage khác nhau; `https://app.example.test:8443` cũng khác origin mặc định. Các trang cùng origin thường có thể truy cập cùng vùng storage, bất kể path.
+Storage is partitioned by origin: scheme, hostname, and port. For example, `https://app.example.test` and `http://app.example.test` have different `localStorage` areas; `https://app.example.test:8443` also differs from the default origin. Pages with the same origin can generally access the same storage area, regardless of path.
 
-Điều đó có nghĩa mọi JavaScript chạy được trong origin ứng dụng có thể đọc và sửa dữ liệu localStorage của origin đó. localStorage không phải kho bí mật được mã hóa và không có thuộc tính tương đương `HttpOnly`.
+This means any JavaScript capable of running in the application's origin can read and modify that origin's `localStorage` data. `localStorage` is not an encrypted secret vault and has no attribute equivalent to `HttpOnly`.
 
-### 1.1. Các đặc tính quan trọng
+### 1.1. Important characteristics
 
-| Đặc tính | Ý nghĩa bảo mật |
+| Characteristic | Security implication |
 |---|---|
-| API đồng bộ | Đọc/ghi diễn ra đồng bộ trên main thread; tránh lưu dữ liệu lớn |
-| Giá trị là chuỗi | Object phải serialize, thường bằng JSON |
-| Bền qua reload | Token có thể còn sau khi đóng/mở tab hoặc browser |
-| Theo origin | Script cùng origin có thể truy cập vùng lưu trữ |
-| Không có HttpOnly | JavaScript cùng origin có thể đọc token |
-| Không tự gửi theo request | Ứng dụng thường phải tự gắn token vào header |
-| Có thể bị xóa | Người dùng, browser policy hoặc ứng dụng có thể xóa dữ liệu |
+| Synchronous API | Reads/writes execute synchronously on the main thread; avoid storing large data |
+| String values | Objects must be serialized, typically with JSON |
+| Persists across reloads | Tokens may remain after closing/reopening tabs or the browser |
+| Origin-scoped | Same-origin scripts can access the storage area |
+| No HttpOnly | Same-origin JavaScript can read tokens |
+| Not sent automatically with requests | Applications usually must attach tokens to headers manually |
+| Can be cleared | Users, browser policies, or the application can delete the data |
 
-localStorage phù hợp với dữ liệu giao diện ít nhạy cảm như theme hoặc lựa chọn hiển thị. Khi lưu bearer token, đặc biệt là refresh token có thời hạn dài, cần đánh giá kỹ hậu quả nếu JavaScript trong origin bị chiếm quyền.
+`localStorage` is suitable for low-sensitivity UI data such as themes or display preferences. When storing bearer tokens, especially long-lived refresh tokens, carefully evaluate the consequences if JavaScript in the origin is compromised.
 
-## 2. Threat model: điều gì cần bảo vệ?
+## 2. Threat model: what needs to be protected?
 
-Bearer token là credential: bất kỳ ai sở hữu token có thể sử dụng nó trong phạm vi quyền và thời hạn mà server chấp nhận. Nếu access token bị lấy cắp, kẻ tấn công có thể gửi request như người dùng mà không cần biết mật khẩu.
+A bearer token is a credential: anyone possessing the token can use it within the permissions and lifetime accepted by the server. If an access token is stolen, an attacker can send requests as the user without knowing the password.
 
-Các tài sản cần bảo vệ:
+Assets to protect:
 
-- Access token dùng gọi API.
-- Refresh token dùng xin access token mới.
-- Thông tin tài khoản và dữ liệu được API trả về.
-- Quyền thao tác như thanh toán, thay đổi email, quản trị hoặc xóa dữ liệu.
-- Trạng thái đăng nhập và phiên người dùng trên nhiều tab/thiết bị.
+- Access tokens used to call APIs.
+- Refresh tokens used to obtain new access tokens.
+- Account details and data returned by APIs.
+- Action privileges such as payments, email changes, administration, or data deletion.
+- Login state and user sessions across tabs/devices.
 
-Các tác nhân và đường tấn công:
+Adversaries and attack paths:
 
-| Tác nhân/đường tấn công | Khả năng | Tác động có thể có |
+| Adversary/attack path | Capability | Potential impact |
 |---|---|---|
-| Stored/reflected/DOM XSS | Chạy JavaScript trong origin ứng dụng | Đọc token trong localStorage, gửi token ra ngoài hoặc thực hiện hành động bằng quyền người dùng |
-| Dependency hoặc tag bên thứ ba bị chiếm | Code bên thứ ba chạy trong trang hoặc chuỗi cung ứng bị xâm phạm | Truy cập dữ liệu mà JavaScript của trang được phép đọc |
-| Extension độc hại hoặc browser bị chiếm | Có thể quan sát/chỉnh nội dung trang tùy quyền extension | Lấy token hoặc thao tác trên phiên |
-| Thiết bị người dùng bị malware | Đọc dữ liệu browser hoặc điều khiển phiên | Vượt ngoài ranh giới bảo vệ của ứng dụng web |
-| CSRF từ website khác | Kích hoạt request từ browser của nạn nhân | Có thể lợi dụng credential được browser tự gửi, tùy cookie và endpoint |
-| Log/URL/analytics bị lộ | Token vô tình xuất hiện trong URL, log hoặc telemetry | Token bị thu thập ngoài storage ban đầu |
+| Stored/reflected/DOM XSS | Execute JavaScript in the application origin | Read tokens in `localStorage`, exfiltrate tokens, or perform actions with the user's privileges |
+| Compromised third-party dependency or tag | Third-party code runs in the page or supply chain is compromised | Access data that the page's JavaScript is allowed to read |
+| Malicious extension or compromised browser | Can observe/modify page content depending on extension permissions | Steal tokens or act within the session |
+| User device infected with malware | Read browser data or control the session | Bypasses the web application's security boundaries |
+| CSRF from another website | Trigger requests from the victim's browser | Can exploit credentials automatically sent by the browser, depending on cookies and endpoints |
+| Log/URL/analytics leakage | Token accidentally appears in URLs, logs, or telemetry | Token is harvested outside the original storage |
 
-Threat model thực tế cần xác định attacker có thể chạy script trong origin hay chỉ điều khiển một website khác. Hai tình huống này tạo ra rủi ro XSS và CSRF khác nhau.
+A realistic threat model must determine whether an attacker can execute scripts in the origin or only control another website. These two scenarios create different XSS and CSRF risks.
 
-### 2.1. XSS là rủi ro lớn nhất của token trong localStorage
+### 2.1. XSS is the greatest risk for tokens in localStorage
 
-Nếu attacker thực thi được JavaScript trong origin, script có thể đọc token:
+If an attacker can execute JavaScript in the origin, the script can read the token:
 
 ```js
 const token = localStorage.getItem('access_token');
 ```
 
-Sau đó script có thể gửi token tới server bên ngoài hoặc dùng token để gọi API. Kẻ tấn công có thể tiếp tục sử dụng token sau khi payload XSS đã biến mất, cho tới khi token hết hạn hoặc bị thu hồi.
+The script can then send the token to an external server or use it to call APIs. The attacker can continue using the token after the XSS payload has disappeared, until the token expires or is revoked.
 
-Đây là điểm khác biệt quan trọng giữa token trong localStorage và cookie `HttpOnly`: JavaScript cùng origin không thể đọc giá trị cookie HttpOnly, nhưng có thể đọc localStorage.
+This is a crucial difference between tokens in `localStorage` and `HttpOnly` cookies: same-origin JavaScript cannot read the value of an `HttpOnly` cookie, whereas it can read `localStorage`.
 
-HttpOnly không ngăn XSS thực hiện hành động thay người dùng. Script độc hại vẫn có thể gọi `fetch()` tới API cùng origin; browser tự đính kèm cookie phù hợp. Vì vậy, cookie HttpOnly giảm khả năng đánh cắp credential qua JavaScript, nhưng không biến một ứng dụng đang có XSS thành an toàn.
+`HttpOnly` does not prevent XSS from performing actions on behalf of the user. A malicious script can still call `fetch()` to same-origin APIs; the browser attaches matching cookies automatically. Thus, `HttpOnly` cookies reduce the risk of credential theft via JavaScript, but do not make an application with XSS safe.
 
-### 2.2. Token không tự hết nguy hiểm khi xóa khỏi localStorage
+### 2.2. Tokens do not automatically become harmless when removed from localStorage
 
-Nếu attacker đã sao chép bearer token ra ngoài, việc ứng dụng gọi `localStorage.removeItem()` chỉ xóa bản lưu trong browser hiện tại. Bản sao của attacker vẫn dùng được nếu server chưa hết hạn hoặc thu hồi token.
+If an attacker has already copied a bearer token externally, calling `localStorage.removeItem()` only deletes the copy stored in the current browser. The attacker's copy remains usable if the server has not expired or revoked the token.
 
-Do đó, xử lý sự cố token bị lộ cần có bước server-side: revoke refresh token/session, thu hồi token theo cơ chế hỗ trợ, hoặc chờ access token ngắn hạn hết hiệu lực. Xóa storage là một phần của logout phía client, không phải cơ chế thu hồi credential toàn hệ thống.
+Therefore, responding to suspected token compromise requires server-side steps: revoking the refresh token/session, revoking tokens via supported mechanisms, or waiting for short-lived access tokens to expire. Clearing storage is part of client-side logout, not a system-wide credential revocation mechanism.
 
-## 3. XSS và CSRF: localStorage thay đổi điều gì?
+## 3. XSS and CSRF: what does localStorage change?
 
-Một lý do thường được nêu để lưu access token trong localStorage là browser không tự gửi nó cùng mọi request. Ứng dụng phải chủ động đọc token và gắn vào header `Authorization`.
+A frequently cited reason for storing access tokens in `localStorage` is that the browser does not automatically send it with every request. The application must actively read the token and attach it to the `Authorization` header.
 
-Ví dụ:
+Example:
 
 ```js
 const token = localStorage.getItem('access_token');
@@ -107,160 +107,160 @@ const response = await fetch('/api/profile', {
 });
 ```
 
-Một website khác không thể đơn giản khiến browser tự đính kèm giá trị localStorage của origin ứng dụng vào request cross-site. Vì vậy, kiểu CSRF truyền thống dựa trên credential tự động gửi (đặc biệt cookie) thường khó áp dụng với bearer token chỉ được gắn thủ công từ localStorage.
+Another website cannot simply make the browser automatically attach the application origin's `localStorage` value to cross-site requests. Therefore, traditional CSRF relying on automatically sent credentials (especially cookies) is generally harder to apply to bearer tokens that are only manually attached from `localStorage`.
 
-Nhưng đổi lại, bất kỳ JavaScript nào chạy trong origin đều có thể đọc token. Đây là tradeoff:
+In return, however, any JavaScript running in the origin can read the token. This is a trade-off:
 
-| Cách xác thực | XSS đọc credential | Browser tự gửi credential | Rủi ro CSRF |
+| Authentication method | XSS reads credential | Browser sends credential automatically | CSRF risk |
 |---|---|---|---|
-| Bearer token trong localStorage | Có | Không; ứng dụng tự gắn header | Thấp hơn với CSRF truyền thống, nhưng XSS có thể lấy token |
-| Session cookie HttpOnly | Không đọc trực tiếp bằng JavaScript | Có, theo cookie rules | Cần thiết kế CSRF defense |
-| Token chỉ trong memory | Script cùng origin vẫn có thể truy cập nếu lấy được reference hoặc điều khiển code | Không | Thường thấp hơn với CSRF truyền thống |
-| BFF + session cookie HttpOnly | Không đọc trực tiếp session cookie | Có | BFF cần CSRF defense |
+| Bearer token in localStorage | Yes | No; application attaches header manually | Lower for traditional CSRF, but XSS can steal the token |
+| HttpOnly session cookie | Not directly readable by JavaScript | Yes, per cookie rules | Requires CSRF defense design |
+| Token in memory only | Same-origin script can still access if it obtains a reference or controls code | No | Generally lower for traditional CSRF |
+| BFF + HttpOnly session cookie | Session cookie not directly readable | Yes | BFF requires CSRF defense |
 
-### 3.1. Khi dùng localStorage
+### 3.1. When using localStorage
 
-- Request chỉ mang token khi code ứng dụng chủ động gắn Authorization.
-- Một form hoặc ảnh từ website khác không tự đọc được localStorage của origin ứng dụng.
-- CORS không cho website khác đọc response nếu server không cho phép, nhưng CORS không phải cơ chế ngăn mọi request CSRF.
-- Nếu XSS chạy trong ứng dụng, script có thể đọc token và gửi request có header Authorization.
+- Requests only carry the token when application code explicitly attaches `Authorization`.
+- A form or image from another website cannot read the application origin's `localStorage`.
+- CORS prevents another website from reading responses unless permitted by the server, though CORS is not a mechanism to prevent all CSRF requests.
+- If XSS runs in the application, the script can read the token and send requests with the `Authorization` header.
 
-### 3.2. Khi dùng cookie
+### 3.2. When using cookies
 
-Browser có thể tự đính kèm cookie phù hợp vào request tới website. Đây là hành vi cần thiết cho session cookie nhưng cũng tạo bề mặt CSRF.
+The browser can automatically attach matching cookies to requests to a website. This behavior is necessary for session cookies, yet also creates a CSRF surface.
 
-Các biện pháp thường phối hợp:
+Commonly combined defenses:
 
-- `SameSite=Lax` hoặc `SameSite=Strict` theo luồng sản phẩm; không coi đây là biện pháp duy nhất cho mọi tình huống.
-- CSRF token gắn với session cho các thao tác thay đổi trạng thái.
-- Kiểm tra `Origin` và, khi phù hợp, `Referer` ở server.
-- Không dùng GET cho thao tác thay đổi trạng thái.
-- Giới hạn CORS credentialed origin; CORS không thay thế CSRF token.
+- `SameSite=Lax` or `SameSite=Strict` depending on product flows; do not treat this as the sole defense for every scenario.
+- Session-bound CSRF tokens for state-changing operations.
+- Server-side validation of `Origin` and, when appropriate, `Referer`.
+- Never using GET for state-changing operations.
+- Restricting credentialed CORS origins; CORS does not replace CSRF tokens.
 
-### 3.3. XSS có thể vô hiệu hóa nhiều lớp CSRF
+### 3.3. XSS can bypass many CSRF defenses
 
-Nếu attacker đã chạy script trong origin hợp lệ, script có thể đọc CSRF token trong DOM hoặc lấy token qua endpoint, rồi gửi request cùng origin. Vì vậy, CSRF defense không thay thế XSS prevention.
+If an attacker already executes script in a valid origin, the script can read CSRF tokens from the DOM or fetch tokens from an endpoint, then send same-origin requests. Therefore, CSRF defenses do not replace XSS prevention.
 
-Output encoding theo đúng context, sanitization HTML khi cần rich text, CSP nghiêm ngặt và Trusted Types giúp giảm khả năng XSS. Cần sửa injection sink và nguồn dữ liệu không tin cậy ở gốc; không chỉ dựa vào việc token được đặt ở storage nào.
+Context-aware output encoding, HTML sanitization when rich text is needed, strict CSP, and Trusted Types help reduce XSS likelihood. Fix injection sinks and untrusted data sources at the root; do not rely merely on which storage holds the token.
 
-## 4. Nên lưu access token và refresh token ở đâu?
+## 4. Where should access tokens and refresh tokens be stored?
 
-Access token và refresh token có vòng đời, quyền và mức độ nhạy cảm khác nhau:
+Access tokens and refresh tokens have different lifetimes, privileges, and sensitivity levels:
 
-- **Access token:** gửi tới API để truy cập resource; nên có thời hạn ngắn và scope/audience tối thiểu.
-- **Refresh token:** dùng xin access token mới; thường có giá trị lâu hơn và có thể duy trì phiên đăng nhập. Nếu bị lộ, attacker có thể lấy access token mới nhiều lần.
-- **ID token:** thuộc OpenID Connect, mang thông tin xác thực người dùng cho client. Không dùng ID token thay access token để gọi API.
+- **Access token:** sent to APIs to access resources; should have a short lifetime and minimal scope/audience.
+- **Refresh token:** used to request new access tokens; typically valid longer and can maintain a login session. If exposed, an attacker can obtain new access tokens repeatedly.
+- **ID token:** part of OpenID Connect, carrying user authentication claims for the client. Do not use an ID token in place of an access token to call APIs.
 
-Không nên áp dụng một quy tắc storage giống nhau cho mọi loại token.
+Do not apply the same storage rule uniformly across all token types.
 
-### 4.1. So sánh các lựa chọn
+### 4.1. Comparing options
 
-| Vị trí | Ưu điểm | Hạn chế/rủi ro | Trường hợp phù hợp |
+| Location | Advantages | Limitations/risks | Suitable use cases |
 |---|---|---|---|
-| localStorage | Dễ triển khai, tồn tại qua reload, chia sẻ giữa tab cùng origin | JavaScript cùng origin đọc được; token tồn tại lâu nếu không xóa | Chỉ cân nhắc khi hiểu rõ XSS threat model và không có lựa chọn kiến trúc tốt hơn |
-| sessionStorage | Gắn với tab/session page và thường mất khi tab đóng | JavaScript cùng origin vẫn đọc được; không loại bỏ XSS | Dữ liệu tạm theo tab, không phải kho chống XSS |
-| JavaScript memory | Không tự tồn tại qua reload; giảm thời gian credential nằm trên đĩa browser | XSS đang chạy vẫn có thể dùng token; reload cần xác thực/refresh lại | SPA giữ access token ngắn hạn trong runtime |
-| Cookie HttpOnly; Secure; SameSite | JavaScript không đọc được cookie; browser quản lý truyền cookie | Cookie tự gửi nên cần CSRF defense; cần cấu hình domain/path/SameSite | Session cookie hoặc refresh token trong kiến trúc phù hợp |
-| BFF session | Browser chỉ giữ session cookie; access/refresh token ở backend | Cần vận hành backend và quản lý session phía server | Ứng dụng web cần giảm credential lộ cho JavaScript |
+| localStorage | Easy to implement, persists across reloads, shared across same-origin tabs | Readable by same-origin JavaScript; tokens persist long-term if not deleted | Consider only when the XSS threat model is well understood and no better architectural option exists |
+| sessionStorage | Bound to tab/page session and usually cleared on tab close | Still readable by same-origin JavaScript; does not eliminate XSS | Temporary per-tab data, not an XSS-proof vault |
+| JavaScript memory | Does not automatically persist across reloads; reduces credential lifetime on browser disk | Active XSS can still use the token; reload requires re-authentication/refresh | SPAs holding short-lived access tokens at runtime |
+| HttpOnly; Secure; SameSite cookie | Unreadable by JavaScript; browser manages cookie transmission | Automatically sent so CSRF defense is needed; requires domain/path/SameSite configuration | Session cookies or refresh tokens in an appropriate architecture |
+| BFF session | Browser only holds a session cookie; access/refresh tokens stay on the backend | Requires operating a backend and server-side session management | Web applications needing to minimize token exposure to JavaScript |
 
-sessionStorage và memory có thể giảm độ bền của token sau khi tab đóng/reload, nhưng không tạo ranh giới bảo mật trước XSS. Script độc hại chạy cùng origin vẫn có thể đọc storage hoặc điều khiển request trong phiên hiện tại.
+`sessionStorage` and memory can reduce token persistence after tab close/reload, but do not create a security boundary against XSS. Malicious scripts running in the same origin can still read storage or drive requests within the current session.
 
-### 4.2. Ưu tiên BFF khi kiến trúc cho phép
+### 4.2. Prefer BFF when architecture allows
 
-Với mô hình Backend for Frontend (BFF):
+With the Backend for Frontend (BFF) model:
 
-1. Browser đăng nhập qua backend ứng dụng.
-2. Backend giữ access token và refresh token ở phía server.
-3. Browser nhận session cookie có HttpOnly, Secure, SameSite và scope phù hợp.
-4. JavaScript gọi API của BFF bằng session; BFF gọi resource server với access token.
-5. BFF thực hiện refresh/rotation ở server và quản lý logout/revocation.
+1. The browser logs in through the application backend.
+2. The backend keeps access tokens and refresh tokens server-side.
+3. The browser receives a session cookie with `HttpOnly`, `Secure`, `SameSite`, and appropriate scope.
+4. JavaScript calls the BFF API using the session; the BFF calls resource servers with the access token.
+5. The BFF performs refresh/rotation on the server and manages logout/revocation.
 
-Mô hình này giảm việc đưa OAuth token vào JavaScript runtime và localStorage. Session cookie vẫn cần CSRF defense, authorization ở backend và XSS prevention.
+This model reduces putting OAuth tokens into the JavaScript runtime and `localStorage`. Session cookies still require CSRF defense, backend authorization, and XSS prevention.
 
-### 4.3. Nếu SPA buộc phải dùng bearer token
+### 4.3. If an SPA must use bearer tokens
 
-Nếu ứng dụng là public client chạy hoàn toàn trong browser và không có BFF:
+If the application is a public client running entirely in the browser without a BFF:
 
-- Dùng OAuth 2.0 Authorization Code Flow với PKCE; tránh Implicit Flow cho ứng dụng mới.
-- Không nhúng client secret trong JavaScript.
-- Ưu tiên giữ access token ngắn hạn trong memory nếu luồng sản phẩm cho phép.
-- Hạn chế hoặc tránh lưu refresh token dài hạn trong localStorage.
-- Nếu nhà cung cấp identity hỗ trợ refresh token cho public client, kiểm tra rotation, reuse detection và chính sách sender-constrained token phù hợp.
-- Giới hạn scope, audience và thời gian sống của token.
-- Không coi mã hóa token bằng key nằm trong cùng JavaScript bundle là bảo vệ trước XSS; attacker có thể lấy cả key hoặc gọi hàm giải mã.
+- Use OAuth 2.0 Authorization Code Flow with PKCE; avoid Implicit Flow for new applications.
+- Never embed a client secret in JavaScript.
+- Prefer keeping short-lived access tokens in memory if the product flow allows.
+- Limit or avoid storing long-lived refresh tokens in `localStorage`.
+- If the identity provider supports refresh tokens for public clients, check rotation, reuse detection, and appropriate sender-constrained token policies.
+- Limit token scope, audience, and lifetime.
+- Do not treat encrypting a token with a key inside the same JavaScript bundle as XSS protection; an attacker can steal the key or invoke the decryption function.
 
-## 5. Token lifecycle: từ phát hành đến thu hồi
+## 5. Token lifecycle: from issuance to revocation
 
-Storage chỉ là một phần của bảo mật. Token cần một vòng đời có thể dự đoán và được server thực thi.
+Storage is only one part of security. Tokens need a predictable lifecycle enforced by the server.
 
-### 5.1. Phát hành token
+### 5.1. Token issuance
 
-Khi phát hành access token, server nên giới hạn:
+When issuing an access token, the server should constrain:
 
-- `iss`: issuer hợp lệ.
-- `aud`: resource server dự kiến.
-- `exp`: thời điểm hết hạn.
-- `nbf` nếu dùng: thời điểm token bắt đầu có hiệu lực.
-- `scope` hoặc quyền: chỉ các thao tác cần thiết.
-- `sub`: subject đã xác thực.
+- `iss`: valid issuer.
+- `aud`: intended resource server.
+- `exp`: expiration timestamp.
+- `nbf` if used: timestamp when the token becomes valid.
+- `scope` or permissions: only required operations.
+- `sub`: authenticated subject.
 
-Resource server phải xác minh chữ ký hoặc cơ chế xác thực token, issuer, audience, thời hạn và quyền. Client không thể tự xác minh token rồi coi đó là quyết định authorization cuối cùng.
+The resource server must verify the signature or token validation mechanism, issuer, audience, expiration, and permissions. The client cannot verify a token itself and treat that as the final authorization decision.
 
-### 5.2. Access token ngắn hạn
+### 5.2. Short-lived access tokens
 
-Access token ngắn hạn giới hạn thời gian attacker có thể sử dụng một bản token bị đánh cắp. Thời hạn cụ thể phụ thuộc mức rủi ro, trải nghiệm đăng nhập và năng lực revoke của hệ thống.
+Short-lived access tokens limit the window during which an attacker can use a stolen token copy. The exact lifetime depends on risk level, login experience, and the system's revocation capabilities.
 
-Không có một con số TTL phù hợp với mọi sản phẩm. Hãy cân nhắc:
+No single TTL fits every product. Consider:
 
-- Độ nhạy cảm của API.
-- Khả năng refresh và revoke.
-- Độ trễ giữa các request.
-- Sai lệch đồng hồ giữa client/server.
-- Tác động khi người dùng offline hoặc thiết bị sleep.
+- API sensitivity.
+- Refresh and revocation capabilities.
+- Latency between requests.
+- Clock skew between client and server.
+- Impact when users are offline or devices sleep.
 
-Token hết hạn phải bị resource server từ chối, không chỉ dựa vào timer ở giao diện.
+Expired tokens must be rejected by the resource server, not merely checked by a UI timer.
 
 ### 5.3. Refresh token rotation
 
-Khi refresh token được sử dụng, authorization server cấp token mới và vô hiệu hóa token cũ. Server theo dõi token family hoặc trạng thái tương đương để phát hiện token cũ bị dùng lại.
+When a refresh token is used, the authorization server issues a new token and invalidates the old token. The server tracks a token family or equivalent state to detect reuse of old tokens.
 
-Luồng khái quát:
+Conceptual flow:
 
 ```mermaid
 sequenceDiagram
     participant B as Browser
     participant A as Authorization Server
     participant R as Resource Server
-    B->>R: API request với access token A1
-    R-->>B: 401 token hết hạn
+    B->>R: API request with access token A1
+    R-->>B: 401 token expired
     B->>A: Refresh token R1
-    A->>A: Kiểm tra R1 và token family
-    A->>A: Vô hiệu hóa R1, tạo R2
+    A->>A: Check R1 and token family
+    A->>A: Invalidate R1, issue R2
     A-->>B: Access token A2 + refresh token R2
-    B->>R: Retry request với A2
+    B->>R: Retry request with A2
 ```
 
-Nếu server phát hiện refresh token cũ đã bị dùng lại sau rotation, đó có thể là dấu hiệu token bị sao chép. Chính sách phản ứng thường là revoke token family hoặc phiên liên quan, yêu cầu xác thực lại và ghi nhận sự kiện bảo mật.
+If the server detects that an old refresh token was reused after rotation, that may indicate the token was copied. The response policy is typically to revoke the token family or related session, require re-authentication, and log a security event.
 
-Rotation cần xử lý race condition: nhiều request đồng thời có thể cùng cố refresh một token. Client nên dùng cơ chế single-flight để chỉ có một refresh đang chạy, các request khác chờ kết quả. Server vẫn phải xử lý an toàn trường hợp request lặp hoặc retry do mạng.
+Rotation must handle race conditions: multiple concurrent requests may try to refresh the same token simultaneously. The client should use a single-flight mechanism so only one refresh runs at a time, while other requests await the result. The server must still safely handle duplicate requests or network retries.
 
-### 5.4. Revoke và logout
+### 5.4. Revocation and logout
 
-Logout phía client thường cần:
+Client-side logout typically needs to:
 
-1. Xóa access token và dữ liệu phiên khỏi storage/runtime.
-2. Gửi yêu cầu logout/revoke tới server nếu kiến trúc hỗ trợ.
-3. Xóa hoặc hết hạn session/refresh cookie phía server.
-4. Hủy request đang chờ và dữ liệu nhạy cảm trong bộ nhớ giao diện.
-5. Đồng bộ trạng thái đăng xuất giữa các tab mà không phát tán token.
+1. Clear the access token and session data from storage/runtime.
+2. Send a logout/revocation request to the server if the architecture supports it.
+3. Clear or expire session/refresh cookies server-side.
+4. Cancel pending requests and sensitive data in UI memory.
+5. Synchronize logout state across tabs without broadcasting tokens.
 
-Nếu access token là JWT tự chứa và resource server chỉ xác minh chữ ký cùng exp, token có thể tiếp tục hợp lệ tới khi hết hạn trừ khi hệ thống có denylist, token version hoặc cơ chế introspection/revocation. Revoke refresh token ngăn cấp access token mới nhưng không nhất thiết vô hiệu hóa access token đã phát hành.
+If the access token is a self-contained JWT and the resource server only verifies the signature and `exp`, the token may remain valid until expiration unless the system maintains a denylist, token version, or introspection/revocation mechanism. Revoking a refresh token prevents issuing new access tokens but does not necessarily invalidate already issued access tokens.
 
-Vì vậy, access token ngắn hạn và refresh token có rotation/revocation bổ sung cho nhau.
+Therefore, short-lived access tokens and refresh tokens with rotation/revocation complement each other.
 
-### 5.5. Đồng bộ logout giữa các tab
+### 5.5. Synchronizing logout across tabs
 
-Ứng dụng có thể phát thông báo trạng thái logout bằng BroadcastChannel hoặc sự kiện storage. Chỉ truyền sự kiện như logout, không truyền access/refresh token:
+Applications can broadcast logout status notifications using `BroadcastChannel` or the `storage` event. Only transmit events like logout; never transmit access/refresh tokens:
 
 ```js
 const channel = new BroadcastChannel('auth-events');
@@ -278,55 +278,55 @@ channel.addEventListener('message', (event) => {
 });
 ```
 
-Đây chỉ là đồng bộ giao diện giữa các tab cùng origin. Server vẫn phải thực hiện revoke/session invalidation; tab khác có thể không mở hoặc không nhận được message.
+This is only UI synchronization across same-origin tabs. The server must still perform revocation/session invalidation; other tabs may not be open or may miss the message.
 
-## 6. Các biện pháp giảm thiểu khi vẫn lưu token trong localStorage
+## 6. Mitigations when still storing tokens in localStorage
 
-Không có cấu hình localStorage nào ngăn JavaScript cùng origin đọc token. Nếu quyết định chấp nhận mô hình này, cần giảm xác suất XSS và giảm giá trị của token bị lộ.
+No `localStorage` configuration prevents same-origin JavaScript from reading a token. If you decide to accept this model, reduce the probability of XSS and reduce the value of an exposed token.
 
-### 6.1. Giảm khả năng XSS
+### 6.1. Reduce XSS likelihood
 
-- Encode output theo đúng context HTML text, attribute, URL, JavaScript và CSS.
-- Dùng textContent cho text; tránh đưa input không tin cậy vào innerHTML.
-- Nếu cần rich text, dùng sanitizer được duy trì và cấu hình allowlist tối thiểu.
-- Bật CSP nghiêm ngặt với nonce/hash; tránh unsafe-inline và unsafe-eval nếu không cần.
-- Dùng Trusted Types để kiểm soát DOM injection sink trong browser hỗ trợ.
-- Kiểm kê dependency, tag manager và script bên thứ ba; chỉ nạp nguồn thực sự cần.
-- Kiểm tra message từ iframe bằng origin, source và schema trước khi xử lý.
+- Encode output appropriately for HTML text, attribute, URL, JavaScript, and CSS contexts.
+- Use `textContent` for text; avoid passing untrusted input to `innerHTML`.
+- If rich text is required, use a maintained sanitizer configured with a minimal allowlist.
+- Enable a strict CSP with nonces/hashes; avoid `unsafe-inline` and `unsafe-eval` whenever possible.
+- Use Trusted Types to control DOM injection sinks in supporting browsers.
+- Inventory dependencies, tag managers, and third-party scripts; load only genuinely needed sources.
+- Validate messages from iframes by origin, source, and schema before processing.
 
-### 6.2. Giảm giá trị token nếu bị lấy cắp
+### 6.2. Reduce token value if stolen
 
-- Access token có TTL ngắn phù hợp với risk profile.
-- Scope và audience tối thiểu; không dùng token có quyền quản trị cho mọi chức năng.
-- Refresh token có rotation, reuse detection và revoke.
-- Không lưu refresh token dài hạn trong localStorage nếu có thể tránh.
-- Yêu cầu re-authentication hoặc step-up authentication cho thao tác nhạy cảm.
-- Hỗ trợ revoke phiên theo thiết bị hoặc toàn tài khoản khi có sự cố.
-- Theo dõi bất thường ở server mà không ghi token nguyên văn vào log.
+- Give access tokens a short TTL aligned with the risk profile.
+- Use minimal scope and audience; do not use administrative-privilege tokens for every feature.
+- Enforce rotation, reuse detection, and revocation on refresh tokens.
+- Avoid storing long-lived refresh tokens in `localStorage` if avoidable.
+- Require re-authentication or step-up authentication for sensitive actions.
+- Support per-device or account-wide session revocation during an incident.
+- Monitor anomalies server-side without logging plaintext tokens.
 
-### 6.3. Bảo vệ token trong code và vận hành
+### 6.3. Protect tokens in code and operations
 
-- Không đặt token trong query string, fragment URL, tên file hoặc route.
-- Không ghi token vào console, exception, analytics, crash report hoặc telemetry.
-- Không gửi token qua postMessage tới origin chưa xác minh.
-- Chỉ gửi bearer token qua HTTPS.
-- Không dùng token làm nội dung HTML hoặc đưa vào DOM.
-- Không serialize token vào SSR HTML, source map hoặc file cấu hình public.
-- Giới hạn quyền truy cập repository/build artifact và rà soát log CI/CD.
-- Xóa token khỏi storage khi logout, account switch hoặc session invalidation.
+- Do not place tokens in query strings, URL fragments, filenames, or routes.
+- Do not write tokens to the console, exceptions, analytics, crash reports, or telemetry.
+- Do not send tokens over `postMessage` to unverified origins.
+- Send bearer tokens only over HTTPS.
+- Do not use tokens as HTML content or insert them into the DOM.
+- Do not serialize tokens into SSR HTML, source maps, or public config files.
+- Restrict access to repositories/build artifacts and audit CI/CD logs.
+- Clear tokens from storage on logout, account switch, or session invalidation.
 
-Mã hóa token trước khi ghi vào localStorage không tạo ra bảo vệ đáng tin cậy nếu khóa giải mã cũng nằm trong JavaScript hoặc storage cùng origin. XSS có thể gọi cùng code hoặc lấy khóa. Mã hóa client-side chỉ hữu ích khi khóa nằm ngoài phạm vi attacker đang xét, điều thường không đúng với script chạy trong cùng trang.
+Encrypting a token before writing it to `localStorage` does not provide reliable protection if the decryption key also resides in JavaScript or same-origin storage. XSS can invoke the same code or steal the key. Client-side encryption is only useful when the key lies outside the attacker's reach, which is usually not true for scripts running in the same page.
 
-## 7. Ví dụ quản lý token tối thiểu
+## 7. Minimal token management example
 
-Nếu ứng dụng vẫn dùng localStorage cho access token, gom thao tác vào một module để dễ review và thay thế. Ví dụ dưới đây chỉ minh họa API; không làm localStorage trở thành kho an toàn trước XSS.
+If the application still uses `localStorage` for access tokens, centralize operations into one module for easier review and replacement. The example below illustrates only the API; it does not make `localStorage` safe against XSS.
 
 ```js
 const ACCESS_TOKEN_KEY = 'access_token';
 
 export function saveAccessToken(token) {
   if (typeof token !== 'string' || token.length === 0) {
-    throw new TypeError('Access token không hợp lệ');
+    throw new TypeError('Invalid access token');
   }
   localStorage.setItem(ACCESS_TOKEN_KEY, token);
 }
@@ -355,25 +355,25 @@ export async function apiFetch(url, options = {}) {
 }
 ```
 
-Các điểm cần review:
+Points to review:
 
-- Chỉ gọi apiFetch với URL API được kiểm soát; không gửi token tới URL tùy ý.
-- credentials: omit thể hiện rõ request bearer không cần cookie. Nếu API có nhu cầu cookie riêng, thiết kế request đó tách biệt và áp dụng CSRF defense.
-- Không tự retry vô hạn khi nhận 401. Luồng refresh cần single-flight, giới hạn retry và xử lý logout.
-- Module tập trung không ngăn script độc hại cùng origin gọi localStorage trực tiếp; nó chỉ giúp code ứng dụng nhất quán và dễ thay đổi kiến trúc.
-- Kiểm tra response, status và lỗi mạng; không coi token hiện diện trong storage là bằng chứng phiên còn hợp lệ.
+- Call `apiFetch` only with controlled API URLs; never send tokens to arbitrary URLs.
+- `credentials: 'omit'` explicitly states bearer requests do not need cookies. If an API has separate cookie needs, design that request separately and apply CSRF defenses.
+- Do not retry infinitely on `401`. Refresh flows need single-flight execution, bounded retries, and logout handling.
+- A centralized module does not stop same-origin malicious scripts from calling `localStorage` directly; it only keeps application code consistent and easier to refactor.
+- Check response, status, and network errors; do not treat token presence in storage as proof that the session is still valid.
 
-## 8. Thực hành: localStorage token và HttpOnly cookie
+## 8. Hands-on lab: localStorage token and HttpOnly cookie
 
-Lab local dùng Node.js built-in, không cần thư viện ngoài. Mục tiêu là quan sát ba hành vi bằng **credential giả, không có giá trị truy cập hệ thống thật**:
+This local lab uses built-in Node.js with no external libraries. The goal is to observe three behaviors using **dummy credentials with no access to any real system**:
 
-1. JavaScript đọc được access token demo trong localStorage.
-2. JavaScript không đọc được cookie session có HttpOnly.
-3. JavaScript chạy trong cùng origin vẫn có thể gửi request; browser tự đính kèm cookie phù hợp.
+1. JavaScript can read the demo access token in `localStorage`.
+2. JavaScript cannot read the `HttpOnly` session cookie.
+3. Same-origin JavaScript can still send requests; the browser attaches matching cookies automatically.
 
-Nút “Mô phỏng script XSS” chỉ chạy JavaScript minh họa đã có sẵn trong trang. Lab không khai thác lỗ hổng hay gửi dữ liệu ra ngoài.
+The “Simulate XSS script” button simply runs illustrative JavaScript already present in the page. The lab does not exploit vulnerabilities or send data externally.
 
-### Bước 1 — Tạo file `storage-token-lab.cjs`
+### Step 1 — Create `storage-token-lab.cjs`
 
 ```js
 const http = require('node:http');
@@ -383,7 +383,7 @@ const SESSION_ID = 'demo-session-not-a-real-session';
 const COOKIE_NAME = 'lab_session';
 
 const html = String.raw`<!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -391,12 +391,12 @@ const html = String.raw`<!doctype html>
 </head>
 <body>
   <h1>Token storage lab</h1>
-  <p>Chỉ sử dụng credential giả trong môi trường local.</p>
-  <button id="read-storage" type="button">Đọc localStorage</button>
-  <button id="read-cookie" type="button">Đọc document.cookie</button>
-  <button id="bearer-request" type="button">Gọi API bằng Bearer token</button>
-  <button id="cookie-request" type="button">Gọi API bằng HttpOnly cookie</button>
-  <button id="simulate-xss" type="button">Mô phỏng script XSS</button>
+  <p>Only use dummy credentials in a local environment.</p>
+  <button id="read-storage" type="button">Read localStorage</button>
+  <button id="read-cookie" type="button">Read document.cookie</button>
+  <button id="bearer-request" type="button">Call API with Bearer token</button>
+  <button id="cookie-request" type="button">Call API with HttpOnly cookie</button>
+  <button id="simulate-xss" type="button">Simulate XSS script</button>
   <button id="logout" type="button">Logout</button>
   <pre id="output"></pre>
   <script>
@@ -426,7 +426,7 @@ const html = String.raw`<!doctype html>
 
     document.querySelector('#read-cookie').addEventListener('click', () => {
       log('document.cookie: ' + (document.cookie || '(empty)'));
-      log('Cookie HttpOnly không xuất hiện trong document.cookie.');
+      log('HttpOnly cookie does not appear in document.cookie.');
     });
 
     document.querySelector('#bearer-request').addEventListener('click', () => {
@@ -444,9 +444,9 @@ const html = String.raw`<!doctype html>
 
     document.querySelector('#simulate-xss').addEventListener('click', async () => {
       const stolen = localStorage.getItem(TOKEN_KEY);
-      log('Script cùng origin đọc được localStorage: ' + stolen);
-      log('Script không đọc được HttpOnly cookie qua document.cookie.');
-      log('Script vẫn có thể gọi API cùng origin; browser tự gửi cookie.');
+      log('Same-origin script read localStorage: ' + stolen);
+      log('Script cannot read HttpOnly cookie via document.cookie.');
+      log('Script can still call same-origin API; browser sends cookie automatically.');
       await callApi('/api/cookie-action', {
         method: 'POST',
         credentials: 'same-origin'
@@ -456,7 +456,7 @@ const html = String.raw`<!doctype html>
     document.querySelector('#logout').addEventListener('click', async () => {
       await callApi('/logout', { method: 'POST' });
       localStorage.removeItem(TOKEN_KEY);
-      log('Đã xóa token demo ở localStorage.');
+      log('Removed demo token from localStorage.');
     });
   </script>
 </body>
@@ -490,8 +490,8 @@ const server = http.createServer((req, res) => {
       'X-Content-Type-Options': 'nosniff',
     };
     if (!hasSession(req)) {
-      // Lab chạy HTTP trên localhost nên bỏ Secure ở cookie demo.
-      // Production phải dùng HTTPS và thêm thuộc tính Secure.
+      // Lab runs HTTP on localhost, so Secure is omitted on the demo cookie.
+      // Production must use HTTPS and include the Secure attribute.
       headers['Set-Cookie'] =
         COOKIE_NAME + '=' + SESSION_ID +
         '; Path=/; HttpOnly; SameSite=Strict';
@@ -541,131 +541,131 @@ server.listen(3000, 'localhost', () => {
 });
 ```
 
-### Bước 2 — Chạy lab
+### Step 2 — Run the lab
 
 ```sh
 node storage-token-lab.cjs
 ```
 
-Mở `http://localhost:3000` trong browser. Nếu cổng 3000 đang được sử dụng, đổi cổng trong `server.listen()` và mở đúng URL mới.
+Open `http://localhost:3000` in your browser. If port 3000 is already in use, change the port in `server.listen()` and open the new URL.
 
-Lab dùng cookie `HttpOnly; SameSite=Strict` để minh họa. Vì server chạy HTTP local, ví dụ bỏ `Secure` để tránh khác biệt xử lý cookie giữa browser; production phải dùng HTTPS và đặt `Secure`.
+The lab uses an `HttpOnly; SameSite=Strict` cookie for illustration. Because the server runs over local HTTP, the example omits `Secure` to avoid cookie-handling differences across browsers; production must use HTTPS and set `Secure`.
 
-### Bước 3 — So sánh khả năng đọc credential
+### Step 3 — Compare credential readability
 
-1. Nhấn **Đọc localStorage**: trang hiển thị access token giả.
-2. Nhấn **Đọc document.cookie**: cookie session không xuất hiện vì có HttpOnly.
-3. Nhấn **Gọi API bằng Bearer token**: JavaScript đọc localStorage rồi tự gắn header Authorization; server chấp nhận token demo.
-4. Nhấn **Gọi API bằng HttpOnly cookie**: JavaScript không đọc cookie, nhưng browser gửi cookie cùng request same-origin; server chấp nhận session demo.
+1. Click **Read localStorage**: the page displays the dummy access token.
+2. Click **Read document.cookie**: the session cookie does not appear because it has `HttpOnly`.
+3. Click **Call API with Bearer token**: JavaScript reads `localStorage` and manually sets the `Authorization` header; the server accepts the demo token.
+4. Click **Call API with HttpOnly cookie**: JavaScript does not read the cookie, but the browser sends the cookie with the same-origin request; the server accepts the demo session.
 
-### Bước 4 — Mô phỏng tác động của XSS
+### Step 4 — Simulate XSS impact
 
-Nhấn **Mô phỏng script XSS**. Lab hiển thị rằng script cùng origin đọc được token localStorage. Script không đọc được cookie HttpOnly, nhưng vẫn gửi được request tới `/api/cookie-action`; browser tự đính kèm cookie.
+Click **Simulate XSS script**. The lab demonstrates that a same-origin script can read the `localStorage` token. The script cannot read the `HttpOnly` cookie, yet can still send a request to `/api/cookie-action`; the browser attaches the cookie automatically.
 
-Kết quả này minh họa hai giới hạn:
+This result illustrates two boundaries:
 
-- HttpOnly giảm nguy cơ attacker đánh cắp giá trị cookie qua JavaScript.
-- HttpOnly không ngăn script XSS thao tác với quyền của phiên hiện tại.
+- `HttpOnly` reduces the risk of attackers stealing the cookie value via JavaScript.
+- `HttpOnly` does not stop XSS scripts from performing actions with the privileges of the current session.
 
-### Bước 5 — Logout
+### Step 5 — Logout
 
-Nhấn **Logout**:
+Click **Logout**:
 
-- Server trả cookie hết hạn.
-- JavaScript xóa access token demo khỏi localStorage.
-- Gọi lại hai API để quan sát cả hai credential đã không còn hợp lệ trong lab.
+- The server returns an expired cookie.
+- JavaScript removes the demo access token from `localStorage`.
+- Call both APIs again to observe that neither credential is valid in the lab anymore.
 
-Lab dùng session cố định để minh họa nên không có database, token rotation hay quản lý phiên production. Không tái sử dụng code xác thực demo này cho ứng dụng thật.
+The lab uses a fixed session for demonstration and therefore lacks a database, token rotation, or production session management. Do not reuse this demo authentication code in real applications.
 
-## 9. Ma trận kiểm thử và tình huống vận hành
+## 9. Test matrix and operational scenarios
 
-| Tình huống | Kết quả mong đợi | Điều cần xác minh |
+| Scenario | Expected result | What to verify |
 |---|---|---|
-| Reload trang khi token nằm trong localStorage | Token vẫn còn | Đây là hành vi persistence, không phải bằng chứng phiên còn hợp lệ |
-| Script cùng origin đọc storage | Đọc được token | Xác nhận XSS có thể làm lộ bearer credential |
-| JavaScript đọc cookie HttpOnly | Không đọc được giá trị cookie | Kiểm tra document.cookie, nhưng vẫn test request cùng origin |
-| Request same-origin dùng cookie | Browser tự gửi cookie phù hợp | Cookie flags và server session validation |
-| Website khác kích hoạt request có cookie | Cookie có thể bị giới hạn bởi SameSite và browser rules | Kiểm thử CSRF token, Origin/Referer và endpoint |
-| Token hết hạn | API từ chối token | Server xác minh exp; client xử lý 401 có giới hạn |
-| Refresh token được dùng hai lần sau rotation | Server phát hiện reuse theo token-family policy | Revoke family/session và yêu cầu xác thực lại |
-| Logout trên một tab | Các tab khác chuyển sang trạng thái signed-out | Không phát tán token qua BroadcastChannel/storage event |
-| Xóa localStorage sau khi token đã bị sao chép | Bản sao bên ngoài vẫn có thể hoạt động | Cần revoke phía server hoặc chờ access token hết hạn |
-| API nhận token sai audience/scope | Server từ chối | Authorization phải được kiểm tra tại resource server |
+| Reload page while token is in localStorage | Token remains | This is persistence behavior, not proof the session is still valid |
+| Same-origin script reads storage | Token is readable | Confirms XSS can expose bearer credentials |
+| JavaScript reads HttpOnly cookie | Cookie value is unreadable | Inspect `document.cookie`, while still testing same-origin requests |
+| Same-origin request uses cookie | Browser sends matching cookie automatically | Cookie flags and server session validation |
+| Another website triggers request with cookie | Cookie may be restricted by SameSite and browser rules | Test CSRF tokens, `Origin`/`Referer`, and endpoints |
+| Expired token | API rejects token | Server verifies `exp`; client handles `401` with bounded logic |
+| Refresh token used twice after rotation | Server detects reuse per token-family policy | Revoke family/session and require re-authentication |
+| Logout on one tab | Other tabs transition to signed-out state | Do not broadcast tokens over `BroadcastChannel`/storage events |
+| Clearing localStorage after token was copied | External copy can still work | Server-side revocation or waiting for access token expiration is needed |
+| API receives token with wrong audience/scope | Server rejects | Authorization must be enforced at the resource server |
 
-### 9.1. Xử lý refresh đồng thời
+### 9.1. Handling concurrent refresh
 
-SPA có thể gửi nhiều request khi access token hết hạn. Nếu mọi request cùng refresh một refresh token, rotation có thể khiến các request sau dùng token cũ và bị xem là reuse.
+An SPA may send multiple requests when the access token expires. If every request refreshes the same refresh token concurrently, rotation can cause subsequent requests to present the old token and trigger reuse detection.
 
-Thiết kế client nên:
+Client design should:
 
-- Chỉ có một refresh operation đang chạy tại một thời điểm (single-flight).
-- Các request khác chờ kết quả refresh thay vì gửi refresh token riêng.
-- Chỉ retry request ban đầu tối đa một lần sau khi refresh thành công.
-- Nếu refresh thất bại hoặc bị revoke, xóa state local và yêu cầu đăng nhập lại.
-- Không tự động retry các request không idempotent nếu chưa có cơ chế idempotency ở API.
+- Have only one refresh operation running at a time (single-flight).
+- Have other requests await the refresh result rather than sending separate refresh tokens.
+- Retry the original request at most once after a successful refresh.
+- If refresh fails or is revoked, clear local state and require re-login.
+- Do not automatically retry non-idempotent requests unless the API has an idempotency mechanism.
 
-Server cần xác định chính sách xử lý retry mạng và reuse detection để không nhầm retry hợp lệ với token theft, đồng thời không để refresh token cũ tiếp tục sử dụng vô hạn.
+The server needs a policy for handling network retries and reuse detection so legitimate retries are not mistaken for token theft, while preventing old refresh tokens from remaining usable indefinitely.
 
-### 9.2. Ứng phó khi nghi token bị lộ
+### 9.2. Responding to suspected token compromise
 
-1. Thu hồi refresh token hoặc session liên quan ở server.
-2. Nếu hệ thống hỗ trợ, revoke access token hoặc tăng token/session version.
-3. Buộc xác thực lại trên thiết bị bị ảnh hưởng; cân nhắc logout mọi phiên nếu rủi ro lan rộng.
-4. Xóa token phía client, nhưng không coi đây là bước thu hồi duy nhất.
-5. Điều tra nguồn XSS, dependency, log hoặc kênh rò rỉ; vá nguyên nhân.
-6. Kiểm tra log server theo subject, token ID hoặc session ID đã được thiết kế để tra cứu mà không ghi bearer token nguyên văn.
+1. Revoke the associated refresh token or session on the server.
+2. If supported by the system, revoke access tokens or increment the token/session version.
+3. Force re-authentication on the affected device; consider logging out all sessions if risk is widespread.
+4. Remove the token client-side, without treating this as the sole revocation step.
+5. Investigate the XSS source, dependency, log, or leak channel; patch the root cause.
+6. Audit server logs by subject, token ID, or session ID designed for lookup without logging plaintext bearer tokens.
 
-## 10. Checklist quyết định và triển khai
+## 10. Decision and implementation checklist
 
-Trước khi chọn localStorage cho token:
+Before choosing `localStorage` for tokens:
 
-- [ ] Đã xác định token là access token, refresh token hay ID token.
-- [ ] Đã đánh giá khả năng XSS và các script/dependency bên thứ ba trong origin.
-- [ ] Đã so sánh BFF/session cookie với token trong browser.
-- [ ] Không lưu refresh token dài hạn trong localStorage nếu có lựa chọn phù hợp hơn.
-- [ ] Access token có TTL, scope và audience tối thiểu.
-- [ ] Authorization server có refresh rotation, reuse detection và revoke phù hợp.
-- [ ] Client xử lý refresh đồng thời và retry có giới hạn.
-- [ ] Token không xuất hiện trong URL, log, analytics, console hoặc error report.
-- [ ] Request bearer chỉ gửi qua HTTPS và tới API origin được kiểm soát.
-- [ ] XSS defenses gồm output encoding, sanitizer, CSP và Trusted Types khi phù hợp.
-- [ ] Nếu dùng cookie, có SameSite và CSRF defense ở server.
-- [ ] Logout xóa state client và revoke session/refresh credential phía server.
-- [ ] Các tab được đồng bộ logout mà không truyền token.
-- [ ] Có quy trình xử lý khi token bị lộ và kiểm thử định kỳ.
+- [ ] Identified whether the token is an access token, refresh token, or ID token.
+- [ ] Assessed XSS likelihood and third-party scripts/dependencies in the origin.
+- [ ] Compared BFF/session cookies against tokens in the browser.
+- [ ] Avoided storing long-lived refresh tokens in `localStorage` when a better alternative exists.
+- [ ] Access tokens have minimal TTL, scope, and audience.
+- [ ] Authorization server implements refresh rotation, reuse detection, and appropriate revocation.
+- [ ] Client handles concurrent refreshes and bounded retries.
+- [ ] Tokens do not appear in URLs, logs, analytics, console, or error reports.
+- [ ] Bearer requests are sent only over HTTPS and to controlled API origins.
+- [ ] XSS defenses include output encoding, sanitizers, CSP, and Trusted Types where appropriate.
+- [ ] If cookies are used, `SameSite` and server-side CSRF defenses are in place.
+- [ ] Logout clears client state and revokes sessions/refresh credentials server-side.
+- [ ] Tabs synchronize logout without transmitting tokens.
+- [ ] Incident response procedures exist for token compromise and periodic testing is performed.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-**1.** Vì sao localStorage không phù hợp để giữ bí mật trước XSS?  
-**Trả lời:** JavaScript chạy trong cùng origin có thể đọc và sửa localStorage; API không có cơ chế HttpOnly.
+**1.** Why is `localStorage` unsuitable for keeping secrets safe against XSS?  
+**Answer:** JavaScript running in the same origin can read and modify `localStorage`; the API has no `HttpOnly` mechanism.
 
-**2.** Vì sao bearer token trong localStorage thường ít chịu CSRF truyền thống hơn cookie?  
-**Trả lời:** Browser không tự đính kèm localStorage vào request; ứng dụng phải đọc token và chủ động gắn Authorization header.
+**2.** Why are bearer tokens in `localStorage` generally less vulnerable to traditional CSRF than cookies?  
+**Answer:** The browser does not automatically attach `localStorage` to requests; the application must read the token and explicitly set the `Authorization` header.
 
-**3.** Lưu token trong localStorage có ngăn XSS không?  
-**Trả lời:** Không. XSS cùng origin có thể đọc token hoặc dùng token để gọi API.
+**3.** Does storing tokens in `localStorage` prevent XSS?  
+**Answer:** No. Same-origin XSS can read the token or use it to call APIs.
 
-**4.** Cookie HttpOnly bảo vệ điều gì?  
-**Trả lời:** Ngăn JavaScript đọc trực tiếp giá trị cookie; browser vẫn có thể gửi cookie trong request phù hợp.
+**4.** What does an `HttpOnly` cookie protect against?  
+**Answer:** Prevents JavaScript from directly reading the cookie value; the browser can still send the cookie in matching requests.
 
-**5.** XSS có thể làm gì dù session cookie là HttpOnly?  
-**Trả lời:** Script vẫn có thể gọi API cùng origin và browser tự đính kèm cookie, nên attacker có thể thao tác trong phiên hiện tại.
+**5.** What can XSS still do even when a session cookie is `HttpOnly`?  
+**Answer:** The script can still call same-origin APIs and the browser automatically attaches the cookie, enabling the attacker to act within the current session.
 
-**6.** Vì sao refresh token nhạy cảm hơn access token?  
-**Trả lời:** Refresh token thường tồn tại lâu hơn và có thể cấp access token mới, kéo dài khả năng sử dụng phiên.
+**6.** Why are refresh tokens more sensitive than access tokens?  
+**Answer:** Refresh tokens generally last longer and can mint new access tokens, extending session usability.
 
-**7.** Refresh token rotation giải quyết vấn đề gì?  
-**Trả lời:** Mỗi lần refresh cấp token mới và vô hiệu hóa token cũ; reuse token cũ có thể báo hiệu credential đã bị sao chép.
+**7.** What problem does refresh token rotation solve?  
+**Answer:** Each refresh issues a new token and invalidates the old one; reuse of an old token can signal that the credential was copied.
 
-**8.** Xóa localStorage có thu hồi bản token attacker đã lấy không?  
-**Trả lời:** Không. Bản sao vẫn có thể dùng tới khi server hết hạn hoặc thu hồi token.
+**8.** Does clearing `localStorage` revoke a token copy an attacker has already taken?  
+**Answer:** No. The copy remains usable until the server expires or revokes the token.
 
-**9.** CORS có thay thế CSRF token không?  
-**Trả lời:** Không. CORS chủ yếu kiểm soát việc script đọc response cross-origin; CSRF defense cần kiểm soát request có credential và hành động thay đổi trạng thái.
+**9.** Does CORS replace CSRF tokens?  
+**Answer:** No. CORS primarily controls whether scripts can read cross-origin responses; CSRF defense must control credentialed requests and state-changing actions.
 
-**10.** Kiến trúc BFF giảm rủi ro nào?  
-**Trả lời:** Access/refresh token được giữ ở backend thay vì đưa vào JavaScript storage; browser chỉ giữ session cookie HttpOnly và vẫn cần CSRF defense.
+**10.** What risk does a BFF architecture reduce?  
+**Answer:** Access/refresh tokens are kept on the backend rather than exposed in JavaScript storage; the browser only holds an `HttpOnly` session cookie and still requires CSRF defenses.
 
-## Tổng kết
+## Summary
 
-Token trong localStorage dễ triển khai và không tự được browser đính kèm vào request, nên giảm một phần bề mặt CSRF truyền thống. Đổi lại, mọi JavaScript chạy trong origin có thể đọc token; XSS có thể đánh cắp bearer credential và tiếp tục sử dụng ngoài browser. Ưu tiên BFF với session cookie HttpOnly, Secure, SameSite khi kiến trúc cho phép; nếu SPA phải dùng token, giữ access token ngắn hạn trong memory khi phù hợp, hạn chế refresh token bền vững, dùng rotation/reuse detection/revocation và giảm scope. Dù chọn storage nào, vẫn cần phòng chống XSS, kiểm tra authorization ở server và thiết kế CSRF defense đúng với cách credential được gửi.
+Tokens in `localStorage` are easy to implement and are not automatically attached to requests by the browser, reducing part of the traditional CSRF surface. In exchange, any JavaScript running in the origin can read the token; XSS can steal bearer credentials and continue using them outside the browser. Prefer a BFF with `HttpOnly`, `Secure`, `SameSite` session cookies when architecture allows; if an SPA must use tokens, keep short-lived access tokens in memory where suitable, limit persistent refresh tokens, enforce rotation/reuse detection/revocation, and minimize scope. Regardless of which storage is chosen, XSS prevention, server-side authorization checks, and CSRF defenses matched to how credentials are transmitted remain essential.

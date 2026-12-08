@@ -1,10 +1,10 @@
-# Tiếp nhận socket và phân tích dòng yêu cầu
+# Socket Acceptance and Request Line Parsing
 
-## 1. Từ kết nối TCP đến request HTTP
+## 1. From TCP Connection to HTTP Request
 
-Trước khi một Servlet có thể xử lý request, Tomcat phải nhận kết nối mạng, đọc dữ liệu từ socket và xác định cấu trúc HTTP. Với HTTP/1.1 Connector dùng NIO, công việc này đi qua nhiều thành phần: socket listen của hệ điều hành, acceptor, NIO Endpoint/Poller, bộ xử lý giao thức Coyote và bộ phân tích HTTP.
+Before a Servlet can process a request, Tomcat must accept the network connection, read bytes from the socket, and determine the HTTP structure. With an HTTP/1.1 Connector using NIO, this work passes through several components: the operating system's listen socket, the acceptor, the NIO Endpoint/Poller, the Coyote protocol processor, and the HTTP parser.
 
-Luồng khái quát:
+High-level flow:
 
 ```text
 Client
@@ -17,52 +17,52 @@ Kernel: SYN backlog / completed accept queue
   v
 Tomcat Acceptor
   |
-  | 3. kiểm tra giới hạn connection, tạo socket wrapper
+  | 3. check connection limit, create socket wrapper
   v
 NIO Endpoint / Poller
   |
-  | 4. theo dõi sự kiện đọc socket
+  | 4. monitor socket read events
   v
 SocketProcessor / worker executor
   |
-  | 5. TLS decode nếu dùng HTTPS
+  | 5. TLS decode if using HTTPS
   v
 Coyote HTTP/1.1 Processor
   |
-  | 6. đọc và phân tích request line
-  | 7. phân tích header
+  | 6. read and parse request line
+  | 7. parse headers
   v
 Coyote Request / Catalina Adapter
   |
-  | 8. định tuyến Engine -> Host -> Context -> Wrapper
+  | 8. route Engine -> Host -> Context -> Wrapper
   v
 Servlet
 ```
 
-Đây là mô hình để hiểu trách nhiệm của từng tầng. Tên lớp nội bộ, cách phân phối tác vụ và chi tiết I/O có thể thay đổi theo phiên bản Tomcat, loại Connector và cấu hình Executor. Điểm quan trọng là socket được nhận trước, dữ liệu HTTP được phân tích sau, rồi request mới được chuyển vào cây container để định tuyến đến ứng dụng.
+This is a conceptual model for understanding each layer's responsibilities. Internal class names, task dispatching, and I/O details may vary across Tomcat versions, Connector types, and Executor configurations. The key point is that the socket is accepted first, HTTP data is parsed next, and only then is the request handed into the container tree for routing to the application.
 
-Một cổng TCP đang mở không chứng minh ứng dụng đã sẵn sàng. Cổng chỉ cho biết tiến trình đang listen; request vẫn có thể thất bại vì TLS handshake, request line không hợp lệ, header quá lớn, Host không phù hợp hoặc Context chưa khởi động.
+An open TCP port does not prove the application is ready. The port only indicates that the process is listening; a request can still fail due to a TLS handshake failure, an invalid request line, oversized headers, a mismatched Host, or a Context that has not started.
 
-## 2. TCP handshake và hàng đợi kết nối
+## 2. TCP Handshake and Connection Queues
 
-Khi client kết nối đến địa chỉ IP và cổng của Tomcat, kernel thực hiện TCP handshake. Trên máy chủ, có thể phân biệt:
+When a client connects to Tomcat's IP address and port, the kernel performs the TCP handshake. On the server side, we can distinguish:
 
-- **SYN backlog:** theo dõi các kết nối đang thực hiện handshake và chưa hoàn tất.
-- **Completed accept queue:** giữ các kết nối đã hoàn tất handshake nhưng ứng dụng chưa lấy socket bằng `accept()`.
+- **SYN backlog:** tracks connections currently performing the handshake that have not yet completed.
+- **Completed accept queue:** holds connections that have completed the handshake but whose socket the application has not yet retrieved via `accept()`.
 
-Acceptor của Tomcat lấy socket từ listen socket. Với NIO Endpoint, Tomcat đăng ký socket vào cơ chế theo dõi sự kiện I/O để biết khi nào có dữ liệu cần đọc hoặc ghi. Nhiều socket có thể ở trạng thái nhàn rỗi mà không cần giữ một worker thread riêng cho toàn bộ thời gian chờ.
+Tomcat's Acceptor retrieves sockets from the listen socket. With the NIO Endpoint, Tomcat registers the socket with an I/O event-monitoring mechanism to know when data is available to read or write. Many sockets can remain idle without holding a dedicated worker thread for the entire wait period.
 
-Một số thuộc tính Connector ảnh hưởng đến giai đoạn này:
+Several Connector attributes affect this stage:
 
-| Thuộc tính | Phạm vi | Ý nghĩa |
+| Attribute | Scope | Meaning |
 |---|---|---|
-| `port` | Socket listen | Cổng TCP mà Connector nhận kết nối. |
-| `address` | Socket listen | Địa chỉ local mà Connector bind; nên giới hạn vào interface cần thiết. |
-| `acceptCount` | Kernel listen backlog | Độ dài backlog mà Tomcat yêu cầu khi tạo socket listen; hệ điều hành có thể áp dụng giới hạn thấp hơn. |
-| `maxConnections` | Tomcat Endpoint | Số connection đồng thời tối đa mà Endpoint quản lý. |
-| `connectionTimeout` | Đọc request ban đầu | Thời gian chờ dữ liệu request theo cơ chế Connector sau khi kết nối được chấp nhận. |
+| `port` | Listen socket | The TCP port on which the Connector accepts connections. |
+| `address` | Listen socket | The local address to which the Connector binds; should be restricted to required interfaces. |
+| `acceptCount` | Kernel listen backlog | The backlog length Tomcat requests when creating the listen socket; the OS may enforce a lower limit. |
+| `maxConnections` | Tomcat Endpoint | The maximum number of concurrent connections managed by the Endpoint. |
+| `connectionTimeout` | Initial request read | The time the Connector waits for request data after a connection is accepted. |
 
-Ví dụ cấu hình HTTP/1.1 NIO:
+Example HTTP/1.1 NIO configuration:
 
 ```xml
 <Connector
@@ -74,66 +74,66 @@ Ví dụ cấu hình HTTP/1.1 NIO:
     acceptCount="150" />
 ```
 
-Các giá trị trên chỉ minh họa. `acceptCount` không phải số request HTTP đang chờ và `maxConnections` không phải số request đang được xử lý đồng thời. Với NIO, socket keep-alive nhàn rỗi vẫn chiếm connection slot và file descriptor, nhưng không nhất thiết chiếm worker thread.
+The values above are illustrative only. `acceptCount` is not the number of pending HTTP requests, and `maxConnections` is not the number of requests currently being processed concurrently. With NIO, an idle keep-alive socket still occupies a connection slot and a file descriptor, though it does not necessarily occupy a worker thread.
 
-Khi `maxConnections` đạt giới hạn, Tomcat hạn chế accept thêm kết nối. Các kết nối mới có thể chờ ở accept queue; nếu queue đầy, client có thể gặp timeout, reset hoặc lỗi kết nối tùy hệ điều hành và tình trạng mạng. Nếu chỉ thấy client timeout, cần kiểm tra cả kernel backlog, connection count và worker pool thay vì kết luận ngay request parser bị lỗi.
+When `maxConnections` reaches its limit, Tomcat throttles accepting additional connections. New connections may wait in the accept queue; if the queue fills up, clients may experience timeouts, resets, or connection errors depending on the OS and network conditions. If you only observe client timeouts, check the kernel backlog, connection count, and worker pool rather than immediately assuming the request parser is broken.
 
-## 3. Vai trò của Acceptor, Poller và worker thread
+## 3. Roles of Acceptor, Poller, and Worker Threads
 
-Với NIO Connector, các thành phần chính có nhiệm vụ khác nhau:
+In the NIO Connector, the main components have distinct responsibilities:
 
-- **Acceptor:** chờ kết nối mới trên server socket và nhận socket đã hoàn tất TCP handshake.
-- **Poller:** theo dõi sự kiện I/O trên các socket đã đăng ký, chẳng hạn socket có dữ liệu để đọc hoặc có thể ghi tiếp.
-- **SocketProcessor/Executor:** đưa công việc xử lý socket vào cơ chế thực thi, thường sử dụng worker thread.
-- **Coyote Processor:** quản lý trạng thái giao thức và phân tích dữ liệu HTTP thành request/response.
+- **Acceptor:** waits for new connections on the server socket and receives sockets that have completed the TCP handshake.
+- **Poller:** monitors I/O events on registered sockets, such as when a socket has data to read or can accept further writes.
+- **SocketProcessor/Executor:** submits socket processing work to the execution mechanism, typically using worker threads.
+- **Coyote Processor:** manages protocol state and parses HTTP data into request/response objects.
 
-Poller giúp Tomcat theo dõi nhiều socket mà không cần một thread cho mỗi kết nối. Worker thread được dùng khi cần thực hiện công việc xử lý request. Nếu worker pool đã bận, tác vụ có thể phải chờ trong cơ chế thực thi hoặc bị từ chối khi các giới hạn đã đầy.
+The Poller allows Tomcat to monitor many sockets without dedicating one thread per connection. Worker threads are used when request processing work needs to be performed. If the worker pool is busy, tasks may wait in the execution queue or be rejected when limits are exhausted.
 
-Điều này tạo ra các tình huống khác nhau:
+This produces different operational scenarios:
 
-1. Nhiều socket nhàn rỗi: connection count cao nhưng thread bận có thể thấp.
-2. Nhiều request ngắn: worker thread được sử dụng luân phiên, throughput có thể cao dù số connection ổn định.
-3. Request chờ database: worker thread bị chiếm trong lúc chờ dependency, khiến thread pool bão hòa.
-4. Kết nối mới tăng đột biến: accept backlog và `maxConnections` có thể trở thành giới hạn trước khi Servlet chạy.
+1. Many idle sockets: connection count is high while busy thread count may be low.
+2. Many short requests: worker threads are cycled rapidly, and throughput can be high even with a steady connection count.
+3. Requests waiting on a database: worker threads remain occupied while waiting on dependencies, saturating the thread pool.
+4. Sudden spike in new connections: the accept backlog and `maxConnections` can become bottlenecks before any Servlet runs.
 
-Không nên suy ra số request đang chạy chỉ từ số socket hoặc số thread tổng. Cần xem đồng thời connection count, current/busy threads, queue size và thời gian xử lý request.
+You should not infer the number of active requests solely from socket count or total thread count. Inspect connection count, current/busy threads, queue size, and request processing duration together.
 
-## 4. HTTPS: TLS handshake diễn ra trước khi phân tích HTTP
+## 4. HTTPS: TLS Handshake Occurs Before HTTP Parsing
 
-Với HTTPS, client trước tiên thiết lập TCP rồi thực hiện TLS handshake. Trong handshake, client và server thương lượng phiên bản TLS, cipher suite và xác thực chứng thư; client có thể gửi SNI (*Server Name Indication*) để server chọn cấu hình TLS phù hợp với tên miền.
+With HTTPS, the client first establishes TCP and then performs a TLS handshake. During the handshake, the client and server negotiate the TLS version and cipher suite and verify certificates; the client may send SNI (*Server Name Indication*) so the server selects the TLS configuration matching the domain name.
 
-Sau khi TLS handshake thành công, dữ liệu HTTP được truyền bên trong TLS records. Tomcat giải mã lớp TLS trước khi Coyote HTTP/1.1 parser đọc request line. Vì vậy:
+After the TLS handshake succeeds, HTTP data is transmitted inside TLS records. Tomcat decrypts the TLS layer before the Coyote HTTP/1.1 parser reads the request line. Therefore:
 
-- Lỗi chứng thư, SNI hoặc TLS handshake xảy ra trước khi Tomcat có một request line HTTP hợp lệ để phân tích.
-- Request line không chứa thông tin chứng thư; tên miền trong request line không thay thế SNI.
-- Nếu TLS được kết thúc ở reverse proxy, Tomcat có thể chỉ nhận HTTP hoặc HTTPS backend tùy kiến trúc. Proxy phải chuyển tiếp đúng Host và thông tin scheme mà ứng dụng cần.
+- Certificate, SNI, or TLS handshake errors occur before Tomcat has a valid HTTP request line to parse.
+- The request line does not carry certificate information; the domain in the request line does not replace SNI.
+- If TLS is terminated at a reverse proxy, Tomcat may receive plain HTTP or backend HTTPS depending on the architecture. The proxy must forward the correct `Host` and scheme information that the application needs.
 
-Không dùng công cụ đọc HTTP thuần như `nc` để kiểm tra trực tiếp một HTTPS Connector rồi kết luận parser lỗi. Với HTTPS, dùng `curl -v`, `openssl s_client` hoặc công cụ hiểu TLS để phân biệt lỗi handshake với lỗi HTTP.
+Do not use a plain HTTP tool such as `nc` to test an HTTPS Connector directly and conclude the parser is broken. For HTTPS, use `curl -v`, `openssl s_client`, or a TLS-aware tool to distinguish handshake failures from HTTP errors.
 
-## 5. Cấu trúc dòng yêu cầu HTTP/1.1
+## 5. HTTP/1.1 Request Line Structure
 
-Trong HTTP/1.1, request line có cấu trúc:
+In HTTP/1.1, the request line has the structure:
 
 ```text
 method SP request-target SP HTTP-version CRLF
 ```
 
-Trong đó:
+Where:
 
-- `method`: tên phương thức HTTP như `GET`, `POST`, `PUT`, `DELETE`, `HEAD` hoặc `OPTIONS`.
-- `SP`: một ký tự dấu cách ASCII.
-- `request-target`: mục tiêu request, thường là đường dẫn và query string.
-- `HTTP-version`: phiên bản giao thức, thường là `HTTP/1.1`.
-- `CRLF`: cặp ký tự carriage return và line feed (`\r\n`) kết thúc dòng.
+- `method`: HTTP method name such as `GET`, `POST`, `PUT`, `DELETE`, `HEAD`, or `OPTIONS`.
+- `SP`: a single ASCII space character.
+- `request-target`: the target of the request, typically a path and query string.
+- `HTTP-version`: protocol version, typically `HTTP/1.1`.
+- `CRLF`: carriage return and line feed pair (`\r\n`) terminating the line.
 
-Ví dụ:
+Example:
 
 ```http
 GET /products?id=42 HTTP/1.1
 
 ```
 
-Request line được theo sau bởi các header, một dòng trống CRLF, rồi đến message body nếu request có body:
+The request line is followed by headers, an empty CRLF line, and then the message body if the request has a body:
 
 ```http
 POST /orders HTTP/1.1
@@ -144,22 +144,22 @@ Content-Length: 15
 {"item":"book"}
 ```
 
-Parser cần xác định chính xác ranh giới giữa method, request-target và HTTP-version trước khi có thể xử lý header. Nếu dòng yêu cầu thiếu thành phần, có dấu phân cách sai hoặc chứa dữ liệu không hợp lệ theo cú pháp giao thức, Tomcat có thể từ chối request bằng lỗi client, thường là `400 Bad Request`.
+The parser must accurately identify the boundaries between method, request-target, and HTTP-version before it can process headers. If the request line is missing components, has invalid delimiters, or contains syntax-violating data, Tomcat may reject the request with a client error, typically `400 Bad Request`.
 
-Tên method tuân theo cú pháp token và phân biệt chữ hoa/chữ thường theo giao thức. Các method chuẩn thường viết hoa, nhưng server không nên tự động coi mọi method tùy chỉnh là một method chuẩn. Việc method có được ứng dụng hỗ trợ hay không còn phụ thuộc Servlet mapping, security constraint, filter và logic ứng dụng sau giai đoạn parse.
+Method names follow token syntax and are case-sensitive according to the protocol. Standard methods are typically uppercase, but the server should not automatically treat arbitrary custom methods as standard methods. Whether a method is supported by the application also depends on Servlet mappings, security constraints, filters, and application logic after the parsing phase.
 
-## 6. Các dạng request-target
+## 6. Forms of request-target
 
-HTTP/1.1 định nghĩa nhiều dạng request-target, tùy loại request và vai trò của client:
+HTTP/1.1 defines multiple forms of request-target depending on the request type and client role:
 
-| Dạng | Cú pháp ví dụ | Trường hợp sử dụng |
+| Form | Example syntax | Use case |
 |---|---|---|
-| Origin-form | `/orders/42?expand=items` | Dạng phổ biến khi client gửi request đến origin server. |
-| Absolute-form | `http://shop.example.com/orders/42` | Client gửi request qua HTTP proxy theo dạng URI tuyệt đối. |
-| Authority-form | `shop.example.com:443` | Request `CONNECT` để thiết lập tunnel đến host và port. |
-| Asterisk-form | `*` | Request `OPTIONS *` áp dụng cho toàn bộ server. |
+| Origin-form | `/orders/42?expand=items` | Common form when a client sends a request to an origin server. |
+| Absolute-form | `http://shop.example.com/orders/42` | Client sends a request through an HTTP proxy using an absolute URI. |
+| Authority-form | `shop.example.com:443` | `CONNECT` request to establish a tunnel to a host and port. |
+| Asterisk-form | `*` | `OPTIONS *` request applying to the entire server. |
 
-Với request thông thường đến Tomcat, dạng phổ biến nhất là origin-form:
+For typical requests to Tomcat, the most common form is origin-form:
 
 ```http
 GET /catalog/search?q=tomcat&page=2 HTTP/1.1
@@ -167,42 +167,42 @@ Host: shop.example.com
 
 ```
 
-Request-target có thể chứa path và query string. Query string bắt đầu bằng `?`; việc phân tích các parameter thường diễn ra ở bước tiếp theo của xử lý request. Không nhầm giới hạn độ dài request line với giới hạn số lượng parameter. Tomcat có các giới hạn riêng cho kích thước header/request và số lượng parameter; tên thuộc tính cụ thể phụ thuộc phiên bản.
+The request-target may contain a path and a query string. The query string starts with `?`; parsing parameters typically occurs in a subsequent step of request processing. Do not confuse request line length limits with parameter count limits. Tomcat enforces separate limits for header/request sizes and parameter counts; exact attribute names depend on the version.
 
-Với absolute-form, proxy có thể nhận URI tuyệt đối rồi chuyển tiếp request đến origin. Khi đi qua nhiều proxy, cần đảm bảo mỗi tầng diễn giải URI, Host và path nhất quán. Với authority-form, `CONNECT` thường được xử lý tại proxy để tạo tunnel; không phải một request Servlet thông thường. Asterisk-form thường chỉ xuất hiện với `OPTIONS *`.
+With absolute-form, a proxy can receive an absolute URI and forward the request to the origin. When traversing multiple proxies, ensure each tier interprets the URI, `Host`, and path consistently. With authority-form, `CONNECT` is typically handled at a proxy to open a tunnel rather than being a normal Servlet request. Asterisk-form typically only appears with `OPTIONS *`.
 
-## 7. Tomcat phân tích request line như thế nào?
+## 7. How Does Tomcat Parse the Request Line?
 
-Trong HTTP/1.1 Connector, Coyote sử dụng bộ xử lý giao thức HTTP để đọc byte từ socket. Với các phiên bản Tomcat hiện đại, logic đọc request line nằm trong thành phần như `Http11InputBuffer`, còn `Http11Processor` điều phối việc phân tích request line, header và xử lý message.
+In the HTTP/1.1 Connector, Coyote uses an HTTP protocol processor to read bytes from the socket. In modern Tomcat versions, request-line reading logic lives in components such as `Http11InputBuffer`, while `Http11Processor` coordinates parsing the request line, headers, and message processing.
 
-Ở mức khái niệm, parser thực hiện các bước:
+Conceptually, the parser performs these steps:
 
-1. Đọc dữ liệu có sẵn từ socket hoặc buffer nội bộ.
-2. Tìm method và dấu phân cách đầu tiên.
-3. Đọc request-target cho đến dấu phân cách tiếp theo.
-4. Đọc HTTP-version và xác nhận kết thúc dòng theo cú pháp mong đợi.
-5. Kiểm tra các giới hạn kích thước và tính hợp lệ của các thành phần.
-6. Lưu method, URI và version vào đối tượng request của Coyote.
-7. Tiếp tục phân tích header cho đến dòng trống kết thúc phần header.
+1. Read available data from the socket or internal buffer.
+2. Locate the method and the first delimiter.
+3. Read the request-target up to the next delimiter.
+4. Read the HTTP-version and validate the line ending against expected syntax.
+5. Check size limits and component validity.
+6. Store the method, URI, and version on the Coyote request object.
+7. Continue parsing headers until the blank line ending the header section.
 
-Parser phải xử lý trường hợp request line đến thành nhiều lần đọc. TCP là luồng byte, không bảo đảm một lần `read()` tương ứng với một dòng HTTP hoặc một request hoàn chỉnh. Ví dụ, client có thể gửi `GET /orders` trong một packet và phần còn lại ` HTTP/1.1\r\n` trong packet tiếp theo. Tomcat giữ trạng thái buffer để tiếp tục phân tích khi có thêm dữ liệu.
+The parser must handle cases where the request line arrives across multiple reads. TCP is a byte stream and does not guarantee that one `read()` call corresponds to one HTTP line or one complete request. For example, a client might send `GET /orders` in one packet and the remainder ` HTTP/1.1\r\n` in the next packet. Tomcat maintains buffer state to resume parsing when more data arrives.
 
-Sau khi parse thành công, request line chưa đồng nghĩa với request đã được định tuyến đến Servlet. Tomcat còn cần phân tích header, xác định framing của body, kiểm tra Host, tạo request object và chuyển qua Catalina Adapter. Engine chọn Host, Host chọn Context và Context chọn Wrapper theo mapping. Nếu Context hoặc servlet không tồn tại, request có thể bị trả 404 dù request line hoàn toàn hợp lệ.
+Successfully parsing the request line does not mean the request has already been routed to a Servlet. Tomcat still needs to parse headers, determine body framing, inspect the `Host`, construct the request object, and pass it through the Catalina Adapter. The Engine selects the Host, the Host selects the Context, and the Context selects the Wrapper by mapping. If the Context or servlet does not exist, the request can still return 404 even though the request line was completely valid.
 
-## 8. Giới hạn kích thước request line và header
+## 8. Request Line and Header Size Limits
 
-Request line và header do client gửi đều là dữ liệu đầu vào không đáng tin cậy. Tomcat cần giới hạn kích thước để tránh client gửi một dòng hoặc tập header quá lớn, chiếm bộ nhớ và tài nguyên xử lý.
+Both the request line and headers sent by a client are untrusted input. Tomcat must enforce size limits to prevent a client from sending an oversized line or header block that consumes excessive memory and processing resources.
 
-Các giới hạn thường cần xem xét:
+Limits to review regularly:
 
-| Giới hạn | Tác dụng | Điều cần phân biệt |
+| Limit | Effect | What to distinguish |
 |---|---|---|
-| Kích thước request line/header | Giới hạn lượng byte dùng cho request line và header theo cấu hình Connector. | Request line thường nằm trong ngân sách header request; tên thuộc tính có thể khác theo phiên bản. |
-| Số lượng header | Giới hạn số field header được chấp nhận. | Một request có thể có nhiều header nhỏ nhưng vẫn gây chi phí parse. |
-| Số lượng parameter | Giới hạn số parameter được parse từ query string hoặc form body. | Không phải giới hạn byte của request line. |
-| Kích thước body | Được kiểm soát qua giới hạn upload/body của ứng dụng hoặc Connector. | Body được đọc sau request line và header; đây là một lớp giới hạn khác. |
+| Request line/header size | Limits bytes allocated for the request line and headers per Connector configuration. | The request line is typically counted within the request header budget; attribute names vary by version. |
+| Header count | Limits the number of accepted header fields. | A request can contain many small headers and still incur parsing overhead. |
+| Parameter count | Limits the number of parameters parsed from the query string or form body. | Not the same as the request line byte limit. |
+| Body size | Controlled via application or Connector upload/body limits. | The body is read after the request line and headers; this is a separate limit layer. |
 
-Trong các phiên bản hỗ trợ, có thể cấu hình `maxHttpRequestHeaderSize` để giới hạn kích thước request line và request headers. Một số phiên bản cũ sử dụng hoặc tài liệu hóa `maxHttpHeaderSize`; hãy kiểm tra đúng tài liệu của phiên bản Tomcat đang chạy trước khi áp dụng. Ví dụ minh họa:
+In supported versions, `maxHttpRequestHeaderSize` can be configured to limit the size of the request line and request headers. Some older versions use or document `maxHttpHeaderSize`; always verify the documentation for your running Tomcat version before applying changes. Illustrative example:
 
 ```xml
 <Connector
@@ -212,34 +212,34 @@ Trong các phiên bản hỗ trợ, có thể cấu hình `maxHttpRequestHeaderS
     maxHeaderCount="100" />
 ```
 
-Các giá trị là ví dụ, không phải khuyến nghị mặc định. Tăng giới hạn có thể cần thiết nếu ứng dụng dùng cookie hoặc header xác thực lớn, nhưng cũng làm tăng lượng dữ liệu mà mỗi connection có thể buộc server phải giữ. Hãy đặt giới hạn vừa đủ theo request thực tế và kiểm tra tương thích với reverse proxy phía trước.
+These values are examples, not default recommendations. Raising limits may be necessary if the application uses large cookies or authentication headers, but it also increases the amount of data each connection can force the server to hold. Set limits just high enough for real traffic and verify compatibility with upstream reverse proxies.
 
-Nếu request line vượt giới hạn, parser từ chối request trước khi Servlet được gọi. Mã phản hồi cụ thể có thể phụ thuộc phiên bản và điểm phát hiện lỗi. Không nên chỉ tăng giới hạn khi gặp lỗi; trước hết hãy xem access log, proxy log và kích thước request thực tế để xác định client có gửi dữ liệu bất thường hay không.
+If the request line exceeds the limit, the parser rejects the request before the Servlet is invoked. The specific response status code may depend on the Tomcat version and where the error is detected. Do not blindly raise limits when errors occur; inspect access logs, proxy logs, and actual request sizes first to determine whether clients are sending abnormal data.
 
-## 9. Ký tự không hợp lệ, URI encoding và chuẩn hóa đường dẫn
+## 9. Invalid Characters, URI Encoding, and Path Normalization
 
-Request-target chứa URI path và query string. Một số ký tự cần được percent-encode theo quy tắc URI; byte UTF-8 được biểu diễn bằng các chuỗi `%HH`. Tomcat cần phân biệt cú pháp request line với việc giải mã và chuẩn hóa URI ở các bước sau.
+The request-target contains the URI path and query string. Certain characters must be percent-encoded according to URI rules; UTF-8 bytes are represented as `%HH` sequences. Tomcat must distinguish request-line syntax from subsequent URI decoding and path normalization steps.
 
-Ví dụ:
+Examples:
 
 ```text
 /search?q=java%20servlet
 /files/report%20final.pdf
 ```
 
-`%20` biểu diễn byte space trong URI. Không nên gửi dấu cách thô bên trong request-target vì dấu cách là dấu phân cách giữa các thành phần request line. Một request line như `GET /search?q=java servlet HTTP/1.1` không còn có cấu trúc rõ ràng và có thể bị parser từ chối.
+`%20` represents a space byte in a URI. Raw spaces should not be sent inside a request-target because spaces act as delimiters between request line components. A request line such as `GET /search?q=java servlet HTTP/1.1` no longer has an unambiguous structure and may be rejected by the parser.
 
-Tomcat kiểm tra các ký tự không hợp lệ trong request line và URI. Một số thuộc tính như `relaxedPathChars` hoặc `relaxedQueryChars` cho phép nới lỏng một tập ký tự nhất định trong path/query ở những trường hợp tương thích đặc biệt. Chỉ thêm ký tự thật sự cần thiết, sau khi kiểm tra tác động đến proxy, firewall ứng dụng và framework. Không dùng cấu hình nới lỏng rộng để che một lỗi encode ở client.
+Tomcat validates disallowed characters in the request line and URI. Attributes such as `relaxedPathChars` or `relaxedQueryChars` allow relaxing specific character sets in the path or query for special compatibility cases. Only allow characters that are strictly necessary after evaluating their impact on proxies, application firewalls, and frameworks. Do not use broad relaxation settings to mask client encoding bugs.
 
-Việc giải mã URI và chuẩn hóa đường dẫn có ảnh hưởng đến định tuyến và bảo mật. Các chuỗi percent-encoded, dấu chấm `.`/`..`, dấu gạch chéo lặp hoặc dấu gạch chéo được mã hóa có thể được xử lý khác nhau giữa reverse proxy và Tomcat nếu cấu hình không thống nhất. Điều này có thể tạo sai lệch giữa URL mà proxy kiểm tra và path mà Tomcat thực sự định tuyến.
+URI decoding and path normalization directly affect routing and security. Percent-encoded sequences, dot segments `.`/`..`, repeated slashes, or encoded slashes can be handled differently between a reverse proxy and Tomcat if configurations do not align. This can create discrepancies between the URL a proxy inspects and the path Tomcat actually routes.
 
-Không tự giải mã URI nhiều lần trong filter hoặc ứng dụng. Double decoding có thể biến dữ liệu ban đầu thành ký tự điều khiển đường dẫn ngoài dự kiến. Hãy để container xử lý theo quy tắc URI của phiên bản, sau đó dùng API Servlet phù hợp để lấy path/parameter đã được container cung cấp.
+Do not decode the URI multiple times in filters or application code. Double decoding can turn original input into unexpected path-control characters. Let the container process the URI according to its version rules, then use appropriate Servlet APIs to retrieve the container-provided path and parameters.
 
-## 10. Header Host và bước định tuyến sau parse
+## 10. Host Header and Post-Parse Routing
 
-Request line chỉ cho biết method, request-target và HTTP-version. Với HTTP/1.1, header `Host` cung cấp tên host mà client muốn truy cập. Sau khi phân tích header, Tomcat có thể dùng thông tin này để Engine chọn virtual Host tương ứng.
+The request line only specifies the method, request-target, and HTTP-version. In HTTP/1.1, the `Host` header provides the hostname the client intends to reach. After parsing headers, Tomcat uses this information so the Engine can select the corresponding virtual Host.
 
-Ví dụ:
+Example:
 
 ```http
 GET /orders/42 HTTP/1.1
@@ -248,7 +248,7 @@ Accept: application/json
 
 ```
 
-Quá trình tiếp theo có thể hình dung:
+The subsequent flow can be visualized as:
 
 ```text
 Request line parsed
@@ -272,15 +272,15 @@ Context selects Wrapper by servlet mapping
 Servlet handles request
 ```
 
-Nếu `Host` không khớp cấu hình, Engine có thể dùng `defaultHost` theo cấu hình. Nếu Host đúng nhưng context path không tồn tại, request có thể trả 404. Nếu request line hợp lệ nhưng method không được Servlet hoặc security constraint hỗ trợ, kết quả có thể là 405 hoặc lỗi khác tùy mapping và ứng dụng.
+If `Host` does not match a configured host, the Engine may fall back to its configured `defaultHost`. If the Host matches but the context path does not exist, the request may return 404. If the request line is valid but the method is not supported by the Servlet or security constraints, the result may be 405 or another error depending on mappings and application logic.
 
-Không dùng riêng header `Host` để xác thực người dùng hoặc phân quyền tenant. Host header là dữ liệu client có thể kiểm soát; reverse proxy nên kiểm tra danh sách domain hợp lệ và ghi đè các header chuyển tiếp nhạy cảm trước khi gửi đến Tomcat.
+Do not rely solely on the `Host` header to authenticate users or isolate tenants. The `Host` header is client-controlled input; the reverse proxy should validate an allowlist of domains and overwrite sensitive forwarding headers before sending requests to Tomcat.
 
-## 11. Phân tích header và ranh giới với message body
+## 11. Header Parsing and Message Body Boundaries
 
-Sau request line, Tomcat phân tích các header cho đến dòng trống. Mỗi header có dạng tổng quát `field-name: field-value`; tên header không phân biệt chữ hoa/chữ thường theo HTTP. Các header cung cấp thông tin về host, content type, content length, transfer coding, cookie, xác thực và điều khiển kết nối.
+After the request line, Tomcat parses headers until the blank line. Each header has the general form `field-name: field-value`; header names are case-insensitive in HTTP. Headers convey metadata about host, content type, content length, transfer coding, cookies, authentication, and connection management.
 
-Ví dụ:
+Example:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -292,36 +292,36 @@ Connection: keep-alive
 {"sku":"A-100"}
 ```
 
-Request line và header xác định cách đọc phần body. `Content-Length` khai báo độ dài body; `Transfer-Encoding: chunked` xác định cách body được truyền theo chunk trong HTTP/1.1. Tomcat phải áp dụng quy tắc framing chính xác để biết byte nào thuộc body và khi nào request hoàn tất.
+The request line and headers determine how the body is read. `Content-Length` declares the body length; `Transfer-Encoding: chunked` specifies how the body is transmitted in chunks in HTTP/1.1. Tomcat must apply exact framing rules to know which bytes belong to the body and when the request completes.
 
-Không nhầm việc parse request line với việc parse body. Request line có thể được phân tích thành công nhưng header sau đó không hợp lệ, framing không nhất quán hoặc body vượt giới hạn. Khi đó request vẫn có thể bị từ chối trước khi ứng dụng nhận được body hoàn chỉnh.
+Do not confuse parsing the request line with parsing the body. A request line may parse cleanly while subsequent headers are invalid, framing is inconsistent, or the body exceeds limits. In such cases, the request can still be rejected before the application receives the complete body.
 
-## 12. Request smuggling và sự nhất quán giữa proxy với Tomcat
+## 12. Request Smuggling and Consistency Between Proxy and Tomcat
 
-HTTP request smuggling có thể xảy ra khi reverse proxy và backend diễn giải ranh giới request khác nhau. Một nhóm tình huống rủi ro liên quan đến cách xử lý `Content-Length` và `Transfer-Encoding`, header trùng lặp hoặc dữ liệu framing không hợp lệ.
+HTTP request smuggling can occur when a reverse proxy and a backend interpret request boundaries differently. One high-risk class of scenarios involves handling `Content-Length` and `Transfer-Encoding`, duplicate headers, or malformed framing data.
 
-Ví dụ, nếu proxy cho rằng một request kết thúc theo `Content-Length` nhưng Tomcat lại diễn giải theo `Transfer-Encoding`, các byte còn lại có thể bị một tầng coi là phần thân request trước nhưng tầng kia coi là request kế tiếp. Kẻ tấn công có thể lợi dụng sai lệch đó để đưa request ngoài dự kiến vào kết nối backend dùng chung.
+For example, if a proxy determines that a request ends according to `Content-Length` while Tomcat interprets it according to `Transfer-Encoding`, remaining bytes may be treated as part of the previous request body by one tier and as the start of the next request by the other tier. An attacker can exploit that discrepancy to inject unintended requests onto a shared backend connection.
 
-Để giảm rủi ro:
+To reduce risk:
 
-- Cập nhật Tomcat và reverse proxy lên phiên bản đã vá bảo mật.
-- Dùng cấu hình parser nghiêm ngặt; không nới lỏng cú pháp chỉ để tương thích một client chưa được xác minh.
-- Đảm bảo proxy và Tomcat có cách xử lý nhất quán với `Content-Length`, `Transfer-Encoding` và header trùng lặp.
-- Không để client truy cập trực tiếp backend nếu kiến trúc yêu cầu mọi request phải qua proxy kiểm tra.
-- Đóng kết nối hoặc từ chối request có framing mơ hồ theo chính sách của phiên bản đang chạy.
-- Kiểm tra log và cảnh báo khi xuất hiện request bất thường hoặc lỗi parse tăng đột biến.
+- Keep Tomcat and reverse proxies updated to security-patched versions.
+- Use strict parser configurations; do not relax syntax just for compatibility with an unverified client.
+- Ensure the proxy and Tomcat handle `Content-Length`, `Transfer-Encoding`, and duplicate headers consistently.
+- Do not allow clients to reach the backend directly if the architecture requires every request to pass through proxy inspection.
+- Close connections or reject requests with ambiguous framing according to the running version's policy.
+- Monitor logs and alert on spikes in malformed requests or parse errors.
 
-Không thử payload request smuggling trên hệ thống production hoặc hệ thống không thuộc quyền quản trị. Kiểm tra tính nhất quán nên được thực hiện trong môi trường thử nghiệm với proxy và Tomcat cùng phiên bản/cấu hình dự kiến.
+Never test request smuggling payloads against production systems or systems you are not authorized to administer. Consistency testing should be conducted in a test environment matching the target proxy and Tomcat versions and configurations.
 
-## 13. Kiểm tra request line bằng công cụ
+## 13. Inspecting the Request Line with Tools
 
-Với endpoint HTTP/1.1 không mã hóa trong môi trường thử nghiệm, `curl` giúp quan sát kết nối và request:
+For unencrypted HTTP/1.1 endpoints in a test environment, `curl` helps observe connection and request behavior:
 
 ```bash
 curl -v --http1.1 http://127.0.0.1:8080/health
 ```
 
-Để kiểm tra tên Host khi truy cập backend trực tiếp:
+To test a `Host` header when reaching the backend directly:
 
 ```bash
 curl -v --http1.1 \
@@ -329,56 +329,56 @@ curl -v --http1.1 \
   http://127.0.0.1:8080/orders
 ```
 
-Với HTTPS, dùng:
+For HTTPS, use:
 
 ```bash
 curl -v --http1.1 https://shop.example.com/orders
 ```
 
-Hoặc kiểm tra riêng TLS handshake và SNI:
+Or inspect the TLS handshake and SNI separately:
 
 ```bash
 openssl s_client -connect shop.example.com:443 \
   -servername shop.example.com
 ```
 
-Để quan sát raw HTTP/1.1 trong lab, có thể dùng `nc`:
+To observe raw HTTP/1.1 in a lab, you can use `nc`:
 
 ```bash
 printf 'GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' \
   | nc 127.0.0.1 8080
 ```
 
-Lệnh này chỉ dành cho HTTP Connector thuần, không dùng cho HTTPS hoặc AJP. Khi kiểm tra parser, cần ghi nhận status code, response header, access log và log Catalina. Đảm bảo request đi đến đúng instance và đúng Connector.
+This command applies only to a plain HTTP Connector, not HTTPS or AJP. When testing the parser, record the status code, response headers, access logs, and Catalina logs. Confirm the request reached the intended instance and Connector.
 
-## 14. Lỗi thường gặp và cách điều tra
+## 14. Common Errors and Investigation Steps
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Kết nối TCP timeout trước khi có HTTP response | Backlog đầy, `maxConnections` đạt giới hạn, firewall hoặc route lỗi. | Kiểm tra `ss`, connection count, `acceptCount`, kernel limit và firewall. |
-| TLS handshake thất bại | Chứng thư, SNI, protocol/cipher hoặc cấu hình TLS không phù hợp. | Dùng `openssl s_client`, xem log TLS và xác định nơi kết thúc TLS. |
-| Tomcat trả `400 Bad Request` | Request line hoặc header sai cú pháp, ký tự không hợp lệ hoặc framing có vấn đề. | Xem request thực tế ở proxy, access log và log Connector; tránh ghi dữ liệu nhạy cảm. |
-| Request dài bị từ chối | Request line/header vượt giới hạn kích thước hoặc số lượng header. | Đo kích thước thực tế, kiểm tra cấu hình giới hạn ở proxy và Tomcat. |
-| URL có dấu cách hoặc ký tự đặc biệt bị lỗi | Client không percent-encode URI đúng hoặc cấu hình relaxed character không tương thích. | Kiểm tra URL thô, encode tại client và đối chiếu quy tắc proxy/Tomcat. |
-| Request hợp lệ nhưng đến sai website | Host header không đúng, proxy viết lại Host hoặc Engine dùng defaultHost. | Kiểm tra Host header tại backend và cấu hình Engine/Host. |
-| Request line parse thành công nhưng trả 404 | Context path hoặc tài nguyên không tồn tại, ứng dụng chưa deploy. | Kiểm tra context path, log deploy và servlet mapping. |
-| Request parse thành công nhưng body bị lỗi | Header framing, `Content-Length`, `Transfer-Encoding` hoặc giới hạn body không phù hợp. | Kiểm tra proxy/backend parser, header framing và giới hạn upload. |
+| TCP connection times out before HTTP response | Backlog full, `maxConnections` reached, firewall, or routing issue. | Check `ss`, connection count, `acceptCount`, kernel limits, and firewall rules. |
+| TLS handshake fails | Certificate, SNI, protocol/cipher, or TLS configuration mismatch. | Use `openssl s_client`, inspect TLS logs, and verify where TLS terminates. |
+| Tomcat returns `400 Bad Request` | Malformed request line or headers, invalid characters, or framing issue. | Inspect the actual request at the proxy, access logs, and Connector logs; avoid logging sensitive data. |
+| Long requests are rejected | Request line/headers exceed size limit or header count limit. | Measure actual sizes and inspect limits at both proxy and Tomcat. |
+| URL with spaces or special characters fails | Client did not percent-encode the URI properly or relaxed character settings differ. | Inspect raw URL, fix client encoding, and compare proxy/Tomcat rules. |
+| Valid request reaches the wrong site | Incorrect `Host` header, proxy rewrites `Host`, or Engine falls back to `defaultHost`. | Inspect `Host` header arriving at backend and Engine/Host configuration. |
+| Request line parses cleanly but returns 404 | Context path or resource does not exist, or application is not deployed. | Check context path, deployment logs, and servlet mappings. |
+| Request parses cleanly but body fails | Framing headers, `Content-Length`, `Transfer-Encoding`, or body limits mismatch. | Inspect proxy/backend parsers, framing headers, and upload limits. |
 
-Khi điều tra, hãy phân loại lỗi theo thứ tự: TCP accept, TLS handshake, request line, header, body framing, Host/Context routing và Servlet. Cách phân tầng này giúp xác định request đã đi đến bước nào trước khi thất bại.
+When investigating, classify the failure in order: TCP accept, TLS handshake, request line, headers, body framing, Host/Context routing, and Servlet. This layered approach pinpoints how far the request progressed before failing.
 
-## 15. Checklist vận hành
+## 15. Operational Checklist
 
-- Xác định đúng Connector và giao thức đang nhận request: HTTP/1.1, HTTPS hay AJP.
-- Kiểm tra socket bind, TCP backlog, `maxConnections` và giới hạn hệ điều hành.
-- Phân biệt lỗi TCP với lỗi TLS và lỗi HTTP parser.
-- Hiểu cú pháp request line: method, request-target, HTTP-version và CRLF.
-- Nhận biết origin-form, absolute-form, authority-form và asterisk-form.
-- Đặt giới hạn kích thước request line/header và số lượng header theo nhu cầu thực tế.
-- Không nới lỏng path/query character nếu chưa đánh giá tác động bảo mật.
-- Đảm bảo proxy và Tomcat thống nhất về URI, Host và message framing.
-- Kiểm tra `Content-Length`/`Transfer-Encoding` và từ chối request mơ hồ.
-- Theo dõi mã lỗi parse, latency, connection count và log của proxy/backend.
-- Dùng `curl`, `openssl s_client` hoặc `nc` đúng loại Connector khi kiểm tra.
-- Cập nhật Tomcat và proxy để nhận các bản vá xử lý HTTP parser và request smuggling.
+- Identify the exact Connector and protocol receiving requests: HTTP/1.1, HTTPS, or AJP.
+- Verify socket bind address, TCP backlog, `maxConnections`, and OS limits.
+- Distinguish TCP errors from TLS errors and HTTP parser errors.
+- Understand request line syntax: method, request-target, HTTP-version, and CRLF.
+- Recognize origin-form, absolute-form, authority-form, and asterisk-form.
+- Size request line/header byte limits and header count limits based on real requirements.
+- Do not relax path/query characters without evaluating security impact.
+- Ensure proxy and Tomcat agree on URI handling, `Host`, and message framing.
+- Inspect `Content-Length`/`Transfer-Encoding` handling and reject ambiguous requests.
+- Monitor parse error codes, latency, connection count, and proxy/backend logs.
+- Use `curl`, `openssl s_client`, or `nc` appropriate to the Connector type when testing.
+- Keep Tomcat and proxies patched for HTTP parser and request smuggling fixes.
 
-Tiếp nhận socket và phân tích request line là bước đầu tiên để biến luồng byte TCP thành một HTTP request có cấu trúc. Khi hiểu rõ acceptor, poller, TLS, cú pháp request line, giới hạn parser và bước chuyển sang header/body, người vận hành có thể xác định chính xác request thất bại ở tầng nào và cấu hình Tomcat an toàn hơn.
+Socket acceptance and request line parsing are the first steps in turning a TCP byte stream into a structured HTTP request. By understanding the acceptor, poller, TLS, request line syntax, parser limits, and the transition into headers and body, operators can pinpoint the exact layer where a request fails and configure Tomcat securely.

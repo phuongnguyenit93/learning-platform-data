@@ -1,60 +1,60 @@
-# Kiểm tra rò rỉ bộ nhớ, khóa và tài nguyên giữ quá lâu trong Aspect (AOP)
+# Checking for Memory Leaks, Long-Held Locks, and Leaked Resources in Aspects (AOP)
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Khi sử dụng lập trình hướng khía cạnh (Aspect-Oriented Programming, AOP), một **aspect** có thể thêm logging, đo thời gian, tracing, bảo vệ tài nguyên hoặc cơ chế đồng bộ vào nhiều điểm của chương trình. Nếu advice giữ tham chiếu, khóa hoặc tài nguyên sau khi thao tác đã kết thúc, lỗi nhỏ có thể được khuếch đại lên hàng nghìn lời gọi và tồn tại khó nhận ra.
+When using Aspect-Oriented Programming (AOP), an **aspect** can inject logging, timing, tracing, resource protection, or synchronization across many points in a program. If advice retains references, locks, or resources after an operation finishes, a small bug can be amplified across thousands of calls and persist unnoticed.
 
-Bài này hướng dẫn cách **phát hiện, phân loại, điều tra và phòng tránh** ba nhóm vấn đề:
+This lesson explains how to **detect, classify, investigate, and prevent** three classes of issues:
 
-1. **Rò rỉ bộ nhớ (memory leak)**: object không còn cần thiết nhưng vẫn có đường tham chiếu mạnh từ GC roots nên chưa thể thu gom.
-2. **Khóa bị giữ quá lâu hoặc không được nhả**: thread bị chặn, giảm throughput, có thể dẫn đến deadlock hoặc starvation.
-3. **Tài nguyên bị giữ quá vòng đời cần thiết**: file, socket, kết nối, stream, buffer, handle, semaphore permit hoặc ngữ cảnh gắn với thread không được giải phóng kịp lúc.
+1. **Memory leaks:** objects no longer needed that remain strongly reachable from GC roots and therefore cannot be collected.
+2. **Locks held too long or never released:** blocked threads, degraded throughput, and potential deadlock or starvation.
+3. **Resources held beyond their required lifetime:** files, sockets, connections, streams, buffers, handles, semaphore permits, or thread-bound contexts not released promptly.
 
-Các ví dụ dùng Java 17+, nhưng nguyên tắc về vòng đời advice, ownership và đường thực thi lỗi áp dụng cho AOP nói chung. Mỗi công nghệ AOP hỗ trợ loại join point và chiến lược weaving khác nhau; khi áp dụng cần kiểm tra khả năng và thứ tự advice của công nghệ đang dùng.
+Examples use Java 17+, yet the principles of advice lifetimes, ownership, and failure execution paths apply to AOP in general. Different AOP technologies support different join point kinds and weaving strategies; when applying them, verify capabilities and advice ordering in the technology you use.
 
-## 1. AOP tạo thêm những vòng đời nào?
+## 1. What Additional Lifetimes Does AOP Introduce?
 
-Nhắc lại các khái niệm:
+Recap of concepts:
 
-- **Join point**: vị trí có thể chèn hành vi bổ sung, chẳng hạn khi gọi hoặc thực thi một phương thức.
-- **Pointcut**: biểu thức lựa chọn tập join point.
-- **Advice**: logic chạy trước, sau, khi lỗi hoặc bao quanh join point.
-- **Aspect**: thành phần gom pointcut, advice và có thể cả trạng thái hỗ trợ.
-- **Weaving**: gắn hành vi của aspect vào đường thực thi, theo cơ chế của từng hệ thống.
+- **Join point:** a point where additional behavior can be inserted, such as a method call or execution.
+- **Pointcut:** an expression selecting a set of join points.
+- **Advice:** logic executing before, after, on failure, or around a join point.
+- **Aspect:** component grouping pointcuts, advice, and potentially supporting state.
+- **Weaving:** integrating aspect behavior into the execution path, according to each system's mechanism.
 
-Trong một **around advice**, mã phụ trợ có thể khởi tạo tài nguyên, chạy thao tác gốc (thường qua cơ chế tiếp tục/proceed), rồi dọn dẹp:
+In an **around advice**, auxiliary code may initialize resources, execute the original operation (typically via a continue/proceed mechanism), and then clean up:
 
 ```text
-Lời gọi vào join point
+Call enters join point
          |
          v
      Around advice
          |
-         +--> Lấy context / cấp phát / có thể lấy khóa
+         +--> Acquire context / allocate / possibly acquire lock
          |
-         +--> Thực thi nghiệp vụ gốc
+         +--> Execute original business logic
          |       |
-         |       +--> Trả kết quả
-         |       +--> Hoặc ném ngoại lệ
+         |       +--> Return result
+         |       +--> Or throw exception
          |
-         +--> Giải phóng tài nguyên trong mọi đường kết thúc
+         +--> Release resources along every exit path
          |
          v
-   Trả kết quả / truyền tiếp lỗi
+   Return result / propagate error
 ```
 
-Lỗi thường nảy sinh khi advice giả định chỉ có đường thành công. Nếu mã dọn dẹp đặt sau lệnh gọi có thể ném ngoại lệ mà không dùng `finally` hoặc cấu trúc tự đóng, phần dọn dẹp có thể bị bỏ qua.
+Bugs often arise when advice assumes only the success path exists. If cleanup code sits after a call that can throw an exception without `finally` or auto-closing constructs, cleanup may be skipped.
 
-Bốn vòng đời cần xác định riêng là: **vòng đời một lần gọi**, **vòng đời một thread/tác vụ**, **vòng đời của đối tượng được chặn**, và **vòng đời instance/classloader của aspect**. Một tham chiếu chỉ cần tồn tại trong một lời gọi có thể thành rò rỉ khi bị lưu vào state sống lâu hơn lời gọi.
+Four distinct lifetimes must be identified separately: **single-invocation lifetime**, **thread/task lifetime**, **intercepted-object lifetime**, and **aspect instance/classloader lifetime**. A reference needed only during one call can become a leak if stored in state outliving that call.
 
-## 2. Phân biệt memory leak với tăng bộ nhớ bình thường
+## 2. Distinguishing Memory Leaks from Normal Memory Growth
 
-Trong môi trường có garbage collector, *memory leak* thường không phải do lập trình viên quên giải phóng thủ công. GC chỉ thu hồi object **không còn truy cập được từ GC roots**. Nếu aspect tiếp tục giữ một tham chiếu mạnh, object có thể sống đến hết vòng đời ứng dụng dù nghiệp vụ đã hoàn tất.
+In garbage-collected environments, a *memory leak* is rarely caused by forgetting manual deallocation. The GC only reclaims objects **no longer reachable from GC roots**. If an aspect keeps holding a strong reference, objects can live until the application shuts down even after business logic completes.
 
-Ví dụ một cache không có giới hạn:
+Example of an unbounded cache:
 
 ```java
-// Mã minh họa, chưa phải chương trình độc lập.
+// Illustrative snippet, not a standalone program.
 private static final Map<String, Object[]> SAVED_ARGS =
         new ConcurrentHashMap<>();
 
@@ -63,62 +63,62 @@ void beforeInvocation(String invocationId, Object[] arguments) {
 }
 ```
 
-Mỗi `arguments` có thể dẫn đến một đồ thị object lớn. Nếu `invocationId` luôn mới và không bao giờ có chính sách xóa, map tăng theo số lượt gọi. Bản thân `ConcurrentHashMap` an toàn cho truy cập đồng thời nhưng **không tự giới hạn kích thước hoặc thời gian sống**.
+Each `arguments` array can lead to a large object graph. If `invocationId` is always unique and there is never an eviction policy, the map grows with call count. `ConcurrentHashMap` itself is safe for concurrent access, yet **does not automatically bound size or lifetime**.
 
-Không phải mọi tăng trưởng heap đều là leak:
+Not all heap growth is a leak:
 
-| Hiện tượng | Cách hiểu |
+| Symptom | Interpretation |
 | --- | --- |
-| Heap tăng rồi ổn định sau warm-up | Có thể do JIT, cache có giới hạn, pool hoặc nhu cầu hợp lệ |
-| Heap tăng giữa các chu kỳ GC nhưng giảm sau GC | Có thể là allocation bình thường |
-| **Live set** sau các lần GC tương đương cứ tăng theo tải, không về mức ổn định | Dấu hiệu đáng điều tra về retained objects |
-| Cache tăng đến giới hạn cấu hình và giữ ổn định | Có thể là hành vi thiết kế, vẫn cần đánh giá dung lượng |
-| Bộ nhớ tiến trình tăng trong khi Java heap ổn định | Cần kiểm tra native memory, thread stacks, direct buffers, mã thư viện hoặc tài nguyên ngoài heap |
+| Heap grows and stabilizes after warm-up | Possibly due to JIT, bounded caches, pools, or legitimate demand |
+| Heap grows between GC cycles then drops after GC | Likely normal allocation churn |
+| **Live set** after comparable GC cycles climbs steadily with load, never stabilizing | Worth investigating for retained objects |
+| Cache grows up to a configured limit and plateaus | Likely intended design, still review capacity sizing |
+| Process memory grows while Java heap remains stable | Check native memory, thread stacks, direct buffers, native libraries, or off-heap resources |
 
-**Live set** là tập object vẫn còn sống sau thu gom; các lần đo phải cùng điều kiện tải và giai đoạn chạy. Không kích hoạt full GC liên tục trên production chỉ để lấy biểu đồ đẹp: việc này có thể tạo độ trễ đáng kể và làm thay đổi hiện tượng đang điều tra.
+**Live set** refers to objects remaining alive after collection; measurements must share identical load conditions and execution phases. Do not trigger repeated full GCs in production just to get clean graphs: doing so can introduce severe latency spikes and distort the phenomenon under investigation.
 
-### 2.1. Những nguồn giữ tham chiếu hay gặp trong aspect
+### 2.1. Common Reference-Retention Sources in Aspects
 
-**State của aspect sống lâu:** instance hoặc trường `static` có thể giữ request, argument, result, exception, context hay danh sách listeners. Vòng đời cụ thể của instance phụ thuộc cách aspect được tạo và gắn với đối tượng/điểm cắt. Không giả định mọi aspect là singleton, cũng không giả định chúng đều tạo mới mỗi lời gọi.
+**Long-lived aspect state:** instance or `static` fields may hold requests, arguments, results, exceptions, contexts, or listener lists. Specific instance lifecycles depend on how aspects are instantiated and bound to objects/pointcuts. Never assume every aspect is a singleton, nor assume each is instantiated per call.
 
-**ThreadLocal không được dọn:** thread pool thường tái sử dụng thread. Nếu advice `set(...)` nhưng quên `remove()` hoặc phục hồi giá trị cũ, dữ liệu của request trước có thể còn trong thread và hiện diện ở request sau. Việc key `ThreadLocal` có weak reference ở cấu trúc nội bộ không khiến value lớn được dọn ngay, và không thay thế nghĩa vụ cleanup.
+**Uncleaned ThreadLocals:** thread pools reuse threads. If advice calls `set(...)` yet forgets `remove()` or restoring previous values, data from an earlier request can remain on the thread and surface in subsequent requests. Internal weak references on `ThreadLocal` keys do not immediately collect large values and do not replace explicit cleanup duties.
 
-**Cache thiếu chính sách vòng đời:** cache phản chiếu metadata phương thức đôi khi hữu ích, nhưng cache theo từng argument hoặc request ID dễ không giới hạn. Cần hiểu key/value nào giữ những gì. `WeakHashMap` không phải thuốc chữa chung: value có thể tham chiếu ngược về key; trong trường hợp đó key vẫn có thể được giữ sống qua value.
+**Caches lacking lifecycle policies:** caching reflective method metadata can be helpful, whereas caching by argument or request ID easily becomes unbounded. Know what each key and value retains. `WeakHashMap` is not a universal cure: values can reference keys indirectly, keeping keys alive through values.
 
-**Callback và listener:** đăng ký listener tại mỗi join point rồi không hủy đăng ký làm nơi phát sự kiện giữ callback; callback có thể giữ đối tượng nghiệp vụ qua closure.
+**Callbacks and listeners:** registering listeners at every join point without deregistering leaves event emitters holding callbacks; callbacks can retain business objects via closures.
 
-**Lưu invocation/context vào queue hoặc task dài hạn:** lambda/future/tracing event có thể capture `this`, `args`, request hoặc đối tượng lớn. Hàng đợi logging/tracing không giới hạn hoặc consumer bị chậm cũng làm số tham chiếu tăng nhanh.
+**Storing invocations/contexts in queues or long-lived tasks:** lambdas/futures/tracing events can capture `this`, `args`, requests, or large objects. Unbounded logging/tracing queues or slow consumers also cause references to pile up rapidly.
 
-**Đệ quy do pointcut quá rộng:** advice chặn cả formatter, logger hoặc bản thân API giám sát có thể tạo vòng gọi, nhiều object hoặc nhiều task ngoài dự kiến. Cần loại trừ các vùng nội bộ.
+**Recursion from overly broad pointcuts:** advice intercepting formatters, loggers, or monitoring APIs themselves can trigger call loops, excess objects, or unexpected tasks. Exclude internal infrastructure regions.
 
-**Classloader/module được thay thế:** registry hoặc cache sống toàn tiến trình giữ `Class`, `Method`, aspect instance hay callback của classloader cũ có thể khiến classloader chưa thể giải phóng. Đây là tình huống cần chú ý trong ứng dụng có nạp lại thành phần động.
+**Replaced classloaders/modules:** process-wide registries or caches holding `Class`, `Method`, aspect instances, or callbacks from an old classloader can prevent that classloader from being reclaimed. Watch closely for this in applications with dynamic module reloading.
 
-## 3. Khóa bị giữ quá lâu: triệu chứng và nguyên nhân
+## 3. Locks Held Too Long: Symptoms and Causes
 
-Khóa bảo vệ trạng thái dùng chung nhưng gây tác động xấu nếu phạm vi khóa rộng hơn phần trạng thái cần bảo vệ, hoặc đường lỗi bỏ qua giải phóng.
+Locks protect shared state, yet harm systems when the locked scope exceeds the state needing protection or when failure paths skip unlocking.
 
-Phân biệt:
+Distinguish:
 
-- **Contention**: nhiều thread phải chờ một khóa, dù cuối cùng vẫn lấy được.
-- **Long hold time**: một thread giữ khóa quá lâu, thường do I/O, serialize lớn, sleep, callback hoặc gọi nghiệp vụ bên trong vùng khóa.
-- **Deadlock**: các thread tạo chu trình chờ tài nguyên, không thể tiếp tục nếu không có can thiệp hoặc timeout thích hợp.
-- **Starvation**: một số thread liên tục không nhận được cơ hội thực thi hoặc lấy tài nguyên, dù hệ thống vẫn có tiến triển.
-- **Lock leak / unreleased permit**: mã quên unlock hoặc quên trả semaphore permit trên một đường đi. Với một số loại lock, thread kết thúc mà không unlock vẫn có thể khiến công việc khác mắc kẹt.
+- **Contention:** multiple threads wait on a lock, even though they eventually acquire it.
+- **Long hold time:** one thread holds a lock too long, often due to I/O, heavy serialization, sleep, callbacks, or business calls inside the critical section.
+- **Deadlock:** threads form a circular wait on resources and cannot proceed without external intervention or appropriate timeouts.
+- **Starvation:** certain threads repeatedly fail to get execution time or resources even while the system overall makes progress.
+- **Lock leak / unreleased permit:** code forgets to unlock or return a semaphore permit along a path. With some lock types, a thread terminating without unlocking can leave other work stuck.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
-// Mã minh họa, chưa phải chương trình độc lập.
+// Illustrative snippet, not a standalone program.
 lock.lock();
-Object result = proceed();  // Có thể ném ngoại lệ.
-lock.unlock();              // Có thể không bao giờ chạy!
+Object result = proceed();  // May throw an exception.
+lock.unlock();              // May never run!
 return result;
 ```
 
-Thay bằng:
+Replace with:
 
 ```java
-// Mã minh họa, chưa phải chương trình độc lập.
+// Illustrative snippet, not a standalone program.
 lock.lock();
 try {
     return proceed();
@@ -127,83 +127,83 @@ try {
 }
 ```
 
-Nhưng `finally` chỉ đảm bảo thao tác unlock được *thử thực hiện*: người viết vẫn phải xác định đúng thread sở hữu, đúng khóa, đúng số lần reentrant acquisition và thời điểm acquire thành công. Không unlock một khóa chưa lấy được.
+Yet `finally` only guarantees unlocking is *attempted*: the author must still ensure the owning thread, lock instance, reentrant acquisition count, and acquisition success match properly. Never unlock a lock that was never acquired.
 
-### 3.1. Có unlock đúng vẫn có thể chậm
+### 3.1. Unlocking Properly Can Still Be Slow
 
 ```java
-// Mã minh họa, chưa phải chương trình độc lập.
+// Illustrative snippet, not a standalone program.
 lock.lock();
 try {
     serializeEntireRequest();
-    sendToRemoteLogSink();    // Có thể bị chặn bởi mạng.
+    sendToRemoteLogSink();    // Can block on network.
     return proceed();
 } finally {
     lock.unlock();
 }
 ```
 
-Ở đây khóa được nhả trên đường thoát, nhưng bị giữ suốt quá trình tạo payload, truy cập mạng và gọi nghiệp vụ. Chỉ một sink chậm cũng có thể khiến hàng loạt lời gọi nối đuôi chờ khóa.
+Here the lock is released on exit, yet held throughout payload construction, network I/O, and business logic. Even one slow sink can cause a queue of calls to pile up waiting on the lock.
 
-Thiết kế tốt hơn là chỉ khóa **đoạn thật sự cập nhật trạng thái dùng chung**, tạo bản ghi an toàn và gửi log ngoài critical section nếu tính đúng đắn cho phép. Nếu cần nhất quán dữ liệu, có thể chụp snapshot nhỏ trong khóa rồi xử lý snapshot sau khi nhả khóa. Không tùy ý chuyển thao tác phụ thuộc tính nguyên tử ra ngoài khóa.
+A better design locks **only the section actually updating shared state**, builds safe records, and emits logs outside the critical section if correctness permits. When consistency requires it, take a small snapshot under the lock and process it after releasing the lock. Never arbitrarily move operations that rely on atomicity outside the lock.
 
-### 3.2. Thứ tự khóa và tính tái nhập
+### 3.2. Lock Ordering and Reentrancy
 
-AOP khiến thứ tự khóa phức tạp hơn khi có nhiều advice lồng nhau:
+AOP complicates lock ordering when multiple advices nest:
 
 ```text
-Thread A: Advice X lấy lock L1 → nghiệp vụ → đợi L2
-Thread B: Advice Y lấy lock L2 → callback → đợi L1
-=> Có thể hình thành vòng chờ L1 ↔ L2.
+Thread A: Advice X acquires lock L1 → business logic → waits for L2
+Thread B: Advice Y acquires lock L2 → callback → waits for L1
+=> Can form a circular wait L1 ↔ L2.
 ```
 
-Các biện pháp:
+Countermeasures:
 
-1. Xác định **thứ tự lấy khóa toàn cục** nhất quán nếu có nhiều khóa.
-2. Tránh gọi mã nghiệp vụ tùy ý, callback hay I/O trong vùng khóa.
-3. Với khóa hỗ trợ timeout, dùng `tryLock(timeout, unit)` và có cách xử lý timeout; không giả định timeout tự xử lý deadlock.
-4. Chỉ dùng khóa reentrant khi thực sự phù hợp; không phải mọi cơ chế khóa đều hỗ trợ cùng một thread lấy lại.
-5. Ghi nhận lock wait time, hold time và số timeout. Tránh ghi log quá nhiều ngay bên trong lock đang nghi ngờ.
-6. Kiểm tra advice chạy theo thứ tự nào. Kết quả phụ thuộc thứ tự bọc và cách triển khai AOP; không suy diễn chỉ từ tên advice.
+1. Establish a consistent **global lock acquisition order** when multiple locks exist.
+2. Avoid invoking arbitrary business code, callbacks, or I/O while holding locks.
+3. For locks supporting timeouts, use `tryLock(timeout, unit)` with proper timeout handling; do not assume timeouts automatically prevent deadlock bugs.
+4. Use reentrant locks only when genuinely appropriate; not every lock mechanism supports re-acquisition by the same thread.
+5. Track lock wait time, hold time, and timeout counts. Avoid verbose logging right inside a suspected lock.
+6. Verify which order advices execute in. Outcomes depend on wrapping order and AOP implementation; never infer order solely from advice names.
 
-Với monitor Java dùng `synchronized`, JVM tự giải phóng monitor khi thoát khối, kể cả khi có ngoại lệ. Tuy vậy mã vẫn có thể giữ monitor quá lâu; đây là vấn đề về **phạm vi và độ dài**, chứ không nhất thiết là “quên unlock”. Còn `ReentrantLock` yêu cầu người dùng gọi `unlock()` chính xác.
+With Java monitors using `synchronized`, the JVM automatically releases the monitor on block exit, even on exceptions. Even so, code can hold a monitor too long; that is an issue of **scope and duration**, not necessarily "forgetting to unlock". By contrast, `ReentrantLock` requires explicit, exact `unlock()` calls.
 
-## 4. Tài nguyên giữ quá lâu: xác định ai sở hữu và ai giải phóng
+## 4. Resources Held Too Long: Identify Who Owns and Who Releases
 
-Tài nguyên ngoài heap thường có chi phí hữu hạn: file descriptor, socket, DB connection, direct buffer, semaphore permit, thread, session hoặc handle hệ điều hành. Advice dùng một tài nguyên không đúng vòng đời có thể khiến hệ thống hết kết nối dù heap vẫn bình thường.
+Off-heap resources carry finite quotas: file descriptors, sockets, DB connections, direct buffers, semaphore permits, threads, sessions, or OS handles. Advice mismanaging resource lifetimes can exhaust connections even when heap looks healthy.
 
-Nên lập bảng ownership trước khi triển khai:
+Create an ownership table before implementing:
 
-| Tài nguyên | Ai tạo hoặc mượn? | Ai được phép kết thúc? | Vòng đời đúng |
+| Resource | Who Creates or Borrows? | Who May Close/Release? | Correct Lifetime |
 | --- | --- | --- | --- |
-| File hoặc stream do advice mở | Advice | Advice | Một lần advice / một scope |
-| Context tạm trong `ThreadLocal` | Advice thiết lập | Advice phục hồi | Scope đang thực thi |
-| DB connection do nghiệp vụ truyền vào | Nghiệp vụ/caller | Chủ sở hữu hợp đồng | Theo hợp đồng của caller |
-| Lock do advice lấy | Advice | Thread đã lấy đúng lock | Critical section |
-| Trace span do advice bắt đầu | Advice | Advice | Phải hoàn tất cả trên đường lỗi |
-| Executor/hàng đợi dùng chung | Thành phần quản lý ứng dụng | Thành phần quản lý ứng dụng | Suốt vòng đời thành phần |
+| File or stream opened by advice | Advice | Advice | Single advice execution / one scope |
+| Temporary context in `ThreadLocal` | Advice sets | Advice restores | Active execution scope |
+| DB connection passed by business logic | Business logic/caller | Contract owner | Per caller's contract |
+| Lock acquired by advice | Advice | Thread that acquired the lock | Critical section |
+| Trace span started by advice | Advice | Advice | Must finish even on error paths |
+| Shared executor/queue | Application lifecycle manager | Application lifecycle manager | Entire component lifetime |
 
-Nguyên tắc: **người sở hữu tài nguyên phải kết thúc tài nguyên theo hợp đồng của nó**. Một advice không được tự đóng stream, result hoặc connection do caller sở hữu chỉ vì “muốn dọn dẹp”. Điều đó làm thay đổi hành vi ứng dụng và có thể gây lỗi khó đoán.
+Rule: **the resource owner must terminate the resource according to its contract**. Advice must never close streams, results, or connections owned by the caller merely "to tidy up". That alters application behavior and causes hard-to-diagnose failures.
 
-Với tài nguyên `AutoCloseable` thuộc quyền advice, sử dụng `try-with-resources`:
+For `AutoCloseable` resources owned by advice, use `try-with-resources`:
 
 ```java
-// Mã minh họa, chưa phải chương trình độc lập.
+// Illustrative snippet, not a standalone program.
 try (ResourceScope resource = openAdviceResource()) {
     return proceed();
 }
 ```
 
-Nếu `proceed()` ném lỗi và `close()` cũng ném lỗi, Java try-with-resources giữ lỗi từ body làm ngoại lệ chính, đồng thời thêm lỗi đóng vào các *suppressed exceptions*. Cần kiểm tra cơ chế báo lỗi thực tế, nhưng tránh thay đổi ngoại lệ nghiệp vụ chỉ để báo lỗi telemetry.
+If `proceed()` throws and `close()` also throws, Java `try-with-resources` preserves the body's exception as primary and attaches the close error as a *suppressed exception*. Verify actual error-reporting behavior, avoiding masking business exceptions merely to report telemetry errors.
 
-Các sai lầm khác: mở scope sớm nhưng giải phóng rất muộn sau khi response hoàn tất; mượn connection rồi giữ trong callback bất đồng bộ không có owner rõ; trì hoãn close đến finalize/GC; tạo thread/Executor trong mỗi lần advice mà không shutdown; giới hạn queue lớn đến mức backpressure đến quá muộn.
+Other pitfalls: opening scopes early yet releasing late after response completion; borrowing connections and holding them inside async callbacks with unclear ownership; deferring close to finalizers/GC; creating threads/Executors per advice call without shutting them down; sizing queues so large that backpressure arrives too late.
 
-## 5. ThreadLocal và tác vụ bất đồng bộ
+## 5. ThreadLocal and Asynchronous Tasks
 
-Một tình huống rò rỉ ngữ cảnh điển hình:
+A classic context-leak scenario:
 
 ```java
-// Mã minh họa, chưa phải chương trình độc lập.
+// Illustrative snippet, not a standalone program.
 static final ThreadLocal<RequestContext> CURRENT = new ThreadLocal<>();
 
 void before(RequestContext context) {
@@ -211,14 +211,14 @@ void before(RequestContext context) {
 }
 
 Object around() throws Throwable {
-    return proceed();  // Nếu không dọn, thread pool có thể giữ context.
+    return proceed();  // If uncleaned, thread pool may retain context.
 }
 ```
 
-Mã an toàn hơn phải **phục hồi giá trị trước đó**, không chỉ xóa vô điều kiện nếu có lời gọi AOP lồng nhau:
+Safer code must **restore the previous value**, not merely clear unconditionally when AOP calls can nest:
 
 ```java
-// Mã minh họa, chưa phải chương trình độc lập.
+// Illustrative snippet, not a standalone program.
 RequestContext previous = CURRENT.get();
 CURRENT.set(current);
 try {
@@ -232,13 +232,13 @@ try {
 }
 ```
 
-Khi xử lý chuyển sang thread khác, `ThreadLocal` thông thường không tự chuyển context giữa các thread. Cần quản lý việc truyền context theo mô hình task/executor cụ thể, kết thúc scope tại nơi nó được thiết lập và tránh lưu tham chiếu đến toàn bộ request trong task dài hạn. Việc tự động copy toàn bộ context có thể làm rò rỉ dữ liệu hoặc kéo dài vòng đời nếu không có chính sách rõ ràng.
+When work moves to another thread, standard `ThreadLocal` does not automatically transfer context across threads. Manage context propagation explicitly per task/executor model, close scopes where they were opened, and avoid capturing full request graphs in long-lived tasks. Automatically copying entire contexts can leak data or extend lifetimes without clear policies.
 
-## 6. Ví dụ Java 17+: cleanup đúng cả khi nghiệp vụ thất bại
+## 6. Java 17+ Example: Cleaning Up Properly Even When Business Logic Fails
 
-Ví dụ dưới đây dùng `java.lang.reflect.Proxy` để mô phỏng một lớp chặn lời gọi kiểu around advice. Proxy này làm việc với interface và **không biểu diễn mọi khả năng của một hệ thống AOP**. Điểm cần quan sát là: advice tự sở hữu một resource, lấy khóa, gắn context tạm; sau khi lời gọi thành công hoặc thất bại, cả ba đều được dọn đúng vòng đời.
+The example below uses `java.lang.reflect.Proxy` to simulate an around-advice interception layer. This proxy operates on interfaces and **does not represent all capabilities of a full AOP system**. Observe that the advice owns a resource, acquires a lock, and sets temporary context; whether the call succeeds or fails, all three are cleaned up according to their lifetimes.
 
-Tạo file `AdviceLifetimeDemo.java`:
+Create file `AdviceLifetimeDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationHandler;
@@ -303,7 +303,7 @@ public class AdviceLifetimeDemo {
                     try {
                         return method.invoke(target, args);
                     } catch (InvocationTargetException ex) {
-                        // Giữ nguyên ngoại lệ gốc từ nghiệp vụ.
+                        // Preserve original exception from business logic.
                         throw ex.getCause();
                     }
                 }
@@ -344,14 +344,14 @@ public class AdviceLifetimeDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ```bash
 javac AdviceLifetimeDemo.java
 java AdviceLifetimeDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 result=ok
@@ -361,200 +361,200 @@ lockReleased=true
 contextRestored=true
 ```
 
-Giải thích:
+Explanation:
 
-- `tryLock(200, TimeUnit.MILLISECONDS)` đặt một giới hạn chờ lấy khóa, thay vì chờ vô hạn. Biến `acquired` giúp chỉ nhả khóa khi đã lấy thành công.
-- `try-with-resources` gọi `close()` cho `AdviceResource` trên cả hai đường hoàn thành. Bộ đếm giả lập chứng minh có hai lượt mở và hai lượt đóng, nhưng **không chứng minh mọi tài nguyên thật đã được giải phóng**.
-- `finally` bảo đảm khối dọn lock và `ThreadLocal` chạy kể cả khi target ném lỗi.
-- `InvocationTargetException` là wrapper từ lời gọi reflection; `getCause()` được chuyển tiếp để caller nhận đúng lỗi nghiệp vụ.
-- `TRACE` được phục hồi về giá trị trước đó; trong chương trình demo nó ban đầu bằng `null`, nên sau mọi lượt gọi kết quả kiểm tra là `true`.
+- `tryLock(200, TimeUnit.MILLISECONDS)` sets a bounded wait instead of waiting forever. The `acquired` flag ensures unlocking happens only if acquisition succeeded.
+- `try-with-resources` invokes `close()` on `AdviceResource` on both completion paths. Mock counters prove two opens and two closes, though they **do not prove every real resource was released**.
+- `finally` guarantees lock and `ThreadLocal` cleanup run even when the target throws.
+- `InvocationTargetException` is the reflection-call wrapper; `getCause()` is forwarded so the caller receives the real business error.
+- `TRACE` is restored to its prior value; in the demo it started as `null`, so after every call the check prints `true`.
 
-Ví dụ cố ý chứa khóa để minh họa cleanup, **không khuyến nghị bọc khóa quanh toàn bộ nghiệp vụ trong mọi aspect**. Trong ứng dụng thực tế, vùng khóa cần hẹp, phù hợp ownership và tính đúng đắn. Nếu việc dọn tài nguyên tự ném lỗi, cần chính sách xử lý riêng để giữ khả năng chẩn đoán và tránh vô tình che lỗi gốc; ví dụ có `close()` không ném lỗi nhằm làm rõ vòng đời.
+The example intentionally includes a lock to demonstrate cleanup, **not to recommend wrapping business logic inside locks in every aspect**. In real applications, lock scopes must be narrow and match ownership and correctness needs. If resource cleanup itself can throw, establish an explicit policy to preserve diagnosability and avoid masking the primary error; the demo uses a non-throwing `close()` to keep lifetime rules clear.
 
-## 7. Điều tra rò rỉ bộ nhớ có hệ thống
+## 7. Systematic Memory Leak Investigation
 
-Đừng suy ra nguyên nhân chỉ từ biểu đồ heap tăng. Điều tra theo các bước để tránh kết luận sai:
+Never infer root causes solely from a rising heap chart. Investigate step-by-step to avoid wrong conclusions:
 
-### Bước 1 — Xác nhận triệu chứng và mốc phát sinh
+### Step 1 — Confirm Symptoms and Onset Milestones
 
-Ghi nhận thời điểm bắt đầu, tải, phiên bản, lượng request, những pointcut mới thêm, thời gian chạy, heap đã cấp phát và mức GC. So sánh cùng lưu lượng trước/sau khi bật advice nếu có thể. Chú ý thay đổi về loại payload, số worker thread và cấu hình cache/queue.
+Record start time, load, build version, request volume, newly added pointcuts, uptime, allocated heap, and GC activity. Compare identical traffic before and after enabling advice if possible. Watch changes in payload types, worker thread counts, and cache/queue settings.
 
-### Bước 2 — Xác định vùng bộ nhớ tăng
+### Step 2 — Identify Which Memory Region Is Growing
 
-Phân biệt:
+Distinguish:
 
-- Java heap: object tham số, context, map, buffer, task.
-- Native/off-heap: direct buffer, thread stack, native allocations.
-- Tài nguyên kernel và pool: file descriptor, socket, DB connection, thread.
+- Java heap: argument objects, contexts, maps, buffers, tasks.
+- Native/off-heap: direct buffers, thread stacks, native allocations.
+- Kernel and pool resources: file descriptors, sockets, DB connections, threads.
 
-Chỉ xem `Runtime.totalMemory()` hoặc mức RAM hệ điều hành là không đủ để quy kết memory leak Java heap.
+Checking only `Runtime.totalMemory()` or OS-level RAM usage is insufficient to blame a Java heap memory leak.
 
-### Bước 3 — Kiểm tra xu hướng đối tượng sống
+### Step 3 — Inspect Live-Object Trends
 
-Có thể dùng công cụ JDK và trình quan sát JVM phù hợp:
+Use appropriate JDK tools and JVM observers:
 
 ```bash
-# Xác định Java process phù hợp.
+# Identify the relevant Java process.
 jcmd -l
 
-# Quan sát histogram các class đang tồn tại (tác động tùy tùy chọn/JDK).
+# Inspect class histogram of live objects (impact depends on options/JDK).
 jcmd <PID> GC.class_histogram
 
-# Thu thập heap dump để phân tích bằng công cụ heap.
+# Capture a heap dump for heap analysis tooling.
 jcmd <PID> GC.heap_dump /path/to/aspect-heap.hprof
 
-# Quan sát thông tin thread nếu nghi có khóa hoặc task bị giữ.
+# Inspect thread states if locks or retained tasks are suspected.
 jcmd <PID> Thread.print
 ```
 
-Các lệnh minh họa dùng placeholder `<PID>` và đường dẫn; cần thay bằng giá trị thật. Một số thao tác như heap dump, live-object inspection có thể tạm dừng ứng dụng, tiêu tốn tài nguyên lớn và sinh file chứa dữ liệu nhạy cảm. Thực hiện có kiểm soát, ưu tiên staging hoặc thời điểm vận hành phù hợp. Tên tùy chọn và mức hỗ trợ phụ thuộc JDK.
+These illustrative commands use placeholders `<PID>` and file paths; replace with real values. Operations like heap dumps and live-object inspections can pause the application, consume heavy resources, and produce files containing sensitive data. Run under control, preferring staging or safe maintenance windows. Flag names and support depend on JDK version.
 
-Để phân tích sâu, xem **GC roots**, **retained size** và **dominator tree** trong công cụ heap. Một object có *shallow size* nhỏ như entry của map có thể gián tiếp giữ một đồ thị dữ liệu lớn; retained size giúp đánh giá lượng bộ nhớ sẽ có khả năng được giải phóng nếu bỏ được đường giữ tương ứng.
+For deep analysis, examine **GC roots**, **retained size**, and the **dominator tree** in a heap analyzer. An object with tiny *shallow size* like a map entry can indirectly retain a huge object graph; retained size shows how much memory could be freed if that retention path is broken.
 
-### Bước 4 — Tìm đường giữ object
+### Step 4 — Trace Object Retention Paths
 
-Các chuỗi giữ tham chiếu đáng kiểm tra:
+Reference chains worth checking:
 
 ```text
 GC root
-  → static field của AspectRegistry
+  → static field of AspectRegistry
   → Map<invocationId, Object[]>
   → arguments
-  → request payload lớn
+  → large request payload
 
 GC root
   → thread pool worker
   → ThreadLocalMap
   → RequestContext
-  → object graph của request cũ
+  → object graph of old request
 
 GC root
-  → hàng đợi tác vụ/logging
-  → callback hoặc event
+  → task/logging queue
+  → callback or event
   → captured request / target
 ```
 
-Nếu classloader cũ không được thu hồi, kiểm tra cache, callback hoặc registry sống lâu hơn classloader có giữ `Class`/`Method` hay instance cũ hay không.
+If old classloaders are not reclaimed, check whether caches, callbacks, or registries outliving the classloader hold old `Class`/`Method` references or instances.
 
-### Bước 5 — Kiểm chứng giả thuyết bằng thay đổi có mục tiêu
+### Step 5 — Verify Hypotheses with Targeted Changes
 
-Chẳng hạn, thêm chính sách giới hạn cache, đảm bảo `ThreadLocal` được dọn hoặc ngăn advice capture object lớn. Dưới cùng mức tải, đo lại live set, số object, allocation rate và CPU. Chỉ kết luận lỗi đã sửa khi đường giữ đã bị xóa và số liệu ổn định; việc tăng kích thước heap chỉ có thể che giấu vấn đề.
+For instance, add cache size/eviction policies, ensure `ThreadLocal` cleanup, or stop advice from capturing large objects. Under identical load, re-measure live set, object counts, allocation rate, and CPU. Declare the bug fixed only once the retention path is gone and metrics stabilize; merely increasing heap size can just mask the leak.
 
-## 8. Điều tra khóa bị giữ lâu hoặc deadlock
+## 8. Investigating Long-Held Locks or Deadlocks
 
-**Thread dump** và **Java Flight Recorder (JFR)** hữu ích khi nhiều thread đứng chờ. Cần quan sát nhiều thời điểm vì một snapshot có thể không đại diện toàn bộ quá trình.
+**Thread dumps** and **Java Flight Recorder (JFR)** help when many threads stall waiting. Capture multiple snapshots over time because a single snapshot may not represent the whole timeline.
 
-Ví dụ lệnh chụp trạng thái:
+Example diagnostic commands:
 
 ```bash
 jcmd <PID> Thread.print
 
-# Khởi chạy recording JFR trên JVM đang chạy, khi phù hợp.
+# Start a JFR recording on a running JVM, when appropriate.
 jcmd <PID> JFR.start name=aspect-diagnostics settings=profile duration=60s filename=/path/to/aspect.jfr
 ```
 
-Phân tích kết quả để tìm:
+Analyze outputs for:
 
-- Thread ở `BLOCKED` khi tranh chấp monitor, hoặc `WAITING`/`TIMED_WAITING` ở cơ chế chờ tương ứng; **trạng thái thread đơn lẻ không chứng minh deadlock**.
-- Stack trace có advice/pointcut liên quan trước khi gọi I/O, serializer hoặc thực thi nghiệp vụ.
-- Lock identity, thread owner, vị trí acquisition và chu trình chờ; tính sẵn có của dữ liệu owner tùy loại lock và công cụ.
-- Khoảng thời gian bị block, tỷ lệ contention, số lần timeout và phần thời gian thực thi bên trong critical section.
-- Hệ quả qua throughput, `p95/p99` và số task đang đợi.
+- Threads in `BLOCKED` on monitor contention, or `WAITING`/`TIMED_WAITING` on corresponding waiting mechanisms; **a single thread state alone does not prove deadlock**.
+- Stack traces showing aspect/advice frames right before I/O, serialization, or business execution.
+- Lock identities, owner threads, acquisition sites, and wait cycles; owner-data availability depends on lock type and tooling.
+- Blocked durations, contention rates, timeout counts, and time spent inside critical sections.
+- Impact on throughput, `p95/p99`, and queued task counts.
 
-Java có `ThreadMXBean.findDeadlockedThreads()` để tìm deadlock liên quan đến monitor và ownable synchronizers được hỗ trợ. Kết quả `null` **không bảo đảm không có** deadlock ở mọi loại tài nguyên, chẳng hạn chờ network, DB lock hay chu trình ở cơ chế tự viết. Đồng thời, contention hoặc wait kéo dài không có chu trình vẫn có thể gây treo nghiệp vụ.
+Java offers `ThreadMXBean.findDeadlockedThreads()` to detect deadlocks involving monitors and supported ownable synchronizers. A `null` result **does not guarantee no deadlock** across all resource kinds, such as network waits, DB locks, or custom wait cycles. Moreover, heavy contention or long waits without cycles can still stall business operations.
 
-### 8.1. Xác định khóa từ trạng thái thread
+### 8.1. Identifying Locks from Thread States
 
-Một cách tiếp cận thực tế:
+A practical approach:
 
-1. Chụp thread dump/JFR tại lúc hệ thống chậm, ghi lại thời gian và tải.
-2. Nhóm thread đang chờ cùng lock/condition; tìm thread giữ khóa nếu có thông tin.
-3. Kiểm tra stack frame của owner: có đang làm logging, serialize, I/O hay callback bên trong advice không?
-4. Kiểm tra thứ tự các advice và các khóa mà mỗi thành phần đang giữ.
-5. Giới hạn vùng khóa, bỏ I/O khỏi vùng khóa hoặc bổ sung timeout khi phù hợp hợp đồng.
-6. Đo lại wait time, hold time, throughput và percentile độ trễ.
+1. Capture thread dumps/JFR during slowdowns, recording timestamp and load.
+2. Group threads waiting on the same lock/condition; find the holding thread if available.
+3. Inspect the owner's stack frames: is it doing logging, serialization, I/O, or callbacks inside advice?
+4. Check advice ordering and which locks each component holds.
+5. Shrink locked regions, move I/O outside locks, or add timeouts where contracts allow.
+6. Re-measure wait time, hold time, throughput, and latency percentiles.
 
-Cẩn trọng: vì thread pool có nhiều tác vụ liên tục, một thread dump tại thời điểm khác có thể chỉ ra task khác. Nên đối chiếu theo timestamp, trace ID và dữ liệu recording thay vì gán nguyên nhân từ một frame xuất hiện ngẫu nhiên.
+Caution: because thread pools continuously run new tasks, a thread dump at a slightly different moment may show a different task. Correlate via timestamps, trace IDs, and recording data rather than blaming a randomly sampled frame.
 
-## 9. Điều tra tài nguyên ngoài heap hoặc tài nguyên hệ điều hành
+## 9. Investigating Off-Heap or OS-Level Resources
 
-Với file/socket/connection bị giữ lâu, heap dump có thể chỉ thấy wrapper Java mà không trực tiếp phản ánh số handle hệ điều hành. Cần thêm các chỉ số:
+For long-held files/sockets/connections, heap dumps may show only Java wrappers without directly reflecting OS handle counts. Track additional metrics:
 
-| Dấu hiệu | Dữ liệu cần đo | Nguyên nhân AOP có thể có |
+| Symptom | Data to Measure | Possible AOP Cause |
 | --- | --- | --- |
-| Số file descriptor tăng đều | Số FD theo thời gian, tệp/socket đang mở | Advice mở sink/stream mỗi lần nhưng không đóng |
-| Pool kết nối cạn | Active, idle, waiters, acquisition timeout | Mượn kết nối quá lâu hoặc bỏ qua return |
-| Queue/tác vụ phình to | Queue depth, enqueue rate, consumer rate | Advice tạo event nhanh hơn sink xử lý |
-| Số thread tăng bất thường | Live threads, thread state, executor lifecycle | Advice tạo executor/thread mới theo mỗi lời gọi |
-| Direct/native memory tăng | Native memory, direct buffer statistics | Buffer hoặc native handle được giữ quá lâu |
-| Semaphore permit không hồi phục | Available permits, waiters, error path | Một nhánh advice không trả permit |
+| File descriptors climb steadily | FD count over time, open files/sockets | Advice opens sinks/streams per call without closing |
+| Connection pool exhaustion | Active, idle, waiters, acquisition timeouts | Borrowing connections too long or missing return paths |
+| Task/event queues bloat | Queue depth, enqueue rate, consumer rate | Advice produces events faster than sink drains |
+| Abnormal thread count growth | Live threads, thread states, executor lifecycle | Advice spawns new executors/threads per call |
+| Direct/native memory climbs | Native memory tracking, direct buffer stats | Buffers or native handles retained too long |
+| Semaphore permits never recover | Available permits, waiters, error paths | An advice branch fails to release permits |
 
-**Chủ sở hữu** là thông tin quan trọng nhất. Đối chiếu điểm acquire/open và release/close ở mọi đường success, failure, cancellation, timeout và interruption. Một số tác vụ bất đồng bộ hoàn tất sau khi around advice trả về; cần chuyển ownership một cách tường minh thay vì đóng tài nguyên quá sớm hoặc bỏ mặc không ai đóng.
+**Ownership** is the decisive fact. Match acquire/open points with release/close points across every path: success, failure, cancellation, timeout, and interruption. Some async tasks finish after around advice returns; transfer ownership explicitly instead of closing resources prematurely or leaving nobody responsible for closing them.
 
-## 10. Chẩn đoán AOP mà không tạo thêm lỗi
+## 10. Diagnosing AOP Without Creating Additional Bugs
 
-Việc thêm advice để “quan sát tất cả” có thể tự gây memory leak, contention hoặc overhead. Các quy tắc tối thiểu:
+Adding advice to "observe everything" can itself introduce memory leaks, contention, or overhead. Minimum safeguards:
 
-- Chọn pointcut đủ hẹp; tránh advice nội bộ logger, serializer, heap sampler, metric recorder hoặc chính mã chẩn đoán.
-- Ưu tiên đếm sự kiện, kích thước, trạng thái và thời lượng. Không giữ nguyên object request/result trong collection dài hạn để “xem sau”.
-- Nếu cần log lỗi, chọn trường an toàn; tránh gọi `toString()` hoặc serialize toàn bộ object trên đường đang thiếu bộ nhớ.
-- Đặt giới hạn cứng cho kích thước buffer/cache/queue; có metric cho số lần drop/backpressure.
-- Giữ observer không phụ thuộc trực tiếp vào chính đối tượng nó đang theo dõi nếu có thể, và quản lý vòng đời listener.
-- Không ném ngoại lệ mới che ngoại lệ nghiệp vụ chỉ vì hệ thống telemetry hỏng.
-- Xem xét tác động của logging dưới khóa: lời gọi quan sát có thể làm thời gian giữ khóa dài hơn và bóp méo phép đo.
-- Nếu cần tương quan giữa nhiều thread, tạo context ngắn gọn, truyền tường minh theo task và dọn sạch đúng scope.
+- Keep pointcuts narrow enough; avoid intercepting internal loggers, serializers, heap samplers, metric recorders, or diagnostic code itself.
+- Prefer counting events, sizes, statuses, and durations. Do not retain raw request/result objects in long-lived collections "for later inspection".
+- When logging errors, pick safe fields; avoid calling `toString()` or serializing whole objects while already running out of memory.
+- Enforce hard bounds on buffers/caches/queues; expose metrics for drops/backpressure.
+- Keep observers decoupled from directly mutating or retaining observed objects when possible, and manage listener lifecycles.
+- Never throw new exceptions that mask business errors simply because telemetry failed.
+- Evaluate logging under locks: observation calls can lengthen lock hold times and skew measurements.
+- When cross-thread correlation is needed, create compact contexts, propagate explicitly per task, and clean up at exact scope boundaries.
 
-## 11. Quy trình kiểm thử dành cho aspect quản lý trạng thái/tài nguyên
+## 11. Testing Protocol for Stateful/Resource-Managing Aspects
 
-Để tránh chỉ thử “happy path”, lập ma trận các trường hợp:
+To avoid testing only the "happy path", build a test matrix:
 
-| Tình huống | Phải xác nhận |
+| Case | Must Verify |
 | --- | --- |
-| Lời gọi thành công | Trả đúng kết quả, release/close đúng một lần |
-| Nghiệp vụ ném ngoại lệ | Truyền tiếp đúng lỗi, vẫn dọn tài nguyên |
-| Không lấy được khóa | Không unlock nhầm; context đã phục hồi |
-| Thread bị interrupt hoặc task bị cancel | Không bỏ sót cleanup ở phần đã acquire |
-| Lời gọi lồng nhau | Phục hồi context trước đó, không xóa mất scope bên ngoài |
-| Các thread chạy đồng thời | Không có shared state lỗi, race hoặc contention không cần thiết |
-| Logger/sink/serializer thất bại | Không giữ lock hoặc resource; xử lý lỗi phụ theo chính sách |
-| Tải lặp lại trong thời gian dài | Live heap, số FD, thread, queue và pool ổn định theo mức tải kỳ vọng |
-| Advice được gỡ hoặc đối tượng hết vòng đời | Không còn listener/cache/registry giữ instance hoặc classloader đã hết hạn |
+| Successful call | Correct result returned, released/closed exactly once |
+| Business logic throws exception | Original error propagated, resources still cleaned up |
+| Lock acquisition fails | No bogus unlock; context restored |
+| Thread interrupted or task cancelled | Cleanup not skipped for already-acquired parts |
+| Nested calls | Prior context restored without wiping outer scope |
+| Concurrent threads | No corrupt shared state, races, or unnecessary contention |
+| Logger/sink/serializer fails | No leaked locks or resources; auxiliary errors handled per policy |
+| Sustained load over long duration | Live heap, FD count, threads, queues, and pools stay stable at expected load |
+| Advice detached or object expires | No stale listeners/caches/registries holding expired instances or classloaders |
 
-Với Java, kiểm thử đơn vị có thể mô phỏng lời gọi thành công, lỗi và timeout; kiểm thử dài hạn với tải ổn định sẽ cung cấp bằng chứng tốt hơn cho nghi ngờ rò rỉ. Dùng metric phù hợp để bảo đảm việc dọn tài nguyên thực sự xảy ra, thay vì suy luận từ log “đã close” do một phương thức có thể ghi nhận trước khi close thất bại.
+In Java, unit tests can simulate success, failures, and timeouts; sustained soak tests under steady load provide stronger evidence against suspected leaks. Use proper metrics to prove resource cleanup actually succeeded, rather than trusting a "closed" log message emitted before closing failed.
 
-## 12. Những sai lầm phổ biến và cách sửa
+## 12. Common Mistakes and Fixes
 
-**Sai lầm 1: lưu mọi tham số để debug.** Điều này duy trì tham chiếu đến toàn bộ đồ thị request. Cách sửa là chỉ ghi snapshot nhỏ, đã lọc và giới hạn; không giữ object gốc nếu không có owner/vòng đời cần thiết.
+**Mistake 1: saving all parameters for debugging.** Retains references to entire request graphs. Fix: record small, filtered, bounded snapshots; never hold raw objects without necessary ownership/lifecycle.
 
-**Sai lầm 2: gọi `remove()` sau `proceed()`.** Nếu `proceed()` ném lỗi, cleanup bị bỏ qua. Cách sửa: đặt trong `finally`, phục hồi giá trị context cũ khi có lời gọi lồng nhau.
+**Mistake 2: calling `remove()` after `proceed()`.** If `proceed()` throws, cleanup is skipped. Fix: place cleanup in `finally`, restoring prior context values on nested calls.
 
-**Sai lầm 3: dùng một lock quanh toàn bộ advice.** Có thể tuần tự hóa mọi lời gọi, kể cả thao tác độc lập. Cách sửa: xác định chính xác trạng thái chung nào phải bảo vệ, khóa phạm vi nhỏ nhất bảo đảm tính đúng đắn và đo contention.
+**Mistake 3: wrapping an entire advice in one lock.** Serializes even independent calls. Fix: identify exact shared state needing protection, lock the smallest correct critical section, and measure contention.
 
-**Sai lầm 4: xử lý timeout bằng cách retry vô hạn trong advice.** Một request duy nhất có thể tiếp tục chiếm thread và kéo dài thời gian giữ tài nguyên. Cách sửa: áp dụng deadline, giới hạn retry và chính sách lỗi phù hợp.
+**Mistake 4: handling timeouts by retrying endlessly inside advice.** One request can tie up threads and extend resource hold times. Fix: apply deadlines, retry caps, and explicit failure policies.
 
-**Sai lầm 5: đóng mọi thứ khi kết thúc advice.** Resource của caller hoặc kết quả lazy có thể cần sống lâu hơn advice. Cách sửa: xác định ownership và hợp đồng vòng đời; chỉ đóng tài nguyên do advice sở hữu hoặc được giao trách nhiệm đóng rõ ràng.
+**Mistake 5: closing everything when advice finishes.** Caller resources or lazy results may need to outlive the advice. Fix: clarify ownership and lifecycle contracts; close only resources owned by or explicitly delegated to the advice.
 
-**Sai lầm 6: xem mọi heap tăng là memory leak.** JIT, cache được giới hạn và tải khác nhau có thể gây tăng trưởng hợp lệ. Cách sửa: so sánh live set, GC roots, retained size và xu hướng theo tải.
+**Mistake 6: treating every heap increase as a memory leak.** JIT, bounded caches, and traffic shifts cause legitimate growth. Fix: compare live sets, GC roots, retained sizes, and load trends.
 
-**Sai lầm 7: nghĩ cứ có `finally` là hết rủi ro.** `finally` không thu hẹp thời gian giữ khóa, không chặn deadlock do thứ tự khóa và không tự đóng resource thuộc scope khác. Cách sửa: kiểm tra cả **ownership, ordering, duration, cancellation và concurrency**.
+**Mistake 7: thinking `finally` removes all risk.** `finally` neither shortens lock hold times, prevents lock-order deadlocks, nor closes resources owned by other scopes. Fix: verify **ownership, ordering, duration, cancellation, and concurrency**.
 
-**Sai lầm 8: bật profiling quá nặng rồi kết luận bằng số đo đó.** Heap dump và logging dày có thể làm ứng dụng chậm hoặc biến đổi vấn đề. Cách sửa: sử dụng số liệu ít xâm lấn trước, lựa chọn thời điểm phân tích chuyên sâu và đối chiếu với tải thực tế.
+**Mistake 8: enabling heavy profiling and concluding from those distorted numbers.** Frequent heap dumps and verbose logging can slow the app or alter the bug. Fix: gather low-overhead metrics first, pick safe times for deep inspection, and validate against realistic load.
 
-## 13. Checklist thực hành trước khi đưa một aspect vào hệ thống
+## 13. Practical Checklist Before Shipping an Aspect
 
-- [ ] Pointcut khớp đúng nơi cần, không tự chặn mã chẩn đoán.
-- [ ] Mỗi tham chiếu lưu trong state có thời hạn sống và chính sách loại bỏ.
-- [ ] Cache/queue có giới hạn và quan sát được tình trạng đầy.
-- [ ] `ThreadLocal` được dọn hoặc phục hồi trong `finally`, kể cả lời gọi lồng nhau.
-- [ ] Lock chỉ bảo vệ critical section thực sự; mọi nhánh acquire/unlock cân bằng.
-- [ ] Thứ tự các lock và advice không tạo chu trình chờ; timeout có cách xử lý rõ ràng.
-- [ ] Mọi file/socket/connection/span/permit có owner chịu trách nhiệm kết thúc.
-- [ ] Lỗi nghiệp vụ và lỗi cleanup được xử lý đúng hợp đồng, không âm thầm mất thông tin.
-- [ ] Test có success, exception, timeout, interrupt, nested calls và concurrency.
-- [ ] Sau kiểm thử tải, theo dõi live heap, thread, FD, queue, wait/hold time và latency.
+- [ ] Pointcuts match only intended sites without self-intercepting diagnostic code.
+- [ ] Every reference stored in state has a bounded lifetime and eviction policy.
+- [ ] Caches/queues are bounded and expose fullness/drop visibility.
+- [ ] `ThreadLocal` is cleaned or restored in `finally`, including across nested calls.
+- [ ] Locks protect only true critical sections; every acquire/unlock branch balances.
+- [ ] Lock and advice ordering avoids circular waits; timeouts have explicit handling.
+- [ ] Every file/socket/connection/span/permit has an owner responsible for closing it.
+- [ ] Business errors and cleanup errors follow contracts without silently losing info.
+- [ ] Tests cover success, exceptions, timeouts, interrupts, nested calls, and concurrency.
+- [ ] After load tests, live heap, threads, FDs, queues, wait/hold times, and latency are tracked.
 
-## Kết luận
+## Conclusion
 
-Với AOP, lỗi về tài nguyên thường nằm ở **vòng đời và phạm vi** của hành vi được chèn thêm: giữ tham chiếu lâu hơn lời gọi, giữ khóa qua I/O hoặc quên dọn context/tài nguyên trên đường ngoại lệ. Điều tra hiệu quả bắt đầu từ việc phân biệt memory retention, contention, deadlock và resource exhaustion; tiếp theo là xác định GC root hoặc owner của khóa/tài nguyên, rồi đối chiếu đường acquire với đường release.
+In AOP, resource bugs typically lie in the **lifetime and scope** of injected behavior: retaining references longer than the call, holding locks across I/O, or forgetting context/resource cleanup on exception paths. Effective investigation starts by separating memory retention, contention, deadlocks, and resource exhaustion; next, finding the GC root or lock/resource owner; and finally matching acquisition paths against release paths.
 
-Một aspect an toàn cần phạm vi pointcut rõ ràng, trạng thái được giới hạn, cơ chế dọn dẹp đáng tin cậy và bằng chứng đo đạc dưới tải. Khi đó chức năng quan sát hoặc bảo vệ do AOP cung cấp có thể hoạt động mà không âm thầm làm cạn tài nguyên hoặc thay đổi ngữ nghĩa nghiệp vụ.
+A safe aspect requires clear pointcut scope, bounded state, reliable cleanup mechanisms, and empirical load-test evidence. When those are in place, AOP observability or protection can operate without silently exhausting resources or altering business semantics.

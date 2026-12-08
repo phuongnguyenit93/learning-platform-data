@@ -1,153 +1,153 @@
-# Filesystem cache, bộ nhớ JVM và chi phí truy cập đĩa
+# Filesystem Cache, JVM Memory, and Disk Access Costs
 
-## 1. Bài toán: vì sao Elasticsearch có thể chậm dù CPU chưa quá tải?
+## 1. The Problem: Why Can Elasticsearch Be Slow Even When CPU Is Not Saturated?
 
-Trong chương **Lucene và lưu trữ** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, chúng ta cần hiểu mối quan hệ giữa dữ liệu Lucene trên đĩa, **filesystem cache của hệ điều hành**, **JVM heap** và các dạng bộ nhớ khác. Đây là một nền tảng quan trọng để vận hành Elasticsearch ổn định khi lập chỉ mục document, tìm kiếm toàn văn bằng Query DSL, tính relevance scoring, chạy aggregation hoặc vector search.
+In the **Lucene and Storage** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, we need to understand the relationship between Lucene data on disk, the **operating system's filesystem cache**, **JVM heap**, and other forms of memory. This is an essential foundation for running Elasticsearch reliably when indexing documents, performing full-text search with Query DSL, computing relevance scoring, running aggregations, or executing vector search.
 
-Hãy xét một hệ thống tìm kiếm sản phẩm có hàng triệu document. Buổi sáng, các truy vấn đầu tiên mất nhiều thời gian. Sau một thời gian truy cập, cùng loại truy vấn trở nên nhanh hơn. Đến lúc một tiến trình nhập dữ liệu lớn chạy, độ trễ tìm kiếm tăng trở lại mặc dù mức sử dụng CPU không đổi nhiều. Một khả năng là dữ liệu trước đó nằm trong **page cache** đã bị đẩy ra, trong khi Lucene phải đọc thêm từ thiết bị lưu trữ hoặc cạnh tranh I/O với quá trình ghi và merge.
+Consider a product search system with millions of documents. In the morning, initial queries take considerable time. After some traffic, the same kinds of queries become much faster. When a heavy data-import job starts running, search latency spikes again even though CPU utilization barely changes. One likely reason is that data previously held in the **page cache** was evicted, forcing Lucene to read more from storage or contend for I/O with writes and merges.
 
-Một hiểu lầm dễ gặp là: “Tăng JVM heap càng lớn thì Elasticsearch càng nhanh”. Thực tế, nếu dành quá nhiều RAM cho heap, phần còn lại cho filesystem cache giảm; các truy vấn cần đọc chỉ mục Lucene có thể phải đến đĩa thường xuyên hơn. Ngược lại, heap quá nhỏ khiến JVM thường xuyên GC, không đủ bộ nhớ cho dữ liệu truy vấn và các bộ đệm cần thiết.
+A common misconception is: “Giving Elasticsearch a larger JVM heap always makes it faster”. In reality, allocating too much RAM to heap leaves less memory for the filesystem cache; queries needing to read Lucene index files may hit disk far more often. Conversely, too small a heap triggers frequent GC pauses and starves query data structures and buffers.
 
-Bài này tập trung trả lời bốn câu hỏi:
+This lesson answers four questions:
 
-1. **Dữ liệu được đặt ở đâu?** Trong các tệp segment của Lucene, OS page cache, JVM heap và vùng nhớ native.
-2. **Một truy vấn phải đọc những gì?** Từ điển thuật ngữ, postings, doc values, stored fields, điểm/vector và các cấu trúc chỉ mục khác.
-3. **Điều gì tạo chi phí I/O?** Cache miss, tra cứu ngẫu nhiên, ghi translog, refresh, flush, merge, cạnh tranh tài nguyên và số lượng shard/segment.
-4. **Làm sao kiểm chứng nút thắt?** Đo heap, GC, cache, page fault, disk I/O, search latency, merge và thử nghiệm dưới tải thực tế.
+1. **Where does data live?** In Lucene segment files, OS page cache, JVM heap, and native memory.
+2. **What must a query read?** The term dictionary, postings, doc values, stored fields, points/vectors, and other index structures.
+3. **What drives I/O cost?** Cache misses, random lookups, translog writes, refresh, flush, merge, resource contention, and shard/segment counts.
+4. **How do we verify bottlenecks?** Measure heap, GC, caches, page faults, disk I/O, search latency, merges, and test under realistic load.
 
-Sau bài học, bạn nên có thể phân biệt được các dấu hiệu **thiếu heap**, **thiếu filesystem cache** và **đĩa bị quá tải**, đồng thời tránh thay đổi cấu hình chỉ dựa trên một chỉ số đơn lẻ.
+After this lesson, you should be able to distinguish symptoms of **heap exhaustion**, **insufficient filesystem cache**, and **disk saturation**, while avoiding configuration changes based on a single isolated metric.
 
-## 2. Bản đồ bộ nhớ của một Elasticsearch node
+## 2. Memory Map of an Elasticsearch Node
 
-Một Elasticsearch node chạy trong JVM nhưng không phải toàn bộ RAM mà node sử dụng đều thuộc **Java heap**. Với Lucene, phần lớn chỉ mục lâu dài được lưu ở các tệp trên filesystem. Khi tiến trình đọc chúng, hệ điều hành có thể giữ các trang tệp trong RAM để tái sử dụng.
+An Elasticsearch node runs inside a JVM, yet not all RAM used by the node belongs to the **Java heap**. With Lucene, most durable index data lives in files on the filesystem. As the process reads them, the OS keeps file pages in RAM for reuse.
 
 ```mermaid
 flowchart TB
-    Q["Ứng dụng: _search / _bulk"] --> E["Elasticsearch JVM"]
-    subgraph JVM["Bên trong tiến trình Elasticsearch"]
+    Q["Application: _search / _bulk"] --> E["Elasticsearch JVM"]
+    subgraph JVM["Inside the Elasticsearch process"]
       H["JVM heap: objects, query/request cache, indexing buffer, fielddata..."]
-      N["Native/off-heap: thread stack, direct buffers, code cache, mmap mappings..."]
+      N["Native/off-heap: thread stacks, direct buffers, code cache, mmap mappings..."]
     end
     E --> H
     E --> N
-    E --> R["Đọc/ghi các tệp Lucene và translog"]
-    subgraph OS["RAM và filesystem của hệ điều hành"]
-      PC["Filesystem page cache: các trang tệp đang ở RAM"]
-      DISK[("SSD/HDD: segment, translog, metadata")]
+    E --> R["Read/write Lucene files and translog"]
+    subgraph OS["OS RAM and filesystem"]
+      PC["Filesystem page cache: file pages resident in RAM"]
+      DISK[("SSD/HDD: segments, translog, metadata")]
     end
     R --> PC
     PC <-->|"Cache miss / writeback"| DISK
 ```
 
-Sơ đồ cố ý đơn giản hóa. Trang tệp được memory-map (**mmap**) có thể hiện trong số liệu bộ nhớ của tiến trình đồng thời được quản lý bởi page cache của hệ điều hành. **Không cộng mọi con số RSS, cached và mapped như các vùng RAM hoàn toàn độc lập**, vì chúng có thể chồng lấn cách hạch toán.
+This diagram is intentionally simplified. Memory-mapped (**mmap**) file pages can appear inside process memory metrics while simultaneously being managed by the OS page cache. **Do not add RSS, cached, and mapped numbers together as completely disjoint RAM pools**, because accounting can overlap.
 
-### 2.1. Bốn nhóm tài nguyên cần phân biệt
+### 2.1. Four Resource Groups to Distinguish
 
-| Thành phần | Ai quản lý? | Ví dụ nội dung | Tác động khi thiếu |
+| Component | Managed By | Example Contents | Impact When Scarce |
 | --- | --- | --- | --- |
-| **JVM heap** | JVM/GC, giới hạn bởi cấu hình heap | Object, cấu trúc dữ liệu truy vấn, indexing buffer, một số cache của Elasticsearch, fielddata | Áp lực GC, circuit breaker, `OutOfMemoryError` hoặc node không ổn định |
-| **Native/off-heap** | JVM native, Lucene, OS và thư viện | Direct buffer, thread stack, JIT code cache, thông tin ánh xạ tệp | Tiến trình có thể hết bộ nhớ dù heap chưa đầy |
-| **Filesystem page cache** | Kernel | Các trang đọc từ segment và tệp khác | Cache miss tăng, nhiều thao tác phải chờ thiết bị lưu trữ |
-| **Thiết bị lưu trữ** | Filesystem/khối đĩa | Segment, translog, cluster/node data trên disk | I/O latency, queue, throughput hoặc không gian trống trở thành giới hạn |
+| **JVM heap** | JVM/GC, capped by heap settings | Objects, query data structures, indexing buffer, certain Elasticsearch caches, fielddata | GC pressure, circuit breakers, `OutOfMemoryError`, or node instability |
+| **Native/off-heap** | JVM native, Lucene, OS, and libraries | Direct buffers, thread stacks, JIT code cache, file-mapping metadata | Process can run out of memory even if heap is not full |
+| **Filesystem page cache** | Kernel | Pages read from segments and other files | Higher cache misses, more operations waiting on storage devices |
+| **Storage device** | Filesystem/block device | Segments, translog, cluster/node data on disk | I/O latency, queue depth, throughput, or free space becomes the bottleneck |
 
-Khi đo RAM, cần biết máy chạy **một node hay nhiều node**, có đang chạy thêm Kibana, agent giám sát, ứng dụng Java hay tiến trình khác không, và container/VM đang áp dụng giới hạn bộ nhớ nào. Elasticsearch không có quyền độc chiếm toàn bộ RAM của host nếu các tiến trình khác cùng sử dụng.
+When measuring RAM, check whether the machine hosts **one node or multiple nodes**, whether Kibana, monitoring agents, Java apps, or other processes share the host, and what memory limits containers/VMs enforce. Elasticsearch does not exclusively own all host RAM if other processes share it.
 
-## 3. Filesystem cache hoạt động như thế nào?
+## 3. How Does the Filesystem Cache Work?
 
-**Filesystem cache**, thường được gọi là **OS page cache**, là bộ nhớ RAM mà kernel dùng để giữ các trang dữ liệu của tệp vừa truy cập hoặc có khả năng truy cập lại. Khi Lucene đọc một phần segment:
+The **filesystem cache**, commonly called the **OS page cache**, is RAM used by the kernel to hold pages of recently accessed or likely-to-be-reused files. When Lucene reads part of a segment:
 
-1. Nếu trang tương ứng đã có trong page cache, lần đọc có thể được đáp ứng từ RAM.
-2. Nếu chưa có, kernel phải lấy dữ liệu từ thiết bị lưu trữ trước khi tiến trình sử dụng được.
-3. Kernel có thể nạp thêm trang theo cơ chế đọc trước (*readahead*) tùy kiểu truy cập.
-4. Khi hệ thống chịu áp lực RAM, các trang cache có thể bị thu hồi để dành bộ nhớ cho nhu cầu khác.
+1. If the corresponding page is already in the page cache, the read is served from RAM.
+2. If not, the kernel must fetch the data from storage before the process can use it.
+3. The kernel may load extra pages via *readahead* depending on access patterns.
+4. Under RAM pressure, cached pages can be reclaimed to satisfy other memory demands.
 
-Page cache là **cache do hệ điều hành quản lý**. Elasticsearch không cần tự lưu toàn bộ inverted index trong heap mới có thể đọc chỉ mục nhanh.
+The page cache is **OS-managed caching**. Elasticsearch does not need to load the entire inverted index into JVM heap to read index files fast.
 
-### 3.1. Mô hình cache hit và cache miss
+### 3.1. Cache Hit and Cache Miss Model
 
 ```text
-Truy vấn cần đọc postings của token "bluetooth"
+Query needs to read postings for token "bluetooth"
            |
            v
-      Trang tệp đã có trong page cache?
+      Is the file page already in page cache?
          /                       \
-        Có                       Chưa
-        |                         |
-   Đọc từ RAM                Đọc từ SSD/HDD
-        |                         |
-        +-----------+-------------+
-                    |
-            Lucene xử lý kết quả
+       Yes                        No
+        |                          |
+   Read from RAM             Read from SSD/HDD
+        |                          |
+        +------------+-------------+
+                     |
+            Lucene processes results
 ```
 
-Cùng một Query DSL không bảo đảm cùng một hành vi I/O ở hai lần chạy. Dữ liệu được truy cập, trạng thái cache, lượng index vừa ghi, số shard, segment và tác vụ nền có thể thay đổi giữa các lần đo.
+Running the same Query DSL does not guarantee identical I/O behavior across two runs. Accessed data, cache state, newly indexed data, shard/segment counts, and background tasks can change between measurements.
 
-Tương tự, **không thể kết luận mọi truy vấn thứ hai chắc chắn nhanh hơn truy vấn thứ nhất**: query/aggregation cache của Elasticsearch có điều kiện kích hoạt, hệ thống có thể đang thiếu RAM hoặc phải đọc các vùng tệp khác.
+Similarly, **you cannot conclude every second query is always faster than the first**: Elasticsearch's query/request caches have eligibility rules, the system might be low on RAM, or the query might touch different file regions.
 
-### 3.2. Đọc qua `mmap` và vai trò của kernel
+### 3.2. Reading via `mmap` and the Kernel's Role
 
-Lucene có thể truy cập nhiều tệp chỉ mục bằng **memory-mapped I/O**. Một tệp được ánh xạ vào **không gian địa chỉ ảo** của tiến trình; khi cần đọc trang chưa có trong RAM, hệ điều hành đưa dữ liệu tệp vào bộ nhớ.
+Lucene can access many index files using **memory-mapped I/O**. A file is mapped into the process's **virtual address space**; when reading a page not yet in RAM, the OS brings the file data into memory.
 
-Điều quan trọng:
+Key points:
 
-- **Dung lượng địa chỉ ảo đã ánh xạ không bằng lượng RAM vật lý đã sử dụng.** Một node có thể ánh xạ nhiều tệp lớn mà không nạp toàn bộ nội dung vào RAM.
-- Page cache và các trang file-backed qua `mmap` đều nằm dưới sự quản lý của kernel; chúng có thể được thu hồi khi hệ thống cần RAM.
-- `mmap` không làm biến mất chi phí I/O. Lần truy cập trang chưa nằm trong bộ nhớ có thể phát sinh **major page fault** và đợi đọc dữ liệu từ thiết bị.
-- Không phải mọi tệp và mọi kiểu truy cập của Lucene đều dùng cùng cơ chế I/O; Elasticsearch có thể dùng sự kết hợp các cách đọc theo loại tệp và cấu hình lưu trữ.
+- **Mapped virtual address space does not equal physical RAM consumed.** A node can map many large files without loading all of their contents into RAM.
+- Both the page cache and `mmap` file-backed pages are managed by the kernel; they can be reclaimed when the system needs RAM.
+- `mmap` does not eliminate I/O cost. Accessing a page not resident in memory can trigger a **major page fault** and wait on storage reads.
+- Not all Lucene files and access patterns use the exact same I/O mechanism; Elasticsearch can combine multiple read approaches based on file type and storage configuration.
 
-Elasticsearch/Lucene có các lựa chọn về cách truy cập tệp; cấu hình store mặc định trên các bản triển khai phổ biến thường kết hợp nhiều chiến lược. Không cần chỉnh `index.store.type` chỉ để “bật cache”. Hãy đo trên phiên bản và môi trường thực tế trước khi can thiệp vào cơ chế I/O.
+Elasticsearch/Lucene provides store access options; default store settings in standard deployments generally combine multiple strategies. There is no need to tweak `index.store.type` just to “enable caching”. Measure on your actual version and environment before altering I/O mechanisms.
 
-### 3.3. RAM “đang dùng” có thể là một dấu hiệu tốt
+### 3.3. “Used” RAM Can Be a Good Sign
 
-Trên Linux, nhiều RAM có thể hiển thị là **used** vì kernel tận dụng RAM nhàn rỗi cho file cache. Phần cache này thường có thể được thu hồi khi ứng dụng cần bộ nhớ. Do đó:
+On Linux, a large fraction of RAM often shows as **used** because the kernel puts idle RAM to work for file caching. This cache can normally be reclaimed when applications need memory. Therefore:
 
-- `free` thấp nhưng `MemAvailable` còn cao **chưa đủ để kết luận thiếu RAM**.
-- `ram.percent` cao trong Elasticsearch CAT API **không đồng nghĩa JVM heap đã đầy**.
-- Cần kết hợp `MemAvailable`, mức swap, page fault, I/O và các chỉ số JVM khi đánh giá.
-- Trong container, bộ nhớ dùng cho cache có thể được hạch toán vào **memory cgroup**, nên phải kiểm tra giới hạn của container chứ không chỉ RAM vật lý của máy.
+- Low `free` alongside high `MemAvailable` is **not sufficient to conclude RAM exhaustion**.
+- High `ram.percent` in Elasticsearch CAT APIs **does not mean the JVM heap is full**.
+- Combine `MemAvailable`, swap activity, page faults, I/O, and JVM metrics when diagnosing.
+- Inside containers, cache memory may be charged against a **memory cgroup**, so check the container's limit rather than only host physical RAM.
 
-Kernel quản lý page cache theo toàn hệ thống hoặc giới hạn cgroup tương ứng; cache của Elasticsearch sẽ cạnh tranh với dữ liệu của các tiến trình cùng dùng filesystem.
+The kernel manages the page cache system-wide or within the relevant cgroup limits; Elasticsearch's cache competes with files accessed by other processes sharing the filesystem.
 
-## 4. JVM heap thực sự dùng vào việc gì?
+## 4. What Is JVM Heap Actually Used For?
 
-**JVM heap** là nơi các đối tượng Java được quản lý bởi garbage collector (GC). Elasticsearch dùng heap cho nhiều cấu trúc phục vụ ghi, truy vấn và điều phối.
+The **JVM heap** holds Java objects managed by the garbage collector (GC). Elasticsearch uses heap for many structures supporting indexing, querying, and coordination.
 
-| Hoạt động | Vì sao cần heap? | Ví dụ áp lực |
+| Activity | Why Heap Is Needed | Pressure Example |
 | --- | --- | --- |
-| Lập chỉ mục | Đệm dữ liệu/document trước khi thành segment, object xử lý pipeline | Bulk lớn, nhiều shard đang ghi đồng thời |
-| Tìm kiếm | Object, collector, priority queue cho top hits, xử lý request | Truy vấn phức tạp, `from/size` sâu, nhiều shard |
-| Aggregation | Tập dữ liệu/bucket và cấu trúc trung gian | `terms` cardinality cao, nhiều bucket |
-| Query cache | Cache một số kết quả truy vấn/điều kiện theo segment | Working set của filter lớn |
-| Request cache | Cache phản hồi cấp shard của các search đủ điều kiện | Nhiều truy vấn thống kê được lặp lại |
-| Fielddata/global ordinals | Cấu trúc đọc giá trị field hoặc sắp xếp danh mục phục vụ aggregation | Nhiều giá trị `keyword`, bật fielddata trên `text` |
-| Metadata, cluster state | Cấu trúc quản lý index/shard và tác vụ cluster | Quá nhiều index, shard, mapping field |
+| Indexing | Buffering data/documents before writing segments, pipeline objects | Large bulks, many concurrently writing shards |
+| Search | Objects, collectors, priority queues for top hits, request handling | Complex queries, deep `from/size`, many shards |
+| Aggregations | Datasets/buckets and intermediate structures | High-cardinality `terms`, many buckets |
+| Query cache | Caching eligible segment-level query/filter results | Large working set of filters |
+| Request cache | Caching eligible shard-level search responses | Repeated analytics queries |
+| Fielddata/global ordinals | Structures for reading field values or ordering categories for aggregations | Many `keyword` values, fielddata enabled on `text` |
+| Metadata, cluster state | Index/shard management structures and cluster tasks | Too many indices, shards, or mapped fields |
 
-JVM heap **không thay thế** page cache: nhiều cấu trúc Lucene như postings, doc values hay stored fields được lưu trong tệp và có thể được hệ điều hành cache bên ngoài heap.
+JVM heap **does not replace** the page cache: Lucene structures like postings, doc values, and stored fields live in files and are cached by the OS outside the heap.
 
-### 4.1. Garbage collection là tín hiệu cần quan sát
+### 4.1. Garbage Collection Is a Signal to Watch
 
-Nếu heap gần chạm giới hạn thường xuyên, JVM có thể phải thu gom rác nhiều hơn. Tùy tình huống, điều đó làm giảm throughput, tăng độ trễ hoặc gây thất bại vì thiếu bộ nhớ.
+If heap regularly approaches its limit, the JVM spends more effort collecting garbage. Depending on the situation, this reduces throughput, spikes latency, or triggers out-of-memory failures.
 
-Nhưng một thời điểm `heap_used_percent` cao **không tự động đồng nghĩa lỗi**: GC có thể chưa chạy ở thời điểm đo. Quan trọng hơn là **xu hướng sau GC**, số lần và tổng thời gian GC, việc heap có tăng liên tục hay không, số circuit breaker bị kích hoạt và tỷ lệ request lỗi.
+However, a single snapshot showing high `heap_used_percent` **does not automatically indicate an error**: GC may simply not have run at that instant. What matters more is the **post-GC trend**, GC frequency and total pause time, whether heap climbs steadily without recovering, triggered circuit breakers, and request failure rates.
 
-Các dấu hiệu đáng điều tra cùng nhau:
+Signals worth investigating together:
 
-- Heap tăng rồi **không giảm đủ** sau nhiều chu kỳ GC.
-- GC có thời gian dừng lớn, kéo theo tăng search/indexing latency.
-- Xuất hiện `circuit_breaking_exception`, lỗi từ chối vì bộ nhớ hoặc `OutOfMemoryError`.
-- Các query/aggregation mới tạo nhiều bucket, fielddata hoặc object lớn trên heap.
+- Heap grows and **fails to drop sufficiently** across multiple GC cycles.
+- Long GC pauses correlate with spikes in search/indexing latency.
+- `circuit_breaking_exception`, memory rejections, or `OutOfMemoryError` occur.
+- New queries/aggregations allocate many buckets, fielddata, or large heap objects.
 
-Việc tăng heap chỉ là một hướng xử lý có điều kiện. Nếu nguyên nhân nằm ở aggregation quá nhiều bucket, mapping sai hoặc quá nhiều shard, sửa truy vấn/thiết kế dữ liệu có thể hữu ích hơn.
+Increasing heap is only a conditional remedy. If the root cause is an aggregation creating excessive buckets, poor mapping design, or shard sprawl, fixing the query or data model may be far more effective.
 
-### 4.2. Fielddata và doc values không giống nhau
+### 4.2. Fielddata and Doc Values Are Not the Same
 
-Hai khái niệm thường bị nhầm trong bài toán sort/aggregation:
+Two concepts often confused in sorting/aggregation scenarios:
 
-- **Doc values:** cấu trúc dữ liệu theo cột lưu trên đĩa, được bật mặc định cho nhiều kiểu field phù hợp (như `keyword`, số, ngày). Khi truy cập, dữ liệu có thể hưởng lợi từ page cache.
-- **Fielddata:** cấu trúc thường được nạp vào heap để có thể thao tác trên trường dạng `text`. Bật `fielddata=true` cho trường `text` không cần thiết có thể ngốn nhiều heap.
-- **Global ordinals:** ánh xạ thuật ngữ phục vụ một số aggregation/joins, đặc biệt với `keyword`; quá trình xây dựng và cấu trúc liên quan có thể sử dụng đáng kể heap, kể cả khi field có doc values.
+- **Doc values:** column-oriented data structures stored on disk, enabled by default for eligible field types (such as `keyword`, numbers, dates). When accessed, data benefits from the page cache.
+- **Fielddata:** an in-heap structure typically loaded to operate on `text` fields. Enabling `fielddata=true` unnecessarily on `text` fields can consume large amounts of heap.
+- **Global ordinals:** term mappings used by certain aggregations/joins, especially on `keyword`; building and holding them can consume substantial heap even when a field uses doc values.
 
-Ví dụ mapping cho sản phẩm:
+Example product mapping:
 
 ```http
 PUT /products-memory-lab
@@ -168,70 +168,70 @@ PUT /products-memory-lab
 }
 ```
 
-`name` dành cho full-text search; `name.keyword` và `category` phù hợp hơn khi cần thao tác giá trị nguyên khối (trong giới hạn mapping đã thiết kế). Không bật fielddata trên `name` chỉ để có thể aggregation nếu một trường `keyword` đáp ứng yêu cầu.
+`name` serves full-text search; `name.keyword` and `category` are far better suited for whole-value operations (within designed mapping limits). Do not enable fielddata on `name` just to aggregate when a `keyword` field meets the requirement.
 
-## 5. Bộ nhớ native, off-heap và giới hạn thực của tiến trình
+## 5. Native Memory, Off-Heap, and True Process Limits
 
-Ngoài heap, Elasticsearch còn dùng bộ nhớ cho:
+Beyond heap, Elasticsearch also uses memory for:
 
-- **Thread stacks** của các luồng JVM.
-- **JIT-compiled code, class metadata/metaspace** và các thành phần JVM native.
-- **Direct byte buffers** và một số hoạt động I/O.
-- **Memory mappings** của tệp Lucene và các cấu trúc native khác tùy phiên bản/cấu hình.
-- Các thành phần hệ điều hành và container, không nằm trong giới hạn `-Xmx`.
+- **Thread stacks** for JVM threads.
+- **JIT-compiled code, class metadata/metaspace**, and native JVM components.
+- **Direct byte buffers** and certain I/O operations.
+- **Memory mappings** of Lucene files and other native structures depending on version/configuration.
+- OS and container components outside the `-Xmx` bound.
 
-Vì vậy, khi cấu hình `-Xmx8g`, **không có nghĩa node chỉ cần đúng 8 GiB RAM**. Phải để đủ bộ nhớ cho phần còn lại của tiến trình, hệ điều hành và các trang tệp được cache.
+Therefore, configuring `-Xmx8g` **does not mean the node only needs 8 GiB of RAM**. You must leave enough memory for the rest of the process, the operating system, and cached file pages.
 
-Cũng không nên so sánh trực tiếp `virtual memory size` của node với RAM vật lý. Không gian địa chỉ ảo có thể rất lớn vì các tệp được memory-map; để hiểu áp lực thật, cần kiểm tra resident memory, hoạt động reclaim, swap, page fault, memory cgroup và tác động lên latency.
+Also do not compare a node's `virtual memory size` directly against physical RAM. Virtual address space can be huge because files are memory-mapped; to understand real pressure, examine resident memory, reclaim activity, swap, page faults, memory cgroups, and latency impact.
 
-Trong hệ thống nhiều node trên cùng host, mỗi node có heap và bộ nhớ native riêng, nhưng các node vẫn cạnh tranh RAM, bộ nhớ cache và I/O của máy đó. Việc chia một máy thành nhiều container **không tạo thêm tài nguyên vật lý**.
+When running multiple nodes on the same host, each node has its own heap and native memory, yet all nodes compete for that machine's RAM, cache, and I/O. Splitting one machine into multiple containers **does not create extra physical resources**.
 
-## 6. Lucene lưu dữ liệu trong những cấu trúc nào?
+## 6. Which Structures Does Lucene Store Data In?
 
-Elasticsearch dựa trên Apache Lucene. Mỗi shard của Elasticsearch tương ứng một Lucene index, chứa một hoặc nhiều **segment**. Segment phần lớn được xử lý theo hướng **bất biến**: ghi thành segment mới, dùng metadata đánh dấu xóa/cập nhật và hợp nhất các segment về sau.
+Elasticsearch builds on Apache Lucene. Each Elasticsearch shard corresponds to one Lucene index containing one or more **segments**. Segments are largely treated as **immutable**: writes create new segments, deletions/updates use metadata markers, and merges consolidate segments later.
 
-| Cấu trúc | Phục vụ việc gì? | Kiểu truy cập điển hình |
+| Structure | Purpose | Typical Access Pattern |
 | --- | --- | --- |
-| **Term dictionary** | Tìm danh sách thuật ngữ đã lập chỉ mục | Tra cứu các thuật ngữ của truy vấn |
-| **Inverted index / postings** | Từ token tìm document chứa token; có thể có vị trí/tần suất | Full-text `match`, phrase query, tính BM25 |
-| **Doc values** | Đọc giá trị theo document/column | Sort, aggregation, script đọc field phù hợp |
-| **Stored fields / `_source`** | Trả dữ liệu document cho client | Fetch top hits, xem chi tiết document |
-| **Point/BKD structures** | Tìm khoảng giá trị số, ngày, tọa độ theo kiểu field | `range`, geo/range query |
-| **Vector structures** | Tìm kiếm gần đúng theo embedding, ví dụ HNSW khi cấu hình phù hợp | kNN/vector search, có thể cần đọc nhiều vùng dữ liệu |
-| **Segment metadata/livings docs** | Theo dõi cấu trúc segment, document đã xóa | Khởi tạo reader, lọc document còn hiệu lực |
-| **Translog** | Hỗ trợ độ bền thay đổi chưa được commit đầy đủ vào Lucene | Ghi, fsync, phục hồi sau sự cố |
+| **Term dictionary** | Locate indexed terms | Look up query terms |
+| **Inverted index / postings** | Map tokens to documents; may hold positions/frequencies | Full-text `match`, phrase queries, BM25 scoring |
+| **Doc values** | Column-oriented per-document value reads | Sorting, aggregations, scripts reading eligible fields |
+| **Stored fields / `_source`** | Return document data to clients | Fetch top hits, inspect document details |
+| **Point/BKD structures** | Query ranges of numbers, dates, coordinates by field type | `range`, geo/range queries |
+| **Vector structures** | Approximate nearest-neighbor search over embeddings, e.g., HNSW when configured | kNN/vector search; can read across multiple data regions |
+| **Segment metadata/live docs** | Track segment layout and deleted documents | Open readers, filter live documents |
+| **Translog** | Support durability for changes not yet fully committed in Lucene | Writes, fsync, crash recovery |
 
-Không nên đồng nhất mọi phần của một truy vấn với một kiểu đọc đĩa duy nhất. Ví dụ:
+Do not reduce every part of a query to a single disk-read pattern. For example:
 
-- Một `term`/`match` query cần đọc term dictionary, postings và thông tin scoring.
-- `range` trên số có thể truy cập cấu trúc point/BKD.
-- `terms` aggregation đọc giá trị field, thường qua doc values và cấu trúc ordinals phù hợp.
-- Việc trả nhiều trường `_source` có thể tăng chi phí **fetch phase** dù query phase nhanh.
-- Vector kNN có thể đọc graph, vector data và các cấu trúc phụ; hành vi I/O và bộ nhớ phụ thuộc mapping, engine/phiên bản, cách lượng tử hóa và cấu hình truy hồi.
+- A `term`/`match` query reads the term dictionary, postings, and scoring data.
+- `range` on numbers accesses point/BKD structures.
+- `terms` aggregations read field values, typically via doc values and appropriate ordinals structures.
+- Returning many `_source` fields can inflate **fetch phase** cost even when the query phase is fast.
+- Vector kNN queries can read graphs, vector data, and auxiliary structures; I/O and memory behavior depend on mapping, engine/version, quantization, and retrieval settings.
 
-### 6.1. Một truy vấn thường có hai nhóm công việc khác nhau
+### 6.1. A Query Usually Has Two Distinct Phases of Work
 
 ```mermaid
 flowchart LR
     Q["GET /products/_search"] --> QUERY["Query phase"]
     QUERY --> T["Term dictionary / postings / BKD / vector"]
-    T --> SCORE["Tính điểm, lấy top document IDs"]
+    T --> SCORE["Score and collect top document IDs"]
     SCORE --> FETCH["Fetch phase"]
     FETCH --> SRC["_source / stored fields"]
-    SRC --> RESP["Trả hits và aggregation"]
+    SRC --> RESP["Return hits and aggregations"]
 ```
 
-Đây là cách mô hình hóa để hiểu I/O, không phải thứ tự I/O cố định cho mọi loại truy vấn. Nếu response chỉ cần thống kê với `size: 0` thì việc fetch `_source` của hits không diễn ra như trường hợp trả danh sách document.
+This models I/O conceptually, not a rigid I/O sequence for every query type. If a response only needs statistics with `size: 0`, fetching `_source` for hits does not happen the way it does when returning document lists.
 
-### 6.2. Khi nào một chỉ mục “nằm trong RAM”?
+### 6.2. When Does an Index “Fit in RAM”?
 
-Một số trang tệp thường xuyên truy cập có thể được giữ trong page cache; phần hiếm dùng vẫn nằm trên đĩa. Không có ranh giới tuyệt đối rằng “index phải vừa toàn bộ trong RAM”. Với chỉ mục lớn hơn RAM, ứng dụng vẫn có thể hoạt động tốt nếu **working set** (những trang thực sự truy cập lặp lại) vừa trong bộ nhớ khả dụng và storage có hiệu năng phù hợp.
+Frequently accessed file pages can stay in the page cache while rarely touched parts remain on disk. There is no absolute rule that “the entire index must fit in RAM”. Even when an index exceeds RAM, an application can still perform well if its **working set** (the pages repeatedly accessed) fits in available memory and storage performs adequately.
 
-Ngược lại, một index nhỏ vẫn có thể gây latency nếu truy vấn đắt, mapping sai, cache không ổn định, GC cao hoặc cluster đang merge dữ liệu với tốc độ lớn.
+Conversely, a small index can still suffer high latency if queries are expensive, mappings are flawed, caches churn, GC pauses are long, or the cluster is heavily merging data.
 
-## 7. Đường đọc: cache lạnh, cache ấm và chi phí truy cập đĩa
+## 7. The Read Path: Cold Cache, Warm Cache, and Disk Access Costs
 
-Hãy xét truy vấn tìm sản phẩm theo tên và lọc theo giá:
+Consider a query searching products by name and filtering by price:
 
 ```http
 GET /products-memory-lab/_search
@@ -251,86 +251,86 @@ GET /products-memory-lab/_search
 }
 ```
 
-Một cách nhìn đơn giản về thời gian thực thi:
+A simple view of execution time:
 
 ```text
-Tổng thời gian request
+Total request time
  ≈ network + queue + scheduling
-   + CPU xử lý truy vấn
-   + thời gian đọc dữ liệu Lucene (RAM hoặc đĩa)
-   + fetch + hợp nhất kết quả + serialization
+   + CPU query processing
+   + Lucene data read time (RAM or disk)
+   + fetch + result merge + serialization
 ```
 
-Đây là cách phân rã để **định hướng đo lường**, không phải công thức cộng chính xác cho mọi hệ thống; một phần công việc có thể chạy song song.
+This breakdown **guides measurement**, not an exact additive formula for every system; portions of work run in parallel.
 
-### 7.1. Cache lạnh (*cold*)
+### 7.1. Cold Cache
 
-Khi các trang dữ liệu chưa nằm trong page cache, kernel phải đọc từ thiết bị lưu trữ. Độ trễ có thể tăng đặc biệt với nhiều truy cập nhỏ và rải rác (random I/O), dữ liệu phân tán trên nhiều segment hoặc nhiều shard.
+When data pages are not yet in the page cache, the kernel must read from storage. Latency can climb especially with many small, scattered reads (random I/O) or data spread across many segments or shards.
 
-Một index vừa được tạo hoặc sau khi node mới tham gia cluster có thể xuất hiện nhiều lần đọc đĩa. Tuy vậy, **khởi động lại tiến trình Elasticsearch không luôn làm page cache biến mất** vì cache thuộc hệ điều hành, và khởi động node còn ảnh hưởng nhiều yếu tố khác.
+A newly created index or a newly joined node may see heavy disk reads. Note that **restarting the Elasticsearch process does not necessarily wipe the page cache** because the cache belongs to the OS, though node restarts affect many other factors as well.
 
-### 7.2. Cache ấm (*warm*)
+### 7.2. Warm Cache
 
-Khi các trang được truy cập nhiều đã có trong RAM, Lucene có thể đọc nhanh hơn; query/request cache và các cấu trúc đã xây dựng cũng có thể làm giảm chi phí. Thời gian đo sau nhiều lần chạy thường phản ánh **cả warmup của hệ thống**, chứ không phải riêng filesystem cache.
+Once hot pages reside in RAM, Lucene reads faster; query/request caches and warmed-up structures can also reduce work. Timings measured across repeated runs often reflect **overall system warmup**, not the filesystem cache alone.
 
-Muốn kết luận hiệu ứng của page cache, cần xem thêm **disk reads, major faults, cache/reclaim và activity của hệ thống**. Chỉ nhìn một con số `took` giảm không chứng minh được nguyên nhân.
+To prove page cache effects, inspect **disk reads, major faults, cache/reclaim metrics, and system activity** as well. Seeing a single `took` number drop does not prove the cause.
 
-### 7.3. Chi phí random I/O và sequential I/O
+### 7.3. Random I/O vs. Sequential I/O Costs
 
-Đọc tìm kiếm thường có thể truy cập các đoạn dữ liệu rải rác. Ghi segment và merge thường tạo các luồng đọc/ghi lớn, tuần tự hơn, nhưng hành vi phụ thuộc dữ liệu và filesystem. SSD/NVMe thường xử lý random I/O tốt hơn HDD; tuy nhiên SSD cũng có giới hạn băng thông, IOPS, queue depth và latency, đặc biệt khi đồng thời chạy indexing, merge và search.
+Search reads often touch scattered data regions. Segment writes and merges tend to produce larger, more sequential read/write streams, though behavior depends on data and filesystem. SSD/NVMe handles random I/O far better than HDD; yet SSDs still have bandwidth, IOPS, queue depth, and latency limits—especially when indexing, merging, and searching run concurrently.
 
-Thước đo cần theo dõi gồm:
+Metrics to watch include:
 
-- **IOPS**: số thao tác đọc/ghi mỗi giây.
-- **Throughput**: số byte đọc/ghi mỗi giây.
-- **Latency**: thời gian của một thao tác I/O.
-- **Queue depth / I/O pressure**: lượng công việc chờ hoặc bị nghẽn.
-- **Read/write mix**: tỷ lệ hoạt động đọc so với ghi.
-- **Working set và cache hit**: lượng tệp được tái sử dụng trong RAM.
+- **IOPS**: read/write operations per second.
+- **Throughput**: bytes read/written per second.
+- **Latency**: duration of an individual I/O operation.
+- **Queue depth / I/O pressure**: queued or stalled I/O work.
+- **Read/write mix**: ratio of reads to writes.
+- **Working set and cache hits**: file data reused from RAM.
 
-Một ổ đĩa có thông số throughput cao chưa chắc cho latency tốt khi phải xử lý rất nhiều random reads nhỏ.
+A drive boasting high sequential throughput specs does not guarantee low latency under heavy concurrent random reads.
 
-## 8. Đường ghi: indexing buffer, translog, refresh, flush và merge
+## 8. The Write Path: Indexing Buffer, Translog, Refresh, Flush, and Merge
 
-Không nên chỉ nhìn tìm kiếm khi nói về chi phí đĩa. Elasticsearch vừa phục vụ đọc vừa có thể nạp document mới, cập nhật, xóa và định kỳ hợp nhất segment.
+Do not look solely at search when analyzing disk costs. Elasticsearch simultaneously serves reads while ingesting new documents, updating, deleting, and periodically merging segments.
 
-### 8.1. Khi một document được ghi
+### 8.1. When a Document Is Written
 
-Ở mức khái quát, một lần ghi document trải qua các cơ chế:
+At a high level, writing a document involves these mechanisms:
 
-1. Request đến shard chịu trách nhiệm; nội dung được xử lý thành cấu trúc Lucene trong bộ đệm lập chỉ mục.
-2. Thao tác được ghi vào **translog** để hỗ trợ phục hồi các thay đổi chưa được commit đầy đủ vào Lucene.
-3. Theo chính sách độ bền, translog được đồng bộ với lưu trữ (**fsync**) vào những thời điểm thích hợp; hành vi mặc định thường ưu tiên độ bền theo request, nhưng cần xem cấu hình thực tế.
-4. Một lần **refresh** mở các segment mới để searcher nhìn thấy document mới. Đây là cơ chế **near real-time search**.
-5. **Flush/Lucene commit** và vòng đời translog giúp tạo điểm khôi phục bền vững; **merge** về sau hợp nhất nhiều segment để tối ưu hoạt động đọc/ghi và thu hồi dữ liệu đã xóa.
+1. The request reaches the responsible shard; content is processed into Lucene structures inside the indexing buffer.
+2. The operation is written to the **translog** to support recovering changes not yet fully committed to Lucene.
+3. Per the durability policy, the translog is synced to storage (**fsync**) at the appropriate time; default behavior favors per-request durability, though actual settings must be checked.
+4. A **refresh** opens new segments so searchers see the new document—this is **near real-time search**.
+5. **Flush/Lucene commit** and translog lifecycle rotation establish durable recovery points; **merge** later consolidates segments to optimize reads/writes and reclaim deleted data.
 
 ```mermaid
 flowchart TB
-    W["Index/Bulk request"] --> IB["Indexing buffer trong JVM"]
-    W --> TL["Translog trên filesystem"]
-    IB --> RF["Refresh: tạo/mở segment có thể tìm kiếm"]
+    W["Index/Bulk request"] --> IB["Indexing buffer in JVM"]
+    W --> TL["Translog on filesystem"]
+    IB --> RF["Refresh: create/open searchable segments"]
     RF --> SG[("Lucene segments")]
     SG --> MR["Background merge"]
-    MR --> NS[("Các segment hợp nhất")]
-    TL --> FS["Fsync theo chính sách độ bền"]
+    MR --> NS[("Merged segments")]
+    TL --> FS["Fsync per durability policy"]
     SG --> FL["Flush / Lucene commit"]
 ```
 
-Sơ đồ lược giản để phân biệt vai trò. Thứ tự, tính đồng thời và chi tiết ghi thực tế phức tạp hơn, có replication và nhiều shard tham gia; **refresh không đồng nghĩa fsync** và **flush không đồng nghĩa merge**.
+This diagram is simplified to separate roles. Actual ordering, concurrency, and write details are more intricate, involving replication and multiple shards; **refresh is not fsync** and **flush is not merge**.
 
-### 8.2. Phân biệt ba hoạt động dễ nhầm
+### 8.2. Distinguishing Three Easily Confused Activities
 
-| Hoạt động | Mục đích chính | Có ảnh hưởng I/O? | Điều thường bị hiểu sai |
+| Activity | Primary Goal | Affects I/O? | Common Misconception |
 | --- | --- | --- | --- |
-| **Refresh** | Làm thay đổi đã lập chỉ mục trở nên nhìn thấy được trong tìm kiếm | Có thể tạo/mở segment và thêm chi phí hệ thống | “Refresh là bảo đảm ghi bền vững” |
-| **Flush** | Commit trạng thái Lucene và quản lý vòng đời translog | Có ghi dữ liệu và đồng bộ trên storage | “Flush chỉ là làm kết quả search mới hơn” |
-| **Merge** | Hợp nhất segment, xử lý phần dữ liệu đã xóa/cập nhật | Đọc segment cũ, ghi segment mới; có thể tiêu tốn nhiều I/O | “Merge là thao tác nhẹ và nên gọi thủ công thường xuyên” |
+| **Refresh** | Make indexed changes visible to search | Can write/open segments and add system cost | “Refresh guarantees durable writes” |
+| **Flush** | Commit Lucene state and manage translog lifecycle | Writes data and syncs on storage | “Flush just makes search results fresher” |
+| **Merge** | Consolidate segments, clean up deleted/updated data | Reads old segments, writes new segments; can consume heavy I/O | “Merge is lightweight and should be called manually often” |
 
-**Merge** có thể tạo **write amplification**: ngoài byte gốc từ dữ liệu mới, hệ thống có thể phải đọc rồi ghi lại nhiều segment trong quá trình hợp nhất. Nếu đang ingest khối lượng lớn, merge có thể cạnh tranh thiết bị lưu trữ với truy vấn đang chạy.
+**Merging** can cause **write amplification**: beyond raw bytes of newly ingested data, the system reads and rewrites segments repeatedly during merges. Under heavy ingestion, merges can contend for storage bandwidth with running queries.
 
-### 8.3. Vì sao không nên ép refresh liên tục?
+### 8.3. Why Should You Avoid Forcing Refresh Continuously?
 
-Ví dụ trong lab, ta hay dùng:
+For example, in labs we often write:
 
 ```http
 PUT /products-memory-lab/_doc/101?refresh=wait_for
@@ -342,160 +342,160 @@ PUT /products-memory-lab/_doc/101?refresh=wait_for
 }
 ```
 
-`refresh=wait_for` yêu cầu đợi đến khi lần refresh liên quan khiến ghi được nhìn thấy trong search. Nó thường phù hợp khi **kiểm thử cần đọc ngay sau ghi**. Trong pipeline nạp nhiều document, ép refresh quá thường xuyên có thể tạo thêm segment nhỏ, tăng công việc merge và làm giảm hiệu năng.
+`refresh=wait_for` waits until a relevant refresh makes the write visible to search. It fits **tests needing immediate read-after-write**. In high-volume ingestion pipelines, triggering refreshes too frequently generates many small segments, increases merge work, and degrades performance.
 
-Hãy phân biệt:
+Keep these distinct:
 
-- **Ghi thành công:** API xác nhận thao tác theo cơ chế độ bền đã cấu hình.
-- **Search nhìn thấy document:** phụ thuộc refresh.
-- **Commit/flush:** thuộc cơ chế duy trì điểm phục hồi của Lucene.
-- **Replica:** tăng tính sẵn sàng và phục hồi khi shard/node lỗi.
-- **Snapshot:** sao lưu độc lập, không thay thế bằng replica hoặc translog.
+- **Write acknowledged:** API confirms the operation per the configured durability mechanism.
+- **Visible to search:** governed by refresh.
+- **Commit/flush:** part of maintaining Lucene recovery points.
+- **Replica:** improves availability and recovery if a shard/node fails.
+- **Snapshot:** independent backup, not replaced by replicas or the translog.
 
-## 9. Ba lớp cache khác nhau trong Elasticsearch
+## 9. Three Distinct Cache Layers in Elasticsearch
 
-Khi cần tối ưu truy vấn, có ít nhất ba cơ chế cache dễ bị nhầm:
+When optimizing queries, at least three caching mechanisms are commonly confused:
 
-| Cơ chế | Nằm chủ yếu ở đâu? | Đơn vị được cache | Khi nào hữu ích? |
+| Mechanism | Primary Location | Cached Unit | When Helpful |
 | --- | --- | --- | --- |
-| **OS filesystem cache** | RAM do kernel quản lý | Trang dữ liệu của tệp Lucene | Khi nhiều truy vấn cần đọc lại vùng chỉ mục giống nhau |
-| **Node query cache** | JVM heap, giới hạn bởi cấu hình | Kết quả phù hợp điều kiện truy vấn ở mức segment trong các tình huống đủ điều kiện | Filter lặp lại trên dữ liệu ít thay đổi |
-| **Shard request cache** | JVM heap, giới hạn bởi cấu hình | Kết quả cấp shard của search request đủ điều kiện, thường là tìm kiếm thống kê `size: 0` | Dashboard/aggregation chạy lặp lại và ổn định |
+| **OS filesystem cache** | Kernel-managed RAM | Pages of Lucene files | When many queries re-read the same index regions |
+| **Node query cache** | JVM heap, bounded by config | Segment-level matching results for eligible query clauses | Repeated filters on infrequently changing data |
+| **Shard request cache** | JVM heap, bounded by config | Shard-level results for eligible searches, typically `size: 0` analytics | Repeated dashboards/aggregations on stable data |
 
-Ngoài ra còn fielddata/global ordinals cùng các dạng cấu trúc dữ liệu có chi phí bộ nhớ riêng. Không phải mọi cache đều do ứng dụng điều khiển trực tiếp.
+Fielddata and global ordinals also carry separate memory costs. Not every cache is directly controlled by the application.
 
-### 9.1. Điều gì khiến cache không có tác dụng?
+### 9.1. What Makes Caches Ineffective?
 
-- Query/cache key thay đổi liên tục do timestamp động, phân trang hoặc tham số khác nhau.
-- Truy vấn không đủ điều kiện sử dụng query/request cache.
-- Refresh và segment lifecycle khiến một số cache cần cập nhật hoặc bị vô hiệu hóa.
-- Working set vượt khả năng chứa của cache, gây **eviction**.
-- Shard quá nhiều, truy vấn phân tán quá rộng, áp lực heap hoặc OS memory cao.
-- Dữ liệu được cập nhật liên tục nên kết quả của truy vấn ít được tái sử dụng.
+- Query/cache keys constantly changing due to dynamic timestamps, pagination, or varying parameters.
+- Queries not qualifying for query/request caches.
+- Refreshes and segment lifecycles invalidating or requiring rebuilds of cached entries.
+- Working sets exceeding cache capacity, causing **evictions**.
+- Too many shards, overly broad fan-out queries, or heavy heap/OS memory pressure.
+- Data updating continuously so query results are rarely reused.
 
-**Tăng heap không đồng nghĩa tăng hit rate của filesystem cache.** Một query cache lớn hơn có thể có lợi cho một workload nhưng cũng làm giảm RAM còn lại cho page cache.
+**Increasing heap does not raise the filesystem cache hit rate.** A larger query cache might benefit one workload while shrinking the RAM left for the page cache.
 
-### 9.2. Chú ý tới cache khi dùng aggregation
+### 9.2. Cache Considerations for Aggregations
 
-Một dashboard chạy lặp lại aggregation trên cùng dữ liệu ít cập nhật có thể được hưởng lợi từ shard request cache khi search đủ điều kiện. Nhưng truy vấn có `now`, dữ liệu liên tục thay đổi, aggregation nặng hoặc refresh thường xuyên có thể không được cache theo cách bạn kỳ vọng.
+A dashboard repeatedly running aggregations over infrequently updated data can benefit from the shard request cache when searches qualify. Conversely, queries using `now`, rapidly mutating data, heavy aggregations, or frequent refreshes may not cache as expected.
 
-Cần xem cache hit/miss, eviction, thời gian xử lý và tần suất refresh trước khi thay đổi thiết lập. Nếu một aggregation có cardinality cao gây áp lực heap, chỉ “bật cache” không giải quyết được nguyên nhân gốc.
+Inspect cache hits/misses, evictions, processing time, and refresh rates before changing settings. If a high-cardinality aggregation causes heap pressure, simply “enabling cache” will not fix the root cause.
 
-## 10. Phân bổ RAM giữa heap và filesystem cache
+## 10. Allocating RAM Between Heap and Filesystem Cache
 
-Elasticsearch có khả năng tự xác định kích thước heap trong nhiều môi trường và phiên bản hiện đại. Nếu có thể, nên **bắt đầu từ cấu hình heap tự động được hỗ trợ**, sau đó đo thực tế. Với môi trường phải cấu hình thủ công, kinh nghiệm thường dùng là **không dành hết RAM cho JVM heap** và để chỗ cho filesystem cache.
+Elasticsearch can automatically size the heap in many modern environments and versions. Whenever possible, **start from supported automatic heap sizing**, then measure under load. Where manual sizing is required, a common rule of thumb is **do not allocate all RAM to the JVM heap** so room remains for the filesystem cache.
 
-### 10.1. Một ví dụ có tính minh họa
+### 10.1. An Illustrative Example
 
-Giả sử host có **32 GiB RAM**, chỉ chạy một data node Elasticsearch và rất ít tiến trình khác. Ta có thể dành khoảng **16 GiB** cho JVM heap theo một điểm xuất phát tham khảo, còn phần RAM khác cho native memory, OS và page cache.
+Suppose a host has **32 GiB of RAM**, running a single Elasticsearch data node and minimal other processes. You might allocate roughly **16 GiB** to the JVM heap as an initial reference point, leaving the rest for native memory, the OS, and the page cache.
 
-Đây **không phải công thức bảo đảm tối ưu** cho mọi cụm:
+This is **not a guaranteed optimal formula** for every cluster:
 
-- Cấu hình và vai trò node thay đổi nhu cầu heap.
-- Tỷ lệ đọc/ghi, kích thước working set và số shard ảnh hưởng nhu cầu page cache.
-- JVM/Elasticsearch có ràng buộc về compressed ordinary object pointers (compressed oops); ngưỡng hiệu quả phụ thuộc JVM và cấu hình, không nên lấy một “con số tối đa” cố định áp dụng cho mọi phiên bản.
-- RAM cho OS, native và ứng dụng khác phải được trừ ra trước khi xem lượng còn lại dành cho cache.
-- Container bị giới hạn RAM thấp hơn host: giá trị này cần được tính theo **memory limit mà node thực sự nhìn thấy**.
+- Node roles and settings alter heap requirements.
+- Read/write ratios, working set size, and shard count affect page cache needs.
+- JVM/Elasticsearch have constraints around compressed ordinary object pointers (compressed oops); the effective threshold depends on the JVM and settings—do not treat one fixed “maximum number” as universal across all versions.
+- RAM for the OS, native overhead, and other apps must be subtracted before estimating cache capacity.
+- Containers may enforce lower RAM limits than the physical host: calculate against the **memory limit the node actually sees**.
 
-Một cách nhìn về ngân sách bộ nhớ:
+One way to picture the memory budget:
 
 ```text
-RAM vật lý / giới hạn container
+Physical RAM / container limit
   ≈ JVM heap
     + native/direct/stack/JVM overhead
-    + filesystem cache khả dụng
-    + OS và tiến trình khác
+    + available filesystem cache
+    + OS and other processes
 ```
 
-Đây chỉ là **mô hình lập ngân sách**, không phải phép cộng chính xác trong mọi công cụ đo; có thể có hạch toán chồng lấn đối với trang file-backed.
+This is a **budgeting model**, not an exact sum across every monitoring tool; file-backed pages can overlap in accounting.
 
-### 10.2. Nếu tăng heap từ 16 GiB lên 28 GiB thì sao?
+### 10.2. What Happens If Heap Is Raised from 16 GiB to 28 GiB?
 
-Có thể giảm GC hoặc circuit breaker nếu workload thực sự thiếu heap. Tuy nhiên, phần RAM còn lại cho page cache, native/OS và các tiến trình khác trở nên nhỏ hơn. Với workload tìm kiếm trên index lớn, cache miss và disk reads có thể tăng; toàn node thậm chí **chậm hơn**.
+It may reduce GC pauses or circuit breakers if the workload truly lacked heap. However, RAM remaining for the page cache, native/OS, and other processes shrinks. For search workloads on large indices, cache misses and disk reads can rise, potentially making the whole node **slower**.
 
-Vì thế, quyết định phải dựa trên cả:
+Therefore, decisions must consider all of:
 
-- Heap sau GC, GC pause và breaker.
-- Disk read latency, major faults và page reclaim.
-- Throughput/latency ở mức ứng dụng.
-- Kích thước/index layout, số shard, lượng working set nóng.
-- Số node mỗi host và giới hạn bộ nhớ trên VM/container.
+- Post-GC heap, GC pause times, and circuit breakers.
+- Disk read latency, major faults, and page reclaim.
+- Application-level throughput and latency.
+- Index sizes/layouts, shard count, and hot working set size.
+- Nodes per host and VM/container memory limits.
 
-### 10.3. Khi nào nên bổ sung RAM hoặc data node?
+### 10.3. When Should You Add RAM or Data Nodes?
 
-Nếu heap ổn, CPU chưa quá tải nhưng truy vấn bị giới hạn bởi I/O, tăng RAM khả dụng cho page cache hoặc phân phối dữ liệu sang các data node với working set nhỏ hơn **có thể** cải thiện hiệu năng.
+If heap is healthy and CPU is not saturated yet queries are I/O-bound, adding RAM available to the page cache or spreading data across data nodes with smaller per-node working sets **can** improve performance.
 
-Tuy nhiên, thêm node không tự giúp nếu:
+However, adding nodes will not help on its own if:
 
-- Số shard hoặc routing không cho phép phân phối tải hợp lý.
-- Storage dùng chung vẫn là nút thắt.
-- Truy vấn tạo quá nhiều phép đọc hoặc fetch không cần thiết.
-- Cluster phải chịu thêm overhead metadata và network.
-- Một truy vấn đơn vốn bị giới hạn bởi xử lý tuần tự hoặc độ trễ một nguồn dữ liệu.
+- Shard counts or routing prevent balanced load distribution.
+- Shared underlying storage remains the bottleneck.
+- Queries trigger excessive unnecessary reads or fetches.
+- The cluster suffers extra metadata and network overhead.
+- A single query is bottlenecked by sequential processing or latency from one data source.
 
-Hãy đo trước/sau trên cùng workload, tránh kết luận từ một phép đo đơn lẻ.
+Measure before and after on the exact same workload, avoiding conclusions from a single data point.
 
-## 11. Quan sát vấn đề bằng Elasticsearch API
+## 11. Observing Issues with Elasticsearch APIs
 
-### 11.1. Kiểm tra mức heap và RAM theo node
+### 11.1. Check Per-Node Heap and RAM
 
 ```http
 GET /_cat/nodes?v&h=name,ip,heap.percent,ram.percent,cpu,load_1m
 ```
 
-Trong phản hồi CAT, `heap.percent` phản ánh mức dùng heap tại thời điểm lấy mẫu, còn `ram.percent` liên quan tới RAM hệ thống mà node nhìn thấy; nó có thể cao vì OS cache.
+In CAT output, `heap.percent` reflects heap usage at sampling time, while `ram.percent` relates to OS RAM visible to the node; it can be high due to OS cache.
 
-Muốn phân tích tự động, ưu tiên các API JSON thay vì parse bảng CAT:
+For automated analysis, prefer JSON APIs over parsing CAT tables:
 
 ```http
 GET /_nodes/stats/jvm,fs,indices,breaker?pretty
 ```
 
-Các nhóm dữ liệu đáng chú ý:
+Key sections to inspect:
 
-| Nhóm trong node stats | Tín hiệu cần xem | Diễn giải ban đầu |
+| Section in Node Stats | Signals to Inspect | Initial Interpretation |
 | --- | --- | --- |
-| `jvm.mem` | Heap used/max và vùng nhớ JVM | Heap cao kéo dài, ít headroom |
-| `jvm.gc.collectors` | Số lần và thời gian GC | GC tăng có tương quan với latency không? |
-| `indices.segments` | Bộ nhớ cấu trúc segment, số segment | Segment/metadata có tăng nhiều không? |
-| `indices.fielddata` | Bộ nhớ fielddata và eviction | Aggregation/sort có gây gánh nặng heap? |
-| `indices.query_cache` | Hit, miss, eviction, memory | Filter được tái dùng hiệu quả không? |
-| `indices.request_cache` | Hit, miss, eviction, memory | Search/aggregation đủ điều kiện có được cache không? |
-| `indices.search` | Số lượt tìm kiếm, thời gian và current | Search đang chậm/ùn ứ ở đâu? |
-| `indices.indexing` | Số lượng/thời gian lập chỉ mục | Indexing có đang chạy mạnh không? |
-| `indices.merges` | Merge current/total/time và bytes | Merge có chiếm I/O không? |
-| `indices.refresh` / `indices.flush` | Số lần/thời gian hoạt động | Tần suất flush/refresh có bất thường? |
-| `fs` | Dung lượng đĩa và một số thống kê I/O tùy môi trường | Disk đầy, hoạt động đọc/ghi cao? |
-| `breaker` | Trạng thái bộ ngắt bảo vệ bộ nhớ | Có truy vấn vượt dự toán bộ nhớ không? |
+| `jvm.mem` | Heap used/max and JVM memory pools | Persistently high heap, low headroom |
+| `jvm.gc.collectors` | GC counts and durations | Do GC spikes correlate with latency? |
+| `indices.segments` | Segment structure memory, segment counts | Are segments/metadata growing excessively? |
+| `indices.fielddata` | Fielddata memory and evictions | Are aggregations/sorts burdening heap? |
+| `indices.query_cache` | Hits, misses, evictions, memory | Are filters being reused effectively? |
+| `indices.request_cache` | Hits, misses, evictions, memory | Are eligible searches/aggregations cached? |
+| `indices.search` | Search counts, times, and active searches | Where are searches slowing or queuing? |
+| `indices.indexing` | Indexing counts and time | Is heavy indexing active? |
+| `indices.merges` | Current/total merges, time, and bytes | Are merges saturating I/O? |
+| `indices.refresh` / `indices.flush` | Operation counts and durations | Is refresh/flush frequency abnormal? |
+| `fs` | Disk capacity and I/O stats where supported | Low disk or heavy read/write activity? |
+| `breaker` | Memory circuit breaker status | Are queries exceeding estimated memory limits? |
 
-Tên trường con và dữ liệu được trả về thay đổi theo phiên bản, hệ điều hành và loại node; không phải mọi môi trường đều cung cấp số liệu I/O giống nhau.
+Subfield names and returned stats vary by version, OS, and node type; not every environment exposes identical I/O metrics.
 
-Có thể giới hạn thống kê:
+You can narrow stats output:
 
 ```http
 GET /_nodes/stats/indices/search,segments,query_cache,request_cache,fielddata,merges,refresh,flush?pretty
 ```
 
-Với một index đang thử nghiệm:
+For a test index:
 
 ```http
 GET /products-memory-lab/_stats/search,segments,merges,refresh,flush,translog?pretty
 GET /_cat/segments/products-memory-lab?v
 ```
 
-Dùng `_cat/segments` để xem số segment, kích thước và trạng thái theo shard. **Không** suy ra “ít segment luôn tốt hơn” rồi force-merge một index đang ghi: merge thủ công có thể tốn nhiều disk và tăng write amplification về sau.
+Use `_cat/segments` to inspect segment counts, sizes, and per-shard state. **Do not** assume “fewer segments is always better” and force-merge an actively written index: manual merging can consume heavy disk and increase future write amplification.
 
-### 11.2. Quan sát query cache và request cache
+### 11.2. Inspecting Query Cache and Request Cache
 
 ```http
 GET /_nodes/stats/indices/query_cache,request_cache?pretty
 ```
 
-Một số metrics là **bộ đếm tích lũy** từ khi node khởi chạy; muốn hiểu tải hiện tại, hãy đo **chênh lệch theo thời gian**. Ví dụ, 10.000 cache hit tổng cộng không cho biết 5 phút gần nhất cache có còn hiệu quả hay không.
+Many metrics are **cumulative counters** since node startup; to understand current load, measure **deltas over time**. For instance, 10,000 total cache hits does not tell you whether the cache remained effective over the last 5 minutes.
 
-Hit rate cao cũng chưa chắc nghĩa là latency ứng dụng thấp: một số request có thể vẫn tốn fetch, aggregation khác, network hoặc bị queue.
+A high hit rate also does not guarantee low application latency: requests can still spend time on fetch, uncached aggregations, network, or queuing.
 
-### 11.3. Dùng Search Profile đúng mục đích
+### 11.3. Using Search Profile Appropriately
 
 ```http
 GET /products-memory-lab/_search
@@ -509,53 +509,53 @@ GET /products-memory-lab/_search
 }
 ```
 
-**Search Profile API** giúp phân tích thời gian thực thi các thành phần query trên shard. Profile có chi phí bổ sung và không phản ánh toàn bộ thời gian end-to-end của request, ví dụ không thể dùng riêng nó để kết luận độ trễ mạng hoặc từng lần cache miss trên storage.
+The **Search Profile API** breaks down execution time across query components on shards. Profiling adds overhead and does not reflect full end-to-end request time—for instance, it cannot on its own determine network latency or individual storage cache misses.
 
-Kết hợp profile với node stats, chỉ số I/O của hệ điều hành và số đo latency phía client. Để kiểm tra sự cố JVM, cũng có thể dùng hot threads khi thích hợp:
+Combine profiling with node stats, OS I/O metrics, and client-side latency measurements. To inspect JVM bottlenecks, you can also check hot threads when appropriate:
 
 ```http
 GET /_nodes/hot_threads?threads=3
 ```
 
-Hot threads hữu ích cho dấu hiệu CPU/GC/đồng bộ luồng, nhưng không thay thế profiler hay I/O metrics.
+Hot threads are useful for spotting CPU, GC, or thread-synchronization hotspots, but do not replace profilers or I/O metrics.
 
-## 12. Quan sát từ hệ điều hành và container
+## 12. Observing from the OS and Container Layer
 
-Các công cụ dưới đây phù hợp với máy Linux chạy Elasticsearch. Trên Docker Desktop/WSL2 hoặc Kubernetes, cần quan sát **đúng Linux VM/container và cgroup** nơi node thực thi, thay vì chỉ nhìn Task Manager trên Windows.
+The tools below apply to Linux machines running Elasticsearch. On Docker Desktop/WSL2 or Kubernetes, inspect the **actual Linux VM/container and cgroup** where the node executes rather than looking only at Windows Task Manager.
 
 ```bash
-# RAM tổng quan: chú ý available, không chỉ free
+# Memory overview: check available, not just free
 free -h
 
-# Bộ nhớ, swap, CPU và một số hoạt động I/O theo mẫu
+# Memory, swap, CPU, and sampled I/O activity
 vmstat 1 5
 
-# Disk utilization, await/latency và queue; thường cần gói sysstat
+# Disk utilization, await/latency, and queue depth; usually requires sysstat
 iostat -xz 1 5
 
-# Xem trường chi tiết như Cached, MemAvailable
+# Inspect detailed fields such as Cached and MemAvailable
 grep -E 'MemTotal|MemAvailable|Cached|SwapTotal|SwapFree' /proc/meminfo
 ```
 
-Đây là lệnh **quan sát**, không thay đổi dữ liệu Elasticsearch. Tên thiết bị, trường chỉ số và tính sẵn có phụ thuộc hệ điều hành/công cụ.
+These are **read-only observation commands** and do not modify Elasticsearch data. Device names, fields, and availability depend on the OS and tools installed.
 
-| Tín hiệu từ OS | Cần diễn giải như thế nào? |
+| OS Signal | How to Interpret |
 | --- | --- |
-| `MemAvailable` giảm sâu kéo dài | Kernel còn ít khả năng đáp ứng bộ nhớ mới mà không reclaim mạnh |
-| Swap-in/swap-out diễn ra thường xuyên | Truy cập bộ nhớ có thể chậm nghiêm trọng; xem lại RAM và cấu hình swap |
-| Major page faults tăng | Có thể phải nạp trang file-backed từ storage; cần đối chiếu disk reads và tiến trình |
-| Disk read bytes/IOPS tăng đồng thời search latency tăng | Có dấu hiệu truy vấn đang chịu chi phí đọc I/O |
-| Disk write bytes và merge time tăng | Ingest/merge có thể cạnh tranh I/O với search |
-| I/O await, queue tăng kéo dài | Thiết bị/hạ tầng storage có thể đang nghẽn |
-| Container memory gần limit, OOM kill | Bài toán bộ nhớ cấp container, kể cả khi heap chưa chạm `-Xmx` |
+| Sustained deep drop in `MemAvailable` | Kernel has little headroom for new allocations without heavy reclaim |
+| Frequent swap-in/swap-out | Memory access may slow severely; review RAM and swap settings |
+| Rising major page faults | File-backed pages may be loading from storage; correlate with disk reads and processes |
+| Disk read bytes/IOPS rising alongside search latency | Indicates queries are incurring disk read costs |
+| Rising disk write bytes and merge time | Ingestion/merges may be competing for I/O with search |
+| Sustained high I/O await and queue depth | Storage device/infrastructure may be bottlenecked |
+| Container memory near limit, OOM kills | Container-level memory issue, even if heap never reached `-Xmx` |
 
-**Không nên cố làm “page cache trống” bằng cách drop cache trên host dùng chung** chỉ để thử nghiệm. Thao tác đó ảnh hưởng các tiến trình khác và có thể làm sai kết luận vì trạng thái hệ thống thay đổi mạnh. Muốn đo cold/warm một cách khoa học, cần môi trường kiểm thử cô lập, phương pháp đo lặp lại và kiểm soát tác vụ nền.
+**Never try to “clear the page cache” by dropping caches on a shared host** just for an experiment. Doing so disrupts other processes and skews conclusions by drastically altering system state. To measure cold vs. warm behavior scientifically, use an isolated test environment, repeatable methodology, and controlled background tasks.
 
-## 13. Thực hành có kiểm soát: đo trước và sau khi dữ liệu được truy cập
+## 13. Controlled Practice: Measuring Before and After Data Access
 
-Bài lab này thiên về **quan sát hành vi**, không khẳng định một thời gian đáp ứng cố định. Giả định bạn có index `products-memory-lab` ở mục 4 và cluster thử nghiệm có đủ tài nguyên.
+This lab focuses on **observing behavior**, not claiming a fixed response time. Assume you have the `products-memory-lab` index from Section 4 and a test cluster with sufficient resources.
 
-### Bước 1 — Thêm dữ liệu mẫu
+### Step 1 — Add Sample Data
 
 ```http
 PUT /products-memory-lab/_doc/102?refresh=wait_for
@@ -575,9 +575,9 @@ PUT /products-memory-lab/_doc/103?refresh=wait_for
 }
 ```
 
-Bạn có thể nạp thêm dữ liệu hợp lệ bằng Bulk API nếu cần khối lượng đủ lớn để quan sát I/O. Không suy luận hiệu năng production từ ba document: dữ liệu nhỏ gần như chắc chắn không đại diện cho working set thực.
+You can ingest more valid data via the Bulk API if you need enough volume to observe real I/O. Do not extrapolate production performance from three documents: tiny datasets almost never represent a real working set.
 
-### Bước 2 — Ghi nhận baseline
+### Step 2 — Record a Baseline
 
 ```http
 GET /_nodes/stats/jvm,fs,indices?pretty
@@ -585,9 +585,9 @@ GET /products-memory-lab/_stats/search,segments,merges,refresh?pretty
 GET /_cat/segments/products-memory-lab?v
 ```
 
-Ghi thời gian và tải hệ thống. Nếu có quyền truy cập host Linux, đồng thời đo `iostat`/`vmstat`. Lưu ý thời điểm, số shard/segment, trạng thái index và các request nền.
+Record timestamps and system load. If you have Linux host access, run `iostat`/`vmstat` in parallel. Note the time, shard/segment counts, index state, and any background requests.
 
-### Bước 3 — Thực hiện cùng một truy vấn nhiều lần
+### Step 3 — Run the Same Query Repeatedly
 
 ```http
 GET /products-memory-lab/_search
@@ -606,11 +606,11 @@ GET /products-memory-lab/_search
 }
 ```
 
-Chạy theo một khoảng thời gian/khối lượng lặp phù hợp với lab, đo `took` và **latency phía client**. Có thể xem bộ đếm query/request cache và disk reads trước/sau.
+Run over an appropriate window/repetition count for the lab, recording `took` and **client-side latency**. Check query/request cache counters and disk reads before and after.
 
-Đừng mặc định rằng việc lần chạy sau nhanh hơn chứng minh **chỉ** filesystem cache có tác dụng; còn có JIT warmup, search cache, scheduling và sự thay đổi tải.
+Do not assume faster subsequent runs prove **only** the filesystem cache helped; JIT warmup, search caches, scheduling, and shifting load also play a part.
 
-### Bước 4 — So sánh với truy vấn có aggregation
+### Step 4 — Compare with an Aggregation Query
 
 ```http
 GET /products-memory-lab/_search
@@ -627,156 +627,156 @@ GET /products-memory-lab/_search
 }
 ```
 
-Truy vấn `size: 0` không fetch document hits như một danh sách kết quả thông thường. Nếu chạy lặp lại trên dữ liệu không đổi và đủ điều kiện, request cache có thể phát huy tác dụng. Quan sát cache hit/miss, heap, GC và latency.
+A `size: 0` query does not fetch document hits like a normal result list. When run repeatedly over unchanged, eligible data, the request cache can take effect. Watch cache hits/misses, heap, GC, and latency.
 
-### Bước 5 — Đưa thêm thao tác ghi để tạo cạnh tranh I/O
+### Step 5 — Introduce Concurrent Writes for I/O Contention
 
-Trong lab riêng, gửi một đợt Bulk gồm số document vừa phải và chạy truy vấn trong lúc ingest. Quan sát `indices.merges`, `refresh`, throughput ghi, disk writes, queue/await và query latency.
+In your dedicated lab, send a moderate Bulk batch while running queries concurrently. Observe `indices.merges`, `refresh`, write throughput, disk writes, queue/await, and query latency.
 
-**Không force-merge, xóa volume, dừng node hoặc xóa cache toàn host** để tạo hiệu ứng khi chưa có môi trường kiểm thử cô lập. Những thao tác này có thể gây tốn tài nguyên hoặc mất dữ liệu nếu thực hiện nhầm trên hệ đang dùng.
+**Do not force-merge, delete volumes, stop nodes, or drop host-wide caches** to simulate effects outside an isolated test environment. Those actions can consume heavy resources or cause data loss if run accidentally on an active system.
 
-### Bước 6 — Ghi lại kết quả thực nghiệm
+### Step 6 — Record Experimental Results
 
-| Mốc đo | Search latency client | `took` | Heap/GC | Disk reads | Disk writes/merge | Ghi chú |
+| Measurement Point | Client Search Latency | `took` | Heap/GC | Disk Reads | Disk Writes/Merge | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | Baseline | … | … | … | … | … | … |
-| Query lặp lại | … | … | … | … | … | … |
-| Aggregation lặp lại | … | … | … | … | … | … |
+| Repeated query | … | … | … | … | … | … |
+| Repeated aggregation | … | … | … | … | … | … |
 | Query + Bulk | … | … | … | … | … | … |
 
-So sánh bằng **phân bố nhiều mẫu** (ví dụ trung vị, p95) thay vì chọn một lần đo nhanh/chậm nhất. Nếu dữ liệu quá nhỏ để thấy biến động đáng kể, ghi rõ giới hạn của bài lab thay vì tạo số liệu giả.
+Compare using **distributions across multiple samples** (such as median and p95) rather than picking a single fastest or slowest run. If the dataset is too small to show noticeable differences, explicitly document the lab's limitation rather than inventing numbers.
 
-## 14. Chẩn đoán ba tình huống thực tế
+## 14. Diagnosing Three Real-World Scenarios
 
-### Trường hợp A: heap cao, GC tăng, search chậm
+### Case A: High Heap, Increasing GC, Slow Search
 
-**Triệu chứng:** `heap.percent` cao kéo dài, sau GC vẫn không giảm nhiều; xuất hiện breaker hoặc GC pause; aggregation trên trường cardinality lớn đang chạy.
+**Symptoms:** persistently high `heap.percent` that barely drops after GC; circuit breakers or GC pauses occurring; high-cardinality aggregations running.
 
-**Các bước điều tra:**
+**Investigation steps:**
 
-1. Xem `jvm.gc`, `fielddata`, `segments`, cache memory và breaker.
-2. Kiểm tra mapping: có bật fielddata trên `text`? Có aggregation `terms` với kích thước bucket quá lớn?
-3. Kiểm tra số lượng shard/index và những truy vấn tạo nhiều object.
-4. Giảm tiêu thụ heap ở truy vấn/mapping trước, rồi đánh giá nhu cầu thay đổi heap hoặc phân tải.
+1. Inspect `jvm.gc`, `fielddata`, `segments`, cache memory, and circuit breakers.
+2. Check mappings: is fielddata enabled on `text`? Are `terms` aggregations using huge bucket sizes?
+3. Check shard/index counts and queries allocating large numbers of objects.
+4. Reduce heap consumption in queries/mappings first, then assess whether heap sizing or load distribution needs adjustment.
 
-**Vì sao không nên chỉ tăng heap?** Heap lớn hơn có thể làm page cache nhỏ đi, còn nguồn tiêu tốn heap gốc vẫn tồn tại.
+**Why not just raise heap?** A larger heap shrinks the page cache while the underlying heap-consumption bug remains.
 
-### Trường hợp B: heap ổn nhưng disk reads cao và p95 tăng
+### Case B: Healthy Heap, High Disk Reads, Rising p95
 
-**Triệu chứng:** heap/GC không bất thường; disk I/O await tăng, major faults cao, query latency tăng trong lúc tìm trên index lớn.
+**Symptoms:** heap/GC look normal; disk I/O await rises, major faults are high, query latency climbs while searching large indices.
 
-**Các khả năng:**
+**Possibilities:**
 
-- Working set của Lucene vượt RAM khả dụng cho page cache.
-- Các node hoặc ứng dụng khác trên host gây memory reclaim.
-- Truy vấn chọn quá nhiều shard/index, fetch quá nhiều `_source` hoặc đọc những vùng dữ liệu không được tái sử dụng.
-- Storage có random-read latency cao hoặc bị tải nền tranh chấp.
+- Lucene's working set exceeds RAM available for the page cache.
+- Other nodes or applications on the host trigger memory reclaim.
+- Queries target too many shards/indices, fetch huge `_source` payloads, or scan uncached regions.
+- Storage suffers high random-read latency or background contention.
 
-**Hướng xử lý:** đo OS cache và disk I/O; giảm phạm vi truy vấn, tối ưu fetch/sort/aggregation, cân nhắc SSD, tăng RAM hoặc phân tán data node nếu kiểm thử chứng minh có lợi.
+**Resolution path:** measure OS cache and disk I/O; narrow query scope, optimize fetch/sort/aggregations, consider SSDs, add RAM, or distribute across data nodes if testing proves beneficial.
 
-### Trường hợp C: tìm kiếm chậm trong lúc ingest lớn
+### Case C: Slow Search During Heavy Ingestion
 
-**Triệu chứng:** throughput ghi tăng, merge time/size tăng, disk writes và queue cao; search latency xấu đi nhưng heap không nhất thiết đầy.
+**Symptoms:** write throughput is high, merge time/size grows, disk writes and queues climb; search latency degrades even though heap is not full.
 
-**Các khả năng:**
+**Possibilities:**
 
-- Indexing và merge cạnh tranh băng thông/IOPS với search.
-- Refresh quá thường xuyên tạo nhiều segment nhỏ.
-- Số shard và pipeline ingest không phù hợp.
-- Storage không đủ tốc độ cho tải đọc/ghi kết hợp.
+- Indexing and merges compete for bandwidth/IOPS with search.
+- Overly frequent refreshes generate many small segments.
+- Unsuitable shard count or ingest pipeline.
+- Storage lacks sufficient speed for combined read/write load.
 
-**Hướng xử lý:** đo `indices.indexing`, `merges`, `refresh`, disk I/O; điều chỉnh kích thước và concurrency Bulk, chiến lược refresh hợp lý, cân bằng shard/host và năng lực lưu trữ. Không ép merge thủ công như phương pháp chữa cháy mặc định.
+**Resolution path:** measure `indices.indexing`, `merges`, `refresh`, and disk I/O; tune Bulk batch sizes and concurrency, choose a sensible refresh strategy, and balance shards/hosts and storage capacity. Do not force manual merges as a default firefighting measure.
 
-## 15. Nguyên tắc tối ưu trước khi thay đổi cấu hình bộ nhớ
+## 15. Optimization Principles Before Changing Memory Settings
 
-| Nhóm giải pháp | Khi nào cân nhắc | Điều cần đánh giá |
+| Solution Area | When to Consider | What to Evaluate |
 | --- | --- | --- |
-| **Giữ heap hợp lý** | GC hoặc breaker có bằng chứng thiếu heap | Headroom cho native/OS/page cache, cấu hình tự động |
-| **Tăng RAM vật lý hoặc memory limit** | Working set nóng bị đẩy khỏi RAM, có memory pressure | Hiệu quả giảm disk reads và giảm latency |
-| **Ưu tiên storage có random I/O tốt** | Cache miss nhiều, SSD/HDD là nút thắt | IOPS, latency, throughput và tải nền |
-| **Giảm số shard/segment không cần thiết** | Nhiều index nhỏ, coordination overhead, merge nặng | Kế hoạch index/shard, tính toàn vẹn và chi phí di chuyển |
-| **Tối ưu Query DSL và phạm vi tìm** | Truy vấn quét rộng, fetch/sort/aggregation lớn | `profile`, shard count, latency và relevance |
-| **Thiết kế mapping phù hợp** | Fielddata cao, doc values không được dùng hiệu quả | Kiểu field, analyzer, khả năng reindex |
-| **Điều tiết indexing** | Merge cạnh tranh I/O với search | Bulk batch, concurrency, refresh, ingest schedule |
-| **Phân tán dữ liệu sang node mới** | Node quá tải, shard có thể phân phối, storage độc lập | Network, rebalance, cluster overhead và HA |
-| **Theo dõi cache có điều kiện** | Dashboard/filter lặp lại | Cache hit/miss/eviction, tốc độ refresh |
+| **Keep heap balanced** | GC or circuit breakers show proven heap shortage | Headroom for native/OS/page cache, automatic sizing |
+| **Add physical RAM or raise memory limit** | Hot working set gets evicted from RAM, memory pressure observed | Reduction in disk reads and latency |
+| **Use storage with strong random I/O** | High cache misses; SSD/HDD is the bottleneck | IOPS, latency, throughput, and background load |
+| **Eliminate unnecessary shards/segments** | Many tiny indices, coordination overhead, heavy merges | Index/shard plan, integrity, and migration cost |
+| **Optimize Query DSL and search scope** | Broad scans, heavy fetch/sort/aggregations | `profile`, shard count, latency, and relevance |
+| **Design mappings carefully** | High fielddata, poorly used doc values | Field types, analyzers, reindex feasibility |
+| **Throttle ingestion** | Merges competing for I/O with search | Bulk batching, concurrency, refresh, ingest scheduling |
+| **Scale out to new data nodes** | Node saturated, shards distributable, independent storage | Network, rebalancing, cluster overhead, and HA |
+| **Monitor caches conditionally** | Repeated dashboards/filters | Cache hit/miss/eviction rates, refresh frequency |
 
-### 15.1. Những việc dễ làm tình hình xấu đi
+### 15.1. Practices That Commonly Make Things Worse
 
-- Gán **gần như toàn bộ RAM** cho `-Xmx` rồi cho rằng node không cần filesystem cache.
-- Giảm heap quá thấp khi workload có aggregation hoặc indexing phức tạp.
-- Bật fielddata trên hàng loạt trường `text` để sửa lỗi aggregation mà không xem memory cost.
-- Tăng số shard vô hạn với kỳ vọng tìm kiếm luôn chạy song song nhanh hơn.
-- Chạy `_forcemerge` thường xuyên trên index đang ghi để “dọn” segment; merge quá mức có thể tăng I/O và tạo segment lớn khó quản lý.
-- Tắt các cơ chế bảo vệ bộ nhớ, ép tắt swap hoặc thay đổi sysctl mà không đánh giá ảnh hưởng lên hệ điều hành/container.
-- Nhìn `ram.percent=95` rồi kết luận hết RAM mà không kiểm tra `MemAvailable`, swap và disk pressure.
-- Dựa vào một lần query warm để cam kết SLA cho workload thực tế.
+- Assigning **almost all RAM** to `-Xmx` assuming the node does not need a filesystem cache.
+- Setting heap too low for workloads with complex aggregations or heavy indexing.
+- Enabling fielddata across `text` fields to silence aggregation errors without checking memory cost.
+- Increasing shard counts indefinitely expecting searches to always parallelize faster.
+- Running `_forcemerge` repeatedly on actively written indices to “clean up” segments; over-merging spikes I/O and creates huge, hard-to-manage segments.
+- Disabling memory safeguards, forcing swap off, or tweaking sysctl knobs without evaluating OS/container effects.
+- Seeing `ram.percent=95` and concluding RAM is exhausted without checking `MemAvailable`, swap, and disk pressure.
+- Promising production SLAs from a single warm-cache query run.
 
-### 15.2. Vì sao replica không thay thế page cache?
+### 15.2. Why Replicas Do Not Replace the Page Cache
 
-Replica shard có **các bản tệp Lucene riêng** trên node khác. Tùy cách điều phối, một search có thể sử dụng bản primary hoặc replica. Replica giúp phân phối khả năng đọc và tăng tính sẵn sàng, nhưng mỗi node vẫn cần tài nguyên bộ nhớ/I/O riêng; cache nóng ở node A không tự nhiên “chuyển sang” node B.
+Replica shards maintain **separate Lucene files** on different nodes. Depending on query routing, a search may hit either the primary or a replica. Replicas distribute read capacity and improve availability, yet each node needs its own memory and I/O resources; warm cache on node A does not automatically “transfer” to node B.
 
-Khi một node gặp sự cố, truy vấn chuyển sang replica có thể chạm vào các trang chưa được cache trên node thay thế. Do đó, failover có thể kéo theo biến động latency ngay cả khi cluster vẫn đáp ứng request.
+When a node fails, queries failing over to a replica may hit uncached pages on the replacement node. Hence, failover can trigger latency fluctuations even while the cluster continues serving requests.
 
-Và quan trọng hơn, **replica không phải bản sao lưu**: thay đổi hoặc xóa document có thể được phản ánh ở replica; muốn có điểm khôi phục độc lập cần **snapshot** được cấu hình và kiểm tra phù hợp.
+More importantly, **replicas are not backups**: document modifications or deletions replicate to replicas as well; independent recovery points require properly configured and tested **snapshots**.
 
-## 16. Liên hệ với các chủ đề khác của module Elasticsearch
+## 16. Connections to Other Elasticsearch Module Topics
 
-- **Mapping và analyzer:** quyết định cách văn bản được phân tích, cấu trúc postings/term dictionary và dữ liệu cần đọc; mapping kém có thể tăng I/O hoặc heap.
-- **Query DSL và relevance scoring:** quyết định những posting lists, BKD points, document values hay trường `_source` nào được truy cập; BM25 cần thống kê từ vựng từ chỉ mục.
-- **Aggregation:** thường dùng doc values và cấu trúc heap trung gian; cardinality cao có thể gây memory pressure.
-- **Vector search:** dữ liệu vector và cấu trúc tìm kiếm gần đúng có kiểu truy cập bộ nhớ/đĩa khác full-text; đo trên mô hình embedding, cấu hình index và phiên bản cụ thể.
-- **Quản trị shard:** shard là Lucene index độc lập; quá nhiều shard có chi phí heap, segment, file handle và điều phối.
-- **Hiệu năng:** tốc độ chịu tác động đồng thời của CPU, heap, filesystem cache, storage, network và thiết kế truy vấn.
-- **Bảo mật/sao lưu:** filesystem cache không thay thế quyền truy cập, encryption hay snapshot; các tệp có thể nằm trên ổ đĩa và cần bảo vệ đúng mức.
-- **Java / Spring Data Elasticsearch:** client có thể điều chỉnh batch size, concurrency và hình dạng Query DSL, nhưng không trực tiếp điều khiển kernel page cache của server.
+- **Mappings and analyzers:** determine how text is analyzed, postings/term dictionary structure, and what data must be read; poor mappings inflate I/O or heap.
+- **Query DSL and relevance scoring:** dictate which posting lists, BKD points, doc values, or `_source` fields are accessed; BM25 relies on lexical index statistics.
+- **Aggregations:** usually use doc values and intermediate heap structures; high cardinality creates memory pressure.
+- **Vector search:** vector data and approximate nearest-neighbor structures exhibit different memory/disk access patterns from full-text; benchmark with your exact embedding model, index configuration, and version.
+- **Shard management:** each shard is an independent Lucene index; too many shards consume heap, segment metadata, file handles, and coordination resources.
+- **Performance:** speed depends simultaneously on CPU, heap, filesystem cache, storage, network, and query design.
+- **Security/backups:** the filesystem cache does not replace access control, encryption, or snapshots; files still reside on disk and must be properly protected.
+- **Java / Spring Data Elasticsearch:** clients control batch sizes, concurrency, and Query DSL shape, though they do not directly manage the server's kernel page cache.
 
-Sự liên hệ này giúp bạn nhận biết có những “lỗi tưởng như do Elasticsearch chậm” nhưng nguyên nhân là **cách dữ liệu được lập chỉ mục**, **khối lượng công việc đồng thời** hoặc **cấu hình bộ nhớ của máy chạy Elasticsearch**.
+Understanding these connections helps you spot “apparent Elasticsearch slowness” that actually stems from **how data is indexed**, **concurrent workload patterns**, or **memory configuration on the host running Elasticsearch**.
 
-## 17. Câu hỏi tự kiểm tra và bài tập tư duy
+## 17. Self-Check Questions and Thought Exercises
 
-### Câu hỏi 1 — Phân biệt heap với page cache
+### Question 1 — Distinguishing Heap from Page Cache
 
-Một node có `heap.percent=55`, `ram.percent=96` nhưng `MemAvailable` còn đáng kể và không có swap activity. Có đủ bằng chứng để kết luận node thiếu RAM hay cần tăng heap không?
+A node reports `heap.percent=55`, `ram.percent=96`, yet `MemAvailable` remains healthy and there is no swap activity. Is that enough evidence to conclude the node is out of RAM or needs more heap?
 
-**Gợi ý:** `ram.percent` bao gồm lượng RAM dùng cho cache; xem xu hướng và chỉ số OS thay vì một ảnh chụp thời điểm.
+**Hint:** `ram.percent` includes RAM used for caching; inspect trends and OS metrics rather than one snapshot.
 
-### Câu hỏi 2 — Tăng heap có thể làm search chậm hơn?
+### Question 2 — Can Raising Heap Slow Down Search?
 
-Một data node 32 GiB RAM được tăng heap từ 12 GiB lên 28 GiB. GC giảm nhưng disk reads và p95 search latency tăng. Hãy giải thích một nguyên nhân hợp lý và đề xuất các chỉ số xác nhận.
+A 32 GiB data node has its heap raised from 12 GiB to 28 GiB. GC drops, yet disk reads and p95 search latency rise. Explain one plausible cause and suggest metrics to confirm it.
 
-**Gợi ý:** phân bổ RAM giữa heap, native, OS và filesystem cache thay đổi.
+**Hint:** the RAM balance across heap, native memory, OS, and filesystem cache changed.
 
-### Câu hỏi 3 — Vì sao `size: 0` có thể giúp?
+### Question 3 — Why Can `size: 0` Help?
 
-Dashboard chỉ cần tổng sản phẩm theo category và giá trung bình. Tại sao dùng `size: 0` thường phù hợp hơn việc trả 10.000 hits rồi nhóm ở client? Dữ liệu nào có thể vẫn phải được Elasticsearch đọc?
+A dashboard only needs product counts by category and average price. Why is `size: 0` usually preferable to returning 10,000 hits and grouping on the client? Which data might Elasticsearch still need to read?
 
-**Gợi ý:** phân biệt fetch `_source` với query/aggregation; nghĩ đến doc values và request cache.
+**Hint:** separate fetching `_source` from query/aggregation execution; consider doc values and the request cache.
 
-### Câu hỏi 4 — Refresh, flush và merge
+### Question 4 — Refresh, Flush, and Merge
 
-Một ứng dụng gọi `refresh=true` cho từng document trong luồng ingest lớn. Chuyện gì có thể xảy ra với số segment và chi phí merge? Vì sao refresh không đồng nghĩa dữ liệu được snapshot?
+An application sets `refresh=true` on every document during a large ingest stream. What happens to segment counts and merge cost? Why does refresh not mean data is snapshotted?
 
-### Câu hỏi 5 — Tìm nguyên nhân bằng bằng chứng
+### Question 5 — Evidence-Based Root Cause Analysis
 
-Bạn thấy `search` tăng độ trễ nhưng CPU bình thường. Hãy nêu ít nhất **ba phép đo độc lập** để phân biệt:
+You observe rising search latency while CPU stays normal. Name at least **three independent measurements** to distinguish among:
 
-1. Thiếu heap/GC.
-2. Page cache bị thu hồi thường xuyên.
-3. Đĩa đang bận vì merge hoặc I/O khác.
+1. Heap/GC exhaustion.
+2. Frequent page cache eviction.
+3. Disk contention from merges or other I/O.
 
-### Bài tập thực hành — Bảng chẩn đoán
+### Practice Exercise — Diagnostic Matrix
 
-Điền dự đoán rồi xác minh bằng chỉ số trên môi trường thực nghiệm:
+Fill in your predictions and verify them with metrics in a test environment:
 
-| Tình huống | Heap/GC | Page cache hoặc disk read | Merge/write I/O | Giả thuyết |
+| Scenario | Heap/GC | Page Cache or Disk Reads | Merge/Write I/O | Hypothesis |
 | --- | --- | --- | --- | --- |
-| Truy vấn đầu sau khi nhiều dữ liệu được chạm lần đầu | … | … | … | … |
-| Query lặp lại trên index không đổi | … | … | … | … |
-| Aggregation cardinality cao | … | … | … | … |
-| Bulk ingest lớn chạy đồng thời search | … | … | … | … |
-| Một node replica mới nhận lưu lượng đọc | … | … | … | … |
+| First query after touching lots of data for the first time | … | … | … | … |
+| Repeated query on an unchanged index | … | … | … | … |
+| High-cardinality aggregation | … | … | … | … |
+| Large bulk ingest running alongside search | … | … | … | … |
+| A newly promoted/routed replica starts receiving reads | … | … | … | … |
 
-Chú ý: mỗi dòng có **nhiều nguyên nhân khả dĩ**. Kết luận cần gắn với số đo thực tế và phiên bản Elasticsearch, thay vì áp một đáp án tuyệt đối cho mọi máy.
+Note: each row can have **multiple plausible causes**. Conclusions must rest on observed measurements and your Elasticsearch version rather than applying one rigid answer to every machine.
 
-**Ghi nhớ:** Elasticsearch cần **cân bằng** giữa JVM heap để xử lý truy vấn/lập chỉ mục và RAM cho **filesystem cache** để Lucene đọc segment hiệu quả. Mọi lần cache miss có thể biến truy cập dữ liệu thành I/O tới ổ đĩa; đồng thời ingest, refresh và merge cũng cạnh tranh tài nguyên lưu trữ. Muốn tối ưu, hãy đo **heap + GC + cache/reclaim + I/O + latency ứng dụng** cùng nhau, rồi điều chỉnh dữ liệu, truy vấn, bộ nhớ hoặc storage theo nút thắt đã xác nhận.
+**Key takeaway:** Elasticsearch requires a **balance** between JVM heap for query/indexing processing and RAM for the **filesystem cache** so Lucene reads segments efficiently. Cache misses turn data access into disk I/O, while ingestion, refreshes, and merges compete for storage resources. To optimize effectively, measure **heap + GC + cache/reclaim + I/O + application latency** together, then adjust data, queries, memory, or storage according to the confirmed bottleneck.

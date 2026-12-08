@@ -1,51 +1,51 @@
-# Ảnh hưởng của session, JSP và quét thư viện
+# Impact of Sessions, JSP, and Library Scanning
 
-Một Apache Tomcat khởi động chậm, request đầu tiên có độ trễ cao hoặc JVM tăng heap sau vài giờ chưa chắc đang thiếu `maxThreads` hay cần đổi Garbage Collector. Ba thành phần thường ít được đo riêng là **HTTP session**, **JSP/Jasper** và **quá trình quét JAR/classpath**. Mỗi thành phần gây chi phí khác nhau: session giữ object trong bộ nhớ và có thể phải expire/persist/replicate; JSP có thể cần chuyển mã nguồn thành Servlet, biên dịch và nạp class; JAR scanning phải đọc metadata từ các thư viện để tìm các thành phần Servlet pluggability hoặc JSP tag library. Khi chúng kết hợp, một WAR lớn với nhiều JAR, trang JSP chưa biên dịch và hàng chục nghìn session có thể có thời gian deploy dài, cold-request latency cao, GC thường xuyên và cả vấn đề failover.
+An Apache Tomcat instance that starts slowly, shows high latency on the first request, or grows heap after several hours is not necessarily short on `maxThreads` or in need of a different Garbage Collector. Three areas rarely measured separately are **HTTP sessions**, **JSP/Jasper**, and **JAR/classpath scanning**. Each carries distinct costs: sessions hold objects in memory and may require expiration, persistence, or replication; JSPs may need translation to Servlets, compilation, and class loading; JAR scanning reads library metadata to discover Servlet pluggability components or JSP tag libraries. Combined, a large WAR packed with JARs, uncompiled JSPs, and tens of thousands of sessions suffers long deploy times, high cold-request latency, frequent GC, and failover overhead.
 
-Bài học thuộc chương **Hiệu năng** của module Apache Tomcat, servlet container phục vụ ứng dụng web Java. Chúng ta sẽ phân tích từng cơ chế, nhận diện số liệu trước/sau khi tối ưu, thực hành cấu hình có giới hạn trên Tomcat 11, thiết kế kiểm thử tương đương production và chuẩn bị runbook xử lý sự cố. Các ví dụ dùng Jakarta Servlet/Jakarta Pages và Java 17+; với Tomcat 9 dùng `javax.*` hoặc bản Jasper/GC khác, phải kiểm tra tài liệu đúng phiên bản.
+This lesson belongs to the **Performance** chapter of the Apache Tomcat module on operating the servlet container for Java web apps. We examine each mechanism, before/after metrics, bounded Tomcat 11 configs, production-like testing, and incident runbooks. Examples use Jakarta Servlet/Jakarta Pages and Java 17+; for Tomcat 9 using `javax.*` or different Jasper/GC behavior, verify docs for your exact version.
 
-**Nguyên tắc xuyên suốt:** tối ưu hóa không đồng nghĩa với vô hiệu hóa các tính năng bảo đảm đúng chức năng. Session timeout quá ngắn có thể làm mất trạng thái đăng nhập; bỏ quét một JAR có thể làm mất ServletContainerInitializer, TLD hoặc `web-fragment.xml`; cấu hình JSP chỉ phù hợp cho WAR bất biến có thể sai với ứng dụng sinh JSP động. Đo và xác minh chức năng trước, thay đổi có kiểm soát sau.
+**Guiding principle:** optimizing never means disabling correctness or security features. Overly short session timeouts drop logged-in users; skipping the wrong JAR drops a `ServletContainerInitializer`, TLD, or `web-fragment.xml`; JSP settings suited only to immutable WARs break apps generating dynamic JSPs. Measure and verify functionality first, then apply controlled changes.
 
-## 1. Hiệu năng có nhiều giai đoạn, cần đo đúng giai đoạn
+## 1. Performance Has Distinct Phases—Measure the Right Phase
 
-Tách ít nhất bốn thời điểm:
+Separate at least four phases:
 
-| Giai đoạn | Cơ chế chi phối có thể gặp | Chỉ số quan sát |
+| Phase | Dominant mechanisms | Observable indicators |
 |---|---|---|
-| **Startup/deploy** | Quét JAR, web fragments, ServletContainerInitializer, Spring startup, TLD scan, đăng ký Servlet/Filter | Deploy duration, CPU/I/O, số JAR được quét, log Catalina |
-| **Request đầu tiên (cold)** | JSP translation/compilation, class loading, lazy initialization, JIT, cache warm-up | First-hit TTFB, compilation log, work directory, heap/CPU |
-| **Steady-state** | Session lookup/update, JSP render, tag/EL, allocation/GC, dependency latency | RPS, p95/p99 latency, allocations, active sessions, busy threads |
-| **Restart/redeploy/failover** | Session persistence/replication, classloader teardown, reload JSP, JAR re-scan | Reload duration, session survival, replication bytes, GC/Metaspace |
+| **Startup/deploy** | JAR scanning, web fragments, `ServletContainerInitializer`, Spring startup, TLD scans, Servlet/Filter registration | Deploy duration, CPU/I/O, JARs scanned, Catalina logs |
+| **First request (cold)** | JSP translation/compilation, class loading, lazy initialization, JIT, cache warm-up | First-hit TTFB, compilation logs, `work` directory, heap/CPU |
+| **Steady-state** | Session lookup/update, JSP rendering, tags/EL, allocations/GC, dependency latency | RPS, p95/p99 latency, allocations, active sessions, busy threads |
+| **Restart/redeploy/failover** | Session persistence/replication, classloader teardown, JSP reload, JAR re-scan | Reload duration, session survival, replication bytes, GC/Metaspace |
 
 ~~~mermaid
 flowchart TD
     A["Tomcat start / deploy WAR"] --> B["Webapp classloader + JarScanner"]
     B --> C["web.xml / fragments / SCIs / TLD metadata"]
     C --> D["Context ready"]
-    D --> E["HTTP request đầu tiên đến JSP"]
-    E --> F["Jasper translate + compile JSP nếu cần"]
+    D --> E["First HTTP request to JSP"]
+    E --> F["Jasper translates + compiles JSP if needed"]
     F --> G["JSP Servlet service"]
     G --> H["Session lookup/create/update"]
-    H --> I["Response tới client"]
-    H --> J["Heap + expire/persist/replicate nếu cấu hình"]
-    D --> K["Các request thông thường"]
+    H --> I["Response to client"]
+    H --> J["Heap + expire/persist/replicate if configured"]
+    D --> K["Regular requests"]
     K --> G
 ~~~
 
-Đây là đường đi khái quát, không phải trace bắt buộc của mọi request. Session có thể được truy cập **trước** JSP qua authentication Filter, framework hoặc Servlet; JSP đã precompile có thể không cần biên dịch khi request đến; tag library discovery cũng có thể phát sinh trong lifecycle của Jasper. Sơ đồ giúp tách nơi chi phí có thể xuất hiện, không khẳng định thứ tự cứng của mọi ứng dụng.
+This is an overview path, not a rigid trace for every request. Sessions may be accessed **before** JSP via authentication Filters, frameworks, or Servlets; precompiled JSPs need no compilation on arrival; tag library discovery can also occur inside Jasper's lifecycle. The diagram separates where costs arise without prescribing fixed ordering for all apps.
 
-### Phân biệt wall-clock và CPU
+### Distinguishing Wall-Clock Time from CPU
 
-- Startup mất 20 giây với CPU thấp có thể đang chờ disk/network/DB, không nhất thiết do JarScanner.
-- JSP đầu tiên mất 500 ms có thể do compile, nhưng cũng có thể là SQL cache miss hoặc JIT warm-up.
-- Heap cao nhưng latency ổn định có thể là cache hợp lệ; heap sau GC tăng liên tục cùng session count mới đáng nghi hơn.
-- Lỗi 500 sau khi bật skip JAR không phải là “đã tăng hiệu năng”, mà là regression correctness.
+- A 20-second startup with low CPU may be waiting on disk/network/DB rather than `JarScanner`.
+- A 500 ms first JSP hit may stem from compilation, or from a cold SQL cache or JIT warm-up.
+- High heap with steady latency may reflect valid caching; post-GC heap rising steadily alongside session counts is far more suspicious.
+- HTTP 500s after skipping JARs are not a "performance gain"—they are correctness regressions.
 
-Mọi thí nghiệm cần cố định WAR checksum, JDK, Tomcat version, JVM flags, CPU/memory limit, số session, dữ liệu và trạng thái cold/warm. So sánh hai node với cấu hình khác nhau mà không ghi các biến này dễ tạo kết luận sai.
+Every experiment must fix WAR checksum, JDK, Tomcat version, JVM flags, CPU/memory limits, session counts, data, and cold/warm state. Comparing nodes without controlling these variables produces false conclusions.
 
-## 2. HttpSession lưu gì và vì sao nó ảnh hưởng heap?
+## 2. What Does `HttpSession` Store and Why Does It Affect Heap?
 
-`jakarta.servlet.http.HttpSession` đại diện cho trạng thái gắn với nhiều HTTP requests của cùng một client. Session thường chứa user ID, giỏ hàng nhỏ, CSRF/auth state, wizard progress hoặc thông tin tạm. Với Tomcat `StandardManager`, các session đang hoạt động được quản lý trong bộ nhớ của JVM. Chi phí không chỉ là một session ID:
+`jakarta.servlet.http.HttpSession` holds per-client state across HTTP requests—often user IDs, small carts, CSRF/auth state, wizard progress, or temporary data. With Tomcat's `StandardManager`, active sessions reside inside JVM memory. The cost goes well beyond a session ID string:
 
 ~~~text
 StandardManager / session registry
@@ -62,72 +62,72 @@ StandardManager / session registry
   +-- Optional cluster replication / external store integration
 ~~~
 
-Nhiều session cùng trỏ đến các objects lớn có thể giữ cả một object graph sống qua GC. Một attribute nhỏ chứa reference tới Hibernate entity, danh sách lịch sử dài, file upload hoặc report byte array có thể làm retained heap lớn hơn rất nhiều so với kích thước object gốc.
+Many sessions referencing large objects keep entire object graphs alive across GC cycles. A single attribute referencing a Hibernate entity, long history list, uploaded file, or report byte array inflates retained heap far beyond the raw attribute size.
 
-**Cookie session chỉ mang session identifier** (thường tên `JSESSIONID`), không chứa toàn bộ Java object attributes. Vì vậy, “mỗi request gửi lại toàn bộ giỏ hàng qua cookie” là mô tả sai của session server-side thông thường. Overhead của mỗi request phụ thuộc lookup/locking/filter logic, trong khi chi phí lớn của session thường là **retention + expiration + persistence/replication nếu bật**.
+**Session cookies carry only the session identifier** (usually `JSESSIONID`), not the server-side Java objects. Claiming "every request resends the whole shopping cart in a cookie" misrepresents standard server-side sessions. Per-request overhead comes from lookup/locking/filter logic, whereas the heavy cost of sessions is **retention + expiration + persistence/replication when enabled**.
 
-### Session không đồng nghĩa với connection
+### Sessions Are Not Connections
 
-HTTP/1.1 keep-alive hay HTTP/2 connection có thể có nhiều request, và các request của cùng một session có thể tới từ nhiều kết nối. Ngược lại, một request không cần session có thể phục vụ hoàn toàn stateless. Không suy số session bằng số socket đang mở hay số thread đang bận.
+HTTP/1.1 keep-alive or HTTP/2 connections can carry many requests, and requests for one session can arrive over different connections. Conversely, stateless requests need no session at all. Never equate session counts with open sockets or busy threads.
 
-### Dấu hiệu session là nguyên nhân
+### Signs Sessions Are the Culprit
 
-- `activeSessions` tăng cùng retained heap/Old Gen và GC pressure.
-- Sau đợt login lớn, heap sau GC không trở về baseline như khi không tạo session.
-- Redeploy hoặc restart tốn nhiều thời gian hơn khi có nhiều session cần persist/restore.
-- Trong cluster, p99 latency tăng cùng lượng bytes serialize/replicate.
-- Session expiry callbacks hoặc thao tác xóa dữ liệu lớn tạo CPU/GC spike theo chu kỳ.
+- `activeSessions` climbs alongside retained heap/Old Gen and GC pressure.
+- After login waves, post-GC heap stays elevated compared to stateless traffic.
+- Redeploys or restarts slow down when many sessions must be persisted/restored.
+- In clusters, p99 latency rises alongside serialized/replicated byte volume.
+- Session expiry callbacks or bulk cleanup trigger periodic CPU/GC spikes.
 
-Một session active count cao không tự chứng minh memory leak. Người dùng hợp lệ có thể duy trì phiên lâu; cần xét số người dùng thực, TTL, session size và traffic.
+A high `activeSessions` count alone does not prove a leak; real users stay signed in. Evaluate real user counts, TTL, per-session size, and traffic.
 
-## 3. Ước lượng session footprint và ngân sách bộ nhớ
+## 3. Estimating Session Footprint and Memory Budgets
 
-Để hình dung, có thể dùng:
+For rough sizing:
 
 \[
-\text{Session retained heap (xấp xỉ)}
+\text{Session retained heap (approx.)}
 \approx \text{activeSessions} \times \text{average retained bytes/session}
 \]
 
-Với 20.000 session, trung bình **16 KiB retained heap/session**, phần dữ liệu được giữ sẽ xấp xỉ:
+With 20,000 sessions averaging **16 KiB retained heap/session**:
 
 \[
 20{,}000 \times 16\,\text{KiB} = 312.5\,\text{MiB}
 \]
 
-Nếu 20.000 session lại giữ **64 KiB/session**, kết quả khoảng **1.22 GiB**, chưa tính phần chung/độ lệch và áp lực GC. Đây chỉ là bài toán số học, không phải giá trị mặc định của Tomcat. `retained bytes/session` cần được **đo** qua heap dump/MAT, allocation profiling hoặc thí nghiệm tải; cộng kích thước các file JSON không phản ánh chính xác object graph trong heap.
+If those 20,000 sessions retain **64 KiB/session**, retained heap jumps to ~**1.22 GiB**, before accounting for variance and GC overhead. This is pure arithmetic, not a Tomcat default. Measure actual `retained bytes/session` via heap dumps/MAT, allocation profiling, or load tests; summing JSON file sizes rarely reflects true in-heap object graphs.
 
-| Yếu tố | Tác động có thể có | Cách kiểm chứng |
+| Factor | Potential impact | How to verify |
 |---|---|---|
-| Số session active | Tăng session objects và tổng attributes | Manager JMX, dashboard login/logout |
-| Attribute map lớn | Giữ nhiều DTO/collections | Heap dump, retained paths |
-| TTL dài | Session không hoạt động còn tồn tại lâu | `session-timeout`, expiration metrics |
-| Session tạo không chủ ý | Client ẩn danh cũng chiếm bộ nhớ | Audit `getSession()`/Filter/JSP defaults |
-| Replication | Thêm serialization, network, bản copy trên node khác | Cluster metrics, packet/CPU, failover |
-| Persistence | Ghi/đọc disk/DB và yêu cầu Serializable | Restart tests, Store latency |
-| Session listeners | Tốn CPU/I/O khi create/destroy/change | JFR, thread stacks, logs có sampling |
+| Active session count | Increases session objects and total attributes | Manager JMX, login/logout dashboards |
+| Large attribute maps | Retains bulky DTOs/collections | Heap dumps, retained paths |
+| Long TTL | Idle sessions remain in memory longer | `session-timeout`, expiration metrics |
+| Unintended session creation | Anonymous visitors consume memory | Audit `getSession()`/Filter/JSP defaults |
+| Replication | Adds serialization, network traffic, cross-node copies | Cluster metrics, packets/CPU, failover |
+| Persistence | Disk/DB I/O and requires `Serializable` | Restart tests, Store latency |
+| Session listeners | Burns CPU/I/O on create/destroy/update | JFR, thread stacks, sampled logs |
 
-### Headroom quan trọng hơn tính toán chỉ với `-Xmx`
+### Headroom Matters More Than Naive `-Xmx` Math
 
-Nếu JVM giới hạn heap 4 GiB, không nên quyết định “dành 3 GiB cho session” chỉ vì phép nhân trên. JVM còn cần object request/response, JSON/XML buffers, JSP render, caches, class metadata trong non-heap, thread stacks và direct buffers. Dùng load test đo **heap sau GC, process RSS và độ trễ** tại số session dự kiến ở cả steady-state và peak.
+On a 4 GiB heap, never allocate "3 GiB just for sessions" from simple multiplication. The JVM also needs room for request/response objects, JSON/XML buffers, JSP rendering, caches, non-heap class metadata, thread stacks, and direct buffers. Load-test to measure **post-GC heap, process RSS, and latency** at expected steady and peak session counts.
 
-Nếu một cluster dùng `DeltaManager` all-to-all, mỗi node có thể giữ bản replica của các sessions của node khác; số node tăng làm tăng tổng bản sao và memory/network footprint. Không dùng công thức `activeSessionsLocal × size` mà quên session replicas khi tính capacity.
+In a cluster using all-to-all `DeltaManager`, each node holds replicas of other nodes' sessions; adding nodes multiplies total copies and memory/network overhead. Never size with `activeSessionsLocal × size` while forgetting replicas.
 
-## 4. Tránh tạo session ngoài ý muốn
+## 4. Avoiding Unintended Session Creation
 
-Servlet API phân biệt:
+The Servlet API distinguishes:
 
 ~~~java
-// Trả về session hiện có hoặc null, không tạo session mới.
+// Returns existing session or null without creating a new one.
 HttpSession existing = request.getSession(false);
 
-// Tạo mới nếu chưa có session: chỉ gọi khi nghiệp vụ thực sự cần.
+// Creates a new session if absent: call only when business logic requires it.
 HttpSession session = request.getSession(true);
 ~~~
 
-Trong endpoint public/stateless như ảnh, catalog, health hay status API, dùng `getSession(false)` nếu chỉ muốn đọc trạng thái **đã có**; đừng gọi `getSession()` mặc định ở mọi request “cho tiện”. Những framework/security Filter cũng có thể tạo session khi giữ thông tin authentication hoặc request cache, vì vậy cần kiểm tra cả filter chain, không chỉ Controller.
+On public/stateless endpoints—images, catalogs, health, status APIs—use `getSession(false)` to read **existing** state instead of calling `getSession()` everywhere "just in case". Frameworks and security Filters can also create sessions for auth state or saved requests, so audit the entire filter chain rather than Controllers alone.
 
-### Mẫu servlet không tạo session mới
+### Servlet Pattern That Avoids Creating New Sessions
 
 ~~~java
 import jakarta.servlet.annotation.WebServlet;
@@ -153,11 +153,11 @@ public class CatalogServlet extends HttpServlet {
 }
 ~~~
 
-**Mục tiêu:** endpoint chỉ đọc session nếu đã tồn tại; không phát cookie session mới cho visitor ẩn danh. Cần test qua proxy/cache, kiểm tra có thành phần khác gọi `getSession(true)` trước Servlet hay không.
+**Goal:** read a session only if one exists; never emit new session cookies to anonymous visitors. Test through proxies/caches and verify no upstream Filter calls `getSession(true)` beforehand.
 
-### JSP mặc định có thể dùng session
+### JSP Enables Sessions by Default
 
-Theo Jakarta Pages/JSP, trang JSP mặc định có `session="true"`. Nếu một trang hoàn toàn không cần session, có thể khai báo:
+Under Jakarta Pages/JSP, JSP pages default to `session="true"`. When a page truly needs no session, declare:
 
 ~~~jsp
 <%@ page contentType="text/html; charset=UTF-8" session="false" %>
@@ -165,15 +165,15 @@ Theo Jakarta Pages/JSP, trang JSP mặc định có `session="true"`. Nếu mộ
 <html><body><h1>Public catalog</h1></body></html>
 ~~~
 
-Tùy JSP runtime và các tag/framework được dùng, khai báo `session="false"` làm implicit variable `session` không khả dụng trong JSP đó. **Không áp dụng đại trà** cho trang đang dùng session scope, login, CSRF hoặc custom tags cần session. Để xác nhận không còn tạo session, đo `Set-Cookie: JSESSIONID`, session creation rate và behavior sau login/logout.
+Depending on the JSP runtime and tags/frameworks used, `session="false"` makes the implicit `session` variable unavailable in that JSP. **Never apply it blindly** to pages relying on session scope, login state, CSRF tokens, or session-dependent custom tags. Confirm effectiveness by checking `Set-Cookie: JSESSIONID`, session creation rate, and login/logout flows.
 
-### Ngữ nghĩa thay đổi là rủi ro bảo mật
+### Changing Session Semantics Carries Security Risk
 
-Việc thay stateful authentication bằng stateless không chỉ là tối ưu bộ nhớ: phải thiết kế token lifetime, revocation, CSRF, session fixation, cookie SameSite/Secure/HttpOnly, logout và quyền truy cập. Không đổi `SessionCreationPolicy` của Spring Security hoặc loại session state nếu chưa kiểm thử toàn bộ flow.
+Switching stateful authentication to stateless is not purely a memory optimization: it requires designing token lifetimes, revocation, CSRF, session fixation defenses, `SameSite`/`Secure`/`HttpOnly` cookies, logout, and authorization checks. Never alter Spring Security `SessionCreationPolicy` or strip session state without full end-to-end security testing.
 
-## 5. Quản lý TTL và maxActiveSessions
+## 5. Managing TTL and `maxActiveSessions`
 
-Trong `WEB-INF/web.xml` của ứng dụng, session timeout thông thường được cấu hình bằng **phút**:
+In `WEB-INF/web.xml`, session timeout is specified in **minutes**:
 
 ~~~xml
 <session-config>
@@ -181,16 +181,16 @@ Trong `WEB-INF/web.xml` của ứng dụng, session timeout thông thường đ�
 </session-config>
 ~~~
 
-Hoặc trong Servlet:
+Or programmatically in a Servlet:
 
 ~~~java
 HttpSession session = request.getSession();
 session.setMaxInactiveInterval(20 * 60); // seconds
 ~~~
 
-Hai đơn vị khác nhau: `web.xml session-timeout` dùng phút, `setMaxInactiveInterval` dùng giây. Timeout ảnh hưởng đến việc session được xem là idle/expired; **không bảo đảm chính xác đúng giây đó heap lập tức giảm** vì việc kiểm tra expiry, listeners và GC diễn ra theo lifecycle riêng.
+Watch the units: `web.xml` `session-timeout` uses minutes; `setMaxInactiveInterval` uses seconds. Timeouts govern when idle sessions expire; **they do not guarantee heap drops on that exact second**, as background expiry sweeps, listeners, and GC follow separate lifecycles.
 
-Tomcat cho phép cấu hình `Manager` bên trong `Context`. Ví dụ đặt giới hạn số session active cho một ứng dụng:
+Tomcat lets you configure `Manager` inside `Context`. Example capping active sessions for one app:
 
 ~~~xml
 <Context>
@@ -199,97 +199,97 @@ Tomcat cho phép cấu hình `Manager` bên trong `Context`. Ví dụ đặt gi�
 </Context>
 ~~~
 
-Đây là fragment Context cho môi trường thử nghiệm, không phải file `server.xml` hoàn chỉnh. Theo tài liệu Tomcat 11:
+This is a lab Context fragment, not a complete `server.xml`. Per Tomcat 11 documentation:
 
-- `maxActiveSessions=-1` là mặc định, nghĩa là **không có giới hạn theo tham số này**.
-- Khi chạm giới hạn, yêu cầu tạo session mới có thể thất bại với `IllegalStateException`. Nó không phải queue hay rate limit tự động bảo toàn trải nghiệm.
-- `StandardManager` theo cấu hình mặc định có thể giữ sessions active trong memory; thuộc tính `pathname` dùng để bật persistence qua restart khi được cấu hình (mặc định `null` trên bản tài liệu được kiểm tra).
-- Mỗi Context có Manager riêng. Đặt giới hạn 15.000 tại một Context không tự giới hạn số session trên mọi WAR của JVM.
+- `maxActiveSessions=-1` is the default, meaning **no cap under this parameter**.
+- Once reached, attempts to create new sessions can fail with `IllegalStateException`. It is not a queue or graceful rate limiter.
+- `StandardManager` defaults to keeping active sessions in memory; `pathname` enables restart persistence when configured (defaulting to `null` in documented defaults).
+- Each Context owns its own Manager. Capping one Context at 15,000 does not enforce a global limit across all WARs in the JVM.
 
-Vì thất bại tạo session có thể gây lỗi login, việc giới hạn phải đi kèm capacity test, status/error handling và alert. Không dùng `maxActiveSessions` như biện pháp chữa cháy duy nhất khi một endpoint đang tạo session ngoài ý muốn.
+Because failing session creation breaks logins, pair limits with capacity tests, error handling, and alerts. Never treat `maxActiveSessions` as the sole fix when an endpoint leaks sessions to anonymous traffic.
 
-### Chú ý session expiry listeners
+### Watch Out for Session Expiry Listeners
 
-`HttpSessionListener.sessionDestroyed` có thể chạy logic cleanup. Nếu listener thực hiện SQL/network blocking hoặc xử lý một Map lớn đồng bộ, expiry batch có thể làm tăng latency. Nên giới hạn công việc trực tiếp, quản lý timeout của external calls và kiểm thử với số lượng session hết hạn đồng thời. Tối ưu listener phải giữ tính đúng đắn của nghiệp vụ/logout và cleanup, không chỉ đo CPU.
+`HttpSessionListener.sessionDestroyed` runs cleanup logic on expiry. If listeners execute blocking SQL/network calls or scan huge maps synchronously, batch expirations spike latency. Keep listener work bounded, enforce timeouts on external calls, and test mass expirations. Optimizations must preserve logout/business cleanup correctness, not just lower CPU.
 
-## 6. Session persistence và replication: hiệu năng đổi lấy độ sẵn sàng
+## 6. Session Persistence and Replication: Performance vs. Availability
 
-Các mô hình thường gặp:
+Common models:
 
-| Mô hình | Nơi giữ state | Lợi ích | Chi phí/rủi ro |
+| Model | Where state lives | Benefit | Cost / risk |
 |---|---|---|---|
-| In-memory session, không replicate | Một JVM | Đơn giản, ít serialization/network | Node hỏng thì session mất hoặc user cần login lại |
-| Sticky sessions ở load balancer | State vẫn ở một node | Ít phân phối state khi node khỏe | Sticky không tự cứu state khi node chết |
-| Tomcat `DeltaManager` | Replica ở mọi node cluster | Failover state giữa các node | Network/copy/serialization tăng theo cluster |
-| Tomcat `BackupManager` | Primary + một backup node | Giảm số replica so với all-to-all | Vẫn cần replication/consistency/failover testing |
-| `PersistentManager` + Store | Swap/backup state vào disk/DB store | Có thể giảm memory theo policy, giúp persistence | Disk/DB latency, serialization, I/O, store availability |
-| External session store do framework quản lý | Redis/DB hoặc dịch vụ khác | Scale/failover theo kiến trúc framework | Round-trip/network/serialization, TTL và cache consistency |
+| In-memory session, no replication | Single JVM | Simple, minimal serialization/network | Node loss drops sessions; users must re-login |
+| Load-balancer sticky sessions | State stays on one node | Low state distribution while healthy | Stickiness alone cannot save state if node dies |
+| Tomcat `DeltaManager` | Replicated to every cluster node | Failover state across nodes | Network/copy/serialization grows with cluster size |
+| Tomcat `BackupManager` | Primary + one backup node | Fewer replicas than all-to-all | Still requires replication/consistency/failover testing |
+| `PersistentManager` + Store | Swaps/backs up state to disk/DB store | Can trim memory per policy and aid persistence | Disk/DB latency, serialization, I/O, store availability |
+| Framework-managed external store | Redis/DB or dedicated store | Scales/fails over per framework architecture | Network round trips, serialization, TTL, cache consistency |
 
-**Các lựa chọn này không tự bật chỉ vì Tomcat chạy nhiều node.** Cấu hình cluster, `<distributable/>`, SessionManager, Store, sticky routing và framework phải phối hợp; ví dụ session trong Spring Session/Redis cần theo contract của framework. Không cấu hình đồng thời hai hệ session manager chồng lấn mà chưa hiểu ownership.
+**These options do not enable themselves just because multiple Tomcat nodes run.** Clustering, `<distributable/>`, `SessionManager`, `Store`, sticky routing, and framework layers (like Spring Session/Redis) must align. Never stack two competing session managers without understanding ownership.
 
-### DeltaManager và BackupManager
+### `DeltaManager` vs. `BackupManager`
 
-Theo tài liệu Tomcat 11, `DeltaManager` sao chép dữ liệu session tới **mọi node** và phù hợp nhất với cluster nhỏ, đồng nhất; tài liệu clustering gợi ý xem lại lựa chọn nếu cluster trên khoảng bốn node. `BackupManager` chỉ sao chép tới **một backup node** và có thể hữu ích khi cluster lớn hơn. Cả hai đều có chi phí serialize và lưu/di chuyển dữ liệu.
+Per Tomcat 11 docs, `DeltaManager` replicates session changes to **all nodes** and fits small, homogeneous clusters; clustering docs advise reconsidering beyond roughly four nodes. `BackupManager` replicates to **one backup node**, scaling better for larger clusters. Both incur serialization and data-transfer costs.
 
-Replication có thể async hoặc sync tùy `channelSendOptions` và cấu hình. **Sync** làm request chờ thêm cho replication/ack theo policy, có thể tăng tail latency; **async** giảm chờ trên request path nhưng có cửa sổ mất dữ liệu nếu node lỗi trước khi replica được cập nhật. Không đánh giá một mô hình chỉ dựa trên RPS mà bỏ qua failover correctness.
+Replication can run async or sync depending on `channelSendOptions` and config. **Sync** makes requests wait for replication acknowledgments, raising tail latency; **async** reduces request-path delay at the risk of a data-loss window if a node crashes before replication finishes. Never pick one by RPS alone while ignoring failover correctness.
 
-### Đừng sửa mutable attribute lén bên trong session
+### Do Not Mutate Session Attributes Silently
 
-Một framework replication có thể quyết định “session đã thay đổi” dựa trên `setAttribute`/`removeAttribute` hoặc dirty tracking của Manager/Valve. Mã như:
+Replication frameworks often detect "dirty" sessions via `setAttribute`/`removeAttribute` or Manager/Valve dirty tracking. Code like:
 
 ~~~java
-// Dễ bỏ sót dirty tracking tùy implementation/replication policy.
+// May miss dirty tracking depending on implementation/replication policy.
 Cart cart = (Cart) session.getAttribute("cart");
-cart.addItem(item); // Thay đổi object bên trong mà không setAttribute lại.
+cart.addItem(item); // Mutates nested object without calling setAttribute again.
 ~~~
 
-cần được kiểm thử với SessionManager cụ thể. Có thể dùng immutable value rồi `setAttribute("cart", newCart)` hoặc cơ chế được framework hướng dẫn; đồng thời cân nhắc race giữa các request cùng session. **Không khẳng định mọi Tomcat Manager đều phát hiện mọi mutation của nested object như nhau**.
+must be tested against your exact `SessionManager`. Prefer immutable values followed by `setAttribute("cart", newCart)` or framework-documented mechanisms, while accounting for concurrent requests on the same session. **Never assume every Tomcat Manager detects nested object mutations identically.**
 
-### Serializable và serialization cost
+### `Serializable` and Serialization Cost
 
-Trong các mô hình cần session persistence/replication, các attributes hợp lệ thường phải `Serializable` và dependency graph phải tương thích với serialization. Đừng lưu `Connection`, `EntityManager`, thread, socket, stream hoặc Hibernate session sống vào HttpSession.
+When session persistence or replication is used, attributes generally must implement `Serializable` with serializable object graphs. Never store live `Connection`, `EntityManager`, threads, sockets, streams, or Hibernate sessions in `HttpSession`.
 
-Ngay cả object serialize được vẫn có thể gây:
+Even serializable objects can cause:
 
-- Payload lớn, CPU marshal/unmarshal cao, GC churn.
-- Version incompatibility sau rolling deployment khác WAR version.
-- Deserialization risk nếu trust boundary của store/replication không được bảo vệ.
-- Session data inconsistency nếu mutable objects bị sửa concurrent.
+- Large payloads, high marshal/unmarshal CPU, GC churn.
+- Version incompatibilities across rolling deployments running mixed WAR versions.
+- Deserialization risks if store/replication trust boundaries are exposed.
+- State corruption when mutable attributes are edited concurrently.
 
-Nếu dùng cluster, phải bảo vệ mạng replication, tài khoản và store; không để serialized session chứa secret vượt mức cần thiết hoặc truy cập được từ node không tin cậy.
+In clusters, protect replication networks, credentials, and stores; avoid storing excessive secrets in serialized sessions or exposing replication traffic to untrusted nodes.
 
-## 7. Metrics và phương pháp tìm chi phí của session
+## 7. Metrics and Methods for Finding Session Costs
 
-Tomcat Manager/Context có các MBeans/metrics tùy Manager implementation và exporter. Những tín hiệu nên thu gồm:
+Tomcat Manager/Context expose MBeans/metrics depending on Manager implementation and exporter. Collect:
 
-| Metric/đặc điểm | Câu hỏi |
+| Metric / signal | Question answered |
 |---|---|
-| `activeSessions` | Có bao nhiêu session còn sống tại thời điểm đo? |
-| `sessionCounter` / `expiredSessions` | Tốc độ tạo và hủy/expire có bất thường? |
-| `rejectedSessions` | Có bị chặn bởi `maxActiveSessions`? |
-| Heap-after-GC, Old Gen, allocation rate | Session giữ object lâu hay tạo nhiều object tạm? |
-| Login/logout success/error | Người dùng có bị mất phiên, đăng nhập lại bất thường? |
-| Session creation per endpoint (instrumented) | Endpoint công khai nào đang tạo session? |
-| Session serialization/persistence latency | Có gây tail latency/restart chậm? |
-| Cluster replication bytes/events/queue | State đồng bộ tốn bao nhiêu network/CPU? |
-| App request p95/p99, RPS, GC pauses | Chi phí session có tác động người dùng không? |
+| `activeSessions` | How many sessions are currently alive? |
+| `sessionCounter` / `expiredSessions` | Are creation and expiry rates abnormal? |
+| `rejectedSessions` | Are sessions hitting `maxActiveSessions`? |
+| Post-GC heap, Old Gen, allocation rate | Are sessions retaining long-lived objects or churning garbage? |
+| Login/logout success/error rates | Are users losing sessions or re-authenticating abnormally? |
+| Per-endpoint session creation (instrumented) | Which public endpoints are creating sessions? |
+| Session serialization/persistence latency | Is state sync raising tail latency or slowing restarts? |
+| Cluster replication bytes/events/queues | How much network/CPU does sync consume? |
+| App p95/p99, RPS, GC pauses | Does session cost impact user-facing SLOs? |
 
-Không phải mọi metric trên có sẵn cùng tên. `Manager` MBean name phụ thuộc Context/Host và Manager; chi phí serialization tùy cluster/store cần instrumentation bổ sung. Khi export Prometheus, tránh label theo `JSESSIONID`, user ID hoặc request ID: cardinality rất cao và vi phạm quyền riêng tư.
+Not every metric shares identical names everywhere. `Manager` MBean names depend on Context/Host/Manager; serialization overhead may require custom instrumentation. When exporting to Prometheus, never label by `JSESSIONID`, user ID, or request ID: cardinality explodes and leaks privacy-sensitive IDs.
 
-### Bài toán xác minh bằng A/B trên staging
+### Staging A/B Verification Exercise
 
-1. Chạy workload **anonymous stateless** trong 15 phút, lưu heap/GC/latency baseline.
-2. Chạy cùng traffic nhưng tạo session nhỏ, đo active count và retained heap.
-3. Giữ session count như nhau, thay payload attributes từ nhỏ sang lớn có kiểm soát.
-4. Sau đó bật persistence/replication theo topology thử nghiệm và đo bytes/latency.
-5. Ngừng traffic, chờ đủ TTL/expiration window; kiểm tra session count/heap quay về baseline nào.
-6. Chụp heap dump chỉ khi được phê duyệt; tìm retained objects thay vì ước lượng từ kích thước JSON.
+1. Run an **anonymous stateless** workload for 15 minutes; record baseline heap/GC/latency.
+2. Run identical traffic creating small sessions; measure active counts and retained heap.
+3. Hold session counts constant while scaling attribute payloads from small to large under control.
+4. Enable persistence/replication per target topology and measure bytes/latency.
+5. Stop traffic and wait past the TTL/expiration window; verify where session count and heap settle.
+6. Take an approved heap dump if needed; inspect retained paths instead of estimating from JSON sizes.
 
-Thay đổi từng yếu tố để biết chi phí đến từ **số session**, **giá trị attributes**, hay **cơ chế lưu/replicate**. Không tạo hàng trăm nghìn session trên production để “benchmark trực tiếp”.
+Change one factor at a time to isolate costs from **session count**, **attribute size**, or **persistence/replication**. Never create hundreds of thousands of test sessions in production.
 
-## 8. JSP không phải HTML tĩnh: vòng đời của Jasper
+## 8. JSP Is Not Static HTML: Jasper's Lifecycle
 
-Tomcat 11 dùng **Jasper 2** để thực thi Jakarta Pages 4.0. Một JSP được xử lý như một nguồn sinh Servlet: Jasper phân tích JSP/taglib, tạo Java source tương ứng, biên dịch thành class rồi container nạp và phục vụ request. Bởi vậy, một trang `index.jsp` đã nằm trong WAR **không chắc đã được biên dịch** khi ứng dụng vừa deploy.
+Tomcat 11 uses **Jasper 2** for Jakarta Pages 4.0. A JSP is a Servlet source generator: Jasper parses the JSP/taglibs, generates Java source, compiles it to bytecode, and loads the Servlet class to serve requests. Consequently, an `index.jsp` inside a deployed WAR **is not necessarily compiled** at deployment time.
 
 ~~~mermaid
 sequenceDiagram
@@ -298,70 +298,70 @@ sequenceDiagram
     participant J as Jasper / JDT Compiler
     participant W as work/ + WebappClassLoader
 
-    B->>T: GET /shop/index.jsp (lần đầu)
+    B->>T: GET /shop/index.jsp (first hit)
     T->>J: Resolve JSP + tags + dependencies
     J->>W: Generate Java & compile class
     W-->>T: Compiled JSP Servlet available
     T-->>B: HTTP 200 response
-    B->>T: GET /shop/index.jsp (lần sau)
-    T->>W: Reuse compiled servlet nếu hợp lệ
-    T-->>B: Response, không cần compile lại
+    B->>T: GET /shop/index.jsp (subsequent hits)
+    T->>W: Reuse compiled servlet if valid
+    T-->>B: Response without recompiling
 ~~~
 
-Ở production, việc **biên dịch JSP theo yêu cầu** (lazy/first-hit compilation) tạo latency spike mà bài kiểm thử chỉ dùng warm requests có thể không phát hiện. Ngược lại, nếu precompile toàn bộ JSP trước khi deploy, chi phí chuyển về build pipeline, làm giảm first-hit latency nhưng có thêm chi phí build, artifact và phải khớp runtime Tomcat version.
+In production, **on-demand JSP compilation** (lazy/first-hit compilation) causes latency spikes missed by warm benchmarks. Conversely, precompiling all JSPs during build shifts translation/compilation into CI/CD, cutting first-hit spikes at the cost of build time, artifact size, and strict Tomcat-version alignment.
 
-### Những thành phần phát sinh chi phí
+### Where Costs Arise
 
-- Phân tích JSP syntax, directive và tag libraries.
-- Resolve `taglib URI`, TLD metadata và tag files.
-- Generate Java servlet source; dùng Eclipse JDT compiler biên dịch.
-- Ghi Java/class vào `scratchdir`, mặc định dưới Context `work`.
-- Nạp class mới vào WebappClassLoader, tăng Metaspace/class-loading cost.
-- Thực thi lần đầu, JIT warm-up và lấy tài nguyên từ DB/cache nếu có.
+- Parsing JSP syntax, directives, and tag libraries.
+- Resolving `taglib` URIs, TLD metadata, and tag files.
+- Generating Java servlet source and compiling with Eclipse JDT.
+- Writing generated Java/class files into `scratchdir` (defaulting under Context `work`).
+- Loading new classes into `WebappClassLoader`, adding Metaspace/class-loading cost.
+- First-hit execution, JIT warm-up, and initial DB/cache fetches.
 
-Không phải mọi chi phí của request JSP đều là biên dịch. JSP có thể chứa JSTL iteration, EL property lookups, custom tag dùng reflection/DB, động tác tạo session và include nhiều tài nguyên. Sau khi trang đã được compile, **rendering** vẫn tiêu CPU, allocation, heap và đôi khi I/O.
+Not all JSP latency is compilation. JSPs can run JSTL loops, EL property lookups, reflection/DB-calling custom tags, accidental session creation, and nested includes. Even once compiled, **rendering** consumes CPU, allocations, heap, and sometimes I/O.
 
-## 9. Phân biệt cold JSP latency và steady-state render latency
+## 9. Separating Cold JSP Latency from Steady-State Render Latency
 
-Ví dụ giả định một WAR có 200 JSP:
+Hypothetical example for a WAR with 200 JSPs:
 
-| Đo | First hit sau deploy | Warm hit sau vài lần gọi |
+| Measurement | First hit after deploy | Warm hit after several calls |
 |---|---:|---:|
 | `/shop/catalog.jsp` TTFB | 480 ms | 22 ms |
 | JSP compile | 330 ms | ~0 ms |
 | DB/API dependency | 80 ms | 12 ms |
-| Page render + overhead khác | 70 ms | 10 ms |
+| Page render + other overhead | 70 ms | 10 ms |
 
-Các giá trị là **tình huống minh họa**, không phải benchmark chính thức. Nếu trang đầu tiên chậm 480 ms, không thể nói toàn bộ 480 ms là Jasper. Cần trace từng bước, xem work directory/log compile, thay dependency bằng stub hoặc precompile rồi so sánh trên cùng workload.
+These values illustrate **the concept**, not an official benchmark. If the first page hit takes 480 ms, you cannot blame all 480 ms on Jasper. Trace individual stages, inspect `work` directory/compile logs, stub dependencies or precompile, and re-measure under identical load.
 
-### Warm-up có lợi và có giới hạn
+### Warm-Up Benefits and Limits
 
-Trong quy trình deploy, có thể gọi trước một tập **URL an toàn** nhằm warm JSP/JIT/cache:
+During deployment, hitting a small set of **safe URLs** can warm JSPs, JIT, and caches:
 
-1. Chọn page không có side effect và không tiết lộ dữ liệu nhạy cảm.
-2. Dùng identity hoặc fixture đúng để có thể render mọi branch cần thiết.
-3. Gọi trên từng node trước khi cho node nhận production traffic.
-4. Đo thời gian compile/TTFB và xác nhận output/version.
-5. Không dùng URL làm thay đổi đơn hàng, thanh toán, tạo session hàng loạt hoặc truy cập admin chỉ để warm.
+1. Pick side-effect-free pages exposing no sensitive data.
+2. Use proper identities or fixtures to exercise needed branches.
+3. Warm each node before shifting production traffic onto it.
+4. Measure compile time/TTFB and confirm output/version.
+5. Never hit URLs that alter orders, charge payments, create bulk sessions, or touch admin endpoints just for warm-up.
 
-Warm-up giảm cold-start trải nghiệm của người dùng thật **nhưng không thay** precompilation hoặc sửa custom tag chậm. Nếu có nhiều template và dynamic JSP/tag files, không thể kỳ vọng gọi một trang sẽ compile mọi dependency.
+Warm-up shields real users from cold-start spikes **yet does not replace** precompilation or fix slow custom tags. With many templates and dynamic JSP/tag files, hitting one URL will not compile every dependency.
 
-### Một số dấu hiệu khác
+### Other Diagnostic Clues
 
-- Chỉ request đầu tiên sau deploy/restart chậm, các request sau bình thường: nghi lazy compile, JIT hoặc cache cold.
-- Mỗi request JSP đều chậm: nghi render, database, tag/EL hoặc development-time file modification checks.
-- Sau khi đổi JSP file, request thỉnh thoảng chậm: nghi recompile/dynamic development mode.
-- Request tới Servlet JSON nhanh, cùng business logic qua JSP chậm: đo riêng view rendering và tag execution.
+- Only the first post-deploy/restart request is slow, then fast: suspect lazy compile, JIT, or cold caches.
+- Every JSP request is slow: suspect rendering, DB calls, tags/EL, or development-mode file-modification checks.
+- Requests sporadically stall after JSP edits: suspect recompile/dynamic development mode.
+- JSON Servlets run fast while JSP views with the same business data lag: measure view rendering and tag execution directly.
 
-## 10. Cấu hình Jasper cho production
+## 10. Configuring Jasper for Production
 
-Jasper được triển khai bởi servlet `org.apache.jasper.servlet.JspServlet`. Tomcat tarball cấu hình servlet này trong `$CATALINA_BASE/conf/web.xml`. Một web application cũng có thể có cấu hình/mappings đặc biệt; khi tối ưu phải xác định **JspServlet hiệu lực** trước, không thêm servlet/mapping trùng lặp.
+Jasper is served by `org.apache.jasper.servlet.JspServlet`, declared in Tomcat's `$CATALINA_BASE/conf/web.xml`. Individual web apps may also declare custom configs/mappings; confirm the **effective `JspServlet`** before tuning, never creating duplicate mappings.
 
-Đoạn init-param minh họa cho `jsp` servlet đã tồn tại:
+Illustrative `init-param` tweaks on the existing `jsp` servlet:
 
 ~~~xml
-<!-- Thêm/chỉnh các init-param trên JspServlet đang được cấu hình.
-     Đây không phải web.xml đầy đủ; không tạo hai servlet cùng mapping. -->
+<!-- Add/edit init-params on the configured JspServlet.
+     Not a full web.xml; never create two servlets sharing the same mapping. -->
 <servlet>
     <servlet-name>jsp</servlet-name>
     <servlet-class>org.apache.jasper.servlet.JspServlet</servlet-class>
@@ -385,51 +385,51 @@ Jasper được triển khai bởi servlet `org.apache.jasper.servlet.JspServlet
 </servlet>
 ~~~
 
-| Tham số | Ý nghĩa theo Jasper | Rủi ro khi đổi |
+| Parameter | Jasper meaning | Risk when changed |
 |---|---|---|
-| `development=false` | Tắt các kiểm tra sửa đổi JSP trên mỗi lần truy cập theo development mode | Không phù hợp nếu đang sửa JSP động trên production |
-| `modificationTestInterval` | Trong development mode, kiểm soát tần suất kiểm tra JSP/dependency đã đổi; mặc định 4 giây | Đặt quá cao làm thay đổi triển khai code phát hiện chậm |
-| `checkInterval` | Khi `development=false` và giá trị >0, bật kiểm tra/recompile nền theo giây; mặc định 0 | Tốn I/O/background work và thay chính sách reload |
-| `genStringAsCharArray=true` | Có thể tạo code JSP hiệu quả hơn trong một số template | Lợi ích tùy JSP; cần benchmark và so sánh output |
-| `trimSpaces=single/extended` | Giảm whitespace trong template output | **Có thể thay đổi HTML/text semantics**, JS/CSS literal, preformatted content |
-| `classdebuginfo` | Bao gồm thông tin debug trong class; mặc định true | Tắt ảnh hưởng khả năng debug stack |
-| `keepgenerated` | Giữ Java source đã generate; mặc định true | Bỏ source làm khó debug compile |
-| `maxLoadedJsps` / `jspIdleTimeout` | Giới hạn số JSP Servlet load hoặc thời gian idle trước unload | Có thể tăng reloading/cold hit nếu đặt quá thấp |
-| `enablePooling` | Pooling tag handlers; mặc định true | Tắt có thể tăng allocation, cần chứng minh |
+| `development=false` | Disables per-request JSP modification checks per development mode | Unsuitable if JSPs are edited live in production |
+| `modificationTestInterval` | In development mode, controls how often JSP/dependency changes are checked; default 4s | Setting too high delays picking up edits |
+| `checkInterval` | When `development=false` and > 0, enables background recompile checks in seconds; default 0 | Adds background I/O and alters reload behavior |
+| `genStringAsCharArray=true` | Can emit faster template output code for some JSPs | Gains vary by JSP; benchmark and diff output |
+| `trimSpaces=single/extended` | Trims template whitespace | **Can alter HTML/text semantics**, JS/CSS literals, `<pre>` blocks |
+| `classdebuginfo` | Includes debug info in compiled classes; default `true` | Disabling hampers stacktrace debugging |
+| `keepgenerated` | Retains generated Java source; default `true` | Dropping source hinders compile debugging |
+| `maxLoadedJsps` / `jspIdleTimeout` | Caps loaded JSP Servlets or idle time before unloading | Setting too low triggers repeated reloads/cold hits |
+| `enablePooling` | Pools tag handler instances; default `true` | Disabling raises allocations; verify before touching |
 
-Tài liệu Jasper 2 khuyến nghị **precompile JSP là tối ưu chính**; khi không khả thi, mới cân nhắc các tham số production này. Không đặt toàn bộ tham số thành một “profile nhanh nhất” không kiểm thử: thay đổi whitespace và compile lifecycle có thể phá giao diện.
+Jasper 2 documentation recommends **JSP precompilation as the primary optimization**; when infeasible, evaluate these production parameters. Never flip every flag into an untested "fastest profile": whitespace changes and compilation lifecycles can break UI rendering.
 
-### Chọn development=false theo mô hình deploy
+### Choosing `development=false` Based on Deployment Model
 
-Trong môi trường WAR **bất biến** (JSP chỉ thay khi rebuild/redeploy), `development=false` thường hợp lý để tránh file timestamp checks trên request path. Khi có nhóm vận hành sửa file JSP trực tiếp trên filesystem lúc server chạy, chính cách triển khai đó đã làm mất tính lặp lại; cần đánh giá lại release workflow thay vì bật development mode vĩnh viễn.
+In **immutable** WAR deployments (JSPs change only via rebuild/redeploy), `development=false` avoids per-request file timestamp checks. If operators hot-edit JSPs directly on live production disks, that workflow breaks reproducibility; fix the release pipeline instead of leaving development mode enabled permanently.
 
-Mặc định `development=true` trong cấu hình Jasper được tài liệu Tomcat mô tả là hướng tới development. Mức cấu hình hiệu lực có thể khác khi package hoặc tổ chức đã chỉnh `conf/web.xml`. Hãy xem bằng công cụ quản lý cấu hình được phê duyệt và test trên staging trước.
+Tomcat docs note `development=true` as the out-of-the-box development-oriented default in Jasper configs, though packaged installs or org templates may already change `conf/web.xml`. Verify via approved config management and test in staging first.
 
-### TLD/tag handler pooling không đồng nghĩa với cache kết quả trang
+### Tag Handler Pooling Is Not Page Output Caching
 
-Jasper hỗ trợ pooling Java tag handler objects. Pooling có thể giảm allocation cho custom tags nhưng không tự cache HTML cuối. Nếu tag handler truy vấn DB hoặc render tốn CPU, pooling object không giải quyết logic chậm. Muốn cache kết quả, phải thiết kế cache theo quyền truy cập, user/tenant, TTL và invalidation.
+Jasper supports pooling Java tag handler objects. Pooling trims object allocations for custom tags without caching rendered HTML. If a tag handler queries the DB or burns CPU, pooling instances fixes nothing. To cache rendered fragments, design explicit caching scoped by authorization, user/tenant, TTL, and invalidation.
 
-## 11. Precompile JSP trong build pipeline
+## 11. Precompiling JSPs in the Build Pipeline
 
-Precompilation chuyển chi phí JSP translation/compile từ runtime sang **build time**, giúp tránh nhiều cold-hit spikes và phát hiện một số lỗi cú pháp trước release. Tomcat cung cấp Jasper JSPC/Ant tasks để hỗ trợ.
+Precompilation shifts JSP translation and compilation from runtime to **build time**, preventing first-hit spikes and catching syntax errors pre-release. Tomcat ships Jasper JSPC/Ant tasks for this.
 
-Quy trình khái quát:
+General workflow:
 
 ~~~mermaid
 flowchart LR
     A["JSP + taglibs + WEB-INF/lib"] --> B["Build: Jasper/JspC"]
     B --> C["Generated Java & compiled JSP servlet classes"]
-    C --> D["Mappings hợp lệ trong web.xml / generated fragment"]
-    D --> E["WAR artifact có version/hash"]
-    E --> F["Deploy Tomcat cùng bản tương thích"]
-    F --> G["Request đầu tiên dùng compiled servlet"]
+    C --> D["Valid mappings in web.xml / generated fragment"]
+    D --> E["Versioned/hashed WAR artifact"]
+    E --> F["Deploy to matching Tomcat version"]
+    F --> G["First request invokes precompiled servlet"]
 ~~~
 
-Đoạn Ant minh họa ý tưởng gọi Jasper JSPC, dựa trên cấu trúc được tài liệu Tomcat giới thiệu:
+Illustrative Ant snippet invoking Jasper JSPC based on Tomcat's documented pattern:
 
 ~~~xml
 <project name="jsp-precompile" default="jspc" basedir=".">
-    <!-- Properties thường được truyền từ build pipeline. -->
+    <!-- Properties typically supplied by build pipeline. -->
     <property name="tomcat.home" value="/opt/tomcat-11"/>
     <property name="webapp.path" value="build/staged-webapp"/>
 
@@ -445,80 +445,80 @@ flowchart LR
 </project>
 ~~~
 
-**Đây là fragment mô tả bước JSPC, chưa phải pipeline build hoàn chỉnh.** Phải thêm compile generated Java thành class, đóng gói đúng `WEB-INF/classes`/`WEB-INF/lib`, quản lý generated JSP servlet mappings theo `web.xml` mà JSPC tạo, và xác minh ứng dụng hoàn chỉnh. Tài liệu Tomcat hướng dẫn cả cách merge generated mappings bằng `addWebXmlMappings` trong `jasper` task và cách compile. Không chỉ chạy JSPC rồi bỏ file `generated_web.xml` nằm không dùng trong WAR.
+**This fragment only triggers JSPC; it is not a complete build pipeline.** You must also compile the generated Java into `.class` files, package them properly into `WEB-INF/classes`/`WEB-INF/lib`, merge/register the generated JSP servlet mappings into `web.xml` (Tomcat docs cover `addWebXmlMappings` in the `jasper` task and compiling), and test the assembled WAR. Never run JSPC and leave an unused `generated_web.xml` sitting idle in the WAR.
 
-### Điều kiện và cạm bẫy khi precompile
+### Prerequisites and Pitfalls of Precompilation
 
-- Dùng Jasper/JSPC tương thích **đúng Tomcat/Jakarta Pages version**; khi nâng Tomcat, rebuild JSP-generated classes.
-- Đảm bảo toàn bộ taglib, JSTL, custom tags và dependencies có trong classpath build.
-- Kiểm tra JSP include, tag files, EL và JSP property groups.
-- Kiểm tra các JSP có thể được tạo động sau deploy; không thể precompile những file chưa tồn tại trong build.
-- Nếu một số JSP chỉ truy cập sau login hoặc theo feature flag, cần smoke test cả các trang đó.
-- Generated Servlet/class/mapping phải được đóng gói/đăng ký đúng; sai có thể gây 404/500 hoặc mất chức năng.
-- Cần cân nhắc artifact size, build duration và số lượng generated classes/Metaspace.
-- Không dùng precompile để bỏ qua kiểm tra XSS/escaping, authorization hoặc test output.
+- Match Jasper/JSPC to the **exact runtime Tomcat/Jakarta Pages version**; rebuild precompiled classes whenever upgrading Tomcat.
+- Include all taglibs, JSTL, custom tags, and dependencies on the build classpath.
+- Verify JSP includes, tag files, EL expressions, and JSP property groups.
+- Check for dynamically generated JSPs created post-deploy—files absent at build time cannot be precompiled.
+- Smoke-test login-gated or feature-flagged JSPs too.
+- Ensure generated Servlets, classes, and mappings are packaged/registered cleanly; mismatches cause 404s, 500s, or broken routes.
+- Account for artifact size, build time, and generated class count/Metaspace.
+- Never use precompilation as an excuse to skip XSS/escaping, authz, or output tests.
 
-Precompile không loại bỏ **JSP runtime rendering cost**. Một template chứa vòng lặp 10.000 bản ghi hoặc tag chạy SQL vẫn sẽ chậm sau khi đã precompile.
+Precompilation never eliminates **JSP runtime rendering cost**. A template looping over 10,000 rows or calling SQL inside a tag stays slow even after precompilation.
 
-## 12. Tối ưu rendering JSP sau khi đã compile
+## 12. Optimizing JSP Rendering After Compilation
 
-Sau compilation, mỗi request vẫn thực thi generated servlet. Một vài nhóm chi phí thường gặp:
+Once compiled, every request still executes the generated servlet. Common runtime costs:
 
-| Anti-pattern | Chi phí | Hướng giải quyết |
+| Anti-pattern | Cost | Remediation |
 |---|---|---|
-| Gọi DB trong JSP hoặc custom tag | I/O nhiều lần, N+1 query | Đưa truy vấn về service/controller, batch/pagination |
-| Duyệt collection lớn bằng JSTL | Allocation, StringBuilder/writer, response size | Phân trang, giới hạn record, stream đúng design |
-| Expression Language lặp lại phép tính đắt | Reflection/property lookups và logic | Chuẩn bị view model sẵn; benchmark với profiler |
-| Include nhiều fragment/tag lồng nhau | Rendering overhead và dependency graph | Đơn giản hóa template/hợp lý hóa component |
-| JSP chứa Java scriptlets | Logic khó test/cache, side effect | Dịch logic sang service/controller |
-| Ghi object lớn vào session trong JSP | Retained heap và replication overhead | Giữ key/ID nhỏ, dữ liệu ở store có TTL |
-| Không kiểm soát output | HTML quá lớn làm network/TTFB chậm | Gzip phù hợp, trim whitespace có test, pagination |
-| Không tách page cache theo user/role | Rủi ro lộ dữ liệu | Cache theo authorization context hoặc không cache |
+| DB queries inside JSP or custom tags | Repeated I/O, N+1 queries | Move queries to services/controllers; batch/paginate |
+| Looping huge collections with JSTL | Allocations, `StringBuilder`/writer growth, huge responses | Paginate, bound row counts, stream appropriately |
+| Repeated expensive EL expressions | Reflection/property lookups and logic | Precompute view models; verify with profiler |
+| Deeply nested fragment/tag includes | Dispatch/rendering overhead and complex dependency trees | Simplify templates and component boundaries |
+| Java scriptlets inside JSP | Hard-to-test/cache logic and side effects | Move logic into services/controllers |
+| Storing huge objects in session from JSP | Retained heap and replication load | Store small keys/IDs; keep data in TTL-bounded stores |
+| Unbounded HTML output | Slow network transfer and TTFB | Apply gzip appropriately, tested whitespace trimming, pagination |
+| Unscoped page caching across users/roles | Data leakage risk | Cache strictly per authz context or do not cache |
 
-### Dynamic include và compile-time include
+### Dynamic Include vs. Compile-Time Include
 
 ~~~jsp
 <%@ include file="/WEB-INF/jsp/header.jspf" %>
 <jsp:include page="/WEB-INF/jsp/summary.jsp"/>
 ~~~
 
-Directive `include` nhập nội dung vào nguồn JSP khi biên dịch (thay đổi dependency có thể dẫn tới recompile). `jsp:include` xử lý một include tại thời điểm request, tạo thêm một đoạn dispatch/render. Không chọn một kiểu chỉ vì nghe “nhanh hơn”: semantics, scope, data binding, security và khả năng tái sử dụng khác nhau.
+The `include` directive merges source into the JSP at compile time (editing the fragment can trigger recompile). `<jsp:include>` dispatches at request time, adding a runtime include/render step. Never pick solely on "which is faster": semantics, variable scope, data binding, security, and reusability differ.
 
-### JSP không phải luôn là nút nghẽn
+### JSP Is Not Always the Bottleneck
 
-Nếu tracing chỉ ra 90% request time nằm ở database hoặc downstream HTTP, việc chỉnh `trimSpaces`/`mappedfile` thường không đáng kể. Đo p95/p99, CPU profile, allocation, response bytes và cache hit ratio trước khi quyết định.
+If traces show 90% of request time sits in the database or downstream HTTP calls, tweaking `trimSpaces` or `mappedfile` achieves almost nothing. Measure p95/p99, CPU profiles, allocations, response bytes, and cache hit ratios first.
 
-## 13. Liên hệ JSP với session: một trang công khai vẫn có thể giữ state
+## 13. How JSP Interacts with Sessions: Public Pages Can Still Hold State
 
-JSP mặc định có session support, còn nhiều frameworks có Filter và security mechanisms hoạt động trước rendering. Một endpoint có thể vô tình tạo session bởi:
+JSP enables session support by default, while frameworks often insert Filters and security layers before rendering. An endpoint can unintentionally create sessions via:
 
-1. JSP implicit session được yêu cầu.
-2. Custom tag/library lưu thông tin vào session scope.
-3. Authentication request cache hoặc CSRF configuration tạo session.
-4. Controller/Servlet gọi `getSession()` mặc định.
-5. Error page hoặc login redirect chạm session.
+1. Implicit JSP session access.
+2. Custom tags/libraries storing attributes in session scope.
+3. Auth request caches or CSRF configurations creating sessions.
+4. Controllers/Servlets calling default `getSession()`.
+5. Error pages or login redirects touching sessions.
 
-Nếu trang công khai có hàng trăm nghìn anonymous visits, tạo session cho mọi lượt có thể làm heap tăng dù response HTML rất nhỏ. Kiểm tra:
+On a public page receiving hundreds of thousands of anonymous visits, creating a session per visit balloons heap even for tiny HTML pages. Measure:
 
-- Tỷ lệ request ẩn danh đi kèm `Set-Cookie: JSESSIONID` mới.
-- Session creation rate theo URL/route, có filter/tracing phù hợp.
-- `activeSessions` khi load test với cookie jar được bật/tắt.
-- Session retained heap khi số visitor đồng thời tăng.
+- Share of anonymous requests receiving a new `Set-Cookie: JSESSIONID`.
+- Per-route session creation rate via filters/tracing.
+- `activeSessions` under load tests with cookies enabled vs. disabled.
+- Session retained heap as concurrent visitors climb.
 
-**Đừng tắt session cho mọi JSP**: trang có login, giỏ hàng, CSRF, security tags hoặc nghiệp vụ stateful có thể cần. Tốt hơn là phân loại các view stateless, giữ scope nhỏ, test chức năng và đo lại. Nếu dùng caching ở reverse proxy, phải đặt `Cache-Control`/Vary/Cookie policy để không cache HTML cá nhân sai đối tượng.
+**Never disable sessions on every JSP indiscriminately:** login flows, carts, CSRF protection, security tags, and stateful pages depend on them. Instead, classify stateless views, minimize scope, run functional tests, and re-measure. Behind caching reverse proxies, configure `Cache-Control`/`Vary`/`Cookie` policies carefully so personalized HTML is never cached publicly.
 
-## 14. JarScanner thực sự tìm gì?
+## 14. What Does `JarScanner` Actually Look For?
 
-Khi WAR khởi động, Tomcat phải tìm những thông tin cấu hình không nằm riêng trong `WEB-INF/web.xml`. Servlet specification cho phép thư viện đóng góp thành phần vào quá trình khởi tạo; Jasper còn cần tìm JSP tag libraries. Tomcat dùng `JarScanner` để duyệt các JAR/classpath và cung cấp metadata cho những thành phần liên quan.
+At WAR startup, Tomcat must discover configuration metadata beyond `WEB-INF/web.xml`. The Servlet specification lets libraries contribute startup components, and Jasper must locate JSP tag libraries. Tomcat runs `JarScanner` across JARs/classpaths to feed metadata to those subsystems.
 
-Hai loại quét quan trọng cần phân biệt:
+Two distinct scan types:
 
-| Loại | Mục đích | Nếu lọc nhầm |
+| Scan type | Purpose | Impact of wrong exclusion |
 |---|---|---|
-| **Pluggability** | Servlet web fragments, ServletContainerInitializer (SCI), annotation/`@HandlesTypes` processing theo quy tắc Servlet | Framework/Filter/Listener/Servlet có thể không đăng ký, app khởi động sai |
-| **TLD** | Tìm Tag Library Descriptors cho JSP, ví dụ `META-INF/*.tld` | JSTL/custom tag không resolve, JSP compile lỗi |
+| **Pluggability** | Servlet web fragments, `ServletContainerInitializer` (SCI), annotations/`@HandlesTypes` per Servlet spec | Frameworks/Filters/Listeners/Servlets fail to register; app boots broken |
+| **TLD** | Discovering Tag Library Descriptors for JSP, e.g., `META-INF/*.tld` | JSTL/custom tags fail to resolve; JSP compile errors |
 
-Trong bản WAR giả định:
+In a hypothetical WAR:
 
 ~~~text
 WEB-INF/lib/
@@ -528,62 +528,62 @@ WEB-INF/lib/
 ├── my-company-tags.jar
 │   └── META-INF/company-tags.tld
 └── pure-math-utils.jar
-    └── (không có TLD/SCI trong ví dụ minh họa)
+    └── (no TLDs or SCIs in this illustrative example)
 ~~~
 
-**Không** kết luận một JAR an toàn để bỏ qua cả hai scan chỉ vì không thấy `*.tld`. Nó có thể chứa SCI, annotations hoặc classes được một SCI trong JAR khác quan tâm. Kiểm tra đúng phiên bản artifact và tích hợp framework trước khi đưa vào skip list.
+**Never** declare a JAR safe to skip from both scans simply because no `*.tld` appears inside it. It may contain an SCI, annotations, or classes scanned by an SCI in another JAR. Verify exact artifact versions and framework integration before adding exclusions.
 
-### Hiệu năng ở thời điểm nào?
+### Which Phase Does Library Scanning Affect?
 
-Library scanning thường ảnh hưởng **deployment/startup** và các phần initialization liên quan JSP. Vì vậy:
+Library scanning primarily affects **deployment/startup** and JSP initialization. Keep in mind:
 
-- WAR chứa nhiều dependencies có thể tốn CPU, I/O và thời gian mở JAR.
-- Network filesystem hoặc image layer lạnh làm chi phí đọc classpath tăng.
-- Giảm scan không bảo đảm giảm steady-state latency của một Servlet đã warm.
-- Scan quá ít có thể làm Servlet/Filter/JSP không hoạt động mà startup log không mô tả rõ nguyên nhân.
+- WARs packed with dependencies increase CPU, I/O, and JAR open overhead.
+- Network filesystems or cold container image layers amplify classpath-read latency.
+- Trimming scans does not improve steady-state latency of an already-warm Servlet.
+- Over-skipping silently breaks Servlets/Filters/JSPs, often without obvious startup error messages.
 
-## 15. StandardJarScanner và JarScanFilter: các nút cấu hình
+## 15. `StandardJarScanner` and `JarScanFilter`: Configuration Knobs
 
-`StandardJarScanner` của Tomcat 11 hỗ trợ:
+Tomcat 11 `StandardJarScanner` supports:
 
-| Thuộc tính | Mặc định | Ý nghĩa / cảnh báo |
+| Attribute | Default | Meaning / warning |
 |---|---|---|
-| `scanClassPath` | `true` | Có thể quét cả webapp, shared/common/system classpath theo quy tắc; tắt có thể bỏ metadata cần thiết |
-| `scanBootstrapClassPath` | `false` | Chỉ có ý nghĩa nếu scanClassPath bật |
-| `scanManifest` | `true` | Theo các entries classpath khai báo trong JAR manifests |
-| `scanAllDirectories` | `false` | Xem directories như expanded JAR khi có `META-INF`; có ngoại lệ với `@HandlesTypes` |
-| `scanAllFiles` | `false` | Xem cả file không có extension `.jar` như JAR |
+| `scanClassPath` | `true` | Can scan webapp, shared/common/system classpaths per rules; disabling can miss vital metadata |
+| `scanBootstrapClassPath` | `false` | Meaningful only when `scanClassPath` is enabled |
+| `scanManifest` | `true` | Follows classpath entries declared in JAR manifests |
+| `scanAllDirectories` | `false` | Treats directories with `META-INF` as expanded JARs; exceptions apply for `@HandlesTypes` |
+| `scanAllFiles` | `false` | Treats files without `.jar` extension as JARs |
 
-Một `JarScanner` có thể được khai báo bên trong `Context`; nếu không có, Tomcat tạo scanner mặc định phù hợp với nhiều ứng dụng.
+A `JarScanner` can be declared inside `Context`; if omitted, Tomcat creates a default scanner suitable for most apps.
 
-`StandardJarScanFilter` phân biệt hai nhóm skip/scan:
+`StandardJarScanFilter` separates skip/scan patterns into two groups:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `pluggabilitySkip` | Pattern các JAR bỏ qua cho Servlet pluggability |
-| `pluggabilityScan` | Pattern các JAR vẫn cần quét pluggability |
-| `tldSkip` | Pattern các JAR bỏ qua cho TLD scan |
-| `tldScan` | Pattern các JAR vẫn cần quét TLD |
-| `defaultPluggabilityScan` | Quyết định quét hay bỏ các JAR không khớp pattern; mặc định `true` |
-| `defaultTldScan` | Quyết định tương tự cho TLD scan; mặc định `true` |
+| `pluggabilitySkip` | JAR patterns skipped during Servlet pluggability scans |
+| `pluggabilityScan` | JAR patterns explicitly scanned for pluggability |
+| `tldSkip` | JAR patterns skipped during TLD scans |
+| `tldScan` | JAR patterns explicitly scanned for TLDs |
+| `defaultPluggabilityScan` | Scan or skip JARs matching no pattern; default `true` |
+| `defaultTldScan` | Same for TLD scans; default `true` |
 
-Patterns khớp **tên file JAR**, phân biệt hoa/thường, ngăn cách dấu phẩy, hỗ trợ `*` và `?` — **không phải regex**. Với `default*Scan=true`, một pattern trong scan list có thể khiến JAR được quét dù nó khớp skip list. Khi đổi `default*Scan=false`, quy tắc về whitelist/skip khác đi; đừng tự ý đảo cờ này.
+Patterns match **JAR filenames**, case-sensitively, comma-separated, supporting `*` and `?` — **not regex**. With `default*Scan=true`, matching a scan list can override a match in the skip list. Flipping `default*Scan=false` reverses allowlist/skip behavior; never invert these flags casually.
 
-### System properties mặc định
+### Default System Properties
 
-Tomcat thường có các giá trị trong `$CATALINA_BASE/conf/catalina.properties`:
+Tomcat typically defines defaults in `$CATALINA_BASE/conf/catalina.properties`:
 
 ~~~properties
-# Tên property: giá trị thực tế do bản cài đặt cấu hình.
+# Property names: actual values come from your installation config.
 tomcat.util.scan.StandardJarScanFilter.jarsToSkip=<existing-patterns>
 tomcat.util.scan.StandardJarScanFilter.jarsToScan=<existing-patterns>
 ~~~
 
-`jarsToSkip` được dùng làm mặc định cho **cả** `tldSkip` và `pluggabilitySkip`; `jarsToScan` là mặc định cho các scan lists. Giá trị trong ví dụ là placeholder, **không phải lệnh cấu hình có thể paste**. Tomcat mặc định đã có những exclusions được chọn; thay bằng `*.jar` hoặc xóa hết danh sách có thể ảnh hưởng correctness và hiệu năng theo cách khó dự đoán.
+`jarsToSkip` supplies defaults for **both** `tldSkip` and `pluggabilitySkip`; `jarsToScan` supplies defaults for the scan lists. Example values are placeholders, **not copy-paste config lines**. Tomcat ships curated default exclusions; replacing them with `*.jar` or wiping the lists alters correctness and performance unpredictably.
 
-## 16. Ví dụ Context: chỉ skip JAR đã xác minh không cần
+## 16. Context Example: Skip Only Verified-Unneeded JARs
 
-Giả sử phiên bản cụ thể `pure-math-utils-2.5.jar` đã được xác minh không có TLD/SCI và không cung cấp classes/metadata nào cần bởi Servlet pluggability của ứng dụng. Có thể thử trên staging bằng Context descriptor:
+Suppose a specific artifact `pure-math-utils-2.5.jar` has been verified to hold no TLDs/SCIs and no classes/metadata needed by Servlet pluggability. You can test in staging via a Context descriptor:
 
 ~~~xml
 <Context reloadable="false">
@@ -596,96 +596,96 @@ Giả sử phiên bản cụ thể `pure-math-utils-2.5.jar` đã được xác 
 </Context>
 ~~~
 
-Các điểm phải xác minh:
+Items to verify:
 
-- `pure-math-utils-*` là **tên tưởng tượng**; không áp cho thư viện thật chỉ từ tên file.
-- Cần giữ giá trị skip mặc định qua placeholder `${tomcat.util.scan.StandardJarScanFilter.jarsToSkip}` trong môi trường có property substitution tương ứng.
-- Khi chỉ chứng minh JAR không có TLD, hãy cân nhắc chỉ chỉnh `tldSkip`, chưa tự ý chỉnh `pluggabilitySkip`.
-- `scanClassPath=true` và `scanManifest=true` vẫn giữ mặc định để chỉ thay một biến.
-- `reloadable=false` là default của Context phù hợp với deploy bất biến; nó không bỏ qua bước scan lúc khởi động.
-- Context descriptor cần được triển khai theo đúng precedence của bản cài, không sửa trùng `server.xml`, `META-INF/context.xml` và `conf/Catalina/...`.
+- `pure-math-utils-*` is a **fictional name**; never skip real libraries based on filenames alone.
+- Preserve default skip patterns via `${tomcat.util.scan.StandardJarScanFilter.jarsToSkip}` where property substitution applies.
+- When you have only verified a JAR has no TLDs, consider adding it only to `tldSkip` rather than jumping straight to `pluggabilitySkip`.
+- Keep `scanClassPath=true` and `scanManifest=true` unchanged to isolate one variable.
+- `reloadable=false` is the Context default suited to immutable deploys; it does not skip startup scans.
+- Place the Context descriptor according to your install's precedence rules without duplicating across `server.xml`, `META-INF/context.xml`, and `conf/Catalina/...`.
 
-**Hậu điều kiện kiểm thử:** mọi Servlet/Filter/Listener, security, login/CSRF, JSP sử dụng taglib, ServletContextInitializer, WebSocket mapping, error page và integration framework phải hoạt động. Nếu một route/feature biến mất sau skip, rollback.
+**Post-test condition:** every Servlet/Filter/Listener, security filter, login/CSRF flow, taglib-using JSP, `ServletContextInitializer`, WebSocket mapping, error page, and framework integration must work. If any route or feature vanishes after skipping, roll back.
 
-### Kiểm tra JAR trong staging
+### Inspecting JARs in Staging
 
-Có thể đọc danh sách entries bằng công cụ JDK trên artifact build đã được xác định:
+List entries with JDK tooling on a known build artifact:
 
 ~~~bash
-# Chỉ minh họa; không dùng để thay đổi JAR trên production.
+# Illustrative only; never modify production JARs.
 jar tf /opt/staging/shop/WEB-INF/lib/pure-math-utils-2.5.jar
 ~~~
 
-Tìm `META-INF/*.tld`, `META-INF/web-fragment.xml`, `META-INF/services/jakarta.servlet.ServletContainerInitializer` và annotation/class integration. Liệt kê entries **không đủ chứng minh** mọi `@HandlesTypes` có thể bỏ qua, vì SCI trong JAR khác hoặc container có thể quan tâm classes đang xét.
+Look for `META-INF/*.tld`, `META-INF/web-fragment.xml`, `META-INF/services/jakarta.servlet.ServletContainerInitializer`, and framework integration annotations/classes. Listing entries **cannot by itself prove** all `@HandlesTypes` are irrelevant, because an SCI in another JAR or the container may scan those classes.
 
-## 17. TLD và pluggability không thể tối ưu theo cùng quy tắc
+## 17. TLD and Pluggability Cannot Follow One Blanket Rule
 
-### TLD scanning
+### TLD Scanning
 
-TLD chứa URI, tag handlers/validators/functions cho JSP. Ví dụ:
+TLDs define URIs, tag handlers, validators, and functions for JSPs. Example:
 
 ~~~jsp
 <%@ taglib prefix="ui" uri="https://example.invalid/tags/ui" %>
 <ui:card title="Order status">Ready</ui:card>
 ~~~
 
-URI trên là ví dụ, không phải endpoint thật. Nếu JAR chứa TLD bị skip, Jasper có thể không tìm thấy taglib URI và JSP bị lỗi khi compile. Một WAR không có JSP ở các luồng chính vẫn có thể có JSP trong error page, trang admin hoặc flow ít được kiểm thử.
+This URI is illustrative, not a live endpoint. Skipping a JAR holding a TLD breaks Jasper taglib URI resolution and fails JSP compilation. Even WARs with no JSPs in primary flows may still use JSPs for error pages, admin views, or rarely tested screens.
 
-### Servlet pluggability
+### Servlet Pluggability
 
-SCI, `web-fragment.xml` và annotation discovery đóng vai trò khởi tạo framework. Bỏ qua sai một JAR có thể:
+SCIs, `web-fragment.xml`, and annotation discovery bootstrap frameworks. Wrongly skipping a JAR can:
 
-- Ngăn Servlet/Filter/Listener được đăng ký.
-- Làm mất filter bảo mật, đây là **regression an toàn**, không chỉ chức năng.
-- Ngăn integration của CDI/JSF/Spring/WebSocket hoặc thành phần phụ.
-- Chỉ gây lỗi ở route sử dụng ít, bỏ sót nếu smoke test quá nông.
+- Prevent Servlets/Filters/Listeners from registering.
+- Drop security filters—a **security regression**, not merely a bug.
+- Break CDI/JSF/Spring/WebSocket or plugin initialization.
+- Fail only on low-traffic routes missed by shallow smoke tests.
 
-Tomcat lưu ý: skip JAR trong `WEB-INF/lib` khỏi pluggability scan có thể ngăn SCI do **JAR đó** cung cấp được nạp, nhưng không ngăn SCI do **container** cung cấp được nạp. `Context.containerSciFilter` là cơ chế riêng để lọc SCI do container cung cấp; không xem `pluggabilitySkip` là biện pháp vô hiệu hóa mọi SCI.
+Tomcat notes: skipping a `WEB-INF/lib` JAR in pluggability scans prevents SCIs provided by **that JAR** from loading, yet does not block **container-provided** SCIs. `Context.containerSciFilter` is the separate mechanism for filtering container SCIs; never expect `pluggabilitySkip` to suppress all SCIs.
 
-### metadata-complete và absolute-ordering
+### `metadata-complete` and `absolute-ordering`
 
-Các thiết lập `metadata-complete="true"` và `absolute-ordering` thuộc Servlet deployment descriptor, ảnh hưởng annotation/fragment processing theo specification:
+`metadata-complete="true"` and `absolute-ordering` are Servlet deployment descriptor settings affecting annotation/fragment discovery per spec:
 
 ~~~xml
 <web-app xmlns="https://jakarta.ee/xml/ns/jakartaee"
          version="6.1"
          metadata-complete="true">
-    <!-- Chỉ dùng khi registrations đáp ứng đúng Servlet contract. -->
+    <!-- Use only when explicit registrations satisfy the full Servlet contract. -->
 </web-app>
 ~~~
 
-Đây là **skeleton** cho Servlet 6.1/Tomcat 11, chưa phải descriptor deploy được cho ứng dụng thật. Không suy rằng `metadata-complete` loại toàn bộ SCI/TLD hoặc an toàn để bật trong mọi framework. Trước khi dùng phải hiểu annotations, fragments, ordering và những bootstrapping mechanisms mà WAR đang cần.
+This is a **skeleton** for Servlet 6.1/Tomcat 11, not a deployable descriptor for a real app. Never assume `metadata-complete` disables all SCIs/TLDs or is safe across frameworks. Understand every annotation, fragment, ordering rule, and bootstrap contract in your WAR first.
 
-## 18. Giảm chi phí quét thư viện bằng dependency hygiene
+## 18. Trimming Scan Cost via Dependency Hygiene
 
-Giảm số JAR không cần thiết trong WAR thường dễ kiểm chứng hơn tạo một skip list khổng lồ:
+Removing unneeded JARs from the WAR is usually easier to verify than maintaining a giant skip list:
 
-1. Xác định danh sách runtime dependencies của build đã phát hành.
-2. Loại thư viện chỉ dùng test/build, JAR duplicate, optional modules không còn cần.
-3. Đừng đóng gói nhầm `jakarta.servlet-api` như runtime dependency nếu Tomcat cung cấp và build dùng scope `provided`.
-4. Kiểm tra những thư viện cùng class/version ở `CATALINA_HOME/lib` và `WEB-INF/lib` để tránh classloader conflict.
-5. Build artifact mới có checksum, chạy integration/regression tests đầy đủ.
-6. Đo số JAR, startup/deploy time, class loading/Metaspace và JSP behavior.
-7. Sau đó mới cân nhắc JarScanFilter theo từng Context.
+1. Audit runtime dependencies of the released build.
+2. Remove test/build-only libraries, duplicate JARs, and unused optional modules.
+3. Never bundle `jakarta.servlet-api` as a runtime dependency when Tomcat supplies it; use `provided` scope.
+4. Check for duplicate classes/versions across `CATALINA_HOME/lib` and `WEB-INF/lib` to avoid classloader conflicts.
+5. Build a new checksummed artifact and run full integration/regression suites.
+6. Measure JAR count, startup/deploy duration, class loading/Metaspace, and JSP behavior.
+7. Only then consider per-Context `JarScanFilter` tuning.
 
-**JarScanner không phải công cụ quét CVE.** Bỏ một thư viện khỏi Servlet/JSP metadata scanning không làm dependency an toàn hơn. Vẫn cần SBOM, dependency vulnerability checks và bảo trì phiên bản thư viện.
+**`JarScanner` is not a CVE scanner.** Skipping a library during Servlet/JSP metadata scanning makes nothing safer. Maintain SBOMs, vulnerability scans, and dependency patching.
 
-### Các thiết lập khác cũng ảnh hưởng startup
+### Other Settings Affecting Startup
 
-| Thiết lập | Tác động | Đổi lại |
+| Setting | Impact | Trade-off |
 |---|---|---|
-| `Context reloadable=false` | Tránh overhead theo dõi hot-reload classes/JAR | Cần deploy/restart có kiểm soát |
-| `Host autoDeploy=false` | Không tiếp tục scan appBase tìm deploy mới trong runtime | Không tự phát hiện artifact vừa được copy khi đang chạy |
-| `Host unpackWARs` | Cách WAR được giải nén/serve ảnh hưởng filesystem I/O | Khác nhau theo app, quyền ghi, resource access |
-| `JarScanner scanManifest=false` | Bớt đi theo Manifest Class-Path | Có thể bỏ metadata cần xử lý |
-| `JarScanFilter` | Bỏ quét JAR đã được xác minh không cần | Có thể phá taglib/SCI/bootstrap |
-| JSP precompile | Chuyển công việc compile sang build | Build/artifact cost và version compatibility |
+| `Context reloadable=false` | Avoids hot-reload polling overhead on classes/JARs | Requires controlled deploys/restarts |
+| `Host autoDeploy=false` | Stops scanning `appBase` for new artifacts at runtime | Will not auto-detect files dropped into a running server |
+| `Host unpackWARs` | Changes filesystem I/O when unpacking/serving WARs | Varies by app, write permissions, resource paths |
+| `JarScanner scanManifest=false` | Stops following Manifest `Class-Path` entries | May miss required metadata |
+| `JarScanFilter` | Skips scanning verified-unneeded JARs | Can break taglibs/SCIs/bootstrapping |
+| JSP precompile | Moves compilation to build time | Build/artifact cost and version coupling |
 
-Không thay tất cả trong một lượt. Khi startup nhanh hơn nhưng application thiếu một Filter hoặc JSP tag, cần biết thay đổi nào gây regression.
+Never toggle all of these in one pass. If startup gets faster while a Filter or JSP tag vanishes, you need to know which edit broke it.
 
-## 19. Khi session, JSP và JAR scanning kết hợp
+## 19. When Sessions, JSP, and JAR Scanning Compound
 
-Ba cơ chế không độc lập trong trải nghiệm người dùng sau một lần rolling deploy:
+These three mechanisms interact across user experience after a rolling deploy:
 
 ~~~mermaid
 sequenceDiagram
@@ -695,25 +695,25 @@ sequenceDiagram
     participant J as Jasper
     participant U as Browser
     CI->>T: Deploy WAR
-    T->>T: Scan JAR, web fragments, SCIs, TLDs
+    T->>T: Scan JARs, web fragments, SCIs, TLDs
     T-->>CI: Context ready
     U->>T: GET /dashboard.jsp
-    T->>S: Lookup/create session nếu flow cần
-    T->>J: Compile JSP nếu chưa precompiled
+    T->>S: Lookup/create session if flow requires
+    T->>J: Compile JSP if not precompiled
     J-->>T: Generated JSP Servlet
     T->>S: Update state
     S-->>T: Optional replication/persistence
     T-->>U: HTML response
 ~~~
 
-- **Deployment readiness** có thể tăng vì JarScanner, classpath, framework bootstrap.
-- **First-hit latency** có thể tăng vì Jasper/JSP compilation và cache warm-up.
-- **Steady-state** có thể tăng vì JSP rendering, session retention hoặc mỗi request làm thay đổi state cần replicate.
-- **Failover/redeploy** có thể tăng vì restore session, nạp class, JSP cold-start và session state transfer.
+- **Deployment readiness** slows down from `JarScanner`, classpaths, and framework bootstrap.
+- **First-hit latency** spikes from Jasper/JSP compilation and cache warm-up.
+- **Steady-state** suffers from JSP rendering, session retention, or per-request state mutations triggering replication.
+- **Failover/redeploy** slows down from restoring sessions, loading classes, cold-start JSPs, and state transfers.
 
-Sơ đồ là minh họa, không quy định thứ tự cứng. Filter có thể chạm session trước JSP, hoặc một JSP đã precompile không phải gọi compiler.
+This diagram is illustrative rather than enforcing a strict order. A Filter may touch sessions before JSP, or precompiled JSPs may skip compilation entirely.
 
-### Ví dụ phân bổ first-hit latency
+### Example First-Hit Latency Breakdown
 
 ~~~text
 Proxy / network                         15 ms
@@ -724,178 +724,178 @@ DB/service                               60 ms
 View render                              25 ms
 Other                                    10 ms
 ---------------------------------------------
-TTFB giả định                           550 ms
+Hypothetical TTFB                      550 ms
 ~~~
 
-Các số này hoàn toàn giả định và không nhất thiết cộng tuyến tính trong trace thật. Nếu precompile loại được 420 ms nhưng request vẫn có SQL chậm, phải đo lại với workload tương đương. Nhiều request cùng cold-hit một JSP có thể gặp compile contention hoặc đợi một giai đoạn initialization.
+These numbers are purely synthetic and do not add linearly in real traces. If precompiling removes 420 ms while slow SQL remains, re-measure under matching load. Concurrent first-hits on the same cold JSP can also contend on compilation locks/CPU.
 
-## 20. Instrumentation: biết chính xác tốn thời gian ở đâu
+## 20. Instrumentation: Knowing Exactly Where Time Goes
 
-Tomcat/JULI, JMX, Servlet metrics, JVM Flight Recorder và application tracing cung cấp những mảnh dữ liệu khác nhau:
+Tomcat/JULI, JMX, Servlet metrics, JVM Flight Recorder, and app tracing supply complementary views:
 
-| Điểm đo | Nguồn | Câu hỏi |
+| Measurement point | Source | Question |
 |---|---|---|
-| JVM startup, Context deploy | Catalina/JULI logs có timestamps | Chậm ở Connector, deployer hay Context? |
-| JAR/TLD scanning | JarScanner/TldScanner diagnostics trên staging, JFR file I/O | JAR nào và I/O nào tăng? |
-| JSP compile | Jasper log, first-hit timers, output `work` | Chậm vì compile hay business logic? |
-| JSP runtime | Profiler, controller/view timing, traces | Có N+1, custom tag chậm hoặc HTML quá lớn? |
-| Session | Manager JMX, create/expire counts, heap retained | Có tạo phiên ngoài ý muốn hay state quá lớn? |
-| Replication/store | Cluster/Store metrics, network, traces | Serialization/network có kéo dài request không? |
-| JVM/OS | Heap after GC, GC pauses, CPU, disk I/O, RSS | CPU, GC, disk hay network là giới hạn? |
-| UX | HTTP p95/p99, TTFB, error rate, RPS | Người dùng có được hưởng lợi không? |
+| JVM startup, Context deploy | Timestamped Catalina/JULI logs | Slow in Connector, deployer, or Context? |
+| JAR/TLD scanning | Staging `JarScanner`/`TldScanner` diagnostics, JFR file I/O | Which JARs and I/O dominate? |
+| JSP compile | Jasper logs, first-hit timers, `work` output | Slow from compile or business logic? |
+| JSP runtime | Profilers, controller/view timings, traces | N+1 queries, slow custom tags, or huge HTML? |
+| Session | Manager JMX, create/expire counts, retained heap | Unintended creation or bloated state? |
+| Replication/store | Cluster/Store metrics, network, traces | Does serialization/network stretch requests? |
+| JVM/OS | Post-GC heap, GC pauses, CPU, disk I/O, RSS | Is CPU, GC, disk, or network limiting? |
+| UX | HTTP p95/p99, TTFB, error rate, RPS | Do users actually see gains? |
 
-Có thể bật DEBUG ở `org.apache.tomcat.util.scan` hoặc `org.apache.jasper.servlet.TldScanner` trên **staging** để quan sát chi tiết, rồi tắt. Không bật DEBUG vô thời hạn trên production vì log I/O cũng có overhead.
+You can enable `DEBUG` on `org.apache.tomcat.util.scan` or `org.apache.jasper.servlet.TldScanner` in **staging** for detailed timings, then turn it back off. Never leave `DEBUG` enabled indefinitely in production due to log I/O overhead.
 
-### Định nghĩa các mốc readiness
+### Defining Readiness Milestones
 
-1. JVM process start.
-2. Connector lắng nghe.
-3. Context deploy hoàn tất.
-4. Readiness/health logic ứng dụng thành công.
-5. Representative JSP URLs đã warm hoặc precompiled.
-6. Ứng dụng đáp ứng SLO ở concurrency mong đợi.
+1. JVM process starts.
+2. Connector binds and listens.
+3. Context deployment finishes.
+4. App readiness/health logic passes.
+5. Representative JSP URLs are warmed or precompiled.
+6. Application meets SLOs at expected concurrency.
 
-Một thay đổi JarScanner có thể rút ngắn mốc 3 nhưng không làm mốc 6 tốt hơn. Nếu health endpoint không gọi JSP, nó có thể bỏ sót cold compile của view mà người dùng thật gặp.
+A `JarScanner` tweak can shorten milestone 3 without improving milestone 6. If health endpoints skip JSPs, readiness passes even while real users still hit cold JSP compilation.
 
-### Giữ nhãn metric an toàn
+### Keep Metric Labels Safe
 
-Sử dụng các nhãn ổn định như `service`, `instance`, `Tomcat_version`, `JDK_version`, `WAR_version`, `deployment_id`, `route_class`. Không đưa `JSESSIONID`, user ID, request ID hoặc query chứa token vào Prometheus labels. Dùng log/trace với sampling, masking và quyền đọc riêng cho các thông tin chi tiết.
+Use stable low-cardinality labels like `service`, `instance`, `Tomcat_version`, `JDK_version`, `WAR_version`, `deployment_id`, `route_class`. Never put `JSESSIONID`, user IDs, request IDs, or token-bearing query strings into Prometheus labels. Keep fine details in sampled, masked, access-controlled logs and traces.
 
-## 21. Benchmark có thể tái lập
+## 21. Reproducible Benchmarking
 
-Thực hiện trên staging có thể reset, **mỗi lần chỉ thay một yếu tố**:
+Run in resettable staging, **changing one factor at a time**:
 
-| Kịch bản | Biến thay đổi | Kết quả cần đo |
+| Scenario | Variable changed | Metrics to measure |
 |---|---|---|
 | B0: Baseline | Default WAR/Tomcat/JDK | Startup, cold JSP, warm p99, heap |
-| S1: Stateless public | Không tạo guest sessions ở route/JSP được phép | Session creation rate, retained heap, correctness |
-| S2: Session state nhỏ | Đổi large object graph thành DTO/ID nhỏ | Heap after GC, replication bytes |
-| S3: Replication | DeltaManager so với BackupManager ở cluster lab | Tail latency, network, failover |
+| S1: Stateless public | Disable guest sessions on eligible routes/JSPs | Session creation rate, retained heap, correctness |
+| S2: Slim session state | Shrink large object graphs to small DTOs/IDs | Post-GC heap, replication bytes |
+| S3: Replication | `DeltaManager` vs. `BackupManager` in lab cluster | Tail latency, network, failover |
 | J1: Jasper production | `development=false` | Runtime checks, warm JSP p99 |
-| J2: JSP precompile | Generated classes/mappings đúng | Cold JSP latency, build/deploy duration |
-| R1: Dependency hygiene | Loại một JAR runtime thật sự không cần | Startup, classes, regression tests |
-| R2: Skip được chứng minh | Một `tldSkip` hoặc `pluggabilitySkip` | Scan duration, framework/JSP correctness |
+| J2: JSP precompile | Generated classes and valid mappings | Cold JSP latency, build/deploy duration |
+| R1: Dependency hygiene | Drop one truly unused runtime JAR | Startup, class count, regression suite |
+| R2: Verified skip | One `tldSkip` or `pluggabilitySkip` | Scan duration, framework/JSP correctness |
 
-### Các nhóm request phải tách riêng
+### Request Groups to Keep Separate
 
-- **Anonymous stateless:** không dùng cookie jar, xác minh không tạo JSESSIONID mới.
-- **Returning session:** giữ session ID, đo lookup/update và login/logout đúng.
-- **Cold JSP:** chạy từ Context mới với compiled artifacts/caches đúng kịch bản.
-- **Warm JSP:** cố định số lần warm-up rồi đo cùng dữ liệu.
-- **Redeploy:** đo classloaders, session survival, JAR scan và first-hit lại.
-- **Failover:** drain/kill node theo quy trình lab để đo consistency và latency.
+- **Anonymous stateless:** no cookie jar; confirm zero new `JSESSIONID`s created.
+- **Returning session:** preserve session ID; measure lookup/update and login/logout correctness.
+- **Cold JSP:** run against a fresh Context with scenario-appropriate compiled artifacts/caches.
+- **Warm JSP:** fixed warm-up iterations, then measure identical data.
+- **Redeploy:** measure classloaders, session survival, JAR scans, and repeated first hits.
+- **Failover:** drain/kill a node per lab runbook to measure consistency and latency.
 
-Ví dụ bảng kết quả **giả định**:
+**Hypothetical** results table:
 
-| Kịch bản | Context deploy p95 | JSP first-hit p95 | Warm route p99 | Heap after GC | Regression |
+| Scenario | Context deploy p95 | JSP first-hit p95 | Warm route p99 | Heap after GC | Regression |
 |---|---:|---:|---:|---:|---|
 | B0 | 18 s | 520 ms | 110 ms | 1.8 GiB | PASS |
 | J1 | 18 s | 515 ms | 104 ms | 1.8 GiB | PASS |
 | J2 | 20 s | 95 ms | 104 ms | 1.9 GiB | PASS |
 | S2 | 18 s | 520 ms | 95 ms | 1.3 GiB | PASS |
 | R2 | 15.5 s | 520 ms | 110 ms | 1.8 GiB | PASS |
-| Skip quá rộng | 13 s | HTTP 500 | Không hợp lệ | N/A | **FAIL** |
+| Over-broad skip | 13 s | HTTP 500 | Invalid | N/A | **FAIL** |
 
-Một cấu hình làm ứng dụng khởi động nhanh hơn nhưng mất Servlet Filter hoặc JSP tag **không được xem là thành công**.
+A change that boots faster while breaking a Servlet Filter or JSP tag **cannot count as a success**.
 
-Để phép đo đáng tin: chạy lại nhiều lần, tách cold/warm, giữ cố định WAR hash/JVM/CPU/disk/memory limit, báo median và p95/p99 nếu đủ mẫu, so sánh lỗi và correctness, không chỉ so một số đo latency. Không dùng p99 của ba request để đại diện production.
+For trustworthy measurements: repeat runs, separate cold vs. warm, hold WAR hash/JVM/CPU/disk/memory limits constant, report medians and p95/p99 given enough samples, and compare errors alongside correctness—not latency alone. Never quote a p99 from three requests as representative of production.
 
-## 22. Những tình huống troubleshooting điển hình
+## 22. Typical Troubleshooting Scenarios
 
-### A. Heap tăng dù RPS không tăng
+### A. Heap Grows Even Though RPS Stays Flat
 
 ~~~text
-HTTP RPS                    ổn định
-activeSessions              tăng liên tục
-heap after GC              tăng liên tục
-Old Gen và GC pause         tăng dần
+HTTP RPS                    steady
+activeSessions              climbing steadily
+heap after GC               climbing steadily
+Old Gen and GC pauses       gradually rising
 ~~~
 
-Kiểm tra session creation/expiry, route public/JSP/Filter tạo session, attributes lớn, retained paths. So sánh sau khi giảm footprint/TTL **có kiểm thử login và security**. Đừng chỉ tăng `-Xmx` hoặc ép GC để che việc session tăng vô kiểm soát.
+Audit session creation/expiry, public routes/JSPs/Filters creating sessions, large attributes, and retained heap paths. Re-measure after slimming footprints/TTL **with login and security tests**. Never simply raise `-Xmx` or force GC to hide runaway session growth.
 
-### B. Chỉ request JSP đầu tiên sau rollout chậm
+### B. Only the First JSP Request After Rollout Is Slow
 
 ~~~text
-Readiness Servlet JSON       nhanh
+JSON Readiness Servlet       fast
 First /reports.jsp           1.2 s
 Second /reports.jsp          40 ms
-GC                           bình thường
-work/                        có generated JSP classes
+GC                           normal
+work/                        contains generated JSP classes
 ~~~
 
-Tách Jasper compile khỏi JIT/cache/SQL; thử precompile hoặc warm-up một tập URL an toàn; xác minh generated mappings, taglibs, runtime compatibility. Nếu nhiều clients cùng cold-hit JSP, cần kiểm tra compile contention và CPU/locks.
+Separate Jasper compilation from JIT/caches/SQL; test precompilation or safe URL warm-up; confirm generated mappings, taglibs, and runtime compatibility. If concurrent clients hit cold JSPs simultaneously, watch compilation contention and CPU/locks.
 
-### C. Context startup chậm sau khi thêm dependency
+### C. Context Startup Slows After Adding a Dependency
 
 ~~~text
-WAR size và số JAR           tăng mạnh
-Context deploy              7 s -> 25 s
-Warm request latency        gần như không đổi
-JAR/TLD diagnostics         nhiều entries mới
+WAR size and JAR count       rose sharply
+Context deploy               7 s -> 25 s
+Warm request latency         nearly unchanged
+JAR/TLD diagnostics          many new entries
 ~~~
 
-So dependency manifest, tách JarScanner time với framework boot/DB migrations. Loại dependencies thừa trước; nếu cần, thử skip **một** JAR đã xác minh, chạy toàn regression cho Servlet/Filter/security/JSP/SCI. Không tắt `scanClassPath` chỉ vì WAR nhiều JAR.
+Diff dependency manifests and separate `JarScanner` time from framework boot or DB migrations. Remove unnecessary dependencies first; if needed, test skipping **one** verified JAR and run full Servlet/Filter/security/JSP/SCI regressions. Never turn off `scanClassPath` just because a WAR carries many JARs.
 
-### D. Cluster thêm node, login/checkout p99 tăng
+### D. Adding Cluster Nodes Raises Login/Checkout p99
 
 ~~~text
 Nodes                         2 -> 6
 DeltaManager                  all-to-all
-Session payload               lớn
-Replication bytes             tăng rõ
-Login/checkout p99            tăng
+Session payload               large
+Replication bytes             climbed sharply
+Login/checkout p99            climbed
 ~~~
 
-Đo serialize bytes, replication modes, `setAttribute` frequency, network queue và p99. Tối giản state, benchmark BackupManager hoặc external store theo yêu cầu failover. Không chuyển sync sang async chỉ vì latency đẹp hơn mà bỏ qua cửa sổ mất state khi node lỗi.
+Measure serialized bytes, replication modes, `setAttribute` frequency, network queues, and p99. Trim session state and benchmark `BackupManager` or an external store against failover requirements. Never switch sync to async purely for nicer latency while ignoring the state-loss window on node crashes.
 
-## 23. Runbook rollout và khắc phục production
+## 23. Production Rollout and Remediation Runbook
 
-1. **Inventory:** Tomcat/JDK/Jasper version, WAR hash, Manager/cluster mode, JarScanner settings, JSP config và deployment mode.
-2. **Baseline:** startup/deploy time, cold/warm JSP, activeSessions, heap after GC, replication traffic, HTTP p95/p99/error rate.
-3. **Xác định bottleneck:** state retention, JSP compile/render, JAR scanning hay external dependency.
-4. **Ưu tiên thay đổi an toàn:** không tạo session vô ý, thu nhỏ attributes, giảm dependency thừa, Jasper production/precompilation hợp lệ.
-5. **Một thay đổi mỗi lần:** có commit/config diff và khả năng rollback.
-6. **Regression:** đăng nhập/logout, CSRF, Servlet/Filter/Listener, JSP/JSTL/custom tags, SCI, WebSocket/REST nếu có và failover.
-7. **Benchmark:** cả cold start, first-hit, warm throughput, p99 và GC tại cùng workload.
-8. **Canary:** drain node, deploy có kiểm soát, mở traffic nhỏ rồi tăng dần.
-9. **Quan sát:** JSP 404/500, startup scan logs, session expiration, logout/re-login bất thường, p99 và heap.
-10. **Rollback:** khôi phục artifact/cấu hình đã biết tốt khi chức năng hoặc SLO xấu đi.
-11. **Post-change:** lưu số đo, kết luận và danh sách JAR exclusions được phê duyệt.
+1. **Inventory:** Tomcat/JDK/Jasper versions, WAR hash, Manager/cluster mode, `JarScanner` settings, JSP configs, and deploy mode.
+2. **Baseline:** startup/deploy duration, cold/warm JSP, `activeSessions`, post-GC heap, replication traffic, HTTP p95/p99/error rates.
+3. **Locate bottleneck:** state retention, JSP compile/render, JAR scanning, or external dependencies.
+4. **Prioritize safe edits:** stop accidental session creation, shrink attributes, prune unused dependencies, set valid Jasper production configs or precompilation.
+5. **One change at a time:** keep commit/config diffs and rollback readiness.
+6. **Regression:** login/logout, CSRF, Servlets/Filters/Listeners, JSP/JSTL/custom tags, SCIs, WebSockets/REST if used, and failover.
+7. **Benchmark:** cold start, first hit, warm throughput, p99, and GC under identical load.
+8. **Canary:** drain node, deploy safely, admit small traffic first and ramp up.
+9. **Observe:** JSP 404/500s, startup scan logs, session expirations, abnormal logouts/re-logins, p99, and heap.
+10. **Rollback:** restore known-good artifact/config if functionality or SLOs degrade.
+11. **Post-change:** archive measurements, conclusions, and approved JAR exclusion lists.
 
-Nếu JarScanFilter mới làm mất security Filter hoặc taglib, rollback **ngay** bằng pipeline. Nếu session heap tăng, ưu tiên giảm traffic/drain có kiểm soát và sửa nguyên nhân; đừng hủy tất cả sessions gây mất giao dịch. Nếu JSP không compile do `work` thiếu quyền, sửa đúng scratchdir/mount/ACL, không `chmod 777` toàn bộ Tomcat.
+If a new `JarScanFilter` drops a security Filter or taglib, roll back **immediately** via pipeline. If session heap balloons, shed traffic or drain gracefully and fix the root cause—never purge all sessions and drop active transactions. If JSPs fail to compile due to `work` permissions, fix the specific `scratchdir`/mount/ACL rather than running `chmod 777` across Tomcat.
 
-## 24. Checklist tối ưu hiệu năng
+## 24. Performance Optimization Checklist
 
-- [ ] Đã phân biệt deploy time, first-hit JSP và steady-state latency.
-- [ ] Đã xác nhận Tomcat/Jakarta Pages/Servlet version, JDK và WAR checksum.
-- [ ] Có activeSessions, session creation/expiry/rejection, heap after GC và GC pause metrics.
-- [ ] Đã đo retained heap/session thay vì đoán từ kích thước cookie.
-- [ ] Public routes không vô tình tạo session qua Servlet/Filter/JSP.
-- [ ] JSP `session=false` chỉ được bật ở những view không cần session, có regression tests.
-- [ ] TTL cân bằng bảo mật/UX; không expire giao dịch người dùng sai.
-- [ ] `maxActiveSessions` đi cùng alert/capacity plan và hiểu failure mode.
-- [ ] Không lưu file upload, Connection/EntityManager hoặc dữ liệu rất lớn trong session.
-- [ ] Replication/Store được benchmark cả performance, consistency và failover.
-- [ ] Jasper `development`/`checkInterval`/`modificationTestInterval` phù hợp deployment.
-- [ ] Có cold JSP benchmark, precompile hoặc warm-up khi first-hit vi phạm SLO.
-- [ ] JSPC artifact/generation mappings khớp Tomcat/Jakarta version.
-- [ ] Đã profile runtime rendering, custom tags, EL và database trước khi chỉnh whitespace.
-- [ ] Phân biệt JarScanner TLD và Servlet pluggability scan.
-- [ ] Không dùng `*.jar` để skip tất cả, không bỏ security SCI/filter theo suy đoán.
-- [ ] Bảo toàn default JAR skip list và chỉ thêm JAR đã xác minh.
-- [ ] Dependency hygiene được xem xét trước skip list phức tạp.
-- [ ] `metadata-complete`/`absolute-ordering` chỉ đổi khi biết bootstrap contract.
-- [ ] Có regression cho Servlet, Filter, Listener, auth, taglib, Spring/JSF/CDI nếu dùng.
-- [ ] Thí nghiệm lặp lại với cùng CPU/memory limits, hash artifact và dataset.
-- [ ] Có canary, health check, metric quan sát và rollback được thử trước.
+- [ ] Separated deploy time, first-hit JSP latency, and steady-state latency.
+- [ ] Confirmed Tomcat/Jakarta Pages/Servlet versions, JDK, and WAR checksum.
+- [ ] Tracking `activeSessions`, session creation/expiry/rejection, post-GC heap, and GC pauses.
+- [ ] Measured retained heap/session rather than guessing from cookie size.
+- [ ] Confirmed public routes do not accidentally create sessions via Servlets/Filters/JSPs.
+- [ ] Enabled JSP `session=false` only on session-free views with regression coverage.
+- [ ] Balanced TTL between security and UX without prematurely expiring active transactions.
+- [ ] Paired `maxActiveSessions` with alerts, capacity plans, and failure-mode awareness.
+- [ ] Kept uploaded files, `Connection`/`EntityManager`, and huge objects out of sessions.
+- [ ] Benchmarked replication/stores across performance, consistency, and failover.
+- [ ] Aligned Jasper `development`/`checkInterval`/`modificationTestInterval` with deployment style.
+- [ ] Added cold JSP benchmarks, precompilation, or warm-up when first hits break SLOs.
+- [ ] Verified JSPC artifacts and generated mappings match Tomcat/Jakarta versions.
+- [ ] Profiled runtime rendering, custom tags, EL, and DB calls before tweaking whitespace.
+- [ ] Distinguished `JarScanner` TLD scans from Servlet pluggability scans.
+- [ ] Never used `*.jar` to skip everything or dropped security SCIs/filters blindly.
+- [ ] Preserved default JAR skip lists and added only verified JARs.
+- [ ] Addressed dependency hygiene before building complex skip lists.
+- [ ] Changed `metadata-complete`/`absolute-ordering` only when bootstrap contracts are fully known.
+- [ ] Covered Servlets, Filters, Listeners, auth, taglibs, and Spring/JSF/CDI in regressions.
+- [ ] Repeated experiments under fixed CPU/memory limits, artifact hashes, and datasets.
+- [ ] Prepared canary, health checks, observability metrics, and tested rollback plans.
 
-## Kết luận
+## Conclusion
 
-Hiệu năng Tomcat chịu ảnh hưởng của **session, Jasper/JSP và JarScanner ở những giai đoạn khác nhau**. Session tạo chi phí về heap, expiry và đôi khi serialization/replication; JSP gây compile latency lần đầu và rendering cost ở mọi request; library scanning chi phối bootstrap, startup I/O và chính xác của cơ chế đăng ký Servlet/JSP tags. Tối ưu đúng là giảm state không cần thiết, dùng Jasper production configuration hoặc precompilation khi phù hợp, loại dependencies thừa và chỉ skip quét một JAR sau khi chứng minh an toàn.
+Tomcat performance depends on **sessions, Jasper/JSP, and `JarScanner` across different lifecycle phases**. Sessions drive heap retention, expiry overhead, and sometimes serialization/replication; JSPs drive first-hit compilation latency and per-request rendering cost; library scanning governs bootstrap time, startup I/O, and accurate Servlet/tag discovery. Effective optimization eliminates unnecessary session state, applies Jasper production configs or precompilation where warranted, trims unused dependencies, and skips JAR scans only once proven safe.
 
-Hãy đo bằng thời gian deploy, cold-hit, warm p99, activeSessions, retained heap, GC và regression security/functional tests. **Khởi động nhanh hơn nhưng mất Filter xác thực, lỗi JSP hoặc mất session failover không phải là cải thiện hiệu năng có thể chấp nhận.**
+Measure deploy times, cold hits, warm p99, `activeSessions`, retained heap, GC, and functional/security regressions together. **Booting faster at the cost of a missing auth Filter, broken JSPs, or lost session failover is never an acceptable performance improvement.**
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Tomcat 11 — Jasper 2 JSP Engine How-To](https://tomcat.apache.org/tomcat-11.0-doc/jasper-howto.html)
 - [Apache Tomcat 11 — Jar Scanner Component](https://tomcat.apache.org/tomcat-11.0-doc/config/jar-scanner.html)

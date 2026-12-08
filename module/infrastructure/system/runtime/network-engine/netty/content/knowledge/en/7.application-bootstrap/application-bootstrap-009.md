@@ -1,23 +1,23 @@
-# ChannelOption, AttributeKey và cấu hình theo kết nối
+# ChannelOption, AttributeKey, and Per-Connection Configuration
 
-## 1. Cấu hình socket và trạng thái kết nối là hai việc khác nhau
+## 1. Socket Settings and Connection State Are Two Different Things
 
-Một TCP server Netty có thể phục vụ hàng nghìn client bằng cùng một `ServerBootstrap`. Các client dùng chung quy tắc xử lý giao thức nhưng có **socket**, **ChannelPipeline** và **trạng thái phiên** riêng. Vì vậy cần biết cấu hình nào thuộc về listener, cấu hình nào được áp dụng cho từng kết nối mới, và dữ liệu nào phải được lưu riêng theo kết nối.
+A single Netty TCP server can serve thousands of clients using one `ServerBootstrap`. Clients share protocol-processing rules yet have separate **sockets**, **ChannelPipelines**, and **session state**. Thus, you must know which settings belong to the listener, which apply to each new connection, and which data must be stored separately per connection.
 
-Trong module **RUNTIME_NETWORK_ENGINE_NETTY**, việc này liên quan trực tiếp tới xây dựng client/server bất đồng bộ, `EventLoop`, `Channel`, pipeline handler, codec, TCP/UDP, quản lý `ByteBuf`, reference counting, backpressure, TLS và tránh chặn event loop.
+In the **RUNTIME_NETWORK_ENGINE_NETTY** module, this ties directly to building asynchronous clients/servers, `EventLoop`, `Channel`, pipeline handlers, codecs, TCP/UDP, managing `ByteBuf`, reference counting, backpressure, TLS, and avoiding blocking the event loop.
 
-Hai cơ chế hay gặp là:
+Two commonly used mechanisms are:
 
-- **`ChannelOption<T>`:** một khóa cấu hình có kiểu, dùng để thiết lập **hành vi I/O của channel** thông qua `Bootstrap`, `ServerBootstrap` hoặc `ChannelConfig`. Ví dụ: TCP keepalive, TCP no-delay, auto-read, giới hạn write-buffer watermark.
-- **`AttributeKey<T>`:** khóa có kiểu cho phép gắn **giá trị do ứng dụng quản lý** vào một `Channel` thông qua `channel.attr(key)`. Ví dụ: ID phiên, trạng thái xác thực, tenant, bộ đếm request, thông tin tương quan.
+- **`ChannelOption<T>`:** a typed configuration key used to configure **Channel I/O behavior** via `Bootstrap`, `ServerBootstrap`, or `ChannelConfig`. Examples: TCP keepalive, TCP no-delay, auto-read, write-buffer watermark limits.
+- **`AttributeKey<T>`:** a typed key allowing applications to attach **application-managed values** to a `Channel` via `channel.attr(key)`. Examples: session ID, authentication state, tenant, request counter, correlation metadata.
 
-**Khác biệt cốt lõi:** `ChannelOption` tác động tới cấu hình của channel/transport khi option được hỗ trợ; `AttributeKey` giúp ứng dụng giữ metadata riêng theo channel nhưng không tự làm thay đổi cách TCP/UDP hoạt động.
+**Core distinction:** `ChannelOption` affects channel/transport configuration when supported; `AttributeKey` lets the application store per-channel metadata without altering how TCP/UDP operates.
 
-Ví dụ: đặt `ChannelOption.SO_KEEPALIVE` có thể bật cơ chế TCP keepalive của hệ điều hành; đặt `channel.attr(SESSION_KEY).set(session)` chỉ lưu đối tượng `session` để handler khác đọc, hoàn toàn không tự bật keepalive, TLS hoặc xác thực.
+For instance, setting `ChannelOption.SO_KEEPALIVE` can enable OS TCP keepalive; calling `channel.attr(SESSION_KEY).set(session)` merely stores the `session` object for other handlers to read—it does not enable keepalive, TLS, or authentication.
 
-## 2. Sơ đồ phạm vi: server channel và child channel
+## 2. Scope Diagram: Server Channel and Child Channels
 
-Với một Netty TCP server sử dụng `ServerBootstrap`:
+For a Netty TCP server using `ServerBootstrap`:
 
 ~~~text
                        ServerBootstrap
@@ -30,7 +30,7 @@ Với một Netty TCP server sử dụng `ServerBootstrap`:
                 |                                |
                 v                                v
         SERVER CHANNEL                        CHILD CHANNELS
-       (lắng nghe port)              (mỗi client TCP có channel riêng)
+       (listening on port)           (each TCP client has its own channel)
                 |                       /           |           \
          SO_BACKLOG ...                 A            B            C
                                     Pipeline A   Pipeline B   Pipeline C
@@ -39,74 +39,74 @@ Với một Netty TCP server sử dụng `ServerBootstrap`:
                                   EventLoop     EventLoop    EventLoop
 ~~~
 
-Điều quan trọng:
+Important points:
 
-1. `ServerBootstrap.option(...)` áp dụng cho **server/listening channel**.
-2. `ServerBootstrap.childOption(...)` áp dụng cho **accepted child channel**, tức socket TCP của từng client.
-3. `ServerBootstrap.attr(...)` gắn giá trị attribute vào **server channel**.
-4. `ServerBootstrap.childAttr(...)` gắn giá trị attribute ban đầu vào **mỗi child channel**.
-5. `ChannelInitializer` qua `childHandler(...)` cài đặt pipeline và có thể tạo **state mới cho từng channel**.
+1. `ServerBootstrap.option(...)` applies to the **server/listening channel**.
+2. `ServerBootstrap.childOption(...)` applies to **accepted child channels**, i.e., each client's TCP socket.
+3. `ServerBootstrap.attr(...)` attaches an attribute value to the **server channel**.
+4. `ServerBootstrap.childAttr(...)` attaches an initial attribute value to **each child channel**.
+5. `ChannelInitializer` via `childHandler(...)` builds the pipeline and can instantiate **fresh per-channel state**.
 
-Cấu hình từ bootstrap được sử dụng trong quá trình tạo channel. Việc sửa cấu hình bootstrap sau khi những channel đã được tạo **không phải cơ chế tự động cập nhật ngược tất cả channel đang hoạt động**.
+Bootstrap configuration is read during channel creation. Modifying bootstrap settings after channels already exist **does not automatically retroactively update all running channels**.
 
-### Ví dụ về đặt option sai chỗ
+### Example of Misplaced Options
 
 ~~~java
-// Sai ý định: đây là option của server/listening channel,
-// không phải cách cấu hình các socket TCP client đã accept.
+// Wrong target: this sets the option on the server/listening channel,
+// not on accepted client TCP sockets.
 bootstrap.option(ChannelOption.TCP_NODELAY, true);
 
-// Đúng phạm vi: TCP_NODELAY cho mỗi accepted TCP child channel.
+// Right scope: TCP_NODELAY for each accepted TCP child channel.
 bootstrap.childOption(ChannelOption.TCP_NODELAY, true);
 ~~~
 
-Tùy lớp channel, option không hỗ trợ có thể bị bỏ qua kèm cảnh báo trong quá trình áp dụng hoặc được báo không hỗ trợ khi thiết lập trực tiếp. Không nên dựa vào một cấu hình đặt sai chỗ rồi kết luận option đã có hiệu lực.
+Depending on the channel class, unsupported options may be ignored with a warning during setup or reported as unsupported when applied directly. Never rely on a misplaced setting and assume the option took effect.
 
-## 3. ChannelOption là gì?
+## 3. What Is `ChannelOption`?
 
-`ChannelOption<T>` là khóa có kiểu được Netty dùng với `ChannelConfig`. Giá trị thường thiết lập trước khi bắt đầu xử lý I/O bằng `option(...)` hoặc `childOption(...)`; một số option cũng có thể chỉnh sau khi channel đã tạo bằng API cấu hình của chính channel.
+`ChannelOption<T>` is a typed key used by Netty with `ChannelConfig`. Values are usually configured prior to I/O via `option(...)` or `childOption(...)`; some options can also be adjusted after channel creation through the channel's own config API.
 
-Các option phổ biến:
+Common options:
 
-| Option | Ý nghĩa | Nơi thường thiết lập |
+| Option | Meaning | Where Typically Set |
 | --- | --- | --- |
-| `SO_BACKLOG` | Gợi ý độ dài hàng đợi kết nối chờ accept tại server socket, phụ thuộc OS | `ServerBootstrap.option(...)` |
-| `SO_REUSEADDR` | Cho phép sử dụng lại địa chỉ socket theo quy tắc hệ điều hành | Server/client hoặc UDP channel phù hợp; phải kiểm tra hỗ trợ |
-| `TCP_NODELAY` | Bật/tắt thuật toán Nagle trên socket TCP; `true` thường được dùng để giảm độ trễ gói nhỏ | `childOption(...)` cho TCP server; `Bootstrap.option(...)` cho TCP client |
-| `SO_KEEPALIVE` | Bật TCP keepalive ở tầng hệ điều hành | TCP child/client channel |
-| `SO_RCVBUF` | Gợi ý kích thước socket receive buffer | Channel/socket hỗ trợ |
-| `SO_SNDBUF` | Gợi ý kích thước socket send buffer | Channel/socket hỗ trợ |
-| `CONNECT_TIMEOUT_MILLIS` | Timeout cho quá trình thiết lập kết nối do Netty quản lý | `Bootstrap.option(...)` cho client |
-| `AUTO_READ` | Điều khiển việc Netty tự động đọc dữ liệu inbound | Channel tương ứng |
-| `WRITE_BUFFER_WATER_MARK` | Ngưỡng cao/thấp dùng để xác định tính writable của channel khi có dữ liệu ghi đang chờ | Thường `childOption(...)` cho TCP server |
-| `ALLOCATOR` | Bộ cấp phát `ByteBuf` của channel | Channel có nhu cầu cấu hình cấp phát đặc biệt |
+| `SO_BACKLOG` | Hints length of server socket's pending-accept queue, OS-dependent | `ServerBootstrap.option(...)` |
+| `SO_REUSEADDR` | Allows socket address reuse per OS rules | Appropriate server/client or UDP channel; verify support |
+| `TCP_NODELAY` | Enables/disables Nagle's algorithm on TCP sockets; `true` often lowers small-packet latency | `childOption(...)` for TCP server; `Bootstrap.option(...)` for TCP client |
+| `SO_KEEPALIVE` | Enables OS-level TCP keepalive | TCP child/client channel |
+| `SO_RCVBUF` | Hints socket receive buffer size | Supported channel/socket |
+| `SO_SNDBUF` | Hints socket send buffer size | Supported channel/socket |
+| `CONNECT_TIMEOUT_MILLIS` | Timeout for Netty-managed connection establishment | `Bootstrap.option(...)` for client |
+| `AUTO_READ` | Controls whether Netty automatically reads inbound data | Target channel |
+| `WRITE_BUFFER_WATER_MARK` | High/low thresholds determining channel writability when outbound writes queue up | Usually `childOption(...)` for TCP server |
+| `ALLOCATOR` | Channel's `ByteBuf` allocator | Channels needing custom allocation policies |
 
-Không có option nào thay thế việc thiết kế giao thức. Ví dụ `TCP_NODELAY` không sửa sai framing; `SO_KEEPALIVE` không tự cung cấp heartbeat ứng dụng; `WRITE_BUFFER_WATER_MARK` không tự giới hạn số request đang xử lý ở database.
+No option replaces protocol design. For example, `TCP_NODELAY` does not fix broken framing; `SO_KEEPALIVE` does not provide application heartbeats; `WRITE_BUFFER_WATER_MARK` does not limit concurrent database requests.
 
-### 3.1. TCP_NODELAY và latency
+### 3.1. `TCP_NODELAY` and Latency
 
-Khi `TCP_NODELAY=true`, TCP socket có thể gửi các đoạn dữ liệu nhỏ mà không chờ cơ chế gom byte của Nagle. Lựa chọn này có thể hữu ích cho ứng dụng tương tác với thông điệp nhỏ, nhưng đánh đổi về kích thước/số lượng gói và overhead tùy workload. Không kết luận cứ bật lên là tốt nhất cho mọi giao thức.
+When `TCP_NODELAY=true`, TCP sockets can send small segments without waiting for Nagle's coalescing delay. This helps interactive workloads with small messages, trading off packet count and header overhead depending on workload. Never assume enabling it is universally best for every protocol.
 
 ~~~java
-// Mỗi kết nối TCP con được accepted:
+// Each accepted child TCP connection:
 bootstrap.childOption(ChannelOption.TCP_NODELAY, true);
 ~~~
 
-Trong ứng dụng khối lượng lớn, cần đo p95/p99 latency, throughput và CPU với payload/độ đồng thời thực tế.
+In high-volume apps, measure p95/p99 latency, throughput, and CPU under realistic payloads and concurrency.
 
-### 3.2. SO_KEEPALIVE không tương đương heartbeat nghiệp vụ
+### 3.2. `SO_KEEPALIVE` Does Not Equal a Business Heartbeat
 
-`SO_KEEPALIVE=true` yêu cầu bật keepalive của TCP stack khi socket hỗ trợ. Thời điểm bắt đầu gửi probe, khoảng cách và số lần thử phụ thuộc hệ điều hành/cấu hình hệ thống; không thể chỉ đặt option này rồi bảo đảm phát hiện client hỏng sau đúng 10 giây.
+`SO_KEEPALIVE=true` requests enabling TCP-stack keepalive when supported. Probe start delay, intervals, and retry counts depend on OS/system tuning; you cannot set this option and guarantee detecting dead clients within 10 seconds.
 
-Để phát hiện kết nối idle hoặc giao thức yêu cầu `PING/PONG`, Netty có thể dùng `IdleStateHandler` và logic ứng dụng xử lý timeout/heartbeat. Hai cơ chế có thể bổ sung cho nhau.
+To detect idle connections or implement `PING/PONG` protocols, Netty provides `IdleStateHandler` paired with application timeout/heartbeat logic. Both mechanisms can complement each other.
 
-### 3.3. SO_BACKLOG không phải giới hạn active connection
+### 3.3. `SO_BACKLOG` Is Not an Active-Connection Limit
 
-`SO_BACKLOG` liên quan hàng đợi kết nối ở giai đoạn thiết lập/accept theo semantics của OS. Nó **không giới hạn số client đã kết nối**, số request in-flight hoặc dung lượng heap. Giới hạn kết nối và hạn mức nghiệp vụ cần thực hiện riêng.
+`SO_BACKLOG` governs the connection queue during setup/accept per OS semantics. It **does not cap connected clients**, in-flight requests, or heap usage. Connection caps and business quotas must be enforced separately.
 
-### 3.4. WRITE_BUFFER_WATER_MARK và writable state
+### 3.4. `WRITE_BUFFER_WATER_MARK` and Writable State
 
-Ví dụ:
+Example:
 
 ~~~java
 bootstrap.childOption(
@@ -115,13 +115,13 @@ bootstrap.childOption(
 );
 ~~~
 
-Với hai ngưỡng **low = 32 KiB**, **high = 64 KiB**, Netty sử dụng lượng byte đang chờ ghi vào channel để quyết định khi nào `Channel.isWritable()` chuyển trạng thái: thông thường thành không writable khi pending bytes vượt high watermark và trở lại writable khi giảm xuống dưới low watermark, cùng các điều kiện khác có thể ảnh hưởng writability.
+With **low = 32 KiB** and **high = 64 KiB**, Netty uses pending write bytes on the channel to switch `Channel.isWritable()`: typically becoming non-writable when pending bytes exceed high watermark and writable again after dropping below low watermark, alongside other writability conditions.
 
-Điều này là **tín hiệu backpressure outbound**, không phải ràng buộc cứng tuyệt đối rằng tổng byte trong bộ nhớ của ứng dụng không bao giờ vượt 64 KiB. Ứng dụng phải phản ứng bằng cách ngừng/tạm hoãn sinh message hoặc áp dụng chính sách giảm tải; việc liên tục gọi `writeAndFlush()` khi không writable vẫn có thể tích lũy nhiều dữ liệu.
+This is an **outbound backpressure signal**, not an absolute hard cap guaranteeing application memory never exceeds 64 KiB. The application must react by pausing/throttling message generation or shedding load; repeatedly calling `writeAndFlush()` while unwritable will keep piling up data.
 
-## 4. AttributeKey lưu dữ liệu gì?
+## 4. What Data Does `AttributeKey` Store?
 
-`AttributeKey<T>` xác định một khóa có kiểu để các handler đọc và ghi dữ liệu gắn với **một `Channel` cụ thể**. Ví dụ:
+`AttributeKey<T>` defines a typed key for handlers to read and write data attached to **a specific `Channel`**. Example:
 
 ~~~java
 import io.netty.util.AttributeKey;
@@ -154,66 +154,66 @@ public final class ConnectionKeys {
 }
 ~~~
 
-Khi có một channel, handler có thể truy cập:
+Given a channel, handlers can access attributes:
 
 ~~~java
-// Gắn hoặc thay giá trị attribute cho CHÍNH channel này.
+// Attach or replace an attribute value for THIS channel.
 channel.attr(ConnectionKeys.CLIENT_ZONE).set("public");
 
-// Lấy giá trị; có thể là null khi chưa gán.
+// Read the value; may be null if unset.
 String zone = channel.attr(ConnectionKeys.CLIENT_ZONE).get();
 
-// Xóa tham chiếu giá trị khi không còn cần.
+// Clear the reference when no longer needed.
 channel.attr(ConnectionKeys.CLIENT_ZONE).set(null);
 ~~~
 
-Lớp `AttributeKey` định danh khóa, còn **giá trị** được lưu riêng trên từng channel. Hai channel khác nhau cùng dùng `ConnectionKeys.SESSION` không có nghĩa chúng chia sẻ cùng một đối tượng session, **nếu từng channel được gán đối tượng riêng**.
+`AttributeKey` identifies the key, while **values** are stored separately on each channel. Two channels using `ConnectionKeys.SESSION` do not share the same session object, **provided each channel is assigned its own distinct object**.
 
-### 4.1. Vì sao khai báo static final?
+### 4.1. Why Declare Keys `static final`?
 
-Các khóa attribute nên được khai báo ổn định, dùng lại theo chức năng:
+Attribute keys should be stable and reused by purpose:
 
-- Tránh tạo key mới theo mỗi request, mỗi client hoặc mỗi tenant; khóa có identity trong hệ thống quản lý constant của Netty và việc tạo quá nhiều khóa động gây khó quản lý.
-- Đặt tên có namespace rõ ràng. Dạng `AttributeKey.valueOf(MyClass.class, "session")` giúp tránh tên chung dễ trùng giữa các thành phần.
-- Không gán cùng một khóa cho những kiểu giá trị khác nhau bằng raw type hoặc ép kiểu không an toàn.
+- Avoid generating keys dynamically per request, client, or tenant; keys carry identity in Netty's constant pool, and creating excessive dynamic keys wastes resources and complicates management.
+- Namespace keys clearly. `AttributeKey.valueOf(MyClass.class, "session")` prevents generic name collisions across components.
+- Never reuse the same key for different value types via raw types or unsafe casts.
 
-**Phân biệt khóa với giá trị:** một khóa `static final` dùng chung là hợp lý; một đối tượng mutable state dùng chung cho mọi kết nối thường là lỗi.
+**Distinguish key from value:** sharing a `static final` key is right; sharing a mutable state object across all connections is usually a bug.
 
-### 4.2. Attribute có phải thread-safe?
+### 4.2. Are Attributes Thread-Safe?
 
-Các thao tác đơn lẻ trên tham chiếu attribute có API hỗ trợ truy cập/đổi giá trị mang tính nguyên tử như `getAndSet(...)` hoặc `compareAndSet(...)` tùy phiên bản Netty. Tuy nhiên, **điều đó không tự làm cho toàn bộ đối tượng `SessionState` hoặc phép tăng `requestCount++` bên trong an toàn dưới truy cập đồng thời**.
+Single operations on an attribute reference expose atomic APIs such as `getAndSet(...)` or `compareAndSet(...)` depending on Netty version. However, **that does not make the entire `SessionState` object or an internal `requestCount++` thread-safe under concurrent access**.
 
-Thông thường callback của một `Channel` chạy tuần tự trên event loop/executor tương ứng. Nếu state chỉ được thao tác trong đúng chuỗi callback đó, có thể dùng biến thông thường theo connection. Nhưng nếu worker thread khác, scheduled task khác hay callback từ client library đồng thời đọc/ghi state thì phải chọn cơ chế phối hợp rõ ràng:
+Normally, a `Channel`'s callbacks run sequentially on its assigned event loop/executor. If state is touched only within that callback chain, plain per-connection fields work. But if external worker threads, scheduled tasks, or third-party client callbacks concurrently read/write state, enforce clear coordination:
 
-- Chuyển các cập nhật liên quan về `channel.eventLoop().execute(...)` khi thích hợp và channel vẫn còn hoạt động/được đăng ký.
-- Hoặc dùng kiểu dữ liệu đồng bộ/atomic, khóa hợp lý hay message passing giữa các thread.
-- Không giữ tham chiếu đến state đã bị thu hồi sau khi channel đóng.
+- Dispatch state updates back onto `channel.eventLoop().execute(...)` when appropriate and while the channel remains active/registered.
+- Or use synchronized/atomic types, proper locks, or message passing across threads.
+- Never retain references to reclaimed state after the channel closes.
 
-### 4.3. Attribute không phải session store bền vững
+### 4.3. Attributes Are Not Persistent Session Stores
 
-Dữ liệu trong `channel.attr(...)` gắn với vòng đời channel. Nếu TCP connection đóng rồi client reconnect, channel mới sẽ có attribute mới theo cấu hình/khởi tạo của nó. Không dùng attribute làm nguồn duy nhất cho dữ liệu cần sống qua reconnect, khởi động lại server hay chạy nhiều instance. Những dữ liệu ấy thuộc tầng session/application store với chính sách TTL, bảo mật và consistency phù hợp.
+Data in `channel.attr(...)` lives only as long as the channel. If a TCP connection drops and the client reconnects, the new channel gets fresh attributes per configuration/initialization. Never treat attributes as the sole source of truth for data that must survive reconnects, server restarts, or multi-instance routing. Such state belongs in an external session/application store with proper TTL, security, and consistency policies.
 
-## 5. Cấu hình per-connection: childAttr và khởi tạo state riêng
+## 5. Per-Connection Config: `childAttr` and Creating Isolated State
 
-Giả sử một server muốn mọi client mới có giá trị mặc định `CLIENT_ZONE = "public"`. Có thể dùng:
+Suppose a server wants every new client to default to `CLIENT_ZONE = "public"`. You can write:
 
 ~~~java
 bootstrap.childAttr(ConnectionKeys.CLIENT_ZONE, "public");
 ~~~
 
-Giá trị kiểu `String` bất biến như `"public"` phù hợp để dùng chung mặc định.
+An immutable `String` value like `"public"` is safe to share as a default.
 
-Nhưng nếu mỗi client cần bộ đếm hoặc trạng thái xác thực **độc lập**, cách này dễ tạo lỗi:
+However, if each client needs an **independent** counter or authentication state, doing the same thing creates a bug:
 
 ~~~java
-// SAI: cùng một instance mutable được gán mặc định cho nhiều child.
+// WRONG: the same mutable instance is assigned as default to multiple children.
 SessionState shared = new SessionState(0);
 bootstrap.childAttr(ConnectionKeys.SESSION, shared);
 ~~~
 
-Mỗi child có vị trí attribute riêng, nhưng **giá trị tham chiếu có thể cùng chỉ vào `shared`**. Khi một client cập nhật `requestCount`, các client khác có thể nhìn thấy thay đổi.
+Each child gets its own attribute slot, yet **all slots point to the same `shared` reference**. When one client increments `requestCount`, other clients see the change.
 
-Giải pháp: tạo **new SessionState(...)** trong `ChannelInitializer.initChannel()` cho từng child:
+Solution: instantiate **`new SessionState(...)`** inside `ChannelInitializer.initChannel()` for each child:
 
 ~~~java
 private static final AtomicLong NEXT_ID = new AtomicLong();
@@ -223,7 +223,7 @@ bootstrap.childHandler(new ChannelInitializer<SocketChannel>() {
     protected void initChannel(SocketChannel channel) {
         long id = NEXT_ID.incrementAndGet();
         channel.attr(ConnectionKeys.SESSION)
-            .set(new SessionState(id)); // Instance mới cho channel này.
+            .set(new SessionState(id)); // Fresh instance for this channel.
 
         channel.pipeline()
             .addLast(new LineBasedFrameDecoder(1024))
@@ -234,25 +234,25 @@ bootstrap.childHandler(new ChannelInitializer<SocketChannel>() {
 });
 ~~~
 
-Các import, đối tượng `SessionHandler` và phần khởi tạo `bootstrap` sẽ được cung cấp ở ví dụ hoàn chỉnh tiếp theo. `AtomicLong` ở đây dùng để tạo ID cho ví dụ trong một JVM; ở hệ thống phân tán, ID cần một thiết kế phù hợp nếu phải duy nhất giữa nhiều process.
+Full imports, `SessionHandler`, and `bootstrap` setup appear in the complete example below. `AtomicLong` generates IDs within a single JVM here; distributed systems need a proper design if IDs must be unique across processes.
 
-### Bảng quyết định nhanh
+### Quick Decision Table
 
-| Dữ liệu hoặc cấu hình | Chỗ đặt hợp lý |
+| Data or Setting | Appropriate Placement |
 | --- | --- |
-| Kích thước backlog cho socket lắng nghe | `ServerBootstrap.option(SO_BACKLOG, ...)` |
-| TCP_NODELAY cho mọi client được accept | `ServerBootstrap.childOption(TCP_NODELAY, ...)` |
-| Timeout connect của TCP client Netty | `Bootstrap.option(CONNECT_TIMEOUT_MILLIS, ...)` |
-| Region mặc định bất biến cho mọi accepted child | `ServerBootstrap.childAttr(REGION_KEY, "public")` |
-| Auth/session mutable riêng cho một TCP connection | `ChannelInitializer` tạo object mới, gán bằng `channel.attr(SESSION_KEY)` |
-| Giá trị metadata của server listening channel | `ServerBootstrap.attr(...)` |
-| Bật/tắt đọc của **một** channel đang chạy | `channel.config().setAutoRead(...)` |
-| Phân quyền dựa trên session, lưu qua reconnect | Logic nghiệp vụ và session store riêng, không chỉ `Channel.attr` |
-| TLS cho kết nối | `SslHandler` trong pipeline cùng cấu hình `SslContext` phù hợp |
+| Listening socket backlog size | `ServerBootstrap.option(SO_BACKLOG, ...)` |
+| `TCP_NODELAY` for every accepted client | `ServerBootstrap.childOption(TCP_NODELAY, ...)` |
+| Connect timeout for a Netty TCP client | `Bootstrap.option(CONNECT_TIMEOUT_MILLIS, ...)` |
+| Immutable default region for every accepted child | `ServerBootstrap.childAttr(REGION_KEY, "public")` |
+| Per-TCP-connection mutable auth/session | `ChannelInitializer` creates a new object, sets `channel.attr(SESSION_KEY)` |
+| Metadata for the server listening channel | `ServerBootstrap.attr(...)` |
+| Toggle reading on **one** active channel | `channel.config().setAutoRead(...)` |
+| Session-based authz persisting across reconnects | Business logic and dedicated session store, not just `Channel.attr` |
+| TLS for connections | `SslHandler` in pipeline with matching `SslContext` config |
 
-## 6. Ví dụ hoàn chỉnh: TCP server dùng option và attribute theo kết nối
+## 6. Complete Example: TCP Server Using Per-Connection Options and Attributes
 
-Đoạn mã dưới đây dùng **API Netty 4.x**, với các module Netty cần thiết trong classpath. TCP server nhận message theo dòng; mỗi kết nối được gán ID riêng, bộ đếm request riêng và zone mặc định. Client gửi `PING\n` nhận lại phản hồi kèm thông tin của **chính** kết nối đó.
+The code below uses **Netty 4.x APIs**, with required Netty modules on the classpath. The TCP server receives line-delimited messages; each connection gets its own ID, its own request counter, and a default zone. Clients sending `PING\n` receive a response carrying **that connection's** details.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -310,11 +310,11 @@ public final class PerConnectionServer {
                 .group(boss, workers)
                 .channel(NioServerSocketChannel.class)
 
-                // Cho server/listening channel:
+                // For the server/listening channel:
                 .option(ChannelOption.SO_BACKLOG, 128)
                 .attr(ROLE, "listener")
 
-                // Cho mỗi accepted TCP client channel:
+                // For each accepted TCP client channel:
                 .childOption(ChannelOption.TCP_NODELAY, true)
                 .childOption(ChannelOption.SO_KEEPALIVE, true)
                 .childOption(
@@ -328,7 +328,7 @@ public final class PerConnectionServer {
                         long id =
                             NEXT_CONNECTION_ID.incrementAndGet();
 
-                        // Không chia sẻ một instance mutable cho mọi client.
+                        // Never share one mutable instance across clients.
                         channel.attr(STATE)
                             .set(new ConnectionState(id));
 
@@ -342,7 +342,7 @@ public final class PerConnectionServer {
                     }
                 });
 
-            // Chờ kết quả khởi tạo ở thread main.
+            // Await startup result on the main thread.
             ChannelFuture bound = bootstrap.bind(9000).sync();
             System.out.println(
                 "TCP server listening on " +
@@ -384,7 +384,7 @@ public final class PerConnectionServer {
         @Override
         public void channelInactive(ChannelHandlerContext ctx)
                 throws Exception {
-            // Tách tham chiếu state nghiệp vụ khi kết nối không còn hoạt động.
+            // Clear business state reference when connection goes inactive.
             ctx.channel().attr(STATE).set(null);
             super.channelInactive(ctx);
         }
@@ -399,42 +399,42 @@ public final class PerConnectionServer {
 }
 ~~~
 
-### Luồng thực hiện của hai client
+### Execution Flow of Two Clients
 
 ~~~text
 ServerBootstrap
   |-- .option(SO_BACKLOG, 128)        -> Listening channel
   |-- .attr(ROLE, "listener")         -> Listening channel
-  |-- .childOption(TCP_NODELAY, true) -> Mỗi accepted client channel
-  |-- .childAttr(ZONE, "public")      -> Mỗi accepted client channel
+  |-- .childOption(TCP_NODELAY, true) -> Each accepted client channel
+  |-- .childAttr(ZONE, "public")      -> Each accepted client channel
   |
-  +-- Client A được accept:
+  +-- Client A accepted:
   |     Channel A -> State A (connId=1, requestCount=0)
   |     "PING\n" -> State A count=1 -> "conn=1 ... request=1 result=PONG\n"
   |     "PING\n" -> State A count=2 -> "conn=1 ... request=2 result=PONG\n"
   |
-  +-- Client B được accept:
+  +-- Client B accepted:
         Channel B -> State B (connId=2, requestCount=0)
         "PING\n" -> State B count=1 -> "conn=2 ... request=1 result=PONG\n"
 ~~~
 
-ID thực tế phụ thuộc thứ tự accept; sơ đồ minh họa hai kết nối đầu tiên. `ChannelPipeline`, `ConnectionState` và giá trị attribute gắn riêng với từng child channel. Hai channel **có thể chia sẻ EventLoop**, nhưng vẫn là hai kết nối có state độc lập.
+Actual IDs depend on accept order; this diagram illustrates the first two connections. `ChannelPipeline`, `ConnectionState`, and attribute values are bound individually to each child channel. Both channels **may share an EventLoop**, yet remain two connections with independent state.
 
-### Chi tiết kỹ thuật trong ví dụ
+### Technical Details in the Example
 
-1. `LineBasedFrameDecoder` xác định ranh giới thông điệp trên TCP byte stream; `StringDecoder` và `StringEncoder` dùng UTF-8.
-2. `SimpleChannelInboundHandler<String>` nhận dữ liệu đã decode thành `String` nên không cần tự `release()` một `ByteBuf` inbound.
-3. `RequestHandler` được tạo mới cho từng pipeline. Mặc dù handler không giữ counter, instance riêng giúp tránh những lỗi chia sẻ state khi mở rộng ví dụ.
-4. Các callback inbound mặc định chạy trên event loop/executor của channel; việc tăng counter thông thường diễn ra tuần tự khi không offload sang executor khác.
-5. `ctx.writeAndFlush(...)` được phát theo hướng outbound qua `StringEncoder` vì encoder đứng trước business handler trong pipeline.
-6. `ChannelFutureListener.CLOSE_ON_FAILURE` xử lý lỗi thao tác ghi. Future thành công không có nghĩa peer đã xử lý thông điệp ở tầng nghiệp vụ.
-7. Không thực hiện JDBC blocking, `Thread.sleep()` hay chờ `Future.get()` trong handler để tránh nghẽn I/O EventLoop.
+1. `LineBasedFrameDecoder` establishes message boundaries on the TCP byte stream; `StringDecoder` and `StringEncoder` use UTF-8.
+2. `SimpleChannelInboundHandler<String>` receives decoded `String`s, so there is no need to manually `release()` inbound `ByteBuf`s.
+3. `RequestHandler` is instantiated per pipeline. Although it holds no counter field itself, dedicated instances prevent state-sharing mistakes as the example grows.
+4. Inbound callbacks run by default on the channel's event loop/executor; incrementing the counter normally occurs sequentially unless offloaded to another executor.
+5. `ctx.writeAndFlush(...)` travels outbound through `StringEncoder` because the encoder precedes the business handler in the pipeline.
+6. `ChannelFutureListener.CLOSE_ON_FAILURE` handles write failures. A successful future does not mean the peer processed the message at the business layer.
+7. Never run blocking JDBC, `Thread.sleep()`, or `Future.get()` inside handlers to avoid stalling the I/O EventLoop.
 
-Ví dụ nhằm minh họa cấu hình/attribute; hệ thống thật cần bổ sung TLS, authentication, xử lý client chậm, hạn mức message, connection limit, timeout và shutdown có kiểm soát.
+This example illustrates configuration and attributes; real systems must add TLS, authentication, slow-client handling, message limits, connection caps, timeouts, and controlled shutdown.
 
-## 7. Bootstrap cho TCP client: không có childOption
+## 7. `Bootstrap` for TCP Clients: No `childOption`
 
-Với **TCP client**, `Bootstrap` tạo một channel outbound để kết nối tới server. Không có server channel nhận kết nối và không có `childOption(...)`:
+For a **TCP client**, `Bootstrap` creates one outbound channel to connect to a server. There is no server channel accepting connections and no `childOption(...)`:
 
 ~~~java
 EventLoopGroup group = new NioEventLoopGroup();
@@ -455,7 +455,7 @@ try {
 
     ChannelFuture connected = client.connect("127.0.0.1", 9000).sync();
     try {
-        // Dùng channel, pipeline, futures theo giao thức ứng dụng.
+        // Use channel, pipeline, and futures per application protocol.
     } finally {
         connected.channel().close().sync();
     }
@@ -464,18 +464,18 @@ try {
 }
 ~~~
 
-Đây là **khung code**: cần khai báo/import `Bootstrap`, `NioSocketChannel`, `Channel`, `ChannelFuture`, `CLIENT_ID_KEY` và `ClientMessageHandler` phù hợp. `connect(...).sync()` được chờ ở thread ngoài event loop; không chờ đồng bộ một future của Netty ngay trong event loop.
+This is a **code skeleton**: declare/import `Bootstrap`, `NioSocketChannel`, `Channel`, `ChannelFuture`, `CLIENT_ID_KEY`, and `ClientMessageHandler`. `connect(...).sync()` runs on a thread outside the event loop; never synchronously await a Netty future on an event loop.
 
-`CONNECT_TIMEOUT_MILLIS` giới hạn giai đoạn connect, **không** tự áp timeout cho việc chờ response sau khi kết nối thành công. Để kiểm soát idle/read timeout hoặc deadline nghiệp vụ, cần cơ chế tương ứng ở pipeline và tầng ứng dụng.
+`CONNECT_TIMEOUT_MILLIS` bounds the connect phase; it **does not** automatically impose a timeout on awaiting responses after connecting. To enforce idle/read timeouts or business deadlines, add corresponding mechanisms in the pipeline and application layer.
 
-**Quy tắc:** với `ServerBootstrap` thì dùng `option/attr` cho listener và `childOption/childAttr` cho accepted client; với `Bootstrap` của client thì dùng `option/attr` cho chính channel do client tạo.
+**Rule:** on `ServerBootstrap`, use `option/attr` for the listener and `childOption/childAttr` for accepted clients; on a client `Bootstrap`, use `option/attr` for the channel created by the client.
 
-## 8. Đọc lại hoặc thay cấu hình của một Channel đang chạy
+## 8. Reading Back or Changing Configuration on a Running Channel
 
-Không phải mọi thay đổi đều yêu cầu dựng lại bootstrap. Sau khi có một `Channel`, ứng dụng có thể đọc cấu hình trực tiếp:
+Not every change requires rebuilding a bootstrap. Once you have a `Channel`, the application can inspect config directly:
 
 ~~~java
-// Trong ChannelHandlerContext của một TCP child channel:
+// Inside ChannelHandlerContext of a TCP child channel:
 Channel channel = ctx.channel();
 
 Boolean noDelay =
@@ -485,21 +485,21 @@ boolean currentAutoRead = channel.config().isAutoRead();
 boolean currentWritable = channel.isWritable();
 ~~~
 
-Ở đây `getOption(...)` có thể trả về `null` nếu option không được hỗ trợ. Việc đọc trạng thái `isWritable()` cung cấp tín hiệu writability hiện tại của channel chứ không bảo đảm request đã xử lý xong.
+`getOption(...)` may return `null` if an option is unsupported. Reading `isWritable()` gives the channel's current writability signal, not confirmation that requests finished processing.
 
-Nếu cần thay option theo **một** connection:
+To change an option for **one** connection:
 
 ~~~java
-// Ví dụ: tạm dừng Netty tự đọc tiếp từ channel này.
+// Example: pause Netty automatically reading further from this channel.
 channel.config().setAutoRead(false);
 
-// Sau khi giải quyết áp lực và có điều kiện đọc lại:
+// Once pressure eases and reading can resume:
 channel.config().setAutoRead(true);
 ~~~
 
-`setAutoRead(false)` không xóa các frame đã decode, không hủy request đã gửi đến worker pool và không tự giảm lượng công việc in-flight. Khi thiết kế backpressure cần quản lý **cả** số request đang xử lý và hàng đợi outbound, đồng thời có logic bật lại đọc để tránh kẹt vĩnh viễn.
+`setAutoRead(false)` does not discard already-decoded frames, cancel requests submitted to worker pools, or shrink in-flight work. Backpressure design must bound **both** in-flight requests and outbound queues, and always include logic to re-enable reads so connections do not stall forever.
 
-Với option được áp dụng qua phương thức chung:
+For generic option setting:
 
 ~~~java
 boolean supported = channel.config().setOption(
@@ -507,15 +507,15 @@ boolean supported = channel.config().setOption(
 );
 
 if (!supported) {
-    // Option không được channel/transport này hỗ trợ.
+    // Option is not supported by this channel/transport.
 }
 ~~~
 
-Không nên giả định mọi option đều thay đổi được lúc runtime hoặc có cùng hiệu lực trên mọi transport. Một số tùy chọn phải thiết lập trước bind/connect, hoặc do hệ điều hành quyết định mức hỗ trợ và giá trị hiệu dụng.
+Do not assume every option can change at runtime or behaves identically across transports. Some options must be set before bind/connect, or have support and effective bounds dictated by the OS.
 
-### Có thể thay AttributeKey sau khi handshake không?
+### Can `AttributeKey` Values Change After Handshake?
 
-Có. Ví dụ server gán `AUTH_STATE` ban đầu là `UNAUTHENTICATED`, sau khi xác thực thành công thì handler cập nhật attribute của chính channel:
+Yes. For instance, a server sets `AUTH_STATE` initially to `UNAUTHENTICATED`, and after successful authentication the handler updates that channel's attribute:
 
 ~~~java
 AttributeKey<String> authKey =
@@ -523,15 +523,15 @@ AttributeKey<String> authKey =
 
 channel.attr(authKey).set("UNAUTHENTICATED");
 
-// Sau khi xác minh credential/token theo nghiệp vụ:
+// After verifying credentials/token per business rules:
 channel.attr(authKey).set("AUTHENTICATED");
 ~~~
 
-Đây là đoạn minh họa: nên khai báo key ổn định ở phạm vi static của handler, có kiểu/trạng thái rõ ràng thay vì dùng chuỗi rời rạc trong chương trình thật. **Gắn cờ “AUTHENTICATED” không tự thực hiện xác thực**. Logic phân quyền phải kiểm tra dữ liệu đáng tin cậy, giới hạn thời hạn và không cho client tự chọn tùy ý attribute.
+This snippet is illustrative: declare keys statically on the handler and use strong types/enums rather than loose strings in real programs. **Setting a flag `"AUTHENTICATED"` does not itself perform authentication**. Authorization logic must validate trusted credentials, enforce expiration, and never allow clients to arbitrarily control attributes.
 
-## 9. Tương tác với pipeline, EventLoop và ByteBuf
+## 9. Interacting with Pipeline, EventLoop, and ByteBuf
 
-Attribute được gắn với `Channel`, còn code đọc/ghi attribute thường nằm trong `ChannelHandler`. Ví dụ pipeline:
+Attributes attach to the `Channel`, while code reading/writing attributes usually lives in `ChannelHandler`s. Example pipeline:
 
 ~~~text
 TCP Channel A
@@ -539,55 +539,55 @@ TCP Channel A
     +-- Attr: SESSION -> SessionState(A)
     +-- Attr: ZONE    -> "public"
     |
-    +-- SslHandler (nếu TLS)
+    +-- SslHandler (if TLS)
     +-- FrameDecoder
     +-- MessageDecoder
-    +-- AuthHandler       --> đọc/đổi SESSION của Channel A
-    +-- BusinessHandler   --> dùng SESSION A để quyết định response
+    +-- AuthHandler       --> reads/updates Channel A's SESSION
+    +-- BusinessHandler   --> uses SESSION A to build response
     +-- MessageEncoder
 
 TCP Channel B
     |
-    +-- Attr: SESSION -> SessionState(B) (đối tượng khác A)
+    +-- Attr: SESSION -> SessionState(B) (distinct from A)
     +-- Attr: ZONE    -> "public"
-    +-- Pipeline B riêng
+    +-- Dedicated Pipeline B
 ~~~
 
-### 9.1. Không dùng AttributeKey để giữ ByteBuf không có ownership rõ ràng
+### 9.1. Do Not Use `AttributeKey` to Hold `ByteBuf` Without Clear Ownership
 
-Một `ByteBuf` inbound có thể sử dụng **reference counting**. Nếu handler giữ nó trong attribute để xử lý sau, phải hiểu ai đang sở hữu buffer và khi nào `retain()`/`release()`. Không được lưu một buffer rồi để `SimpleChannelInboundHandler<ByteBuf>` tự release ở cuối callback, sau đó tiếp tục đọc buffer đã bị giải phóng.
+An inbound `ByteBuf` can use **reference counting**. If a handler stores it in an attribute for deferred processing, you must track who owns the buffer and when `retain()`/`release()` happen. Never store a buffer, let `SimpleChannelInboundHandler<ByteBuf>` auto-release it at the end of the callback, and then read the released buffer later.
 
-Có thể thay bằng:
+Better alternatives:
 
-- Parse dữ liệu cần thiết thành object Java bất biến rồi lưu object đó.
-- Nếu cần giữ `ByteBuf`, `retain()` và `release()` theo đúng vòng đời, dọn khi channel đóng hoặc request bị hủy.
-- Giới hạn dung lượng của dữ liệu được lưu trong attribute, tránh mỗi kết nối giữ lượng dữ liệu rất lớn.
+- Parse needed fields into an immutable Java object and store that object.
+- If retaining a `ByteBuf`, balance `retain()` and `release()` strictly across its lifecycle, cleaning up when the channel closes or the request cancels.
+- Bound the size of data held in attributes so individual connections cannot retain huge memory footprints.
 
-Ví dụ `SessionState` trong bài chỉ lưu ID và counter, không giữ raw `ByteBuf`.
+In this lesson's `SessionState` example, only an ID and counter are stored—never raw `ByteBuf`s.
 
-### 9.2. EventLoop tuần tự không đồng nghĩa mọi truy cập đều đơn luồng
+### 9.2. Sequential EventLoop Execution Does Not Guarantee All Accesses Are Single-Threaded
 
-Thông thường handler inbound của một channel chạy trên executor gắn với channel, giúp đơn giản hóa state theo kết nối. Tuy nhiên, việc sử dụng `DefaultEventExecutorGroup`, `CompletableFuture`, JDBC worker hoặc callback từ thư viện khác có thể đưa code ra những thread khác.
+Inbound handlers for a channel typically run on the channel's assigned executor, simplifying per-connection state. However, using `DefaultEventExecutorGroup`, `CompletableFuture`, JDBC workers, or third-party callbacks can shift execution onto other threads.
 
-Khi đó:
+In such cases:
 
-- Đưa các cập nhật state cần tuần tự về đúng executor/`EventLoop` khi phù hợp.
-- Hoặc dùng state thread-safe, tránh đọc/ghi đồng thời object mutable mà không phối hợp.
-- Không chạy xử lý nặng/chặn trong `EventLoop.execute(...)` chỉ để tránh race; thao tác đưa về event loop phải ngắn.
+- Marshal sequential state updates back to the owning executor/`EventLoop` when appropriate.
+- Or use thread-safe state structures so concurrent threads never read/write mutable objects uncoordinated.
+- Never run heavy/blocking work inside `EventLoop.execute(...)` merely to avoid races; tasks dispatched onto the event loop must be brief.
 
-### 9.3. TLS có phải ChannelOption không?
+### 9.3. Is TLS a `ChannelOption`?
 
-Không. Trong Netty, TLS thường được cung cấp bởi `SslHandler` trong pipeline với `SslContext` phù hợp. `ChannelOption` cấu hình transport và hành vi channel; `AttributeKey` có thể lưu thông tin phiên đã được ứng dụng xác minh, nhưng không thay thế handshake, chứng chỉ hay cơ chế bảo mật của TLS.
+No. In Netty, TLS is normally provided by `SslHandler` in the pipeline with a matching `SslContext`. `ChannelOption` configures transport and channel behavior; `AttributeKey` can store verified session metadata, yet cannot replace TLS handshakes, certificates, or cryptographic security.
 
-## 10. UDP: một Channel không nhất thiết tương ứng một peer
+## 10. UDP: One Channel Does Not Necessarily Equal One Peer
 
-Với TCP server, mỗi client được accept có **child channel riêng**; lưu attribute theo channel thường là cách tự nhiên để giữ state gắn với kết nối ấy.
+In a TCP server, each accepted client gets a **dedicated child channel**; storing attributes on that channel is a natural way to hold per-connection state.
 
-Với UDP server dùng `Bootstrap + NioDatagramChannel`, một datagram channel bind ở địa chỉ/cổng có thể nhận dữ liệu từ **nhiều địa chỉ peer**. Vì vậy:
+In a UDP server using `Bootstrap + NioDatagramChannel`, one datagram channel bound to an address/port can receive packets from **many peer addresses**. Therefore:
 
-- `Bootstrap.option(...)` cấu hình chính UDP datagram channel.
-- `channel.attr(...)` gắn giá trị với **UDP channel**, không tự tạo một attribute namespace riêng cho từng sender.
-- Nếu ứng dụng cần session theo từng thiết bị gửi UDP, phải thiết kế dữ liệu ánh xạ theo peer/session ID, quản lý TTL, giới hạn dung lượng, xác thực peer và tránh giả mạo địa chỉ.
+- `Bootstrap.option(...)` configures the UDP datagram channel itself.
+- `channel.attr(...)` attaches a value to the **UDP channel**, not a separate attribute namespace per sender.
+- If the app needs per-device UDP sessions, maintain a table keyed by peer/session ID, enforce TTLs, cap table size, authenticate peers, and guard against source address spoofing.
 
 ~~~text
 UDP channel bind(:9001)
@@ -596,21 +596,21 @@ UDP channel bind(:9001)
     +-- DatagramPacket(sender=B, payload=...)
     +-- DatagramPacket(sender=C, payload=...)
     |
-    +-- Channel.attr(STATE_KEY) -> state chung của UDP channel
+    +-- Channel.attr(STATE_KEY) -> shared state of the UDP channel
     |
-    +-- Session table do ứng dụng quản lý:
+    +-- Application-managed session table:
           A/sessionId1 -> state A
           B/sessionId2 -> state B
           C/sessionId3 -> state C
 ~~~
 
-Không đưa `TCP_NODELAY` hoặc `SO_KEEPALIVE` của TCP vào UDP channel. UDP giữ ranh giới datagram nhưng không tự bảo đảm đến đích, thứ tự hoặc truyền lại; các yêu cầu tin cậy phải được xử lý ở tầng giao thức phù hợp.
+Do not apply TCP options like `TCP_NODELAY` or `SO_KEEPALIVE` to a UDP channel. UDP preserves datagram boundaries yet does not guarantee delivery, ordering, or retransmission; reliability requirements must be handled at the appropriate protocol layer.
 
-## 11. Kiểm thử cấu hình và trạng thái theo kết nối
+## 11. Testing Per-Connection Configuration and State
 
-### 11.1. EmbeddedChannel để kiểm tra tính độc lập của attribute
+### 11.1. `EmbeddedChannel` to Test Attribute Isolation
 
-`EmbeddedChannel` không cần socket thật và phù hợp kiểm tra logic handler, codec và state lưu trên channel. Ví dụ nhỏ sau kiểm tra cùng một khóa trên hai channel khác nhau:
+`EmbeddedChannel` requires no real sockets and works well for verifying handler logic, codecs, and channel-stored state. This small example tests the same key across two separate channels:
 
 ~~~java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -652,15 +652,15 @@ public final class PerChannelAttributeCheck {
 }
 ~~~
 
-Test chứng minh **giá trị attribute của hai channel độc lập** trong tình huống đã gán hai giá trị riêng. Nó không chứng minh `SO_KEEPALIVE` hoặc `TCP_NODELAY` đã được hệ điều hành thiết lập, cũng không đo hiệu năng của EventLoop thật.
+This test proves **attribute values on two channels remain independent** when each receives its own value. It does not prove `SO_KEEPALIVE` or `TCP_NODELAY` were applied by the OS, nor does it measure real EventLoop performance.
 
-Cần thêm một test dùng **cùng một mutable object** cho hai channel để minh họa trường hợp sai, nhưng không đưa cách lưu state chia sẻ đó vào ứng dụng thực.
+Also write a negative test passing **the same mutable object** to two channels to demonstrate the sharing bug, while keeping shared mutable state out of production code.
 
-### 11.2. Integration test cấu hình socket thật
+### 11.2. Integration Testing Real Socket Configuration
 
-Để xác nhận `ServerBootstrap.childOption(...)` được áp dụng, cần tạo server TCP thật, bind cổng `127.0.0.1:0` để hệ điều hành cấp cổng tạm, kết nối bằng client và kiểm tra option trên **accepted child channel**.
+To confirm `ServerBootstrap.childOption(...)` took effect, start a real TCP server bound to `127.0.0.1:0` so the OS picks an ephemeral port, connect a client, and inspect the option on the **accepted child channel**.
 
-Ví dụ khung kiểm tra trong `ChannelInitializer.initChannel()`:
+Check skeleton inside `ChannelInitializer.initChannel()`:
 
 ~~~java
 Boolean childNoDelay = channel.config().getOption(
@@ -672,66 +672,66 @@ if (!Boolean.TRUE.equals(childNoDelay)) {
 }
 ~~~
 
-Khung này chỉ phù hợp với transport/socket hỗ trợ `TCP_NODELAY` và bootstrap đã thiết lập child option tương ứng. Trong test hoàn chỉnh, cần gửi request qua socket, kiểm tra response, đóng client/server và shutdown event loop group.
+This check suits transports/sockets supporting `TCP_NODELAY` when the bootstrap configured that child option. In a full test, send a request over the socket, check the response, close client/server, and shut down event loop groups.
 
-### 11.3. Các kiểm tra cần có
+### 11.3. Checks to Include
 
-| Thử nghiệm | Kết quả mong đợi |
+| Test Case | Expected Outcome |
 | --- | --- |
-| Hai client TCP có state request counter riêng | Counter không bị trộn giữa client |
-| Cùng `AttributeKey` trên hai `Channel` | Giá trị độc lập khi gán instance riêng |
-| `childAttr` với giá trị bất biến | Mỗi child đọc được cùng default hợp lệ |
-| `childAttr` với object mutable dùng chung (negative test) | Chỉ ra lỗi chia sẻ tham chiếu và sửa bằng tạo state trong initializer |
-| Cấu hình `TCP_NODELAY` hoặc `SO_KEEPALIVE` | Đọc lại config của accepted TCP channel, không chỉ config listener |
-| `setAutoRead(false)` khi quá tải | Không đọc thêm không kiểm soát; bật đọc lại đúng lúc |
-| Write buffer vượt high watermark | Chính sách tạm dừng/giảm tải hoạt động phù hợp |
-| Reconnect tạo child channel mới | Không còn giữ nhầm attribute state của kết nối cũ |
-| Channel đóng khi còn task bất đồng bộ | State/ByteBuf được dọn; callback đến muộn không dùng resource đã giải phóng |
+| Two TCP clients with per-connection request counters | Counters never cross-contaminate across clients |
+| Same `AttributeKey` across two `Channel`s | Values remain isolated when fresh instances are assigned |
+| `childAttr` with immutable value | Every child reads the same valid default |
+| `childAttr` with shared mutable object (negative test) | Demonstrates reference sharing bug and fixes it via initializer state creation |
+| Setting `TCP_NODELAY` or `SO_KEEPALIVE` | Read back config from accepted TCP channel, not only listener config |
+| `setAutoRead(false)` under overload | Stops unbounded reads; re-enables reads at the right moment |
+| Write buffer exceeds high watermark | Pause/shedding policy triggers properly |
+| Reconnect opens a new child channel | Does not retain stale attribute state from old connection |
+| Channel closes with async tasks pending | State/`ByteBuf` cleaned up; late callbacks do not touch freed resources |
 
-Một số trạng thái outbound và hành vi socket rất khó kiểm chứng chỉ bằng `EmbeddedChannel`; nên kết hợp integration test với socket thật và load test có client chậm. Không khẳng định watermark “luôn chuyển ở đúng thời điểm” nếu chưa kiểm tra theo transport thực.
+Some outbound states and socket behaviors are hard to verify using `EmbeddedChannel` alone; combine real-socket integration tests with load tests featuring slow clients. Never assert a watermark "always trips at an exact instant" without testing on the actual transport.
 
-## 12. Những lỗi cấu hình thường gặp
+## 12. Common Configuration Pitfalls
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `option(TCP_NODELAY)` trên `ServerBootstrap` để cấu hình client | Option không nằm đúng phạm vi child TCP socket | Dùng `childOption(TCP_NODELAY, ...)` |
-| Dùng `childOption(SO_BACKLOG)` | Lấy cấu hình hàng đợi accept áp cho child không phù hợp | Dùng `option(SO_BACKLOG, ...)` trên server channel |
-| Tưởng `attr()` của listener cũng có trên accepted client | Child không có metadata mong muốn | Dùng `childAttr(...)` hoặc gán trong initializer |
-| Dùng `childAttr(SESSION, new SessionState())` cho mutable state | Nhiều child có thể chia sẻ cùng tham chiếu state | Tạo instance mới trong `initChannel()` |
-| Lấy `AttributeKey.valueOf(...)` với tên tùy biến theo request | Tạo nhiều key khó quản lý, tốn tài nguyên | Khóa ổn định static final |
-| Cho rằng `AttributeKey` tự làm object thread-safe | Race trên counter/session khi nhiều thread cập nhật | Điều phối executor hoặc dùng đồng bộ phù hợp |
-| Gắn `ByteBuf` vào attribute mà không giữ quyền sở hữu | Use-after-release hoặc memory leak | Copy/retain/release đúng vòng đời |
-| Chỉ bật `SO_KEEPALIVE` để thay thế heartbeat | Timeout/khả năng phát hiện phụ thuộc OS | Dùng timeout/heartbeat cấp ứng dụng khi cần |
-| Dùng `AUTO_READ=false` rồi không bao giờ bật lại | Kết nối không nhận thêm request | Thiết kế điều kiện đọc lại rõ ràng |
-| Đặt `WRITE_BUFFER_WATER_MARK` rồi tiếp tục ghi vô hạn | Outbound queue vẫn có thể tăng | Theo dõi `isWritable()` và giới hạn tải |
-| Dùng TCP `ChannelOption` cho UDP | Option không được hỗ trợ hoặc sai nghĩa | Kiểm tra đúng loại channel/transport |
-| Thay cấu hình bootstrap rồi cho rằng client cũ đã cập nhật | Các channel đang chạy giữ config hiện tại của chúng | Thay từng channel có kiểm soát khi option hỗ trợ |
-| Dùng attribute làm kho session bền vững | Mất state khi reconnect hoặc restart | Thiết kế session store riêng nếu cần |
+| Using `option(TCP_NODELAY)` on `ServerBootstrap` to configure clients | Option does not target child TCP sockets | Use `childOption(TCP_NODELAY, ...)` |
+| Using `childOption(SO_BACKLOG)` | Applies accept-queue option inappropriately to children | Use `option(SO_BACKLOG, ...)` on server channel |
+| Assuming listener `attr()` appears on accepted clients | Children lack expected metadata | Use `childAttr(...)` or assign in initializer |
+| Using `childAttr(SESSION, new SessionState())` for mutable state | Multiple children share the same state reference | Instantiate fresh objects in `initChannel()` |
+| Calling `AttributeKey.valueOf(...)` with per-request dynamic names | Creates excessive hard-to-manage keys, wastes memory | Use stable `static final` keys |
+| Thinking `AttributeKey` makes objects thread-safe | Races on counters/sessions under concurrent updates | Confine to executor or synchronize properly |
+| Storing `ByteBuf` in attributes without ownership tracking | Use-after-release or memory leaks | Copy/retain/release cleanly across lifecycle |
+| Relying only on `SO_KEEPALIVE` instead of heartbeats | Detection timing depends on OS | Use app-level timeouts/heartbeats when needed |
+| Setting `AUTO_READ=false` and never re-enabling | Connection stops receiving new requests | Design explicit resume conditions |
+| Setting `WRITE_BUFFER_WATER_MARK` then writing unboundedly | Outbound queue still grows | Monitor `isWritable()` and throttle load |
+| Applying TCP `ChannelOption`s to UDP | Option unsupported or meaningless | Check matching channel/transport types |
+| Changing bootstrap config thinking live clients update | Running channels keep their existing config | Update per channel cleanly where runtime-supported |
+| Using attributes as durable session storage | State vanishes on reconnect or restart | Build a dedicated session store if needed |
 
-## 13. Bài tập áp dụng
+## 13. Applied Exercise
 
-**Tình huống:** Một gateway Netty phục vụ 10.000 kết nối TCP. Mỗi kết nối cần tenant ID, trạng thái xác thực, số request đang xử lý và hạn mức hàng đợi ghi. Hệ thống có thêm một UDP socket nhận datagram từ nhiều thiết bị.
+**Scenario:** A Netty gateway serves 10,000 TCP connections. Each connection needs a tenant ID, authentication state, in-flight request count, and write-queue limits. The system also has a UDP socket receiving datagrams from many devices.
 
-1. **Nên bật `TCP_NODELAY` ở đâu cho tất cả client TCP được accept?** Trong `ServerBootstrap.childOption(ChannelOption.TCP_NODELAY, true)`, không đặt vào option của listening channel.
-2. **Tenant mặc định là một `String` bất biến giống nhau cho mọi client thì dùng gì?** `childAttr(TENANT_KEY, "public")` có thể phù hợp. Khi tenant được xác thực, chỉ cập nhật attribute của channel tương ứng.
-3. **Có nên `childAttr(STATE_KEY, new MutableSessionState())` không?** Không nên nếu muốn state độc lập; object được truyền làm default là cùng một tham chiếu. Tạo state riêng trong `ChannelInitializer.initChannel()`.
-4. **Nếu hai worker thread cùng tăng request counter bên trong attribute, có chắc an toàn không?** Không; atomic của attribute reference không bảo vệ phép tăng trong object mutable. Cần event-loop confinement hoặc primitive thread-safe.
-5. **Cần dùng gì để đo áp lực outbound của TCP connection?** `Channel.isWritable()`, `channelWritabilityChanged()` và write-buffer watermarks, kết hợp giới hạn in-flight/queue ở tầng ứng dụng.
-6. **`ChannelOption.SO_KEEPALIVE` có thay thế xác thực hoặc timeout ứng dụng không?** Không. Nó là tính năng TCP của OS; xác thực, idle timeout và heartbeat nghiệp vụ cần cơ chế riêng.
-7. **Ở UDP socket nhận dữ liệu từ 500 sender, dùng `Channel.attr(SESSION_KEY)` có tạo 500 session riêng không?** Không. Attribute gắn với một UDP channel; cần state theo sender/session ID do ứng dụng quản lý.
-8. **Một client reconnect có chắc giữ `AttributeKey.SESSION` cũ không?** Không. Channel mới có vòng đời và attribute state riêng; nếu cần tiếp tục phiên, thực hiện khôi phục từ nguồn tin cậy theo giao thức.
+1. **Where should `TCP_NODELAY` be enabled for all accepted TCP clients?** In `ServerBootstrap.childOption(ChannelOption.TCP_NODELAY, true)`, not in the listening channel's `option`.
+2. **If the default tenant is an identical immutable `String` for all clients, what works?** `childAttr(TENANT_KEY, "public")` is suitable. Once the tenant authenticates, update only that channel's attribute.
+3. **Should you write `childAttr(STATE_KEY, new MutableSessionState())`?** Not if isolated state is desired; the default object passed would be a single shared reference. Instantiate dedicated state inside `ChannelInitializer.initChannel()`.
+4. **If two worker threads simultaneously increment a request counter inside an attribute, is it guaranteed safe?** No; atomicity on the attribute reference does not protect increments inside a mutable object. You need event-loop confinement or thread-safe primitives.
+5. **What should be used to measure outbound pressure on a TCP connection?** `Channel.isWritable()`, `channelWritabilityChanged()`, and write-buffer watermarks, paired with application-layer in-flight/queue limits.
+6. **Does `ChannelOption.SO_KEEPALIVE` replace authentication or application timeouts?** No. It is an OS TCP feature; authentication, idle timeouts, and business heartbeats need separate mechanisms.
+7. **On a UDP socket receiving data from 500 senders, does `Channel.attr(SESSION_KEY)` create 500 separate sessions?** No. Attributes attach to the single UDP channel; you need an application-managed state table keyed by sender/session ID.
+8. **Is a reconnecting client guaranteed to keep its old `AttributeKey.SESSION`?** No. A new channel has its own lifecycle and attribute state; if a session must resume, restore it from a trusted source per protocol.
 
-### Danh sách kiểm tra khi thiết kế Bootstrap
+### Checklist When Designing Bootstrap
 
-- [ ] Phân biệt `Bootstrap` client/UDP với `ServerBootstrap` TCP server.
-- [ ] Đặt `option/attr` đúng server channel, `childOption/childAttr` đúng accepted child channel.
-- [ ] Xác minh option hỗ trợ trên loại channel và transport thực tế.
-- [ ] Khóa `AttributeKey` ổn định, có namespace và kiểu rõ ràng.
-- [ ] Mỗi TCP connection có state mutable riêng, được giải phóng khi đóng.
-- [ ] Có kế hoạch truy cập state an toàn khi xử lý bất đồng bộ trên executor khác.
-- [ ] Có giới hạn frame, request in-flight, memory và outbound backpressure.
-- [ ] Đã kiểm thử `EmbeddedChannel` cho state/handler và socket thật cho option của OS.
-- [ ] Với UDP, không đánh đồng attribute của channel với session từng peer.
-- [ ] TLS, xác thực và timeout được thiết kế ở đúng tầng thay vì trông chờ vào attribute/option.
+- [ ] Distinguished client/UDP `Bootstrap` from TCP server `ServerBootstrap`.
+- [ ] Placed `option/attr` on server channel and `childOption/childAttr` on accepted child channels.
+- [ ] Verified option support on the actual channel class and transport.
+- [ ] Kept `AttributeKey` definitions stable, namespaced, and strongly typed.
+- [ ] Gave each TCP connection isolated mutable state, cleaned up on close.
+- [ ] Planned thread-safe state access when async work runs on external executors.
+- [ ] Configured frame limits, in-flight request caps, memory limits, and outbound backpressure.
+- [ ] Tested handler/state logic with `EmbeddedChannel` and OS options with real sockets.
+- [ ] Avoided conflating UDP channel attributes with per-peer sessions.
+- [ ] Implemented TLS, authentication, and timeouts at the right layers rather than relying on attributes/options.
 
-**Ghi nhớ:** `ChannelOption` quyết định **cách một channel vận hành** ở mức cấu hình I/O; `AttributeKey` giúp **ghi nhớ dữ liệu ứng dụng** gắn với channel. Trong `ServerBootstrap`, `option/attr` dành cho listener, `childOption/childAttr` dành cho những TCP connection mới, còn `ChannelInitializer` là nơi phù hợp để tạo **state mutable thực sự riêng cho từng kết nối**. Chọn đúng phạm vi, hiểu ownership và kiểm thử bằng socket thật giúp tránh lỗi cấu hình ẩn, rò rỉ dữ liệu giữa client và nghẽn hệ thống khi tải lớn.
+**Key takeaway:** `ChannelOption` governs **how a channel operates** at the I/O configuration level; `AttributeKey` **stores application data** attached to a channel. In `ServerBootstrap`, `option/attr` target the listener, `childOption/childAttr` target new TCP connections, and `ChannelInitializer` is where **truly isolated per-connection mutable state** should be created. Picking the right scope, understanding ownership, and testing against real sockets prevent hidden misconfigurations, cross-client data leaks, and bottlenecks under heavy load.

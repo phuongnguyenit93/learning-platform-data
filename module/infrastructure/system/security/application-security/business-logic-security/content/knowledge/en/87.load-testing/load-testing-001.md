@@ -1,51 +1,51 @@
-# Kiểm thử tải nhận quyền lợi đồng thời (Concurrent claim load)
+# Concurrent Claim Load
 
-Một chương trình chỉ có 100 suất nhận ưu đãi nhưng có hàng nghìn người bấm nhận cùng lúc. API có thể trả lời nhanh và tỷ lệ HTTP 5xx thấp, trong khi thực tế đã cấp 103 suất, cho một tài khoản nhận hai lần hoặc trừ quota dù người dùng không có quyền. Những kết quả đó vi phạm quy tắc nghiệp vụ, dù biểu đồ hiệu năng có vẻ tốt.
+A campaign has only 100 benefit slots, yet thousands of users click claim at the same time. The API may respond quickly and show a low HTTP 5xx rate, while in reality 103 slots were granted, one account claimed twice, or quota was deducted even though the user was not authorized. Those outcomes violate business rules, even if the performance charts look good.
 
-Trong chương **Load Testing** của module Business Logic Security, concurrent claim load là kiểm thử tải cho thao tác nhiều caller cùng tranh một quyền lợi hữu hạn. Đích kiểm tra có hai phần: hệ thống giữ được **business invariants dưới tải**, và kết quả xử lý có thể được quan sát, đối soát, phục hồi trong giới hạn đã định nghĩa.
+In the **Load Testing** chapter of the Business Logic Security module, concurrent claim load is load testing for the operation where multiple callers contend for a finite benefit. The verification target has two parts: the system preserves **business invariants under load**, and processing outcomes can be observed, reconciled, and recovered within defined limits.
 
-## 1. Mục tiêu và cách hiểu claim
+## 1. Objectives and Understanding Claims
 
-Trong bài này, claim là thao tác một chủ thể yêu cầu nhận một quyền lợi, ví dụ mã ưu đãi, suất tham dự, lượt dùng thử hoặc phần thưởng. Không nhầm claim nghiệp vụ với thuộc tính danh tính trong token.
+In this lesson, a claim is an operation in which a subject requests to receive a benefit, such as a promo code, participation slot, trial turn, or reward. Do not confuse a business claim with an identity attribute in a token.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế tải tập trung vào một tài nguyên nóng có số suất hữu hạn.
-- Phân biệt request, ý định nhận, bản ghi cấp suất và quyền lợi được phát hành.
-- Kiểm tra không vượt quota, không nhận trùng và không cấp sai đối tượng.
-- Thiết kế riêng các nhóm cùng key, khác key và nhiều danh tính hợp lệ.
-- Đo throughput nghiệp vụ cùng độ trễ, phản hồi giới hạn tải và kết quả chưa xác định.
-- Đối soát database, outbox và hệ thống phát quyền lợi sau khi kết thúc tải.
-- Đọc báo cáo mà không coi 429, timeout hay response thành công là toàn bộ sự thật.
+- Design load focused on a hot resource with a finite number of slots.
+- Distinguish between a request, a claim intent, a slot allocation record, and an issued benefit.
+- Verify no quota oversubscription, no duplicate claims, and no grants to unauthorized subjects.
+- Separately design same-key, different-key, and multiple valid identity groups.
+- Measure business throughput alongside latency, load-limiting responses, and undetermined outcomes.
+- Reconcile the database, outbox, and benefit issuance system after load ends.
+- Read reports without treating 429s, timeouts, or success responses as the whole truth.
 
-Một load test thường không tái hiện xác định mọi lịch xen kẽ. Nó bổ sung cho test invariant, test tích hợp có điều phối và test quyền theo đối tượng; không thay thế các lớp đó.
+A load test generally does not deterministically reproduce every interleaving schedule. It complements invariant tests, coordinated integration tests, and object-level authorization tests; it does not replace those layers.
 
-## 2. Mô hình nghiệp vụ và invariant
+## 2. Business Model and Invariants
 
-### 2.1. Hợp đồng của chương trình mẫu
+### 2.1. Sample Campaign Contract
 
-Fixture có một chương trình CAMPAIGN-A thuộc tenant T1:
+The fixture contains a campaign `CAMPAIGN-A` belonging to tenant `T1`:
 
-- Đang OPEN trong suốt kịch bản cơ sở.
-- Capacity C được cấp cố định trước khi chạy.
-- Mỗi participant đủ điều kiện được nhận tối đa một suất trong chương trình.
-- Không hủy, chuyển nhượng hoặc hoàn trả suất trong kịch bản cơ sở.
-- Việc chấp nhận claim tạo bản ghi ALLOCATED đã commit; worker sau đó phát hành quyền lợi và chuyển thành ISSUED.
-- Nếu phát hành gặp lỗi tạm thời, claim vẫn giữ suất ALLOCATED để retry theo chính sách, không tự biến thành suất mới.
+- Remains `OPEN` throughout the baseline scenario.
+- Capacity `C` is provisioned as a fixed value before the run.
+- Each eligible participant may receive at most one slot in the campaign.
+- No cancellations, transfers, or refunds of slots in the baseline scenario.
+- Accepting a claim creates a committed `ALLOCATED` record; a worker later issues the benefit and transitions it to `ISSUED`.
+- If issuance encounters a transient error, the claim retains its `ALLOCATED` slot for retry per policy and does not automatically turn into a new slot.
 
-Nếu sản phẩm có trạng thái hủy, hết hạn hoặc hoàn trả, cần mô hình riêng cho những chuyển trạng thái đó. Không loại chúng tùy tiện khỏi phép đếm để làm báo cáo đúng quota.
+If the product includes cancelled, expired, or refunded states, model those state transitions separately. Do not arbitrarily exclude them from counts to make quota reports look right.
 
-### 2.2. Bảo toàn số suất
+### 2.2. Slot Conservation
 
-Gọi:
+Let:
 
 ```text
-C = capacity cố định của chương trình
-R = số suất còn khả dụng
-G = số claim ALLOCATED hoặc ISSUED đã commit
+C = fixed capacity of the campaign
+R = number of remaining available slots
+G = number of committed ALLOCATED or ISSUED claims
 ```
 
-Invariant:
+Invariants:
 
 ```text
 R >= 0
@@ -53,231 +53,231 @@ R >= 0
 R + G = C
 ```
 
-Một suất ở ALLOCATED đã chiếm capacity, dù quyền lợi chưa được worker phát hành. Chỉ đếm ISSUED có thể bỏ sót việc nhiều request đã cùng được hứa cấp quá số suất.
+A slot in `ALLOCATED` already occupies capacity, even if the benefit has not yet been issued by the worker. Counting only `ISSUED` can miss cases where multiple requests were concurrently promised grants exceeding capacity.
 
-Đồng thời:
+At the same time:
 
 ```text
-với mỗi (tenant, campaign, participant):
-    có tối đa một claim được cấp trong mô hình cơ sở
+for each (tenant, campaign, participant):
+    at most one granted claim in the baseline model
 
-mọi claim được cấp:
-    thuộc đúng tenant và campaign
-    gắn với participant được phép và đủ điều kiện tại ranh giới đã quy định
+every granted claim:
+    belongs to the right tenant and campaign
+    is bound to an authorized and eligible participant at the defined boundary
 ```
 
-Nếu chương trình chỉ định nhóm được nhận trước, kiểm tra eligibility theo nguồn server. Một trường `eligible = true` hoặc `participantId` do client gửi không chứng minh quyền nhận.
+If the campaign designates an eligible group upfront, verify eligibility against server-side sources. A client-sent `eligible = true` or `participantId` field does not prove entitlement.
 
-### 2.3. Không chỉ kiểm tra counter
+### 2.3. Do Not Check Only the Counter
 
-Counter remaining không âm chưa đủ. Hai request có thể cùng đọc 1, cùng tạo claim rồi lần lượt ghi remaining = 0. Khi đó G = 2 cho capacity bằng 1 nhưng counter vẫn không âm.
+A non-negative remaining counter is insufficient. Two requests can both read `1`, both create a claim, and each write `remaining = 0`. Then `G = 2` for a capacity of `1`, yet the counter remains non-negative.
 
-Oracle phải đối chiếu counter với bản ghi claim có thẩm quyền. Capacity kỳ vọng phải đến từ fixture hoặc ledger cấp suất được cho phép, không chỉ đọc lại một trường mà ứng dụng có thể vô tình tăng để cân số.
+The oracle must cross-check the counter against authoritative claim records. Expected capacity must come from the fixture or an authorized allocation ledger, not merely by re-reading a field that the application might accidentally increment to balance numbers.
 
-### 2.4. Quyền lợi phát hành không được nhân đôi
+### 2.4. Issued Benefits Must Not Be Duplicated
 
-Phân biệt các đơn vị:
+Distinguish the units:
 
-| Đơn vị | Ý nghĩa |
+| Unit | Meaning |
 |---|---|
-| Request attempt | Một lần gửi mạng, bao gồm retry |
-| Ý định claim | Participant muốn nhận một suất trong campaign |
-| Claim được cấp | Một bản ghi ALLOCATED/ISSUED chiếm một suất |
-| Event logic | Sự kiện cấp suất, có định danh ổn định |
-| Lần giao thông điệp | Có thể nhiều lần trong cơ chế at-least-once |
-| Hiệu lực phát hành | Quyền lợi thực sự được tạo ở hệ thống nhận |
+| Request attempt | A single network send, including retries |
+| Claim intent | A participant wanting to receive one slot in the campaign |
+| Granted claim | One `ALLOCATED`/`ISSUED` record occupying one slot |
+| Logical event | The slot allocation event, with a stable identifier |
+| Message delivery | May occur multiple times under at-least-once semantics |
+| Issuance effect | The benefit actually created in the receiving system |
 
-Một event có thể được giao lại mà không tạo quyền lợi lần hai. Vì vậy không dùng số lần gọi mạng làm đại diện duy nhất cho số hiệu lực phát hành.
+An event can be redelivered without creating the benefit a second time. Therefore, do not use the number of network calls as the sole proxy for the number of issuance effects.
 
-## 3. API và dữ liệu khởi đầu
+## 3. API and Initial Data
 
-Ví dụ request:
+Example request:
 
 ```http
 POST /v1/campaigns/CAMPAIGN-A/claims HTTP/1.1
 Host: rewards.test
-Authorization: Bearer <token-cua-participant-A>
+Authorization: Bearer <token-for-participant-A>
 Content-Type: application/json
 Idempotency-Key: claim-A-operation-1
 
 {}
 ```
 
-Server lấy participant và scope được phép từ danh tính cùng quan hệ quyền. Ví dụ không cho client tự chọn người nhận trong body. Một API quản trị nhận hộ cần quyền và ca kiểm thử riêng.
+The server derives the participant and permitted scope from the identity and authorization relationship. For example, do not let the client freely specify the recipient in the body. An administrative claim-on-behalf API requires separate permissions and test cases.
 
-Hợp đồng phản hồi minh họa:
+Illustrative response contract:
 
-| Kết quả | HTTP minh họa | Ý nghĩa |
+| Outcome | Illustrative HTTP | Meaning |
 |---|---:|---|
-| GRANTED | 201 | Claim đã được cấp suất và commit |
-| REPLAYED | 200 | Cùng operation đã áp dụng, trả claim cũ |
-| ALREADY_CLAIMED | 409 | Key mới nhưng participant đã có claim |
-| SOLD_OUT | 409 | Không còn suất có thể cấp |
-| CAMPAIGN_CLOSED | 409 | Không được nhận ở trạng thái hiện tại |
-| FORBIDDEN | 403 | Caller không được phép nhận |
-| REQUEST_THROTTLED | 429 | Bị giới hạn request tại lớp áp dụng |
+| GRANTED | 201 | Claim was allocated a slot and committed |
+| REPLAYED | 200 | Same operation already applied; returns existing claim |
+| ALREADY_CLAIMED | 409 | New key, but participant already has a claim |
+| SOLD_OUT | 409 | No grantable slots remaining |
+| CAMPAIGN_CLOSED | 409 | Claim not allowed in current state |
+| FORBIDDEN | 403 | Caller is not permitted to claim |
+| REQUEST_THROTTLED | 429 | Request-limited at the enforcement layer |
 
-Mã cụ thể phải theo API của dự án. Nếu API trả 202 PROCESSING, chưa được tính là G chỉ từ response đó; cần truy vấn trạng thái cuối hoặc ledger để xác định có được cấp hay không.
+Exact codes must follow the project's API. If the API returns `202 PROCESSING`, do not count it toward `G` from that response alone; query the final state or ledger to determine whether it was granted.
 
-Trong hợp đồng mẫu, một operation đã được cấp phải replay về cùng claim ID. Key mới không cho participant vượt quy tắc một suất. Khi participant đã nhận và campaign cũng hết suất, thứ tự ưu tiên giữa ALREADY_CLAIMED và SOLD_OUT phải được định nghĩa; không để oracle giả định điều chưa có trong hợp đồng.
+In the sample contract, an already-granted operation must replay to the same claim ID. A new key must not let a participant bypass the one-slot rule. When a participant has already claimed and the campaign is also sold out, the precedence between `ALREADY_CLAIMED` and `SOLD_OUT` must be defined; do not let the oracle assume something not specified in the contract.
 
-### 3.1. Fixture tối thiểu
+### 3.1. Minimal Fixture
 
-- Campaign mới với capacity biết trước.
-- Danh sách participant đủ điều kiện, có credential hợp lệ.
-- Một nhóm không đủ điều kiện và một nhóm thuộc tenant khác.
-- Idempotency key có quan hệ rõ với từng participant và operation.
-- Namespace dữ liệu riêng cho mỗi lần chạy.
-- Adapter phát hành quyền lợi trong môi trường kiểm thử.
-- Quyền quan sát claim, counter, outbox và hiệu lực phát hành.
+- A fresh campaign with known capacity.
+- A list of eligible participants with valid credentials.
+- An ineligible group and a group belonging to a different tenant.
+- Idempotency keys with a clear relationship to each participant and operation.
+- A dedicated data namespace for each test run.
+- A benefit issuance adapter in the test environment.
+- Observability into claims, counters, outbox, and issuance effects.
 
-Chạy request đối chứng ở tải thấp trước. Nếu campaign sai trạng thái hoặc token không hợp lệ, hàng nghìn phản hồi lỗi không chứng minh được tính an toàn dưới tải.
+Run control requests at low load first. If the campaign is in the wrong state or tokens are invalid, thousands of error responses do not prove safety under load.
 
-## 4. Phân biệt tải dự kiến, tải thực và hiệu lực nghiệp vụ
+## 4. Distinguishing Scheduled Load, Actual Load, and Business Effect
 
-### 4.1. Ba mức tải cần ghi riêng
+### 4.1. Three Load Levels to Record Separately
 
-**Tải được lên lịch:** số request mà kế hoạch muốn phát ra theo thời gian.
+**Scheduled load:** the number of requests the plan intends to emit over time.
 
-**Tải thực sự bắt đầu:** request mà bộ phát tải đã khởi tạo và đưa vào đường gửi.
+**Started load:** requests that the load generator actually initialized and placed onto the send path.
 
-**Tải đến lớp xử lý nghiệp vụ:** request đi qua gateway, xác thực và giới hạn tải để tới thao tác claim.
+**Load reaching the business processing layer:** requests passing through the gateway, authentication, and load limiting to reach the claim operation.
 
-Bộ phát tải có thể không theo kịp lịch. Gateway có thể trả 429 trước khi request vào service. Cả hai đều làm giảm mức cạnh tranh thực sự trên counter, dù con số cấu hình có vẻ lớn.
+The load generator may fall behind schedule. The gateway may return 429 before requests enter the service. Both reduce actual contention on the counter, even if the configured number looks large.
 
-Khi lịch phát đã đóng và không còn phần việc chờ trong bộ lập lịch:
+Once the dispatch schedule closes and no pending work remains in the scheduler:
 
 ```text
 scheduledAttempts = startedAttempts + notStartedAttempts
 ```
 
-Sau khi mọi lần gọi phía client đã kết thúc:
+After all client-side calls have completed:
 
 ```text
 startedAttempts = httpResponsesObserved + transportFailures
 ```
 
-Đây là phép đối soát của generator, không phải phương trình số claim. Một response 5xx hoặc lỗi truyền tải vẫn có thể xảy ra sau khi server commit.
+This is a generator reconciliation check, not an equation for the number of claims. A 5xx response or transport error can still occur after the server has committed.
 
-### 4.2. Không suy hiệu lực từ kết quả mạng
+### 4.2. Do Not Infer Business Effect from Network Outcomes
 
-Một request timeout không tự đồng nghĩa bị từ chối. Nó có thể chưa vào server, đang chờ khóa hoặc đã được cấp nhưng mất phản hồi.
+A request timeout does not automatically mean rejection. It may not have entered the server, may be waiting on a lock, or may have been granted with the response lost.
 
-Tương tự:
+Similarly:
 
-- 201 theo hợp đồng phải khớp một claim durable.
-- 200 replay có thể nhiều lần cùng trỏ về một claim.
-- 429 thường cho biết lớp áp dụng đã từ chối nhận thêm request, nhưng test vẫn cần hiểu vị trí áp dụng trong hệ thống.
-- 5xx không được tự coi là SOLD_OUT.
-- 202 chỉ phản ánh đang xử lý nếu hợp đồng nói như vậy.
+- A `201` per contract must correspond to one durable claim.
+- A `200` replay may occur multiple times pointing to the same claim.
+- A `429` typically indicates the enforcement layer rejected additional requests, though the test still needs to know where in the system it is applied.
+- A `5xx` must not automatically be treated as `SOLD_OUT`.
+- A `202` reflects in-progress handling only if the contract defines it that way.
 
-Oracle cuối cùng phải dùng dữ liệu có thẩm quyền và đối soát các operation chưa rõ kết quả. Đếm `201 + 200` để ra số người được cấp sẽ tính trùng.
+The final oracle must use authoritative data and reconcile operations with undetermined outcomes. Counting `201 + 200` to obtain the number of granted users will double-count.
 
-### 4.3. Một người dùng ảo không tự là một participant
+### 4.3. One Virtual User Is Not Automatically One Participant
 
-Nếu mọi virtual user dùng cùng token, load test chủ yếu đo nhánh một participant gửi lại hoặc bị chặn trùng. Nó không đại diện hàng nghìn người đủ điều kiện cùng tranh suất.
+If every virtual user uses the same token, the load test mainly exercises a single participant resending or being blocked as a duplicate. It does not represent thousands of eligible users contending for slots.
 
-Ngược lại, nếu mỗi request dùng participant mới, test gần như không kiểm tra idempotency hoặc uniqueness theo người nhận. Cần các nhóm tải có mục tiêu khác nhau.
+Conversely, if every request uses a fresh participant, the test barely checks idempotency or per-recipient uniqueness. Different load groups are needed for different objectives.
 
-## 5. Ma trận kịch bản tải
+## 5. Load Scenario Matrix
 
-Các giá trị dưới là tham số bài tập, không phải SLO hay cấu hình khuyến nghị cho mọi hệ thống.
+The values below are exercise parameters, not SLOs or recommended configurations for every system.
 
-| Kịch bản | Dữ liệu và tải | Điều cần chứng minh |
+| Scenario | Data and Load | What Must Be Proven |
 |---|---|---|
-| Một campaign, nhiều người | C = 100, 500 participant, mỗi người một key | Không cấp quá 100; không sai participant |
-| Gửi lại cùng operation | 50 participant, mỗi người lặp một key 10 lần | Mỗi participant tối đa một claim, replay đúng ID |
-| Đổi key để nhận thêm | 50 participant, mỗi người dùng 10 key khác nhau | Uniqueness nghiệp vụ không phụ thuộc key |
-| Nhóm hỗn hợp | Caller hợp lệ, không đủ điều kiện, khác tenant | Không cấp sai quyền, không rò kết quả |
-| Nhiều replica | Một campaign đi qua các instance | Không dựa vào khóa trong bộ nhớ một process |
-| Nhiều campaign độc lập | Nhiều bucket capacity tách biệt | Không trộn quota hoặc khóa toàn hệ thống quá rộng |
-| Mất phản hồi và retry | Một số request commit nhưng mất response | Không cấp hai lần, đối soát được kết quả |
-| Tăng tải vượt khả năng | Giữ campaign và pool quan sát được | Hệ thống suy giảm có kiểm soát, invariant vẫn đúng |
+| One campaign, many users | C = 100, 500 participants, one key each | Never grant more than 100; no wrong participant |
+| Resend same operation | 50 participants, each repeating one key 10 times | At most one claim per participant, replay returns same ID |
+| Change key to claim more | 50 participants, each using 10 different keys | Business uniqueness does not depend on the key |
+| Mixed group | Valid, ineligible, and cross-tenant callers | No unauthorized grants, no result leakage |
+| Multiple replicas | One campaign routed across instances | Does not rely on single-process in-memory locks |
+| Multiple independent campaigns | Multiple separate capacity buckets | No quota mixing or overly broad global locks |
+| Lost response and retry | Some requests commit but lose response | No double grant, outcomes can be reconciled |
+| Overload beyond capacity | Keep campaign and pool observable | Controlled degradation, invariants still hold |
 
-### 5.1. Tách kịch bản có đủ quota và tranh quota
+### 5.1. Separate Sufficient-Quota and Quota-Contention Scenarios
 
-Với C lớn hơn hoặc bằng số participant, có thể kiểm tra đường cấp thành công dài hơn và tốc độ phát hành quyền lợi.
+With `C` greater than or equal to the number of participants, you can test a longer successful grant path and benefit issuance rate.
 
-Với C nhỏ hơn số participant, phần lớn nửa sau lần chạy có thể chỉ gọi nhánh SOLD_OUT. Đây là hành vi cần đo nhưng không phản ánh throughput cấp suất khi còn tài nguyên.
+With `C` smaller than the number of participants, most of the second half of the run may hit only the `SOLD_OUT` branch. This behavior is worth measuring, but it does not reflect grant throughput while resources remain.
 
-Ghi thời điểm đạt hết suất và phân tích riêng giai đoạn trước/sau. Nếu muốn lặp nhiều đợt tranh suất, tạo campaign mới cho mỗi đợt; không reset counter đang có claim cũ mà không mô hình hóa dữ liệu đó.
+Record the timestamp when slots are exhausted and analyze the before/after phases separately. If you want to repeat multiple contention waves, create a fresh campaign per wave; do not reset a counter that already has old claims without modeling that data.
 
-### 5.2. Không tự áp kỳ vọng công bằng chưa có
+### 5.2. Do Not Impose Unspecified Fairness Expectations
 
-Concurrent claim không mặc định đảm bảo first-come-first-served theo thời điểm bấm ở client. Mạng, gateway và scheduler có thể đổi thứ tự.
+Concurrent claims do not guarantee first-come-first-served by client click time by default. Networks, gateways, and schedulers can reorder requests.
 
-Chỉ kiểm tra FIFO, chia đều theo tenant hoặc ưu tiên một nhóm nếu sản phẩm có cam kết và mốc sắp thứ tự cụ thể. Không gọi việc một participant tới sau ở phía client thắng là lỗi nghiệp vụ chỉ vì thứ tự log máy phát tải.
+Only assert FIFO, per-tenant fair share, or priority for a group if the product makes that commitment and defines specific ordering points. Do not call a later client-side participant winning a business bug solely because of load-generator log order.
 
-## 6. Thiết kế bộ phát tải
+## 6. Load Generator Design
 
-### 6.1. Tải theo số tác vụ đang chạy và tải theo lịch đến
+### 6.1. Concurrency-Driven Load vs. Arrival-Schedule Load
 
-**Mô hình đóng:** giữ tối đa W request đang chạy. Khi một request kết thúc, phát request kế tiếp. Khi hệ thống chậm, tốc độ bắt đầu request giảm theo.
+**Closed model:** keeps at most `W` requests in flight. When one request finishes, the next is dispatched. When the system slows down, request start rate drops accordingly.
 
-**Mô hình mở:** phát request theo lịch đến đã chọn, ví dụ một tốc độ mục tiêu hoặc một đợt tăng đột ngột. Khi server chậm, nhu cầu request vẫn tiếp tục theo lịch, trong giới hạn tài nguyên của generator.
+**Open model:** dispatches requests according to a chosen arrival schedule, such as a target rate or a sudden spike. When the server slows down, request demand continues on schedule within generator resource limits.
 
-Hai mô hình trả lời câu hỏi khác nhau:
+The two models answer different questions:
 
-- Mô hình đóng giúp tạo một mức cạnh tranh có giới hạn và dễ thu hết tác vụ.
-- Mô hình mở giúp quan sát phản ứng với nhu cầu đến độc lập, nhưng phải ghi cả lần không phát được và chính sách backlog.
+- A closed model creates bounded contention and makes draining all tasks straightforward.
+- An open model lets you observe behavior under independent arrival demand, but missed dispatches and backlog policy must be recorded.
 
-Không gọi một vòng lặp có W worker là “đã giữ đúng X request/giây” nếu không đo tốc độ thực tế. Không cho mô hình mở tích lũy hàng đợi vô hạn rồi phát dồn mà không ghi nhận độ trễ lập lịch.
+Do not label a loop with `W` workers as "sustaining exactly X requests/sec" without measuring the actual rate. Do not let an open model accumulate an unbounded queue and burst-flush later without recording scheduling lag.
 
-Ở trạng thái ổn định, quan hệ gần đúng giữa số request đang xử lý, tốc độ được nhận và thời gian trung bình có thể giúp kiểm tra tính hợp lý:
-
-```text
-inFlight trung bình ≈ throughput thực tế × thời gian trung bình
-```
-
-Quan hệ này cần cùng một ranh giới đo và điều kiện ổn định; không thay thời gian trung bình bằng p95 rồi coi là đẳng thức, cũng không dùng nó để dự đoán chính xác một đợt burst ngắn.
-
-### 6.2. Giới hạn tài nguyên phía generator
-
-Đặt rõ:
-
-- Số request tối đa đang chạy.
-- Thời lượng hoặc số attempt tối đa.
-- Timeout cho kết nối, request và bước đối soát.
-- Cách xử lý lịch đến muộn: bỏ lượt, đưa vào backlog có giới hạn hoặc ghi trễ.
-- Số lần retry và ngân sách retry.
-- Giới hạn lượng trace để không làm generator nghẽn vì ghi log.
-
-Theo dõi CPU, bộ nhớ, connection pool và lỗi của generator. Nếu generator chỉ phát được một phần kế hoạch, kết quả vẫn hữu ích nhưng phải báo tải thực tế.
-
-### 6.3. Pseudocode cho một đợt cạnh tranh có cửa sổ giới hạn
+In steady state, the approximate relationship between in-flight requests, admitted rate, and average duration can serve as a sanity check:
 
 ```text
-plan = danh sách attempt, đã gắn participant và key
-inFlight = tập tác vụ đang chạy
-observations = nơi lưu kết quả từng attempt
-
-phát tối đa W attempt đầu
-
-khi còn attempt chưa phát hoặc còn tác vụ:
-    chờ một tác vụ hoàn tất trong deadline
-    lưu response hoặc exception với attemptId
-    bỏ tác vụ khỏi inFlight
-    nếu còn attempt và chưa hết ngân sách:
-        phát attempt kế tiếp
-
-ngừng tạo attempt mới
-thu tất cả tác vụ còn lại hoặc đánh dấu chưa rõ kết quả
-đối soát operation với server
-chờ pipeline liên quan kết thúc hoặc báo chưa hội tụ
-đọc snapshot nghiệp vụ cuối
+average inFlight ≈ actual throughput × average duration
 ```
 
-Không bỏ qua exception trong future. Một timeout của harness không phải SOLD_OUT, và hủy future không đảm bảo request phía server đã bị hủy.
+This relationship requires the same measurement boundary and steady-state conditions; do not substitute p95 for average duration and treat it as an identity, nor use it to precisely predict a short burst.
 
-### 6.4. Tạo burst có chủ đích
+### 6.2. Generator-Side Resource Limits
 
-Có thể dùng start gate để đợt đầu xuất phát gần nhau hoặc điều khiển arrival schedule. Điều đó gây áp lực cạnh tranh nhưng không bảo đảm request cùng đi tới câu cập nhật quota ở một thời điểm.
+Explicitly configure:
 
-Nếu cần chứng minh một lỗi đọc–ghi cụ thể, bổ sung test tích hợp có điều phối tại ranh giới phù hợp. Không tăng W mãi để thay thế việc hiểu cửa sổ race.
+- Maximum concurrent in-flight requests.
+- Maximum duration or maximum attempt count.
+- Timeouts for connection, request, and reconciliation steps.
+- Handling for late arrivals: drop the slot, enqueue into a bounded backlog, or record lag.
+- Retry count and retry budget.
+- Trace volume limits so logging does not bottleneck the generator.
 
-## 7. Ví dụ Java: tạo kế hoạch claim với quan hệ key rõ ràng
+Monitor CPU, memory, connection pool, and generator errors. If the generator executes only part of the plan, the results can still be useful, provided the actual load is reported.
 
-Đoạn mã Java 17 chỉ tạo dữ liệu cho generator. Nó không gửi HTTP và không tự là một load runner. Alias participant là danh tính giả lập trong fixture, được adapter ánh xạ sang credential hợp lệ; không lấy alias làm trường người nhận tùy ý trong body.
+### 6.3. Pseudocode for a Bounded-Window Contention Wave
+
+```text
+plan = list of attempts, bound to participant and key
+inFlight = set of running tasks
+observations = storage for per-attempt results
+
+dispatch up to W initial attempts
+
+while unissued attempts remain or tasks are in flight:
+    wait for one task to complete within deadline
+    record response or exception with attemptId
+    remove task from inFlight
+    if attempts remain and budget is not exhausted:
+        dispatch next attempt
+
+stop creating new attempts
+collect all remaining tasks or mark outcomes undetermined
+reconcile operations with the server
+wait for related pipeline to finish or report non-convergence
+read final business snapshot
+```
+
+Do not ignore exceptions in futures. A harness timeout is not `SOLD_OUT`, and cancelling a future does not guarantee the server-side request was cancelled.
+
+### 6.4. Creating Intentional Bursts
+
+You can use a start gate so the initial wave launches nearly together or control the arrival schedule. That creates contention pressure, though it does not guarantee requests reach the quota update statement at the exact same instant.
+
+If you need to prove a specific read-write bug, add a coordinated integration test at the appropriate boundary. Do not endlessly increase `W` as a substitute for understanding the race window.
+
+## 7. Java Example: Generating a Claim Plan with Explicit Key Relationships
+
+The Java 17 snippet only generates input data for the generator. It does not send HTTP requests and is not itself a load runner. A participant alias is a synthetic fixture identity mapped by an adapter to valid credentials; do not pass the alias as an arbitrary recipient field in the body.
 
 ```java
 import java.util.ArrayList;
@@ -343,32 +343,32 @@ final class ClaimPlans {
 }
 ```
 
-Trong fixture, runId phải mới cho lần chạy mới và phù hợp định dạng header mà API nhận. Giữ nguyên key giữa các lần gửi lại của cùng operation. attemptId thì khác nhau để đối soát từng lần gọi.
+In the fixture, `runId` must be fresh for a new run and conform to the header format accepted by the API. Keep the key identical across retries of the same operation. `attemptId` differs so each call can be reconciled individually.
 
-Một shuffle seed giúp tái tạo thứ tự của kế hoạch cùng đầu vào. Nó không tự tái tạo lịch thread, thứ tự khóa hoặc routing qua replica. Trace cần giữ cả cấu hình, kế hoạch và kết quả quan sát.
+A shuffle seed reproduces plan ordering for the same inputs. It does not reproduce thread scheduling, lock ordering, or routing across replicas. Traces must retain configuration, plan, and observed outcomes.
 
-Không tạo key ngẫu nhiên mới bên trong mỗi lần retry nếu mục tiêu là thử cùng operation. Cũng không dùng cùng key cho mọi participant nếu điều đó không tương ứng kịch bản scope đang kiểm tra.
+Do not generate a new random key inside each retry if the goal is to test the same operation. Nor should you use the same key for every participant unless that matches the scope scenario under test.
 
-## 8. Oracle dữ liệu sau tải
+## 8. Post-Load Data Oracle
 
-### 8.1. Chọn mốc đọc nhất quán
+### 8.1. Choosing a Consistent Read Point
 
-Trước khi chụp dữ liệu cuối:
+Before taking the final snapshot:
 
-1. Dừng phát attempt mới.
-2. Thu kết quả client và ghi danh sách còn chưa rõ.
-3. Xác định các request phía server có thể còn chạy, theo correlation/operation của lần thử.
-4. Đối soát qua API tra cứu hoặc nguồn có thẩm quyền.
-5. Chờ worker phát hành thuộc fixture đến trạng thái được định nghĩa, trong deadline.
-6. Đọc counter, claim và ledger bằng snapshot nhất quán thích hợp.
+1. Stop dispatching new attempts.
+2. Collect client results and record the list of undetermined ones.
+3. Identify server-side requests that may still be running using the run's correlation/operation IDs.
+4. Reconcile via lookup APIs or authoritative sources.
+5. Wait for fixture issuance workers to reach their defined state within a deadline.
+6. Read counters, claims, and ledgers using an appropriate consistent snapshot.
 
-Nếu chưa xác định được request hoặc worker đã kết thúc, không cleanup rồi báo pass. Tác vụ cũ có thể commit sau snapshot hoặc sau khi campaign đã được tái dùng.
+If you have not verified that requests and workers have finished, do not clean up and report pass. In-flight tasks could commit after the snapshot or after the campaign is reused.
 
-Một transaction đọc mới không tự bảo đảm mọi truy vấn trong nó thấy cùng snapshot trên mọi database. Chọn mức nhất quán hoặc cách trích xuất theo mốc phù hợp với hệ quản trị và kiến trúc đang kiểm thử.
+Opening a new read transaction does not automatically guarantee every query inside it sees the same snapshot across every database. Choose an isolation level or point-in-time extraction method appropriate to the DBMS and architecture under test.
 
-### 8.2. Đối chiếu capacity và claim
+### 8.2. Reconciling Capacity and Claims
 
-Ví dụ truy vấn minh họa, dùng schema giả lập:
+Illustrative query using a hypothetical schema:
 
 ```sql
 SELECT
@@ -388,11 +388,11 @@ GROUP BY
     p.tenant_id, p.campaign_id, p.capacity, p.remaining;
 ```
 
-Oracle kiểm tra capacity bằng giá trị fixture đã cấp, remaining không âm và `remaining + granted_count == expectedCapacity`. Dùng `COUNT(c.claim_id)` thay vì `COUNT(*)` để campaign chưa có claim không bị đếm thành một do LEFT JOIN.
+The oracle verifies capacity equals the provisioned fixture value, `remaining` is non-negative, and `remaining + granted_count == expectedCapacity`. Use `COUNT(c.claim_id)` instead of `COUNT(*)` so a campaign with zero claims is not counted as one due to the `LEFT JOIN`.
 
-Phạm vi phải bao gồm đúng dữ liệu của lần chạy. Không lọc chỉ theo request nhận được 201, vì như vậy sẽ bỏ sót claim đã commit nhưng client timeout.
+The scope must cover the exact data of the run. Do not filter only by requests that received `201`, as that misses claims that committed while the client timed out.
 
-### 8.3. Tìm participant nhận trùng
+### 8.3. Finding Duplicate Participant Grants
 
 ```sql
 SELECT
@@ -408,222 +408,222 @@ GROUP BY tenant_id, campaign_id, participant_id
 HAVING COUNT(*) > 1;
 ```
 
-Kết quả phải rỗng trong mô hình cơ sở. Unique constraint phù hợp có thể ngăn lỗi, nhưng test vẫn cần kiểm tra ứng dụng xử lý xung đột mà không trả thành công sai hoặc để lại outbox mồ côi.
+The result must be empty in the baseline model. An appropriate unique constraint can prevent the bug, but tests still need to check that the application handles conflicts without falsely returning success or leaving orphan outbox records.
 
-### 8.4. Đối chiếu danh tính và quyền
+### 8.4. Reconciling Identity and Authorization
 
-So tập participant được cấp với tập đủ điều kiện của fixture, kiểm tra tenant/campaign của từng claim. Tổng đúng 100 vẫn có thể sai nếu một caller không có quyền nhận thay một người hợp lệ.
+Compare the set of granted participants with the fixture's eligible set, and verify the tenant/campaign of every claim. A total of 100 can still be wrong if an unauthorized caller claimed on behalf of an eligible user.
 
-Thêm các kiểm tra:
+Additional checks:
 
-- Response của A không tham chiếu claim thuộc B.
-- Cùng chuỗi key ở tenant khác không lấy lại kết quả T1.
-- Caller không có quyền không tạo claim hoặc quyền lợi, kể cả lúc campaign còn suất.
-- Một claim không trỏ sang campaign không tồn tại hoặc sai tenant.
+- A's response does not reference a claim belonging to B.
+- Using the same key string in another tenant does not retrieve T1's result.
+- Unauthorized callers do not create claims or benefits, even while the campaign has available slots.
+- A claim does not point to a nonexistent campaign or the wrong tenant.
 
-Ở tải cao, caller trái quyền có thể bị rate limit trước khi tới nhánh xét quyền. Nhóm đó kiểm tra được admission tại ranh giới đã quan sát nhưng chưa chứng minh toàn bộ authorization. Giữ test quyền riêng ở mức tải đủ để đi tới nhánh nghiệp vụ.
+Under high load, unauthorized callers may be rate-limited before reaching the authorization branch. That group tests admission at the observed boundary but does not prove full authorization. Keep a dedicated authorization test at low enough load to reach the business branch.
 
-### 8.5. Đối chiếu outbox và hiệu lực phát hành
+### 8.5. Reconciling Outbox and Issuance Effects
 
-Với thiết kế một event cấp suất cho mỗi claim:
+For a design with one allocation event per claim:
 
 ```text
-mỗi claim được cấp có đúng một event logic ClaimAllocated
-event gắn đúng claim, tenant và participant
-không có event cấp suất cho thao tác bị rollback
-mỗi claim có tối đa một quyền lợi thực sự được phát hành
+each granted claim has exactly one logical ClaimAllocated event
+the event binds to the right claim, tenant, and participant
+no allocation event exists for rolled-back operations
+each claim has at most one actually issued benefit
 ```
 
-Đến mốc hoàn tất phát hành theo hợp đồng, các claim cần hội tụ tới ISSUED hoặc trạng thái cần xử lý đã được báo rõ. Không đòi tất cả ISSUED ngay sau response nếu pipeline là bất đồng bộ.
+By the contractual issuance completion deadline, claims should converge to `ISSUED` or a clearly reported actionable state. Do not demand `ISSUED` immediately upon response if the pipeline is asynchronous.
 
-Đếm claim, event và quyền lợi bằng các tập hoặc truy vấn riêng trước khi đối chiếu. Join nhiều bảng một-nhiều rồi COUNT có thể nhân số dòng, làm oracle tự báo trùng sai.
+Count claims, events, and benefits in separate sets or queries before reconciling. Joining multiple one-to-many tables and running `COUNT` can multiply rows and cause false-positive duplicate reports from the oracle.
 
-## 9. Đo hiệu năng mà vẫn nhìn thấy đúng nghiệp vụ
+## 9. Measuring Performance Without Losing Business Correctness
 
-### 9.1. Các nhóm chỉ số cần tách
+### 9.1. Metric Groups to Separate
 
-| Nhóm | Chỉ số ví dụ | Câu hỏi trả lời |
+| Group | Example Metrics | Question Answered |
 |---|---|---|
-| Generator | Scheduled, started, not started, scheduler lag | Có thực sự tạo được tải dự kiến không? |
-| HTTP | RPS, latency theo kết quả, transport error | Người gọi quan sát điều gì? |
-| Admission | Request bị giới hạn, vào service, queue wait | Bao nhiêu tải tới phần tranh quota? |
-| Nghiệp vụ | Claim mới/giây, replay, sold out, nhận trùng | Bao nhiêu quyền lợi được cấp hợp lệ? |
-| Database | Lock wait, transaction retry, deadlock, pool wait | Tắc nghẽn và xung đột ở đâu? |
-| Pipeline | Outbox lag, thời gian cấp đến phát hành, dedupe hit | Hiệu lực cuối có theo kịp không? |
-| Tính đúng | Oversubscription, sai scope, unknown còn lại | Quy tắc có được giữ và đối soát được không? |
+| Generator | Scheduled, started, not started, scheduler lag | Did it actually generate the planned load? |
+| HTTP | RPS, latency by outcome, transport error | What did callers observe? |
+| Admission | Rate-limited requests, entered service, queue wait | How much load reached quota contention? |
+| Business | New claims/sec, replays, sold out, duplicates | How many valid benefits were granted? |
+| Database | Lock wait, transaction retry, deadlock, pool wait | Where are bottlenecks and conflicts? |
+| Pipeline | Outbox lag, grant-to-issue time, dedupe hits | Are downstream effects keeping up? |
+| Correctness | Oversubscription, wrong scope, remaining unknowns | Were rules preserved and reconciled? |
 
-Độ trễ nên chia ít nhất theo GRANTED, REPLAYED, SOLD_OUT, throttled và lỗi hạ tầng. Khi đã hết suất, phản hồi SOLD_OUT nhanh có thể kéo p95 tổng xuống, che việc đường cấp suất rất chậm.
+Latency should be split at least across `GRANTED`, `REPLAYED`, `SOLD_OUT`, throttled, and infrastructure errors. Once slots run out, fast `SOLD_OUT` responses can pull overall p95 down and mask a very slow grant path.
 
-### 9.2. Throughput request và throughput quyền lợi
+### 9.2. Request Throughput vs. Benefit Throughput
 
 ```text
-requestThroughput = số attempt có kết quả / khoảng đo tương ứng
-grantThroughput = số claim mới durable / khoảng đo tương ứng
+requestThroughput = attempts with outcomes / corresponding measurement interval
+grantThroughput = new durable claims / corresponding measurement interval
 ```
 
-Ghi rõ mẫu số thời gian: cả đợt chạy, giai đoạn còn suất hay cửa sổ ổn định. Khi campaign hết suất, grantThroughput có thể về 0 dù requestThroughput vẫn cao. Đây không tự là lỗi hiệu năng.
+Specify the time denominator clearly: entire run, while-slots-remain phase, or steady window. Once the campaign sells out, `grantThroughput` can drop to `0` while `requestThroughput` stays high. This is not automatically a performance bug.
 
-Đo riêng thời gian từ chấp nhận đến phát hành. Ưu tiên timestamp có quan hệ đáng tin cậy hoặc phép đo cùng một clock; không trừ tùy tiện đồng hồ trên hai máy chưa được đồng bộ để kết luận độ trễ.
+Measure acceptance-to-issuance duration separately. Prefer timestamps with a reliable relationship or measurements from the same clock; do not arbitrarily subtract clocks on two unsynchronized machines to conclude latency.
 
-### 9.3. Ngưỡng chấp nhận
+### 9.3. Acceptance Thresholds
 
-Các invariant an toàn như không cấp quá capacity hoặc không cấp sai tenant không nên được thay bằng tỷ lệ lỗi cho phép. Một trường hợp vượt quota vẫn là lỗi quy tắc trong mô hình này.
+Safety invariants such as no capacity oversubscription or no cross-tenant grants should not be replaced by an allowable error rate. A single oversubscribed slot is still a rule violation in this model.
 
-Các ngưỡng p95, thời gian đối soát, tỷ lệ lỗi kỹ thuật và lag pipeline phải do yêu cầu hệ thống xác định. Những con số trong bài tập không phải ngưỡng áp dụng sẵn.
+Thresholds for p95, reconciliation time, technical error rate, and pipeline lag must be defined by system requirements. Numbers in these exercises are not ready-made production thresholds.
 
-Nếu tất cả request đều bị 429 thì quota có thể không bị phá, nhưng chưa đủ bằng chứng năng lực xử lý claim. Cần báo đồng thời tính đúng, tải đã vào service và mục tiêu hiệu năng có đạt không.
+If every request gets `429`, quota may stay intact, yet there is insufficient evidence of claim processing capacity. Report correctness, load entering the service, and whether performance targets were met together.
 
-## 10. Quá tải, retry và giảm tải có kiểm soát
+## 10. Overload, Retries, and Controlled Load Shedding
 
-### 10.1. Giới hạn tải không thay thế tính nguyên tử
+### 10.1. Load Limiting Does Not Replace Atomicity
 
-Rate limit có thể giảm số request tới service, nhưng vẫn có thể cho hai request cùng tranh suất cuối. Backend cần cơ chế bảo vệ quota, uniqueness và transaction phù hợp.
+Rate limits can reduce requests reaching the service, yet still let two requests race for the final slot. The backend needs proper quota protection, uniqueness, and transaction mechanisms.
 
-Một hướng triển khai là cập nhật remaining có điều kiện, tạo claim và outbox trong cùng transaction, kèm ràng buộc duy nhất theo participant. Load test không mặc định cách này đã được cài đúng; oracle phải kiểm chứng kết quả sau cả xung đột và rollback.
+One implementation pattern conditionally updates `remaining`, inserts the claim, and writes the outbox in the same transaction, backed by a per-participant unique constraint. A load test does not assume this is implemented correctly; the oracle must verify outcomes after both conflicts and rollbacks.
 
-Nếu INSERT claim thất bại vì participant đã nhận, phần trừ remaining phải được rollback hoặc không xảy ra. Không được mất suất chỉ vì người dùng đổi key rồi bị phát hiện trùng muộn.
+If inserting the claim fails because the participant already claimed, the `remaining` decrement must roll back or not happen. A slot must not be lost simply because a user changed keys and was caught as a duplicate late.
 
-### 10.2. Kiểm soát retry storm
+### 10.2. Controlling Retry Storms
 
-Retry phải phân biệt:
+Retries must distinguish:
 
-- SOLD_OUT hoặc FORBIDDEN là kết quả nghiệp vụ, không retry liên tục để hy vọng vượt quy tắc.
-- Lỗi tạm thời có thể retry theo chính sách và ngân sách đã định nghĩa.
-- Kết quả chưa rõ sau mất phản hồi phải giữ key của operation cũ khi giao thức yêu cầu.
-- Gợi ý chờ hoặc trạng thái đang xử lý cần được tôn trọng theo hợp đồng.
+- `SOLD_OUT` or `FORBIDDEN` are business outcomes; do not retry endlessly hoping to bypass rules.
+- Transient errors may be retried per defined policy and budget.
+- Undetermined outcomes after a lost response must preserve the original operation key when required by protocol.
+- Wait hints or in-progress states must be respected per contract.
 
-Tách lượt chạy không retry và lượt chạy có chính sách retry. Ghi request gốc cùng request phát sinh để không gọi một đợt có retry storm là cùng mức tải đầu vào.
+Separate runs without retries from runs with a retry policy. Record original requests alongside retry-generated requests so a retry-storm run is not labeled as the same input load.
 
-### 10.3. Kiểm tra sau khi tải giảm
+### 10.3. Post-Peak Recovery Checks
 
-Sau đỉnh tải, quan sát:
+After the load peak subsides, observe:
 
-- Queue và lock wait có giảm về trạng thái bình thường không?
-- Outbox có tiếp tục được xử lý không?
-- Operation chưa rõ có được giải quyết trong deadline không?
-- Request mới hợp lệ trên campaign khác có được xử lý không?
-- Có worker rò rỉ hoặc transaction giữ khóa bất thường không?
+- Do queues and lock waits return to normal?
+- Does the outbox continue draining?
+- Are undetermined operations resolved within the deadline?
+- Can valid new requests on another campaign be processed?
+- Are there leaked workers or transactions holding locks abnormally?
 
-Một campaign đã hết suất chỉ trả SOLD_OUT không đủ để đánh giá phục hồi đường cấp mới. Dùng một fixture campaign khác còn suất cho phần kiểm tra đó.
+A sold-out campaign returning only `SOLD_OUT` is insufficient to evaluate recovery of the new-grant path. Use another campaign fixture with remaining capacity for that check.
 
-## 11. Ví dụ đối soát một lượt chạy
+## 11. Example Reconciliation of a Run
 
-Giả sử kịch bản có capacity 100, 500 participant đủ điều kiện, mỗi người gửi một attempt, không tự retry.
+Assume a scenario with capacity 100, 500 eligible participants, one attempt each, and no automatic retries.
 
-### 11.1. Số liệu client
+### 11.1. Client Metrics
 
-| Quan sát | Số lượng |
+| Observation | Count |
 |---|---:|
-| Attempt được lên lịch | 500 |
-| Attempt thực sự bắt đầu | 500 |
+| Scheduled attempts | 500 |
+| Started attempts | 500 |
 | HTTP 201 GRANTED | 98 |
 | HTTP 409 SOLD_OUT | 397 |
 | HTTP 429 REQUEST_THROTTLED | 3 |
-| Lỗi truyền tải, chưa biết hiệu lực | 2 |
+| Transport failures, effect initially unknown | 2 |
 
-Số response quan sát được là 498; cộng 2 lỗi truyền tải bằng 500 attempt đã bắt đầu. Đây mới là đối soát generator.
+Observed responses total 498; adding 2 transport failures equals 500 started attempts. This is only the generator reconciliation.
 
-Không thể kết luận chỉ có 98 suất được cấp. Cũng không thể lấy 2 timeout làm hai trường hợp SOLD_OUT.
+You cannot conclude only 98 slots were granted. Nor can you treat the 2 timeouts as two `SOLD_OUT` cases.
 
-### 11.2. Dữ liệu server
+### 11.2. Server Data
 
-Sau khi xác định các request liên quan đã kết thúc:
+After confirming related requests have finished:
 
 ```text
 capacity = 100
 remaining = 0
-claim ALLOCATED hoặc ISSUED = 100
-participant được cấp khác nhau = 100
-claim sai tenant/eligibility = 0
+ALLOCATED or ISSUED claims = 100
+distinct granted participants = 100
+wrong tenant/eligibility claims = 0
 ```
 
-Hai participant gặp lỗi truyền tải được tra cứu bằng danh tính đúng và đều có claim đã commit. Chúng là hai kết quả được cấp nhưng mất phản hồi; không tạo lại operation để “bù” vì nghĩ request thất bại.
+The two participants with transport failures are looked up by valid identity and both have committed claims. Those are two granted outcomes with lost responses; do not create new operations to "compensate" under the assumption the requests failed.
 
-Khi đối chiếu:
+Upon reconciliation:
 
-- 98 response GRANTED trỏ tới 98 claim đúng.
-- Hai lỗi truyền tải trỏ tới hai claim còn lại.
-- 397 participant nhận SOLD_OUT và 3 participant bị throttled không có claim trong lượt chạy này.
-- Không có claim thừa, thiếu hoặc sai người.
+- 98 `GRANTED` responses map to 98 valid claims.
+- Two transport failures map to the remaining two claims.
+- 397 participants receiving `SOLD_OUT` and 3 throttled participants have no claims in this run.
+- No extra, missing, or misattributed claims exist.
 
-Như vậy phần cấp suất thỏa invariant. Hiệu năng chỉ được kết luận theo tải thực tế, latency và mức tải đã vào service, không chỉ từ việc cấp đủ 100.
+Thus, the allocation side satisfies invariants. Performance can only be judged based on actual load, latency, and load entering the service, not merely from granting all 100 slots.
 
-### 11.3. Dữ liệu phát hành
+### 11.3. Issuance Data
 
-Ngay sau phần claim có thể có 98 ISSUED và 2 ALLOCATED. Nếu worker vẫn đang xử lý trong thời gian hợp đồng cho phép, chưa thể kết luận lỗi phát hành hoặc báo đã hoàn tất toàn bộ.
+Immediately after the claim phase, there may be 98 `ISSUED` and 2 `ALLOCATED`. If workers are still processing within the contractually allowed window, you cannot yet conclude an issuance failure or report full completion.
 
-Tới deadline đối soát, giả sử:
+At the reconciliation deadline, assume:
 
 ```text
-claim ISSUED = 100
-event logic ClaimAllocated = 100
-quyền lợi thực sự khác nhau = 100
-lần giao tới adapter = 104
-operation chưa rõ = 0
+ISSUED claims = 100
+ClaimAllocated logical events = 100
+distinct actual benefits = 100
+deliveries to adapter = 104
+unknown operations = 0
 ```
 
-Bốn lần giao thêm là retry của cùng event và không tạo quyền lợi mới. Với mô hình at-least-once có dedupe đúng, số 104 không tự là lỗi nhân đôi.
+The four extra deliveries are retries of the same events and did not create new benefits. Under an at-least-once model with proper deduplication, 104 is not automatically a duplication bug.
 
-Nếu tới deadline vẫn còn hai claim ALLOCATED, cần báo phần phát hành chưa đạt yêu cầu hoặc chưa hội tụ. Việc quota đúng không làm mất vấn đề đó.
+If two `ALLOCATED` claims remain at the deadline, report issuance as failing requirements or failing to converge. Correct quota does not erase that issue.
 
-### 11.4. Những số liệu trông gần đúng nhưng vẫn fail
+### 11.4. Metrics That Look Close Yet Still Fail
 
-| Kết quả | Vì sao không đạt |
+| Outcome | Why It Fails |
 |---|---|
-| remaining = 0, G = 101, C = 100 | Vượt capacity và phá bảo toàn |
-| G = 100 nhưng chỉ 99 participant khác nhau | Có người nhận hai suất |
-| G = 100, trong đó một người không đủ điều kiện | Phân quyền/eligibility sai |
-| G = 99, remaining = 0, không có trạng thái giữ nào khác | Một suất bị mất khỏi mô hình |
-| G = 100, quyền lợi thực tế = 101 | Pipeline tạo hiệu lực trùng |
-| Tất cả response đã thu nhưng một request server còn chạy | Snapshot cuối chưa đủ điều kiện kết luận |
+| remaining = 0, G = 101, C = 100 | Exceeded capacity and broke conservation |
+| G = 100 but only 99 distinct participants | Someone received two slots |
+| G = 100, including one ineligible user | Broken authorization/eligibility check |
+| G = 99, remaining = 0, no other hold state | One slot leaked from the model |
+| G = 100, actual benefits = 101 | Pipeline created duplicate effects |
+| All responses collected but one server request still running | Final snapshot not yet valid for conclusion |
 
-## 12. Nhiều replica, nhiều tenant và tài nguyên nóng
+## 12. Multiple Replicas, Multi-Tenancy, and Hot Resources
 
-### 12.1. Không để một process che lỗi
+### 12.1. Do Not Let a Single Process Hide Bugs
 
-Một lock trong bộ nhớ có thể giữ đúng quota khi mọi request vào một instance nhưng mất tác dụng khi replica khác cùng xử lý.
+An in-memory lock may preserve quota when every request hits one instance, then fail once another replica processes concurrently.
 
-Lượt chạy nhiều instance cần:
+Multi-instance runs require:
 
-- Xác nhận request thực sự được phân bố tới các instance.
-- Các instance dùng chung nguồn quota và cơ chế nhất quán theo thiết kế.
-- Scope idempotency và uniqueness có hiệu lực qua các instance.
-- Trace đủ để biết retry có thể đã đổi instance.
+- Confirming requests actually distribute across instances.
+- Instances sharing the quota source and consistency mechanism by design.
+- Idempotency and uniqueness scopes applying across instances.
+- Traces sufficient to show whether retries switched instances.
 
-Sticky session có thể làm phân bố khác dự kiến. Việc cấu hình nhiều replica không chứng minh request đã tạo cạnh tranh giữa chúng.
+Sticky sessions can skew distribution away from expectations. Configuring multiple replicas does not prove requests created contention across them.
 
-### 12.2. Một campaign nóng và nhiều campaign độc lập
+### 12.2. One Hot Campaign vs. Multiple Independent Campaigns
 
-Hai kịch bản này cần đo riêng:
+Measure these two scenarios separately:
 
-- Một campaign nóng cho thấy tranh khóa, tranh counter và suất cuối.
-- Nhiều campaign độc lập cho thấy khả năng xử lý đồng thời trên các bucket khác nhau.
+- One hot campaign exposes lock contention, counter contention, and final-slot races.
+- Multiple independent campaigns demonstrate concurrent throughput across distinct buckets.
 
-Tổng throughput cao trên nhiều campaign không chứng minh một campaign nóng giữ được invariant. Ngược lại, khóa toàn bộ tenant hoặc service có thể giữ đúng một campaign nhưng làm những campaign độc lập chờ không cần thiết.
+High aggregate throughput across many campaigns does not prove a single hot campaign preserves invariants. Conversely, locking an entire tenant or service might keep one campaign safe while making independent campaigns wait unnecessarily.
 
-Đối chiếu correctness theo từng bucket trước rồi mới tổng hợp. Nếu campaign X bị cấp thừa một suất còn Y bị mất một suất, tổng toàn hệ thống vẫn có thể bằng tổng capacity.
+Reconcile correctness per bucket before aggregating. If campaign X oversubscribed by one slot while Y lost one slot, the system-wide sum might still equal total capacity.
 
-### 12.3. Cùng key ở scope khác
+### 12.3. Same Key in Different Scopes
 
-Cho participant thuộc hai tenant/campaign hợp lệ sử dụng cùng chuỗi key trong các scope độc lập theo hợp đồng. Mỗi scope phải giữ quota và kết quả của mình.
+Have a participant belonging to two valid tenants/campaigns use the same key string in contractually independent scopes. Each scope must preserve its own quota and outcome.
 
-Nếu sản phẩm quy định key có phạm vi rộng hơn, generator phải tuân thủ định nghĩa đó. Điều cần kiểm tra là không có việc vô tình trả dữ liệu chéo hoặc dùng dedupe sai phạm vi.
+If the product defines keys with a broader scope, the generator must follow that definition. Verify there is no accidental cross-scope data return or mis-scoped deduplication.
 
-### 12.4. Eligibility thay đổi trong lúc tải
+### 12.4. Eligibility Changes Under Load
 
-Đây là kịch bản mở rộng: một participant bị loại khỏi danh sách hoặc campaign chuyển CLOSED trong khi request đang xử lý.
+This is an extended scenario: a participant is removed from the eligible list or the campaign transitions to `CLOSED` while requests are in flight.
 
-Cần xác định mốc hiệu lực. Ví dụ, claim chỉ hợp lệ nếu trạng thái OPEN và eligibility còn hiệu lực tại ranh giới cập nhật được bảo vệ. Khi đó những request dựa trên dữ liệu cũ không được tự commit sau thay đổi mà không kiểm tra lại.
+Define the effective boundary. For example, a claim is valid only if `OPEN` status and eligibility hold at the protected update boundary. Requests relying on stale reads must not commit after the change without re-checking.
 
-Một chính sách khác có thể cho phép operation đã được chấp nhận hoàn tất. Không dùng thời điểm response phía client làm mốc thay thế nếu hệ thống không cam kết như vậy.
+Another policy may allow already-accepted operations to complete. Do not use client response time as a substitute boundary if the system does not commit to it.
 
-Giữ kịch bản đóng campaign/đổi eligibility riêng với đợt capacity cơ sở để oracle không bị trộn nhiều quy tắc chưa mô tả.
+Keep campaign-closing/eligibility-change scenarios separate from the baseline capacity run so the oracle does not conflate unspecified rules.
 
-## 13. Quan sát và thu thập bằng chứng
+## 13. Observability and Evidence Collection
 
-### 13.1. Liên kết attempt với operation và claim
+### 13.1. Linking Attempts to Operations and Claims
 
-Một trace hữu ích lưu:
+A useful trace records:
 
 ```text
 runId
@@ -631,131 +631,131 @@ scenarioId
 attemptId
 participantAlias
 campaignAlias
-idempotencyKey hoặc fingerprint an toàn để đối soát
-thời điểm bắt đầu/kết thúc theo clock của generator
-HTTP status và business code hoặc exception
-operationId/claimId trả về
-instance xử lý nếu có
-kết quả tra cứu cuối
+idempotencyKey or safe fingerprint for reconciliation
+start/end timestamps per generator clock
+HTTP status and business code or exception
+returned operationId/claimId
+handling instance if available
+final lookup outcome
 ```
 
-Không log credential hay token. Dùng alias của fixture khi có thể. Các ID nhiều giá trị nên đi vào trace/log phù hợp; không biến mọi attemptId hoặc participantId thành nhãn metric không giới hạn.
+Do not log credentials or tokens. Use fixture aliases where possible. High-cardinality IDs belong in appropriate traces/logs; do not turn every `attemptId` or `participantId` into unbounded metric labels.
 
-### 13.2. Bằng chứng ở server
+### 13.2. Server-Side Evidence
 
-Thu các chỉ dấu liên quan, tùy khả năng hệ thống:
+Collect relevant signals depending on system capabilities:
 
-- Số request qua admission và tới handler.
-- Số dòng cập nhật quota, kết quả unique conflict và số lần retry transaction.
-- Lock wait, thời gian chờ connection và lỗi transaction.
-- Claim/event được commit và operation kết thúc.
-- Trạng thái publisher, consumer, dedupe và hiệu lực phát hành.
+- Requests passing admission and reaching the handler.
+- Quota update row counts, unique conflict outcomes, and transaction retry counts.
+- Lock wait, connection wait time, and transaction errors.
+- Committed claims/events and completed operations.
+- Publisher, consumer, deduplication, and issuance effect states.
 
-Không suy thứ tự toàn cục chỉ bằng timestamp từ các máy khác nhau. Một quan hệ như “operation đã commit trước khi client retry” cần tín hiệu hoặc dữ liệu có thể xác minh, không chỉ hai dòng log có đồng hồ gần nhau.
+Do not infer global ordering solely from timestamps across different machines. Claims such as "the operation committed before the client retried" require verifiable signals or data, not just two log lines with close clocks.
 
-### 13.3. Khi có lỗi, giữ phản ví dụ đủ nhỏ
+### 13.3. Keep a Minimal Counterexample on Failure
 
-Nếu phát hiện cấp 101 suất, giữ campaign và ledger của lần chạy, cùng các attempt tranh các suất cuối. Sau đó thu nhỏ số participant hoặc dùng fixture capacity 1 để tái hiện cửa sổ lỗi có chủ đích.
+If 101 granted slots are detected, preserve the run's campaign and ledger alongside the attempts contending for the final slots. Then shrink the participant count or use a capacity-1 fixture to intentionally reproduce the failure window.
 
-Không chỉ lưu ảnh đồ thị latency. Một lỗi logic cần bằng chứng về quota, danh tính, trạng thái và operation đã tạo hiệu lực. Kết quả load test có thể dẫn tới một test hồi quy nhỏ, xác định hơn cho nguyên nhân đã tìm thấy.
+Do not save only latency charts. A logic bug requires evidence of quota, identity, state, and effect-producing operations. Load test findings should lead to a smaller, more deterministic regression test for the root cause found.
 
-## 14. Quy trình thực hiện và báo cáo
+## 14. Execution and Reporting Workflow
 
-### Bước 1: Chốt hợp đồng
+### Step 1: Lock the Contract
 
-Ghi scope, capacity, eligibility, giới hạn mỗi participant, trạng thái chiếm suất, chính sách replay và mốc phát hành. Định nghĩa kết quả nào cần tra cứu thêm.
+Document scope, capacity, eligibility, per-participant limits, slot-occupying states, replay policy, and issuance checkpoints. Define which outcomes require follow-up lookup.
 
-### Bước 2: Kiểm tra fixture ở tải thấp
+### Step 2: Verify the Fixture at Low Load
 
-Chạy một claim hợp lệ, một replay, một key mới cùng participant và một caller trái quyền trên các dữ liệu phù hợp. Kiểm tra generator gửi đúng danh tính và key.
+Run one valid claim, one replay, one new key for the same participant, and one unauthorized caller on appropriate fixtures. Verify the generator sends the intended identities and keys.
 
-### Bước 3: Chạy các kịch bản riêng
+### Step 3: Run Separate Scenarios
 
-Bắt đầu với dữ liệu đủ quota, sau đó tranh quota, cùng key, khác key và các phạm vi độc lập. Ghi cấu hình cùng tải thực tế mỗi lượt.
+Start with sufficient-quota data, then quota contention, same key, different keys, and independent scopes. Record configuration and actual load for each run.
 
-Không gộp mọi kịch bản thành một tỷ lệ “thành công” duy nhất. Chẳng hạn SOLD_OUT đúng nghiệp vụ khác với 5xx, và replay đúng khác với cấp claim mới.
+Do not collapse all scenarios into a single "success" rate. For example, business-correct `SOLD_OUT` differs from `5xx`, and a valid replay differs from granting a new claim.
 
-### Bước 4: Dừng phát tải và đối soát
+### Step 4: Stop Load and Reconcile
 
-Thu tác vụ, giải quyết kết quả chưa rõ, chờ pipeline theo deadline rồi chụp snapshot nhất quán. Chỉ cleanup khi dữ liệu và worker của lượt chạy đã được kết toán hoặc cô lập.
+Collect tasks, resolve undetermined outcomes, wait on the pipeline per deadline, and take a consistent snapshot. Clean up only once the run's data and workers are settled or isolated.
 
-Nếu chưa thể xác định hiệu lực, giữ trạng thái chưa xác định trong báo cáo. Không tạo campaign mới với cùng namespace để che dữ liệu cũ.
+If effects remain undetermined, keep the undetermined status in the report. Do not create a new campaign under the same namespace to mask old data.
 
-### Bước 5: Báo cáo theo ba kết luận
+### Step 5: Report Three Conclusions
 
-**Tính đúng nghiệp vụ:** quota, uniqueness, quyền, state machine, idempotency và hiệu lực bên ngoài có đạt không?
+**Business correctness:** did quota, uniqueness, authorization, state machine, idempotency, and external effects pass?
 
-**Hiệu năng ở tải thực tế:** mức tải, latency theo kết quả, số request tới service và thời gian phát hành có đạt yêu cầu đã chốt không?
+**Performance at actual load:** did load level, outcome-grouped latency, requests reaching service, and issuance time meet agreed requirements?
 
-**Khả năng phục hồi và đối soát:** sau overload hoặc mất phản hồi, hệ thống có giải quyết hết operation, drain pipeline và trở lại trạng thái sử dụng được không?
+**Recovery and reconciliation:** after overload or lost responses, did the system resolve all operations, drain the pipeline, and return to a usable state?
 
-Ví dụ khung báo cáo:
+Example report template:
 
 ```text
 Scenario:
-Environment và số replica:
-Capacity / participant / pattern key:
-Mô hình phát tải / in-flight cap / duration / retry policy:
+Environment and replica count:
+Capacity / participants / key pattern:
+Load model / in-flight cap / duration / retry policy:
 Scheduled / started / not started:
 HTTP outcomes / transport failures:
-Request thực tới service:
-Latency theo nhóm kết quả:
+Actual requests reaching service:
+Latency by outcome group:
 
 Expected capacity / remaining / granted / distinct participants:
-Claim sai quyền hoặc sai scope:
+Unauthorized or out-of-scope claims:
 Logical events / issued effects / duplicate effects:
-Unknown operations trước và sau đối soát:
-Thời gian pipeline hội tụ:
+Unknown operations before and after reconciliation:
+Pipeline convergence time:
 
 Correctness: PASS / FAIL / INCONCLUSIVE
 Performance: PASS / FAIL / NOT_EVALUATED
 Recovery: PASS / FAIL / INCONCLUSIVE
-Trace và snapshot liên quan:
+Related traces and snapshots:
 ```
 
-Một lượt có quota đúng nhưng generator không đạt tải mục tiêu có thể PASS phần correctness trong phạm vi quan sát và chưa đủ kết luận performance. Một lượt còn operation không rõ hiệu lực chưa đủ để PASS correctness đầu cuối.
+A run with intact quota where the generator missed target load may `PASS` correctness within the observed scope while remaining `NOT_EVALUATED` for performance. A run with unresolved operations cannot `PASS` end-to-end correctness.
 
-### Bước 6: Chuyển lỗi thành hồi quy
+### Step 6: Turn Failures into Regressions
 
-Giữ invariant và phản ví dụ. Thêm test tích hợp có điều phối cho race đã biết, test uniqueness cho khác key và test pipeline cho giao lại event nếu cần. Sau khi sửa, chạy lại kịch bản liên quan để xác minh dưới tải thực.
+Preserve invariants and counterexamples. Add coordinated integration tests for known races, uniqueness tests for different keys, and pipeline tests for event redelivery as needed. After fixing, re-run the relevant scenario under real load to verify.
 
-## 15. Bài thực hành
+## 15. Hands-On Exercise
 
-Tạo campaign capacity 20 và 100 participant đủ điều kiện trong môi trường kiểm thử. Dùng adapter phát hành giả lập có ghi nhận hiệu lực theo claim ID.
+Create a campaign with capacity 20 and 100 eligible participants in a test environment. Use a simulated issuance adapter that records effects by claim ID.
 
-Thực hiện:
+Execute:
 
-1. Chạy mỗi participant một attempt, giới hạn in-flight được cấu hình rõ.
-2. Xác minh có tối đa 20 claim, không trùng người nhận và remaining cộng G bằng 20.
-3. Dùng fixture mới, cho 10 participant mỗi người lặp cùng key 5 lần.
-4. Dùng fixture mới, cho 10 participant mỗi người dùng 5 key khác nhau.
-5. Thêm caller không đủ điều kiện và caller tenant khác, kiểm tra không có hiệu lực sai.
-6. Phân bố request qua hai instance, xác nhận routing thực tế.
-7. Mô phỏng mất phản hồi sau commit cho một số operation và đối soát bằng key/danh tính đúng.
-8. Giao lại một số event phát hành, kiểm tra chỉ một quyền lợi cho mỗi claim.
-9. Tăng tải tới khi có admission limit hoặc nghẽn, rồi kiểm tra phục hồi bằng campaign mới còn suất.
+1. Run one attempt per participant with an explicitly configured in-flight cap.
+2. Verify at most 20 claims, no duplicate recipients, and `remaining + G == 20`.
+3. Using a fresh fixture, have 10 participants each repeat the same key 5 times.
+4. Using a fresh fixture, have 10 participants each use 5 different keys.
+5. Add ineligible callers and cross-tenant callers; verify no invalid effects occur.
+6. Distribute requests across two instances and verify actual routing.
+7. Simulate lost responses after commit for several operations and reconcile using the proper key/identity.
+8. Redeliver several issuance events; verify only one benefit per claim.
+9. Increase load until admission limits or contention appear, then verify recovery using a fresh campaign with remaining slots.
 
-Với mỗi lượt, ghi tải thực tế, kết quả client, snapshot cuối, số quyền lợi được phát hành và danh sách operation chưa rõ. Không gộp các fixture vào cùng phép đếm capacity.
+For each run, record actual load, client outcomes, final snapshot, issued benefits, and undetermined operations. Do not mix fixtures into the same capacity count.
 
-Phần mở rộng: sinh capacity nhỏ và số participant/attempt từ một seed. Khi tìm được lỗi, rút về kịch bản tranh suất cuối thay vì chỉ tăng số request trong những lần chạy sau.
+Extension: generate small capacities and participant/attempt counts from a seed. When a bug is found, shrink it to a final-slot contention scenario rather than just increasing request counts in subsequent runs.
 
-## 16. Checklist hoàn thành
+## 16. Completion Checklist
 
-- [ ] Claim, capacity, trạng thái chiếm suất và quyền nhận được định nghĩa rõ.
-- [ ] Counter được đối chiếu với claim durable, không chỉ kiểm tra không âm.
-- [ ] Capacity kỳ vọng độc lập với giá trị ứng dụng có thể sửa sai.
-- [ ] Participant thật sự khác nhau trong nhóm tải nhiều người.
-- [ ] Cùng key và khác key được kiểm tra thành các kịch bản riêng.
-- [ ] Key được giữ nguyên cho retry của cùng operation theo hợp đồng.
-- [ ] Có kiểm tra caller không đủ điều kiện và khác tenant.
-- [ ] Tải lên lịch, tải đã phát và tải tới service được phân biệt.
-- [ ] Generator có giới hạn in-flight, deadline, retry budget và ghi nhận phần không phát được.
-- [ ] Latency được chia theo kết quả và giai đoạn còn/hết suất.
-- [ ] 429, 5xx và timeout không bị gộp thành từ chối nghiệp vụ.
-- [ ] Mọi operation chưa rõ được đối soát hoặc báo chưa xác định.
-- [ ] Snapshot cuối được đọc sau khi tác vụ liên quan kết thúc và với độ nhất quán phù hợp.
-- [ ] Outbox/event logic được phân biệt với số lần giao và hiệu lực phát hành.
-- [ ] Nhiều replica và nhiều bucket không che lỗi scope hoặc khóa cục bộ.
-- [ ] Báo cáo tách tính đúng, hiệu năng và phục hồi; lỗi được lưu thành hồi quy.
+- [ ] Claim, capacity, slot-occupying states, and entitlement are clearly defined.
+- [ ] Counters are reconciled against durable claims, not merely checked to be non-negative.
+- [ ] Expected capacity is independent of application values that could be erroneously modified.
+- [ ] Participants are genuinely distinct in the multi-user load group.
+- [ ] Same-key and different-key patterns are tested as separate scenarios.
+- [ ] Keys are preserved across retries of the same operation per contract.
+- [ ] Ineligible and cross-tenant callers are tested.
+- [ ] Scheduled load, started load, and load reaching the service are distinguished.
+- [ ] Generator enforces in-flight limits, deadlines, retry budgets, and records unstarted attempts.
+- [ ] Latency is broken down by outcome and while-available vs. sold-out phases.
+- [ ] `429`, `5xx`, and timeouts are not lumped into business rejections.
+- [ ] Every undetermined operation is reconciled or reported as undetermined.
+- [ ] Final snapshot is read after related tasks finish and at an appropriate consistency level.
+- [ ] Logical outbox/events are distinguished from delivery counts and issuance effects.
+- [ ] Multiple replicas and multiple buckets do not mask scope or local-lock bugs.
+- [ ] Report separates correctness, performance, and recovery; bugs are captured as regressions.
 
-Concurrent claim load chỉ có ý nghĩa bảo mật khi nối được tải đầu vào với quyền lợi thực sự được cấp. Hệ thống có thể chậm, từ chối thêm tải hoặc yêu cầu tra cứu lại theo hợp đồng, nhưng không được tạo thêm suất, cấp sai đối tượng hay biến một yêu cầu gửi lại thành quyền lợi mới.
+Concurrent claim load has security value only when it connects input load to actually granted benefits. A system may slow down, shed excess load, or require status lookups per contract, but it must never create extra slots, grant to unauthorized subjects, or turn a retried request into a new benefit.

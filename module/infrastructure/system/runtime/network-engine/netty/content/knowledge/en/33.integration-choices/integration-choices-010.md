@@ -1,18 +1,18 @@
-# Shading, classpath và native dependency trong đóng gói
+# Shading, Classpath, and Native Dependencies in Packaging
 
-Trong module `RUNTIME_NETWORK_ENGINE_NETTY`, ta xây dựng client và server mạng bất đồng bộ bằng Netty, làm việc với `EventLoop`, `Channel`, pipeline handler, codec và các transport TCP/UDP. Khi ứng dụng chuyển từ môi trường phát triển sang máy chủ hoặc container, một câu hỏi quan trọng xuất hiện: làm thế nào để đóng gói đúng các lớp Java và thư viện native mà Netty cần ở thời điểm chạy?
+In the `RUNTIME_NETWORK_ENGINE_NETTY` module, we build asynchronous network clients and servers using Netty, working with `EventLoop`, `Channel`, pipeline handlers, codecs, and TCP/UDP transports. When an application moves from a development machine to a server or container, an important question arises: how do you properly package the Java classes and native libraries Netty needs at runtime?
 
-Ba khái niệm thường được nhắc cùng nhau nhưng giải quyết các vấn đề khác nhau:
+Three concepts are often mentioned together yet solve distinct problems:
 
-- **Classpath** xác định JVM tìm lớp Java và tài nguyên ở đâu.
-- **Shading** gộp dependency vào artifact ứng dụng, đồng thời có thể đổi tên package để tránh xung đột.
-- **Native dependency** cung cấp mã máy theo hệ điều hành và kiến trúc CPU, thường được Netty dùng để tăng hiệu năng hoặc cung cấp TLS dựa trên OpenSSL/BoringSSL.
+- **Classpath** determines where the JVM looks for Java classes and resources.
+- **Shading** bundles dependencies into the application artifact and can optionally rename packages to avoid conflicts.
+- **Native dependencies** provide machine code tailored to the operating system and CPU architecture, commonly used by Netty for performance or OpenSSL/BoringSSL-backed TLS.
 
-Chọn sai một trong ba có thể khiến ứng dụng biên dịch thành công nhưng không khởi động được, chỉ lỗi trên một loại máy, hoặc âm thầm chạy bằng transport khác với dự kiến.
+Getting any of these three wrong can cause an application to compile cleanly yet fail to start, fail only on specific machines, or silently run on a transport other than expected.
 
-## 1. Theo dõi dependency từ lúc biên dịch đến lúc chạy
+## 1. Tracing Dependencies from Compile Time to Runtime
 
-Một dependency có thể xuất hiện trong classpath biên dịch nhưng không có trong classpath chạy. Đây là lý do một chương trình có thể biên dịch thành công rồi gặp `ClassNotFoundException` hoặc `NoClassDefFoundError` khi khởi động.
+A dependency may appear on the compile classpath yet be absent from the runtime classpath. That is why a program can compile cleanly and then throw `ClassNotFoundException` or `NoClassDefFoundError` at startup.
 
 ```mermaid
 flowchart LR
@@ -22,23 +22,23 @@ flowchart LR
     D --> E[Java classloader]
     E --> F[Netty classes]
     F --> G[Native library loader]
-    G --> H[OS và CPU]
+    G --> H[OS and CPU]
 ```
 
-Classpath biên dịch chứa các lớp mà compiler cần để kiểm tra kiểu và liên kết tham chiếu. Runtime classpath phải chứa các lớp thực sự được nạp khi chương trình chạy, cùng những tài nguyên mà thư viện cần. Với Netty, runtime classpath còn có thể chứa các file native được đóng gói bên trong JAR để thư viện giải nén và nạp vào tiến trình.
+The compile classpath holds classes the compiler needs for type checking and reference resolution. The runtime classpath must hold the actual classes loaded at runtime along with resources libraries require. With Netty, the runtime classpath may also contain native files packaged inside JARs for the library to extract and load into the process.
 
-Ví dụ, mã nguồn có thể tham chiếu `io.netty.channel.nio.NioEventLoopGroup` và `io.netty.channel.socket.nio.NioSocketChannel`. Các lớp này thuộc những module Netty tương ứng. Nếu dependency chỉ có ở cấu hình compile nhưng bị loại khỏi gói triển khai, JVM sẽ không tìm thấy chúng khi tạo event loop hoặc channel.
+For instance, source code may reference `io.netty.channel.nio.NioEventLoopGroup` and `io.netty.channel.socket.nio.NioSocketChannel`. Those classes belong to their respective Netty modules. If the dependency is present only at compile time and omitted from the deployment package, the JVM cannot find them when instantiating event loops or channels.
 
-Một lỗi khác xuất hiện khi nhiều module Netty dùng các phiên bản khác nhau. Chẳng hạn, `netty-transport` được nạp từ một phiên bản nhưng `netty-handler` lại đến từ phiên bản khác. Các lớp vẫn có thể được tìm thấy, nhưng chữ ký phương thức không còn tương thích và ứng dụng gặp `NoSuchMethodError`, `AbstractMethodError` hoặc lỗi liên kết tương tự.
+Another failure mode occurs when Netty modules resolve to different versions. For example, `netty-transport` loads from one version while `netty-handler` comes from another. Classes may still be found, yet method signatures no longer match and the application hits `NoSuchMethodError`, `AbstractMethodError`, or similar linkage errors.
 
-### Giữ phiên bản các module Netty đồng bộ
+### Keeping Netty Module Versions Aligned
 
-Netty được chia thành nhiều artifact như `netty-common`, `netty-buffer`, `netty-transport`, `netty-codec`, `netty-handler` và các module transport cụ thể. Hãy quản lý phiên bản tập trung bằng Netty BOM thay vì khai báo phiên bản độc lập cho từng module.
+Netty is divided into multiple artifacts such as `netty-common`, `netty-buffer`, `netty-transport`, `netty-codec`, `netty-handler`, and specific transport modules. Manage versions centrally with the Netty BOM instead of declaring independent versions on each module.
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
-<!-- Định nghĩa netty.version tại cấu hình quản lý phiên bản của dự án. -->
+<!-- Define netty.version in the project's version management configuration. -->
 <dependencyManagement>
     <dependencies>
         <dependency>
@@ -67,44 +67,44 @@ Ví dụ Maven:
 </dependencies>
 ```
 
-Trong dự án thực tế, `${netty.version}` phải được định nghĩa tại một nơi quản lý phiên bản của dự án bằng một bản phát hành Netty đã được kiểm tra. Không dùng giá trị minh họa hoặc trộn các phiên bản `4.1.x` khác nhau giữa các module. BOM giúp dependency management nhất quán; nó không tự bảo đảm mọi thư viện bên thứ ba khác trong ứng dụng đều tương thích.
+In production projects, `${netty.version}` must be defined in one central version-management location using a tested Netty release. Never use placeholder values or mix different `4.1.x` versions across modules. A BOM keeps dependency management consistent; it does not automatically guarantee compatibility across every third-party library in the application.
 
-Có thể kiểm tra dependency graph đã phân giải bằng:
+Inspect the resolved dependency graph with:
 
 ```bash
 mvn dependency:tree -Dincludes=io.netty
 ```
 
-Hãy xem cả dependency trực tiếp lẫn dependency bắc cầu. Nếu một thư viện khác kéo vào phiên bản Netty cũ, cần xử lý bằng dependency management hoặc exclusion có chủ đích, rồi kiểm tra lại graph.
+Check both direct and transitive dependencies. If another library pulls in an older Netty version, resolve it via dependency management or deliberate exclusions, then re-inspect the graph.
 
-## 2. Chọn cách phân phối: thin JAR hay fat JAR
+## 2. Choosing Distribution Packaging: Thin JAR vs. Fat JAR
 
-Classpath là cách JVM tìm dependency; định dạng gói quyết định dependency được phân phối như thế nào.
+The classpath tells the JVM how to find dependencies; the package format determines how dependencies are distributed.
 
-| Cách đóng gói | Cấu trúc thường gặp | Khi phù hợp | Điểm cần kiểm tra |
+| Packaging Approach | Typical Structure | When Appropriate | What to Verify |
 |---|---|---|---|
-| Thin JAR | JAR ứng dụng riêng, dependency nằm trong thư mục `lib/` hoặc được runtime cung cấp | Máy chủ có quy trình triển khai và quản lý dependency rõ ràng | Lệnh khởi chạy phải dựng đúng classpath; mọi dependency phải được phát hành cùng ứng dụng |
-| Fat JAR / uber JAR | Lớp ứng dụng và nội dung dependency được gộp vào một JAR | Muốn phân phối một artifact đơn giản | Tài nguyên trùng tên, service descriptor, chữ ký JAR và native resource cần được xử lý đúng |
-| Container image | JAR và dependency nằm trong image cùng JRE/JDK và hệ điều hành nền | Triển khai dịch vụ nhất quán theo môi trường | Image phải phù hợp với kiến trúc CPU, ABI hệ thống và native library được đóng gói |
+| Thin JAR | Application JAR alone; dependencies sit in `lib/` or are provided by runtime | Servers with explicit deployment and dependency-management pipelines | Launch command must construct the right classpath; all dependencies must ship with the app |
+| Fat JAR / uber JAR | Application classes and dependency contents merged into one JAR | Simple single-artifact distribution | Colliding resource paths, service descriptors, JAR signatures, and native resources must be handled properly |
+| Container image | JARs and dependencies packaged inside an image with JRE/JDK and base OS | Consistent environment-matched service deployment | Image must match CPU architecture, system ABI, and packaged native libraries |
 
-Với thin JAR, một cách khởi chạy phổ biến là đặt dependency trong `lib/` và đưa toàn bộ thư mục đó vào classpath. Cú pháp classpath khác nhau giữa Windows và Unix-like systems; script khởi chạy nên tạo classpath phù hợp với nền tảng thay vì giả định dấu phân cách luôn giống nhau.
+With a thin JAR, a common launch setup places dependencies in `lib/` and includes that entire directory on the classpath. Classpath syntax differs between Windows and Unix-like systems; launch scripts should construct platform-appropriate classpaths rather than assuming identical separators everywhere.
 
-Với fat JAR, công cụ đóng gói phải kết hợp nội dung của nhiều JAR. Đây không đơn giản là nối các file lại với nhau: nhiều dependency có thể chứa cùng đường dẫn tài nguyên, chẳng hạn `META-INF/services/...`, file cấu hình hoặc metadata. Nếu công cụ chỉ giữ một bản, hành vi lúc chạy có thể thay đổi dù tất cả class file vẫn tồn tại.
+With a fat JAR, the packaging tool merges contents from many JARs. This is not mere file concatenation: multiple dependencies may share identical resource paths such as `META-INF/services/...`, configuration files, or metadata. If the tool blindly keeps only one copy, runtime behavior can change even though every class file is present.
 
-## 3. Shading giải quyết vấn đề gì?
+## 3. What Problem Does Shading Solve?
 
-Shading là quá trình đưa dependency vào artifact ứng dụng và, nếu cần, đổi package của một số dependency. Có hai mục đích chính:
+Shading bundles dependencies into the application artifact and, if necessary, renames packages of certain dependencies. It serves two main goals:
 
-1. Tạo một artifact triển khai thuận tiện, thường là uber JAR.
-2. Cô lập một thư viện bên thứ ba khỏi phiên bản cùng tên do ứng dụng khác hoặc plugin khác cung cấp.
+1. Creating a convenient single deployment artifact, typically an uber JAR.
+2. Isolating a third-party library from another version with the same name supplied by another application or plugin.
 
-Ví dụ, hai plugin trong cùng một tiến trình có thể cần hai phiên bản khác nhau của một thư viện JSON. Relocation có thể đổi package của bản thư viện được đóng gói trong một plugin để giảm xung đột tên lớp.
+For example, two plugins inside the same process might require two incompatible versions of a JSON library. Relocation rewrites the package of the library bundled in one plugin to avoid class-name collisions.
 
-Shading không tự sửa được mọi xung đột. Nếu hai dependency dùng cùng một native library, cùng một giao thức hoặc cùng một tài nguyên toàn cục, đổi package Java chưa chắc cô lập được chúng. Shading cũng không thay thế việc quản lý phiên bản và kiểm tra tương thích.
+Shading does not automatically fix every conflict. If two dependencies rely on the same native library, protocol, or global resource, renaming Java packages may not isolate them. Nor does shading replace version management and compatibility testing.
 
-### Ví dụ cấu hình Maven Shade Plugin
+### Example Maven Shade Plugin Configuration
 
-Đoạn cấu hình sau minh họa việc tạo uber JAR, gộp service descriptor và ghi `Main-Class` vào manifest:
+The configuration below demonstrates building an uber JAR, merging service descriptors, and setting `Main-Class` in the manifest:
 
 ```xml
 <plugin>
@@ -141,15 +141,15 @@ Shading không tự sửa được mọi xung đột. Nếu hai dependency dùng
 </plugin>
 ```
 
-`${maven-shade-plugin.version}` cần được định nghĩa tập trung trong dự án. `ServicesResourceTransformer` gộp các file `META-INF/services/*` để các provider của `ServiceLoader` không bị mất khi nhiều JAR có cùng descriptor. `ManifestResourceTransformer` thiết lập lớp bắt đầu khi chạy bằng `java -jar`.
+`${maven-shade-plugin.version}` should be defined centrally in the project. `ServicesResourceTransformer` merges `META-INF/services/*` files so `ServiceLoader` providers are not lost when multiple JARs carry the same descriptor. `ManifestResourceTransformer` sets the entry-point class when running with `java -jar`.
 
-Các file chữ ký như `.SF`, `.DSA`, `.RSA` hoặc `.EC` xác thực nội dung JAR gốc. Khi Shade thay đổi nội dung JAR, chữ ký cũ không còn xác thực được artifact mới, vì vậy các file chữ ký đó thường phải được loại khỏi gói đã shade. Việc loại chữ ký không có nghĩa là bỏ qua yêu cầu bảo toàn license và notice của dependency; hãy giữ lại thông tin giấy phép theo chính sách phân phối của dự án.
+Signature files such as `.SF`, `.DSA`, `.RSA`, or `.EC` validate original JAR contents. Because Shade modifies JAR contents, old signatures no longer validate the new artifact, so those signature files usually must be excluded from the shaded package. Excluding signatures does not mean dropping dependency license and notice obligations; preserve license notices per project distribution policy.
 
-Không dùng filter rộng kiểu loại toàn bộ `META-INF/**` mà không kiểm tra. Cách đó có thể xóa service descriptor, metadata hoặc native resource mà Netty cần. Đặc biệt, kiểm tra `META-INF/native/**` trong artifact cuối nếu ứng dụng sử dụng native transport hoặc native TLS.
+Never apply broad filters like excluding all of `META-INF/**` unchecked. That can strip service descriptors, metadata, or native resources Netty relies on. In particular, inspect `META-INF/native/**` inside the final artifact if the application uses native transports or native TLS.
 
-### Relocation: đổi tên package có kiểm soát
+### Relocation: Controlled Package Renaming
 
-Ví dụ relocation một thư viện bên thứ ba:
+Example relocating a third-party library:
 
 ```xml
 <relocations>
@@ -160,31 +160,31 @@ Ví dụ relocation một thư viện bên thứ ba:
 </relocations>
 ```
 
-Sau relocation, bytecode tham chiếu package mới. Tuy nhiên, các tên lớp được lưu dưới dạng chuỗi trong file cấu hình, annotation, reflection hoặc service descriptor có thể cần xử lý riêng. Hãy kiểm tra những điểm tra cứu lớp theo tên, đồng thời kiểm tra tài nguyên và metadata mà thư viện đọc lúc chạy.
+After relocation, bytecode references the new package. However, class names stored as strings in configuration files, annotations, reflection calls, or service descriptors may require special handling. Inspect string-based class lookups alongside resources and metadata read at runtime.
 
-Với Netty, không nên mặc định relocation toàn bộ package `io.netty`. Netty có nhiều module liên kết chặt chẽ, cơ chế phát hiện nền tảng, tải native library và tài nguyên nội bộ. Thay đổi namespace của một phần hoặc toàn bộ Netty có thể làm lệch tham chiếu giữa các module hoặc khiến đường dẫn tài nguyên không còn khớp. Chỉ cân nhắc relocation Netty khi có yêu cầu cô lập cụ thể, hiểu rõ cách phiên bản đang dùng tải native resource, và có kiểm thử trên artifact cuối cùng ở từng nền tảng triển khai.
+For Netty, do not relocate the entire `io.netty` package by default. Netty has tightly coupled modules, platform detection, native library loading, and internal resources. Renaming part or all of Netty's namespace can break cross-module references or mismatch resource paths. Consider relocating Netty only when a concrete isolation requirement demands it, you thoroughly understand how your version loads native resources, and you test the final artifact on every target deployment platform.
 
-Tùy chọn rút gọn JAR theo phân tích bytecode cũng cần thận trọng. Một lớp được nạp qua reflection, `ServiceLoader`, tên cấu hình hoặc registry động có thể không được công cụ nhận ra là đang được sử dụng. Nếu bật tính năng minimize, phải có kiểm thử bao phủ các đường nạp động và các codec/provider được cấu hình lúc chạy.
+Bytecode-analysis JAR minimization options also warrant caution. Classes loaded via reflection, `ServiceLoader`, configuration strings, or dynamic registries may appear unused to static analysis. When enabling minimization, test all dynamic loading paths and runtime-configured codecs/providers.
 
-## 4. Native dependency trong Netty
+## 4. Native Dependencies in Netty
 
-Netty có thể chạy bằng transport NIO thuần Java. Trên một số nền tảng, Netty còn cung cấp native transport để tận dụng API của hệ điều hành. Native transport và native TLS là hai lựa chọn độc lập.
+Netty can run on pure-Java NIO transport. On select platforms, Netty also supplies native transports to leverage OS APIs. Native transport and native TLS are two independent choices.
 
-### NIO, epoll và kqueue
+### NIO, epoll, and kqueue
 
-| Transport | Nền tảng chính | Đặc điểm |
+| Transport | Primary Platforms | Characteristics |
 |---|---|---|
-| NIO | Các nền tảng JVM hỗ trợ Java NIO | Lựa chọn di động, không cần native transport riêng |
-| epoll | Linux | Dùng API epoll của Linux; cần native library tương thích |
-| kqueue | macOS và một số hệ BSD được hỗ trợ | Dùng API kqueue; cần native library tương thích |
+| NIO | JVM platforms supporting Java NIO | Portable option, requires no separate native transport |
+| epoll | Linux | Uses Linux epoll API; requires compatible native library |
+| kqueue | macOS and supported BSD systems | Uses kqueue API; requires compatible native library |
 
-Các lớp thường gặp gồm `NioEventLoopGroup` và `NioSocketChannel` cho NIO; `EpollEventLoopGroup`, `EpollSocketChannel` và `EpollServerSocketChannel` cho epoll; `KQueueEventLoopGroup` và các channel tương ứng cho kqueue.
+Common classes include `NioEventLoopGroup` and `NioSocketChannel` for NIO; `EpollEventLoopGroup`, `EpollSocketChannel`, and `EpollServerSocketChannel` for epoll; `KQueueEventLoopGroup` and matching channels for kqueue.
 
-Native transport không phải là điều kiện để Netty hoạt động. Nếu ứng dụng không có native library tương thích, NIO vẫn là phương án dự phòng hợp lý trong nhiều dịch vụ. Chỉ chọn native transport khi lợi ích trên workload thực tế đã được đo và môi trường triển khai có thể cung cấp đúng binary.
+Native transports are not mandatory for Netty to work. If no compatible native library is available, NIO remains a sensible fallback for many services. Choose native transports only when real-workload measurements prove a clear benefit and deployment environments provide the exact matching binary.
 
-### Khai báo epoll theo nền tảng triển khai
+### Declaring epoll for the Deployment Platform
 
-Ví dụ dependency cho Linux x86-64:
+Example dependency for Linux x86-64:
 
 ```xml
 <dependency>
@@ -194,13 +194,13 @@ Ví dụ dependency cho Linux x86-64:
 </dependency>
 ```
 
-Đây là ví dụ cho một đích triển khai cụ thể. Classifier phải khớp với hệ điều hành và kiến trúc CPU mà ứng dụng sẽ chạy. Các bản phát hành Netty có thể hỗ trợ các classifier khác nhau; hãy kiểm tra artifact của đúng phiên bản đang quản lý. Một bản build dành cho Linux x86-64 không thể được xem là gói native dùng chung cho Windows, macOS hoặc Linux ARM64.
+This example targets one specific deployment platform. The classifier must match the OS and CPU architecture where the application runs. Different Netty releases may support different classifiers; inspect artifacts for your exact managed version. A Linux x86-64 build is not a universal native package for Windows, macOS, or Linux ARM64.
 
-Nếu mã nguồn tham chiếu trực tiếp các lớp `Epoll*`, dependency cần có mặt trong classpath biên dịch. Nếu ứng dụng muốn tùy chọn native transport theo môi trường nhưng không muốn liên kết trực tiếp với các lớp nền tảng, có thể tách phần lựa chọn transport thành module riêng hoặc dùng một abstraction/provider được kiểm soát. Khi đó cần thiết kế rõ cách provider được phát hiện và cách fallback được thực hiện.
+If source code directly references `Epoll*` classes, the dependency must exist on the compile classpath. If the application wants optional native transport per environment without coupling directly to platform classes, extract transport selection into a separate module or controlled abstraction/provider. Define explicitly how providers are discovered and how fallback behaves.
 
-### Chọn epoll khi có thể, fallback về NIO
+### Selecting epoll When Available, Falling Back to NIO
 
-Ví dụ sau chọn transport cho một TCP server. Nó giả định dependency chứa lớp epoll đã có trên classpath; native library có thể vẫn không tải được trên nền tảng hiện tại.
+The example below selects a transport for a TCP server. It assumes the epoll dependency is present on the classpath; loading the native library may still fail on the current host platform.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -235,7 +235,7 @@ public final class TcpServer {
             Channel server = new ServerBootstrap()
                     .group(bossGroup, workerGroup)
                     .channel(serverChannelClass)
-                    // .childHandler(...) cấu hình pipeline cho kết nối mới
+                    // .childHandler(...) configures the pipeline for new connections
                     .bind(port)
                     .sync()
                     .channel();
@@ -252,15 +252,15 @@ public final class TcpServer {
 }
 ```
 
-Trong ứng dụng hoàn chỉnh, hãy đặt `.childHandler(...)` để cài pipeline cho từng kết nối. Nếu dùng datagram hoặc client channel, chọn lớp channel tương ứng với transport thay vì dùng lớp server socket trong ví dụ.
+In a complete application, configure `.childHandler(...)` to set up each connection's pipeline. For datagram or client channels, select the corresponding channel classes rather than the server socket class shown here.
 
-`Epoll.isAvailable()` cho biết Netty có thể dùng epoll trong tiến trình hiện tại hay không. Khi trả về `false`, `Epoll.unavailabilityCause()` cung cấp nguyên nhân để ghi log. Nên ghi rõ transport thực tế được chọn khi ứng dụng khởi động; nếu production dự kiến dùng epoll nhưng liên tục fallback về NIO, cần phát hiện điều đó qua log hoặc metric.
+`Epoll.isAvailable()` checks whether Netty can use epoll in the current process. When `false`, `Epoll.unavailabilityCause()` exposes the reason for logging. Explicitly log the selected transport at startup; if production expects epoll yet silently falls back to NIO, detect that via logs or metrics.
 
-### Native TLS là một lựa chọn riêng
+### Native TLS Is a Separate Choice
 
-Netty hỗ trợ TLS qua provider JDK và provider dựa trên OpenSSL/BoringSSL thông qua `netty-tcnative`. Việc ứng dụng dùng epoll không đồng nghĩa TLS đang dùng OpenSSL; ngược lại, có thể dùng native TLS cùng transport NIO.
+Netty supports TLS via the JDK provider or an OpenSSL/BoringSSL-backed provider via `netty-tcnative`. Using epoll does not imply TLS uses OpenSSL; conversely, native TLS can be paired with NIO transport.
 
-Ví dụ chọn provider TLS theo khả năng sẵn có:
+Example selecting the TLS provider by availability:
 
 ```java
 import io.netty.handler.ssl.OpenSsl;
@@ -277,120 +277,120 @@ SslContext sslContext = SslContextBuilder.forServer(certificateFile, privateKeyF
         .build();
 ```
 
-Đoạn mã cần được đặt trong phần khởi tạo TLS phù hợp với server và đường dẫn chứng thư thực tế. Nếu OpenSSL không sẵn có, provider JDK là fallback; ứng dụng vẫn phải kiểm tra phiên bản TLS, cipher suite, chứng thư, private key và chính sách bảo mật của môi trường. Đừng xem việc `OpenSsl.isAvailable()` trả về `true` là bằng chứng cấu hình TLS đã an toàn hoặc đã đúng yêu cầu.
+Place this code inside the server's TLS initialization with actual certificate paths. When OpenSSL is unavailable, the JDK provider serves as fallback; the application must still verify TLS versions, cipher suites, certificates, private keys, and security policies. Never treat `OpenSsl.isAvailable()` returning `true` as proof that TLS configuration is secure or compliant.
 
-Khi dùng `netty-tcnative-boringssl-static` hoặc artifact tcnative có classifier nền tảng, cần kiểm tra cách phát hành của đúng phiên bản và tập nền tảng được hỗ trợ. Native TLS có vòng đời và binary riêng; nó không được thay thế bởi dependency epoll.
+When using `netty-tcnative-boringssl-static` or platform-classified tcnative artifacts, verify how your exact version is published and which platforms are supported. Native TLS has its own lifecycle and binaries; an epoll dependency does not supply it.
 
-## 5. Những điều kiện môi trường ảnh hưởng đến native library
+## 5. Environmental Conditions Affecting Native Libraries
 
-Một classifier đúng tên vẫn chưa đủ để bảo đảm native library tải được. Cần xem xét toàn bộ môi trường thực thi:
+Having the right classifier name is still not enough to guarantee a native library loads. Consider the full runtime environment:
 
-- **Hệ điều hành và kiến trúc CPU:** Linux x86-64, Linux ARM64 và macOS ARM64 cần binary phù hợp. Không suy ra kiến trúc từ máy build nếu artifact sẽ chạy ở máy khác.
-- **ABI và libc:** image Linux dùng glibc và image dùng musl có thể không tương thích với cùng một binary. Kiểm tra yêu cầu ABI của native artifact và base image cuối cùng.
-- **Quyền truy cập filesystem:** Netty có thể cần giải nén native resource ra thư mục tạm trước khi nạp. Thư mục không ghi được, mount với chính sách thực thi hạn chế hoặc môi trường container quá chặt có thể làm bước này thất bại.
-- **Classloader:** ứng dụng plugin hoặc application server có thể nạp nhiều bản Netty qua các classloader khác nhau. Điều đó có thể gây xung đột lớp và vấn đề khi tải native library.
-- **Artifact thực sự được triển khai:** dependency có trên máy phát triển không chứng minh nó đã được đưa vào image hoặc thư mục phát hành.
+- **OS and CPU architecture:** Linux x86-64, Linux ARM64, and macOS ARM64 require matching binaries. Never assume build-host architecture matches target runtime hosts.
+- **ABI and libc:** glibc-based Linux images and musl-based images may be incompatible with the same binary. Check ABI requirements for the native artifact and final base image.
+- **Filesystem permissions:** Netty may extract native resources into a temporary directory before loading. Non-writable directories, `noexec` mount restrictions, or locked-down containers can break this step.
+- **Classloaders:** plugin hosts or application servers may load multiple Netty copies across separate classloaders. That can trigger class conflicts and native-library loading issues.
+- **Actual deployed artifacts:** having a dependency on a developer machine does not prove it made it into the container image or release directory.
 
-Đặc biệt, hãy kiểm tra native resource sau bước shading và sau khi tạo container image. Một dependency native có trong dependency tree nhưng bị filter loại khỏi JAR cuối vẫn không thể được nạp lúc chạy.
+Specifically, inspect native resources after shading and after building container images. A native dependency present in the dependency tree yet stripped by a packaging filter from the final JAR cannot load at runtime.
 
-## 6. Chọn cấu hình tích hợp theo kiểu ứng dụng
+## 6. Choosing Packaging Configurations by Application Type
 
-| Bối cảnh | Cấu hình thường phù hợp | Lý do và đánh đổi |
+| Context | Typical Suitable Setup | Rationale and Trade-offs |
 |---|---|---|
-| Dịch vụ Netty triển khai trên một nền tảng Linux cố định | Thin JAR hoặc container image, quản lý Netty bằng BOM, thêm epoll đúng classifier nếu benchmark chứng minh có ích | Dependency graph dễ kiểm tra; native binary có thể gắn với nền tảng triển khai |
-| Ứng dụng cần chạy trên nhiều hệ điều hành | Thin JAR với NIO làm mặc định; đóng gói native transport theo từng bản phân phối nếu cần | Giảm rủi ro nạp nhầm native binary; phải quản lý nhiều biến thể phát hành nếu bật native transport |
-| Ứng dụng yêu cầu một file JAR để triển khai | Fat JAR bằng Shade, gộp service descriptor và giữ native resource | Phân phối đơn giản; cần kiểm thử kỹ nội dung sau khi gộp |
-| Plugin chạy trong tiến trình có nhiều dependency version | Cô lập dependency bên thứ ba bằng classloader hoặc relocation có chọn lọc | Giảm xung đột package; tăng độ phức tạp với reflection, service và native loading |
-| Dịch vụ cần native TLS | Thêm tcnative phù hợp, kiểm tra provider thực tế và fallback JDK | TLS provider được kiểm soát riêng với transport; binary phải tương thích môi trường |
+| Netty service deployed on one fixed Linux platform | Thin JAR or container image, manage Netty with BOM, add matching epoll classifier if benchmarks justify it | Clean dependency graph inspection; native binaries tie to target platform |
+| Multi-OS application | Thin JAR defaulting to NIO; package native transports per target distribution if needed | Reduces risk of loading wrong native binaries; requires managing multiple distribution variants if native is enabled |
+| Single-JAR deployment requirement | Fat JAR via Shade, merge service descriptors, preserve native resources | Simple distribution; requires thorough verification of merged contents |
+| Plugin running in a host with conflicting dependency versions | Isolate third-party dependencies via classloaders or selective relocation | Reduces package collisions; increases reflection, service, and native-loading complexity |
+| Service requiring native TLS | Add appropriate tcnative, verify actual provider and JDK fallback | TLS provider controlled independently from transport; binary must match host environment |
 
-Một quy tắc ra quyết định thực dụng là bắt đầu từ NIO và dependency Java cần thiết. Sau đó đo tải CPU, số kết nối, độ trễ và thông lượng trên môi trường gần production. Nếu epoll hoặc native TLS mang lại lợi ích đủ rõ, thêm đúng native artifact cho từng đích triển khai và duy trì đường fallback hoặc cơ chế fail-fast theo yêu cầu vận hành.
+A pragmatic rule of thumb is starting with NIO and pure-Java dependencies. Then measure CPU, connection count, latency, and throughput in a production-like environment. If epoll or native TLS yields clear measurable gains, add the matching native artifact for each target deployment and maintain either a fallback path or fail-fast startup per operational policy.
 
-Nếu native transport là yêu cầu bắt buộc của hệ thống, fallback im lặng có thể che giấu cấu hình triển khai sai. Trong trường hợp đó, kiểm tra lúc khởi động và dừng ứng dụng với thông báo rõ ràng khi native transport không sẵn có. Nếu native transport chỉ là tối ưu tùy chọn, fallback về NIO thường giúp ứng dụng dễ chạy trên nhiều môi trường hơn.
+If native transport is mandatory for the system, silent fallback can mask misconfigured deployments. In that case, check at startup and fail fast with a clear message when native transport is unavailable. If native transport is only an optional optimization, falling back to NIO keeps the app portable across more environments.
 
-## 7. Quy trình kiểm tra artifact trước khi phát hành
+## 7. Pre-Release Artifact Verification Workflow
 
-Kiểm tra ở cấp dependency graph, nội dung gói và runtime. Mỗi bước trả lời một câu hỏi khác nhau.
+Verify at three levels: dependency graph, package contents, and runtime. Each step answers a different question.
 
-### Bước 1: kiểm tra dependency graph
+### Step 1: Inspect the Dependency Graph
 
 ```bash
 mvn dependency:tree -Dincludes=io.netty
 ```
 
-Xác nhận các module Netty được phân giải về cùng một dòng phiên bản. Xem classifier native có đúng với đích triển khai không và có dependency bị exclusion ngoài dự kiến không.
+Confirm Netty modules resolve to the same version line. Verify native classifiers match the deployment target and no unexpected exclusions exist.
 
-### Bước 2: kiểm tra nội dung JAR
+### Step 2: Inspect JAR Contents
 
 ```bash
 jar tf target/application.jar
 ```
 
-Với fat JAR, kiểm tra lớp Netty, service descriptor và các đường dẫn native resource cần thiết. Nếu công cụ đóng gói đặt dependency trong thư mục con hoặc dùng định dạng executable JAR riêng, hãy dùng đúng cấu trúc của định dạng đó để kiểm tra.
+For fat JARs, check Netty classes, service descriptors, and required native resource paths. If your packager places dependencies in subdirectories or uses a custom executable JAR layout, inspect using that layout's structure.
 
-### Bước 3: chạy artifact cuối trong môi trường đích
+### Step 3: Run the Final Artifact in the Target Environment
 
-Chạy chính artifact sẽ phát hành trong image hoặc hệ điều hành tương ứng. Không chỉ chạy từ IDE hay classpath của Maven, vì hai môi trường đó có thể cung cấp dependency mà gói phát hành đang thiếu.
+Execute the exact release artifact inside the target image or OS. Do not test solely from an IDE or Maven's classpath, as both can supply dependencies missing from the final package.
 
-Khi ứng dụng khởi động, ghi nhận:
+At startup, log:
 
-- Phiên bản Netty được sử dụng.
-- Transport đã chọn: NIO, epoll hay kqueue.
-- Nguyên nhân native transport không khả dụng, nếu có.
-- TLS provider đã chọn: JDK hay OpenSSL.
-- Phiên bản Java, hệ điều hành và kiến trúc runtime.
+- Resolved Netty version.
+- Selected transport: NIO, epoll, or kqueue.
+- Unavailability cause if native transport is unavailable.
+- Selected TLS provider: JDK or OpenSSL.
+- Java version, OS, and runtime architecture.
 
-### Bước 4: kiểm tra hành vi thực tế
+### Step 4: Test Real Behavior
 
-Thực hiện smoke test cho cả kết nối thành công và đóng kết nối. Với TCP server, kiểm tra bind, accept, đọc/ghi, timeout và shutdown. Với UDP, kiểm tra gửi/nhận datagram và xử lý địa chỉ. Nếu dùng TLS, kiểm tra handshake, xác thực chứng thư, hostname verification và lỗi chứng thư không hợp lệ.
+Run smoke tests for both connection establishment and teardown. For TCP servers, verify bind, accept, read/write, timeouts, and shutdown. For UDP, verify sending/receiving datagrams and address handling. With TLS, verify handshakes, certificate validation, hostname verification, and invalid certificate rejection.
 
-Chạy thêm trên từng loại image hoặc kiến trúc mà sản phẩm cam kết hỗ trợ. Một bài test chạy tốt trên máy Linux x86-64 không xác nhận artifact tương thích với ARM64 hoặc image Alpine.
+Also test on every image flavor and architecture the product commits to supporting. A test passing on Linux x86-64 does not verify compatibility with ARM64 or Alpine images.
 
-## 8. Chẩn đoán lỗi đóng gói thường gặp
+## 8. Diagnosing Common Packaging Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh và xử lý |
+| Symptom | Possible Cause | How to Verify and Fix |
 |---|---|---|
-| `ClassNotFoundException` | Lớp không có trong runtime classpath hoặc bị thiếu trong artifact | Kiểm tra lệnh khởi chạy, dependency tree và nội dung JAR; bổ sung dependency runtime cần thiết |
-| `NoClassDefFoundError` | Dependency bị thiếu, hoặc lớp trước đó khởi tạo thất bại | Đọc nguyên nhân gốc trong stack trace; kiểm tra cả lỗi khởi tạo static và native loading |
-| `NoSuchMethodError` / `AbstractMethodError` | Các module hoặc thư viện phụ thuộc dùng phiên bản không tương thích | Kiểm tra dependency graph, BOM và dependency bắc cầu; đồng bộ phiên bản rồi build lại |
-| `UnsatisfiedLinkError` | Native library không có, sai kiến trúc/ABI, không giải nén được hoặc không nạp được | Xem `unavailabilityCause()`, classifier, libc, quyền thư mục tạm và nội dung `META-INF/native/**` |
-| `Epoll.isAvailable()` trả về `false` | Nền tảng không hỗ trợ hoặc native library không tải được | Ghi log `Epoll.unavailabilityCause()`; xác nhận môi trường và quyết định fallback hay fail-fast |
-| `ServiceLoader` không tìm thấy provider sau shading | Service descriptor bị ghi đè hoặc bị loại khỏi uber JAR | Dùng `ServicesResourceTransformer`, kiểm tra `META-INF/services/*` trong artifact cuối |
-| Ứng dụng hoạt động khi chạy từ IDE nhưng lỗi khi chạy JAR | IDE cung cấp classpath đầy đủ hơn gói phát hành | Chạy artifact đã build bằng đúng lệnh production; kiểm tra nội dung và manifest |
-| Lỗi chỉ xuất hiện trong container | Base image, kiến trúc CPU, libc, quyền filesystem hoặc thư mục tạm khác máy build | Kiểm tra từ chính image cuối; xác nhận ABI và quyền giải nén/nạp native library |
+| `ClassNotFoundException` | Class missing from runtime classpath or omitted from artifact | Check launch command, dependency tree, and JAR contents; add missing runtime dependency |
+| `NoClassDefFoundError` | Missing dependency, or earlier class initialization failed | Read root cause in stack trace; check static initializer and native-loading errors |
+| `NoSuchMethodError` / `AbstractMethodError` | Modules or libraries compiled against incompatible versions | Inspect dependency graph, BOM, and transitive dependencies; align versions and rebuild |
+| `UnsatisfiedLinkError` | Native library missing, wrong arch/ABI, failed to extract, or failed to load | Inspect `unavailabilityCause()`, classifier, libc, temp dir permissions, and `META-INF/native/**` |
+| `Epoll.isAvailable()` returns `false` | Unsupported platform or native library failed to load | Log `Epoll.unavailabilityCause()`; verify environment and decide fallback vs. fail-fast |
+| `ServiceLoader` misses providers after shading | Service descriptor overwritten or dropped from uber JAR | Add `ServicesResourceTransformer`; inspect `META-INF/services/*` in final artifact |
+| App works in IDE but fails via JAR | IDE supplies broader classpath than release package | Run built artifact using exact production command; check contents and manifest |
+| Errors appear only inside containers | Base image, CPU arch, libc, filesystem permissions, or temp dir differ from build host | Test inside the exact final image; verify ABI and native extraction/load permissions |
 
-Không nên xử lý `UnsatisfiedLinkError` bằng cách thêm ngẫu nhiên nhiều classifier vào một gói. Trước tiên xác định chính xác nền tảng runtime và native artifact mà Netty đang tìm. Đưa nhiều binary không tương thích vào cùng một gói có thể làm artifact lớn hơn và khiến việc chẩn đoán khó hơn.
+Do not treat `UnsatisfiedLinkError` by blindly stuffing multiple classifiers into one package. First identify the exact runtime platform and native artifact Netty looks for. Bundling multiple incompatible binaries bloats artifacts and complicates diagnostics.
 
-## 9. Các lỗi thiết kế cần tránh
+## 9. Packaging Mistakes to Avoid
 
-**Trộn phiên bản Netty.** Khai báo từng module với phiên bản riêng hoặc để dependency bắc cầu tự quyết định có thể tạo một graph không nhất quán. Dùng BOM và xác minh graph sau mỗi thay đổi dependency.
+**Mixing Netty versions.** Declaring individual module versions or letting transitive dependencies decide can yield an inconsistent graph. Use the BOM and verify the graph after every dependency edit.
 
-**Coi shading là cách sửa mọi xung đột.** Relocation chỉ thay đổi tên lớp và tham chiếu mà công cụ nhận diện được. Reflection, service descriptor, tài nguyên và native library vẫn cần được kiểm tra.
+**Treating shading as a universal conflict cure.** Relocation only rewrites class names and references visible to static analysis. Reflection, service descriptors, resources, and native libraries still require verification.
 
-**Loại toàn bộ metadata khi tạo fat JAR.** Các file trong `META-INF` có thể ảnh hưởng đến service discovery, license, multi-release JAR và native loading. Chỉ loại các mục đã xác định là không cần thiết.
+**Stripping all metadata when creating fat JARs.** Files inside `META-INF` affect service discovery, licenses, multi-release JARs, and native loading. Exclude only entries confirmed unnecessary.
 
-**Đóng gói native theo máy build.** Máy build và máy chạy có thể khác hệ điều hành hoặc CPU. Chọn classifier theo target deployment, không theo môi trường build một cách ngẫu nhiên.
+**Packaging natives based on the build host.** Build hosts and runtime hosts often differ in OS or CPU. Pick classifiers for the target deployment, not the local build environment arbitrarily.
 
-**Giả định native transport luôn nhanh hơn.** Hiệu năng còn phụ thuộc workload, cấu hình event loop, kích thước message, số kết nối, pipeline và giới hạn hệ điều hành. Benchmark trên tải đại diện trước khi chọn.
+**Assuming native transport is always faster.** Performance depends on workload, event loop tuning, message sizes, connection counts, pipeline design, and OS limits. Benchmark representative load first.
 
-**Fallback không được quan sát.** Nếu ứng dụng dự kiến dùng epoll nhưng thực tế chạy NIO, chỉ nhìn thấy server đã bind thành công sẽ bỏ sót khác biệt vận hành. Ghi log và metric cho transport/provider thực tế.
+**Unobserved fallbacks.** If an app expects epoll yet runs NIO, checking only that the server bound successfully misses operational differences. Log and emit metrics for the actual transport and provider in use.
 
-## 10. Bài tập áp dụng
+## 10. Applied Exercise
 
-Một dịch vụ TCP dùng Netty chạy tốt trên máy phát triển nhưng khi đóng gói thành uber JAR thì không tìm thấy provider TLS. Trên máy Linux x86-64, ứng dụng lại báo epoll không khả dụng và tự chuyển sang NIO.
+A Netty-based TCP service runs fine on a developer laptop, yet fails to locate the TLS provider when packaged as an uber JAR. On a Linux x86-64 host, the app also reports epoll unavailable and falls back to NIO.
 
-Hãy lập kế hoạch điều tra theo thứ tự sau:
+Plan an investigation in the following order:
 
-1. In dependency tree và xác nhận tất cả module Netty dùng cùng phiên bản.
-2. Kiểm tra `META-INF/services/*` trong uber JAR để xác định service descriptor có bị ghi đè hay mất không.
-3. Kiểm tra cấu hình Shade, đặc biệt các transformer và filter áp dụng cho `META-INF/**`.
-4. Xác minh dependency tcnative và native epoll có đúng artifact/classifier cho Linux x86-64 hay không.
-5. Kiểm tra native resource trong JAR cuối, quyền thư mục tạm và nguyên nhân mà `Epoll.unavailabilityCause()` trả về.
-6. Chạy lại artifact cuối trong chính container production, ghi nhận TLS provider và transport thực tế.
+1. Print the dependency tree and confirm all Netty modules resolve to the same version.
+2. Inspect `META-INF/services/*` inside the uber JAR to see if service descriptors were overwritten or dropped.
+3. Inspect Shade configuration, especially transformers and filters touching `META-INF/**`.
+4. Verify tcnative and native epoll dependencies use the right artifacts/classifiers for Linux x86-64.
+5. Check native resources inside the final JAR, temporary directory permissions, and the cause returned by `Epoll.unavailabilityCause()`.
+6. Re-run the final artifact inside the actual production container, logging the active TLS provider and transport.
 
-Kết quả cần phân biệt được ba vấn đề: provider Java có được phát hiện qua service metadata không, native TLS có tải được không, và native epoll có tương thích với môi trường Linux đang chạy không. Chúng có thể cùng xuất hiện trong một lần triển khai nhưng cần được xác minh độc lập.
+The findings must isolate three separate questions: whether Java providers are discovered via service metadata, whether native TLS loads, and whether native epoll matches the running Linux environment. All three can fail together in one deployment yet must be verified independently.
 
-## 11. Ghi nhớ khi thiết kế gói Netty
+## 11. Takeaways for Netty Packaging Design
 
-Classpath quyết định JVM nhìn thấy lớp nào; shading quyết định dependency được gộp và có thể được đổi package ra sao; native dependency quyết định tiến trình có thể nạp mã máy phù hợp với hệ điều hành và CPU hay không. Ba lớp này liên quan nhưng không thay thế nhau.
+The classpath governs which classes the JVM sees; shading governs how dependencies are bundled and optionally renamed; native dependencies determine whether the process can load machine code matching the OS and CPU. These three layers interact, yet none replaces the others.
 
-Hãy đồng bộ phiên bản bằng BOM, giữ nguyên các resource cần thiết khi shading, chọn native artifact theo nền tảng triển khai và kiểm tra chính artifact cuối trong runtime thật. Với transport và TLS, luôn quan sát provider đang hoạt động và quyết định rõ khi nào fallback là chấp nhận được. Cách làm đó giúp Netty được đóng gói nhất quán, dễ chẩn đoán và có thể triển khai lặp lại trên các môi trường đã cam kết hỗ trợ.
+Align versions via the BOM, preserve required resources when shading, match native artifacts to target platforms, and test the exact final artifact in the real runtime. For transport and TLS, always observe the active provider and decide explicitly when fallback is acceptable. Doing so keeps Netty packaging consistent, diagnosable, and repeatable across every supported environment.

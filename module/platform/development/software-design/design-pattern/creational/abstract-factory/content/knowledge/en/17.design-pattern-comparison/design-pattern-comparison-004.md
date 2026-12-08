@@ -1,24 +1,24 @@
-# Abstract Factory và Prototype khi sản phẩm được tạo bằng sao chép mẫu
+# Abstract Factory vs. Prototype When Products Are Created by Copying Prototypes
 
-Khi thiết kế phần mềm bằng **Abstract Factory**, ta thường nghĩ mỗi concrete factory sử dụng `new` để tạo một bộ sản phẩm thuộc cùng họ. Tuy nhiên, nếu các sản phẩm có cấu hình phức tạp hoặc cần dựa trên những đối tượng mẫu được chuẩn bị trước, factory cũng có thể **tạo sản phẩm bằng cách sao chép các prototype**.
+When designing software with **Abstract Factory**, we often imagine each concrete factory using `new` to create a suite of products belonging to the same family. However, if products have complex configurations or need to be based on pre-prepared sample objects, a factory can also **create products by copying prototypes**.
 
-Đây là điểm giao nhau giữa hai mẫu thiết kế khởi tạo:
+This is the intersection between two creational design patterns:
 
-- **Abstract Factory** xác định *những loại sản phẩm nào phải được tạo cùng một họ* và cung cấp interface để client yêu cầu chúng.
-- **Prototype** xác định *một đối tượng mới được tạo từ đối tượng mẫu nào và sao chép như thế nào*, thay vì bắt buộc client biết constructor của lớp cụ thể.
+- **Abstract Factory** defines *which product types must be created together in a family* and provides an interface for clients to request them.
+- **Prototype** defines *which template object a new object is created from and how it is copied*, instead of forcing the client to know the concrete class constructor.
 
-Hai mẫu giải quyết **hai khía cạnh khác nhau của quá trình khởi tạo**. Chúng có thể được sử dụng độc lập hoặc kết hợp: một **concrete abstract factory lưu các prototype tương thích**, rồi mỗi phương thức tạo trả về một bản sao của prototype tương ứng.
+The two patterns address **two different aspects of instantiation**. They can be used independently or combined: a **concrete abstract factory stores compatible prototypes**, and each creation method returns a copy of the corresponding prototype.
 
-## 1. Nhận diện nhu cầu trước khi chọn mẫu
+## 1. Identifying the Need Before Choosing a Pattern
 
-Giả sử ứng dụng có hai chủ đề giao diện: **Light** và **Dark**. Mỗi chủ đề cần một `Button` và một `Dialog`. Các sản phẩm trong cùng một màn hình phải dùng cùng chủ đề để phối hợp nhất quán.
+Suppose an application has two UI themes: **Light** and **Dark**. Each theme requires a `Button` and a `Dialog`. Products on the same screen must share the same theme to coordinate consistently.
 
-| Loại sản phẩm / Họ sản phẩm | Light | Dark |
+| Product type / Product family | Light | Dark |
 | --- | --- | --- |
-| `Button` | Nút Light với màu và style Light | Nút Dark với màu và style Dark |
-| `Dialog` | Hộp thoại Light | Hộp thoại Dark |
+| `Button` | Light button with Light color and styles | Dark button with Dark color and styles |
+| `Dialog` | Light dialog | Dark dialog |
 
-Nếu chỉ quan tâm đến việc chọn **cặp nút và hộp thoại theo chủ đề**, Abstract Factory là ứng viên trực tiếp:
+If your main concern is selecting the **themed button and dialog pair**, Abstract Factory is the direct candidate:
 
 ```java
 interface UiFactory {
@@ -27,42 +27,42 @@ interface UiFactory {
 }
 ```
 
-Mỗi factory có trách nhiệm tạo các sản phẩm tương thích trong một cột của bảng. Cách tạo bên trong có thể là gọi constructor, gọi builder, lấy từ pool hoặc sao chép từ prototype, miễn là hợp đồng của sản phẩm và factory được giữ đúng.
+Each factory is responsible for creating compatible products in one column of the table. The internal creation mechanism can call a constructor, invoke a builder, pull from a pool, or copy from a prototype, as long as the product and factory contracts are upheld.
 
-Nếu vấn đề chỉ là **tạo thêm một nút đã cấu hình giống nút mẫu**, Prototype có thể đủ:
+If the problem is simply **creating another button configured like an existing template button**, Prototype may be enough:
 
 ```java
 Button newButton = buttonPrototype.copy();
 ```
 
-Đoạn mã đó không tự định nghĩa một *họ* sản phẩm hoặc quy tắc phối hợp giữa nút và hộp thoại. Để giải quyết bài toán họ sản phẩm, ta cần thêm Abstract Factory hoặc một cơ chế khác quản lý lựa chọn các đối tượng tương thích.
+That snippet does not by itself define a product *family* or coordination rules between buttons and dialogs. To solve the product-family problem, you also need Abstract Factory or another mechanism managing compatible object selection.
 
-## 2. So sánh trực diện Abstract Factory và Prototype
+## 2. Direct Comparison: Abstract Factory vs. Prototype
 
-| Tiêu chí | Abstract Factory | Prototype |
+| Criterion | Abstract Factory | Prototype |
 | --- | --- | --- |
-| Mục đích | Tạo các **họ sản phẩm có liên quan** thông qua những interface sản phẩm | Tạo đối tượng mới bằng cách **sao chép một đối tượng mẫu** |
-| Đơn vị trừu tượng hóa | Họ sản phẩm, ví dụ `Button` + `Dialog` cùng chủ đề | Đối tượng mẫu và thao tác sao chép |
-| Client biết gì? | Interface factory và interface các loại sản phẩm | Hợp đồng sao chép của prototype; có thể không biết lớp cụ thể |
-| Quyết định biến thể | Chọn một concrete factory đại diện cho một họ | Chọn hoặc truyền một prototype để sao chép |
-| Điểm mở rộng tự nhiên | Thêm một concrete factory cho họ mới khi các loại sản phẩm đã ổn định | Đưa vào hoặc thay đổi prototype, có thể ngay lúc chạy |
-| Khó khăn đặc trưng | Thêm **loại sản phẩm mới** thường ảnh hưởng nhiều concrete factory | Sao chép đúng **trạng thái lồng nhau, định danh, tài nguyên và quan hệ tham chiếu** |
-| Quan hệ tương thích | Mỗi concrete factory phải cung cấp các sản phẩm cùng họ | Bản sao phải thỏa hợp đồng của loại sản phẩm; Prototype tự nó không bảo đảm nhiều prototype khác loại tương thích |
-| Có buộc dùng `new`? | Không | Không; triển khai copy có thể dùng copy constructor, factory, tuần tự hóa phù hợp hoặc cơ chế khác |
+| Purpose | Create **families of related products** through product interfaces | Create new objects by **copying a template object** |
+| Unit of abstraction | Product family, e.g. `Button` + `Dialog` in the same theme | Template object and copy operation |
+| What the client knows | Factory interface and product-type interfaces | Prototype's copy contract; may not know concrete classes |
+| Variant decision | Choose a concrete factory representing a family | Choose or pass a prototype to copy |
+| Natural extension point | Add a concrete factory for a new family when product types are stable | Supply or swap prototypes, potentially even at runtime |
+| Characteristic challenge | Adding a **new product type** typically affects multiple concrete factories | Correctly copying **nested state, identifiers, resources, and reference relationships** |
+| Compatibility relationship | Each concrete factory must supply same-family products | Copies must satisfy the product type's contract; Prototype alone does not ensure different prototype types are compatible |
+| Requires `new`? | No | No; copy implementation can use a copy constructor, factory, suitable serialization, or other mechanisms |
 
-Sự khác biệt cốt lõi: **Abstract Factory trả lời “cần tạo cả bộ nào?”; Prototype trả lời “mỗi phần tử của bộ được tạo từ mẫu nào?”**.
+The core difference: **Abstract Factory answers "which whole suite should we create?"; Prototype answers "which template is each element of the suite created from?"**.
 
-### Prototype không đồng nghĩa với Java `Cloneable`
+### Prototype Is Not Synonymous with Java `Cloneable`
 
-Trong Java, mẫu Prototype **không yêu cầu** triển khai `java.lang.Cloneable` hoặc gọi `Object.clone()`. Một phương thức tự định nghĩa như `copy()` và copy constructor thường dễ kiểm soát hơn, vì lập trình viên quyết định rõ trường nào phải sao chép, trường nào được chia sẻ và trường nào phải thiết lập lại.
+In Java, the Prototype pattern **does not require** implementing `java.lang.Cloneable` or calling `Object.clone()`. A custom method like `copy()` and a copy constructor are often easier to control, because the developer explicitly decides which fields must be copied, which are shared, and which must be reset.
 
-`Object.clone()` thường cần được xử lý cẩn thận vì cơ chế sao chép mặc định tạo **bản sao nông** đối với các tham chiếu đối tượng. Việc triển khai `Cloneable` đơn thuần cũng không định nghĩa giúp hợp đồng sao chép sâu của toàn bộ cấu trúc.
+`Object.clone()` typically requires careful handling because its default copying mechanism creates a **shallow copy** for object references. Merely implementing `Cloneable` also does not define a deep-copy contract for the entire structure.
 
-## 3. Hai cách hiện thực một Abstract Factory
+## 3. Two Ways to Implement an Abstract Factory
 
-### Cách A: Concrete factory tạo sản phẩm bằng constructor
+### Approach A: Concrete Factory Creates Products with Constructors
 
-Một factory cho chủ đề Light có thể tạo trực tiếp:
+A factory for the Light theme can instantiate directly:
 
 ```java
 final class LightUiFactory implements UiFactory {
@@ -76,42 +76,42 @@ final class LightUiFactory implements UiFactory {
 }
 ```
 
-Các lớp `LightButton` và `LightDialog` ở đây là tên minh họa cho những triển khai tương ứng. Cách này rõ ràng khi cấu hình mặc định của mỗi biến thể đơn giản và ổn định.
+`LightButton` and `LightDialog` here are illustrative names for the corresponding implementations. This approach is clean when the default configuration of each variant is simple and stable.
 
-### Cách B: Concrete factory sao chép từ hai đối tượng mẫu
+### Approach B: Concrete Factory Copies from Two Template Objects
 
-Factory cũng có thể giữ sẵn:
+A factory can also pre-hold:
 
-- Một prototype cho `Button` đã được cấu hình màu sắc và các style.
-- Một prototype cho `Dialog` đã được cấu hình tiêu đề và chủ đề.
+- A `Button` prototype already configured with colors and styles.
+- A `Dialog` prototype already configured with a title and theme.
 
-Khi client gọi `createButton()` hoặc `createDialog()`, factory **copy đúng prototype tương ứng** rồi trả về sản phẩm mới. Để thêm một bộ giao diện mới, chương trình có thể chuẩn bị một cặp prototype khác và cung cấp chúng cho factory.
+When the client calls `createButton()` or `createDialog()`, the factory **copies the corresponding prototype** and returns a new product. To add a new UI suite, the program can prepare another pair of prototypes and pass them to the factory.
 
 ```mermaid
 flowchart TD
     C[FormScreen] --> F[UiFactory]
     F --> A[createButton]
     F --> B[createDialog]
-    P[PrototypeUiFactory] -. thực thi .-> F
+    P[PrototypeUiFactory] -. implements .-> F
     P --> PB[Button prototype]
     P --> PD[Dialog prototype]
-    PB -->|copy| NB[Button mới]
-    PD -->|copy| ND[Dialog mới]
-    NB --> S[Một bộ sản phẩm cùng chủ đề]
+    PB -->|copy| NB[New Button]
+    PD -->|copy| ND[New Dialog]
+    NB --> S[Same-theme product suite]
     ND --> S
 ```
 
-**Vai trò của Abstract Factory vẫn giữ nguyên.** Client yêu cầu các sản phẩm qua `UiFactory`, không cần biết factory tạo chúng bằng constructor hay bằng Prototype. **Vai trò của Prototype** nằm trong cách từng phương thức tạo sinh instance mới.
+**The role of Abstract Factory stays intact.** The client requests products through `UiFactory` without needing to know whether the factory creates them via constructors or via Prototype. **The role of Prototype** lives inside how each creation method produces new instances.
 
-## 4. Ví dụ Java hoàn chỉnh: tạo bằng constructor và sao chép prototype
+## 4. Complete Java Example: Constructor Creation vs. Prototype Copying
 
-Ví dụ sau trình bày cả hai cách trong một tệp `FactoryPrototypeDemo.java`:
+The following example demonstrates both approaches in a single file `FactoryPrototypeDemo.java`:
 
-- `DirectUiFactory` tạo các sản phẩm qua constructor.
-- `PrototypeUiFactory` lưu một prototype nút và một prototype hộp thoại, rồi trả về bản sao mỗi khi được yêu cầu.
-- `FormScreen` chỉ dùng `UiFactory` và không cần phân biệt cơ chế khởi tạo.
+- `DirectUiFactory` creates products via constructors.
+- `PrototypeUiFactory` stores a button prototype and a dialog prototype, returning copies whenever requested.
+- `FormScreen` uses only `UiFactory` and does not need to distinguish the instantiation mechanism.
 
-Để minh họa lỗi **sao chép nông**, đối tượng nút chứa danh sách `styles` có thể thay đổi. Phương thức `copy()` phải tạo **một danh sách mới** để các nút không vô tình cùng chia sẻ trạng thái.
+To illustrate the **shallow copy** pitfall, the button object holds a mutable `styles` list. The `copy()` method must create **a new list** so buttons do not accidentally share state.
 
 ```java
 import java.util.ArrayList;
@@ -121,12 +121,12 @@ import java.util.List;
 import java.util.Objects;
 
 public class FactoryPrototypeDemo {
-    // Prototype contract: tự định nghĩa copy(), không cần Cloneable.
+    // Prototype contract: custom copy(), no Cloneable needed.
     interface Prototype<T> {
         T copy();
     }
 
-    // Abstract products: hợp đồng chung cho các biến thể.
+    // Abstract products: shared contracts for variants.
     interface Button extends Prototype<Button> {
         String theme();
         String label();
@@ -141,13 +141,13 @@ public class FactoryPrototypeDemo {
         void show(Button action);
     }
 
-    // Abstract Factory: tạo đủ hai loại sản phẩm của một họ.
+    // Abstract Factory: creates both product types of a family.
     interface UiFactory {
         Button createButton();
         Dialog createDialog();
     }
 
-    // Một triển khai Button có thể mang cấu hình Light hoặc Dark.
+    // A Button implementation that can carry Light or Dark configuration.
     static final class ThemedButton implements Button {
         private final String theme;
         private String label;
@@ -156,11 +156,11 @@ public class FactoryPrototypeDemo {
         ThemedButton(String theme, String label, List<String> styles) {
             this.theme = Objects.requireNonNull(theme);
             this.label = Objects.requireNonNull(label);
-            // Sao chép danh sách đầu vào để không phụ thuộc caller.
+            // Copy input list so we do not depend on the caller.
             this.styles = new ArrayList<>(Objects.requireNonNull(styles));
         }
 
-        // Copy constructor qua constructor đầy đủ: styles độc lập.
+        // Copy via full constructor: styles is independent.
         public Button copy() {
             return new ThemedButton(theme, label, styles);
         }
@@ -210,14 +210,14 @@ public class FactoryPrototypeDemo {
         public void show(Button action) {
             if (action == null || !theme.equals(action.theme())) {
                 throw new IllegalArgumentException(
-                    "Button và Dialog không cùng chủ đề");
+                    "Button and Dialog are not in the same theme");
             }
             System.out.println("[" + theme + "] " + title
-                    + " | hành động: " + action.label());
+                    + " | action: " + action.label());
         }
     }
 
-    // Concrete factory: tạo mới bằng constructor trực tiếp.
+    // Concrete factory: creates new instances directly via constructors.
     static final class DirectUiFactory implements UiFactory {
         private final String theme;
 
@@ -227,27 +227,27 @@ public class FactoryPrototypeDemo {
 
         public Button createButton() {
             return new ThemedButton(
-                theme, "Xác nhận", Arrays.asList("base", theme));
+                theme, "Confirm", Arrays.asList("base", theme));
         }
 
         public Dialog createDialog() {
-            return new ThemedDialog(theme, "Thông báo");
+            return new ThemedDialog(theme, "Notice");
         }
     }
 
-    // Concrete factory: tạo bằng sao chép hai prototype cùng một họ.
+    // Concrete factory: creates by copying two same-family prototypes.
     static final class PrototypeUiFactory implements UiFactory {
         private final Button buttonPrototype;
         private final Dialog dialogPrototype;
 
         PrototypeUiFactory(Button button, Dialog dialog) {
-            // Defensive copy: caller sửa mẫu gốc không ảnh hưởng factory.
+            // Defensive copy: caller mutating originals does not affect the factory.
             Button buttonCopy = Objects.requireNonNull(button).copy();
             Dialog dialogCopy = Objects.requireNonNull(dialog).copy();
             if (buttonCopy == null || dialogCopy == null
                     || !buttonCopy.theme().equals(dialogCopy.theme())) {
                 throw new IllegalArgumentException(
-                    "Hai prototype phải cùng họ và copy hợp lệ");
+                    "Both prototypes must share a family and copy validly");
             }
             this.buttonPrototype = buttonCopy;
             this.dialogPrototype = dialogCopy;
@@ -262,7 +262,7 @@ public class FactoryPrototypeDemo {
         }
     }
 
-    // Client không phụ thuộc cách tạo của concrete factory.
+    // Client does not depend on how the concrete factory creates objects.
     static final class FormScreen {
         private final UiFactory factory;
 
@@ -275,228 +275,228 @@ public class FactoryPrototypeDemo {
             Button second = factory.createButton();
             Dialog dialog = factory.createDialog();
 
-            first.setLabel("Xóa");
+            first.setLabel("Delete");
             first.addStyle("danger");
             dialog.show(first);
 
-            System.out.println("Nút thứ hai: " + second.label()
+            System.out.println("Second button: " + second.label()
                     + ", styles=" + second.styles());
-            System.out.println("Hai instance riêng: " + (first != second));
-            System.out.println("Styles tách biệt: "
+            System.out.println("Separate instances: " + (first != second));
+            System.out.println("Isolated styles: "
                     + !second.styles().contains("danger"));
         }
     }
 
     public static void main(String[] args) {
-        System.out.println("=== Abstract Factory dùng constructor ===");
+        System.out.println("=== Abstract Factory using constructors ===");
         new FormScreen(new DirectUiFactory("light")).render();
 
-        System.out.println("=== Abstract Factory dùng Prototype ===");
+        System.out.println("=== Abstract Factory using Prototype ===");
         Button originalButton = new ThemedButton(
-            "dark", "Xác nhận", Arrays.asList("base", "dark"));
-        Dialog originalDialog = new ThemedDialog("dark", "Thông báo");
+            "dark", "Confirm", Arrays.asList("base", "dark"));
+        Dialog originalDialog = new ThemedDialog("dark", "Notice");
 
         UiFactory prototypeFactory =
             new PrototypeUiFactory(originalButton, originalDialog);
 
-        // Factory đã giữ bản sao riêng của các mẫu được cung cấp.
-        originalButton.setLabel("Mẫu gốc bị chỉnh sửa");
+        // The factory already holds its own copies of the provided templates.
+        originalButton.setLabel("Modified original template");
 
         new FormScreen(prototypeFactory).render();
     }
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 FactoryPrototypeDemo.java
 java FactoryPrototypeDemo
 ```
 
-Kết quả minh họa:
+Sample output:
 
 ```text
-=== Abstract Factory dùng constructor ===
-[light] Thông báo | hành động: Xóa
-Nút thứ hai: Xác nhận, styles=[base, light]
-Hai instance riêng: true
-Styles tách biệt: true
-=== Abstract Factory dùng Prototype ===
-[dark] Thông báo | hành động: Xóa
-Nút thứ hai: Xác nhận, styles=[base, dark]
-Hai instance riêng: true
-Styles tách biệt: true
+=== Abstract Factory using constructors ===
+[light] Notice | action: Delete
+Second button: Confirm, styles=[base, light]
+Separate instances: true
+Isolated styles: true
+=== Abstract Factory using Prototype ===
+[dark] Notice | action: Delete
+Second button: Confirm, styles=[base, dark]
+Separate instances: true
+Isolated styles: true
 ```
 
-Các chi tiết đáng chú ý:
+Notable details:
 
-1. `FormScreen` chỉ biết `UiFactory`: việc đổi cơ chế từ `new` sang `copy()` không làm thay đổi cách client gọi factory.
-2. `PrototypeUiFactory` dùng **hai prototype**, vì một họ gồm **hai loại sản phẩm**. Sao chép một prototype nút không tự tạo ra prototype hộp thoại tương thích.
-3. Constructor của `PrototypeUiFactory` **copy các mẫu đầu vào**. Nhờ đó, việc caller sửa `originalButton` sau khi tạo factory không ảnh hưởng đến những nút mới từ factory.
-4. Mỗi lời gọi `createButton()` tạo instance riêng và danh sách `styles` riêng. Nếu bản sao dùng chung một danh sách mutable, chỉnh sửa nút thứ nhất sẽ gây tác động ngoài ý muốn lên nút thứ hai.
-5. `ThemedDialog.show(...)` kiểm tra chủ đề của Button lúc chạy: interface chung không tự chứng minh hai sản phẩm thuộc cùng một họ.
+1. `FormScreen` knows only `UiFactory`: switching from `new` to `copy()` does not change how the client invokes the factory.
+2. `PrototypeUiFactory` holds **two prototypes**, because a family contains **two product types**. Copying a button prototype does not automatically produce a compatible dialog prototype.
+3. `PrototypeUiFactory`'s constructor **copies the input templates**. Thus, if the caller modifies `originalButton` after creating the factory, new buttons produced by the factory are unaffected.
+4. Each `createButton()` call creates a separate instance and a separate `styles` list. If copies shared a mutable list, modifying the first button would unintentionally affect the second.
+5. `ThemedDialog.show(...)` checks the Button's theme at runtime: a shared interface does not by itself prove two products belong to the same family.
 
-## 5. Những giới hạn quan trọng khi sao chép prototype
+## 5. Important Limitations When Copying Prototypes
 
-### Sao chép nông và sao chép sâu
+### Shallow Copy vs. Deep Copy
 
-**Sao chép nông (*shallow copy*)** tạo đối tượng ngoài mới nhưng giữ chung tham chiếu đến đối tượng con. **Sao chép sâu (*deep copy*)** tái tạo những thành phần con cần sở hữu riêng để hai bản sao độc lập về trạng thái.
+**Shallow copy** creates a new outer object while keeping shared references to child objects. **Deep copy** recreates child components that require separate ownership so the two copies have independent state.
 
-Giả sử một Button giữ `List<String> styles`. Cách sao chép nông sau có thể gây lỗi:
+Suppose a Button holds a `List<String> styles`. The following shallow copy can cause bugs:
 
 ```java
-// Minh họa một thiết kế sai: copy() dùng chung danh sách mutable.
+// Illustration of a flawed design: copy() shares the mutable list.
 final class IncorrectButtonCopy {
     private final List<String> styles;
 
     IncorrectButtonCopy(List<String> styles) {
-        this.styles = styles; // Giữ nguyên tham chiếu!
+        this.styles = styles; // Keeps the exact reference!
     }
 
     IncorrectButtonCopy copy() {
-        return new IncorrectButtonCopy(styles); // Vẫn cùng List.
+        return new IncorrectButtonCopy(styles); // Still the same List.
     }
 }
 ```
 
-Đoạn trên là mẫu **cần tránh** đối với danh sách có thể chỉnh sửa; hai đối tượng cùng trỏ tới một `List`. Trong chương trình hoàn chỉnh ở phần 4, constructor `ThemedButton` đã chủ động tạo `new ArrayList<>(styles)` để tránh lỗi này.
+The snippet above is an anti-pattern **to avoid** for mutable lists; both objects point to the same `List`. In the complete program in section 4, `ThemedButton`'s constructor proactively creates `new ArrayList<>(styles)` to prevent this bug.
 
-Không phải mọi trường đều phải sao chép sâu. Những dữ liệu **bất biến** như `String`, enum hoặc đối tượng cấu hình thật sự immutable có thể được chia sẻ an toàn. Ngược lại, collection mutable, buffer, cấu trúc cây có thể thay đổi hoặc bộ đếm trạng thái cần một **chính sách copy rõ ràng**.
+Not every field needs a deep copy. **Immutable** data such as `String`, enums, or genuinely immutable configuration objects can be shared safely. Conversely, mutable collections, buffers, mutable tree structures, or state counters require an **explicit copy policy**.
 
-| Loại dữ liệu bên trong prototype | Chiến lược thường phù hợp | Rủi ro nếu sao chép sai |
+| Data type inside a prototype | Typically appropriate strategy | Risk if copied incorrectly |
 | --- | --- | --- |
-| `String`, enum, giá trị immutable | Chia sẻ tham chiếu hoặc giá trị | Thấp nếu thật sự bất biến |
-| `ArrayList`, map mutable | Tạo collection riêng, sao chép phần tử mutable khi cần | Hai bản sao vô tình sửa trạng thái của nhau |
-| Cây đối tượng có tham chiếu chéo | Thiết kế copy có quản lý identity và chu trình | Lặp vô hạn hoặc mất quan hệ tham chiếu |
-| ID định danh duy nhất | Quy định tạo ID mới hay giữ ID theo nghiệp vụ | Hai đối tượng mới mang cùng identity khi không được phép |
-| File handle, socket, kết nối DB | Thường tạo lại/mượn qua cơ chế quản lý riêng; không sao chép mù quáng | Truy cập tài nguyên sai, đóng tài nguyên đang dùng |
-| Cache bất biến hoặc cấu hình dùng chung | Có thể chia sẻ theo hợp đồng | Rủi ro nếu đối tượng được cho là bất biến nhưng thực chất mutable |
+| `String`, enum, immutable values | Share reference or value | Low if truly immutable |
+| `ArrayList`, mutable map | Create a new collection, copying mutable elements if needed | Two copies accidentally mutate each other's state |
+| Object graph with cross-references | Design copy with identity and cycle handling | Infinite recursion or broken reference relationships |
+| Unique identifier (ID) | Specify whether to generate a new ID or keep it per business rules | Two new objects carry the same identity when disallowed |
+| File handle, socket, DB connection | Usually recreate/borrow via dedicated resource management; do not blindly copy | Invalid resource access, closing a resource still in use |
+| Immutable cache or shared config | Can be shared by contract | Risk if an object assumed immutable is actually mutable |
 
-**Prototype không đồng nghĩa với deep copy toàn bộ.** Hợp đồng copy phải quyết định thành phần nào được chia sẻ, sao chép hoặc khởi tạo lại. Nếu đối tượng chứa tài nguyên sống, quyền sở hữu và vòng đời cần được thiết kế riêng.
+**Prototype does not mean blindly deep-copying everything.** The copy contract must specify which parts are shared, copied, or re-initialized. If an object holds live resources, ownership and lifecycle must be designed explicitly.
 
-### Không phải đối tượng nào cũng nên được sao chép
+### Not Every Object Should Be Copied
 
-Một connection đang mở, transaction đang thực thi, thread hoặc lock không thể được coi là “một cấu hình có thể nhân đôi” chỉ bằng copy constructor. Đối với những trường hợp này, prototype có thể chỉ giữ **cấu hình tạo tài nguyên**, còn instance mới tự khởi tạo hoặc mượn tài nguyên đúng cách. Nếu không có cách sao chép an toàn, hãy dùng constructor/factory khác thay vì ép Prototype vào thiết kế.
+An open connection, an active transaction, a thread, or a lock cannot be treated as "a configuration you can duplicate" with just a copy constructor. In such cases, a prototype might hold only the **configuration for creating the resource**, while each new instance initializes or borrows the resource properly. If there is no safe way to copy it, use another constructor/factory instead of forcing Prototype into the design.
 
-### Prototype bị thay đổi sau khi đưa vào factory
+### Prototype Modified After Being Passed to the Factory
 
-Nếu concrete factory giữ trực tiếp tham chiếu đến prototype mutable do bên ngoài truyền vào, một thay đổi ngoài ý muốn có thể khiến tất cả sản phẩm tạo sau đó mang cấu hình mới. Có hai hướng phổ biến:
+If a concrete factory keeps a direct reference to a mutable prototype passed from outside, an accidental mutation can cause all subsequently created products to carry the new configuration. Two common approaches exist:
 
-- **Đóng băng prototype:** dùng immutable object, không cung cấp thao tác chỉnh sửa sau khi cấu hình.
-- **Phòng vệ tại ranh giới:** copy prototype khi nhận vào factory, sau đó chỉ trả về các bản sao riêng như ví dụ `PrototypeUiFactory`.
+- **Freeze the prototype:** use an immutable object without providing mutating operations after configuration.
+- **Defend at the boundary:** copy the prototype upon receiving it into the factory, then return only isolated copies as in the `PrototypeUiFactory` example.
 
-Việc sử dụng đồng thời từ nhiều thread cũng cần xem xét: nếu prototype được thay đổi trong lúc `copy()` chạy, bản sao có thể nhận trạng thái không nhất quán. Dùng prototype immutable hoặc bảo vệ việc đọc/ghi trạng thái theo hợp đồng thread safety.
+Concurrent use across multiple threads also needs consideration: if a prototype is mutated while `copy()` runs, the copy may observe inconsistent state. Use immutable prototypes or protect state reads/writes according to a thread-safety contract.
 
-## 6. Khi kết hợp, mỗi mẫu chịu trách nhiệm ở đâu?
+## 6. When Combined, Where Does Each Pattern's Responsibility Lie?
 
-Để không trộn lẫn trách nhiệm, có thể chia thiết kế thành ba lớp:
+To avoid mixing responsibilities, you can split the design into three layers:
 
-| Thành phần | Trách nhiệm | Điều không nên giả định |
+| Component | Responsibility | What not to assume |
 | --- | --- | --- |
-| Client dùng `UiFactory` | Yêu cầu `Button` và `Dialog`; sử dụng theo interface | Không cần biết sản phẩm được sao chép hay khởi tạo trực tiếp |
-| `PrototypeUiFactory` | Cung cấp **bộ prototype thuộc cùng một họ** và trả về bản sao đúng loại | Không tự bảo đảm `copy()` của mọi sản phẩm đã sao chép đúng trạng thái |
-| `Button.copy()` / `Dialog.copy()` | Tạo instance theo chính sách sao chép được định nghĩa | Không quyết định hai prototype khác loại có tương thích về ngữ nghĩa |
+| Client using `UiFactory` | Requests `Button` and `Dialog`; interacts via interfaces | Needs no knowledge of whether products are copied or directly instantiated |
+| `PrototypeUiFactory` | Supplies a **set of prototypes from the same family** and returns copies of the right types | Does not automatically guarantee every product's `copy()` copied state properly |
+| `Button.copy()` / `Dialog.copy()` | Creates an instance according to the defined copy policy | Does not decide whether two prototypes of different types are semantically compatible |
 
-Giả sử ứng dụng muốn thêm chủ đề `HighContrast` nhưng không muốn tạo thêm một tập lớp con cho từng loại sản phẩm. Một hướng thiết kế là **khởi tạo một Button và một Dialog với cấu hình HighContrast**, rồi truyền vào `PrototypeUiFactory`. Client vẫn chọn họ một lần, còn factory tạo bản sao theo nhu cầu.
+Suppose the application wants to add a `HighContrast` theme without creating a new set of subclasses for every product type. One design option is to **instantiate a Button and a Dialog with the HighContrast configuration**, then pass them into `PrototypeUiFactory`. The client still selects the family once, while the factory produces copies on demand.
 
-Điều đó **không loại bỏ nhu cầu kiểm tra tính tương thích**: một Button gắn theme `HighContrast` có thể cần font, contrast ratio, kích thước và cơ chế tương tác phù hợp với Dialog cùng chủ đề. Kiểm tra chuỗi theme bằng nhau trong ví dụ chỉ là điều kiện đơn giản; tính đúng đắn đầy đủ cần hợp đồng và kiểm thử hành vi.
+This **does not eliminate the need for compatibility checks**: a Button tagged with `HighContrast` may need fonts, contrast ratios, sizing, and interaction mechanics aligned with a Dialog of the same theme. Comparing theme strings in the example is just a simple check; full correctness requires contracts and behavioral tests.
 
-## 7. Chọn Abstract Factory, Prototype hay kết hợp?
+## 7. Choosing Abstract Factory, Prototype, or Both?
 
-| Tình huống | Lựa chọn đáng cân nhắc | Lý do |
+| Scenario | Option worth considering | Reason |
 | --- | --- | --- |
-| Có nhiều bộ `Button` + `Dialog` tương thích; lớp cụ thể dễ khởi tạo | Abstract Factory tạo trực tiếp | Nhấn mạnh quan hệ họ sản phẩm, ít logic sao chép |
-| Chỉ cần nhân bản một đối tượng đã cấu hình phức tạp | Prototype | Không có yêu cầu quản lý nhiều loại sản phẩm cùng họ |
-| Nhiều họ sản phẩm, từng sản phẩm cần nhận cấu hình mẫu và sao chép | Abstract Factory + Prototype | Abstract Factory giữ họ nhất quán; Prototype cung cấp instance đã cấu hình |
-| Các sản phẩm đang sở hữu socket, connection hoặc transaction | Factory/builder quản lý vòng đời | Sao chép trạng thái sống thường không phù hợp |
-| Họ sản phẩm thay đổi liên tục từ cấu hình hoặc plugin | Cân nhắc factory giữ prototype/registry có kiểm soát | Có thể thêm họ bằng dữ liệu cấu hình và mẫu, vẫn cần kiểm chứng hợp đồng |
-| Chỉ có một vai trò sản phẩm với vài biến thể dễ tạo | Factory đơn giản, Factory Method hoặc inject trực tiếp | Không có lý do rõ ràng để quản lý cả một họ |
+| Multiple compatible `Button` + `Dialog` suites; concrete classes easy to instantiate | Abstract Factory with direct creation | Emphasizes product-family relationships with minimal copy logic |
+| Only need to clone one complexly configured object | Prototype | No requirement to manage multiple product types in a family |
+| Multiple product families, each product needs template-based configuration and cloning | Abstract Factory + Prototype | Abstract Factory keeps families consistent; Prototype supplies pre-configured instances |
+| Products own sockets, connections, or transactions | Lifecycle-managing factory/builder | Copying live state is usually inappropriate |
+| Product families change frequently from config or plugins | Consider a factory holding controlled prototypes/registries | Families can be added via config data and templates, still requiring contract verification |
+| Only one product role with a few easy-to-create variants | Simple factory, Factory Method, or direct injection | No clear reason to manage an entire family |
 
-Các mẫu cũng không phải lựa chọn loại trừ nhau. Một concrete factory **có thể dùng Prototype cho một số loại sản phẩm**, đồng thời dùng constructor cho loại khác. Điều cần giữ ổn định là hợp đồng khởi tạo và tính tương thích của họ đối với client.
+Patterns are also not mutually exclusive. A concrete factory **can use Prototype for some product types** while using constructors for others. What must remain stable is the creation contract and family compatibility for the client.
 
-### Chi phí khi mở rộng
+### Cost of Extension
 
-**Thêm một họ:** Với concrete factory tạo trực tiếp, ta thường bổ sung một factory và những lớp triển khai cần thiết. Với factory giữ prototype, có thể cấu hình một bộ mẫu mới nếu các lớp hiện có cho phép tái sử dụng theo biến thể. Khả năng thêm họ bằng dữ liệu **phụ thuộc thiết kế sản phẩm**, không phải tự động đến từ mẫu Prototype.
+**Adding a family:** With a direct-creation concrete factory, you typically add a new factory and the necessary implementation classes. With a prototype-holding factory, you can configure a new set of templates if existing classes can be reused across variants. The ability to add families via data **depends on product design**, rather than coming automatically from Prototype.
 
-**Thêm một loại sản phẩm:** Nếu `UiFactory` bổ sung `createCheckbox()`, mọi concrete factory phải đáp ứng hợp đồng mới. Factory dùng Prototype cũng phải nhận hoặc sở hữu thêm **một prototype Checkbox**. Prototype không loại bỏ chi phí thay đổi interface Abstract Factory.
+**Adding a product type:** If `UiFactory` adds `createCheckbox()`, every concrete factory must satisfy the new contract. A Prototype-based factory must also receive or hold **a Checkbox prototype**. Prototype does not eliminate the cost of changing the Abstract Factory interface.
 
-**Thay đổi cấu hình mặc định:** Factory dùng constructor có thể sửa logic khởi tạo; factory dùng Prototype có thể cập nhật mẫu được cấu hình. Với sản phẩm mutable, cần quy định thời điểm có hiệu lực của thay đổi để không làm ảnh hưởng ngoài ý muốn đến các instance đang hoạt động.
+**Changing default configuration:** A constructor-based factory updates instantiation logic; a Prototype-based factory updates the configured template. For mutable products, define when changes take effect so active instances are not unexpectedly impacted.
 
-## 8. Những hiểu lầm phổ biến
+## 8. Common Misconceptions
 
-**“Abstract Factory là bắt buộc phải có một class cho mỗi biến thể.”** Không nhất thiết. Một factory được cấu hình bằng một bộ prototype cũng có thể thực thi interface Abstract Factory. Phạm vi họ do hợp đồng tạo và phối hợp sản phẩm quyết định, không phải chỉ bởi số class.
+**"Abstract Factory requires one class per variant."** Not necessarily. A factory configured with a set of prototypes can also implement the Abstract Factory interface. Family scope is determined by the creation and collaboration contract, not solely by class count.
 
-**“Prototype là cách tạo đối tượng luôn nhanh hơn `new`.”** Không có bảo đảm này. Sao chép collection hoặc cây đối tượng có thể tốn nhiều thời gian, bộ nhớ hơn việc gọi constructor. Chọn theo nhu cầu cấu hình và tính đúng đắn; chỉ tối ưu hiệu năng sau khi đo đạc.
+**"Prototype is always faster than `new`."** There is no such guarantee. Copying collections or object graphs can consume more time and memory than calling a constructor. Choose based on configuration needs and correctness; only claim performance gains after measuring.
 
-**“Có `copy()` là đã có một bản sao độc lập.”** Sai nếu hợp đồng và implementation chỉ sao chép nông các tham chiếu mutable. Cần xác định rõ semantics của `copy()` và kiểm tra các trạng thái có thể thay đổi sau khi sao chép.
+**"Having `copy()` means you already have an independent copy."** False if the contract and implementation only shallow-copy mutable references. Define `copy()` semantics clearly and verify mutable state after copying.
 
-**“Đã copy cùng theme thì chắc chắn các sản phẩm tương thích.”** Cùng giá trị theme chưa đủ chứng minh các ràng buộc về màu, style, trạng thái hoặc hành vi. Concrete factory phải cung cấp các prototype đã được thiết kế và kiểm tra để cộng tác.
+**"Copying from the same theme guarantees products are compatible."** Matching theme values alone do not prove constraints around colors, styles, state, or behavior. The concrete factory must supply prototypes designed and tested to work together.
 
-**“Prototype tạo instance mới nên phải sao chép mọi trường y nguyên.”** Không nhất thiết. Định danh duy nhất, timestamp khởi tạo, session hoặc trạng thái tạm thời có thể cần được cấp lại. Chính sách đó là một phần của hợp đồng sao chép.
+**"Prototype creates a new instance, so it must copy every field verbatim."** Not necessarily. Unique IDs, creation timestamps, sessions, or transient state may need to be regenerated. That policy is part of the copy contract.
 
-**“Kết hợp hai mẫu làm client phức tạp hơn.”** Client dùng Abstract Factory có thể giữ nguyên. Phức tạp chủ yếu nằm ở việc chuẩn bị prototype và triển khai sao chép đúng trong concrete factory.
+**"Combining both patterns complicates the client."** The client using Abstract Factory can stay unchanged. Complexity sits primarily in preparing prototypes and implementing copying properly inside the concrete factory.
 
-## 9. Kiểm thử hợp đồng cho factory dùng prototype
+## 9. Contract Testing for a Prototype-Based Factory
 
-Một kiểm thử hữu ích nên kiểm tra **cả họ sản phẩm** lẫn **chính sách tạo bản sao**. Chẳng hạn, với chương trình Java ở phần 4:
+A useful test checks **both the product family** and **the copy-creation policy**. For instance, with the Java program in section 4:
 
 ```java
-// Có thể đặt method này trong FactoryPrototypeDemo.
+// This method can be placed inside FactoryPrototypeDemo.
 static void verifyFactory(UiFactory factory) {
     Button first = factory.createButton();
     Button second = factory.createButton();
     Dialog dialog = factory.createDialog();
 
     if (first == second) {
-        throw new AssertionError("Hai lần createButton trả cùng instance");
+        throw new AssertionError("Two createButton calls returned the same instance");
     }
     if (!first.theme().equals(second.theme())
             || !first.theme().equals(dialog.theme())) {
-        throw new AssertionError("Sản phẩm khác họ");
+        throw new AssertionError("Products belong to different families");
     }
 
     String originalLabel = second.label();
-    first.setLabel("Đã chỉnh sửa");
+    first.setLabel("Edited");
     first.addStyle("temporary");
 
     if (!originalLabel.equals(second.label())
             || second.styles().contains("temporary")) {
-        throw new AssertionError("Bản sao chia sẻ mutable state");
+        throw new AssertionError("Copies share mutable state");
     }
 
-    dialog.show(first); // Kiểm tra hành vi cộng tác.
+    dialog.show(first); // Verify collaborative behavior.
 }
 ```
 
-Ngoài kiểm thử ví dụ, khi sản phẩm có cấu trúc phức tạp nên xác minh:
+Beyond this example test, when products have complex structure, verify:
 
-1. **Đúng loại và đúng họ:** mọi sản phẩm do factory tạo thỏa interface và các quy ước tương thích.
-2. **Độc lập về trạng thái:** sửa bản sao A không sửa bản sao B ở những trường phải tách biệt.
-3. **Giữ cấu hình cần thiết:** bản sao duy trì đúng các thuộc tính cấu hình của prototype.
-4. **Identity và tài nguyên:** ID duy nhất được cấp lại khi cần, handle sống không bị chia sẻ trái hợp đồng.
-5. **Chống thay đổi từ ngoài:** thay đổi prototype đầu vào sau khi tạo factory không làm thay đổi factory nếu hợp đồng yêu cầu snapshot.
-6. **Lỗi và cạnh biên:** copy thất bại được báo rõ, không làm hỏng prototype hoặc để lại tài nguyên rò rỉ.
-7. **Đồng thời:** cách copy hoạt động an toàn nếu factory được dùng ở nhiều thread.
+1. **Right type and right family:** every product created by the factory satisfies its interface and compatibility rules.
+2. **State independence:** mutating copy A does not mutate copy B in fields that must stay isolated.
+3. **Preserved required configuration:** copies maintain the prototype's configuration attributes accurately.
+4. **Identity and resources:** unique IDs are reissued when needed, and live handles are not shared in violation of the contract.
+5. **Protection from external mutation:** modifying input prototypes after creating the factory does not alter the factory if the contract requires a snapshot.
+6. **Errors and edge cases:** copy failures are reported clearly without corrupting the prototype or leaking resources.
+7. **Concurrency:** copying behaves safely if the factory is used across multiple threads.
 
-Không phải factory nào cũng cam kết **mỗi lần tạo trả một instance riêng**: một số interface factory có thể được thiết kế để tái sử dụng immutable object hoặc dùng pool. Trong ví dụ **Prototype tạo bản sao mới**, đây là một phần hợp đồng nên được kiểm tra rõ ràng.
+Not every factory promises **a separate instance per call**: some factory interfaces may be designed to reuse immutable objects or use pooling. In the **Prototype creates fresh copies** scenario, that is part of the contract and should be tested explicitly.
 
-## 10. Bài tập thiết kế
+## 10. Design Exercise
 
-Một ứng dụng xuất báo cáo hỗ trợ hai bộ định dạng: **Corporate** và **Minimal**. Mỗi bộ gồm `HeaderRenderer` và `TableRenderer`, có cấu hình font, màu, lề và style. Người dùng có thể tự lưu bộ cấu hình mới, sau đó tạo nhiều bản báo cáo theo bộ đó.
+A report-exporting application supports two formatting suites: **Corporate** and **Minimal**. Each suite consists of a `HeaderRenderer` and a `TableRenderer` configured with fonts, colors, margins, and styles. Users can save new custom configuration sets and then generate multiple reports from those sets.
 
-Hãy xác định:
+Identify:
 
-1. Hai **loại sản phẩm** và những **họ sản phẩm** trong yêu cầu.
-2. Interface Abstract Factory cần các phương thức tạo nào?
-3. Những đối tượng nào phù hợp làm prototype và bản sao phải xử lý font, style, danh sách cột như thế nào?
-4. Nếu mỗi lần xuất phải tạo một file handle mới, có nên sao chép trực tiếp file handle từ prototype không?
-5. Những kiểm thử nào xác nhận một báo cáo sửa style cục bộ sẽ không làm thay đổi báo cáo khác?
+1. The two **product types** and the **product families** in the requirement.
+2. Which creation methods the Abstract Factory interface needs.
+3. Which objects are suitable as prototypes, and how copies should handle fonts, styles, and column lists.
+4. If each export must create a new file handle, should the file handle be copied directly from the prototype?
+5. What tests confirm that one report modifying a style locally will not affect another report?
 
-**Gợi ý:** thiết kế `ReportFactory` với `createHeaderRenderer()` và `createTableRenderer()`. Mỗi bộ cấu hình cung cấp cặp prototype được xây dựng theo cùng quy ước. Factory lưu snapshot của cặp này và trả bản sao cho mỗi báo cáo; các collection mutable cần được sao chép phù hợp. File handle nên được mở và quản lý bởi tiến trình xuất báo cáo hoặc lớp quản lý tài nguyên, không sao chép mù quáng từ prototype.
+**Hint:** Design a `ReportFactory` with `createHeaderRenderer()` and `createTableRenderer()`. Each configuration set supplies a pair of prototypes built under the same conventions. The factory stores a snapshot of the pair and returns copies for each report; mutable collections must be copied appropriately. File handles should be opened and managed by the report-export process or a resource-management class, not blindly copied from a prototype.
 
-## Tổng kết
+## Summary
 
-**Abstract Factory** giải quyết bài toán **tạo một họ sản phẩm tương thích** thông qua hợp đồng chung; **Prototype** giải quyết bài toán **tạo một đối tượng mới dựa trên mẫu đã cấu hình**. Khi kết hợp, concrete factory có thể giữ nhiều prototype thuộc cùng họ và sao chép từng prototype để cung cấp sản phẩm cho client.
+**Abstract Factory** solves the problem of **creating a compatible product family** through a shared contract; **Prototype** solves the problem of **creating a new object from a pre-configured template**. When combined, a concrete factory can hold multiple prototypes belonging to the same family and copy each prototype to supply products to the client.
 
-Điều quan trọng nhất là giữ rõ **hai hợp đồng**: factory phải cung cấp đúng bộ sản phẩm có thể phối hợp, còn `copy()` phải tạo đối tượng với cấu hình, identity và mức độ độc lập trạng thái đúng yêu cầu. Cách kết hợp này đặc biệt hữu ích khi các họ sản phẩm có cấu hình linh hoạt hoặc được tạo từ mẫu, nhưng không thay thế việc kiểm thử tính tương thích, vòng đời tài nguyên và hành vi sao chép.
+The most important rule is keeping **both contracts** clear: the factory must provide the right set of products that work together, and `copy()` must produce objects with the required configuration, identity, and state isolation. This combination is especially helpful when product families have flexible configurations or come from templates, though it does not replace testing compatibility, resource lifecycles, and copy behavior.

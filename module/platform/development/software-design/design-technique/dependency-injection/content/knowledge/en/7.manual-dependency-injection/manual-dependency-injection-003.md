@@ -1,56 +1,56 @@
-# Tạo phụ thuộc dùng chung và truyền đúng cùng một instance
+# Creating a Shared Dependency and Passing the Exact Same Instance
 
-Trong **Dependency Injection (DI)** thủ công, chúng ta tự tạo các đối tượng và truyền chúng vào constructor của những lớp cần sử dụng. Khi nhiều dịch vụ cần **dùng chung một cộng tác viên**, điều quan trọng không chỉ là truyền đúng *kiểu* phụ thuộc, mà còn phải truyền **đúng cùng một instance**.
+In manual **Dependency Injection (DI)**, we create objects ourselves and pass them into the constructors of the classes that need them. When multiple services need to **share a single collaborator**, what matters is not only passing the right *type* of dependency, but also passing the **exact same instance**.
 
-Ví dụ, dịch vụ tra cứu tồn kho và dịch vụ đặt giữ hàng cần nhìn thấy cùng một trạng thái tồn kho. Nếu nơi khởi động vô tình tạo hai kho lưu trữ độc lập, mỗi dịch vụ vẫn nhận một đối tượng hợp lệ về kiểu, nhưng hai dịch vụ lại quan sát hai trạng thái khác nhau. Đây là lỗi **lắp ghép đồ thị đối tượng** (*object graph*), không nhất thiết là lỗi bên trong từng dịch vụ.
+For example, an inventory lookup service and a reservation service must see the same inventory state. If the startup code accidentally creates two independent stores, each service still receives an object of a valid type, yet the two services observe two different states. This is an **object graph wiring error**, not necessarily a bug inside either service.
 
-Bài học thuộc chương **DI thủ công** của module **Dependency Injection**. Ta sẽ tạo một đối tượng dùng chung tại **composition root**, tiêm cùng tham chiếu vào nhiều dịch vụ, kiểm tra bằng Java thuần, rồi xác định ranh giới của scope, vòng đời, quyền sở hữu tài nguyên và an toàn khi dùng đồng thời. Những nguyên tắc này vẫn áp dụng khi sau này chuyển sang DI container.
+This lesson belongs to the **Manual DI** chapter of the **Dependency Injection** module. We will create a single shared object at the **composition root**, inject the same reference into multiple services, verify it using plain Java, and establish boundaries for scope, lifecycle, resource ownership, and concurrency safety. These principles still apply when later moving to a DI container.
 
-## 1. Phân biệt cùng kiểu và cùng instance
+## 1. Distinguishing same type from same instance
 
-Trong Java, biểu thức `new` thường tạo ra một đối tượng mới:
+In Java, a `new` expression normally creates a new object:
 
 ```java
-InventoryStore a = new InMemoryInventoryStore(/* dữ liệu ban đầu */);
-InventoryStore b = new InMemoryInventoryStore(/* dữ liệu ban đầu */);
+InventoryStore a = new InMemoryInventoryStore(/* initial data */);
+InventoryStore b = new InMemoryInventoryStore(/* initial data */);
 
-// a và b có cùng kiểu interface, nhưng là hai đối tượng riêng.
+// a and b have the same interface type, but are two distinct objects.
 System.out.println(a == b); // false
 ```
 
-Đoạn mã trên chỉ minh họa; implementation sẽ được định nghĩa đầy đủ ở phần thực hành. Hai đối tượng có thể cùng kiểu, cùng cấu hình và thậm chí chứa dữ liệu giống nhau lúc đầu, nhưng trạng thái nội bộ và vòng đời của chúng **độc lập**.
+The snippet above is illustrative; the full implementation will be defined in the hands-on section. Two objects can have the same type, the same configuration, and even contain identical initial data, yet their internal state and lifecycles are **independent**.
 
-Ngược lại:
+Conversely:
 
 ```java
-InventoryStore shared = new InMemoryInventoryStore(/* dữ liệu ban đầu */);
+InventoryStore shared = new InMemoryInventoryStore(/* initial data */);
 InventoryStore firstReference = shared;
 InventoryStore secondReference = shared;
 
 System.out.println(firstReference == secondReference); // true
 ```
 
-Trong ví dụ này, cả hai biến giữ **tham chiếu đến một đối tượng**. Toán tử `==` trên hai biến tham chiếu so sánh **đồng nhất đối tượng** (*identity*). `equals()` có thể so sánh bằng nhau về giá trị nếu kiểu dữ liệu có định nghĩa phù hợp; `equals()` trả về `true` **không chứng minh** hai tham chiếu trỏ tới cùng instance.
+In this example, both variables hold **references to one object**. The `==` operator on two reference variables compares **object identity**. `equals()` may compare value equality if the data type defines it appropriately; `equals()` returning `true` **does not prove** that two references point to the same instance.
 
-| Tình huống | Số đối tượng thực tế | Hai dịch vụ có chia sẻ trạng thái trong đối tượng đó không? |
+| Scenario | Actual number of objects | Do the two services share state in that object? |
 | --- | ---: | --- |
-| `new Store()` hai lần rồi truyền mỗi lần vào một service | 2 | Không, nếu mỗi store giữ trạng thái độc lập |
-| `Store shared = new Store()` một lần rồi truyền `shared` vào cả hai | 1 | Có, nếu cả hai dùng chính trạng thái của store ấy |
-| Hai instance truy cập cùng cơ sở dữ liệu bên ngoài | 2 | Có thể cùng nhìn dữ liệu trong database, **nhưng không phải cùng instance** |
+| `new Store()` twice and pass each to a service | 2 | No, if each store keeps independent state |
+| `Store shared = new Store()` once and pass `shared` to both | 1 | Yes, if both use that store's own state |
+| Two instances accessing the same external database | 2 | May see the same database data, **but are not the same instance** |
 
-Vì vậy phải đặt câu hỏi cụ thể: hệ thống cần **cùng một object**, hay chỉ cần **cùng nguồn dữ liệu bên ngoài**? Trong một ứng dụng chạy thử bằng bộ nhớ, dùng đúng một object thường rất quan trọng. Trong ứng dụng dùng database, nhiều repository instance có thể dùng chung một database hoặc pool, và việc có nên chia sẻ repository còn phụ thuộc khả năng dùng đồng thời và scope của nó.
+Therefore, ask specifically: does the system need the **same object**, or only the **same external data source**? In an in-memory test application, using the exact same object is often critical. In a database-backed application, multiple repository instances might share a database or pool, and whether to share a repository instance also depends on its concurrency capability and scope.
 
-## 2. Lỗi phổ biến: mỗi dịch vụ được cấp một store mới
+## 2. Common mistake: giving each service a fresh store
 
-Giả sử hai dịch vụ có trách nhiệm riêng:
+Suppose two services have separate responsibilities:
 
-- `CatalogService` hiển thị số lượng hàng còn lại.
-- `ReservationService` giữ một đơn vị hàng khi khách đặt mua.
+- `CatalogService` displays the remaining quantity in stock.
+- `ReservationService` reserves one unit of stock when a customer places an order.
 
-Nếu viết mã lắp ghép như dưới đây, cả hai service đều được tiêm `InventoryStore`, nhưng đó là **hai instance khác nhau**:
+If the wiring code is written as below, both services are injected with `InventoryStore`, but they are **two different instances**:
 
 ```java
-// SAI nếu hai dịch vụ phải dùng cùng một trạng thái tồn kho trong bộ nhớ.
+// WRONG if both services must share the same in-memory inventory state.
 CatalogService catalog = new CatalogService(
         new InMemoryInventoryStore(Map.of("BOOK-1", 2)));
 
@@ -58,11 +58,11 @@ ReservationService reservations = new ReservationService(
         new InMemoryInventoryStore(Map.of("BOOK-1", 2)));
 ```
 
-Sau khi `reservations` giữ một quyển sách, kho do `catalog` sử dụng vẫn có thể báo còn hai quyển, vì dữ liệu trong kho thứ nhất chưa hề thay đổi.
+After `reservations` reserves one book, the store used by `catalog` may still report two books left, because the data in the first store never changed.
 
-Điểm cần chú ý: **constructor injection đã được sử dụng đúng về cú pháp**. Sai sót nằm ở **composition root**: nó không duy trì quan hệ chia sẻ instance mà nghiệp vụ yêu cầu.
+Notice: **constructor injection was used syntactically correctly**. The fault lies in the **composition root**: it failed to preserve the instance-sharing relationship required by the business logic.
 
-Sơ đồ biểu diễn cách lắp ghép sai:
+Diagram depicting the incorrect wiring:
 
 ```mermaid
 flowchart TD
@@ -73,18 +73,18 @@ flowchart TD
     S2["InMemoryInventoryStore B"]
     Root --> C
     Root --> R
-    C -->|"đọc"| S1
-    R -->|"giữ hàng"| S2
+    C -->|"reads"| S1
+    R -->|"reserves stock"| S2
 ```
 
-Các service chỉ biết interface `InventoryStore`. Chính nơi lắp ghép phải quyết định chúng dùng hai store độc lập hay một store chung.
+The services only know the `InventoryStore` interface. The wiring point itself must decide whether they use two independent stores or one shared store.
 
-## 3. Cách đúng: tạo một lần và truyền cùng tham chiếu
+## 3. The right way: create once and pass the same reference
 
-Trong DI thủ công, **composition root** thường là `main()` hoặc phần khởi tạo ứng dụng. Nơi này tạo từng phụ thuộc, lưu instance vào một biến và chuyển cùng instance ấy cho các đối tượng cần dùng.
+In manual DI, the **composition root** is typically `main()` or the application startup code. It creates each dependency, holds the instance in a variable, and passes that same instance to the objects that need it.
 
 ```java
-// Minh họa wiring; các lớp được định nghĩa ở phần 4.
+// Illustrative wiring; the classes are defined in section 4.
 InventoryStore sharedStore =
         new InMemoryInventoryStore(Map.of("BOOK-1", 2));
 
@@ -92,30 +92,30 @@ CatalogService catalog = new CatalogService(sharedStore);
 ReservationService reservations = new ReservationService(sharedStore);
 ```
 
-Sơ đồ object graph đúng:
+Diagram of the correct object graph:
 
 ```mermaid
 flowchart TD
     Root["Main / composition root"]
     C["CatalogService"]
     R["ReservationService"]
-    Shared["Một InMemoryInventoryStore"]
-    Root -->|"tạo"| Shared
-    Root -->|"tạo, tiêm sharedStore"| C
-    Root -->|"tạo, tiêm sharedStore"| R
-    C -->|"đọc tồn kho"| Shared
-    R -->|"giảm tồn kho"| Shared
+    Shared["One InMemoryInventoryStore"]
+    Root -->|"creates"| Shared
+    Root -->|"creates, injects sharedStore"| C
+    Root -->|"creates, injects sharedStore"| R
+    C -->|"reads stock"| Shared
+    R -->|"decrements stock"| Shared
 ```
 
-Ở đây các dòng quan trọng là **khởi tạo `sharedStore` đúng một lần** và **truyền chính biến đó** cho cả hai constructor. Không cần trường `static`, singleton toàn cục, service locator hay DI container. Từ bên ngoài, người lắp ghép kiểm soát được quan hệ phụ thuộc; bên trong, mỗi service chỉ thực hiện trách nhiệm của mình.
+Here, the critical lines are **instantiating `sharedStore` exactly once** and **passing that exact variable** to both constructors. No `static` field, global singleton, service locator, or DI container is needed. From the outside, the assembler controls the dependency relationships; on the inside, each service simply carries out its responsibility.
 
-## 4. Ví dụ Java 17 hoàn chỉnh: hai service dùng một kho tồn
+## 4. Complete Java 17 example: two services sharing one inventory store
 
-Ví dụ này chạy độc lập với JDK 17 trở lên. `InventoryStore` là hợp đồng chung, `InMemoryInventoryStore` là implementation đơn giản lưu trạng thái trong một `Map`, và hai service có constructor nhận `InventoryStore`.
+This example runs standalone on JDK 17 or later. `InventoryStore` is the shared contract, `InMemoryInventoryStore` is a simple implementation keeping state in a `Map`, and both services have constructors accepting `InventoryStore`.
 
-Các thao tác của store được đánh dấu `synchronized` để việc đọc và giảm số lượng trên **cùng instance** không tranh chấp nhau trong ví dụ. Đây chỉ là một lựa chọn hiện thực nhỏ; nó không có nghĩa mọi dependency được chia sẻ đều tự động an toàn đa luồng.
+The store operations are marked `synchronized` so that reading and decrementing quantities on the **same instance** do not race with each other in the example. This is only a small implementation choice; it does not mean every shared dependency is automatically thread-safe.
 
-Lưu toàn bộ mã dưới đây vào tệp `Main.java`:
+Save the entire code below into `Main.java`:
 
 ```java
 import java.util.HashMap;
@@ -139,7 +139,7 @@ final class InMemoryInventoryStore implements InventoryStore {
                 throw new IllegalArgumentException("Invalid initial quantity");
             }
         }
-        // Tạo bản sao để dữ liệu đầu vào bên ngoài không đổi trạng thái nội bộ.
+        // Make a copy so external input data cannot mutate internal state.
         this.quantities = new HashMap<>(initialQuantities);
     }
 
@@ -187,43 +187,43 @@ final class ReservationService {
 
 public class Main {
     public static void main(String[] args) {
-        // Composition root: một instance, hai service nhận cùng tham chiếu.
+        // Composition root: one instance, two services receive the same reference.
         InventoryStore sharedStore =
                 new InMemoryInventoryStore(Map.of("BOOK-1", 2));
         CatalogService catalog = new CatalogService(sharedStore);
         ReservationService reservations = new ReservationService(sharedStore);
 
         check(catalog.available("BOOK-1") == 2,
-                "Ban đầu phải còn 2 quyển");
+                "Should initially have 2 books left");
 
         check(reservations.reserve("BOOK-1"),
-                "Lần giữ thứ nhất phải thành công");
+                "First reservation should succeed");
         check(catalog.available("BOOK-1") == 1,
-                "Catalog phải thấy trạng thái mới sau lần giữ thứ nhất");
+                "Catalog should see updated state after first reservation");
 
         check(reservations.reserve("BOOK-1"),
-                "Lần giữ thứ hai phải thành công");
+                "Second reservation should succeed");
         check(catalog.available("BOOK-1") == 0,
-                "Catalog phải thấy hàng đã hết");
+                "Catalog should see stock is depleted");
 
         check(!reservations.reserve("BOOK-1"),
-                "Không được giữ quá số lượng ban đầu");
+                "Must not reserve beyond initial quantity");
 
-        // Hai biến dưới đây vẫn tham chiếu tới đúng một object.
+        // Both variables below still reference the exact same object.
         InventoryStore anotherReference = sharedStore;
         check(sharedStore == anotherReference,
-                "Phải giữ nguyên identity của dependency dùng chung");
+                "Must preserve identity of shared dependency");
 
-        // So sánh lỗi lắp ghép: hai instance giữ hai trạng thái độc lập.
+        // Comparison with wiring bug: two instances hold two independent states.
         CatalogService separateCatalog = new CatalogService(
                 new InMemoryInventoryStore(Map.of("BOOK-2", 1)));
         ReservationService separateReservations = new ReservationService(
                 new InMemoryInventoryStore(Map.of("BOOK-2", 1)));
 
         check(separateReservations.reserve("BOOK-2"),
-                "Kho của ReservationService phải giữ được hàng");
+                "ReservationService's store should reserve stock");
         check(separateCatalog.available("BOOK-2") == 1,
-                "Kho độc lập của CatalogService vẫn còn 1 đơn vị");
+                "CatalogService's independent store still has 1 unit");
 
         System.out.println("PASS");
     }
@@ -236,28 +236,28 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS
 ```
 
-Phần đầu xác minh rằng khi `ReservationService` giảm tồn kho, `CatalogService` đọc thấy số lượng thay đổi ngay trên **cùng instance**. Phần cuối cố ý tạo **hai instance khác nhau** để thấy rằng mỗi service có thể hoạt động riêng lẻ mà cả hệ thống vẫn sai về quan hệ chia sẻ trạng thái.
+The first part verifies that when `ReservationService` reduces stock, `CatalogService` immediately reads the updated count on the **same instance**. The last part deliberately creates **two different instances** to show that each service can work properly on its own while the whole system fails on state-sharing relationships.
 
-Lưu ý: đoạn kiểm tra `sharedStore == anotherReference` chỉ minh họa **identity của hai biến**. Kiểm chứng đúng wiring giữa *hai service* chủ yếu đến từ cách `sharedStore` được truyền vào hai constructor và hành vi quan sát được qua cả hai service, chứ không phải vì phép kiểm tra alias đơn giản ấy.
+Note: the check `sharedStore == anotherReference` only demonstrates **identity of two variables**. Verifying proper wiring between *two services* mainly comes from how `sharedStore` is passed into both constructors and the behavior observed across both services, rather than from that simple alias check.
 
-## 5. Kiểm thử xem hai service có thực sự nhận chung dependency
+## 5. Testing whether two services actually share a dependency
 
-Khi không muốn dựa vào trạng thái cụ thể của `InMemoryInventoryStore`, có thể dùng một **test double** để ghi lại lời gọi của các service. Nếu cùng một test double được cung cấp cho cả hai, ta có thể xác minh cả hai cùng tương tác với đối tượng đó.
+When you do not want to rely on the concrete state of `InMemoryInventoryStore`, you can use a **test double** to record calls from the services. If the same test double is supplied to both, you can verify that both interact with that object.
 
-Đây là ví dụ độc lập về ý tưởng, sử dụng lại interface `InventoryStore`, `CatalogService` và `ReservationService` ở mục 4:
+Here is a conceptual snippet reusing the `InventoryStore`, `CatalogService`, and `ReservationService` interfaces from section 4:
 
 ```java
 final class RecordingInventoryStore implements InventoryStore {
@@ -277,7 +277,7 @@ final class RecordingInventoryStore implements InventoryStore {
     }
 }
 
-// Có thể đặt các câu lệnh này trong một phương thức kiểm thử.
+// These statements can be placed inside a test method.
 RecordingInventoryStore fake = new RecordingInventoryStore();
 CatalogService catalog = new CatalogService(fake);
 ReservationService reservations = new ReservationService(fake);
@@ -287,37 +287,37 @@ boolean reserved = reservations.reserve("BOOK-1");
 
 if (available != 5 || !reserved ||
         fake.readCalls != 1 || fake.reserveCalls != 1) {
-    throw new AssertionError("Hai service phải gọi cùng test double");
+    throw new AssertionError("Both services must call the same test double");
 }
 ```
 
-Đoạn trên **không phải** một tệp Java độc lập vì nó phụ thuộc vào các khai báo ở ví dụ trước. Giá trị của cách kiểm thử là ta đo được cả hành vi tra cứu và hành vi giữ hàng qua **một đối tượng ghi nhận**. Nếu người lắp ghép vô tình cấp hai fake riêng, một fake duy nhất sẽ không quan sát thấy cả hai nhóm lời gọi.
+The snippet above is **not** a standalone Java file because it depends on declarations from the previous example. The value of this testing style is that you measure both lookup and reservation behavior through **a single recording object**. If the assembler accidentally provided two separate fakes, a single fake would not observe both groups of calls.
 
-Trong integration test, có thể thay fake bằng một adapter dữ liệu thử nghiệm và xác minh nghiệp vụ liên thông. Unit test của từng service vẫn nên tập trung vào **hợp đồng và cách service dùng cộng tác viên**; test lắp ghép bổ sung trách nhiệm kiểm tra các service được nối với nhau đúng cách.
+In integration tests, you can swap the fake with a test data adapter and verify end-to-end business behavior. Each service's unit tests should still focus on the **contract and how the service uses its collaborator**; wiring tests add the responsibility of verifying that services are connected properly.
 
-## 6. Dùng chung một instance liên quan gì đến scope?
+## 6. How does sharing an instance relate to scope?
 
-**Scope** là phạm vi mà một instance được tạo, giữ và tái sử dụng. Trong Java thuần, scope không cần annotation: nó hình thành từ vị trí tạo đối tượng, phạm vi tham chiếu được truyền đi và thời điểm đối tượng ngừng được sử dụng.
+**Scope** is the boundary within which an instance is created, retained, and reused. In plain Java, scope needs no annotations: it is formed by where the object is created, how far its reference is passed, and when the object stops being used.
 
-| Scope dự kiến | Cách lắp ghép thủ công | Ví dụ phù hợp |
+| Intended scope | Manual wiring approach | Suitable examples |
 | --- | --- | --- |
-| **Ứng dụng** | Tạo một lần khi khởi động, truyền cho nhiều service dùng trong suốt vòng đời ứng dụng | Client không giữ trạng thái request, cache được thiết kế dùng chung, connection pool |
-| **Mỗi request / mỗi tác vụ** | Tạo một instance tại điểm bắt đầu request/tác vụ, truyền cùng instance cho các thành phần trong phạm vi đó | Ngữ cảnh request, đơn vị công việc, thành phần giữ trạng thái tạm theo request |
-| **Mỗi lần dùng** | Tạo mới khi thực sự cần và không chia sẻ ngoài thao tác đó | Đối tượng làm việc tạm thời, bộ tích lũy có trạng thái riêng |
+| **Application** | Created once at startup, passed to multiple services for the application's lifetime | Clients holding no request state, caches designed for sharing, connection pools |
+| **Per request / per task** | Created at the start of a request/task, passed as the same instance to components within that boundary | Request context, unit of work, per-request temporary state holders |
+| **Per use** | Created fresh when needed and not shared outside that operation | Temporary working objects, accumulators with private state |
 
-Nói **“cùng một instance”** luôn phải đi kèm với câu hỏi **“cùng nhau trong phạm vi nào?”**. Không phải tất cả dependency đều nên dùng chung toàn ứng dụng. Ví dụ, một `RequestContext` chứa thông tin của người dùng hiện tại có thể được **chia sẻ giữa các service trong một request**, nhưng không nên là một instance toàn cục phục vụ đồng thời nhiều người dùng.
+Saying **“the same instance”** must always come with the question **“shared within what scope?”** Not every dependency should be shared application-wide. For instance, a `RequestContext` holding information about the current user may be **shared across services within a single request**, but must not be a single global instance serving multiple users concurrently.
 
-### Dùng chung trong một request, tách giữa các request
+### Sharing within a request, isolating across requests
 
-Mô hình đúng có thể là:
+A proper model can look like this:
 
 ```mermaid
 flowchart TD
     App["Application root"]
     A["Request A"]
     B["Request B"]
-    ContextA["Context A: một instance"]
-    ContextB["Context B: một instance"]
+    ContextA["Context A: one instance"]
+    ContextB["Context B: one instance"]
     A1["Service X / A"]
     A2["Service Y / A"]
     B1["Service X / B"]
@@ -336,56 +336,56 @@ flowchart TD
     B2 --> ContextB
 ```
 
-Trong từng request, hai service có thể cần **cùng một `Context`**. Nhưng context của request A và request B phải tách nhau. Khi học DI container, các khái niệm như singleton và request scope thường giúp quản lý quy tắc tương tự một cách tự động; tư duy lắp ghép cần có từ trước khi dùng container.
+Within each request, two services may need the **same `Context`**. Yet request A's context and request B's context must remain separate. When learning DI containers, concepts such as singleton and request scope automate similar rules; the wiring mindset needs to be in place before using a container.
 
-## 7. Chia sẻ instance không tự làm nó an toàn đa luồng
+## 7. Sharing an instance does not automatically make it thread-safe
 
-Ví dụ tồn kho cố ý dùng `synchronized` cho hai phương thức truy cập state để minh họa rằng đọc và giảm lượng tồn kho cần được kiểm soát. Nếu dùng một `HashMap` có thể thay đổi và một phép `quantity = quantity - 1` **không đồng bộ hóa**, hai lời gọi đồng thời có thể cùng đọc giá trị cũ và cập nhật sai lượng tồn kho.
+The inventory example deliberately used `synchronized` on both state-accessing methods to show that reading and decrementing inventory must be controlled. If you used a mutable `HashMap` and an **unsynchronized** `quantity = quantity - 1`, two concurrent calls could both read the old value and update the inventory incorrectly.
 
-Khi chuẩn bị chia sẻ một instance, hãy xác định:
+When preparing to share an instance, determine:
 
-1. **Nó có trạng thái thay đổi được không?** Đối tượng bất biến hoặc không trạng thái thường dễ dùng chung hơn.
-2. **Nhiều luồng có thể gọi cùng lúc không?** Với web server, điều này thường xảy ra khi các request cùng sử dụng dependency application-scoped.
-3. **API có hứa hẹn thread safety không?** Không suy đoán chỉ từ việc class là `final` hay các trường tham chiếu là `final`.
-4. **Thao tác nhiều bước có cần tính nguyên tử không?** `available()` rồi `reserveOne()` là hai lời gọi riêng; dù từng phương thức có `synchronized`, quyết định dựa trên số lượng đọc trước đó vẫn có thể lỗi thời. Việc đặt giữ phải tự kiểm tra và cập nhật nguyên tử như `reserveOne()` trong ví dụ.
+1. **Does it have mutable state?** Immutable or stateless objects are generally easier to share.
+2. **Can multiple threads call it simultaneously?** On a web server, this commonly happens when concurrent requests use application-scoped dependencies.
+3. **Does the API guarantee thread safety?** Do not assume so merely because a class is `final` or its reference fields are `final`.
+4. **Do multi-step operations require atomicity?** `available()` followed by `reserveOne()` are two separate calls; even if each method is `synchronized`, a decision based on an earlier read can still become stale. Reservations must check and update atomically, like `reserveOne()` in the example.
 
-Lưu ý thực tế: một database connection hoặc một persistence context gắn với transaction thường **không phù hợp để chia sẻ tùy ý giữa các request**. Thay vào đó, có thể chia sẻ một pool hoặc factory được thiết kế cho nhiều luồng và tạo connection hay transaction theo phạm vi thao tác. Chia sẻ *điểm cấp tài nguyên* khác với chia sẻ *một tài nguyên đang mang trạng thái phiên làm việc*.
+Practical note: a database connection or a transaction-bound persistence context is generally **not suitable to share arbitrarily across requests**. Instead, share a thread-safe pool or factory and create a connection or transaction scoped to the operation. Sharing a *resource provider* differs from sharing a *session-stateful resource*.
 
-## 8. Ai tạo, ai sở hữu và ai đóng đối tượng dùng chung?
+## 8. Who creates, owns, and closes a shared object?
 
-Trong DI thủ công, **nơi tạo dependency** nên có một chính sách rõ ràng về quyền sở hữu và vòng đời. Nếu composition root mở một HTTP client, pool hoặc executor dùng chung, nó cần bảo đảm đối tượng không bị đóng trong khi các service khác còn sử dụng.
+In manual DI, **the place that creates a dependency** should have a clear policy on ownership and lifecycle. If the composition root opens a shared HTTP client, pool, or executor, it must ensure the object is not closed while other services are still using it.
 
-Một cấu trúc thường dùng là:
+A common pattern is:
 
 ```java
-// Sơ đồ mã; SharedClient, ServiceA, ServiceB được giả định đã tồn tại.
-try (SharedClient client = new SharedClient(/* cấu hình */)) {
+// Code sketch; SharedClient, ServiceA, ServiceB are assumed to exist.
+try (SharedClient client = new SharedClient(/* configuration */)) {
     ServiceA a = new ServiceA(client);
     ServiceB b = new ServiceB(client);
 
-    // Thực hiện các tác vụ cần client trong phạm vi này.
-    // Khi rời khối try, composition root đóng client một lần.
+    // Perform tasks needing client within this boundary.
+    // Upon exiting the try block, the composition root closes client once.
 }
 ```
 
-Ví dụ này giả định `SharedClient` thực hiện `AutoCloseable`; nó minh họa **nguyên tắc sở hữu**, không phải đoạn mã độc lập có thể biên dịch. Nếu service A tự `close()` client sau một lời gọi, service B có thể gặp lỗi vì đang dùng chung instance đã đóng.
+This example assumes `SharedClient` implements `AutoCloseable`; it illustrates the **ownership principle**, not a standalone compilable snippet. If service A calls `close()` on the client after one call, service B may fail because both share the now-closed instance.
 
-Cũng không nên hiểu rằng nơi tạo nhất thiết phải luôn là nơi trực tiếp đóng: một ứng dụng có thể giao trách nhiệm dọn dẹp cho lifecycle manager. Điều cần thiết là **quy tắc sở hữu được quy định nhất quán** và chỉ đóng khi không còn consumer sử dụng.
+Nor should you assume the creator must always close it directly: an application can delegate cleanup to a lifecycle manager. What is required is a **consistently defined ownership rule** and closing only when no consumers remain active.
 
-## 9. Vì sao không cần singleton toàn cục hoặc service locator?
+## 9. Why not use a global singleton or service locator?
 
-Một cách khác để mọi nơi “lấy cùng instance” là tạo singleton có phương thức `getInstance()` hoặc registry toàn cục. Tuy nhiên, cách này làm service **tự tìm phụ thuộc** và che giấu nhu cầu của nó:
+Another way to let everywhere “get the same instance” is to create a singleton with a `getInstance()` method or a global registry. However, this makes services **look up their own dependencies** and hides their requirements:
 
 ```java
-// Không cần thiết trong bài toán này:
+// Unnecessary for this problem:
 final class CatalogService {
     private final InventoryStore store = GlobalRegistry.inventoryStore();
 }
 ```
 
-Constructor khi đó không nói cho caller biết service cần kho tồn nào. Unit test khó cấp fake hoặc tách trạng thái giữa các lần chạy. Đôi khi mô hình registry được dùng tại ranh giới framework cụ thể, nhưng nó không phải điều kiện để **dùng chung instance**.
+The constructor then fails to tell the caller which inventory store the service needs. Unit tests struggle to inject fakes or isolate state across test runs. Occasionally a registry pattern is used at specific framework boundaries, but it is not a prerequisite for **sharing an instance**.
 
-Với constructor injection:
+With constructor injection:
 
 ```java
 InventoryStore sharedStore = new InMemoryInventoryStore(Map.of("BOOK-1", 2));
@@ -393,67 +393,67 @@ CatalogService catalog = new CatalogService(sharedStore);
 ReservationService reservations = new ReservationService(sharedStore);
 ```
 
-Composition root vẫn **kiểm soát được identity** của instance mà không cần trạng thái global. Một class Java cũng không cần biến thành singleton cứng chỉ vì ứng dụng hiện chỉ muốn tạo một instance của class ấy.
+The composition root still **controls instance identity** without global state. Nor does a Java class need to be turned into a rigid singleton simply because the application currently wants only one instance of that class.
 
-## 10. Những lỗi lắp ghép cần tránh
+## 10. Wiring mistakes to avoid
 
-### 10.1. Tạo hai dependency trong hai constructor riêng
+### 10.1. Creating two dependencies in two separate constructor calls
 
 ```java
 new CatalogService(new InMemoryInventoryStore(Map.of("BOOK-1", 2)));
 new ReservationService(new InMemoryInventoryStore(Map.of("BOOK-1", 2)));
 ```
 
-Hai lần `new` tạo hai instance. Khi thực sự cần chia sẻ trạng thái, tạo một biến tại root và truyền lại.
+Two `new` calls create two instances. When state really must be shared, create one variable at the root and pass it to both.
 
-### 10.2. Giữ dependency ở `static` để chia sẻ cho nhanh
+### 10.2. Putting dependencies in `static` fields for quick sharing
 
-Một trường mutable `static` dễ làm các bài test ảnh hưởng lẫn nhau, gây khó khi chạy nhiều tenant hoặc nhiều cấu hình và giấu quan hệ phụ thuộc. Thay vào đó, composition root giữ tham chiếu và tiêm đúng nơi cần dùng.
+A mutable `static` field easily lets tests interfere with each other, complicates running multiple tenants or configurations, and hides dependency relationships. Instead, have the composition root hold the reference and inject it wherever needed.
 
-### 10.3. Chia sẻ một đối tượng có trạng thái request toàn ứng dụng
+### 10.3. Sharing a request-stateful object application-wide
 
-Một `CurrentUserContext` hoặc một session giao dịch được dùng chung cho mọi request có thể làm lẫn dữ liệu và phá vỡ tính cô lập. Dùng chung **trong scope cần thiết**, sau đó giải phóng đúng thời điểm.
+A `CurrentUserContext` or transaction session shared across all requests can mix data and break isolation. Share **within the intended scope**, then release at the appropriate time.
 
-### 10.4. Nhầm cùng cấu hình với cùng instance
+### 10.4. Confusing same configuration with same instance
 
-Hai đối tượng được tạo bằng cùng tham số constructor vẫn là hai đối tượng độc lập. Với dependency có trạng thái nội bộ, việc quan sát giá trị ban đầu bằng nhau chưa đủ kiểm chứng chúng được chia sẻ.
+Two objects constructed with the exact same constructor arguments are still two independent objects. For dependencies with internal state, observing identical initial values is not enough to prove they are shared.
 
-### 10.5. Đóng tài nguyên dùng chung trong một consumer
+### 10.5. Closing a shared resource inside one consumer
 
-Một service đóng connection pool hoặc HTTP client mà service khác cũng dùng có thể khiến thao tác sau thất bại. Tài nguyên dùng chung nên được quản lý vòng đời ở nơi có cái nhìn đầy đủ về mọi consumer.
+One service closing a connection pool or HTTP client that another service also uses can cause subsequent operations to fail. Shared resources should have their lifecycles managed in a place with full visibility over all consumers.
 
-### 10.6. Chia sẻ vì “tiết kiệm bộ nhớ” mà bỏ qua thread safety
+### 10.6. Sharing to “save memory” while ignoring thread safety
 
-Nếu dependency có mutable state, các lời gọi đồng thời có thể làm hỏng dữ liệu. Đánh giá hợp đồng concurrency của implementation trước khi dùng chung; khi cần, dùng immutable object, đồng bộ hóa thích hợp hoặc scope hẹp hơn.
+If a dependency has mutable state, concurrent calls can corrupt data. Evaluate the implementation's concurrency contract before sharing; when needed, use immutable objects, proper synchronization, or a narrower scope.
 
-## 11. Bài tập thực hành
+## 11. Hands-on exercises
 
-**Bài 1 — Sửa wiring.** Một ứng dụng tạo `AuditRecorder` ở ba nơi khác nhau. Yêu cầu mới là gom mọi sự kiện vào **một bộ ghi nhận trong bộ nhớ cho một phiên chạy thử**. Hãy tạo một recorder tại composition root rồi truyền cùng instance cho cả ba service. Kiểm tra kết quả bằng một danh sách sự kiện.
+**Exercise 1 — Fix the wiring.** An application instantiates `AuditRecorder` in three different places. A new requirement is to collect all events into **a single in-memory recorder for a trial run**. Create one recorder at the composition root and pass the same instance to all three services. Verify the result using a single event list.
 
-**Bài 2 — Chọn scope.** Phân loại các dependency sau và giải thích điều kiện cần để chia sẻ: một `HttpClient` không trạng thái theo request, một `RequestContext` chứa thông tin người dùng, một `EntityManager` gắn với transaction và một `Clock` bất biến. Với đối tượng cần đóng, nêu ai quản lý vòng đời.
+**Exercise 2 — Choose the scope.** Classify the following dependencies and explain the conditions required to share them: a request-stateless `HttpClient`, a `RequestContext` holding user info, a transaction-bound `EntityManager`, and an immutable `Clock`. For objects that need closing, state who manages their lifecycle.
 
-**Bài 3 — Đọc lỗi liên thông.** `ReservationService` cho biết đã giữ hàng, nhưng `CatalogService` vẫn báo số lượng cũ. Hãy kiểm tra tại composition root trước: liệu cả hai có cùng nhận một `InventoryStore`? Sau đó xem xét khả năng cache, transaction hoặc bản sao dữ liệu khiến trạng thái chưa đồng bộ. Không mặc định rằng mọi sai lệch quan sát đều do wiring.
+**Exercise 3 — Diagnose integration mismatches.** `ReservationService` reports that stock was reserved, yet `CatalogService` still reports the old count. Check the composition root first: do both receive the same `InventoryStore`? Next, examine possibilities like caching, transactions, or data replicas causing unsynchronized state. Never assume every observed discrepancy is a wiring bug.
 
-**Bài 4 — Thử đa luồng.** Thay `InMemoryInventoryStore` bằng một implementation tự tăng/giảm `int` mà không đồng bộ hóa, rồi phân tích nguy cơ khi nhiều luồng cùng `reserveOne`. Đề xuất cách giữ thao tác kiểm tra và giảm lượng tồn kho nguyên tử. Không cần triển khai một test concurrency dài để thấy yêu cầu thiết kế này.
+**Exercise 4 — Concurrency analysis.** Replace `InMemoryInventoryStore` with an implementation incrementing/decrementing an `int` without synchronization, then analyze the hazard when multiple threads call `reserveOne` concurrently. Propose how to keep checking and decrementing stock atomic. You do not need to write a lengthy concurrency test to see this design requirement.
 
-## 12. Tự kiểm tra hiểu bài
+## 12. Self-check questions
 
-**Câu 1.** Hai service nhận hai `new InMemoryInventoryStore(Map.of("A", 2))` có dùng cùng instance không? **Không.** Chúng chỉ nhận hai object cùng kiểu và có dữ liệu ban đầu tương đương.
+**Question 1.** Do two services receiving two `new InMemoryInventoryStore(Map.of("A", 2))` share the same instance? **No.** They merely receive two objects of the same type with equivalent initial data.
 
-**Câu 2.** Làm sao bảo đảm hai service nhận đúng một dependency trong DI thủ công? **Tạo một lần tại composition root**, giữ instance trong biến và truyền chính biến đó vào các constructor.
+**Question 2.** How do you ensure two services receive the exact same dependency in manual DI? **Create it once at the composition root**, store the instance in a variable, and pass that exact variable to the constructors.
 
-**Câu 3.** Có cần biến class thành singleton để dùng chung không? **Không.** Việc lắp ghép quyết định sẽ tạo bao nhiêu instance; class không cần áp đặt số lượng toàn cục.
+**Question 3.** Do you need to turn a class into a singleton in order to share it? **No.** Wiring decides how many instances to create; the class does not need to enforce a global count.
 
-**Câu 4.** Hai repository instance kết nối cùng database có phải cùng instance không? **Không.** Chúng có thể thấy cùng dữ liệu bên ngoài, nhưng identity đối tượng vẫn khác nhau.
+**Question 4.** Are two repository instances connected to the same database the same instance? **No.** They may observe the same external data, but their object identities are still different.
 
-**Câu 5.** Một object được tiêm vào hai service thì mặc nhiên thread-safe? **Không.** Phải xem trạng thái có thể thay đổi, số luồng sử dụng, hợp đồng của implementation và yêu cầu nguyên tử của thao tác.
+**Question 5.** Is an object injected into two services thread-safe by default? **No.** You must inspect mutable state, concurrent thread usage, the implementation's contract, and operation atomicity requirements.
 
-**Câu 6.** Tại sao request context thường chỉ chia sẻ trong một request? **Vì** dữ liệu của từng request cần được cô lập; chia sẻ cùng context giữa nhiều request có thể làm lẫn trạng thái.
+**Question 6.** Why is a request context usually shared only within one request? **Because** per-request data must remain isolated; sharing the same context across multiple requests can mix up state.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Dùng chung một dependency** nghĩa là nhiều consumer giữ **tham chiếu tới đúng cùng instance**, không chỉ cùng interface hay cùng cấu hình.
-- **Composition root** tạo dependency một lần trong scope đã chọn và truyền cùng biến cho các constructor cần nó; đây là DI thủ công, không cần container.
-- Việc quan sát qua hai service và test double giúp phát hiện lỗi **lắp ghép object graph** khi mỗi nơi vô tình được cấp instance khác nhau.
-- **Scope** quyết định phạm vi chia sẻ: application-wide, theo request/tác vụ hoặc theo lần dùng. Không phải dependency nào cũng nên được dùng chung toàn ứng dụng.
-- Trước khi chia sẻ instance, phải làm rõ **thread safety, quyền sở hữu và thời điểm đóng tài nguyên**. DI container có thể hỗ trợ vòng đời, nhưng không thay thế các quyết định thiết kế đó.
+- **Sharing a dependency** means multiple consumers hold **references to the exact same instance**, not merely the same interface or configuration.
+- **The composition root** creates the dependency once within the chosen scope and passes the same variable to the constructors that need it; this is manual DI, with no container required.
+- Observing across two services and using test doubles helps catch **object graph wiring errors** when each place accidentally gets a different instance.
+- **Scope** defines the sharing boundary: application-wide, per-request/task, or per-use. Not every dependency should be shared application-wide.
+- Before sharing an instance, clarify **thread safety, ownership, and when to close resources**. A DI container can help manage lifecycles, but cannot replace those design decisions.

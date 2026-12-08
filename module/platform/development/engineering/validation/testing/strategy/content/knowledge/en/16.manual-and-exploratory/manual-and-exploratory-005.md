@@ -1,151 +1,151 @@
-# Ghi chép giả thuyết, thao tác, bằng chứng và phát hiện
+# Recording Hypotheses, Actions, Evidence, and Findings
 
-## 1. Vì sao cần ghi chép trong kiểm thử thủ công và khám phá?
+## 1. Why take notes in manual and exploratory testing?
 
-Kiểm thử thủ công và kiểm thử khám phá tạo ra nhiều thông tin trong lúc người kiểm thử tương tác với sản phẩm: giả thuyết về hành vi, câu hỏi cần tìm lời giải, dữ liệu đã dùng, thao tác đã thực hiện, trạng thái quan sát được, bằng chứng thu thập và những điều bất ngờ phát hiện. Nếu chỉ ghi kết luận “đã kiểm tra” hoặc “không thấy lỗi”, nhóm sẽ khó tái dựng điều đã làm, đánh giá phần đã bao phủ, điều tra phát hiện và quyết định bước tiếp theo.
+Manual and exploratory testing generate substantial information while a tester interacts with the product: hypotheses about behavior, questions needing answers, data used, actions performed, observed states, collected evidence, and unexpected discoveries. Recording only “tested” or “no bugs found” makes it hard for the team to reconstruct what was done, assess coverage, investigate findings, and decide next steps.
 
-Ghi chép tốt giúp biến hoạt động khám phá linh hoạt thành một quá trình có thể giải thích và học hỏi. Người khác có thể hiểu vì sao một hướng kiểm tra được chọn, điều kiện nào đã được thử, kết quả quan sát được là gì, bằng chứng nằm ở đâu và còn câu hỏi nào chưa được trả lời. Ghi chép cũng giúp tránh lặp lại công việc, hỗ trợ báo cáo lỗi và chuyển hiểu biết từ một cá nhân thành tri thức dùng chung.
+Good note-taking turns flexible exploration into an explainable, learnable process. Others can understand why a testing direction was chosen, which conditions were tried, what results were observed, where evidence lives, and which questions remain unanswered. Notes also prevent duplicated effort, support defect reporting, and convert individual insight into shared knowledge.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, ghi chép cần giữ được mối liên hệ giữa giả thuyết, thao tác, bằng chứng và phát hiện. Nội dung cần đủ chi tiết để hỗ trợ quyết định chất lượng nhưng không biến mỗi phiên khám phá thành một kịch bản cứng nhắc. Mục tiêu là ghi lại diễn biến và suy luận quan trọng trong khi vẫn để người kiểm thử thích ứng với điều quan sát được.
+Within **VALIDATION_TESTING_STRATEGY**, notes must preserve the link among hypotheses, actions, evidence, and findings. Content should be detailed enough to support quality decisions without turning every exploratory session into a rigid script. The goal is to capture progression and key reasoning while letting the tester adapt to what is observed.
 
-Một ghi chép có giá trị thường trả lời được năm câu hỏi:
+A valuable record usually answers five questions:
 
-1. **Vì sao kiểm tra?** Giả thuyết, câu hỏi, rủi ro hoặc mục tiêu nào dẫn đến hoạt động này?
-2. **Đã kiểm tra trong điều kiện nào?** Phiên bản, môi trường, dữ liệu, tài khoản và trạng thái ban đầu là gì?
-3. **Đã làm gì?** Các thao tác hoặc thử nghiệm quan trọng được thực hiện theo thứ tự nào?
-4. **Đã quan sát điều gì?** Kết quả thực tế, bằng chứng và điểm khác biệt so với mong đợi là gì?
-5. **Tiếp theo cần làm gì?** Phát hiện nào cần báo lỗi, câu hỏi nào cần điều tra và rủi ro nào còn chưa được xác nhận?
+1. **Why test?** Which hypothesis, question, risk, or goal led to this activity?
+2. **Under what conditions?** What were the version, environment, data, accounts, and initial state?
+3. **What was done?** Which key actions or experiments were executed and in what order?
+4. **What was observed?** What were the actual outcomes, evidence, and deviations from expectations?
+5. **What next?** Which findings need bug reports, which questions need investigation, and which risks remain unconfirmed?
 
-## 2. Phân biệt giả thuyết, câu hỏi, thao tác, quan sát và phát hiện
+## 2. Distinguishing hypotheses, questions, actions, observations, and findings
 
-Các khái niệm này có liên quan nhưng không nên gộp thành một ghi chú chung chung.
+These concepts are related but should not be lumped together into vague notes.
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Element | Meaning | Example |
 |---|---|---|
-| Giả thuyết | Nhận định có thể kiểm tra về cách hệ thống hoạt động hoặc nơi có thể tồn tại lỗi | “Nếu phiên đăng nhập hết hạn trong lúc lưu biểu mẫu, ứng dụng có thể mất nội dung người dùng đã nhập.” |
-| Câu hỏi khám phá | Điều người kiểm thử muốn tìm hiểu khi chưa đủ căn cứ để nêu giả thuyết cụ thể | “Ứng dụng xử lý thế nào khi mạng bị ngắt ngay sau khi người dùng nhấn Lưu?” |
-| Thao tác | Hành động hoặc biến đổi điều kiện được thực hiện | Nhập dữ liệu, chờ phiên hết hạn, ngắt mạng, nhấn Lưu và kết nối lại |
-| Quan sát | Điều thực tế nhìn thấy hoặc đo được, chưa nhất thiết là lỗi | Nút Lưu chuyển sang trạng thái đang xử lý nhưng không có thông báo trong 8 giây |
-| Phát hiện | Kết luận hoặc vấn đề đáng chú ý được rút ra từ quan sát và bằng chứng | Nội dung biểu mẫu bị mất sau khi phiên hết hạn dù giao diện thông báo lưu thành công |
-| Giả định | Điều đang được coi là đúng nhưng chưa được xác nhận | Người dùng có thể tiếp tục phiên làm việc trong vòng 15 phút sau khi mạng phục hồi |
-| Bằng chứng | Tư liệu hỗ trợ quan sát hoặc kết luận | Video thao tác, ảnh chụp, log đã làm sạch, request ID và dữ liệu trước/sau |
+| Hypothesis | A testable statement about how the system behaves or where a defect might exist | “If the login session expires while saving a form, the app might lose user-entered content.” |
+| Exploratory question | What the tester wants to learn when lacking enough basis for a concrete hypothesis | “How does the app behave when the network drops right after the user clicks Save?” |
+| Action | Interaction or condition variation performed | Enter data, wait for session expiration, disconnect network, click Save, and reconnect |
+| Observation | What is actually seen or measured, not yet necessarily a defect | Save button turns into a loading state with no message for 8 seconds |
+| Finding | Conclusion or notable issue drawn from observations and evidence | Form content is lost after session expiration even though UI reports save succeeded |
+| Assumption | Something treated as true but not yet verified | Users can resume their session within 15 minutes after network recovery |
+| Evidence | Artifacts supporting an observation or conclusion | Screen recording, screenshots, sanitized logs, request IDs, and before/after data |
 
-Giả thuyết không phải là kết quả. Người kiểm thử cần ghi rõ giả thuyết được hỗ trợ, bị bác bỏ hay chưa thể kết luận. Một quan sát bất thường cũng chưa tự động là lỗi sản phẩm; nó có thể do môi trường, dữ liệu, cấu hình, thao tác hoặc kỳ vọng chưa rõ.
+A hypothesis is not a result. Testers must note whether a hypothesis was supported, refuted, or left inconclusive. Nor is an unusual observation automatically a product defect; it could stem from environment, data, configuration, actions, or unclear expectations.
 
-Ví dụ, “ứng dụng bị treo” là một mô tả chưa đủ chính xác. Ghi chép hữu ích hơn là: “Sau khi chọn Lưu với kết nối mạng bị ngắt, màn hình không phản hồi thao tác trong 8 giây; sau khi kết nối lại, nội dung biểu mẫu không còn. Video phiên 04:12–04:28 và mã tương quan `req-7f2a` được đính kèm.” Phần sau tách điều quan sát được khỏi kết luận nguyên nhân.
+For example, “the app froze” is too imprecise. A more useful note is: “After selecting Save with the network disconnected, the screen did not respond to input for 8 seconds; after reconnecting, form contents disappeared. Session video 04:12–04:28 and correlation ID `req-7f2a` are attached.” The latter separates observation from root-cause conclusion.
 
-## 3. Chuẩn bị phiên kiểm thử và xác định mục tiêu
+## 3. Preparing the session and defining goals
 
-### 3.1. Xác định mục tiêu và phạm vi
+### 3.1. Defining goals and scope
 
-Trước phiên kiểm thử, ghi rõ tính năng hoặc hành trình sẽ khám phá, người dùng mục tiêu, phiên bản, ranh giới trong phạm vi và phần chưa được kiểm tra. Mục tiêu nên hướng đến một câu hỏi có ý nghĩa, chẳng hạn xác nhận khả năng khôi phục dữ liệu khi mất kết nối hoặc tìm điểm người dùng có thể vượt qua kiểm tra phân quyền.
+Before the session, state the feature or journey to explore, target users, version, in-scope boundaries, and untested areas. Goals should aim at meaningful questions, such as verifying data recovery on disconnect or checking where users could bypass authorization checks.
 
-Tránh mục tiêu quá rộng như “kiểm tra toàn bộ ứng dụng”. Mục tiêu cụ thể giúp chọn dữ liệu, công cụ, thời lượng và mức độ chi tiết cần ghi. Nếu phát hiện hướng mới có rủi ro cao, người kiểm thử có thể điều chỉnh phạm vi nhưng cần ghi lại lý do và tác động đến mục tiêu ban đầu.
+Avoid overly broad goals like “test the whole app”. Specific goals help select data, tools, duration, and recording detail. If a new high-risk direction emerges, the tester may adjust scope but must record the reason and impact on the original goal.
 
-### 3.2. Viết giả thuyết có thể kiểm tra
+### 3.2. Writing testable hypotheses
 
-Một giả thuyết hữu ích nêu điều kiện kích hoạt, hành vi dự kiến và dấu hiệu có thể quan sát. Có thể dùng mẫu:
+A useful hypothesis states the trigger condition, suspected behavior, and observable signal. You can use the template:
 
-> Khi **[điều kiện hoặc sự kiện]**, nếu **[tác nhân/thao tác]**, hệ thống có thể **[hành vi nghi ngờ]**, dẫn đến **[tác động]**. Tôi sẽ kiểm tra bằng **[thao tác/dữ liệu]** và quan sát **[dấu hiệu]**.
+> When **[condition or event]**, if **[actor/action]**, the system may **[suspected behavior]**, leading to **[impact]**. I will test by **[action/data]** and observe **[signal]**.
 
-Ví dụ:
+Example:
 
-> Khi người dùng gửi biểu mẫu hai lần do phản hồi chậm, hệ thống có thể tạo hai hồ sơ giống nhau. Tôi sẽ gửi hai yêu cầu gần như đồng thời với cùng dữ liệu và quan sát số hồ sơ được lưu cùng mã phản hồi.
+> When a user submits a form twice due to slow response, the system may create two identical records. I will send two nearly concurrent requests with the same data and observe the number of stored records and response codes.
 
-Không cần ép mọi phiên khám phá bắt đầu bằng một giả thuyết đã hoàn chỉnh. Với tính năng mới hoặc yêu cầu chưa rõ, có thể bắt đầu bằng câu hỏi mở, sau đó hình thành giả thuyết dựa trên quan sát.
+Not every exploratory session must start with a finished hypothesis. For new features or unclear requirements, you can begin with open questions and then form hypotheses from observations.
 
-### 3.3. Tạo charter cho phiên khám phá
+### 3.3. Creating a session charter
 
-Charter mô tả hướng khám phá mà không quy định trước mọi bước. Một charter ngắn có thể gồm:
+A charter describes exploration direction without dictating every step beforehand. A short charter can include:
 
-- **Mục tiêu:** điều cần tìm hiểu hoặc rủi ro cần kiểm tra.
-- **Phạm vi:** chức năng, luồng, vai trò hoặc thành phần liên quan.
-- **Giả thuyết/câu hỏi:** nhận định hoặc câu hỏi dẫn dắt.
-- **Điều kiện:** phiên bản, môi trường, dữ liệu, tài khoản và phụ thuộc.
-- **Giới hạn:** hành động không được thực hiện, dữ liệu không được sử dụng hoặc thời gian cho phép.
-- **Tiêu chí hoàn tất:** điều kiện kết thúc phiên hoặc điều kiện cần báo ngay.
+- **Goal:** what to learn or which risk to check.
+- **Scope:** features, flows, roles, or components involved.
+- **Hypotheses/questions:** guiding statements or questions.
+- **Conditions:** version, environment, data, accounts, and dependencies.
+- **Boundaries:** prohibited actions, disallowed data, or time limits.
+- **Completion criteria:** session exit conditions or immediate escalation triggers.
 
-Charter là điểm bắt đầu. Nếu bằng chứng dẫn đến một hướng mới hợp lý, người kiểm thử có thể chuyển hướng và ghi lại quyết định đó.
+A charter is a starting point. If evidence points to a sensible new direction, the tester can pivot and record that decision.
 
-### 3.4. Ghi điều kiện ban đầu
+### 3.4. Recording initial conditions
 
-Thông tin môi trường ảnh hưởng trực tiếp đến khả năng tái hiện. Nên ghi:
+Environment details directly affect reproducibility. Record:
 
-- Phiên bản ứng dụng, build/commit hoặc mã phát hành.
-- Môi trường, URL hoặc định danh hệ thống theo quy định nội bộ.
-- Hệ điều hành, trình duyệt, thiết bị, độ phân giải hoặc phiên bản client nếu có liên quan.
-- Cấu hình, feature flag, ngôn ngữ, múi giờ và trạng thái mạng.
-- Vai trò/tài khoản kiểm thử và quyền cần thiết; không ghi mật khẩu hoặc token.
-- Dữ liệu đầu vào, trạng thái dữ liệu ban đầu và cách tạo dữ liệu.
-- Dịch vụ phụ thuộc, sandbox, mock hoặc container đang sử dụng.
-- Thời điểm bắt đầu và các điều kiện đặc biệt.
+- Application version, build/commit, or release tag.
+- Environment, URL, or internal system identifier per policy.
+- OS, browser, device, screen resolution, or client version if relevant.
+- Configuration, feature flags, language, time zone, and network status.
+- Test roles/accounts and required permissions; do not record passwords or tokens.
+- Input data, initial data state, and how data was created.
+- Dependent services, sandboxes, mocks, or containers in use.
+- Start timestamp and any special conditions.
 
-Không cần chép mọi thông tin môi trường vào từng ghi chú nếu có một mã phiên hoặc liên kết đến hồ sơ môi trường. Nhưng dữ liệu phải đủ để người khác biết phiên được chạy trong điều kiện nào.
+You do not need to duplicate every environment detail in every note if there is a session ID or link to an environment profile. However, the record must suffice for others to know the conditions under which the session ran.
 
-## 4. Ghi lại thao tác trong lúc khám phá
+## 4. Recording actions during exploration
 
-### 4.1. Ghi các bước có ý nghĩa
+### 4.1. Recording meaningful steps
 
-Ghi những thao tác làm thay đổi trạng thái hoặc giúp kiểm tra một giả thuyết. Mỗi bước nên có hành động, dữ liệu hoặc điều kiện được dùng và kết quả quan sát. Không cần ghi từng lần nhấp chuột không có ý nghĩa kiểm thử; cần ghi đủ để người khác tái hiện đường đi quan trọng.
+Record actions that change state or help test a hypothesis. Each step should note the action, data or conditions used, and observed outcome. There is no need to log every meaningless click; capture enough for others to reproduce key paths.
 
-Ví dụ:
+Example:
 
-| Thời điểm | Thao tác/điều kiện | Quan sát |
+| Timestamp | Action / condition | Observation |
 |---|---|---|
-| 09:12:03 | Đăng nhập bằng tài khoản có quyền sửa hồ sơ | Đăng nhập thành công, trang hồ sơ hiển thị |
-| 09:13:10 | Sửa trường địa chỉ và giữ biểu mẫu mở | Dữ liệu mới hiển thị trong biểu mẫu |
-| 09:13:40 | Ngắt kết nối mạng trong công cụ mô phỏng mạng | Biểu tượng mạng chuyển sang ngoại tuyến |
-| 09:13:44 | Nhấn Lưu | Nút chuyển sang trạng thái đang xử lý, không có thông báo lỗi |
-| 09:13:52 | Kết nối mạng trở lại và tải lại hồ sơ | Địa chỉ cũ vẫn được lưu; nội dung mới bị mất |
+| 09:12:03 | Log in with account having profile edit permission | Login succeeds; profile page displays |
+| 09:13:10 | Edit address field and leave form open | New data displays in form |
+| 09:13:40 | Disconnect network in network simulator | Network indicator switches to offline |
+| 09:13:44 | Click Save | Button switches to processing state; no error message |
+| 09:13:52 | Reconnect network and reload profile | Old address remains saved; new content is lost |
 
-Bảng này giúp tách thao tác khỏi kết quả. Người đọc có thể xác định bước nào dẫn đến trạng thái bất thường và điều kiện mạng nào cần tái tạo.
+This table separates actions from outcomes. Readers can pinpoint which step caused the anomalous state and which network condition needs to be recreated.
 
-### 4.2. Ghi dữ liệu và trạng thái
+### 4.2. Recording data and state
 
-Với dữ liệu có ảnh hưởng đến kết quả, ghi giá trị đại diện hoặc mã định danh an toàn. Nêu trạng thái trước và sau thao tác, chẳng hạn số lượng bản ghi, trạng thái đơn hàng, số dư giả lập hoặc quyền của tài khoản.
+For data affecting outcomes, record representative values or safe identifiers. Note state before and after actions, such as record counts, order status, mock balances, or account permissions.
 
-Không đưa dữ liệu cá nhân, bí mật hoặc thông tin xác thực vào ghi chép nếu không cần thiết. Có thể thay bằng dữ liệu tổng hợp, giá trị đã che hoặc mã tham chiếu được phép. Nếu cần chia sẻ bằng chứng, kiểm tra nội dung ảnh, video, log và URL để loại bỏ thông tin nhạy cảm.
+Do not include personal data, secrets, or credentials in notes unless necessary. Substitute synthetic data, masked values, or approved reference IDs. Before sharing evidence, inspect screenshots, videos, logs, and URLs to strip sensitive information.
 
-### 4.3. Ghi thời gian và trình tự
+### 4.3. Recording timing and sequence
 
-Thời gian rất quan trọng với lỗi timeout, race condition, hết hạn phiên, retry và sự kiện bất đồng bộ. Ghi timestamp hoặc thứ tự tương đối khi cần; thống nhất múi giờ hoặc lưu thời gian theo UTC nếu nhiều hệ thống tham gia.
+Timing is critical for timeouts, race conditions, session expirations, retries, and asynchronous events. Record timestamps or relative ordering when needed; standardize on a time zone or UTC when multiple systems participate.
 
-Nếu hai thao tác diễn ra gần đồng thời, ghi rõ cách tạo đồng thời, độ trễ giữa chúng và công cụ sử dụng. Không dùng mô tả “nhấn gần như cùng lúc” khi có thể cung cấp cách tái tạo chính xác hơn.
+If two actions occur nearly concurrently, state how concurrency was generated, the delay between them, and the tools used. Avoid vague phrasing like “clicked almost at the same time” when a more exact reproduction method can be provided.
 
-### 4.4. Ghi thay đổi hướng khám phá
+### 4.4. Recording pivots in exploration direction
 
-Trong kiểm thử khám phá, quan sát mới có thể làm thay đổi hướng kiểm tra. Ghi lại:
+During exploratory testing, new observations can change testing direction. Record:
 
-- Quan sát nào dẫn đến câu hỏi mới.
-- Giả thuyết ban đầu được điều chỉnh ra sao.
-- Vì sao bỏ hoặc tạm dừng một nhánh kiểm tra.
-- Rủi ro mới nào được phát hiện.
-- Phần nào của charter ban đầu chưa được hoàn thành.
+- Which observation led to a new question.
+- How the initial hypothesis was adjusted.
+- Why a testing branch was dropped or paused.
+- What new risk was discovered.
+- Which parts of the original charter remain incomplete.
 
-Điều này giúp người xem lại hiểu quá trình suy luận thay vì chỉ thấy một chuỗi thao tác rời rạc.
+This helps reviewers understand the reasoning rather than seeing only disconnected actions.
 
-## 5. Thu thập và quản lý bằng chứng
+## 5. Collecting and managing evidence
 
-### 5.1. Chọn loại bằng chứng phù hợp
+### 5.1. Choosing appropriate evidence types
 
-Không phải phát hiện nào cũng cần cùng một loại artifact. Chọn bằng chứng trực tiếp hỗ trợ câu hỏi đang kiểm tra.
+Not every finding requires the same artifact type. Choose evidence that directly supports the question under test.
 
-| Loại bằng chứng | Hữu ích khi | Lưu ý |
+| Evidence type | Useful when | Notes |
 |---|---|---|
-| Ảnh chụp màn hình | Trạng thái giao diện, thông báo, bố cục hoặc dữ liệu hiển thị | Giữ ngữ cảnh cần thiết; che thông tin nhạy cảm |
-| Video/screen recording | Lỗi phụ thuộc trình tự, chuyển trạng thái hoặc thao tác khó mô tả | Ghi thời điểm trong video; tránh thu âm hoặc ghi màn hình ngoài phạm vi cần thiết |
-| Log ứng dụng | Lỗi xử lý, exception, trạng thái nội bộ và thông tin chẩn đoán | Loại bỏ secret, token, dữ liệu cá nhân; giữ timestamp và correlation ID |
-| Network trace/request-response | Lỗi API, header, payload, mã trạng thái và thời gian phản hồi | Làm sạch credential và dữ liệu nhạy cảm trước khi chia sẻ |
-| Metric/trace | Hiệu năng, timeout, phụ thuộc và hành vi phân tán | Ghi khoảng thời gian, môi trường và định danh tương quan |
-| Dữ liệu trước/sau | Sai lệch dữ liệu, mất dữ liệu, giao dịch trùng hoặc trạng thái không nhất quán | Dùng bản ghi thử nghiệm; mô tả cách đối chiếu |
-| Nhật ký thao tác | Tái hiện luồng thủ công hoặc khám phá | Nêu điều kiện, dữ liệu, kết quả và nhánh đã thử |
-| Biên bản trao đổi/rà soát | Làm rõ yêu cầu hoặc xác nhận kết luận với chuyên gia | Ghi người tham gia, ngày và quyết định; tránh diễn giải thành cam kết nếu chưa được xác nhận |
+| Screenshot | UI state, messages, layout, or displayed data | Keep necessary context; mask sensitive info |
+| Video / screen recording | Sequence-dependent bugs, state transitions, or hard-to-describe actions | Note timestamps in video; avoid recording audio or screen areas outside scope |
+| Application logs | Processing errors, exceptions, internal state, and diagnostic info | Remove secrets, tokens, personal data; keep timestamps and correlation IDs |
+| Network trace / request-response | API errors, headers, payloads, status codes, and response times | Sanitize credentials and sensitive data before sharing |
+| Metrics / traces | Performance, timeouts, dependencies, and distributed behavior | Note time window, environment, and correlation IDs |
+| Before/after data | Data discrepancies, data loss, duplicate transactions, or inconsistent states | Use test records; describe how comparison was done |
+| Action log | Reproducing manual or exploratory flows | State conditions, data, results, and tried branches |
+| Discussion / review notes | Clarifying requirements or confirming conclusions with specialists | Record participants, date, and decisions; avoid treating unconfirmed notes as commitments |
 
-### 5.2. Bằng chứng phải có ngữ cảnh
+### 5.2. Evidence must carry context
 
-Một ảnh chụp chỉ có thông báo lỗi có thể không đủ nếu thiếu phiên bản, thao tác trước đó hoặc trạng thái dữ liệu. Một log có stack trace nhưng không có thời điểm và correlation ID có thể khó ghép với request. Bằng chứng nên liên kết với mã phiên, giả thuyết, thao tác và phát hiện.
+A screenshot showing only an error message may not suffice without version, prior steps, or data state. A log with a stack trace lacking timestamps and correlation IDs can be hard to match to a request. Evidence should link to the session ID, hypothesis, action, and finding.
 
-Có thể đặt tên artifact theo quy ước dễ tìm, ví dụ:
+Artifacts can follow an easy-to-find naming convention, for example:
 
 ```text
 EXP-2026-041/
@@ -158,333 +158,333 @@ EXP-2026-041/
     FIND-02-session-data-loss.md
 ```
 
-Đây là cấu trúc minh họa. Dùng kho lưu trữ và quy ước đặt tên của tổ chức; không tạo bản sao không kiểm soát của dữ liệu nhạy cảm.
+This is an illustrative structure. Use your organization's repositories and naming conventions; do not create uncontrolled copies of sensitive data.
 
-### 5.3. Bảo đảm tính toàn vẹn và khả năng truy xuất
+### 5.3. Ensuring integrity and traceability
 
-Ghi nguồn tạo artifact, thời điểm, người thực hiện hoặc công cụ, phiên bản liên quan và liên kết đến phiên khám phá. Nếu artifact được cắt, làm mờ hoặc chuyển định dạng, ghi rõ việc xử lý để người xem hiểu giới hạn. Không chỉnh sửa nội dung theo cách làm thay đổi ý nghĩa bằng chứng.
+Record the artifact's origin, timestamp, creator or tool, related version, and link to the exploratory session. If an artifact is cropped, blurred, or converted, note that processing so viewers understand its limits. Do not alter content in ways that change the meaning of evidence.
 
-Với bằng chứng quan trọng cho quyết định phát hành, lưu trong hệ thống có quyền truy cập và lịch sử phù hợp. Đặt thời hạn lưu theo chính sách, tránh giữ vô thời hạn dữ liệu cá nhân hoặc dữ liệu thử nghiệm có rủi ro.
+For evidence critical to release decisions, store it in a system with proper access controls and history. Set retention periods per policy, avoiding keeping personal data or risky test data indefinitely.
 
-### 5.4. Không thu thập quá mức
+### 5.4. Avoiding over-collection
 
-Chỉ thu thập những gì cần để tái hiện, xác nhận và điều tra. Video dài có thể chứa thông tin ngoài phạm vi; log đầy đủ có thể chứa token; file HAR có thể lưu cookie và header xác thực. Trước khi chia sẻ, rà soát và loại bỏ dữ liệu không cần thiết. Dùng tài khoản thử nghiệm và dữ liệu tổng hợp khi có thể.
+Collect only what is needed to reproduce, confirm, and investigate. Long videos may capture out-of-scope data; full logs may contain tokens; HAR files may store cookies and auth headers. Before sharing, review and strip unnecessary data. Use test accounts and synthetic data whenever possible.
 
-## 6. Ghi nhận và phân loại phát hiện
+## 6. Recording and classifying findings
 
-### 6.1. Tách quan sát khỏi kết luận
+### 6.1. Separating observations from conclusions
 
-Ghi điều quan sát được trước, sau đó mới nêu diễn giải. Ví dụ:
+Write down what was observed first, then state interpretations. For example:
 
-- **Quan sát:** sau khi bấm “Lưu”, giao diện hiển thị thông báo “Đã lưu”; khi tải lại trang, giá trị cũ xuất hiện.
-- **Diễn giải cần xác minh:** có thể giao diện hiển thị thành công trước khi server xác nhận lưu dữ liệu.
-- **Phát hiện:** trạng thái hiển thị không nhất quán với dữ liệu đã lưu; cần điều tra điều kiện gây ra và mức ảnh hưởng.
+- **Observation:** after clicking “Save”, UI displays “Saved”; upon page reload, the old value reappears.
+- **Interpretation to verify:** the UI might display success before the server confirms data persistence.
+- **Finding:** displayed state is inconsistent with stored data; need to investigate trigger conditions and impact.
 
-Phân biệt này giúp tránh báo cáo nguyên nhân chưa được chứng minh như sự thật. Nguyên nhân gốc thường cần developer hoặc chuyên gia phân tích thêm.
+This distinction prevents reporting unproven causes as facts. Root cause usually requires further analysis by developers or specialists.
 
-### 6.2. Phân loại phát hiện
+### 6.2. Classifying findings
 
-Một phiên khám phá có thể tạo ra nhiều loại phát hiện:
+An exploratory session can produce several types of findings:
 
-- **Defect/bug:** hành vi quan sát được vi phạm yêu cầu, hợp đồng hoặc kỳ vọng đã thống nhất.
-- **Anomaly:** hành vi bất thường cần điều tra thêm, chưa đủ căn cứ kết luận là defect.
-- **Risk:** tình huống có thể gây hậu quả nhưng chưa quan sát thấy sự kiện lỗi.
-- **Requirement question:** yêu cầu hoặc quy tắc nghiệp vụ chưa rõ, cần người có thẩm quyền xác nhận.
-- **Usability observation:** khó khăn, nhầm lẫn hoặc trở ngại người dùng có thể gặp.
-- **Improvement opportunity:** đề xuất cải thiện ngoài tiêu chí lỗi hiện tại.
-- **Environment issue:** lỗi do môi trường, dữ liệu, cấu hình hoặc phụ thuộc kiểm thử.
+- **Defect/bug:** observed behavior violates agreed requirements, contracts, or expectations.
+- **Anomaly:** unusual behavior needing further investigation, not yet enough basis to conclude it is a defect.
+- **Risk:** a scenario that could cause consequences without an error event yet observed.
+- **Requirement question:** unclear requirement or business rule needing confirmation by an authorized owner.
+- **Usability observation:** difficulty, confusion, or friction users may encounter.
+- **Improvement opportunity:** enhancement suggestion beyond current defect criteria.
+- **Environment issue:** failure caused by environment, data, configuration, or test dependencies.
 
-Không gộp mọi quan sát vào danh sách bug. Phân loại đúng giúp giao đúng người xử lý và tránh làm sai lệch số liệu chất lượng.
+Do not lump every observation into the bug list. Proper classification routes issues to the right owner and avoids skewing quality metrics.
 
-### 6.3. Đánh giá mức độ nghiêm trọng và ưu tiên
+### 6.3. Assessing severity and priority
 
-Khi phát hiện có khả năng là lỗi, đánh giá tác động đến người dùng, dữ liệu, bảo mật, nghiệp vụ, tần suất, phạm vi ảnh hưởng và khả năng khôi phục. Phân biệt:
+When a finding is likely a defect, assess impact on users, data, security, business, frequency, blast radius, and recoverability. Distinguish:
 
-- **Severity (mức độ nghiêm trọng):** hậu quả của lỗi đối với hệ thống hoặc người dùng.
-- **Priority (mức ưu tiên):** mức khẩn cấp và thứ tự xử lý theo bối cảnh phát hành, nguồn lực và mục tiêu.
+- **Severity:** consequence of the defect for the system or users.
+- **Priority:** urgency and fix order given release context, resources, and goals.
 
-Một lỗi có thể severity cao nhưng chỉ xuất hiện trong một điều kiện hiếm; vẫn cần được đánh giá theo chính sách rủi ro. Một lỗi giao diện nhỏ có thể priority cao nếu ảnh hưởng đến sự kiện hoặc khách hàng quan trọng. Không để người báo lỗi tự quyết định một mình mọi mức ưu tiên.
+A defect may have high severity yet occur only under rare conditions; it still must be evaluated per risk policy. A minor UI bug may have high priority if it affects an important event or customer. Do not let the reporter unilaterally set every priority level.
 
-### 6.4. Khi nào cần tạo bug report?
+### 6.4. When to file a bug report?
 
-Tạo bug report khi có đủ thông tin để người khác hiểu vấn đề và bắt đầu tái hiện hoặc điều tra. Nếu chưa đủ, ghi anomaly hoặc câu hỏi và chỉ rõ thông tin còn thiếu. Với vấn đề nghiêm trọng về bảo mật, dữ liệu hoặc an toàn, sử dụng quy trình báo cáo chuyên biệt và kênh được phê duyệt; không đưa chi tiết khai thác nhạy cảm vào nơi công khai.
+Create a bug report when there is enough information for others to understand the issue and begin reproducing or investigating it. If insufficient, log an anomaly or question and state what information is missing. For severe security, data, or safety issues, use dedicated reporting workflows and approved channels; do not put sensitive exploit details in public places.
 
-## 7. Viết phát hiện có thể hành động
+## 7. Writing actionable findings
 
-Một phát hiện tốt cần ngắn gọn nhưng đủ bối cảnh. Có thể dùng cấu trúc:
+A good finding is concise yet context-rich. A usable structure:
 
-1. **Tiêu đề:** mô tả triệu chứng và điều kiện nổi bật.
-2. **Môi trường:** phiên bản, build, thiết bị, trình duyệt và cấu hình liên quan.
-3. **Điều kiện ban đầu:** tài khoản/vai trò, dữ liệu và trạng thái trước khi thao tác.
-4. **Các bước tái hiện:** thứ tự thao tác rõ ràng, dữ liệu cần thiết và thời điểm nếu quan trọng.
-5. **Kết quả mong đợi:** căn cứ từ yêu cầu, hợp đồng hoặc quy tắc đã xác nhận.
-6. **Kết quả thực tế:** điều quan sát được, không suy diễn nguyên nhân.
-7. **Tần suất:** luôn xảy ra, thỉnh thoảng, chỉ xảy ra một lần hoặc chưa xác định; nêu số lần thử.
-8. **Tác động:** người dùng, dữ liệu, nghiệp vụ, bảo mật và khả năng khôi phục.
-9. **Bằng chứng:** ảnh, video, log đã làm sạch, request ID hoặc liên kết phiên khám phá.
-10. **Liên kết:** yêu cầu, rủi ro, test condition, phiên khám phá và lỗi liên quan.
+1. **Title:** describes symptom and prominent condition.
+2. **Environment:** version, build, device, browser, and relevant configuration.
+3. **Initial conditions:** account/role, data, and pre-action state.
+4. **Reproduction steps:** clear action sequence, required data, and timing if important.
+5. **Expected result:** basis from confirmed requirements, contracts, or rules.
+6. **Actual result:** what was observed, without guessing root cause.
+7. **Frequency:** always, intermittent, once only, or undetermined; include trial counts.
+8. **Impact:** users, data, business, security, and recoverability.
+9. **Evidence:** screenshots, videos, sanitized logs, request IDs, or exploratory session link.
+10. **Links:** related requirements, risks, test conditions, exploratory session, and related defects.
 
-Ví dụ tiêu đề chưa tốt: “Lỗi lưu hồ sơ”.
+Weak title example: “Profile save bug”.
 
-Ví dụ rõ hơn: “Hồ sơ hiển thị thông báo lưu thành công nhưng dữ liệu không được cập nhật khi mạng phục hồi sau timeout”. Tiêu đề cho biết hành vi và điều kiện có thể giúp nhóm định hướng điều tra.
+Clearer example: “Profile shows save success message but data is not updated when network recovers after timeout”. The title communicates both behavior and condition to guide investigation.
 
-Không cần đưa mọi suy luận vào phần kết quả thực tế. Có thể thêm mục “nhận định ban đầu” hoặc “câu hỏi cần điều tra” để phân biệt với bằng chứng.
+Do not put all speculation inside actual results. You can add an “initial assessment” or “questions to investigate” section to separate it from evidence.
 
-## 8. Tổ chức phiên khám phá theo thời gian
+## 8. Organizing exploratory sessions over time
 
 ### 8.1. Session-based test management
 
-Session-based test management (SBTM) tổ chức kiểm thử khám phá thành các phiên có mục tiêu, thời lượng, ghi chép và debrief. Một phiên thường có:
+Session-based test management (SBTM) organizes exploratory testing into sessions with goals, durations, notes, and debriefs. A session typically includes:
 
-- **Charter:** mục tiêu và phạm vi khám phá.
-- **Timebox:** khoảng thời gian tập trung, ví dụ 60–90 phút tùy độ phức tạp.
-- **Session notes:** giả thuyết, thao tác, quan sát, câu hỏi và nhánh đã thử.
-- **Evidence:** artifact hỗ trợ phát hiện.
-- **Findings:** lỗi, bất thường, rủi ro và câu hỏi được phát hiện.
-- **Debrief:** trao đổi ngắn về kết quả, độ bao phủ và bước tiếp theo.
+- **Charter:** exploration goal and scope.
+- **Timebox:** focused period, e.g., 60–90 minutes depending on complexity.
+- **Session notes:** hypotheses, actions, observations, questions, and tried branches.
+- **Evidence:** artifacts supporting findings.
+- **Findings:** defects, anomalies, risks, and questions uncovered.
+- **Debrief:** brief discussion on outcomes, coverage, and next steps.
 
-Timebox giúp giữ trọng tâm và dễ phân bổ công sức. Nó không phải giới hạn cứng buộc dừng ngay khi còn rủi ro nghiêm trọng; nếu cần tiếp tục, ghi lý do và thống nhất phiên tiếp theo.
+A timebox keeps focus and simplifies effort allocation. It is not a rigid limit forcing an immediate halt while severe risks remain; if continuation is needed, note the reason and agree on the next session.
 
-### 8.2. Phân bổ thời gian và ghi nhận tiến độ
+### 8.2. Time allocation and progress tracking
 
-Trong một phiên, có thể dành phần lớn thời gian cho khám phá, một phần cho ghi bằng chứng và phân tích, phần cuối cho tổng hợp/debrief. Tỷ lệ tùy tình huống; không nên dành toàn bộ thời gian ghi chép đến mức không còn khám phá hoặc chỉ thao tác mà không lưu lại kết quả.
+Within a session, allocate most time to exploration, part to capturing evidence and analysis, and the end to wrap-up/debrief. Proportions depend on context; do not spend so much time writing notes that exploration disappears, nor interact without saving results.
 
-Ghi rõ charter nào đã hoàn thành, phần nào chưa thực hiện, hướng nào bị chặn và lý do. Nếu chuyển sang một hướng có rủi ro cao hơn, nêu điều gì khiến ưu tiên thay đổi.
+Clearly state which parts of the charter were completed, which were not executed, which directions were blocked, and why. If pivoting to a higher-risk direction, state what caused the priority change.
 
-### 8.3. Debrief sau phiên
+### 8.3. Post-session debrief
 
-Debrief là cuộc trao đổi ngắn giữa người kiểm thử và người liên quan để kiểm tra chất lượng ghi chép và thống nhất bước tiếp theo. Có thể hỏi:
+A debrief is a short discussion between the tester and stakeholders to check note quality and align on next steps. Questions to ask:
 
-- Mục tiêu ban đầu đã được kiểm tra đến đâu?
-- Giả thuyết nào được hỗ trợ, bác bỏ hoặc còn bỏ ngỏ?
-- Phát hiện nào cần bug report hoặc chuyển cấp ngay?
-- Bằng chứng có đủ để người khác tái hiện không?
-- Có giới hạn môi trường hoặc dữ liệu nào ảnh hưởng kết luận?
-- Cần kiểm thử thêm, làm rõ yêu cầu hay phân tích kỹ thuật?
-- Rủi ro nào cần cập nhật trong hồ sơ chất lượng?
+- How far was the original goal tested?
+- Which hypotheses were supported, refuted, or left open?
+- Which findings need immediate bug reports or escalation?
+- Is evidence sufficient for others to reproduce?
+- Are there environment or data limits affecting conclusions?
+- Do we need more testing, requirement clarification, or technical analysis?
+- Which risks should be updated in the quality record?
 
-Debrief không nhằm đánh giá cá nhân theo số lỗi tìm được. Mục đích là tăng chất lượng thông tin và học hỏi giữa các vai trò.
+Debriefing is not for evaluating individuals by bug counts. Its purpose is improving information quality and cross-role learning.
 
-## 9. Ví dụ thực tế: khám phá quy trình lưu biểu mẫu khi mất kết nối
+## 9. Practical example: exploring form saving on connection loss
 
-### 9.1. Charter và giả thuyết
+### 9.1. Charter and hypothesis
 
-**Mục tiêu:** tìm hiểu liệu người dùng có mất dữ liệu khi lưu biểu mẫu trong điều kiện mạng không ổn định.
+**Goal:** investigate whether users lose data when saving a form under unstable network conditions.
 
-**Giả thuyết:** nếu mạng bị ngắt sau khi client gửi yêu cầu nhưng trước khi nhận phản hồi, người dùng có thể không biết dữ liệu đã được lưu hay chưa; thao tác thử lại có thể tạo bản ghi trùng hoặc ghi đè dữ liệu mới.
+**Hypothesis:** if the network drops after the client sends the request but before receiving the response, the user may not know whether data was saved; retrying may create duplicate records or overwrite newer data.
 
-**Điều kiện:** build `web-2.8.1`, môi trường staging, tài khoản thử nghiệm có quyền sửa, dữ liệu biểu mẫu tổng hợp và công cụ mô phỏng mạng.
+**Conditions:** build `web-2.8.1`, staging environment, test account with edit permission, synthetic form data, and network simulation tool.
 
-### 9.2. Ghi chép thao tác và quan sát
+### 9.2. Action and observation notes
 
-| Bước | Thao tác | Quan sát |
+| Step | Action | Observation |
 |---|---|---|
-| 1 | Mở hồ sơ thử nghiệm và ghi lại giá trị ban đầu | Hồ sơ có ID `FORM-TEST-17`, trạng thái `draft` |
-| 2 | Thay đổi trường địa chỉ và nhấn Lưu | Nút chuyển sang `Saving`; request được gửi |
-| 3 | Ngắt mạng ngay sau khi request được gửi | Trình duyệt báo mất kết nối; chưa nhận response |
-| 4 | Chờ 5 giây rồi kết nối lại | Giao diện vẫn hiển thị giá trị mới trong bộ nhớ trang |
-| 5 | Tải lại hồ sơ từ server | Giá trị cũ xuất hiện; trạng thái vẫn là `draft` |
-| 6 | Nhập lại giá trị và nhấn Lưu khi mạng ổn định | Giao diện báo thành công; tải lại thấy giá trị mới |
+| 1 | Open test record and note initial values | Record ID `FORM-TEST-17`, status `draft` |
+| 2 | Edit address field and click Save | Button turns to `Saving`; request sent |
+| 3 | Disconnect network right after request is sent | Browser reports offline; no response received |
+| 4 | Wait 5 seconds then reconnect | UI still shows new value in page memory |
+| 5 | Reload record from server | Old value appears; status remains `draft` |
+| 6 | Re-enter value and click Save on stable network | UI reports success; reload shows new value |
 
-### 9.3. Bằng chứng và phát hiện
+### 9.3. Evidence and findings
 
-- Video phiên ghi lại thời điểm ngắt mạng và thao tác tải lại.
-- Network trace đã loại bỏ cookie và token, cho thấy request đầu tiên không nhận response.
-- Log server theo correlation ID xác nhận request đầu tiên đã timeout trước khi hoàn tất ghi dữ liệu.
-- Dữ liệu trước/sau cho thấy lần đầu không cập nhật, lần thứ hai cập nhật thành công.
+- Session video captures network disconnect timing and reload action.
+- Network trace stripped of cookies and tokens shows the first request received no response.
+- Server logs by correlation ID confirm the first request timed out before completing the database write.
+- Before/after data shows the first attempt did not update, while the second attempt updated successfully.
 
-**Phát hiện:** người dùng không có chỉ dẫn rõ ràng về trạng thái lưu khi mất phản hồi; dữ liệu mới có thể chỉ tồn tại trong bộ nhớ giao diện và mất sau khi tải lại. Cần điều tra thêm liệu các tình huống server đã ghi thành công nhưng response bị mất có tạo trạng thái không rõ hoặc giao dịch trùng hay không.
+**Finding:** users receive no clear guidance on save status when the response is lost; new data may live only in UI memory and vanish upon reload. Further investigation is needed on whether cases where the server committed successfully yet the response was lost create unclear state or duplicate transactions.
 
-Phát hiện này nên được liên kết với yêu cầu lưu dữ liệu, rủi ro mất dữ liệu và điều kiện kiểm thử timeout/retry. Không kết luận nguyên nhân gốc chỉ từ video; log và đối chiếu dữ liệu cung cấp bằng chứng bổ sung.
+This finding should link to data-saving requirements, data-loss risks, and timeout/retry test conditions. Do not conclude root cause from video alone; logs and data comparison provide complementary evidence.
 
-## 10. Mẫu ghi chép phiên kiểm thử khám phá
+## 10. Exploratory testing session note template
 
-Có thể dùng mẫu sau trong hệ thống quản lý kiểm thử hoặc tài liệu nhóm:
+The following template can be used in test management tools or team docs:
 
 ```markdown
 # Session EXP-YYYY-NNN
 
-## Thông tin phiên
-- Người kiểm thử:
-- Ngày/giờ và múi giờ:
-- Sản phẩm/tính năng:
+## Session Info
+- Tester:
+- Date/time and time zone:
+- Product/feature:
 - Build/commit:
-- Môi trường/thiết bị/trình duyệt:
-- Tài khoản/vai trò thử nghiệm (không ghi credential):
+- Environment/device/browser:
+- Test account/role (no credentials):
 - Charter:
 - Timebox:
 
-## Mục tiêu và giả thuyết
-- Mục tiêu:
-- Giả thuyết/câu hỏi:
-- Rủi ro liên quan:
-- Điều kiện hoàn tất:
+## Goals and Hypotheses
+- Goal:
+- Hypotheses/questions:
+- Related risks:
+- Completion conditions:
 
-## Điều kiện ban đầu
-- Dữ liệu và trạng thái:
-- Cấu hình/feature flag:
-- Phụ thuộc và trạng thái mạng:
-- Giới hạn hoặc giả định:
+## Initial Conditions
+- Data and state:
+- Config/feature flags:
+- Dependencies and network state:
+- Constraints or assumptions:
 
-## Nhật ký thao tác
-| Thời điểm | Thao tác/dữ liệu | Quan sát | Bằng chứng |
+## Action Log
+| Timestamp | Action/data | Observation | Evidence |
 |---|---|---|---|
 | | | | |
 
-## Phát hiện
-- ID/tiêu đề:
-- Loại: defect / anomaly / risk / question / usability / environment
-- Kết quả mong đợi:
-- Kết quả thực tế:
-- Tần suất và khả năng tái hiện:
-- Tác động/severity đề xuất:
-- Liên kết yêu cầu/rủi ro:
-- Artifact:
+## Findings
+- ID/title:
+- Type: defect / anomaly / risk / question / usability / environment
+- Expected result:
+- Actual result:
+- Frequency and reproducibility:
+- Impact/proposed severity:
+- Requirement/risk links:
+- Artifacts:
 
-## Kết quả phiên
-- Giả thuyết được hỗ trợ/bác bỏ/chưa kết luận:
-- Charter đã hoàn thành:
-- Phần chưa kiểm tra và lý do:
-- Câu hỏi còn mở:
-- Hành động tiếp theo, owner và hạn:
+## Session Results
+- Hypotheses supported/refuted/inconclusive:
+- Charter completed:
+- Untested areas and reasons:
+- Open questions:
+- Next actions, owner, and due date:
 ```
 
-Mẫu cần được điều chỉnh theo công cụ và chính sách của nhóm. Không cần điền trường không liên quan; nếu thiếu thông tin quan trọng, ghi rõ chưa có thay vì đoán.
+Adapt the template to the team's tools and policies. Do not fill in irrelevant fields; if critical info is missing, note it as unavailable rather than guessing.
 
-## 11. Mẫu bug report từ phát hiện khám phá
+## 11. Bug report template from exploratory findings
 
 ```markdown
-## Tiêu đề
-[Triệu chứng] khi [điều kiện kích hoạt]
+## Title
+[Symptom] when [trigger condition]
 
-## Môi trường
+## Environment
 - Build/commit:
-- Môi trường:
-- Thiết bị/trình duyệt:
-- Tài khoản/vai trò thử nghiệm:
+- Environment:
+- Device/browser:
+- Test account/role:
 
-## Điều kiện ban đầu
-- Trạng thái dữ liệu:
-- Cấu hình/phụ thuộc:
+## Initial Conditions
+- Data state:
+- Config/dependencies:
 
-## Các bước tái hiện
+## Reproduction Steps
 1.
 2.
 3.
 
-## Kết quả mong đợi
+## Expected Result
 
-## Kết quả thực tế
+## Actual Result
 
-## Tần suất
-- Số lần thử:
-- Số lần gặp:
-- Điều kiện ảnh hưởng:
+## Frequency
+- Attempts:
+- Occurrences:
+- Influencing conditions:
 
-## Tác động
-- Người dùng/nghiệp vụ/dữ liệu:
-- Severity đề xuất:
-- Rủi ro liên quan:
+## Impact
+- Users/business/data:
+- Proposed severity:
+- Related risks:
 
-## Bằng chứng
-- Ảnh/video:
-- Log/trace đã làm sạch:
+## Evidence
+- Screenshots/video:
+- Sanitized logs/traces:
 - Correlation ID:
 - Session ID:
 
-## Câu hỏi hoặc nhận định cần điều tra
+## Questions or Assessments to Investigate
 ```
 
-Bug report nên có đủ thông tin để người khác bắt đầu điều tra mà không phải hỏi lại những điều kiện cơ bản. Nếu lỗi không tái hiện ổn định, ghi rõ xác suất quan sát và các yếu tố có thể ảnh hưởng.
+A bug report should contain enough detail for someone else to start investigating without asking basic setup questions. If a defect does not reproduce consistently, state observed probability and possible influencing factors.
 
-## 12. Chất lượng ghi chép và cách tránh sai lệch
+## 12. Note quality and avoiding bias
 
-### 12.1. Viết khách quan và cụ thể
+### 12.1. Write objectively and specifically
 
-Ưu tiên mô tả hành vi có thể quan sát thay cho phán xét. “API phản hồi sau 4,2 giây” hữu ích hơn “API rất chậm” nếu có công cụ đo. “Tài khoản role Viewer nhận mã 200 khi gọi endpoint sửa hồ sơ” cụ thể hơn “phân quyền bị lỗi”.
+Prefer describing observable behavior over subjective judgments. “API responded after 4.2 seconds” is more useful than “API is very slow” when measurement tools are available. “Viewer role account received HTTP 200 when calling profile edit endpoint” is more specific than “permissions are broken”.
 
-### 12.2. Ghi cả kết quả không tìm thấy lỗi
+### 12.2. Record negative results too
 
-Không tìm thấy lỗi trong một phiên không chứng minh tính năng không có lỗi. Ghi phạm vi, điều kiện và giới hạn đã thử. Ví dụ: “Trong 45 phút, đã thử 12 trường hợp gồm timeout, retry tuần tự và mất kết nối trước khi gửi; chưa thử retry đồng thời hoặc tình huống server đã commit nhưng response bị mất.” Đây là thông tin hữu ích hơn “PASS”.
+Finding zero defects in a session does not prove a feature is defect-free. Record the scope, conditions, and boundaries tried. For example: “In 45 minutes, tested 12 cases including timeout, sequential retry, and disconnect before send; have not yet tested concurrent retries or server commit with lost response.” This is far more informative than “PASS”.
 
-### 12.3. Tránh ghi chép sau quá lâu
+### 12.3. Avoid delaying note-taking too long
 
-Ghi những điểm quan trọng trong lúc thực hiện hoặc ngay sau mỗi nhánh khám phá. Trí nhớ dễ bỏ sót thứ tự, thời gian, dữ liệu và điều kiện ngẫu nhiên. Có thể dùng ghi chú ngắn trong lúc chạy rồi hoàn thiện sau phiên.
+Capture key points during execution or right after each exploration branch. Memory easily drops sequences, timing, data, and incidental conditions. Brief jottings during execution can be refined right after the session.
 
-### 12.4. Phân biệt dữ kiện và suy luận
+### 12.4. Separate facts from inference
 
-Đánh dấu rõ phần nào là log/quan sát, phần nào là giả thuyết và phần nào đã được xác nhận bởi nhóm phát triển hoặc chủ sở hữu yêu cầu. Không gán nguyên nhân gốc khi chưa có phân tích đủ căn cứ.
+Clearly mark what comes from logs/observations, what is a hypothesis, and what has been confirmed by developers or requirement owners. Do not assign root cause without sufficient analytical basis.
 
-### 12.5. Giữ liên kết và lịch sử
+### 12.5. Preserve links and history
 
-Dùng ID phiên, finding ID, requirement ID, risk ID và test case ID ổn định. Khi phát hiện được chuyển thành bug, giữ liên kết giữa bug và phiên khám phá gốc. Khi bug được sửa, liên kết lần chạy xác nhận sau sửa thay vì ghi đè kết quả ban đầu.
+Use stable session IDs, finding IDs, requirement IDs, risk IDs, and test case IDs. When a finding becomes a bug, maintain the link between the bug and the original exploratory session. When fixed, link the post-fix verification run rather than overwriting the original result.
 
-### 12.6. Bảo vệ dữ liệu và người dùng
+### 12.6. Protect data and users
 
-Không ghi mật khẩu, token, khóa bí mật hoặc dữ liệu cá nhân không cần thiết. Với lỗi bảo mật, dùng quy trình báo cáo được phê duyệt và giới hạn người nhận. Video, ảnh chụp, file HAR và log cần được kiểm tra trước khi tải lên công cụ quản lý công việc.
+Do not record passwords, tokens, secret keys, or unnecessary personal data. For security bugs, use approved reporting processes and restrict recipients. Videos, screenshots, HAR files, and logs must be inspected before uploading to work tracking tools.
 
-## 13. Sử dụng ghi chép để cải thiện chiến lược kiểm thử
+## 13. Using notes to improve the testing strategy
 
-Ghi chép không chỉ phục vụ báo cáo lỗi của phiên hiện tại. Khi tổng hợp qua nhiều phiên, nhóm có thể phát hiện:
+Notes do not serve only the current session's bug reports. Aggregating across sessions lets the team spot:
 
-- Khu vực có nhiều phát hiện lặp lại hoặc nhiều giả định chưa được làm rõ.
-- Loại dữ liệu, vai trò hoặc trạng thái thường bị bỏ sót.
-- Môi trường hoặc phụ thuộc làm giảm khả năng tái hiện.
-- Kiểm thử tự động còn thiếu ở những luồng có quy tắc ổn định.
-- Rủi ro mới cần bổ sung vào kế hoạch kiểm thử.
-- Hướng dẫn sử dụng hoặc nội dung sản phẩm gây nhầm lẫn cho người dùng.
-- Khoảng trống giữa tiêu chí chấp nhận và hành vi thực tế.
+- Areas with recurring findings or many unclarified assumptions.
+- Data types, roles, or states frequently overlooked.
+- Environments or dependencies reducing reproducibility.
+- Missing automated tests on flows with stable rules.
+- New risks to add to the test plan.
+- User guides or product copy confusing users.
+- Gaps between acceptance criteria and actual behavior.
 
-Sau mỗi đợt, có thể nhóm phát hiện theo thành phần, nguyên nhân đã xác nhận, loại rủi ro, mức độ nghiêm trọng và giai đoạn phát hiện. Tránh chỉ đếm số bug; một phiên phát hiện nhiều lỗi nhỏ không nhất thiết có giá trị hơn một phiên xác nhận được một rủi ro nghiêm trọng đã được kiểm soát.
+After each cycle, group findings by component, confirmed cause, risk type, severity, and detection stage. Avoid merely counting bugs; a session uncovering many trivial bugs is not necessarily more valuable than one confirming a severe risk is controlled.
 
-Kết quả tổng hợp có thể dẫn đến thay đổi trong charter, dữ liệu kiểm thử, môi trường, kiểm thử hồi quy, mục tiêu chất lượng hoặc quy trình refinement. Mỗi hành động cải tiến cần có chủ sở hữu và được đánh giá lại sau khi thực hiện.
+Aggregated findings can drive updates to charters, test data, environments, regression suites, quality goals, or refinement processes. Every improvement action needs an owner and post-implementation review.
 
-## 14. Những sai lầm thường gặp
+## 14. Common mistakes
 
-- **Chỉ ghi “đã kiểm tra” hoặc “không có lỗi”:** không cho biết phạm vi, điều kiện và bằng chứng.
-- **Gộp giả thuyết với kết luận:** khiến người đọc hiểu suy đoán là sự thật đã xác nhận.
-- **Ghi thao tác nhưng bỏ dữ liệu/trạng thái:** người khác không thể tái hiện cùng điều kiện.
-- **Chỉ chụp ảnh lỗi mà không ghi bước trước đó:** thiếu trình tự và điều kiện kích hoạt.
-- **Thu thập log/video không làm sạch:** có thể làm lộ token, cookie hoặc dữ liệu cá nhân.
-- **Ghi mọi thao tác nhỏ:** tạo lượng ghi chú lớn nhưng khó tìm thông tin quan trọng.
-- **Không ghi nhánh đã bỏ qua:** người đọc hiểu nhầm charter đã được hoàn thành toàn bộ.
-- **Đánh dấu mọi bất thường là bug:** gây nhiễu backlog và che khuất câu hỏi yêu cầu hoặc lỗi môi trường.
-- **Không ghi kết quả âm tính:** mất thông tin về giả thuyết đã được kiểm tra nhưng chưa được hỗ trợ.
-- **Không giữ liên kết sau khi tạo bug:** mất bối cảnh khám phá và bằng chứng ban đầu.
-- **Đánh giá người kiểm thử theo số bug:** khuyến khích ghi nhận số lượng thay vì chất lượng phát hiện và hiểu biết.
-- **Không debrief:** các câu hỏi và hành động tiếp theo không được thống nhất hoặc giao chủ sở hữu.
+- **Writing only “tested” or “no bugs”:** reveals nothing about scope, conditions, or evidence.
+- **Blending hypotheses with conclusions:** causes readers to treat speculation as confirmed fact.
+- **Recording actions without data/state:** others cannot reproduce under the same conditions.
+- **Taking only error screenshots without prior steps:** lacks sequence and trigger conditions.
+- **Collecting unsanitized logs/videos:** can expose tokens, cookies, or personal data.
+- **Logging every tiny click:** creates bloated notes where important details are hard to find.
+- **Omitting skipped branches:** readers mistakenly think the entire charter was completed.
+- **Marking every anomaly as a bug:** clutters the backlog and obscures requirement questions or environment issues.
+- **Failing to record negative results:** loses record of hypotheses tested but unsupported.
+- **Dropping links after filing a bug:** loses exploratory context and original evidence.
+- **Judging testers by bug count:** encourages quantity over finding quality and insight.
+- **Skipping debrief:** unanswered questions and next actions never get aligned or assigned owners.
 
-## 15. Checklist ghi chép phiên khám phá
+## 15. Exploratory session note-taking checklist
 
-### Trước phiên
+### Before the session
 
-- [ ] Mục tiêu và phạm vi khám phá được xác định.
-- [ ] Charter hoặc câu hỏi dẫn dắt đủ rõ.
-- [ ] Giả thuyết có thể kiểm tra hoặc câu hỏi cần tìm hiểu được ghi lại.
-- [ ] Phiên bản, môi trường, thiết bị và dữ liệu ban đầu được ghi nhận.
-- [ ] Tài khoản và quyền thử nghiệm phù hợp; không dùng credential thật trong ghi chép.
-- [ ] Giới hạn an toàn, dữ liệu và thời lượng được thống nhất.
+- [ ] Exploration goal and scope are defined.
+- [ ] Charter or guiding questions are sufficiently clear.
+- [ ] Testable hypotheses or investigation questions are recorded.
+- [ ] Version, environment, device, and initial data are recorded.
+- [ ] Test accounts and permissions fit; no real credentials in notes.
+- [ ] Safety limits, data boundaries, and duration are agreed.
 
-### Trong phiên
+### During the session
 
-- [ ] Thao tác quan trọng và dữ liệu được ghi theo trình tự.
-- [ ] Quan sát được tách khỏi suy luận.
-- [ ] Timestamp, trạng thái và điều kiện mạng được ghi khi có liên quan.
-- [ ] Bằng chứng được liên kết với bước hoặc phát hiện tương ứng.
-- [ ] Giả thuyết được đánh dấu hỗ trợ, bác bỏ hoặc chưa kết luận.
-- [ ] Hướng khám phá thay đổi có lý do và được ghi lại.
-- [ ] Thông tin nhạy cảm được tránh hoặc làm sạch.
+- [ ] Key actions and data are recorded in sequence.
+- [ ] Observations are separated from inferences.
+- [ ] Timestamps, states, and network conditions are recorded where relevant.
+- [ ] Evidence is linked to the corresponding step or finding.
+- [ ] Hypotheses are marked supported, refuted, or inconclusive.
+- [ ] Pivots in exploration direction have a rationale and are recorded.
+- [ ] Sensitive data is avoided or sanitized.
 
-### Sau phiên
+### After the session
 
-- [ ] Phát hiện được phân loại đúng: bug, anomaly, risk, question, usability hoặc environment.
-- [ ] Bug report có bước tái hiện, expected/actual result, môi trường và bằng chứng.
-- [ ] Tác động và mức độ nghiêm trọng được mô tả có căn cứ.
-- [ ] Yêu cầu, rủi ro và test condition liên quan được liên kết.
-- [ ] Charter đã hoàn thành và phần chưa kiểm tra được nêu rõ.
-- [ ] Debrief xác định hành động tiếp theo, owner và thời hạn.
-- [ ] Artifact được lưu đúng nơi, có quyền truy cập và thời hạn lưu giữ phù hợp.
+- [ ] Findings are properly classified: bug, anomaly, risk, question, usability, or environment.
+- [ ] Bug reports include reproduction steps, expected/actual results, environment, and evidence.
+- [ ] Impact and severity are described with justification.
+- [ ] Related requirements, risks, and test conditions are linked.
+- [ ] Completed charter parts and untested areas are clearly stated.
+- [ ] Debrief defines next actions, owners, and deadlines.
+- [ ] Artifacts are stored in the proper place with appropriate access controls and retention.
 
-## Kết luận
+## Conclusion
 
-Ghi chép giả thuyết, thao tác, bằng chứng và phát hiện giúp kiểm thử thủ công và khám phá tạo ra tri thức có thể tái dựng, kiểm chứng và sử dụng lại. Một phiên tốt nêu rõ mục tiêu, điều kiện, giả thuyết hoặc câu hỏi; ghi lại các thao tác quan trọng cùng quan sát khách quan; thu thập bằng chứng có ngữ cảnh; phân loại phát hiện và xác định hành động tiếp theo. Khi duy trì liên kết với yêu cầu, rủi ro và kiểm thử hồi quy, kết quả khám phá trở thành đầu vào có giá trị cho chiến lược kiểm thử và quyết định chất lượng.
+Recording hypotheses, actions, evidence, and findings enables manual and exploratory testing to produce knowledge that is reconstructible, verifiable, and reusable. A good session clearly states goals, conditions, hypotheses or questions; records key actions alongside objective observations; collects contextual evidence; classifies findings; and defines next actions. Maintaining links to requirements, risks, and regression tests turns exploratory outcomes into valuable inputs for testing strategy and quality decisions.

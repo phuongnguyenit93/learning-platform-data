@@ -1,30 +1,30 @@
-# Tổ chức composition root làm nơi duy nhất lắp ráp các lớp triển khai
+# Organizing the Composition Root as the Single Place to Wire Implementations
 
-**Chương:** Luồng khởi tạo  
-**Chuyên đề:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Học về abstract factory trong design pattern.
+**Chapter:** Creation Flow  
+**Topic:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Learning about the Abstract Factory design pattern.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **composition root** là gì và nó nằm ở đâu trong luồng khởi động ứng dụng.
-- Phân biệt trách nhiệm của **composition root** với trách nhiệm của **Abstract Factory**.
-- Tổ chức việc chọn một họ sản phẩm (`Light` hoặc `Dark`) và lắp ráp các đối tượng Java tại một nơi tập trung.
-- Truyền dependency qua constructor để các lớp nghiệp vụ/giao diện không trực tiếp tạo lớp triển khai cụ thể.
-- Nhận biết các giới hạn của cách lắp ráp thủ công, đặc biệt khi đổi cấu hình hoặc bổ sung dependency.
+- Explain what a **composition root** is and where it sits in the application startup flow.
+- Distinguish the responsibility of the **composition root** from the responsibility of **Abstract Factory**.
+- Organize selecting one product family (`Light` or `Dark`) and wiring Java objects in a single centralized location.
+- Pass dependencies through constructors so that business/UI classes do not directly instantiate concrete implementation classes.
+- Recognize the limitations of manual wiring, especially when changing configuration or adding dependencies.
 
-## 1. Bài toán: mã khởi tạo bị phân tán
+## 1. Problem: Scattered Initialization Code
 
-Giả sử ứng dụng Java có màn hình cài đặt gồm `Button` và `Checkbox`. Chương trình hỗ trợ hai họ giao diện: `Light` và `Dark`. Mỗi họ cần cung cấp một cặp sản phẩm nhất quán.
+Suppose a Java application has a settings screen containing a `Button` and a `Checkbox`. The program supports two UI families: `Light` and `Dark`. Each family must provide a consistent pair of products.
 
-Một cách thiết kế thiếu tập trung là để mỗi màn hình tự đọc cấu hình và tự chọn lớp cần khởi tạo:
+An uncentralized design lets each screen read configuration and choose which classes to instantiate on its own:
 
 ```java
-// Phản ví dụ: mỗi màn hình tự quyết định lớp triển khai.
+// Anti-example: each screen decides concrete implementation classes itself.
 class SettingsScreen {
     SettingsScreen(String theme) {
         if (theme.equals("dark")) {
-            // Lớp màn hình bị buộc chặt với các lớp cụ thể.
+            // The screen class is tightly coupled to concrete classes.
             button = new DarkButton();
             checkbox = new DarkCheckbox();
         } else {
@@ -36,44 +36,44 @@ class SettingsScreen {
 }
 ```
 
-Nếu có thêm `ProfileScreen`, `DashboardScreen` và các dịch vụ liên quan, cùng đoạn chọn `dark/light` dễ xuất hiện tại nhiều nơi. Khi bổ sung họ `HighContrast`, lập trình viên phải tìm và chỉnh nhiều nhánh điều kiện; một số màn hình có thể quên cập nhật hoặc tạo sản phẩm từ hai họ khác nhau.
+If `ProfileScreen`, `DashboardScreen`, and related services are added, the same `dark/light` selection snippet easily spreads to many places. When adding a `HighContrast` family, developers must find and update many conditional branches; some screens may forget to update or may instantiate products from two different families.
 
-**Ý tưởng giải quyết:** chỉ điểm khởi động ứng dụng quyết định dùng **triển khai nào** và cách **nối các đối tượng với nhau**. Các màn hình nhận những dependency chúng cần thông qua constructor. Trong ví dụ, phần tập trung việc đó là `CompositionRoot`.
+**Solution idea:** only the application startup point decides **which implementations** to use and how to **connect the objects together**. Screens receive the dependencies they need through their constructors. In the example, the part that centralizes this is `CompositionRoot`.
 
-## 2. Composition root thực sự làm gì?
+## 2. What Does the Composition Root Actually Do?
 
-**Composition root** là vị trí nằm gần điểm vào ứng dụng, nơi chương trình tạo object graph: chọn các implementation, tạo đối tượng, thiết lập quan hệ phụ thuộc và chuyển quyền điều khiển cho ứng dụng. Trong chương trình Java chạy độc lập, nó thường được gọi từ `main()`. Trong ứng dụng dùng framework, nó có thể được thể hiện qua cấu hình dependency injection hoặc module khởi tạo ứng dụng.
+The **composition root** is the location near the application entry point where the program builds the object graph: choosing implementations, creating objects, wiring dependencies, and handing control over to the application. In a standalone Java program, it is typically invoked from `main()`. In a framework-based application, it may be expressed through dependency injection configuration or an application startup module.
 
-Ví dụ, một object graph rất nhỏ:
+For example, a very small object graph:
 
 ```text
 CompositionRoot
-  ├── chọn UiFactory: LightUiFactory hoặc DarkUiFactory
-  ├── yêu cầu UiFactory tạo Button và Checkbox cùng họ
+  ├── select UiFactory: LightUiFactory or DarkUiFactory
+  ├── ask UiFactory to create Button and Checkbox of the same family
   ├── new SettingsScreen(button, checkbox)
   └── new Application(settingsScreen)
           └── Application.run()
 ```
 
-Trong thiết kế này, `SettingsScreen` chỉ biết hai **interface** là `Button` và `Checkbox`. Nó không biết người dùng đã chọn theme nào, không gọi `new DarkButton()` và cũng không chọn factory.
+In this design, `SettingsScreen` knows only two **interfaces**: `Button` and `Checkbox`. It does not know which theme the user selected, does not call `new DarkButton()`, and does not choose a factory either.
 
-Điểm quan trọng cần phân biệt:
+Important distinctions to keep in mind:
 
-| Thành phần | Trách nhiệm | Biết điều gì? |
+| Component | Responsibility | What does it know? |
 | --- | --- | --- |
-| `CompositionRoot` | Chọn họ, tạo/lấy các dependency và lắp ráp object graph | Các lớp factory cụ thể và cấu hình khởi động |
-| `UiFactory` (abstract factory) | Mô tả cách tạo **một bộ sản phẩm có liên quan** | Interface `Button` và `Checkbox` |
-| `LightUiFactory`, `DarkUiFactory` | Tạo các sản phẩm cụ thể thuộc **cùng một họ** | `LightButton`/`LightCheckbox` hoặc `DarkButton`/`DarkCheckbox` |
-| `SettingsScreen` (client) | Thực hiện logic hiển thị màn hình | Chỉ các hành vi do `Button` và `Checkbox` công bố |
-| `Application` | Điều phối luồng chạy của ứng dụng | Màn hình đã được lắp ráp sẵn |
+| `CompositionRoot` | Select the family, create/obtain dependencies, and wire the object graph | Concrete factory classes and startup configuration |
+| `UiFactory` (abstract factory) | Describe how to create **a set of related products** | `Button` and `Checkbox` interfaces |
+| `LightUiFactory`, `DarkUiFactory` | Create concrete products belonging to **the same family** | `LightButton`/`LightCheckbox` or `DarkButton`/`DarkCheckbox` |
+| `SettingsScreen` (client) | Perform screen display logic | Only the behaviors exposed by `Button` and `Checkbox` |
+| `Application` | Orchestrate the application's execution flow | The already-wired screen |
 
-Composition root **không thay thế** Abstract Factory. Factory vẫn chứa các lệnh `new LightButton()` hay `new DarkCheckbox()` vì đó là công việc **tạo sản phẩm bên trong một họ**. Quy ước “một nơi duy nhất lắp ráp” nghĩa là **quyết định chọn implementation và kết nối dependency ở ranh giới ứng dụng**, không phải mọi câu lệnh `new` trên toàn hệ thống đều phải dồn vào một lớp.
+The composition root **does not replace** Abstract Factory. The factory still contains `new LightButton()` or `new DarkCheckbox()` statements because that is the job of **creating products within a family**. The rule "one single place to wire" means **the decision of choosing implementations and connecting dependencies lives at the application boundary**, not that every `new` statement across the entire system must be crammed into a single class.
 
-## 3. Sơ đồ luồng khởi tạo
+## 3. Creation Flow Diagram
 
 ```mermaid
 flowchart TD
-    M[main: đọc cấu hình theme] --> R[CompositionRoot.build]
+    M[main: read theme config] --> R[CompositionRoot.build]
     R --> Q{Theme?}
     Q -->|light| L[LightUiFactory]
     Q -->|dark| D[DarkUiFactory]
@@ -84,20 +84,20 @@ flowchart TD
     B --> S[SettingsScreen]
     C --> S
     S --> A[Application]
-    A --> E[run: bắt đầu ứng dụng]
+    A --> E[run: start application]
 ```
 
-Điểm chuyển từ **chọn implementation** sang **làm việc với abstraction** diễn ra trong `CompositionRoot`: sau khi chọn factory, các biến `button` và `checkbox` có kiểu `Button` và `Checkbox`. Phần còn lại không cần biết sản phẩm thuộc họ nào.
+The transition from **selecting implementations** to **working with abstractions** takes place inside `CompositionRoot`: after selecting the factory, the `button` and `checkbox` variables have interface types `Button` and `Checkbox`. The rest of the application does not need to know which family the products belong to.
 
-## 4. Ví dụ Java hoàn chỉnh: khởi tạo tại một nơi
+## 4. Complete Java Example: Initialization in One Place
 
-Ví dụ sau dùng `render()` để tạo chuỗi hiển thị ra console. Nó minh họa **luồng khởi tạo và tiêm phụ thuộc**, không cần thư viện giao diện. Toàn bộ mã có thể nằm trong một file **`CompositionRootDemo.java`** và chạy bằng Java 8 trở lên.
+The following example uses `render()` to produce strings printed to the console. It demonstrates the **creation flow and dependency injection** without requiring a GUI library. All of the code can live in a single file **`CompositionRootDemo.java`** and run on Java 8 or later.
 
 ```java
 import java.util.Locale;
 import java.util.Objects;
 
-// 1. Các abstract product: ứng dụng làm việc với interface.
+// 1. Abstract products: the application works against interfaces.
 interface Button {
     String render();
 }
@@ -106,24 +106,24 @@ interface Checkbox {
     String render(boolean checked);
 }
 
-// 2. Abstract Factory quy định bộ sản phẩm của một họ.
+// 2. Abstract Factory specifies the product suite of one family.
 interface UiFactory {
     Button createButton();
     Checkbox createCheckbox();
 }
 
-// 3. Các sản phẩm cụ thể thuộc họ Light.
+// 3. Concrete products belonging to the Light family.
 final class LightButton implements Button {
     @Override
     public String render() {
-        return "[Light] Nút Lưu (nền sáng)";
+        return "[Light] Save Button (light background)";
     }
 }
 
 final class LightCheckbox implements Checkbox {
     @Override
     public String render(boolean checked) {
-        return "[Light] Nhận thông báo: " + (checked ? "[x]" : "[ ]");
+        return "[Light] Receive notifications: " + (checked ? "[x]" : "[ ]");
     }
 }
 
@@ -139,18 +139,18 @@ final class LightUiFactory implements UiFactory {
     }
 }
 
-// 4. Các sản phẩm cụ thể thuộc họ Dark.
+// 4. Concrete products belonging to the Dark family.
 final class DarkButton implements Button {
     @Override
     public String render() {
-        return "[Dark] Nút Lưu (nền tối)";
+        return "[Dark] Save Button (dark background)";
     }
 }
 
 final class DarkCheckbox implements Checkbox {
     @Override
     public String render(boolean checked) {
-        return "[Dark] Nhận thông báo: " + (checked ? "[x]" : "[ ]");
+        return "[Dark] Receive notifications: " + (checked ? "[x]" : "[ ]");
     }
 }
 
@@ -166,8 +166,8 @@ final class DarkUiFactory implements UiFactory {
     }
 }
 
-// 5. Client nhận dependency đã được tạo sẵn.
-//    Không có "new DarkButton()" hoặc "if (theme ...)" ở đây.
+// 5. Client receives pre-created dependencies.
+//    No "new DarkButton()" or "if (theme ...)" appears here.
 final class SettingsScreen {
     private final Button saveButton;
     private final Checkbox notificationsCheckbox;
@@ -184,7 +184,7 @@ final class SettingsScreen {
     }
 }
 
-// 6. Ứng dụng chỉ nhận đối tượng màn hình đã được lắp ráp.
+// 6. Application only receives the already-assembled screen object.
 final class Application {
     private final SettingsScreen settingsScreen;
 
@@ -198,14 +198,14 @@ final class Application {
     }
 }
 
-// 7. Composition root: nơi duy nhất chọn triển khai và nối object graph.
+// 7. Composition root: the single place that chooses implementations and wires the object graph.
 final class CompositionRoot {
     private CompositionRoot() { }
 
     static Application build(String theme) {
         UiFactory uiFactory = selectUiFactory(theme);
 
-        // Một factory cho cả màn hình: tránh trộn các họ sản phẩm.
+        // One factory for the entire screen: avoids mixing product families.
         Button button = uiFactory.createButton();
         Checkbox checkbox = uiFactory.createCheckbox();
 
@@ -223,12 +223,12 @@ final class CompositionRoot {
             case "dark":
                 return new DarkUiFactory();
             default:
-                throw new IllegalArgumentException("Theme không hỗ trợ: " + theme);
+                throw new IllegalArgumentException("Unsupported theme: " + theme);
         }
     }
 }
 
-// 8. Điểm vào: đọc lựa chọn, gọi composition root, chạy ứng dụng.
+// 8. Entry point: reads the choice, calls composition root, runs the application.
 public final class CompositionRootDemo {
     public static void main(String[] args) {
         String theme = args.length == 0 ? "light" : args[0];
@@ -238,9 +238,9 @@ public final class CompositionRootDemo {
 }
 ```
 
-### Chạy chương trình
+### Running the Program
 
-Lưu mã vào `CompositionRootDemo.java`, mở terminal tại thư mục chứa file và chạy:
+Save the code to `CompositionRootDemo.java`, open a terminal in the folder containing the file, and run:
 
 ```bash
 javac -encoding UTF-8 CompositionRootDemo.java
@@ -248,56 +248,56 @@ java CompositionRootDemo light
 java CompositionRootDemo dark
 ```
 
-Đầu ra với `light`:
+Output with `light`:
 
 ```text
-[Light] Nhận thông báo: [x]
-[Light] Nút Lưu (nền sáng)
+[Light] Receive notifications: [x]
+[Light] Save Button (light background)
 ```
 
-Đầu ra với `dark`:
+Output with `dark`:
 
 ```text
-[Dark] Nhận thông báo: [x]
-[Dark] Nút Lưu (nền tối)
+[Dark] Receive notifications: [x]
+[Dark] Save Button (dark background)
 ```
 
-Không truyền đối số sẽ chọn `light`. Truyền một giá trị không được hỗ trợ, như `blue`, sẽ dừng khởi tạo với `IllegalArgumentException`, qua đó tránh tạo ứng dụng trong trạng thái cấu hình không xác định.
+Passing no arguments selects `light`. Passing an unsupported value, such as `blue`, halts initialization with `IllegalArgumentException`, thereby avoiding creating the application in an undefined configuration state.
 
-### Theo dõi luồng khi chạy với `dark`
+### Tracing the Flow When Running with `dark`
 
-1. `main()` đọc `args[0]` và gọi `CompositionRoot.build("dark")`.
-2. `selectUiFactory()` chọn `new DarkUiFactory()` tại **composition root**.
-3. `DarkUiFactory` tạo `DarkButton` và `DarkCheckbox`; cả hai được gán vào biến kiểu interface `Button`/`Checkbox`.
-4. Composition root truyền hai dependency vào `new SettingsScreen(button, checkbox)`.
-5. Composition root tạo `new Application(settingsScreen)` và trả về cho `main()`.
-6. `main()` gọi `application.run()`; màn hình chỉ gọi `render()` trên các interface đã nhận.
+1. `main()` reads `args[0]` and calls `CompositionRoot.build("dark")`.
+2. `selectUiFactory()` selects `new DarkUiFactory()` at the **composition root**.
+3. `DarkUiFactory` creates `DarkButton` and `DarkCheckbox`; both are assigned to variables of interface types `Button`/`Checkbox`.
+4. The composition root passes both dependencies into `new SettingsScreen(button, checkbox)`.
+5. The composition root creates `new Application(settingsScreen)` and returns it to `main()`.
+6. `main()` calls `application.run()`; the screen only calls `render()` on the interfaces it received.
 
-Lớp `SettingsScreen` không chứa bất kỳ điều kiện nào phụ thuộc `dark` hay `light`. Đổi giá trị cấu hình ở đầu vào là đủ để lắp ráp một object graph thuộc họ giao diện khác.
+The `SettingsScreen` class contains no conditionals depending on `dark` or `light`. Changing the configuration value at the input is enough to wire an object graph belonging to a different UI family.
 
-## 5. Hai loại phụ thuộc: tạo sản phẩm và lắp ráp ứng dụng
+## 5. Two Kinds of Dependencies: Creating Products and Wiring the Application
 
-Trong ví dụ có **hai cấp tạo đối tượng** dễ gây nhầm lẫn:
+In the example, there are **two levels of object creation** that are easy to confuse:
 
-**Cấp 1 — Factory tạo sản phẩm thuộc cùng họ.** `DarkUiFactory.createButton()` biết cần `new DarkButton()`, còn `DarkUiFactory.createCheckbox()` biết cần `new DarkCheckbox()`. Factory đóng gói quy tắc tạo bộ sản phẩm liên quan; nếu đổi cấu trúc nội bộ của sản phẩm, client không cần biết.
+**Level 1 — The factory creates products belonging to the same family.** `DarkUiFactory.createButton()` knows to `new DarkButton()`, and `DarkUiFactory.createCheckbox()` knows to `new DarkCheckbox()`. The factory encapsulates the creation rules for a related suite of products; if a product's internal construction changes, the client does not need to know.
 
-**Cấp 2 — Composition root lắp ráp các phần của ứng dụng.** `CompositionRoot.build()` chọn một `UiFactory`, lấy sản phẩm từ đó, truyền chúng vào `SettingsScreen`, rồi truyền màn hình vào `Application`. Đây là nơi quyết định một đối tượng cụ thể được cấp cho client nào và dùng trong vòng đời nào.
+**Level 2 — The composition root wires the parts of the application.** `CompositionRoot.build()` selects a `UiFactory`, retrieves products from it, passes them into `SettingsScreen`, and then passes the screen into `Application`. This is where the application decides which concrete object is supplied to which client and with what lifetime.
 
-Tách hai cấp này giúp mỗi lớp có một trách nhiệm rõ ràng:
+Separating these two levels gives each class a clear responsibility:
 
-| Khi có thay đổi | Phần thường cần sửa | Phần thường giữ nguyên |
+| When a change occurs | Part usually needing modification | Part usually left unchanged |
 | --- | --- | --- |
-| Thay cách tạo `DarkButton` | `DarkUiFactory` hoặc sản phẩm `DarkButton` | `SettingsScreen`, `Application` |
-| Chọn họ dựa trên cấu hình mới | `CompositionRoot` và chỗ đọc cấu hình | `SettingsScreen`, sản phẩm cụ thể |
-| Thêm màn hình nhận `Button`, `Checkbox` | Thành phần mới và `CompositionRoot.build()` | Hợp đồng `UiFactory` |
-| Thêm họ `HighContrast` | Các sản phẩm mới, factory mới và nhánh chọn factory tại root | Các client chỉ dùng interface |
-| Thêm loại sản phẩm `TextField` vào mọi họ | `UiFactory`, mỗi factory cụ thể, mỗi họ sản phẩm; root/client nếu cần sử dụng | Các sản phẩm cũ không liên quan |
+| Change how `DarkButton` is created | `DarkUiFactory` or the `DarkButton` product | `SettingsScreen`, `Application` |
+| Choose family based on new config | `CompositionRoot` and config-reading site | `SettingsScreen`, concrete products |
+| Add a screen receiving `Button`, `Checkbox` | The new component and `CompositionRoot.build()` | `UiFactory` contract |
+| Add a `HighContrast` family | New products, new factory, and factory-selection branch at root | Clients that only use interfaces |
+| Add a `TextField` product type to all families | `UiFactory`, every concrete factory, every product family; root/client if needed for usage | Unrelated existing products |
 
-Mẫu thiết kế giúp cô lập thay đổi nhưng **không bảo đảm mọi thay đổi chỉ sửa đúng một file**. Ví dụ, thêm một *loại sản phẩm* vào hợp đồng factory vẫn đòi hỏi cập nhật các factory cụ thể hiện có.
+The pattern helps isolate change, **but does not guarantee every change touches only a single file**. For example, adding a *product type* to the factory contract still requires updating existing concrete factories.
 
-## 6. Vì sao constructor injection phù hợp với composition root?
+## 6. Why Does Constructor Injection Fit the Composition Root?
 
-Đoạn code sau là nguyên tắc cốt lõi:
+The following snippet is the core principle:
 
 ```java
 SettingsScreen(Button saveButton, Checkbox notificationsCheckbox) {
@@ -307,14 +307,14 @@ SettingsScreen(Button saveButton, Checkbox notificationsCheckbox) {
 }
 ```
 
-`SettingsScreen` **nhận** các dependency thay vì **tìm** hoặc **tạo** chúng. Điều này mang lại:
+`SettingsScreen` **receives** its dependencies instead of **looking them up** or **creating** them. This provides:
 
-- **Phụ thuộc hiện rõ trong constructor:** muốn tạo màn hình phải cung cấp `Button` và `Checkbox`.
-- **Dễ kiểm thử:** bài test có thể truyền các implementation giả ghi lại lệnh gọi `render()` mà không khởi tạo bất kỳ factory thật nào.
-- **Không rải nhánh chọn cấu hình:** màn hình không cần hỏi theme hiện tại.
-- **Kiểm soát vòng đời:** composition root quyết định tái sử dụng hay tạo mới đối tượng, thay vì để mỗi lớp tùy ý làm vậy.
+- **Explicit dependencies in the constructor:** creating the screen requires supplying `Button` and `Checkbox`.
+- **Testability:** tests can pass fake implementations that record `render()` calls without instantiating any real factory.
+- **No scattered configuration branches:** the screen does not need to ask what the current theme is.
+- **Lifetime control:** the composition root decides whether to reuse or recreate objects, instead of letting each class do so arbitrarily.
 
-Ví dụ giả lập nhanh một sản phẩm trong bài test, không cần sửa `SettingsScreen`:
+A quick example of faking a product in a test without modifying `SettingsScreen`:
 
 ```java
 Button fakeButton = () -> "fake button";
@@ -322,16 +322,16 @@ Checkbox fakeCheckbox = checked -> "fake checkbox: " + checked;
 SettingsScreen screen = new SettingsScreen(fakeButton, fakeCheckbox);
 
 String output = screen.render();
-// Có thể kiểm tra output chứa "fake button" và "fake checkbox: true".
+// Can assert that output contains "fake button" and "fake checkbox: true".
 ```
 
-Lưu ý: `Button` và `Checkbox` ở ví dụ này là các interface có đúng một abstract method nên có thể dùng lambda trong Java 8. Ở dự án thực tế, bài test có thể chọn fake/mock phù hợp với hợp đồng giao diện của hệ thống.
+Note: `Button` and `Checkbox` in this example are interfaces with a single abstract method, so lambdas can be used in Java 8. In a real project, tests can choose fakes/mocks matching the system's interface contracts.
 
-## 7. Một composition root cho toàn bộ ứng dụng có nghĩa là gì?
+## 7. What Does "One Composition Root for the Entire Application" Mean?
 
-“Một nơi duy nhất” là **một ranh giới lắp ráp có chủ đích**, không nhất thiết phải là một phương thức khổng lồ hoặc một file Java duy nhất. Với ứng dụng lớn, composition root có thể phân chia thành các hàm/module cấu hình nhỏ, nhưng quyết định chọn triển khai và nối các lớp vẫn tập trung trong **vùng khởi tạo**, thay vì để các client tự lấy đối tượng từ một nơi ẩn hoặc tự gọi `new` implementation theo cấu hình.
+"A single place" means **an intentional assembly boundary**, not necessarily one giant method or a single Java file. In large applications, the composition root can be split into small configuration functions/modules, yet the decisions to choose implementations and wire classes remain centralized in the **startup/bootstrap region**, rather than letting clients pull objects from a hidden place or call `new` on implementations based on configuration.
 
-Ví dụ cách phân tầng khi ứng dụng mở rộng:
+Example of how to layer it as the application grows:
 
 ```text
 main()
@@ -343,37 +343,37 @@ main()
               └── new Application(...)
 ```
 
-Các hàm `build*` là chi tiết bên trong vùng lắp ráp. Chúng có thể được tách ra những lớp/module cấu hình, nhưng **màn hình và dịch vụ nghiệp vụ** vẫn chỉ nhận các interface hoặc dữ liệu đã chuẩn bị sẵn. Ở ứng dụng có dependency injection container, phần khai báo binding/registration thường đóng vai trò này, còn container hỗ trợ thực hiện quá trình xây dựng object graph.
+The `build*` functions are internal details of the wiring area. They can be split across configuration classes/modules, while **screens and business services** still receive only prepared interfaces or data. In applications using a dependency injection container, the binding/registration declarations typically play this role, while the container assists in executing the object graph construction.
 
-Một lưu ý khác: `CompositionRoot.build("dark")` tạo một đồ thị đối tượng theo họ `Dark` tại thời điểm gọi. **Đổi giá trị cấu hình sau đó không tự biến đối tượng đang dùng thành `Light`**. Nếu ứng dụng cần đổi theme khi đang chạy, phải thiết kế luồng riêng: tạo lại các widget/màn hình phụ thuộc theme, cập nhật state theo cơ chế giao diện, hoặc dùng một abstraction có thể đổi theme. Không nên coi việc chọn factory một lần là cơ chế tự động cập nhật giao diện.
+Another note: `CompositionRoot.build("dark")` builds an object graph for the `Dark` family at the time of invocation. **Changing the configuration value later does not automatically turn currently used objects into `Light`**. If the application needs to switch themes at runtime, a separate flow must be designed: recreate theme-dependent widgets/screens, update state according to the UI framework's mechanism, or use an abstraction capable of switching themes. Selecting a factory once should not be treated as an automatic UI-updating mechanism.
 
-## 8. Các sai lầm thường gặp
+## 8. Common Mistakes
 
-| Sai lầm | Vì sao có vấn đề? | Hướng chỉnh sửa |
+| Mistake | Why is it a problem? | How to fix |
 | --- | --- | --- |
-| Mỗi màn hình tự `new LightButton()` hoặc `new DarkButton()` | Phụ thuộc cụ thể và nhánh cấu hình bị phân tán | Truyền `Button`/`Checkbox` qua constructor từ composition root |
-| `SettingsScreen` tự đọc environment variable để chọn theme | Logic giao diện gắn với cơ chế cấu hình | Đọc cấu hình ở ranh giới ứng dụng và chọn factory tại root |
-| Root trực tiếp `new DarkButton()` và `new LightCheckbox()` | Vô tình trộn sản phẩm khác họ, bỏ qua lợi ích Abstract Factory | Chọn một `UiFactory`, lấy **đầy đủ** sản phẩm qua factory đó |
-| Để client gọi `GlobalContainer.get(Button.class)` | Dependency bị ẩn, khó kiểm tra và kiểm thử | Khai báo dependency trong constructor |
-| Chia sẻ một `Checkbox` mang state giữa màn hình không liên quan | State có thể rò rỉ giữa các màn hình | Chọn vòng đời phù hợp cho từng đối tượng tại root/factory |
-| Giữ cấu hình factory mặc định âm thầm khi theme sai | Lỗi cấu hình khó được phát hiện | Kiểm tra đầu vào, báo lỗi rõ ràng hoặc định nghĩa quy tắc fallback có chủ đích |
+| Each screen calls `new LightButton()` or `new DarkButton()` | Concrete dependencies and configuration branches are scattered | Pass `Button`/`Checkbox` via constructor from the composition root |
+| `SettingsScreen` reads an environment variable itself to pick the theme | UI logic becomes coupled to the configuration mechanism | Read configuration at the application boundary and select the factory at the root |
+| Root directly calls `new DarkButton()` and `new LightCheckbox()` | Accidentally mixes products from different families, bypassing Abstract Factory's benefit | Select one `UiFactory` and obtain **all** products through that factory |
+| Letting the client call `GlobalContainer.get(Button.class)` | Dependencies are hidden, making inspection and testing difficult | Declare dependencies in the constructor |
+| Sharing a stateful `Checkbox` across unrelated screens | State can leak across screens | Choose an appropriate lifetime for each object at the root/factory |
+| Silently falling back to a default factory when the theme is invalid | Configuration errors become hard to detect | Validate input, report a clear error, or define an intentional fallback rule |
 
-## 9. Tự kiểm tra kiến thức
+## 9. Self-Check Questions
 
-1. **Câu hỏi:** `DarkUiFactory` có được dùng lệnh `new DarkButton()` không, nếu nói composition root là nơi duy nhất lắp ráp?  
-   **Trả lời:** Có. Factory phụ trách tạo sản phẩm cụ thể. Composition root phụ trách chọn factory, tạo dependency ở cấp ứng dụng và nối chúng vào client.
+1. **Question:** Is `DarkUiFactory` allowed to use `new DarkButton()` if we say the composition root is the single place for wiring?  
+   **Answer:** Yes. The factory is responsible for creating concrete products. The composition root is responsible for selecting the factory, creating application-level dependencies, and wiring them into clients.
 
-2. **Câu hỏi:** Khi thêm `HighContrastUiFactory`, `SettingsScreen` có cần một nhánh `if (theme.equals("high-contrast"))` không?  
-   **Trả lời:** Không. Client vẫn nhận `Button` và `Checkbox`; thêm các sản phẩm và factory mới, rồi mở rộng lựa chọn ở composition root.
+2. **Question:** When adding `HighContrastUiFactory`, does `SettingsScreen` need an `if (theme.equals("high-contrast"))` branch?  
+   **Answer:** No. The client still receives `Button` and `Checkbox`; add the new products and factory, then extend the selection in the composition root.
 
-3. **Câu hỏi:** Vì sao `SettingsScreen(Button, Checkbox)` thường dễ kiểm thử hơn `SettingsScreen(String theme)` tự tạo sản phẩm?  
-   **Trả lời:** Có thể đưa vào fake/mock qua constructor và kiểm tra hành vi mà không phụ thuộc chọn theme hoặc khởi tạo implementation thật.
+3. **Question:** Why is `SettingsScreen(Button, Checkbox)` usually easier to test than `SettingsScreen(String theme)` creating products itself?  
+   **Answer:** Fakes/mocks can be passed through the constructor to test behavior without depending on theme selection or instantiating real implementations.
 
-4. **Bài tập:** Thêm `ProfileScreen(Button editButton)` vào chương trình. Hãy tạo `Button` từ **cùng `uiFactory` được chọn trong `CompositionRoot.build()`** và truyền vào `ProfileScreen`; không đưa `new LightButton()` hay điều kiện `theme` vào `ProfileScreen`.
+4. **Exercise:** Add `ProfileScreen(Button editButton)` to the program. Create `Button` from **the same `uiFactory` selected in `CompositionRoot.build()`** and pass it into `ProfileScreen`; do not put `new LightButton()` or a `theme` conditional into `ProfileScreen`.
 
-5. **Bài tập mở rộng:** Mô tả cách đổi từ `dark` sang `light` khi ứng dụng đang chạy. Bạn sẽ tạo lại những đối tượng nào?  
-   **Gợi ý:** Với ví dụ hiện tại, có thể gọi `CompositionRoot.build("light")` để nhận một `Application` mới gồm các sản phẩm `Light`, sau đó thay thế đồ thị đang sử dụng theo vòng đời ứng dụng; hệ thống UI thực tế cần cơ chế cập nhật màn hình phù hợp.
+5. **Extension exercise:** Describe how to switch from `dark` to `light` while the application is running. Which objects would you recreate?  
+   **Hint:** With the current example, you can call `CompositionRoot.build("light")` to obtain a new `Application` containing `Light` products, then replace the active graph according to the application lifecycle; a real UI system needs an appropriate screen-updating mechanism.
 
-## Kết luận
+## Conclusion
 
-Trong luồng khởi tạo của một ứng dụng áp dụng **Abstract Factory**, **composition root** là nơi tập trung quyết định *dùng họ sản phẩm nào* và *đưa dependency nào cho client nào*. Concrete factory vẫn chịu trách nhiệm tạo các sản phẩm thuộc cùng một họ. Khi màn hình chỉ nhận `Button` và `Checkbox` qua constructor, nó không cần biết `Light`, `Dark` hay cấu hình khởi động. Cách tổ chức này làm rõ object graph, giữ tính nhất quán của họ sản phẩm và giúp mở rộng hoặc kiểm thử mà không phát tán logic khởi tạo khắp ứng dụng.
+In the creation flow of an application applying **Abstract Factory**, the **composition root** is the place that centralizes the decisions of *which product family to use* and *which dependencies to give to which client*. Concrete factories remain responsible for creating products belonging to the same family. When a screen only receives `Button` and `Checkbox` via its constructor, it does not need to know `Light`, `Dark`, or startup configuration. This organization clarifies the object graph, preserves product-family consistency, and makes it easier to extend or test without spreading initialization logic across the application.

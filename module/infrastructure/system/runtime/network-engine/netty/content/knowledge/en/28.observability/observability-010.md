@@ -1,27 +1,27 @@
-# Truy vết qua callback và ranh giới bộ thực thi
+# Tracing Across Callbacks and Executor Boundaries
 
-Trong mô-đun **RUNTIME_NETWORK_ENGINE_NETTY**, chúng ta xây dựng client/server mạng bất đồng bộ với Netty, sử dụng `EventLoop`, `Channel`, pipeline handler, codec và transport TCP/UDP; đồng thời phải quản lý `ByteBuf`, reference counting, backpressure, TLS và tránh chặn event loop. Khả năng quan sát hệ thống (*observability*) là điều kiện để xác định một yêu cầu đang bị chậm, lỗi hoặc bị mất ở đâu trong luồng xử lý bất đồng bộ.
+In the **RUNTIME_NETWORK_ENGINE_NETTY** module, we build asynchronous network clients and servers with Netty using `EventLoop`, `Channel`, pipeline handlers, codecs, and TCP/UDP transports; at the same time we must manage `ByteBuf`, reference counting, backpressure, TLS, and avoid blocking the event loop. *Observability* is essential for pinpointing where a request is slowing down, failing, or getting lost inside an asynchronous processing flow.
 
-Giả sử một request đến server qua TCP, được giải mã trong pipeline, được chuyển sang bộ thực thi xử lý nghiệp vụ, tiếp tục gọi dịch vụ khác qua client Netty, rồi quay lại một `ChannelFutureListener` khi response được ghi. Các bước có thể diễn ra trên **nhiều thread**, tại những thời điểm khác nhau. Nếu chỉ đặt một `traceId` trong `ThreadLocal` hoặc MDC rồi cho rằng nó “tự đi theo request”, log và span có thể mất liên kết, thậm chí dính sang request khác sử dụng lại cùng worker thread.
+Suppose a request arrives at the server over TCP, gets decoded in the pipeline, moves to a business-processing executor, calls another service through a Netty client, and then returns to a `ChannelFutureListener` when the response is written. These steps can run on **different threads** at different points in time. If you simply store a `traceId` in a `ThreadLocal` or MDC and assume it "follows the request automatically," logs and spans can lose correlation or even bleed into an unrelated request reusing the same worker thread.
 
-Trọng tâm bài học: **truy vết đi theo thao tác logic, còn thread chỉ là nơi thực thi từng đoạn ngắn**. Để bảo toàn quan hệ nhân quả qua callback, future và executor, phải chủ động **capture → propagate → activate → restore** ngữ cảnh truy vết.
+Core lesson takeaway: **traces follow logical operations, whereas threads merely execute short segments**. To preserve causality across callbacks, futures, and executors, you must actively **capture → propagate → activate → restore** the tracing context.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Phân biệt `trace`, `span`, `span context`, `requestId`, `traceparent`, MDC và context dạng `ThreadLocal`.
-2. Xác định các ranh giới bất đồng bộ trong Netty: inbound handler, outbound listener, `EventLoop.execute/schedule`, `DefaultEventExecutorGroup` và `CompletableFuture`.
-3. Truyền ngữ cảnh qua callback bằng cách capture ở thời điểm đăng ký, kích hoạt khi callback chạy và khôi phục context trước đó khi kết thúc.
-4. Tạo span có cha–con phù hợp, giữ một span cho cả vòng đời request mà không để scope mở qua thời gian chờ bất đồng bộ.
-5. Tách lỗi transport, lỗi nghiệp vụ và lỗi ghi response; đối chiếu log, metrics, trace để chẩn đoán.
-6. Kiểm thử context propagation, ngăn MDC rò rỉ giữa request và tránh ghi nhận dữ liệu nhạy cảm.
+1. Distinguish `trace`, `span`, `span context`, `requestId`, `traceparent`, MDC, and `ThreadLocal`-based context.
+2. Identify asynchronous boundaries in Netty: inbound handlers, outbound listeners, `EventLoop.execute/schedule`, `DefaultEventExecutorGroup`, and `CompletableFuture`.
+3. Propagate context across callbacks by capturing at registration time, activating when the callback runs, and restoring the prior context on exit.
+4. Build properly parented spans covering the full request lifecycle without leaving scopes open across async waits.
+5. Separate transport errors, business errors, and write errors; cross-reference logs, metrics, and traces for diagnosis.
+6. Test context propagation, prevent MDC leaks across requests, and avoid recording sensitive data.
 
-## 2. Vấn đề: cùng một request, nhiều thread và nhiều callback
+## 2. The Problem: One Request, Many Threads and Many Callbacks
 
-Một kết nối Netty gắn với một `EventLoop` để xử lý các sự kiện I/O của Channel. Các handler trong pipeline mặc định chạy trên event loop của Channel, nhưng có thể gán một `EventExecutorGroup` riêng cho handler hoặc chuyển công việc sang executor khác. `ChannelFutureListener` được gọi khi future hoàn tất; không được giả định listener sẽ luôn chạy trong scope hoặc thread đang gọi `addListener`.
+A Netty connection is bound to an `EventLoop` that handles the Channel's I/O events. Pipeline handlers run on the Channel's event loop by default, though handlers can be assigned a separate `EventExecutorGroup` or offload work to another executor. A `ChannelFutureListener` fires when a future completes; never assume the listener always executes inside the scope or on the thread that called `addListener`.
 
-Ví dụ một request có thể đi qua các bước sau:
+Example of steps a single request can traverse:
 
 ~~~mermaid
 sequenceDiagram
@@ -33,107 +33,107 @@ sequenceDiagram
     Note over E: Decode, extract traceparent
     E->>E: Start SERVER span
     E->>W: workerPool.execute(task)
-    Note over E,W: Ranh giới executor / ThreadLocal không tự truyền
-    W->>B: Gọi backend với trace context
-    B-->>W: Kết quả
+    Note over E,W: Executor boundary / ThreadLocal does not auto-propagate
+    W->>B: Call backend with trace context
+    B-->>W: Result
     W->>E: eventLoop.execute(complete)
-    Note over W,E: Ranh giới callback lần nữa
+    Note over W,E: Another callback boundary
     E-->>C: writeAndFlush(response)
-    Note over E: ChannelFutureListener ghi kết quả send
+    Note over E: ChannelFutureListener logs send outcome
     E->>E: End SERVER span
 ~~~
 
-Một số lỗi quan sát điển hình:
+Typical observability bugs:
 
-- Log inbound có `traceId=T1` nhưng log trong worker lại không có trace ID.
-- Worker pool xử lý request T2 ngay sau T1 và log T2 vẫn mang `traceId=T1` vì quên dọn MDC.
-- Outbound client tạo trace mới khiến service downstream không nối được vào trace của request upstream.
-- Một server span kết thúc ngay khi handler trả về, trong khi truy vấn database và ghi response còn đang chạy.
-- Mọi thao tác trên cùng Channel bị gộp vào một span, dù TCP/HTTP/2 hoặc giao thức tùy chỉnh cho phép nhiều request đang in-flight.
+- Inbound logs show `traceId=T1`, yet worker logs lack any trace ID.
+- A worker pool processes request T2 immediately after T1 and T2's logs still carry `traceId=T1` because MDC was not cleared.
+- Outbound clients start fresh traces, preventing downstream services from linking into the upstream request trace.
+- A server span ends as soon as the handler returns, while database queries and response writes are still running.
+- Every operation on the same Channel gets lumped into a single span, even when TCP/HTTP/2 or custom protocols allow multiple concurrent in-flight requests.
 
-Cần mô hình ngữ cảnh theo **request và nhánh công việc**, thay vì theo tuổi thọ thread hoặc kết nối.
+We need a context model tied to **requests and execution branches**, rather than thread or connection lifetimes.
 
-## 3. Ngôn ngữ chung của distributed tracing
+## 3. Shared Vocabulary of Distributed Tracing
 
-| Khái niệm | Ý nghĩa | Phạm vi thường gặp |
+| Concept | Meaning | Typical Scope |
 | --- | --- | --- |
-| **Trace** | Toàn bộ chuỗi công việc liên quan một thao tác xuyên nhiều thành phần | Từ request vào đến các tác vụ và dịch vụ liên quan |
-| **Span** | Một đơn vị công việc có tên, thời gian bắt đầu/kết thúc, thuộc tính và sự kiện | Xử lý request, truy vấn DB, RPC outbound |
-| **Span context** | `traceId`, `spanId` và flags/tracestate để liên kết, có thể truyền qua mạng | Giữa các tiến trình hoặc trong process |
-| **Parent–child** | Span con diễn tả một bước trong span cha | Server → business → outbound RPC |
-| **Span link** | Liên kết một span đến span context khác khi cha–con không diễn đạt đúng | Batch từ nhiều nguồn, công việc bất đồng bộ tách rời |
-| **Request/correlation ID** | ID nghiệp vụ hoặc ID giao thức để đối chiếu request–response | Correlation, idempotency, tra cứu nghiệp vụ |
-| **MDC** | Bản đồ key–value trong thread dành cho logging | Log tại đoạn mã hiện đang chạy |
-| **Context** | Đối tượng mang ngữ cảnh đang active, ví dụ OpenTelemetry `Context` | Đi qua scopes trong process và propagator qua mạng |
+| **Trace** | Entire chain of work for an operation spanning multiple components | From ingress request through related tasks and services |
+| **Span** | A unit of work with a name, start/end timestamps, attributes, and events | Request handling, DB query, outbound RPC |
+| **Span context** | `traceId`, `spanId`, and flags/tracestate for linking, serializable across networks | Between processes or in-process |
+| **Parent–child** | A child span representing a step within a parent span | Server → business → outbound RPC |
+| **Span link** | Connects a span to another span context when parent–child does not fit | Multi-source batches, decoupled async work |
+| **Request/correlation ID** | Business or protocol ID used to match requests and responses | Correlation, idempotency, business lookup |
+| **MDC** | Per-thread key–value map for logging | Logs emitted by code currently running on that thread |
+| **Context** | Object holding active state, e.g., OpenTelemetry `Context` | Carried across in-process scopes and network propagators |
 
-**`requestId` không thay thế `traceId`.** Một request có thể tạo nhiều span cùng trace, có thể retry nhiều lần, hoặc tạo nhiều RPC; ngược lại, một trace có thể bao gồm nhiều yêu cầu con. `traceparent` mang thông tin truy vết chuẩn W3C nhưng không xác nhận kết quả nghiệp vụ và không phải token bảo mật.
+**`requestId` does not replace `traceId`.** One request can generate multiple spans in the same trace, retry multiple times, or trigger multiple RPCs; conversely, a single trace can contain multiple sub-requests. `traceparent` carries W3C-standard tracing metadata—it neither confirms business success nor acts as a security token.
 
-Để minh họa, một trace có cấu trúc:
+An illustrative trace tree:
 
 ~~~text
 Trace aaaa... (traceId)
 └─ SERVER /orders.create            [spanId 01]
    ├─ INTERNAL validate-order       [spanId 02]
    ├─ CLIENT inventory.reserve      [spanId 03]
-   │  └─ SERVER inventory.reserve   [spanId 04, dịch vụ khác]
+   │  └─ SERVER inventory.reserve   [spanId 04, another service]
    └─ INTERNAL persist-order        [spanId 05]
 ~~~
 
-Nếu backend được gọi sau một khoảng chờ hoặc một executor hop, nó vẫn thuộc trace gốc khi context được truyền đúng. Nếu callback dùng nhầm context đang có trên worker thread tại lúc chạy, parent có thể thành span của một request hoàn toàn khác.
+If the backend is invoked after a delay or an executor hop, it still joins the original trace when context is propagated properly. If a callback accidentally picks up whatever context happened to sit on the worker thread when it ran, the parent becomes an unrelated request's span.
 
-## 4. Có những ranh giới nào cần truyền context?
+## 4. Which Boundaries Require Context Propagation?
 
-Không phải mọi API tạo ra ranh giới thread mới, và không phải việc dùng cùng thread là bảo đảm đúng context. Hãy xác định **khi nào đăng ký công việc và khi nào nó thực sự chạy**.
+Not every API introduces a new thread boundary, and staying on the same thread does not guarantee the right context is active. Identify **when work is registered versus when it actually executes**.
 
-| Điểm chuyển giao | Điều gì xảy ra | Việc cần làm |
+| Handoff Point | What Happens | What You Must Do |
 | --- | --- | --- |
-| `channelRead(...)` sau decoder | Handler nhận message từ inbound pipeline | Extract context từ metadata của request và tạo SERVER span |
-| `ctx.fireChannelRead(msg)` | Message đi tiếp trong pipeline, có thể vào executor gán riêng | Đảm bảo handler kế tiếp có context gắn với message/operation; không trông chờ `ThreadLocal` |
-| `channel.writeAndFlush(msg)` + `addListener` | Write bất đồng bộ, listener chạy khi future hoàn tất | Capture context và re-activate trong listener |
-| `eventLoop.execute(task)` / `schedule(task,...)` | Task chạy sau, có thể trên thread khác với caller | Capture trước enqueue; activate khi task chạy |
-| `pipeline.addLast(group, handler)` | Handler được Netty điều phối qua `EventExecutorGroup` | Truyền context rõ ràng theo request khi chuyển handler/executor |
-| `CompletableFuture.thenApplyAsync(...)` / `whenComplete(...)` | Continuation có thể chạy ở executor/luồng hoàn tất | Wrap từng continuation hoặc dùng executor có context propagation |
-| Callback từ HTTP/DB/RPC client | Kết quả trả về qua callback API khác | Re-activate context của thao tác gốc; hoàn tất span một lần |
-| Message sang service khác | Qua HTTP headers, gRPC metadata, binary protocol fields | Inject trace context vào request outbound; extract ở bên nhận |
+| `channelRead(...)` after decoder | Handler receives a message from inbound pipeline | Extract context from request metadata and start a SERVER span |
+| `ctx.fireChannelRead(msg)` | Message advances in pipeline, possibly to a dedicated executor | Ensure downstream handlers receive context attached to message/operation; do not rely on `ThreadLocal` |
+| `channel.writeAndFlush(msg)` + `addListener` | Async write; listener runs on future completion | Capture context and re-activate inside the listener |
+| `eventLoop.execute(task)` / `schedule(task,...)` | Task runs later, possibly on a thread different from caller | Capture before enqueueing; activate when task executes |
+| `pipeline.addLast(group, handler)` | Netty dispatches handler on `EventExecutorGroup` | Pass context explicitly per request across handler/executor handoffs |
+| `CompletableFuture.thenApplyAsync(...)` / `whenComplete(...)` | Continuations may run on completion thread or default executor | Wrap each continuation or use a context-propagating executor |
+| Callbacks from HTTP/DB/RPC clients | Results arrive through another callback API | Re-activate original operation's context; finish span once |
+| Messages to other services | Via HTTP headers, gRPC metadata, binary protocol fields | Inject trace context into outbound request; extract on receiver |
 
-**Không dựa vào việc Netty gán cùng EventLoop cho Channel để bỏ qua propagation.** Một EventLoop phục vụ nhiều Channel, và một Channel có thể có nhiều request đồng thời trong ứng dụng hỗ trợ multiplexing. ThreadLocal chỉ phản ánh đoạn mã hiện đang chạy trên thread ấy.
+**Never skip propagation just because Netty binds a Channel to one EventLoop.** One EventLoop serves multiple Channels, and one Channel can have multiple concurrent requests in multiplexed protocols. `ThreadLocal` reflects only whatever code happens to be executing on that thread right then.
 
-## 5. Bốn thao tác cốt lõi: capture → propagate → activate → restore
+## 5. Four Core Operations: Capture → Propagate → Activate → Restore
 
-Trong OpenTelemetry Java, `Context.current()` cho biết context hiện tại trong scope đang active. Một `Context` có thể được giữ lại để dùng ở callback khác; `makeCurrent()` trả về `Scope`, cần đóng trong cùng thread sau khi thực thi đoạn mã.
+In OpenTelemetry Java, `Context.current()` returns the context currently active in scope. A `Context` reference can be captured for later callbacks; `makeCurrent()` returns a `Scope`, which must be closed on the same thread once the synchronous block finishes.
 
 ~~~java
 import io.opentelemetry.context.Context;
 import io.opentelemetry.context.Scope;
 import io.netty.channel.ChannelFuture;
 
-// Được gọi khi ngữ cảnh request đã được kích hoạt.
+// Called while request context is already active.
 void writeObserved(ChannelFuture writeFuture) {
-    Context captured = Context.current(); // Capture NGAY khi đăng ký callback
+    Context captured = Context.current(); // Capture IMMEDIATELY when registering callback
 
     writeFuture.addListener(future -> {
         try (Scope scope = captured.makeCurrent()) {
-            // Span.current(), log correlation và các child span
-            // thấy context của thao tác đã capture.
+            // Span.current(), log correlation, and child spans
+            // see the captured operation's context.
             if (!future.isSuccess()) {
-                reportWriteFailure(future.cause()); // hàm ứng dụng
+                reportWriteFailure(future.cause()); // application helper
             }
-        } // Scope đóng: trả lại context trước callback
+        } // Scope closes: restores prior thread context
     });
 }
 ~~~
 
-`Scope` chỉ nên tồn tại trong **khoảng thời gian đoạn mã đồng bộ đang chạy**. Không được mở scope ở inbound handler rồi để đó trong lúc chờ future hoàn thành và đóng nó từ thread của callback. Việc đó vừa sai ngữ nghĩa ThreadLocal vừa có thể làm rò context sang request khác.
+A `Scope` must live only for **the duration of a synchronous code block**. Never open a scope in an inbound handler, leave it open while waiting for a future, and close it from a callback thread. Doing so breaks `ThreadLocal` semantics and leaks context to subsequent requests.
 
-Vòng đời đúng:
+Proper lifecycle:
 
 ~~~text
 Inbound callback:
     activate(requestContext)
     registerCallback(capture requestContext)
-    deactivate(requestContext)       # trả lại thread state ngay
+    deactivate(requestContext)       # restore thread state immediately
 
-... thời gian chờ, có thể chạy nhiều request khác ...
+... waiting period; many other requests may run ...
 
 Completion callback:
     activate(capturedRequestContext)
@@ -141,13 +141,13 @@ Completion callback:
     deactivate(capturedRequestContext)
 ~~~
 
-Nếu cần tạo span con ngay trong callback, dùng `SpanBuilder` khi context đúng đang active hoặc gọi `setParent(...)` rõ ràng. Tạo span vào lúc một đoạn công việc thực sự bắt đầu; end khi công việc logic hoàn thành, không dựa vào việc callback registration đã trả về.
+To start a child span inside a callback, use `SpanBuilder` while the right context is active or call `setParent(...)` explicitly. Start spans when logical work actually begins; end them when logical work finishes, not when callback registration returns.
 
-## 6. Truyền context qua `EventLoop`, worker pool và callback quay lại
+## 6. Propagating Context Across `EventLoop`, Worker Pools, and Return Callbacks
 
-Trong Netty, xử lý I/O phải nhanh và không blocking. Nếu thao tác nghiệp vụ có I/O chặn, dùng executor chuyên dụng có hàng đợi hữu hạn; khi hoàn thành, chuyển tác vụ ghi kết quả về executor thích hợp. Việc context propagation phải có ở **cả chiều đi lẫn chiều về**.
+In Netty, I/O handlers must stay fast and nonblocking. If business work involves blocking I/O, offload to a dedicated bounded-queue executor; when done, dispatch result writes back to the appropriate executor. Context propagation must cover **both the outbound trip and the return trip**.
 
-Đoạn mã dưới minh họa một utility chuyển `Runnable` qua executor, chủ động đặt context tại thread thực thi. Đây là ví dụ phần **context propagation**, chưa bao gồm chính sách timeout, hủy, backpressure hay xử lý lỗi khi executor ngừng hoạt động.
+The snippet below illustrates a utility wrapping `Runnable` submissions across executors to activate context on the executing thread. It focuses solely on **context propagation**, omitting timeouts, cancellations, backpressure, and executor-shutdown handling.
 
 ~~~java
 import io.opentelemetry.context.Context;
@@ -172,17 +172,17 @@ final class TraceAwareTasks {
 }
 ~~~
 
-Ví dụ sử dụng hai ranh giới:
+Two-boundary usage example:
 
 ~~~java
-// Trong inbound handler, requestContext đã active.
+// Inside inbound handler, requestContext is active.
 Context requestContext = Context.current();
 
 blockingPool.execute(TraceAwareTasks.wrap(requestContext, () -> {
-    // Chạy trên dedicated worker; gọi API chặn nếu chính sách cho phép.
+    // Runs on dedicated worker; blocking APIs allowed per policy.
     OrderResult result = orderService.process(command);
 
-    // Lên lịch trở lại executor của handler để tương tác với pipeline.
+    // Schedule back onto handler's executor to touch the pipeline.
     ctx.executor().execute(
         TraceAwareTasks.wrap(requestContext, () -> {
             ctx.writeAndFlush(encode(result));
@@ -191,17 +191,17 @@ blockingPool.execute(TraceAwareTasks.wrap(requestContext, () -> {
 }));
 ~~~
 
-Lưu ý vận hành:
+Operational notes:
 
-- `ctx.executor()` là executor được gắn với handler context này; nếu handler đặt trong một `EventExecutorGroup`, nó có thể khác `ctx.channel().eventLoop()`. Code điều phối state của một handler cần nhất quán với executor sở hữu state đó.
-- `ctx.channel().eventLoop()` là EventLoop I/O của Channel. Không dùng `Thread.sleep()`, `Future.sync()/await()`, JDBC blocking hoặc gọi API chặn trên EventLoop.
-- `execute(...)` có thể ném `RejectedExecutionException` khi queue đầy hoặc shutdown. Đường lỗi phải hoàn tất/huỷ request, ghi nhận lỗi và kết thúc span đúng một lần. Mẫu code trên cần được bao bởi error handling của ứng dụng ở nơi gọi.
-- Nếu `command` giữ `ByteBuf` hoặc object tham chiếu tới buffer của decoder, chỉ chuyển qua worker khi ownership được bảo đảm: decode thành object độc lập, copy hoặc `retain/release` đúng cặp. Context tracing không kéo dài vòng đời reference-counted buffer.
-- Khi các task bất đồng bộ có thể hoàn thành sai thứ tự, ghép kết quả theo `requestId` hoặc correlation ID, không dựa vào thứ tự callback.
+- `ctx.executor()` is the executor bound to that handler context; if the handler uses an `EventExecutorGroup`, it may differ from `ctx.channel().eventLoop()`. Code managing handler state must stay consistent with the executor owning that state.
+- `ctx.channel().eventLoop()` is the Channel's I/O EventLoop. Never run `Thread.sleep()`, `Future.sync()/await()`, blocking JDBC, or blocking API calls on an EventLoop.
+- `execute(...)` can throw `RejectedExecutionException` when queues are full or shutting down. Error paths must fail/cancel the request, record the error, and end the span once. Production callers must wrap the snippet above in full error handling.
+- If `command` holds a `ByteBuf` or objects backed by decoder buffers, pass it to workers only with strict ownership guarantees: decode into an independent object, copy, or pair `retain/release` carefully. Trace context never extends a reference-counted buffer's lifetime.
+- When async tasks may finish out of order, match results via `requestId` or correlation ID rather than callback arrival order.
 
-### 6.1. Khi handler được gán `DefaultEventExecutorGroup`
+### 6.1. When a Handler Uses `DefaultEventExecutorGroup`
 
-Netty cho phép:
+Netty allows:
 
 ~~~java
 import io.netty.util.concurrent.DefaultEventExecutorGroup;
@@ -210,19 +210,19 @@ DefaultEventExecutorGroup businessGroup = new DefaultEventExecutorGroup(8);
 pipeline.addLast(businessGroup, "businessHandler", businessHandler);
 ~~~
 
-Như vậy callback của `businessHandler` chạy trên một `EventExecutor` thuộc group thay vì trực tiếp trên Channel EventLoop mặc định. Tuy nhiên, đây không phải bảo đảm cho MDC hoặc OpenTelemetry context tự theo message. Cần extract/activate context của **từng request** trong handler đó, hoặc thiết kế một dạng message wrapper giữ context.
+Callbacks on `businessHandler` then execute on an `EventExecutor` from that group instead of directly on the Channel's default EventLoop. Still, this does not make MDC or OpenTelemetry context follow messages automatically. Extract/activate context **per request** inside that handler, or wrap messages with their context.
 
-Thêm nữa, `DefaultEventExecutorGroup` không nên bị xem là pool không giới hạn cho thao tác blocking lâu. Những Channel chia sẻ các executor có thể chờ nhau; nếu offload tới pool chuyên dụng khác, phải kiểm soát queue và giới hạn số job đồng thời. Khi service shutdown, giải phóng group và hoàn tất các request bị hủy theo lifecycle đã thiết kế.
+Furthermore, do not treat `DefaultEventExecutorGroup` as an unbounded pool for long blocking operations. Channels sharing an executor can stall each other; if offloading to another dedicated pool, bound queues and concurrency. On service shutdown, shut down the group and fail cancelled requests cleanly per lifecycle design.
 
-## 7. Duy trì trace qua `CompletableFuture` và listener
+## 7. Preserving Traces Across `CompletableFuture` and Listeners
 
-`CompletableFuture` có sự khác nhau đáng kể:
+`CompletableFuture` has subtle execution semantics:
 
-- `thenApply(...)` hoặc `whenComplete(...)` *có thể* chạy trên thread hoàn tất future hoặc ngay trên thread đăng ký khi future đã hoàn tất.
-- `thenApplyAsync(...)`, `whenCompleteAsync(...)` dùng executor (mặc định có thể là pool chung nếu không truyền executor), và không có lý do để giả định chúng tự mang context hiện tại.
-- Kết quả của một lời gọi async có thể quay lại sau khi request đã timeout hoặc Channel đã đóng.
+- `thenApply(...)` or `whenComplete(...)` *may* run on the thread completing the future or inline on the registering thread if already complete.
+- `thenApplyAsync(...)` and `whenCompleteAsync(...)` run on an executor (defaulting to the common pool if omitted), with no guarantee of inheriting active context.
+- Async results can arrive after the request timed out or the Channel closed.
 
-Ví dụ dùng wrapper:
+Wrapper example:
 
 ~~~java
 import io.opentelemetry.context.Context;
@@ -240,7 +240,7 @@ result.whenComplete((value, failure) -> {
             recordResult(value);
         }
 
-        // Nếu còn một ranh giới enqueue khác:
+        // Across another enqueue boundary:
         ctx.executor().execute(
             TraceAwareTasks.wrap(requestContext, () -> {
                 finishRequestIfPending(value, failure);
@@ -250,17 +250,17 @@ result.whenComplete((value, failure) -> {
 });
 ~~~
 
-Đây là **pseudocode gắn trong một handler**: `callBackendAsync`, `recordFailure` và `finishRequestIfPending` là các hàm ứng dụng. Với hệ thống thực, cần xử lý `RejectedExecutionException`, hủy/timeout và đảm bảo kết quả được xử lý một lần kể cả khi callback chạy sau khi Channel đóng.
+This is **pseudocode inside a handler**: `callBackendAsync`, `recordFailure`, and `finishRequestIfPending` are application methods. Production systems must handle `RejectedExecutionException`, cancellation/timeouts, and ensure single completion even if the callback runs after Channel close.
 
-Một lỗi tinh vi là chỉ bọc executor cho giai đoạn đầu rồi quên các continuation sau nó. Hãy vẽ chuỗi callback và đánh dấu từng chỗ **task được đăng ký để chạy về sau**; propagation chỉ đầy đủ khi tất cả những điểm vượt ranh giới đều được bao phủ. Một số thư viện tracing/instrumentation cung cấp wrapper tự động, nhưng phải xác minh phạm vi hỗ trợ và hành vi thực tế thay vì trộn nhiều cách instrument không kiểm soát.
+A subtle bug is wrapping only the first executor hop while forgetting subsequent continuations. Map the entire callback chain and mark every point where **a task is registered to execute later**; propagation is complete only when every boundary is covered. Automatic instrumentation wrappers exist in some tracing libraries, yet you should verify their exact coverage and behavior rather than mixing conflicting mechanisms blindly.
 
-## 8. Tạo SERVER span từ dữ liệu giao thức và lan truyền sang RPC khác
+## 8. Creating SERVER Spans from Protocol Data and Propagating to Downstream RPCs
 
-### 8.1. Context cần đi qua biên giới mạng
+### 8.1. Context Must Cross Network Boundaries
 
-Khi client Netty gọi server khác, Java `Context.current()` không thể tự xuyên qua TCP. Protocol cần trường metadata để mang trace context. HTTP thường dùng W3C `traceparent` và `tracestate`; với giao thức nhị phân tự thiết kế, phải dành vùng header/metadata tương ứng và giới hạn kích thước/định dạng.
+When a Netty client calls another server, Java's `Context.current()` cannot cross TCP by itself. The protocol needs metadata fields carrying trace context. HTTP uses W3C `traceparent` and `tracestate`; custom binary protocols must allocate equivalent header/metadata fields with size and format validation.
 
-Ví dụ metadata minh họa:
+Illustrative metadata layout:
 
 ~~~text
 requestId: order-8172
@@ -271,11 +271,11 @@ payloadLength: 172
 payload: ...
 ~~~
 
-`traceparent` trong ví dụ là giá trị theo định dạng W3C; các trường cụ thể phụ thuộc protocol. `requestId` dành cho business correlation, `traceparent` dành cho quan hệ trace. Không dựa vào trace ID để xác thực user hoặc chống replay; input từ bên ngoài là không đáng tin, cần giới hạn kích thước, kiểm tra format và chính sách tin cậy/sampling.
+`traceparent` here follows the W3C format; exact fields depend on your protocol. `requestId` handles business correlation, whereas `traceparent` encodes trace linkage. Never rely on trace IDs for user authentication or replay protection; external input is untrusted and requires size bounds, format checks, and trust/sampling policies.
 
-### 8.2. Extract phía server, inject phía client
+### 8.2. Extract on Server, Inject on Client
 
-OpenTelemetry cung cấp `TextMapPropagator`; có thể tạo `TextMapGetter` và `TextMapSetter` cho loại request/response metadata riêng. Ví dụ giản lược:
+OpenTelemetry provides `TextMapPropagator`; you can implement `TextMapGetter` and `TextMapSetter` for custom metadata carriers. Simplified example:
 
 ~~~java
 import io.opentelemetry.api.trace.Span;
@@ -288,7 +288,7 @@ import io.opentelemetry.context.propagation.TextMapSetter;
 import io.opentelemetry.context.propagation.TextMapPropagator;
 import java.util.Map;
 
-// RpcEnvelope có metadata(Map<String,String>).
+// RpcEnvelope carries metadata(Map<String,String>).
 record RpcEnvelope(Map<String, String> metadata, byte[] payload) {}
 
 TextMapGetter<RpcEnvelope> getter = new TextMapGetter<>() {
@@ -306,7 +306,7 @@ TextMapGetter<RpcEnvelope> getter = new TextMapGetter<>() {
 TextMapSetter<Map<String, String>> setter =
     (headers, key, value) -> headers.put(key, value);
 
-// Server nhận request và extract parent từ metadata.
+// Server receives request and extracts parent from metadata.
 Context remoteParent = propagator.extract(
     Context.current(), incomingRpc, getter);
 Span serverSpan = tracer.spanBuilder("rpc.CreateOrder")
@@ -316,38 +316,38 @@ Span serverSpan = tracer.spanBuilder("rpc.CreateOrder")
 Context serverContext = remoteParent.with(serverSpan);
 
 try (Scope scope = serverContext.makeCurrent()) {
-    // Decode / validate / register task với context này.
+    // Decode / validate / register work with this context.
     scheduleBusinessWork(serverContext, incomingRpc);
-} // Scope đóng ngay; serverSpan.end() khi operation thực sự hoàn tất.
+} // Scope closes immediately; call serverSpan.end() when operation completes.
 
-// Khi tạo outbound RPC:
-// activeContext là context của CLIENT span tương ứng.
+// When making an outbound RPC:
+// activeContext is the context holding the corresponding CLIENT span.
 Map<String, String> outboundHeaders = new java.util.HashMap<>();
 propagator.inject(activeContext, outboundHeaders, setter);
 ~~~
 
-Đoạn trên là **mảnh ghép Java API**, các biến `propagator`, `tracer`, `incomingRpc`, `activeContext` và `scheduleBusinessWork` do ứng dụng cung cấp. `RpcEnvelope` minh họa một protocol có metadata; code thực tế cần validate số lượng/kích thước header. Đối với RPC outbound, hãy bắt đầu **CLIENT span**, tạo `activeContext = parent.with(clientSpan)` rồi inject từ context đó; phía nhận tạo SERVER span làm con theo `remoteParent` sau khi extract.
+This snippet shows **Java API fragments**; `propagator`, `tracer`, `incomingRpc`, `activeContext`, and `scheduleBusinessWork` are supplied by the application. `RpcEnvelope` models a metadata-bearing protocol; real code must validate header counts and sizes. For outbound RPCs, start a **CLIENT span**, build `activeContext = parent.with(clientSpan)`, and inject from that context; the receiving server extracts `remoteParent` to start a child SERVER span.
 
-**Điểm dễ sai:** nếu gọi `propagator.inject(Context.current(), ...)` ở worker/callback mà chưa activate request context, traceparent được inject có thể trống hoặc thuộc request khác. Trước khi inject, xác định đúng context của CLIENT span.
+**Common pitfall:** calling `propagator.inject(Context.current(), ...)` inside a worker or callback without activating the request context first injects an empty header or another request's traceparent. Ensure the CLIENT span's context is active or passed explicitly before injecting.
 
-### 8.3. Có nên lưu context trong `Channel.attr(...)`?
+### 8.3. Should You Store Context in `Channel.attr(...)`?
 
-Chỉ phù hợp khi dữ liệu thực sự thuộc **cả phiên/Channel** (ví dụ tenant xác thực, thông tin kết nối). Với server có nhiều request đồng thời trên cùng Channel, lưu `currentRequestContext` vào Channel attribute sẽ bị request sau ghi đè, gây ghép trace sai.
+Only store state on the Channel when it genuinely belongs to **the whole session/Channel** (e.g., authenticated tenant or connection metadata). On servers allowing concurrent requests per Channel, storing `currentRequestContext` in a Channel attribute lets later requests overwrite earlier ones, corrupting trace linkage.
 
-Với request–response protocol, ưu tiên map có vòng đời rõ ràng theo `requestId`/stream ID, trong đó mỗi entry giữ context, deadline và trạng thái xử lý. Hoàn tất hoặc timeout phải loại bỏ entry. Với HTTP/2, WebSocket multiplexing hoặc một giao thức tự triển khai nhiều lệnh song song, ranh giới request càng phải rõ.
+For request–response protocols, maintain a lifecycle-managed map keyed by `requestId`/stream ID, storing each request's context, deadline, and state. Remove entries on completion or timeout. For HTTP/2, WebSocket multiplexing, or custom pipelined/multiplexed protocols, strict per-request boundaries are essential.
 
-## 9. Quản lý vòng đời span khi có timeout, retry, cancel và lỗi
+## 9. Managing Span Lifecycles Across Timeouts, Retries, Cancellations, and Errors
 
-Một span đo **thời gian của thao tác đã định nghĩa**, không phải thời gian ThreadLocal active. Quy tắc triển khai:
+A span measures **the duration of a defined operation**, not how long a `ThreadLocal` was active. Implementation rules:
 
-- **Server span:** bắt đầu khi xác định request hợp lệ ở ingress (theo chính sách instrument) và kết thúc khi operation hoàn thành hoặc lỗi/hủy/timeout. Nếu chọn end lúc response được queue để gửi, cần ghi rõ điều đó; nếu chọn end sau write future, span bao gồm cả giai đoạn outbound write. Không dùng hai mốc khác nhau mà không giải thích.
-- **Client span:** bắt đầu cho outbound operation, kết thúc khi nhận được phản hồi/ngữ nghĩa hoàn tất hoặc gặp lỗi/timeout. Thành công của `writeAndFlush` không đồng nghĩa server đã xử lý nghiệp vụ.
-- **Span con:** đo các bước có ý nghĩa (encode, truy vấn DB, RPC, xử lý business); tránh tạo một span cho từng byte hoặc từng thao tác trivial gây tốn overhead.
-- **Retry:** một operation logic có thể có nhiều attempt. Có thể đặt span CLIENT cho từng attempt hoặc thêm event vào span logic, miễn là tên, quan hệ và thuộc tính diễn đạt đúng.
-- **Cancellation:** đóng Channel không chắc chắn job đã ngừng; giải phóng tài nguyên và kết thúc span theo chính sách, đồng thời ghi nhận khả năng backend vẫn đang xử lý.
-- **Completion race:** callback thành công, timeout và channelInactive có thể chạy sát nhau. Dùng trạng thái hoàn tất một lần để tránh `span.end()` hai lần hoặc trả response hai lần.
+- **Server span:** start when a valid ingress request is identified (per instrumentation policy) and end when the operation completes, fails, cancels, or times out. If ending when the response is queued to send, document that; if ending after the write future completes, the span includes outbound write time. Never mix two end definitions silently.
+- **Client span:** start per outbound operation, end when the correlated response/completion arrives or on error/timeout. `writeAndFlush` success does not mean the server finished business processing.
+- **Child spans:** measure meaningful steps (encoding, DB queries, RPCs, business logic); avoid creating a span per byte or trivial function call.
+- **Retries:** one logical operation may involve multiple attempts. Model either a CLIENT span per attempt or events on a logical span, ensuring names, links, and attributes match reality.
+- **Cancellation:** closing a Channel does not guarantee downstream jobs stopped; release resources and end the span per policy while noting the backend may still be running.
+- **Completion races:** success callbacks, timeouts, and `channelInactive` can race closely. Enforce single-completion state so `span.end()` or response writes never happen twice.
 
-Một pattern đơn giản để kết thúc span đúng một lần:
+Simple pattern to end a span exactly once:
 
 ~~~java
 import io.opentelemetry.api.trace.Span;
@@ -372,12 +372,12 @@ final class RequestTraceLifecycle {
 }
 ~~~
 
-Đây là mẫu tối giản, không quy định error semantics cho tất cả trường hợp (ví dụ client cancel hoặc timeout có thể ghi thêm `event`/`attribute` phù hợp). Nếu cần ghi thuộc tính hoặc sự kiện liên quan completion, thực hiện chúng **trước khi end span**. Không ghi thông tin nhạy cảm vào exception message hoặc span attribute.
+This minimal pattern leaves specific error semantics (such as recording cancellation/timeout `event`/`attribute` details) to your policy. Attach completion attributes or events **before calling `span.end()`**. Never put sensitive data into exception messages or span attributes.
 
-Với callback write:
+With a write callback:
 
 ~~~java
-// requestContext chứa server span; lifecycle đã tạo cho request.
+// requestContext holds the server span; lifecycle was created for the request.
 Context requestContext = Context.current();
 ChannelFuture write = ctx.writeAndFlush(response);
 write.addListener(f -> {
@@ -388,11 +388,11 @@ write.addListener(f -> {
 });
 ~~~
 
-Ở đây chọn **mốc kết thúc là write future hoàn tất**; do đó span phản ánh quãng thời gian cho đến khi Netty hoàn tất outbound write theo ngữ nghĩa pipeline, không xác nhận client đã nhận hoặc xử lý response. Trong code production, nhánh `writeAndFlush(...)` ném lỗi trực tiếp và đường executor rejection cũng phải gọi `finish(...)` để không treo span.
+Here the **end milestone is write future completion**, so the span spans until Netty finishes the outbound write per pipeline semantics—not client receipt or processing. In production code, synchronous exceptions from `writeAndFlush(...)` and executor rejections must also invoke `finish(...)` so spans never dangle.
 
-## 10. MDC và log correlation: có traceId vẫn có thể ghi log sai
+## 10. MDC and Log Correlation: Even with traceId, Logs Can Still Be Wrong
 
-Nhiều ứng dụng dùng SLF4J/Logback và MDC:
+Many applications use SLF4J/Logback with MDC:
 
 ~~~java
 import org.slf4j.MDC;
@@ -419,9 +419,9 @@ static void withTraceMdc(Runnable action) {
 }
 ~~~
 
-Hàm này **không tự kích hoạt OpenTelemetry Context**. Gọi nó *bên trong* `try (Scope scope = captured.makeCurrent())`; `Span.current()` lúc đó mới trỏ đến span đúng.
+This helper **does not activate OpenTelemetry Context by itself**. Invoke it *inside* `try (Scope scope = captured.makeCurrent())` so `Span.current()` resolves to the right span.
 
-Ví dụ kết hợp:
+Combined example:
 
 ~~~java
 Runnable observed = () -> {
@@ -435,57 +435,57 @@ Runnable observed = () -> {
 workerPool.execute(observed);
 ~~~
 
-Những điều cần chú ý:
+Important rules:
 
-- MDC là thread-local map; nếu không khôi phục trong `finally`, worker thread được tái sử dụng sẽ ghi nhầm `traceId` của request trước.
-- `Scope.close()` và khôi phục MDC đều phải chạy khi kết thúc đoạn mã trên **cùng thread** đã activate. Đừng đưa một `Scope` sang thread khác để đóng.
-- Tích hợp logging–tracing qua instrumentation có thể tự thêm trace/span ID vào log. Nếu đã có cơ chế này, tránh gắn duplicate hoặc dùng hai nguồn ID không nhất quán; kiểm tra cấu hình thực tế.
-- `traceId`, `spanId` là trường correlation kỹ thuật. Không đưa token, credential, toàn bộ payload, nội dung bí mật hay dữ liệu người dùng không cần thiết vào MDC/trace.
-- Đừng dùng `traceId` hoặc `userId` làm label metrics có cardinality lớn; để correlation chi tiết cho trace/log.
+- MDC is a thread-local map; failing to restore it in `finally` causes reused worker threads to log the prior request's `traceId`.
+- `Scope.close()` and MDC restoration must run at the end of the block on **the same thread** that activated them. Never pass a `Scope` to another thread to close.
+- Automatic logging–tracing integrations may inject trace/span IDs automatically. If enabled, avoid duplicate injection or conflicting ID sources; verify actual configuration.
+- `traceId` and `spanId` are technical correlation fields. Never place tokens, credentials, full payloads, secrets, or unnecessary user data into MDC or traces.
+- Never use `traceId` or `userId` as high-cardinality metric labels; leave detailed correlation to traces and logs.
 
-## 11. Phân biệt log, metric, span và sự kiện Netty
+## 11. Distinguishing Logs, Metrics, Spans, and Netty Events
 
-| Câu hỏi vận hành | Dữ liệu phù hợp | Ví dụ |
+| Operational Question | Right Telemetry | Example |
 | --- | --- | --- |
-| Request cụ thể đi qua những thành phần nào? | Distributed trace | SERVER span → DB span → CLIENT RPC span |
-| Bao nhiêu request lỗi theo loại/route? | Metric có label cardinality hữu hạn | `request_errors_total{operation,error_kind}` |
-| Vì sao request R17 thất bại? | Log kèm traceId, requestId và error kind | “backend timeout after 2 attempts” |
-| Tắc ở EventLoop hay worker pool? | EventLoop latency, queue depth, active workers và span duration | Queue chờ 200 ms, handler thực thi 5 ms |
-| Mất kết nối hay timeout nghiệp vụ? | Channel lifecycle event, transport metrics, client/server spans | `channelInactive` trước business ACK |
-| Có rò `ByteBuf` hoặc queue tăng? | Memory/allocator metrics và leak logs | Direct memory tăng dù traffic giảm |
+| Which components did a specific request pass through? | Distributed trace | SERVER span → DB span → CLIENT RPC span |
+| How many requests failed by type/route? | Low-cardinality metric | `request_errors_total{operation,error_kind}` |
+| Why did request R17 fail? | Log with `traceId`, `requestId`, and error kind | "backend timeout after 2 attempts" |
+| Is the bottleneck the EventLoop or worker pool? | EventLoop lag, queue depth, active workers, span durations | Queue wait 200 ms, handler execution 5 ms |
+| Disconnect or business timeout? | Channel lifecycle events, transport metrics, client/server spans | `channelInactive` before business ACK |
+| `ByteBuf` leak or growing queues? | Memory/allocator metrics and leak logs | Direct memory climbs while traffic drops |
 
-Một bộ metric minh họa:
+Illustrative metric set:
 
-- `rpc_requests_total{operation,outcome}`, `rpc_request_duration_seconds{operation}` và `rpc_inflight_requests{operation}`.
-- `channel_active`, `channel_inactive_total{reason}`, `connection_establish_duration_seconds` và `tls_handshake_duration_seconds`.
-- `eventloop_task_queue_depth`, `eventloop_scheduling_delay_seconds`, `business_executor_queue_depth` và `business_executor_rejected_total`.
-- `outbound_write_failures_total`, `request_timeout_total`, `bytebuf_allocator_used_direct_bytes` và `channel_nonwritable_total`.
+- `rpc_requests_total{operation,outcome}`, `rpc_request_duration_seconds{operation}`, and `rpc_inflight_requests{operation}`.
+- `channel_active`, `channel_inactive_total{reason}`, `connection_establish_duration_seconds`, and `tls_handshake_duration_seconds`.
+- `eventloop_task_queue_depth`, `eventloop_scheduling_delay_seconds`, `business_executor_queue_depth`, and `business_executor_rejected_total`.
+- `outbound_write_failures_total`, `request_timeout_total`, `bytebuf_allocator_used_direct_bytes`, and `channel_nonwritable_total`.
 
-Tên metric phụ thuộc hệ đo đạc và API xuất metrics; không phải mọi metric đều có sẵn tự động trong Netty. Không tạo instrumentation quá nặng ngay trên EventLoop; việc xuất log đồng bộ hoặc gửi telemetry qua mạng trực tiếp trong handler có thể tăng độ trễ và khiến hệ thống tự làm nặng sự cố.
+Exact metric names depend on your metrics framework and exporter; Netty does not emit all of these automatically. Avoid heavy instrumentation directly on the EventLoop; synchronous logging or network telemetry pushes inside handlers add latency and can amplify incidents.
 
-**Tránh kết luận chỉ từ một trace:** sampling có thể loại bớt span; trace không đầy đủ cũng có thể do lỗi propagation hoặc telemetry exporter chậm. Dùng metric tổng hợp và log liên kết để kiểm chứng.
+**Never draw conclusions from a single trace alone:** sampling drops spans, and incomplete traces can result from propagation bugs or slow exporters. Cross-check with aggregate metrics and correlated logs.
 
-## 12. Tracing qua timeout, callback trễ và backpressure
+## 12. Tracing Across Timeouts, Late Callbacks, and Backpressure
 
-Khi callback đến muộn, ba vấn đề thường chồng lên nhau:
+When callbacks arrive late, three issues often collide:
 
-1. Request đã quá deadline; promise logic đã hoàn tất bằng timeout.
-2. Worker vẫn trả kết quả; một callback đang giữ context của request cũ.
-3. Channel đã đóng hoặc không writable; việc ghi response có thể fail và buffer cần được giải phóng đúng chủ sở hữu.
+1. The request passed its deadline; its logical promise already completed with a timeout.
+2. The worker still returns a result; a callback holds the old request's context.
+3. The Channel closed or turned unwritable; writing a response fails and buffers must be released by the rightful owner.
 
-Cách xử lý:
+How to handle this:
 
-- Giữ `RequestState` theo `requestId` với `Context` đã capture, deadline, trạng thái `PENDING/COMPLETED/CANCELLED`, ownership payload và timer.
-- Bất kỳ completion path nào cũng thực hiện compare-and-set để chỉ xử lý cuối cùng một lần. Đường timeout phải hủy timer/cleanup map; callback muộn nhận ra state đã kết thúc và chỉ thu hồi tài nguyên còn giữ.
-- Nếu công việc được chuyển từ inbound sang worker, payload `ByteBuf` cần được decode thành dữ liệu độc lập hoặc `retain` có kiểm soát; sau completion/error/cancel giải phóng đúng một lần. Việc trace context còn sống **không** đồng nghĩa `ByteBuf` còn quyền được giữ.
-- Với `Channel.isWritable() == false`, áp dụng backpressure và queue hữu hạn; không tạo vô hạn callback hoặc response buffer. Đặt thuộc tính/event trên span nếu waiting thời gian dài có ý nghĩa chẩn đoán.
-- Không để telemetry exporter, logger hay callback instrumentation gọi `Future.sync()`, `Thread.sleep()` hoặc blocking I/O trên EventLoop.
+- Keep a `RequestState` keyed by `requestId` holding the captured `Context`, deadline, `PENDING/COMPLETED/CANCELLED` state, payload ownership, and timer.
+- Every completion path uses compare-and-set so final completion happens once. Timeout paths cancel timers/clean up the map; late callbacks detect the finished state and only release retained resources.
+- When moving work from inbound to workers, decode `ByteBuf` payloads into independent objects or manage `retain` strictly, releasing exactly once on completion/error/cancel. Keeping a trace context alive **does not** keep a `ByteBuf` valid.
+- When `Channel.isWritable() == false`, apply backpressure and bounded queues instead of spawning infinite callbacks or response buffers. Record span events/attributes if prolonged wait times aid diagnosis.
+- Never let telemetry exporters, loggers, or instrumentation callbacks call `Future.sync()`, `Thread.sleep()`, or blocking I/O on the EventLoop.
 
-Có thể chọn mô hình **span xử lý nghiệp vụ** kết thúc khi kết quả logic có sẵn và một **span gửi response** đo hoạt động ghi; như vậy phần xử lý không bị trộn với chậm outbound do client nhận chậm. Dù chọn cách nào, cần ghi rõ semantic span để dashboard so sánh nhất quán.
+You can split a **business processing span** ending once the logical result is ready from a **response write span** measuring outbound writes; that keeps business processing separate from slow-client outbound delays. Whichever model you choose, document span semantics so dashboards stay consistent.
 
-## 13. Ví dụ phân tích một sự cố end-to-end
+## 13. End-to-End Incident Analysis Example
 
-Bối cảnh: server nhận `CreateOrder` qua Netty/TLS. Trace T9 gồm các hoạt động:
+Context: a server receives `CreateOrder` over Netty/TLS. Trace T9 records:
 
 ~~~text
 Time       Thread / Executor       Event                       Trace/Span
@@ -499,30 +499,30 @@ Time       Thread / Executor       Event                       Trace/Span
 00.229     eventloop-2             write listener completed     T9 / SERVER s1
 ~~~
 
-Nếu log `RPC timeout callback` không có traceId, hãy kiểm tra nơi capture context khi đăng ký callback và nơi activate khi nó chạy. Nếu log của request kế tiếp mang traceId T9, hãy kiểm tra `finally` của MDC và `Scope.close()`. Nếu chỉ có SERVER span 3 ms trong khi metric p99 request khoảng 229 ms, có thể span đã end ngay sau lúc enqueue worker thay vì chờ hoàn tất operation.
+If the `RPC timeout callback` log lacks a `traceId`, check where context was captured on callback registration and activated when it ran. If the next request's logs carry `traceId` T9, inspect MDC `finally` blocks and `Scope.close()`. If the SERVER span reports only 3 ms while p99 request latency is 229 ms, the span likely ended right after worker enqueueing instead of awaiting operation completion.
 
-Không suy ra “RPC đã xử lý thất bại” chỉ vì write future thành công hoặc timeout. Nếu outbound RPC có tác dụng phụ và kết quả mơ hồ, cần tuân theo hợp đồng idempotency và tra cứu trạng thái; tracing chỉ cung cấp bằng chứng diễn biến, không tự bảo đảm exactly-once.
+Never infer "the RPC failed on the remote side" solely from a write future result or client timeout. When an outbound RPC has side effects and an ambiguous outcome, follow idempotency contracts and state lookups; tracing provides diagnostic evidence, not exactly-once guarantees.
 
-## 14. Kiểm thử ngữ cảnh qua callback và executor
+## 14. Testing Context Propagation Across Callbacks and Executors
 
-`EmbeddedChannel` hữu ích để kiểm tra codec, pipeline handler, các event/channel promise trong điều kiện kiểm soát. Các kiểm thử liên quan đến thực sự đổi thread nên dùng executor thử nghiệm có kiểm soát hoặc thread pool nhỏ; không giả lập bằng cách cho mọi callback chạy cùng một thread rồi kết luận đã truyền context đúng.
+`EmbeddedChannel` excels at testing codecs, pipeline handlers, and events/promises deterministically. Tests verifying actual thread switches should use controlled test executors or small thread pools; never run every callback on the same thread and assume propagation works.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Inbound request có `traceparent` hợp lệ | SERVER span có đúng trace ID, parent từ remote; không tạo trace gốc mới không cần thiết |
-| Hai request đồng thời trên một Channel | Mỗi request có context riêng, không đè lên nhau qua Channel attribute |
-| `ChannelFutureListener` chạy sau khi inbound handler trả về | Listener vẫn thấy context đã capture, scope đóng sau callback |
-| Listener chạy inline vì future hoàn tất sẵn | Context vẫn đúng, không phụ thuộc thứ tự callback |
-| Task chạy trên worker thread tái sử dụng | Request kế tiếp không nhận MDC/trace của request trước |
-| `CompletableFuture` hoàn tất trên thread khác | Continuation có đúng parent span khi record log hoặc tạo child span |
-| Worker executor quá tải và từ chối task | Request được hoàn tất bằng lỗi, không treo pending state/span |
-| Channel đóng trước callback | Không double-complete; timer, ByteBuf, pending map được cleanup |
-| Timeout và response đến gần đồng thời | Chỉ một nhánh kết thúc request/span; callback trễ được xử lý an toàn |
-| Outbound RPC đến server khác | Server downstream extract được đúng `traceparent` từ CLIENT span |
-| Inbound `traceparent` sai định dạng | Không crash parser, có hành vi fallback và giới hạn header theo chính sách |
-| Sampling bỏ span | Nghiệp vụ vẫn chạy đúng; metric/log không phụ thuộc span có được export |
+| Inbound request with valid `traceparent` | SERVER span inherits trace ID and remote parent; no unintended new root trace |
+| Two concurrent requests on one Channel | Each keeps distinct context without overwriting via Channel attributes |
+| `ChannelFutureListener` runs after inbound handler returns | Listener still sees captured context; scope closes after callback |
+| Listener runs inline because future already completed | Context remains accurate regardless of callback timing |
+| Task runs on reused worker thread | Subsequent request does not inherit prior request's MDC/trace |
+| `CompletableFuture` completes on another thread | Continuation sees correct parent span for logs and child spans |
+| Worker executor saturated and rejects task | Request completes with error; no dangling pending state or span |
+| Channel closes before callback | No double-complete; timers, `ByteBuf`s, and pending maps cleaned up |
+| Timeout and response race closely | Only one branch finishes request/span; late callback handled safely |
+| Outbound RPC to downstream server | Downstream extracts exact `traceparent` from CLIENT span |
+| Malformed inbound `traceparent` | Parser does not crash; applies fallback and header limits per policy |
+| Sampling drops span | Business logic succeeds; metrics/logs do not depend on span export |
 
-### 14.1. Một ví dụ kiểm thử chủ ý đổi thread
+### 14.1. Example Test Intentionally Crossing Threads
 
 ~~~java
 import io.opentelemetry.api.trace.Span;
@@ -534,7 +534,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-// Trích đoạn kiểm thử; parentContext là context có span đang active.
+// Test excerpt; parentContext holds an active span.
 ExecutorService executor = Executors.newSingleThreadExecutor();
 CountDownLatch latch = new CountDownLatch(1);
 AtomicReference<String> observedTraceId = new AtomicReference<>();
@@ -547,33 +547,33 @@ try {
     }));
 
     if (!latch.await(2, TimeUnit.SECONDS)) {
-        throw new AssertionError("Callback chưa hoàn tất");
+        throw new AssertionError("Callback did not finish");
     }
     String expected = Span.fromContext(captured)
                           .getSpanContext().getTraceId();
     if (!expected.equals(observedTraceId.get())) {
-        throw new AssertionError("Trace context bị thất lạc");
+        throw new AssertionError("Trace context was lost");
     }
 } finally {
     executor.shutdownNow();
 }
 ~~~
 
-Test trên là ví dụ trích đoạn, không phải lớp JUnit hoàn chỉnh. Phần `await` chỉ xuất hiện **trong thread kiểm thử**, tuyệt đối không đặt trong Netty EventLoop. Với MDC, thêm một task thứ hai không mang trace, chạy trên cùng executor, và assert rằng MDC không còn ID cũ sau khi callback đầu kết thúc.
+This is an excerpt, not a complete JUnit class. The `await` call appears **strictly on the test thread**, never inside a Netty EventLoop. For MDC, submit a second untraced task on the same executor and assert that MDC contains no leftover IDs after the first callback exits.
 
-Khi bật OpenTelemetry SDK hoặc javaagent trong test, tránh kiểm tra tuyệt đối span count nếu instrumentation tự động cũng tạo span; thay vào đó xác minh parent ID, trace ID, status, thời điểm end và cleanup. Kiểm thử throughput/overhead của instrumentation cũng nên thực hiện riêng trước khi bật sampling cao trong production.
+When running with OpenTelemetry SDK or a javaagent in tests, avoid brittle exact span-count assertions if auto-instrumentation also emits spans; instead assert parent ID, trace ID, status, end timing, and cleanup. Also benchmark instrumentation throughput/overhead before enabling high sampling rates in production.
 
-## 15. Checklist áp dụng vào dự án Netty
+## 15. Adoption Checklist for a Netty Project
 
-1. Xác định **đơn vị truy vết là request/operation**, không phải thread hay toàn Channel; phân biệt span, correlation ID và business ID.
-2. Extract `traceparent` tại ingress; tạo SERVER span, đặt đúng parent và giữ context theo vòng đời request.
-3. Capture `Context` ngay lúc đăng ký `ChannelFutureListener`, `EventLoop.schedule`, `CompletableFuture` hoặc enqueue vào executor.
-4. Activate context bên trong từng callback/task bằng `try (Scope scope = ...makeCurrent())`; scope đóng trong cùng thread khi đoạn mã kết thúc.
-5. Nếu dùng MDC, đồng bộ từ span đang active và khôi phục MDC trong `finally` để tránh rò sang request khác.
-6. Inject context của CLIENT span vào metadata khi gọi service qua TCP/UDP/HTTP; không coi `ThreadLocal` là cơ chế truyền qua mạng.
-7. Ghi rõ mốc bắt đầu/kết thúc từng span; timeout, cancellation, write failure và callback trễ đều đi qua cơ chế hoàn tất một lần.
-8. Giữ async path phi chặn, queue hữu hạn; không dùng tracing để giữ `ByteBuf`, request object hoặc worker task sống quá deadline.
-9. Quan sát trace đi cùng metric EventLoop/worker queue, request latency, lỗi transport và backpressure; hạn chế dữ liệu nhạy cảm và cardinality.
-10. Kiểm thử ít nhất một ranh giới đổi thread thật và một tình huống worker thread tái sử dụng để phát hiện thất lạc hoặc lẫn context.
+1. Define **the unit of tracing as the request/operation**, not threads or entire Channels; distinguish spans, correlation IDs, and business IDs.
+2. Extract `traceparent` at ingress; create SERVER spans with proper parents and tie context to request lifecycle.
+3. Capture `Context` at registration time for `ChannelFutureListener`, `EventLoop.schedule`, `CompletableFuture`, or executor submissions.
+4. Activate context inside every callback/task using `try (Scope scope = ...makeCurrent())`; close scopes on the same thread when the block ends.
+5. When using MDC, sync from the active span and restore MDC in `finally` to prevent cross-request leaks.
+6. Inject CLIENT span context into metadata on outbound TCP/UDP/HTTP calls; never expect `ThreadLocal` to cross the network.
+7. Document start/end milestones for every span; route timeouts, cancellations, write failures, and late callbacks through single-completion logic.
+8. Keep async paths nonblocking with bounded queues; never let tracing hold `ByteBuf`s, request objects, or worker tasks past deadlines.
+9. Observe traces alongside EventLoop/worker queue metrics, request latency, transport errors, and backpressure while limiting sensitive data and cardinality.
+10. Test at least one real thread-switch boundary and one worker-thread reuse scenario to catch dropped or leaked contexts.
 
-**Tự kiểm tra:** một handler trên `eventloop-1` tạo SERVER span rồi gọi `CompletableFuture.supplyAsync(...)`. Bên trong `supplyAsync`, `Span.current()` trỏ đến span nào? **Không có bảo đảm** nó sẽ là SERVER span của request, vì scope dạng ThreadLocal không tự vượt qua executor boundary. Cần capture context trước khi enqueue, activate trong task và đóng scope sau khi task chạy xong. Quy tắc tương tự áp dụng cho callback quay lại EventLoop và `ChannelFutureListener`.
+**Self-check:** a handler on `eventloop-1` starts a SERVER span and calls `CompletableFuture.supplyAsync(...)`. Inside `supplyAsync`, which span does `Span.current()` point to? **There is no guarantee** it will be the request's SERVER span, because `ThreadLocal`-backed scopes do not cross executor boundaries automatically. You must capture context before enqueueing, activate it inside the task, and close the scope on exit. The same rule applies to callbacks returning to the EventLoop and `ChannelFutureListener`s.

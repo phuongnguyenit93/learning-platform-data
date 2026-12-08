@@ -1,24 +1,24 @@
-# WEB-INF/web.xml và web-fragment.xml
+# WEB-INF/web.xml and web-fragment.xml
 
-Trong một ứng dụng web Java, `WEB-INF/web.xml` là deployment descriptor chính: nơi khai báo cấu hình ở cấp ứng dụng như servlet, URL mapping, filter, listener, session, error page và security constraint. Các thư viện JAR nằm trong `WEB-INF/lib` có thể đóng góp cấu hình qua `META-INF/web-fragment.xml`. Khi Tomcat triển khai WAR, container đọc descriptor chính, phát hiện các fragment và metadata liên quan, sau đó hợp nhất chúng theo quy tắc của Servlet specification để tạo cấu hình hiệu lực cho web application.
+In a Java web application, `WEB-INF/web.xml` is the primary deployment descriptor: the place where application-level configurations such as servlets, URL mappings, filters, listeners, sessions, error pages, and security constraints are declared. JAR libraries located in `WEB-INF/lib` can contribute configuration via `META-INF/web-fragment.xml`. When Tomcat deploys a WAR, the container reads the primary descriptor, discovers fragments and related metadata, and then merges them according to the rules of the Servlet specification to produce the effective configuration for the web application.
 
-Hai file này giải quyết hai phạm vi khác nhau. `web.xml` cho phép đội phát triển kiểm soát cấu hình toàn ứng dụng ở một nơi; `web-fragment.xml` cho phép thư viện đóng gói cấu hình cần thiết cùng với chính thư viện đó. Hiểu cách chúng được phát hiện, hợp nhất và sắp thứ tự giúp bạn tránh filter chạy sai thứ tự, listener không được gọi, servlet mapping xung đột hoặc thư viện không được kích hoạt khi deploy trên Apache Tomcat.
+These two files address two different scopes. `web.xml` gives the development team control over application-wide configuration in one place; `web-fragment.xml` allows a library to package required configuration alongside the library itself. Understanding how they are discovered, merged, and ordered helps you avoid filters running in the wrong order, listeners not being invoked, conflicting servlet mappings, or libraries failing to activate when deployed on Apache Tomcat.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định đúng vị trí và vai trò của `WEB-INF/web.xml` và `META-INF/web-fragment.xml`.
-- Đọc deployment descriptor để hiểu servlet, filter, listener, session, error page và security configuration.
-- Giải thích cách fragment trong JAR được Tomcat phát hiện và hợp nhất vào ứng dụng.
-- Phân biệt relative ordering trong fragment với absolute ordering trong `web.xml`.
-- Hiểu ảnh hưởng của `metadata-complete`, annotation scanning và ServletContainerInitializer.
-- Chọn đúng namespace/schema version theo phiên bản Tomcat và Jakarta Servlet.
-- Kiểm tra WAR, chẩn đoán lỗi descriptor và xác minh cấu hình hiệu lực sau deploy.
+- Identify the exact locations and roles of `WEB-INF/web.xml` and `META-INF/web-fragment.xml`.
+- Read a deployment descriptor to understand servlet, filter, listener, session, error page, and security configurations.
+- Explain how fragments inside JARs are discovered and merged into the application by Tomcat.
+- Distinguish relative ordering in fragments from absolute ordering in `web.xml`.
+- Understand the impact of `metadata-complete`, annotation scanning, and ServletContainerInitializer.
+- Select the correct namespace/schema version matching the Tomcat and Jakarta Servlet versions.
+- Inspect a WAR, diagnose descriptor errors, and verify the effective configuration after deployment.
 
-## 1. Hai descriptor nằm ở đâu trong WAR?
+## 1. Where Are the Two Descriptors Located in a WAR?
 
-Một WAR là archive có cấu trúc theo quy ước của Servlet. `web.xml` nằm trực tiếp trong thư mục `WEB-INF`; `web-fragment.xml` nằm bên trong thư mục `META-INF` của một thư viện JAR được đóng gói trong `WEB-INF/lib`.
+A WAR is an archive structured according to Servlet conventions. `web.xml` resides directly in the `WEB-INF` directory; `web-fragment.xml` resides inside the `META-INF` directory of a JAR library packaged in `WEB-INF/lib`.
 
 ```text
 catalog.war
@@ -27,7 +27,7 @@ catalog.war
 │   ├── app.css
 │   └── app.js
 └── WEB-INF/
-    ├── web.xml                     # descriptor chính của ứng dụng
+    ├── web.xml                     # primary application descriptor
     ├── classes/
     │   └── com/example/catalog/...
     └── lib/
@@ -39,40 +39,40 @@ catalog.war
                 └── web-fragment.xml
 ```
 
-Sơ đồ trên minh họa vị trí. Bên trong mỗi JAR, `META-INF/web-fragment.xml` là một entry của archive, không phải file nằm cạnh JAR trong WAR. Một file đặt tại `WEB-INF/web-fragment.xml` không phải vị trí chuẩn để Tomcat phát hiện fragment.
+The diagram above illustrates the locations. Inside each JAR, `META-INF/web-fragment.xml` is an archive entry, not a file sitting alongside the JAR in the WAR. A file placed at `WEB-INF/web-fragment.xml` is not a standard location for Tomcat to discover a fragment.
 
-| Thành phần | Vị trí | Phạm vi |
+| Component | Location | Scope |
 |---|---|---|
-| `web.xml` | `WEB-INF/web.xml` | Cấu hình deployment descriptor chính của một web application |
-| `web-fragment.xml` | `META-INF/web-fragment.xml` trong JAR thuộc `WEB-INF/lib` | Phần metadata mà thư viện đóng góp vào web application |
-| `context.xml` của Tomcat | Thường là `META-INF/context.xml` trong ứng dụng hoặc Context descriptor do Tomcat quản lý | Cấu hình riêng của Tomcat như Resource/JNDI, Realm hoặc thuộc tính Context |
-| `conf/web.xml` | Trong cấu hình instance Tomcat | Giá trị mặc định ở cấp container áp dụng cho các web application theo quy tắc Tomcat |
+| `web.xml` | `WEB-INF/web.xml` | Primary deployment descriptor configuration of a web application |
+| `web-fragment.xml` | `META-INF/web-fragment.xml` inside a JAR in `WEB-INF/lib` | Metadata portion contributed by a library to the web application |
+| Tomcat's `context.xml` | Typically `META-INF/context.xml` in the application or a Context descriptor managed by Tomcat | Tomcat-specific configuration such as Resource/JNDI, Realm, or Context attributes |
+| `conf/web.xml` | In the Tomcat instance configuration | Container-level defaults applied to web applications per Tomcat rules |
 
-`context.xml` là cấu hình riêng của Tomcat, không phải Servlet deployment descriptor. `conf/web.xml` cũng không thay thế `WEB-INF/web.xml`; nó cung cấp cấu hình mặc định ở cấp server.
+`context.xml` is Tomcat-specific configuration, not a Servlet deployment descriptor. `conf/web.xml` also does not replace `WEB-INF/web.xml`; it provides server-level default configuration.
 
-## 2. `WEB-INF/web.xml`: deployment descriptor chính
+## 2. `WEB-INF/web.xml`: Primary Deployment Descriptor
 
-`web.xml` mô tả cách container triển khai và phục vụ một web application. File này có thể không cần có nếu ứng dụng dùng annotation, fragment hoặc đăng ký programmatic theo quy tắc Servlet. Khi file tồn tại, Tomcat kiểm tra XML theo schema tương ứng, đọc metadata và kết hợp với annotation hoặc fragment tùy cấu hình.
+`web.xml` describes how the container deploys and serves a web application. This file may be omitted if the application uses annotations, fragments, or programmatic registration according to Servlet rules. When the file exists, Tomcat validates the XML against the corresponding schema, reads the metadata, and combines it with annotations or fragments depending on configuration.
 
-Các nhóm cấu hình thường gặp:
+Common configuration groups:
 
-| Phần tử | Công dụng |
+| Element | Purpose |
 |---|---|
-| `display-name`, `description` | Tên và mô tả ứng dụng |
-| `context-param` | Tham số khởi tạo ở cấp `ServletContext` |
-| `filter`, `filter-mapping` | Khai báo filter và request/dispatcher mà filter áp dụng |
-| `listener` | Đăng ký listener của Servlet API |
-| `servlet`, `servlet-mapping` | Khai báo servlet, init parameter, load-on-startup và URL mapping |
-| `session-config` | Timeout, cookie/session tracking và cấu hình session |
-| `mime-mapping`, `welcome-file-list` | MIME type và welcome file |
-| `error-page` | Ánh xạ status code hoặc exception tới error resource |
-| `security-constraint`, `login-config`, `security-role` | Khai báo ràng buộc bảo mật và role ở cấp ứng dụng |
-| `resource-ref`, `env-entry` | Khai báo tham chiếu tài nguyên và environment entry |
-| `absolute-ordering` | Chọn và sắp thứ tự các web fragment |
+| `display-name`, `description` | Application name and description |
+| `context-param` | Initialization parameters at the `ServletContext` level |
+| `filter`, `filter-mapping` | Declares filters and the requests/dispatchers to which they apply |
+| `listener` | Registers Servlet API listeners |
+| `servlet`, `servlet-mapping` | Declares servlets, init parameters, load-on-startup, and URL mappings |
+| `session-config` | Timeout, cookie/session tracking, and session configuration |
+| `mime-mapping`, `welcome-file-list` | MIME types and welcome files |
+| `error-page` | Maps status codes or exceptions to error resources |
+| `security-constraint`, `login-config`, `security-role` | Declares application-level security constraints and roles |
+| `resource-ref`, `env-entry` | Declares resource references and environment entries |
+| `absolute-ordering` | Selects and orders web fragments |
 
-### 2.1. Ví dụ `web.xml`
+### 2.1. Example `web.xml`
 
-Ví dụ sau dùng Servlet 6.0, phù hợp với Tomcat 10.1. Nó khai báo một context parameter, filter, listener, servlet và session timeout:
+The following example uses Servlet 6.0, suitable for Tomcat 10.1. It declares a context parameter, filter, listener, servlet, and session timeout:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -131,11 +131,11 @@ Ví dụ sau dùng Servlet 6.0, phù hợp với Tomcat 10.1. Nó khai báo mộ
 </web-app>
 ```
 
-Ví dụ chỉ minh họa cấu trúc. Đường dẫn class phải tồn tại trong `WEB-INF/classes` hoặc thư viện phù hợp; cookie `secure=true` chỉ nên dùng khi ứng dụng được truy cập qua HTTPS theo đúng kiến trúc proxy/TLS. XML phải tuân thủ thứ tự phần tử của schema; không thể tùy ý chuyển `filter-mapping` xuống sau `servlet-mapping` nếu schema không cho phép.
+This example only illustrates structure. Class paths must exist in `WEB-INF/classes` or an appropriate library; cookie `secure=true` should only be used when the application is accessed over HTTPS according to the proper proxy/TLS architecture. The XML must obey the element order of the schema; you cannot arbitrarily move `filter-mapping` after `servlet-mapping` if the schema does not allow it.
 
-### 2.2. Khai báo servlet và mapping
+### 2.2. Declaring Servlets and Mappings
 
-Phần tử `servlet` đặt tên logic cho servlet, chỉ ra lớp triển khai và có thể khai báo init parameter, load-on-startup, async-supported hoặc multipart configuration. `servlet-mapping` liên kết tên servlet với URL pattern.
+The `servlet` element gives a logical name to a servlet, specifies the implementation class, and can declare init parameters, load-on-startup, async-supported, or multipart configuration. `servlet-mapping` binds the servlet name to a URL pattern.
 
 ```xml
 <servlet>
@@ -154,27 +154,27 @@ Phần tử `servlet` đặt tên logic cho servlet, chỉ ra lớp triển khai
 </servlet-mapping>
 ```
 
-Container tạo servlet instance theo vòng đời Wrapper. Servlet có `load-on-startup` không âm thường được khởi tạo khi ứng dụng start; giá trị nhỏ hơn được khởi tạo trước. Servlet lazy-load có thể chỉ được tạo khi request đầu tiên tới mapping.
+The container creates the servlet instance according to the Wrapper lifecycle. A servlet with a non-negative `load-on-startup` is typically initialized when the application starts; smaller values are initialized first. A lazy-load servlet may only be created when the first request arrives at its mapping.
 
-### 2.3. Khai báo filter và listener
+### 2.3. Declaring Filters and Listeners
 
-Filter được khai báo bằng `filter` và gắn với request bằng `filter-mapping`. Có thể ánh xạ theo URL pattern hoặc servlet-name; dispatcher type xác định filter chạy cho REQUEST, FORWARD, INCLUDE, ERROR hay ASYNC.
+Filters are declared with `filter` and attached to requests with `filter-mapping`. They can be mapped by URL pattern or servlet-name; the dispatcher type determines whether the filter runs for REQUEST, FORWARD, INCLUDE, ERROR, or ASYNC.
 
-Listener đăng ký các callback vòng đời ứng dụng hoặc request/session. Ví dụ `ServletContextListener` có thể chuẩn bị tài nguyên khi ứng dụng khởi động và giải phóng chúng khi Context dừng. Không dùng listener để tạo thread nền mà không có cơ chế dừng và cleanup.
+Listeners register callbacks for the application or request/session lifecycle. For example, `ServletContextListener` can prepare resources when the application starts and release them when the Context stops. Do not use a listener to spawn background threads without a shutdown and cleanup mechanism.
 
-Thứ tự `filter-mapping` trong descriptor ảnh hưởng thứ tự filter áp dụng. Khi filter phụ thuộc nhau, hãy khai báo thứ tự rõ ràng và kiểm thử cả request bình thường lẫn error/forward/async dispatch.
+The order of `filter-mapping` entries in the descriptor affects the order in which filters are applied. When filters depend on each other, declare the order explicitly and test normal requests as well as error/forward/async dispatches.
 
-### 2.4. Session, error page và security constraint
+### 2.4. Sessions, Error Pages, and Security Constraints
 
-`session-config` có thể đặt thời gian timeout theo phút, cookie name, cookie path, HttpOnly, Secure và cách tracking session được phép. `error-page` ánh xạ status code hoặc exception type tới trang xử lý lỗi. `security-constraint` mô tả resource collection, transport guarantee và role được phép truy cập.
+`session-config` can set timeout duration in minutes, cookie name, cookie path, HttpOnly, Secure, and permitted session tracking modes. `error-page` maps status codes or exception types to error-handling pages. `security-constraint` describes resource collections, transport guarantees, and allowed roles.
 
-Các khai báo trong `web.xml` mô tả chính sách ứng dụng; chúng không thay thế việc cấu hình TLS ở Connector hoặc cấu hình Resource/JNDI riêng của Tomcat. Ví dụ `transport-guarantee` có thể yêu cầu CONFIDENTIAL, nhưng Connector/proxy vẫn phải được cấu hình để HTTPS hoạt động đúng.
+Declarations in `web.xml` describe application policy; they do not replace TLS configuration on the Connector or Tomcat-specific Resource/JNDI configuration. For example, `transport-guarantee` may require CONFIDENTIAL, but the Connector/proxy must still be configured for HTTPS to function properly.
 
-## 3. Namespace và schema version theo Tomcat
+## 3. Namespaces and Schema Versions by Tomcat Release
 
-Tên package Servlet đã chuyển từ `javax.servlet` sang `jakarta.servlet` bắt đầu với Jakarta EE 9. Vì vậy namespace XML, schema version và thư viện API phải khớp với phiên bản Tomcat đích.
+The Servlet package name changed from `javax.servlet` to `jakarta.servlet` starting with Jakarta EE 9. Therefore, the XML namespace, schema version, and API libraries must match the target Tomcat version.
 
-| Tomcat | Servlet API | Namespace Java | Namespace XML thường dùng |
+| Tomcat | Servlet API | Java Namespace | Commonly Used XML Namespace |
 |---|---|---|---|
 | Tomcat 8.5 | Servlet 3.1 | `javax.servlet` | `http://xmlns.jcp.org/xml/ns/javaee` |
 | Tomcat 9.0 | Servlet 4.0 | `javax.servlet` | `http://xmlns.jcp.org/xml/ns/javaee` |
@@ -182,40 +182,40 @@ Tên package Servlet đã chuyển từ `javax.servlet` sang `jakarta.servlet` b
 | Tomcat 10.1 | Servlet 6.0 | `jakarta.servlet` | `https://jakarta.ee/xml/ns/jakartaee` |
 | Tomcat 11.0 | Servlet 6.1 | `jakarta.servlet` | `https://jakarta.ee/xml/ns/jakartaee` |
 
-Ví dụ descriptor Servlet 4.0 dùng namespace Java EE và schema `web-app_4_0.xsd`; descriptor Servlet 6.0 dùng namespace Jakarta EE và schema `web-app_6_0.xsd`. Khi chuyển từ Tomcat 9 sang Tomcat 10+, ngoài đổi namespace XML còn phải chuyển dependency, import và framework từ `javax.*` sang `jakarta.*` tương ứng. Đổi mỗi URL schema không làm bytecode `javax.servlet` tương thích với runtime Jakarta.
+For example, a Servlet 4.0 descriptor uses the Java EE namespace and schema `web-app_4_0.xsd`; a Servlet 6.0 descriptor uses the Jakarta EE namespace and schema `web-app_6_0.xsd`. When migrating from Tomcat 9 to Tomcat 10+, in addition to changing the XML namespace, you must migrate dependencies, imports, and frameworks from `javax.*` to `jakarta.*` accordingly. Changing only the schema URL does not make `javax.servlet` bytecode compatible with a Jakarta runtime.
 
-Không khai báo schema version mới hơn phiên bản Servlet mà Tomcat hỗ trợ. Một descriptor không tương thích có thể khiến quá trình deploy thất bại hoặc một số metadata không được hiểu như mong đợi. Hãy chọn đúng schema theo phiên bản container đích và kiểm tra log khi deploy.
+Do not declare a schema version newer than the Servlet version supported by Tomcat. An incompatible descriptor can cause deployment to fail or prevent certain metadata from being interpreted as expected. Choose the right schema for the target container version and inspect logs during deployment.
 
-## 4. `metadata-complete` và annotation scanning
+## 4. `metadata-complete` and Annotation Scanning
 
-Servlet hỗ trợ khai báo metadata qua descriptor và annotation. Ví dụ annotation có thể đăng ký servlet, filter, listener, multipart config hoặc security-related metadata. `metadata-complete` cho container biết descriptor có được xem là đầy đủ hay không.
+Servlet supports declaring metadata via descriptors and annotations. For example, annotations can register servlets, filters, listeners, multipart config, or security-related metadata. `metadata-complete` tells the container whether the descriptor is considered complete.
 
-- `metadata-complete="false"` hoặc không khai báo: container có thể xử lý annotation và web fragments theo quy tắc của Servlet specification.
-- `metadata-complete="true"` trên `web-app`: container coi descriptor chính là nguồn metadata hoàn chỉnh và bỏ qua annotation scanning cùng web-fragment metadata theo quy tắc của specification.
+- `metadata-complete="false"` or omitted: the container may process annotations and web fragments according to the rules of the Servlet specification.
+- `metadata-complete="true"` on `web-app`: the container treats the primary descriptor as the complete metadata source and skips annotation scanning and web-fragment metadata per the specification's rules.
 
-Ví dụ:
+For example:
 
 ```xml
 <web-app xmlns="https://jakarta.ee/xml/ns/jakartaee"
          version="6.0"
          metadata-complete="true">
-    <!-- Khai báo metadata cần thiết trực tiếp trong descriptor -->
+    <!-- Declare required metadata directly in the descriptor -->
 </web-app>
 ```
 
-Chỉ bật `metadata-complete="true"` khi ứng dụng đã khai báo đầy đủ thành phần cần thiết trong descriptor và không phụ thuộc vào web fragments hoặc annotation scanning. Nếu framework dựa vào ServletContainerInitializer hoặc đăng ký thành phần bằng API, hãy kiểm tra riêng cơ chế khởi tạo đó; không suy luận rằng một thuộc tính metadata đã tắt mọi extension startup của container.
+Enable `metadata-complete="true"` only when the application has declared all required components in the descriptor and does not depend on web fragments or annotation scanning. If a framework relies on ServletContainerInitializer or registers components programmatically, verify that initialization mechanism separately; do not assume one metadata attribute disables all container startup extensions.
 
-### 4.1. Annotation không thay thế mọi cấu hình descriptor
+### 4.1. Annotations Do Not Replace All Descriptor Configuration
 
-`@WebServlet`, `@WebFilter` và `@WebListener` giúp cấu hình thành phần gần code. Tuy nhiên, `web.xml` vẫn hữu ích khi cần quản lý tập trung, đặt thứ tự filter tường minh, cấu hình bảo mật/session, hoặc override metadata theo quy tắc Servlet. Một ứng dụng có thể dùng kết hợp annotation và descriptor nếu không bật `metadata-complete` để tắt việc xử lý metadata tương ứng.
+`@WebServlet`, `@WebFilter`, and `@WebListener` keep component configuration close to the code. However, `web.xml` remains useful for centralized management, explicit filter ordering, security/session configuration, or overriding metadata under Servlet rules. An application can combine annotations and descriptors provided `metadata-complete` is not enabled to turn off processing of the corresponding metadata.
 
-Khi cùng một thành phần được khai báo nhiều nơi, không nên giả định “cấu hình ở file đọc sau luôn thắng”. Servlet specification quy định cách hợp nhất và xử lý xung đột cho từng loại metadata. Tên servlet/filter trùng, mapping xung đột hoặc metadata không tương thích có thể khiến ứng dụng không deploy được.
+When the same component is declared in multiple places, do not assume "the file read last always wins." The Servlet specification defines how metadata is merged and how conflicts are resolved for each metadata type. Duplicate servlet/filter names, conflicting mappings, or incompatible metadata can prevent the application from deploying.
 
-## 5. `web-fragment.xml`: metadata do thư viện đóng góp
+## 5. `web-fragment.xml`: Metadata Contributed by Libraries
 
-Một thư viện JAR trong `WEB-INF/lib` có thể cần đăng ký filter, listener, servlet, context parameter hoặc metadata khác để hoạt động. Thay vì yêu cầu ứng dụng thêm tất cả khai báo vào `web.xml`, thư viện có thể đóng gói `META-INF/web-fragment.xml`.
+A JAR library in `WEB-INF/lib` may need to register filters, listeners, servlets, context parameters, or other metadata to work. Instead of requiring the application to add every declaration into `web.xml`, the library can package `META-INF/web-fragment.xml`.
 
-Ví dụ cấu trúc thư viện:
+Example library structure:
 
 ```text
 security-library.jar
@@ -225,9 +225,9 @@ security-library.jar
     └── web-fragment.xml
 ```
 
-Fragment không phải một web application độc lập. Nó chỉ đóng góp metadata vào web application chứa JAR đó. Nếu JAR không được đặt trong `WEB-INF/lib` hoặc container không quét JAR tương ứng, fragment có thể không được phát hiện.
+A fragment is not an independent web application. It only contributes metadata to the web application containing that JAR. If the JAR is not placed in `WEB-INF/lib` or the container does not scan that JAR, the fragment may not be discovered.
 
-### 5.1. Ví dụ `web-fragment.xml`
+### 5.1. Example `web-fragment.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -255,72 +255,72 @@ Fragment không phải một web application độc lập. Nó chỉ đóng góp
 </web-fragment>
 ```
 
-`name` định danh fragment và được dùng khi khai báo ordering. Nếu fragment khai báo tên, tên đó phải duy nhất trong web application; fragment cần được tham chiếu trực tiếp trong ordering phải có tên. Một fragment có thể khai báo nhiều loại metadata Servlet; hãy chỉ đóng gói những cấu hình thực sự thuộc trách nhiệm của thư viện để tránh gây bất ngờ cho ứng dụng sử dụng nó.
+`name` identifies the fragment and is used when declaring ordering. If a fragment declares a name, that name must be unique within the web application; a fragment that needs to be referenced directly in ordering must have a name. A fragment can declare multiple types of Servlet metadata; package only configurations that genuinely belong to the library's responsibility to avoid surprises for consuming applications.
 
-### 5.2. Vì sao thư viện nên dùng web fragment?
+### 5.2. Why Should Libraries Use Web Fragments?
 
-Fragment giúp thư viện tự mô tả thành phần cần đăng ký. Khi thêm JAR vào `WEB-INF/lib`, ứng dụng có thể nhận filter/listener hoặc cấu hình mặc định của thư viện mà không phải sao chép từng khai báo vào `web.xml`.
+Fragments allow libraries to self-describe the components they need to register. When adding a JAR to `WEB-INF/lib`, the application can receive the library's filters/listeners or default configuration without copying every declaration into `web.xml`.
 
-Ví dụ, một thư viện bảo mật có thể đăng ký filter xác thực; thư viện quan sát có thể đăng ký listener hoặc filter tracing. Tuy nhiên, ứng dụng cần biết các filter này tồn tại, đường dẫn chúng áp dụng và thứ tự chúng chạy. Tài liệu của thư viện nên nêu rõ fragment đóng góp gì và có thể cấu hình hoặc vô hiệu hóa như thế nào.
+For example, a security library can register an authentication filter; an observability library can register a tracing listener or filter. However, the application needs to know these filters exist, which paths they apply to, and the order in which they run. Library documentation should clearly state what the fragment contributes and how it can be configured or disabled.
 
-## 6. Hợp nhất web.xml, web fragments và annotation
+## 6. Merging web.xml, Web Fragments, and Annotations
 
-Khi deploy, container xây dựng metadata hiệu lực từ nhiều nguồn:
+During deployment, the container builds effective metadata from multiple sources:
 
 ```text
 WAR
  |
  +--> WEB-INF/web.xml
  |
- +--> WEB-INF/classes (annotation trên class)
+ +--> WEB-INF/classes (annotations on classes)
  |
  +--> WEB-INF/lib/*.jar
          |
          +--> META-INF/web-fragment.xml
-         +--> annotation trên class trong thư viện
-         +--> ServletContainerInitializer (nếu có)
+         +--> annotations on classes in libraries
+         +--> ServletContainerInitializer (if present)
  |
  v
-Xử lý metadata và ordering theo Servlet specification
+Process metadata and ordering per Servlet specification
  |
  v
-Đăng ký servlet / filter / listener / mapping
+Register servlets / filters / listeners / mappings
  |
  v
-Khởi tạo Context và ứng dụng
+Initialize Context and application
 ```
 
-Sơ đồ mô tả các nguồn metadata ở mức khái niệm. ServletContainerInitializer là cơ chế pluggability riêng, thường được thư viện/framework đăng ký qua `META-INF/services/jakarta.servlet.ServletContainerInitializer`; nó không đồng nhất với `web-fragment.xml`, dù cả hai có thể nằm trong cùng một JAR.
+The diagram depicts metadata sources conceptually. ServletContainerInitializer is a separate pluggability mechanism, typically registered by libraries/frameworks via `META-INF/services/jakarta.servlet.ServletContainerInitializer`; it is not identical to `web-fragment.xml`, though both may reside in the same JAR.
 
-### 6.1. Không có quy tắc “last wins” chung
+### 6.1. There Is No General "Last Wins" Rule
 
-Việc hợp nhất không phải nối XML tùy ý hoặc lấy toàn bộ giá trị từ file đọc sau cùng. Container áp dụng quy tắc của Servlet specification theo từng loại khai báo. Một số metadata có thể được bổ sung; một số tên phải duy nhất; mapping có thể được kết hợp; xung đột không hợp lệ có thể làm deploy thất bại.
+Merging is not arbitrary XML concatenation or taking all values from the last file read. The container applies the Servlet specification's rules per declaration type. Some metadata can be additive; some names must be unique; mappings can be combined; invalid conflicts can cause deployment to fail.
 
-Các nguyên tắc thực tế:
+Practical principles:
 
-- Dùng tên servlet và filter có tính duy nhất, có prefix theo thư viện khi cần.
-- Tránh để nhiều JAR cùng đăng ký cùng một URL mapping nếu không có thiết kế rõ ràng.
-- Không phụ thuộc thứ tự quét JAR mặc định nếu thứ tự listener/filter ảnh hưởng hành vi.
-- Khi có lỗi duplicate hoặc conflict, đọc log deploy để biết metadata nào xung đột; sửa nguồn khai báo thay vì thêm một mapping khác để che lỗi.
+- Use unique servlet and filter names, prefixed by library name when needed.
+- Avoid having multiple JARs register the exact same URL mapping without a clear design.
+- Do not rely on default JAR scan order if listener/filter order affects behavior.
+- When duplicate or conflict errors occur, read the deploy logs to see which metadata conflicts; fix the declaration source instead of adding another mapping to mask the error.
 
-### 6.2. Fragment không được xử lý khi nào?
+### 6.2. When Is a Fragment Not Processed?
 
-Fragment có thể không được áp dụng nếu:
+A fragment may not be applied if:
 
-- JAR không nằm trong `WEB-INF/lib` của ứng dụng.
-- `META-INF/web-fragment.xml` không có trong JAR hoặc đặt sai đường dẫn.
-- `metadata-complete="true"` trong descriptor chính làm container bỏ qua web-fragment metadata theo quy tắc Servlet.
-- JAR bị loại khỏi phạm vi quét pluggability của container.
-- Fragment hoặc schema không tương thích với Servlet version mà Tomcat hỗ trợ.
-- `absolute-ordering` không đưa fragment vào danh sách xử lý.
+- The JAR is not located in the application's `WEB-INF/lib`.
+- `META-INF/web-fragment.xml` is missing from the JAR or placed at the wrong path.
+- `metadata-complete="true"` in the primary descriptor causes the container to skip web-fragment metadata per Servlet rules.
+- The JAR is excluded from the container's pluggability scan scope.
+- The fragment or schema is incompatible with the Servlet version supported by Tomcat.
+- `absolute-ordering` omits the fragment from the processing list.
 
-Trong Tomcat, việc phát hiện fragment/annotation/initializer có liên quan tới JarScanner và JarScanFilter. Cấu hình quét JAR có thể được tinh chỉnh để giảm thời gian startup, nhưng bỏ qua nhầm thư viện có thể làm mất filter, listener hoặc initializer mà framework cần. Chỉ tối ưu danh sách JAR sau khi biết rõ thư viện nào đóng góp metadata.
+In Tomcat, fragment/annotation/initializer discovery relates to JarScanner and JarScanFilter. JAR scanning configuration can be tuned to reduce startup time, but accidentally skipping a library can drop filters, listeners, or initializers needed by a framework. Only optimize the JAR list after knowing clearly which libraries contribute metadata.
 
-## 7. Relative ordering trong web-fragment.xml
+## 7. Relative Ordering in web-fragment.xml
 
-Các fragment có thể khai báo quan hệ thứ tự tương đối bằng phần tử `ordering`. Phần tử này nằm trong `web-fragment.xml` và dùng tên fragment khác để chỉ định chạy trước hay sau.
+Fragments can declare relative ordering relationships using the `ordering` element. This element resides in `web-fragment.xml` and uses other fragment names to specify running before or after.
 
-Ví dụ fragment `metrics-library` muốn chạy sau `security-library`:
+Example where fragment `metrics-library` wants to run after `security-library`:
 
 ```xml
 <web-fragment xmlns="https://jakarta.ee/xml/ns/jakartaee"
@@ -344,7 +344,7 @@ Ví dụ fragment `metrics-library` muốn chạy sau `security-library`:
 </web-fragment>
 ```
 
-Fragment khác có thể khai báo:
+Another fragment can declare:
 
 ```xml
 <ordering>
@@ -354,15 +354,15 @@ Fragment khác có thể khai báo:
 </ordering>
 ```
 
-`before` và `after` mô tả quan hệ tương đối giữa fragment. Có thể dùng `<others/>` để chỉ nhóm fragment còn lại trong relative ordering. Các ràng buộc cần tạo được thứ tự hợp lệ; quan hệ vòng hoặc tham chiếu không nhất quán có thể khiến container không xác định được thứ tự hợp lệ.
+`before` and `after` describe relative relationships between fragments. `<others/>` can be used to refer to the remaining group of fragments in relative ordering. Constraints must form a valid order; circular relationships or inconsistent references can prevent the container from determining a valid order.
 
-Nếu không có ordering tường minh, ứng dụng không nên dựa vào thứ tự quét JAR ngẫu nhiên. Khi thứ tự filter hoặc listener quan trọng, hãy khai báo quan hệ rõ ràng và kiểm thử trên phiên bản Tomcat đích.
+Without explicit ordering, an application should not depend on arbitrary JAR scan order. When filter or listener order matters, declare relationships explicitly and test on the target Tomcat version.
 
-## 8. Absolute ordering trong web.xml
+## 8. Absolute Ordering in web.xml
 
-Ứng dụng có thể kiểm soát thứ tự fragment ở cấp tổng thể bằng `absolute-ordering` trong `WEB-INF/web.xml`. Đây là cơ chế mạnh hơn relative ordering: ứng dụng liệt kê fragment theo thứ tự mong muốn và có thể quyết định có đưa các fragment còn lại vào xử lý hay không.
+An application can control fragment ordering globally using `absolute-ordering` in `WEB-INF/web.xml`. This is a stronger mechanism than relative ordering: the application lists fragments in the desired order and can decide whether to include the remaining fragments in processing.
 
-Ví dụ phần tử ordering:
+Example ordering element:
 
 ```xml
 <absolute-ordering>
@@ -372,60 +372,60 @@ Ví dụ phần tử ordering:
 </absolute-ordering>
 ```
 
-Đặt phần tử này tại vị trí `absolute-ordering` được quy định trong thứ tự phần tử của schema `web-app` tương ứng. Khi có `absolute-ordering`, thứ tự tương đối trong các fragment không còn là cơ sở quyết định thứ tự tổng thể.
+Place this element at the position specified for `absolute-ordering` in the element order of the corresponding `web-app` schema. When `absolute-ordering` is present, relative ordering inside fragments is no longer the basis for determining overall order.
 
-Hai trường hợp cần nhớ:
+Two cases to remember:
 
-- Nếu liệt kê fragment cụ thể và có `<others/>`, các fragment còn lại cũng được đưa vào tại vị trí của wildcard theo quy tắc Servlet.
-- Nếu không có `<others/>`, các fragment không được liệt kê sẽ không được đưa vào quá trình xử lý fragment.
+- If specific fragments are listed and `<others/>` is present, the remaining fragments are also included at the wildcard position per Servlet rules.
+- If `<others/>` is absent, fragments not listed will not be included in fragment processing.
 
-Điều này có thể làm thư viện biến mất khỏi cấu hình hiệu lực nếu ứng dụng thêm `absolute-ordering` nhưng quên fragment mà thư viện cần. Hãy kiểm tra filter, listener, servlet và initializer của framework sau khi thay đổi ordering.
+This can cause a library to disappear from the effective configuration if the application adds `absolute-ordering` but forgets a fragment that a library needs. Verify framework filters, listeners, servlets, and initializers after changing ordering.
 
-## 9. Thứ tự ảnh hưởng tới điều gì?
+## 9. What Does Ordering Affect?
 
-Fragment ordering không chỉ là thứ tự đọc XML. Nó có thể ảnh hưởng đến thứ tự hợp nhất và đăng ký các thành phần như listener, filter và servlet. Đặc biệt, thứ tự filter có thể làm thay đổi hành vi xác thực, tracing, CORS, encoding hoặc ghi response.
+Fragment ordering is not merely XML reading order. It can affect the merging and registration order of components such as listeners, filters, and servlets. In particular, filter order can alter authentication, tracing, CORS, encoding, or response writing behavior.
 
-Ví dụ, nếu `CompressionFilter` chạy trước filter ghi body, filter ghi body có thể không tạo ra dữ liệu mà compression filter mong đợi. Nếu filter xác thực chạy sau filter nghiệp vụ, request có thể đi vào code nghiệp vụ trước khi principal được thiết lập. Thiết kế tốt cần xác định dependency và đặt thứ tự rõ ràng.
+For instance, if `CompressionFilter` runs before a filter that writes the body, the body-writing filter might not produce the data the compression filter expects. If an authentication filter runs after a business filter, requests could enter business code before the principal is established. Good design identifies dependencies and sets explicit ordering.
 
-Đối với filter được khai báo trong `web.xml`, thứ tự `filter-mapping` cũng quan trọng. Fragment ordering quyết định cách metadata từ các fragment được hợp nhất; không nên thay thế việc kiểm tra mapping cuối cùng bằng suy đoán từ tên JAR.
+For filters declared in `web.xml`, the order of `filter-mapping` elements also matters. Fragment ordering determines how metadata from fragments is merged; do not substitute guessing from JAR filenames for checking the final effective mappings.
 
-## 10. Phân biệt web-fragment và ServletContainerInitializer
+## 10. Distinguishing web-fragment and ServletContainerInitializer
 
-Hai cơ chế thường xuất hiện cùng nhau trong thư viện Servlet nhưng có nhiệm vụ khác nhau:
+Two mechanisms often appear together in Servlet libraries but serve different roles:
 
-| Cơ chế | Vị trí/đăng ký | Vai trò |
+| Mechanism | Location / Registration | Role |
 |---|---|---|
-| `web-fragment.xml` | `META-INF/web-fragment.xml` trong JAR | Khai báo metadata dạng deployment descriptor để container hợp nhất |
-| `ServletContainerInitializer` | Lớp được khai báo qua `META-INF/services/jakarta.servlet.ServletContainerInitializer` (hoặc `javax.servlet.ServletContainerInitializer` trên Servlet 4.0 trở xuống) | Chạy callback khởi tạo và có thể đăng ký servlet/filter/listener bằng API |
-| Annotation Servlet | Trên class như `@WebServlet`, `@WebFilter`, `@WebListener` | Khai báo metadata trực tiếp trong mã Java để container quét |
+| `web-fragment.xml` | `META-INF/web-fragment.xml` inside JAR | Declares deployment-descriptor-style metadata for the container to merge |
+| `ServletContainerInitializer` | Class declared via `META-INF/services/jakarta.servlet.ServletContainerInitializer` (or `javax.servlet.ServletContainerInitializer` on Servlet 4.0 and earlier) | Runs initialization callback and can register servlets/filters/listeners via API |
+| Servlet Annotations | On classes such as `@WebServlet`, `@WebFilter`, `@WebListener` | Declares metadata directly in Java code for the container to scan |
 
-Framework có thể dùng một hoặc nhiều cơ chế trên. Ví dụ, framework có thể dùng ServletContainerInitializer để phát hiện component và đăng ký servlet/filter bằng `ServletContext.addServlet()` hoặc `addFilter()`. Nếu ứng dụng bật `metadata-complete`, cần kiểm tra riêng cơ chế SCI và framework thay vì giả định mọi startup extension đều bị tắt.
+A framework may use one or more of the above mechanisms. For instance, a framework may use ServletContainerInitializer to discover components and register servlets/filters via `ServletContext.addServlet()` or `addFilter()`. If the application enables `metadata-complete`, check SCI and framework mechanisms separately rather than assuming all startup extensions are disabled.
 
-## 11. Tomcat quét JAR và phát hiện fragment
+## 11. Tomcat JAR Scanning and Fragment Discovery
 
-Trong quá trình deploy, Tomcat sử dụng cơ chế JarScanner để tìm metadata trong JAR của ứng dụng. Việc quét phục vụ nhiều mục đích như phát hiện web fragments, annotation pluggability và TLD cho JSP. JarScanFilter cho phép bỏ qua hoặc giới hạn một số JAR nhằm giảm thời gian startup.
+During deployment, Tomcat uses its JarScanner mechanism to find metadata in the application's JARs. Scanning serves multiple purposes such as discovering web fragments, annotation pluggability, and TLDs for JSP. JarScanFilter allows skipping or restricting certain JARs to reduce startup time.
 
-Khi một fragment không được phát hiện, kiểm tra theo thứ tự:
+When a fragment is not discovered, check in order:
 
-1. JAR có thực sự nằm trong `WEB-INF/lib` của WAR đã deploy không?
-2. `jar tf library.jar` có hiển thị `META-INF/web-fragment.xml` không?
-3. XML fragment có đúng namespace và schema version không?
-4. `metadata-complete` của web application có đang tắt việc xử lý fragment không?
-5. Cấu hình JarScanner/JarScanFilter có bỏ qua JAR đó không?
-6. `absolute-ordering` có đưa fragment vào xử lý không?
-7. Log deploy có báo duplicate name, descriptor parse error hoặc lỗi class loading không?
+1. Is the JAR actually located in `WEB-INF/lib` of the deployed WAR?
+2. Does `jar tf library.jar` show `META-INF/web-fragment.xml`?
+3. Does the fragment XML have the correct namespace and schema version?
+4. Is `metadata-complete` on the web application disabling fragment processing?
+5. Is JarScanner/JarScanFilter configuration skipping that JAR?
+6. Does `absolute-ordering` include the fragment for processing?
+7. Do deploy logs report duplicate names, descriptor parse errors, or class loading errors?
 
-Không thêm tất cả JAR vào danh sách scan một cách tùy tiện. Quét toàn bộ thư viện lớn có thể làm tăng thời gian deploy; bỏ qua quá nhiều JAR lại khiến framework mất metadata cần thiết. Tối ưu dựa trên danh sách dependency thực tế và kết quả đo startup.
+Do not add all JARs to the scan list indiscriminately. Scanning all large libraries can increase deploy time; skipping too many JARs deprives frameworks of required metadata. Tune based on the actual dependency list and measured startup results.
 
-## 12. Build và kiểm tra WAR
+## 12. Building and Inspecting the WAR
 
-Trước khi deploy, xác minh cấu trúc archive và nội dung descriptor. Có thể dùng lệnh `jar tf`:
+Before deployment, verify archive structure and descriptor contents. You can use the `jar tf` command:
 
 ```bash
 jar tf build/libs/catalog.war
 ```
 
-Trong output, kiểm tra:
+In the output, check:
 
 ```text
 WEB-INF/web.xml
@@ -434,123 +434,123 @@ WEB-INF/lib/security-library.jar
 WEB-INF/lib/metrics-library.jar
 ```
 
-Sau đó kiểm tra nội dung fragment trong JAR thư viện:
+Then inspect the fragment contents inside the library JAR:
 
 ```bash
 jar tf build/libs/security-library.jar
 ```
 
-Kết quả cần có:
+The output should include:
 
 ```text
 META-INF/web-fragment.xml
 com/example/security/AuthenticationFilter.class
 ```
 
-Nếu cần đọc descriptor từ JAR:
+If you need to read the descriptor from the JAR:
 
 ```bash
 jar xf build/libs/security-library.jar META-INF/web-fragment.xml
 ```
 
-Thực hiện trong thư mục tạm của môi trường build để không làm thay đổi source tree. Không chỉnh trực tiếp nội dung archive đã build; hãy sửa nguồn cấu hình hoặc dependency rồi build lại để artifact có thể tái tạo.
+Perform this in a temporary build environment directory so as not to alter the source tree. Do not edit the contents of a built archive directly; update the configuration source or dependencies and rebuild so the artifact remains reproducible.
 
-## 13. Deploy trên Tomcat và xác minh cấu hình hiệu lực
+## 13. Deploying on Tomcat and Verifying Effective Configuration
 
-Đưa WAR vào `appBase` của Host hoặc dùng pipeline/Manager đã được tổ chức phê duyệt. Khi Tomcat deploy, nó đọc descriptor, quét thư viện, hợp nhất metadata và khởi tạo Context.
+Place the WAR into the Host's `appBase` or use an organization-approved pipeline/Manager. When Tomcat deploys, it reads descriptors, scans libraries, merges metadata, and initializes the Context.
 
-Sau deploy, kiểm tra:
+After deployment, verify:
 
-- Log Catalina/Host/Context không có lỗi parse XML hoặc class loading.
-- Filter và listener được khởi tạo đúng, không bị bỏ qua do ordering hoặc scanning.
-- Servlet mapping không xung đột và endpoint hoạt động.
-- Filter chạy đúng thứ tự cho REQUEST, FORWARD, ERROR và ASYNC theo cấu hình.
-- Session timeout/cookie settings được áp dụng.
-- Error page, security constraint và role mapping hoạt động theo yêu cầu.
-- Framework SCI hoặc programmatic registration đã chạy nếu ứng dụng phụ thuộc vào chúng.
+- Catalina/Host/Context logs contain no XML parse errors or class loading errors.
+- Filters and listeners are initialized properly and not skipped due to ordering or scanning.
+- Servlet mappings do not conflict and endpoints work.
+- Filters run in the right order for REQUEST, FORWARD, ERROR, and ASYNC as configured.
+- Session timeout/cookie settings are applied.
+- Error pages, security constraints, and role mappings work as required.
+- Framework SCIs or programmatic registrations executed if the application relies on them.
 
-Tomcat có thể deploy thành công nhưng ứng dụng vẫn có hành vi sai nếu fragment không được phát hiện hoặc filter mapping không đúng. Vì vậy cần kiểm thử request thực tế, không chỉ kiểm tra trạng thái Context là STARTED.
+Tomcat may deploy successfully while the application still behaves wrongly if a fragment was not discovered or filter mappings are incorrect. Therefore, test actual requests rather than checking only that the Context state is STARTED.
 
-## 14. Lỗi thường gặp và cách xử lý
+## 14. Common Errors and Troubleshooting
 
-**Ứng dụng báo không tìm thấy servlet/filter:** kiểm tra class path, tên lớp trong descriptor, namespace API, `metadata-complete`, annotation scanning và JAR chứa fragment.
+**Application reports servlet/filter not found:** check the classpath, class name in the descriptor, API namespace, `metadata-complete`, annotation scanning, and the JAR containing the fragment.
 
-**Fragment không được phát hiện:** kiểm tra vị trí `META-INF/web-fragment.xml` trong JAR, vị trí JAR trong `WEB-INF/lib`, JarScanner/JarScanFilter và `absolute-ordering`.
+**Fragment is not discovered:** check the `META-INF/web-fragment.xml` location inside the JAR, the JAR's location in `WEB-INF/lib`, JarScanner/JarScanFilter, and `absolute-ordering`.
 
-**Lỗi duplicate fragment name:** hai JAR dùng cùng `<name>`. Đổi tên fragment để bảo đảm duy nhất và cập nhật các quan hệ ordering tham chiếu tên đó.
+**Duplicate fragment name error:** two JARs use the same `<name>`. Rename the fragment to ensure uniqueness and update any ordering relationships referencing that name.
 
-**Filter chạy sai thứ tự:** kiểm tra `filter-mapping` trong `web.xml`, relative ordering trong fragment và absolute ordering của ứng dụng. Ghi log ở đầu/cuối `doFilter()` để xác nhận thứ tự runtime.
+**Filters run in the wrong order:** check `filter-mapping` in `web.xml`, relative ordering in fragments, and absolute ordering of the application. Log at the start/end of `doFilter()` to confirm runtime order.
 
-**Listener không được gọi:** kiểm tra khai báo listener, fragment có được xử lý không, class có load được không và Context có khởi động hoàn tất không. Phân biệt `LifecycleListener` nội bộ Tomcat với `ServletContextListener` của ứng dụng.
+**Listener is not invoked:** check the listener declaration, whether the fragment was processed, whether the class can be loaded, and whether the Context completed startup. Distinguish Tomcat's internal `LifecycleListener` from the application's `ServletContextListener`.
 
-**Tomcat báo schema hoặc XML parse error:** xác minh namespace, `version`, XSD, thứ tự phần tử và encoding của file. Không dùng descriptor Servlet 6.1 trên Tomcat chỉ hỗ trợ Servlet 6.0.
+**Tomcat reports schema or XML parse errors:** verify namespace, `version`, XSD, element order, and file encoding. Do not use a Servlet 6.1 descriptor on a Tomcat version that only supports Servlet 6.0.
 
-**Nâng cấp Tomcat 9 lên 10 làm lỗi class:** kiểm tra package `javax.servlet` còn sót trong bytecode/dependency; chuyển ứng dụng và thư viện sang `jakarta.servlet` tương thích.
+**Upgrading Tomcat 9 to 10 causes class errors:** check for remaining `javax.servlet` packages in bytecode/dependencies; migrate the application and libraries to compatible `jakarta.servlet`.
 
-**Framework không khởi tạo:** kiểm tra SCI trong `META-INF/services`, JAR có bị JarScanFilter bỏ qua không và phiên bản framework có hỗ trợ Servlet/Jakarta version của Tomcat không.
+**Framework fails to initialize:** check SCI in `META-INF/services`, whether the JAR was skipped by JarScanFilter, and whether the framework version supports Tomcat's Servlet/Jakarta version.
 
-**Ứng dụng deploy được nhưng filter không chạy cho error/async:** filter mapping có thể chỉ khai báo REQUEST. Thêm dispatcher type cần thiết và bật async support nhất quán trên servlet/filter.
+**Application deploys but filter does not run for error/async:** the filter mapping may only declare REQUEST. Add the needed dispatcher types and enable async support consistently across servlet/filter.
 
-## 15. Quy trình thiết kế descriptor cho ứng dụng và thư viện
+## 15. Workflow for Designing Application and Library Descriptors
 
-Khi phát triển ứng dụng Tomcat:
+When developing Tomcat applications:
 
-1. Dùng `web.xml` cho cấu hình trung tâm cần kiểm soát rõ ở cấp ứng dụng.
-2. Dùng annotation cho thành phần gắn chặt với code nếu muốn cấu hình gần class.
-3. Dùng `web-fragment.xml` khi phát triển một thư viện cần tự đăng ký metadata Servlet.
-4. Đặt tên servlet, filter và fragment duy nhất, có prefix theo thư viện để tránh xung đột.
-5. Chỉ khai báo ordering khi có dependency thật; không tạo ordering vòng.
-6. Dùng `absolute-ordering` khi ứng dụng cần kiểm soát danh sách fragment được xử lý; nhớ `<others/>` nếu muốn giữ các fragment còn lại.
-7. Chỉ bật `metadata-complete` khi đã hiểu tác động lên annotation và fragment.
-8. Đóng gói WAR, kiểm tra archive và dependency JAR trước khi deploy.
-9. Kiểm thử trên đúng phiên bản Tomcat/Jakarta Servlet mục tiêu.
-10. Đọc log deploy và kiểm tra hành vi runtime sau khi Context start.
+1. Use `web.xml` for centralized configuration requiring explicit control at the application level.
+2. Use annotations for components tightly coupled to code when you want configuration near the class.
+3. Use `web-fragment.xml` when developing a library that needs to self-register Servlet metadata.
+4. Give servlets, filters, and fragments unique names, prefixed by library name to avoid conflicts.
+5. Declare ordering only when there is a real dependency; do not create circular ordering.
+6. Use `absolute-ordering` when the application needs to control the list of processed fragments; remember `<others/>` if you want to keep remaining fragments.
+7. Enable `metadata-complete` only after understanding its impact on annotations and fragments.
+8. Package the WAR, inspect the archive and dependency JARs before deployment.
+9. Test on the exact target Tomcat/Jakarta Servlet version.
+10. Read deploy logs and verify runtime behavior after Context startup.
 
-## 16. Bài thực hành: một ứng dụng dùng hai web fragments
+## 16. Practice Lab: An Application Using Two Web Fragments
 
-Tạo một WAR `catalog.war` có hai thư viện:
+Create a `catalog.war` with two libraries:
 
-- `security-library.jar` đăng ký `AuthenticationFilter` cho `/api/*`.
-- `metrics-library.jar` đăng ký `MetricsFilter` cho `/*`.
+- `security-library.jar` registering `AuthenticationFilter` for `/api/*`.
+- `metrics-library.jar` registering `MetricsFilter` for `/*`.
 
-Thực hiện:
+Steps:
 
-1. Đóng gói `META-INF/web-fragment.xml` vào mỗi JAR và đặt `<name>` khác nhau.
-2. Khai báo `security-library` trước `metrics-library` bằng relative ordering hoặc absolute ordering.
-3. Đóng gói cả hai JAR vào `WEB-INF/lib` và `web.xml` vào `WEB-INF`.
-4. Dùng `jar tf` kiểm tra đúng vị trí các descriptor.
-5. Deploy lên Tomcat phù hợp với schema version.
-6. Gửi request tới `/api/orders` và kiểm tra log thứ tự filter.
-7. Gửi request tới URL ngoài `/api/*` để xác nhận AuthenticationFilter không chạy nếu mapping chỉ giới hạn API.
-8. Thử bật `metadata-complete="true"` trong môi trường lab để quan sát tác động tới fragment; sau đó khôi phục cấu hình.
-9. Thử bỏ `<others/>` khỏi absolute ordering và quan sát fragment không được liệt kê bị loại khỏi xử lý.
-10. Ghi lại log deploy, thứ tự filter và cấu hình cuối cùng.
+1. Package `META-INF/web-fragment.xml` into each JAR and assign distinct `<name>` values.
+2. Declare `security-library` before `metrics-library` using relative ordering or absolute ordering.
+3. Package both JARs into `WEB-INF/lib` and `web.xml` into `WEB-INF`.
+4. Use `jar tf` to verify the exact locations of descriptors.
+5. Deploy onto a Tomcat version matching the schema version.
+6. Send a request to `/api/orders` and check logs for filter order.
+7. Send a request to a URL outside `/api/*` to confirm AuthenticationFilter does not run if mapping is restricted to API.
+8. Try setting `metadata-complete="true"` in a lab environment to observe the effect on fragments; then restore configuration.
+9. Try removing `<others/>` from absolute ordering and observe unlisted fragments being excluded from processing.
+10. Record deploy logs, filter order, and final configuration.
 
-Kết quả mong đợi là bạn giải thích được fragment nào được xử lý, fragment nào bị loại, thứ tự filter xuất phát từ đâu và vì sao một JAR có thể nằm trong WAR nhưng metadata của nó không xuất hiện trong ứng dụng.
+The expected outcome is that you can explain which fragments were processed, which were excluded, where the filter order comes from, and why a JAR can exist in the WAR yet its metadata does not appear in the application.
 
-## 17. Checklist trước khi phát hành WAR
+## 17. Pre-Release WAR Checklist
 
-- [ ] `WEB-INF/web.xml` nằm đúng vị trí và dùng schema version tương thích Tomcat.
-- [ ] Namespace XML khớp Servlet API (`javax` hoặc `jakarta`).
-- [ ] Servlet/filter/listener class tồn tại trong `WEB-INF/classes` hoặc dependency JAR.
-- [ ] Mọi fragment nằm tại `META-INF/web-fragment.xml` bên trong JAR ở `WEB-INF/lib`.
-- [ ] Tên fragment, servlet và filter không xung đột.
-- [ ] Filter mapping và dispatcher type đúng yêu cầu.
-- [ ] Relative/absolute ordering không mâu thuẫn; `<others/>` được dùng đúng ý định.
-- [ ] `metadata-complete` không vô tình tắt metadata mà framework cần.
-- [ ] JarScanner không bỏ qua thư viện có fragment/initializer cần thiết.
-- [ ] Context descriptor Tomcat và `web.xml` không bị nhầm lẫn.
-- [ ] WAR được kiểm tra nội dung bằng `jar tf` và deploy thử trên phiên bản Tomcat đích.
-- [ ] Log startup và request test xác nhận filter, listener, servlet, session và error page hoạt động.
+- [ ] `WEB-INF/web.xml` is in the right location and uses a Tomcat-compatible schema version.
+- [ ] XML namespace matches the Servlet API (`javax` or `jakarta`).
+- [ ] Servlet/filter/listener classes exist in `WEB-INF/classes` or dependency JARs.
+- [ ] Every fragment is located at `META-INF/web-fragment.xml` inside a JAR in `WEB-INF/lib`.
+- [ ] Fragment, servlet, and filter names do not conflict.
+- [ ] Filter mappings and dispatcher types match requirements.
+- [ ] Relative/absolute ordering has no contradictions; `<others/>` is used as intended.
+- [ ] `metadata-complete` does not unintentionally disable metadata required by frameworks.
+- [ ] JarScanner does not skip libraries with needed fragments/initializers.
+- [ ] Tomcat Context descriptor and `web.xml` are not confused.
+- [ ] The WAR has been inspected with `jar tf` and test-deployed on the target Tomcat version.
+- [ ] Startup logs and test requests confirm filters, listeners, servlets, sessions, and error pages work.
 
-## 18. Những điểm cần nhớ
+## 18. Key Takeaways
 
-- `WEB-INF/web.xml` là deployment descriptor chính của web application.
-- `META-INF/web-fragment.xml` nằm trong JAR của `WEB-INF/lib` và đóng góp metadata cho ứng dụng chứa JAR.
-- Container hợp nhất descriptor, fragments và metadata khác theo quy tắc Servlet specification; không có quy tắc “last wins” chung.
-- `ordering` trong fragment mô tả thứ tự tương đối; `absolute-ordering` trong `web.xml` kiểm soát thứ tự tổng thể và có thể loại fragment không được liệt kê.
-- `metadata-complete` ảnh hưởng việc xử lý annotation và fragment; SCI là cơ chế pluggability riêng cần kiểm tra theo framework/container.
-- Namespace và schema version phải khớp Tomcat/Jakarta Servlet; Tomcat 10+ dùng `jakarta.servlet`, Tomcat 9 dùng `javax.servlet`.
-- Khi deploy trên Tomcat, cần xác minh JarScanner, log Context và hành vi filter/listener thực tế.
+- `WEB-INF/web.xml` is the primary deployment descriptor of a web application.
+- `META-INF/web-fragment.xml` resides inside a JAR in `WEB-INF/lib` and contributes metadata to the application containing that JAR.
+- The container merges descriptors, fragments, and other metadata per Servlet specification rules; there is no general "last wins" rule.
+- `ordering` in a fragment describes relative order; `absolute-ordering` in `web.xml` controls overall order and can exclude unlisted fragments.
+- `metadata-complete` affects annotation and fragment processing; SCI is a separate pluggability mechanism that must be checked per framework/container.
+- Namespaces and schema versions must match Tomcat/Jakarta Servlet; Tomcat 10+ uses `jakarta.servlet`, Tomcat 9 uses `javax.servlet`.
+- When deploying on Tomcat, verify JarScanner, Context logs, and actual runtime filter/listener behavior.
 
-Khi hiểu rõ hai deployment descriptor, bạn có thể tổ chức cấu hình ứng dụng tập trung trong `web.xml`, đóng gói cấu hình thư viện bằng `web-fragment.xml`, kiểm soát thứ tự tích hợp và chẩn đoán chính xác vì sao metadata không được áp dụng trên Tomcat.
+By understanding these two deployment descriptors, you can organize application configuration centrally in `web.xml`, package library configuration with `web-fragment.xml`, control integration order, and accurately diagnose why metadata is not being applied on Tomcat.

@@ -1,190 +1,190 @@
-# Ghi lại quyết định có ảnh hưởng vượt ra ngoài một thay đổi
+# Recording Decisions Whose Impact Extends Beyond a Single Change
 
-Một pull request bổ sung chức năng tạo đơn hàng. Trong quá trình review, nhóm quyết định dùng **transactional outbox** để bảo đảm sự kiện `OrderCreated` được ghi nhận cùng transaction với đơn hàng rồi mới phát tới message broker. PR được merge, test đều xanh và người thực hiện chuyển sang công việc khác.
+A pull request adds order-creation functionality. During review, the team decides to use a **transactional outbox** to guarantee the `OrderCreated` event is recorded in the same transaction as the order before being published to the message broker. The PR merges, tests are green, and the author moves on to other work.
 
-Ba tháng sau, một nhóm khác cần thêm sự kiện `OrderCancelled`. Họ nhìn thấy bảng outbox nhưng không biết vì sao hệ thống dùng cơ chế này, liệu consumer có thể nhận sự kiện trùng hay không, thứ tự sự kiện có được bảo đảm không, và vì sao không phát trực tiếp sau khi lưu đơn. Nếu chỉ đọc diff của PR cũ, họ phải tự dựng lại bối cảnh và các đánh đổi mà nhóm trước đã cân nhắc.
+Three months later, another team needs to add an `OrderCancelled` event. They see the outbox table yet do not know why the system uses this mechanism, whether consumers might receive duplicate events, whether event ordering is guaranteed, or why events are not published directly after saving the order. Reading only the old PR's diff forces them to reconstruct the context and trade-offs the previous team weighed.
 
-Đây là lúc cần **ghi lại quyết định kỹ thuật có ảnh hưởng vượt ra ngoài một thay đổi**. Mã nguồn và kiểm thử cho biết hệ thống đang làm gì; một bản ghi quyết định giải thích **vì sao nhóm chọn cách đó, những lựa chọn nào đã cân nhắc, hệ quả nào được chấp nhận và điều kiện nào có thể khiến quyết định cần xem lại**.
+This is when you need to **record engineering decisions whose impact extends beyond a single change**. Source code and tests show what the system currently does; a decision record explains **why the team chose that approach, what options were considered, what consequences were accepted, and what conditions might warrant revisiting the decision**.
 
-Trong chương **Rà soát mã** của `CODE_QUALITY_FUNDAMENTALS`, bài học này trình bày cách nhận diện và ghi lại những quyết định đáng được lưu giữ sau khi một pull request kết thúc. Nội dung gắn với mục tiêu hiểu những thuộc tính làm mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**: người bảo trì tương lai cần hiểu cả cấu trúc hiện tại lẫn lý do khiến cấu trúc đó tồn tại.
+In the **Code Review** chapter of `CODE_QUALITY_FUNDAMENTALS`, this lesson explains how to identify and capture decisions worth preserving after a pull request concludes. The content connects to understanding attributes that make source code **reliable, understandable, and easy to change**: future maintainers must understand both current structure and why that structure exists.
 
-Sau bài học, bạn có thể phân biệt quyết định lâu dài với chi tiết triển khai cục bộ, chọn hình thức ghi phù hợp, viết một Architecture Decision Record (ADR) ngắn gọn, liên kết quyết định với code/test/review và quản lý quyết định đã lỗi thời mà không làm mất lịch sử.
+After this lesson, you will be able to distinguish long-lived decisions from local implementation details, choose an appropriate recording format, write a concise Architecture Decision Record (ADR), link decisions to code/tests/reviews, and manage outdated decisions without erasing history.
 
-## 1. Vì sao cần lưu lại quyết định sau code review?
+## 1. Why Capture Decisions After Code Review?
 
-Code review thường giải quyết nhiều câu hỏi:
+Code reviews frequently settle questions like:
 
-- Vì sao service gọi qua interface thay vì phụ thuộc trực tiếp vào adapter?
-- Vì sao API trả `404` trong trường hợp người dùng không có quyền xem tài nguyên?
-- Vì sao consumer phải xử lý sự kiện trùng?
-- Vì sao nhóm chấp nhận cache dữ liệu trong một khoảng thời gian?
-- Vì sao schema được mở rộng theo cách tương thích ngược thay vì đổi tên trường ngay?
-- Vì sao một kiểm tra bảo mật được đặt ở service sở hữu tài nguyên thay vì chỉ ở giao diện?
+- Why does the service call through an interface instead of depending directly on an adapter?
+- Why does the API return `404` when a user lacks permission to view a resource?
+- Why must consumers handle duplicate events?
+- Why did the team accept caching data for a time window?
+- Why was the schema extended backward-compatibly instead of renaming fields right away?
+- Why is an authorization check placed in the resource-owning service instead of only in the UI?
 
-Nếu câu trả lời chỉ nằm trong trí nhớ của người review hoặc một đoạn hội thoại trong PR, thông tin có thể khó tìm sau khi thay đổi đã được merge. Một quyết định ảnh hưởng đến nhiều module hoặc nhiều lần phát hành sẽ tiếp tục chi phối công việc của người khác.
+If answers live only in a reviewer's memory or a PR comment thread, they become hard to find after the change merges. Decisions affecting multiple modules or multiple releases will continue governing other people's work.
 
-**Bản ghi quyết định kỹ thuật** lưu lại phần bối cảnh và lý do cần thiết để người đọc hiểu quyết định đó mà không phải tái dựng toàn bộ cuộc thảo luận.
+A **technical decision record** captures the context and rationale needed for readers to understand that decision without reconstructing the entire discussion.
 
-### 1.1. Mã nguồn cho biết điều gì, bản ghi quyết định bổ sung điều gì?
+### 1.1. What Source Code Tells You vs. What Decision Records Add
 
-| Nguồn thông tin | Trả lời tốt câu hỏi nào? | Giới hạn |
+| Information Source | Which Question Does It Answer Well? | Limitations |
 | --- | --- | --- |
-| **Mã nguồn** | Hệ thống hiện thực hóa hành vi ra sao? | Không phải lúc nào cũng giải thích vì sao chọn cách đó |
-| **Unit/integration/contract test** | Hành vi nào được kiểm chứng? | Không lưu đầy đủ các phương án từng cân nhắc |
-| **Comment gần code** | Vì sao một đoạn hoặc điều kiện cụ thể cần được giữ? | Không phù hợp để chứa bối cảnh kiến trúc rộng |
-| **Pull request** | Thay đổi nào được review, ai trao đổi và test nào chạy? | Lịch sử dài, khó tra cứu như một hồ sơ quyết định lâu dài |
-| **ADR/decision record** | Bối cảnh, lựa chọn, đánh đổi, hệ quả và trạng thái của quyết định | Không thay thế code, test hoặc tài liệu vận hành |
-| **Tài liệu hướng dẫn vận hành** | Cách triển khai, quan sát và xử lý hệ thống hiện tại | Có thể không giải thích các phương án thiết kế đã bị loại |
+| **Source code** | How does the system currently implement behavior? | Does not always explain why that approach was chosen |
+| **Unit/integration/contract tests** | Which behaviors are verified? | Does not capture all alternatives once considered |
+| **Inline code comments** | Why must a specific block or condition be kept? | Unsuitable for holding broad architectural context |
+| **Pull request** | What changed, who discussed it, and which tests ran? | Long history, hard to browse as a durable decision log |
+| **ADR / decision record** | Context, options, trade-offs, consequences, and decision status | Does not replace code, tests, or operational docs |
+| **Operational runbooks** | How to deploy, observe, and operate the current system | May not explain rejected design options |
 
-Các nguồn này bổ sung cho nhau. **ADR không phải bản sao của mã nguồn**; nó giữ lại lý do và hệ quả có giá trị qua nhiều thay đổi.
+These sources complement each other. **An ADR is not a copy of source code**; it preserves rationale and consequences that stay valuable across many changes.
 
-### 1.2. Quyết định có thể tồn tại lâu hơn PR
+### 1.2. Decisions Outlive a Pull Request
 
-Một PR thường có phạm vi cụ thể: thêm endpoint, đổi repository, sửa một luồng thanh toán. Nhưng quyết định được đưa ra trong PR có thể ảnh hưởng đến:
+A PR usually has a narrow scope: add an endpoint, update a repository, fix a payment flow. Yet decisions made inside the PR can shape:
 
-- Cách các module giao tiếp trong nhiều năm.
-- Cấu trúc bảng dữ liệu và khả năng migration.
-- Hợp đồng API với ứng dụng mobile hoặc đối tác.
-- Quyền sở hữu dữ liệu và trách nhiệm giữa các service.
-- Chính sách retry, timeout, idempotency và xử lý lỗi.
-- Cách đo hiệu năng, giám sát và ứng phó sự cố.
-- Chi phí triển khai, phát hành và tương thích phiên bản.
+- How modules communicate for years.
+- Database table structures and migration capabilities.
+- API contracts with mobile apps or external partners.
+- Data ownership and responsibilities across services.
+- Policies for retries, timeouts, idempotency, and error handling.
+- How performance, monitoring, and incident response work.
+- Deployment costs, release procedures, and version compatibility.
 
-Nếu tác động kéo dài vượt khỏi phạm vi thay đổi hiện tại, **lý do của quyết định nên có nơi lưu trữ bền vững**.
+When impacts extend beyond the current change's scope, **the rationale behind the decision needs a durable home**.
 
-## 2. Quyết định nào đáng được ghi lại?
+## 2. Which Decisions Are Worth Recording?
 
-Không phải mọi lựa chọn trong một PR đều cần ADR. Đổi tên biến local, chọn thứ tự hai câu lệnh thuần hoặc trích xuất một helper nhỏ thường đã được thể hiện đủ trong diff và test.
+Not every choice in a PR warrants an ADR. Renaming local variables, ordering two pure statements, or extracting a small helper is usually already clear from the diff and tests.
 
-Một quyết định đáng ghi lại khi có một hoặc nhiều dấu hiệu:
+A decision is worth recording when it shows one or more signs:
 
-1. **Ảnh hưởng nhiều thành phần:** thay đổi cách các module, service hoặc nhóm phối hợp.
-2. **Tạo hợp đồng lâu dài:** API, schema, event, format dữ liệu hoặc quy ước tương thích.
-3. **Khó đảo ngược:** migration, lựa chọn nền tảng, lưu trữ, giao thức hoặc phụ thuộc bên ngoài.
-4. **Có đánh đổi đáng kể:** độ trễ so với tính nhất quán, chi phí so với khả năng mở rộng, bảo mật so với tiện dụng.
-5. **Định hướng nhiều thay đổi tiếp theo:** các PR sau phải tuân theo một nguyên tắc đã chọn.
-6. **Có phương án thay thế hợp lý:** nhóm đã cân nhắc các cách khác và cần lưu vì sao không chọn chúng.
-7. **Rủi ro vận hành/bảo mật:** quyết định ảnh hưởng retry, dữ liệu nhạy cảm, phân quyền, phục hồi hoặc quan sát.
-8. **Có giả định cần theo dõi:** quyết định chỉ phù hợp trong một tải, phạm vi sản phẩm hoặc giai đoạn nhất định.
+1. **Affects multiple components:** alters how modules, services, or teams coordinate.
+2. **Establishes a long-lived contract:** APIs, schemas, events, data formats, or compatibility conventions.
+3. **Hard to reverse:** migrations, platform choices, storage, protocols, or external dependencies.
+4. **Carries notable trade-offs:** latency vs. consistency, cost vs. scalability, security vs. convenience.
+5. **Guides future changes:** subsequent PRs must follow a chosen principle.
+6. **Had realistic alternatives:** the team weighed other options and needs to record why they were rejected.
+7. **Operational/security risk:** affects retries, sensitive data, permissions, recovery, or observability.
+8. **Rests on assumptions needing monitoring:** holds only within a given load, product scope, or stage.
 
-### 2.1. Ví dụ quyết định nên và chưa cần ghi riêng
+### 2.1. Examples of Decisions Worth Recording Separately vs. Not Yet Needed
 
-| Thay đổi trong PR | Có nên ghi thành quyết định lâu dài? | Lý do |
+| Change in PR | Record as Durable Decision? | Rationale |
 | --- | --- | --- |
-| Đổi tên biến `fee` thành `shippingFeeVnd` | Thường không | Ý nghĩa đã thể hiện trong code |
-| Trích xuất một hàm thuần trong cùng lớp | Thường không | Phạm vi nhỏ, dễ suy ra từ diff/test |
-| Chọn transactional outbox cho sự kiện nghiệp vụ | **Nên** | Ảnh hưởng schema, transaction, publisher, consumer và vận hành |
-| Chuẩn hóa mọi API lỗi theo một envelope JSON | Có thể nên | Tạo hợp đồng dùng chung cho nhiều consumer |
-| Quy định service nào sở hữu dữ liệu khách hàng | **Nên** | Ảnh hưởng quyền ghi, đồng bộ và trách nhiệm nhiều hệ thống |
-| Chọn cache TTL cho dữ liệu giá | Tùy tác động | Có thể ảnh hưởng tính đúng của tiền và độ mới dữ liệu |
-| Đổi thứ tự hai phép tính độc lập, không tác dụng phụ | Thường không | Không tạo ràng buộc lâu dài |
-| Chọn phiên bản giao thức hoặc thư viện dùng chung | Thường nên | Ảnh hưởng tương thích và lộ trình nâng cấp |
-| Tạm chấp nhận bỏ qua một test flaky | Cần ghi lý do/issue nếu có rủi ro đáng kể | Nếu không, ngoại lệ có thể trở thành vĩnh viễn |
+| Rename variable `fee` to `shippingFeeVnd` | Usually no | Meaning is already expressed in code |
+| Extract a pure method inside the same class | Usually no | Small scope, easy to infer from diff/tests |
+| Choose transactional outbox for domain events | **Yes** | Affects schemas, transactions, publishers, consumers, and ops |
+| Standardize all API errors into one JSON envelope | Likely yes | Creates a shared contract across many consumers |
+| Define which service owns customer data | **Yes** | Affects write authority, sync, and multi-system responsibility |
+| Pick cache TTL for pricing data | Depends on impact | May affect monetary correctness and data freshness |
+| Reorder two independent pure calculations | Usually no | Creates no lasting constraints |
+| Choose protocol version or shared library | Usually yes | Affects compatibility and upgrade paths |
+| Temporarily allow skipping a flaky test | Record reason/issue if meaningful risk | Otherwise the exception may become permanent |
 
-**Ngưỡng ghi lại phụ thuộc vào chi phí tìm lại lý do và mức độ ảnh hưởng**, không phụ thuộc số dòng code. Một quyết định có thể chỉ cần vài dòng nếu nó có tác động lớn; một thay đổi dài vẫn có thể không cần ADR nếu chỉ là triển khai theo một quyết định đã được ghi.
+**The threshold for recording depends on the cost of recovering rationale and impact breadth**, not lines of code. A decision might take only a few lines if its impact is huge; a long change may need no ADR if it merely implements an already-recorded decision.
 
-### 2.2. Một câu hỏi nhanh trong review
+### 2.2. A Quick Question During Review
 
-Reviewer có thể hỏi:
+Reviewers can ask:
 
-> “Nếu một nhóm khác thay đổi phần này sau sáu tháng, họ có cần biết lý do và đánh đổi mà không thể suy ra từ code hoặc test không?”
+> “If another team modifies this area in six months, will they need to know rationale and trade-offs that cannot be inferred from code or tests?”
 
-Nếu câu trả lời là có, hãy cân nhắc lưu quyết định. Câu hỏi này giúp tránh ghi mọi chi tiết nhưng cũng không bỏ sót lý do quan trọng.
+If yes, consider recording the decision. This question avoids logging trivial details while catching vital rationale.
 
-## 3. ADR là gì và nên dùng khi nào?
+## 3. What Is an ADR and When Should It Be Used?
 
-**Architecture Decision Record (ADR)** là bản ghi ngắn mô tả một quyết định kiến trúc hoặc kỹ thuật có phạm vi ảnh hưởng đủ rộng. Một ADR thường tập trung vào **một quyết định**, có bối cảnh, lựa chọn, quyết định cuối cùng và hệ quả.
+An **Architecture Decision Record (ADR)** is a brief record describing an architectural or engineering decision with broad enough impact. One ADR usually focuses on **one decision**, covering context, options, final decision, and consequences.
 
-ADR không nhất thiết phải nói về kiến trúc cấp toàn doanh nghiệp. Một quyết định ở mức module cũng có thể đáng ghi nếu nó ảnh hưởng lâu dài đến hợp đồng hoặc cách các thành phần phối hợp.
+ADRs do not have to be enterprise-wide architecture. A module-level decision can also be worth recording if it durably affects contracts or how components interact.
 
-### 3.1. Một cấu trúc ADR thực dụng
+### 3.1. A Pragmatic ADR Structure
 
-Một mẫu có thể gồm:
+A template can include:
 
-| Phần | Nội dung cần trả lời |
+| Section | What It Must Answer |
 | --- | --- |
-| **Tiêu đề và ID** | Quyết định nào đang được ghi lại? |
-| **Trạng thái** | Đề xuất, được chấp nhận, bị từ chối, bị thay thế hay đã ngừng áp dụng? |
-| **Ngày và người chịu trách nhiệm** | Khi nào quyết định được đưa ra, ai sở hữu việc theo dõi? |
-| **Bối cảnh** | Vấn đề, yêu cầu, ràng buộc và giả định nào dẫn tới quyết định? |
-| **Các lựa chọn** | Những phương án khả thi nào đã được cân nhắc? |
-| **Quyết định** | Nhóm chọn phương án nào và trong phạm vi nào? |
-| **Lý do** | Vì sao phương án này phù hợp hơn các lựa chọn khác? |
-| **Hệ quả tích cực** | Khả năng hoặc lợi ích nào được tạo ra? |
-| **Hệ quả tiêu cực/đánh đổi** | Chi phí, giới hạn hoặc trách nhiệm mới nào được chấp nhận? |
-| **Rủi ro và biện pháp giảm thiểu** | Điều gì có thể thất bại và kiểm soát bằng cách nào? |
-| **Cách kiểm chứng** | Test, metric, rollout hoặc quan sát nào cho biết quyết định hoạt động đúng? |
-| **Điều kiện xem lại** | Sự kiện nào khiến nhóm cần đánh giá lại quyết định? |
+| **Title and ID** | Which decision is being recorded? |
+| **Status** | Proposed, accepted, rejected, superseded, or retired? |
+| **Date and owners** | When was it made, and who owns tracking it? |
+| **Context** | Which problem, requirements, constraints, and assumptions led to this decision? |
+| **Options** | Which feasible alternatives were considered? |
+| **Decision** | Which option did the team choose, and within what scope? |
+| **Rationale** | Why does this option fit better than the alternatives? |
+| **Positive consequences** | What capabilities or benefits are gained? |
+| **Negative consequences / trade-offs** | What new costs, limits, or responsibilities are accepted? |
+| **Risks and mitigations** | What can fail, and how is it controlled? |
+| **Verification** | Which tests, metrics, rollouts, or observations confirm it works? |
+| **Revisit conditions** | What events should trigger re-evaluating the decision? |
 
-Không phải ADR nào cũng cần tất cả mục ở mức chi tiết như nhau. **Mẫu là khung suy nghĩ, không phải biểu mẫu hành chính bắt buộc**. Một quyết định nhỏ có thể ngắn; một quyết định liên quan dữ liệu, bảo mật hoặc nhiều service cần giải thích kỹ hơn.
+Not every ADR needs every section at identical depth. **The template is a thinking guide, not a mandatory bureaucratic form.** A small decision can be brief; one involving data, security, or multiple services needs deeper explanation.
 
-### 3.2. Trạng thái quyết định cần rõ
+### 3.2. Decision Statuses Must Be Explicit
 
-Một quy ước trạng thái thường dùng:
+A common status convention:
 
-- **Proposed:** đang đề xuất, chưa được chấp nhận làm hướng chính thức.
-- **Accepted:** đã được chấp nhận và là quyết định hiện hành.
-- **Rejected:** đã cân nhắc nhưng không chọn.
-- **Superseded:** đã bị một quyết định mới thay thế.
-- **Deprecated/Retired:** không còn áp dụng vì thành phần hoặc cách tiếp cận đã ngừng sử dụng.
+- **Proposed:** under discussion, not yet accepted as official direction.
+- **Accepted:** approved and currently active decision.
+- **Rejected:** considered yet not chosen.
+- **Superseded:** replaced by a newer decision.
+- **Deprecated/Retired:** no longer applies because the component or approach was retired.
 
-Tên trạng thái có thể thay đổi theo quy ước nhóm. Điều quan trọng là người đọc phân biệt **ý tưởng đang thảo luận** với **quyết định đã có hiệu lực**.
+Status labels can follow team convention. What matters is letting readers distinguish **ideas under discussion** from **decisions in effect**.
 
-### 3.3. Một ADR nên bất biến về lịch sử
+### 3.3. ADRs Should Preserve Historical Immutability
 
-Khi quyết định cũ không còn phù hợp, thông thường nên **tạo ADR mới tham chiếu ADR cũ**, cập nhật trạng thái ADR trước thành `Superseded` và ghi lý do thay thế. Cách này giữ lại lịch sử: nhóm biết vì sao từng chọn cách cũ và điều gì đã thay đổi.
+When an old decision no longer fits, it is usually best to **create a new ADR referencing the old ADR**, update the prior ADR's status to `Superseded`, and record why it was replaced. This preserves history: the team knows why the old way was chosen and what changed.
 
-Nếu sửa nội dung cũ để làm như thể nhóm luôn biết quyết định mới, người đọc mất dấu bối cảnh lịch sử. Có thể sửa lỗi chính tả hoặc bổ sung liên kết nhỏ, nhưng thay đổi nội dung quyết định nên được ghi nhận rõ theo quy trình phiên bản của nhóm.
+Editing old text to pretend the team always knew the new decision strips away historical context. Fixing typos or adding minor links is fine, while substantive changes to the decision should follow the team's versioning process.
 
-## 4. Ghi lại bối cảnh và đánh đổi, không chỉ ghi kết quả
+## 4. Record Context and Trade-Offs, Not Just Outcomes
 
-Một bản ghi chỉ viết “Chúng ta dùng outbox” chưa trả lời câu hỏi quan trọng. Người đọc cần biết **vì sao** outbox phù hợp trong hoàn cảnh đó.
+A note saying only “We use outbox” leaves the crucial question unanswered. Readers need to know **why** outbox fit those circumstances.
 
-Bối cảnh nên làm rõ:
+Context should clarify:
 
-- Vấn đề nào đang cần giải quyết?
-- Hành vi hoặc hợp đồng nào phải giữ?
-- Hệ thống hiện có giới hạn gì?
-- Tải, tính nhất quán và độ trễ yêu cầu ở mức nào?
-- Thành phần nào sở hữu dữ liệu và transaction?
-- Điều gì chưa biết hoặc mới chỉ là giả định?
-- Quyết định này áp dụng cho phạm vi nào và không áp dụng cho đâu?
+- What problem needs solving?
+- Which behaviors or contracts must hold?
+- What limits exist in the current system?
+- What load, consistency, and latency levels are required?
+- Which component owns data and transactions?
+- What remains unknown or merely assumed?
+- Where does this decision apply, and where does it not apply?
 
-### 4.1. Lựa chọn thay thế phải là phương án thực tế
+### 4.1. Alternatives Should Be Realistic Options
 
-Không cần liệt kê mọi công nghệ trên thị trường. Chỉ ghi các lựa chọn mà nhóm thực sự có thể cân nhắc trong bối cảnh đó.
+No need to list every technology on the market. Record only options the team could genuinely weigh in that context.
 
-Ví dụ khi phát sự kiện sau khi lưu đơn:
+Example for publishing events after saving an order:
 
-| Phương án | Ưu điểm | Đánh đổi |
+| Option | Pros | Trade-offs |
 | --- | --- | --- |
-| **Ghi đơn rồi publish trực tiếp** | Đơn giản, ít thành phần | Có khoảng hở giữa commit database và publish; một bước có thể thành công còn bước kia thất bại |
-| **Publish rồi ghi đơn** | Consumer nhận sự kiện sớm | Sự kiện có thể được phát dù transaction lưu đơn thất bại |
-| **Transactional outbox** | Ghi đơn và thông điệp outbox trong cùng transaction database | Cần publisher nền, retry, xử lý trùng và vận hành bảng outbox |
-| **Distributed transaction/2PC** | Có thể phối hợp commit giữa một số hệ thống hỗ trợ | Phức tạp, phụ thuộc hạ tầng và ảnh hưởng khả dụng/vận hành |
+| **Save order then publish directly** | Simple, fewer moving parts | Gap between DB commit and publish; one can succeed while the other fails |
+| **Publish then save order** | Consumers receive events early | Event may be emitted even if the order-save transaction fails |
+| **Transactional outbox** | Writes order and outbox message in same DB transaction | Requires background publisher, retries, deduplication, and outbox table ops |
+| **Distributed transaction / 2PC** | Can coordinate commits across some supporting systems | Complex, infrastructure-dependent, impacts availability/operations |
 
-ADR nên nêu **vì sao phương án được chọn đáp ứng yêu cầu quan trọng nhất**, không tuyên bố nó tốt nhất trong mọi hệ thống.
+The ADR should explain **why the chosen option meets the top requirement**, rather than claiming it is the best across all systems.
 
-### 4.2. Ghi cả hệ quả tiêu cực
+### 4.2. Record Negative Consequences Too
 
-Một quyết định có chất lượng không phải quyết định không có đánh đổi. Nó là quyết định mà nhóm **nhìn thấy và chấp nhận đánh đổi** trong bối cảnh cụ thể.
+A quality decision is not a decision without trade-offs. It is a decision where the team **sees and accepts the trade-offs** in context.
 
-Với outbox, lợi ích là giảm nguy cơ mất đồng bộ giữa transaction lưu đơn và việc phát sự kiện. Hệ quả là:
+With outbox, the benefit is reducing desynchronization between order-save transactions and event publishing. Consequences include:
 
-- Thêm bảng và quy trình dọn dữ liệu outbox.
-- Publisher phải chạy nền, có cơ chế claim/lease hoặc khóa phù hợp.
-- Sự kiện có thể được phát lại sau timeout, nên consumer cần idempotency.
-- Có độ trễ từ lúc commit đơn đến lúc consumer nhận sự kiện.
-- Cần metric cho số bản ghi pending, tuổi bản ghi cũ nhất, retry và lỗi publish.
-- Vận hành phải theo dõi publisher bị dừng hoặc backlog tăng.
+- Adding an outbox table and data cleanup process.
+- Background publisher requiring claim/lease or proper locking.
+- Events may be redelivered after timeouts, so consumers need idempotency.
+- Latency between order commit and consumer processing.
+- Need metrics for pending row count, oldest pending age, retries, and publish errors.
+- Operations must monitor stalled publishers or growing backlogs.
 
-Nếu chỉ ghi ưu điểm, ADR giống tài liệu quảng bá giải pháp và không giúp nhóm sau hiểu chi phí đang gánh.
+Listing only benefits turns an ADR into a sales pitch and hides the operational costs future teams inherit.
 
-## 5. Ví dụ xuyên suốt: quyết định dùng transactional outbox
+## 5. Running Example: Deciding on a Transactional Outbox
 
-Xét một ứng dụng Java xử lý đơn hàng. Khi tạo đơn thành công, hệ thống cần phát sự kiện `OrderCreated` để dịch vụ kho và thông báo xử lý tiếp.
+Consider a Java order-processing application. When an order succeeds, the system must publish `OrderCreated` so inventory and notification services proceed.
 
-Một triển khai ban đầu có thể viết:
+An initial implementation might read:
 
 ```java
 @Transactional
@@ -195,16 +195,16 @@ public void placeOrder(CreateOrder command) {
 }
 ```
 
-Đây là mã giả lập theo phong cách Spring/Jakarta; `@Transactional`, repository và publisher phụ thuộc framework thực tế. Điểm cần xem xét là **database transaction và message broker thường không cùng một transaction nguyên tử**.
+This is Spring/Jakarta-style pseudocode; `@Transactional`, repositories, and publishers depend on the real framework. The point to inspect is that **a database transaction and a message broker usually do not share one atomic transaction**.
 
-Có hai tình huống lỗi:
+Two failure scenarios occur:
 
-1. Database commit đơn thành công nhưng publish thất bại: đơn tồn tại, sự kiện không được phát.
-2. Broker nhận sự kiện nhưng database transaction rollback: consumer thấy một đơn chưa được lưu.
+1. Database commits the order yet publish fails: order exists, event is missing.
+2. Broker receives the event yet database transaction rolls back: consumers see an order that was never saved.
 
-Một reviewer không nên chỉ hỏi “test xanh chưa?” mà còn phải hỏi **khoảng hở giữa hai hệ thống được xử lý bằng hợp đồng nào?** Nếu quyết định dùng outbox ảnh hưởng nhiều thay đổi tiếp theo, lý do cần được ghi lại.
+A reviewer should ask not only “are tests green?” yet also **what contract bridges the gap between the two systems?** If choosing outbox shapes many subsequent edits, the rationale must be recorded.
 
-### 5.1. Luồng được chọn
+### 5.1. The Chosen Flow
 
 ```mermaid
 sequenceDiagram
@@ -220,7 +220,7 @@ sequenceDiagram
     S->>DB: INSERT order
     S->>DB: INSERT outbox event
     S->>DB: COMMIT
-    DB-->>S: commit thành công
+    DB-->>S: commit succeeded
     S-->>API: order accepted
     O->>DB: claim pending outbox event
     DB-->>O: event payload + id
@@ -228,12 +228,12 @@ sequenceDiagram
     MQ-->>O: broker acknowledgement
     O->>DB: mark event published
     MQ-->>C: deliver event
-    C->>C: xử lý idempotently
+    C->>C: process idempotently
 ```
 
-Sơ đồ mô tả **một cách triển khai phổ biến**, không bảo đảm mọi broker/database có cùng ngữ nghĩa. Outbox bảo đảm đơn hàng và bản ghi sự kiện được ghi cùng transaction của database nếu cả hai thao tác thật sự nằm trong transaction đó. Nó **không tự bảo đảm** broker chỉ nhận một lần, consumer xử lý đúng một lần hoặc thứ tự toàn cục.
+The diagram illustrates **one common implementation**, without claiming every broker/database shares identical semantics. Outbox guarantees order and event row are written in the same DB transaction if both truly execute inside that transaction. It **does not automatically guarantee** single delivery to the broker, single processing by consumers, or global ordering.
 
-### 5.2. Ví dụ Java minh họa phần ghi transaction
+### 5.2. Java Example Illustrating the Transactional Write
 
 ```java
 import java.time.Instant;
@@ -272,8 +272,8 @@ final class Order {
 }
 
 /*
- * Pseudocode: @Transactional phải đến từ framework giao dịch thật
- * và bao trùm cả OrderRepository lẫn OutboxRepository trên cùng
+ * Pseudocode: @Transactional must come from the real transaction framework
+ * and cover both OrderRepository and OutboxRepository on the same
  * transaction manager/database.
  */
 final class OrderApplicationService {
@@ -305,13 +305,13 @@ final class OrderApplicationService {
 }
 ```
 
-Ví dụ này tập trung vào quyết định **ghi đơn và ghi sự kiện outbox trong cùng transaction**. Chú thích `@Transactional` là placeholder; trong ứng dụng thật, phải dùng annotation/API của framework và xác minh hai repository cùng tham gia đúng transaction manager. Nếu một repository dùng database khác hoặc transaction bị mở ở phạm vi sai, giả thiết nguyên tử không còn đúng.
+This example focuses on the decision **writing order and outbox event in the same transaction**. The `@Transactional` comment is a placeholder; real applications must use framework annotations/APIs and verify both repositories enlist in the right transaction manager. If one repository uses another database or opens transactions at the wrong boundary, the atomicity assumption fails.
 
-### 5.3. Publisher phải chấp nhận giao nhận có thể lặp
+### 5.3. Publishers Must Accept Possible Redelivery
 
-Một publisher có thể gửi sự kiện thành công tới broker nhưng mất kết nối trước khi nhận acknowledgement. Nó không biết broker đã nhận hay chưa. Nếu gửi lại, broker/consumer có thể nhìn thấy sự kiện trùng.
+A publisher might send an event to the broker successfully yet lose connection before receiving acknowledgement. It does not know whether the broker received it. Upon retry, the broker/consumer may see a duplicate event.
 
-Vì vậy, thiết kế outbox thường chấp nhận **at-least-once delivery** và yêu cầu consumer xử lý idempotently theo `eventId` hoặc khóa nghiệp vụ phù hợp.
+Therefore, outbox designs typically accept **at-least-once delivery** and require consumers to process idempotently by `eventId` or a fitting business key.
 
 ```java
 record ProcessedEvent(String eventId) {}
@@ -347,436 +347,436 @@ final class OrderCreatedConsumer {
 }
 ```
 
-Đoạn consumer trên chỉ minh họa ý tưởng và **chưa đủ an toàn khi có nhiều consumer worker chạy đồng thời**. Trong triển khai thực tế, thao tác kiểm tra, tác dụng phụ và ghi nhận đã xử lý phải được thiết kế theo transaction/unique constraint/idempotency key phù hợp. Nếu `reserveForOrder` và `recordProcessed` không nguyên tử hoặc không idempotent, hai worker có thể cùng xử lý một event.
+This consumer snippet only illustrates the concept and **is not safe enough when multiple consumer workers run concurrently**. In real implementations, checking, side effects, and recording processed status must use fitting transactions/unique constraints/idempotency keys. If `reserveForOrder` and `recordProcessed` are not atomic or idempotent, two workers can process the same event together.
 
-Đây chính là loại hệ quả cần ghi trong ADR: **outbox chuyển rủi ro dual-write thành trách nhiệm retry, duplicate handling và vận hành publisher/consumer**.
+That is precisely the kind of consequence to record in an ADR: **outbox trades dual-write risk for retries, duplicate handling, and publisher/consumer operations**.
 
-## 6. Một ADR mẫu cho quyết định outbox
+## 6. Sample ADR for the Outbox Decision
 
-Ví dụ dưới đây cho thấy cách chuyển cuộc thảo luận trong PR thành một bản ghi có thể được tra cứu sau này. Đây là nội dung minh họa; ID, ngày và người sở hữu cần thay bằng thông tin thật của dự án khi áp dụng.
+The example below shows how to turn PR discussions into a record lookupable later. This is illustrative content; IDs, dates, and owners must reflect real project details when applied.
 
 ```markdown
-# ADR-004: Ghi sự kiện đơn hàng bằng transactional outbox
+# ADR-004: Record order events via transactional outbox
 
 - **Status:** Accepted
 - **Date:** 2026-11-16
 - **Owners:** Order Platform Team
-- **Related change:** PR thêm sự kiện OrderCreated
+- **Related change:** PR adding OrderCreated event
 
 ## Context
 
-Khi tạo đơn, hệ thống phải lưu order vào database và phát
-OrderCreated tới message broker. Database transaction không
-bao trùm broker publish, nên hai thao tác có thể lệch nhau khi
-một trong hai hệ thống gặp lỗi hoặc timeout.
+When creating an order, the system must persist the order in the database
+and publish OrderCreated to the message broker. Database transactions do not
+span broker publishes, so the two operations can diverge when either system
+fails or times out.
 
-Yêu cầu:
-- Không phát sự kiện cho một order chưa commit.
-- Không mất dấu sự kiện chỉ vì broker tạm thời không khả dụng.
-- Chấp nhận consumer có thể nhận event nhiều lần.
-- Giữ transaction ghi order trong database hiện tại.
+Requirements:
+- Never publish an event for an uncommitted order.
+- Never lose events simply because the broker is temporarily unavailable.
+- Accept that consumers may receive events multiple times.
+- Keep order-write transactions within the current database.
 
 ## Decision
 
-Ghi order và outbox event trong cùng database transaction.
-Một publisher nền đọc các event pending, publish tới broker,
-rồi đánh dấu đã phát sau khi nhận acknowledgement.
+Write orders and outbox events inside the same database transaction.
+A background publisher reads pending events, publishes to the broker,
+and marks them published after receiving acknowledgement.
 
-Consumer phải idempotent theo eventId.
+Consumers must be idempotent by eventId.
 
 ## Alternatives considered
 
-1. Publish trực tiếp sau khi save: đơn giản nhưng có khoảng hở
-   giữa database commit và broker publish.
-2. Publish trước khi save: có thể phát event cho order rollback.
-3. Distributed transaction: không phù hợp với hạ tầng broker
-   và vận hành hiện tại.
+1. Publish directly after save: simple yet leaves a gap between
+   database commit and broker publish.
+2. Publish before save: risks emitting events for rolled-back orders.
+3. Distributed transactions: ill-suited to current broker
+   infrastructure and operations.
 
 ## Consequences
 
 Positive:
-- Order và event intent được commit cùng nhau.
-- Publisher có thể retry khi broker tạm thời lỗi.
+- Order and event intent commit together.
+- Publisher can retry during temporary broker outages.
 
 Negative:
-- Thêm bảng outbox, publisher nền và quy trình dọn dữ liệu.
-- Event có thể được giao nhiều lần.
-- Có độ trễ giữa commit order và consumer xử lý.
-- Cần theo dõi backlog, retry và tuổi event pending.
+- Adds outbox table, background publisher, and cleanup process.
+- Events may be delivered multiple times.
+- Adds latency between order commit and consumer handling.
+- Requires monitoring backlog, retries, and pending event age.
 
 ## Verification
 
-- Integration test: rollback order thì outbox event cũng rollback.
-- Integration test: publisher retry khi broker lỗi.
-- Consumer test: cùng eventId không tạo tác dụng phụ lặp.
+- Integration test: rolling back order also rolls back outbox event.
+- Integration test: publisher retries when broker fails.
+- Consumer test: same eventId causes no duplicate side effects.
 - Metrics: pending count, oldest pending age, publish failures.
 
 ## Revisit when
 
-- Chuyển database hoặc message broker.
-- Yêu cầu latency/event ordering thay đổi đáng kể.
-- Hạ tầng hỗ trợ một cơ chế atomic publish khác có lợi ích rõ ràng.
+- Changing database or message broker.
+- Latency/event-ordering requirements change substantially.
+- Infrastructure supports another atomic publish mechanism with clear benefits.
 ```
 
-ADR trên có thể ngắn hơn hoặc dài hơn tùy rủi ro. Điểm quan trọng là nó lưu **quyết định, lý do, đánh đổi và cách kiểm chứng**, không sao chép toàn bộ code hoặc mọi comment trong PR.
+The ADR above can be shorter or longer depending on risk. What matters is preserving **decision, rationale, trade-offs, and verification**, rather than copying full code or every PR comment.
 
-### 6.1. Kiểm thử nào hỗ trợ quyết định này?
+### 6.1. Which Tests Support This Decision?
 
-| Kiểm thử | Điều cần xác minh |
+| Test | What to Verify |
 | --- | --- |
-| **Unit test OrderService** | Service yêu cầu lưu order và append event theo hợp đồng |
-| **Integration test transaction** | Khi transaction rollback, cả order và outbox event đều không tồn tại |
-| **Publisher integration test** | Event pending được publish; lỗi broker dẫn đến retry theo chính sách |
-| **Consumer test** | Event trùng không tạo tác dụng phụ lặp |
-| **Concurrency test** | Nhiều publisher/consumer không claim hoặc áp dụng cùng công việc sai cách |
-| **System/operational test** | Backlog được quan sát, publisher có thể phục hồi và xử lý dữ liệu tồn đọng |
+| **OrderService unit test** | Service requests saving order and appending event per contract |
+| **Transaction integration test** | When transaction rolls back, neither order nor outbox row exists |
+| **Publisher integration test** | Pending events get published; broker errors trigger retries per policy |
+| **Consumer test** | Duplicate events create no duplicate side effects |
+| **Concurrency test** | Multiple publishers/consumers do not claim or apply the same work improperly |
+| **System/operational test** | Backlog is observable; publisher can recover and drain backlogs |
 
-Unit test với mock có thể xác nhận thứ tự lời gọi, nhưng không chứng minh database rollback thật. **Quyết định được ghi trong ADR phải liên kết tới loại kiểm chứng phù hợp với rủi ro của nó.**
+Unit tests with mocks can confirm call order, yet cannot prove real database rollback. **Decisions recorded in an ADR must link to verification matching their risks.**
 
-## 7. Liên kết quyết định với code review, code và test
+## 7. Linking Decisions to Code Reviews, Code, and Tests
 
-ADR không nên là một tài liệu nằm riêng mà không ai tìm thấy. Khi một PR đưa ra hoặc hiện thực hóa quyết định, cần tạo đường liên kết hai chiều.
+ADRs should not sit isolated where no one finds them. When a PR introduces or implements a decision, establish two-way links.
 
-### 7.1. Trong pull request
+### 7.1. Inside Pull Requests
 
-Mô tả PR có thể nêu:
+The PR description can state:
 
-- Quyết định mới nào được đưa ra?
-- ADR nào được tạo hoặc cập nhật?
-- Phạm vi implementation trong PR này là gì?
-- Phần nào còn nằm trong PR sau?
-- Test nào kiểm chứng các hệ quả quan trọng?
-- Rủi ro hoặc giả định nào cần reviewer xác nhận?
+- What new decision is being made?
+- Which ADR is created or updated?
+- What is the implementation scope in this PR?
+- Which parts remain for later PRs?
+- Which tests verify key consequences?
+- Which risks or assumptions need reviewer confirmation?
 
-Ví dụ:
+Example:
 
 ```markdown
 ## Decision
 
-Dùng transactional outbox cho OrderCreated.
+Use transactional outbox for OrderCreated.
 ADR: docs/adr/ADR-004-transactional-outbox.md
 
 ## Scope
 
-- Ghi order và outbox event trong cùng transaction.
-- Thêm publisher retry theo cấu hình hiện tại.
-- Consumer deduplicate theo eventId.
+- Write order and outbox event in the same transaction.
+- Add publisher retry per current config.
+- Consumer deduplicates by eventId.
 
 ## Verification
 
-- Integration test rollback transaction.
+- Transaction rollback integration test.
 - Publisher retry test.
 - Consumer duplicate-event test.
 
 ## Follow-up
 
-- Dashboard cho oldest pending event.
-- Quy trình xử lý dead-letter event.
+- Dashboard for oldest pending event.
+- Dead-letter event handling process.
 ```
 
-Đây là ví dụ mô tả PR. Nếu dashboard hoặc dead-letter workflow chưa có trong PR, phải ghi rõ là **follow-up chưa hoàn tất**, không làm người review hiểu nhầm đã được triển khai.
+This is a PR description template. If dashboards or dead-letter workflows are not yet in this PR, clearly label them as **incomplete follow-ups**, never misleading reviewers into thinking they are already deployed.
 
-### 7.2. Trong mã nguồn
+### 7.2. Inside Source Code
 
-Một comment ngắn gần code có thể trỏ tới ADR khi lý do không thể suy ra trực tiếp:
+A brief inline comment can point to an ADR when rationale cannot be inferred directly:
 
 ```java
-// Order và outbox event phải nằm trong cùng DB transaction.
-// Lý do và các đánh đổi: ADR-004.
+// Order and outbox event must share the same DB transaction.
+// Rationale and trade-offs: ADR-004.
 orders.save(order);
 outbox.append(event);
 ```
 
-Comment nên giải thích **điều kiện quan trọng tại chỗ** và dẫn đến bản ghi đầy đủ. Không cần lặp toàn bộ bối cảnh ADR trong từng file.
+Comments should explain the **local critical invariant** and point to the full record. Do not repeat entire ADR context in every file.
 
-Nếu code tự giải thích được, không cần thêm comment chỉ để nhắc rằng ADR tồn tại. Liên kết trong tài liệu module hoặc PR cũng có thể đủ.
+If code is self-explanatory, do not add comments solely to announce an ADR exists. Links inside module docs or PRs may suffice.
 
-### 7.3. Liên kết tới test
+### 7.3. Linking to Tests
 
-ADR nên chỉ tới tên test hoặc đường dẫn test ổn định khi có thể. Khi test đổi tên, cập nhật liên kết để người đọc không mất dấu bằng chứng.
+ADRs should point to stable test names or paths whenever possible. When tests are renamed, update links so readers do not lose track of evidence.
 
-Không nên ghi “đã kiểm thử đầy đủ” mà không nói kiểm thử gì. Một bản ghi tốt chỉ rõ **kiểm tra nào hỗ trợ giả thiết nào**, và phần nào còn được xác minh bằng vận hành.
+Never write “fully tested” without stating what was tested. A good record specifies **which checks support which assumptions**, and what remains verified operationally.
 
-## 8. Phân biệt quyết định, yêu cầu, hướng dẫn và chi tiết triển khai
+## 8. Distinguishing Decisions, Requirements, Guidelines, and Implementation Details
 
-Một hệ thống có nhiều loại tài liệu. Đưa tất cả vào ADR khiến tài liệu dài và khó bảo trì.
+A system has multiple kinds of docs. Stuffing everything into ADRs makes them long and hard to maintain.
 
-| Loại thông tin | Nơi phù hợp thường gặp | Ví dụ |
+| Information Type | Common Appropriate Home | Example |
 | --- | --- | --- |
-| **Quyết định kỹ thuật lâu dài** | ADR/decision record | Dùng outbox cho event phát sau transaction |
-| **Yêu cầu sản phẩm** | Product requirement/specification | Đơn đã commit phải phát thông báo tạo đơn |
-| **Hợp đồng giao tiếp** | OpenAPI, AsyncAPI, schema, contract docs | Tên event, trường bắt buộc, version |
-| **Cách vận hành** | Runbook | Kiểm tra backlog và xử lý publisher bị dừng |
-| **Chi tiết một thay đổi** | PR description/diff | Thêm repository method, đổi tên biến |
-| **Lý do cục bộ** | Comment gần code | Không đổi thứ tự hai thao tác vì cùng transaction |
-| **Hành vi được bảo vệ** | Test | Rollback phải xóa cả order và outbox row |
+| **Long-term engineering decision** | ADR / decision record | Use outbox for events emitted after transaction |
+| **Product requirement** | Product requirement/specification | Committed orders must emit order-created notification |
+| **Interface contract** | OpenAPI, AsyncAPI, schemas, contract docs | Event name, required fields, versions |
+| **Operational procedures** | Runbook | Check backlog and recover stalled publisher |
+| **Single-change details** | PR description/diff | Add repository method, rename variable |
+| **Local rationale** | Comment near code | Do not reorder two statements because they share a transaction |
+| **Guarded behavior** | Tests | Rollback must remove both order and outbox row |
 
-ADR có thể liên kết đến những nguồn trên nhưng không thay thế chúng. Ví dụ ADR nói chọn at-least-once delivery; hợp đồng event vẫn cần định nghĩa schema, còn runbook phải mô tả cách xử lý backlog thực tế.
+ADRs can link to those sources without replacing them. For instance, an ADR states at-least-once delivery; event contracts still define schemas, and runbooks describe handling real backlogs.
 
-## 9. Ghi quyết định khi có nhiều nhóm và nhiều hệ thống
+## 9. Recording Decisions Across Multiple Teams and Systems
 
-Khi một quyết định ảnh hưởng tới nhiều đội, cần làm rõ **ai được quyền quyết định, ai cần tham vấn và ai chịu trách nhiệm triển khai hệ quả**.
+When a decision affects multiple teams, clarify **who holds decision authority, who must be consulted, and who owns implementing consequences**.
 
-### 9.1. Phân biệt người đề xuất, người quyết định và người sở hữu
+### 9.1. Separating Proposer, Decision Maker, and Owner
 
-- **Người đề xuất:** Chuẩn bị phương án, bằng chứng và đánh đổi.
-- **Người quyết định:** Cá nhân/nhóm có thẩm quyền chấp nhận hướng đi theo cơ chế tổ chức.
-- **Người triển khai:** Thực hiện thay đổi và các kiểm tra.
-- **Người vận hành/consumer:** Chịu ảnh hưởng từ hợp đồng và cần được thông báo hoặc tham gia review.
-- **Người sở hữu lâu dài:** Theo dõi điều kiện xem lại và đảm bảo tài liệu còn đúng.
+- **Proposer:** Prepares options, evidence, and trade-offs.
+- **Decision maker:** Person/team authorized to approve direction per organizational structure.
+- **Implementer:** Builds changes and verification checks.
+- **Operator / consumer:** Impacted by the contract and needs notification or review participation.
+- **Long-term owner:** Tracks revisit conditions and keeps docs accurate.
 
-Một người có thể đảm nhiệm nhiều vai trò, nhưng bản ghi nên tránh ngụ ý rằng **người mở PR tự động có quyền quyết định mọi thay đổi liên hệ thống**.
+One person may wear multiple hats, yet records must avoid implying that **opening a PR automatically grants authority over cross-system changes**.
 
-### 9.2. Ghi rõ phạm vi áp dụng
+### 9.2. Explicitly Stating Applicable Scope
 
-Ví dụ:
+Examples:
 
-- “Tất cả sự kiện nghiệp vụ phát ra từ Order Service” khác với “chỉ sự kiện OrderCreated trong giai đoạn đầu”.
-- “Mọi API công khai” khác với “API nội bộ của một module”.
-- “Mọi dữ liệu khách hàng” khác với “bản ghi cache phục vụ gợi ý”.
+- “All domain events emitted by Order Service” vs. “only OrderCreated in the initial phase.”
+- “All public APIs” vs. “one module's internal API.”
+- “All customer data” vs. “recommendation cache records.”
 
-Phạm vi rõ giúp nhóm sau tránh mở rộng một quyết định vượt khỏi bối cảnh ban đầu.
+Clear scope keeps future teams from stretching a decision beyond its original context.
 
-### 9.3. Khi chưa đạt đồng thuận
+### 9.3. When Consensus Is Not Yet Reached
 
-Không nên ghi một quyết định là `Accepted` khi các bên có thẩm quyền chưa thống nhất. Có thể:
+Do not mark a decision `Accepted` before authorized stakeholders agree. You can:
 
-1. Ghi ADR ở trạng thái `Proposed`.
-2. Liệt kê câu hỏi còn mở và bằng chứng cần thu thập.
-3. Ghi người chịu trách nhiệm và thời điểm quyết định.
-4. Nếu cần thử nghiệm, mô tả phạm vi, tiêu chí thành công và cách kết thúc thử nghiệm.
-5. Chuyển sang `Accepted` hoặc `Rejected` sau khi có quyết định thật.
+1. Record the ADR as `Proposed`.
+2. List open questions and evidence to collect.
+3. Name the owner and decision deadline.
+4. If an experiment is needed, state scope, success criteria, and exit rules.
+5. Transition to `Accepted` or `Rejected` once a real decision is made.
 
-Nếu nhóm đã triển khai tạm một giải pháp để giảm rủi ro, hãy nói rõ **đây là biện pháp tạm thời**, ai chấp nhận và điều kiện thay thế. Không nên để trạng thái thử nghiệm bị hiểu thành chuẩn lâu dài.
+If the team temporarily deployed a workaround to reduce risk, state plainly **this is temporary**, who approved it, and replacement conditions. Never let experimental state pass as a long-term standard.
 
-## 10. Quyết định có thể đảo ngược và quyết định khó đảo ngược
+## 10. Reversible vs. Hard-to-Reverse Decisions
 
-Mức độ khó đảo ngược là một yếu tố quan trọng để xác định mức ghi chép cần thiết.
+Reversibility is a key factor in deciding how much documentation is needed.
 
-| Loại | Ví dụ | Cách ghi phù hợp |
+| Kind | Example | Appropriate Recording |
 | --- | --- | --- |
-| **Dễ đảo ngược** | Chọn một helper nội bộ hoặc thay tên class | Có thể chỉ cần PR/test nếu phạm vi hẹp |
-| **Đảo ngược có chi phí** | Chọn thư viện serialization dùng ở nhiều module | Ghi lựa chọn, version, khả năng tương thích và chi phí thay |
-| **Khó đảo ngược** | Chọn database, partition key hoặc event contract công khai | ADR rõ bối cảnh, lựa chọn, migration và hệ quả dài hạn |
-| **Gần như không thể đảo ngược** | Công bố dữ liệu ra bên ngoài, thay đổi định danh công khai hoặc xóa dữ liệu không thể phục hồi | Đánh giá rủi ro, phê duyệt phù hợp, kế hoạch bảo vệ dữ liệu và hồ sơ quyết định đầy đủ |
+| **Easily reversible** | Choosing an internal helper or renaming a class | PR/tests alone may suffice if narrow scope |
+| **Costly to reverse** | Choosing a serialization library used across modules | Record choice, version, compatibility, and replacement cost |
+| **Hard to reverse** | Choosing a database, partition key, or public event contract | ADR detailing context, options, migration, and long-term impact |
+| **Nearly irreversible** | Publishing data externally, changing public IDs, or irreversible data deletion | Risk review, proper approvals, data-protection plan, and complete decision record |
 
-Một quyết định dễ đảo ngược không có nghĩa không cần ghi nếu nó ảnh hưởng nhiều nhóm. Ngược lại, quyết định khó đảo ngược cần **nhiều bằng chứng và review hơn**, kể cả khi chỉ tác động một thành phần.
+An easily reversible decision may still need recording if it impacts many teams. Conversely, hard-to-reverse decisions demand **more evidence and review**, even if touching only one component.
 
-### 10.1. Dùng thử nghiệm có giới hạn để giảm bất định
+### 10.1. Bounded Experiments to Reduce Uncertainty
 
-Nếu chưa biết một giải pháp có đáp ứng tải hay không, có thể ghi một **spike/prototype decision**:
+If it is unclear whether an option handles expected load, record a **spike/prototype decision**:
 
-- Giả thuyết cần kiểm chứng.
-- Môi trường và workload thử nghiệm.
-- Tiêu chí đo.
-- Giới hạn thời gian/phạm vi.
-- Kết quả và điều kiện chấp nhận hoặc loại bỏ.
-- Cách dọn prototype nếu không được chọn.
+- Hypothesis to verify.
+- Test environment and workload.
+- Measurement criteria.
+- Time/scope limits.
+- Results and acceptance or rejection conditions.
+- How to clean up the prototype if rejected.
 
-Một kết quả benchmark trên máy cá nhân không tự chứng minh production đạt mục tiêu. ADR nên ghi **điều kiện đo và giới hạn**, không chỉ ghi một con số.
+A benchmark on a personal laptop does not automatically prove production targets are met. ADRs should record **measurement conditions and limits**, not just a single number.
 
-## 11. Quản lý quyết định cũ khi hệ thống thay đổi
+## 11. Managing Old Decisions as Systems Change
 
-Một bản ghi quyết định có thể trở nên lỗi thời vì:
+A decision record can become obsolete because:
 
-- Nhu cầu sản phẩm đổi.
-- Lưu lượng tăng vượt giả định.
-- Một công nghệ được thay thế hoặc ngừng hỗ trợ.
-- Hợp đồng với đối tác thay đổi.
-- Một rủi ro mới xuất hiện.
-- Cách triển khai thực tế đã khác với quyết định ban đầu.
+- Product needs shift.
+- Traffic grows beyond assumptions.
+- A technology is replaced or deprecated.
+- Partner contracts change.
+- New risks emerge.
+- Actual implementation drifted from the original decision.
 
-Khi đó, không nên âm thầm xóa ADR cũ. Hãy:
+When that happens, never silently delete old ADRs. Instead:
 
-1. Tạo bản ghi mới mô tả bối cảnh mới.
-2. Tham chiếu ADR cũ và nói rõ điều gì không còn đúng.
-3. Ghi quyết định mới cùng các hệ quả.
-4. Đánh dấu ADR cũ là `Superseded` hoặc trạng thái tương đương.
-5. Liên kết PR, migration, test và tài liệu vận hành liên quan.
-6. Cập nhật hướng dẫn hiện hành để người đọc không tiếp tục áp dụng cách cũ.
+1. Create a new record describing the new context.
+2. Reference the old ADR and state what no longer holds.
+3. Record the new decision and its consequences.
+4. Mark the old ADR `Superseded` or equivalent status.
+5. Link related PRs, migrations, tests, and operational docs.
+6. Update current guidelines so readers stop applying the old approach.
 
-### 11.1. Một quyết định cũ không nhất thiết là quyết định sai
+### 11.1. An Outdated Decision Was Not Necessarily a Mistake
 
-Giả sử ADR cũ chọn một message broker vì hệ thống lúc đó có tải nhỏ và nhóm vận hành đã có kinh nghiệm với nó. Hai năm sau, lưu lượng tăng và tổ chức đã chuẩn hóa nền tảng khác. Việc thay broker không chứng minh quyết định cũ vô lý; **bối cảnh đã thay đổi**.
+Suppose an old ADR picked a message broker because traffic was small and ops already knew it. Two years later, load grows and the organization standardizes on another platform. Replacing the broker does not prove the old decision was foolish; **context changed**.
 
-ADR hữu ích khi giúp người đọc hiểu cả hai giai đoạn: tại sao lựa chọn cũ phù hợp lúc đó và yếu tố nào khiến nhóm chuyển hướng.
+ADRs shine when they help readers understand both eras: why the old choice fit back then and what triggered the shift.
 
-### 11.2. Định kỳ xem lại có điều kiện
+### 11.2. Conditional Periodic Review
 
-Không nhất thiết tổ chức một cuộc họp định kỳ để đọc tất cả ADR. Có thể đặt **trigger**:
+You do not need recurring meetings to re-read every ADR. Set **triggers**:
 
-- Trước khi nâng phiên bản major của một nền tảng.
-- Khi metric vượt ngưỡng đã nêu trong ADR.
-- Khi bắt đầu tích hợp một consumer mới.
-- Khi một phụ thuộc bị ngừng hỗ trợ.
-- Khi sự cố cho thấy một giả định không còn đúng.
-- Khi một thay đổi cần đi ngược quyết định hiện hành.
+- Before major-version platform upgrades.
+- When metrics cross thresholds noted in the ADR.
+- When onboarding a new consumer.
+- When a dependency reaches end-of-life.
+- When an incident reveals an assumption no longer holds.
+- When a proposed change needs to go against an active decision.
 
-Cách này giữ ADR có giá trị mà không tạo thêm công việc hành chính không cần thiết.
+This keeps ADRs valuable without creating unnecessary administrative overhead.
 
-## 12. Những sai lầm thường gặp khi ghi quyết định
+## 12. Common Mistakes When Recording Decisions
 
-### 12.1. Chỉ ghi “đã chọn X”
+### 12.1. Recording Only “We Chose X”
 
-Không có bối cảnh và đánh đổi, người đọc không biết lựa chọn giải quyết vấn đề gì. Họ có thể áp dụng X cho một hoàn cảnh khác dù các giả định đã khác.
+Without context and trade-offs, readers do not know what problem the choice solved. They may apply X to a different situation whose assumptions differ.
 
-### 12.2. Ghi lại mọi dòng code review
+### 12.2. Logging Every Line of Code Review
 
-ADR không phải transcript của cuộc trò chuyện. Chỉ lưu quyết định có ảnh hưởng lâu dài, kết quả và lý do cần nhớ. Các trao đổi cục bộ có thể ở PR.
+An ADR is not a chat transcript. Capture only lasting decisions, outcomes, and rationale worth remembering. Local exchanges stay in the PR.
 
-### 12.3. Ghi giải pháp như một chân lý vĩnh viễn
+### 12.3. Writing Decisions as Eternal Truths
 
-Quyết định luôn phụ thuộc bối cảnh. Hãy ghi giả định, giới hạn và trigger xem lại thay vì viết “đây là cách duy nhất đúng”.
+Decisions always depend on context. Document assumptions, limits, and review triggers instead of writing “this is the one true way.”
 
-### 12.4. Bỏ qua phương án bị loại
+### 12.4. Omitting Rejected Options
 
-Khi người khác đề xuất lại phương án cũ, họ sẽ phải lặp cuộc thảo luận. Ghi ngắn gọn lý do loại bỏ giúp tiết kiệm thời gian và tránh quên một rủi ro đã biết.
+When someone later re-proposes an old option, the team repeats the entire debate. Briefly noting rejection reasons saves time and prevents forgetting known risks.
 
-### 12.5. Không ghi hệ quả tiêu cực
+### 12.5. Hiding Negative Consequences
 
-Outbox thêm publisher, retry và xử lý duplicate; cache thêm rủi ro dữ liệu cũ; thư viện chung thêm coupling phiên bản. Nếu không ghi, nhóm sau có thể tưởng đây là lỗi triển khai thay vì chi phí đã chấp nhận.
+Outbox adds publishers, retries, and duplicate handling; caching adds stale-data risks; shared libraries add version coupling. Without documenting them, future teams may mistake accepted costs for implementation bugs.
 
-### 12.6. Đặt ADR ở nơi khó tìm
+### 12.6. Hiding ADRs Where Nobody Finds Them
 
-Một thư mục không có quy ước, không có index hoặc không liên kết từ PR khiến ADR ít được dùng. Nên thống nhất vị trí, tên file, ID và cách liên kết trong repository.
+An undocumented folder, missing index, or unlinked PRs make ADRs invisible. Standardize location, filenames, IDs, and linking conventions inside the repository.
 
-### 12.7. Sửa ADR cũ để xóa lịch sử
+### 12.7. Overwriting Old ADRs and Erasing History
 
-Thay nội dung cũ bằng quyết định mới làm mất lý do của giai đoạn trước. Tạo ADR thay thế và liên kết trạng thái giúp lịch sử có thể kiểm tra.
+Replacing old content with new decisions deletes rationale from the earlier era. Create superseding ADRs and link statuses to keep history auditable.
 
-### 12.8. Ghi quyết định chưa được phê duyệt như đã chấp nhận
+### 12.8. Marking Unapproved Decisions as Accepted
 
-Trạng thái phải phản ánh thực tế. `Proposed` và `Accepted` có ý nghĩa khác nhau, đặc biệt khi nhiều nhóm bị ảnh hưởng.
+Statuses must reflect reality. `Proposed` and `Accepted` mean different things, especially when multiple teams are impacted.
 
-### 12.9. Lặp tài liệu thay vì liên kết
+### 12.9. Duplicating Documentation Instead of Linking
 
-Nếu ADR sao chép toàn bộ schema, runbook và API docs, các bản sao dễ lệch nhau. ADR nên ghi **lý do và quyết định**, rồi trỏ đến nguồn chi tiết có thẩm quyền.
+Copying full schemas, runbooks, and API docs into ADRs guarantees drift. ADRs should record **rationale and decisions**, pointing to authoritative sources for details.
 
-### 12.10. Không nói ai chịu trách nhiệm xem lại
+### 12.10. Omitting Who Owns Reviewing
 
-Một quyết định có trigger nhưng không có owner có thể không bao giờ được đánh giá. Ghi nhóm hoặc vai trò sở hữu, không nhất thiết phải ghi tên cá nhân cố định.
+A decision with triggers yet no owner may never be re-evaluated. Record owning team or role, not necessarily a fixed individual name.
 
-### 12.11. Gắn ADR vào mọi PR cho đủ thủ tục
+### 12.11. Attaching an ADR to Every PR as Paperwork
 
-Nếu mỗi thay đổi nhỏ đều cần một ADR, nhóm có thể tạo hàng loạt tài liệu rỗng hoặc lặp lại cùng một quyết định. Hãy tái sử dụng ADR hiện hành và chỉ tạo mới khi có quyết định mới hoặc quyết định cũ thay đổi.
+If every tiny change needs a new ADR, the team produces empty boilerplate or repeats the same decision. Reuse existing ADRs and create new ones only when a new decision arises or an existing one changes.
 
-### 12.12. Nghĩ ADR thay thế kiểm thử
+### 12.12. Assuming an ADR Replaces Testing
 
-Một ADR nói consumer phải idempotent không chứng minh code đã idempotent. Cần test, ràng buộc dữ liệu và quan sát để xác minh triển khai.
+An ADR stating consumers must be idempotent does not prove code is idempotent. Tests, data constraints, and observability are still required to verify implementation.
 
-## 13. Quy trình ghi quyết định ngay trong code review
+## 13. Decision-Recording Workflow Inside Code Review
 
-Một quy trình gọn có thể thực hiện như sau:
+A streamlined process can work as follows:
 
-1. **Nhận diện câu hỏi có phạm vi dài hạn.** Reviewer phát hiện thay đổi ảnh hưởng hợp đồng, nhiều module, dữ liệu, bảo mật hoặc vận hành.
-2. **Xác định người có thẩm quyền.** Ai sở hữu hệ thống/quy tắc? Ai là consumer chịu ảnh hưởng?
-3. **Nêu bối cảnh và ràng buộc.** Tách sự thật đã xác minh khỏi giả định.
-4. **So sánh các lựa chọn khả thi.** Nêu lợi ích, chi phí và lý do loại bỏ.
-5. **Thống nhất quyết định và phạm vi.** Chưa đồng thuận thì để `Proposed`, không giả định đã được chấp nhận.
-6. **Ghi ADR/decision record.** Một quyết định chính cho mỗi bản ghi; giữ ngắn gọn nhưng đủ hệ quả.
-7. **Liên kết với PR và bằng chứng.** Code, test, migration, metric và runbook có liên quan.
-8. **Review việc thực thi.** Xác nhận code thực tế phản ánh quyết định và các hệ quả quan trọng được xử lý.
-9. **Đặt điều kiện xem lại.** Ghi trigger, owner hoặc dấu hiệu cho biết quyết định không còn phù hợp.
-10. **Cập nhật trạng thái sau này.** Khi thay đổi, tạo quyết định thay thế và giữ lịch sử.
+1. **Spot questions with long-term scope.** Reviewers notice changes affecting contracts, multiple modules, data, security, or ops.
+2. **Identify authorized owners.** Who owns the system/rule? Who are affected consumers?
+3. **State context and constraints.** Separate verified facts from assumptions.
+4. **Compare feasible options.** List benefits, costs, and rejection reasons.
+5. **Align on decision and scope.** Keep `Proposed` if unaligned; never assume approval.
+6. **Write ADR / decision record.** One main decision per record; concise yet complete on consequences.
+7. **Link to PR and evidence.** Code, tests, migrations, metrics, and related runbooks.
+8. **Review execution.** Confirm code reflects the decision and key consequences are handled.
+9. **Set revisit triggers.** Note triggers, owner, or signals showing the decision no longer fits.
+10. **Update status later.** When replaced, write a superseding decision and preserve history.
 
-### 13.1. Sơ đồ luồng quyết định
+### 13.1. Decision Flow Diagram
 
 ```mermaid
 flowchart TD
-    A["Thay đổi xuất hiện trong PR"] --> B{"Có quyết định ảnh hưởng vượt phạm vi PR?"}
-    B -->|"Không"| C["Ghi trong diff/comment/test nếu cần"]
-    B -->|"Có"| D["Xác định bối cảnh, owner và consumer"]
-    D --> E["So sánh phương án và đánh đổi"]
-    E --> F{"Đã có đồng thuận?"}
-    F -->|"Chưa"| G["Ghi Proposed + câu hỏi mở"]
-    F -->|"Có"| H["Ghi ADR Accepted"]
-    G --> I["Thu thập bằng chứng / thử nghiệm"]
+    A["Change appears in PR"] --> B{"Decision impacts beyond PR scope?"}
+    B -->|"No"| C["Record in diff/comments/tests if needed"]
+    B -->|"Yes"| D["Identify context, owners, and consumers"]
+    D --> E["Compare options and trade-offs"]
+    E --> F{"Consensus reached?"}
+    F -->|"Not yet"| G["Record Proposed + open questions"]
+    F -->|"Yes"| H["Record ADR Accepted"]
+    G --> I["Gather evidence / run experiment"]
     I --> F
-    H --> J["Liên kết code, test, PR, runbook"]
-    J --> K["Theo dõi trigger và xem lại khi cần"]
+    H --> J["Link code, tests, PR, runbook"]
+    J --> K["Monitor triggers and revisit as needed"]
 ```
 
-Không phải mọi PR phải đi hết sơ đồ này. Nếu quyết định đã tồn tại, PR có thể chỉ **tham chiếu ADR hiện hành và chứng minh implementation tuân thủ**.
+Not every PR runs through this entire diagram. If a decision already exists, the PR may simply **reference the active ADR and prove implementation compliance**.
 
-## 14. Checklist cho reviewer và người viết ADR
+## 14. Checklist for Reviewers and ADR Authors
 
-Khi một thay đổi tạo ra quyết định có ảnh hưởng dài hạn, hãy kiểm tra:
+When a change creates a decision with long-term impact, check:
 
-1. **Quyết định cụ thể là gì?** Có thể diễn đạt trong một câu không?
-2. **Phạm vi áp dụng ở đâu?** Module, service, API, dữ liệu hoặc toàn hệ thống?
-3. **Bối cảnh nào dẫn tới lựa chọn?** Yêu cầu, giới hạn và giả định đã rõ chưa?
-4. **Ai sở hữu quyết định?** Các nhóm/consumer liên quan đã được tham vấn chưa?
-5. **Có lựa chọn thay thế thực tế nào?** Vì sao không chọn chúng?
-6. **Đánh đổi tiêu cực đã được ghi chưa?** Chi phí mới, giới hạn, retry, vận hành, coupling?
-7. **Hệ quả bảo mật và dữ liệu đã rõ chưa?** Quyền, retention, privacy, migration?
-8. **Hợp đồng bên ngoài có thay đổi không?** API, event, schema và compatibility?
-9. **Có bằng chứng xác minh không?** Test, metric, benchmark, rollout hoặc quan sát?
-10. **Điều kiện xem lại là gì?** Trigger có thể nhận biết và owner có rõ?
-11. **ADR đã liên kết với PR/code/test chưa?** Người đọc có thể lần theo từ quyết định đến implementation?
-12. **Trạng thái có chính xác không?** Proposed, Accepted hay Superseded?
-13. **Tài liệu có lặp nguồn có thẩm quyền không?** Có thể liên kết đến schema/runbook thay vì sao chép?
-14. **Người mới có hiểu lý do sau sáu tháng không?** Nếu không, còn thiếu bối cảnh hay hệ quả nào?
+1. **What is the concrete decision?** Can it be stated in one sentence?
+2. **Where does it apply?** Module, service, API, data, or whole system?
+3. **What context led to it?** Are requirements, limits, and assumptions clear?
+4. **Who owns the decision?** Have affected teams/consumers been consulted?
+5. **What realistic alternatives existed?** Why were they rejected?
+6. **Are negative trade-offs recorded?** New costs, limits, retries, ops, coupling?
+7. **Are security and data consequences clear?** Permissions, retention, privacy, migrations?
+8. **Do external contracts change?** APIs, events, schemas, and compatibility?
+9. **Is there verification evidence?** Tests, metrics, benchmarks, rollout, or observations?
+10. **What are the revisit conditions?** Are triggers recognizable and owners clear?
+11. **Is the ADR linked to PR/code/tests?** Can readers trace from decision to implementation?
+12. **Is status accurate?** Proposed, Accepted, or Superseded?
+13. **Does it duplicate authoritative sources?** Can it link to schemas/runbooks instead of copying?
+14. **Will a newcomer understand why in six months?** If not, what context or consequence is missing?
 
-Một nhận xét review hữu ích có thể viết:
+A helpful review comment might read:
 
-> “Thay đổi này khiến order và event cần được commit cùng nhau, nhưng broker không tham gia transaction database. Vì quyết định outbox sẽ ảnh hưởng publisher, consumer và retry ở các PR sau, đề nghị ghi ADR nêu rõ lựa chọn, khả năng giao trùng, idempotency và cách theo dõi backlog.”
+> “This change requires orders and events to commit together, yet the broker does not participate in the DB transaction. Because choosing outbox will govern publishers, consumers, and retries in future PRs, please record an ADR covering alternatives, duplicate delivery, idempotency, and backlog monitoring.”
 
-Nhận xét này nêu **vấn đề, phạm vi tác động và nội dung cần ghi**, thay vì yêu cầu tạo tài liệu chỉ vì quy trình.
+This comment states **the problem, impact scope, and content to record**, rather than demanding documentation for bureaucracy's sake.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Câu 1.** Một PR đổi tên biến local và trích xuất một helper thuần. Có nhất thiết tạo ADR không?
+**Question 1.** A PR renames a local variable and extracts a pure helper. Is an ADR necessary?
 
-*Gợi ý:* Thường không. Diff và test đủ để giải thích thay đổi cục bộ; ADR chỉ cần khi có quyết định vượt phạm vi và tạo ảnh hưởng lâu dài.
+*Hint:* Usually not. Diff and tests sufficiently explain local changes; ADRs are for decisions extending beyond scope with lasting impact.
 
-**Câu 2.** Vì sao ghi “đã chọn transactional outbox” chưa đủ?
+**Question 2.** Why is writing “chose transactional outbox” insufficient?
 
-*Gợi ý:* Người đọc cần biết vấn đề dual-write, các lựa chọn bị loại, hệ quả retry/duplicate, độ trễ, vận hành và cách kiểm chứng.
+*Hint:* Readers need to know the dual-write problem, rejected options, retry/duplicate consequences, latency, operations, and verification approach.
 
-**Câu 3.** Một ADR có trạng thái `Proposed` nhưng code đã được triển khai cho một phần lưu lượng. Cần làm rõ điều gì?
+**Question 3.** An ADR has status `Proposed` yet code is already deployed to part of traffic. What needs clarifying?
 
-*Gợi ý:* Phải nói đây là thử nghiệm/biện pháp tạm thời, ai chấp nhận rủi ro, phạm vi rollout và tiêu chí quyết định cuối. Không để trạng thái đề xuất bị hiểu thành quyết định chính thức.
+*Hint:* State explicitly it is a temporary experiment/measure, who accepted the risk, rollout scope, and final decision criteria. Never let proposed status be mistaken for an official decision.
 
-**Câu 4.** Publisher gửi event thành công nhưng không nhận được acknowledgement. Vì sao ADR outbox cần đề cập consumer idempotency?
+**Question 4.** Publisher sends an event successfully yet misses the acknowledgement. Why must an outbox ADR mention consumer idempotency?
 
-*Gợi ý:* Publisher có thể gửi lại vì không biết lần trước broker đã nhận chưa. Consumer cần xử lý event trùng theo idempotency key hoặc cơ chế tương đương.
+*Hint:* The publisher may resend because it does not know whether the broker received the prior attempt. Consumers must handle duplicate events using an idempotency key or equivalent mechanism.
 
-**Câu 5.** Khi một ADR cũ không còn phù hợp, có nên xóa file và viết lại nội dung mới vào cùng chỗ không?
+**Question 5.** When an old ADR no longer fits, should you delete the file and write the new content in its place?
 
-*Gợi ý:* Thường không. Tạo ADR mới tham chiếu ADR cũ, đánh dấu cũ là `Superseded` để giữ lịch sử và lý do thay đổi.
+*Hint:* Usually not. Create a new ADR referencing the old ADR, mark the old one `Superseded` to preserve history and rationale for change.
 
-**Câu 6.** Một quyết định chỉ ảnh hưởng một module nhưng làm thay đổi schema database và khó rollback. Có đáng ghi ADR không?
+**Question 6.** A decision affects only one module yet alters database schema and is hard to roll back. Is it worth an ADR?
 
-*Gợi ý:* Có thể rất đáng. Phạm vi module nhỏ không làm mất tính khó đảo ngược hoặc hệ quả dữ liệu.
+*Hint:* Very likely yes. Small module scope does not erase irreversibility or data consequences.
 
-**Câu 7.** ADR ghi consumer phải idempotent. Chỉ đọc ADR có thể kết luận implementation đã bảo đảm điều đó không?
+**Question 7.** An ADR states consumers must be idempotent. Can reading only the ADR prove the implementation guarantees it?
 
-*Gợi ý:* Không. Cần code, test duplicate-event, ràng buộc transaction/unique key và kiểm tra concurrency phù hợp.
+*Hint:* No. You need code, duplicate-event tests, transaction/unique-key constraints, and proper concurrency checks.
 
-**Câu 8.** Hai nhóm chưa đồng thuận về message broker. Nhóm triển khai một thử nghiệm có giới hạn. Nên ghi trạng thái và thông tin nào?
+**Question 8.** Two teams disagree on a message broker. The team runs a bounded experiment. What status and details should be recorded?
 
-*Gợi ý:* Ghi `Proposed` hoặc trạng thái thử nghiệm theo quy ước, giả thuyết, phạm vi, thời gian, tiêu chí đo, owner và điều kiện chấp nhận/loại bỏ.
+*Hint:* Record `Proposed` or experimental status per convention, hypothesis, scope, duration, measurement criteria, owner, and acceptance/rejection criteria.
 
-**Câu 9.** Một quyết định được dùng ở nhiều PR. Mỗi PR có cần sao chép toàn bộ ADR vào mô tả không?
+**Question 9.** One decision applies across multiple PRs. Must each PR copy the entire ADR into its description?
 
-*Gợi ý:* Không. Liên kết tới ADR hiện hành, mô tả phần implementation và bằng chứng riêng của PR. Tránh tạo nhiều bản sao dễ lệch.
+*Hint:* No. Link to the active ADR, describe the PR's specific implementation slice and evidence. Avoid creating drifting copies.
 
-**Câu 10.** ADR ghi rõ publisher retry nhưng không có metric backlog hay runbook. Đây là thiếu sót ở đâu?
+**Question 10.** An ADR notes publisher retries yet lacks backlog metrics or a runbook. Where is the gap?
 
-*Gợi ý:* Hệ quả vận hành đã được nhận diện nhưng chưa có bằng chứng kiểm soát đủ. Cần xác định follow-up, owner và cách quan sát/ứng phó.
+*Hint:* Operational consequences were identified yet operational control evidence is missing. Identify follow-ups, owners, and monitoring/incident response.
 
-**Câu 11.** Một quyết định dễ đảo ngược nhưng ảnh hưởng hợp đồng API của nhiều consumer. Có thể bỏ qua việc ghi lại chỉ vì đổi lại được không?
+**Question 11.** A decision is easily reversible yet affects API contracts of many consumers. Can recording be skipped just because code can roll back?
 
-*Gợi ý:* Không nhất thiết. Số consumer và chi phí phối hợp có thể làm quyết định đáng ghi dù code có thể rollback; cần cân nhắc phạm vi và khả năng tìm lại lý do.
+*Hint:* Not necessarily. Consumer count and coordination cost can make the decision worth recording even if code is reversible; weigh scope and rationale discoverability.
 
-**Câu 12.** Một ADR mô tả mọi class và phương thức của implementation hiện tại. Rủi ro là gì?
+**Question 12.** An ADR describes every class and method of the current implementation. What is the risk?
 
-*Gợi ý:* Tài liệu trùng mã, nhanh lỗi thời và che khuất quyết định. ADR nên giữ bối cảnh, lựa chọn, đánh đổi và hệ quả; chi tiết implementation thuộc code/API docs.
+*Hint:* Duplicated docs that quickly go stale and obscure the decision. ADRs should keep context, options, trade-offs, and consequences; implementation details belong in code/API docs.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Ghi lại quyết định có ảnh hưởng vượt ra ngoài một thay đổi là cách giữ lại lý do và đánh đổi để những người đến sau không phải tự dựng lại lịch sử.** Hãy cân nhắc ADR khi quyết định tạo hợp đồng lâu dài, ảnh hưởng nhiều thành phần, khó đảo ngược hoặc có hệ quả đáng kể về dữ liệu, bảo mật, hiệu năng và vận hành.
+**Recording decisions whose impact extends beyond a single change preserves rationale and trade-offs so future contributors do not have to reconstruct history.** Consider an ADR when a decision establishes long-lived contracts, spans multiple components, is hard to reverse, or carries major consequences for data, security, performance, and operations.
 
-Một bản ghi tốt nêu rõ **bối cảnh, lựa chọn, quyết định, lý do, hệ quả, cách kiểm chứng và điều kiện xem lại**. Liên kết nó với pull request, mã nguồn, test và tài liệu vận hành; cập nhật trạng thái khi quyết định bị thay thế, đồng thời giữ lịch sử. ADR không thay code hay test, nhưng giúp giải thích vì sao code được tổ chức như hiện tại.
+A good record clearly states **context, options, decision, rationale, consequences, verification, and revisit conditions**. Link it to pull requests, source code, tests, and operational docs; update statuses when replaced while preserving history. ADRs do not replace code or tests, yet they explain why code is organized the way it is.
 
-Khi quyết định và bằng chứng được ghi đúng mức, review không chỉ xác nhận một thay đổi riêng lẻ mà còn giúp duy trì **một hệ thống đáng tin cậy, dễ hiểu và dễ thay đổi qua nhiều lần phát triển**.
+When decisions and evidence are recorded at the right level, reviews do more than approve isolated changes—they sustain **a system that stays reliable, understandable, and easy to change across many iterations**.

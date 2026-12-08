@@ -1,112 +1,112 @@
-# Thứ tự toàn phần, thứ tự nhân quả và các sự kiện đồng thời
+# Total Order, Causal Order, and Concurrent Events
 
-Trong hệ phân tán, nhiều máy có thể xử lý sự kiện cùng lúc mà không chia sẻ một đồng hồ hoàn hảo. Một máy nhận được thông điệp muộn hơn chưa chắc sự kiện gửi thông điệp xảy ra muộn hơn theo thời gian thực; hai sự kiện ở hai máy cũng có thể không có quan hệ trước–sau nào có thể suy ra từ thông tin hệ thống. Vì vậy, khi mô tả lịch sử của một hệ thống phân tán, cần phân biệt **thứ tự nhân quả**, **các sự kiện đồng thời** và **thứ tự toàn phần**.
+In a distributed system, multiple machines can process events simultaneously without sharing a perfect clock. A machine receiving a message later does not necessarily mean the send event happened later in real time; two events on two machines may also have no before-and-after relationship deducible from system information. Therefore, when describing the history of a distributed system, one must distinguish **causal order**, **concurrent events**, and **total order**.
 
-Bài học thuộc chương **Thời gian và nhất quán** của module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**. Chủ đề kết nối đồng hồ logic, trao đổi thông điệp, sao chép dữ liệu và cách các node phối hợp để quan sát cùng một lịch sử. Đây là nền tảng để hiểu causal consistency, total-order broadcast, thứ tự ghi trong cơ sở dữ liệu phân tán và sự khác nhau giữa một thứ tự hợp lệ với một thứ tự phản ánh thời gian thực.
+This lesson belongs to the **Time and Consistency** chapter of the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module. The topic connects logical clocks, message passing, data replication, and how nodes coordinate to observe a common history. It lays the groundwork for understanding causal consistency, total-order broadcast, write ordering in distributed databases, and the difference between a valid order and an order reflecting real time.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Định nghĩa quan hệ *happens-before* và xác định khi nào hai sự kiện đồng thời.
-- Phân biệt thứ tự từng tiến trình, thứ tự nhân quả, thứ tự toàn phần và thứ tự thời gian thực.
-- Tính và diễn giải Lamport logical clock.
-- Dùng vector clock để phát hiện quan hệ nhân quả hoặc tính đồng thời.
-- Giải thích causal consistency và vì sao các ghi đồng thời có thể được quan sát theo nhiều thứ tự.
-- Mô tả cách hệ thống tạo thứ tự toàn phần bằng sequencer, consensus hoặc total-order broadcast.
-- Phân biệt total order, sequential consistency và linearizability.
-- Phân tích ví dụ sao chép dữ liệu, nhật ký sự kiện và xử lý xung đột.
+- Define the *happens-before* relation and determine when two events are concurrent.
+- Distinguish per-process order, causal order, total order, and real-time order.
+- Compute and interpret Lamport logical clocks.
+- Use vector clocks to detect causal relationships or concurrency.
+- Explain causal consistency and why concurrent writes can be observed in different orders.
+- Describe how systems establish a total order using a sequencer, consensus, or total-order broadcast.
+- Distinguish total order, sequential consistency, and linearizability.
+- Analyze examples of data replication, event logs, and conflict resolution.
 
-## 1. Vì sao thứ tự sự kiện khó trong hệ phân tán?
+## 1. Why Is Event Ordering Hard in Distributed Systems?
 
-Trong một chương trình chạy trên một máy, CPU và hệ điều hành cung cấp thứ tự thực thi có thể quan sát được trong phạm vi luồng hoặc tiến trình, dù tối ưu hóa và chạy song song làm thứ tự nội bộ phức tạp hơn. Trong hệ phân tán, mỗi node có đồng hồ riêng, độ trễ mạng thay đổi và thông điệp có thể đến trễ, lặp hoặc mất trước khi được truyền lại.
+In a program running on a single machine, the CPU and operating system provide an observable execution order within a thread or process, even though optimizations and parallelism complicate internal ordering. In a distributed system, each node has its own clock, network latency varies, and messages can arrive late, duplicate, or drop before retransmission.
 
-Hãy xét hai node A và B:
+Consider two nodes A and B:
 
-- A cập nhật giá trị một đơn hàng rồi gửi thông báo cho B.
-- B nhận thông báo và tạo bản ghi giao hàng.
-- Một node C đồng thời cập nhật hồ sơ khách hàng mà không trao đổi thông điệp với A hoặc B.
+- A updates an order value and sends a notification to B.
+- B receives the notification and creates a delivery record.
+- Node C concurrently updates a customer profile without exchanging messages with A or B.
 
-Ta có cơ sở để nói cập nhật đơn hàng ở A xảy ra trước hành động ở B vì thông điệp nối hai sự kiện. Nhưng nếu C không có bất kỳ đường thông tin nào liên hệ với hai sự kiện đó, ta không thể kết luận C xảy ra trước hay sau chỉ từ thứ tự cục bộ trên C.
+We have grounds to say the order update on A happened before the action on B because a message connects the two events. However, if C has no communication path linking it to those two events, we cannot determine whether C happened before or after them solely from local order on C.
 
-### 1.1. Đồng hồ vật lý không tạo ra thứ tự tuyệt đối
+### 1.1. Physical Clocks Do Not Create an Absolute Order
 
-Mỗi máy có đồng hồ vật lý riêng. Đồng hồ có thể lệch do sai số bộ dao động, drift, đồng bộ NTP/PTP, điều chỉnh thời gian hoặc khác biệt giữa thời điểm ghi nhận. Nếu máy A ghi timestamp 10:00:00.100 và máy B ghi 10:00:00.090, không thể tự động kết luận sự kiện ở B xảy ra trước sự kiện ở A; độ lệch đồng hồ có thể lớn hơn chênh lệch 10 ms.
+Each machine has its own physical clock. Clocks can diverge due to oscillator tolerances, drift, NTP/PTP sync, manual time adjustments, or differences in when timestamps are recorded. If machine A records timestamp 10:00:00.100 and machine B records 10:00:00.090, one cannot automatically conclude that B's event occurred before A's; clock skew can exceed the 10 ms difference.
 
-Đồng bộ thời gian giúp giảm sai số và hỗ trợ vận hành, nhưng không biến các đồng hồ độc lập thành một đồng hồ toàn cục hoàn hảo. Để biểu diễn quan hệ nhân quả, hệ phân tán thường dùng **đồng hồ logic** và thông tin trao đổi thông điệp thay vì chỉ dựa vào timestamp vật lý.
+Time synchronization reduces errors and aids operations, but does not turn independent clocks into a single perfect global clock. To represent causality, distributed systems typically use **logical clocks** and message-passing metadata rather than relying purely on physical timestamps.
 
-### 1.2. Sự kiện là gì?
+### 1.2. What Is an Event?
 
-Trong bài này, *event* là một hành động có thể xác định trong mô hình hệ thống, chẳng hạn:
+In this lesson, an *event* is an identifiable action in the system model, such as:
 
-- Một tiến trình ghi dữ liệu vào bộ nhớ cục bộ.
-- Một node gửi thông điệp.
-- Một node nhận thông điệp.
-- Một replica áp dụng một cập nhật.
-- Một dịch vụ xác nhận giao dịch.
+- A process writing data to local memory.
+- A node sending a message.
+- A node receiving a message.
+- A replica applying an update.
+- A service confirming a transaction.
 
-Kết luận về thứ tự phụ thuộc vào cách ta xác định sự kiện và mô hình giao tiếp. Một sự kiện có thể được xem là nguyên tử trong mô hình trừu tượng, dù triển khai thực tế gồm nhiều thao tác.
+Conclusions about ordering depend on how we define events and the communication model. An event may be treated as atomic in an abstract model even if the real implementation consists of multiple operations.
 
-## 2. Quan hệ happens-before
+## 2. The Happens-Before Relation
 
-Lamport định nghĩa quan hệ **happens-before**, thường ký hiệu là `a → b`, để mô tả khi nào sự kiện `a` có quan hệ nhân quả đứng trước sự kiện `b`.
+Lamport defined the **happens-before** relation, commonly denoted `a → b`, to describe when event `a` causally precedes event `b`.
 
-Quan hệ này được xây dựng từ ba quy tắc:
+This relation is built from three rules:
 
-1. **Cùng một tiến trình:** nếu hai sự kiện xảy ra trong cùng tiến trình và `a` đứng trước `b` theo thứ tự cục bộ, thì `a → b`.
-2. **Gửi–nhận thông điệp:** nếu `a` là sự kiện gửi một thông điệp và `b` là sự kiện nhận chính thông điệp đó, thì `a → b`.
-3. **Bắc cầu:** nếu `a → b` và `b → c`, thì `a → c`.
+1. **Same process:** if two events occur in the same process and `a` precedes `b` in local order, then `a → b`.
+2. **Message send–receive:** if `a` is the sending of a message and `b` is the receipt of that same message, then `a → b`.
+3. **Transitivity:** if `a → b` and `b → c`, then `a → c`.
 
-Nếu không có quan hệ `a → b` và cũng không có quan hệ `b → a`, hai sự kiện được gọi là **đồng thời** (*concurrent*), ký hiệu `a || b`.
+If neither `a → b` nor `b → a` holds, the two events are called **concurrent**, denoted `a || b`.
 
-### 2.1. Ví dụ trong một tiến trình
+### 2.1. Single-Process Example
 
 ```text
 Process A:
-  a1: đọc cấu hình
-  a2: tính giá trị mới
-  a3: ghi giá trị vào bộ nhớ
+  a1: read config
+  a2: compute new value
+  a3: write value to memory
 
-Thứ tự cục bộ:
+Local order:
   a1 -> a2 -> a3
 ```
 
-Vì các sự kiện nằm trong cùng tiến trình và theo thứ tự chương trình, ta có `a1 → a2`, `a2 → a3` và theo tính bắc cầu `a1 → a3`.
+Because these events are in the same process in program order, we have `a1 → a2`, `a2 → a3`, and by transitivity `a1 → a3`.
 
-### 2.2. Ví dụ qua thông điệp
+### 2.2. Cross-Message Example
 
 ```text
 Process A                         Process B
-  a1: cập nhật đơn hàng
-  a2: gửi thông báo -------------> b1: nhận thông báo
-                                  b2: tạo việc giao hàng
+  a1: update order
+  a2: send notification ---------> b1: receive notification
+                                   b2: create delivery task
 
-Quan hệ:
+Relations:
   a1 -> a2 -> b1 -> b2
 ```
 
-Sự kiện gửi thông điệp xảy ra trước sự kiện nhận thông điệp tương ứng. Vì vậy, mọi sự kiện nhân quả đứng trước thao tác gửi cũng đứng trước thao tác nhận và các sự kiện sau nhận.
+Sending a message happens before receiving that message. Therefore, any event causally preceding the send also precedes the receive and events following the receive.
 
-### 2.3. Không có quan hệ nhân quả nghĩa là đồng thời trong mô hình
+### 2.3. No Causal Link Means Concurrent in the Model
 
 ```text
 Process A                         Process B
-  a1: cập nhật bộ đếm              b1: cập nhật hồ sơ
-  a2: ghi log cục bộ               b2: ghi log cục bộ
+  a1: update counter               b1: update profile
+  a2: write local log              b2: write local log
 
-Không có thông điệp hoặc chuỗi phụ thuộc nối hai tiến trình:
+No message or dependency chain connects the two processes:
   a1 || b1
 ```
 
-“Đồng thời” ở đây không nhất thiết có nghĩa hai thao tác diễn ra đúng cùng một nanosecond. Nó có nghĩa mô hình không có đủ quan hệ nhân quả để xác định thao tác nào đứng trước thao tác kia. Hai sự kiện có thể xảy ra trên hai máy ở thời điểm vật lý khác nhau mà vẫn đồng thời theo quan hệ happens-before.
+"Concurrent" here does not necessarily mean the two operations took place during the exact same nanosecond. It means the model lacks sufficient causal links to determine which operation preceded the other. Two events can occur on two machines at different physical times and still be concurrent under happens-before.
 
-## 3. Thứ tự từng phần và thứ tự toàn phần
+## 3. Partial Order and Total Order
 
-Quan hệ `→` được định nghĩa ở trên là một **thứ tự từng phần nghiêm ngặt** (*strict partial order*): nó có tính bắc cầu và bất phản xạ (không có sự kiện nào xảy ra trước chính nó). Nếu bổ sung trường hợp bằng nhau, ta có quan hệ không nghiêm ngặt `a ≤ b` khi `a = b` hoặc `a → b`; quan hệ này có tính phản xạ, phản đối xứng và bắc cầu.
+The relation `→` defined above is a **strict partial order**: it is transitive and irreflexive (no event happens before itself). Including equality yields the non-strict relation `a ≤ b` when `a = b` or `a → b`, which is reflexive, antisymmetric, and transitive.
 
-Điểm quan trọng: không phải mọi cặp sự kiện đều so sánh được. Với hai sự kiện đồng thời, cả `a → b` lẫn `b → a` đều không đúng.
+The key point is that not every pair of events is comparable. For two concurrent events, neither `a → b` nor `b → a` holds.
 
-Một **thứ tự toàn phần** (*total order*) sắp xếp mọi cặp sự kiện khác nhau: với hai sự kiện bất kỳ `a` và `b`, phải có đúng một quan hệ `a < b` hoặc `b < a`. Thứ tự toàn phần vì thế bổ sung một lựa chọn trước–sau cho cả những cặp vốn đồng thời theo nhân quả.
+A **total order** orders every pair of distinct events: for any two events `a` and `b`, exactly one of `a < b` or `b < a` holds. A total order thus adds a before–after choice even for pairs that are causally concurrent.
 
-### 3.1. Minh họa thứ tự từng phần
+### 3.1. Illustrating a Partial Order
 
 ```text
           a1
@@ -119,49 +119,49 @@ Một **thứ tự toàn phần** (*total order*) sắp xếp mọi cặp sự k
 
           c1 ---------> c2
 
-Nhánh c1-c2 không có quan hệ nhân quả với chuỗi a1-a2-b1-b2.
+Branch c1-c2 has no causal relationship with chain a1-a2-b1-b2.
 ```
 
-Ta biết thứ tự bên trong mỗi chuỗi và các cạnh được nối. Nhưng không có căn cứ để kết luận c1 xảy ra trước hay sau b1. Quan hệ này là partial order vì một số cặp không so sánh được.
+We know the order within each chain and along connected edges. However, there is no basis to conclude whether c1 happened before or after b1. This relation is a partial order because some pairs are incomparable.
 
-### 3.2. Tạo một thứ tự toàn phần
+### 3.2. Constructing a Total Order
 
-Ta có thể chọn một thứ tự phù hợp với các quan hệ đã biết:
+We can choose an order consistent with known relationships:
 
 ```text
 a1 < a2 < b1 < b2 < c1 < c2
 ```
 
-Hoặc, nếu không vi phạm các cạnh nhân quả:
+Or, as long as causal edges are not violated:
 
 ```text
 c1 < a1 < a2 < b1 < c2 < b2
 ```
 
-Hai thứ tự trên có thể đều hợp lệ nếu `c1` và `c2` độc lập với chuỗi A/B. Việc chọn một thứ tự giữa các sự kiện đồng thời là một quy ước bổ sung; nó không chứng minh sự kiện được xếp trước đã xảy ra sớm hơn theo thời gian vật lý.
+Both orders are valid if `c1` and `c2` are independent of the A/B chain. Choosing an order between concurrent events is an extra convention; it does not prove the earlier-placed event actually happened earlier in physical time.
 
-### 3.3. Thứ tự toàn phần phải tôn trọng nhân quả khi yêu cầu có tính nhân quả
+### 3.3. Total Order Must Respect Causality When Causality Is Required
 
-Trong nhiều hệ thống, thứ tự toàn phần mong muốn phải **mở rộng** thứ tự nhân quả: nếu `a → b` thì thứ tự toàn phần cũng phải đặt `a` trước `b`. Khi đó, các sự kiện đồng thời được phân xử bằng một quy tắc bổ sung, ví dụ timestamp logic kèm node ID hoặc thứ tự do sequencer quyết định.
+In many systems, a desired total order must **extend** causal order: if `a → b`, then the total order must also place `a` before `b`. Concurrent events are then ordered by an auxiliary rule, such as logical timestamps paired with node IDs or an order decided by a sequencer.
 
-Không phải mọi thứ tự toàn phần bất kỳ đều tự động bảo toàn nhân quả. Một bộ sắp xếp chỉ dựa trên timestamp vật lý có thể đặt sai thứ tự nếu đồng hồ lệch. Cơ chế tạo total order cần bảo đảm các ràng buộc mà ứng dụng yêu cầu.
+Not every arbitrary total order automatically preserves causality. A sorter relying solely on physical timestamps can invert order if clocks are skewed. Mechanisms that construct a total order must guarantee the constraints required by the application.
 
-## 4. Lamport logical clock
+## 4. Lamport Logical Clocks
 
-**Lamport clock** là đồng hồ logic dạng số nguyên dùng để gán timestamp sao cho quan hệ nhân quả được phản ánh trong thứ tự timestamp. Nó không đo thời gian thực và không cho biết chính xác khoảng cách thời gian giữa hai sự kiện.
+A **Lamport clock** is an integer-based logical clock used to assign timestamps such that causal relationships are reflected in timestamp ordering. It does not measure real time and does not reveal the exact time distance between two events.
 
-Mỗi tiến trình giữ một bộ đếm logic `L`. Quy tắc cập nhật:
+Each process maintains a logical counter `L`. Update rules:
 
-1. Khởi tạo bộ đếm của tiến trình bằng 0.
-2. Trước mỗi sự kiện nội bộ hoặc gửi thông điệp, tăng bộ đếm lên 1; timestamp của sự kiện là giá trị mới.
-3. Khi gửi thông điệp, đính kèm giá trị Lamport clock hiện tại.
-4. Khi nhận thông điệp mang timestamp `t`, cập nhật `L = max(L, t) + 1` rồi gán giá trị đó cho sự kiện nhận.
+1. Initialize the process counter to 0.
+2. Before each internal event or message send, increment the counter by 1; the event's timestamp is the new value.
+3. When sending a message, attach the current Lamport clock value.
+4. When receiving a message carrying timestamp `t`, update `L = max(L, t) + 1` and assign that value to the receive event.
 
-Với các quy tắc này, nếu `a → b` thì `L(a) < L(b)`.
+Under these rules, if `a → b` then `L(a) < L(b)`.
 
-### 4.1. Ví dụ tính Lamport clock
+### 4.1. Example of Computing Lamport Clocks
 
-Giả sử A và B bắt đầu với clock bằng 0:
+Suppose A and B start with clocks at 0:
 
 ```text
 Process A                         Process B
@@ -170,195 +170,195 @@ Process A                         Process B
                                   b2: local event, L=4
 ```
 
-Ta có `L(a2)=2` và `L(b1)=3`, phù hợp với quan hệ gửi–nhận `a2 → b1`. Đồng hồ logic ở B nhảy lên 3 vì thông điệp mang bằng chứng rằng một sự kiện có timestamp 2 đã xảy ra trước sự kiện nhận.
+We have `L(a2)=2` and `L(b1)=3`, matching the send–receive relation `a2 → b1`. The logical clock on B jumps to 3 because the message carries evidence that an event with timestamp 2 occurred prior to the receive event.
 
-### 4.2. Lamport clock không phát hiện chính xác mọi quan hệ nhân quả
+### 4.2. Lamport Clocks Do Not Detect All Causal Relationships Exactly
 
-Chiều đúng của tính chất Lamport là:
+The valid direction of Lamport's property is:
 
 ```text
 a -> b  implies  L(a) < L(b)
 ```
 
-Chiều ngược lại không luôn đúng:
+The converse does not hold in general:
 
 ```text
 L(a) < L(b)  does not imply  a -> b
 ```
 
-Hai sự kiện không liên quan có thể nhận timestamp 1 và 4 chỉ vì một tiến trình có nhiều sự kiện cục bộ hơn. Timestamp nhỏ hơn không chứng minh có đường thông điệp hoặc phụ thuộc nhân quả.
+Two unrelated events can receive timestamps 1 and 4 simply because one process had more local events. A smaller timestamp does not prove there was a message path or causal dependency.
 
-### 4.3. Dùng Lamport timestamp để tạo total order
+### 4.3. Using Lamport Timestamps to Create a Total Order
 
-Để mọi node có thể sắp xếp nhất quán các sự kiện, có thể dùng khóa sắp xếp:
+So that all nodes sort events consistently, one can use the sort key:
 
 ```text
 (Lamport timestamp, process ID)
 ```
 
-So sánh theo thứ tự từ điển: trước hết so timestamp; nếu bằng nhau thì so process ID theo một quy tắc cố định. Nếu `a → b`, Lamport timestamp của a nhỏ hơn b, nên cặp khóa cũng đặt a trước b. Với hai sự kiện đồng thời có timestamp bằng nhau, process ID phá hòa.
+Compare lexicographically: compare timestamps first; if equal, compare process IDs by a fixed rule. If `a → b`, a's Lamport timestamp is smaller than b's, so the key pair also puts a before b. For two concurrent events with equal timestamps, the process ID breaks the tie.
 
-Ví dụ:
+Example:
 
-| Sự kiện | Lamport time | Node ID | Khóa |
+| Event | Lamport time | Node ID | Key |
 | --- | ---: | --- | --- |
 | a1 | 5 | A | (5, A) |
 | b1 | 5 | B | (5, B) |
 | c1 | 6 | C | (6, C) |
 
-Nếu quy tắc định danh sắp A trước B, total order là `a1 < b1 < c1`. Thứ tự giữa a1 và b1 chỉ là tie-break; nó không khẳng định có quan hệ nhân quả giữa hai sự kiện.
+If the identifier rule orders A before B, the total order is `a1 < b1 < c1`. The ordering between a1 and b1 is merely a tie-breaker; it does not assert a causal link between the two events.
 
-Một lưu ý quan trọng: tất cả node phải có cùng thông tin về sự kiện và cùng quy tắc sắp xếp. Chỉ tự sắp xếp những thông điệp đã nhận ở mỗi node không bảo đảm mọi node nhìn thấy cùng một tập sự kiện tại cùng thời điểm hoặc giao cùng một thứ tự. Muốn có total-order broadcast, hệ thống còn cần giao thức phân phối, xử lý lỗi và điều kiện giao hàng nhất quán.
+An important caveat: all nodes must have the same set of events and the same sorting rule. Merely sorting locally received messages on each node does not guarantee that all nodes see the same set of events at the same time or deliver the same order. Achieving total-order broadcast also requires a delivery protocol, fault handling, and consistent delivery conditions.
 
-## 5. Vector clock
+## 5. Vector Clocks
 
-Lamport clock bảo đảm thứ tự nhân quả theo một chiều nhưng không thể phân biệt chính xác mọi cặp sự kiện đồng thời. **Vector clock** lưu một vector bộ đếm, mỗi thành phần theo dõi tiến độ logic của một tiến trình. Với tập tiến trình cố định `N`, vector có `N` thành phần.
+Lamport clocks preserve causal order in one direction, yet cannot accurately distinguish every pair of concurrent events. A **vector clock** stores a vector of counters, each component tracking the logical progress of one process. With a fixed set of `N` processes, the vector has `N` components.
 
-Mỗi tiến trình duy trì vector `V`:
+Each process maintains vector `V`:
 
-1. Khởi tạo mọi thành phần bằng 0.
-2. Trước sự kiện nội bộ hoặc gửi, tăng thành phần của chính tiến trình lên 1.
-3. Khi gửi, đính kèm toàn bộ vector hiện tại.
-4. Khi nhận vector `W`, lấy max theo từng thành phần giữa vector cục bộ và `W`, sau đó tăng thành phần của tiến trình nhận lên 1.
+1. Initialize all components to 0.
+2. Before an internal event or send, increment the process's own component by 1.
+3. On send, attach the entire current vector.
+4. When receiving vector `W`, take the element-wise max between the local vector and `W`, then increment the receiving process's component by 1.
 
-### 5.1. So sánh hai vector
+### 5.1. Comparing Two Vectors
 
-Với hai vector `V(a)` và `V(b)`:
+Given two vectors `V(a)` and `V(b)`:
 
-- `V(a) < V(b)` nếu mọi thành phần của V(a) nhỏ hơn hoặc bằng thành phần tương ứng của V(b), và có ít nhất một thành phần nhỏ hơn.
-- Nếu `V(a) < V(b)`, sự kiện a có quan hệ nhân quả đứng trước b trong mô hình vector clock.
-- Nếu không có `V(a) < V(b)` và cũng không có `V(b) < V(a)`, hai sự kiện là đồng thời.
+- `V(a) < V(b)` if every component of V(a) is less than or equal to the corresponding component of V(b), and at least one component is strictly smaller.
+- If `V(a) < V(b)`, event a causally precedes b in the vector clock model.
+- If neither `V(a) < V(b)` nor `V(b) < V(a)` holds, the two events are concurrent.
 
-### 5.2. Ví dụ hai tiến trình độc lập
+### 5.2. Example with Two Independent Processes
 
-Giả sử có hai node A và B, vector được viết theo thứ tự [A, B]:
+Suppose there are two nodes A and B, with vectors ordered [A, B]:
 
 ```text
-A thực hiện một sự kiện:
+A performs an event:
   a1: [1, 0]
 
-B thực hiện một sự kiện độc lập:
+B performs an independent event:
   b1: [0, 1]
 ```
 
-So sánh [1, 0] với [0, 1]:
+Comparing [1, 0] with [0, 1]:
 
-- Thành phần A: 1 lớn hơn 0.
-- Thành phần B: 0 nhỏ hơn 1.
+- Component A: 1 is greater than 0.
+- Component B: 0 is less than 1.
 
-Không vector nào nhỏ hơn vector kia theo quan hệ thành phần. Do đó a1 và b1 đồng thời.
+Neither vector is component-wise smaller than the other. Therefore a1 and b1 are concurrent.
 
-### 5.3. Ví dụ sau khi trao đổi thông điệp
+### 5.3. Example After Message Exchange
 
-Node A gửi một thông điệp tới B:
+Node A sends a message to B:
 
 ```text
 A: event a1 -> vector [1, 0]
 A: send m  -> vector [2, 0]
 B: receive m
    max([0, 0], [2, 0]) = [2, 0]
-   tăng thành phần B -> [2, 1]
+   increment B component -> [2, 1]
 ```
 
-Sự kiện nhận ở B có vector [2, 1], lớn hơn vector của sự kiện gửi [2, 0]. Vector thể hiện B đã biết các sự kiện trước đó của A và sự kiện nhận mới của chính B.
+The receive event at B has vector [2, 1], which is greater than the send event's vector [2, 0]. The vector shows that B knows about A's prior events plus B's own new receive event.
 
-### 5.4. So sánh Lamport clock và vector clock
+### 5.4. Comparing Lamport Clocks and Vector Clocks
 
-| Đặc điểm | Lamport clock | Vector clock |
+| Feature | Lamport clock | Vector clock |
 | --- | --- | --- |
-| Dạng | Một số nguyên cho mỗi tiến trình | Vector có một thành phần cho mỗi tiến trình |
-| Bảo toàn chiều nhân quả | Có: a → b thì L(a) < L(b) | Có: a → b tương ứng V(a) < V(b) trong mô hình chuẩn |
-| Phát hiện đồng thời chính xác | Không | Có, khi vector được duy trì đầy đủ theo mô hình |
-| Kích thước metadata | Nhỏ, O(1) mỗi sự kiện | O(N) thành phần với N tiến trình |
-| Phù hợp | Sắp xếp, tie-break, ghi nhận thứ tự logic | Phát hiện concurrent update và quan hệ nhân quả |
+| Form | One integer per process | Vector with one component per process |
+| Preserves causal direction | Yes: a → b implies L(a) < L(b) | Yes: a → b corresponds to V(a) < V(b) in the standard model |
+| Exact concurrency detection | No | Yes, when vectors are fully maintained per the model |
+| Metadata size | Small, O(1) per event | O(N) components for N processes |
+| Well-suited for | Sorting, tie-breaking, recording logical order | Detecting concurrent updates and causal relationships |
 
-Vector clock có chi phí metadata tăng theo số node. Hệ có membership thay đổi, node tạm thời hoặc hàng nghìn replica có thể dùng dotted version vector, version vector rút gọn, causal context hoặc cơ chế chuyên biệt khác.
+Vector clocks incur metadata overhead that scales with node count. Systems with dynamic membership, ephemeral nodes, or thousands of replicas may use dotted version vectors, compact version vectors, causal contexts, or other specialized mechanisms.
 
-## 6. Sự kiện đồng thời và xung đột cập nhật
+## 6. Concurrent Events and Update Conflicts
 
-Hai cập nhật đồng thời có thể xuất phát từ hai client làm việc độc lập trên cùng một bản ghi. Không có quan hệ nhân quả giữa chúng nếu không có thông điệp hoặc phụ thuộc nối hai thao tác. Hệ thống cần quyết định cách hợp nhất hoặc phân xử.
+Two concurrent updates can originate from two clients working independently on the same record. There is no causal relationship between them if no message or dependency connects the two operations. The system must decide how to merge or arbitrate them.
 
-Ví dụ hai replica cùng lưu hồ sơ:
+Example of two replicas storing a profile:
 
 ```text
 Replica A                         Replica B
   name = "Lan"                      name = "Lan"
-  cập nhật city = "Hà Nội"          cập nhật phone = "090..."
+  update city = "Hà Nội"            update phone = "090..."
   vector [2,0]                      vector [1,1]
 ```
 
-Nếu hai thay đổi độc lập trên hai trường khác nhau, hệ thống có thể hợp nhất cả hai. Nếu cả hai cùng thay đổi trường city thành hai giá trị khác nhau, cần chính sách xử lý xung đột.
+If two independent changes affect different fields, the system can merge both. If both change the `city` field to different values, a conflict-handling policy is needed.
 
-### 6.1. Cách xử lý concurrent update
+### 6.1. Ways to Handle Concurrent Updates
 
-Một số chiến lược:
+Common strategies include:
 
-- **Last-write-wins (LWW):** chọn cập nhật có timestamp hoặc phiên bản lớn hơn theo quy tắc. Dễ triển khai nhưng có thể làm mất một cập nhật hợp lệ; timestamp vật lý lệch có thể ảnh hưởng kết quả.
-- **Application merge:** áp dụng quy tắc theo nghiệp vụ, ví dụ hợp nhất các trường độc lập, cộng bộ đếm hoặc giữ cả hai giá trị cần người dùng quyết định.
-- **Conflict record:** lưu cả hai phiên bản để ứng dụng hoặc người dùng giải quyết sau.
-- **CRDT:** dùng kiểu dữ liệu và phép hợp nhất được thiết kế để các replica hội tụ khi nhận đủ cập nhật, với các điều kiện của kiểu CRDT đó.
+- **Last-write-wins (LWW):** pick the update with the larger timestamp or version according to a rule. Easy to implement, but can lose a valid update; skewed physical timestamps can affect outcomes.
+- **Application merge:** apply business rules, such as merging independent fields, summing counters, or keeping both values for a user to decide.
+- **Conflict record:** store both versions for the application or user to resolve later.
+- **CRDT:** use data types and merge operations designed so replicas converge once all updates arrive, subject to the CRDT type's conditions.
 
-Không có một chính sách phù hợp cho mọi dữ liệu. Ví dụ, bộ đếm lượt xem có thể dùng counter CRDT; nội dung hợp đồng hoặc số dư tài khoản thường cần quy tắc nghiệp vụ và kiểm soát giao dịch nghiêm ngặt hơn.
+No single policy fits all data. For example, a view counter can use a counter CRDT; contract content or account balances typically require stricter business rules and transactional control.
 
-### 6.2. Không phải concurrent nghĩa là xảy ra đúng cùng thời điểm
+### 6.2. Concurrent Does Not Mean Occurring at the Exact Same Time
 
-Hai thao tác có thể cách nhau vài giây theo đồng hồ vật lý nhưng vẫn đồng thời theo happens-before nếu không có đường nhân quả nối chúng. Ngược lại, hai thao tác có timestamp vật lý rất gần nhau vẫn có thể có quan hệ nhân quả nếu một thao tác gửi thông điệp dẫn tới thao tác kia.
+Two operations can be several seconds apart on physical clocks and still be concurrent under happens-before if no causal path connects them. Conversely, two operations with very close physical timestamps can still be causally ordered if one sends a message leading to the other.
 
-Vì vậy, từ “đồng thời” trong hệ phân tán là một khái niệm quan hệ, không phải một phép đo độ trùng khớp đồng hồ.
+Thus, "concurrent" in distributed systems is a relational concept, not a measure of clock timestamp overlap.
 
-## 7. Causal consistency
+## 7. Causal Consistency
 
-**Causal consistency** yêu cầu mọi replica quan sát các thao tác có quan hệ nhân quả theo cùng một thứ tự. Nếu thao tác B được thực hiện dựa trên kết quả của thao tác A, một replica không được hiển thị B như thể A chưa từng xảy ra.
+**Causal consistency** requires all replicas to observe causally related operations in the same order. If operation B is performed based on the result of operation A, no replica may show B as if A had never happened.
 
-Ví dụ:
+Example:
 
-1. Alice đăng bài viết.
-2. Bob đọc bài viết đó.
-3. Bob bình luận dựa trên nội dung vừa đọc.
+1. Alice creates a post.
+2. Bob reads that post.
+3. Bob writes a comment based on what he just read.
 
-Bình luận của Bob có quan hệ nhân quả với bài viết. Một replica phục vụ người dùng khác không nên hiển thị bình luận trước bài viết gốc.
+Bob's comment is causally linked to the post. A replica serving another user should not display the comment before the original post.
 
-### 7.1. Causal consistency cho phép điều gì?
+### 7.1. What Does Causal Consistency Allow?
 
-Các thao tác đồng thời không có quan hệ nhân quả có thể được quan sát theo thứ tự khác nhau ở các replica, miễn các ràng buộc nhân quả được giữ. Đây là điểm khác với total-order consistency, nơi hệ thống chọn một thứ tự chung cho tất cả thao tác được sắp thứ tự.
+Concurrent operations with no causal relationship can be observed in different orders across replicas, provided causal constraints are respected. This differs from total-order consistency, where the system picks a single shared order for all ordered operations.
 
 ```text
-Replica 1 có thể thấy:  A, B
-Replica 2 có thể thấy:  B, A
+Replica 1 can see:  A, B
+Replica 2 can see:  B, A
 
-Điều này có thể hợp lệ nếu A và B concurrent.
+This can be valid if A and B are concurrent.
 
-Nhưng nếu A -> C:
-mọi replica phải giữ A trước C.
+But if A -> C:
+every replica must preserve A before C.
 ```
 
-### 7.2. Vì sao causal consistency hữu ích?
+### 7.2. Why Is Causal Consistency Useful?
 
-- Giữ được các quan hệ phụ thuộc mà người dùng kỳ vọng, như bài viết trước bình luận.
-- Có thể giảm chi phí phối hợp toàn cục so với việc ép mọi thao tác vào một total order.
-- Phù hợp với một số hệ thống cộng tác, mạng xã hội, lưu trữ phân tán và ứng dụng đa vùng.
+- Preserves dependency orders users expect, such as a post before its comments.
+- Can reduce global coordination overhead compared to forcing every operation into a total order.
+- Suits collaborative systems, social networks, distributed storage, and multi-region applications.
 
-Đổi lại, hệ thống phải mang hoặc suy ra causal context, theo dõi dependency và có thể trì hoãn hiển thị một cập nhật cho tới khi các cập nhật nhân quả trước đó có mặt.
+In return, the system must carry or infer causal context, track dependencies, and potentially delay surfacing an update until its causal predecessors are present.
 
-## 8. Total-order broadcast
+## 8. Total-Order Broadcast
 
-Trong một nhóm replica, **total-order broadcast** (còn gọi atomic broadcast trong nhiều tài liệu) là một trừu tượng truyền thông điệp với các thuộc tính về giao hàng. Cách diễn đạt cụ thể thay đổi theo mô hình lỗi, nhưng thường quan tâm:
+Within a replica group, **total-order broadcast** (often called atomic broadcast in the literature) is a message-delivery abstraction with specific delivery properties. Exact formulations vary by fault model, though commonly one considers:
 
-- **Validity:** nếu tiến trình đúng phát một thông điệp, thông điệp cuối cùng được giao theo điều kiện liveness của mô hình.
-- **Agreement:** nếu một tiến trình đúng giao thông điệp, các tiến trình đúng khác cuối cùng cũng giao thông điệp đó.
-- **Integrity:** không giao thông điệp không được phát hoặc giao lặp ngoài quy tắc.
-- **Total order:** mọi tiến trình đúng giao các thông điệp theo cùng một thứ tự.
+- **Validity:** if a correct process broadcasts a message, it is eventually delivered under the model's liveness conditions.
+- **Agreement:** if one correct process delivers a message, other correct processes eventually deliver that message.
+- **Integrity:** no un-broadcast messages are delivered, and no duplicates violate the rules.
+- **Total order:** all correct processes deliver messages in the same order.
 
-Khi ứng dụng cần mọi replica áp dụng cùng một chuỗi cập nhật, total-order broadcast giúp tạo lịch sử thống nhất.
+When an application needs all replicas to apply the exact same sequence of updates, total-order broadcast helps build a unified history.
 
 ### 8.1. Sequencer
 
-Một cách dễ hình dung là dùng một sequencer:
+An intuitive implementation uses a sequencer:
 
-1. Các node gửi yêu cầu cập nhật tới sequencer.
-2. Sequencer gán số thứ tự tăng dần.
-3. Thông điệp cùng số thứ tự được phát tới các replica.
-4. Replica áp dụng theo thứ tự số đã cấp.
+1. Nodes send update requests to the sequencer.
+2. The sequencer assigns monotonically increasing sequence numbers.
+3. Messages with sequence numbers are broadcast to replicas.
+4. Replicas apply them in the order of assigned numbers.
 
 ```text
 Node A ----\
@@ -367,171 +367,171 @@ Node B ------> Sequencer: 101, 102, 103
             /       |
 Node C ----/        v
                Replica group
-          mọi node áp dụng 101 -> 102 -> 103
+         all nodes apply 101 -> 102 -> 103
 ```
 
-Sequencer tạo một điểm quyết định rõ ràng nhưng có thể trở thành nút cổ chai hoặc điểm lỗi. Hệ thống cần dự phòng, bầu chọn sequencer mới và bảo đảm không cấp hai lịch sử thứ tự mâu thuẫn.
+A sequencer provides a clear decision point, yet can become a bottleneck or single point of failure. Systems need redundancy, new sequencer election, and guarantees against issuing two conflicting order histories.
 
-### 8.2. Consensus và total order
+### 8.2. Consensus and Total Order
 
-Các giao thức consensus như Raft hoặc Paxos có thể giúp một nhóm node thống nhất giá trị/entry tiếp theo trong log. Khi các entry được commit theo một thứ tự log chung, state machine replication có thể áp dụng chúng theo cùng thứ tự để tạo trạng thái nhất quán.
+Consensus protocols like Raft or Paxos enable a group of nodes to agree on the next value/entry in a log. Once entries are committed in a shared log order, state machine replication can apply them in that same order to produce consistent state.
 
-Consensus không đơn giản là “chọn timestamp lớn nhất”. Giao thức cần xử lý node lỗi, mạng phân vùng, leader thay đổi và điều kiện quorum. Tính chất an toàn thường được ưu tiên để tránh hai lịch sử commit xung đột; tính sống còn phụ thuộc giả định về mạng và số node còn hoạt động.
+Consensus is not simply "picking the largest timestamp." Protocols must handle node failures, network partitions, leader changes, and quorum conditions. Safety properties are prioritized to prevent two conflicting commit histories; liveness depends on assumptions about the network and surviving nodes.
 
-### 8.3. Total order không tự động bảo đảm causal order nếu giao thức không ràng buộc
+### 8.3. Total Order Does Not Automatically Guarantee Causal Order Unless Enforced
 
-Một total-order protocol có thể chọn thứ tự giữa các thông điệp đồng thời, nhưng nếu không được thiết kế để bảo toàn quan hệ nhân quả thì không thể mặc định nó luôn làm vậy. Với nhiều hệ thống, thứ tự toàn phần được yêu cầu phải tương thích với causal order; giao thức cần đảm bảo thông điệp nhân quả trước được giao trước thông điệp phụ thuộc.
+A total-order protocol can pick an order among concurrent messages, yet unless designed to preserve causality, one cannot assume it always does. In many systems, the total order is required to be compatible with causal order; the protocol must ensure causally preceding messages are delivered before dependent ones.
 
-## 9. Total order, sequential consistency và linearizability
+## 9. Total Order, Sequential Consistency, and Linearizability
 
-Ba khái niệm này thường bị dùng lẫn nhau, nhưng chúng áp đặt các ràng buộc khác nhau.
+These three concepts are often conflated, yet they impose distinct constraints.
 
-### 9.1. Total order
+### 9.1. Total Order
 
-Total order là quan hệ sắp xếp mọi cặp phần tử trong tập đang xét. Khi áp dụng vào sự kiện phân tán, một total order có thể được chọn để mọi replica xử lý cùng thứ tự. Bản thân khái niệm total order chưa nói thứ tự đó phải phản ánh thời gian thực hay chỉ cần tôn trọng quan hệ nhân quả.
+Total order is a relation ordering every pair of elements in the set under consideration. When applied to distributed events, a total order can be chosen so all replicas process the same sequence. By itself, the concept of total order does not specify whether that order reflects real time or merely respects causality.
 
-### 9.2. Sequential consistency
+### 9.2. Sequential Consistency
 
-Một hệ thống là **sequentially consistent** nếu kết quả thực thi tương đương với một thứ tự tuần tự duy nhất của các thao tác, và thứ tự đó bảo toàn thứ tự chương trình của từng tiến trình. Tuy nhiên, thứ tự tuần tự chung không nhất thiết phải bảo toàn thứ tự thời gian thực giữa các thao tác ở các tiến trình khác nhau.
+A system is **sequentially consistent** if execution results are equivalent to a single sequential order of all operations, and that order preserves each process's individual program order. However, the shared sequential order need not preserve real-time order between operations on different processes.
 
-Ví dụ, thao tác của tiến trình P có thể hoàn tất trước khi thao tác của Q bắt đầu theo đồng hồ thực, nhưng sequential consistency không nhất thiết buộc thứ tự tổng phải đặt P trước Q nếu không có quan hệ thứ tự chương trình tương ứng.
+For example, process P's operation might complete before process Q's operation starts on a real clock, yet sequential consistency does not necessarily force the total order to place P before Q if no corresponding program-order constraint ties them.
 
 ### 9.3. Linearizability
 
-**Linearizability** yêu cầu mỗi thao tác có vẻ xảy ra tại một thời điểm tức thời nằm giữa lúc gọi và lúc trả về, đồng thời thứ tự tuần tự được chọn phải tôn trọng **real-time order**: nếu thao tác A hoàn tất trước khi thao tác B bắt đầu, A phải đứng trước B trong thứ tự tuyến tính.
+**Linearizability** requires each operation to appear to take effect at an instantaneous point between its invocation and response, and the chosen sequential order must respect **real-time order**: if operation A completes before operation B begins, A must precede B in the linear order.
 
-Vì vậy:
+Therefore:
 
-- Sequential consistency bảo toàn thứ tự chương trình của từng tiến trình.
-- Linearizability bảo toàn thứ tự chương trình và ràng buộc thời gian thực giữa các thao tác.
-- Một hệ thống linearizable cũng sequentially consistent theo mô hình chuẩn, nhưng chiều ngược lại không đúng.
+- Sequential consistency preserves each process's program order.
+- Linearizability preserves program order and real-time constraints between operations.
+- A linearizable system is also sequentially consistent under standard models, though the converse is false.
 
-### 9.4. Bảng so sánh
+### 9.4. Comparison Table
 
-| Thuộc tính | Causal consistency | Sequential consistency | Linearizability |
+| Property | Causal consistency | Sequential consistency | Linearizability |
 | --- | --- | --- | --- |
-| Giữ thứ tự nhân quả | Có | Không nhất thiết ngoài thứ tự chương trình | Có, khi nhân quả được phản ánh qua thứ tự thực thi |
-| Giữ thứ tự chương trình từng tiến trình | Có | Có | Có |
-| Giữ real-time order giữa thao tác không chồng lấp | Không yêu cầu | Không yêu cầu | Có |
-| Buộc mọi thao tác có một thứ tự toàn phần chung | Không; concurrent có thể khác thứ tự | Có thứ tự tuần tự chung | Có thứ tự tuyến tính chung |
-| Mức phối hợp thường cần | Tùy hệ thống, có thể thấp hơn | Tùy triển khai | Thường cần phối hợp mạnh hơn trong hệ phân tán |
+| Preserves causal order | Yes | Not necessarily beyond program order | Yes, when causality is reflected in execution order |
+| Preserves per-process program order | Yes | Yes | Yes |
+| Preserves real-time order across non-overlapping operations | Not required | Not required | Yes |
+| Forces a single shared total order on all operations | No; concurrent ops may differ in order | Has a shared sequential order | Has a shared linear order |
+| Coordination typically required | System-dependent; can be lower | Implementation-dependent | Typically requires stronger coordination in distributed systems |
 
-Lưu ý: “total order” là thuộc tính của một quan hệ thứ tự; sequential consistency và linearizability là các mô hình nhất quán bộ nhớ/thao tác có thêm điều kiện. Không nên coi ba thuật ngữ là ba tên gọi cho cùng một thứ.
+Note: "total order" is a property of an ordering relation; sequential consistency and linearizability are memory/operation consistency models with additional conditions. Do not treat the three terms as three names for the same thing.
 
-## 10. Ví dụ: hai người cập nhật cùng một tài khoản
+## 10. Example: Two Users Updating the Same Account
 
-Giả sử hai node đọc số dư ban đầu là 100:
+Suppose two nodes read an initial balance of 100:
 
-- Node A xử lý khoản nạp 20.
-- Node B xử lý khoản chi 30.
+- Node A processes a deposit of 20.
+- Node B processes a withdrawal of 30.
 
-Nếu hai thao tác độc lập được thực hiện đồng thời trên hai replica và cả hai ghi giá trị dựa trên số dư cũ, kết quả LWW có thể chỉ giữ một cập nhật. Hệ thống có thể kết thúc ở 120 hoặc 70 thay vì 90.
+If two independent operations run concurrently on two replicas and both write values computed from the old balance, LWW might keep only one update. The system could end up at 120 or 70 instead of 90.
 
 ```text
-Ban đầu: balance = 100
+Initial: balance = 100
 
 Replica A: read 100 -> add 20 -> write 120
 Replica B: read 100 -> subtract 30 -> write 70
 
-Nếu ghi đè theo last-write-wins:
-  kết quả có thể là 120 hoặc 70
+If overwritten by last-write-wins:
+  result could be 120 or 70
 
-Nếu áp dụng đúng hai giao dịch:
+If both transactions are applied properly:
   100 + 20 - 30 = 90
 ```
 
-Đối với số dư tài khoản, việc chỉ chọn timestamp mới hơn thường không đủ. Hệ thống cần transaction/consensus hoặc một mô hình cập nhật có kiểm soát để bảo toàn bất biến nghiệp vụ. Ví dụ này cho thấy thứ tự toàn phần có thể giúp các replica áp dụng cùng chuỗi giao dịch, nhưng bản thân việc sắp thứ tự không thay thế kiểm tra số dư, tính nguyên tử và quy tắc nghiệp vụ.
+For account balances, merely picking a newer timestamp is usually insufficient. The system needs transactions/consensus or a controlled update model to preserve business invariants. This example shows that total order helps replicas apply the same sequence of transactions, yet ordering alone does not replace balance checks, atomicity, and business rules.
 
-### 10.1. Cùng thứ tự không đồng nghĩa cùng kết quả nếu thao tác không xác định
+### 10.1. Same Order Does Not Mean Same Result If Operations Are Non-Deterministic
 
-Để state machine replication tạo cùng trạng thái, các replica phải áp dụng cùng thứ tự và thao tác phải xác định (deterministic) đối với cùng trạng thái đầu vào. Nếu lệnh phụ thuộc thời gian cục bộ, số ngẫu nhiên riêng từng node hoặc trạng thái môi trường không được đồng bộ, cùng thứ tự vẫn có thể tạo kết quả khác nhau.
+For state machine replication to yield identical states, replicas must apply the same order and operations must be deterministic given the same input state. If commands depend on local time, node-local random numbers, or unsynchronized environment state, the same order can still produce diverging results.
 
-Hệ thống thường đưa các giá trị không xác định vào log như một phần dữ liệu đầu vào đã được thống nhất, hoặc thiết kế thao tác sao cho kết quả xác định trên mọi replica.
+Systems typically place non-deterministic values into the log as part of the agreed input data, or design operations to be deterministic across all replicas.
 
-## 11. Chọn cơ chế theo yêu cầu ứng dụng
+## 11. Choosing Mechanisms Based on Application Requirements
 
-Không phải mọi hệ thống đều cần total order hoặc linearizability. Chọn mô hình dựa trên loại dữ liệu, mức độ phụ thuộc giữa thao tác và chi phí phối hợp:
+Not every system needs total order or linearizability. Choose a model based on data characteristics, operation dependencies, and coordination cost:
 
-| Nhu cầu | Cơ chế có thể phù hợp | Lý do |
+| Need | Suitable mechanism | Reason |
 | --- | --- | --- |
-| Xem bài viết trước bình luận dựa trên bài | Causal consistency | Giữ thứ tự nhân quả của nội dung và phản hồi |
-| Phát hiện hai replica sửa cùng một đối tượng | Vector clock/version vector | Nhận biết phiên bản có quan hệ hoặc concurrent |
-| Mọi replica áp dụng cùng một chuỗi lệnh | Total-order broadcast hoặc replicated log | Thống nhất thứ tự áp dụng |
-| Đọc/ghi một số dư với ngữ nghĩa giao dịch nghiêm ngặt | Transaction/consensus với mô hình mạnh phù hợp | Bảo toàn bất biến và thứ tự thao tác |
-| Ghi telemetry độc lập, chấp nhận thứ tự gần đúng | Timestamp, Lamport clock hoặc partitioned ordering | Tránh chi phí phối hợp toàn cục khi không cần |
+| See a post before comments based on it | Causal consistency | Preserves causal order of content and replies |
+| Detect two replicas editing the same object | Vector clock/version vector | Identifies ordered vs. concurrent versions |
+| All replicas apply the same command sequence | Total-order broadcast or replicated log | Agrees on application order |
+| Read/write a balance with strict transactional semantics | Transactions/consensus with an appropriate strong model | Preserves invariants and operation order |
+| Record independent telemetry accepting approximate order | Timestamps, Lamport clocks, or partitioned ordering | Avoids global coordination overhead when unnecessary |
 
-Một hệ thống có thể dùng nhiều mô hình ở các phần khác nhau. Ví dụ, metadata cấu hình có thể cần thứ tự mạnh, trong khi telemetry có thể được gom theo partition và xử lý bất đồng bộ.
+A single system may use different models in different parts. For instance, configuration metadata may require strong ordering, while telemetry can be collected per partition and processed asynchronously.
 
-## 12. Các giới hạn và lưu ý triển khai
+## 12. Limitations and Implementation Considerations
 
-### 12.1. Lamport timestamp không phải timestamp vật lý
+### 12.1. Lamport Timestamps Are Not Physical Timestamps
 
-Giá trị Lamport 100 không có nghĩa sự kiện xảy ra ở giây thứ 100 hoặc cách sự kiện Lamport 90 đúng 10 đơn vị thời gian. Nó chỉ mã hóa thứ tự logic theo các quy tắc tăng bộ đếm và trao đổi thông điệp.
+A Lamport value of 100 does not mean an event happened at second 100 or exactly 10 time units after an event at Lamport 90. It only encodes logical order via counter-increment and message-passing rules.
 
-### 12.2. Vector clock cần quản lý danh tính tiến trình
+### 12.2. Vector Clocks Require Process Identity Management
 
-Vector clock chuẩn giả định biết các thành phần tương ứng với tiến trình nào. Khi node tham gia/rời nhóm, thay đổi membership hoặc tái sử dụng ID, cần quy tắc quản lý epoch và causal context để tránh so sánh sai.
+Standard vector clocks assume knowing which component corresponds to which process. When nodes join/leave, membership changes, or IDs are reused, epoch and causal-context management rules are needed to avoid invalid comparisons.
 
-### 12.3. Mất thông điệp và node lỗi ảnh hưởng liveness
+### 12.3. Message Loss and Node Failures Affect Liveness
 
-Một thuật toán sắp xếp có thể đúng về thứ tự nhưng không giao được thông điệp nếu node quyết định thứ tự bị lỗi hoặc mạng không đáp ứng giả định. Total-order broadcast và consensus cần cơ chế phục hồi, timeout, quorum hoặc leader election tùy mô hình.
+An ordering algorithm can be safe in ordering yet fail to deliver messages if the node deciding order crashes or the network violates assumptions. Total-order broadcast and consensus need recovery mechanisms, timeouts, quorums, or leader election depending on the model.
 
-### 12.4. Timestamp vật lý vẫn hữu ích
+### 12.4. Physical Timestamps Remain Useful
 
-Đồng hồ vật lý hữu ích cho log vận hành, thời hạn, lịch chạy và phân tích gần đúng. Nhưng khi cần chứng minh phụ thuộc nhân quả hoặc thống nhất thứ tự cập nhật, cần bổ sung causal metadata hoặc giao thức nhất quán phù hợp. Hybrid Logical Clock kết hợp phần thời gian vật lý với bộ đếm logic trong một số hệ thống, nhưng cũng không thay thế mọi yêu cầu của consensus hoặc linearizability.
+Physical clocks are useful for operational logs, expirations, schedules, and approximate analysis. Yet when proving causal dependencies or agreeing on update order, you must supplement them with causal metadata or suitable consistency protocols. Hybrid Logical Clocks combine physical time with logical counters in some systems, though they also do not replace all requirements of consensus or linearizability.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-| Nhận định dễ nhầm | Cách hiểu chính xác |
+| Common misconception | Accurate understanding |
 | --- | --- |
-| “Timestamp nhỏ hơn luôn có nghĩa sự kiện xảy ra trước.” | Đồng hồ vật lý có thể lệch; Lamport timestamp chỉ bảo đảm chiều nhân quả, không đo thời gian thực. |
-| “Concurrent nghĩa là hai sự kiện xảy ra đúng cùng lúc.” | Concurrent nghĩa không có quan hệ happens-before theo mô hình. |
-| “Nếu L(a) < L(b) thì a chắc chắn gây ra b.” | Lamport clock không có chiều suy luận ngược; hai sự kiện độc lập vẫn có thể có timestamp khác nhau. |
-| “Vector clock chỉ là timestamp chính xác hơn.” | Vector clock biểu diễn causal context và có thể phát hiện concurrency; nó không đo thời gian vật lý. |
-| “Total order tự động phản ánh thời gian thực.” | Total order chỉ sắp mọi sự kiện; muốn tôn trọng real-time order cần điều kiện mạnh hơn như linearizability. |
-| “Mọi replica có cùng thứ tự là đủ để trạng thái giống nhau.” | Các thao tác còn phải xác định và áp dụng trên cùng trạng thái đầu vào; side effect cục bộ không đồng bộ có thể làm kết quả khác. |
-| “Causal consistency buộc mọi cập nhật đồng thời có cùng thứ tự.” | Nó giữ thứ tự nhân quả; các cập nhật concurrent có thể được quan sát theo thứ tự khác nhau. |
-| “Chọn timestamp lớn nhất luôn giải quyết xung đột an toàn.” | LWW có thể làm mất cập nhật và phụ thuộc chất lượng timestamp; cần chính sách phù hợp dữ liệu. |
-| “Consensus chỉ là sắp xếp thông điệp theo ID.” | Consensus cần thống nhất quyết định trong điều kiện lỗi và mạng không đồng bộ, với các thuộc tính an toàn/liveness riêng. |
+| "A smaller timestamp always means the event happened earlier." | Physical clocks can be skewed; Lamport timestamps only preserve causal direction and do not measure real time. |
+| "Concurrent means two events happened at the exact same moment." | Concurrent means there is no happens-before relation in the model. |
+| "If L(a) < L(b), then a definitely caused b." | Lamport clocks lack the reverse implication; two independent events can still have different timestamps. |
+| "A vector clock is just a more accurate timestamp." | Vector clocks represent causal context and detect concurrency; they do not measure physical time. |
+| "Total order automatically reflects real time." | Total order merely orders all events; respecting real-time order requires a stronger condition like linearizability. |
+| "Having the same order on all replicas guarantees identical state." | Operations must also be deterministic and applied to the same starting state; unsynchronized local side effects can diverge results. |
+| "Causal consistency forces all concurrent updates into the same order." | It preserves causal order; concurrent updates can be observed in different orders. |
+| "Picking the largest timestamp always resolves conflicts safely." | LWW can drop updates and depends on timestamp quality; policies must fit the data. |
+| "Consensus is just sorting messages by ID." | Consensus must agree on decisions under faults and asynchronous networks, with specific safety/liveness properties. |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Hai sự kiện nằm trong cùng một tiến trình, sự kiện a đứng trước b theo thứ tự chương trình. Quan hệ happens-before là gì?
+**Q1.** Two events occur in the same process, with event a preceding b in program order. What is their happens-before relation?
 
-**Trả lời:** `a → b`. Thứ tự cục bộ của một tiến trình là một trong các quy tắc nền tảng của happens-before.
+**Answer:** `a → b`. A process's local order is one of the foundational rules of happens-before.
 
-**Câu 2.** Node A gửi thông điệp m và node B nhận đúng thông điệp đó. Sự kiện gửi và nhận có quan hệ nào?
+**Q2.** Node A sends message m and node B receives that exact message. What relation holds between send and receive?
 
-**Trả lời:** Sự kiện gửi xảy ra trước sự kiện nhận: `send(m) → receive(m)`.
+**Answer:** The send event happens before the receive event: `send(m) → receive(m)`.
 
-**Câu 3.** Nếu không có `a → b` và cũng không có `b → a`, ta kết luận gì?
+**Q3.** If neither `a → b` nor `b → a` holds, what do we conclude?
 
-**Trả lời:** a và b đồng thời theo quan hệ happens-before, ký hiệu `a || b`. Điều này không khẳng định chúng xảy ra đúng cùng thời điểm vật lý.
+**Answer:** a and b are concurrent under the happens-before relation, denoted `a || b`. This does not assert they happened at the exact same physical instant.
 
-**Câu 4.** Lamport clock bảo đảm điều gì khi a → b? Nó có bảo đảm chiều ngược lại không?
+**Q4.** What does a Lamport clock guarantee when a → b? Does the converse hold?
 
-**Trả lời:** Bảo đảm `L(a) < L(b)`. Chiều ngược lại không đúng nói chung; timestamp tăng không chứng minh có quan hệ nhân quả.
+**Answer:** It guarantees `L(a) < L(b)`. The converse does not hold in general; an increasing timestamp does not prove causality.
 
-**Câu 5.** Hai vector [2, 0] và [0, 3] có quan hệ thứ tự nào?
+**Q5.** What ordering relation holds between two vectors [2, 0] and [0, 3]?
 
-**Trả lời:** Không vector nào nhỏ hơn vector kia theo thứ tự từng thành phần, nên hai sự kiện tương ứng concurrent trong mô hình vector clock.
+**Answer:** Neither vector is component-wise smaller than the other, so the corresponding events are concurrent in the vector clock model.
 
-**Câu 6.** Vì sao hệ thống dùng total-order broadcast?
+**Q6.** Why do systems use total-order broadcast?
 
-**Trả lời:** Để các tiến trình/replica đúng giao các thông điệp theo cùng một thứ tự, thường nhằm áp dụng cùng chuỗi cập nhật hoặc lệnh.
+**Answer:** So that correct processes/replicas deliver messages in the same order, typically to apply the same sequence of updates or commands.
 
-**Câu 7.** Linearizability mạnh hơn sequential consistency ở điểm nào?
+**Q7.** How is linearizability stronger than sequential consistency?
 
-**Trả lời:** Linearizability còn bảo toàn thứ tự thời gian thực: nếu thao tác A hoàn tất trước khi B bắt đầu, A phải đứng trước B trong thứ tự tuyến tính.
+**Answer:** Linearizability also preserves real-time order: if operation A completes before B starts, A must precede B in the linear order.
 
-**Câu 8.** Hai replica cùng sửa một bản ghi mà không trao đổi thông tin trước khi sửa. Có thể dùng gì để phát hiện hai phiên bản concurrent?
+**Q8.** Two replicas edit a record without exchanging messages beforehand. What can be used to detect that the two versions are concurrent?
 
-**Trả lời:** Vector clock hoặc version vector, nếu hệ thống duy trì causal metadata đầy đủ cho các replica liên quan.
+**Answer:** Vector clocks or version vectors, provided the system maintains complete causal metadata for the relevant replicas.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Happens-before** biểu diễn quan hệ nhân quả: thứ tự trong cùng tiến trình, quan hệ gửi–nhận thông điệp và tính bắc cầu. Khi không có quan hệ theo cả hai chiều, hai sự kiện là **concurrent**. Đây là thứ tự từng phần vì không phải mọi cặp sự kiện đều so sánh được.
+**Happens-before** represents causal relationships: same-process order, send–receive message relationships, and transitivity. When neither direction holds, two events are **concurrent**. This is a partial order because not all pairs of events are comparable.
 
-**Lamport clock** tạo timestamp logic bảo toàn chiều nhân quả nhưng không tự phát hiện concurrency. **Vector clock** lưu causal context để phân biệt sự kiện có quan hệ với sự kiện đồng thời. **Total order** bổ sung thứ tự cho mọi cặp sự kiện; khi được dùng trong hệ phân tán, giao thức cần bảo đảm các replica nhận cùng thứ tự và tôn trọng các ràng buộc nhân quả cần thiết.
+**Lamport clocks** generate logical timestamps preserving causal direction without directly detecting concurrency. **Vector clocks** store causal context to distinguish related events from concurrent events. **Total order** adds an ordering between every pair of events; when used in distributed systems, the protocol must ensure replicas receive the same order and respect required causal constraints.
 
-Cuối cùng, hãy phân biệt total order với **sequential consistency** và **linearizability**. Một thứ tự toàn phần chung chưa chắc phản ánh thời gian thực; linearizability yêu cầu điều đó. Chọn mô hình phù hợp với dữ liệu và nghiệp vụ giúp hệ thống cân bằng giữa tính đúng đắn, độ trễ, khả năng chịu lỗi và chi phí phối hợp.
+Finally, distinguish total order from **sequential consistency** and **linearizability**. A shared total order does not automatically reflect real time; linearizability requires that. Choosing a model that matches the data and business rules helps a system balance correctness, latency, fault tolerance, and coordination cost.

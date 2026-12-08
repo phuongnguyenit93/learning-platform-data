@@ -1,271 +1,271 @@
-# Đo thời gian build và xác định nút thắt trước khi tối ưu
+# Measuring Build Time and Identifying Bottlenecks Before Optimizing
 
-Build chậm làm giảm tốc độ phản hồi của lập trình viên, kéo dài thời gian CI và khiến nhóm khó phát hành thường xuyên. Tuy nhiên, cảm giác “build chậm” chưa đủ để xác định cần sửa điều gì. Một build có thể tốn thời gian ở giai đoạn khởi tạo, cấu hình project, tải dependency, biên dịch, sinh mã, chạy test, đóng gói hoặc chờ tài nguyên hệ thống. Mỗi nguyên nhân cần cách đo và cách xử lý khác nhau.
+Slow builds reduce developer feedback speed, lengthen CI times, and make it harder for teams to release frequently. However, a vague feeling that "the build is slow" is not enough to identify what needs fixing. A build can spend time in initialization, project configuration, dependency downloading, compilation, code generation, test execution, packaging, or waiting on system resources. Each cause requires a different way of measuring and addressing.
 
-Muốn cải thiện hiệu năng build, trước hết cần có **baseline (mốc đo ban đầu)**, dùng cùng điều kiện để đo lại, và xác định công việc nào đang chi phối tổng thời gian. Sau đó mới thử một thay đổi có giả thuyết rõ ràng và so sánh kết quả. Quy trình này tránh việc tối ưu một task không ảnh hưởng đáng kể đến thời gian người dùng phải chờ.
+To improve build performance, you first need a **baseline**, re-measure under the same conditions, and determine which work dominates the total time. Only then should you try a single change with a clear hypothesis and compare the results. This process avoids optimizing a task that has no meaningful impact on how long users actually wait.
 
-## 1. Hiểu đúng thời gian build cần đo
+## 1. Understanding the Build Time to Measure
 
-Một lệnh build thường bao gồm nhiều giai đoạn. Có thể mô hình hóa đơn giản:
+A build command typically consists of multiple stages. It can be modeled simply as:
 
 ```text
-Khởi động tiến trình build
+Start build process
           |
           v
-Đọc Settings / POM và cấu hình project
+Read Settings / POM and configure projects
           |
           v
-Phân giải plugin và dependency
+Resolve plugins and dependencies
           |
           v
-Tạo task graph / lập kế hoạch lifecycle
+Build task graph / plan lifecycle
           |
           v
-Thực thi task hoặc plugin goal
+Execute tasks or plugin goals
           |
           v
-Kiểm tra, đóng gói và ghi kết quả
+Verify, package, and write outputs
 ```
 
-Đây là mô hình khái quát. Một số công việc có thể diễn ra xen kẽ hoặc song song; dependency resolution có thể xảy ra trong lúc cấu hình hoặc khi task cần dependency; Gradle và Maven cũng tổ chức lifecycle khác nhau.
+This is a conceptual model. Some work may happen interleaved or in parallel; dependency resolution can occur during configuration or when a task needs dependencies; Gradle and Maven also organize their lifecycles differently.
 
-Trước khi đo, hãy xác định câu hỏi cần trả lời:
+Before measuring, define the question you need to answer:
 
-- **Thời gian từ lúc chạy lệnh đến lúc có kết quả:** người dùng hoặc CI phải chờ bao lâu?
-- **Thời gian cấu hình:** build tool mất bao lâu để đọc build script/POM và chuẩn bị task?
-- **Thời gian thực thi task:** task nào tiêu tốn thời gian nhiều nhất?
-- **Thời gian trên critical path:** những công việc nào quyết định thời điểm build có thể kết thúc?
-- **Thời gian chờ bên ngoài:** tải dependency, truy cập repository, database, container hoặc dịch vụ từ xa?
-- **Tài nguyên sử dụng:** CPU, bộ nhớ, đĩa, mạng hoặc garbage collection có đang giới hạn build không?
+- **Time from command invocation to result:** how long must a user or CI wait?
+- **Configuration time:** how long does the build tool take to read build scripts/POMs and prepare tasks?
+- **Task execution time:** which tasks consume the most time?
+- **Time on the critical path:** which pieces of work determine when the build can finish?
+- **External wait time:** downloading dependencies, accessing repositories, databases, containers, or remote services?
+- **Resource usage:** are CPU, memory, disk, network, or garbage collection limiting the build?
 
-Một build có thể có tổng thời gian CPU của các task lớn hơn thời gian thực tế vì một số task chạy song song. Vì vậy, cộng thời gian từng task không phải lúc nào cũng bằng thời gian người dùng chờ.
+A build can have a sum of task CPU times greater than the actual elapsed time because some tasks run in parallel. Therefore, adding up individual task durations does not always equal the time a user waits.
 
-## 2. Xây dựng baseline có thể so sánh
+## 2. Establishing a Comparable Baseline
 
-Baseline là kết quả đo ban đầu được ghi lại cùng điều kiện. Nếu không có baseline, sau một thay đổi ta không biết build nhanh hơn thật hay chỉ khác môi trường.
+A baseline is an initial measurement recorded under controlled conditions. Without a baseline, after a change you cannot tell whether the build is genuinely faster or merely running in a different environment.
 
-### 2.1. Cố định đầu vào
+### 2.1. Fixing Inputs
 
-Khi so sánh hai lần build, hãy cố gắng giữ ổn định:
+When comparing two builds, try to keep stable:
 
-- Git commit và trạng thái working tree.
-- Gradle Wrapper hoặc Maven Wrapper version.
-- JDK chạy build và Java toolchain/compiler.
-- Version plugin và dependency đã phân giải.
-- Build command, task, profile và project properties.
-- Hệ điều hành, CPU, RAM, ổ đĩa và giới hạn container/CI.
-- Trạng thái cache, daemon và dependency đã tải.
-- Mức tải nền của máy và các build khác đang chạy.
+- Git commit and working tree state.
+- Gradle Wrapper or Maven Wrapper version.
+- JDK running the build and Java toolchain/compiler.
+- Resolved plugin and dependency versions.
+- Build command, tasks, profiles, and project properties.
+- Operating system, CPU, RAM, disk, and container/CI limits.
+- State of caches, daemon, and downloaded dependencies.
+- Background load on the machine and other builds running.
 
-Nếu một trong các yếu tố này thay đổi, hãy ghi lại. Ví dụ, so sánh build từ hai commit khác nhau có thể hợp lý khi đánh giá một thay đổi code, nhưng không còn là phép đo cô lập cho một tối ưu cấu hình.
+If any of these factors change, record them. For example, comparing builds from two different commits can make sense when evaluating a code change, but it is no longer an isolated measurement for a configuration optimization.
 
-### 2.2. Đo nhiều lần
+### 2.2. Measuring Multiple Times
 
-Không nên kết luận từ một lần chạy. Kết quả có thể bị ảnh hưởng bởi tải CPU, hoạt động antivirus, cập nhật hệ thống, mạng hoặc quá trình JIT warm-up.
+Do not draw conclusions from a single run. Results can be affected by CPU load, antivirus activity, system updates, network conditions, or JIT warm-up.
 
-Một cách thực hành đơn giản:
+A simple practice:
 
-1. Chọn đúng lệnh build cần đo.
-2. Chạy một lần để khởi tạo daemon, tải dependency hoặc làm nóng cache nếu kịch bản là warm build.
-3. Chạy thêm vài lần với cùng điều kiện.
-4. Ghi thời gian từng lần và dùng median (trung vị) làm con số đại diện.
-5. Ghi cả mức dao động, không chỉ một con số trung bình.
+1. Choose the exact build command to measure.
+2. Run once to initialize the daemon, download dependencies, or warm up caches if the scenario is a warm build.
+3. Run several more times under the same conditions.
+4. Record each run's duration and use the median as the representative number.
+5. Record the variance as well, not just a single average.
 
-Ví dụ:
+For example:
 
-| Lần chạy | Thời gian |
+| Run | Duration |
 |---|---:|
-| 1 | 42.1 giây |
-| 2 | 31.4 giây |
-| 3 | 30.8 giây |
-| 4 | 31.2 giây |
-| 5 | 30.9 giây |
+| 1 | 42.1 seconds |
+| 2 | 31.4 seconds |
+| 3 | 30.8 seconds |
+| 4 | 31.2 seconds |
+| 5 | 30.9 seconds |
 
-Lần đầu lâu hơn có thể do tải dependency, khởi động daemon hoặc cache chưa nóng. Nếu mục tiêu là đánh giá trải nghiệm phát triển hằng ngày, các lần warm run thường quan trọng. Nếu mục tiêu là đánh giá một CI runner mới, cold build cũng có ý nghĩa riêng. Không trộn hai loại kết quả trong cùng một phép so sánh.
+The first run may take longer due to dependency downloads, daemon startup, or cold caches. If the goal is to evaluate daily developer experience, warm runs are usually what matters. If the goal is to evaluate a new CI runner, cold builds also have their own significance. Do not mix the two types of results in the same comparison.
 
-### 2.3. Phân biệt cold build và warm build
+### 2.3. Distinguishing Cold Builds and Warm Builds
 
-**Cold build** thường chỉ một lần build khi một hoặc nhiều cache chưa được làm nóng, daemon chưa sẵn sàng hoặc dependency chưa có trên máy. **Warm build** là build sau khi môi trường đã có trạng thái cache/daemon phù hợp.
+A **cold build** generally refers to a build when one or more caches have not been warmed up, the daemon is not ready, or dependencies are not yet on the machine. A **warm build** is a build after the environment already has the appropriate cache/daemon state.
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-- Gradle daemon: tiến trình nền giữ JVM và trạng thái để các lần build tiếp theo giảm chi phí khởi động.
-- Configuration cache: lưu kết quả cấu hình build để có thể tái sử dụng ở lần chạy phù hợp.
-- Build cache: lưu output của task có thể cache để khôi phục thay vì thực thi lại.
-- Up-to-date checking: bỏ qua task khi input không thay đổi và output còn hợp lệ.
-- Dependency cache: lưu artifact và metadata đã tải từ repository.
+- Gradle daemon: a background process that keeps the JVM and state alive so subsequent builds reduce startup cost.
+- Configuration cache: stores the result of build configuration so it can be reused on matching runs.
+- Build cache: stores outputs of cacheable tasks to restore instead of re-executing.
+- Up-to-date checking: skips a task when inputs have not changed and outputs remain valid.
+- Dependency cache: stores downloaded artifacts and metadata from repositories.
 
-Một lần chạy warm có thể hưởng lợi từ nhiều cơ chế khác nhau. Khi đo, hãy ghi rõ cơ chế nào được bật và cache đang ở trạng thái nào.
+A warm run may benefit from multiple different mechanisms. When measuring, specify which mechanisms are enabled and what state each cache is in.
 
-Không nên xóa toàn bộ cache người dùng một cách tùy tiện chỉ để tạo cold build. Nếu cần đo cold build, hãy dùng môi trường hoặc thư mục cache riêng được kiểm soát và ghi rõ điều kiện. Xóa cache có thể làm tăng tải mạng, ảnh hưởng các project khác và tạo ra một kịch bản không giống CI thực tế.
+Do not delete all user caches arbitrarily just to create a cold build. If you need to measure a cold build, use a controlled environment or dedicated cache directory and document the conditions. Deleting caches can increase network load, affect other projects, and create a scenario unlike real CI.
 
-## 3. Đo thời gian tổng thể từ command line
+## 3. Measuring Overall Time from the Command Line
 
-### 3.1. Linux và macOS
+### 3.1. Linux and macOS
 
-Shell có lệnh `time` để đo thời gian thực thi của một command:
+The shell provides the `time` command to measure execution time of a command:
 
 ```bash
 time ./gradlew build
 time ./mvnw verify
 ```
 
-Thông thường output phân biệt thời gian thực (wall-clock/real), thời gian CPU ở user mode và thời gian CPU ở system mode. Wall-clock là chỉ số gần với thời gian người dùng phải chờ.
+Typically the output distinguishes real (wall-clock) time, user-mode CPU time, and system-mode CPU time. Wall-clock is the metric closest to how long the user waits.
 
 ### 3.2. Windows PowerShell
 
-PowerShell có `Measure-Command`:
+PowerShell has `Measure-Command`:
 
 ```powershell
 Measure-Command { .\gradlew.bat build }
 Measure-Command { .\mvnw.cmd verify }
 ```
 
-Kết quả có thuộc tính `TotalSeconds`, `TotalMilliseconds` và các thành phần thời gian khác. Dùng cùng shell, cùng command và cùng điều kiện khi so sánh.
+The result includes `TotalSeconds`, `TotalMilliseconds`, and other time components. Use the same shell, same command, and same conditions when comparing.
 
-### 3.3. Ghi nhận thời gian CI
+### 3.3. Recording CI Times
 
-CI có thể hiển thị thời gian job, step hoặc stage. Cần phân biệt:
+CI can display job, step, or stage durations. Distinguish between:
 
-- Thời gian chờ runner được cấp (queue time).
-- Thời gian checkout source và tải cache.
-- Thời gian chạy build tool.
-- Thời gian upload artifact và báo cáo.
-- Thời gian chờ dịch vụ hoặc bước thủ công.
+- Time waiting for a runner to be allocated (queue time).
+- Time checking out source and restoring caches.
+- Time running the build tool.
+- Time uploading artifacts and reports.
+- Time waiting on services or manual steps.
 
-Nếu job mất 12 phút nhưng Gradle chỉ chạy 5 phút, tối ưu task Gradle không thể giải quyết toàn bộ 7 phút còn lại. Cần đo theo từng step để tìm đúng phạm vi.
+If a job takes 12 minutes but Gradle only runs for 5 minutes, optimizing Gradle tasks cannot solve the remaining 7 minutes. Measure per step to find the true scope.
 
-## 4. Đo và phân tích build Gradle
+## 4. Measuring and Analyzing Gradle Builds
 
-Gradle cung cấp nhiều mức quan sát khác nhau. Nên bắt đầu bằng công cụ có mức chi tiết phù hợp, rồi đi sâu khi đã có giả thuyết.
+Gradle provides multiple levels of observability. Start with a tool at an appropriate level of detail, then dig deeper once you have a hypothesis.
 
-### 4.1. Xem phiên bản và môi trường build
+### 4.1. Checking Build Version and Environment
 
 ```bash
 ./gradlew --version
 ```
 
-Lệnh này hiển thị phiên bản Gradle, JVM đang chạy Gradle và thông tin môi trường liên quan. Đây là dữ liệu cơ bản cần lưu khi so sánh hai máy.
+This command displays the Gradle version, the JVM running Gradle, and related environment details. This is baseline data to save when comparing two machines.
 
-`./gradlew --version` không nhất thiết cho biết mọi Java toolchain mà các task sẽ sử dụng. Nếu build dùng `java.toolchain`, hãy ghi lại cấu hình toolchain và thông tin compiler thực tế.
+`./gradlew --version` does not necessarily show every Java toolchain that tasks will use. If the build uses `java.toolchain`, record the toolchain configuration and actual compiler details.
 
-### 4.2. Dùng Gradle build profile
+### 4.2. Using the Gradle Build Profile
 
-Có thể chạy:
+You can run:
 
 ```bash
 ./gradlew build --profile
 ```
 
-Gradle tạo báo cáo profile HTML trong thư mục `build/reports/profile/` của build. Báo cáo cung cấp thông tin về thời gian cấu hình, task và một số hoạt động build để giúp xác định vùng tốn thời gian.
+Gradle generates an HTML profile report in the build's `build/reports/profile/` directory. The report provides information on configuration time, tasks, and certain build activities to help identify time-consuming areas.
 
-Profile hữu ích cho bước chẩn đoán ban đầu vì nó cho thấy build đang tiêu tốn thời gian ở khu vực nào. Nó không thay thế profiler CPU hoặc phân tích sâu một task tùy chỉnh. Khi so sánh, giữ cùng command và điều kiện; việc bật công cụ đo có thể tạo thêm một ít overhead.
+A profile is useful for initial diagnosis because it shows where the build spends time. It does not replace a CPU profiler or deep analysis of a custom task. When comparing, keep the same command and conditions; enabling measurement tools may introduce a small amount of overhead.
 
-### 4.3. Dùng Build Scan/Develocity khi tổ chức đã cấu hình
+### 4.3. Using Build Scan/Develocity When Configured by the Organization
 
-Nếu dự án đã tích hợp Gradle Build Scan hoặc Develocity, có thể dùng:
+If the project integrates Gradle Build Scan or Develocity, you can use:
 
 ```bash
 ./gradlew build --scan
 ```
 
-Build Scan có thể cung cấp timeline của build, task execution, dependency resolution, cache hit/miss, cấu hình và môi trường. Timeline giúp nhìn được task nào chạy tuần tự, task nào chạy song song và phần nào nằm trên critical path.
+A Build Scan can provide the build timeline, task execution, dependency resolution, cache hits/misses, configuration, and environment. The timeline helps show which tasks run sequentially, which run in parallel, and which lie on the critical path.
 
-Việc tạo scan phụ thuộc plugin/cấu hình và chính sách của tổ chức. Build Scan có thể thu thập thông tin build và môi trường, vì vậy hãy tuân theo quy định dữ liệu nội bộ trước khi chia sẻ scan ra ngoài tổ chức.
+Generating a scan depends on plugins/configuration and organizational policy. Build Scans can collect build and environment information, so follow internal data policies before sharing scans outside the organization.
 
-### 4.4. Dùng log `--info`
+### 4.4. Using `--info` Logs
 
 ```bash
 ./gradlew build --info
 ```
 
-`--info` cung cấp thêm thông tin về task, cache, dependency và các quyết định thực thi. Nó hữu ích khi profile cho thấy một task đáng chú ý nhưng chưa rõ vì sao task chạy hoặc bị bỏ qua.
+`--info` provides more details on tasks, caches, dependencies, and execution decisions. It is useful when a profile highlights a notable task but it is unclear why the task ran or was skipped.
 
-`--debug` tạo lượng log lớn hơn nhiều:
+`--debug` produces a much larger volume of logs:
 
 ```bash
 ./gradlew build --debug
 ```
 
-Chỉ dùng khi cần điều tra sâu. Debug log có thể chứa thông tin về đường dẫn, repository, môi trường hoặc cấu hình nhạy cảm; hãy kiểm tra log trước khi chia sẻ.
+Use it only when deep investigation is needed. Debug logs can contain sensitive paths, repositories, environment details, or configurations; inspect logs before sharing.
 
-### 4.5. Xem task graph bằng dry-run
+### 4.5. Viewing the Task Graph with Dry-Run
 
 ```bash
 ./gradlew build --dry-run
 ```
 
-`--dry-run` cho biết các task nào sẽ được đưa vào task graph và thứ tự dự kiến, nhưng không thực thi task như một build thực tế. Đây là công cụ để hiểu phạm vi công việc, không phải công cụ đo thời gian.
+`--dry-run` shows which tasks will be included in the task graph and their expected order, without executing tasks as in a real build. This is a tool for understanding work scope, not for timing measurements.
 
-Nếu build graph có hàng trăm task nhưng chỉ một số task được chạy thực tế do up-to-date hoặc cache, hãy đọc trạng thái task trong lần build thật để hiểu phần nào đã được thực hiện.
+If the build graph has hundreds of tasks but only a few actually run due to up-to-date checks or caching, read task outcomes in a real build run to understand what actually executed.
 
-## 5. Đọc kết quả Gradle đúng cách
+## 5. Reading Gradle Results Correctly
 
-### 5.1. Phân biệt configuration time và task execution time
+### 5.1. Distinguishing Configuration Time and Task Execution Time
 
-Một build có thể chậm trước khi task đầu tiên bắt đầu. Ví dụ:
+A build can be slow before the first task even starts. For example:
 
-- Nhiều build script và plugin cần được cấu hình.
-- Plugin thực hiện truy cập filesystem hoặc đọc metadata trong configuration phase.
-- Logic trong `allprojects`, `subprojects` hoặc `afterEvaluate` tạo nhiều công việc cấu hình.
-- Configuration cache không được dùng hoặc không có cache hit.
+- Many build scripts and plugins need to be configured.
+- Plugins perform filesystem access or read metadata during the configuration phase.
+- Logic in `allprojects`, `subprojects`, or `afterEvaluate` creates substantial configuration work.
+- The configuration cache is not used or misses.
 
-Nếu task execution ngắn nhưng tổng thời gian dài, tối ưu compiler hoặc test có thể không giúp nhiều. Hãy xem phần configuration trong profile/scan và đánh giá khả năng sử dụng configuration cache, cấu hình lazy hoặc giảm logic chạy trong configuration phase.
+If task execution is short but total time is long, optimizing the compiler or tests may not help much. Check the configuration section in the profile/scan and evaluate using the configuration cache, lazy configuration, or reducing logic executed during configuration phase.
 
-### 5.2. Task duration không đồng nghĩa với critical path
+### 5.2. Task Duration Is Not Synonymous with Critical Path
 
-Giả sử task A mất 40 giây, task B mất 35 giây và chúng chạy song song. Tổng thời gian người dùng chờ có thể gần 40 giây cộng phần overhead, chứ không phải 75 giây. Ngược lại, một chuỗi task phụ thuộc nhau, mỗi task mất 10 giây, có thể tạo critical path dài 50 giây.
+Suppose task A takes 40 seconds, task B takes 35 seconds, and they run in parallel. The total wall-clock time a user waits may be close to 40 seconds plus overhead, rather than 75 seconds. Conversely, a chain of dependent tasks taking 10 seconds each can form a 50-second critical path.
 
-Vì vậy, hãy xem timeline và quan hệ phụ thuộc, không chỉ sắp xếp task theo duration. Ưu tiên công việc đang giữ build không thể kết thúc hoặc làm các worker khác phải chờ.
+Therefore, inspect the timeline and dependency relationships rather than just sorting tasks by duration. Prioritize work that prevents the build from finishing or forces other workers to wait.
 
-### 5.3. Hiểu trạng thái task
+### 5.3. Understanding Task Outcomes
 
-Một số trạng thái thường thấy trong output Gradle:
+Common task outcomes in Gradle output:
 
-- `SUCCESS`: task đã thực thi.
-- `UP-TO-DATE`: input không thay đổi và output còn hợp lệ, nên task được bỏ qua.
-- `FROM-CACHE`: output được khôi phục từ build cache.
-- `NO-SOURCE`: không có source phù hợp để xử lý.
-- `SKIPPED`: task bị bỏ qua theo điều kiện hoặc cấu hình.
-- `FAILED`: task thất bại.
+- `SUCCESS`: the task executed.
+- `UP-TO-DATE`: inputs did not change and outputs remain valid, so the task was skipped.
+- `FROM-CACHE`: outputs were restored from the build cache.
+- `NO-SOURCE`: no matching sources to process.
+- `SKIPPED`: the task was skipped by a condition or configuration.
+- `FAILED`: the task failed.
 
-Nếu một task `UP-TO-DATE`, thời gian thực thi trước đó không phải thời gian nó tiêu tốn trong lần chạy hiện tại. Nếu task `FROM-CACHE`, build vẫn tốn thời gian để kiểm tra cache và khôi phục output, nhưng thường ít hơn việc chạy lại task.
+If a task is `UP-TO-DATE`, its previous execution duration is not time spent in the current run. If a task is `FROM-CACHE`, the build still spends time checking the cache and restoring outputs, though usually less than re-running the task.
 
-### 5.4. Tổng thời gian task có thể lớn hơn wall-clock
+### 5.4. Sum of Task Times Can Exceed Wall-Clock Time
 
-Khi Gradle chạy task song song, thời gian của các task có thể chồng lấn. Báo cáo cộng duration của task có thể lớn hơn tổng thời gian build. Để hiểu người dùng phải chờ bao lâu, hãy dùng wall-clock và timeline critical path.
+When Gradle runs tasks in parallel, task execution times overlap. A report summing task durations can exceed total build time. To understand how long users wait, use wall-clock time and the critical path timeline.
 
-## 6. Đo build Maven
+## 6. Measuring Maven Builds
 
-Maven có mô hình lifecycle/phase và plugin goal. Mặc định, output của Maven thường hiển thị thời gian tổng cho từng project trong reactor và tổng thời gian build ở cuối.
+Maven uses a lifecycle/phase and plugin goal model. By default, Maven output typically displays total time per project in the reactor and overall build time at the end.
 
-### 6.1. Ghi lại phiên bản và command
+### 6.1. Recording Version and Command
 
 ```bash
 ./mvnw --version
 ```
 
-Lệnh này cho biết Maven version và Java runtime Maven đang dùng. Khi so sánh, ghi lại Maven Wrapper, JDK, profile, properties và các tham số CLI.
+This command shows the Maven version and Java runtime Maven is using. When comparing, record the Maven Wrapper, JDK, profiles, properties, and CLI flags.
 
-### 6.2. Đọc tổng thời gian và reactor summary
+### 6.2. Reading Total Time and Reactor Summary
 
-Chạy:
+Run:
 
 ```bash
 ./mvnw verify
 ```
 
-Maven thường in `Reactor Summary` và `Total time`. Với build nhiều mô-đun, summary giúp xác định project nào có kết quả khác hoặc có thể liên quan đến thời gian đáng chú ý. Tổng thời gian ở cuối gần với thời gian Maven ghi nhận cho phiên build; nên dùng `time` hoặc `Measure-Command` nếu cần đo wall-clock từ bên ngoài.
+Maven typically prints `Reactor Summary` and `Total time`. For multi-module builds, the summary helps identify which projects have different outcomes or notable durations. The total time at the end is close to the duration Maven records for the build session; use `time` or `Measure-Command` if you need external wall-clock timing.
 
-### 6.3. Bật log chi tiết
+### 6.3. Enabling Detailed Logs
 
 ```bash
 ./mvnw -X verify
 ```
 
-`-X` bật debug output, cho biết nhiều chi tiết về plugin, goal, dependency và quá trình thực thi. Output rất dài, nên chỉ dùng khi cần xác định điều gì xảy ra bên trong một phase hoặc plugin.
+`-X` enables debug output, showing extensive details about plugins, goals, dependencies, and execution. The output is very verbose, so use it only when you need to determine what happens inside a phase or plugin.
 
-Có thể thêm timestamp vào log của Maven SLF4J simple logger trong các môi trường dùng logger hỗ trợ những thuộc tính này:
+You can add timestamps to Maven SLF4J simple logger logs in environments using a logger that supports these properties:
 
 ```bash
 ./mvnw -Dorg.slf4j.simpleLogger.showDateTime=true \
@@ -273,176 +273,176 @@ Có thể thêm timestamp vào log của Maven SLF4J simple logger trong các m�
        verify
 ```
 
-Khả năng hiển thị timestamp phụ thuộc phiên bản Maven và logger provider đang được sử dụng. Nếu không có timestamp như mong muốn, hãy kiểm tra logger configuration của phiên bản Maven đó thay vì giả định mọi Maven installation có cùng output.
+Timestamp availability depends on the Maven version and logger provider in use. If timestamps do not appear as expected, check the logger configuration for that Maven version rather than assuming every Maven installation produces the same output.
 
-Timestamp giúp ước lượng khoảng thời gian giữa các thông báo, nhưng không thay thế profiler chuyên dụng. Plugin có thể ghi log không đều hoặc thực hiện công việc nền giữa hai dòng log.
+Timestamps help estimate intervals between messages, but they do not replace a dedicated profiler. Plugins may log unevenly or perform background work between two log lines.
 
-### 6.4. Xác định project hoặc plugin goal đáng chú ý
+### 6.4. Identifying Notable Projects or Plugin Goals
 
-Maven in các dòng dạng:
+Maven prints lines such as:
 
 ```text
 --- maven-compiler-plugin:...:compile (...) @ order-domain ---
 --- maven-surefire-plugin:...:test (...) @ order-domain ---
 ```
 
-Các dòng này giúp xác định plugin goal đang chạy và project tương ứng. Kết hợp timestamp, debug log và báo cáo test để khoanh vùng. Nếu cần thời gian chính xác cho từng plugin goal, có thể dùng profiler/extension được tổ chức phê duyệt và tương thích với Maven version đang dùng; không cài một extension tùy tiện chỉ để đo vì nó có thể làm thay đổi chính môi trường cần đo.
+These lines help identify which plugin goal is running and for which project. Combine timestamps, debug logs, and test reports to narrow down the cause. If you need precise timing per plugin goal, use an organization-approved profiler/extension compatible with the Maven version in use; do not install an arbitrary extension just to measure, as it can alter the very environment being measured.
 
-### 6.5. Đo theo module trong reactor
+### 6.5. Measuring by Module in the Reactor
 
-Với build nhiều module, có thể chạy một project cùng các dependency cần thiết:
+In multi-module builds, you can run a single project along with its required dependencies:
 
 ```bash
 ./mvnw -pl application -am verify
 ```
 
-`-pl` chọn project; `-am` (also make) yêu cầu Maven build thêm các project trong reactor mà project được chọn phụ thuộc vào. Cách này giúp khoanh vùng một phần build, nhưng kết quả không thể thay thế phép đo toàn reactor nếu mục tiêu là thời gian của pipeline đầy đủ.
+`-pl` selects the project; `-am` (also make) tells Maven to also build projects in the reactor that the selected project depends on. This helps isolate part of the build, though results cannot replace full-reactor measurements if the target is full pipeline time.
 
-### 6.6. Chạy song song trong Maven
+### 6.6. Running in Parallel in Maven
 
-Maven hỗ trợ build song song cho reactor bằng `-T`:
+Maven supports parallel reactor builds via `-T`:
 
 ```bash
 ./mvnw -T 1C verify
 ```
 
-`1C` yêu cầu số thread dựa trên số lõi CPU theo cách Maven hỗ trợ. Tăng concurrency có thể giảm wall-clock khi các module độc lập và tài nguyên còn dư. Tuy nhiên, cần xem cảnh báo plugin không thread-safe, dependency giữa module, giới hạn CPU/RAM và tải của dịch vụ ngoài. Không nên bật song song như một tối ưu mặc định trước khi có baseline và xác nhận build an toàn.
+`1C` requests a thread count based on CPU core count as supported by Maven. Increasing concurrency can reduce wall-clock time when modules are independent and resources remain available. However, check warnings for non-thread-safe plugins, inter-module dependencies, CPU/RAM limits, and load on external services. Do not enable parallelism as a default optimization before establishing a baseline and verifying build safety.
 
-## 7. Tách các loại build để đo đúng trải nghiệm
+## 7. Separating Build Types to Measure the Real Experience
 
-Một project có nhiều kiểu build khác nhau. Không nên chỉ đo một lệnh rồi suy ra mọi hoạt động đều nhanh hoặc chậm.
+A project has many different build scenarios. Do not measure a single command and generalize that all operations are fast or slow.
 
-| Kịch bản | Câu hỏi cần trả lời | Ví dụ lệnh |
+| Scenario | Question to Answer | Example Command |
 |---|---|---|
-| Compile nhanh | Thay đổi một file Java mất bao lâu để biên dịch? | `./gradlew compileJava` |
-| Test nhanh | Unit test cần chạy bao lâu? | `./gradlew test` |
-| Incremental build | Sau một thay đổi nhỏ, task nào phải chạy lại? | `./gradlew build` sau thay đổi có kiểm soát |
-| Full local build | Build sạch của project mất bao lâu? | `./gradlew clean build` |
-| CI verification | Pipeline kiểm tra đầy đủ mất bao lâu? | `./gradlew build` hoặc `./mvnw verify` |
-| Package/release | Tạo artifact và các bước phát hành mất bao lâu? | `./gradlew assemble`/task release hoặc Maven `package`/`verify` theo quy trình |
-| Build một module | Module nào gây chậm và dependency của nó là gì? | `./gradlew :module:build`, `./mvnw -pl module -am verify` |
+| Fast compile | How long does compiling a change to one Java file take? | `./gradlew compileJava` |
+| Fast test | How long do unit tests take to run? | `./gradlew test` |
+| Incremental build | After a small change, which tasks must re-run? | `./gradlew build` after a controlled change |
+| Full local build | How long does a clean build of the project take? | `./gradlew clean build` |
+| CI verification | How long does the full verification pipeline take? | `./gradlew build` or `./mvnw verify` |
+| Package/release | How long do artifact creation and release steps take? | `./gradlew assemble`/release task or Maven `package`/`verify` per workflow |
+| Single-module build | Which module causes slowness and what are its dependencies? | `./gradlew :module:build`, `./mvnw -pl module -am verify` |
 
-`clean build` đo một kịch bản khác với incremental build. Clean xóa output build của project, làm các task cần chạy lại; nó không nhất thiết xóa dependency cache hoặc mọi cache của build tool. Hãy ghi rõ đang đo clean build hay incremental build.
+`clean build` measures a different scenario from incremental build. Clean deletes project build outputs, forcing tasks to re-run; it does not necessarily delete the dependency cache or all build tool caches. Always state clearly whether you are measuring a clean build or an incremental build.
 
-## 8. Tìm nút thắt theo nhóm nguyên nhân
+## 8. Finding Bottlenecks by Cause Category
 
-Khi đã có profile hoặc log, hãy phân loại nguyên nhân trước khi thay đổi cấu hình.
+Once you have profiles or logs, categorize the cause before changing configuration.
 
-### 8.1. Khởi động và cấu hình build
+### 8.1. Build Startup and Configuration
 
-Dấu hiệu:
+Signs:
 
-- Thời gian từ lúc chạy lệnh đến task đầu tiên dài.
-- Nhiều project hoặc plugin được cấu hình dù chỉ chạy một task nhỏ.
-- Root build script chứa nhiều logic động.
-- Configuration cache không hit hoặc thường xuyên bị invalidated.
+- Long time from command invocation to the first task.
+- Many projects or plugins are configured even when running a small task.
+- Root build script contains a lot of dynamic logic.
+- Configuration cache misses or is frequently invalidated.
 
-Hướng điều tra:
+Where to investigate:
 
-- Xem configuration time trong profile/scan.
-- Kiểm tra plugin nào được áp dụng và logic cấu hình chạy ở đâu.
-- Tìm các thao tác filesystem, process hoặc truy cập mạng trong configuration phase.
-- Xem `allprojects`, `subprojects`, `afterEvaluate` và các callback cấu hình chéo project.
-- Kiểm tra configuration cache compatibility và lý do cache không được dùng.
+- Check configuration time in the profile/scan.
+- Check which plugins are applied and where configuration logic runs.
+- Look for filesystem operations, process calls, or network access during configuration phase.
+- Review `allprojects`, `subprojects`, `afterEvaluate`, and cross-project configuration callbacks.
+- Check configuration cache compatibility and reasons why the cache is not used.
 
-Hướng cải thiện có thể gồm cấu hình lazy, dùng `tasks.register`/`configureEach`, tránh làm việc nặng trong configuration phase, giảm plugin không cần thiết và sửa nguyên nhân khiến configuration cache bị vô hiệu hóa.
+Improvement directions may include lazy configuration, using `tasks.register`/`configureEach`, avoiding heavy work in the configuration phase, reducing unnecessary plugins, and fixing causes of configuration cache invalidation.
 
-### 8.2. Dependency resolution và mạng
+### 8.2. Dependency Resolution and Network
 
-Dấu hiệu:
+Signs:
 
-- Build lần đầu chậm hơn nhiều lần sau.
-- Log cho thấy tải nhiều artifact hoặc metadata.
-- CI thường xuyên truy cập repository từ xa.
-- Một số dependency dùng version động hoặc metadata thay đổi liên tục.
+- First build is much slower than subsequent runs.
+- Logs show downloading many artifacts or metadata files.
+- CI frequently contacts remote repositories.
+- Some dependencies use dynamic versions or continuously changing metadata.
 
-Hướng điều tra:
+Where to investigate:
 
-- Kiểm tra dependency graph và số lượng artifact cần resolve.
-- Xem repository nào được truy cập và thời gian tải.
-- Xác nhận dependency cache được dùng đúng cách.
-- Kiểm tra mirror/repository nội bộ và độ ổn định mạng.
-- Dùng version cụ thể và dependency locking khi phù hợp.
+- Inspect the dependency graph and number of artifacts to resolve.
+- Check which repositories are queried and download times.
+- Verify the dependency cache is being used properly.
+- Check internal mirrors/repositories and network stability.
+- Use explicit versions and dependency locking where appropriate.
 
-Không nên chuyển mọi build sang offline chỉ để có thời gian đẹp hơn. Offline build có thể thất bại khi thiếu dependency trong cache và không đại diện cho môi trường CI cần tải dependency mới.
+Do not switch all builds to offline mode just to get nicer timings. Offline builds can fail when dependencies are missing from cache and do not represent CI environments that need to fetch new dependencies.
 
-### 8.3. Biên dịch Java và annotation processing
+### 8.3. Java Compilation and Annotation Processing
 
-Dấu hiệu:
+Signs:
 
-- `compileJava` hoặc `compileTestJava` chiếm phần lớn thời gian.
-- Thay đổi nhỏ khiến nhiều source set biên dịch lại.
-- Annotation processor sinh nhiều file hoặc chạy lâu.
+- `compileJava` or `compileTestJava` takes up most of the time.
+- Small changes trigger recompilation across many source sets.
+- Annotation processors generate many files or run slowly.
 
-Hướng điều tra:
+Where to investigate:
 
-- Xác định source set và task compile nào chậm.
-- Kiểm tra số lượng source file và compiler options.
-- Kiểm tra annotation processor, code generator và task sinh mã.
-- Xem incremental compilation có hoạt động không.
-- Kiểm tra thay đổi dependency hoặc compiler option có làm mất khả năng incremental không.
+- Identify which source set and compile task are slow.
+- Check source file count and compiler options.
+- Check annotation processors, code generators, and code generation tasks.
+- Verify whether incremental compilation is working.
+- Check if dependency or compiler option changes break incrementality.
 
-Đừng vội tăng số worker nếu compiler đang bị giới hạn RAM hoặc đĩa. Song song hóa quá mức có thể làm garbage collection và I/O tăng, khiến build chậm hơn.
+Do not rush to increase worker counts if the compiler is constrained by RAM or disk. Over-parallelization can increase garbage collection and I/O, making the build slower.
 
-### 8.4. Unit test và integration test
+### 8.4. Unit Tests and Integration Tests
 
-Dấu hiệu:
+Signs:
 
-- Task `test` chiếm phần lớn thời gian.
-- Một vài test có thời gian dài hoặc chạy không ổn định.
-- Test phụ thuộc database, container, HTTP service hoặc thời gian chờ.
+- The `test` task takes up most of the time.
+- A few tests have long durations or run unstably.
+- Tests depend on databases, containers, HTTP services, or wait times.
 
-Hướng điều tra:
+Where to investigate:
 
-- Xem test report và duration từng test/class.
-- Tách unit test với integration test nếu chúng có yêu cầu runtime khác nhau.
-- Tìm test có sleep, retry, timeout dài hoặc gọi mạng không cần thiết.
-- Kiểm tra setup/teardown và chi phí khởi động fixture.
-- Xác định test nào có thể chạy song song an toàn.
+- Inspect test reports and per-test/per-class durations.
+- Separate unit tests from integration tests if they have different runtime requirements.
+- Look for tests with sleeps, retries, long timeouts, or unnecessary network calls.
+- Check setup/teardown and fixture startup cost.
+- Identify which tests can safely run in parallel.
 
-Không được bỏ test hoặc giảm assertion chỉ để làm build nhanh hơn mà không đánh giá rủi ro. Mục tiêu là giảm chi phí không cần thiết và giữ mức kiểm chứng phù hợp.
+Do not delete tests or weaken assertions just to make builds faster without evaluating the risk. The goal is to reduce unnecessary cost while maintaining appropriate verification coverage.
 
-### 8.5. Task đóng gói, copy và xử lý resource
+### 8.5. Packaging, Copying, and Resource Processing Tasks
 
-Dấu hiệu:
+Signs:
 
-- `jar`, `war`, `processResources`, `copy`, archive hoặc task sinh tài liệu chiếm nhiều thời gian.
-- Nhiều file lớn được copy hoặc nén lặp lại.
-- Task tùy chỉnh chạy lại dù input không thay đổi.
+- `jar`, `war`, `processResources`, `copy`, archive, or documentation tasks consume substantial time.
+- Many large files are copied or compressed repeatedly.
+- Custom tasks re-run even when inputs have not changed.
 
-Hướng điều tra:
+Where to investigate:
 
-- Xem task input/output và trạng thái up-to-date.
-- Kiểm tra có xử lý lại toàn bộ thư mục khi chỉ một file thay đổi không.
-- Kiểm tra filtering/transform có áp dụng cho file nhị phân không.
-- Xác nhận task khai báo output và input đầy đủ để Gradle có thể bỏ qua hoặc cache.
+- Inspect task inputs/outputs and up-to-date status.
+- Check whether an entire directory is reprocessed when only one file changes.
+- Check whether filtering/transforms are applied to binary files.
+- Verify tasks declare complete outputs and inputs so Gradle can skip or cache them.
 
-### 8.6. CPU, bộ nhớ và đĩa
+### 8.6. CPU, Memory, and Disk
 
-Dấu hiệu:
+Signs:
 
-- CPU gần 100% trong phần lớn build.
-- RAM chạm giới hạn, JVM thường xuyên garbage collection hoặc container bị OOM.
-- Đĩa có latency cao hoặc nhiều file nhỏ được tạo/đọc.
-- Tăng số worker làm thời gian tệ hơn.
+- CPU stays near 100% for most of the build.
+- RAM hits limits, the JVM frequently runs garbage collection, or containers hit OOM.
+- Disk has high latency or many small files are created/read.
+- Increasing worker counts makes durations worse.
 
-Hướng điều tra:
+Where to investigate:
 
-- Quan sát CPU/RAM/đĩa trong lúc build.
-- Kiểm tra heap size của Gradle/Maven và test worker.
-- Xem log GC hoặc dùng Java Flight Recorder/profiler khi cần phân tích CPU/memory sâu.
-- Kiểm tra giới hạn container và số CPU mà JVM nhận diện.
-- Đo lại sau khi thay đổi concurrency hoặc heap một cách riêng biệt.
+- Observe CPU/RAM/disk during the build.
+- Check heap sizes of Gradle/Maven and test workers.
+- Inspect GC logs or use Java Flight Recorder/a profiler when deep CPU/memory analysis is needed.
+- Check container limits and the number of CPUs visible to the JVM.
+- Re-measure after changing concurrency or heap separately.
 
-### 8.7. Dịch vụ ngoài và tác vụ mạng
+### 8.7. External Services and Network Operations
 
-Integration test, code generation hoặc task release có thể chờ dịch vụ ngoài. Nếu task chủ yếu chờ mạng, tăng CPU hoặc heap sẽ không giúp. Hãy đo thời gian gọi dịch vụ, retry, timeout và độ trễ repository/API.
+Integration tests, code generation, or release tasks may wait on external services. If a task is primarily waiting on the network, adding CPU or heap will not help. Measure service call durations, retries, timeouts, and repository/API latency.
 
-## 9. Tìm đúng task có ảnh hưởng đến thời gian hoàn tất
+## 9. Finding the Tasks That Actually Affect Completion Time
 
-Một task có duration lớn chưa chắc là nút thắt tổng thể. Cần xem nó có nằm trên critical path hoặc có giữ các task khác phải chờ không.
+A task with a large duration is not necessarily the overall bottleneck. You must check whether it lies on the critical path or blocks other tasks from proceeding.
 
-Ví dụ:
+For example:
 
 ```text
 compileDomain (12s) ----+
@@ -450,312 +450,312 @@ compileDomain (12s) ----+
 compileApi (18s) -------+
 ```
 
-Nếu `compileDomain` và `compileApi` chạy song song, đường dài nhất trước package là 18 giây. Giảm `compileDomain` từ 12 xuống 6 giây có thể không giảm đáng kể tổng thời gian nếu `compileApi` vẫn mất 18 giây. Giảm `compileApi` mới tác động trực tiếp hơn đến critical path.
+If `compileDomain` and `compileApi` run in parallel, the longest path before `package` is 18 seconds. Reducing `compileDomain` from 12 to 6 seconds may not noticeably reduce total time if `compileApi` still takes 18 seconds. Reducing `compileApi` directly impacts the critical path.
 
-Trong thực tế, task graph phức tạp hơn và có thể có nhiều nhánh, worker process và resource contention. Dùng timeline/profile để nhận diện công việc đang chặn kết thúc build.
+In practice, task graphs are more complex and can involve many branches, worker processes, and resource contention. Use timelines/profiles to identify the work blocking build completion.
 
-Hãy ưu tiên theo ba yếu tố:
+Prioritize using three factors:
 
-1. Task nằm trên critical path hoặc thường xuyên khiến các task khác chờ.
-2. Task xuất hiện trong kịch bản mà nhóm chạy nhiều nhất (ví dụ incremental build mỗi lần sửa code).
-3. Task có nguyên nhân có thể thay đổi mà không làm giảm độ tin cậy của build.
+1. Tasks on the critical path or frequently forcing other tasks to wait.
+2. Tasks appearing in the scenario the team runs most often (for example, incremental builds on each code edit).
+3. Tasks whose cause can be changed without reducing build reliability.
 
-Một task chạy 2 phút nhưng chỉ thuộc release build hàng tuần có thể ít quan trọng hơn task 20 giây được chạy hàng chục lần mỗi ngày.
+A 2-minute task that only runs in a weekly release build may be less important than a 20-second task run dozens of times per day.
 
-## 10. Gradle Profiler và benchmark có kiểm soát
+## 10. Gradle Profiler and Controlled Benchmarking
 
-Gradle Profiler là công cụ riêng dành cho việc benchmark build Gradle. Nó hỗ trợ chạy nhiều iteration và các scenario để đo các loại thay đổi khác nhau, chẳng hạn incremental build sau khi sửa một file, build với configuration cache hoặc build cache.
+Gradle Profiler is a dedicated tool for benchmarking Gradle builds. It supports running multiple iterations and scenarios to measure different types of changes, such as incremental builds after editing one file, or builds with configuration cache or build cache.
 
-Nó phù hợp khi cần so sánh một thay đổi hiệu năng có độ chênh nhỏ và muốn giảm ảnh hưởng của việc đo thủ công. Hãy dùng phiên bản công cụ tương thích với Gradle, định nghĩa scenario rõ ràng và chạy trên cùng máy/runner hoặc các máy có cấu hình tương đương.
+It is suitable when you need to compare a performance change with small differences and want to reduce manual measurement noise. Use a tool version compatible with Gradle, define clear scenarios, and run on the same machine/runner or machines with equivalent specs.
 
-Một benchmark tốt cần xác định:
+A good benchmark should specify:
 
-- Lệnh hoặc task được chạy.
-- Trạng thái cache trước mỗi iteration.
-- File nào được thay đổi giữa các lần chạy.
-- Có dùng daemon hay không.
-- Có dùng configuration cache/build cache hay không.
-- Số lần warm-up và số iteration được đo.
-- Chỉ số báo cáo, ví dụ median và phân phối thời gian.
+- The command or tasks executed.
+- Cache state before each iteration.
+- Which files are modified between runs.
+- Whether the daemon is used.
+- Whether configuration cache/build cache are enabled.
+- Number of warm-up runs and measured iterations.
+- Reported metrics, such as median and duration distribution.
 
-Không nên lấy một lần chạy `clean build` để kết luận hiệu quả của configuration cache hoặc incremental compilation. Mỗi tính năng cần scenario phản ánh đúng cách nó được dùng.
+Do not take a single `clean build` run to draw conclusions about the effectiveness of configuration cache or incremental compilation. Each feature requires a scenario reflecting how it is actually used.
 
-## 11. Thiết kế phép đo cho các cơ chế cache Gradle
+## 11. Designing Measurements for Gradle Caching Mechanisms
 
-Các cache giải quyết những phần khác nhau. Muốn đánh giá chúng, hãy tạo phép đo tách biệt.
+Different caches address different parts of the build. To evaluate them, design isolated measurements.
 
-| Cơ chế | Phần được tối ưu | Kịch bản nên đo |
+| Mechanism | What It Optimizes | Scenario to Measure |
 |---|---|---|
-| Gradle daemon | Chi phí khởi động JVM/Gradle giữa các lần chạy | So sánh lần chạy đầu và các lần chạy tiếp theo trong cùng môi trường |
-| Configuration cache | Tái sử dụng kết quả cấu hình build | Chạy cùng task nhiều lần, quan sát cache reuse và lý do invalidation |
-| Build cache | Tái sử dụng output task từ local/remote cache | Chạy lại build hoặc build trên runner khác có cùng input/cache key |
-| Up-to-date checking | Bỏ qua task khi input/output không đổi | Chạy lại build mà không sửa source |
-| Incremental compilation | Chỉ xử lý phần source bị ảnh hưởng | Sửa một file Java và đo compile task |
-| Dependency cache | Giảm tải artifact/metadata đã có | So sánh cold dependency resolution với warm resolution có kiểm soát |
+| Gradle daemon | JVM/Gradle startup cost across runs | Compare first run vs. subsequent runs in the same environment |
+| Configuration cache | Reusing build configuration results | Run same tasks multiple times, observe cache reuse and invalidation reasons |
+| Build cache | Reusing task outputs from local/remote cache | Re-run build or build on another runner with matching inputs/cache keys |
+| Up-to-date checking | Skipping tasks when inputs/outputs are unchanged | Re-run build without modifying sources |
+| Incremental compilation | Processing only affected sources | Edit one Java file and measure the compile task |
+| Dependency cache | Reducing re-downloads of existing artifacts/metadata | Compare cold dependency resolution with controlled warm resolution |
 
-Một build có thể vừa dùng up-to-date checking vừa dùng build cache. Khi task up-to-date, Gradle không cần lấy output từ cache. Khi task cần chạy nhưng cache có entry phù hợp, output có thể được khôi phục từ cache.
+A single build can use both up-to-date checking and build cache. When a task is up-to-date, Gradle does not need to fetch outputs from the cache. When a task must run and the cache has a matching entry, outputs can be restored from the cache.
 
-### 11.1. Kiểm tra configuration cache
+### 11.1. Testing the Configuration Cache
 
-Có thể chạy:
+You can run:
 
 ```bash
 ./gradlew build --configuration-cache
 ```
 
-Lần đầu Gradle có thể phải cấu hình và lưu cache. Lần sau, nếu input và điều kiện phù hợp, Gradle có thể tái sử dụng configuration cache. Hãy xem thông báo cache được lưu/reused và nguyên nhân cache bị bỏ qua hoặc invalidated.
+On the first run, Gradle may have to configure and store the cache. On subsequent runs, if inputs and conditions match, Gradle can reuse the configuration cache. Inspect messages showing whether the cache was stored/reused and any reasons it was skipped or invalidated.
 
-Nếu build script hoặc plugin chưa tương thích, cần sửa nguyên nhân thay vì cố ép dùng cache. Không nên đánh giá lợi ích chỉ từ lần đầu vì đó thường là lần tạo cache chứ chưa phải lần reuse.
+If build scripts or plugins are not yet compatible, fix the root cause instead of trying to force caching. Do not evaluate benefits from the first run alone, since that is typically the store run rather than a reuse run.
 
-### 11.2. Kiểm tra build cache
+### 11.2. Testing the Build Cache
 
-Build cache có thể được bật bằng cấu hình build hoặc command:
+Build cache can be enabled via build configuration or command:
 
 ```bash
 ./gradlew build --build-cache
 ```
 
-Để đo hiệu quả, cần so sánh task thực sự cacheable và có input/output ổn định. Nếu task không cacheable hoặc cache key khác nhau do input thay đổi, cache sẽ không giúp.
+To measure effectiveness, compare truly cacheable tasks with stable inputs/outputs. If a task is not cacheable or its cache key differs due to changing inputs, caching will not help.
 
-Không nên biến một task không xác định input/output thành cacheable chỉ để tăng cache hit. Task phải khai báo đầy đủ input, output và tránh phụ thuộc vào trạng thái ngoài không được mô hình hóa; nếu không, build có thể trả về output cũ sai.
+Do not mark a task with non-deterministic inputs/outputs as cacheable just to increase cache hits. A task must declare complete inputs and outputs and avoid depending on unmodeled external state; otherwise, the build may return incorrect stale outputs.
 
-### 11.3. Phân biệt `clean` và incremental
+### 11.3. Distinguishing `clean` and Incremental
 
 ```bash
 # Clean build
 ./gradlew clean build
 
-# Incremental/warm build sau một thay đổi nhỏ hoặc không đổi source
+# Incremental/warm build after a small change or no source changes
 ./gradlew build
 ```
 
-`clean` xóa output của project theo task clean. Nó không nhất thiết xóa daemon, dependency cache hoặc build cache. Vì vậy, `clean build` vẫn có thể hưởng lợi từ dependency cache hoặc build cache. Hãy ghi rõ cache nào được giữ khi gọi một phép đo là “cold”.
+`clean` deletes project outputs via the clean task. It does not necessarily clear the daemon, dependency cache, or build cache. Therefore, `clean build` can still benefit from the dependency cache or build cache. State clearly which caches are preserved when calling a measurement "cold".
 
-## 12. Một số cách đo Maven theo kịch bản
+## 12. Scenario-Based Maven Measurement Techniques
 
-Maven không có cùng mô hình configuration cache và build cache như Gradle core. Tuy nhiên, vẫn có thể đo từng phase, plugin goal và module để xác định vùng tốn thời gian.
+Maven does not share the exact same configuration cache and build cache model as Gradle core. Still, you can measure individual phases, plugin goals, and modules to locate time-consuming areas.
 
-### 12.1. So sánh compile và test
+### 12.1. Comparing Compile and Test
 
 ```bash
-# Chỉ đi đến biên dịch mã test
+# Run only up to compiling test sources
 ./mvnw test-compile
 
-# Tiếp tục đến phase test
+# Continue through the test phase
 ./mvnw test
 
-# Đi qua toàn bộ lifecycle đến verify
+# Run through the full lifecycle to verify
 ./mvnw verify
 ```
 
-Nếu `test-compile` nhanh nhưng `test` lâu, phần tốn thời gian nhiều khả năng nằm ở test execution hoặc runtime setup. Nếu `compile` đã chậm, hãy xem compiler, annotation processor và source/module cần biên dịch.
+If `test-compile` is fast but `test` is slow, the time is likely spent in test execution or runtime setup. If `compile` is already slow, examine the compiler, annotation processors, and sources/modules being compiled.
 
-### 12.2. Tạm tách test execution khi chẩn đoán
+### 12.2. Temporarily Isolating Test Execution During Diagnosis
 
-Maven có các thuộc tính thường dùng:
+Maven provides commonly used properties:
 
 ```bash
-# Bỏ qua thực thi test, nhưng vẫn biên dịch test source
+# Skip running tests, while still compiling test sources
 ./mvnw package -DskipTests
 
-# Bỏ qua cả biên dịch và thực thi test
+# Skip both compiling and running tests
 ./mvnw package -Dmaven.test.skip=true
 ```
 
-Hai lệnh này phục vụ chẩn đoán hoặc tình huống build được cho phép bỏ test. Chúng không tương đương về mặt kiểm chứng: `-DskipTests` vẫn có thể compile test; `maven.test.skip` bỏ cả bước compile test và thực thi. Không dùng kết quả build bỏ test làm bằng chứng rằng kiểm thử đã pass.
+These two commands serve diagnostic purposes or build situations where skipping tests is permitted. They are not equivalent in verification: `-DskipTests` may still compile tests; `maven.test.skip` skips both test compilation and execution. Do not use a build that skipped tests as evidence that tests passed.
 
-### 12.3. Kiểm tra plugin và dependency
+### 12.3. Inspecting Plugins and Dependencies
 
-Khi nghi ngờ plugin goal hoặc dependency resolution, dùng `-X` để xem chi tiết. Có thể dùng `dependency:tree` để xem graph:
+When suspecting a plugin goal or dependency resolution, use `-X` to inspect details. You can use `dependency:tree` to examine the graph:
 
 ```bash
 ./mvnw dependency:tree
 ```
 
-Nếu một plugin hoặc dependency tải chậm, xem repository, mirror, metadata và network timing. Tránh thay version hoặc repository đồng thời với thay đổi compiler/test vì sẽ khó biết nguyên nhân cải thiện.
+If a plugin or dependency downloads slowly, check repositories, mirrors, metadata, and network timing. Avoid changing versions or repositories at the same time as compiler/test changes, because it becomes hard to tell what caused an improvement.
 
-## 13. Dùng profiler khi log chưa đủ
+## 13. Using a Profiler When Logs Are Not Enough
 
-Profile build cho biết vùng nào chậm, nhưng có lúc cần biết code nào bên trong task tiêu tốn CPU hoặc bộ nhớ. Khi đó có thể dùng Java Flight Recorder (JFR), Java Mission Control hoặc profiler được tổ chức phê duyệt.
+A build profile shows which area is slow, but sometimes you need to know which code inside a task consumes CPU or memory. In such cases you can use Java Flight Recorder (JFR), Java Mission Control, or an organization-approved profiler.
 
-JFR có thể thu thập:
+JFR can collect:
 
 - CPU execution samples.
-- Garbage collection và allocation.
-- Thread states và contention.
-- I/O và một số sự kiện JVM.
-- Hoạt động của tiến trình build hoặc test worker nếu ghi đúng tiến trình.
+- Garbage collection and allocations.
+- Thread states and contention.
+- I/O and certain JVM events.
+- Activity of the build process or test worker if recorded on the right process.
 
-Ví dụ bật recording cho một tiến trình Java bằng JVM option phù hợp:
+Example enabling recording for a Java process with an appropriate JVM option:
 
 ```text
 -XX:StartFlightRecording=filename=build.jfr,settings=profile,dumponexit=true
 ```
 
-Cần truyền option cho đúng JVM. Gradle daemon, worker process và test JVM có thể là các tiến trình khác nhau; gắn option vào JVM không chạy task cần đo sẽ không thu được dữ liệu mong muốn. Maven cũng chạy trong JVM riêng và có thể khởi chạy forked test process.
+Pass the option to the right JVM. The Gradle daemon, worker processes, and test JVMs may be separate processes; attaching the option to a JVM not running the target task will fail to capture the desired data. Maven also runs in its own JVM and may launch forked test processes.
 
-Không bắt đầu bằng profiler sâu nếu chưa biết task hoặc phase nào đáng chú ý. Profiling có overhead và tạo dữ liệu lớn; hãy dùng nó sau khi profile/log đã thu hẹp phạm vi.
+Do not start with deep profiling before identifying which task or phase is notable. Profiling adds overhead and generates large data; use it after profiles/logs have narrowed the scope.
 
-## 14. Từ số đo đến giả thuyết nguyên nhân
+## 14. From Measurements to Root-Cause Hypotheses
 
-Sau khi có số liệu, hãy viết giả thuyết có thể kiểm chứng. Ví dụ:
+Once you have metrics, write a testable hypothesis. For example:
 
-| Quan sát | Giả thuyết | Phép kiểm tra tiếp theo |
+| Observation | Hypothesis | Next Verification Check |
 |---|---|---|
-| Configuration chiếm phần lớn thời gian | Plugin hoặc logic root project cấu hình quá nhiều | Xem build scan/profile và kiểm tra configuration cache |
-| `compileJava` chậm sau mỗi thay đổi | Incremental compilation không hoạt động hoặc annotation processor chạy lại | Xem compiler log, task input và processor |
-| `test` chiếm nhiều thời gian | Một số test chậm hoặc setup dịch vụ ngoài tốn thời gian | Xem test report, phân loại unit/integration và đo test riêng |
-| Build CI lần đầu chậm, lần sau nhanh | Dependency cache hoặc daemon chưa nóng | So sánh cold/warm và cache hit/miss |
-| Nhiều task cùng chờ trước một task cuối | Task cuối hoặc dependency trên critical path đang chặn | Xem timeline và quan hệ task dependency |
-| Tăng worker làm build chậm hơn | CPU/RAM/đĩa bị tranh chấp hoặc task không song song an toàn | Đo CPU, memory, GC và chạy thử với concurrency khác |
-| Maven chỉ chậm ở một module | Plugin goal hoặc dependency riêng của module đó | Xem reactor summary, timestamp và dependency tree |
+| Configuration takes most of the time | Plugins or root project logic perform too much configuration | Inspect build scan/profile and check configuration cache |
+| `compileJava` is slow after every edit | Incremental compilation is broken or annotation processors re-run | Check compiler logs, task inputs, and processors |
+| `test` consumes substantial time | A few tests are slow or external service setup takes long | Check test reports, separate unit/integration tests, and measure tests individually |
+| First CI build is slow, subsequent ones are fast | Dependency cache or daemon is cold | Compare cold/warm runs and cache hits/misses |
+| Many tasks wait before a final task | Final task or critical-path dependency is blocking | Inspect timeline and task dependency relationships |
+| Adding workers makes build slower | CPU/RAM/disk contention or non-thread-safe tasks | Measure CPU, memory, GC, and test with different concurrency |
+| Maven is slow only in one module | Plugin goal or dependency specific to that module | Inspect reactor summary, timestamps, and dependency tree |
 
-Giả thuyết tốt phải chỉ ra điều gì sẽ thay đổi nếu giả thuyết đúng. Ví dụ: “Nếu test database là nút thắt, chạy unit test riêng sẽ giảm đáng kể thời gian; báo cáo test sẽ cho thấy các test tích hợp có duration dài.” Điều này cụ thể hơn câu “có lẽ Gradle chậm”.
+A good hypothesis states what will change if it holds true. For example: "If database tests are the bottleneck, running unit tests separately will drastically reduce duration; test reports will show integration tests having long durations." This is far more concrete than saying "maybe Gradle is slow."
 
-## 15. Thử tối ưu theo từng thay đổi
+## 15. Testing Optimizations One Change at a Time
 
-Khi đã xác định nút thắt, thực hiện một thay đổi nhỏ và đo lại.
+Once the bottleneck is identified, make one small change and re-measure.
 
-1. Lưu baseline, command và điều kiện.
-2. Nêu giả thuyết nguyên nhân.
-3. Thay đổi một yếu tố chính, ví dụ bật configuration cache hoặc sửa một task không incremental.
-4. Chạy đúng scenario trước đó với cùng điều kiện.
-5. So sánh median, độ dao động, critical path và correctness.
-6. Giữ thay đổi nếu lợi ích có ý nghĩa và không làm giảm độ tin cậy; nếu không, hoàn nguyên hoặc thử giả thuyết khác.
+1. Save the baseline, command, and conditions.
+2. State the root-cause hypothesis.
+3. Change one primary factor, such as enabling configuration cache or fixing a non-incremental task.
+4. Run the exact same scenario under the same conditions.
+5. Compare median, variance, critical path, and correctness.
+6. Keep the change if the benefit is meaningful and reliability is preserved; otherwise revert or test another hypothesis.
 
-Ví dụ, nếu task `processResources` chạy lại mọi lần do input/output không được khai báo đúng, hãy sửa task để mô hình hóa input/output. Sau đó kiểm tra trạng thái `UP-TO-DATE` ở lần chạy tiếp theo và đo lại incremental build. Không chỉ đo `clean build`, vì lỗi nằm ở khả năng bỏ qua công việc khi input không đổi.
+For example, if `processResources` re-runs every time because inputs/outputs are not declared properly, fix the task to model inputs/outputs. Then verify the `UP-TO-DATE` status on the next run and re-measure the incremental build. Do not measure only `clean build`, because the defect lies in skipping work when inputs are unchanged.
 
-Nếu test là nút thắt, hãy xem test nào chậm và lý do. Tách integration test có thể giúp lập trình viên chạy unit test nhanh hơn, nhưng CI vẫn cần chạy integration test theo chính sách. Tách test không có nghĩa bỏ kiểm chứng.
+If tests are the bottleneck, inspect which tests are slow and why. Separating integration tests can help developers run unit tests faster, while CI still runs integration tests per policy. Separating tests does not mean dropping verification.
 
-## 16. Các chỉ số cần lưu trong báo cáo hiệu năng
+## 16. Metrics to Record in a Performance Report
 
-Một báo cáo đơn giản nhưng hữu ích nên có:
+A simple yet useful report should include:
 
-| Trường | Nội dung |
+| Field | Contents |
 |---|---|
-| Mục tiêu đo | Incremental build, clean build, test, verify hoặc release |
-| Source revision | Git commit và trạng thái working tree |
-| Build command | Toàn bộ command, task/phase và property |
-| Build tool | Gradle/Maven Wrapper version và plugin liên quan |
-| JVM/toolchain | Vendor, version, heap, toolchain và compiler release |
+| Measurement target | Incremental build, clean build, test, verify, or release |
+| Source revision | Git commit and working tree state |
+| Build command | Full command, tasks/phases, and properties |
+| Build tool | Gradle/Maven Wrapper version and relevant plugins |
+| JVM/toolchain | Vendor, version, heap, toolchain, and compiler release |
 | Cache state | Daemon, configuration cache, build cache, dependency cache |
-| Môi trường | OS, CPU, RAM, container limit, disk và mạng |
-| Wall-clock | Thời gian từ bắt đầu đến kết thúc |
-| Task/phase nổi bật | Duration, trạng thái, vị trí trên critical path |
-| Tài nguyên | CPU, memory, GC, disk/network khi cần |
-| Kết quả | Test pass/fail, artifact được tạo, lỗi hoặc cảnh báo |
-| Ghi chú | Khác biệt môi trường, cache warm-up, hoạt động nền |
+| Environment | OS, CPU, RAM, container limits, disk, and network |
+| Wall-clock | Elapsed time from start to finish |
+| Notable tasks/phases | Duration, status, position on critical path |
+| Resources | CPU, memory, GC, disk/network as needed |
+| Outcome | Test pass/fail, artifacts produced, errors or warnings |
+| Notes | Environment differences, cache warm-up, background activity |
 
-Lưu profile, Build Scan link hoặc log đã được kiểm tra thông tin nhạy cảm. Báo cáo giúp nhóm so sánh theo thời gian và nhận biết khi một thay đổi build làm hiệu năng suy giảm.
+Save profiles, Build Scan links, or logs sanitized for sensitive information. Reports help the team compare over time and spot when a build change degrades performance.
 
-## 17. Những sai lầm thường gặp khi đo build
+## 17. Common Mistakes When Measuring Builds
 
-- **Chỉ chạy một lần rồi kết luận.** Một lần chạy có thể bị ảnh hưởng bởi mạng, CPU hoặc cache.
-- **So sánh cold build với warm build.** Hai kịch bản có điều kiện và mục tiêu khác nhau.
-- **Không ghi lại JDK, Wrapper hoặc plugin version.** Môi trường khác có thể làm kết quả thay đổi.
-- **Chỉ nhìn tổng thời gian.** Không biết configuration, dependency, compile hay test là nguyên nhân.
-- **Chỉ nhìn task lâu nhất.** Task đó có thể chạy song song và không nằm trên critical path.
-- **Cộng duration task để suy ra wall-clock.** Các task có thể chồng lấn.
-- **Dùng `--dry-run` để đo.** Lệnh này không thực thi task nên không phản ánh thời gian build thật.
-- **Dùng debug log cho mọi lần benchmark.** Log chi tiết có overhead và làm kết quả nhiễu.
-- **Xóa cache toàn cục không có kế hoạch.** Việc này ảnh hưởng project khác và tạo kịch bản cold không đại diện.
-- **Bật song song trước khi đo.** Concurrency có thể gây tranh chấp tài nguyên hoặc plugin không thread-safe.
-- **Tắt test để báo build nhanh hơn.** Build nhanh hơn nhưng không còn cùng mức kiểm chứng.
-- **Thay nhiều yếu tố cùng lúc.** Không thể xác định thay đổi nào tạo ra kết quả.
-- **Tối ưu trước khi có giả thuyết.** Có thể tốn công vào một vùng không ảnh hưởng thời gian chờ thực tế.
+- **Running once and drawing conclusions.** A single run can be skewed by network, CPU, or caches.
+- **Comparing a cold build to a warm build.** The two scenarios have different conditions and goals.
+- **Failing to record JDK, Wrapper, or plugin versions.** Environmental differences can alter results.
+- **Looking only at total time.** You cannot tell whether configuration, dependencies, compilation, or tests are responsible.
+- **Looking only at the longest task.** That task may run in parallel and not sit on the critical path.
+- **Summing task durations to infer wall-clock time.** Tasks can overlap.
+- **Using `--dry-run` for timing.** It does not execute tasks, so it does not reflect real build time.
+- **Using debug logs for every benchmark.** Verbose logging adds overhead and distorts results.
+- **Deleting global caches without a plan.** This affects other projects and creates unrepresentative cold scenarios.
+- **Enabling parallelism before measuring.** Concurrency can cause resource contention or expose non-thread-safe plugins.
+- **Disabling tests to report faster builds.** The build is faster but no longer provides the same level of verification.
+- **Changing multiple factors simultaneously.** You cannot tell which change produced the result.
+- **Optimizing before forming a hypothesis.** You may waste effort on an area that does not affect real wait time.
 
-## 18. Ví dụ thực hành: điều tra một Gradle build mất nhiều thời gian
+## 18. Practical Example: Investigating a Long Gradle Build
 
-Giả sử `./gradlew build` mất khoảng 4 phút trên máy phát triển. Nhóm thực hiện:
+Suppose `./gradlew build` takes about 4 minutes on a development machine. The team follows these steps:
 
-**Bước 1: tạo baseline.** Chạy cùng commit, cùng Wrapper/JDK và cùng lệnh nhiều lần. Ghi median khoảng 235 giây cho warm build.
+**Step 1: establish a baseline.** Run the same commit, Wrapper/JDK, and command multiple times. Record a median around 235 seconds for warm builds.
 
-**Bước 2: tạo profile.** Chạy `./gradlew build --profile`, mở HTML report và nhận thấy `test` chiếm nhiều thời gian, trong khi configuration chỉ chiếm phần nhỏ.
+**Step 2: generate a profile.** Run `./gradlew build --profile`, open the HTML report, and observe that `test` dominates duration while configuration takes only a small fraction.
 
-**Bước 3: xem test report.** Một nhóm integration test khởi động database container cho từng lớp test. Phần lớn thời gian nằm ở setup và teardown, không phải assertion.
+**Step 3: inspect test reports.** A group of integration tests starts a database container per test class. Most of the time is spent in setup and teardown rather than assertions.
 
-**Bước 4: đưa ra giả thuyết.** Nếu dùng chung fixture/container cho nhóm test có thể giảm thời gian khởi động mà vẫn cô lập dữ liệu, test runtime sẽ giảm.
+**Step 4: form a hypothesis.** If sharing a fixture/container across the test group reduces startup time while still isolating data, test runtime will decrease.
 
-**Bước 5: thay đổi và đo lại.** Nhóm điều chỉnh test fixture, chạy lại cùng scenario và kiểm tra kết quả test. Median giảm còn 170 giây, tất cả test vẫn được thực thi và pass.
+**Step 5: make the change and re-measure.** The team adjusts the test fixture, re-runs the same scenario, and checks test results. The median drops to 170 seconds, and all tests still execute and pass.
 
-**Bước 6: xác nhận CI.** Chạy pipeline trên runner tương đương, xem lại test report và đo nhiều lần. Chỉ sau khi xác nhận kết quả ổn định mới giữ thay đổi.
+**Step 6: verify in CI.** Run the pipeline on an equivalent runner, re-check test reports, and measure multiple times. Only after confirming stable results is the change kept.
 
-Đây là ví dụ minh họa cách suy luận, không phải cam kết rằng tối ưu test fixture luôn đem lại mức cải thiện cụ thể. Kết quả phụ thuộc dự án và môi trường.
+This example illustrates the reasoning process, not a guarantee that optimizing test fixtures always yields a specific improvement. Results depend on the project and environment.
 
-## 19. Ví dụ thực hành: Maven reactor chậm
+## 19. Practical Example: A Slow Maven Reactor
 
-Giả sử một Maven reactor có `domain`, `persistence`, `api` và `application`. `./mvnw verify` mất 6 phút.
+Suppose a Maven reactor has `domain`, `persistence`, `api`, and `application`. `./mvnw verify` takes 6 minutes.
 
-Quy trình:
+Workflow:
 
-1. Ghi lại Maven Wrapper, JDK, commit và command.
-2. Dùng `time ./mvnw verify` hoặc `Measure-Command` để lấy wall-clock.
-3. Xem reactor summary và tổng thời gian ở cuối log.
-4. Chạy `./mvnw -pl application -am verify` để khoanh vùng project application cùng dependency trong reactor.
-5. Bật timestamp/debug khi cần xác định plugin goal chậm.
-6. Xem test report Surefire/Failsafe để tìm test kéo dài.
-7. Nếu build có nhiều module độc lập, thử `-T 1C` sau khi xác nhận plugin có thể chạy thread-safe và tài nguyên đủ.
-8. So sánh nhiều lần cùng điều kiện và kiểm tra kết quả test.
+1. Record Maven Wrapper, JDK, commit, and command.
+2. Use `time ./mvnw verify` or `Measure-Command` to get wall-clock time.
+3. Inspect the reactor summary and total time at the end of the log.
+4. Run `./mvnw -pl application -am verify` to isolate the application project and its reactor dependencies.
+5. Enable timestamps/debug when needed to identify slow plugin goals.
+6. Inspect Surefire/Failsafe test reports to find long-running tests.
+7. If the build has independent modules, try `-T 1C` after confirming plugins are thread-safe and resources are sufficient.
+8. Compare multiple runs under the same conditions and verify test results.
 
-Nếu `application` phụ thuộc tất cả module, việc build riêng nó vẫn có thể kéo theo nhiều project. Không nên so trực tiếp thời gian `-pl application -am` với toàn reactor mà không ghi rõ phạm vi công việc.
+If `application` depends on all modules, building it alone may still pull in many projects. Do not compare `-pl application -am` duration directly against the full reactor without clearly noting the work scope.
 
-## 20. Quy trình đo và tối ưu hiệu năng build
+## 20. Build Performance Measurement and Optimization Workflow
 
-Có thể dùng trình tự sau cho một dự án mới hoặc một build đang chậm:
+You can follow this sequence for a new project or a slow build:
 
-1. **Xác định trải nghiệm cần cải thiện.** Ví dụ incremental build của lập trình viên, CI verify hay release package.
-2. **Chốt baseline.** Cùng source, build tool, JDK, command và cache state; chạy nhiều lần.
-3. **Tách thời gian tổng thể.** Dùng wall-clock và profile/scan hoặc log phù hợp.
-4. **Xác định nút thắt.** Phân loại configuration, dependency resolution, compile, test, packaging, I/O hoặc dịch vụ ngoài.
-5. **Xem critical path.** Xác định công việc nào thực sự giữ build chưa thể kết thúc.
-6. **Viết giả thuyết kiểm chứng được.** Nêu nguyên nhân và kết quả mong đợi nếu giả thuyết đúng.
-7. **Thử một thay đổi.** Giữ nguyên các yếu tố khác.
-8. **Đo lại cùng scenario.** So median, độ dao động, tài nguyên và task graph.
-9. **Xác nhận correctness.** Test, artifact và dependency graph vẫn phải đúng.
-10. **Lưu kết quả.** Ghi thay đổi, số đo trước/sau và điều kiện benchmark để lần sau có thể so sánh.
+1. **Identify the experience to improve.** For example, developer incremental build, CI verify, or release packaging.
+2. **Lock down the baseline.** Same source, build tool, JDK, command, and cache state; run multiple times.
+3. **Break down total time.** Use wall-clock and appropriate profiles/scans or logs.
+4. **Identify the bottleneck.** Classify into configuration, dependency resolution, compilation, tests, packaging, I/O, or external services.
+5. **Inspect the critical path.** Determine what actually prevents the build from completing.
+6. **Write a testable hypothesis.** State the cause and expected outcome if the hypothesis holds.
+7. **Try one change.** Keep all other factors constant.
+8. **Re-measure the same scenario.** Compare median, variance, resources, and task graph.
+9. **Verify correctness.** Tests, artifacts, and the dependency graph must remain valid.
+10. **Save results.** Record changes, before/after metrics, and benchmark conditions for future comparison.
 
-## 21. Bài tập vận dụng
+## 21. Practice Exercise
 
-Một build Gradle có thời gian như sau trong một lần warm build:
+A Gradle build shows the following times during a warm build:
 
-| Giai đoạn/task | Thời gian quan sát |
+| Phase/task | Observed Duration |
 |---|---:|
-| Configuration | 35 giây |
-| `compileJava` | 22 giây |
-| `compileTestJava` | 8 giây |
-| `test` | 95 giây |
-| `jar` | 6 giây |
-| Các task khác | 14 giây |
-| Wall-clock toàn build | 128 giây |
+| Configuration | 35 seconds |
+| `compileJava` | 22 seconds |
+| `compileTestJava` | 8 seconds |
+| `test` | 95 seconds |
+| `jar` | 6 seconds |
+| Other tasks | 14 seconds |
+| Total build wall-clock | 128 seconds |
 
-Hãy phân tích:
+Analyze:
 
-1. Vì sao tổng thời gian các mục có thể lớn hơn wall-clock?
-2. Task nào đáng được điều tra đầu tiên nếu mục tiêu là giảm thời gian build hằng ngày?
-3. Cần mở báo cáo nào để tìm test chậm trong task `test`?
-4. Nếu configuration chiếm 35 giây, nên dùng công cụ nào để xem nguyên nhân cấu hình?
-5. Nếu task `compileJava` chỉ chậm sau clean build, phép đo nào cần thực hiện để đánh giá incremental compilation?
-6. Vì sao cần ghi rõ daemon, configuration cache, build cache và dependency cache?
-7. `--dry-run` có thể trả lời câu hỏi gì và không thể trả lời câu hỏi gì?
-8. Nếu muốn so sánh hai thay đổi cấu hình, cần giữ ổn định những đầu vào nào?
-9. Nếu tăng số worker làm build chậm hơn, cần quan sát tài nguyên hệ thống nào?
-10. Làm thế nào xác nhận một tối ưu không làm giảm mức kiểm chứng của build?
+1. Why can the sum of individual item times exceed wall-clock time?
+2. Which task is worth investigating first if the goal is to reduce daily build time?
+3. Which report should be opened to find slow tests inside the `test` task?
+4. If configuration takes 35 seconds, which tool should be used to examine configuration causes?
+5. If `compileJava` is only slow after a clean build, what measurement should be performed to evaluate incremental compilation?
+6. Why must daemon, configuration cache, build cache, and dependency cache be explicitly documented?
+7. What questions can `--dry-run` answer, and what questions can it not answer?
+8. If comparing two configuration changes, which inputs must be kept stable?
+9. If increasing worker counts makes the build slower, which system resources should be observed?
+10. How do you confirm an optimization does not reduce the verification level of the build?
 
-Có thể thực hành trên một project Java nhỏ: chạy `./gradlew build --profile`, xem báo cáo, chạy lại với cùng source, sau đó sửa một file và đo incremental build. Với Maven, so sánh `./mvnw test-compile`, `./mvnw test` và `./mvnw verify`, đồng thời ghi wall-clock và xem reactor summary.
+You can practice on a small Java project: run `./gradlew build --profile`, inspect the report, re-run with the same sources, then edit one file and measure an incremental build. With Maven, compare `./mvnw test-compile`, `./mvnw test`, and `./mvnw verify` while recording wall-clock time and checking the reactor summary.
 
-## 22. Nguyên tắc duy trì hiệu năng build
+## 22. Principles for Maintaining Build Performance
 
-- Đo đúng kịch bản người dùng hoặc CI thực sự chạy.
-- Lưu baseline và điều kiện benchmark để kết quả có thể so sánh.
-- Tách cold build, warm build, clean build và incremental build.
-- Dùng profile/scan/log để xác định vùng chậm trước khi thay đổi.
-- Xem task timeline và critical path, không chỉ task có duration lớn nhất.
-- Phân biệt configuration, dependency resolution, compile, test và packaging.
-- Dùng cache đúng mục đích và bảo đảm input/output của task được khai báo đầy đủ.
-- Chỉ tăng parallelism sau khi kiểm tra plugin, dependency và giới hạn tài nguyên.
-- Dùng profiler sâu khi log và profile đã thu hẹp được phạm vi.
-- Thử một thay đổi mỗi lần và đo lại bằng cùng scenario.
-- Giữ test và các kiểm tra correctness trong quy trình.
-- Ghi lại số đo, nguyên nhân và kết quả để phát hiện regression về sau.
+- Measure the actual scenario users or CI run.
+- Save baselines and benchmark conditions so results are comparable.
+- Separate cold builds, warm builds, clean builds, and incremental builds.
+- Use profiles/scans/logs to locate slow areas before making changes.
+- Examine task timelines and the critical path, not just the task with the largest duration.
+- Distinguish configuration, dependency resolution, compilation, tests, and packaging.
+- Use caches appropriately and ensure task inputs/outputs are fully declared.
+- Increase parallelism only after checking plugins, dependencies, and resource limits.
+- Use a deep profiler once logs and profiles have narrowed the scope.
+- Test one change at a time and re-measure using the same scenario.
+- Keep tests and correctness checks in the workflow.
+- Record measurements, root causes, and outcomes to detect regressions later.
 
-Tối ưu build bắt đầu bằng việc hiểu thời gian đang được tiêu tốn ở đâu. Khi có baseline đáng tin cậy, timeline và task graph rõ ràng, nhóm có thể tập trung vào đúng nút thắt, thử thay đổi có kiểm soát và xác nhận hiệu quả bằng số liệu thay vì phỏng đoán.
+Build optimization starts with understanding where time is being spent. With a reliable baseline, clear timeline, and task graph, a team can focus on the true bottleneck, test controlled changes, and confirm effectiveness with data rather than guesswork.

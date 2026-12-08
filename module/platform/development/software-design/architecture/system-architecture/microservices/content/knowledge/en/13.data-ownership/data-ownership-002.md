@@ -1,24 +1,24 @@
-# Database per Service: Cô lập dữ liệu logic không đồng nghĩa máy chủ vật lý riêng
+# Database per Service: Logical Data Isolation Does Not Mean Separate Physical Servers
 
-> **Ngữ cảnh:** Software Design Architecture → System Architecture → Microservices → Quyền sở hữu dữ liệu.
+> **Context:** Software Design Architecture → System Architecture → Microservices → Data Ownership.
 >
-> **Mục tiêu học tập:** giải thích chính xác mô hình Database per Service, phân biệt ranh giới sở hữu dữ liệu với mức cô lập triển khai vật lý, lựa chọn mức cô lập phù hợp, ngăn các service truy cập dữ liệu riêng của nhau, hiểu chi phí giao dịch/truy vấn liên service và có lộ trình áp dụng từ hệ thống dùng database chung.
+> **Learning objective:** accurately explain the Database per Service pattern, distinguish data ownership boundaries from physical deployment isolation levels, choose an appropriate isolation level, prevent services from accessing each other's private data, understand cross-service transaction/query costs, and follow a roadmap from a shared-database system.
 
-## 1. Vấn đề cần giải quyết
+## 1. The problem to solve
 
-Một hệ thống có nhiều microservices nhưng toàn bộ service đều đọc, sửa và tự thay đổi cùng các bảng thường **chưa thực sự có ranh giới dữ liệu độc lập**.
+A system split into multiple microservices where all services read, modify, and mutate the same tables **usually lacks true independent data boundaries**.
 
-Giả sử hệ thương mại điện tử có:
+Suppose an e-commerce system has:
 
-- **Order Service:** xử lý vòng đời đơn hàng và các trạng thái của đơn.
-- **Inventory Service:** quản lý số lượng tồn, giữ chỗ và giải phóng reservation.
-- **Payment Service:** xác nhận thanh toán, hoàn tiền và đối soát.
-- **Catalog Service:** mô tả và công bố thông tin sản phẩm.
+- **Order Service:** handles the order lifecycle and order statuses.
+- **Inventory Service:** manages stock quantities, holds, and reservation releases.
+- **Payment Service:** confirms payments, refunds, and reconciliation.
+- **Catalog Service:** describes and publishes product information.
 
-Nếu Order truy cập trực tiếp bảng inventory.reservations và tự giảm tồn, quy tắc giữ hàng đã bị phân tán sang Order. Inventory đổi thiết kế schema sẽ có thể làm Order lỗi; nhiều service còn có khả năng thay đổi dữ liệu theo các thứ tự không được kiểm soát.
+If Order accesses `inventory.reservations` directly and decrements stock itself, reservation rules leak into Order. Schema design changes in Inventory can break Order; multiple services can also mutate data in uncontrolled orders.
 
 ~~~text
-             THIẾT KẾ COUPLING CAO
+             HIGH-COUPLING DESIGN
 
 Order Service ----------+
 Inventory Service ------+----> Shared database
@@ -27,13 +27,13 @@ Catalog Service --------+       reservations
                                 payments
                                 products
 
-Nhiều service có thể SELECT/UPDATE cùng bảng của nhau.
+Multiple services can SELECT/UPDATE one another's tables.
 ~~~
 
-Trong mô hình **Database per Service**, mỗi service sở hữu một **kho dữ liệu logic được bảo vệ**, chứa những dữ liệu và quy tắc lưu trữ mà service đó có quyền quyết định. Service khác tương tác thông qua **API, command hoặc integration event công khai**, thay vì truy vấn/sửa trực tiếp dữ liệu nội bộ.
+In the **Database per Service** pattern, each service owns a **protected logical data store** containing the data and persistence rules over which that service has decision authority. Other services interact via **public APIs, commands, or integration events**, rather than querying or modifying internal data directly.
 
 ~~~text
-          RANH GIỚI SỞ HỮU DỮ LIỆU
+          DATA OWNERSHIP BOUNDARIES
 
 Order Service    ---> Order data owner
 Inventory Service---> Inventory data owner
@@ -43,52 +43,52 @@ Catalog Service  ---> Catalog data owner
 Order ---- ReserveStock command ----> Inventory
 Order <--- ReservationConfirmed event - Inventory
 
-Không có quyền UPDATE trực tiếp bảng reservation của Inventory
-từ tài khoản ứng dụng Order.
+No direct UPDATE privilege on Inventory's reservation table
+from the Order application account.
 ~~~
 
-**Điểm then chốt:** “per service” mô tả **quyền sở hữu, quyền truy cập và vòng đời thay đổi của dữ liệu**, không bắt buộc mỗi service phải có một máy chủ vật lý độc lập.
+**Key takeaway:** "per service" describes **data ownership, access permissions, and change lifecycle**, not a requirement that every service have an independent physical server.
 
-## 2. Database per Service thực sự đòi hỏi điều gì?
+## 2. What does Database per Service actually require?
 
-Một cách hiểu thực dụng của pattern:
+A pragmatic understanding of the pattern:
 
-1. **Mỗi loại dữ liệu có một owner rõ ràng.** Owner định nghĩa schema, ý nghĩa, ràng buộc và quy tắc cập nhật.
-2. **Chỉ owner có quyền ghi dữ liệu có thẩm quyền** trong phạm vi đó. Consumer không tự cập nhật các bảng nội bộ của service khác.
-3. **Không coi bảng nội bộ là public contract.** Các service trao đổi qua API/event được công bố và version rõ.
-4. **Schema và migration của owner có thể tiến hóa độc lập** trong giới hạn các contract đã cam kết.
-5. **Transaction cục bộ chỉ bảo vệ dữ liệu bên trong ranh giới có thẩm quyền.** Workflow qua nhiều service phải xử lý thành công một phần, idempotency và trạng thái chưa chắc chắn.
-6. **Quyền truy cập phải được cưỡng chế**, không chỉ dựa vào quy ước “đội này không nên chạm bảng kia”.
+1. **Each kind of data has a clear owner.** The owner defines schema, semantics, constraints, and update rules.
+2. **Only the owner has write authority for authoritative data** within that scope. Consumers do not update another service's internal tables directly.
+3. **Internal tables are not treated as public contracts.** Services communicate via published, versioned APIs/events.
+4. **The owner's schema and migrations can evolve independently** within committed contract boundaries.
+5. **Local transactions only protect data inside the authoritative boundary.** Workflows across services must handle partial success, idempotency, and uncertain outcomes.
+6. **Access boundaries must be enforced**, not merely relied on as a convention that "this team shouldn't touch that table."
 
-Để đạt các mục tiêu ấy, dữ liệu của nhiều service có thể cùng chạy trên một database server/instance, miễn hệ thống tạo được **isolation logic và ranh giới truy cập có thể thực thi**.
+To achieve these goals, data for multiple services can run on the same database server/instance as long as the system establishes **enforceable logical isolation and access boundaries**.
 
-### 2.1. Ba câu hỏi phải tách riêng
+### 2.1. Three questions that must be separated
 
-**Câu 1 — Ai sở hữu dữ liệu?** Ví dụ Inventory sở hữu reservation và lượng tồn có thể bán. Quyết định “có được giữ một đơn vị hàng?” thuộc Inventory.
+**Question 1 — Who owns the data?** For example, Inventory owns reservations and sellable stock. The decision "may a unit of stock be held?" belongs to Inventory.
 
-**Câu 2 — Dữ liệu được ngăn truy cập trực tiếp bằng cách nào?** Có thể dùng schema riêng và database roles/permissions, database riêng trên cùng DBMS instance, hoặc instance riêng.
+**Question 2 — How is direct access prevented?** You can use separate schemas with database roles/permissions, separate databases on the same DBMS instance, or separate instances.
 
-**Câu 3 — Tài nguyên vật lý được triển khai ở đâu?** Có thể là cùng VM, cùng managed DB instance/cluster, các node khác nhau, một cluster chuyên biệt hoặc một dịch vụ managed độc lập.
+**Question 3 — Where are physical resources deployed?** They may sit on the same VM, the same managed DB instance/cluster, different nodes, a dedicated cluster, or an independent managed service.
 
-Một nhóm có thể trả lời tốt câu 1 và 2 mà chưa cần đầu tư cô lập vật lý hoàn toàn ở câu 3.
+A team can answer questions 1 and 2 well without needing to invest in full physical isolation for question 3 right away.
 
-## 3. Phân biệt các mức cô lập
+## 3. Distinguishing isolation levels
 
-### 3.1. Mức 0 — Dùng chung database và chung bảng
+### 3.1. Level 0 — Shared database and shared tables
 
 ~~~text
 One DB instance
   └── application_db
-        ├── orders       <- Order và Payment đều sửa
-        ├── reservations <- Order và Inventory đều sửa
-        └── payments     <- Order, Payment, Billing đều đọc/sửa
+        ├── orders       <- both Order and Payment modify
+        ├── reservations <- both Order and Inventory modify
+        └── payments     <- Order, Payment, Billing all read/modify
 ~~~
 
-Ở mức này, nhiều service có thể biết trực tiếp internal schema của nhau. Dữ liệu có thể vẫn nhất quán nếu mọi thay đổi đều phối hợp chặt, nhưng khả năng triển khai độc lập yếu; việc đổi schema rất dễ kéo theo thay đổi đồng loạt.
+At this level, services directly know each other's internal schemas. Data may remain consistent if all changes are tightly coordinated, but independent deployment is weak; schema changes easily trigger lockstep changes.
 
-Không nên xem đây là Database per Service đúng nghĩa chỉ vì mỗi service có connection string riêng hoặc đã được tách thành Docker container.
+Do not treat this as genuine Database per Service merely because each service has its own connection string or runs in a separate Docker container.
 
-### 3.2. Mức 1 — Một database, schema riêng cho từng service
+### 3.2. Level 1 — One database, separate schema per service
 
 ~~~text
                 SAME DATABASE INSTANCE
@@ -104,27 +104,27 @@ Không nên xem đây là Database per Service đúng nghĩa chỉ vì mỗi ser
          |               |                |
     order_app role  inventory_app role  payment_app role
 
-Mỗi role chỉ có quyền cần thiết trong schema của mình.
+Each role only holds necessary privileges inside its own schema.
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Tiết kiệm công sức hạ tầng, backup infrastructure và tài nguyên khi hệ còn nhỏ.
-- Dễ dùng một DBMS chung và công cụ migration hiện có.
-- Có thể tạo ranh giới dữ liệu thật nếu **quyền database được phân tách đúng**.
-- Dễ chuyển từ một monolith sang modular monolith hoặc các service có ownership rõ.
+- Saves infrastructure effort, backup infrastructure, and resources while the system is small.
+- Easy to use a shared DBMS and existing migration tooling.
+- Can create real data boundaries if **database privileges are properly separated**.
+- Easy transition from a monolith to a modular monolith or services with clear ownership.
 
-Giới hạn:
+Limitations:
 
-- CPU, RAM, disk I/O, connection limits, log/WAL, backup window và khả năng lỗi vật lý vẫn chia sẻ.
-- Quyền superuser/DB admin, cấu hình instance và upgrade ảnh hưởng nhiều service.
-- Một lỗi query nặng của service này có thể ảnh hưởng service khác (noisy neighbor).
-- Cùng engine/version, khó tùy biến cấu hình riêng theo workload.
-- Nếu các service được cấp quyền đọc/ghi qua lại, schema riêng **chỉ là cách đặt tên**, không phải isolation thực sự.
+- CPU, RAM, disk I/O, connection limits, logs/WAL, backup windows, and physical failure modes remain shared.
+- Superuser/DB admin privileges, instance settings, and upgrades affect multiple services.
+- A heavy query bug in one service can impact others (noisy neighbor).
+- Same engine/version; hard to tune configuration per workload.
+- If services are granted cross-schema read/write access, separate schemas are **just a naming convention**, not real isolation.
 
-Một số DBMS có khái niệm schema khác nhau; không nên mặc định cách tạo schema/quyền trong PostgreSQL áp dụng nguyên xi cho MySQL, SQL Server hay các datastore phi quan hệ.
+Some DBMSs define "schema" differently; do not assume PostgreSQL schema/permission mechanics apply verbatim to MySQL, SQL Server, or non-relational datastores.
 
-### 3.3. Mức 2 — Database riêng trên cùng DBMS instance/server
+### 3.3. Level 2 — Separate database on the same DBMS instance/server
 
 ~~~text
                 SHARED DBMS INSTANCE
@@ -136,15 +136,15 @@ Một số DBMS có khái niệm schema khác nhau; không nên mặc định c�
          order_app  inventory_app payment_app
 ~~~
 
-Ở đây mỗi service có database riêng nhưng các database cùng chạy trên một DBMS server hoặc một managed instance. Cách này thường cho boundary về metadata và quyền rõ hơn so với schema trong cùng database, tùy DBMS. Mỗi service có thể có migration, tên object và credentials riêng.
+Here each service has its own database, but the databases run on one DBMS server or managed instance. This often provides clearer metadata and privilege boundaries than schemas within a single database, depending on the DBMS. Each service can have separate migrations, object names, and credentials.
 
-**Nhưng phần cứng và tài nguyên vận hành vẫn dùng chung.** Việc tên database khác nhau không đồng nghĩa CPU, memory, disk, backup storage, network và failure domain tách nhau.
+**Yet hardware and operational resources remain shared.** Different database names do not mean CPU, memory, disk, backup storage, network, and failure domains are separated.
 
-Ví dụ PostgreSQL mặc định không cho một SQL query thông thường trực tiếp JOIN bảng ở database khác trong cùng connection. Tuy nhiên những cơ chế như foreign data wrapper, dblink hoặc lớp tích hợp vẫn có thể mở đường liên kết khi được cấp quyền. Kiến trúc vẫn phải quy định **không truy cập dữ liệu nội bộ của nhau**, thay vì dựa vào việc truy vấn trực tiếp khó hơn.
+For example, PostgreSQL by default does not allow a standard SQL query to directly `JOIN` tables in another database over the same connection. However, mechanisms such as foreign data wrappers, `dblink`, or integration layers can still open links when permitted. Architecture must explicitly mandate **no access to each other's internal data**, rather than relying on direct querying being harder.
 
-Ở một số hệ, khái niệm “database” có semantics gần với “schema”; phải xác minh trên DBMS đang dùng.
+In some systems, "database" has semantics close to "schema"; verify on the DBMS in use.
 
-### 3.4. Mức 3 — Instance hoặc cluster riêng cho từng service
+### 3.4. Level 3 — Separate instance or cluster per service
 
 ~~~text
 Order Service     -> Order DB instance/cluster
@@ -152,70 +152,70 @@ Inventory Service -> Inventory DB instance/cluster
 Payment Service   -> Payment DB instance/cluster
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Cô lập tài nguyên và failure domain tốt hơn.
-- Có thể cấu hình sizing, engine version, maintenance window và scaling khác nhau.
-- Dễ áp dụng backup/restore, network policies và mã hóa theo mức độ nhạy cảm.
-- Tránh một truy vấn nặng ở Inventory làm chiếm connection pool của Order database.
+- Better resource and failure domain isolation.
+- Independent sizing, engine versions, maintenance windows, and scaling.
+- Easier to apply backup/restore, network policies, and encryption tailored to sensitivity.
+- Prevents a heavy Inventory query from exhausting the Order database's connection pool.
 
-Đổi lại:
+Trade-offs:
 
-- Nhiều instance/cluster, metrics, alerts, backups, certificates, secret rotation và incident runbooks hơn.
-- Chi phí hạ tầng, vận hành và quản trị tăng.
-- Vấn đề transaction/truy vấn liên service vẫn tồn tại; đặt database ở máy riêng **không tạo ra** hợp đồng nghiệp vụ chuẩn.
-- Nếu hai service vẫn chia sẻ account có quyền rộng hoặc gọi trực tiếp nhau để đọc bảng, physical isolation chưa chắc mang lại độc lập ứng dụng.
+- More instances/clusters, metrics, alerts, backups, certificates, secret rotations, and incident runbooks.
+- Higher infrastructure, operational, and administrative costs.
+- Cross-service transaction and query problems remain; putting databases on separate machines **does not create** proper business contracts.
+- If two services still share broad-privilege accounts or call each other directly to read raw tables, physical isolation does not guarantee application independence.
 
-Instance riêng có thể chạy trên managed cloud DB hoặc hạ tầng ảo hóa. Nó không bắt buộc phải là một “máy chủ vật lý” có phần cứng riêng cho từng service.
+A separate instance can run on a managed cloud DB or virtualized infrastructure. It does not have to be a dedicated bare-metal physical machine per service.
 
-### 3.5. Mức 4 — Hạ tầng vật lý/cụm chuyên biệt
+### 3.5. Level 4 — Dedicated physical infrastructure/clusters
 
-Một service có thể có tập node, VPC/network segment, storage, backup system hoặc môi trường triển khai chuyên biệt. Mức này có thể cần thiết với yêu cầu bảo mật, pháp lý, throughput, dữ liệu có độ nhạy cao hoặc failure isolation nghiêm ngặt.
+A service may have dedicated nodes, VPC/network segments, storage, backup systems, or deployment environments. This level may be needed for strict security, regulatory, throughput, high-sensitivity data, or failure isolation requirements.
 
-Đó là một quyết định **hạ tầng và phân vùng rủi ro**, không phải điều kiện cơ bản của Database per Service. Áp dụng máy chủ vật lý riêng cho mọi microservice thường quá tốn kém và khó vận hành nếu không có nhu cầu thật.
+That is an **infrastructure and risk-partitioning decision**, not a baseline prerequisite for Database per Service. Provisioning dedicated physical machines for every microservice is usually too expensive and hard to operate without real justification.
 
-### 3.6. Bảng so sánh mức độ cô lập
+### 3.6. Isolation level comparison table
 
-| Phương án | Ownership logic | Cô lập quyền có thể thực thi | Cô lập CPU/I/O | Độc lập upgrade/maintenance DB | Chi phí |
+| Option | Logical ownership | Enforceable privilege isolation | CPU/I/O isolation | Independent DB upgrade/maintenance | Cost |
 | --- | --- | --- | --- | --- | --- |
-| Một DB, bảng dùng chung | Thường mơ hồ | Thấp | Không | Thấp | Thấp |
-| Một DB, schema per service | Có nếu thực thi ownership | Có thể tốt với roles riêng | Không | Thấp | Thấp |
-| Database per service trên shared instance | Có thể tốt | Có thể tốt | Không | Instance còn phụ thuộc chung | Thấp–trung bình |
-| Instance/cluster per service | Có thể tốt | Tốt hơn về hạ tầng | Cao hơn | Cao hơn | Trung bình–cao |
-| Hạ tầng vật lý chuyên biệt | Có thể tốt | Có thể rất cao | Rất cao nếu cấu hình đúng | Cao | Cao nhất |
+| Single DB, shared tables | Often ambiguous | Low | None | Low | Low |
+| Single DB, schema per service | Yes, if ownership is enforced | Can be good with separate roles | None | Low | Low |
+| Database per service on shared instance | Can be good | Can be good | None | Instance still shared | Low–medium |
+| Instance/cluster per service | Can be good | Stronger at infrastructure level | Higher | Higher | Medium–high |
+| Dedicated physical infrastructure | Can be good | Can be very high | Very high if properly configured | High | Highest |
 
-“Có thể” là từ quan trọng: **không phương án hạ tầng nào tự động tạo data ownership tốt** nếu ứng dụng vẫn biết và cập nhật dữ liệu nội bộ của service khác.
+"Can be" is the key phrase: **no infrastructure option automatically creates good data ownership** if applications still know about and update another service's internal data.
 
-## 4. Database per Service là pattern về quyền sở hữu, không chỉ deployment
+## 4. Database per Service is an ownership pattern, not just deployment
 
-Giả sử Order và Inventory có database riêng, nhưng Order mỗi lần đặt hàng gửi SQL trực tiếp tới inventory_db để cập nhật reservations. Về mặt topology, chúng ở hai database khác nhau. Về mặt domain ownership, Order vẫn đang điều khiển dữ liệu của Inventory.
+Suppose Order and Inventory have separate databases, yet every time an order is placed, Order sends direct SQL to `inventory_db` to update reservations. Topologically, they are in two different databases. In terms of domain ownership, Order is still controlling Inventory's data.
 
-Ngược lại, Order và Inventory có schema riêng trong cùng application_db, mỗi service có role riêng và chỉ trao đổi qua API/event. Dù chia sẻ DBMS server, **ranh giới nghiệp vụ và truy cập dữ liệu vẫn rõ**.
+Conversely, suppose Order and Inventory have separate schemas in the same `application_db`, each service has its own role, and they communicate strictly via APIs/events. Even while sharing a DBMS server, **business and data access boundaries remain clear**.
 
-### 4.1. Dấu hiệu ownership thực chất
+### 4.1. Signs of genuine ownership
 
-- Inventory là nơi duy nhất có quyền xác nhận reservation thành công.
-- Order không đọc hoặc UPDATE trực tiếp bảng reservation nội bộ.
-- Payment là nơi duy nhất xác định giao dịch authorize/capture/refund hợp lệ.
-- Catalog có thể thay cấu trúc lưu trữ product mà Order không phải triển khai lại.
-- Mọi thay đổi schema có thể được owner triển khai trong phạm vi contract tương thích.
-- Service khác có thể có bản sao phục vụ đọc nhưng không được nhầm bản sao với nguồn dữ liệu có thẩm quyền.
+- Inventory is the sole authority to confirm a successful reservation.
+- Order does not read or `UPDATE` internal reservation tables directly.
+- Payment is the sole authority to determine valid authorize/capture/refund transactions.
+- Catalog can change product storage structures without requiring Order to redeploy.
+- All schema changes can be rolled out by the owner within compatible contracts.
+- Other services may keep read copies, but must not mistake copies for the authoritative data source.
 
-### 4.2. Quyền đọc trực tiếp cũng có thể gây coupling
+### 4.2. Direct read access can also create coupling
 
-Một số đội chỉ cấm UPDATE nhưng vẫn cho tất cả service SELECT bảng của nhau. Điều này giảm nguy cơ dữ liệu bị sửa trái phép, nhưng **không tạo độc lập thay đổi**:
+Some teams only forbid `UPDATE` while allowing all services to `SELECT` from each other's tables. This reduces unauthorized data modification, but **does not create change independence**:
 
-- Bỏ/đổi tên cột Inventory có thể làm Order lỗi.
-- Consumer có thể dựa vào trạng thái tạm thời của transaction nội bộ.
-- Mô hình dữ liệu của Inventory bị kéo thành public contract không chính thức.
-- Query trực tiếp có thể gây tải không kiểm soát lên database của owner.
-- Quyền truy cập rộng gây rủi ro bảo mật và audit.
+- Dropping/renaming an Inventory column can break Order.
+- Consumers can observe transient states of internal transactions.
+- Inventory's data model becomes an unofficial public contract.
+- Direct queries can put uncontrolled load on the owner's database.
+- Broad read permissions create security and audit risks.
 
-Có thể có trường hợp cần truy cập dữ liệu trực tiếp cho migration, analytics hoặc vận hành được kiểm soát. Nhưng nên phân biệt đó là **ngoại lệ có owner, thời hạn và quyền rõ**, không phải cách giao tiếp nghiệp vụ mặc định.
+There may be cases requiring direct data access for migration, analytics, or controlled operations. However, classify those as **exceptions with a clear owner, expiration date, and permissions**, not the default business integration mechanism.
 
-## 5. Ví dụ với PostgreSQL: schema per service
+## 5. PostgreSQL example: schema per service
 
-Giả sử doanh nghiệp muốn bắt đầu bằng một PostgreSQL instance và một application database, nhưng tách trách nhiệm Order/Inventory/Payment.
+Suppose an organization wants to start with a single PostgreSQL instance and one application database while separating Order/Inventory/Payment responsibilities.
 
 ~~~text
 postgres instance
@@ -231,76 +231,76 @@ postgres instance
       payment_attempts
 ~~~
 
-Về nguyên tắc, ứng dụng Order chỉ có quyền thao tác bảng của order_data; Inventory chỉ có quyền dữ liệu inventory_data; Payment tương tự.
+In principle, the Order application only has permissions on `order_data` tables; Inventory only on `inventory_data`; and similarly for Payment.
 
-### 5.1. Ví dụ tạo role/schema
+### 5.1. Example creating roles/schemas
 
-SQL minh họa:
+Illustrative SQL:
 
 ~~~sql
--- Role dùng để sở hữu schema, không dùng cho traffic ứng dụng.
+-- Role used to own the schema, not used for application traffic.
 CREATE ROLE order_owner NOLOGIN;
 
--- Role đăng nhập dùng bởi Order Service.
--- Cơ chế cấp credential phải do secret management quản trị.
+-- Login role used by Order Service.
+-- Credential provisioning must be managed by secret management.
 CREATE ROLE order_app LOGIN;
 
 CREATE SCHEMA order_data AUTHORIZATION order_owner;
 
--- Cho phép Order truy cập các object cần thiết.
+-- Allow Order to access required objects.
 GRANT USAGE ON SCHEMA order_data TO order_app;
 
--- Thực hiện sau khi các bảng đã được migration tạo.
+-- Execute after tables have been created by migrations.
 GRANT SELECT, INSERT, UPDATE, DELETE
 ON ALL TABLES IN SCHEMA order_data
 TO order_app;
 ~~~
 
-Trong thực tế còn phải xét quyền trên sequences, default privileges cho bảng được tạo về sau, owner của migration, quyền kết nối database, search_path, extension và quyền mặc định của các schema khác. Ví dụ trên không phải cấu hình hardening hoàn chỉnh.
+In practice, you must also address permissions on sequences, default privileges for future tables, migration ownership, database connection privileges, `search_path`, extensions, and default privileges on other schemas. The example above is not a complete hardening configuration.
 
-**Không cấp superuser, quyền admin hoặc quyền ghi tất cả schema cho service application** chỉ để mọi câu SQL “chạy được”. Đặc biệt không dùng cùng một tài khoản database toàn quyền cho tất cả service.
+**Do not grant superuser, admin, or write permissions across all schemas to application services** just so every SQL query "works." Especially do not share one all-powerful database account across all services.
 
-### 5.2. Quy tắc cấp quyền
+### 5.2. Granting rules
 
-| Role | Quyền thông thường | Không nên có |
+| Role | Typical privileges | Should NOT have |
 | --- | --- | --- |
-| order_app | DML trên order_data và những quyền kỹ thuật thật cần | UPDATE bảng reservations/payments |
-| inventory_app | DML trên inventory_data | UPDATE orders hoặc payments |
-| payment_app | DML trên payment_data | SELECT dữ liệu cá nhân không cần thiết của Order |
-| order_migrator | DDL trong phạm vi schema/order objects | DDL trên inventory_data |
-| db_operator | Quyền vận hành được kiểm soát và audit | Dùng làm tài khoản application runtime |
+| `order_app` | DML on `order_data` and truly needed technical privileges | `UPDATE` on `reservations`/`payments` tables |
+| `inventory_app` | DML on `inventory_data` | `UPDATE` on `orders` or `payments` |
+| `payment_app` | DML on `payment_data` | `SELECT` on unnecessary Order personal data |
+| `order_migrator` | DDL within `order` schema/objects | DDL on `inventory_data` |
+| `db_operator` | Controlled and audited operational privileges | Use as application runtime account |
 
-Mỗi service có thể dùng hai nhóm credentials: runtime tối thiểu và migration có quyền DDL trong phạm vi sở hữu. Migration credential không nên xuất hiện trong application traffic thường xuyên.
+Each service can use two credential sets: minimal runtime credentials and migration credentials with DDL privileges within its owned scope. Migration credentials should not appear in regular application traffic.
 
-### 5.3. Ví dụ kiểm tra quyền vượt ranh giới
+### 5.3. Example testing cross-boundary permissions
 
-Một test ở staging có thể xác minh account order_app không thể sửa dữ liệu inventory_data:
+A staging test can verify that the `order_app` account cannot modify `inventory_data`:
 
 ~~~sql
--- Kết nối bằng order_app và thực hiện test không thay đổi production.
+-- Connect as order_app and run a non-production test without altering production data.
 SELECT *
 FROM inventory_data.reservations;
 ~~~
 
-Nếu chính sách đặt ra là không truy cập chéo, truy vấn này phải bị chặn bởi quyền, dù bảng thực sự tồn tại. Khi viết test permission, nên thực hiện trong môi trường và dữ liệu thử phù hợp để tránh lộ dữ liệu thật.
+If policy mandates no cross-schema access, this query must be denied by permissions even though the table exists. When writing permission tests, execute them in an appropriate test environment with synthetic data to avoid leaking real data.
 
-Đừng chỉ kiểm tra ứng dụng Order “không có câu SQL ấy trong source code”. Ngày mai một thay đổi hoặc một lỗi injection có thể tạo đường truy cập mới; **database privileges là lớp phòng vệ độc lập**.
+Do not rely solely on verifying that Order "doesn't have that SQL query in source code." Tomorrow a change or injection bug could introduce a new access path; **database privileges are an independent layer of defense**.
 
-### 5.4. Schema riêng chưa bảo vệ khỏi shared-instance failures
+### 5.4. Separate schemas do not protect against shared-instance failures
 
-Nếu cả ba schema dùng chung PostgreSQL instance, Inventory chạy một truy vấn nặng hoặc một transaction giữ lock/resource không hợp lý có thể tiêu thụ CPU, I/O hay connection limit của instance, ảnh hưởng Order và Payment. Tương tự, sự cố disk full hay failover của instance tác động tới toàn bộ schema.
+If all three schemas share a PostgreSQL instance, a heavy query or a transaction holding unreasonable locks/resources in Inventory can consume instance CPU, I/O, or connection limits, affecting Order and Payment. Likewise, a full disk or instance failover affects every schema.
 
-Do đó phải phân biệt:
+Therefore, distinguish:
 
-- **Logical isolation:** ai được đọc/ghi object nào.
-- **Resource isolation:** ai chiếm CPU, memory, disk I/O, connections.
-- **Failure isolation:** sự cố ở một thành phần lan sang những service nào.
-- **Administrative isolation:** ai nâng version, backup, restore và thay đổi cấu hình.
-- **Security isolation:** credential, encryption key, network, audit, quyền quản trị.
+- **Logical isolation:** who can read/write which objects.
+- **Resource isolation:** who consumes CPU, memory, disk I/O, connections.
+- **Failure isolation:** which services are impacted when one component fails.
+- **Administrative isolation:** who upgrades versions, backs up, restores, and changes configuration.
+- **Security isolation:** credentials, encryption keys, network, audits, admin rights.
 
-Schema per service giải quyết chủ yếu vấn đề **ownership và quyền logic**, không tự cung cấp tất cả những loại isolation còn lại.
+Schema per service primarily solves **ownership and logical privileges**, and does not automatically provide all remaining isolation dimensions.
 
-## 6. Ví dụ database riêng nhưng cùng DBMS instance
+## 6. Example: separate databases on the same DBMS instance
 
 ~~~text
 Managed DB instance: commerce-db-instance
@@ -318,121 +318,121 @@ Managed DB instance: commerce-db-instance
           +-- refunds
 ~~~
 
-Ứng dụng có connection string và credential dành cho database của mình. Mỗi service sở hữu migrations và bảng riêng. Các database này vẫn có thể dùng cùng compute instance, storage, network quota, backup facility và maintenance window.
+Applications have connection strings and credentials dedicated to their own database. Each service owns its own migrations and tables. These databases may still share the same compute instance, storage, network quota, backup facility, and maintenance window.
 
-**Không gọi đây là “mỗi microservice một máy chủ database riêng”**, vì cùng một instance vẫn có thể đặt nhiều database. Nếu hạ tầng dùng một cluster có nhiều node, một database riêng cũng chưa chắc có các node/storage riêng.
+**Do not call this "a separate database server per microservice,"** since one instance can still host many databases. Even if infrastructure uses a multi-node cluster, separate databases do not automatically reside on separate nodes/storage.
 
-### 6.1. Vì sao chọn shared instance?
+### 6.1. Why choose a shared instance?
 
-- Hệ còn ít tải và cần tránh tạo nhiều managed DB instances nhỏ.
-- Đội vận hành chưa đủ nguồn lực quản lý hàng chục cụm riêng.
-- Dữ liệu có yêu cầu backup/availability tương tự.
-- Muốn thực thi data ownership trước khi tối ưu physical isolation.
-- Cần tiến hóa từ monolith theo từng module mà không thay đổi hạ tầng ồ ạt.
+- System load is still low and you want to avoid provisioning many small managed DB instances.
+- Operations lacks staffing to manage dozens of separate clusters.
+- Data shares similar backup/availability requirements.
+- You want to enforce data ownership before optimizing physical isolation.
+- You need to evolve from a monolith module by module without massive infrastructure churn.
 
-### 6.2. Khi nào cần nâng cấp lên instance riêng?
+### 6.2. When to upgrade to a dedicated instance?
 
-- Workload một service bão hòa CPU/I/O hoặc connection limits của shared instance.
-- Payment chứa dữ liệu nhạy cảm với yêu cầu bảo mật/audit nghiêm ngặt hơn.
-- Một service cần RPO/RTO, replication topology, engine version hoặc maintenance window riêng.
-- Restore một database có khả năng làm ảnh hưởng workload của service khác.
-- Khối lượng dữ liệu hoặc mô hình truy vấn quá khác nhau, ví dụ time-series/analytical vs OLTP.
-- Cần cô lập sự cố, blast radius hoặc hiệu năng theo SLO đã đo.
+- One service's workload saturates CPU/I/O or connection limits on the shared instance.
+- Payment holds sensitive data requiring stricter security/audit controls.
+- A service needs distinct RPO/RTO, replication topology, engine version, or maintenance window.
+- Restoring one database could disrupt another service's workload.
+- Data volume or query patterns differ drastically, e.g., time-series/analytical vs. OLTP.
+- Measured SLOs justify isolating incidents, blast radius, or performance.
 
-Đây là những lý do có thể kiểm chứng. **Không cần tách vật lý chỉ để bảng kiến trúc có thêm nhiều biểu tượng database.**
+These are verifiable reasons. **Do not split physically just to put more database icons on an architecture diagram.**
 
-## 7. Cơ sở dữ liệu đa mô hình và polyglot persistence
+## 7. Multi-model databases and polyglot persistence
 
-Database per Service cho phép từng service cân nhắc loại lưu trữ phù hợp, nhưng không bắt buộc mỗi service dùng một engine khác nhau.
+Database per Service allows each service to consider an appropriate storage type, but it does not mandate a different engine for every service.
 
-Ví dụ:
+Example:
 
-| Service | Nhu cầu chính | Một lựa chọn có thể phù hợp |
+| Service | Primary need | A potentially suitable choice |
 | --- | --- | --- |
-| Order | Transaction và truy vấn theo trạng thái đơn | Relational OLTP |
-| Inventory | Atomic reservation, kiểm soát invariant | Relational OLTP hoặc datastore có operation atomic phù hợp |
-| Catalog | Dữ liệu sản phẩm linh hoạt, filter | Relational/document + search projection |
-| Recommendation | Quan hệ gợi ý hoặc vector retrieval | Công cụ search/vector phù hợp |
-| Analytics | Aggregate lượng lớn, truy vấn báo cáo | Data warehouse/OLAP |
-| Notification | Lịch gửi và trạng thái xử lý | Relational + queue/broker |
+| Order | Transactions and queries by order status | Relational OLTP |
+| Inventory | Atomic reservations, invariant control | Relational OLTP or datastore with suitable atomic ops |
+| Catalog | Flexible product data, filtering | Relational/document + search projection |
+| Recommendation | Recommendation links or vector retrieval | Suitable search/vector tool |
+| Analytics | Large aggregations, reporting queries | Data warehouse/OLAP |
+| Notification | Delivery schedules and processing status | Relational + queue/broker |
 
-Không nên mặc định chọn một loại datastore mới chỉ vì “microservices cần polyglot”. Mỗi engine thêm một hệ thống cần backup, observability, patching, security và đội vận hành có kiến thức phù hợp.
+Do not default to picking a new datastore technology just because "microservices need polyglot." Every additional engine adds a system requiring backups, observability, patching, security, and knowledgeable operators.
 
-**Nguyên tắc:** chọn engine theo invariant, latency, scale, khả năng transaction/replication và chi phí vận hành, không theo số lượng microservices.
+**Principle:** choose engines based on invariants, latency, scale, transaction/replication capabilities, and operational cost—not by microservice count.
 
-## 8. Data ownership khác với data location
+## 8. Data ownership vs. data location
 
-Một record có thể có nhiều bản sao trong hệ thống nhưng chỉ một context có quyền xác định giá trị có thẩm quyền.
+A record may have multiple copies in a system, yet only one context has authority to determine its authoritative value.
 
-Ví dụ Catalog sở hữu dữ liệu mô tả hiện tại của sản phẩm. Order cần giữ tên, giá và thuế đã áp dụng tại thời điểm mua để lập lịch sử đơn. Vì thế Order có thể lưu ProductSnapshot trong order_data.
+For example, Catalog owns current product descriptions. Order needs to preserve the name, price, and tax applied at purchase time for order history. Thus Order can store `ProductSnapshot` inside `order_data`.
 
 ~~~text
-Catalog (source of truth cho mô tả sản phẩm hiện tại)
+Catalog (source of truth for current product description)
       |
       +-- ProductPublished/ProductUpdated event
       |
       v
-Order (lưu immutable PurchasedItemSnapshot khi đặt đơn)
+Order (stores immutable PurchasedItemSnapshot at order placement)
       |
       v
-Lịch sử đơn hàng độc lập với mô tả Catalog hiện tại
+Order history independent of current Catalog description
 ~~~
 
-Dữ liệu tên sản phẩm có thể xuất hiện ở cả Catalog và Order nhưng không có nghĩa cả hai có cùng quyền sửa “sản phẩm hiện tại”. Order sở hữu snapshot của đơn; Catalog sở hữu mô tả hiện hành.
+Product name data may appear in both Catalog and Order, but that does not mean both share authority to edit the "current product." Order owns the order snapshot; Catalog owns the current description.
 
-### 8.1. Shared identifier không đồng nghĩa shared table
+### 8.1. Shared identifiers do not mean shared tables
 
-Nhiều context cùng dùng customerId hoặc productId làm tham chiếu. Điều này có thể hợp lý nếu identifier là contract ổn định. Nhưng Order không cần phải import CustomerEntity hoặc trực tiếp JOIN bảng của Customer để hiểu tất cả trạng thái nội bộ.
+Multiple contexts use `customerId` or `productId` as references. This is reasonable if the identifier is a stable contract. However, Order does not need to import `CustomerEntity` or directly `JOIN` Customer tables to inspect all internal states.
 
-### 8.2. Snapshot và cache cần freshness policy
+### 8.2. Snapshots and caches need a freshness policy
 
-Một service giữ bản sao dữ liệu đọc từ service khác phải nói rõ:
+A service holding a read copy of another service's data must clarify:
 
-- Bản sao dùng cho quyết định nghiệp vụ nào?
-- Chấp nhận cũ bao lâu?
-- Ai publish cập nhật?
-- Nếu event đến trễ hoặc mất, phát hiện bằng cách nào?
-- Có cách rebuild/read model backfill không?
-- Nếu quyết định yêu cầu dữ liệu mới nhất, có cần truy vấn owner trước khi commit không?
+- Which business decision uses the copy?
+- How much staleness is acceptable?
+- Who publishes updates?
+- If events are delayed or lost, how is it detected?
+- Is there a rebuild/read-model backfill mechanism?
+- If a decision requires the latest data, must the owner be queried before committing?
 
-Đừng dùng một bản cache tồn kho cũ để xác nhận reservation khi invariant yêu cầu số lượng chính xác, trừ khi mô hình có cơ chế quota/escrow hoặc ownership phù hợp.
+Do not use a stale stock cache to confirm reservations when the invariant requires exact quantities, unless the design uses quotas/escrow or proper ownership semantics.
 
-## 9. Vì sao không JOIN trực tiếp bảng của hai service?
+## 9. Why not directly JOIN tables of two services?
 
-Trong monolith, một SQL JOIN qua bảng orders và inventory thường tiện lợi. Khi ranh giới đã tách, việc để Order kết nối trực tiếp vào database Inventory để JOIN tạo **data coupling**, đặc biệt nếu Query dùng tên bảng/cột nội bộ của Inventory.
+In a monolith, a SQL `JOIN` across `orders` and `inventory` tables is convenient. Once boundaries are split, letting Order connect directly to Inventory's database to `JOIN` creates **data coupling**, especially if queries use Inventory's internal table/column names.
 
 ~~~text
-Không nên làm ở application flow:
+Avoid in application flows:
 
 Order Service
     -> SELECT ... FROM order_data.orders o
        JOIN inventory_data.reservations r ON ...
 ~~~
 
-Câu truy vấn có thể hợp lệ về mặt SQL trong một shared database, nhưng vi phạm ownership nếu Order không phải owner của inventory_data. Một thay đổi schema phía Inventory trở thành breaking change cho Order mà không đi qua contract API.
+The query might be valid SQL inside a shared database, yet it violates ownership if Order does not own `inventory_data`. A schema change in Inventory becomes a breaking change for Order without passing through an API contract.
 
 ### 9.1. API composition
 
-Với các query cần dữ liệu hiện tại ở mức vừa phải, một API composition layer có thể gọi nhiều service rồi ghép kết quả:
+For queries needing reasonably fresh current data, an API composition layer can call multiple services and merge results:
 
 ~~~text
 Order Detail API
    |
    +-- Order Service: order snapshot/status
    |
-   +-- Inventory Service: trạng thái reservation được phép công bố
+   +-- Inventory Service: publishable reservation status
    |
-   +-- Payment Service: payment status được phép công bố
+   +-- Payment Service: publishable payment status
    |
    v
-Response tổng hợp cho giao diện
+Combined response for UI
 ~~~
 
-Ưu điểm: giữ ownership rõ. Đánh đổi: thêm network calls, latency, partial failure và nguy cơ N+1 requests. Cần batching, caching, timeout budget và graceful degradation.
+Advantage: preserves clear ownership. Trade-off: additional network calls, latency, partial failures, and risk of N+1 requests. Requires batching, caching, timeout budgets, and graceful degradation.
 
-### 9.2. CQRS/read model/materialized view
+### 9.2. CQRS / read models / materialized views
 
-Với dashboard hoặc query tổng hợp thường xuyên, có thể xây read model chuyên dụng từ các event công khai:
+For dashboards or frequent aggregate queries, build a dedicated read model from public events:
 
 ~~~text
 OrderConfirmed event ------+
@@ -443,80 +443,80 @@ StockReserved event -------+             v
                                    reporting_read_model
 ~~~
 
-Projection có schema riêng cho mục đích truy vấn. Nó không trở thành nơi ra quyết định có thẩm quyền thay cho Order/Payment/Inventory.
+The projection has its own query-optimized schema. It does not become an authoritative decision point replacing Order/Payment/Inventory.
 
-Cần có event ID, version, idempotent consumer, replay/backfill, lag metrics và reconciliation. Khi read model chậm, dashboard có thể hiển thị timestamp dữ liệu gần nhất hoặc cảnh báo chưa cập nhật.
+You need event IDs, versions, idempotent consumers, replay/backfill, lag metrics, and reconciliation. When a read model lags, dashboards can display a last-updated timestamp or a staleness indicator.
 
-### 9.3. Data warehouse/analytics
+### 9.3. Data warehouse / analytics
 
-Các quy trình phân tích, báo cáo đa miền có thể thu thập dữ liệu qua event/CDC hoặc pipeline được quản trị, thay vì bắt các service nghiệp vụ truy vấn chéo production tables theo thời gian thực.
+Cross-domain reporting and analytical pipelines can ingest data via events/CDC or governed pipelines, rather than having business services query across production tables in real time.
 
-Với CDC, cần nhớ đây vẫn là một **contract dữ liệu**: chọn những thay đổi nào được công bố, schema compatibility, phân loại dữ liệu nhạy cảm, lifecycle và khôi phục. Không tự động cho consumer quyền đọc mọi bảng nội bộ vì “CDC tiện hơn API”.
+With CDC, remember it is still a **data contract**: select which changes are published, manage schema compatibility, classify sensitive data, and define lifecycle and recovery. Do not automatically grant consumers read access to every internal table just because "CDC is easier than an API."
 
-### 9.4. Không chuyển mọi JOIN thành hàng trăm HTTP calls
+### 9.4. Do not turn every JOIN into hundreds of HTTP calls
 
-Một thiết kế khiến mỗi dòng Order phải gọi Catalog và Inventory riêng lẻ có thể bị N+1 network problem. Hãy dùng immutable snapshots, batch endpoints, read models hoặc thiết kế lại trách nhiệm hiển thị. Mục tiêu là **thay coupling ẩn vào schema bằng hợp đồng ổn định**, không phải thay một SQL JOIN bằng một chuỗi REST calls không kiểm soát.
+A design where every Order line item calls Catalog and Inventory individually can suffer from the N+1 network problem. Use immutable snapshots, batch endpoints, read models, or redesign display responsibilities. The goal is to **replace hidden schema coupling with stable contracts**, not replace one SQL `JOIN` with an uncontrolled cascade of REST calls.
 
-## 10. Transaction boundary: hệ quả quan trọng của Database per Service
+## 10. Transaction boundaries: a critical consequence of Database per Service
 
-Trong một database cục bộ, transaction có thể cập nhật nhiều bảng và rollback nguyên tử. Khi dữ liệu do các service khác nhau sở hữu, một transaction SQL của Order **không tự bảo đảm** Inventory và Payment cũng commit đồng thời.
+In a local database, a transaction can update multiple tables and roll back atomically. When data is owned by different services, an Order SQL transaction **does not automatically guarantee** that Inventory and Payment commit simultaneously.
 
-Ví dụ checkout:
+Checkout example:
 
 ~~~text
-1. Order tạo đơn PENDING.
-2. Inventory reserve hàng.
-3. Payment authorize/capture theo chính sách.
-4. Order chuyển CONFIRMED.
-5. Notification gửi sự kiện xác nhận.
+1. Order creates PENDING order.
+2. Inventory reserves stock.
+3. Payment authorizes/captures per policy.
+4. Order transitions to CONFIRMED.
+5. Notification sends confirmation event.
 ~~~
 
-Có thể xảy ra:
+What can happen:
 
-- Inventory đã reserve nhưng Payment từ chối.
-- Payment đã xử lý nhưng response bị mất.
-- Order đã commit nhưng event cho Notification chưa publish.
-- Một service offline khi bước tiếp theo bắt đầu.
-- Message bị gửi lặp hoặc đến sai thứ tự.
+- Inventory reserves stock, but Payment declines.
+- Payment succeeds, but the response is lost.
+- Order commits, but the Notification event is not yet published.
+- One service is offline when the next step begins.
+- Messages are delivered redundantly or out of order.
 
-Database per Service làm những ranh giới này hiện rõ. Nó không phải nguyên nhân duy nhất gây partial failure; **mạng và transaction scope khác nhau vốn đã tạo ra những khả năng đó**.
+Database per Service makes these boundaries visible. It is not the sole cause of partial failures; **networks and distinct transaction scopes inherently introduce those possibilities**.
 
-### 10.1. Không ngầm kéo transaction qua nhiều service
+### 10.1. Do not implicitly stretch a transaction across services
 
-Một cách triển khai dễ gây vấn đề là mở Order DB transaction, giữ lock rồi gọi Inventory và Payment qua HTTP bên trong transaction đó. Khi downstream chậm, Order giữ DB connection/lock lâu và có thể làm cạn pool.
+A problematic implementation opens an Order DB transaction, holds locks, and calls Inventory and Payment over HTTP inside that transaction. When downstream slows down, Order holds DB connections/locks for a long time and can exhaust pools.
 
 ~~~text
-Tránh:
+Avoid:
 
 BEGIN ORDER TRANSACTION
   INSERT order
-  HTTP -> Inventory reserve (chờ)
-  HTTP -> Payment capture (chờ)
+  HTTP -> Inventory reserve (waiting)
+  HTTP -> Payment capture (waiting)
 COMMIT ORDER TRANSACTION
 ~~~
 
-Cách này không tự mang lại tính atomic giữa ba database. Nó chỉ kéo dài transaction cục bộ và thêm failure coupling.
+This does not yield atomicity across three databases. It only prolongs the local transaction and adds failure coupling.
 
-### 10.2. Giữ invariant cục bộ trong owner
+### 10.2. Keep local invariants inside the owner
 
-Inventory phải bảo vệ invariant “reservation được xác nhận không vượt lượng có thể giữ” trong transaction hoặc cơ chế atomic của Inventory. Order gửi lệnh ReserveStock và nhận kết quả; không tự tính tồn bằng cách sửa bảng Inventory.
+Inventory must protect the invariant "confirmed reservations do not exceed reservable quantity" inside Inventory's transaction or atomic mechanism. Order sends `ReserveStock` and receives the result; it does not compute stock by mutating Inventory tables directly.
 
 ~~~text
 Order                            Inventory
   | ReserveStock(sku, qty, key)      |
   |--------------------------------->|
-  |                                  | transaction nội bộ
-  |                                  | kiểm tra + giữ hàng
+  |                                  | local transaction
+  |                                  | check + hold stock
   |                                  | commit
   |<---------------------------------|
   | RESERVED / OUT_OF_STOCK / UNKNOWN |
 ~~~
 
-Điều này giúp Inventory thay đổi schema hoặc thuật toán mà Order không cần truy cập những chi tiết ấy.
+This lets Inventory change its schema or algorithm without Order accessing those internals.
 
-### 10.3. Saga và state machine cho workflow liên miền
+### 10.3. Sagas and state machines for cross-domain workflows
 
-Một luồng dài có thể quản lý bằng Saga orchestration hoặc choreography, tùy độ phức tạp.
+A long-running flow can be managed with Saga orchestration or choreography, depending on complexity.
 
 ~~~text
 ORDER_PENDING
@@ -524,19 +524,19 @@ ORDER_PENDING
     v
 STOCK_RESERVED
     |
-    +-- Payment thành công --> ORDER_CONFIRMED
+    +-- Payment succeeded --> ORDER_CONFIRMED
     |
-    +-- Payment thất bại ---> RELEASE_RESERVATION
+    +-- Payment failed -----> RELEASE_RESERVATION
                                  |
                                  v
                             ORDER_FAILED
 ~~~
 
-Saga không phải transaction ACID xuyên service. Nó mô hình hóa chuỗi bước, các trạng thái trung gian và compensation, cho phép xử lý partial failure một cách có chủ đích. Compensation như hoàn tiền hoặc giải phóng reservation là **thao tác nghiệp vụ mới**, không phải rollback quá khứ như chưa từng xảy ra.
+A Saga is not a cross-service ACID transaction. It models a sequence of steps, intermediate states, and compensations, enabling deliberate handling of partial failures. Compensations like refunding or releasing a reservation are **new business operations**, not rolling back history as if it never happened.
 
-### 10.4. Transactional outbox và eventual consistency
+### 10.4. Transactional outbox and eventual consistency
 
-Khi một service cập nhật database riêng và phải phát integration event, có nguy cơ DB commit thành công nhưng broker publish thất bại. Transactional Outbox giải quyết bằng cách ghi dữ liệu nghiệp vụ và bản ghi outbox **trong cùng transaction cục bộ**. Một dispatcher sau đó chuyển event tới broker.
+When a service updates its own database and must emit an integration event, there is a risk that DB commit succeeds while broker publishing fails. Transactional Outbox solves this by writing business data and an outbox record **in the same local transaction**. A dispatcher later forwards events to the broker.
 
 ~~~text
 Order DB transaction
@@ -547,209 +547,209 @@ COMMIT
 Outbox dispatcher -> Message broker -> Consumer
 ~~~
 
-Dispatcher có thể gửi trùng, vì vậy consumer cần idempotency/deduplication. Outbox giải quyết atomicity trong phạm vi DB và việc chuyển event tin cậy hơn, không tạo một transaction nguyên tử xuyên toàn bộ service.
+The dispatcher can publish duplicates, so consumers need idempotency/deduplication. Outbox solves DB-scoped atomicity and more reliable event delivery—it does not create one atomic transaction across all services.
 
-## 11. Quyền sở hữu và dữ liệu có độ nhạy cao
+## 11. Ownership and high-sensitivity data
 
-Payment và Identity thường chứa dữ liệu cần chính sách truy cập chặt hơn Catalog. Mức isolation nên được chọn dựa trên **data classification và threat model**.
+Payment and Identity often contain data needing stricter access policies than Catalog. Isolation levels should be selected based on **data classification and threat model**.
 
-Cần xác định:
+Define:
 
-- Mã hóa khi truyền và lưu dữ liệu; ai quản lý key?
-- Những role/service account nào được đọc các trường nhạy cảm?
-- Ai có quyền chạy migration/restore/snapshot?
-- Network isolation giữa database endpoints và application pods.
-- Secret rotation, credential scope và audit.
-- Chính sách retention, deletion, subject-access request và dữ liệu sao chép.
-- Log, event, read model, backup có chứa dữ liệu nhạy cảm không?
+- Encryption in transit and at rest; who manages keys?
+- Which roles/service accounts may read sensitive fields?
+- Who is authorized to run migrations/restores/snapshots?
+- Network isolation between database endpoints and application pods.
+- Secret rotation, credential scope, and auditing.
+- Policies for retention, deletion, subject-access requests, and replicated data.
+- Do logs, events, read models, or backups contain sensitive data?
 
-Nếu Payment dùng instance riêng nhưng event của nó xuất toàn bộ card/payment payload cho mọi consumer, physical isolation không giải quyết được data minimization. Hợp đồng tích hợp phải giới hạn dữ liệu cần thiết.
+If Payment uses a dedicated instance yet its events broadcast full card/payment payloads to every consumer, physical isolation does not solve data minimization. Integration contracts must limit data to what is required.
 
 ### 11.1. Least privilege
 
-Mỗi application role nên được cấp quyền tối thiểu, theo đúng schema/database và loại thao tác cần thực hiện. Database migration role có thể có quyền DDL nhưng không nên được dùng cho request runtime. Service không nên có quyền admin để “tiện bảo trì”.
+Each application role should receive minimal privileges scoped to the exact schema/database and operations required. A database migration role may hold DDL privileges, but must not be used for runtime requests. Services must not receive admin privileges for "maintenance convenience."
 
-### 11.2. Network segmentation bổ sung cho DB permissions
+### 11.2. Network segmentation complements DB permissions
 
-Network policy giúp giảm đường truy cập không mong muốn, nhưng **không thay quyền database**. Một service bị lỗi cấu hình hoặc có quyền đăng nhập rộng vẫn có thể gây ảnh hưởng nếu thiếu ranh giới permission. Các lớp phòng vệ nên bổ sung lẫn nhau.
+Network policies reduce unwanted connectivity paths, but **do not replace database permissions**. A misconfigured service or overly broad login credential can still cause damage without permission boundaries. Defensive layers should reinforce one another.
 
-## 12. Cô lập tài nguyên và noisy neighbor
+## 12. Resource isolation and noisy neighbors
 
-Khi nhiều database cùng một DBMS instance, chúng có thể chia sẻ:
+When multiple databases share one DBMS instance, they can share:
 
-- CPU cores và scheduler.
+- CPU cores and scheduler.
 - RAM/buffer cache.
-- Storage throughput, IOPS và độ trễ đĩa.
-- Connection/session limit.
-- WAL/transaction log, replication bandwidth.
+- Storage throughput, IOPS, and disk latency.
+- Connection/session limits.
+- WAL/transaction logs, replication bandwidth.
 - Backup/maintenance windows.
-- Failover/switchover procedure.
-- Network throughput và network egress.
+- Failover/switchover procedures.
+- Network throughput and egress.
 
-Một query analytics nặng của Catalog chạy trên shared instance có thể làm latency giao dịch Inventory tăng. Inventory còn có thể giữ nhiều connections khiến Order không mở đủ DB sessions.
+A heavy Catalog analytics query running on a shared instance can spike Inventory transaction latency. Inventory might also hold many connections, starving Order of DB sessions.
 
-### 12.1. Biện pháp khi chia sẻ instance
+### 12.1. Measures when sharing an instance
 
-- Connection pool per service với max size rõ, không cấp tổng connection vượt ngưỡng DB.
-- Query timeout, statement timeout, giới hạn transaction dài theo khả năng engine.
-- Index, query plan monitoring và cảnh báo slow queries.
-- Phân tách read replicas hoặc workload analytics nếu phù hợp.
-- Resource quotas/workload groups nếu engine và hạ tầng hỗ trợ.
-- Alerts cho CPU, I/O, memory, lock waits, storage utilization và connection saturation.
-- Capacity planning khi tăng số pods: mỗi pod có DB pool riêng.
-- Cơ chế escalation để chuyển service có tải khác biệt sang instance riêng.
+- Per-service connection pools with explicit max sizes so aggregate connections never exceed DB limits.
+- Query timeouts, statement timeouts, and long-transaction limits as supported by the engine.
+- Indexing, query plan monitoring, and slow-query alerting.
+- Separating read replicas or analytical workloads where appropriate.
+- Resource quotas/workload groups if supported by engine and infrastructure.
+- Alerts for CPU, I/O, memory, lock waits, storage utilization, and connection saturation.
+- Capacity planning when scaling pods: each pod holds its own DB pool.
+- An escalation mechanism to move services with divergent load profiles onto dedicated instances.
 
-Nếu shared DB instance có giới hạn 1000 connections mà chạy 30 Inventory pods với pool tối đa 40, riêng Inventory đã có khả năng mở đến 1200 connections trong điều kiện tải; phải xem xét toàn bộ hệ chứ không chỉ một pod.
+If a shared DB instance has a limit of 1,000 connections and you run 30 Inventory pods with max pool 40, Inventory alone could open up to 1,200 connections under load; evaluate the entire fleet, not just a single pod.
 
-### 12.2. Separate instance có phải hoàn toàn cô lập?
+### 12.2. Does a separate instance mean complete isolation?
 
-Không tuyệt đối. Hai instances vẫn có thể cùng cloud region, availability zone, network, storage service hoặc control plane, nên có common-mode failures. Cô lập cần được đánh giá theo fault domains thật, không chỉ theo sơ đồ có hai biểu tượng DB.
+Not absolutely. Two instances can still share a cloud region, availability zone, network, storage service, or control plane, creating common-mode failures. Isolation must be assessed against real fault domains, not just diagrams with two DB icons.
 
-## 13. Backup, restore và khôi phục dữ liệu
+## 13. Backup, restore, and data recovery
 
-Database per Service làm rõ ownership của backup/restore, nhưng nhiều database riêng có thể tăng chi phí vận hành.
+Database per Service clarifies backup/restore ownership, though many separate databases can raise operational overhead.
 
-### 13.1. RPO và RTO
+### 13.1. RPO and RTO
 
-- **RPO (Recovery Point Objective):** mức mất dữ liệu tối đa có thể chấp nhận theo thời gian.
-- **RTO (Recovery Time Objective):** thời gian mục tiêu để khôi phục dịch vụ.
+- **RPO (Recovery Point Objective):** maximum tolerable data loss measured in time.
+- **RTO (Recovery Time Objective):** target time to restore service operation.
 
-Order, Payment và Analytics có thể có nhu cầu khác nhau. Đưa tất cả lên một shared instance khiến backup/restore và failover có thể cùng chịu hạn chế chung.
+Order, Payment, and Analytics can have different needs. Putting everything on one shared instance subjects backup/restore and failover to shared constraints.
 
-### 13.2. Restore chỉ một service
+### 13.2. Restoring only one service
 
-Khi Order khôi phục về snapshot quá khứ nhưng Payment vẫn ở hiện tại, workflow có thể xuất hiện trạng thái lệch:
+When Order restores to a past snapshot while Payment remains at present time, workflows can enter diverged states:
 
 ~~~text
-Payment: đã capture giao dịch T
-Order: restore về trước khi ghi T
+Payment: captured transaction T
+Order: restored to before T was recorded
 ~~~
 
-Restore một database riêng **không tự khôi phục nhất quán xuyên service**. Cần có reconciliation, replay events, audit logs và cách xác định nguồn dữ liệu có thẩm quyền cho từng quyết định.
+Restoring one separate database **does not automatically restore cross-service consistency**. You need reconciliation, event replay, audit logs, and rules to establish the authoritative source for each decision.
 
-### 13.3. Phân biệt logical restore và physical restore
+### 13.3. Logical restore vs. physical restore
 
-Với schema per service, việc phục hồi riêng một schema có thể phức tạp hơn restore toàn instance, phụ thuộc DBMS và công cụ backup. Với database/instance riêng, độ độc lập phục hồi có thể tốt hơn nhưng cũng phải xét WAL/transaction logs, snapshot granularity và sự phụ thuộc giữa các event.
+With schema per service, restoring a single schema can be trickier than restoring an entire instance, depending on DBMS and backup tools. With separate databases/instances, recovery independence improves, though you still must account for WAL/transaction logs, snapshot granularity, and event dependencies.
 
-Hãy diễn tập restore và reconciliation; không chỉ kiểm tra job backup báo thành công.
+Rehearse restores and reconciliation; do not merely verify that backup jobs report success.
 
-## 14. Schema migration không nên buộc triển khai đồng loạt
+## 14. Schema migrations should not force lockstep deployments
 
-Một lợi ích lớn của data ownership là owner có thể đổi internal schema mà consumer không phải sửa nếu public contract vẫn giữ.
+A major benefit of data ownership is that the owner can change its internal schema without consumers changing code as long as public contracts remain intact.
 
-Ví dụ Inventory muốn chuyển từ một bảng stock_balance đơn giản sang mô hình stock_ledger + reservation. Nếu Order gọi ReserveStock API, các thay đổi có thể được thực hiện nội bộ. Nếu Order SELECT trực tiếp stock_balance, migration sẽ phá coupling.
+For example, Inventory wants to move from a simple `stock_balance` table to a `stock_ledger` + `reservation` model. If Order calls the `ReserveStock` API, changes happen internally. If Order runs `SELECT` directly on `stock_balance`, migrations break coupling.
 
 ### 14.1. Expand → migrate → contract
 
-Quy trình phổ biến:
+Common workflow:
 
-1. **Expand:** thêm schema field/table/index mới mà phiên bản cũ vẫn hoạt động.
-2. **Migrate:** chuyển dữ liệu; code hỗ trợ đọc/ghi theo chiến lược tương thích.
-3. **Contract:** sau khi các phiên bản cũ đã ngừng sử dụng, xóa cấu trúc cũ.
+1. **Expand:** add new schema fields/tables/indexes while old versions continue working.
+2. **Migrate:** migrate data; code supports reading/writing compatibly.
+3. **Contract:** once old versions are retired, remove legacy structures.
 
-Cần phù hợp với từng engine và loại migration. Một số ALTER TABLE có thể khóa bảng hoặc tiêu hao tài nguyên; tách owner giúp quản trị rủi ro nhưng không loại bỏ vấn đề vận hành.
+Adapt to each engine and migration type. Some `ALTER TABLE` statements lock tables or consume heavy resources; separating owners manages coordination risk, though operational concerns remain.
 
-### 14.2. Migration identity và quyền DDL
+### 14.2. Migration identity and DDL privileges
 
-Application runtime role không nhất thiết nên có quyền ALTER/DROP trên schema. Dùng migration account được quản lý, giới hạn quyền và kiểm soát release. Một pipeline của Order không được tùy tiện thay schema Inventory.
+The application runtime role should not necessarily hold `ALTER`/`DROP` privileges on the schema. Use a managed migration account with scoped privileges and release controls. An Order pipeline must not arbitrarily alter Inventory schemas.
 
-### 14.3. Contract bên ngoài phải ổn định
+### 14.3. External contracts must stay stable
 
-Đổi tên cột inventory.reserved_qty không nên buộc Order đổi code. Nhưng đổi ý nghĩa của ReserveStock hay các trạng thái kết quả **là thay đổi contract**, cần versioning, migration và consumer tests tương ứng. Data isolation logic không cho phép provider âm thầm thay đổi semantics API.
+Renaming `inventory.reserved_qty` should not force Order code changes. However, changing the meaning of `ReserveStock` or outcome statuses **is a contract change**, requiring versioning, migration, and consumer tests. Logical data isolation does not permit providers to silently change API semantics.
 
-## 15. Từng service có thực sự cần database riêng?
+## 15. Does every single service truly need its own database?
 
-Không phải mọi service đều có dữ liệu bền vững:
+Not every service holds persistent state:
 
-- API Gateway có thể phần lớn stateless.
-- Một service xử lý notification có thể cần queue và bảng trạng thái gửi.
-- Một service tính toán thuần có thể không cần database.
-- Một projection/search service có thể sở hữu index nhưng không phải source of truth.
-- Nhiều module cùng một bounded context có thể triển khai chung và dùng một database có owner chung.
+- An API Gateway can be largely stateless.
+- A notification service may need a queue and a delivery status table.
+- A pure computation service may need no database at all.
+- A projection/search service may own an index without being a source of truth.
+- Multiple modules within one bounded context can deploy together and share one owner-managed database.
 
-Database per Service không có nghĩa **mỗi process đều phải mua một instance DB** hoặc mọi class/module có một schema. Đơn vị nên theo **quyền sở hữu dữ liệu và tính tự chủ của một business capability**.
+Database per Service does not mean **every process must buy a separate DB instance** or every class/module gets a schema. The unit should follow **data ownership and business capability autonomy**.
 
-### 15.1. Tránh nano services theo bảng
+### 15.1. Avoid per-table nanoservices
 
-Tách OrderTableService, OrderLineTableService và OrderStatusTableService chỉ vì mỗi bảng một “database per service” thường làm một thao tác tạo đơn bị phân mảnh. Mọi invariant của order aggregate phải phối hợp qua nhiều network calls.
+Splitting `OrderTableService`, `OrderLineTableService`, and `OrderStatusTableService` simply to put one table per "database per service" fragments order creation. Every invariant of the order aggregate would require coordinating across network calls.
 
-Nếu các bảng cùng bảo vệ một invariant, thay đổi vì cùng lý do và được cập nhật trong cùng transaction, chúng thường nên thuộc cùng một owner hoặc aggregate boundary. Không chia một domain entity thành nhiều microservices chỉ để số lượng “service và DB” tương ứng một-một.
+If tables jointly protect an invariant, change for the same reason, and update in the same transaction, they usually belong within the same owner or aggregate boundary. Do not slice one domain entity into multiple microservices just to maintain a 1:1 ratio of "services and DBs."
 
-## 16. Tradeoff với Shared Database Pattern
+## 16. Trade-offs vs. the Shared Database Pattern
 
-| Tiêu chí | Shared DB và bảng cùng dùng | Database per Service theo ownership |
+| Criterion | Shared DB and shared tables | Ownership-based Database per Service |
 | --- | --- | --- |
-| Truy vấn JOIN đa miền | Dễ thực hiện trong cùng SQL | Cần API composition/projection/analytics |
-| Transaction nhiều bảng | Có thể làm atomically trong cùng DB | Chỉ trong owner; liên service cần workflow |
-| Thay đổi schema | Nhiều consumer bị ảnh hưởng | Owner thay internal schema độc lập hơn |
-| Data ownership | Dễ mơ hồ | Rõ nếu permissions và contract tốt |
-| Deploy độc lập | Có thể bị coordinated deployment | Có thể độc lập khi contract tương thích |
-| Tối ưu vận hành ban đầu | Thường đơn giản | Thêm permission, migration và integration |
-| Latency giao tiếp | JOIN/transaction cục bộ nhanh | Có thể thêm network hops và eventual consistency |
-| Cô lập lỗi | Cùng DB thường chung failure domain | Tùy mức deployment vật lý |
-| Khả năng chọn engine riêng | Hạn chế | Linh hoạt hơn nếu có lý do |
-| Tổng chi phí | Thấp ở hệ nhỏ, coupling tăng theo quy mô | Chi phí đầu tư cao hơn nhưng giảm coupling khi thiết kế đúng |
+| Cross-domain JOIN queries | Easy within one SQL query | Requires API composition/projections/analytics |
+| Multi-table transactions | Atomic inside one DB | Within owner only; cross-service needs workflows |
+| Schema changes | Many consumers impacted | Owner evolves internal schema more independently |
+| Data ownership | Easily ambiguous | Clear with strong permissions and contracts |
+| Independent deployment | Can suffer coordinated deploys | Independent when contracts stay compatible |
+| Initial operational simplicity | Often simpler | Adds permissions, migrations, and integration |
+| Communication latency | Local JOINs/transactions fast | Can add network hops and eventual consistency |
+| Fault isolation | Shared DB shares failure domain | Depends on physical deployment level |
+| Engine choice per workload | Restricted | More flexible when justified |
+| Total cost | Low in small systems; coupling grows with scale | Higher upfront investment; lower coupling when well designed |
 
-Không có lựa chọn tốt tuyệt đối. Modular monolith với module boundary rõ và database chung có thể phù hợp hơn nhiều microservices ở giai đoạn sớm. Nếu chọn microservices, cần sẵn sàng trả chi phí distributed coordination để đổi lấy độc lập thay đổi, scale, ownership hoặc resilience.
+There is no absolute winner. A modular monolith with clean module boundaries and a shared database can outperform premature microservices in early stages. Choosing microservices means accepting distributed coordination costs in exchange for independent change, scale, ownership, or resilience.
 
-## 17. Lộ trình chuyển từ database chung sang Database per Service
+## 17. Roadmap from shared database to Database per Service
 
-Giả sử hệ đang có commerce_db gồm orders, customers, inventory, payments và báo cáo; nhiều service hiện cùng query.
+Suppose a system currently has `commerce_db` containing `orders`, `customers`, `inventory`, `payments`, and reporting tables queried together by multiple services.
 
-### Bước 1 — Vẽ data ownership map
+### Step 1 — Draw a data ownership map
 
-Liệt kê từng bảng/aggregate và câu hỏi:
+List every table/aggregate and ask:
 
-- Ai là owner business rule?
-- Ai có quyền ghi hiện tại?
-- Consumer nào đọc trực tiếp và vì sao?
-- Những JOIN/transaction nào đi qua nhiều ownership dự kiến?
-- Có dữ liệu nhạy cảm hoặc regulatory requirements nào?
-- Thay đổi schema gần đây đã làm những service nào lỗi?
+- Who owns the business rules?
+- Who currently writes?
+- Which consumers read directly and why?
+- Which JOINs/transactions cross prospective ownership boundaries?
+- Are there sensitive data or regulatory requirements?
+- Which recent schema changes broke which services?
 
-Bắt đầu với miền có ownership và invariant rõ, ví dụ Inventory reservation.
+Start with a domain that has clear ownership and invariants, such as Inventory reservations.
 
-### Bước 2 — Chọn ranh giới dữ liệu theo domain
+### Step 2 — Choose data boundaries by domain
 
-Nhóm dữ liệu theo bounded context/business capability, không tách từng bảng CRUD. Order và OrderLine có thể cùng một aggregate; StockBalance và Reservation cần cùng owner nếu bảo vệ invariant chung.
+Group data by bounded context/business capability, not by splitting individual CRUD tables. `Order` and `OrderLine` can share an aggregate; `StockBalance` and `Reservation` belong under the same owner if they guard a shared invariant.
 
-### Bước 3 — Công bố API/event trước
+### Step 3 — Publish APIs/events first
 
-Thay những consumer đang SELECT trực tiếp bảng Inventory bằng query API, batch API hoặc read model phù hợp. Thay những nơi đang UPDATE trực tiếp bằng command ReserveStock/ReleaseStock có contract kết quả và idempotency.
+Replace consumers running direct `SELECT` on Inventory tables with query APIs, batch APIs, or suitable read models. Replace direct `UPDATE` paths with `ReserveStock`/`ReleaseStock` commands carrying outcome contracts and idempotency.
 
-Chưa cần ngay lập tức chuyển database sang máy chủ riêng. **Đầu tiên loại bỏ sự phụ thuộc vào internal schema.**
+You do not need to move databases to separate servers immediately. **First eliminate dependencies on internal schemas.**
 
-### Bước 4 — Phân role và schema/database logic
+### Step 4 — Separate roles and logical schemas/databases
 
-Tạo role runtime/migration per service, giảm quyền truy cập chéo. Khi consumer đã chuyển qua contract, thu hồi quyền đọc/ghi trực tiếp vào bảng owner.
+Create per-service runtime/migration roles and narrow cross-service privileges. Once consumers move to contracts, revoke direct read/write permissions on owner tables.
 
-Lưu ý chạy thử trên staging và có rollback plan; nếu còn consumer cũ dùng quyền trực tiếp, việc REVOKE đột ngột có thể gây downtime.
+Test in staging first with a rollback plan; if legacy consumers still rely on direct privileges, an abrupt `REVOKE` can cause downtime.
 
-### Bước 5 — Chuyển dữ liệu nếu cần
+### Step 5 — Migrate data if needed
 
-Nếu muốn tách sang database riêng:
+If separating into dedicated databases:
 
-1. Tạo database/instance đích và cấu hình security/backups.
-2. Backfill dữ liệu với snapshot nhất quán hoặc cơ chế migration phù hợp.
-3. Đồng bộ thay đổi trong giai đoạn chuyển, có audit/watermark/CDC nếu cần.
-4. Chạy kiểm tra dữ liệu và đối chiếu invariant.
-5. Chuyển owner writer sang nơi mới theo một kế hoạch cutover an toàn.
-6. Kiểm tra readers, rollback strategy và xử lý events/operations in-flight.
-7. Chỉ gỡ đường cũ sau khi xác minh không còn consumer phụ thuộc.
+1. Provision target databases/instances and configure security/backups.
+2. Backfill data via consistent snapshots or appropriate migration tooling.
+3. Sync ongoing changes during transition with auditing/watermarks/CDC as needed.
+4. Run data checks and invariant verification.
+5. Switch authoritative writer ownership under a safe cutover plan.
+6. Verify readers, rollback strategy, and in-flight events/operations.
+7. Remove legacy paths only after confirming zero remaining dependent consumers.
 
-Không nên mặc định “dual write” trực tiếp hai database là an toàn. Nếu một ghi thành công và ghi còn lại lỗi, trạng thái phân kỳ phải được xử lý. Dùng outbox/CDC/controlled cutover hoặc giao thức phù hợp thay vì cập nhật hai nơi mà không có quy tắc.
+Do not assume direct "dual write" to two databases is safe. If one write succeeds and the other fails, divergent state must be resolved. Use outbox/CDC/controlled cutover or proper protocols rather than uncoordinated double writes.
 
-### Bước 6 — Chuyển truy vấn tổng hợp
+### Step 6 — Migrate aggregated queries
 
-Những dashboard trước đây JOIN nhiều bảng có thể dùng reporting projection hoặc data warehouse. Phải nêu freshness và cơ chế rebuild, không làm các service lại tự đọc database riêng của nhau.
+Dashboards that previously joined multiple tables can switch to reporting projections or a data warehouse. Specify freshness and rebuild mechanisms instead of letting services directly read each other's separate databases again.
 
-### Bước 7 — Đo và cô lập vật lý khi có bằng chứng
+### Step 7 — Measure and physically isolate based on evidence
 
-Giữ các database trên shared instance nếu capacity và rủi ro chấp nhận được. Tách Inventory/Payment sang instance riêng khi SLO, security, throughput, RPO/RTO hoặc noisy neighbor chứng minh cần thiết.
+Keep databases on a shared instance while capacity and risk remain acceptable. Move Inventory/Payment to dedicated instances when SLOs, security, throughput, RPO/RTO, or noisy neighbors provide concrete justification.
 
-## 18. Bài toán ví dụ: Checkout với Order, Inventory và Payment
+## 18. Worked example: Checkout with Order, Inventory, and Payment
 
-### 18.1. Cấu trúc dữ liệu có owner
+### 18.1. Owned data structures
 
 ~~~text
 Order Service
@@ -771,9 +771,9 @@ Payment Service
     payment_outbox
 ~~~
 
-Các schema có thể đặt trong một PostgreSQL application_db trên một shared instance. Account mỗi service chỉ được ghi schema riêng. Về sau Payment có thể chuyển sang database/instance riêng mà contract business không thay đổi.
+These schemas can live inside one PostgreSQL `application_db` on a shared instance. Each service account may write only its own schema. Later, Payment can move to a separate database/instance without changing business contracts.
 
-### 18.2. Luồng xử lý
+### 18.2. Processing flow
 
 ~~~text
 Client -> Order: PlaceOrder(key=K)
@@ -799,285 +799,285 @@ SUCCESS       FAILED / UNKNOWN
 CONFIRMED    COMPENSATE / RECONCILE
 ~~~
 
-Order không cần biết các bảng bên trong Inventory hay Payment; nó phải biết **contract trạng thái nghiệp vụ và hành vi khi lỗi**.
+Order does not need to know the internal tables inside Inventory or Payment; it must know the **business state contract and failure behaviors**.
 
-### 18.3. Những bất biến cần giữ
+### 18.3. Invariants to preserve
 
-- Inventory không reserve vượt lượng có thể bán theo policy.
-- Payment không charge trùng cùng ý định giao dịch.
-- Order không báo CONFIRMED khi không có bằng chứng các điều kiện được đáp ứng.
-- Khi Order chuyển trạng thái, event tương ứng không bị bỏ sót ngoài khả năng phục hồi.
-- Nếu cần hủy reservation hoặc hoàn tiền, compensation có idempotency và theo dõi được.
+- Inventory does not reserve beyond sellable stock per policy.
+- Payment does not double-charge the same transaction intent.
+- Order does not report `CONFIRMED` without evidence that prerequisites succeeded.
+- When Order transitions state, corresponding events are not unrecoverably lost.
+- When releasing a reservation or refunding is needed, compensation is idempotent and trackable.
 
-Các bất biến được bảo vệ tại owner và phối hợp bằng workflow, không bằng việc Order sửa trực tiếp các bảng của hai service khác.
+Invariants are protected inside each owner and coordinated via workflows—not by Order directly modifying tables belonging to the other two services.
 
-### 18.4. Khi Payment timeout
+### 18.4. When Payment times out
 
-Payment có thể đã authorize thành công nhưng response bị mất. Order phải đánh dấu trạng thái chưa chắc chắn, tra cứu theo paymentId/idempotency key hoặc chờ event xác thực, không tự xác định “FAILED” rồi charge lần nữa bằng khóa mới.
+Payment may have authorized successfully while the response was lost. Order must mark an uncertain state, query by `paymentId`/idempotency key, or await verification events—rather than assuming `"FAILED"` and charging again under a new key.
 
-Đây là hệ quả thực tế của ranh giới dữ liệu và lỗi mạng: một database per service không thể biến timeout thành một kết quả giao dịch chắc chắn.
+This is a practical consequence of data boundaries and network failures: Database per Service cannot turn a timeout into a guaranteed transaction result.
 
-## 19. Khi nào một service được dùng bản sao dữ liệu service khác?
+## 19. When may a service keep a copy of another service's data?
 
-Một consumer có thể cần truy vấn nhanh hoặc hoạt động khi producer tạm mất kết nối. Nó có thể giữ một read model riêng nếu:
+A consumer may need fast queries or resilience when a producer is temporarily unreachable. It may maintain its own read model if:
 
-- Nguồn dữ liệu có thẩm quyền được xác định.
-- Dữ liệu được sao chép qua API/event/CDC có contract rõ.
-- Mức freshness/staleness được công bố.
-- Có event ordering/version/idempotency và cách rebuild.
-- Có quy tắc xóa/ẩn dữ liệu nhạy cảm và đồng bộ retention.
-- Consumer không nhầm read model với quyền ghi vào nguồn.
-- Các quyết định cần consistency mạnh vẫn đến đúng owner hoặc có cơ chế phân quyền phù hợp.
+- The authoritative source is clearly identified.
+- Data is replicated via APIs/events/CDC under an explicit contract.
+- Acceptable freshness/staleness is published.
+- Event ordering/versioning/idempotency and a rebuild path exist.
+- Sensitive data erasure/masking and retention synchronization rules exist.
+- The consumer does not confuse the read model with authority to write to the source.
+- Decisions needing strong consistency still go to the owner or use an appropriate authorization mechanism.
 
-Ví dụ Recommendation lưu ProductDisplayProjection để gợi ý sản phẩm. Nó không được tự sửa bảng ProductCatalog và không trở thành nơi định giá chính thức.
+For example, Recommendation stores `ProductDisplayProjection` to recommend items. It must not edit `ProductCatalog` tables or become the official pricing authority.
 
-### 19.1. Bản sao phục vụ đọc khác distributed multi-master
+### 19.1. Read replicas differ from distributed multi-master
 
-Cho phép mọi service cập nhật cùng một đối tượng dữ liệu rồi hợp nhất sau khi mạng phục hồi là một lựa chọn concurrency/consistency rất khác. Nếu thực sự cần multi-master, phải có conflict resolution, invariant và mô hình dữ liệu phù hợp, không được coi đó là hệ quả mặc định của Database per Service.
+Allowing any service to mutate the same data object and merge after network recovery is a vastly different concurrency/consistency choice. If true multi-master is required, it demands conflict resolution, invariants, and tailored data models—it is never an implicit consequence of Database per Service.
 
-## 20. Kiểm thử ranh giới dữ liệu
+## 20. Testing data boundaries
 
-Kiểm thử có ý nghĩa không chỉ xác minh request API trả 200; cần kiểm tra ownership và failure behavior.
+Meaningful tests check more than whether an API returns 200; they verify ownership and failure behavior.
 
-### 20.1. Kiểm tra quyền database
+### 20.1. Database privilege tests
 
-- Account order_app không SELECT/UPDATE được bảng private của inventory_data theo policy đã đặt.
-- Account inventory_app không sửa được orders/payment_attempts.
-- Runtime account không có quyền DDL ngoài phạm vi cần thiết.
-- Migration pipeline mỗi service chỉ thay schema/database do mình sở hữu.
-- Không tồn tại credentials toàn quyền bị copy vào mọi deployment.
+- `order_app` cannot `SELECT`/`UPDATE` private `inventory_data` tables under configured policy.
+- `inventory_app` cannot modify `orders`/`payment_attempts`.
+- Runtime accounts lack unnecessary DDL privileges.
+- Each service's migration pipeline alters only its owned schema/database.
+- No all-powerful shared credentials are copied into deployments.
 
-### 20.2. Kiểm tra phát hành độc lập
+### 20.2. Independent release tests
 
-- Thay tên cột nội bộ Inventory mà Order không build/deploy lại nếu public contract không đổi.
-- Chạy consumer/provider contract tests trong giai đoạn API versions trộn.
-- Migration expand/migrate/contract không làm hỏng pod phiên bản cũ.
-- Bản rollback của Inventory không yêu cầu Order rollback vì dùng trực tiếp schema.
+- Renaming an internal column in Inventory requires no rebuild/redeploy of Order when public contracts remain unchanged.
+- Run consumer/provider contract tests across mixed API versions.
+- Expand/migrate/contract migrations do not break older running pods.
+- Rolling back Inventory does not require rolling back Order due to direct schema coupling.
 
-### 20.3. Kiểm tra transaction và lỗi mạng
+### 20.3. Transaction and network failure tests
 
-- Inventory commit reservation nhưng response bị mất.
-- Payment thành công nhưng event bị gửi lặp.
-- Broker tạm ngừng sau Order DB commit.
-- Order nhận event sai thứ tự và duplicate.
-- Saga compensation thất bại, được retry idempotent và có alert.
-- Một service mất database nhưng các service khác hoạt động ở phạm vi không phụ thuộc.
+- Inventory commits a reservation, then the response is lost.
+- Payment succeeds, then the event is delivered twice.
+- The broker temporarily goes down after an Order DB commit.
+- Order receives out-of-order and duplicate events.
+- Saga compensation fails, retries idempotently, and triggers alerts.
+- One service loses its database while unrelated services continue operating within independent scopes.
 
-### 20.4. Kiểm tra resource isolation
+### 20.4. Resource isolation tests
 
-- Một query nặng trong schema Catalog ảnh hưởng thế nào tới Order khi cùng instance?
-- Database connection limits có bị vượt khi autoscaling pod?
-- Shared instance failover có tác động cùng lúc tới bao nhiêu service?
-- Khi chuyển Inventory sang instance khác, SLO/backup/restore có cải thiện như kỳ vọng?
-- Backup và restore một DB có làm mất tính khớp với event stream bên ngoài không?
+- How does a heavy Catalog query affect Order when sharing an instance?
+- Are database connection limits exceeded during pod autoscaling?
+- How many services are simultaneously impacted by a shared-instance failover?
+- When moving Inventory to a separate instance, do SLOs/backups/restores improve as expected?
+- Does backing up and restoring one DB break alignment with external event streams?
 
-## 21. Giám sát và trách nhiệm vận hành
+## 21. Monitoring and operational accountability
 
-Một service nên có owner của cả dữ liệu lẫn sự cố liên quan. Các metrics gợi ý:
+A service should have an owner for both its data and related incidents. Suggested metrics:
 
-| Nhóm | Tín hiệu | Câu hỏi |
+| Category | Signals | Question |
 | --- | --- | --- |
-| Database access | Audit log, denied cross-schema access | Có consumer truy cập sai boundary? |
-| Query | p95/p99 duration, slow queries, lock wait | Rule/query nội bộ có gây nghẽn? |
-| Connections | Active, idle, waiting, max, per-pod | Autoscaling có làm cạn DB sessions? |
-| Capacity | CPU, RAM, IOPS, disk throughput | Shared instance có noisy neighbor? |
-| Reliability | DB failover, error rate, lag | Một sự cố ảnh hưởng bao nhiêu owner? |
-| Migration | Failed migrations, long locks | Release có độc lập thật không? |
-| Events | Outbox backlog, consumer lag, duplicate rate | Cross-service projections có hội tụ? |
-| Workflow | PENDING quá hạn, reconciliation drift | Partial failure có được xử lý? |
-| Backup | Last successful backup, restore drill, RPO/RTO | Khôi phục được trạng thái đáng tin không? |
-| Security | Secret age, permission changes, abnormal reads | Least privilege có được giữ? |
+| Database access | Audit logs, denied cross-schema accesses | Is a consumer breaching boundaries? |
+| Query | p95/p99 duration, slow queries, lock waits | Are internal rules/queries causing contention? |
+| Connections | Active, idle, waiting, max, per-pod | Is autoscaling exhausting DB sessions? |
+| Capacity | CPU, RAM, IOPS, disk throughput | Is there a noisy neighbor on the shared instance? |
+| Reliability | DB failover, error rate, lag | How many owners does a single incident hit? |
+| Migration | Failed migrations, long locks | Are releases truly independent? |
+| Events | Outbox backlog, consumer lag, duplicate rate | Are cross-service projections converging? |
+| Workflow | Aged `PENDING` items, reconciliation drift | Are partial failures getting resolved? |
+| Backup | Last successful backup, restore drills, RPO/RTO | Can reliable state be recovered? |
+| Security | Secret age, permission changes, abnormal reads | Is least privilege maintained? |
 
-Cần tách metric theo service, database, schema và instance nếu có thể. Khi ba service ở cùng instance, một alert CPU toàn instance cần giúp chỉ ra workload nào gây tải và owner nào phối hợp khắc phục.
+Split metrics by service, database, schema, and instance whenever possible. When three services share an instance, an instance-wide CPU alert must help pinpoint which workload drives the load and which owner collaborates on remediation.
 
-## 22. Quyết định mức cô lập dựa trên tiêu chí
+## 22. Choosing an isolation level based on criteria
 
-Hãy lập bảng cho mỗi service:
+Build a checklist for each service:
 
-| Câu hỏi | Nếu trả lời “có” | Ảnh hưởng quyết định |
+| Question | If answered "yes" | Decision impact |
 | --- | --- | --- |
-| Có dữ liệu nhạy cảm cần isolation riêng? | Payment/Identity có thể cần boundary chặt | Cân nhắc instance/network/key riêng |
-| Có SLO/latency đặc biệt? | Inventory quyết định checkout | Cân nhắc capacity và failure isolation |
-| Tải có khác biệt lớn với service khác? | Search/analytics rất nặng | Tách workload/engine hoặc instance |
-| Cần transaction mạnh với bảng bên trong? | Reservation + stock | Giữ trong cùng owner, không tách theo bảng |
-| Thường xuyên đổi schema riêng? | Inventory phát triển nhanh | Ít nhất cần ownership logic và contract |
-| Có hàng chục consumer đang JOIN bảng? | Data coupling cao | Ưu tiên API/read model migration |
-| Có đội platform vận hành nhiều DB? | Có automation tốt | Có thể tách instance/cluster dễ hơn |
-| Chi phí bị giới hạn? | Hệ nhỏ, chưa có tải | Bắt đầu từ schema/database logic cùng instance |
-| RPO/RTO khác biệt? | Payment cần khôi phục đặc biệt | Xem xét backup/replication độc lập |
+| Does sensitive data need dedicated isolation? | Payment/Identity may require tight boundaries | Consider dedicated instance/network/keys |
+| Are there strict SLOs/latency targets? | Inventory gates checkout | Consider capacity and failure isolation |
+| Does workload differ heavily from others? | Search/analytics can be heavy | Separate workload/engine or instance |
+| Are strong transactions needed across internal tables? | Reservation + stock | Keep under one owner; do not split by table |
+| Does internal schema change frequently? | Inventory evolves rapidly | At minimum enforce logical ownership and contracts |
+| Are dozens of consumers joining the tables? | High data coupling | Prioritize API/read-model migration |
+| Does a platform team run many DBs? | Strong automation exists | Splitting instances/clusters is easier |
+| Is budget tightly constrained? | Small system, low load yet | Start with logical schemas/databases on a shared instance |
+| Do RPO/RTO requirements differ? | Payment needs specialized recovery | Consider independent backup/replication |
 
-Đừng chỉ chấm “schema” hay “instance” là tốt nhất. Quyết định cần cân bằng **bất biến nghiệp vụ, mức rủi ro, năng lực vận hành, chi phí và lộ trình tăng trưởng**.
+Do not simply score "schema" or "instance" as universally best. Decisions must balance **business invariants, risk level, operational capability, cost, and growth roadmap**.
 
-## 23. Những hiểu lầm thường gặp
+## 23. Common misconceptions
 
-### Hiểu lầm 1 — “Database per Service bắt buộc mỗi service có một máy chủ vật lý”
+### Misconception 1 — "Database per Service requires one physical server per service"
 
-Sai. Ranh giới cơ bản là logical data ownership và quyền truy cập. Nhiều schema/database có thể cùng tồn tại trên một DBMS instance. Máy chủ/cluster riêng là mức isolation hạ tầng nâng cao, không phải điều kiện định nghĩa pattern.
+False. The fundamental boundary is logical data ownership and access control. Multiple schemas/databases can coexist on one DBMS instance. Dedicated servers/clusters are an advanced infrastructure isolation tier, not the definition of the pattern.
 
-### Hiểu lầm 2 — “Schema riêng là đủ, dù service nào cũng có superuser”
+### Misconception 2 — "Separate schemas are enough, even if every service has superuser"
 
-Sai. Nếu mọi service đều có quyền đọc/ghi tất cả schema, tính cô lập dựa trên quy ước và có thể bị phá rất dễ. Cần least privilege và migration ownership rõ.
+False. If every service can read/write all schemas, isolation is purely honor-based and easily broken. Least privilege and clear migration ownership are mandatory.
 
-### Hiểu lầm 3 — “Database riêng bảo đảm deploy độc lập”
+### Misconception 3 — "Separate databases guarantee independent deployment"
 
-Không tự động. Nếu service A vẫn truy vấn bảng nội bộ của service B qua tài khoản có quyền, hoặc A/B chia sẻ entity JPA, change coupling vẫn lớn. Cần API/event contracts và migration compatibility.
+Not automatically. If service A still queries internal tables of service B via privileged accounts, or A/B share JPA entities, change coupling remains high. You need API/event contracts and migration compatibility.
 
-### Hiểu lầm 4 — “Không được sao chép bất kỳ dữ liệu nào giữa các service”
+### Misconception 4 — "No data may ever be copied between services"
 
-Sai. Read models, snapshots, caches và reporting projections có thể cần thiết. Vấn đề là **ai có thẩm quyền ghi**, mức độ cũ và cơ chế đồng bộ.
+False. Read models, snapshots, caches, and reporting projections may be essential. What matters is **who holds write authority**, acceptable staleness, and synchronization mechanisms.
 
-### Hiểu lầm 5 — “Microservices bắt buộc một service = một database engine khác”
+### Misconception 5 — "Microservices require one service = one different database engine"
 
-Sai. Nhiều service có thể cùng dùng PostgreSQL. Polyglot persistence chỉ có ích khi yêu cầu kỹ thuật và vận hành thực sự biện minh.
+False. Multiple services can all use PostgreSQL. Polyglot persistence pays off only when technical and operational requirements genuinely justify it.
 
-### Hiểu lầm 6 — “Cứ có service riêng là mỗi bảng nên tách riêng”
+### Misconception 6 — "Every service means every table should be separated"
 
-Sai. Những bảng cùng invariant và transaction boundary thường cần ở cùng owner. Tách theo CRUD entity có thể tạo nano services, giao tiếp chéo và distributed transaction không cần thiết.
+False. Tables sharing invariants and transaction boundaries usually belong under one owner. Splitting by CRUD entity creates nanoservices, chatty communication, and unnecessary distributed transactions.
 
-### Hiểu lầm 7 — “Bỏ JOIN giữa bảng là đủ để có low coupling”
+### Misconception 7 — "Eliminating table JOINs is enough for low coupling"
 
-Không đủ. Thay JOIN bằng 100 HTTP calls nối tiếp có thể tạo temporal coupling rất cao. Cần batch API, read model, snapshot và hợp đồng rõ.
+Not enough. Replacing a JOIN with 100 sequential HTTP calls introduces severe temporal coupling. Use batch APIs, read models, snapshots, and clear contracts.
 
-### Hiểu lầm 8 — “Outbox khiến cả workflow transaction nguyên tử”
+### Misconception 8 — "Outbox makes the entire workflow transaction atomic"
 
-Sai. Outbox hỗ trợ atomically ghi business state và pending event trong một database; các bước ở service khác vẫn diễn ra sau và có thể thất bại, gửi lặp hoặc trễ.
+False. Outbox helps atomically record business state and pending events within one database; downstream service steps still run later and can fail, duplicate, or lag.
 
-### Hiểu lầm 9 — “Tách instance giải quyết mọi lỗi lan truyền”
+### Misconception 9 — "Separating instances stops all cascading failures"
 
-Sai. Các service vẫn phụ thuộc mạng, broker, auth, gateway và downstream. Nhiều instances còn có thể chung vùng cloud/control plane. Phải đo fault domain và dependency graph thực tế.
+False. Services still depend on networks, brokers, auth, gateways, and downstreams. Multiple instances may also share a cloud region/control plane. Measure actual fault domains and dependency graphs.
 
-### Hiểu lầm 10 — “Một service có thể tùy tiện dùng dữ liệu consumer đã cache để commit quyết định quan trọng”
+### Misconception 10 — "A service can freely use consumer-cached data to commit critical decisions"
 
-Không nên. Cache có thể cũ. Quyết định về tồn kho, số dư, quyền truy cập hoặc giá chính thức cần consistency/invariant theo owner và business policy đã định.
+Avoid this. Caches can be stale. Decisions over stock, balances, permissions, or official prices require consistency/invariants enforced by the owner per business policy.
 
-### Hiểu lầm 11 — “Database per Service có nghĩa tránh mọi coordination giữa team”
+### Misconception 11 — "Database per Service means avoiding all team coordination"
 
-Sai. Team vẫn cần phối hợp về public contract, event semantics, versioning, SLO, migrations liên quan và workflows. Mục tiêu là giảm **phối hợp không cần thiết** khi thay đổi internal schema hoặc rules.
+False. Teams still coordinate on public contracts, event semantics, versioning, SLOs, related migrations, and workflows. The goal is eliminating **unnecessary coordination** when changing internal schemas or rules.
 
-### Hiểu lầm 12 — “Chỉ cần tạo database riêng là đã có backup/restore độc lập”
+### Misconception 12 — "Creating a separate database automatically yields independent backup/restore"
 
-Chưa chắc. Shared instance có thể có snapshot/failover chung; phục hồi Order về quá khứ khi Payment hiện tại đòi reconciliation. Phải diễn tập restore theo kiến trúc.
+Not necessarily. A shared instance can share snapshots/failovers; restoring Order to the past while Payment stays in the present requires reconciliation. Rehearse architecture-wide restores.
 
-## 24. Bài tập thực hành: thiết kế ranh giới dữ liệu cho hệ thống đặt vé
+## 24. Practice exercise: designing data boundaries for a ticketing system
 
-Một hệ thống bán vé gồm:
+A ticketing system includes:
 
-- Show Catalog lưu show, venue, sơ đồ ghế.
-- Seat Reservation giữ chỗ trong 5 phút và chống bán trùng.
-- Payment xử lý thanh toán với gateway.
-- Ticket Issuance phát hành mã vé sau khi thanh toán.
-- Notification gửi email.
-- Analytics tổng hợp doanh thu và số ghế đã bán.
+- Show Catalog storing shows, venues, seat maps.
+- Seat Reservation holding seats for 5 minutes and preventing double-selling.
+- Payment processing payments with a gateway.
+- Ticket Issuance generating ticket codes after payment.
+- Notification sending emails.
+- Analytics aggregating revenue and seats sold.
 
-### Bài 1 — Chọn owner
+### Exercise 1 — Choose owners
 
-Hãy phân nhóm dữ liệu theo owner, chỉ rõ ai được ghi trạng thái seat reservation, trạng thái payment, QR ticket và lịch sử gửi email. Đánh dấu những bảng cần cập nhật atomically trong một bounded context.
+Group data by owner, specifying who may write seat reservation status, payment status, QR tickets, and email delivery history. Mark which tables must update atomically within one bounded context.
 
-### Bài 2 — Chọn mức cô lập
+### Exercise 2 — Choose isolation level
 
-Nếu team chỉ có 5 kỹ sư và database có tải thấp, hãy so sánh một PostgreSQL instance với schema riêng theo service và sáu database instances riêng. Nêu lý do về chi phí, quyền truy cập, backup và scalability.
+With a team of 5 engineers and low database load, compare one PostgreSQL instance with per-service schemas against six separate database instances. Justify based on cost, access privileges, backups, and scalability.
 
-### Bài 3 — Xử lý truy vấn đa miền
+### Exercise 3 — Handle cross-domain queries
 
-Trang quản trị cần thống kê doanh thu theo show và số ghế đã bán. Có nên cho Analytics JOIN trực tiếp bảng Payment và Seat Reservation? Đề xuất read model/event pipeline, freshness policy và cơ chế rebuild.
+An admin screen needs revenue per show and seats sold. Should Analytics `JOIN` Payment and Seat Reservation tables directly? Propose a read model/event pipeline, freshness policy, and rebuild mechanism.
 
-### Bài 4 — Sự cố mạng
+### Exercise 4 — Network failure
 
-Payment đã xử lý nhưng Ticket Issuance chưa nhận event. Hãy mô tả trạng thái PENDING/UNKNOWN, idempotency, outbox, retries và reconciliation để không phát hành hai vé hoặc mất giao dịch.
+Payment succeeded, but Ticket Issuance has not received the event. Describe `PENDING`/`UNKNOWN` states, idempotency, outbox, retries, and reconciliation so tickets are neither issued twice nor lost.
 
-### Bài 5 — Test quyền truy cập
+### Exercise 5 — Access privilege test
 
-Tạo user roles riêng trong staging; kiểm chứng runtime role của Notification không thể UPDATE bảng Payment, và runtime role Payment không có quyền SELECT toàn bộ dữ liệu định danh trong Catalog/Identity nếu không cần thiết.
+Create separate user roles in staging; verify that Notification's runtime role cannot `UPDATE` Payment tables, and Payment's runtime role cannot `SELECT` all identity data in Catalog/Identity when unnecessary.
 
-### Bài 6 — Kịch bản scale
+### Exercise 6 — Scaling scenario
 
-Một show nổi tiếng làm Seat Reservation tăng tải lên gấp 20 lần, các schema còn lại vẫn bình thường. Hãy nêu số liệu nào cần thu trước khi quyết định chuyển Seat Reservation sang instance/cluster riêng.
+A popular show spikes Seat Reservation load 20x while other schemas remain normal. Specify which metrics to collect before deciding to move Seat Reservation to a dedicated instance/cluster.
 
-## 25. Mẫu ADR rút gọn
+## 25. Concise ADR template
 
 ~~~markdown
-# ADR: Ranh giới dữ liệu Order / Inventory / Payment
+# ADR: Order / Inventory / Payment Data Boundaries
 
-Bối cảnh:
-- Hệ đang dùng một PostgreSQL instance.
-- Nhiều service đang đọc hoặc sửa chung bảng.
-- Cần ownership và triển khai độc lập hơn, nhưng tải chưa lớn.
+Context:
+- The system currently runs on one PostgreSQL instance.
+- Multiple services read or modify shared tables.
+- Stronger ownership and independent deployment are needed, though load is not yet high.
 
-Quyết định:
-- Mỗi bounded context sở hữu schema riêng trong application_db.
-- Runtime role có quyền tối thiểu trong schema của mình.
-- Không direct SELECT/UPDATE bảng private của service khác.
-- API/event contract thay cho truy cập chéo.
-- Giữ chung DB instance ở giai đoạn đầu.
+Decision:
+- Each bounded context owns a dedicated schema inside `application_db`.
+- Runtime roles hold minimal privileges inside their own schemas.
+- No direct `SELECT`/`UPDATE` on private tables of other services.
+- API/event contracts replace cross-schema access.
+- Keep a shared DB instance in the initial phase.
 
-Chi phí/chấp nhận:
-- Shared CPU/I/O/connection limits, backup/failover còn chung.
-- Cross-service queries cần API composition/read model.
-- Workflow nhiều service cần state machine/outbox/idempotency.
+Costs/trade-offs accepted:
+- Shared CPU/I/O/connection limits, shared backup/failover.
+- Cross-service queries require API composition/read models.
+- Multi-service workflows require state machines/outbox/idempotency.
 
-Điều kiện xem xét tách instance:
-- Noisy neighbor, SLO hoặc security isolation có bằng chứng.
-- RPO/RTO và maintenance needs khác biệt đáng kể.
-- Engine/workload khác nhau hoặc khả năng scale độc lập thực sự cần.
+Conditions to revisit splitting instances:
+- Evidence of noisy neighbor, SLO, or security isolation issues.
+- Significantly different RPO/RTO and maintenance needs.
+- Different engines/workloads or genuine independent scaling needs.
 
-Kiểm chứng:
-- Permission test, contract test, integration fault test.
-- Metrics latency, connections, query load, event lag.
-- Restore drill và reconciliation sau sự cố.
+Validation:
+- Permission tests, contract tests, integration fault tests.
+- Latency, connections, query load, and event lag metrics.
+- Restore drills and post-incident reconciliation.
 ~~~
 
-ADR giúp phân biệt **điều đang cam kết (ownership logic)** với **điều chưa cam kết (máy chủ/cluster riêng)**, tránh việc mọi người hiểu cùng một biểu đồ database theo những nghĩa khác nhau.
+An ADR helps separate **what is being committed (logical ownership)** from **what is not yet committed (dedicated servers/clusters)**, preventing stakeholders from reading different meanings into the same database diagram.
 
-## 26. Checklist trước khi áp dụng
+## 26. Pre-adoption checklist
 
-1. Service nào sở hữu từng dữ liệu có thẩm quyền?
-2. Bảng nào cần chung transactional boundary để bảo vệ invariant?
-3. Các service khác có đọc hoặc ghi trực tiếp bảng nội bộ không?
-4. Permissions và roles có thực sự chặn quyền trái ranh giới không?
-5. Có contract API/event được công bố cho nhu cầu tích hợp không?
-6. Khi API timeout sau commit, có idempotency và cách query trạng thái không?
-7. Có Saga/state machine cho workflow liên miền không?
-8. Có outbox hoặc cơ chế tin cậy tương ứng cho event sau DB commit không?
-9. Read model/cache có freshness, replay và reconciliation không?
-10. Schema migrations có expand/migrate/contract và independent release không?
-11. Shared instance có đủ CPU/I/O/connection headroom khi scale pod không?
-12. Có risk assessment cho noisy neighbor và shared failure domain không?
-13. Backup/restore per service có được diễn tập cùng event replay không?
-14. Security/data classification có cần instance/network/key riêng không?
-15. Chi phí database/cluster riêng có được biện minh bằng nhu cầu thật không?
-16. Có quyền owner và runbook cho metrics, alerts, backups và incident không?
+1. Which service owns each authoritative dataset?
+2. Which tables must share a transactional boundary to protect invariants?
+3. Do other services read or write internal tables directly?
+4. Do permissions and roles actually block cross-boundary access?
+5. Are published API/event contracts available for integration needs?
+6. When an API times out after commit, are idempotency and status lookup supported?
+7. Is there a Saga/state machine for cross-domain workflows?
+8. Is there an outbox or equivalent reliable mechanism for post-commit events?
+9. Do read models/caches have freshness, replay, and reconciliation?
+10. Do schema migrations support expand/migrate/contract and independent releases?
+11. Does a shared instance have sufficient CPU/I/O/connection headroom as pods scale?
+12. Has a risk assessment covered noisy neighbors and shared failure domains?
+13. Have per-service backup/restore drills been rehearsed alongside event replay?
+14. Does security/data classification require separate instances/networks/keys?
+15. Is the cost of separate databases/clusters justified by real needs?
+16. Are there clear owners and runbooks for metrics, alerts, backups, and incidents?
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-check questions
 
-1. “Database per Service” nói về ranh giới sở hữu dữ liệu hay bắt buộc về phần cứng? Giải thích.
-2. Một instance PostgreSQL chứa ba schema, mỗi schema có runtime role riêng và không thể truy cập chéo. Điều gì đã được cô lập, và điều gì vẫn chia sẻ?
-3. Một instance chứa ba database. Vì sao điều đó chưa có nghĩa là ba failure domains độc lập?
-4. Nếu Order chỉ có SELECT vào bảng Inventory nhưng không có UPDATE, vẫn còn coupling nào?
-5. Vì sao mỗi bảng một microservice có thể làm tăng distributed transaction complexity?
-6. Nếu Inventory có database riêng nhưng Order vẫn dùng SQL trực tiếp để sửa reservations, có đạt mục tiêu data ownership chưa?
-7. Khi cần dashboard nối dữ liệu Order và Payment, những phương án nào thay direct JOIN?
-8. API composition và reporting projection đánh đổi latency/freshness khác nhau thế nào?
-9. Saga có giống transaction ACID giữa Order, Inventory và Payment không?
-10. Outbox giải quyết vấn đề gì, và vì sao consumer vẫn cần idempotency?
-11. Khi tách schema nhưng dùng chung CPU/I/O, điều gì gây noisy neighbor?
-12. Vì sao account runtime không nên có quyền DDL hoặc superuser?
-13. Tại sao restore riêng Order có thể đòi đối soát với Payment hiện tại?
-14. Khi nào chuyển Inventory từ shared instance sang instance riêng là hợp lý?
-15. Tại sao polyglot persistence là quyền lựa chọn chứ không phải nghĩa vụ của mọi microservice?
-16. Nếu Product name xuất hiện trong Catalog và Order snapshot, có nghĩa data ownership bị vi phạm không?
-17. Vì sao đổi một cột private trong Inventory không nên buộc Order deploy, và cần contract gì để đạt được?
-18. Điều gì khiến logical isolation trở thành một bảo đảm kỹ thuật thay vì một thỏa thuận bằng lời?
+1. Does "Database per Service" refer to data ownership boundaries or mandatory hardware separation? Explain.
+2. One PostgreSQL instance holds three schemas, each with an isolated runtime role unable to cross-access. What is isolated, and what remains shared?
+3. One instance hosts three databases. Why does that not equate to three independent failure domains?
+4. If Order only has `SELECT` on Inventory tables without `UPDATE`, what coupling still exists?
+5. Why can having one microservice per table increase distributed transaction complexity?
+6. If Inventory has its own database yet Order still uses direct SQL to update reservations, has data ownership been achieved?
+7. When a dashboard needs data joining Order and Payment, what options replace direct `JOIN`s?
+8. How do API composition and reporting projections trade off latency and freshness differently?
+9. Is a Saga equivalent to an ACID transaction across Order, Inventory, and Payment?
+10. What problem does outbox solve, and why do consumers still need idempotency?
+11. When schemas are separated while sharing CPU/I/O, what causes noisy-neighbor effects?
+12. Why should a runtime account not hold DDL or superuser privileges?
+13. Why can restoring Order alone require reconciliation with current Payment state?
+14. When does moving Inventory from a shared instance to a dedicated instance make sense?
+15. Why is polyglot persistence an option rather than an obligation for every microservice?
+16. If product names appear in both Catalog and an Order snapshot, does that violate data ownership?
+17. Why should renaming a private column in Inventory not force Order to deploy, and what contract achieves that?
+18. What turns logical isolation into a technical guarantee rather than a verbal agreement?
 
-## 28. Tóm tắt và nguyên tắc áp dụng
+## 28. Summary and application principles
 
-- **Database per Service trước hết là data ownership và isolation logic**: một service sở hữu mô hình, quy tắc và quyền cập nhật dữ liệu có thẩm quyền.
-- **Không bắt buộc một server vật lý, VM, container hoặc managed instance riêng cho mỗi service**. Schema per service hay database per service trên shared DBMS instance đều có thể là bước triển khai hợp lệ nếu permissions và contract tạo ranh giới thật.
-- **Các mức cô lập không tương đương**: tách schema/database logic không tự tách CPU, I/O, backup, upgrade, failover và common-mode failures.
-- **Không cho consumer truy cập bảng private như public API ngầm định**; dùng command/query API, public events, snapshots hoặc read models với semantics rõ.
-- **Transaction mạnh cần owner rõ**. Giao dịch qua nhiều service đòi thiết kế partial failure, state machine/Saga, idempotency, outbox và reconciliation.
-- **Sao chép dữ liệu phục vụ đọc không đồng nghĩa nhiều owner**. Phải chỉ ra nguồn có thẩm quyền và mức freshness.
-- **Độc lập triển khai xuất phát từ contract và migrations tương thích**, không chỉ từ số lượng database instances.
-- **Tách vật lý khi có bằng chứng** về tải, security, RPO/RTO, isolation, backup hoặc SLO; không tách bằng cảm tính.
-- **Kiểm chứng bằng permission tests, contract tests, fault tests, metrics và restore drills**, không chỉ bằng sơ đồ hạ tầng.
+- **Database per Service is first and foremost data ownership and logical isolation**: one service owns the model, rules, and authoritative write path.
+- **A separate physical server, VM, container, or managed instance per service is not mandatory.** Schema per service or database per service on a shared DBMS instance can be valid steps if permissions and contracts enforce real boundaries.
+- **Isolation levels are not equivalent**: separating logical schemas/databases does not separate CPU, I/O, backups, upgrades, failovers, and common-mode failures.
+- **Do not let consumers treat private tables as implicit public APIs**; use command/query APIs, public events, snapshots, or read models with explicit semantics.
+- **Strong transactions require clear owners.** Multi-service operations require designing for partial failures, state machines/Sagas, idempotency, outbox, and reconciliation.
+- **Copying data for reads does not mean multiple owners.** Identify the authoritative source and freshness guarantees.
+- **Independent deployment comes from compatible contracts and migrations**, not merely from the number of database instances.
+- **Physically separate based on evidence** of load, security, RPO/RTO, isolation, backup, or SLOs—not by intuition.
+- **Verify through permission tests, contract tests, fault tests, metrics, and restore drills**, not just infrastructure diagrams.
 
-**Câu hỏi quyết định cuối cùng:** *Nếu ngày mai Inventory đổi toàn bộ schema nội bộ nhưng vẫn giữ hành vi ReserveStock được công bố, Order có tiếp tục chạy mà không sửa code và không có quyền truy cập trực tiếp vào bảng Inventory không?* Nếu có, ranh giới sở hữu dữ liệu đang phát huy tác dụng — bất kể hai service hiện chạy trên cùng hay khác máy chủ database.
+**Final litmus question:** *If Inventory rewrites its entire internal schema tomorrow while preserving the published `ReserveStock` behavior, will Order keep running without code changes and without direct access to Inventory tables?* If yes, data ownership boundaries are working—regardless of whether the two services currently share or sit on separate database servers.

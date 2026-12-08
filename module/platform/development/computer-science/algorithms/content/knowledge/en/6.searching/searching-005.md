@@ -1,26 +1,26 @@
-# Tìm vị trí xuất hiện đầu tiên và cuối cùng
+# Finding the First and Last Occurrence
 
-Bài toán **tìm vị trí xuất hiện đầu tiên và cuối cùng** yêu cầu xác định vị trí nhỏ nhất và lớn nhất của một giá trị cần tìm (*target*) trong một dãy có thể chứa các giá trị trùng nhau. Nếu dãy không chứa target, ta thống nhất trả về **(-1, -1)**; nếu có đúng một lần, hai vị trí bằng nhau.
+The problem of **finding the first and last occurrence** asks for the smallest and largest indices of a search value (*target*) in a sequence that may contain duplicate values. If the sequence does not contain target, we adopt the convention of returning **(-1, -1)**; if it occurs exactly once, both indices are equal.
 
-Hai tình huống phải phân biệt:
+Two situations must be distinguished:
 
-- **Dãy chưa sắp xếp:** các phần tử bằng target có thể nằm rải rác. Một lần **quét tuyến tính O(n)** tìm đúng vị trí đầu và cuối.
-- **Dãy đã sắp xếp không giảm:** các phần tử bằng target nằm **liên tiếp**. Ta có thể dùng **tìm kiếm nhị phân hai biên**, gồm *lower bound* và *upper bound*, để tìm trong **O(log n)** thời gian và **O(1)** bộ nhớ phụ.
+- **Unsorted sequence:** elements equal to target can be scattered. A single **O(n) linear scan** correctly finds both the first and last positions.
+- **Nondecreasing sorted sequence:** elements equal to target lie **contiguously**. We can use **two-boundary binary search**, consisting of *lower bound* and *upper bound*, to find them in **O(log n)** time and **O(1)** auxiliary space.
 
-Các thuật toán dưới đây đánh chỉ số từ **0**, như mảng Java, và xác định **vị trí trong dãy đang tìm kiếm**. Nếu sắp xếp lại dãy chưa có thứ tự, vị trí trong dãy mới không còn là vị trí gốc.
+The algorithms below use **0-based** indexing, like Java arrays, and determine **positions within the sequence being searched**. If you re-sort an unordered sequence, positions in the new sequence are no longer the original positions.
 
-## 1. Định nghĩa và ví dụ
+## 1. Definitions and examples
 
-Cho mảng `a` có `n` phần tử. Ta cần:
+Given an array `a` with `n` elements, we want:
 
-- `first = min {i | 0 <= i < n và a[i] == target}`.
-- `last = max {i | 0 <= i < n và a[i] == target}`.
-- Nếu không có chỉ số phù hợp: `first = last = -1`.
+- `first = min {i | 0 <= i < n and a[i] == target}`.
+- `last = max {i | 0 <= i < n and a[i] == target}`.
+- If no matching index exists: `first = last = -1`.
 
-**Dãy chưa sắp xếp:**
+**Unsorted sequence:**
 
 ```text
-chỉ số:  0  1  2  3  4  5
+index:   0  1  2  3  4  5
 a:      [5, 2, 5, 3, 5, 2]
 
 target 5: first=0, last=4
@@ -28,33 +28,33 @@ target 2: first=1, last=5
 target 7: first=-1, last=-1
 ```
 
-Lưu ý rằng với target 5, các phần tử ở chỉ số 0, 2, 4 là 5 nhưng ở giữa còn có 2 và 3. Vì vậy **không** thể đếm số lần xuất hiện bằng `last - first + 1` ở dãy chưa sắp xếp.
+Note that for target 5, elements at indices 0, 2, 4 are 5, yet 2 and 3 lie in between. Therefore you **cannot** count occurrences as `last - first + 1` in an unsorted sequence.
 
-**Dãy đã sắp xếp không giảm:**
+**Nondecreasing sorted sequence:**
 
 ```text
-chỉ số:  0   1   2   3  4  5  6  7  8
+index:   0   1   2   3  4  5  6  7  8
 a:      [-5, -2, -2, -2, 0, 0, 3, 7, 7]
 
-target -2: first=1, last=3, có 3 lần
-target  0: first=4, last=5, có 2 lần
+target -2: first=1, last=3, 3 occurrences
+target  0: first=4, last=5, 2 occurrences
 target  4: first=-1, last=-1
-target  7: first=7, last=8, có 2 lần
+target  7: first=7, last=8, 2 occurrences
 ```
 
-Vì các phần tử bằng nhau trong dãy có thứ tự tạo thành một đoạn liên tục, khi target tồn tại, **số lần xuất hiện bằng `last - first + 1`**.
+Because equal elements in an ordered sequence form a contiguous block, when target exists, **the number of occurrences equals `last - first + 1`**.
 
-## 2. Tìm đầu/cuối trong dãy chưa sắp xếp
+## 2. Finding first/last in an unsorted sequence
 
-Chỉ cần duyệt từ trái sang phải một lần:
+A single left-to-right scan suffices:
 
-1. Đặt `first=-1`, `last=-1`.
-2. Với mỗi vị trí i, nếu `a[i] == target` thì:
-   - Nếu first vẫn là -1, đặt first=i vì đây là lần gặp đầu tiên.
-   - Luôn đặt last=i vì đó là lần gặp mới nhất tính đến thời điểm này.
-3. Trả cặp kết quả sau khi xét hết mảng.
+1. Set `first=-1`, `last=-1`.
+2. For each index `i`, if `a[i] == target`:
+   - If `first` is still `-1`, set `first=i` because this is the first encounter.
+   - Always set `last=i` because it is the latest encounter so far.
+3. Return the pair of results after inspecting the entire array.
 
-Đoạn phương thức Java minh họa (chương trình đầy đủ ở phần 7):
+Illustrative Java method snippet (full program in Section 7):
 
 ```java
 static int[] findLinear(int[] a, int target) {
@@ -72,41 +72,41 @@ static int[] findLinear(int[] a, int target) {
 }
 ```
 
-**Chứng minh đúng bằng bất biến:** Sau khi xử lý tiền tố từ 0 đến i, nếu target chưa xuất hiện thì cả hai biến là -1. Nếu target đã xuất hiện, first là chỉ số nhỏ nhất trong tiền tố có giá trị bằng target và last là chỉ số lớn nhất như vậy. Phần tử mới chỉ có thể bổ sung một lần gặp ở **cuối tiền tố**, nên có thể cập nhật last, còn first được giữ kể từ lần gặp đầu tiên. Khi đã duyệt hết n phần tử, đó là chỉ số đầu/cuối của toàn mảng.
+**Correctness proof via invariant:** After processing the prefix from 0 through i, if target has not appeared then both variables are -1. If target has appeared, `first` is the smallest index in the prefix equal to target and `last` is the largest such index. A new element can only append an occurrence at the **end of the prefix**, so updating `last` is valid while `first` is preserved from the first encounter. After scanning all n elements, these are the first and last indices for the whole array.
 
-**Chi phí:** Có n lần kiểm tra, mỗi lần O(1), tổng thời gian **O(n)**, bộ nhớ phụ **O(1)**. Nếu chỉ hỏi vị trí đầu tiên, có thể dừng sau lần gặp đầu. Nhưng khi hỏi **vị trí cuối cùng**, ta phải tiếp tục kiểm tra về phía cuối vì có thể xuất hiện bản sao ở phần còn lại.
+**Cost:** There are n checks, each O(1), so total time is **O(n)** and auxiliary space is **O(1)**. If only the first position is asked, we can stop after the first encounter. However, when asked for the **last position**, we must continue scanning to the end because copies may appear in the remainder.
 
-Một cách khác là quét từ trái để lấy first và từ phải để lấy last. Cách đó vẫn O(n), có thể dừng sớm trong một số dữ liệu, nhưng cách một lần quét tiện hơn khi cần cả hai kết quả.
+An alternative is scanning from the left for `first` and from the right for `last`. That approach is still O(n), and may stop earlier on some inputs, though a single scan is cleaner when both results are needed.
 
-## 3. Dãy đã sắp xếp: chuyển thành hai bài toán tìm biên
+## 3. Sorted sequence: reducing to two boundary-search problems
 
-Đối với mảng sắp xếp **không giảm** (cho phép trùng nhau), thay vì tìm một chỉ số bất kỳ bằng target, ta tìm:
+For an array sorted **nondecreasingly** (duplicates allowed), instead of finding an arbitrary index equal to target, we find:
 
-- **`lowerBound(a, target)`:** chỉ số **đầu tiên** mà `a[i] >= target`.
-- **`upperBound(a, target)`:** chỉ số **đầu tiên** mà `a[i] > target`.
+- **`lowerBound(a, target)`:** the **first** index where `a[i] >= target`.
+- **`upperBound(a, target)`:** the **first** index where `a[i] > target`.
 
-Nếu không có phần tử đáp ứng, cả hai hàm có thể trả **n** — vị trí sau cuối, **không phải chỉ số mảng hợp lệ**. Hai biên luôn nằm trong **[0,n]**.
+If no element qualifies, both functions can return **n** — the position past the end, **not a valid array index**. Both bounds always lie in **[0,n]**.
 
-Ví dụ với mảng `[-5,-2,-2,-2,0,0,3,7,7]` có n=9:
+Example with array `[-5,-2,-2,-2,0,0,3,7,7]`, where n=9:
 
-| Target | lowerBound | upperBound | Kết luận |
+| Target | lowerBound | upperBound | Conclusion |
 | --- | ---: | ---: | --- |
-| -2 | 1 | 4 | Các lần xuất hiện ở 1, 2, 3 |
-| 0 | 4 | 6 | Các lần xuất hiện ở 4, 5 |
-| 4 | 7 | 7 | Không có 4; đây là vị trí chèn trước 7 |
-| 7 | 7 | 9 | Các lần xuất hiện ở 7, 8 |
-| 10 | 9 | 9 | Sau cuối mảng |
-| -10 | 0 | 0 | Trước phần tử đầu tiên |
+| -2 | 1 | 4 | Occurrences at 1, 2, 3 |
+| 0 | 4 | 6 | Occurrences at 4, 5 |
+| 4 | 7 | 7 | 4 is absent; this is the insertion position before 7 |
+| 7 | 7 | 9 | Occurrences at 7, 8 |
+| 10 | 9 | 9 | Past the end of the array |
+| -10 | 0 | 0 | Before the first element |
 
-Nếu `lowerBound < upperBound` thì các chỉ số bằng target tạo thành đoạn **nửa mở `[lowerBound, upperBound)`**. Suy ra `first = lowerBound`, `last = upperBound - 1` và số lần xuất hiện `upperBound - lowerBound`. Với kết quả rỗng, hai biên bằng nhau; không được nhầm biên chèn với một lần xuất hiện thực tế.
+If `lowerBound < upperBound`, the indices equal to target form the **half-open interval `[lowerBound, upperBound)`**. Thus `first = lowerBound`, `last = upperBound - 1`, and the occurrence count is `upperBound - lowerBound`. When the result is empty, both bounds are equal; never confuse an insertion boundary with an actual occurrence.
 
-### Tại sao hai biên đủ để tìm đầu/cuối?
+### Why are two bounds sufficient for finding first/last?
 
-Trong dãy tăng không giảm, mọi phần tử nhỏ hơn target đứng trước các phần tử bằng target, và mọi phần tử lớn hơn target đứng sau nhóm đó. Lower bound là ranh giới giữa “nhỏ hơn” và “không nhỏ hơn”; upper bound là ranh giới giữa “không lớn hơn” và “lớn hơn”. Phần giao giữa hai ranh giới chính là nhóm các phần tử **bằng target**.
+In a nondecreasing sequence, all elements smaller than target precede elements equal to target, and all elements larger than target follow that group. Lower bound is the boundary between "less than" and "not less than"; upper bound is the boundary between "not greater than" and "greater than". The intersection between the two boundaries is precisely the group of elements **equal to target**.
 
-## 4. Tìm lower bound bằng nhị phân
+## 4. Finding lower bound with binary search
 
-Dùng hai biến `left=0` và `right=n`, đại diện cho khoảng tìm kiếm **nửa mở [left, right)**.
+Use two variables `left=0` and `right=n`, representing the **half-open search interval [left, right)**.
 
 ```java
 static int lowerBound(int[] a, int target) {
@@ -124,26 +124,26 @@ static int lowerBound(int[] a, int target) {
 }
 ```
 
-Trong mỗi lượt:
+In each iteration:
 
-- Nếu `a[mid] < target`, do mảng đã sắp xếp, mọi chỉ số không lớn hơn mid đều quá nhỏ. Loại cả mid bằng `left=mid+1`.
-- Nếu `a[mid] >= target`, mid **có thể là biên đầu tiên**, vì vậy giữ mid và loại phần bên phải bằng `right=mid`.
-- Khi left=right, khoảng tìm kiếm không còn phần tử; chính left là biên cần tìm.
+- If `a[mid] < target`, since the array is sorted, all indices up through mid are too small. Discard mid via `left=mid+1`.
+- If `a[mid] >= target`, mid **could be the first boundary**, so keep mid and discard the right side via `right=mid`.
+- When left=right, the search interval has no elements left; `left` is the desired boundary.
 
-**Bất biến vòng lặp:**
+**Loop invariant:**
 
-1. Các chỉ số `i < left` có `a[i] < target`.
-2. Các chỉ số `i >= right` có `a[i] >= target`.
-3. Biên đầu tiên có giá trị >= target nằm trong **đoạn biên ứng viên [left,right]**, kể cả trường hợp kết quả n.
+1. Indices `i < left` have `a[i] < target`.
+2. Indices `i >= right` have `a[i] >= target`.
+3. The first boundary with value >= target lies in the **candidate boundary segment [left,right]**, including the result n.
 
-Lúc khởi tạo, hai phần đã loại đều rỗng nên bất biến đúng. Hai nhánh cập nhật đều loại phần tử không thể là kết quả theo thứ tự mảng. Khi left=right, các vị trí phía trước đều nhỏ hơn target, còn các vị trí phía sau đều không nhỏ hơn target, nên left là vị trí đầu tiên đạt điều kiện.
+At initialization, both excluded regions are empty, so the invariant holds. Both update branches discard only elements that cannot be the result by array order. When left=right, all positions before left are smaller than target, while all positions from left onward are at least target, so left is the first qualifying position.
 
-**Chứng minh dừng:** Đại lượng `right-left` không âm, giảm nghiêm ngặt sau mỗi vòng vì khi `left<right` luôn có `left<=mid<right`. Nhánh trái làm left vượt qua mid; nhánh phải làm right bằng mid nhỏ hơn right cũ. Không thể giảm mãi trong tập số nguyên không âm.
+**Termination proof:** The quantity `right-left` is nonnegative and strictly decreases each iteration because `left<right` always implies `left<=mid<right`. The left branch moves `left` past `mid`; the right branch sets `right` to `mid` which is smaller than the old `right`. A nonnegative integer cannot decrease forever.
 
-Với target=-2, n=9:
+With target=-2, n=9:
 
 ```text
-left right mid a[mid]  cập nhật
+left right mid a[mid]  update
   0    9    4      0   right=4
   0    4    2     -2   right=2
   0    2    1     -2   right=1
@@ -152,11 +152,11 @@ left right mid a[mid]  cập nhật
 lowerBound(-2) = 1
 ```
 
-Chọn điều kiện đúng **`a[mid] < target`** là cốt lõi. Nếu đổi thành `<=`, ta sẽ bỏ cả các phần tử bằng target và tìm biên *sau* nhóm bằng nhau.
+Choosing the exact condition **`a[mid] < target`** is central. Changing it to `<=` would skip past elements equal to target and find the boundary *after* the equal group.
 
-## 5. Tìm upper bound bằng nhị phân
+## 5. Finding upper bound with binary search
 
-Upper bound chỉ khác một điều kiện: tìm **phần tử đầu tiên lớn hơn target**.
+Upper bound differs in just one condition: finding the **first element greater than target**.
 
 ```java
 static int upperBound(int[] a, int target) {
@@ -174,11 +174,11 @@ static int upperBound(int[] a, int target) {
 }
 ```
 
-Nếu `a[mid] <= target` thì mid và mọi phần tử trước nó không thể là phần tử đầu tiên **lớn hơn target**; đặt left=mid+1. Nếu `a[mid] > target`, giữ lại mid bằng right=mid.
+If `a[mid] <= target`, then mid and everything before it cannot be the first element **greater than target**; set `left=mid+1`. If `a[mid] > target`, keep mid via `right=mid`.
 
-Bất biến tương ứng là: mọi `i < left` thỏa `a[i] <= target`, mọi `i >= right` thỏa `a[i] > target`. Khi kết thúc, left là biên đầu tiên của nhóm giá trị lớn hơn target, hoặc n nếu không có.
+The corresponding invariant is: every `i < left` satisfies `a[i] <= target`, and every `i >= right` satisfies `a[i] > target`. Upon termination, `left` is the first boundary of values greater than target, or `n` if none exist.
 
-Ví dụ target=-2:
+Example target=-2:
 
 ```text
 left=0, right=9, mid=4, a[mid]= 0: right=4
@@ -188,9 +188,9 @@ upperBound(-2) = 4
 last = 4 - 1 = 3
 ```
 
-### Kết hợp và xử lý trường hợp không tìm thấy
+### Combining bounds and handling not found
 
-Với dãy tăng không giảm:
+For a nondecreasing sequence:
 
 ```java
 int first = lowerBound(a, target);
@@ -201,35 +201,35 @@ int afterLast = upperBound(a, target);
 return new IndexRange(first, afterLast - 1);
 ```
 
-Đoạn trên là **một phần của phương thức** trong chương trình đầy đủ phía dưới, không phải mã độc lập. Kiểm tra `first == a.length` **trước** `a[first]` rất quan trọng: Java đánh giá `||` theo cơ chế short-circuit; nếu first=n thì không truy cập mảng ở chỉ số n.
+The snippet above is **part of a method** in the full program below, not standalone code. Checking `first == a.length` **before** `a[first]` is critical: Java evaluates `||` with short-circuiting; if `first=n`, the array is never accessed at index n.
 
-Để chỉ tìm **lần xuất hiện đầu**, dùng lower bound và xác nhận. Để chỉ tìm **lần xuất hiện cuối**, gọi upper bound rồi kiểm tra `p>0 && a[p-1]==target`; khi đúng last=p−1, còn không thì last=−1. Để chỉ **đếm số lần xuất hiện** trong dãy đã sắp xếp, tính upperBound − lowerBound, kết quả bằng 0 nếu target vắng mặt.
+To find only the **first occurrence**, use lower bound and verify equality. To find only the **last occurrence**, call upper bound and check `p>0 && a[p-1]==target`; if true, `last=p−1`, otherwise `last=−1`. To merely **count occurrences** in a sorted sequence, compute `upperBound − lowerBound`, which equals 0 when target is absent.
 
-## 6. Tính đúng, kết thúc và độ phức tạp
+## 6. Correctness, termination, and complexity
 
-**Tính đúng một phần:** Bất biến của lower bound đảm bảo kết quả là ranh giới đầu tiên có phần tử không nhỏ hơn target. Bất biến của upper bound đảm bảo kết quả là ranh giới đầu tiên có phần tử lớn hơn target. Tính chất đã sắp xếp khiến nhóm các phần tử bằng target nằm chính xác giữa hai ranh giới. Bước xác nhận phần tử tại lower bound bảo đảm không nhầm vị trí chèn thành lần xuất hiện.
+**Partial correctness:** The lower bound invariant ensures the result is the first boundary with an element not less than target. The upper bound invariant ensures the result is the first boundary with an element greater than target. Sortedness forces the group equal to target to lie strictly between those two boundaries. Verifying the element at lower bound prevents mistaking an insertion point for an occurrence.
 
-**Kết thúc:** Mỗi vòng nhị phân rút ngắn đoạn ứng viên `right-left`. Sau hữu hạn lượt, left=right. Vì mỗi lượt tối thiểu giảm đoạn và thực tế thường loại khoảng một nửa, vòng lặp không thể vô hạn.
+**Termination:** Each binary search loop shrinks the candidate segment `right-left`. After finitely many iterations, `left=right`. Since every step strictly reduces the segment and in practice halves it roughly by two, the loop cannot run forever.
 
-**Chi phí:** Một vòng nhị phân loại khoảng một nửa số chỉ số ứng viên, nên có O(log n) lượt với n≥1, mỗi lượt O(1). Hai vòng liên tiếp vẫn **O(log n) + O(log n) = O(log n)** thời gian; bộ nhớ phụ O(1) vì chỉ dùng vài biến nguyên. Nếu n=0, hai vòng đều chạy 0 lượt (O(1)); có thể viết chung là O(log(n+1)+1).
+**Cost:** One binary search eliminates about half the candidate indices, taking O(log n) iterations for n≥1, each O(1). Two consecutive searches are still **O(log n) + O(log n) = O(log n)** time; auxiliary space is O(1) since only a few integer variables are used. When n=0, both loops execute 0 iterations (O(1)); this can be written uniformly as O(log(n+1)+1).
 
-| Điều kiện dữ liệu và yêu cầu | Phương pháp | Thời gian/truy vấn | Bộ nhớ phụ |
+| Data condition and requirement | Method | Time/query | Auxiliary space |
 | --- | --- | --- | --- |
-| Chưa sắp xếp, cần first và last | Quét tuyến tính | O(n) | O(1) |
-| Đã sắp xếp, chỉ cần first | lowerBound + xác nhận | O(log n) | O(1) |
-| Đã sắp xếp, chỉ cần last | upperBound + xác nhận | O(log n) | O(1) |
-| Đã sắp xếp, cần cả hai | lowerBound + upperBound | O(log n) | O(1) |
-| Đã sắp xếp, chỉ cần số lần xuất hiện | upperBound − lowerBound | O(log n) | O(1) |
+| Unsorted, need first and last | Linear scan | O(n) | O(1) |
+| Sorted, need only first | lowerBound + verification | O(log n) | O(1) |
+| Sorted, need only last | upperBound + verification | O(log n) | O(1) |
+| Sorted, need both | lowerBound + upperBound | O(log n) | O(1) |
+| Sorted, need only occurrence count | upperBound − lowerBound | O(log n) | O(1) |
 
-**Tiền điều kiện là thiết yếu:** Code tìm nhị phân **không kiểm tra mảng đã sắp xếp**. Nếu chạy bước xác thực thứ tự O(n) trước *mỗi* truy vấn thì tổng thời gian không còn O(log n). Trong ứng dụng thực tế, hãy đảm bảo dữ liệu có thứ tự từ trước, hoặc kiểm tra/sắp xếp **một lần** và tính chi phí đó riêng.
+**Precondition is essential:** The binary search code **does not check whether the array is sorted**. Running an O(n) order check before *every* query prevents total time from staying O(log n). In real applications, ensure data is ordered beforehand, or validate/sort **once** and account for that cost separately.
 
-Nếu mảng chưa sắp xếp rồi ta **sắp xếp nó**, vị trí đầu/cuối trong mảng đã sắp xếp không phản ánh vị trí ban đầu. Nếu yêu cầu vị trí theo dãy gốc, hãy dùng quét tuyến tính hoặc lưu cặp *(giá trị, chỉ số gốc)* và chọn đúng các chỉ số gốc khi truy vấn.
+If an array is unsorted and we **sort it**, the first/last positions in the sorted array do not reflect original positions. If positions in the original sequence are required, use a linear scan or store *(value, original index)* pairs and select the appropriate original indices during queries.
 
-## 7. Chương trình Java 17+ hoàn chỉnh
+## 7. Complete Java 17+ program
 
-Chương trình sau dùng `record IndexRange` để trả một cặp chỉ số. `record` có sẵn ở Java 17, cung cấp cách hiển thị `IndexRange[first=..., last=...]`. Phiên bản nhị phân yêu cầu **mảng đã sắp xếp không giảm**, không dùng phép trừ hai giá trị để so sánh (tránh nguy cơ tràn số với Integer.MIN_VALUE/MAX_VALUE).
+The following program uses `record IndexRange` to return a pair of indices. `record` is available in Java 17 and provides `IndexRange[first=..., last=...]` formatting. The binary search versions require a **nondecreasing sorted array** and avoid subtracting two values to compare (preventing overflow with `Integer.MIN_VALUE`/`MAX_VALUE`).
 
-Lưu thành tệp **`FirstLastOccurrence.java`**:
+Save to file **`FirstLastOccurrence.java`**:
 
 ```java
 import java.util.Objects;
@@ -252,7 +252,7 @@ public class FirstLastOccurrence {
         return new IndexRange(first, last);
     }
 
-    // Yêu cầu a đã sắp xếp không giảm.
+    // Requires a to be sorted nondecreasingly.
     static int lowerBound(int[] a, int target) {
         Objects.requireNonNull(a, "array must not be null");
         int left = 0;
@@ -268,7 +268,7 @@ public class FirstLastOccurrence {
         return left;
     }
 
-    // Yêu cầu a đã sắp xếp không giảm.
+    // Requires a to be sorted nondecreasingly.
     static int upperBound(int[] a, int target) {
         Objects.requireNonNull(a, "array must not be null");
         int left = 0;
@@ -332,14 +332,14 @@ public class FirstLastOccurrence {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac FirstLastOccurrence.java
 java FirstLastOccurrence
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 unsorted 5: IndexRange[first=0, last=4]
@@ -360,89 +360,89 @@ min int: IndexRange[first=0, last=1]
 max int: IndexRange[first=3, last=3]
 ```
 
-**Giải thích:** Trong mảng chưa sắp xếp, số 5 xuất hiện ở 0,2,4 nên đầu=0, cuối=4. Trong mảng có thứ tự, -2 nằm ở 1,2,3, nên số lần xuất hiện bằng 3. Giá trị 4 không có, dù lowerBound và upperBound đều trả vị trí chèn 7. Mảng rỗng trả (-1,-1) không truy cập ngoài biên. Trường hợp tất cả phần tử bằng target có cặp (0,3); phần tử đơn lẻ có cặp (0,0). Các giá trị int cực trị được xử lý bằng so sánh trực tiếp, không trừ để so sánh.
+**Explanation:** In the unsorted array, 5 appears at 0, 2, 4, so first=0, last=4. In the ordered array, -2 sits at 1, 2, 3, so the occurrence count is 3. Value 4 is absent, though both `lowerBound` and `upperBound` return insertion position 7. The empty array returns `(-1,-1)` without out-of-bounds access. When all elements equal target, the pair is `(0,3)`; a single element gives `(0,0)`. Extreme `int` values are handled via direct comparison without subtraction.
 
-## 8. Trường hợp biên và các bẫy logic
+## 8. Boundary cases and logic traps
 
-| Đầu vào | Kết quả mong đợi | Lý do |
+| Input | Expected result | Reason |
 | --- | --- | --- |
-| Mảng rỗng, target bất kỳ | (-1, -1) | Không có phần tử nào |
-| Mảng một phần tử bằng target | (0, 0) | Vừa đầu vừa cuối |
-| Mảng một phần tử khác target | (-1, -1) | Không tìm thấy |
-| Mọi phần tử bằng target | (0, n−1) khi n>0 | Nhóm bằng nhau chiếm cả dãy |
-| Target nhỏ hơn mọi phần tử | (-1,-1) | Hai biên đều bằng 0 |
-| Target lớn hơn mọi phần tử | (-1,-1) | Hai biên đều bằng n |
-| Target nằm giữa hai giá trị khác nhau | (-1,-1) | Hai biên trùng nhau tại vị trí chèn |
-| Target ở đầu hoặc cuối mảng | Biên 0 hoặc n−1 | Phải xử lý đúng phần tử biên |
-| Mảng null | Chương trình minh họa ném NullPointerException | Kiểm tra tham số với Objects.requireNonNull |
-| Dãy giảm dần, code đang viết cho tăng dần | Không có bảo đảm đúng | Cần đổi so sánh theo thứ tự thực tế |
+| Empty array, any target | (-1, -1) | No elements exist |
+| Single element equal to target | (0, 0) | Both first and last |
+| Single element not equal to target | (-1, -1) | Not found |
+| All elements equal to target | (0, n−1) when n>0 | Equal group spans the whole sequence |
+| Target smaller than all elements | (-1,-1) | Both bounds equal 0 |
+| Target larger than all elements | (-1,-1) | Both bounds equal n |
+| Target between two distinct values | (-1,-1) | Both bounds coincide at the insertion point |
+| Target at start or end of array | Boundary 0 or n−1 | Must handle boundary elements properly |
+| Null array | Example program throws NullPointerException | Parameter check with `Objects.requireNonNull` |
+| Descending sequence, code written for ascending | No guarantee of correctness | Must reverse comparisons for actual order |
 
-**Lỗi số 1: trả ngay khi `a[mid] == target`.** Binary search thông thường có thể trả một lần xuất hiện bất kỳ; nó không tự bảo đảm là đầu hay cuối. Khi cần first, nếu gặp bằng nhau, phải tiếp tục dịch biên về bên trái; khi cần last, tiếp tục sang bên phải. Kỹ thuật lower/upper bound chuẩn hóa ý tưởng này.
+**Mistake 1: returning immediately when `a[mid] == target`.** Standard binary search can return an arbitrary occurrence; it does not guarantee first or last. For first, upon seeing equality you must keep shifting the boundary leftward; for last, keep shifting rightward. The lower/upper bound technique standardizes this idea.
 
-**Lỗi số 2: nhầm `>=` với `>`.** lowerBound tìm đầu tiên `>= target`, còn upperBound tìm đầu tiên `> target`. Khác một dấu bằng nhưng khác hẳn kết quả trên nhóm phần tử trùng nhau.
+**Mistake 2: confusing `>=` with `>`.** `lowerBound` finds the first `>= target`, while `upperBound` finds the first `> target`. Differing by a single equality sign produces completely different results on duplicate groups.
 
-**Lỗi số 3: nhầm vị trí chèn với vị trí xuất hiện.** Với mảng `[1,3,5]` và target=4, lowerBound=upperBound=2 nhưng `a[2]=5`. Vì vậy phải kiểm tra `a[first] == target` trước khi trả một cặp chỉ số.
+**Mistake 3: confusing insertion position with occurrence position.** On `[1,3,5]` and target=4, `lowerBound=upperBound=2` yet `a[2]=5`. Therefore check `a[first] == target` before returning an index pair.
 
-**Lỗi số 4: tràn hoặc vượt chỉ số.** `(left+right)/2` có thể tràn int nếu tổng rất lớn; dùng `left+(right-left)/2`. Nếu lowerBound=n, `a[n]` không hợp lệ; kiểm tra `first==n` trước khi truy cập. Cũng không nên so sánh hai số int bằng cách lấy hiệu `a[mid]-target` vì hiệu có thể tràn.
+**Mistake 4: overflow or out-of-bounds access.** `(left+right)/2` can overflow `int` if the sum is very large; use `left+(right-left)/2`. When `lowerBound=n`, `a[n]` is invalid; check `first==n` before accessing. Also avoid comparing two `int` values via subtraction `a[mid]-target`, because the difference can overflow.
 
-**Lỗi số 5: vòng lặp không thu hẹp.** Với `while (left < right)`, nhánh loại mid về trái phải đặt `left=mid+1`, còn nhánh giữ mid phải đặt `right=mid`. Nếu đặt left=mid khi right=left+1, mid có thể vẫn bằng left và vòng lặp không tiến triển.
+**Mistake 5: loop failing to shrink.** With `while (left < right)`, the branch excluding mid on the left must set `left=mid+1`, while the branch retaining mid must set `right=mid`. Setting `left=mid` when `right=left+1` leaves `mid` equal to `left`, preventing loop progress.
 
-**Lỗi số 6: đổi mô hình đoạn chỉ số mà không đổi code.** Ở đây right ban đầu bằng n, dùng đoạn **[left,right)**. Nếu một phiên bản dùng `right=n-1` và `while(left<=right)`, đó là đoạn đóng; cần chứng minh và cập nhật khác. Không ghép tùy tiện nửa công thức của hai mô hình.
+**Mistake 6: changing the interval model without updating the code.** Here `right` starts at `n` using **[left,right)**. A variant with `right=n-1` and `while(left<=right)` is a closed interval; it requires a different proof and updates. Never mix halves of the two models arbitrarily.
 
-**Lỗi số 7: dùng nhị phân khi mảng chưa sắp xếp.** Quyết định bỏ nửa mảng dựa trên giả định có thứ tự. Với dãy chưa sắp xếp, phải dùng quét hoặc một cấu trúc tìm kiếm khác được duy trì đúng.
+**Mistake 7: using binary search when the array is unsorted.** Discarding half the array relies on the sortedness assumption. For unsorted sequences, use a scan or another properly maintained search structure.
 
-**Lỗi số 8: đếm bằng `last-first+1` trong dãy bất kỳ.** Công thức chỉ hợp lệ khi mọi phần tử giữa first và last đều bằng target, điều được bảo đảm bởi dãy đã sắp xếp theo cùng khóa so sánh.
+**Mistake 8: counting with `last-first+1` on an arbitrary sequence.** That formula is valid only when every element between `first` and `last` equals target, which is guaranteed by a sequence sorted under the same comparison key.
 
-**Lỗi số 9: không xác định chỉ số 0-based hay 1-based.** Ví dụ Java dùng 0-based. Nếu đề yêu cầu đánh số từ 1, chỉ chuyển các chỉ số hợp lệ bằng cách cộng 1; không chuyển -1 thành 0.
+**Mistake 9: not specifying 0-based vs. 1-based indexing.** Java uses 0-based indexing. If a problem requires 1-based numbering, shift only valid indices by adding 1; do not turn -1 into 0.
 
-**Lỗi số 10: sắp xếp rồi khẳng định tìm được vị trí gốc.** Việc sắp xếp thay đổi vị trí các phần tử. Nếu cần trả vị trí đầu tiên/cuối cùng trong dãy ban đầu, phải quét ban đầu hoặc bảo toàn ánh xạ tới chỉ số gốc.
+**Mistake 10: sorting and then claiming original indices were found.** Sorting changes element positions. If first/last positions in the original sequence are required, scan the original or maintain a mapping back to original indices.
 
-### Dãy giảm dần và kiểu dữ liệu khác
+### Descending sequences and other data types
 
-Với mảng sắp xếp **không tăng** (giảm dần cho phép trùng), cần đảo logic so sánh: biên trái của nhóm bằng target là phần tử đầu tiên `<= target`, còn biên sau cùng là phần tử đầu tiên `< target`. Không dùng trực tiếp hai hàm được viết cho dãy tăng.
+For a sequence sorted **nonincreasingly** (descending allowing duplicates), invert the comparison logic: the left boundary of the group equal to target is the first element `<= target`, and the boundary past the end is the first element `< target`. Do not reuse the two ascending functions directly.
 
-Với danh sách đối tượng, có thể áp dụng ranh giới tương tự khi đã sắp xếp theo cùng một comparator và xác định “bằng target” theo cùng khóa. Với Java `String`, phải xác định đang tìm ký tự, chuỗi con, hay phần tử String trong danh sách: đó là các bài toán khác nhau. Nếu tìm vị trí ký tự trong chuỗi Java, chỉ số của `char` là đơn vị UTF-16, không đồng nhất với chỉ số Unicode code point trong mọi trường hợp.
+For lists of objects, similar boundaries apply when sorted by the same comparator and defining "equal to target" under the same key. For Java `String`, clarify whether you are searching for a character, a substring, or a `String` element in a list: these are different problems. When searching for a character position in a Java string, `char` indices count UTF-16 code units, which do not always align with Unicode code point indices.
 
-**API Java:** `Arrays.binarySearch` có thể trả về **một** chỉ số tìm thấy khi có phần tử trùng nhưng không cam kết chọn first hoặc last. Muốn hai vị trí biên phải triển khai tiếp hoặc dùng API có cam kết rõ ràng về lower/upper bound.
+**Java API:** `Arrays.binarySearch` can return **an** index found when duplicates exist, without promising first or last. If both boundary positions are required, implement them directly or use an API with explicit lower/upper bound guarantees.
 
-## 9. Bài tập có lời giải
+## 9. Exercises with solutions
 
-**Bài 1.** Cho mảng có thứ tự `[1,2,2,2,4,5,5]` và target=2. Tìm lowerBound, upperBound, first, last, số lần xuất hiện.
+**Exercise 1.** Given the ordered array `[1,2,2,2,4,5,5]` and target=2. Find `lowerBound`, `upperBound`, `first`, `last`, and occurrence count.
 
-**Lời giải:** lowerBound=1, upperBound=4, first=1, last=3, số lần xuất hiện=3.
+**Solution:** `lowerBound=1`, `upperBound=4`, `first=1`, `last=3`, occurrence count=3.
 
-**Bài 2.** Vẫn mảng trên, target=3. Vì sao không thể trả first=4?
+**Exercise 2.** On the same array, target=3. Why can we not return `first=4`?
 
-**Lời giải:** lowerBound=4, upperBound=4, nhưng a[4]=4 khác target=3. Vị trí 4 là vị trí chèn, nên kết quả phải (-1,-1).
+**Solution:** `lowerBound=4`, `upperBound=4`, yet `a[4]=4` differs from target=3. Position 4 is an insertion position, so the result must be `(-1,-1)`.
 
-**Bài 3.** Dãy chưa sắp xếp `[8,1,8,2,8,3]`, target=8. First và last là bao nhiêu? Có thể dùng last−first+1 để đếm không?
+**Exercise 3.** Unsorted sequence `[8,1,8,2,8,3]`, target=8. What are `first` and `last`? Can `last−first+1` be used to count?
 
-**Lời giải:** first=0, last=4, có ba vị trí bằng 8 là 0,2,4. Hiệu last−first+1=5 **không phải số lần xuất hiện** vì dãy không có thứ tự.
+**Solution:** `first=0`, `last=4`; there are three positions equal to 8, namely 0, 2, 4. The difference `last−first+1=5` is **not the occurrence count** because the sequence is unordered.
 
-**Bài 4.** Với mảng có thứ tự `[4,4,4,4]`, target=4, xác định hai biên.
+**Exercise 4.** Given the ordered array `[4,4,4,4]`, target=4, determine both bounds.
 
-**Lời giải:** lowerBound=0, upperBound=4, first=0, last=3, count=4.
+**Solution:** `lowerBound=0`, `upperBound=4`, `first=0`, `last=3`, `count=4`.
 
-**Bài 5.** Chỉ cần tìm last bằng upperBound. Viết điều kiện xác nhận tồn tại.
+**Exercise 5.** Find only `last` using `upperBound`. Write the existence verification condition.
 
-**Lời giải:** Lấy p=upperBound(a,target); nếu `p>0 && a[p-1]==target` thì last=p-1, ngược lại last=-1. Nếu p=0 không được truy cập a[-1].
+**Solution:** Let `p=upperBound(a,target)`; if `p>0 && a[p-1]==target` then `last=p-1`, otherwise `last=-1`. If `p=0`, do not access `a[-1]`.
 
-**Bài 6.** Hai lần nhị phân có làm thời gian tăng từ O(log n) thành O(n) không?
+**Exercise 6.** Does running binary search twice increase time complexity from O(log n) to O(n)?
 
-**Lời giải:** Không. Hai lần O(log n) cộng lại vẫn O(log n), chỉ tăng hằng số; mỗi lần đều thu hẹp khoảng tìm kiếm theo hệ số khoảng 2.
+**Solution:** No. Two O(log n) runs added together remain O(log n), increasing only the constant factor; each run halves the search interval by roughly a factor of 2.
 
-**Bài 7.** Nếu mảng có thứ tự `[-5,-2,-2,-2,0,0,3,7,7]`, kết quả lowerBound(10) và upperBound(-10) là bao nhiêu?
+**Exercise 7.** For ordered array `[-5,-2,-2,-2,0,0,3,7,7]`, what are `lowerBound(10)` and `upperBound(-10)`?
 
-**Lời giải:** lowerBound(10)=9, vì mọi phần tử đều nhỏ hơn 10; upperBound(-10)=0, vì phần tử đầu đã lớn hơn -10.
+**Solution:** `lowerBound(10)=9`, because all elements are less than 10; `upperBound(-10)=0`, because the first element is already greater than -10.
 
-**Bài 8.** Tại sao không nên tìm first bằng `Arrays.binarySearch` rồi mặc định kết quả là đầu tiên?
+**Exercise 8.** Why should you not find `first` with `Arrays.binarySearch` and assume the result is the first occurrence?
 
-**Lời giải:** Với nhiều bản sao của target, binarySearch không có cam kết trả bản sao sớm nhất. Muốn kết quả chắc chắn đúng, cần tìm ranh giới đầu tiên bằng nhị phân hoặc quét theo yêu cầu.
+**Solution:** With multiple copies of target, `binarySearch` makes no guarantee to return the earliest copy. To guarantee the right result, search for the first boundary with binary search or scan as required.
 
-## Ghi nhớ
+## Key takeaways
 
-- **Không sắp xếp:** quét tuyến tính để lấy first/last, thời gian O(n).
-- **Đã sắp xếp không giảm:** lowerBound là chỉ số đầu tiên có giá trị **≥ target**, upperBound là chỉ số đầu tiên có giá trị **> target**.
-- Nếu target tồn tại, **first=lowerBound, last=upperBound−1**, và số lần xuất hiện bằng **upperBound−lowerBound**. Nếu không có, trả **(-1,-1)**.
-- Hai hàm biên trả số trong **[0,n]**; đừng truy cập `a[n]`. Xác nhận phần tử tồn tại trước khi trả vị trí.
-- Chứng minh dựa vào **thứ tự mảng**, bất biến của hai vùng đã loại, và độ dài khoảng tìm kiếm giảm ở mỗi bước. Hai lần tìm nhị phân vẫn có thời gian **O(log n)**, bộ nhớ phụ **O(1)**.
+- **Unsorted:** linear scan to get first/last, O(n) time.
+- **Sorted nondecreasing:** `lowerBound` is the first index with value **≥ target**, `upperBound` is the first index with value **> target**.
+- If target exists, **first=lowerBound, last=upperBound−1**, and occurrence count equals **upperBound−lowerBound**. If absent, return **(-1,-1)**.
+- Both boundary functions return a number in **[0,n]**; never access `a[n]`. Confirm existence before returning a position.
+- Correctness proof rests on **array sortedness**, the invariant of the two excluded regions, and decreasing search-interval length on each step. Two binary searches still take **O(log n)** time and **O(1)** auxiliary space.

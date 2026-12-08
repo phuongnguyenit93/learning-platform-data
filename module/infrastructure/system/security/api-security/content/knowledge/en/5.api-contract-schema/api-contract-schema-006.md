@@ -1,59 +1,59 @@
-# Reject payload quá lớn, sâu hoặc phức tạp
+# Reject overly large, deep, or complex payloads
 
-API thường nhận dữ liệu từ client qua JSON, form, multipart upload hoặc query parameter. Dữ liệu hợp lệ về cú pháp vẫn có thể khiến server tiêu tốn quá nhiều bộ nhớ, CPU, thread, kết nối database hoặc băng thông. Một request có thể rất lớn, có cấu trúc lồng nhau quá sâu, chứa hàng trăm nghìn phần tử nhỏ hoặc kích hoạt một phép kiểm tra có chi phí tính toán cao.
+APIs commonly receive client data via JSON, forms, multipart uploads, or query parameters. Syntactically valid data can still cause a server to consume excessive memory, CPU, threads, database connections, or bandwidth. A single request may be huge, deeply nested, contain hundreds of thousands of small items, or trigger an expensive verification step.
 
-Đây là một dạng lạm dụng tài nguyên (resource exhaustion), có thể dẫn đến từ chối dịch vụ (DoS) hoặc làm giảm khả năng phục vụ của các endpoint khác. API cần giới hạn kích thước và độ phức tạp của đầu vào ở nhiều lớp, từ gateway và HTTP server đến parser, schema, nghiệp vụ và các dịch vụ phụ thuộc. Các giới hạn phải phù hợp với nhu cầu thực tế của từng endpoint.
+This is a form of resource exhaustion that can lead to Denial of Service (DoS) or degrade availability for other endpoints. APIs must limit input size and complexity across multiple layers, from the gateway and HTTP server down to parsers, schemas, business logic, and downstream dependencies. Limits must fit the actual needs of each endpoint.
 
-## 1. Vì sao payload hợp lệ vẫn có thể nguy hiểm
+## 1. Why valid payloads can still be dangerous
 
-Không thể đánh giá mức tiêu tốn tài nguyên chỉ bằng việc request có đúng JSON hay không. Cần xem ít nhất bốn chiều:
+Resource consumption cannot be assessed merely by checking whether a request is valid JSON. Consider at least four dimensions:
 
-| Chiều cần giới hạn | Ví dụ | Tài nguyên có thể bị ảnh hưởng |
+| Dimension to limit | Example | Potentially impacted resources |
 |---|---|---|
-| Kích thước byte | Một body JSON hoặc file upload rất lớn | Băng thông, bộ nhớ, dung lượng lưu trữ, thời gian đọc |
-| Độ sâu cấu trúc | Object lồng nhau hàng nghìn cấp | Stack, parser, recursion, validator |
-| Số lượng phần tử | Mảng chứa hàng trăm nghìn object nhỏ hoặc object có quá nhiều property | Bộ nhớ heap, CPU, số lần truy vấn và xử lý |
-| Chi phí xử lý | Regex tốn thời gian, schema nhiều nhánh, truy vấn lọc phức tạp | CPU, thread, database và dịch vụ phụ thuộc |
+| Byte size | A very large JSON body or uploaded file | Bandwidth, memory, storage capacity, read time |
+| Structural depth | Objects nested thousands of levels deep | Stack, parser, recursion, validator |
+| Element count | An array with hundreds of thousands of small objects or an object with too many properties | Heap memory, CPU, query count, and processing load |
+| Processing cost | Expensive regexes, multi-branch schemas, complex filter queries | CPU, threads, databases, and dependent services |
 
-Ví dụ, một request chỉ vài trăm kilobyte vẫn có thể chứa một cấu trúc JSON rất sâu hoặc một mảng có số lượng phần tử lớn. Ngược lại, một file vài chục megabyte có thể hợp lệ đối với endpoint upload tài liệu nhưng không phù hợp với endpoint cập nhật hồ sơ.
+For example, a request of only a few hundred kilobytes can still contain a very deep JSON structure or an array with a massive element count. Conversely, a file of tens of megabytes may be valid for a document upload endpoint yet completely inappropriate for a profile update endpoint.
 
-Các tình huống thường gặp:
+Common scenarios include:
 
-- Client gửi body lớn hơn mức nghiệp vụ cần thiết.
-- Client gửi request theo kiểu streaming hoặc chunked để vượt qua giới hạn chỉ dựa trên Content-Length.
-- Body nén có kích thước truyền nhỏ nhưng giải nén thành dữ liệu rất lớn (decompression bomb).
-- JSON có độ sâu lớn, nhiều node, chuỗi dài hoặc số có biểu diễn bất thường.
-- Multipart request có quá nhiều part, file lớn hoặc header của từng part quá dài.
-- Endpoint nhận batch, filter, sort hoặc biểu thức tìm kiếm có chi phí tăng nhanh theo đầu vào.
-- API GraphQL cho phép truy vấn lồng sâu, nhiều alias hoặc nhiều nhánh có tổng chi phí rất cao.
-- Client gửi nhiều request hợp lệ cùng lúc để làm cạn thread, connection pool hoặc quota của dịch vụ phụ thuộc.
+- Clients send bodies larger than business requirements call for.
+- Clients send streaming or chunked requests to bypass limits based solely on `Content-Length`.
+- Compressed bodies have a small wire size yet decompress into huge data (decompression bomb).
+- JSON has extreme nesting depth, many nodes, long strings, or unusual numeric representations.
+- Multipart requests contain too many parts, large files, or overly long per-part headers.
+- Endpoints accept batches, filters, sorts, or search expressions whose cost grows rapidly with input.
+- GraphQL APIs allow deeply nested queries, many aliases, or numerous branches with very high total cost.
+- Clients send many valid requests concurrently to exhaust threads, connection pools, or downstream quotas.
 
-Do đó, giới hạn kích thước body đơn lẻ chưa đủ để bảo vệ API.
+Therefore, a standalone body size limit is not enough to protect an API.
 
-## 2. Thiết kế giới hạn theo nhiều lớp
+## 2. Designing multi-layered limits
 
-Một giới hạn có thể bị bỏ qua nếu chỉ đặt ở một tầng. Ví dụ, kiểm tra @Size trong controller diễn ra sau khi HTTP server đã nhận và parser đã tạo object trong bộ nhớ. Để từ chối sớm, hãy phân chia trách nhiệm:
+A limit can be bypassed if enforced at only one layer. For example, `@Size` checks in a controller happen after the HTTP server has already received the data and the parser has allocated objects in memory. To reject early, distribute responsibilities:
 
-| Lớp | Giới hạn nên áp dụng | Mục đích |
+| Layer | Limits to apply | Purpose |
 |---|---|---|
-| Reverse proxy/API gateway | Body bytes, header size, thời gian nhận request, số request và concurrency | Chặn request vượt ngưỡng trước khi chuyển vào ứng dụng |
-| HTTP server/framework | Request size, multipart size, read timeout, connection và request concurrency | Bảo vệ tiến trình ứng dụng và tài nguyên kết nối |
-| Parser | Độ sâu, chiều dài chuỗi/số, số token hoặc giới hạn cấu trúc được thư viện hỗ trợ | Ngăn parser tiêu tốn tài nguyên khi giải mã body |
-| Schema và validation | Số phần tử, số property, độ dài, khoảng giá trị và loại dữ liệu | Bảo đảm đầu vào phù hợp với contract của endpoint |
-| Nghiệp vụ và truy vấn | Số bản ghi mỗi batch, page size, độ sâu truy vấn, số filter và ngân sách xử lý | Giới hạn chi phí do một yêu cầu tạo ra |
-| Runtime và dependency | Timeout, concurrency, bounded queue, giới hạn truy vấn và retry | Ngăn một request chiếm tài nguyên vô hạn hoặc khuếch đại tải |
+| Reverse proxy/API gateway | Body bytes, header size, request receive time, request rate, and concurrency | Block over-limit requests before forwarding to the application |
+| HTTP server/framework | Request size, multipart size, read timeout, connection and request concurrency | Protect the application process and connection resources |
+| Parser | Depth, string/number length, token count, or library-supported structural limits | Prevent parsers from exhausting resources while decoding the body |
+| Schema and validation | Element count, property count, length, value range, and data types | Ensure input conforms to the endpoint contract |
+| Business logic and queries | Records per batch, `pageSize`, query depth, filter count, and processing budget | Bound the work generated by a single request |
+| Runtime and dependencies | Timeouts, concurrency, bounded queues, query limits, and retries | Prevent a request from holding resources indefinitely or amplifying load |
 
-Giới hạn nên được đặt càng sớm càng tốt. Gateway có thể từ chối body quá lớn trước khi ứng dụng nhận dữ liệu; parser cần giới hạn cấu trúc trước khi tạo object hoàn chỉnh; validation nghiệp vụ kiểm tra các điều kiện mà tầng HTTP không thể hiểu.
+Limits should be enforced as early as possible. Gateways can reject oversized bodies before the application reads any bytes; parsers must bound structural complexity before materializing full objects; business validation checks conditions the HTTP layer cannot understand.
 
-Không có một con số phù hợp cho mọi API. Endpoint tìm kiếm có thể chỉ nhận body nhỏ, endpoint import có thể nhận file lớn hơn nhưng cần xử lý bất đồng bộ, còn endpoint thanh toán có thể cần body rất nhỏ và thời gian xử lý ngắn. Hãy xác định ngưỡng từ yêu cầu nghiệp vụ, kích thước dữ liệu thực tế, năng lực hạ tầng và mức rủi ro.
+No single number fits every API. A search endpoint might accept only tiny bodies, an import endpoint might accept larger files processed asynchronously, and a payment endpoint might require tiny bodies and tight processing times. Determine thresholds from business needs, real data sizes, infrastructure capacity, and risk level.
 
-## 3. Giới hạn kích thước request body
+## 3. Limiting request body size
 
-### 3.1. Đếm byte ở tầng truyền nhận
+### 3.1. Counting bytes at the transport layer
 
-Kích thước request body cần được đo bằng byte, không phải số ký tự. Chuỗi Unicode có thể chiếm nhiều byte cho một ký tự. Một request JSON chứa văn bản tiếng Việt, emoji hoặc dữ liệu mã hóa khác có thể có kích thước byte lớn hơn số ký tự hiển thị.
+Request body size must be measured in bytes, not character counts. Unicode strings can occupy multiple bytes per character. A JSON request containing Vietnamese text, emojis, or encoded data can have a byte size significantly larger than its visible character count.
 
-Gateway và HTTP server cần có giới hạn body cụ thể theo route hoặc nhóm endpoint. Ví dụ cấu hình Nginx:
+Gateways and HTTP servers need explicit body limits per route or endpoint group. Example Nginx configuration:
 
 ~~~nginx
 location /api/profile {
@@ -61,56 +61,56 @@ location /api/profile {
 }
 ~~~
 
-Giá trị 1m chỉ là ví dụ. Cần đặt theo contract thực tế và cấu hình đồng bộ với giới hạn ở gateway, server và ứng dụng. Nếu các lớp có ngưỡng khác nhau, tài liệu vận hành phải nêu rõ tầng nào sẽ từ chối request và response lỗi dự kiến.
+The value `1m` is only an example. Set it according to the actual contract and keep limits aligned across the gateway, server, and application. If layers use different thresholds, operational documentation must state which layer rejects the request and the expected error response.
 
-Không nên chỉ dựa vào header Content-Length. Header này có thể không có trong request streaming/chunked, và việc kiểm tra header không thay thế việc đếm số byte thực tế khi đọc body. Server hoặc gateway phải ngừng đọc và từ chối khi tổng số byte vượt ngưỡng, kể cả khi client không khai báo trước kích thước.
+Do not rely solely on the `Content-Length` header. That header may be absent in streaming/chunked requests, and header inspection does not replace counting actual bytes while reading the body. The server or gateway must stop reading and reject the request as soon as total bytes exceed the threshold, even if the client did not declare a size upfront.
 
-### 3.2. Kiểm soát request nén
+### 3.2. Controlling compressed requests
 
-Nếu API hỗ trợ Content-Encoding như gzip, cần giới hạn cả:
+If an API supports `Content-Encoding` such as `gzip`, limit all of the following:
 
-- Kích thước dữ liệu nhận được trước khi giải nén.
-- Kích thước dữ liệu sau khi giải nén.
-- Tỷ lệ hoặc ngân sách giải nén và thời gian xử lý.
+- Data size received before decompression.
+- Data size after decompression.
+- Decompression ratio or budget and processing time.
 
-Một body nén nhỏ có thể tạo ra lượng dữ liệu giải nén rất lớn. Nếu chỉ giới hạn byte trên đường truyền, ứng dụng vẫn có thể hết bộ nhớ sau khi giải nén. Việc giải nén cần diễn ra trong một luồng có giới hạn và phải dừng khi vượt ngưỡng dữ liệu đầu ra hoặc thời gian cho phép.
+A small compressed body can expand into huge decompressed data. Limiting only wire bytes still leaves the application vulnerable to running out of memory after decompression. Decompression must occur in a bounded stream and abort once output bytes or allowed time exceed thresholds.
 
-Chỉ chấp nhận những kiểu nén mà hệ thống thực sự cần. Từ chối encoding không được hỗ trợ bằng response phù hợp, thay vì cố đoán hoặc xử lý theo nhiều cách không nhất quán giữa proxy và ứng dụng.
+Accept only compression formats the system actually needs. Reject unsupported encodings with an appropriate response instead of guessing or handling them inconsistently between proxies and the application.
 
-### 3.3. Multipart và upload file
+### 3.3. Multipart and file uploads
 
-Với multipart/form-data, cần giới hạn riêng:
+For `multipart/form-data`, define dedicated limits:
 
-- Tổng kích thước request.
-- Kích thước tối đa của mỗi file.
-- Số lượng file và số lượng part.
-- Kích thước tên file, tên field và header của từng part.
-- Thời gian nhận upload và dung lượng lưu tạm.
+- Total request size.
+- Maximum size per file.
+- Number of files and number of parts.
+- Length of filenames, field names, and per-part headers.
+- Upload receive duration and temporary storage quota.
 
-Không nên đọc toàn bộ file vào bộ nhớ chỉ để kiểm tra kích thước sau khi nhận xong. Dùng streaming hoặc cơ chế lưu tạm có quota, kiểm tra tổng số byte trong lúc đọc và xóa dữ liệu tạm khi request bị từ chối hoặc xử lý thất bại. Với file cần xử lý tiếp, nên tách bước upload khỏi bước phân tích nội dung và áp dụng kiểm tra loại file, chữ ký nội dung cùng quy trình quét phù hợp.
+Do not buffer an entire file in memory only to check its size afterward. Use streaming or quota-bounded temporary storage, track total bytes while reading, and clean up temporary data when requests are rejected or fail. For files requiring further processing, separate the upload step from content inspection and apply file type verification, content signature checks, and appropriate scanning workflows.
 
-Ví dụ cấu hình Spring Boot cho multipart:
+Example Spring Boot multipart configuration:
 
 ~~~properties
 spring.servlet.multipart.max-file-size=10MB
 spring.servlet.multipart.max-request-size=12MB
 ~~~
 
-Các giá trị trên chỉ minh họa cho upload file. Cấu hình multipart không phải giới hạn chung cho mọi JSON request; body JSON vẫn cần giới hạn ở gateway, HTTP server hoặc bộ đọc request của ứng dụng.
+These values only illustrate file upload settings. Multipart configuration is not a general limit for all JSON requests; JSON bodies still need limits at the gateway, HTTP server, or application request reader.
 
-## 4. Giới hạn độ sâu và cấu trúc của JSON
+## 4. Limiting JSON depth and structure
 
-Parser có thể gặp khó khăn khi xử lý object lồng nhau quá sâu, chuỗi rất dài, số có biểu diễn bất thường hoặc số lượng node quá lớn. Giới hạn parser phải được áp dụng trước hoặc trong quá trình parse, vì validation trên object đã được tạo không ngăn được chi phí parse ban đầu.
+Parsers can struggle with deeply nested objects, huge strings, abnormal numeric literals, or excessive node counts. Parser limits must apply before or during parsing, because validation on already-instantiated objects cannot prevent initial parsing overhead.
 
-Các giới hạn nên xem xét:
+Limits to consider:
 
-- Độ sâu lồng nhau tối đa của object và array.
-- Chiều dài tối đa của string và numeric literal.
-- Số token hoặc node tối đa trong một document nếu parser hỗ trợ.
-- Số property của một object và số phần tử của mỗi array.
-- Phát hiện hoặc từ chối key trùng lặp nếu cách diễn giải khác nhau giữa các thành phần có thể gây lỗi bảo mật.
+- Maximum nesting depth of objects and arrays.
+- Maximum length of strings and numeric literals.
+- Maximum tokens or nodes in a document if supported by the parser.
+- Maximum properties per object and elements per array.
+- Detecting or rejecting duplicate keys if differing interpretations across components could cause security flaws.
 
-Ví dụ cấu hình giới hạn parser Jackson từ phiên bản 2.15 trở lên:
+Example Jackson parser limits configuration for version 2.15 and above:
 
 ~~~java
 StreamReadConstraints constraints = StreamReadConstraints.builder()
@@ -127,20 +127,20 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper objectMapper = JsonMapper.builder(factory).build();
 ~~~
 
-Đây là ví dụ minh họa; cần xác nhận phiên bản Jackson và cách đăng ký ObjectMapper trong HTTP message converter của ứng dụng. Nếu tạo một mapper riêng nhưng framework vẫn dùng mapper mặc định, các giới hạn sẽ không có tác dụng với request thực tế. Các giới hạn parser cũng không thay thế giới hạn byte của body hoặc giới hạn số phần tử theo nghiệp vụ.
+This is an illustrative example; verify the Jackson version and how the `ObjectMapper` is registered with the application's HTTP message converters. If you build a separate mapper while the framework continues using a default mapper, the limits will have no effect on real requests. Parser limits also do not replace body byte limits or business-level item count limits.
 
-### 4.1. Giới hạn theo JSON Schema và OpenAPI
+### 4.1. Limits in JSON Schema and OpenAPI
 
-Schema có thể mô tả nhiều giới hạn cấu trúc:
+Schemas can express many structural bounds:
 
-- maxLength cho chuỗi.
-- maxItems cho mảng.
-- maxProperties cho object.
-- minimum, maximum, exclusiveMinimum hoặc exclusiveMaximum cho số.
-- enum để giới hạn tập giá trị.
-- additionalProperties: false khi object chỉ được phép có các property đã khai báo.
+- `maxLength` for strings.
+- `maxItems` for arrays.
+- `maxProperties` for objects.
+- `minimum`, `maximum`, `exclusiveMinimum`, or `exclusiveMaximum` for numbers.
+- `enum` to restrict value sets.
+- `additionalProperties: false` when an object may contain only declared properties.
 
-Ví dụ contract cho endpoint tạo đơn hàng:
+Example contract for a batch order creation endpoint:
 
 ~~~yaml
 paths:
@@ -174,98 +174,98 @@ paths:
                         maximum: 100
 ~~~
 
-Contract giới hạn một batch tối đa 50 đơn vị dữ liệu, độ dài mã sản phẩm và khoảng số lượng. Những ngưỡng này chỉ là ví dụ; hệ thống cần xác định giới hạn thật từ nghiệp vụ.
+The contract limits a batch to at most 50 order items, bounds product ID length, and constrains quantity range. These thresholds are only examples; systems must derive real limits from business requirements.
 
-JSON Schema tiêu chuẩn không cung cấp một keyword tổng quát để giới hạn mọi dạng độ sâu hoặc tổng số node của một tài liệu. Dùng giới hạn parser hoặc validator có hỗ trợ ngân sách cấu trúc cho phần đó. Ngoài ra, maxItems ở một array không giới hạn tổng số phần tử trong tất cả các array lồng nhau; cần xem xét toàn bộ cấu trúc.
+Standard JSON Schema does not provide a general keyword to cap arbitrary depth or total node count across an entire document. Use parser limits or validators supporting structural budgets for that. Also note that `maxItems` on one array does not bound total items across nested arrays; assess the entire structure.
 
-### 4.2. Tránh validation có chi phí không kiểm soát
+### 4.2. Avoiding validation with unbounded cost
 
-Một schema hoặc biểu thức kiểm tra cũng có thể trở thành nguồn tiêu tốn CPU. Cần cẩn trọng với:
+A schema or validation expression itself can become a CPU bottleneck. Watch out for:
 
-- Regex có backtracking phức tạp hoặc có thể gây catastrophic backtracking.
-- Schema lồng nhiều oneOf, anyOf, not hoặc tham chiếu đệ quy sâu.
-- Quy tắc uniqueItems trên mảng lớn, có thể yêu cầu so sánh nhiều phần tử.
-- Hàm validation tùy chỉnh thực hiện truy vấn database hoặc gọi dịch vụ bên ngoài cho từng phần tử.
-- Chuỗi tìm kiếm hoặc filter được chuyển trực tiếp thành biểu thức tốn kém.
+- Regexes with complex backtracking or potential catastrophic backtracking.
+- Deeply nested `oneOf`, `anyOf`, `not`, or deep recursive schema references.
+- `uniqueItems` rules on large arrays, which may require comparing many pairs of elements.
+- Custom validation functions executing database queries or external service calls per item.
+- Search strings or filters translated directly into expensive expressions.
 
-Hãy giới hạn độ dài đầu vào trước khi chạy regex, chọn pattern có chi phí dự đoán được và tránh gọi dịch vụ phụ thuộc trong validator chạy đồng bộ. Nếu một batch cần kiểm tra dữ liệu tham chiếu, hãy thiết kế truy vấn theo lô có giới hạn thay vì tạo một truy vấn cho mỗi phần tử.
+Limit input length before running regexes, choose patterns with predictable cost, and avoid calling dependent services inside synchronous validators. If a batch needs reference lookups, design bounded batch queries instead of firing one query per item.
 
-## 5. Giới hạn theo giao thức và loại nội dung
+## 5. Limits by protocol and content type
 
-Không phải API nào cũng chỉ nhận JSON. Mỗi media type có đặc điểm và rủi ro parser riêng:
+Not every API accepts only JSON. Each media type carries distinct parser characteristics and risks:
 
-| Loại nội dung | Giới hạn cần xem xét |
+| Content type | Limits to consider |
 |---|---|
-| application/json | Body bytes, độ sâu, chiều dài string/number, số property và array item |
-| multipart/form-data | Tổng body, số part, kích thước từng file, header và dung lượng lưu tạm |
-| application/x-www-form-urlencoded | Tổng body, số field, chiều dài key/value |
-| XML | Body bytes, độ sâu element, số node, kích thước text; tắt DTD và external entity khi không cần |
-| GraphQL | Độ sâu query, số field/alias, batch size và chi phí ước tính của query |
+| `application/json` | Body bytes, depth, string/number length, property count, and array item count |
+| `multipart/form-data` | Total body, part count, per-file size, headers, and temporary storage quota |
+| `application/x-www-form-urlencoded` | Total body, field count, key/value lengths |
+| XML | Body bytes, element depth, node count, text size; disable DTD and external entities unless needed |
+| GraphQL | Query depth, field/alias count, batch size, and estimated query cost |
 
-Nếu API không hỗ trợ một media type, hãy trả 415 Unsupported Media Type. Không nên tự động parse một định dạng không được công bố trong contract.
+If an API does not support a media type, return `415 Unsupported Media Type`. Do not automatically parse a format that is not published in the contract.
 
-### 5.1. XML và parser có khả năng mở rộng entity
+### 5.1. XML and entity-expanding parsers
 
-Nếu endpoint nhận XML, cần cấu hình parser an toàn: tắt external entity và DTD khi nghiệp vụ không cần, giới hạn độ sâu, số node và kích thước text. Entity expansion có thể làm dữ liệu nhỏ tạo ra lượng xử lý hoặc bộ nhớ rất lớn. Kiểm thử phải xác nhận parser từ chối các cấu trúc bị cấm và không truy cập file hoặc tài nguyên mạng bên ngoài.
+If an endpoint accepts XML, configure the parser safely: disable external entities and DTDs when unnecessary, and limit depth, node counts, and text sizes. Entity expansion can turn small inputs into massive memory or processing load. Tests must confirm the parser rejects forbidden constructs and cannot access local files or external network resources.
 
-### 5.2. GraphQL và truy vấn có cấu trúc
+### 5.2. GraphQL and structured queries
 
-Với GraphQL, body nhỏ vẫn có thể biểu diễn một truy vấn rất tốn kém. Ngoài giới hạn body bytes, cần đặt:
+In GraphQL, a small body can still express a very expensive query. Beyond body byte limits, enforce:
 
-- Độ sâu truy vấn tối đa.
-- Số lượng field và alias tối đa.
-- Giới hạn batch operation.
-- Giới hạn độ phức tạp hoặc cost dựa trên số lượng dữ liệu có thể được trả về.
-- Timeout và giới hạn concurrency cho resolver.
+- Maximum query depth.
+- Maximum field and alias counts.
+- Batch operation limits.
+- Complexity or cost limits based on the volume of data that could be returned.
+- Timeouts and concurrency limits for resolvers.
 
-Cost cần tính đến quan hệ một-nhiều. Ví dụ một query lấy 100 khách hàng, mỗi khách hàng 100 đơn, mỗi đơn 100 dòng hàng có thể tạo ra lượng dữ liệu rất lớn dù số field trong query không nhiều. Pagination phải có page size tối đa và resolver cần áp dụng giới hạn ở server.
+Cost calculation must account for one-to-many relationships. For example, a query fetching 100 customers, each with 100 orders, each with 100 line items can generate huge data volumes even with few fields in the query. Pagination must enforce a maximum `pageSize`, and resolvers must enforce limits server-side.
 
-## 6. Giới hạn chi phí nghiệp vụ và truy vấn
+## 6. Limiting business and query costs
 
-Sau khi parse và validate thành công, một request vẫn có thể tạo ra khối lượng công việc quá lớn. Cần áp dụng giới hạn ở cấp nghiệp vụ:
+Even after successful parsing and validation, a request can still generate excessive work. Apply business-level limits:
 
-- Batch endpoint giới hạn số phần tử mỗi request và tổng số thao tác.
-- Search/filter giới hạn số điều kiện, độ dài chuỗi tìm kiếm và các kiểu toán tử được phép.
-- Sort chỉ chấp nhận các field được allowlist; tránh để client tạo biểu thức truy vấn tùy ý.
-- Pagination có page size tối đa; không cho phép yêu cầu toàn bộ dữ liệu bằng một tham số đặc biệt.
-- Export hoặc import lớn chuyển sang job bất đồng bộ có quota, trạng thái và giới hạn dung lượng.
-- Truy vấn database có statement timeout, giới hạn số bản ghi và chỉ mục phù hợp.
-- Gọi dịch vụ phụ thuộc có timeout, giới hạn concurrency và ngân sách retry.
+- Batch endpoints cap items per request and total operations.
+- Search/filter endpoints cap condition counts, search string length, and allowed operators.
+- Sorting accepts only allowlisted fields; avoid letting clients construct arbitrary query expressions.
+- Pagination enforces a maximum `pageSize`; disallow special parameters that request all records at once.
+- Large exports or imports move to asynchronous jobs with quotas, status tracking, and size limits.
+- Database queries enforce statement timeouts, row limits, and appropriate indexing.
+- Calls to dependent services enforce timeouts, concurrency limits, and retry budgets.
 
-Không nên cho phép một request giữ transaction hoặc connection database trong thời gian không giới hạn. Khi vượt deadline, cần hủy công việc phía server nếu có thể; chỉ trả timeout cho client mà vẫn tiếp tục truy vấn tốn kém ở backend sẽ không giải quyết được việc cạn tài nguyên.
+Never allow a single request to hold a database transaction or connection indefinitely. When a deadline expires, cancel server-side work if possible; simply returning a timeout to the client while expensive backend queries keep running will not prevent resource exhaustion.
 
-## 7. Kiểm soát thời gian, tốc độ và concurrency
+## 7. Controlling time, rate, and concurrency
 
-Giới hạn kích thước không ngăn được client gửi một request rất chậm hoặc gửi nhiều request vừa đủ nhỏ để chiếm hết tài nguyên. API cần thêm:
+Size limits do not stop clients from sending requests very slowly or sending many small requests to consume all capacity. APIs also need:
 
-- Read timeout và giới hạn thời gian nhận body để giảm nguy cơ slow request.
-- Request deadline cho toàn bộ quá trình xử lý.
-- Rate limit theo danh tính, API key, tenant hoặc địa chỉ mạng phù hợp với mô hình truy cập.
-- Giới hạn concurrency và bounded queue; tránh hàng đợi không giới hạn.
-- Quota theo nghiệp vụ, chẳng hạn số bản ghi import hoặc số lần export trong một khoảng thời gian.
-- Giới hạn retry và backoff để tránh khuếch đại tải khi dependency gặp sự cố.
+- Read timeouts and body receive time limits to mitigate slow requests.
+- End-to-end request deadlines for overall processing.
+- Rate limits by identity, API key, tenant, or network address matching the access model.
+- Concurrency limits and bounded queues; avoid unbounded queues.
+- Business quotas, such as imported records or exports within a time window.
+- Retry limits and backoff to avoid amplifying load during dependency failures.
 
-Rate limit và body limit giải quyết các vấn đề khác nhau. Một request duy nhất có thể vượt kích thước cho phép dù người dùng chưa vượt rate limit; ngược lại, hàng nghìn request nhỏ có thể gây quá tải dù mỗi body đều hợp lệ. Cần kết hợp các lớp kiểm soát.
+Rate limits and body limits address different problems. A single request can exceed allowed size without tripping rate limits; conversely, thousands of small requests can overload the system even though every body is valid. Combine these control layers.
 
-Với request chưa xác thực, có thể giới hạn theo IP hoặc tín hiệu mạng ở gateway. Sau xác thực, nên áp dụng thêm quota theo principal hoặc tenant để một client không thể tiêu thụ toàn bộ năng lực dùng chung. Cần tránh chỉ dựa vào IP trong môi trường có NAT hoặc proxy dùng chung.
+For unauthenticated requests, gateway rate limiting by IP or network signals may be used. Post-authentication, also apply quotas per principal or tenant so one client cannot consume all shared capacity. Avoid relying solely on IP addresses in environments with NAT or shared proxies.
 
-## 8. Từ chối request và trả lỗi nhất quán
+## 8. Rejecting requests and returning consistent errors
 
-Khi request vượt giới hạn, API cần từ chối sớm và trả mã lỗi phù hợp:
+When a request exceeds limits, reject it early and return an appropriate error code:
 
-| Tình huống | HTTP status thường dùng | Ý nghĩa |
+| Scenario | Typical HTTP status | Meaning |
 |---|---:|---|
-| Body vượt kích thước tối đa | 413 Payload Too Large | Request entity vượt giới hạn được phép |
-| JSON/XML sai cú pháp hoặc vi phạm cấu trúc parser | 400 Bad Request | Request không thể được xử lý theo contract |
-| Media type không được hỗ trợ | 415 Unsupported Media Type | Endpoint không nhận loại nội dung được gửi |
-| Vượt rate limit hoặc quota tạm thời | 429 Too Many Requests | Client cần giảm tốc độ; có thể kèm Retry-After |
-| Client không hoàn tất gửi request trong thời gian cho phép | 408 Request Timeout | Server chờ request quá thời gian nhận được cấu hình |
-| Gateway chờ dịch vụ upstream quá lâu | 504 Gateway Timeout | Gateway không nhận được phản hồi kịp thời từ upstream |
-| Server quá tải tạm thời | 503 Service Unavailable | Server hiện không thể nhận thêm công việc |
+| Body exceeds maximum size | 413 Payload Too Large | Request entity exceeds allowed limit |
+| Malformed JSON/XML or parser structural violation | 400 Bad Request | Request cannot be processed per contract |
+| Unsupported media type | 415 Unsupported Media Type | Endpoint does not accept the sent content type |
+| Rate limit or temporary quota exceeded | 429 Too Many Requests | Client should slow down; may include `Retry-After` |
+| Client did not finish sending request in time | 408 Request Timeout | Server waited longer than configured receive timeout |
+| Gateway waited too long for upstream service | 504 Gateway Timeout | Gateway did not receive timely response from upstream |
+| Server temporarily overloaded | 503 Service Unavailable | Server cannot currently accept additional work |
 
-Mã lỗi cụ thể phụ thuộc tầng phát hiện và contract công khai. Gateway có thể trả 413 trước khi request tới ứng dụng; ứng dụng có thể trả 400 khi parser phát hiện nesting vượt ngưỡng. Các response cần có cấu trúc nhất quán và không chứa stack trace, tên thư viện, đường dẫn nội bộ hoặc chi tiết cấu hình giới hạn có thể hỗ trợ kẻ tấn công.
+Exact status codes depend on the detecting layer and public contract. Gateways may return `413` before the request reaches the application; the application may return `400` when the parser catches excessive nesting. Responses should share a consistent structure and omit stack traces, library names, internal paths, or limit configuration details that could assist attackers.
 
-Ví dụ response lỗi đã chuẩn hóa:
+Example standardized error response:
 
 ~~~json
 {
@@ -277,13 +277,13 @@ Ví dụ response lỗi đã chuẩn hóa:
 }
 ~~~
 
-Thông điệp cho client nên đủ để hiểu request bị từ chối và cách điều chỉnh. Không trả lại toàn bộ body hoặc giá trị nhạy cảm trong thông báo lỗi. Nếu cung cấp giới hạn cụ thể trong tài liệu API, hãy bảo đảm thông tin đó được cập nhật đồng bộ với cấu hình thực tế.
+Client messages should give enough context to understand the rejection and how to adjust. Never echo full bodies or sensitive values in error messages. If specific limits are documented in the API reference, keep them synchronized with live configuration.
 
-## 9. Ví dụ tổ chức trong ứng dụng Java
+## 9. Example organization in a Java application
 
-Trong ứng dụng Java/Spring, cần phối hợp cấu hình proxy, servlet container, multipart resolver, JSON parser và Bean Validation.
+In a Java/Spring application, coordinate configuration across the proxy, servlet container, multipart resolver, JSON parser, and Bean Validation.
 
-Ví dụ Bean Validation cho DTO:
+Bean Validation example for DTOs:
 
 ~~~java
 public record CreateBatchRequest(
@@ -303,7 +303,7 @@ public record CreateOrderItem(
 ) {}
 ~~~
 
-Controller có thể kích hoạt validation:
+Controller triggering validation:
 
 ~~~java
 @PostMapping("/orders/batch")
@@ -314,75 +314,75 @@ public ResponseEntity<Void> createBatch(
 }
 ~~~
 
-@Size, @Min và @Max giúp kiểm tra quy tắc nghiệp vụ sau khi request đã được parse và bind vào DTO. Chúng không thay thế body limit hoặc parser constraint. Nếu body chứa hàng triệu phần tử, việc tạo danh sách trước khi Bean Validation chạy đã có thể tiêu tốn nhiều bộ nhớ.
+`@Size`, `@Min`, and `@Max` enforce business rules after the request is parsed and bound to DTOs. They do not replace body limits or parser constraints. If a body contains millions of elements, constructing the list before Bean Validation runs can already exhaust memory.
 
-Vì vậy, cấu hình hoàn chỉnh cần có giới hạn byte ở proxy/server, giới hạn parser trước khi bind, giới hạn multipart cho upload và validation DTO cho từng endpoint. Cấu hình ở một tầng không tự động áp dụng cho tầng khác.
+Therefore, a complete configuration combines byte limits at the proxy/server, parser limits prior to binding, multipart limits for uploads, and DTO validation per endpoint. Configuration at one layer does not automatically protect other layers.
 
-## 10. Kiểm thử các ranh giới và trường hợp lạm dụng
+## 10. Testing boundaries and abuse cases
 
-Test cần xác minh cả request hợp lệ lẫn request vượt giới hạn. Với mỗi ngưỡng, hãy kiểm tra giá trị ngay dưới ngưỡng, đúng ngưỡng và vượt ngưỡng. Cần chạy test qua đường HTTP thực tế để xác nhận proxy, server và parser cùng thực thi chính sách.
+Tests must verify both valid requests and over-limit requests. For each threshold, test values just below, at, and above the limit. Run tests over real HTTP paths to verify the proxy, server, and parser all enforce the policy.
 
-| Nhóm test | Trường hợp cần có | Kết quả mong đợi |
+| Test category | Cases to include | Expected outcome |
 |---|---|---|
-| Body size | Body nhỏ hơn, bằng và lớn hơn giới hạn | Request trong ngưỡng được xử lý; request vượt ngưỡng bị từ chối |
-| Header length | Header hoặc query string quá dài | Bị từ chối ở tầng phù hợp |
-| Streaming/chunked | Không có Content-Length, gửi body vượt ngưỡng theo từng chunk | Tổng byte thực tế vẫn bị giới hạn |
-| Compression | Body nén nhỏ nhưng giải nén rất lớn | Bị dừng khi vượt giới hạn đầu ra hoặc ngân sách giải nén |
-| JSON depth | Nesting ngay dưới, bằng và vượt giới hạn | Parser từ chối cấu trúc vượt ngưỡng |
-| JSON structure | Quá nhiều property, array item, token, string hoặc numeric literal | Bị parser/schema/validation từ chối đúng lớp |
-| Duplicate key | Object có key trùng lặp | Bị từ chối hoặc xử lý theo một chính sách thống nhất, rõ ràng |
-| Multipart | File lớn, nhiều file, nhiều part hoặc header part lớn | Không vượt quota bộ nhớ và dung lượng lưu tạm |
-| Query complexity | Nhiều filter, sort không được phép hoặc batch quá lớn | Bị từ chối trước khi tạo công việc không giới hạn |
-| Concurrency | Nhiều request đồng thời hoặc request đọc rất chậm | Hệ thống giữ được giới hạn thread, connection và queue |
-| Error handling | Parser hoặc gateway từ chối request | Error response không lộ stack trace hoặc body nhạy cảm |
+| Body size | Bodies smaller than, equal to, and larger than the limit | Within-limit requests succeed; over-limit requests are rejected |
+| Header length | Overly long headers or query strings | Rejected at the appropriate layer |
+| Streaming/chunked | No `Content-Length`, sending over-limit body in chunks | Actual byte total is still capped |
+| Compression | Small compressed body that decompresses huge | Aborted when exceeding output limit or decompression budget |
+| JSON depth | Nesting just below, at, and above the limit | Parser rejects structures exceeding threshold |
+| JSON structure | Too many properties, array items, tokens, strings, or numeric literals | Rejected at the appropriate parser/schema/validation layer |
+| Duplicate keys | Objects with repeated keys | Rejected or handled consistently per clear policy |
+| Multipart | Large files, many files, many parts, or huge part headers | Memory and temporary storage quotas are not exceeded |
+| Query complexity | Many filters, disallowed sorts, or oversized batches | Rejected before generating unbounded work |
+| Concurrency | Many concurrent requests or very slow readers/senders | System stays within thread, connection, and queue limits |
+| Error handling | Parser or gateway rejects request | Error responses leak no stack traces or sensitive bodies |
 
-Nên có test tích hợp qua gateway/staging cho các giới hạn được cấu hình ở tầng hạ tầng. Unit test parser hoặc validator không chứng minh rằng giới hạn ở reverse proxy và HTTP server đang được bật trong môi trường triển khai.
+Include integration tests through the gateway/staging environment for infrastructure-level limits. Unit tests on parsers or validators do not prove that reverse proxy and HTTP server limits are enabled in deployed environments.
 
-Kiểm thử tải cần theo dõi CPU, heap, garbage collection, thread pool, connection pool, độ dài queue và latency. Một bài test chỉ xác minh status code 413 nhưng không kiểm tra server có đọc toàn bộ body vào bộ nhớ trước khi trả lỗi hay không có thể bỏ sót vấn đề quan trọng.
+Load tests should monitor CPU, heap, garbage collection, thread pools, connection pools, queue depth, and latency. A test that only checks for status code `413` without checking whether the server buffered the entire body into memory before returning the error can miss critical vulnerabilities.
 
-## 11. Giám sát và phản ứng khi có dấu hiệu lạm dụng
+## 11. Monitoring and responding to abuse signals
 
-Nên ghi nhận metric theo endpoint và loại giới hạn:
+Record metrics by endpoint and limit type:
 
-- Số request bị từ chối do body size, parser depth, schema, multipart hoặc quota.
-- Kích thước body nhận được và kích thước sau giải nén theo các bucket phù hợp.
-- Thời gian nhận body, thời gian parse và thời gian validation.
-- Tỷ lệ lỗi 400, 413, 415, 429 và 503.
-- CPU, heap, garbage collection, active threads, connection pool và queue utilization.
-- Số lần timeout hoặc hủy công việc ở database và dịch vụ phụ thuộc.
+- Rejected request counts by body size, parser depth, schema, multipart, or quota.
+- Received body size and decompressed size across appropriate buckets.
+- Body receive duration, parse duration, and validation duration.
+- Rates of `400`, `413`, `415`, `429`, and `503` responses.
+- CPU, heap, garbage collection, active threads, connection pool, and queue utilization.
+- Timeout or cancellation counts in databases and dependent services.
 
-Log nên ghi request ID, endpoint, principal/tenant ở dạng phù hợp chính sách, loại giới hạn bị chạm và kích thước đo được. Không ghi toàn bộ request body, token hoặc dữ liệu cá nhân chỉ để phục vụ debug. Metric cần tránh label có cardinality cao như giá trị tùy ý từ client.
+Logs should capture request ID, endpoint, policy-compliant principal/tenant identifiers, limit type triggered, and measured size. Do not log full request bodies, tokens, or personal data purely for debugging. Metrics must avoid high-cardinality labels such as arbitrary client-supplied values.
 
-Khi một endpoint đột ngột có nhiều request vượt ngưỡng, nhóm vận hành có thể giảm quota, chặn nguồn gây lạm dụng theo chính sách, điều chỉnh concurrency hoặc tạm thời vô hiệu hóa chức năng tốn tài nguyên. Mọi thay đổi ngưỡng phải được đánh giá để không vô tình làm hỏng luồng hợp lệ của client.
+When an endpoint suddenly experiences high volumes of limit violations, operations teams can lower quotas, block abusive sources per policy, tune concurrency, or temporarily disable resource-heavy features. Evaluate every threshold adjustment so legitimate client flows are not unintentionally broken.
 
-## 12. Những sai lầm thường gặp
+## 12. Common mistakes
 
-- Chỉ kiểm tra Content-Length: bỏ sót request streaming/chunked hoặc body thực tế vượt quá giá trị dự kiến.
-- Chỉ giới hạn body ở gateway: ứng dụng có thể được gọi từ mạng nội bộ hoặc một đường triển khai khác không đi qua gateway đó.
-- Chỉ dùng Bean Validation: validation thường chạy sau khi parser đã tạo object trong bộ nhớ.
-- Chỉ giới hạn số byte: bỏ sót JSON sâu, nhiều node, regex tốn kém hoặc query có chi phí lớn.
-- Chỉ giới hạn file upload: bỏ quên tổng multipart request, số part và dung lượng lưu tạm.
-- Chỉ giới hạn dữ liệu nén: bỏ sót kích thước sau giải nén.
-- Dùng một ngưỡng cho mọi endpoint: endpoint import, tìm kiếm và cập nhật đơn giản có nhu cầu tài nguyên khác nhau.
-- Dùng queue không giới hạn: request vượt qua validation vẫn có thể tích tụ và làm cạn bộ nhớ.
-- Retry không giới hạn: lỗi ở dependency bị khuếch đại thành quá tải toàn hệ thống.
-- Trả lỗi parser nguyên bản: vô tình tiết lộ tên thư viện, vị trí file, stack trace hoặc dữ liệu request.
-- Không test qua hạ tầng thực: cấu hình proxy và server có thể khác với môi trường unit test.
+- Checking only `Content-Length`: misses streaming/chunked requests or bodies exceeding expected values.
+- Limiting body size only at the gateway: the application might be reachable from internal networks or alternate deployment paths bypassing that gateway.
+- Relying solely on Bean Validation: validation usually runs after the parser has already allocated objects in memory.
+- Limiting only byte count: misses deep JSON, excessive nodes, expensive regexes, or costly queries.
+- Limiting only uploaded file size: forgets total multipart request size, part counts, and temporary storage capacity.
+- Limiting only compressed size: misses post-decompression size.
+- Using one threshold for all endpoints: import, search, and simple update endpoints have very different resource profiles.
+- Using unbounded queues: requests passing validation can still pile up and exhaust memory.
+- Unbounded retries: dependency failures amplify into system-wide overload.
+- Returning raw parser errors: accidentally exposes library names, file locations, stack traces, or request data.
+- Skipping real-infrastructure tests: proxy and server configurations may differ from unit test environments.
 
-## 13. Checklist trước khi phát hành endpoint
+## 13. Pre-release endpoint checklist
 
-- [ ] Contract xác định media type, kích thước body và giới hạn dữ liệu theo nhu cầu nghiệp vụ.
-- [ ] Gateway và HTTP server giới hạn tổng byte thực nhận, kể cả request không có Content-Length.
-- [ ] Request nén có giới hạn cả dữ liệu truyền và dữ liệu sau giải nén.
-- [ ] Multipart giới hạn tổng body, từng file, số part và dung lượng lưu tạm.
-- [ ] Parser có giới hạn độ sâu, chiều dài string/number và cấu trúc theo khả năng thư viện.
-- [ ] Schema giới hạn array item, property, chuỗi và khoảng giá trị.
-- [ ] Validation tùy chỉnh có chi phí dự đoán được; regex và schema phức tạp đã được xem xét.
-- [ ] XML/GraphQL hoặc định dạng khác có giới hạn riêng nếu endpoint hỗ trợ.
-- [ ] Batch, pagination, filter, sort và truy vấn có quota hoặc ngân sách xử lý.
-- [ ] Read timeout, request deadline, rate limit, concurrency và queue được giới hạn.
-- [ ] Request vượt ngưỡng nhận status code và error response nhất quán.
-- [ ] Test có trường hợp dưới, bằng và vượt ngưỡng; có test chunked, compression và concurrency khi phù hợp.
-- [ ] Metric và log cho phép phát hiện lạm dụng mà không lưu body hoặc dữ liệu nhạy cảm.
+- [ ] Contract defines accepted media types, body sizes, and data limits per business requirements.
+- [ ] Gateway and HTTP server cap actual received bytes, including requests without `Content-Length`.
+- [ ] Compressed requests limit both wire size and post-decompression size.
+- [ ] Multipart requests limit total body, per-file size, part count, and temporary storage.
+- [ ] Parsers enforce depth, string/number length, and structural limits per library capabilities.
+- [ ] Schemas bound array items, properties, strings, and value ranges.
+- [ ] Custom validation has predictable cost; regexes and complex schemas are reviewed.
+- [ ] XML/GraphQL or other supported formats have dedicated limits.
+- [ ] Batching, pagination, filtering, sorting, and queries have quotas or processing budgets.
+- [ ] Read timeouts, request deadlines, rate limits, concurrency, and queues are bounded.
+- [ ] Over-limit requests receive consistent status codes and error responses.
+- [ ] Tests cover below, at, and above thresholds; plus chunked, compression, and concurrency tests where applicable.
+- [ ] Metrics and logs detect abuse without storing sensitive bodies or data.
 
-Reject payload quá lớn, sâu hoặc phức tạp là một phần của thiết kế API contract và bảo vệ tài nguyên. Khi giới hạn được đặt từ tầng nhận request đến parser và nghiệp vụ, API có thể từ chối đầu vào nguy hiểm sớm, giữ chi phí xử lý trong ngân sách và duy trì khả năng phục vụ cho các client hợp lệ.
+Rejecting overly large, deep, or complex payloads is part of API contract design and resource protection. When limits span request ingestion, parsing, and business logic, APIs reject dangerous inputs early, keep processing costs within budget, and preserve availability for legitimate clients.

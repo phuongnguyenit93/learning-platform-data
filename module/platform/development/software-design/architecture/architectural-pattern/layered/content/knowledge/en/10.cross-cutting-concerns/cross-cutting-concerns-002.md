@@ -1,26 +1,26 @@
-# Truyền định danh người dùng, ngữ cảnh và mã tương quan qua các tầng
+# Propagating User Identity, Context, and Correlation IDs Across Layers
 
-Bài học này thuộc module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, nhằm giúp người học tổ chức phần mềm theo kiến trúc phân tầng. Trong chương **Các mối quan tâm xuyên tầng**, ta tìm hiểu cách truyền danh tính người thực hiện, ngữ cảnh thực thi và mã tương quan qua các tầng. Đây là những thông tin có thể cần ở nhiều nơi như bảo mật, kiểm toán, ghi log và giao tiếp bất đồng bộ. Thiết kế đúng giúp các tầng nhận đủ thông tin cần thiết mà không phụ thuộc vào đối tượng HTTP, biến toàn cục hoặc cơ chế riêng của framework.
+This lesson belongs to the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, aimed at helping learners organize software using layered architecture. In the **Cross-Cutting Concerns** chapter, we examine how to propagate actor identity, execution context, and correlation IDs across layers. These pieces of information may be needed in multiple places such as security, auditing, logging, and asynchronous communication. Proper design allows layers to receive the information they need without depending on HTTP objects, global variables, or framework-specific mechanisms.
 
-## 1. Phân biệt ba loại thông tin
+## 1. Distinguishing Three Types of Information
 
-Các khái niệm thường được gom chung dưới tên “request context”, nhưng chúng có mục đích khác nhau:
+These concepts are often lumped together under "request context", yet they serve different purposes:
 
-| Thông tin | Câu hỏi được trả lời | Ví dụ |
+| Information | Question Answered | Examples |
 |---|---|---|
-| Định danh người thực hiện (actor identity) | Ai hoặc thành phần nào đang yêu cầu hành động? | User ID, service account, loại actor |
-| Ngữ cảnh thực thi (execution context) | Yêu cầu này đang chạy trong phạm vi nào và cần những thông tin nào để xử lý? | Tenant ID, locale, múi giờ nghiệp vụ, quyền hoặc phạm vi đã xác minh |
-| Mã tương quan (correlation ID) | Những log, sự kiện và lời gọi nào thuộc cùng một luồng xử lý? | `correlationId` gắn với yêu cầu tạo đơn hàng |
+| Actor identity | Who or what component is requesting the action? | User ID, service account, actor kind |
+| Execution context | Within what scope is this request running and what information is needed to process it? | Tenant ID, locale, business time zone, verified permissions or scopes |
+| Correlation ID | Which logs, events, and calls belong to the same processing flow? | `correlationId` attached to an order creation request |
 
-Ngoài ra còn có **trace ID** và **span ID** của distributed tracing. Trace ID liên kết các span trong một trace phân tán; span ID nhận diện một thao tác cụ thể trong trace. Correlation ID thường là mã ứng dụng hoặc mã nghiệp vụ được dùng để tìm các bản ghi liên quan. Hai loại ID có thể được liên kết với nhau, nhưng không nên mặc định chúng luôn giống nhau.
+In addition, there are **trace ID** and **span ID** from distributed tracing. A trace ID links spans within a distributed trace; a span ID identifies a specific operation within the trace. A correlation ID is typically an application or business identifier used to find related records. The two kinds of IDs can be linked together, but you should not assume they are always identical.
 
-Ví dụ, một người dùng đã đăng nhập gửi yêu cầu xem đơn hàng trong tenant `tenant-42`. Hệ thống cần biết user nào thực hiện, yêu cầu thuộc tenant nào và log ở controller, application service, repository adapter cùng lời gọi dịch vụ khác phải có khả năng truy vết về cùng một yêu cầu. Các thông tin đó không có cùng mức độ tin cậy và không nên được truyền như một chuỗi tùy ý.
+For example, an authenticated user sends a request to view an order in tenant `tenant-42`. The system needs to know which user is acting, which tenant the request belongs to, and logs across the controller, application service, repository adapter, and external service calls must be traceable back to the same request. Those pieces of information do not have the same level of trust and should not be passed around as arbitrary strings.
 
-## 2. Định danh người dùng phải đến từ nguồn đã xác thực
+## 2. User Identity Must Come from an Authenticated Source
 
-Định danh actor thường được lấy từ kết quả xác thực đã được hệ thống kiểm tra, chẳng hạn principal do Spring Security cung cấp sau khi xác minh session hoặc token. Không nên coi `userId` trong query parameter, request body hay header do client tự gửi là danh tính đã xác thực.
+Actor identity is typically obtained from an authentication result verified by the system, such as the principal provided by Spring Security after verifying a session or token. Do not treat a `userId` in a query parameter, request body, or client-supplied header as a verified identity.
 
-Ví dụ, endpoint nhận yêu cầu hủy đơn hàng có thể lấy principal đã xác thực:
+For example, an endpoint receiving an order cancellation request can obtain the authenticated principal:
 
 ```java
 @RestController
@@ -50,9 +50,9 @@ class OrderController {
 }
 ```
 
-`AppPrincipal` là kiểu principal do ứng dụng định nghĩa hoặc chuyển đổi từ danh tính đã xác thực. Ví dụ giả định tenant đã được xác minh trong quá trình đăng nhập hoặc trong bước kiểm tra membership. Không được lấy `tenantId` từ client rồi tin tưởng trực tiếp chỉ vì request đã có một user đăng nhập.
+`AppPrincipal` is an application-defined principal type or a type converted from the verified identity. The example assumes the tenant was verified during login or during a membership check. Never take `tenantId` from the client and trust it directly just because the request has a logged-in user.
 
-Đối với tác vụ nền, actor có thể là `SYSTEM` hoặc một service account thay vì người dùng. Vì vậy, mô hình actor nên biểu diễn được nguồn thực hiện hành động, không giả định mọi hoạt động đều bắt nguồn từ một user tương tác.
+For background tasks, the actor can be `SYSTEM` or a service account rather than a user. Therefore, the actor model should represent the source executing the action rather than assuming every activity originates from an interactive user.
 
 ```java
 public enum ActorKind {
@@ -66,11 +66,11 @@ public record ActorContext(
 ) {}
 ```
 
-Đây là một kiểu minh họa. Có hệ thống cần thêm subject ID, client ID, delegated actor hoặc thông tin impersonation để phục vụ audit. Chỉ đưa những trường có ý nghĩa và đã được xác minh vào hợp đồng; tránh mang toàn bộ principal, JWT hoặc đối tượng `Authentication` xuyên qua mọi tầng.
+This is an illustrative type. Some systems need additional subject ID, client ID, delegated actor, or impersonation information for auditing. Only include meaningful, verified fields in the contract; avoid carrying the full principal, JWT, or `Authentication` object through every layer.
 
-## 3. Truyền ngữ cảnh qua hợp đồng ứng dụng
+## 3. Passing Context Through Application Contracts
 
-Khi một ca sử dụng cần biết actor hoặc tenant, hãy truyền chúng một cách tường minh qua command, query hoặc một đối tượng context có kiểu. Ví dụ:
+When a use case needs to know the actor or tenant, pass them explicitly via a command, query, or typed context object. For example:
 
 ```java
 public record CancelOrderCommand(
@@ -80,7 +80,7 @@ public record CancelOrderCommand(
 ) {}
 ```
 
-Application service có thể dùng actor để kiểm tra quyền và phối hợp hành động:
+The application service can use the actor to verify permissions and coordinate the action:
 
 ```java
 @Service
@@ -108,17 +108,17 @@ class CancelOrderService implements CancelOrderUseCase {
 }
 ```
 
-Trong ví dụ, tầng ứng dụng phối hợp việc tải đơn theo tenant và kiểm tra quyền của actor. Đối tượng miền `Order` vẫn chịu trách nhiệm quyết định trạng thái hiện tại có cho phép hủy hay không. Nếu chính sách hủy thuộc nghiệp vụ, nó được thực thi trong mô hình miền; quyền truy cập một đơn hàng của một actor có thể được kiểm tra ở application policy hoặc domain policy tùy ngữ nghĩa và thiết kế.
+In the example, the application layer coordinates loading the order by tenant and checking the actor's permission. The `Order` domain object remains responsible for deciding whether the current state allows cancellation. If the cancellation policy is business logic, it is enforced in the domain model; an actor's permission to access an order can be checked in an application policy or domain policy depending on semantics and design.
 
-Truyền actor tường minh có một lợi ích quan trọng: chữ ký use case cho thấy thông tin nào cần để thực hiện hành động. Khi đọc code hoặc viết test, người phát triển biết dữ liệu đến từ đâu và có thể cung cấp actor giả một cách có chủ đích. Các tầng không phải tự đọc `SecurityContextHolder` ở bất kỳ vị trí nào.
+Passing the actor explicitly has a major benefit: the use-case signature shows which information is required to perform the action. When reading code or writing tests, developers know where the data comes from and can supply a fake actor deliberately. Layers do not have to read `SecurityContextHolder` from arbitrary places.
 
-Không phải mọi phương thức đều cần actor. Nếu một thao tác thuần túy không cần biết ai thực hiện, đừng thêm tham số context chỉ vì “có thể sau này cần”. Truyền đúng thông tin qua đúng ranh giới sẽ giữ hợp đồng nhỏ và dễ hiểu.
+Not every method needs the actor. If a pure operation does not need to know who is executing it, do not add a context parameter just in case "we might need it later." Passing the right information across the right boundaries keeps contracts small and easy to understand.
 
-## 4. Tenant context và ranh giới dữ liệu
+## 4. Tenant Context and Data Boundaries
 
-Trong hệ thống multi-tenant, `tenantId` thường ảnh hưởng đến quyền truy cập dữ liệu. Nó cần được xác định từ danh tính hoặc membership đã được xác minh, sau đó được truyền tới use case và tầng truy cập dữ liệu ở những thao tác cần giới hạn tenant.
+In a multi-tenant system, `tenantId` often affects data access rights. It must be determined from a verified identity or membership, then passed to the use case and data access layer for operations requiring tenant isolation.
 
-Ví dụ repository có thể yêu cầu tenant trong chữ ký:
+For example, a repository can require the tenant in its signature:
 
 ```java
 public interface OrderRepository {
@@ -126,7 +126,7 @@ public interface OrderRepository {
 }
 ```
 
-Adapter phải áp dụng điều kiện tenant trong truy vấn:
+The adapter must enforce the tenant condition in the query:
 
 ```java
 @Query("""
@@ -139,15 +139,15 @@ Optional<OrderJpaEntity> findForTenant(
 );
 ```
 
-Đây là ví dụ rút gọn về cách đưa tenant vào điều kiện truy vấn. Việc ẩn nút hoặc lọc danh sách ở UI không phải là kiểm soát truy cập dữ liệu. Repository hoặc cơ chế persistence tương ứng cần bảo đảm một truy vấn không thể vô tình trả dữ liệu tenant khác. Với thao tác cập nhật và xóa, điều kiện tenant cũng cần được áp dụng, hoặc cần xác minh tenant của aggregate trước khi thay đổi.
+This is a simplified example of placing the tenant into a query predicate. Hiding buttons or filtering lists in the UI is not data access control. The repository or corresponding persistence mechanism must ensure a query cannot accidentally return another tenant's data. For update and delete operations, the tenant condition must also be enforced, or the aggregate's tenant must be verified prior to modification.
 
-Nếu tenant được suy ra từ subdomain, header hoặc đường dẫn URL, tầng trình bày có thể nhận giá trị đó nhưng phải xác minh người dùng được phép hoạt động trong tenant đã chọn. Tenant context là dữ liệu phạm vi, không tự nó chứng minh quyền truy cập.
+If the tenant is derived from a subdomain, header, or URL path, the presentation layer may receive that value, yet it must verify that the user is authorized to operate within the selected tenant. Tenant context is scoping data; it does not by itself prove access permission.
 
-## 5. Correlation ID cho log và giao tiếp giữa các tầng
+## 5. Correlation IDs for Logging and Inter-Layer Communication
 
-Correlation ID giúp tìm các bản ghi liên quan đến cùng một yêu cầu hoặc quy trình. Ví dụ, một yêu cầu tạo đơn hàng có thể đi qua controller, application service, repository adapter, phát sự kiện và kích hoạt một consumer xử lý tiếp. Nếu các log ghi cùng correlation ID, người vận hành có thể lọc log theo mã này để hiểu luồng xử lý.
+A correlation ID helps locate records related to the same request or workflow. For example, an order creation request may pass through a controller, application service, repository adapter, emit an event, and trigger a downstream consumer. If logs record the same correlation ID, operators can filter logs by this identifier to follow the processing flow.
 
-Một cách thường dùng trong Spring MVC là filter đọc mã từ header, kiểm tra định dạng, hoặc tạo mã mới nếu không có. Filter đặt mã vào logging context (MDC), trả mã trong response header và dọn context sau khi request kết thúc:
+A common pattern in Spring MVC is a filter that reads the ID from a header, validates its format, or generates a new ID if absent. The filter puts the ID into the logging context (MDC), returns it in the response header, and cleans up the context once the request completes:
 
 ```java
 @Component
@@ -180,26 +180,26 @@ class CorrelationIdFilter extends OncePerRequestFilter {
 }
 ```
 
-Các import và cấu hình logging được lược bỏ. Filter chỉ chấp nhận ký tự và độ dài giới hạn để tránh đưa dữ liệu tùy ý vào log hoặc header. Một hệ thống có thể luôn tạo correlation ID nội bộ thay vì giữ mã do caller cung cấp; điều quan trọng là quy định rõ độ tin cậy và phạm vi duy nhất của mã. Correlation ID do client gửi không được dùng để xác thực hoặc cấp quyền.
+Imports and logging configuration are omitted. The filter accepts only restricted characters and length to prevent injecting arbitrary content into logs or headers. A system can choose to always generate an internal correlation ID instead of keeping a caller-supplied one; what matters is clearly defining the trust level and uniqueness scope of the ID. A client-supplied correlation ID must never be used for authentication or authorization.
 
-Với Logback, MDC key `correlationId` có thể được đưa vào pattern log, ví dụ `%X{correlationId}`. Khi filter chạy trong cùng request thread, các log từ những tầng được gọi đồng bộ có thể dùng chung giá trị này mà không cần thêm tham số vào mọi phương thức.
+With Logback, the MDC key `correlationId` can be included in the log pattern, e.g., `%X{correlationId}`. When the filter runs on the same request thread, logs from synchronously invoked layers can share this value without adding parameters to every method.
 
-## 6. Correlation ID không thay thế distributed trace
+## 6. Correlation IDs Do Not Replace Distributed Traces
 
-Correlation ID là mã tương quan ở mức ứng dụng. Distributed tracing theo dõi quan hệ cha-con giữa các thao tác bằng trace context, thường theo chuẩn W3C Trace Context với các header như `traceparent` và `tracestate`.
+A correlation ID is an application-level correlation identifier. Distributed tracing tracks parent-child relationships between operations using trace context, typically following the W3C Trace Context standard with headers such as `traceparent` and `tracestate`.
 
-| Loại mã | Phạm vi thường dùng | Mục đích |
+| Identifier Type | Typical Scope | Purpose |
 |---|---|---|
-| Request ID | Một request tới một dịch vụ | Nhận diện lần tiếp nhận cụ thể |
-| Correlation ID | Một luồng nghiệp vụ hoặc nhóm thao tác liên quan | Tìm log, message và audit cùng một quy trình |
-| Trace ID | Một distributed trace | Liên kết các span qua nhiều dịch vụ |
-| Span ID | Một thao tác trong trace | Đo thời gian và quan hệ cha-con của thao tác |
+| Request ID | One request to one service | Identify a specific inbound invocation |
+| Correlation ID | One business flow or group of related operations | Find logs, messages, and audits for a workflow |
+| Trace ID | One distributed trace | Link spans across multiple services |
+| Span ID | One operation within a trace | Measure duration and parent-child relationship of the operation |
 
-Một request có thể có correlation ID và trace ID khác nhau. Khi hệ thống dùng OpenTelemetry hoặc agent tracing, nên để instrumentation quản lý trace context và propagation chuẩn. Không tự tạo `traceparent` tùy ý hoặc thay thế trace ID bằng correlation ID. Có thể ghi cả hai trong log nếu hệ thống quan sát hỗ trợ.
+A single request can have different correlation and trace IDs. When a system uses OpenTelemetry or a tracing agent, let instrumentation manage standard trace context and propagation. Do not fabricate arbitrary `traceparent` headers or replace trace IDs with correlation IDs. Both can be logged if the observability stack supports it.
 
-## 7. Truyền ngữ cảnh qua lời gọi dịch vụ khác
+## 7. Propagating Context Across Calls to Other Services
 
-Khi application service gọi một dịch vụ HTTP bên ngoài, trace context thường được instrumentation truyền tự động nếu client đã được cấu hình. Nếu hệ thống cần correlation ID nghiệp vụ, adapter có thể đưa mã đó vào header theo hợp đồng tích hợp.
+When an application service calls an external HTTP service, trace context is usually propagated automatically by instrumentation if the client is configured. If the system needs a business correlation ID, the adapter can include that ID in a header per the integration contract.
 
 ```java
 class ShippingClientAdapter {
@@ -224,13 +224,13 @@ class ShippingClientAdapter {
 }
 ```
 
-`CorrelationIdProvider` là một abstraction ở tầng tích hợp để đọc mã hiện tại theo cơ chế đã chọn. Ví dụ không minh họa cấu hình trace propagation; hãy để OpenTelemetry hoặc thư viện tương ứng xử lý `traceparent`. Không gửi access token, cookie, toàn bộ principal hoặc dữ liệu nhạy cảm trong header chỉ để “truyền context”. Nếu dịch vụ đích cần danh tính người dùng, thiết kế cơ chế ủy quyền hoặc service-to-service authentication riêng, có kiểm tra phạm vi và thời hạn.
+`CorrelationIdProvider` is an integration-layer abstraction for reading the current ID under the chosen mechanism. The example does not illustrate trace propagation configuration; let OpenTelemetry or the corresponding library handle `traceparent`. Do not send access tokens, cookies, full principals, or sensitive data in headers merely to "propagate context." If the target service needs user identity, design a dedicated delegation or service-to-service authentication mechanism with scope and expiration checks.
 
-## 8. Ngữ cảnh trong xử lý bất đồng bộ và message
+## 8. Context in Asynchronous Processing and Messaging
 
-Một request có thể phát message để xử lý sau. Khi đó thread của HTTP request đã kết thúc nhưng công việc phía sau vẫn cần biết sự kiện thuộc tenant nào, do actor nào khởi tạo và có correlation ID nào.
+A request may publish a message for later processing. By then the HTTP request thread has ended, yet the background work still needs to know which tenant the event belongs to, which actor initiated it, and which correlation ID it carries.
 
-Ví dụ metadata message:
+Example of message metadata:
 
 ```java
 public record MessageMetadata(
@@ -247,71 +247,71 @@ public record OrderPlacedEvent(
 ) {}
 ```
 
-`correlationId` liên kết các message cùng một quy trình; `causationId` có thể chỉ ra message hoặc thao tác trực tiếp tạo ra sự kiện này. Consumer khôi phục metadata từ message đã được broker và ứng dụng xác thực, rồi dùng nó cho audit, log, tenant scoping và các quyết định được phép. Không được mặc định mọi header message là đáng tin chỉ vì chúng tồn tại; quyền publish, nguồn phát và tính toàn vẹn message cần được bảo vệ.
+`correlationId` links messages in the same workflow; `causationId` can indicate the message or operation that directly caused this event. The consumer restores metadata from a message verified by the broker and application, then uses it for auditing, logging, tenant scoping, and permitted decisions. Never assume all message headers are trustworthy just because they exist; publishing permissions, origin, and message integrity must be protected.
 
-Trong consumer, actor ban đầu có thể chỉ là thông tin audit. Quyền thực thi công việc hiện tại thường thuộc service account của consumer. Nếu cần tiếp tục ủy quyền theo người dùng đã khởi tạo, phải có mô hình delegation rõ ràng và kiểm tra quyền phù hợp; không nên sao chép bearer token ban đầu vào message để dùng vô thời hạn.
+In a consumer, the originating actor may only be audit metadata. Permissions to execute the current job usually belong to the consumer's service account. If work must continue to be authorized on behalf of the initiating user, an explicit delegation model and appropriate permission checks are required; do not copy the original bearer token into a message for indefinite reuse.
 
-## 9. Cẩn trọng với ThreadLocal và tác vụ song song
+## 9. Caution with ThreadLocal and Parallel Tasks
 
-MDC, `SecurityContextHolder` và một số cơ chế request context thường dựa trên `ThreadLocal`. Chúng thuận tiện cho xử lý đồng bộ trên một thread, nhưng không tự động truyền sang thread khác, `@Async`, executor tùy chỉnh hoặc consumer message.
+MDC, `SecurityContextHolder`, and some request context mechanisms rely on `ThreadLocal`. They are convenient for synchronous processing on one thread, yet they do not automatically propagate to another thread, `@Async`, custom executors, or message consumers.
 
-Nếu dùng thread pool, thread được tái sử dụng. Không dọn context có thể khiến log của request sau mang correlation ID hoặc security context của request trước. Luôn đặt và dọn context trong `try/finally`. Với công việc bất đồng bộ, có thể:
+When a thread pool is used, threads are reused. Failing to clean up context can cause a subsequent request's logs to carry the previous request's correlation ID or security context. Always set and clean up context inside `try/finally`. For asynchronous work, you can:
 
-- Truyền một đối tượng context bất biến vào tác vụ hoặc message một cách tường minh.
-- Dùng `TaskDecorator` hoặc cơ chế context propagation được framework hỗ trợ để chụp context khi submit và khôi phục/dọn context khi chạy.
-- Dùng OpenTelemetry context propagation cho trace, thay vì tự sao chép các span ID.
+- Pass an immutable context object explicitly to the task or message.
+- Use a `TaskDecorator` or framework-supported context propagation mechanism to capture context on submission and restore/clean it up on execution.
+- Use OpenTelemetry context propagation for traces rather than copying span IDs manually.
 
-Ví dụ ý tưởng với tác vụ bất đồng bộ:
+Conceptual example for an asynchronous task:
 
 ```java
 ExecutionContext context = currentContext.snapshot();
 executor.execute(() -> processor.process(command, context));
 ```
 
-`ExecutionContext` cần là snapshot bất biến và chỉ chứa trường cần cho tác vụ. Đừng giữ nguyên `HttpServletRequest`, session hoặc đối tượng `Authentication` trong một tác vụ chạy lâu sau khi request đã kết thúc.
+`ExecutionContext` should be an immutable snapshot containing only fields needed for the task. Do not retain `HttpServletRequest`, sessions, or `Authentication` objects inside a long-running task after the request has ended.
 
-Với reactive pipeline, không nên giả định MDC dựa trên thread-local sẽ luôn đúng vì một luồng có thể đổi thread. Dùng cơ chế context của Reactor và bridge tương ứng với logging/tracing stack đang dùng.
+With reactive pipelines, do not assume thread-local-based MDC will always be accurate since a stream can switch threads. Use Reactor's context mechanism and the corresponding bridge for your logging/tracing stack.
 
-## 10. Bảo mật và quyền riêng tư khi truyền context
+## 10. Security and Privacy When Propagating Context
 
-Context có thể chứa dữ liệu nhạy cảm. Hãy áp dụng nguyên tắc tối thiểu:
+Context can contain sensitive data. Apply the principle of least privilege and data minimization:
 
-- Chỉ truyền user ID, tenant ID, locale hoặc scope thật sự cần thiết; không truyền toàn bộ token hay principal object qua mọi tầng.
-- Không ghi access token, session ID, mật khẩu, thông tin thanh toán hoặc dữ liệu cá nhân nhạy cảm vào MDC hay correlation header.
-- Correlation ID không phải bí mật và không phải bằng chứng xác thực. Người ngoài có thể biết hoặc tự tạo một mã hợp lệ về định dạng.
-- Xác minh tenant và quyền truy cập ở phía server; không tin user ID hoặc tenant ID do client tùy ý gửi.
-- Nếu có impersonation hoặc delegated access, lưu riêng actor khởi tạo và subject đang được đại diện để audit không nhập nhằng.
-- Giới hạn độ dài, ký tự và thời gian lưu của metadata để tránh log injection, dữ liệu rác và lưu giữ quá mức.
+- Only pass user ID, tenant ID, locale, or scopes that are truly needed; do not pass entire tokens or principal objects through every layer.
+- Do not record access tokens, session IDs, passwords, payment details, or sensitive personal data into MDC or correlation headers.
+- A correlation ID is not a secret and not proof of authentication. External parties may observe or fabricate a syntactically valid ID.
+- Verify tenant and access permissions on the server; do not trust client-supplied user IDs or tenant IDs.
+- If impersonation or delegated access exists, store the initiating actor and the acted-on subject separately so audits remain unambiguous.
+- Restrict the length, allowed characters, and retention period of metadata to prevent log injection, garbage data, and excessive retention.
 
-Log nên trả lời ai đã làm gì, trên tài nguyên nào và kết quả ra sao, nhưng không cần ghi mọi thuộc tính của context. Hãy dùng ID nội bộ hoặc giá trị đã che/mã hóa theo chính sách dữ liệu của tổ chức.
+Logs should answer who did what, on which resource, and with what outcome, without logging every attribute of the context. Use internal IDs or masked/hashed values according to the organization's data policy.
 
-## 11. Kiểm thử việc truyền context
+## 11. Testing Context Propagation
 
-Nên kiểm tra từng ranh giới thay vì chỉ kiểm tra filter:
+Test each boundary rather than only testing the filter:
 
-- **Controller test:** xác minh principal đã xác thực được chuyển thành `ActorContext` đúng; giá trị user hoặc tenant giả mạo trong request không ghi đè principal.
-- **Application test:** xác minh actor và tenant được chuyển đúng cho policy/repository, use case từ chối thao tác không có quyền và vẫn thực thi quy tắc miền.
-- **Repository integration test:** xác minh truy vấn tenant không trả hoặc sửa dữ liệu của tenant khác.
-- **Filter test:** xác minh correlation ID hợp lệ được giữ theo chính sách, mã thiếu hoặc sai định dạng được tạo mới, response header được đặt và MDC được dọn cả khi có exception.
-- **Async/message test:** xác minh metadata cần thiết được ghi vào message, consumer khôi phục đúng context và không rò rỉ context giữa hai tác vụ chạy trên cùng thread.
-- **Tracing test hoặc quan sát tích hợp:** xác minh trace context được truyền qua HTTP client hoặc message broker bằng instrumentation đã cấu hình.
+- **Controller test:** Verify the authenticated principal is converted into the right `ActorContext`; spoofed user or tenant values in the request do not override the principal.
+- **Application test:** Verify actor and tenant are passed properly to policies/repositories, the use case rejects unauthorized actions, and domain rules still hold.
+- **Repository integration test:** Verify tenant-scoped queries do not return or modify another tenant's data.
+- **Filter test:** Verify valid correlation IDs are preserved per policy, missing or malformed IDs are regenerated, the response header is set, and MDC is cleaned up even when an exception occurs.
+- **Async/message test:** Verify required metadata is written to messages, the consumer restores context properly, and context does not leak between two tasks running on the same thread.
+- **Tracing or integration observability test:** Verify trace context is propagated across HTTP clients or message brokers via configured instrumentation.
 
-Một test quan trọng là chạy hai tác vụ liên tiếp trên cùng executor thread với hai correlation ID khác nhau và xác minh tác vụ thứ hai không nhìn thấy ID của tác vụ thứ nhất.
+One important test is running two consecutive tasks on the same executor thread with two different correlation IDs and verifying that the second task never sees the first task's ID.
 
-## 12. Checklist thiết kế
+## 12. Design Checklist
 
-Khi thiết kế việc truyền context qua các tầng, hãy hỏi:
+When designing context propagation across layers, ask:
 
-1. Actor là user, service hay system? Danh tính đến từ bước xác thực nào?
-2. Tenant hoặc phạm vi dữ liệu được xác minh ra sao, và tầng dữ liệu áp dụng điều kiện đó ở đâu?
-3. Use case nào thực sự cần actor hoặc context? Có thể truyền tường minh bằng command/query không?
-4. Correlation ID được tạo, kiểm tra, trả về và truyền tiếp theo quy tắc nào?
-5. Trace ID/span ID được quản lý bằng instrumentation chuẩn nào?
-6. Khi gọi HTTP, phát message hoặc chạy async, context nào cần được truyền và context nào cần được tạo mới?
-7. Có cơ chế dọn ThreadLocal/MDC và khôi phục context an toàn khi dùng thread pool không?
-8. Có dữ liệu nhạy cảm hoặc quyền nào đang bị truyền quá rộng hay ghi vào log không?
-9. Kiểm thử đã bao phủ cả đường thành công, lỗi và tác vụ bất đồng bộ chưa?
+1. Is the actor a user, service, or system? Which authentication step provides its identity?
+2. How is the tenant or data scope verified, and where does the data layer enforce that condition?
+3. Which use cases genuinely need the actor or context? Can it be passed explicitly via command/query?
+4. Under what rules are correlation IDs generated, validated, returned, and propagated?
+5. Which standard instrumentation manages trace ID/span ID?
+6. When making HTTP calls, publishing messages, or running async tasks, which context must be propagated and which must be created anew?
+7. Is there a mechanism to clean up `ThreadLocal`/MDC and restore context safely when using thread pools?
+8. Is any sensitive data or permission being passed too broadly or written into logs?
+9. Do tests cover success paths, failure paths, and asynchronous tasks?
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Định danh actor cho biết ai hoặc thành phần nào khởi tạo hành động; execution context cung cấp phạm vi như tenant; correlation ID liên kết log và message của một luồng xử lý. Hãy lấy danh tính từ nguồn đã xác thực, xác minh tenant ở phía server và truyền những thông tin use case cần qua hợp đồng có kiểu. Correlation ID có thể được đặt trong MDC để hỗ trợ log đồng bộ, nhưng phải dọn trong `finally`; với async và message, hãy truyền snapshot metadata tường minh hoặc dùng cơ chế context propagation phù hợp. Distributed trace có trace ID/span ID riêng và nên được quản lý bằng chuẩn instrumentation. Không dùng correlation ID để cấp quyền, không truyền token hoặc principal quá rộng và kiểm thử việc truyền context qua từng ranh giới.
+Actor identity states who or what component initiated an action; execution context provides scope such as tenant; correlation ID links logs and messages belonging to a processing flow. Obtain identity from an authenticated source, verify the tenant on the server, and pass what the use case needs via typed contracts. Correlation IDs can be stored in MDC to support synchronous logging, provided they are cleaned up in `finally`; for async and messaging, pass an explicit metadata snapshot or use appropriate context propagation. Distributed traces have their own trace ID/span ID and should be managed by standard instrumentation. Never use a correlation ID to grant permissions, avoid passing tokens or principals too broadly, and test context propagation across each boundary.

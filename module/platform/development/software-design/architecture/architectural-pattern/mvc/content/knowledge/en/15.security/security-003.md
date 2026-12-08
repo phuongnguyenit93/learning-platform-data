@@ -1,66 +1,66 @@
-# Phân quyền theo hành động và theo đối tượng nghiệp vụ
+# Action-Level and Business-Object Authorization
 
-## 1. Vì sao MVC cần phân quyền ở nhiều mức?
+## 1. Why Does MVC Need Multi-Level Authorization?
 
-Trong ứng dụng Model–View–Controller, Controller tiếp nhận request và điều phối nghiệp vụ; Model biểu diễn trạng thái và quy tắc miền; View trình bày dữ liệu cùng những thao tác người dùng có thể thực hiện. Tuy nhiên, việc một người dùng đã đăng nhập không có nghĩa họ được phép thực hiện mọi hành động hoặc truy cập mọi đối tượng.
+In a Model–View–Controller application, the Controller receives requests and coordinates business workflows; the Model represents domain state and rules; the View presents data along with actions the user may take. However, simply being logged in does not mean a user is allowed to perform every action or access every object.
 
-Ví dụ trong hệ thống quản lý sách, một nhân viên có thể được phép xem danh sách sách, nhưng chỉ được sửa những cuốn sách thuộc chi nhánh của mình. Một quản lý có thể sửa sách trong toàn chi nhánh; quản trị viên có thể lưu trữ hoặc xóa sách. Quyền còn có thể phụ thuộc trạng thái sách: chỉ sách ở trạng thái nháp mới được chỉnh sửa.
+For example, in a book management system, a staff member may be permitted to view the book list, yet only allowed to edit books belonging to their own branch. A manager can edit books across the entire branch; an administrator can archive or delete books. Permissions may also depend on book state: only books in draft state can be edited.
 
-Vì vậy, cần kiểm tra ít nhất hai câu hỏi:
+Therefore, at least two questions must be checked:
 
-- **Người dùng có được phép thực hiện hành động này không?** Ví dụ quyền `BOOK_EDIT`, `BOOK_DELETE` hoặc `BOOK_PUBLISH`.
-- **Người dùng có được phép thực hiện hành động đó trên đối tượng cụ thể này không?** Ví dụ chỉ chủ sở hữu hoặc nhân viên cùng tenant/chi nhánh mới được sửa cuốn sách.
+- **Is the user allowed to perform this action?** For example, permission `BOOK_EDIT`, `BOOK_DELETE`, or `BOOK_PUBLISH`.
+- **Is the user allowed to perform that action on this specific object?** For example, only the owner or staff within the same tenant/branch may edit the book.
 
-Trong một số hệ thống, quyết định còn phụ thuộc thuộc tính và ngữ cảnh như trạng thái tài nguyên, đơn vị tổ chức, thời gian, mức phân loại dữ liệu hoặc quan hệ giữa người dùng và đối tượng. Phân quyền cần được thực thi ở phía server tại ranh giới nghiệp vụ và dữ liệu; giao diện chỉ phản ánh các hành động được phép để hỗ trợ trải nghiệm.
+In some systems, decisions also depend on attributes and context such as resource state, organizational unit, time, data classification level, or relationship between the user and the object. Authorization must be enforced server-side at business and data boundaries; the UI merely reflects permitted actions to support user experience.
 
-## 2. Phân biệt xác thực và phân quyền
+## 2. Distinguishing Authentication and Authorization
 
-**Xác thực (authentication)** trả lời câu hỏi “người gửi request là ai?”. Ứng dụng xác minh danh tính qua session, token, chứng thư hoặc cơ chế phù hợp.
+**Authentication** answers the question "who is sending the request?". The application verifies identity via session, token, certificate, or another appropriate mechanism.
 
-**Phân quyền (authorization)** trả lời câu hỏi “danh tính này được phép làm gì, trên tài nguyên nào, trong điều kiện nào?”. Xác thực thành công chỉ cung cấp danh tính và thông tin quyền để hệ thống ra quyết định; nó không tự cấp quyền truy cập mọi tài nguyên.
+**Authorization** answers the question "what is this identity allowed to do, on which resource, under what conditions?". Successful authentication only supplies the identity and permission claims for the system to make decisions; it does not grant access to every resource.
 
-Ví dụ:
+Examples:
 
-- Người chưa đăng nhập gửi request đến trang quản lý: ứng dụng yêu cầu xác thực.
-- Người dùng đã đăng nhập nhưng không có quyền `BOOK_EDIT`: ứng dụng từ chối hành động sửa sách.
-- Người dùng có quyền sửa sách nói chung nhưng đang truy cập sách thuộc tenant khác: ứng dụng từ chối truy cập đối tượng đó.
-- Người dùng có quyền sửa đúng cuốn sách nhưng sách đã được xuất bản và quy tắc miền không cho sửa nội dung: đây có thể là xung đột trạng thái nghiệp vụ, không phải thiếu quyền danh tính.
+- An unauthenticated user requests the management page: the application requires authentication.
+- A logged-in user lacks `BOOK_EDIT` permission: the application denies the edit book action.
+- A user has general book-editing permission but accesses a book belonging to another tenant: the application denies access to that object.
+- A user has permission to edit that specific book, but the book is already published and domain rules prohibit content edits: this may be a business state conflict rather than missing identity permissions.
 
-Không nên gộp mọi trường hợp từ chối thành một lỗi duy nhất. Xác thực, phân quyền đối tượng và quy tắc trạng thái có ngữ nghĩa khác nhau, nên cần phản hồi và log phù hợp.
+Do not collapse all denial cases into a single error. Authentication, object-level authorization, and state rules carry distinct semantics and require appropriate responses and logging.
 
-## 3. Phân quyền theo hành động (Action-Level Authorization)
+## 3. Action-Level Authorization
 
-Phân quyền theo hành động xác định một người dùng hoặc nhóm người dùng được phép thực hiện loại thao tác nào. Một số quyền thường gặp:
+Action-level authorization determines which types of operations a user or group of users is permitted to perform. Common permissions include:
 
-| Permission | Hành động |
+| Permission | Action |
 |---|---|
-| `BOOK_VIEW` | Xem thông tin sách |
-| `BOOK_CREATE` | Tạo sách mới |
-| `BOOK_EDIT` | Chỉnh sửa thông tin sách |
-| `BOOK_DELETE` | Xóa hoặc yêu cầu xóa sách |
-| `BOOK_PUBLISH` | Xuất bản sách |
-| `BOOK_EXPORT` | Xuất dữ liệu sách |
+| `BOOK_VIEW` | View book details |
+| `BOOK_CREATE` | Create a new book |
+| `BOOK_EDIT` | Edit book information |
+| `BOOK_DELETE` | Delete or request deletion of a book |
+| `BOOK_PUBLISH` | Publish a book |
+| `BOOK_EXPORT` | Export book data |
 
-Quyền nên mô tả hành động nghiệp vụ rõ ràng. Một quyền quá rộng như `ADMIN_ACCESS` có thể tiện lúc đầu nhưng khó áp dụng nguyên tắc quyền tối thiểu (least privilege). Một quyền quá vụn cũng làm hệ thống khó quản lý. Hãy chọn mức hạt phù hợp với use case và chính sách tổ chức.
+Permissions should describe clear business actions. An overly broad permission like `ADMIN_ACCESS` may seem convenient initially but makes applying the principle of least privilege difficult. Overly granular permissions can also make the system hard to manage. Choose granularity suited to the use cases and organizational policy.
 
-### Role và permission
+### Roles and Permissions
 
-Role-Based Access Control (RBAC) gom các permission thành vai trò. Ví dụ:
+Role-Based Access Control (RBAC) groups permissions into roles. For example:
 
-| Role | Permission có thể được cấp |
+| Role | Grantable Permissions |
 |---|---|
 | `LIBRARIAN` | `BOOK_VIEW`, `BOOK_CREATE`, `BOOK_EDIT` |
-| `BRANCH_MANAGER` | Các quyền trên và `BOOK_DELETE`, `BOOK_EXPORT` trong phạm vi chi nhánh |
+| `BRANCH_MANAGER` | The above permissions plus `BOOK_DELETE`, `BOOK_EXPORT` within the branch scope |
 | `PUBLISHER` | `BOOK_VIEW`, `BOOK_PUBLISH` |
-| `AUDITOR` | `BOOK_VIEW`, `BOOK_EXPORT` ở chế độ chỉ đọc |
+| `AUDITOR` | `BOOK_VIEW`, `BOOK_EXPORT` in read-only mode |
 
-Role giúp quản trị quyền theo công việc. Trong mã ứng dụng, kiểm tra permission cụ thể thường linh hoạt hơn kiểm tra tên role ở mọi nơi. Khi một người dùng có nhiều role, quyền hiệu lực thường là tập hợp permission được cấp theo chính sách.
+Roles simplify administering permissions by job function. In application code, checking specific permissions is often more flexible than checking role names everywhere. When a user holds multiple roles, effective permissions are typically the union of granted permissions per policy.
 
-Không mặc định rằng tên role là bằng chứng cho quyền trên mọi tài nguyên. `BRANCH_MANAGER` có thể có quyền sửa sách trong chi nhánh của mình nhưng không có quyền sửa sách của chi nhánh khác. Phạm vi đối tượng cần được kiểm tra riêng.
+Never assume a role name proves permission on all resources. A `BRANCH_MANAGER` may hold permission to edit books in their own branch but not in another branch. Object scope must be checked separately.
 
-### Kiểm tra permission trong Spring Security
+### Checking Permissions in Spring Security
 
-Spring Security có thể kiểm tra authority ở tầng request hoặc method. Ví dụ cấu hình request-level:
+Spring Security can enforce authorities at the request or method layer. Example request-level configuration:
 
 ~~~java
 @Bean
@@ -78,67 +78,67 @@ SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Đây là ví dụ rút gọn; ứng dụng cần cấu hình cơ chế xác thực và CSRF phù hợp. `hasAuthority` so khớp chính xác tên authority. `hasRole("ADMIN")` trong Spring Security thường kiểm tra authority có tiền tố `ROLE_`, ví dụ `ROLE_ADMIN`.
+This is an abbreviated example; the application must configure authentication and CSRF appropriately. `hasAuthority` matches the exact authority name. `hasRole("ADMIN")` in Spring Security typically checks for an authority prefixed with `ROLE_`, such as `ROLE_ADMIN`.
 
-Request-level authorization là lớp bảo vệ sớm cho nhóm endpoint. Nó chưa trả lời người dùng có được sửa cuốn sách có ID cụ thể hay không. Một endpoint `PUT /books/{id}` có thể được phép ở mức hành động nhưng vẫn phải kiểm tra quyền đối với bản ghi được yêu cầu.
+Request-level authorization provides an early line of defense for groups of endpoints. It does not yet answer whether the user may edit a book with a specific ID. An endpoint `PUT /books/{id}` may pass action-level checks and still need permission checks against the requested record.
 
-## 4. Phân quyền theo đối tượng nghiệp vụ (Object-Level Authorization)
+## 4. Object-Level Authorization
 
-Phân quyền theo đối tượng xác định người dùng có được truy cập hoặc thực hiện hành động trên một tài nguyên cụ thể hay không. Một đối tượng có thể là sách, đơn hàng, hồ sơ, hóa đơn, tài liệu hoặc bản ghi thuộc một tenant.
+Object-level authorization determines whether a user may access or act upon a specific resource. An object may be a book, order, record, invoice, document, or tenant-scoped entity.
 
-Quyết định thường dựa trên:
+Decisions typically rely on:
 
-- **Chủ sở hữu:** người tạo hoặc chủ sở hữu có quyền đọc/sửa đối tượng.
-- **Phạm vi tổ chức:** người dùng chỉ thao tác trên dữ liệu thuộc tenant, chi nhánh hoặc phòng ban của mình.
-- **Quan hệ:** người được giao xử lý hồ sơ, thành viên của dự án hoặc người tham gia giao dịch có quyền phù hợp.
-- **Thuộc tính:** mức phân loại, trạng thái, thời gian hiệu lực hoặc loại dữ liệu.
-- **Hành động:** cùng một người có thể được xem nhưng không được sửa, xóa hoặc xuất đối tượng.
+- **Ownership:** the creator or owner has read/edit access to the object.
+- **Organizational scope:** users act only on data belonging to their tenant, branch, or department.
+- **Relationship:** an assignee, project member, or transaction participant holds appropriate permissions.
+- **Attributes:** classification level, status, validity window, or data type.
+- **Action:** the same person may view an object without being allowed to edit, delete, or export it.
 
-Ví dụ, nhân viên A có `BOOK_EDIT` nhưng chỉ được sửa sách thuộc chi nhánh A. Nhân viên B cũng có cùng permission nhưng không thể sửa sách thuộc chi nhánh A. Quyền hành động giống nhau, quyết định trên từng đối tượng khác nhau.
+For example, employee A has `BOOK_EDIT` but may only edit books in branch A. Employee B holds the same permission yet cannot edit books in branch A. Action permissions are identical; decisions on specific objects differ.
 
-### Ma trận quyết định
+### Decision Matrix
 
-| Người dùng | Hành động | Đối tượng | Kết quả ví dụ |
+| User | Action | Object | Example Outcome |
 |---|---|---|---|
-| Nhân viên chi nhánh A | Xem | Sách chi nhánh A | Cho phép |
-| Nhân viên chi nhánh A | Sửa | Sách chi nhánh A do người khác tạo | Theo policy chi nhánh; có thể cho phép |
-| Nhân viên chi nhánh A | Sửa | Sách chi nhánh B | Từ chối |
-| Chủ sở hữu sách | Sửa | Sách của mình đang ở trạng thái nháp | Cho phép nếu có permission hành động |
-| Chủ sở hữu sách | Sửa | Sách đã xuất bản và bị khóa chỉnh sửa | Từ chối theo quy tắc trạng thái |
-| Người chỉ có quyền xem | Xóa | Bất kỳ sách nào | Từ chối |
+| Branch A employee | View | Branch A book | Allowed |
+| Branch A employee | Edit | Branch A book created by another user | Per branch policy; may be allowed |
+| Branch A employee | Edit | Branch B book | Denied |
+| Book owner | Edit | Own book in draft state | Allowed if action permission is held |
+| Book owner | Edit | Published book locked from editing | Denied per state rule |
+| View-only user | Delete | Any book | Denied |
 
-Ma trận là ví dụ chính sách. Quy tắc cụ thể phải xuất phát từ yêu cầu nghiệp vụ và được áp dụng thống nhất trong Service, query và API.
+The matrix is an example policy. Specific rules must derive from business requirements and be enforced uniformly across Services, queries, and APIs.
 
-## 5. RBAC, ABAC và phân quyền theo quan hệ
+## 5. RBAC, ABAC, and Relationship-Based Authorization
 
-Ba cách tiếp cận thường được kết hợp:
+Three approaches are commonly combined:
 
-**RBAC (Role-Based Access Control):** quyền được gom theo role. Ví dụ `LIBRARIAN` có `BOOK_VIEW` và `BOOK_EDIT`. RBAC dễ quản lý khi quyền gắn với chức năng công việc tương đối ổn định.
+**RBAC (Role-Based Access Control):** permissions are grouped by role. For example, `LIBRARIAN` holds `BOOK_VIEW` and `BOOK_EDIT`. RBAC is easy to administer when permissions align with relatively stable job functions.
 
-**ABAC (Attribute-Based Access Control):** quyết định dựa trên thuộc tính của subject, resource, action và môi trường. Ví dụ cho phép sửa nếu `user.branchId == book.branchId`, `book.status == DRAFT` và request nằm trong giờ làm việc được quy định. ABAC phù hợp khi chính sách phụ thuộc nhiều thuộc tính.
+**ABAC (Attribute-Based Access Control):** decisions are based on attributes of the subject, resource, action, and environment. For instance, allow editing if `user.branchId == book.branchId`, `book.status == DRAFT`, and the request occurs within designated working hours. ABAC fits policies dependent on multiple attributes.
 
-**Relationship-Based Access Control (ReBAC):** quyết định dựa trên quan hệ giữa người dùng và tài nguyên. Ví dụ người dùng là chủ sở hữu, thành viên dự án, người được giao xử lý hoặc người quản lý của chủ sở hữu.
+**Relationship-Based Access Control (ReBAC):** decisions depend on the relationship between the user and the resource. For instance, the user is the owner, a project member, an assignee, or the owner's manager.
 
-Trong hệ thống thực tế, có thể dùng RBAC để xác định quyền hành động cơ bản, ABAC để giới hạn theo tenant/trạng thái và quan hệ sở hữu để quyết định quyền trên từng bản ghi. Không nhất thiết phải triển khai một policy engine phức tạp nếu vài điều kiện rõ ràng trong Service đã đáp ứng yêu cầu.
+In real systems, RBAC can establish baseline action permissions, ABAC can constrain by tenant/status, and ownership relationships can determine access to individual records. You do not need a complex policy engine if a few clear conditions in a Service satisfy requirements.
 
-## 6. Thực thi phân quyền ở đúng tầng MVC
+## 6. Enforcing Authorization in the Right MVC Layer
 
-Không nên chỉ kiểm tra quyền ở một nơi duy nhất nếu có nhiều đường truy cập vào cùng use case. Các lớp thường phối hợp như sau:
+Do not enforce permissions in only one place if multiple paths reach the same use case. Layers typically collaborate as follows:
 
-| Tầng | Trách nhiệm phân quyền |
+| Layer | Authorization Responsibility |
 |---|---|
-| Security filter / request mapping | Chặn sớm nhóm endpoint hoặc HTTP method cần authority |
-| Controller | Điều phối request; có thể chuẩn bị thông tin hành động được phép để View hiển thị |
-| Application Service | Bảo vệ use case và kiểm tra quyền thực hiện hành động |
-| Object policy / Domain policy | Kiểm tra quan hệ người dùng với đối tượng và điều kiện nghiệp vụ liên quan |
-| Repository/query | Giới hạn dữ liệu theo tenant, chủ sở hữu hoặc phạm vi được phép |
-| View | Ẩn/hiện nút hoặc liên kết để giao diện dễ hiểu; không phải ranh giới bảo mật |
+| Security filter / request mapping | Block groups of endpoints or HTTP methods needing an authority early |
+| Controller | Coordinate requests; may prepare permitted-action flags for the View |
+| Application Service | Protect the use case and check permission to perform the action |
+| Object policy / Domain policy | Check user-to-object relationship and related business conditions |
+| Repository/query | Scope data by tenant, owner, or allowed boundary |
+| View | Show/hide buttons or links for usability; not a security boundary |
 
-Điểm thực thi quan trọng nhất là nơi mọi đường gọi use case phải đi qua. Nếu một Service có thể được gọi từ Controller, API khác hoặc tác vụ nền, phân quyền chỉ nằm trong một Controller là không đủ. Cần bảo vệ ở Service hoặc một lớp application policy được mọi đường gọi sử dụng.
+The most critical enforcement point is where every invocation path into the use case must pass. If a Service can be called from a Controller, another API, or a background job, checking permissions only inside one Controller is insufficient. Enforce checks in the Service or an application policy shared by all callers.
 
-### Ví dụ policy cho sách
+### Book Policy Example
 
-Giả sử mỗi sách có `ownerId` và `tenantId`. Người dùng cần authority `BOOK_EDIT`; ngoài ra họ phải là chủ sở hữu hoặc có quyền chỉnh sửa mọi sách trong tenant.
+Suppose each book has `ownerId` and `tenantId`. The user needs authority `BOOK_EDIT`; additionally, they must be the owner or hold permission to edit any book within the tenant.
 
 ~~~java
 import java.util.Set;
@@ -156,7 +156,7 @@ public record Actor(
 
 public class BookAccessDeniedException extends RuntimeException {
     public BookAccessDeniedException() {
-        super("Không được phép thực hiện hành động trên sách này");
+        super("Not permitted to perform this action on this book");
     }
 }
 
@@ -183,9 +183,9 @@ public class BookAuthorizationPolicy {
 }
 ~~~
 
-Ví dụ giả định `Book` có `tenantId()` và `ownerId()`, đồng thời policy được đăng ký thành bean để tiêm vào Service. `BookAccessDeniedException` là ngoại lệ của ứng dụng; lớp web ánh xạ nó thành `403 Forbidden` mà không buộc Domain Model phụ thuộc Spring Security. Policy chỉ quyết định quyền trên đối tượng; quyền hành động `BOOK_EDIT` được kiểm tra riêng. Nếu người dùng có quyền hành động nhưng không thuộc tenant hoặc không có quan hệ phù hợp với sách, policy từ chối.
+The example assumes `Book` exposes `tenantId()` and `ownerId()`, and the policy is registered as a bean injected into the Service. `BookAccessDeniedException` is an application exception; the web layer maps it to `403 Forbidden` without forcing the Domain Model to depend on Spring Security. The policy decides object-level permission only; the `BOOK_EDIT` action permission is checked separately. Even if the user has the action permission, if they belong to a different tenant or lack the required relationship to the book, the policy denies access.
 
-### Bảo vệ use case trong Service
+### Protecting the Use Case in the Service
 
 ~~~java
 @Service
@@ -217,15 +217,15 @@ public class BookApplicationService {
 }
 ~~~
 
-Ví dụ giả định `CurrentActor` lấy danh tính từ security context đã xác thực, không lấy `userId` hoặc `tenantId` từ request body. `findByIdAndTenantId` giới hạn truy vấn theo tenant hiện tại; nếu bản ghi thuộc tenant khác, ứng dụng có thể trả `404` để không tiết lộ sự tồn tại của nó. `@PreAuthorize` cần được bật bằng `@EnableMethodSecurity` và lời gọi phải đi qua Spring proxy; self-invocation trong cùng bean có thể bỏ qua method interceptor.
+The example assumes `CurrentActor` obtains identity from the authenticated security context rather than reading `userId` or `tenantId` from the request body. `findByIdAndTenantId` scopes the query to the current tenant; if a record belongs to another tenant, the application can return `404` to avoid disclosing its existence. `@PreAuthorize` must be enabled via `@EnableMethodSecurity` and calls must pass through the Spring proxy; self-invocation within the same bean can bypass the method interceptor.
 
-Phương thức `rename` thực hiện kiểm tra object policy sau khi tải đối tượng trong transaction. Hành vi `book.rename` vẫn phải bảo vệ invariant của miền, chẳng hạn không cho sửa sách đã bị khóa. Nếu người dùng được phép truy cập sách nhưng hành động không hợp lệ do trạng thái, đó là lỗi nghiệp vụ và nên được biểu diễn riêng với lỗi thiếu quyền.
+The `rename` method performs the object policy check after loading the object inside the transaction. `book.rename` must still uphold domain invariants, such as disallowing edits on locked books. If the user is authorized to access the book but the action is invalid due to state, that is a business error and should be represented separately from missing permissions.
 
-## 7. Giới hạn truy vấn dữ liệu theo quyền
+## 7. Scoping Data Queries by Permission
 
-Phân quyền không chỉ áp dụng cho thao tác cập nhật. Các truy vấn đọc cũng có thể làm lộ dữ liệu nếu lấy mọi bản ghi rồi chỉ ẩn một phần trên View.
+Authorization does not apply only to write operations. Read queries can also leak data if all records are fetched and only partially hidden in the View.
 
-Ví dụ, thay vì:
+For example, instead of:
 
 ~~~java
 List<Book> books = repository.findAll();
@@ -234,7 +234,7 @@ return books.stream()
         .toList();
 ~~~
 
-có thể giới hạn ngay ở truy vấn:
+you can scope directly in the query:
 
 ~~~java
 List<Book> books = repository.findVisibleTo(
@@ -243,38 +243,38 @@ List<Book> books = repository.findVisibleTo(
         actor.authorities());
 ~~~
 
-Đây là ví dụ hợp đồng repository; cách biểu diễn policy trong SQL/JPQL phụ thuộc mô hình dữ liệu. Lọc ở tầng truy vấn giúp tránh tải và vô tình trả dữ liệu ngoài phạm vi. Với chính sách phức tạp, cần bảo đảm điều kiện truy vấn phản ánh đúng policy trung tâm, tránh hai bản triển khai bị lệch nhau.
+This illustrates a repository contract; how the policy is expressed in SQL/JPQL depends on the data model. Filtering at the query layer avoids fetching and accidentally returning out-of-scope data. For complex policies, ensure query predicates match the central policy so two implementations do not diverge.
 
-Với thao tác theo lô như export, delete nhiều bản ghi hoặc cập nhật hàng loạt, phải áp dụng cùng giới hạn đối tượng cho toàn bộ tập dữ liệu. Không tin danh sách ID do client gửi lên; mỗi ID phải được kiểm tra quyền và phạm vi tenant.
+For batch operations such as exports, multi-record deletions, or bulk updates, enforce the exact same object restrictions across the entire target set. Never trust an ID list supplied by the client; every ID must pass permission and tenant scope checks.
 
-## 8. Ngăn IDOR và truy cập trực tiếp bằng ID
+## 8. Preventing IDOR and Direct Access by ID
 
-Insecure Direct Object Reference (IDOR) xảy ra khi ứng dụng dùng một ID do client cung cấp để truy cập đối tượng mà không kiểm tra người dùng có quyền trên đối tượng đó hay không.
+Insecure Direct Object Reference (IDOR) occurs when an application uses a client-supplied ID to access an object without verifying whether the user is authorized for that object.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /orders/10025
 ~~~
 
-Nếu người dùng thay ID thành `10026` và server trả đơn hàng của người khác chỉ vì ID tồn tại, endpoint có lỗ hổng IDOR. UUID khó đoán hơn số tăng tuần tự nhưng không phải biện pháp phân quyền. Client có thể nhận ID từ log, liên kết, dữ liệu chia sẻ hoặc một nguồn khác.
+If the user changes the ID to `10026` and the server returns someone else's order simply because the ID exists, the endpoint has an IDOR vulnerability. UUIDs are harder to guess than sequential integers, yet they are not an authorization mechanism. Clients can obtain IDs from logs, links, shared data, or other sources.
 
-Để ngăn IDOR:
+To prevent IDOR:
 
-- Xác thực người dùng ở mọi request cần bảo vệ.
-- Truy vấn tài nguyên trong phạm vi tenant/owner được phép khi có thể.
-- Kiểm tra quyền trên đúng đối tượng trước khi đọc hoặc thay đổi dữ liệu.
-- Áp dụng kiểm tra cho cả endpoint đọc, cập nhật, xóa, download, export và API phụ.
-- Không dựa vào việc ẩn ID, nút bấm hoặc URL trong View.
-- Kiểm thử bằng cách thay ID của đối tượng sang ID thuộc người dùng/tenant khác.
+- Authenticate the user on every protected request.
+- Query resources within the permitted tenant/owner scope whenever possible.
+- Check permission on the exact object before reading or mutating data.
+- Enforce checks across read, update, delete, download, export, and auxiliary APIs.
+- Do not rely on hiding IDs, buttons, or URLs in the View.
+- Test by substituting object IDs belonging to other users or tenants.
 
-Chính sách có thể trả `404` cho tài nguyên ngoài phạm vi để tránh tiết lộ sự tồn tại, hoặc `403` khi hệ thống chủ đích công khai tài nguyên tồn tại nhưng người gọi không có quyền. Chọn một quy ước nhất quán theo yêu cầu bảo mật.
+Policy may return `404` for out-of-scope resources to avoid revealing existence, or `403` when the system intentionally indicates a resource exists without caller access. Pick one consistent convention per security requirements.
 
-## 9. Phân quyền theo trạng thái nghiệp vụ
+## 9. Authorization vs. Business State Rules
 
-Quyền hành động và trạng thái đối tượng cần được xét riêng. Ví dụ người dùng có quyền `BOOK_PUBLISH`, nhưng một cuốn sách chỉ được xuất bản khi đã qua kiểm duyệt và có đủ metadata.
+Action permissions and object state must be evaluated separately. For example, a user holds `BOOK_PUBLISH`, yet a book can only be published after review and with complete metadata.
 
-Policy có thể xác định người dùng có quyền xuất bản cuốn sách thuộc phạm vi của họ; Model hoặc Service tiếp tục kiểm tra trạng thái và invariant trước khi chuyển trạng thái.
+The policy determines whether the user is permitted to publish books within their scope; the Model or Service continues checking state and invariants before transitioning state.
 
 ~~~java
 @PreAuthorize("hasAuthority('BOOK_PUBLISH')")
@@ -290,11 +290,11 @@ public void publish(UUID id) {
 }
 ~~~
 
-`book.publish()` cần tự kiểm tra điều kiện miền như sách đang ở trạng thái `REVIEWED`. Nếu điều kiện không đạt, nó phát sinh lỗi nghiệp vụ phù hợp. Người dùng thiếu authority hoặc không có quan hệ với đối tượng bị từ chối bởi authorization policy. Phân biệt này giúp giao diện đưa ra thông báo đúng và log không nhầm lỗi quyền với lỗi trạng thái.
+`book.publish()` must itself verify domain preconditions such as the book being in `REVIEWED` state. If preconditions fail, it raises an appropriate business exception. A user lacking the authority or object relationship is rejected by the authorization policy. Maintaining this distinction keeps UI messages accurate and prevents logs from conflating authorization errors with state conflicts.
 
-## 10. Hiển thị hành động được phép trên View
+## 10. Displaying Permitted Actions in the View
 
-View có thể nhận một tập hành động được phép để quyết định hiển thị nút:
+The View can receive a set of permitted action flags to decide which buttons to render:
 
 ~~~java
 public record BookDetailView(
@@ -307,88 +307,88 @@ public record BookDetailView(
 ) {}
 ~~~
 
-Controller hoặc mapper tính các cờ này từ cùng policy dùng ở tầng application. Template có thể hiển thị:
+The Controller or mapper computes these flags using the same policy enforced in the application layer. The template can render:
 
 ~~~html
 <a th:if="${book.canEdit}"
-   th:href="@{/books/{id}/edit(id=${book.id})}">Chỉnh sửa</a>
+   th:href="@{/books/{id}/edit(id=${book.id})}">Edit</a>
 
 <form th:if="${book.canDelete}"
       th:action="@{/books/{id}(id=${book.id})}"
       method="post">
   <input type="hidden" name="_method" value="delete" />
-  <button type="submit">Xóa sách</button>
+  <button type="submit">Delete book</button>
 </form>
 ~~~
 
-Đây chỉ là cách cải thiện trải nghiệm. Người dùng có thể tự tạo request hoặc sửa HTML trong trình duyệt. Endpoint xử lý `PUT`, `POST` hoặc `DELETE` vẫn phải kiểm tra quyền hành động và quyền trên đối tượng. Không dùng `canEdit` từ form gửi lại như bằng chứng phân quyền.
+This serves solely to improve user experience. Users can craft requests manually or edit HTML in the browser. Endpoints handling `PUT`, `POST`, or `DELETE` must still verify both action and object-level permissions. Never accept `canEdit` sent back from a form as proof of authorization.
 
-## 11. Phân biệt 401, 403 và 404
+## 11. Distinguishing 401, 403, and 404
 
-Phản hồi HTTP nên phản ánh chính sách truy cập:
+HTTP responses should reflect the access policy:
 
-| Status | Ý nghĩa thường dùng | Ví dụ |
+| Status | Common Meaning | Example |
 |---|---|---|
-| `401 Unauthorized` | Request chưa có danh tính được xác thực hợp lệ | Session hết hạn hoặc bearer token thiếu/sai |
-| `403 Forbidden` | Đã xác thực nhưng không được phép thực hiện hành động | Người dùng thiếu `BOOK_DELETE` |
-| `404 Not Found` | Tài nguyên không tồn tại hoặc được cố ý che giấu vì người gọi không có quyền biết | ID không thuộc tenant hiện tại |
+| `401 Unauthorized` | Request lacks a valid authenticated identity | Expired session or missing/invalid bearer token |
+| `403 Forbidden` | Authenticated but not allowed to perform the action | User lacks `BOOK_DELETE` |
+| `404 Not Found` | Resource does not exist or is intentionally hidden because caller lacks access | ID does not belong to current tenant |
 
-Không phải mọi ứng dụng đều phải trả `404` cho tài nguyên ngoài phạm vi. Nhưng nếu dùng cách này để tránh dò tìm tài nguyên, cần áp dụng nhất quán trên API, trang HTML, export và các endpoint phụ để không tạo kênh rò rỉ qua khác biệt response.
+Not every application must return `404` for out-of-scope resources. However, if you use it to prevent resource enumeration, apply it consistently across APIs, HTML pages, exports, and auxiliary endpoints so response differences do not create side channels.
 
-## 12. Những điểm bảo mật cần chú ý
+## 12. Key Security Considerations
 
-**Deny by default:** nếu không có quy tắc cho phép rõ ràng, từ chối truy cập. Tránh cấu hình endpoint mới thành public chỉ vì chưa thêm matcher.
+**Deny by default:** if no explicit rule permits access, deny it. Avoid making new endpoints public merely because a matcher was omitted.
 
-**Least privilege:** cấp permission tối thiểu cần cho công việc. Role quản trị không nên được gán mặc định cho tài khoản ứng dụng hoặc tác vụ nền.
+**Least privilege:** grant only the minimum permissions needed for the job. Admin roles should not be assigned by default to application accounts or background jobs.
 
-**Không tin dữ liệu client:** `ownerId`, `tenantId`, role, permission, trạng thái và các cờ `isAdmin` gửi từ form không phải nguồn có thẩm quyền. Lấy danh tính/quyền từ security context và dữ liệu server.
+**Never trust client data:** `ownerId`, `tenantId`, roles, permissions, statuses, and `isAdmin` flags sent in forms are not authoritative. Obtain identity/permissions from the security context and server data.
 
-**Kiểm tra mọi đường truy cập:** cùng một use case có thể được gọi từ HTML Controller, REST Controller, scheduled job hoặc message consumer. Bảo vệ ở application service/policy dùng chung, đồng thời xác định rõ danh tính hệ thống cho tác vụ nền.
+**Check every entry path:** the same use case may be invoked from an HTML Controller, REST Controller, scheduled job, or message consumer. Enforce checks in the shared application service/policy, and define explicit system identities for background jobs.
 
-**Tránh TOCTOU:** nếu kiểm tra quyền rồi cập nhật đối tượng trong hai transaction hoặc hai thời điểm tách biệt, trạng thái/quan hệ có thể thay đổi giữa lúc kiểm tra và lúc ghi. Với thao tác nhạy cảm, tải đối tượng và kiểm tra policy trong cùng transaction; dùng optimistic/pessimistic locking hoặc điều kiện cập nhật phù hợp khi cần.
+**Avoid TOCTOU:** if permissions are checked and the object is updated in two separate transactions or points in time, state or relationships can change between check and write. For sensitive operations, load the object and run policy checks within the same transaction; use optimistic/pessimistic locking or conditional updates when needed.
 
-**Giới hạn cache:** response hoặc dữ liệu đã lọc theo người dùng/tenant không được cache bằng khóa chỉ gồm URL nếu có thể trả nhầm dữ liệu giữa người dùng. Cache key và invalidation phải tính đến phạm vi bảo mật.
+**Restrict caching:** responses or data filtered by user/tenant must never be cached under a URL-only key if that could serve one user's data to another. Cache keys and invalidation must respect security scope.
 
-**CSRF vẫn cần thiết:** authorization xác minh người dùng có quyền, còn CSRF protection ngăn một site khác lợi dụng browser đã đăng nhập để gửi request thay người dùng. Hai cơ chế giải quyết hai rủi ro khác nhau.
+**CSRF remains essential:** authorization verifies user permissions, while CSRF protection prevents another site from abusing an authenticated browser to submit requests on the user's behalf. The two mechanisms mitigate different risks.
 
-**Log an toàn:** ghi nhận ai thực hiện hành động gì trên loại tài nguyên nào, kết quả cho phép/từ chối và correlation ID khi cần. Không ghi token, session ID hoặc nội dung nhạy cảm.
+**Safe logging:** log who performed what action on which resource type, allow/deny outcomes, and correlation IDs when needed. Never log tokens, session IDs, or sensitive payloads.
 
-## 13. Kiểm thử phân quyền
+## 13. Testing Authorization
 
-Kiểm thử cần bao phủ cả quyền hành động lẫn quyền trên đối tượng. Chỉ test người dùng có role quản trị thành công là chưa đủ.
+Tests must cover both action permissions and object-level permissions. Testing only that an admin succeeds is insufficient.
 
-| Người dùng | Hành động | Đối tượng | Kết quả mong đợi |
+| User | Action | Object | Expected Outcome |
 |---|---|---|---|
-| Chưa xác thực | Xem sách | Bất kỳ | `401` hoặc chuyển đến đăng nhập theo cơ chế ứng dụng |
-| Có `BOOK_VIEW` | Xem | Sách cùng tenant | Cho phép |
-| Có `BOOK_VIEW` | Sửa | Sách cùng tenant | Từ chối |
-| Có `BOOK_EDIT` và là chủ sở hữu | Sửa | Sách nháp của mình | Cho phép |
-| Có `BOOK_EDIT` nhưng khác tenant | Sửa | Sách tenant khác | Từ chối; không rò rỉ dữ liệu |
-| Có `BOOK_EDIT` nhưng không sở hữu và không có quyền quản lý | Sửa | Sách cùng tenant của người khác | Từ chối theo policy |
-| Có `BOOK_PUBLISH` | Xuất bản | Sách chưa qua kiểm duyệt | Từ chối theo quy tắc trạng thái |
-| Có `BOOK_PUBLISH` | Xuất bản | Sách đã được duyệt và trong phạm vi | Cho phép |
-| Có quyền trên một bản ghi | Export hàng loạt | Tập ID gồm cả bản ghi ngoài phạm vi | Chỉ xử lý bản ghi được phép hoặc từ chối toàn bộ theo hợp đồng |
+| Unauthenticated | View book | Any | `401` or redirect to login per app mechanism |
+| Holds `BOOK_VIEW` | View | Same-tenant book | Allowed |
+| Holds `BOOK_VIEW` | Edit | Same-tenant book | Denied |
+| Holds `BOOK_EDIT` and is owner | Edit | Own draft book | Allowed |
+| Holds `BOOK_EDIT` but different tenant | Edit | Other-tenant book | Denied; no data leaked |
+| Holds `BOOK_EDIT` but neither owner nor manager | Edit | Another user's book in same tenant | Denied per policy |
+| Holds `BOOK_PUBLISH` | Publish | Unreviewed book | Denied per state rule |
+| Holds `BOOK_PUBLISH` | Publish | Reviewed, in-scope book | Allowed |
+| Authorized for one record | Bulk export | ID set including out-of-scope records | Processes only permitted records or rejects entire batch per contract |
 
-**Unit test policy** kiểm tra tổ hợp actor, action, resource và context. **Test Service** xác minh mọi đường gọi use case đều thực thi kiểm tra quyền trước thay đổi. **MockMvc/integration test** gửi request với nhiều user khác nhau và thay ID tài nguyên để phát hiện IDOR. Kiểm tra cả response body, status, dữ liệu không bị thay đổi và log/audit khi cần.
+**Policy unit tests** verify combinations of actor, action, resource, and context. **Service tests** confirm every path into the use case runs authorization checks before mutating state. **MockMvc/integration tests** send requests as different users and swap resource IDs to uncover IDOR. Assert response bodies, status codes, unchanged persisted state, and audit logs when applicable.
 
-Với policy phức tạp, dùng test dạng bảng hoặc property-based test để kiểm tra các tổ hợp role, tenant, owner và trạng thái. Khi chính sách thay đổi, các test này giúp phát hiện quyền vô tình được mở rộng.
+For complex policies, use table-driven or property-based tests to verify combinations of roles, tenants, owners, and states. When policies change, these tests catch accidental privilege expansion.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Design Mistakes
 
-- **Chỉ kiểm tra người dùng đã đăng nhập:** authentication không chứng minh quyền trên hành động hoặc đối tượng.
-- **Chỉ kiểm tra role ở URL:** người dùng có thể truy cập ID của đối tượng khác qua cùng endpoint.
-- **Chỉ ẩn nút trên View:** request trực tiếp vẫn có thể gọi endpoint.
-- **Tin ID khó đoán:** UUID không thay thế kiểm tra ownership hoặc tenant.
-- **Tin `ownerId` hoặc `tenantId` từ request:** client có thể sửa các giá trị này.
-- **Lọc dữ liệu sau khi trả về quá nhiều bản ghi:** dễ rò rỉ dữ liệu và tốn tài nguyên; nên giới hạn truy vấn theo policy khi có thể.
-- **Gộp thiếu quyền với trạng thái nghiệp vụ:** gây thông báo sai và khó theo dõi.
-- **Kiểm tra quyền ở một Controller duy nhất:** API hoặc job khác có thể gọi Service mà bỏ qua.
-- **Không xét quyền trên export/download/bulk action:** các endpoint phụ có thể trở thành đường rò rỉ dữ liệu.
-- **Kiểm tra quyền rồi cập nhật ở thời điểm khác:** có thể phát sinh race condition hoặc TOCTOU.
-- **Cache response không theo user/tenant:** dữ liệu của người này có thể xuất hiện trong phiên người khác.
+- **Checking only that the user is logged in:** authentication does not prove permission for an action or object.
+- **Checking roles only at the URL:** a user can access another object's ID via the same endpoint.
+- **Only hiding buttons in the View:** direct requests can still hit the endpoint.
+- **Trusting hard-to-guess IDs:** UUIDs do not replace ownership or tenant checks.
+- **Trusting `ownerId` or `tenantId` from the request:** clients can modify these values.
+- **Filtering after fetching too many records:** risks leaks and wastes resources; scope queries per policy whenever possible.
+- **Conflating missing permissions with business state:** causes misleading errors and complicates auditing.
+- **Checking permissions in only one Controller:** another API or job may call the Service and bypass it.
+- **Neglecting export/download/bulk actions:** auxiliary endpoints can become data-leakage paths.
+- **Checking permissions and updating at different times:** can introduce race conditions or TOCTOU bugs.
+- **Caching responses without user/tenant scope:** one user's data can surface in another's session.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Phân quyền theo hành động xác định người dùng có thể thực hiện loại thao tác nào; phân quyền theo đối tượng xác định thao tác đó có được phép trên tài nguyên cụ thể hay không. RBAC giúp quản lý permission theo vai trò; ABAC và quan hệ sở hữu/đơn vị bổ sung điều kiện theo thuộc tính và mối quan hệ.
+Action-level authorization determines what kinds of operations a user may perform; object-level authorization determines whether that operation is allowed on a specific resource. RBAC helps manage permissions by role; ABAC and ownership/organizational relationships add attribute- and relationship-based conditions.
 
-Trong MVC, hãy kiểm tra quyền ở tầng request để chặn sớm, bảo vệ use case tại Service hoặc application policy, giới hạn truy vấn theo phạm vi dữ liệu và chỉ dùng View để phản ánh các thao tác được phép. Mỗi request phải được kiểm tra ở server, kể cả khi người dùng tự tạo URL hoặc gửi ID khác. Cách tổ chức này giúp giảm IDOR, bảo vệ dữ liệu đa tenant và giữ chính sách nhất quán giữa giao diện, API và tác vụ nền.
+In MVC, check permissions at the request layer to block early, protect use cases in Services or application policies, scope queries by data boundaries, and use the View only to reflect allowed operations. Every request must be verified on the server, even when users craft URLs or submit different IDs. This structure reduces IDOR, protects multi-tenant data, and keeps policies consistent across UIs, APIs, and background tasks.

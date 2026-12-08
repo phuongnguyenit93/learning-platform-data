@@ -1,32 +1,32 @@
-# Chứng thực nguồn gốc build và liên kết artifact với đầu vào
+# Build Provenance Attestation and Binding Artifacts to Inputs
 
-Một file JAR được tạo ra sau khi chạy Gradle thường được chuyển qua nhiều bước: lưu trong CI, tải lên repository, đưa vào container image, triển khai lên môi trường thử nghiệm rồi phát hành production. Khi có sự cố bảo mật hoặc cần điều tra một phiên bản, chỉ biết tên file và version là chưa đủ. Nhóm cần trả lời được những câu hỏi như: artifact này được tạo từ commit nào, bằng workflow nào, dùng JDK và Gradle nào, dependency nào đã được resolve, builder nào thực hiện build, và file đang triển khai có đúng là file đã được kiểm tra hay không.
+A JAR file produced by running Gradle typically passes through several stages: saved in CI, uploaded to a repository, placed inside a container image, deployed to a staging environment, and finally released to production. During a security incident or version investigation, knowing only the filename and version is insufficient. The team needs to answer questions such as: from which commit was this artifact built, by which workflow, using which JDK and Gradle version, which dependencies were resolved, which builder ran the build, and whether the deployed file is the exact file that was verified.
 
-**Build provenance** là thông tin có cấu trúc mô tả nguồn gốc và quá trình tạo ra artifact. **Attestation** là một lời chứng thực có thể được xác minh, thường gắn với artifact bằng digest và được ký bởi một danh tính hoặc khóa tin cậy. Khi provenance được tạo và ký đúng cách, hệ thống phát hành có thể kiểm tra artifact có đến từ source, workflow, builder và đầu vào được cho phép hay không.
+**Build provenance** is structured information describing the origin and creation process of an artifact. An **attestation** is a verifiable statement, typically bound to an artifact by digest and signed by a trusted identity or key. When provenance is properly generated and signed, release systems can verify whether an artifact came from permitted sources, workflows, builders, and inputs.
 
-Bài học này giải thích cách liên kết artifact với đầu vào build, cách tạo và ký chứng thực, cách xác minh trong pipeline và những giới hạn cần hiểu khi sử dụng provenance.
+This lesson explains how to bind artifacts to build inputs, how to generate and sign attestations, how to verify them in pipelines, and what limitations must be understood when using provenance.
 
-## 1. Vì sao cần chứng thực nguồn gốc build?
+## 1. Why Is Build Provenance Attestation Needed?
 
-Giả sử pipeline tạo ra:
+Suppose a pipeline produces:
 
 ~~~text
 order-service-2.4.1.jar
 ~~~
 
-Tên file cho biết project và version theo quy ước đặt tên. Nó không chứng minh:
+The filename indicates the project and version by naming convention. It does not prove:
 
-- File được build từ commit đã review.
-- Build chạy trong workflow chính thức của repository.
-- Dependency đúng với lockfile đã được phê duyệt.
-- JDK và Gradle đúng phiên bản mà tổ chức yêu cầu.
-- Artifact không bị thay thế sau khi test.
-- File được tải về từ repository là file CI đã tạo.
-- Một người hoặc một workflow có quyền hợp lệ đã phát hành file.
+- The file was built from a reviewed commit.
+- The build ran in the repository's official workflow.
+- Dependencies matched an approved lockfile.
+- The JDK and Gradle matched the versions required by the organization.
+- The artifact was not swapped after testing.
+- The file downloaded from the repository is the file CI produced.
+- An authorized person or workflow released the file.
 
-Nếu một JAR bị thay thế trong lúc upload, cache hoặc copy sang hệ thống khác, tên file có thể vẫn giống hệt. Nếu một pipeline chạy từ branch không đáng tin nhưng có quyền publish, version artifact cũng không cho người nhận biết nguồn build.
+If a JAR is replaced during upload, caching, or copying to another system, the filename can remain identical. If a pipeline ran from an untrusted branch with publish permissions, the artifact version does not tell recipients the build's origin.
 
-Provenance tạo ra một bản ghi có thể kiểm chứng về mối liên hệ giữa artifact và quá trình đã tạo nó. Người nhận có thể kiểm tra digest của file, chữ ký của attestation, danh tính builder và các input được ghi trong statement.
+Provenance creates a verifiable record of the link between an artifact and the process that produced it. Recipients can inspect the file digest, the attestation signature, the builder identity, and the inputs recorded in the statement.
 
 ~~~mermaid
 flowchart TD
@@ -41,33 +41,33 @@ flowchart TD
     H --> I[Verify before promotion or deployment]
 ~~~
 
-Attestation cần liên kết với đúng artifact bằng digest. Nếu chỉ có một file JSON nói rằng build thành công nhưng không xác định artifact cụ thể, người nhận không thể biết lời chứng thực đó áp dụng cho file nào.
+An attestation must bind to the exact artifact via digest. Having only a JSON file stating the build succeeded without identifying a specific artifact gives recipients no way to know which file the attestation applies to.
 
-## 2. Phân biệt provenance, attestation, signature và SBOM
+## 2. Distinguishing Provenance, Attestation, Signatures, and SBOMs
 
-Các khái niệm này bổ sung cho nhau nhưng không thay thế nhau.
+These concepts complement each other but do not replace one another.
 
-| Khái niệm | Câu hỏi trả lời | Nội dung điển hình |
+| Concept | Question Answered | Typical Contents |
 |---|---|---|
-| Build provenance | Artifact được tạo ra như thế nào và từ đầu vào nào? | Source revision, builder, workflow, parameters, dependencies, thời điểm |
-| Attestation | Có lời chứng thực nào về một subject cụ thể không? | Subject digest, loại predicate, nội dung được chứng thực |
-| Digital signature | Ai ký nội dung này và nội dung có bị thay đổi không? | Chữ ký gắn với payload, danh tính hoặc public key |
-| SBOM | Artifact chứa hoặc phụ thuộc vào những thành phần phần mềm nào? | Package, version, supplier, license, dependency relationship |
-| Checksum | File hiện tại có đúng các byte đã được băm không? | SHA-256 hoặc digest khác |
-| Build log | Task nào đã chạy và log ghi lại điều gì? | Output console, task outcome, warning, error |
-| Build Scan | Build quan sát được có đặc điểm và hiệu năng ra sao? | Task timeline, dependency resolution, environment data tùy cấu hình |
+| Build provenance | How and from which inputs was the artifact built? | Source revision, builder, workflow, parameters, dependencies, timestamps |
+| Attestation | Is there a verifiable statement about a specific subject? | Subject digest, predicate type, attested contents |
+| Digital signature | Who signed this content and has it changed? | Signature bound to payload, identity, or public key |
+| SBOM | Which software components does the artifact contain or depend on? | Package, version, supplier, license, dependency relationships |
+| Checksum | Does the current file match the hashed bytes? | SHA-256 or other digest |
+| Build log | Which tasks ran and what did logs record? | Console output, task outcomes, warnings, errors |
+| Build Scan | What characteristics and performance did the observed build have? | Task timeline, dependency resolution, environment data per configuration |
 
-Một SBOM có thể liệt kê thư viện Jackson, JUnit và Spring Boot trong artifact. Nó không tự chứng minh artifact được tạo từ commit nào hoặc workflow nào. Provenance có thể ghi nhận các dependency/material đã dùng, nhưng không nhất thiết cung cấp inventory chi tiết như SBOM.
+An SBOM can list Jackson, JUnit, and Spring Boot in an artifact. It does not by itself prove from which commit or workflow the artifact was built. Provenance can record dependencies/materials used, but does not necessarily supply an inventory as detailed as an SBOM.
 
-Checksum giúp so sánh nội dung file. Nó không nói ai tạo file. Chữ ký chứng minh payload được ký bởi danh tính/khóa tương ứng và không bị thay đổi sau khi ký, nhưng ý nghĩa của lời chứng thực vẫn phụ thuộc vào việc người xác minh có tin danh tính đó và policy của nó hay không.
+Checksums compare file contents; they do not say who built the file. Signatures prove a payload was signed by the corresponding identity/key and unchanged since signing, yet the value of an attestation still depends on whether the verifier trusts that identity and its policies.
 
-Build log là bằng chứng vận hành hữu ích, nhưng log thông thường có thể bị thiếu, bị chỉnh sửa hoặc không gắn mật mã với artifact. Attestation được ký và ràng buộc bằng digest có thể được chuyển cùng artifact qua các hệ thống mà vẫn kiểm tra được tính toàn vẹn.
+Build logs are useful operational evidence, but normal logs can be missing, edited, or not cryptographically bound to the artifact. Signed attestations bound by digest can travel with the artifact across systems while preserving verifiable integrity.
 
-## 3. Artifact cần được nhận diện bằng digest
+## 3. Artifacts Must Be Identified by Digest
 
-Tên artifact, version hoặc đường dẫn repository không phải định danh nội dung đủ mạnh. Một file có thể bị thay nội dung trong khi tên vẫn giữ nguyên. Digest mật mã nhận diện nội dung byte của artifact.
+Artifact names, versions, or repository paths are not strong enough content identifiers. A file's contents can be swapped while keeping its name unchanged. A cryptographic digest identifies the exact byte contents of an artifact.
 
-Ví dụ SHA-256:
+SHA-256 example:
 
 ~~~bash
 sha256sum build/libs/order-service-2.4.1.jar
@@ -79,7 +79,7 @@ PowerShell:
 Get-FileHash -Algorithm SHA256 -LiteralPath 'build/libs/order-service-2.4.1.jar'
 ~~~
 
-Kết quả có dạng:
+Output looks like:
 
 ~~~text
 Algorithm : SHA256
@@ -87,9 +87,9 @@ Hash      : <64-hex-character-digest>
 Path      : .../order-service-2.4.1.jar
 ~~~
 
-Digest trong ví dụ là placeholder. Khi tạo provenance thực tế, pipeline cần tính digest từ chính file artifact cuối cùng sau khi build và đóng gói hoàn tất.
+The digest in this example is a placeholder. When generating real provenance, the pipeline must compute the digest from the final artifact file after building and packaging finish.
 
-Ví dụ nội dung subject trong một attestation có thể chứa:
+An example subject entry inside an attestation can contain:
 
 ~~~json
 {
@@ -100,65 +100,65 @@ Ví dụ nội dung subject trong một attestation có thể chứa:
 }
 ~~~
 
-Giá trị trên chỉ minh họa định dạng. Digest thực tế phải được tính từ chính file được chứng thực.
+The value above illustrates the format only. Real digests must be computed from the exact file being attested.
 
-### Vì sao dùng digest thay vì chỉ dùng version?
+### Why Use Digests Instead of Versions Alone?
 
-Hai file có thể cùng tên order-service-2.4.1.jar nhưng có nội dung khác. Nếu attestation ràng buộc tới SHA-256, người xác minh có thể tính lại digest của file đang nhận và so sánh với subject trong attestation.
+Two files can share the name `order-service-2.4.1.jar` while having different contents. When an attestation binds to SHA-256, verifiers can recompute the digest of the received file and compare it against the attestation's subject.
 
-- Digest giống nhau: file có cùng nội dung byte với subject được chứng thực, với giả định thuật toán băm vẫn an toàn.
-- Digest khác nhau: file không phải đúng nội dung được attestation tham chiếu.
-- Tên giống nhau nhưng digest khác nhau: không được coi là cùng artifact.
+- Matching digest: the file has the exact same byte contents as the attested subject, assuming the hash algorithm remains secure.
+- Mismatched digest: the file is not the exact content referenced by the attestation.
+- Same name, different digest: must not be treated as the same artifact.
 
-Digest là cầu nối giữa file vật lý và statement provenance. Tên/version vẫn hữu ích cho con người, nhưng không nên thay thế digest trong xác minh.
+The digest is the bridge between the physical file and the provenance statement. Names and versions remain helpful for humans, but should not replace digests in verification.
 
-## 4. Provenance cần mô tả những gì?
+## 4. What Should Provenance Describe?
 
-Một bản provenance hữu ích thường ghi nhận bốn nhóm thông tin:
+A useful provenance record typically captures four groups of information:
 
-1. **Subject:** artifact cụ thể được tạo, nhận diện bằng tên và digest.
-2. **Builder:** hệ thống hoặc danh tính thực hiện build.
-3. **Build definition/invocation:** loại build, workflow, tham số và cấu hình liên quan.
-4. **Materials:** source revision, dependency, plugin, toolchain và các đầu vào khác được sử dụng.
+1. **Subject:** the specific artifact produced, identified by name and digest.
+2. **Builder:** the system or identity that executed the build.
+3. **Build definition/invocation:** build type, workflow, parameters, and relevant configurations.
+4. **Materials:** source revisions, dependencies, plugins, toolchains, and other inputs used.
 
-Ví dụ các trường thông tin:
+Example fields:
 
-| Nhóm | Thông tin cần ghi |
+| Group | Information to Record |
 |---|---|
-| Artifact | Tên, loại, SHA-256, version, media type nếu có |
-| Source | Repository URI, commit SHA, source ref, subdirectory hoặc source tree digest |
+| Artifact | Name, type, SHA-256, version, media type if applicable |
+| Source | Repository URI, commit SHA, source ref, subdirectory or source tree digest |
 | Builder | CI platform, builder identity, workflow identity, runner/image |
-| Build definition | Build type, workflow file, target task, parameters |
+| Build definition | Build type, workflow file, target tasks, parameters |
 | Dependencies | Gradle distribution, plugins, library coordinates, resolved versions |
 | Toolchain | JDK vendor/version, compiler version, OS/architecture, external tools |
-| Invocation | Run ID, attempt, trigger, start/end time |
-| Output | Artifact digest, file path, publication coordinate, image digest nếu có |
-| Verification | Chữ ký, certificate identity, issuer hoặc key identifier |
+| Invocation | Run ID, attempt, trigger, start/end timestamps |
+| Output | Artifact digest, file path, publication coordinates, image digest if applicable |
+| Verification | Signatures, certificate identity, issuer, or key identifier |
 
-Không phải mọi hệ thống đều hỗ trợ hoặc có thể ghi tất cả trường. Hãy phân biệt dữ liệu thực sự được quan sát với dữ liệu chỉ được suy đoán. Nếu pipeline không biết JDK vendor hoặc không ghi lại dependency graph, đừng tự tạo giá trị có vẻ chính xác.
+Not every system supports or can record all fields. Distinguish truly observed data from guessed data. If a pipeline does not know the JDK vendor or capture the dependency graph, do not fabricate plausible-looking values.
 
-### Materials và parameters
+### Materials and Parameters
 
-Materials thường mô tả các đầu vào được resolve hoặc dùng trong build, ví dụ source commit, dependency artifact và build tool distribution. Parameters mô tả các giá trị ảnh hưởng cách build được thực hiện, chẳng hạn task được yêu cầu, build target, feature flags hoặc tùy chọn cấu hình.
+Materials typically describe inputs resolved or consumed during the build, such as source commits, dependency artifacts, and build tool distributions. Parameters describe values influencing how the build ran, such as requested tasks, build targets, feature flags, or configuration options.
 
-Không nên đưa secret vào provenance. Ghi nhận tên biến hoặc loại credential nếu cần kiểm toán, nhưng không ghi token, password, private key hay nội dung bí mật. Provenance có thể được phân phối rộng hơn log nội bộ; hãy xem nó như metadata có thể bị nhiều bên đọc.
+Do not place secrets in provenance. Record variable names or credential types if needed for auditing, never tokens, passwords, private keys, or confidential values. Provenance may be distributed more broadly than internal logs; treat it as metadata readable by multiple parties.
 
-## 5. Liên kết provenance với source revision
+## 5. Binding Provenance to Source Revisions
 
-Để chứng minh artifact được tạo từ một phiên bản source xác định, provenance cần ghi nhận repository và revision cụ thể.
+To prove an artifact was built from a specific source version, provenance must record the exact repository and revision.
 
-Thông tin thường dùng:
+Commonly recorded details:
 
-- Repository URI hoặc định danh source repository.
-- Commit SHA đầy đủ, không chỉ branch name.
-- Ref/branch/tag tại thời điểm build.
-- Source tree hoặc archive digest nếu có.
-- Subdirectory hoặc path nếu build chỉ sử dụng một phần monorepo.
-- Submodule revision hoặc source dependency được lấy từ Git nếu chúng ảnh hưởng build.
+- Repository URI or source repository identifier.
+- Full commit SHA, not just a branch name.
+- Ref/branch/tag at build time.
+- Source tree or archive digest if available.
+- Subdirectory or path if the build uses only part of a monorepo.
+- Submodule revisions or Git-sourced dependencies if they affect the build.
 
-Branch như main là một tên tham chiếu có thể di chuyển. Sau một thời gian, main có thể trỏ tới commit khác. Commit SHA xác định nội dung lịch sử cụ thể hơn.
+A branch such as `main` is a movable reference. Over time, `main` points to different commits. A commit SHA pinpoints specific historical content.
 
-Ví dụ lệnh lấy revision:
+Example commands to capture revision state:
 
 ~~~bash
 git rev-parse HEAD
@@ -166,28 +166,28 @@ git status --short
 git submodule status
 ~~~
 
-Trước khi phát hành, pipeline có thể yêu cầu working tree sạch hoặc ghi nhận thay đổi nếu build từ source archive có patch. Một build từ checkout có file sửa cục bộ chưa commit không nên được mô tả như thể nó được tạo chỉ từ commit sạch mà không có input bổ sung.
+Before releasing, pipelines can require a clean working tree or record modifications when building from a patched source archive. A build from a checkout with uncommitted local modifications should not be represented as built solely from a clean commit without additional inputs.
 
-Với monorepo, chỉ ghi commit repository có thể chưa đủ để giải thích phần source thực sự ảnh hưởng artifact. Có thể bổ sung path/module được build và digest của source tree con hoặc danh sách source inputs do build system quản lý.
+In a monorepo, recording only the repository commit may not explain which subset of source actually affected the artifact. You can also record the built path/module and a digest of the sub-tree or build-system-managed source inputs.
 
-## 6. Liên kết provenance với dependency và build tools
+## 6. Binding Provenance to Dependencies and Build Tools
 
-Artifact Java phụ thuộc vào nhiều đầu vào ngoài source code:
+Java artifacts depend on many inputs beyond source code:
 
 - Gradle Wrapper distribution.
-- Gradle plugins và convention plugins.
-- JDK/toolchain và compiler options.
-- Maven artifacts hoặc Gradle module metadata.
-- BOM, platform, dependency constraints và lockfiles.
-- Annotation processors và code generators.
-- Công cụ ngoài như protoc, Node, Docker hoặc native compiler.
-- Build scripts và version catalog.
+- Gradle plugins and convention plugins.
+- JDK/toolchains and compiler options.
+- Maven artifacts or Gradle module metadata.
+- BOMs, platforms, dependency constraints, and lockfiles.
+- Annotation processors and code generators.
+- External tools such as `protoc`, Node, Docker, or native compilers.
+- Build scripts and version catalogs.
 
-Provenance nên mô tả những đầu vào quan trọng đủ để người xác minh hiểu artifact được tạo ra từ môi trường nào.
+Provenance should describe key inputs thoroughly enough for verifiers to understand the environment that produced the artifact.
 
-### Gradle dependency locking
+### Gradle Dependency Locking
 
-Lockfile ghi lại version được resolve cho configuration đã bật locking:
+Lockfiles record resolved versions for configurations with locking enabled:
 
 ~~~kotlin
 dependencyLocking {
@@ -195,46 +195,46 @@ dependencyLocking {
 }
 ~~~
 
-Sau khi resolve dependency:
+After resolving dependencies:
 
 ~~~bash
 ./gradlew build --write-locks
 ~~~
 
-Lockfile giúp tái tạo lựa chọn version. Nó không chứng minh nội dung JAR tải về là đáng tin hoặc không bị thay thế.
+Lockfiles make version selection reproducible. They do not prove downloaded JAR contents are trustworthy or untampered.
 
-### Dependency verification
+### Dependency Verification
 
-Gradle có thể xác minh checksum/chữ ký dependency theo metadata:
+Gradle can verify dependency checksums/signatures against metadata:
 
 ~~~bash
 ./gradlew --write-verification-metadata sha256 help
 ~~~
 
-Metadata được tạo cần được kiểm tra và quản lý trong version control. Verification kiểm tra artifact dependency tải về có khớp giá trị tin cậy đã cấu hình hay không.
+Generated metadata must be inspected and managed in version control. Verification checks whether downloaded dependency artifacts match configured trusted values.
 
-### Toolchain và Wrapper
+### Toolchains and Wrapper
 
-Provenance có thể ghi lại Gradle version và JDK được sử dụng:
+Provenance can record Gradle version and JDK used:
 
 ~~~bash
 ./gradlew --version
 java -version
 ~~~
 
-java -version cho biết Java trong PATH của tiến trình shell; nó không nhất thiết là JDK toolchain mà JavaCompile sử dụng. Khi dùng Gradle toolchain, provenance cần lấy thông tin từ cấu hình/task/toolchain thực tế, không suy ra chỉ từ Java mặc định của runner.
+`java -version` reports the Java on the shell process's `PATH`; it is not necessarily the JDK toolchain used by `JavaCompile`. When using Gradle toolchains, provenance should capture details from actual task/toolchain configuration rather than inferring solely from the runner's default Java.
 
-Một provenance mạnh không chỉ ghi “Java 21”. Nếu chính sách yêu cầu, hãy ghi vendor, runtime/build image digest, architecture và compiler implementation. Mức độ chi tiết nên phù hợp với khả năng quan sát thực tế.
+Strong provenance does not just say "Java 21". If policy requires, record vendor, runtime/build image digest, architecture, and compiler implementation. Detail levels should match what can genuinely be observed.
 
-## 7. Attestation và cấu trúc in-toto Statement
+## 7. Attestations and the in-toto Statement Structure
 
-Một cách phổ biến để biểu diễn attestation là dùng **in-toto Statement**. Statement có một subject và một predicate.
+A common way to represent attestations is the **in-toto Statement**. A statement has a subject and a predicate.
 
-- subject nhận diện artifact hoặc đối tượng được chứng thực.
-- predicateType xác định loại thông tin mà predicate chứa.
-- predicate chứa dữ liệu theo schema tương ứng.
+- `subject` identifies the artifact or object being attested.
+- `predicateType` defines the type of information contained in the predicate.
+- `predicate` contains data conforming to that schema.
 
-Ví dụ minh họa rút gọn:
+Condensed illustrative example:
 
 ~~~json
 {
@@ -279,140 +279,140 @@ Ví dụ minh họa rút gọn:
 }
 ~~~
 
-Đây là ví dụ cấu trúc để giải thích mối liên hệ giữa subject, build definition và run details; không phải một file provenance hoàn chỉnh có thể dùng ngay. Một triển khai SLSA cần tuân thủ schema và yêu cầu của predicate version tương ứng, bao gồm các trường bắt buộc và kiểu dữ liệu hợp lệ.
+This is a structural example illustrating the link between `subject`, `buildDefinition`, and `runDetails`; it is not a complete production-ready provenance file. A SLSA implementation must conform to the schema and requirements of the specific predicate version, including required fields and valid data types.
 
-### Vì sao predicate type quan trọng?
+### Why Does Predicate Type Matter?
 
-Một statement có thể chứng thực nhiều điều khác nhau: build provenance, SBOM, kết quả kiểm thử hoặc kết quả quét bảo mật. predicateType cho người xác minh biết phải diễn giải nội dung theo schema nào.
+A statement can attest to many different things: build provenance, SBOMs, test results, or security scan outcomes. `predicateType` tells verifiers which schema to use when interpreting the contents.
 
-Không nên dùng một predicate type chung rồi tự thêm trường tùy ý mà không tài liệu hóa. Hãy dùng predicate chuẩn khi phù hợp; nếu cần schema nội bộ, định nghĩa version, semantics và policy xác minh rõ ràng.
+Do not use a generic predicate type and add arbitrary undocumented fields. Use standard predicates where appropriate; if an internal schema is needed, define explicit versioning, semantics, and verification policies.
 
-## 8. SLSA provenance và cấp độ tin cậy của builder
+## 8. SLSA Provenance and Builder Trust Levels
 
-SLSA (Supply-chain Levels for Software Artifacts) là một khung thực hành để cải thiện bảo mật chuỗi cung ứng phần mềm. SLSA provenance mô tả quan hệ giữa artifact, build definition, builder và materials.
+SLSA (Supply-chain Levels for Software Artifacts) is a framework of practices to improve software supply chain security. SLSA provenance describes relationships among artifact, build definition, builder, and materials.
 
-Các khái niệm quan trọng:
+Key concepts:
 
-- **Build platform/builder:** hệ thống thực hiện build và tạo provenance.
-- **Build definition:** cách build được xác định, bao gồm build type và tham số.
-- **Resolved dependencies/materials:** đầu vào được resolve và dùng trong build.
-- **Run details:** thông tin về lần chạy cụ thể và builder identity.
-- **Provenance authenticity:** khả năng xác minh provenance thực sự đến từ builder được tin cậy.
+- **Build platform/builder:** the system executing the build and generating provenance.
+- **Build definition:** how the build is specified, including build type and parameters.
+- **Resolved dependencies/materials:** inputs resolved and used in the build.
+- **Run details:** details about the specific run and builder identity.
+- **Provenance authenticity:** the ability to verify provenance genuinely came from a trusted builder.
 
-Cấp độ SLSA mô tả các yêu cầu về cách build được kiểm soát và mức độ tin cậy của provenance. Chỉ thêm một JSON có trường builder không làm hệ thống tự đạt một cấp độ SLSA. Cần đáp ứng yêu cầu của phiên bản specification và cấp độ mục tiêu, đồng thời dùng builder có khả năng tạo provenance đáng tin.
+SLSA levels describe requirements on how builds are controlled and the trustworthiness of provenance. Merely adding a JSON file with a `builder` field does not automatically achieve a SLSA level. You must meet the specification version's requirements for the target level and use a builder capable of producing trustworthy provenance.
 
-Không nên tự tuyên bố cấp độ SLSA chỉ dựa trên việc pipeline có ký một file JSON. Hãy xác định phiên bản specification, phạm vi áp dụng và bằng chứng mà builder cung cấp.
+Do not claim a SLSA level solely because the pipeline signs a JSON file. Identify the specification version, scope, and evidence provided by the builder.
 
-### Build service đáng tin cậy
+### Trusted Build Services
 
-Một builder đáng tin cậy cần có khả năng chứng minh:
+A trusted builder must be able to demonstrate:
 
-- Workflow được xác định bởi cấu hình được kiểm soát.
-- Source revision và build parameters được ghi nhận.
-- Build chạy trong môi trường có danh tính rõ.
-- Provenance được tạo bởi hệ thống build, không phải bởi một script tùy ý sau khi artifact được tạo.
-- Người dùng không thể tùy ý giả mạo danh tính builder hoặc thay nội dung provenance.
-- Artifact được liên kết bằng digest chính xác.
-- Quá trình phát hành có thể xác minh provenance theo policy.
+- Workflows are defined by controlled configurations.
+- Source revisions and build parameters are captured.
+- Builds run in an environment with a clear identity.
+- Provenance is generated by the build platform itself, not by an arbitrary script after the artifact is created.
+- Users cannot arbitrarily spoof builder identities or alter provenance contents.
+- Artifacts are bound via exact digests.
+- Release processes can verify provenance against policies.
 
-Nếu developer tự tạo một file provenance trên máy local và tự ký nó bằng khóa cá nhân, đó có thể là một attestation do developer phát hành, nhưng không tương đương bằng chứng từ CI builder được tổ chức tin cậy.
+If a developer generates a provenance file locally on their machine and signs it with a personal key, that may be a developer-issued attestation, but it is not equivalent to evidence from an organization-trusted CI builder.
 
-## 9. DSSE và cách bảo vệ attestation
+## 9. DSSE and Protecting Attestations
 
-DSSE (Dead Simple Signing Envelope) là một định dạng envelope để ký payload theo cách có thể xác định loại payload và nội dung được ký. Nó thường được dùng cùng in-toto attestation.
+DSSE (Dead Simple Signing Envelope) is an envelope format for signing payloads in a way that binds the payload type and signed contents. It is commonly used with in-toto attestations.
 
-Về khái niệm, envelope chứa:
+Conceptually, the envelope holds:
 
-- Payload: statement, thường được mã hóa Base64.
-- Payload type: loại nội dung được ký.
-- Signatures: một hoặc nhiều chữ ký trên payload theo quy tắc DSSE.
+- Payload: statement, typically Base64-encoded.
+- Payload type: the type of signed content.
+- Signatures: one or more signatures over the payload per DSSE rules.
 
-Khi verify, công cụ kiểm tra chữ ký trên đúng payload type và bytes được ký. Điều này giúp tránh việc diễn giải cùng một payload dưới ngữ nghĩa khác mà không được ràng buộc trong chữ ký.
+During verification, tools check the signature over the exact payload type and signed bytes. This prevents reinterpreting the same payload under different semantics not bound by the signature.
 
-Chữ ký bảo vệ tính toàn vẹn và xác thực nguồn ký theo trust configuration. Nó không tự chứng minh mọi trường trong payload là đúng. Nếu một builder không đáng tin tạo provenance sai rồi ký bằng danh tính mà verifier chấp nhận, chữ ký vẫn hợp lệ về mặt mật mã nhưng lời chứng thực không đáng tin về mặt quy trình.
+Signatures protect integrity and authenticate the signing source per trust configuration. They do not automatically prove every field inside the payload is truthful. If an untrusted builder generates false provenance and signs it with an identity accepted by the verifier, the signature is cryptographically valid yet the attestation is untrustworthy operationally.
 
-Do đó, xác minh attestation gồm hai phần:
+Therefore, attestation verification has two parts:
 
-1. Xác minh mật mã: chữ ký hợp lệ và payload không bị thay đổi.
-2. Xác minh policy: signer/builder có được phép chứng thực loại artifact này và các claim trong predicate có đáp ứng yêu cầu không.
+1. Cryptographic verification: the signature is valid and the payload was not altered.
+2. Policy verification: the signer/builder is authorized to attest to this type of artifact and the claims in the predicate satisfy requirements.
 
-## 10. Ký provenance: khóa quản lý và keyless signing
+## 10. Signing Provenance: Managed Keys and Keyless Signing
 
-Có hai cách triển khai phổ biến.
+There are two common implementation approaches.
 
-### Ký bằng khóa được quản lý
+### Signing with Managed Keys
 
-Tổ chức tạo và quản lý cặp khóa:
+The organization creates and manages a key pair:
 
-- Private key dùng để ký.
-- Public key được phân phối tới verifier.
-- Key identifier hoặc certificate giúp chọn khóa.
-- Quy trình rotation, backup, revoke và access control.
+- Private key used for signing.
+- Public key distributed to verifiers.
+- Key identifier or certificate helping select the key.
+- Rotation, backup, revocation, and access control procedures.
 
-Private key cần được giữ trong secret manager, HSM hoặc hệ thống ký chuyên dụng. Không commit private key vào source repository, không ghi vào log và không đưa vào Docker image build.
+Private keys must be stored in a secret manager, HSM, or dedicated signing service. Never commit private keys to source repositories, write them to logs, or bake them into Docker build images.
 
-Ưu điểm là tổ chức kiểm soát vòng đời khóa. Đổi lại, cần vận hành bảo mật khóa, rotation, phân quyền và thu hồi.
+The advantage is organizational control over the key lifecycle. In return, you must operate key security, rotation, access control, and revocation.
 
-### Keyless signing
+### Keyless Signing
 
-Keyless signing dùng danh tính workload được cấp trong phiên CI, thường thông qua OIDC identity token. Công cụ ký trao đổi token để nhận certificate ngắn hạn gắn với identity claim. Chữ ký và certificate có thể được ghi vào transparency log tùy hệ sinh thái.
+Keyless signing uses a workload identity issued during a CI session, typically via an OIDC identity token. The signing tool exchanges the token for a short-lived certificate bound to identity claims. Signatures and certificates may be recorded in a transparency log depending on the ecosystem.
 
-Verifier cần kiểm tra:
+Verifiers must check:
 
-- Certificate chain được tin cậy.
-- OIDC issuer đúng.
-- Certificate identity đúng repository/workflow/organization theo policy.
-- Chữ ký hợp lệ.
-- Transparency evidence được kiểm tra theo cấu hình.
-- Artifact digest trùng với subject.
+- Trusted certificate chain.
+- Correct OIDC issuer.
+- Certificate identity matching the repository/workflow/organization per policy.
+- Valid signature.
+- Transparency evidence verified per configuration.
+- Artifact digest matching the subject.
 
-Keyless không có nghĩa là không cần trust. Verifier vẫn phải quyết định issuer và identity nào được chấp nhận. Nếu policy chỉ kiểm tra “chữ ký hợp lệ” mà không kiểm tra signer identity, một workflow không được phép có thể phát hành attestation mà verifier vẫn chấp nhận.
+Keyless does not mean trustless. The verifier still decides which issuers and identities are accepted. If policy checks only "valid signature" without checking signer identity, an unauthorized workflow could issue attestations that the verifier still accepts.
 
-## 11. Tạo digest và provenance trong pipeline Gradle
+## 11. Generating Digests and Provenance in a Gradle Pipeline
 
-Gradle tạo artifact, còn CI thường là nơi có đủ thông tin về source checkout, workflow identity và lần chạy để tạo provenance đáng tin cậy.
+Gradle builds the artifact, while CI typically has complete context on source checkout, workflow identity, and run metadata to generate reliable provenance.
 
-Ví dụ task build:
+Example build task:
 
 ~~~bash
 ./gradlew clean :app:build
 ~~~
 
-Giả sử JAR nằm tại:
+Suppose the JAR resides at:
 
 ~~~text
 app/build/libs/order-service-2.4.1.jar
 ~~~
 
-Sau khi build thành công, pipeline tính digest:
+Once the build succeeds, the pipeline computes the digest:
 
 ~~~bash
 sha256sum app/build/libs/order-service-2.4.1.jar
 ~~~
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath 'app/build/libs/order-service-2.4.1.jar'
 ~~~
 
-Tiếp theo, hệ thống CI tạo provenance statement từ thông tin thực tế:
+Next, the CI system creates a provenance statement from observed facts:
 
-- Commit SHA đã checkout.
-- Repository và source ref.
-- Workflow file và workflow revision.
+- Checked-out commit SHA.
+- Repository and source ref.
+- Workflow file and workflow revision.
 - Builder identity.
 - Gradle Wrapper version.
-- JDK/toolchain thực tế.
-- Task/target được chạy.
-- Lockfile và resolved dependencies.
-- Digest của artifact vừa tạo.
+- Actual JDK/toolchain.
+- Tasks/targets executed.
+- Lockfiles and resolved dependencies.
+- Digest of the newly built artifact.
 
-Điểm quan trọng là digest được tính sau khi artifact cuối cùng đã được tạo. Nếu pipeline sửa JAR, thêm metadata hoặc repack archive sau khi tính digest, subject sẽ không còn khớp file cuối cùng. Vì vậy, hãy xác định ranh giới rõ ràng: build hoàn tất, artifact đóng băng, digest được tính, provenance được tạo và ký, sau đó mới publish.
+Crucially, the digest must be computed after the final artifact is produced. If the pipeline modifies the JAR, adds metadata, or repacks the archive after computing the digest, the subject will no longer match the final file. Define a clear boundary: build completes, artifact is frozen, digest is computed, provenance is generated and signed, and only then is it published.
 
-## 12. Ví dụ pipeline CI ở mức khái niệm
+## 12. Conceptual CI Pipeline Example
 
-Một workflow có thể gồm các bước:
+A workflow can consist of these steps:
 
 ~~~yaml
 name: Build and attest
@@ -453,27 +453,27 @@ jobs:
           echo "Generate and attest with approved tooling"
 ~~~
 
-Các giá trị <pinned-commit> và lệnh placeholder cần được thay bằng action/tool version và cách tích hợp đã được tổ chức phê duyệt. Không dùng tag action có thể di chuyển nếu policy yêu cầu pin action theo commit SHA.
+`<pinned-commit>` values and placeholder commands must be replaced with organization-approved action/tool versions and integrations. Do not use movable action tags if policy requires pinning actions by commit SHA.
 
-Trong ví dụ, id-token: write chỉ minh họa quyền thường cần cho keyless identity flow trên một số CI platform. Quyền thực tế phụ thuộc công cụ ký và nền tảng. Hãy cấp quyền tối thiểu và chỉ cho job cần ký.
+In this example, `id-token: write` illustrates a permission commonly required for keyless identity flows on some CI platforms. Actual permissions depend on the signing tool and platform. Grant least privilege and only to jobs that sign.
 
-### Vì sao build và attest nên nằm trong cùng trusted workflow?
+### Why Should Building and Attesting Happen in the Same Trusted Workflow?
 
-Nếu một job build artifact, upload file rồi một workflow khác tải file về và tự tạo provenance mà không kiểm tra nguồn, mối liên hệ giữa build và artifact có thể bị mất. Workflow attest cần xác minh digest của artifact nhận được, nguồn artifact, run identity và các metadata của lần build.
+If one job builds an artifact and uploads it, and another workflow downloads the file and generates provenance without verifying its origin, the link between build and artifact can be lost. An attesting workflow must verify the received artifact's digest, origin, run identity, and build metadata.
 
-Tốt nhất là provenance được tạo bởi builder hoặc một bước được kiểm soát chặt trong cùng pipeline. Nếu dùng separate attestor, phải có cơ chế xác thực nguồn artifact và run metadata đáng tin cậy.
+Ideally, provenance is generated by the builder itself or a tightly controlled step in the same pipeline. If using a separate attestor, there must be a reliable mechanism authenticating the artifact source and run metadata.
 
-## 13. Dùng Cosign để ký và xác minh blob attestation
+## 13. Using Cosign to Sign and Verify Blob Attestations
 
-Cosign trong hệ sinh thái Sigstore có thể ký artifact và attestation. Với file JAR, cách làm tổng quát là:
+Cosign in the Sigstore ecosystem can sign artifacts and attestations. For a JAR file, the general approach is:
 
-1. Tạo predicate/provenance document.
-2. Gắn subject digest với JAR.
-3. Tạo attestation envelope và ký.
-4. Lưu bundle/attestation cùng artifact hoặc trong transparency/registry service.
-5. Xác minh chữ ký và signer identity trước khi dùng artifact.
+1. Create the predicate/provenance document.
+2. Bind the subject digest to the JAR.
+3. Wrap in an attestation envelope and sign.
+4. Store the bundle/attestation alongside the artifact or in a transparency/registry service.
+5. Verify the signature and signer identity before using the artifact.
 
-Một lệnh minh họa với keyless signing cho blob:
+An illustrative command using keyless signing for a blob:
 
 ~~~bash
 cosign attest-blob \
@@ -483,9 +483,9 @@ cosign attest-blob \
   order-service.jar
 ~~~
 
-Tùy phiên bản Cosign và cách lưu bundle, có thể cần chỉ định đường dẫn bundle hoặc output tương ứng. Hãy kiểm tra CLI help của version đã pin và quy trình lưu attestation trong tổ chức.
+Depending on the Cosign version and bundle storage method, you may need to specify bundle paths or output flags. Check CLI help for your pinned version and organizational attestation storage practices.
 
-Với khóa được quản lý, quy trình ký có thể chỉ định private key:
+With managed keys, the signing command can specify a private key:
 
 ~~~bash
 cosign attest-blob \
@@ -495,9 +495,9 @@ cosign attest-blob \
   order-service.jar
 ~~~
 
-Không đặt private key thật trong repository. Ví dụ chỉ minh họa luồng lệnh; private key cần đến từ secret manager hoặc signing service có kiểm soát.
+Never put real private keys in the repository. Examples illustrate command flow only; private keys must come from a secret manager or controlled signing service.
 
-Khi xác minh blob attestation, cần chỉ định trust policy phù hợp, chẳng hạn certificate identity và OIDC issuer trong keyless flow, hoặc public key được tin cậy trong key-based flow. Cú pháp tùy version Cosign và kiểu bundle:
+When verifying a blob attestation, specify an appropriate trust policy, such as certificate identity and OIDC issuer in keyless flows, or a trusted public key in key-based flows. Syntax depends on Cosign version and bundle type:
 
 ~~~bash
 cosign verify-blob-attestation \
@@ -508,30 +508,30 @@ cosign verify-blob-attestation \
   order-service.jar
 ~~~
 
-Các giá trị identity và issuer ở đây là placeholder minh họa. Dùng đúng claim do CI issuer thực tế cấp và policy của tổ chức. Chỉ kiểm tra rằng lệnh verify trả thành công là chưa đủ nếu identity selector quá rộng.
+Identity and issuer values here are illustrative placeholders. Use the exact claims issued by your real CI issuer and organizational policies. Checking only that the verify command exits 0 is insufficient if the identity selector is too broad.
 
-Với artifact container image, Cosign có luồng ký/attest image riêng; không nên dùng lệnh blob cho image reference nếu công cụ yêu cầu image-specific workflow.
+For container image artifacts, Cosign has dedicated image signing/attestation flows; do not use blob commands on image references when tools require image-specific workflows.
 
-## 14. Kiểm tra artifact sau khi tải từ repository
+## 14. Verifying Artifacts After Downloading from Repositories
 
-Provenance cần được xác minh tại nơi artifact được tiêu thụ, không chỉ ngay sau khi build.
+Provenance should be verified where artifacts are consumed, not just immediately after build.
 
-Giả sử CI publish:
+Suppose CI publishes:
 
 ~~~text
 com.example:order-service:2.4.1
 ~~~
 
-Một deployment job tải JAR về. Trước khi chạy, job nên:
+A deployment job downloads the JAR. Before running it, the job should:
 
-1. Tính lại SHA-256 của file tải về.
-2. Tải attestation/bundle tương ứng.
-3. Xác minh chữ ký và identity.
-4. Xác minh subject digest khớp file.
-5. Kiểm tra source repository và commit được cho phép.
-6. Kiểm tra builder/workflow identity được cho phép.
-7. Kiểm tra build parameters, materials và policy bắt buộc.
-8. Chỉ sau đó mới đưa artifact vào môi trường tiếp theo.
+1. Recompute SHA-256 of the downloaded file.
+2. Download the corresponding attestation/bundle.
+3. Verify the signature and identity.
+4. Verify the subject digest matches the file.
+5. Verify the source repository and commit are permitted.
+6. Verify the builder/workflow identity is permitted.
+7. Verify required build parameters, materials, and policies.
+8. Only then advance the artifact to the next environment.
 
 ~~~mermaid
 flowchart TD
@@ -545,29 +545,29 @@ flowchart TD
     G -->|No| I[Reject and record evidence]
 ~~~
 
-Không nên rebuild ở bước deploy để “lấy lại đúng file”. Rebuild có thể tạo output khác do thời gian, dependency, toolchain hoặc environment. Hãy promote chính artifact đã được build, kiểm tra và chứng thực.
+Do not rebuild at deployment time to "get the right file again." Rebuilding can produce different outputs due to timestamps, dependencies, toolchains, or environment differences. Promote the exact artifact that was built, tested, and attested.
 
-## 15. Xây dựng policy xác minh provenance
+## 15. Designing a Provenance Verification Policy
 
-Một policy có ý nghĩa cần kiểm tra nhiều claim, không chỉ chữ ký.
+A meaningful policy checks multiple claims, not just the signature.
 
-Ví dụ policy cho release JAR:
+Example policy for a release JAR:
 
-- Subject digest phải bằng digest của file đang triển khai.
-- Predicate type phải là provenance schema được tổ chức chấp nhận.
-- Signer identity phải là workflow release chính thức.
-- OIDC issuer hoặc key phải thuộc trust root đã phê duyệt.
-- Source repository phải đúng repository của sản phẩm.
-- Source revision phải là commit được release tag tham chiếu.
-- Build phải chạy từ protected branch/tag hoặc release workflow hợp lệ.
-- Builder phải thuộc nhóm CI được quản trị.
-- Gradle Wrapper và JDK/toolchain phải thuộc version được hỗ trợ.
-- Materials quan trọng phải có digest hoặc version được ghi nhận.
-- Không được dùng dependency source hoặc repository bị cấm.
-- Artifact phải được tạo trong invocation đã hoàn tất thành công.
-- Nếu policy yêu cầu, phải có SBOM và scan attestation tương ứng.
+- Subject digest must equal the digest of the file being deployed.
+- Predicate type must be an organization-accepted provenance schema.
+- Signer identity must be an official release workflow.
+- OIDC issuer or key must belong to an approved trust root.
+- Source repository must match the product's repository.
+- Source revision must be the commit referenced by the release tag.
+- Build must have run from a protected branch/tag or valid release workflow.
+- Builder must belong to the governed CI pool.
+- Gradle Wrapper and JDK/toolchain must be supported versions.
+- Critical materials must have recorded digests or versions.
+- No prohibited dependency sources or repositories may be used.
+- The artifact must have been produced in a successfully completed invocation.
+- If required by policy, corresponding SBOM and scan attestations must exist.
 
-Policy có thể biểu diễn bằng quy tắc logic:
+Policy can be expressed with logical rules:
 
 ~~~text
 ACCEPT artifact IF
@@ -582,81 +582,81 @@ ACCEPT artifact IF
     AND build_parameters_satisfy_policy
 ~~~
 
-Đây là pseudocode để mô tả policy, không phải ngôn ngữ policy của một công cụ cụ thể. Khi triển khai, dùng verifier và schema policy phù hợp, đồng thời kiểm tra kiểu dữ liệu và trường bắt buộc.
+This is pseudocode illustrating policy logic, not a specific tool's policy language. When implementing, use the appropriate verifier and policy schema, validating data types and required fields.
 
-### Policy phải kiểm tra identity cụ thể
+### Policies Must Check Specific Identities
 
-Nếu chỉ kiểm tra issuer, nhiều workflow khác nhau có thể cùng dùng issuer đó. Nếu chỉ kiểm tra tên repository, một workflow không được bảo vệ trong cùng repository có thể có quyền tạo attestation. Hãy ràng buộc identity đủ cụ thể: organization, repository, workflow path, ref/environment hoặc claim tương đương mà CI cấp.
+Checking only the issuer allows many different workflows to share that issuer. Checking only the repository name allows an unprotected workflow in the same repository to generate attestations. Bind the identity specifically enough: organization, repository, workflow path, ref/environment, or equivalent claims issued by CI.
 
-## 16. Provenance không tự chứng minh source an toàn
+## 16. Provenance Does Not Prove Source Is Safe
 
-Provenance trả lời artifact được tạo từ đâu và bằng cách nào theo những thông tin builder chứng thực. Nó không tự chứng minh:
+Provenance answers where and how an artifact was produced according to what the builder attests. It does not by itself prove:
 
-- Source code không có lỗ hổng.
-- Dependency không có CVE.
-- Build script không độc hại.
-- Test bao phủ đầy đủ chức năng.
-- Builder không bị xâm nhập.
-- Người có quyền merge đã review đúng.
-- Artifact đáp ứng mọi policy của tổ chức.
+- Source code is free of vulnerabilities.
+- Dependencies have no CVEs.
+- Build scripts are non-malicious.
+- Tests fully cover functionality.
+- The builder was not compromised.
+- Merge approvers reviewed code properly.
+- The artifact meets all organizational policies.
 
-Một workflow đáng tin vẫn có thể build source chứa lỗ hổng. Một dependency đã được pin vẫn có thể chứa mã độc. Một attestation có chữ ký hợp lệ vẫn có thể mô tả một build không an toàn nếu builder hoặc workflow được tin cậy nhưng cấu hình yếu.
+A trusted workflow can still build vulnerable source code. A pinned dependency can still contain malware. A validly signed attestation can still describe an unsafe build if the trusted builder or workflow has weak configuration.
 
-Provenance là một phần của chuỗi bằng chứng. Cần kết hợp với code review, branch protection, dependency verification, SBOM, vulnerability scanning, test results, signing policy và kiểm soát quyền phát hành.
+Provenance is one link in a chain of evidence. Combine it with code review, branch protection, dependency verification, SBOMs, vulnerability scanning, test results, signing policies, and release access controls.
 
-## 17. Liên kết SBOM với đúng artifact
+## 17. Binding SBOMs to the Exact Artifact
 
-SBOM mô tả thành phần phần mềm có trong hoặc được sử dụng bởi một artifact. Để tránh nhầm lẫn, SBOM cũng nên được liên kết với artifact bằng digest.
+An SBOM describes software components inside or used by an artifact. To avoid ambiguity, the SBOM should also be bound to the artifact by digest.
 
-Một quy trình có thể là:
+A workflow can be:
 
-1. Build JAR.
-2. Tính digest của JAR.
-3. Tạo SBOM cho chính JAR đó.
-4. Tạo attestation cho SBOM với subject là digest JAR.
-5. Ký attestation.
-6. Lưu SBOM và attestation cùng release.
-7. Xác minh digest và chữ ký trước khi dùng SBOM cho scanning/compliance.
+1. Build the JAR.
+2. Compute the JAR's digest.
+3. Generate an SBOM for that exact JAR.
+4. Create an attestation for the SBOM with the subject set to the JAR digest.
+5. Sign the attestation.
+6. Store the SBOM and attestation with the release.
+7. Verify digest and signature before using the SBOM for scanning/compliance.
 
-Có thể dùng định dạng SBOM như SPDX hoặc CycloneDX. Chọn schema và version phù hợp với công cụ trong tổ chức.
+Formats such as SPDX or CycloneDX can be used. Choose schemas and versions compatible with organizational tooling.
 
-Cần phân biệt:
-- SBOM cho dependency graph được resolve.
-- SBOM cho nội dung thực sự đóng gói trong artifact.
-- SBOM cho container image chứa JAR và các package hệ điều hành.
+Distinguish between:
+- An SBOM for the resolved dependency graph.
+- An SBOM for contents actually packaged inside the artifact.
+- An SBOM for a container image containing the JAR and OS packages.
 
-Ba inventory này có thể khác nhau. Ví dụ, runtime-only dependency có thể được đóng gói trong executable JAR, còn test dependency không có trong sản phẩm. Container image còn có thêm OS packages và native libraries. Hãy ghi rõ SBOM mô tả đối tượng nào.
+These three inventories can differ. For instance, runtime-only dependencies may be packaged inside an executable JAR, whereas test dependencies are absent from the product. Container images also include OS packages and native libraries. Document explicitly what the SBOM describes.
 
-## 18. Chữ ký artifact khác chữ ký provenance
+## 18. Artifact Signatures vs. Provenance Signatures
 
-Một số hệ thống ký trực tiếp artifact; một số hệ thống ký attestation; release có thể cần cả hai.
+Some systems sign artifacts directly; some sign attestations; releases may require both.
 
-| Chữ ký | Nội dung được ký | Mục đích |
+| Signature | Signed Content | Purpose |
 |---|---|---|
-| Artifact signature | File JAR, ZIP, image hoặc digest của nó | Xác nhận nội dung artifact và signer |
-| Provenance attestation signature | Statement/envelope chứa subject digest và predicate | Xác nhận lời chứng thực về nguồn gốc build |
-| SBOM attestation signature | Statement liên kết SBOM với artifact | Xác nhận inventory được tạo cho artifact cụ thể |
-| Release manifest signature | Manifest gồm nhiều artifact/digest | Xác nhận tập artifact được phát hành cùng nhau |
+| Artifact signature | JAR, ZIP, image file, or its digest | Confirms artifact contents and signer |
+| Provenance attestation signature | Statement/envelope holding subject digest and predicate | Confirms attestation about build origin |
+| SBOM attestation signature | Statement binding an SBOM to an artifact | Confirms inventory was produced for a specific artifact |
+| Release manifest signature | Manifest listing multiple artifacts/digests | Confirms a bundle of artifacts was released together |
 
-Gradle Signing Plugin có thể ký publication artifact bằng PGP hoặc cơ chế tương ứng. Điều đó hữu ích cho xác minh publisher và tính toàn vẹn artifact, nhưng chữ ký JAR đơn lẻ không chứa thông tin đầy đủ về source commit, builder và materials.
+The Gradle Signing Plugin can sign publication artifacts using PGP or corresponding mechanisms. That is valuable for publisher verification and artifact integrity, yet a standalone JAR signature lacks complete details about source commit, builder, and materials.
 
-Nếu tổ chức cần cả artifact signature và provenance attestation, hãy xác định rõ hai bước và hai policy. Không coi một file .asc là bằng chứng build provenance nếu nó chỉ ký artifact.
+If the organization requires both artifact signatures and provenance attestations, define both steps and both policies explicitly. Do not treat an `.asc` file as proof of build provenance if it only signs the artifact.
 
-## 19. Không để mất liên kết khi đóng gói hoặc publish
+## 19. Do Not Break Links During Packaging or Publishing
 
-Artifact có thể thay đổi sau khi build:
+Artifacts can change after building:
 
-- Thêm manifest hoặc metadata vào JAR.
-- Repack archive để đổi timestamp hoặc thứ tự entry.
-- Shading/relocation dependency.
-- Tạo executable/fat JAR.
-- Đưa JAR vào container image.
-- Nén hoặc mã hóa file.
-- Ký trực tiếp archive.
+- Adding manifests or metadata to a JAR.
+- Repacking archives to alter timestamps or entry order.
+- Shading/relocating dependencies.
+- Creating an executable/fat JAR.
+- Copying the JAR into a container image.
+- Compressing or encrypting files.
+- Signing the archive directly.
 
-Mỗi thay đổi tạo nội dung byte khác và do đó digest khác. Nếu provenance được tạo trước bước cuối cùng, subject có thể trỏ tới artifact trung gian thay vì artifact phát hành.
+Each modification changes byte contents and therefore changes the digest. If provenance is generated before the final step, the subject will point to an intermediate artifact instead of the released artifact.
 
-Hãy xác định từng ranh giới artifact:
+Define each artifact boundary clearly:
 
 ~~~mermaid
 flowchart LR
@@ -666,13 +666,13 @@ flowchart LR
     D --> E[Deployment digest]
 ~~~
 
-Nếu pipeline tạo nhiều artifact dẫn xuất, mỗi artifact có thể cần subject/attestation riêng hoặc provenance liên kết các artifact theo quy trình được hỗ trợ. Ví dụ JAR có provenance build; container image có provenance packaging/image build, với JAR digest là một material của image build.
+If a pipeline creates multiple derived artifacts, each artifact may need its own subject/attestation or provenance linking artifacts through supported workflows. For example, the JAR has build provenance; the container image has packaging/image build provenance, with the JAR digest recorded as a material of the image build.
 
-Không dùng digest của JAR để đại diện cho container image. Chúng là hai đối tượng khác nhau.
+Never use a JAR's digest to represent a container image. They are two distinct objects.
 
-## 20. Build provenance trong multi-module Gradle build
+## 20. Build Provenance in Multi-Module Gradle Builds
 
-Một Gradle build có thể tạo nhiều JAR từ các project khác nhau. Cần xác định artifact nào được chứng thực và materials nào ảnh hưởng đến nó.
+A Gradle build can produce multiple JARs from different subprojects. Identify which artifacts are attested and which materials affect each.
 
 ~~~text
 order-system/
@@ -684,59 +684,59 @@ order-system/
     └── build/libs/order-service-2.4.1.jar
 ~~~
 
-app có thể phụ thuộc domain và persistence. Provenance của order-service nên phản ánh source revision/build invocation và những project dependency đã được dùng để tạo ứng dụng.
+`app` may depend on `domain` and `persistence`. Provenance for `order-service` should reflect the source revision/build invocation and the project dependencies used to construct the application.
 
-Nếu CI publish cả ba JAR, có thể tạo subject riêng cho từng artifact. Một statement có thể chứa nhiều subject nếu predicate và quy trình cho phép, nhưng người xác minh cần biết policy áp dụng cho từng subject.
+If CI publishes all three JARs, generate a subject for each artifact. One statement can carry multiple subjects if allowed by the predicate and workflow, provided verifiers know how policies apply to each subject.
 
-Không nên tạo một attestation chung chỉ ghi tên root project mà không liên kết digest từng artifact. Người nhận cần xác định chính xác file nào được chứng thực.
+Do not produce a generic attestation naming only the root project without binding individual artifact digests. Recipients must be able to verify which exact file is attested.
 
-## 21. Provenance của build logic và plugin
+## 21. Provenance of Build Logic and Plugins
 
-Build script và plugin có thể thực thi code trong quá trình cấu hình hoặc task execution. Vì vậy, chúng cũng là đầu vào quan trọng.
+Build scripts and plugins can execute code during configuration or task execution. Hence, they are also critical inputs.
 
-Một bản provenance cho Java artifact có thể ghi nhận:
+A provenance record for a Java artifact can capture:
 
-- Gradle Wrapper distribution và checksum.
-- Plugin IDs và versions.
-- Included build hoặc convention plugin source revision.
-- Version catalog.
+- Gradle Wrapper distribution and checksum.
+- Plugin IDs and versions.
+- Included build or convention plugin source revisions.
+- Version catalogs.
 - Build logic dependencies.
-- Settings repository policy.
-- Task path và build parameters.
-- Java toolchain/compiler version.
+- Settings repository policies.
+- Task paths and build parameters.
+- Java toolchain/compiler versions.
 - Annotation processor versions.
 - Dependency lock state.
 
-Nếu plugin được resolve từ plugin portal hoặc repository nội bộ, provenance nên cho phép truy vết tọa độ/version và digest khi hệ thống hỗ trợ.
+When plugins resolve from the plugin portal or an internal repository, provenance should enable tracing coordinates/versions and digests where supported.
 
-Không nhất thiết nhúng toàn bộ nội dung build script vào attestation. Có thể liên kết tới commit source và ghi build type/workflow definition. Điều quan trọng là người xác minh có thể truy xuất và kiểm tra đúng cấu hình build đã được dùng.
+It is unnecessary to embed entire build scripts inside the attestation. Linking to the source commit and recording build type/workflow definition suffices. What matters is that verifiers can retrieve and inspect the exact build configuration used.
 
-## 22. Lưu trữ và phân phối attestation
+## 22. Storing and Distributing Attestations
 
-Attestation cần được phân phối cùng artifact hoặc trong một hệ thống có thể truy xuất bằng digest.
+Attestations must be distributed alongside artifacts or in a system queryable by digest.
 
-Một số lựa chọn:
+Options include:
 
-- Lưu bundle/attestation cạnh file artifact trong release storage.
-- Đính kèm attestation vào OCI registry theo digest image/artifact khi registry/tool hỗ trợ.
-- Lưu trong transparency log và truy vấn theo subject digest.
-- Publish vào artifact repository nội bộ cùng metadata.
-- Lưu provenance như CI artifact bất biến với quyền truy cập phù hợp.
+- Storing bundles/attestations next to artifact files in release storage.
+- Attaching attestations to an OCI registry by image/artifact digest when supported by registry/tools.
+- Storing in a transparency log and querying by subject digest.
+- Publishing to an internal artifact repository alongside metadata.
+- Archiving provenance as immutable CI artifacts with proper access controls.
 
-Không nên chỉ lưu attestation trong log console của CI. Log có thể hết retention, khó tìm và không nhất thiết có định dạng máy đọc được.
+Do not store attestations solely in CI console logs. Logs expire with retention, are hard to search, and are not necessarily machine-readable.
 
-Cần đảm bảo:
-- Artifact và attestation có thể được truy xuất cùng nhau.
-- Attestation không bị ghi đè âm thầm.
-- Subject digest vẫn khớp file hiện tại.
-- Retention đủ dài theo yêu cầu audit.
-- Quyền ghi attestation bị giới hạn.
-- Verifier có thể lấy trust root/certificate metadata cần thiết.
-- Có quy trình revoke hoặc xử lý khi key/builder identity bị xâm nhập.
+Ensure:
+- Artifacts and attestations can be retrieved together.
+- Attestations cannot be silently overwritten.
+- Subject digests still match current files.
+- Retention is long enough for audit requirements.
+- Write permissions for attestations are restricted.
+- Verifiers can fetch needed trust roots/certificate metadata.
+- Revocation or response processes exist if a key/builder identity is compromised.
 
-## 23. Kiểm tra provenance trước khi promote artifact
+## 23. Checking Provenance Before Promoting Artifacts
 
-Một pipeline phát hành có thể chia thành build, verify và promote:
+A release pipeline can separate build, verification, and promotion:
 
 ~~~mermaid
 flowchart TD
@@ -750,125 +750,124 @@ flowchart TD
     G --> I[Deploy exact digest]
 ~~~
 
-Một số nguyên tắc quan trọng:
+Key principles:
 
-1. Không build lại ở mỗi môi trường nếu mục tiêu là promote cùng artifact.
-2. Dùng digest để xác định file/container image.
-3. Xác minh provenance trước khi cấp quyền deploy.
-4. Kiểm tra source ref và workflow identity, không chỉ chữ ký.
-5. Ghi lại kết quả verification để phục vụ audit.
-6. Nếu artifact được repack hoặc transform, tạo provenance/attestation cho artifact mới.
-7. Chỉ cấp deploy credentials sau khi verification policy thành công.
+1. Do not rebuild in each environment when the goal is promoting the same artifact.
+2. Use digests to identify files/container images.
+3. Verify provenance before granting deploy permissions.
+4. Check source ref and workflow identity, not only signatures.
+5. Record verification outcomes for audits.
+6. If an artifact is repacked or transformed, generate provenance/attestations for the new artifact.
+7. Provide deploy credentials only after verification policies succeed.
 
-Việc xác minh nên được thực hiện ở ranh giới tin cậy, ví dụ release gate hoặc deployment controller, để artifact không thể bỏ qua kiểm tra chỉ bằng cách gọi một task Gradle khác.
+Verification should happen at a trust boundary, such as a release gate or deployment controller, so artifacts cannot bypass checks simply by invoking a different Gradle task.
 
-## 24. Điều tra khi attestation không khớp
+## 24. Investigating Attestation Mismatches
 
-Một số lỗi thường gặp:
+Common errors:
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible Cause | How to Investigate |
 |---|---|---|
-| Digest trong subject khác file tải về | Artifact bị thay đổi sau khi attest hoặc tải nhầm file | Tính lại digest ở cả hai đầu, kiểm tra tên/path và pipeline steps |
-| Chữ ký không hợp lệ | Payload bị sửa, bundle hỏng hoặc sai trust root | Kiểm tra bundle, signature và certificate chain |
-| Certificate identity không khớp | Workflow/ref/repository khác identity policy | Xem certificate claims và so sánh policy |
-| OIDC issuer không được tin cậy | Dùng issuer khác hoặc trust configuration sai | Xác minh issuer thực tế của CI |
-| Provenance thiếu source revision | Generator không nhận được checkout metadata | Kiểm tra build invocation và source checkout step |
-| Dependency/materials không đầy đủ | Builder không thu thập hoặc build dùng nguồn không được mô tả | Kiểm tra Gradle resolution, lockfiles và build definition |
-| Attestation đúng nhưng policy từ chối | Builder/source/ref/parameters không được phép | Xem từng predicate claim bị policy từ chối |
-| JAR đúng nhưng container image không đúng | Image được build từ JAR khác hoặc layer bị thay đổi | Kiểm tra JAR digest là material của image build và image digest |
-| Attestation không tìm thấy | Chưa publish, sai lookup digest hoặc retention | Kiểm tra storage/registry và digest truy vấn |
+| Digest in subject differs from downloaded file | Artifact altered after attesting or wrong file downloaded | Recompute digest at both ends, check filename/path and pipeline steps |
+| Invalid signature | Payload altered, corrupted bundle, or wrong trust root | Inspect bundle, signature, and certificate chain |
+| Certificate identity mismatch | Workflow/ref/repository differs from identity policy | Inspect certificate claims and compare against policy |
+| Untrusted OIDC issuer | Wrong issuer used or misconfigured trust | Verify the CI platform's actual issuer |
+| Provenance missing source revision | Generator lacked checkout metadata | Check build invocation and source checkout step |
+| Incomplete dependencies/materials | Builder failed to capture or build used undocumented sources | Check Gradle resolution, lockfiles, and build definition |
+| Valid attestation rejected by policy | Builder/source/ref/parameters unauthorized | Inspect each predicate claim rejected by policy |
+| JAR is valid but container image is invalid | Image built from a different JAR or layers altered | Verify JAR digest is recorded as image build material and check image digest |
+| Attestation not found | Not published, wrong lookup digest, or retention expired | Check storage/registry and queried digest |
 
-Không nên giải quyết bằng cách bỏ qua verification hoặc chấp nhận mọi certificate. Hãy xác định chính xác claim nào không khớp và sửa nguồn dữ liệu hoặc policy theo quy trình.
+Never resolve errors by skipping verification or accepting all certificates. Identify exactly which claim failed and fix either the data source or the policy via proper procedure.
 
-## 25. Những giới hạn và rủi ro cần hiểu
+## 25. Limitations and Risks to Understand
 
-Provenance là bằng chứng có cấu trúc, nhưng chất lượng của nó phụ thuộc vào builder và quy trình.
+Provenance is structured evidence, yet its quality depends on the builder and workflow.
 
-### Builder bị xâm nhập
+### Compromised Builder
 
-Nếu attacker kiểm soát builder, họ có thể tạo artifact độc hại và provenance có chữ ký hợp lệ từ builder đó. Cần bảo vệ runner, workflow permissions, CI secrets, build image và quyền thay đổi pipeline.
+If an attacker controls the builder, they can produce a malicious artifact and a validly signed provenance record from that builder. Protect runners, workflow permissions, CI secrets, build images, and pipeline modification permissions.
 
-### Workflow được tin cậy quá rộng
+### Overly Broad Workflow Trust
 
-Một policy chấp nhận mọi workflow trong một repository có thể vô tình tin cả workflow thử nghiệm hoặc branch không được bảo vệ. Hãy kiểm tra workflow identity và ref cụ thể.
+A policy accepting any workflow in a repository may accidentally trust experimental workflows or unprotected branches. Check specific workflow identities and refs.
 
-### Input bị bỏ sót
+### Uncaptured Inputs
 
-Nếu task đọc file hoặc gọi dịch vụ không được khai báo, provenance có thể thiếu material quan trọng. Build provenance không tự khám phá mọi input ẩn; builder cần thu thập dữ liệu đúng và task cần mô tả input/output chính xác.
+If a task reads undeclared files or calls undeclared services, provenance may miss critical materials. Build provenance does not automatically discover every hidden input; builders must collect data accurately and tasks must declare inputs/outputs properly.
 
-### Chữ ký hợp lệ không đồng nghĩa nội dung an toàn
+### Valid Signature Does Not Mean Safe Contents
 
-Chữ ký xác thực người ký và bảo vệ nội dung sau khi ký. Nó không chứng minh source không có lỗi, dependency không có lỗ hổng hoặc test đầy đủ.
+Signatures authenticate the signer and protect contents after signing. They do not prove source code is bug-free, dependencies lack vulnerabilities, or testing is sufficient.
 
-### Metadata có thể tiết lộ thông tin
+### Metadata Can Leak Information
 
-Provenance có thể chứa repository URI, tên workflow, commit, package coordinates, environment labels và cấu trúc nội bộ. Tránh ghi secret, thông tin cá nhân hoặc đường dẫn máy nhạy cảm. Xem xét quyền truy cập nếu provenance được publish công khai.
+Provenance can contain repository URIs, workflow names, commits, package coordinates, environment labels, and internal structure. Avoid recording secrets, personal data, or sensitive machine paths. Review access permissions if provenance is published publicly.
 
-## 26. Quy trình triển khai provenance cho một dự án Java
+## 26. Workflow for Implementing Provenance in a Java Project
 
-Có thể bắt đầu từ một artifact release và mở rộng dần:
+Start with one release artifact and expand gradually:
 
-1. **Chọn artifact:** xác định JAR, WAR, ZIP hoặc image nào cần chứng thực.
-2. **Xác định builder tin cậy:** chọn CI workflow và identity được phép phát hành.
-3. **Ghi source revision:** repository URI, commit SHA, ref và trạng thái checkout.
-4. **Ghi build definition:** Gradle Wrapper, task paths, plugin versions, build logic và parameters.
-5. **Thu thập materials:** lockfiles, dependency versions, toolchain, external tools và các input quan trọng.
-6. **Build artifact:** chạy task cần thiết trong workflow đã kiểm soát.
-7. **Đóng băng artifact:** hoàn tất mọi bước transform/packaging trước khi tính digest.
-8. **Tính digest:** dùng SHA-256 hoặc thuật toán được policy chấp nhận.
-9. **Tạo statement:** gắn subject digest và provenance predicate theo schema chuẩn.
-10. **Ký attestation:** dùng key được quản lý hoặc workload identity phù hợp.
-11. **Lưu và publish:** phân phối artifact cùng attestation/bundle.
-12. **Xác minh:** kiểm tra signature, signer identity, subject digest và policy claims.
-13. **Promote cùng artifact:** đưa chính digest đã được chấp thuận sang môi trường tiếp theo.
-14. **Lưu evidence:** giữ attestation, SBOM, verification result và release metadata theo retention policy.
+1. **Choose artifact:** identify which JAR, WAR, ZIP, or image needs attestation.
+2. **Define trusted builder:** select the CI workflow and identity authorized to release.
+3. **Record source revision:** repository URI, commit SHA, ref, and checkout state.
+4. **Record build definition:** Gradle Wrapper, task paths, plugin versions, build logic, and parameters.
+5. **Collect materials:** lockfiles, dependency versions, toolchains, external tools, and critical inputs.
+6. **Build artifact:** run required tasks in a controlled workflow.
+7. **Freeze artifact:** finish all transformation/packaging steps before computing digests.
+8. **Compute digest:** use SHA-256 or a policy-approved algorithm.
+9. **Create statement:** bind subject digest and provenance predicate per standard schema.
+10. **Sign attestation:** use managed keys or appropriate workload identity.
+11. **Store and publish:** distribute artifact alongside attestation/bundle.
+12. **Verify:** check signature, signer identity, subject digest, and policy claims.
+13. **Promote same artifact:** advance the approved digest to the next environment.
+14. **Preserve evidence:** retain attestations, SBOMs, verification outcomes, and release metadata per retention policy.
 
-Bắt đầu từ một workflow release có thể kiểm soát tốt thường dễ hơn việc triển khai provenance cho mọi build local. Sau khi quy trình ổn định, mở rộng cho các artifact và repository khác.
+Starting with one well-controlled release workflow is usually easier than rolling out provenance across all local builds. Once stabilized, expand to other artifacts and repositories.
 
-## 27. Checklist thông tin provenance tối thiểu
+## 27. Minimum Provenance Information Checklist
 
-Trước khi phát hành, hãy xác nhận hệ thống có thể trả lời:
+Before releasing, confirm the system can answer:
 
-- [ ] Artifact có tên và digest SHA-256.
-- [ ] Subject trong attestation khớp digest của artifact cuối cùng.
-- [ ] Repository và commit SHA được ghi nhận.
-- [ ] Builder/CI identity được ghi nhận và có thể xác minh.
-- [ ] Workflow/build type và invocation được nhận diện.
-- [ ] Gradle Wrapper version và Java toolchain được ghi nhận.
-- [ ] Plugin và dependency versions quan trọng có thể truy vết.
-- [ ] Lockfile và dependency verification metadata được quản lý.
-- [ ] Provenance dùng predicate schema có version xác định.
-- [ ] Attestation được ký bằng identity/key được tin cậy.
-- [ ] Verifier kiểm tra cả chữ ký và policy claims.
-- [ ] Artifact và attestation có thể được truy xuất sau khi publish.
-- [ ] Deployment dùng đúng artifact digest đã được xác minh.
-- [ ] Secret không xuất hiện trong provenance.
-- [ ] Có quy trình xử lý khi digest, identity hoặc policy không khớp.
+- [ ] The artifact has a name and SHA-256 digest.
+- [ ] The subject in the attestation matches the final artifact's digest.
+- [ ] Repository and commit SHA are recorded.
+- [ ] Builder/CI identity is recorded and verifiable.
+- [ ] Workflow/build type and invocation are identified.
+- [ ] Gradle Wrapper version and Java toolchain are recorded.
+- [ ] Critical plugin and dependency versions are traceable.
+- [ ] Lockfiles and dependency verification metadata are governed.
+- [ ] Provenance uses a versioned predicate schema.
+- [ ] Attestation is signed with a trusted identity/key.
+- [ ] Verifiers check both signature and policy claims.
+- [ ] Artifact and attestation can be retrieved after publishing.
+- [ ] Deployment uses the exact verified artifact digest.
+- [ ] No secrets appear in provenance.
+- [ ] Procedures exist for handling digest, identity, or policy mismatches.
 
-Checklist này là hướng dẫn triển khai, không phải chứng nhận đạt một cấp độ SLSA hoặc tiêu chuẩn tuân thủ cụ thể. Cần đối chiếu yêu cầu của framework và tổ chức đang áp dụng.
+This checklist is an implementation guide, not a certification of achieving a specific SLSA level or compliance standard. Cross-check against requirements of the framework and organization in use.
 
-## 28. Những nhầm lẫn thường gặp
+## 28. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| Tên JAR và version đủ để chứng minh nguồn gốc | Tên có thể giữ nguyên dù nội dung file bị thay; cần digest và attestation. |
-| Checksum chứng minh ai đã tạo artifact | Checksum chỉ nhận diện nội dung byte; nó không xác thực builder. |
-| Chữ ký artifact đồng nghĩa với build provenance | Chữ ký artifact xác thực file; provenance mô tả source, builder, invocation và materials. |
-| SBOM cho biết artifact được build từ commit nào | SBOM là inventory thành phần; source/build origin cần provenance. |
-| Có JSON provenance là đủ | Cần subject digest, schema, nguồn tạo đáng tin, chữ ký và verification policy. |
-| Chữ ký hợp lệ nghĩa là artifact an toàn | Chữ ký chỉ xác thực signer/payload; policy và kiểm tra bảo mật vẫn cần thiết. |
-| Provenance có thể được tạo từ bất kỳ log nào | Log có thể hỗ trợ nhưng builder cần tạo statement đáng tin và liên kết đúng artifact. |
-| Branch name là định danh source bất biến | Branch có thể di chuyển; ghi commit SHA cụ thể. |
-| Có thể ký artifact trước rồi sửa JAR sau | Mọi thay đổi byte làm digest thay đổi; ký/attest artifact cuối cùng. |
-| Build provenance của JAR tự áp dụng cho container image | Image là artifact khác và cần subject digest/provenance phù hợp. |
-| Keyless signing không cần kiểm tra identity | Verifier vẫn phải kiểm tra OIDC issuer và certificate identity theo policy. |
-| SLSA level đạt được chỉ vì có attestation | Cấp độ đòi hỏi các yêu cầu cụ thể về builder, provenance và quy trình. |
+| JAR name and version prove origin | Names can stay the same even if contents change; digests and attestations are required. |
+| Checksums prove who built the artifact | Checksums identify byte contents only; they do not authenticate the builder. |
+| Artifact signatures equal build provenance | Artifact signatures authenticate the file; provenance describes source, builder, invocation, and materials. |
+| SBOM shows which commit built the artifact | SBOM is a component inventory; source/build origin requires provenance. |
+| Having a provenance JSON is enough | Subject digest, schema, trusted generation source, signature, and verification policy are required. |
+| Valid signature means the artifact is safe | Signatures only verify signer/payload; policies and security checks are still required. |
+| Provenance can be generated from any log | Logs can help, but the builder must generate trustworthy statements bound to the exact artifact. |
+| Branch name is an immutable source identifier | Branches move; record the specific commit SHA. |
+| Artifacts can be signed first and modified later | Any byte change alters the digest; sign/attest the final artifact. |
+| A JAR's build provenance automatically covers the container image | The image is a separate artifact needing its own subject digest and provenance. |
+| Keyless signing needs no identity check | Verifiers must still verify the OIDC issuer and certificate identity per policy. |
+| SLSA level is achieved simply by having an attestation | Levels require specific controls on builders, provenance, and processes. |
 
-## 29. Nguyên tắc cần ghi nhớ
+## 29. Key Principles to Remember
 
-Build provenance mô tả artifact được tạo từ source, materials, build definition và builder nào. Attestation đóng gói lời chứng thực đó theo một schema có thể đọc bằng máy; chữ ký và trust identity giúp người nhận xác minh nguồn phát hành và tính toàn vẹn của payload. Artifact phải được liên kết bằng digest, không chỉ bằng tên hoặc version.
+Build provenance describes from which source, materials, build definition, and builder an artifact was created. Attestations package that evidence in a machine-readable schema; signatures and trust identities allow recipients to verify the publisher and payload integrity. Artifacts must be bound by digest, not merely by name or version.
 
-Trong dự án Gradle, hãy ghi nhận commit SHA, Wrapper, JDK/toolchain, plugin, dependency và task invocation thực tế. Tạo digest sau khi artifact cuối cùng đã được đóng gói, tạo provenance statement có subject tương ứng, ký bằng key hoặc CI workload identity được quản lý và lưu attestation cùng artifact. Ở bước promote/deploy, xác minh chữ ký, signer identity, digest và policy claims rồi dùng đúng artifact đã được kiểm tra.
+In Gradle projects, record the actual commit SHA, Wrapper, JDK/toolchain, plugins, dependencies, and task invocations. Compute digests after the final artifact is packaged, create provenance statements with matching subjects, sign using managed keys or CI workload identity, and store attestations alongside artifacts. At promotion/deployment, verify signatures, signer identities, digests, and policy claims, then deploy the exact verified artifact.
 
-Provenance không thay thế SBOM, dependency verification, code review, testing hoặc vulnerability scanning. Nó bổ sung một lớp bằng chứng để nhóm có thể truy vết và kiểm soát mối liên hệ giữa đầu vào build, hệ thống tạo build và artifact được phát hành.
-
+Provenance does not replace SBOMs, dependency verification, code review, testing, or vulnerability scanning. It adds a layer of evidence so teams can trace and govern the link between build inputs, build systems, and released artifacts.

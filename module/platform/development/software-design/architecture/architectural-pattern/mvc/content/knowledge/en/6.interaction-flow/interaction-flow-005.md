@@ -1,155 +1,155 @@
-# Đồng bộ nhiều View cùng phản ánh một Model
+# Synchronizing Multiple Views Reflecting One Model
 
-Trong kiến trúc Model–View–Controller (MVC), một Model có thể được trình bày bởi nhiều View. Ví dụ, cùng một giỏ hàng có thể xuất hiện ở trang chi tiết giỏ hàng, biểu tượng số lượng trên thanh điều hướng và phần tóm tắt đơn hàng. Khi người dùng thêm hoặc xóa sản phẩm, các View cần phản ánh cùng một trạng thái nghiệp vụ để không hiển thị những kết quả mâu thuẫn.
+In the Model–View–Controller (MVC) architecture, a single Model can be presented by multiple Views. For example, the same shopping cart may appear on the cart details page, as an item count badge in the navigation bar, and in an order summary panel. When a user adds or removes an item, all Views must reflect the same business state so they do not display conflicting values.
 
-Đồng bộ nhiều View không có nghĩa là mọi View phải có cùng bố cục hoặc cùng một cấu trúc dữ liệu. Mỗi View có thể chọn một phần thông tin và trình bày theo mục đích riêng. Điều cần thống nhất là nguồn trạng thái có thẩm quyền, thời điểm các View nhận biết thay đổi và cách xử lý khi thông báo bị chậm hoặc thất bại.
+Synchronizing multiple Views does not mean every View must share the same layout or the same data structure. Each View can select a subset of information and render it for its specific purpose. What must remain unified is the authoritative source of state, when Views learn of changes, and how delayed or failed notifications are handled.
 
-## 1. Vấn đề khi nhiều View cùng hiển thị một Model
+## 1. The Problem When Multiple Views Display One Model
 
-Hãy xem một ứng dụng bán hàng có ba khu vực:
+Consider an e-commerce application with three UI regions:
 
-- Trang giỏ hàng hiển thị từng sản phẩm, số lượng và tổng tiền.
-- Biểu tượng giỏ hàng trên thanh điều hướng hiển thị tổng số mặt hàng.
-- Khung tóm tắt thanh toán hiển thị tạm tính và phí giao hàng.
+- The cart page shows each item, quantity, and total amount.
+- The cart icon on the navigation bar displays the total item count.
+- The checkout summary box displays the subtotal and shipping fee.
 
-Ba khu vực này cùng phản ánh một giỏ hàng. Khi người dùng tăng số lượng một sản phẩm từ một lên hai, cả ba khu vực có thể cần cập nhật. Nếu mỗi View giữ một bản sao trạng thái riêng, chúng có thể lệch nhau:
+All three regions reflect one shopping cart. When the user increments an item's quantity from one to two, all three regions may need to update. If each View maintains its own copy of state, they can drift out of sync:
 
-- Trang giỏ hàng hiển thị hai sản phẩm nhưng biểu tượng vẫn hiển thị một.
-- Tổng tiền đã được tính lại nhưng khung thanh toán vẫn dùng giá cũ.
-- Một View đã xóa sản phẩm trong khi View khác vẫn cho phép thanh toán sản phẩm đó.
+- The cart page shows two items while the badge still displays one.
+- The total is recalculated, but the checkout summary still uses the old price.
+- One View removed an item while another View still allows checking out that item.
 
-Nguyên nhân thường gặp là mỗi View tự quản lý dữ liệu nghiệp vụ hoặc tự thực hiện phép tính giống nhau. Khi có nhiều bản sao có thể chỉnh sửa, mỗi lần cập nhật đều phải đồng bộ tất cả bản sao. Càng nhiều View, nguy cơ sai khác càng tăng.
+A common cause is each View managing its own business data or independently duplicating identical calculations. When multiple mutable copies exist, every update must synchronize all copies. The more Views there are, the higher the risk of divergence.
 
-Thiết kế MVC nên giữ một nguồn trạng thái nghiệp vụ có thẩm quyền. Các View nhận dữ liệu từ Model hoặc từ những projection được tạo ra từ Model đó.
+MVC design should keep a single authoritative source of business state. Views obtain data from the Model or from projections derived from that Model.
 
-## 2. Phân biệt Model, trạng thái hiển thị và View
+## 2. Distinguishing Model, Display State, and View
 
-Ba khái niệm sau cần được phân biệt:
+Three concepts must be distinguished:
 
-| Thành phần | Trách nhiệm | Ví dụ trong giỏ hàng |
+| Component | Responsibility | Shopping Cart Example |
 |---|---|---|
-| Model nghiệp vụ | Giữ trạng thái và bảo vệ quy tắc nghiệp vụ | Các dòng hàng, số lượng hợp lệ, cách tính tổng |
-| ViewModel hoặc projection | Chọn và định dạng dữ liệu cho một mục đích hiển thị | Số lượng trên biểu tượng; danh sách dòng hàng; tổng tiền |
-| View | Trình bày dữ liệu và tiếp nhận tương tác | Trang giỏ hàng, thanh điều hướng, khung thanh toán |
+| Business Model | Holds state and protects business rules | Line items, valid quantities, total calculation |
+| ViewModel or projection | Selects and formats data for a display purpose | Badge item count; list of line items; total amount |
+| View | Presents data and receives interactions | Cart page, navigation bar, checkout panel |
 
-Một Model có thể cung cấp dữ liệu cho nhiều projection. View biểu tượng chỉ cần tổng số lượng; View chi tiết cần danh sách dòng hàng; View thanh toán cần các khoản tiền. Những projection này có thể khác nhau nhưng phải được tính từ cùng một trạng thái hợp lệ.
+One Model can supply data for multiple projections. The badge View needs only total quantity; the details View needs the list of line items; the checkout View needs monetary amounts. These projections may differ, yet must be computed from the exact same valid state.
 
-Không nên biến ViewModel thành một bản sao có quyền sửa độc lập trạng thái nghiệp vụ. ViewModel có thể được tạo mới sau mỗi lần cập nhật hoặc giữ như cache trình bày, nhưng phải có cách làm mới rõ ràng khi nguồn dữ liệu thay đổi.
+Do not turn a ViewModel into a copy with independent authority to mutate business state. A ViewModel can be rebuilt after each update or kept as a presentation cache, provided there is a clear refresh mechanism when the data source changes.
 
-## 3. Luồng đồng bộ trong MVC
+## 3. Synchronization Flow in MVC
 
-Trong mô hình MVC có Model sống trong cùng tiến trình, Controller tiếp nhận hành động của người dùng và yêu cầu Model thay đổi. Khi thay đổi hoàn tất, Model thông báo cho các View đang quan sát. Mỗi View đọc trạng thái mới hoặc nhận một snapshot để cập nhật phần trình bày.
+In an MVC design where the Model lives in the same process, the Controller receives user actions and asks the Model to update. Once the change completes, the Model notifies observing Views. Each View reads the new state or receives a snapshot to update its presentation.
 
 ~~~mermaid
 flowchart TD
-    U[Người dùng thay đổi số lượng] --> C[Controller]
-    C -->|Command tăng số lượng| M[Cart Model]
-    M -->|Cập nhật trạng thái hợp lệ| S[Snapshot mới]
-    S --> E[Thông báo thay đổi]
-    E --> V1[View danh sách giỏ hàng]
-    E --> V2[View biểu tượng giỏ hàng]
-    E --> V3[View tóm tắt thanh toán]
-    V1 -->|Render danh sách| U1[Phần giao diện 1]
-    V2 -->|Render số lượng| U2[Phần giao diện 2]
-    V3 -->|Render tổng tiền| U3[Phần giao diện 3]
+    U[User changes quantity] --> C[Controller]
+    C -->|Increment quantity command| M[Cart Model]
+    M -->|Update valid state| S[New snapshot]
+    S --> E[Change notification]
+    E --> V1[Cart list View]
+    E --> V2[Cart badge View]
+    E --> V3[Checkout summary View]
+    V1 -->|Render list| U1[UI Region 1]
+    V2 -->|Render count| U2[UI Region 2]
+    V3 -->|Render total| U3[UI Region 3]
 ~~~
 
-Trình tự điển hình:
+Typical sequence:
 
-1. Người dùng thao tác trên một View.
-2. View gửi ý định đến Controller, chẳng hạn tăng số lượng sản phẩm.
-3. Controller chuyển ý định thành lời gọi hoặc command cho Model/use case.
-4. Model kiểm tra quy tắc và áp dụng thay đổi.
-5. Model công bố trạng thái mới hoặc thông báo thay đổi.
-6. Các View đang quan tâm cập nhật dữ liệu hiển thị.
+1. The user interacts with one View.
+2. The View sends an intent to the Controller, such as incrementing item quantity.
+3. The Controller translates the intent into a call or command for the Model/use case.
+4. The Model checks rules and applies the change.
+5. The Model publishes the new state or notifies of the change.
+6. Interested Views update their displayed data.
 
-Controller không cần biết tất cả View đang quan sát. Khi thêm một View mới, View đó đăng ký nhận thông báo hoặc lấy snapshot hiện tại từ Model. Logic nghiệp vụ không cần được nhân bản cho View mới.
+The Controller does not need to know every observing View. When a new View is added, it registers for notifications or pulls the current snapshot from the Model. Business logic does not need to be duplicated for the new View.
 
-## 4. Hai cách để View nhận trạng thái mới: Pull và Push
+## 4. Two Ways Views Receive New State: Pull and Push
 
-Khi Model thay đổi, View có thể nhận biết theo hai cách phổ biến.
+When the Model changes, Views can learn about it via two common approaches.
 
-| Cách | Cơ chế | Phù hợp khi |
+| Approach | Mechanism | Best Suited When |
 |---|---|---|
-| Pull | Model báo có thay đổi; View đọc snapshot mới từ Model | View cần trạng thái đầy đủ hoặc chỉ một tín hiệu làm mới |
-| Push | Model gửi dữ liệu thay đổi hoặc snapshot mới đến View | View có thể cập nhật trực tiếp từ payload nhỏ, rõ ràng |
+| Pull | Model notifies that a change occurred; View reads new snapshot from Model | Views need full state or just a refresh signal |
+| Push | Model sends changed data or a new snapshot to Views | Views can update directly from a small, clear payload |
 
-### 4.1. Pull: View đọc lại Model
+### 4.1. Pull: View Re-reads from the Model
 
-Thông báo chỉ cho biết trạng thái đã thay đổi. Khi nhận thông báo, View gọi một phương thức đọc như getSnapshot() rồi dựng lại phần hiển thị.
+The notification simply signals that state changed. Upon receiving it, the View calls a read method such as `getSnapshot()` and rebuilds its display.
 
-Ưu điểm:
+Advantages:
 
-- View luôn lấy dữ liệu từ nguồn có thẩm quyền.
-- Thông báo đơn giản, ít phụ thuộc vào cấu trúc dữ liệu.
-- Dễ làm mới toàn bộ View khi có nhiều thuộc tính liên quan.
+- Views always pull data from the authoritative source.
+- Notifications are simple with minimal coupling to data structures.
+- Easy to refresh the entire View when multiple related attributes are involved.
 
-Hạn chế:
+Limitations:
 
-- Nhiều View có thể cùng đọc lại dữ liệu sau một thay đổi.
-- Nếu việc đọc tốn kém, có thể phát sinh truy vấn hoặc tính toán lặp lại.
-- Nếu Model đã đổi lần nữa trước khi View đọc, View nhận trạng thái mới nhất chứ không nhất thiết biết từng thay đổi trung gian.
+- Multiple Views may simultaneously re-read data after one change.
+- If reading is expensive, repeated queries or calculations can occur.
+- If the Model changes again before the View reads, the View observes the latest state rather than every intermediate transition.
 
-### 4.2. Push: Model gửi snapshot hoặc dữ liệu thay đổi
+### 4.2. Push: Model Sends Snapshot or Delta
 
-Model có thể gửi snapshot mới hoặc một sự kiện có dữ liệu như số lượng cũ và mới. View cập nhật dựa trên dữ liệu nhận được mà không cần truy vấn lại toàn bộ Model.
+The Model sends a new snapshot or an event containing data such as old and new quantities. The View updates from the received payload without querying the entire Model again.
 
-Ưu điểm:
+Advantages:
 
-- Giảm thao tác đọc lại khi payload đã chứa đủ dữ liệu.
-- Có thể cập nhật đúng phần giao diện bị ảnh hưởng.
-- Hữu ích khi cần thể hiện thay đổi cụ thể, ví dụ mặt hàng nào vừa được thêm.
+- Avoids re-reading when the payload already contains sufficient data.
+- Can selectively update the exact UI region affected.
+- Useful when displaying specific changes, such as highlighting which item was just added.
 
-Hạn chế:
+Limitations:
 
-- Payload trở thành hợp đồng giữa Model và Observer.
-- View có thể xử lý sai nếu bỏ lỡ một sự kiện hoặc nhận sự kiện sai thứ tự.
-- Gửi quá nhiều dữ liệu làm tăng phụ thuộc và có thể tiết lộ trường không cần thiết.
+- The payload becomes a contract between Model and Observer.
+- Views may behave incorrectly if they miss an event or receive events out of order.
+- Pushing too much data increases coupling and may expose unnecessary fields.
 
-Trong nhiều ứng dụng, cách kết hợp phù hợp là gửi một snapshot bất biến cho View cần cập nhật ngay, đồng thời cung cấp thao tác đọc lại để khôi phục khi View mất đồng bộ.
+In many applications, an effective hybrid is pushing an immutable snapshot to Views needing immediate updates while providing a read operation to recover if a View falls out of sync.
 
-## 5. Cập nhật trạng thái theo một đơn vị nhất quán
+## 5. Updating State as a Consistent Unit
 
-Một thay đổi nghiệp vụ thường ảnh hưởng nhiều thuộc tính. Ví dụ, thêm một mặt hàng có thể làm thay đổi danh sách dòng hàng, số lượng tổng, tạm tính và phí giao hàng. Nếu Model phát thông báo sau từng phép gán riêng lẻ, View có thể quan sát trạng thái trung gian:
+A business change often affects multiple attributes. For instance, adding an item changes the line item list, total count, subtotal, and shipping fee. If the Model emits notifications after each individual field assignment, Views may observe inconsistent intermediate states:
 
-1. Danh sách đã có mặt hàng mới.
-2. Tổng số lượng chưa được cập nhật.
-3. Tổng tiền chưa được tính lại.
+1. The list already includes the new item.
+2. Total item count has not been updated yet.
+3. Total price has not been recalculated yet.
 
-Trong khoảng thời gian đó, các View có thể hiển thị một trạng thái không nhất quán.
+During that window, Views could display an inconsistent state.
 
-Một cách thiết kế tốt là tính toán trạng thái mới hoàn chỉnh, thay thế trạng thái hiện tại bằng một snapshot nhất quán rồi mới phát một thông báo. Những View nhận cùng snapshot sẽ cùng phản ánh một phiên bản dữ liệu.
+A good design computes the complete new state, replaces the current state with a consistent snapshot, and only then emits a single notification. Views receiving the same snapshot will reflect the exact same data version.
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant C as Controller
     participant M as Model
-    participant V1 as View danh sách
-    participant V2 as View biểu tượng
-    participant V3 as View thanh toán
-    User->>C: Tăng số lượng sản phẩm
+    participant V1 as List View
+    participant V2 as Badge View
+    participant V3 as Checkout View
+    User->>C: Increment item quantity
     C->>M: changeQuantity(productId, 2)
-    M->>M: Kiểm tra quy tắc và tính snapshot mới
-    M->>M: Thay thế trạng thái hiện tại
-    M-->>V1: Snapshot phiên bản 8
-    M-->>V2: Snapshot phiên bản 8
-    M-->>V3: Snapshot phiên bản 8
-    V1->>V1: Cập nhật dòng hàng
-    V2->>V2: Cập nhật tổng số lượng
-    V3->>V3: Cập nhật tạm tính
-    C-->>User: Trả kết quả thao tác
+    M->>M: Check rules and compute new snapshot
+    M->>M: Replace current state
+    M-->>V1: Snapshot version 8
+    M-->>V2: Snapshot version 8
+    M-->>V3: Snapshot version 8
+    V1->>V1: Update line items
+    V2->>V2: Update total count
+    V3->>V3: Update subtotal
+    C-->>User: Return operation result
 ~~~
 
-Snapshot có thể là một đối tượng bất biến chứa các giá trị đã được tính toán. Bất biến giúp Observer không vô tình sửa dữ liệu dùng chung. Nếu View cần dữ liệu trình bày khác nhau, mỗi View có thể ánh xạ snapshot thành projection riêng.
+The snapshot can be an immutable object holding pre-computed values. Immutability prevents Observers from accidentally mutating shared data. If Views need different presentation formats, each View can map the snapshot into its own projection.
 
-## 6. Ví dụ Java: một Cart Model, nhiều View
+## 6. Java Example: One Cart Model, Multiple Views
 
-Ví dụ sau minh họa một Model giỏ hàng phát thông báo khi snapshot thay đổi. Mã được rút gọn để tập trung vào quan hệ giữa Model và nhiều View; ví dụ giả định các thao tác diễn ra trên cùng một luồng giao diện.
+The following example demonstrates a shopping cart Model emitting notifications when its snapshot changes. The code is abbreviated to focus on the relationship between one Model and multiple Views; it assumes operations occur on the same UI thread.
 
-Trong dự án Java, đặt mỗi kiểu public trong một file tương ứng; các đoạn mã dưới đây được tách theo vai trò để dễ theo dõi.
+In a Java project, place each public type in its corresponding file; the snippets below are separated by role for clarity.
 
-### 6.1. Định nghĩa snapshot bất biến
+### 6.1. Defining an Immutable Snapshot
 
 ~~~java
 import java.math.BigDecimal;
@@ -163,11 +163,11 @@ public record CartLine(
 ) {
     public CartLine {
         if (quantity < 1) {
-            throw new IllegalArgumentException("Số lượng phải lớn hơn 0");
+            throw new IllegalArgumentException("Quantity must be greater than 0");
         }
         Objects.requireNonNull(unitPrice, "unitPrice");
         if (unitPrice.signum() < 0) {
-            throw new IllegalArgumentException("Đơn giá không hợp lệ");
+            throw new IllegalArgumentException("Invalid unit price");
         }
     }
 
@@ -193,9 +193,9 @@ public record CartSnapshot(List<CartLine> lines) {
 }
 ~~~
 
-CartSnapshot chứa một danh sách bất biến. Tổng số lượng và tổng tiền được suy ra từ cùng danh sách, nhờ đó không phải lưu thêm các bản sao có thể bị cập nhật lệch nhau.
+`CartSnapshot` holds an immutable list. Total quantity and total price are derived from the same list, avoiding extra stored copies that could get updated out of sync.
 
-### 6.2. Model quản lý trạng thái và phát thông báo
+### 6.2. Model Managing State and Emitting Notifications
 
 ~~~java
 import java.beans.PropertyChangeListener;
@@ -233,11 +233,11 @@ public final class CartModel {
 }
 ~~~
 
-Model tạo snapshot mới từ trạng thái trước đó, thay thế trạng thái hiện tại rồi phát một thông báo duy nhất. Mọi Observer nhận được cùng snapshot mới. Ví dụ này không đồng bộ hóa nhiều luồng; nếu nhiều luồng có thể cùng cập nhật Model, cần bảo vệ thao tác đọc–sửa–ghi và bảo đảm thứ tự công bố phiên bản, như trình bày ở phần xử lý đồng thời.
+The Model creates a new snapshot from the previous state, replaces the current state, and fires a single notification. All Observers receive the exact same new snapshot. This example is not synchronized across multiple threads; if multiple threads can update the Model concurrently, read–modify–write operations and version publication ordering must be protected as covered in the concurrency section.
 
-### 6.3. View danh sách và View tóm tắt cùng quan sát Model
+### 6.3. List View and Summary View Observing the Same Model
 
-View danh sách hiển thị từng mặt hàng:
+List View displays each line item:
 
 ~~~java
 import java.beans.PropertyChangeEvent;
@@ -259,7 +259,7 @@ public final class CartDetailsView
     }
 
     private void render(CartSnapshot snapshot) {
-        System.out.println("Danh sách sản phẩm:");
+        System.out.println("Product list:");
         snapshot.lines().forEach(line ->
                 System.out.printf(
                         "%s x %d%n",
@@ -276,7 +276,7 @@ public final class CartDetailsView
 }
 ~~~
 
-View tóm tắt chỉ hiển thị số lượng và tổng tiền:
+Summary View displays only item count and total amount:
 
 ~~~java
 import java.beans.PropertyChangeEvent;
@@ -299,7 +299,7 @@ public final class CartSummaryView
 
     private void render(CartSnapshot snapshot) {
         System.out.printf(
-                "Có %d sản phẩm, tổng tiền %s%n",
+                "%d items, total %s%n",
                 snapshot.itemCount(),
                 snapshot.total()
         );
@@ -312,7 +312,7 @@ public final class CartSummaryView
 }
 ~~~
 
-Khởi tạo hai View với cùng một Model:
+Instantiating both Views with the same Model:
 
 ~~~java
 import java.math.BigDecimal;
@@ -326,7 +326,7 @@ public class CartScreen {
                 CartSummaryView summary = new CartSummaryView(cart)
         ) {
             cart.addLine(new CartLine(
-                    "Bàn phím",
+                    "Keyboard",
                     2,
                     new BigDecimal("500000")
             ));
@@ -335,11 +335,11 @@ public class CartScreen {
 }
 ~~~
 
-Khi addLine được gọi, Model phát một thông báo. Cả CartDetailsView và CartSummaryView nhận cùng snapshot và tự trình bày phần dữ liệu mà chúng cần. View chi tiết hiển thị dòng hàng; View tóm tắt hiển thị số lượng hai và tổng tiền 1.000.000. Không View nào phải tự sửa bản sao giỏ hàng của mình.
+When `addLine` is called, the Model emits one notification. Both `CartDetailsView` and `CartSummaryView` receive the same snapshot and present the portion of data they need. The details View renders the line item; the summary View shows quantity two and total 1,000,000. Neither View maintains or edits its own copy of the cart.
 
-## 7. Controller điều phối thay đổi như thế nào?
+## 7. How Does the Controller Coordinate Changes?
 
-Trong ví dụ trên, lời gọi trực tiếp cart.addLine đại diện cho thao tác được Controller điều phối. Một Controller thực tế nên nhận dữ liệu từ giao diện, chuyển thành command và gọi phương thức nghiệp vụ phù hợp:
+In the example above, calling `cart.addLine` directly represents an operation coordinated by the Controller. A real Controller should receive input from the UI, convert it into a command, and call the appropriate business method:
 
 ~~~java
 public record AddCartItemCommand(
@@ -361,82 +361,82 @@ public final class CartController {
 }
 ~~~
 
-CartApplicationService chịu trách nhiệm tra cứu sản phẩm, lấy giá có thẩm quyền, kiểm tra tồn kho và điều kiện mua, sau đó cập nhật CartModel bằng một CartLine hợp lệ. Controller không nhận giá do trình duyệt gửi và không tự quyết định quy tắc mua hàng.
+`CartApplicationService` is responsible for looking up the product, retrieving the authoritative price, checking inventory and purchase rules, and then updating `CartModel` with a valid `CartLine`. The Controller does not accept prices sent by the browser and does not decide purchasing rules itself.
 
-Điểm chính là mọi View gửi thao tác qua cùng một luồng điều phối. Việc thay đổi Model được thực hiện ở một nơi có thể kiểm soát, sau đó các View nhận thông báo từ cùng nguồn trạng thái.
+The key takeaway is that every View dispatches actions through the same orchestration flow. Model mutations happen in one controlled place, and Views subsequently receive notifications from that single source of state.
 
-## 8. Đồng bộ nhiều View trong ứng dụng web
+## 8. Synchronizing Multiple Views in Web Applications
 
-Trong ứng dụng web, cần phân biệt một Model object sống trong cùng tiến trình với trạng thái được lưu trên máy chủ và các bản hiển thị ở trình duyệt.
+In web applications, distinguish between an in-process Model object and state persisted on the server alongside rendered copies in the browser.
 
-### 8.1. Ứng dụng render HTML phía máy chủ
+### 8.1. Server-Side HTML Rendering Applications
 
-Với Spring MVC dùng template phía máy chủ, mỗi request thường có vòng đời riêng:
+With Spring MVC using server-side templates, each request typically has its own lifecycle:
 
-1. Trình duyệt gửi request.
-2. Controller gọi service để đọc trạng thái hiện tại.
-3. Controller đưa dữ liệu vào org.springframework.ui.Model.
-4. View template render HTML từ dữ liệu của request.
-5. Trình duyệt hiển thị kết quả.
+1. Browser sends a request.
+2. Controller calls the service to read current state.
+3. Controller puts data into `org.springframework.ui.Model`.
+4. View template renders HTML from that request's data.
+5. Browser displays the result.
 
-Nếu một request khác cập nhật dữ liệu, trang HTML đã được gửi trước đó không tự thay đổi. Người dùng cần tải lại trang hoặc gửi request mới để nhận trạng thái mới. org.springframework.ui.Model là vùng chứa dữ liệu cho lần render hiện tại, không phải một đối tượng Observer kết nối lâu dài với trình duyệt.
+If another request updates the data, previously rendered HTML pages do not update automatically. Users must reload the page or send a new request to fetch the updated state. `org.springframework.ui.Model` is a data container for the current render pass, not a long-lived Observer object connected to the browser.
 
-Vì vậy, nhiều URL có thể dùng chung Model nghiệp vụ và đọc cùng nguồn lưu trữ, nhưng mỗi phản hồi HTML là một snapshot tại thời điểm request được xử lý.
+Thus, multiple URLs can share the same business Model and read from the same data store, while each HTML response is a point-in-time snapshot of when the request was processed.
 
-### 8.2. Ứng dụng một trang (SPA)
+### 8.2. Single-Page Applications (SPA)
 
-Với SPA, trình duyệt thường giữ một client-side store hoặc state container. Nhiều component đọc các projection từ cùng store. Khi API trả về trạng thái mới, ứng dụng cập nhật store; các component phụ thuộc vào phần state thay đổi được render lại.
+In an SPA, the browser usually holds a client-side store or state container. Multiple components read projections from the same store. When an API returns new state, the app updates the store, and components depending on changed parts of state re-render.
 
 ~~~mermaid
 flowchart TD
-    U[Thao tác trên component] --> A[API Request]
+    U[Action on component] --> A[API Request]
     A --> C[Controller]
     C --> S[Application Service]
-    S --> M[Model và cơ sở dữ liệu]
+    S --> M[Model and database]
     M --> S
     S --> C
     C --> R[API Response]
     R --> ST[Client-side Store]
-    ST --> V1[Component danh sách]
-    ST --> V2[Component số lượng]
-    ST --> V3[Component tổng tiền]
+    ST --> V1[List component]
+    ST --> V2[Count component]
+    ST --> V3[Total component]
 ~~~
 
-Client-side store là bản trạng thái phục vụ giao diện, không phải nguồn chân lý của nghiệp vụ. Máy chủ vẫn phải xác thực và kiểm tra mọi command. Nếu client cập nhật giao diện lạc quan trước khi server xác nhận, cần có cách rollback hoặc tải lại trạng thái khi server từ chối.
+The client-side store is a UI-serving state cache, not the business source of truth. The server must still authenticate and validate every command. If the client updates the UI optimistically before server confirmation, there must be a way to roll back or reload state if the server rejects it.
 
-### 8.3. Cập nhật nhiều trình duyệt đang mở
+### 8.3. Updating Across Multiple Open Browsers
 
-Nếu nhiều người dùng hoặc nhiều tab cùng mở một dữ liệu và cần nhận thay đổi gần thời gian thực, request–response thông thường chưa đủ. Máy chủ có thể phát sự kiện qua Server-Sent Events (SSE), WebSocket hoặc một kênh thông báo khác.
+If multiple users or multiple tabs have the same data open and require near-real-time updates, standard request–response is not enough. The server can push events via Server-Sent Events (SSE), WebSockets, or another notification channel.
 
 ~~~mermaid
 flowchart LR
-    U1[Người dùng A] --> C[Controller / Use case]
-    C --> M[Model và lưu trữ]
-    M --> E[Sự kiện sau cập nhật]
-    E --> D[Phân phối thông báo]
-    D --> W1[Trình duyệt A]
-    D --> W2[Trình duyệt B]
-    D --> W3[Trình duyệt C]
+    U1[User A] --> C[Controller / Use case]
+    C --> M[Model and storage]
+    M --> E[Post-update event]
+    E --> D[Notification dispatcher]
+    D --> W1[Browser A]
+    D --> W2[Browser B]
+    D --> W3[Browser C]
     W1 --> S1[Store / View A]
     W2 --> S2[Store / View B]
     W3 --> S3[Store / View C]
 ~~~
 
-SSE phù hợp khi máy chủ chủ yếu đẩy sự kiện một chiều đến trình duyệt. WebSocket phù hợp khi hai phía cần trao đổi hai chiều liên tục. Dù dùng cơ chế nào, máy chủ phải kiểm tra quyền nhận theo người dùng, tài nguyên hoặc kênh đăng ký. Không phát toàn bộ Model cho mọi client.
+SSE fits well when the server primarily pushes one-way events to browsers. WebSockets fit when both sides require continuous two-way exchange. Regardless of mechanism, the server must verify subscription permissions per user, resource, or channel. Never broadcast the entire Model to every client.
 
-Thông báo có thể chỉ chứa định danh tài nguyên và phiên bản mới. Client nhận thông báo rồi gọi API để tải dữ liệu mới. Cách này giảm nguy cơ payload sự kiện chứa thông tin nhạy cảm và cho phép máy chủ tiếp tục áp dụng chính sách truy cập.
+Notifications can carry just the resource identifier and the new version. Clients receive the notification and call an API to fetch the updated data. This reduces the risk of event payloads leaking sensitive information and allows the server to enforce access policies consistently.
 
-## 9. Đảm bảo tính nhất quán khi có nhiều thay đổi
+## 9. Ensuring Consistency Under Multiple Changes
 
-Đồng bộ nhiều View trở nên phức tạp khi nhiều thao tác xảy ra gần nhau hoặc nhiều người dùng cùng sửa một Model.
+Synchronizing multiple Views becomes complex when operations occur close together or multiple users modify the same Model concurrently.
 
-### 9.1. Tránh trạng thái trung gian
+### 9.1. Avoiding Intermediate States
 
-Gom các thay đổi có quan hệ thành một thao tác nghiệp vụ. Tính snapshot mới hoàn chỉnh rồi mới thông báo. Không phát sự kiện sau từng phép gán nếu View cần nhìn thấy một trạng thái nhất quán của toàn bộ đối tượng.
+Group related changes into a single business operation. Compute the full new snapshot before notifying. Never fire events after individual field assignments if Views need to see a consistent state of the whole object.
 
-### 9.2. Dùng phiên bản để nhận biết dữ liệu cũ
+### 9.2. Using Versions to Detect Stale Data
 
-Có thể gắn số phiên bản tăng dần vào snapshot hoặc event. View chỉ áp dụng dữ liệu có phiên bản mới hơn phiên bản đang hiển thị. Nếu nhận phiên bản 12 sau khi đã áp dụng phiên bản 13, View bỏ qua thông báo cũ hoặc yêu cầu đồng bộ lại theo chính sách.
+An incrementing version number can be attached to snapshots or events. Views apply data only if its version is newer than the currently displayed version. If version 12 arrives after version 13 has already been applied, the View ignores the stale notification or triggers a re-sync according to policy.
 
 ~~~java
 public record VersionedCartSnapshot(
@@ -446,90 +446,90 @@ public record VersionedCartSnapshot(
 }
 ~~~
 
-Phiên bản giúp phát hiện sự kiện đến sai thứ tự hoặc trạng thái cũ, nhưng không tự giải quyết xung đột ghi. Việc cập nhật phiên bản cần được bảo vệ ở nơi lưu trạng thái có thẩm quyền.
+Versions help detect out-of-order events or stale states, though they do not resolve write conflicts by themselves. Version increments must be protected at the authoritative state store.
 
-### 9.3. Kiểm soát cập nhật đồng thời
+### 9.3. Controlling Concurrent Updates
 
-Nếu hai request cùng đọc phiên bản 5 rồi cùng cập nhật, một request có thể ghi đè thay đổi của request còn lại. Với cơ sở dữ liệu, có thể dùng optimistic locking qua trường version; request cập nhật chỉ thành công nếu phiên bản hiện tại vẫn bằng phiên bản mà nó đã đọc.
+If two requests read version 5 and both update concurrently, one request may overwrite the other's change. In a database, optimistic locking via a version column ensures an update succeeds only if the current version still matches the read version.
 
-Trong HTTP API, ETag kết hợp If-Match có thể giúp client gửi điều kiện phiên bản khi cập nhật. Nếu tài nguyên đã đổi, máy chủ trả lỗi xung đột hoặc tiền điều kiện không thỏa mãn theo hợp đồng, thay vì âm thầm ghi đè dữ liệu mới.
+In HTTP APIs, `ETag` combined with `If-Match` lets clients send version preconditions when updating. If the resource has changed, the server returns a conflict or precondition failed error per contract rather than silently overwriting newer data.
 
-### 9.4. Chọn mức nhất quán phù hợp
+### 9.4. Choosing an Appropriate Consistency Level
 
-| Mức đồng bộ | Đặc điểm | Trường hợp phù hợp |
+| Sync Level | Characteristics | Suitable Scenarios |
 |---|---|---|
-| Đồng bộ trong cùng luồng | View được gọi cập nhật ngay sau thay đổi | Ứng dụng desktop hoặc UI một luồng |
-| Đồng bộ trong cùng request | Phản hồi trả về trạng thái sau khi use case hoàn tất | Form hoặc API cần hiển thị kết quả ngay |
-| Nhất quán sau khi tải lại | View đọc trạng thái mới ở request tiếp theo | Website render phía máy chủ |
-| Nhất quán cuối cùng | Sự kiện được phân phối sau; View có thể tạm thời cũ | Dashboard, thông báo và hệ thống phân tán |
+| Synchronous in same thread | Views called to update immediately after change | Desktop apps or single-threaded UIs |
+| Synchronous in same request | Response returns state after use case completes | Forms or APIs needing immediate result display |
+| Consistent on reload | Views read new state on next request | Server-rendered websites |
+| Eventual consistency | Events delivered asynchronously; Views may be briefly stale | Dashboards, notifications, and distributed systems |
 
-Không phải màn hình nào cũng cần cập nhật theo thời gian thực. Hãy xác định độ trễ tối đa mà người dùng chấp nhận và hậu quả nếu họ nhìn thấy dữ liệu cũ. Màn hình hiển thị số người đang trực tuyến có thể chấp nhận trễ vài giây; màn hình xác nhận tồn kho hoặc thanh toán cần dựa trên trạng thái được kiểm tra ở máy chủ trước khi hoàn tất giao dịch.
+Not every screen requires real-time updates. Determine the maximum acceptable latency and the consequences of users seeing stale data. A screen showing online user counts can tolerate a few seconds of lag; inventory confirmation or payment screens must rely on server-verified state before completing transactions.
 
-## 10. Giao dịch và thông báo sau khi lưu thành công
+## 10. Transactions and Post-Commit Notifications
 
-Với Model được lưu vào cơ sở dữ liệu, cần bảo đảm thông báo phản ánh dữ liệu đã commit. Nếu ứng dụng gửi sự kiện đến View hoặc hệ thống khác trước khi giao dịch commit, người nhận có thể cập nhật theo một thay đổi cuối cùng bị rollback.
+For Models persisted to a database, notifications must reflect committed data. If the application dispatches events to Views or other systems before transaction commit, recipients might update based on a change that ultimately rolled back.
 
-Với sự kiện nội bộ trong Spring, @TransactionalEventListener có thể xử lý sau commit. Tuy nhiên, việc chỉ phát event trong bộ nhớ sau commit vẫn có khoảng trống: tiến trình có thể dừng sau khi cơ sở dữ liệu commit nhưng trước khi gửi event. Nếu sự kiện bắt buộc phải được phát, Transactional Outbox giúp ghi thay đổi nghiệp vụ và bản ghi sự kiện trong cùng giao dịch; một tiến trình khác phân phối sự kiện sau đó.
+For internal events in Spring, `@TransactionalEventListener` can execute after commit. However, merely publishing an in-memory event post-commit still leaves a gap: the process could crash after database commit but before sending the event. If event delivery is mandatory, the Transactional Outbox pattern writes business changes and an event record in the same transaction; a separate process delivers the event afterward.
 
-View nhận event nên xử lý idempotent nếu hạ tầng có thể gửi lặp. Nếu sự kiện bị bỏ lỡ hoặc client mất kết nối, client cần có cách tải lại snapshot hiện tại. Không nên dựa vào chuỗi thông báo tạm thời làm nguồn trạng thái duy nhất.
+Views receiving events should handle them idempotently if infrastructure can redeliver messages. If events are missed or a client disconnects, the client must be able to reload the current snapshot. Never rely on transient notification streams as the sole source of state.
 
-## 11. Hiệu năng khi nhiều View cùng cập nhật
+## 11. Performance When Multiple Views Update Together
 
-Khi số lượng View tăng, một thay đổi có thể kích hoạt nhiều lần render hoặc truy vấn. Cần cân nhắc:
+As the number of Views grows, a single change may trigger many re-renders or queries. Consider:
 
-- Chỉ thông báo cho những View thực sự phụ thuộc vào phần dữ liệu thay đổi.
-- Gửi snapshot dùng chung hoặc projection đã tính toán để tránh lặp phép tính tốn kém.
-- Tách sự kiện theo loại thay đổi khi các View có nhu cầu khác nhau.
-- Gộp nhiều thay đổi nhanh thành một lần render nếu giao diện không cần hiển thị mọi trạng thái trung gian.
-- Dùng cache có phiên bản hoặc cơ chế invalidation rõ ràng.
-- Tránh để listener thực hiện tác vụ mạng hoặc truy vấn chậm trong luồng giao diện.
+- Notify only Views that actually depend on the modified slice of data.
+- Send shared snapshots or pre-computed projections to avoid repeating expensive calculations.
+- Split events by change type when Views have differing needs.
+- Batch rapid consecutive updates into a single render pass if the UI does not need to show every intermediate frame.
+- Use versioned caches or explicit invalidation mechanisms.
+- Avoid performing network calls or slow queries inside listeners on the UI thread.
 
-Trong ứng dụng desktop, callback cập nhật giao diện cần chạy trên UI thread của framework. Nếu Model đổi từ một luồng nền, hãy đưa thao tác render về UI event queue, chẳng hạn cơ chế dispatch của Swing hoặc JavaFX. Không cập nhật component giao diện trực tiếp từ một luồng không được phép.
+In desktop applications, UI update callbacks must run on the framework's UI thread. If the Model changes on a background thread, dispatch rendering back to the UI event queue, such as Swing's or JavaFX's dispatch mechanisms. Never update UI components directly from an unauthorized thread.
 
-Với ứng dụng web nhiều người dùng, tránh lưu một mutable Model dùng chung toàn cục cho tất cả session. Trạng thái theo người dùng phải được phân vùng và truy xuất theo danh tính, quyền và ngữ cảnh. Một singleton chứa giỏ hàng mutable có thể khiến dữ liệu giữa các người dùng rò rỉ hoặc ghi đè lẫn nhau.
+In multi-user web applications, avoid keeping a single global mutable Model shared across all sessions. Per-user state must be partitioned and retrieved by identity, permissions, and context. A singleton holding a mutable shopping cart could leak or overwrite data across different users.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Mỗi View giữ bản sao Model có thể sửa | Dữ liệu giữa các View bị lệch | Dùng một nguồn trạng thái có thẩm quyền |
-| View tự tính lại quy tắc nghiệp vụ | Kết quả khác nhau giữa các màn hình | Đưa quy tắc vào Model hoặc service nghiệp vụ |
-| Phát nhiều thông báo cho một thay đổi nguyên tử | View nhìn thấy trạng thái trung gian | Cập nhật snapshot hoàn chỉnh rồi thông báo một lần |
-| Không gỡ Observer khi View đóng | Rò rỉ bộ nhớ và callback ngoài vòng đời | Quản lý đăng ký và unsubscribe |
-| Callback thực hiện tác vụ nặng | Giao diện hoặc request bị chậm | Giữ callback ngắn, chuyển việc phù hợp sang nền |
-| Không có cơ chế khôi phục sau khi mất event | View tiếp tục hiển thị dữ liệu cũ | Tải lại snapshot hoặc đồng bộ theo version |
-| Không kiểm soát thứ tự event | View có thể áp dụng dữ liệu cũ sau dữ liệu mới | Dùng version, sequence và idempotency |
-| Gửi toàn bộ Model đến mọi client | Rò rỉ dữ liệu và phụ thuộc quá mức | Gửi projection tối thiểu, kiểm tra quyền |
-| Dùng chung Model mutable giữa các người dùng web | Trộn dữ liệu giữa các session | Phân vùng trạng thái theo người dùng và phạm vi |
+| Each View keeps a mutable copy of the Model | Data drifts between Views | Use a single authoritative state source |
+| Views re-calculate business rules independently | Different screens show conflicting results | Centralize rules in Model or business service |
+| Emitting multiple notifications for one atomic change | Views observe intermediate states | Compute complete snapshot, then notify once |
+| Not unregistering Observers when View closes | Memory leaks and out-of-lifecycle callbacks | Manage subscriptions and unsubscribe |
+| Listeners running heavy work | UI or requests slow down | Keep callbacks fast; offload heavy work to background |
+| No recovery mechanism after missed events | Views remain stuck on stale data | Reload snapshot or re-sync by version |
+| Not controlling event ordering | Views apply stale data after newer data | Use versions, sequence numbers, and idempotency |
+| Broadcasting the full Model to all clients | Data leaks and excessive coupling | Send minimal projections; enforce authorization |
+| Sharing mutable Model across web users | Cross-session data contamination | Partition state by user and scope |
 
-## 13. Kiểm thử đồng bộ nhiều View
+## 13. Testing Multi-View Synchronization
 
-Kiểm thử cần xác nhận cả Model lẫn các View phản ánh cùng một phiên bản trạng thái.
+Tests must confirm that both the Model and all Views reflect the same state version.
 
-1. **Một thay đổi, nhiều View:** thay đổi số lượng giỏ hàng và xác nhận View danh sách, View biểu tượng và View tổng tiền đều nhận trạng thái mới.
-2. **Không phát thông báo thừa:** một thao tác không làm thay đổi trạng thái không tạo event nếu hợp đồng quy định như vậy.
-3. **Snapshot nhất quán:** tổng số lượng và tổng tiền được tính từ cùng danh sách dòng hàng.
-4. **Vòng đời Observer:** View đã gỡ đăng ký không còn nhận callback.
-5. **Lỗi callback:** một View lỗi không làm các View độc lập khác bị bỏ cập nhật nếu chính sách yêu cầu cô lập lỗi.
-6. **Sự kiện trùng hoặc sai thứ tự:** View không quay lại phiên bản cũ và có thể đồng bộ lại khi phát hiện khoảng trống.
-7. **Cập nhật đồng thời:** hai request cùng sửa một tài nguyên không âm thầm ghi đè thay đổi của nhau.
-8. **Phân quyền:** client chỉ nhận dữ liệu và event thuộc phạm vi được phép.
+1. **One change, multiple Views:** change cart quantity and confirm list View, badge View, and total View all receive the new state.
+2. **No redundant notifications:** an operation that does not change state emits no event if specified by contract.
+3. **Consistent snapshot:** total count and total amount are computed from the exact same line item list.
+4. **Observer lifecycle:** unsubscribed Views no longer receive callbacks.
+5. **Callback failure:** one failing View does not prevent independent Views from updating if policy requires fault isolation.
+6. **Duplicate or out-of-order events:** Views do not revert to older versions and can re-sync when gaps are detected.
+7. **Concurrent updates:** two requests editing the same resource do not silently overwrite each other.
+8. **Authorization:** clients receive only data and events within their authorized scope.
 
-Với ứng dụng web, có thể kiểm thử Controller và application service riêng, sau đó có kiểm thử tích hợp xác nhận request cập nhật và request đọc tiếp theo trả về trạng thái nhất quán. Với SSE hoặc WebSocket, cần kiểm tra cả quyền đăng ký, ngắt kết nối, kết nối lại và hành vi tải lại dữ liệu.
+In web apps, Controllers and application services can be tested individually, followed by integration tests confirming an update request and subsequent read request return consistent state. With SSE or WebSockets, test subscription permissions, disconnects, reconnects, and data reload behavior.
 
-## 14. Checklist thiết kế
+## 14. Design Checklist
 
-Trước khi triển khai tính năng có nhiều View cùng phản ánh một Model, hãy xác nhận:
+Before implementing a feature where multiple Views reflect one Model, confirm:
 
-- Model nào là nguồn trạng thái có thẩm quyền?
-- Những View nào phụ thuộc vào từng phần dữ liệu?
-- View cần pull snapshot, nhận push event hay kết hợp cả hai?
-- Một thay đổi nghiệp vụ có được công bố như một snapshot nhất quán không?
-- Mỗi View có thể làm mới khi bỏ lỡ thông báo không?
-- Phiên bản và thứ tự cập nhật có được kiểm soát khi có nhiều request đồng thời không?
-- Mức nhất quán có phù hợp với yêu cầu của từng màn hình không?
-- Đăng ký Observer có được gỡ đúng vòng đời không?
-- Client có được xác thực và phân quyền trước khi nhận dữ liệu không?
-- Kiểm thử có xác nhận nhiều View cùng phản ánh một trạng thái sau cập nhật không?
+- Which Model is the authoritative source of state?
+- Which Views depend on each subset of data?
+- Do Views pull snapshots, receive pushed events, or combine both?
+- Is a business change published as a consistent atomic snapshot?
+- Can every View refresh if it misses a notification?
+- Are versions and update ordering controlled under concurrent requests?
+- Does the consistency level match each screen's requirements?
+- Are Observer registrations cleaned up properly with lifecycle?
+- Are clients authenticated and authorized before receiving data?
+- Do tests verify that multiple Views reflect identical state after updates?
 
-Nhiều View có thể khác nhau về cách trình bày nhưng phải dựa trên cùng trạng thái nghiệp vụ có thẩm quyền. Khi Model công bố thay đổi theo một hợp đồng rõ ràng, các View có thể cập nhật độc lập mà vẫn nhất quán. Trong ứng dụng web, cần bổ sung cơ chế đọc lại, phiên bản và truyền sự kiện phù hợp với vòng đời request và khả năng mất kết nối của client.
+Multiple Views can vary in presentation while relying on the same authoritative business state. When the Model publishes changes under a clear contract, Views can update independently yet stay consistent. In web applications, supplement this with re-read mechanisms, versioning, and event delivery aligned with request lifecycles and client disconnections.

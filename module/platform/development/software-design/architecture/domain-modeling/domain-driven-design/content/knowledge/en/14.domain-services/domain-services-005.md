@@ -1,105 +1,105 @@
-# Thao tác cần nhiều thực thể hoặc aggregate và giới hạn nhất quán
+# Operations Involving Multiple Entities or Aggregates and Consistency Boundaries
 
-Trong một hệ thống ngân hàng, chuyển tiền từ tài khoản A sang tài khoản B liên quan đến hai Account. Tài khoản nguồn phải đủ số dư và được phép chuyển; tài khoản đích phải có thể nhận tiền; số tiền phải hợp lệ và hai tài khoản phải dùng loại tiền tương thích. Không một Account riêng lẻ nào có đủ thông tin để tự thực hiện toàn bộ quyết định chuyển tiền.
+In a banking system, transferring funds from account A to account B involves two `Account`s. The source account must have sufficient balance and be allowed to transfer; the destination account must be able to receive funds; the amount must be valid and both accounts must use compatible currencies. No single `Account` has enough information to execute the entire funds transfer decision on its own.
 
-Trong Domain-Driven Design (DDD), hành vi thuộc tự nhiên về một Entity hoặc Aggregate nên được đặt trên chính đối tượng đó. Nhưng có những quy tắc nghiệp vụ liên quan đến nhiều đối tượng và không có một đối tượng nào phù hợp để làm chủ. Khi đó, **Domain Service (Dịch vụ miền)** có thể biểu diễn hành vi này bằng một thao tác có tên theo ngôn ngữ nghiệp vụ.
+In Domain-Driven Design (DDD), behavior that naturally belongs to an Entity or Aggregate should be placed on that object itself. However, there are business rules involving multiple objects where no single object is suited to act as owner. In such cases, a **Domain Service** can represent this behavior as an operation named in the business language.
 
-Domain Service giúp mô hình diễn đạt quy tắc phối hợp mà không biến một Entity thành nơi chứa mọi trách nhiệm. Tuy nhiên, gọi một phương thức Domain Service không tự tạo ra tính nguyên tử cho nhiều Aggregate. Mỗi Aggregate vẫn có ranh giới nhất quán riêng; khi thao tác đi qua nhiều Aggregate hoặc nhiều Bounded Context, đội phát triển phải lựa chọn rõ mức nhất quán và cách xử lý thất bại.
+A Domain Service helps the model express coordination rules without turning an Entity into a catch-all for every responsibility. However, calling a Domain Service method does not automatically create atomicity across multiple Aggregates. Each Aggregate still has its own consistency boundary; when an operation spans multiple Aggregates or multiple Bounded Contexts, the development team must explicitly choose the consistency level and failure-handling strategy.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện khi nào một hành vi nên thuộc Entity/Aggregate và khi nào phù hợp với Domain Service.
-- Thiết kế Domain Service cho thao tác liên quan đến nhiều thực thể hoặc Aggregate.
-- Phân biệt Domain Service với Application Service và Process Manager.
-- Hiểu giới hạn consistency boundary của Aggregate.
-- Chọn giữa một transaction cục bộ, eventual consistency và Saga khi phối hợp nhiều Aggregate.
-- Tránh tạo Domain Service chỉ để gom code hoặc che giấu phụ thuộc giữa các context.
+- Identify when a behavior should belong to an Entity/Aggregate and when it fits a Domain Service.
+- Design a Domain Service for operations involving multiple entities or Aggregates.
+- Distinguish a Domain Service from an Application Service and a Process Manager.
+- Understand the limits of an Aggregate's consistency boundary.
+- Choose between a local transaction, eventual consistency, and a Saga when coordinating multiple Aggregates.
+- Avoid creating Domain Services merely to bundle code or hide dependencies between contexts.
 
-## 1. Vì sao có hành vi không thuộc tự nhiên về một Entity?
+## 1. Why Do Some Behaviors Not Naturally Belong to a Single Entity?
 
-Một Entity nên chịu trách nhiệm cho trạng thái và hành vi gắn với danh tính, vòng đời và invariant của chính nó. Ví dụ:
+An Entity should be responsible for state and behaviors tied to its own identity, lifecycle, and invariants. For example:
 
-- `Account.withdraw()` kiểm tra và trừ tiền khỏi một tài khoản.
-- `Order.cancel()` kiểm tra điều kiện hủy và chuyển trạng thái Order.
-- `Reservation.release()` giải phóng một reservation theo quy tắc của nó.
-- `Subscription.renew()` kiểm tra điều kiện gia hạn thuê bao.
+- `Account.withdraw()` checks and deducts funds from a single account.
+- `Order.cancel()` checks cancellation conditions and transitions `Order` state.
+- `Reservation.release()` releases a reservation according to its rules.
+- `Subscription.renew()` checks subscription renewal conditions.
 
-Những hành vi này có một đối tượng sở hữu tự nhiên. Nếu chuyển chúng ra service chỉ để Entity còn getter/setter, mô hình sẽ mất nơi bảo vệ invariant.
+These behaviors have a natural owner. Moving them to a service merely to leave Entities with getters/setters strips the model of where invariants are protected.
 
-Nhưng có hành vi cần xét nhiều đối tượng:
+Yet some behaviors must consider multiple objects:
 
-- Chuyển tiền giữa hai Account.
-- Xác định một Customer có đủ điều kiện mua chịu dựa trên hồ sơ và các khoản nợ đang mở.
-- Tính giá cuối cùng từ Product, chính sách khách hàng, khuyến mại và điều kiện giao hàng.
-- Ghép một bác sĩ với lịch làm việc và yêu cầu đặt lịch.
-- Đánh giá việc chuyển một nhân viên sang vị trí mới dựa trên năng lực, vị trí và quy tắc tổ chức.
+- Transferring funds between two `Account`s.
+- Determining whether a `Customer` is eligible to buy on credit based on profile and open debts.
+- Calculating the final price from `Product`, customer policy, promotions, and shipping conditions.
+- Matching a doctor with work schedules and appointment requests.
+- Evaluating transferring an employee to a new position based on competencies, position, and organizational rules.
 
-Nếu đặt toàn bộ hành vi vào một Entity, đối tượng đó có thể phải biết và điều khiển những đối tượng không thuộc trách nhiệm của nó. Nếu đặt hành vi vào Application Service một cách tùy tiện, logic domain có thể bị trộn với điều phối kỹ thuật.
+Placing the entire behavior in one Entity may force that object to know and control objects outside its responsibility. Placing the behavior arbitrarily in an Application Service may mix domain logic with technical orchestration.
 
-Domain Service là một lựa chọn khi thao tác có ý nghĩa nghiệp vụ, cần phối hợp nhiều đối tượng và không có Entity hoặc Value Object nào phù hợp làm chủ.
+A Domain Service is an option when an operation has business meaning, needs to coordinate multiple objects, and has no Entity or Value Object suited to own it.
 
-## 2. Domain Service là gì?
+## 2. What Is a Domain Service?
 
-Domain Service là một thành phần của domain model biểu diễn một hành vi hoặc quy tắc nghiệp vụ không thuộc tự nhiên về một Entity hay Value Object cụ thể. Nó thường không có identity và không giữ trạng thái nghiệp vụ riêng giữa các lần gọi.
+A Domain Service is a component of the domain model representing a business behavior or rule that does not naturally belong to a specific Entity or Value Object. It typically has no identity and holds no business state of its own between calls.
 
-Một Domain Service tốt thường có các đặc điểm:
+A well-designed Domain Service typically has these characteristics:
 
-- Tên mô tả một hành động hoặc quy tắc nghiệp vụ mà chuyên gia có thể nhận ra.
-- Chứa logic domain cần phối hợp nhiều đối tượng hoặc sử dụng kiến thức không thuộc một đối tượng riêng lẻ.
-- Gọi hành vi của Entity/Aggregate để các đối tượng tiếp tục bảo vệ invariant của mình.
-- Không trở thành nơi chứa toàn bộ use case, truy cập HTTP, gửi email hoặc điều khiển database theo cách làm domain phụ thuộc hạ tầng.
-- Thường stateless: không giữ dữ liệu của một giao dịch để dùng cho lần gọi sau.
+- Its name describes a business action or rule recognizable to domain experts.
+- It contains domain logic that coordinates multiple objects or uses knowledge not belonging to a single object alone.
+- It invokes Entity/Aggregate behaviors so those objects continue protecting their own invariants.
+- It does not become the home for an entire use case, HTTP calls, sending emails, or driving the database in a way that couples the domain to infrastructure.
+- It is typically stateless: it does not retain data from one transaction for subsequent calls.
 
-Ví dụ tên có thể dùng:
+Example names that can be used:
 
-- `FundsTransferService`: thực hiện quy tắc chuyển tiền giữa hai tài khoản.
-- `PricingService`: xác định giá theo chính sách kết hợp nhiều yếu tố.
-- `EligibilityPolicy`: đánh giá điều kiện đủ tư cách theo nhiều dữ kiện domain.
-- `RoutePlanningService`: đánh giá tuyến giao hàng theo các ràng buộc nghiệp vụ.
+- `FundsTransferService`: executes funds transfer rules between two accounts.
+- `PricingService`: determines price according to a policy combining multiple factors.
+- `EligibilityPolicy`: evaluates eligibility across multiple domain facts.
+- `RoutePlanningService`: evaluates delivery routes under business constraints.
 
-Tên service nên cụ thể và thuộc Ubiquitous Language của Bounded Context. Một lớp tên `CommonHelper`, `GeneralManager` hoặc `BusinessUtils` thường không cho biết nó chịu trách nhiệm về quy tắc nào.
+Service names should be concrete and belong to the Bounded Context's Ubiquitous Language. A class named `CommonHelper`, `GeneralManager`, or `BusinessUtils` usually fails to tell readers which rule it owns.
 
-### Domain Service không phải một Entity
+### A Domain Service Is Not an Entity
 
-Domain Service thường không cần ID, trạng thái vòng đời hoặc repository riêng. Nó cung cấp một hành vi. Nếu service bắt đầu có trạng thái riêng, lịch sử, quyền phê duyệt, trạng thái chờ, retry và vòng đời nghiệp vụ, hãy xem xét liệu khái niệm đó có thực sự là một Entity hoặc Aggregate.
+A Domain Service usually needs no ID, lifecycle state, or dedicated repository. It provides a behavior. If a service begins having its own state, history, approval authority, pending states, retries, and business lifecycle, consider whether that concept is actually an Entity or Aggregate.
 
-Ví dụ, `FundsTransferService` có thể thực hiện phép chuyển tiền ngay trong một use case. Nhưng nếu doanh nghiệp cần theo dõi từng lệnh chuyển tiền, phê duyệt, chờ đối soát, thất bại, hoàn trả và kiểm toán, `FundsTransfer` có thể cần là một Aggregate riêng. Service khi đó có thể tạo và điều phối Aggregate này.
+For example, `FundsTransferService` can execute a funds transfer immediately within a use case. However, if the business needs to track each transfer instruction, approve it, wait for reconciliation, handle failures, refund, and audit, `FundsTransfer` may need to be its own Aggregate. The service can then create and coordinate this Aggregate.
 
-## 3. Quyết định đặt hành vi ở Entity, Domain Service hay Application Service
+## 3. Deciding Whether Behavior Belongs in an Entity, Domain Service, or Application Service
 
-Không nên chọn Domain Service chỉ vì thao tác có nhiều dòng code. Hãy xác định hành vi thuộc về ai và loại trách nhiệm nào đang được thực hiện.
+Do not choose a Domain Service merely because an operation has many lines of code. Determine who owns the behavior and what kind of responsibility is being carried out.
 
-| Nơi đặt hành vi | Phù hợp khi | Ví dụ |
+| Where to Place Behavior | Appropriate When | Example |
 |---|---|---|
-| Entity/Aggregate | Hành vi thay đổi hoặc bảo vệ trạng thái, invariant của chính đối tượng | `Order.cancel()`, `Account.debit()` |
-| Value Object | Phép tính hoặc quy tắc gắn với giá trị bất biến | `Money.add()`, `DateRange.overlaps()` |
-| Domain Service | Quy tắc domain phối hợp nhiều đối tượng và không có owner tự nhiên | `FundsTransferService.transfer(source, destination, amount)` |
-| Application Service | Điều phối một use case, tải/lưu Aggregate, quản lý transaction và gọi cổng ngoài | `TransferMoneyUseCase.execute(command)` |
-| Process Manager/Saga | Theo dõi tiến trình dài qua nhiều transaction hoặc context | Điều phối thanh toán, giữ hàng và giao hàng |
+| Entity/Aggregate | Behavior changes or protects the state and invariants of the object itself | `Order.cancel()`, `Account.debit()` |
+| Value Object | Calculations or rules tied to immutable values | `Money.add()`, `DateRange.overlaps()` |
+| Domain Service | Domain rule coordinating multiple objects with no natural owner | `FundsTransferService.transfer(source, destination, amount)` |
+| Application Service | Orchestrates a use case, loads/saves Aggregates, manages transactions, and calls external ports | `TransferMoneyUseCase.execute(command)` |
+| Process Manager/Saga | Tracks a long-running process across multiple transactions or contexts | Coordinating payment, stock reservation, and shipping |
 
-### Câu hỏi để chọn đúng nơi
+### Questions to Choose the Right Place
 
-1. Hành vi có thay đổi trạng thái hoặc bảo vệ invariant của một Entity không? Nếu có, ưu tiên đặt phần đó trên Entity.
-2. Hành vi chỉ là phép tính trên các giá trị bất biến không? Nếu có, Value Object có thể là nơi phù hợp.
-3. Quy tắc có cần phối hợp nhiều Entity/Aggregate và không có owner tự nhiên không? Cân nhắc Domain Service.
-4. Công việc chủ yếu là tải dữ liệu, gọi repository, mở transaction, gửi message hoặc gọi API không? Đó là trách nhiệm của Application Service hoặc adapter.
-5. Quy trình có kéo dài qua nhiều transaction, chờ phản hồi hoặc cần bù trừ không? Cân nhắc Process Manager/Saga.
+1. Does the behavior mutate state or protect invariants of a single Entity? If yes, prefer placing that part on the Entity.
+2. Is the behavior only a calculation on immutable values? If yes, a Value Object may be the right place.
+3. Does the rule need to coordinate multiple Entities/Aggregates and lack a natural owner? Consider a Domain Service.
+4. Is the work mainly loading data, calling repositories, opening transactions, sending messages, or calling APIs? That is the responsibility of an Application Service or adapter.
+5. Does the process span multiple transactions, wait for responses, or require compensation? Consider a Process Manager/Saga.
 
-Một use case có thể sử dụng cả ba lớp. Application Service điều phối; Domain Service thực hiện quy tắc liên đối tượng; Aggregate bảo vệ invariant nội bộ.
+A single use case can use all three layers. The Application Service orchestrates; the Domain Service executes cross-object rules; the Aggregates protect internal invariants.
 
-## 4. Ví dụ: chuyển tiền giữa hai Account Aggregate
+## 4. Example: Transferring Funds Between Two Account Aggregates
 
-Giả sử một Bounded Context Banking có hai Aggregate `Account`. Mỗi Account sở hữu số dư, currency và trạng thái hoạt động của mình.
+Suppose a Banking Bounded Context has two `Account` Aggregates. Each `Account` owns its balance, currency, and active status.
 
-Các invariant cục bộ có thể gồm:
+Local invariants may include:
 
-- Tài khoản bị khóa không được ghi nợ.
-- Số tiền ghi nợ phải lớn hơn 0.
-- Số dư không được thấp hơn hạn mức thấu chi được phép.
-- Tài khoản đã đóng không được nhận tiền.
-- Currency của giao dịch phải phù hợp với quy tắc của tài khoản.
+- A locked account cannot be debited.
+- The debit amount must be greater than 0.
+- The balance must not fall below the permitted overdraft limit.
+- A closed account cannot receive funds.
+- The transaction currency must match the account's currency rules.
 
-Hành vi `debit()` thuộc Account nguồn; hành vi `credit()` thuộc Account đích. Nhưng quy tắc “chuyển một khoản tiền từ tài khoản này sang tài khoản kia” liên quan đến cả hai. Một Domain Service có thể phối hợp hai hành vi.
+The `debit()` behavior belongs to the source `Account`; the `credit()` behavior belongs to the destination `Account`. However, the rule “transfer a monetary amount from this account to that account” involves both. A Domain Service can coordinate the two behaviors.
 
 ```java
 import java.util.Objects;
@@ -122,34 +122,34 @@ public final class FundsTransferService {
             throw new CurrencyMismatchException();
         }
 
-        // Kiểm tra các điều kiện liên đối tượng trước khi thay đổi trạng thái.
+        // Check cross-object conditions before mutating state.
         source.ensureCanDebit(amount);
         destination.ensureCanReceive(amount);
 
-        // Mỗi Aggregate vẫn tự bảo vệ invariant của nó.
+        // Each Aggregate still protects its own invariants.
         source.debit(amount);
         destination.credit(amount);
     }
 }
 ```
 
-Đoạn code giả định `Account` có các phương thức kiểm tra và hành vi tương ứng. Nó minh họa vai trò phối hợp của Domain Service; transaction và lưu trữ do Application Service cùng hạ tầng đảm nhiệm.
+The code assumes `Account` has the corresponding check and behavior methods. It illustrates the coordinating role of the Domain Service; transactions and persistence are handled by the Application Service and infrastructure.
 
-### Vì sao không đặt `transfer()` vào Account nguồn?
+### Why Not Put `transfer()` on the Source Account?
 
-Nếu viết `source.transferTo(destination, amount)`, điều đó không nhất thiết sai. Một số domain có thể xem hành vi chuyển tiền là trách nhiệm của tài khoản nguồn. Nhưng nếu quy tắc cần phối hợp cả điều kiện nhận tiền, giới hạn của tài khoản đích, loại tài khoản, chính sách chuyển liên ngân hàng và phí, việc đặt toàn bộ vào Account nguồn có thể làm nó biết quá nhiều về một đối tượng khác.
+Writing `source.transferTo(destination, amount)` is not necessarily wrong. Some domains may treat transfer behavior as a responsibility of the source account. However, if the rule must coordinate receiving conditions, destination account limits, account types, interbank transfer policies, and fees, putting everything on the source `Account` can force it to know too much about another object.
 
-Hãy để mỗi Account giữ trách nhiệm của mình:
+Let each `Account` keep its own responsibility:
 
-- Account nguồn xác định có thể ghi nợ hay không.
-- Account đích xác định có thể nhận tiền hay không.
-- Domain Service phối hợp quy tắc chuyển giữa hai bên.
+- The source `Account` determines whether it can be debited.
+- The destination `Account` determines whether it can receive funds.
+- The Domain Service coordinates the transfer rule between both sides.
 
-Nếu chuyên gia nghiệp vụ xem “chuyển tiền” là hành vi thuộc một đối tượng riêng có vòng đời, hãy mô hình hóa lệnh chuyển tiền thành Aggregate thay vì ép toàn bộ khái niệm vào một service stateless.
+If domain experts view a “transfer” as belonging to a separate object with a lifecycle, model the transfer instruction as an Aggregate instead of forcing the entire concept into a stateless service.
 
-## 5. Application Service quản lý transaction và repository
+## 5. Application Service Manages Transactions and Repositories
 
-Domain Service không tự làm cho hai Aggregate được lưu nguyên tử. Application Service điều phối việc tải, gọi domain behavior và lưu các Aggregate trong transaction phù hợp.
+A Domain Service does not automatically make two Aggregates persist atomically. The Application Service orchestrates loading, invoking domain behaviors, and saving Aggregates within an appropriate transaction.
 
 ```java
 import org.springframework.transaction.annotation.Transactional;
@@ -178,89 +178,89 @@ public final class TransferMoneyApplicationService {
 }
 ```
 
-Ví dụ này giả định hai Account được lưu trong cùng một transactional resource và transaction bao trùm cả hai lần lưu. Nếu việc ghi một Account thất bại, transaction phải rollback cả hai thay đổi. Nếu repository dùng optimistic locking, xung đột version ở một Aggregate phải khiến transaction không commit một nửa.
+This example assumes both `Account`s are persisted within the same transactional resource and the transaction spans both saves. If writing one `Account` fails, the transaction must roll back both changes. If the repository uses optimistic locking, a version conflict on one Aggregate must prevent the transaction from partially committing.
 
-Các lời gọi `ensureCanDebit()` và `ensureCanReceive()` kiểm tra trạng thái đã được tải vào bộ nhớ. Một giao dịch khác vẫn có thể thay đổi Account trước khi transaction hiện tại commit. Vì vậy, repository/persistence layer cần kiểm tra version hoặc dùng cơ chế concurrency phù hợp cho cả hai Aggregate. Nếu một bên conflict, toàn bộ transaction phải rollback; ứng dụng tải lại trạng thái mới và đánh giá lại lệnh chuyển tiền.
+The `ensureCanDebit()` and `ensureCanReceive()` calls check state already loaded into memory. Another transaction can still modify an `Account` before the current transaction commits. Therefore, the repository/persistence layer must check versions or use an appropriate concurrency mechanism for both Aggregates. If either side conflicts, the entire transaction must roll back; the application reloads fresh state and re-evaluates the transfer instruction.
 
-Domain Service không cần biết `@Transactional`, SQL, JPA hoặc cách mở connection. Nó nhận các đối tượng domain và thực hiện quy tắc. Application Service biết use case cần những repository nào và transaction nào.
+The Domain Service does not need to know `@Transactional`, SQL, JPA, or how connections are opened. It receives domain objects and executes rules. The Application Service knows which repositories and transactions the use case needs.
 
-### Domain Service có được dùng Repository không?
+### Can a Domain Service Use a Repository?
 
-Trong một số thiết kế, Domain Service có thể cần dữ liệu domain bổ sung và phụ thuộc vào một abstraction như repository hoặc domain policy. Tuy nhiên, cần cẩn thận để service không biến thành Application Service thứ hai.
+In some designs, a Domain Service may need additional domain data and depend on an abstraction such as a repository or domain policy. However, take care that the service does not turn into a second Application Service.
 
-Một cách thường dễ kiểm soát là Application Service tải các Aggregate cần thiết rồi truyền chúng vào Domain Service. Nếu quy tắc cần một phép tra cứu domain phức tạp, có thể truyền một abstraction domain phù hợp hoặc tách phần truy vấn/điều phối ra application layer. Không nên để Domain Service tự mở transaction, gọi trực tiếp ORM hoặc thực hiện network I/O.
+An approach that is usually easier to control is having the Application Service load the needed Aggregates and pass them into the Domain Service. If a rule needs a complex domain lookup, pass an appropriate domain abstraction or keep querying/orchestration in the application layer. Do not let a Domain Service open transactions itself, call an ORM directly, or perform network I/O.
 
-## 6. Giới hạn nhất quán của Aggregate
+## 6. Aggregate Consistency Boundaries
 
-Aggregate là ranh giới nhất quán (*consistency boundary*) trong đó các invariant cần được bảo vệ đồng bộ. Aggregate Root là điểm truy cập chính để thay đổi trạng thái của các đối tượng bên trong.
+An Aggregate is a *consistency boundary* within which invariants must be protected synchronously. The Aggregate Root is the primary entry point for changing the state of the objects inside.
 
-Ví dụ một Order Aggregate có thể bảo vệ:
+For example, an `Order` Aggregate may protect:
 
-- Order phải có ít nhất một Order Line khi được đặt.
-- Số lượng mỗi dòng hàng phải hợp lệ.
-- Tổng tiền phải được tính từ các dòng hàng theo policy của Order.
-- Không thể hủy một Order đã ở trạng thái không cho phép hủy.
+- An `Order` must have at least one Order Line when placed.
+- The quantity of each line item must be valid.
+- The total amount must be calculated from line items according to `Order`'s policy.
+- An `Order` in a state that forbids cancellation cannot be canceled.
 
-Các thay đổi cần nhất quán cùng nhau được lưu trong một transaction của Aggregate. Bên ngoài không nên sửa trực tiếp Entity con để bỏ qua invariant của Root.
+Changes that must be consistent together are persisted in one Aggregate transaction. External callers should not modify child Entities directly to bypass the Root's invariants.
 
-Khi một thao tác cần nhiều Aggregate, có một số giới hạn cần hiểu:
+When an operation requires multiple Aggregates, several limits must be understood:
 
-- Version của Aggregate A không bảo vệ Aggregate B.
-- Optimistic locking trên từng Aggregate chỉ phát hiện xung đột của từng Aggregate.
-- Việc gọi hai phương thức domain liên tiếp không tự tạo transaction nguyên tử.
-- Một transaction database có thể cập nhật nhiều Aggregate nếu cùng một transactional resource, nhưng điều đó mở rộng phạm vi nhất quán và cần được lựa chọn có chủ đích.
-- Khi các Aggregate nằm ở database hoặc service khác nhau, không có transaction ACID cục bộ nào tự bảo đảm tất cả cùng commit.
+- Aggregate A's version does not protect Aggregate B.
+- Optimistic locking per Aggregate only detects conflicts on each Aggregate individually.
+- Calling two domain methods sequentially does not automatically create an atomic transaction.
+- A database transaction can update multiple Aggregates if they share a transactional resource, but doing so widens the consistency scope and must be chosen intentionally.
+- When Aggregates reside in different databases or services, no local ACID transaction guarantees all of them commit together.
 
-### Không gom Aggregate chỉ vì một use case chạm đến nhiều đối tượng
+### Do Not Merge Aggregates Just Because a Use Case Touches Multiple Objects
 
-Một đơn hàng có thể liên quan đến Customer, Payment, Inventory và Shipment. Điều đó không có nghĩa tất cả phải nằm trong một Aggregate. Hãy xác định invariant nào cần luôn đúng cùng nhau và dữ liệu nào có vòng đời, quyền sở hữu riêng.
+An order may involve `Customer`, `Payment`, `Inventory`, and `Shipment`. That does not mean all of them belong inside one Aggregate. Identify which invariants must always hold together synchronously and which data has an independent lifecycle and ownership.
 
-Nếu đưa Customer, Payment, Inventory và Shipment vào một Aggregate Order khổng lồ, mỗi thay đổi ở bất kỳ phần nào cũng có thể làm tăng contention và khiến mô hình khó thay đổi. Aggregate lớn cũng làm tăng lượng dữ liệu cần tải và phạm vi rollback.
+Putting `Customer`, `Payment`, `Inventory`, and `Shipment` into one giant `Order` Aggregate means every change in any part can increase contention and make the model difficult to evolve. Large Aggregates also increase the amount of data loaded and the blast radius of rollbacks.
 
-Domain Service có thể phối hợp các Aggregate, nhưng không xóa bỏ ranh giới consistency của chúng.
+A Domain Service can coordinate Aggregates, but it does not erase their consistency boundaries.
 
-## 7. Khi nào có thể dùng một transaction cho nhiều Aggregate?
+## 7. When Can a Single Transaction Span Multiple Aggregates?
 
-DDD không cấm tuyệt đối việc một transaction database cập nhật nhiều Aggregate. Nếu các Aggregate nằm trong cùng một database/transactional resource và nghiệp vụ thực sự yêu cầu tính nguyên tử ngay lập tức, một transaction có thể là lựa chọn hợp lệ.
+DDD does not strictly forbid a database transaction from updating multiple Aggregates. If the Aggregates reside in the same database/transactional resource and the business genuinely requires immediate atomicity, a single transaction can be a valid choice.
 
-Ví dụ chuyển tiền nội bộ có thể yêu cầu:
+For example, an internal funds transfer may require:
 
-> Sau khi thao tác hoàn tất, tài khoản nguồn đã bị ghi nợ và tài khoản đích đã được ghi có; không chấp nhận chỉ một phía thay đổi.
+> Once the operation completes, the source account has been debited and the destination account has been credited; having only one side changed is unacceptable.
 
-Nếu cả hai Account nằm trong cùng database, Application Service có thể tải cả hai, gọi Domain Service rồi lưu trong một transaction. Cần đảm bảo:
+If both `Account`s reside in the same database, the Application Service can load both, call the Domain Service, and save within one transaction. Ensure that:
 
-- Cả hai Aggregate được commit hoặc rollback cùng nhau.
-- Mọi invariant cục bộ vẫn được bảo vệ bởi từng Aggregate.
-- Version/concurrency check được áp dụng cho cả hai.
-- Transaction ngắn, không gọi dịch vụ bên ngoài khi đang giữ transaction.
-- Có xử lý conflict nếu một trong hai Aggregate thay đổi đồng thời.
+- Both Aggregates commit or roll back together.
+- All local invariants remain protected by each Aggregate.
+- Version/concurrency checks apply to both.
+- The transaction stays short and does not call external services while holding the transaction.
+- Conflict handling exists if either Aggregate changes concurrently.
 
-Đây là consistency do transaction database cung cấp cho use case cụ thể. Nó không có nghĩa hai Aggregate đã trở thành một Aggregate, và cũng không nên biến mọi thao tác liên Aggregate thành transaction lớn.
+This is consistency provided by the database transaction for a specific use case. It does not mean the two Aggregates have become one Aggregate, nor should every cross-Aggregate operation be turned into a large transaction.
 
-### Khi nào nên xem lại Aggregate boundary?
+### When Should You Revisit Aggregate Boundaries?
 
-Nếu rất nhiều use case luôn phải cập nhật hai Aggregate cùng lúc để giữ một invariant cốt lõi, có thể boundary hiện tại chưa phù hợp. Hãy hỏi:
+If very many use cases always have to update two Aggregates together to preserve a core invariant, the current boundary may be off. Ask:
 
-- Hai phần có thực sự có vòng đời và quyền sở hữu độc lập không?
-- Invariant có cần được bảo vệ đồng bộ hay có thể chấp nhận trạng thái trung gian?
-- Hai Aggregate có thay đổi cùng nhau thường xuyên không?
-- Có thể đưa quyền sở hữu invariant về một Aggregate Root phù hợp hơn không?
-- Transaction liên Aggregate có tạo contention hoặc coupling khó kiểm soát không?
+- Do the two parts truly have independent lifecycles and ownership?
+- Does the invariant need synchronous protection, or can intermediate states be tolerated?
+- Do the two Aggregates change together frequently?
+- Can ownership of the invariant be moved to a better-fitting Aggregate Root?
+- Do cross-Aggregate transactions create contention or coupling that is hard to manage?
 
-Đừng hợp nhất Aggregate chỉ vì muốn giảm số lần gọi repository. Hãy dựa trên invariant và consistency requirement của domain.
+Do not merge Aggregates solely to reduce repository calls. Base the decision on the domain's invariants and consistency requirements.
 
-## 8. Khi nào cần eventual consistency?
+## 8. When Is Eventual Consistency Needed?
 
-Khi một quy trình đi qua nhiều Aggregate hoặc Bounded Context độc lập, hệ thống thường chấp nhận các bước commit riêng và hội tụ về kết quả cuối cùng. Đây là **eventual consistency** (nhất quán cuối cùng).
+When a process spans multiple independent Aggregates or Bounded Contexts, the system often accepts separately committed steps that converge toward a final outcome. This is **eventual consistency**.
 
-Ví dụ đặt hàng trực tuyến:
+Online ordering example:
 
-1. Sales chấp nhận Order.
-2. Payment xử lý thanh toán.
-3. Inventory giữ hàng.
-4. Fulfillment nhận yêu cầu chuẩn bị hàng.
+1. Sales accepts the `Order`.
+2. Payment processes the payment.
+3. Inventory reserves the stock.
+4. Fulfillment receives the preparation request.
 
-Mỗi context sở hữu dữ liệu và transaction riêng. Sau một sự kiện, context khác nhận thông tin và tiếp tục quy trình. Trong một khoảng thời gian, Order có thể ở `PendingPayment`, Payment ở `Authorized`, Inventory chưa reserve hoặc Fulfillment chưa nhận yêu cầu. Đây là trạng thái trung gian được mô hình hóa, không nhất thiết là lỗi.
+Each context owns its own data and transactions. Following an event, another context receives the information and continues the workflow. For a period of time, `Order` may be in `PendingPayment`, Payment in `Authorized`, Inventory not yet reserved, or Fulfillment not yet notified. These are modeled intermediate states, not necessarily errors.
 
 ```mermaid
 sequenceDiagram
@@ -280,15 +280,15 @@ sequenceDiagram
     F->>F: Start fulfillment
 ```
 
-Sơ đồ là một ví dụ về orchestration qua các event/command. Trình tự thật phụ thuộc policy của doanh nghiệp: có nơi giữ hàng trước thanh toán, có nơi chỉ giữ sau khi thanh toán được authorize, và có nơi dùng cơ chế giữ chỗ có thời hạn.
+The diagram is an example of orchestration via events/commands. The actual sequence depends on business policy: some organizations reserve stock before payment, some reserve only after payment is authorized, and some use time-limited holds.
 
-Eventual consistency phù hợp khi domain cho phép trạng thái chờ, có thể xử lý lại và có chính sách cho các kết quả thất bại. Không nên dùng nó nếu nghiệp vụ yêu cầu một invariant phải đúng ngay tại thời điểm commit mà chưa có cơ chế bảo vệ tương ứng.
+Eventual consistency fits when the domain allows pending states, supports retries, and defines policies for failure outcomes. Do not use it if the business requires an invariant to hold immediately at commit time without a corresponding protection mechanism.
 
-## 9. Saga và Process Manager cho quy trình dài
+## 9. Sagas and Process Managers for Long-Running Processes
 
-Một quy trình xuyên nhiều Aggregate hoặc Bounded Context có thể kéo dài, chờ phản hồi từ đối tác và không thể giữ một transaction database trong suốt quá trình. Khi đó, Saga hoặc Process Manager có thể theo dõi tiến trình.
+A workflow spanning multiple Aggregates or Bounded Contexts may run over time, wait for partner responses, and cannot hold a database transaction throughout. In such cases, a Saga or Process Manager can track progress.
 
-Ví dụ, một Order chỉ được chuyển sang `ReadyForFulfillment` khi thanh toán đã được xác nhận và tồn kho đã giữ đủ hàng. Process Manager có thể ghi nhận:
+For example, an `Order` can transition to `ReadyForFulfillment` only after payment has been confirmed and inventory has reserved sufficient stock. A Process Manager can record:
 
 ```text
 OrderAccepted
@@ -304,72 +304,72 @@ OrderAccepted
             +--> StockUnavailable
 ```
 
-Khi nhận kết quả, Process Manager cập nhật tiến trình và gửi command tiếp theo. Nó không nên thay thế quy tắc nội bộ của Payment hoặc Inventory. Payment vẫn sở hữu quyết định authorize/refund; Inventory vẫn sở hữu quyết định reserve/release.
+Upon receiving results, the Process Manager updates progress and dispatches the next command. It should not replace the internal rules of Payment or Inventory. Payment still owns authorize/refund decisions; Inventory still owns reserve/release decisions.
 
-### Hành động bù trừ
+### Compensating Actions
 
-Nếu thanh toán đã authorize nhưng không thể giữ hàng, quy trình có thể yêu cầu void authorization hoặc refund tùy loại giao dịch và policy. Đây là một hành động bù trừ (*compensation*), không phải rollback database xuyên các service.
+If payment has been authorized but stock cannot be reserved, the workflow may request voiding the authorization or issuing a refund depending on transaction type and policy. This is a *compensation* action, not a database rollback across services.
 
-Một Saga có thể có các bước:
+A Saga may have these steps:
 
-| Bước | Hành động | Nếu thất bại |
+| Step | Action | If Failed |
 |---|---|---|
-| 1 | Sales chấp nhận Order | Từ chối yêu cầu |
-| 2 | Payment authorize | Chuyển Order sang trạng thái thanh toán thất bại hoặc chờ thử lại |
-| 3 | Inventory reserve | Yêu cầu void/refund theo policy; cập nhật Order |
-| 4 | Fulfillment nhận yêu cầu | Retry, chờ hoặc chuyển sang xử lý ngoại lệ |
+| 1 | Sales accepts `Order` | Reject request |
+| 2 | Payment authorizes | Transition `Order` to payment-failed or awaiting-retry state |
+| 3 | Inventory reserves | Request void/refund per policy; update `Order` |
+| 4 | Fulfillment receives request | Retry, wait, or escalate to exception handling |
 
-Không phải mọi hành động bù trừ đều đảo ngược hoàn toàn hành động trước. Ví dụ, một khoản tiền đã capture có thể cần refund thay vì xóa giao dịch; hàng đã được bàn giao cho hãng vận chuyển có thể cần quy trình trả hàng. Compensation là hành vi nghiệp vụ mới và phải có trạng thái, bằng chứng và quy tắc riêng.
+Not every compensating action completely reverses the prior action. For example, captured funds may require a refund rather than deleting a transaction; goods already handed to a carrier may require a return workflow. Compensation is a new business behavior and must carry its own state, audit trail, and rules.
 
-## 10. Domain Service và Application Service khi phối hợp nhiều Aggregate
+## 10. Domain Services and Application Services When Coordinating Multiple Aggregates
 
-Hai loại service thường được dùng cùng nhau nhưng không nên trộn trách nhiệm.
+Both service types are often used together, but their responsibilities must not be mixed.
 
-| Trách nhiệm | Domain Service | Application Service |
+| Responsibility | Domain Service | Application Service |
 |---|---|---|
-| Biểu diễn quy tắc domain | Có | Không nên sở hữu thay domain model |
-| Phối hợp hành vi của nhiều Entity/Aggregate | Có thể, khi là quy tắc domain | Điều phối use case gọi các thành phần domain |
-| Tải Aggregate từ Repository | Thường không phải trách nhiệm chính | Có |
-| Quản lý transaction | Không | Có |
-| Gọi HTTP, message broker, email | Không nên | Thông qua port/adapter phù hợp |
-| Quyết định thứ tự các bước use case | Chỉ phần thuộc quy tắc domain | Có |
-| Giữ trạng thái tiến trình dài | Không phải vai trò thông thường | Có thể giao cho Process Manager/Saga |
+| Expresses domain rules | Yes | Should not own rules in place of the domain model |
+| Coordinates behavior of multiple Entities/Aggregates | Yes, when it is a domain rule | Orchestrates use cases calling domain components |
+| Loads Aggregates from Repositories | Usually not its primary responsibility | Yes |
+| Manages transactions | No | Yes |
+| Calls HTTP, message brokers, email | Should not | Through appropriate ports/adapters |
+| Decides use case step ordering | Only parts belonging to domain rules | Yes |
+| Holds long-running process state | Not its typical role | May delegate to Process Manager/Saga |
 
-Ví dụ chuyển tiền:
+Funds transfer example:
 
-- Application Service nhận command, tải hai Account và mở transaction.
-- Domain Service kiểm tra quy tắc chuyển tiền liên đối tượng và gọi `debit()`/`credit()`.
-- Repository lưu hai Aggregate.
-- Transaction manager commit hoặc rollback.
-- Nếu cần thông báo ra ngoài, outbox publisher công bố event sau commit.
+- Application Service receives command, loads two `Account`s, and opens a transaction.
+- Domain Service validates cross-object transfer rules and calls `debit()`/`credit()`.
+- Repository saves both Aggregates.
+- Transaction manager commits or rolls back.
+- If external notification is required, an outbox publisher publishes the event after commit.
 
-Ví dụ đặt hàng qua nhiều context:
+Multi-context order placement example:
 
-- Application Service nhận yêu cầu đặt hàng và khởi tạo quy trình.
-- Sales Aggregate quyết định chấp nhận Order.
-- Process Manager theo dõi kết quả Payment và Inventory.
-- Domain Service chỉ xuất hiện ở nơi có quy tắc domain liên đối tượng cụ thể; nó không thay Process Manager làm bộ điều phối toàn hệ thống.
+- Application Service receives the order request and initiates the workflow.
+- Sales Aggregate decides to accept the `Order`.
+- Process Manager tracks Payment and Inventory outcomes.
+- Domain Service appears only where a specific cross-object domain rule exists; it does not replace the Process Manager as the system-wide orchestrator.
 
-## 11. Domain Service không nên vượt qua ranh giới Bounded Context
+## 11. Domain Services Should Not Cross Bounded Context Boundaries
 
-Domain Service thuộc một domain model và Bounded Context cụ thể. Nếu một thao tác cần gọi trực tiếp Aggregate của context khác, đọc database của context khác hoặc phụ thuộc class nội bộ của context khác, ranh giới mô hình có thể đang bị phá vỡ.
+A Domain Service belongs to a specific domain model and Bounded Context. If an operation needs to directly invoke another context's Aggregate, read another context's database, or depend on internal classes of another context, model boundaries may be breaking down.
 
-Ví dụ Sales không nên tạo một `Order` rồi truyền nguyên Aggregate đó vào Payment để Payment sửa trạng thái. Payment nên nhận một contract có dữ liệu cần thiết, tạo Payment Aggregate của mình và phát kết quả theo ngôn ngữ Payment.
+For example, Sales should not create an `Order` and pass that entire Aggregate into Payment so Payment can mutate its state. Payment should receive a contract containing the required data, create its own Payment Aggregate, and publish outcomes in Payment's language.
 
-Khi phối hợp giữa context:
+When coordinating across contexts:
 
-- Application Service hoặc Process Manager điều phối use case.
-- Integration contract diễn đạt dữ liệu và sự kiện được công bố.
-- Anti-Corruption Layer có thể chuyển mô hình nguồn sang mô hình đích.
-- Mỗi context giữ quyền quyết định và invariant của mình.
+- An Application Service or Process Manager orchestrates the use case.
+- Integration contracts express published data and events.
+- An Anti-Corruption Layer can translate the source model into the target model.
+- Each context retains its own decision authority and invariants.
 
-Nếu một quy tắc nghiệp vụ thật sự cần dữ liệu từ context khác, hãy làm rõ dữ liệu nào được cung cấp, độ mới cần thiết, cách xử lý khi nguồn không khả dụng và ai sở hữu quyết định cuối cùng. Không nên để Domain Service trở thành một lớp gọi API xuyên hệ thống tùy tiện.
+If a business rule genuinely needs data from another context, clarify what data is supplied, required freshness, how unavailability is handled, and who owns the final decision. Do not let a Domain Service become an arbitrary cross-system API caller.
 
-## 12. Ví dụ khác: tính giá cần nhiều khái niệm
+## 12. Another Example: Pricing Requiring Multiple Concepts
 
-Giả sử giá cuối cùng của một đơn phụ thuộc vào giá niêm yết, chính sách khách hàng, chương trình khuyến mại và điều kiện vận chuyển. Không có một đối tượng đơn lẻ nào chứa toàn bộ quy tắc này.
+Suppose an order's final price depends on list price, customer policy, promotion campaign, and shipping terms. No single object contains all of these rules.
 
-Một `PricingService` có thể nhận các dữ kiện domain đã được tải và trả về một `PriceQuote`:
+A `PricingService` can accept the loaded domain facts and return a `PriceQuote`:
 
 ```java
 public final class PricingService {
@@ -395,143 +395,143 @@ public final class PricingService {
 }
 ```
 
-Đây là ví dụ khái niệm. Các đối tượng đầu vào phải thuộc cùng mô hình hoặc được chuyển đổi sang kiểu domain phù hợp. `PricingService` cần biểu diễn quy tắc kết hợp; từng đối tượng vẫn chịu trách nhiệm cho quy tắc riêng của nó.
+This is a conceptual example. Input objects must belong to the same model or be translated into appropriate domain types. `PricingService` needs to express the combination rule; each object remains responsible for its own rules.
 
-Nếu tính giá chỉ là phép tính trên `Money`, `Rate` và `Quantity`, Value Object có thể đảm nhận phần lớn logic. Nếu `Promotion` tự biết cách áp dụng chính sách giảm giá của mình, không cần chuyển toàn bộ logic đó vào `PricingService`. Domain Service chỉ nên chứa phần thực sự cần phối hợp.
+If pricing is solely calculations on `Money`, `Rate`, and `Quantity`, Value Objects can handle most of the logic. If `Promotion` already knows how to apply its own discount policy, there is no need to move all of that logic into `PricingService`. The Domain Service should contain only the part that truly requires coordination.
 
-Nếu giá phụ thuộc vào dữ liệu ngoài như tỷ giá thị trường hoặc phí hãng vận chuyển, Application Service có thể lấy dữ liệu qua port rồi truyền snapshot vào Domain Service. Domain Service không nên tự gọi API nhà cung cấp trong lúc tính toán.
+If pricing depends on external data such as market exchange rates or carrier fees, the Application Service can fetch data via a port and pass a snapshot into the Domain Service. The Domain Service should not call provider APIs directly during calculation.
 
-## 13. Khi nào thao tác nhiều đối tượng nên trở thành một Aggregate mới?
+## 13. When Should a Multi-Object Operation Become a New Aggregate?
 
-Đôi khi việc nhiều đối tượng cùng tham gia một quy trình là dấu hiệu có một khái niệm domain mới với vòng đời riêng.
+Sometimes the participation of multiple objects in a process signals a new domain concept with its own lifecycle.
 
-Hãy cân nhắc tạo Aggregate mới nếu:
+Consider creating a new Aggregate if:
 
-- Có một đối tượng được tạo ra để đại diện cho chính giao dịch phối hợp.
-- Nó có danh tính riêng và được tra cứu độc lập.
-- Nó có trạng thái, lịch sử và chuyển đổi trạng thái riêng.
-- Có quy tắc phê duyệt, hết hạn, retry, hủy hoặc bù trừ.
-- Nhiều use case cần tham chiếu đến tiến trình đó.
+- An object is created to represent the coordinated transaction itself.
+- It has its own identity and is looked up independently.
+- It has its own states, history, and state transitions.
+- There are rules for approval, expiration, retries, cancellation, or compensation.
+- Multiple use cases need to reference that process.
 
-Ví dụ, `FundsTransfer` có thể có các trạng thái `Requested`, `Approved`, `Debited`, `Credited`, `Completed`, `Failed` hoặc `Reversed`. Khi đó, nó không chỉ là một hàm `transfer()`. Nó là một khái niệm nghiệp vụ có vòng đời và cần được mô hình hóa như Entity/Aggregate.
+For example, `FundsTransfer` might have states `Requested`, `Approved`, `Debited`, `Credited`, `Completed`, `Failed`, or `Reversed`. At that point, it is no longer just a `transfer()` function. It is a business concept with a lifecycle and should be modeled as an Entity/Aggregate.
 
-Domain Service có thể tạo hoặc đánh giá hành vi cho Aggregate này, còn Application Service/Process Manager điều phối các bước lưu trữ và tiến trình dài.
+A Domain Service can create or evaluate behaviors for this Aggregate, while the Application Service / Process Manager coordinates persistence steps and long-running progress.
 
-## 14. Kiểm tra tính nguyên tử và thất bại một phần
+## 14. Checking Atomicity and Partial Failures
 
-Khi thao tác nhiều Aggregate, hãy liệt kê điều gì xảy ra nếu mỗi bước thất bại.
+When operating on multiple Aggregates, list what happens if each step fails.
 
-Với chuyển tiền trong một database transaction:
+For a funds transfer in a single database transaction:
 
-| Tình huống | Kết quả cần đảm bảo |
+| Scenario | Outcome to Guarantee |
 |---|---|
-| Ghi nợ nguồn thất bại | Không ghi có đích |
-| Ghi nợ thành công nhưng ghi có đích lỗi | Rollback cả hai thay đổi |
-| Version nguồn bị conflict | Transaction không commit thay đổi nào |
-| Version đích bị conflict | Transaction không commit thay đổi nào |
-| Event công bố thất bại sau commit | Có cơ chế outbox/retry để không mất thông báo |
+| Source debit fails | Destination is not credited |
+| Source debit succeeds but destination credit errors | Roll back both changes |
+| Source version conflicts | Transaction commits no changes |
+| Destination version conflicts | Transaction commits no changes |
+| Event publishing fails after commit | Outbox/retry mechanism ensures notification is not lost |
 
-Với quy trình qua nhiều service:
+For a workflow across multiple services:
 
-| Tình huống | Cách xử lý cần mô hình hóa |
+| Scenario | Handling to Model |
 |---|---|
-| Payment thành công, Inventory thất bại | Void/refund hoặc trạng thái chờ theo policy |
-| Consumer nhận event hai lần | Idempotency/deduplication |
-| Context tạm thời không khả dụng | Retry có giới hạn, backoff và trạng thái chờ |
-| Kết quả bên ngoài không xác định | Đối soát trước khi phát lại side effect |
-| Compensation thất bại | Theo dõi tiến trình và chuyển xử lý ngoại lệ |
+| Payment succeeds, Inventory fails | Void/refund or pending state per policy |
+| Consumer receives event twice | Idempotency/deduplication |
+| Context temporarily unavailable | Bounded retry, backoff, and pending state |
+| External outcome indeterminate | Reconcile before replaying side effects |
+| Compensation fails | Track progress and escalate to exception handling |
 
-Không nên chỉ viết `try/catch` rồi đảo các field trong bộ nhớ. Compensation phải là hành vi domain có thể kiểm toán và có quy tắc rõ ràng.
+Do not merely write `try/catch` and flip in-memory fields back. Compensation must be an auditable domain behavior with clear rules.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-**Đưa mọi hành vi vào Domain Service.** Entity trở thành cấu trúc dữ liệu thụ động và invariant bị phân tán. Hãy giữ hành vi thuộc về đối tượng ngay trên Entity/Aggregate.
+**Putting all behaviors into a Domain Service.** Entities become passive data structures and invariants scatter. Keep object-owned behaviors directly on the Entity/Aggregate.
 
-**Dùng Domain Service thay Application Service.** Một lớp tải repository, mở transaction, gọi REST và gửi email thường đang điều phối use case, không chỉ thực hiện domain behavior.
+**Using a Domain Service in place of an Application Service.** A class loading repositories, opening transactions, calling REST, and sending emails is usually orchestrating a use case, not just executing domain behavior.
 
-**Cho rằng Domain Service tự tạo transaction.** Gọi hai Aggregate trong một method không đảm bảo chúng được commit nguyên tử. Transaction boundary phải được thiết kế ở application/infrastructure layer.
+**Assuming a Domain Service creates a transaction by itself.** Calling two Aggregates in one method does not guarantee they commit atomically. Transaction boundaries must be designed in the application/infrastructure layer.
 
-**Đặt toàn bộ quy tắc của các Aggregate vào service.** Service có thể phối hợp, nhưng mỗi Aggregate vẫn phải bảo vệ invariant cục bộ của mình.
+**Moving all Aggregate rules into a service.** A service can coordinate, yet each Aggregate must still protect its local invariants.
 
-**Dùng một Aggregate khổng lồ để giải quyết mọi thao tác liên đối tượng.** Hãy xác định invariant thực sự cần consistency đồng bộ và vòng đời của từng khái niệm.
+**Using one giant Aggregate to solve every cross-object operation.** Identify which invariants truly require synchronous consistency and the lifecycle of each concept.
 
-**Để Domain Service gọi trực tiếp context khác.** Điều này làm mô hình phụ thuộc vào class, database hoặc API nội bộ của context khác. Hãy dùng contract và cơ chế tích hợp.
+**Letting a Domain Service call another context directly.** This couples the model to another context's classes, database, or internal APIs. Use contracts and integration mechanisms.
 
-**Retry cả quy trình mà không có idempotency.** Side effect như thu tiền, phát hành chứng từ hoặc gửi lệnh giao hàng có thể bị thực hiện hai lần.
+**Retrying an entire workflow without idempotency.** Side effects such as charging money, issuing documents, or sending shipping commands can be executed twice.
 
-**Dùng Saga nhưng không có trạng thái trung gian.** Một quy trình dài cần biểu diễn chờ, thất bại, retry và compensation thay vì giả vờ mọi thứ hoàn tất trong một bước.
+**Using a Saga without intermediate states.** A long-running process needs to represent waiting, failure, retry, and compensation rather than pretending everything completes in one step.
 
-**Tạo service không có tên domain rõ ràng.** Các lớp `Helper` hoặc `Manager` dễ trở thành nơi gom logic không có owner. Hãy đặt tên theo hành vi nghiệp vụ và kiểm tra lại trách nhiệm.
+**Creating services without clear domain names.** `Helper` or `Manager` classes easily become dumping grounds for ownerless logic. Name after business behavior and review responsibilities.
 
-## 16. Quy trình thiết kế thao tác nhiều Entity/Aggregate
+## 16. Process for Designing Multi-Entity/Aggregate Operations
 
-Khi gặp một use case cần nhiều đối tượng, hãy thực hiện lần lượt:
+When encountering a use case requiring multiple objects, proceed step by step:
 
-**Bước 1: Viết quy tắc bằng ngôn ngữ nghiệp vụ.** Mô tả mục tiêu, điều kiện, kết quả và ngoại lệ mà chuyên gia xác nhận.
+**Step 1: Write the rule in business language.** Describe goals, conditions, results, and exceptions confirmed by domain experts.
 
-**Bước 2: Xác định owner của từng invariant.** Quy tắc nào thuộc Account nguồn, Account đích, Promotion, Inventory hoặc Order?
+**Step 2: Identify the owner of each invariant.** Which rules belong to the source Account, destination Account, Promotion, Inventory, or Order?
 
-**Bước 3: Tìm hành vi có owner tự nhiên.** Đưa các hành vi cục bộ vào Entity/Aggregate hoặc Value Object.
+**Step 3: Find behaviors with natural owners.** Place local behaviors into Entities/Aggregates or Value Objects.
 
-**Bước 4: Xác định phần quy tắc còn lại.** Nếu còn một quy tắc phối hợp nhiều đối tượng mà không có owner tự nhiên, cân nhắc Domain Service.
+**Step 4: Identify the remaining rule.** If a rule coordinating multiple objects remains with no natural owner, consider a Domain Service.
 
-**Bước 5: Xác định consistency requirement.** Những thay đổi nào phải cùng commit? Những phần nào có thể nhất quán cuối cùng?
+**Step 5: Define consistency requirements.** Which changes must commit together? Which parts can be eventually consistent?
 
-**Bước 6: Chọn transaction boundary.** Nếu cùng transactional resource và cần atomicity, Application Service có thể điều phối một transaction. Nếu qua nhiều context/service, xem xét Saga hoặc Process Manager.
+**Step 6: Choose the transaction boundary.** If sharing a transactional resource and needing atomicity, the Application Service can coordinate one transaction. If spanning multiple contexts/services, consider a Saga or Process Manager.
 
-**Bước 7: Mô hình hóa failure path.** Xác định retry, timeout, duplicate, compensation và cách phục hồi.
+**Step 7: Model failure paths.** Define retries, timeouts, duplicates, compensation, and recovery.
 
-**Bước 8: Kiểm tra ranh giới context.** Dùng identifier và contract rõ; không truyền Aggregate nội bộ qua context boundary.
+**Step 8: Verify context boundaries.** Use explicit identifiers and contracts; do not pass internal Aggregates across context boundaries.
 
-**Bước 9: Đặt tên theo Ubiquitous Language.** Chuyên gia nghiệp vụ phải hiểu được tên service và hành vi của nó.
+**Step 9: Name using Ubiquitous Language.** Domain experts must understand the service's name and its behaviors.
 
-## 17. Checklist đánh giá Domain Service
+## 17. Domain Service Review Checklist
 
-- [ ] Hành vi có ý nghĩa nghiệp vụ và có tên rõ ràng.
-- [ ] Hành vi thực sự cần nhiều đối tượng hoặc không có Entity/Value Object phù hợp làm owner.
-- [ ] Invariant cục bộ vẫn được bảo vệ bên trong từng Aggregate.
-- [ ] Domain Service không giữ trạng thái tiến trình giữa các lần gọi nếu không có lý do domain.
-- [ ] Domain Service không chứa chi tiết database, HTTP hoặc message broker.
-- [ ] Application Service chịu trách nhiệm tải/lưu Aggregate và quản lý transaction.
-- [ ] Consistency requirement giữa các Aggregate được xác định rõ.
-- [ ] Có cách xử lý version conflict và cập nhật đồng thời.
-- [ ] Nếu eventual consistency được dùng, trạng thái chờ và failure path được mô hình hóa.
-- [ ] Nếu có Saga, compensation là hành vi nghiệp vụ có thể theo dõi.
-- [ ] Không có phụ thuộc trực tiếp vào mô hình nội bộ của Bounded Context khác.
-- [ ] Có test cho quy tắc domain và test cho transaction/integration boundary phù hợp.
+- [ ] The behavior has business meaning and a clear name.
+- [ ] The behavior genuinely involves multiple objects or lacks a suitable Entity/Value Object owner.
+- [ ] Local invariants remain protected inside each Aggregate.
+- [ ] The Domain Service does not retain process state between calls without a domain reason.
+- [ ] The Domain Service contains no database, HTTP, or message broker details.
+- [ ] The Application Service is responsible for loading/saving Aggregates and managing transactions.
+- [ ] Consistency requirements between Aggregates are explicitly defined.
+- [ ] Mechanisms exist for handling version conflicts and concurrent updates.
+- [ ] If eventual consistency is used, pending states and failure paths are modeled.
+- [ ] If a Saga is used, compensation is a trackable business behavior.
+- [ ] There are no direct dependencies on the internal model of another Bounded Context.
+- [ ] Tests exist for domain rules and appropriate transaction/integration boundaries.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercise
 
-Một nền tảng đặt lịch khám có các khái niệm `Patient`, `Doctor`, `Appointment` và `Invoice`. Khi xác nhận một lịch khám, hệ thống cần kiểm tra:
+A medical appointment booking platform has the concepts `Patient`, `Doctor`, `Appointment`, and `Invoice`. When confirming an appointment, the system needs to check:
 
-- Bệnh nhân có được phép đặt lịch không.
-- Bác sĩ có lịch làm việc phù hợp không.
-- Khung giờ có còn trống không.
-- Bệnh nhân có khoản nợ quá hạn bị policy hạn chế đặt lịch không.
-- Phí khám được tính theo loại dịch vụ và hợp đồng bảo hiểm.
+- Whether the patient is permitted to book an appointment.
+- Whether the doctor has an available work schedule.
+- Whether the time slot is still open.
+- Whether the patient has overdue debt that restricts booking under policy.
+- Consultation fee calculated by service type and insurance contract.
 
-Hãy trả lời:
+Answer the following:
 
-1. Quy tắc nào thuộc tự nhiên về `Appointment`?
-2. Quy tắc nào thuộc `DoctorSchedule` hoặc `PatientAccount`?
-3. Có cần một `AppointmentEligibilityService` hoặc `ConsultationPricingService` không? Vì sao?
-4. Application Service cần tải những Aggregate nào và quản lý transaction ra sao?
-5. Nếu lịch của bác sĩ và hồ sơ bệnh nhân thuộc hai Bounded Context khác nhau, có nên truyền Aggregate trực tiếp vào Domain Service không?
-6. Nếu hai khách cùng đặt slot cuối, cơ chế nào bảo vệ invariant?
-7. Nếu hệ thống bảo hiểm phản hồi chậm, nên xử lý đồng bộ hay theo quy trình chờ có trạng thái?
+1. Which rules naturally belong to `Appointment`?
+2. Which rules belong to `DoctorSchedule` or `PatientAccount`?
+3. Is an `AppointmentEligibilityService` or `ConsultationPricingService` needed? Why?
+4. Which Aggregates should the Application Service load and how should it manage transactions?
+5. If doctor schedules and patient records belong to two different Bounded Contexts, should Aggregates be passed directly into a Domain Service?
+6. If two patients book the last slot concurrently, what mechanism protects the invariant?
+7. If the insurance system responds slowly, should it be handled synchronously or via a stateful pending workflow?
 
-Gợi ý:
+Hints:
 
-- `Appointment` bảo vệ quy tắc vòng đời của lịch hẹn như xác nhận, hủy và hoàn tất.
-- `DoctorSchedule` sở hữu khả năng nhận lịch; `PatientAccount` sở hữu trạng thái tài khoản và chính sách liên quan.
-- Domain Service phù hợp nếu có quy tắc đủ điều kiện hoặc tính giá cần phối hợp nhiều dữ kiện domain mà không thuộc một đối tượng riêng.
-- Application Service điều phối tải dữ liệu, transaction và lưu kết quả. Nếu các Aggregate ở cùng database và cần atomicity, có thể dùng transaction cục bộ có chủ đích.
-- Nếu qua Bounded Context, dùng contract/reference và cơ chế tích hợp; không dùng class nội bộ của context khác.
-- Slot cần được bảo vệ tại nơi sở hữu tài nguyên, chẳng hạn Aggregate/unique constraint hoặc reservation mechanism; version riêng của từng Appointment chưa đủ.
-- Phản hồi bảo hiểm chậm có thể yêu cầu trạng thái `PendingEligibility` và Process Manager theo dõi kết quả, tùy cam kết của nghiệp vụ.
+- `Appointment` protects appointment lifecycle rules such as confirming, canceling, and completing.
+- `DoctorSchedule` owns booking capacity; `PatientAccount` owns account status and related policies.
+- A Domain Service fits if there is an eligibility or pricing rule that needs to coordinate multiple domain facts not belonging to a single object.
+- The Application Service coordinates loading data, transactions, and persisting results. If Aggregates share a database and require atomicity, an intentional local transaction can be used.
+- If crossing Bounded Contexts, use contracts/references and integration mechanisms; do not use another context's internal classes.
+- Slots must be protected where the resource is owned, such as an Aggregate/unique constraint or reservation mechanism; each `Appointment`'s own version alone is not enough.
+- Slow insurance responses may require a `PendingEligibility` state and a Process Manager tracking the outcome, depending on business commitments.
 
-## Kết luận
+## Conclusion
 
-Domain Service phù hợp khi một quy tắc nghiệp vụ cần phối hợp nhiều Entity hoặc Aggregate và không có đối tượng nào sở hữu hành vi đó một cách tự nhiên. Service diễn đạt phần logic phối hợp, trong khi mỗi Aggregate vẫn bảo vệ invariant và trạng thái thuộc trách nhiệm của mình.
+A Domain Service is appropriate when a business rule needs to coordinate multiple Entities or Aggregates and no single object naturally owns that behavior. The service expresses the coordination logic while each Aggregate continues protecting the invariants and state under its responsibility.
 
-Domain Service không tự tạo ra tính nguyên tử cho nhiều Aggregate. Application Service quản lý repository và transaction; nếu các Aggregate cùng nằm trong một transactional resource và nghiệp vụ cần atomicity, có thể dùng một transaction cục bộ có chủ đích. Khi quy trình đi qua nhiều context hoặc hệ thống, cần mô hình hóa trạng thái trung gian, eventual consistency, Process Manager/Saga và hành động bù trừ. Chọn đúng ranh giới giúp domain model giữ được trách nhiệm rõ ràng mà vẫn hỗ trợ các quy trình nghiệp vụ phức tạp.
+A Domain Service does not automatically create atomicity across multiple Aggregates. The Application Service manages repositories and transactions; if the Aggregates reside in the same transactional resource and the business requires atomicity, an intentional local transaction can be used. When a process crosses multiple contexts or systems, model intermediate states, eventual consistency, Process Managers/Sagas, and compensating actions. Choosing the right boundaries keeps responsibilities clear in the domain model while still supporting complex business workflows.

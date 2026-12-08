@@ -1,41 +1,41 @@
-# Gắn unit test, integration test và cổng chất lượng vào `mvn verify`
+# Attaching Unit Tests, Integration Tests, and Quality Gates to `mvn verify`
 
-## 1. Mục tiêu: một lệnh build phải có ý nghĩa kiểm chứng rõ ràng
+## 1. Goal: A Build Command Must Carry Clear Verification Meaning
 
-Trong một dự án Maven, dòng `BUILD SUCCESS` chỉ đáng tin nếu người đọc biết **những gì thực sự đã chạy**. Một dự án có thể biên dịch được nhưng unit tests chưa được chọn đúng tên; integration tests có thể nằm ở `src/test/java` nhưng không có Failsafe execution; một báo cáo JaCoCo có thể tồn tại trong `target` từ lần build trước; Checkstyle có thể chỉ được cấu hình trong `<reporting>` nên không làm build thất bại.
+In a Maven project, the line `BUILD SUCCESS` is only trustworthy if you know **what actually ran**. A project may compile while unit tests are skipped due to naming; integration tests may sit in `src/test/java` with no Failsafe execution; a stale JaCoCo report may linger in `target` from an earlier build; Checkstyle may only be configured in `<reporting>` and never fail the build.
 
-Đề bài **“Gắn unit test, integration test và cổng chất lượng vào verify”** hướng đến một pipeline mà lệnh:
+The exercise **"Attaching Unit Tests, Integration Tests, and Quality Gates to `verify`"** aims at a pipeline where the command:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-làm được đồng thời:
+performs all of the following together:
 
-1. Kiểm Maven/JDK đã đạt mức tối thiểu.
-2. Compile project Java 17.
-3. Chạy **unit tests** bằng Maven Surefire Plugin, fail nếu không tìm thấy tests.
-4. Package artifact.
-5. Chạy **integration tests** bằng Maven Failsafe Plugin.
-6. Đến `verify` mới kết luận IT pass/fail, cho phép phase teardown ở trước đó.
-7. Ghi số liệu coverage qua JaCoCo agent ở các forked test JVMs.
-8. Tạo báo cáo coverage và **fail build nếu không đạt ngưỡng**.
-9. Kiểm quy tắc Java source style với Checkstyle, **fail nếu có vi phạm**.
-10. Cho CI thu kết quả từng cổng và chỉ cho phép merge/release khi các required checks thành công.
+1. Verifies Maven/JDK meet minimum versions.
+2. Compiles the Java 17 project.
+3. Runs **unit tests** via Maven Surefire Plugin, failing if no tests are found.
+4. Packages the artifact.
+5. Runs **integration tests** via Maven Failsafe Plugin.
+6. Defers IT pass/fail judgment until `verify`, allowing a teardown phase beforehand.
+7. Records coverage metrics via the JaCoCo agent in forked test JVMs.
+8. Generates coverage reports and **fails the build if thresholds are not met**.
+9. Enforces Java source style rules with Checkstyle, **failing on any violation**.
+10. Allows CI to collect each gate's output and allow merge/release only when all required checks succeed.
 
-Bài sử dụng **Java 17, Maven 3.9+, JUnit Jupiter 5.11.4**. Ví dụ pin **Compiler 3.16.0, Surefire/Failsafe 3.6.1, JaCoCo 0.8.16, Checkstyle 3.6.0 và Enforcer 3.6.3**. Đây là các phiên bản đã đối chiếu với tài liệu chính thức ở thời điểm viết; tổ chức cần dùng approved plugin versions và giữ nguyên toàn bộ suite khi nâng version.
+This lesson uses **Java 17, Maven 3.9+, JUnit Jupiter 5.11.4**. The example pins **Compiler 3.16.0, Surefire/Failsafe 3.6.1, JaCoCo 0.8.16, Checkstyle 3.6.0, and Enforcer 3.6.3**. These versions were checked against official documentation at the time of writing; organizations should use approved plugin versions and keep the full suite intact when upgrading.
 
-**Kết quả kiểm chứng trong lab:** bốn unit test methods và bảy integration test methods, tổng **11 JUnit methods**. Phần Java ứng dụng in chính xác `Processed 2 row(s).` khi chuyển đổi một file CSV mẫu. Một lần `verify` thành công có thể tạo Surefire/Failsafe reports, JaCoCo HTML/XML và Checkstyle report; tất cả các gates được cấu hình có khả năng khiến build fail.
+**Verification results in the lab:** four unit test methods and seven integration test methods, totaling **11 JUnit methods**. The Java application prints `Processed 2 row(s).` when converting a sample CSV file. A successful `verify` generates Surefire/Failsafe reports, JaCoCo HTML/XML, and Checkstyle report; all configured gates can fail the build.
 
-## 2. `verify` không phải một plugin goal duy nhất
+## 2. `verify` Is Not a Single Plugin Goal
 
-Maven lifecycle chuẩn cho project `jar` đi qua các phases theo thứ tự. Những điểm liên quan:
+The standard Maven lifecycle for a `jar` project moves through phases in order. Relevant points:
 
 ~~~text
 validate
-  |-- enforcer:enforce                 (kiểm Maven/JDK)
+  |-- enforcer:enforce                 (check Maven/JDK)
 initialize
-  |-- jacoco:prepare-agent             (đặt argLine cho test JVMs)
+  |-- jacoco:prepare-agent             (set argLine for test JVMs)
 process-resources
 compile
   |-- compiler:compile
@@ -46,109 +46,109 @@ test
 package
   |-- jar:jar
 pre-integration-test
-  |-- tùy chọn: khởi động hạ tầng IT
+  |-- optional: start IT infrastructure
 integration-test
   |-- failsafe:integration-test        (IT execution)
 post-integration-test
-  |-- tùy chọn: dọn hạ tầng IT
+  |-- optional: clean up IT infrastructure
 verify
-  |-- failsafe:verify                  (kiểm kết quả IT)
-  |-- jacoco:report                    (tạo coverage reports)
-  |-- jacoco:check                     (kiểm coverage thresholds)
-  |-- checkstyle:check                 (kiểm source style)
+  |-- failsafe:verify                  (check IT results)
+  |-- jacoco:report                    (generate coverage reports)
+  |-- jacoco:check                     (check coverage thresholds)
+  |-- checkstyle:check                 (check source style)
 ~~~
 
-Đây là **sơ đồ logic cho cấu hình POM của bài**, không phải mọi Maven project đều tự có tất cả goals đó. Maven `jar` packaging có default bindings cho compiler/test/package, nhưng **Failsafe, JaCoCo coverage gate, Checkstyle và Enforcer phải được kết nối/config rõ**.
+This is a **logical diagram for this lesson's POM configuration**, not something every Maven project automatically includes. Maven `jar` packaging provides default bindings for compiler/test/package, whereas **Failsafe, the JaCoCo coverage gate, Checkstyle, and Enforcer must be explicitly wired and configured**.
 
-Với `mvn verify`, Maven đi qua tất cả phases trước `verify` rồi chạy goals gắn vào chúng. Lệnh `mvn test` **không đi đến** `integration-test`, `post-integration-test` và `verify`. Lệnh `mvn package` cũng không đi đến `verify`. Nếu cổng chất lượng bị bind ở phase `verify`, chỉ chạy `package` để kết luận toàn bộ QA pass là **không đúng**.
+With `mvn verify`, Maven executes every phase up to `verify` and runs all goals bound to them. `mvn test` **does not reach** `integration-test`, `post-integration-test`, or `verify`. `mvn package` also stops before `verify`. If quality gates are bound to `verify`, running only `package` and concluding all QA passed is **incorrect**.
 
-### 2.1. Khi fail sớm thì điều gì xảy ra?
+### 2.1. What Happens on an Early Failure?
 
-Nếu compilation hoặc unit tests fail ở phase `test`, Maven dừng trước khi chạy Failsafe IT và các cổng `verify` ở sau. Điều này là bình thường: pipeline chưa đủ điều kiện tiếp tục.
+If compilation or unit tests fail in the `test` phase, Maven stops before running Failsafe ITs and the later `verify` gates. This is normal: the pipeline does not meet the conditions to continue.
 
-Nếu Failsafe IT có assertion failure, thiết kế Failsafe **trì hoãn báo thất bại của integration test đến goal `failsafe:verify`**, để `post-integration-test` vẫn có cơ hội dọn môi trường. Không diễn giải cơ chế này thành “integration tests được phép fail”; ở `verify`, lỗi vẫn phải khiến build fail.
+If a Failsafe IT has an assertion failure, Failsafe is designed to **defer reporting the integration test failure until `failsafe:verify`**, so `post-integration-test` still gets a chance to clean up the environment. Do not interpret this mechanism as "integration tests are allowed to fail"; at `verify`, failures must still fail the build.
 
-Nếu JVM/CI job bị kill, hoặc một plugin khác fail trước `post-integration-test`, cleanup lifecycle **không được bảo đảm tuyệt đối**. Các tài nguyên bên ngoài vẫn cần cleanup/TTL/try-finally ở tầng phù hợp.
+If the JVM or CI job is killed, or another plugin fails before `post-integration-test`, lifecycle cleanup **is not guaranteed**. External resources still need cleanup/TTL/try-finally at the appropriate layer.
 
-## 3. Phân vai bốn lớp test và cổng chất lượng
+## 3. Dividing Responsibilities Across Four Test and Quality Gate Layers
 
-| Lớp | Plugin / rule | Câu hỏi trả lời | Vị trí trong lifecycle |
+| Layer | Plugin / rule | Question answered | Position in lifecycle |
 | --- | --- | --- | --- |
-| Unit tests | Surefire | Hàm/đối tượng cho đúng kết quả trong bộ nhớ không? | `test` |
-| Integration tests | Failsafe | Các thành phần kết hợp với filesystem/service/repository có hoạt động không? | `integration-test`, kết luận tại `verify` |
-| Coverage | JaCoCo | Có bao nhiêu line/branch của production bytecode được thực thi? | Agent từ `initialize`, `report`/`check` ở `verify` |
-| Static style | Checkstyle | Source có vi phạm bộ quy tắc đã khai báo không? | `verify` |
-| Environment gate | Enforcer | Toolchain Maven/JDK có đúng baseline không? | `validate` |
+| Unit tests | Surefire | Do functions/objects produce expected results in memory? | `test` |
+| Integration tests | Failsafe | Do components work together with filesystem/services/repositories? | `integration-test`, evaluated at `verify` |
+| Coverage | JaCoCo | How many lines/branches of production bytecode were executed? | Agent from `initialize`, `report`/`check` at `verify` |
+| Static style | Checkstyle | Does source violate declared style rules? | `verify` |
+| Environment gate | Enforcer | Does the Maven/JDK toolchain meet the baseline? | `validate` |
 
-Coverage cao **không đồng nghĩa tests tốt**: một test gọi toàn bộ code nhưng không assert kết quả có thể đạt coverage cao mà không phát hiện regression. Checkstyle chỉ kiểm những quy tắc tĩnh được bật; nó không chứng minh behavior, bảo mật, license hoặc architecture đúng.
+High coverage **does not equal good tests**: a test that calls every line without asserting results can achieve high coverage while missing regressions. Checkstyle checks only static rules that are enabled; it does not prove correct behavior, security, licensing, or architecture.
 
-**Quan hệ đúng:** unit tests và IT cung cấp assertions; JaCoCo bổ sung tín hiệu về vùng chưa được test; Checkstyle và Enforcer giảm lỗi cấu hình/chất lượng source; tất cả được kiểm tại CI, không dùng một chỉ số thay cho toàn bộ các lớp.
+**Proper relationship:** unit tests and ITs provide assertions; JaCoCo adds signals about untested paths; Checkstyle and Enforcer reduce source configuration/quality issues; everything is enforced in CI without letting any single metric substitute for all layers.
 
-## 4. Quy ước tên test: đừng để một test rơi khỏi cả hai plugin
+## 4. Test Naming Conventions: Do Not Let a Test Fall Between Both Plugins
 
-Maven Surefire mặc định phát hiện các dạng tên tương đương:
+Maven Surefire discovers patterns like:
 - `TaskReportTest.java`.
 - `TaskReportTests.java`.
 - `TestTaskReport.java`.
 - `TaskReportTestCase.java`.
 
-Failsafe mặc định phát hiện các dạng:
+Failsafe discovers patterns like:
 - `TaskReportIT.java`.
 - `ITTaskReport.java`.
 - `TaskReportITCase.java`.
 
-Trong lab, đặt **unit tests** ở:
+In this lab, place **unit tests** at:
 
 ~~~text
 src/test/java/com/example/quality/TaskReportTest.java
 ~~~
 
-và **integration tests** ở:
+and **integration tests** at:
 
 ~~~text
 src/test/java/com/example/quality/TaskReportIT.java
 ~~~
 
-Cả hai vẫn nằm dưới `src/test/java` nên được **biên dịch ở phase `test-compile`**, nhưng **plugin thực thi và phase khác nhau**. Failsafe không tự chạy chỉ vì tên `IT` tồn tại; nó phải có execution được bind.
+Both live under `src/test/java` so both are **compiled in `test-compile`**, while **the executing plugin and phase differ**. Failsafe does not run automatically merely because a file named `*IT` exists; it must have bound executions.
 
-### 4.1. Tên test có thể khiến QA xanh giả như thế nào?
+### 4.1. How Test Naming Can Cause a False-Green QA Run
 
-Nếu chỉ đổi `TaskReportIT.java` thành `TaskReportIntegration.java` mà không điều chỉnh includes, Failsafe mặc định **không chọn class này**. Nếu `failIfNoTests=false`, build có thể không phát hiện thiếu IT. Demo đặt `failIfNoTests=true` cho cả Surefire và Failsafe, nên thiếu toàn bộ suite tương ứng là một lỗi cứng.
+If you simply rename `TaskReportIT.java` to `TaskReportIntegration.java` without adjusting `includes`, Failsafe **does not select this class by default**. If `failIfNoTests=false`, the build may miss the absence of ITs entirely. The demo sets `failIfNoTests=true` for both Surefire and Failsafe, turning an empty suite into a hard failure.
 
-**Giới hạn cần hiểu:** `failIfNoTests=true` phát hiện **không có tests nào được tìm thấy** bởi một plugin, không chứng minh mọi test case dự kiến đều chạy. Ví dụ có 8 IT classes nhưng chỉ còn 1 class được chọn, cổng vẫn có thể pass. CI nên so test counts, reports và contract tests theo policy.
+**Limitation to understand:** `failIfNoTests=true` catches **zero tests found** by a plugin, not whether every expected test case ran. For example, if 8 IT classes existed and only 1 remained selected, the gate would still pass. CI should check test counts, reports, and contract tests per policy.
 
-### 4.2. `@Test` không thay quy tắc class naming
+### 4.2. `@Test` Does Not Replace Class Naming Rules
 
-JUnit Jupiter `@Test` đánh dấu method test cho engine. Maven Surefire/Failsafe trước hết chọn test classes bằng patterns, sau đó provider/JUnit engine thực thi methods. Một test class có annotation đúng nhưng tên không match và chưa cấu hình includes có thể bị bỏ qua.
+JUnit Jupiter's `@Test` marks a test method for the engine. Maven Surefire/Failsafe first select test classes by filename patterns, then the provider/JUnit engine executes methods. A test class with valid annotations whose name does not match and has no custom `includes` can be skipped silently.
 
-Không lấy việc IDE có nút “Run Test” chạy được làm bằng chứng rằng `mvn verify` đã chạy test đó.
+Do not take the IDE's "Run Test" button succeeding as proof that `mvn verify` runs that test.
 
-## 5. Chọn tình huống integration test không cần server ngoài
+## 5. Choosing an Integration Test Scenario Without an External Server
 
-Lab dùng nghiệp vụ nhỏ: nhận một file CSV gồm các dòng `name,quantity`, chuẩn hóa tên và ghi một file report. Các thành phần:
+The lab uses a small domain task: take a CSV file of `name,quantity` lines, normalize names, and write a report file. Components:
 
 ~~~text
 Input CSV on filesystem
         |
         v
 TaskReport.convert(input, output)
-  +-- đọc UTF-8 file
-  +-- bỏ qua dòng trắng
-  +-- parse CSV tối giản: name,quantity
+  +-- read UTF-8 file
+  +-- skip blank lines
+  +-- parse minimal CSV: name,quantity
   +-- TaskReport.format(name, quantity)
-  +-- ghi UTF-8 report
+  +-- write UTF-8 report
         |
         v
 Output file: APPLE:2, ORANGE:3
 ~~~
 
-**Unit test** chỉ gọi `TaskReport.format`, không cần filesystem. **Integration test** tạo file thật trong `@TempDir`, dùng `TaskReport.convert`/`main`, rồi đọc file output để assert toàn bộ luồng đọc–parse–transform–ghi.
+**Unit tests** only call `TaskReport.format`, needing no filesystem. **Integration tests** create real files in `@TempDir`, invoke `TaskReport.convert`/`main`, then read the output file to assert the full read–parse–transform–write flow.
 
-Đây là **integration test theo ranh giới file I/O**, phù hợp cho lab tự chạy không cần database/HTTP container. Trong dự án production, IT có thể kiểm với database test, message broker, REST service hoặc Testcontainers; điều đó cần thêm provisioning, isolation và cleanup.
+This is a **file I/O boundary integration test**, suitable for a self-contained lab without databases or HTTP containers. In production projects, ITs may test against a test database, message broker, REST service, or Testcontainers; that requires provisioning, isolation, and cleanup.
 
-Không tuyên bố lab này đã kiểm tương tác database hoặc external APIs, vì nó không hề dùng chúng.
+Do not claim this lab verifies database or external API integration, as it uses neither.
 
-## 6. Cấu trúc project Java 17 hoàn chỉnh
+## 6. Complete Java 17 Project Structure
 
 ~~~text
 verify-quality-lab/
@@ -164,11 +164,11 @@ verify-quality-lab/
             └── TaskReportIT.java
 ~~~
 
-Không cần Docker, internal repository hoặc secrets. Maven có thể cần kết nối artifact repository để tải plugin/JUnit/JaCoCo/Checkstyle lần đầu. Nếu môi trường doanh nghiệp dùng mirror, cấu hình trong Maven settings có quyền phù hợp, không copy token vào project POM.
+No Docker, internal repository, or secrets are needed. Maven may need access to an artifact repository to download plugins/JUnit/JaCoCo/Checkstyle on the first run. If a corporate environment uses a mirror, configure it in Maven settings with appropriate permissions rather than copying tokens into the project POM.
 
-## 7. `pom.xml`: tất cả cổng nối vào lifecycle
+## 7. `pom.xml`: All Gates Wired into the Lifecycle
 
-Tạo `verify-quality-lab/pom.xml` đầy đủ:
+Create the complete `verify-quality-lab/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -346,60 +346,60 @@ Tạo `verify-quality-lab/pom.xml` đầy đủ:
 </project>
 ~~~
 
-### 7.1. Tại sao không cấu hình Failsafe vào phase `test`?
+### 7.1. Why Not Configure Failsafe in the `test` Phase?
 
-Phase `test` thuộc Surefire unit suite. Để cleanup IT đúng, Failsafe phải có:
-- Goal `integration-test` ở phase `integration-test`.
-- Goal `verify` ở phase `verify`.
+The `test` phase belongs to Surefire's unit suite. For proper IT cleanup, Failsafe must bind:
+- Goal `integration-test` to phase `integration-test`.
+- Goal `verify` to phase `verify`.
 
-Với mặc định goal bindings của Failsafe 3.6.1, khai báo hai goals trong một execution như POM trên là đủ; mỗi goal có default phase riêng. Đối với dự án yêu cầu kiểm soát chặt hơn, có thể tách thành hai executions và ghi `<phase>` tường minh.
+With Failsafe 3.6.1's default goal bindings, declaring both goals in one execution as in the POM above is enough; each goal has its own default phase. For projects needing tighter control, you can split them into two executions and declare `<phase>` explicitly.
 
-**Chỉ khai báo plugin version không làm integration tests chạy.** Execution là phần quyết định.
+**Declaring only the plugin version does not run integration tests.** The `<executions>` block is what triggers them.
 
-### 7.2. Thứ tự goals ở phase `verify`
+### 7.2. Goal Order in the `verify` Phase
 
-POM đặt Failsafe trước JaCoCo và Checkstyle. Khi các executions được bind cùng phase và plan được Maven dựng từ POM này, ý định là:
-1. `failsafe:verify` xác nhận IT.
-2. `jacoco:report` tạo báo cáo.
-3. `jacoco:check` áp coverage threshold.
-4. `checkstyle:check` áp style rules.
+The POM orders Failsafe before JaCoCo and Checkstyle. When executions bind to the same phase and Maven builds the execution plan from this POM, the intended sequence is:
+1. `failsafe:verify` confirms ITs.
+2. `jacoco:report` generates reports.
+3. `jacoco:check` enforces coverage thresholds.
+4. `checkstyle:check` enforces style rules.
 
-Nếu `failsafe:verify` fail thì các goals sau có thể chưa chạy. **Đây là fail-fast bình thường**, không phải coverage/Checkstyle đã pass. CI cần ghi nguyên nhân đầu tiên và không gộp các goals chưa chạy vào danh sách “passed gates”.
+If `failsafe:verify` fails, subsequent goals will not run. **This is normal fail-fast behavior**, not proof that coverage/Checkstyle passed. CI should report the first root failure and avoid listing unexecuted goals as "passed gates."
 
-### 7.3. JaCoCo `argLine` được truyền vào cả hai test JVMs
+### 7.3. JaCoCo `argLine` Passed to Both Test JVMs
 
-JaCoCo `prepare-agent` chạy từ phase `initialize`, thiết lập Maven property `argLine` chứa tham số Java agent. Vì Surefire/Failsafe **fork JVM** với `forkCount=1`, hai plugins cần dùng giá trị mới.
+JaCoCo `prepare-agent` runs in `initialize`, setting the Maven property `argLine` containing the Java agent parameter. Because Surefire/Failsafe **fork JVMs** with `forkCount=1`, both plugins need that updated value.
 
-Đoạn:
+The line:
 
 ~~~xml
 <argLine>@{argLine}</argLine>
 ~~~
 
-dùng **late property evaluation** của Surefire/Failsafe, thay vì Maven model interpolation quá sớm. `@{argLine}` được thay khi plugin chạy; `<argLine></argLine>` trong `<properties>` là giá trị rỗng dự phòng nếu không có agent.
+uses Surefire/Failsafe **late property evaluation** rather than early Maven model interpolation. `@{argLine}` is substituted when the plugin executes; `<argLine></argLine>` in `<properties>` acts as an empty fallback if no agent is active.
 
-**Không viết** `<argLine>-Xmx512m</argLine>` đè mất JaCoCo agent. Nếu cần JVM options thêm, dùng:
+**Do not write** `<argLine>-Xmx512m</argLine>`, which overwrites the JaCoCo agent. If extra JVM options are needed, write:
 
 ~~~xml
 <argLine>@{argLine} -Xmx512m</argLine>
 ~~~
 
-Đây là **fragment tùy chọn**, chỉ thay dòng `argLine` ở từng plugin; không tạo một POM thứ hai.
+This is an **optional fragment** replacing only the `argLine` line in each plugin; do not create a second POM.
 
-### 7.4. Vì sao pin plugin versions?
+### 7.4. Why Pin Plugin Versions?
 
-Plugin defaults của Maven có thể đổi theo Maven distribution, repositories và lifecycle bindings. Khi QA phải tái hiện được:
+Maven plugin defaults can change across Maven distributions, repositories, and lifecycle bindings. When QA must be reproducible:
 - Compiler `--release 17`.
-- Surefire và Failsafe cùng family/provider tương thích JUnit 5.
-- JaCoCo agent và report hiểu bytecode JDK đang dùng.
-- Checkstyle checker rules giống nhau giữa local và CI.
-- Enforcer toolchain range không bị bỏ qua.
+- Surefire and Failsafe in the same family/provider compatible with JUnit 5.
+- JaCoCo agent and report understanding the JDK bytecode in use.
+- Checkstyle checker rules matching between local and CI.
+- Enforcer toolchain ranges not accidentally bypassed.
 
-Định kỳ nâng versions có kiểm tra, nhưng tránh đặt `LATEST`/range động trong production POM nếu đang cần reproducibility.
+Periodically upgrade versions with testing, while avoiding `LATEST` or dynamic ranges in production POMs when reproducibility matters.
 
-## 8. `checkstyle.xml` tối giản và có thể chạy
+## 8. Minimal Runnable `checkstyle.xml`
 
-Tạo file `verify-quality-lab/checkstyle.xml` tại root, cùng cấp `pom.xml`:
+Create `verify-quality-lab/checkstyle.xml` at the root, alongside `pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -422,20 +422,20 @@ Tạo file `verify-quality-lab/checkstyle.xml` tại root, cùng cấp `pom.xml`
 </module>
 ~~~
 
-Quy tắc demo:
-- `FileTabCharacter`: không dùng tab trong source.
-- `NewlineAtEndOfFile`: file cần newline cuối.
-- `AvoidStarImport`: không dùng wildcard imports.
+Demo rules:
+- `FileTabCharacter`: disallow tabs in source.
+- `NewlineAtEndOfFile`: files must end with a newline.
+- `AvoidStarImport`: disallow wildcard imports.
 
-Đây là **bộ rules tối giản cho bài học**, không phải chuẩn coding style đầy đủ cho hệ thống lớn. Khi team muốn Google/Sun style hoặc custom conventions, thay `checkstyle.xml` bằng bản đã review, không âm thầm biến một style rule thành tiêu chí chất lượng nghiệp vụ.
+This is a **minimal ruleset for learning**, not a full coding standard for large systems. When a team wants Google/Sun style or custom conventions, replace `checkstyle.xml` with a reviewed ruleset, and avoid silently turning a style rule into a business quality metric.
 
-Dòng `<includeTestSourceDirectory>true</includeTestSourceDirectory>` trong POM yêu cầu Checkstyle xét cả production và test Java files. Nếu bỏ dòng này, Checkstyle Plugin có default không kiểm tất cả test sources như người dùng dễ suy đoán.
+`<includeTestSourceDirectory>true</includeTestSourceDirectory>` in the POM instructs Checkstyle to inspect both production and test Java files. Without this line, Checkstyle Plugin defaults to skipping test sources contrary to what users often assume.
 
-### 8.1. Tại sao chọn `checkstyle:check` thay vì chỉ `checkstyle:checkstyle`?
+### 8.1. Why Choose `checkstyle:check` Instead of Only `checkstyle:checkstyle`?
 
-`checkstyle:checkstyle` chủ yếu dành cho report. Goal `checkstyle:check` kiểm violations và có thể **làm Maven build fail**. Cấu hình ở `<reporting>` chỉ định report cho Maven Site không đảm bảo enforcement trong standard `mvn verify`.
+`checkstyle:checkstyle` is primarily for generating a report. The `checkstyle:check` goal inspects violations and can **fail the Maven build**. Configuring it under `<reporting>` defines a report for Maven Site without enforcing it during standard `mvn verify`.
 
-POM lab gắn:
+The lab POM binds:
 
 ~~~xml
 <execution>
@@ -447,11 +447,11 @@ POM lab gắn:
 </execution>
 ~~~
 
-và `failOnViolation=true`. Đây là phần chuyển một report thành **cổng chất lượng bắt buộc**.
+with `failOnViolation=true`. That is what converts a report into a **mandatory quality gate**.
 
-## 9. `TaskReport.java`: chương trình Java 17 hoàn chỉnh
+## 9. `TaskReport.java`: Complete Java 17 Program
 
-Tạo `src/main/java/com/example/quality/TaskReport.java`:
+Create `src/main/java/com/example/quality/TaskReport.java`:
 
 ~~~java
 package com.example.quality;
@@ -526,20 +526,20 @@ public final class TaskReport {
 }
 ~~~
 
-**Giải thích:**
-- `format` là logic thuần, phù hợp unit tests.
-- `convert` tích hợp file I/O, parser và formatter, phù hợp IT.
-- `Files.readAllLines` đọc toàn bộ file vào RAM. Đây là lab cho input nhỏ, **không tối ưu** cho CSV nhiều GB.
-- `row.split(",", -1)` là parser hai cột tối giản. Nó **không hỗ trợ đầy đủ chuẩn CSV** như trường quoted có dấu phẩy, escaped quotes hoặc newline trong field. Production nên dùng parser CSV thư viện phù hợp.
-- `Integer.parseInt` ném `NumberFormatException` cho quantity không hợp lệ; đó là expected validation error trong lab.
-- `Files.write` ghi file, nhưng không áp dụng atomic replace policy; với hệ thống sản xuất nên thêm temp file/atomic move khi nghiệp vụ yêu cầu.
-- `Locale.ROOT` giữ việc uppercasing độc lập hơn với default locale của máy chạy.
-- `main` in một thông điệp thành công sau khi convert hoàn tất; không gọi `System.exit` trong tests.
-- Không có credentials, network, clock, random hoặc global mutable state.
+**Explanation:**
+- `format` is pure logic, suited for unit tests.
+- `convert` integrates file I/O, parsing, and formatting, suited for ITs.
+- `Files.readAllLines` reads the entire file into RAM. This is a lab for small inputs, **not optimal** for multi-GB CSVs.
+- `row.split(",", -1)` is a minimal two-column parser. It **does not support the full CSV specification** such as quoted fields with commas, escaped quotes, or embedded newlines. Production should use a proper CSV library parser.
+- `Integer.parseInt` throws `NumberFormatException` on invalid quantity; that is an expected validation failure in the lab.
+- `Files.write` writes the file without an atomic replace policy; production systems should use temp files/atomic moves when business requirements demand it.
+- `Locale.ROOT` keeps uppercasing independent of the host's default locale.
+- `main` prints a success message once conversion finishes; do not call `System.exit` inside tests.
+- No credentials, network, clock, random, or global mutable state.
 
-## 10. Unit tests: `TaskReportTest.java`
+## 10. Unit Tests: `TaskReportTest.java`
 
-Tạo `src/test/java/com/example/quality/TaskReportTest.java`:
+Create `src/test/java/com/example/quality/TaskReportTest.java`:
 
 ~~~java
 package com.example.quality;
@@ -583,19 +583,19 @@ class TaskReportTest {
 }
 ~~~
 
-Có chính xác **4 unit test methods**.
+There are exactly **4 unit test methods**.
 
-**Tính chất unit:**
-- Không đụng filesystem/network/database.
-- Mỗi test gọi một public function và assert kết quả/exception.
-- Không lệ thuộc `target/`, shell hay directory hiện hành.
-- Chạy nhanh và deterministic theo cùng JDK.
+**Unit properties:**
+- Does not touch filesystem/network/database.
+- Each test invokes a public function and asserts result/exception.
+- Independent of `target/`, shell, or current working directory.
+- Fast and deterministic on the same JDK.
 
-Một lần `mvn test` sau khi đã tải plugins/dependencies có thể thực thi bốn tests này, nhưng **chưa có nghĩa IT hoặc coverage gate ở `verify` đã chạy**.
+A `mvn test` run after downloading plugins/dependencies executes these four tests, yet **does not prove ITs or the `verify` coverage gates have run**.
 
-## 11. Integration tests: `TaskReportIT.java`
+## 11. Integration Tests: `TaskReportIT.java`
 
-Tạo `src/test/java/com/example/quality/TaskReportIT.java`:
+Create `src/test/java/com/example/quality/TaskReportIT.java`:
 
 ~~~java
 package com.example.quality;
@@ -714,23 +714,23 @@ class TaskReportIT {
 }
 ~~~
 
-Có đúng **7 integration test methods**. JUnit 5 `@TempDir` giúp mỗi test dùng thư mục riêng để giảm tranh chấp file. Không sử dụng fixed port hay shared database. Filesystem behavior được kiểm thật, không mock `Files`.
+There are exactly **7 integration test methods**. JUnit 5 `@TempDir` gives each test its own directory to avoid file contention. No fixed ports or shared databases are used. Real filesystem behavior is tested without mocking `Files`.
 
-### 11.1. Vì sao có `IOException` trong signature của một số tests?
+### 11.1. Why Does `IOException` Appear in the Signature of Several Tests?
 
-Các phương thức gọi `Files.writeString`/`Files.readAllLines` có thể ném checked `IOException`; JUnit 5 cho phép test method khai báo `throws IOException`. Các assertions cho error path dùng `assertThrows` và lambda có thể ném exception, không phải bắt thủ công rồi bỏ lỗi.
+Methods calling `Files.writeString`/`Files.readAllLines` can throw checked `IOException`; JUnit 5 allows test methods to declare `throws IOException`. Error-path assertions use `assertThrows` with a lambda that can throw an exception, rather than catching and swallowing errors manually.
 
-### 11.2. Vì sao integration test cũng nằm ở `src/test/java`?
+### 11.2. Why Are Integration Tests Also Placed in `src/test/java`?
 
-Đây là thiết kế Maven thông dụng: `maven-compiler-plugin:testCompile` compile tất cả Java test sources; Surefire/Failsafe quyết định **thực thi lớp nào ở phase nào**. Nếu project dùng `src/it/java` thay thế, phải cấu hình `build-helper-maven-plugin` hoặc test sources riêng; không tự cho rằng Maven mặc định compile thư mục đó.
+This is a common Maven layout: `maven-compiler-plugin:testCompile` compiles all Java test sources; Surefire/Failsafe determine **which classes run in which phase**. If a project uses `src/it/java` instead, you must configure `build-helper-maven-plugin` or separate test sources; do not assume Maven compiles that folder by default.
 
-### 11.3. Một test gọi `main` có làm hỏng output trong CI không?
+### 11.3. Does a Test Calling `main` Corrupt Output in CI?
 
-`mainIntegratesWithFilesystem()` gọi `main` với một dòng input, vì vậy nó có thể in `Processed 1 row(s).` vào Surefire/Failsafe logs hoặc XML. Đây là output **của một test**, không phải stdout của lệnh chạy chương trình CSV mẫu ở phần sau. Test assert **file output**, tránh dựa vào thứ tự log khi CI chạy tests song song.
+`mainIntegratesWithFilesystem()` invokes `main` on a one-line input, so it may print `Processed 1 row(s).` to Surefire/Failsafe logs or XML. That is output **from a single test**, not the stdout from running the sample CSV command later. The test asserts **file output**, avoiding reliance on log ordering when CI runs tests in parallel.
 
-## 12. Chạy lab và quan sát toàn bộ cổng
+## 12. Running the Lab and Observing All Gates
 
-Trước tiên kiểm toolchain:
+First check the toolchain:
 
 ~~~bash
 mvn -version
@@ -738,29 +738,29 @@ java -version
 javac -version
 ~~~
 
-Đứng tại folder `verify-quality-lab/` chứa `pom.xml`, chạy:
+From the `verify-quality-lab/` folder containing `pom.xml`, run:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Nếu Maven 3.9+, Java17+ và dependencies/plugins resolve được, kỳ vọng:
+When Maven 3.9+, Java 17+, and dependencies/plugins resolve cleanly, expect:
 
-- Enforcer xác nhận Maven/JDK requirements.
-- Java source/test source compile thành công.
-- Surefire chạy **4 unit tests**.
-- JAR được package ở `target/verify-quality-lab-1.0.0.jar`.
-- Failsafe chạy **7 integration tests**.
-- Failsafe `verify` đọc summary và pass.
-- JaCoCo tạo `target/jacoco.exec` và report, kiểm ngưỡng **LINE ≥ 80%** và **BRANCH ≥ 60%** trên bundle.
-- Checkstyle kiểm Java production + tests theo file `checkstyle.xml`.
-- Maven trả exit code 0 và `BUILD SUCCESS` nếu tất cả bước có trong execution plan đều pass.
+- Enforcer validates Maven/JDK requirements.
+- Java main/test sources compile cleanly.
+- Surefire runs **4 unit tests**.
+- JAR is packaged at `target/verify-quality-lab-1.0.0.jar`.
+- Failsafe runs **7 integration tests**.
+- Failsafe `verify` reads the summary and passes.
+- JaCoCo creates `target/jacoco.exec` and report, checking **LINE ≥ 80%** and **BRANCH ≥ 60%** on the bundle.
+- Checkstyle checks Java production + test sources against `checkstyle.xml`.
+- Maven returns exit code 0 and `BUILD SUCCESS` if all steps in the execution plan pass.
 
-Không trông chờ thứ tự từng dòng trong Maven log giống tuyệt đối: log formatting, download messages, Java version và plugin versions có thể thêm thông tin khác. **Không tuyên bố đã chạy kiểm thử trong bài viết**; đây là quy trình/kết quả kỳ vọng cho người học thực hành.
+Do not expect the exact line-by-line Maven log order to be identical everywhere: log formatting, download messages, Java version, and plugin versions can add varying output. **This article does not claim tests were executed here**; this is the expected workflow/outcome for the learner practicing locally.
 
-### 12.1. Chạy chương trình với input mẫu
+### 12.1. Running the Program with Sample Input
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 printf ' apple ,2\norange,3\n' > input.csv
@@ -768,24 +768,24 @@ java -cp target/classes com.example.quality.TaskReport input.csv output.txt
 cat output.txt
 ~~~
 
-Stdout **chính xác từ lệnh `java`**:
+**Exact stdout from the `java` command:**
 
 ~~~text
 Processed 2 row(s).
 ~~~
 
-Nội dung file `output.txt` (không bao gồm stdout trên):
+Contents of `output.txt` (excluding the stdout above):
 
 ~~~text
 APPLE:2
 ORANGE:3
 ~~~
 
-`java -cp target/classes` dùng compiled classes của project. JAR demo là JAR thường chưa cấu hình `Main-Class` manifest, vì vậy **không dùng `java -jar target/verify-quality-lab-1.0.0.jar`** để chạy CLI nếu chưa thêm manifest.
+`java -cp target/classes` uses the project's compiled classes. The demo JAR is a regular JAR with no `Main-Class` manifest configured, so **do not run `java -jar target/verify-quality-lab-1.0.0.jar`** for the CLI unless you add a manifest.
 
-### 12.2. Tạo input UTF-8 không BOM trên Windows PowerShell
+### 12.2. Creating UTF-8 Input Without BOM on Windows PowerShell
 
-Trên Windows PowerShell 5.1, tránh một số `Set-Content -Encoding UTF8` có thể tạo UTF-8 BOM ảnh hưởng đến parser đơn giản. Thay bằng:
+On Windows PowerShell 5.1, avoid `Set-Content -Encoding UTF8` where it may emit a UTF-8 BOM that breaks the minimal parser. Instead use:
 
 ~~~powershell
 $inputPath = Join-Path (Get-Location) "input.csv"
@@ -800,13 +800,13 @@ java -cp target/classes com.example.quality.TaskReport input.csv output.txt
 Get-Content output.txt
 ~~~
 
-Java stdout vẫn `Processed 2 row(s).`, và `Get-Content` in hai dòng `APPLE:2`, `ORANGE:3`.
+Java stdout remains `Processed 2 row(s).`, and `Get-Content` prints `APPLE:2`, `ORANGE:3`.
 
-Vì parser demo không xử lý CSV quoted fields/BOM, production không nên sao chép parser tối giản này cho dữ liệu khách hàng. Chủ đích ở đây là **pipeline QA và integration test lifecycle**.
+Because the demo parser does not handle quoted CSV fields or BOMs, production code should not copy this minimal parser for customer data. The focus here is the **QA pipeline and integration test lifecycle**.
 
-## 13. Surefire: kiểm unit tests đã thực thi thật
+## 13. Surefire: Verifying That Unit Tests Actually Executed
 
-Maven Surefire mặc định tạo báo cáo dưới:
+By default, Maven Surefire writes reports under:
 
 ~~~text
 target/surefire-reports/
@@ -814,29 +814,29 @@ target/surefire-reports/
     TEST-com.example.quality.TaskReportTest.xml
 ~~~
 
-Khi chạy đúng, `TaskReportTest` có 4 tests, không failures/errors. Báo cáo có thể bổ sung properties/time/stdout, không dùng chúng như định dạng log cố định.
+On a clean run, `TaskReportTest` has 4 tests, 0 failures/errors. Reports may include extra properties/timing/stdout; do not treat them as a rigid log format.
 
-`failIfNoTests=true` khiến build fail nếu Surefire không phát hiện test nào. Nhưng nếu project có cả nhiều modules mà một module không có unit test, việc bật cờ này ở POM parent cho mọi module **có thể sai**. Trong Reactor thực tế, áp cờ cho modules có hợp đồng bắt buộc có tests, hoặc đặt policy cho aggregator/POM-only modules riêng.
+`failIfNoTests=true` fails the build if Surefire discovers no tests. However, in a multi-module project where some modules have no unit tests, enabling this flag on a parent POM for every module **can be wrong**. In a real Reactor, apply the flag to modules contracted to have tests, or configure aggregator/POM-only modules separately.
 
-### 13.1. `mvn test` kiểm được gì?
+### 13.1. What Does `mvn test` Verify?
 
 ~~~bash
 mvn -B -ntp clean test
 ~~~
 
-Lệnh sẽ đi qua unit test phase. **Chưa đi qua Failsafe IT và verify gates**. Dùng trong vòng lặp developer nhanh là hợp lý; không sử dụng nó làm thay thế required CI `clean verify`.
+This command runs through the unit test phase. **It does not reach Failsafe ITs or `verify` gates.** Using it in a fast local developer loop is fine; never use it as a replacement for required CI `clean verify`.
 
-### 13.2. `-Dtest` chỉ chọn một subset
+### 13.2. `-Dtest` Selects Only a Subset
 
 ~~~bash
 mvn -B -ntp -Dtest=TaskReportTest test
 ~~~
 
-Dùng khi debug một class; nó **không phải full quality gate**. Nếu CI chính thức luôn chạy `-Dtest=...`, các tests khác có thể không được thực thi, dù command trả success.
+Useful when debugging one class; it **is not a full quality gate**. If official CI always runs `-Dtest=...`, other tests may never run even though the command returns success.
 
-## 14. Failsafe: IT không nên làm dừng build trước teardown
+## 14. Failsafe: ITs Must Not Halt the Build Before Teardown
 
-Maven Failsafe Plugin có hai goals chính:
+Maven Failsafe Plugin has two primary goals:
 
 ~~~xml
 <goals>
@@ -845,27 +845,27 @@ Maven Failsafe Plugin có hai goals chính:
 </goals>
 ~~~
 
-`failsafe:integration-test` thực thi IT và ghi report/summary, rồi Maven có thể chạy `post-integration-test`. `failsafe:verify` kiểm kết quả để fail build nếu IT không đạt.
+`failsafe:integration-test` runs ITs and writes reports/summaries so Maven can still run `post-integration-test`. `failsafe:verify` inspects those results to fail the build if ITs did not pass.
 
-Nếu thay Failsafe bằng việc bind `surefire:test` trực tiếp vào `integration-test`, một test failure có thể làm lifecycle dừng **trước phase cleanup**. Failsafe được thiết kế để tránh lỗi triển khai này.
+If you replace Failsafe by binding `surefire:test` directly to `integration-test`, a test failure halts the lifecycle **before the cleanup phase**. Failsafe is designed to avoid that pitfall.
 
-### 14.1. `mvn integration-test` chưa phải gate cuối
+### 14.1. `mvn integration-test` Is Not Yet the Final Gate
 
 ~~~bash
 mvn -B -ntp integration-test
 ~~~
 
-Lệnh dừng ngay sau phase `integration-test`, **không chạy `post-integration-test` hoặc Failsafe `verify`**. Đây là một bẫy quan trọng: IT có thể fail nhưng status chưa được kiểm theo semantics Failsafe hoàn chỉnh. CI phải chạy:
+This command stops right after `integration-test`, **without running `post-integration-test` or Failsafe `verify`**. This is an important trap: ITs can fail without their status being checked under complete Failsafe semantics. CI must run:
 
 ~~~bash
 mvn -B -ntp verify
 ~~~
 
-Trong lab, không có service để start/stop nên issue cleanup ít rõ. Tuy nhiên vẫn cần duy trì cấu hình đúng cho lúc chuyển sang Docker/database/HTTP IT thật.
+In this lab, no external service is started/stopped, so cleanup issues are less visible. Still, maintain proper configuration for when you transition to real Docker/database/HTTP ITs.
 
-### 14.2. Báo cáo Failsafe
+### 14.2. Failsafe Reports
 
-Khi chạy đúng:
+On a proper run:
 
 ~~~text
 target/failsafe-reports/
@@ -874,11 +874,11 @@ target/failsafe-reports/
     failsafe-summary.xml
 ~~~
 
-`failsafe-summary.xml` là dữ liệu Failsafe `verify` đọc để kết luận suite. Khi error, xem nội dung XML/text report trước khi suy đoán plugin fail.
+`failsafe-summary.xml` is the data `failsafe:verify` reads to judge the suite. On error, inspect the XML/text reports before guessing why the plugin failed.
 
-## 15. JaCoCo: agent chạy cả unit và IT JVMs
+## 15. JaCoCo: Agent Running in Both Unit and IT JVMs
 
-Cấu hình JaCoCo trong POM:
+JaCoCo configuration in the POM:
 
 ~~~xml
 <execution>
@@ -892,27 +892,27 @@ Cấu hình JaCoCo trong POM:
 </execution>
 ~~~
 
-JaCoCo `prepare-agent` mặc định bind ở `initialize`, tạo `argLine` cho JVM test. Cả Surefire và Failsafe được cấu hình `@{argLine}`, nên thực thi test bytecode được JaCoCo instrumentation/measurement.
+JaCoCo `prepare-agent` binds to `initialize` by default, creating `argLine` for test JVMs. Both Surefire and Failsafe specify `@{argLine}`, so test bytecode execution is instrumented/measured by JaCoCo.
 
-Dùng chung default output:
+Both share the default output file:
 
 ~~~text
 target/jacoco.exec
 ~~~
 
-`append=true` cho phép execution data từ unit-test và IT forks bổ sung vào file, thay vì IT ghi đè dấu vết unit tests. Đây là lựa chọn minh họa cho một project đơn module, chạy suites tuần tự theo lifecycle.
+`append=true` allows execution data from the unit-test and IT forks to append into the file, rather than ITs overwriting unit test traces. This is an illustrative choice for a single-module project running suites sequentially in the lifecycle.
 
-**Đừng dùng cùng file JaCoCo `.exec` giữa hai Maven processes hoặc CI jobs độc lập ghi đồng thời trên một shared workspace**. Cần isolated workspaces/build directories, hoặc quy trình merge data files phù hợp.
+**Do not share the same JaCoCo `.exec` file across two concurrent Maven processes or independent CI jobs writing simultaneously in one shared workspace.** Use isolated workspaces/build directories, or an appropriate data-file merge workflow.
 
-### 15.1. JaCoCo đo cái gì?
+### 15.1. What Does JaCoCo Measure?
 
-- `LINE` coverage: tỷ lệ source lines có executable instructions được đánh dấu covered.
-- `BRANCH` coverage: tỷ lệ branch outcomes của bytecode control flow được chạm tới.
-- `INSTRUCTION` coverage: bytecode instructions được thực thi.
+- `LINE` coverage: ratio of source lines containing executable instructions marked covered.
+- `BRANCH` coverage: ratio of bytecode control-flow branch outcomes reached.
+- `INSTRUCTION` coverage: bytecode instructions executed.
 
-Coverage không phải tỷ lệ “số tests đã pass”. Một test có thể execute nhiều lines mà assert sai, trong khi coverage vẫn ghi nhận line được chạy.
+Coverage is not the percentage of "passing tests." A test can execute many lines with flawed assertions while coverage still marks those lines covered.
 
-### 15.2. Cổng JaCoCo trong ví dụ
+### 15.2. JaCoCo Gate in the Example
 
 ~~~xml
 <rules>
@@ -934,15 +934,15 @@ Coverage không phải tỷ lệ “số tests đã pass”. Một test có th�
 </rules>
 ~~~
 
-Đây là **fragment** đã có trong POM đầy đủ. Nếu ratio dưới một trong hai ngưỡng, `jacoco:check` với `haltOnFailure=true` làm build fail.
+This is a **fragment** already included in the complete POM. If either ratio drops below its threshold, `jacoco:check` with `haltOnFailure=true` fails the build.
 
-Ngưỡng 80% line và 60% branch là **mức minh họa của lab**, không phải chuẩn bắt buộc cho mọi domain. Với code critical, team có thể cần giới hạn riêng theo package/class, mutation tests hoặc coverage diff cho code mới. Chọn gate sao cho bắt regression nhưng không khuyến khích viết tests vô nghĩa để chạy theo chỉ số.
+The 80% line and 60% branch thresholds are **illustrative lab levels**, not mandatory standards for every domain. For critical code, teams may set stricter per-package/class limits, mutation testing, or diff coverage for new code. Choose gates that catch regressions without encouraging meaningless tests just to game numbers.
 
-### 15.3. Report khác check
+### 15.3. `report` vs. `check`
 
-`jacoco:report` tạo HTML/XML/CSV theo cấu hình mặc định. `jacoco:check` đánh giá thresholds. **Một báo cáo HTML đẹp không tự fail CI** nếu bạn chưa bind `check` hoặc chưa đặt rule.
+`jacoco:report` creates HTML/XML/CSV reports by default. `jacoco:check` evaluates thresholds. **A pretty HTML report does not fail CI on its own** if you have not bound `check` or configured rules.
 
-Các paths mong đợi:
+Expected paths:
 
 ~~~text
 target/jacoco.exec
@@ -951,32 +951,32 @@ target/site/jacoco/jacoco.xml
 target/site/jacoco/jacoco.csv
 ~~~
 
-Đây là kết quả kỳ vọng khi agent có data và report goal chạy bình thường. Nếu `.exec` không có vì test JVM không fork đúng/agent chưa attach, một số JaCoCo goals có thể **skip do thiếu execution data**, không nhất thiết làm build fail theo cách người đọc mong muốn. Trong CI, nên xác minh files/report có tồn tại và test counts thật, ngoài `jacoco:check`.
+These are expected when the agent collects data and the report goal runs normally. If `.exec` is missing because test JVMs didn't fork properly or the agent wasn't attached, some JaCoCo goals may **skip due to missing execution data**, not necessarily failing the build the way you expect. In CI, verify that the report files exist and test counts are real, in addition to `jacoco:check`.
 
-## 16. Checkstyle và Enforcer: hai loại gate khác coverage
+## 16. Checkstyle and Enforcer: Two Gates Beyond Coverage
 
-### 16.1. Checkstyle fail khi source vi phạm rule
+### 16.1. Checkstyle Fails When Source Violates a Rule
 
-Nếu trong một Java source cố tình thêm wildcard import:
+If you deliberately add a wildcard import in a Java source file:
 
 ~~~java
-// PHẢN VÍ DỤ: fragment có violation trong checkstyle.xml.
+// COUNTEREXAMPLE: fragment containing a violation under checkstyle.xml.
 import java.util.*;
 ~~~
 
-Checkstyle `AvoidStarImport` sẽ báo vi phạm và `checkstyle:check` có thể fail build. **Đây là ví dụ fragment**, không phải file Java hoàn chỉnh, và không nên đưa vào baseline code của lab.
+Checkstyle's `AvoidStarImport` flags a violation and `checkstyle:check` fails the build. **This is an example fragment**, not a complete Java file, and should not be kept in the lab baseline.
 
-Tương tự, tab character hoặc thiếu newline cuối file sẽ bị rules tương ứng phát hiện.
+Similarly, tab characters or missing trailing newlines are caught by their respective rules.
 
-Khi style check fail:
-1. Xem file, dòng và tên rule Checkstyle.
-2. Sửa code hoặc cập nhật ruleset bằng PR có review nếu rule không phù hợp.
-3. Chạy lại `mvn clean verify`.
-4. Không đặt `checkstyle.skip=true` trong CI chính thức để giả vờ pass.
+When the style check fails:
+1. Inspect the file, line number, and Checkstyle rule name.
+2. Fix the code or update the ruleset via a reviewed PR if the rule is unsuitable.
+3. Re-run `mvn clean verify`.
+4. Never set `checkstyle.skip=true` in official CI to fake a pass.
 
-### 16.2. Enforcer fail sớm khi build toolchain không đạt
+### 16.2. Enforcer Fails Early When the Build Toolchain Does Not Meet Requirements
 
-Lab yêu cầu:
+The lab requires:
 
 ~~~xml
 <requireMavenVersion>
@@ -987,43 +987,43 @@ Lab yêu cầu:
 </requireJavaVersion>
 ~~~
 
-Điều này đòi Maven 3.9.x/3.10.x và JDK Maven runtime >=17. Nó không tự cài JDK/Maven hoặc lựa chọn toolchain cho Surefire; `mvn -version` và CI setup vẫn phải đúng.
+This requires Maven 3.9.x/3.10.x and a Maven runtime JDK >= 17. It does not install JDK/Maven or pick a toolchain for Surefire; `mvn -version` and CI setup must still be right.
 
-Nếu `mvn -version` báo Maven 4, demo deliberately fail Enforcer ở `validate`. Đó là hợp đồng project trong bài, không phải khẳng định Maven 4 không bao giờ chạy được với các plugin.
+If `mvn -version` reports Maven 4, the demo deliberately fails Enforcer at `validate`. That is this project's contract, not a claim that Maven 4 can never run these plugins.
 
-### 16.3. Một quality gate hiệu quả có thuộc tính gì?
+### 16.3. Properties of an Effective Quality Gate
 
-Nên có:
-- **Ownership:** team biết ai quản lý rule/threshold.
-- **Determinism:** cùng inputs/môi trường tương đương cho cùng kết quả.
-- **Evidence:** báo cáo machine-readable/console, linked tới CI job.
-- **No bypass by default:** CI required check không dùng skip flags.
-- **Actionability:** failure chỉ rõ rule/test/module và cách sửa.
-- **Versioning:** rule config và plugin versions được review cùng POM.
-- **Scope:** tránh áp threshold của module có tests lên POM-only aggregator gây false failures.
-- **Recovery:** có cách chạy lại từ clean worktree khi nghi cache/stale reports.
+It should have:
+- **Ownership:** the team knows who maintains rules/thresholds.
+- **Determinism:** identical inputs/equivalent environment yield identical outcomes.
+- **Evidence:** machine-readable/console reports linked to the CI job.
+- **No bypass by default:** required CI checks use no skip flags.
+- **Actionability:** failures clearly identify rule/test/module and how to fix.
+- **Versioning:** rule config and plugin versions are reviewed alongside the POM.
+- **Scope:** avoid applying test-module thresholds to POM-only aggregators, causing false failures.
+- **Recovery:** ability to re-run from a clean worktree when suspecting stale cache/reports.
 
-## 17. Test một cách chủ động rằng cổng thật sự chặn sai sót
+## 17. Actively Testing That Gates Actually Catch Defects
 
-Một quality gate **chưa được kiểm nghiệm** có thể cấu hình sai mà không ai biết. Trong branch sandbox, thử những lỗi có kiểm soát rồi **khôi phục source trước khi merge**.
+An **untested** quality gate can be misconfigured without anyone noticing. On a sandbox branch, introduce controlled failures and **revert the source before merging**.
 
-| Thử nghiệm | Cách tạo lỗi có kiểm soát | Gate phải phản ứng |
+| Experiment | How to inject controlled failure | Gate that must react |
 | --- | --- | --- |
-| Unit regression | Đổi expected `"APPLE:2"` thành `"APPLE:9"` trong `TaskReportTest` | Surefire fail ở `test` |
-| IT regression | Đổi `TaskReportIT` expected output thành sai | Failsafe chạy IT, fail ở `verify` |
-| Coverage below threshold | Tăng minimum LINE lên 1.00 rồi bỏ test một nhánh | JaCoCo check fail nếu coverage thật dưới 100% |
-| Source style violation | Thêm wildcard import trong Java file | Checkstyle check fail |
-| Wrong Java | Chạy Maven bằng JDK thấp hơn 17 | Enforcer/compile fail |
-| Wrong Maven | Chạy Maven 4 với hợp đồng `[3.9,4.0)` | Enforcer fail |
-| Missing all unit tests | Đổi tên hoặc bỏ toàn bộ `*Test` classes | Surefire `failIfNoTests=true` fail |
-| Missing all ITs | Bỏ/đổi tên mọi `*IT` class | Failsafe `failIfNoTests=true` fail |
-| Lost JaCoCo agent | Ghi đè `argLine` hoặc skip prepare-agent | Report/data missing; CI artifact check phải phát hiện |
+| Unit regression | Change expected `"APPLE:2"` to `"APPLE:9"` in `TaskReportTest` | Surefire fails at `test` |
+| IT regression | Change `TaskReportIT` expected output to wrong value | Failsafe runs IT, fails at `verify` |
+| Coverage below threshold | Raise minimum LINE to 1.00 and drop testing a branch | JaCoCo check fails if real coverage < 100% |
+| Source style violation | Add a wildcard import in a Java file | Checkstyle check fails |
+| Wrong Java | Run Maven on JDK older than 17 | Enforcer/compile fails |
+| Wrong Maven | Run Maven 4 under `[3.9,4.0)` contract | Enforcer fails |
+| Missing all unit tests | Rename or remove all `*Test` classes | Surefire `failIfNoTests=true` fails |
+| Missing all ITs | Remove/rename every `*IT` class | Failsafe `failIfNoTests=true` fails |
+| Lost JaCoCo agent | Overwrite `argLine` or skip `prepare-agent` | Report/data missing; CI artifact check catches it |
 
-**Không dùng những thay đổi gây fail này trên nhánh release production.** Mục tiêu là một PR/sandbox “quality gate smoke test”, chạy test negative, lưu evidence rồi revert.
+**Do not make these failure-inducing edits on a release/production branch.** The goal is a PR/sandbox "quality gate smoke test": run negative tests, save evidence, then revert.
 
-### 17.1. Khác biệt giữa test assertion fail và build plugin failure
+### 17.1. Difference Between a Test Assertion Failure and a Build Plugin Failure
 
-Nếu lỗi ở `TaskReportIT` do output sai, Failsafe report có testcase failure và final `failsafe:verify` fail. Nếu `maven-failsafe-plugin` không thể resolve dependency, goal có thể fail trước khi test chạy. Khi debug cần phân biệt:
+If `TaskReportIT` fails due to wrong output, the Failsafe report records a testcase failure and final `failsafe:verify` fails. If `maven-failsafe-plugin` cannot resolve a dependency, the goal fails before tests run. When debugging, distinguish:
 - Test assertion failure.
 - Test engine/provider discovery failure.
 - Plugin resolution/configuration error.
@@ -1031,25 +1031,25 @@ Nếu lỗi ở `TaskReportIT` do output sai, Failsafe report có testcase failu
 - Timeout/IO/external service unavailable.
 - Coverage/style rule violation.
 
-Chỉ dựa vào dòng cuối `BUILD FAILURE` không đủ để xác định cổng nào chặn.
+Reading only the last `BUILD FAILURE` line is not enough to identify which gate stopped the build.
 
-## 18. Vì sao `mvn test`, `mvn package`, `mvn integration-test` và `mvn verify` không tương đương?
+## 18. Why Are `mvn test`, `mvn package`, `mvn integration-test`, and `mvn verify` Not Equivalent?
 
-| Lệnh | Unit tests | Failsafe IT | IT result final verify | Coverage/Checkstyle ở verify |
+| Command | Unit tests | Failsafe IT | Final IT `verify` result | Coverage/Checkstyle at `verify` |
 | --- | --- | --- | --- | --- |
-| `mvn test` | Có | Không | Không | Không |
-| `mvn package` | Có | Không | Không | Không |
-| `mvn integration-test` | Có | Có | **Chưa** | Không |
-| `mvn verify` | Có | Có | **Có** | **Có** |
-| `mvn clean verify` | Có và xóa output cũ trước | Có | **Có** | **Có** |
+| `mvn test` | Yes | No | No | No |
+| `mvn package` | Yes | No | No | No |
+| `mvn integration-test` | Yes | Yes | **Not yet** | No |
+| `mvn verify` | Yes | Yes | **Yes** | **Yes** |
+| `mvn clean verify` | Yes, cleaning prior output first | Yes | **Yes** | **Yes** |
 
-Bảng giả định POM lab và không có skip flags. Lệnh `mvn verify` không nhất thiết chạy đủ nếu trước đó fail ở phase sớm hơn. Bởi vậy cần đọc logs/reports theo kết quả thật.
+This table assumes the lab POM with no skip flags. `mvn verify` will not necessarily run everything if an earlier phase fails. Always read logs/reports for what actually ran.
 
-Với CI gate phải bảo đảm integration-service teardown, **không gọi `mvn integration-test` đơn lẻ**. Chạy `verify` để đi qua `post-integration-test` và kiểm Failsafe summary.
+For a CI gate requiring integration-service teardown, **do not invoke `mvn integration-test` alone**. Run `verify` to go through `post-integration-test` and evaluate the Failsafe summary.
 
-## 19. `-DskipTests`, `-DskipITs`, `-Dmaven.test.skip` là đường vòng nguy hiểm
+## 19. `-DskipTests`, `-DskipITs`, and `-Dmaven.test.skip` Are Dangerous Shortcuts
 
-Một số flags hữu ích để debug local nhưng không phải kết quả QA hoàn chỉnh:
+Several flags are helpful for local debugging yet do not represent full QA:
 
 ~~~bash
 mvn -DskipTests clean verify
@@ -1059,24 +1059,24 @@ mvn -Djacoco.skip=true clean verify
 mvn -Dcheckstyle.skip=true clean verify
 ~~~
 
-Ý nghĩa cần phân biệt:
-- `skipTests`: thường bỏ thực thi tests ở Surefire/Failsafe theo cấu hình/provider.
-- `skipITs`: Failsafe có cờ riêng để skip integration tests, không đồng nghĩa unit tests pass.
-- `maven.test.skip=true`: có thể bỏ cả test compilation trong Compiler/Surefire/Failsafe.
-- `jacoco.skip=true`: có thể bỏ agent/report/check; nếu vẫn có old files, dễ đọc nhầm stale coverage.
-- `checkstyle.skip=true`: bỏ style enforcement.
+Meanings to distinguish:
+- `skipTests`: typically skips executing tests in Surefire/Failsafe per configuration/provider.
+- `skipITs`: Failsafe has its own flag to skip integration tests; unit tests passing does not prove ITs pass.
+- `maven.test.skip=true`: can skip test compilation as well in Compiler/Surefire/Failsafe.
+- `jacoco.skip=true`: can skip agent/report/check; if old files remain, stale coverage can be misread.
+- `checkstyle.skip=true`: skips style enforcement.
 
-**Không dùng các flags trên ở required CI quality gate.** Với POM này, `failIfNoTests=true` vẫn không bảo vệ tuyệt đối trước cờ skip được người dùng cố tình truyền. Có thể bổ sung policy checks để fail trên CI commands chứa skip flags, protected workflows, codeowners, required checks và kiểm output reports.
+**Do not use these flags in required CI quality gates.** Even with `failIfNoTests=true` in this POM, it does not protect against explicit skip flags passed by a user. Add policy checks to fail CI commands containing skip flags, protect workflows, use CODEOWNERS, enforce required checks, and inspect output reports.
 
-### 19.1. Vì sao `mvn -fn` không dùng làm CI gate?
+### 19.1. Why Should `mvn -fn` Not Be Used as a CI Gate?
 
-Flag `-fn` (fail never) có thể khiến Maven không trả exit code phản ánh failure, tùy phiên bản/kiểu failure. Một CI job dựa hoàn toàn vào exit code có thể bị đánh lừa.
+The `-fn` (fail never) flag can prevent Maven from returning an exit code reflecting failure, depending on version and failure type. A CI job relying purely on exit code can be fooled.
 
-Đừng đặt `-fn`, `|| true`, `continue-on-error` hay shell step cố tình nuốt exit code cho required `verify` jobs.
+Never put `-fn`, `|| true`, `continue-on-error`, or shell steps that swallow exit codes on required `verify` jobs.
 
-## 20. Kiểm báo cáo bằng máy, không chỉ đọc “BUILD SUCCESS”
+## 20. Checking Reports Programmatically, Not Just Reading "BUILD SUCCESS"
 
-Sau `mvn clean verify` thật sự pass, từ project root trên Linux/macOS:
+After `mvn clean verify` passes, from project root on Linux/macOS:
 
 ~~~bash
 test -s target/surefire-reports/TEST-com.example.quality.TaskReportTest.xml
@@ -1088,18 +1088,18 @@ test -s target/site/jacoco/index.html
 test -s target/checkstyle-result.xml
 ~~~
 
-Mỗi `test -s` kiểm file tồn tại và không rỗng; nếu bất kỳ lệnh nào trả nonzero, stop/fail CI job. Chúng **không tự kiểm** số tests/coverage contents; hãy parse XML và đối chiếu expected counts/threshholds ở CI nếu cần.
+Each `test -s` verifies the file exists and is non-empty; if any returns non-zero, stop/fail the CI job. They **do not verify** test counts or coverage numbers inside; parse the XML to compare against expected counts/thresholds in CI if needed.
 
-Một pipeline robust nên:
-1. Chạy `clean verify` để tránh artifacts cũ.
-2. Kiểm Maven exit code.
-3. Kiểm Surefire/Failsafe XML reports tồn tại.
-4. Đọc `tests`, `failures`, `errors`, `skipped` theo schema thực tế.
-5. Kiểm `jacoco.xml` tồn tại và chứa metrics mong muốn.
-6. Đối chiếu Checkstyle summary/violations.
-7. Lưu/đính kèm reports như build artifacts có thời hạn; không đưa secrets vào logs.
+A robust pipeline should:
+1. Run `clean verify` to avoid stale artifacts.
+2. Check Maven's exit code.
+3. Verify Surefire/Failsafe XML reports exist.
+4. Read `tests`, `failures`, `errors`, `skipped` per actual schema.
+5. Verify `jacoco.xml` exists and contains expected metrics.
+6. Check Checkstyle summary/violations.
+7. Retain/attach reports as build artifacts with retention limits; never put secrets in logs.
 
-### 20.1. Đường dẫn báo cáo trên Windows
+### 20.1. Report Paths on Windows
 
 PowerShell:
 
@@ -1123,11 +1123,11 @@ foreach ($path in $required) {
 }
 ~~~
 
-Đây là một **fragment kiểm presence**. Nếu có reports nhưng test count sai hoặc Failsafe summary báo failed tests, build vẫn phải fail nhờ plugin và/hoặc parser validation.
+This is a **presence-check fragment**. If reports exist yet test counts are wrong or Failsafe summary reports failed tests, the build must still fail via plugins and/or parser validation.
 
-## 21. CI GitHub Actions: một required `verify` job
+## 21. GitHub Actions CI: A Required `verify` Job
 
-Ví dụ `.github/workflows/verify.yml` cho source lab ở repository root:
+Example `.github/workflows/verify.yml` for the lab source at repository root:
 
 ~~~yaml
 name: Maven verify quality gates
@@ -1185,65 +1185,65 @@ jobs:
             target/checkstyle-result.xml
 ~~~
 
-**Đây là CI minh họa**, giả sử runner có Maven3.9+ và plugin repositories truy cập được. `actions/setup-java` chọn JDK nhưng **không pin Maven distribution**; khi cần ổn định tuyệt đối, dùng Maven Wrapper đã commit hoặc approved Maven image và xác minh `mvn -version`.
+**This is an illustrative CI workflow**, assuming the runner has Maven 3.9+ and reachable plugin repositories. `actions/setup-java` selects the JDK, **not pinning the Maven distribution**; for maximum stability, use a committed Maven Wrapper or an approved Maven image and verify `mvn -version`.
 
-### 21.1. Cổng ở CI phải là required status check
+### 21.1. The Gate in CI Must Be a Required Status Check
 
-Không đủ khi workflow chỉ tồn tại. Cần branch protection/rulesets yêu cầu job `verify` pass trước merge hoặc release. Một workflow chạy `continue-on-error` hoặc không phải required check có thể bị bỏ qua.
+Having the workflow exist is not enough. Branch protection/rulesets must require the `verify` job to pass before merge or release. A workflow with `continue-on-error` or not configured as a required check can be bypassed.
 
-`actions/upload-artifact` chỉ phục vụ chẩn đoán; **nó không quyết định pass/fail quality gate**. Khi `verify` fail, `if: always()` vẫn cho phép upload reports còn tạo được. Nếu lỗi ở `compile`, không nhất thiết có IT/coverage reports; đó là bình thường.
+`actions/upload-artifact` is solely for diagnostics; **it does not decide quality gate pass/fail**. When `verify` fails, `if: always()` still uploads whatever reports were generated. If it fails at `compile`, IT/coverage reports will naturally be absent; that is expected.
 
-### 21.2. Không cho test dùng production secrets
+### 21.2. Never Let Tests Use Production Secrets
 
-Lab không cần token. Production IT dùng protected sandbox/staging endpoints, secrets scoped theo job, tránh đưa credentials thật vào logs/reports/JaCoCo/attached artifacts. Không chạy untrusted PR source với production deploy tokens.
+The lab requires no tokens. Production ITs use protected sandbox/staging endpoints and job-scoped secrets, keeping real credentials out of logs/reports/JaCoCo/attached artifacts. Never run untrusted PR sources with production deploy tokens.
 
-### 21.3. CI dependency cache khác build-output reuse
+### 21.3. CI Dependency Cache vs. Build-Output Reuse
 
-`cache: maven` của `setup-java` thường cache Maven local dependencies để tăng tốc tải. Nó **không bảo đảm** Surefire/Failsafe/JaCoCo/Checkstyle goals đã chạy. Đừng rút ngắn required gate bằng việc restore `target/` hoặc dùng cached test XML mà không có provenance và cache policy đã kiểm.
+`setup-java`'s `cache: maven` generally caches local Maven dependencies to speed up downloads. It **does not guarantee** Surefire/Failsafe/JaCoCo/Checkstyle goals ran. Never shortcut required gates by restoring `target/` or reusing cached test XML without verified provenance and cache policies.
 
-## 22. Một bảng lỗi tiêu biểu khi nối gates
+## 22. Typical Failure Table When Wiring Gates
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm/sửa |
+| Symptom | Possible cause | What to check/fix |
 | --- | --- | --- |
-| `mvn test` pass, `mvn verify` fail | IT/coverage/Checkstyle chạy muộn hơn | Đọc goal đầu tiên fail tại `verify` |
-| IT class có `@Test` nhưng không chạy | Tên không match Failsafe includes hoặc execution thiếu | `*IT` naming, executions, failIfNoTests |
-| Không có `failsafe-reports` | Failsafe không bind hoặc build fail sớm | Effective POM, Maven phase, logs |
-| IT fail nhưng `mvn integration-test` exit success | Failsafe trì hoãn failure | Luôn chạy `mvn verify` |
-| Teardown không chạy | Goal fail trước cleanup hoặc job bị kill | Kiểm Failsafe phases, external cleanup/TTL |
-| JaCoCo report 0% | Agent không gắn fork JVM, wrong argLine | `prepare-agent`, `@{argLine}`, forks |
-| `Could not find or load main class @{argLine}` | Placeholder late evaluation không thay | Property fallback và plugin config |
-| JaCoCo check không chạy vì thiếu `.exec` | Tests skipped hoặc agent disabled | Xác minh execution data file trong CI |
-| JaCoCo line gate fail | Coverage không đạt threshold | Thêm test có assertions thật, không hạ gate vô cớ |
-| Checkstyle không chặn violation | `checkstyle:check` chưa bind hoặc skip | Build/plugins execution và failOnViolation |
-| `checkstyle.xml` không được tìm thấy | Sai `configLocation`/working directory | Đặt config tại root POM hoặc path đúng |
-| Test compile fail | Source imports/JUnit dependency sai | JUnit Jupiter test scope, compiler version |
-| Enforcer fail ngay ở validate | Maven/JDK ngoài range | `mvn -version`, JAVA_HOME, update toolchain |
-| `Tests run: 0` nhưng build xanh | Discovery/skip flags/gate thiếu | failIfNoTests, patterns, reports |
-| Failsafe chạy cùng test với Surefire | Includes custom trùng nhau | Tách naming patterns rõ ràng |
-| IT đọc nhầm file khác | Fixed path, shared temp directory | Dùng `@TempDir`, module-specific output |
-| CI lỗi file permission | Build runner không ghi temp path | Kiểm permissions, không cấp admin mặc định |
-| IT timeout ngẫu nhiên | Resource contention hoặc external service chưa ready | Readiness checks/timeouts/isolation |
-| JaCoCo `.exec` chứa dữ liệu cũ | Không clean build, append từ run khác | `mvn clean verify`, isolated workspaces |
-| `checkstyle:checkstyle` tạo HTML nhưng CI vẫn xanh | Chỉ report, không có check goal | Bind `checkstyle:check` |
-| `mvn package` xanh nhưng chưa có XML IT | Chưa đến IT/verify phases | Dùng `verify` |
-| JAR được ký/publish trước QA | Lifecycle hoặc CI job order sai | Chặn publish đến khi required verify pass |
-| `-DskipITs` giúp build xanh | Bỏ qua IT chứ không sửa lỗi | Không dùng skip flags trong required CI |
-| Pipeline upload reports lộ secret | Logs/outputs chứa environment credentials | Redact, least-privilege, retention policy |
+| `mvn test` passes, `mvn verify` fails | IT/coverage/Checkstyle run later | Read the first goal failing in `verify` |
+| IT class has `@Test` yet doesn't run | Name doesn't match Failsafe includes or execution missing | `*IT` naming, executions, `failIfNoTests` |
+| No `failsafe-reports` | Failsafe unbound or build failed earlier | Effective POM, Maven phase, logs |
+| IT fails yet `mvn integration-test` exits 0 | Failsafe defers failure | Always run `mvn verify` |
+| Teardown doesn't run | Earlier goal failed or job killed | Check Failsafe phases, external cleanup/TTL |
+| JaCoCo report 0% | Agent didn't attach to forked JVM, wrong `argLine` | `prepare-agent`, `@{argLine}`, forks |
+| `Could not find or load main class @{argLine}` | Late evaluation placeholder not substituted | Property fallback and plugin config |
+| JaCoCo check skipped due to missing `.exec` | Tests skipped or agent disabled | Verify execution data file in CI |
+| JaCoCo line gate fails | Coverage below threshold | Add tests with real assertions; do not lower gate arbitrarily |
+| Checkstyle fails to block violations | `checkstyle:check` unbound or skipped | Build/plugins execution and `failOnViolation` |
+| `checkstyle.xml` not found | Wrong `configLocation`/working directory | Place config at root POM or use proper path |
+| Test compile fails | Wrong source imports/JUnit dependency | JUnit Jupiter test scope, compiler version |
+| Enforcer fails immediately at `validate` | Maven/JDK outside range | `mvn -version`, `JAVA_HOME`, update toolchain |
+| `Tests run: 0` yet green build | Discovery/skip flags/missing gate | `failIfNoTests`, patterns, reports |
+| Failsafe runs the same tests as Surefire | Overlapping custom `includes` | Separate naming patterns clearly |
+| IT reads wrong file | Fixed path, shared temp directory | Use `@TempDir`, module-specific output |
+| CI fails with file permission error | Runner cannot write temp path | Check permissions; do not grant blanket admin |
+| Random IT timeouts | Resource contention or unready external service | Readiness checks/timeouts/isolation |
+| JaCoCo `.exec` holds stale data | No clean build, appended from earlier run | `mvn clean verify`, isolated workspaces |
+| `checkstyle:checkstyle` creates HTML yet CI stays green | Report only, no `check` goal | Bind `checkstyle:check` |
+| `mvn package` green yet no IT XML | Did not reach IT/verify phases | Use `verify` |
+| JAR signed/published before QA | Wrong lifecycle or CI job order | Block publish until required `verify` passes |
+| `-DskipITs` turns build green | Skipped ITs instead of fixing bug | Never use skip flags in required CI |
+| Pipeline uploads reports leaking secrets | Logs/outputs contain environment credentials | Redact, least-privilege, retention policy |
 
-## 23. Mô hình mở rộng sang HTTP/database integration tests
+## 23. Scaling to HTTP/Database Integration Tests
 
-Một IT thực tế thường cần:
-- Service chạy và sẵn sàng trước test.
-- Dữ liệu cô lập/test database migration đã chuẩn bị.
-- Credentials có scope test, không dùng production secrets.
-- Port/hostname được truyền qua configuration chứ không hardcode máy developer.
-- Resource cleanup sau test, kể cả assertion failure.
-- Network failure/timeout được báo với nguyên nhân rõ.
-- Tests có thể chạy trên runner sạch, không phụ thuộc service đã mở sẵn trên laptop.
+Real-world ITs typically require:
+- Service running and ready before tests.
+- Isolated data / prepared test database migrations.
+- Test-scoped credentials, never production secrets.
+- Port/hostname passed via configuration rather than hardcoded to a developer's laptop.
+- Resource cleanup after tests, even on assertion failures.
+- Network failures/timeouts reported with clear root causes.
+- Tests able to run on a clean runner without relying on services pre-started on a laptop.
 
-### 23.1. `pre-integration-test` và `post-integration-test`
+### 23.1. `pre-integration-test` and `post-integration-test`
 
-Một mô hình lifecycle:
+A lifecycle pattern:
 
 ~~~text
 pre-integration-test: start test service, await readiness
@@ -1252,28 +1252,28 @@ post-integration-test: stop service, collect logs
 verify:               Failsafe verifies test results
 ~~~
 
-**Không bắt buộc** lab file I/O phải có start/stop goals. Nhưng khi có database/test server, phải cấu hình start/stop tại phases đúng.
+The file I/O lab **does not require** start/stop goals. When databases or test servers are involved, however, bind start/stop in the right phases.
 
-Một setup lỗi thường gặp là khởi động server bằng `exec:exec` blocking command trong `pre-integration-test`. Khi process không daemonize, Maven có thể chờ mãi không vào IT. Cần plugin/công cụ start async/daemon và readiness check phù hợp; không copy lệnh start background tùy OS mà không quản lý PID/cleanup.
+A common misconfiguration is launching a blocking server via `exec:exec` inside `pre-integration-test`. When the process does not daemonize, Maven hangs forever before reaching ITs. Use an async/daemon startup plugin/tool with a proper readiness check; do not copy OS-specific background shell commands without PID/cleanup management.
 
-### 23.2. Không phụ thuộc hạ tầng production trong required IT
+### 23.2. Never Depend on Production Infrastructure in Required ITs
 
-Tests trên staging nên không phá data, có fixture setup/teardown và isolation. Với CI parallel workers, dùng database/schema riêng hoặc container riêng. Không cho IT của hai PRs ghi cùng tables/queues như thể chúng là một suite tuần tự.
+Staging tests should not corrupt data and must use fixture setup/teardown and isolation. With parallel CI workers, give each its own database/schema or container. Never let two PRs' ITs write to the same shared tables/queues as if they were sequential.
 
-### 23.3. Flaky integration tests khác assertion failure thật
+### 23.3. Flaky Integration Tests vs. Real Assertion Failures
 
-Flake do network timing/port conflict có thể bị che bằng retries. Trước khi bật retry:
-1. Thu logs và evidence failure.
-2. Phân loại timeout/readiness/shared state.
-3. Cố định test data và environment.
-4. Sửa synchronization/cleanup.
-5. Dùng bounded retries chỉ với loại lỗi policy chấp nhận, không biến flaky test thành ignored gate.
+Flakes from network timing or port conflicts can be masked by retries. Before enabling retries:
+1. Collect logs and failure evidence.
+2. Classify timeout/readiness/shared-state causes.
+3. Stabilize test data and environment.
+4. Fix synchronization/cleanup.
+5. Use bounded retries only for policy-approved failure types; never turn a flaky test into an ignored gate.
 
-Không cho `-DskipITs` trở thành cách chữa flake mặc định.
+Never let `-DskipITs` become the default fix for flakes.
 
-## 24. Multi-module Reactor: chất lượng per-module và aggregate khác nhau
+## 24. Multi-Module Reactor: Per-Module vs. Aggregate Quality
 
-Với project:
+In a project like:
 
 ~~~text
 root/ (pom aggregator)
@@ -1283,120 +1283,120 @@ root/ (pom aggregator)
 └── integration-tests/
 ~~~
 
-các plugin cấu hình ở parent `<build><plugins>` có thể kế thừa cho children. Tuy nhiên:
-- Root `packaging=pom` có thể không có test classes: `failIfNoTests=true` áp cho root có thể gây fail không mong muốn.
-- Module `api` có unit tests, module `integration-tests` có IT; không nhất thiết mỗi module đều có cả hai.
-- `jacoco:report` mặc định report trong **một project/module**, không tự gom mọi modules.
-- `jacoco:check` với `BUNDLE` xét **bundle module hiện tại**; không phải coverage tỷ lệ toàn Reactor.
-- Checkstyle config path cần phù hợp khi goals chạy ở modules có basedir khác root.
-- Module dependencies và Reactor ordering ảnh hưởng thời điểm IT có thể dùng artifacts.
-- `mvn -pl :app -am verify` không chạy những modules không có trong selected reactor, vì vậy coverage/test policy phải dựa trên module set thực tế.
+plugins configured in the parent's `<build><plugins>` are inherited by children. However:
+- A `packaging=pom` root may have no test classes: applying `failIfNoTests=true` to root can trigger unintended failures.
+- Module `api` has unit tests while module `integration-tests` has ITs; not every module necessarily has both.
+- `jacoco:report` by default reports on **one project/module**, rather than aggregating all modules automatically.
+- `jacoco:check` with `BUNDLE` evaluates **the current module's bundle**, not the entire Reactor's coverage ratio.
+- Checkstyle config paths must work when goals execute in modules whose `basedir` differs from root.
+- Module dependencies and Reactor ordering dictate when ITs can consume artifacts.
+- `mvn -pl :app -am verify` skips modules outside the selected reactor, so coverage/test policies must account for the actual module set.
 
-### 24.1. Khi cần coverage tổng cho Reactor
+### 24.1. When Total Reactor Coverage Is Needed
 
-JaCoCo có goal `report-aggregate` để tổng hợp execution data/classes từ dependencies theo mô hình project, thường sử dụng **một reporting module riêng**. Không chỉ đặt `report-aggregate` trong parent rồi tự nhận `BUNDLE` check là toàn repo.
+JaCoCo has a `report-aggregate` goal to aggregate execution data/classes from dependencies per project model, typically using **a dedicated reporting module**. Do not merely put `report-aggregate` in the parent and assume `BUNDLE` checks cover the whole repo.
 
-Nếu target là coverage toàn sản phẩm, thiết kế:
-1. Per-module `prepare-agent` và tests.
-2. Per-module reports cho debugging.
-3. Module chuyên tổng hợp `report-aggregate` với dependencies cần thiết.
-4. XML aggregate report được gửi cho quality service.
-5. Gate aggregate riêng hoặc script/CI integration có parsing rõ.
-6. Chính sách cho modules không có tests hoặc generated sources.
+If product-wide coverage is the target, design:
+1. Per-module `prepare-agent` and tests.
+2. Per-module reports for debugging.
+3. A dedicated aggregation module running `report-aggregate` with the needed dependencies.
+4. Aggregate XML report submitted to the quality service.
+5. Separate aggregate gate or CI/script integration with clear parsing.
+6. Explicit policy for modules without tests or with generated sources.
 
-Không để một module có coverage rất cao che phủ một critical module không được test mà không có threshold theo risk.
+Do not let one high-coverage module mask an untested critical module without risk-based thresholds.
 
-### 24.2. IT ở module riêng có ưu/nhược điểm gì?
+### 24.2. Pros and Cons of a Separate IT Module
 
-Ưu điểm:
-- Test application assembly sau build.
-- Quản lý hạ tầng riêng.
-- Giữ unit test của modules nhỏ, nhanh.
-- Dễ chọn CI job cho integration suite.
+Pros:
+- Tests the assembled application after build.
+- Manages infrastructure separately.
+- Keeps individual modules' unit tests small and fast.
+- Easy to dedicate a CI job to the integration suite.
 
-Nhược điểm:
-- Cần dependency graph hợp lệ để IT module nhận đúng artifacts.
-- Lifecycle packaging/classifier có thể ảnh hưởng tests.
-- Test report thuộc module IT, còn coverage production classes nằm ở upstream modules; JaCoCo aggregate cần setup riêng.
-- Dùng `-pl` không `-am` có thể fail khi chưa install upstream artifacts.
+Cons:
+- Needs a valid dependency graph so the IT module receives the right artifacts.
+- Lifecycle packaging/classifiers can affect tests.
+- Test reports live in the IT module while production classes live in upstream modules; JaCoCo aggregation needs extra setup.
+- Running `-pl` without `-am` can fail when upstream artifacts aren't installed.
 
-## 25. Điều chỉnh coverage thresholds theo tính chất sản phẩm
+## 25. Tuning Coverage Thresholds to Product Characteristics
 
-Trong lab: `LINE` 80%, `BRANCH` 60%, BUNDLE-level.
+In the lab: `LINE` 80%, `BRANCH` 60%, BUNDLE-level.
 
-Tuy nhiên một ứng dụng thực tế có:
-- DTO/records và generated code ít giá trị coverage.
-- Security/business rules cần branch tests chặt hơn.
-- Exception/error handlers khó chạm nhưng quan trọng.
-- Integration classes với nhiều external branches.
-- Legacy modules cần kế hoạch nâng ngưỡng có lộ trình.
+Real applications have:
+- DTOs/records and generated code with low coverage value.
+- Security/business rules requiring stricter branch testing.
+- Hard-to-reach yet critical exception/error handlers.
+- Integration classes with many external branches.
+- Legacy modules needing a phased plan to raise thresholds.
 
-Policy tốt thường kết hợp:
-- Tỷ lệ tối thiểu toàn module.
-- Threshold cao hơn cho critical packages.
-- Coverage của code mới/changed lines.
-- Assertions có chất lượng, edge cases, property-based tests.
-- Mutation testing khi phù hợp.
-- Review exclusions có lý do minh bạch.
+Good policies typically combine:
+- Module-wide minimum ratios.
+- Higher thresholds for critical packages.
+- Coverage of new/changed lines.
+- High-quality assertions, edge cases, property-based tests.
+- Mutation testing where appropriate.
+- Transparent, reviewed reasons for exclusions.
 
-**Không auto-exclude toàn bộ class có coverage thấp** để làm CI xanh. Exclusion chỉ áp dụng cho những thành phần được policy xác định (generated code, adapters không đo được trong suite tương ứng), và luôn có reviewer.
+**Do not auto-exclude entire low-coverage classes** just to turn CI green. Exclusions apply only to policy-defined categories (generated code, unmeasurable adapters within a given suite) and always require reviewer sign-off.
 
-### 25.1. Nếu chỉ report coverage nhưng không check thì sao?
+### 25.1. What Happens If You Only Report Coverage Without Checking?
 
-`jacoco:report` có thể tạo `index.html`, `jacoco.xml` nhưng Maven exit code vẫn 0 dù coverage thấp. Cần bind `jacoco:check`, giới hạn `minimum` và `haltOnFailure=true`.
+`jacoco:report` generates `index.html` and `jacoco.xml`, yet Maven exits 0 even with low coverage. Bind `jacoco:check`, set `minimum` limits, and set `haltOnFailure=true`.
 
-### 25.2. Nếu gate check không thấy execution data?
+### 25.2. What If the Check Gate Finds No Execution Data?
 
-Một số JaCoCo goal có thể báo skip vì không có data file. Vì vậy CI nên kiểm `target/jacoco.exec`, Surefire/Failsafe XML và coverage XML **không rỗng**, rồi parse counters nếu policy yêu cầu. Đây là một **quality gate second line of defense**, không lặp lại vô ích với JaCoCo threshold.
+Some JaCoCo goals skip when no data file is found. Thus CI should verify `target/jacoco.exec`, Surefire/Failsafe XML, and coverage XML are **non-empty**, and parse counters if policy demands it. This acts as a **second line of defense**, not redundant with JaCoCo thresholds.
 
-## 26. Chọn phase Checkstyle: `validate` hay `verify`?
+## 26. Choosing the Checkstyle Phase: `validate` or `verify`?
 
-Hai lựa chọn thường gặp:
-- Bind Checkstyle ở `validate`: fail sớm trước compile/tests, tiết kiệm thời gian khi code style sai.
-- Bind ở `verify`: cùng bước kiểm chất lượng cuối, cho phép compilation/test failures lộ trước nếu code không biên dịch được.
+Two common options:
+- Bind Checkstyle to `validate`: fails early before compile/tests, saving time when code style is wrong.
+- Bind to `verify`: runs alongside final quality checks, letting compilation/test failures surface first if code does not compile.
 
-Lab chọn `verify` vì đề yêu cầu **gắn cổng chất lượng vào verify**. Với dự án lớn, có thể chạy style check sớm ở `validate`, hoặc một CI job riêng nhưng **vẫn là required check**. Đừng chuyển sang phase sớm chỉ để bỏ qua unit/IT ở các jobs khác.
+The lab chooses `verify` because the exercise specifically asks to **attach quality gates to `verify`**. In large projects, style checks can run early in `validate`, or in a separate CI job that **remains a required check**. Do not move it earlier just to skip unit/ITs in other jobs.
 
-### 26.1. Static analysis bổ sung
+### 26.1. Additional Static Analysis
 
-Ngoài Checkstyle, có thể dùng:
-- SpotBugs: tìm patterns lỗi code.
+Beyond Checkstyle, consider:
+- SpotBugs: detects bug patterns in bytecode.
 - PMD: static code rules.
-- OWASP Dependency-Check hoặc SCA scanner: known dependency vulnerabilities, với database update policy.
-- SonarQube/SonarCloud: phân tích và quality gate từ service riêng.
+- OWASP Dependency-Check or SCA scanners: known dependency vulnerabilities, with a database update policy.
+- SonarQube/SonarCloud: external analysis and quality gates.
 - License checks, API compatibility checks, reproducible build checks.
 
-**Không phải tool nào cũng bind trực tiếp vào `verify` đúng như JaCoCo/Checkstyle**. Nếu dùng external service/scan jobs, CI phải chờ kết quả và đánh dấu required status. Tránh claim “`mvn verify` đảm bảo không có vulnerability” chỉ vì có một static style checker.
+**Not every tool binds directly to `verify` like JaCoCo/Checkstyle.** If using external services/scan jobs, CI must wait for results and enforce required statuses. Avoid claiming "`mvn verify` guarantees zero vulnerabilities" merely because a static style checker is configured.
 
-## 27. Đảm bảo CI dùng cùng build command và cấu hình local
+## 27. Ensuring CI Uses the Same Build Command and Configuration as Local
 
-Một bug thường gặp:
-- Local dùng `mvn clean verify`, JDK17.
-- CI dùng `mvn test -DskipTests`, JDK21.
-- Release dùng `mvn deploy` từ một container có plugin versions khác.
-- Team vẫn nói “đã kiểm cùng một pipeline”.
+A common mismatch:
+- Local runs `mvn clean verify` on JDK 17.
+- CI runs `mvn test -DskipTests` on JDK 21.
+- Release runs `mvn deploy` from a container with different plugin versions.
+- The team still says "we tested the same pipeline."
 
-Giải pháp:
-1. Pin Maven Wrapper hoặc CI Maven distribution và plugin versions.
-2. Ghi `mvn -version`, `java -version` trong CI logs.
-3. Dùng một command chuẩn để làm QA gate.
-4. Không truyền skip flags trong required status checks.
-5. Chạy trên clean checkout/build dir.
-6. Tách cache dependency khỏi generated outputs.
-7. Đảm bảo env/config được định nghĩa qua profiles/settings/CI variables.
-8. Với JDK matrix, chạy gates trên các JVM cần hỗ trợ.
-9. Kiểm JUnit reports theo từng JDK/job, không upload chung và overwrite.
-10. Không publish nếu một required job chưa pass.
+Fix:
+1. Pin Maven Wrapper or CI Maven distribution and plugin versions.
+2. Print `mvn -version`, `java -version` in CI logs.
+3. Standardize one QA gate command.
+4. Disallow skip flags on required status checks.
+5. Run on a clean checkout/build directory.
+6. Separate dependency cache from generated outputs.
+7. Define env/config cleanly via profiles/settings/CI variables.
+8. With a JDK matrix, run gates on every supported JVM.
+9. Verify JUnit reports per JDK/job rather than uploading to a shared path and overwriting.
+10. Block publishing if any required job has not passed.
 
-### 27.1. Maven profiles ảnh hưởng gates
+### 27.1. Maven Profiles Affecting Gates
 
-Nếu cấu hình Failsafe/JaCoCo chỉ nằm trong `<profile id="quality">`, lệnh `mvn verify` không có `-Pquality` có thể bỏ cổng. Nếu yêu cầu **mọi `verify`** phải đầy đủ, đặt plugins trong default `<build><plugins>` như lab, hoặc có activation/CI gate được thực thi nhất quán.
+If Failsafe/JaCoCo live inside `<profile id="quality">`, running `mvn verify` without `-Pquality` skips those gates. If **every `verify`** must enforce full checks, keep plugins in default `<build><plugins>` as in the lab, or enforce consistent profile activation in CI.
 
-Không đặt mọi gates trong profile không kích hoạt mặc định rồi viết tài liệu rằng “chạy `mvn verify` là đủ” khi thực tế phải cần `-P...`.
+Never hide gates inside an opt-in profile while documenting that "running `mvn verify` is enough" when `-P...` is actually required.
 
-## 28. Các lỗi của pipeline dễ phát hiện bằng readback reports
+## 28. Pipeline Bugs Easily Caught by Reading Back Reports
 
-Nếu CI thấy `BUILD SUCCESS`, vẫn nên kiểm:
+Even when CI prints `BUILD SUCCESS`, verify:
 
 ~~~text
 Surefire tests:
@@ -1424,209 +1424,209 @@ Build:
   Maven exit status   -> 0
 ~~~
 
-Các giá trị trên là **expected validation criteria của lab**, không phải báo cáo đã chạy thực tế ở môi trường này.
+These values are the **expected validation criteria of the lab**, not a report from a run actually executed in this environment.
 
-### 28.1. Vì sao số tests quan trọng?
+### 28.1. Why Do Test Counts Matter?
 
-Nếu developer xóa một integration test class, Failsafe có thể vẫn tìm thấy 6 tests và pass. `failIfNoTests=true` không phát hiện mất từng test. Report counts/quality policy cần giúp nhận diện test count drift khi số tests là một contract.
+If a developer deletes an integration test class, Failsafe may still discover 6 tests and pass. `failIfNoTests=true` does not detect losing individual tests. Report counts and quality policies help catch test-count drift when test counts are contracted.
 
-Không ép mọi dự án luôn có đúng 11 tests; con số này chỉ gắn với source lab đã cung cấp.
+Do not force every project to have 11 tests; that number applies specifically to the source provided in this lab.
 
-## 29. Cẩn trọng với `-T` và tests dùng tài nguyên chung
+## 29. Caution with `-T` and Tests Using Shared Resources
 
-Khi Maven Reactor chạy với `-T 2`, các modules khác nhau có thể thực thi Surefire/Failsafe cùng lúc. Bản thân Surefire/Failsafe thread safety không tự làm test suite dùng shared port/database an toàn.
+When Maven Reactor runs with `-T 2`, multiple modules can execute Surefire/Failsafe concurrently. Surefire/Failsafe thread safety alone does not make suites sharing ports or databases safe.
 
-Thực hành:
-- `@TempDir` cho files.
-- Port động, không hardcode 8080 cho mọi IT.
-- Container/database riêng per module hoặc per CI job.
-- Namespace/queue/topic của test tách theo unique run id.
-- Cleanup chắc chắn, không để orphaned server giữa jobs.
-- Tránh JUnit tests mutate JVM-wide static state không được đồng bộ.
-- Với JaCoCo, để output `.exec` trong `${project.build.directory}` của từng module.
-- Aggregate reports sau khi mọi modules đã kết thúc.
+Practices:
+- `@TempDir` for files.
+- Dynamic ports; never hardcode 8080 across ITs.
+- Separate containers/databases per module or per CI job.
+- Isolate test namespaces/queues/topics using unique run IDs.
+- Reliable cleanup leaving no orphaned servers between jobs.
+- Avoid JUnit tests mutating unsynchronized JVM-wide static state.
+- For JaCoCo, keep `.exec` output inside each module's `${project.build.directory}`.
+- Aggregate reports after all modules finish.
 
-Không dùng shared `target/` giữa hai Maven processes chạy cùng checkout. `mvn clean` từ job A có thể xóa output job B đang đọc, tạo flake không liên quan business logic.
+Never share `target/` across two Maven processes running on the same checkout. `mvn clean` in job A can wipe outputs job B is reading, causing unrelated flakiness.
 
-## 30. Troubleshooting khi một gate chỉ fail trên CI
+## 30. Troubleshooting When a Gate Fails Only in CI
 
-### 30.1. Local unit tests pass nhưng CI integration test fail
+### 30.1. Local Unit Tests Pass, CI Integration Tests Fail
 
-Kiểm CI environment trước: Java/Maven version, filesystem permissions, locale, timezone, case-sensitivity, network, test ports, external services, profiles và test data. Chạy `mvn -version`, đọc `failsafe-summary.xml` và individual IT XML.
+Check the CI environment first: Java/Maven versions, filesystem permissions, locale, timezone, case sensitivity, network, test ports, external services, profiles, and test data. Run `mvn -version`, inspect `failsafe-summary.xml` and individual IT XMLs.
 
-Không đổi test từ Failsafe thành Surefire chỉ để CI xanh. Chuyển phase không giải quyết nguyên nhân tích hợp.
+Never move a test from Failsafe to Surefire just to turn CI green. Changing phases does not fix integration bugs.
 
-### 30.2. JaCoCo không ghi `jacoco.exec`
+### 30.2. JaCoCo Does Not Write `jacoco.exec`
 
-Kiểm:
-- `prepare-agent` có chạy ở `initialize` không.
-- Tests được fork (`forkCount>0`) không.
-- Surefire/Failsafe `argLine` có `@{argLine}` không.
-- Có plugin/profile override argLine không.
-- Tests có bị skip không.
-- Build có dừng trước khi test JVM exit không.
-- Có nhiều parallel jobs share cùng target path không.
+Check:
+- Did `prepare-agent` run in `initialize`?
+- Are tests forked (`forkCount>0`)?
+- Do Surefire/Failsafe `argLine` entries include `@{argLine}`?
+- Is a plugin/profile overriding `argLine`?
+- Were tests skipped?
+- Did the build terminate before test JVMs exited?
+- Are parallel jobs sharing the same `target` path?
 
-Sau sửa, dùng `mvn clean verify` và kiểm data/report files. Đừng copy `.exec` từ máy khác để “chữa” mất coverage.
+After fixing, run `mvn clean verify` and check data/report files. Never copy `.exec` from another machine to "fix" missing coverage.
 
-### 30.3. Checkstyle báo lỗi cả tests nhưng local không báo
+### 30.3. Checkstyle Flags Errors in Tests That Local Did Not Report
 
-POM lab đặt `includeTestSourceDirectory=true`. Kiểm project local/CI có dùng cùng POM/profile không, file `checkstyle.xml` có được checkout không, source encoding/newline endings có khác không, Checkstyle Plugin version/ruleset có bị override không.
+The lab POM sets `includeTestSourceDirectory=true`. Verify local and CI use the same POM/profile, `checkstyle.xml` is checked out, source encoding/newline endings match, and Checkstyle Plugin version/ruleset are not overridden.
 
-### 30.4. Maven báo `No tests to run` trong Failsafe
+### 30.4. Maven Reports `No tests to run` in Failsafe
 
-Kiểm class `TaskReportIT`, JUnit Jupiter engine dependency, test compilation, plugin include patterns, `failIfNoTests`, Maven goal execution plan. Không kết luận “không có IT” từ việc tên file có `@Test` trong IDE mà chưa xem Maven convention.
+Check the `TaskReportIT` class, JUnit Jupiter engine dependency, test compilation, plugin include patterns, `failIfNoTests`, and Maven's goal execution plan. Do not assume "there are ITs" just because `@Test` appears in the IDE without checking Maven naming conventions.
 
-### 30.5. Surefire báo tests=0 sau khi đổi class names
+### 30.5. Surefire Reports `tests=0` After Renaming Classes
 
-Kiểm `*Test`, `Test*`, `*Tests`, `*TestCase`, test engine, disabled tests và Surefire includes. Xem `target/surefire-reports` từ clean run. Không bỏ `failIfNoTests` để che class discovery issue.
+Check `*Test`, `Test*`, `*Tests`, `*TestCase`, test engine, disabled tests, and Surefire `includes`. Inspect `target/surefire-reports` from a clean run. Do not remove `failIfNoTests` to mask a class discovery issue.
 
-### 30.6. Coverage fail sau khi thêm branch mới
+### 30.6. Coverage Fails After Adding a New Branch
 
-Thêm tests có assertions cho nhánh nghiệp vụ mới. Nếu branch không thể chạm do dead code, cân nhắc refactor. Nếu code generated hoặc non-testable by design, làm exception có review và reason, không tắt toàn bộ coverage gate.
+Add tests with assertions covering the new business branch. If the branch is unreachable dead code, consider refactoring. If code is generated or untestable by design, document a reviewed exception with rationale rather than disabling the entire coverage gate.
 
-### 30.7. `verify` fail ở Checkstyle nhưng tests đã pass
+### 30.7. `verify` Fails at Checkstyle Even Though Tests Passed
 
-Đây là behavior đúng: QA gate có nhiều lớp. Xem violation rule/path/line và sửa style. Không lấy “unit+IT pass” để bỏ cổng static style mà team đã chọn là required.
+This is proper behavior: QA gates are layered. Inspect the rule/path/line violation and fix style. Do not use "unit+IT passed" as an excuse to drop a required static style gate chosen by the team.
 
-### 30.8. `mvn integration-test` báo success dù IT có assertion failure
+### 30.8. `mvn integration-test` Exits 0 Despite IT Assertion Failures
 
-Đừng coi đó là bug tự động. Failsafe ghi kết quả và chờ `failsafe:verify` để báo fail, nhằm giữ cơ hội cleanup. Dùng `mvn verify` ở CI.
+Do not treat this as a bug. Failsafe records results and waits until `failsafe:verify` to fail the build so teardown can still run. Run `mvn verify` in CI.
 
-### 30.9. CI không có JaCoCo XML dù build success
+### 30.9. CI Lacks JaCoCo XML Despite `BUILD SUCCESS`
 
-Kiểm agent/report, goal execution, missing `.exec`, config skip. Bổ sung artifact existence checks. Không đánh dấu gate PASS khi không có report/data chứng minh coverage.
+Check agent/report goals, goal execution, missing `.exec`, and skip properties. Add artifact existence checks. Never mark the gate PASS without report/data proving coverage.
 
-### 30.10. Re-running Maven không thay đổi kết quả test lỗi không ổn định
+### 30.10. Re-running Maven Does Not Fix Flaky Tests
 
-Nếu một test flake, log phải chỉ rõ seed/data/inputs/resources. Cố định timezone, locale, clock abstractions, network readiness, test isolation. Retry vô hạn hoặc `-DskipITs` chỉ che vấn đề.
+When a test flakes, logs should capture seed/data/inputs/resources. Pin timezone, locale, clock abstractions, network readiness, and test isolation. Infinite retries or `-DskipITs` only mask the issue.
 
-## 31. Một checklist cho code review của POM
+## 31. POM Code Review Checklist
 
-1. POM là version 4.0.0 hợp Maven 3.9+.
-2. Java baseline là 17, Maven/JDK đều đúng.
-3. Compiler version pin và có `maven.compiler.release`.
-4. JUnit Jupiter dependency có `test` scope.
-5. Unit test tên đúng `*Test`.
-6. IT tên đúng `*IT`.
-7. Surefire version pin, có execution qua default lifecycle.
-8. Failsafe có goals `integration-test` **và** `verify`.
-9. Unit và IT không bị includes trùng nhau.
-10. `failIfNoTests` được áp hợp lý theo module.
-11. JaCoCo `prepare-agent` chạy trước tests.
-12. Surefire/Failsafe fork và `@{argLine}` giữ agent.
-13. JaCoCo data từ hai suite được thu đúng file/merge policy.
-14. `jacoco:report` bind ở `verify`.
-15. `jacoco:check` có thresholds và `haltOnFailure=true`.
-16. Checkstyle config file đã checkout và path đúng.
-17. Checkstyle dùng goal `check` chứ không chỉ report.
-18. Checkstyle thực sự fail trên violation.
-19. Enforcer chạy ở `validate`.
-20. Không có skip flags trong required CI command.
-21. CI dùng `mvn clean verify`, không chỉ `test` hoặc `package`.
-22. Không dùng `-fn`, `continue-on-error` để nuốt failures.
-23. Reports Surefire/Failsafe/JaCoCo/Checkstyle được giữ.
-24. CI xác minh reports/data không thiếu và không rỗng.
-25. Unit tests thực sự assert logic.
-26. IT test chạm ranh giới thật, không chỉ gọi cùng function unit.
-27. IT dùng test-only resources/credentials.
-28. Cleanup IT phù hợp với `post-integration-test`.
-29. JUnit fixture cô lập với `@TempDir`/ports dynamic.
-30. Không share `target`/JaCoCo exec giữa CI jobs.
-31. Coverage policy minh bạch và phù hợp domain.
-32. Không hạ threshold để che regression.
-33. Profile activation của CI đã được kiểm.
-34. Multi-module parent không áp gate sai cho aggregator không có tests.
-35. JaCoCo aggregate có module/report riêng nếu cần.
-36. Plugin versions được nâng có review và full `verify`.
-37. Quality gates có owners và cách debug.
-38. Unit/IT/style/coverage negative tests đã được thử trong sandbox.
-39. Release job phụ thuộc required verify status.
-40. Không công bố artifacts từ build chưa kiểm đủ gates.
+1. POM is version 4.0.0 compatible with Maven 3.9+.
+2. Java baseline is 17; Maven/JDK versions match.
+3. Compiler version is pinned and sets `maven.compiler.release`.
+4. JUnit Jupiter dependency is in `test` scope.
+5. Unit test classes match `*Test`.
+6. IT classes match `*IT`.
+7. Surefire version is pinned, bound via default lifecycle.
+8. Failsafe binds both `integration-test` **and** `verify` goals.
+9. Unit and IT `includes` do not overlap.
+10. `failIfNoTests` is applied appropriately per module.
+11. JaCoCo `prepare-agent` runs before tests.
+12. Surefire/Failsafe fork and preserve the agent via `@{argLine}`.
+13. JaCoCo data from both suites is collected/merged properly.
+14. `jacoco:report` is bound to `verify`.
+15. `jacoco:check` configures thresholds and `haltOnFailure=true`.
+16. Checkstyle config file is checked out at the right path.
+17. Checkstyle runs `check`, not merely report generation.
+18. Checkstyle actually fails on violations.
+19. Enforcer runs in `validate`.
+20. Required CI commands contain no skip flags.
+21. CI runs `mvn clean verify`, not just `test` or `package`.
+22. Never use `-fn` or `continue-on-error` to swallow failures.
+23. Surefire/Failsafe/JaCoCo/Checkstyle reports are retained.
+24. CI verifies reports/data are present and non-empty.
+25. Unit tests genuinely assert logic.
+26. ITs exercise real boundaries, not just calling the same unit function.
+27. ITs use test-only resources/credentials.
+28. IT cleanup aligns with `post-integration-test`.
+29. JUnit fixtures are isolated with `@TempDir`/dynamic ports.
+30. `target`/JaCoCo exec files are not shared across CI jobs.
+31. Coverage policy is transparent and suited to the domain.
+32. Thresholds are not lowered to hide regressions.
+33. CI profile activation is verified.
+34. Multi-module parents do not misapply test gates to test-free aggregators.
+35. JaCoCo aggregation uses a dedicated module/report if needed.
+36. Plugin versions are upgraded with review and full `verify`.
+37. Quality gates have owners and debugging runbooks.
+38. Negative tests for unit/IT/style/coverage were verified in a sandbox.
+39. Release jobs depend on required `verify` status.
+40. Artifacts from builds that skipped or failed gates are never published.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-Check Questions
 
-**Câu 1.** `mvn test` đã chạy integration tests của Failsafe chưa?
+**Q1.** Does `mvn test` run Failsafe's integration tests?
 
-**Đáp:** Chưa. Theo lifecycle lab, Failsafe ở các phase `integration-test` và `verify`, chạy đầy đủ bằng `mvn verify`.
+**A:** No. Under the lab lifecycle, Failsafe runs in `integration-test` and `verify`, executed completely by `mvn verify`.
 
-**Câu 2.** Vì sao Failsafe có cả hai goals?
+**Q2.** Why does Failsafe have both goals?
 
-**Đáp:** `integration-test` thực thi IT và ghi kết quả; `verify` kết luận success/failure sau cơ hội cleanup `post-integration-test`.
+**A:** `integration-test` runs ITs and records results; `verify` decides pass/fail after allowing `post-integration-test` cleanup.
 
-**Câu 3.** Chạy `mvn integration-test` là CI gate đáng tin cho IT chưa?
+**Q3.** Is running `mvn integration-test` a reliable CI gate for ITs?
 
-**Đáp:** Chưa. Lệnh không đi qua phase teardown và `failsafe:verify`.
+**A:** No. It stops before the teardown phase and `failsafe:verify`.
 
-**Câu 4.** `TaskReportTest.java` do plugin nào mặc định chạy?
+**Q4.** Which plugin runs `TaskReportTest.java` by default?
 
-**Đáp:** Surefire ở phase `test`.
+**A:** Surefire in the `test` phase.
 
-**Câu 5.** `TaskReportIT.java` do plugin nào mặc định phát hiện khi đã cấu hình execution?
+**Q5.** Which plugin discovers `TaskReportIT.java` by default once its execution is configured?
 
-**Đáp:** Failsafe ở phase `integration-test`.
+**A:** Failsafe in the `integration-test` phase.
 
-**Câu 6.** JaCoCo `prepare-agent` làm gì?
+**Q6.** What does JaCoCo `prepare-agent` do?
 
-**Đáp:** Cung cấp Java agent JVM argument cho tests, mặc định qua Maven property `argLine` đối với jar project.
+**A:** Supplies the Java agent JVM argument for tests, defaulting to the Maven property `argLine` for jar projects.
 
-**Câu 7.** Vì sao cần `@{argLine}`?
+**Q7.** Why is `@{argLine}` needed?
 
-**Đáp:** Surefire/Failsafe đánh giá property muộn khi goal chạy, nhận giá trị agent do JaCoCo thiết lập ở `initialize`.
+**A:** Surefire/Failsafe evaluate the property late when the goal runs, picking up the agent value set by JaCoCo in `initialize`.
 
-**Câu 8.** `jacoco:report` có tự fail nếu coverage 10% không?
+**Q8.** Does `jacoco:report` fail automatically if coverage is 10%?
 
-**Đáp:** Không như một threshold gate. Cần `jacoco:check` với rules/minimum và haltOnFailure.
+**A:** Not as a threshold gate. You need `jacoco:check` with rules/`minimum` and `haltOnFailure`.
 
-**Câu 9.** `LINE=0.80` và `BRANCH=0.60` là gì?
+**Q9.** What are `LINE=0.80` and `BRANCH=0.60`?
 
-**Đáp:** Ngưỡng coverage tối thiểu của bundle trong lab: 80% lines và 60% branch outcomes.
+**A:** The bundle's minimum coverage thresholds in the lab: 80% lines and 60% branch outcomes.
 
-**Câu 10.** Checkstyle XML có thể thay thế tests không?
+**Q10.** Can Checkstyle XML replace tests?
 
-**Đáp:** Không. Nó kiểm quy tắc tĩnh như imports/tabs/newline, không chứng minh runtime behavior.
+**A:** No. It checks static rules like imports/tabs/newlines, not runtime behavior.
 
-**Câu 11.** Nếu test class IT bị đổi tên thành không match, `failIfNoTests=true` giúp gì?
+**Q11.** If an IT class is renamed so it no longer matches, how does `failIfNoTests=true` help?
 
-**Đáp:** Fail nếu Failsafe không tìm thấy bất kỳ test nào; không đảm bảo mọi expected tests đều còn.
+**A:** It fails if Failsafe finds zero tests; it does not guarantee all expected tests remain.
 
-**Câu 12.** `-DskipITs` có phù hợp required `verify` không?
+**Q12.** Is `-DskipITs` appropriate for required `verify`?
 
-**Đáp:** Không, vì bỏ một phần quan trọng của cổng chất lượng.
+**A:** No, because it skips an essential part of the quality gate.
 
-**Câu 13.** Vì sao CI vẫn cần kiểm `jacoco.exec`/XML sau `verify`?
+**Q13.** Why should CI still check `jacoco.exec`/XML after `verify`?
 
-**Đáp:** Một số goals có thể skip khi thiếu data; phải chắc rằng coverage thật đã được thu và báo cáo được tạo.
+**A:** Some goals skip when data is missing; confirm real coverage was collected and reports were generated.
 
-**Câu 14.** Nếu unit fail, Checkstyle ở verify có chắc đã chạy không?
+**Q14.** If unit tests fail, did Checkstyle at `verify` definitely run?
 
-**Đáp:** Không. Maven thường dừng ở phase `test` trước khi tới `verify`.
+**A:** No. Maven normally stops at the `test` phase before reaching `verify`.
 
-**Câu 15.** Bài lab có bao nhiêu tests?
+**Q15.** How many tests does this lab contain?
 
-**Đáp:** 4 unit methods + 7 IT methods = 11 JUnit methods.
+**A:** 4 unit methods + 7 IT methods = 11 JUnit methods.
 
-**Câu 16.** IT dùng filesystem có thực sự là integration test không?
+**Q16.** Are filesystem-based ITs genuinely integration tests?
 
-**Đáp:** Có trong phạm vi đã nêu: kiểm liên kết parser/formatter với filesystem I/O. Nó không chứng minh database/HTTP integration.
+**A:** Yes within the stated scope: testing parser/formatter integration with filesystem I/O. They do not prove database/HTTP integration.
 
-**Câu 17.** `@TempDir` giải quyết điều gì?
+**Q17.** What does `@TempDir` solve?
 
-**Đáp:** Tạo thư mục tạm cô lập cho test, giảm phụ thuộc working directory và tránh tranh file của tests khác.
+**A:** Creates an isolated temporary directory per test, avoiding working directory dependence and file collisions between tests.
 
-**Câu 18.** `mvn package` tạo JAR có chứng minh Checkstyle/JaCoCo check pass không?
+**Q18.** Does `mvn package` producing a JAR prove Checkstyle/JaCoCo checks passed?
 
-**Đáp:** Không. Các cổng này đang gắn ở phase `verify`, sau `package`.
+**A:** No. Those gates are bound to `verify`, after `package`.
 
-**Câu 19.** JaCoCo BUNDLE gate trong một module có tự đại diện coverage toàn Reactor không?
+**Q19.** Does a JaCoCo BUNDLE gate in one module automatically represent full Reactor coverage?
 
-**Đáp:** Không. Cần thiết kế report-aggregate và gate tổng cho multi-module nếu muốn.
+**A:** No. You need `report-aggregate` and an aggregate gate for multi-module projects if desired.
 
-**Câu 20.** Thế nào là một `verify` gate đáng tin?
+**Q20.** What defines a trustworthy `verify` gate?
 
-**Đáp:** Các plugins thực sự được bind và thực thi, tests không bị skip, report/threshold được kiểm, build fail khi điều kiện bị vi phạm và CI yêu cầu status check trước merge/release.
+**A:** Plugins are genuinely bound and executed, tests are not skipped, reports/thresholds are checked, builds fail on violations, and CI enforces the status check before merge/release.
 
-## 33. Tài liệu tham khảo chính thức
+## 33. Official Reference Documentation
 
 - [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 - [Apache Maven Surefire Plugin — Overview](https://maven.apache.org/surefire/maven-surefire-plugin/)
@@ -1647,4 +1647,3 @@ Nếu một test flake, log phải chỉ rõ seed/data/inputs/resources. Cố đ
 - [Apache Maven Enforcer Plugin — Require Java Version](https://maven.apache.org/enforcer/enforcer-rules/requireJavaVersion.html)
 - [JUnit 5 — User Guide](https://docs.junit.org/5.11.4/user-guide/)
 - [GitHub Actions — Setup Java](https://github.com/actions/setup-java)
-

@@ -1,111 +1,111 @@
-# Kiểm tra sống, kiểm tra sẵn sàng và rủi ro khởi động lại dây chuyền
+# Liveness Checks, Readiness Checks, and Cascading Restart Risks
 
-Một tiến trình đang chạy chưa chắc có thể phục vụ request. Nó có thể bị deadlock, event loop ngừng tiến triển, pool kết nối đã cạn, dữ liệu khởi tạo chưa tải xong hoặc dependency đang quá tải. Ngược lại, một dịch vụ không kết nối được đến database trong vài giây chưa chắc cần bị khởi động lại: process có thể vẫn khỏe và chỉ cần chờ database phục hồi.
+A running process is not guaranteed to be capable of serving requests. It may be deadlocked, its event loop may have stalled, its connection pool may be exhausted, initialization data may still be loading, or a dependency may be overloaded. Conversely, a service unable to reach a database for a few seconds does not necessarily need to be restarted: the process may still be healthy and simply waiting for the database to recover.
 
-Hệ thống vận hành thường dùng ba loại probe để phân biệt các trạng thái:
+Operational systems typically use three probe types to distinguish these states:
 
-- **Liveness (kiểm tra sống):** tiến trình có còn tiến triển đủ để tiếp tục chạy không? Nếu không, restart có khả năng khôi phục nó không?
-- **Readiness (kiểm tra sẵn sàng):** instance hiện có thể nhận thêm request mới một cách an toàn không?
-- **Startup (kiểm tra khởi động):** ứng dụng đã hoàn tất giai đoạn khởi tạo ban đầu chưa?
+- **Liveness:** is the process still making enough progress to keep running? If not, is a restart likely to recover it?
+- **Readiness:** can this instance safely accept new requests right now?
+- **Startup:** has the application completed its initial startup phase?
 
-Thiết kế sai có thể biến một sự cố nhỏ thành **cascading failure**. Ví dụ, database chậm làm health check thất bại trên mọi instance; bộ điều phối restart tất cả cùng lúc; các instance khởi động lại đồng loạt tạo connection storm, cache lạnh và tải tăng thêm lên database. Vì vậy, health check phải phản ánh đúng trạng thái cần điều khiển, còn restart cần có giới hạn và thời gian phục hồi.
+Poor design can turn a minor blip into a **cascading failure**. For example, a slow database causes health checks to fail across every instance; the orchestrator restarts them all at once; simultaneous startups create a connection storm, cold caches, and even heavier load on the database. Therefore, health checks must reflect the exact condition meant to be controlled, and restarts need bounds and recovery pacing.
 
-Trong module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, bài học này kết nối chịu lỗi, tiến trình, mạng và độ tin cậy dịch vụ. Ta sẽ phân biệt liveness/readiness/startup, thiết kế probe có timeout và ngưỡng hợp lý, hiểu failure detector và false positive, áp dụng vào Kubernetes/systemd, quản lý restart loop, graceful shutdown, circuit breaker và bulkhead, rồi diễn tập các tình huống có nguy cơ khởi động lại dây chuyền.
+In the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, this lesson connects fault tolerance, processes, networking, and service reliability. We will distinguish liveness/readiness/startup, design probes with sensible timeouts and thresholds, understand failure detectors and false positives, apply them to Kubernetes/systemd, manage restart loops, graceful shutdown, circuit breakers, and bulkheads, and drill scenarios risking cascading restarts.
 
-## 1. Process đang chạy không đồng nghĩa service đang khỏe
+## 1. A running process does not mean a healthy service
 
-Một process có PID và vẫn tiêu thụ CPU/RAM có thể ở nhiều trạng thái:
+A process with a PID consuming CPU and RAM can be in many different states:
 
-- Đang xử lý request bình thường.
-- Đang chờ I/O hoặc chờ một dependency.
-- Bị deadlock và không còn xử lý công việc.
-- Event loop bị chặn bởi một thao tác đồng bộ lâu.
-- Thread pool đã hết worker.
-- Queue nội bộ đầy và không thể nhận thêm dữ liệu.
-- Đang khởi tạo cấu hình, cache hoặc kết nối.
-- Đã mất kết nối đến một dịch vụ bắt buộc.
-- Vẫn phục vụ được một phần chức năng nhưng một số chức năng bị suy giảm.
+- Processing requests normally.
+- Waiting on I/O or waiting on a dependency.
+- Deadlocked and no longer processing work.
+- Event loop blocked by a long synchronous operation.
+- Thread pool out of workers.
+- Internal queue full and unable to accept more items.
+- Initializing configuration, caches, or connections.
+- Disconnected from a mandatory service.
+- Still serving partial features while some features are degraded.
 
-Một phép kiểm tra chỉ xác nhận process trả lời HTTP hoặc mở được TCP port chưa chắc phản ánh khả năng xử lý nghiệp vụ. Ngược lại, nếu health check đòi hỏi mọi dependency đều hoàn hảo, một lỗi bên ngoài có thể làm mọi instance bị đánh dấu không khỏe dù chúng vẫn phục vụ được các request khác.
+A check that merely verifies the process answers HTTP or opens a TCP port may fail to reflect business-processing capability. Conversely, if a health check requires every single dependency to be perfect, an external hiccup can mark every instance unhealthy even though they could still serve other requests.
 
-Trước khi chọn probe, cần xác định chính xác câu hỏi mà probe sẽ trả lời và hành động nào sẽ được thực hiện khi probe thất bại.
+Before selecting a probe, determine precisely what question the probe answers and what action triggers when it fails.
 
-## 2. Liveness: tiến trình còn khả năng tiến triển?
+## 2. Liveness: is the process still making progress?
 
-Liveness kiểm tra xem process có còn ở trạng thái mà restart có thể giúp phục hồi hay không.
+Liveness checks whether the process remains in a state where restarting might recover it.
 
-Các dấu hiệu có thể kiểm tra:
+Signals worth checking:
 
-- Main loop hoặc event loop còn tiến triển.
-- Worker thread quan trọng không bị treo vô hạn.
-- Process không rơi vào trạng thái lỗi nội bộ không thể tự phục hồi.
-- Một watchdog heartbeat được cập nhật trong lúc công việc chính còn tiến triển.
-- Runtime có thể trả lời probe trong thời gian giới hạn.
+- Main loop or event loop continues advancing.
+- Critical worker threads are not hung indefinitely.
+- Process has not entered an unrecoverable internal error state.
+- A watchdog heartbeat updates while main work progresses.
+- Runtime can respond to the probe within a bounded time.
 
-Liveness nên tập trung vào tình trạng nội bộ của process. Một lỗi tạm thời ở database hoặc API bên ngoài thường không đủ để kết luận process đã chết.
+Liveness should focus on internal process health. A temporary outage in an external database or API is usually not sufficient reason to conclude the process itself is dead.
 
-### Khi nào restart có ích?
+### When does restarting help?
 
-Restart có thể hữu ích nếu:
+Restarting can help when:
 
-- Process bị deadlock hoặc internal state không thể phục hồi.
-- Event loop chính bị treo.
-- Một tài nguyên nội bộ bị rò rỉ hoặc hỏng và không có cơ chế tự sửa.
-- Process rơi vào trạng thái không thể phục vụ bất kỳ request nào dù dependency đã hoạt động.
+- The process is deadlocked or stuck in an unrecoverable internal state.
+- The main event loop is hung.
+- An internal resource is leaked or corrupted with no self-healing path.
+- The process enters a state unable to serve any requests even though dependencies are healthy.
 
-Restart ít có ích hoặc có thể gây hại nếu nguyên nhân nằm ngoài process, chẳng hạn database đang quá tải, DNS lỗi hoặc mạng bị partition. Restart nhiều client chỉ tạo thêm tải và làm mất trạng thái cache/kết nối còn dùng được.
+Restarting rarely helps—and often hurts—when the cause lies outside the process, such as an overloaded database, broken DNS, or a network partition. Restarting clients only creates extra load and discards usable caches and connections.
 
-## 3. Readiness: instance có thể nhận request mới không?
+## 3. Readiness: can the instance accept new requests?
 
-Readiness kiểm tra khả năng phục vụ tại thời điểm hiện tại. Instance có thể sống nhưng chưa sẵn sàng:
+Readiness checks current serving capability. An instance can be alive yet not ready:
 
-- Ứng dụng vẫn đang tải cấu hình hoặc dữ liệu khởi tạo.
-- Connection pool chưa tạo được số kết nối tối thiểu.
-- Replica database chưa bắt kịp mốc dữ liệu cần thiết.
-- Queue nội bộ đã chạm giới hạn và instance cần giảm tải.
-- Một dependency bắt buộc cho endpoint chính đang không sẵn sàng.
-- Instance đang drain để shutdown hoặc bảo trì.
+- Still loading configuration or startup data.
+- Connection pool has not yet established its minimum connections.
+- Database replica has not caught up to the required data point.
+- Internal queue hit its cap and the instance needs backpressure.
+- A mandatory dependency for core endpoints is unavailable.
+- Instance is draining for shutdown or maintenance.
 
-Khi readiness thất bại, bộ điều phối hoặc service discovery thường ngừng gửi request mới đến instance đó. Process tiếp tục chạy để có thể phục hồi và trở lại ready.
+When readiness fails, the orchestrator or service discovery typically stops routing new requests to that instance. The process keeps running so it can recover and become ready again.
 
-Readiness không nhất thiết có nghĩa toàn bộ chức năng đều hoạt động. Nếu service hỗ trợ chế độ degraded, có thể vẫn nhận các request không phụ thuộc vào thành phần đang lỗi. Khi đó, readiness policy cần phản ánh loại request mà instance có thể phục vụ và cách router chọn endpoint.
+Readiness does not necessarily require every feature to work. If the service supports degraded mode, it may still accept requests independent of the failing component. In that case, readiness policy should reflect which request types the instance can serve and how routers select endpoints.
 
-## 4. Startup: ứng dụng đã khởi tạo xong chưa?
+## 4. Startup: has the application finished initializing?
 
-Startup probe dành cho ứng dụng có thời gian khởi tạo dài hoặc biến động:
+Startup probes target applications with long or variable initialization times:
 
-- Đọc cấu hình lớn.
-- Warm cache.
-- Replay journal hoặc WAL.
-- Nạp model hoặc dữ liệu vào RAM.
-- Chờ schema migration hoặc service discovery.
-- Khởi tạo JIT/runtime.
+- Reading large configurations.
+- Warming caches.
+- Replaying journals or WALs.
+- Loading models or datasets into RAM.
+- Waiting on schema migrations or service discovery.
+- JIT/runtime warm-up.
 
-Nếu liveness được bật quá sớm, một ứng dụng khởi động chậm nhưng bình thường có thể bị restart liên tục trước khi hoàn tất startup.
+If liveness activates too early, a slow-but-normal starting application can be restarted repeatedly before finishing initialization.
 
-Startup probe cho phép dành một khoảng thời gian khởi tạo riêng. Trong Kubernetes, khi startupProbe được cấu hình, liveness và readiness probe chưa được thực hiện cho container cho đến khi startup probe thành công. Nếu startup probe thất bại vượt ngưỡng, container bị restart theo cơ chế của kubelet.
+Startup probes grant a dedicated initialization window. In Kubernetes, when `startupProbe` is configured, liveness and readiness probes do not execute for the container until the startup probe succeeds. If the startup probe fails past its threshold, kubelet restarts the container.
 
-## 5. So sánh ba loại probe
+## 5. Comparing the three probe types
 
-| Probe | Câu hỏi | Khi thất bại thường dẫn đến | Không nên dùng để |
+| Probe | Question | Failure typically leads to | Should not be used to |
 |---|---|---|---|
-| Startup | Khởi tạo ban đầu đã hoàn tất? | Restart sau khi vượt ngưỡng startup failure | Đo chất lượng từng request sau startup |
-| Liveness | Process còn tiến triển? | Restart container/process theo supervisor | Theo dõi mọi dependency bên ngoài |
-| Readiness | Instance có nhận request mới được? | Đánh dấu không sẵn sàng, ngừng route traffic mới | Tự động restart process |
+| Startup | Has initial startup finished? | Restart after exceeding startup failure threshold | Measure per-request quality post-startup |
+| Liveness | Is the process still progressing? | Supervisor restarts container/process | Monitor every external dependency |
+| Readiness | Can the instance take new requests? | Marked unready; stop routing new traffic | Automatically restart the process |
 
-Một service có thể cần cả ba probe. Một chương trình nhỏ khởi động nhanh và ít trạng thái có thể chỉ cần readiness/liveness đơn giản. Chọn probe theo hành vi ứng dụng, không thêm probe chỉ vì framework có sẵn template.
+A service may need all three probes. A small, stateless program that starts fast might only need simple readiness/liveness. Choose probes based on application behavior rather than blindly copying framework templates.
 
-## 6. Health endpoint: liveness và readiness nên tách riêng
+## 6. Health endpoints: separate liveness and readiness
 
-Một thiết kế HTTP phổ biến dùng endpoint riêng:
+A common HTTP design uses distinct endpoints:
 
-- /livez: kiểm tra process còn tiến triển.
-- /readyz: kiểm tra điều kiện nhận traffic.
-- /startupz: kiểm tra hoàn tất khởi tạo.
+- `/livez`: checks whether the process is still making progress.
+- `/readyz`: checks conditions for accepting traffic.
+- `/startupz`: checks startup completion.
 
-Tên endpoint chỉ là quy ước; framework hoặc nền tảng có thể dùng tên khác.
+Endpoint names are conventions; frameworks or platforms may use other paths.
 
-Ví dụ phản hồi:
+Example responses:
 
 ~~~http
 GET /livez
@@ -123,130 +123,130 @@ Content-Type: application/json
 {"status":"not_ready","reason":"draining"}
 ~~~
 
-Health endpoint nên:
+Health endpoints should:
 
-- Trả lời nhanh và có timeout rõ ràng.
-- Không tạo tải lớn hoặc thực hiện truy vấn nặng.
-- Không trả secret, connection string hoặc dữ liệu nhạy cảm.
-- Dùng status code nhất quán.
-- Ghi metric và log khi trạng thái thay đổi.
-- Không phụ thuộc chính xác vào một đồng hồ hoặc một node bên ngoài nếu không cần.
+- Respond quickly with clear timeouts.
+- Avoid creating heavy load or running expensive queries.
+- Never expose secrets, connection strings, or sensitive data.
+- Use consistent status codes.
+- Emit metrics and logs on state transitions.
+- Avoid strict dependence on external clocks or external nodes unless necessary.
 
-Không nên để health endpoint thực hiện cùng một truy vấn database nặng mỗi giây từ mọi replica. Khi database chậm, chính health check có thể làm tải tăng thêm.
+Do not let a health endpoint run the same heavy database query every second from every replica. When the database slows down, the health checks themselves add even more load.
 
-## 7. Shallow probe và deep probe
+## 7. Shallow probes vs. deep probes
 
-**Shallow probe** kiểm tra tín hiệu cục bộ, nhanh:
+A **shallow probe** checks fast, local signals:
 
-- Process trả lời được.
-- Event loop xử lý được callback probe.
-- Worker pool còn khả năng nhận việc.
-- Server socket đang hoạt động.
+- Process responds.
+- Event loop executes probe callback.
+- Worker pool can accept work.
+- Server socket is active.
 
-**Deep probe** kiểm tra thêm các dependency hoặc chức năng:
+A **deep probe** additionally checks dependencies or features:
 
-- Database có thể thực hiện truy vấn.
-- Broker có thể publish/consume.
-- Object storage có thể truy cập.
-- Replica đã bắt kịp.
-- Một thao tác nghiệp vụ nhỏ có thể hoàn tất.
+- Database can run a query.
+- Broker can publish/consume.
+- Object storage is reachable.
+- Replica has caught up.
+- A small business workflow completes.
 
-Deep probe có thể giúp xác định readiness của một chức năng, nhưng dễ tạo coupling giữa service và dependency. Cần giới hạn phạm vi: chỉ kiểm tra dependency thực sự cần để nhận loại request đang được route đến instance.
+Deep probes can help determine feature readiness, but easily introduce tight coupling between service and dependencies. Keep scope tight: check only dependencies strictly required to handle the traffic routed to that instance.
 
-Một endpoint /livez thường nên shallow. /readyz có thể bao gồm các điều kiện dependency quan trọng nhưng phải tránh biến một lỗi ngoài hệ thống thành lý do restart toàn bộ process.
+A `/livez` endpoint should normally be shallow. `/readyz` can include critical dependency conditions while avoiding turning external outages into triggers that restart the entire process.
 
-## 8. Kiểm tra dependency: cần phân biệt sống và sẵn sàng
+## 8. Dependency checks: separate alive from ready
 
-Giả sử service A cần database D:
+Suppose service A requires database D:
 
-- Nếu D tạm thời không truy cập được, process A có thể vẫn chạy tốt và tự kết nối lại.
-- A có thể không sẵn sàng cho endpoint cần D.
-- A vẫn có thể phục vụ endpoint đọc cache hoặc status không cần D.
-- Nếu D phục hồi, A có thể trở lại ready mà không cần restart.
+- If D is temporarily unreachable, process A may still be running fine and able to reconnect automatically.
+- A may not be ready for endpoints requiring D.
+- A can still serve cache-read or status endpoints that do not need D.
+- When D recovers, A can return to ready without restarting.
 
-Do đó, việc dependency thất bại thường nên ảnh hưởng readiness hoặc trạng thái degraded thay vì liveness.
+Therefore, dependency failures should generally affect readiness or degraded state rather than liveness.
 
-Nếu service không thể phục vụ bất kỳ request nào khi D lỗi, readiness có thể chuyển false. Nhưng cần đánh giá tác động khi mọi replica cùng chuyển false: load balancer có thể không còn endpoint; client retry có thể dồn vào một vùng khác; sự cố có thể lan rộng.
+If a service cannot handle any requests when D fails, readiness can switch to false. Still, evaluate what happens if every replica goes not-ready together: load balancers may have zero endpoints left; client retries may flood another region; outages can spread.
 
-### Dependency không quan trọng
+### Non-critical dependencies
 
-Một dịch vụ gửi email có thể phụ thuộc hệ thống analytics để ghi metric. Analytics lỗi không nên làm dịch vụ gửi email mất readiness nếu chức năng gửi vẫn hoạt động an toàn. Chỉ các dependency nằm trên critical path của request mới nên ảnh hưởng readiness tương ứng.
+An email-sending service might depend on an analytics system to record metrics. Analytics failing should not strip readiness from the email service if sending continues safely. Only dependencies on the request's critical path should affect its corresponding readiness.
 
-## 9. Failure detector và false positive
+## 9. Failure detectors and false positives
 
-Probe không thể luôn phân biệt process chết với process chỉ phản hồi chậm. Timeout có thể xảy ra vì:
+Probes cannot always distinguish a dead process from a merely slow process. Timeouts can happen due to:
 
-- CPU bị tranh chấp.
-- Garbage collection pause.
-- Disk I/O chậm.
-- Scheduler trì hoãn thread.
-- Network packet loss hoặc congestion.
-- DNS hoặc TLS handshake bị chậm.
-- Host đang chịu memory pressure.
+- CPU contention.
+- Garbage collection pauses.
+- Slow disk I/O.
+- OS scheduler delaying threads.
+- Network packet loss or congestion.
+- Slow DNS or TLS handshakes.
+- Host memory pressure.
 
-Đánh dấu một node lỗi khi nó chỉ chậm là **false positive**. Nếu nhiều probe cùng timeout trong một đợt tải cao, bộ điều phối có thể loại bỏ hoặc restart thêm instance, làm capacity giảm đúng lúc hệ thống cần capacity nhất.
+Marking a node failed when it is merely slow is a **false positive**. If many probes time out together during a load spike, the orchestrator may pull or restart instances, shrinking capacity right when the system needs capacity most.
 
-Failure detector vì vậy nên được xem là bộ ước lượng trạng thái dựa trên timeout, heartbeat và ngưỡng, không phải bằng chứng tuyệt đối rằng máy đã chết.
+Failure detectors should therefore be viewed as state estimators based on timeouts, heartbeats, and thresholds—not absolute proof that a machine died.
 
-## 10. Timeout, period và failure threshold
+## 10. Timeout, period, and failure threshold
 
-Một probe thường có các tham số:
+A probe typically has these parameters:
 
-- **Period/interval:** khoảng cách giữa hai lần kiểm tra.
-- **Timeout:** thời gian tối đa chờ phản hồi.
-- **Failure threshold:** số lần thất bại liên tiếp trước khi đổi trạng thái.
-- **Success threshold:** số lần thành công cần có để phục hồi trạng thái (tùy loại probe/nền tảng).
-- **Initial delay/startup grace:** khoảng thời gian trì hoãn hoặc dành cho startup.
+- **Period / interval:** time between checks.
+- **Timeout:** maximum wait time for a response.
+- **Failure threshold:** consecutive failures before changing state.
+- **Success threshold:** consecutive successes needed to restore state (varies by probe/platform).
+- **Initial delay / startup grace:** delay or dedicated startup period.
 
-Nếu timeout quá ngắn, tải cao hoặc jitter mạng dễ tạo false positive. Nếu timeout quá dài, phát hiện lỗi thật bị chậm.
+If timeout is too short, high load or network jitter triggers false positives. If timeout is too long, real failure detection lags.
 
-Thời gian phát hiện gần đúng có thể được ước lượng từ interval, timeout và failure threshold, nhưng chi tiết phụ thuộc thời điểm probe, cách nền tảng tính lần thất bại và probe có chạy chồng lấp hay không. Không nên lấy một công thức giản lược làm cam kết thời gian chính xác.
+Approximate detection time can be estimated from interval, timeout, and failure threshold, though exact timing depends on probe scheduling, how the platform counts failures, and whether checks overlap. Do not treat a simplified formula as an exact timing SLA.
 
-### Chọn ngưỡng
+### Choosing thresholds
 
-- Dựa trên latency bình thường ở percentile cao, không chỉ latency trung bình.
-- Đo trong điều kiện CPU, memory và network tải cao.
-- Dùng timeout nhỏ hơn deadline request nhưng đủ rộng cho probe.
-- Tránh probe chạy thường xuyên hơn khả năng xử lý của endpoint.
-- Dùng ngưỡng phục hồi để tránh trạng thái flapping.
-- Kiểm thử startup duration ở cold start và sau khi node chịu tải.
+- Base them on high-percentile normal latency, not just average latency.
+- Measure under high CPU, memory, and network load.
+- Use a probe timeout shorter than request deadlines yet generous enough for the probe.
+- Avoid running probes more frequently than the endpoint can handle.
+- Use recovery thresholds to prevent state flapping.
+- Test startup duration on cold starts and under loaded nodes.
 
-## 11. Flapping: trạng thái liên tục đổi qua lại
+## 11. Flapping: state oscillating back and forth
 
-Một instance có thể chuyển ready/not-ready liên tục khi queue depth dao động quanh ngưỡng hoặc dependency chập chờn. Đây là **health flapping**.
+An instance can flip repeatedly between ready and not-ready when queue depth hovers near a threshold or a dependency flickers. This is **health flapping**.
 
-Hậu quả:
+Consequences:
 
-- Router liên tục thêm/bớt endpoint.
-- Connection pool và client phải reconnect nhiều.
-- Tải dồn sang các instance còn lại.
-- Metrics và alert trở nên nhiễu.
-- Một instance vừa phục hồi lại nhận quá nhiều traffic ngay lập tức.
+- Routers continually add and remove endpoints.
+- Connection pools and clients reconnect repeatedly.
+- Traffic piles onto remaining instances.
+- Metrics and alerts become noisy.
+- A newly recovered instance immediately gets slammed with traffic.
 
-Có thể giảm flapping bằng:
+Flapping can be dampened with:
 
-- High/low watermark hoặc hysteresis.
-- Nhiều lần thành công liên tiếp trước khi ready lại.
-- Thời gian ổn định tối thiểu.
-- Giới hạn tốc độ thay đổi trạng thái.
-- Readiness có xét queue age và in-flight capacity thay vì một sample đơn lẻ.
+- High/low watermarks or hysteresis.
+- Requiring multiple consecutive successes before becoming ready again.
+- Minimum stabilization windows.
+- Rate-limiting state transitions.
+- Readiness factoring in queue age and in-flight capacity instead of a single sample.
 
-## 12. Kubernetes: livenessProbe, readinessProbe và startupProbe
+## 12. Kubernetes: livenessProbe, readinessProbe, and startupProbe
 
-Kubernetes hỗ trợ ba probe chính trong cấu hình container:
+Kubernetes supports three primary probes in container specs:
 
-- livenessProbe: khi thất bại liên tiếp vượt failureThreshold, kubelet restart container.
-- readinessProbe: khi thất bại, container được đánh dấu not ready; Pod không được xem là Ready và endpoint controller/service routing sẽ ngừng chọn endpoint đó sau khi trạng thái được cập nhật.
-- startupProbe: bảo vệ thời gian khởi động; liveness/readiness chưa chạy cho đến khi startup probe thành công.
+- `livenessProbe`: when consecutive failures exceed `failureThreshold`, kubelet restarts the container.
+- `readinessProbe`: when failing, the container is marked not ready; the Pod is not considered Ready and endpoint controllers/service routing stop picking it once endpoints update.
+- `startupProbe`: protects startup time; liveness/readiness do not run until the startup probe succeeds.
 
-Các kiểu probe thường gặp:
+Common probe handlers:
 
 - HTTP GET.
 - TCP socket.
-- Exec command trong container.
-- gRPC health checking trên nền tảng hỗ trợ.
+- Exec command inside the container.
+- gRPC health checking on supported platforms.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~yaml
 containers:
@@ -277,39 +277,39 @@ containers:
       failureThreshold: 2
 ~~~
 
-Các giá trị chỉ là ví dụ, không phải cấu hình khuyến nghị chung. Cần điều chỉnh theo startup time, latency, loại workload và số replica. failureThreshold của liveness/startup và readiness có semantics riêng; ví dụ không thay thế tài liệu phiên bản Kubernetes đang triển khai.
+These values are illustrative only, not universal recommendations. Tune them for startup duration, latency, workload type, and replica count. `failureThreshold` has distinct semantics across liveness/startup vs. readiness; examples do not replace documentation for your deployed Kubernetes version.
 
-### Một số điểm cần nhớ
+### Key points to remember
 
-- Liveness failure dẫn đến restart container, không nhất thiết tạo một Pod mới ngay lập tức.
-- Readiness failure không restart container.
-- Startup probe giúp tránh liveness restart ứng dụng đang khởi tạo hợp lệ.
-- Probe endpoint phải lắng nghe đúng interface/port mà kubelet có thể truy cập.
-- Probe exec tiêu tốn process creation và tài nguyên; không nên dùng lệnh nặng.
-- Nhiều Pod cùng probe một dependency có thể tạo tải kiểm tra đáng kể.
+- Liveness failure restarts the container, not necessarily spinning up a brand-new Pod immediately.
+- Readiness failure does not restart the container.
+- Startup probes prevent liveness from restarting applications legitimately still starting.
+- Probe endpoints must listen on an interface/port reachable by kubelet.
+- Exec probes incur process-creation overhead; avoid heavy commands.
+- Many Pods probing one dependency together can generate substantial probe load.
 
-## 13. Readiness và Service endpoints
+## 13. Readiness and Service endpoints
 
-Khi Pod chuyển not ready, Kubernetes cập nhật trạng thái endpoint để Service không chọn Pod đó cho traffic mới theo cơ chế endpoint controller và data plane. Việc lan truyền có thể mất một khoảng thời gian; kết nối đang tồn tại không nhất thiết bị đóng ngay.
+When a Pod turns not ready, Kubernetes updates endpoint status so Services stop selecting that Pod for new traffic per the endpoint controller and data plane. Propagation takes time; existing open connections are not automatically severed immediately.
 
-Readiness không tự xử lý mọi request đang bay. Ứng dụng vẫn cần:
+Readiness alone does not handle all in-flight requests. The application still must:
 
-- Dừng nhận request mới khi shutdown.
-- Hoàn tất hoặc hủy request đang xử lý theo deadline.
-- Đóng listener hoặc ngừng accept theo trình tự.
-- Đảm bảo client retry có backoff.
+- Stop accepting new requests during shutdown.
+- Complete or cancel in-flight requests within deadlines.
+- Close listeners or stop accepting in order.
+- Ensure client retries use backoff.
 
-Nếu tất cả Pod cùng not-ready do một dependency chung, Service có thể không còn endpoint. Đây có thể là hành vi mong muốn để fail fast, nhưng cũng có thể làm toàn bộ dịch vụ ngừng phục vụ. Cần cân nhắc khả năng degraded mode và policy fallback.
+If every Pod turns not-ready due to a shared dependency, the Service may have zero endpoints. That may be desired to fail fast, or it may bring the whole service down. Weigh degraded mode and fallback policies carefully.
 
-## 14. systemd watchdog và supervisor
+## 14. systemd watchdogs and supervisors
 
-Không chỉ container orchestrator mới dùng health monitoring. Process supervisor như systemd có thể theo dõi service thông qua watchdog:
+Container orchestrators are not the only tools monitoring health. Process supervisors like systemd can watch services via a watchdog:
 
-- Service gửi heartbeat định kỳ theo giao thức notify/watchdog.
-- Nếu heartbeat không đến trong khoảng cấu hình, systemd có thể xem service bị treo và thực hiện action như restart theo cấu hình.
-- Watchdog heartbeat nên được phát ra khi phần xử lý quan trọng thực sự tiến triển.
+- The service sends periodic heartbeats over the notify/watchdog protocol.
+- If a heartbeat misses the configured window, systemd treats the service as hung and performs configured actions such as restarting.
+- Watchdog heartbeats should be emitted only when critical processing actually makes progress.
 
-Ví dụ cấu hình khái quát:
+Conceptual configuration example:
 
 ~~~ini
 [Service]
@@ -319,22 +319,22 @@ Restart=on-failure
 RestartSec=5s
 ~~~
 
-Đây là cấu hình minh họa; service cần hỗ trợ systemd notification và gửi watchdog keep-alive đúng giao thức. Nếu timer thread riêng vẫn gửi heartbeat trong khi worker chính deadlock, watchdog có thể báo khỏe sai. Heartbeat nên phản ánh progress của thành phần cần bảo vệ.
+This is an illustrative config; the service must implement systemd notifications and send watchdog keep-alives per protocol. If a separate timer thread keeps firing heartbeats while the main worker is deadlocked, the watchdog will report healthy falsely. Heartbeats must reflect progress of the component being protected.
 
-## 15. Watchdog heartbeat và progress signal
+## 15. Watchdog heartbeats and progress signals
 
-Một heartbeat đơn giản có thể chỉ chứng minh process còn chạy. Một **progress signal** mạnh hơn gắn với tiến triển của công việc:
+A simple heartbeat may prove only that the process is still running. A stronger **progress signal** ties directly to work advancing:
 
-- Consumer hoàn tất hoặc nhận được một đơn vị công việc trong thời gian hợp lý.
-- Event loop xử lý được callback đã xếp.
-- Scheduler tick hoặc worker generation counter tiếp tục tăng.
-- Một state machine chuyển qua các checkpoint hợp lệ.
+- Consumer completes or receives a unit of work within a reasonable window.
+- Event loop executes queued callbacks.
+- Scheduler tick or worker generation counter keeps incrementing.
+- A state machine advances through valid checkpoints.
 
-Không nên yêu cầu mọi workload luôn có tiến triển liên tục: ứng dụng idle có thể không có request. Có thể dùng heartbeat của event loop hoặc kiểm tra khả năng thực hiện một tác vụ nội bộ nhẹ thay vì đòi hỏi business transaction luôn chạy.
+Do not demand continuous business throughput: an idle application might receive zero requests. Use event-loop heartbeats or lightweight internal task execution rather than requiring constant business transactions.
 
-## 16. Liveness check không nên gọi sâu mọi dependency
+## 16. Liveness checks should not deeply call every dependency
 
-Một anti-pattern phổ biến:
+A common anti-pattern:
 
 ~~~text
 /livez:
@@ -345,379 +345,379 @@ Một anti-pattern phổ biến:
   -> return 200 only if all succeed
 ~~~
 
-Nếu database ngừng hoạt động, mọi instance có thể fail liveness và restart. Khi database phục hồi, tất cả instance đồng loạt tạo connection mới và tải warm-up.
+If the database goes down, every instance fails liveness and restarts. When the database recovers, every instance simultaneously opens fresh connections and warm-up traffic.
 
-Liveness nên trả lời: “process này có bị treo đến mức restart có thể giúp không?” Dependency readiness nên được đánh giá riêng và chỉ ảnh hưởng route/feature liên quan.
+Liveness should answer: "Is this process stuck enough that restarting could help?" Dependency readiness should be assessed separately and affect only the relevant routes/features.
 
-## 17. Deep readiness có thể làm giảm capacity toàn cụm
+## 17. Deep readiness can strip cluster-wide capacity
 
-Giả sử service có 10 replica, tất cả dùng chung database. Database chậm nên readiness probe của 10 replica cùng thất bại:
+Suppose a service has 10 replicas sharing one database. The database slows down, causing readiness probes across all 10 replicas to fail together:
 
-1. Router loại 10 replica khỏi endpoint pool.
-2. Client nhận lỗi và retry sang vùng hoặc service khác.
-3. Một số replica chưa bị loại tiếp nhận lượng traffic tăng.
-4. Queue và connection pool ở các replica còn lại đầy.
-5. Các probe khác cũng timeout.
+1. Router removes all 10 replicas from the endpoint pool.
+2. Clients receive errors and retry against another region or service.
+3. Replicas not yet pulled absorb surging traffic.
+4. Queues and connection pools on remaining replicas fill up.
+5. Other probes also time out.
 
-Readiness đã phản ánh đúng dependency không khỏe nhưng hành động loại tất cả instance có thể làm hệ thống tệ hơn. Cần quyết định có nên:
+Readiness accurately reflected an unhealthy dependency, yet removing every instance can make the system worse. Decide whether to:
 
-- Giữ một phần replica ready để trả lỗi nhanh hoặc phục vụ chức năng không phụ thuộc DB.
-- Giới hạn concurrency và load shedding ở ứng dụng.
-- Dùng endpoint riêng cho các nhóm chức năng.
-- Giữ readiness true nhưng trả lỗi theo từng request nếu service có thể tự bảo vệ.
+- Keep some replicas ready to fail fast or serve features independent of the DB.
+- Enforce concurrency limits and load shedding inside the app.
+- Expose separate endpoints for separate feature groups.
+- Keep readiness true while rejecting per request if the service can protect itself.
 
-Readiness policy phải gắn với hành vi router và khả năng degraded của ứng dụng.
+Readiness policies must align with router behavior and application degradation capabilities.
 
-## 18. Restart loop và CrashLoopBackOff
+## 18. Restart loops and CrashLoopBackOff
 
-Restart loop xảy ra khi một process/container khởi động rồi thất bại lặp đi lặp lại. Nguyên nhân có thể là:
+A restart loop occurs when a process/container starts and fails repeatedly. Causes include:
 
-- Lỗi cấu hình hoặc secret.
-- Dependency chưa sẵn sàng.
-- Migration hoặc startup task thất bại.
-- OOM kill.
-- Liveness probe quá nhạy.
-- Crash do bug hoặc dữ liệu đầu vào.
-- Quyền file hoặc mount sai.
+- Bad configuration or missing secrets.
+- Unavailable dependencies.
+- Failed migrations or startup tasks.
+- OOM kills.
+- Overly aggressive liveness probes.
+- Crashes from bugs or malformed inputs.
+- Wrong file permissions or broken mounts.
 
-Restart không sửa được cấu hình sai hay dependency chưa phục hồi. Nếu supervisor restart liên tục, nó có thể tạo tải và log rất lớn.
+Restarting cannot fix bad configuration or downed dependencies. If a supervisor restarts continuously, it generates heavy load and massive logs.
 
-Kubernetes dùng trạng thái backoff như CrashLoopBackOff để giãn khoảng chờ giữa các lần restart liên tiếp. Các supervisor khác có thể hỗ trợ RestartSec, start limit hoặc cơ chế tương tự.
+Kubernetes uses backoff states like `CrashLoopBackOff` to space out consecutive restarts. Other supervisors support `RestartSec`, start limits, or similar controls.
 
-## 19. Exponential backoff và jitter khi restart/retry
+## 19. Exponential backoff and jitter for restarts/retries
 
-Nếu nhiều instance restart cùng lúc và cùng chờ một khoảng cố định, chúng có thể khởi động lại đồng loạt. **Exponential backoff** tăng dần khoảng chờ sau mỗi lần thất bại:
+If many instances restart together and wait a fixed duration, they boot back up in lockstep. **Exponential backoff** progressively lengthens wait times after consecutive failures:
 
 \[
 t_n=\min(t_{\max},t_0\cdot 2^n)
 \]
 
-Trong đó \(t_0\) là thời gian chờ ban đầu, \(t_{\max}\) là giới hạn tối đa và n là số lần thất bại liên tiếp. Công thức là mô hình minh họa; hệ thống thực tế có thể dùng hệ số và giới hạn khác.
+Where \(t_0\) is the initial wait, \(t_{\max}\) is the maximum cap, and `n` is consecutive failure count. This formula is an illustrative model; real systems may use different multipliers and caps.
 
-**Jitter** thêm độ ngẫu nhiên vào thời gian chờ để các instance không đồng bộ lại cùng thời điểm:
+**Jitter** adds randomness to wait times so instances do not resynchronize at the same instant:
 
 \[
 t'_n \sim U(a_n,b_n)
 \]
 
-Backoff giúp dependency có thời gian phục hồi; jitter giảm synchronized retry/restart. Cần có reset policy khi service đã chạy ổn định đủ lâu để không giữ backoff lớn mãi sau một lỗi ngắn.
+Backoff gives dependencies breathing room to recover; jitter dampens synchronized retries/restarts. A reset policy is needed once a service runs stably long enough so a brief past glitch does not keep backoff huge forever.
 
-## 20. Restart storm và cascading restart
+## 20. Restart storms and cascading restarts
 
-**Restart storm** là tình huống nhiều instance hoặc nhiều service restart trong một khoảng thời gian ngắn. Nó có thể xảy ra khi:
+A **restart storm** occurs when many instances or multiple services restart within a short window. It can happen when:
 
-- Health check dùng chung dependency và timeout đồng loạt.
-- Một bản phát hành mới có lỗi startup.
-- Node hoặc zone khởi động lại cùng lúc.
-- Secret/certificate/config sai khiến mọi instance crash.
-- Probe timeout quá ngắn khi tải tăng.
-- Một sự cố mạng làm heartbeat mất trên diện rộng.
+- Health checks share a dependency and time out together.
+- A bad release introduces a startup crash.
+- A node or zone reboots simultaneously.
+- Bad secrets/certificates/configs crash every instance.
+- Probe timeouts are too tight under load spikes.
+- A network issue drops heartbeats cluster-wide.
 
-Restart có chi phí:
+Restarts carry heavy costs:
 
-- Mất cache nóng.
-- Tạo lại connection pool.
-- Replay log hoặc warm model.
-- Tải cấu hình và secret.
-- Chạy migration/startup task.
-- Tạo burst kết nối đến database/broker.
-- Tạm thời giảm số worker có thể phục vụ.
+- Losing warm caches.
+- Rebuilding connection pools.
+- Replaying logs or warming models.
+- Fetching configs and secrets.
+- Running migrations/startup tasks.
+- Creating a connection burst against databases/brokers.
+- Temporarily shrinking available worker capacity.
 
-Nếu restart làm dependency vốn chậm càng quá tải, hệ thống có thể rơi vào vòng lặp tự khuếch đại.
+If restarts overload an already slow dependency further, the system falls into a self-amplifying loop.
 
-## 21. Graceful shutdown: rời khỏi traffic có kiểm soát
+## 21. Graceful shutdown: leaving traffic cleanly
 
-Restart an toàn cần có quy trình shutdown:
+Safe restarts require an orderly shutdown sequence:
 
-1. Đánh dấu instance not ready để router ngừng gửi request mới.
-2. Dừng nhận công việc mới từ queue/broker hoặc listener.
-3. Chờ request đang xử lý hoàn tất trong thời gian giới hạn.
-4. Hủy công việc vượt deadline hoặc lưu trạng thái có thể tiếp tục.
-5. Flush dữ liệu cần thiết và đóng tài nguyên.
-6. Thoát process trước termination deadline.
+1. Mark the instance not ready so routers stop sending new requests.
+2. Stop pulling new jobs from queues/brokers or listeners.
+3. Wait for in-flight requests to finish within a bounded grace period.
+4. Cancel work past deadline or save resumable checkpoints.
+5. Flush required buffers and close resources.
+6. Exit the process before the termination deadline.
 
-Nếu process bị kill ngay, request đang xử lý có thể thất bại, message chưa ACK có thể được redeliver và transaction đang mở có thể rollback. Graceful shutdown giảm gián đoạn nhưng không thay thế idempotency hoặc durability.
+Killing a process immediately can fail in-flight requests, cause unacked messages to redeliver, and roll back open transactions. Graceful shutdown reduces disruption, though it does not replace idempotency or durability.
 
-## 22. Readiness false trước khi shutdown
+## 22. Readiness false before shutdown
 
-Khi nhận SIGTERM hoặc tín hiệu dừng:
+Upon receiving SIGTERM or a stop signal:
 
-- Chuyển readiness sang false.
-- Chờ thời gian để endpoint/routing cập nhật.
-- Ngừng nhận request mới.
-- Drain kết nối và request đang xử lý.
-- Kết thúc trước khi hết grace period.
+- Flip readiness to false.
+- Wait long enough for endpoints/routing to propagate.
+- Stop accepting new requests.
+- Drain active connections and in-flight requests.
+- Terminate before the grace period expires.
 
-Trong Kubernetes, terminationGracePeriodSeconds giới hạn thời gian kết thúc Pod/container. Có thể dùng lifecycle hook như preStop, nhưng hook cũng tiêu thụ thời gian trong grace period. Ứng dụng cần tính cả thời gian propagation của endpoint và thời gian drain.
+In Kubernetes, `terminationGracePeriodSeconds` bounds Pod/container termination time. Lifecycle hooks like `preStop` can be used, though hooks consume time from that same grace period. Applications must budget both endpoint propagation time and drain time.
 
-Không nên chỉ sleep cố định rồi giả định mọi router đã cập nhật. Nếu nền tảng hỗ trợ, ứng dụng nên có trạng thái drain và quan sát số request/in-flight connection còn lại.
+Do not simply sleep a fixed duration and assume every router has updated. Where the platform supports it, track draining state and monitor remaining in-flight requests/connections.
 
-## 23. Readiness và connection đang tồn tại
+## 23. Readiness and existing connections
 
-Readiness chủ yếu ảnh hưởng lựa chọn endpoint cho traffic mới. Nó không bảo đảm:
+Readiness mainly affects endpoint selection for new traffic. It does not guarantee:
 
-- Kết nối TCP hiện có bị đóng ngay.
-- HTTP keep-alive connection không gửi thêm request.
-- WebSocket hoặc stream dài tự kết thúc.
-- Message đã giao cho worker được hủy.
+- Existing TCP connections close immediately.
+- HTTP keep-alive connections stop sending further requests.
+- Long-lived WebSockets or streams terminate automatically.
+- Messages already delivered to a worker are canceled.
 
-Ứng dụng có thể cần thông báo client, đặt deadline cho stream, từ chối request mới trên connection cũ hoặc drain theo protocol. Với HTTP/2 hoặc gRPC, cần xử lý nhiều stream đang cùng dùng một connection.
+Applications may need to signal clients, set stream deadlines, reject new requests on old connections, or drain per protocol. For HTTP/2 or gRPC, multiple multiplexed streams on a single connection must be handled cleanly.
 
-## 24. Circuit breaker: ngăn gọi dependency đang lỗi
+## 24. Circuit breakers: stopping calls to failing dependencies
 
-**Circuit breaker** theo dõi kết quả gọi dependency và chuyển qua các trạng thái:
+A **circuit breaker** monitors dependency call outcomes and transitions through states:
 
-- **Closed:** cho phép request đi qua; ghi nhận lỗi và latency.
-- **Open:** tạm chặn request đến dependency để tránh tiếp tục tạo tải.
-- **Half-open:** cho phép một số request thử nghiệm để kiểm tra dependency đã phục hồi chưa.
+- **Closed:** allows requests through; records errors and latency.
+- **Open:** temporarily blocks requests to the dependency to avoid adding load.
+- **Half-open:** permits a small number of test requests to check recovery.
 
-Khi dependency lỗi kéo dài, circuit breaker giúp service trả lỗi có kiểm soát hoặc dùng fallback. Nó giảm áp lực lên dependency và tránh thread/connection bị giữ quá lâu.
+When a dependency suffers prolonged failures, circuit breakers let the service fail cleanly or use fallbacks. They ease pressure on the dependency and prevent threads/connections from staying tied up.
 
-Circuit breaker không thay thế timeout, retry policy hoặc readiness. Một service có thể vẫn ready nhưng circuit breaker cho một dependency cụ thể đang open; service có thể phục vụ các endpoint khác.
+Circuit breakers do not replace timeouts, retry policies, or readiness. A service can stay ready overall while its breaker for one specific dependency is Open; the service can continue serving other endpoints.
 
-## 25. Bulkhead và giới hạn tài nguyên
+## 25. Bulkheads and resource limits
 
-**Bulkhead** chia tài nguyên thành các vùng độc lập để một dependency hoặc workload không chiếm hết capacity:
+A **bulkhead** divides resources into isolated compartments so one dependency or workload cannot consume all capacity:
 
-- Pool thread riêng cho từng dependency.
-- Connection pool có giới hạn.
-- Queue riêng theo loại công việc.
-- Semaphore giới hạn concurrency.
-- CPU/memory quota theo container hoặc worker group.
-- Rate limit theo tenant.
+- Dedicated thread pools per dependency.
+- Bounded connection pools.
+- Separate queues per job class.
+- Semaphores capping concurrency.
+- CPU/memory quotas per container or worker group.
+- Per-tenant rate limits.
 
-Nếu mọi request cùng dùng một thread pool và database chậm, các request không liên quan cũng có thể bị kẹt. Bulkhead giữ một phần capacity cho chức năng còn khỏe.
+If all requests share one thread pool and the database slows down, unrelated requests stall too. Bulkheads preserve capacity for healthy features.
 
-Bulkhead cần kết hợp timeout và queue limit. Một pool riêng nhưng queue vô hạn vẫn có thể tích lũy memory và latency.
+Bulkheads must pair with timeouts and queue limits. A dedicated pool with an unbounded queue can still accumulate memory and latency.
 
-## 26. Timeout, retry và health probe phải nhất quán
+## 26. Timeouts, retries, and health probes must align
 
-Một request có deadline 2 giây nhưng health check chờ dependency 10 giây là không hợp lý. Probe có thể treo thread và làm nhiều check chồng lấp.
+A request having a 2-second deadline while a health check waits 10 seconds on a dependency makes no sense. Probes can hang threads and pile up overlapping checks.
 
-Nên xác định:
+Align these parameters:
 
-- Timeout của dependency call.
-- Deadline request end-to-end.
-- Timeout của health probe.
-- Khoảng cách giữa các lần probe.
-- Ngưỡng lỗi liên tiếp.
-- Retry budget và backoff.
-- Thời gian startup và shutdown.
+- Dependency call timeout.
+- End-to-end request deadline.
+- Health probe timeout.
+- Probe interval.
+- Consecutive failure threshold.
+- Retry budget and backoff.
+- Startup and shutdown durations.
 
-Health probe nên có timeout ngắn, bounded và không thực hiện retry dài. Probe thất bại cần phản ánh trạng thái trong thời gian dự đoán được mà không chiếm quá nhiều tài nguyên.
+Health probes should have short, bounded timeouts and perform no lengthy retries. Failed probes must report state within predictable time without tying up heavy resources.
 
-## 27. Health check không nên tạo tải đồng bộ lên dependency
+## 27. Health checks should not synchronize load onto dependencies
 
-Nếu 500 instance cùng kiểm tra database mỗi giây bằng một truy vấn nặng, health check trở thành một workload định kỳ lớn. Khi database chậm, các truy vấn health cũng chậm, tạo thêm timeout và restart.
+If 500 instances query a database every second with a heavy check, health checks become a sizable periodic workload. When the database slows down, health queries slow down too, triggering cascading timeouts and restarts.
 
-Giảm tác động bằng cách:
+Reduce impact by:
 
-- Dùng một truy vấn rất nhẹ nếu thực sự cần.
-- Giãn interval và thêm jitter khi nền tảng cho phép.
-- Cache kết quả kiểm tra dependency trong một khoảng ngắn.
-- Dùng một health monitor nền thay vì mỗi probe tạo kết nối mới.
-- Giới hạn số check đồng thời.
-- Kiểm tra dependency ở tầng quan sát/alert thay vì đưa mọi thứ vào readiness.
+- Using a lightweight query if one is truly needed.
+- Lengthening intervals and adding jitter where supported.
+- Caching dependency check results briefly.
+- Using a single background health monitor rather than opening a fresh connection per probe.
+- Bounding concurrent checks.
+- Monitoring dependencies via observability/alerts rather than stuffing everything into readiness.
 
-Cache health result cần có timestamp/freshness. Một kết quả healthy cũ không được dùng vô thời hạn khi dependency đã mất kết nối.
+Cached health results need timestamps/freshness bounds. Stale healthy status must not persist indefinitely once a dependency disconnects.
 
-## 28. Health theo chức năng và degraded mode
+## 28. Per-feature health and degraded mode
 
-Một service lớn có thể có nhiều chức năng với dependency khác nhau:
+A large service often hosts multiple features with different dependencies:
 
-| Chức năng | Dependency chính | Khi dependency lỗi |
+| Feature | Main dependency | When dependency fails |
 |---|---|---|
-| Xem hồ sơ từ cache | Cache | Có thể tiếp tục phục vụ nếu dữ liệu còn hợp lệ |
-| Cập nhật hồ sơ | Database | Tạm từ chối hoặc chờ có giới hạn |
-| Gửi email | Mail provider/queue | Có thể xếp durable job nếu queue còn capacity |
-| Báo cáo phân tích | Data warehouse | Có thể trả báo cáo cũ kèm timestamp |
+| View cached profile | Cache | Keep serving if data remains valid |
+| Update profile | Database | Reject temporarily or wait within bounds |
+| Send email | Mail provider / queue | Enqueue durable job if queue has capacity |
+| Analytics report | Data warehouse | Return cached report with timestamp |
 
-Một /readyz duy nhất có thể quá thô cho service có nhiều endpoint. Có thể giữ service ready ở mức tổng thể nhưng từng API trả trạng thái degraded hoặc lỗi có phân loại. Nếu router có thể định tuyến theo capability, readiness có thể được chia theo nhóm endpoint.
+A single `/readyz` can be too coarse for multi-endpoint services. You can keep the service ready overall while individual APIs return degraded states or categorized errors. If routers support capability-based routing, readiness can be split per endpoint group.
 
-Degraded mode cần công bố rõ cho client: dữ liệu có thể cũ, thao tác ghi tạm khóa hoặc kết quả chỉ là best effort. Không được trả HTTP 200 với payload giả vờ thành công khi nghiệp vụ chưa hoàn tất.
+Degraded mode must be communicated transparently to clients: data may be stale, writes may be paused, or results may be best effort. Never return HTTP 200 with fake-success payloads when business operations failed to complete.
 
-## 29. Startup storm và warm-up control
+## 29. Startup storms and warm-up control
 
-Khi nhiều instance cùng khởi động:
+When many instances boot simultaneously:
 
-- Chúng có thể tải cùng một model hoặc file lớn.
-- Cùng mở hàng nghìn connection đến database.
-- Cùng chạy migration hoặc cache warm-up.
-- Cùng gọi service discovery và secret store.
+- They may download the same large model or file.
+- Open thousands of database connections at once.
+- Run migrations or warm caches concurrently.
+- Hammer service discovery and secret stores.
 
-Để tránh startup storm:
+To prevent startup storms:
 
-- Giới hạn rollout concurrency.
-- Dùng jitter cho warm-up và reconnect.
-- Giới hạn connection pool ban đầu.
-- Chỉ warm cache cần thiết cho traffic đầu tiên.
-- Dùng shared artifact/cache nếu phù hợp.
-- Tránh chạy migration không phối hợp từ mọi replica.
-- Dùng startup probe với thời gian đủ rộng nhưng có giới hạn.
+- Limit rollout concurrency.
+- Add jitter to warm-up and reconnect logic.
+- Limit initial connection pool sizing.
+- Warm only caches essential for initial traffic.
+- Use shared artifacts/caches where suitable.
+- Avoid running uncoordinated migrations from every replica.
+- Use startup probes with generous yet bounded windows.
 
-Startup probe bảo vệ ứng dụng khỏi bị đánh giá liveness quá sớm; nó không làm startup nhanh hơn và không ngăn tất cả instance khởi động cùng lúc.
+Startup probes protect apps from premature liveness checks; they do not speed up startup and do not stop all instances from booting at once.
 
-## 30. Readiness trong rolling update
+## 30. Readiness in rolling updates
 
-Trong rolling update, orchestrator thay instance cũ bằng instance mới theo từng đợt. Readiness giúp chỉ đưa instance mới vào service khi đã khởi tạo đủ.
+During rolling updates, orchestrators replace old instances with new ones in batches. Readiness ensures new instances receive traffic only after sufficient initialization.
 
-Các yếu tố cần phối hợp:
+Factors to coordinate:
 
-- Số replica tối thiểu còn phục vụ.
-- maxUnavailable và maxSurge trong chiến lược rollout.
+- Minimum serving replicas.
+- `maxUnavailable` and `maxSurge` in rollout strategies.
 - Startup duration.
-- Readiness success threshold.
-- Thời gian drain instance cũ.
-- Khả năng tương thích schema giữa phiên bản cũ và mới.
+- Readiness success thresholds.
+- Old instance drain time.
+- Schema compatibility between old and new versions.
 
-Nếu readiness quá lỏng, instance mới có thể nhận traffic trước khi hoàn tất warm-up. Nếu quá chặt, rollout có thể bị kẹt dù service vẫn có thể phục vụ ở chế độ degraded. Cần thiết kế readiness theo tiêu chí phục vụ thực tế.
+If readiness is too loose, new instances take traffic before warm-up completes. If too strict, rollouts stall even though the service could serve in degraded mode. Design readiness around real serving criteria.
 
-## 31. Observability: theo dõi trạng thái và hành động
+## 31. Observability: tracking states and actions
 
-Nên theo dõi các chỉ số:
+Monitor these metrics:
 
-| Nhóm | Chỉ số |
+| Group | Metrics |
 |---|---|
-| Probe | Success/failure count, latency, timeout, failure reason |
-| Liveness | Số lần restart do liveness, thời gian process không tiến triển |
-| Readiness | Ready replica count, thời gian not-ready, flapping |
+| Probe | Success/failure counts, latency, timeouts, failure reasons |
+| Liveness | Restarts triggered by liveness, duration process lacked progress |
+| Readiness | Ready replica count, not-ready duration, flapping |
 | Startup | Startup duration, startup failure count |
 | Restart | Restart rate, backoff duration, CrashLoopBackOff |
 | Dependency | Latency, error rate, connection pool usage, circuit state |
-| Capacity | CPU, memory, queue depth/age, in-flight request |
-| Shutdown | Drain duration, request bị hủy, message redelivery |
+| Capacity | CPU, memory, queue depth/age, in-flight requests |
+| Shutdown | Drain duration, canceled requests, message redeliveries |
 | Rollout | Available replicas, unavailable replicas, rollout duration |
 
-Alert cần phân biệt:
+Alerts should distinguish:
 
-- Một instance không ready.
-- Nhiều instance cùng mất readiness.
-- Liveness restart tăng.
-- Startup failure sau deploy.
-- Dependency latency tăng nhưng process vẫn sống.
-- Restart đồng loạt hoặc restart theo chu kỳ.
+- One instance not ready.
+- Many instances losing readiness simultaneously.
+- Rising liveness restarts.
+- Startup failures after deployment.
+- Dependency latency rising while processes remain alive.
+- Simultaneous or periodic restarts.
 
-Một cảnh báo health check failed chung chung không đủ để xác định hành động. Log nên ghi probe type, instance, endpoint, latency, timeout và trạng thái dependency liên quan.
+A generic "health check failed" alert is insufficient to decide action. Logs should capture probe type, instance, endpoint, latency, timeout, and relevant dependency state.
 
-## 32. Quy trình điều tra khi nhiều instance bị restart
+## 32. Investigating widespread instance restarts
 
-Khi restart rate tăng bất thường:
+When restart rates spike unexpectedly:
 
-1. Xác định loại probe nào thất bại: startup, liveness hay readiness.
-2. Kiểm tra thời điểm bắt đầu và có trùng với deploy/config change không.
-3. So sánh probe failure với CPU, memory, GC pause, I/O và network.
-4. Kiểm tra dependency latency, connection pool và error rate.
-5. Xác định restart do app crash, OOM, watchdog hay orchestrator.
-6. Kiểm tra các instance có restart đồng thời hay theo từng đợt.
-7. Xem backoff, jitter và rollout concurrency.
-8. Kiểm tra startup task, migration, warm-up và connection storm.
-9. Khôi phục capacity an toàn: rollback, giảm concurrency, tạm dừng rollout hoặc điều chỉnh probe nếu có bằng chứng false positive.
-10. Sau khi ổn định, tái hiện trong staging và cập nhật runbook.
+1. Identify which probe failed: startup, liveness, or readiness.
+2. Check start timestamp and correlate with deploys/config changes.
+3. Compare probe failures against CPU, memory, GC pauses, I/O, and network.
+4. Inspect dependency latency, connection pools, and error rates.
+5. Determine whether restarts came from app crashes, OOM, watchdogs, or the orchestrator.
+6. Check whether instances restarted simultaneously or in waves.
+7. Inspect backoff, jitter, and rollout concurrency.
+8. Inspect startup tasks, migrations, warm-ups, and connection storms.
+9. Restore capacity safely: roll back, lower concurrency, pause rollouts, or tune probes if false positives are proven.
+10. Once stable, reproduce in staging and update runbooks.
 
-Không nên tăng failureThreshold hoặc tắt liveness ngay lập tức mà không tìm nguyên nhân. Thay đổi ngưỡng có thể che giấu process bị treo thật.
+Do not immediately bump `failureThreshold` or disable liveness without finding the root cause. Raising thresholds can mask genuinely hung processes.
 
-## 33. Diễn tập: database chậm nhưng process còn khỏe
+## 33. Drill: slow database while processes stay healthy
 
-Tình huống:
+Scenario:
 
-- Service có 6 replica.
-- Database tăng latency từ 20 ms lên 3 giây.
-- API có một endpoint chỉ đọc cache và một endpoint cần ghi database.
-- Liveness hiện tại gọi truy vấn database.
+- Service runs 6 replicas.
+- Database latency climbs from 20 ms to 3 seconds.
+- API has one cache-read endpoint and one database-write endpoint.
+- Current liveness runs a database query.
 
-Phân tích:
+Analyze:
 
-1. Vì sao liveness có thể làm 6 replica restart?
-2. Endpoint nào cần bị ảnh hưởng readiness?
-3. Có thể phục vụ endpoint đọc cache ở degraded mode không?
-4. Cần giới hạn concurrency/retry nào để bảo vệ database?
-5. Khi database phục hồi, instance trở lại ready theo điều kiện gì?
+1. Why can liveness cause all 6 replicas to restart?
+2. Which endpoint's readiness should be affected?
+3. Can the cache-read endpoint keep serving in degraded mode?
+4. What concurrency/retry limits protect the database?
+5. When the database recovers, under what conditions should instances turn ready again?
 
-Gợi ý:
+Hints:
 
-- Liveness không nên phụ thuộc trực tiếp vào database nếu process vẫn tiến triển.
-- Readiness hoặc capability riêng có thể phản ánh chức năng ghi database.
-- Endpoint cache có thể tiếp tục phục vụ nếu freshness và semantics được công bố.
-- Dùng timeout, circuit breaker, bulkhead và retry backoff.
-- Chỉ resume traffic khi dependency health đủ ổn định và queue/connection pool còn capacity.
+- Liveness should not depend directly on the database while the process still progresses.
+- Readiness or per-capability checks can reflect database-write availability.
+- Cache endpoints can continue serving if freshness and semantics are communicated.
+- Use timeouts, circuit breakers, bulkheads, and retry backoff.
+- Resume traffic only when dependency health stabilizes and queues/pools retain capacity.
 
-## 34. Diễn tập: restart storm sau rolling update
+## 34. Drill: restart storm after rolling update
 
-Tình huống:
+Scenario:
 
-- 20 replica được cập nhật.
-- Mỗi instance cần 90 giây để warm cache.
-- Liveness bắt đầu sau 15 giây và timeout 1 giây.
-- Database chỉ chịu được 30 connection mới mỗi giây.
-- Các instance cùng warm cache và mở connection ngay khi start.
+- 20 replicas are updated.
+- Each instance takes 90 seconds to warm its cache.
+- Liveness starts after 15 seconds with a 1-second timeout.
+- The database sustains at most 30 new connections per second.
+- Instances warm caches and open full pools immediately at start.
 
-Hãy xác định:
+Determine:
 
-1. Startup probe cần phản ánh điều kiện nào?
-2. Liveness nên bắt đầu sau khi nào?
-3. Rollout concurrency cần giới hạn ra sao?
-4. Connection pool có nên mở toàn bộ ngay lúc startup?
-5. Làm thế nào thêm jitter và theo dõi tiến trình warm-up?
+1. What conditions should the startup probe reflect?
+2. When should liveness begin?
+3. How should rollout concurrency be bounded?
+4. Should connection pools open fully right at startup?
+5. How can jitter and warm-up progress tracking be added?
 
-Gợi ý:
+Hints:
 
-- Dùng startup probe đủ thời gian cho cold start thực tế.
-- Liveness chỉ kiểm tra progress nội bộ sau hoặc trong startup theo cấu hình phù hợp.
-- Giới hạn surge và số instance warm-up đồng thời.
-- Tạo connection theo nhu cầu hoặc giới hạn ramp-up.
-- Đo startup duration, DB connection rate, readiness và restart rate.
+- Set a startup probe covering realistic cold-start times.
+- Liveness should check only internal progress after (or appropriately alongside) startup.
+- Limit surge and concurrent warming instances.
+- Create connections on demand or ramp up gradually.
+- Measure startup duration, DB connection rate, readiness, and restart rate.
 
-## 35. Những hiểu nhầm thường gặp
+## 35. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| Process có PID nghĩa là service khỏe | Process có thể deadlock hoặc không nhận request |
-| Liveness thất bại nên kiểm tra mọi dependency | Dependency lỗi thường nên ảnh hưởng readiness/capability, không tự động restart process |
-| Readiness thất bại sẽ restart container | Readiness thường chỉ loại instance khỏi route traffic mới |
-| Startup probe làm ứng dụng khởi động nhanh hơn | Nó chỉ bảo vệ giai đoạn startup khỏi liveness/readiness quá sớm |
-| Deep health check càng nhiều càng tốt | Check nặng có thể tạo tải và khuếch đại sự cố |
-| Restart luôn giúp phục hồi | Restart có thể làm mất cache, tạo connection storm và giảm capacity |
-| Timeout ngắn giúp phát hiện lỗi nhanh hơn mà không có đánh đổi | Timeout quá ngắn tạo false positive khi host hoặc mạng chậm |
-| Readiness false đóng mọi kết nối hiện có | Nó chủ yếu ảnh hưởng chọn endpoint cho traffic mới |
-| Circuit breaker thay thế health probe | Circuit breaker điều tiết call đến dependency; probe phục vụ điều khiển instance |
-| Backoff chỉ làm phục hồi chậm | Backoff có thể ngăn retry/restart đồng loạt làm dependency quá tải hơn |
+| A process having a PID means the service is healthy | Processes can be deadlocked or unable to accept requests |
+| Liveness should check every dependency | Dependency outages should usually affect readiness/capabilities, not auto-restart processes |
+| Readiness failure restarts containers | Readiness normally only removes the instance from new traffic routing |
+| Startup probes make applications boot faster | They only shield startup from premature liveness/readiness probes |
+| More deep health checks are always better | Heavy checks generate load and amplify incidents |
+| Restarts always aid recovery | Restarts drop warm caches, trigger connection storms, and shrink capacity |
+| Short timeouts detect failures faster with no downside | Overly short timeouts cause false positives when hosts or networks slow down |
+| Readiness false closes all existing connections | It mainly affects endpoint selection for new traffic |
+| Circuit breakers replace health probes | Circuit breakers throttle dependency calls; probes drive instance lifecycle control |
+| Backoff only slows recovery | Backoff prevents synchronized retries/restarts from overwhelming dependencies |
 
-## 36. Checklist thiết kế probe và restart
+## 36. Probe and restart design checklist
 
 ### Liveness
 
-- [ ] Probe đo tiến triển nội bộ có ý nghĩa không?
-- [ ] Dependency bên ngoài có bị đưa nhầm vào liveness không?
-- [ ] Restart có khả năng khôi phục lỗi mà probe phát hiện không?
-- [ ] Timeout và threshold có chịu được tải cao, GC pause và scheduler delay không?
+- [ ] Does the probe measure meaningful internal progress?
+- [ ] Were external dependencies kept out of liveness checks?
+- [ ] Can a restart actually recover the fault the probe detects?
+- [ ] Do timeouts and thresholds tolerate high load, GC pauses, and scheduler delays?
 
 ### Readiness
 
-- [ ] Điều kiện nhận traffic mới đã được định nghĩa theo chức năng chưa?
-- [ ] Có xét queue capacity, connection pool và dependency critical path không?
-- [ ] Degraded mode có được hỗ trợ và công bố rõ không?
-- [ ] Khi tất cả replica not-ready, hệ thống sẽ hành xử thế nào?
+- [ ] Are traffic-acceptance criteria defined per feature?
+- [ ] Are queue capacity, connection pools, and critical-path dependencies considered?
+- [ ] Is degraded mode supported and clearly communicated?
+- [ ] Is behavior defined for when all replicas become not-ready?
 
-### Startup và shutdown
+### Startup and shutdown
 
-- [ ] Startup probe có đủ thời gian cho cold start và recovery không?
-- [ ] Warm-up/migration có được phối hợp giữa replica không?
-- [ ] Shutdown có chuyển not-ready trước khi drain không?
-- [ ] Có deadline cho in-flight request và thời gian kết thúc không?
+- [ ] Does the startup probe allow enough time for cold starts and recovery?
+- [ ] Are warm-ups/migrations coordinated across replicas?
+- [ ] Does shutdown flip to not-ready before draining?
+- [ ] Are deadlines enforced for in-flight requests and termination?
 
 ### Restart safety
 
-- [ ] Restart có backoff, jitter và giới hạn tần suất không?
-- [ ] Có giới hạn restart đồng thời/rollout concurrency không?
-- [ ] Connection pool và warm-up có ramp-up không?
-- [ ] Có circuit breaker, bulkhead, timeout và load shedding phù hợp không?
-- [ ] Có metric phân biệt probe failure, crash, OOM và dependency failure không?
-- [ ] Đã diễn tập dependency slowdown, network partition, startup storm và graceful shutdown chưa?
+- [ ] Do restarts apply backoff, jitter, and rate limits?
+- [ ] Are concurrent restarts and rollout concurrency bounded?
+- [ ] Do connection pools and warm-ups ramp up?
+- [ ] Are circuit breakers, bulkheads, timeouts, and load shedding in place?
+- [ ] Do metrics distinguish probe failures, crashes, OOMs, and dependency failures?
+- [ ] Have dependency slowdowns, network partitions, startup storms, and graceful shutdowns been drilled?
 
-## 37. Kết nối với chịu lỗi và độ tin cậy
+## 37. Connecting to fault tolerance and reliability
 
-Liveness, readiness và startup trả lời ba câu hỏi khác nhau. Liveness xác định process có còn tiến triển và restart có thể giúp hay không. Readiness xác định instance có nên nhận request mới. Startup bảo vệ giai đoạn khởi tạo hợp lệ trước khi các probe vận hành khác bắt đầu.
+Liveness, readiness, and startup answer three distinct questions. Liveness determines whether a process still makes progress and whether restarting might help. Readiness determines whether an instance should accept new requests. Startup protects legitimate initialization before operational probes begin.
 
-Health check chỉ là một failure detector dựa trên tín hiệu và timeout; nó có thể tạo false positive khi host, mạng hoặc dependency chậm. Nếu liveness phụ thuộc sâu vào dependency, một lỗi bên ngoài có thể kích hoạt restart hàng loạt. Restart làm mất cache nóng, tạo kết nối mới và tăng tải lên dependency, dẫn đến restart storm và cascading failure.
+Health checks are merely failure detectors driven by signals and timeouts; they can produce false positives when hosts, networks, or dependencies slow down. When liveness deeply couples to dependencies, an external outage can trigger mass restarts. Restarts wipe warm caches, create connection storms, and intensify dependency load, producing restart storms and cascading failures.
 
-Một hệ thống chịu lỗi tốt tách rõ trạng thái process với trạng thái dependency, giới hạn tác động của lỗi bằng readiness, timeout, circuit breaker, bulkhead và load shedding, đồng thời dùng backoff/jitter và graceful shutdown để kiểm soát vòng đời instance. Khi thiết kế probe, hãy luôn hỏi: **probe đang đo điều gì, thất bại sẽ kích hoạt hành động nào, và hành động đó có làm hệ thống phục hồi hay khiến sự cố lan rộng hơn?**
+Well-designed fault-tolerant systems separate process health from dependency health, contain failure blast radius via readiness, timeouts, circuit breakers, bulkheads, and load shedding, and control instance lifecycles with backoff/jitter and graceful shutdown. When designing a probe, always ask: **what is the probe measuring, what action does failure trigger, and does that action help the system recover or spread the incident further?**

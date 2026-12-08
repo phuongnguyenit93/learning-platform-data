@@ -1,230 +1,230 @@
-# Phân biệt yêu cầu bắt buộc với lựa chọn thiết kế
+# Distinguishing Mandatory Requirements from Design Choices
 
-Khi giải một bài toán khoa học máy tính, có hai câu hỏi dễ bị trộn lẫn:
+When solving a computer science problem, two questions easily get mixed together:
 
-1. **Hệ thống bắt buộc phải làm được gì, và dưới những điều kiện nào?**
-2. **Ta sẽ xây dựng hệ thống theo cách nào để đạt được những điều đó?**
+1. **What must the system be able to do, and under what conditions?**
+2. **How will we build the system to achieve those things?**
 
-Câu hỏi thứ nhất thuộc về **yêu cầu và đặc tả** (*requirements and specification*); câu hỏi thứ hai thuộc về **thiết kế và triển khai** (*design and implementation*). Nếu coi một phương án triển khai là yêu cầu bắt buộc, nhóm có thể tự giới hạn những lời giải tốt hơn. Ngược lại, nếu coi một ràng buộc thực sự bắt buộc là ý thích có thể thay đổi, chương trình có nguy cơ sai chức năng, mất dữ liệu hoặc không đáp ứng hợp đồng.
+The first question belongs to **requirements and specification**; the second belongs to **design and implementation**. Treating an implementation option as a mandatory requirement can box a team out of better solutions. Conversely, treating a truly mandatory constraint as an optional preference risks functional bugs, data loss, or contract violations.
 
-Phân biệt hai lớp này là một kỹ năng cơ bản của **tư duy tính toán**: xác định điều gì cần đúng trước, rồi chọn thuật toán, cấu trúc dữ liệu, ngôn ngữ lập trình, cơ sở dữ liệu, hệ điều hành và cách kết nối các thành phần để hiện thực hóa điều đó.
+Separating these two layers is a fundamental skill of **computational thinking**: first establish what must be true, then choose algorithms, data structures, programming languages, databases, operating systems, and component wiring to realize it.
 
-## 1. Cùng một bài toán, nhiều lời giải hợp lệ
+## 1. One Problem, Multiple Valid Solutions
 
-Giả sử một nền tảng học tập cho phép người dùng đăng ký một lớp có giới hạn số chỗ. Người phụ trách nghiệp vụ nói:
+Suppose a learning platform lets users enroll in a class with limited seats. The business stakeholder says:
 
-> “Chỉ cho đăng ký khi lớp còn chỗ; mỗi học viên chỉ được đăng ký một lần; sau khi đăng ký thành công phải xem được trạng thái của mình.”
+> "Allow enrollment only when seats remain; each student can enroll only once; after successful enrollment, the user must be able to view their status."
 
-Đây là các kỳ vọng về **hành vi quan sát được** và **tính nhất quán dữ liệu**. Nhiều cách triển khai khác nhau có thể đáp ứng chúng:
+These are expectations about **observable behavior** and **data consistency**. Several different implementations can satisfy them:
 
-- Dùng cơ sở dữ liệu quan hệ với giao dịch và ràng buộc duy nhất.
-- Dùng một dịch vụ điều phối đăng ký theo hàng đợi và lưu kết quả bền vững.
-- Dùng cơ chế cập nhật có điều kiện trên một hệ lưu trữ hỗ trợ thao tác nguyên tử phù hợp.
+- Using a relational database with transactions and a unique constraint.
+- Using a queued enrollment coordinator service with durable persistence.
+- Using conditional updates on a data store supporting appropriate atomic operations.
 
-Không thể kết luận ngay cách nào tốt nhất nếu chưa biết quy mô, độ trễ cho phép, môi trường triển khai, các ràng buộc công nghệ và khả năng chịu lỗi cần đạt. Điểm chung là **mọi thiết kế hợp lệ đều phải giữ được yêu cầu đã xác nhận**.
+You cannot immediately conclude which is best without knowing scale, allowed latency, deployment environment, technology constraints, and required fault tolerance. What they share is that **every valid design must uphold the confirmed requirements**.
 
-So sánh hai phát biểu:
+Compare these statements:
 
-| Phát biểu | Phân loại ban đầu | Lý do |
+| Statement | Initial classification | Reason |
 | --- | --- | --- |
-| “Không được có số lượt đăng ký lớn hơn sức chứa lớp.” | Yêu cầu bắt buộc về tính đúng | Phát biểu điều kiện kết quả phải thỏa. |
-| “Mỗi học viên chỉ có một đăng ký hiệu lực cho cùng lớp.” | Yêu cầu bắt buộc về nghiệp vụ | Xác định điều được phép xảy ra. |
-| “Dùng PostgreSQL để lưu đăng ký.” | Lựa chọn thiết kế **nếu chưa có ràng buộc từ bên ngoài** | Chỉ định một công nghệ cụ thể. |
-| “Sử dụng giao dịch để cập nhật số chỗ và bản ghi đăng ký.” | Giải pháp thiết kế hướng tới tính nguyên tử | Nêu cơ chế đạt yêu cầu; có thể trở thành ràng buộc kỹ thuật đã được phê duyệt. |
-| “Sau yêu cầu hợp lệ, phản hồi trong tối đa 500 ms ở phân vị 95 khi tải nằm trong mức đã quy định.” | Yêu cầu chất lượng **nếu đã được thống nhất** | Có chỉ tiêu kiểm tra được và ảnh hưởng trải nghiệm. |
-| “Dùng Redis cache để nhanh hơn.” | Lựa chọn thiết kế | Cache chỉ là một trong nhiều cách cải thiện hiệu năng. |
+| "There must never be more enrollments than class capacity." | Mandatory correctness requirement | States a condition outputs must satisfy. |
+| "Each student has at most one active enrollment for the same class." | Mandatory business requirement | Defines what is permitted to happen. |
+| "Use PostgreSQL to store enrollments." | Design choice **if no external constraint exists** | Specifies a particular technology. |
+| "Use a transaction to update seat count and the enrollment record." | Design solution aiming for atomicity | States a mechanism to meet the requirement; may become an approved technical constraint. |
+| "After a valid request, respond within at most 500 ms at the 95th percentile under defined load." | Quality requirement **if agreed upon** | Has a testable target and affects user experience. |
+| "Use Redis cache to be faster." | Design choice | Caching is only one of many ways to improve performance. |
 
-**Không phải mọi câu có tên công nghệ đều là lựa chọn tùy ý.** Nếu hợp đồng tích hợp buộc dùng một giao thức, tiêu chuẩn hoặc môi trường nhất định, đó có thể là một **ràng buộc bắt buộc** của bài toán. Cần kiểm tra **nguồn của yêu cầu** thay vì phân loại chỉ theo từ ngữ.
+**Not every sentence naming a technology is an arbitrary choice.** If an integration contract mandates a specific protocol, standard, or environment, that can be a **mandatory constraint** of the problem. Always inspect the **source of the requirement** instead of classifying by wording alone.
 
-## 2. Phân biệt yêu cầu, ràng buộc, giả định và quyết định thiết kế
+## 2. Distinguishing Requirements, Constraints, Assumptions, and Design Decisions
 
-Trong một bài toán thực tế, có ít nhất năm loại thông tin nên được ghi riêng:
+In a real project, at least five categories of information should be recorded separately:
 
-| Loại | Trả lời câu hỏi | Ví dụ | Cách xử lý |
+| Category | Answers the question | Example | Handling |
 | --- | --- | --- | --- |
-| **Yêu cầu bắt buộc** | Điều gì phải đúng để lời giải được chấp nhận? | Không nhận thêm đăng ký khi hết chỗ. | Kiểm chứng bằng tiêu chí chấp nhận. |
-| **Ràng buộc** | Phương án phải tuân thủ giới hạn nào? | Phải tích hợp với API hiện có của nhà trường. | Loại những thiết kế vi phạm giới hạn. |
-| **Mục tiêu ưu tiên** | Nếu có nhiều thiết kế hợp lệ, muốn tối ưu điều gì? | Giảm thời gian phản hồi, chi phí vận hành hoặc công sức bảo trì. | So sánh các phương án theo thước đo. |
-| **Giả định** | Ta đang coi điều gì là đúng nhưng chưa xác minh? | Mỗi lớp chỉ có vài chục yêu cầu đăng ký mỗi phút. | Ghi rõ, xác thực hoặc đánh giá rủi ro nếu giả định sai. |
-| **Quyết định thiết kế** | Chọn cách cụ thể nào để đáp ứng yêu cầu? | Lưu dữ liệu trong các bảng quan hệ có khóa duy nhất. | Nêu lý do, đánh đổi và cách kiểm tra. |
+| **Mandatory requirement** | What must hold for a solution to be accepted? | Do not accept more enrollments when full. | Verify via acceptance criteria. |
+| **Constraint** | Which limits must options obey? | Must integrate with the school's existing API. | Reject designs violating the limit. |
+| **Priority objective** | Given multiple valid designs, what do we want to optimize? | Reduce response time, operating cost, or maintenance effort. | Compare options against metrics. |
+| **Assumption** | What are we treating as true but have not verified? | Each class sees only a few dozen enrollment requests per minute. | Record explicitly, validate, or assess risk if false. |
+| **Design decision** | Which concrete approach is chosen to satisfy requirements? | Store data in relational tables with a unique key. | State rationale, trade-offs, and verification method. |
 
-### 2.1. Yêu cầu chức năng và yêu cầu chất lượng
+### 2.1. Functional Requirements and Quality Requirements
 
-**Yêu cầu chức năng** (*functional requirement*) mô tả hành vi dịch vụ phải cung cấp, chẳng hạn:
+**Functional requirements** describe behavior the service must provide, such as:
 
-- Người đã xác thực có thể gửi yêu cầu đăng ký lớp.
-- Hệ thống trả trạng thái thành công hoặc lý do từ chối xác định.
-- Người dùng có thể xem những lớp đã đăng ký.
+- Authenticated users can submit a class enrollment request.
+- The system returns a success status or a defined rejection reason.
+- Users can view classes they are enrolled in.
 
-**Yêu cầu phi chức năng** hoặc **yêu cầu chất lượng** mô tả các thuộc tính và điều kiện hoạt động, chẳng hạn:
+**Non-functional requirements** or **quality requirements** describe operating attributes and conditions, such as:
 
-- Độ trễ phản hồi trong một ngưỡng và điều kiện tải xác định.
-- Khả năng phục hồi sau sự cố ở mức được quy định.
-- Chỉ người có quyền thích hợp được xem hoặc sửa dữ liệu đăng ký.
-- Dữ liệu phải được lưu bền vững sau khi trả kết quả thành công, theo phạm vi sự cố được xác định.
+- Response latency within a defined threshold under defined load conditions.
+- Fault recovery capability at a defined level.
+- Only appropriately authorized users can read or modify enrollment data.
+- Data must be stored durably after returning success, within a defined failure scope.
 
-Không nên hiểu “phi chức năng” là “không quan trọng” hoặc “có thì tốt”. Một yêu cầu chất lượng **có thể là điều kiện bắt buộc**, giống như chức năng. Chất lượng chỉ có ý nghĩa kiểm chứng khi nói rõ phép đo và hoàn cảnh thực hiện.
+Do not interpret "non-functional" as "unimportant" or "nice to have." A quality requirement **can be a mandatory condition**, just like a functional one. Quality is only meaningfully verifiable when measurement method and operating context are stated clearly.
 
-### 2.2. Có yêu cầu nào tự nó là “bắt buộc tuyệt đối” không?
+### 2.2. Is Any Requirement "Inherently Mandatory" on Its Own?
 
-Tính bắt buộc luôn gắn với **phạm vi và thỏa thuận cụ thể**. Chẳng hạn, “phải hoạt động khi mất mạng” có thể bắt buộc với một ứng dụng học ngoại tuyến nhưng không phải mọi nền tảng học tập đều có yêu cầu đó.
+Whether something is mandatory always ties to a **specific scope and agreement**. For example, "must work offline" may be mandatory for an offline study app, yet not every learning platform has that requirement.
 
-Các nguồn phổ biến làm một ràng buộc trở nên bắt buộc gồm:
+Common sources making a constraint mandatory include:
 
-- Mục tiêu nghiệp vụ đã được thống nhất và chấp nhận.
-- Hợp đồng, quy trình tổ chức hoặc yêu cầu tích hợp bên ngoài.
-- Các quy tắc pháp lý, bảo mật, quyền truy cập áp dụng cho phạm vi thực tế.
-- Giới hạn vật lý, tài nguyên hoặc đặc tính môi trường không thể bỏ qua.
-- Một quyết định kiến trúc đã được phê duyệt và áp dụng cho dự án.
+- Agreed and accepted business objectives.
+- Contracts, organizational processes, or external integration requirements.
+- Legal, security, and access-control rules applicable in the real context.
+- Physical, resource, or environmental limits that cannot be bypassed.
+- An approved architectural decision applied to the project.
 
-Người thiết kế cần biết **ai xác nhận** và **tiêu chí nào chứng minh** yêu cầu được đáp ứng. Không nên tự bổ sung một quy tắc vào đặc tả rồi coi nó là ràng buộc chính thức khi chưa có cơ sở.
+Designers need to know **who confirms it** and **what criterion proves** the requirement is met. Do not invent a rule in the specification and treat it as an official constraint without basis.
 
-### 2.3. Tại sao một “giải pháp” có thể trở thành ràng buộc?
+### 2.3. Why Can a "Solution" Become a Constraint?
 
-Giả sử ban đầu nhóm có thể chọn bất kỳ hệ quản trị cơ sở dữ liệu nào. Khi đó, “dùng PostgreSQL” là một **phương án thiết kế**. Nếu dự án sau đó ký hợp đồng tích hợp và chỉ được triển khai trên hạ tầng đã cấp phép với PostgreSQL, lựa chọn trước đây trở thành **ràng buộc dự án**.
+Suppose initially the team may pick any database management system. At that time, "use PostgreSQL" is a **design option**. If the project later signs an integration contract allowing deployment only on infrastructure licensed for PostgreSQL, the earlier choice becomes a **project constraint**.
 
-Điều này không thay đổi quy luật logic: nguồn ràng buộc mới đã thu hẹp tập phương án hợp lệ. Vì vậy, hồ sơ yêu cầu cần lưu **nguồn, trạng thái phê duyệt và lịch sử thay đổi**.
+This does not change the logical rule: a new constraint source simply narrows the valid design space. Therefore, requirements records should retain **source, approval status, and change history**.
 
-## 3. Mô hình toán học: yêu cầu tạo ra tập nghiệm hợp lệ
+## 3. Mathematical Model: Requirements Define the Valid Solution Set
 
-Ta có thể xem mỗi thiết kế hoặc triển khai khả thi là một phần tử \(d\) trong tập ứng viên \(D\). Những yêu cầu bắt buộc tương ứng với các mệnh đề \(R_1(d),R_2(d),\ldots,R_k(d)\).
+We can view each feasible design or implementation as an element \(d\) in candidate set \(D\). Mandatory requirements correspond to propositions \(R_1(d),R_2(d),\ldots,R_k(d)\).
 
-Tập thiết kế hợp lệ là:
-
-\[
-D_{\text{hợp lệ}}=\{d\in D\mid R_1(d)\land R_2(d)\land\cdots\land R_k(d)\}.
-\]
-
-Chỉ sau khi tìm được phương án thuộc tập này, ta mới so sánh chi phí, tốc độ hoặc mức độ dễ bảo trì bằng một hàm mục tiêu, ví dụ:
+The valid design set is:
 
 \[
-\min_{d\in D_{\text{hợp lệ}}}\operatorname{Cost}(d).
+D_{\text{valid}}=\{d\in D\mid R_1(d)\land R_2(d)\land\cdots\land R_k(d)\}.
 \]
 
-Mô hình này giúp phân biệt:
+Only after finding options in this set do we compare cost, speed, or maintainability using an objective function, for instance:
 
-- **Ràng buộc cứng** (*hard constraint*): vi phạm thì phương án bị loại.
-- **Mục tiêu mềm** (*soft objective*): có thể cân bằng với những mục tiêu khác sau khi đã đáp ứng ràng buộc cứng.
-- **Giả định mô hình**: điều được coi là đúng khi suy luận; nếu sai, kết luận có thể không còn phù hợp.
+\[
+\min_{d\in D_{\text{valid}}}\operatorname{Cost}(d).
+\]
 
-Ví dụ, một thuật toán có thể nhanh hơn nhưng trả sai khi dữ liệu trùng mã. Nếu đặc tả yêu cầu xử lý đúng trường hợp trùng, thuật toán đó không hợp lệ, dù điểm hiệu năng tốt đến đâu.
+This model distinguishes:
 
-### 3.1. Bất biến biểu diễn một phần yêu cầu
+- **Hard constraint**: violating it eliminates the option.
+- **Soft objective**: can be balanced against other objectives once hard constraints are met.
+- **Model assumption**: treated as true during reasoning; if false, conclusions may no longer hold.
 
-Với lớp có sức chứa \(C\), số đăng ký hiệu lực \(B\) và số chỗ còn lại \(A\), đặc tả có thể quy định:
+For example, an algorithm might be faster yet fail on duplicate IDs. If the specification requires handling duplicates properly, that algorithm is invalid regardless of how good its benchmark score is.
+
+### 3.1. Invariants Express Part of a Requirement
+
+For a class with capacity \(C\), active enrollments \(B\), and remaining seats \(A\), the specification can require:
 
 \[
 C=A+B,\qquad 0\leq A\leq C,\qquad 0\leq B\leq C.
 \]
 
-Đây là các **bất biến**: những tính chất phải giữ ở mọi trạng thái đã cam kết là hợp lệ.
+These are **invariants**: properties that must hold in every state committed as valid.
 
-Khi đăng ký thành công, chuyển trạng thái mong muốn là:
+On a successful enrollment, the desired state transition is:
 
 \[
-(A,B)\longrightarrow(A-1,B+1)\quad\text{khi }A>0.
+(A,B)\longrightarrow(A-1,B+1)\quad\text{when }A>0.
 \]
 
-Nếu không còn chỗ, phép chuyển không được thực hiện và phải trả kết quả từ chối phù hợp. Đặc tả ở mức này không bắt buộc chọn khóa hàng trong cơ sở dữ liệu, hàng đợi hay một công cụ đồng bộ cụ thể; đó là phần thiết kế để giữ bất biến trước các yêu cầu đồng thời.
+If no seats remain, the transition must not execute and an appropriate rejection result must be returned. At this level, the specification does not mandate row locks in a database, queues, or a specific synchronization tool; those are design choices to uphold the invariant under concurrent requests.
 
-### 3.2. Giới hạn của mô hình trừu tượng
+### 3.2. Limits of Abstract Models
 
-Các ký hiệu trên giả sử rằng số chỗ và số lượt đăng ký có thể được quan sát như một **trạng thái nhất quán**. Trong thực tế, dữ liệu có thể nằm ở nhiều bảng hoặc dịch vụ. Nếu hệ thống lưu \(A\) và \(B\) riêng rẽ, việc đảm bảo chuyển trạng thái nguyên tử là trách nhiệm của thiết kế.
+The notation above assumes seat counts and enrollment counts can be observed as one **consistent state**. In reality, data may live across multiple tables or services. If the system stores \(A\) and \(B\) separately, ensuring atomic state transitions is the design's responsibility.
 
-Mô hình giúp phát biểu điều cần đúng, còn kiến thức về **hệ điều hành, giao dịch cơ sở dữ liệu, mạng và lỗi tiến trình** giúp tìm cách bảo đảm điều đó.
+The model helps state what must be true, while knowledge of **operating systems, database transactions, networks, and process failures** helps figure out how to guarantee it.
 
-## 4. Từ một lời nói mơ hồ đến một đặc tả kiểm chứng được
+## 4. From a Vague Statement to a Verifiable Specification
 
-Người dùng thường mô tả nhu cầu ở mức ý định:
+Users often express needs at the intent level:
 
-> “Tôi muốn tìm khóa học nhanh, đăng ký dễ và không bị đăng ký trùng.”
+> "I want to find courses fast, enroll easily, and avoid duplicate enrollments."
 
-Đây là điểm xuất phát tốt để khám phá bài toán, nhưng chưa đủ để viết tiêu chí kiểm thử. Ta cần làm rõ hành vi, điều kiện và kết quả mong đợi.
+This is a good starting point for exploring the problem, yet insufficient for writing test criteria. We must clarify behavior, conditions, and expected outputs.
 
-### 4.1. Chuyển phát biểu thành yêu cầu
+### 4.1. Turning Statements into Requirements
 
-| Phát biểu mơ hồ | Cần làm rõ | Ví dụ đặc tả sau khi thống nhất |
+| Vague statement | What needs clarifying | Example agreed specification |
 | --- | --- | --- |
-| “Tìm nhanh” | Tải bao nhiêu, dữ liệu lớn thế nào, đo tại đâu? | Với 100 yêu cầu/giây, dữ liệu 200.000 khóa học và môi trường kiểm thử được chỉ định, phân vị 95 thời gian phản hồi API tìm kiếm không quá 400 ms. |
-| “Đăng ký dễ” | Các bước thao tác và thông báo nào? | Người dùng đã đăng nhập có thể gửi yêu cầu đăng ký từ trang chi tiết lớp và nhận trạng thái kết quả bằng thông báo rõ ràng. |
-| “Không trùng” | Trùng theo khóa nào và trong phạm vi nào? | Không tồn tại hai bản ghi đăng ký **hiệu lực** cho cùng cặp (người học, lớp). |
-| “An toàn” | Trước mối đe dọa gì, ai có quyền gì? | Người dùng chỉ được đọc đăng ký của mình, trừ khi được cấp quyền quản trị phù hợp. |
-| “Không mất dữ liệu” | Mức độ bền vững cần đạt trong các loại sự cố nào? | Sau khi trả thành công, trạng thái đăng ký phải được duy trì qua việc khởi động lại tiến trình ứng dụng, với cơ chế lưu trữ đã được xác định. |
+| "Find fast" | What load, how much data, measured where? | At 100 requests/second, 200,000 courses, and the designated test environment, 95th percentile search API response time does not exceed 400 ms. |
+| "Enroll easily" | Which user steps and messages? | Logged-in users can submit an enrollment request from the class detail page and receive a clear status message. |
+| "No duplicates" | Duplicate by which key and within what scope? | No two **active** enrollment records exist for the same (learner, class) pair. |
+| "Secure" | Against which threats, who has what permissions? | Users can only read their own enrollments unless granted appropriate admin permissions. |
+| "No data loss" | What durability level under which failure types? | After returning success, enrollment state must survive application process restarts via the designated storage mechanism. |
 
-Các số 100 yêu cầu/giây, 200.000 khóa học, 400 ms là **ví dụ giả định để minh họa cách viết tiêu chí**, không phải mức chuẩn áp dụng chung. Nhóm phải đo và xác nhận theo nhu cầu thật.
+Figures like 100 requests/second, 200,000 courses, and 400 ms are **hypothetical illustrative examples for writing criteria**, not universal standards. Teams must measure and confirm targets based on real needs.
 
-### 4.2. Khung viết yêu cầu
+### 4.2. Requirement Writing Template
 
-Một yêu cầu có thể được ghi theo mẫu:
+A requirement can be documented using a template:
 
 ~~~text
-Mã yêu cầu:
-Nguồn và người xác nhận:
-Phạm vi/đối tượng:
-Điều kiện trước:
-Tác nhân và sự kiện kích hoạt:
-Hành vi bắt buộc:
-Kết quả và trạng thái sau:
-Ngoại lệ/trường hợp biên:
-Tiêu chí chấp nhận:
-Mức ưu tiên và trạng thái phê duyệt:
+Requirement ID:
+Source and approver:
+Scope / target object:
+Preconditions:
+Actor and trigger event:
+Mandatory behavior:
+Outcome and post-state:
+Exceptions / edge cases:
+Acceptance criteria:
+Priority and approval status:
 ~~~
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 ID: ENR-01
-Nguồn: Chủ sở hữu nghiệp vụ đăng ký lớp
-Đầu vào: user_id, class_id của yêu cầu hợp lệ
-Tiền điều kiện: Người dùng đã xác thực và được phép đăng ký
-Quy tắc: Chỉ chấp nhận nếu lớp còn chỗ và người dùng chưa
-         có đăng ký hiệu lực cho lớp đó
-Hậu điều kiện khi thành công:
-  - Có đúng một đăng ký hiệu lực cho cặp (user_id, class_id)
-  - Số đăng ký hiệu lực không vượt quá sức chứa lớp
-Hậu điều kiện khi từ chối:
-  - Không làm tăng số đăng ký hiệu lực
-Tiêu chí chấp nhận:
-  - Đăng ký lần đầu khi còn chỗ thành công
-  - Khi hết chỗ thì từ chối
-  - Gửi lại cùng yêu cầu không tạo bản ghi hiệu lực thứ hai
-  - Hai yêu cầu cạnh tranh chỗ cuối cùng không làm vượt sức chứa
+Source: Class Enrollment Business Owner
+Inputs: user_id, class_id of a valid request
+Preconditions: User is authenticated and permitted to enroll
+Rules: Accept only if class has seats remaining and user does not
+       already have an active enrollment for that class
+Success postconditions:
+  - Exactly one active enrollment exists for (user_id, class_id)
+  - Active enrollment count does not exceed class capacity
+Rejection postconditions:
+  - Does not increase active enrollment count
+Acceptance criteria:
+  - First-time enrollment when seats remain succeeds
+  - Rejected when full
+  - Resending the same request does not create a second active record
+  - Two requests competing for the last seat do not exceed capacity
 ~~~
 
-Mẫu này mô tả **đặc tính bên ngoài và tính nhất quán**. Nó chưa quyết định dùng database engine nào, API framework nào hoặc dùng hàng đợi hay khóa.
+This template describes **external properties and consistency**. It does not yet decide which database engine, API framework, or queue vs. lock to use.
 
-### 4.3. Tiền điều kiện, hậu điều kiện và bất biến
+### 4.3. Preconditions, Postconditions, and Invariants
 
-Ba khái niệm có vai trò khác nhau:
+Three concepts play distinct roles:
 
-- **Tiền điều kiện** (*precondition*): điều phải đúng trước một thao tác được xét theo hợp đồng.
-- **Hậu điều kiện** (*postcondition*): điều được bảo đảm sau khi thao tác kết thúc theo một loại kết quả xác định.
-- **Bất biến** (*invariant*): tính chất phải đúng trên mọi trạng thái hợp lệ của hệ thống hoặc trong một phạm vi thuật toán.
+- **Precondition**: what must hold before an operation covered by the contract.
+- **Postcondition**: what is guaranteed after the operation finishes with a defined outcome type.
+- **Invariant**: a property that must hold across all valid system states or within an algorithm scope.
 
-Chẳng hạn, “người dùng đã xác thực” có thể là tiền điều kiện của chức năng đăng ký; “sau thành công có một đăng ký hiệu lực” là hậu điều kiện; “không vượt sức chứa” là bất biến của hệ thống.
+For example, "user is authenticated" can be a precondition of enrollment; "on success, one active enrollment exists" is a postcondition; "never exceed capacity" is a system invariant.
 
-Cần đặc tả **cách xử lý khi tiền điều kiện không thỏa** nếu sự kiện có thể xảy ra từ bên ngoài. Ví dụ: người chưa đăng nhập gửi yêu cầu phải nhận phản hồi từ chối phù hợp, thay vì để chương trình xảy ra lỗi không kiểm soát.
+Specify **how precondition violations are handled** if events can arrive externally. For instance, an unauthenticated user sending a request must receive an appropriate rejection response instead of letting the program crash uncontrollably.
 
-## 5. Cùng một đặc tả, các lựa chọn thuật toán khác nhau
+## 5. Same Specification, Different Algorithm Choices
 
-Xét yêu cầu tìm khóa học theo **mã chính xác**:
+Consider the requirement to find a course by **exact code**:
 
-> Cho tập khóa học và mã \(x\), hệ thống phải trả khóa học tương ứng nếu tồn tại, hoặc trạng thái không tìm thấy. Mã khóa học là duy nhất trong phạm vi xác định.
+> Given a set of courses and code \(x\), the system must return the matching course if it exists, or a not-found status. Course codes are unique within the defined scope.
 
-Một số phương án:
+Several options:
 
-| Phương án | Điều kiện phù hợp | Chi phí tra cứu mô hình hóa | Đánh đổi |
+| Option | Suitable when | Modeled lookup cost | Trade-off |
 | --- | --- | --- | --- |
-| Duyệt tuần tự danh sách | Dữ liệu nhỏ hoặc rất ít truy vấn | \(O(n)\) trường hợp xấu nhất | Đơn giản, không cần cấu trúc bổ sung. |
-| Tìm nhị phân trên mảng đã sắp | Dữ liệu có thứ tự theo mã và truy cập chỉ số hiệu quả | \(O(\log n)\) | Phải bảo đảm thứ tự, cập nhật mảng có thể tốn chi phí. |
-| Bảng băm theo mã | Tra cứu chính xác thường xuyên | Trung bình/kỳ vọng thường \(O(1)\) | Dùng thêm bộ nhớ, cần xử lý va chạm; trường hợp xấu có thể chậm hơn. |
-| Truy vấn cơ sở dữ liệu với chỉ mục thích hợp | Dữ liệu lưu trong hệ quản trị CSDL | Phụ thuộc loại chỉ mục, kế hoạch truy vấn và I/O | Có chi phí mạng, giao dịch, tối ưu truy vấn. |
+| Sequential list scan | Small data or very few queries | \(O(n)\) worst case | Simple, needs no extra structure. |
+| Binary search on sorted array | Data ordered by code with efficient indexed access | \(O(\log n)\) | Must maintain order; array updates can be costly. |
+| Hash table by code | Frequent exact lookups | Typically \(O(1)\) average/expected | Uses extra memory, handles collisions; worst case can be slower. |
+| Database query with suitable index | Data stored in DBMS | Depends on index type, query plan, and I/O | Includes network, transaction, and query-optimization costs. |
 
-Các độ phức tạp trên phụ thuộc giả định về mô hình chi phí và cấu trúc dữ liệu. **Yêu cầu tìm đúng** không đồng nghĩa với **yêu cầu dùng tìm nhị phân**. Nếu hệ thống phải hỗ trợ tìm gần đúng, tìm có dấu/không dấu hoặc xếp hạng theo mức phù hợp, đặc tả đã khác và phương án chọn cũng có thể khác.
+These complexities depend on cost-model and data-structure assumptions. **Requiring exact lookup** does not equate to **requiring binary search**. If the system must support fuzzy search, accent-insensitive matching, or relevance ranking, the specification has changed and chosen methods may differ too.
 
-### 5.1. Ví dụ hai hàm đạt cùng một hợp đồng
+### 5.1. Example: Two Functions Satisfying the Same Contract
 
-Giả sử đầu vào là một danh sách số nguyên **đã sắp xếp không giảm**, yêu cầu tìm vị trí xuất hiện đầu tiên của \(x\), trả \(-1\) nếu không có.
+Suppose input is a **non-decreasingly sorted** integer list, requiring the first occurrence index of \(x\), returning \(-1\) if absent.
 
 ~~~python
 def first_linear(values, target):
@@ -259,76 +259,76 @@ for data, target, expected in cases:
     assert first_binary(data, target) == expected
 ~~~
 
-**Đặc tả** yêu cầu kết quả đúng cho danh sách đầu vào hợp lệ. **Thiết kế** khác nhau ở cách tìm: duyệt tuần tự hay thu hẹp khoảng. Nếu bài toán cho phép danh sách chưa sắp xếp thì hàm tìm nhị phân không còn đáp ứng đặc tả nếu không thêm bước sắp xếp hoặc thay đổi cách xử lý.
+The **specification** requires the right output for valid input lists. The **designs** differ in how they search: linear scan vs. interval narrowing. If the problem permits unsorted lists, `first_binary` no longer satisfies the specification without adding a sort step or changing handling.
 
-### 5.2. Lưu ý về mục tiêu hiệu năng
+### 5.2. Notes on Performance Targets
 
-Không thể chọn thuật toán chỉ nhìn vào ký hiệu \(O\) rồi kết luận toàn bộ yêu cầu tốc độ đã được đáp ứng. Một API tìm kiếm còn có thời gian truyền mạng, xác thực, truy vấn dữ liệu, tuần tự hóa phản hồi và hiển thị. Nếu yêu cầu chất lượng quy định độ trễ đầu cuối, cần đo **đầu cuối** ở điều kiện tải đã định.
+You cannot pick an algorithm solely by looking at \(O\) notation and conclude all speed requirements are satisfied. A search API also incurs network transfer, authentication, data queries, response serialization, and rendering. If quality requirements specify end-to-end latency, measure **end-to-end** under the specified load conditions.
 
-Một thiết kế có thuật toán tốt nhưng tạo nhiều lần gọi cơ sở dữ liệu qua mạng có thể chậm hơn thiết kế dùng truy vấn theo lô. Vì vậy, phương án triển khai phải được đánh giá trong **mô hình hệ thống thực**.
+A design with a good algorithm that makes many round-trip database calls over a network can be slower than a design using batched queries. Implementations must therefore be evaluated in a **realistic system model**.
 
-## 6. Ràng buộc kỹ thuật: khi cách làm thực sự là điều bắt buộc
+## 6. Technical Constraints: When the "How" Truly Is Mandatory
 
-Không phải yêu cầu nào cũng thuần túy mô tả đầu ra. Một số hạn chế **đầu vào hoặc môi trường** trực tiếp thu hẹp cách giải:
+Not every requirement describes purely outputs. Some **input or environment** limits directly narrow how the problem can be solved:
 
-| Ràng buộc có nguồn xác định | Hệ quả thiết kế |
+| Constraint with identified source | Design consequence |
 | --- | --- |
-| Phải chạy trên thiết bị có RAM giới hạn theo cấu hình đã công bố | Cần xét mức bộ nhớ đỉnh và cách cấp phát. |
-| Phải tương thích với API và định dạng dữ liệu của hệ thống hiện có | Phải tuân thủ hợp đồng giao tiếp đã thống nhất. |
-| Phải vận hành khi tạm thời không có mạng | Cần xác định dữ liệu có sẵn ngoại tuyến, đồng bộ và xử lý xung đột. |
-| Dữ liệu phải được mã hóa khi truyền theo chính sách đã áp dụng | Giao thức và quản lý khóa là phần bắt buộc của giải pháp. |
-| Một số thao tác phải hoàn tất trong giới hạn thời gian cứng của thiết bị | Cần phân tích thời gian thực, lịch thực thi và trường hợp xấu nhất. |
+| Must run on devices with published RAM limits | Must account for peak memory and allocation patterns. |
+| Must stay compatible with existing system APIs and data formats | Must adhere to agreed interface contracts. |
+| Must operate when temporarily offline | Must define offline available data, sync, and conflict resolution. |
+| Data must be encrypted in transit per applicable policy | Protocols and key management are mandatory parts of the solution. |
+| Certain operations must finish within hard device deadlines | Needs real-time analysis, scheduling, and worst-case bounds. |
 
-Ví dụ, một ứng dụng chỉ yêu cầu “mã bài học tra cứu đúng” thì dùng bảng băm hay tìm nhị phân là lựa chọn. Nếu thiết bị không có bộ nhớ đủ để giữ bảng băm cỡ lớn, giới hạn RAM trở thành ràng buộc có thể loại phương án đó.
+For instance, if an app only requires "look up lesson code accurately", a hash table or binary search is a choice. If the device lacks enough memory for a large hash table, the RAM limit becomes a constraint that can eliminate that option.
 
-Khi có xung đột giữa các yêu cầu đã được nêu, không nên âm thầm chọn bỏ một điều kiện. Cần nhận diện rằng **tập nghiệm có thể rỗng**, làm rõ quyền ưu tiên và xin quyết định điều chỉnh phạm vi, mức phục vụ hoặc nguồn lực từ người chịu trách nhiệm.
+When stated requirements conflict, never silently drop one condition. Recognize that **the solution set may be empty**, clarify priorities, and request scope, service-level, or resource adjustments from decision-makers.
 
-### 6.1. Tránh “thiết kế sớm” trong ngôn ngữ yêu cầu
+### 6.1. Avoiding "Premature Design" in Requirement Language
 
-So sánh hai cách diễn đạt:
+Compare two phrasings:
 
-- “Hệ thống phải gửi email qua một hàng đợi RabbitMQ để phản hồi nhanh.”
-- “Thao tác đăng ký phải trả kết quả cho người dùng trong ngưỡng đã xác nhận; việc gửi email xác nhận có thể hoàn thành bất đồng bộ trong thời hạn đã quy định.”
+- "The system must send email through a RabbitMQ queue to respond quickly."
+- "The enrollment operation must return a result to the user within the confirmed threshold; sending confirmation email may complete asynchronously within the defined deadline."
 
-Câu đầu đã gắn cứng một sản phẩm cụ thể mà không chứng minh đó là ràng buộc từ bên ngoài. Câu sau mô tả hành vi và ranh giới thời gian, để ngỏ khả năng dùng hàng đợi khác, dịch vụ gửi email theo sự kiện hoặc một cơ chế phù hợp. Nếu dự án thật sự **bắt buộc** dùng RabbitMQ vì môi trường đã được phê duyệt, cần ghi thành ràng buộc riêng cùng nguồn xác nhận.
+The first sentence hardcodes a specific product without proving it is an external constraint. The second describes behavior and time boundaries, leaving room for another queue, an event-driven email service, or another suitable mechanism. If the project truly **must** use RabbitMQ due to an approved environment standard, record it as a separate constraint with its confirmation source.
 
-## 7. Tình huống thực tế: bảo vệ chỗ cuối cùng khi nhiều người đăng ký
+## 7. Real-World Scenario: Protecting the Last Seat Under Concurrent Enrollment
 
-Đây là ví dụ rõ nhất cho khác biệt giữa **đặc tả đúng** và **thuật toán có vẻ đúng khi chạy một mình**.
+This is the clearest illustration of the gap between a **correct specification** and an **algorithm that looks right when run alone**.
 
-### 7.1. Yêu cầu và bất biến
+### 7.1. Requirements and Invariants
 
-Giả sử lớp có \(C=30\) chỗ. Hệ thống phải đảm bảo số đăng ký hiệu lực \(B\) luôn thỏa:
+Suppose a class has \(C=30\) seats. The system must guarantee active enrollments \(B\) always satisfy:
 
 \[
 0\le B\le C.
 \]
 
-Hệ thống cũng không được tạo hai đăng ký hiệu lực cho cùng cặp (người học, lớp).
+The system also must never create two active enrollments for the same (learner, class) pair.
 
-Đây là các quy tắc bắt buộc của tình huống. Cách xử lý cạnh tranh cùng lúc là bài toán thiết kế.
+These are mandatory rules of the scenario. Handling simultaneous contention is the design problem.
 
-### 7.2. Vì sao cách kiểm tra rồi cập nhật có thể sai?
+### 7.2. Why Can Check-Then-Update Fail?
 
-Một triển khai ngây thơ:
+A naive implementation:
 
 ~~~text
 request_register(user, class):
     seats = read_remaining_seats(class)
     if seats <= 0:
-        return "hết chỗ"
+        return "full"
     save_remaining_seats(class, seats - 1)
     insert_enrollment(user, class)
-    return "thành công"
+    return "success"
 ~~~
 
-Nếu chỉ còn 1 chỗ, hai yêu cầu A và B có thể cùng đọc \(seats=1\). Cả hai đều qua điều kiện, rồi cả hai cùng ghi nhận đăng ký thành công. Mặc dù từng yêu cầu có vẻ tuân theo logic “kiểm tra trước khi giảm”, trạng thái cuối có thể có **hai đăng ký cho một chỗ**.
+If only 1 seat remains, two requests A and B can both read \(seats=1\). Both pass the check, and both record successful enrollment. Although each request looks like it followed "check before decrement", the final state can hold **two enrollments for one seat**.
 
-Đó là **race condition**: kết quả phụ thuộc vào thứ tự xen kẽ của các thao tác. Lỗi xuất hiện khi đặc tả giả định một bước cập nhật nhất quán, còn triển khai lại tách thành nhiều thao tác không được bảo vệ.
+That is a **race condition**: outcome depends on operation interleaving order. The bug appears when the specification assumes one consistent update step, while the implementation splits it into unprotected steps.
 
-### 7.3. Một lựa chọn thiết kế: giao dịch và cập nhật có điều kiện
+### 7.3. One Design Option: Transactions and Conditional Updates
 
-Nếu dùng cơ sở dữ liệu quan hệ có khả năng giao dịch và xử lý khóa/đồng thời phù hợp, có thể dùng mẫu:
+When using a relational database with suitable transactions and locking/concurrency support, a pattern is:
 
 ~~~sql
 BEGIN;
@@ -338,289 +338,289 @@ SET remaining_seats = remaining_seats - 1
 WHERE id = :class_id
   AND remaining_seats > 0;
 
--- Nếu số dòng cập nhật = 1:
---   INSERT bản ghi đăng ký hiệu lực cho (user_id, class_id)
---   COMMIT khi INSERT thành công và mọi điều kiện được đáp ứng.
--- Nếu không cập nhật được, INSERT lỗi hoặc có ràng buộc bị vi phạm:
---   ROLLBACK và trả kết quả tương ứng.
+-- If affected rows = 1:
+--   INSERT active enrollment record for (user_id, class_id)
+--   COMMIT when INSERT succeeds and all conditions are satisfied.
+-- If not updated, INSERT fails, or a constraint is violated:
+--   ROLLBACK and return the corresponding result.
 ~~~
 
-Đây là **mẫu minh họa**, không phải đoạn SQL có thể sao chép nguyên xi cho mọi hệ quản trị. Cú pháp tham số, cách đọc số dòng bị ảnh hưởng, khóa, mức cô lập và xử lý lỗi phải tương thích với hệ CSDL thực tế. Cần một ràng buộc duy nhất phù hợp để chống đăng ký trùng; nếu chỉ đăng ký hiệu lực được xét là trùng, quy tắc duy nhất cần phản ánh đúng trạng thái hiệu lực đó.
+This is an **illustrative pattern**, not copy-paste SQL valid across every DBMS. Parameter syntax, affected-row checks, locking, isolation levels, and error handling must match the actual DBMS. An appropriate unique constraint is needed to prevent duplicate enrollments; if only active enrollments count as duplicates, the uniqueness rule must reflect that active status accurately.
 
-Trong hệ thống hỗ trợ tính nguyên tử cần thiết, cập nhật có điều kiện giúp bảo vệ thao tác giữ chỗ; đặt giảm chỗ và tạo đăng ký trong **cùng giao dịch** giúp tránh một bước thành công còn bước kia thất bại.
+In systems supporting needed atomicity, conditional updates guard seat reservation; placing seat decrement and enrollment creation in the **same transaction** avoids one succeeding while the other fails.
 
-### 7.4. Một lựa chọn khác: tuần tự hóa yêu cầu
+### 7.4. Another Option: Serializing Requests
 
-Một thiết kế khác có thể đưa các yêu cầu đăng ký của cùng lớp vào một chuỗi xử lý tuần tự do một bộ điều phối quản lý. Đơn vị xử lý giữ trạng thái nhất quán và quyết định lần lượt từng đăng ký.
+Another design routes enrollment requests for the same class into a sequential processing stream managed by a coordinator. The processing unit maintains consistent state and decides each enrollment one at a time.
 
-Phương án này cũng phải giải quyết:
+This option must also address:
 
-- Điều gì xảy ra khi tiến trình xử lý dừng giữa chừng?
-- Yêu cầu được gửi lại sau timeout có tạo tác dụng phụ hai lần không?
-- Trạng thái nào được lưu bền vững và lúc nào được xác nhận thành công?
-- Nếu có nhiều bộ xử lý, ai đảm bảo cùng một lớp không bị xử lý mâu thuẫn?
+- What happens if the worker process crashes mid-way?
+- Does a request retried after timeout produce side effects twice?
+- Which state is persisted durably and when is success acknowledged?
+- If multiple workers exist, what prevents conflicting processing for the same class?
 
-Như vậy, **hàng đợi một mình không tự động bảo đảm tính đúng**. Cần có hợp đồng xử lý, tính bền vững, cơ chế chống lặp và chiến lược phối hợp thích hợp.
+Thus, **a queue alone does not automatically guarantee correctness**. Processing contracts, durability, deduplication, and proper coordination are required.
 
-Hai cách thiết kế rất khác nhau, nhưng đều phải chứng minh được cùng bất biến \(B\le C\) và quy tắc không đăng ký trùng.
+These two designs look very different, yet both must prove the exact same invariant \(B\le C\) and no-duplicate-enrollment rule.
 
-### 7.5. Yêu cầu cần được phân biệt với chính sách nghiệp vụ
+### 7.5. Requirements Must Be Separated from Business Policy
 
-“Không đăng ký trùng” cũng cần làm rõ:
+"No duplicate enrollments" also needs clarification:
 
-- Học viên có được hủy rồi đăng ký lại không?
-- Khi đăng ký thất bại, có lưu bản ghi lịch sử không?
-- Một yêu cầu lặp lại phải trả thành công cũ hay lỗi “đã đăng ký”?
-- Nếu khóa học có nhiều đợt mở lớp, khóa định danh trùng là theo khóa học hay theo từng lớp?
+- Can a student cancel and re-enroll?
+- When enrollment fails, is a history record saved?
+- Should a repeated request return the prior success or an "already enrolled" error?
+- If a course has multiple class offerings, is the duplicate key per course or per class offering?
 
-Những câu hỏi này thuộc **đặc tả nghiệp vụ**. Một thiết kế có thể rất an toàn về mặt giao dịch nhưng vẫn sai nếu nhóm hiểu nhầm phạm vi “một lần”.
+These questions belong to **business specification**. A design can be rock-solid transactionally yet still wrong if the team misunderstood the scope of "once."
 
-## 8. Yêu cầu chất lượng không được biến thành khẩu hiệu
+## 8. Quality Requirements Must Not Become Slogans
 
-Phát biểu “hệ thống phải nhanh, an toàn, ổn định” chưa có cách kiểm chứng cụ thể. Muốn coi là yêu cầu bắt buộc, cần chỉ rõ **thước đo** và **điều kiện**.
+Saying "the system must be fast, secure, and stable" gives no concrete way to verify. To count as mandatory requirements, specify **metrics** and **conditions**.
 
-### 8.1. Độ trễ và thông lượng
+### 8.1. Latency and Throughput
 
-Một ví dụ có thể kiểm thử:
+A testable example:
 
-> Trong môi trường kiểm thử được xác định, với cơ sở dữ liệu có 200.000 khóa học và tải 100 yêu cầu/giây theo mô hình người dùng đã mô tả, ít nhất 95% yêu cầu tìm kiếm hợp lệ phải có thời gian phản hồi API không quá 400 ms; tỷ lệ lỗi máy chủ không vượt ngưỡng đã thống nhất.
+> In the designated test environment, with a database of 200,000 courses and a load of 100 requests/second following the described user model, at least 95% of valid search requests must have API response time at most 400 ms; server error rate does not exceed the agreed threshold.
 
-Cần thống nhất cách lấy mẫu, thời gian đo, vị trí đặt thiết bị đo, tải tăng dần hay ổn định, dữ liệu nóng/lạnh trong cache và việc có tính lỗi vào phân bố độ trễ hay không. Nếu bỏ những chi tiết này, hai nhóm có thể đều báo “đạt” nhưng đo hai điều khác nhau.
+Agree on sampling method, measurement duration, probe placement, ramp-up vs. steady load, warm vs. cold caches, and whether failed requests count in the latency distribution. Without these details, two teams can both report "passed" while measuring different things.
 
-Ngưỡng 400 ms là ví dụ giả định, không đại diện một chuẩn chung. Cần xác nhận với người chịu trách nhiệm về trải nghiệm, chi phí và điều kiện tải.
+The 400 ms threshold is an illustrative assumption, not a universal standard. Confirm it with owners responsible for user experience, cost, and load conditions.
 
-### 8.2. Tính sẵn sàng và bền vững
+### 8.2. Availability and Durability
 
-Hai khái niệm dễ bị đánh đồng:
+Two easily conflated concepts:
 
-- **Tính sẵn sàng (availability)**: dịch vụ có thể tiếp nhận và phục vụ yêu cầu trong khoảng thời gian quan sát theo một định nghĩa rõ ràng.
-- **Tính bền vững dữ liệu (durability)**: dữ liệu đã cam kết còn tồn tại sau những loại sự cố được xác định.
+- **Availability**: the service can accept and serve requests during the observation period under a clear definition.
+- **Data durability**: committed data survives specified classes of failures.
 
-Một hệ thống có thể còn chạy nhưng trả dữ liệu sai; cũng có thể bị gián đoạn tạm thời nhưng không mất các bản ghi đã lưu. Vì vậy, cần đặc tả từng thuộc tính riêng.
+A system can stay up while returning wrong data; or suffer brief downtime without losing saved records. Therefore, specify each attribute separately.
 
-### 8.3. Bảo mật, riêng tư và quyền truy cập
+### 8.3. Security, Privacy, and Access Control
 
-“An toàn” nên được làm rõ thành các quy tắc có thể kiểm thử: ai được đọc hoặc sửa dữ liệu nào, yêu cầu xác thực ra sao, hành vi khi thiếu quyền là gì, dữ liệu nhạy cảm được truyền và lưu theo cơ chế nào trong phạm vi chính sách áp dụng.
+"Secure" should be turned into testable rules: who may read or modify which data, what authentication is required, what happens when permissions are missing, and how sensitive data is transmitted and stored within applicable policy.
 
-Chẳng hạn, “người học chỉ xem được đăng ký của mình” là yêu cầu; “đặt kiểm tra quyền ở một middleware cụ thể” là lựa chọn thiết kế, trừ khi cơ chế đó đã được quy định bởi môi trường hoặc kiến trúc chính thức.
+For example, "learners can view only their own enrollments" is a requirement; "put permission checks in a specific middleware" is a design choice, unless that mechanism is mandated by the environment or official architecture.
 
-## 9. Kiểm thử để xác minh yêu cầu, không phụ thuộc một cách triển khai
+## 9. Testing to Verify Requirements, Independent of One Implementation
 
-Một bộ kiểm thử tốt phải kiểm tra **hợp đồng hành vi** thay vì bám quá sâu vào chi tiết nội bộ dễ thay đổi.
+A good test suite tests the **behavioral contract** instead of coupling tightly to volatile internal details.
 
-### 9.1. Ví dụ kiểm thử chấp nhận
+### 9.1. Acceptance Test Examples
 
-Với yêu cầu không vượt sức chứa:
+For the capacity constraint:
 
-| Mã | Bối cảnh | Hành động | Kết quả chấp nhận |
+| ID | Context | Action | Acceptance outcome |
 | --- | --- | --- | --- |
-| AC-01 | Lớp còn 1 chỗ; người chưa đăng ký | Gửi yêu cầu hợp lệ | Đăng ký thành công; còn 0 chỗ. |
-| AC-02 | Lớp còn 0 chỗ | Gửi yêu cầu hợp lệ | Từ chối; số đăng ký hiệu lực không tăng. |
-| AC-03 | Người đã có đăng ký hiệu lực | Gửi lại yêu cầu | Không có đăng ký hiệu lực thứ hai. |
-| AC-04 | Lớp còn 1 chỗ; hai người khác nhau | Gửi gần như đồng thời | Tối đa 1 yêu cầu thành công; tổng đăng ký không vượt sức chứa. |
-| AC-05 | Có lỗi trong bước lưu dữ liệu | Gây lỗi kiểm soát trong môi trường kiểm thử | Không để trạng thái giảm chỗ mà thiếu đăng ký hiệu lực, hoặc ngược lại. |
-| AC-06 | Một yêu cầu thành công nhưng phản hồi bị mất | Gửi lại theo quy tắc retry đã quy định | Trạng thái đăng ký vẫn nhất quán và không phát sinh bản ghi hiệu lực trùng. |
+| AC-01 | Class has 1 seat left; user not enrolled | Send valid request | Enrollment succeeds; 0 seats left. |
+| AC-02 | Class has 0 seats left | Send valid request | Rejected; active enrollment count unchanged. |
+| AC-03 | User already has active enrollment | Resend request | No second active enrollment created. |
+| AC-04 | Class has 1 seat left; two different users | Send nearly concurrently | At most 1 request succeeds; total enrollments do not exceed capacity. |
+| AC-05 | Error during data persistence step | Inject controlled fault in test env | Never leave seats decremented without active enrollment, or vice versa. |
+| AC-06 | Request succeeds but response lost | Retry per defined retry rule | Enrollment state stays consistent and no duplicate active record appears. |
 
-Các kiểm thử này có thể áp dụng dù hệ thống dùng SQL giao dịch, bộ điều phối đăng ký hay một kiến trúc khác.
+These tests apply whether the system uses SQL transactions, an enrollment coordinator, or another architecture.
 
-### 9.2. Phân biệt xác minh và thẩm định
+### 9.2. Distinguishing Verification from Validation
 
-Trong kỹ thuật phần mềm, hai hoạt động liên quan nhưng khác mục tiêu:
+In software engineering, two related activities have distinct goals:
 
-- **Verification (xác minh):** thiết kế và chương trình có đáp ứng **đặc tả đã viết** không?
-- **Validation (thẩm định):** đặc tả và kết quả có thực sự đáp ứng **nhu cầu đúng của người dùng và bối cảnh sử dụng** không?
+- **Verification:** do the design and program satisfy the **written specification**?
+- **Validation:** do the specification and results truly meet **real user needs and usage context**?
 
-Ví dụ, phần mềm có thể vượt qua tất cả kiểm thử cho yêu cầu “một học viên chỉ đăng ký một khóa học một lần”. Nhưng nếu nghiệp vụ thực tế cho phép người học tham gia nhiều **đợt mở lớp** của cùng khóa học, đặc tả ban đầu đã sai nhu cầu. Kiểm thử đạt không giải quyết được lỗi hiểu bài toán.
+For instance, software can pass every test for "a student enrolls in a course only once." Yet if real business rules let learners join multiple **class cohorts** of the same course, the initial specification misstated the need. Passing tests does not fix a misunderstood problem.
 
-### 9.3. Unit test và kiểm thử hệ thống có phạm vi khác nhau
+### 9.3. Unit Tests and System Tests Have Different Scopes
 
-Một hàm thuần túy tính số chỗ trống có thể được kiểm thử theo các đầu vào riêng lẻ. Nhưng tính đúng khi có đồng thời nhiều yêu cầu cần **kiểm thử tích hợp hoặc hệ thống** với cơ chế giao dịch thực; unit test giả lập thường không phát hiện đầy đủ race condition.
+A pure function computing remaining seats can be unit-tested on individual inputs. However, correctness under concurrent requests needs **integration or system tests** with real transaction mechanisms; mocked unit tests rarely catch full race conditions.
 
-Các yêu cầu về độ trễ cũng cần đo trong môi trường đủ đại diện, không thể suy ra chỉ từ việc một thuật toán có độ phức tạp \(O(\log n)\).
+Latency requirements must also be measured in a sufficiently representative environment, not deduced merely from an algorithm having \(O(\log n)\) complexity.
 
-## 10. Truy vết từ nhu cầu đến kiểm thử và quyết định thiết kế
+## 10. Tracing from Needs to Tests and Design Decisions
 
-Một hệ thống có nhiều tính năng dễ làm mất dấu “tại sao đoạn mã này tồn tại”. Cách khắc phục là giữ **quan hệ truy vết** giữa yêu cầu, phương án triển khai và bằng chứng kiểm chứng.
+A feature-rich system easily loses track of "why this code exists." The fix is maintaining **traceability** across requirements, implementation choices, and verification evidence.
 
-Ví dụ:
+Example:
 
-| ID yêu cầu | Mệnh đề cần đúng | Quyết định thiết kế tham chiếu | Bằng chứng kiểm tra |
+| Req ID | Proposition that must hold | Referenced design decision | Verification evidence |
 | --- | --- | --- | --- |
-| ENR-01 | Không vượt sức chứa | Cập nhật có điều kiện và giao dịch | AC-01, AC-02, AC-04, AC-05 |
-| ENR-02 | Không có đăng ký hiệu lực trùng | Ràng buộc duy nhất theo khóa nghiệp vụ | AC-03, AC-06 |
-| SEARCH-01 | Tìm đúng theo mã khóa học | Chỉ mục theo mã, truy vấn có tham số | Unit test các mã tồn tại/không tồn tại |
-| PERF-01 | Phản hồi trong ngưỡng tải đã xác định | Chỉ mục, truy vấn theo lô, cấu hình dịch vụ | Báo cáo đo tải theo kịch bản đã duyệt |
+| ENR-01 | Never exceed capacity | Conditional update and transaction | AC-01, AC-02, AC-04, AC-05 |
+| ENR-02 | No duplicate active enrollments | Unique constraint on business key | AC-03, AC-06 |
+| SEARCH-01 | Accurate lookup by course code | Index on code, parameterized query | Unit tests for existing/missing codes |
+| PERF-01 | Respond within threshold at defined load | Indexes, batched queries, service config | Load-test report per approved scenario |
 
-**Mỗi quyết định thiết kế có thể phục vụ nhiều yêu cầu**, và một yêu cầu có thể cần nhiều cơ chế phối hợp. Bảng truy vết giúp đánh giá tác động khi thay đổi: nếu chuyển cơ sở dữ liệu, không phải viết lại tất cả phát biểu nghiệp vụ; cần chứng minh rằng thiết kế mới vẫn đạt các yêu cầu liên quan.
+**Each design decision may serve multiple requirements**, and one requirement may require multiple coordinating mechanisms. Traceability tables aid change impact analysis: if switching databases, you do not rewrite all business statements; you must prove the new design still meets the related requirements.
 
-### 10.1. Quyết định thiết kế nên ghi những gì?
+### 10.1. What Should a Design Decision Record Capture?
 
-Một ghi chú quyết định ngắn có thể gồm:
+A brief decision note can include:
 
 ~~~text
-Vấn đề:
-  Cần chống đăng ký vượt sức chứa trong lúc có nhiều yêu cầu đồng thời.
+Problem:
+  Need to prevent over-capacity enrollments during concurrent requests.
 
-Yêu cầu liên quan:
-  ENR-01, ENR-02; thời gian phản hồi theo PERF-...
+Related requirements:
+  ENR-01, ENR-02; response time per PERF-...
 
-Phương án cân nhắc:
-  A. Cập nhật có điều kiện trong giao dịch CSDL
-  B. Bộ xử lý tuần tự theo lớp
+Options considered:
+  A. Conditional update inside a DB transaction
+  B. Per-class sequential processor
 
-Quyết định:
-  Chọn A trong phạm vi hiện tại.
+Decision:
+  Choose A within current scope.
 
-Giả định:
-  CSDL hỗ trợ giao dịch/cơ chế đồng thời phù hợp.
+Assumptions:
+  DB supports suitable transactions / concurrency control.
 
-Lý do:
-  Hệ thống đang lưu mọi đăng ký trong cùng CSDL;
-  giảm số thành phần cần vận hành.
+Rationale:
+  System already stores all enrollments in the same DB;
+  reduces number of components to operate.
 
-Đánh đổi và rủi ro:
-  Có thể tranh chấp khóa ở lớp rất đông người đăng ký;
-  phải xử lý retry và ràng buộc duy nhất.
+Trade-offs and risks:
+  Possible lock contention on very popular classes;
+  must handle retries and unique constraints.
 
-Cách chứng minh:
-  Kiểm thử đồng thời, lỗi giao dịch, độ trễ và tính bền vững.
+How to prove:
+  Concurrency tests, transaction fault tests, latency, and durability tests.
 ~~~
 
-Ghi rõ quyết định như vậy giúp người bảo trì sau này thay cách làm mà vẫn biết **điều gì không được phép thay đổi**.
+Recording decisions this way lets future maintainers swap implementations while knowing **what must not change**.
 
-## 11. Một quy trình thực hành từ đặc tả tới thiết kế
+## 11. A Practical Workflow from Specification to Design
 
-Khi nhận một yêu cầu, có thể dùng tuần tự các bước sau.
+When given a requirement, follow these steps sequentially.
 
-### Bước 1 — Thu thập phát biểu ban đầu
+### Step 1 — Gather Initial Statements
 
-Ghi lại nhu cầu bằng ngôn ngữ của người liên quan. Đừng vội tự đặt tên thư viện, thuật toán hoặc cơ sở dữ liệu. Nếu họ đã nêu tên công nghệ, hỏi **vì sao phải dùng**: đó là ràng buộc từ bên ngoài hay một gợi ý từ kinh nghiệm?
+Record the need in stakeholders' language. Do not rush to name libraries, algorithms, or databases. If they already named a technology, ask **why it must be used**: is it an external constraint or a suggestion from experience?
 
-### Bước 2 — Xác định ranh giới bài toán
+### Step 2 — Define Problem Boundaries
 
-Làm rõ phạm vi, dữ liệu đầu vào, đầu ra, tác nhân, trường hợp biên và các phụ thuộc khác. Trong nền tảng học tập, “một lượt đăng ký” là cho khóa học, lớp học cụ thể hay một đợt mở lớp? “Đăng ký thành công” có bao gồm xác nhận thanh toán không?
+Clarify scope, inputs, outputs, actors, edge cases, and other dependencies. On a learning platform, is "one enrollment" for a course, a specific class, or a cohort? Does "enrollment succeeded" include payment confirmation?
 
-### Bước 3 — Phân loại và xác nhận
+### Step 3 — Categorize and Confirm
 
-Đặt mỗi ý vào nhóm yêu cầu chức năng, yêu cầu chất lượng, ràng buộc, mục tiêu ưu tiên, giả định hoặc đề xuất thiết kế. Với mỗi điều bắt buộc, cần có **nguồn xác nhận** và **tiêu chí kiểm chứng**. Đánh dấu thông tin còn chưa rõ, tránh lấp khoảng trống bằng suy đoán.
+Place each item into functional requirements, quality requirements, constraints, priority objectives, assumptions, or design proposals. Every mandatory item needs a **confirmation source** and **verification criterion**. Flag unclear items instead of filling gaps with guesses.
 
-### Bước 4 — Viết đặc tả có thể kiểm chứng
+### Step 4 — Write a Verifiable Specification
 
-Dùng tiền điều kiện, hậu điều kiện, bất biến và các kịch bản chấp nhận. Nếu có con số về hiệu năng, phải ghi cả tải, quy mô, môi trường và phương pháp đo. Nếu có dữ liệu đồng thời, cần mô tả hành vi khi hai yêu cầu tranh chấp và khi yêu cầu được gửi lại.
+Use preconditions, postconditions, invariants, and acceptance scenarios. If performance numbers exist, record load, scale, environment, and measurement method. If concurrent data exists, describe behavior when two requests contend and when requests are retried.
 
-### Bước 5 — Xây dựng nhiều phương án thiết kế hợp lệ
+### Step 5 — Develop Multiple Valid Design Options
 
-Cân nhắc thuật toán, cấu trúc dữ liệu, API, lưu trữ và các cơ chế hệ thống. Loại phương án vi phạm yêu cầu cứng. Chỉ sau đó mới so sánh tốc độ, bộ nhớ, chi phí phát triển, vận hành và mức dễ mở rộng.
+Consider algorithms, data structures, APIs, storage, and system mechanisms. Eliminate options violating hard requirements. Only then compare speed, memory, development cost, operations, and scalability.
 
-### Bước 6 — Ghi quyết định và bằng chứng
+### Step 6 — Record Decisions and Evidence
 
-Ghi rõ phương án đã chọn, lý do, giả định, đánh đổi và kiểm thử đi kèm. Kiểm tra lại khi nhu cầu, tải, môi trường hoặc yêu cầu tích hợp thay đổi.
+Document chosen option, rationale, assumptions, trade-offs, and accompanying tests. Revisit when needs, load, environment, or integration requirements change.
 
-### Bước 7 — Phản hồi khi có mâu thuẫn hoặc không khả thi
+### Step 7 — Escalate When Conflicts or Infeasibility Arise
 
-Nếu hai yêu cầu bắt buộc mâu thuẫn, ví dụ “hoạt động đầy đủ khi hoàn toàn ngoại tuyến” và “mọi thao tác phải được cơ sở dữ liệu trung tâm xác nhận ngay trước khi thành công”, không nên lặng lẽ bỏ một điều kiện. Cần làm rõ ý nghĩa của “thành công”, mức nhất quán và hành vi trong lúc mất kết nối, sau đó thống nhất lại đặc tả.
+If two mandatory requirements conflict—for instance, "work completely offline" and "every action must be confirmed immediately by the central database before succeeding"—do not silently drop one condition. Clarify the meaning of "success", consistency level, and offline behavior, then re-agree on the specification.
 
-## 12. Các bẫy tư duy thường gặp
+## 12. Common Mental Traps
 
-### Bẫy 1. Nhầm một công cụ quen dùng với yêu cầu
+### Trap 1. Mistaking a Familiar Tool for a Requirement
 
-“Nhóm ta luôn dùng Redis” chỉ nói về thói quen hoặc tiêu chuẩn nội bộ cần được kiểm tra nguồn. Nó không tự chứng minh rằng tính năng đăng ký **phải** dùng Redis.
+"Our team always uses Redis" reflects habit or internal standards needing source verification. It does not prove the enrollment feature **must** use Redis.
 
-**Cách sửa:** hỏi “nếu đổi công cụ, người dùng và hợp đồng có bị vi phạm không?”. Nếu không, khả năng cao đây là lựa chọn thiết kế.
+**Fix:** ask "if we change the tool, are users or contracts violated?" If not, it is very likely a design choice.
 
-### Bẫy 2. Chỉ xét luồng thành công
+### Trap 2. Considering Only the Happy Path
 
-Một đặc tả “bấm đăng ký thì lưu thành công” bỏ sót lớp hết chỗ, người đăng ký trùng, mất mạng, timeout và hai yêu cầu cùng lúc.
+A spec saying "clicking enroll saves successfully" misses full classes, duplicate registrants, network drops, timeouts, and simultaneous requests.
 
-**Cách sửa:** ghi cả trạng thái khi thất bại, điều kiện biên, bất biến và chính sách xử lý thử lại.
+**Fix:** document failure states, edge conditions, invariants, and retry handling policy.
 
-### Bẫy 3. Xem mọi mục tiêu tối ưu là điều bắt buộc
+### Trap 3. Treating Every Optimization Goal as Mandatory
 
-“Phản hồi càng nhanh càng tốt” là mục tiêu thiếu ngưỡng, có thể đánh đổi với chi phí. “Phân vị 95 không quá 400 ms ở điều kiện tải X” là ràng buộc chất lượng **nếu đã được chấp thuận**.
+"Respond as fast as possible" is an unthresholded goal that trades off against cost. "95th percentile at most 400 ms under load condition X" is a quality constraint **if approved**.
 
-**Cách sửa:** làm rõ giới hạn phải đạt và những mục tiêu chỉ cần tối ưu trong phạm vi nguồn lực.
+**Fix:** clarify required thresholds vs. goals simply optimized within resource limits.
 
-### Bẫy 4. Xem mọi điều nêu trong tài liệu là đúng vĩnh viễn
+### Trap 4. Assuming Everything in the Document Is Permanently Fixed
 
-Yêu cầu có thể thay đổi; quyết định thiết kế từng hợp lý có thể không còn phù hợp khi lượng người dùng tăng hoặc môi trường hạ tầng đổi.
+Requirements evolve; once-reasonable design choices can stop fitting when user volume grows or infrastructure shifts.
 
-**Cách sửa:** giữ mã yêu cầu, người xác nhận, phiên bản, giả định và quan hệ truy vết tới kiểm thử.
+**Fix:** maintain requirement IDs, approvers, versions, assumptions, and traceability to tests.
 
-### Bẫy 5. Kiểm thử triển khai thay vì kiểm thử hợp đồng
+### Trap 5. Testing Implementation Instead of Testing the Contract
 
-Nếu kiểm thử mặc định hệ thống “bắt buộc gọi hàm `lock_class()`” nhưng yêu cầu chỉ là không vượt sức chứa, bộ kiểm thử sẽ cản trở các thiết kế hợp lệ khác.
+If tests assume the system "must call `lock_class()`" while the requirement is only not exceeding capacity, tests block other valid designs.
 
-**Cách sửa:** kiểm thử mức chấp nhận nên kiểm tra trạng thái và hành vi có thể quan sát; kiểm thử cơ chế nội bộ đặt ở lớp phù hợp và gắn với quyết định kỹ thuật đã chọn.
+**Fix:** acceptance tests should inspect observable state and behavior; internal-mechanism tests belong at the right layer tied to chosen technical decisions.
 
-### Bẫy 6. Quên chi phí để giữ ràng buộc ở nhiều máy
+### Trap 6. Forgetting the Cost of Preserving Constraints Across Machines
 
-Một điều kiện đúng trong hàm Python đơn lẻ không có nghĩa là sẽ đúng khi nhiều tiến trình cùng cập nhật dữ liệu. Mạng có độ trễ và có thể thất bại; hệ điều hành có thể dừng tiến trình bất ngờ; cơ sở dữ liệu có các mức cô lập khác nhau.
+A condition holding in a single Python function does not automatically hold when multiple processes update data together. Networks have latency and fail; the OS can kill processes unexpectedly; databases offer varying isolation levels.
 
-**Cách sửa:** mô tả bất biến ở cấp hệ thống, kiểm tra giới hạn của cơ chế đồng bộ, giao dịch và hành vi khi retry.
+**Fix:** specify system-level invariants and check limits of synchronization mechanisms, transactions, and retry behavior.
 
-## 13. Bài tập thực hành có đáp án phân tích
+## 13. Practice Exercises with Analytical Answers
 
-### Bài tập 1 — Phân loại phát biểu
+### Exercise 1 — Classifying Statements
 
-Một nhóm phát triển hệ thống quản lý bài học ghi lại:
+A team developing a lesson management system records:
 
-1. Mỗi bài học phải có mã định danh duy nhất.
-2. Mã bài học được tra cứu bằng bảng băm.
-3. Giao diện cần phản hồi trong ngưỡng đã xác nhận dưới mức tải kiểm thử.
-4. Ứng dụng có thể dùng React hoặc Vue.
-5. Dữ liệu phải tương thích với API do hệ thống đối tác quy định.
-6. Số người dùng đồng thời dự kiến vào khoảng 200, chưa có số liệu đo.
+1. Each lesson must have a unique identifier.
+2. Lesson IDs are looked up using a hash table.
+3. The UI must respond within the confirmed threshold under test load.
+4. The app may use React or Vue.
+5. Data must be compatible with the API specified by a partner system.
+6. Expected concurrent users are around 200, unmeasured so far.
 
-**Gợi ý đáp án:** (1) yêu cầu về dữ liệu; (2) lựa chọn cấu trúc dữ liệu; (3) yêu cầu chất lượng nếu có mức đo cụ thể và đã được xác nhận; (4) tập lựa chọn thiết kế đang được cho phép; (5) ràng buộc tích hợp; (6) giả định phải kiểm chứng. Nếu React hoặc Vue là những công nghệ duy nhất được cho phép theo tiêu chuẩn đã phê duyệt, giới hạn này cũng trở thành ràng buộc.
+**Suggested answer:** (1) data requirement; (2) data structure choice; (3) quality requirement if given concrete metrics and confirmed; (4) allowed design option set; (5) integration constraint; (6) unverified assumption. If React or Vue are the only permitted technologies under an approved standard, that limit also becomes a constraint.
 
-### Bài tập 2 — Viết lại yêu cầu mơ hồ
+### Exercise 2 — Rewriting a Vague Requirement
 
-Đề bài: “Hệ thống cần tìm được khóa học rất nhanh.” Hãy chỉ ra ít nhất bốn thông tin còn thiếu trước khi có thể kiểm thử.
+Prompt: "The system needs to find courses very fast." Point out at least four missing pieces of information before testing is possible.
 
-**Gợi ý đáp án:** định nghĩa tìm theo mã hay từ khóa; số bản ghi; số yêu cầu đồng thời/giây; ngưỡng độ trễ; phân vị hoặc chỉ số đo; môi trường phần cứng; vị trí đo từ API hay giao diện; cách xử lý truy vấn không có kết quả. Không có các thông tin này, khó kết luận một giải pháp đã đáp ứng mục tiêu.
+**Suggested answer:** whether search is by code or keyword; record count; concurrent requests/second; latency threshold; percentile or metric; hardware environment; measurement point (API vs. UI); handling for zero-result queries. Without these details, it is hard to conclude a solution meets the goal.
 
-### Bài tập 3 — Yêu cầu hay giải pháp?
+### Exercise 3 — Requirement or Solution?
 
-Đề bài: “Hệ thống không được mất đăng ký đã thông báo thành công khi tiến trình ứng dụng khởi động lại, nên phải dùng Kafka.”
+Prompt: "The system must not lose enrollments reported successful when the app process restarts, so it must use Kafka."
 
-**Gợi ý đáp án:** vế đầu là một yêu cầu về **độ bền dữ liệu trong phạm vi sự cố đã nêu**. Vế sau là một **đề xuất thiết kế** chưa có đủ lập luận: lưu giao dịch trên cơ sở dữ liệu bền vững hoặc cơ chế khác cũng có thể đáp ứng. Nếu kiến trúc hiện hữu buộc dùng Kafka, phải dẫn nguồn và ghi ràng buộc này tách biệt.
+**Suggested answer:** the first clause is a **data durability requirement within the stated failure scope**. The second clause is an **under-justified design proposal**: persisting transactions in a durable database or another mechanism could also meet it. If existing architecture mandates Kafka, cite the source and record that constraint separately.
 
-### Bài tập 4 — Phát hiện thiếu đặc tả
+### Exercise 4 — Spotting Missing Specification
 
-Đề bài: “Khi một học viên đã đăng ký, lần bấm nút tiếp theo phải báo đã đăng ký.” Hãy xem xét yêu cầu này khi học viên hủy rồi đăng ký lại, hoặc khi yêu cầu đầu tiên thành công nhưng phản hồi bị mất.
+Prompt: "Once a student is enrolled, the next button click must report already enrolled." Examine this requirement when a student cancels and re-enrolls, or when the first request succeeded yet the response was lost.
 
-**Gợi ý đáp án:** cần định nghĩa đăng ký *hiệu lực*, trạng thái hủy, quy tắc thử lại và hậu điều kiện. “Báo đã đăng ký” là hành vi giao diện cụ thể; bất biến quan trọng hơn là **không tạo hai đăng ký hiệu lực trùng** và xử lý nhất quán các kết quả đã được cam kết.
+**Suggested answer:** must define *active* enrollment, cancelled status, retry rules, and postconditions. "Report already enrolled" is specific UI behavior; the deeper invariant is **not creating two duplicate active enrollments** and handling committed results consistently.
 
-### Bài tập 5 — Chọn phương án theo ràng buộc
+### Exercise 5 — Choosing an Approach by Constraints
 
-Đề bài: tra cứu một mã trong danh sách nhỏ có 30 phần tử, rất ít thay đổi, mỗi phiên chỉ tra một lần. Có bắt buộc dùng bảng băm để đạt \(O(1)\) trung bình không?
+Prompt: look up an ID in a small list of 30 items that rarely changes, queried once per session. Is using a hash table to get \(O(1)\) average lookup mandatory?
 
-**Gợi ý đáp án:** không. Nếu yêu cầu chỉ là trả kết quả đúng và mức độ trễ chấp nhận được, duyệt tuyến tính có thể đơn giản và đủ tốt. Tạo bảng băm phát sinh chi phí xây dựng và bộ nhớ; nếu số lần tra cứu tăng mạnh, việc đánh giá có thể đổi. Ký hiệu độ phức tạp không tự biến một lựa chọn thành yêu cầu bắt buộc.
+**Suggested answer:** no. If the requirement is simply returning accurate results with acceptable latency, linear scan can be simpler and sufficient. Building a hash table incurs construction cost and memory; if lookup frequency grows sharply, the evaluation can change. Complexity notation does not turn an option into a mandatory requirement.
 
-### Bài tập 6 — Tìm mâu thuẫn
+### Exercise 6 — Finding Contradictions
 
-Đề bài: hai bộ phận cùng đưa ra yêu cầu “Đăng ký phải được xác nhận thành công ngay khi người dùng bấm nút, kể cả mất mạng” và “Không bao giờ được xác nhận thành công nếu máy chủ trung tâm chưa ghi nhận giao dịch”. Có thể thực hiện đồng thời theo nghĩa đen không?
+Prompt: two departments jointly require "Enrollment must be confirmed immediately when the user clicks the button, even offline" and "Never confirm success unless the central server has recorded the transaction." Can both be satisfied literally at once?
 
-**Gợi ý đáp án:** khi hoàn toàn không có kết nối và máy chủ chưa ghi nhận, hai phát biểu mâu thuẫn với nhau. Cần thỏa thuận lại cách biểu diễn kết quả, chẳng hạn trạng thái “đã ghi nhận yêu cầu tại thiết bị, chờ đồng bộ” khác với “đã đăng ký thành công trên hệ thống trung tâm”. Phân biệt các trạng thái nghiệp vụ là bước xác định đặc tả, trước khi chọn cơ chế đồng bộ.
+**Suggested answer:** when completely offline and unrecorded on the server, the two statements contradict each other. Agree on how results are represented—for example, "request saved on device, pending sync" vs. "successfully enrolled on central system." Separating business states is part of specifying before picking sync mechanisms.
 
-## 14. Mẫu rà soát trước khi bắt đầu lập trình
+## 14. Pre-Coding Review Checklist
 
-Một bản rà soát nhỏ có thể dùng cho hầu hết bài toán:
+A short checklist applicable to most problems:
 
 ~~~text
-[ ] Tôi hiểu ai là người dùng và kết quả họ cần.
-[ ] Tôi đã tách hành vi bắt buộc khỏi ý tưởng triển khai.
-[ ] Các ràng buộc có nguồn và phạm vi áp dụng rõ ràng.
-[ ] Các giả định chưa kiểm chứng được ghi riêng.
-[ ] Tôi đã xác định đầu vào, đầu ra và trường hợp biên.
-[ ] Các tiền điều kiện, hậu điều kiện, bất biến quan trọng đã rõ.
-[ ] Yêu cầu chất lượng có điều kiện đo và tiêu chí đạt.
-[ ] Tôi biết hành vi khi lỗi, timeout, retry và truy cập đồng thời.
-[ ] Tôi có ít nhất một cách kiểm thử mỗi yêu cầu quan trọng.
-[ ] Tôi đã cân nhắc hơn một thiết kế nếu còn nhiều lựa chọn.
-[ ] Quyết định thiết kế có lý do, đánh đổi và liên hệ với yêu cầu.
+[ ] I understand who the users are and what outcome they need.
+[ ] I have separated mandatory behavior from implementation ideas.
+[ ] Constraints have clear sources and scopes of applicability.
+[ ] Unverified assumptions are recorded separately.
+[ ] I have defined inputs, outputs, and edge cases.
+[ ] Key preconditions, postconditions, and invariants are clear.
+[ ] Quality requirements have measurement conditions and pass criteria.
+[ ] I know the behavior on errors, timeouts, retries, and concurrent access.
+[ ] I have at least one way to test each critical requirement.
+[ ] I have considered more than one design where multiple options exist.
+[ ] Design decisions state rationale, trade-offs, and links to requirements.
 ~~~
 
-**Câu hỏi xuyên suốt** của bài học là: *“Nếu thay thuật toán, ngôn ngữ lập trình, cơ sở dữ liệu hoặc cách kết nối hệ thống mà hành vi và các ràng buộc đã được xác nhận vẫn giữ nguyên, điều gì thực sự đã thay đổi?”*
+**The overarching question** of this lesson is: *"If we swap the algorithm, programming language, database, or system wiring while keeping confirmed behavior and constraints intact, what actually changed?"*
 
-Thông thường, thứ thay đổi là **lựa chọn thiết kế**; thứ cần được giữ ổn định là **đặc tả đã thống nhất**. Trong khoa học máy tính, phân biệt rõ hai lớp này giúp ta chọn lời giải có cơ sở, chứng minh tính đúng bằng logic và bất biến, đánh giá độ phức tạp của thuật toán và kiểm chứng hành vi của chương trình trên môi trường hệ điều hành, mạng, cơ sở dữ liệu ngoài đời thực.
+Usually, what changed is a **design choice**; what must stay stable is the **agreed specification**. In computer science, cleanly separating these two layers helps us choose well-grounded solutions, prove correctness via logic and invariants, evaluate algorithm complexity, and verify program behavior across real-world operating systems, networks, and databases.

@@ -1,12 +1,12 @@
-# Kiểm tra một đồ thị nhỏ mà không khởi động framework
+# Testing a Small Graph Without Starting a Framework
 
-Khi học **Dependency Injection (DI)**, ta thường thấy ví dụ một service nhận repository qua constructor. Nhưng làm sao biết **cả nhóm đối tượng** đã được lắp ghép đúng? Có cần chạy ứng dụng web, khởi động Spring hoặc kết nối cơ sở dữ liệu mới kiểm tra được không? Với một đồ thị nhỏ, câu trả lời là **không**: ta có thể tạo đồ thị bằng Java thuần, thay các phụ thuộc ở ranh giới bằng đối tượng thử nghiệm và chạy những phép kiểm tra nhanh qua `main()`.
+When learning **Dependency Injection (DI)**, we often see an example of one service receiving a repository via its constructor. But how do we know **an entire group of objects** is wired correctly? Do we have to run a web application, boot Spring, or connect to a database just to verify it? For a small graph, the answer is **no**: we can build the graph in plain Java, replace boundary dependencies with test objects, and run quick checks through `main()`.
 
-Bài này thuộc chương **DI thủ công** của module **DEPENDENCY_INJECTION**. Mục tiêu là thực hành constructor injection và **composition root**, hiểu vai trò của **Inversion of Control (IoC)**, kiểm tra việc nối các đối tượng và quan sát quyết định về scope/vòng đời trước khi cân nhắc một DI container. Ví dụ dùng Java 11 trở lên và không cần thư viện kiểm thử.
+This lesson belongs to the **Manual DI** chapter of the **DEPENDENCY_INJECTION** module. The goal is to practice constructor injection and a **composition root**, understand the role of **Inversion of Control (IoC)**, verify object wiring, and observe scope/lifecycle decisions before considering a DI container. The examples use Java 11 or later and require no testing libraries.
 
-## 1. “Kiểm tra đồ thị” nghĩa là kiểm tra điều gì?
+## 1. What does “testing a graph” actually test?
 
-**Đồ thị phụ thuộc** gồm các nút là đối tượng và các cạnh là quan hệ một đối tượng cần đối tượng khác. Xét một chức năng tạo đơn hàng:
+A **dependency graph** consists of objects as nodes and the relationships where one object needs another as edges. Consider an order-creation feature:
 
 ```mermaid
 flowchart TD
@@ -21,25 +21,25 @@ flowchart TD
     Service -->|"Clock"| Clock
 ```
 
-`OrderService` cần bốn cộng tác viên trực tiếp: chính sách tính tiền, nơi lưu đơn, nơi gửi biên nhận và nguồn thời gian. Nó không cần biết người gọi sẽ sử dụng bộ nhớ, cơ sở dữ liệu hay API thông báo. **Composition root** là nơi tạo các đối tượng thật và nối chúng lại.
+`OrderService` needs four direct collaborators: a pricing rule, an order store, a receipt sender, and a time source. It does not need to know whether callers use memory, a database, or a notification API. The **composition root** is where real objects are created and wired together.
 
-Có nhiều câu hỏi kiểm tra khác nhau, cần phân biệt rõ:
+There are different testing questions to distinguish clearly:
 
-| Kiểm tra | Câu hỏi cần trả lời | Cách quan sát |
+| Check | Question to answer | How to observe |
 | --- | --- | --- |
-| **Khởi tạo hợp lệ** | Mọi phụ thuộc bắt buộc đã được cung cấp? | Tạo service; constructor từ chối `null` |
-| **Nối đúng cộng tác viên** | Service có sử dụng đúng store, sender, clock mà ta lắp vào? | Đặt đơn rồi quan sát fake/in-memory adapter và đồng hồ cố định |
-| **Tương tác nghiệp vụ** | Ghi đơn trước khi thông báo? Gặp lỗi ghi thì dừng? | Test double ghi nhận các lời gọi hoặc chủ động ném lỗi |
-| **Scope và chia sẻ** | Hai đồ thị có vô tình dùng chung trạng thái không? | Tạo hai graph, đối chiếu instance và dữ liệu |
-| **Tích hợp thực tế** | DB, HTTP, cấu hình và quyền truy cập có thật sự hoạt động? | Kiểm thử tích hợp riêng với tài nguyên thật hoặc môi trường thử nghiệm |
+| **Valid initialization** | Are all required dependencies supplied? | Instantiate the service; constructor rejects `null` |
+| **Correct collaborator wiring** | Does the service use the exact store, sender, and clock we wired? | Place an order and inspect fake/in-memory adapters and fixed clock |
+| **Business interaction** | Save order before notifying? Stop on save failure? | Test double records calls or deliberately throws errors |
+| **Scope and sharing** | Do two graphs accidentally share state? | Build two graphs, compare instances and data |
+| **Real integration** | Do DB, HTTP, config, and permissions actually work? | Separate integration tests against real resources or staging environments |
 
-Ba nhóm đầu và phần lớn kiểm tra scope có thể thực hiện **không cần khởi động framework**. Chúng không thay thế kiểm thử tích hợp, vì một fake không chứng minh kết nối DB hay việc gửi tin thật thành công.
+The first three categories and most scope checks can be run **without starting a framework**. They do not replace integration tests, because a fake does not prove a DB connection or real message delivery succeeds.
 
-## 2. Chọn phạm vi một đồ thị nhỏ
+## 2. Picking the scope of a small graph
 
-Ta dùng quy trình đơn giản: `OrderService.place(orderId, unitPriceCents, quantity)` tính tổng tiền, lấy thời điểm, lưu đơn rồi yêu cầu gửi biên nhận. Để tránh sai lệch số thực trong ví dụ tiền tệ, số tiền được biểu diễn bằng **đơn vị nhỏ nhất (`cents`)** và dùng `int` trong phạm vi bài tập; hệ thống tài chính thực tế còn cần quy định đồng tiền, làm tròn và giới hạn số.
+We use a simple flow: `OrderService.place(orderId, unitPriceCents, quantity)` calculates the total, grabs the timestamp, saves the order, and requests sending a receipt. To avoid floating-point drift in a monetary example, amounts are represented in **minor units (`cents`)** using `int` within the exercise's scope; real financial systems also require currency specification, rounding, and numeric limits.
 
-Hợp đồng của service gồm:
+The service's contracts consist of:
 
 ```java
 interface PriceRule {
@@ -55,13 +55,13 @@ interface ReceiptSender {
 }
 ```
 
-`Order` là kiểu dữ liệu của ứng dụng. `Clock` là abstraction có sẵn trong `java.time`. Ba interface minh họa chỉ diễn tả khả năng service sử dụng. Chúng không lộ ra SQL, thư viện email hoặc giao thức HTTP.
+`Order` is an application data type. `Clock` is a built-in abstraction in `java.time`. The three illustrative interfaces simply express capabilities the service uses. They expose no SQL, email libraries, or HTTP protocols.
 
-Các quan hệ này cho thấy ý nghĩa của IoC: **service mô tả nó cần gì**, còn **nơi lắp ghép quyết định tạo cái gì và sử dụng instance nào**. DI là thao tác cấp instance qua constructor; không cần container để thực hiện việc đó.
+These relationships show the meaning of IoC: **the service describes what it needs**, while **the wiring point decides what to create and which instances to use**. DI is the act of supplying instances via constructors; no container is needed to do that.
 
-## 3. Tạo đồ thị bằng Java thuần
+## 3. Building the graph in plain Java
 
-Tạo tệp `SmallGraphApp.java` với nội dung hoàn chỉnh:
+Create `SmallGraphApp.java` with the complete contents:
 
 ```java
 import java.time.Clock;
@@ -159,7 +159,7 @@ public final class SmallGraphApp {
         }
     }
 
-    // Một đồ thị ứng dụng nhỏ và hai điểm truy cập để kiểm tra.
+    // A small application graph exposing two access points for verification.
     public static final class DemoGraph {
         public final OrderService service;
         public final InMemoryOrderStore store;
@@ -170,7 +170,7 @@ public final class SmallGraphApp {
         }
     }
 
-    // Lắp ghép tập trung; có thể cấp sender/clock thử nghiệm khi cần.
+    // Centralized wiring; allows passing test sender/clock when needed.
     public static DemoGraph composeGraph(ReceiptSender sender, Clock clock) {
         Objects.requireNonNull(sender, "sender");
         Objects.requireNonNull(clock, "clock");
@@ -182,7 +182,7 @@ public final class SmallGraphApp {
     }
 
     public static void main(String[] args) {
-        // Composition root chọn các adapter cho lần chạy minh họa.
+        // Composition root chooses adapters for the demo run.
         DemoGraph graph = composeGraph(
             new ConsoleReceiptSender(), Clock.systemUTC());
         Order created = graph.service.place("OD-001", 1500, 2);
@@ -192,31 +192,31 @@ public final class SmallGraphApp {
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa tệp:
+Compile and run in the directory containing the file:
 
 ```bash
 javac SmallGraphApp.java
 java SmallGraphApp
 ```
 
-Kết quả ví dụ:
+Sample output:
 
 ```text
 Receipt requested for OD-001
 Saved amount (cents): 3000
 ```
 
-Ở `main()`, ta tạo `ConsoleReceiptSender` và `Clock.systemUTC()`; `composeGraph(...)` tạo price rule, store và service. Đây là lắp ghép **thủ công tại một điểm tập trung**. `OrderService` không gọi `new InMemoryOrderStore()` hoặc `new ConsoleReceiptSender()` bên trong nghiệp vụ.
+In `main()`, we create `ConsoleReceiptSender` and `Clock.systemUTC()`; `composeGraph(...)` creates the price rule, store, and service. This is **manual wiring at one central point**. `OrderService` does not call `new InMemoryOrderStore()` or `new ConsoleReceiptSender()` inside business logic.
 
-`DemoGraph` đưa ra `service` và `store` để bài thực hành dễ quan sát kết quả. Trong ứng dụng thật, không nhất thiết phải công khai toàn bộ graph: composition root có thể chỉ trả về đối tượng đầu vào hoặc cấu hình nó vào tầng chạy ứng dụng.
+`DemoGraph` exposes `service` and `store` so the practice lesson can inspect results easily. In real applications, you do not have to expose the entire graph: the composition root can return only the entry-point object or wire it into the application runtime layer.
 
-**Lưu ý:** đây là bản mô phỏng. `InMemoryOrderStore` mất dữ liệu khi kết thúc chương trình, `HashMap` chưa an toàn cho nhiều luồng ghi và `ConsoleReceiptSender` chỉ in thông báo. `Math.multiplyExact` cố ý báo `ArithmeticException` nếu phép nhân số nguyên bị tràn.
+**Note:** this is a simulation. `InMemoryOrderStore` loses data on program exit, `HashMap` is not safe for concurrent writes from multiple threads, and `ConsoleReceiptSender` only prints a message. `Math.multiplyExact` intentionally throws `ArithmeticException` if integer multiplication overflows.
 
-## 4. Kiểm tra đồ thị qua hành vi, không cần reflection
+## 4. Testing the graph through behavior, without reflection
 
-Để phát hiện nối sai một cạnh, đôi khi người viết test cố đọc các trường riêng bằng reflection rồi so sánh instance. Cách đó dễ khiến bài test phụ thuộc cấu trúc nội bộ. Với một graph nhỏ, **quan sát hành vi ở ranh giới** thường rõ ràng hơn: lưu đơn vào store được cấp, gửi qua sender được cấp và ghi thời điểm từ clock được cấp.
+To catch a miswired edge, test authors sometimes try reading private fields via reflection and comparing instances. That makes tests fragile against internal structure. For a small graph, **observing behavior at the boundaries** is usually clearer: saving the order into the supplied store, sending via the supplied sender, and recording the timestamp from the supplied clock.
 
-Tạo tệp thứ hai `SmallGraphCheck.java` cùng thư mục với `SmallGraphApp.java`:
+Create a second file `SmallGraphCheck.java` in the same directory as `SmallGraphApp.java`:
 
 ```java
 import java.time.Clock;
@@ -346,59 +346,59 @@ public final class SmallGraphCheck {
 }
 ```
 
-Chạy hai tệp:
+Run both files:
 
 ```bash
 javac SmallGraphApp.java SmallGraphCheck.java
 java SmallGraphCheck
 ```
 
-Nếu mọi phép kiểm tra đạt, chương trình in:
+If all checks pass, the program prints:
 
 ```text
 PASS: 6 checks for the small dependency graph
 ```
 
-Các phương thức `check(...)` ném `AssertionError` khi điều kiện sai, nên phép kiểm tra vẫn có hiệu lực khi không bật cờ `-ea`. Nếu một trong sáu trường hợp thất bại, chương trình dừng với thông tin về điều kiện vi phạm. Test không cần database, máy chủ HTTP, annotation hay Spring context.
+The `check(...)` helper throws `AssertionError` when a condition is false, so checks still take effect without enabling the `-ea` flag. If any of the six cases fails, the program stops with details about the violated condition. The tests need no database, HTTP server, annotations, or Spring context.
 
-### 4.1. Mỗi phép kiểm tra phát hiện điều gì?
+### 4.1. What does each check detect?
 
-| Phép kiểm tra | Mối nối/hành vi được kiểm tra | Giới hạn của kết luận |
+| Check | Wiring/behavior verified | Scope limitation of conclusion |
 | --- | --- | --- |
-| `testGraphWiring` | `service → store`, `service → sender`, `service → clock`, và chính sách tính tiền | Không xác nhận adapter DB thật có đúng cấu hình |
-| `testCallOrder` | Gọi `save` trước `send` | Không xác nhận giao nhận thông báo đáng tin cậy |
-| `testMissingDependency` | Constructor từ chối thiếu store ngay khi lắp ghép | Không tự phát hiện mọi cấu hình sai bên trong adapter |
-| `testInvalidInputDoesNotCallAdapters` | Dữ liệu đầu vào sai không gây tác dụng phụ | Chỉ kiểm tra tình huống đầu vào được chọn |
-| `testSaveFailureStopsNotification` | Lỗi lưu được truyền ra và không yêu cầu gửi tiếp | Không kiểm tra lỗi phát sinh sau khi lưu thành công |
-| `testSeparateGraphScopes` | Hai lần compose tạo hai store/service độc lập | Không bảo đảm an toàn luồng khi chia sẻ một graph |
+| `testGraphWiring` | `service → store`, `service → sender`, `service → clock`, and pricing rule | Does not confirm real DB adapter is properly configured |
+| `testCallOrder` | Calls `save` before `send` | Does not confirm reliable notification delivery |
+| `testMissingDependency` | Constructor rejects missing store right at assembly | Does not catch misconfiguration inside adapters |
+| `testInvalidInputDoesNotCallAdapters` | Invalid inputs cause no side effects | Only checks the selected invalid-input case |
+| `testSaveFailureStopsNotification` | Save error propagates and sending is skipped | Does not check failures occurring after a successful save |
+| `testSeparateGraphScopes` | Two `compose` calls create two independent stores/services | Does not guarantee thread safety when a single graph is shared |
 
-Trong `testGraphWiring`, ta tạo sender ghi nhận mã đơn và dùng `Clock.fixed(...)` để chủ động kiểm soát kết quả. Sau khi gọi `service.place(...)`, các quan sát ở store, sender và `Order` chứng tỏ service đã sử dụng những instance test mong đợi. Đây là cách kiểm tra **đường phụ thuộc đã lắp ghép** thông qua một luồng thực thi cụ thể.
+In `testGraphWiring`, we create a sender that records order IDs and use `Clock.fixed(...)` to deterministically control the outcome. After calling `service.place(...)`, observations on the store, sender, and `Order` prove the service used the expected test instances. This verifies **the assembled dependency paths** through a concrete execution flow.
 
-Trong `testCallOrder` và `testSaveFailureStopsNotification`, ta tạo **test double** trực tiếp bằng lambda. Chúng chỉ triển khai một phương thức của interface, không cần khởi tạo adapter thật. Nhờ constructor injection, test có thể thay một cạnh trong graph mà không sửa `OrderService`.
+In `testCallOrder` and `testSaveFailureStopsNotification`, we create **test doubles** directly using lambdas. They implement just one interface method without standing up real adapters. Thanks to constructor injection, a test can replace one edge in the graph without modifying `OrderService`.
 
-## 5. Kiểm tra đủ sâu nhưng không biến mọi test thành kiểm thử toàn hệ thống
+## 5. Testing deeply enough without turning every test into a full-system test
 
-Khi kiểm tra DI thủ công, nên phân biệt **unit test của consumer** và **smoke test của composition root**:
+When testing manual DI, distinguish **consumer unit tests** from **composition root smoke tests**:
 
-- **Unit test consumer:** trực tiếp tạo `OrderService` với test double nhằm xác minh quy tắc xử lý. `testCallOrder` và `testSaveFailureStopsNotification` thuộc loại này.
-- **Smoke test graph:** chạy đúng hàm lắp ghép `composeGraph(...)`, sau đó quan sát một kết quả đặc trưng qua các cộng tác viên được đưa vào. `testGraphWiring` và `testSeparateGraphScopes` thuộc loại này.
-- **Integration test:** dùng adapter thật với tài nguyên thử nghiệm để xác minh kết nối, query, giao thức, transaction và cấu hình. Bài này chưa thực hiện loại kiểm tra đó.
+- **Consumer unit tests:** directly instantiate `OrderService` with test doubles to verify processing rules. `testCallOrder` and `testSaveFailureStopsNotification` belong here.
+- **Graph smoke tests:** run the actual `composeGraph(...)` assembly function, then observe a representative outcome through the wired collaborators. `testGraphWiring` and `testSeparateGraphScopes` belong here.
+- **Integration tests:** use real adapters against test resources to verify connections, queries, protocols, transactions, and configuration. This lesson does not run those yet.
 
-Chỉ gọi `new OrderService(...)` thành công **chưa đủ** chứng minh wiring đúng. Ví dụ, composition root có thể tạo `storeA` để quan sát nhưng lại truyền `storeB` cho service; cả hai đều khác `null`, và ứng dụng vẫn khởi chạy được. Kiểm tra hành vi như `graph.store.find("OD-101") == order` giúp phát hiện nhầm instance trong phạm vi luồng đang thử.
+Merely calling `new OrderService(...)` without error is **not enough** to prove correct wiring. For example, the composition root might create `storeA` for inspection while passing `storeB` to the service; both are non-null, and the application still boots. Behavior checks such as `graph.store.find("OD-101") == order` catch instance mismatches within the tested flow.
 
-Ngược lại, không cần test từng lệnh `new` bằng reflection hoặc viết test chỉ lặp lại biểu thức khởi tạo. Hãy chọn những mối nối dễ sai, nhánh rẽ và quyết định vòng đời có ảnh hưởng thực tế.
+Conversely, there is no need to test every `new` call with reflection or write tests that merely duplicate initialization expressions. Pick error-prone connections, branches, and lifecycle decisions that have practical impact.
 
-## 6. Lỗi lắp ghép phổ biến và cách phát hiện
+## 6. Common wiring mistakes and how to catch them
 
-### 6.1. Thiếu phụ thuộc bắt buộc
+### 6.1. Missing required dependency
 
 ```java
 new SmallGraphApp.OrderService(priceRule, null, sender, clock);
 ```
 
-Constructor dùng `Objects.requireNonNull` nên lỗi xuất hiện **ngay tại điểm tạo đối tượng**, với tên phụ thuộc `store`. Một service có thể được khởi tạo với các giá trị đầu vào bất hợp lệ khác `null`, vì vậy ngoài kiểm tra null còn cần xác minh cấu hình mà adapter thực sự sử dụng.
+The constructor uses `Objects.requireNonNull`, so the error surfaces **right at object creation**, naming the `store` dependency. A service can also be initialized with invalid non-null inputs, so beyond null checks you must verify the configuration adapters actually use.
 
-### 6.2. Tạo nhầm hai instance của thành phần có trạng thái
+### 6.2. Accidentally creating two instances of a stateful component
 
 ```java
 SmallGraphApp.InMemoryOrderStore observed =
@@ -410,9 +410,9 @@ SmallGraphApp.OrderService service = new SmallGraphApp.OrderService(
     priceRule, injected, sender, clock);
 ```
 
-`observed.find(id)` vẫn trả về `null` sau khi `service.place(...)` vì dữ liệu được ghi vào `injected`. `testGraphWiring` sẽ bắt được dạng sai lầm này khi cửa sổ quan sát dùng khác instance với service. Không phải mọi đối tượng đều cần dùng chung: quy tắc tính tiền không giữ trạng thái có thể được tạo riêng mà không ảnh hưởng; store trong ví dụ lại có trạng thái cần theo dõi.
+`observed.find(id)` still returns `null` after `service.place(...)` because data was written to `injected`. `testGraphWiring` catches this class of bug whenever the observation handle uses a different instance from the service. Not every object must be shared: a stateless pricing rule can be created separately without harm; the store in the example holds state that must be tracked.
 
-### 6.3. Che việc tạo phụ thuộc vào bên trong service
+### 6.3. Hiding dependency creation inside the service
 
 ```java
 final class BadOrderService {
@@ -421,64 +421,64 @@ final class BadOrderService {
 }
 ```
 
-Ở đây không thể chọn store từ composition root, do đó unit test khó thay riêng nhánh lưu trữ. Trường hợp này nhắc lại lý do dùng constructor injection: việc tạo phụ thuộc phải nằm ở nơi lắp ghép, còn service chỉ sử dụng hợp đồng đã nhận.
+Here, the store cannot be chosen from the composition root, making it hard for unit tests to swap only the storage branch. This case reinforces why constructor injection is used: dependency creation belongs at the wiring point, while the service only uses the contract it receives.
 
-### 6.4. Vòng phụ thuộc qua constructor
+### 6.4. Constructor dependency cycle
 
-Một đồ thị `A → B → A` mà `A` và `B` đều bắt buộc nhận instance còn lại ngay trong constructor không thể lắp ghép bằng chuỗi `new` thông thường mà không phá hợp đồng khởi tạo. Việc cố truyền `null`, tạo đối tượng chưa hoàn chỉnh hoặc thêm service locator để lách vấn đề thường che một thiết kế có trách nhiệm đan xen.
+An `A → B → A` graph where both `A` and `B` require the other's instance right in their constructors cannot be wired with a normal sequence of `new` calls without breaking initialization contracts. Trying to pass `null`, creating half-initialized objects, or adding a service locator as a workaround usually hides a design with tangled responsibilities.
 
-Hãy xem có thể tách trách nhiệm, biến một chiều tương tác thành sự kiện hoặc đặt một hợp đồng độc lập cho vai trò chung hay không. DI container cũng không tự biến một vòng phụ thuộc thiết kế thành hợp lý.
+See whether responsibilities can be split, one direction of interaction turned into events, or an independent contract extracted for a shared role. A DI container does not automatically turn a flawed dependency cycle into a clean design either.
 
-### 6.5. Constructor hoặc factory gây tác dụng phụ sớm
+### 6.5. Constructors or factories causing premature side effects
 
-Một graph thuần Java có thể nhanh chóng khởi tạo nếu constructor chỉ nhận và kiểm tra phụ thuộc. Nếu một adapter **mở kết nối mạng, khởi chạy thread hoặc ghi tệp ngay khi được tạo**, smoke test có thể kích hoạt tác dụng phụ dù chưa gọi nghiệp vụ. Có thể tách phần cấu hình khỏi lúc mở tài nguyên, hoặc cấp adapter test thay thế tại ranh giới thích hợp. Không nên kết luận việc `new` luôn rẻ hay an toàn với mọi adapter.
+A plain Java graph initializes quickly when constructors only accept and validate dependencies. If an adapter **opens network connections, spawns threads, or writes files immediately on construction**, smoke tests can trigger side effects even before calling business methods. Separate configuration from opening resources, or supply replacement test adapters at an appropriate boundary. Never assume `new` is always cheap or harmless for every adapter.
 
-## 7. Scope và vòng đời trong đồ thị thủ công
+## 7. Scope and lifecycle in a manual graph
 
-Trong ví dụ, mỗi lần gọi `composeGraph(...)` tạo một `InMemoryOrderStore`, `StandardPriceRule` và `OrderService` mới. `ReceiptSender` và `Clock` được truyền từ bên ngoài nên **có thể** được tái sử dụng giữa các graph tùy quyết định của caller. `testSeparateGraphScopes` xác minh điều này đối với store và service.
+In the example, each call to `composeGraph(...)` creates a fresh `InMemoryOrderStore`, `StandardPriceRule`, and `OrderService`. `ReceiptSender` and `Clock` are passed in from outside and thus **can** be reused across graphs at the caller's discretion. `testSeparateGraphScopes` verifies this for the store and service.
 
-| Thành phần | Vòng đời trong ví dụ | Cần chú ý khi mở rộng |
+| Component | Lifecycle in the example | What to watch when scaling |
 | --- | --- | --- |
-| `OrderService` | Một instance mỗi lần compose | Nếu chia sẻ cho nhiều luồng, các cộng tác viên cũng phải phù hợp |
-| `InMemoryOrderStore` | Một store riêng mỗi graph | `HashMap` không thread-safe; không phù hợp để lưu dữ liệu bền vững |
-| `StandardPriceRule` | Một instance mỗi graph | Không giữ trạng thái; có thể chia sẻ nếu thiết kế vẫn bất biến |
-| `ReceiptSender` | Caller cung cấp | Adapter thật có thể cần quản lý connection/client/pool |
-| `Clock` | Caller cung cấp | `Clock.fixed` trong test; `Clock.systemUTC` trong demo |
+| `OrderService` | One instance per compose call | If shared across threads, collaborators must also be thread-safe |
+| `InMemoryOrderStore` | One separate store per graph | `HashMap` is not thread-safe; unsuitable for durable persistence |
+| `StandardPriceRule` | One instance per graph | Stateless; safe to share as long as the design stays immutable |
+| `ReceiptSender` | Supplied by caller | Real adapters may need connection/client/pool management |
+| `Clock` | Supplied by caller | `Clock.fixed` in tests; `Clock.systemUTC` in demo |
 
-**Constructor injection không tự động quản lý scope.** Nó chỉ giúp nhận rõ instance nào được cấp. Composition root phải quyết định tạo mới, dùng chung, tạo theo request/job hoặc đóng tài nguyên lúc kết thúc vòng đời.
+**Constructor injection does not automatically manage scope.** It only makes clear which instance is provided. The composition root must decide whether to create fresh, share, create per request/job, or close resources at the end of their lifecycle.
 
-Nếu adapter thật quản lý tài nguyên, có thể đưa quy tắc đóng vào điểm lắp ghép. Ví dụ minh họa với một tài nguyên triển khai `AutoCloseable`:
+If a real adapter manages resources, closing rules can be placed at the wiring point. An illustrative example with a resource implementing `AutoCloseable`:
 
 ```java
-// resource được tạo tại composition root, ví dụ một adapter có close().
+// resource is created at the composition root, e.g., an adapter with close().
 try (SomeCloseableResource resource = createResource()) {
-    // Tạo các thành phần dùng resource và thực hiện công việc tại đây.
+    // Create components using resource and run work here.
 }
-// close() được gọi khi ra khỏi khối try.
+// close() is invoked when exiting the try block.
 ```
 
-`SomeCloseableResource` và `createResource()` là tên giả định để minh họa nguyên tắc, **không thuộc mã chạy ở phần 3**. Cách hiện thực thực tế phụ thuộc thư viện, khả năng dùng chung tài nguyên và vòng đời ứng dụng. Một ứng dụng server sống lâu thường có giai đoạn shutdown rõ ràng, thay vì đóng kết nối sau mỗi lời gọi nghiệp vụ.
+`SomeCloseableResource` and `createResource()` are hypothetical names to illustrate the principle, **not part of the runnable code in section 3**. Actual implementation depends on the library, resource sharing capability, and application lifecycle. Long-lived server applications typically have an explicit shutdown phase rather than closing connections after every business call.
 
-## 8. Quy trình kiểm tra graph nhỏ trước khi thêm DI container
+## 8. Workflow for testing a small graph before adding a DI container
 
-1. **Vẽ các cạnh quan trọng.** Bắt đầu từ service/entry point, liệt kê constructor bắt buộc và những nhánh có tài nguyên ngoài.
-2. **Tập trung chỗ `new`.** Đặt việc khởi tạo trong `main()`, bootstrap hoặc hàm composition root nhỏ và đặt tên rõ.
-3. **Làm lỗi lộ sớm.** Constructor kiểm tra các cộng tác viên bắt buộc; cấu hình adapter được kiểm tra tại ranh giới phù hợp.
-4. **Dùng adapter an toàn cho smoke test.** Thay network/DB bằng bộ nhớ hoặc fake; truyền `Clock.fixed` nếu thời gian ảnh hưởng kết quả.
-5. **Chạy một luồng hành vi đại diện.** Kiểm tra đúng nơi lưu, nơi gửi, thời gian, thứ tự lời gọi và xử lý lỗi.
-6. **Kiểm tra chia sẻ và vòng đời.** Tạo hai graph hoặc hai scope để phát hiện trạng thái dùng chung ngoài ý muốn; xem tài nguyên nào cần đóng.
-7. **Giữ riêng kiểm thử tích hợp.** Sau khi graph thuần Java ổn định, kiểm thử adapter thật với môi trường phù hợp. Container chỉ tự động hóa lắp ghép; các kiểm tra hành vi vẫn hữu ích.
+1. **Sketch the key edges.** Starting from the service/entry point, list required constructors and branches involving external resources.
+2. **Centralize `new` calls.** Place instantiation inside `main()`, bootstrap, or a small, clearly named composition root function.
+3. **Fail fast on errors.** Constructors validate required collaborators; adapter config is validated at appropriate boundaries.
+4. **Use safe adapters for smoke tests.** Replace network/DB with memory or fakes; pass `Clock.fixed` when time affects results.
+5. **Run a representative behavior flow.** Check storage destination, delivery destination, timestamps, call order, and error handling.
+6. **Verify sharing and lifecycle.** Construct two graphs or two scopes to catch unintended shared state; check which resources need closing.
+7. **Keep integration tests separate.** Once the plain-Java graph is solid, test real adapters against a suitable environment. Containers only automate wiring; behavioral checks remain valuable.
 
-Với chương trình nhỏ, các bước trên có thể nằm trong một tệp test dùng `main()` và `AssertionError`. Khi chuyển sang JUnit, cùng các trường hợp kiểm tra có thể trở thành các test method độc lập. Khi chuyển sang Spring hoặc một DI container, các interface, constructor và phần lớn unit test vẫn được giữ; thay đổi chủ yếu nằm ở cách composition root khai báo và tạo instance.
+For small programs, the steps above can live in a test file using `main()` and `AssertionError`. Moving to JUnit lets those same checks become standalone test methods. Moving to Spring or a DI container preserves the interfaces, constructors, and most unit tests; the main change lies in how the composition root declares and instantiates objects.
 
-### Bài tập tự thực hành
+### Practice exercise
 
-Giả sử bạn thêm `InventoryGateway` vào `OrderService` để kiểm tra số lượng tồn kho trước khi lưu. Hãy thử thực hiện ba thay đổi có chủ đích:
+Suppose you add `InventoryGateway` to `OrderService` to check stock levels before saving. Try making three deliberate changes:
 
-1. Định nghĩa khả năng tối thiểu `boolean hasStock(String productId, int quantity)` và truyền vào constructor; cập nhật `composeGraph(...)` để cấp một adapter in-memory.
-2. Viết kiểm tra rằng khi `hasStock(...)` trả `false`, chương trình không gọi `OrderStore.save(...)` và `ReceiptSender.send(...)`.
-3. Tạo hai graph với hai bộ dữ liệu tồn kho khác nhau và xác minh kết quả đặt hàng không bị rò trạng thái giữa các graph.
+1. Define the minimal capability `boolean hasStock(String productId, int quantity)` and pass it into the constructor; update `composeGraph(...)` to supply an in-memory adapter.
+2. Write a check verifying that when `hasStock(...)` returns `false`, the program does not call `OrderStore.save(...)` or `ReceiptSender.send(...)`.
+3. Create two graphs with two different stock datasets and verify order outcomes do not leak state between graphs.
 
-Sau đó tự trả lời: một test vừa được tạo có đang kiểm tra **quy tắc nghiệp vụ**, **wiring** hay **scope**? Nếu mục tiêu là kiểm tra database thật, cần thay đổi môi trường và cấp kiểm thử nào?
+Then ask yourself: is each test you just wrote checking **business rules**, **wiring**, or **scope**? If the goal is testing a real database, which environment and test level must change?
 
-**Ghi nhớ:** Với đồ thị phụ thuộc nhỏ, **kiểm tra bằng Java thuần là đủ để phát hiện nhiều sai sót lắp ghép quan trọng**: thiếu cộng tác viên, cấp sai instance, thứ tự lời gọi, ranh giới lỗi và chia sẻ trạng thái. DI thủ công cho thấy rõ cách constructor injection, composition root và IoC phối hợp trước khi một DI container tự động hóa việc tạo và quản lý các đối tượng.
+**Key takeaway:** for small dependency graphs, **plain Java checks are enough to catch many critical wiring bugs**: missing collaborators, wrong instances, call order, error boundaries, and unintended state sharing. Manual DI clearly shows how constructor injection, the composition root, and IoC work together before a DI container automates creating and managing objects.

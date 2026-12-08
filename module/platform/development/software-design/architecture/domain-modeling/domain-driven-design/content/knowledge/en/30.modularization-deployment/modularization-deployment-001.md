@@ -1,86 +1,86 @@
-# Một Bounded Context có thể tồn tại trong ứng dụng nguyên khối
+# Can a Bounded Context Exist Inside a Monolith
 
-Trong Domain-Driven Design (DDD), **Bounded Context** là ranh giới mà bên trong đó một mô hình miền và ngôn ngữ chung có ý nghĩa nhất quán. Ranh giới này xác định khái niệm nào được dùng, quy tắc nào áp dụng và nhóm nào chịu trách nhiệm duy trì mô hình. Nó không bắt buộc phải trùng với ranh giới tiến trình, máy chủ hay đơn vị triển khai.
+In Domain-Driven Design (DDD), a **Bounded Context** is a boundary within which a domain model and ubiquitous language have consistent meaning. This boundary determines which concepts are used, which rules apply, and which team is responsible for maintaining the model. It is not required to align with process, server, or deployment unit boundaries.
 
-Vì vậy, một hệ thống có thể chứa nhiều Bounded Context trong cùng một ứng dụng nguyên khối (monolith). Mỗi context vẫn có mô hình, thuật ngữ, hành vi, quyền sở hữu dữ liệu và giao diện tích hợp riêng. Ứng dụng chỉ được đóng gói và triển khai như một đơn vị. Cách tổ chức này thường được gọi là **Modular Monolith** khi các module được tách ranh giới rõ ràng.
+Therefore, a system can contain multiple Bounded Contexts inside a single monolithic application (monolith). Each context still has its own model, terminology, behavior, data ownership, and integration interface. The application is simply packaged and deployed as a single unit. This organization style is often called a **Modular Monolith** when modules are separated with clear boundaries.
 
-Điểm quan trọng là tách biệt hai quyết định: chia hệ thống theo mô hình nghiệp vụ và chia hệ thống thành các tiến trình triển khai. DDD giúp xác định ranh giới mô hình; kiến trúc triển khai quyết định các ranh giới runtime phù hợp với nhu cầu vận hành.
+The key point is separating two decisions: dividing the system by business model and dividing the system into deployment processes. DDD helps identify model boundaries; deployment architecture decides the runtime boundaries suitable for operational needs.
 
-## 1. Bounded Context là ranh giới mô hình, không phải ranh giới máy chủ
+## 1. A Bounded Context is a model boundary, not a server boundary
 
-Bounded Context trả lời câu hỏi: “Mô hình và ngôn ngữ nào có hiệu lực trong phạm vi này?” Nó không tự trả lời câu hỏi: “Phạm vi này chạy trên máy chủ nào?”
+A Bounded Context answers the question: "Which model and language are valid within this scope?" It does not by itself answer the question: "Which server does this scope run on?"
 
-Ví dụ, từ Customer có thể mang ý nghĩa khác nhau:
+For example, the word Customer can carry different meanings:
 
-- Trong Customer Management, Customer là hồ sơ khách hàng, thông tin liên hệ và trạng thái hồ sơ.
-- Trong Sales, Customer có thể là bên mua gắn với báo giá hoặc đơn hàng.
-- Trong Support, Customer có thể là chủ thể của yêu cầu hỗ trợ và lịch sử trao đổi.
+- In Customer Management, Customer is the customer profile, contact information, and profile status.
+- In Sales, Customer can be the buyer associated with a quote or an order.
+- In Support, Customer can be the subject of a support request and communication history.
 
-Các context có thể cùng nằm trong một JVM, nhưng không nhất thiết phải chia sẻ một class Customer duy nhất. Mỗi context duy trì mô hình phù hợp với trách nhiệm của mình.
+These contexts can reside in the same JVM, yet they do not need to share a single Customer class. Each context maintains a model suited to its responsibilities.
 
-Một Bounded Context thường xác định:
+A Bounded Context typically defines:
 
-- Ngôn ngữ chung và ý nghĩa của các thuật ngữ.
-- Mô hình domain và các quy tắc nghiệp vụ.
-- Aggregate, Entity, Value Object và Domain Service thuộc phạm vi.
-- Quyền sở hữu dữ liệu và vòng đời dữ liệu.
-- Hợp đồng công khai để context khác tương tác.
-- Nhóm hoặc vai trò chịu trách nhiệm phát triển mô hình.
+- A ubiquitous language and the meaning of terms.
+- A domain model and business rules.
+- Aggregates, Entities, Value Objects, and Domain Services belonging to the scope.
+- Data ownership and data lifecycle.
+- Public contracts for other contexts to interact with.
+- The team or role responsible for evolving the model.
 
-Ranh giới này tồn tại ở mức tư duy và thiết kế ngay cả khi toàn bộ ứng dụng được biên dịch thành một artifact.
+This boundary exists at the conceptual and design level even when the entire application is compiled into a single artifact.
 
-## 2. Phân biệt ba loại ranh giới
+## 2. Distinguishing three types of boundaries
 
-Khi thiết kế hệ thống, cần phân biệt ranh giới mô hình, ranh giới module code và ranh giới triển khai.
+When designing a system, it is necessary to distinguish model boundaries, code module boundaries, and deployment boundaries.
 
-| Loại ranh giới | Câu hỏi | Ví dụ |
+| Boundary type | Question | Example |
 | --- | --- | --- |
-| Bounded Context | Mô hình và ngôn ngữ nào có ý nghĩa trong phạm vi này? | Sales, Inventory, Payment |
-| Module code | Mã nguồn nào được phép truy cập trực tiếp mã nguồn nào? | Package sales chỉ dùng API công khai của inventory |
-| Deployment unit | Thành phần nào được build, phát hành và chạy cùng nhau? | Một ứng dụng Spring Boot duy nhất |
+| Bounded Context | Which model and language have meaning within this scope? | Sales, Inventory, Payment |
+| Code module | Which source code is allowed to directly access which source code? | Package sales only uses the public API of inventory |
+| Deployment unit | Which components are built, released, and run together? | A single Spring Boot application |
 
-Ba ranh giới có thể trùng nhau, nhưng không bắt buộc. Một Bounded Context có thể gồm nhiều module kỹ thuật; nhiều context có thể được triển khai trong một ứng dụng; hoặc một context có thể được tách thành nhiều tiến trình vì lý do mở rộng và vận hành.
+The three boundaries can coincide, though they do not have to. One Bounded Context may consist of multiple technical modules; multiple contexts may be deployed in one application; or one context may be split into multiple processes for scaling and operational reasons.
 
-Không nên suy ra số microservice từ số Bounded Context. Nếu có tám context, điều đó không có nghĩa hệ thống phải có tám dịch vụ độc lập.
+You should not infer the number of microservices from the number of Bounded Contexts. Having eight contexts does not mean the system must have eight independent services.
 
-## 3. Ví dụ: nhiều Bounded Context trong hệ thống thương mại điện tử
+## 3. Example: multiple Bounded Contexts in an e-commerce system
 
-Giả sử một cửa hàng trực tuyến cần quản lý khách hàng, đơn hàng, tồn kho, thanh toán và giao hàng. Sau khi phân tích nghiệp vụ, nhóm xác định các context:
+Suppose an online store needs to manage customers, orders, inventory, payments, and shipping. After business analysis, the team identifies the contexts:
 
-| Bounded Context | Trách nhiệm chính | Mô hình tiêu biểu |
+| Bounded Context | Primary responsibility | Typical models |
 | --- | --- | --- |
-| Customer Management | Hồ sơ và trạng thái khách hàng | CustomerProfile, ContactInformation |
-| Sales | Báo giá, giỏ hàng và đơn hàng | Quote, SalesOrder, OrderLine |
-| Inventory | Tồn kho và giữ hàng | StockItem, Reservation, AvailableQuantity |
-| Payment | Cấp phép, thu tiền và hoàn tiền | Payment, Authorization, Refund |
-| Fulfillment | Lấy hàng, đóng gói và vận chuyển | Shipment, Package, Delivery |
+| Customer Management | Customer profile and status | CustomerProfile, ContactInformation |
+| Sales | Quotes, shopping carts, and orders | Quote, SalesOrder, OrderLine |
+| Inventory | Stock and reservations | StockItem, Reservation, AvailableQuantity |
+| Payment | Authorization, capture, and refunds | Payment, Authorization, Refund |
+| Fulfillment | Picking, packing, and shipping | Shipment, Package, Delivery |
 
-Tất cả có thể chạy trong một ứng dụng:
+All of them can run inside one application:
 
 ~~~mermaid
 flowchart TB
-    UI["Web / Mobile / Admin"] --> APP["Một ứng dụng nguyên khối"]
-    subgraph MONO["Một deployment unit"]
+    UI["Web / Mobile / Admin"] --> APP["Single monolithic application"]
+    subgraph MONO["Single deployment unit"]
         C["Customer Management"]
         S["Sales"]
         I["Inventory"]
         P["Payment"]
         F["Fulfillment"]
-        S -->|"API nội bộ / command"| I
-        S -->|"API nội bộ / command"| P
-        P -->|"event nội bộ"| S
-        I -->|"event nội bộ"| S
-        S -->|"event nội bộ"| F
+        S -->|"Internal API / command"| I
+        S -->|"Internal API / command"| P
+        P -->|"internal event"| S
+        I -->|"internal event"| S
+        S -->|"internal event"| F
         C -->|"contract / query"| S
     end
     APP --> MONO
 ~~~
 
-Các module có thể được đóng gói trong cùng file JAR và cùng tiến trình Java. Tuy vậy, Sales không nên thay đổi trực tiếp bảng hoặc Aggregate nội bộ của Inventory. Nó gửi yêu cầu qua hợp đồng mà Inventory công bố.
+The modules can be packaged in the same JAR file and run in the same Java process. Even so, Sales should not directly modify Inventory's internal tables or Aggregates. It sends requests through the contract that Inventory publishes.
 
-## 4. Một ứng dụng nguyên khối không đồng nghĩa với một mô hình miền duy nhất
+## 4. A monolithic application does not mean a single domain model
 
-Monolith truyền thống thường được tổ chức theo tầng kỹ thuật dùng chung:
+A traditional monolith is often organized by shared technical layers:
 
 ~~~text
 controllers/
@@ -89,9 +89,9 @@ repositories/
 entities/
 ~~~
 
-Cấu trúc này có thể khiến các khái niệm từ nhiều nghiệp vụ bị đặt chung trong một mô hình. Một class Customer hoặc Order dùng chung dễ tích tụ trường và hành vi từ nhiều nơi, trong khi mỗi context có ý nghĩa khác nhau.
+This structure can cause concepts from multiple business areas to be placed together in a single model. A shared Customer or Order class easily accumulates fields and behavior from many places, while each context has a different meaning.
 
-Một modular monolith tổ chức mã nguồn theo năng lực hoặc Bounded Context:
+A modular monolith organizes source code by capability or Bounded Context:
 
 ~~~text
 application/
@@ -122,19 +122,19 @@ application/
     infrastructure/
 ~~~
 
-Mỗi context có thể có controller, application service, domain model và persistence adapter riêng. Cấu trúc cụ thể tùy dự án; mục đích là làm cho ranh giới nghiệp vụ nhìn thấy được trong code.
+Each context can have its own controller, application service, domain model, and persistence adapter. The exact structure depends on the project; the goal is to make business boundaries visible in code.
 
-## 5. Mỗi context có mô hình riêng dù dùng chung một ngôn ngữ lập trình
+## 5. Each context has its own model despite sharing a programming language
 
-Các module có thể cùng dùng Java, Spring và một số thư viện kỹ thuật, nhưng không vì thế mà phải chia sẻ mô hình nghiệp vụ.
+Modules may share Java, Spring, and certain technical libraries, yet that is no reason for them to share a business model.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Trong Sales context
+// In the Sales context
 public record BuyerReference(UUID customerId, String displayName) {}
 
-// Trong Customer Management context
+// In the Customer Management context
 public final class CustomerProfile {
     private CustomerId id;
     private ContactInformation contactInformation;
@@ -142,15 +142,15 @@ public final class CustomerProfile {
 }
 ~~~
 
-BuyerReference là dữ kiện mà Sales cần để xử lý giao dịch bán hàng. CustomerProfile là mô hình quản lý hồ sơ thuộc Customer Management. Chúng có thể liên quan đến cùng một khách hàng nhưng có trách nhiệm và vòng đời khác nhau.
+BuyerReference contains the facts Sales needs to process a sales transaction. CustomerProfile is the profile-management model belonging to Customer Management. They may relate to the same customer, yet they have different responsibilities and lifecycles.
 
-Nếu Sales cần tên hiển thị tại thời điểm đặt hàng, nó có thể lưu snapshot phù hợp. Khi hồ sơ khách hàng thay đổi, snapshot của đơn cũ không nhất thiết phải thay đổi theo. Đây là lựa chọn nghiệp vụ của Sales, không phải bản sao toàn bộ Customer Profile.
+If Sales needs the display name at the time an order is placed, it can store an appropriate snapshot. When the customer profile changes, the snapshot on old orders does not necessarily have to change with it. This is a business choice of Sales, not a copy of the entire Customer Profile.
 
-## 6. Thiết kế module API và phần nội bộ
+## 6. Designing the API module and internal parts
 
-Mỗi context nên công bố một bề mặt API nhỏ, ổn định và đủ để context khác thực hiện nhu cầu của mình. Các class còn lại nên được xem là chi tiết nội bộ.
+Each context should publish a small, stable API surface sufficient for other contexts to fulfill their needs. The remaining classes should be treated as internal details.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 inventory/
@@ -168,7 +168,7 @@ inventory/
     JpaStockRepository.java
 ~~~
 
-API công khai có thể gồm:
+The public API can include:
 
 ~~~java
 public interface InventoryReservation {
@@ -186,44 +186,44 @@ public record ReservationResult(
 ) {}
 ~~~
 
-Sales phụ thuộc vào inventory.api. Nó không cần biết Inventory dùng JPA, có bao nhiêu bảng, Aggregate được đặt tên gì hoặc cách tính tồn kho nội bộ.
+Sales depends on inventory.api. It does not need to know whether Inventory uses JPA, how many tables exist, what the Aggregate is named, or how internal stock is calculated.
 
-Không nên đưa Entity, repository implementation hoặc persistence record vào API công khai. Hợp đồng nên phản ánh hành vi và dữ kiện được phép chia sẻ.
+Entities, repository implementations, or persistence records should not be exposed in the public API. Contracts should reflect behaviors and facts permitted to be shared.
 
-## 7. Ngăn truy cập xuyên module vào chi tiết nội bộ
+## 7. Preventing cross-module access to internal details
 
-Ranh giới chỉ có ý nghĩa khi code thực sự tôn trọng nó. Nếu mọi package đều public và mọi module đều có thể import bất kỳ class nào, modular monolith có thể nhanh chóng trở thành một monolith liên kết chặt.
+Boundaries only matter when the code actually respects them. If every package is public and every module can import any class, a modular monolith can quickly turn into a tightly coupled monolith.
 
-Có thể áp dụng một số quy tắc:
+Several rules can be applied:
 
-- Chỉ package api hoặc module contract được công khai cho context khác.
-- Đặt implementation và domain object nội bộ ở package không public khi phù hợp.
-- Dùng Java module system hoặc build module để giới hạn visibility nếu dự án cần ranh giới mạnh.
-- Đặt architecture test để phát hiện dependency không hợp lệ.
-- Tránh import repository, ORM entity và internal service của context khác.
-- Xem mọi API công khai là hợp đồng cần được quản lý tương thích.
+- Only the api package or contract module is exposed to other contexts.
+- Place internal implementations and domain objects in non-public packages when appropriate.
+- Use the Java module system or build modules to restrict visibility if the project requires strong boundaries.
+- Add architecture tests to detect invalid dependencies.
+- Avoid importing repositories, ORM entities, and internal services from other contexts.
+- Treat every public API as a contract whose compatibility must be managed.
 
-Java package-private hữu ích để giới hạn class trong package. Với ranh giới giữa các module lớn, có thể tách Gradle/Maven module hoặc dùng JPMS. Không cần áp dụng mọi cơ chế cùng lúc; chọn mức bảo vệ phù hợp quy mô và rủi ro.
+Java package-private is useful for restricting classes within a package. For boundaries between large modules, you can split into Gradle/Maven modules or use JPMS. There is no need to apply every mechanism at once; choose a level of protection suited to the scale and risk.
 
-## 8. Tương tác giữa các context trong cùng tiến trình
+## 8. Interaction between contexts in the same process
 
-Khi các context cùng chạy trong một process, chúng có thể tương tác mà không cần HTTP hoặc network broker. Một module có thể gọi interface công khai của module khác hoặc phát sự kiện nội bộ.
+When contexts run in the same process, they can interact without HTTP or a network broker. One module can invoke another module's public interface or publish internal events.
 
-Hai kiểu tương tác thường gặp:
+Two common interaction styles:
 
-**Gọi đồng bộ qua API nội bộ**
+**Synchronous calls through an internal API**
 
-Sales gọi InventoryReservation.reserve() và nhận kết quả ngay. Cách này phù hợp khi use case cần biết kết quả để tiếp tục hoặc từ chối thao tác.
+Sales calls InventoryReservation.reserve() and receives the result immediately. This approach fits when a use case needs the result to proceed or reject the operation.
 
-**Thông báo bất đồng bộ qua event**
+**Asynchronous notifications through events**
 
-Payment phát PaymentAuthorized; Sales nhận sự kiện và cập nhật tiến trình đơn hàng. Cách này giảm phụ thuộc thời điểm gọi nhưng cần xử lý event trùng, thứ tự và lỗi handler.
+Payment publishes PaymentAuthorized; Sales receives the event and updates order progress. This approach reduces temporal coupling on the call but requires handling duplicate events, ordering, and handler failures.
 
-Việc cùng process chỉ làm giảm chi phí giao tiếp. Nó không xóa bỏ ranh giới mô hình. Không nên gọi trực tiếp method nội bộ hoặc chia sẻ object mutable xuyên context chỉ vì chúng nằm cùng JVM.
+Running in the same process only reduces communication cost. It does not erase model boundaries. You should not directly call internal methods or share mutable objects across contexts just because they reside in the same JVM.
 
-## 9. Gọi API nội bộ khác với gọi microservice
+## 9. Calling an internal API differs from calling a microservice
 
-Một interface nội bộ trong modular monolith có thể được gọi trực tiếp bằng Java:
+An internal interface in a modular monolith can be called directly in Java:
 
 ~~~java
 public final class PlaceOrderHandler {
@@ -247,13 +247,13 @@ public final class PlaceOrderHandler {
 }
 ~~~
 
-Đây là lời gọi trong cùng tiến trình, không có network timeout hoặc serialization. Tuy nhiên, API vẫn cần rõ nghĩa và ổn định. Khi sau này Inventory được tách thành dịch vụ riêng, adapter có thể thay lời gọi trực tiếp bằng HTTP hoặc messaging mà Sales giữ nguyên cách sử dụng contract nếu hợp đồng được thiết kế tốt.
+This is an in-process call with no network timeout or serialization. However, the API still needs to be clear and stable. When Inventory is later extracted into a separate service, an adapter can replace the direct call with HTTP or messaging while Sales keeps using the contract unchanged if the contract was well designed.
 
-Không nên cố mô phỏng toàn bộ microservice infrastructure trong một monolith. Không cần thêm REST, retry qua network hoặc broker nếu lời gọi nội bộ đồng bộ đáp ứng yêu cầu. Hãy giữ abstraction vừa đủ để bảo vệ ranh giới.
+You should not try to simulate the entire microservice infrastructure inside a monolith. There is no need to add REST, network retries, or a broker if synchronous internal calls meet the requirements. Keep just enough abstraction to protect the boundary.
 
-## 10. Domain Event và event nội bộ giữa các module
+## 10. Domain Events and internal events between modules
 
-Một context có thể công bố event khi một sự thật nghiệp vụ xảy ra:
+A context can publish an event when a business fact occurs:
 
 ~~~java
 public record InventoryReserved(
@@ -263,72 +263,72 @@ public record InventoryReserved(
 ) {}
 ~~~
 
-Sales có thể nhận event này để tiếp tục xác nhận đơn. Trong monolith, event có thể được dispatch trong process. Nếu event chỉ được phát sau khi transaction lưu trữ commit, cần xác định rõ cơ chế bảo đảm thứ tự và lỗi.
+Sales can receive this event to continue confirming the order. In a monolith, events can be dispatched in-process. If an event is only published after the storage transaction commits, the mechanism ensuring ordering and failure handling must be clearly defined.
 
-Phân biệt:
+Distinction:
 
-- Domain Event nội bộ: sự thật trong mô hình của chính context.
-- Integration Event: hợp đồng công bố cho context hoặc hệ thống khác.
-- Application Event: cơ chế kỹ thuật chuyển thông báo trong cùng ứng dụng.
+- Internal Domain Event: a fact within the context's own model.
+- Integration Event: a contract published for other contexts or external systems.
+- Application Event: a technical mechanism for delivering notifications within the same application.
 
-Một Domain Event có thể được chuyển thành Integration Event, nhưng không nhất thiết phải công bố nguyên xi object nội bộ. Adapter nên chọn payload và thuật ngữ phù hợp với consumer.
+A Domain Event can be translated into an Integration Event, yet it does not need to publish the internal object verbatim. An adapter should choose a payload and terminology suited to consumers.
 
-## 11. Quyền sở hữu dữ liệu khi cùng dùng một database
+## 11. Data ownership when sharing a database
 
-Các context trong monolith có thể dùng chung một database vật lý vì lý do vận hành. Điều đó không có nghĩa tất cả cùng sở hữu mọi bảng.
+Contexts in a monolith may share a single physical database for operational reasons. That does not mean all of them own every table.
 
-Ví dụ:
+Example:
 
-| Bảng hoặc dữ liệu | Context sở hữu | Context khác được phép |
+| Table or data | Owning context | What other contexts are allowed to do |
 | --- | --- | --- |
-| customer_profiles | Customer Management | Đọc qua API hoặc projection được công bố |
-| sales_orders | Sales | Dùng API/query contract của Sales |
-| stock_items, reservations | Inventory | Gửi command và nhận kết quả/event |
-| payments, refunds | Payment | Dùng hợp đồng thanh toán |
-| shipments | Fulfillment | Gửi yêu cầu và nhận trạng thái công bố |
+| customer_profiles | Customer Management | Read through a published API or projection |
+| sales_orders | Sales | Use Sales API/query contracts |
+| stock_items, reservations | Inventory | Send commands and receive results/events |
+| payments, refunds | Payment | Use payment contracts |
+| shipments | Fulfillment | Send requests and receive published statuses |
 
-Quy tắc quan trọng là chỉ owner được thay đổi dữ liệu chủ và bảo vệ bất biến của nó. Nếu Sales cập nhật trực tiếp bảng reservations, nó bỏ qua hành vi và quy tắc của Inventory dù database nằm cùng máy.
+The essential rule is that only the owner may modify master data and protect its invariants. If Sales updates the reservations table directly, it bypasses Inventory's behavior and rules even though the database is on the same machine.
 
-Có thể bắt đầu với một database và schema riêng theo context. Khi hệ thống phát triển, owner có thể tách schema hoặc database mà không phải thay đổi mọi consumer nếu API đã được giữ ổn định.
+You can start with one database and separate schemas per context. As the system grows, the owner can separate schemas or databases without forcing every consumer to change if the API has been kept stable.
 
-## 12. Chia sẻ database vật lý có những trade-off gì?
+## 12. What are the trade-offs of sharing a physical database?
 
-Một database dùng chung có thể giúp:
+A shared database can provide:
 
-- Triển khai và vận hành ban đầu đơn giản.
-- Dùng chung hạ tầng backup, monitoring và connection pool.
-- Thực hiện một số transaction ACID trong cùng database khi nghiệp vụ thực sự yêu cầu.
-- Giảm chi phí vận hành so với nhiều database độc lập.
+- Simple initial deployment and operations.
+- Shared backup, monitoring, and connection pool infrastructure.
+- Executing certain ACID transactions within the same database when the business truly requires them.
+- Lower operational cost compared to multiple independent databases.
 
-Nhưng cũng có rủi ro:
+Yet it also carries risks:
 
-- Module truy vấn trực tiếp bảng của context khác.
-- Migration của một context vô tình làm hỏng context khác.
-- Một transaction lớn cập nhật nhiều vùng dữ liệu làm mờ quyền sở hữu.
-- Index, lock và tải truy vấn của một context ảnh hưởng context khác.
-- Dữ liệu dùng chung tạo phụ thuộc schema và cản trở tách module.
+- Modules querying another context's tables directly.
+- One context's migration accidentally breaking another context.
+- A large transaction updating multiple data areas blurring ownership.
+- Indexes, locks, and query load of one context impacting another.
+- Shared data creating schema dependencies and hindering module extraction.
 
-Biện pháp giảm rủi ro gồm schema riêng, quyền truy cập DB theo owner nếu có thể, migration do owner quản lý, không export persistence entity và kiểm tra dependency ở cấp code.
+Mitigations include separate schemas, owner-scoped DB permissions where possible, owner-managed migrations, not exporting persistence entities, and code-level dependency checks.
 
-## 13. Có thể dùng transaction chung giữa nhiều context không?
+## 13. Can a shared transaction span multiple contexts?
 
-Vì các context nằm trong cùng ứng dụng và có thể dùng cùng database, về mặt kỹ thuật một transaction có thể cập nhật dữ liệu của nhiều module. Tuy nhiên, không nên mặc định mọi use case liên context đều cần một transaction chung.
+Because contexts run in the same application and may share the same database, a transaction can technically update data across multiple modules. However, you should not assume every cross-context use case needs a shared transaction.
 
-Trước hết hãy hỏi:
+First ask:
 
-- Có bất biến nghiệp vụ nào bắt buộc phải đúng ngay trên toàn bộ các context không?
-- Dữ liệu nào thực sự cần được ghi nguyên tử?
-- Quy tắc có thể được sở hữu bởi một context duy nhất không?
-- Có thể chấp nhận trạng thái trung gian và hoàn tất bằng event/process manager không?
-- Transaction chung có làm các module phụ thuộc chặt vào schema của nhau không?
+- Is there a business invariant that must hold immediately across all contexts?
+- Which data actually needs to be written atomically?
+- Can the rule be owned by a single context?
+- Can intermediate states be tolerated and completed via events/a process manager?
+- Would a shared transaction couple modules tightly to each other's schemas?
 
-Nếu nghiệp vụ yêu cầu một quyết định nguyên tử trên cùng database, một transaction chung có thể là lựa chọn hợp lý. Nhưng application service điều phối vẫn nên gọi các API/port công khai; nó không nên tự sửa bảng nội bộ để đạt tính nguyên tử.
+If the business requires an atomic decision on the same database, a shared transaction can be a reasonable choice. Yet the coordinating application service should still invoke public APIs/ports; it should not directly edit internal tables to achieve atomicity.
 
-Nếu quy trình có thể chấp nhận eventual consistency, hãy dùng command/event và process manager. Khi đó mỗi context commit thay đổi của mình, còn quy trình tổng thể xử lý retry hoặc compensation.
+If the process can tolerate eventual consistency, use commands/events and a process manager. Then each context commits its own changes, while the overall process handles retries or compensation.
 
-## 14. Ví dụ quy trình đặt hàng trong modular monolith
+## 14. Example ordering flow in a modular monolith
 
-Giả sử người mua đặt hàng. Sales cần giữ hàng ở Inventory và yêu cầu Payment cấp phép thanh toán. Cả ba context chạy trong một ứng dụng:
+Suppose a buyer places an order. Sales needs to reserve stock in Inventory and ask Payment to authorize payment. All three contexts run in one application:
 
 ~~~mermaid
 sequenceDiagram
@@ -354,22 +354,22 @@ sequenceDiagram
     end
 ~~~
 
-Sơ đồ mô tả một luồng đơn giản. Nếu các bước phải bất đồng bộ hoặc tích hợp với nhà cung cấp bên ngoài, Sales có thể duy trì Process Manager và trạng thái trung gian. Dù các context nằm trong cùng process, mỗi context vẫn tự bảo vệ Aggregate của mình.
+The diagram illustrates a simple flow. If steps must be asynchronous or integrate with external providers, Sales can maintain a Process Manager and intermediate states. Even though contexts run in the same process, each context still protects its own Aggregates.
 
-## 15. Không chia sẻ Aggregate hoặc transaction object xuyên context
+## 15. Do not share Aggregates or transaction objects across contexts
 
-Một cách làm nguy hiểm là Sales nhận object StockItem nội bộ của Inventory rồi sửa trực tiếp:
+A dangerous practice is for Sales to obtain Inventory's internal StockItem object and modify it directly:
 
 ~~~java
-// Không nên: Sales thao tác trên Aggregate nội bộ của Inventory.
+// Do not do this: Sales manipulates Inventory's internal Aggregate.
 StockItem item = inventoryRepository.findBySku(sku);
 item.decreaseAvailableQuantity(quantity);
 inventoryRepository.save(item);
 ~~~
 
-Sales lúc này biết cấu trúc và quy tắc nội bộ của Inventory. Khi Inventory thay đổi cách tính available quantity hoặc cách giữ chỗ, Sales phải thay đổi theo.
+Sales now knows Inventory's internal structure and rules. Whenever Inventory changes how available quantity is calculated or how reservations work, Sales must change as well.
 
-Hãy yêu cầu owner thực hiện hành vi qua API:
+Ask the owner to perform the behavior through its API:
 
 ~~~java
 ReservationResult result = inventoryReservation.reserve(
@@ -377,25 +377,25 @@ ReservationResult result = inventoryReservation.reserve(
 );
 ~~~
 
-Không truyền JPA entity, Hibernate proxy, Aggregate Root mutable hoặc transaction-bound object qua ranh giới. Hãy dùng command, query result, ID hoặc event contract có ý nghĩa rõ ràng.
+Do not pass JPA entities, Hibernate proxies, mutable Aggregate Roots, or transaction-bound objects across boundaries. Use commands, query results, IDs, or clearly defined event contracts.
 
-## 16. Khi nào nên dùng API đồng bộ và khi nào dùng event?
+## 16. When to use synchronous APIs and when to use events?
 
-| Nhu cầu | Cách tương tác có thể phù hợp | Lưu ý |
+| Need | Potentially suitable interaction | Note |
 | --- | --- | --- |
-| Cần quyết định ngay để trả kết quả use case | API/query/command đồng bộ | Có phụ thuộc trực tiếp về thời gian và lỗi |
-| Thông báo một sự thật đã xảy ra | Domain/Integration Event | Consumer cần xử lý trùng và lỗi |
-| Cập nhật read model hoặc projection | Event handler | Có thể có độ trễ |
-| Quy trình kéo dài qua nhiều bước | Process Manager/Saga | Cần lưu trạng thái, retry và compensation |
-| Chia sẻ dữ liệu tra cứu ổn định | Query contract hoặc projection | Cần xác định owner và độ tươi dữ liệu |
+| Need an immediate decision to return use-case outcome | Synchronous API/query/command | Has direct temporal and failure dependency |
+| Notify about a fact that has occurred | Domain/Integration Event | Consumers must handle duplicates and failures |
+| Update a read model or projection | Event handler | May have latency |
+| Long-running process spanning multiple steps | Process Manager/Saga | Needs state persistence, retries, and compensation |
+| Share stable lookup data | Query contract or projection | Needs clear owner and data freshness |
 
-Không nên chọn event chỉ vì hệ thống có nhiều module. Lời gọi đồng bộ đơn giản có thể dễ hiểu hơn nếu quy trình cần kết quả ngay và không tạo phụ thuộc khó kiểm soát. Ngược lại, event phù hợp khi consumer không cần phản hồi ngay hoặc cần phản ứng độc lập.
+Do not choose events solely because the system has multiple modules. A simple synchronous call can be easier to understand if the flow needs an immediate result and does not create hard-to-control dependencies. Conversely, events fit when consumers do not need an immediate response or need to react independently.
 
-## 17. Modular Monolith vẫn cần quản lý dependency
+## 17. A Modular Monolith still needs dependency management
 
-Một ứng dụng nguyên khối có thể trở thành “big ball of mud” nếu mọi module gọi lẫn nhau. Hãy xác định dependency direction và kiểm tra nó.
+A monolithic application can become a "big ball of mud" if every module calls every other module. Define dependency directions and verify them.
 
-Ví dụ:
+Example:
 
 ~~~text
 sales
@@ -412,160 +412,160 @@ payment
   -> payment.infrastructure
 ~~~
 
-Sales không được import inventory.domain hoặc inventory.infrastructure. Nó chỉ phụ thuộc inventory.api. Inventory không cần biết class SalesOrder nội bộ; nó nhận ReserveStock contract chứa các dữ kiện cần thiết.
+Sales must not import inventory.domain or inventory.infrastructure. It depends only on inventory.api. Inventory does not need to know the internal SalesOrder class; it receives a ReserveStock contract containing the necessary facts.
 
-Nếu dependency hai chiều xuất hiện, hãy xem lại trách nhiệm và hướng điều phối. Có thể một context đang làm quá nhiều việc hoặc hợp đồng tích hợp đang bị đặt sai chỗ.
+If bidirectional dependencies appear, review responsibilities and orchestration direction. A context may be doing too much, or an integration contract may be placed in the wrong location.
 
-## 18. Kiểm thử ranh giới module
+## 18. Testing module boundaries
 
-Một modular monolith cần kiểm tra cả hành vi và cấu trúc phụ thuộc:
+A modular monolith needs to test both behavior and dependency structure:
 
-- Unit test domain của từng context.
-- Application test xác nhận use case và hợp đồng công khai.
-- Integration test cho adapter persistence và event handler.
-- Contract test để bảo đảm consumer sử dụng API đúng cách.
-- Architecture test để phát hiện import từ package nội bộ của context khác.
-- End-to-end test cho các quy trình đi qua nhiều context.
+- Domain unit tests for each context.
+- Application tests verifying use cases and public contracts.
+- Integration tests for persistence adapters and event handlers.
+- Contract tests ensuring consumers use the API properly.
+- Architecture tests detecting imports from internal packages of other contexts.
+- End-to-end tests for flows spanning multiple contexts.
 
-Ví dụ quy tắc kiến trúc cần kiểm tra:
+Example architectural rules to verify:
 
 ~~~text
-sales.* chỉ được phụ thuộc customer.api, inventory.api và payment.api.
-sales.* không được phụ thuộc inventory.domain hoặc inventory.infrastructure.
-Mọi module không được phụ thuộc persistence record của module khác.
+sales.* may only depend on customer.api, inventory.api, and payment.api.
+sales.* must not depend on inventory.domain or inventory.infrastructure.
+No module may depend on persistence records of another module.
 ~~~
 
-Có thể dùng công cụ kiểm tra kiến trúc hoặc test dependency tùy dự án. Điều quan trọng là quy tắc module được tự động hóa để tránh ranh giới chỉ tồn tại trong tài liệu.
+You can use architecture testing tools or dependency tests depending on the project. What matters is automating module rules so boundaries do not exist only in documentation.
 
-## 19. Lợi ích của nhiều Bounded Context trong một Monolith
+## 19. Benefits of multiple Bounded Contexts in a Monolith
 
-Kết hợp ranh giới DDD với một deployment unit có thể mang lại:
+Combining DDD boundaries with a single deployment unit can provide:
 
-- Mô hình nghiệp vụ tách biệt mà không cần vận hành nhiều dịch vụ.
-- Gọi nội bộ nhanh, không có network hop cho các tương tác trong process.
-- Một quy trình build/deploy và quan sát vận hành đơn giản hơn.
-- Dễ tái cấu trúc và thử nghiệm ranh giới trước khi quyết định tách service.
-- Có thể dùng transaction ACID trong cùng database khi thực sự phù hợp.
-- Đội ngũ có thể phát triển theo module và trách nhiệm nghiệp vụ.
+- Separate business models without operating multiple services.
+- Fast internal calls with no network hops for in-process interactions.
+- A simpler build/deploy pipeline and operational observability.
+- Easy refactoring and boundary experimentation before deciding to extract services.
+- Ability to use ACID transactions within the same database when genuinely appropriate.
+- Teams can develop along module and business responsibility lines.
 
-Đây là lựa chọn hữu ích khi domain đã có nhiều mô hình khác nhau nhưng tổ chức chưa cần hoặc chưa sẵn sàng vận hành distributed system.
+This is a useful option when the domain already has distinct models, yet the organization does not yet need or is not ready to operate a distributed system.
 
-## 20. Giới hạn và chi phí của Modular Monolith
+## 20. Limitations and costs of a Modular Monolith
 
-Modular monolith vẫn có những giới hạn:
+A modular monolith still has limitations:
 
-- Các module cùng chia sẻ tài nguyên process và có thể ảnh hưởng hiệu năng của nhau.
-- Một lỗi nghiêm trọng trong process có thể làm toàn bộ ứng dụng dừng.
-- Không thể scale riêng Inventory mà không scale toàn bộ deployment unit.
-- Release một module thường kéo theo phát hành toàn ứng dụng.
-- Dùng chung database dễ tạo phụ thuộc nếu không bảo vệ ownership.
-- Quy tắc module có thể bị phá vỡ nếu codebase không có cơ chế kiểm tra.
+- Modules share process resources and can impact each other's performance.
+- A severe error in the process can bring down the entire application.
+- You cannot scale Inventory independently without scaling the entire deployment unit.
+- Releasing one module usually requires releasing the entire application.
+- Sharing a database easily creates coupling if ownership is not protected.
+- Module rules can erode if the codebase lacks verification mechanisms.
 
-Những giới hạn này không làm modular monolith trở thành lựa chọn kém. Chúng chỉ cho biết khi nào cần cân nhắc tách tiến trình hoặc dịch vụ.
+These limitations do not make a modular monolith a poor choice. They simply indicate when to consider splitting processes or services.
 
-## 21. Từ Modular Monolith đến Microservices
+## 21. From Modular Monolith to Microservices
 
-Một modular monolith được thiết kế tốt có thể tạo nền tảng để tách một Bounded Context thành service khi có lý do thực tế:
+A well-designed modular monolith can establish the foundation to extract a Bounded Context into a service when practical reasons arise:
 
-- Context cần scale độc lập vì tải khác biệt đáng kể.
-- Nhóm cần triển khai độc lập với nhịp release riêng.
-- Context có yêu cầu bảo mật, tuân thủ hoặc vùng dữ liệu riêng.
-- Cần cô lập lỗi hoặc công nghệ vận hành khác nhau.
-- Một phần hệ thống cần mức sẵn sàng hoặc mô hình vận hành riêng.
+- A context needs independent scaling due to significantly different load.
+- A team needs independent deployment with its own release cadence.
+- A context has distinct security, compliance, or data residency requirements.
+- Fault isolation or different operational technologies are needed.
+- Part of the system requires a distinct availability level or operational model.
 
-Quy trình tách có thể gồm:
+An extraction process can include:
 
-1. Xác nhận context có mô hình và trách nhiệm rõ.
-2. Xác định API/event contract mà consumer đang dùng.
-3. Bảo đảm consumer không truy cập database hoặc class nội bộ.
-4. Tách quyền sở hữu dữ liệu và quy trình migration.
-5. Chuyển adapter gọi trực tiếp thành HTTP hoặc messaging adapter.
-6. Xác định timeout, retry, idempotency, observability và failure handling.
-7. Chuyển deployment và kiểm thử contract/end-to-end.
+1. Confirm the context has a clear model and responsibilities.
+2. Identify the API/event contracts consumers are currently using.
+3. Ensure consumers do not access internal databases or classes.
+4. Separate data ownership and migration processes.
+5. Replace direct-call adapters with HTTP or messaging adapters.
+6. Define timeouts, retries, idempotency, observability, and failure handling.
+7. Transition deployment and run contract/end-to-end tests.
 
-Khi tách, lời gọi Java trong process trở thành giao tiếp qua network. Điều đó thêm latency, timeout, lỗi kết nối, serialization, versioning và eventual consistency. Vì vậy, không nên tách service chỉ vì module đã có package riêng.
+When extracting, in-process Java calls become network communication. That introduces latency, timeouts, connection failures, serialization, versioning, and eventual consistency. Therefore, do not extract a service simply because a module already has its own package.
 
-## 22. Khi nào nên giữ nhiều context trong một ứng dụng nguyên khối?
+## 22. When should multiple contexts be kept in a monolith?
 
-Đây có thể là lựa chọn phù hợp khi:
+This can be an appropriate choice when:
 
-- Hệ thống còn nhỏ hoặc vừa và một deployment unit đáp ứng tải.
-- Các context có thể được phân chia logic nhưng chưa cần scale độc lập.
-- Nhóm muốn tránh chi phí vận hành distributed system.
-- Nhiều use case cần transaction chung trên cùng database và nghiệp vụ cho phép thiết kế như vậy.
-- Tổ chức chưa có năng lực quan sát, triển khai và xử lý sự cố cho nhiều service.
-- Ranh giới nghiệp vụ đã rõ nhưng ranh giới vận hành chưa cần tách.
+- The system is small or medium-sized and a single deployment unit handles the load.
+- Contexts can be logically separated without needing independent scaling yet.
+- The team wants to avoid the operational overhead of a distributed system.
+- Multiple use cases require shared transactions on the same database and the business permits that design.
+- The organization lacks the observability, deployment, and incident-response capacity for many services.
+- Business boundaries are clear, while operational boundaries do not yet require splitting.
 
-Hãy giữ module độc lập ở mức code, contract và data ownership. Có thể bắt đầu với một process, rồi tách khi các yêu cầu vận hành thực sự xuất hiện.
+Keep modules independent at the code, contract, and data-ownership levels. You can start with a single process, then split when concrete operational requirements emerge.
 
-## 23. Những dấu hiệu modular monolith đang mất ranh giới
+## 23. Signs a modular monolith is losing its boundaries
 
-Hãy xem xét lại thiết kế nếu:
+Revisit the design if:
 
-- Nhiều context dùng chung một Entity có quá nhiều trường và trạng thái.
-- Module gọi repository hoặc truy cập bảng nội bộ của nhau.
-- Một thay đổi nhỏ ở Inventory buộc Sales, Payment và Fulfillment sửa code không liên quan.
-- Package common chứa nhiều khái niệm nghiệp vụ dùng chung không có cùng ngữ nghĩa.
-- Module phụ thuộc vòng tròn hoặc phải khởi tạo lẫn nhau.
-- Một transaction điều phối cập nhật nhiều bảng nội bộ mà không có owner rõ ràng.
-- Không thể kiểm thử một module mà phải khởi động toàn bộ hệ thống.
-- Không thể thay implementation nội bộ mà không sửa consumer.
+- Multiple contexts share a single Entity with too many fields and states.
+- Modules call each other's repositories or access each other's internal tables.
+- A small change in Inventory forces Sales, Payment, and Fulfillment to modify unrelated code.
+- A common package holds many shared business concepts that do not share the same semantics.
+- Modules have circular dependencies or must initialize one another.
+- One orchestrating transaction updates many internal tables without a clear owner.
+- A single module cannot be tested without booting the entire system.
+- Internal implementations cannot be changed without modifying consumers.
 
-Giải pháp thường là làm rõ API, ownership, dependency direction và mô hình riêng; không nhất thiết phải chuyển ngay sang microservices.
+The remedy is usually to clarify APIs, ownership, dependency direction, and separate models; it does not necessarily require jumping straight to microservices.
 
-## 24. Những lỗi thường gặp
+## 24. Common mistakes
 
-**Cho rằng mỗi Bounded Context phải là một microservice.** Bounded Context là ranh giới mô hình. Nó có thể được triển khai trong cùng một ứng dụng.
+**Assuming every Bounded Context must be a microservice.** A Bounded Context is a model boundary. It can be deployed inside the same application.
 
-**Coi monolith là một Bounded Context duy nhất.** Một process có thể chứa nhiều mô hình và ngôn ngữ nghiệp vụ. Hãy phân chia theo ngữ nghĩa và trách nhiệm.
+**Treating a monolith as a single Bounded Context.** One process can contain multiple business models and languages. Divide by semantics and responsibilities.
 
-**Chia package theo tầng kỹ thuật dùng chung.** Cách này có thể làm mờ ranh giới nghiệp vụ. Hãy tổ chức theo context rồi chia tầng bên trong.
+**Organizing packages by shared technical layers.** This can blur business boundaries. Organize by context first, then divide layers inside.
 
-**Chia sẻ Entity để tránh mapping.** Hai context có thể có cách hiểu và vòng đời khác nhau. Dùng contract, ID, snapshot hoặc projection.
+**Sharing Entities to avoid mapping.** Two contexts may have different interpretations and lifecycles. Use contracts, IDs, snapshots, or projections.
 
-**Gọi trực tiếp class nội bộ vì cùng JVM.** Điều này tạo phụ thuộc vào implementation. Hãy dùng API công khai.
+**Calling internal classes directly because of the same JVM.** This creates implementation coupling. Use public APIs.
 
-**Cho nhiều context ghi cùng một bảng.** Quyền sở hữu và bất biến bị phân tán. Chỉ owner được ghi dữ liệu chủ.
+**Letting multiple contexts write to the same table.** Ownership and invariants become fragmented. Only the owner should write master data.
 
-**Dùng transaction chung cho mọi quy trình.** Có thể tạo coupling và transaction lớn. Chỉ dùng khi yêu cầu nhất quán nghiệp vụ thực sự cần.
+**Using a shared transaction for every workflow.** This can create coupling and large transactions. Use it only when business consistency genuinely requires it.
 
-**Dùng event cho mọi tương tác.** Event làm tăng yêu cầu xử lý trùng, thứ tự và quan sát. Gọi đồng bộ khi đó là cách đơn giản và phù hợp.
+**Using events for every interaction.** Events increase requirements around deduplication, ordering, and observability. Use synchronous calls when they are simpler and appropriate.
 
-**Tách microservice quá sớm.** Tổ chức phải gánh network failure, deploy, monitoring và data consistency trước khi có nhu cầu. Bắt đầu bằng module rõ ràng nếu một process đã đủ.
+**Splitting into microservices too early.** The organization takes on network failures, deployments, monitoring, and data consistency before there is a need. Start with clear modules if one process is sufficient.
 
-## 25. Quy trình thiết kế Bounded Context trong Monolith
+## 25. Process for designing Bounded Contexts in a Monolith
 
-1. **Khám phá mô hình nghiệp vụ:** dùng ngôn ngữ chuyên gia, quy trình và quy tắc để xác định các vùng mô hình.
-2. **Xác định Bounded Context:** mô tả trách nhiệm, thuật ngữ, Aggregate và dữ liệu owner của từng context.
-3. **Lập Context Map:** xác định context nào cung cấp dữ kiện hoặc dịch vụ cho context nào và kiểu quan hệ tương ứng.
-4. **Tổ chức module theo context:** đặt domain, application, API và infrastructure bên trong module.
-5. **Thiết kế API công khai:** chỉ công bố command, query, result hoặc event cần thiết.
-6. **Giới hạn truy cập nội bộ:** dùng visibility, module boundary và architecture test.
-7. **Quy định ownership dữ liệu:** chỉ owner được ghi dữ liệu chủ; xác định snapshot và projection ở consumer.
-8. **Chọn cách tương tác:** gọi đồng bộ, event nội bộ hoặc process manager theo yêu cầu use case.
-9. **Xác định transaction boundary:** bảo vệ bất biến tại owner và chỉ điều phối transaction chung khi có lý do nghiệp vụ.
-10. **Kiểm thử module và quy trình:** unit, contract, integration, architecture và end-to-end test.
-11. **Triển khai như một đơn vị:** dùng chung pipeline và runtime nhưng giữ trách nhiệm module rõ.
-12. **Đánh giá nhu cầu tách service:** chỉ tách khi scale, release, bảo mật, tuân thủ hoặc vận hành tạo ra lý do cụ thể.
+1. **Discover business models:** use domain expert language, workflows, and rules to identify model areas.
+2. **Define Bounded Contexts:** describe responsibilities, terminology, Aggregates, and owned data for each context.
+3. **Build a Context Map:** determine which context provides facts or services to which context and the corresponding relationship type.
+4. **Organize modules by context:** place domain, application, API, and infrastructure inside each module.
+5. **Design public APIs:** expose only the necessary commands, queries, results, or events.
+6. **Restrict internal access:** use visibility, module boundaries, and architecture tests.
+7. **Establish data ownership:** only the owner writes master data; define snapshots and projections on consumers.
+8. **Choose interaction styles:** synchronous calls, internal events, or process managers according to use-case requirements.
+9. **Define transaction boundaries:** protect invariants at the owner and coordinate shared transactions only with clear business justification.
+10. **Test modules and workflows:** unit, contract, integration, architecture, and end-to-end tests.
+11. **Deploy as a single unit:** share the pipeline and runtime while keeping module responsibilities clear.
+12. **Evaluate service extraction needs:** split only when scaling, releases, security, compliance, or operations create concrete reasons.
 
-## 26. Checklist rà soát
+## 26. Review checklist
 
-- Bounded Context đã có mô hình và ngôn ngữ riêng chưa?
-- Mọi người có phân biệt ranh giới mô hình với ranh giới deployment không?
-- Module được tổ chức theo context hay chỉ theo tầng kỹ thuật?
-- Context khác chỉ dùng API công khai hay vẫn import class nội bộ?
-- Aggregate và persistence record có bị chia sẻ xuyên context không?
-- Mỗi dữ liệu chủ có một owner rõ ràng không?
-- Consumer có lưu snapshot/projection với ý nghĩa và độ tươi dữ liệu rõ không?
-- Tương tác đồng bộ và bất đồng bộ có được chọn theo nhu cầu nghiệp vụ không?
-- Event có xử lý trùng, lỗi và thứ tự không?
-- Transaction chung có lý do nghiệp vụ rõ ràng không?
-- Có architecture test để ngăn dependency sai không?
-- Có thể thay đổi implementation nội bộ mà không làm consumer sửa theo không?
-- Có lý do vận hành cụ thể trước khi tách thành microservice không?
+- Does each Bounded Context have its own model and language?
+- Does everyone distinguish model boundaries from deployment boundaries?
+- Are modules organized by context rather than only by technical layers?
+- Do other contexts use only public APIs instead of importing internal classes?
+- Are Aggregates and persistence records prevented from being shared across contexts?
+- Does every piece of master data have a clear owner?
+- Do consumers store snapshots/projections with clear meaning and data freshness?
+- Are synchronous and asynchronous interactions chosen based on business needs?
+- Do events handle duplicates, errors, and ordering?
+- Do shared transactions have clear business justification?
+- Are there architecture tests to prevent invalid dependencies?
+- Can internal implementations change without forcing consumers to change?
+- Are there concrete operational reasons before splitting into microservices?
 
-## 27. Nguyên tắc cần ghi nhớ
+## 27. Key principles to remember
 
-Bounded Context xác định ranh giới của mô hình và ngôn ngữ nghiệp vụ; nó không bắt buộc phải là một tiến trình hoặc deployment unit riêng. Một ứng dụng nguyên khối có thể chứa nhiều context nếu mỗi context giữ mô hình, hành vi, quyền sở hữu dữ liệu và API công khai rõ ràng.
+A Bounded Context defines the boundary of a business model and language; it is not required to be a separate process or deployment unit. A monolithic application can contain multiple contexts if each context maintains a clear model, behavior, data ownership, and public API.
 
-Hãy tổ chức code theo Bounded Context, giới hạn phụ thuộc vào API công khai, tránh chia sẻ Aggregate hoặc persistence model và để mỗi context sở hữu dữ liệu của mình. Modular Monolith cho phép tận dụng sự đơn giản của một deployment unit trong khi vẫn giữ ranh giới DDD. Khi nhu cầu scale, release, bảo mật hoặc vận hành độc lập xuất hiện, các module đã có contract và ownership rõ sẽ là điểm xuất phát tốt để tách dịch vụ.
+Organize code by Bounded Context, restrict dependencies to public APIs, avoid sharing Aggregates or persistence models, and let each context own its data. A Modular Monolith lets you leverage the simplicity of a single deployment unit while preserving DDD boundaries. When needs for independent scaling, releases, security, or operations emerge, modules with clear contracts and ownership will serve as a solid starting point for extracting services.

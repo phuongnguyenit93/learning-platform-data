@@ -1,29 +1,29 @@
-# Khởi động, chờ và dừng container trong tiến trình chủ
+# Starting, Awaiting, and Stopping the Container in the Host Process
 
-**Embedded Tomcat (Tomcat nhúng)** là cách ứng dụng Java tự tạo và quản lý Apache Tomcat bên trong **cùng JVM** với chương trình chủ, thay vì khởi động một bản Tomcat riêng bằng `catalina.sh` hoặc Windows Service rồi đưa WAR vào `webapps`. Ứng dụng chủ có thể là một service Java, một chương trình dòng lệnh, bộ tích hợp hệ thống, một ứng dụng điều khiển hoặc một bài kiểm thử integration.
+**Embedded Tomcat** is the approach where a Java application creates and manages Apache Tomcat inside the **same JVM** as the host program, rather than starting a separate Tomcat installation with `catalina.sh` or a Windows Service and dropping a WAR into `webapps`. The host application can be a Java service, a command-line program, a system integration module, a control application, or an integration test.
 
-Điểm khó không nằm ở một lời gọi `tomcat.start()` mà là **ai sở hữu vòng đời của Tomcat**, **thread nào phải tiếp tục chờ**, **điều gì khiến chương trình dừng**, và **thứ tự giải phóng tài nguyên khi thành công, lỗi khởi động, SIGTERM, redeploy hoặc shutdown**. Nếu chỉ gọi `start()` rồi cho `main()` kết thúc, ứng dụng có thể thoát bất ngờ; nếu gọi `await()` không đúng chỗ, host có thể treo; nếu gọi `stop()` mà quên `destroy()`, socket, executor hoặc temporary files có thể chưa được dọn theo kỳ vọng.
+The hard part does not lie in a single `tomcat.start()` call, but in **who owns Tomcat's lifecycle**, **which thread must keep waiting**, **what causes the program to stop**, and **the order of resource release on success, startup failure, `SIGTERM`, redeploy, or shutdown**. If you call `start()` and let `main()` exit, the application may terminate unexpectedly; if you call `await()` in the wrong place, the host may hang; if you call `stop()` and forget `destroy()`, sockets, executors, or temporary files may remain uncleaned.
 
-Bài học này thuộc chương **Tomcat nhúng** trong lộ trình kiến trúc và vận hành **Apache Tomcat** như servlet container cho Java web applications. Chúng ta dùng Tomcat 11.x và namespace `jakarta.servlet.*` để phân tích rõ ranh giới **host lifecycle ↔ Tomcat lifecycle**, xây một server HTTP nhỏ có thể chạy và dừng, rồi mở rộng sang thiết kế production có readiness, graceful shutdown, timeout, monitoring và test tái lập.
+This lesson belongs to the **Embedded Tomcat** chapter in the architecture and operations track for **Apache Tomcat** as a servlet container for Java web applications. We use Tomcat 11.x and the `jakarta.servlet.*` namespace to analyze the **host lifecycle ↔ Tomcat lifecycle** boundary, build a small runnable and stoppable HTTP server, and extend into production design covering readiness, graceful shutdown, timeouts, monitoring, and reproducible tests.
 
-## 1. Đặt Tomcat nhúng vào kiến trúc tiến trình
+## 1. Placing Embedded Tomcat in Process Architecture
 
-### 1.1. So sánh với Tomcat độc lập
+### 1.1. Comparing with Standalone Tomcat
 
-| Chủ đề | Tomcat độc lập | Embedded Tomcat |
+| Topic | Standalone Tomcat | Embedded Tomcat |
 |---|---|---|
-| Ai tạo Server/Service/Connector? | Bootstrap và cấu hình Tomcat | Code Java/framework của host |
-| Điểm vào tiến trình | `Bootstrap`/`catalina.sh`/service wrapper | `main` hoặc lifecycle của host |
-| Deployment | WAR/exploded directory, config theo instance | Programmatic `Context`, WAR, framework auto-config |
-| Ai quyết định lúc JVM sống/chết? | Service manager và bootstrap | Host process, service manager, orchestrator |
-| Ai đăng ký shutdown hook? | Bootstrap/runtime tùy cách chạy | Host hoặc framework chịu trách nhiệm |
-| Quy tắc shutdown | Theo scripts/config và Catalina lifecycle | Phải được định nghĩa trong host integration |
-| Lỗi thường gặp | Service config sai, deploy failure | Host deadlock, await trên sai thread, thiếu cleanup |
-| Quan sát | Tomcat logs/JMX/OS | Tomcat metrics **và** host app metrics |
+| Who creates Server/Service/Connector? | Tomcat bootstrap and config | Host Java code/framework |
+| Process entry point | `Bootstrap`/`catalina.sh`/service wrapper | `main` or host lifecycle |
+| Deployment | WAR/exploded directory, per-instance config | Programmatic `Context`, WAR, framework auto-config |
+| Who decides when JVM lives/dies? | Service manager and bootstrap | Host process, service manager, orchestrator |
+| Who registers shutdown hooks? | Bootstrap/runtime depending on launch mode | Host or framework responsibility |
+| Shutdown rules | Per scripts/config and Catalina lifecycle | Must be defined in host integration |
+| Common pitfalls | Wrong service config, deploy failure | Host deadlock, awaiting on wrong thread, missing cleanup |
+| Observability | Tomcat logs/JMX/OS | Tomcat metrics **and** host app metrics |
 
-Embedded **không** có nghĩa Tomcat tự trở thành thư viện HTTP đơn giản không cần lifecycle. Các thành phần Catalina, Coyote Connector, Context, Valve, Servlet, filters và classloader vẫn hoạt động và cần dừng đúng thứ tự.
+Embedded **does not** turn Tomcat into a trivial HTTP library needing no lifecycle. Catalina components, Coyote Connectors, Contexts, Valves, Servlets, filters, and classloaders remain active and must stop in the proper order.
 
-### 1.2. Sơ đồ ownership
+### 1.2. Ownership Diagram
 
 ~~~mermaid
 flowchart TD
@@ -38,39 +38,39 @@ flowchart TD
     Q -->|stop then destroy| T
 ~~~
 
-Host phải định nghĩa khi nào tạo Tomcat, khi nào request được chấp nhận, có cho phép phục hồi sau lỗi hay không, và ai gọi `stop()`/`destroy()`. Không nên để hai thành phần độc lập cùng cố dừng một instance.
+The host must define when Tomcat is created, when requests are accepted, whether failure recovery is allowed, and who calls `stop()`/`destroy()`. Never let two independent components simultaneously attempt to stop the same instance.
 
-### 1.3. Ba thao tác không thể bỏ qua
+### 1.3. Three Unavoidable Operations
 
-- **Khởi động (`start`)**: khởi tạo và chuyển các components vào trạng thái nhận request nếu cấu hình hợp lệ.
-- **Chờ (`await` hoặc host-owned signal)**: giữ thành phần chạy cần thiết tồn tại hoặc đợi một lệnh kết thúc. `await` không phải API để kiểm tra health.
-- **Dừng (`stop`, sau đó `destroy`)**: ngừng phục vụ và giải phóng tài nguyên; host kết thúc theo chính sách.
+- **Start (`start`)**: initializes and transitions components into request-accepting state if configuration is valid.
+- **Wait (`await` or host-owned signal)**: keeps required runtime components alive or waits for a termination signal. `await` is not a health-check API.
+- **Stop (`stop`, then `destroy`)**: stops serving and releases resources; the host exits per policy.
 
-`start()` không mặc định chặn vô hạn để chờ shutdown. `stop()` không đồng nghĩa `System.exit()`. `destroy()` không phải “khởi động lại được ngay” trên chính object đó.
+`start()` does not block forever waiting for shutdown by default. `stop()` does not mean `System.exit()`. `destroy()` does not leave the same object "immediately restartable".
 
-## 2. Các đối tượng và vòng đời cơ bản
+## 2. Core Objects and Basic Lifecycle
 
-### 2.1. Những API quan trọng
+### 2.1. Important APIs
 
-| API | Công dụng |
+| API | Purpose |
 |---|---|
-| `org.apache.catalina.startup.Tomcat` | Helper tạo và quản lý Embedded Tomcat |
-| `Tomcat.setBaseDir(String)` | Đặt base directory của instance; nên gọi sớm |
-| `Tomcat.setPort(int)` | Đặt port của **default HTTP Connector** |
-| `Tomcat.getConnector()` | Tạo/lấy default Connector, cần gọi khi muốn chắc chắn Connector hiện hữu |
-| `Tomcat.addContext(String, String)` | Tạo Context programmatic, không tự dùng default `web.xml` |
-| `Tomcat.addWebapp(String, String)` | Đăng ký webapp đầy đủ, đọc descriptors/initializers theo đường triển khai này |
-| `Tomcat.addServlet(...)` | Đăng ký Servlet programmatically |
-| `Tomcat.getServer()` | Lấy Catalina Server để quản lý cấu hình/lifecycle |
-| `Tomcat.init()` | Khởi tạo server, hoặc được lifecycle khởi động thực hiện khi cần |
-| `Tomcat.start()` | Bắt đầu lifecycle server và các thành phần |
-| `Server.await()` | Chờ tín hiệu theo **shutdown port/await mode** |
-| `Tomcat.stop()` | Dừng Tomcat Server |
-| `Tomcat.destroy()` | Hủy server, giải phóng tài nguyên; không tái sử dụng instance |
+| `org.apache.catalina.startup.Tomcat` | Helper creating and managing Embedded Tomcat |
+| `Tomcat.setBaseDir(String)` | Sets instance base directory; call early |
+| `Tomcat.setPort(int)` | Sets port of the **default HTTP Connector** |
+| `Tomcat.getConnector()` | Creates/retrieves default Connector; must call to ensure Connector exists |
+| `Tomcat.addContext(String, String)` | Creates programmatic Context without automatically applying default `web.xml` |
+| `Tomcat.addWebapp(String, String)` | Registers full webapp, reading descriptors/initializers via that deploy path |
+| `Tomcat.addServlet(...)` | Programmatically registers a Servlet |
+| `Tomcat.getServer()` | Retrieves Catalina `Server` for configuration/lifecycle management |
+| `Tomcat.init()` | Initializes server, or invoked automatically by startup lifecycle when needed |
+| `Tomcat.start()` | Starts server lifecycle and components |
+| `Server.await()` | Waits for signal per **shutdown port/await mode** |
+| `Tomcat.stop()` | Stops Tomcat Server |
+| `Tomcat.destroy()` | Destroys server and frees resources; instance cannot be reused |
 
-Tomcat 11.0.x chạy với Java 17 trở lên và sử dụng các API Jakarta. Ví dụ bên dưới chọn Java 17 để dễ học; runtime production phải đối chiếu đúng Tomcat/JDK release.
+Tomcat 11.0.x runs on Java 17 and above and uses Jakarta APIs. Examples below use Java 17 for learning clarity; production runtimes must match the exact Tomcat/JDK release requirements.
 
-### 2.2. init, start, stop, destroy khác nhau
+### 2.2. init, start, stop, and destroy Differ
 
 ~~~text
 New Tomcat instance
@@ -79,7 +79,7 @@ New Tomcat instance
      v
 Configured
      |
-     | init() tùy chọn
+     | optional init()
      v
 Initialized
      |
@@ -93,34 +93,34 @@ Stopped
      |
      | destroy()
      v
-Destroyed (không reuse)
+Destroyed (do not reuse)
 ~~~
 
-Đây là mô hình rút gọn. Catalina `Lifecycle` có nhiều trạng thái nội bộ hơn (`NEW`, `INITIALIZING`, `INITIALIZED`, `STARTING_PREP`, `STARTED`, `STOPPING_PREP`, `STOPPED`, `DESTROYING`, `DESTROYED`, `FAILED`...). Một lỗi ở bất kỳ bước nào có thể khiến lifecycle đi vào trạng thái failure, cần cleanup phù hợp.
+This is a simplified model. Catalina `Lifecycle` has finer internal states (`NEW`, `INITIALIZING`, `INITIALIZED`, `STARTING_PREP`, `STARTED`, `STOPPING_PREP`, `STOPPED`, `DESTROYING`, `DESTROYED`, `FAILED`...). An error at any step can move the lifecycle into a failed state requiring proper cleanup.
 
-### 2.3. Cách nhận biết Tomcat đã khởi động
+### 2.3. How to Know Tomcat Has Started
 
 ~~~java
 tomcat.start();
 ~~~
 
-Nếu lệnh thành công, nó có nghĩa Tomcat đã hoàn thành bước `start` theo lifecycle, **không tự bảo đảm toàn bộ application đã qua readiness checks** như kết nối database, load caches hoặc warmup business dependencies. Ngoài ra, nếu component được cấu hình chỉ log lỗi và tiếp tục (ví dụ một Connector fail khi tùy chọn throw-on-failure không được bật), host cần thêm kiểm tra khả năng phục vụ thực tế.
+If this call succeeds, Tomcat has finished the `start` lifecycle step; it **does not guarantee the entire application passed readiness checks** like database connectivity, cache loading, or warming up business dependencies. Moreover, if a component is configured merely to log failures and continue (e.g., a Connector failing when throw-on-failure is not enabled), the host needs additional verification of actual serving capability.
 
-### 2.4. Dừng là hoạt động có thể lỗi
+### 2.4. Stopping Is an Operation That Can Fail
 
-Cả `stop()` và `destroy()` có thể ném `LifecycleException`. Khi `stop()` thất bại, host **vẫn nên thử destroy trong finally**, không bỏ qua phần cleanup còn lại. Sau `destroy`, muốn chạy mới phải tạo instance mới và kiểm soát state/cấu hình để tránh giữ cũ.
+Both `stop()` and `destroy()` can throw `LifecycleException`. If `stop()` fails, the host **should still attempt `destroy` in `finally`** rather than skipping remaining cleanup. After `destroy`, restarting requires constructing a fresh instance and guarding state/configs against stale retention.
 
-### 2.5. Một process có thể có nhiều Contexts/Connectors
+### 2.5. One Process Can Have Multiple Contexts/Connectors
 
-Embedded Tomcat không bắt buộc chỉ có một web application hay một connector. Nhưng nhiều Contexts cùng dùng một Server/Service lifecycle có nghĩa một thao tác `tomcat.stop()` có thể ảnh hưởng toàn bộ ứng dụng được container đó phục vụ.
+Embedded Tomcat is not restricted to a single web application or single connector. However, multiple Contexts sharing one `Server`/`Service` lifecycle means a `tomcat.stop()` call can affect every application served by that container.
 
-Khi host quản lý nhiều services, cần phân biệt **dừng một Context**, **dừng cả Tomcat**, và **thoát JVM**. Không dùng `System.exit` trong servlet để “dừng ứng dụng con”: nó sẽ kết thúc cả process host.
+When a host manages multiple services, distinguish **stopping one Context**, **stopping all of Tomcat**, and **exiting the JVM**. Never call `System.exit` inside a servlet to "stop a child app": it kills the entire host process.
 
-## 3. Chuẩn bị môi trường: Java và dependency
+## 3. Environment Setup: Java and Dependencies
 
-### 3.1. Maven dependency
+### 3.1. Maven Dependency
 
-Ví dụ Java 17 và Tomcat 11.0.29:
+Java 17 and Tomcat 11.0.29 example:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -147,44 +147,44 @@ Ví dụ Java 17 và Tomcat 11.0.29:
 </project>
 ~~~
 
-`tomcat-embed-core` cung cấp Tomcat embedded core và Jakarta Servlet API phù hợp để học Servlet đơn giản. Với JSP cần xem `tomcat-embed-jasper` và các dependencies liên quan; không thêm Jasper chỉ để chạy một Servlet trả plain text.
+`tomcat-embed-core` provides embedded Tomcat core and Jakarta Servlet APIs sufficient for learning simple Servlets. For JSP, check `tomcat-embed-jasper` and related dependencies; do not add Jasper just to run a plain-text Servlet.
 
-Sử dụng **cùng dòng phiên bản** cho các artifact `org.apache.tomcat.embed`. Không trộn Tomcat 9 `javax.servlet.*` với Tomcat 11 `jakarta.servlet.*`, hoặc đóng gói nhiều bản Servlet API xung đột vào một application classpath.
+Use the **same version line** across `org.apache.tomcat.embed` artifacts. Never mix Tomcat 9 `javax.servlet.*` with Tomcat 11 `jakarta.servlet.*`, or pack conflicting Servlet API versions onto one application classpath.
 
-### 3.2. Có nhất thiết phải cài Tomcat server riêng không?
+### 3.2. Do You Need to Install a Separate Tomcat Server?
 
-Không cần tải/install một bản Tomcat độc lập để chạy `tomcat-embed-core`. Maven tải JAR dependencies vào classpath của ứng dụng chủ, và mã Java tạo cấu trúc Tomcat cần thiết trong process.
+You do not need to download/install a standalone Tomcat distribution to run `tomcat-embed-core`. Maven downloads JAR dependencies onto the host application's classpath, and Java code constructs the required Tomcat components in-process.
 
-Ngược lại, nếu dùng WAR đang chạy trong một Tomcat ngoài, **không** nên nhét thêm toàn bộ Tomcat embedded runtime vào WAR theo cách tạo hai servlet containers chồng nhau. Đó là một kiến trúc khác với embedded.
+Conversely, if deploying a WAR onto an external Tomcat, **do not** bundle the entire embedded Tomcat runtime inside the WAR in a way that stacks two servlet containers on top of each other. That is a different architecture from embedded.
 
-### 3.3. Chạy một chương trình host
+### 3.3. Running a Host Program
 
-Với Java program có `main`, host có thể được start bởi:
+For a Java program with `main`, the host can be launched via:
 
 ~~~text
 java -cp <application-and-dependencies> com.example.EmbeddedMain
 ~~~
 
-Đây là cú pháp minh họa vì cách build classpath phụ thuộc Maven packaging/launcher. Một `jar` chỉ chứa class của project **không tự chứa** transitive runtime dependencies nếu không được đóng gói theo cách phù hợp.
+This is illustrative syntax because classpath construction depends on Maven packaging/launchers. A `jar` holding only project classes **does not automatically include** transitive runtime dependencies unless packaged properly.
 
-Spring Boot executable JAR cũng có embedded Tomcat nhưng được **Spring Boot quản lý lifecycle**; không cần tự gọi các API trong bài trừ khi bạn đang xây một integration tùy chỉnh.
+A Spring Boot executable JAR also contains embedded Tomcat, yet has its **lifecycle managed by Spring Boot**; you do not call the APIs in this lesson directly unless building a custom integration.
 
-## 4. Chuẩn bị base directory, Context và Connector
+## 4. Preparing Base Directory, Context, and Connector
 
-### 4.1. Vì sao setBaseDir quan trọng?
+### 4.1. Why Is setBaseDir Important?
 
 ~~~java
 Tomcat tomcat = new Tomcat();
 tomcat.setBaseDir("/srv/app/tomcat-runtime");
 ~~~
 
-`setBaseDir` đặt thư mục cơ sở để Tomcat suy ra các nơi chứa work files và một số dữ liệu runtime. API hướng dẫn gọi phương thức này **đầu tiên**, trước khi các thành phần khác được tạo.
+`setBaseDir` sets the base directory from which Tomcat derives locations for work files and runtime data. The API recommends calling this method **first**, before other components are created.
 
-Nếu không gọi, Tomcat có thể suy từ `catalina.base`, `catalina.home` hoặc `user.dir` và tạo thư mục mang tên gắn với port. Điều đó dễ gây bất ngờ khi host được chạy bởi IDE, systemd hoặc container có working directory khác nhau.
+If omitted, Tomcat may infer from `catalina.base`, `catalina.home`, or `user.dir` and create port-suffixed directories. That causes surprises when the host is launched from an IDE, systemd, or containers with different working directories.
 
-Trong production, dùng một directory có quyền thích hợp với service account, không cho phép đọc/ghi tùy tiện, có dung lượng và chính sách dọn file tạm.
+In production, use a directory with proper permissions for the service account, no arbitrary read/write access, bounded disk space, and a temp cleanup policy.
 
-### 4.2. Context path và docBase
+### 4.2. Context Path and docBase
 
 ~~~java
 Context ctx = tomcat.addContext(
@@ -192,30 +192,30 @@ Context ctx = tomcat.addContext(
         "/srv/app/empty-webroot");
 ~~~
 
-`"/shop"` là context path. `docBase` ở trên phải là directory phù hợp có thể truy cập; đường dẫn này ví dụ cho layout của host.
+`"/shop"` is the context path. `docBase` above must be a valid accessible directory; this path illustrates a host layout.
 
-`addContext` được thiết kế cho cấu hình programmatic tối giản, **không tự dùng default web.xml** giống `addWebapp`. Nếu chỉ khai báo Servlet thủ công, nó đủ cho lab. Nếu muốn đưa cả WAR với `web.xml`, listeners, filters và ServletContainerInitializer, dùng `addWebapp` hoặc integration/framework triển khai đầy đủ.
+`addContext` is designed for minimal programmatic configuration and **does not automatically apply default `web.xml`** like `addWebapp`. If only registering Servlets manually, it suffices for a lab. To deploy a full WAR with `web.xml`, listeners, filters, and `ServletContainerInitializer`, use `addWebapp` or a full deployment integration/framework.
 
-### 4.3. ROOT context
+### 4.3. ROOT Context
 
 ~~~java
 Context root = tomcat.addContext("", "/srv/app/webroot");
 ~~~
 
-`""` biểu thị root context; Servlet mapping `"/health"` sẽ tương ứng URL `http://localhost:8080/health`.
+`""` denotes the root context; a Servlet mapping `"/health"` corresponds to URL `http://localhost:8080/health`.
 
-Nếu context path là `"/shop"`, URL tương ứng là `http://localhost:8080/shop/health`. Context path và Servlet mapping là hai cấp khác nhau; không nối lặp `/shop/shop/health`.
+If the context path is `"/shop"`, the URL becomes `http://localhost:8080/shop/health`. Context path and Servlet mapping are two separate tiers; never duplicate into `/shop/shop/health`.
 
-### 4.4. setPort chưa chắc tạo HTTP Connector
+### 4.4. setPort Alone May Not Create an HTTP Connector
 
 ~~~java
 tomcat.setPort(8080);
 tomcat.getConnector();
 ~~~
 
-Theo Javadoc Tomcat 11, default Connector **chỉ được tạo nếu gọi `getConnector()`** (hoặc nếu code đã thêm một Connector theo cách khác). Chỉ đặt `setPort(8080)` không phải cam kết rằng socket HTTP sẽ được mở.
+Per Tomcat 11 Javadoc, the default Connector **is created only if `getConnector()` is called** (or if code adds a Connector another way). Calling `setPort(8080)` alone does not guarantee an HTTP socket will open.
 
-Ví dụ cần lắng nghe chỉ trên loopback:
+Example listening only on loopback:
 
 ~~~java
 tomcat.setPort(8080);
@@ -223,35 +223,35 @@ Connector connector = tomcat.getConnector();
 connector.setProperty("address", "127.0.0.1");
 ~~~
 
-`"address"` là thuộc tính của HTTP Connector. Giới hạn loopback này phù hợp lab hoặc một host có proxy trên cùng máy; nếu chạy Kubernetes container, binding chỉ loopback có thể khiến probe/Service từ Pod network không truy cập được. Hãy chọn binding theo topology và network security policy thực tế.
+`"address"` is an HTTP Connector property. Loopback restriction suits a lab or a host running a co-located proxy; inside Kubernetes containers, binding only loopback can prevent Pod-network probes/Services from connecting. Choose binding based on actual topology and network security policy.
 
-### 4.5. Không nhầm HTTP port và shutdown port
+### 4.5. Do Not Confuse the HTTP Port with the Shutdown Port
 
-Có **hai loại port khác nhau**:
+There are **two distinct ports**:
 
-- HTTP Connector port, ví dụ `8080`, nhận request HTTP.
-- `Server.setPort(...)` kiểm soát **shutdown-command listener** được `Server.await()` sử dụng khi bật chế độ chờ qua socket.
+- HTTP Connector port, e.g., `8080`, accepting HTTP requests.
+- `Server.setPort(...)` controlling the **shutdown-command listener** used by `Server.await()` when socket wait mode is active.
 
 ~~~java
 tomcat.setPort(8080);           // HTTP
-tomcat.getServer().setPort(-1); // Không mở shutdown TCP socket
+tomcat.getServer().setPort(-1); // Do not open a shutdown TCP socket
 ~~~
 
-Không dùng `tomcat.getServer().setPort(8080)` để đặt HTTP port. Nhầm hai port có thể khiến shutdown listener và Connector xung đột hoặc vô tình lộ cơ chế điều khiển.
+Never use `tomcat.getServer().setPort(8080)` to set the HTTP port. Mixing up the two ports can collide the shutdown listener with the Connector or inadvertently expose a control mechanism.
 
-## 5. Ví dụ tự chứa: khởi động, chờ và dừng bằng shutdown hook
+## 5. Self-Contained Example: Start, Await, and Stop via Shutdown Hook
 
-### 5.1. Đoạn main hoàn chỉnh
+### 5.1. Complete main Method
 
-Ví dụ dưới đây:
+The example below:
 
-1. Tạo base directory và webroot tạm **chỉ cho lab**.
-2. Tạo HTTP Connector ở port 8080, chỉ bind loopback.
-3. Không mở shutdown-command TCP port.
-4. Đăng ký Servlet `GET /health`.
-5. Đăng ký shutdown hook gọi `stop` và `destroy`.
-6. Bắt đầu Tomcat và gọi `Server.await()` để giữ host chờ.
-7. Dọn lifecycle khi `await` trả về hoặc khi startup gặp lỗi.
+1. Creates a temporary base directory and webroot **for the lab only**.
+2. Creates an HTTP Connector on port 8080 bound only to loopback.
+3. Disables the shutdown-command TCP port.
+4. Registers Servlet `GET /health`.
+5. Registers a shutdown hook calling `stop` and `destroy`.
+6. Starts Tomcat and calls `Server.await()` to block the host.
+7. Cleans up lifecycle when `await` returns or startup fails.
 
 ~~~java
 package com.example;
@@ -288,8 +288,8 @@ public final class EmbeddedMain {
         Connector connector = tomcat.getConnector();
         connector.setProperty("address", "127.0.0.1");
 
-        // Không mở cổng TCP dùng để gửi lệnh SHUTDOWN.
-        // Server.await() sẽ chờ cho tới khi Server.stopAwait().
+        // Do not open a TCP port for SHUTDOWN commands.
+        // Server.await() waits until Server.stopAwait().
         tomcat.getServer().setPort(-1);
 
         Context ctx = tomcat.addContext("", docBase.toString());
@@ -334,19 +334,19 @@ public final class EmbeddedMain {
             tomcat.start();
             LOG.info("Embedded Tomcat started on localhost:8080");
 
-            // Chặn main thread; không chặn mọi HTTP worker.
+            // Blocks main thread; does not block HTTP workers.
             tomcat.getServer().await();
         } finally {
-            // Hữu ích cả khi startup thất bại.
+            // Also useful if startup fails.
             cleanup.run();
         }
     }
 }
 ~~~
 
-Ví dụ trên minh họa **một instance với một owner**. Trong host thật, cần kiểm soát thêm race giữa shutdown hook và start/stop bằng một lifecycle coordinator có state machine, và chấp nhận rằng cleanup có thể bị rút ngắn nếu OS gửi SIGKILL sau shutdown grace period. Đừng biến shutdown hook thành nơi khởi tạo job dài hoặc phụ thuộc vào các thread mà JVM đang tắt.
+This example illustrates **one instance with one owner**. In a real host, further guard races between the shutdown hook and start/stop using a state-machine lifecycle coordinator, and accept that cleanup can be cut short if the OS sends `SIGKILL` after the shutdown grace period. Never use a shutdown hook to kick off long jobs or rely on threads the JVM is already tearing down.
 
-### 5.2. Diễn giải timeline
+### 5.2. Timeline Interpretation
 
 ~~~mermaid
 sequenceDiagram
@@ -367,17 +367,17 @@ sequenceDiagram
     Note over M,H: cleanup guarded against duplicate calls
 ~~~
 
-Đối với shutdown do signal như SIGTERM trong JVM có shutdown hooks bình thường, JVM sẽ đợi shutdown hook kết thúc (trong giới hạn OS/orchestrator). Main thread **không tự được JVM đợi vô hạn**; vì vậy ví dụ thực hiện stop/destroy **ngay trong hook**, không chỉ `countDown` một latch rồi hy vọng main thread kịp dọn.
+On signal-triggered shutdowns like `SIGTERM` in a normal JVM with shutdown hooks, the JVM waits for shutdown hooks to finish (within OS/orchestrator limits). The main thread **is not automatically waited on indefinitely by the JVM**; thus the example performs `stop`/`destroy` **directly inside the hook**, rather than merely counting down a latch and hoping the main thread finishes cleaning up in time.
 
-### 5.3. Thử GET /health
+### 5.3. Testing GET /health
 
-Khi chạy chương trình:
+While running the program:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/health
 ~~~
 
-Kết quả kỳ vọng trong lab:
+Expected lab result:
 
 ~~~http
 HTTP/1.1 200
@@ -386,50 +386,50 @@ Content-Type: text/plain;charset=UTF-8
 ok
 ~~~
 
-Header chính xác có thể khác theo Tomcat/JDK/protocol. Không dùng response này để suy ra production readiness; Servlet trên chỉ nói process còn nhận HTTP tại thời điểm đó.
+Exact headers may vary by Tomcat/JDK/protocol. Never infer production readiness from this response; this Servlet only shows the process accepts HTTP at that moment.
 
-### 5.4. Dừng chương trình
+### 5.4. Stopping the Program
 
-Ở terminal foreground, `Ctrl+C` thường gửi tín hiệu phù hợp để JVM chạy shutdown hooks. Trong systemd/Kubernetes, runtime thường gửi SIGTERM rồi có thể SIGKILL sau grace period.
+In a foreground terminal, `Ctrl+C` normally sends the appropriate signal for the JVM to execute shutdown hooks. Under systemd/Kubernetes, the runtime typically sends `SIGTERM` followed potentially by `SIGKILL` after the grace period.
 
-Không thêm một public endpoint `/shutdown` vào demo để tiện tắt Tomcat: nó tạo đường điều khiển nguy hiểm nếu cấu hình authorization sai.
+Never add a public `/shutdown` endpoint to a demo for convenient stopping: it creates a dangerous control surface if authorization is misconfigured.
 
-### 5.5. Temporary directories không tự được xóa
+### 5.5. Temporary Directories Are Not Deleted Automatically
 
-`Files.createTempDirectory` chỉ tạo thư mục. Sau `stop/destroy`, các file trong thư mục lab có thể vẫn còn. Phải có chính sách dọn riêng do host sở hữu, chỉ xóa đường dẫn đã được xác minh là của mình và đã ngừng mọi I/O, không xóa đệ quy một đường dẫn được lấy từ input không tin cậy.
+`Files.createTempDirectory` only creates directories. After `stop`/`destroy`, lab files may remain on disk. Have a host-owned cleanup policy that deletes only verified owned paths after all I/O stops, never recursively deleting paths derived from untrusted input.
 
-Trong production, dùng base directory/volume rõ ràng, có quyền phù hợp, log retention, phân vùng temp/work và backup policies. Dùng directory tạm trong ví dụ nhằm tránh ghi vào những file cấu hình Tomcat độc lập có sẵn.
+In production, use explicit base directories/volumes with proper permissions, log retention, temp/work partitions, and backup policies. Using temp directories in the example avoids clobbering existing standalone Tomcat configs.
 
-## 6. Hiểu chính xác await() trong embedded Tomcat
+## 6. Understanding await() Accurately in Embedded Tomcat
 
-### 6.1. await() làm gì?
+### 6.1. What Does await() Do?
 
-`tomcat.getServer().await()` là lời gọi trên đối tượng `Server`. Implementation `StandardServer.await()` quản lý việc **chờ shutdown signal**, không phải giữ một Java monitor lock để mọi API khác bị block và cũng không phải probe kiểm tra health.
+`tomcat.getServer().await()` is a method on the `Server` object. The `StandardServer.await()` implementation manages **waiting for a shutdown signal**, rather than holding a Java monitor lock blocking other APIs or acting as a health probe.
 
-`await()` thường chạy trên main thread của một chương trình Tomcat standalone-style. Nếu host cần tiếp tục vòng lặp event khác, không gọi `await()` trên thread đó.
+`await()` typically runs on the main thread of a standalone-style Tomcat program. If the host must run another event loop, do not call `await()` on that thread.
 
-### 6.2. Ý nghĩa của Server port
+### 6.2. Meaning of Server Port
 
-Trên StandardServer của Tomcat 11, có các chế độ:
+On Tomcat 11's `StandardServer`, modes include:
 
-| Server shutdown port | Hành vi của `await()` | Khuyến nghị |
+| Server shutdown port | Behavior of `await()` | Recommendation |
 |---|---|---|
-| `-1` | Chờ nội bộ, không mở TCP shutdown socket; kết thúc khi `stopAwait()` được gọi trong lifecycle stop | Phù hợp mô hình embedded cần await |
-| `-2` | `await()` trả về ngay; **không giữ main thread sống** | Chỉ dùng khi host có cơ chế sống/chờ riêng |
-| Số port không âm/hợp lệ | Có thể mở TCP listener và chờ đúng shutdown command | Tránh dùng public socket shutdown trong embedded |
-| Port khác không hợp lệ / bind failure | Await có thể thoát/lỗi tùy implementation | Cần log và failure handling |
+| `-1` | Waits internally without opening a TCP shutdown socket; exits when `stopAwait()` is called during lifecycle stop | Suitable for embedded models needing `await` |
+| `-2` | `await()` returns immediately; **does not keep main thread alive** | Use only when the host has its own keep-alive/wait mechanism |
+| Non-negative/valid port | May open a TCP listener waiting for the exact shutdown command | Avoid public/socket shutdown in embedded |
+| Invalid port / bind failure | `await` may exit or fail depending on implementation | Requires logging and failure handling |
 
-Mặc định cụ thể của `StandardServer` có thể không khớp giả định của application; vì vậy hãy **đặt tường minh `setPort(-1)`** khi muốn chờ nội bộ mà không mở cổng shutdown. Đây là **port của Server**, không phải HTTP Connector.
+Specific defaults on `StandardServer` may not match your application's assumptions; always **explicitly call `setPort(-1)`** when wanting internal await without opening a shutdown port. This is the **Server port**, not the HTTP Connector.
 
-### 6.3. Port -1 vẫn cần tín hiệu dừng
+### 6.3. Port -1 Still Requires a Stop Signal
 
-Với `setPort(-1)`, `await()` không chờ người dùng gửi chữ `SHUTDOWN` qua socket. Nó tiếp tục chờ cho đến khi lifecycle stop làm cờ stop-await thay đổi và đánh thức thread.
+With `setPort(-1)`, `await()` does not wait for someone to send `SHUTDOWN` over a socket. It keeps waiting until lifecycle stop flips the `stopAwait` flag and wakes the thread.
 
-Gọi `Thread.interrupt()` lên await thread **không đồng nghĩa dừng Server**: implementation có thể bắt interrupt rồi tiếp tục đợi nếu cờ `stopAwait` vẫn false. Muốn dừng đúng phải điều khiển lifecycle, không chỉ interrupt.
+Calling `Thread.interrupt()` on the awaiting thread **does not mean stopping the Server**: the implementation can catch interrupts and continue waiting while `stopAwait` remains false. To stop cleanly, drive the lifecycle rather than merely interrupting.
 
-### 6.4. Port -2 có thể khiến main thoát ngay
+### 6.4. Port -2 Can Cause main to Exit Immediately
 
-Nếu code:
+If code runs:
 
 ~~~java
 tomcat.getServer().setPort(-2);
@@ -437,95 +437,95 @@ tomcat.start();
 tomcat.getServer().await();
 ~~~
 
-thì `await()` trả về nhanh và `main()` có thể kết thúc. Không nên dựa vào các request workers của Tomcat để tự giữ JVM sống; phần lớn network worker threads có thể được cấu hình daemon và lifecycle phụ thuộc runtime.
+then `await()` returns promptly and `main()` can exit. Never rely on Tomcat's request workers to keep the JVM alive; most network worker threads can be configured as daemons and lifecycles vary by runtime.
 
-Mô hình `-2` chỉ hợp lý nếu **host đã có vòng chờ hoặc non-daemon lifecycle** riêng, ví dụ service runner hay message loop.
+Mode `-2` makes sense only if the **host already maintains its own wait loop or non-daemon lifecycle**, such as a service runner or message loop.
 
-### 6.5. Vì sao không dùng shutdown TCP port?
+### 6.5. Why Avoid the Shutdown TCP Port?
 
-Server shutdown port truyền thống có thể lắng nghe trên loopback và chờ chuỗi shutdown command. Đó không phải một API quản trị có authentication/TLS đầy đủ. Trên container/hạ tầng hiện đại nên chọn lifecycle được quản lý bởi host/service manager, thay vì mở thêm cổng điều khiển nhạy cảm.
+The traditional server shutdown port can listen on loopback waiting for a shutdown command string. That is not a modern control API with proper authentication/TLS. On modern container/infrastructure platforms, let lifecycle be driven by the host/service manager instead of opening an extra sensitive control port.
 
-Dù bind `127.0.0.1` cũng chưa phải cơ chế authentication mạnh nếu cùng host/container có process khác không được tin cậy. Đặc biệt, đừng public shutdown port qua LoadBalancer hoặc Docker published ports.
+Even binding `127.0.0.1` is weak protection if untrusted processes share the host/container. Never expose a shutdown port via a LoadBalancer or Docker published ports.
 
-## 7. Tại sao không phải host nào cũng nên gọi await()?
+## 7. Why Shouldn't Every Host Call await()?
 
-### 7.1. Host có event loop hoặc lifecycle framework riêng
+### 7.1. Hosts with Their Own Event Loop or Lifecycle Framework
 
-Ví dụ một host quản lý:
+For example, a host managing:
 
-- Message broker consumer.
-- HTTP server hoặc gRPC server khác.
-- Scheduled tasks và background workers.
-- Một embedded Tomcat cho admin API.
-- Một graphical desktop event loop.
-- Spring Boot hoặc một application framework đã quản lý web server.
+- Message broker consumers.
+- Another HTTP server or gRPC server.
+- Scheduled tasks and background workers.
+- An embedded Tomcat for an admin API.
+- A graphical desktop event loop.
+- Spring Boot or an application framework already managing the web server.
 
-Nếu gọi `Server.await()` trên main thread trước khi khởi tạo các thành phần còn lại, host sẽ không đi tiếp. Khi đó **Tomcat.start() là một bước**, không phải vòng lặp chính của toàn bộ chương trình.
+Calling `Server.await()` on the main thread before initializing remaining components blocks the host from proceeding. In such designs, **`Tomcat.start()` is a single step**, not the main loop of the whole program.
 
-### 7.2. Hai mô hình hợp lệ
+### 7.2. Two Valid Models
 
 ~~~text
-Mô hình A — Tomcat giữ vòng chờ:
+Model A — Tomcat holds the wait loop:
 main -> configure -> start -> Server.await()
                               |
-                        stop/destroy từ thread khác/hook
+                        stop/destroy from another thread/hook
 
-Mô hình B — Host giữ vòng chờ:
+Model B — Host holds the wait loop:
 main -> configure -> Tomcat.start() -> host event loop / latch
                                 |
                      host lifecycle requests stop/destroy
 ~~~
 
-Không nên gọi đồng thời `Server.await()` và một host latch trên cùng thread một cách thừa thãi. Chỉ có **một thành phần quyết định điểm chờ chính** và một lifecycle owner cho Tomcat.
+Never call `Server.await()` and a host latch redundantly on the same thread. Only **one component decides the primary wait point**, and one owner manages Tomcat's lifecycle.
 
-### 7.3. Không gắn lifecycle vào Servlet request
+### 7.3. Never Tie Process Lifecycle to a Servlet Request
 
-Một HTTP request handler không phải điểm sở hữu process lifecycle. Đoạn code:
+An HTTP request handler does not own the process lifecycle. Code like:
 
 ~~~java
 @Override
 protected void doPost(HttpServletRequest req,
                       HttpServletResponse resp) {
-    System.exit(0); // KHÔNG LÀM: kết thúc cả JVM host.
+    System.exit(0); // DO NOT DO THIS: kills the entire host JVM.
 }
 ~~~
 
-là phản ví dụ. Nếu cần một tác vụ admin, đặt trong control plane bảo mật riêng, truyền shutdown request tới host coordinator, có xác thực/phân quyền/ghi audit và không trực tiếp tắt process trong request worker.
+is an anti-pattern. If an admin shutdown action is needed, place it in a dedicated secured control plane, forward the stop request to the host coordinator with authentication/authorization/auditing, and avoid shutting down the process synchronously inside the request worker.
 
-## 8. Cách quản lý dừng từ host: signal và completion
+## 8. Managing Stop from the Host: Signals and Completion
 
-### 8.1. Điều gì được xem là lệnh dừng?
+### 8.1. What Counts as a Stop Command?
 
-Một host có thể nhận stop từ:
+A host can receive a stop signal from:
 
-- SIGTERM do systemd, Docker, Kubernetes.
+- `SIGTERM` from systemd, Docker, or Kubernetes.
 - Explicit application lifecycle signal.
-- Đóng console/app UI.
-- Điều phối rolling deployment.
-- Fatal dependency failure theo policy.
-- Supervisor yêu cầu restart.
+- Closing a console/app UI.
+- Rolling deployment orchestration.
+- Fatal dependency failure per policy.
+- Supervisor restart request.
 
-Các nguồn khác nhau phải đi qua một **đường stop có idempotency**; tránh mỗi nguồn tự gọi `tomcat.stop()` và `destroy()` song song.
+All entry paths must funnel through a single **idempotent stop path**; prevent multiple triggers from calling `tomcat.stop()` and `destroy()` concurrently.
 
-### 8.2. CountDownLatch để chờ host signal
+### 8.2. CountDownLatch for Waiting on Host Signals
 
-Nếu host không muốn dùng `Server.await()`, có thể dùng:
+If the host avoids `Server.await()`, it can use:
 
 ~~~java
 CountDownLatch stopSignal = new CountDownLatch(1);
 
-// Thread/host controller đã được ủy quyền:
+// Authorized thread/host controller:
 stopSignal.countDown();
 
-// Thread điều phối:
+// Coordinator thread:
 stopSignal.await();
 ~~~
 
-Bản thân `CountDownLatch` không dừng Connector và cũng không tự gọi `Tomcat.stop()`. Host phải thực hiện stop/destroy sau khi latch báo hoặc trong owner được chỉ định.
+`CountDownLatch` itself neither stops the Connector nor calls `Tomcat.stop()`. The host must perform stop/destroy once the latch releases or inside a designated owner.
 
-### 8.3. Không chỉ countDown trong shutdown hook
+### 8.3. Do Not Merely countDown Inside a Shutdown Hook
 
-Phản ví dụ:
+Anti-pattern:
 
 ~~~java
 Runtime.getRuntime().addShutdownHook(
@@ -533,29 +533,30 @@ Runtime.getRuntime().addShutdownHook(
 
 stopSignal.await();
 
-// Chỉ định dừng Tomcat ở đây là không đủ chắc chắn
-// khi JVM đã bắt đầu shutdown.
+// Calling Tomcat stop here is unreliable
+// once the JVM has already entered shutdown.
 tomcat.stop();
 ~~~
 
-Trong JVM shutdown, các hooks được chờ, nhưng JVM **không bảo đảm main thread sẽ kịp hoàn tất cleanup** sau khi được latch đánh thức. Nếu shutdown bắt đầu từ SIGTERM, hook nên trực tiếp thực hiện cleanup cần thiết (có deadline hợp lý) hoặc phối hợp một lifecycle thread mà hook đợi completion.
+During JVM shutdown, hooks are awaited, yet the JVM **does not guarantee the main thread will finish cleanup** after waking from a latch. When shutdown begins from `SIGTERM`, the hook should perform the required cleanup directly (within a reasonable deadline) or coordinate with a lifecycle thread whose completion the hook awaits.
 
-### 8.4. Tránh shutdown đồng thời
+### 8.4. Avoiding Concurrent Shutdowns
 
-Các nguồn stop cần đi qua primitive như `AtomicBoolean` hoặc state machine `STARTING → RUNNING → STOPPING → STOPPED`. Khi một stop đang chạy, các yêu cầu stop tiếp theo nên **đợi kết quả hoặc trả về một completion signal** tùy giao ước, không âm thầm tạo thêm lần stop.
+Stop callers should pass through a primitive like `AtomicBoolean` or a state machine `STARTING → RUNNING → STOPPING → STOPPED`. While a stop is in progress, subsequent stop calls should **await its completion or receive a completion signal** per contract rather than silently spawning a second stop.
 
-Ví dụ `AtomicBoolean.compareAndSet` trong phần 5 giúp giảm duplicate calls cho demo, nhưng **không tự bảo đảm caller thứ hai đợi cleanup caller thứ nhất hoàn tất**. Muốn bảo đảm “shutdown hoàn tất”, dùng thêm `CountDownLatch` hoặc `CompletableFuture` completed khi cleanup thực sự kết thúc.
+The `AtomicBoolean.compareAndSet` in section 5 suppresses duplicate calls in a demo, yet **does not ensure a second caller waits until the first caller's cleanup finishes**. To guarantee "shutdown complete", add a `CountDownLatch` or `CompletableFuture` completed only once cleanup truly finishes.
 
-### 8.5. Thread nào thực hiện stop?
+### 8.5. Which Thread Executes Stop?
 
-Đường stop thường chạy trên host coordinator thread hoặc shutdown hook. Không bắt buộc chạy trên HTTP request thread. Thực thi stop trực tiếp trong request thread đang nằm trong Tomcat có nguy cơ deadlock hoặc tự chờ chính request chưa hoàn tất.
+The stop path usually runs on a host coordinator thread or shutdown hook—not on an HTTP request thread. Calling stop synchronously inside an active Tomcat request thread risks deadlocking or waiting on the very request currently executing.
 
-Nếu nghiệp vụ đòi shutdown được khởi xướng qua API, hãy xử lý authorization, trả accepted sớm, và yêu cầu một host coordinator riêng dừng Tomcat **sau** khi request hoàn tất theo policy.
-## 9. Host quản lý vòng đời bằng một coordinator riêng
+If business rules require an API-triggered shutdown, enforce authorization, return accepted early, and signal an external host coordinator to stop Tomcat **after** the request completes per policy.
 
-### 9.1. Vì sao cần coordinator?
+## 9. Host Managing Lifecycle via a Dedicated Coordinator
 
-Trong một host có nhiều thành phần, Tomcat chỉ là một tài nguyên:
+### 9.1. Why Need a Coordinator?
+
+Inside a multi-component host, Tomcat is just one resource:
 
 ~~~text
 Host runtime
@@ -567,9 +568,9 @@ Host runtime
 └── Readiness + termination controller
 ~~~
 
-Host cần phối hợp để các thành phần không làm hỏng nhau khi khởi động và dừng. Nếu Tomcat đã sẵn sàng nhưng database chưa có, host chưa nên bật readiness. Nếu message consumers đang tạo job khi Tomcat bắt đầu đóng, cần quy tắc cho việc xử lý job dở dang.
+The host must coordinate components so they do not break one another during startup and shutdown. If Tomcat is up while the database is unavailable, the host must not enable readiness. If message consumers keep queueing jobs as Tomcat starts closing, clear rules must govern in-flight jobs.
 
-### 9.2. Một state machine tối thiểu
+### 9.2. A Minimal State Machine
 
 ~~~mermaid
 stateDiagram-v2
@@ -584,11 +585,11 @@ stateDiagram-v2
     STOPPED --> [*]
 ~~~
 
-`QUIESCING` là trạng thái **do host định nghĩa**, không phải một enum bắt buộc trong Catalina `LifecycleState`. Nó thường có nghĩa “không nhận công việc mới, cố hoàn tất việc đang chạy”. Không trộn state này với trạng thái nội bộ của Connector.
+`QUIESCING` is a **host-defined** state, not a built-in Catalina `LifecycleState` enum. It typically means "stop accepting new work, finish in-flight work". Do not confuse this state with internal Connector states.
 
-### 9.3. Ví dụ coordinator có start/close/awaitStopped
+### 9.3. Coordinator Example with start/close/awaitStopped
 
-Đây là một phiên bản **giảng dạy** để thể hiện nguyên tắc: một object sở hữu Tomcat, có khóa bảo vệ start/stop, một `CountDownLatch` cho người đợi kết quả và thực hiện `destroy` ngay cả khi `stop` lỗi. Nó giả định host không khởi động lại **cùng instance** sau khi đã close.
+This is a **teaching example** illustrating the principle: one object owning Tomcat, locking start/stop, exposing a `CountDownLatch` for waiters, and calling `destroy` even if `stop` fails. It assumes the host will not restart **the same instance** after closing.
 
 ~~~java
 package com.example;
@@ -647,7 +648,7 @@ public final class TomcatLifecycleOwner implements AutoCloseable {
             }
 
             try {
-                // Vẫn cố destroy khi stop thất bại.
+                // Still attempt destroy if stop fails.
                 tomcat.destroy();
             } catch (LifecycleException e) {
                 if (failure == null) {
@@ -667,16 +668,16 @@ public final class TomcatLifecycleOwner implements AutoCloseable {
 }
 ~~~
 
-**Giới hạn quan trọng của ví dụ:**
+**Important limitations of this example:**
 
-- `close()` giữ lock khi stop/destroy, vì vậy caller khác gọi `close` có thể đợi lâu và không được callback kết quả riêng.
-- `started` chỉ được đặt true khi `tomcat.start()` trả thành công. Nếu start thất bại, host phải gọi `close()` trong catch/finally để giải phóng instance bị khởi tạo dở.
-- `CountDownLatch` ở đây chỉ báo đã chạy qua `close`; nó không cung cấp readiness hoặc trả lại nguyên nhân lỗi stop cho người chờ.
-- Đây chưa phải giải pháp deadline/cancel cho tất cả các resources khác ngoài Tomcat. Production coordinator nên có trạng thái rõ hơn và metric cho thời gian dừng.
+- `close()` holds the lock during `stop`/`destroy`, so another caller invoking `close` may block and not get an individual result callback.
+- `started` is set to true only after `tomcat.start()` returns cleanly. If startup fails, the host must still call `close()` in catch/finally to free the partially initialized instance.
+- `CountDownLatch` here only signals `close` completed; it does not communicate readiness or propagate stop errors to waiters.
+- This is not yet a deadline/cancellation framework for non-Tomcat resources. A production coordinator should track clearer states and emit stop duration metrics.
 
-### 9.4. Host gọi start, làm việc rồi close
+### 9.4. Host Calls start, Works, Then close
 
-Một host có thể sử dụng:
+A host can use:
 
 ~~~java
 TomcatLifecycleOwner owner =
@@ -685,21 +686,21 @@ TomcatLifecycleOwner owner =
 try {
     owner.start();
 
-    // Tiếp tục khởi tạo message consumers, scheduler...
-    // Hoặc giao quyền điều khiển cho host run loop.
+    // Continue starting message consumers, schedulers...
+    // Or hand control to the host run loop.
     hostEventLoop.run();
 } finally {
     owner.close();
 }
 ~~~
 
-`configuredTomcat` và `hostEventLoop` là những object **đã được host tạo từ trước**; đây là ví dụ tích hợp lifecycle, không phải một chương trình tự chứa.
+`configuredTomcat` and `hostEventLoop` are objects **already constructed by the host**; this is a lifecycle integration snippet, not a self-contained program.
 
-Cách này không dùng `Server.await()`. Host vẫn có thread hoặc event loop riêng đảm bảo process sống đúng mong muốn.
+This pattern avoids `Server.await()`. The host retains its own thread or event loop to keep the process alive cleanly.
 
-### 9.5. Nếu muốn đợi stop signal nhưng không dùng await()
+### 9.5. Waiting on a Stop Signal Without Using await()
 
-Có thể thiết kế:
+You can structure it as:
 
 ~~~java
 CountDownLatch stopRequested = new CountDownLatch(1);
@@ -707,76 +708,76 @@ CountDownLatch stopRequested = new CountDownLatch(1);
 try {
     owner.start();
 
-    // Host control-plane có thể gọi stopRequested.countDown()
-    // sau khi nhận stop event hợp lệ.
+    // Host control-plane can call stopRequested.countDown()
+    // after receiving a valid stop event.
     stopRequested.await();
 } finally {
     owner.close();
 }
 ~~~
 
-Mẫu trên đúng khi `stopRequested` được kích hoạt bởi một host thread **trong lúc JVM đang chạy bình thường**. **Không** chỉ countDown latch trong shutdown hook rồi hy vọng `finally` của main hoàn tất; hook phải gọi `owner.close()` trực tiếp hoặc đợi một coordinator thread hoàn tất trong giới hạn được phép.
+This pattern works when `stopRequested` is triggered by a host thread **while the JVM is running normally**. **Do not** merely `countDown` the latch inside a shutdown hook hoping `main`'s `finally` completes; the hook must call `owner.close()` directly or await a coordinator thread within the permitted window.
 
-### 9.6. Khi start và stop đến cùng lúc
+### 9.6. When Start and Stop Arrive Simultaneously
 
-Ví dụ một process vừa nhận SIGTERM khi Tomcat còn ở `STARTING`. Nếu cả startup thread và shutdown hook đồng thời thao tác lifecycle mà không phối hợp, có thể xảy ra:
+Suppose a process receives `SIGTERM` while Tomcat is still in `STARTING`. If both startup thread and shutdown hook mutate lifecycle without synchronization, issues arise:
 
-- Tomcat init/Connector binding đang chạy thì stop can thiệp.
-- Host đánh dấu ready dù request stop đã được phát.
-- `destroy()` được gọi trên component chưa khởi tạo xong.
-- Phát sinh `LifecycleException` và orphaned resources.
+- Stop intervenes while Tomcat init/Connector binding is mid-flight.
+- Host marks ready despite a stop request already arriving.
+- `destroy()` gets called on a partially initialized component.
+- `LifecycleException` and orphaned resources occur.
 
-Lock/state machine hoặc một single-threaded lifecycle executor sẽ quyết định thứ tự. Trong ví dụ coordinator, `start()` và `close()` cùng dùng một lock: stop chờ cho startup hoàn tất hoặc thất bại trước khi bắt đầu cleanup.
+A lock/state machine or single-threaded lifecycle executor serializes order. In the coordinator example, `start()` and `close()` share a lock: stop waits for startup to finish or fail before starting cleanup.
 
-## 10. Phân biệt shutdown hook, lệnh stop và sự kết thúc JVM
+## 10. Distinguishing Shutdown Hooks, Stop Commands, and JVM Termination
 
-### 10.1. Shutdown hook là gì?
+### 10.1. What Is a Shutdown Hook?
 
-Java `Runtime.addShutdownHook(Thread)` đăng ký một thread sẽ được JVM khởi chạy khi JVM thực hiện **orderly shutdown**, ví dụ từ SIGTERM hoặc `System.exit` theo cơ chế hỗ trợ của JVM.
+Java's `Runtime.addShutdownHook(Thread)` registers a thread launched by the JVM during **orderly shutdown**, such as `SIGTERM` or `System.exit` where supported by the JVM.
 
-Hook không phải tín hiệu được bảo đảm khi process bị `SIGKILL`, kernel OOM kill, hardware failure hoặc một số trường hợp crash nghiêm trọng.
+Hooks are not guaranteed to execute on `SIGKILL`, kernel OOM kills, hardware failures, or certain hard crashes.
 
-### 10.2. Không dựa vào thứ tự giữa nhiều hooks
+### 10.2. Never Rely on Ordering Across Multiple Hooks
 
-Nếu host và nhiều thư viện cùng đăng ký shutdown hooks, JVM không hứa rằng hook A chạy xong trước hook B. Chúng có thể chạy đồng thời. Ví dụ nguy hiểm:
+If the host and several libraries register shutdown hooks, the JVM makes no promise that hook A finishes before hook B. They can run concurrently. Dangerous example:
 
 ~~~text
 Hook A: close DataSource
 Hook B: stop Tomcat while requests still query DB
 ~~~
 
-Nếu cần thứ tự chính xác, để **một owner** điều phối dừng HTTP nhận request mới, drain, stop app workers, sau đó đóng DB/broker theo dependency graph. Không chia thứ tự bắt buộc giữa các shutdown hooks không liên kết.
+When strict ordering matters, have **one owner** coordinate stopping new HTTP intake, draining, stopping app workers, and then closing DB/broker clients per dependency graph. Do not split mandatory ordering across unrelated shutdown hooks.
 
-### 10.3. Hook có thể chạy khi start thất bại
+### 10.3. Hooks Can Run When Start Fails
 
-Đăng ký hook trước khi `tomcat.start()` có nghĩa hook vẫn có thể chạy nếu startup throw exception và JVM bắt đầu shutdown. Cleanup phải chịu được trạng thái chưa fully started, đồng thời host catch/finally cũng phải dọn nếu ứng dụng bắt lỗi và tiếp tục chạy thay vì để process exit.
+Registering a hook before `tomcat.start()` means the hook may still run if startup throws an exception and the JVM begins shutting down. Cleanup must tolerate partially started state, while host catch/finally must also clean up if the app catches the error and stays running rather than exiting.
 
-### 10.4. Điều gì xảy ra khi gọi System.exit?
+### 10.4. What Happens When Calling System.exit?
 
-`System.exit(status)` bắt đầu shutdown **cả JVM**. Dùng nó ở một Servlet, library hoặc host component con là rủi ro vì những service khác cùng process cũng sẽ chết.
+`System.exit(status)` initiates shutdown of **the entire JVM**. Calling it from a Servlet, library, or child host component is hazardous because every other service in the process will die too.
 
-Thay vào đó, phát một sự kiện stop lên lifecycle owner. Host có thể tự quyết định exit code của chương trình **sau khi cleanup hoàn tất**. Không dùng `Runtime.halt` như cách dừng thông thường; nó có thể bỏ qua shutdown hooks.
+Instead, emit a stop event to the lifecycle owner. The host can choose the program's exit code **after cleanup finishes**. Never use `Runtime.halt` as a normal stop method; it skips shutdown hooks.
 
-### 10.5. SIGTERM và SIGKILL
+### 10.5. SIGTERM and SIGKILL
 
-| Tín hiệu/điều kiện | Cơ chế thường thấy | Host nên làm |
+| Signal/condition | Typical behavior | What the host should do |
 |---|---|---|
-| SIGTERM | JVM bắt đầu orderly shutdown nếu môi trường hỗ trợ | Chạy shutdown hook, ngừng nhận mới, cleanup trong deadline |
-| Ctrl+C | Gửi interrupt signal thích hợp đến foreground process | Giữ cleanup path nhất quán |
-| SIGKILL | Kernel kết thúc tiến trình ngay | Không trông đợi Java finally/hook |
-| OOMKilled | Kernel/cgroup kill do memory pressure | Điều tra memory limit/heap/native; có thể không có dump/hook |
-| Service stop API | Host nhận lệnh khi JVM còn sống | Gọi lifecycle owner, chờ completion và quyết định exit |
-| JVM fatal error | Process có thể crash | Chỉ có diagnostics nếu JVM/OS kịp ghi |
+| `SIGTERM` | JVM begins orderly shutdown if supported by environment | Run shutdown hook, stop new intake, clean up within deadline |
+| `Ctrl+C` | Sends appropriate interrupt signal to foreground process | Keep cleanup path consistent |
+| `SIGKILL` | Kernel terminates process immediately | Do not expect Java `finally`/hooks |
+| `OOMKilled` | Kernel/cgroup kill under memory pressure | Investigate memory limit/heap/native; dumps/hooks may not run |
+| Service stop API | Host receives command while JVM is alive | Call lifecycle owner, await completion, decide exit |
+| JVM fatal error | Process may crash | Diagnostics only if JVM/OS flushes in time |
 
-Không kết luận shutdown hook luôn có cơ hội chạy chỉ vì orchestrator đã gửi termination signal; có thể image entrypoint xử lý signal không đúng hoặc grace period quá ngắn.
+Do not assume shutdown hooks always get a chance to run just because an orchestrator sent a termination signal; image entrypoints might swallow signals or grace periods may be too short.
 
-## 11. Graceful shutdown không phải chỉ gọi stop()
+## 11. Graceful Shutdown Is More Than Calling stop()
 
-### 11.1. Khái niệm quiesce và drain
+### 11.1. Quiesce and Drain Concepts
 
-**Quiesce** là ngăn công việc mới đi vào một thành phần. **Drain** là cố hoàn tất công việc đã chấp nhận, trong thời hạn được định trước. Sau đó mới stop/destroy.
+**Quiesce** prevents new work from entering a component. **Drain** gives already-accepted work a bounded window to complete. Only then should stop/destroy proceed.
 
-Một kế hoạch cấp host:
+A host-level plan:
 
 ~~~mermaid
 flowchart TD
@@ -791,87 +792,87 @@ flowchart TD
     H --> I[Report shutdown completion]
 ~~~
 
-Thứ tự tương đối của HTTP và các dependency cần được thiết kế riêng; có thể phải giữ DB/Broker sống **đến khi requests đang chạy hoàn tất**. Không đóng mọi resource tùy tiện ngay khi nhận SIGTERM.
+Relative ordering of HTTP vs. dependencies must be designed deliberately; you may need to keep DB/Broker alive **until in-flight requests finish**. Never close all resources blindly the instant `SIGTERM` arrives.
 
-### 11.2. Pause Connector có tác dụng gì?
+### 11.2. What Does Pausing the Connector Do?
 
-Tomcat `Connector.pause()` được dùng để ngừng tiếp nhận/xử lý kết nối mới theo semantics của protocol handler, trước khi shutdown toàn bộ:
+Tomcat's `Connector.pause()` stops accepting/processing new connections per protocol handler semantics before full shutdown:
 
 ~~~java
 Connector connector = tomcat.getConnector();
 connector.pause();
 
-// Host đợi in-flight work/drain theo time budget.
+// Host awaits in-flight work/drain within time budget.
 tomcat.stop();
 tomcat.destroy();
 ~~~
 
-Đây là **sơ đồ thao tác**, không phải lời cam kết rằng mọi HTTP/2 stream, keep-alive, WebSocket hoặc request đã tồn tại sẽ tự drain xong ngay sau `pause()`. Cần kiểm tra hành vi thực tế theo Connector protocol và phiên bản, đồng thời hạn chế ingress ở proxy/LB.
+This is an **operational pattern**, not a guarantee that every HTTP/2 stream, keep-alive connection, WebSocket, or existing request automatically finishes immediately after `pause()`. Verify actual behavior for your Connector protocol and version, and also cut off ingress at the proxy/LB.
 
-### 11.3. Readiness khác liveness
+### 11.3. Readiness Differs from Liveness
 
-Readiness nên được chuyển sang **not ready** khi host bắt đầu shutdown, để ingress hoặc orchestrator ngừng đưa lưu lượng mới tới instance. Liveness vẫn có thể phản ánh process còn chạy trong giai đoạn drain, tùy policy.
+Readiness should switch to **not ready** as soon as the host starts shutting down so ingress/orchestrators stop routing new traffic to the instance. Liveness may remain true during draining depending on policy.
 
-Không đóng ngay một endpoint liveness khiến hệ thống vội restart/kill instance giữa chừng. Đặt readiness và shutdown sequencing theo behavior của nền tảng triển khai.
+Do not immediately fail a liveness endpoint and trigger premature restarts/kills mid-drain. Align readiness and shutdown sequencing with platform behavior.
 
-### 11.4. Active requests và async requests
+### 11.4. Active Requests and Async Requests
 
-Một request có thể đang:
+An in-flight request might be:
 
-- Chạy đồng bộ trong Servlet.
-- Chờ `AsyncContext` và sẽ hoàn thành sau đó.
-- Streaming response lớn.
-- Ghi SSE hoặc đang dùng HTTP/2 streams.
-- Thực hiện DB transaction hoặc external API call.
+- Executing synchronously inside a Servlet.
+- Waiting on `AsyncContext` to complete later.
+- Streaming a large response.
+- Writing SSE or using HTTP/2 streams.
+- Executing a DB transaction or external API call.
 
-`Tomcat.stop()` không phải cơ chế để ứng dụng tự động rollback mọi business operation đã start. Các task phải có timeout, cancellation/idempotency và shutdown coordination riêng.
+`Tomcat.stop()` does not automatically roll back started business operations. Tasks need timeouts, cancellation/idempotency, and dedicated shutdown coordination.
 
-### 11.5. WebSocket đóng như thế nào?
+### 11.5. How Do WebSockets Close?
 
-WebSocket sessions sống lâu, không giống một HTTP request JSON ngắn. Khi shutdown nên:
+WebSocket sessions are long-lived, unlike brief JSON HTTP requests. On shutdown:
 
-- Ngừng chấp nhận kết nối WebSocket mới.
-- Thông báo drain/reconnect policy cho peer khi cần.
-- Close sessions với close code/reason phù hợp, không lộ internals.
-- Hạn chế send queue, đợi hoặc loại pending messages theo SLA.
-- Dọn per-session buffers, subscriptions và references.
-- Nếu business events cần bảo đảm delivery, lưu state và resume cursor ở durable store.
+- Stop accepting new WebSocket connections.
+- Notify peers of drain/reconnect policy when needed.
+- Close sessions with appropriate close codes/reasons without exposing internals.
+- Bound send queues and flush or drop pending messages per SLA.
+- Clean up per-session buffers, subscriptions, and references.
+- If business events require guaranteed delivery, persist state and resume cursors in durable storage.
 
-Không đợi vô hạn tất cả WebSocket clients tự ngắt: graceful shutdown phải có deadline và cách đóng connection còn lại.
+Never wait forever for all WebSocket clients to disconnect on their own: graceful shutdown requires a deadline and forced closure of remaining sockets.
 
-### 11.6. “Graceful” cần time budget
+### 11.6. "Graceful" Requires a Time Budget
 
-Ví dụ một tổng deadline 30 giây cho stop tại container:
+Example total 30-second budget for container stop:
 
-| Giai đoạn | Ngân sách minh họa |
+| Phase | Illustrative budget |
 |---|---:|
-| Mark not ready + ingress propagation | 3 giây |
-| Drain HTTP/background work | 15 giây |
-| Stop Tomcat + other resources | 8 giây |
-| Reserve margin | 4 giây |
+| Mark not ready + ingress propagation | 3 seconds |
+| Drain HTTP/background work | 15 seconds |
+| Stop Tomcat + other resources | 8 seconds |
+| Reserve margin | 4 seconds |
 
-Các con số chỉ minh họa; phải đo thực tế. Không đặt deadline shutdown dài hơn grace period của orchestrator, rồi hy vọng SIGKILL sẽ chờ.
+Figures are illustrative; measure actual timings. Never set a shutdown deadline longer than the orchestrator's grace period expecting `SIGKILL` to wait.
 
-## 12. Đối phó lỗi khởi động và rollback
+## 12. Handling Startup Failures and Rollback
 
-### 12.1. Không phải start() thất bại đều giống nhau
+### 12.1. Not All start() Failures Look the Same
 
-Các lỗi phổ biến:
+Common failures:
 
-- HTTP port bị process khác chiếm.
-- Không có quyền bind vào địa chỉ/port hoặc directory.
-- docBase không tồn tại/sai permissions.
-- WAR deployment lỗi, thiếu library hoặc Servlet initializer.
-- TLS keystore/certificate không hợp lệ.
-- Listener/filter/Servlet init ném exception.
-- Database/backend chưa sẵn sàng khi application init.
-- Xung đột dependencies hoặc version `javax`/`jakarta`.
+- HTTP port occupied by another process.
+- Permission denied binding address/port or directories.
+- `docBase` missing or inaccessible.
+- WAR deployment failure, missing library, or Servlet initializer error.
+- Invalid TLS keystore/certificate.
+- Listener/filter/Servlet `init` throws an exception.
+- Database/backend unavailable during application init.
+- Dependency conflicts or `javax`/`jakarta` version mismatch.
 
-Một số lỗi có thể được ghi log bởi component thay vì ngay lập tức ném ra caller, tùy `throwOnFailure` và lifecycle policy. Vì vậy cần kết hợp **trạng thái và kiểm tra request thực tế**, không chỉ tin `start()` trả về.
+Some errors may be logged by components rather than immediately thrown to callers, depending on `throwOnFailure` and lifecycle policy. Combine **lifecycle checks with real request verification**, rather than trusting `start()` returning alone.
 
-### 12.2. Cleanup trong catch/finally
+### 12.2. Cleanup in catch/finally
 
-Ví dụ pattern cho một instance:
+Example pattern for one instance:
 
 ~~~java
 Tomcat tomcat = createConfiguredTomcat();
@@ -898,24 +899,24 @@ try {
 }
 ~~~
 
-`createConfiguredTomcat`, `verifyReadiness`, `runHostUntilStop` và `logFailure` là **pseudocode helpers** của host; đoạn trên dùng để giải thích cleanup ordering. Nếu có shutdown hook cũng gọi cleanup, phải đi qua một coordinator idempotent, không chạy hai đoạn finally/stop đồng thời không khóa.
+`createConfiguredTomcat`, `verifyReadiness`, `runHostUntilStop`, and `logFailure` are host **pseudocode helpers**; this snippet explains cleanup ordering. If a shutdown hook also triggers cleanup, route both through an idempotent coordinator rather than running two unguarded `finally`/`stop` paths concurrently.
 
-### 12.3. Tránh retry cùng object đã destroy
+### 12.3. Avoid Retrying a Destroyed Object
 
-Khi `Tomcat.destroy()` đã chạy, object này không còn được dùng để `start()` lại. Nếu chính sách host muốn retry:
+Once `Tomcat.destroy()` runs, that object cannot be restarted with `start()`. If host policy permits retries:
 
-1. Phân loại lỗi có transient hay do cấu hình cố định.
-2. Dọn object cũ.
-3. Tạo một Tomcat instance **mới** và base dir/config hợp lệ.
-4. Bảo đảm port cũ/threads/resources đã được nhả.
-5. Backoff và giới hạn số lần retry.
-6. Không làm ready cho đến khi integration checks đạt.
+1. Classify whether the failure is transient or a permanent config error.
+2. Clean up the old object.
+3. Create a **new** Tomcat instance with valid base dir/config.
+4. Confirm old ports/threads/resources have been released.
+5. Apply backoff and retry limits.
+6. Keep readiness false until integration checks pass.
 
-Không retry vô hạn lỗi TLS keystore hoặc port conflict và che lỗi gốc.
+Never retry TLS keystore or port conflicts infinitely and mask the root cause.
 
-### 12.4. Khởi động nhiều thành phần có dependency
+### 12.4. Starting Multiple Dependent Components
 
-Nếu host cần DB, broker và Tomcat:
+If the host requires a DB, broker, and Tomcat:
 
 ~~~text
 Validate config -> Initialize DB pool -> Init broker client
@@ -923,36 +924,36 @@ Validate config -> Initialize DB pool -> Init broker client
       -> Verify app readiness -> Mark READY
 ~~~
 
-Ở shutdown cần cân nhắc reverse dependency order:
+On shutdown, follow reverse dependency order:
 
 ~~~text
 Mark NOT READY -> Stop accepting work -> Drain requests
       -> Stop/destroy Tomcat -> Close DB/broker clients
 ~~~
 
-Một app có thể cần đổi thứ tự tùy cách business tasks hoạt động. Điều quan trọng là **định nghĩa thứ tự theo dependency graph**, không theo vị trí ngẫu nhiên của shutdown hooks.
+An application may adjust order depending on how business tasks run. What matters is **defining order from the dependency graph**, not random shutdown hook registration order.
 
-### 12.5. Khi readiness không đạt sau start
+### 12.5. When Readiness Never Passes After Start
 
-Một host nên có deadline. Ví dụ: chờ dependency health trong giới hạn, nếu quá hạn → fail startup, stop/destroy Tomcat và báo process exit non-zero. Không để một process đã mở HTTP port nhưng chưa bao giờ phục vụ nghiệp vụ mà vẫn báo healthy vô hạn.
+A host should enforce a deadline. For example: poll dependency health within a bound; on timeout → fail startup, stop/destroy Tomcat, and exit non-zero. Never leave a process holding an open HTTP port while indefinitely failing business readiness and falsely reporting healthy.
 
-## 13. Vòng đời Servlet, Context và application resources
+## 13. Servlet, Context, and Application Resource Lifecycles
 
-### 13.1. Catalina lifecycle khác application lifecycle
+### 13.1. Catalina Lifecycle Differs from Application Lifecycle
 
-Khi Tomcat start, Context có thể gọi:
+When Tomcat starts, a Context may invoke:
 
-- `ServletContainerInitializer` nếu dùng chế độ webapp deployment thích hợp.
+- `ServletContainerInitializer` if using the matching webapp deployment mode.
 - `ServletContextListener.contextInitialized`.
-- Các filters và load-on-startup servlets.
+- Filters and `load-on-startup` servlets.
 - Session manager, resources, app classloader.
-- Servlet init methods theo cấu hình.
+- Servlet `init` methods per config.
 
-Khi stop, Context sẽ hủy các thành phần có lifecycle tương ứng. Tuy nhiên, nếu ứng dụng **tự tạo thread, executor, timer hoặc native handles** mà không đăng ký cleanup, Tomcat không thể bảo đảm dọn toàn bộ chúng chỉ bằng `destroy()`.
+On stop, the Context destroys lifecycle-managed components. However, if the application **spawns its own threads, executors, timers, or native handles** without registering cleanup, Tomcat cannot guarantee freeing all of them via `destroy()` alone.
 
-### 13.2. ServletContextListener làm gì?
+### 13.2. What Does ServletContextListener Do?
 
-Ví dụ:
+Example:
 
 ~~~java
 import jakarta.servlet.ServletContextEvent;
@@ -963,26 +964,26 @@ public final class ApplicationLifecycleListener
 
     @Override
     public void contextInitialized(ServletContextEvent event) {
-        // Tạo resources do webapp sở hữu nếu phù hợp.
+        // Create webapp-owned resources if appropriate.
     }
 
     @Override
     public void contextDestroyed(ServletContextEvent event) {
-        // Hủy resources của webapp theo policy.
+        // Destroy webapp resources per policy.
     }
 }
 ~~~
 
-Listener này cần được **đăng ký** qua `web.xml`, annotation hoặc code/framework phù hợp; chỉ khai báo class không đủ. Nó phục vụ lifecycle của **Context/webapp**, không phải thay thế lifecycle owner của **Tomcat Server**.
+This Listener must be **registered** via `web.xml`, annotations, or code/framework; declaring the class alone is not enough. It serves the **Context/webapp** lifecycle, not as a replacement for the **Tomcat Server** lifecycle owner.
 
-### 13.3. Background tasks và cleanup
+### 13.3. Background Tasks and Cleanup
 
-Nếu app dùng `ExecutorService` tự tạo:
+If the app creates its own `ExecutorService`:
 
 ~~~java
 ExecutorService workers = Executors.newFixedThreadPool(4);
 
-// Khi dừng:
+// On stop:
 workers.shutdown();
 
 if (!workers.awaitTermination(10, TimeUnit.SECONDS)) {
@@ -990,25 +991,25 @@ if (!workers.awaitTermination(10, TimeUnit.SECONDS)) {
 }
 ~~~
 
-Đây là pattern giản lược, cần catch `InterruptedException`, restore interrupt và thiết kế các tasks có thể dừng/cancel an toàn. Không đặt một infinite loop không nhận interruption trong executor rồi kỳ vọng `shutdownNow()` giải quyết tất cả.
+This is a simplified pattern; catch `InterruptedException`, restore interrupt status, and design tasks to handle interruption/cancellation cleanly. Do not place an uninterruptible infinite loop inside an executor expecting `shutdownNow()` to solve everything.
 
-### 13.4. JDBC, JNDI và caches
+### 13.4. JDBC, JNDI, and Caches
 
-`Tomcat.enableNaming()` cần khi muốn dùng JNDI naming theo mô hình của Tomcat embedding; JNDI không tự bật chỉ vì đã có `Tomcat` object. Với application-owned DataSource, host phải xác định ai tạo và ai close. Không để ServletContextListener đóng một shared datasource vẫn còn được service khác trong JVM sử dụng.
+`Tomcat.enableNaming()` is required for Tomcat's embedded JNDI naming; JNDI is not enabled automatically just by constructing `Tomcat`. For an application-owned `DataSource`, the host must define who creates and closes it. Never let `ServletContextListener` close a shared datasource still needed by another service in the JVM.
 
-Caches, scheduled refreshers và thread locals cần cleanup để tránh retaining old classloaders. Nếu ứng dụng thường reload contexts, giám sát Metaspace, thread count và instance references qua nhiều vòng start/stop.
+Caches, scheduled refreshers, and thread locals need cleanup to prevent retaining old classloaders. If the app reloads contexts frequently, monitor Metaspace, thread counts, and instance references across start/stop cycles.
 
-### 13.5. Cleanup cần idempotent
+### 13.5. Cleanup Must Be Idempotent
 
-`contextDestroyed` và host shutdown hooks có thể cùng tiến vào cleanup path nếu tổ chức lifecycle chưa rõ. Hãy để mỗi resource **một owner** đóng một lần, hoặc dùng guard an toàn. Nhưng phải tránh biến một `AtomicBoolean` thành lý do bỏ qua việc đợi closure hoàn tất trong caller thứ hai.
+`contextDestroyed` and host shutdown hooks can race into cleanup if lifecycle boundaries are blurred. Have **one owner** close each resource once, or use safe guards. Avoid letting a simple `AtomicBoolean` cause a second caller to skip awaiting completion.
 
-## 14. Shutdown trong Docker, Kubernetes và systemd
+## 14. Shutdown in Docker, Kubernetes, and systemd
 
-### 14.1. Java phải nhận signal đúng
+### 14.1. Java Must Receive Signals Properly
 
-Trong container, cách khởi chạy ảnh hưởng tín hiệu. Một Dockerfile dạng shell thực thi `java` không dùng `exec` có thể khiến một shell đứng ở PID 1 và việc chuyển SIGTERM tới JVM không đúng như dự kiến.
+In containers, the entrypoint affects signal delivery. A shell-form Dockerfile launching `java` without `exec` can leave a shell at PID 1 and fail to forward `SIGTERM` to the JVM.
 
-Ví dụ entrypoint trực tiếp:
+Direct exec-form entrypoint example:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -1019,18 +1020,18 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Đây là **snippet vận hành**, chưa có user không đặc quyền, hardening, health checks, volume hoặc TLS. Ứng dụng phải đóng gói đúng dependencies để `java -jar` chạy được, và phải có shutdown hook/lifecycle handler.
+This is an **operational snippet**, omitting non-root users, hardening, health checks, volumes, and TLS. The app must package all dependencies for `java -jar` and include shutdown hook/lifecycle handling.
 
-### 14.2. Kubernetes termination lifecycle
+### 14.2. Kubernetes Termination Lifecycle
 
-Một luồng điển hình:
+Typical flow:
 
 ~~~text
 Pod marked terminating
     |
     | endpoint/ingress routing begins update
     v
-preStop hook (nếu cấu hình)
+preStop hook (if configured)
     |
     v
 SIGTERM to container main process
@@ -1045,11 +1046,11 @@ Quiesce + drain + stop + destroy
 Exit before termination grace expires
 ~~~
 
-Đừng giả định mọi môi trường có chính xác cùng thứ tự/timing theo millis. Kubernetes có quy tắc riêng cho preStop/grace period và routing propagation; cần kiểm tra cấu hình cluster/proxy/runtime cụ thể.
+Do not assume every environment shares exact millisecond timing. Kubernetes has specific rules for `preStop`/grace periods and routing propagation; verify your cluster/proxy/runtime setup.
 
 ### 14.3. terminationGracePeriodSeconds
 
-Ví dụ excerpt:
+Example excerpt:
 
 ~~~yaml
 spec:
@@ -1061,15 +1062,15 @@ spec:
         - containerPort: 8080
 ~~~
 
-`45` giây là ví dụ. Grace period phải đủ cho actual shutdown path và preStop, đồng thời không quá dài tới mức rollout nghẽn. Nếu quá hạn, runtime có thể cưỡng bức kill, làm mất cơ hội cleanup.
+`45` seconds is an example. Grace periods must cover actual shutdown plus `preStop`, without being so long that rollouts stall. If exceeded, the runtime force-kills the container, aborting cleanup.
 
-### 14.4. preStop không thay shutdown hook
+### 14.4. preStop Does Not Replace Shutdown Hooks
 
-Một preStop hook có thể phục vụ delay ngắn để ingress kịp rút route hoặc gọi host control plane, nhưng **không thay thế** việc ứng dụng xử lý SIGTERM và dọn tài nguyên đúng cách. Đừng phụ thuộc hoàn toàn vào preStop để hoàn tất DB transaction hoặc clean up Tomcat.
+A `preStop` hook can add a brief delay for ingress routes to drain or invoke a host control plane, yet **does not replace** handling `SIGTERM` and cleaning up resources inside the application. Never rely purely on `preStop` to finish DB transactions or clean up Tomcat.
 
 ### 14.5. systemd
 
-Một systemd service có thể dùng:
+A systemd service may use:
 
 ~~~ini
 [Service]
@@ -1081,43 +1082,44 @@ TimeoutStopSec=45
 KillSignal=SIGTERM
 ~~~
 
-Đoạn này không phải unit hoàn chỉnh. `TimeoutStopSec` kiểm soát deadline service stop theo systemd; host shutdown phải hoàn tất trong giới hạn. Không để một script wrapper giấu Java PID hoặc giữ SIGTERM mà không chuyển nó cho process.
+This is not a complete unit file. `TimeoutStopSec` sets systemd's stop deadline; host shutdown must finish within that limit. Never wrap Java in a script that hides the Java PID or traps `SIGTERM` without forwarding it.
 
-### 14.6. Graceful shutdown không bảo đảm business delivery
+### 14.6. Graceful Shutdown Does Not Guarantee Business Delivery
 
-Dù Tomcat stop sạch, một client có thể đã nhận response nhưng server chưa nhận ACK nghiệp vụ (hoặc ngược lại). Đối với jobs/messages quan trọng, cần transaction, idempotency, checkpoint và replay. `stop()` giải quyết lifecycle resource, không thay cơ chế đảm bảo delivery.
-## 15. Readiness và liveness trong host
+Even if Tomcat stops cleanly, a client may receive a response while the server misses a business ACK (or vice versa). Critical jobs/messages require transactions, idempotency, checkpoints, and replay. `stop()` handles resource lifecycles, not delivery guarantees.
 
-### 15.1. Start thành công không đồng nghĩa ready
+## 15. Readiness and Liveness in the Host
 
-`GET /health` trả 200 chỉ chứng minh endpoint có thể phản hồi tại thời điểm được gọi, không chứng minh JDBC/broker/caches hoặc nghiệp vụ đã sẵn sàng.
+### 15.1. Successful Start Does Not Mean Ready
 
-| Signal | Câu hỏi | Khi shutdown |
+`GET /health` returning 200 proves only that the endpoint responded at that instant, not that JDBC/brokers/caches or business logic are ready.
+
+| Signal | Question | During shutdown |
 |---|---|---|
-| Liveness | Process/runtime còn hoạt động? | Không restart sớm trong drain nếu không cần |
-| Readiness | Instance có thể nhận công việc mới? | Chuyển false trước drain |
-| Startup | Initialization ban đầu xong chưa? | Không mark ready khi dependency lỗi |
-| Host state | STARTING/READY/QUIESCING/STOPPED? | Dùng để bảo vệ luồng nhận work |
-| Connector bind | Socket HTTP đã thật sự mở? | Xác minh port và synthetic request |
+| Liveness | Is process/runtime still alive? | Do not restart prematurely mid-drain unless needed |
+| Readiness | Can instance accept new work? | Flip to false before draining |
+| Startup | Has initial initialization finished? | Do not mark ready while dependencies fail |
+| Host state | `STARTING`/`READY`/`QUIESCING`/`STOPPED`? | Gate work intake |
+| Connector bind | Is HTTP socket truly open? | Verify bound port and synthetic request |
 
-### 15.2. Host sở hữu readiness
+### 15.2. Host Owns Readiness
 
 ~~~java
 AtomicBoolean acceptingBusinessWork =
         new AtomicBoolean(false);
 
-// Sau khi Tomcat start và business dependencies sẵn sàng:
+// After Tomcat starts and business dependencies are ready:
 acceptingBusinessWork.set(true);
 
-// Khi có stop request:
+// When stop is requested:
 acceptingBusinessWork.set(false);
 ~~~
 
-Readiness Servlet có thể trả 200/503 theo state và dependency checks. Nhưng ingress có propagation delay, request mới vẫn có thể tới ngay sau khi ready false. Vì vậy cần quiesce/drain có deadline, không đóng ngay tất cả DB resources.
+A readiness Servlet can return 200/503 based on this state and dependency checks. Because ingress propagation has lag, new requests may still arrive briefly after flipping readiness false. Therefore, quiesce/drain with a deadline before closing DB resources.
 
-## 16. Logging, metrics và LifecycleListener
+## 16. Logging, Metrics, and LifecycleListener
 
-### 16.1. Ghi các mốc trạng thái
+### 16.1. Recording State Transitions
 
 ~~~text
 host_state=STARTING startup_id=run-42
@@ -1132,7 +1134,7 @@ tomcat_state=DESTROYED
 host_state=TERMINATED shutdown_ms=1200
 ~~~
 
-Đây là log format do host tự thiết kế, không phải log chuẩn mà Tomcat tự sinh. Dùng `System.nanoTime()` để đo elapsed time, wall-clock để correlate events qua nhiều nodes.
+This is a host-designed log format, not built-in output automatically emitted by Tomcat. Use `System.nanoTime()` for elapsed measurements and wall-clock timestamps to correlate events across nodes.
 
 ~~~java
 long startNs = System.nanoTime();
@@ -1141,47 +1143,47 @@ long durationMs = TimeUnit.NANOSECONDS.toMillis(
         System.nanoTime() - startNs);
 ~~~
 
-### 16.2. Metrics quan trọng
+### 16.2. Important Metrics
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Startup duration và failure count | Phát hiện config/deployment regression |
-| Readiness transitions | Khớp với trạng thái ingress |
-| Shutdown duration | So với termination grace |
-| Open HTTP requests, WebSocket sessions | Theo dõi drain |
-| Tomcat Executor thread count | Nhận biết deadlock/leak |
-| JDBC active/wait counts | Phát hiện shutdown kẹt dependency |
-| Connector bind errors | Xác minh socket khởi động |
-| Cleanup failure count | Xác định resources chưa giải phóng |
+| Startup duration and failure count | Detect config/deployment regressions |
+| Readiness transitions | Correlate with ingress state |
+| Shutdown duration | Compare against termination grace period |
+| Open HTTP requests, WebSocket sessions | Monitor drain progress |
+| Tomcat Executor thread counts | Spot deadlocks/leaks |
+| JDBC active/wait counts | Detect stuck shutdown dependencies |
+| Connector bind errors | Verify socket startup |
+| Cleanup failure count | Identify unreleased resources |
 
-Host có thể thêm Catalina lifecycle listener:
+The host can attach a Catalina lifecycle listener:
 
 ~~~java
 tomcat.getServer().addLifecycleListener(event -> {
     String type = event.getType();
-    // Ghi event/state theo chính sách của host.
+    // Record event/state per host policy.
 });
 ~~~
 
-Listener cần ngắn gọn, tránh gọi stop đệ quy và tránh blocking I/O trong callback; nó bổ sung observability, **không** thay thế lifecycle owner.
+Keep listeners concise, avoid recursive stop calls, and avoid blocking I/O inside callbacks; they add observability rather than replacing the lifecycle owner.
 
-## 17. Khi framework đã quản lý Embedded Tomcat
+## 17. When a Framework Already Manages Embedded Tomcat
 
 ### 17.1. Spring Boot
 
-Spring Boot servlet application thường dùng Tomcat web-server factory và application context để quản lý lifecycle, readiness và graceful shutdown. Không tạo thêm `new Tomcat()` để phục vụ cùng một ứng dụng nếu framework đã tạo web server, trừ khi có thiết kế multi-server có chủ đích.
+A Spring Boot servlet app uses a Tomcat web-server factory and application context to manage lifecycle, readiness, and graceful shutdown. Do not instantiate another `new Tomcat()` for the same application when the framework already provides the web server, unless intentionally building a multi-server setup.
 
-Không gọi `Server.await()` trong `@Bean` initialization hoặc framework startup callback vì có thể block startup thread. Dùng framework lifecycle hooks, Actuator và properties tương ứng.
+Never call `Server.await()` inside `@Bean` initialization or framework startup callbacks, as that blocks the startup thread. Use framework lifecycle hooks, Actuator, and properties instead.
 
-### 17.2. Phân biệt ownership
+### 17.2. Distinguishing Ownership
 
-| Cách chạy | Lifecycle owner |
+| Run mode | Lifecycle owner |
 |---|---|
 | Plain Java `new Tomcat()` | Host code/coordinator |
-| Spring Boot embedded server | Spring ApplicationContext/WebServer |
+| Spring Boot embedded server | Spring `ApplicationContext`/`WebServer` |
 | External standalone Tomcat + WAR | Catalina bootstrap/system service |
 
-Nếu cần quản lý nhiều services, host có thể định nghĩa abstraction:
+To manage multiple services, a host can define an abstraction:
 
 ~~~java
 interface HostService {
@@ -1192,11 +1194,11 @@ interface HostService {
 }
 ~~~
 
-Mỗi adapter chịu trách nhiệm một resource; coordinator quyết định thứ tự theo dependency graph. Dừng HTTP Connector không tự hoàn tất broker jobs, database transactions hoặc business acknowledgments.
+Each adapter owns one resource; the coordinator enforces ordering via the dependency graph. Stopping the HTTP Connector does not automatically complete broker jobs, database transactions, or business acknowledgments.
 
-## 18. Race conditions và deadlocks
+## 18. Race Conditions and Deadlocks
 
-### 18.1. Không dừng Tomcat ngay từ Servlet request
+### 18.1. Never Stop Tomcat Synchronously from a Servlet Request
 
 ~~~text
 Request worker -> receives /admin/shutdown
@@ -1205,13 +1207,13 @@ Request worker -> receives /admin/shutdown
               -> current request is still active
 ~~~
 
-Có nguy cơ tự chờ và timeout. Nếu buộc phải có API stop, xác thực và phân quyền nghiêm ngặt, trả lời request rồi gửi stop event tới host coordinator **trên thread khác**.
+This risks self-waiting and timeouts. If an admin stop API is required, enforce strict authentication/authorization, return accepted early, and dispatch the stop event to an external host coordinator **on another thread**.
 
-### 18.2. Hai shutdown hooks không có thứ tự đảm bảo
+### 18.2. Two Shutdown Hooks Have No Guaranteed Order
 
-Ví dụ Hook A đóng DataSource còn Hook B đợi Servlet task sử dụng DataSource. Vì JVM có thể chạy hooks song song, ứng dụng dễ kẹt hoặc thất bại. Tốt hơn một lifecycle coordinator dừng theo dependency graph và có deadline.
+For example, Hook A closes the DataSource while Hook B waits for Servlet tasks using that DataSource. Because the JVM can run hooks concurrently, the app can hang or error. Prefer one lifecycle coordinator stopping components in dependency order with a deadline.
 
-### 18.3. Duplicate stop request
+### 18.3. Duplicate Stop Requests
 
 ~~~text
 SIGTERM + internal stop command
@@ -1223,23 +1225,23 @@ One idempotent coordinator
 Stop -> Destroy -> Completion
 ~~~
 
-Caller thứ hai không được tự gọi destroy chồng lên lần stop đầu. Nếu caller cần bảo đảm shutdown hoàn tất, expose completion latch/future chứ không chỉ trả “stop requested”.
+A second caller must never call `destroy` over an in-progress stop. If callers need completion guarantees, expose a completion latch/future rather than merely returning "stop requested".
 
-### 18.4. Interrupt không tự kết thúc await(-1)
+### 18.4. Interrupt Does Not Automatically Terminate await(-1)
 
-Với StandardServer port `-1`, việc interrupt thread đang chờ có thể chỉ làm `await()` tiếp tục kiểm tra `stopAwait`, không tự dừng server. Gọi `tomcat.stop()` theo lifecycle từ coordinator khác, rồi `destroy()`; không coi `Thread.interrupt()` là shutdown protocol.
+With `StandardServer` port `-1`, interrupting the waiting thread may simply cause `await()` to re-check `stopAwait` and keep waiting. Trigger `tomcat.stop()` cleanly from another coordinator, then `destroy()`; do not treat `Thread.interrupt()` as a shutdown protocol.
 
-### 18.5. Stop tới khi STARTING
+### 18.5. Stop Arriving During STARTING
 
-Cần serialize startup/stop qua lock/state machine. Một stop request khi Tomcat đang bind Connector nên trở thành pending stop hoặc được xử lý sau khi start hoàn tất/fail, chứ không gọi destroy đồng thời trên cùng object.
+Serialize startup/stop with a lock or state machine. A stop request arriving while Tomcat binds the Connector should transition to pending stop or run after startup finishes/fails, never calling `destroy` concurrently on the same object.
 
-### 18.6. Cancellation không bảo đảm mọi task dừng
+### 18.6. Cancellation Does Not Guarantee All Tasks Stop
 
-`Future.cancel(true)`/`Thread.interrupt` chỉ hiệu quả nếu task và library hợp tác. Cấu hình timeouts ở JDBC, external HTTP client, Servlet async và broker APIs để shutdown không chờ vô hạn.
+`Future.cancel(true)`/`Thread.interrupt` work only when tasks and libraries cooperate. Configure timeouts on JDBC, external HTTP clients, Servlet async, and broker APIs so shutdown never hangs indefinitely.
 
-## 19. Kiểm thử start–request–stop trong CI
+## 19. Testing Start–Request–Stop in CI
 
-### 19.1. Dùng HTTP port 0 để tránh xung đột
+### 19.1. Use HTTP Port 0 to Avoid Collisions
 
 ~~~java
 Tomcat testTomcat = new Tomcat();
@@ -1255,9 +1257,9 @@ testTomcat.start();
 int actualPort = connector.getLocalPort();
 ~~~
 
-`testBaseDir` là `Path` đã được test setup tạo. `getLocalPort()` đọc cổng được OS chọn sau khi bind. Không giả định port đó bằng 0 sau startup.
+`testBaseDir` is a `Path` created by test setup. `getLocalPort()` reads the OS-assigned port after bind. Never assume the port remains `0` after startup.
 
-### 19.2. Test skeleton gửi HTTP request
+### 19.2. Test Skeleton Sending an HTTP Request
 
 ~~~java
 Tomcat testTomcat = createConfiguredTomcat(0);
@@ -1287,215 +1289,216 @@ try {
 }
 ~~~
 
-`createConfiguredTomcat`, JUnit assertions và imports là test setup cụ thể, không phải code độc lập hoàn chỉnh. Một test nên **không gọi `Server.await()` trên test thread**, vì nó phải tự start/request/stop.
+`createConfiguredTomcat`, JUnit assertions, and imports represent test setup helpers, not standalone compilable code. Tests should **not call `Server.await()` on the test thread**, because the test itself drives start/request/stop.
 
-### 19.3. Lặp nhiều lifecycle cycles
+### 19.3. Repeating Multiple Lifecycle Cycles
 
 ~~~text
 Cycle 1: create A -> start -> HTTP request -> stop -> destroy
 Cycle 2: create B -> start -> HTTP request -> stop -> destroy
 ~~~
 
-Không reuse instance A đã destroy. Test nhiều cycles giúp phát hiện thread leak, classloader retention, port lock và static registries còn sót.
+Never reuse destroyed instance A. Repeating cycles uncovers thread leaks, classloader retention, port locks, and leftover static registries.
 
-### 19.4. Failure injection trong lab
+### 19.4. Failure Injection in Lab
 
-1. Chiếm HTTP port trước khi start.
-2. Dùng docBase không tồn tại/không truy cập được.
-3. Servlet init ném exception.
-4. Gửi stop khi start đang chạy.
-5. Gửi hai stop requests đồng thời.
-6. Thử HTTP request chậm/Servlet async/WebSocket đang mở lúc dừng.
-7. Thử readiness false vì backend unavailable.
-8. Một cleanup stage thất bại nhưng các stage sau vẫn phải được thử.
-9. Thử SIGTERM trong startup và khi đã ready.
-10. Kiểm tra số threads/FDs và session registry trước/sau stop.
+1. Occupy the HTTP port before starting.
+2. Supply a nonexistent/inaccessible `docBase`.
+3. Have Servlet `init` throw an exception.
+4. Send stop while start is running.
+5. Send two concurrent stop requests.
+6. Test slow HTTP requests/Servlet async/open WebSockets during stop.
+7. Test readiness false when backend is unavailable.
+8. Fail one cleanup stage while ensuring subsequent cleanup stages still run.
+9. Test `SIGTERM` during startup and when ready.
+10. Measure thread/FD counts and session registries before and after stop.
 
-Không inject lỗi trên production mà không có phê duyệt và kế hoạch rollback.
-## 20. Troubleshooting theo triệu chứng
+Never inject failures in production without authorization and a rollback plan.
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh và xử lý |
+## 20. Symptom-Based Troubleshooting
+
+| Symptom | Possible cause | How to verify and resolve |
 |---|---|---|
-| `start()` trả về nhưng không vào 8080 | Chưa gọi `getConnector()`, hoặc Connector lỗi bind bị log | Kiểm tra Connector, local port, logs và synthetic request |
-| `Address already in use` | HTTP port bị process khác chiếm | Xác định socket owner, dùng port 0 trong test |
-| `Connection refused` trong Kubernetes | Connector bind loopback trong Pod | Chọn address theo topology và firewall |
-| `404 /health` | Context path hoặc Servlet mapping sai | Kiểm tra `addContext`, `addServletMappingDecoded` |
-| Filters/listeners không chạy như WAR | Dùng `addContext` tối giản | Dùng `addWebapp` hoặc đăng ký thành phần rõ ràng |
-| JSP không xử lý | Thiếu Jasper/dependencies hoặc defaults | Kiểm tra embed Jasper và webapp defaults |
-| Main kết thúc sớm | Không có host-owned wait hoặc `await()` trả nhanh | Kiểm tra Server port `-2`, host loop |
-| Main treo trong await | Chưa có lifecycle stop signal | Gọi stop từ coordinator, không chỉ interrupt |
-| Shutdown port bị mở ngoài ý muốn | `Server` port vẫn là số dương | Đặt `setPort(-1)` và không public listener |
-| `stop()` gọi hai lần | Hook và host loop cùng dừng | Dùng một lifecycle owner/idempotency |
-| `destroy()` thất bại | Lỗi lifecycle hoặc resource chưa dừng | Ghi exception và suppressed errors |
-| JVM còn sống sau stop | App-managed non-daemon threads | Thread dump, scheduler/Executor cleanup |
-| Metaspace/thread count tăng qua test cycles | Webapp classloader/ThreadLocal leak | Quan sát nhiều vòng start/stop |
-| Host ready trước app | `start()` không gắn dependency checks | Readiness app + connector checks |
-| SIGTERM không kích hoạt hook | PID1/wrapper signal forwarding hoặc bị SIGKILL | Container entrypoint, events, grace period |
-| Bị kill khi đang drain | Grace period quá ngắn | Đo shutdown duration, sửa deadlines |
-| 503 tăng trong rolling deploy | Ingress propagation/drain timing | Readiness false trước stop, quan sát proxy |
-| Request admin shutdown bị kẹt | Stop trên chính HTTP request worker | Giao stop cho coordinator bên ngoài |
-| Event mất khi stop | Chưa có checkpoint/ACK/idempotency | Durable store, retry/resume policy |
-| Port còn mở sau lỗi start | Instance cũ hoặc lỗi chỉ được log | PID/port owner, Connector state |
-| Thư mục temp/work tăng | Không dọn owned paths hoặc classloader leak | Storage retention và cleanup |
+| `start()` returns yet port 8080 unreachable | Forgot `getConnector()`, or Connector bind error logged | Check Connector, local port, logs, and synthetic request |
+| `Address already in use` | HTTP port held by another process | Identify socket owner; use port `0` in tests |
+| `Connection refused` in Kubernetes | Connector bound loopback inside Pod | Choose bind address per topology and firewall |
+| `404 /health` | Wrong Context path or Servlet mapping | Inspect `addContext`, `addServletMappingDecoded` |
+| Filters/listeners don't run like a WAR | Using minimal `addContext` | Use `addWebapp` or register components explicitly |
+| JSP not processed | Missing Jasper/dependencies or defaults | Check embedded Jasper and webapp defaults |
+| Main exits early | Missing host-owned wait or `await()` returns immediately | Check Server port `-2`, host loop |
+| Main hangs in `await` | No lifecycle stop signal sent | Call stop from coordinator, not just interrupt |
+| Shutdown port exposed unintentionally | `Server` port remains positive | Set `setPort(-1)` and do not expose listener |
+| `stop()` called twice | Both hook and host loop stop | Use one idempotent lifecycle owner |
+| `destroy()` fails | Lifecycle error or unstopped resource | Log exception and suppressed errors |
+| JVM stays alive after stop | App-managed non-daemon threads | Thread dump, scheduler/Executor cleanup |
+| Metaspace/thread count grows across test cycles | Webapp classloader/`ThreadLocal` leak | Observe across multiple start/stop cycles |
+| Host ready before app | `start()` decoupled from dependency checks | Combine app readiness + connector checks |
+| `SIGTERM` fails to trigger hook | PID 1/wrapper signal forwarding or `SIGKILL` | Container entrypoint, events, grace period |
+| Killed mid-drain | Grace period too short | Measure shutdown duration, tune deadlines |
+| 503 spikes in rolling deploy | Ingress propagation/drain timing | Flip readiness false before stop, inspect proxy |
+| Admin shutdown request hangs | Stopping synchronously on HTTP request worker | Offload stop to external coordinator |
+| Events lost on stop | Missing checkpoint/ACK/idempotency | Durable store, retry/resume policy |
+| Port stays open after start failure | Stale instance or error only logged | PID/port owner, Connector state |
+| `temp`/`work` directory grows | Uncleaned owned paths or classloader leak | Storage retention and cleanup |
 
-### 20.1. Khi process không chịu thoát
+### 20.1. When the Process Refuses to Exit
 
-Thực hiện theo thứ tự:
+Investigate in order:
 
-1. Xác nhận host đang `QUIESCING`, `STOPPING` hay còn `RUNNING`.
-2. Xem shutdown hook có thực sự chạy không.
-3. Kiểm tra `tomcat.stop()` đã được gọi và có exception không.
-4. Xem HTTP requests, Servlet async, SSE/WebSocket sessions còn chờ.
-5. Đọc thread dump được phép để xác định non-daemon threads/locks.
-6. Kiểm tra outbound queue, JDBC query hoặc HTTP client thiếu timeout.
-7. Xem các app-managed executors, timers, JDBC/broker clients còn sống.
-8. Kiểm tra grace period của systemd/Kubernetes và SIGKILL events.
-9. Đảm bảo `destroy()` đã được thử sau stop.
-10. Không dùng `Runtime.halt()` để “sửa” tình trạng chưa biết nguyên nhân.
+1. Check whether host is `QUIESCING`, `STOPPING`, or still `RUNNING`.
+2. Verify whether the shutdown hook actually executed.
+3. Verify `tomcat.stop()` was invoked and check for exceptions.
+4. Check for active HTTP requests, Servlet async, or SSE/WebSocket sessions waiting.
+5. Take a permitted thread dump to find non-daemon threads/locks.
+6. Check outbound queues, JDBC queries, or HTTP clients missing timeouts.
+7. Check for living app-managed executors, timers, or JDBC/broker clients.
+8. Check systemd/Kubernetes grace periods and `SIGKILL` events.
+9. Verify `destroy()` was attempted after stop.
+10. Never use `Runtime.halt()` to "fix" an uninvestigated hang.
 
-## 21. Bài thực hành theo cấp độ
+## 21. Progressive Hands-On Exercises
 
-### 21.1. Cấp 1 — Embedded HTTP server tối thiểu
+### 21.1. Level 1 — Minimal Embedded HTTP Server
 
-1. Tạo Java 17 project có `tomcat-embed-core` phù hợp.
-2. Tạo base directory và docBase đã tồn tại.
-3. Đăng ký Servlet `GET /health` tại root Context.
-4. Gọi `tomcat.setPort(8080)` và `getConnector()`.
-5. Đặt `tomcat.getServer().setPort(-1)`.
-6. Gọi `start()` và `Server.await()`.
-7. Dùng `curl -i http://127.0.0.1:8080/health`.
-8. Dừng bằng Ctrl+C/SIGTERM và đọc shutdown logs.
+1. Create a Java 17 project with matching `tomcat-embed-core`.
+2. Create existing base directory and `docBase`.
+3. Register Servlet `GET /health` at root Context.
+4. Call `tomcat.setPort(8080)` and `getConnector()`.
+5. Set `tomcat.getServer().setPort(-1)`.
+6. Call `start()` and `Server.await()`.
+7. Test with `curl -i http://127.0.0.1:8080/health`.
+8. Stop via Ctrl+C/`SIGTERM` and read shutdown logs.
 
-**Đạt** khi giải thích được HTTP port khác shutdown port và `await()` chỉ là cơ chế chờ.
+**Pass** when you can explain why HTTP port differs from shutdown port and that `await()` is solely a wait mechanism.
 
-### 21.2. Cấp 2 — Host-owned lifecycle
+### 21.2. Level 2 — Host-Owned Lifecycle
 
-1. Tách cấu hình Tomcat vào một factory.
-2. Tạo một `TomcatLifecycleOwner`.
-3. Host dùng event loop/latch để chờ lệnh stop.
-4. Không gọi `Server.await()` trên event loop của host.
-5. Gửi stop request từ host controller hợp lệ.
-6. Gọi stop/destroy và đợi completion.
-7. Thử duplicate stop và kiểm tra không chạy cleanup trùng.
+1. Extract Tomcat setup into a factory.
+2. Create a `TomcatLifecycleOwner`.
+3. Have the host use an event loop/latch to wait for stop signals.
+4. Do not call `Server.await()` on the host event loop.
+5. Send a stop request from a valid host controller.
+6. Call stop/destroy and await completion.
+7. Trigger duplicate stops and verify cleanup never runs twice.
 
-**Đạt** khi một owner xử lý start/stop an toàn và callers nhận được trạng thái kết thúc.
+**Pass** when a single owner safely manages start/stop and callers observe completion status.
 
-### 21.3. Cấp 3 — Startup failure
+### 21.3. Level 3 — Startup Failure
 
-1. Chiếm port 8080 trong lab.
-2. Thử khởi động, ghi rõ lỗi bind/readiness.
-3. Dọn instance thất bại.
-4. Tạo Tomcat object **mới** với port 0.
-5. Xác minh HTTP request thành công.
+1. Occupy port 8080 in the lab.
+2. Attempt startup and record clear bind/readiness errors.
+3. Clean up the failed instance.
+4. Create a **new** Tomcat object on port 0.
+5. Verify HTTP requests succeed.
 6. Stop/destroy.
-7. Quan sát threads, sockets, temp và context state.
+7. Inspect threads, sockets, temp files, and context state.
 
-**Đạt** khi không tạo zombie server, không retry vô hạn lỗi cấu hình.
+**Pass** when no zombie server remains and permanent config errors are not retried forever.
 
-### 21.4. Cấp 4 — Graceful shutdown
+### 21.4. Level 4 — Graceful Shutdown
 
-1. Tạo request chậm có timeout hữu hạn trong staging.
-2. Gửi request rồi bắt đầu host shutdown.
-3. Chuyển readiness false, ngừng nhận công việc mới.
-4. Drain request và background tasks theo deadline.
-5. Nếu quá deadline, áp dụng cancellation policy.
-6. Dừng WebSocket/async sessions nếu ứng dụng dùng.
-7. Gọi `stop()`, `destroy()`.
-8. So request outcomes với log và shutdown duration.
-9. Lặp lại khi có SIGTERM/rolling deployment.
+1. Create a slow staging endpoint with a finite timeout.
+2. Send a request, then trigger host shutdown.
+3. Flip readiness false and stop taking new work.
+4. Drain the request and background tasks within deadline.
+5. If past deadline, apply cancellation policy.
+6. Close WebSocket/async sessions if used.
+7. Call `stop()`, `destroy()`.
+8. Compare request outcomes against logs and shutdown duration.
+9. Repeat under `SIGTERM`/rolling deployment.
 
-**Đạt** khi giải thích được request nào hoàn tất, request nào bị hủy và vì sao; không để shutdown treo vô hạn.
+**Pass** when you can account for which requests completed, which were canceled, and why—without shutdown hanging forever.
 
-## 22. Runbook khởi động và kết thúc Embedded Tomcat
+## 22. Embedded Tomcat Startup and Shutdown Runbook
 
-### 22.1. Trước khi khởi động
+### 22.1. Before Startup
 
-- Kiểm tra Tomcat/JDK artifact versions, namespace Jakarta và packaging.
-- Xác minh base directory, docBase, permissions, free disk.
-- Kiểm tra HTTP port/address và TLS/proxy topology.
-- Chọn **một lifecycle owner** và một cơ chế await/wait.
-- Xác định readiness/liveness, startup timeout, shutdown deadline.
-- Lập danh sách app-owned executors, JDBC/broker resources và cleanup.
-- Không mở public shutdown TCP port hoặc admin stop endpoint.
-- Thiết lập startup/shutdown logs và correlation ID.
+- Verify Tomcat/JDK artifact versions, Jakarta namespace, and packaging.
+- Verify base directory, `docBase`, permissions, and free disk space.
+- Verify HTTP port/address and TLS/proxy topology.
+- Pick **one lifecycle owner** and one await/wait mechanism.
+- Define readiness/liveness, startup timeout, and shutdown deadline.
+- Inventory app-owned executors, JDBC/broker resources, and cleanup hooks.
+- Ensure no public shutdown TCP port or admin stop endpoint is exposed.
+- Set up startup/shutdown logs and correlation IDs.
 
-### 22.2. Trong quá trình start
+### 22.2. During Start
 
-1. Validate cấu hình host.
-2. Tạo Tomcat và đặt base directory trước.
-3. Tạo Context/Servlet/Filters hoặc deploy webapp phù hợp.
-4. Đảm bảo HTTP Connector được tạo và cấu hình.
-5. Đặt Server shutdown port rõ ràng.
-6. Gọi `start()`, thu error/state.
-7. Xác minh HTTP port đã thực sự bind và app dependencies ready.
-8. Chỉ mark READY sau application readiness pass.
-9. Vào `Server.await()` hoặc host event loop theo mô hình đã chọn.
+1. Validate host configuration.
+2. Create `Tomcat` and set base directory first.
+3. Create Context/Servlet/Filters or deploy the appropriate webapp.
+4. Ensure the HTTP Connector is created and configured.
+5. Set the Server shutdown port explicitly.
+6. Call `start()` and capture errors/state.
+7. Verify HTTP port bound and app dependencies are ready.
+8. Mark `READY` only after application readiness passes.
+9. Enter `Server.await()` or the host event loop per chosen model.
 
-### 22.3. Trong quá trình stop
+### 22.3. During Stop
 
-1. Ghi stop reason/start time.
-2. Chuyển READY sang QUIESCING.
-3. Giảm ingress và ngừng nhận task nghiệp vụ mới.
-4. Drain in-flight work đến deadline.
-5. Đóng WebSocket/subscriptions và app executors theo policy.
-6. Gọi `tomcat.stop()`.
-7. Trong finally, thử `tomcat.destroy()`.
-8. Dọn resources của host theo dependency order.
-9. Ghi success/failure, suppressed exceptions và shutdown duration.
-10. Không reuse Tomcat object đã destroy; nếu muốn restart tạo instance mới.
+1. Log stop reason and start time.
+2. Transition `READY` to `QUIESCING`.
+3. Drop ingress and stop accepting new business tasks.
+4. Drain in-flight work up to deadline.
+5. Close WebSockets/subscriptions and app executors per policy.
+6. Call `tomcat.stop()`.
+7. In `finally`, attempt `tomcat.destroy()`.
+8. Clean up host resources in dependency order.
+9. Log success/failure, suppressed exceptions, and shutdown duration.
+10. Never reuse a destroyed `Tomcat` object; construct a new instance to restart.
 
-## 23. Checklist production
+## 23. Production Checklist
 
-1. Host xác định rõ một owner của Embedded Tomcat.
-2. Không tạo Tomcat thứ hai vô tình khi Spring Boot/framework đã quản lý.
-3. Có base directory phù hợp, có quyền riêng và được dọn theo policy.
-4. Phân biệt programmatic `addContext` với full-webapp `addWebapp`.
-5. HTTP Connector được tạo bằng `getConnector()` hoặc cấu hình chủ đích.
-6. Bind address/port tương thích network và security requirements.
-7. Không nhầm HTTP Connector port với Server shutdown port.
-8. Dùng shutdown port `-1` cho internal await không mở TCP listener.
-9. Không dùng `-2` nếu main phụ thuộc `await()` để chờ.
-10. Không xem `Thread.interrupt` là lệnh lifecycle stop cho `await(-1)`.
-11. Chọn một cơ chế chờ: Server.await hoặc host event loop/latch.
-12. JVM shutdown hook thực hiện/đợi cleanup, không chỉ countDown main.
-13. Start/stop được serialized, tránh race khi STOPPING/STARTING.
-14. Stop request idempotent, có completion mechanism khi cần.
-15. Stop/destroy được gọi đúng thứ tự, có cleanup ngay cả khi lỗi.
-16. Không reuse object sau `destroy()`.
-17. Readiness khác `start()` và được cập nhật trước drain.
-18. Shutdown deadline thấp hơn orchestrator grace period có margin.
-19. Không stop Tomcat đồng bộ từ HTTP request thread.
-20. HTTP async, streaming và WebSocket có shutdown policy riêng.
-21. App-owned executors, schedulers, JDBC/broker resources được dọn.
-22. Network/DB/async tasks có timeout và cancellation strategy.
-23. Không public unprotected `/shutdown` hoặc shutdown listener.
-24. Có logging/metrics startup, stop errors, latency, in-flight count.
-25. Có test start-request-stop-destroy bằng random port trong CI.
-26. Có test startup failure và stop đồng thời.
-27. Có test SIGTERM khi đang phục vụ và rolling deployment.
-28. Có chính sách temp/work/heapdump/log retention và file permissions.
-29. Không trông đợi hooks chạy với SIGKILL/OOMKilled.
-30. Có runbook phục hồi, giới hạn retry và rollback.
+1. Host clearly defines one owner for Embedded Tomcat.
+2. No accidental second Tomcat created when Spring Boot/framework already manages it.
+3. Proper base directory with dedicated permissions and retention policy.
+4. Distinguished programmatic `addContext` from full-webapp `addWebapp`.
+5. HTTP Connector created via `getConnector()` or explicitly attached.
+6. Bind address/port match network and security requirements.
+7. HTTP Connector port not confused with Server shutdown port.
+8. Shutdown port `-1` used for internal await without opening a TCP listener.
+9. Never use `-2` if `main` relies on `await()` to block.
+10. Never treat `Thread.interrupt` as a lifecycle stop command for `await(-1)`.
+11. Pick one wait mechanism: `Server.await` or host event loop/latch.
+12. JVM shutdown hook executes/awaits cleanup rather than merely counting down `main`.
+13. Start/stop serialized to avoid races between `STOPPING`/`STARTING`.
+14. Stop requests idempotent, with completion synchronization when required.
+15. `stop`/`destroy` called in order, with cleanup even on failure.
+16. Instance never reused after `destroy()`.
+17. Readiness separated from `start()` and flipped false before draining.
+18. Shutdown deadline shorter than orchestrator grace period with safety margin.
+19. Never stop Tomcat synchronously from an HTTP request thread.
+20. Dedicated shutdown policies for HTTP async, streaming, and WebSockets.
+21. App-owned executors, schedulers, and JDBC/broker resources closed cleanly.
+22. Network/DB/async tasks enforce timeouts and cancellation strategies.
+23. No unprotected public `/shutdown` or shutdown socket listener.
+24. Logging/metrics cover startup, stop errors, latency, and in-flight counts.
+25. CI tests verify start–request–stop–destroy using random ports.
+26. Startup failures and concurrent stops tested.
+27. `SIGTERM` under load and rolling deployments tested.
+28. Retention and permissions enforced on temp/work/heapdump/log paths.
+29. Do not expect hooks to run on `SIGKILL`/`OOMKilled`.
+30. Recovery, retry-limit, and rollback runbooks exist.
 
-## 24. Tổng kết
+## 24. Summary
 
-**Khởi động, chờ và dừng container trong tiến trình chủ** là bài toán **lifecycle ownership**, không đơn thuần ba lời gọi API. `Tomcat.start()` khởi động các thành phần; `Server.await()` chờ stop signal theo cấu hình shutdown port. Với `setPort(-1)`, StandardServer chờ nội bộ mà không tạo shutdown TCP listener; với `setPort(-2)`, `await()` trả về ngay. Nếu host đã có event loop/lifecycle riêng, hãy để host quản lý điểm chờ, không block nó bằng `await()`.
+**Starting, awaiting, and stopping the container in the host process** is fundamentally a **lifecycle ownership** problem, not merely three API calls. `Tomcat.start()` initializes components; `Server.await()` waits for a stop signal per the shutdown port configuration. With `setPort(-1)`, `StandardServer` waits internally without opening a shutdown TCP listener; with `setPort(-2)`, `await()` returns immediately. If the host already runs its own event loop/lifecycle, let the host own the wait point rather than blocking it with `await()`.
 
-Một shutdown an toàn chuyển readiness false, ngừng nhận new work, drain có deadline, rồi gọi `stop()` và `destroy()` có error handling. Shutdown hook phải tự thực hiện cleanup hoặc đồng bộ chờ cleanup completion; không thể dựa vào việc chỉ đánh thức main thread rồi hy vọng main luôn được JVM đợi. Khi đã destroy, tạo Tomcat instance mới nếu cần start lại.
+A safe shutdown marks readiness false, stops accepting new work, drains within a deadline, and calls `stop()` and `destroy()` with error handling. Shutdown hooks must perform cleanup directly or synchronously await cleanup completion—never just wake `main` hoping the JVM waits for it. Once destroyed, instantiate a new `Tomcat` object if restarting.
 
-Với production, các yếu tố quan trọng nhất là **một owner, một cơ chế wait rõ ràng, startup/readiness đúng, dừng idempotent, resource cleanup và test được cả startup failure lẫn SIGTERM**. Các nguyên tắc này giúp embedded Tomcat trở thành một phần ổn định của tiến trình Java host.
+For production, the decisive factors are **one owner, one clear wait mechanism, accurate startup/readiness, idempotent stopping, thorough resource cleanup, and testing both startup failures and `SIGTERM`**. Following these principles makes embedded Tomcat a reliable building block inside any host Java process.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Tomcat 11.0.29 — Tomcat API](https://tomcat.apache.org/tomcat-11.0-doc/api/org/apache/catalina/startup/Tomcat.html): `setBaseDir`, `setPort`, `getConnector`, `addContext`, `addWebapp`, `start`, `stop`, `destroy`.
-- [Apache Tomcat 11 — Server API](https://tomcat.apache.org/tomcat-11.0-doc/api/org/apache/catalina/Server.html): `setPort`, `await` và lifecycle.
-- [Apache Tomcat 11 — StandardServer source](https://github.com/apache/tomcat/blob/11.0.x/java/org/apache/catalina/core/StandardServer.java): `await`/`stopAwait`, port `-1`/`-2` và interrupt behavior.
+- [Apache Tomcat 11 — Server API](https://tomcat.apache.org/tomcat-11.0-doc/api/org/apache/catalina/Server.html): `setPort`, `await`, and lifecycle.
+- [Apache Tomcat 11 — StandardServer source](https://github.com/apache/tomcat/blob/11.0.x/java/org/apache/catalina/core/StandardServer.java): `await`/`stopAwait`, ports `-1`/`-2`, and interrupt behavior.
 - [Apache Tomcat 11 — Connector API](https://tomcat.apache.org/tomcat-11.0-doc/api/org/apache/catalina/connector/Connector.html): `pause`, `resume`, `getLocalPort`.
 - [Apache Tomcat 11 — HTTP Connector Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html): bind address, port, connection/timeouts.
-- [Apache Tomcat 11 — Startup Architecture](https://tomcat.apache.org/tomcat-11.0-doc/architecture/startup.html): startup, await và shutdown lifecycle.
-- [Apache Tomcat 11 — Application Developer Guide](https://tomcat.apache.org/tomcat-11.0-doc/appdev/): Java/Jakarta requirements và lifecycle.
-- [Jakarta Servlet Specification 6.1](https://jakarta.ee/specifications/servlet/6.1/): Servlet/Context, listeners và async.
+- [Apache Tomcat 11 — Startup Architecture](https://tomcat.apache.org/tomcat-11.0-doc/architecture/startup.html): startup, await, and shutdown lifecycle.
+- [Apache Tomcat 11 — Application Developer Guide](https://tomcat.apache.org/tomcat-11.0-doc/appdev/): Java/Jakarta requirements and lifecycle.
+- [Jakarta Servlet Specification 6.1](https://jakarta.ee/specifications/servlet/6.1/): Servlet/Context, listeners, and async.
 - [Java SE 17 — Runtime.addShutdownHook](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.html#addShutdownHook(java.lang.Thread)): Java shutdown semantics.
-- [Kubernetes — Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/): Pod termination và grace period.
-- [Kubernetes — Container Lifecycle Hooks](https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/): preStop.
-- [systemd.service Manual](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html): ExecStart, Stop và termination timeouts.
+- [Kubernetes — Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/): Pod termination and grace period.
+- [Kubernetes — Container Lifecycle Hooks](https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/): `preStop`.
+- [systemd.service Manual](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html): `ExecStart`, `Stop`, and termination timeouts.

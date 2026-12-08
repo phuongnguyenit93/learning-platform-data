@@ -1,60 +1,60 @@
-# Thêm, xóa đỉnh hoặc cạnh và giữ nhất quán các chỉ mục
+# Adding and Removing Vertices or Edges While Keeping Indices Consistent
 
-> **Học phần:** COMPUTER_SCIENCE_DATA_STRUCTURES  
-> **Phạm vi:** Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Học bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán.  
-> **Chương:** Biểu diễn đồ thị
+> **Module:** COMPUTER_SCIENCE_DATA_STRUCTURES  
+> **Scope:** Build data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Learn invariants, operations, and time/space complexity to choose the right structure for each problem.  
+> **Chapter:** Graph Representations
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định các chỉ mục cần cập nhật khi thêm hoặc xóa đỉnh/cạnh.
-2. Phát biểu bất biến giữa tập đỉnh, bảng cạnh, adjacency list và endpoint index.
-3. Cài đặt add_vertex, add_edge, remove_edge và remove_vertex.
-4. Xử lý đúng đồ thị có hướng, vô hướng, khuyên và cạnh song song.
-5. Chọn chính sách xóa đỉnh: từ chối khi còn cạnh hoặc xóa dây chuyền các cạnh liên thuộc.
-6. Phân tích chi phí cập nhật với adjacency list và adjacency matrix.
-7. Kiểm tra chỉ mục không có tham chiếu mồ côi hoặc cạnh bị mất.
-8. Thiết kế cập nhật nhất quán khi đồ thị được lưu trong cơ sở dữ liệu hoặc được nhiều tiến trình cùng sửa.
+1. Identify all indices that must be updated when adding or removing vertices/edges.
+2. State invariants linking the vertex set, edge table, adjacency list, and endpoint index.
+3. Implement `add_vertex`, `add_edge`, `remove_edge`, and `remove_vertex`.
+4. Properly handle directed graphs, undirected graphs, self-loops, and parallel edges.
+5. Choose a vertex deletion policy: reject when edges remain or cascade-delete incident edges.
+6. Analyze update costs for adjacency lists and adjacency matrices.
+7. Verify indices contain no orphaned references or lost edges.
+8. Design consistent updates when graphs are stored in databases or mutated concurrently.
 
-## 1. Vì sao cập nhật đồ thị dễ làm dữ liệu mất nhất quán?
+## 1. Why Do Graph Updates Easily Break Data Consistency?
 
-Một đồ thị trong ứng dụng thường không chỉ có một cấu trúc dữ liệu. Ta có thể lưu:
+A graph in an application rarely lives in just one data structure. You may maintain:
 
-- Bảng đỉnh để tra cứu đối tượng theo ID.
-- Bảng cạnh để tra cứu từng quan hệ theo edge ID.
-- Adjacency list để lấy các láng giềng của một đỉnh nhanh.
-- Chỉ mục theo cặp đầu mút để kiểm tra cạnh trùng.
-- Bảng phụ để tra cứu theo loại cạnh, trọng số hoặc thuộc tính.
+- A vertex table to look up objects by ID.
+- An edge table to look up individual relationships by edge ID.
+- An adjacency list to fetch a vertex's neighbors quickly.
+- An endpoint-pair index to check for duplicate edges.
+- Auxiliary tables to query by edge type, weight, or attributes.
 
-Các cấu trúc này là nhiều cách nhìn vào **cùng một đồ thị**. Khi thêm hoặc xóa một cạnh, mọi chỉ mục liên quan phải phản ánh cùng một thay đổi.
+These structures are multiple views into **the exact same graph**. When an edge is added or deleted, every related index must reflect that exact change.
 
-Ví dụ, nếu xóa cạnh edge-17 khỏi bảng cạnh nhưng quên xóa nó khỏi adjacency list, truy vấn láng giềng vẫn nhìn thấy một cạnh không còn tồn tại. Đây là **tham chiếu mồ côi (dangling/stale reference)**.
+For instance, if `edge-17` is deleted from the edge table while forgetting to delete it from the adjacency list, neighbor queries still see an edge that no longer exists. This is a **dangling/stale reference**.
 
-Nếu xóa một đỉnh nhưng để các cạnh của nó trong bảng cạnh, đồ thị chứa đầu mút không hợp lệ. Nếu xóa cạnh khỏi adjacency list nhưng không xóa khỏi endpoint index, lần thêm lại cạnh có thể bị báo trùng sai.
+If a vertex is deleted while leaving its edges in the edge table, the graph holds invalid endpoints. If an edge is deleted from the adjacency list without removing it from the endpoint index, re-adding that edge may be falsely rejected as a duplicate.
 
-Vấn đề cốt lõi của bài này là: **mỗi thao tác cập nhật phải giữ tất cả biểu diễn đồng bộ với một tập bất biến rõ ràng**.
+The core lesson here is: **every update operation must keep all representations synchronized under an explicit set of invariants**.
 
-## 2. Những cấu trúc dữ liệu thường được duy trì
+## 2. Commonly Maintained Data Structures
 
-Xét một đồ thị có hướng với các đỉnh A, B, C và hai cung:
+Consider a directed graph with vertices A, B, C and two arcs:
 
 ~~~text
 A ----> B
 B ----> C
 ~~~
 
-Một implementation có thể duy trì:
+An implementation may maintain:
 
-| Cấu trúc | Mục đích |
+| Structure | Purpose |
 | --- | --- |
-| vertices | ID đỉnh → dữ liệu đỉnh |
-| edges | Edge ID → dữ liệu cạnh/cung |
-| out_adj | Đỉnh nguồn → các đỉnh đích và edge ID |
-| in_adj | Đỉnh đích → các đỉnh nguồn và edge ID |
-| endpoint_index | Cặp đầu mút → các edge ID tương ứng |
+| `vertices` | Vertex ID → vertex data |
+| `edges` | Edge ID → edge/arc data |
+| `out_adj` | Source vertex → target vertices and edge IDs |
+| `in_adj` | Target vertex → source vertices and edge IDs |
+| `endpoint_index` | Endpoint pair → matching edge IDs |
 
-Ví dụ:
+Example:
 
 ~~~text
 vertices = {A, B, C}
@@ -74,7 +74,7 @@ in_adj:
   C -> {B: {e2}}
 ~~~
 
-Với đồ thị vô hướng, adjacency list thường lưu quan hệ ở cả hai đầu:
+For undirected graphs, the adjacency list typically stores relationships at both ends:
 
 ~~~text
 A ----- B
@@ -83,46 +83,46 @@ adj[A] = {B: {e1}}
 adj[B] = {A: {e1}}
 ~~~
 
-Nếu có cạnh song song, mỗi cặp láng giềng ánh xạ tới một tập edge ID thay vì chỉ một ID.
+When parallel edges exist, each neighbor maps to a set of edge IDs rather than a single ID.
 
-## 3. Các bất biến cần giữ
+## 3. Invariants to Preserve
 
-Trước khi viết thao tác add/remove, hãy xác định những điều luôn phải đúng.
+Before writing add/remove operations, define what must always hold true.
 
-### 3.1. Bất biến về đỉnh
+### 3.1. Vertex Invariants
 
-1. Mỗi vertex ID xuất hiện tối đa một lần trong vertices.
-2. Mỗi đỉnh có đúng một vùng adjacency tương ứng.
-3. Không có adjacency entry cho một đỉnh không tồn tại.
+1. Each vertex ID appears at most once in `vertices`.
+2. Each vertex has exactly one corresponding adjacency bucket area.
+3. No adjacency entry exists for a non-existent vertex.
 
-### 3.2. Bất biến về cạnh
+### 3.2. Edge Invariants
 
-1. Mỗi edge ID là duy nhất trong edges.
-2. Hai đầu mút của mọi cạnh đều tồn tại trong vertices.
-3. Mỗi cạnh trong bảng cạnh xuất hiện trong đúng các adjacency index mà mô hình yêu cầu.
-4. Không có edge ID mồ côi trong adjacency list.
-5. endpoint_index chỉ chứa edge ID đang tồn tại và khớp với đầu mút của cạnh đó.
+1. Each edge ID is unique within `edges`.
+2. Both endpoints of every edge exist in `vertices`.
+3. Each edge in the edge table appears in every adjacency index required by the model.
+4. No orphaned edge IDs exist in adjacency lists.
+5. `endpoint_index` contains only existing edge IDs and matches each edge's endpoints.
 
-### 3.3. Bất biến theo loại đồ thị
+### 3.3. Graph-Type Invariants
 
-- **Có hướng:** cung u → v nằm trong out_adj[u][v] và in_adj[v][u].
-- **Vô hướng:** cạnh {u, v} nằm trong adjacency của cả u và v; hai phía phải đối xứng.
-- **Đồ thị đơn:** không có hai cạnh cùng cặp đầu mút theo quy ước hướng/vô hướng.
-- **Đồ thị cho phép khuyên:** cạnh u–u phải được xử lý nhất quán; không thêm/xóa hai lần cùng một entry chỉ vì hai đầu mút trùng nhau.
-- **Đa đồ thị:** nhiều edge ID có thể cùng nằm trong bucket của một cặp đầu mút.
+- **Directed:** arc u → v lives in `out_adj[u][v]` and `in_adj[v][u]`.
+- **Undirected:** edge {u, v} lives in the adjacency of both u and v; both sides must be symmetric.
+- **Simple graph:** no two edges share the same endpoint pair under directed/undirected conventions.
+- **Self-loop-allowing graph:** edge u–u must be handled consistently; never add/remove the same entry twice just because both endpoints coincide.
+- **Multigraph:** multiple edge IDs can coexist in one endpoint-pair bucket.
 
-### 3.4. Bất biến về định danh
+### 3.4. Identity Invariants
 
-ID của đỉnh/cạnh là danh tính ổn định. Đổi label hoặc trọng số không đồng nghĩa tạo đối tượng mới. Khi xóa rồi thêm lại một đối tượng, chính sách ID cần quy định rõ có tái sử dụng ID cũ hay cấp ID mới.
+Vertex/edge IDs represent stable identity. Changing a label or weight does not create a new object. When an object is deleted and later re-added, ID policy must specify whether old IDs can be reused or new IDs are issued.
 
-## 4. Thêm đỉnh: add_vertex
+## 4. Adding a Vertex: `add_vertex`
 
-Thêm đỉnh thường là thao tác đơn giản:
+Adding a vertex is typically straightforward:
 
-1. Kiểm tra ID chưa tồn tại.
-2. Thêm dữ liệu đỉnh vào bảng vertices.
-3. Tạo adjacency bucket rỗng cho đỉnh.
-4. Nếu có chỉ mục khác theo loại/trạng thái, khởi tạo các entry tương ứng.
+1. Verify the ID does not already exist.
+2. Insert vertex data into `vertices`.
+3. Create empty adjacency buckets for the vertex.
+4. Initialize corresponding entries in any auxiliary type/status indices.
 
 ~~~python
 def add_vertex(vertex):
@@ -134,62 +134,62 @@ def add_vertex(vertex):
     in_adj[vertex.id] = {}
 ~~~
 
-Với đồ thị vô hướng chỉ dùng một adj, thay hai dòng cuối bằng adj[vertex.id] = {}.
+For an undirected graph using a single `adj`, replace the last two lines with `adj[vertex.id] = {}`.
 
-### 4.1. Vì sao không tự động ghi đè đỉnh trùng ID?
+### 4.1. Why Not Automatically Overwrite Duplicate Vertex IDs?
 
-Nếu add_vertex ghi đè một đỉnh đang tồn tại, các cạnh cũ có thể vẫn tham chiếu ID đó nhưng nay lại trỏ tới đối tượng khác. Điều này làm thay đổi ngữ nghĩa cạnh mà không có thao tác cập nhật rõ ràng.
+If `add_vertex` overwrites an existing vertex, old edges continue referencing that ID while now pointing to a different object. That silently alters edge semantics without an explicit update operation.
 
-API an toàn thường từ chối ID trùng. Nếu cần cập nhật label/attributes, cung cấp thao tác update_vertex riêng và chỉ sửa thuộc tính được phép thay đổi.
+Safe APIs usually reject duplicate IDs. If labels/attributes need updating, provide a dedicated `update_vertex` operation modifying only permitted attributes.
 
-### 4.2. Thêm đỉnh vào adjacency matrix
+### 4.2. Adding a Vertex to an Adjacency Matrix
 
-Với ma trận kề, thêm đỉnh thường cần thêm một hàng và một cột. Nếu dùng mảng hai chiều thông thường, việc cấp phát/copy có thể tốn O(V²). Nếu dùng ma trận động hoặc cấu trúc lưu thưa, chi phí khác nhau.
+In an adjacency matrix, adding a vertex generally requires adding a new row and column. With ordinary 2D arrays, reallocation/copying can cost O(V²). Dynamic matrices or sparse storage have different costs.
 
-## 5. Thêm cạnh/cung: add_edge
+## 5. Adding an Edge/Arc: `add_edge`
 
-Một thao tác thêm cạnh cần xác thực trước khi thay đổi dữ liệu:
+An edge insertion operation must validate preconditions before mutating any data:
 
-1. Edge ID chưa được dùng.
-2. Source và target đều tồn tại.
-3. Khuyên có được phép không?
-4. Cạnh song song có được phép không?
-5. Nếu đồ thị đơn, endpoint key chưa tồn tại.
-6. Trọng số và thuộc tính có hợp lệ theo hợp đồng không?
+1. Edge ID is not already in use.
+2. Source and target both exist.
+3. Are self-loops permitted?
+4. Are parallel edges permitted?
+5. If simple graph, endpoint key does not yet exist.
+6. Are weight and attributes valid per the contract?
 
-Sau khi xác thực:
+After validation:
 
-- Thêm edge vào bảng edges.
-- Thêm edge ID vào adjacency index.
-- Thêm edge ID vào endpoint index.
+- Add edge to `edges`.
+- Add edge ID to adjacency indices.
+- Add edge ID to `endpoint_index`.
 
-Các bước này tạo thành **một thao tác logic**. Không để truy vấn khác nhìn thấy trạng thái chỉ mới cập nhật một nửa.
+These steps form **one logical operation**. Never let other queries observe a half-updated state.
 
-### 5.1. Endpoint key cho đồ thị có hướng và vô hướng
+### 5.1. Endpoint Keys for Directed and Undirected Graphs
 
-Với cung có hướng:
+For directed arcs:
 
 ~~~text
 key(u -> v) = (u, v)
 ~~~
 
-Đổi thứ tự đầu mút tạo quan hệ khác:
+Swapping endpoints produces a different relationship:
 
 ~~~text
 (u, v) != (v, u)
 ~~~
 
-Với cạnh vô hướng:
+For undirected edges:
 
 ~~~text
 key({u, v}) = frozenset({u, v})
 ~~~
 
-frozenset biểu diễn cặp không có thứ tự mà không cần so sánh/sắp xếp ID. Với khuyên, frozenset({u, u}) tương đương frozenset({u}); vì thế khuyên được nhận diện nhất quán.
+`frozenset` represents an unordered pair without needing to compare or sort IDs. For self-loops, `frozenset({u, u})` equals `frozenset({u})`, so self-loops are identified consistently.
 
-### 5.2. Thêm cạnh vô hướng
+### 5.2. Adding an Undirected Edge
 
-Với cạnh e = {u, v}:
+For edge e = {u, v}:
 
 ~~~text
 edges[eid] = (u, v)
@@ -198,11 +198,11 @@ adj[v][u].add(eid)
 endpoint_index[key({u,v})].add(eid)
 ~~~
 
-Nếu u == v, chỉ cập nhật adj[u][u] một lần. Không được thêm cùng edge ID hai lần vào bucket của chính nó.
+If `u == v`, update `adj[u][u]` only once. Do not add the same edge ID twice into its own bucket.
 
-### 5.3. Thêm cung có hướng
+### 5.3. Adding a Directed Arc
 
-Với cung e = (u, v):
+For arc e = (u, v):
 
 ~~~text
 edges[eid] = (u, v)
@@ -211,50 +211,50 @@ in_adj[v][u].add(eid)
 endpoint_index[(u,v)].add(eid)
 ~~~
 
-Không thêm cung vào out_adj[v][u] trừ khi ứng dụng thực sự có cung ngược riêng.
+Never add the arc to `out_adj[v][u]` unless the application genuinely has a separate reverse arc.
 
-## 6. Xóa cạnh/cung: remove_edge
+## 6. Removing an Edge/Arc: `remove_edge`
 
-Xóa cạnh theo edge ID là cách rõ ràng nhất, đặc biệt khi đồ thị cho phép cạnh song song.
+Deleting by edge ID is the cleanest approach, especially when parallel edges are allowed.
 
-Quy trình:
+Procedure:
 
-1. Tìm edge trong bảng edges; nếu không tồn tại, trả False hoặc báo lỗi theo hợp đồng.
-2. Đọc source, target và endpoint key từ chính bản ghi cạnh.
-3. Xóa edge ID khỏi bảng edges.
-4. Xóa edge ID khỏi các adjacency bucket tương ứng.
-5. Nếu bucket rỗng, xóa luôn entry láng giềng.
-6. Xóa edge ID khỏi endpoint index; nếu bucket rỗng, xóa endpoint key.
+1. Look up edge in `edges`; if absent, return `False` or raise an error per contract.
+2. Read `source`, `target`, and endpoint key from the edge record itself.
+3. Remove edge ID from `edges`.
+4. Remove edge ID from matching adjacency buckets.
+5. If a bucket becomes empty, delete the neighbor entry as well.
+6. Remove edge ID from `endpoint_index`; if its bucket becomes empty, delete the endpoint key.
 
 ~~~text
 remove_edge(eid):
     edge = edges[eid]
-    lấy u, v từ edge
-    xóa eid khỏi edges
-    xóa eid khỏi adjacency của u và v
-    xóa eid khỏi endpoint_index
+    read u, v from edge
+    delete eid from edges
+    delete eid from adjacency of u and v
+    delete eid from endpoint_index
 ~~~
 
-### 6.1. Vì sao phải lấy đầu mút từ edge table?
+### 6.1. Why Read Endpoints from the Edge Table?
 
-Không nên yêu cầu caller truyền lại u và v để xóa. Caller có thể truyền nhầm đầu mút, khiến edge ID bị xóa khỏi bảng cạnh nhưng vẫn còn trong adjacency bucket khác. Bảng cạnh là nguồn dữ liệu chuẩn cho đầu mút của edge ID.
+Avoid requiring callers to pass `u` and `v` for deletion. Callers might pass wrong endpoints, causing the edge ID to be deleted from the edge table while remaining stuck in another adjacency bucket. The edge table is the canonical source for an edge ID's endpoints.
 
-### 6.2. Xóa một cạnh trong đa đồ thị
+### 6.2. Deleting One Edge in a Multigraph
 
-Giả sử có:
+Suppose we have:
 
 ~~~text
 e1: A ----- B
 e2: A ===== B
 ~~~
 
-Xóa e1 chỉ bỏ ID e1 khỏi bucket A–B. Bucket vẫn phải tồn tại vì e2 còn hiệu lực.
+Deleting `e1` removes only ID `e1` from the A–B bucket. The bucket must remain because `e2` is still active.
 
-Chỉ khi bucket không còn edge ID nào mới xóa entry láng giềng và endpoint key.
+Only when no edge IDs remain in the bucket should the neighbor entry and endpoint key be deleted.
 
-### 6.3. Xóa khuyên
+### 6.3. Deleting a Self-Loop
 
-Với khuyên e = (u, u) hoặc {u, u}, source và target trùng nhau. Code xóa phải tránh xử lý cùng adjacency bucket hai lần theo cách gây lỗi.
+For a self-loop `e = (u, u)` or `{u, u}`, source and target coincide. Deletion code must avoid processing the same adjacency bucket twice in a way that causes errors.
 
 ~~~python
 if u == v:
@@ -264,13 +264,13 @@ else:
     remove_from_bucket(v, u, edge_id)
 ~~~
 
-Trong đồ thị có hướng, khuyên vẫn xuất hiện trong out_adj[u][u] và in_adj[u][u], vì đây là hai chỉ mục khác nhau.
+In a directed graph, a self-loop still appears in both `out_adj[u][u]` and `in_adj[u][u]`, because these are two separate indices.
 
-## 7. Xóa đỉnh: remove_vertex
+## 7. Removing a Vertex: `remove_vertex`
 
-Xóa một đỉnh phức tạp hơn vì đỉnh có thể là đầu mút của nhiều cạnh/cung.
+Deleting a vertex is more involved because the vertex may be an endpoint of many edges/arcs.
 
-Giả sử:
+Suppose:
 
 ~~~text
 A ----- B -----> C
@@ -279,76 +279,76 @@ A ----- B -----> C
         D
 ~~~
 
-Nếu xóa B, phải xử lý các cạnh A–B, B→C và B→D. Nếu chỉ xóa B khỏi vertices, các cạnh sẽ trỏ tới đỉnh không còn tồn tại.
+If B is deleted, edges A–B, B→C, and B→D must be handled. Simply deleting B from `vertices` leaves edges pointing to a deleted vertex.
 
-Có hai chính sách API phổ biến:
+There are two common API policies:
 
-### 7.1. Chính sách RESTRICT: từ chối nếu còn cạnh liên thuộc
+### 7.1. RESTRICT Policy: Reject If Incident Edges Remain
 
-remove_vertex(v) chỉ thành công khi v không còn cạnh/cung đi vào hoặc đi ra.
+`remove_vertex(v)` succeeds only when v has no incoming or outgoing edges/arcs.
 
-Ưu điểm:
+Advantages:
 
-- Không vô tình xóa dữ liệu quan hệ.
-- Caller phải chủ động xử lý cạnh trước.
-- Phù hợp khi cạnh có ý nghĩa nghiệp vụ độc lập.
+- Prevents accidental loss of relationship data.
+- Callers must explicitly handle edges first.
+- Fits when edges hold independent business meaning.
 
-Nhược điểm:
+Disadvantages:
 
-- Caller cần truy vấn và xóa cạnh liên thuộc trước.
-- Có thể phải thực hiện nhiều request/transaction.
+- Callers must query and delete incident edges beforehand.
+- May require multiple requests/transactions.
 
-### 7.2. Chính sách CASCADE: xóa tất cả cạnh liên thuộc
+### 7.2. CASCADE Policy: Delete All Incident Edges
 
-Khi xóa v, hệ thống tự xóa mọi cạnh có v là source hoặc target, sau đó mới xóa vertex.
+When deleting v, the system automatically deletes every edge having v as source or target, and only then deletes the vertex.
 
-Ưu điểm:
+Advantages:
 
-- Không để lại cạnh tham chiếu tới đỉnh đã xóa.
-- API gọn cho mô hình mà cạnh chỉ tồn tại khi hai đầu mút tồn tại.
+- Leaves no edges referencing deleted vertices.
+- Concise API for models where edges exist only while both endpoints exist.
 
-Nhược điểm:
+Disadvantages:
 
-- Một thao tác xóa đỉnh có thể xóa rất nhiều cạnh.
-- Cần ghi nhận hoặc xác nhận tác động dây chuyền nếu dữ liệu quan hệ có giá trị độc lập.
+- Deleting one vertex can delete vast numbers of edges.
+- Cascading impact should be logged or confirmed if relationship data has independent value.
 
-Không có chính sách đúng cho mọi ứng dụng. Hợp đồng cần nêu rõ.
+No single policy fits every application. The contract must state it clearly.
 
-### 7.3. Xác định tập cạnh liên thuộc
+### 7.3. Identifying the Incident Edge Set
 
-Với đồ thị vô hướng, lấy tất cả edge ID trong adjacency của v.
+For undirected graphs, collect all edge IDs in v's adjacency.
 
-Với đồ thị có hướng, lấy hợp của:
+For directed graphs, take the union of:
 
-- Các edge ID trong out_adj[v] (cạnh đi ra).
-- Các edge ID trong in_adj[v] (cạnh đi vào).
+- Edge IDs in `out_adj[v]` (outgoing edges).
+- Edge IDs in `in_adj[v]` (incoming edges).
 
-Dùng **set** để hợp nhất vì khuyên tại v xuất hiện trong cả out và in index nhưng chỉ là một cạnh.
+Use a **set** for the union because a self-loop at v appears in both `out` and `in` indices yet is a single edge.
 
-### 7.4. Thứ tự xóa
+### 7.4. Deletion Order
 
-Với CASCADE:
+With CASCADE:
 
-1. Xác thực vertex tồn tại.
-2. Thu thập snapshot các edge ID liên thuộc.
-3. Gọi remove_edge cho từng ID.
-4. Xóa adjacency bucket của v.
-5. Xóa vertex khỏi bảng vertices.
+1. Validate that the vertex exists.
+2. Collect a snapshot of incident edge IDs.
+3. Call `remove_edge` for each ID.
+4. Delete v's adjacency buckets.
+5. Delete the vertex from `vertices`.
 
-Không xóa vertex trước rồi mới tìm cạnh, vì lúc đó các chỉ mục có thể không còn đủ thông tin để tìm và dọn cạnh.
+Never delete the vertex before finding its edges, because indices may then lack enough information to locate and clean up edges.
 
-## 8. Cài đặt nhất quán bằng adjacency index và edge table
+## 8. Consistent Implementation Using Adjacency Indices and Edge Table
 
-Phần này xây dựng một đồ thị dùng:
+This section implements a graph using:
 
-- Bảng đỉnh và bảng cạnh.
-- Với đồ thị có hướng: out adjacency và in adjacency.
-- Với đồ thị vô hướng: adjacency đối xứng.
-- Endpoint index để tìm các cạnh theo cặp đầu mút.
+- A vertex table and an edge table.
+- For directed graphs: out-adjacency and in-adjacency.
+- For undirected graphs: symmetric adjacency.
+- An endpoint index to look up edges by endpoint pair.
 
-Mỗi bucket adjacency ánh xạ một láng giềng tới **tập edge ID**. Vì vậy, cùng một cặp đỉnh có thể có nhiều cạnh khi allow_parallel được bật.
+Each adjacency bucket maps a neighbor to a **set of edge IDs**. Hence, the same vertex pair can hold multiple edges when `allow_parallel` is enabled.
 
-### 8.1. Kiểu dữ liệu cạnh
+### 8.1. Edge Data Type
 
 ~~~python
 from dataclasses import dataclass, field
@@ -363,9 +363,9 @@ class Edge:
     attributes: dict = field(default_factory=dict)
 ~~~
 
-Edge ID xác định cạnh; source/target xác định hai đầu mút; weight và attributes là dữ liệu có thể thay đổi theo nghiệp vụ.
+Edge ID identifies the edge; `source`/`target` identify the two endpoints; `weight` and `attributes` hold mutable domain data.
 
-### 8.2. Graph hỗ trợ add/remove
+### 8.2. Graph Supporting Add/Remove
 
 ~~~python
 class Graph:
@@ -426,7 +426,7 @@ class Graph:
         weight=None,
         **attributes,
     ):
-        # Xác thực mọi điều kiện trước khi ghi vào bất kỳ chỉ mục nào.
+        # Validate all preconditions before writing to any index.
         if edge_id in self.edges:
             raise ValueError("duplicate edge id")
         if source not in self.vertices:
@@ -449,7 +449,7 @@ class Graph:
             attributes=dict(attributes),
         )
 
-        # Sau khi xác thực, cập nhật các biểu diễn như một thao tác logic.
+        # After validation, update representations as one logical operation.
         self.edges[edge_id] = edge
 
         if self.directed:
@@ -532,7 +532,7 @@ class Graph:
         if policy == "restrict" and incident:
             raise ValueError("vertex still has incident edges")
 
-        # Dùng snapshot vì remove_edge sẽ thay đổi adjacency đang duyệt.
+        # Use a snapshot because remove_edge mutates the adjacency being iterated.
         for edge_id in list(incident):
             self.remove_edge(edge_id)
 
@@ -550,7 +550,7 @@ class Graph:
             raise KeyError("unknown vertex id")
 
         if self.directed:
-            # Với đồ thị có hướng, neighbors trả về successors.
+            # For directed graphs, neighbors returns successors.
             return set(self.out_adj[vertex_id])
         return set(self.adj[vertex_id])
 
@@ -578,31 +578,31 @@ class Graph:
         )
 ~~~
 
-### 8.3. Vì sao xóa đỉnh phải dùng snapshot?
+### 8.3. Why Must Vertex Deletion Use a Snapshot?
 
-remove_vertex lấy tập edge ID liên thuộc trước. Sau đó mỗi lần remove_edge lại xóa phần tử khỏi adjacency bucket. Nếu duyệt trực tiếp bucket đang bị sửa, ta có thể bỏ sót cạnh hoặc gặp lỗi iterator.
+`remove_vertex` collects the set of incident edge IDs first. Then each `remove_edge` call deletes entries from adjacency buckets. Iterating directly over a bucket being mutated can skip edges or raise iterator errors.
 
-Snapshot bằng set còn giúp một khuyên trong đồ thị có hướng chỉ bị xử lý một lần dù nó xuất hiện trong cả out_adj và in_adj.
+Snapshotting into a set also ensures a directed self-loop is processed once even though it appears in both `out_adj` and `in_adj`.
 
-### 8.4. Vì sao endpoint index dùng frozenset cho cạnh vô hướng?
+### 8.4. Why Does Endpoint Index Use `frozenset` for Undirected Edges?
 
-Với ID đỉnh là chuỗi, số nguyên hoặc UUID, không phải lúc nào cũng có một phép so sánh tự nhiên để sắp xếp hai ID. frozenset cho phép biểu diễn cặp không có thứ tự:
+When vertex IDs are strings, integers, or UUIDs, there is not always a natural comparison order to sort two IDs. `frozenset` represents an unordered pair cleanly:
 
 ~~~python
 assert frozenset(("A", "B")) == frozenset(("B", "A"))
 ~~~
 
-Với đồ thị có hướng, endpoint key là tuple nên A → B và B → A vẫn khác nhau.
+For directed graphs, endpoint keys are tuples so A → B and B → A stay distinct.
 
-## 9. Kiểm tra toàn bộ bất biến sau cập nhật
+## 9. Checking All Invariants After Updates
 
-Một validator nên dựng lại các chỉ mục kỳ vọng từ bảng cạnh rồi so sánh với chỉ mục đang lưu. Như vậy có thể phát hiện cả:
+A validator should rebuild expected indices from the edge table and compare against stored indices. This catches:
 
-- Cạnh thiếu trong adjacency.
-- Edge ID mồ côi trong adjacency.
-- Endpoint index trỏ tới cạnh đã xóa.
-- Cạnh có đầu mút không còn tồn tại.
-- Adjacency vô hướng không đối xứng.
+- Missing edges in adjacency.
+- Orphaned edge IDs in adjacency.
+- Endpoint index entries pointing to deleted edges.
+- Edges whose endpoints no longer exist.
+- Asymmetric undirected adjacency.
 
 ~~~python
 def validate_graph(graph):
@@ -661,13 +661,13 @@ def validate_graph(graph):
     return True
 ~~~
 
-Validator chạy O(V + E) theo số đỉnh, cạnh và bucket được duyệt, cộng chi phí hash key. Không nên gọi sau mọi thao tác trong production nếu chi phí này không phù hợp; nó rất hữu ích trong test, debug và kiểm tra dữ liệu nhập.
+The validator runs in O(V + E) in terms of vertices, edges, and buckets inspected, plus hash key overhead. Avoid calling it after every production operation if that cost is prohibitive; it is invaluable in tests, debugging, and input validation.
 
-## 10. Kiểm thử thêm và xóa trên các loại đồ thị
+## 10. Testing Additions and Removals Across Graph Types
 
-Các test nên kiểm tra không chỉ kết quả trả về mà cả mọi chỉ mục sau mỗi thao tác.
+Tests should check not only return values but also all indices after every operation.
 
-### 10.1. Đồ thị vô hướng đơn
+### 10.1. Simple Undirected Graph
 
 ~~~python
 g = Graph(directed=False)
@@ -691,9 +691,9 @@ assert g.edges_between("A", "B") == set()
 assert validate_graph(g)
 ~~~
 
-Với cạnh vô hướng, truy vấn endpoint theo A–B và B–A phải trả cùng tập edge ID.
+For undirected edges, querying endpoints by A–B and B–A must return the same set of edge IDs.
 
-### 10.2. Đồ thị có hướng
+### 10.2. Directed Graph
 
 ~~~python
 g = Graph(directed=True)
@@ -716,9 +716,9 @@ assert g.edges_between("B", "A") == {"ba"}
 assert validate_graph(g)
 ~~~
 
-Hai cung ngược chiều là hai edge ID riêng. Xóa một cung không được xóa cung còn lại.
+Two opposite arcs have two separate edge IDs. Deleting one arc must not delete the other.
 
-### 10.3. Cạnh song song
+### 10.3. Parallel Edges
 
 ~~~python
 g = Graph(allow_parallel=True)
@@ -737,9 +737,9 @@ assert g.neighbors("A") == {"B"}
 assert validate_graph(g)
 ~~~
 
-Bucket láng giềng chỉ biến mất khi cạnh cuối cùng giữa A và B được xóa.
+The neighbor bucket disappears only when the last edge between A and B is removed.
 
-### 10.4. Khuyên
+### 10.4. Self-Loops
 
 ~~~python
 g = Graph(allow_self_loops=True)
@@ -755,9 +755,9 @@ assert g.neighbors("A") == set()
 assert validate_graph(g)
 ~~~
 
-Trong đồ thị vô hướng, adjacency của A chỉ lưu edge ID của khuyên một lần để tránh xóa hai lần. Nếu tính degree, phải áp dụng quy ước khuyên đóng góp hai.
+In an undirected graph, A's adjacency stores the self-loop edge ID once to avoid deleting twice. When computing degree, apply the convention that a self-loop contributes two.
 
-### 10.5. Xóa đỉnh theo hai chính sách
+### 10.5. Deleting a Vertex Under Both Policies
 
 ~~~python
 g = Graph(directed=True)
@@ -783,37 +783,37 @@ assert g.predecessors("C") == set()
 assert validate_graph(g)
 ~~~
 
-RESTRICT thất bại mà không thay đổi graph. CASCADE xóa mọi cạnh liên thuộc rồi mới xóa đỉnh.
+RESTRICT fails without altering the graph. CASCADE deletes all incident edges before deleting the vertex.
 
-## 11. Adjacency list và adjacency matrix khi cập nhật
+## 11. Adjacency Lists vs. Adjacency Matrices on Updates
 
-Hai cách biểu diễn có chi phí cập nhật khác nhau.
+Both representations carry different update costs.
 
-### 11.1. Adjacency list
+### 11.1. Adjacency List
 
-Mỗi đỉnh lưu các láng giềng và cạnh liên thuộc:
+Each vertex stores its neighbors and incident edges:
 
 ~~~text
 adj[u] = {v1: {e1, e2}, v2: {e3}}
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Bộ nhớ O(V + E).
-- Duyệt láng giềng của u tốn O(deg(u)) (hoặc O(out-degree) với graph có hướng).
-- Thêm cạnh thường O(1) trung bình nếu dùng hash map/set.
-- Xóa cạnh O(1) trung bình nếu đã biết edge ID và bucket là set.
-- Xóa đỉnh có thể duyệt đúng các cạnh liên thuộc thay vì quét mọi cặp đỉnh.
+- O(V + E) memory.
+- Iterating neighbors of u takes O(deg(u)) (or O(out-degree) for directed graphs).
+- Adding an edge is typically O(1) average when using hash maps/sets.
+- Deleting an edge is O(1) average when the edge ID is known and buckets are sets.
+- Deleting a vertex can touch only incident edges instead of scanning all vertex pairs.
 
-Nhược điểm:
+Disadvantages:
 
-- Kiểm tra có cạnh giữa u và v cần tra cứu map hoặc endpoint index.
-- Nếu dùng list thuần và phải tìm/xóa một phần tử, có thể tốn O(deg(u)).
-- Cần đồng bộ nhiều bucket trong đồ thị vô hướng hoặc có hướng.
+- Checking whether an edge exists between u and v requires map or endpoint-index lookup.
+- With plain lists requiring search/delete of an element, it can take O(deg(u)).
+- Multiple buckets must be synchronized in undirected or directed graphs.
 
-### 11.2. Adjacency matrix
+### 11.2. Adjacency Matrix
 
-Ma trận kề dùng ô A[u][v] để biểu diễn có cạnh/cung hay không, hoặc lưu trọng số:
+An adjacency matrix uses `A[u][v]` to denote edge/arc presence or store weights:
 
 ~~~text
       A  B  C
@@ -822,72 +822,72 @@ B     1  0  1
 C     0  1  0
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Kiểm tra có cạnh giữa hai đỉnh O(1).
-- Thêm/xóa cạnh đơn giản O(1) nếu chỉ đổi ô và ma trận đã cấp phát.
-- Phù hợp đồ thị dày, số đỉnh cố định.
+- O(1) edge check between two vertices.
+- Simple O(1) edge add/remove when updating a cell in an already-allocated matrix.
+- Fits dense graphs with fixed vertex sets.
 
-Nhược điểm:
+Disadvantages:
 
-- Bộ nhớ O(V²), kể cả khi đồ thị rất thưa.
-- Thêm đỉnh cần mở rộng cả hàng và cột.
-- Xóa đỉnh thường cần xóa hàng/cột và cập nhật mapping ID → index, có thể O(V²).
-- Một ô boolean/weight không biểu diễn được nhiều cạnh song song; cần lưu danh sách cạnh hoặc map trong mỗi ô.
+- O(V²) space, even when the graph is very sparse.
+- Adding a vertex requires growing both rows and columns.
+- Deleting a vertex typically removes a row/column and updates ID → index mappings, potentially O(V²).
+- A single boolean/weight cell cannot represent parallel edges; each cell must store an edge list or map.
 
-### 11.3. So sánh chi phí cập nhật
+### 11.3. Comparing Update Costs
 
-Gọi V là số đỉnh, E là số cạnh và d(v) là số cạnh liên thuộc với v:
+Let V be vertex count, E be edge count, and d(v) be the number of edges incident to v:
 
-| Thao tác | Adjacency list + edge ID | Adjacency matrix |
+| Operation | Adjacency list + edge IDs | Adjacency matrix |
 | --- | --- | --- |
-| Thêm đỉnh | O(1) trung bình để tạo bucket | O(V²) nếu cấp phát ma trận mới |
-| Thêm cạnh | O(1) trung bình | O(1) nếu hai index đã có |
-| Kiểm tra cạnh u–v | O(1) trung bình nếu có endpoint index; nếu không, phụ thuộc bậc | O(1) |
-| Xóa cạnh theo edge ID | O(1) trung bình với bucket set và các index | O(1) nếu không có cạnh song song và biết hai index |
-| Xóa đỉnh | O(d(v)) trung bình khi có index cạnh liên thuộc | O(V²) khi compact hàng/cột |
-| Bộ nhớ | O(V + E) | O(V²) |
+| Add vertex | Average O(1) to create buckets | O(V²) if allocating a new matrix |
+| Add edge | Average O(1) | O(1) if both indices exist |
+| Check edge u–v | Average O(1) with endpoint index; otherwise degree-dependent | O(1) |
+| Remove edge by edge ID | Average O(1) with bucket sets and indices | O(1) if no parallel edges and both indices known |
+| Remove vertex | Average O(d(v)) with incident-edge index | O(V²) when compacting rows/columns |
+| Space | O(V + E) | O(V²) |
 
-Các cận O(1) của hash map/set là trung bình/khấu hao theo mô hình băm thông thường. Nếu dùng list để lưu adjacency, chi phí xóa một edge ID cần tìm phần tử trong list.
+Hash map/set O(1) bounds are average/amortized under standard hashing models. If lists are used for adjacency, deleting an edge ID requires searching for the element in the list.
 
-### 11.4. Xóa đỉnh trong ma trận và vấn đề index
+### 11.4. Deleting Vertices in a Matrix and the Index Problem
 
-Nếu ID đỉnh được ánh xạ sang index:
+If vertex IDs are mapped to indices:
 
 ~~~text
 vertex_to_index = {A: 0, B: 1, C: 2}
 ~~~
 
-Xóa B và dồn ma trận có thể tạo:
+Deleting B and compacting the matrix can produce:
 
 ~~~text
 vertex_to_index = {A: 0, C: 1}
 ~~~
 
-Mọi tham chiếu dùng index 2 cũ phải được cập nhật. Không được giữ edge hoặc cache chứa index cũ mà không có versioning/mapping mới.
+Every reference holding old index 2 must be updated. Never retain edges or caches holding old indices without versioning/remapping.
 
-Một số hệ thống dùng tombstone để đánh dấu slot đã xóa, tránh dồn ma trận ngay lập tức. Đổi lại, truy vấn và cấp phát slot phải xử lý ô trống, còn ma trận có thể phình theo số đỉnh từng tồn tại.
+Some systems use tombstones to mark deleted slots, avoiding immediate matrix compaction. In return, queries and slot allocation must handle empty slots, and the matrix can grow with the total number of vertices ever created.
 
-## 12. Tính nguyên tử và cập nhật đồng thời
+## 12. Atomicity and Concurrent Updates
 
-Trong một chương trình đơn luồng, ta có thể thực hiện các bước cập nhật liên tiếp. Nhưng trong hệ thống có nhiều request hoặc dữ liệu lưu bền vững, một thao tác add/remove cần có tính nguyên tử.
+In a single-threaded program, update steps can run sequentially. However, in systems with concurrent requests or persistent storage, an add/remove operation must be atomic.
 
-### 12.1. Validate trước, mutate sau
+### 12.1. Validate First, Mutate Last
 
-Trước khi ghi:
+Before writing:
 
-- Kiểm tra ID trùng.
-- Kiểm tra endpoint tồn tại.
-- Kiểm tra loop/parallel policy.
-- Kiểm tra kiểu và miền giá trị thuộc tính.
+- Check duplicate IDs.
+- Check endpoint existence.
+- Check self-loop/parallel-edge policy.
+- Check attribute types and value ranges.
 
-Chỉ sau khi mọi điều kiện hợp lệ mới cập nhật các index. Điều này giảm khả năng để lại trạng thái nửa chừng do lỗi đầu vào.
+Only after every condition passes should indices be updated. This minimizes leaving half-finished state on invalid inputs.
 
-Lớp Graph minh họa ở trên giả định một luồng ghi tại một thời điểm. Việc validate trước không tự tạo transaction hay bảo vệ khỏi hai thread cùng sửa graph; nếu có ghi đồng thời, cần khóa hoặc cơ chế đồng bộ bao trùm toàn bộ thao tác add/remove.
+The `Graph` class illustrated above assumes a single writer at a time. Validating upfront does not by itself create a transaction or protect against two threads mutating the graph concurrently; if concurrent writes happen, use locks or synchronization covering the entire add/remove operation.
 
-### 12.2. Transaction khi lưu trong cơ sở dữ liệu
+### 12.2. Transactions in Databases
 
-Nếu vertices, edges và adjacency index nằm trong các bảng khác nhau, thao tác add_edge nên chạy trong một transaction:
+When `vertices`, `edges`, and adjacency indices reside in separate tables, `add_edge` should execute inside a transaction:
 
 ~~~text
 BEGIN
@@ -898,141 +898,141 @@ BEGIN
 COMMIT
 ~~~
 
-Nếu một bước lỗi, ROLLBACK để mọi bảng quay về trạng thái trước thao tác.
+If any step fails, `ROLLBACK` restores all tables to their pre-operation state.
 
-Với remove_vertex CASCADE, xóa tất cả cạnh liên thuộc và đỉnh trong cùng transaction. Nếu hệ thống dùng foreign key, có thể dùng ON DELETE CASCADE khi semantics phù hợp; vẫn cần cập nhật các index/cache ngoài cơ sở dữ liệu.
+For `remove_vertex` CASCADE, delete all incident edges and the vertex within the same transaction. If foreign keys are used, `ON DELETE CASCADE` can work when semantics match; external indices/caches outside the database still need updating.
 
-### 12.3. Lock hoặc kiểm soát cạnh tranh
+### 12.3. Locks or Concurrency Control
 
-Hai request cùng lúc có thể cùng kiểm tra “chưa có cạnh” rồi cùng thêm một cạnh vào đồ thị đơn. Kiểm tra ở tầng ứng dụng không đủ để ngăn race condition.
+Two concurrent requests might both observe "no edge exists" and both insert an edge into a simple graph. Application-level checks alone are insufficient to prevent race conditions.
 
-Các lựa chọn:
+Options:
 
-- Unique constraint trên endpoint key đã chuẩn hóa.
-- Transaction với isolation phù hợp.
-- Lock theo graph hoặc theo cặp endpoint.
-- Compare-and-swap/version check khi cập nhật snapshot.
+- Unique constraint on the canonicalized endpoint key.
+- Transactions with appropriate isolation levels.
+- Locks at graph level or endpoint-pair level.
+- Compare-and-swap / version checks on snapshot updates.
 
-Nếu dùng lock trong bộ nhớ, lock phải bao phủ cả bước kiểm tra lẫn mọi cập nhật edge table, adjacency và endpoint index. Chỉ khóa riêng từng dictionary có thể vẫn cho phép trạng thái trung gian bị một truy vấn khác quan sát.
+With in-memory locking, locks must span both validation and all updates to the edge table, adjacency, and endpoint index. Locking individual dictionaries separately can still expose intermediate state to concurrent readers.
 
-Với đa đồ thị, unique constraint trên endpoint key không phù hợp nếu cạnh song song được phép; thay vào đó, edge ID vẫn phải duy nhất và endpoint index lưu nhiều ID.
+For multigraphs, a unique constraint on the endpoint key is inappropriate when parallel edges are allowed; instead, `edge_id` remains unique and `endpoint_index` stores multiple IDs.
 
-### 12.4. Event, cache và chỉ mục phụ
+### 12.4. Events, Caches, and Secondary Indices
 
-Nếu một thao tác cập nhật phát sự kiện ra hệ thống khác, chỉ phát event sau khi transaction chính commit. Nếu phát trước rồi transaction rollback, consumer sẽ nhận một thay đổi không tồn tại.
+If an update emits events to external systems, emit events only after the main transaction commits. Emitting earlier risks notifying consumers of changes that later roll back.
 
-Cache adjacency hoặc kết quả truy vấn phải được invalidation/update cùng version của graph. Một cache cũ có thể hiển thị cạnh đã xóa dù bảng chính đã đúng.
+Adjacency caches or query results must be invalidated/updated alongside the graph's version. Stale caches can expose deleted edges even when primary tables are accurate.
 
-## 13. Thao tác cập nhật thuộc tính
+## 13. Attribute Update Operations
 
-Đổi label, weight hoặc metadata không phải lúc nào cũng cần xóa rồi thêm lại đối tượng.
+Changing a label, weight, or metadata does not always require deleting and re-adding the object.
 
-### 13.1. Cập nhật thuộc tính đỉnh
+### 13.1. Updating Vertex Attributes
 
-Nếu chỉ đổi label:
+To change only a label:
 
 ~~~python
-g.vertices["A"]["label"] = "Tên mới"
+g.vertices["A"]["label"] = "New Name"
 ~~~
 
-ID A giữ nguyên, nên mọi cạnh tham chiếu A vẫn hợp lệ.
+ID `"A"` stays unchanged, so every edge referencing A remains valid.
 
-### 13.2. Cập nhật trọng số cạnh
+### 13.2. Updating Edge Weight
 
 ~~~python
 g.edges["e1"].weight = 8
 ~~~
 
-Nếu endpoint index chỉ phụ thuộc source/target, không cần sửa adjacency hoặc endpoint index. Nếu có thêm index theo trọng số, index đó phải được cập nhật đồng bộ.
+If `endpoint_index` depends only on `source`/`target`, neither adjacency nor `endpoint_index` needs updating. If a secondary weight index exists, it must be updated synchronously.
 
-### 13.3. Đổi đầu mút là thay đổi quan hệ
+### 13.3. Changing Endpoints Means Changing the Relationship
 
-Nếu cạnh e1 chuyển từ A–B sang A–C, không được chỉ sửa source/target trong edge table. Cần:
+If edge `e1` changes from A–B to A–C, never modify only `source`/`target` in the edge table. You must:
 
-1. Xóa edge ID khỏi adjacency bucket cũ.
-2. Xóa khỏi endpoint index cũ.
-3. Kiểm tra cặp đầu mút mới hợp lệ và không vi phạm parallel policy.
-4. Cập nhật source/target trong edge record.
-5. Thêm vào adjacency bucket và endpoint index mới.
+1. Remove edge ID from old adjacency buckets.
+2. Remove from old `endpoint_index`.
+3. Validate that the new endpoint pair is valid and obeys parallel-edge policy.
+4. Update `source`/`target` in the edge record.
+5. Add to new adjacency buckets and `endpoint_index`.
 
-Có thể cài đặt bằng transaction hoặc một phương thức rewire_edge chuyên biệt. Không sửa trực tiếp hai trường đầu mút từ bên ngoài Graph.
+Implement this via a transaction or a dedicated `rewire_edge` method. Never mutate endpoint fields directly from outside `Graph`.
 
-## 14. Những lỗi thường gặp khi thêm/xóa
+## 14. Common Mistakes When Adding/Removing
 
-1. **Chỉ xóa khỏi edge table:** adjacency vẫn chứa edge ID mồ côi.
-2. **Chỉ xóa khỏi adjacency:** endpoint index vẫn báo cạnh tồn tại.
-3. **Xóa đỉnh trước khi thu thập cạnh liên thuộc:** mất đường để tìm các cạnh cần dọn.
-4. **Duyệt bucket trong lúc xóa khỏi chính bucket:** có thể bỏ sót phần tử hoặc gây lỗi iterator.
-5. **Xóa cả bucket khi còn cạnh song song:** làm mất các cạnh vẫn tồn tại.
-6. **Xử lý khuyên như hai cạnh khác nhau:** có thể xóa cùng edge ID hai lần.
-7. **Đồng nhất cung ngược chiều:** xóa u → v có thể vô tình xóa v → u.
-8. **Không xác thực endpoint trước khi mutate:** tạo cạnh treo.
-9. **Ghi đè vertex ID trùng:** thay danh tính đối tượng mà cạnh vẫn tham chiếu.
-10. **Quên xóa in_adj khi xóa cung:** predecessor query trả cạnh đã xóa.
-11. **Không cập nhật index phụ khi rewire:** bảng cạnh và chỉ mục endpoint không còn khớp.
-12. **Cho rằng O(1) hash là worst-case tuyệt đối:** chi phí hash map/set thường là trung bình/khấu hao.
-13. **Không xác định RESTRICT hay CASCADE:** caller và graph có thể hiểu khác nhau về xóa đỉnh.
-14. **Cập nhật nhiều bảng không có transaction:** lỗi giữa chừng để lại trạng thái nửa cập nhật.
-15. **Phát event trước commit:** consumer có thể nhận thay đổi đã rollback.
+1. **Deleting only from the edge table:** adjacency retains orphaned edge IDs.
+2. **Deleting only from adjacency:** `endpoint_index` still reports the edge exists.
+3. **Deleting a vertex before collecting incident edges:** loses the path to locate edges needing cleanup.
+4. **Iterating a bucket while deleting from that same bucket:** can skip elements or raise iterator errors.
+5. **Deleting the entire bucket when parallel edges remain:** drops still-active edges.
+6. **Treating a self-loop as two distinct edges:** can attempt deleting the same edge ID twice.
+7. **Conflating opposite arcs:** deleting u → v can accidentally delete v → u.
+8. **Failing to validate endpoints before mutating:** creates dangling edges.
+9. **Overwriting duplicate vertex IDs:** swaps object identity while existing edges still reference the ID.
+10. **Forgetting to remove from `in_adj` when deleting an arc:** predecessor queries return deleted edges.
+11. **Forgetting to update auxiliary indices when rewiring:** edge table and endpoint index drift out of sync.
+12. **Assuming hash O(1) is strict worst-case:** hash map/set costs are average/amortized.
+13. **Not defining RESTRICT vs. CASCADE:** callers and graph implementation disagree on vertex deletion.
+14. **Updating multiple tables without a transaction:** mid-operation errors leave partial updates.
+15. **Emitting events before commit:** consumers receive changes that were rolled back.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-**Câu 1.** Vì sao đồ thị thường cần cả edge table và adjacency index?
+**Question 1.** Why does a graph often need both an edge table and an adjacency index?
 
-**Câu 2.** Nêu ít nhất bốn bất biến cần giữ khi cập nhật đồ thị.
+**Question 2.** Name at least four invariants to preserve when updating a graph.
 
-**Câu 3.** Khi thêm cạnh u → v, những chỉ mục nào phải được cập nhật?
+**Question 3.** When adding arc u → v, which indices must be updated?
 
-**Câu 4.** Vì sao endpoint key của cạnh vô hướng phải không phụ thuộc thứ tự đầu mút?
+**Question 4.** Why must an undirected edge's endpoint key be independent of endpoint order?
 
-**Câu 5.** Vì sao xóa cạnh trong đa đồ thị phải theo edge ID?
+**Question 5.** Why must edge deletion in a multigraph use edge IDs?
 
-**Câu 6.** Khi xóa một khuyên trong đồ thị có hướng, cần xóa khỏi những index nào?
+**Question 6.** When deleting a self-loop in a directed graph, which indices must it be removed from?
 
-**Câu 7.** Phân biệt chính sách RESTRICT và CASCADE khi xóa đỉnh.
+**Question 7.** Distinguish RESTRICT and CASCADE policies for vertex deletion.
 
-**Câu 8.** Vì sao remove_vertex phải chụp snapshot edge ID liên thuộc trước khi xóa?
+**Question 8.** Why must `remove_vertex` take a snapshot of incident edge IDs before deleting?
 
-**Câu 9.** Khi nào bucket láng giềng được xóa khỏi adjacency list?
+**Question 9.** When is a neighbor bucket removed from the adjacency list?
 
-**Câu 10.** Adjacency list và adjacency matrix khác nhau thế nào về bộ nhớ và xóa đỉnh?
+**Question 10.** How do an adjacency list and an adjacency matrix differ in memory and vertex deletion?
 
-**Câu 11.** Vì sao validator nên dựng lại chỉ mục kỳ vọng từ edge table?
+**Question 11.** Why should a validator rebuild expected indices from the edge table?
 
-**Câu 12.** Vì sao kiểm tra duplicate ở tầng ứng dụng chưa đủ trong hệ thống đồng thời?
+**Question 12.** Why are application-level duplicate checks insufficient in concurrent systems?
 
-**Câu 13.** Đổi trọng số cạnh có cần sửa endpoint index không?
+**Question 13.** Does updating an edge's weight require updating `endpoint_index`?
 
-**Câu 14.** Đổi đầu mút cạnh cần cập nhật những cấu trúc nào?
+**Question 14.** Changing an edge's endpoints requires updating which structures?
 
-**Câu 15.** Vì sao event chỉ nên phát sau khi transaction commit?
+**Question 15.** Why should events be emitted only after a transaction commits?
 
-**Câu 16.** Nếu dùng adjacency list là list thuần thay vì set, chi phí xóa một edge ID có thể là bao nhiêu?
+**Question 16.** If an adjacency list uses plain lists instead of sets, what can deleting one edge ID cost?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. Edge table lưu danh tính/thuộc tính của từng cạnh; adjacency index hỗ trợ truy vấn láng giềng hiệu quả.
-2. Vertex ID duy nhất; mọi endpoint tồn tại; mỗi edge xuất hiện đúng trong adjacency; endpoint index khớp edge table; adjacency vô hướng đối xứng.
-3. Edge table, out_adj[u][v], in_adj[v][u] và endpoint_index[(u,v)].
-4. Vì {u,v} và {v,u} là cùng một cạnh vô hướng.
-5. Vì nhiều cạnh có thể cùng đầu mút; xóa theo cặp sẽ không xác định được cạnh cụ thể.
-6. out_adj[u][u], in_adj[u][u], endpoint index và edge table; mỗi index được cập nhật đúng một lần.
-7. RESTRICT từ chối nếu còn cạnh; CASCADE tự xóa cạnh liên thuộc rồi xóa đỉnh.
-8. remove_edge thay đổi bucket đang duyệt; snapshot tránh lỗi iterator và bảo đảm không bỏ sót ID.
-9. Khi bucket không còn edge ID nào.
-10. Adjacency list dùng O(V+E) và xóa đỉnh theo cạnh liên thuộc; matrix dùng O(V²), xóa đỉnh thường phải xóa hàng/cột O(V²).
-11. Để phát hiện cả entry thiếu lẫn entry mồ côi, không chỉ kiểm tra những gì index hiện đang chứa.
-12. Hai request có thể cùng qua bước kiểm tra trước khi một request ghi; cần unique constraint, transaction hoặc lock.
-13. Không, nếu endpoint index chỉ phụ thuộc hai đầu mút; các index theo weight (nếu có) phải cập nhật.
-14. Adjacency cũ, endpoint index cũ, edge record, adjacency mới và endpoint index mới; cần thực hiện nhất quán.
-15. Nếu transaction rollback sau khi event phát, consumer sẽ thấy một thay đổi chưa từng commit.
-16. O(deg(u)) để tìm edge ID trong list, rồi dịch/xóa phần tử tùy cách cài đặt.
+1. The edge table stores each edge's identity/attributes; the adjacency index enables efficient neighbor queries.
+2. Unique vertex IDs; all endpoints exist; each edge appears properly in adjacency; endpoint index matches edge table; undirected adjacency is symmetric.
+3. Edge table, `out_adj[u][v]`, `in_adj[v][u]`, and `endpoint_index[(u,v)]`.
+4. Because `{u,v}` and `{v,u}` are the same undirected edge.
+5. Because multiple edges can share endpoints; deleting by pair cannot identify a specific edge.
+6. `out_adj[u][u]`, `in_adj[u][u]`, endpoint index, and edge table; each index updated once.
+7. RESTRICT rejects if edges remain; CASCADE automatically deletes incident edges before deleting the vertex.
+8. `remove_edge` mutates buckets being iterated; a snapshot avoids iterator errors and ensures no IDs are missed.
+9. When no edge IDs remain in the bucket.
+10. Adjacency lists use O(V+E) and delete vertices via incident edges; matrices use O(V²) and vertex deletion usually shifts rows/columns in O(V²).
+11. To catch both missing entries and orphaned entries, rather than merely checking what indices currently hold.
+12. Two requests can pass validation before either writes; unique constraints, transactions, or locks are needed.
+13. No, if `endpoint_index` depends only on the two endpoints; any weight-based indices (if present) must update.
+14. Old adjacency, old endpoint index, edge record, new adjacency, and new endpoint index; all updated consistently.
+15. If a transaction rolls back after emitting an event, consumers observe an uncommitted change.
+16. O(deg(u)) to locate the edge ID in the list, plus shifting/removing elements depending on implementation.
 
 </details>
 
-## Ghi nhớ
+## Key Takeaways
 
-Thêm/xóa đỉnh hoặc cạnh là cập nhật trên **nhiều biểu diễn của cùng một đồ thị**. Edge table lưu cạnh chuẩn; adjacency index phục vụ truy vấn láng giềng; endpoint index phục vụ tra cứu theo cặp đầu mút. Mỗi thao tác phải giữ các chỉ mục đồng bộ, không để cạnh mồ côi hoặc tham chiếu tới đỉnh đã xóa.
+Adding or removing vertices or edges updates **multiple representations of the same graph**. The edge table stores canonical edges; adjacency indices serve neighbor queries; the endpoint index serves vertex-pair lookups. Every operation must keep indices synchronized without leaving orphaned edges or references to deleted vertices.
 
-Khi thêm cạnh, xác thực ID, endpoint, khuyên và cạnh song song trước khi mutate. Khi xóa cạnh, đọc đầu mút từ edge record rồi dọn mọi index liên quan. Khi xóa đỉnh, chọn rõ RESTRICT hoặc CASCADE và thu thập snapshot các cạnh liên thuộc trước khi xóa. Adjacency list phù hợp đồ thị thưa và cập nhật theo bậc đỉnh; adjacency matrix phù hợp đồ thị dày, số đỉnh ổn định. Trong hệ thống lưu bền vững hoặc nhiều request đồng thời, dùng transaction, constraint/lock và phát event sau commit để giữ tính nhất quán.
+When adding an edge, validate IDs, endpoints, self-loops, and parallel edges before mutating. When removing an edge, read endpoints from the edge record and clean up every related index. When removing a vertex, explicitly choose RESTRICT or CASCADE and snapshot incident edges before deletion. Adjacency lists suit sparse graphs and degree-scaled updates; adjacency matrices suit dense graphs with stable vertex sets. In persistent or concurrent systems, use transactions, constraints/locks, and post-commit events to maintain consistency.

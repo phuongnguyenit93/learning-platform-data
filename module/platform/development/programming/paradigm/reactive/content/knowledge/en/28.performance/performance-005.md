@@ -1,34 +1,34 @@
-# Chi phí chuyển bộ lập lịch và hàng đợi trung gian
+# Scheduler Switching Costs and Intermediate Queues
 
-Trong **REACTIVE_PROGRAMMING**, `Mono` và `Flux` mô tả các luồng dữ liệu bất đồng bộ theo hợp đồng `Publisher–Subscriber`. Reactor cho phép chuyển nơi thực thi bằng `subscribeOn` và `publishOn`, đồng thời nhiều operator như `flatMap`, `buffer` hoặc `onBackpressureBuffer` có thể giữ dữ liệu trong queue. Những cơ chế này giúp tách biệt công việc, tận dụng tài nguyên và điều tiết tải, nhưng mỗi ranh giới bất đồng bộ đều có chi phí.
+In **REACTIVE_PROGRAMMING**, `Mono` and `Flux` represent asynchronous data streams under the `Publisher–Subscriber` contract. Reactor allows switching execution contexts via `subscribeOn` and `publishOn`, while several operators such as `flatMap`, `buffer`, or `onBackpressureBuffer` may hold data in queues. These mechanisms help isolate work, utilize resources, and throttle load, yet every asynchronous boundary carries a cost.
 
-Chuyển scheduler có thể cần lập lịch task, chuyển thread, đồng bộ hóa và chuyển tín hiệu qua queue. Queue trung gian có thể tăng throughput khi hấp thụ burst hoặc tách producer khỏi consumer, nhưng cũng tiêu thụ bộ nhớ và làm tăng thời gian chờ. Tối ưu hiệu năng cần cân bằng số ranh giới, kích thước queue, concurrency và chi phí thực tế của từng bước xử lý.
+Switching schedulers can require scheduling tasks, switching threads, synchronization, and passing signals through queues. Intermediate queues can increase throughput by absorbing bursts or decoupling producers from consumers, but they also consume memory and add waiting time. Performance tuning must balance the number of boundaries, queue sizes, concurrency, and the actual cost of each processing step.
 
-## 1. Một lần chuyển scheduler phải trả những chi phí nào?
+## 1. What costs does a scheduler switch incur?
 
-Khi một pipeline chuyển từ thread hiện tại sang scheduler khác, framework cần đưa công việc vào hàng đợi hoặc cơ chế lập lịch của scheduler, sau đó một worker lấy task và thực thi. Tùy operator, còn có queue giữ các phần tử dữ liệu chờ được xử lý.
+When a pipeline transitions from the current thread to another scheduler, the framework must enqueue work onto the scheduler's queue or dispatch mechanism, after which a worker picks up and runs the task. Depending on the operator, there may also be queues holding data elements waiting to be processed.
 
-Các khoản chi phí thường gặp gồm:
+Common costs include:
 
-- **Lập lịch task:** tạo hoặc gửi một task đến worker của scheduler.
-- **Chuyển ngữ cảnh:** CPU chuyển sang thực thi thread khác; nếu thread không chạy trên core ngay, task phải chờ.
-- **Đồng bộ hóa:** queue, worker và trạng thái demand cần phối hợp giữa producer và consumer.
-- **Queueing delay:** phần tử hoặc task chờ đến lượt được xử lý.
-- **Allocation và quản lý bộ nhớ:** queue node, task wrapper, buffer và object phụ trợ có thể tạo thêm allocation.
-- **Mất cơ hội tối ưu liên tục:** một ranh giới bất đồng bộ có thể ngăn một số operator chạy liền mạch hoặc kết hợp vòng lặp xử lý.
+- **Task scheduling:** creating or submitting a task to a scheduler worker.
+- **Context switching:** the CPU switches to executing another thread; if no core is immediately available, the task must wait.
+- **Synchronization:** queues, workers, and demand state must be coordinated between producer and consumer.
+- **Queueing delay:** elements or tasks wait their turn to be processed.
+- **Allocation and memory management:** queue nodes, task wrappers, buffers, and auxiliary objects can introduce allocations.
+- **Lost continuous optimization opportunities:** an asynchronous boundary can prevent some operators from running inline or fusing processing loops.
 
-Chi phí không chỉ là thời gian đổi thread. Một pipeline có nhiều queue có thể giữ nhiều phần tử cùng lúc, tăng heap/direct memory và tạo thêm công việc cho garbage collector.
+The cost is not merely thread switching time. A pipeline with multiple queues can retain many elements concurrently, increasing heap/direct memory usage and adding work for the garbage collector.
 
-## 2. Phân biệt subscribeOn và publishOn
+## 2. Distinguishing subscribeOn and publishOn
 
-Hai operator này điều khiển hai vị trí khác nhau trong pipeline:
+These two operators control different positions in a pipeline:
 
-| Operator | Ảnh hưởng chính | Phạm vi |
+| Operator | Primary effect | Scope |
 |---|---|---|
-| `subscribeOn(scheduler)` | Lập lịch quá trình subscribe và việc bắt đầu nguồn | Tác động đến upstream từ vị trí đặt operator |
-| `publishOn(scheduler)` | Chuyển việc phát tín hiệu downstream sang worker của scheduler | Các operator phía sau ranh giới đó chạy trên scheduler được chọn cho đến một lần chuyển khác |
+| `subscribeOn(scheduler)` | Schedules the subscription process and source initialization | Affects upstream from where the operator is placed |
+| `publishOn(scheduler)` | Shifts downstream signal emission onto a worker of the scheduler | Operators after that boundary run on the chosen scheduler until another switch |
 
-Ví dụ dùng `subscribeOn` để cô lập lời gọi blocking ở nguồn:
+Example using `subscribeOn` to isolate a blocking source call:
 
 ```java
 Mono<Customer> customer = Mono.fromCallable(
@@ -37,9 +37,9 @@ Mono<Customer> customer = Mono.fromCallable(
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-`fromCallable` trì hoãn lời gọi đến lúc subscribe. `subscribeOn` đưa việc subscribe nguồn và lời gọi blocking lên bounded elastic. Nếu gọi `legacyClient.loadCustomer(customerId)` trước rồi truyền kết quả vào `Mono.just`, lời gọi đã chạy trong lúc lắp ráp; `subscribeOn` không thể chuyển ngược một lời gọi đã hoàn tất.
+`fromCallable` defers the call until subscription time. `subscribeOn` moves source subscription and the blocking call onto bounded elastic. If `legacyClient.loadCustomer(customerId)` were called eagerly and its result passed into `Mono.just`, the call would have executed during assembly; `subscribeOn` cannot retroactively move a completed call.
 
-Ví dụ dùng `publishOn` để chuyển một đoạn xử lý phía downstream:
+Example using `publishOn` to shift a downstream processing segment:
 
 ```java
 Flux<Score> scores = inputEvents
@@ -49,11 +49,11 @@ Flux<Score> scores = inputEvents
     .map(this::toScore);
 ```
 
-`normalize` chạy theo thread upstream. Các operator phía sau `publishOn` chạy trên worker của scheduler parallel. Ranh giới này có ích nếu phần tính điểm cần chuyển sang nhóm thread CPU, nhưng nó tạo một điểm bàn giao bất đồng bộ và queue dữ liệu.
+`normalize` runs on the upstream thread. Operators after `publishOn` run on a worker from the parallel scheduler. This boundary is useful if scoring needs to move onto CPU threads, though it introduces an asynchronous handoff and data queue.
 
-## 3. Mỗi publishOn là một ranh giới bất đồng bộ
+## 3. Every publishOn is an asynchronous boundary
 
-Một `publishOn` thường dùng một worker để thực thi phần downstream và queue để chuyển các phần tử từ upstream sang worker đó. Tham số `prefetch` điều khiển lượng phần tử được yêu cầu trước từ upstream:
+A `publishOn` typically uses a worker to execute downstream stages and a queue to transfer elements from upstream to that worker. The `prefetch` parameter controls how many elements are requested upfront from upstream:
 
 ```java
 Flux<Result> results = source
@@ -62,9 +62,9 @@ Flux<Result> results = source
     .filter(this::isUseful);
 ```
 
-`128` là prefetch của operator `publishOn`, không phải số thread, không phải queue capacity của toàn scheduler và cũng không phải giới hạn số phần tử mỗi giây. Operator có thể yêu cầu trước một lượng phần tử để worker luôn có dữ liệu xử lý; khi consumer tiêu thụ, demand được bổ sung theo cơ chế của operator.
+`128` is the prefetch of the `publishOn` operator—not the thread count, not the scheduler's overall queue capacity, and not a per-second element limit. The operator can prefetch elements so the worker stays supplied with data; as the consumer consumes items, demand is replenished per the operator's mechanics.
 
-Thêm nhiều ranh giới:
+Adding multiple boundaries:
 
 ```java
 Flux<Result> results = source
@@ -76,49 +76,49 @@ Flux<Result> results = source
     .map(this::buildResult);
 ```
 
-Pipeline này có ba ranh giới `publishOn`. Mỗi ranh giới có thể thêm task scheduling, queue, đồng bộ hóa và độ trễ chờ. Việc chuyển sang bounded elastic rồi quay lại parallel có thể hợp lý nếu thật sự có một bước blocking ở giữa, nhưng nếu `callBlockingAdapter` không blocking thì hai lần chuyển scheduler có thể chỉ tạo overhead.
+This pipeline has three `publishOn` boundaries. Each boundary can add task scheduling, queueing, synchronization, and wait latency. Switching to bounded elastic and back to parallel can be justified if a genuinely blocking step sits in the middle, but if `callBlockingAdapter` is non-blocking, two scheduler switches may only add overhead.
 
-Không nên thêm `publishOn` sau mọi operator. Hãy nhóm các bước cần cùng loại thực thi vào một đoạn liên tục và chỉ chuyển scheduler tại ranh giới có mục đích rõ ràng.
+Avoid adding `publishOn` after every operator. Group steps needing the same execution context into a contiguous segment and switch schedulers only at boundaries with a clear purpose.
 
-## 4. Queue của scheduler khác queue của operator
+## 4. Scheduler queues differ from operator queues
 
-Một pipeline có thể có nhiều loại queue. Cần xác định queue nào đang giữ task và queue nào đang giữ phần tử dữ liệu:
+A pipeline can contain multiple kinds of queues. Identify which queues hold tasks and which hold data elements:
 
-| Queue | Nội dung | Ví dụ điều khiển |
+| Queue | Contents | Control example |
 |---|---|---|
-| Queue của scheduler | Runnable/task chờ worker thực thi | Thread cap và queue cap của scheduler |
-| Queue của `publishOn` | Phần tử upstream đã phát, chờ downstream xử lý | `prefetch` của `publishOn` |
-| Queue của `flatMap` | Kết quả từ các inner Publisher chờ được hợp nhất/phát | `maxConcurrency` và `prefetch` |
-| Queue backpressure | Phần tử được giữ theo chính sách buffer/drop/latest | `onBackpressureBuffer`, `onBackpressureDrop`, `onBackpressureLatest` |
-| Queue của dependency | Request chờ connection hoặc tài nguyên ngoài | Connection pool và pending acquire limit |
+| Scheduler queue | Runnables/tasks waiting for a worker to execute | Scheduler thread cap and queue cap |
+| `publishOn` queue | Emitted upstream elements waiting for downstream processing | `prefetch` on `publishOn` |
+| `flatMap` queue | Results from inner Publishers waiting to be merged/emitted | `maxConcurrency` and `prefetch` |
+| Backpressure queue | Elements held under buffer/drop/latest policy | `onBackpressureBuffer`, `onBackpressureDrop`, `onBackpressureLatest` |
+| Dependency queue | Requests waiting for connections or external resources | Connection pool and pending acquire limit |
 
-Giảm queue của scheduler không tự giảm queue của operator. Giảm prefetch ở `publishOn` cũng không tự giới hạn pending request của HTTP client. Khi điều tra bộ nhớ và latency, hãy đo từng tầng thay vì gom mọi thứ thành một khái niệm “queue”.
+Shrinking a scheduler queue does not automatically shrink operator queues. Lowering `publishOn` prefetch does not automatically limit pending requests in an HTTP client. When investigating memory and latency, measure each layer rather than collapsing everything into a single "queue" concept.
 
-## 5. Queue lớn có thể che giấu consumer chậm
+## 5. Large queues can hide slow consumers
 
-Queue hấp thụ được burst ngắn khi producer tạm thời phát nhanh hơn consumer. Nhưng nếu tốc độ đến trung bình lớn hơn tốc độ xử lý trong thời gian dài, backlog sẽ tăng cho đến khi queue đầy hoặc bộ nhớ cạn.
+Queues absorb short bursts when a producer temporarily emits faster than a consumer. However, if the average arrival rate exceeds processing speed over an extended period, backlog grows until the queue fills or memory runs out.
 
-Với một hệ thống ổn định, định luật Little mô tả quan hệ trung bình:
+For a stable system, Little's Law describes the average relationship:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- \(L\) là số công việc trung bình đang ở trong hệ thống hoặc hàng chờ, tùy ranh giới đo.
-- \(\lambda\) là throughput trung bình (công việc/giây).
-- \(W\) là thời gian trung bình một công việc ở trong hệ thống.
+- \(L\) is the average number of work items in the system or waiting queue, depending on the measurement boundary.
+- \(\lambda\) is the average throughput (work items/second).
+- \(W\) is the average time a work item spends in the system.
 
-Ví dụ, nếu pipeline xử lý 2.000 phần tử mỗi giây và thời gian trung bình một phần tử nằm trong ranh giới đo là 50 ms, số phần tử trung bình trong hệ thống xấp xỉ 100. Khi queue tăng mà throughput không tăng, thời gian chờ cũng tăng.
+For example, if a pipeline processes 2,000 elements per second and the average time an element spends inside the measured boundary is 50 ms, the average element count in the system is roughly 100. When queues grow without throughput rising, wait time rises too.
 
-Định luật này mô tả hệ thống ổn định trong một khoảng đo phù hợp. Nếu tốc độ đến liên tục vượt năng lực phục vụ, queue không có trạng thái ổn định; cần giảm tải, tăng năng lực xử lý hoặc từ chối công việc trước khi tài nguyên cạn.
+This law describes a steady-state system over an appropriate measurement window. If arrival rate persistently exceeds service capacity, queues have no steady state; reduce load, add processing capacity, or reject work before exhausting resources.
 
-## 6. Prefetch là công cụ điều tiết, không phải mục tiêu tối đa hóa
+## 6. Prefetch is a throttling knob, not a maximization target
 
-Prefetch lớn có thể giữ worker bận và giảm khoảng trống khi downstream tiêu thụ nhanh. Nhưng nó cũng có thể giữ nhiều phần tử hơn trong bộ nhớ, đặc biệt khi mỗi phần tử có payload lớn hoặc chứa tài nguyên pooled.
+Large prefetch can keep workers busy and reduce gaps when downstream consumes quickly. Yet it can also hold more elements in memory, especially when payloads are large or carry pooled resources.
 
-Ví dụ:
+Example:
 
 ```java
 Flux<DecodedFrame> frames = networkFrames
@@ -126,34 +126,34 @@ Flux<DecodedFrame> frames = networkFrames
     .map(this::decode);
 ```
 
-Prefetch 16 có thể phù hợp khi frame lớn và consumer xử lý tương đối nhanh. Nếu frame nhỏ và cần throughput cao, giá trị lớn hơn có thể có lợi; nếu frame lớn hoặc downstream chậm, prefetch thấp hơn có thể giảm lượng dữ liệu đang giữ.
+Prefetch 16 may suit large frames with a relatively fast consumer. For small frames needing high throughput, a larger value may help; for large frames or slow downstreams, lower prefetch can limit retained data.
 
-Không có một giá trị tối ưu cho mọi pipeline. Hãy đo throughput, p95/p99 latency, queue depth, allocation và heap/direct memory khi thay đổi prefetch.
+There is no single optimal value for all pipelines. Measure throughput, p95/p99 latency, queue depth, allocations, and heap/direct memory when tuning prefetch.
 
-## 7. flatMap cũng tạo queue và concurrency riêng
+## 7. flatMap also creates its own queues and concurrency
 
-`flatMap` ghép nhiều Publisher con bất đồng bộ. Hai tham số quan trọng là concurrency và prefetch:
+`flatMap` merges multiple asynchronous inner Publishers. Two key parameters are concurrency and prefetch:
 
 ```java
 Flux<Profile> profiles = userIds
     .flatMap(
         id -> profileClient.fetch(id),
-        8,  // tối đa tám inner Publisher hoạt động đồng thời
-        4   // prefetch cho mỗi inner Publisher
+        8,  // at most eight concurrent active inner Publishers
+        4   // prefetch per inner Publisher
     );
 ```
 
-`maxConcurrency` giới hạn số inner Publisher đang được subscribe đồng thời. `prefetch` điều chỉnh lượng phần tử được yêu cầu trước từ mỗi inner Publisher. Khi inner phát nhiều phần tử, queue nội bộ có thể giữ kết quả đang chờ được hợp nhất hoặc phát ra downstream.
+`maxConcurrency` limits concurrently subscribed inner Publishers. `prefetch` adjusts how many elements are requested ahead from each inner Publisher. When inner streams emit multiple elements, internal queues can hold results waiting to be merged or emitted downstream.
 
-Nếu mỗi inner là `Mono` chỉ phát tối đa một phần tử, prefetch lớn hơn một thường không làm tăng số kết quả của inner đó. Nếu inner là `Flux` phát nhiều phần tử, prefetch ảnh hưởng rõ hơn đến dữ liệu được yêu cầu và giữ trước.
+If each inner is a `Mono` emitting at most one element, prefetch greater than one typically does not increase results for that inner. If inner streams are multi-element `Flux` instances, prefetch noticeably affects data requested and held in advance.
 
-Concurrency của `flatMap` không phải số thread. Tám inner Publisher có thể thực hiện I/O non-blocking trên một số ít event loop; ngược lại, nếu mỗi inner dùng `subscribeOn` riêng, chúng có thể tạo nhiều task trên scheduler dùng chung. Cần xem xét đồng thời giới hạn của operator, scheduler và dependency.
+`flatMap` concurrency is not thread count. Eight inner Publishers can run non-blocking I/O over a small set of event loops; conversely, if each inner uses its own `subscribeOn`, they can submit many tasks onto shared schedulers. Evaluate operator, scheduler, and dependency limits together.
 
-## 8. Operator fusion có thể giảm overhead
+## 8. Operator fusion can reduce overhead
 
-Reactor có thể kết hợp một số operator tương thích thông qua cơ chế operator fusion. Thay vì mỗi operator tạo một lớp callback và truyền từng tín hiệu qua nhiều tầng, các operator fuseable có thể phối hợp để giảm lời gọi trung gian và allocation.
+Reactor can combine certain compatible operators through operator fusion. Instead of each operator adding a callback layer and passing every signal across multiple tiers, fuseable operators can cooperate to cut intermediate calls and allocations.
 
-Ví dụ một chuỗi xử lý đồng bộ:
+Example of a synchronous processing chain:
 
 ```java
 Flux<Integer> values = Flux.range(1, 1_000_000)
@@ -162,15 +162,15 @@ Flux<Integer> values = Flux.range(1, 1_000_000)
     .map(value -> value * 3);
 ```
 
-Các operator đồng bộ tương thích có thể được tối ưu bằng fusion. Khi thêm một ranh giới bất đồng bộ như `publishOn`, dữ liệu cần được chuyển qua queue và execution tách ra; điều này có thể thay đổi cách fusion hoạt động. Reactor cũng có các dạng queue fusion để phối hợp producer/consumer, nên không nên khẳng định mọi ranh giới đều tắt toàn bộ fusion.
+Compatible synchronous operators can be optimized via fusion. Introducing an asynchronous boundary like `publishOn` requires passing data through a queue and splitting execution, which can alter how fusion applies. Reactor also has queue fusion modes to coordinate producers and consumers, so you should not claim every boundary disables all fusion.
 
-Điểm thực tế là một pipeline thuần đồng bộ, ngắn thường có cơ hội chạy liền mạch với ít overhead hơn. Thêm scheduler boundary chỉ để “làm cho reactive hơn” có thể khiến pipeline chậm hơn. Hãy đo trên đúng phiên bản Reactor và kiểu nguồn đang dùng.
+The practical takeaway is that a short, purely synchronous pipeline often runs inline with lower overhead. Adding scheduler boundaries just to "make it more reactive" can slow the pipeline down. Measure on your exact Reactor version and source types.
 
-## 9. Tránh tạo scheduler mới cho từng request hoặc phần tử
+## 9. Avoid creating a new scheduler per request or element
 
-Scheduler là tài nguyên thực thi có lifecycle. Tạo một scheduler mới cho mỗi request làm tăng số pool, thread, queue và chi phí khởi tạo; đồng thời làm khó kiểm soát tổng năng lực xử lý.
+Schedulers are execution resources with a lifecycle. Creating a new scheduler per request multiplies pools, threads, queues, and initialization cost, while making total processing capacity hard to control.
 
-Không nên:
+Avoid:
 
 ```java
 Flux<Result> process(Flux<Input> input) {
@@ -182,9 +182,9 @@ Flux<Result> process(Flux<Input> input) {
 }
 ```
 
-Mẫu này tạo scheduler lặp lại theo từng phần tử và không có lifecycle dispose rõ ràng.
+This pattern repeatedly allocates schedulers per element without a clear disposal lifecycle.
 
-Nên tái sử dụng scheduler theo nhóm công việc hoặc để Reactor quản lý scheduler dùng chung:
+Reuse schedulers by workload group or let Reactor manage shared schedulers:
 
 ```java
 final class ScoringService {
@@ -198,11 +198,11 @@ final class ScoringService {
 }
 ```
 
-`Schedulers.parallel()` trả scheduler dùng chung của Reactor. Nếu tự tạo scheduler bằng `newParallel` hoặc `newBoundedElastic`, component sở hữu nó phải dispose khi dừng. Không dispose scheduler dùng chung của Reactor từ một component không sở hữu lifecycle của nó.
+`Schedulers.parallel()` returns Reactor's shared scheduler. If you create custom schedulers with `newParallel` or `newBoundedElastic`, the owning component must dispose of them on shutdown. Never dispose Reactor's shared schedulers from a component that does not own their lifecycle.
 
-## 10. Chọn số lần chuyển scheduler theo loại công việc
+## 10. Choosing scheduler switches by workload type
 
-Một pipeline thường cần ít ranh giới hơn khi nhóm công việc theo loại thực thi:
+A pipeline generally needs fewer boundaries when tasks are grouped by execution type:
 
 ```java
 Mono<Report> report = Mono.fromCallable(this::readLegacySource)
@@ -213,19 +213,19 @@ Mono<Report> report = Mono.fromCallable(this::readLegacySource)
     .map(this::toReport);
 ```
 
-Trong ví dụ, nguồn blocking chạy trên bounded elastic; các bước biến đổi và tính toán phía sau chuyển sang parallel. Chỉ có một lần chuyển rõ ràng giữa hai nhóm công việc. Nếu `normalize` cũng CPU-bound và không cần chạy cùng thread nguồn blocking, có thể đặt nó sau `publishOn`; nếu nó nhẹ và có thể chạy ngay sau khi đọc, hãy đo trước khi thêm ranh giới.
+In this example, the blocking source runs on bounded elastic; subsequent transformation and calculation steps move to parallel. There is only one clear transition between the two work types. If `normalize` is also CPU-bound and need not run on the blocking source thread, it can be placed after `publishOn`; if it is lightweight and fine right after reading, measure before adding another boundary.
 
-Quy tắc lựa chọn:
+Selection guidelines:
 
-- **CPU-bound:** dùng `parallel` cho các tác vụ tính toán độc lập, đủ dài để bù chi phí lập lịch.
-- **Blocking I/O:** cô lập bằng `boundedElastic` hoặc executor được quản lý riêng.
-- **Non-blocking I/O:** ưu tiên giữ Publisher bất đồng bộ trên event loop phù hợp; không chuyển thread nếu không có nhu cầu cụ thể.
-- **Tuần tự hóa trạng thái:** dùng operator/worker tuần tự theo đúng phạm vi state, không tạo scheduler mới cho từng event.
-- **Tác vụ rất ngắn:** cân nhắc giữ trong cùng đoạn thực thi nếu không có lý do phải chuyển scheduler.
+- **CPU-bound:** use `parallel` for independent compute tasks long enough to offset scheduling overhead.
+- **Blocking I/O:** isolate via `boundedElastic` or a separately managed executor.
+- **Non-blocking I/O:** prefer keeping asynchronous Publishers on appropriate event loops; do not switch threads without a specific need.
+- **State serialization:** use sequential operators/workers scoped to the state, never create a new scheduler per event.
+- **Very short tasks:** consider keeping them in the same execution segment if there is no reason to switch schedulers.
 
-## 11. Batching có thể giảm số lần bàn giao
+## 11. Batching can reduce handoffs
 
-Nếu mỗi phần tử chỉ cần một phép xử lý rất nhỏ, chi phí scheduling hoặc gọi dependency cho từng phần tử có thể chiếm tỷ lệ lớn. Gom các phần tử thành batch có thể giảm số lần bàn giao:
+If each element requires only tiny processing, per-element scheduling or dependency call overhead can dominate. Grouping elements into batches can cut handoffs:
 
 ```java
 Flux<BatchResult> results = events
@@ -234,23 +234,23 @@ Flux<BatchResult> results = events
     .flatMap(batch -> batchClient.process(batch), 4);
 ```
 
-Thay vì gọi `process` cho từng event, pipeline gửi một batch gồm tối đa 100 phần tử. Điều này có thể giảm số request, số lần schedule và overhead giao thức.
+Instead of calling `process` per event, the pipeline sends a batch of up to 100 elements. This can reduce request counts, scheduling operations, and protocol overhead.
 
-Batching có các đánh đổi:
+Batching carries trade-offs:
 
-- Phần tử đầu tiên phải chờ batch đủ số lượng hoặc hết thời gian nếu dùng buffer theo thời gian.
-- Batch lớn giữ nhiều dữ liệu trong bộ nhớ.
-- Một lỗi batch có thể ảnh hưởng nhiều phần tử cùng lúc.
-- Retry batch có thể lặp lại side effect cho các phần tử đã xử lý nếu API không idempotent.
-- Batch quá lớn có thể vượt giới hạn payload của database hoặc dịch vụ từ xa.
+- The first element waits until the batch fills or a time-based buffer expires.
+- Large batches retain more data in memory.
+- A batch failure can affect multiple elements at once.
+- Retrying a batch can repeat side effects for already-processed items if the API is not idempotent.
+- Oversized batches can exceed database or remote service payload limits.
 
-Chọn kích thước batch theo latency mục tiêu, kích thước payload và khả năng dependency. Với stream liên tục, có thể dùng buffer theo cả kích thước và thời gian để tránh batch nhỏ chờ quá lâu.
+Choose batch size according to target latency, payload size, and dependency capacity. For continuous streams, buffer by both count and time to prevent small batches from waiting too long.
 
-## 12. Backpressure không loại bỏ chi phí queue
+## 12. Backpressure does not eliminate queue costs
 
-Reactive Streams demand giúp giới hạn lượng phần tử upstream được phép phát. Tuy nhiên, các operator có thể yêu cầu trước một số phần tử để làm việc hiệu quả; queue vẫn có thể tồn tại ở ranh giới bất đồng bộ.
+Reactive Streams demand limits how many elements upstream is allowed to emit. However, operators can prefetch elements to work efficiently; queues can still exist at asynchronous boundaries.
 
-Ví dụ:
+Example:
 
 ```java
 Flux<Result> results = source
@@ -258,30 +258,30 @@ Flux<Result> results = source
     .map(this::transform);
 ```
 
-Downstream tiêu thụ theo demand, nhưng `publishOn` có thể prefetch dữ liệu theo cấu hình. Backpressure ngăn nguồn phát vượt demand đã được yêu cầu; nó không có nghĩa pipeline không giữ dữ liệu đang chờ.
+Downstream consumes according to demand, yet `publishOn` can prefetch data as configured. Backpressure stops the source from exceeding requested demand; it does not mean the pipeline holds no waiting data.
 
-Nếu một queue hữu hạn đầy, operator có thể ngừng yêu cầu thêm dữ liệu, áp dụng chính sách overflow hoặc phát lỗi tùy loại operator. Nếu một nguồn không thể điều tiết, cần chọn buffer/drop/latest/error phù hợp và giới hạn bộ nhớ. Không dùng queue lớn như cách che giấu consumer chậm.
+If a finite queue fills, an operator can pause requesting more data, apply an overflow policy, or emit an error depending on the operator type. If a source cannot throttle, choose buffer/drop/latest/error appropriately and cap memory. Never use large queues to hide a slow consumer.
 
-## 13. Đo chi phí thay vì đếm số operator
+## 13. Measure cost instead of counting operators
 
-Số lượng operator không trực tiếp cho biết pipeline chậm. Một pipeline có nhiều `map` đồng bộ và fuseable có thể rẻ hơn pipeline ngắn nhưng chuyển scheduler nhiều lần. Hãy đo các chỉ số:
+Operator count does not directly indicate whether a pipeline is slow. A pipeline with multiple synchronous, fuseable `map` calls can be cheaper than a short pipeline that switches schedulers multiple times. Measure:
 
-1. Throughput (phần tử/giây).
-2. p50, p95 và p99 latency.
-3. Thời gian chờ trong queue và queue depth.
-4. Số task được schedule và thời gian task chờ worker.
-5. CPU utilization và context switches.
-6. Allocation rate, heap, direct memory và garbage collection.
-7. Số thread hoạt động, số task bị reject và số lần queue chạm giới hạn.
-8. Số request downstream đang chờ và thời gian giữ connection.
+1. Throughput (elements/second).
+2. p50, p95, and p99 latency.
+3. Queue wait time and queue depth.
+4. Scheduled task counts and worker wait times.
+5. CPU utilization and context switches.
+6. Allocation rate, heap, direct memory, and garbage collection.
+7. Active threads, rejected tasks, and queue limit hits.
+8. Waiting downstream requests and connection hold times.
 
-Micrometer/Reactor metrics có thể cung cấp một phần thông tin về scheduler và pipeline khi được cấu hình. JFR và profiler giúp xác định CPU, allocation, lock contention và context switching. Không nên chỉ dựa vào một metric tổng như CPU hoặc heap để kết luận queue nào là nguyên nhân.
+Micrometer/Reactor metrics can expose part of scheduler and pipeline behavior when configured. JFR and profilers help identify CPU, allocations, lock contention, and context switching. Never rely on a single aggregate metric such as CPU or heap to conclude which queue is the culprit.
 
-## 14. Benchmark các phương án chuyển scheduler
+## 14. Benchmarking scheduler switching options
 
-Khi so sánh pipeline, hãy giữ dữ liệu và công việc tương đương, chạy warmup, nhiều lần đo và tránh dùng `System.nanoTime()` một lần trên một luồng nhỏ làm kết luận.
+When comparing pipelines, keep data and work equivalent, run warmup, take repeated measurements, and avoid drawing conclusions from a single `System.nanoTime()` timing over a tiny stream.
 
-Một benchmark JMH có thể so sánh pipeline thuần đồng bộ với pipeline có ranh giới scheduler:
+A JMH benchmark can compare a purely synchronous pipeline with one containing a scheduler boundary:
 
 ```java
 @State(Scope.Benchmark)
@@ -315,59 +315,59 @@ public class SchedulerBoundaryBenchmark {
 }
 ```
 
-Đây là phác thảo benchmark: dự án cần thêm dependency JMH, cấu hình warmup/measurement/forks và bảo đảm scheduler được khởi tạo ngoài phần đo nếu muốn cô lập chi phí pipeline. `block()` ở đây chỉ dùng để thu kết quả trong benchmark; không nên sao chép cách này vào request handler reactive production.
+This is a benchmark sketch: the project must add JMH dependencies, configure warmup/measurement/forks, and ensure schedulers are initialized outside the measured region to isolate pipeline cost. `block()` here only collects results in the benchmark; do not copy this pattern into production reactive request handlers.
 
-Khi benchmark scheduler, nên đo riêng:
+When benchmarking schedulers, measure separately:
 
-- Chi phí pipeline không có boundary.
-- Một boundary với các mức prefetch khác nhau.
-- Nhiều boundary liên tiếp.
-- Tải đồng thời với nhiều subscription.
-- Phần tử nhỏ so với payload lớn.
-- CPU-bound so với blocking hoặc I/O giả lập.
+- Pipeline cost without boundaries.
+- One boundary across different prefetch values.
+- Multiple consecutive boundaries.
+- Concurrent load across multiple subscriptions.
+- Small elements vs. large payloads.
+- CPU-bound vs. blocking or simulated I/O.
 
-Kết quả phụ thuộc CPU, số core, phiên bản JVM, Reactor, scheduler và tải đồng thời. Không có một con số benchmark chung áp dụng cho mọi môi trường.
+Results depend on CPU, core count, JVM and Reactor versions, scheduler, and concurrent load. No single benchmark number applies universally across environments.
 
-## 15. Kiểm thử tính đúng đắn khi thay đổi scheduler
+## 15. Testing correctness when changing schedulers
 
-Tối ưu bằng cách bỏ hoặc gộp scheduler boundary có thể thay đổi thread thực thi, thứ tự cạnh tranh và thời điểm quan sát. Trước khi benchmark, hãy bảo đảm semantics vẫn đúng:
+Optimizing by removing or merging scheduler boundaries can alter execution threads, contention order, and observation timing. Before benchmarking, ensure semantics stay intact:
 
-- Kiểm tra giá trị và thứ tự bằng `StepVerifier`.
-- Kiểm tra cancellation có truyền đến nguồn.
-- Kiểm tra lỗi từ callback và scheduler được chuyển đúng.
-- Kiểm tra state mutable không bị chia sẻ ngoài ý muốn.
-- Kiểm tra resource cleanup khi task bị hủy.
-- Kiểm tra concurrency và prefetch không làm vượt giới hạn dependency.
+- Verify values and order with `StepVerifier`.
+- Verify cancellation propagates to the source.
+- Verify errors from callbacks and schedulers propagate correctly.
+- Verify mutable state is not accidentally shared.
+- Verify resource cleanup when tasks are cancelled.
+- Verify concurrency and prefetch do not exceed dependency limits.
 
-`StepVerifier.withVirtualTime` hữu ích để kiểm tra operator thời gian như `delay` hoặc `timeout`, nhưng không đo hiệu năng thread thật. Đo scheduling overhead cần benchmark/load test trên scheduler và môi trường thực tế.
+`StepVerifier.withVirtualTime` is useful for testing time-based operators like `delay` or `timeout`, but it does not measure real thread performance. Measuring scheduling overhead requires benchmarks/load tests on real schedulers and environments.
 
-## 16. Các lỗi tối ưu thường gặp
+## 16. Common optimization mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Thêm `publishOn` sau mọi operator | Tăng số lần bàn giao, queue và queueing delay | Nhóm các bước cùng loại thực thi và chuyển tại ranh giới cần thiết |
-| Dùng `subscribeOn` như thể nó đổi thread tại mọi bước | Hiểu sai phạm vi thực thi và thêm operator không cần thiết | Dùng `subscribeOn` cho nguồn; `publishOn` cho đoạn downstream cần chuyển |
-| Tăng prefetch để che consumer chậm | Tăng bộ nhớ và thời gian chờ | Đo queue depth, throughput và latency; chọn prefetch hữu hạn |
-| Tạo scheduler theo request/phần tử | Tăng thread, queue và chi phí lifecycle | Tái sử dụng scheduler theo nhóm công việc |
-| Chạy blocking trên `parallel` | Chiếm thread CPU và làm chậm pipeline khác | Chuyển blocking I/O sang bounded elastic hoặc executor riêng |
-| Nghĩ backpressure đồng nghĩa không có queue | Đánh giá thấp bộ nhớ đang giữ | Theo dõi queue của operator, scheduler và dependency riêng |
-| Benchmark không warmup hoặc chỉ chạy một lần | Kết quả nhiễu bởi JIT, GC và tải nền | Dùng JMH, warmup, nhiều fork và môi trường ổn định |
-| Dùng virtual time để kết luận scheduling nhanh/chậm | Virtual time không mô phỏng chi phí thread thật | Dùng benchmark/load test trên scheduler thực |
+| Adding `publishOn` after every operator | Increases handoffs, queues, and queueing delay | Group steps sharing execution type and switch only at needed boundaries |
+| Using `subscribeOn` expecting thread switches at every step | Misunderstands execution scope and adds redundant operators | Use `subscribeOn` for sources; `publishOn` for downstream segments needing switches |
+| Raising prefetch to hide a slow consumer | Increases memory and wait time | Measure queue depth, throughput, and latency; pick finite prefetch |
+| Creating schedulers per request/element | Increases threads, queues, and lifecycle cost | Reuse schedulers by work group |
+| Running blocking work on `parallel` | Ties up CPU threads and slows other pipelines | Move blocking I/O to bounded elastic or a dedicated executor |
+| Assuming backpressure means no queues | Underestimates retained memory | Monitor operator, scheduler, and dependency queues separately |
+| Benchmarking without warmup or single-run | Results skewed by JIT, GC, and background noise | Use JMH, warmup, multiple forks, and a steady environment |
+| Using virtual time to judge scheduling speed | Virtual time does not simulate real thread costs | Use benchmarks/load tests on real schedulers |
 
-## 17. Checklist giảm chi phí chuyển scheduler và queue
+## 17. Checklist for reducing scheduler switching and queue costs
 
-Trước khi thay đổi pipeline, hãy xác định:
+Before modifying a pipeline, determine:
 
-1. Công việc nào thực sự cần chạy trên scheduler khác?
-2. `subscribeOn` có đặt đúng ở nguồn lazy cần cô lập không?
-3. Có `publishOn` liên tiếp hoặc ranh giới nào không tạo giá trị không?
-4. Mỗi `publishOn` có prefetch phù hợp với kích thước phần tử và tốc độ downstream không?
-5. `flatMap` concurrency và prefetch có phù hợp với scheduler và dependency không?
-6. Queue nào đang giữ task, queue nào đang giữ dữ liệu và queue nào thuộc dependency?
-7. Có thể nhóm/batch công việc để giảm số lần bàn giao không?
-8. Operator fusion có thể giảm overhead trong đoạn xử lý đồng bộ không?
-9. Scheduler tự tạo có được tái sử dụng và dispose đúng lifecycle không?
-10. Benchmark có đo throughput, p95/p99 latency, allocation và queueing delay không?
-11. Kiểm thử có xác minh semantics, cancellation và cleanup sau tối ưu không?
+1. Which work genuinely needs to run on a different scheduler?
+2. Is `subscribeOn` placed properly on lazy sources that need isolation?
+3. Are there consecutive `publishOn` calls or boundaries that add no value?
+4. Does each `publishOn` have prefetch suited to element size and downstream speed?
+5. Do `flatMap` concurrency and prefetch fit the scheduler and dependencies?
+6. Which queues hold tasks, which hold data, and which belong to dependencies?
+7. Can work be grouped/batched to cut handoffs?
+8. Can operator fusion reduce overhead in synchronous segments?
+9. Are custom schedulers reused and disposed properly over their lifecycle?
+10. Do benchmarks measure throughput, p95/p99 latency, allocations, and queueing delay?
+11. Do tests verify semantics, cancellation, and cleanup after optimization?
 
-Chuyển scheduler là một ranh giới thực thi có chi phí; queue trung gian là nơi dữ liệu hoặc task chờ được xử lý. `subscribeOn` phù hợp để điều khiển quá trình subscribe nguồn, `publishOn` chuyển đoạn downstream, còn concurrency và prefetch điều chỉnh lượng công việc được phép hoạt động hoặc yêu cầu trước. Giữ các bước đồng loại liền nhau, dùng queue hữu hạn, tái sử dụng scheduler và đo trên tải thực giúp giảm overhead mà vẫn giữ được khả năng điều tiết của pipeline reactive.
+A scheduler switch is an execution boundary with overhead; an intermediate queue is where data or tasks wait for processing. `subscribeOn` controls source subscription, `publishOn` shifts downstream segments, and concurrency and prefetch govern active or prefetched work. Keeping similar steps contiguous, bounding queues, reusing schedulers, and measuring on realistic load cuts overhead while preserving a reactive pipeline's flow control.

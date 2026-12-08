@@ -1,109 +1,109 @@
-# API error consistency: nhất quán lỗi API để giữ đúng quy tắc nghiệp vụ
+# API error consistency: Keeping API error contracts consistent to uphold business rules
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Trong chương **API Business Rules** của module **Bảo mật logic nghiệp vụ** (mã dịch vụ: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), **API error consistency** là việc duy trì một hợp đồng lỗi có ý nghĩa thống nhất giữa các endpoint và các đường xử lý.
+In the **API Business Rules** chapter of the **Business Logic Security** module (service code: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), **API error consistency** means maintaining an error contract with uniform meaning across endpoints and processing paths.
 
-Nhất quán không chỉ là mọi response đều có field message. Client còn cần hiểu lỗi gì đã xảy ra, có thay đổi nghiệp vụ nào được xác nhận không, có được gửi lại không và phải dùng cùng định danh thao tác hay tạo một ý định mới.
+Consistency is not merely having a `message` field in every response. The client also needs to know what failure occurred, whether any business change was confirmed, whether it may resend, and whether it must reuse the same operation identifier or create a new intent.
 
-Nếu lỗi bị diễn giải sai, client có thể gửi trùng khoản chi, hiển thị thành công sau rollback, thử lại bằng key mới khi lần trước có thể đã commit hoặc dò dữ liệu ngoài quyền qua các thông báo khác nhau.
+If errors are misinterpreted, a client may submit duplicate payouts, show success after a rollback, retry with a new key when the previous attempt may have committed, or probe out-of-scope data via differing error messages.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế mã lỗi và cấu trúc response ổn định theo ý nghĩa nghiệp vụ.
-- Phân biệt lỗi input, quyền, trạng thái, xung đột, phụ thuộc và kết quả chưa xác định.
-- Liên kết error response với transaction, idempotency và trạng thái operation.
-- Giữ lỗi không làm lộ tenant, đối tượng, policy hoặc dữ liệu nhạy cảm.
-- Áp dụng cùng ngữ nghĩa qua sync, async, batch, alias và client khác nhau.
-- Kiểm thử cả response lẫn dữ liệu đã commit và hành vi retry của client.
+- Design stable error codes and response structures aligned with business semantics.
+- Distinguish input, permission, state, conflict, dependency, and indeterminate-outcome errors.
+- Tie error responses to transactions, idempotency, and operation states.
+- Prevent errors from leaking tenants, objects, policies, or sensitive data.
+- Apply consistent semantics across sync, async, batch, alias, and different clients.
+- Test responses alongside committed data and client retry behavior.
 
-## 2. Vì sao lỗi API là một phần của bảo mật logic?
+## 2. Why are API errors part of business logic security?
 
-Xét một command approve refund:
-
-~~~text
-Client gửi approve.
-Server ghi quyết định và commit.
-Response bị mất hoặc quá trình trả response lỗi.
-Client nhận timeout/500.
-Client tưởng chưa xử lý và gửi lại với key mới.
-~~~
-
-Nếu backend cũng thiếu state/idempotency guard, một lỗi báo kết quả có thể trở thành thêm một hiệu ứng nghiệp vụ.
-
-Một số sai lệch khác:
-
-| Lỗi không nhất quán | Hệ quả có thể xảy ra |
-|---|---|
-| Endpoint A dùng 403, endpoint B trả 200 và danh sách rỗng khi cùng bị chặn | Client hiểu nhầm lỗi quyền thành không có dữ liệu hoặc bỏ kiểm soát |
-| Cùng lỗi version nhưng endpoint này nói invalid input, endpoint khác khuyên retry ngay | Client lặp dữ liệu cũ thay vì tải lại |
-| Mọi timeout đều ghi “chưa có thay đổi” | Phát sinh yêu cầu mới dù hiệu ứng có thể đã xảy ra |
-| Refund không tồn tại và refund ngoài tenant có chi tiết khác nhau | Dò tồn tại và thông tin đối tượng ngoài quyền |
-| Batch báo thành công chung dù có phần tử thất bại | Tự động hóa hành động tiếp theo trên kết quả sai |
-| Exception phụ thuộc được biến thành lỗi input | Người dùng sửa request vô ích hoặc luồng xử lý bỏ qua kiểm tra đang lỗi |
-| Message được dùng như mã máy | Đổi ngôn ngữ hoặc câu chữ làm client chọn sai nhánh xử lý |
-
-Một error contract rõ không thay thế transaction và authorization. Nó giúp các lớp tiếp theo không phá ý nghĩa của những kiểm soát đó.
-
-## 3. Những chiều cần nhất quán
-
-| Chiều | Câu hỏi phải trả lời |
-|---|---|
-| HTTP status | Kết quả giao tiếp thuộc nhóm nào theo hợp đồng endpoint? |
-| Public error code | Điều kiện thất bại ổn định nào được công bố? |
-| Safe message | Caller được biết và cần biết gì để xử lý? |
-| Field violations | Những lỗi input nào có thể chỉ ra an toàn? |
-| Execution outcome | Server biết gì về việc command đã tạo hiệu ứng? |
-| Recovery | Client nên dừng, tải lại, đăng nhập lại, chờ hay tra operation? |
-| Correlation | Dùng ID nào để nối request, command và operation? |
-| Disclosure | Có lộ dữ liệu hoặc sự tồn tại ngoài quyền không? |
-| Atomicity | Response có khớp trạng thái đã commit không? |
-| Versioning | Code/schema cũ có còn được diễn giải đúng không? |
-
-Không phải mọi lỗi cần có mọi field. Những field xuất hiện phải có nghĩa rõ và không khẳng định điều server chưa biết.
-
-### 3.1. Cùng ngữ nghĩa không bắt buộc byte giống nhau
-
-Message tiếng Việt và tiếng Anh có thể khác. Request ID, field path hoặc operation ID có thể khác.
-
-Một error code dùng cho cùng điều kiện nghiệp vụ nên giữ ý nghĩa ổn định. Client không nên phải so chuỗi message như “Trạng thái đã đổi” để quyết định có tạo lại yêu cầu không.
-
-HTTP status cũng có thể khác giữa response của một command và response đọc một operation đã thất bại, miễn hợp đồng phân biệt rõ hai loại kết quả.
-
-### 3.2. Không gộp mọi thất bại vào một lỗi business
-
-Các trường hợp sau cần phân biệt:
+Consider a refund approval command:
 
 ~~~text
-Input không decode được.
-Input đúng kiểu nhưng sai quy tắc field.
-Caller không có quyền.
-Resource/version đã đổi.
-Hạn mức chung không còn đủ.
-Nguồn policy không truy cập được.
-Có thể đã commit nhưng chưa xác định được kết quả.
+Client sends approve.
+Server records decision and commits.
+Response is lost or response serialization fails.
+Client receives timeout/500.
+Client assumes unprocessed and resends with a new key.
 ~~~
 
-Nếu mọi trường hợp đều thành “Yêu cầu không hợp lệ”, client không có cách chọn hành vi phục hồi đúng và hệ thống mất khả năng phát hiện lỗi kiểm soát.
+If the backend also lacks state/idempotency guards, a result-reporting error can turn into an additional business effect.
 
-### 3.3. Lỗi command khác kết quả nghiệp vụ tiêu cực
+Other inconsistencies:
 
-POST /requests/{id}/reject có thể thực hiện thành công và tạo trạng thái REJECTED. Đây là thành công của command reject, không phải lỗi HTTP chỉ vì kết quả không phải APPROVED.
+| Inconsistent error | Possible consequence |
+|---|---|
+| Endpoint A returns 403, endpoint B returns 200 and an empty list when both block access | Client mistakes permission denial for empty data or skips controls |
+| Same version error returns invalid input on one endpoint and suggests immediate retry on another | Client replays stale data instead of reloading |
+| Every timeout states "no changes made" | New requests generated even though the effect may have occurred |
+| Missing refund vs. cross-tenant refund differ in detail | Existence and information leakage of out-of-scope objects |
+| Batch reports overall success despite failed items | Automates next steps on wrong outcomes |
+| Dependency exception turned into an input error | User pointlessly edits request or flow bypasses failing check |
+| Message string used as machine code | Changing language or wording sends client down wrong branch |
 
-Tương tự, một operation thanh toán đã được tạo và hoàn tất với kết quả bị từ chối có thể được trả như một tài nguyên operation có trạng thái cuối rõ ràng.
+A clear error contract does not replace transactions and authorization. It keeps subsequent layers from breaking the guarantees of those controls.
 
-Không gọi mọi trạng thái nghiệp vụ tiêu cực là “API lỗi và không có gì xảy ra”. Việc ghi operation/quyết định có thể chính là hiệu ứng đã được yêu cầu.
+## 3. Dimensions that need consistency
 
-## 4. Một hợp đồng lỗi minh họa
+| Dimension | Question to answer |
+|---|---|
+| HTTP status | Which communication outcome group applies per endpoint contract? |
+| Public error code | Which stable failure condition is published? |
+| Safe message | What is the caller allowed and required to know to proceed? |
+| Field violations | Which input errors can be safely pointed out? |
+| Execution outcome | What does the server know about whether the command took effect? |
+| Recovery | Should the client stop, reload, re-authenticate, wait, or query the operation? |
+| Correlation | Which ID links request, command, and operation? |
+| Disclosure | Does it reveal out-of-scope data or existence? |
+| Atomicity | Does the response match the committed state? |
+| Versioning | Will old codes/schemas still be interpreted properly? |
 
-Ví dụ dưới đây là schema riêng của bài học, không phải khẳng định một định dạng bắt buộc cho mọi API.
+Not every error needs every field. Fields that appear must carry clear meaning and never assert facts the server does not know.
+
+### 3.1. Same semantics do not require identical bytes
+
+Vietnamese and English messages may differ. Request IDs, field paths, or operation IDs may differ.
+
+An error code representing the same business condition should preserve stable meaning. Clients should not have to string-match messages like "State has changed" to decide whether to recreate a request.
+
+HTTP status may also differ between a command response and a response reading a failed operation, provided the contract clearly distinguishes those two result types.
+
+### 3.2. Do not collapse all failures into one business error
+
+The following cases must be distinguished:
+
+~~~text
+Input cannot be decoded.
+Input has valid types but breaks field rules.
+Caller lacks permission.
+Resource/version changed.
+Shared quota is no longer sufficient.
+Policy source is unreachable.
+May have committed, outcome indeterminate.
+~~~
+
+If all cases become "Invalid request", clients cannot choose the right recovery behavior and the system loses visibility into control failures.
+
+### 3.3. Command errors differ from negative business outcomes
+
+`POST /requests/{id}/reject` may execute successfully and produce the `REJECTED` state. That is a success of the `reject` command, not an HTTP error simply because the result is not `APPROVED`.
+
+Similarly, a payment operation created and completed with a declined result can be returned as an operation resource with a clear terminal state.
+
+Never label every negative business state as "API error and nothing happened". Recording the operation/decision may itself be the requested effect.
+
+## 4. An illustrative error contract
+
+The example below is a lesson-specific schema, not a claim of one mandatory format for all APIs.
 
 ~~~json
 {
   "requestId": "req-501",
   "error": {
     "code": "VERSION_CONFLICT",
-    "message": "Dữ liệu đã thay đổi. Hãy tải lại trước khi gửi quyết định.",
+    "message": "Data has changed. Please reload before submitting your decision.",
     "violations": []
   },
   "execution": {
@@ -115,259 +115,259 @@ Ví dụ dưới đây là schema riêng của bài học, không phải khẳng
 }
 ~~~
 
-Trong ví dụ, NOT_APPLIED chỉ được dùng khi server có căn cứ command không commit thay đổi nghiệp vụ của lần thử đó, chẳng hạn bị chặn trước mutation hoặc transaction đã rollback được xác nhận.
+In the example, `NOT_APPLIED` is used only when the server has grounds that the command did not commit business changes for that attempt, such as being blocked before mutation or a confirmed transaction rollback.
 
-Security log, attempt log hoặc bằng chứng từ chối vẫn có thể được ghi. NOT_APPLIED không có nghĩa không một byte nào được lưu ở bất kỳ hệ thống nào.
+Security logs, attempt logs, or denial records may still be persisted. `NOT_APPLIED` does not mean zero bytes were stored in any system.
 
-### 4.1. Code và message có vai trò khác nhau
+### 4.1. Code and message serve different roles
 
-Code là hợp đồng để client xử lý bằng máy. Message là nội dung an toàn cho người dùng và có thể được bản địa hóa.
+`code` is the machine-readable contract for client branching. `message` is safe human-facing text that may be localized.
 
-Không đưa exception message thô thành public code hoặc public message. Nó có thể chứa câu SQL, tên bảng, service account, policy nội bộ hoặc dữ liệu nhạy cảm.
+Never expose raw exception messages as public codes or public messages. They can contain SQL statements, table names, service accounts, internal policies, or sensitive data.
 
-### 4.2. Outcome phải do server xác định
+### 4.2. Outcome must be determined by the server
 
-Không nhận execution.outcome hoặc retryable từ body rồi phản ánh như kết luận có thẩm quyền.
+Never accept `execution.outcome` or `retryable` from the body and echo them back as authoritative conclusions.
 
-Outcome phải dựa trên ranh giới xử lý, bằng chứng commit/rollback, receipt hoặc trạng thái operation đã biết. Chỉ nhìn kiểu exception không luôn đủ để kết luận.
+Outcome must be grounded in processing boundaries, commit/rollback evidence, receipts, or known operation states. Inspecting exception type alone is not always sufficient to conclude.
 
-Khi chưa biết, không điền NOT_APPLIED để response trông đơn giản hơn.
+When unknown, never fill in `NOT_APPLIED` just to make the response look simpler.
 
-## 5. Catalogue mã lỗi theo ý nghĩa
+## 5. Semantic error code catalog
 
-Bảng dưới là lựa chọn hợp đồng minh họa. Một API có thể chọn mapping khác, nhưng phải áp dụng có chủ đích và tài liệu hóa cùng ngữ nghĩa.
+The table below is an illustrative contract choice. An API may choose another mapping, but must apply it deliberately and document it with matching semantics.
 
-| Điều kiện | HTTP minh họa | Public code | Hướng phục hồi chính |
+| Condition | Illustrative HTTP | Public code | Primary recovery guidance |
 |---|---|---|---|
-| JSON/kiểu/field hợp đồng không hợp lệ | 400 | INVALID_REQUEST | Sửa request |
-| Vi phạm quy tắc input nghiệp vụ | 422 | INPUT_RULE_VIOLATION | Sửa field/tổ hợp giá trị |
-| Chưa có xác thực được chấp nhận | 401 | AUTHENTICATION_REQUIRED | Xác thực lại theo giao thức |
-| Actor thiếu quyền action trong ngữ cảnh được phép tiết lộ | 403 | ACTION_FORBIDDEN | Dừng; không tự thử danh tính/quyền khác |
-| Không tìm thấy hoặc không được biết sự tồn tại | 404 | RESOURCE_NOT_FOUND | Không tiếp tục với dữ liệu ngoài quyền |
-| Trạng thái không cho phép command | 409 | RESOURCE_STATE_CONFLICT | Đọc trạng thái/đường xử lý hợp lệ |
-| Version không còn khớp | 409 | VERSION_CONFLICT | Tải lại, xem lại trước quyết định mới |
-| Hạn mức hoàn chung không còn đủ | 409 | REFUND_CAPACITY_EXCEEDED | Đối chiếu dữ liệu hiện tại, không lặp vô hạn |
-| Cùng idempotency key nhưng khác command | 409 | IDEMPOTENCY_KEY_REUSED | Tra ý định/kết quả gốc, không tự tạo key mới |
-| Vượt giới hạn tần suất | 429 | RATE_LIMITED | Chờ theo hướng dẫn hợp lệ |
-| Phụ thuộc không sẵn sàng | 503 | DEPENDENCY_UNAVAILABLE | Phục hồi theo outcome và hợp đồng retry |
-| Lỗi hệ thống chưa được phân loại công khai | 500 | INTERNAL_ERROR | Dựa outcome/operation, không suy ra rollback |
-| Không xác định được kết quả command | Tùy tình huống, có thể 503 | OUTCOME_UNKNOWN | Tra operation hoặc retry an toàn cùng ý định |
+| Invalid JSON/type/contract field | 400 | `INVALID_REQUEST` | Fix request |
+| Business input rule violation | 422 | `INPUT_RULE_VIOLATION` | Fix field / value combination |
+| No accepted authentication | 401 | `AUTHENTICATION_REQUIRED` | Re-authenticate per protocol |
+| Actor lacks action permission in disclosable context | 403 | `ACTION_FORBIDDEN` | Stop; do not try other identities/rights |
+| Not found or existence not disclosable | 404 | `RESOURCE_NOT_FOUND` | Do not proceed with out-of-scope data |
+| State does not allow command | 409 | `RESOURCE_STATE_CONFLICT` | Read valid state / processing path |
+| Version no longer matches | 409 | `VERSION_CONFLICT` | Reload and review before new decision |
+| Shared refund capacity insufficient | 409 | `REFUND_CAPACITY_EXCEEDED` | Reconcile current data; do not loop endlessly |
+| Same idempotency key with different command | 409 | `IDEMPOTENCY_KEY_REUSED` | Look up original intent/result; do not swap keys |
+| Rate limit exceeded | 429 | `RATE_LIMITED` | Wait per valid guidance |
+| Dependency unavailable | 503 | `DEPENDENCY_UNAVAILABLE` | Recover per outcome and retry contract |
+| Unclassified public system error | 500 | `INTERNAL_ERROR` | Rely on outcome/operation; do not assume rollback |
+| Command outcome indeterminate | Situational, possibly 503 | `OUTCOME_UNKNOWN` | Query operation or safely retry same intent |
 
-Các status code không đủ thay outcome. Cùng 503 có thể xảy ra trước hiệu ứng hoặc sau khi hiệu ứng ngoài hệ thống có khả năng đã xảy ra.
+Status codes alone cannot replace `outcome`. The same 503 can occur before an effect or after an external effect has likely happened.
 
-### 5.1. Validation và conflict cần tiêu chí ổn định
+### 5.1. Validation and conflict need stable criteria
 
-Trong ví dụ:
+In the example:
 
 ~~~text
-amount âm:
+negative amount:
     INPUT_RULE_VIOLATION.
 
-amount đúng kiểu nhưng phần tiền còn có thể hoàn
-đã bị command khác tiêu thụ:
+valid amount type, but remaining refundable funds
+already consumed by another command:
     REFUND_CAPACITY_EXCEEDED.
 
-expectedVersion cũ:
+stale expectedVersion:
     VERSION_CONFLICT.
 ~~~
 
-Không để một endpoint dùng “not found” cho mọi validation còn endpoint khác trả internal error từ constraint cho cùng một rule.
+Do not let one endpoint return "not found" for all validations while another returns an internal error from a database constraint for the same rule.
 
-Nếu nhiều loại lỗi cùng thuộc một public code, phải giữ nghĩa của nhóm đó đủ rõ để client không chọn sai cách phục hồi.
+If multiple errors share one public code, keep that group's meaning clear enough that clients do not choose the wrong recovery path.
 
-### 5.2. Duplicate không luôn là cùng một loại lỗi
+### 5.2. Duplicates are not always the same error type
 
-Cần phân biệt:
+Distinguish:
 
-- Retry cùng key, cùng command đã hoàn tất: trả kết quả đã lưu theo quyền xem hiện tại.
-- Cùng key, khác fingerprint: xung đột sử dụng key.
-- Key khác nhưng trạng thái đã APPROVED: xử lý theo hợp đồng state/idempotency nghiệp vụ.
-- Callback/event trùng đã áp dụng: không áp hiệu ứng lần nữa; xử lý theo giao thức nhận sự kiện.
+- Retry with same key and same completed command: return saved result under current view permissions.
+- Same key, different fingerprint: key-reuse conflict.
+- Different key while already `APPROVED`: handle per state/business-idempotency contract.
+- Duplicate callback/event already applied: do not apply effect again; handle per event-ingestion protocol.
 
-Không gộp mọi trường hợp thành “duplicate” rồi lúc thì trả thành công, lúc thì tạo lại thao tác.
+Never lump all cases under "duplicate" and sometimes return success while other times re-executing the operation.
 
-Nếu API chủ ý coi một action lặp là cùng kết quả, phải định nghĩa điều kiện nhận diện và giới hạn hiệu ứng. Không trả thành công cho mọi payload khác nhau chỉ vì resource đã có một trạng thái cuối.
+If the API intentionally treats a repeated action as idempotent with the same result, define recognition criteria and effect bounds. Never return success for differing payloads simply because the resource reached a terminal state.
 
-### 5.3. Không công bố chi tiết không cần thiết
+### 5.3. Do not disclose unnecessary details
 
-IDEMPOTENCY_KEY_REUSED không cần trả nguyên payload cũ hoặc thông tin của một target ngoài quyền.
+`IDEMPOTENCY_KEY_REUSED` should not return the full old payload or details of an out-of-scope target.
 
-RESOURCE_NOT_FOUND không cần nói đối tượng nằm trong tenant nào. VERSION_CONFLICT chỉ nên kèm dữ liệu hiện tại mà caller có quyền xem.
+`RESOURCE_NOT_FOUND` need not reveal which tenant owns the object. `VERSION_CONFLICT` should include only current data the caller is permitted to view.
 
-Public code có thể tổng quát hơn internal reason. Ví dụ nhiều lý do object access bị chặn đều được che dưới cùng một public error theo policy.
+Public codes may be coarser than internal reasons. For example, several internal object-access denial reasons may map to a single public error per policy.
 
-## 6. Nói đúng về kết quả thực thi
+## 6. Telling the truth about execution outcomes
 
-### 6.1. Ba loại kiến thức về command
+### 6.1. Three states of knowledge about a command
 
-Một hợp đồng có thể dùng:
+A contract may use:
 
-| Outcome | Căn cứ cần có |
+| Outcome | Required basis |
 |---|---|
-| NOT_APPLIED | Xác nhận command chưa tạo thay đổi nghiệp vụ được cam kết, hoặc đã rollback đầy đủ và không có hiệu ứng ngoài chưa giải quyết |
-| COMMITTED | Xác nhận thay đổi/việc chấp nhận command theo hợp đồng đã bền vững |
-| UNKNOWN | Chưa đủ bằng chứng để kết luận kết quả command trong phạm vi được cam kết |
+| `NOT_APPLIED` | Confirmed command did not commit business changes, or fully rolled back with no unresolved external effects |
+| `COMMITTED` | Confirmed business change / command acceptance per contract is durable |
+| `UNKNOWN` | Insufficient evidence to conclude command outcome within committed scope |
 
-COMMITTED không tự có nghĩa mọi bước của toàn workflow đã hoàn tất. Nếu API chỉ chấp nhận công việc, operation có thể còn PENDING hoặc RECONCILING.
+`COMMITTED` does not automatically mean every step of the entire workflow has finished. If the API only accepts work, the operation may still be `PENDING` or `RECONCILING`.
 
-Hợp đồng endpoint phải nói rõ nó hứa chấp nhận ý định hay hoàn tất một hiệu ứng. Đừng dùng cùng từ “thành công” cho cả tạo job và đã chi trả.
+Endpoint contracts must state whether they promise accepting an intent or completing an effect. Never use the same word "succeeded" for both creating a job and completing a payout.
 
-### 6.2. Rollback DB không luôn bằng chưa có hiệu ứng
+### 6.2. DB rollback does not always equal no effect
 
-Nếu đã gọi hệ thống ngoài rồi local transaction lỗi, một khoản chi có thể đã xảy ra.
+If an external system was called and then the local transaction failed, a payout may have already occurred.
 
-Không gắn NOT_APPLIED cho toàn command chỉ vì local DB rollback. Cần đối soát operation và biểu diễn đúng mức chưa chắc chắn.
+Never attach `NOT_APPLIED` to the whole command solely because the local DB rolled back. Reconcile the operation and represent the uncertainty accurately.
 
-Cách an toàn hơn trong nhiều workflow là lưu ý định/operation bền vững trước hiệu ứng ngoài, dùng định danh ổn định và phục hồi kết quả theo hợp đồng. Điều đó vẫn cần idempotency và kiểm soát trạng thái ở từng ranh giới.
+A safer pattern in many workflows is persisting intent/operation durably before external effects, using stable identifiers and recovering outcomes per contract. That still requires idempotency and state checks at every boundary.
 
-### 6.3. Lỗi trả response sau commit
+### 6.3. Response-delivery errors after commit
 
-Server có thể đã commit nhưng lỗi khi tạo hoặc gửi response. Nếu server còn đủ bằng chứng và khả năng phản hồi, nên trả/cho tra cứu kết quả đã ghi, hoặc nêu rõ command đã commit thay vì nói chưa có thay đổi.
+The server may commit and then fail while building or sending the response. If the server still has evidence and can respond, return/allow looking up the recorded result, or state clearly that the command committed instead of claiming nothing changed.
 
-Nếu chỉ còn một lỗi transport hoặc response hạ tầng không có body chuẩn, client không thể tự suy ra rollback. Client cần đường tra cứu/replay an toàn.
+If only a transport error or non-standard infrastructure response remains, the client cannot infer a rollback. The client needs a safe lookup/replay path.
 
-Một catch-all biến mọi exception thành INTERNAL_ERROR với outcome=NOT_APPLIED là không đúng.
+A catch-all turning every exception into `INTERNAL_ERROR` with `outcome=NOT_APPLIED` is wrong.
 
-### 6.4. Operation đã được nhận thì có thể trả accepted thay vì lỗi chung
+### 6.4. Already-accepted operations can return accepted instead of a generic error
 
-Nếu server biết công việc đã được chấp nhận bền vững và đang chờ kết quả, một response accepted với operationId và trạng thái PENDING có thể rõ nghĩa hơn “thử lại từ đầu”.
+If the server knows work was durably accepted and is awaiting results, an `accepted` response with `operationId` and `PENDING` state is clearer than "retry from scratch".
 
-Đọc operation có thể trả response thành công của truy vấn, trong đó operation đang FAILED hoặc RECONCILING. HTTP thành công của truy vấn không đổi kết quả nghiệp vụ bên trong.
+Reading an operation can return a successful query response where the operation is `FAILED` or `RECONCILING`. The query's HTTP success does not change the underlying business outcome.
 
-Nếu kết quả thật sự chưa biết, không biến nó thành một lần thành công giả hoặc một lần thất bại chắc chắn.
+When the outcome is truly unknown, never turn it into a fake success or a definite failure.
 
-## 7. Hướng dẫn retry phải đi cùng điều kiện
+## 7. Retry guidance must come with conditions
 
-### 7.1. Một boolean retryable thường quá ít
+### 7.1. A single `retryable` boolean is usually too little
 
-Có thể dùng các hành động có định nghĩa:
+Well-defined actions can be used:
 
 ~~~text
 NONE:
-  không tự động lặp.
+  do not automatically repeat.
 
 REFRESH_RESOURCE:
-  đọc lại và yêu cầu xem xét dữ liệu mới.
+  re-read and require reviewing new data.
 
 REAUTHENTICATE:
-  xử lý xác thực theo giao thức, sau đó kiểm tra lại quyền.
+  handle authentication per protocol, then re-verify permissions.
 
 BACKOFF_SAME_COMMAND:
-  chờ và gửi lại cùng ý định;
-  giữ idempotency key nếu endpoint dùng key.
+  wait and resend the same intent;
+  keep the idempotency key if the endpoint uses one.
 
 QUERY_OPERATION:
-  tra operation/kết quả gốc theo quyền hiện tại.
+  query the original operation/result under current permissions.
 ~~~
 
-Đây là hướng dẫn của hợp đồng, không phải yêu cầu client bỏ các giới hạn retry, quyền hoặc thời hạn.
+This is contract guidance, not permission for clients to bypass retry limits, permissions, or deadlines.
 
-### 7.2. Retry theo status code là chưa đủ
+### 7.2. Retrying by status code alone is insufficient
 
 ~~~text
 409 VERSION_CONFLICT:
-    không lặp ngay payload cũ vô hạn.
+    do not endlessly resend the stale payload.
 
 409 IDEMPOTENCY_KEY_REUSED:
-    không tự đổi key để ép request mới đi qua.
+    do not swap keys to force a new request through.
 
-503 trước khi có hiệu ứng:
-    có thể chờ và gửi cùng command theo hợp đồng.
+503 before any effect:
+    may wait and send the same command per contract.
 
-Timeout khi hiệu ứng có thể đã xảy ra:
-    tra cứu hoặc replay an toàn, không tạo ý định mới.
+Timeout when effect may have occurred:
+    query or safely replay; do not create a new intent.
 ~~~
 
-Nếu dùng hướng dẫn chờ như Retry-After theo tình huống, client vẫn phải giữ cùng ý định và tuân thủ state machine. Chờ xong không tự có thêm quyền.
+When providing wait guidance such as `Retry-After`, the client must still keep the same intent and respect the state machine. Waiting does not grant extra permissions.
 
-### 7.3. Giữ key và fingerprint của ý định gốc
+### 7.3. Preserve the original intent's key and fingerprint
 
-Client cần lưu đủ thông tin của command đang chờ để không tạo key mới mỗi lần bấm lại.
+Clients must persist enough information about a pending command to avoid generating a new key on every retry click.
 
-Server phải giới hạn key theo tenant/caller/action phù hợp và so fingerprint. Chống trùng không được trở thành đường đọc receipt ngoài quyền.
+The server must scope keys appropriately by tenant/caller/action and compare fingerprints. Deduplication must never become an unauthorized receipt-reading path.
 
-Nếu một command đã thất bại dứt khoát và người dùng chủ ý tạo yêu cầu mới sau khi sửa dữ liệu, đó là một ý định mới theo hợp đồng, không phải hành vi retry tự động không phân biệt.
+If a command has definitively failed and the user intentionally creates a new request after fixing data, that is a new intent per contract, not indiscriminate automatic retrying.
 
-### 7.4. Mất body lỗi là một tình huống được hỗ trợ
+### 7.4. Missing error bodies are a supported scenario
 
-Gateway có thể trả body khác định dạng, kết nối có thể ngắt hoặc response không đến client.
+Gateways can return differently formatted bodies, connections can drop, or responses may never reach the client.
 
-Client cần có nhánh xử lý lỗi transport/không parse được response. Không coi thiếu error.code là success hoặc là bằng chứng chưa xử lý.
+Clients need handling branches for transport errors / unparseable responses. Never treat a missing `error.code` as success or as proof nothing was processed.
 
-Đối với command nhạy cảm, trạng thái chờ xác minh và đường tra operation thường cần được thiết kế từ đầu.
+For sensitive commands, verification-pending states and operation lookup paths usually need to be designed from the start.
 
-## 8. Thứ tự kiểm tra và chính sách tiết lộ
+## 8. Check ordering and disclosure policy
 
-### 8.1. Không để lỗi nghiệp vụ tiết lộ đối tượng ngoài quyền
+### 8.1. Do not let business errors leak out-of-scope objects
 
-Một caller ngoài scope không nên biết refund tồn tại, đang APPROVED hay có số tiền còn lại bao nhiêu chỉ vì chọn một endpoint khác.
+An out-of-scope caller should not learn whether a refund exists, is `APPROVED`, or how much remains simply by choosing a different endpoint.
 
-Một thứ tự logic minh họa:
+An illustrative logical ordering:
 
 ~~~text
-Decode đủ để xử lý request an toàn.
-Xác thực và resolve tenant theo hợp đồng.
-Nạp/kiểm tra đối tượng trong phạm vi cho phép.
-Kiểm tra quyền action.
-Kiểm tra version, state và các điều kiện nghiệp vụ.
-Tạo hiệu ứng trong ranh giới đã bảo vệ.
+Decode sufficiently to process request safely.
+Authenticate and resolve tenant per contract.
+Load/verify object within permitted scope.
+Check action permissions.
+Check version, state, and business conditions.
+Apply effects within protected boundary.
 ~~~
 
-Framework có thể tổ chức khác. Một lỗi cú pháp được phát hiện sớm không nhất thiết phải chờ mọi kiểm tra quyền. Điều quan trọng là không sử dụng/tiết lộ facts nhạy cảm ngoài thẩm quyền.
+Frameworks may organize differently. A syntax error caught early need not wait for every permission check. What matters is not using or disclosing sensitive facts outside authority.
 
-### 8.2. Cùng chính sách che giấu trên các đường vào
+### 8.2. Consistent concealment policy across entry points
 
-Nếu GET che object ngoài tenant bằng RESOURCE_NOT_FOUND, endpoint approve, attachment hoặc operation lookup không nên tự trả một thông báo đầy đủ về chính object đó.
+If `GET` hides cross-tenant objects with `RESOURCE_NOT_FOUND`, `approve`, `attachment`, or operation-lookup endpoints must not return detailed information about that same object.
 
-Cần xem cả:
+Check all of the following:
 
 ~~~text
-status và public code
-message và field violations
-links/operationId đính kèm
-response headers/metadata liên quan
-count, list và endpoint tra cứu phụ
+status and public code
+message and field violations
+attached links/operationId
+relevant response headers/metadata
+counts, lists, and secondary lookup endpoints
 ~~~
 
-Làm giống message không tự tạo bảo đảm chống mọi side channel. Cache, truy vấn và hành vi quan sát khác vẫn cần thiết kế phù hợp.
+Matching messages alone does not guarantee defense against all side channels. Caching, queries, and other observable behaviors also need appropriate design.
 
-### 8.3. Chọn lỗi chính có chủ đích
+### 8.3. Choose the primary error deliberately
 
-Một request có thể vừa sai version vừa không còn ở trạng thái SUBMITTED. Hợp đồng nên có quy tắc chọn primary code ổn định.
+A request may simultaneously have a stale version and no longer be in `SUBMITTED` state. The contract should have a stable rule for choosing the primary code.
 
-Không dựa vào thứ tự ngẫu nhiên của collection validator. Có thể gom nhiều lỗi input an toàn, nhưng không trả mọi lý do nội bộ chỉ để response trông đầy đủ.
+Do not rely on arbitrary iteration order of collection validators. Safe input errors may be aggregated, but do not dump every internal reason just to make the response look thorough.
 
-Thông báo phải dựa trên những kiểm tra đã thực sự chạy. Nếu không đọc được nguồn policy, không nói actor chắc chắn thiếu role hoặc input chắc chắn sai.
+Messages must reflect checks that actually ran. If the policy source could not be read, do not claim the actor definitely lacked the role or the input was definitely invalid.
 
-## 9. Mapper lỗi tập trung, domain giữ ngữ nghĩa nghiệp vụ
+## 9. Centralized error mapper, domain preserves business meaning
 
-### 9.1. Tránh mỗi controller tự đoán status và retry
+### 9.1. Avoid having each controller guess status and retry behavior
 
-Một thiết kế có thể tách:
+A design can separate:
 
 ~~~text
 Domain/application:
-  phát failure có reason được định nghĩa,
-  giữ dữ kiện và nguồn gốc cần thiết.
+  emits failures with defined reasons,
+  preserving necessary facts and origins.
 
 Error catalogue:
-  định nghĩa public code, nhóm status và message key.
+  defines public codes, status groups, and message keys.
 
 Disclosure policy:
-  chọn thông tin caller được phép thấy.
+  selects information the caller is permitted to see.
 
 Execution evidence:
-  cung cấp kiến thức về commit/rollback/operation.
+  provides knowledge of commit/rollback/operation.
 
 Transport adapter:
-  dựng response và headers theo giao thức.
+  builds responses and headers per protocol.
 ~~~
 
-Domain không cần biết câu thông báo tiếng Việt hay cấu trúc HTTP cụ thể. HTTP adapter cũng không được suy ra kết quả tài chính chỉ từ tên exception.
+The domain does not need to know localized phrasing or specific HTTP structures. The HTTP adapter must also never infer financial outcomes solely from exception names.
 
-### 9.2. Java minh họa mapper
+### 9.2. Java illustration of a mapper
 
-Mã dưới đây dùng các kiểu giả định, không phải chương trình độc lập hoặc cấu hình của một framework cụ thể.
+The code below uses hypothetical types and is not a standalone program or configuration for a specific framework.
 
 ~~~java
 ApiErrorResponse toApiError(
@@ -411,346 +411,346 @@ ApiErrorResponse toApiError(
 }
 ~~~
 
-Các điểm quan trọng:
+Key points:
 
-- Failure đến từ đường xử lý tin cậy, không lấy public code/status do client tự khai.
-- Outcome không mặc định NOT_APPLIED khi thiếu bằng chứng.
-- Disclosure có thể đổi nhiều lý do truy cập nội bộ thành một lỗi công khai chung.
-- Message dùng dữ liệu/tham số được cho phép, không chèn exception text thô.
-- Operation reference chỉ xuất hiện khi caller có quyền biết/tra cứu.
-- Recovery phụ thuộc outcome, không chỉ mã HTTP.
+- `Failure` comes from trusted processing paths; never take public code/status self-declared by the client.
+- `outcome` does not default to `NOT_APPLIED` when evidence is missing.
+- Disclosure may collapse multiple internal access reasons into one generic public error.
+- Messages use permitted data/parameters without interpolating raw exception text.
+- Operation references appear only when the caller is allowed to know/query them.
+- Recovery depends on `outcome`, not just the HTTP code.
 
-Nếu code không được nhận diện, fallback phải là lỗi hệ thống an toàn với outcome đúng mức đã biết. Không phản chiếu nguyên tên class/stack trace.
+If a code is unrecognized, the fallback must be a safe system error with an outcome matching what is known. Never reflect class names or stack traces.
 
-### 9.3. Mapper không được nói trái bằng chứng
+### 9.3. Mappers must not contradict evidence
 
-VERSION_CONFLICT của lần thử chưa ghi mà lại gắn một receipt đã commit của command khác là dấu hiệu binding lỗi.
+A `VERSION_CONFLICT` from an unwritten attempt that attaches a committed receipt from a different command indicates a binding bug.
 
-Cần liên kết evidence với đúng command/attempt. Không lấy “operation mới nhất của user” để suy ra outcome của mọi request.
+Link evidence to the exact command/attempt. Never grab "the user's latest operation" to infer the outcome of arbitrary requests.
 
-Nếu dữ liệu mâu thuẫn, cần ghi sự kiện chẩn đoán được bảo vệ và trả kết quả thận trọng phù hợp. Đừng sửa reason hoặc outcome tùy ý để chúng trông nhất quán.
+If data conflicts, log a protected diagnostic event and return an appropriately cautious outcome. Do not arbitrarily alter reasons or outcomes just to make them look consistent.
 
-### 9.4. Hợp đồng HTTP vẫn phải được tôn trọng
+### 9.4. HTTP protocol contracts must still be respected
 
-Cấu trúc JSON chung không có nghĩa mọi response đều có body. Ví dụ HEAD không trả response body; status và metadata liên quan vẫn cần nhất quán theo giao thức.
+A common JSON structure does not mean every response has a body. For example, `HEAD` returns no response body; status and related metadata must still remain consistent with the protocol.
 
-Adapter cũng cần giữ các header mà tình huống/giao thức yêu cầu, như cơ chế xác thực, method được hỗ trợ hoặc hướng dẫn chờ phù hợp.
+Adapters must also preserve headers required by the situation/protocol, such as authentication challenges, supported methods, or appropriate retry-wait instructions.
 
-Error consistency không phải ép mọi endpoint và mọi transport dùng cùng một đoạn JSON bất kể ngữ nghĩa.
+Error consistency does not mean forcing every endpoint and transport to emit the exact same JSON snippet regardless of semantics.
 
-## 10. Lỗi phải khớp ranh giới transaction
+## 10. Errors must match transaction boundaries
 
-### 10.1. Không catch rồi trả lỗi như một giá trị thành công của transaction
+### 10.1. Do not catch and return an error as a transaction's successful return value
 
-Mẫu nguy hiểm:
+Dangerous pattern:
 
 ~~~text
-Bắt đầu transaction.
-Sửa entity.
-Bắt lỗi validation và return error response bình thường.
-Transaction wrapper thấy không có tín hiệu rollback.
-Dữ liệu vẫn có thể được commit.
+Begin transaction.
+Modify entity.
+Catch validation error and return error response normally.
+Transaction wrapper sees no rollback signal.
+Data may still be committed.
 ~~~
 
-Chọn cơ chế để failure làm rollback khi hợp đồng yêu cầu. Thông thường response được dựng sau khi transaction đã kết thúc với kết quả được biết.
+Choose a mechanism so failures trigger rollback when required by contract. Typically, responses are built after the transaction finishes with a known outcome.
 
-Không phụ thuộc vào việc response có status lỗi để nghĩ DB sẽ tự rollback.
+Never rely on an error HTTP status to assume the DB will roll back automatically.
 
-### 10.2. Kiểm tra trước khi ghi và rollback khi bước bắt buộc thất bại
+### 10.2. Check before writing and roll back when mandatory steps fail
 
-Quyền, trạng thái, version và bất biến cần được kiểm tra trên dữ liệu được bảo vệ. Nếu audit/outbox bắt buộc lỗi, toàn bộ thay đổi cục bộ liên quan phải rollback theo thiết kế.
+Permissions, state, version, and invariants must be checked on protected data. If mandatory audit/outbox writes fail, all related local changes must roll back by design.
 
-Chỉ sau khi biết rollback có hiệu lực và không có hiệu ứng ngoài chưa giải quyết mới công bố NOT_APPLIED.
+Only after knowing the rollback took effect and no unresolved external effects exist should `NOT_APPLIED` be declared.
 
-Một lỗi serialization sau commit cần cách xử lý khác một lỗi validation trước commit, dù cả hai có thể xuất hiện như HTTP 500 ở một lớp ngoài.
+A post-commit serialization error needs different handling from a pre-commit validation error, even if both appear as HTTP 500 to an outer layer.
 
-### 10.3. Log từ chối và audit thành công không cùng nghĩa
+### 10.3. Denial logs and success audits do not mean the same thing
 
-Có thể cần lưu security/attempt event ngay cả khi command bị rollback.
+Security/attempt events may need to be saved even when the command rolls back.
 
-Điều đó không mâu thuẫn với NOT_APPLIED đã được định nghĩa cho hiệu ứng nghiệp vụ của command. Nhưng log cần ghi rõ denied, failed hoặc rolled back; không tạo một audit “approved” chỉ vì đã đi qua một nhánh kiểm tra.
+That does not contradict `NOT_APPLIED` defined for the command's business effect. However, the log must clearly record `denied`, `failed`, or `rolled back`; never create an `approved` audit merely because a check branch was reached.
 
-Nếu bằng chứng thành công là bắt buộc, cần được commit nhất quán với thay đổi. Log từ xa nhận được một dòng không tự chứng minh DB đã commit.
+If success evidence is mandatory, it must commit consistently with the change. A line received by a remote logger does not prove the DB committed.
 
-## 11. Cùng ngữ nghĩa qua sync, async và batch
+## 11. Same semantics across sync, async, and batch
 
-### 11.1. Command đồng bộ và đọc operation
+### 11.1. Synchronous commands vs. reading operations
 
-Ví dụ cùng một xung đột revision:
+Example of the same revision conflict:
 
 ~~~text
-Command đồng bộ:
+Synchronous command:
   response 409, error.code=VERSION_CONFLICT.
 
-Công việc đã nhận bất đồng bộ:
-  POST trả accepted và operationId.
-  GET operation trả thành công của truy vấn,
+Asynchronously accepted job:
+  POST returns accepted and operationId.
+  GET operation returns query success,
   operation.state=FAILED,
   operation.error.code=VERSION_CONFLICT.
 ~~~
 
-Hai response không cần cùng HTTP status. Public code và cách diễn giải điều kiện nghiệp vụ vẫn nhất quán.
+The two responses do not need the same HTTP status. Public code and interpretation of the business condition remain consistent.
 
-Không trả HTTP lỗi của truy vấn chỉ vì operation mà truy vấn đang đọc có kết quả FAILED, nếu bản thân việc đọc tài nguyên thành công theo hợp đồng.
+Do not return a query HTTP error merely because the operation being read has a `FAILED` outcome, if reading the resource itself succeeded per contract.
 
-### 11.2. Callback/message có kết quả giao nhận riêng
+### 11.2. Callbacks/messages have their own delivery outcomes
 
-ACK của một message hoặc response nhận callback có ý nghĩa theo giao thức giao nhận, không tự chứng minh toàn workflow thành công.
+A message `ACK` or callback receipt response carries delivery-protocol meaning, not proof the whole workflow succeeded.
 
-Chỉ xác nhận xử lý theo điều kiện bền vững mà giao thức yêu cầu. Kết quả nghiệp vụ phải được lưu vào operation/event liên quan và không mất vì một retry.
+Acknowledge processing only under durable conditions required by the protocol. Business outcomes must be persisted to the related operation/event and not lost due to a retry.
 
-Callback không xác thực hoặc binding sai không được ghi nhận như kết quả nghiệp vụ hợp lệ. Không dùng “luôn trả 2xx” để che mọi lỗi và bỏ qua đối soát.
+Unauthenticated or misbound callbacks must not be recorded as valid business outcomes. Never "always return 2xx" to mask all errors and skip reconciliation.
 
-### 11.3. Batch toàn bộ hoặc từng phần phải rõ ràng
+### 11.3. All-or-nothing vs. partial batches must be explicit
 
-Nếu batch là all-or-nothing:
-
-~~~text
-Một lỗi làm batch bị từ chối/rollback.
-Không công bố các item đã thành công nếu transaction không commit.
-~~~
-
-Nếu batch cho phép từng phần:
+If a batch is all-or-nothing:
 
 ~~~text
-Mỗi item có result/error/outcome và định danh phù hợp.
-Summary phản ánh số thành công, thất bại và chưa xác định.
-Client biết item nào được tra/retry.
+One error causes the batch to be rejected/rolled back.
+Do not report succeeded items if the transaction did not commit.
 ~~~
 
-Một response envelope thành công của batch không được hiển thị “mọi item thành công” khi thực tế có lỗi. Không gắn NOT_APPLIED cho toàn batch nếu có item đã commit.
-
-Không trả item/resource ID ngoài quyền chỉ để giải thích lỗi. Scope vẫn được kiểm tra từng mục tiêu và ràng buộc tổng.
-
-### 11.4. Alias, phiên bản API và client
-
-Cùng command qua REST route khác, mobile hoặc công cụ nội bộ nên giữ cùng nghĩa lỗi nghiệp vụ, dù transport adapter khác nhau.
-
-Đổi status/recovery hoặc dùng lại code cũ cho điều kiện mới có thể làm client đổi hành vi retry. Cần quản lý như thay đổi hợp đồng, không chỉ sửa câu chữ.
-
-Client gặp code mới phải có fallback an toàn: hiển thị thông báo phù hợp, giữ kết quả chưa biết và tra cứu khi cần. Không coi code không nhận diện được là success hoặc tự thử lại bằng key mới.
-
-## 12. Kiểm thử hợp đồng lỗi và hậu quả thực tế
-
-### 12.1. Fixture nên có các ranh giới rõ
-
-Chuẩn bị:
+If the batch allows partial outcomes:
 
 ~~~text
-Hai tenant có dữ liệu riêng.
-Actor được đọc nhưng không được approve.
-Reviewer đủ thẩm quyền trên một số đối tượng.
-Resource có nhiều state và version.
-Một hạn mức dùng chung cho các request cạnh tranh.
-Receipt/operation/audit/outbox có thể quan sát.
-Phụ thuộc giả lập có thể commit hiệu ứng rồi làm mất response.
+Each item has result/error/outcome and proper identifier.
+Summary reflects counts of succeeded, failed, and indeterminate.
+Client knows which items may be queried/retried.
 ~~~
 
-Cần kiểm thử cả những lỗi chắc chắn không tạo hiệu ứng và những lỗi kết quả chưa biết.
+A batch success envelope must not display "all items succeeded" when errors actually occurred. Never attach `NOT_APPLIED` to the whole batch if some items committed.
 
-### 12.2. Ma trận tình huống
+Do not return out-of-scope item/resource IDs just to explain errors. Scope must still be checked per target along with aggregate constraints.
 
-| Tình huống | Điều phải kiểm chứng |
+### 11.4. Aliases, API versions, and clients
+
+The same command via another REST route, mobile app, or internal tool should retain the same business error semantics, even with different transport adapters.
+
+Changing status/recovery or reusing an old code for a new condition can alter client retry behavior. Manage these as contract changes, not simple wording edits.
+
+Clients encountering an unknown new code must have a safe fallback: show an appropriate message, treat the outcome as unknown, and look it up when needed. Never treat an unrecognized code as success or automatically retry with a new key.
+
+## 12. Testing error contracts and real consequences
+
+### 12.1. Fixtures should establish clear boundaries
+
+Prepare:
+
+~~~text
+Two tenants with isolated data.
+Actor permitted to read but not approve.
+Reviewer authorized on a subset of objects.
+Resources across multiple states and versions.
+A shared limit for concurrent requests.
+Observable receipt/operation/audit/outbox records.
+Simulated dependency able to commit an effect and drop the response.
+~~~
+
+Test both failures guaranteed to produce no effect and failures with unknown outcomes.
+
+### 12.2. Scenario matrix
+
+| Scenario | What must be verified |
 |---|---|
-| JSON sai hoặc field ngoài hợp đồng | Code/status/field errors theo catalogue, không có hiệu ứng |
-| Input đúng kiểu nhưng sai rule | Phân loại theo quy tắc input, không thành lỗi DB thô |
-| Actor không đủ quyền action | Không đổi state; public error không lộ policy/role ngoài quyền |
-| Object không tồn tại và object ngoài tenant | Cùng chính sách che giấu được áp dụng trên các endpoint |
-| State không cho phép và version cũ | Primary code theo thứ tự đã đặc tả |
-| Hai request tranh hạn mức chung | Command thua nhận lỗi conflict đúng ngữ nghĩa; invariant không hỏng |
-| Cùng key/cùng payload sau commit | Trả kết quả gốc an toàn, không thêm hiệu ứng |
-| Cùng key/khác payload | IDEMPOTENCY_KEY_REUSED; không công bố payload cũ ngoài quyền |
-| Policy/dependency lỗi trước mutation | Không biến thành input sai hoặc default allow |
-| Timeout sau khi hệ thống ngoài có thể đã thực hiện | Không tuyên bố NOT_APPLIED nếu thiếu bằng chứng |
-| Transaction rollback được xác nhận, không có hiệu ứng ngoài | Outcome phản ánh đúng NOT_APPLIED |
-| Lỗi trả response sau commit | Không nói command đã rollback; client có đường phục hồi |
-| Job accepted nhưng xử lý còn pending | Không gọi đã hoàn tất; operation tra được trong scope |
-| Operation đã FAILED được đọc thành công | Phân biệt HTTP của truy vấn với kết quả operation |
-| Batch từng phần | Per-item error/outcome đúng, summary không che phần đã commit |
-| Batch all-or-nothing lỗi một item | Không có item commit ngoài hợp đồng |
-| Message/locale đổi | Public code và recovery giữ cùng ngữ nghĩa |
-| Exception có dữ liệu nội bộ | Không lộ stack, SQL, secret hoặc đối tượng ngoài quyền |
-| Gateway trả body không theo schema | Client không coi là success hoặc chắc chắn chưa xử lý |
-| Client gặp public code mới | Fallback an toàn, không tự tạo key mới để retry |
+| Invalid JSON or out-of-contract field | Code/status/field errors match catalog; no side effects |
+| Valid input types breaking business rule | Classified by input rule, not raw DB error |
+| Actor lacks action permission | State unchanged; public error leaks no out-of-scope policy/role |
+| Non-existent object vs. cross-tenant object | Same concealment policy applied across endpoints |
+| Disallowed state and stale version | Primary code follows specified precedence |
+| Two requests compete for shared limit | Losing command receives proper conflict error; invariant intact |
+| Same key / same payload after commit | Safely returns original result; no extra effects |
+| Same key / different payload | `IDEMPOTENCY_KEY_REUSED`; no out-of-scope old payload disclosed |
+| Policy/dependency fails before mutation | Does not become invalid input or default allow |
+| Timeout after external system may have executed | Does not declare `NOT_APPLIED` without evidence |
+| Confirmed transaction rollback, no external effect | Outcome accurately reflects `NOT_APPLIED` |
+| Response failure after commit | Does not claim command rolled back; client has recovery path |
+| Job accepted while processing still pending | Does not claim completed; operation queryable in scope |
+| Failed operation read successfully | Distinguishes query HTTP success from operation result |
+| Partial batch | Per-item error/outcome accurate; summary does not hide committed items |
+| All-or-nothing batch with one failing item | No items commit outside contract |
+| Message/locale changes | Public code and recovery retain same semantics |
+| Exception containing internal data | Leaks no stack trace, SQL, secret, or out-of-scope object |
+| Gateway returns non-schema body | Client does not treat as success or definitely unprocessed |
+| Client encounters new public code | Safe fallback; does not create new key to retry |
 
-### 12.3. Kiểm tra các quan hệ ổn định
+### 12.3. Checking stable relationships
 
-Không cần buộc mọi request ID hoặc câu message phải giống nhau. Cần xác nhận:
-
-~~~text
-public code đúng với điều kiện được phép tiết lộ
-HTTP status đúng catalogue/hợp đồng transport
-outcome khớp bằng chứng của đúng command
-recovery không khuyên hành động trái outcome
-operation link chỉ xuất hiện trong scope được phép
-field violations không chứa dữ liệu hoặc field nội bộ ngoài hợp đồng
-~~~
-
-Một test chỉ kiểm tra JSON có message chưa phát hiện lỗi retry hoặc tiết lộ.
-
-### 12.4. Kiểm thử rollback bằng đọc lại
-
-Với lỗi version, quyền hoặc bước bắt buộc thất bại trước khi có hiệu ứng ngoài, đọc lại bằng transaction mới:
+Not every request ID or message sentence has to be identical. Verify:
 
 ~~~text
-state và version không phản ánh thay đổi thành công
-không có decision/reservation của command bị chặn
-không có outbox/job thực hiện ý định bị từ chối
-không có receipt thành công giả
-audit thành công không xuất hiện ngoài hợp đồng
+public code matches disclosable condition
+HTTP status matches catalog/transport contract
+outcome matches evidence of the exact command
+recovery does not recommend actions contradicting outcome
+operation link appears only within permitted scope
+field violations contain no out-of-contract data or internal fields
 ~~~
 
-Attempt/security event có thể được lưu riêng.
+A test checking only that JSON has a `message` fails to catch retry or disclosure bugs.
 
-Đừng chỉ assert response 409 hoặc 500. Một handler có thể trả lỗi nhưng vẫn commit vì exception đã bị nuốt.
+### 12.4. Testing rollbacks by re-reading
 
-### 12.5. Hai điểm gây lỗi phải được kiểm thử riêng
-
-**Điểm A: trước commit**
+For version, permission, or mandatory-step failures prior to external effects, re-read in a new transaction:
 
 ~~~text
-Thực hiện mutation trong transaction.
-Gây lỗi tại bước bắt buộc.
-Xác nhận rollback và không có hiệu ứng ngoài.
-Kết quả cho command có thể là NOT_APPLIED.
+state and version do not reflect a successful change
+no decision/reservation from the blocked command
+no outbox/job executing the rejected intent
+no fake success receipt
+no out-of-contract success audit
 ~~~
 
-**Điểm B: sau commit nhưng trước response đến client**
+Attempt/security events may be stored separately.
+
+Do not merely assert a 409 or 500 response. A handler can return an error yet still commit because an exception was swallowed.
+
+### 12.5. Two failure points that must be tested separately
+
+**Point A: pre-commit**
 
 ~~~text
-Command đã commit cùng receipt/operation.
-Chặn hoặc làm mất response.
-Client chạy đường tra cứu/replay.
-Xác nhận không có thêm decision/operation/hiệu ứng.
+Execute mutation inside transaction.
+Inject failure at mandatory step.
+Verify rollback and absence of external effects.
+Command outcome may be NOT_APPLIED.
 ~~~
 
-Không dùng cùng một mock “ném exception” để đại diện cả hai mà không mô phỏng trạng thái đã commit.
-
-### 12.6. Phụ thuộc đã tạo hiệu ứng nhưng response bị mất
-
-Dùng fake provider có trạng thái độc lập:
+**Point B: post-commit before response reaches client**
 
 ~~~text
-1. Server gửi operation P với định danh ổn định.
-2. Fake provider ghi hiệu ứng cho P.
-3. Response bị ngắt trước khi server kết luận kết quả.
-4. Server giữ trạng thái chưa xác định/đối soát theo hợp đồng.
-5. Client tra cứu hoặc retry cùng ý định.
+Command committed with receipt/operation.
+Block or drop response.
+Client executes lookup/replay path.
+Verify no additional decision/operation/effect.
 ~~~
 
-Kết quả cần kiểm chứng:
+Never use the same "throw exception" mock to represent both without simulating committed state.
 
-- Không có thông báo chắc chắn “chưa thực hiện” khi chưa đủ căn cứ.
-- Không có một operation mới chỉ vì timeout.
-- Đối soát liên kết đúng P và dữ liệu có thẩm quyền.
-- Một lần provider đã thực hiện không biến thành hai hiệu ứng do client làm theo hướng dẫn lỗi.
-- Khi có kết quả cuối, operation và dữ liệu nội bộ được cập nhật nhất quán.
+### 12.6. Dependency produced an effect but response was lost
 
-Chỉ cho hàm gọi provider ném exception trước khi ghi gì không phát hiện được tình huống này.
-
-### 12.7. Kiểm thử che giấu thông tin trên nhiều đường
-
-Cùng một caller ngoài scope, thử đọc, sửa, approve, attachment và tra operation liên quan một object không được phép biết.
-
-Kiểm tra sự nhất quán của public code/status theo policy, đồng thời không có tên tenant, chủ sở hữu, số tiền hoặc state bị lộ trong message/violations/link.
-
-Đối với caller có quyền xem nhưng thiếu quyền action, lỗi có thể cụ thể hơn theo hợp đồng. Không cần làm mọi lỗi giống nhau bất kể quyền xem.
-
-## 13. Tình huống thực hành: retry theo lỗi đã làm đổi ý định
-
-Một client gửi command nhạy cảm với key K1. Server đã commit nhưng response không đến client.
-
-Một handler lỗi phía client có quy tắc:
+Use a stateful fake provider:
 
 ~~~text
-Nếu timeout hoặc 5xx:
-    tạo key mới;
-    gửi lại cùng dữ liệu.
+1. Server sends operation P with a stable identifier.
+2. Fake provider records effect for P.
+3. Connection drops before server concludes outcome.
+4. Server preserves indeterminate/reconciling state per contract.
+5. Client queries or retries the same intent.
 ~~~
 
-Nếu nghiệp vụ cho phép nhiều request độc lập, K2 có thể trông như một ý định mới hợp lệ. Idempotency theo key không tự biết K1 và K2 là cùng lần bấm ban đầu.
+Outcomes to verify:
 
-Thiết kế phù hợp:
+- No definitive "not executed" message when evidence is insufficient.
+- No new operation created solely because of timeout.
+- Reconciliation links the exact `P` and authoritative data.
+- One execution at the provider never turns into two effects because the client followed misleading error guidance.
+- Once a final result arrives, operation and internal data update consistently.
 
-1. Giữ K1 và nội dung command gốc trong khi kết quả chưa rõ.
-2. Tra operation/receipt bằng đường có kiểm tra quyền.
-3. Nếu retry được hỗ trợ, gửi cùng ý định và key theo hợp đồng.
-4. Chỉ tạo ý định mới sau một quyết định nghiệp vụ rõ ràng, không do generic error handler tự chọn.
-5. Server vẫn có state machine, bất biến và business key phù hợp cho những trường hợp cần chống trùng ở mức nghiệp vụ.
+Having a provider call throw an exception before recording anything fails to uncover this scenario.
 
-Error consistency giúp client hành xử đúng; nó không tự ngăn được mọi ý định trùng có key mới hoặc thay thế các bất biến phía server.
+### 12.7. Testing information hiding across paths
 
-### 13.1. Lỗi của lần thử mới không hủy kết quả gốc
+Using the same out-of-scope caller, attempt reading, editing, approving, fetching attachments, and querying operations tied to an object they are not permitted to know about.
 
-Giả sử client dùng lại K1 nhưng vô tình sửa payload. Server trả IDEMPOTENCY_KEY_REUSED và NOT_APPLIED cho lần thử không khớp.
+Verify consistency of public code/status per policy, and confirm no tenant name, owner, amount, or state leaks in messages, violations, or links.
 
-Điều này không nói command gốc K1 chưa xảy ra. Kết quả gốc có thể đã commit.
+For callers with view permission who lack action permission, errors can be more specific per contract. Not every error has to look identical regardless of view access.
 
-Response và recovery cần hướng tới tra ý định gốc; không khuyên đổi key để “sửa lỗi” mà chưa xác định kết quả. UI cũng không được ghi đè một lịch sử thành công bằng trạng thái “không có gì xảy ra” chỉ từ lỗi của lần thử mới.
+## 13. Practical scenario: retrying on an error changed the intent
 
-### 13.2. Version conflict cần xem lại, không chỉ cập nhật số version
+A client sends a sensitive command with key `K1`. The server commits, but the response never reaches the client.
 
-Nếu server trả VERSION_CONFLICT, client không nên lấy version mới rồi tự gửi lại cùng một quyết định trên nội dung có thể đã đổi.
+A client-side error handler has the rule:
 
-Reviewer có thể đã xem số tiền 10 triệu, trong khi revision mới là 100 triệu. Cần quy trình xem/xác nhận lại theo nghiệp vụ.
+~~~text
+If timeout or 5xx:
+    generate new key;
+    resend same data.
+~~~
 
-Một mã lỗi ổn định chỉ có ích khi hướng dẫn phục hồi giữ đúng ý nghĩa của quyết định ban đầu.
+If the business permits multiple independent requests, `K2` can look like a valid new intent. Key-based idempotency alone cannot tell that `K1` and `K2` came from the same original click.
 
-## 14. Quan sát lỗi để phát hiện sai lệch
+Proper design:
 
-Có thể tổng hợp theo action, public code, internal reason, outcome và giai đoạn xử lý.
+1. Preserve `K1` and original command content while the outcome is unknown.
+2. Query the operation/receipt through an authorized path.
+3. If retries are supported, send the same intent and key per contract.
+4. Only create a new intent after an explicit business decision, never automatically in a generic error handler.
+5. The server still keeps state machines, invariants, and business keys for cases requiring business-level deduplication.
 
-Các mẫu cần điều tra gồm:
+Error consistency helps clients behave properly; it does not by itself block every duplicate intent with a new key or replace server-side invariants.
 
-- Outcome NOT_APPLIED nhưng có event/operation đã commit của cùng attempt.
-- Command bị từ chối quyền nhưng dữ liệu vẫn thay đổi.
-- Lỗi version tăng cao đi kèm retry tự động liên tục.
-- Nhiều key mới ngay sau OUTCOME_UNKNOWN.
-- Endpoint alias có code/recovery khác cho cùng điều kiện.
-- Batch báo thành công nhưng có item không được thực hiện.
-- Tỷ lệ lỗi phụ thuộc tăng nhưng client lại nhận INPUT_RULE_VIOLATION.
-- Thông tin nội bộ xuất hiện trong public message.
+### 13.1. A retry error does not cancel the original outcome
 
-ID phục vụ nối sự kiện cần được quản lý và kiểm tra quyền khi tra cứu. Một requestId do caller biết không phải quyền xem log.
+Suppose the client reuses `K1` yet accidentally modifies the payload. The server returns `IDEMPOTENCY_KEY_REUSED` and `NOT_APPLIED` for the mismatched attempt.
 
-Tránh đưa mọi resourceId/requestId thành nhãn metric không giới hạn. Log có cấu trúc và công cụ tra cứu theo quyền thường phù hợp hơn cho điều tra chi tiết.
+This does not say the original `K1` command never happened. The original result may have committed.
 
-## 15. Quản lý hợp đồng lỗi như một phần API
+Response and recovery must guide toward inspecting the original intent; never advise changing the key to "fix the error" without knowing the prior outcome. The UI must also not overwrite a successful history with "nothing happened" based solely on the new attempt's error.
 
-Catalogue có thể ghi:
+### 13.2. Version conflicts require review, not just updating the version number
+
+If the server returns `VERSION_CONFLICT`, the client must not fetch the new version and blindly resend the same decision against content that may have changed.
+
+The reviewer may have seen an amount of 10 million, while the new revision is 100 million. A business review/re-confirmation flow is required.
+
+A stable error code is only useful when recovery guidance preserves the original decision's meaning.
+
+## 14. Observing errors to detect anomalies
+
+Errors can be aggregated by action, public code, internal reason, outcome, and processing stage.
+
+Patterns worth investigating include:
+
+- `NOT_APPLIED` outcome alongside a committed event/operation for the same attempt.
+- Permission-denied command where data still changed.
+- Spikes in version errors paired with continuous automatic retries.
+- Many new keys appearing right after `OUTCOME_UNKNOWN`.
+- Endpoint aliases returning different codes/recoveries for the same condition.
+- Batch reporting success while items went unexecuted.
+- Rising dependency error rates while clients receive `INPUT_RULE_VIOLATION`.
+- Internal details appearing in public messages.
+
+Correlation IDs must be governed and permission-checked during lookups. A `requestId` known to the caller is not permission to read logs.
+
+Avoid turning every `resourceId`/`requestId` into unbounded metric labels. Structured logs and permission-gated lookup tools are usually better suited for detailed investigation.
+
+## 15. Managing the error contract as part of the API
+
+A catalog entry can record:
 
 ~~~text
 Public code:
-Điều kiện có nghĩa gì:
-Điều kiện không thuộc code này:
-HTTP mapping theo loại endpoint:
-Message key và các tham số an toàn:
-Violations được phép công bố:
+What the condition means:
+Conditions not covered by this code:
+HTTP mapping by endpoint type:
+Message key and safe parameters:
+Disclosable violations:
 
-Outcome nào có thể đi kèm:
-Bằng chứng cần để chọn outcome:
-Recovery được phép:
-Scope và quyền tra operation:
-Tính tương thích khi thêm/sửa code:
-Ca kiểm thử response và dữ liệu bền vững:
+Possible accompanying outcomes:
+Evidence required to select outcome:
+Permitted recovery:
+Operation lookup scope and permissions:
+Compatibility when adding/modifying code:
+Response and durable-data test cases:
 ~~~
 
-Không đổi nghĩa một code đang dùng chỉ để tái sử dụng tên. Không để mỗi client phải duy trì một danh sách ngoại lệ theo endpoint mà không có lý do nghiệp vụ.
+Never change the meaning of an active code just to reuse its name. Never force every client to maintain per-endpoint exception lists without a business reason.
 
-Cần nói rõ response nào do application kiểm soát và cách client xử lý lỗi transport hoặc hạ tầng nằm ngoài schema.
+Clearly document which responses are application-controlled and how clients should handle transport or infrastructure errors outside the schema.
 
-Tài liệu và test nên bao quát cả hành vi không được làm, chẳng hạn không retry key mới khi kết quả chưa biết.
+Documentation and tests should also cover forbidden behaviors, such as not retrying with a new key when the outcome is unknown.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. API của bạn phân biệt lỗi input, quyền, state và dependency bằng điều kiện nào?
-2. HTTP 500/timeout có đủ chứng minh command chưa commit không?
-3. NOT_APPLIED được chọn từ bằng chứng nào và có bao phủ hiệu ứng ngoài không?
-4. COMMITTED của command có đồng nghĩa toàn workflow đã hoàn tất không?
-5. Client có tự đổi idempotency key sau lỗi chung không?
-6. Lỗi của lần retry có thể bị hiểu nhầm thành trạng thái của command gốc như thế nào?
-7. Object ngoài tenant có bị lộ qua error code, field details hoặc operation link không?
-8. Operation thất bại và truy vấn operation thất bại đang được phân biệt ra sao?
-9. Test nào chứng minh error response khớp dữ liệu đã commit và không chỉ có JSON đúng dạng?
+1. By what criteria does your API distinguish input, permission, state, and dependency errors?
+2. Is an HTTP 500 or timeout enough to prove a command did not commit?
+3. Based on what evidence is `NOT_APPLIED` chosen, and does it cover external effects?
+4. Does `COMMITTED` on a command mean the entire workflow is finished?
+5. Do clients automatically swap idempotency keys after generic errors?
+6. How could an error on a retry be mistaken for the state of the original command?
+7. Are cross-tenant objects leaked through error codes, field details, or operation links?
+8. How are failed operations distinguished from failed operation-lookup queries?
+9. Which tests prove error responses match committed data rather than just having valid JSON shape?
 
-Một hợp đồng lỗi đáng tin cậy phải giữ thống nhất **điều kiện thất bại, mức kết quả được biết và hành động phục hồi được phép**. Client chỉ có thể retry và tiếp tục workflow đúng khi API không khẳng định quá những gì hệ thống thực sự biết.
+A reliable error contract keeps **the failure condition, known outcome level, and permitted recovery action** consistent. Clients can retry and continue workflows accurately only when the API never asserts more than the system actually knows.

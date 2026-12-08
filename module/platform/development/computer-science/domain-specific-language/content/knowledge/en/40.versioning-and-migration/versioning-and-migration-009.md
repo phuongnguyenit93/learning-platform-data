@@ -1,115 +1,115 @@
-# Phát hành và rollback
+# Release and Rollback
 
-## 1. Phát hành và rollback trong DSL là gì?
+## 1. What Are Release and Rollback in DSLs?
 
-Phát hành (release) là quá trình đưa một phiên bản DSL, compiler, runtime, plugin, artifact hoặc ứng dụng sử dụng DSL tới người dùng hay môi trường vận hành. Rollback là quá trình đưa hệ thống về một trạng thái phát hành trước đó hoặc khôi phục một phần thành phần khi phiên bản mới gây lỗi.
+A **release** is the process of delivering a version of a DSL, compiler, runtime, plugin, artifact, or DSL-powered application to users or operating environments. A **rollback** is the process of reverting the system to a previous release state or restoring affected components when a new version causes failures.
 
-Trong một hệ sinh thái DSL (Domain-Specific Language), release thường gồm nhiều thành phần có version và vòng đời riêng:
+In a Domain-Specific Language (DSL) ecosystem, a release typically spans multiple components with independent versions and lifecycles:
 
-- Language specification và language version.
-- Compiler, parser, optimizer và code generator.
-- Runtime, virtual machine và standard library.
-- Artifact format, bytecode hoặc intermediate representation.
-- Plugin API, language server và IDE extension.
-- Query engine, workflow engine và connector.
-- Schema, migration và configuration.
-- Package, dependency và deployment bundle.
+- Language specification and language version.
+- Compiler, parser, optimizer, and code generator.
+- Runtime, virtual machine, and standard library.
+- Artifact format, bytecode, or intermediate representation.
+- Plugin API, language server, and IDE extensions.
+- Query engine, workflow engine, and connectors.
+- Schemas, migrations, and configurations.
+- Packages, dependencies, and deployment bundles.
 
-Một release có thể thay đổi cú pháp, semantics, API, artifact format hoặc cách thực thi. Vì vậy, phát hành DSL không chỉ là đóng gói binary. Cần bảo đảm source, compiler, runtime, artifact, schema và môi trường triển khai tương thích theo hợp đồng đã công bố.
+A release can change syntax, semantics, APIs, artifact formats, or execution behavior. Thus, releasing a DSL is more than packaging binaries—you must guarantee that source, compilers, runtimes, artifacts, schemas, and deployment environments align with published contracts.
 
-Rollback cũng không đơn giản là cài lại binary cũ. Phiên bản mới có thể đã thay đổi database schema, ghi dữ liệu theo format mới, tạo workflow instance mới hoặc thực hiện side effect bên ngoài. Rollback an toàn cần xem xét toàn bộ trạng thái mà release đã tác động.
+Likewise, rollback is rarely as simple as reinstalling old binaries. The new release may have altered database schemas, written records in a new format, spawned new workflow instances, or triggered external side effects. Safe rollback must account for every piece of state touched by the release.
 
-## 2. Mục tiêu của quy trình release
+## 2. Goals of a Release Process
 
-Một quy trình release tốt giúp:
+A sound release process ensures you:
 
-1. Tạo artifact có danh tính và nguồn gốc xác định.
-2. Xác nhận đúng source revision, compiler và dependency.
-3. Kiểm tra compatibility giữa compiler, runtime và artifact.
-4. Phát hành cùng tài liệu, migration và release notes.
-5. Triển khai theo từng giai đoạn để giới hạn phạm vi ảnh hưởng.
-6. Phát hiện sớm lỗi qua health check và telemetry.
-7. Giữ khả năng quay lại phiên bản ổn định khi cần.
-8. Bảo vệ dữ liệu và workflow đang chạy trong quá trình nâng cấp.
-9. Ghi lại ai phát hành, artifact nào được triển khai và kết quả ra sao.
-10. Tạo quy trình có thể lặp lại và kiểm chứng.
+1. Produce artifacts with verifiable identities and provenance.
+2. Confirm exact source revisions, compilers, and dependencies.
+3. Validate compatibility across compilers, runtimes, and artifacts.
+4. Ship documentation, migrations, and release notes together.
+5. Roll out incrementally to bound blast radius.
+6. Detect failures early via health checks and telemetry.
+7. Preserve a viable path back to a stable version when needed.
+8. Protect data and running workflows during upgrades.
+9. Record who released, which artifacts deployed, and what resulted.
+10. Maintain a repeatable, verifiable workflow.
 
-Release thành công không chỉ có nghĩa deployment command kết thúc với exit code bằng 0. Hệ thống phải hoạt động đúng theo mục tiêu, dữ liệu được bảo toàn và các thành phần liên quan ở trạng thái tương thích.
+A successful release is not merely a deployment command exiting with code `0`. The system must behave as intended, preserve data integrity, and leave connected components in compatible states.
 
-## 3. Phân biệt release, deployment và rollout
+## 3. Distinguishing Release, Deployment, and Rollout
 
-Ba khái niệm thường bị dùng lẫn:
+These terms are often conflated:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Release | Tạo và công bố một phiên bản có thể sử dụng |
-| Deployment | Đưa artifact và cấu hình vào một môi trường |
-| Rollout | Mở rộng việc sử dụng phiên bản mới theo từng nhóm hoặc tỷ lệ |
-| Rollback | Quay lại phiên bản hoặc trạng thái vận hành trước đó |
-| Roll forward | Sửa lỗi bằng một release mới hơn thay vì quay lại |
+| Release | Building and publishing a consumable version |
+| Deployment | Delivering artifacts and configs to an environment |
+| Rollout | Expanding adoption of the new version by cohort or percentage |
+| Rollback | Reverting to a prior version or operating state |
+| Roll forward | Fixing defects with a newer release rather than reverting |
 
-Một artifact có thể đã được release nhưng chưa deploy vào production. Một deployment có thể chỉ cập nhật một canary instance. Rollout có thể tiếp tục nhiều giờ sau khi release đã được công bố.
+An artifact may be released without yet deploying to production. A deployment might update a single canary instance. A rollout can progress for hours after a release is published.
 
-Tách các khái niệm giúp xác định chính xác điểm cần kiểm soát và bằng chứng cần lưu.
+Separating these concepts clarifies exact control points and required evidence.
 
-## 4. Release unit và compatibility boundary
+## 4. Release Units and Compatibility Boundaries
 
-Trước khi phát hành, cần xác định release unit gồm những thành phần nào:
+Before releasing, identify what belongs to the release unit:
 
 - Compiler distribution.
-- Runtime image hoặc package.
-- Language server và plugin.
+- Runtime image or package.
+- Language server and plugins.
 - Standard library.
-- DSL source hoặc compiled artifact.
-- Schema migration.
-- Configuration và deployment manifest.
-- Connector hoặc adapter.
+- DSL source or compiled artifacts.
+- Schema migrations.
+- Configuration and deployment manifests.
+- Connectors or adapters.
 
-Các thành phần không nhất thiết phải có cùng số version. Một project có thể dùng compiler 4.2, language version 3, artifact format 2 và runtime 5.0.
+Components do not require matching version numbers. A project might pair compiler `4.2`, language version `3`, artifact format `2`, and runtime `5.0`.
 
-### 4.1. Compatibility matrix
+### 4.1. Compatibility Matrix
 
-Compatibility matrix quy định tổ hợp được hỗ trợ:
+A compatibility matrix defines supported combinations:
 
 | Compiler | Language version | Artifact format | Runtime |
 |---|---|---|---|
 | 4.2 | 2, 3 | 2 | 4.8, 5.0 |
 | 5.0 | 3, 4 | 3 | 5.0, 5.1 |
 
-Bảng trên chỉ là ví dụ. Matrix thực tế cần nêu rõ minor/patch range, platform, ABI và capability nếu chúng ảnh hưởng compatibility.
+This table is illustrative. Real matrices must document minor/patch ranges, platforms, ABIs, and capabilities wherever they affect compatibility.
 
-### 4.2. Compatibility check
+### 4.2. Compatibility Checks
 
-Pipeline cần xác minh manifest của project với matrix. Nếu compiler tạo artifact format mà runtime đích không hỗ trợ, release phải bị chặn trước deployment.
+Pipelines must validate project manifests against the matrix. If the compiler emits an artifact format unsupported by the target runtime, block the release before deployment.
 
-Không nên suy luận compatibility từ số version hoặc giả định rằng runtime mới luôn hỗ trợ mọi artifact cũ.
+Never infer compatibility solely from version numbers or assume newer runtimes support every legacy artifact automatically.
 
-## 5. Versioning và release channel
+## 5. Versioning and Release Channels
 
-Một dự án DSL có thể sử dụng Semantic Versioning hoặc chính sách version riêng.
+A DSL project may adopt Semantic Versioning or a custom versioning policy.
 
-Với SemVer:
+Under SemVer:
 
-- MAJOR biểu thị thay đổi không tương thích.
-- MINOR bổ sung tính năng tương thích ngược.
-- PATCH sửa lỗi tương thích.
+- MAJOR signals incompatible changes.
+- MINOR adds backward-compatible functionality.
+- PATCH delivers compatible bug fixes.
 
-Release channel có thể gồm:
+Release channels may include:
 
-- Development snapshot.
-- Alpha hoặc preview.
+- Development snapshots.
+- Alpha or preview.
 - Beta.
 - Release candidate (RC).
-- Stable hoặc general availability.
+- Stable or general availability (GA).
 - Long-term support (LTS).
 
-Mỗi channel cần nêu mục đích, mức ổn định, support window và cách nâng cấp.
+Each channel should publish its intent, stability level, support window, and upgrade path.
 
-### 5.1. Language version độc lập với compiler version
+### 5.1. Language Version Independent of Compiler Version
 
-Compiler mới có thể hỗ trợ nhiều language version. Source nên khai báo language version để semantics không âm thầm thay đổi khi compiler được nâng cấp.
+A newer compiler can support multiple language versions. Source should declare its language version so semantics never shift silently upon compiler upgrades.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 project:
@@ -119,25 +119,25 @@ project:
   runtime: 5.1.0
 ~~~
 
-### 5.2. Release notes
+### 5.2. Release Notes
 
-Release notes nên mô tả:
+Release notes should cover:
 
-- Tính năng mới.
-- Bug fix.
+- New features.
+- Bug fixes.
 - Semantic changes.
-- Deprecated và removed API.
+- Deprecated and removed APIs.
 - Compatibility changes.
 - Security fixes.
 - Migration instructions.
 - Known issues.
-- Runtime và platform support.
+- Runtime and platform support.
 
-Một thay đổi behavior có thể ảnh hưởng chương trình cũ dù source vẫn compile. Vì vậy, release notes phải nêu thay đổi semantics chứ không chỉ liệt kê API mới.
+A behavioral change can impact existing programs even when source still compiles cleanly. Document semantic changes explicitly rather than listing only new APIs.
 
-## 6. Release pipeline
+## 6. Release Pipelines
 
-Một pipeline release điển hình:
+A typical release pipeline:
 
 ~~~mermaid
 flowchart TD
@@ -153,36 +153,36 @@ flowchart TD
     J --> K["Complete or rollback"]
 ~~~
 
-Các bước quan trọng:
+Key stages:
 
-1. Chọn source revision đã được review.
-2. Build với toolchain và dependency được pin.
-3. Chạy unit, integration và conformance tests.
-4. Kiểm tra compatibility matrix.
-5. Quét dependency và artifact theo policy.
-6. Tạo package và checksum.
-7. Ký artifact hoặc tạo attestation khi cần.
-8. Lưu manifest và provenance.
-9. Triển khai staging.
-10. Kiểm tra health, behavior và migration.
-11. Promote artifact đã kiểm chứng tới production.
-12. Theo dõi rollout và ghi kết quả.
+1. Select a reviewed source revision.
+2. Build with pinned toolchains and dependencies.
+3. Run unit, integration, and conformance suites.
+4. Check compatibility matrices.
+5. Scan dependencies and artifacts per policy.
+6. Package artifacts and compute checksums.
+7. Sign artifacts or generate attestations as required.
+8. Store manifests and provenance.
+9. Deploy to staging.
+10. Verify health, behavior, and migrations.
+11. Promote verified artifacts to production.
+12. Observe rollout and record outcomes.
 
-### 6.1. Build một lần, promote cùng artifact
+### 6.1. Build Once, Promote the Same Artifact
 
-Nên build artifact một lần từ source revision đã xác định rồi promote chính artifact đó qua staging và production. Nếu build lại ở mỗi môi trường, dependency resolution, timestamp hoặc toolchain có thể làm nội dung khác nhau.
+Build artifacts once from a fixed source revision and promote that exact artifact through staging to production. Rebuilding per environment introduces drift from dependency resolution, timestamps, or toolchain differences.
 
-Configuration riêng của môi trường được inject qua deployment configuration hoặc secret manager, không cần rebuild application artifact.
+Inject environment-specific configuration via deployment configs or secret managers without rebuilding application artifacts.
 
-### 6.2. Immutable artifact
+### 6.2. Immutable Artifacts
 
-Sau khi phát hành, artifact nên được coi là immutable. Không sửa nội dung tại chỗ dưới cùng version hoặc tag. Nếu cần thay đổi, tạo artifact mới với identity mới.
+Once published, artifacts must be treated as immutable. Never overwrite content in place under the same version or tag. Publish a new version with a fresh identity whenever changes occur.
 
-Điều này giúp biết chính xác binary nào đang chạy và hỗ trợ rollback.
+Immutability guarantees you know exactly which binary is running and makes rollbacks dependable.
 
-## 7. Release manifest và provenance
+## 7. Release Manifests and Provenance
 
-Release manifest ghi lại thành phần của một release:
+A release manifest records the exact composition of a release:
 
 ~~~yaml
 release:
@@ -202,60 +202,60 @@ release:
       digest: sha256:...
 ~~~
 
-Manifest giúp deployment xác minh đúng tổ hợp và hỗ trợ audit. Provenance bổ sung thông tin về source, builder, toolchain, dependency và quy trình tạo artifact.
+Manifests let deployment tooling verify exact combinations and support auditing. Provenance adds details about source, builder, toolchain, dependencies, and build steps.
 
-### 7.1. Checksum và signature
+### 7.1. Checksums and Signatures
 
-Checksum phát hiện nội dung artifact bị thay đổi. Signature giúp xác minh artifact đến từ publisher hoặc signing identity được tin cậy.
+Checksums detect tampered or corrupted artifact contents. Signatures prove artifacts originated from a trusted publisher or signing identity.
 
-Checksum không tự chứng minh artifact an toàn; nó chỉ xác nhận nội dung khớp với digest đã biết. Signature cũng cần kiểm tra trust chain và key lifecycle.
+Checksums alone do not prove trustworthiness; they only verify alignment with a known digest. Signatures also require validating trust chains and key lifecycles.
 
 ### 7.2. SBOM
 
-Software Bill of Materials liệt kê dependency trong artifact. SBOM hỗ trợ tìm package bị ảnh hưởng khi có security advisory và đánh giá rủi ro chuỗi cung ứng.
+A Software Bill of Materials lists dependencies inside an artifact, helping locate affected packages during security advisories and assess supply-chain risk.
 
-## 8. Release candidate và staging
+## 8. Release Candidates and Staging
 
-Release candidate là bản build dự kiến phát hành nếu không còn lỗi chặn. Staging mô phỏng production đủ gần để kiểm tra integration và deployment.
+A release candidate is a build intended for release unless blocking defects emerge. Staging mirrors production closely enough to validate integrations and deployments.
 
-Staging nên xác minh:
+Staging should verify:
 
-- Artifact load và startup thành công.
+- Artifact loading and clean startup.
 - Compiler/runtime compatibility.
-- Schema migration.
-- Plugin và connector integration.
-- Authentication và authorization.
-- Query và workflow behavior.
-- Resource limits và performance.
-- Backup và restore procedure.
-- Monitoring, alert và rollback path.
+- Schema migrations.
+- Plugin and connector integrations.
+- Authentication and authorization.
+- Query and workflow behavior.
+- Resource limits and performance.
+- Backup and restore procedures.
+- Monitoring, alerts, and rollback paths.
 
-Dữ liệu staging nên được kiểm soát và tránh sử dụng dữ liệu cá nhân production nếu không cần thiết.
+Staging data must be governed carefully, avoiding production personal data unless strictly necessary.
 
-### 8.1. Environment parity
+### 8.1. Environment Parity
 
-Staging và production nên dùng cùng loại artifact, runtime family, configuration structure và deployment mechanism. Khác biệt về scale hoặc secret có thể được cấu hình, nhưng cần được ghi rõ.
+Staging and production should share artifact types, runtime families, configuration structures, and deployment mechanisms. Scale and secret differences may exist, provided they are documented.
 
-### 8.2. Smoke test
+### 8.2. Smoke Tests
 
-Smoke test là nhóm kiểm tra ngắn sau deployment:
+Smoke tests are concise post-deployment checks:
 
-- Service health endpoint.
-- Load compiler/runtime.
-- Compile một DSL sample.
-- Thực thi một query hoặc workflow an toàn.
-- Kiểm tra kết nối dependency.
-- Xác nhận version đang chạy.
+- Service health endpoints.
+- Loading the compiler/runtime.
+- Compiling a sample DSL program.
+- Executing a safe query or workflow.
+- Verifying dependency connectivity.
+- Confirming running version identities.
 
-Smoke test không thay thế integration hoặc acceptance tests.
+Smoke tests complement—but never replace—integration and acceptance suites.
 
-## 9. Các chiến lược rollout
+## 9. Rollout Strategies
 
-Không phải lúc nào cũng nên thay toàn bộ instance cùng lúc. Có thể chọn chiến lược rollout theo mức rủi ro và khả năng chịu gián đoạn.
+Replacing every instance at once is rarely ideal. Select a rollout strategy aligned with risk and disruption tolerance.
 
-### 9.1. Rolling deployment
+### 9.1. Rolling Deployment
 
-Thay từng instance hoặc nhóm instance theo đợt:
+Replaces instances or groups sequentially:
 
 ~~~text
 Version A: [A] [A] [A] [A]
@@ -265,32 +265,32 @@ Step 3:    [B] [B] [B] [A]
 Complete:  [B] [B] [B] [B]
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Không cần nhân đôi toàn bộ capacity.
-- Có thể duy trì service trong quá trình nâng cấp.
-- Dễ dừng rollout khi phát hiện lỗi.
+- No need to double total capacity.
+- Maintains service availability during upgrades.
+- Easy to halt mid-rollout if errors emerge.
 
-Đánh đổi:
+Trade-offs:
 
-- Hai version có thể chạy đồng thời.
-- Message và artifact phải tương thích giữa các version.
-- Session hoặc workflow state cần được xử lý đúng.
+- Two versions run concurrently.
+- Messages and artifacts must stay cross-version compatible.
+- Sessions and workflow state require proper handling.
 
-### 9.2. Blue-green deployment
+### 9.2. Blue-Green Deployment
 
-Blue-green duy trì hai môi trường:
+Blue-green maintains two parallel environments:
 
-- Blue: phiên bản đang phục vụ.
-- Green: phiên bản mới đã được deploy và kiểm tra.
+- Blue: currently serving live traffic.
+- Green: newly deployed and verified version.
 
-Sau khi green đạt điều kiện, traffic được chuyển sang green. Nếu có lỗi, traffic có thể chuyển lại blue.
+Once green meets readiness gates, traffic cuts over to green. If failures appear, traffic switches back to blue.
 
-Ưu điểm là chuyển traffic nhanh và rollback tương đối rõ. Đánh đổi là cần capacity cho hai môi trường và phải quản lý data/schema tương thích trong giai đoạn chuyển đổi.
+Advantages include fast cutover and relatively clear traffic rollback. Trade-offs include provisioning dual capacity and managing data/schema compatibility across the cutover.
 
-### 9.3. Canary release
+### 9.3. Canary Releases
 
-Canary đưa phiên bản mới tới một tỷ lệ traffic hoặc một nhóm người dùng nhỏ:
+Canary releases direct a small slice of traffic or users to the new version:
 
 ~~~text
 Initial:  99% old / 1% new
@@ -299,339 +299,339 @@ Stage 3:  50% old / 50% new
 Complete: 0% old / 100% new
 ~~~
 
-Tỷ lệ là ví dụ. Canary cần traffic đại diện và metric đủ nhạy để phát hiện regression. Nếu nhóm canary chỉ có workload rất nhỏ hoặc khác biệt, kết quả không đại diện cho toàn hệ thống.
+Percentages are illustrative. Canaries require representative traffic and sensitive metrics to catch regressions. Tiny or atypical canary cohorts fail to represent production behavior.
 
-### 9.4. Feature flag
+### 9.4. Feature Flags
 
-Feature flag cho phép bật tính năng mới theo tenant, user hoặc environment mà không cần deploy binary mới.
+Feature flags toggle new behaviors per tenant, user, or environment without deploying new binaries.
 
-Flag cần:
+Flags require:
 
-- Owner.
-- Default state.
-- Scope.
-- Expiry hoặc review date.
-- Audit change.
-- Rollback action.
+- An owner.
+- A default state.
+- A scope.
+- An expiration or review date.
+- Change auditing.
+- A rollback action.
 
-Feature flag không thay thế versioning. Code mới vẫn được deploy, nhưng behavior chỉ được kích hoạt khi flag bật.
+Feature flags do not replace versioning. New code ships in the binary while behavioral activation stays gated by the flag.
 
-## 10. Release gate và tiêu chí tiếp tục rollout
+## 10. Release Gates and Progression Criteria
 
-Release gate là điều kiện cần đạt trước khi chuyển sang giai đoạn tiếp theo.
+Release gates define conditions that must pass before advancing to the next stage.
 
-Ví dụ:
+Example:
 
-| Gate | Bằng chứng |
+| Gate | Evidence |
 |---|---|
-| Build | Artifact digest và source revision |
-| Test | Unit, conformance và integration result |
-| Compatibility | Matrix check pass |
-| Security | Dependency scan và policy checks |
-| Staging | Smoke và acceptance tests |
-| Canary | Error rate, latency và saturation trong ngưỡng |
-| Completion | Toàn bộ instance chạy đúng release identity |
+| Build | Artifact digest and source revision |
+| Test | Unit, conformance, and integration results |
+| Compatibility | Matrix check passes |
+| Security | Dependency scans and policy checks |
+| Staging | Smoke and acceptance tests |
+| Canary | Error rates, latency, and saturation within limits |
+| Completion | All instances report target release identity |
 
-### 10.1. Health metrics
+### 10.1. Health Metrics
 
-Theo dõi:
+Monitor:
 
-- Request success/error rate.
+- Request success/error rates.
 - Latency p50/p95/p99.
-- CPU, memory và GC.
-- Queue depth và worker saturation.
-- Database connection và query latency.
-- Workflow failure/retry rate.
-- Compile failure rate.
-- Plugin crash hoặc language server error.
-- Business metric quan trọng.
+- CPU, memory, and GC behavior.
+- Queue depth and worker saturation.
+- Database connections and query latency.
+- Workflow failure/retry rates.
+- Compilation failure rates.
+- Plugin crashes or language server errors.
+- Key business metrics.
 
-### 10.2. Abort condition
+### 10.2. Abort Conditions
 
-Trước rollout cần xác định điều kiện dừng:
+Define stop conditions before rollout begins:
 
-- Error rate tăng vượt threshold.
-- Latency hoặc resource usage vượt budget.
-- Data integrity check thất bại.
-- Workflow side effect bị lặp.
-- Security policy không được áp dụng.
-- Health check không ổn định.
+- Error rates exceed thresholds.
+- Latency or resource usage breaches budgets.
+- Data integrity checks fail.
+- Workflow side effects duplicate.
+- Security policies fail to enforce.
+- Health checks flap or turn unstable.
 
-Ngưỡng phải phù hợp baseline và mức rủi ro của dịch vụ. Không nên đợi sự cố lớn mới quyết định khi nào dừng rollout.
+Thresholds must reflect baselines and service risk. Never wait until a major outage to decide when to halt a rollout.
 
-## 11. Database và schema migration khi release
+## 11. Database and Schema Migrations During Releases
 
-Schema migration là một trong những nguyên nhân khiến rollback khó. Application version cũ có thể không đọc được schema đã bị thay đổi bởi version mới.
+Schema migrations are a primary reason rollbacks become difficult. Older application versions may fail to read schemas modified by newer versions.
 
-Các thay đổi schema:
+Schema changes include:
 
-- Thêm hoặc xóa field.
-- Đổi type.
-- Thêm constraint.
-- Đổi index.
-- Thay quan hệ.
-- Đổi enum hoặc status.
-- Chuyển đổi dữ liệu.
+- Adding or deleting fields.
+- Changing types.
+- Adding constraints.
+- Modifying indexes.
+- Altering relationships.
+- Updating enums or statuses.
+- Converting stored data.
 
-### 11.1. Expand-and-contract
+### 11.1. Expand-and-Contract
 
-Một quy trình phổ biến:
+A standard phased workflow:
 
-1. Expand: thêm field hoặc cấu trúc mới mà code cũ vẫn hoạt động.
-2. Deploy code có thể đọc cả schema cũ và mới.
-3. Migrate dữ liệu theo batch và có checkpoint.
-4. Chuyển writer sang cấu trúc mới.
-5. Xác minh không còn consumer dùng cấu trúc cũ.
-6. Contract: xóa cấu trúc cũ trong release sau.
+1. Expand: add new fields or structures without breaking old code.
+2. Deploy code capable of reading both old and new schemas.
+3. Migrate data in checkpointed batches.
+4. Switch writers to the new structure.
+5. Confirm zero consumers rely on old structures.
+6. Contract: drop old structures in a subsequent release.
 
-Ví dụ, đổi field customerName thành displayName có thể thực hiện qua giai đoạn thêm displayName, dual-read/dual-write có kiểm soát, backfill, chuyển consumer và cuối cùng loại customerName.
+For instance, renaming `customerName` to `displayName` proceeds by adding `displayName`, running controlled dual-read/dual-write, backfilling, migrating consumers, and dropping `customerName` last.
 
-### 11.2. Backward-compatible migration
+### 11.2. Backward-Compatible Migrations
 
-Migration tương thích ngược cho phép code cũ và mới cùng hoạt động trong giai đoạn rollout. Điều này đặc biệt quan trọng với rolling deployment.
+Backward-compatible migrations allow old and new code to run concurrently during rollout—critical for rolling deployments.
 
-### 11.3. Migration có tính phá hủy
+### 11.3. Destructive Migrations
 
-Drop column, thay kiểu không tương thích hoặc xóa dữ liệu có thể không rollback được. Những thao tác này cần backup, xác minh, thời gian chờ và release riêng khi phù hợp.
+Dropping columns, incompatible type narrowing, or purging data may be irreversible. Protect these with backups, verification, waiting periods, and separate dedicated releases.
 
-### 11.4. Data migration checkpoint
+### 11.4. Data Migration Checkpoints
 
-Migration lớn nên ghi tiến độ, số record xử lý, lỗi và checkpoint để có thể tiếp tục sau interruption. Cần có idempotency hoặc cơ chế tránh chuyển đổi cùng record nhiều lần.
+Large migrations should persist progress, processed counts, errors, and checkpoints to resume cleanly after interruptions, paired with idempotency so records are never converted twice.
 
-## 12. Rollback application và rollback data
+## 12. Application Rollback vs. Data Rollback
 
-Rollback application đưa binary hoặc configuration về version trước. Rollback data đưa database hoặc persistent state về trạng thái trước.
+Application rollback reverts binaries or configurations to an earlier version. Data rollback reverts databases or persistent state to an earlier state.
 
-Hai hoạt động này không tương đương:
+The two are not equivalent:
 
-- Binary cũ có thể không hiểu schema mới.
-- Database rollback có thể xóa dữ liệu được ghi sau deployment.
-- Workflow state có thể đã chuyển qua nhiều bước.
-- External side effect không thể tự động đảo ngược.
+- Old binaries may fail to read new schemas.
+- Database rollbacks can destroy records written post-deployment.
+- Workflow states may have advanced several steps.
+- External side effects cannot undo automatically.
 
-Trước release cần xác định rollback scope:
+Before releasing, define rollback scope:
 
-1. Chỉ rollback traffic hoặc application artifact?
-2. Có cần rollback configuration không?
-3. Schema có giữ ở trạng thái tương thích không?
-4. Có cần restore backup không?
-5. Có external action nào cần compensation?
+1. Revert traffic or application artifacts only?
+2. Revert configurations too?
+3. Keep expanded schemas compatible in place?
+4. Restore from backups?
+5. Trigger compensating actions externally?
 
-### 12.1. Ưu tiên roll forward khi data không thể rollback an toàn
+### 12.1. Prefer Roll-Forward When Data Cannot Roll Back Safely
 
-Nếu schema hoặc dữ liệu đã thay đổi không thể đảo ngược, sửa lỗi bằng một release mới hơn có thể an toàn hơn restore database cũ.
+When schemas or data changed irreversibly, shipping a rapid targeted fix forward is often safer than restoring old database backups.
 
-Roll forward cần có patch nhanh, test tập trung và khả năng triển khai có kiểm soát.
+Roll-forward requires fast patch builds, focused verification, and controlled deployment.
 
-### 12.2. Restore từ backup
+### 12.2. Restoring from Backups
 
-Restore database có thể làm mất dữ liệu phát sinh sau backup. Cần xác định recovery point objective (RPO), recovery time objective (RTO), log replay và cách xử lý giao dịch đang diễn ra.
+Database restores risk discarding valid transactions committed after the backup. Account for recovery point objective (RPO), recovery time objective (RTO), log replay, and in-flight transactions.
 
-Không nên coi backup là bằng chứng có thể phục hồi cho tới khi đã thử restore.
+Never treat a backup as proof of recoverability until restoration has been tested.
 
-## 13. Rollback plan
+## 13. Rollback Plans
 
-Một rollback plan cần được chuẩn bị trước khi deployment:
+Prepare a rollback plan before every deployment:
 
-- Trigger rollback.
-- Version ổn định gần nhất.
-- Artifact identity và digest.
-- Lệnh hoặc quy trình chuyển traffic.
-- Configuration tương thích.
-- Schema compatibility.
-- Cách xử lý session và workflow đang chạy.
-- Data recovery hoặc compensation.
-- Người chịu trách nhiệm và kênh phối hợp.
-- Smoke test sau rollback.
+- Rollback triggers.
+- Latest known-good stable version.
+- Artifact identities and digests.
+- Commands or procedures to shift traffic.
+- Compatible configurations.
+- Schema compatibility posture.
+- Handling for active sessions and running workflows.
+- Data recovery or compensation steps.
+- Owners and escalation channels.
+- Post-rollback smoke tests.
 
-### 13.1. Rollback decision
+### 13.1. Rollback Decisions
 
-Không phải mọi lỗi đều cần rollback. Một lỗi nhỏ có thể được xử lý bằng feature flag hoặc config change. Lỗi gây data corruption, security breach hoặc ảnh hưởng diện rộng có thể yêu cầu dừng traffic và rollback ngay.
+Not every defect warrants a full rollback. Minor issues may resolve via feature flags or config adjustments. Data corruption, security breaches, or widespread outages warrant halting traffic and rolling back immediately.
 
-Quyết định cần dựa trên impact, khả năng khắc phục, reversibility và nguy cơ làm tình hình xấu hơn.
+Base decisions on impact, remediability, reversibility, and risk of compounding damage.
 
-### 13.2. Rollback rehearsal
+### 13.2. Rollback Rehearsal
 
-Thực hành rollback trong staging hoặc môi trường thử nghiệm để đo thời gian và phát hiện bước thiếu. Một runbook chưa từng thực hiện có thể chứa giả định sai.
+Rehearse rollbacks in staging or test environments to measure recovery time and catch missing steps. Unrehearsed runbooks frequently hide flawed assumptions.
 
-## 14. Rollback trong rolling và blue-green deployment
+## 14. Rollback in Rolling and Blue-Green Deployments
 
-### 14.1. Rolling rollback
+### 14.1. Rolling Rollback
 
-Có thể thay các instance mới bằng image cũ theo từng đợt. Tuy nhiên, cần bảo đảm version cũ tương thích với database và message đã được version mới tạo ra.
+New instances can be replaced by old images in batches. Confirm beforehand that the old version still tolerates database schemas and messages produced by the new version.
 
-### 14.2. Blue-green switchback
+### 14.2. Blue-Green Switchback
 
-Nếu blue vẫn được giữ nguyên và schema tương thích, traffic có thể chuyển lại blue. Nhưng nếu green đã ghi data format mà blue không đọc được, switchback có thể gây lỗi.
+If blue stays intact and schemas remain compatible, traffic shifts straight back to blue. If green wrote incompatible formats blue cannot read, switching back causes failures.
 
-### 14.3. Canary abort
+### 14.3. Canary Abort
 
-Canary có thể dừng tăng traffic và chuyển nhóm thử nghiệm về version cũ. Cần xác định cách xử lý request hoặc workflow đã bắt đầu trên version mới.
+Halt traffic expansion and shift the test cohort back to the baseline version. Determine how requests or workflows already initiated on the canary will complete.
 
-## 15. Workflow và job đang chạy
+## 15. Active Workflows and Running Jobs
 
-Workflow DSL thường tạo instance kéo dài qua nhiều phút, ngày hoặc tháng. Khi release runtime hoặc workflow definition mới, cần xác định instance cũ tiếp tục theo semantics nào.
+Workflow DSLs spawn instances lasting minutes, days, or months. When releasing new runtimes or definitions, decide which semantics existing instances follow.
 
-Các chiến lược:
+Strategies:
 
-- Pin instance vào definition version đã khởi chạy.
-- Chỉ instance mới dùng definition mới.
-- Migrate instance ở trạng thái an toàn.
-- Dừng instance và chạy compensation.
+- Pin instances to the definition version that launched them.
+- Route only new instances to the new definition.
+- Migrate instances at safe checkpoints.
+- Cancel instances and run compensation.
 
-### 15.1. Definition version
+### 15.1. Definition Versions
 
-Mỗi workflow instance nên lưu definition version, artifact identity và runtime contract cần thiết. Điều này giúp replay và debugging đúng version.
+Each workflow instance should record its definition version, artifact identity, and required runtime contract for accurate replay and debugging.
 
-### 15.2. In-flight compatibility
+### 15.2. In-Flight Compatibility
 
-Runtime mới có thể cần hỗ trợ state format cũ. Nếu không, cần migration state hoặc giữ worker/runtime cũ cho instance cũ tới khi hoàn tất.
+New runtimes may need to read legacy state formats. Otherwise, migrate state explicitly or keep legacy workers running until old instances drain.
 
-### 15.3. Side effects
+### 15.3. Side Effects
 
-Rollback binary không đảo ngược payment, email, shipment hoặc API call đã hoàn tất. Workflow cần idempotency, compensation và audit để xử lý các hành động đã xảy ra.
+Reverting binaries never reverses completed payments, emails, shipments, or external API calls. Workflows rely on idempotency, compensation, and auditing to reconcile completed actions.
 
-### 15.4. Pause và drain
+### 15.4. Pause and Drain
 
-Trước khi dừng worker cũ, có thể ngừng nhận task mới và cho task đang chạy hoàn tất trong deadline. Với task dài, cần checkpoint hoặc handoff an toàn.
+Before shutting down old workers, stop accepting new tasks and allow active tasks to finish within a deadline. Long-running tasks require checkpoints or safe handoffs.
 
-## 16. Artifact, package và cache khi rollback
+## 16. Artifacts, Packages, and Caches During Rollback
 
-Artifact rollback cần xác định đúng:
+Artifact rollbacks must pinpoint exact versions of:
 
-- Compiler/runtime package.
-- DSL bundle.
-- Plugin.
-- Dependency lockfile.
-- Configuration snapshot.
-- Schema hoặc migration version.
+- Compiler/runtime packages.
+- DSL bundles.
+- Plugins.
+- Dependency lockfiles.
+- Configuration snapshots.
+- Schema or migration versions.
 
-Registry nên giữ artifact immutable theo retention policy. Không nên ghi đè tag release cũ bằng nội dung mới.
+Registries should retain immutable artifacts per retention policies. Never overwrite old release tags with new contents.
 
-Cache cũng cần được xem xét:
+Caches also require attention:
 
-- Compiled plan cache.
-- Query result cache.
-- Schema metadata cache.
-- Plugin cache.
+- Compiled plan caches.
+- Query result caches.
+- Schema metadata caches.
+- Plugin caches.
 
-Sau rollback, cache được tạo bởi version mới có thể không tương thích. Cần version cache key hoặc invalidate có kiểm soát.
+Post-rollback, caches populated by the newer version may be incompatible. Version cache keys or invalidate caches cleanly.
 
-## 17. Configuration và secret compatibility
+## 17. Configuration and Secret Compatibility
 
-Configuration có thể thay đổi tên key, default hoặc semantics giữa các release.
+Configurations change keys, defaults, and semantics across releases.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 runtime:
   executionTimeoutSeconds: 30
 ~~~
 
-Nếu version mới đổi default thành 10 giây, behavior có thể thay đổi dù configuration không đổi.
+If a new release lowers the default to 10 seconds, behavior shifts even with unchanged configs.
 
-Release cần:
+Releases should:
 
-- Version hóa schema configuration.
-- Validate config trước rollout.
-- Nêu rõ default changes.
-- Hỗ trợ alias hoặc migration cho key deprecated.
-- Giữ secret ngoài artifact và source control.
-- Đảm bảo rollback version có thể đọc configuration hiện tại.
+- Version configuration schemas.
+- Validate configs before rollout.
+- Call out default changes explicitly.
+- Support aliases or migrations for deprecated keys.
+- Keep secrets outside artifacts and source control.
+- Ensure rollback versions can read active configurations.
 
-## 18. Release cho compiler, runtime và plugin
+## 18. Releases for Compilers, Runtimes, and Plugins
 
-Mỗi loại artifact có release concern riêng:
+Each artifact class carries distinct release concerns:
 
 ### 18.1. Compiler
 
 - Language version support.
 - Source compatibility.
 - Diagnostic changes.
-- Artifact format.
-- Reproducible build.
-- Compiler regression corpus.
+- Artifact formats.
+- Reproducible builds.
+- Compiler regression corpora.
 
 ### 18.2. Runtime
 
 - Artifact compatibility.
-- ABI và standard library.
-- Performance regression.
+- ABI and standard library.
+- Performance regressions.
 - Resource behavior.
 - State persistence.
-- Security policy.
+- Security policies.
 
-### 18.3. Plugin và language server
+### 18.3. Plugins and Language Servers
 
 - IDE compatibility.
-- LSP capability.
-- Plugin API version.
-- Dependency và permission.
+- LSP capabilities.
+- Plugin API versions.
+- Dependencies and permissions.
 - Formatter stability.
-- Diagnostic parity với compiler.
+- Diagnostic parity with the compiler.
 
-Có thể phát hành các thành phần theo nhịp khác nhau, nhưng compatibility matrix và release manifest phải cho biết tổ hợp nào được hỗ trợ.
+Components may release on independent cadences, provided compatibility matrices and release manifests specify supported combinations.
 
-## 19. Security và supply-chain trong release
+## 19. Security and Supply Chain in Releases
 
-Release pipeline có quyền truy cập source, signing key, package registry và deployment credential. Vì vậy, pipeline cũng là một phần của security boundary.
+Release pipelines hold access to source, signing keys, registries, and deployment credentials, forming a critical security boundary.
 
-Kiểm soát nên gồm:
+Controls should cover:
 
-- Protected source branch và review.
-- Dependency pinning và checksum.
-- Isolated build runner.
-- Secret manager cho credential.
+- Protected source branches and reviews.
+- Dependency pinning and checksums.
+- Isolated build runners.
+- Secret managers for credentials.
 - Artifact signing.
-- Provenance và SBOM.
-- Registry access control.
-- Deployment identity có least privilege.
-- Audit trail cho release action.
+- Provenance and SBOMs.
+- Registry access controls.
+- Least-privilege deployment identities.
+- Audit trails for release actions.
 
-### 19.1. Signing key
+### 19.1. Signing Keys
 
-Signing key cần được bảo vệ, giới hạn quyền sử dụng và có quy trình rotation/revocation. Không lưu private key trong source hoặc artifact.
+Protect signing keys with strict access scopes and rotation/revocation procedures. Never store private keys inside source or artifacts.
 
-### 19.2. Artifact verification
+### 19.2. Artifact Verification
 
-Runtime hoặc deployment system nên xác minh digest/signature theo policy trước khi load artifact. Nếu verification thất bại, không tiếp tục thực thi.
+Runtimes or deployment systems should verify digests/signatures per policy before loading artifacts, aborting execution if verification fails.
 
-### 19.3. Rollback và vulnerability
+### 19.3. Rollback and Vulnerabilities
 
-Version cũ có thể chứa lỗ hổng bảo mật đã biết. Rollback về version đó cần được đánh giá theo rủi ro; đôi khi cần hotfix hoặc roll forward thay vì quay lại bản dễ bị khai thác.
+Older versions may carry known vulnerabilities. Evaluate security exposure before reverting; hotfixes or rolling forward may be safer than re-exposing exploitable flaws.
 
-## 20. Observability sau release
+## 20. Post-Release Observability
 
-Sau deployment, cần biết version nào đang chạy và behavior có thay đổi không.
+After deploying, verify which version is live and whether behavior shifted.
 
-Telemetry hữu ích:
+Useful telemetry:
 
-- Release ID và artifact digest.
-- Compiler/runtime version.
-- Language và artifact format version.
+- Release IDs and artifact digests.
+- Compiler/runtime versions.
+- Language and artifact format versions.
 - Deployment environment.
-- Error rate và exception type.
-- Latency và throughput.
-- Resource usage.
+- Error rates and exception types.
+- Latency and throughput.
+- Resource utilization.
 - Migration progress.
-- Workflow state và retry.
-- Business outcome.
+- Workflow states and retries.
+- Business outcomes.
 
 ### 20.1. Correlation
 
-Log, trace và metric nên có release identity hoặc deployment revision để so sánh trước và sau rollout.
+Tag logs, traces, and metrics with release identities or deployment revisions to compare pre- and post-rollout behavior.
 
-### 20.2. Business metrics
+### 20.2. Business Metrics
 
-Một hệ thống có thể health check pass nhưng kết quả nghiệp vụ sai. Theo dõi metric như tỷ lệ đơn được xử lý, query result count hoặc workflow completion để phát hiện semantic regression.
+Services can pass HTTP 200 health checks while producing wrong business results. Track processed orders, query result counts, or workflow completions to catch semantic regressions.
 
-### 20.3. Alert
+### 20.3. Alerts
 
-Alert cần gắn với threshold và owner. Tránh tạo quá nhiều cảnh báo không hành động được. Release dashboard nên hiển thị version, rollout progress và abort condition.
+Bind alerts to explicit thresholds and owners without generating unactionable noise. Release dashboards should surface versions, rollout progress, and abort criteria.
 
-## 21. Release runbook
+## 21. Release Runbooks
 
-Runbook mô tả các bước vận hành cụ thể:
+Runbooks codify concrete operational steps:
 
 ~~~text
 Release:
@@ -648,56 +648,56 @@ Release:
   11. Record final deployment identity and result.
 ~~~
 
-Runbook cần ghi:
+Runbooks must specify:
 
 - Preconditions.
-- Commands hoặc thao tác chính xác.
-- Expected result.
-- Timeout.
-- Failure path.
-- Rollback path.
-- Owner và escalation contact.
+- Exact commands or actions.
+- Expected outcomes.
+- Timeouts.
+- Failure paths.
+- Rollback paths.
+- Owners and escalation contacts.
 
-## 22. Kiểm thử release và rollback
+## 22. Testing Releases and Rollbacks
 
-Release testing nên bao gồm:
+Release testing should verify:
 
-- Build và package verification.
-- Compatibility matrix.
-- Conformance và regression tests.
-- Security scan.
-- Staging smoke test.
-- Migration test.
+- Build and packaging integrity.
+- Compatibility matrix coverage.
+- Conformance and regression suites.
+- Security scans.
+- Staging smoke tests.
+- Migration tests.
 - Deployment integration.
 - Canary/health checks.
-- Rollback rehearsal.
+- Rollback rehearsals.
 
-### 22.1. Rollback test
+### 22.1. Rollback Tests
 
-Một rollback test có thể:
+A rollback test can:
 
 1. Deploy version A.
-2. Ghi lại artifact, schema và config state.
+2. Record artifact, schema, and config states.
 3. Deploy version B.
-4. Tạo dữ liệu và workflow state bằng B.
-5. Chuyển traffic về A.
-6. Xác minh A đọc được state cần thiết.
-7. Kiểm tra business invariant.
-8. Đo thời gian phục hồi.
+4. Generate records and workflow state using B.
+5. Shift traffic back to A.
+6. Confirm A reads required state cleanly.
+7. Validate business invariants.
+8. Measure recovery time.
 
-Nếu A không đọc được dữ liệu B đã ghi, cần thay đổi migration strategy hoặc chọn roll-forward recovery.
+If A cannot read data written by B, revise the migration strategy or plan roll-forward recovery.
 
-### 22.2. Fault injection
+### 22.2. Fault Injection
 
-Có thể thử lỗi network, worker crash, migration interruption hoặc dependency unavailable trong môi trường thử nghiệm để xác nhận deployment và recovery behavior.
+Simulate network drops, worker crashes, interrupted migrations, or unavailable dependencies in test environments to verify deployment and recovery resilience.
 
-### 22.3. Restore test
+### 22.3. Restore Tests
 
-Thử restore backup và replay log. Xác nhận dữ liệu, schema, artifact reference và workflow state có thể được phục hồi theo RPO/RTO đã đặt.
+Test restoring backups and replaying logs to prove data, schemas, artifact references, and workflow states recover within RPO/RTO targets.
 
-## 23. Release decision và go/no-go
+## 23. Release Decisions and Go/No-Go
 
-Trước khi rollout rộng, nhóm có thể tổ chức go/no-go dựa trên:
+Before broad rollouts, teams may hold go/no-go reviews evaluating:
 
 - Test gates.
 - Compatibility.
@@ -706,141 +706,141 @@ Trước khi rollout rộng, nhóm có thể tổ chức go/no-go dựa trên:
 - Capacity.
 - Rollback readiness.
 - Known issues.
-- Owner và support coverage.
+- Owner and support coverage.
 
-Go/no-go không nên chỉ dựa trên cảm nhận. Cần chỉ ra evidence và các rủi ro đã chấp nhận.
+Go/no-go decisions should rest on concrete evidence and explicitly accepted risks rather than intuition.
 
-Nếu một gate không đạt, quyết định có thể là:
+When a gate fails, options include:
 
-- Dừng release.
-- Phát hành với feature flag tắt.
-- Giới hạn rollout cho một nhóm.
-- Sửa và tạo release candidate mới.
-- Chấp nhận rủi ro có điều kiện với owner và expiry.
+- Halting the release.
+- Releasing with feature flags disabled.
+- Limiting rollout to a narrow cohort.
+- Fixing defects and cutting a new release candidate.
+- Accepting conditional risk with an owner and expiry.
 
-## 24. Release record và audit
+## 24. Release Records and Audits
 
-Sau release, lưu:
+Post-release, record:
 
 - Release version.
 - Source revision.
-- Artifact digest.
+- Artifact digests.
 - Compiler/runtime versions.
 - Dependency lockfile identity.
-- SBOM/provenance reference.
-- Test result.
-- Migration version.
-- Deployment target.
-- Rollout timeline.
-- Operator/approval identity theo policy.
-- Incident hoặc rollback record nếu có.
+- SBOM/provenance references.
+- Test outcomes.
+- Migration versions.
+- Deployment targets.
+- Rollout timelines.
+- Operator/approver identities per policy.
+- Incident or rollback records if applicable.
 
-Release record giúp điều tra lỗi, tái lập build và biết artifact nào cần thu hồi nếu phát hiện vulnerability.
+Release records enable incident forensics, build reproduction, and rapid identification of vulnerable artifacts requiring revocation.
 
-## 25. Những lỗi thường gặp
+## 25. Common Mistakes
 
-### Rebuild artifact ở mỗi môi trường
+### Rebuilding Artifacts per Environment
 
-Staging và production có thể chạy nội dung khác nhau. Build một lần và promote cùng artifact.
+Staging and production end up running different bits. Build once and promote the same artifact.
 
-### Dùng tag mutable
+### Using Mutable Tags
 
-Tag release bị ghi đè khiến không biết binary nào thực sự được triển khai. Dùng immutable artifact identity và digest.
+Overwriting release tags obscures which binary actually deployed. Use immutable artifact identities and digests.
 
-### Chỉ rollback application
+### Rolling Back Applications Only
 
-Schema hoặc data đã thay đổi khiến version cũ không hoạt động. Lập kế hoạch tương thích schema và workflow trước release.
+Schema or data shifts break older binaries. Design schema and workflow compatibility ahead of release.
 
-### Không kiểm tra workflow đang chạy
+### Ignoring Active Workflows
 
-Instance cũ có thể gặp runtime mới hoặc state format không tương thích. Version hóa definition và kiểm thử in-flight execution.
+Old instances encounter incompatible runtimes or state formats. Version definitions and test in-flight executions.
 
-### Không có abort condition
+### Lacking Abort Conditions
 
-Rollout tiếp tục dù error rate hoặc latency tăng. Định nghĩa threshold trước khi bắt đầu.
+Rollouts continue despite rising errors or latency. Define thresholds beforehand.
 
-### Xem health check là đủ
+### Treating Health Checks as Sufficient
 
-Service trả lời HTTP 200 nhưng business result sai. Theo dõi semantic và business metrics.
+Endpoints return HTTP 200 while producing corrupt business outcomes. Monitor semantic and business metrics.
 
-### Rollback không được diễn tập
+### Unrehearsed Rollbacks
 
-Runbook có thể thiếu bước hoặc cần quyền không sẵn có. Thực hành trong môi trường thử nghiệm.
+Runbooks omit steps or rely on unavailable permissions. Rehearse in staging environments.
 
-### Restore backup mà không tính dữ liệu mới
+### Restoring Backups Without Accounting for New Data
 
-Restore có thể xóa giao dịch hợp lệ sau backup. Đánh giá RPO, log replay và compensation.
+Restores erase legitimate transactions committed post-backup. Account for RPO, log replay, and compensation.
 
-### Rollback về bản dễ bị tấn công
+### Rolling Back to Vulnerable Versions
 
-Version cũ có vulnerability đã biết. Đánh giá security risk và cân nhắc roll forward.
+Older releases may contain known security holes. Weigh security risk and prefer rolling forward when warranted.
 
-### Thiếu release identity
+### Missing Release Identities
 
-Không thể liên kết incident với artifact cụ thể. Gắn release ID và digest vào telemetry.
+Incidents cannot be traced to specific artifacts. Tag telemetry with release IDs and digests.
 
-## 26. Quy trình phát hành và rollback
+## 26. Release and Rollback Process
 
-Một quy trình tổng thể:
+An end-to-end process:
 
-1. **Xác định release scope.** Compiler, runtime, language, artifact, schema và plugin nào thay đổi?
-2. **Chốt version và support matrix.** Xác định các tổ hợp tương thích.
-3. **Build immutable artifact.** Pin source, toolchain và dependency.
-4. **Chạy release tests.** Conformance, regression, security và compatibility.
-5. **Tạo manifest và provenance.** Ghi digest, version và nguồn build.
-6. **Triển khai staging.** Kiểm tra integration và migration.
-7. **Chuẩn bị rollback.** Xác định artifact cũ, schema strategy và recovery path.
-8. **Bắt đầu rollout.** Canary, rolling hoặc blue-green theo rủi ro.
-9. **Theo dõi gates.** Health, business, latency và resource metrics.
-10. **Tiếp tục hoặc dừng.** Đáp ứng abort condition thì ngừng rollout.
-11. **Rollback hoặc roll forward.** Chọn phương án không làm mất dữ liệu hoặc tăng rủi ro.
-12. **Xác minh trạng thái cuối.** Smoke test, business invariant và version identity.
-13. **Ghi release record.** Lưu kết quả, incident và action item.
+1. **Define release scope.** Which compiler, runtime, language, artifact, schema, and plugin components changed?
+2. **Lock versions and support matrix.** Confirm compatible combinations.
+3. **Build immutable artifacts.** Pin source, toolchains, and dependencies.
+4. **Run release tests.** Conformance, regression, security, and compatibility.
+5. **Generate manifests and provenance.** Record digests, versions, and build origins.
+6. **Deploy to staging.** Validate integrations and migrations.
+7. **Prepare rollback.** Identify old artifacts, schema strategies, and recovery paths.
+8. **Start rollout.** Choose canary, rolling, or blue-green based on risk.
+9. **Monitor gates.** Watch health, business, latency, and resource metrics.
+10. **Advance or halt.** Stop rollout immediately when abort conditions trigger.
+11. **Roll back or roll forward.** Pick the path avoiding data loss and compounded risk.
+12. **Verify final state.** Run smoke tests, business invariants, and version identity checks.
+13. **Persist release records.** Archive outcomes, incidents, and follow-up actions.
 
-## 27. Ví dụ end-to-end: phát hành compiler và runtime mới
+## 27. End-to-End Example: Releasing a New Compiler and Runtime
 
-Giả sử hệ thống đang dùng compiler 4.2, runtime 5.0, language version 3 và artifact format 2. Release mới gồm compiler 5.0, runtime 5.1 và artifact format 3.
+Suppose a system currently runs compiler `4.2`, runtime `5.0`, language version `3`, and artifact format `2`. The new release ships compiler `5.0`, runtime `5.1`, and artifact format `3`.
 
-### 27.1. Compatibility planning
+### 27.1. Compatibility Planning
 
-- Compiler 5.0 tiếp tục hỗ trợ language version 3.
-- Runtime 5.1 hỗ trợ artifact format 2 và 3.
-- Runtime 5.0 chỉ hỗ trợ format 2.
-- Workflow instance hiện tại đang chạy trên runtime 5.0.
+- Compiler `5.0` retains support for language version `3`.
+- Runtime `5.1` supports artifact formats `2` and `3`.
+- Runtime `5.0` supports only format `2`.
+- Active workflow instances currently run on runtime `5.0`.
 
-### 27.2. Build và verify
+### 27.2. Build and Verify
 
-1. Build compiler/runtime từ source revision đã review.
-2. Chạy conformance suite cho language version 3.
-3. Compile source corpus và kiểm tra diagnostics.
-4. Tạo artifact format 3.
-5. Xác minh runtime 5.1 load artifact mới.
-6. Xác minh runtime 5.1 vẫn load artifact format 2.
-7. Ký artifact và tạo release manifest.
+1. Build compiler/runtime from the reviewed source revision.
+2. Run the conformance suite for language version `3`.
+3. Compile the source corpus and verify diagnostics.
+4. Emit artifact format `3`.
+5. Verify runtime `5.1` loads new artifacts.
+6. Verify runtime `5.1` still loads artifact format `2`.
+7. Sign artifacts and generate the release manifest.
 
 ### 27.3. Deployment
 
-1. Deploy runtime 5.1 vào staging.
-2. Chạy artifact format 2 và 3.
-3. Kiểm tra workflow instance cũ.
-4. Deploy canary cho một nhóm worker.
-5. Theo dõi error, latency, queue và workflow completion.
-6. Tăng rollout nếu gates đạt.
+1. Deploy runtime `5.1` to staging.
+2. Run both artifact formats `2` and `3`.
+3. Verify legacy workflow instances.
+4. Deploy canary to a subset of workers.
+5. Monitor errors, latency, queues, and workflow completions.
+6. Expand rollout once gates pass.
 
-### 27.4. Rollback scenario
+### 27.4. Rollback Scenario
 
-Giả sử canary phát hiện lỗi trong xử lý một instruction mới. Runtime 5.1 bị dừng rollout.
+Suppose the canary exposes a defect handling a new instruction, halting runtime `5.1` rollout.
 
-- Nếu chưa có artifact format 3 hoặc state mới được ghi, có thể đưa worker về runtime 5.0.
-- Nếu runtime 5.1 đã ghi state không tương thích, cần giữ worker mới cho các instance đó hoặc chạy state migration.
-- Nếu có side effect ngoài hệ thống, phải kiểm tra idempotency và compensation.
-- Sau khi rollback, chạy smoke test bằng artifact format 2 và xác minh workflow completion.
+- If no format-`3` artifacts or incompatible new state were written yet, workers can revert to runtime `5.0`.
+- If runtime `5.1` already persisted incompatible state, keep new workers dedicated to those instances or run state migrations.
+- If external side effects occurred, verify idempotency and compensation.
+- Post-rollback, run smoke tests with format-`2` artifacts and confirm workflow completion.
 
-### 27.5. Release record
+### 27.5. Release Record
 
-Ghi release ID, digest, số worker đã nâng cấp, thời điểm dừng rollout, lỗi phát hiện, trạng thái workflow và quyết định khắc phục. Khi sửa xong, tạo release candidate mới và chạy lại gates liên quan.
+Record release ID, digests, upgraded worker count, rollout halt timestamp, detected defect, workflow state, and remediation decision. Once fixed, cut a fresh release candidate and re-run relevant gates.
 
-## 28. Mẫu release checklist
+## 28. Sample Release Checklist
 
 ~~~markdown
 # Release checklist
@@ -875,12 +875,12 @@ Ghi release ID, digest, số worker đã nâng cấp, thời điểm dừng roll
 - [ ] Known issues and follow-up actions are recorded.
 ~~~
 
-Checklist hỗ trợ điều phối nhưng không thay thế các test và quyết định theo bối cảnh.
+Checklists aid coordination without replacing contextual testing and judgment.
 
-## 29. Kết luận
+## 29. Conclusion
 
-Phát hành và rollback là hai phần của cùng một quy trình quản lý thay đổi. Release cần tạo artifact có identity rõ ràng, xác minh compatibility, chạy test, triển khai có kiểm soát và theo dõi behavior thực tế. Rollback cần xem xét application, configuration, schema, dữ liệu, artifact, cache và workflow đang chạy.
+Release and rollback are two halves of one change-management workflow. Releases produce artifacts with clear identities, verify compatibility, run tests, deploy systematically, and monitor live behavior. Rollbacks account for applications, configurations, schemas, data, artifacts, caches, and running workflows.
 
-Với DSL, rủi ro thường nằm ở ranh giới giữa language version, compiler, artifact format và runtime. Một phiên bản mới có thể compile source thành công nhưng không tương thích với runtime cũ; một migration có thể thay đổi schema khiến binary trước đó không còn hoạt động; một workflow có thể đã thực hiện side effect không thể đảo ngược. Vì vậy, compatibility matrix, immutable artifact, manifest, migration strategy và rollback rehearsal là những phần quan trọng của release design.
+In DSLs, primary risks cluster at boundaries among language versions, compilers, artifact formats, and runtimes. A new compiler may succeed while emitting artifacts incompatible with older runtimes; a migration may alter schemas so older binaries break; a workflow may have emitted irreversible external side effects. Consequently, compatibility matrices, immutable artifacts, manifests, migration strategies, and rollback rehearsals are foundational elements of release design.
 
-Hãy chuẩn bị abort condition và recovery path trước rollout, dùng canary hoặc rolling deployment khi phù hợp, theo dõi cả technical metrics lẫn business invariants, và ghi lại release identity cùng kết quả. Khi rollback data không an toàn, roll forward bằng bản sửa có kiểm chứng có thể là lựa chọn phù hợp hơn. Quy trình được diễn tập và có bằng chứng giúp phát hành DSL có kiểm soát, phục hồi nhanh và bảo vệ các chương trình đang vận hành.
+Establish abort conditions and recovery paths prior to rollout, leverage canary or rolling deployments as warranted, track both technical health and business invariants, and archive release identities alongside outcomes. Whenever rolling back data is unsafe, rolling forward with a verified patch is often the sounder path. Rehearsed, evidence-driven processes keep DSL releases controlled, recoveries swift, and running programs protected.

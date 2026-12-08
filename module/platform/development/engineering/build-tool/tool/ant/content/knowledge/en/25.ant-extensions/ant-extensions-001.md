@@ -1,35 +1,35 @@
-# Đăng ký task và kiểu dữ liệu bằng taskdef và typedef
+# Registering Tasks and Data Types with taskdef and typedef
 
-## 1. Mở rộng Ant bằng task và kiểu dữ liệu tùy chỉnh
+## 1. Extending Ant with Custom Tasks and Data Types
 
-Apache Ant cung cấp nhiều task và kiểu dữ liệu có sẵn, nhưng một dự án đôi khi cần thao tác build riêng: tạo metadata, kiểm tra một cấu trúc đặc thù, gọi công cụ nội bộ hoặc biểu diễn một nhóm cấu hình có thể tái sử dụng.
+Apache Ant provides many built-in tasks and data types, but a project sometimes needs custom build operations: generating metadata, validating a specific structure, invoking an internal tool, or representing a reusable configuration group.
 
-Ant cho phép đăng ký lớp Java thành tên XML trong build file:
+Ant allows registering Java classes as XML names in a build file:
 
-- **taskdef** đăng ký một lớp Java như một task. Sau khi đăng ký, có thể gọi nó bằng một phần tử XML bên trong target, tương tự copy, javac hoặc jar.
-- **typedef** đăng ký một lớp Java như một kiểu dữ liệu của Ant. Kiểu này có thể được dùng làm phần tử lồng nhau, cấu hình có cấu trúc hoặc đối tượng được tham chiếu.
+- **taskdef** registers a Java class as a task. Once registered, it can be invoked using an XML element inside a target, similar to `copy`, `javac`, or `jar`.
+- **typedef** registers a Java class as an Ant data type. This type can be used as a nested element, structured configuration, or referenced object.
 
-Cả hai task đều ánh xạ một tên XML tới một lớp Java. Khác biệt chính nằm ở vai trò của lớp đó: task thực hiện hành động khi build chạy; kiểu dữ liệu biểu diễn và cung cấp dữ liệu cho task khác.
+Both tasks map an XML name to a Java class. The main difference lies in the role of that class: a task performs an action when the build runs; a data type represents and provides data to other tasks.
 
-Ví dụ, một dự án có thể tạo task greet để in thông báo theo cấu hình, và kiểu dữ liệu greeting để đóng gói nội dung lời chào. Sau khi đăng ký, build file có thể dùng cú pháp XML dễ đọc thay vì gọi trực tiếp một chương trình Java bên ngoài.
+For example, a project might create a `greet` task to print a configured message, and a `greeting` data type to encapsulate the greeting content. Once registered, the build file can use readable XML syntax instead of directly invoking an external Java program.
 
-## 2. Phân biệt taskdef và typedef
+## 2. Distinguishing taskdef and typedef
 
-| Tiêu chí | taskdef | typedef |
+| Criterion | taskdef | typedef |
 |---|---|---|
-| Mục đích | Đăng ký task có thể thực thi | Đăng ký kiểu dữ liệu của Ant |
-| Lớp Java thường dùng | Kế thừa org.apache.tools.ant.Task | Kế thừa org.apache.tools.ant.types.DataType hoặc triển khai abstraction phù hợp |
-| Vai trò | Thực hiện hành động trong build | Cung cấp cấu hình hoặc dữ liệu cho task |
-| Vị trí sử dụng | Phần tử task trong một target | Phần tử lồng nhau, cấu hình hoặc tham chiếu |
-| Ví dụ | greet với thuộc tính message | greeting với thuộc tính text |
+| Purpose | Register an executable task | Register an Ant data type |
+| Typical Java class | Extends `org.apache.tools.ant.Task` | Extends `org.apache.tools.ant.types.DataType` or implements an appropriate abstraction |
+| Role | Performs an action during the build | Provides configuration or data to a task |
+| Usage location | Task element inside a target | Nested element, configuration, or reference |
+| Example | `greet` with a `message` attribute | `greeting` with a `text` attribute |
 
-Không nên đăng ký một lớp thực hiện hành động như một data type chỉ vì cả hai đều được biểu diễn bằng XML. Hãy chọn abstraction phù hợp với contract của lớp Java.
+Do not register an action-performing class as a data type simply because both are represented in XML. Choose the abstraction that matches the contract of the Java class.
 
-## 3. Viết một custom task đơn giản
+## 3. Writing a Simple Custom Task
 
-Một custom task thường kế thừa org.apache.tools.ant.Task, khai báo thuộc tính qua setter và đặt logic thực thi trong execute().
+A custom task typically extends `org.apache.tools.ant.Task`, declares attributes via setters, and places execution logic inside `execute()`.
 
-Ví dụ lớp GreetingTask.java:
+Example `GreetingTask.java` class:
 
 ```java
 package com.example.ant;
@@ -58,24 +58,24 @@ public class GreetingTask extends Task {
 }
 ```
 
-Ant ánh xạ thuộc tính XML message tới phương thức setMessage(String). Khi task chạy, Ant gọi execute().
+Ant maps the XML attribute `message` to the `setMessage(String)` method. When the task runs, Ant calls `execute()`.
 
-Một số quy tắc quan trọng:
+Several important rules apply:
 
-- Lớp task cần có constructor công khai không tham số để Ant có thể tạo instance.
-- Setter phải có tên theo quy tắc JavaBean, ví dụ setMessage tương ứng với thuộc tính message.
-- Kiểu tham số setter phải là kiểu mà Ant có thể chuyển đổi từ giá trị XML, chẳng hạn String, File, boolean, int hoặc các kiểu được Ant hỗ trợ.
-- Ném BuildException khi đầu vào không hợp lệ hoặc thao tác task thất bại.
-- Dùng log() của Task để ghi thông tin theo hệ thống logging của Ant thay vì tự in mọi thứ bằng System.out.
-- Không thực hiện công việc nặng trong constructor; constructor chỉ nên khởi tạo trạng thái mặc định.
+- The task class must have a public no-argument constructor so Ant can instantiate it.
+- Setters must follow JavaBean naming conventions, for example `setMessage` corresponds to the `message` attribute.
+- The setter parameter type must be a type that Ant can convert from an XML value, such as `String`, `File`, `boolean`, `int`, or other Ant-supported types.
+- Throw `BuildException` when inputs are invalid or the task operation fails.
+- Use `Task`'s `log()` to record information through Ant's logging system rather than printing everything yourself with `System.out`.
+- Do not perform heavy work in the constructor; the constructor should only initialize default state.
 
-getLocation() giúp lỗi có thể gắn với vị trí task trong build file, làm thông báo dễ truy tìm hơn.
+`getLocation()` allows errors to be associated with the task's location in the build file, making messages easier to trace.
 
-## 4. Biên dịch và đăng ký task bằng taskdef
+## 4. Compiling and Registering a Task with taskdef
 
-Lớp custom task phải được biên dịch thành .class và đặt trong JAR hoặc thư mục nằm trên classpath của Ant. Khi biên dịch lớp kế thừa Task, compiler cũng cần thấy ant.jar.
+The custom task class must be compiled into `.class` files and placed in a JAR or directory on Ant's classpath. When compiling a class that extends `Task`, the compiler also needs to see `ant.jar`.
 
-Giả sử mã nguồn nằm trong src/ant, có thể tạo JAR custom task bằng Ant:
+Assuming the source code is in `src/ant`, you can build the custom task JAR using Ant:
 
 ```xml
 <project name="custom-ant-task" default="run-custom-task" basedir=".">
@@ -110,28 +110,28 @@ Giả sử mã nguồn nằm trong src/ant, có thể tạo JAR custom task bằ
 </project>
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant run-custom-task
 ```
 
-Trình tự thực hiện:
+Execution sequence:
 
-1. compile-ant-task tạo thư mục output và biên dịch lớp Java.
-2. jar đóng gói các class thành build/ant-tasks.jar.
-3. Target run-custom-task đăng ký tên greet bằng taskdef.
-4. Ant tạo task GreetingTask, gán thuộc tính message rồi gọi execute() khi đến phần tử greet.
+1. `compile-ant-task` creates the output directory and compiles the Java class.
+2. `jar` packages the classes into `build/ant-tasks.jar`.
+3. The `run-custom-task` target registers the name `greet` using `taskdef`.
+4. Ant instantiates `GreetingTask`, assigns the `message` attribute, and calls `execute()` when it reaches the `greet` element.
 
-Trong ví dụ, taskdef được đặt bên trong target chạy sau bước biên dịch. Đây là điểm quan trọng: nếu đăng ký task ở cấp project trước khi JAR được tạo, Ant sẽ cố nạp lớp khi JAR chưa tồn tại.
+In the example, `taskdef` is placed inside the target that runs after the compilation step. This is an important point: if you register the task at the project level before the JAR is created, Ant will attempt to load the class when the JAR does not yet exist.
 
-Trong dự án thực tế, có thể build custom task trong một project riêng hoặc phân phối JAR task cùng build file. Khi đó, taskdef có thể đặt ở cấp project nếu JAR đã có sẵn trước khi Ant đọc build file.
+In real projects, you can build custom tasks in a separate project or distribute the task JAR alongside the build file. In that case, `taskdef` can be placed at the project level if the JAR is already available before Ant reads the build file.
 
-## 5. Khai báo classpath cho lớp task
+## 5. Declaring the Classpath for a Task Class
 
-taskdef và typedef cần tìm thấy lớp được đăng ký cùng mọi dependency mà lớp đó sử dụng. Có thể truyền classpath bằng thuộc tính classpath, tham chiếu classpathref hoặc phần tử lồng nhau.
+`taskdef` and `typedef` need to find the registered class along with every dependency that class uses. You can pass the classpath via the `classpath` attribute, a `classpathref` reference, or a nested element.
 
-Dùng thuộc tính classpath:
+Using the `classpath` attribute:
 
 ```xml
 <taskdef name="greet"
@@ -139,7 +139,7 @@ Dùng thuộc tính classpath:
          classpath="build/ant-tasks.jar"/>
 ```
 
-Dùng Path đã khai báo:
+Using a declared `Path`:
 
 ```xml
 <path id="custom.task.path">
@@ -152,7 +152,7 @@ Dùng Path đã khai báo:
          classpathref="custom.task.path"/>
 ```
 
-Hoặc khai báo classpath cho một kiểu dữ liệu:
+Or declaring the classpath for a data type:
 
 ```xml
 <typedef name="greeting"
@@ -160,15 +160,15 @@ Hoặc khai báo classpath cho một kiểu dữ liệu:
          classpathref="custom.task.path"/>
 ```
 
-Nếu custom task dùng thư viện ngoài, JAR của thư viện đó cũng phải có trong classpath của task. Classpath biên dịch và classpath lúc Ant nạp task có thể khác nhau; hãy bảo đảm cả hai chứa các dependency cần thiết ở đúng giai đoạn.
+If the custom task uses external libraries, those library JARs must also be on the task's classpath. The compilation classpath and the classpath when Ant loads the task can differ; make sure both contain the necessary dependencies at the right stage.
 
-Ant dùng classloader để nạp định nghĩa. Nếu nhiều task cùng sử dụng một bộ thư viện, thuộc tính loaderRef của các định nghĩa có thể được dùng để chia sẻ classloader theo cấu hình phù hợp. Chỉ dùng khi cần kiểm soát việc nạp lớp; phần lớn custom task nhỏ chỉ cần classpath rõ ràng.
+Ant uses a classloader to load definitions. If multiple tasks share the same set of libraries, the `loaderRef` attribute of the definitions can be used to share a classloader according to an appropriate configuration. Only use this when you need to control class loading; most small custom tasks only need an explicit classpath.
 
-## 6. Đăng ký nhiều task từ file properties
+## 6. Registering Multiple Tasks from a Properties File
 
-Khi một thư viện cung cấp nhiều task, không cần viết một taskdef cho từng lớp. Có thể tạo file properties ánh xạ tên task với tên class đầy đủ.
+When a library provides multiple tasks, there is no need to write a `taskdef` for each class. You can create a properties file mapping task names to fully qualified class names.
 
-Ví dụ file com/example/ant/tasks.properties:
+Example `com/example/ant/tasks.properties` file:
 
 ```properties
 greet=com.example.ant.GreetingTask
@@ -176,24 +176,24 @@ validateConfig=com.example.ant.ValidateConfigTask
 generateVersion=com.example.ant.GenerateVersionTask
 ```
 
-Đăng ký cả nhóm:
+Registering the whole group:
 
 ```xml
 <taskdef resource="com/example/ant/tasks.properties"
          classpath="build/ant-tasks.jar"/>
 ```
 
-Sau khi đăng ký, build có thể dùng các tên greet, validateConfig và generateVersion như các task thông thường.
+Once registered, the build can use `greet`, `validateConfig`, and `generateVersion` just like regular tasks.
 
-Tệp properties phải nằm trong classpath để Ant đọc được resource. Khi JAR chứa file này, resource path là tên bên trong JAR, dùng dấu / và không bao gồm tiền tố filesystem của JAR.
+The properties file must be on the classpath so Ant can read the resource. When a JAR contains this file, the resource path is the name inside the JAR, using `/` separators and excluding the JAR's filesystem prefix.
 
-Cách đăng ký theo resource hữu ích khi thư viện muốn công bố một nhóm task có phiên bản đồng bộ. Khi cần đăng ký các kiểu dữ liệu, có thể dùng typedef với resource properties có cùng dạng ánh xạ tên sang class.
+Resource-based registration is useful when a library wants to publish a synchronized-version group of tasks. When you need to register data types, you can use `typedef` with a properties resource using the same name-to-class mapping format.
 
-## 7. Viết một kiểu dữ liệu tùy chỉnh
+## 7. Writing a Custom Data Type
 
-Kiểu dữ liệu tùy chỉnh thường kế thừa org.apache.tools.ant.types.DataType. Nó lưu các giá trị cấu hình và cung cấp API để task sử dụng.
+A custom data type typically extends `org.apache.tools.ant.types.DataType`. It stores configuration values and provides an API for tasks to use.
 
-Ví dụ lớp Greeting.java:
+Example `Greeting.java` class:
 
 ```java
 package com.example.ant;
@@ -224,9 +224,9 @@ public class Greeting extends DataType {
 }
 ```
 
-checkAttributesAllowed() là cơ chế của DataType giúp ngăn việc trộn thuộc tính thông thường với một tham chiếu refid sau khi kiểu dữ liệu đã được cấu hình theo dạng reference.
+`checkAttributesAllowed()` is a `DataType` mechanism that prevents mixing regular attributes with a `refid` reference after the data type has been configured as a reference.
 
-Đăng ký kiểu bằng typedef:
+Registering the type with `typedef`:
 
 ```xml
 <typedef name="greeting"
@@ -234,7 +234,7 @@ checkAttributesAllowed() là cơ chế của DataType giúp ngăn việc trộn 
          classpath="build/ant-tasks.jar"/>
 ```
 
-Sau khi đăng ký, có thể khai báo đối tượng kiểu dữ liệu:
+Once registered, you can declare a data type object:
 
 ```xml
 <greeting id="welcome.message"
@@ -242,13 +242,13 @@ Sau khi đăng ký, có thể khai báo đối tượng kiểu dữ liệu:
           language="en"/>
 ```
 
-Kiểu dữ liệu có thể được đặt tên bằng id để những thành phần khác tham chiếu khi class và task hỗ trợ cơ chế reference tương ứng. Đối với custom DataType, cần triển khai cách xử lý refid đúng contract của Ant nếu muốn hỗ trợ đầy đủ việc dereference; không nên giả định chỉ kế thừa DataType là mọi getter đã tự giải quyết mọi loại tham chiếu tùy chỉnh.
+A data type can be named using `id` so other components can reference it when the class and task support the corresponding reference mechanism. For a custom `DataType`, you need to implement `refid` handling according to Ant's contract if you want full dereferencing support; do not assume that merely extending `DataType` makes every getter automatically resolve all kinds of custom references.
 
-## 8. Dùng typedef làm phần tử lồng nhau của task
+## 8. Using typedef as a Nested Element of a Task
 
-Một custom data type thường hữu ích nhất khi task nhận nó như một phần tử lồng nhau.
+A custom data type is usually most useful when a task accepts it as a nested element.
 
-Có thể mở rộng GreetingTask để nhận Greeting:
+You can extend `GreetingTask` to accept `Greeting`:
 
 ```java
 package com.example.ant;
@@ -283,7 +283,7 @@ public class GreetingTask extends Task {
 }
 ```
 
-Đăng ký cả task và data type trước khi dùng:
+Register both the task and the data type before use:
 
 ```xml
 <taskdef name="greet"
@@ -301,29 +301,29 @@ public class GreetingTask extends Task {
 </target>
 ```
 
-Ant nhận ra phần tử greeting tương ứng với kiểu đã đăng ký, tạo và cấu hình đối tượng, sau đó chuyển đối tượng đã cấu hình cho addConfiguredGreeting().
+Ant recognizes the `greeting` element as corresponding to the registered type, creates and configures the object, and then passes the configured object to `addConfiguredGreeting()`.
 
-Một số phương thức phổ biến để nhận phần tử lồng nhau:
+Some common methods for receiving nested elements:
 
-| Phương thức | Cách hoạt động |
+| Method | How It Works |
 |---|---|
-| addConfiguredX(X value) | Ant cấu hình đối tượng con xong rồi mới truyền cho task |
-| addX(X value) | Ant truyền đối tượng con theo cơ chế add trước khi cấu hình hoàn tất |
-| createX() | Task tự tạo và trả về đối tượng con để Ant cấu hình |
+| `addConfiguredX(X value)` | Ant finishes configuring the child object before passing it to the task |
+| `addX(X value)` | Ant passes the child object via the add mechanism before configuration is complete |
+| `createX()` | The task itself creates and returns the child object for Ant to configure |
 
-Tên X trong phương thức tương ứng với tên phần tử XML theo quy tắc introspection của Ant. Với cấu hình lồng nhau cần kiểm tra sau khi mọi thuộc tính con đã được gán, addConfiguredX thường là lựa chọn dễ hiểu.
+The `X` in the method name corresponds to the XML element name according to Ant's introspection rules. For nested configurations that need validation after all child attributes have been assigned, `addConfiguredX` is usually the clearest choice.
 
-Nếu task chỉ cho phép một phần tử con, nên kiểm tra điều đó trong phương thức add hoặc trong execute() và đưa ra BuildException có thông báo rõ ràng.
+If the task only allows a single child element, check that in the add method or in `execute()` and throw a `BuildException` with a clear message.
 
-## 9. Phân biệt thuộc tính task và phần tử lồng nhau
+## 9. Distinguishing Task Attributes and Nested Elements
 
-Ant dùng introspection để ánh xạ XML sang Java:
+Ant uses introspection to map XML to Java:
 
-- Thuộc tính XML message="Hello" thường gọi setMessage("Hello").
-- Phần tử lồng nhau greeting được xử lý qua phương thức addConfiguredGreeting, addGreeting hoặc createGreeting.
-- Văn bản trực tiếp bên trong phần tử có thể được chuyển qua addText(String) nếu task hỗ trợ.
+- The XML attribute `message="Hello"` usually invokes `setMessage("Hello")`.
+- The nested element `greeting` is handled through `addConfiguredGreeting`, `addGreeting`, or `createGreeting`.
+- Direct text inside the element can be passed through `addText(String)` if the task supports it.
 
-Ví dụ task nhận cả thuộc tính và phần tử lồng nhau:
+Example of a task accepting both an attribute and a nested element:
 
 ```xml
 <greet message="Build completed">
@@ -332,13 +332,13 @@ Ví dụ task nhận cả thuộc tính và phần tử lồng nhau:
 </greet>
 ```
 
-Trong thiết kế thực tế, tránh để cùng một thông tin có thể được truyền bằng nhiều cách mà không có quy tắc ưu tiên rõ ràng. Nếu task hỗ trợ cả message và greeting, hãy định nghĩa cách xử lý khi người dùng khai báo cả hai, hoặc từ chối cấu hình mâu thuẫn.
+In practical design, avoid allowing the same piece of information to be passed in multiple ways without a clear precedence rule. If a task supports both `message` and `greeting`, define how to handle cases where the user declares both, or reject conflicting configurations.
 
-Kiểu dữ liệu cũng có thể được dùng trong những task Ant có sẵn nếu task đó hỗ trợ nested element tương ứng. Việc đăng ký một typedef không tự động làm mọi task có thể nhận kiểu mới; task tiêu thụ vẫn phải có API nested element tương thích.
+Data types can also be used inside built-in Ant tasks if those tasks support the corresponding nested element. Registering a `typedef` does not automatically allow every task to accept the new type; the consuming task must still have a compatible nested element API.
 
-## 10. Đăng ký task và kiểu dữ liệu bằng antlib
+## 10. Registering Tasks and Data Types with antlib
 
-Khi phân phối một thư viện custom task, Ant hỗ trợ antlib để gom các định nghĩa vào một resource XML. File antlib thường được đặt trong JAR, ví dụ com/example/ant/antlib.xml:
+When distributing a custom task library, Ant supports `antlib` to bundle definitions into an XML resource. The `antlib` file is typically placed inside the JAR, for example `com/example/ant/antlib.xml`:
 
 ```xml
 <antlib>
@@ -350,7 +350,7 @@ Khi phân phối một thư viện custom task, Ant hỗ trợ antlib để gom 
 </antlib>
 ```
 
-Trong build file, nạp antlib và gắn nó với một namespace URI:
+In the build file, load the antlib and associate it with a namespace URI:
 
 ```xml
 <project name="sample" xmlns:custom="antlib:com.example.ant">
@@ -367,72 +367,71 @@ Trong build file, nạp antlib và gắn nó với một namespace URI:
 </project>
 ```
 
-Namespace giúp tránh xung đột tên với task hoặc kiểu dữ liệu khác. Ví dụ, hai thư viện có thể cùng định nghĩa một tên task validate, nhưng được gọi bằng hai namespace khác nhau.
+Namespaces help avoid naming conflicts with other tasks or data types. For example, two libraries can both define a task named `validate`, yet be invoked using two different namespaces.
 
-Resource antlib phải có mặt trên classpath được cung cấp cho định nghĩa. Khi phân phối JAR, đặt antlib.xml đúng resource path và bảo đảm class cùng dependency của nó cũng nằm trong classpath.
+The `antlib` resource must be present on the classpath provided to the definition. When distributing a JAR, place `antlib.xml` at the correct resource path and ensure its classes and dependencies are also on the classpath.
 
-Với một thư viện lớn, antlib thường dễ quản lý hơn nhiều lệnh taskdef và typedef rải rác trong build file. Với một task nhỏ chỉ dùng trong một dự án, đăng ký trực tiếp bằng classname thường đơn giản hơn.
+For a large library, `antlib` is usually easier to manage than many `taskdef` and `typedef` statements scattered across a build file. For a small task used only within a single project, direct registration by `classname` is usually simpler.
 
-## 11. Kiểm soát tên, namespace và phạm vi đăng ký
+## 11. Controlling Names, Namespaces, and Registration Scope
 
-Tên task hoặc kiểu dữ liệu là tên phần tử mà người viết build sử dụng. Nên chọn tên ngắn, mô tả đúng hành động hoặc dữ liệu, và nhất quán giữa các phiên bản.
+The task or data type name is the element name used by build authors. Choose short names that accurately describe the action or data, and keep them consistent across versions.
 
-Một số nguyên tắc:
+Several guidelines:
 
-- Dùng namespace khi thư viện có khả năng trùng tên với task hoặc type của dự án khác.
-- Giữ tên XML ổn định khi thay đổi implementation bên trong.
-- Không đăng ký cùng một tên cho nhiều class khác nhau trong cùng namespace mà không có chủ ý.
-- Đặt định nghĩa ở phạm vi project hoặc target phù hợp với thời điểm JAR đã sẵn sàng.
-- Nếu task phụ thuộc một thư viện cụ thể, khai báo dependency trong classpath của định nghĩa thay vì dựa vào classpath ngẫu nhiên của máy chạy build.
+- Use a namespace when a library may collide in name with tasks or types from other projects.
+- Keep XML names stable when changing internal implementations.
+- Do not unintentionally register the same name for multiple different classes in the same namespace.
+- Place definitions at the project or target scope appropriate for when the JAR is ready.
+- If a task depends on a specific library, declare the dependency in the definition's classpath rather than relying on an accidental classpath on the build machine.
 
-Các định nghĩa được nạp trong project có thể được dùng ở những target chạy sau khi đăng ký. Nếu định nghĩa nằm bên trong một target, target đó phải chạy trước phần tử dùng tên task hoặc type.
+Definitions loaded at the project level can be used in targets that run after registration. If a definition is inside a target, that target must run before elements using the task or type name.
 
-## 12. Lỗi thường gặp khi đăng ký custom task và type
+## 12. Common Errors When Registering Custom Tasks and Types
 
-### Ant không tìm thấy class
+### Ant Cannot Find the Class
 
-Kiểm tra tên đầy đủ của class, cấu trúc package bên trong JAR và classpath hoặc classpathref. Tên com.example.ant.GreetingTask phải khớp chính xác với class đã biên dịch.
+Check the fully qualified class name, the package structure inside the JAR, and the `classpath` or `classpathref`. The name `com.example.ant.GreetingTask` must match the compiled class exactly.
 
-### NoClassDefFoundError khi task chạy
+### NoClassDefFoundError When the Task Runs
 
-Lớp chính có thể đã được tìm thấy nhưng một dependency của nó bị thiếu. Đưa các JAR phụ thuộc cần thiết vào classpath của taskdef hoặc typedef.
+The main class may have been found, but one of its dependencies is missing. Include the required dependent JARs on the `taskdef` or `typedef` classpath.
 
-### Could not create task hoặc class không phải task
+### Could Not Create Task or Class Is Not a Task
 
-Kiểm tra lớp task có constructor công khai không tham số và có kế thừa org.apache.tools.ant.Task hay không. Kiểm tra thêm phiên bản Ant API mà task được biên dịch cùng.
+Check whether the task class has a public no-argument constructor and extends `org.apache.tools.ant.Task`. Also check the version of the Ant API against which the task was compiled.
 
-### Attribute ... was not found
+### Attribute ... Was Not Found
 
-Tên thuộc tính XML không ánh xạ tới setter phù hợp. Ví dụ message cần setMessage(...). Kiểm tra chính tả, kiểu tham số và khả năng chuyển đổi giá trị của Ant.
+The XML attribute name does not map to an appropriate setter. For example, `message` requires `setMessage(...)`. Check spelling, parameter type, and Ant's type conversion support.
 
-### Nested element không được nhận diện
+### Nested Element Is Not Recognized
 
-Kiểm tra kiểu dữ liệu đã được đăng ký bằng typedef trước khi dùng và task có phương thức addConfiguredX, addX hoặc createX phù hợp. Tên phần tử XML phải khớp với tên mà API nested element của task mong đợi.
+Check that the data type was registered with `typedef` before use and that the task has an appropriate `addConfiguredX`, `addX`, or `createX` method. The XML element name must match what the task's nested element API expects.
 
-### Task được đăng ký trước khi JAR được tạo
+### Task Registered Before the JAR Is Built
 
-Nếu taskdef ở cấp project nhưng JAR chỉ được tạo bởi một target, Ant sẽ không thể nạp class lúc đọc build file. Đặt taskdef trong target chạy sau bước build JAR, hoặc cung cấp JAR task có sẵn trước khi bắt đầu build.
+If `taskdef` is at the project level but the JAR is only created by a target, Ant cannot load the class when reading the build file. Place `taskdef` inside a target that runs after the JAR build step, or provide a prebuilt task JAR before the build begins.
 
-### Hai thư viện xung đột dependency
+### Two Libraries Have Conflicting Dependencies
 
-Các custom task có thể yêu cầu phiên bản khác nhau của cùng thư viện. Xem xét classloader, dependency đóng gói và khả năng chia sẻ loaderRef. Tránh đưa nhiều phiên bản không tương thích vào cùng một classloader.
+Custom tasks may require different versions of the same library. Inspect classloaders, packaged dependencies, and the option of sharing `loaderRef`. Avoid putting multiple incompatible versions into the same classloader.
 
-### Build chạy được trên máy này nhưng lỗi trên CI
+### Build Works Locally but Fails on CI
 
-Máy phát triển có thể vô tình cung cấp JAR qua thư mục Ant lib hoặc classpath toàn cục. Hãy đóng gói dependency cần thiết, khai báo classpath rõ ràng và kiểm thử trên môi trường CI sạch.
+The development machine may accidentally provide JARs via Ant's `lib` directory or a global classpath. Package the required dependencies, declare the classpath explicitly, and test on a clean CI environment.
 
-## 13. Nguyên tắc thiết kế và phân phối
+## 13. Design and Distribution Principles
 
-- Dùng taskdef cho lớp thực hiện hành động trong build và typedef cho lớp biểu diễn dữ liệu.
-- Viết custom task kế thừa Task, đặt logic trong execute() và ném BuildException khi không thể tiếp tục.
-- Viết custom data type dựa trên DataType hoặc abstraction phù hợp với contract mà task tiêu thụ yêu cầu.
-- Dùng setter JavaBean để ánh xạ thuộc tính XML và nested-element methods để nhận phần tử lồng nhau.
-- Biên dịch custom task với Ant API và nạp nó bằng classpath có đầy đủ dependency.
-- Đặt thời điểm đăng ký sau khi JAR đã sẵn sàng nếu JAR được tạo ngay trong cùng build.
-- Dùng resource properties hoặc antlib khi cần công bố nhiều định nghĩa từ một thư viện.
-- Dùng namespace để tránh trùng tên giữa các thư viện.
-- Kiểm tra lỗi cấu hình sớm và cung cấp thông báo có vị trí build file.
-- Phân phối custom task cùng dependency tương thích và kiểm thử bằng một Ant installation sạch.
+- Use `taskdef` for classes that perform actions in the build and `typedef` for classes that represent data.
+- Write custom tasks extending `Task`, put logic in `execute()`, and throw `BuildException` when unable to proceed.
+- Write custom data types based on `DataType` or an abstraction matching the contract required by consuming tasks.
+- Use JavaBean setters to map XML attributes and nested-element methods to accept nested elements.
+- Compile custom tasks against the Ant API and load them with a classpath containing all required dependencies.
+- Schedule registration after the JAR is ready if the JAR is built within the same build.
+- Use properties resources or `antlib` when publishing multiple definitions from a library.
+- Use namespaces to avoid name collisions between libraries.
+- Validate configuration errors early and provide messages with build file locations.
+- Distribute custom tasks with compatible dependencies and test against a clean Ant installation.
 
-taskdef và typedef là cầu nối giữa lớp Java và cú pháp XML của Ant. taskdef đưa hành động tùy chỉnh vào đồ thị build; typedef đưa kiểu dữ liệu tùy chỉnh vào cấu hình mà task có thể tiêu thụ. Khi classpath, thời điểm đăng ký và API nested element được thiết kế rõ ràng, custom task có thể được dùng lại trong nhiều project mà vẫn giữ build file dễ đọc.
-
+`taskdef` and `typedef` bridge Java classes and Ant's XML syntax. `taskdef` introduces custom actions into the build graph; `typedef` introduces custom data types into configurations that tasks can consume. When the classpath, registration timing, and nested element APIs are designed clearly, custom tasks can be reused across many projects while keeping build files readable.

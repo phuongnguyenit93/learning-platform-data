@@ -1,26 +1,26 @@
-# Khi tác vụ nghiệp vụ chặn vẫn làm nghẽn hệ thống non-blocking
+# When Blocking Business Tasks Still Stall a Non-blocking System
 
-## 1. Non-blocking I/O không đồng nghĩa toàn bộ hệ thống không bị chặn
+## 1. Non-blocking I/O Does Not Mean the Whole System Is Non-blocking
 
-Trong module **RUNTIME_NETWORK_ENGINE_NETTY**, chúng ta học xây dựng client/server bất đồng bộ với `EventLoop`, `Channel`, pipeline handler, codec, transport TCP/UDP và quản lý `ByteBuf`. Một ngộ nhận dễ gặp là: *“Đã dùng Netty hoặc Java NIO không chặn, vì sao server vẫn đứng khi truy vấn database chậm?”*
+In the **RUNTIME_NETWORK_ENGINE_NETTY** module, we learn to build asynchronous clients/servers with `EventLoop`, `Channel`, pipeline handlers, codecs, TCP/UDP transports, and `ByteBuf` management. A common misconception is: *“We already use Netty or non-blocking Java NIO, so why does the server stall when a database query is slow?”*
 
-Lý do là **non-blocking I/O chỉ nói về cách thread thực hiện thao tác I/O**, không tự bảo đảm mọi mã nghiệp vụ trên thread đó đều không chặn. Nếu một handler gọi hàm chặn trong 500 ms, thread chạy handler không thể tiếp tục điều phối các sự kiện I/O khác trong 500 ms ấy. Khi nhiều `Channel` chia sẻ cùng `EventLoop`, độ trễ có thể lan sang cả các kết nối vốn không liên quan đến yêu cầu gây chặn.
+The reason is that **non-blocking I/O only describes how the thread performs I/O calls**, and does not automatically ensure that all business code running on that thread is non-blocking. If a handler invokes a blocking function for 500 ms, the thread running that handler cannot continue dispatching other I/O events during those 500 ms. When multiple `Channel`s share the same `EventLoop`, that latency can spill over to connections completely unrelated to the blocking request.
 
-Hãy phân biệt ba đặc tính:
+Distinguish three characteristics:
 
-| Khái niệm | Điều nó mô tả | Điều nó **không** bảo đảm |
+| Concept | What it describes | What it does **not** guarantee |
 | --- | --- | --- |
-| **Non-blocking I/O** | Một lệnh đọc/ghi trên channel được cấu hình phù hợp có thể trả về ngay, kể cả khi chưa có dữ liệu hoặc chưa ghi hết | Callback xử lý dữ liệu không gọi hàm chặn |
-| **Asynchronous API** | Thao tác có thể trả về ngay với future, callback hoặc tín hiệu hoàn tất sau | Tất cả công việc bên trong đều không dùng thread chờ; không thể bị nghẽn |
-| **Event-driven / Reactor** | Một vòng lặp nhận sự kiện I/O và phân phối cho handler | Handler luôn hoàn thành nhanh; các tác vụ sẽ tự tách sang thread khác |
+| **Non-blocking I/O** | A read/write call on an appropriately configured channel can return immediately, even if no data is ready or not all bytes were written | That callbacks processing data avoid blocking calls |
+| **Asynchronous API** | An operation may return immediately with a future, callback, or completion signal later | That all work underneath uses no waiting threads; that it cannot bottleneck |
+| **Event-driven / Reactor** | One loop receives I/O events and dispatches them to handlers | That handlers always finish fast; that tasks automatically move to other threads |
 
-**Câu hỏi cốt lõi:** *Thread nào đang chạy dòng mã này, và trong lúc chờ kết quả, thread đó còn làm được việc gì khác không?*
+**Core question:** *Which thread is executing this line of code, and while waiting for a result, can that thread do any other work?*
 
-## 2. Reactor và EventLoop thực sự vận hành thế nào?
+## 2. How Do Reactor and EventLoop Actually Operate?
 
-Trong Java NIO, một `Selector` có thể theo dõi nhiều `SocketChannel` ở chế độ không chặn. Nó báo các điều kiện sẵn sàng như `OP_ACCEPT`, `OP_READ` và `OP_WRITE`. Ở mô hình Reactor, ứng dụng xử lý sự kiện được báo bằng cách gọi handler phù hợp.
+In Java NIO, a `Selector` can monitor many `SocketChannel`s in non-blocking mode. It reports readiness conditions such as `OP_ACCEPT`, `OP_READ`, and `OP_WRITE`. In the Reactor pattern, the application handles reported events by invoking the matching handler.
 
-Netty tổ chức mô hình này với `EventLoopGroup`, `EventLoop`, `Channel` và `ChannelPipeline`. Trong cách cấu hình phổ biến, một `Channel` đã đăng ký gắn với một `EventLoop`; mỗi `EventLoop` phụ trách xử lý I/O và các tác vụ được giao cho nhiều channel. Các handler mặc định được gọi trên executor gắn với pipeline context, thường là chính I/O `EventLoop` nếu ứng dụng không chỉ định executor khác.
+Netty implements this model with `EventLoopGroup`, `EventLoop`, `Channel`, and `ChannelPipeline`. In the common configuration, a registered `Channel` is bound to one `EventLoop`; each `EventLoop` handles I/O and queued tasks for multiple channels. Default handlers run on the executor attached to the pipeline context—typically the I/O `EventLoop` itself unless the application specifies another executor.
 
 ~~~text
                          NioEventLoopGroup
@@ -40,67 +40,67 @@ Netty tổ chức mô hình này với `EventLoopGroup`, `EventLoop`, `Channel` 
               business logic
 ~~~
 
-Sơ đồ minh họa rằng **nhiều channel có thể dùng chung một event loop**, chứ không có một thread riêng cho mỗi kết nối. Một vòng lặp thường nhận sự kiện, chạy các tác vụ đã xếp lịch, kích hoạt pipeline, rồi quay lại xử lý những việc tiếp theo. Nó không thể đồng thời thực hiện các đoạn mã Java khác nhau trên cùng một thread.
+The diagram illustrates that **many channels can share one event loop**, rather than having a dedicated thread per connection. One loop typically receives events, runs scheduled tasks, triggers the pipeline, and returns to process subsequent items. It cannot execute different Java code paths concurrently on that same single thread.
 
-Điều đáng chú ý: lời gọi `select()` có thể **chờ** sự kiện I/O theo đúng thiết kế; việc chờ này khác bản chất với handler vô tình gọi `Thread.sleep()`, JDBC đồng bộ hoặc `Future.get()`. Trường hợp thứ hai giữ thread trong lúc dữ liệu/sự kiện cho các channel khác có thể đã sẵn sàng.
+Worth noting: `select()` may **wait** for I/O events by design; this waiting is fundamentally different from a handler accidentally calling `Thread.sleep()`, synchronous JDBC, or `Future.get()`. The latter holds the thread while data/events for other channels may already be ready.
 
-### Dòng thời gian của lỗi nghẽn
+### Timeline of a Stalling Bug
 
-Giả sử Channel A và B cùng chạy trên EventLoop-1:
+Suppose Channels A and B both run on EventLoop-1:
 
 ~~~text
-Thời gian       0 ms         10 ms                       310 ms
+Time            0 ms         10 ms                       310 ms
                 |-----------|----------------------------|
-EventLoop-1     xử lý A     Handler A: JDBC chờ 300 ms    xử lý B
-Channel B       dữ liệu đến lúc 20 ms   ...phải đợi...     được đọc
+EventLoop-1     process A   Handler A: JDBC waits 300 ms  process B
+Channel B       data arrives at 20 ms   ...must wait...   gets read
 ~~~
 
-Mặc dù socket B đã sẵn sàng để đọc ở mốc 20 ms, thread event loop bị giữ bởi yêu cầu A nên B không được xử lý kịp. Ví dụ thời gian chỉ nhằm giải thích cơ chế; độ trễ thật phụ thuộc tải, số event loop, lịch tác vụ và cấu hình.
+Even though socket B was readable at 20 ms, the event-loop thread is held by request A so B is not processed promptly. The timing numbers only illustrate the mechanism; real latency depends on load, EventLoop count, task scheduling, and configuration.
 
-Một request gây chặn có thể làm chậm:
+One blocking request can delay:
 
-- Dữ liệu inbound của các channel được phân công lên cùng event loop.
-- Việc flush hoặc xử lý các tác vụ outbound đang đợi event loop.
-- Timer, callback, task đã được xếp lịch trên executor ấy.
-- Những lần đọc tiếp theo, dẫn đến tăng bộ đệm socket và áp lực tài nguyên.
+- Inbound data of other channels assigned to the same event loop.
+- Flushing or outbound tasks queued on that event loop.
+- Timers, callbacks, and tasks scheduled on that executor.
+- Subsequent reads, leading to growing socket buffers and resource pressure.
 
-**Vì vậy, “không chặn ở tầng socket” không đồng nghĩa “không chặn ở tầng xử lý yêu cầu”.**
+**Thus, “non-blocking at the socket layer” does not mean “non-blocking at the request-processing layer.”**
 
-## 3. Những tác vụ nghiệp vụ nào có thể chặn?
+## 3. Which Business Tasks Can Block?
 
-Không chỉ `Thread.sleep()` mới gây vấn đề. Trong hệ thống Java/Netty, những nguồn phổ biến gồm:
+`Thread.sleep()` is not the only culprit. In Java/Netty systems, common sources include:
 
-| Tác vụ | Ví dụ | Vì sao nguy hiểm trên EventLoop |
+| Task | Examples | Why dangerous on the EventLoop |
 | --- | --- | --- |
-| I/O cơ sở dữ liệu đồng bộ | JDBC `executeQuery()`, `executeUpdate()` | Thread chờ kết quả DB hoặc connection pool |
-| Gọi dịch vụ đồng bộ | HTTP client `send()`, RPC blocking stub | Thread chờ mạng/dịch vụ ngoài |
-| Chờ future/latch | `CompletableFuture.join()`, `Future.get()`, `CountDownLatch.await()` | Biến hoạt động bất đồng bộ thành đợi đồng bộ |
-| Khóa và tranh chấp | `synchronized` lâu, `Lock.lock()` khi tranh chấp | Thread chờ quyền sở hữu lock |
-| I/O tệp hoặc ghi log đồng bộ | Đọc file lớn, fsync, appender chậm | Thread phải chờ thiết bị lưu trữ hoặc logger |
-| Xử lý CPU nặng | Nén/giải nén lớn, hashing hàng triệu vòng, parse payload khổng lồ | Không đợi I/O nhưng chiếm thread quá lâu |
-| Chờ có chủ đích | `Thread.sleep()`, retry loop đồng bộ | Thread không xử lý sự kiện khác |
-| Bất ngờ qua thư viện | Khởi tạo kết nối, load tài nguyên, API che giấu lời gọi blocking | Handler nhìn ngắn nhưng lời gọi bên trong vẫn chặn |
+| Synchronous database I/O | JDBC `executeQuery()`, `executeUpdate()` | Thread waits on DB results or connection pool |
+| Synchronous service calls | HTTP client `send()`, blocking RPC stubs | Thread waits on network/external service |
+| Waiting on futures/latches | `CompletableFuture.join()`, `Future.get()`, `CountDownLatch.await()` | Turns an async operation into a synchronous wait |
+| Locks and contention | Long `synchronized` blocks, contended `Lock.lock()` | Thread waits to acquire lock ownership |
+| File I/O or synchronous logging | Reading large files, fsync, slow log appenders | Thread waits on storage device or logger |
+| Heavy CPU processing | Large compression/decompression, millions of hash rounds, huge payload parsing | Does not wait on I/O, yet hogs the thread too long |
+| Intentional waiting | `Thread.sleep()`, synchronous retry loops | Thread cannot process other events |
+| Hidden inside libraries | Connection initialization, resource loading, APIs hiding blocking calls | Handler looks short, yet internal call blocks |
 
-Hai nhóm cuối cần phân biệt: một tác vụ CPU nặng không nhất thiết “blocking I/O”, nhưng vẫn gây **event-loop starvation** vì không nhường thread. Bất kỳ mã nào chạy dài trên event loop đều có thể tăng latency cho các channel khác.
+The last two categories deserve distinction: heavy CPU work is not necessarily "blocking I/O," yet still causes **event-loop starvation** by not yielding the thread. Any long-running code on the event loop can raise latency for other channels.
 
-### Vấn đề có thể xuất hiện ở mọi vị trí callback
+### Problems Can Happen in Any Callback
 
-Không chỉ `channelRead0()` gây nghẽn. Những callback như `channelActive()`, `userEventTriggered()`, `exceptionCaught()`, timer, `ChannelFutureListener` hoặc một callback `CompletableFuture` chạy trực tiếp trên event loop cũng có thể làm nghẽn.
+`channelRead0()` is not the only place that can stall. Callbacks such as `channelActive()`, `userEventTriggered()`, `exceptionCaught()`, timers, `ChannelFutureListener`, or a `CompletableFuture` callback running directly on the event loop can also block it.
 
-Một API có tên “async” không mặc nhiên giúp ích nếu ngay sau đó gọi `join()`:
+An API named “async” does not automatically help if `join()` is called right afterward:
 
 ~~~java
-// SAI khi đang chạy trên I/O EventLoop:
+// WRONG when running on an I/O EventLoop:
 CompletableFuture<Order> future = orderService.fetchAsync(orderId);
-Order order = future.join(); // Chặn cho đến khi có kết quả.
+Order order = future.join(); // Blocks until a result is available.
 ctx.writeAndFlush(encode(order));
 ~~~
 
-Đoạn trên là mã minh họa: `orderService` và `encode` là hàm ứng dụng. Đường gọi `fetchAsync()` có thể bất đồng bộ thật, nhưng `join()` vẫn chiếm thread hiện tại khi future chưa hoàn thành.
+The snippet above is illustrative code: `orderService` and `encode` are application functions. `fetchAsync()` may truly be asynchronous, yet `join()` still occupies the current thread while the future is incomplete.
 
-## 4. Ví dụ lỗi trong handler Netty
+## 4. Bug Example in a Netty Handler
 
-Giả sử một server TCP nhận lệnh dạng một dòng. Pipeline dùng `LineBasedFrameDecoder` và `StringDecoder` để chuyển byte stream thành `String`. Handler sau đây cố tình chặn:
+Suppose a TCP server receives single-line commands. The pipeline uses `LineBasedFrameDecoder` and `StringDecoder` to convert the byte stream into `String`. The handler below intentionally blocks:
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -112,40 +112,40 @@ public final class BlockingOrderHandler
     @Override
     protected void channelRead0(
             ChannelHandlerContext ctx, String request) throws Exception {
-        // Minh họa cho JDBC/HTTP đồng bộ chờ 300 ms.
+        // Illustrates synchronous JDBC/HTTP waiting 300 ms.
         Thread.sleep(300);
 
-        // Phần ghi bất đồng bộ không bù được 300 ms đã chặn event loop.
+        // Async write does not make up for 300 ms spent blocking the event loop.
         ctx.writeAndFlush("DONE:" + request + "\n");
     }
 }
 ~~~
 
-Nếu handler này được thêm bình thường:
+If this handler is added normally:
 
 ~~~java
 pipeline.addLast(new BlockingOrderHandler());
 ~~~
 
-thì theo cấu hình mặc định, callback sẽ chạy trên executor của `ChannelHandlerContext`, thường là I/O `EventLoop`. Việc dùng `ctx.writeAndFlush()` trả về `ChannelFuture` **không thể khôi phục** khoảng thời gian thread đã bị chặn trước đó.
+then under default settings, the callback runs on `ChannelHandlerContext`'s executor, typically the I/O `EventLoop`. Having `ctx.writeAndFlush()` return a `ChannelFuture` **cannot recover** the time the thread was already blocked beforehand.
 
-Tình huống sẽ nghiêm trọng hơn khi:
+The situation worsens when:
 
-1. Một số kết nối gửi lệnh gây xử lý lâu.
-2. Các event loop tương ứng bị giữ bởi handler.
-3. Nhiều channel khác chậm đọc, timeout hoặc xếp hàng xử lý.
-4. Client retry; lưu lượng mới tăng thêm.
-5. Hàng đợi công việc và các bộ đệm tiếp tục lớn lên, gây thêm áp lực CPU/bộ nhớ.
+1. Some connections send commands causing slow processing.
+2. The corresponding event loops are occupied by the handler.
+3. Many other channels experience slow reads, timeouts, or queuing.
+4. Clients retry; incoming traffic rises further.
+5. Work queues and buffers keep growing, adding CPU/memory pressure.
 
-Lỗi này đôi khi bị chẩn đoán nhầm thành “Netty chậm”, “Selector có vấn đề” hoặc “TCP không đủ nhanh”. Nguyên nhân thực tế nằm ở **công việc nghiệp vụ đang chiếm thread I/O**.
+This bug is sometimes misdiagnosed as “Netty is slow,” “Selector has issues,” or “TCP isn't fast enough.” The real root cause is **business work occupying the I/O thread**.
 
-## 5. Giải pháp 1: tách đoạn blocking sang executor khác
+## 5. Solution 1: Offload Blocking Sections to Another Executor
 
-Khi thư viện nghiệp vụ **bắt buộc** dùng API chặn (ví dụ JDBC đồng bộ), có thể giữ I/O trên `NioEventLoopGroup` và chạy handler nghiệp vụ trên một `EventExecutorGroup` riêng.
+When business libraries **require** blocking APIs (e.g., synchronous JDBC), you can keep I/O on `NioEventLoopGroup` and run the business handler on a separate `EventExecutorGroup`.
 
-Trong Netty 4.x, `ChannelPipeline.addLast(EventExecutorGroup, String, ChannelHandler)` cho phép chỉ định executor group cho handler. Netty phân phối các callback của handler đó sang executor của group; event loop phụ trách socket được giải phóng khỏi thao tác blocking trong handler ấy.
+In Netty 4.x, `ChannelPipeline.addLast(EventExecutorGroup, String, ChannelHandler)` lets you specify an executor group for a handler. Netty dispatches that handler's callbacks to the group's executor; the event loop serving sockets is freed from blocking calls in that handler.
 
-### Server minh họa với DefaultEventExecutorGroup
+### Illustrative Server with DefaultEventExecutorGroup
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -180,7 +180,7 @@ public final class OffloadedNettyServer {
                             .addLast(new LineBasedFrameDecoder(1024))
                             .addLast(new StringDecoder(StandardCharsets.UTF_8))
                             .addLast(new StringEncoder(StandardCharsets.UTF_8))
-                            // Chỉ handler nghiệp vụ dùng executor riêng.
+                            // Only the business handler uses a separate executor.
                             .addLast(
                                 businessWorkers,
                                 "blockingBusiness",
@@ -204,8 +204,8 @@ public final class OffloadedNettyServer {
         protected void channelRead0(
                 ChannelHandlerContext ctx, String request)
                 throws Exception {
-            // Chỉ để mô phỏng thao tác chặn (ví dụ JDBC đồng bộ).
-            // Đoạn này chạy trên businessWorkers, không trên I/O EventLoop.
+            // Only to simulate blocking work (e.g., synchronous JDBC).
+            // Runs on businessWorkers, not on the I/O EventLoop.
             Thread.sleep(300);
             ctx.writeAndFlush("DONE:" + request + "\n");
         }
@@ -220,40 +220,40 @@ public final class OffloadedNettyServer {
 }
 ~~~
 
-Đây là ví dụ **Netty 4.x** xử lý giao thức theo dòng, giả lập blocking bằng `Thread.sleep()`. Nó có thể cần các module Netty phù hợp trong classpath. Server chưa có TLS, authentication, timeout, giới hạn công việc chờ hoặc shutdown chủ động theo môi trường vận hành; **không nên dùng nguyên trạng làm hệ thống production**.
+This is a **Netty 4.x** example processing a line protocol, simulating blocking with `Thread.sleep()`. It may require the appropriate Netty modules on the classpath. The server lacks TLS, authentication, timeouts, pending-work caps, or operational graceful shutdown; **do not use it as-is in production**.
 
-Chú ý ba chi tiết:
+Note three details:
 
-- `bind(9000).sync()` và `closeFuture().sync()` được gọi trên thread `main` trong quá trình khởi tạo/chờ kết thúc. **Không** đặt lời gọi `sync()` hoặc `await()` chờ một future liên quan tới chính event loop ngay bên trong handler đang chạy trên event loop.
-- Các decoder vẫn chạy trên I/O event loop và cần xử lý nhanh. Chỉ handler có tham số `businessWorkers` mới được tách sang group riêng.
-- Việc gọi `ctx.writeAndFlush()` từ executor của handler được Netty điều phối an toàn về mặt thread. Tuy nhiên, hoàn tất thao tác ghi ở tầng transport **không** chứng minh bên nhận đã xử lý thành công ở tầng nghiệp vụ.
+- `bind(9000).sync()` and `closeFuture().sync()` are called on the `main` thread during startup/shutdown waiting. **Do not** place `sync()` or `await()` waiting on a future tied to the same event loop inside a handler running on that event loop.
+- The decoders still run on the I/O event loop and must stay fast. Only the handler passed with `businessWorkers` is moved to the separate group.
+- Calling `ctx.writeAndFlush()` from the handler's executor is coordinated in a thread-safe way by Netty. However, completing a transport-layer write does **not** prove the receiver succeeded at the business layer.
 
-### Giải pháp này đã đủ chưa?
+### Is This Solution Enough?
 
-**Chưa.** Việc chuyển phần chặn khỏi I/O EventLoop giúp các kết nối còn được xử lý sự kiện I/O. Nhưng **worker thread vẫn bị chặn**, nên tổng năng lực xử lý nghiệp vụ bị giới hạn bởi số worker và thời gian xử lý mỗi yêu cầu.
+**No.** Moving blocking work off the I/O EventLoop keeps connections responsive for I/O events. Yet **worker threads are still blocked**, so total business throughput is bounded by worker count and per-request duration.
 
-Ví dụ giả định một request giữ worker trung bình 200 ms:
+Suppose one request holds a worker for 200 ms on average:
 
-- 8 worker có công suất lý tưởng khoảng 8 / 0,2 = **40 yêu cầu/giây** nếu mỗi worker chỉ xử lý một request tại một thời điểm và bỏ qua overhead.
-- Khi lượng request ổn định là **100 yêu cầu/giây**, số request chờ có thể tăng khoảng 60 request mỗi giây trong lúc hệ thống chưa áp dụng điều tiết.
-- Sau một phút, backlog có thể đã phình lên rất lớn dù I/O event loop vẫn phản hồi nhanh các sự kiện socket.
+- 8 workers have an ideal capacity of around 8 / 0.2 = **40 requests/second** if each worker handles one request at a time ignoring overhead.
+- Under a steady arrival rate of **100 requests/second**, queued requests can grow by around 60 requests every second if no throttling is applied.
+- After one minute, the backlog can become huge even while the I/O event loop responds rapidly to socket events.
 
-Đây chỉ là phép tính minh họa, không phải benchmark hay một cam kết throughput. Nếu worker pool/queue không có giới hạn phù hợp, hệ thống có thể chuyển từ “nghẽn event loop” sang “đợi worker, tốn memory và timeout diện rộng”.
+This is only an illustrative calculation, not a benchmark or throughput guarantee. Without bounded worker pools/queues, the system simply shifts from "stalled event loop" to "waiting for workers, memory exhaustion, and widespread timeouts."
 
-## 6. Giải pháp 2: dùng API bất đồng bộ thật và hoàn tất qua callback
+## 6. Solution 2: Use Truly Asynchronous APIs and Complete via Callbacks
 
-Nếu driver database, HTTP client hay RPC client **thật sự hỗ trợ non-blocking** và phù hợp với kiến trúc, handler có thể khởi tạo yêu cầu rồi trả quyền điều khiển ngay. Khi có kết quả, một callback gửi phản hồi.
+If the database driver, HTTP client, or RPC client **genuinely supports non-blocking I/O** and fits the architecture, the handler can initiate the request and yield control immediately. When a result arrives, a callback sends the response.
 
-Ví dụ khung ý tưởng (`service.fetchAsync()` và `Response` là API giả định của ứng dụng):
+Conceptual skeleton (`service.fetchAsync()` and `Response` are hypothetical application APIs):
 
 ~~~java
 @Override
 protected void channelRead0(ChannelHandlerContext ctx, String request) {
-    // Trả về CompletionStage ngay, không chờ ở thread này.
+    // Returns CompletionStage immediately, without waiting on this thread.
     CompletionStage<Response> stage = service.fetchAsync(request);
 
     stage.whenComplete((response, error) -> {
-        // Chạy xử lý kết quả nhẹ trên executor của handler.
+        // Run lightweight result handling on the handler's executor.
         ctx.executor().execute(() -> {
             if (!ctx.channel().isActive()) {
                 return;
@@ -268,52 +268,52 @@ protected void channelRead0(ChannelHandlerContext ctx, String request) {
 }
 ~~~
 
-Đoạn trên là pseudocode Java nằm trong một `SimpleChannelInboundHandler<String>`, cần thêm import, service và encoder thực tế trước khi biên dịch. Cách viết bảo đảm phần callback cập nhật channel được đưa về executor của handler. **Nó chỉ thực sự hiệu quả nếu `fetchAsync()` không lén thực hiện I/O blocking ngay trên thread gọi** và `encode()` đủ nhẹ.
+The snippet above is Java pseudocode inside a `SimpleChannelInboundHandler<String>`, needing real imports, service, and encoder to compile. This pattern ensures channel-updating callbacks run on the handler's executor. **It is truly effective only if `fetchAsync()` does not secretly perform blocking I/O on the calling thread** and `encode()` is lightweight enough.
 
-So sánh:
+Comparison:
 
 ~~~text
-Cách chặn:
-I/O EventLoop -> gửi request -> CHỜ kết quả -> ghi phản hồi
-                                ^ giữ event loop
+Blocking approach:
+I/O EventLoop -> send request -> WAIT for result -> write response
+                                 ^ holds event loop
 
-Cách async thật:
-I/O EventLoop -> gửi request -> trả quyền cho event loop
+Truly async approach:
+I/O EventLoop -> send request -> yield control to event loop
                      |
-                 hoàn tất sau
+                 completes later
                      |
-                callback -> ghi phản hồi
+                callback -> write response
 ~~~
 
-**Không nên nhầm API trả về `CompletableFuture` với việc không tốn thread:** `CompletableFuture.supplyAsync(() -> blockingCall(), executor)` vẫn chạy lời gọi chặn trên worker thread. Cách ấy có thể giúp offload nhưng vẫn cần giới hạn worker và hàng đợi. Ngược lại, các client non-blocking thật có thể quản lý I/O mà không giữ một thread ngủ cho mỗi request đang chờ.
+**Do not confuse an API returning `CompletableFuture` with using zero threads:** `CompletableFuture.supplyAsync(() -> blockingCall(), executor)` still runs the blocking call on a worker thread. That can offload work, yet still needs bounded workers and queues. By contrast, truly non-blocking clients can drive I/O without holding a sleeping thread per pending request.
 
-## 7. Backpressure: vì sao offload mà không giới hạn vẫn có thể sập?
+## 7. Backpressure: Why Unbounded Offloading Can Still Crash?
 
-Một kiến trúc khỏe phải giới hạn **đầu việc đang thực thi** và **đầu việc đang chờ**, ngoài việc giữ I/O EventLoop thông suốt.
+A healthy architecture must bound **active work in flight** and **queued pending work**, in addition to keeping the I/O EventLoop unobstructed.
 
-Các khái niệm thường gặp:
+Common pressure categories:
 
-| Loại áp lực | Dấu hiệu | Cách xử lý ở tầng phù hợp |
+| Pressure type | Symptoms | Handling at the appropriate layer |
 | --- | --- | --- |
-| **Inbound quá nhanh** | Request đến nhanh hơn tốc độ xử lý | Giới hạn in-flight theo channel/toàn server; cân nhắc ngừng đọc, từ chối/throttle theo giao thức |
-| **Worker bão hòa** | Active thread và queue tăng; thời gian chờ lâu | Executor có công suất và queue được kiểm soát; timeout, reject, load shedding |
-| **Outbound chậm** | Buffer gửi tăng, `Channel.isWritable() == false` | Watermark, hoãn/bớt tạo message, phản ứng với `channelWritabilityChanged()` |
-| **Dịch vụ phụ thuộc chậm** | JDBC pool cạn, API ngoài timeout | Timeout rõ ràng, circuit breaker/bulkhead khi phù hợp; giới hạn concurrency |
-| **CPU-bound** | CPU core bão hòa dù I/O ít chặn | Hạn chế kích thước công việc, tối ưu thuật toán, tách executor có kiểm soát |
+| **Inbound too fast** | Requests arrive faster than processed | Bound per-channel/global in-flight counts; consider pausing reads, rejecting/throttling per protocol |
+| **Workers saturated** | Active threads and queue grow; wait times lengthen | Executor with controlled capacity and queue; timeouts, rejection, load shedding |
+| **Outbound slow** | Send buffers grow, `Channel.isWritable() == false` | Watermarks, pause/throttle message generation, react to `channelWritabilityChanged()` |
+| **Slow dependency** | JDBC pool exhausted, external API timeouts | Explicit timeouts, circuit breaker/bulkhead where appropriate; concurrency limits |
+| **CPU-bound** | CPU cores saturated despite little blocking I/O | Limit task sizes, optimize algorithms, isolate on controlled executor |
 
-### Inbound và outbound là hai vấn đề khác nhau
+### Inbound and Outbound Are Two Different Concerns
 
-Trong Netty:
+In Netty:
 
-- `Channel.isWritable()` và các **write-buffer watermarks** phản ánh áp lực trên **hàng đợi ghi outbound** của channel. Chúng **không trực tiếp đo** độ dài hàng đợi xử lý JDBC/worker.
-- `ChannelConfig.setAutoRead(false)` có thể tạm dừng việc Netty tự đọc tiếp từ transport trên một channel. Khi ứng dụng sẵn sàng, có thể bật lại `setAutoRead(true)` hoặc chủ động `read()` theo chiến lược phù hợp.
-- Tắt `autoRead` **không hủy** các message đã được decode, callback đang chạy hay tác vụ đã xếp vào queue. Nếu một lần đọc chứa nhiều frame, các frame đó vẫn có thể tiếp tục được giao đến pipeline. Muốn giới hạn chính xác số request đồng thời cần thêm bộ đếm in-flight/hàng chờ theo channel.
+- `Channel.isWritable()` and **write-buffer watermarks** reflect pressure on the channel's **outbound write queue**. They **do not directly measure** the length of a JDBC/worker processing queue.
+- `ChannelConfig.setAutoRead(false)` can pause Netty from automatically reading more from the transport on a channel. When ready, you can re-enable `setAutoRead(true)` or call `read()` explicitly per strategy.
+- Disabling `autoRead` **does not cancel** already-decoded messages, active callbacks, or queued tasks. If one read contained multiple frames, those frames can still be delivered down the pipeline. To strictly bound concurrent requests, add an in-flight counter/queue per channel.
 
-Ví dụ, nếu cho phép tối đa một request nghiệp vụ đang xử lý trên mỗi kết nối, cần quản lý trạng thái/buffer những frame đã đến và quyết định đọc lại sau khi xử lý xong. Không nên chỉ bật/tắt `autoRead` rồi giả định điều đó tự bảo đảm đúng một request trên mỗi channel.
+For instance, if at most one in-flight business request is allowed per connection, manage state/buffers for already-arrived frames and decide when to read again after processing completes. Do not just toggle `autoRead` assuming it automatically enforces one request per channel.
 
-### Một cơ chế giới hạn công việc rõ ràng
+### An Explicit Work-Bounding Mechanism
 
-Nếu cần offload thủ công, có thể dùng một `ThreadPoolExecutor` với queue hữu hạn và chính sách từ chối khi đầy. Ví dụ Java minh họa:
+When offloading manually, you can use a `ThreadPoolExecutor` with a bounded queue and a rejection policy when full. Illustrative Java example:
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -329,30 +329,30 @@ ThreadPoolExecutor businessPool = new ThreadPoolExecutor(
 );
 ~~~
 
-Khi gọi `businessPool.execute(task)`, cần xử lý `RejectedExecutionException`; **không** để chính sách mặc định buộc event loop chạy `task` dài khi pool đầy (ví dụ dùng `CallerRunsPolicy` một cách thiếu cân nhắc). Cũng cần đóng pool đúng vòng đời server.
+When calling `businessPool.execute(task)`, handle `RejectedExecutionException`; **never** let a policy force the event loop to run long `task`s when the pool is full (e.g., using `CallerRunsPolicy` carelessly). Also shut down the pool properly during server shutdown.
 
-Số worker, giới hạn queue và timeout phải được đo với workload thật. Một hàng đợi có dung lượng cố định giúp kiểm soát tài nguyên nhưng không tự giải quyết vấn đề khi yêu cầu đã vượt năng lực xử lý: hệ thống phải có chính sách báo bận, giảm tải hoặc chờ có kiểm soát.
+Worker count, queue bounds, and timeouts must be measured under real workloads. A fixed-capacity queue keeps resource usage bounded, yet does not itself resolve overload when demand exceeds capacity: the system needs policies to report busy, shed load, or wait under bounds.
 
-## 8. Các bẫy khi chuyển công việc sang thread khác
+## 8. Pitfalls When Handing Off Work to Other Threads
 
-### 8.1. Quản lý ByteBuf và reference counting
+### 8.1. ByteBuf Management and Reference Counting
 
-Một `ByteBuf` inbound có thể được Netty quản lý theo **reference counting**. Nếu handler nhận `ByteBuf` rồi giao buffer cho worker xử lý sau khi callback kết thúc, cần đảm bảo buffer còn sống đủ lâu.
+An inbound `ByteBuf` may be managed by Netty via **reference counting**. If a handler receives a `ByteBuf` and hands it to a worker to process after the callback returns, ensure the buffer stays alive long enough.
 
-Ví dụ minh họa ý tưởng với `SimpleChannelInboundHandler<ByteBuf>`:
+Conceptual example with `SimpleChannelInboundHandler<ByteBuf>`:
 
 ~~~java
 @Override
 protected void channelRead0(ChannelHandlerContext ctx, ByteBuf incoming) {
-    // SimpleChannelInboundHandler mặc định auto-release incoming
-    // sau khi callback này kết thúc.
+    // SimpleChannelInboundHandler auto-releases incoming by default
+    // after this callback ends.
     ByteBuf retained = incoming.retainedDuplicate();
 
     try {
         workerPool.execute(() -> {
             try {
-                // Đọc retained trên worker; không đồng thời sửa nó
-                // từ thread khác.
+                // Read retained on worker; do not mutate it concurrently
+                // from another thread.
                 process(retained);
             } finally {
                 retained.release();
@@ -360,99 +360,99 @@ protected void channelRead0(ChannelHandlerContext ctx, ByteBuf incoming) {
         });
     } catch (RejectedExecutionException e) {
         retained.release();
-        ctx.close(); // Ví dụ chính sách quá tải; giao thức thật tùy thiết kế.
+        ctx.close(); // Example overload policy; real protocols vary by design.
     }
 }
 ~~~
 
-Đoạn trên là khung code, `workerPool` và `process()` do ứng dụng định nghĩa. `retainedDuplicate()` chia sẻ vùng lưu trữ, nên **không an toàn nếu có luồng khác đồng thời thay đổi vùng dữ liệu đó mà không phối hợp**. Với dữ liệu nhỏ, sao chép sang đối tượng bất biến (ví dụ `byte[]`) đôi khi dễ kiểm soát ownership hơn.
+This is a code skeleton where `workerPool` and `process()` are application-defined. `retainedDuplicate()` shares backing storage, so it is **unsafe if another thread concurrently modifies the same data region without coordination**. For small payloads, copying into an immutable object (such as `byte[]`) is sometimes easier to manage for ownership.
 
-Nếu pipeline đã decode thành `String` bất biến, như ví dụ server phía trên, việc chuyển dữ liệu sang worker đơn giản hơn vì không phải chuyển quyền sở hữu `ByteBuf`.
+If the pipeline has already decoded into an immutable `String`, as in the server example above, handing data to a worker is simpler because no `ByteBuf` ownership is transferred.
 
-### 8.2. Thứ tự phản hồi giữa các request
+### 8.2. Response Ordering Across Requests
 
-TCP giữ thứ tự **byte** trên một chiều truyền, nhưng không bắt các tác vụ nghiệp vụ hoàn tất theo cùng thứ tự nhận:
+TCP preserves **byte** order in one direction, yet does not force business tasks to finish in arrival order:
 
 ~~~text
-Request #1 -> gọi DB chậm 400 ms
-Request #2 -> đọc cache 5 ms
+Request #1 -> slow DB call 400 ms
+Request #2 -> cache read 5 ms
 
-Nếu xử lý song song:
-Response #2 có thể được viết trước Response #1.
+If processed in parallel:
+Response #2 may be written before Response #1.
 ~~~
 
-Nếu giao thức ứng dụng yêu cầu phản hồi theo đúng thứ tự, cần xếp hàng hoặc đánh số và tái sắp xếp kết quả, hoặc chỉ cho phép một request in-flight theo channel. Với request ID/correlation ID, protocol có thể cho phép xử lý và phản hồi không theo thứ tự. Đây là quyết định của **giao thức ứng dụng**, không thể dựa vào TCP để “tự sắp” theo thời điểm request đến.
+If the application protocol requires responses in strict order, queue work, number and reorder results, or allow only one in-flight request per channel. With request IDs / correlation IDs, protocols can allow out-of-order processing and replies. This is an **application-protocol** decision; you cannot rely on TCP to "auto-sort" by request arrival time.
 
-### 8.3. Kết nối đóng trước khi worker hoàn tất
+### 8.3. Connection Closes Before Worker Completes
 
-Khi callback từ executor chạy sau, `Channel` có thể đã đóng hoặc timeout. Không nên mặc định client vẫn còn đó. Kiểm tra `channel.isActive()` ở điểm phù hợp, xử lý hủy hoặc bỏ kết quả quá hạn, và bảo đảm giải phóng buffer/request state.
+When an executor callback runs later, the `Channel` may have already closed or timed out. Never assume the client is still connected. Check `channel.isActive()` at the right point, cancel or drop stale results, and ensure buffers/request state are released.
 
-### 8.4. Dễ tạo deadlock bằng get(), join(), sync(), await()
+### 8.4. Easy Deadlocks with get(), join(), sync(), await()
 
-Không chờ đồng bộ một kết quả đòi hỏi chính thread event loop hiện tại phải chạy callback để hoàn tất. Ví dụ:
+Never synchronously wait for a result that requires the current event-loop thread itself to execute callbacks in order to complete. For example:
 
 ~~~java
-// Không làm trong handler trên EventLoop:
+// Do NOT do this inside an EventLoop handler:
 ChannelFuture future = ctx.writeAndFlush(response);
-future.sync(); // Có thể dẫn tới BlockingOperationException hoặc kẹt luồng.
+future.sync(); // Can cause BlockingOperationException or thread deadlock.
 ~~~
 
-Thay bằng listener:
+Use a listener instead:
 
 ~~~java
 ctx.writeAndFlush(response).addListener(future -> {
     if (!future.isSuccess()) {
-        // Ghi nhận lỗi / áp dụng chính sách đóng kết nối nếu cần.
+        // Log error / apply connection-close policy if needed.
         future.cause().printStackTrace();
     }
 });
 ~~~
 
-Trong ví dụ, `response` là outbound message hợp lệ theo pipeline. Listener không được thực hiện việc blocking kéo dài. Việc hoàn tất future phản ánh thao tác ở tầng Netty/transport, không phải xác nhận nghiệp vụ của peer.
+In the example, `response` is a valid outbound message for the pipeline. The listener must not perform long blocking work. Future completion reflects the Netty/transport-layer operation, not business confirmation from the peer.
 
-### 8.5. Không chuyển toàn bộ pipeline sang executor chặn một cách tùy tiện
+### 8.5. Do Not Arbitrarily Move the Entire Pipeline to a Blocking Executor
 
-Bộ decoder nhẹ thường để trên event loop; nếu có codec đắt CPU hoặc xử lý phức tạp thì cần đo và quyết định. Việc offload quá rộng có thể tăng context switching, độ trễ xếp hàng, tranh chấp thread và phức tạp về ownership. Ưu tiên xác định **phần việc thực sự gây chậm** và tách nó ở ranh giới rõ ràng.
+Lightweight decoders usually stay on the event loop; if a codec is CPU-expensive or complex, measure before deciding. Over-offloading can increase context switching, queuing latency, thread contention, and ownership complexity. Prefer identifying **which work actually causes stalls** and isolating it at a clean boundary.
 
-## 9. Quan sát và kiểm chứng vấn đề trong thực tế
+## 9. Observing and Verifying Issues in Practice
 
-Khi server có throughput thấp hoặc p95/p99 latency tăng, chỉ nhìn CPU hoặc số connection là chưa đủ. Nên kết hợp các tín hiệu:
+When a server shows low throughput or rising p95/p99 latency, checking CPU or connection count alone is not enough. Combine signals:
 
-1. **Event loop delay:** đo độ trễ giữa thời điểm task được lên lịch và thời điểm thực sự được chạy. Nếu tăng mạnh, có thể có handler hoặc task chiếm event loop.
-2. **Thread dump / stack trace:** kiểm tra thread event loop có đang ở JDBC, HTTP blocking, `Thread.sleep()`, `LockSupport.park()` hay logic CPU kéo dài không.
-3. **Thời gian xử lý theo handler:** ghi nhận latency của decoder và business handler, phân biệt thời gian chạy với thời gian đợi queue.
-4. **Worker pool:** theo dõi active count, queue length, số tác vụ bị từ chối và thời gian chờ xử lý.
-5. **Kết nối và backpressure:** số channel active, pending outbound bytes, trạng thái `isWritable()`, socket/transport error và số request in-flight.
-6. **Dịch vụ phụ thuộc:** độ trễ DB, connection pool wait, timeout HTTP/RPC, tỉ lệ retry và mã lỗi.
-7. **Tải thực tế:** kiểm tra bằng nhiều kết nối đồng thời, có client chậm, request dài, request ngắn xen kẽ và các tình huống quá tải.
+1. **Event loop delay:** measure lag between when a task is scheduled and when it actually runs. High lag points to handlers or tasks hogging the event loop.
+2. **Thread dumps / stack traces:** inspect whether event-loop threads sit in JDBC, blocking HTTP, `Thread.sleep()`, `LockSupport.park()`, or long CPU loops.
+3. **Per-handler processing time:** track latencies of decoders and business handlers, separating run time from queue wait time.
+4. **Worker pools:** monitor active thread count, queue length, rejected tasks, and queue wait time.
+5. **Connections and backpressure:** active channels, pending outbound bytes, `isWritable()` state, socket/transport errors, and in-flight requests.
+6. **Downstream dependencies:** DB latency, connection pool wait time, HTTP/RPC timeouts, retry rates, and error codes.
+7. **Realistic load:** test with many concurrent connections, slow clients, mixed long and short requests, and overload conditions.
 
-Một bài test hữu ích cho hệ thống multi-connection là: gửi request “chậm” từ client A và request “nhanh” từ client B cùng dùng một EventLoop. Nếu handler A chạy blocking trên event loop, B có thể bị trễ dù không chờ cùng dữ liệu nghiệp vụ. Sau khi offload và giới hạn queue hợp lý, sự ảnh hưởng giữa hai kết nối phải được giảm rõ rệt.
+A useful multi-connection test: send a "slow" request from client A and a "fast" request from client B sharing the same EventLoop. If handler A blocks on the event loop, B will be delayed even though it shares no business data. After proper offloading and bounded queues, interference between the two connections should drop sharply.
 
-**`EmbeddedChannel`** rất phù hợp để kiểm thử handler/codec, đặc biệt là frame decoder, xử lý lỗi và ownership của `ByteBuf`. Tuy nhiên, nó **không phải** mô phỏng đầy đủ hiệu năng của NIO event loop, socket thực, thread scheduling hay nghẽn mạng. Để chứng minh cải thiện latency giữa nhiều kết nối phải có kiểm thử tích hợp hoặc load test phù hợp.
+**`EmbeddedChannel`** is well suited for testing handlers/codecs—especially frame decoders, error handling, and `ByteBuf` ownership. However, it **does not** fully simulate NIO event-loop performance, real sockets, thread scheduling, or network congestion. Proving latency improvements across connections requires integration or load tests.
 
-## 10. Chọn chiến lược theo loại công việc
+## 10. Choosing a Strategy by Workload Type
 
-| Công việc | Hướng xử lý khởi đầu hợp lý | Lưu ý |
+| Workload | Reasonable starting approach | Notes |
 | --- | --- | --- |
-| Parse frame nhỏ, kiểm tra header đơn giản | Làm nhanh trên I/O EventLoop | Đặt giới hạn độ dài frame, tránh cấp phát lớn |
-| JDBC đồng bộ, SDK chỉ có blocking API | Offload sang worker pool có giới hạn | Giới hạn queue/concurrency, timeout và theo dõi rejection |
-| HTTP/RPC có API non-blocking thật | Dùng completion callback/async composition | Không gọi `join()` trong handler; kiểm soát in-flight |
-| Tác vụ tính toán CPU nặng | Dùng executor riêng cho CPU khi cần | Công suất theo CPU, tránh làm nghẽn cả worker I/O |
-| Đọc/ghi file hoặc ghi log có khả năng blocking | Tách khỏi event loop hoặc dùng hạ tầng phù hợp | Log chậm vẫn có thể làm nghẽn callback |
-| Phản hồi cho client rất chậm | Kiểm soát outbound buffer và `isWritable()` | Không chỉ thêm worker thread |
-| Hệ thống có lượng request biến động mạnh | Admission control, quota, timeout, backpressure | Tải vượt công suất phải được xử lý có giới hạn |
+| Small frame parsing, simple header checks | Run quickly on I/O EventLoop | Cap frame lengths, avoid huge allocations |
+| Synchronous JDBC, blocking-only SDKs | Offload to bounded worker pool | Bound queue/concurrency, set timeouts, monitor rejections |
+| HTTP/RPC with truly non-blocking APIs | Use completion callbacks/async composition | Never call `join()` in handlers; bound in-flight work |
+| Heavy CPU computation | Use dedicated CPU executor when needed | Size to CPU capacity, avoid starving I/O workers |
+| Potentially blocking file I/O or logging | Isolate off event loop or use async infrastructure | Slow logging can still stall callbacks |
+| Very slow client responses | Control outbound buffers and `isWritable()` | Do not just add more worker threads |
+| Bursty/highly variable request volume | Admission control, quotas, timeouts, backpressure | Traffic beyond capacity must be bounded/shed gracefully |
 
-Một nguyên tắc thực dụng: **giữ I/O EventLoop dành cho việc phản ứng nhanh với I/O; đưa đoạn blocking sang nơi có công suất và giới hạn rõ ràng; nếu có API non-blocking thật thì dùng đúng cách.**
+A practical rule of thumb: **keep the I/O EventLoop dedicated to fast I/O reactions; move blocking parts behind explicit capacity and queue bounds; and where truly non-blocking APIs exist, use them properly.**
 
-## 11. Bài tập suy luận
+## 11. Reasoning Exercise
 
-**Tình huống:** Gateway TCP Netty có 4 I/O event loop, 12.000 kết nối và một handler gọi JDBC đồng bộ. Khi database bắt đầu trả kết quả sau 800 ms, ngay cả các kết nối chỉ gửi `PING` cũng tăng latency đáng kể.
+**Scenario:** A Netty TCP gateway has 4 I/O event loops, 12,000 connections, and a handler calling synchronous JDBC. When the database begins taking 800 ms to respond, even connections sending only `PING` see sharp latency spikes.
 
-- **Câu 1. Vì sao `PING` chậm?** Các channel có thể chia sẻ event loop, trong khi handler JDBC đang chặn thread điều phối I/O. Latency của request không liên quan có thể bị ảnh hưởng.
-- **Câu 2. Tăng số event loop có chắc giải quyết dứt điểm không?** Không. Nó có thể phân tán tải nhưng không loại bỏ lời gọi chặn và còn tăng overhead. Với nhiều request blocking, những event loop mới cũng có thể bị chiếm.
-- **Câu 3. Chuyển JDBC sang `DefaultEventExecutorGroup` có lợi gì?** Giải phóng thread I/O khỏi thời gian chờ DB, giúp các channel được điều phối tốt hơn. Tuy nhiên, phải kiểm soát số worker, queue và connection pool.
-- **Câu 4. Khi worker queue tăng không ngừng, cần làm gì?** Giới hạn tải được nhận, áp dụng timeout và cơ chế từ chối/giảm tải, điều chỉnh công suất dựa trên đo đạc, đồng thời xử lý nguyên nhân database chậm.
-- **Câu 5. Nếu thay bằng async DB client, có thể bỏ mọi giới hạn?** Không. Request in-flight và hàng đợi bên DB/client vẫn có thể bùng nổ; cần giới hạn concurrency, timeout, backpressure và tài nguyên.
-- **Câu 6. Có nên dùng `EmbeddedChannel` để xác nhận p99 dưới tải 12.000 socket?** Không đủ. `EmbeddedChannel` dùng cho logic pipeline; cần load/integration test có socket thực và đo event loop delay cùng tail latency.
+- **Q1. Why is `PING` slow?** Channels can share event loops while the JDBC handler blocks the I/O dispatch thread. Latency of unrelated requests gets affected.
+- **Q2. Will increasing event-loop count permanently solve it?** No. It may spread load slightly but does not remove blocking calls and adds overhead. With enough blocking requests, the new event loops get occupied too.
+- **Q3. What does moving JDBC to `DefaultEventExecutorGroup` achieve?** It frees I/O threads from DB wait times, letting channels be dispatched promptly. Still, worker counts, queues, and connection pools must be bounded.
+- **Q4. If the worker queue grows nonstop, what must be done?** Limit accepted load, apply timeouts and rejection/load-shedding policies, size capacity from measurements, and address the slow database root cause.
+- **Q5. If switching to an async DB client, can all limits be removed?** No. In-flight requests and DB/client queues can still blow up; concurrency limits, timeouts, backpressure, and resource bounds remain necessary.
+- **Q6. Should `EmbeddedChannel` be used to verify p99 under 12,000 sockets?** Not sufficient. `EmbeddedChannel` tests pipeline logic; real-socket load/integration tests measuring event-loop delay and tail latency are required.
 
-**Ghi nhớ:** Netty giúp **I/O không phải giữ một thread chờ socket**, nhưng nó **không thể bảo vệ event loop nếu code nghiệp vụ chạy trên đó tự chặn hoặc chiếm CPU quá lâu**. Chất lượng hệ thống phụ thuộc đồng thời vào phân công executor, giới hạn hàng đợi, quản lý `ByteBuf`, backpressure, xử lý timeout và cách kiểm thử dưới tải.
+**Remember:** Netty ensures **I/O does not have to hold a thread waiting on a socket**, yet it **cannot protect the event loop if business code running on it blocks or hogs the CPU**. System quality depends together on executor assignment, queue bounds, `ByteBuf` management, backpressure, timeouts, and load testing.

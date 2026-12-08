@@ -1,32 +1,32 @@
-# Kiểm thử tải với số kết nối và số request được kiểm soát
+# Load Testing with Controlled Connection and Request Counts
 
-Kiểm thử tải Apache Tomcat không chỉ là “bắn càng nhiều HTTP request càng tốt”. Một bài đo có giá trị phải xác định **bao nhiêu kết nối được mở, bao nhiêu request được phát, tốc độ phát request, số request đang xử lý đồng thời, thời lượng tải, dữ liệu đầu vào và giới hạn an toàn**. Nếu thiếu những điều kiện này, kết quả “Tomcat đạt 10.000 request/giây” rất khó so sánh và có thể vô tình chỉ đo HTTP keep-alive, cache hoặc giới hạn của máy tạo tải.
+Load testing Apache Tomcat is not merely "firing as many HTTP requests as possible." A meaningful benchmark must specify **how many connections are opened, how many requests are sent, the request arrival rate, the number of concurrent in-flight requests, the test duration, the input data, and safety limits**. Without these conditions, a result like "Tomcat achieved 10,000 requests/second" is hard to compare and may accidentally measure only HTTP keep-alive, caching, or load-generator limits.
 
-Bài học tập trung vào **HTTP/HTTPS request load testing trên Tomcat Connector và ứng dụng Java Servlet/Spring MVC**. Nội dung dành cho môi trường lab hoặc staging đã được cấp phép. Một phép kiểm thử tải có thể làm cạn connection pool, khiến database bị nghẽn hoặc ảnh hưởng hệ thống dùng chung, nên tuyệt đối không tự phát lưu lượng lên dịch vụ production hoặc hệ thống không thuộc quyền quản lý.
+This lesson focuses on **HTTP/HTTPS request load testing on Tomcat Connectors and Java Servlet/Spring MVC applications**. The content is intended for authorized lab or staging environments. A load test can exhaust connection pools, bottleneck databases, or disrupt shared systems, so never direct load traffic at production services or systems you do not own.
 
-Sau bài học, bạn sẽ có khả năng thiết kế một thí nghiệm phân biệt **connection limit, concurrency limit, request count và request rate**; tạo kịch bản có thể lặp lại bằng k6 hoặc wrk2; đo p95/p99, throughput, 5xx, Tomcat worker saturation và JVM/DB metrics; đồng thời biết khi nào dừng bài test, phân tích bottleneck và báo cáo kết quả trung thực.
+After this lesson, you will be able to design experiments that distinguish **connection limits, concurrency limits, request counts, and request rates**; build repeatable scenarios with k6 or wrk2; measure p95/p99 latency, throughput, 5xx errors, Tomcat worker saturation, and JVM/DB metrics; and know when to stop a test, analyze bottlenecks, and report findings honestly.
 
-## 1. Bốn đại lượng thường bị nhầm lẫn
+## 1. Four Commonly Confused Quantities
 
-| Đại lượng | Ký hiệu thường dùng | Đơn vị | Ý nghĩa |
+| Quantity | Common Symbol | Unit | Meaning |
 |---|---|---|---|
-| Số TCP connections đang mở | `C` | connections | Kết nối mạng giữa client/proxy và HTTP server tại một thời điểm |
-| Request đang in-flight | `L` | requests | Request đã phát nhưng chưa hoàn tất, có thể đang chờ trong nhiều tầng |
-| Tổng số HTTP requests | `N` | requests | Bao nhiêu request thực sự được client gửi trong cửa sổ đo |
-| Request arrival rate | `λ` | requests/second | Tần suất request đến theo thời gian |
+| Open TCP connections | `C` | connections | Network connections open between client/proxy and HTTP server at a point in time |
+| In-flight requests | `L` | requests | Requests sent but not yet completed, potentially queued or executing across layers |
+| Total HTTP requests | `N` | requests | How many requests the client actually sends during the measurement window |
+| Request arrival rate | `λ` | requests/second | Frequency of incoming requests over time |
 
-Các chỉ số khác:
+Other metrics:
 
-- **Concurrency / virtual users (VUs)**: số actor ảo của công cụ tạo tải, **không luôn bằng số kết nối TCP hay request đồng thời**.
-- **Throughput:** số request **được xử lý hoàn tất** mỗi giây trong một cửa sổ.
-- **Latency:** thời gian một request từ phía client quan sát được tới khi hoàn tất hoặc theo metric được định nghĩa.
-- **Error rate:** tỷ lệ request thất bại theo hợp đồng HTTP/nghiệp vụ, không chỉ lỗi socket.
-- **Offered load:** tải mà công cụ cố gắng đưa vào.
-- **Achieved load:** tải thực tế tạo ra/được xử lý.
+- **Concurrency / virtual users (VUs):** Number of virtual actors in the load generator, **not always equal to TCP connections or concurrent requests**.
+- **Throughput:** Number of requests **completed** per second within a window.
+- **Latency:** Duration of a request observed from the client until completion, or as defined by the metric.
+- **Error rate:** Fraction of requests failing according to the HTTP/business contract, not just socket errors.
+- **Offered load:** Load the generator attempts to send.
+- **Achieved load:** Load actually generated and processed.
 
-Ví dụ với HTTP/1.1 keep-alive, **một TCP connection có thể xử lý hàng trăm HTTP requests tuần tự**. Với HTTP/2, nhiều streams/requests có thể đồng thời chạy trên cùng một TCP/TLS connection. Vì vậy không được viết “100 requests = 100 connections” hoặc “20 VUs = 20 Tomcat worker threads”.
+For example, with HTTP/1.1 keep-alive, **one TCP connection can handle hundreds of sequential HTTP requests**. With HTTP/2, multiple streams/requests can run concurrently over a single TCP/TLS connection. Therefore, never write "100 requests = 100 connections" or "20 VUs = 20 Tomcat worker threads."
 
-## 2. Mô hình đường đi của một request tới Tomcat
+## 2. Request Path Model into Tomcat
 
 ~~~mermaid
 flowchart LR
@@ -41,17 +41,17 @@ flowchart LR
     R --> G
 ~~~
 
-Khi đo, hãy xác định rõ **điểm đặt tải**:
+When measuring, specify **where load is injected**:
 
-1. **Direct-to-Tomcat:** đo Connector và ứng dụng, bỏ qua LB nếu được phép.
-2. **Through-reverse-proxy:** đo đường đi giống production, có thêm giới hạn TLS/connection/timeout của proxy.
-3. **End-to-end:** từ nơi client thực tế qua DNS/TLS/ingress đến database hoặc dependency.
+1. **Direct-to-Tomcat:** Measures the Connector and application, bypassing the LB if permitted.
+2. **Through-reverse-proxy:** Measures the production-like path, including proxy TLS, connection, and timeout limits.
+3. **End-to-end:** From the actual client vantage point through DNS/TLS/ingress to databases or dependencies.
 
-Kết quả ở một đường không được tự suy ra cho đường khác. Ví dụ client có 50 connections tới ingress nhưng ingress có thể giữ 200 connections tới Tomcat, chia tải qua nhiều instance hoặc tái sử dụng backend connections theo chính sách riêng.
+Results from one path cannot be extrapolated automatically to another. For instance, clients may hold 50 connections to ingress while ingress maintains 200 connections to Tomcat, balances across multiple instances, or reuses backend connections under its own policy.
 
-## 3. Kết nối không đồng nghĩa với số request
+## 3. Connections Do Not Equal Request Counts
 
-Với HTTP/1.1 khi keep-alive được bật:
+With HTTP/1.1 when keep-alive is enabled:
 
 ~~~text
 TCP connection #1
@@ -63,9 +63,9 @@ TCP connection #1
     connection closed
 ~~~
 
-Đây có thể là **100 request trên cùng một connection**. Nếu không tái sử dụng kết nối, client sẽ tốn thêm TCP handshake, và với HTTPS có thể tốn thêm TLS handshake cho mỗi request.
+This can be **100 requests over the same connection**. Without connection reuse, the client pays extra TCP handshakes, and with HTTPS potentially extra TLS handshakes per request.
 
-Ở HTTP/2:
+In HTTP/2:
 
 ~~~text
 One TLS connection (HTTP/2)
@@ -75,13 +75,13 @@ One TLS connection (HTTP/2)
     streams may overlap in time
 ~~~
 
-Một kết nối có thể chứa nhiều request đang xử lý đồng thời; số stream tối đa còn phụ thuộc client/server/protocol settings và proxy. Không giả định cổng HTTPS dùng HTTP/2 chỉ vì bật TLS; cần xác minh ALPN/protocol negotiation.
+One connection can carry multiple concurrent in-flight requests; maximum concurrent streams also depend on client/server/protocol settings and proxies. Do not assume an HTTPS port uses HTTP/2 just because TLS is enabled; verify ALPN/protocol negotiation.
 
-**Mỗi báo cáo tải cần ghi rõ protocol HTTP/1.1 hay HTTP/2 và reuse policy**, nếu không kết luận về `maxConnections` rất dễ sai.
+**Every load report must state whether HTTP/1.1 or HTTP/2 and connection reuse were used**; otherwise conclusions about `maxConnections` are easily wrong.
 
-## 4. Client-side và server-side có thể đếm connection khác nhau
+## 4. Client-Side and Server-Side May Count Connections Differently
 
-Trong hệ thống có load balancer:
+In a load-balanced system:
 
 ~~~text
 Client A -- TCP #1 --> Ingress
@@ -93,18 +93,18 @@ Ingress -- backend TCP #12 --> Tomcat A
 Ingress -- backend TCP #13 --> Tomcat B
 ~~~
 
-- **Client connections:** đầu nối phía client vào ingress.
-- **Backend connections:** đầu nối từ ingress vào Tomcat.
-- **Tomcat connections:** socket Connector đang quản lý, có thể bao gồm keep-alive.
-- **JDBC connections:** kết nối từ app tới database — loại kết nối hoàn toàn khác.
+- **Client connections:** Sockets from clients into ingress.
+- **Backend connections:** Sockets from ingress into Tomcat.
+- **Tomcat connections:** Sockets managed by the Connector, potentially including idle keep-alive sockets.
+- **JDBC connections:** Connections from the app to the database—an entirely separate pool.
 
-Khi kiểm thử `maxConnections` của Tomcat, đo thông số connection tại **Tomcat/backend side** chứ không chỉ từ client. Load balancer có thể pool/reuse, queue và multiplex traffic khiến hai phía có tổng số socket khác nhau.
+When testing Tomcat's `maxConnections`, measure connection counts on the **Tomcat/backend side**, not only at the client. Load balancers pool/reuse, queue, and multiplex traffic so the two sides have different socket totals.
 
-Khi dùng HTTP/2 từ client và HTTP/1.1 từ ingress tới Tomcat, càng cần tách hai phía. Một metric “open TCP connections” từ máy tạo tải không mô tả toàn bộ đường đi.
+When using HTTP/2 from clients and HTTP/1.1 from ingress to Tomcat, separating both sides is even more critical. An "open TCP connections" metric on the load generator alone does not describe the full path.
 
-## 5. Số VU khác số kết nối và concurrency
+## 5. VU Count Differs from Connections and Concurrency
 
-Một **virtual user** trong k6 hoặc JMeter thực hiện một vòng hành vi:
+A **virtual user** in k6 or JMeter executes a loop of actions:
 
 ~~~text
 VU #1: login → GET catalog → think 2s → POST cart
@@ -112,36 +112,36 @@ VU #2: GET catalog → think 1s → GET details
 VU #3: GET health → finish
 ~~~
 
-Một VU có thể:
+A single VU can:
 
-- Mở một connection rồi tái sử dụng cho nhiều requests.
-- Mở thêm connection khi truy cập nhiều hosts.
-- Gửi các request tuần tự hoặc song song nếu script yêu cầu.
-- Chờ “think time” mà không phát request mới.
-- Dùng HTTP/2 multiplexing nếu runtime/client hỗ trợ.
-- Gặp redirect/retry, khiến số HTTP requests lớn hơn số nghiệp vụ iterations.
+- Open one connection and reuse it across multiple requests.
+- Open additional connections when hitting multiple hosts.
+- Issue requests sequentially or in parallel if scripted.
+- Wait during "think time" without sending new requests.
+- Use HTTP/2 multiplexing if supported by the runtime/client.
+- Encounter redirects or retries, making HTTP request counts exceed business iterations.
 
-Do đó, **20 VUs chỉ giới hạn số actors của mô hình closed workload**, không bảo đảm chính xác 20 TCP sockets, 20 HTTP requests/second hoặc 20 in-flight requests trong mọi lúc.
+Therefore, **20 VUs only caps the actors in a closed workload model**; it does not guarantee exactly 20 TCP sockets, 20 HTTP requests/second, or 20 in-flight requests at all times.
 
-## 6. Tổng request khác tốc độ request
+## 6. Total Requests Differ from Request Rate
 
-Hai bài test cùng phát **6.000 requests** nhưng mức áp lực khác nhau:
+Two tests both sending **6,000 requests** exert very different pressure:
 
-| Bài test | Tổng request | Thời lượng | Arrival rate bình quân mục tiêu |
+| Test | Total Requests | Duration | Target Average Arrival Rate |
 |---|---:|---:|---:|
-| A | 6.000 | 60 giây | 100 requests/giây |
-| B | 6.000 | 600 giây | 10 requests/giây |
-| C | 6.000 | 10 giây | 600 requests/giây |
+| A | 6,000 | 60 seconds | 100 requests/second |
+| B | 6,000 | 600 seconds | 10 requests/second |
+| C | 6,000 | 10 seconds | 600 requests/second |
 
-Bài C có thể làm cạn Tomcat workers, DB pool hoặc socket backlog, trong khi bài B rất nhẹ. **Số request chính xác không thay cho việc giới hạn RPS hoặc concurrency.**
+Test C may exhaust Tomcat workers, the DB pool, or socket backlog, whereas Test B is mild. **An exact total request count does not substitute for bounding RPS or concurrency.**
 
-Ngược lại, giới hạn RPS trong 2 phút chỉ tạo ra gần lượng request dự kiến nếu máy tạo tải theo kịp, không có dropped iterations và một iteration tương ứng đúng số request bạn tưởng. Các phép đo phải báo **thực tế đã gửi** và **thực tế đã nhận response**, không chỉ kịch bản cấu hình.
+Conversely, capping RPS for 2 minutes produces near the expected volume only if the load generator keeps up, drops no iterations, and each iteration issues the exact number of requests you assume. Reports must state **actually sent** and **actually completed responses**, not only configured scenario targets.
 
-## 7. Open workload và closed workload
+## 7. Open Workloads vs. Closed Workloads
 
-Hai mô hình phát tải:
+Two load-generation models:
 
-**Closed workload (số VU cố định):**
+**Closed workload (fixed VU count):**
 
 ~~~text
 VU1: request -- response -- think -- request
@@ -149,9 +149,9 @@ VU2: request ------ response -- request
 VU3: request -- response ---- think -- request
 ~~~
 
-Mỗi VU thường chờ request xong mới tiếp tục. Khi server chậm, VU bị kẹt và **request arrival rate tự giảm**. Mô hình này phù hợp mô phỏng số người dùng đồng thời và hành vi theo session.
+Each VU typically waits for a response before continuing. When the server slows down, VUs stall and the **request arrival rate drops automatically**. This model suits simulating a bounded number of concurrent users and session-based flows.
 
-**Open workload (arrival-rate định trước):**
+**Open workload (scheduled arrival rate):**
 
 ~~~text
 time:  0.00  0.01  0.02  0.03  0.04 s
@@ -159,63 +159,63 @@ send:   R1    R2    R3    R4    R5
 responses may finish later or overlap
 ~~~
 
-Rate scheduler cố phát request/iteration theo lịch bất kể request trước đã xong hay chưa; cần đủ VUs và năng lực máy tạo tải để giữ tốc độ. Đây là cách hữu ích khi muốn kiểm thử SLO ở một throughput mục tiêu.
+The rate scheduler attempts to launch requests/iterations on schedule regardless of whether previous requests have finished; it requires enough VUs and generator capacity to maintain the rate. This is useful for testing SLOs at a target throughput.
 
-**Cả hai đều cần giới hạn an toàn.** Open arrival-rate có thể khiến số in-flight tăng nhanh khi backend quá chậm. Cần cap `maxVUs`, test duration, thresholds và điều kiện abort ngoài công cụ khi có sự cố hệ thống.
+**Both require safety caps.** Open arrival-rate loads can drive in-flight counts up rapidly when the backend slows down. Set `maxVUs`, test duration, thresholds, and external abort conditions in case of system distress.
 
-## 8. Little's Law: liên hệ throughput và requests in-flight
+## 8. Little's Law: Relating Throughput and In-Flight Requests
 
-Trong một hệ thống ổn định tương đối, định luật Little:
+In a relatively stable system, Little's Law states:
 
 \[
 L \approx \lambda \times W
 \]
 
-Với:
+Where:
 
-- `L`: số công việc/request trung bình đang trong hệ thống đang xét.
-- `λ`: arrival/completion rate trung bình trong trạng thái ổn định.
-- `W`: thời gian trung bình mỗi request ở cùng ranh giới đo.
+- `L`: average number of jobs/requests inside the boundary under observation.
+- `λ`: average arrival/completion rate in steady state.
+- `W`: average residence time per request across the same measurement boundary.
 
-Ví dụ, với **400 requests/s** và latency trung bình **0,15 s**:
+For example, at **400 requests/s** and an average latency of **0.15 s**:
 
 \[
-L \approx 400 \times 0{,}15 = 60 \text{ requests}
+L \approx 400 \times 0.15 = 60 \text{ requests}
 \]
 
-Trung bình cần có khoảng 60 requests đang in-flight để duy trì rate đó trong điều kiện ổn định. Nếu latency tăng lên 0,5 s ở cùng 400 rps, concurrency trung bình có thể tăng tới khoảng 200 requests.
+On average, roughly 60 requests must be in-flight simultaneously to sustain that rate in steady state. If latency rises to 0.5 s at the same 400 rps, average concurrency climbs to around 200 requests.
 
-**Không dùng riêng p99 latency để thế vào công thức trung bình** rồi coi kết quả là chính xác; Little's Law nói về các giá trị trung bình trên cùng một ranh giới và trạng thái tương đối ổn định. Khi server overload, timeout hoặc traffic burst, phải xem thêm queue lengths và dropped requests.
+**Do not plug p99 latency directly into the mean formula** and treat the result as exact; Little's Law relates averages over the same boundary and steady-state conditions. Under server overload, timeouts, or traffic bursts, also inspect queue lengths and dropped requests.
 
-## 9. Khi giới hạn connection làm nghẽn rate
+## 9. When Connection Limits Throttle Request Rate
 
-Trong phép thử HTTP/1.1 không pipeline, giả sử có **50 TCP connections**, mỗi connection chỉ có tối đa một HTTP request in-flight trong lúc chờ response. Nếu service time trung bình 100 ms và không có think time:
+In a non-pipelined HTTP/1.1 test, suppose there are **50 TCP connections**, each carrying at most one in-flight HTTP request while awaiting a response. If average service time is 100 ms with zero think time:
 
 ~~~text
 50 connections × (1 / 0.1 s) ≈ 500 requests/s
 ~~~
 
-Đây là **ước lượng giới hạn throughput lý tưởng** theo thời gian chờ, không phải bảo đảm, vì còn network delay, client scheduling, server queues và connection management.
+This is an **idealized throughput ceiling** based on wait time, not a guarantee, because network delay, client scheduling, server queues, and connection management also apply.
 
-Nếu muốn đạt 1.000 requests/s ở cùng latency 100 ms, thường cần ít nhất khoảng 100 requests in-flight trung bình. Nhưng với HTTP/2 multiplexing, số **TCP connections** cần để có 100 in-flight có thể nhỏ hơn rất nhiều; giới hạn stream/concurrency và thực thi phía server vẫn tồn tại.
+To reach 1,000 requests/s at the same 100 ms latency, roughly 100 concurrent in-flight requests are needed on average. With HTTP/2 multiplexing, however, far fewer **TCP connections** are needed to hold 100 in-flight requests; stream/concurrency limits and server execution constraints still apply.
 
-Vì vậy **cố định 20 connections đồng thời và yêu cầu 2.000 requests/s** có thể không khả thi trong bài đo HTTP/1.1, dù Tomcat còn đủ CPU. Hãy kiểm tra sự tương thích giữa target rate, concurrency và latency.
+Therefore, **pinning 20 concurrent connections while demanding 2,000 requests/s** may be physically impossible in an HTTP/1.1 test even if Tomcat still has ample CPU. Verify compatibility among target rate, concurrency, and latency.
 
-## 10. Những giới hạn phía Tomcat Connector
+## 10. Tomcat Connector Limits
 
-Một HTTP/1.1 NIO Connector thường có các tham số cần phân biệt:
+An HTTP/1.1 NIO Connector typically exposes parameters that must be distinguished:
 
-| Tham số | Vai trò khái quát | Điều không nên hiểu nhầm |
+| Parameter | General Role | Common Misconception |
 |---|---|---|
-| `maxConnections` | Giới hạn số connections Tomcat chấp nhận/quản lý theo Connector | Không phải số HTTP requests hoàn tất/giây |
-| `maxThreads` | Giới hạn worker thread khi Connector dùng executor nội bộ | Có thể không hiệu lực như tưởng nếu dùng shared Executor |
-| `minSpareThreads` | Mức thread nhàn rỗi mong muốn theo cơ chế executor | Không phải số request tối thiểu được xử lý |
-| `acceptCount` | Độ dài hàng chờ TCP accept/backlog có tính OS-dependent | Không phải request queue vô hạn của servlet |
-| `connectionTimeout` | Thời gian chờ với connection theo connector/protocol | Không phải timeout toàn bộ controller/SQL |
-| `keepAliveTimeout` | Thời gian idle chờ request tiếp theo trên keep-alive connection | Không bằng request processing timeout |
-| `maxKeepAliveRequests` | Giới hạn số HTTP requests được phép dùng một keep-alive connection theo cấu hình | Không phải tổng số requests của bài tải |
+| `maxConnections` | Limit on connections accepted/managed by the Connector | Not completed HTTP requests per second |
+| `maxThreads` | Worker thread cap when the Connector uses its internal executor | May not take effect as expected if a shared Executor is configured |
+| `minSpareThreads` | Desired idle thread floor per executor behavior | Not minimum requests processed |
+| `acceptCount` | TCP accept/listen backlog length, OS-dependent | Not an unbounded servlet request queue |
+| `connectionTimeout` | Wait timeout on a connection per connector/protocol | Not a full controller/SQL timeout |
+| `keepAliveTimeout` | Idle wait for the next request on a keep-alive connection | Not equal to request processing timeout |
+| `maxKeepAliveRequests` | Limit on HTTP requests permitted per keep-alive connection | Not total requests in a load test |
 
-Một ví dụ cấu hình tham khảo:
+Reference configuration example:
 
 ~~~xml
 <Connector
@@ -230,13 +230,13 @@ Một ví dụ cấu hình tham khảo:
     maxKeepAliveRequests="100" />
 ~~~
 
-**Những số này chỉ là ví dụ lab, không phải tuning production đề xuất.** Giá trị có hiệu lực phụ thuộc Tomcat version, protocol handler, executor, giới hạn OS, cgroup và cả reverse proxy. Với HTTP/2, số streams và cách phân bổ workers cũng cần xem riêng.
+**These numbers are lab illustrations, not recommended production tuning.** Effective behavior depends on Tomcat version, protocol handler, executor, OS limits, cgroups, and reverse proxies. For HTTP/2, inspect stream limits and worker allocation separately.
 
-Thay đổi `maxConnections` hoặc `acceptCount` **không có nghĩa Tomcat sẽ tự xử lý nhanh hơn** khi bottleneck là SQL, CPU hay lock contention.
+Changing `maxConnections` or `acceptCount` **does not make Tomcat process requests faster** if the real bottleneck is SQL, CPU, or lock contention.
 
-## 11. Socket backlog và accept queue không phải application queue
+## 11. Socket Backlog and Accept Queue Are Not Application Queues
 
-Một connection mới trải qua các bước như:
+A new connection passes through stages such as:
 
 ~~~text
 TCP connection attempt
@@ -257,18 +257,18 @@ Executor worker / Servlet
 Application response
 ~~~
 
-Khi Tomcat/OS đã bão hòa:
+When Tomcat or the OS saturates:
 
-- Kết nối mới có thể bị từ chối, timeout hoặc chờ.
-- Reverse proxy có thể trả 502/503/504 tùy tình huống.
-- TCP backlog có thể bị giới hạn hoặc điều chỉnh bởi OS.
-- HTTP request trên keep-alive connections hiện hữu có hành vi khác connection mới.
+- New connections may be refused, time out, or stall.
+- A reverse proxy may return 502/503/504 depending on failure mode.
+- The TCP backlog may be capped or adjusted by OS settings.
+- HTTP requests on existing keep-alive connections behave differently from brand-new connections.
 
-**`acceptCount` liên quan socket backlog**, không phải một Redis-like queue lưu bền vững HTTP requests để Servlet xử lý sau. Không so sánh nó trực tiếp với số requests đến/giây mà bỏ qua keep-alive và OS constraints.
+**`acceptCount` relates to the socket backlog**, not a durable Redis-like queue storing HTTP requests for Servlets to process later. Do not compare it directly to requests/second while ignoring keep-alive and OS limits.
 
-## 12. MaxThreads và JDBC pool là hai giới hạn khác nhau
+## 12. MaxThreads and the JDBC Pool Are Separate Limits
 
-Giả sử Tomcat `maxThreads=200`, JDBC pool `maximumPoolSize=30`. Nếu 150 requests cùng chạy SQL chậm, nhiều worker sẽ đợi connection từ pool dù Tomcat còn 200 workers. Kịch bản:
+Suppose Tomcat has `maxThreads=200` and the JDBC pool has `maximumPoolSize=30`. If 150 requests run slow SQL concurrently, many workers wait for pool connections even though Tomcat has 200 workers. Scenario:
 
 ~~~text
 Tomcat active worker threads: 150
@@ -278,78 +278,78 @@ CPU utilization:            25%
 HTTP p99 latency:            high
 ~~~
 
-Tín hiệu này gợi ý database/pool bottleneck hơn là thiếu CPU hay thiếu Tomcat workers. Tăng `maxThreads` lên 400 có thể làm nhiều requests chờ JDBC hơn và kéo dài queueing.
+These signals point to a database/pool bottleneck rather than missing CPU or Tomcat workers. Raising `maxThreads` to 400 simply allows more requests to queue on JDBC and worsens contention.
 
-Khi test phải ghi lại các giới hạn phụ trợ:
+During tests, record auxiliary limits:
 
-- JDBC pool maximum connections và borrow timeout.
-- Database connection/CPU/locking capacities.
-- Outbound HTTP client max connections và timeouts.
-- Rate limiter và connection limits của reverse proxy.
-- JVM heap, CPU quota, GC và file descriptor limits.
+- JDBC pool maximum connections and borrow timeout.
+- Database connection, CPU, and locking capacities.
+- Outbound HTTP client max connections and timeouts.
+- Reverse proxy rate limiters and connection caps.
+- JVM heap, CPU quota, GC, and file descriptor limits.
 
-**Bài test tải Tomcat thực chất còn đo bottleneck của toàn request path**, trừ khi endpoint được thiết kế cô lập riêng Connector/Servlet.
+**A Tomcat load test inherently measures bottlenecks across the entire request path**, unless the endpoint is intentionally isolated to the Connector/Servlet.
 
-## 13. Chọn endpoint kiểm thử theo mục tiêu
+## 13. Choose Test Endpoints by Objective
 
-Không nên dùng một endpoint duy nhất cho mọi kết luận.
+Never draw all conclusions from a single endpoint.
 
-| Endpoint | Đặc trưng | Dùng để phân tích |
+| Endpoint | Characteristics | Analysis Purpose |
 |---|---|---|
-| `GET /health/fast` | Response nhỏ, không DB, không cache quá phức tạp | Baseline HTTP stack/Connector |
-| `GET /api/items/{id}` | Đọc DB/cache, JSON response | Workload đọc thực |
-| `POST /api/cart` | Session hoặc DB transaction | Write path, concurrency và consistency |
-| `GET /api/report` | CPU/DB nặng | Saturation và timeout |
-| `GET /static/app.js` | Static resource/cache | Network/cache/response sizes |
+| `GET /health/fast` | Tiny response, no DB, minimal caching | HTTP stack / Connector baseline |
+| `GET /api/items/{id}` | DB/cache read, JSON response | Realistic read workload |
+| `POST /api/cart` | Session or DB transaction | Write path, concurrency, and consistency |
+| `GET /api/report` | Heavy CPU/DB | Saturation and timeouts |
+| `GET /static/app.js` | Static resource/cache | Network, caching, and response sizes |
 | `GET /api/stream` | Long-held response | Active connections, streaming/backpressure |
 
-Một response **200 trên `/health` không chứng minh endpoint checkout đạt SLO**. Ngược lại, một endpoint DB chậm không chứng minh Tomcat Connector có lỗi.
+A **200 on `/health` does not prove checkout meets its SLO**. Conversely, a slow DB endpoint does not prove the Tomcat Connector is defective.
 
-Với request POST, cần sử dụng **test tenant/data**, cleanup và idempotency để tránh tạo bản ghi/thanh toán thật. Không chạy load test trực tiếp lên production order/payment mà không có phê duyệt và cô lập giao dịch.
+For POST requests, use **test tenants/data**, cleanup, and idempotency to avoid creating real orders or payments. Never load test production order/payment endpoints without authorization and transaction isolation.
 
-## 14. Kịch bản tải phải có workload contract
+## 14. Load Scenarios Need a Workload Contract
 
-Trước khi chạy, ghi một bảng “hợp đồng”:
+Before running, write a "contract" table:
 
-| Trường | Ví dụ lab | Tại sao cần |
+| Field | Lab Example | Why Needed |
 |---|---|---|
-| Environment | Staging riêng | Không ảnh hưởng user thật |
-| Target | `https://shop-staging.example.test` | Định danh hệ thống được phép |
-| Protocol | HTTP/1.1 qua TLS | Diễn giải đúng socket reuse |
-| Endpoint mix | 80% GET items, 20% GET details | Gần hành vi muốn kiểm tra |
-| Arrival target | 100 request/s | Offered load định lượng |
-| Concurrent connections target | Tối đa 50 HTTP/1.1 connections ở client | Không nhầm với VUs |
-| Duration | Warm-up 30s, đo 120s, cooldown 30s | Tách JIT/GC khởi đầu |
-| Latency SLO | p95 dưới 300ms | Tiêu chí pass/fail |
-| Error budget | HTTP 5xx dưới 0,1% | Ngưỡng chất lượng |
-| Abort condition | DB latency/CPU/memory vượt guardrail | An toàn cho staging |
-| Ownership | Đội chịu trách nhiệm duyệt test | Có người giám sát và dừng |
-| Data | Read-only test data | Giảm tác động phụ |
+| Environment | Isolated staging | Avoid affecting real users |
+| Target | `https://shop-staging.example.test` | Identifies authorized target system |
+| Protocol | HTTP/1.1 over TLS | Interprets socket reuse accurately |
+| Endpoint mix | 80% GET items, 20% GET details | Approximates intended workload |
+| Arrival target | 100 requests/s | Quantitative offered load |
+| Concurrent connections target | Max 50 HTTP/1.1 client connections | Avoid confusing with VUs |
+| Duration | 30s warm-up, 120s measure, 30s cooldown | Separates initial JIT/GC effects |
+| Latency SLO | p95 under 300ms | Pass/fail criterion |
+| Error budget | HTTP 5xx under 0.1% | Quality threshold |
+| Abort condition | DB latency/CPU/memory exceeds guardrail | Staging safety |
+| Ownership | Team responsible for test approval | Ensures monitoring and kill switch |
+| Data | Read-only test data | Minimizes side effects |
 
-Các số chỉ ví dụ, cần thay theo SLO/capacity của ứng dụng và hạ tầng. **Công cụ thử tải không phải tất cả đều điều khiển độc lập hai đại lượng “connections” và “RPS”**, nên phải chọn công cụ và verify achieved behavior trước khi tuyên bố chúng đã được kiểm soát.
+Values are illustrative; replace them with your application and infrastructure SLOs/capacities. **Not all load tools control "connections" and "RPS" independently**, so choose the right tool and verify achieved behavior before claiming both were controlled.
 
-## 15. Kiểm soát “tổng requests”, “in-flight” và “arrival rate”
+## 15. Controlling Total Requests, In-Flight Count, and Arrival Rate
 
-Ba mục tiêu khác nhau cần ba loại ràng buộc:
+Three different goals require three different constraints:
 
-1. **Tổng request cố định:** phát đúng `N` request logic, ví dụ 10.000, với concurrency cap; thời lượng phụ thuộc service speed.
-2. **Concurrency cố định:** duy trì `V` actors hoặc requests đang chờ; tổng request phụ thuộc duration/latency.
-3. **Arrival rate cố định:** cố gắng phát `R` iterations/s; concurrency tự thay đổi theo latency trong giới hạn VU/budget.
+1. **Fixed total requests:** Send exactly `N` logical requests, e.g. 10,000, with a concurrency cap; duration depends on service speed.
+2. **Fixed concurrency:** Maintain `V` actors or pending requests; total requests depend on duration/latency.
+3. **Fixed arrival rate:** Attempt to launch `R` iterations/s; concurrency fluctuates with latency within VU/budget caps.
 
-Nếu một iteration gọi **hai HTTP requests**, rate 100 iterations/s có thể tạo xấp xỉ 200 HTTP requests/s trước redirects/retries. Nếu công cụ tự follow redirect, một `GET` trong script có thể sinh nhiều HTTP requests trên wire.
+If one iteration makes **two HTTP requests**, 100 iterations/s generates roughly 200 HTTP requests/s before redirects/retries. If the tool auto-follows redirects, one `GET` in the script can produce multiple wire-level HTTP requests.
 
-Để đo một mục tiêu chính xác:
+To measure a single target accurately:
 
-- Một iteration phải phát **một HTTP request rõ ràng** nếu muốn rate iterations/s xấp xỉ HTTP requests/s.
-- Tắt redirect hoặc tính riêng redirects nếu không nằm trong hợp đồng.
-- Không retry tự động mà không báo mỗi attempt.
-- Ghi client request counters và server access log/request counters.
-- Theo dõi failed/dropped/scheduled-but-not-executed iterations.
-- Không hạ độ nghiêm của test chỉ vì client không theo kịp target.
+- Each iteration should issue **one explicit HTTP request** if you want iterations/s to approximate HTTP requests/s.
+- Disable redirects or account for redirects separately if outside the contract.
+- Disable silent automatic retries unless every attempt is reported.
+- Record client request counters alongside server access logs/request counters.
+- Track failed, dropped, and scheduled-but-unexecuted iterations.
+- Do not relax test rigor merely because the client fails to keep up with the target.
 
-## 16. Phân biệt ranh giới client, proxy và server khi báo số liệu
+## 16. Separate Client, Proxy, and Server Boundaries When Reporting Metrics
 
-Có thể cùng lúc thấy:
+At the same time, you might observe:
 
 ~~~text
 Load generator attempted:   12,000 iterations
@@ -361,19 +361,20 @@ Application 5xx responses:     80
 Proxy timeouts before Tomcat:  200
 ~~~
 
-Trong ví dụ giả lập, **không thể coi 12.000 iterations là 12.000 requests Tomcat xử lý thành công**. Phải giải thích nguồn chênh lệch, timeout ở từng tầng, redirects, connection errors và response codes.
+In this illustrative example, **12,000 iterations cannot be reported as 12,000 requests successfully handled by Tomcat**. Account for discrepancies, per-layer timeouts, redirects, connection errors, and response codes.
 
-Khi có CDN/cache/proxy:
+When a CDN/cache/proxy is in path:
 
-- Proxy có thể trả 304/429/503 mà không chạm Tomcat.
-- Cache có thể trả 200 không cần backend.
-- Backend retries có thể **tăng số request tới Tomcat** so với client requests.
-- Một lần request timeout ở proxy có thể vẫn chạy tiếp ở Servlet/DB nếu cancellation không propagated.
+- A proxy can return 304/429/503 without touching Tomcat.
+- A cache can return 200 without hitting the backend.
+- Backend retries can **increase requests reaching Tomcat** relative to client requests.
+- A request that timed out at the proxy may still keep running in the Servlet/DB if cancellation is not propagated.
 
-Do đó hãy thu thập timestamp, status và correlation ID an toàn, ghi rõ **cùng cửa sổ thời gian và cùng endpoint mix** khi đối chiếu.
-## 17. k6: giới hạn số virtual users trong closed workload
+Therefore, collect timestamps, status codes, and safe correlation IDs, ensuring **identical time windows and endpoint mixes** when reconciling counts.
 
-k6 là công cụ scripting load testing; một bài đơn giản có thể giữ số VUs cố định:
+## 17. k6: Bounding Virtual Users in a Closed Workload
+
+k6 is a scriptable load testing tool; a simple test can hold VUs constant:
 
 ~~~javascript
 import http from 'k6/http';
@@ -406,20 +407,20 @@ export default function () {
 }
 ~~~
 
-Ví dụ này giới hạn **20 VUs**, không phải “chính xác 20 TCP connections” hoặc “20 requests/s”:
+This example caps **20 VUs**, not "exactly 20 TCP connections" or "20 requests/s":
 
-- Sau khi request hoàn tất, mỗi VU nghỉ 1 giây.
-- Khi response chậm, tổng số iterations/s giảm.
-- Request có thể tái sử dụng connections.
-- `http_req_duration` đo phần thời gian HTTP request theo metric k6, không phải toàn bộ iteration gồm `sleep`.
-- Redirects bị tắt để một `http.get` không tự tạo chuỗi GET mới.
-- `TARGET_URL` chỉ được thay bằng endpoint bạn có quyền kiểm thử.
+- After each request completes, each VU sleeps 1 second.
+- When responses slow down, total iterations/s drops.
+- Requests may reuse connections.
+- `http_req_duration` measures the HTTP request phase per k6's metric definition, not the full iteration including `sleep`.
+- Redirects are disabled so one `http.get` does not trigger extra GET chains.
+- Replace `TARGET_URL` only with an endpoint you are authorized to test.
 
-Nếu muốn kiểm thử session login/cookie, cần mô hình dữ liệu/luồng riêng, không dùng endpoint health rồi kết luận về workload thật.
+To test login/session/cookie flows, build a dedicated data/flow model rather than extrapolating from a health endpoint.
 
-## 18. k6: đặt tốc độ request với constant-arrival-rate
+## 18. k6: Setting Request Rate with `constant-arrival-rate`
 
-Khi mục tiêu là **100 HTTP requests/giây** với endpoint đơn giản một request/iteration, dùng một arrival-rate executor:
+When the goal is **100 HTTP requests/second** on a simple one-request-per-iteration endpoint, use an arrival-rate executor:
 
 ~~~javascript
 import http from 'k6/http';
@@ -460,201 +461,201 @@ export default function () {
 }
 ~~~
 
-**Hiểu chính xác từng giới hạn:**
+**Understand each bound precisely:**
 
-- `rate=100` và `timeUnit=1s` có nghĩa k6 **cố khởi tạo 100 iterations mỗi giây**. Với một request/iteration, đây là mục tiêu khoảng 100 HTTP requests/s.
-- `preAllocatedVUs=30` cấp VUs ban đầu; `maxVUs=100` đặt **giới hạn số VUs có thể được dùng**, không phải giới hạn TCP sockets.
-- Nếu server chậm hoặc VUs không đủ, có thể xuất hiện `dropped_iterations`; actual request count sẽ thấp mục tiêu.
-- Nếu client CPU/FD/network quá tải, arrival scheduler cũng không thể phát chính xác theo lịch.
-- Check 200 giúp phát hiện lỗi nghiệp vụ ngay cả khi HTTP failures metric còn thấp.
-- `abortOnFail` và threshold chỉ dựa trên metric client; **vẫn cần giám sát guardrails của hệ thống** như DB health, heap và memory.
-- Một GET có thể trả 304/redirect tùy app; ví dụ cố định yêu cầu 200 theo hợp đồng endpoint lab.
+- `rate=100` and `timeUnit=1s` instructs k6 to **attempt starting 100 iterations per second**. With one request per iteration, the target is roughly 100 HTTP requests/s.
+- `preAllocatedVUs=30` allocates initial VUs; `maxVUs=100` caps **the maximum VUs usable**, not TCP sockets.
+- If the server slows down or VUs run out, `dropped_iterations` occurs; actual request count falls below target.
+- If client CPU, file descriptors, or network saturate, the arrival scheduler cannot keep pace either.
+- Checking 200 catches business/routing errors even when HTTP transport failures remain low.
+- `abortOnFail` and thresholds evaluate only client-side metrics; **still monitor system guardrails** like DB health, heap, and memory.
+- A GET might return 304 or a redirect depending on the app; this example strictly expects 200 per the lab endpoint contract.
 
-Script này **không đồng thời giới hạn đúng 50 TCP connections**. Để kiểm soát cả connection count và request rate của một endpoint HTTP/1.1, xem công cụ ở phần wrk2 hoặc điều khiển connection pool của client và đo kết quả.
+This script **does not simultaneously cap open TCP connections at 50**. To control both connection count and request rate on an HTTP/1.1 endpoint, see wrk2 below or manage the client's connection pool and measure directly.
 
-## 19. Chạy k6 an toàn và đọc các metric cần thiết
+## 19. Running k6 Safely and Reading Key Metrics
 
-Chạy chỉ trên staging/lab:
+Run only against staging/lab:
 
 ~~~bash
 TARGET_URL=http://127.0.0.1:8080 k6 run fixed-rate.js
 ~~~
 
-Tên script `fixed-rate.js` là file của lab riêng, không phải file mà bài học hiện tại yêu cầu tạo. Trên Windows PowerShell, việc đặt environment variable trước lệnh khác bash; dùng cú pháp shell tương ứng.
+The filename `fixed-rate.js` refers to a separate lab file, not a file created by this lesson. On Windows PowerShell, setting environment variables before a command differs from bash; use the corresponding shell syntax.
 
-Các metric nên ghi:
+Metrics to record:
 
-| Metric k6 | Ý nghĩa và cách diễn giải |
+| k6 Metric | Meaning and Interpretation |
 |---|---|
-| `http_reqs` | Tổng số HTTP requests được phát theo k6 |
-| `http_req_duration` | Duration metric request HTTP; xem avg/p95/p99 |
-| `http_req_failed` | Tỷ lệ request không thành công theo response callback/expected statuses |
-| `iterations` | Số vòng script hoàn thành |
-| `dropped_iterations` | Iterations không thể bắt đầu đúng lịch/capacity |
-| `vus`/`vus_max` | Virtual users, không phải socket count |
-| `http_req_connecting` | Thời gian thiết lập TCP connection khi cần |
-| `http_req_tls_handshaking` | Chi phí TLS handshake theo metric |
-| `data_received`/`data_sent` | Lượng byte nhận/gửi từ phía client |
-| `checks` | Kết quả assertions theo logic app |
+| `http_reqs` | Total HTTP requests sent per k6 |
+| `http_req_duration` | HTTP request duration metric; inspect avg/p95/p99 |
+| `http_req_failed` | Fraction of failed requests per response callback/expected statuses |
+| `iterations` | Script iterations completed |
+| `dropped_iterations` | Iterations that could not start on schedule due to capacity |
+| `vus`/`vus_max` | Virtual users, not socket count |
+| `http_req_connecting` | Time spent establishing TCP connections when needed |
+| `http_req_tls_handshaking` | Measured TLS handshake cost |
+| `data_received`/`data_sent` | Bytes received/sent from the client perspective |
+| `checks` | Application-logic assertion outcomes |
 
-**Không lấy `iterations/s` làm RPS nếu trong mỗi iteration có nhiều HTTP calls**. Không dùng `vus_max` làm bằng chứng thực tế đã dùng từng ấy socket. Cần so sánh request counters giữa k6 và Tomcat/access logs.
+**Do not treat `iterations/s` as RPS if each iteration issues multiple HTTP calls.** Do not use `vus_max` as proof of how many sockets were opened. Reconcile request counts between k6 and Tomcat access logs.
 
-Với test rate ổn định, `dropped_iterations > 0` là dấu hiệu **tốc độ mong muốn đã không được phát đầy đủ**, dù số response hoàn tất trông vẫn tốt.
+In steady-rate tests, `dropped_iterations > 0` signals that **the intended rate was not fully generated**, even if completed responses look clean.
 
-## 20. k6: số kết nối được tái sử dụng như thế nào?
+## 20. k6: How Are Connections Reused?
 
-k6 có các tùy chọn ảnh hưởng connection reuse, nhưng chúng không biến VU thành socket quota chính xác:
+k6 has options affecting connection reuse, though they do not turn VUs into exact socket quotas:
 
-- **Mặc định:** client có thể dùng HTTP keep-alive/reuse tùy transport và target.
-- **`noConnectionReuse`**: khi bật, công cụ hạn chế việc tái sử dụng TCP connections giữa HTTP requests theo cách được k6 hỗ trợ, khiến nhiều handshake hơn.
-- **`noVUConnectionReuse`**: ảnh hưởng reuse giữa các iteration của một VU theo hành vi của phiên bản k6.
+- **Default:** The client can reuse HTTP keep-alive connections depending on transport and target.
+- **`noConnectionReuse`:** When enabled, restricts reusing TCP connections across HTTP requests as supported by k6, increasing handshakes.
+- **`noVUConnectionReuse`:** Affects reuse across iterations of a single VU per your k6 version's behavior.
 
-Các tùy chọn và semantics chi tiết cần kiểm tra trên **đúng phiên bản k6** dùng trong lab. Đừng bật `noConnectionReuse` chỉ để gây thêm connection churn khi câu hỏi là throughput của ứng dụng với keep-alive thực tế.
+Verify exact option semantics against the **exact k6 version** in your lab. Do not enable `noConnectionReuse` just to force connection churn when your goal is measuring throughput under realistic keep-alive traffic.
 
-Nếu cần kiểm chứng:
+To verify:
 
-1. Kiểm tra protocol qua client/debug/ingress metrics.
-2. Quan sát số TCP established connections ở phía load generator.
-3. Quan sát connection count thực tế của Tomcat Connector.
-4. So sánh `http_req_connecting` và `http_req_tls_handshaking`.
-5. Kiểm tra proxy backend pool có thay đổi không.
+1. Check negotiated protocol via client, debug, or ingress metrics.
+2. Observe established TCP connections on the load generator.
+3. Observe actual connection counts on the Tomcat Connector.
+4. Compare `http_req_connecting` and `http_req_tls_handshaking`.
+5. Check whether the proxy backend pool changes.
 
-Kết luận phải nói rõ **mục tiêu kiểm thử là connection reuse thật trong production hay worst-case new-connection churn**.
+Conclusions must state whether the test targeted **realistic production connection reuse or worst-case new-connection churn**.
 
-## 21. wrk2: đặt đồng thời số HTTP/1.1 connections và target RPS
+## 21. wrk2: Controlling HTTP/1.1 Connections and Target RPS Simultaneously
 
-Một công cụ có khả năng điều chỉnh **cả số connections phía client và tốc độ phát requests** là **wrk2**, biến thể có rate limiter của wrk. Trên một bản cài hỗ trợ flag `-R`, ví dụ:
+A tool capable of controlling **both client connections and request rate** is **wrk2**, the rate-limited variant of wrk. On a build supporting `-R`, for example:
 
 ~~~bash
 wrk -t2 -c50 -d120s -R100 --latency \
   http://127.0.0.1:8080/health/fast
 ~~~
 
-**Lưu ý quan trọng:** binary thường có tên `wrk` ngay cả khi được build từ **wrk2**. `wrk` nguyên bản **không hỗ trợ `-R`**; trước khi chạy cần kiểm tra `wrk --help` và xác định đây đúng bản wrk2.
+**Important note:** The binary is often named `wrk` even when built from **wrk2**. Upstream `wrk` **does not support `-R`**; check `wrk --help` before running to confirm you are running wrk2.
 
-Ý nghĩa:
+Flags:
 
-- `-t2`: hai client threads tạo tải.
-- `-c50`: mục tiêu duy trì tới 50 HTTP client connections theo khả năng wrk2.
-- `-d120s`: chạy khoảng 120 giây.
-- `-R100`: target rate 100 requests/second của wrk2.
-- `--latency`: hiển thị thống kê độ trễ khi công cụ hỗ trợ.
+- `-t2`: Two client load-generating threads.
+- `-c50`: Targets maintaining up to 50 HTTP client connections per wrk2 behavior.
+- `-d120s`: Runs for approximately 120 seconds.
+- `-R100`: wrk2 target rate of 100 requests/second.
+- `--latency`: Prints latency distribution statistics when supported.
 
-**Đừng báo “đã giữ đúng 50 established sockets trong toàn bộ 120 giây” chỉ từ flag `-c50`**. Connection errors, keep-alive/server close, warm-up và proxy pooling có thể khiến actual open sockets khác. Cần đo client/server counters.
+**Do not claim "maintained exactly 50 established sockets for all 120 seconds" solely from `-c50`.** Connection errors, keep-alive/server closes, warm-up, and proxy pooling can change actual open sockets. Measure client and server counters directly.
 
-wrk2 hữu ích cho các endpoint HTTP/1.1 tương đối đơn giản và rate-limited testing. Với kịch bản login, nhiều URL, browser behavior, HTTP/2 hoặc cookies phức tạp, hãy chọn công cụ hỗ trợ protocol/workload đó và đo connection count thực tế thay vì ép kết luận từ flag CLI.
+wrk2 works well for relatively simple HTTP/1.1 endpoints and rate-limited tests. For logins, multi-step journeys, browser behavior, HTTP/2, or complex cookies, pick a tool supporting those protocols/workloads and measure real connection counts instead of inferring from CLI flags.
 
-## 22. wrk2 và vấn đề coordinated omission
+## 22. wrk2 and Coordinated Omission
 
-Một lỗi phổ biến trong benchmark là **coordinated omission**: khi server chậm, client chờ request trước hoàn tất nên không gửi các request lẽ ra đã xảy ra trong lúc server nghẽn. Nếu công cụ chỉ tính các request đã phát/hoàn thành, latency có thể trông đẹp giả tạo.
+A classic benchmarking flaw is **coordinated omission**: when the server stalls, closed-loop clients wait for the in-flight request to finish and fail to send requests that would have arrived during the stall. If the tool averages only requests actually sent/completed, latency appears artificially good.
 
-Ví dụ:
+Example:
 
 ~~~text
-Tải dự kiến: mỗi 10 ms có một request
+Expected load: one request every 10 ms
 Server pause: 500 ms
 
 Closed-loop generator:
-  request A bị kẹt 500 ms
-  các request “đáng ra” trong khoảng đó không được phát
+  request A stalls 500 ms
+  requests "due" during that window are never sent
 
 Open-loop scheduled load:
-  các arrivals vẫn được lên lịch trong giới hạn công cụ
-  backlog/latency xấu được quan sát rõ hơn
+  arrivals remain scheduled within tool limits
+  backlog and bad tail latency are exposed clearly
 ~~~
 
-wrk2 được thiết kế có cơ chế thống kê/hiệu chỉnh latency gắn với target rate để giảm bias coordinated omission. Tuy vậy, kết quả còn phụ thuộc **khả năng generator theo kịp rate**, network và phiên bản công cụ.
+wrk2 includes statistical latency correction tied to the target rate to reduce coordinated omission bias. Even so, results depend on **the generator's ability to keep pace**, the network, and the tool build.
 
-Khi báo cáo:
+When reporting:
 
-- Phân biệt latency đo trực tiếp và latency hiệu chỉnh/theo lịch nếu công cụ cung cấp.
-- Trình bày target RPS, achieved RPS và số timeout/errors.
-- Ghi rõ công cụ, version, flags và protocol.
-- Không so sánh p99 của hai công cụ với định nghĩa latency khác nhau mà không chú thích.
+- Distinguish directly measured latency from scheduled/corrected latency if the tool reports both.
+- Present target RPS, achieved RPS, and timeouts/errors.
+- Record tool, version, flags, and protocol.
+- Never compare p99 numbers from two tools with different latency definitions without annotation.
 
-## 23. Công cụ đặt tổng request: ví dụ hey
+## 23. Fixed Total Requests: Example with `hey`
 
-Nếu mục tiêu chính là gửi **N requests** với một mức concurrency giới hạn, `hey` là công cụ phù hợp cho HTTP load test đơn giản:
+If the primary goal is sending **N requests** at bounded concurrency, `hey` works well for simple HTTP load tests:
 
 ~~~bash
 hey -n 1000 -c 20 \
   http://127.0.0.1:8080/health/fast
 ~~~
 
-Ý nghĩa:
+Flags:
 
-- `-n 1000`: tổng số requests công cụ **cố gửi**.
-- `-c 20`: số workers/concurrency được cấu hình.
-- Kết quả thời lượng và RPS phụ thuộc latency/hiệu năng, không bị khóa ở một target RPS.
-- Không coi `-c 20` là bằng chứng chính xác có 20 TCP connections đang mở ở mọi thời điểm.
-- Cần kiểm tra kết quả thực tế, số errors và behavior của bản hey được sử dụng.
+- `-n 1000`: Total requests the tool **attempts to send**.
+- `-c 20`: Configured worker/concurrency level.
+- Actual duration and RPS depend on latency and performance, not locked to a target RPS.
+- Do not treat `-c 20` as proof of exactly 20 open TCP connections at every moment.
+- Inspect actual results, errors, and behavior of the installed `hey` version.
 
-Để kiểm thử giới hạn request totals, đây là bài hữu ích; để kiểm thử **target RPS cố định** hoặc **kết nối ở một mức xác định**, phải dùng điều khiển bổ sung/công cụ khác.
+This test is useful for verifying fixed request totals; to test a **fixed target RPS** or **exact connection count**, use additional controls or another tool.
 
-Không nhầm `-n` là số user sessions. Một user có thể thực hiện nhiều requests, và một request có thể qua nhiều proxies.
+Never confuse `-n` with user sessions. One user may issue many requests, and one request may traverse multiple proxies.
 
-## 24. ApacheBench và JMeter: vẫn dùng được nhưng phải hiểu hạn chế
+## 24. ApacheBench and JMeter: Useful When Limitations Are Understood
 
-**ApacheBench (`ab`)** thường có tham số `-n` total requests, `-c` concurrent requests và `-k` keep-alive:
+**ApacheBench (`ab`)** typically uses `-n` total requests, `-c` concurrent requests, and `-k` keep-alive:
 
 ~~~bash
 ab -n 1000 -c 20 -k \
   http://127.0.0.1:8080/health/fast
 ~~~
 
-Đây là lab HTTP đơn giản, không phải lựa chọn tốt nhất cho mọi TLS/HTTP2/user-journey test. `-c 20` giới hạn outstanding requests trong mô hình tool, không điều khiển một RPS cố định; việc bật `-k` thay đổi connection reuse.
+This is a basic HTTP lab tool, not ideal for all TLS, HTTP/2, or user-journey tests. `-c 20` caps outstanding requests in the tool's loop rather than enforcing a fixed RPS; enabling `-k` changes connection reuse.
 
-**Apache JMeter** phù hợp với nhiều bước HTTP, login, cookies và CSV test data. Tuy nhiên:
+**Apache JMeter** suits multi-step HTTP workflows, logins, cookies, and CSV test data. However:
 
-- Số threads/users không bằng số TCP sockets.
-- Throughput timer hoặc arrivals phải được cấu hình/hiệu chuẩn phù hợp.
-- Assertions và listeners nặng có thể làm chậm generator.
-- Chạy non-GUI/distributed khi cần theo hướng dẫn của công cụ và theo năng lực hạ tầng.
-- Không đặt GUI listeners lưu full response bodies cho hàng triệu requests.
+- Thread/user count does not equal TCP socket count.
+- Throughput timers or arrival thread groups must be configured and calibrated properly.
+- Heavy assertions and GUI listeners can throttle the generator.
+- Run non-GUI or distributed mode when needed per tool guidelines and infrastructure capacity.
+- Never leave GUI listeners storing full response bodies across millions of requests.
 
-Chọn công cụ theo yêu cầu thí nghiệm thay vì mặc định “tool có nhiều VUs” thì mô phỏng được kết nối và request rate chính xác.
+Choose tools to match experimental requirements rather than assuming "a tool with many VUs" automatically simulates exact connections and request rates.
 
-## 25. Khi muốn thử new-connection churn
+## 25. When Testing New-Connection Churn
 
-Một số sự cố chỉ xảy ra khi khách hàng **liên tục tạo kết nối mới**:
+Some failures occur only when clients **repeatedly open new connections**:
 
-- TCP handshake/TLS handshake CPU tăng.
-- File descriptor/sockets bị cạn.
-- Reverse proxy connection pool không tái sử dụng.
-- Accept queue và connection timeouts tăng.
-- NAT/firewall state exhaustion ở tầng hạ tầng.
+- Rising TCP/TLS handshake CPU cost.
+- File descriptor or ephemeral socket exhaustion.
+- Reverse proxy connection pool failing to reuse sockets.
+- Growing accept queues and connection timeouts.
+- NAT/firewall state table exhaustion at the network layer.
 
-Vì vậy đôi khi cần hai bài đối chứng:
+Two contrasting tests are sometimes needed:
 
-| Bài | Reuse | Mục tiêu |
+| Test | Reuse | Goal |
 |---|---|---|
-| Keep-alive thực tế | Reuse nhiều requests/connection | Throughput/latency của traffic bình thường |
-| Connection churn | Tạo nhiều connections mới có kiểm soát | Accept/TLS/fd limits và failure behavior |
+| Realistic keep-alive | Reuses connections across many requests | Throughput/latency of normal traffic |
+| Connection churn | Opens new connections at a controlled rate | Accept, TLS, and FD limits and failure behavior |
 
-**Không làm bài churn có tốc độ cao trên production.** Chỉ chạy staging cô lập, giới hạn số requests, tốc độ tạo kết nối, thời gian và quan sát FD/CPU/TLS. Nếu client có HTTP/2, hãy xác minh nó có đang multiplex hay không trước khi diễn giải “new connection per request”.
+**Do not run high-rate connection churn on production.** Run only in isolated staging with capped request totals, connection creation rates, and duration while monitoring FDs, CPU, and TLS. If the client supports HTTP/2, verify whether it is multiplexing before interpreting results as "new connection per request."
 
-Không dùng scripts tự mở hàng chục nghìn socket vô thời hạn; mục tiêu ở đây là **đo lường và an toàn**, không phải làm cạn tài nguyên.
+Never write scripts opening tens of thousands of sockets indefinitely; the goal here is **measurement and safety**, not resource exhaustion.
 
-## 26. Ma trận thử nghiệm để tách connection limit và rate limit
+## 26. Test Matrix to Separate Connection Limits from Rate Limits
 
-Một ma trận staging ví dụ cho endpoint GET ngắn:
+Example staging matrix for a short GET endpoint:
 
-| Case | Connections phía client (HTTP/1.1) | Target RPS | Duration | Câu hỏi |
+| Case | Client Connections (HTTP/1.1) | Target RPS | Duration | Question |
 |---|---:|---:|---:|---|
-| A | 10 | 50 | 120s | Baseline thấp |
-| B | 10 | 200 | 120s | 10 connections có đủ khi latency tăng? |
-| C | 50 | 200 | 120s | Tăng connections có giải phóng bottleneck không? |
-| D | 50 | 500 | 120s | Ở rate cao, client/server có theo kịp? |
-| E | 100 | 500 | 120s | So sánh với D để tách bottleneck |
-| F | 100 | 800 | 120s | Tìm knee point trước overload |
+| A | 10 | 50 | 120s | Low baseline |
+| B | 10 | 200 | 120s | Are 10 connections enough as latency rises? |
+| C | 50 | 200 | 120s | Does increasing connections relieve the bottleneck? |
+| D | 50 | 500 | 120s | At higher rate, do client and server keep up? |
+| E | 100 | 500 | 120s | Compare against D to isolate the bottleneck |
+| F | 100 | 800 | 120s | Locate the knee point before overload |
 
-Các giá trị chỉ được dùng **nếu staging đã cho phép ngân sách này** và có guardrails. Với HTTP/2, mô hình bảng cần thay connection/stream concurrency semantics; không dùng cùng nhãn “50 connections” để so sánh hai protocol mà không giải thích.
+Use these numbers **only if staging authorizes this budget** with guardrails. For HTTP/2, replace connection semantics in the table with connection/stream concurrency semantics; never compare two protocols under a shared "50 connections" label without explanation.
 
-Giữ nguyên workload, response size, DB state, cache conditions và server resources giữa cases. Dùng thứ tự thử có cooldown; nếu hệ thống vẫn đang GC hoặc cache warm-up từ case trước, kết quả có thể nhiễu.
+Keep workload, response size, DB state, cache conditions, and server resources constant across cases. Include cooldown between runs; lingering GC or warm caches from an earlier case can skew results.
 
-## 27. Baseline, warm-up, steady-state và cooldown
+## 27. Baseline, Warm-Up, Steady-State, and Cooldown
 
-Một lượt kiểm thử nên tách:
+A test run should separate phases:
 
 ~~~text
 0–30 s:       Warm-up, JIT/class loading/caches
@@ -662,50 +663,50 @@ Một lượt kiểm thử nên tách:
 150–180 s:    Cooldown / no new load
 ~~~
 
-Đây là ví dụ thời lượng, không phải chuẩn bắt buộc. Với các phép thử ngắn như 120 giây, có thể chạy warm-up riêng rồi mới chạy steady-state bằng một command khác, bảo đảm cùng initial conditions.
+These durations are illustrative, not mandatory standards. For short 120-second tests, you can run warm-up separately before running the steady-state measurement command under identical initial conditions.
 
-Cần tránh:
+Avoid:
 
-- Đo lẫn cold-start JIT spike với steady-state latency khi không có chủ đích.
-- Bỏ qua GC pauses vì run quá ngắn.
-- Thử case tiếp theo ngay sau khi DB pool/queue chưa phục hồi.
-- So sánh dữ liệu khi tỷ lệ cache hit khác nhau.
-- Để background cron/job chạy trùng chỉ một case.
-- Không làm sạch test data và tạo ảnh hưởng tích lũy.
+- Mixing cold-start JIT spikes into steady-state latency unintentionally.
+- Missing GC pauses because runs are too short.
+- Starting the next case before DB pools and queues recover.
+- Comparing runs with different cache hit ratios.
+- Letting background cron jobs overlap only one test case.
+- Failing to clean test data, causing cumulative distortion.
 
-Nếu mục tiêu là **cold-start under load**, phải ghi đó là một thí nghiệm khác với steady-state capacity.
+If your goal is **cold-start under load**, document it as a distinct experiment from steady-state capacity.
 
-## 28. Giới hạn an toàn trước khi bấm chạy
+## 28. Safety Guardrails Before Pressing Run
 
-Kiểm thử tải phải có một **load budget** được cấp phép:
+Every load test needs an authorized **load budget**:
 
-1. Xác định máy/namespace staging, đích IP/hostname và đường mạng.
-2. Nhận xác nhận từ chủ sở hữu ứng dụng, database và platform nếu dùng tài nguyên chung.
-3. Đặt giới hạn **target RPS, VUs/connections, duration và retries**.
-4. Có cách dừng công cụ ngay và có người chịu trách nhiệm trực.
-5. Chọn data set không chứa PII, không gửi emails/SMS/thanh toán thật.
-6. Giới hạn endpoint POST và chuẩn bị cleanup/idempotency.
-7. Giám sát CPU quota/throttling, RSS/cgroup memory, GC, DB pool wait, 5xx.
-8. Theo dõi generator CPU/FD/network để biết khi công cụ trở thành bottleneck.
-9. Không mở JMX/Manager/Tomcat debug ports ra mạng công khai.
-10. Nếu thấy lỗi tăng vượt ngưỡng hoặc dependency chung suy giảm, dừng và phục hồi.
+1. Identify the staging host/namespace, target IP/hostname, and network path.
+2. Obtain approval from application, database, and platform owners if infrastructure is shared.
+3. Cap **target RPS, VUs/connections, duration, and retries**.
+4. Have an immediate stop mechanism and an on-call owner watching.
+5. Use non-PII datasets that never trigger real emails, SMS, or payments.
+6. Restrict POST endpoints and prepare cleanup/idempotency.
+7. Monitor CPU quota/throttling, RSS/cgroup memory, GC, DB pool wait, and 5xx rates.
+8. Monitor generator CPU, FDs, and network to detect when the client becomes the bottleneck.
+9. Never expose JMX, Manager, or Tomcat debug ports publicly.
+10. Abort and recover immediately if errors exceed thresholds or shared dependencies degrade.
 
-Một mức guardrail minh họa: dừng thử khi DB pool wait liên tục tăng, Tomcat 5xx tăng hoặc hệ thống staging tác động shared infrastructure. **Ngưỡng số cụ thể phải được xác nhận theo SLO của tổ chức**, không sao chép từ bài học vào production.
+An illustrative guardrail: abort if DB pool wait rises continuously, Tomcat 5xx climbs, or staging impacts shared infrastructure. **Exact numeric thresholds must come from your organization's SLOs**, not copied blindly from this lesson into production.
 
-## 29. Phân biệt client capacity và Tomcat capacity
+## 29. Separating Client Capacity from Tomcat Capacity
 
-Máy tạo tải cũng có giới hạn:
+Load generators have limits too:
 
-- CPU cần cho TLS/HTTP encoding và JS scripting.
-- TCP sockets, ephemeral ports và file descriptors.
-- Network bandwidth/packet loss.
-- Garbage collection của chính tool runtime.
-- DNS lookup hoặc proxy settings.
+- CPU for TLS/HTTP encoding and JS scripting.
+- TCP sockets, ephemeral ports, and file descriptors.
+- Network bandwidth and packet loss.
+- Garbage collection inside the tool runtime itself.
+- DNS resolution or proxy settings.
 - OS scheduler/timer resolution.
-- Thời gian ghi CSV/log/file hoặc GUI listeners.
-- Limit của load generator container.
+- Overhead from writing CSV/logs or running GUI listeners.
+- Container limits on the load generator.
 
-Dấu hiệu **client không theo kịp**:
+Signs **the client cannot keep up**:
 
 ~~~text
 Target rate:           500 rps
@@ -716,9 +717,9 @@ Tomcat busy threads:   low
 DB pool:               mostly idle
 ~~~
 
-Khi đó không được kết luận “Tomcat chỉ xử lý tối đa 310 RPS”. Tăng năng lực generator, giảm overhead script hoặc dùng distributed generators trong giới hạn được phê duyệt, rồi **đo lại thực tế**.
+In this state, do not conclude "Tomcat maxes out at 310 RPS." Scale the generator, reduce script overhead, or use distributed generators within approved limits, then **remeasure**.
 
-Dấu hiệu **Tomcat/backend bão hòa** khác:
+Signs **Tomcat/backend is saturated** look different:
 
 ~~~text
 Target offered rate:   500 rps
@@ -729,22 +730,22 @@ DB waits:              rising
 5xx/timeouts:          increasing
 ~~~
 
-Trong trường hợp này cần phân tích application/DB/Connector, không chỉ tăng năng lực load generator.
+Here, analyze the application, DB, and Connector rather than just scaling the load generator.
 
-## 30. Tác động của HTTPS và HTTP protocol lên kết quả
+## 30. Impact of HTTPS and HTTP Protocol on Results
 
-Một bài test HTTPS khác HTTP trực tiếp ở:
+An HTTPS test differs from plain direct HTTP in:
 
-- TLS handshake và session resumption.
-- Certificate validation và hostname/SNI.
-- ALPN negotiation cho HTTP/2.
-- Cipher/provider/JDK và CPU overhead.
-- Sự khác biệt request routing qua proxy.
-- Keep-alive và idle timeouts.
-- HTTP/2 concurrent streams và flow control.
-- Header compression và payload compression.
+- TLS handshakes and session resumption.
+- Certificate validation and hostname/SNI checks.
+- ALPN negotiation for HTTP/2.
+- Cipher/provider/JDK choices and CPU overhead.
+- Proxy routing differences.
+- Keep-alive and idle timeouts.
+- HTTP/2 concurrent streams and flow control.
+- Header compression and payload compression.
 
-Nên ghi:
+Document explicitly:
 
 ~~~text
 Client -> ingress:    HTTPS, HTTP/2
@@ -754,43 +755,44 @@ Hostname / SNI:       shop-staging.example.test
 Response compression: enabled
 ~~~
 
-Chỉ khi so sánh đồng nhất protocol/path mới có thể kết luận tuning thực sự có tác dụng. **Đừng dùng `curl -k` hoặc tắt certificate verification để làm benchmark “thành công” nếu điều đó che lỗi TLS config**.
+Only when comparing identical protocols and paths can you conclude that a tuning change actually worked. **Never use `curl -k` or disable certificate verification to make a benchmark "pass" if it hides a TLS configuration bug.**
 
-## 31. Giới hạn redirect, retry và caching để kiểm soát số request
+## 31. Controlling Redirects, Retries, and Caching to Bound Request Counts
 
-Các nguồn làm tổng request lệch kế hoạch:
+Common causes of request count drift:
 
-- HTTP 301/302/307/308 redirect từ HTTP sang HTTPS hoặc login.
-- Reverse proxy retry upstream theo status/timeout.
-- HTTP client tự retry connection resets/timeouts.
-- Browser tải thêm CSS, JS, images, favicon.
-- App gọi thêm resource/redirect theo workflow.
-- CDN trả cache hit mà không gửi tới Tomcat.
-- Retry từ application JS hoặc load test script.
+- HTTP 301/302/307/308 redirects from HTTP to HTTPS or login.
+- Reverse proxy upstream retries on status/timeout.
+- HTTP clients automatically retrying connection resets/timeouts.
+- Browsers loading extra CSS, JS, images, and favicon assets.
+- Applications issuing extra redirects or calls per workflow.
+- CDNs serving cache hits without reaching Tomcat.
+- Retries inside application JS or load scripts.
 
-Kịch bản đơn giản muốn **1 iteration = 1 GET** thì phải tắt follow redirects và không tự retry, hoặc đo và báo đầy đủ số request thực tế.
+Simple tests aiming for **1 iteration = 1 GET** must disable redirect following and automatic retries, or measure and report all actual requests.
 
-Với kịch bản mô phỏng người dùng, **đừng tắt mọi redirect/retry chỉ để số đẹp**. Hãy giữ behavior thật và báo rõ tổng business journeys, HTTP requests per journey, retries và cache hit/miss; như vậy số liệu có thể giải thích.
-## 32. JMX: quan sát Connector và request counters
+For user-journey simulations, **do not strip out redirects and retries just for clean numbers**. Keep realistic behavior and report total business journeys, HTTP requests per journey, retries, and cache hit/miss rates so metrics remain explainable.
 
-Chỉ nhìn tốc độ phía client là chưa đủ. Khi muốn biết Tomcat bị nghẽn ở đâu, cần đo đúng **instance và Connector**.
+## 32. JMX: Observing Connector and Request Counters
 
-| Nhóm MBean/metric | Tín hiệu thường gặp | Câu hỏi cần trả lời |
+Client-side throughput alone is insufficient. To locate bottlenecks in Tomcat, measure the exact **instance and Connector**.
+
+| MBean / Metric Group | Common Signals | Question to Answer |
 |---|---|---|
-| `Catalina:type=ThreadPool,...` | `currentThreadCount`, `currentThreadsBusy` và Executor counters theo implementation | Worker threads có bão hòa? |
-| `Catalina:type=GlobalRequestProcessor,...` | `requestCount`, `errorCount`, `processingTime`, `bytesSent` | Tomcat thực xử lý bao nhiêu requests? |
-| Connector/protocol | Connection counters được hỗ trợ | Số connections tới backend thay đổi ra sao? |
-| JVM Memory/GC | Heap used, GC pause, allocation | JVM có gây latency spikes? |
-| JVM Threading | Thread count/blocked/waiting | Có contention hoặc leaks? |
-| Context/Manager | Active sessions, session expiry | Session state có ảnh hưởng workload? |
+| `Catalina:type=ThreadPool,...` | `currentThreadCount`, `currentThreadsBusy`, and Executor counters per implementation | Are worker threads saturated? |
+| `Catalina:type=GlobalRequestProcessor,...` | `requestCount`, `errorCount`, `processingTime`, `bytesSent` | How many requests did Tomcat actually process? |
+| Connector/protocol | Supported connection counters | How are backend connection counts changing? |
+| JVM Memory/GC | Heap used, GC pauses, allocation rate | Is JVM causing latency spikes? |
+| JVM Threading | Thread counts, blocked/waiting threads | Is there contention or thread leaks? |
+| Context/Manager | Active sessions, session expiration | Is session state impacting workload? |
 
-ObjectName/attributes **không nhất thiết giống nhau** giữa Tomcat 9, 10.1, 11, các protocol handlers và shared Executor. Hãy khám phá MBeans thực tế của đúng JVM, không tự coi một attribute vắng mặt là chứng cứ server không hoạt động.
+Exact ObjectNames and attributes **are not identical** across Tomcat 9, 10.1, 11, protocol handlers, and shared Executors. Inspect actual MBeans on your target JVM rather than assuming a missing attribute means the server is idle.
 
-Không mở remote JMX không xác thực lên Internet chỉ để benchmark. Dùng metrics exporter hoặc JMX client có quyền truy cập phù hợp với policy.
+Never expose unauthenticated remote JMX to the Internet for benchmarking. Use a metrics exporter or authenticated JMX client compliant with security policy.
 
-## 33. Xác minh connections tại hệ điều hành
+## 33. Verifying Connections at the OS Level
 
-OS socket counters hỗ trợ kiểm chứng số **TCP connections đang mở**. Ví dụ lệnh chỉ đọc trên máy Linux lab được cấp quyền:
+OS socket counters help verify **open TCP connections**. Read-only commands on an authorized Linux lab machine:
 
 ~~~bash
 ss -s
@@ -798,21 +800,21 @@ ss -tan state established '( sport = :8080 )'
 ulimit -n
 ~~~
 
-Những giới hạn cần nhớ:
+Caveats to remember:
 
-- Socket ESTABLISHED có thể idle trong keep-alive.
-- HTTP/2 multiplex nhiều streams trên cùng TCP socket.
-- Socket giữa client→ingress không bằng sockets ingress→Tomcat.
-- Một host có nhiều nguồn request; cần lọc đúng IP/port/PID.
-- Network namespaces ở container làm góc nhìn khác host.
-- `ulimit -n` của terminal không nhất thiết là FD limit của service Tomcat.
-- TIME_WAIT/CLOSE_WAIT không phải established requests đang chạy.
+- `ESTABLISHED` sockets may be idle in keep-alive.
+- HTTP/2 multiplexes many streams onto a single TCP socket.
+- Client→ingress sockets do not equal ingress→Tomcat sockets.
+- One host may receive traffic from multiple sources; filter by IP/port/PID.
+- Container network namespaces differ from the host view.
+- Shell `ulimit -n` is not necessarily the Tomcat service's FD limit.
+- `TIME_WAIT`/`CLOSE_WAIT` sockets are not active running requests.
 
-Trên Windows, có thể dùng `Get-NetTCPConnection` và lọc LocalPort/PID theo quyền. Ghi rõ **tầng, thời điểm, protocol và loại socket state** khi báo connection count.
+On Windows, use `Get-NetTCPConnection` filtered by `LocalPort`/PID as permitted. Always record **layer, timestamp, protocol, and socket state** when reporting connection counts.
 
-## 34. Access log giúp đối chiếu request count
+## 34. Access Logs Help Reconcile Request Counts
 
-Tomcat `AccessLogValve` có thể ghi method/path, status, response bytes và thời gian xử lý. Một đoạn cấu hình minh họa:
+Tomcat's `AccessLogValve` can record method/path, status, response bytes, and processing time. Illustrative snippet:
 
 ~~~xml
 <Valve
@@ -823,102 +825,102 @@ Tomcat `AccessLogValve` có thể ghi method/path, status, response bytes và th
     pattern='%h %t "%r" %s %b %D' />
 ~~~
 
-Ở các bản Tomcat phổ biến, `%D` biểu thị request processing duration bằng milliseconds. Cần xác nhận semantics ở bản Tomcat đang chạy.
+In common Tomcat builds, `%D` logs request processing duration in milliseconds. Confirm exact pattern semantics on your running Tomcat version.
 
-**Đừng log session cookie `JSESSIONID`, Authorization header, raw token hoặc PII** chỉ để kiểm thử. File logging và log shipping cũng tiêu CPU/disk I/O; các cases phải có cùng logging setup nếu muốn so sánh công bằng.
+**Never log session cookies (`JSESSIONID`), `Authorization` headers, raw tokens, or PII** just for testing. File logging and log shipping also consume CPU and disk I/O; keep logging identical across cases for fair comparison.
 
-Access log có thể không ghi socket failures, TLS handshake errors hay proxy 502 xảy ra trước HTTP request đến Tomcat. Vì vậy phải đối chiếu client attempted requests, proxy counters, Tomcat requestCount và log entries trên cùng cửa sổ thời gian.
+Access logs may miss socket failures, TLS handshake errors, or proxy 502s that fail before reaching Tomcat. Reconcile client attempted requests, proxy counters, Tomcat `requestCount`, and log entries over the exact same time window.
 
-## 35. Theo dõi JVM và dependency song song
+## 35. Monitoring JVM and Dependencies in Parallel
 
-| Tầng | Metrics | Đầu mối chẩn đoán |
+| Layer | Metrics | Diagnostic Clue |
 |---|---|---|
-| Generator | Achieved RPS, CPU/network, dropped iterations | Client phát đủ tải không? |
-| Proxy/LB | Backend connections, retries, 502/503/504 | Tắc trước Tomcat hay sau? |
-| Tomcat | Busy threads, connections, requestCount/errors | Connector/Executor bão hòa? |
-| JVM | CPU quota/throttling, GC, heap, thread states | CPU/GC/lock contention? |
-| Application | p95/p99 theo route, business errors | Endpoint nào chậm? |
-| JDBC pool | Active/idle/pending, borrow wait | Worker đang chờ pool? |
-| Database | Query latency, locks, CPU, connection limit | SQL hoặc DB bottleneck? |
-| Outbound client | Pool wait, retries, 429/5xx | Downstream đang bão hòa? |
+| Generator | Achieved RPS, CPU/network, dropped iterations | Is the client keeping up? |
+| Proxy/LB | Backend connections, retries, 502/503/504 | Is congestion before or after Tomcat? |
+| Tomcat | Busy threads, connections, `requestCount`/errors | Is the Connector/Executor saturated? |
+| JVM | CPU quota/throttling, GC, heap, thread states | CPU, GC, or lock contention? |
+| Application | Per-route p95/p99, business errors | Which endpoint is slow? |
+| JDBC pool | Active/idle/pending, borrow wait | Are workers waiting on the pool? |
+| Database | Query latency, locks, CPU, connection limit | SQL or DB bottleneck? |
+| Outbound client | Pool wait, retries, 429/5xx | Is a downstream service saturated? |
 
-Nếu Tomcat busy threads cao, CPU thấp và DB pool pending tăng, không nên tăng `maxThreads` theo phản xạ. Nếu generator CPU đã 100% và `dropped_iterations` tăng nhưng Tomcat đang rảnh, kết luận “Tomcat đạt throughput tối đa” cũng sai.
+If Tomcat busy threads are high while CPU is low and JDBC pool waiters rise, do not blindly increase `maxThreads`. If generator CPU hits 100% and `dropped_iterations` climbs while Tomcat is idle, concluding "Tomcat hit max throughput" is equally wrong.
 
-JFR/thread dump có thể hỗ trợ nhưng phải thu trong cửa sổ ngắn, có giới hạn duration/size và đánh giá overhead.
+JFR and thread dumps help, but capture them in bounded windows and assess overhead.
 
-## 36. Capacity là mức đạt SLO, không phải target RPS
+## 36. Capacity Is What Meets SLOs, Not Target RPS
 
-Khi tăng offered load, hệ thống có thể đến **knee point**: latency và error rate tăng mạnh trong khi achieved throughput tăng rất ít.
+As offered load rises, a system hits a **knee point**: latency and error rate surge while achieved throughput barely increases.
 
-Ví dụ **số liệu giả lập**:
+Illustrative **synthetic figures**:
 
-| Target RPS | Achieved RPS | p95 | p99 | Error rate |
+| Target RPS | Achieved RPS | p95 | p99 | Error Rate |
 |---:|---:|---:|---:|---:|
 | 50 | 50 | 70 ms | 110 ms | 0% |
 | 100 | 100 | 110 ms | 170 ms | 0% |
-| 200 | 199 | 180 ms | 280 ms | 0,1% |
-| 300 | 298 | 310 ms | 700 ms | 0,3% |
-| 400 | 321 | 1.800 ms | 4.000 ms | 3% |
-| 500 | 314 | 5.000 ms | 8.000 ms | 12% |
+| 200 | 199 | 180 ms | 280 ms | 0.1% |
+| 300 | 298 | 310 ms | 700 ms | 0.3% |
+| 400 | 321 | 1,800 ms | 4,000 ms | 3% |
+| 500 | 314 | 5,000 ms | 8,000 ms | 12% |
 
-Nếu SLO là p95 dưới 300ms và lỗi dưới 0,5%, case 300 đã không đạt về latency. **Không công bố capacity 500 RPS khi achieved RPS chỉ 314 với 12% lỗi**.
+If the SLO is p95 under 300 ms and errors under 0.5%, the 300 RPS case already misses the latency target. **Never report capacity as 500 RPS when achieved RPS is 314 with 12% errors.**
 
-Kết quả của endpoint health response nhỏ cũng không đại diện toàn bộ checkout/API. Cần ghi workload mix, response size, DB state, cache hit ratio, CPU/memory và thời điểm thử.
+Results from a tiny health endpoint do not represent full checkout/API behavior. Document workload mix, response size, DB state, cache hit ratio, CPU/memory, and test timestamp.
 
-## 37. Error rate và latency: định nghĩa rõ mẫu số
+## 37. Error Rate and Latency: Define Denominators Explicitly
 
-Các nhóm lỗi cần phân biệt:
+Distinguish error categories:
 
-- **Transport:** TCP connect/reset, TLS failure, request timeout không có HTTP response.
-- **HTTP 4xx:** sai test data/auth hoặc expected business response.
-- **HTTP 429:** rate limiter phản hồi theo chính sách.
-- **HTTP 5xx:** ứng dụng, Tomcat, proxy hoặc dependency gặp lỗi.
-- **Semantic failures:** HTTP 200 nhưng body/response không đúng nghiệp vụ.
-- **Dropped iterations:** request đáng lẽ được lên lịch nhưng chưa hề phát.
+- **Transport:** TCP connect/reset, TLS failure, request timeout with no HTTP response.
+- **HTTP 4xx:** Bad test data/auth or expected business rejection.
+- **HTTP 429:** Rate limiter response per policy.
+- **HTTP 5xx:** Application, Tomcat, proxy, or dependency error.
+- **Semantic failures:** HTTP 200 with incorrect business body/response.
+- **Dropped iterations:** Scheduled requests never actually sent.
 
-Báo cáo nên ghi riêng số requests attempted, responses received, 2xx/4xx/5xx, transport errors và dropped iterations. Nếu “5xx rate” tính trên HTTP responses, phải nói rõ transport errors không thuộc mẫu số đó.
+Reports should separately list attempted requests, responses received, 2xx/4xx/5xx counts, transport errors, and dropped iterations. If "5xx rate" is computed over HTTP responses, state explicitly that transport errors are excluded from that denominator.
 
-Đối với latency:
+For latency:
 
-1. Thu p50, p95, p99 và timeout distribution.
-2. Nêu latency từ client end-to-end hay server processing time.
-3. Kiểm tra công cụ có loại timed-out requests khỏi percentile không.
-4. Không dùng mean thay tail latency.
-5. Không suy luận p99.9 đáng tin từ một bài test quá ít samples.
-6. Ghi protocol/retry/redirect và measurement window.
+1. Collect p50, p95, p99, and timeout distributions.
+2. Specify whether latency is client end-to-end or server processing time.
+3. Verify whether the tool excludes timed-out requests from percentiles.
+4. Never substitute mean for tail latency.
+5. Do not infer reliable p99.9 values from too few samples.
+6. Record protocol, retry/redirect rules, and the measurement window.
 
-Kết luận cần dựa trên **offered và achieved load** cùng định nghĩa metric, không chỉ một biểu đồ p99 đẹp.
+Base conclusions on **offered and achieved load** plus explicit metric definitions, not a single flattering p99 chart.
 
-## 38. Các loại load test cần tách riêng
+## 38. Load Test Types to Keep Separate
 
-| Loại thử | Mục đích | Ràng buộc cần giữ |
+| Test Type | Purpose | Constraints to Maintain |
 |---|---|---|
-| Smoke | Kiểm tra tool/script/endpoint | Ít request, không làm nghẽn |
-| Baseline | Đo mức thấp ổn định | Fixed rate, duration |
-| Step load | Tìm knee point | Tăng theo bậc, cooldown |
-| Spike | Mô phỏng burst | Rate/connection/time cap |
-| Soak | Tìm GC/memory/resource growth | Rate vừa, time window/monitoring |
-| Connection churn | Quan sát TCP/TLS accept pressure | New connections/s và requests được cap |
-| Recovery | Đo phục hồi sau spike | Giảm về baseline, theo dõi queue draining |
+| Smoke | Verify tooling, scripts, endpoints | Minimal requests, no congestion |
+| Baseline | Measure stable low-load behavior | Fixed rate and duration |
+| Step load | Locate knee point | Stepped increases with cooldowns |
+| Spike | Simulate bursts | Capped rate, connections, and duration |
+| Soak | Detect GC, memory, or resource growth | Moderate rate, long window with monitoring |
+| Connection churn | Observe TCP/TLS accept pressure | Capped new connections/s and requests |
+| Recovery | Measure post-spike recovery | Drop back to baseline, watch queue draining |
 
-Tách warm-up, steady-state và cooldown. Đừng chạy case mới khi DB pool/JVM/queue chưa trở lại trạng thái hợp lý, hoặc đặt mọi loại test trong một kịch bản kéo dài không có người giám sát.
+Separate warm-up, steady-state, and cooldown. Never start a new case while DB pools, JVMs, or queues have not recovered, and never run all test types unattended in one giant run.
 
-## 39. Lab A: giới hạn arrival rate với k6
+## 39. Lab A: Bounding Arrival Rate with k6
 
-**Môi trường:** staging riêng, endpoint `GET /health/fast` vô hại, Tomcat/JDK/quota đã ghi nhận.
+**Environment:** Isolated staging, harmless `GET /health/fast` endpoint, recorded Tomcat/JDK/quota settings.
 
-1. Xác nhận hostname/port được phép thử và đường HTTP qua proxy.
-2. Dùng k6 `constant-arrival-rate` ở phần 18, bắt đầu 25 iterations/s.
-3. Kiểm tra một iteration thực hiện đúng một HTTP GET, không retries/redirects.
-4. Thu `http_reqs`, `iterations`, `dropped_iterations`, 2xx/5xx và latency.
-5. Nếu còn trong budget, tăng 50 rồi 100 iterations/s bằng các runs riêng.
-6. Với mỗi case, giữ cùng app version, data, cache state và duration.
-7. Thu Tomcat JMX, OS socket counts, CPU/GC và DB pool metrics.
-8. Dừng nếu guardrails bị vượt; không tăng tiếp khi shared service đang suy giảm.
-9. Ghi achieved RPS và percentile theo cùng steady-state window.
-10. Chỉ kết luận đạt target khi generator không bỏ nhiều iterations.
+1. Confirm authorized hostname/port and HTTP path through proxy.
+2. Use k6 `constant-arrival-rate` from Section 18, starting at 25 iterations/s.
+3. Verify each iteration executes one HTTP GET with no retries or redirects.
+4. Collect `http_reqs`, `iterations`, `dropped_iterations`, 2xx/5xx, and latency.
+5. If within budget, step to 50 and then 100 iterations/s in separate runs.
+6. Keep app version, data, cache state, and duration constant across cases.
+7. Collect Tomcat JMX, OS socket counts, CPU/GC, and DB pool metrics.
+8. Abort if guardrails trip; never step higher if shared services degrade.
+9. Record achieved RPS and percentiles over the same steady-state window.
+10. Conclude target met only if the generator did not drop significant iterations.
 
-Ví dụ bảng ghi **minh họa**, không phải kết quả thực:
+**Illustrative** log template, not real measurements:
 
 ~~~text
 Target:                     100 iterations/s
@@ -929,15 +931,15 @@ Actual requests:           11,990
 Dropped iterations:            10
 2xx:                       11,950
 5xx:                           40
-p95/p99:                (điền từ kết quả đo)
-Busy threads:           (điền từ Tomcat JMX)
+p95/p99:                (fill from measurements)
+Busy threads:           (fill from Tomcat JMX)
 ~~~
 
-Đừng bịa p95/p99 còn thiếu. Nếu tool không theo kịp rate, ghi “không đạt offered load”, không tuyên bố server đã pass SLO ở target chưa thực sự phát.
+Never fabricate missing p95/p99 values. If the tool cannot maintain the rate, report "failed to achieve offered load" instead of claiming the server passed an SLO at an unattained rate.
 
-## 40. Lab B: giữ connections rồi thay target RPS
+## 40. Lab B: Holding Connections Constant While Varying Target RPS
 
-Dùng wrk2 hoặc công cụ có **HTTP/1.1 client connection cap và request-rate limiter** sau khi kiểm tra binary/version.
+Use wrk2 or a tool with an **HTTP/1.1 client connection cap and request-rate limiter** after verifying the binary/version.
 
 ~~~text
 A: 10 connections,  50 RPS, 120s
@@ -946,48 +948,48 @@ C: 50 connections, 100 RPS, 120s
 D: 50 connections, 200 RPS, 120s
 ~~~
 
-1. Kiểm tra binary hỗ trợ `-R` và target HTTP/1.1.
-2. Chạy từng case với warm-up/cooldown, trong budget được duyệt.
-3. Đo socket ESTABLISHED thực tế ở generator, ingress và Tomcat.
-4. Thu target/achieved rate, HTTP status, timeouts, p95/p99 và request totals.
-5. Đối chiếu JMX Connector, GlobalRequestProcessor và access logs.
-6. Nếu tăng C giúp giữ target RPS, client concurrency có thể đang giới hạn rate.
-7. Nếu tăng C không cải thiện throughput, tìm CPU/DB/lock/proxy bottleneck.
-8. Nếu generator bão hòa, phải sửa generator rồi thử lại.
+1. Verify the binary supports `-R` and target HTTP/1.1.
+2. Run each case with warm-up/cooldown within approved budget.
+3. Measure actual `ESTABLISHED` sockets on generator, ingress, and Tomcat.
+4. Collect target/achieved rate, HTTP status codes, timeouts, p95/p99, and request totals.
+5. Cross-check JMX Connector, `GlobalRequestProcessor`, and access logs.
+6. If raising C helps maintain target RPS, client concurrency was limiting rate.
+7. If raising C does not improve throughput, investigate CPU, DB, lock, or proxy bottlenecks.
+8. If the generator saturates, fix the generator and rerun.
 
-Không dùng kết quả wrk2 HTTP/1.1 để kết luận trực tiếp về giới hạn HTTP/2 stream multiplexing.
+Never use HTTP/1.1 wrk2 results to draw direct conclusions about HTTP/2 stream multiplexing limits.
 
-## 41. Lab C: tổng request cố định
+## 41. Lab C: Fixed Total Requests
 
-Với endpoint test được phép:
+Against an authorized test endpoint:
 
 ~~~bash
 hey -n 1000 -c 20 \
   http://127.0.0.1:8080/health/fast
 ~~~
 
-- `-n` đặt tổng requests dự kiến.
-- `-c` đặt mức concurrency/workers của tool, không bảo đảm số TCP sockets cố định.
-- Duration và achieved RPS phụ thuộc latency và host/generator performance.
-- Khi endpoint quá nhanh, 1.000 requests có thể tạo một burst đáng kể; hãy thử mức c thấp trước.
+- `-n` sets intended total requests.
+- `-c` sets tool worker concurrency, not a guaranteed fixed TCP socket count.
+- Duration and achieved RPS depend on latency and host/generator performance.
+- For very fast endpoints, 1,000 requests can create a sharp burst; test low `-c` first.
 
-So sánh client counts với Tomcat access logs cùng cửa sổ, ghi 2xx/5xx/connection errors và thời lượng. Không coi “1.000 requests” là “1.000 users” hay “1.000 requests/second”.
+Compare client counts against Tomcat access logs over the same window, recording 2xx/5xx/connection errors and duration. Never equate "1,000 requests" with "1,000 users" or "1,000 requests/second."
 
-## 42. Hai tình huống chẩn đoán phổ biến
+## 42. Three Common Diagnostic Scenarios
 
-**A. Tăng connections nhưng throughput không tăng**
+**A. Connections increase, yet throughput stays flat**
 
-Giả sử 20→100 client connections, achieved throughput vẫn quanh 200 RPS nhưng p99 tăng từ 300ms lên 3 giây. Kiểm tra target rate, endpoint mix, Tomcat busy threads, JDBC pool pending, DB locks, CPU/GC, proxy retries và generator errors. Khi root cause là DB wait/lock contention, tăng `maxThreads` có thể làm tệ hơn.
+Suppose 20→100 client connections yields ~200 RPS while p99 jumps from 300ms to 3s. Inspect target rate, endpoint mix, Tomcat busy threads, JDBC pool pending waiters, DB locks, CPU/GC, proxy retries, and generator errors. When root cause is DB wait or lock contention, raising `maxThreads` makes things worse.
 
-**B. RPS đạt nhưng Tomcat chỉ thấy ít connections**
+**B. Target RPS is met, yet Tomcat sees very few connections**
 
-Giả sử 100 VUs đạt 500 RPS nhưng ingress→Tomcat chỉ giữ 20 sockets. Điều này có thể bình thường do HTTP keep-alive, HTTP/2 multiplexing, proxy backend pooling hoặc LB chia traffic. Cần kiểm tra protocol từng hop, actual in-flight requests và per-node counters, không mặc nhiên coi tool không tạo tải.
+Suppose 100 VUs reach 500 RPS while ingress→Tomcat holds only 20 sockets. This can be completely normal due to HTTP keep-alive, HTTP/2 multiplexing, proxy backend pooling, or LB traffic distribution. Inspect per-hop protocols, actual in-flight requests, and per-node counters rather than assuming the tool failed to generate load.
 
-**C. Client không phát đủ rate**
+**C. Client fails to generate target rate**
 
-Target 500 RPS nhưng k6 chỉ phát 300, `dropped_iterations` tăng, client CPU bão hòa, Tomcat CPU thấp. Kết quả này **không đo được giới hạn Tomcat**. Cần nâng năng lực generator hoặc đơn giản hóa script trong giới hạn được phê duyệt rồi đo lại.
+Target is 500 RPS, yet k6 sends only 300, `dropped_iterations` rises, client CPU saturates, and Tomcat CPU stays low. This result **does not measure Tomcat's limit**. Upgrade generator capacity or simplify the script within approved limits and rerun.
 
-## 43. Mẫu báo cáo kết quả có thể kiểm toán
+## 43. Auditable Test Report Template
 
 ~~~text
 Test ID / timestamp:       ...
@@ -1029,35 +1031,30 @@ Evidence and caveats:      ...
 Next controlled test:      ...
 ~~~
 
-Nếu không có metric socket hoặc request count theo node, hãy ghi **“chưa thu thập”** và giới hạn kết luận. Không điền số liệu giả để làm báo cáo có vẻ đầy đủ.
+If socket metrics or per-node request counts were not collected, write **"not collected"** and constrain conclusions accordingly. Never invent numbers to make a report look complete.
 
-## 44. Checklist trước khi kiểm thử tải
+## 44. Pre-Load-Test Checklist
 
-- [ ] Đã được phép thử đúng environment/hostname và có người giám sát.
-- [ ] Mục tiêu là total requests, RPS, VUs, in-flight hay connections được ghi rõ.
-- [ ] Không nhầm VUs với sockets, iterations với HTTP requests, HTTP/2 streams với TCP connections.
-- [ ] Có caps cho RPS, connection/concurrency, retries và duration.
-- [ ] Có abort conditions khi HTTP SLI, DB, CPU/memory hoặc hạ tầng dùng chung suy giảm.
-- [ ] Chỉ dùng test data/endpoint hợp lệ, không gửi thanh toán/email/SMS thật.
-- [ ] Có idempotency và cleanup cho writes.
-- [ ] Ghi rõ client→proxy→Tomcat protocol, keep-alive và caching.
-- [ ] Có warm-up, steady-state, cooldown và timestamp đồng bộ.
-- [ ] Đã xác minh công cụ và flags: k6 arrival rate, wrk2 `-R`, hey total requests.
-- [ ] Đã kiểm tra redirects, retries và số HTTP calls/iteration.
-- [ ] Theo dõi actual sockets, không chỉ cấu hình `-c` hoặc VUs.
-- [ ] Ghi target **và** achieved RPS, không bỏ qua dropped iterations.
-- [ ] Thu status/semantic failures, transport errors, timeouts và request counts riêng.
-- [ ] Theo dõi Tomcat JMX/requestCount/busy threads và access logs theo instance.
-- [ ] Theo dõi proxy, JVM CPU/GC, JDBC pool, DB và generator metrics.
-- [ ] Không nhầm `maxConnections`, `maxThreads`, `acceptCount` với JDBC pool limit.
-- [ ] Không tắt TLS verification, authorization hay JMX security để test dễ dàng.
-- [ ] p95/p99 đủ samples, cùng định nghĩa và có timeout distribution.
-- [ ] Có rollback/cleanup và kế hoạch thử lại sau tuning.
-- [ ] Báo cáo ghi phiên bản, config, thời gian, workload, chứng cứ và giới hạn.
+- [ ] Authorized environment/hostname and active owner monitoring confirmed.
+- [ ] Goal clearly stated as total requests, RPS, VUs, in-flight count, or connections.
+- [ ] VUs not confused with sockets, iterations with HTTP requests, or HTTP/2 streams with TCP connections.
+- [ ] Caps defined for RPS, connections/concurrency, retries, and duration.
+- [ ] Abort conditions set for HTTP SLI, DB, CPU/memory, or shared infrastructure degradation.
+- [ ] Synthetic test data/endpoints only; no real payments, emails, or SMS.
+- [ ] Idempotency and cleanup configured for write tests.
+- [ ] Client→proxy→Tomcat protocols, keep-alive, and caching documented.
+- [ ] Warm-up, steady-state, cooldown, and synchronized timestamps used.
+- [ ] Tool and flags verified: k6 arrival rate, wrk2 `-R`, hey total requests.
+- [ ] Redirects, retries, and HTTP calls per iteration verified.
+- [ ] Actual sockets monitored, not just `-c` or VU configuration.
+- [ ] Both target **and** achieved RPS recorded; `dropped_iterations` not ignored.
+- [ ] Status/semantic failures, transport errors, timeouts, and request counts collected separately.
+- [ ] Tomcat JMX/`requestCount`/busy threads and access logs tracked per instance.
+- [ ] Proxy, JVM CPU/GC, JDBC pool, DB, and generator metrics monitored.
+- [ ] `maxConnections`, `maxThreads`, and `acceptCount` not confused with JDBC pool limits.
+- [ ] TLS verification, authorization, and JMX security not disabled for test convenience.
+- [ ] p95/p99 backed by sufficient samples, consistent definitions, and timeout distribution.
+- [ ] Rollback/cleanup and retest plan after tuning prepared.
+- [ ] Report documents versions, config, timestamps, workload, evidence, and caveats.
 
-**Kết luận:** Kiểm thử tải Tomcat đáng tin cậy phải **kiểm soát có chủ đích số TCP connections, tổng HTTP requests, request arrival rate, concurrency và thời lượng**, đồng thời đo **giá trị đạt được** chứ không chỉ đọc tham số lệnh. HTTP/1.1 keep-alive, HTTP/2 multiplexing, proxy pooling, Tomcat Connector/Executor, JDBC pool và giới hạn load generator đều có thể khiến VUs, connections và requests khác nhau. Hãy thử theo bậc với ngân sách an toàn, đo client/proxy/Tomcat/JVM/DB cùng cửa sổ, phân tích p95/p99 và errors rồi kết luận theo bằng chứng.
-
-
-
-
-
+**Conclusion:** Reliable Tomcat load testing must **intentionally control TCP connection counts, total HTTP requests, request arrival rate, concurrency, and duration**, while measuring **achieved values** rather than reading CLI flags alone. HTTP/1.1 keep-alive, HTTP/2 multiplexing, proxy pooling, Tomcat Connector/Executor settings, JDBC pools, and load-generator limits all cause VUs, connections, and requests to diverge. Step load gradually within a safe budget, observe client/proxy/Tomcat/JVM/DB over matching windows, analyze p95/p99 and errors, and conclude strictly from evidence.

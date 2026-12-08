@@ -1,16 +1,16 @@
-# CI-friendly versions với revision, sha1 và changelist trong Maven
+# CI-Friendly Versions with revision, sha1, and changelist in Maven
 
-## 1. Mục tiêu: kiểm soát phiên bản build mà không sửa POM mỗi lần chạy CI
+## 1. Goal: Control Build Versions Without Editing POMs on Every CI Run
 
-Một project Java thường có ít nhất ba loại build: bản đang phát triển (`1.4.0-SNAPSHOT`), bản phát hành (`1.4.0`) và bản CI muốn gắn dấu vết commit (`1.4.0-gabc123-SNAPSHOT`). Nếu một repository có hàng chục module, sửa `<version>` trong từng POM để tạo những bản này dễ dẫn đến lệch phiên bản, tạo commit chỉ để thay số version và làm rối quy trình phát hành.
+A Java project typically has at least three build types: development (`1.4.0-SNAPSHOT`), release (`1.4.0`), and CI builds tagged with commit provenance (`1.4.0-gabc123-SNAPSHOT`). If a repository contains dozens of modules, editing `<version>` in every POM to produce each variant easily leads to version drift, version-bump noise commits, and a tangled release pipeline.
 
-**CI-friendly versions** là cơ chế Maven cho phép dùng ba placeholder có tên cố định ngay tại project version:
+**CI-friendly versions** is a Maven mechanism allowing three fixed-name placeholders directly in the project version:
 
-- `${revision}` — phần phiên bản nền, ví dụ `1.4.0`.
-- `${sha1}` — phần mở rộng tùy chọn, ví dụ `-gabc123`; **Maven không tự lấy Git SHA**.
-- `${changelist}` — phần thay đổi trạng thái, thường `-SNAPSHOT` hoặc rỗng khi release.
+- `${revision}` — base version component, e.g., `1.4.0`.
+- `${sha1}` — optional extension component, e.g., `-gabc123`; **Maven does not fetch the Git SHA automatically**.
+- `${changelist}` — status suffix component, usually `-SNAPSHOT`, or empty on release.
 
-Trong một POM Maven 3:
+In a Maven 3 POM:
 
 ```xml
 <version>${revision}${sha1}${changelist}</version>
@@ -21,106 +21,106 @@ Trong một POM Maven 3:
 </properties>
 ```
 
-Maven tính được version hiệu lực **`1.4.0-SNAPSHOT`**. CI có thể đổi giá trị bằng `-Drevision`, `-Dsha1`, `-Dchangelist` mà không phải sửa source POM.
+Maven computes the effective version **`1.4.0-SNAPSHOT`**. CI can override values via `-Drevision`, `-Dsha1`, `-Dchangelist` without editing source POMs.
 
-Cơ chế này được hướng dẫn chính thức từ **Maven 3.5.0-beta-1**. Trong bài thực hành dùng **Maven 3.9.x** ổn định và **Java 17**, để có đầy đủ chức năng cùng các plugin hiện đại.
+This mechanism has been officially documented since **Maven 3.5.0-beta-1**. This hands-on lesson uses stable **Maven 3.9.x** and **Java 17** for full functionality and modern plugins.
 
-### Những giới hạn cần hiểu ngay
+### Limitations to Understand Up Front
 
-1. Đây là **cơ chế tính version string**, không phải công cụ tự tạo Git tag, ký artifact, thay changelog hoặc deploy.
-2. **Chỉ ba tên placeholder nói trên** được Maven 3 xử lý đặc biệt ở project version. Không dùng tùy ý `${myVersion}` như một cơ chế tương đương.
-3. `sha1` là tên property chứ không phải phép kiểm chứng nguồn; Maven **không tự chạy `git rev-parse`**.
-4. `changelist` không tự phát hiện “đang build release”; chính bạn/CI phải gán rỗng nếu muốn không có suffix.
-5. **Dependency giữa các module Maven 3 nên dùng `${project.version}`**, không dùng `${revision}` như một phiên bản đầy đủ.
-6. Trên **Maven 3**, khi `install` hoặc `deploy` thì thường cần **Flatten Maven Plugin** để POM được công bố có tọa độ concrete, giúp một consumer ngoài reactor resolve đúng.
-7. **Maven 4** có cải tiến khác với model `4.1.0`; đừng tự áp dụng quy tắc Maven 4 vào POM Maven 3.
+1. This is a **version-string construction mechanism**, not a tool that auto-creates Git tags, signs artifacts, updates changelogs, or deploys.
+2. **Only these three placeholder names** receive special Maven 3 handling in project version. Do not use arbitrary `${myVersion}` expecting equivalent behavior.
+3. `sha1` is just a property name, not source verification; Maven **does not automatically execute `git rev-parse`**.
+4. `changelist` does not auto-detect “building a release”; you/CI must pass an empty value to drop the suffix.
+5. **Inter-module dependencies in Maven 3 should use `${project.version}`**, not `${revision}` as a complete version.
+6. On **Maven 3**, when running `install` or `deploy`, **Flatten Maven Plugin** is normally required so published POMs have concrete coordinates that external consumers outside the reactor can resolve properly.
+7. **Maven 4** introduces improvements with model `4.1.0`; do not blindly apply Maven 4 rules to Maven 3 POMs.
 
-## 2. Ba property hợp thành version như thế nào?
+## 2. How Do the Three Properties Combine into a Version?
 
-Maven dùng một expression như:
+Maven evaluates an expression such as:
 
 ```text
 effectiveVersion = revision + sha1 + changelist
 ```
 
-Đây là **sơ đồ nối chuỗi để hiểu kết quả**, không phải một cú pháp expression khác bạn phải viết vào POM. Maven thay từng placeholder đã hỗ trợ bằng giá trị tương ứng.
+This is a **string-concatenation diagram to understand the result**, not a separate expression syntax to write into the POM. Maven substitutes each supported placeholder with its value.
 
-| revision | sha1 | changelist | Project version thu được |
+| revision | sha1 | changelist | Resulting Project Version |
 | --- | --- | --- | --- |
-| `1.4.0` | rỗng | `-SNAPSHOT` | `1.4.0-SNAPSHOT` |
-| `1.4.0` | rỗng | rỗng | `1.4.0` |
+| `1.4.0` | empty | `-SNAPSHOT` | `1.4.0-SNAPSHOT` |
+| `1.4.0` | empty | empty | `1.4.0` |
 | `1.5.0` | `-gabc123` | `-SNAPSHOT` | `1.5.0-gabc123-SNAPSHOT` |
-| `2.0.0` | `-build42` | rỗng | `2.0.0-build42` |
-| `2026.11.0` | rỗng | `-SNAPSHOT` | `2026.11.0-SNAPSHOT` |
+| `2.0.0` | `-build42` | empty | `2.0.0-build42` |
+| `2026.11.0` | empty | `-SNAPSHOT` | `2026.11.0-SNAPSHOT` |
 
-Mỗi giá trị là **chuỗi bạn cấp**, không có nghĩa Maven sẽ tự thêm dấu `-` hoặc tự chọn format semantic versioning.
+Each value is **the exact string you supply**; Maven does not automatically insert a `-` hyphen or enforce semantic versioning formatting.
 
-### `revision`: version nền
+### `revision`: Base Version
 
-Khai:
+Declare:
 
 ```xml
 <revision>1.4.0</revision>
 ```
 
-và override:
+and override:
 
 ```bash
 mvn -Drevision=1.5.0 clean verify
 ```
 
-Nếu `sha1` rỗng, `changelist=-SNAPSHOT`, version là `1.5.0-SNAPSHOT`.
+With empty `sha1` and `changelist=-SNAPSHOT`, the version is `1.5.0-SNAPSHOT`.
 
-Đừng khai `revision=1.5.0-SNAPSHOT` rồi vẫn giữ `changelist=-SNAPSHOT`; kết quả thành `1.5.0-SNAPSHOT-SNAPSHOT` và dễ gây nhầm lẫn với repository policy.
+Do not set `revision=1.5.0-SNAPSHOT` while keeping `changelist=-SNAPSHOT`; the result becomes `1.5.0-SNAPSHOT-SNAPSHOT`, likely breaking repository policies.
 
-### `sha1`: một phần tùy chọn của tên phiên bản
+### `sha1`: Optional Part of the Version String
 
-Khai mặc định:
+Default declaration:
 
 ```xml
 <sha1></sha1>
 ```
 
-Gắn một suffix tự định nghĩa:
+Attach a custom suffix:
 
 ```bash
 mvn -Drevision=1.4.0 -Dsha1=-gabc123 -Dchangelist=-SNAPSHOT clean package
 ```
 
-Kết quả: `1.4.0-gabc123-SNAPSHOT`.
+Result: `1.4.0-gabc123-SNAPSHOT`.
 
-**Không có auto-Git logic.** Muốn thực sự dùng mã commit, workflow phải lấy mã từ commit đã checkout và truyền vào Maven. Một short hash có thể trùng nếu giới hạn quá ngắn; nó không thay thế full Git SHA, artifact checksum, signature hay provenance.
+**No auto-Git logic exists.** To actually include a commit ID, the workflow must extract it from the checked-out commit and pass it to Maven. A short hash can collide if truncated too aggressively; it does not replace full Git SHAs, artifact checksums, signatures, or provenance.
 
-### `changelist`: SNAPSHOT và release
+### `changelist`: SNAPSHOT and Release
 
-Default thường là:
+Default is usually:
 
 ```xml
 <changelist>-SNAPSHOT</changelist>
 ```
 
-Khi release:
+On release:
 
 ```bash
 mvn -Drevision=1.4.0 -Dsha1= -Dchangelist= clean package
 ```
 
-Maven nhận `1.4.0`. Đối số `-Dchangelist=` truyền **chuỗi rỗng**. Nếu quên dấu `-` ở `<changelist>-SNAPSHOT</changelist>`, kết quả có thể thành `1.4.0SNAPSHOT`, không phải suffix chuẩn.
+Maven resolves `1.4.0`. Argument `-Dchangelist=` passes an **empty string**. Forgetting the `-` in `<changelist>-SNAPSHOT</changelist>` produces `1.4.0SNAPSHOT`, which is invalid as a standard snapshot suffix.
 
-### Ba property không tương đương với ba Maven artifact attributes
+### Three Properties Do Not Equal Three Maven Artifact Attributes
 
-Repository vẫn thấy một artifact version đơn lẻ như `1.4.0-gabc123-SNAPSHOT`. Không có ba field riêng tên revision, sha1, changelist trong tọa độ GAV. `sha1` cũng không trở thành `classifier`; classifier là khái niệm khác dùng phân biệt artifact bổ sung cùng GAV.
+Repositories still see a single artifact version string such as `1.4.0-gabc123-SNAPSHOT`. There are no separate revision, sha1, or changelist fields in GAV coordinates. `sha1` does not become a `classifier` either; a classifier is a distinct concept distinguishing secondary artifacts under the same GAV.
 
-## 3. Ví dụ sai: property tùy ý hoặc nội suy lồng nhau
+## 3. Wrong Examples: Arbitrary Properties or Nested Interpolation
 
-**Không dùng một property bất kỳ thay cho bộ ba được hỗ trợ:**
+**Do not substitute an arbitrary property for the supported trio:**
 
 ```xml
-<!-- Không được hỗ trợ như CI-friendly project version của Maven 3 -->
+<!-- Not supported as a Maven 3 CI-friendly project version -->
 <version>${buildVersion}</version>
 ```
 
-**Không kỳ vọng nội suy lồng nhau sẽ hoạt động như mong muốn:**
+**Do not expect nested interpolation to work as desired:**
 
 ```xml
 <properties>
@@ -129,25 +129,25 @@ Repository vẫn thấy một artifact version đơn lẻ như `1.4.0-gabc123-SN
 <version>${revision}</version>
 ```
 
-Tài liệu Maven CI-friendly minh họa rằng cách lồng `${buildNumber}` trong `revision` không hoạt động như người dùng mong đợi. Nếu thật sự cần build number, **tạo giá trị version/suffix ở CI rồi truyền property đã được hỗ trợ**:
+The Maven CI-friendly documentation warns that nesting `${buildNumber}` inside `revision` does not behave as users expect. If a build number is truly needed, **compose the version/suffix in CI and pass a supported property**:
 
 ```bash
 mvn -Drevision=1.4.0 -Dsha1=-build42 -Dchangelist=-SNAPSHOT clean verify
 ```
 
-Không dùng giá trị do người khác cung cấp chưa validate để tạo version/command. Version có thể bị repository/tooling từ chối nếu có ký tự không hợp lệ hoặc không đáp ứng release policy.
+Never build version strings/commands from unvalidated user-supplied inputs. Repositories/tooling may reject versions containing illegal characters or violating release policy.
 
-## 4. Nơi khai property và cách override
+## 4. Where to Declare Properties and How to Override
 
-Có ba vị trí hay dùng:
+Three common locations:
 
-- **POM/parent POM `<properties>`**: default chung cho lập trình viên.
-- **`.mvn/maven.config`**: Maven CLI options áp dụng theo repository.
-- **Command line `-D...`**: override tường minh của CI hoặc người chạy build.
+- **POM/parent POM `<properties>`**: shared defaults for developers.
+- **`.mvn/maven.config`**: repository-scoped Maven CLI options.
+- **Command line `-D...`**: explicit overrides from CI or the person running the build.
 
-Với project dùng POM properties mặc định, CLI user properties `-Drevision=...`, `-Dsha1=...`, `-Dchangelist=...` ghi đè các default tương ứng.
+When a project defines default POM properties, CLI user properties `-Drevision=...`, `-Dsha1=...`, `-Dchangelist=...` override those defaults.
 
-File `.mvn/maven.config` mẫu:
+Sample `.mvn/maven.config`:
 
 ```text
 -Drevision=1.4.0
@@ -155,17 +155,17 @@ File `.mvn/maven.config` mẫu:
 -Dchangelist=-SNAPSHOT
 ```
 
-Đây là **nội dung file**, mỗi tùy chọn trên một dòng cho Maven 3.x hiện đại. Không bắt buộc có file này nếu POM đã khai defaults; ví dụ hoàn chỉnh bên dưới chỉ sử dụng POM properties.
+This shows **file contents**, one option per line for modern Maven 3.x. This file is optional if the POM already defines defaults; the complete example below uses only POM properties.
 
-### Lệnh CLI dành cho CI
+### CI CLI Command
 
 ```bash
 mvn -B -ntp -Drevision=1.4.0 -Dsha1= -Dchangelist=-SNAPSHOT clean verify
 ```
 
-`-B` bật batch mode, `-ntp` tắt transfer progress. Các cờ này không liên quan tới version semantics, nhưng hữu ích với CI logs.
+`-B` enables batch mode, `-ntp` disables transfer progress. These flags are unrelated to version semantics, yet keep CI logs clean.
 
-Trước khi build, kiểm tra Maven và JDK:
+Before building, inspect Maven and JDK:
 
 ```bash
 mvn -version
@@ -173,11 +173,11 @@ java -version
 javac -version
 ```
 
-**`mvn -version` không trả version dự án**; nó cho biết Maven distribution và JVM chạy Maven. Muốn xem resolved project version, dùng Maven Help Plugin.
+**`mvn -version` does not return the project version**; it prints the Maven distribution and JVM running Maven. To see the resolved project version, use Maven Help Plugin.
 
-## 5. Maven 3 multi-module: dùng chung version giữa parent và children
+## 5. Maven 3 Multi-Module: Sharing a Version Across Parent and Children
 
-Một reactor có parent POM và hai modules:
+A reactor with a parent POM and two modules:
 
 ```text
 ci-friendly-demo/
@@ -188,7 +188,7 @@ ci-friendly-demo/
     └── pom.xml
 ```
 
-Trong parent:
+In parent:
 
 ```xml
 <groupId>dev.lesson</groupId>
@@ -197,7 +197,7 @@ Trong parent:
 <packaging>pom</packaging>
 ```
 
-Trong children:
+In children:
 
 ```xml
 <parent>
@@ -207,9 +207,9 @@ Trong children:
 </parent>
 ```
 
-Parent version, groupId và properties có thể được kế thừa. Khi CI đổi revision/changelist, cả reactor cùng có một project version phù hợp.
+Parent version, groupId, and properties are inherited. When CI overrides revision/changelist, the whole reactor shares a consistent project version.
 
-**Vị trí dependency giữa modules là chuyện khác.** Trong `greeter-cli/pom.xml`, dependency lên `greeter-core` cần:
+**Inter-module dependencies are a different matter.** In `greeter-cli/pom.xml`, the dependency on `greeter-core` must use:
 
 ```xml
 <dependency>
@@ -219,32 +219,32 @@ Parent version, groupId và properties có thể được kế thừa. Khi CI đ
 </dependency>
 ```
 
-Đừng đổi thành:
+Do not change it to:
 
 ```xml
-<!-- Không dùng cho inter-module dependency trong ví dụ composite version -->
+<!-- Do not use for inter-module dependencies in the composite version example -->
 <version>${revision}</version>
 ```
 
-Ví dụ CI resolved version `1.4.0-gabc123-SNAPSHOT`:
+For example, if CI resolves `1.4.0-gabc123-SNAPSHOT`:
 
-- `${project.version}` là **`1.4.0-gabc123-SNAPSHOT`**.
-- `${revision}` chỉ là **`1.4.0`**.
-- Nếu dependency dùng `${revision}`, Maven có thể cố resolve artifact `greeter-core:1.4.0` vốn không được reactor hiện tại tạo ra.
+- `${project.version}` is **`1.4.0-gabc123-SNAPSHOT`**.
+- `${revision}` is only **`1.4.0`**.
+- If the dependency used `${revision}`, Maven would try resolving `greeter-core:1.4.0`, which the current reactor is not building.
 
-Tài liệu Maven chính thức cũng hướng dẫn dùng `${project.version}` cho **inter-module dependencies**, kể cả khi parent chỉ dùng `${revision}`.
+Official Maven documentation also instructs using `${project.version}` for **inter-module dependencies**, even when the parent only uses `${revision}`.
 
-### `<modules>` không tự tạo quan hệ dependency
+### `<modules>` Does Not Create Dependency Edges
 
-`<modules>` trong aggregator chỉ chọn modules để Maven reactor quản lý. `greeter-cli` không tự có `greeter-core` trên classpath nếu bạn không khai `<dependency>`. Parent/aggregator và dependency graph là những khái niệm khác nhau.
+`<modules>` in the aggregator only selects modules for the Maven reactor to manage. `greeter-cli` does not automatically receive `greeter-core` on its classpath unless you declare `<dependency>`. Parent/aggregator and dependency graph are distinct concepts.
 
-## 6. Dự án thực hành Java 17: parent, core library và CLI
+## 6. Hands-On Java 17 Project: Parent, Core Library, and CLI
 
-Ta dựng một project với **ba POMs và ba Java files**, gồm một JUnit test. Không cần database, network service hoặc native tool. Version default là `1.4.0-SNAPSHOT` và có thể thay bằng các lệnh CI.
+We build a project with **three POMs and three Java files**, including one JUnit test. No database, network service, or native tool required. Default version is `1.4.0-SNAPSHOT` and can be changed via CI commands.
 
-**Yêu cầu:** Maven 3.9.x (hoặc Maven 3 tương thích), JDK 17+, Maven Central/mirror để tải các plugins và JUnit. `deploy` không bắt buộc và không chạy trong demo.
+**Requirements:** Maven 3.9.x (or compatible Maven 3), JDK 17+, Maven Central/mirror to download plugins and JUnit. `deploy` is optional and not run in the demo.
 
-### Cấu trúc đầy đủ
+### Full Structure
 
 ```text
 ci-friendly-demo/
@@ -258,7 +258,7 @@ ci-friendly-demo/
     └── src/test/java/dev/lesson/cli/MainTest.java
 ```
 
-### 6.1. Root `ci-friendly-demo/pom.xml` — POM đầy đủ
+### 6.1. Root `ci-friendly-demo/pom.xml` — Complete POM
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -336,17 +336,17 @@ ci-friendly-demo/
 </project>
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `<version>${revision}${sha1}${changelist}</version>` được Maven 3 hiểu theo cơ chế CI-friendly.
-2. `<packaging>pom</packaging>` có nghĩa root là parent/aggregator, không đóng JAR chứa code Java.
-3. `<modules>` khai rõ hai child directories.
-4. Các defaults tạo version `1.4.0-SNAPSHOT`, vẫn có thể override trên command line.
-5. `maven.compiler.release=17` chọn Java platform/compiler release. Các phiên bản Compiler, Surefire và JAR plugins được pin trong `pluginManagement` cho các child packaging `jar`.
-6. **Flatten Maven Plugin 1.8.0** được khai trong `build/plugins`; plugin executions được kế thừa theo mặc định sang children.
-7. `resolveCiFriendliesOnly` tập trung giải quyết các CI-friendly placeholders, không tự thay mọi element metadata như các flatten modes khác.
-8. `updatePomFile=true` đảm bảo Maven có thể dùng flattened POM khi `install`/`deploy`, đặc biệt quan trọng với **parent packaging `pom`**.
-9. Goal `flatten` chạy ở `process-resources` trước install/deploy; goal `clean` dọn file flattened POM cũ khi chạy Maven clean lifecycle.
+1. `<version>${revision}${sha1}${changelist}</version>` is interpreted by Maven 3 under the CI-friendly mechanism.
+2. `<packaging>pom</packaging>` means root is a parent/aggregator and does not package a Java JAR.
+3. `<modules>` explicitly lists the two child directories.
+4. Defaults produce version `1.4.0-SNAPSHOT`, still overridable from the command line.
+5. `maven.compiler.release=17` selects the Java platform/compiler release. Compiler, Surefire, and JAR plugin versions are pinned in `pluginManagement` for `jar`-packaged children.
+6. **Flatten Maven Plugin 1.8.0** is declared in `build/plugins`; plugin executions are inherited by children by default.
+7. `resolveCiFriendliesOnly` focuses on resolving CI-friendly placeholders without stripping other metadata elements like other flatten modes do.
+8. `updatePomFile=true` ensures Maven uses the flattened POM during `install`/`deploy`, which is especially critical for **parents with `pom` packaging**.
+9. Goal `flatten` runs at `process-resources` before install/deploy; goal `clean` removes old generated flattened POMs during Maven's clean lifecycle.
 
 ### 6.2. `greeter-core/pom.xml`
 
@@ -368,7 +368,7 @@ ci-friendly-demo/
 </project>
 ```
 
-Không cần child `<version>` riêng vì version được kế thừa từ parent. `relativePath` giúp Maven tìm source parent trong reactor; consumer bên ngoài vẫn phải resolve parent artifact trong repository phù hợp.
+No child `<version>` is needed since the version is inherited from the parent. `relativePath` helps Maven locate the source parent within the reactor; external consumers still need to resolve the parent artifact from an appropriate repository.
 
 ### 6.3. `greeter-core/src/main/java/dev/lesson/core/Greeter.java`
 
@@ -385,7 +385,7 @@ public final class Greeter {
 }
 ```
 
-Không có thư viện Java ngoài, chỉ có một method có kết quả deterministic để kiểm chứng module dependency và runtime.
+No external Java libraries—just a single deterministic method to verify module dependency and runtime behavior.
 
 ### 6.4. `greeter-cli/pom.xml`
 
@@ -421,7 +421,7 @@ Không có thư viện Java ngoài, chỉ có một method có kết quả deter
 </project>
 ```
 
-`<version>${project.version}</version>` ở dependency `greeter-core` là một dòng then chốt: giữ dependency nội bộ cùng **resolved project version**, kể cả khi CI đổi `revision`, `sha1` hay `changelist`. JUnit Jupiter dùng test scope nên không thuộc runtime classpath của ứng dụng thông thường.
+`<version>${project.version}</version>` on the `greeter-core` dependency is a key line: it keeps the internal dependency at the **resolved project version**, even when CI overrides `revision`, `sha1`, or `changelist`. JUnit Jupiter uses test scope so it is excluded from the normal application runtime classpath.
 
 ### 6.5. `greeter-cli/src/main/java/dev/lesson/cli/Main.java`
 
@@ -440,7 +440,7 @@ public final class Main {
 }
 ```
 
-CLI module có một import từ core module, chứng minh dependency giữa hai modules thật sự cần thiết khi compile.
+The CLI module imports from the core module, proving an actual compile-time dependency between the two modules.
 
 ### 6.6. `greeter-cli/src/test/java/dev/lesson/cli/MainTest.java`
 
@@ -460,26 +460,26 @@ class MainTest {
 }
 ```
 
-JUnit test không phụ thuộc database/network và không in stdout. Surefire sẽ phát hiện tên `MainTest` theo quy tắc unit test mặc định.
+The JUnit test has no database/network dependencies and prints nothing to stdout. Surefire detects `MainTest` under default unit test naming rules.
 
-### 6.7. Build toàn bộ reactor
+### 6.7. Build the Entire Reactor
 
-Đứng tại root `ci-friendly-demo/`:
+From the `ci-friendly-demo/` root:
 
 ```bash
 mvn -version
 mvn -B -ntp clean verify
 ```
 
-Kết quả mong đợi nếu Maven resolve plugin/dependencies thành công:
+Expected results if Maven resolves plugins/dependencies successfully:
 
-- Parent, core và CLI có resolved version `1.4.0-SNAPSHOT`.
-- Module core được build trước CLI do quan hệ dependency.
-- `MainTest` chạy một test và pass.
-- JARs được tạo ở `greeter-core/target` và `greeter-cli/target`.
-- Flatten Plugin tạo các generated POMs để chuẩn bị consumer metadata.
+- Parent, core, and CLI resolve to version `1.4.0-SNAPSHOT`.
+- Module core is built before CLI due to the dependency relationship.
+- `MainTest` executes one test and passes.
+- JARs are created under `greeter-core/target` and `greeter-cli/target`.
+- Flatten Plugin creates generated POMs preparing consumer metadata.
 
-Các **file paths dự kiến**, không phải toàn bộ Maven output:
+Expected **file paths**, not the entirety of Maven output:
 
 ```text
 greeter-core/target/greeter-core-1.4.0-SNAPSHOT.jar
@@ -487,7 +487,7 @@ greeter-cli/target/greeter-cli-1.4.0-SNAPSHOT.jar
 greeter-cli/target/surefire-reports/
 ```
 
-### 6.8. Chạy CLI từ compiled classes
+### 6.8. Run CLI from Compiled Classes
 
 Linux/macOS:
 
@@ -501,15 +501,15 @@ Windows PowerShell:
 java -cp "greeter-cli/target/classes;greeter-core/target/classes" dev.lesson.cli.Main
 ```
 
-**Stdout chính xác của Java main:**
+**Exact stdout of Java main:**
 
 ```text
 GREETING=Hello, Maven!
 ```
 
-Hai thư mục được nêu rõ trong classpath vì CLI cần class từ core. `-cp` trên Linux/macOS dùng dấu `:`, Windows dùng `;`.
+Both directories are specified on the classpath because CLI needs classes from core. `-cp` uses `:` on Linux/macOS and `;` on Windows.
 
-### 6.9. Chạy từ hai JARs đã package
+### 6.9. Run from the Two Packaged JARs
 
 Linux/macOS:
 
@@ -523,112 +523,112 @@ Windows PowerShell:
 java -cp "greeter-cli/target/greeter-cli-1.4.0-SNAPSHOT.jar;greeter-core/target/greeter-core-1.4.0-SNAPSHOT.jar" dev.lesson.cli.Main
 ```
 
-Stdout vẫn là:
+Stdout remains:
 
 ```text
 GREETING=Hello, Maven!
 ```
 
-**Không sử dụng `java -jar` ở đây:** ví dụ dùng Maven Jar Plugin chuẩn, chưa cấu hình `Main-Class` và runtime dependency packaging để tạo executable JAR. Bài này tập trung vào **CI-friendly versions và consumer POM**, không nhầm tính runnable của Java main với executable JAR.
+**Do not use `java -jar` here:** the example uses the standard Maven Jar Plugin without configuring `Main-Class` or runtime dependency packaging to create an executable JAR. This lesson focuses on **CI-friendly versions and consumer POMs**; do not confuse running Java main with an executable JAR.
 
-## 7. Đổi version trong toàn reactor mà không sửa source
+## 7. Changing Versions Across the Reactor Without Editing Source
 
-Tất cả lệnh chạy tại root.
+Run all commands at the root.
 
-### Thử revision mới
+### Testing a New revision
 
 ```bash
 mvn -B -ntp -Drevision=1.5.0 clean verify
 ```
 
-Với sha1 rỗng và changelist default, artifacts mang version:
+With empty `sha1` and default `changelist`, artifacts carry versions:
 
 ```text
 greeter-core-1.5.0-SNAPSHOT.jar
 greeter-cli-1.5.0-SNAPSHOT.jar
 ```
 
-Cả parent và children resolve cùng version, dependency CLI -> core cũng theo `1.5.0-SNAPSHOT` vì dùng `${project.version}`.
+Both parent and children resolve to the same version, and the CLI -> core dependency follows `1.5.0-SNAPSHOT` via `${project.version}`.
 
-### Thử commit suffix
+### Testing a Commit Suffix
 
 ```bash
 mvn -B -ntp -Drevision=1.5.0 -Dsha1=-gabc123 -Dchangelist=-SNAPSHOT clean verify
 ```
 
-Kỳ vọng artifact names:
+Expected artifact names:
 
 ```text
 greeter-core-1.5.0-gabc123-SNAPSHOT.jar
 greeter-cli-1.5.0-gabc123-SNAPSHOT.jar
 ```
 
-### Thử release version
+### Testing a Release Version
 
 ```bash
 mvn -B -ntp -Drevision=1.5.0 -Dsha1= -Dchangelist= clean verify
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 greeter-core-1.5.0.jar
 greeter-cli-1.5.0.jar
 ```
 
-Đây mới chỉ là build với **release-like version string**, không tự tạo tag, signature hay upload artifact vào release repository.
+This only builds with a **release-like version string**; it does not automatically create tags, signatures, or upload artifacts to a release repository.
 
-### Chọn module và phụ thuộc với `-pl` và `-am`
+### Selecting Modules and Dependencies with `-pl` and `-am`
 
 ```bash
 mvn -B -ntp -pl greeter-cli -am clean verify
 ```
 
-`-pl` chọn module CLI, `-am` giúp reactor build các module liên quan mà CLI cần, cụ thể là `greeter-core` trong ví dụ. Nếu bỏ `-am` và local repository không có core đúng version, Maven có thể không resolve được dependency.
+`-pl` selects the CLI module, while `-am` instructs the reactor to build upstream modules needed by CLI—specifically `greeter-core` here. Omitting `-am` when the local repository lacks core at the matching version may cause Maven to fail dependency resolution.
 
-## 8. Kiểm tra version Maven thật sự đã hiểu
+## 8. Checking the Version Maven Actually Resolved
 
-### 8.1. Maven version khác project version
+### 8.1. Maven Version vs. Project Version
 
 ```bash
 mvn -version
 ```
 
-chỉ cho biết Maven distribution và Java runtime, không trả lời project sẽ phát hành với version nào.
+only reports the Maven distribution and Java runtime, not which version the project will release.
 
-Để xem project version ở root:
+To inspect the root project version:
 
 ```bash
 mvn -q help:evaluate -Dexpression=project.version -DforceStdout
 ```
 
-Giá trị mong đợi:
+Expected value:
 
 ```text
 1.4.0-SNAPSHOT
 ```
 
-Với overrides:
+With overrides:
 
 ```bash
 mvn -q -Drevision=1.5.0 -Dsha1=-gabc123 -Dchangelist=-SNAPSHOT help:evaluate -Dexpression=project.version -DforceStdout
 ```
 
-Giá trị mong đợi:
+Expected value:
 
 ```text
 1.5.0-gabc123-SNAPSHOT
 ```
 
-Đây là **giá trị expression**; Maven/plugins có thể in thêm log hoặc hints tùy cấu hình, không nên parse full console output bằng string equality một cách thiếu kiểm soát.
+This is the **expression value**; Maven/plugins may print additional logs or hints depending on configuration, so avoid fragile exact-string assertions against full console output.
 
-### 8.2. Xem module cụ thể
+### 8.2. Inspecting a Specific Module
 
 ```bash
 mvn -q -pl greeter-cli help:evaluate -Dexpression=project.version -DforceStdout
 ```
 
-Với defaults, module version cũng là `1.4.0-SNAPSHOT`. Nếu hệ thống thực có profiles hoặc modules dùng versions riêng, phải kiểm tra đúng project.
+With defaults, the module version is also `1.4.0-SNAPSHOT`. In real systems with profiles or per-module versions, inspect the exact target project.
 
 ### 8.3. Effective POM
 
@@ -637,25 +637,25 @@ mvn help:effective-pom
 mvn help:active-profiles
 ```
 
-Các lệnh giúp kiểm tra parent inheritance, properties, plugin management và dependency versions. **Effective POM không nhất thiết chính là POM sẽ được install/deploy**, vì Flatten Plugin có thể thay project POM file sau khi goal chạy.
+These commands inspect parent inheritance, properties, plugin management, and dependency versions. **The effective POM is not necessarily the POM that gets installed/deployed**, because Flatten Plugin may swap the project's POM file after the goal executes.
 
-## 9. Vì sao phải Flatten khi Maven 3 install/deploy?
+## 9. Why Flatten on Maven 3 install/deploy?
 
-Trong reactor, Maven biết `revision`, `sha1` và `changelist`. Nhưng consumer đứng ngoài reactor không phải lúc nào cũng có cùng properties và context build. Nếu Maven 3 publish POM nguyên văn còn:
+Inside the reactor, Maven knows `revision`, `sha1`, and `changelist`. However, consumers outside the reactor do not always share those build properties and context. If Maven 3 publishes the POM verbatim with:
 
 ```xml
 <version>${revision}${sha1}${changelist}</version>
 ```
 
-thì một consumer có thể gặp lỗi resolve parent/dependency metadata, dù tên file JAR artifact đúng.
+consumers can fail to resolve parent/dependency metadata even if the JAR filename is correct.
 
-Một lỗi **minh họa**, không phải toàn bộ output:
+An **illustrative error**, not full output:
 
 ```text
 Could not find artifact dev.lesson:ci-friendly-demo:pom:${revision}${sha1}${changelist}
 ```
 
-Tài liệu Maven chính thức khuyến nghị **Flatten Maven Plugin** cho Maven 3 CI-friendly versions khi muốn `install` hoặc `deploy` POMs dùng được bởi consumer.
+Official Maven docs recommend **Flatten Maven Plugin** for Maven 3 CI-friendly versions when you want `install` or `deploy` to produce consumer-usable POMs.
 
 ### 9.1. `flattenMode=resolveCiFriendliesOnly`
 
@@ -666,17 +666,17 @@ Tài liệu Maven chính thức khuyến nghị **Flatten Maven Plugin** cho Mav
 </configuration>
 ```
 
-Với mode này, Flatten Maven Plugin thay **CI-friendly placeholders** bằng giá trị resolved nhưng giữ các phần còn lại theo policy của mode. Nó khác các flatten modes có thể loại bỏ parent, build/plugins, metadata hoặc dependencies mạnh hơn.
+With this mode, Flatten Maven Plugin replaces **CI-friendly placeholders** with their resolved values while preserving the rest per mode policy. It differs from flatten modes that aggressively strip parent, build/plugins, metadata, or dependencies.
 
-### 9.2. `updatePomFile=true` trong parent packaging `pom`
+### 9.2. `updatePomFile=true` on Parents with `pom` Packaging
 
-Theo docs Flatten Plugin, mặc định generated flattened POM được trỏ làm project POM file cho dự án có packaging **khác `pom`**. Với parent POM có packaging `pom`, cần đặt `updatePomFile=true` nếu muốn parent dùng flattened POM để install/deploy.
+Per Flatten Plugin docs, by default the generated flattened POM is set as the project POM file for projects with packaging **other than `pom`**. For a parent POM with `pom` packaging, set `updatePomFile=true` if you want the parent to use the flattened POM during install/deploy.
 
-Nếu chỉ có file `.flattened-pom.xml` nhưng `install` vẫn dùng original POM, consumer có thể tiếp tục gặp unresolved placeholder problem.
+If `.flattened-pom.xml` is created yet `install` still uploads the original POM, consumers may still hit the unresolved-placeholder failure.
 
-### 9.3. Bind flatten trước khi install/deploy
+### 9.3. Binding flatten Before install/deploy
 
-Execution `flatten:flatten` ở `process-resources` giúp tạo POM đã resolve trước giai đoạn `package/install/deploy`:
+Binding `flatten:flatten` to `process-resources` ensures the resolved POM is ready before `package/install/deploy`:
 
 ```xml
 <execution>
@@ -688,11 +688,11 @@ Execution `flatten:flatten` ở `process-resources` giúp tạo POM đã resolve
 </execution>
 ```
 
-Execution `flatten:clean` ở clean lifecycle dọn file generated. POM hoàn chỉnh ở mục 6 đã khai cả hai goals. Chạy `mvn clean install` từ root giúp build và cài đặt các modules cùng parent đúng phiên bản.
+Binding `flatten:clean` to the clean lifecycle removes generated files. The complete POM in Section 6 already configures both executions. Running `mvn clean install` from root builds and installs modules and parent with proper versions.
 
 ### 9.4. Generated `.flattened-pom.xml`
 
-Sau build, có thể có:
+After building, you may see:
 
 ```text
 ci-friendly-demo/.flattened-pom.xml
@@ -700,25 +700,25 @@ ci-friendly-demo/greeter-core/.flattened-pom.xml
 ci-friendly-demo/greeter-cli/.flattened-pom.xml
 ```
 
-Kiểm tra **file thực tế**, không tự sửa:
+Inspect the **actual files** without hand-editing them:
 
-- `<version>` của project là concrete version?
-- `<parent><version>` trong child có concrete value?
-- Các placeholder `${revision}`, `${sha1}`, `${changelist}` được thay ở những fields cần?
-- Các dependency, dependencyManagement và plugin metadata quan trọng còn được giữ theo policy?
-- File nào sẽ được Maven Install/Deploy Plugin dùng thật?
+- Is `<version>` of the project a concrete version?
+- Does `<parent><version>` in children have a concrete value?
+- Were `${revision}`, `${sha1}`, `${changelist}` substituted in the required fields?
+- Were critical dependencies, `dependencyManagement`, and plugin metadata preserved per policy?
+- Which file will Maven Install/Deploy Plugin actually use?
 
-Trong nhiều repositories, `.flattened-pom.xml` được `.gitignore` vì là generated output, nhưng cần tuân chính sách source-control của project.
+In many repositories, `.flattened-pom.xml` is added to `.gitignore` as a generated output, though you should follow your project's source-control policy.
 
-## 10. Build, install và thử consumer độc lập
+## 10. Build, Install, and Test with an Independent Consumer
 
-### 10.1. Install reactor
+### 10.1. Install the Reactor
 
 ```bash
 mvn -B -ntp clean install
 ```
 
-Với defaults, artifact coordinates là:
+With defaults, artifact coordinates are:
 
 ```text
 dev.lesson:ci-friendly-demo:pom:1.4.0-SNAPSHOT
@@ -726,7 +726,7 @@ dev.lesson:greeter-core:jar:1.4.0-SNAPSHOT
 dev.lesson:greeter-cli:jar:1.4.0-SNAPSHOT
 ```
 
-Các paths mặc định trong Maven local repository có dạng:
+Default paths in the Maven local repository look like:
 
 ```text
 ~/.m2/repository/dev/lesson/ci-friendly-demo/1.4.0-SNAPSHOT/
@@ -734,23 +734,23 @@ Các paths mặc định trong Maven local repository có dạng:
 ~/.m2/repository/dev/lesson/greeter-cli/1.4.0-SNAPSHOT/
 ```
 
-Nếu `settings.xml` chỉ định `localRepository` khác, paths thực tế sẽ khác. Đây chỉ là sơ đồ để biết cần kiểm tra ở đâu.
+If `settings.xml` specifies a custom `localRepository`, actual paths will differ. This is simply a map showing where to inspect.
 
-### 10.2. Kiểm tra installed POM thay vì chỉ tên JAR
+### 10.2. Inspect the Installed POM, Not Just the JAR Name
 
-Trong POM đã install, version cụ thể cần xuất hiện, ví dụ:
+In the installed POM, concrete versions should appear, e.g.:
 
 ```xml
 <version>1.4.0-SNAPSHOT</version>
 ```
 
-Child POM cũng cần parent version cụ thể. Nếu vẫn có `${revision}${sha1}${changelist}` tại vị trí version quan trọng, điều tra execution `flatten`/`updatePomFile`, inherited plugin và Maven Install Plugin POM source.
+Child POMs must also carry a concrete parent version. If `${revision}${sha1}${changelist}` still remains in critical version positions, investigate the `flatten`/`updatePomFile` execution, plugin inheritance, and Maven Install Plugin POM source.
 
-**Tên JAR đúng không chứng minh POM publish đúng.** Điều đó đặc biệt nguy hiểm nếu project build được trong reactor nhưng consumer bên ngoài không resolve parent/dependencies.
+**A correct JAR filename does not prove the published POM is correct.** That is especially dangerous when a project builds cleanly inside its own reactor while external consumers fail to resolve parent/dependencies.
 
-### 10.3. Consumer POM độc lập
+### 10.3. Independent Consumer POM
 
-Một project khác, **không khai ba CI-friendly properties**, có thể dùng POM:
+Another project, **declaring none of the three CI-friendly properties**, can use this POM:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -787,7 +787,7 @@ Một project khác, **không khai ba CI-friendly properties**, có thể dùng 
 </project>
 ```
 
-Đây là POM của một **consumer khác**, không thêm nó vào reactor. Nếu source `src/main/java/dev/consumer/App.java` là:
+This is a POM for a **separate consumer**; do not add it to the reactor. With source `src/main/java/dev/consumer/App.java`:
 
 ```java
 package dev.consumer;
@@ -804,123 +804,123 @@ public final class App {
 }
 ```
 
-thì sau khi `greeter-core` được install đúng, chạy:
+once `greeter-core` is properly installed, running:
 
 ```bash
 mvn -B -ntp clean compile
 ```
 
-có thể resolve dependency và compile class. **Stdout khi chạy App.main với runtime classpath có chứa core JAR**, không phải stdout của `mvn compile`:
+can resolve the dependency and compile the class. **Stdout when running `App.main` with a runtime classpath containing the core JAR** (not stdout of `mvn compile`):
 
 ```text
 Hello, consumer!
 ```
 
-Consumer example chứng minh việc POM concrete version có ích. Còn chạy Java cần cấp runtime classpath hoặc app packaging tương ứng; `mvn compile` không tự start chương trình.
+The consumer example proves why concrete-versioned POMs matter. Running Java still requires providing the runtime classpath or appropriate app packaging; `mvn compile` does not start the program.
 
-## 11. CI snapshots và release: ví dụ các command thực tế
+## 11. CI Snapshots and Releases: Real-World Command Examples
 
-### CI kiểm thử bình thường
+### Routine CI Testing
 
 ```bash
 mvn -B -ntp -Drevision=1.4.0 -Dsha1= -Dchangelist=-SNAPSHOT clean verify
 ```
 
-Tất cả modules dùng `1.4.0-SNAPSHOT`. Chưa upload artifacts lên repository.
+All modules use `1.4.0-SNAPSHOT`. Nothing is uploaded to a repository yet.
 
-### CI gắn commit suffix
+### CI Attaching a Commit Suffix
 
-Linux Bash với repo đã checkout đúng commit:
+Linux Bash on a repo checked out at the target commit:
 
 ```bash
 COMMIT_SHORT="$(git rev-parse --short=7 HEAD)"
 mvn -B -ntp -Drevision=1.4.0 "-Dsha1=-g${COMMIT_SHORT}" -Dchangelist=-SNAPSHOT clean verify
 ```
 
-Nếu `COMMIT_SHORT=abc1234` thì resolved version là:
+If `COMMIT_SHORT=abc1234`, the resolved version is:
 
 ```text
 1.4.0-gabc1234-SNAPSHOT
 ```
 
-Đây là **script Bash minh họa**. Trên PowerShell cần cú pháp biến/command substitution tương ứng. Đừng xây command từ raw branch name hoặc string không tin cậy; CI phải validate input.
+This is an **illustrative Bash script**. On PowerShell, use equivalent variable/command substitution syntax. Never construct commands from raw branch names or untrusted strings; CI must validate inputs.
 
-Commit short hash không bảo đảm uniqueness tuyệt đối và không thay cho full Git SHA/provenance; cần lưu các thông tin đó trong build record/SBOM/artifact metadata phù hợp.
+A short commit hash does not guarantee absolute uniqueness and does not replace full Git SHA/provenance; record those in build records/SBOM/artifact metadata as appropriate.
 
-### CI build release version
+### CI Building a Release Version
 
 ```bash
 mvn -B -ntp -Drevision=1.4.0 -Dsha1= -Dchangelist= clean verify
 ```
 
-Nếu release QA thành công và project có repository policy/credentials:
+If release QA succeeds and the project has repository policy/credentials:
 
 ```bash
 mvn -B -ntp -Drevision=1.4.0 -Dsha1= -Dchangelist= deploy
 ```
 
-**Không chạy lệnh `deploy` lên repository thật khi chưa có quyền và quy trình phát hành.** Nó upload Maven artifact/POM, không tạo Git tag, không push Docker image và không deploy service.
+**Never run `deploy` against a real repository without proper permissions and release authorization.** It uploads Maven artifacts/POMs; it does not create Git tags, push Docker images, or deploy services.
 
-Hai invocations `verify` và `deploy` có thể tái thực hiện một phần build. Với hệ thống yêu cầu artifact bất biến, cần đảm bảo artifact được kiểm thử và artifact phát hành thực sự là **cùng nội dung đã QA** hoặc chứng minh rebuild reproducible. Không nên test version SNAPSHOT rồi âm thầm phát hành version release khác mà không kiểm tra artifact cuối.
+Running `verify` and `deploy` as two invocations may re-execute parts of the build. For systems requiring immutable artifacts, ensure the artifact tested and the artifact published have **identical QA-verified contents** or prove reproducible rebuilds. Never test a SNAPSHOT version and silently publish a different release version without verifying the final artifact.
 
-## 12. Parent POM, BOM, dependencyManagement và metadata consumer
+## 12. Parent POM, BOM, dependencyManagement, and Consumer Metadata
 
-Một root parent có thể chứa `dependencyManagement`, `pluginManagement` và `properties` quan trọng cho children và consumer. Khi Flatten POM:
+A root parent can contain `dependencyManagement`, `pluginManagement`, and `properties` essential to children and consumers. When flattening POMs:
 
-- `resolveCiFriendliesOnly` được chọn để giải quyết các CI-friendly variables nhưng giữ phần lớn mô hình POM, tránh làm mất cấu hình cần thiết.
-- Nếu POM là **BOM** chuyên để import, Flatten Plugin còn có `flattenMode=bom`, nhưng đó là chính sách nội dung POM khác; không tự thay `resolveCiFriendliesOnly` bằng `bom` nếu không kiểm tra mục đích/metadata.
-- `groupId/artifactId/version` của parent cần concrete nếu consumer resolve theo repository GAV.
-- Dependency version của internal modules nên phản ánh **resolved project version**, không phải một property chưa được khai ở consumer.
-- `pluginManagement` quản lý plugin versions, không tự bind Failsafe hay một goal tùy ý vào lifecycle.
-- CI-friendly properties không phải Maven BOM: chúng không tự quản lý hàng loạt versions của external dependencies.
+- `resolveCiFriendliesOnly` is chosen to resolve CI-friendly variables while keeping most of the POM model intact, avoiding dropping necessary configuration.
+- If a POM is a **BOM** meant for importing, Flatten Plugin also offers `flattenMode=bom`, yet that carries a different POM-content policy; do not swap `resolveCiFriendliesOnly` for `bom` without checking purpose and metadata.
+- Parent `groupId/artifactId/version` must be concrete if consumers resolve via repository GAV.
+- Internal module dependency versions should reflect the **resolved project version**, not an undeclared property at consumers.
+- `pluginManagement` governs plugin versions; it does not automatically bind Failsafe or arbitrary goals to the lifecycle.
+- CI-friendly properties are not a Maven BOM: they do not bulk-manage versions of external dependencies.
 
-Nếu project dựa vào external parent hoặc BOM, hãy kiểm tra **POM thực tế được publish** có đủ metadata theo đúng policy. Không mặc định “một file `.flattened-pom.xml` tồn tại” là đủ.
+If a project relies on external parents or BOMs, inspect the **actual published POM** to confirm metadata complies with policy. Never assume “`.flattened-pom.xml` exists” is enough.
 
-## 13. Maven 3 và Maven 4: phạm vi áp dụng khác nhau
+## 13. Maven 3 vs. Maven 4: Different Scopes of Applicability
 
-Maven 4 có tài liệu riêng cho **multi-subproject builds với model 4.1.0**. Nó cải tiến automatic version resolution của parent/subproject và dependencies.
+Maven 4 has dedicated documentation for **multi-subproject builds with model 4.1.0**, improving automatic version resolution for parents/subprojects and dependencies.
 
-| Tính năng | Maven 3 + model 4.0.0 | Maven 4 + model 4.1.0 |
+| Feature | Maven 3 + model 4.0.0 | Maven 4 + model 4.1.0 |
 | --- | --- | --- |
-| CI-friendly version placeholders | `revision`/`sha1`/`changelist` được hỗ trợ | Có cơ chế tiếp tục/cải tiến trong Maven 4 |
-| Child parent version | Phải khai theo cú pháp tương thích Maven 3, có thể dùng CI-friendly placeholder | Có khả năng auto-detect parent/version theo mô hình mới |
-| Dependency giữa modules | Dùng `${project.version}` cho same-version modules | Có thể bỏ version trong trường hợp subproject auto-versioning phù hợp |
-| Install/deploy POM CI-friendly | Thường cần Flatten Plugin | Theo docs Maven 4 model 4.1.0 với automatic versioning, không còn cần Flatten như trong Maven 3 |
-| POM và plugin compatibility | Maven 3 conventions | Có các thay đổi model/plugins, cần migration riêng |
+| CI-friendly version placeholders | `revision`/`sha1`/`changelist` supported | Continued/enhanced support in Maven 4 |
+| Child parent version | Must use Maven 3-compatible syntax; may use CI-friendly placeholder | Can auto-detect parent/version under the new model |
+| Cross-module dependencies | Use `${project.version}` for same-version modules | Version can be omitted with matching subproject auto-versioning |
+| Installing/deploying CI-friendly POMs | Usually requires Flatten Plugin | Per Maven 4 model 4.1.0 docs with automatic versioning, no longer needs Flatten as in Maven 3 |
+| POM and plugin compatibility | Maven 3 conventions | Has model/plugin changes requiring separate migration |
 
-**Bài thực hành này cố ý dùng Maven 3 + model 4.0.0**. Không xóa parent version hoặc inter-module dependency version khỏi các POM ví dụ chỉ vì thấy tài liệu Maven 4. Hãy đọc migration guide đúng Maven version trước khi đổi chiến lược.
+**This lesson intentionally uses Maven 3 + model 4.0.0.** Do not delete parent versions or inter-module dependency versions from the example POMs just from reading Maven 4 docs. Read the migration guide for your exact Maven version before switching strategies.
 
-## 14. Phân biệt CI-friendly với Versions và Release Plugins
+## 14. Distinguishing CI-Friendly from Versions and Release Plugins
 
-- **Versions Maven Plugin** có thể chỉnh các version hiện có trong POM, phù hợp khi dự án muốn version changes được ghi nhận bằng Git commit.
-- **Maven Release Plugin** hỗ trợ quy trình prepare/tag/perform theo cấu hình SCM và repository, không phải chỉ một expression trong `<version>`.
-- **CI-friendly placeholders** cho phép một source tree được build với nhiều resolved versions từ CI mà không sửa POM trong mỗi invocation.
+- **Versions Maven Plugin** edits existing versions inside POMs, suited when teams want version updates recorded in Git commits.
+- **Maven Release Plugin** supports prepare/tag/perform workflows tied to SCM and repository configuration, not just an expression in `<version>`.
+- **CI-friendly placeholders** allow one source tree to build with multiple resolved versions from CI without modifying POMs per invocation.
 
-Không có lựa chọn “tốt nhất” cho mọi team. Nếu release governance yêu cầu một commit riêng cập nhật version và tag, cách version literal có thể đơn giản hơn. Nếu CI gán version từ Git tag/build context, CI-friendly có thể giảm thay đổi POM và hỗ trợ reactor đồng nhất.
+No single option is “best” for every team. If release governance demands a dedicated commit bumping versions and tagging, literal versions may be simpler. If CI derives versions from Git tags/build context, CI-friendly reduces POM churn and keeps reactors aligned.
 
-**CI-friendly không tự bảo đảm semantic versioning.** CI phải validate version format, không reuse release version bất hợp pháp và duy trì phát hành bất biến theo repository policy.
+**CI-friendly does not enforce semantic versioning.** CI must validate version formats, prevent illegal reuse of release versions, and preserve immutable releases per repository policy.
 
-## 15. Chẩn đoán các lỗi thường gặp
+## 15. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Project version chứa literal `${buildVersion}` | Dùng property ngoài ba CI-friendly names ở version Maven 3 | Dùng `revision`/`sha1`/`changelist` hoặc cơ chế versioning khác |
-| Version thành `1.4.0-SNAPSHOT-SNAPSHOT` | Suffix SNAPSHOT bị thêm hai lần | Revision không chứa suffix nếu changelist đã `-SNAPSHOT` |
-| Version thành `1.4.0SNAPSHOT` | Changelist thiếu dấu gạch ngang | Dùng `-SNAPSHOT` |
-| `sha1` rỗng dù có Git repo | Maven không tự đọc commit ID | CI phải truyền `-Dsha1=...` |
-| CLI module không tìm core module | Inter-module dependency dùng `${revision}` thay `${project.version}` | Sửa dependency version |
-| Root build pass, consumer thất bại | Published POM còn unresolved CI-friendly placeholders | Flatten Plugin và consumer test |
-| Parent POM install còn placeholder | Parent packaging `pom` chưa dùng flattened POM | Kiểm tra `updatePomFile=true` và execution |
-| `.flattened-pom.xml` không được sinh | Flatten goal chưa được bind/phase không chạy | Xem effective POM và Maven log |
-| Version Help Plugin khác POM default | CLI `-D`, `maven.config`, profile khác | Xem project version effective |
-| `-pl greeter-cli` fail, root build pass | Core version chưa có trong local repo và không được build | Thêm `-am` |
-| `mvn deploy` sang sai repository | `distributionManagement`/settings/credentials sai | Kiểm tra repository config và policy |
-| Release artifact bị overwrite | Tái dùng version release cũ | Bật immutable release policy, kiểm tra tags/digests |
-| Maven 3 POM thiếu parent version vì áp dụng Maven 4 guide | Trộn model 4.1.0 với 4.0.0 | Giữ Maven 3-compatible declarations |
-| Artifact JAR đúng tên nhưng metadata bị lỗi | Chỉ xem filename, không xem POM publish | Kiểm tra installed/deployed POM |
-| Version dùng raw Git branch không hợp lệ | Input chưa được normalize/validate | Dùng sanitized version string từ CI |
+| Project version contains literal `${buildVersion}` | Used property outside the three CI-friendly names in Maven 3 version | Use `revision`/`sha1`/`changelist` or another versioning mechanism |
+| Version becomes `1.4.0-SNAPSHOT-SNAPSHOT` | SNAPSHOT suffix added twice | Omit suffix from revision if changelist already sets `-SNAPSHOT` |
+| Version becomes `1.4.0SNAPSHOT` | `changelist` missing hyphen | Use `-SNAPSHOT` |
+| `sha1` empty despite Git repo | Maven does not auto-read commit ID | CI must pass `-Dsha1=...` |
+| CLI module cannot find core module | Inter-module dependency used `${revision}` instead of `${project.version}` | Fix dependency version |
+| Root build passes, consumer fails | Published POM retains unresolved CI-friendly placeholders | Use Flatten Plugin and consumer test |
+| Installed parent POM retains placeholders | Parent with `pom` packaging did not use flattened POM | Verify `updatePomFile=true` and execution |
+| `.flattened-pom.xml` not generated | Flatten goal unbound or phase skipped | Check effective POM and Maven logs |
+| Help Plugin version differs from POM default | CLI `-D`, `maven.config`, or active profile | Inspect effective project version |
+| `-pl greeter-cli` fails while root passes | Core version absent from local repo and not built | Add `-am` |
+| `mvn deploy` targets wrong repository | Wrong `distributionManagement`/settings/credentials | Check repository config and policy |
+| Release artifact overwritten | Reused an old release version | Enable immutable release policy; check tags/digests |
+| Maven 3 POM missing parent version after following Maven 4 guide | Mixed model 4.1.0 with 4.0.0 | Keep Maven 3-compatible declarations |
+| JAR filename right yet metadata broken | Checked only filename, ignored published POM | Inspect installed/deployed POM |
+| Invalid version from raw Git branch | Unnormalized/unvalidated input | Supply sanitized version string from CI |
 
-### Lệnh kiểm tra
+### Diagnostic Commands
 
 ```bash
 mvn -version
@@ -930,85 +930,85 @@ mvn -q help:evaluate -Dexpression=project.version -DforceStdout
 mvn -B -ntp clean verify
 ```
 
-Nếu cần thêm thông tin:
+If more detail is needed:
 
 ```bash
 mvn -B -ntp -e clean install
 mvn -B -ntp -X clean install
 ```
 
-`-X` có thể in local paths, repository URLs, system properties, một phần cấu hình nhạy cảm. Không đăng debug logs chưa lọc lên nơi công khai; không dùng production deploy để “thử cờ version”.
+`-X` may print local paths, repository URLs, system properties, and sensitive configuration fragments. Never post unfiltered debug logs publicly; never use a production deploy to “test version flags”.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Câu 1.** POM có `<version>${revision}${sha1}${changelist}</version>`, mặc định revision=1.4.0, sha1 rỗng, changelist=-SNAPSHOT. Version là gì?
+**Q1.** POM has `<version>${revision}${sha1}${changelist}</version>`, defaults `revision=1.4.0`, `sha1` empty, `changelist=-SNAPSHOT`. What is the version?
 
-**Đáp án:** `1.4.0-SNAPSHOT`.
+**Answer:** `1.4.0-SNAPSHOT`.
 
-**Câu 2.** Chạy `-Drevision=2.0.0 -Dsha1= -Dchangelist=`. Version là gì?
+**Q2.** Run `-Drevision=2.0.0 -Dsha1= -Dchangelist=`. What is the version?
 
-**Đáp án:** `2.0.0`.
+**Answer:** `2.0.0`.
 
-**Câu 3.** Có thể dùng `${ciVersion}` thay `${revision}` trong vị trí project version với Maven 3 không?
+**Q3.** Can `${ciVersion}` replace `${revision}` in the project version position in Maven 3?
 
-**Đáp án:** Không theo cơ chế CI-friendly đặc biệt. Dùng đúng ba tên property hỗ trợ.
+**Answer:** Not under the special CI-friendly mechanism. Use only the three supported property names.
 
-**Câu 4.** Maven có tự tính `sha1` từ Git HEAD không?
+**Q4.** Does Maven automatically compute `sha1` from Git HEAD?
 
-**Đáp án:** Không. CI phải truyền property nếu muốn commit suffix.
+**Answer:** No. CI must pass the property if a commit suffix is desired.
 
-**Câu 5.** Composite version resolved là `1.4.0-gabc123-SNAPSHOT`. Dependency trong cùng reactor dùng `${revision}` hay `${project.version}`?
+**Q5.** Composite resolved version is `1.4.0-gabc123-SNAPSHOT`. Should a dependency in the same reactor use `${revision}` or `${project.version}`?
 
-**Đáp án:** Dùng `${project.version}` để tham chiếu đủ version.
+**Answer:** Use `${project.version}` to reference the full version.
 
-**Câu 6.** `mvn clean package` pass trong reactor có đủ chứng minh consumer Maven cài được dependency ngoài reactor?
+**Q6.** Does `mvn clean package` passing in the reactor prove an external Maven consumer can install the dependency outside the reactor?
 
-**Đáp án:** Không. Cần kiểm tra POM được install/deploy, flatten đúng và thử consumer độc lập.
+**Answer:** No. You must verify the installed/deployed POM, proper flattening, and test an independent consumer.
 
-**Câu 7.** Vì sao `<updatePomFile>true</updatePomFile>` cần lưu ý trên parent packaging `pom`?
+**Q7.** Why does `<updatePomFile>true</updatePomFile>` matter on parents with `pom` packaging?
 
-**Đáp án:** Nếu chỉ tạo flattened POM nhưng Maven install parent POM gốc thì consumer vẫn có thể gặp placeholder chưa resolve. Cấu hình này cho phép plugin chỉ định flattened POM được dùng.
+**Answer:** If a flattened POM is created yet Maven installs the original parent POM, consumers may still hit unresolved placeholders. This setting lets the plugin point install/deploy to the flattened POM.
 
-**Câu 8.** `flattenMode=resolveCiFriendliesOnly` có mục đích xóa toàn bộ dependencies không?
+**Q8.** Is `flattenMode=resolveCiFriendliesOnly` meant to strip all dependencies?
 
-**Đáp án:** Không. Nó giải quyết CI-friendly placeholders và giữ phần lớn mô hình POM khác.
+**Answer:** No. It resolves CI-friendly placeholders while keeping most of the POM model.
 
-**Câu 9.** Maven 4 model 4.1.0 có auto-versioning cho subprojects, vậy Maven 3 có thể bỏ child parent version giống vậy không?
+**Q9.** Maven 4 model 4.1.0 has subproject auto-versioning; can Maven 3 omit child parent versions the same way?
 
-**Đáp án:** Không. Hai model có quy tắc khác nhau; demo dùng Maven 3 model 4.0.0.
+**Answer:** No. The two models have different rules; the demo uses Maven 3 model 4.0.0.
 
-**Câu 10.** `-Dchangelist=` có tự push artifact hoặc tạo Git tag không?
+**Q10.** Does `-Dchangelist=` automatically push artifacts or create a Git tag?
 
-**Đáp án:** Không. Nó chỉ ảnh hưởng resolved project version của invocation.
+**Answer:** No. It only affects the resolved project version for that invocation.
 
-## 17. Checklist áp dụng trong CI thật
+## 17. Checklist for Real CI Pipelines
 
-- [ ] Biết Maven distribution và POM model version của repository.
-- [ ] Chỉ dùng `revision`, `sha1`, `changelist` làm project version placeholders trên Maven 3.
-- [ ] POM có defaults giúp developer build không cần CI.
-- [ ] Không để revision và changelist thêm `-SNAPSHOT` hai lần.
-- [ ] CI truyền version overrides tường minh và nhất quán giữa jobs/modules.
-- [ ] Không giả định Maven tự lấy Git hash cho `sha1`.
-- [ ] CI xác minh Git commit thực tế và lưu full SHA/provenance riêng.
-- [ ] Parent và child POMs dùng cùng composite version policy.
-- [ ] Inter-module dependencies dùng `${project.version}`.
-- [ ] `mvn help:evaluate` cho thấy version dự kiến.
-- [ ] Không nhầm Maven distribution version với project artifact version.
-- [ ] Flatten Maven Plugin chạy trước install/deploy.
-- [ ] `flattenMode=resolveCiFriendliesOnly` đúng mục đích consumer metadata.
-- [ ] Parent packaging `pom` sử dụng flattened POM khi cần, với `updatePomFile=true`.
-- [ ] Đã kiểm tra generated flattened POM và **installed POM**.
-- [ ] Có consumer test không khai CI-friendly properties.
-- [ ] Không chỉ nhìn tên JAR mà tuyên bố Maven repository metadata đúng.
-- [ ] Release repository không cho overwrite version đã phát hành theo policy.
-- [ ] Không đẩy secrets/token vào POM/CLI logs.
-- [ ] Đã chạy unit tests và kiểm tra reports trước khi release.
-- [ ] Phân biệt Maven 3 rules với Maven 4 model 4.1.0.
-- [ ] CI-friendly version được xem là cơ chế đặt tên, không thay release/QA/security workflow.
+- [ ] Know the repository's Maven distribution and POM model version.
+- [ ] Use only `revision`, `sha1`, `changelist` as Maven 3 project version placeholders.
+- [ ] POM defines defaults so developers can build locally without CI.
+- [ ] Neither `revision` nor `changelist` appends `-SNAPSHOT` twice.
+- [ ] CI passes version overrides explicitly and consistently across jobs/modules.
+- [ ] Do not assume Maven auto-populates `sha1` from Git.
+- [ ] CI verifies the actual Git commit and stores full SHA/provenance separately.
+- [ ] Parent and child POMs follow the same composite version policy.
+- [ ] Inter-module dependencies use `${project.version}`.
+- [ ] `mvn help:evaluate` shows the expected version.
+- [ ] Maven distribution version is not confused with project artifact version.
+- [ ] Flatten Maven Plugin runs prior to install/deploy.
+- [ ] `flattenMode=resolveCiFriendliesOnly` aligns with consumer metadata needs.
+- [ ] Parents with `pom` packaging use the flattened POM when needed via `updatePomFile=true`.
+- [ ] Inspected both the generated flattened POM and the **installed POM**.
+- [ ] Tested with a consumer that does not declare CI-friendly properties.
+- [ ] Never claim Maven repository metadata is valid solely from JAR filenames.
+- [ ] Release repository disallows overwriting already-published versions per policy.
+- [ ] Never leak secrets/tokens into POMs or CLI logs.
+- [ ] Unit tests run and reports checked before releasing.
+- [ ] Maven 3 rules distinguished from Maven 4 model 4.1.0.
+- [ ] CI-friendly versions treated as a naming mechanism, not a replacement for release/QA/security workflows.
 
-**Kết luận:** Trong Maven 3, CI-friendly versions dùng **`${revision}`, `${sha1}` và `${changelist}`** để tính project version mà không cần sửa POM mỗi lần CI chạy. Với reactor nhiều module, khai dependency nội bộ bằng **`${project.version}`**. Khi install/deploy, dùng **Flatten Maven Plugin** hoặc một cơ chế xuất POM tương đương đã được xác minh để consumer không phải giải unresolved placeholders. Đừng nhầm việc tạo version string với việc ký, phát hành hoặc deploy artifacts.
+**Conclusion:** In Maven 3, CI-friendly versions use **`${revision}`, `${sha1}`, and `${changelist}`** to compute project versions without editing POMs on every CI run. In multi-module reactors, declare internal dependencies with **`${project.version}`**. When running install/deploy, use **Flatten Maven Plugin** or an equivalent verified POM-export mechanism so consumers never encounter unresolved placeholders. Never confuse generating a version string with signing, releasing, or deploying artifacts.
 
-## Nguồn chính thức
+## Official Sources
 
 - [Apache Maven — Maven CI Friendly Versions](https://maven.apache.org/guides/mini/guide-maven-ci-friendly.html)
 - [MojoHaus — Flatten Maven Plugin Usage](https://www.mojohaus.org/flatten-maven-plugin/usage.html)
@@ -1019,4 +1019,4 @@ mvn -B -ntp -X clean install
 - [Apache Maven — Guide to Configuring Maven](https://maven.apache.org/configure.html)
 - [Apache Maven — Maven 4 Migration Guide](https://maven.apache.org/guides/mini/guide-migration-to-mvn4.html)
 
-*Dự án minh họa dựa trên Maven 3, POM model 4.0.0, Java 17, Flatten Maven Plugin 1.8.0, JUnit Jupiter 5.11.4 và Maven plugins đã pin. Các lệnh phát hành thật cần kiểm tra repository/credentials, consumer POM và quy trình kiểm soát chất lượng.*
+*Illustrative project based on Maven 3, POM model 4.0.0, Java 17, Flatten Maven Plugin 1.8.0, JUnit Jupiter 5.11.4, and pinned Maven plugins. Real release commands require verifying repository/credentials, consumer POMs, and quality assurance workflows.*

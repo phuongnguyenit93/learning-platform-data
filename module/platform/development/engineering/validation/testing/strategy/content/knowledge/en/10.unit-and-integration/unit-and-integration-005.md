@@ -1,320 +1,320 @@
-# Phân biệt tích hợp giữa thành phần và tích hợp giữa hệ thống
+# Distinguishing Component Integration from System Integration
 
-Trong chiến lược kiểm thử `VALIDATION_TESTING_STRATEGY`, kiểm thử tích hợp giúp phát hiện lỗi ở ranh giới nơi các phần mềm trao đổi dữ liệu, gọi chức năng hoặc phối hợp xử lý. Hai phạm vi thường cần phân biệt là **tích hợp giữa thành phần** (component integration testing) và **tích hợp giữa hệ thống** (system integration testing). Cả hai đều kiểm tra sự tương tác, nhưng khác nhau ở ranh giới được kiểm tra, loại phụ thuộc, mục tiêu bằng chứng và điều kiện môi trường.
+Within the `VALIDATION_TESTING_STRATEGY` testing strategy, integration testing helps detect defects at boundaries where software parts exchange data, invoke functions, or coordinate processing. Two scopes that often need to be distinguished are **component integration testing** and **system integration testing**. Both verify interactions, yet they differ in the boundary tested, dependency types, evidence goals, and environment conditions.
 
-Tích hợp giữa thành phần tập trung vào cách các thành phần bên trong một hệ thống phối hợp với nhau. Tích hợp giữa hệ thống tập trung vào cách hệ thống đang kiểm thử trao đổi với những hệ thống độc lập khác, chẳng hạn hệ thống thanh toán, quản lý kho, định danh hoặc đối tác bên ngoài. Phân biệt đúng hai phạm vi giúp nhóm chọn môi trường, dữ liệu, công cụ mô phỏng, người phối hợp và tiêu chí hoàn tất phù hợp.
+Component integration focuses on how components inside one system collaborate with each other. System integration focuses on how the system under test exchanges data with other independent systems, such as payment, inventory management, identity, or external partner systems. Distinguishing these two scopes accurately helps the team choose appropriate environments, data, simulation tools, coordinators, and completion criteria.
 
-## 1. Trước hết, hiểu ranh giới tích hợp
+## 1. First, Understand Integration Boundaries
 
-Một sản phẩm phần mềm thường gồm nhiều phần: module, lớp, dịch vụ nội bộ, cơ sở dữ liệu, hàng đợi, API và các hệ thống bên ngoài. Các phần này có thể được phát triển bởi một nhóm hoặc nhiều nhóm, triển khai cùng nhau hoặc độc lập, dùng chung hoặc sở hữu dữ liệu riêng.
+A software product usually consists of multiple parts: modules, classes, internal services, databases, queues, APIs, and external systems. These parts may be developed by one team or several teams, deployed together or independently, and share data or own separate data.
 
-Để phân loại hoạt động tích hợp, cần xác định ranh giới kiến trúc mà dự án đã thống nhất:
+To classify integration activities, identify the architectural boundaries the project has agreed upon:
 
-- **Thành phần (component):** một phần có trách nhiệm tương đối rõ trong một hệ thống, cung cấp hoặc sử dụng giao diện với phần khác. Thành phần có thể là module, package, service nội bộ, adapter hoặc một đơn vị phần mềm được kiểm soát trong phạm vi sản phẩm.
-- **Hệ thống (system):** một hệ thống phần mềm có ranh giới chức năng và trách nhiệm riêng, thường có giao diện tích hợp được xác định với hệ thống khác. Hệ thống có thể được triển khai, vận hành hoặc quản lý độc lập.
-- **Giao diện tích hợp:** nơi các phần trao đổi dữ liệu hoặc điều khiển, ví dụ lời gọi hàm, API, sự kiện, thông điệp hàng đợi, tệp trao đổi, giao thức mạng hoặc thao tác cơ sở dữ liệu.
+- **Component:** a part with relatively clear responsibilities inside a system, providing or consuming an interface with another part. A component can be a module, package, internal service, adapter, or software unit controlled within the product scope.
+- **System:** a software system with its own functional boundaries and responsibilities, usually having defined integration interfaces with other systems. A system can be deployed, operated, or managed independently.
+- **Integration interface:** where parts exchange data or control, such as function calls, APIs, events, queue messages, exchange files, network protocols, or database operations.
 
-Ranh giới này phụ thuộc kiến trúc và cách tổ chức sản phẩm. Trong một kiến trúc nguyên khối, hai module trong cùng ứng dụng thường được xem là hai thành phần. Trong kiến trúc phân tán, một microservice có thể được xem là một thành phần của sản phẩm ở góc nhìn kiến trúc tổng thể, nhưng lại được kiểm thử như một hệ thống độc lập khi đánh giá hợp đồng và tương tác với service khác. Vì vậy, hãy ghi rõ ranh giới trong kế hoạch thay vì chỉ dựa vào tên gọi.
+These boundaries depend on architecture and product organization. In a monolithic architecture, two modules in the same application are typically considered two components. In a distributed architecture, a microservice might be viewed as a product component from a high-level architectural perspective, yet tested as an independent system when evaluating contracts and interactions with other services. Therefore, document the boundary explicitly in the plan rather than relying solely on naming.
 
-## 2. Tích hợp giữa thành phần (component integration testing)
+## 2. Component Integration Testing
 
-Kiểm thử tích hợp giữa thành phần đánh giá tương tác giữa các thành phần bên trong một hệ thống. Mục tiêu là xác nhận các giao diện nội bộ, luồng dữ liệu, thứ tự gọi, xử lý lỗi và phối hợp trạng thái hoạt động đúng khi các phần được kết nối.
+Component integration testing evaluates interactions between components inside a system. The goal is to confirm that internal interfaces, data flows, call ordering, error handling, and state coordination work properly when parts are connected.
 
-Những vấn đề thường được kiểm tra gồm:
+Typical aspects verified include:
 
-- Thành phần gọi đúng giao diện và truyền đúng tham số.
-- Dữ liệu trả về có cấu trúc, kiểu, đơn vị và ý nghĩa như mong đợi.
-- Quy tắc chuyển đổi dữ liệu giữa các module không làm mất hoặc biến đổi sai thông tin.
-- Thứ tự thực hiện và phụ thuộc giữa các thành phần đúng với thiết kế.
-- Ngoại lệ, lỗi và trạng thái không hợp lệ được truyền hoặc xử lý đúng.
-- Giao dịch, rollback, cache và trạng thái dùng chung được quản lý nhất quán.
-- Thành phần có thể thay thế hoặc cấu hình phụ thuộc theo cách đã thiết kế.
+- Components invoke the right interface and pass accurate parameters.
+- Returned data has the expected structure, types, units, and meaning.
+- Data transformation rules between modules do not drop or corrupt information.
+- Execution order and dependencies between components match the design.
+- Exceptions, errors, and invalid states are propagated or handled properly.
+- Transactions, rollbacks, caches, and shared state are managed consistently.
+- Components can substitute or configure dependencies as designed.
 
-### Ví dụ trong một hệ thống đặt hàng
+### Example in an Ordering System
 
-Giả sử một ứng dụng đặt hàng gồm các thành phần nội bộ:
+Suppose an ordering application consists of internal components:
 
-1. `OrderController` nhận yêu cầu từ giao diện.
-2. `OrderService` điều phối việc tạo đơn.
-3. `PricingComponent` tính giá, thuế và giảm giá.
-4. `InventoryComponent` kiểm tra và giữ hàng trong phạm vi ứng dụng.
-5. `OrderRepository` lưu đơn vào cơ sở dữ liệu.
+1. `OrderController` receives requests from the UI.
+2. `OrderService` orchestrates order creation.
+3. `PricingComponent` calculates prices, taxes, and discounts.
+4. `InventoryComponent` checks and reserves stock within the application scope.
+5. `OrderRepository` saves orders to the database.
 
-Kiểm thử đơn vị có thể xác nhận riêng `PricingComponent` tính đúng một tập đầu vào. Kiểm thử tích hợp giữa thành phần kiểm tra `OrderService` gọi `PricingComponent`, `InventoryComponent` và `OrderRepository` đúng thứ tự, truyền đúng dữ liệu và xử lý đúng khi một thành phần từ chối giữ hàng hoặc thao tác lưu thất bại.
+Unit tests can independently confirm that `PricingComponent` computes a set of inputs accurately. Component integration tests verify that `OrderService` calls `PricingComponent`, `InventoryComponent`, and `OrderRepository` in the right order, passes accurate data, and handles cases properly when a component declines stock reservation or saving fails.
 
-Ví dụ, khi không còn đủ hàng, `InventoryComponent` trả về kết quả không thành công. Test cần xác nhận `OrderService` không tạo đơn ở trạng thái đã xác nhận và không để lại dữ liệu giữ hàng không hợp lệ. Khi lưu đơn thất bại sau khi giữ hàng, nhóm cần kiểm tra cơ chế giải phóng giữ hàng hoặc bù trừ theo thiết kế.
+For example, when stock is insufficient, `InventoryComponent` returns an unsuccessful result. The test must verify that `OrderService` does not create an order in confirmed status and leaves no invalid reservation data. When saving the order fails after stock reservation, the team must verify the reservation-release or compensation mechanism per design.
 
-### Phương pháp và công cụ thường dùng
+### Common Methods and Tools
 
-- Chạy các thành phần thật cùng nhau trong một tiến trình hoặc môi trường kiểm thử cô lập.
-- Dùng test double, stub, fake hoặc mock cho phụ thuộc chưa thuộc phạm vi đang kiểm tra.
-- Kiểm tra giao diện nội bộ, schema, kiểu dữ liệu, ngoại lệ và trạng thái.
-- Kiểm tra giao dịch cơ sở dữ liệu, cache, hàng đợi nội bộ hoặc adapter tùy ranh giới thành phần.
-- Dùng log, assertion và trace để xác định thành phần nào tạo ra sai lệch.
-- Chạy kiểm thử tự động gần với mỗi thay đổi để phát hiện lỗi sớm.
+- Run real components together in a single process or isolated test environment.
+- Use test doubles, stubs, fakes, or mocks for dependencies outside the scope under test.
+- Verify internal interfaces, schemas, data types, exceptions, and states.
+- Verify database transactions, caches, internal queues, or adapters depending on component boundaries.
+- Use logs, assertions, and traces to pinpoint which component produced a discrepancy.
+- Run automated tests close to each change to detect defects early.
 
-Test double giúp cô lập một phụ thuộc để tập trung vào tương tác cần kiểm tra, nhưng không chứng minh phụ thuộc thật hoạt động đúng. Do đó, cần kết hợp kiểm thử với phụ thuộc thật ở những ranh giới có rủi ro đáng kể.
+Test doubles help isolate a dependency to focus on the target interaction, though they do not prove the real dependency works properly. Therefore, combine tests using real dependencies at boundaries carrying significant risk.
 
-## 3. Tích hợp giữa hệ thống (system integration testing)
+## 3. System Integration Testing
 
-Kiểm thử tích hợp giữa hệ thống đánh giá tương tác giữa hệ thống đang kiểm thử với một hoặc nhiều hệ thống độc lập khác. Các hệ thống có thể thuộc cùng tổ chức, thuộc nhóm khác, do nhà cung cấp vận hành hoặc do đối tác bên ngoài cung cấp.
+System integration testing evaluates interactions between the system under test and one or more other independent systems. Those systems may belong to the same organization, another team, a vendor, or an external partner.
 
-Mục tiêu là xác nhận giao tiếp xuyên ranh giới hệ thống hoạt động đúng trong điều kiện thực tế hoặc điều kiện đại diện. Nhóm cần xem xét cả giao thức kỹ thuật lẫn ý nghĩa nghiệp vụ của dữ liệu được trao đổi.
+The goal is to confirm that cross-system communication works properly under realistic or representative conditions. The team must consider both technical protocols and the business meaning of exchanged data.
 
-Những vấn đề thường được kiểm tra gồm:
+Typical aspects verified include:
 
-- Endpoint, giao thức, phương thức xác thực và quyền truy cập đúng.
-- Hợp đồng API hoặc thông điệp phù hợp giữa bên gửi và bên nhận.
-- Phiên bản, schema, kiểu dữ liệu, đơn vị, mã hóa và quy tắc tương thích được xử lý đúng.
-- Timeout, retry, rate limit, circuit breaker và lỗi mạng có hành vi phù hợp.
-- Sự kiện trùng, đến trễ, sai thứ tự hoặc bị mất được xử lý theo thiết kế.
-- Dữ liệu được đối soát và duy trì tính nhất quán qua các hệ thống.
-- Quyền riêng tư, bảo mật, mã hóa, audit và quản lý bí mật được bảo đảm ở ranh giới tích hợp.
-- Quy trình xuyên hệ thống có thể hoàn tất, hoặc thất bại theo cách an toàn và có thể phục hồi.
+- Endpoints, protocols, authentication methods, and access permissions are accurate.
+- API or message contracts match between sender and receiver.
+- Versions, schemas, data types, units, encoding, and compatibility rules are handled properly.
+- Timeouts, retries, rate limits, circuit breakers, and network errors behave appropriately.
+- Duplicate, late, out-of-order, or lost events are handled as designed.
+- Data is reconciled and consistency is maintained across systems.
+- Privacy, security, encryption, auditing, and secret management are upheld at integration boundaries.
+- Cross-system workflows can complete, or fail in a safe and recoverable manner.
 
-### Ví dụ: hệ thống đặt hàng kết nối với thanh toán và kho
+### Example: Ordering System Connecting to Payment and Warehouse
 
-Hệ thống đặt hàng cần trao đổi với ba hệ thống độc lập:
+The ordering system needs to exchange data with three independent systems:
 
-- **Payment Gateway:** tiếp nhận yêu cầu thanh toán và gửi kết quả qua API hoặc webhook.
-- **Warehouse Management System (WMS):** kiểm tra tồn kho, giữ hàng và xác nhận xuất kho.
-- **Notification Service:** gửi email hoặc tin nhắn thông báo trạng thái đơn.
+- **Payment Gateway:** accepts payment requests and sends outcomes via API or webhooks.
+- **Warehouse Management System (WMS):** checks stock, reserves inventory, and confirms shipment.
+- **Notification Service:** sends emails or messages notifying order status.
 
-Kiểm thử tích hợp giữa hệ thống xác nhận hệ thống đặt hàng gửi yêu cầu đúng đến Payment Gateway, xác minh chữ ký webhook, cập nhật trạng thái đơn khi thanh toán thành công và phối hợp với WMS. Nhóm cũng kiểm tra trường hợp cổng thanh toán timeout nhưng giao dịch thực tế đã thành công, webhook gửi lặp, WMS tạm ngừng hoạt động hoặc Notification Service từ chối nhận thông điệp.
+System integration tests verify that the ordering system sends valid requests to the Payment Gateway, verifies webhook signatures, updates order status on successful payment, and coordinates with WMS. The team also tests cases where the payment gateway times out even though the transaction succeeded, webhooks arrive multiple times, WMS is temporarily unavailable, or Notification Service rejects a message.
 
-Một test có thể gửi yêu cầu thanh toán qua sandbox của nhà cung cấp, nhận webhook thử nghiệm, rồi xác minh trạng thái đơn hàng và dữ liệu đối soát. Nếu sandbox không mô phỏng được một tình huống quan trọng, nhóm cần ghi rõ giới hạn và bổ sung phương pháp khác như mô phỏng lỗi, kiểm tra hợp đồng hoặc xác nhận với nhà cung cấp.
+A test might send a payment request through the provider's sandbox, receive a test webhook, and then verify order status and reconciliation data. If the sandbox cannot simulate an important scenario, the team must document the limitation and supplement with other methods such as fault simulation, contract checks, or vendor confirmation.
 
-### Phương pháp và công cụ thường dùng
+### Common Methods and Tools
 
-- Kiểm thử hợp đồng API hoặc message contract giữa consumer và provider.
-- Kiểm thử tích hợp với môi trường sandbox hoặc test environment của đối tác.
-- Dùng service virtualization hoặc simulator khi hệ thống thật không sẵn sàng.
-- Kiểm tra API, webhook, message broker, tệp trao đổi hoặc giao thức mạng.
-- Mô phỏng timeout, mất kết nối, lỗi xác thực, rate limit và phản hồi bất thường.
-- Đối soát dữ liệu và trạng thái xuyên hệ thống bằng correlation ID hoặc mã giao dịch.
-- Kiểm tra tương thích phiên bản và khả năng triển khai độc lập của các bên.
+- API or message contract testing between consumer and provider.
+- Integration testing against partner sandboxes or test environments.
+- Service virtualization or simulators when real systems are unavailable.
+- Verifying APIs, webhooks, message brokers, exchange files, or network protocols.
+- Simulating timeouts, dropped connections, authentication failures, rate limits, and malformed responses.
+- Reconciling data and state across systems using correlation IDs or transaction codes.
+- Verifying version compatibility and independent deployability of parties.
 
-## 4. So sánh hai phạm vi tích hợp
+## 4. Comparing the Two Integration Scopes
 
-| Khía cạnh | Tích hợp giữa thành phần | Tích hợp giữa hệ thống |
+| Aspect | Component Integration | System Integration |
 |---|---|---|
-| Ranh giới | Giữa các thành phần bên trong một hệ thống | Giữa hệ thống đang kiểm thử và hệ thống độc lập khác |
-| Trọng tâm | Giao diện nội bộ, lời gọi, luồng dữ liệu và phối hợp trạng thái | API/giao thức, hợp đồng, thông điệp, phiên bản và quy trình xuyên hệ thống |
-| Phụ thuộc | Module, package, adapter, repository, service nội bộ | Hệ thống khác, nhà cung cấp, đối tác, nền tảng dùng chung |
-| Điều kiện môi trường | Thường có thể kiểm soát trong môi trường phát triển hoặc test tích hợp | Cần cấu hình mạng, tài khoản, chứng thư, sandbox, endpoint và quyền từ các bên liên quan |
-| Dữ liệu | Dữ liệu nội bộ, giao dịch, trạng thái và cấu trúc dùng chung | Dữ liệu trao đổi, mapping, đồng bộ, mã định danh và đối soát xuyên hệ thống |
-| Lỗi điển hình | Gọi sai hàm, truyền sai tham số, xử lý ngoại lệ sai, rollback không đúng | Timeout, lỗi xác thực, schema không tương thích, retry trùng, sự kiện đến trễ hoặc sai thứ tự |
-| Phương pháp | Thành phần thật kết hợp test double, kiểm tra giao diện và trạng thái | Contract test, sandbox, service virtualization, kiểm tra giao thức và đối soát |
-| Phối hợp | Thường trong một nhóm hoặc các nhóm nội bộ gần nhau | Có thể cần nhóm sở hữu hệ thống khác, nhà cung cấp hoặc đối tác |
-| Bằng chứng | Kết quả tương tác nội bộ, trạng thái dữ liệu, log và lỗi thành phần | Request/response, message, trace, mã giao dịch, log hai phía và kết quả đối soát |
+| Boundary | Between components inside a single system | Between the system under test and other independent systems |
+| Focus | Internal interfaces, calls, data flows, and state coordination | APIs/protocols, contracts, messages, versions, and cross-system workflows |
+| Dependencies | Modules, packages, adapters, repositories, internal services | Other systems, vendors, partners, shared platforms |
+| Environment conditions | Usually controllable in development or integration test environments | Requires network configuration, accounts, certificates, sandboxes, endpoints, and permissions from stakeholders |
+| Data | Internal data, transactions, states, and shared structures | Exchanged data, mappings, synchronization, identifiers, and cross-system reconciliation |
+| Typical defects | Calling wrong function, passing wrong arguments, bad exception handling, improper rollback | Timeouts, authentication errors, incompatible schemas, duplicate retries, late or out-of-order events |
+| Methods | Real components combined with test doubles, interface and state checks | Contract tests, sandboxes, service virtualization, protocol checks, and reconciliation |
+| Collaboration | Usually within one team or closely aligned internal teams | May require teams owning other systems, vendors, or partners |
+| Evidence | Internal interaction results, data states, logs, and component errors | Requests/responses, messages, traces, transaction IDs, logs on both sides, and reconciliation results |
 
-Sự khác biệt cốt lõi là **ranh giới tích hợp được kiểm tra**. Một bài kiểm thử có thể bao gồm cả hai loại ranh giới. Ví dụ, hệ thống đặt hàng gọi `PaymentAdapter` nội bộ, rồi adapter giao tiếp với cổng thanh toán bên ngoài. Tương tác giữa `OrderService` và `PaymentAdapter` là tích hợp giữa thành phần; giao tiếp từ adapter đến Payment Gateway là tích hợp giữa hệ thống.
+The core difference is the **integration boundary being tested**. A single test may span both boundary types. For example, the ordering system calls an internal `PaymentAdapter`, which in turn communicates with an external payment gateway. The interaction between `OrderService` and `PaymentAdapter` is component integration; communication from the adapter to the Payment Gateway is system integration.
 
-## 5. Không nhầm tích hợp giữa hệ thống với kiểm thử hệ thống
+## 5. Do Not Confuse System Integration with System Testing
 
-Tên gọi gần nhau nhưng mục tiêu khác nhau:
+The names sound similar, but their goals differ:
 
-- **Kiểm thử hệ thống (system testing):** đánh giá hệ thống hoàn chỉnh so với yêu cầu của chính hệ thống đó. Có thể bao gồm chức năng, hiệu năng, bảo mật, khả năng sử dụng và các thuộc tính chất lượng khác.
-- **Kiểm thử tích hợp giữa hệ thống (system integration testing):** đánh giá tương tác giữa hệ thống này và các hệ thống khác ở ranh giới tích hợp.
+- **System testing:** evaluates the complete system against that system's own requirements. It may include functionality, performance, security, usability, and other quality attributes.
+- **System integration testing:** evaluates interactions between this system and other systems at integration boundaries.
 
-Ví dụ, kiểm tra toàn bộ chức năng tạo đơn, tìm kiếm đơn và hủy đơn trong hệ thống đặt hàng là kiểm thử hệ thống. Kiểm tra đơn hàng được đồng bộ đúng sang WMS, thanh toán được ghi nhận từ cổng thanh toán và webhook được xử lý đúng là kiểm thử tích hợp giữa hệ thống.
+For example, verifying all order creation, search, and cancellation functions within the ordering system is system testing. Verifying that orders sync properly to WMS, payments are recorded from the payment gateway, and webhooks are handled properly is system integration testing.
 
-Kiểm thử hệ thống có thể dùng các hệ thống phụ thuộc thật hoặc giả lập, tùy mục tiêu và môi trường. Điều quan trọng là báo cáo cần nói rõ điều gì đã được kiểm tra với phụ thuộc thật, điều gì dùng test double và ranh giới nào chưa có bằng chứng.
+System testing may use real or simulated dependent systems depending on goals and environments. What matters is that reports clearly state what was verified with real dependencies, what used test doubles, and which boundaries lack evidence.
 
-## 6. Thiết kế kiểm thử tích hợp giữa thành phần
+## 6. Designing Component Integration Tests
 
-Để có phạm vi rõ và dễ chẩn đoán, nhóm nên bắt đầu từ các giao diện và đường đi dữ liệu nội bộ.
+To achieve clear scope and easy diagnosability, the team should start from internal interfaces and data paths.
 
-### Xác định các tương tác quan trọng
+### Identify Critical Interactions
 
-Từ kiến trúc và yêu cầu, lập danh sách thành phần, trách nhiệm, đầu vào/đầu ra, trạng thái và phụ thuộc. Ưu tiên các đường đi có nhiều logic, thay đổi thường xuyên, dùng chung dữ liệu hoặc có hậu quả lớn nếu phối hợp sai.
+From the architecture and requirements, list components, responsibilities, inputs/outputs, states, and dependencies. Prioritize paths with complex logic, frequent changes, shared data, or severe consequences if coordination fails.
 
-### Xác định các trường hợp cần kiểm tra
+### Identify Cases to Verify
 
-- Luồng thành công giữa các thành phần.
-- Giá trị rỗng, thiếu, sai kiểu, ngoài biên hoặc không nhất quán.
-- Thành phần trả lỗi, ném ngoại lệ hoặc không phản hồi.
-- Thứ tự gọi thay đổi hoặc một bước thất bại sau khi bước trước đã tạo trạng thái.
-- Giao dịch commit/rollback, retry nội bộ và xử lý cạnh tranh.
-- Cấu hình khác nhau hoặc phụ thuộc được thay thế.
+- Happy-path flow across components.
+- Null, missing, wrong-type, out-of-bounds, or inconsistent values.
+- Component returning errors, throwing exceptions, or failing to respond.
+- Call order changing or a step failing after a prior step already mutated state.
+- Transaction commit/rollback, internal retries, and concurrency handling.
+- Different configurations or substituted dependencies.
 
-### Chọn cách kết hợp thành phần thật và test double
+### Decide How to Combine Real Components and Test Doubles
 
-Giữ các thành phần thuộc mục tiêu kiểm tra ở trạng thái thật để xác nhận tương tác. Thay thế các phụ thuộc ngoài phạm vi nếu cần cô lập lỗi hoặc tạo điều kiện khó tái lập. Đối với ranh giới quan trọng, bổ sung bài kiểm thử dùng phụ thuộc thật để tránh chỉ xác nhận hành vi của mock.
+Keep components within the test objective real to confirm interactions. Replace out-of-scope dependencies if needed to isolate defects or create hard-to-reproduce conditions. For critical boundaries, add tests using real dependencies to avoid verifying only mock behavior.
 
-### Ghi nhận trạng thái và nguyên nhân
+### Record State and Root Cause
 
-Khi test thất bại, lưu đầu vào, trạng thái trước/sau, kết quả mong đợi, kết quả thực tế, log và phiên bản build. Test tích hợp tốt cần giúp nhóm xác định lỗi nằm ở thành phần gọi, thành phần nhận, hợp đồng nội bộ hay cấu hình kết nối.
+When a test fails, capture inputs, before/after state, expected results, actual results, logs, and build version. Good integration tests should help the team pinpoint whether a failure lies in the caller, the callee, the internal contract, or connection configuration.
 
-## 7. Thiết kế kiểm thử tích hợp giữa hệ thống
+## 7. Designing System Integration Tests
 
-Tích hợp giữa hệ thống thường có nhiều phụ thuộc bên ngoài nhóm, vì vậy việc chuẩn bị hợp đồng, môi trường và dữ liệu rất quan trọng.
+System integration often involves dependencies outside the team, making contract, environment, and data preparation vital.
 
-### Làm rõ hợp đồng và trách nhiệm hai phía
+### Clarify Contracts and Two-Sided Responsibilities
 
-Với mỗi giao diện, ghi rõ:
+For each interface, document:
 
-- Ai là consumer và ai là provider.
-- Endpoint, giao thức, phương thức xác thực và quyền.
-- Schema, kiểu dữ liệu, đơn vị, trường bắt buộc và trường tùy chọn.
-- Mã trạng thái, mã lỗi, định dạng lỗi và ý nghĩa nghiệp vụ.
-- Timeout, retry, rate limit, idempotency và thứ tự xử lý.
-- Quy tắc phiên bản, tương thích ngược và lịch thay đổi.
-- Chủ sở hữu kỹ thuật và đầu mối phối hợp khi có sự cố.
+- Who is the consumer and who is the provider.
+- Endpoints, protocols, authentication methods, and permissions.
+- Schemas, data types, units, required fields, and optional fields.
+- Status codes, error codes, error formats, and business meaning.
+- Timeouts, retries, rate limits, idempotency, and processing order.
+- Versioning rules, backward compatibility, and change schedules.
+- Technical owners and escalation contacts during incidents.
 
-Consumer-driven contract testing có thể giúp consumer mô tả những tương tác mà nó cần provider hỗ trợ. Provider có thể xác minh việc triển khai đáp ứng các hợp đồng đó. Contract test giúp phát hiện sai lệch giao diện sớm, nhưng không thay thế hoàn toàn kiểm thử end-to-end với hệ thống thật khi cần đánh giá mạng, cấu hình, bảo mật hoặc quy trình nghiệp vụ xuyên hệ thống.
+Consumer-driven contract testing lets the consumer describe interactions it needs the provider to support. The provider can verify that its implementation satisfies those contracts. Contract tests catch interface mismatches early, though they do not fully replace end-to-end testing with real systems when assessing networking, configuration, security, or cross-system business processes.
 
-### Chuẩn bị môi trường tích hợp
+### Prepare Integration Environments
 
-Xác nhận endpoint đúng môi trường, DNS, firewall, chứng thư TLS, tài khoản, khóa, secret, allowlist, phiên bản API và khả năng truy cập. Môi trường sandbox có thể khác production về dữ liệu, tải, tính năng và cách mô phỏng lỗi; cần ghi lại các khác biệt có ảnh hưởng đến kết quả.
+Confirm environment-specific endpoints, DNS, firewalls, TLS certificates, accounts, keys, secrets, allowlists, API versions, and connectivity. Sandbox environments may differ from production in data, load, features, and error simulation; document differences that affect results.
 
-Không ghi secret hoặc token thật vào mã nguồn, test report hay log. Dùng cơ chế quản lý bí mật được tổ chức phê duyệt và phân quyền tối thiểu cho tài khoản kiểm thử.
+Never place real secrets or tokens in source code, test reports, or logs. Use organization-approved secret management and least-privilege test accounts.
 
-### Chuẩn bị dữ liệu và đối soát
+### Prepare Data and Reconciliation
 
-Xác định cách tạo dữ liệu ở cả hai phía, mã định danh chung, quy tắc mapping, trạng thái đồng bộ và cách dọn dẹp. Với xử lý bất đồng bộ, cần xác định thời gian chờ hợp lý, điều kiện hoàn tất, cách nhận biết thông điệp trùng và cách đối soát khi hai hệ thống tạm thời không đồng nhất.
+Define how data is created on both sides, shared identifiers, mapping rules, synchronization states, and cleanup procedures. With asynchronous processing, define reasonable wait times, completion criteria, duplicate-message detection, and reconciliation when two systems are temporarily inconsistent.
 
-Ví dụ, một đơn hàng có thể được tạo trong hệ thống bán hàng trước khi WMS nhận sự kiện. Trong khoảng thời gian đó, hai hệ thống có thể thể hiện trạng thái khác nhau theo thiết kế eventual consistency. Test cần xác định thời hạn hội tụ và trạng thái trung gian hợp lệ, thay vì yêu cầu dữ liệu phải đồng nhất tức thời nếu kiến trúc không cam kết điều đó.
+For example, an order may be created in the sales system before WMS receives the event. During that window, the two systems may display different states under an eventual consistency design. Tests must specify convergence timeouts and valid intermediate states, rather than asserting immediate consistency if the architecture does not guarantee it.
 
-### Kiểm tra lỗi và khả năng phục hồi
+### Verify Failures and Resilience
 
-Các tình huống cần xem xét gồm:
+Scenarios to consider include:
 
-- Provider không khả dụng hoặc phản hồi chậm.
-- Kết nối bị ngắt sau khi provider đã xử lý yêu cầu nhưng consumer chưa nhận phản hồi.
-- Consumer gửi lại yêu cầu hoặc provider gửi lại sự kiện.
-- Thông điệp đến sai thứ tự, đến trễ hoặc bị đưa vào dead-letter queue.
-- Schema thay đổi, trường mới xuất hiện hoặc trường cũ bị loại bỏ.
-- Token hết hạn, chứng thư hết hạn, quyền bị thu hồi hoặc rate limit bị kích hoạt.
-- Một hệ thống thành công nhưng hệ thống còn lại thất bại, cần retry hoặc quy trình bù trừ.
+- Provider unavailable or responding slowly.
+- Connection dropped after the provider processed the request but before the consumer received the response.
+- Consumer resending requests or provider re-emitting events.
+- Messages arriving out of order, late, or routed to a dead-letter queue.
+- Schema changes, newly added fields, or deprecated fields removed.
+- Expired tokens, expired certificates, revoked permissions, or triggered rate limits.
+- One system succeeding while the other fails, requiring retries or compensation workflows.
 
-Không nên mặc định retry luôn an toàn. Với thao tác tạo giao dịch hoặc cập nhật trạng thái, cần cơ chế idempotency hoặc cách đối soát để tránh xử lý trùng.
+Do not assume retries are always safe. For operations creating transactions or updating states, ensure idempotency mechanisms or reconciliation exist to avoid duplicate processing.
 
-## 8. Ví dụ xuyên suốt: quy trình tạo và giao đơn hàng
+## 8. End-to-End Example: Order Creation and Fulfillment Workflow
 
-Giả sử một nền tảng thương mại điện tử có hệ thống Order Management (OMS), Payment Gateway, Warehouse Management System (WMS) và dịch vụ vận chuyển. OMS điều phối quy trình đặt hàng, nhưng mỗi hệ thống có dữ liệu và vòng đời riêng.
+Suppose an e-commerce platform has an Order Management System (OMS), Payment Gateway, Warehouse Management System (WMS), and a shipping service. OMS orchestrates the ordering flow, while each system maintains its own data and lifecycle.
 
-### Phạm vi tích hợp giữa thành phần trong OMS
+### Component Integration Scope Inside OMS
 
-OMS có các thành phần `OrderService`, `PricingService`, `StockReservationAdapter` và `OrderRepository`. Nhóm kiểm tra:
+OMS contains `OrderService`, `PricingService`, `StockReservationAdapter`, and `OrderRepository`. The team verifies:
 
-1. `OrderService` gọi `PricingService` và nhận đúng tổng tiền.
-2. Kết quả tính giá được truyền đúng sang bước tạo đơn.
-3. Nếu repository không lưu được đơn, trạng thái điều phối và giữ hàng nội bộ được xử lý theo thiết kế.
-4. Lỗi từ một thành phần được chuyển thành kết quả nghiệp vụ phù hợp.
-5. Không tạo trạng thái đơn hàng không hợp lệ khi một bước giữa chừng thất bại.
+1. `OrderService` calls `PricingService` and receives the right total.
+2. Pricing results are passed accurately to the order creation step.
+3. If the repository fails to save the order, orchestration state and internal stock reservation are handled per design.
+4. Errors from one component are translated into appropriate business outcomes.
+5. No invalid order state is created when an intermediate step fails.
 
-Đây là kiểm thử tương tác bên trong OMS. Nhóm có thể dùng cơ sở dữ liệu test thật cho repository và stub cho phụ thuộc ngoài, miễn là ghi rõ giới hạn bằng chứng.
+This tests internal interactions inside OMS. The team can use a real test database for the repository and stubs for external dependencies, provided evidence limits are clearly documented.
 
-### Phạm vi tích hợp giữa các hệ thống
+### System Integration Scope Across Systems
 
-Nhóm kiểm tra các giao tiếp:
+The team verifies these integrations:
 
-| Kết nối | Trường hợp chính | Lỗi hoặc tình huống biên |
+| Connection | Main Cases | Error or Edge Cases |
 |---|---|---|
-| OMS ↔ Payment Gateway | Tạo yêu cầu thanh toán, nhận kết quả và webhook | Timeout, webhook lặp, chữ ký sai, giao dịch thành công nhưng phản hồi bị mất |
-| OMS ↔ WMS | Giữ hàng, xác nhận xuất kho và nhận trạng thái | Hết hàng, sự kiện đến trễ, thông điệp trùng, WMS tạm ngừng |
-| OMS ↔ Dịch vụ vận chuyển | Tạo vận đơn, nhận mã theo dõi và trạng thái giao | API giới hạn tốc độ, địa chỉ không hợp lệ, trạng thái giao sai thứ tự |
+| OMS ↔ Payment Gateway | Create payment request, receive result and webhook | Timeout, duplicate webhooks, invalid signature, transaction succeeded but response lost |
+| OMS ↔ WMS | Reserve stock, confirm shipment, and receive status | Out of stock, late events, duplicate messages, WMS downtime |
+| OMS ↔ Shipping Service | Create waybill, receive tracking ID and delivery status | API rate limiting, invalid address, out-of-order delivery statuses |
 
-Nhóm cần kiểm tra hợp đồng, xác thực, mapping dữ liệu, xử lý lỗi, đối soát và kết quả nghiệp vụ xuyên hệ thống. Với mỗi giao dịch, nên dùng correlation ID hoặc mã tham chiếu có thể truy vết ở các hệ thống liên quan.
+The team must verify contracts, authentication, data mapping, error handling, reconciliation, and cross-system business outcomes. For every transaction, use a correlation ID or reference code traceable across involved systems.
 
-### Một kịch bản lỗi điển hình
+### A Typical Failure Scenario
 
-1. OMS gửi yêu cầu thanh toán đến Payment Gateway.
-2. Gateway xử lý thành công nhưng phản hồi bị timeout trên đường về.
-3. OMS chưa biết giao dịch thành công nên có thể thử lại.
-4. Gateway gửi webhook xác nhận giao dịch.
-5. Webhook bị gửi lặp do lỗi mạng.
+1. OMS sends a payment request to the Payment Gateway.
+2. The gateway processes it successfully, but the response times out on the return path.
+3. Because OMS does not know the transaction succeeded, it may retry.
+4. The gateway sends a webhook confirming the transaction.
+5. The webhook is delivered twice due to network glitches.
 
-Kiểm thử cần xác nhận OMS không tạo thanh toán hoặc đơn hàng trùng, có thể liên kết webhook với yêu cầu ban đầu, xử lý retry an toàn và cuối cùng đưa trạng thái đơn về trạng thái đúng. Một test chỉ mock Gateway sẽ không chứng minh được hành vi thực tế của webhook, xác thực chữ ký hoặc cấu hình mạng; cần bổ sung kiểm thử sandbox hay kiểm thử tích hợp phù hợp.
+Tests must confirm that OMS does not create duplicate payments or duplicate orders, can correlate the webhook with the original request, handles retries safely, and ultimately brings the order to the right status. A test that only mocks the gateway cannot prove real webhook behavior, signature validation, or network settings; appropriate sandbox or integration tests must be added.
 
-## 9. Lựa chọn thứ tự và mức độ kiểm thử
+## 9. Choosing Test Order and Depth
 
-Không phải dự án nào cũng cần chạy mọi kiểm tra ở mọi lần build. Có thể tổ chức theo lớp và rủi ro:
+Not every project needs to run every check on every build. Testing can be organized by layer and risk:
 
-- Chạy kiểm thử tích hợp giữa thành phần sớm trong pipeline khi thay đổi các module liên quan.
-- Chạy contract test khi consumer hoặc provider thay đổi giao diện.
-- Chạy kiểm thử tích hợp hệ thống trong môi trường có đủ phụ thuộc và dữ liệu đại diện.
-- Chạy các kịch bản xuyên hệ thống quan trọng trước mốc phát hành hoặc khi có thay đổi lớn ở quy trình.
-- Bổ sung kiểm tra hiệu năng, bảo mật, phục hồi và tương thích theo rủi ro của kết nối.
+- Run component integration tests early in the pipeline when related modules change.
+- Run contract tests when consumers or providers modify interfaces.
+- Run system integration tests in environments with sufficient dependencies and representative data.
+- Run critical cross-system scenarios before release milestones or after major workflow changes.
+- Add performance, security, resilience, and compatibility checks according to connection risk.
 
-Một số phép kiểm tra có thể chạy thường xuyên bằng môi trường mô phỏng; một số cần sandbox hoặc lịch phối hợp với đối tác. Kết quả phải ghi rõ môi trường, phiên bản của các bên, dữ liệu, điều kiện mạng và phụ thuộc được dùng.
+Some checks can run frequently using simulated environments; others require sandboxes or scheduled coordination with partners. Results must document the environment, party versions, data, network conditions, and dependencies used.
 
-### Tiêu chí hoàn tất
+### Completion Criteria
 
-Với tích hợp giữa thành phần, tiêu chí có thể gồm:
+For component integration, criteria may include:
 
-- Các giao diện nội bộ quan trọng đã được kiểm tra với dữ liệu hợp lệ và không hợp lệ.
-- Luồng thành công, lỗi, ngoại lệ và trạng thái giao dịch được xác minh.
-- Các lỗi nghiêm trọng liên quan đến phối hợp thành phần đã được xử lý.
-- Test có thể chạy lặp lại và kết quả gắn với phiên bản build.
+- Critical internal interfaces are tested with valid and invalid data.
+- Happy paths, errors, exceptions, and transaction states are verified.
+- Critical component coordination defects are resolved.
+- Tests are repeatable and results are tied to build versions.
 
-Với tích hợp giữa hệ thống, tiêu chí có thể gồm:
+For system integration, criteria may include:
 
-- Hợp đồng, xác thực và giao tiếp với các hệ thống trong phạm vi đã được xác minh.
-- Các luồng dữ liệu và trạng thái nghiệp vụ xuyên hệ thống được đối soát.
-- Timeout, retry, lỗi phụ thuộc và xử lý sự kiện trùng/trễ đã được kiểm tra theo rủi ro.
-- Giới hạn sandbox, hệ thống giả lập và phần chưa kiểm tra với hệ thống thật được ghi nhận.
-- Có bằng chứng về quyền, bảo mật, khả năng quan sát và đầu mối xử lý lỗi.
+- Contracts, authentication, and communication with in-scope systems are verified.
+- Cross-system data flows and business states are reconciled.
+- Timeouts, retries, dependency failures, and duplicate/late events are tested per risk.
+- Limitations of sandboxes, simulated systems, and unverified real-system areas are recorded.
+- Evidence exists for permissions, security, observability, and error-handling ownership.
 
-Không nên dùng riêng tỷ lệ test pass để kết luận tích hợp đã hoàn tất. Một bộ test có thể pass nhưng chỉ kiểm tra luồng thành công hoặc dùng mock cho tất cả phụ thuộc. Cần xem xét ranh giới thực sự đã được kiểm tra và mức đại diện của môi trường.
+Do not use test pass rate alone to conclude that integration is complete. A suite can pass while checking only happy paths or mocking all dependencies. Examine which boundaries were actually verified and how representative the environment was.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-**Gọi mọi bài kiểm thử có nhiều module là system integration testing.** Cần xác định các phần có phải hệ thống độc lập theo ranh giới kiến trúc đã thống nhất hay không. Nếu chúng là các thành phần nội bộ, đó thường là component integration testing.
+**Calling any multi-module test "system integration testing."** Determine whether the parts are independent systems according to agreed architectural boundaries. If they are internal components, it is usually component integration testing.
 
-**Nhầm system integration testing với system testing.** System testing đánh giá hệ thống hoàn chỉnh so với yêu cầu; system integration testing đánh giá tương tác với hệ thống khác. Một bài test có thể làm cả hai, nhưng cần nêu rõ mục tiêu và bằng chứng.
+**Confusing system integration testing with system testing.** System testing evaluates the complete system against requirements; system integration testing evaluates interactions with other systems. One test may cover both, but goals and evidence must be stated explicitly.
 
-**Chỉ kiểm tra đường đi thành công.** Tích hợp thường hỏng ở timeout, retry, lỗi xác thực, dữ liệu sai, thông điệp lặp hoặc sai thứ tự. Cần thiết kế trường hợp lỗi dựa trên hợp đồng và rủi ro.
+**Testing only the happy path.** Integration typically breaks on timeouts, retries, auth errors, malformed data, duplicate messages, or wrong ordering. Design failure cases based on contracts and risks.
 
-**Dùng mock và coi đó là bằng chứng hệ thống thật tương thích.** Mock chỉ xác nhận cách thành phần gọi tương tác với mô hình đã lập trình. Cần contract test, sandbox hoặc kiểm tra với provider thật cho các ranh giới quan trọng.
+**Using mocks and treating them as proof of real system compatibility.** Mocks only verify how the caller interacts with a programmed model. Contract tests, sandboxes, or checks with real providers are needed for critical boundaries.
 
-**Không kiểm soát phiên bản của các bên.** Một test có thể thất bại hoặc pass khác nhau do provider thay đổi. Lưu phiên bản API, schema, cấu hình và thời điểm chạy để có thể điều tra.
+**Not tracking versions of participating parties.** A test may fail or pass differently because a provider changed. Record API versions, schemas, configurations, and run timestamps to support investigation.
 
-**Bỏ qua dữ liệu và trạng thái bất đồng bộ.** Một sự kiện có thể đến trễ hoặc lặp; hai hệ thống có thể hội tụ sau một khoảng thời gian. Cần xác định trạng thái trung gian hợp lệ, thời hạn hội tụ và cách đối soát.
+**Ignoring asynchronous data and state.** Events can arrive late or repeat; two systems may converge after a delay. Define valid intermediate states, convergence windows, and reconciliation methods.
 
-**Không có người sở hữu lỗi ở ranh giới.** Khi nhiều nhóm hoặc nhà cung cấp cùng tham gia, lỗi dễ bị chuyển qua lại. Xác định consumer, provider, chủ sở hữu giao diện và đầu mối phối hợp trước khi chạy.
+**No clear owner for boundary failures.** When multiple teams or vendors participate, defects easily bounce back and forth. Define consumer, provider, interface owner, and coordination contact before execution.
 
-**Không ghi rõ giới hạn môi trường.** Sandbox hoặc simulator không đại diện đầy đủ cho production. Hãy báo cáo phần đã kiểm tra, phần chưa kiểm tra và rủi ro còn lại.
+**Not stating environment limitations.** Sandboxes or simulators do not fully represent production. Report what was tested, what was not tested, and remaining risks.
 
-## 11. Checklist lựa chọn và thực hiện kiểm thử tích hợp
+## 11. Checklist for Selecting and Executing Integration Tests
 
-Trước khi thiết kế:
+Before designing:
 
-- [ ] Ranh giới hệ thống và thành phần đã được thống nhất, có sơ đồ hoặc danh sách giao diện.
-- [ ] Yêu cầu, luồng dữ liệu, trạng thái và rủi ro của từng kết nối đã được xác định.
-- [ ] Đã phân biệt mục tiêu component integration, system integration và system testing.
-- [ ] Consumer, provider và chủ sở hữu giao diện đã rõ.
+- [ ] System and component boundaries are agreed upon, with an interface diagram or inventory.
+- [ ] Requirements, data flows, states, and risks of each connection are identified.
+- [ ] Goals of component integration, system integration, and system testing are distinguished.
+- [ ] Consumer, provider, and interface owner are clear.
 
-Khi chuẩn bị:
+During preparation:
 
-- [ ] Hợp đồng, schema, phiên bản, xác thực và quyền truy cập đã được xác nhận.
-- [ ] Môi trường, endpoint, chứng thư, secret, dữ liệu và công cụ mô phỏng đã sẵn sàng.
-- [ ] Có kịch bản thành công, lỗi, timeout, retry, dữ liệu biên và xử lý bất đồng bộ phù hợp.
-- [ ] Có cách truy vết và đối soát giao dịch giữa các thành phần/hệ thống.
+- [ ] Contracts, schemas, versions, authentication, and access permissions are confirmed.
+- [ ] Environments, endpoints, certificates, secrets, data, and simulation tools are ready.
+- [ ] Appropriate scenarios exist for success, failure, timeouts, retries, boundary data, and async processing.
+- [ ] Mechanisms exist to trace and reconcile transactions across components/systems.
 
-Khi thực hiện và kết thúc:
+During execution and wrap-up:
 
-- [ ] Bằng chứng được lưu cùng build, phiên bản phụ thuộc, cấu hình và môi trường.
-- [ ] Các lỗi và trạng thái trung gian được kiểm tra theo rủi ro.
-- [ ] Giới hạn của mock, sandbox và môi trường được ghi nhận.
-- [ ] Lỗi nghiêm trọng có chủ sở hữu và phương án xử lý.
-- [ ] Tiêu chí hoàn tất và rủi ro tồn dư được xem xét trước quyết định phát hành.
+- [ ] Evidence is stored alongside build, dependency versions, configuration, and environment.
+- [ ] Failures and intermediate states are verified according to risk.
+- [ ] Limitations of mocks, sandboxes, and environments are documented.
+- [ ] Critical defects have owners and remediation plans.
+- [ ] Completion criteria and residual risks are reviewed before release decisions.
 
-## 12. Tự kiểm tra mức độ hiểu
+## 12. Check Your Understanding
 
-**Tình huống 1:** `OrderService` gọi `PricingComponent` và `OrderRepository` trong cùng ứng dụng. Nhóm kiểm tra dữ liệu tính giá được lưu đúng và lỗi repository không để lại trạng thái đơn sai. Đây là tích hợp giữa thành phần vì ranh giới được kiểm tra nằm bên trong một hệ thống.
+**Scenario 1:** `OrderService` calls `PricingComponent` and `OrderRepository` within the same application. The team verifies that calculated pricing data is saved accurately and repository failures leave no invalid order state. This is component integration because the boundary under test lies inside one system.
 
-**Tình huống 2:** Hệ thống đặt hàng gửi yêu cầu đến cổng thanh toán do nhà cung cấp vận hành, sau đó nhận webhook. Nhóm kiểm tra hợp đồng, chữ ký, timeout, retry và trạng thái giao dịch. Đây là tích hợp giữa hệ thống vì giao tiếp vượt qua ranh giới của một hệ thống độc lập.
+**Scenario 2:** The ordering system sends requests to a vendor-operated payment gateway and then receives webhooks. The team verifies contracts, signatures, timeouts, retries, and transaction states. This is system integration because communication crosses the boundary of an independent system.
 
-**Tình huống 3:** Nhóm kiểm tra toàn bộ chức năng tạo, tìm kiếm và hủy đơn trong ứng dụng đặt hàng. Mục tiêu là đánh giá hệ thống hoàn chỉnh theo yêu cầu, nên đây là kiểm thử hệ thống. Nếu test tập trung vào việc đơn hàng đồng bộ sang WMS đúng hay không, đó là kiểm thử tích hợp giữa hệ thống.
+**Scenario 3:** The team tests all order creation, search, and cancellation features in the ordering application. The goal is to evaluate the complete system against requirements, so this is system testing. If tests focus on whether orders sync properly to WMS, that is system integration testing.
 
-**Tình huống 4:** Một microservice trong cùng sản phẩm được triển khai độc lập và có API riêng. Tùy ranh giới đã thống nhất, kiểm tra tương tác giữa service này và service khác có thể được phân loại là tích hợp giữa hệ thống ở góc nhìn các đơn vị triển khai độc lập. Tài liệu kế hoạch cần nói rõ cách phân loại và phạm vi thay vì dựa vào tên “microservice”.
+**Scenario 4:** A microservice within the same product is deployed independently with its own API. Depending on agreed boundaries, verifying interactions between this service and another service may be classified as system integration from the perspective of independently deployable units. The test plan should explicitly state the classification and scope rather than relying on the word "microservice."
 
-**Tình huống 5:** Test tích hợp với sandbox thanh toán đều pass nhưng production gặp lỗi chứng thư TLS. Điều này cho thấy bằng chứng sandbox chưa bao phủ đầy đủ cấu hình production. Nhóm cần bổ sung kiểm tra cấu hình, chứng thư và kết nối ở môi trường đích theo cách an toàn.
+**Scenario 5:** Integration tests against the payment sandbox all pass, yet production encounters TLS certificate errors. This shows that sandbox evidence did not fully cover production configuration. The team needs to add safe checks for configuration, certificates, and connectivity in the target environment.
 
-Khi thiết kế một bài kiểm thử tích hợp, hãy tự hỏi: **hai phía đang giao tiếp có phải các thành phần trong cùng hệ thống hay hai hệ thống độc lập, giao diện nào đang được kiểm tra và bằng chứng nào xác nhận dữ liệu cùng trạng thái được phối hợp đúng?** Trả lời rõ giúp chọn đúng loại kiểm thử và tránh kết luận vượt quá phạm vi đã thực hiện.
+When designing an integration test, ask: **are the two communicating sides components inside the same system or two independent systems, which interface is being verified, and what evidence confirms that data and state coordinate properly?** Answering clearly helps select the right test type and avoid conclusions beyond the tested scope.
 
-## Kết luận
+## Conclusion
 
-Tích hợp giữa thành phần kiểm tra sự phối hợp của các phần bên trong một hệ thống; tích hợp giữa hệ thống kiểm tra giao tiếp và quy trình giữa các hệ thống độc lập. Cả hai đều cần xác nhận giao diện, dữ liệu, trạng thái và xử lý lỗi, nhưng khác nhau về ranh giới, phụ thuộc, môi trường và cách phối hợp. Khi xác định rõ ranh giới kiến trúc, chọn test theo rủi ro, chuẩn bị hợp đồng và dữ liệu, kiểm tra cả lỗi lẫn luồng thành công và ghi nhận giới hạn bằng chứng, nhóm có thể đánh giá chất lượng tích hợp một cách đáng tin cậy hơn.
+Component integration verifies coordination among parts inside one system; system integration verifies communication and workflows across independent systems. Both must confirm interfaces, data, state, and error handling, yet they differ in boundaries, dependencies, environments, and collaboration models. By defining architectural boundaries clearly, selecting tests by risk, preparing contracts and data, verifying both errors and happy paths, and documenting evidence limits, the team can assess integration quality more reliably.

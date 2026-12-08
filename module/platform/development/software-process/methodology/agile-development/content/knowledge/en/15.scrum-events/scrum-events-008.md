@@ -1,749 +1,749 @@
-# Sự kiện Scrum: Giới hạn thời gian và tính nhất quán của nhịp sự kiện
+# Scrum Events: Timeboxes and Cadence Consistency
 
-Một nhóm phát triển ứng dụng đặt lịch có thể bắt đầu với ý định tốt: mỗi tuần họp khi có thời gian, Daily Scrum kéo dài đến khi mọi người báo cáo xong, Sprint Review bị dời vì chưa có gì để trình bày, và Sprint Retrospective thường bị bỏ khi sắp đến hạn phát hành. Sau vài vòng, nhóm phát hiện mình thường xuyên làm việc dựa trên thông tin cũ, lỗi chỉ được nhìn thấy ở cuối giai đoạn và các cải tiến đã thống nhất không bao giờ được kiểm tra lại.
+A team developing a booking application might start with good intentions: meeting each week whenever calendars allow, letting the Daily Scrum run until everyone finishes reporting, postponing the Sprint Review because there is little to show, and skipping the Sprint Retrospective near release deadlines. After a few cycles, the team realizes it regularly works from stale information, bugs only appear at the end of a phase, and agreed improvements are never checked again.
 
-**Scrum sử dụng các sự kiện có mục đích, giới hạn thời gian và nhịp lặp rõ ràng để tạo cơ hội kiểm tra và thích ứng.** Giới hạn thời gian (*timebox*) giúp nhóm tập trung vào kết quả cần đạt; tính nhất quán của nhịp sự kiện (*cadence*) giảm chi phí điều phối, tạo thời điểm thường xuyên để nhìn lại sản phẩm và cách làm việc. Cả hai đều phục vụ **minh bạch – kiểm tra – thích ứng**, không phải để tối đa hóa số giờ họp hay duy trì nghi thức hình thức.
+**Scrum uses purposeful, timeboxed events and a clear recurring cadence to create opportunities for inspection and adaptation.** The *timebox* keeps the team focused on needed outcomes; *cadence* consistency lowers coordination overhead and establishes regular checkpoints to inspect the product and ways of working. Both serve **transparency – inspection – adaptation**, not maximizing meeting hours or preserving empty rituals.
 
-Trong mô-đun **AGILE_DEVELOPMENT**, người học tìm hiểu cách giao phần mềm có giá trị theo từng phần, nhận phản hồi sớm, thực hành user story, backlog, Scrum, Kanban, XP và đo lường dòng công việc. Bài này tập trung vào **giới hạn thời gian và nhịp tổ chức của các sự kiện Scrum**: hiểu quy định theo Scrum, thiết kế lịch thực hành phù hợp, xử lý gián đoạn, bảo vệ chất lượng và đánh giá hiệu quả của các vòng phản hồi.
+In the **AGILE_DEVELOPMENT** module, learners explore how to deliver valuable software incrementally, gather early feedback, and practice user stories, backlogs, Scrum, Kanban, XP, and workflow metrics. This lesson focuses on **the timeboxes and organizing cadence of Scrum events**: understanding Scrum's rules, designing a fitting practical schedule, handling disruptions, protecting quality, and evaluating feedback loop effectiveness.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vai trò của **Sprint**, **Sprint Planning**, **Daily Scrum**, **Sprint Review** và **Sprint Retrospective** trong nhịp Scrum.
-2. Nêu đúng giới hạn thời gian theo Scrum cho từng sự kiện và phân biệt **mức tối đa** với **khoảng thời gian phải dùng hết**.
-3. Thiết kế lịch Sprint nhất quán, bao gồm Daily Scrum vào mỗi ngày làm việc, Review và Retrospective trước Sprint kế tiếp.
-4. Kết nối mục tiêu sự kiện với **Product Goal, Sprint Goal, Product Backlog, Sprint Backlog, Increment** và **Definition of Done**.
-5. Điều phối những cuộc trao đổi đúng trọng tâm, không biến Daily Scrum thành báo cáo trạng thái hoặc Sprint Review thành buổi trình diễn một chiều.
-6. Đề xuất cách xử lý khi sự kiện bị kéo dài, người tham gia vắng mặt, có sự cố khẩn hoặc nhóm làm việc phân tán.
-7. Kiểm tra liệu nhịp Scrum có giúp giao giá trị và cải tiến thật hay chỉ tạo thêm chi phí họp.
-8. Thực hành một kế hoạch hai tuần, phân tích các phản ví dụ và xây checklist vận hành nhóm.
+1. Explain the role of the **Sprint**, **Sprint Planning**, **Daily Scrum**, **Sprint Review**, and **Sprint Retrospective** within the Scrum cadence.
+2. State Scrum's timeboxes accurately for each event and distinguish an **upper limit** from a **duration that must be exhausted**.
+3. Design a consistent Sprint schedule including Daily Scrums every working day, plus Review and Retrospective before the next Sprint.
+4. Connect event goals with the **Product Goal, Sprint Goal, Product Backlog, Sprint Backlog, Increment**, and **Definition of Done**.
+5. Facilitate focused conversations without turning Daily Scrum into a status report or Sprint Review into a one-way demo.
+6. Propose responses when events run long, attendees are absent, urgent incidents hit, or teams work distributed.
+7. Check whether the Scrum cadence genuinely aids value delivery and improvement or merely adds meeting overhead.
+8. Practice a two-week plan, analyze anti-examples, and build a team operating checklist.
 
-## 2. Vì sao Scrum cần nhịp sự kiện nhất quán?
+## 2. Why Does Scrum Need a Consistent Event Cadence?
 
-Scrum là một khung làm việc nhẹ dựa trên **chủ nghĩa thực nghiệm**. Nhóm không thể biết chắc mọi nhu cầu và rủi ro ngay từ đầu; họ cần tạo phần mềm có thể kiểm tra, quan sát những gì đang xảy ra và điều chỉnh quyết định.
+Scrum is a lightweight framework grounded in **empiricism**. A team cannot know all requirements and risks upfront; they must build inspectable software, observe what happens, and adjust decisions.
 
-Một nhịp sự kiện ổn định giúp:
+A stable event cadence helps:
 
-- **Tạo các điểm kiểm tra dự đoán được:** nhóm và stakeholder biết khi nào cùng xem tiến triển, sản phẩm và cách làm việc.
-- **Rút ngắn thời gian phát hiện vấn đề:** công việc không rõ, thay đổi nhu cầu và cản trở được nhìn thấy trước khi trở thành bất ngờ lớn.
-- **Giảm chi phí sắp lịch:** không cần thương lượng lại thời điểm họp mỗi ngày hoặc mỗi Sprint.
-- **Bảo vệ thời gian tập trung:** sự kiện có mục đích và timebox giúp tránh thảo luận lan man.
-- **Tạo cơ hội cải tiến liên tục:** nhóm quan sát kết quả rồi chọn thử thay đổi nhỏ ở vòng tiếp theo.
-- **Giúp bên liên quan tham gia đúng lúc:** họ không phải đoán khi nào sẽ xem Increment hoặc cung cấp phản hồi.
+- **Create predictable checkpoints:** the team and stakeholders know when they inspect progress, product, and ways of working.
+- **Shorten problem detection time:** unclear work, shifting needs, and blockers surface before growing into major surprises.
+- **Reduce scheduling overhead:** no need to renegotiate meeting times every day or every Sprint.
+- **Protect focus time:** purposeful, timeboxed events curb rambling discussions.
+- **Enable continuous improvement:** the team inspects outcomes and tries small adjustments in the next cycle.
+- **Help stakeholders engage at the right time:** they do not have to guess when to inspect Increments or give feedback.
 
-Tuy nhiên, **nhịp đều không đồng nghĩa nhóm tạo giá trị**. Nếu mọi sự kiện diễn ra đúng giờ nhưng không có Increment đạt Definition of Done, không có phản hồi đáng tin hoặc không có quyết định thích ứng, Scrum đã trở thành lịch họp thay vì cơ chế học hỏi.
+However, **steady cadence does not guarantee value creation**. If every event starts on time yet produces no Increments meeting the Definition of Done, no trustworthy feedback, and no adaptive decisions, Scrum has become a meeting calendar rather than a learning engine.
 
-### 2.1. Mỗi sự kiện có một câu hỏi trung tâm
+### 2.1. Each Event Has a Central Question
 
-| Sự kiện | Câu hỏi trọng tâm | Kết quả mong muốn |
+| Event | Central question | Desired outcome |
 | --- | --- | --- |
-| **Sprint** | Trong một khoảng ngắn cố định, nhóm có thể tiến gần Product Goal bằng Increment có giá trị như thế nào? | Một vòng tạo giá trị, kiểm tra và thích ứng |
-| **Sprint Planning** | Vì sao Sprint này có giá trị, làm gì và làm như thế nào? | Sprint Goal và Sprint Backlog làm cơ sở hành động |
-| **Daily Scrum** | Hôm nay Developers cần thích ứng kế hoạch ra sao để đạt Sprint Goal? | Kiểm tra tiến triển và điều chỉnh Sprint Backlog |
-| **Sprint Review** | Increment và môi trường sản phẩm cho thấy điều gì; Product Backlog nên đổi ra sao? | Hiểu chung về kết quả, phản hồi và bước tiếp theo |
-| **Sprint Retrospective** | Chất lượng và hiệu quả làm việc có thể cải thiện ở đâu? | Một hay vài thay đổi có thể thực hiện và kiểm chứng |
+| **Sprint** | Within a short fixed span, how can the team move toward the Product Goal with valuable Increments? | One cycle of value creation, inspection, and adaptation |
+| **Sprint Planning** | Why is this Sprint valuable, what can be done, and how will it get done? | Sprint Goal and actionable Sprint Backlog |
+| **Daily Scrum** | How should Developers adapt the plan today to move toward the Sprint Goal? | Inspected progress and adjusted Sprint Backlog |
+| **Sprint Review** | What do the Increment and product environment show; how should the Product Backlog adapt? | Shared view of outcomes, feedback, and next steps |
+| **Sprint Retrospective** | Where can working quality and effectiveness improve? | One or a few actionable, verifiable changes |
 
-Câu hỏi của sự kiện phải rõ trước khi nói về phòng họp, mẫu biên bản hay công cụ họp trực tuyến.
+An event's question must be clear before worrying about meeting rooms, minute templates, or video tools.
 
-## 3. Hiểu đúng timebox: giới hạn để tập trung
+## 3. Understanding Timeboxes Properly: Limits for Focus
 
-**Timebox** là khung thời gian dành cho một hoạt động để ngăn nó kéo dài vô hạn và thúc đẩy sự tập trung vào kết quả. Trong các sự kiện Scrum, cần phân biệt:
+A **timebox** is a cap on time allocated to an activity so it does not drag indefinitely and stays outcome-focused. Across Scrum events, distinguish:
 
-- **Sprint:** có **độ dài cố định**, tối đa một tháng; là nhịp lặp bao trùm các sự kiện khác.
-- **Sprint Planning, Sprint Review, Sprint Retrospective:** có **thời lượng tối đa theo Scrum cho Sprint một tháng**; với Sprint ngắn hơn, các sự kiện thường ngắn hơn.
-- **Daily Scrum:** timebox **15 phút**, diễn ra mỗi ngày làm việc trong Sprint.
+- **Sprint:** has a **fixed length** of one month or less; the overarching rhythm containing the other events.
+- **Sprint Planning, Sprint Review, Sprint Retrospective:** have **maximum durations per Scrum for a one-month Sprint**; for shorter Sprints, events are usually shorter.
+- **Daily Scrum:** timeboxed to **15 minutes**, held every working day of the Sprint.
 
-Một sự kiện có giới hạn tối đa bốn giờ **không có nghĩa phải họp đủ bốn giờ**. Nếu nhóm đã đạt mục đích của Review sau 90 phút, không cần tiếp tục chỉ để dùng hết thời gian. Ngược lại, khi gần hết timebox nhưng vấn đề vẫn lớn, nhóm cần xác định **quyết định tối thiểu cần có ngay, việc nào cần làm rõ tiếp và ai thực hiện**; không nên vội chốt sai chỉ để kết thúc đúng giờ.
+A maximum limit of four hours **does not mean meeting for a full four hours**. If the Review's purpose is achieved in 90 minutes, stop rather than stretching to burn time. Conversely, when nearing the timebox with major issues unresolved, establish **the minimum decision needed now, what needs further clarification, and who takes it**; avoid rushing bad decisions merely to finish on the clock.
 
-### 3.1. Timebox không phải giới hạn đối với chất lượng phần mềm
+### 3.1. A Timebox Is Not a Cap on Software Quality
 
-Không nên hiểu “Sprint sắp hết” là lý do bỏ kiểm thử, giảm tiêu chuẩn bảo mật hoặc đánh dấu Done cho chức năng chưa đạt Definition of Done. Timebox giới hạn **khoảng làm việc và các sự kiện**, không làm thay đổi điều kiện sản phẩm được xem là hoàn tất.
+"The Sprint is almost over" is never a valid excuse to drop testing, weaken security standards, or mark unfinished work Done without meeting the Definition of Done. Timeboxes bound **work spans and events**, not the criteria for finished software.
 
-Nếu một Product Backlog item chưa đạt DoD vào cuối Sprint, nó không phải là một phần của Increment hoàn tất. Nhóm minh bạch về trạng thái, kiểm tra nguyên nhân và điều chỉnh kế hoạch, thay vì gọi đó là “Done 80%”.
+If a Product Backlog item misses the DoD at Sprint end, it is not part of a completed Increment. Keep status transparent, examine causes, and adapt plans rather than calling it "80% Done."
 
-### 3.2. Timebox khác với lời hứa hoàn thành mọi hạng mục
+### 3.2. A Timebox Differs from a Promise to Finish Every Item
 
-Sprint được cố định về độ dài, nhưng phạm vi chi tiết có thể được làm rõ và thương lượng giữa Product Owner và Developers khi nhóm học thêm, miễn không làm mất Sprint Goal và không giảm chất lượng. Việc kết thúc Sprint đúng hạn không đồng nghĩa phải ép mọi PBI đã dự kiến đều hoàn thành bằng mọi giá.
+A Sprint has fixed length, yet detailed scope can be clarified and negotiated between the Product Owner and Developers as learning grows, provided the Sprint Goal and quality stay intact. Ending a Sprint on time does not mean forcing every planned PBI through at all costs.
 
-### 3.3. Timebox giúp kiểm soát chi phí điều phối, không phải cấm trao đổi
+### 3.3. Timeboxes Control Coordination Cost, Not Communication
 
-Sau Daily Scrum, hai Developers vẫn có thể cùng debug lỗi trong một giờ nếu cần. Đó là hoạt động cộng tác để xử lý vấn đề, **không phải kéo dài Daily Scrum của cả nhóm**. Tương tự, các trao đổi làm rõ nghiệp vụ hoặc refinement có thể diễn ra ngoài các sự kiện chính thức khi phù hợp.
+Right after the Daily Scrum, two Developers can pair for an hour to debug a defect if needed. That is collaborative problem-solving, **not extending the whole team's Daily Scrum**. Likewise, business clarification or refinement can occur outside formal events whenever helpful.
 
-Scrum tạo các cơ hội chính thức để kiểm tra và thích ứng; nhóm không bị cấm nói chuyện, pairing hoặc phối hợp ở thời điểm khác.
+Scrum establishes formal opportunities for inspection and adaptation; teams are never forbidden to talk, pair, or coordinate at other times.
 
-## 4. Các giới hạn thời gian theo Scrum
+## 4. Scrum's Time Limits
 
-Bảng dưới đây phản ánh các giới hạn trong **Scrum Guide 2020**. Những con số cho Sprint một tháng là **mức tối đa**, không phải lịch họp áp dụng y nguyên cho Sprint ngắn hơn.
+The table below reflects limits in the **2020 Scrum Guide**. Numbers for a one-month Sprint are **maximum caps**, not fixed schedules copied verbatim into shorter Sprints.
 
-| Sự kiện | Quy định thời gian | Thời điểm / nhịp | Điểm quan trọng |
+| Event | Time rule | Timing / cadence | Key point |
 | --- | --- | --- | --- |
-| **Sprint** | Độ dài cố định **một tháng hoặc ngắn hơn** | Sprint mới bắt đầu ngay sau Sprint trước kết thúc | Là sự kiện bao trùm, chứa tất cả sự kiện Scrum còn lại |
-| **Sprint Planning** | **Tối đa 8 giờ** với Sprint một tháng | Bắt đầu Sprint | Với Sprint ngắn, thường ngắn hơn |
-| **Daily Scrum** | **15 phút** | **Mỗi ngày làm việc** của Sprint | Giữ cùng thời gian và địa điểm để giảm phức tạp |
-| **Sprint Review** | **Tối đa 4 giờ** với Sprint một tháng | Gần cuối Sprint, trước Retrospective | Buổi làm việc để kiểm tra kết quả và điều chỉnh hướng đi |
-| **Sprint Retrospective** | **Tối đa 3 giờ** với Sprint một tháng | **Kết thúc Sprint**, sau Review | Tập trung cải thiện chất lượng và hiệu quả |
+| **Sprint** | Fixed length of **one month or less** | Next Sprint starts immediately after previous ends | Container event holding all remaining Scrum events |
+| **Sprint Planning** | **Max 8 hours** for a one-month Sprint | Begins the Sprint | Usually shorter for shorter Sprints |
+| **Daily Scrum** | **15 minutes** | **Every working day** of the Sprint | Same time and place to reduce complexity |
+| **Sprint Review** | **Max 4 hours** for a one-month Sprint | Near end of Sprint, before Retrospective | Working session to inspect outcomes and adapt direction |
+| **Sprint Retrospective** | **Max 3 hours** for a one-month Sprint | **Concludes the Sprint**, after Review | Focuses on increasing quality and effectiveness |
 
-**Không có công thức thời lượng chính thức kiểu “Sprint hai tuần thì tất cả thời lượng phải giảm đúng một nửa”.** Nhóm nên chọn thời lượng đủ đạt mục đích, thường ngắn hơn cho Sprint ngắn hơn, đồng thời không vượt những giới hạn Scrum tương ứng.
+**There is no official rule like "for a two-week Sprint, divide every duration by two."** Choose durations sufficient to fulfill purpose — usually shorter for shorter Sprints — while staying under the corresponding Scrum limits.
 
-### 4.1. Scrum gồm năm sự kiện
+### 4.1. Scrum Has Five Events
 
-Năm sự kiện là **Sprint** và bốn sự kiện diễn ra **trong Sprint**: Sprint Planning, Daily Scrum, Sprint Review, Sprint Retrospective. **Product Backlog refinement** là hoạt động liên tục để làm rõ các PBIs; nó **không phải sự kiện Scrum chính thức thứ sáu**, và Scrum Guide không quy định một timebox bắt buộc riêng cho nó.
+The five events are the **Sprint** and four events **inside the Sprint**: Sprint Planning, Daily Scrum, Sprint Review, and Sprint Retrospective. **Product Backlog refinement** is an ongoing activity to clarify PBIs; it is **not a sixth official Scrum event**, and the Scrum Guide sets no mandatory event timebox for it.
 
-### 4.2. Không trộn nhầm timebox một tháng với lịch hai tuần
+### 4.2. Do Not Confuse One-Month Caps with Two-Week Schedules
 
-Với Sprint hai tuần, việc đặt Planning tám giờ, Review bốn giờ và Retrospective ba giờ có thể là dấu hiệu lãng phí thời gian nếu nhóm không có nhu cầu tương ứng. Chúng là mức tối đa được nêu cho Sprint một tháng, **không phải bộ thời lượng bắt buộc của Sprint bất kỳ**.
+For a two-week Sprint, booking eight hours for Planning, four hours for Review, and three hours for Retrospective can waste time if the team does not need that much. Those are upper caps stated for a one-month Sprint, **not mandatory lengths for every Sprint**.
 
-Ví dụ lịch nhóm tự chọn cho Sprint hai tuần:
+Example self-selected schedule for a two-week Sprint:
 
-- Sprint Planning **2,5 giờ**.
-- Daily Scrum **15 phút mỗi ngày làm việc**.
-- Sprint Review **1,5 giờ**.
-- Sprint Retrospective **1 giờ**.
+- Sprint Planning: **2.5 hours**.
+- Daily Scrum: **15 minutes every working day**.
+- Sprint Review: **1.5 hours**.
+- Sprint Retrospective: **1 hour**.
 
-Đây là **lựa chọn thực hành minh họa**, không phải tiêu chuẩn Scrum. Nếu backlog phức tạp hoặc stakeholder nhiều, nhóm có thể cần thời lượng khác nhưng vẫn phải bảo đảm mục đích và timebox phù hợp.
+These are **illustrative choices**, not Scrum mandates. If the backlog is intricate or stakeholders are many, durations can adjust while keeping purpose and appropriate limits intact.
 
-## 5. Sprint: nhịp cố định tạo khả năng kiểm tra thường xuyên
+## 5. Sprint: Fixed Cadence Enabling Regular Inspection
 
-Sprint là “nhịp tim” của Scrum: nhóm chuyển ý tưởng thành giá trị trong những vòng ngắn. Theo Scrum, Sprint có độ dài cố định **tối đa một tháng**, Sprint mới bắt đầu **ngay khi Sprint trước kết thúc**.
+The Sprint is Scrum's "heartbeat": teams turn ideas into value within short cycles. Under Scrum, a Sprint has a fixed length of **one month or less**, and a new Sprint begins **immediately after the previous Sprint concludes**.
 
-### 5.1. Vì sao cố định độ dài Sprint?
+### 5.1. Why Fix Sprint Length?
 
-Độ dài ổn định giúp nhóm:
+Stable length helps the team:
 
-1. Dự đoán được mốc kiểm tra, giảm lịch họp ngẫu hứng.
-2. So sánh công việc trong các điều kiện tương đối gần nhau mà không lẫn việc Sprint kéo dài vô hạn.
-3. Giới hạn khoảng thời gian phải chờ để nhận phản hồi chính thức.
-4. Tạo cơ hội điều chỉnh mục tiêu ngắn hạn theo Product Goal một cách đều đặn.
-5. Hạn chế rủi ro tăng lên vì chưa kiểm tra sản phẩm và cách làm việc.
+1. Predict inspection milestones, cutting ad-hoc meetings.
+2. Compare work under roughly similar time conditions without Sprints stretching endlessly.
+3. Bound how long the team waits for formal feedback.
+4. Refresh short-term goals aligned to the Product Goal regularly.
+5. Limit the risk of going too long without inspecting product and ways of working.
 
-Sprint ngắn thường tạo chu kỳ học hỏi nhanh hơn, nhưng cũng cần đủ thời gian cho công việc có ý nghĩa và việc tổ chức các sự kiện. Sprint dài tối đa một tháng là giới hạn của Scrum, **không có nghĩa mọi sản phẩm nên chọn một tháng**.
+Shorter Sprints yield faster learning loops, though they still need room for meaningful work and running the events. One month is Scrum's upper bound, **not a recommendation that every product should pick one month**.
 
-### 5.2. Những điều không được đánh đổi trong Sprint
+### 5.2. Non-Negotiable Principles During a Sprint
 
-Theo Scrum:
+Per Scrum:
 
-- **Không thực hiện thay đổi làm nguy hại đến Sprint Goal.**
-- **Chất lượng không được suy giảm.**
-- Product Backlog được làm rõ khi cần.
-- Phạm vi có thể được làm rõ hoặc thương lượng với Product Owner khi học thêm.
+- **No changes are made that would endanger the Sprint Goal.**
+- **Quality does not decrease.**
+- The Product Backlog is refined as needed.
+- Scope may be clarified and renegotiated with the Product Owner as more is learned.
 
-Nếu một câu chuyện lớn hơn dự kiến, Developers trao đổi với Product Owner về phần việc có thể giao có ích mà vẫn hướng tới Sprint Goal. Không nên gia hạn Sprint tùy ý đến khi mọi thẻ Done; việc đó làm mất độ dài cố định và nhịp kiểm tra.
+If a story turns out larger than expected, Developers talk with the Product Owner about delivering a useful slice while staying aligned to the Sprint Goal. Never arbitrarily extend a Sprint until every card is Done; that destroys fixed length and inspection cadence.
 
-### 5.3. Có thể phát hành trong Sprint hay phải chờ Review?
+### 5.3. Can Teams Release Mid-Sprint or Must They Wait for Review?
 
-Increment có thể được tạo ra nhiều lần trong Sprint và **có thể bàn giao trước khi Sprint kết thúc**. Sprint Review không phải cổng phê duyệt bắt buộc trước khi phát hành giá trị. Điều quan trọng là Increment đạt Definition of Done và thỏa các điều kiện triển khai hoặc vận hành cần thiết.
+Increments can be created multiple times during a Sprint and **may be delivered before the Sprint ends**. The Sprint Review is not a mandatory approval gate before releasing value. What matters is meeting the Definition of Done and applicable deployment or operational conditions.
 
-Ví dụ, nhóm có thể phát hành bản sửa lỗi thông báo vào giữa Sprint, quan sát phản hồi, rồi thảo luận dữ liệu ở Sprint Review. Đợi đến Review mới cho người dùng thấy sản phẩm không phải điều Scrum bắt buộc.
+For example, a team can ship a notification bug fix mid-Sprint, observe real responses, and discuss the data at Sprint Review. Waiting until Review for users to see software is not required by Scrum.
 
-### 5.4. Trường hợp hủy Sprint
+### 5.4. Sprint Cancellation
 
-Nếu **Sprint Goal trở nên lỗi thời**, **Product Owner có thẩm quyền hủy Sprint**. Việc hủy Sprint hiếm khi hữu ích nếu chỉ có một yêu cầu mới hoặc một PBI bị chặn. Nhóm nên xem xét thay đổi mục tiêu sản phẩm/bối cảnh thật sự trước khi áp dụng quyết định này.
+If the **Sprint Goal becomes obsolete**, **the Product Owner has the authority to cancel the Sprint**. Cancelling is rarely useful just because a new request appeared or one PBI stalled. Inspect genuine shifts in product goals or context before taking that step.
 
-Không nhầm **hủy Sprint** với **nghỉ một ngày, dời Review vài hôm hoặc bỏ Retrospective**. Một Sprint đã được tổ chức cần có nhịp nhất quán; sự kiện được thiết kế để hỗ trợ kiểm tra và thích ứng, không phải những phần trang trí có thể bỏ tùy tiện.
+Do not confuse **cancelling a Sprint** with **skipping a day, delaying Review a few days, or dropping Retrospective**. Once a Sprint runs, uphold consistent cadence; the events exist to power inspection and adaptation, not as optional decoration.
 
-## 6. Sprint Planning: dùng timebox để thống nhất Why – What – How
+## 6. Sprint Planning: Using the Timebox to Align Why – What – How
 
-**Sprint Planning bắt đầu Sprint** và đặt nền tảng cho công việc sẽ được thực hiện. Timebox tối đa **8 giờ với Sprint một tháng**; với Sprint ngắn hơn thường ngắn hơn.
+**Sprint Planning initiates the Sprint** by laying out the work to be performed. It is timeboxed to a **maximum of 8 hours for a one-month Sprint**; shorter Sprints usually take less time.
 
-Scrum Team thảo luận ba chủ đề:
+The Scrum Team addresses three topics:
 
-1. **Why – Vì sao Sprint này có giá trị?** Product Owner đề xuất cách sản phẩm có thể tăng giá trị. Toàn Scrum Team cộng tác xác định **Sprint Goal** trước khi kết thúc Planning.
-2. **What – Có thể làm gì trong Sprint?** Developers trao đổi với Product Owner và chọn các Product Backlog items có thể hoàn tất phù hợp với mục tiêu và năng lực.
-3. **How – Công việc được thực hiện như thế nào?** Developers lập kế hoạch để tạo Increment đáp ứng Definition of Done; kế hoạch có thể bao gồm chia nhỏ PBIs thành công việc cụ thể.
+1. **Why – Why is this Sprint valuable?** The Product Owner proposes how the product could increase value. The whole Scrum Team collaborates to define a **Sprint Goal** before Planning ends.
+2. **What – What can be Done this Sprint?** Through discussion with the Product Owner, Developers select Product Backlog items feasible within the Sprint aligned to goal and capacity.
+3. **How – How will the chosen work get done?** Developers plan the work needed to create an Increment meeting the Definition of Done, often decomposing PBIs into concrete tasks.
 
-### 6.1. Chuẩn bị đúng để dùng thời gian Planning hiệu quả
+### 6.1. Preparing Properly to Use Planning Time Well
 
-**Product Owner** làm rõ Product Goal, đề xuất các hạng mục đáng ưu tiên và cung cấp bối cảnh giá trị.
+The **Product Owner** clarifies the Product Goal, proposes priority candidates, and brings value context.
 
-**Developers** xem dữ liệu năng lực đã biết, phụ thuộc, kỹ năng cần thiết, rủi ro kỹ thuật và cách đạt DoD.
+**Developers** examine known capacity, dependencies, needed skills, technical risks, and how to meet the DoD.
 
-**Scrum Master** giúp Scrum Team hiểu mục đích và timebox của sự kiện, hỗ trợ cuộc thảo luận đi đến kết quả.
+The **Scrum Master** helps the Scrum Team understand event purpose and timebox, guiding discussion toward clear outcomes.
 
-Nếu Product Backlog còn thiếu thông tin, đội có thể dành một phần Planning để làm rõ nhưng không nên mặc định biến Planning thành buổi viết lại toàn bộ backlog. **Refinement là hoạt động liên tục**, thường giúp các hạng mục gần được chọn đủ rõ trước khi Sprint bắt đầu.
+If the Product Backlog still lacks some clarity, the team can clarify parts during Planning, yet should not treat Planning as rewriting the entire backlog. **Refinement is an ongoing activity** that normally readies likely items before the Sprint begins.
 
-### 6.2. Dấu hiệu Planning đang mất tập trung
+### 6.2. Signs Planning Is Losing Focus
 
-- Mỗi người đọc từng ticket chưa ai hiểu, còn câu hỏi nghiệp vụ cơ bản chưa có lời giải.
-- Cuộc họp chỉ hỏi “cần đạt bao nhiêu points?” nhưng không có Sprint Goal.
-- Product Owner giao việc kỹ thuật chi tiết cho từng người trong khi Developers không tham gia lập kế hoạch.
-- Nhóm cam kết mọi hạng mục dù có phụ thuộc và nghỉ phép chưa được xem xét.
-- Hết giờ mà không biết Sprint Goal hoặc những công việc được chọn.
+- Reading through unfamiliar tickets with basic business questions unanswered.
+- Focusing solely on "how many points should we take?" with no Sprint Goal.
+- The Product Owner assigning detailed technical tasks to individuals while Developers sit passively.
+- Committing to every item while ignoring dependencies and leave.
+- Running out of time without a clear Sprint Goal or selected work.
 
-Khi gần hết timebox, cần **ưu tiên Sprint Goal và phạm vi thực tế**, ghi lại các câu hỏi chưa giải quyết và không ép nhận những hạng mục chưa đủ rõ chỉ để có danh sách dài.
+Near the timebox limit, **prioritize the Sprint Goal and realistic scope**, log open questions, and avoid forcing unclear items in just to pad the list.
 
-### 6.3. Ví dụ đầu ra Planning
+### 6.3. Example Planning Output
 
 ~~~text
-Product Goal: Học viên tự đăng ký workshop và hiểu kết quả.
-Sprint Goal: Học viên thử nghiệm gửi yêu cầu đăng ký
-             và nhận trạng thái dễ hiểu mà không hỏi riêng điều phối viên.
+Product Goal: Learners self-register for workshops and clearly understand status.
+Sprint Goal: Pilot learners submit registration requests
+             and see clear status without messaging coordinators.
 
-PBIs dự kiến:
-- Gửi yêu cầu và ghi nhận một kết quả rõ ràng.
-- Kiểm tra trường hợp workshop đã hết chỗ.
-- Cập nhật cách diễn đạt "chờ xác nhận".
+Planned PBIs:
+- Submit request and record one unambiguous result.
+- Handle workshop capacity reached.
+- Update "pending confirmation" wording.
 
-Ràng buộc:
-- Không xác nhận vượt số chỗ.
-- Chỉ hiển thị dữ liệu của người dùng đúng quyền.
-- Mọi Increment phải đạt Definition of Done.
+Constraints:
+- Never overbook capacity.
+- Display data only to authorized users.
+- All Increments must meet Definition of Done.
 
-Câu hỏi cần làm rõ:
-- Điều phối viên xác nhận trong bao lâu?
-- Thông báo nào đủ rõ với học viên lần đầu?
+Questions to clarify:
+- How long do coordinators take to confirm?
+- What message is clear enough to first-time learners?
 
-Cách phối hợp:
-- Pairing ở phần kiểm tra đồng thời.
-- Dùng thử sớm với nhóm học viên nhỏ.
-- Xem tiến triển về Sprint Goal mỗi ngày.
+Collaboration approach:
+- Pair on concurrency checks.
+- Pilot early with a small learner group.
+- Inspect Sprint Goal progress daily.
 ~~~
 
-Đây là **ví dụ về kết quả cần trao đổi**, không phải mẫu Sprint Backlog bắt buộc.
+This is an **example of what to align on**, not a mandatory Sprint Backlog template.
 
-## 7. Daily Scrum: 15 phút để kiểm tra và điều chỉnh kế hoạch
+## 7. Daily Scrum: 15 Minutes to Inspect and Adapt the Plan
 
-**Daily Scrum** là sự kiện **15 phút dành cho Developers của Scrum Team**, diễn ra **mỗi ngày làm việc của Sprint**. Để giảm phức tạp, nó được tổ chức **cùng thời điểm và địa điểm**. Với nhóm phân tán, “địa điểm” có thể là một không gian họp trực tuyến ổn định nếu phù hợp.
+The **Daily Scrum** is a **15-minute event for the Developers of the Scrum Team**, held on **every working day of the Sprint**. To reduce complexity, it is held at the **same time and place**. For distributed teams, "place" can be a consistent online meeting link.
 
-Mục đích là **kiểm tra tiến triển hướng tới Sprint Goal và thích ứng Sprint Backlog khi cần**, điều chỉnh công việc dự kiến tiếp theo.
+Its purpose is **to inspect progress toward the Sprint Goal and adapt the Sprint Backlog as necessary**, adjusting upcoming planned work.
 
-### 7.1. Daily Scrum không phải buổi báo cáo cho Product Owner
+### 7.1. Daily Scrum Is Not a Status Report to the Product Owner
 
-Nếu mọi người chỉ đọc “hôm qua làm gì, hôm nay làm gì” rồi chờ người quản lý xác nhận, nhóm có thể bỏ lỡ việc đang bị chặn hoặc nguy cơ không đạt Sprint Goal. Scrum không bắt buộc định dạng ba câu hỏi; Developers được chọn cấu trúc phù hợp miễn cuộc họp tập trung vào mục tiêu và tạo kế hoạch khả thi cho ngày tiếp theo.
+If people simply recite "what I did yesterday, what I'll do today" waiting for a manager's nod, the team misses blocked work or threats to the Sprint Goal. Scrum mandates no three-question format; Developers pick any structure as long as it focuses on the goal and yields an actionable plan for the next day.
 
-Các câu hỏi hữu ích:
+Useful questions:
 
-- “Phần nào của Sprint Goal vẫn chưa có Increment có thể kiểm tra?”
-- “PBI nào đang bị chặn hoặc có tuổi công việc lớn bất thường?”
-- “Hôm nay cần ai cùng hoàn tất việc đang làm trước khi kéo việc mới?”
-- “Có thay đổi nào cần trao đổi với Product Owner để không làm lệch mục tiêu?”
-- “Kiểm thử hoặc tích hợp nào đang đe dọa DoD?”
+- "Which part of the Sprint Goal still lacks a verifiable Increment?"
+- "Which PBI is blocked or showing unusually high work item age?"
+- "Who needs to pair today to finish work in progress before pulling new work?"
+- "Are there changes to discuss with the Product Owner so we stay on target?"
+- "What testing or integration issues threaten the DoD?"
 
-### 7.2. Ví dụ Daily Scrum hiệu quả
+### 7.2. Example of an Effective Daily Scrum
 
-Một nhóm đang làm luồng gửi đăng ký:
+A team building the registration flow:
 
-> **Nam:** “Phần hiển thị trạng thái đã tích hợp nhưng tình huống hai người chọn suất cuối đang thất bại. Nếu không xử lý, chúng ta không đạt Sprint Goal an toàn.”
+> **Nam:** "Status display is integrated, yet the concurrent last-seat test fails. Without fixing it, we cannot safely meet the Sprint Goal."
 >
-> **Linh:** “Tôi sẽ cùng Nam xử lý kiểm thử đồng thời ngay sau Daily. Tôi dừng bắt đầu story báo cáo mới.”
+> **Linh:** "I will pair with Nam on concurrency tests right after Daily. I am pausing starting the new reporting story."
 >
-> **Mai:** “Tôi sẽ kiểm tra thông báo của tình huống hết chỗ với Product Owner để nhóm không hiển thị xác nhận sai.”
+> **Mai:** "I will verify the full-capacity message with the Product Owner so we never show false confirmation."
 
-Kết quả của 15 phút là **kế hoạch phối hợp mới**, không phải bản tổng kết cá nhân. Sau Daily, Nam và Linh có thể làm việc chuyên sâu cùng nhau; không cần giữ tất cả mọi người trong cuộc họp để xem từng dòng lỗi.
+The outcome of the 15 minutes is a **new coordination plan**, not individual summaries. Right after Daily, Nam and Linh dive deep together; there is no reason to keep everyone else on the call watching line-by-line debugging.
 
-### 7.3. Ai tham gia?
+### 7.3. Who Participates?
 
-Daily Scrum dành cho **Developers**. Nếu Product Owner hoặc Scrum Master đang trực tiếp thực hiện công việc thuộc Sprint Backlog, họ tham gia như Developers đối với công việc đó. Scrum Master giúp nhóm hiểu và thực hành Scrum nhưng không nhất thiết phải điều hành hay nghe báo cáo từng ngày.
+Daily Scrum is for **Developers**. If the Product Owner or Scrum Master is actively working on items in the Sprint Backlog, they participate as Developers for that work. The Scrum Master helps the team understand and practice Scrum, yet need not run the call or collect daily reports.
 
-Các bên khác có thể cần trao đổi công việc, nhưng không nên biến Daily Scrum thành cuộc họp kiểm tra của nhiều cấp quản lý.
+Other stakeholders may need separate syncs, yet Daily Scrum must not turn into a multi-tier management check-in.
 
-### 7.4. Nếu vấn đề không giải quyết xong trong 15 phút?
+### 7.4. What If an Issue Takes Longer Than 15 Minutes to Solve?
 
-Khi một vấn đề kỹ thuật cần phân tích lâu:
-1. Nêu ngắn gọn **ảnh hưởng đến Sprint Goal**.
-2. Chốt **ai cùng giải quyết, khi nào và bằng cách nào**.
-3. Ghi lại quyết định điều chỉnh Sprint Backlog.
-4. Kết thúc Daily đúng timebox; nhóm liên quan tiếp tục trao đổi sau đó.
+When a technical issue requires deep investigation:
+1. State briefly its **impact on the Sprint Goal**.
+2. Decide **who works on it together, when, and how**.
+3. Record the Sprint Backlog adjustment.
+4. End the Daily within the timebox; the relevant subgroup continues immediately after.
 
-Daily Scrum kết thúc đúng giờ không có nghĩa vấn đề đã được sửa. **Kết quả cần có là công việc tiếp theo rõ ràng và rào cản được đưa ra ánh sáng.**
+Ending on time does not mean the bug is already fixed. **The required result is clear next action and surfaced impediments.**
 
-## 8. Sprint Review: timebox cho phản hồi sản phẩm có giá trị
+## 8. Sprint Review: Timebox for Valuable Product Feedback
 
-**Sprint Review** có timebox **tối đa 4 giờ cho Sprint một tháng**; Sprint ngắn hơn thường có Review ngắn hơn. Đây là **sự kiện gần cuối Sprint**, trước Sprint Retrospective.
+The **Sprint Review** has a **maximum timebox of 4 hours for a one-month Sprint**; shorter Sprints usually have shorter Reviews. It sits **near the end of the Sprint**, before the Sprint Retrospective.
 
-Scrum Team và các stakeholder liên quan cùng **kiểm tra kết quả Sprint và tiến triển hướng tới Product Goal**, thảo luận điều đã thay đổi trong môi trường và cân nhắc cần làm gì tiếp theo. Product Backlog có thể được điều chỉnh theo phản hồi.
+The Scrum Team and key stakeholders **inspect the outcome of the Sprint and progress toward the Product Goal**, discuss environmental changes, and determine what to do next. The Product Backlog may be adapted based on feedback.
 
-### 8.1. Review là buổi làm việc, không chỉ trình diễn
+### 8.1. Review Is a Working Session, Not Merely a Demo
 
-Một Sprint Review có ích thường bao gồm:
+A productive Sprint Review usually includes:
 
-1. Nhắc lại **Product Goal** và mục tiêu của Sprint.
-2. Quan sát **Increment đạt DoD**, sử dụng tình huống người dùng thật hoặc mô phỏng phù hợp.
-3. Chia sẻ phản hồi người dùng, dữ liệu kết quả và những điều chưa chắc.
-4. Thảo luận ảnh hưởng của thay đổi thị trường, nghiệp vụ hoặc rủi ro đến thứ tự ưu tiên.
-5. Xem các lựa chọn tiếp theo, thông tin cần xác minh và cập nhật Product Backlog khi phù hợp.
+1. Recalling the **Product Goal** and Sprint objective.
+2. Inspecting **DoD-compliant Increments** using real user scenarios or suitable simulations.
+3. Sharing user feedback, outcome metrics, and remaining uncertainties.
+4. Discussing how market, business, or risk changes affect priorities.
+5. Reviewing next options, facts to verify, and updating the Product Backlog when appropriate.
 
-Nếu Sprint không hoàn tất tất cả PBIs dự kiến, nhóm cần trình bày trung thực: điều gì đã đạt DoD, điều gì chưa và vì sao. **Không trình bày hạng mục chưa đạt DoD như Increment hoàn tất** chỉ để có “demo đẹp”.
+If the Sprint did not finish all planned PBIs, present candidly what met DoD, what did not, and why. **Never present unfinished items as completed Increments** just to keep a "nice demo."
 
-### 8.2. Review không phải cổng phát hành
+### 8.2. Review Is Not a Release Gate
 
-Như đã nêu, Increment có thể được phát hành trước Review. Review là thời điểm **kiểm tra, học hỏi và điều chỉnh** cùng stakeholder; không phải điều kiện tiên quyết để phần mềm được đưa vào sử dụng. Đồng thời, một buổi Review thành công không tự chứng minh khách hàng thực sự đã nhận giá trị nếu chưa có dữ liệu sử dụng thích hợp.
+As noted, Increments can release prior to Review. Review is for **inspecting, learning, and adapting** with stakeholders; it is not a prerequisite for putting software into users' hands. Equally, a smooth Review does not prove customers gained value until appropriate usage data confirms it.
 
-### 8.3. Ví dụ quyết định từ Review
+### 8.3. Example Decisions from Review
 
-Dữ liệu **giả định** từ một đợt dùng thử:
-- 12/15 học viên gửi được yêu cầu đăng ký.
-- Chỉ 7/15 hiểu đúng sự khác biệt giữa “đã nhận yêu cầu” và “đã có chỗ”.
-- 5/15 vẫn phải nhắn hỏi ban tổ chức.
-- Kiểm thử xử lý đồng thời cho suất cuối còn một trường hợp chưa đạt.
+**Hypothetical** data from a pilot run:
+- 12/15 learners submitted registration requests.
+- Only 7/15 understood the difference between "request received" and "seat confirmed."
+- 5/15 still messaged organizers to ask.
+- Concurrency testing on the final seat still failed one edge case.
 
-Thay vì chỉ khen “đã hoàn thành 18 points”, nhóm có thể kết luận:
+Rather than cheering "completed 18 points," the team concludes:
 
-> “Khả năng gửi yêu cầu đã hoạt động trong phần lớn lượt thử, nhưng lợi ích không phải hỏi lại trạng thái chưa được chứng minh. Cần làm rõ thông báo và bảo vệ quy tắc xác nhận trước khi mở rộng.”
+> "Submitting requests works in most pilot tries, yet avoiding follow-up status messages is not yet proven. We must clarify status wording and safeguard seat-confirmation rules before expanding."
 
-Số liệu mẫu nhỏ không chứng minh nguyên nhân duy nhất; nó cung cấp **tín hiệu để kiểm tra tiếp và cập nhật thứ tự backlog**.
+Small sample counts do not prove a single cause; they provide **signals for further inspection and backlog reordering**.
 
-## 9. Sprint Retrospective: timebox để cải thiện cách làm việc
+## 9. Sprint Retrospective: Timebox to Improve Ways of Working
 
-**Sprint Retrospective** có timebox **tối đa 3 giờ với Sprint một tháng**, thường ngắn hơn cho Sprint ngắn. Nó **kết thúc Sprint** và diễn ra **sau Sprint Review**.
+The **Sprint Retrospective** has a **maximum timebox of 3 hours for a one-month Sprint**, usually shorter for shorter Sprints. It **concludes the Sprint** and takes place **after the Sprint Review**.
 
-Mục đích là lập kế hoạch cải thiện **chất lượng và hiệu quả**. Scrum Team xem cách Sprint vừa qua diễn ra về con người, tương tác, quy trình, công cụ và Definition of Done; nhận diện điều làm nhóm lệch hướng hoặc tạo vấn đề, rồi chọn cải tiến có ích.
+Its purpose is to plan ways to increase **quality and effectiveness**. The Scrum Team inspects how the last Sprint went across individuals, interactions, processes, tools, and Definition of Done; identifies what threw them off course or caused problems; and selects helpful improvements.
 
-### 9.1. Retrospective không phải phiên quy lỗi cá nhân
+### 9.1. Retrospective Is Not a Blame Session
 
-Một Retro có thể thảo luận:
-- Vì sao review mã kéo dài và story chưa đạt DoD?
-- Lúc nào backlog thiếu ví dụ nghiệp vụ khiến nhóm chờ làm rõ?
-- Daily Scrum có giúp thay đổi kế hoạch hay chỉ đọc status?
-- Việc khẩn cấp được đưa vào Sprint theo chính sách nào?
-- Cách giữ Sprint Goal có tạo ra chất lượng thấp hoặc làm thêm giờ thường xuyên không?
+A Retro can examine:
+- Why did code reviews stall and leave stories short of DoD?
+- When did missing business examples force mid-build waits?
+- Did Daily Scrum adapt the plan or merely recite statuses?
+- Under what policy did urgent tasks enter the Sprint?
+- Did chasing the Sprint Goal produce lower quality or chronic overtime?
 
-Không nên hỏi “Ai làm Sprint bị thất bại?”. Câu hỏi tốt hơn là **“Dữ liệu và tình huống nào cho thấy hệ thống làm việc chưa hiệu quả, và thử thay đổi nhỏ nào sẽ giúp?”**
+Never ask "Who ruined the Sprint?". Ask instead **"What facts and events show our work system underperformed, and what small change can we test?"**
 
-### 9.2. Một Retro ngắn nhưng có kết quả
+### 9.2. A Short Retro That Produces Results
 
-Ví dụ nhóm dành **60 phút** cho Sprint hai tuần:
+Example of a **60-minute** session for a two-week Sprint:
 
-| Phần | Thời lượng minh họa | Đầu ra |
+| Segment | Illustrative time | Output |
 | --- | ---: | --- |
-| Tập trung vào mục đích và dữ liệu Sprint | 10 phút | Những quan sát chung có bằng chứng |
-| Nhận diện điều hữu ích và điều cản trở | 15 phút | Một số nguyên nhân giả định để kiểm tra |
-| Chọn vấn đề có tác động cao | 10 phút | Một ưu tiên cải tiến |
-| Thiết kế thay đổi và cách kiểm chứng | 20 phút | Hành động, người phối hợp, tín hiệu kết quả |
-| Chốt và xác định mốc xem lại | 5 phút | Điều nhóm sẽ kiểm tra trong Sprint tới |
+| Ground in purpose and Sprint data | 10 min | Shared observations backed by facts |
+| Surface helpers and hindrances | 15 min | Candidate contributing causes to check |
+| Pick one high-impact issue | 10 min | One improvement priority |
+| Design change and verification | 20 min | Action, collaborators, outcome signal |
+| Lock decision and check-in point | 5 min | What the team inspects next Sprint |
 
-Tổng là **60 phút**. Đó chỉ là ví dụ điều phối, không phải cấu trúc bắt buộc theo Scrum.
+Total is **60 minutes**. This is merely a facilitation example, not a mandatory Scrum structure.
 
-Hành động có thể là:
-> “Sprint tới, trước khi bắt đầu PBI có rủi ro về trạng thái thanh toán, Developers và Product Owner sẽ làm rõ một tình huống thành công và một trường hợp lỗi. Cuối Sprint, nhóm kiểm tra xem có giảm số lần story phải dừng để hỏi lại nghiệp vụ không.”
+Example action:
+> "Next Sprint, before starting any PBI carrying payment-state risk, Developers and Product Owner will clarify one success case and one failure case together. At Sprint end, we check whether story pauses for business clarification dropped."
 
-### 9.3. Kiểm chứng cải tiến thay vì lưu biên bản rồi quên
+### 9.3. Verify Improvements Instead of Filing Minutes and Forgetting
 
-Một quyết định Retro nên trả lời:
-- **Thay đổi cụ thể là gì?**
-- **Ai cùng thực hiện?**
-- **Khi nào áp dụng?**
-- **Tín hiệu nào cho biết có ích hay không?**
-- **Khi nào nhóm xem lại?**
+A Retro decision should answer:
+- **What is the concrete change?**
+- **Who participates?**
+- **When does it start?**
+- **What signal shows whether it helped?**
+- **When does the team re-evaluate?**
 
-Một hoặc hai cải tiến làm được thường có giá trị hơn danh sách mười đề xuất không có người theo dõi. Những cải tiến tác động lớn có thể được đưa vào Sprint Backlog tiếp theo nếu nhóm thấy phù hợp.
+One or two executed improvements beat ten unowned proposals. High-impact improvements may enter the next Sprint Backlog if the team agrees.
 
-## 10. Thiết kế nhịp Sprint hai tuần: ví dụ lịch thực hành
+## 10. Designing a Two-Week Sprint Cadence: Practical Schedule Example
 
-Một nhóm làm việc từ thứ Hai đến thứ Sáu, chọn **Sprint hai tuần làm việc**. Ví dụ lịch dưới đây giả định không có ngày nghỉ lễ, nhóm có múi giờ đủ giao nhau và các bên tham gia đã thống nhất lịch.
+A team working Monday to Friday picks a **two-week working Sprint**. The schedule below assumes no holidays, overlapping time zones, and agreed stakeholder slots.
 
-| Thời điểm | Hoạt động | Thời lượng ví dụ | Mục đích |
+| Time | Activity | Example duration | Purpose |
 | --- | --- | --- | --- |
-| **Thứ Hai tuần 1, đầu ngày** | Sprint Planning | 2 giờ 30 phút | Xác định Sprint Goal, PBIs phù hợp và kế hoạch bước đầu |
-| **Mỗi ngày làm việc trong Sprint** | Daily Scrum vào một giờ cố định | 15 phút | Kiểm tra Sprint Goal, thích ứng Sprint Backlog |
-| **Trong hai tuần, khi cần** | Refinement, pairing, kiểm thử, trao đổi nghiệp vụ | Tùy nhu cầu | Giữ các PBIs rõ và tạo Increment đạt DoD |
-| **Thứ Sáu tuần 2, gần cuối ngày** | Sprint Review | 1 giờ 30 phút | Kiểm tra Increment, Product Goal và phản hồi stakeholder |
-| **Thứ Sáu tuần 2, sau Review** | Sprint Retrospective | 1 giờ | Kiểm tra cách làm việc và thống nhất cải tiến |
-| **Sau khi Sprint này kết thúc** | Sprint kế tiếp bắt đầu ngay | Độ dài cố định như đã thống nhất | Giữ nhịp Scrum liên tục |
+| **Monday Week 1, morning** | Sprint Planning | 2.5 hours | Align Sprint Goal, fitting PBIs, and initial plan |
+| **Every working day of the Sprint** | Daily Scrum at a fixed hour | 15 min | Inspect Sprint Goal, adapt Sprint Backlog |
+| **Throughout two weeks, as needed** | Refinement, pairing, testing, domain chats | As needed | Keep PBIs clear and build DoD-compliant Increments |
+| **Friday Week 2, late afternoon** | Sprint Review | 1.5 hours | Inspect Increment, Product Goal, and stakeholder feedback |
+| **Friday Week 2, after Review** | Sprint Retrospective | 1 hour | Inspect ways of working and agree on improvements |
+| **Immediately after Sprint ends** | Next Sprint starts | Same fixed length | Maintain continuous Scrum cadence |
 
-Lưu ý: Daily Scrum vẫn là sự kiện của **mỗi ngày làm việc trong Sprint**, kể cả khi ngày đó có Planning hoặc Review nếu đó là ngày làm việc và phù hợp thời điểm nhóm tổ chức. Trong thực tế, nhóm có thể chọn giờ Planning/Review để tránh trùng Daily; lịch trên chỉ cho thấy **nhịp**, không áp đặt từng khung giờ.
+Note: Daily Scrum remains an event of **every working day in the Sprint**, including days with Planning or Review when appropriate for the team's schedule. Practically, teams schedule Planning/Review so they do not feel redundant right next to Daily; the table illustrates **cadence**, not rigid clock slots.
 
-### 10.1. Sơ đồ nhịp sự kiện
+### 10.1. Event Cadence Diagram
 
 ~~~text
-SPRINT HAI TUẦN (ví dụ)
-Đầu Sprint                                                Cuối Sprint
-|                                                                  |
+TWO-WEEK SPRINT (example)
+Sprint Start                                                Sprint End
+|                                                                    |
 Planning — Daily — Daily — Daily — ... — Daily — Review — Retro
-|                                                                  |
-   Phát triển + kiểm thử + refinement khi cần + tạo Increment
-   <---------- Kiểm tra Sprint Goal và điều chỉnh hằng ngày ------>
-|                                                                  |
-Sprint Goal được xác định                  Phản hồi và cải tiến tiếp theo
-                                        Sprint mới bắt đầu ngay sau đó
+|                                                                    |
+   Development + testing + refinement as needed + creating Increments
+   <---------- Inspect Sprint Goal and adapt daily --------------->
+|                                                                    |
+Sprint Goal established                Feedback and next improvements
+                                   Next Sprint begins immediately after
 ~~~
 
-Các sự kiện không thay thế việc phát triển, kiểm thử, thiết kế, hỗ trợ vận hành và cộng tác liên tục. Nhóm có thể có nhiều Increment trong một Sprint; chỉ những phần đạt DoD mới được coi là hoàn tất.
+Events do not replace coding, testing, design, operations, and continuous collaboration. A team can build multiple Increments per Sprint; only parts meeting the DoD count as complete.
 
-### 10.2. Tổng thời gian tổ chức sự kiện có ý nghĩa thế nào?
+### 10.2. What Does Total Event Time Mean?
 
-Với ví dụ trên, nếu có **10 ngày làm việc** và Daily Scrum diễn ra 10 lần:
+In the example above, across **10 working days** with 10 Daily Scrums:
 
 ~~~text
-Planning:       150 phút
-Daily Scrum: 10 x 15 = 150 phút
-Review:          90 phút
-Retrospective:   60 phút
-Tổng thời lượng sự kiện theo lịch: 450 phút = 7 giờ 30 phút
+Planning:       150 min
+Daily Scrum: 10 x 15 = 150 min
+Review:          90 min
+Retrospective:   60 min
+Total scheduled event span: 450 min = 7 hours 30 minutes
 ~~~
 
-Đây là tổng thời lượng của **các phiên sự kiện trên lịch**, không phải một số duy nhất về giờ tham dự của mọi vai trò. Daily Scrum dành cho Developers; thành phần tham dự các sự kiện khác cũng khác nhau. Tổng trên cũng **không gồm** refinement, pairing, trao đổi với khách, hỗ trợ sự cố và các hoạt động cần thiết khác.
+This is total **calendar span of scheduled events**, not uniform attendance hours across all roles. Daily Scrum is for Developers, and attendance varies across events. The sum also **excludes** refinement, pairing, customer chats, incident support, and other necessary work.
 
-Không nên nhìn “7 giờ 30 phút” rồi kết luận nhịp Scrum lãng phí. Câu hỏi có ích hơn là: **Những sự kiện này có giúp tránh chờ đợi, phát hiện lỗi sớm, ra quyết định tốt hơn và giao Increment có giá trị không?**
+Do not look at "7 hours 30 minutes" and declare Scrum wasteful. Ask instead: **Do these events cut waiting, catch bugs early, sharpen decisions, and deliver valuable Increments?**
 
-### 10.3. Giữ cùng giờ và địa điểm cho Daily Scrum
+### 10.3. Keep Time and Place Consistent for Daily Scrum
 
-Chọn giờ phù hợp để Developers tham dự vào mỗi ngày làm việc, chẳng hạn **9:15–9:30** tại cùng không gian họp trực tuyến hoặc khu vực nhóm. Tránh đổi mỗi ngày theo lịch trống của cấp quản lý. Nếu có thành viên ở nhiều múi giờ, cần chọn khoảng giao nhau hợp lý, không khiến một số người thường xuyên phải dự vào ban đêm.
+Pick a slot fitting Developers every working day — e.g. **9:15–9:30** in the same online room or team area. Avoid shifting it daily around a manager's calendar. Across time zones, pick a fair overlap window rather than forcing certain members onto late-night calls routinely.
 
-Nếu thay đổi giờ họp do một sự kiện đặc biệt, nhóm nên thông báo rõ, tránh biến ngoại lệ thành sự thay đổi không thể dự đoán.
+If a special occasion requires moving a slot once, announce clearly so exceptions do not erode predictability.
 
-## 11. Nhịp đều cần đi cùng khả năng thích ứng
+## 11. Steady Cadence Must Pair with Adaptability
 
-**Tính nhất quán** không phải sự cứng nhắc. Scrum cho phép nhóm học từ bằng chứng và điều chỉnh kế hoạch. Điểm quan trọng là không làm mất cơ chế kiểm tra đều đặn.
+**Consistency** is not rigidity. Scrum exists so teams learn from evidence and adjust plans. What matters is keeping regular inspection checkpoints intact.
 
-### 11.1. Những điều nên ổn định
+### 11.1. Things Best Kept Stable
 
-- Độ dài Sprint đã thống nhất trong giai đoạn làm việc phù hợp.
-- Thời điểm và địa điểm Daily Scrum để giảm chi phí điều phối.
-- Mục đích, thành phần có trách nhiệm và timebox của từng sự kiện.
-- Definition of Done và cách xác minh Increment.
-- Các cam kết trong Scrum: Product Goal, Sprint Goal và DoD được hiểu đúng.
+- Agreed Sprint length during a stable working period.
+- Daily Scrum time and place to cut coordination friction.
+- Purpose, accountable participants, and timebox of each event.
+- Definition of Done and how Increments are verified.
+- Proper respect for Scrum commitments: Product Goal, Sprint Goal, and DoD.
 
-### 11.2. Những điều có thể thay đổi dựa trên bằng chứng
+### 11.2. Things That Should Adapt Based on Evidence
 
-- Thứ tự Product Backlog.
-- Phạm vi chi tiết của Sprint qua trao đổi phù hợp giữa Product Owner và Developers.
-- Cách Developers tổ chức, phối hợp, chia nhỏ và kiểm thử công việc.
-- Ví dụ được dùng trong Sprint Review, tùy Increment và phản hồi hiện tại.
-- Nội dung cần thảo luận trong Daily Scrum hoặc Retrospective.
-- Lựa chọn thay đổi cách làm việc sau Retrospective.
+- Product Backlog ordering.
+- Detailed Sprint scope via dialogue between the Product Owner and Developers.
+- How Developers organize, pair, slice, and verify work.
+- Examples inspected in Sprint Review as Increments and feedback evolve.
+- Discussion topics inside Daily Scrum or Retrospective.
+- Chosen ways-of-working experiments after Retrospective.
 
-Không nên dùng “linh hoạt” để giải thích việc bỏ sự kiện có chủ đích chỉ vì kết quả chưa đẹp. Cũng không nên dùng “đúng quy trình” để biện minh cho lịch họp quá dài hoặc một cuộc họp không còn phục vụ mục đích.
+Never invoke "flexibility" to justify skipping an event merely because results look weak. Equally, never cite "following process" to defend bloated meetings that no longer serve their purpose.
 
-## 12. Xử lý các tình huống ngoại lệ và gián đoạn
+## 12. Handling Exceptions and Disruptions
 
-Một nhịp thực tế luôn có nghỉ phép, lỗi khẩn, sự cố mạng, thay đổi nghiệp vụ và lịch của stakeholder. Cần xử lý theo **mục đích sự kiện, trách nhiệm và mức độ tác động**, không chỉ theo thói quen đặt lịch.
+Real cadences face leave, urgent bugs, network outages, business shifts, and stakeholder conflicts. Respond using **event purpose, accountabilities, and real impact**, not calendar inertia alone.
 
-| Tình huống | Rủi ro nếu xử lý kém | Cách phản ứng phù hợp |
+| Situation | Risk if handled poorly | Appropriate response |
 | --- | --- | --- |
-| Planning sắp hết timebox nhưng backlog còn mơ hồ | Nhận việc không rõ, Sprint Goal yếu | Ưu tiên Sprint Goal và phạm vi khả thi, ghi câu hỏi; tiếp tục refinement đúng lúc |
-| Daily Scrum kéo dài 45 phút vì debug | Cả nhóm mất thời gian, Daily thành họp kỹ thuật | Nêu cản trở, chọn người làm tiếp sau Daily, cập nhật kế hoạch |
-| Stakeholder quan trọng vắng Review | Mất một góc nhìn phản hồi | Mời đúng người, chia sẻ bằng chứng phù hợp, thu phản hồi bổ sung; không mặc định hủy Review |
-| Sprint không có nhiều hạng mục Done | Review biến thành “không có gì” hoặc che trạng thái | Kiểm tra Increment thực sự có, minh bạch điều chưa xong, rủi ro và tiến triển mục tiêu |
-| Có lỗi production nghiêm trọng | Người dùng bị ảnh hưởng nếu nhóm chờ đến cuối Sprint | Kích hoạt ứng phó sự cố, minh bạch tác động, điều chỉnh công việc với PO và Developers |
-| Một thành viên nghỉ phép | Nhóm chờ người để quyết định hoặc thay lịch vô hạn | Chuẩn bị dự phòng, chia sẻ kiến thức, điều chỉnh năng lực; giữ nhịp khả thi |
-| Nhóm làm ở nhiều múi giờ | Người dự bị ép tham gia ngoài giờ hợp lý | Chọn giờ chung công bằng, dùng tài liệu và trao đổi bất đồng bộ hỗ trợ |
-| Ngày nghỉ lễ rơi vào lịch Review | Phải chọn giữa bỏ phản hồi và họp lúc nghỉ | Thiết kế lịch Sprint nhất quán có xét lịch nghỉ, thông báo điều chỉnh từ sớm |
-| Sprint Goal bị lỗi thời do thay đổi căn bản | Tiếp tục làm việc không còn giá trị | Product Owner xem xét thẩm quyền hủy Sprint nếu Sprint Goal obsolete |
-| Retro lặp lại vấn đề cũ nhưng không có cải tiến | Sự kiện thành nơi than phiền | Chọn một thử nghiệm nhỏ, người phối hợp và mốc kiểm chứng |
+| Planning hits timebox with backlog still vague | Unclear commitments, weak Sprint Goal | Lock Sprint Goal and feasible slice, log questions; continue timely refinement |
+| Daily Scrum runs 45 min debugging | Wastes everyone's time; becomes tech huddle | State blocker, assign post-Daily subgroup, update plan |
+| Key stakeholder misses Review | Misses crucial feedback perspective | Invite right people, share evidence, collect supplemental input; do not auto-cancel Review |
+| Sprint has few Done items | Review dismissed as "nothing to show" or status hidden | Inspect actual Increments, stay transparent on gaps, risks, and goal progress |
+| Critical production defect hits | Users suffer if team waits until Sprint end | Trigger incident response, show impact openly, adapt work with PO and Developers |
+| A team member goes on leave | Team stalls waiting for one person or shifts schedule endlessly | Prepare backup, share knowledge, adjust capacity; keep steady cadence |
+| Multi-time-zone team | Some forced into unreasonable off-hours | Pick fair shared slot; supplement with async context |
+| Holiday lands on Review day | Forced choice between skipping feedback or working holiday | Plan consistent calendar mindful of holidays; communicate shifts early |
+| Sprint Goal becomes obsolete due to fundamental change | Team keeps building valueless work | Product Owner weighs cancellation authority if Sprint Goal is obsolete |
+| Retro repeats same issue with zero improvement | Event degrades into venting | Pick one tiny experiment, owners, and check-in point |
 
-### 12.1. Khi có sự cố production
+### 12.1. When a Production Incident Occurs
 
-Đừng để lịch Daily Scrum hay Sprint Review ngăn phản ứng kịp thời với sự cố gây hại. Nhóm cần bảo vệ người dùng, thực hiện quy trình ứng phó theo mức độ nghiêm trọng, ghi nhận công việc phát sinh và cùng Product Owner xem ảnh hưởng lên Sprint Goal.
+Never let Daily Scrum or Sprint Review schedules delay protecting users from harmful failures. Trigger incident response by severity, log emergent work, and assess Sprint Goal impact with the Product Owner.
 
-Sau khi hệ thống ổn định, nhóm có thể mang bằng chứng sự cố vào Review (tác động lên sản phẩm) và Retrospective (cách phối hợp, kiểm thử, vận hành). Hai sự kiện có mục đích khác nhau; tránh biến Review thành phiên truy lỗi cá nhân hoặc Retro thành buổi chỉ tính doanh thu.
+Once stable, bring incident evidence into Review (product impact) and Retrospective (coordination, testing, operations). Keep the two purposes distinct; avoid turning Review into blaming individuals or Retro into purely financial reviews.
 
-### 12.2. Nếu Sprint Goal không còn đạt được
+### 12.2. If the Sprint Goal Looks Unachievable
 
-Có sự khác biệt giữa **Sprint Goal bị thách thức** và **Sprint Goal trở nên lỗi thời**:
+Distinguish between a **challenged Sprint Goal** and an **obsolete Sprint Goal**:
 
-- Nếu mục tiêu vẫn có giá trị nhưng một story bị chặn, Scrum Team xem cách điều chỉnh phạm vi và kế hoạch.
-- Nếu bối cảnh sản phẩm thay đổi khiến mục tiêu không còn ý nghĩa, Product Owner có thể xem xét hủy Sprint.
+- If the goal stays valuable yet one story is blocked, the Scrum Team adapts scope and plans.
+- If product context shifts so the goal no longer makes sense, the Product Owner can consider cancelling the Sprint.
 
-Không nên hủy Sprint chỉ để “bắt đầu lại cho đẹp velocity”, cũng không nên kéo dài Sprint đến khi kế hoạch hoàn tất. Những cách làm đó che mất thông tin về thực tế.
+Never cancel a Sprint just to "reset velocity cleanly," nor extend a Sprint until the original plan finishes. Both hide real information.
 
-### 12.3. Khi nhóm phân tán, làm việc bất đồng bộ
+### 12.3. Distributed Teams Working Asynchronously
 
-Công cụ chat và bảng công việc có thể hỗ trợ chuẩn bị thông tin trước sự kiện, ghi quyết định sau sự kiện và giảm thời gian kể lại bối cảnh. Tuy nhiên, nếu nhóm bỏ hoàn toàn Daily Scrum trực tiếp và chỉ gửi báo cáo bất đồng bộ, cần nhìn nhận rằng thực hành đó **không còn tuân thủ nguyên dạng sự kiện 15 phút mỗi ngày làm việc theo Scrum Guide**. Không nên trình bày như thể Scrum yêu cầu thay Daily bằng cập nhật chat.
+Chat and boards help prepare context before events, log decisions afterward, and cut status reading. However, if a team drops live Daily Scrums entirely for async chat posts, acknowledge that practice **no longer follows the 15-minute daily event in the Scrum Guide**. Never claim Scrum recommends replacing Daily Scrums with chat updates.
 
-Nhóm có thể tìm một khung họp ngắn ổn định và sử dụng phương thức bất đồng bộ cho các trao đổi chi tiết. Nếu tổ chức cần một mô hình khác vì múi giờ, có thể cân nhắc phối hợp Agile phù hợp thay vì gọi mọi thói quen bất đồng bộ là Scrum chuẩn.
+Teams can hold a crisp synchronous slot alongside async detail sharing. If time zones genuinely prohibit daily live calls, adopt an explicit fitting Agile coordination model rather than labeling every async habit standard Scrum.
 
-## 13. Minh bạch trong sự kiện: nói về bằng chứng, không chỉ cảm giác
+## 13. Transparency in Events: Speaking from Evidence, Not Feelings Alone
 
-### 13.1. Mỗi sự kiện cần dữ liệu đúng mục đích
+### 13.1. Each Event Needs Purpose-Fit Data
 
-| Sự kiện | Thông tin nên xem | Điều nên tránh |
+| Event | Information to inspect | What to avoid |
 | --- | --- | --- |
-| Planning | Product Goal, các PBIs được làm rõ, năng lực, phụ thuộc, DoD | Chọn hạng mục chỉ để đạt tổng story points đẹp |
-| Daily Scrum | Sprint Goal, Sprint Backlog hiện tại, hạng mục bị chặn, khả năng hoàn tất | Báo cáo cá nhân dài hoặc đọc lại toàn bộ bảng |
-| Review | Increment đạt DoD, phản hồi người dùng, thay đổi bối cảnh, Product Backlog | Demo thành tích không có trao đổi hoặc hứa giao mọi hạng mục |
-| Retrospective | Điều đã xảy ra, chất lượng, thời gian chờ, cộng tác, các cải tiến trước | Quy lỗi cá nhân, liệt kê quá nhiều hành động không theo dõi |
-| Nhịp Sprint | Sản phẩm tăng dần, chu kỳ phản hồi, chất lượng và giá trị | Đo thành công bằng số giờ họp hoặc số points một cách độc lập |
+| Planning | Product Goal, refined PBIs, capacity, dependencies, DoD | Picking items just to hit a neat story-point total |
+| Daily Scrum | Sprint Goal, active Sprint Backlog, blockers, completion outlook | Long solo reports or reading the entire board |
+| Review | DoD-compliant Increments, user feedback, context shifts, Product Backlog | Victory-lap demos with zero dialogue or promising everything requested |
+| Retrospective | What happened, quality, wait times, collaboration, prior experiments | Personal blame, unowned laundry lists of action items |
+| Sprint cadence | Incremental product, feedback speed, quality, and value | Measuring success by meeting hours or raw points alone |
 
-### 13.2. Đầu ra, outcome và tác động là những câu hỏi khác nhau
+### 13.2. Output, Outcome, and Impact Are Different Questions
 
-**Output:** nhóm đã tạo được phần mềm nào, chức năng nào đã đạt DoD?
+**Output:** what software did the team build, and which capabilities met the DoD?
 
-**Outcome:** hành vi hoặc trải nghiệm của người dùng thay đổi ra sao khi chức năng đó được sử dụng?
+**Outcome:** how did user behavior or experience change when using it?
 
-**Impact:** sản phẩm tạo tác động rộng hơn thế nào cho tổ chức và người liên quan?
+**Impact:** what broader effect did the product create for the organization and stakeholders?
 
-Ví dụ, hoàn tất giao diện hiển thị trạng thái là output; học viên ít phải hỏi “tôi đã có chỗ chưa?” là outcome; công điều phối được giảm bền vững có thể là impact. Một Sprint Review có ích có thể xem cả ba nếu có dữ liệu, nhưng không nên giả định output luôn kéo theo outcome tích cực.
+For example, shipping a status screen is output; fewer learners asking "am I confirmed?" is outcome; sustainably lower coordinator workload can be impact. A useful Sprint Review inspects all three when data exists, without assuming output automatically yields positive outcomes.
 
-### 13.3. Các tín hiệu để đánh giá nhịp sự kiện
+### 13.3. Signals for Evaluating Event Cadence
 
-Không có KPI chính thức bắt buộc cho “chất lượng họp Scrum”. Nhóm có thể chọn vài tín hiệu phù hợp:
+Scrum defines no official KPI for "meeting quality." Teams can watch a few practical signals:
 
-- **Mức rõ của Sprint Goal:** thành viên có giải thích giống nhau giá trị Sprint không?
-- **Tốc độ nhận diện cản trở:** có tình huống nào chờ nhiều ngày dù Daily Scrum diễn ra đều?
-- **Tuổi hạng mục đang làm (work item age):** việc nào đang kéo dài bất thường?
-- **Cycle time và throughput:** dòng công việc có trở nên dễ dự báo hơn không?
-- **Tỷ lệ Increment đạt DoD khi được xem xét:** điều gì thường khiến công việc bị dồn về cuối?
-- **Phản hồi Product Goal:** stakeholder có đưa ra quyết định thay đổi backlog nhờ Review không?
-- **Cải tiến Retro được kiểm chứng:** nhóm đã thử và đánh giá thay đổi nào ở vòng sau?
-- **Chất lượng và độ ổn định:** lỗi nghiêm trọng, sự cố và phải làm lại có tăng không?
-- **Bền vững:** lịch sự kiện có tạo áp lực ngoài giờ hoặc khiến thành viên thiếu thời gian tập trung không?
+- **Sprint Goal clarity:** do members explain the Sprint's value the same way?
+- **Blocker detection speed:** do issues sit for days despite daily meetings?
+- **Work item age:** which active items have aged abnormally?
+- **Cycle time and throughput:** is workflow becoming steadier and more predictable?
+- **DoD completion rate at inspection:** what keeps pushing work to the end?
+- **Product Goal feedback:** do stakeholders prompt informed backlog shifts in Review?
+- **Verified Retro improvements:** what changes did the team actually test and evaluate next cycle?
+- **Quality and stability:** are severe bugs, incidents, and rework climbing?
+- **Sustainability:** does the event calendar cause overtime or crowd out deep focus time?
 
-Những tín hiệu này để **học và điều chỉnh hệ thống làm việc**, không phải chấm điểm cá nhân hoặc thưởng phạt Scrum Master dựa vào số biên bản đã tạo.
+These signals exist to **learn and tune the work system**, never to grade individuals or reward Scrum Masters by meeting-minute volume.
 
-## 14. Tình huống xuyên suốt: nhịp hai tuần của nhóm đặt workshop
+## 14. End-to-End Case: Two-Week Cadence of a Workshop Booking Team
 
-### 14.1. Bối cảnh
+### 14.1. Context
 
-Một Scrum Team phát triển hệ thống đăng ký workshop. Product Goal là giúp học viên tự chọn buổi còn chỗ, gửi đăng ký và hiểu rõ trạng thái; điều phối viên kiểm soát số chỗ chính xác.
+A Scrum Team builds a workshop registration system. The Product Goal is helping learners pick open sessions, submit registrations, and understand status clearly while coordinators maintain accurate headcounts.
 
-Nhóm chọn Sprint hai tuần. Product Owner làm rõ giá trị và các PBIs; Developers lập kế hoạch thực hiện; Scrum Master hỗ trợ hiệu quả Scrum. Một số học viên và điều phối viên đồng ý tham gia dùng thử trong phạm vi phù hợp.
+The team picks a two-week Sprint. Product Owner clarifies value and PBIs; Developers plan execution; Scrum Master supports Scrum effectiveness. Several learners and coordinators agree to pilot within safe bounds.
 
-### 14.2. Sprint Planning: chọn mục tiêu nhỏ có thể thử
+### 14.2. Sprint Planning: Picking a Small Testable Goal
 
-Trong Planning, nhóm thống nhất Sprint Goal:
+In Planning, the team agrees on the Sprint Goal:
 
-> “Học viên trong đợt thử có thể gửi yêu cầu đăng ký và biết yêu cầu đang chờ hay đã được xác nhận, không phải nhắn hỏi ngay sau khi gửi.”
+> "Pilot learners can submit a registration request and see whether it is pending or confirmed without messaging organizers right after."
 
-Developers chọn các PBIs: luồng gửi yêu cầu, hiển thị trạng thái, tình huống buổi hết chỗ và kiểm thử an toàn dữ liệu. Product Owner xác nhận quy tắc nghiệp vụ còn mơ hồ về thời điểm xác nhận. Nhóm ghi rủi ro và trao đổi bổ sung với điều phối viên ngay trong Sprint.
+Developers select PBIs: submit flow, status display, full-session handling, and data-safety tests. The Product Owner notes remaining ambiguity around coordinator approval timing. The team logs the risk and schedules a follow-up with coordinators during the Sprint.
 
-Điểm quan trọng: **Planning kết thúc với mục tiêu và kế hoạch thực tế**, không cần tất cả câu hỏi tương lai đã được giải quyết.
+Key point: **Planning finishes with a clear goal and realistic plan**, without needing every future question solved upfront.
 
-### 14.3. Daily Scrum: phát hiện cản trở sớm
+### 14.3. Daily Scrum: Catching Impediments Early
 
-Ngày làm việc thứ tư, Developers phát hiện kiểm thử hai người cùng đăng ký suất cuối có nguy cơ vượt số chỗ. Trong Daily Scrum:
+On working day four, Developers see concurrency tests on two learners claiming the last seat risk overbooking. In Daily Scrum:
 
-- Nêu rủi ro ảnh hưởng Sprint Goal và DoD.
-- Hai Developers cùng xử lý tình huống đồng thời sau Daily.
-- Người khác tạm ngừng mở thêm story để hỗ trợ kiểm tra.
-- Product Owner được trao đổi để làm rõ quy tắc xác nhận đúng.
+- Surface risk to Sprint Goal and DoD.
+- Two Developers pair on concurrency handling right after Daily.
+- Another pauses pulling a new story to assist verification.
+- Product Owner is consulted to confirm exact seat-confirmation rules.
 
-Nhóm không mở cuộc họp status kéo dài. **Daily Scrum đưa ra quyết định phối hợp**, còn phân tích sâu diễn ra sau đó.
+No prolonged status call ensues. **Daily Scrum produces coordination decisions**; deep analysis follows right after.
 
-### 14.4. Bàn giao và thu phản hồi trong Sprint
+### 14.4. Delivering and Gathering Feedback Mid-Sprint
 
-Khi một lát cắt đáp ứng DoD, nhóm đưa nó vào môi trường dùng thử phù hợp trước cuối Sprint. Người học viên thử cho rằng “đã tiếp nhận” nghĩa là đã chắc chắn giữ chỗ, dù thực tế điều phối viên vẫn phải duyệt.
+Once a slice meets the DoD, the team places it into a suitable pilot environment before Sprint end. Pilot learners assume "received" already guarantees a seat, even though coordinators must still approve.
 
-Nhóm ghi phản hồi, hỏi cách diễn đạt nào người dùng hiểu và kiểm tra mức rủi ro, nhưng không tự tuyên bố đã đạt Product Goal chỉ vì chức năng chạy được.
+The team records the feedback, asks what wording makes sense, and checks risk levels, without claiming the Product Goal is met simply because the flow runs.
 
-### 14.5. Sprint Review: thay đổi góc nhìn về ưu tiên
+### 14.5. Sprint Review: Shifting Perspective on Priorities
 
-Trong Review, nhóm cùng stakeholder xem một Increment đạt DoD và kết quả dùng thử giả định:
+At Review, the team and stakeholders inspect the DoD-compliant Increment alongside hypothetical pilot data:
 
-| Tín hiệu trong đợt thử | Kết quả minh họa |
+| Pilot signal | Illustrative result |
 | --- | ---: |
-| Học viên gửi yêu cầu thành công | 13/15 |
-| Học viên hiểu đúng “chờ xác nhận” | 8/15 |
-| Người phải hỏi lại ban tổ chức | 5/15 |
-| Tình huống đồng thời còn chưa kiểm chứng đủ | 1 |
+| Learners submitted request successfully | 13/15 |
+| Learners accurately understood "pending confirmation" | 8/15 |
+| Learners had to message organizers to ask | 5/15 |
+| Concurrency scenario still needing deeper verification | 1 |
 
-Nhóm thảo luận: phần gửi yêu cầu có dấu hiệu hoạt động nhưng **trạng thái chưa đủ rõ** và một trường hợp rủi ro chưa được xác minh. Product Owner cân nhắc đưa việc cải thiện thông báo và kiểm thử đồng thời lên trước báo cáo quản trị nâng cao.
+Discussion reveals request submission seems functional yet **status clarity falls short** and one risk scenario remains under-verified. The Product Owner weighs moving status wording and concurrency tests ahead of advanced admin reporting.
 
-**Dữ liệu hoàn toàn giả định** để luyện phân tích; 13/15 không thể chứng minh toàn bộ người dùng sẽ hoàn tất với tỷ lệ tương tự.
+**These figures are completely hypothetical** for analytical practice; 13/15 cannot prove how all future users will behave.
 
-### 14.6. Sprint Retrospective: chọn một cải tiến thực hiện được
+### 14.6. Sprint Retrospective: Picking One Actionable Improvement
 
-Nhóm thấy tình huống đồng thời được phát hiện quá muộn vì ban đầu chỉ thử trường hợp một người gửi yêu cầu. Họ chọn cải tiến:
+The team sees concurrency issues surfaced late because early checks only tested single-user requests. They choose an improvement:
 
-> “Sprint tới, với mọi PBI ảnh hưởng số chỗ, Developers và Product Owner sẽ cùng kiểm tra ít nhất một tình huống đồng thời hoặc trường hợp biên quan trọng trước khi bắt đầu triển khai. Đến Retro sau, nhóm kiểm tra có giảm số lần phải dừng story vì thiếu ví dụ nghiệp vụ hay không.”
+> "Next Sprint, for any PBI touching seat counts, Developers and the Product Owner will verify at least one concurrency or key edge case before starting implementation. By next Retro, check whether story pauses from missing business examples dropped."
 
-Hành động có người phối hợp và mốc xem lại. Nó không biến Retro thành bảng thành tích; nó tạo **một thử nghiệm cải tiến**.
+The action has collaborators and a check-in point. It avoids turning Retro into a scorecard and launches **a real improvement experiment**.
 
-### 14.7. Sprint mới: giữ nhịp, thay đổi quyết định
+### 14.7. New Sprint: Stable Cadence, Adaptive Decisions
 
-Sprint mới bắt đầu ngay khi Sprint trước kết thúc. Product Backlog đã được điều chỉnh từ Review; Developers dùng thông tin mới khi chọn mục tiêu và lập kế hoạch. Nhịp được giữ ổn định trong khi **thứ tự và cách làm thay đổi theo bằng chứng**.
+The new Sprint starts right as the old ends. The Product Backlog reflects Review learnings; Developers bring new insight into selecting goals and plans. Cadence stays steady while **priorities and methods adapt to evidence**.
 
-Đó là giá trị của timebox và cadence: nhóm không trì hoãn kiểm tra vô thời hạn nhưng cũng không coi kế hoạch ban đầu là bất biến.
+That is the payoff of timeboxes and cadence: never postponing inspection endlessly, yet never treating initial plans as frozen.
 
-## 15. Các sai lầm thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Vì sao gây hại | Cách điều chỉnh |
+| Mistake | Why it harms | How to adjust |
 | --- | --- | --- |
-| Daily Scrum kéo dài thành một giờ báo cáo | Mất tập trung, không còn thời gian cho phối hợp chuyên sâu | Giữ 15 phút, nói về Sprint Goal, tách điều tra chi tiết sau |
-| Luôn dùng hết thời lượng tối đa của sự kiện | Thêm cuộc thảo luận khi mục đích đã đạt | Kết thúc khi đã đạt mục đích, không cần dùng hết timebox |
-| Planning chỉ để cộng story points | Không tạo định hướng giá trị, nhận việc thiếu căn cứ | Bắt đầu bằng Why, làm rõ What và How, thống nhất Sprint Goal |
-| Review chỉ demo màn hình cho cấp quản lý | Không thu phản hồi có ích để điều chỉnh backlog | Mời stakeholder trao đổi về Increment, Product Goal và bối cảnh |
-| Hủy Review vì ít story Done | Che trạng thái và mất cơ hội kiểm tra | Minh bạch phần đạt DoD, vấn đề và quyết định tiếp theo |
-| Retro chỉ “điểm danh lỗi của người làm” | Mất an toàn tâm lý, lặp vấn đề | Phân tích hệ thống và chọn cải tiến có thể kiểm chứng |
-| Bỏ Retro vì Sprint không thành công | Mất cơ hội học đúng lúc cần | Giữ sự kiện, ưu tiên vấn đề có tác động lớn |
-| Dời thời điểm Daily mỗi ngày | Tăng chi phí sắp lịch, khó tạo thói quen | Chọn cùng giờ và nơi phù hợp mỗi ngày làm việc |
-| Kéo dài Sprint để hoàn tất mọi việc | Mất nhịp cố định, che khả năng giao thực tế | Kết thúc đúng độ dài, minh bạch trạng thái chưa đạt DoD |
-| Dùng Sprint Review như cửa phê duyệt phát hành | Phản hồi bị chậm không cần thiết | Phát hành Increment đạt DoD khi đủ điều kiện; Review vẫn kiểm tra và thích ứng |
-| Xem refinement là sự kiện Scrum bắt buộc có timebox chính thức | Gắn sai quy định, thêm nghi thức hình thức | Coi refinement là hoạt động liên tục; tổ chức khi giúp PBIs rõ hơn |
-| Đánh đổi kiểm thử để kịp kết thúc Sprint | Sản phẩm thiếu tin cậy, giá trị không bền | Giữ DoD, điều chỉnh phạm vi và báo trung thực |
-| Chọn thời gian họp bất lợi cho người ở xa | Cộng tác khó bền vững | Thiết kế giờ giao nhau công bằng và tài liệu bổ trợ |
-| Giữ lịch họp nhưng không có dữ liệu hoặc quyết định | Scrum thành nghi lễ, không có học hỏi | Xác định mục đích, đầu vào và hành động sau từng sự kiện |
-| Chỉ đo số giờ họp ít đi | Có thể giảm họp nhưng tăng chờ và làm lại | Cân bằng thời gian điều phối với flow, quality và outcome |
+| Daily Scrum stretches into an hour of reporting | Loses focus, steals time from real pairing | Keep 15 min, focus on Sprint Goal, move deep debugging after |
+| Always filling the maximum event timebox | Creates filler talk once purpose is met | End when purpose is achieved; never pad to the cap |
+| Planning just adds up story points | Lacks value direction, pulls ungrounded scope | Start with Why, clarify What and How, lock Sprint Goal |
+| Review only demos screens to managers | Misses real user feedback to adapt backlog | Invite stakeholders to examine Increment, Product Goal, and context |
+| Cancelling Review because few stories reached Done | Hides status and loses inspection opportunity | Share DoD outcomes candidly, plus issues and next decisions |
+| Retro only lists "who messed up" | Kills safety; problems repeat | Inspect the work system and choose a verifiable experiment |
+| Skipping Retro because a Sprint went badly | Loses learning right when needed most | Hold the event; tackle the highest-impact problem |
+| Moving Daily Scrum time every day | Adds scheduling friction; breaks habit | Keep consistent working-day time and space |
+| Extending Sprints to finish everything | Breaks fixed cadence; masks true delivery rate | End on timebox; keep unfinished work transparent per DoD |
+| Using Sprint Review as a release gate | Delays feedback needlessly | Release DoD-compliant Increments when ready; Review still inspects and adapts |
+| Treating refinement as a mandatory timeboxed 6th event | Misstates Scrum rules; adds ceremony | Treat refinement as ongoing; meet when it clarifies PBIs |
+| Cutting testing to hit Sprint end date | Produces unreliable software and brittle value | Protect DoD, trim scope, and report honestly |
+| Picking meeting times harsh on remote members | Erodes sustainable collaboration | Pick fair overlap slots and share async context |
+| Holding meetings with zero data or decisions | Turns Scrum into empty ritual | Define purpose, inputs, and concrete actions per event |
+| Measuring only lower meeting hours | Can cut coordination while spiking wait times and rework | Balance event time against flow, quality, and outcomes |
 
-## 16. Bài thực hành: thiết kế nhịp Scrum và xử lý gián đoạn
+## 16. Practice Lab: Designing a Scrum Cadence and Handling Disruptions
 
-### 16.1. Bối cảnh
+### 16.1. Context
 
-Một Scrum Team sáu người chọn Sprint **hai tuần**, làm việc năm ngày mỗi tuần. Nhóm phát triển nền tảng đặt lịch. Product Goal là giúp người dùng tự gửi yêu cầu và kiểm tra trạng thái mà không phải liên hệ thủ công.
+A six-person Scrum Team uses **two-week** Sprints, working five days a week. They build a booking platform. The Product Goal is letting users submit requests and check status without manual support.
 
-Hiện tại:
-- Sprint Planning thường kéo dài sáu giờ.
-- Daily Scrum trung bình 35 phút vì mọi người đọc từng ticket.
-- Review bị dời sang đầu Sprint kế tiếp khi chưa xong demo.
-- Retrospective bị hủy ở những Sprint có nhiều lỗi.
-- Một số PBIs được đánh dấu Done dù kiểm thử tích hợp còn thất bại.
+Currently:
+- Sprint Planning routinely drags to six hours.
+- Daily Scrum averages 35 minutes because people read every ticket.
+- Review gets pushed into the start of the next Sprint if demos aren't ready.
+- Retrospective is cancelled after buggy Sprints.
+- Several PBIs get marked Done even while integration tests fail.
 
-### 16.2. Nhiệm vụ A – Nhận diện sai lệch (15 phút)
+### 16.2. Task A – Spot Deviations (15 min)
 
-Với từng thực hành trên, hãy phân loại:
-1. Vấn đề **timebox** hay **mục đích sự kiện**?
-2. Vấn đề **cadence** hay **định nghĩa hoàn tất**?
-3. Rủi ro gì đối với việc học từ phản hồi, chất lượng hoặc Sprint Goal?
-4. Điều nào là quy định của Scrum, điều nào chỉ là lựa chọn lịch nội bộ?
+For each current practice, classify:
+1. Is it a **timebox** issue or an **event purpose** issue?
+2. Is it a **cadence** issue or a **Definition of Done** issue?
+3. What risk does it pose to feedback learning, quality, or the Sprint Goal?
+4. What is a Scrum rule vs. an internal scheduling choice?
 
-Một nhóm trả lời tốt cần nhận ra:
-- Planning sáu giờ cho Sprint hai tuần có thể quá dài và cần kiểm tra mục đích/hiệu quả, nhưng Scrum Guide **không đặt công thức cứng hai tuần bằng bốn giờ**.
-- Daily 35 phút vi phạm timebox **15 phút**.
-- Review dời tùy tiện và Retro bị hủy làm mất nhịp kiểm tra–thích ứng.
-- Đánh dấu Done trước khi đáp ứng DoD là vấn đề chất lượng, không được hợp lý hóa bằng deadline.
+Strong answers note:
+- Six-hour Planning for two weeks likely signals poor preparation or facilitation, though the Scrum Guide **sets no rigid two-week = four-hour formula**.
+- 35-minute Daily violates the **15-minute** timebox.
+- Moving Review and cancelling Retro breaks the inspect–adapt cadence.
+- Marking Done before meeting DoD is a quality breach never excused by deadlines.
 
-### 16.3. Nhiệm vụ B – Lập lịch phù hợp (15 phút)
+### 16.3. Task B – Build a Proper Schedule (15 min)
 
-Thiết kế lịch Sprint hai tuần với:
-- Sprint Planning vào đầu Sprint, đủ thời gian để xác định Why–What–How.
-- Daily Scrum cố định 15 phút mỗi ngày làm việc.
-- Review có stakeholder trước Retrospective, trong Sprint.
-- Retrospective kết thúc Sprint, có thời gian chọn cải tiến cụ thể.
-- Thời gian cho refinement và phối hợp kỹ thuật khi cần, không biến chúng thành sự kiện chính thức thứ sáu.
+Design a two-week Sprint schedule with:
+- Sprint Planning opening the Sprint with enough room for Why–What–How.
+- Fixed 15-minute Daily Scrum every working day.
+- Review with stakeholders before Retrospective, inside the Sprint.
+- Retrospective concluding the Sprint with time for a concrete improvement.
+- Room for refinement and technical pairing as needed without making them a 6th official event.
 
-Ghi **ai cần tham gia**, mục đích, đầu vào và đầu ra mỗi sự kiện. Đưa ra lý do cho thời lượng đã chọn, không lấy số tối đa của Sprint một tháng làm lịch mặc định.
+Note **who attends**, purpose, inputs, and outputs for each event. Justify chosen durations instead of defaulting to one-month maximums.
 
-### 16.4. Nhiệm vụ C – Tính thời gian và điều chỉnh (10 phút)
+### 16.4. Task C – Time Math and Calibration (10 min)
 
-Nhóm thử kế hoạch:
-- Planning: 150 phút.
-- Daily Scrum: 10 lần × 15 phút.
-- Review: 90 phút.
-- Retrospective: 60 phút.
+A team tries this plan:
+- Planning: 150 min.
+- Daily Scrum: 10 × 15 min.
+- Review: 90 min.
+- Retrospective: 60 min.
 
-Hãy tính tổng **thời lượng các phiên theo lịch**, và giải thích vì sao con số đó không phải “tổng giờ công tất cả thành viên” cũng không phải toàn bộ thời gian cộng tác.
+Calculate total **scheduled session span**, and explain why that figure equals neither "total person-hours across everyone" nor total collaboration time.
 
-**Đáp án kiểm tra:** 150 + 150 + 90 + 60 = **450 phút = 7,5 giờ** các phiên sự kiện. Nếu muốn tính giờ công tham dự, phải tính **ai thực sự tham gia mỗi phiên**, vì Daily Scrum dành cho Developers và thành phần các sự kiện khác không giống nhau.
+**Check:** 150 + 150 + 90 + 60 = **450 minutes = 7.5 hours** of scheduled event time. Computing person-hours requires checking **who attends each session**, since Daily Scrum is for Developers and attendance varies across events.
 
-### 16.5. Nhiệm vụ D – Xử lý một sự cố giữa Sprint (15 phút)
+### 16.5. Task D – Handling a Mid-Sprint Incident (15 min)
 
-Ngày làm việc thứ sáu, hệ thống production gặp lỗi xác nhận hai người vào cùng một chỗ. Sự cố ảnh hưởng người dùng thật; Developers đang thực hiện story thông báo trạng thái.
+On working day six, production hits a bug confirming two people into one slot. Real users are affected; Developers are currently building a status notification story.
 
-Hãy mô tả:
-1. Nhóm cần làm gì **ngay lập tức**, không chờ đến Review?
-2. Daily Scrum dùng thế nào để nhìn thấy ảnh hưởng lên Sprint Goal?
-3. Product Owner và Developers trao đổi thay đổi phạm vi ra sao?
-4. Điều kiện nào chứng minh bản sửa đã an toàn, không làm giảm DoD?
-5. Trong Review, nhóm nên thảo luận **tác động sản phẩm** nào?
-6. Trong Retrospective, nhóm nên thảo luận **cải tiến cách làm việc** nào?
-7. Khi nào mới có lý do cân nhắc hủy Sprint?
+Describe:
+1. What must the team do **immediately**, without waiting for Review?
+2. How does Daily Scrum make the Sprint Goal impact visible?
+3. How do the Product Owner and Developers negotiate scope?
+4. What proves the fix is safe without weakening the DoD?
+5. In Review, what **product impacts** should be discussed?
+6. In Retrospective, what **ways-of-working improvements** belong on the table?
+7. When would cancelling the Sprint actually be justified?
 
-**Gợi ý:** bảo vệ người dùng và dữ liệu bằng quy trình ứng phó sự cố, minh bạch ảnh hưởng rồi điều chỉnh công việc. Chỉ cân nhắc hủy nếu Sprint Goal trở nên lỗi thời; không hủy chỉ để né báo cáo tiến độ xấu.
+**Hint:** Protect users and data through incident response, make impact transparent, and adapt work. Only weigh cancellation if the Sprint Goal became obsolete; never cancel just to dodge a bad progress report.
 
-### 16.6. Nhiệm vụ E – Chọn một thử nghiệm cải tiến (10 phút)
+### 16.6. Task E – Pick an Improvement Experiment (10 min)
 
-Giả sử nhóm phát hiện Daily dài vì mọi người nêu các vấn đề debug chi tiết. Chọn một thay đổi cho Sprint tiếp theo:
+Suppose Daily runs long due to live debugging. Choose a change for next Sprint:
 
-> “Trong Daily, nêu ảnh hưởng đến Sprint Goal và chốt ai giải quyết sau; không debug ngay trước cả nhóm. Cuối Sprint, kiểm tra thời lượng Daily, thời gian hạng mục chờ xử lý và số lần nhóm phải gọi họp đột xuất.”
+> "In Daily, state impact on the Sprint Goal and agree who debugs afterward; never debug before the whole group. At Sprint end, check Daily duration, blocked-item wait time, and ad-hoc meeting counts."
 
-Nêu:
-- Giả thuyết vì sao thay đổi này giúp.
-- Dữ liệu nào xác nhận hoặc bác bỏ.
-- Tác dụng phụ cần theo dõi (ví dụ các cản trở thật bị nói quá ngắn hoặc không được giải quyết sau Daily).
-- Ai quan sát và khi nào xem lại.
+State:
+- Hypothesis on why this helps.
+- Data confirming or disproving it.
+- Side effects to watch (e.g., real blockers glossed over or left unresolved after Daily).
+- Who observes and when it is reviewed.
 
-### 16.7. Thang tự đánh giá
+### 16.7. Self-Assessment Rubric
 
-| Tiêu chí | Chưa đạt | Đạt | Vững |
+| Criterion | Developing | Proficient | Strong |
 | --- | --- | --- | --- |
-| **Hiểu timebox** | Nhầm mức tối đa với thời lượng bắt buộc | Nêu đúng quy định Sprint và bốn sự kiện | Giải thích vì sao chọn timebox phù hợp và giới hạn của công thức |
-| **Thiết kế cadence** | Họp tùy hứng, bỏ Review/Retro | Có lịch nhất quán đúng trình tự | Có phương án cho nghỉ lễ, phân tán và sự cố |
-| **Mục đích sự kiện** | Mọi sự kiện đều báo status | Gắn Planning/Daily/Review/Retro với mục đích đúng | Tạo được quyết định thích ứng và liên kết artifacts |
-| **Bảo vệ chất lượng** | Đánh dấu Done khi còn lỗi quan trọng | Tôn trọng DoD, minh bạch việc chưa xong | Chủ động giảm rủi ro, chia lát cắt và kiểm chứng sớm |
-| **Cải tiến** | Chỉ đo số giờ họp | Chọn hành động Retro có mốc xem lại | Kết hợp flow, quality và outcome để đánh giá thay đổi |
+| **Timebox understanding** | Confuses upper cap with mandatory length | States Sprint and four-event rules accurately | Explains rationale for chosen timeboxes and formula limits |
+| **Cadence design** | Ad-hoc meetings; skips Review/Retro | Consistent cadence in proper order | Plans for holidays, distributed work, and incidents |
+| **Event purpose** | Every event reports status | Ties Planning/Daily/Review/Retro to true purpose | Produces adaptive decisions linking artifacts |
+| **Quality protection** | Marks Done with critical bugs open | Upholds DoD and transparency on unfinished work | Proactively reduces risk via thin slices and early verification |
+| **Improvement** | Only counts meeting hours | Selects Retro actions with review milestones | Combines flow, quality, and outcomes to evaluate changes |
 
-## 17. Mẫu sử dụng ngay cho Scrum Team
+## 17. Ready-to-Use Templates for Scrum Teams
 
-### 17.1. Thẻ tổ chức sự kiện
+### 17.1. Event Preparation Card
 
 ~~~text
-Sự kiện:
-Mục đích kiểm tra hoặc thích ứng:
-Timebox đã thống nhất:
-Thời điểm và địa điểm / liên kết họp:
-Ai cần tham gia:
-Thông tin cần chuẩn bị:
-Artifact hoặc mục tiêu liên quan:
-Quyết định / hành động cần tạo:
-Người cập nhật kết quả và nơi ghi:
-Điều kiện kết thúc khi đã đạt mục đích:
+Event:
+Inspection or adaptation purpose:
+Agreed timebox:
+Time and place / meeting link:
+Who needs to attend:
+Information to prepare:
+Related artifact or goal:
+Decisions / actions needed:
+Note-taker and where recorded:
+Early-finish condition once purpose is achieved:
 ~~~
 
-### 17.2. Mẫu ghi kết quả Daily Scrum
+### 17.2. Daily Scrum Outcome Notes
 
 ~~~text
 Sprint Goal:
-Tiến triển đáng chú ý:
-Hạng mục bị chặn / rủi ro cho mục tiêu:
-Điều chỉnh ưu tiên hoặc kế hoạch hôm nay:
-Ai sẽ trao đổi sâu sau Daily:
-Mốc xác nhận kết quả:
-Cần làm rõ với Product Owner?
+Notable progress:
+Blocked items / threats to goal:
+Today's priority or plan adjustments:
+Who pairs on deep dives after Daily:
+Check-in point for confirmation:
+Clarification needed with Product Owner?
 ~~~
 
-Không cần bắt mọi người điền mẫu hàng ngày nếu bảng và trao đổi đã đủ minh bạch. Mẫu chỉ hỗ trợ khi nhóm thường quên quyết định sau Daily.
+No need to fill out forms daily when boards and conversation already keep things clear. Use templates only when teams keep forgetting post-Daily decisions.
 
-### 17.3. Mẫu quyết định sau Sprint Review
+### 17.3. Post-Sprint Review Decision Record
 
 ~~~text
-Product Goal và Sprint Goal:
-Increment đã đạt DoD:
-Điều chưa đạt DoD và lý do:
-Bằng chứng từ người dùng / stakeholder:
-Bối cảnh sản phẩm đã thay đổi:
-Giả thuyết được xác nhận hoặc bác bỏ:
-Product Backlog cần thêm / bỏ / sắp lại:
-Điều cần kiểm tra tiếp:
-Người liên quan và mốc xem lại:
+Product Goal and Sprint Goal:
+Increments meeting DoD:
+Not meeting DoD and why:
+Evidence from users / stakeholders:
+Product context changes:
+Hypotheses confirmed or disproven:
+Product Backlog additions / removals / reorders:
+What to test next:
+Owners and review checkpoint:
 ~~~
 
-### 17.4. Mẫu thử nghiệm cải tiến từ Retrospective
+### 17.4. Retrospective Improvement Experiment Card
 
 ~~~text
-Vấn đề quan sát có bằng chứng:
-Tác động đến chất lượng / hiệu quả / bền vững:
-Giả thuyết nguyên nhân:
-Thay đổi nhỏ sẽ thử:
-Ai cùng thực hiện:
-Thời điểm áp dụng:
-Chỉ số hoặc quan sát để kiểm tra:
-Tác dụng phụ cần theo dõi:
-Ngày kiểm tra lại:
-Quyết định: giữ / điều chỉnh / ngừng thử:
+Observed problem with evidence:
+Impact on quality / effectiveness / sustainability:
+Cause hypothesis:
+Small change to test:
+Collaborators:
+Start date:
+Signals or observations to check:
+Side effects to monitor:
+Review date:
+Decision: keep / tune / stop trial:
 ~~~
 
-## 18. Checklist tổ chức sự kiện đúng mục đích và nhịp
+## 18. Checklist for Purposeful and Consistent Events
 
-**Thiết kế nhịp:**
+**Cadence design:**
 
-- [ ] Sprint có độ dài cố định một tháng hoặc ngắn hơn và Sprint mới bắt đầu ngay sau Sprint trước.
-- [ ] Các sự kiện Scrum còn lại được tổ chức trong Sprint theo đúng vai trò.
-- [ ] Sprint Planning bắt đầu Sprint và làm rõ Why–What–How.
-- [ ] Daily Scrum diễn ra 15 phút mỗi ngày làm việc, có cùng thời điểm và địa điểm phù hợp.
-- [ ] Sprint Review diễn ra trước Retrospective và có cơ hội nhận phản hồi từ stakeholder.
-- [ ] Sprint Retrospective kết thúc Sprint với một cải tiến có thể thực hiện.
-- [ ] Thời lượng Planning/Review/Retro được chọn phù hợp Sprint, không mặc định dùng hết mức tối đa một tháng.
-- [ ] Refinement được tổ chức khi giúp PBIs rõ hơn, không bị coi là sự kiện Scrum bắt buộc thứ sáu.
+- [ ] Sprint has fixed length of one month or less, and each new Sprint starts immediately after the previous.
+- [ ] Inner Scrum events run inside the Sprint according to their roles.
+- [ ] Sprint Planning opens the Sprint and clarifies Why–What–How.
+- [ ] Daily Scrum runs 15 minutes every working day at a consistent time and place.
+- [ ] Sprint Review precedes Retrospective and gathers stakeholder feedback.
+- [ ] Sprint Retrospective concludes the Sprint with an actionable improvement.
+- [ ] Planning/Review/Retro durations fit the Sprint rather than blindly filling one-month caps.
+- [ ] Refinement happens whenever it clarifies PBIs, without being treated as a mandatory 6th Scrum event.
 
-**Bảo đảm mục đích và trách nhiệm:**
+**Purpose and accountability:**
 
-- [ ] Sprint Planning tạo Sprint Goal và kế hoạch có thể thích ứng.
-- [ ] Daily Scrum tập trung tiến triển Sprint Goal, không biến thành báo cáo cho quản lý.
-- [ ] Những vấn đề dài được giải quyết sau Daily với đúng người liên quan.
-- [ ] Sprint Review kiểm tra Increment, Product Goal và dữ liệu phản hồi, không chỉ demo.
-- [ ] Sprint Retrospective xem cách làm việc, chất lượng và hiệu quả, không quy lỗi cá nhân.
-- [ ] Developers lập kế hoạch thực hiện; Product Owner giúp làm rõ giá trị và ưu tiên; Scrum Master hỗ trợ Scrum hiệu quả.
-- [ ] Các hạng mục chưa đạt DoD không bị báo cáo như Increment hoàn tất.
-- [ ] Review không trở thành cổng bắt buộc trước khi phát hành Increment đã sẵn sàng.
+- [ ] Sprint Planning produces a Sprint Goal and adaptable plan.
+- [ ] Daily Scrum focuses on Sprint Goal progress, not status reports to management.
+- [ ] Lengthy technical topics move after Daily with the right participants.
+- [ ] Sprint Review inspects Increments, Product Goal, and feedback — not just a demo.
+- [ ] Sprint Retrospective inspects ways of working, quality, and effectiveness — without personal blame.
+- [ ] Developers plan execution; Product Owner clarifies value and ordering; Scrum Master supports Scrum effectiveness.
+- [ ] Items failing the DoD are never reported as finished Increments.
+- [ ] Review does not act as a mandatory gate delaying ready Increments from releasing.
 
-**Thích ứng và học hỏi:**
+**Adaptation and learning:**
 
-- [ ] Việc khẩn được ứng phó theo mức nghiêm trọng thay vì chờ lịch họp định kỳ.
-- [ ] Những thay đổi phạm vi được trao đổi minh bạch, bảo vệ Sprint Goal và chất lượng.
-- [ ] Nhóm biết khi nào Sprint Goal còn khó đạt và khi nào thật sự đã trở nên lỗi thời.
-- [ ] Có cách chuẩn bị cho nghỉ phép, ngày lễ hoặc múi giờ khác nhau mà không phá nhịp thường xuyên.
-- [ ] Phản hồi từ Review được liên kết với thay đổi Product Backlog khi phù hợp.
-- [ ] Hành động Retro có người phối hợp và mốc kiểm tra tác động ở Sprint tiếp theo.
-- [ ] Nhóm đánh giá hiệu quả sự kiện qua **khả năng ra quyết định, dòng công việc, chất lượng và giá trị người dùng**, không chỉ qua số giờ họp.
+- [ ] Urgent incidents receive immediate response by severity rather than waiting for regular meetings.
+- [ ] Scope changes are negotiated transparently, protecting the Sprint Goal and quality.
+- [ ] The team distinguishes a tough Sprint Goal from a genuinely obsolete one.
+- [ ] Leave, holidays, and time zones are planned for without breaking regular cadence.
+- [ ] Review feedback translates into Product Backlog updates where warranted.
+- [ ] Retro actions carry owners and check-in points in the next Sprint.
+- [ ] Event effectiveness is judged by **decision quality, workflow, quality, and user value**, not meeting hours alone.
 
-**Kết luận:** Giới hạn thời gian giúp Scrum Team tập trung, còn nhịp sự kiện nhất quán tạo cơ hội thường xuyên để **minh bạch, kiểm tra và thích ứng**. Khi Planning trả lời được vì sao Sprint có giá trị, Daily hỗ trợ Developers điều chỉnh kế hoạch, Review giúp học từ Increment và stakeholder, Retrospective thúc đẩy cải tiến thực tế, nhóm không chỉ “họp đúng lịch” mà còn tiến gần Product Goal bằng phần mềm chất lượng, phản hồi sớm và khả năng giao hàng bền vững.
+**Conclusion:** Timeboxes keep the Scrum Team focused, while a consistent event cadence creates regular chances for **transparency, inspection, and adaptation**. When Planning clarifies why the Sprint matters, Daily helps Developers adapt the plan, Review fuels learning from Increments and stakeholders, and Retrospective drives practical improvement, the team does far more than "meet on schedule" — it advances toward the Product Goal with quality software, early feedback, and sustainable delivery.

@@ -1,27 +1,27 @@
-# Gradle: mô hình tác vụ, plugin và DSL cấu hình
+# Gradle: Task Model, Plugins, and Configuration DSL
 
-Gradle tổ chức quá trình build quanh **task** (tác vụ), **plugin** và **build script**. Task biểu diễn một đơn vị công việc như biên dịch mã nguồn, chạy kiểm thử, đóng gói JAR hoặc tạo tài liệu. Plugin bổ sung các khả năng build có quy ước, chẳng hạn Java Library, Application hoặc Maven Publish. DSL Groovy và Kotlin cho phép khai báo project, dependency, plugin, task và các quy tắc cấu hình bằng mã dễ đọc.
+Gradle organizes the build process around **tasks**, **plugins**, and **build scripts**. A task represents a unit of work such as compiling source code, running tests, packaging a JAR, or generating documentation. Plugins add convention-based build capabilities, such as Java Library, Application, or Maven Publish. The Groovy and Kotlin DSLs let you declare projects, dependencies, plugins, tasks, and configuration rules in readable code.
 
-Muốn làm việc hiệu quả với Gradle, cần hiểu ba giai đoạn chính: khởi tạo build, cấu hình project/task và thực thi task graph. Một task có thể được đăng ký, cấu hình và thực thi ở những thời điểm khác nhau. Việc đăng ký task theo cách lazy, khai báo đúng quan hệ phụ thuộc và dùng Provider API giúp build nhanh hơn, dễ bảo trì và tương thích với Configuration Cache.
+To work effectively with Gradle, you need to understand three main phases: build initialization, project/task configuration, and task graph execution. A task can be registered, configured, and executed at different times. Registering tasks lazily, declaring accurate dependency relationships, and using the Provider API make builds faster, easier to maintain, and compatible with the Configuration Cache.
 
-Bài này giải thích mô hình tác vụ của Gradle, cách plugin mở rộng build, sự khác nhau giữa Groovy DSL và Kotlin DSL, và cách kết hợp chúng để xây dựng cấu hình rõ ràng.
+This lesson explains Gradle's task model, how plugins extend builds, the differences between Groovy DSL and Kotlin DSL, and how to combine them to create clean configurations.
 
-## 1. Gradle build gồm những thành phần nào?
+## 1. What components make up a Gradle build?
 
-Một dự án Gradle thường có các thành phần:
+A Gradle project typically consists of:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Gradle Wrapper | Cố định phiên bản Gradle mà dự án sử dụng |
-| Settings script | Khai báo tên build, project con, plugin repository và một số quy tắc ở cấp build |
-| Build script | Cấu hình một project: plugin, dependency, task và các thuộc tính |
-| Project | Một đơn vị trong build, có thể là root project hoặc subproject |
-| Plugin | Bổ sung task, extension, configuration và quy ước |
-| Task | Một đơn vị công việc có thể được đưa vào task graph |
-| Dependency configuration | Nhóm dependency theo mục đích như compile, runtime hoặc test |
-| Extension | Một đối tượng cấu hình có tên, thường được plugin tạo ra |
+| Gradle Wrapper | Pins the Gradle version used by the project |
+| Settings script | Declares build name, subprojects, plugin repositories, and build-level rules |
+| Build script | Configures a project: plugins, dependencies, tasks, and properties |
+| Project | A unit in the build, either the root project or a subproject |
+| Plugin | Adds tasks, extensions, configurations, and conventions |
+| Task | A unit of work that can be placed into the task graph |
+| Dependency configuration | Groups dependencies by purpose such as compile, runtime, or test |
+| Extension | A named configuration object, typically created by a plugin |
 
-Một cấu trúc điển hình:
+A typical layout:
 
     sample-app/
       gradlew
@@ -38,39 +38,39 @@ Một cấu trúc điển hình:
         test/
           java/
 
-Với Kotlin DSL, các file script thường có đuôi .gradle.kts:
+With Kotlin DSL, script files typically use the `.gradle.kts` extension:
 
     settings.gradle.kts
     build.gradle.kts
 
-Gradle Wrapper là cách khuyến nghị để chạy build vì nó giúp mọi thành viên và CI dùng cùng phiên bản Gradle đã khai báo.
+The Gradle Wrapper is the recommended way to run builds because it ensures every team member and CI run uses the same declared Gradle version.
 
-## 2. Task là gì?
+## 2. What is a task?
 
-Task là một đơn vị công việc do Gradle quản lý. Ví dụ:
+A task is a unit of work managed by Gradle. For example:
 
-- compileJava biên dịch mã nguồn Java chính.
-- processResources sao chép và xử lý tài nguyên.
-- test chạy kiểm thử.
-- jar tạo JAR từ output của source set.
-- javadoc tạo tài liệu API.
-- publish xuất bản artifact lên repository.
+- `compileJava` compiles main Java source code.
+- `processResources` copies and processes resources.
+- `test` runs tests.
+- `jar` builds a JAR from a source set's output.
+- `javadoc` generates API documentation.
+- `publish` publishes artifacts to a repository.
 
-Một task thường có:
+A task typically has:
 
-- **Inputs:** dữ liệu mà task đọc, ví dụ source files, dependency classpath, cấu hình hoặc file dữ liệu.
-- **Outputs:** dữ liệu task tạo ra, ví dụ class file, JAR hoặc report.
-- **Actions:** các thao tác được thực thi khi task chạy.
-- **Dependencies:** các task phải hoàn thành trước task hiện tại.
-- **Properties:** giá trị cấu hình task và các input/output được khai báo.
+- **Inputs:** data the task reads, such as source files, dependency classpath, configuration, or data files.
+- **Outputs:** data the task produces, such as class files, JARs, or reports.
+- **Actions:** operations executed when the task runs.
+- **Dependencies:** tasks that must complete before the current task.
+- **Properties:** task configuration values and declared inputs/outputs.
 
-Ví dụ, compileJava đọc mã nguồn và classpath, rồi tạo class file. Task jar cần output từ compileJava và processResources để đóng gói ứng dụng.
+For example, `compileJava` reads source files and the classpath, then generates class files. The `jar` task requires outputs from `compileJava` and `processResources` to package the application.
 
-Task không nhất thiết tương ứng với một lệnh shell hoặc một process riêng. Một task có thể chạy code trong Gradle daemon, dùng worker process hoặc gọi công cụ ngoài tùy plugin và cách triển khai.
+A task does not necessarily correspond to a shell command or a separate OS process. A task may run code in the Gradle daemon, use worker processes, or invoke external tools depending on the plugin and implementation.
 
-## 3. Ba giai đoạn của Gradle build
+## 3. Three phases of a Gradle build
 
-Gradle thực hiện build qua ba giai đoạn khái niệm:
+Gradle executes a build across three conceptual phases:
 
     Initialization
          |
@@ -82,102 +82,102 @@ Gradle thực hiện build qua ba giai đoạn khái niệm:
 
 ### Initialization
 
-Gradle đọc settings script để xác định build gồm những project nào, root project là gì và các project con được kết nối ra sao. Trong giai đoạn này, Gradle tạo mô hình build và xác định các project cần tham gia.
+Gradle reads the settings script to determine which projects belong to the build, what the root project is, and how subprojects are connected. During this phase, Gradle constructs the build model and identifies participating projects.
 
-Với multi-project build, settings.gradle có thể khai báo:
+For a multi-project build, `settings.gradle` may declare:
 
     rootProject.name = 'shop'
     include 'domain', 'application', 'web'
 
-Khi đó, Gradle biết có root project và ba subproject.
+Gradle then knows there is a root project and three subprojects.
 
 ### Configuration
 
-Gradle đánh giá build scripts và cấu hình các project, plugin, extension, dependency configuration và task. Gradle cũng xác định các quan hệ cần thiết để tạo task graph cho yêu cầu build hiện tại.
+Gradle evaluates build scripts and configures projects, plugins, extensions, dependency configurations, and tasks. Gradle also determines the relationships needed to build the task graph for the current build request.
 
-Ví dụ, khi dùng Java Plugin, plugin đăng ký các task compileJava, processResources, classes, test và jar cùng những quan hệ tương ứng.
+For example, applying the Java Plugin registers tasks like `compileJava`, `processResources`, `classes`, `test`, and `jar` along with their corresponding relationships.
 
 ### Execution
 
-Gradle thực thi những task nằm trong task graph theo thứ tự phụ thuộc. Những task độc lập có thể chạy song song nếu build và cấu hình cho phép.
+Gradle executes tasks present in the task graph in dependency order. Independent tasks can run in parallel if the build and configuration allow it.
 
-Một task không nằm trong task graph của lần chạy hiện tại sẽ không thực thi, dù nó đã được đăng ký trong build script.
+A task not included in the current run's task graph will not execute, even though it was registered in the build script.
 
-## 4. Task graph là gì?
+## 4. What is the task graph?
 
-Task graph là đồ thị có hướng mô tả các task cần chạy và quan hệ thứ tự giữa chúng. Nếu task B phụ thuộc task A, A phải hoàn thành trước khi B chạy.
+The task graph is a directed graph describing the tasks to run and their ordering relationships. If task B depends on task A, A must finish before B runs.
 
-Ví dụ:
+Example:
 
     compileJava ------+
                       |
     processResources -+--> classes --> jar
 
-Một lệnh:
+A command:
 
     ./gradlew jar
 
-có thể khiến Gradle đưa compileJava, processResources, classes và jar vào task graph theo quan hệ dependency được plugin Java định nghĩa.
+can cause Gradle to put `compileJava`, `processResources`, `classes`, and `jar` into the task graph based on dependency relationships defined by the Java plugin.
 
-Một lệnh:
+A command:
 
     ./gradlew test
 
-sẽ chọn task test và các task cần thiết để biên dịch test, biên dịch mã chính và chuẩn bị tài nguyên. Task graph thực tế phụ thuộc plugin, project và cấu hình của build.
+selects the `test` task and the tasks needed to compile tests, compile main code, and prepare resources. The actual task graph depends on plugins, projects, and build configuration.
 
-### Task graph không phải dependency graph thư viện
+### The task graph is not the library dependency graph
 
-Hai loại graph cần được phân biệt:
+Two types of graphs must be distinguished:
 
-- Dependency graph mô tả các thư viện/module mà project cần và version/variant được resolve.
-- Task graph mô tả công việc build cần chạy và thứ tự giữa các task.
+- The dependency graph describes libraries/modules a project needs and the resolved versions/variants.
+- The task graph describes build work to run and ordering between tasks.
 
-Dependency graph ảnh hưởng classpath của task compile/test. Task graph quyết định khi nào task đó chạy. Thay đổi một dependency có thể làm task input thay đổi và khiến task phải thực thi lại.
+The dependency graph affects the classpath of compile/test tasks. The task graph decides when those tasks run. Changing a dependency can alter task inputs and cause a task to re-execute.
 
-## 5. Task selector và task dependency
+## 5. Task selectors and task dependencies
 
-Task selector là tên task được người dùng yêu cầu trên command line:
+A task selector is the task name requested by the user on the command line:
 
     ./gradlew build
 
-Gradle tìm task build phù hợp trong project được chọn. Nếu task đó phụ thuộc vào task khác, Gradle thêm các task cần thiết vào graph.
+Gradle locates the matching `build` task in the selected project. If that task depends on other tasks, Gradle adds the necessary tasks to the graph.
 
-Có thể gọi task ở project cụ thể:
+You can invoke tasks on a specific project:
 
     ./gradlew :app:test
     ./gradlew :domain:build
 
-Dấu hai chấm biểu thị đường dẫn task trong build multi-project. Task :app:test là task test của project app.
+Colons represent task paths in a multi-project build. Task `:app:test` is the `test` task of project `app`.
 
 ### dependsOn
 
-Task có thể khai báo task khác là dependency:
+A task can declare another task as a dependency:
 
     tasks.register('packageApp') {
         dependsOn tasks.named('jar')
     }
 
-Với Kotlin DSL:
+With Kotlin DSL:
 
     tasks.register("packageApp") {
         dependsOn(tasks.named("jar"))
     }
 
-Khi packageApp được yêu cầu, jar phải hoàn thành trước.
+When `packageApp` is requested, `jar` must finish first.
 
-dependsOn thể hiện quan hệ cần thiết để tạo task graph. Không nên dùng nó chỉ để ép hai task chạy theo thứ tự nếu task sau không thực sự cần output của task trước.
+`dependsOn` expresses a prerequisite relationship for building the task graph. Do not use it merely to force two tasks to run in sequence if the second task does not actually need the first task's output or side effects.
 
-## 6. dependsOn, mustRunAfter và shouldRunAfter
+## 6. dependsOn, mustRunAfter, and shouldRunAfter
 
-Ba cơ chế này có ý nghĩa khác nhau:
+These three mechanisms have distinct meanings:
 
-| Cơ chế | Có đưa task vào graph? | Ý nghĩa |
+| Mechanism | Adds task to graph? | Meaning |
 | --- | --- | --- |
-| dependsOn | Có | Task hiện tại cần task phụ thuộc được thực hiện |
-| mustRunAfter | Không | Nếu cả hai task đã có trong graph, task hiện tại phải chạy sau task được chỉ định |
-| shouldRunAfter | Không | Gợi ý thứ tự nếu có thể, nhưng có thể bị bỏ qua |
+| `dependsOn` | Yes | The current task requires the target task to execute |
+| `mustRunAfter` | No | If both tasks are already in the graph, the current task must run after the specified task |
+| `shouldRunAfter` | No | Ordering hint if possible, but can be ignored |
 
-Ví dụ:
+Example:
 
     tasks.register('verifyPackage') {
         dependsOn tasks.named('jar')
@@ -187,15 +187,15 @@ Ví dụ:
         mustRunAfter tasks.named('test')
     }
 
-mustRunAfter không tự chạy test. Nếu chỉ gọi integrationTest, task test không tự được thêm vào graph chỉ vì có quy tắc thứ tự.
+`mustRunAfter` does not run `test` by itself. If you only invoke `integrationTest`, the `test` task is not automatically added to the graph just because an ordering rule exists.
 
-Nếu yêu cầu thực sự là integrationTest cần test chạy trước, có thể dùng dependsOn hoặc một task lifecycle thích hợp. Chọn quan hệ theo ý nghĩa của công việc, không chỉ theo thứ tự mong muốn.
+If the true requirement is that `integrationTest` needs `test` to run first, use `dependsOn` or an appropriate lifecycle task. Choose relationships based on the semantics of the work, not merely desired order.
 
-## 7. finalizedBy và finalizer task
+## 7. finalizedBy and finalizer tasks
 
-finalizedBy cho phép gắn một task cuối cùng để thực hiện sau task được chỉ định, kể cả khi task chính kết thúc không thành công trong những trường hợp Gradle hỗ trợ finalizer execution.
+`finalizedBy` attaches a finalizer task to run after the specified task, even when the main task fails in cases where Gradle supports finalizer execution.
 
-Ví dụ:
+Example:
 
     tasks.register('cleanupTemp') {
         doLast {
@@ -207,13 +207,13 @@ Ví dụ:
         finalizedBy tasks.named('cleanupTemp')
     }
 
-Khi integrationTest được đưa vào graph, cleanupTemp được gắn như finalizer.
+When `integrationTest` is added to the graph, `cleanupTemp` is attached as its finalizer.
 
-Finalizer hữu ích cho dọn dẹp tài nguyên hoặc hoàn tất thao tác liên quan. Tuy nhiên, task finalizer không nên thay thế cơ chế finally/teardown của framework test hoặc xử lý transaction nếu công việc cần bảo đảm mạnh hơn.
+Finalizers are useful for cleaning up resources or completing related operations. However, a finalizer task should not replace a test framework's `finally`/teardown mechanism or transaction handling when stronger guarantees are required.
 
-## 8. Đăng ký task: eager và lazy
+## 8. Registering tasks: eager vs. lazy
 
-Gradle cung cấp hai cách thường gặp để tạo task:
+Gradle provides two common ways to create tasks:
 
     tasks.create('hello') {
         doLast {
@@ -221,7 +221,7 @@ Gradle cung cấp hai cách thường gặp để tạo task:
         }
     }
 
-và:
+and:
 
     tasks.register('hello') {
         doLast {
@@ -229,13 +229,13 @@ và:
         }
     }
 
-tasks.create tạo và cấu hình task ngay khi đoạn code được đánh giá. tasks.register đăng ký task theo cách lazy; Gradle trì hoãn tạo/cấu hình task đầy đủ cho tới khi task thực sự cần thiết.
+`tasks.create` creates and configures the task immediately when the code is evaluated. `tasks.register` registers the task lazily; Gradle defers full task creation and configuration until the task is actually needed.
 
-Với build lớn, lazy registration giảm công việc cấu hình cho task không được sử dụng và hỗ trợ configuration avoidance.
+For large builds, lazy registration reduces configuration work for unused tasks and supports configuration avoidance.
 
 ### TaskProvider
 
-tasks.register trả về TaskProvider. Có thể dùng provider này để cấu hình hoặc liên kết task khác mà không cần lấy Task instance ngay:
+`tasks.register` returns a `TaskProvider`. You can use this provider to configure or link other tasks without immediately materializing the `Task` instance:
 
     def reportTask = tasks.register('generateReport') {
         group = 'Reporting'
@@ -246,7 +246,7 @@ tasks.register trả về TaskProvider. Có thể dùng provider này để cấ
         dependsOn reportTask
     }
 
-Với Kotlin DSL:
+With Kotlin DSL:
 
     val reportTask = tasks.register("generateReport") {
         group = "Reporting"
@@ -259,7 +259,7 @@ Với Kotlin DSL:
 
 ### tasks.named
 
-Khi task đã được đăng ký bởi plugin hoặc build script khác, dùng tasks.named để lấy provider và cấu hình:
+When a task has already been registered by a plugin or another build script, use `tasks.named` to obtain its provider and configure it:
 
     tasks.named('test') {
         useJUnitPlatform()
@@ -271,13 +271,13 @@ Kotlin DSL:
         useJUnitPlatform()
     }
 
-tasks.named không tạo task mới. Nó tham chiếu task đã được đăng ký với tên đó và có thể cấu hình lazy.
+`tasks.named` does not create a new task. It references an already-registered task by name and can configure it lazily.
 
 ## 9. Configuration avoidance
 
-Configuration avoidance là cách viết build script để không tạo và cấu hình những task không cần thiết.
+Configuration avoidance is the practice of writing build scripts so unnecessary tasks are not created or configured.
 
-Nên ưu tiên:
+Prefer:
 
     tasks.register('generateDocs') {
         // Task configuration
@@ -287,23 +287,23 @@ Nên ưu tiên:
         // Configure existing task
     }
 
-Hạn chế truy cập eager:
+Avoid eager lookups:
 
     tasks.getByName('test') {
         // Eager lookup/configuration
     }
 
-và tránh:
+and avoid:
 
     tasks.all {
-        // Có thể khiến nhiều task được cấu hình sớm
+        // Can cause many tasks to be configured eagerly
     }
 
-Các API eager không phải lúc nào cũng sai, nhưng với build lớn nên ưu tiên register, named, configureEach và Provider API.
+Eager APIs are not always incorrect, but in large builds prefer `register`, `named`, `configureEach`, and the Provider API.
 
 ### configureEach
 
-Có thể cấu hình tất cả task thuộc một loại theo cách lazy:
+You can lazily configure all tasks of a given type:
 
     tasks.withType(Test).configureEach {
         maxHeapSize = '1g'
@@ -315,11 +315,11 @@ Kotlin DSL:
         maxHeapSize = "1g"
     }
 
-Gradle chỉ áp dụng cấu hình khi task phù hợp được tạo/cấu hình. Điều này thường hiệu quả hơn việc duyệt và cấu hình ngay toàn bộ task hiện có.
+Gradle applies the configuration only when matching tasks are created/configured. This is typically more efficient than eagerly iterating over and configuring all existing tasks immediately.
 
-## 10. Task action và doFirst/doLast
+## 10. Task actions and doFirst/doLast
 
-Task action là phần công việc được thực thi khi task chạy. Với task khai báo nhanh trong build script, có thể thêm action bằng doFirst và doLast:
+A task action is the work executed when a task runs. For quick inline tasks in a build script, actions can be added with `doFirst` and `doLast`:
 
     tasks.register('hello') {
         doFirst {
@@ -330,17 +330,17 @@ Task action là phần công việc được thực thi khi task chạy. Với t
         }
     }
 
-doFirst thêm action vào đầu danh sách action; doLast thêm vào cuối. Các action được thực thi theo thứ tự đã đăng ký tương ứng.
+`doFirst` prepends an action to the action list; `doLast` appends to the end. Actions execute in their registered order.
 
-Đây là cách thuận tiện cho tác vụ nhỏ hoặc minh họa. Với logic build phức tạp, nên tạo custom task type có input/output rõ ràng thay vì dồn nhiều logic vào closure trong build script.
+This is convenient for small tasks or examples. For complex build logic, create a custom task type with clear inputs/outputs rather than packing lots of logic into build script closures.
 
-Không nên thực hiện công việc nặng ngay trong phần cấu hình task. Phần cấu hình được đánh giá khi Gradle tạo build model. Công việc thực thi nên nằm trong task action hoặc công cụ được task gọi.
+Do not perform heavy work directly inside task configuration blocks. Configuration blocks are evaluated when Gradle builds the build model. Actual work should reside inside task actions or tools invoked by the task.
 
-## 11. Task inputs và outputs
+## 11. Task inputs and outputs
 
-Gradle cần biết task đọc gì và tạo gì để hỗ trợ up-to-date checking và Build Cache.
+Gradle needs to know what a task reads and produces to support up-to-date checking and the Build Cache.
 
-Ví dụ custom task:
+Custom task example:
 
     abstract class GenerateGreeting extends DefaultTask {
         @Input
@@ -362,30 +362,30 @@ Ví dụ custom task:
         outputFile.set(layout.buildDirectory.file('generated/greeting.txt'))
     }
 
-Input name là dữ liệu ảnh hưởng kết quả. OutputFile là file task tạo. Nếu name thay đổi, Gradle biết task cần chạy lại hoặc tìm cache entry tương ứng.
+The `name` input is data affecting the result. `outputFile` is the file the task produces. If `name` changes, Gradle knows the task must rerun or look up a matching cache entry.
 
-### Các annotation input/output thường gặp
+### Common input/output annotations
 
-| Annotation | Ý nghĩa |
+| Annotation | Meaning |
 | --- | --- |
-| @Input | Giá trị input đơn giản |
-| @InputFile | Một file input |
-| @InputFiles | Tập hợp file input |
-| @InputDirectory | Thư mục input |
-| @OutputFile | Một file output |
-| @OutputFiles | Tập hợp file output |
-| @OutputDirectory | Thư mục output |
-| @Classpath | Classpath input có quy tắc fingerprint phù hợp |
-| @Nested | Nhóm thuộc tính lồng nhau |
-| @Internal | Thuộc tính không tham gia fingerprint input/output |
+| `@Input` | Simple input value |
+| `@InputFile` | Single input file |
+| `@InputFiles` | Collection of input files |
+| `@InputDirectory` | Input directory |
+| `@OutputFile` | Single output file |
+| `@OutputFiles` | Collection of output files |
+| `@OutputDirectory` | Output directory |
+| `@Classpath` | Classpath input with appropriate fingerprinting rules |
+| `@Nested` | Nested group of properties |
+| `@Internal` | Property not participating in input/output fingerprinting |
 
-Annotation phải phản ánh đúng công việc của task. Nếu task đọc file nhưng không khai báo input, Gradle có thể đánh giá sai trạng thái up-to-date hoặc cache. Nếu task ghi file nhưng không khai báo output, Gradle không thể quản lý output như mong đợi.
+Annotations must accurately reflect the task's work. If a task reads a file without declaring it as an input, Gradle may misjudge up-to-date status or cache hits. If a task writes files without declaring outputs, Gradle cannot manage those outputs properly.
 
-## 12. @CacheableTask và tính xác định
+## 12. @CacheableTask and determinism
 
-Task custom có thể được đánh dấu @CacheableTask nếu đầu ra là hàm xác định của các input đã khai báo và việc tái sử dụng output là an toàn.
+A custom task can be annotated with `@CacheableTask` if its output is a deterministic function of its declared inputs and reusing the output is safe.
 
-Ví dụ:
+Example:
 
     @CacheableTask
     abstract class GenerateGreeting extends DefaultTask {
@@ -403,76 +403,76 @@ Ví dụ:
         }
     }
 
-Task không nên được cache nếu:
+A task should not be cacheable if:
 
-- Nó gửi email hoặc gọi API bên ngoài.
-- Nó deploy lên server.
-- Nó ghi dữ liệu vào database.
-- Nó phụ thuộc thời gian hiện tại nhưng không khai báo input.
-- Nó đọc dữ liệu mạng thay đổi mà không khai báo.
-- Nó có side effect cần thực hiện ở mọi lần build.
+- It sends emails or calls external APIs.
+- It deploys to a server.
+- It writes data to a database.
+- It depends on the current time without declaring an input.
+- It reads changing network data without declaring it.
+- It has side effects that must execute on every build.
 
-Nếu task được cache, Gradle có thể bỏ qua action khi tìm được cache entry. Vì vậy, chỉ những task tạo output có thể tái sử dụng mới nên được cache.
+If a task is cached, Gradle may skip executing its action when a cache entry is found. Therefore, only tasks that produce reusable outputs should be cacheable.
 
-## 13. Plugin là gì?
+## 13. What is a plugin?
 
-Plugin là thành phần mở rộng Gradle. Plugin có thể:
+A plugin is an extension component for Gradle. A plugin can:
 
-- Đăng ký task.
-- Tạo extension để cấu hình.
-- Tạo dependency configuration.
-- Thiết lập source set.
-- Cấu hình compiler, test và packaging.
-- Áp dụng quy ước cho project.
-- Kết nối task với lifecycle.
-- Thêm rule hoặc capability cho dependency resolution.
+- Register tasks.
+- Create extensions for configuration.
+- Create dependency configurations.
+- Set up source sets.
+- Configure compilers, testing, and packaging.
+- Apply conventions to a project.
+- Wire tasks into the lifecycle.
+- Add rules or capabilities for dependency resolution.
 
-Ví dụ Java Plugin thêm các task compileJava, processResources, classes, jar, test và javadoc. Người dùng không cần tự viết các task này từ đầu.
+For example, the Java Plugin adds `compileJava`, `processResources`, `classes`, `jar`, `test`, and `javadoc`. Users do not have to write these tasks from scratch.
 
-Plugin đóng gói quy ước để nhiều project có thể dùng chung một cách nhất quán.
+Plugins package conventions so many projects can share them consistently.
 
-## 14. Plugin core, community và plugin tự viết
+## 14. Core, community, and custom plugins
 
-Có thể chia plugin thành các nhóm:
+Plugins can be grouped into categories:
 
 ### Core plugins
 
-Được Gradle cung cấp và có thể áp dụng mà không cần khai báo version từ plugin portal:
+Provided by Gradle and can be applied without declaring a version from the plugin portal:
 
     plugins {
         id 'java'
         id 'application'
     }
 
-Ví dụ:
+Examples:
 
-- java: hỗ trợ build Java cơ bản.
-- java-library: hỗ trợ tạo thư viện Java và API/implementation separation.
-- application: cấu hình ứng dụng có main class và task run.
-- base: cung cấp một số task lifecycle cơ bản.
-- maven-publish: publish publication lên Maven repository.
+- `java`: supports basic Java builds.
+- `java-library`: supports building Java libraries and API/implementation separation.
+- `application`: configures an application with a main class and `run` task.
+- `base`: provides basic lifecycle tasks.
+- `maven-publish`: publishes publications to Maven repositories.
 
 ### Community plugins
 
-Được phát triển bởi Gradle community hoặc bên thứ ba, thường được phân phối qua Gradle Plugin Portal hoặc repository plugin khác.
+Developed by the Gradle community or third parties, typically distributed via the Gradle Plugin Portal or another plugin repository.
 
-Ví dụ cấu hình:
+Configuration example:
 
     plugins {
         id 'com.example.quality' version '1.2.0'
     }
 
-Version plugin cần được cố định để build có thể tái lập và tránh thay đổi hành vi ngoài ý muốn.
+Plugin versions should be pinned so builds are reproducible and avoid unintended behavior changes.
 
-### Custom plugin
+### Custom plugins
 
-Tổ chức có thể viết plugin nội bộ để chuẩn hóa cấu hình Java, test, compiler, quality gate hoặc publication giữa nhiều project.
+Organizations can write internal plugins to standardize Java configuration, tests, compilers, quality gates, or publication across multiple projects.
 
-Custom plugin phù hợp khi logic cấu hình được dùng lặp lại và có quy ước ổn định. Không nên tạo plugin chỉ để bọc một vài dòng cấu hình đơn giản nếu chưa có nhu cầu tái sử dụng.
+Custom plugins fit when configuration logic is repeated and conventions are stable. Avoid creating a plugin just to wrap a few simple configuration lines before reuse is actually needed.
 
-## 15. Áp dụng plugin bằng plugins DSL
+## 15. Applying plugins with the plugins DSL
 
-Cách hiện đại thường dùng:
+Modern preferred syntax:
 
     plugins {
         id 'java'
@@ -486,7 +486,7 @@ Kotlin DSL:
         application
     }
 
-Với plugin ngoài:
+For external plugins:
 
     plugins {
         id 'org.springframework.boot' version '3.3.2'
@@ -498,45 +498,45 @@ Kotlin DSL:
         id("org.springframework.boot") version "3.3.2"
     }
 
-plugins DSL khai báo plugin ở đầu build script và giúp Gradle xử lý plugin resolution theo một quy tắc rõ ràng.
+The `plugins` DSL declares plugins at the top of the build script and lets Gradle handle plugin resolution under clear rules.
 
 ### apply false
 
-Ở root project, có thể khai báo version plugin nhưng chưa áp dụng:
+In the root project, you can declare a plugin version without applying it yet:
 
     plugins {
         id 'org.springframework.boot' version '3.3.2' apply false
     }
 
-Sau đó subproject cần plugin mới áp dụng:
+Then only the subprojects needing the plugin apply it:
 
     plugins {
         id 'org.springframework.boot'
     }
 
-Điều này hữu ích trong multi-project build để quản lý version plugin tập trung mà không áp dụng plugin cho mọi project.
+This is useful in multi-project builds for centrally managing plugin versions without applying the plugin to every project.
 
-## 16. Plugin DSL và legacy apply plugin
+## 16. Plugins DSL vs. legacy apply plugin
 
-Cách cũ:
+Legacy approach:
 
     apply plugin: 'java'
 
-Cách hiện đại:
+Modern approach:
 
     plugins {
         id 'java'
     }
 
-plugins DSL có lợi thế về khai báo plugin rõ ràng, version resolution và hỗ trợ IDE tốt hơn. Một số plugin hoặc trường hợp đặc biệt có thể vẫn cần apply plugin hoặc cơ chế apply từ script plugin, nhưng nên ưu tiên plugins DSL khi có thể.
+The `plugins` DSL offers clearer plugin declarations, better version resolution, and stronger IDE support. Certain plugins or special cases may still require `apply plugin` or applying script plugins, but prefer the `plugins` DSL whenever possible.
 
-Không trộn nhiều cách áp dụng cùng một plugin một cách tùy tiện. Áp dụng trùng có thể gây cấu hình khó hiểu hoặc làm build script khó bảo trì.
+Do not arbitrarily mix multiple ways of applying the same plugin. Duplicate application can cause confusing configuration or make build scripts hard to maintain.
 
-## 17. Plugin repositories và dependency repositories
+## 17. Plugin repositories and dependency repositories
 
-Plugin resolution và dependency resolution có thể sử dụng các repository khác nhau.
+Plugin resolution and dependency resolution can use different repositories.
 
-Plugin repository được cấu hình trong settings.gradle:
+Plugin repositories are configured in `settings.gradle`:
 
     pluginManagement {
         repositories {
@@ -545,15 +545,15 @@ Plugin repository được cấu hình trong settings.gradle:
         }
     }
 
-Dependency repository thường được cấu hình trong project:
+Dependency repositories are typically configured in the project:
 
     repositories {
         mavenCentral()
     }
 
-Plugin DSL tìm plugin marker/artifact theo plugin resolution rules. Dependency repositories cung cấp thư viện mà ứng dụng sử dụng. Một repository có thể phục vụ cả hai vai trò nếu được cấu hình phù hợp, nhưng không nên nhầm hai cấu hình.
+The `plugins` DSL looks up plugin marker/artifacts using plugin resolution rules. Dependency repositories supply libraries used by the application. A single repository can serve both roles if configured properly, but do not confuse the two configurations.
 
-Với Kotlin DSL:
+With Kotlin DSL:
 
     pluginManagement {
         repositories {
@@ -568,13 +568,13 @@ Với Kotlin DSL:
         }
     }
 
-Settings có thể quản lý repository ở cấp build để áp dụng chính sách thống nhất cho nhiều project.
+Settings can manage repositories at the build level to apply a consistent policy across many projects.
 
-## 18. Plugin tạo extension
+## 18. Plugins create extensions
 
-Extension là đối tượng cấu hình có tên mà plugin thêm vào project. Người dùng tương tác với extension qua DSL.
+An extension is a named configuration object that a plugin adds to a project. Users interact with extensions through the DSL.
 
-Ví dụ Java Plugin tạo extension java:
+For example, the Java Plugin creates the `java` extension:
 
     java {
         toolchain {
@@ -582,92 +582,92 @@ Ví dụ Java Plugin tạo extension java:
         }
     }
 
-Application Plugin có extension application:
+The Application Plugin provides the `application` extension:
 
     application {
         mainClass = 'com.example.Main'
     }
 
-Extension thường mô tả cấu hình cấp plugin hoặc một nhóm tính năng. Task thường mô tả công việc cụ thể.
+Extensions usually describe plugin-level or feature-group configuration. Tasks usually describe specific units of work.
 
-Ví dụ:
+For example:
 
-- java extension cấu hình toolchain và source compatibility.
-- application extension cấu hình main class và application distribution.
-- publishing extension cấu hình publications và repositories.
-- tasks.register đăng ký một công việc build cụ thể.
+- The `java` extension configures the toolchain and source compatibility.
+- The `application` extension configures the main class and application distribution.
+- The `publishing` extension configures publications and repositories.
+- `tasks.register` registers a specific build task.
 
-Không nên nhầm extension với task. Việc cấu hình extension thường ảnh hưởng đến cách plugin tạo/cấu hình nhiều task.
+Do not confuse extensions with tasks. Configuring an extension often influences how a plugin creates or configures multiple tasks.
 
-## 19. Dependency configuration và task configuration
+## 19. Dependency configurations and task configuration
 
-Gradle dùng từ configuration ở hai ngữ cảnh:
+Gradle uses the word "configuration" in two contexts:
 
-1. Giai đoạn configuration của build.
-2. Dependency configuration như implementation, runtimeOnly hoặc testImplementation.
+1. The configuration phase of the build.
+2. Dependency configurations such as `implementation`, `runtimeOnly`, or `testImplementation`.
 
-Đây là hai khái niệm khác nhau.
+These are two different concepts.
 
-Dependency configuration là một tập hợp dependency được resolve cho một mục đích cụ thể:
+A dependency configuration is a set of dependencies resolved for a specific purpose:
 
     dependencies {
         implementation 'org.slf4j:slf4j-api:2.0.16'
         testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
     }
 
-Task configuration là các thuộc tính và hành vi của task:
+Task configuration refers to properties and behavior of a task:
 
     tasks.named('test') {
         useJUnitPlatform()
         maxHeapSize = '1g'
     }
 
-Build configuration là quá trình Gradle đánh giá các build script và tạo mô hình build.
+Build configuration is the process where Gradle evaluates build scripts and constructs the build model.
 
-Phân biệt đúng ba cách dùng giúp đọc build script và log chính xác hơn.
+Distinguishing these three usages accurately makes reading build scripts and logs much clearer.
 
-## 20. Java Plugin và các task được tạo
+## 20. The Java Plugin and the tasks it creates
 
-Khi áp dụng:
+When applying:
 
     plugins {
         id 'java'
     }
 
-Gradle tạo source sets và các task phổ biến.
+Gradle creates source sets and common tasks.
 
-| Task | Vai trò |
+| Task | Role |
 | --- | --- |
-| compileJava | Biên dịch source Java chính |
-| processResources | Xử lý/copy resource chính |
-| classes | Tổng hợp output của mã chính |
-| compileTestJava | Biên dịch source test |
-| processTestResources | Xử lý resource test |
-| testClasses | Chuẩn bị output test |
-| test | Chạy test |
-| jar | Tạo JAR |
-| javadoc | Tạo Javadoc |
-| assemble | Tạo artifact |
-| check | Chạy các kiểm tra |
-| build | Tổng hợp assemble và check |
+| `compileJava` | Compiles main Java sources |
+| `processResources` | Processes/copies main resources |
+| `classes` | Aggregates main code outputs |
+| `compileTestJava` | Compiles test sources |
+| `processTestResources` | Processes test resources |
+| `testClasses` | Prepares test outputs |
+| `test` | Runs tests |
+| `jar` | Builds the JAR |
+| `javadoc` | Generates Javadoc |
+| `assemble` | Builds artifacts |
+| `check` | Runs verification checks |
+| `build` | Aggregates `assemble` and `check` |
 
-Tên task và cấu hình có thể được plugin khác mở rộng. Dùng:
+Task names and configurations can be extended by other plugins. Run:
 
     ./gradlew tasks
 
-để xem task có thể gọi trong project.
+to list invokable tasks in the project.
 
-Với task chi tiết:
+For task details:
 
     ./gradlew help --task test
 
-Gradle hiển thị thông tin task nếu task tồn tại trong build.
+Gradle displays information about the task if it exists in the build.
 
-## 21. Application Plugin
+## 21. The Application Plugin
 
-Application Plugin phù hợp với project có entry point để chạy ứng dụng Java.
+The Application Plugin suits projects that have an entry point for running a Java application.
 
-Ví dụ:
+Example:
 
     plugins {
         id 'application'
@@ -677,18 +677,18 @@ Ví dụ:
         mainClass = 'com.example.Main'
     }
 
-Task run có thể chạy ứng dụng với runtime classpath được cấu hình bởi plugin:
+The `run` task launches the application with the runtime classpath configured by the plugin:
 
     ./gradlew run
 
-Application Plugin cũng hỗ trợ tạo distribution chứa ứng dụng và dependency runtime:
+The Application Plugin also supports building distributions containing the application and runtime dependencies:
 
     ./gradlew installDist
     ./gradlew distZip
 
-Các task này giúp tạo gói chạy có cấu trúc và script khởi động. Nếu chạy bằng java -jar thủ công, cần hiểu cách artifact được đóng gói và classpath được thiết lập.
+These tasks build a structured runnable package and startup scripts. If running manually with `java -jar`, understand how the artifact is packaged and how the classpath is set up.
 
-## 22. Java Library Plugin và API/implementation
+## 22. The Java Library Plugin and API/implementation
 
 Java Library Plugin:
 
@@ -696,24 +696,24 @@ Java Library Plugin:
         id 'java-library'
     }
 
-Plugin này cung cấp cấu hình api và implementation để thể hiện dependency được công khai qua API của thư viện hay chỉ dùng nội bộ.
+This plugin provides `api` and `implementation` configurations to express whether a dependency is exposed through the library's public API or used only internally.
 
-Ví dụ:
+Example:
 
     dependencies {
         api 'com.example:public-contract:1.0.0'
         implementation 'com.example:internal-helper:2.0.0'
     }
 
-api được dùng khi kiểu từ dependency là một phần API công khai mà consumer cần nhìn thấy trên compile classpath. implementation dùng cho dependency nội bộ của library.
+`api` is used when types from the dependency appear in the public API that consumers need on their compile classpath. `implementation` is used for internal dependencies of the library.
 
-Tách đúng API và implementation giúp giảm dependency bị lộ, giảm recompilation ở consumer và làm rõ hợp đồng thư viện.
+Separating `api` and `implementation` reduces leaked dependencies, avoids unnecessary consumer recompilation, and clarifies the library contract.
 
-Nếu dùng Java Plugin đơn giản, implementation vẫn là configuration phổ biến. Cấu hình api có ý nghĩa khi dùng Java Library Plugin.
+When using only the plain `java` plugin, `implementation` is still the standard configuration. The `api` configuration applies when using the `java-library` plugin.
 
-## 23. Maven Publish Plugin
+## 23. The Maven Publish Plugin
 
-Plugin maven-publish cung cấp các task publish publication:
+The `maven-publish` plugin provides tasks for publishing publications:
 
     plugins {
         id 'java-library'
@@ -736,19 +736,19 @@ Plugin maven-publish cung cấp các task publish publication:
         }
     }
 
-Với cấu hình này, Gradle tạo publication từ Java component và có thể publish vào repository được cấu hình. Thông tin credentials trong môi trường thực tế cần lấy từ secret hoặc property được bảo vệ.
+With this setup, Gradle creates a publication from the Java component and can publish it to the configured repository. In real environments, credentials must come from secrets or protected properties.
 
-Các task publish được plugin tạo ra thường có tên dựa trên publication và repository. Dùng:
+Publish tasks created by the plugin are typically named after the publication and repository. Run:
 
     ./gradlew tasks --all
 
-để xem task publish cụ thể.
+to inspect specific publish tasks.
 
-## 24. Custom task type
+## 24. Custom task types
 
-Khi logic build cần tái sử dụng, nên tạo task type thay vì lặp closure trong nhiều build script.
+When build logic needs to be reused, create a custom task type instead of duplicating closures across multiple build scripts.
 
-Ví dụ Groovy:
+Groovy example:
 
     abstract class GenerateVersionFile extends DefaultTask {
         @Input
@@ -770,18 +770,18 @@ Ví dụ Groovy:
         outputFile.set(layout.buildDirectory.file('generated/version.txt'))
     }
 
-Custom task type có thể được đặt trong:
+Custom task types can live in:
 
-- Build script cho logic nhỏ và cục bộ.
-- buildSrc cho build logic được chia sẻ trong một build.
-- Included build hoặc convention plugin build để tái sử dụng rõ ràng hơn.
-- Plugin project riêng để publish hoặc dùng trong nhiều repository.
+- A build script for small, local logic.
+- `buildSrc` for build logic shared within a single build.
+- An included build or convention plugin build for cleaner reuse.
+- A dedicated plugin project to publish or share across multiple repositories.
 
-Với logic phức tạp, nên đặt task type trong source code có thể test, thay vì để build script ngày càng dài.
+For complex logic, place task types in testable source code rather than letting build scripts grow endlessly.
 
-## 25. Plugin tự viết và Plugin interface
+## 25. Custom plugins and the Plugin interface
 
-Một plugin Gradle thường triển khai Plugin<Project>:
+A Gradle plugin typically implements `Plugin<Project>`:
 
     class GreetingPlugin implements Plugin<Project> {
         void apply(Project project) {
@@ -797,21 +797,21 @@ Một plugin Gradle thường triển khai Plugin<Project>:
 
     apply plugin: GreetingPlugin
 
-Ví dụ này minh họa cách plugin nhận Project và đăng ký task. Với plugin phân phối thực tế, nên dùng plugin ID, plugin marker và cấu trúc project phù hợp để consumer có thể áp dụng qua plugins DSL.
+This example illustrates how a plugin receives `Project` and registers tasks. For plugins distributed in practice, use a plugin ID, plugin marker, and proper project structure so consumers can apply it via the `plugins` DSL.
 
-Plugin nên:
+Plugins should:
 
-- Tạo extension cho cấu hình người dùng.
-- Đăng ký task theo cách lazy.
-- Dùng Provider API và task properties.
-- Tránh đọc môi trường hoặc file ngoài mà không khai báo.
-- Tránh truy cập Project từ task action.
-- Đặt tên task và extension rõ ràng.
-- Không áp đặt cấu hình ngoài phạm vi trách nhiệm của plugin.
+- Create extensions for user configuration.
+- Register tasks lazily.
+- Use the Provider API and task properties.
+- Avoid reading undeclared environment state or external files.
+- Avoid accessing `Project` from task actions.
+- Name tasks and extensions clearly.
+- Avoid imposing configuration outside the plugin's scope of responsibility.
 
-## 26. Extension trong custom plugin
+## 26. Extensions in custom plugins
 
-Plugin có thể tạo extension để người dùng cấu hình:
+A plugin can create an extension for user configuration:
 
     class GreetingExtension {
         final Property<String> message
@@ -838,38 +838,38 @@ Plugin có thể tạo extension để người dùng cấu hình:
         }
     }
 
-Người dùng có thể cấu hình:
+Users can configure it:
 
     greeting {
         message = 'Welcome'
     }
 
-Trong plugin thực tế, task nên nhận giá trị từ extension qua task property được khai báo rõ, thay vì giữ tham chiếu extension/Project tùy ý trong action. Điều đó giúp task dễ cache và tương thích Configuration Cache hơn.
+In real plugins, tasks should receive values from extensions via declared task properties rather than holding arbitrary references to extensions/`Project` inside actions. That makes tasks cacheable and compatible with the Configuration Cache.
 
-## 27. Groovy DSL và Kotlin DSL
+## 27. Groovy DSL vs. Kotlin DSL
 
-Gradle hỗ trợ hai DSL chính:
+Gradle supports two primary DSLs:
 
-- Groovy DSL dùng Groovy và thường có file .gradle.
-- Kotlin DSL dùng Kotlin và file .gradle.kts.
+- Groovy DSL uses Groovy and typically uses `.gradle` files.
+- Kotlin DSL uses Kotlin and `.gradle.kts` files.
 
-Cả hai DSL cấu hình cùng mô hình Gradle. Khác biệt nằm ở cú pháp, kiểu dữ liệu, khả năng hoàn tất mã và cách IDE cung cấp hỗ trợ.
+Both DSLs configure the exact same Gradle model. Differences lie in syntax, typing, code completion, and IDE assistance.
 
-| Tiêu chí | Groovy DSL | Kotlin DSL |
+| Criterion | Groovy DSL | Kotlin DSL |
 | --- | --- | --- |
-| File | build.gradle | build.gradle.kts |
-| Cú pháp | Linh hoạt, dựa trên Groovy | Kiểu tĩnh, dựa trên Kotlin |
-| IDE completion | Có, tùy mức hỗ trợ | Thường mạnh hơn nhờ kiểu tĩnh |
-| Dấu ngoặc | Có thể lược bỏ nhiều trường hợp | Thường dùng ngoặc rõ ràng |
-| String | Nháy đơn hoặc kép | Nháy kép phổ biến |
-| Lambda | Closure | Lambda Kotlin |
-| Dùng API Java | Thường ít cần import rõ | Có thể cần import hoặc type receiver rõ |
+| Files | `build.gradle` | `build.gradle.kts` |
+| Syntax | Dynamic/flexible, Groovy-based | Statically typed, Kotlin-based |
+| IDE completion | Available, depends on support level | Often stronger due to static typing |
+| Parentheses | Optional in many cases | Generally explicit parentheses |
+| Strings | Single or double quotes | Double quotes standard |
+| Lambdas | Closures | Kotlin lambdas |
+| Using Java APIs | Often fewer explicit imports needed | May require explicit imports or typed receivers |
 
-Không có DSL nào thay đổi bản chất task graph. Một project có thể dùng một DSL thống nhất; khi migration, nên đổi từng build script có kiểm soát và giữ cấu hình tương đương.
+Neither DSL alters the nature of the task graph. A project can standardize on one DSL; during migration, convert build scripts carefully one by one while preserving equivalent configuration.
 
-## 28. Ví dụ cấu hình plugin bằng Groovy DSL
+## 28. Plugin configuration example in Groovy DSL
 
-build.gradle:
+`build.gradle`:
 
     plugins {
         id 'java'
@@ -902,19 +902,19 @@ build.gradle:
         useJUnitPlatform()
     }
 
-Ví dụ trên:
+The example above:
 
-- Áp dụng Java và Application Plugin.
-- Đặt group và version.
-- Chọn toolchain JDK 21.
-- Cấu hình main class.
-- Khai báo repository.
-- Khai báo dependency production và test.
-- Cấu hình test task dùng JUnit Platform.
+- Applies the Java and Application Plugins.
+- Sets `group` and `version`.
+- Selects a JDK 21 toolchain.
+- Configures the main class.
+- Declares the repository.
+- Declares production and test dependencies.
+- Configures the `test` task to use JUnit Platform.
 
-## 29. Ví dụ cấu hình plugin bằng Kotlin DSL
+## 29. Plugin configuration example in Kotlin DSL
 
-build.gradle.kts:
+`build.gradle.kts`:
 
     plugins {
         java
@@ -947,21 +947,21 @@ build.gradle.kts:
         useJUnitPlatform()
     }
 
-Kotlin DSL dùng accessor được tạo từ plugin và extension đã áp dụng. Nếu accessor chưa khả dụng do thứ tự hoặc plugin không được áp dụng tĩnh, có thể dùng API tasks.named hoặc extensions.configure với kiểu rõ ràng.
+Kotlin DSL uses type-safe accessors generated from applied plugins and extensions. If an accessor is unavailable due to ordering or dynamic plugin application, use `tasks.named` or `extensions.configure` with explicit types.
 
-## 30. Provider API và Property
+## 30. Provider API and Property
 
-Provider API cho phép mô tả giá trị có thể được tính hoặc lấy sau, đồng thời truyền dữ liệu giữa các phần của build mà không cần đọc giá trị quá sớm.
+The Provider API lets you describe values that can be computed or fetched later, and pass data across parts of the build without reading values prematurely.
 
-Các kiểu thường gặp:
+Common types:
 
-- Property<T>: một giá trị có thể cấu hình.
-- RegularFileProperty: đường dẫn tới một file.
-- DirectoryProperty: đường dẫn tới một thư mục.
-- Provider<T>: nguồn cung cấp một giá trị.
-- ListProperty<T> và SetProperty<T>: tập hợp giá trị.
+- `Property<T>`: a configurable value.
+- `RegularFileProperty`: path to a regular file.
+- `DirectoryProperty`: path to a directory.
+- `Provider<T>`: a source providing a value.
+- `ListProperty<T>` and `SetProperty<T>`: collections of values.
 
-Ví dụ:
+Example:
 
     abstract class GenerateReport extends DefaultTask {
         @Input
@@ -983,13 +983,13 @@ Ví dụ:
         reportFile.set(layout.buildDirectory.file('reports/build.txt'))
     }
 
-Provider giúp trì hoãn việc lấy giá trị và giữ quan hệ dữ liệu giữa task. Nó hỗ trợ configuration avoidance và Configuration Cache.
+Providers defer value evaluation and preserve data-flow wiring between tasks. They support configuration avoidance and the Configuration Cache.
 
-Không nên gọi get() quá sớm trong lúc cấu hình nếu không cần thiết. Truyền provider trực tiếp khi API cho phép để Gradle có thể đánh giá giá trị đúng thời điểm.
+Avoid calling `get()` prematurely during configuration unless necessary. Pass providers directly when APIs support them so Gradle evaluates values at the right time.
 
-## 31. Tránh cấu hình task bằng cách truy cập Project trong action
+## 31. Avoid accessing Project inside task actions
 
-Task action nên dựa vào các property được khai báo trên task. Ví dụ không tốt:
+Task actions should rely on properties declared on the task itself. Poor example:
 
     tasks.register('printInfo') {
         doLast {
@@ -998,9 +998,9 @@ Task action nên dựa vào các property được khai báo trên task. Ví d�
         }
     }
 
-Action truy cập Project có thể gây vấn đề với Configuration Cache và làm task phụ thuộc ngầm vào trạng thái project.
+Actions accessing `Project` cause issues with the Configuration Cache and create hidden dependencies on project state.
 
-Một hướng tốt hơn là truyền giá trị qua task property:
+A better approach is passing values through task properties:
 
     abstract class PrintInfo extends DefaultTask {
         @Input
@@ -1016,37 +1016,37 @@ Một hướng tốt hơn là truyền giá trị qua task property:
         versionText.set(project.version.toString())
     }
 
-Việc chuyển dữ liệu thành property giúp Gradle biết input và task dễ kiểm thử hơn. Với task cần file, dùng RegularFileProperty hoặc DirectoryProperty thay vì tự dựng đường dẫn trong action.
+Turning data into properties informs Gradle of task inputs and makes tasks easier to test. For tasks needing files, use `RegularFileProperty` or `DirectoryProperty` instead of manually constructing paths inside the action.
 
-## 32. Plugin và lifecycle task
+## 32. Plugins and lifecycle tasks
 
-Plugin thường tạo task lifecycle để nhóm công việc:
+Plugins often create lifecycle tasks to group work:
 
-- assemble: tạo artifact.
-- check: thực hiện kiểm tra.
-- build: thường phụ thuộc assemble và check.
+- `assemble`: builds artifacts.
+- `check`: runs verification checks.
+- `build`: typically depends on `assemble` and `check`.
 
-Ví dụ Java Plugin:
+Java Plugin example:
 
     ./gradlew assemble
     ./gradlew check
     ./gradlew build
 
-assemble tập trung vào artifact; check tập trung vào kiểm tra; build kết hợp cả hai. Plugin bổ sung có thể gắn task của nó vào check hoặc build.
+`assemble` focuses on artifacts; `check` focuses on verification; `build` combines both. Additional plugins can attach their tasks to `check` or `build`.
 
-Ví dụ task kiểm tra chất lượng có thể được nối vào check:
+For example, a quality check task can be wired into `check`:
 
     tasks.named('check') {
         dependsOn tasks.named('verifyFormatting')
     }
 
-Không nên gắn task nặng hoặc tác dụng phụ vào lifecycle chung nếu mọi build không cần nó. Hãy xác định mục tiêu của task và task selector phù hợp.
+Do not attach heavy tasks or tasks with side effects to common lifecycle tasks if not every build needs them. Identify the task's purpose and appropriate task selector.
 
-## 33. Task ordering không thay thế dependency dữ liệu
+## 33. Task ordering does not replace data dependencies
 
-Nếu task B cần file do task A tạo, nên khai báo quan hệ dependency hoặc nối output provider, không chỉ đặt mustRunAfter.
+If task B needs a file produced by task A, declare a dependency relationship or wire the output provider rather than using only `mustRunAfter`.
 
-Ví dụ:
+Example:
 
     def generatedFile = layout.buildDirectory.file('generated/info.txt')
 
@@ -1064,71 +1064,71 @@ Ví dụ:
         }
     }
 
-Đây là ví dụ đơn giản. Trong custom task type, nên khai báo output property của task tạo và input property của task tiêu thụ để Gradle có thể truyền provider và theo dõi input/output chính xác.
+This is a simple example. In custom task types, declare an output property on the producer task and an input property on the consumer task so Gradle can wire providers and track inputs/outputs accurately.
 
-mustRunAfter chỉ sắp thứ tự nếu cả hai task đã có trong graph. Nó không bảo đảm file đầu vào tồn tại.
+`mustRunAfter` only orders tasks if both are already in the graph. It does not guarantee that input files exist.
 
-## 34. Task graph và song song
+## 34. The task graph and parallelism
 
-Gradle có thể thực thi các task độc lập song song nếu build được cấu hình:
+Gradle can execute independent tasks in parallel when configured:
 
     ./gradlew build --parallel
 
-hoặc:
+or:
 
     org.gradle.parallel=true
 
-Task graph cần thể hiện chính xác dependency. Nếu một task đọc output của task khác nhưng không khai báo quan hệ, build có thể chạy sai thứ tự hoặc gặp lỗi race khi chạy song song.
+The task graph must accurately express dependencies. If one task reads another task's output without declaring the relationship, the build can run in the wrong order or hit race conditions under parallel execution.
 
-Không nên dùng shared mutable file hoặc thư mục output chung cho nhiều task song song nếu không có cơ chế đồng bộ và ownership rõ ràng.
+Do not use shared mutable files or a shared output directory across multiple parallel tasks without clear synchronization and ownership.
 
-Task nên có output riêng và khai báo input/output đúng. Điều này hỗ trợ parallel execution, incremental build và cache.
+Each task should have dedicated outputs and accurately declared inputs/outputs. This supports parallel execution, incremental builds, and caching.
 
-## 35. Tổ chức build logic dùng chung
+## 35. Organizing shared build logic
 
-Khi nhiều project có cùng cấu hình, có thể chia sẻ logic bằng:
+When multiple projects share configuration, logic can be shared via:
 
-- Script plugin.
-- buildSrc.
-- Included build.
-- Convention plugin.
-- Plugin project riêng.
+- Script plugins.
+- `buildSrc`.
+- Included builds.
+- Convention plugins.
+- Separate plugin projects.
 
-### Script plugin
+### Script plugins
 
-Một file script có thể được áp dụng từ build script khác. Cách này phù hợp với logic nhỏ, nhưng khi số lượng script tăng, việc quản lý classpath và API có thể khó khăn.
+A script file can be applied from another build script. This fits small logic, but as scripts grow, managing classpaths and APIs becomes difficult.
 
 ### buildSrc
 
-Thư mục buildSrc có thể chứa code build logic được biên dịch và đưa vào classpath của build. Nó thuận tiện cho logic dùng chung trong một repository.
+The `buildSrc` directory can hold build logic code compiled and placed on the build's classpath. It is convenient for logic shared within a single repository.
 
-### Included build
+### Included builds
 
-Included build cho phép tách build logic thành một build riêng và kết nối với build chính. Đây là cách thường dùng để phát triển convention plugin.
+Included builds separate build logic into a standalone build connected to the main build. This is a common approach for developing convention plugins.
 
-### Convention plugin
+### Convention plugins
 
-Convention plugin đóng gói quy ước như Java toolchain, test framework, compiler flags, lint và repository policy. Các project áp dụng plugin thay vì lặp cấu hình.
+Convention plugins encapsulate conventions such as Java toolchains, test frameworks, compiler flags, linting, and repository policies. Projects apply the plugin instead of duplicating configuration.
 
-Ví dụ plugin nội bộ:
+Internal plugin example:
 
     plugins {
         id 'com.example.java-library-conventions'
     }
 
-Một convention plugin nên tập trung vào một loại project hoặc một nhóm quy tắc rõ ràng.
+A convention plugin should focus on one project type or one coherent set of rules.
 
-## 36. Quản lý plugin version
+## 36. Managing plugin versions
 
-Plugin version là một đầu vào quan trọng của build. Nếu không cố định version, build có thể thay đổi hành vi khi plugin được cập nhật.
+Plugin versions are critical build inputs. Without pinned versions, build behavior can change unexpectedly when plugins update.
 
-Ví dụ:
+Example:
 
     plugins {
         id 'com.example.quality' version '1.4.0'
     }
 
-Trong multi-project build, có thể quản lý version ở root với apply false:
+In a multi-project build, versions can be managed at the root with `apply false`:
 
     plugins {
         id 'com.example.quality' version '1.4.0' apply false
@@ -1140,22 +1140,22 @@ Subproject:
         id 'com.example.quality'
     }
 
-Version catalog cũng có thể quản lý plugin alias:
+Version catalogs can also manage plugin aliases:
 
     [plugins]
     quality = { id = "com.example.quality", version = "1.4.0" }
 
-Trong build script:
+In the build script:
 
     plugins {
         alias(libs.plugins.quality)
     }
 
-Hãy kiểm tra cú pháp version catalog theo định dạng libs.versions.toml của dự án và tránh khai báo cùng plugin version ở nhiều nơi với giá trị khác nhau.
+Check version catalog syntax against your project's `libs.versions.toml` format and avoid declaring the same plugin version with different values in multiple places.
 
-## 37. Plugin resolution và plugin marker
+## 37. Plugin resolution and plugin markers
 
-Với plugins DSL, Gradle thường phân giải plugin ID thông qua plugin marker artifact và repository được khai báo trong pluginManagement.
+With the `plugins` DSL, Gradle typically resolves plugin IDs through plugin marker artifacts and repositories declared in `pluginManagement`.
 
 Settings:
 
@@ -1168,20 +1168,20 @@ Settings:
         }
     }
 
-Nếu plugin không tìm thấy:
+If a plugin is not found:
 
-- Kiểm tra plugin ID.
-- Kiểm tra version.
-- Kiểm tra pluginManagement repositories.
-- Kiểm tra network/proxy/credentials.
-- Kiểm tra plugin marker đã được publish hay chưa.
-- Kiểm tra resolutionStrategy nếu tổ chức ánh xạ plugin ID sang module khác.
+- Check the plugin ID.
+- Check the version.
+- Check `pluginManagement` repositories.
+- Check network/proxy/credentials.
+- Check whether the plugin marker has been published.
+- Check `resolutionStrategy` if the organization maps plugin IDs to other modules.
 
-Plugin repository không tự động giống repository dependency. Một dependency có thể resolve được từ mavenCentral trong khi plugin ID vẫn không được tìm thấy nếu plugin repository chưa cấu hình đúng.
+Plugin repositories are not automatically the same as dependency repositories. A dependency might resolve from `mavenCentral` while a plugin ID still fails to resolve if plugin repositories are not configured properly.
 
-## 38. Debug task graph và task execution
+## 38. Debugging the task graph and task execution
 
-Một số lệnh hữu ích:
+Useful commands:
 
     ./gradlew tasks
     ./gradlew tasks --all
@@ -1190,79 +1190,79 @@ Một số lệnh hữu ích:
     ./gradlew build --info
     ./gradlew build --stacktrace
 
-- tasks liệt kê các task công khai.
-- tasks --all bao gồm task phụ/ẩn hơn.
-- help --task mô tả một task.
-- --dry-run hiển thị task dự kiến mà không thực thi action.
-- --info cung cấp thêm log.
-- --stacktrace hiển thị stack trace khi có lỗi.
+- `tasks` lists public tasks.
+- `tasks --all` includes secondary/internal tasks.
+- `help --task` describes a task.
+- `--dry-run` shows planned tasks without executing actions.
+- `--info` provides additional logging.
+- `--stacktrace` prints stack traces on error.
 
-Dry-run không chứng minh task đã chạy hoặc output đã được tạo. Nó chỉ cho biết kế hoạch task ở mức phù hợp với chế độ dry-run.
+Dry-run does not prove tasks actually ran or outputs were produced. It only shows the task plan to the extent supported by dry-run mode.
 
-Với build scan hoặc profile report, có thể phân tích thời gian cấu hình, thời gian task và cache. Hãy dùng công cụ được tổ chức cho phép và chú ý dữ liệu build scan có thể chứa thông tin môi trường.
+Build scans or profile reports can analyze configuration time, task execution time, and cache behavior. Use tools approved by your organization and keep in mind that build scan data may contain environment details.
 
-## 39. Các lỗi thường gặp trong task configuration
+## 39. Common task configuration errors
 
-### Task không được chạy
+### Task does not run
 
-Nguyên nhân có thể là task không nằm trong graph, lệnh gọi sai project path hoặc chỉ có quy tắc ordering mà không có dependency.
+Causes may include the task not being in the graph, an incorrect project path in the command, or having only an ordering rule without a dependency.
 
-Kiểm tra task selector, dependsOn và task graph.
+Check the task selector, `dependsOn`, and the task graph.
 
-### Task chạy trước khi file đầu vào được tạo
+### Task runs before input files are created
 
-Task tiêu thụ file chưa khai báo dependency hoặc input provider. Khai báo output/input và quan hệ giữa task.
+The consuming task has not declared a dependency or input provider. Declare outputs/inputs and the relationship between tasks.
 
-### Task luôn chạy lại
+### Task always reruns
 
-Input/output chưa khai báo đúng, output bị xóa, input thay đổi hoặc task có hành vi không xác định. Kiểm tra up-to-date log và task properties.
+Inputs/outputs are not declared properly, outputs were deleted, inputs changed, or the task behaves non-deterministically. Check up-to-date logs and task properties.
 
-### Configuration Cache không tái sử dụng
+### Configuration Cache is not reused
 
-Build script hoặc plugin truy cập API không tương thích, đọc dữ liệu cấu hình không được theo dõi hoặc có input configuration thay đổi. Đọc báo cáo Configuration Cache và dùng Provider API.
+The build script or a plugin accesses incompatible APIs, reads untracked configuration data, or configuration inputs changed. Inspect the Configuration Cache report and use the Provider API.
 
-### Plugin không tìm thấy
+### Plugin not found
 
-Plugin repository, plugin ID hoặc version sai. Kiểm tra pluginManagement và plugin marker.
+Wrong plugin repository, plugin ID, or version. Check `pluginManagement` and plugin markers.
 
-### Dependency có nhưng task không nhìn thấy
+### Dependency exists but task cannot see it
 
-Dependency được khai báo trong configuration sai hoặc task không dùng classpath tương ứng. Kiểm tra compileClasspath/runtimeClasspath và task property.
+The dependency was declared in the wrong configuration or the task does not use the corresponding classpath. Check `compileClasspath`/`runtimeClasspath` and task properties.
 
-### Build script quá dài và khó bảo trì
+### Build script is too long and hard to maintain
 
-Logic dùng chung bị lặp hoặc task phức tạp được viết bằng nhiều closure. Tách thành convention plugin hoặc custom task type có API rõ.
+Shared logic is duplicated or complex tasks are written using many inline closures. Extract into convention plugins or custom task types with clean APIs.
 
-## 40. Quy tắc chọn Groovy DSL hay Kotlin DSL
+## 40. Rules for choosing Groovy DSL vs. Kotlin DSL
 
-Có thể chọn DSL theo các tiêu chí:
+Choose a DSL based on these criteria:
 
-### Groovy DSL phù hợp khi
+### Groovy DSL fits when
 
-- Repository hiện tại đã dùng Groovy DSL.
-- Nhóm quen với Groovy và cần thay đổi nhỏ.
-- Có nhiều build script hoặc plugin nội bộ dựa trên closure Groovy.
-- Muốn tiếp tục theo cấu trúc hiện hữu mà không migration.
+- The existing repository already uses Groovy DSL.
+- The team is familiar with Groovy and needs only small changes.
+- Many build scripts or internal plugins rely on Groovy closures.
+- You want to follow the existing structure without migrating.
 
-### Kotlin DSL phù hợp khi
+### Kotlin DSL fits when
 
-- Nhóm sử dụng Kotlin thường xuyên.
-- Muốn type-safe accessor và IDE completion tốt.
-- Dự án mới muốn dùng DSL có kiểu tĩnh.
-- Build logic cần refactor với sự hỗ trợ của compiler/IDE.
+- The team uses Kotlin regularly.
+- You want type-safe accessors and strong IDE completion.
+- A new project wants a statically typed DSL.
+- Build logic needs refactoring supported by compiler/IDE checks.
 
-Kotlin DSL có thể cần thời gian biên dịch script và hỗ trợ IDE ban đầu; Groovy DSL linh hoạt hơn nhưng một số lỗi chỉ xuất hiện khi build chạy. Cả hai đều có thể tạo build nhanh và rõ nếu dùng API Gradle đúng cách.
+Kotlin DSL can incur initial script compilation and IDE indexing overhead; Groovy DSL is more dynamic, though some errors appear only at build runtime. Both can produce fast, clear builds when Gradle APIs are used properly.
 
-Không nên chuyển DSL chỉ vì xu hướng. Nếu migration, hãy giữ hành vi build tương đương và thực hiện theo từng file/project.
+Do not switch DSLs solely for trends. If migrating, preserve equivalent build behavior and migrate file by file or project by project.
 
-## 41. Ví dụ multi-project với plugin và task
+## 41. Multi-project example with plugins and tasks
 
-settings.gradle:
+`settings.gradle`:
 
     rootProject.name = 'shop'
     include 'domain', 'application'
 
-Root build.gradle:
+Root `build.gradle`:
 
     plugins {
         id 'base'
@@ -1274,7 +1274,7 @@ Root build.gradle:
         }
     }
 
-domain/build.gradle:
+`domain/build.gradle`:
 
     plugins {
         id 'java-library'
@@ -1283,7 +1283,7 @@ domain/build.gradle:
     group = 'com.example.shop'
     version = '1.0.0'
 
-application/build.gradle:
+`application/build.gradle`:
 
     plugins {
         id 'application'
@@ -1297,49 +1297,49 @@ application/build.gradle:
         mainClass = 'com.example.shop.Main'
     }
 
-Chạy:
+Run:
 
     ./gradlew projects
     ./gradlew :domain:build
     ./gradlew :application:run
     ./gradlew build
 
-Plugin của từng project tạo task và extension tương ứng. Dependency project(':domain') giúp Gradle thiết lập thứ tự build để application sử dụng output của domain.
+Each project's plugins create the corresponding tasks and extensions. The `project(':domain')` dependency tells Gradle to order the build so `application` uses `domain`'s outputs.
 
-## 42. Nguyên tắc thiết kế task tốt
+## 42. Principles for designing good tasks
 
-- Một task nên có trách nhiệm rõ và tên mô tả hành động.
-- Dùng task type khi logic cần tái sử dụng.
-- Đăng ký task bằng tasks.register.
-- Cấu hình task có sẵn bằng tasks.named hoặc configureEach.
-- Khai báo đầy đủ input và output.
-- Dùng Property, Provider, RegularFileProperty và DirectoryProperty.
-- Không thực hiện công việc nặng trong giai đoạn configuration.
-- Tránh truy cập Project từ task action.
-- Không cache task có side effect hoặc input không xác định.
-- Khai báo dependsOn khi task thực sự cần output của task khác.
-- Không dùng mustRunAfter để thay thế dependency dữ liệu.
-- Dùng output riêng để hỗ trợ parallel execution.
-- Giữ task lifecycle gọn và dễ dự đoán.
+- A task should have a clear responsibility and an action-oriented name.
+- Use custom task types when logic needs to be reused.
+- Register tasks with `tasks.register`.
+- Configure existing tasks with `tasks.named` or `configureEach`.
+- Declare complete inputs and outputs.
+- Use `Property`, `Provider`, `RegularFileProperty`, and `DirectoryProperty`.
+- Do not perform heavy work during the configuration phase.
+- Avoid accessing `Project` from task actions.
+- Do not cache tasks with side effects or non-deterministic inputs.
+- Declare `dependsOn` when a task genuinely needs another task's outputs.
+- Do not use `mustRunAfter` to replace data dependencies.
+- Use dedicated outputs to support parallel execution.
+- Keep the task lifecycle clean and predictable.
 
-## 43. Nguyên tắc thiết kế plugin tốt
+## 43. Principles for designing good plugins
 
-- Plugin nên có một mục tiêu hoặc nhóm quy ước rõ ràng.
-- Dùng extension để người dùng cấu hình thay vì hard-code.
-- Đăng ký task lazy và không tạo task không cần thiết.
-- Không tự ý ghi đè cấu hình consumer nếu không có lý do.
-- Tách cấu hình plugin resolution và dependency resolution.
-- Cố định version plugin.
-- Dùng Provider API để nối dữ liệu.
-- Viết task type có input/output rõ.
-- Tương thích Configuration Cache nếu có thể.
-- Tài liệu hóa task, extension và default values.
-- Kiểm thử plugin trong project mẫu hoặc TestKit.
+- A plugin should have a clear purpose or coherent set of conventions.
+- Use extensions for user configuration instead of hard-coding values.
+- Register tasks lazily and avoid creating unnecessary tasks.
+- Do not arbitrarily override consumer configuration without reason.
+- Separate plugin resolution configuration from dependency resolution configuration.
+- Pin plugin versions.
+- Use the Provider API to wire data.
+- Write task types with clear inputs/outputs.
+- Maintain Configuration Cache compatibility where possible.
+- Document tasks, extensions, and default values.
+- Test plugins with sample projects or TestKit.
 
-## 44. Tổng kết
+## 44. Summary
 
-Gradle xây dựng quá trình build từ task graph. Task mô tả công việc, input/output và quan hệ phụ thuộc; plugin bổ sung task, extension, dependency configuration và quy ước; Groovy DSL hoặc Kotlin DSL là cách khai báo mô hình đó trong build script.
+Gradle constructs builds from a task graph. Tasks describe work, inputs/outputs, and dependencies; plugins add tasks, extensions, dependency configurations, and conventions; Groovy DSL or Kotlin DSL declares that model in build scripts.
 
-Hiểu ba giai đoạn initialization, configuration và execution giúp xác định code nào chạy khi build được khởi tạo, task được cấu hình và task action được thực thi. Dùng tasks.register, tasks.named, configureEach và Provider API giúp trì hoãn công việc không cần thiết và hỗ trợ Configuration Cache. Khai báo input/output chính xác giúp up-to-date checking và Build Cache hoạt động an toàn.
+Understanding the three phases—initialization, configuration, and execution—clarifies which code runs when the build is initialized, tasks are configured, and task actions execute. Using `tasks.register`, `tasks.named`, `configureEach`, and the Provider API defers unnecessary work and supports the Configuration Cache. Accurately declaring inputs/outputs enables up-to-date checking and the Build Cache to operate safely.
 
-Plugin nên đóng gói quy ước và tính năng có thể tái sử dụng. Extension cung cấp bề mặt cấu hình; task type chứa logic thực thi; plugin repositories phân giải plugin, còn dependency repositories phân giải thư viện ứng dụng. Groovy DSL và Kotlin DSL cùng cấu hình một mô hình Gradle, vì vậy lựa chọn dựa trên khả năng bảo trì và kỹ năng của nhóm. Khi task, plugin và DSL được thiết kế rõ ràng, build trở nên dễ đọc, dễ mở rộng, có thể tăng tốc và đáng tin cậy hơn.
+Plugins should package reusable conventions and capabilities. Extensions provide the configuration surface; task types hold execution logic; plugin repositories resolve plugins, while dependency repositories resolve application libraries. Groovy DSL and Kotlin DSL configure the same Gradle model, so the choice depends on maintainability and team skills. When tasks, plugins, and DSLs are designed clearly, builds become easier to read, easier to extend, faster, and more reliable.

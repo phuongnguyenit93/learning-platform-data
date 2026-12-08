@@ -1,33 +1,33 @@
-# Ủy quyền nạp lớp và các ngoại lệ đối với API nền tảng
+# Class-Loading Delegation and Exceptions for Platform APIs
 
-Trong Apache Tomcat, **ClassLoader** quyết định một class Java được tìm ở đâu, được định nghĩa bởi thành phần nào và có thể được nhìn thấy từ ứng dụng web nào. Hiểu cơ chế **ủy quyền nạp lớp (class-loading delegation)** là điều kiện quan trọng để chẩn đoán các lỗi như **ClassNotFoundException**, **NoClassDefFoundError**, **ClassCastException**, xung đột phiên bản thư viện hoặc rò rỉ bộ nhớ sau khi redeploy.
+In Apache Tomcat, the **ClassLoader** determines where a Java class is found, which component defines it, and which web applications can see it. Understanding **class-loading delegation** is essential for diagnosing errors such as **ClassNotFoundException**, **NoClassDefFoundError**, **ClassCastException**, library version conflicts, or memory leaks after a redeploy.
 
-Điểm dễ nhầm nhất là: Java truyền thống thường dùng mô hình **parent-first**; trong khi ClassLoader riêng của web application trên Tomcat, với cấu hình mặc định, thường ưu tiên **class của ứng dụng trước (local-first)** cho nhiều thư viện. Cơ chế local-first này vẫn có những **ngoại lệ bắt buộc**: các lớp nền tảng Java và các API chuẩn do Tomcat cung cấp phải được bảo vệ khỏi việc bị ứng dụng thay thế.
+The most common point of confusion is: traditional Java typically uses a **parent-first** model, whereas the dedicated ClassLoader for a web application in Tomcat, under the default configuration, usually prioritizes **the application's own classes first (local-first)** for many libraries. This local-first mechanism still has **mandatory exceptions**: Java platform classes and standard APIs provided by Tomcat must be protected from being replaced by an application.
 
-Bài học nằm trong chương **Classloader** của module vận hành Tomcat. Mục tiêu là hiểu cơ chế lựa chọn lớp, biết ngoại lệ áp dụng ở đâu, dự đoán xung đột classpath khi deploy WAR và có quy trình điều tra lỗi class loading ở production.
+This lesson belongs to the **Classloader** chapter of the Tomcat operations module. Its goal is to understand class selection, know where exceptions apply, anticipate classpath conflicts when deploying WARs, and establish a workflow for investigating class-loading errors in production.
 
-## 1. ClassLoader, classpath và danh tính của class
+## 1. ClassLoader, classpath, and class identity
 
-### 1.1. ClassLoader thực hiện nhiệm vụ gì?
+### 1.1. What does a ClassLoader do?
 
-Java không nạp mọi class của toàn bộ chương trình ngay từ đầu. Khi một class được tham chiếu, JVM sử dụng một ClassLoader thích hợp để tìm bytecode, định nghĩa class và liên kết class đó vào quá trình thực thi.
+Java does not load every class of an entire program upfront. When a class is referenced, the JVM uses an appropriate ClassLoader to locate the bytecode, define the class, and link it into execution.
 
-Một ClassLoader có thể lấy bytecode từ JAR, thư mục class, module hoặc nguồn khác được cho phép bởi thiết kế của loader.
+A ClassLoader can obtain bytecode from JARs, classes directories, modules, or other sources permitted by the loader's design.
 
-Với ứng dụng Tomcat:
+For a Tomcat application:
 
-- Các class của Java SE đến từ runtime Java.
-- Các class phục vụ chính Tomcat đến từ thư viện của máy chủ.
-- Các class riêng của ứng dụng đến từ **WEB-INF/classes** và **WEB-INF/lib**.
-- Các thư viện dùng chung có thể nằm trong vùng classpath dùng chung do quản trị viên cấu hình.
+- Java SE classes come from the Java runtime.
+- Classes serving Tomcat itself come from the server's libraries.
+- Application-specific classes come from **WEB-INF/classes** and **WEB-INF/lib**.
+- Shared libraries may reside in shared classpath areas configured by the administrator.
 
-ClassLoader khác với hệ thống file. Một JAR nằm trên đĩa chưa chắc nằm trong phạm vi tìm kiếm của ClassLoader đang được dùng.
+A ClassLoader differs from a filesystem. A JAR sitting on disk is not necessarily within the search scope of the active ClassLoader.
 
-### 1.2. Danh tính của class gồm tên và ClassLoader
+### 1.2. Class identity consists of name and ClassLoader
 
-Trong JVM, hai class có cùng tên đầy đủ vẫn có thể là **hai kiểu khác nhau** nếu được định nghĩa bởi hai ClassLoader khác nhau.
+In the JVM, two classes with the same fully qualified name can still be **two different types** if defined by two different ClassLoaders.
 
-Có thể hình dung danh tính lớp:
+You can picture class identity as:
 
 ~~~text
 Class identity = (binary class name, defining ClassLoader)
@@ -36,69 +36,69 @@ Class identity = (binary class name, defining ClassLoader)
 (com.example.dto.Order, WebappClassLoader-B)
 ~~~
 
-Hai class này có cùng tên Java, nhưng không thể tự động ép kiểu qua lại. Chúng có thể xuất hiện khi hai ứng dụng Tomcat cùng đóng gói một thư viện hoặc khi một ứng dụng redeploy tạo ClassLoader mới.
+These two classes share the same Java name, yet cannot be automatically cast to each other. They can arise when two Tomcat applications package the same library or when a redeploy creates a new ClassLoader.
 
-Do đó, thông báo **ClassCastException** có thể đề cập cùng một tên class ở cả hai phía. Khi đó cần kiểm tra ClassLoader đã định nghĩa từng class, thay vì chỉ đối chiếu tên package.
+Consequently, a **ClassCastException** message can mention the exact same class name on both sides. In that case, inspect the ClassLoader that defined each class instead of only comparing package names.
 
-### 1.3. Loading, linking và initialization là các việc khác nhau
+### 1.3. Loading, linking, and initialization are distinct tasks
 
-Quá trình thực thi class có thể bao gồm:
+The class execution lifecycle can involve:
 
-1. **Loading:** tìm và định nghĩa class từ bytecode.
-2. **Linking:** kiểm tra bytecode, chuẩn bị metadata và giải quyết tham chiếu theo quy tắc JVM.
-3. **Initialization:** chạy phần khởi tạo static khi Java yêu cầu.
+1. **Loading:** locating and defining the class from bytecode.
+2. **Linking:** verifying bytecode, preparing metadata, and resolving references per JVM rules.
+3. **Initialization:** executing static initialization when required by Java.
 
-Những giai đoạn này giúp phân biệt lỗi: không tìm được class, tìm thấy nhưng thiếu dependency, hoặc class đã nạp nhưng khởi tạo static thất bại.
+These phases help distinguish errors: failing to find the class, finding it while missing a dependency, or loading the class but failing static initialization.
 
-Không nên đồng nhất **class được tìm thấy** với **class đã khởi tạo thành công**.
+Do not equate **a class being found** with **a class being successfully initialized**.
 
-## 2. Mô hình ủy quyền parent-first của Java
+## 2. Java's parent-first delegation model
 
-Trong mô hình delegation thông thường, một loader hỏi loader cha trước khi tự tìm class.
+In the standard delegation model, a loader asks its parent loader before searching for the class itself.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ~~~mermaid
 flowchart TD
-    Need["Cần nạp com.example.Feature"]
-    Loaded{"Class đã nạp?"}
-    Parent["Ủy quyền cho parent"]
-    FoundParent{"Parent tìm được?"}
-    Local["Tìm trong nguồn của loader hiện tại"]
-    FoundLocal{"Tìm được?"}
-    Return["Trả về Class"]
+    Need["Need to load com.example.Feature"]
+    Loaded{"Class already loaded?"}
+    Parent["Delegate to parent"]
+    FoundParent{"Parent found it?"}
+    Local["Search current loader's sources"]
+    FoundLocal{"Found?"}
+    Return["Return Class"]
     Fail["ClassNotFoundException"]
 
     Need --> Loaded
-    Loaded -->|"Có"| Return
-    Loaded -->|"Chưa"| Parent
+    Loaded -->|"Yes"| Return
+    Loaded -->|"No"| Parent
     Parent --> FoundParent
-    FoundParent -->|"Có"| Return
-    FoundParent -->|"Không"| Local
+    FoundParent -->|"Yes"| Return
+    FoundParent -->|"No"| Local
     Local --> FoundLocal
-    FoundLocal -->|"Có"| Return
-    FoundLocal -->|"Không"| Fail
+    FoundLocal -->|"Yes"| Return
+    FoundLocal -->|"No"| Fail
 ~~~
 
-Đây là mô hình **parent-first** ở mức khái niệm, không phải toàn bộ thuật toán nội bộ của từng ClassLoader. Các loader chuyên biệt có thể dùng quy tắc riêng; cơ chế nạp class của Java còn chịu ảnh hưởng của hệ thống module và các ràng buộc JVM.
+This is the conceptual **parent-first** model, not the complete internal algorithm of every ClassLoader. Specialized loaders may apply their own rules; Java's class loading is also shaped by the module system and JVM constraints.
 
-Ưu điểm chính của parent-first:
+Main advantages of parent-first:
 
-- Hạn chế việc ứng dụng vô tình thay thế lớp chung của runtime.
-- Giữ một định nghĩa class nhất quán cho các API mà nhiều thành phần cần chia sẻ.
-- Giảm xung đột kiểu giữa code ứng dụng và thư viện của nền tảng.
+- Prevents applications from accidentally replacing shared runtime classes.
+- Maintains a single consistent class definition for APIs shared across many components.
+- Reduces type conflicts between application code and platform libraries.
 
-Ví dụ, class **java.lang.String** phải đến từ runtime Java, không thể được thay thế bằng một class có cùng tên trong WEB-INF/lib.
+For example, **java.lang.String** must come from the Java runtime and cannot be replaced by a same-named class inside WEB-INF/lib.
 
-## 3. Các tầng ClassLoader của Tomcat
+## 3. Tomcat's ClassLoader tiers
 
-Tomcat tổ chức classpath để code máy chủ và từng web application có phạm vi riêng. Một mô hình đơn giản:
+Tomcat organizes the classpath so server code and individual web applications have distinct scopes. A simplified model:
 
 ~~~mermaid
 flowchart TD
-    Runtime["Java runtime / Bootstrap và platform classes"]
-    System["System ClassLoader<br/>Thành phần khởi động Tomcat"]
-    Common["Common ClassLoader<br/>Thư viện dùng chung của Tomcat"]
+    Runtime["Java runtime / Bootstrap and platform classes"]
+    System["System ClassLoader<br/>Tomcat startup components"]
+    Common["Common ClassLoader<br/>Tomcat shared libraries"]
     WebA["Webapp ClassLoader A<br/>WEB-INF/classes + WEB-INF/lib"]
     WebB["Webapp ClassLoader B<br/>WEB-INF/classes + WEB-INF/lib"]
 
@@ -108,23 +108,23 @@ flowchart TD
     Common --> WebB
 ~~~
 
-Sơ đồ chỉ thể hiện đường liên hệ và khả năng ủy quyền điển hình, không thể hiện đầy đủ mọi loader hoặc thay đổi trong từng bản Tomcat. Nếu cấu hình thêm **Server** hoặc **Shared** classloader, phạm vi nhìn thấy của class có thể khác.
+The diagram illustrates typical links and delegation paths, not every loader or variation across all Tomcat versions. If **Server** or **Shared** classloaders are also configured, class visibility may differ.
 
-| Tầng | Vai trò chính | Ví dụ nội dung |
+| Tier | Primary role | Example contents |
 |---|---|---|
-| Java runtime | Cung cấp API và implementation của Java SE | java.lang, java.util, java.sql |
-| System | Hỗ trợ quá trình khởi động Tomcat | Thành phần bootstrap của Tomcat |
-| Common | Thư viện chung nhìn thấy từ Tomcat và các webapp | Các thư viện trong vùng common.loader |
-| Webapp A | Class riêng của ứng dụng A | WEB-INF/classes và WEB-INF/lib của A |
-| Webapp B | Class riêng của ứng dụng B | WEB-INF/classes và WEB-INF/lib của B |
+| Java runtime | Provides Java SE APIs and implementations | java.lang, java.util, java.sql |
+| System | Supports Tomcat startup | Tomcat bootstrap components |
+| Common | Shared libraries visible to Tomcat and webapps | Libraries in the common.loader area |
+| Webapp A | Classes belonging to application A | WEB-INF/classes and WEB-INF/lib of A |
+| Webapp B | Classes belonging to application B | WEB-INF/classes and WEB-INF/lib of B |
 
-Trong cấu hình điển hình, Tomcat sử dụng các vùng dưới **CATALINA_HOME** và **CATALINA_BASE** để nạp class cho chính máy chủ; **conf/catalina.properties** có thể định nghĩa các repository như **common.loader**. Đường dẫn thực tế phụ thuộc cách cài đặt, tách CATALINA_BASE và cấu hình classloader của instance.
+In a typical setup, Tomcat uses areas under **CATALINA_HOME** and **CATALINA_BASE** to load server classes; **conf/catalina.properties** may define repositories such as **common.loader**. Actual paths depend on the installation layout, CATALINA_BASE separation, and instance classloader configuration.
 
-Không được suy ra rằng mọi JAR trong thư mục lib của một webapp sẽ tự động hiển thị cho webapp khác. Các webapp có ClassLoader riêng để cách ly class và dependency.
+Do not infer that JARs in one webapp's lib directory become automatically visible to another webapp. Webapps have separate ClassLoaders to isolate classes and dependencies.
 
-### 3.1. WEB-INF/classes và WEB-INF/lib
+### 3.1. WEB-INF/classes and WEB-INF/lib
 
-Một WAR điển hình:
+A typical WAR:
 
 ~~~text
 orders.war
@@ -138,49 +138,49 @@ orders.war
 └── index.html
 ~~~
 
-Webapp ClassLoader có thể tìm class của ứng dụng trong WEB-INF/classes và các JAR trong WEB-INF/lib.
+The Webapp ClassLoader searches for application classes in WEB-INF/classes and JARs in WEB-INF/lib.
 
-Thứ tự giữa nhiều JAR trong WEB-INF/lib không nên được dùng như một cơ chế chọn version thư viện. Nếu hai JAR chứa cùng một class, cần loại bỏ dependency trùng lặp tại bước build thay vì trông chờ Tomcat chọn đúng JAR theo tên file.
+The ordering among multiple JARs in WEB-INF/lib should not be relied upon as a library version selection mechanism. If two JARs contain the same class, eliminate the duplicate dependency at build time instead of relying on Tomcat to pick the right JAR by filename.
 
-### 3.2. Phạm vi thư viện chung
+### 3.2. Shared library scope
 
-Đưa một thư viện vào vùng dùng chung có thể khiến nhiều ứng dụng thấy cùng class do một loader cha định nghĩa. Cách này có ích với một số thành phần quản trị chung nhưng cần quản lý version cẩn thận.
+Placing a library in the shared area causes multiple applications to see the same class defined by a parent loader. This is useful for certain shared administrative components, but versions must be managed carefully.
 
-Nếu hai ứng dụng yêu cầu hai version không tương thích của cùng thư viện, đóng gói chúng vào WEB-INF/lib riêng thường giúp tách biệt hơn so với đặt cả hai trong Common.
+If two applications require two incompatible versions of the same library, packaging them into separate WEB-INF/lib directories generally provides better isolation than placing both in Common.
 
-Đặc biệt chú ý ranh giới type của object được chuyển giữa code dùng chung và code trong ứng dụng: cùng tên class nhưng loader định nghĩa khác nhau có thể gây lỗi ép kiểu.
+Pay close attention to type boundaries for objects passed between shared code and application code: identical class names with different defining loaders can cause cast errors.
 
-## 4. Quy tắc local-first mặc định của Webapp ClassLoader
+## 4. Default local-first rule of the Webapp ClassLoader
 
-Theo hành vi mặc định của Webapp ClassLoader trong Tomcat, với nhiều class của ứng dụng, loader sẽ **tìm trong vùng local trước khi nhờ parent**.
+Under the default behavior of Tomcat's Webapp ClassLoader, for many application classes, the loader **searches locally before asking the parent**.
 
-Một sơ đồ đơn giản cho các class không thuộc ngoại lệ:
+A simplified diagram for classes not subject to exceptions:
 
 ~~~mermaid
 flowchart TD
-    Need["Cần nạp com.example.util.Parser"]
-    Loaded{"Đã nạp?"}
-    Local["Tìm WEB-INF/classes,<br/>WEB-INF/lib"]
-    LocalFound{"Tìm thấy?"}
-    Parent["Tìm ở parent classloaders"]
-    ParentFound{"Tìm thấy?"}
-    Success["Trả về Class"]
+    Need["Need to load com.example.util.Parser"]
+    Loaded{"Already loaded?"}
+    Local["Search WEB-INF/classes,<br/>WEB-INF/lib"]
+    LocalFound{"Found?"}
+    Parent["Search parent classloaders"]
+    ParentFound{"Found?"}
+    Success["Return Class"]
     Fail["ClassNotFoundException"]
 
     Need --> Loaded
-    Loaded -->|"Có"| Success
-    Loaded -->|"Không"| Local
+    Loaded -->|"Yes"| Success
+    Loaded -->|"No"| Local
     Local --> LocalFound
-    LocalFound -->|"Có"| Success
-    LocalFound -->|"Không"| Parent
+    LocalFound -->|"Yes"| Success
+    LocalFound -->|"No"| Parent
     Parent --> ParentFound
-    ParentFound -->|"Có"| Success
-    ParentFound -->|"Không"| Fail
+    ParentFound -->|"Yes"| Success
+    ParentFound -->|"No"| Fail
 ~~~
 
-Điều này giúp ứng dụng dùng version thư viện của riêng nó khi Common cũng có một version khác.
+This allows an application to use its own library version even when Common has another version.
 
-Ví dụ:
+Example:
 
 ~~~text
 $CATALINA_BASE/lib/
@@ -192,38 +192,38 @@ orders.war/WEB-INF/lib/
     └── com.example.util.Parser
 ~~~
 
-Trong chế độ local-first thông thường, **OrderServlet** có thể nạp **com.example.util.Parser** từ thư viện local của Orders, thay vì từ Common.
+In normal local-first mode, **OrderServlet** loads **com.example.util.Parser** from Orders' local library rather than from Common.
 
-Tuy nhiên, quy tắc này **không áp dụng vô điều kiện**. Nó có các ngoại lệ bắt buộc cho Java platform và API đặc tả mà Tomcat cung cấp.
+However, this rule **does not apply unconditionally**. It has mandatory exceptions for the Java platform and specification APIs provided by Tomcat.
 
-### 4.1. Thứ tự khái niệm khi delegate=false
+### 4.1. Conceptual order when delegate=false
 
-Với các class bình thường, thứ tự có thể mô tả như sau:
+For regular classes, the order can be described as:
 
-1. Kiểm tra class đã được loader nạp chưa.
-2. Tuân thủ ngoại lệ bắt buộc đối với class nền tảng.
-3. Tìm trong WEB-INF/classes.
-4. Tìm trong JAR thuộc WEB-INF/lib.
-5. Ủy quyền cho parent để tìm ở vùng classpath mà parent quản lý.
+1. Check whether the class has already been loaded by the loader.
+2. Honor mandatory exceptions for platform classes.
+3. Search in WEB-INF/classes.
+4. Search in JARs under WEB-INF/lib.
+5. Delegate to the parent to search classpath areas managed by the parent.
 
-Đây là cách hiểu để phân tích cấu hình, không phải cam kết về mọi phương thức nội bộ hoặc mọi cách quét resource. Class và resource có thể có các API tìm kiếm khác nhau.
+This is a model for analyzing configuration, not a guarantee about every internal method or every resource scan mechanism. Class lookup and resource lookup can use different APIs.
 
-### 4.2. Vì sao Tomcat chọn local-first?
+### 4.2. Why did Tomcat choose local-first?
 
-Ứng dụng web thường mang theo dependency trong WAR. Local-first giúp:
+Web applications commonly carry dependencies inside their WARs. Local-first enables:
 
-- Mỗi ứng dụng quản lý version dependency riêng.
-- Hai ứng dụng có thể dùng hai version của cùng thư viện.
-- Nâng cấp dependency của một ứng dụng mà ít ảnh hưởng ứng dụng khác.
-- Giảm phụ thuộc vào classpath dùng chung của máy chủ.
+- Each application to manage its own dependency versions.
+- Two applications to use two versions of the same library.
+- Upgrading one application's dependencies with minimal impact on other applications.
+- Reduced dependence on the server's shared classpath.
 
-Đổi lại, nếu code máy chủ hoặc framework dùng chung cần trao đổi object cụ thể với code ứng dụng, ranh giới ClassLoader phải được thiết kế rõ ràng.
+In return, if server code or shared frameworks need to exchange concrete objects with application code, ClassLoader boundaries must be designed explicitly.
 
-## 5. Ngoại lệ thứ nhất: lớp nền tảng Java SE
+## 5. First exception: Java SE platform classes
 
-Những class thuộc **nền tảng Java**, chẳng hạn **java.lang.String**, **java.util.List**, **java.lang.Thread** và các API Java SE khác, phải được nạp theo ranh giới mà JVM và module runtime quy định.
+Classes belonging to the **Java platform**, such as **java.lang.String**, **java.util.List**, **java.lang.Thread**, and other Java SE APIs, must be loaded within the boundaries defined by the JVM and runtime modules.
 
-Ví dụ, dù một WAR chứa:
+For example, even if a WAR contains:
 
 ~~~text
 WEB-INF/classes/
@@ -232,60 +232,60 @@ WEB-INF/classes/
         └── String.class
 ~~~
 
-nó **không thể thay thế java.lang.String của Java runtime**. Việc định nghĩa class trong các package được JVM bảo vệ là không hợp lệ.
+it **cannot replace the Java runtime's java.lang.String**. Defining classes inside JVM-protected packages is invalid.
 
-Ý nghĩa thực tế:
+Practical implications:
 
-- Ứng dụng không thể "vá" Java SE API bằng cách thả một class cùng tên vào WAR.
-- Nếu một chương trình yêu cầu API không tồn tại trên phiên bản Java đang chạy, thêm class giả mạo trong package Java không phải cách sửa.
-- Cần chọn đúng phiên bản Java cho Tomcat và ứng dụng hoặc dùng thư viện hỗ trợ tương thích.
+- An application cannot "patch" a Java SE API by dropping a same-named class into a WAR.
+- If a program requires an API absent on the running Java version, adding a fake class in a Java package is not a valid fix.
+- Choose the appropriate Java version for Tomcat and the application, or use a compatible library.
 
-### 5.1. Java platform API và thư viện ngoài không đồng nhất
+### 5.1. Java platform APIs and external libraries are not identical
 
-Đừng đánh đồng mọi package bắt đầu bằng **javax.** hoặc **jakarta.** với nền tảng Java.
+Do not equate every package starting with **javax.** or **jakarta.** with the Java platform.
 
-Ví dụ:
+Examples:
 
-- **java.sql.DataSource** không phải tên API đúng; API chuẩn là **javax.sql.DataSource**, thuộc Java SE.
-- **javax.servlet.Servlet** trong Tomcat 9 và **jakarta.servlet.Servlet** trong Tomcat 10+ là Servlet API do container cung cấp.
-- **jakarta.persistence.Entity** là API thuộc hệ sinh thái Jakarta Persistence; một Tomcat servlet container thuần không tự động cung cấp đầy đủ Jakarta Persistence implementation.
-- Các thư viện ứng dụng khác có thể dùng package jakarta.* nhưng không thuộc danh sách API mà Tomcat bảo vệ theo cùng cách.
+- **java.sql.DataSource** is not the right API name; the standard API is **javax.sql.DataSource**, which belongs to Java SE.
+- **javax.servlet.Servlet** in Tomcat 9 and **jakarta.servlet.Servlet** in Tomcat 10+ are container-provided Servlet APIs.
+- **jakarta.persistence.Entity** is an API from the Jakarta Persistence ecosystem; a standalone Tomcat servlet container does not automatically provide a full Jakarta Persistence implementation.
+- Other application libraries may use jakarta.* packages yet not belong to the list of APIs Tomcat protects in the same manner.
 
-Hãy xác định **API thuộc thành phần nào cung cấp**, thay vì chỉ nhìn tiền tố package.
+Identify **which component provides the API**, rather than looking solely at the package prefix.
 
 ### 5.2. Java module system
 
-Trên Java hiện đại, nhiều API nền tảng nằm trong module của JDK. Điều này bổ sung quy tắc truy cập package, module và reflective access.
+On modern Java, many platform APIs reside inside JDK modules. This adds rules governing package visibility, modules, and reflective access.
 
-Nếu gặp **InaccessibleObjectException** hoặc lỗi truy cập module, nguyên nhân có thể là hạn chế reflection của Java Module System, không phải đơn thuần là thứ tự ưu tiên WEB-INF/lib.
+If you encounter **InaccessibleObjectException** or module access errors, the cause may be Java Module System reflection restrictions rather than simply WEB-INF/lib precedence.
 
-Không dùng tùy tiện các tham số mở package của JVM để giải quyết lỗi classpath; trước hết phải hiểu thư viện cần truy cập API nào.
+Do not arbitrarily pass JVM module-opening flags to solve classpath errors; first understand which API the library is trying to access.
 
-## 6. Ngoại lệ thứ hai: API đặc tả do Tomcat triển khai
+## 6. Second exception: specification APIs implemented by Tomcat
 
-Tomcat phải bảo đảm ứng dụng sử dụng một định nghĩa nhất quán của các API container mà Tomcat triển khai. Vì vậy, Webapp ClassLoader **luôn ưu tiên ủy quyền** cho các API chuẩn nhất định, bất kể quy tắc local-first của các thư viện thông thường.
+Tomcat must ensure applications use a consistent definition of the container APIs Tomcat implements. Therefore, the Webapp ClassLoader **always prioritizes delegation** for specific standard APIs, regardless of the local-first rule for regular libraries.
 
-Những nhóm thường được nhắc đến gồm:
+Commonly cited groups include:
 
 - **Servlet API**.
 - **JSP API**.
 - **Expression Language (EL) API**.
 - **WebSocket API**.
 
-Tên package cụ thể phụ thuộc thế hệ Tomcat và phiên bản đặc tả.
+Specific package names depend on the Tomcat generation and specification version.
 
-| Hệ sinh thái | Ví dụ API | Cách hiểu |
+| Ecosystem | Example APIs | How to interpret |
 |---|---|---|
-| Tomcat 9 / Java EE | javax.servlet.*, javax.servlet.jsp.*, javax.el.*, javax.websocket.* | Container cung cấp API theo namespace javax |
-| Tomcat 10.1+ / Jakarta EE | jakarta.servlet.*, jakarta.servlet.jsp.*, jakarta.el.*, jakarta.websocket.* | Container cung cấp API theo namespace jakarta |
-| API Java SE | java.*, javax.sql.* và các gói thuộc JDK | Bị ràng buộc bởi Java runtime/platform |
-| Thư viện ứng dụng khác | com.fasterxml.*, org.example.*, các Jakarta API không do Tomcat cung cấp | Xét theo classpath và cơ chế loader thực tế |
+| Tomcat 9 / Java EE | javax.servlet.*, javax.servlet.jsp.*, javax.el.*, javax.websocket.* | Container provides APIs under the javax namespace |
+| Tomcat 10.1+ / Jakarta EE | jakarta.servlet.*, jakarta.servlet.jsp.*, jakarta.el.*, jakarta.websocket.* | Container provides APIs under the jakarta namespace |
+| Java SE APIs | java.*, javax.sql.*, and JDK packages | Bound by the Java runtime/platform |
+| Other application libraries | com.fasterxml.*, org.example.*, Jakarta APIs not provided by Tomcat | Governed by classpath and actual loader behavior |
 
-Bảng mang tính định hướng. Không nên suy ra mọi gói thuộc jakarta.* đều được Tomcat cung cấp hoặc ưu tiên nạp từ parent.
+This table is a guide. Do not infer that every jakarta.* package is provided by Tomcat or parent-delegated.
 
-### 6.1. Điều gì xảy ra nếu WAR đóng gói servlet-api.jar?
+### 6.1. What happens if a WAR packages servlet-api.jar?
 
-Giả sử Tomcat 10.1 đã cung cấp API **jakarta.servlet**; WAR lại có:
+Suppose Tomcat 10.1 already provides **jakarta.servlet**, and the WAR also contains:
 
 ~~~text
 orders.war
@@ -294,9 +294,9 @@ orders.war
         └── jakarta.servlet-api.jar
 ~~~
 
-Đây là cách đóng gói không cần thiết và dễ gây nhầm lẫn về phiên bản. Đối với các API container thực thi, Tomcat ưu tiên định nghĩa API do container cung cấp. Vì vậy, **thả thêm JAR cùng API vào WEB-INF/lib không phải cách hợp lệ để nâng cấp Servlet API của Tomcat**.
+This is unnecessary packaging and creates version confusion. For container-implemented APIs, Tomcat prioritizes the container-provided API definition. Consequently, **dropping another JAR of the same API into WEB-INF/lib is not a valid way to upgrade Tomcat's Servlet API**.
 
-Trong dự án Maven, dependency Servlet API thường khai báo với scope **provided**:
+In Maven projects, the Servlet API dependency is typically declared with **provided** scope:
 
 ~~~xml
 <dependency>
@@ -307,28 +307,28 @@ Trong dự án Maven, dependency Servlet API thường khai báo với scope **p
 </dependency>
 ~~~
 
-Ví dụ này minh họa cách để API sẵn có cho biên dịch mà không đóng gói vào WAR. Version thực tế phải phù hợp phiên bản Tomcat mục tiêu; Tomcat 9 dùng tọa độ và namespace javax tương ứng.
+This example illustrates making the API available at compile time without packaging it into the WAR. The actual version must match the target Tomcat version; Tomcat 9 uses corresponding javax coordinates and namespace.
 
-Trong Gradle, ý tưởng tương đương là đặt Servlet API trong cấu hình dependency chỉ phục vụ biên dịch, theo plugin và cấu trúc build đang dùng.
+In Gradle, the equivalent idea is placing the Servlet API in a compile-only dependency configuration according to the plugins and build layout in use.
 
-### 6.2. Không dùng delegate=false để ép override API nền tảng
+### 6.2. Do not use delegate=false to force-override platform APIs
 
-Một hiểu nhầm phổ biến là "Tomcat local-first nên WAR muốn cung cấp bất kỳ class nào cũng được".
+A common misconception is "Tomcat is local-first, so a WAR can supply any class it wants."
 
-Sai ở ranh giới API nền tảng:
+This fails at platform API boundaries:
 
-- Java SE phải tuân thủ quy tắc JVM.
-- Servlet/JSP/EL/WebSocket API mà Tomcat triển khai được loader bảo vệ theo cơ chế delegation tương ứng.
-- Việc ứng dụng đóng gói API khác version không biến Tomcat thành phiên bản mới của đặc tả.
-- Thư viện triển khai API và class API phải tương thích với container thực tế.
+- Java SE must obey JVM rules.
+- Servlet/JSP/EL/WebSocket APIs implemented by Tomcat are protected by the loader via corresponding delegation rules.
+- Packaging a different API version in the application does not turn Tomcat into a newer version of the specification.
+- API implementation libraries and API classes must match the actual container.
 
-Nếu ứng dụng yêu cầu Servlet API mới hơn Tomcat có thể hỗ trợ, hướng sửa là nâng cấp Tomcat hoặc biên dịch lại ứng dụng cho API được hỗ trợ, thay vì sao chép một Servlet API JAR vào WAR.
+If an application requires a newer Servlet API than Tomcat supports, the fix is to upgrade Tomcat or recompile the application for the supported API, rather than copying a Servlet API JAR into the WAR.
 
-## 7. Cấu hình delegate=true: khi nào parent-first trở lại?
+## 7. Configuring delegate=true: when does parent-first return?
 
-Tomcat cho phép thay đổi thứ tự delegation của Webapp ClassLoader thông qua thuộc tính **delegate** của Loader gắn với Context.
+Tomcat allows changing the delegation order of the Webapp ClassLoader through the **delegate** attribute of the Loader attached to a Context.
 
-Ví dụ Context descriptor:
+Example Context descriptor:
 
 ~~~xml
 <Context>
@@ -338,82 +338,82 @@ Ví dụ Context descriptor:
 </Context>
 ~~~
 
-Khi **delegate=true**, Webapp ClassLoader ưu tiên nạp từ parent trước cho các class thông thường, gần với mô hình Java parent-first truyền thống.
+When **delegate=true**, the Webapp ClassLoader prioritizes loading from the parent first for regular classes, closely matching the traditional Java parent-first model.
 
-| Tình huống | delegate=false (thường mặc định) | delegate=true |
+| Scenario | delegate=false (usually default) | delegate=true |
 |---|---|---|
-| Class thư viện thường có trong WAR và parent | Ưu tiên class local | Ưu tiên class ở parent |
-| Class chỉ có trong WEB-INF/lib | Nạp từ WEB-INF/lib | Parent không có thì nạp local |
-| Java SE class | Dùng định nghĩa Java platform | Dùng định nghĩa Java platform |
-| API container mà Tomcat bảo vệ | Ưu tiên API container | Ưu tiên API container |
-| Hai WAR cùng chứa thư viện riêng | Thường vẫn tách theo webapp loader | Vẫn tách nếu parent không chứa class đó |
+| Regular library class present in both WAR and parent | Prioritizes local class | Prioritizes parent class |
+| Class only in WEB-INF/lib | Loaded from WEB-INF/lib | Loaded locally when absent in parent |
+| Java SE class | Uses Java platform definition | Uses Java platform definition |
+| Container API protected by Tomcat | Prioritizes container API | Prioritizes container API |
+| Two WARs packaging private libraries | Usually isolated per webapp loader | Still isolated if parent does not contain that class |
 
-### 7.1. Ví dụ chọn class khác nhau
+### 7.1. Example choosing different classes
 
-Giả sử:
+Suppose:
 
 ~~~text
 Common:
-  com.example.util.Parser phiên bản 1
+  com.example.util.Parser version 1
 
-WEB-INF/lib của Orders:
-  com.example.util.Parser phiên bản 2
+Orders WEB-INF/lib:
+  com.example.util.Parser version 2
 ~~~
 
-Với **delegate=false**, Orders thường nhận Parser phiên bản 2 từ WEB-INF/lib.
+With **delegate=false**, Orders usually receives Parser version 2 from WEB-INF/lib.
 
-Với **delegate=true**, Orders có thể nhận Parser phiên bản 1 từ Common nếu class đó đã có ở parent.
+With **delegate=true**, Orders can receive Parser version 1 from Common if that class is present in the parent.
 
-Chỉ đổi delegate có thể làm ứng dụng gặp **NoSuchMethodError**, vì bytecode biên dịch theo version 2 nhưng lúc chạy lại nạp version 1 không có phương thức cần gọi.
+Simply flipping delegate can cause the application to hit **NoSuchMethodError**, because bytecode was compiled against version 2 while runtime loaded version 1 lacking the called method.
 
-### 7.2. Khi nào nên cân nhắc delegate=true?
+### 7.2. When should delegate=true be considered?
 
-Một số tích hợp legacy hoặc môi trường đặc thù yêu cầu application sử dụng đúng version thư viện chung do parent cung cấp. Khi ấy có thể cân nhắc delegate=true sau khi xác định rõ dependency graph.
+Certain legacy integrations or specialized environments require applications to use the exact shared library version provided by the parent. In such cases, delegate=true can be considered after clearly mapping out the dependency graph.
 
-Trước khi thay đổi:
+Before making the change:
 
-1. Xác định class/JAR nào đang nạp từ webapp, class/JAR nào từ Common.
-2. Xác nhận thư viện ở parent tương thích ABI với code ứng dụng.
-3. Kiểm tra nhiều ứng dụng cùng dùng Common có yêu cầu version khác nhau không.
-4. Thử triển khai với các chức năng chính và log nguồn class.
-5. Chuẩn bị rollback về cấu hình trước đó.
+1. Identify which classes/JARs load from the webapp and which from Common.
+2. Confirm the parent library is ABI-compatible with application code.
+3. Check whether multiple applications sharing Common require different versions.
+4. Test key features during deployment and log class origins.
+5. Prepare a rollback to the previous configuration.
 
-Không nên xem delegate=true như cách sửa chung cho mọi ClassNotFoundException hoặc ClassCastException. Nếu lớp thiếu hoặc nhiều phiên bản bị trộn, cần sửa classpath trước.
+Do not treat delegate=true as a universal fix for every ClassNotFoundException or ClassCastException. If classes are missing or multiple versions are mixed, fix the classpath first.
 
-## 8. Bảng quyết định: ai định nghĩa class?
+## 8. Decision table: who defines the class?
 
-Bảng sau tổng hợp quy tắc ở mức vận hành:
+The following table summarizes the rules at an operational level:
 
-| Class cần nạp | Có trong WEB-INF/lib? | Có ở parent? | Kết quả thường gặp |
+| Class to load | In WEB-INF/lib? | In parent? | Typical outcome |
 |---|---:|---:|---|
-| java.lang.String | Có file trùng tên | Có trong Java runtime | Java runtime định nghĩa; ứng dụng không override |
-| jakarta.servlet.http.HttpServlet trên Tomcat 10.1 | Có bản API riêng | Có API do Tomcat cung cấp | Dùng API container |
-| com.example.util.Parser với delegate=false | Có | Có | Ưu tiên webapp local |
-| com.example.util.Parser với delegate=true | Có | Có | Ưu tiên parent |
-| com.example.orders.OrderServlet | Có trong WEB-INF/classes | Không | Webapp loader định nghĩa |
-| com.vendor.SpecialLib | Không | Có | Có thể được nạp qua parent |
-| com.vendor.MissingLib | Không | Không | ClassNotFoundException hoặc lỗi liên quan |
+| java.lang.String | Duplicate file present | In Java runtime | Java runtime defines it; app cannot override |
+| jakarta.servlet.http.HttpServlet on Tomcat 10.1 | Separate API copy present | Provided by Tomcat | Uses container API |
+| com.example.util.Parser with delegate=false | Yes | Yes | Prioritizes local webapp |
+| com.example.util.Parser with delegate=true | Yes | Yes | Prioritizes parent |
+| com.example.orders.OrderServlet | In WEB-INF/classes | No | Webapp loader defines it |
+| com.vendor.SpecialLib | No | Yes | Can be loaded via parent |
+| com.vendor.MissingLib | No | No | ClassNotFoundException or related error |
 
-Kết quả "thường gặp" phụ thuộc loader thực tế, class đã được nạp trước đó, cách loadClass được gọi và cấu hình. Khi có nghi ngờ, luôn xác minh **class đã được định nghĩa bởi loader nào**.
+"Typical" outcomes depend on the actual loader, previously loaded classes, how loadClass is invoked, and configuration. Whenever in doubt, verify **which loader defined the class**.
 
-### 8.1. Quy tắc điều tra từng bước
+### 8.1. Step-by-step investigation rule
 
-Đối với một class cụ thể:
+For a specific class:
 
-1. Ghi tên đầy đủ của class.
-2. Xác định ứng dụng và Context đang cần class đó.
-3. Xác định loader được gọi: webapp, parent hay Thread Context ClassLoader.
-4. Kiểm tra class có trong WEB-INF/classes hoặc WEB-INF/lib không.
-5. Kiểm tra class tương tự có trong Common hoặc vùng parent không.
-6. Xác định class thuộc Java SE, API container hay thư viện ứng dụng.
-7. Kiểm tra thuộc tính delegate của Context.
-8. Xác minh nguồn class được chọn lúc chạy.
+1. Record the fully qualified class name.
+2. Identify the application and Context requiring that class.
+3. Identify the invoked loader: webapp, parent, or Thread Context ClassLoader.
+4. Check whether the class exists in WEB-INF/classes or WEB-INF/lib.
+5. Check whether a similar class exists in Common or parent areas.
+6. Determine whether the class belongs to Java SE, a container API, or an application library.
+7. Check the Context's delegate attribute.
+8. Verify the class source actually chosen at runtime.
 
-Bước 6 thường quyết định toàn bộ hướng giải thích: API nền tảng là một ngoại lệ, còn thư viện ứng dụng bình thường có thể chịu ảnh hưởng local-first.
+Step 6 usually determines the entire explanation: platform APIs are an exception, while regular application libraries are subject to local-first behavior.
 
-## 9. Ví dụ quan sát ClassLoader trong ứng dụng
+## 9. Example: observing ClassLoaders inside an application
 
-Để điều tra, có thể ghi ra loader của một số class trong môi trường kiểm thử.
+To investigate, you can log the loader of several classes in a test environment.
 
 ~~~java
 public class ClassLoaderDiagnostics {
@@ -436,13 +436,13 @@ public class ClassLoaderDiagnostics {
 }
 ~~~
 
-Nếu **type.getClassLoader()** là null, trong nhiều trường hợp điều đó biểu thị class được định nghĩa bởi bootstrap loader; nó **không** có nghĩa class chưa được nạp.
+If **type.getClassLoader()** is null, in many cases that indicates the class was defined by the bootstrap loader; it does **not** mean the class was not loaded.
 
-Với class của ứng dụng, kết quả thường là một Webapp ClassLoader của Tomcat; với class API container, có thể là loader cha của ứng dụng. Không gán cứng tên object của loader làm API ổn định giữa các phiên bản.
+For an application class, the output is usually a Tomcat Webapp ClassLoader; for a container API class, it may be a parent loader of the application. Do not hardcode loader object names as a stable API across versions.
 
-### 9.1. Tìm vị trí bytecode của một class
+### 9.1. Finding the bytecode location of a class
 
-Có thể xem code source nếu có:
+You can inspect the code source when available:
 
 ~~~java
 public static void printCodeSource(
@@ -462,49 +462,49 @@ public static void printCodeSource(
 }
 ~~~
 
-Thao tác này hỗ trợ phát hiện class đang đến từ JAR nào. Không phải mọi class đều có một CodeSource URL hiển thị, đặc biệt các class của nền tảng Java hiện đại.
+This helps detect which JAR a class comes from. Not every class has a visible CodeSource URL, especially modern Java platform classes.
 
-Chỉ bật diagnostic phù hợp với môi trường và tránh công khai đường dẫn hệ thống cho người dùng bên ngoài.
+Enable diagnostics appropriately for the environment and avoid exposing system paths to external users.
 
-### 9.2. Tìm resource và ClassLoader không luôn giống nhau
+### 9.2. Resource lookup and ClassLoader lookup are not always identical
 
-API **ClassLoader.loadClass** tìm định nghĩa Java class; API **getResource/getResources** tìm resource. Thứ tự tìm resource có thể chịu các quy tắc khác với thứ tự loadClass, đặc biệt khi framework dùng ServiceLoader hoặc resource cấu hình trong META-INF.
+**ClassLoader.loadClass** looks up Java class definitions; **getResource/getResources** looks up resources. Resource lookup order can follow different rules than loadClass order, especially when frameworks use ServiceLoader or configuration resources in META-INF.
 
-Không suy ra rằng thứ tự tìm được file cấu hình cũng chính là thứ tự chọn một class cùng tên.
+Do not assume that the order in which a configuration file is found is the exact same order used to choose a same-named class.
 
-## 10. Thread Context ClassLoader (TCCL) và framework
+## 10. Thread Context ClassLoader (TCCL) and frameworks
 
-Ngoài loader định nghĩa class, một thread còn có **Context ClassLoader**:
+In addition to a class's defining loader, a thread has a **Context ClassLoader**:
 
 ~~~java
 ClassLoader tccl =
         Thread.currentThread().getContextClassLoader();
 ~~~
 
-Một số framework hoặc thư viện dùng TCCL để tìm provider, resource hoặc class khi chính thư viện đó không biết trực tiếp tên implementation.
+Some frameworks or libraries use the TCCL to locate providers, resources, or classes when the library itself does not directly know the implementation name.
 
-Ví dụ, Java ServiceLoader thường sử dụng TCCL theo hành vi API được gọi:
+For example, Java ServiceLoader typically uses the TCCL depending on the API call used:
 
 ~~~java
 ServiceLoader<MyExtension> loader =
         ServiceLoader.load(MyExtension.class);
 
 for (MyExtension extension : loader) {
-    // Sử dụng provider được khám phá
+    // Use discovered provider
 }
 ~~~
 
-Trong ngữ cảnh Tomcat, thread đang xử lý request của một Context thường có TCCL phù hợp với ứng dụng để hỗ trợ class/resource discovery.
+In a Tomcat context, a thread currently processing a request for a Context normally has an appropriate TCCL for that application to support class/resource discovery.
 
-### 10.1. Vì sao TCCL quan trọng?
+### 10.1. Why does TCCL matter?
 
-Một thư viện được nạp từ Common có thể cần tìm provider do ứng dụng đóng gói trong WEB-INF/lib. Nếu chỉ sử dụng loader định nghĩa thư viện ở Common, thư viện đó có thể không nhìn thấy implementation của ứng dụng. TCCL cung cấp một cách để tra cứu trong ngữ cảnh ứng dụng hiện tại.
+A library loaded from Common may need to find a provider packaged by the application in WEB-INF/lib. If it only uses the loader that defined the library in Common, it might not see the application's implementation. The TCCL provides a way to look up classes within the current application context.
 
-Đây cũng là lý do một số lỗi xảy ra dù class vẫn tồn tại trong WAR: lời gọi đang dùng loader khác với loader của ứng dụng.
+This also explains why some errors occur even though the class exists inside the WAR: the call is using a different loader than the application's loader.
 
-### 10.2. Lưu và khôi phục TCCL khi tự chuyển ngữ cảnh
+### 10.2. Saving and restoring TCCL when switching context manually
 
-Trong code tự tạo luồng hoặc thực hiện thao tác có đổi TCCL, phải khôi phục loader cũ:
+In code that spawns threads or performs operations that change the TCCL, you must restore the old loader:
 
 ~~~java
 Thread thread = Thread.currentThread();
@@ -512,159 +512,159 @@ ClassLoader original = thread.getContextClassLoader();
 
 try {
     thread.setContextClassLoader(applicationLoader);
-    // Chỉ thực hiện tác vụ có phạm vi và quyền rõ ràng
+    // Perform only operations with explicit scope and permissions
 } finally {
     thread.setContextClassLoader(original);
 }
 ~~~
 
-Đoạn code minh họa nguyên tắc khôi phục trạng thái; **applicationLoader** phải được lấy từ ngữ cảnh hợp lệ. Không cần tự can thiệp TCCL trong Servlet thông thường nếu Tomcat hoặc framework đã quản lý.
+This snippet illustrates the state-restoration principle; **applicationLoader** must be obtained from a valid context. You do not need to manually touch the TCCL in ordinary Servlets if Tomcat or the framework already manages it.
 
-Tự tạo thread và giữ TCCL tham chiếu đến Webapp ClassLoader có thể ngăn loader cũ được giải phóng khi Context undeploy.
+Spawning threads and keeping the TCCL referencing a Webapp ClassLoader can prevent the old loader from being freed when the Context is undeployed.
 
-## 11. Servlet API và sự chuyển đổi javax sang jakarta
+## 11. Servlet API and the javax-to-jakarta transition
 
-Đây là một tình huống thực tế dễ bị nhầm với vấn đề delegation.
+This is a practical situation easily mistaken for a delegation problem.
 
-Tomcat 9 dùng API Servlet thế hệ **javax.servlet**. Tomcat 10 trở lên chuyển sang **jakarta.servlet** theo thế hệ Jakarta EE.
+Tomcat 9 uses the **javax.servlet** generation Servlet API. Tomcat 10 and later switched to **jakarta.servlet** under the Jakarta EE generation.
 
-Ví dụ import cho Tomcat 9:
+Import example for Tomcat 9:
 
 ~~~java
 import javax.servlet.http.HttpServlet;
 ~~~
 
-Ví dụ import cho Tomcat 10.1:
+Import example for Tomcat 10.1:
 
 ~~~java
 import jakarta.servlet.http.HttpServlet;
 ~~~
 
-Đây là **hai kiểu có tên khác nhau**, không phải hai bản sao của cùng class mà ClassLoader có thể tự động quy đổi.
+These are **two differently named types**, not two copies of the same class that a ClassLoader can automatically convert.
 
-Nếu WAR sử dụng javax.servlet.* được triển khai trên Tomcat 10.1 mà chưa chuyển đổi, việc thêm javax.servlet-api.jar vào WEB-INF/lib không biến ứng dụng thành ứng dụng Jakarta hợp lệ. Class của ứng dụng vẫn có thể không tương thích với Servlet interface mà container yêu cầu.
+If a WAR using javax.servlet.* is deployed to Tomcat 10.1 without conversion, adding javax.servlet-api.jar to WEB-INF/lib does not turn the application into a valid Jakarta application. Application classes can still be incompatible with the Servlet interfaces the container expects.
 
-Cách xử lý:
+How to handle it:
 
-1. Xác định Tomcat mục tiêu và Servlet API mà Tomcat hỗ trợ.
-2. Chọn source/dependency tương thích namespace.
-3. Biên dịch lại và đóng gói đúng thư viện ứng dụng.
-4. Loại Servlet API JAR khỏi WAR nếu container đã cung cấp.
-5. Kiểm tra extension, Filter, Listener, JSP tag library và framework cùng hệ API.
-6. Kiểm tra log deploy để phát hiện lỗi class loading hoặc interface mismatch.
+1. Identify the target Tomcat and the Servlet API Tomcat supports.
+2. Choose source/dependencies compatible with the namespace.
+3. Recompile and package the proper application libraries.
+4. Exclude Servlet API JARs from the WAR if the container already provides them.
+5. Check extensions, Filters, Listeners, JSP tag libraries, and frameworks in the same API generation.
+6. Inspect deployment logs to detect class-loading errors or interface mismatches.
 
-### 11.1. NoClassDefFoundError không có nghĩa delegation sai
+### 11.1. NoClassDefFoundError does not mean wrong delegation
 
-Ví dụ:
+Example:
 
 ~~~text
 java.lang.NoClassDefFoundError: javax/servlet/Filter
 ~~~
 
-Nếu lỗi xuất hiện khi chạy WAR cũ trên Tomcat Jakarta, nguyên nhân rất có thể là **ứng dụng cần javax.servlet.Filter nhưng container cung cấp jakarta.servlet.Filter**.
+If this error appears when running an old WAR on Jakarta-based Tomcat, the cause is very likely that **the application expects javax.servlet.Filter while the container provides jakarta.servlet.Filter**.
 
-Thay đổi delegate=true hoặc delegate=false không chuyển namespace giữa hai API. Cần sửa sự tương thích của artifact.
+Changing delegate=true or delegate=false does not translate namespaces between the two APIs. Artifact compatibility must be fixed.
 
-## 12. Lỗi thường gặp do classpath và delegation
+## 12. Common errors caused by classpath and delegation
 
 ### 12.1. ClassNotFoundException
 
-Thông báo điển hình:
+Typical message:
 
 ~~~text
 java.lang.ClassNotFoundException:
     com.example.integration.PaymentClient
 ~~~
 
-Nguyên nhân có thể:
+Possible causes:
 
-- JAR chứa class không được đóng gói vào WEB-INF/lib.
-- Class chưa được biên dịch vào WEB-INF/classes.
-- Dependency scope không đúng.
-- Class nằm ở ứng dụng khác, không thuộc classpath hiện tại.
-- Code dùng ClassLoader không nhìn thấy JAR chứa class.
+- The JAR containing the class was not packaged into WEB-INF/lib.
+- The class was not compiled into WEB-INF/classes.
+- Incorrect dependency scope.
+- The class belongs to another application, outside the current classpath.
+- Code uses a ClassLoader that cannot see the JAR containing the class.
 
-Kiểm tra class có thật trong WAR và loader nào đang gọi loadClass.
+Check whether the class actually exists in the WAR and which loader is calling loadClass.
 
 ### 12.2. NoClassDefFoundError
 
-Ví dụ:
+Example:
 
 ~~~text
 java.lang.NoClassDefFoundError:
     com/vendor/Dependency
 ~~~
 
-Có thể class ban đầu được tìm thấy nhưng dependency của nó thiếu, bị lỗi linkage hoặc class initialization đã thất bại. Hãy đọc chuỗi **Caused by** để tìm class hoặc exception đầu tiên gây lỗi.
+The initial class may have been found, yet its dependency is missing, suffered a linkage failure, or class initialization previously failed. Read the **Caused by** chain to locate the first failing class or exception.
 
-Không chỉ tìm class được nêu ở dòng cuối; lớp thiếu thật có thể là một dependency sâu hơn.
+Do not look only for the class named on the final line; the truly missing class may be a deeper dependency.
 
-### 12.3. NoSuchMethodError và NoSuchFieldError
+### 12.3. NoSuchMethodError and NoSuchFieldError
 
-Ví dụ:
+Example:
 
 ~~~text
 java.lang.NoSuchMethodError:
     com.example.util.Parser.parseV2(...)
 ~~~
 
-Lỗi này thường xảy ra khi bytecode được biên dịch với một version thư viện nhưng runtime nạp version khác không chứa method hoặc field cần dùng.
+This error usually happens when bytecode was compiled against one library version, yet runtime loaded a different version lacking the required method or field.
 
-Nếu thư viện có cả ở Common và WEB-INF/lib, hãy xác định chính xác code source được nạp và thuộc tính delegate. Sau đó thống nhất version dependency.
+If the library exists in both Common and WEB-INF/lib, determine the exact loaded code source and the delegate attribute. Then align the dependency version.
 
-### 12.4. ClassCastException với cùng tên class
+### 12.4. ClassCastException with the same class name
 
-Ví dụ dạng khái niệm:
+Conceptual example:
 
 ~~~text
 class com.example.dto.Order cannot be cast to
 class com.example.dto.Order
 ~~~
 
-Đây có thể là dấu hiệu cùng tên class được định nghĩa bởi hai loader khác nhau. Trong các JVM hiện đại, thông báo lỗi thường có thêm thông tin module/loader giúp nhận diện.
+This can indicate that the same class name was defined by two different loaders. In modern JVMs, the error message often includes module/loader information to help identify it.
 
-Đừng chỉ nhìn tên class; hãy ghi loader của **source class** và **target class**. Nếu phải trao đổi dữ liệu giữa hai classloader, cân nhắc API chung được định nghĩa bởi loader cha hoặc truyền dữ liệu qua DTO có serialization/contract rõ ràng.
+Do not look only at the class name; log the loaders of the **source class** and **target class**. If data must be exchanged across two classloaders, consider a shared API defined in a parent loader or transfer data via DTOs with a well-defined serialization/contract.
 
-### 12.5. LinkageError và loader constraint violation
+### 12.5. LinkageError and loader constraint violations
 
-Khi hai loader có quan hệ phụ thuộc kiểu qua method signature nhưng định nghĩa cùng tên class bằng những version không tương thích, JVM có thể ném LinkageError.
+When two loaders have a type dependency through a method signature yet define the same class name with incompatible versions, the JVM can throw LinkageError.
 
-Đây thường là dấu hiệu ranh giới chia sẻ API và implementation không nhất quán. Cần xem bytecode signature, loader của các type liên quan và việc đặt JAR trong Common/Webapp.
+This usually signals an inconsistent boundary between shared APIs and implementations. Inspect bytecode signatures, loaders of the involved types, and JAR placement in Common/Webapp.
 
-## 13. Bảng phân tích nhanh theo triệu chứng
+## 13. Quick symptom-based analysis table
 
-| Triệu chứng | Giả thuyết chính | Cách xác minh |
+| Symptom | Primary hypothesis | How to verify |
 |---|---|---|
-| ClassNotFoundException | Class không nằm trong phạm vi loader | Kiểm tra WAR, classpath và loader gọi |
-| NoClassDefFoundError | Thiếu dependency, lỗi initialization hoặc linkage | Đọc Caused by đầu tiên và nguồn class |
-| NoSuchMethodError | Chạy nhầm version thư viện | In CodeSource và đối chiếu dependency |
-| ClassCastException cùng tên | Hai defining ClassLoader khác nhau | Ghi type.getClassLoader() |
-| API Servlet không tương thích | Sai phiên bản/namespace Tomcat | Kiểm tra javax/jakarta và dependency scope |
-| Class trong WEB-INF/lib không được chọn | Parent-first hoặc ngoại lệ API | Kiểm tra delegate và loại class |
-| Class ở Common được chọn ngoài ý muốn | delegate=true hoặc loader trực tiếp từ Common | Kiểm tra Context Loader và CodeSource |
-| ServiceLoader không tìm provider | Sai TCCL, provider file hoặc classpath | Kiểm tra META-INF/services và TCCL |
-| Lỗi sau redeploy | Loader cũ bị giữ hoặc có object từ hai đời Context | Kiểm tra thread, static reference, JMX và leak logs |
-| Startup chậm vì quét JAR | Scanner cần kiểm tra nhiều dependency | Xem startup log và cấu hình JarScanner |
+| ClassNotFoundException | Class is outside loader's scope | Check WAR, classpath, and calling loader |
+| NoClassDefFoundError | Missing dependency, initialization failure, or linkage error | Read the first Caused by and class source |
+| NoSuchMethodError | Running the wrong library version | Print CodeSource and compare dependencies |
+| ClassCastException with same name | Two different defining ClassLoaders | Log type.getClassLoader() |
+| Incompatible Servlet API | Wrong Tomcat version/namespace | Check javax/jakarta and dependency scope |
+| Class in WEB-INF/lib not chosen | Parent-first or API exception | Check delegate and class category |
+| Class in Common chosen unexpectedly | delegate=true or loaded directly from Common | Check Context Loader and CodeSource |
+| ServiceLoader fails to find provider | Wrong TCCL, provider file, or classpath | Check META-INF/services and TCCL |
+| Errors after redeploy | Old loader retained or objects from two Context generations | Check threads, static references, JMX, and leak logs |
+| Slow startup from JAR scanning | Scanner checks many dependencies | Review startup logs and JarScanner configuration |
 
-## 14. Redeploy và rò rỉ ClassLoader
+## 14. Redeploy and ClassLoader leaks
 
-Mỗi lần Tomcat undeploy hoặc redeploy một web application, ClassLoader cũ của ứng dụng cần được giải phóng khi không còn reference.
+Every time Tomcat undeploys or redeploys a web application, the application's old ClassLoader must be freed once no references remain.
 
-Nếu code để lại các tham chiếu sống tới loader cũ, JVM chưa thể giải phóng metadata/class thuộc thế hệ triển khai trước.
+If code leaves live references to the old loader, the JVM cannot reclaim metadata/classes belonging to the previous deployment generation.
 
-Những nguồn giữ reference thường gặp:
+Common reference retainers:
 
-- Thread nền do ứng dụng tạo và chưa dừng.
-- ThreadLocal trên thread pool chứa object của ứng dụng.
-- Timer hoặc ScheduledExecutorService chưa shutdown.
-- Driver JDBC chưa deregister trong ngữ cảnh cần thiết.
-- Static registry ở loader dùng chung giữ Class, Listener hoặc object của ứng dụng.
-- Thư viện dùng Thread Context ClassLoader không được reset đúng cách.
-- MBean hoặc callback toàn cục chưa được unregister.
+- Background threads created by the application and not stopped.
+- ThreadLocals on thread pools holding application objects.
+- Unshut-down Timers or ScheduledExecutorServices.
+- JDBC drivers not deregistered in the required context.
+- Static registries in shared loaders holding application Classes, Listeners, or objects.
+- Libraries using Thread Context ClassLoader not properly reset.
+- Global MBeans or callbacks not unregistered.
 
-### 14.1. Ví dụ executor cần dọn dẹp
+### 14.1. Example of an executor needing cleanup
 
-Một ServletContextListener có thể sở hữu executor của ứng dụng:
+A ServletContextListener can own the application's executor:
 
 ~~~java
 public class WorkerLifecycle
@@ -688,49 +688,49 @@ public class WorkerLifecycle
 }
 ~~~
 
-Đây là ví dụ vòng đời tối giản; ứng dụng production cần dừng công việc an toàn, chờ giới hạn thời gian nếu phù hợp và xử lý task đang thực thi.
+This is a minimal lifecycle example; production applications need to stop work safely, wait for a bounded timeout if appropriate, and handle running tasks.
 
-Tomcat có cơ chế phát hiện/cảnh báo một số loại memory leak khi ứng dụng dừng, nhưng không thể thay ứng dụng quản lý toàn bộ tài nguyên tự tạo.
+Tomcat has mechanisms to detect/warn about certain memory leaks when an application stops, but it cannot replace the application in managing all self-created resources.
 
-### 14.2. Kết nối với quy tắc delegation
+### 14.2. Connection to delegation rules
 
-Loader chia sẻ càng nhiều object từ webapp mà không có vòng đời rõ ràng, nguy cơ giữ lại ClassLoader cũ càng cao. Vì vậy:
+The more objects from a webapp a shared loader retains without an explicit lifecycle, the higher the risk of retaining the old ClassLoader. Therefore:
 
-- Hạn chế truyền object implementation từ webapp vào registry global ở Common.
-- Ưu tiên API contract nhỏ được dùng nhất quán tại ranh giới.
-- Dọn callback, resource và thread khi Context dừng.
-- Không giữ ClassLoader hoặc Class của ứng dụng trong static cache có tuổi đời dài hơn ứng dụng.
+- Limit passing webapp implementation objects into global registries in Common.
+- Prefer small contract APIs used consistently across boundaries.
+- Clean up callbacks, resources, and threads when the Context stops.
+- Do not retain application ClassLoaders or Classes in static caches that outlive the application.
 
-## 15. Quy trình chẩn đoán classloading trong production
+## 15. Production classloading diagnostic workflow
 
-Khi lỗi xuất hiện sau deploy hoặc nâng cấp Tomcat, nên xử lý theo thứ tự:
+When an error appears after a deploy or Tomcat upgrade, proceed in order:
 
-1. **Khoanh vùng Context:** xác định ứng dụng nào gây lỗi và phiên bản WAR đang chạy.
-2. **Xác định class thất bại:** ghi tên đầy đủ và thông báo exception gốc.
-3. **Đọc stack trace đầy đủ:** đặc biệt các dòng Caused by đầu tiên.
-4. **Xác minh phiên bản Java/Tomcat:** loại trừ yêu cầu API vượt khả năng container.
-5. **Kiểm tra namespace:** phân biệt javax.servlet với jakarta.servlet.
-6. **Xác minh artifact:** class nằm ở WEB-INF/classes hoặc JAR nào trong WEB-INF/lib.
-7. **Kiểm tra dependency trùng:** cùng class có ở Common hoặc nhiều JAR không.
-8. **Kiểm tra delegation:** Context có delegate=true không; class có thuộc ngoại lệ nền tảng không.
-9. **Quan sát loader thực tế:** ghi ClassLoader và CodeSource trong môi trường kiểm soát.
-10. **Xác minh cách load động:** framework có dùng TCCL, ServiceLoader hoặc reflection không.
-11. **Đưa ra thay đổi tối thiểu:** sửa version/scope/JAR vị trí hoặc API tương thích.
-12. **Redeploy và kiểm tra:** xác minh request chính, lifecycle và khả năng rollback.
+1. **Isolate the Context:** identify which application failed and which WAR version is running.
+2. **Identify the failing class:** record the fully qualified name and original exception message.
+3. **Read the full stack trace:** especially the first Caused by lines.
+4. **Verify Java/Tomcat versions:** rule out API requirements exceeding container capabilities.
+5. **Check namespaces:** distinguish javax.servlet from jakarta.servlet.
+6. **Verify the artifact:** which WEB-INF/classes or JAR in WEB-INF/lib contains the class.
+7. **Check for duplicate dependencies:** whether the same class exists in Common or multiple JARs.
+8. **Check delegation:** does the Context set delegate=true; does the class fall under platform exceptions.
+9. **Observe actual loaders:** log ClassLoader and CodeSource in a controlled environment.
+10. **Verify dynamic loading:** check whether frameworks use TCCL, ServiceLoader, or reflection.
+11. **Apply minimal change:** fix version/scope/JAR location or compatible API.
+12. **Redeploy and verify:** validate key requests, lifecycle, and rollback capability.
 
-Có thể dùng công cụ JDK để liệt kê WAR:
+You can use JDK tools to list the WAR:
 
 ~~~bash
 jar tf orders.war
 ~~~
 
-Với JVM phù hợp, có thể bật logging class loading theo tùy chọn của Java đang dùng trong môi trường kiểm thử, rồi xác định loader và nguồn class. Cú pháp tùy chọn logging khác nhau giữa Java 8 và Java 9+; cần kiểm tra đúng version JVM.
+With an appropriate JVM, enable class-loading logging using the active Java version's options in a test environment, then identify the loader and class origin. Logging option syntax differs between Java 8 and Java 9+; verify against the exact JVM version.
 
-Không thay đổi classpath dùng chung của Tomcat trong production chỉ để thử ngẫu nhiên. Một JAR ở Common có thể ảnh hưởng đồng thời nhiều ứng dụng.
+Do not modify Tomcat's shared classpath in production just to test things randomly. A single JAR in Common can affect multiple applications simultaneously.
 
-## 16. Tình huống thực hành: hai ứng dụng, hai version thư viện
+## 16. Practice scenario: two applications, two library versions
 
-Giả sử Tomcat có hai webapp:
+Suppose Tomcat hosts two webapps:
 
 ~~~text
 webapps/
@@ -743,21 +743,21 @@ $CATALINA_BASE/lib/
 └── example-util-1.5.jar
 ~~~
 
-Cả ba JAR đều định nghĩa **com.example.util.Parser**.
+All three JARs define **com.example.util.Parser**.
 
-### 16.1. Cấu hình delegate mặc định
+### 16.1. Default delegate configuration
 
-Khi hai webapp sử dụng local-first cho thư viện thường:
+When both webapps use local-first for regular libraries:
 
-- Orders thường chọn Parser 2.0.
-- Reports thường chọn Parser 1.0.
-- Code chung trong Common có thể chọn Parser 1.5.
+- Orders normally selects Parser 2.0.
+- Reports normally selects Parser 1.0.
+- Shared code in Common can select Parser 1.5.
 
-Mỗi webapp có thể chạy độc lập nếu không trao đổi object có định nghĩa class bị xung đột qua ranh giới loader.
+Each webapp can run independently as long as they do not exchange objects whose class definitions conflict across loader boundaries.
 
-### 16.2. Khi Orders chuyển sang delegate=true
+### 16.2. When Orders switches to delegate=true
 
-Nếu Orders có:
+If Orders has:
 
 ~~~xml
 <Context>
@@ -765,38 +765,37 @@ Nếu Orders có:
 </Context>
 ~~~
 
-Orders có thể nạp Parser 1.5 từ Common trước khi thử Parser 2.0 local.
+Orders may load Parser 1.5 from Common before trying local Parser 2.0.
 
-Nếu mã Orders được biên dịch với API chỉ có ở Parser 2.0, lỗi **NoSuchMethodError** có thể xảy ra lúc runtime.
+If Orders code was compiled against an API only present in Parser 2.0, **NoSuchMethodError** can occur at runtime.
 
-### 16.3. Cách sửa bền vững
+### 16.3. Sustainable fix
 
-Giải pháp thường phù hợp là đưa thư viện riêng vào từng WAR và tránh đặt bản không cần thiết trong Common. Nếu bắt buộc dùng thư viện chung, phải thống nhất version API/ABI cho mọi ứng dụng cần dùng.
+The appropriate solution is usually keeping private libraries inside each WAR and avoiding unnecessary copies in Common. If a shared library is mandatory, align on a single API/ABI version for all consuming applications.
 
-Không dùng tên JAR hoặc thứ tự copy file làm cơ chế điều khiển ưu tiên class. Cần thống nhất dependency và kiểm tra nguồn class thực tế sau deploy.
+Do not use JAR filenames or file-copy order as a mechanism to control class precedence. Align dependencies and verify actual class origins after deployment.
 
-## 17. Câu hỏi kiểm tra hiểu biết
+## 17. Self-check questions
 
-1. Vì sao Tomcat dùng Webapp ClassLoader riêng cho từng ứng dụng?
-2. Local-first khác parent-first ở bước nào trong việc chọn class?
-3. Vì sao WEB-INF/lib không thể override java.lang.String?
-4. Vì sao thêm Servlet API JAR vào WAR không nâng cấp API container?
-5. Tại sao không nên suy ra mọi package jakarta.* đều là API do Tomcat cung cấp?
-6. Điều gì thay đổi khi đặt Loader delegate=true?
-7. Vì sao hai class có cùng tên nhưng loader khác nhau không ép kiểu được?
-8. Khi gặp NoSuchMethodError, cần kiểm tra điều gì trước?
-9. TCCL hỗ trợ ServiceLoader và framework theo cơ chế nào?
-10. Những resource nào cần dọn khi redeploy để ClassLoader cũ được giải phóng?
+1. Why does Tomcat use a separate Webapp ClassLoader for each application?
+2. At which step in class selection does local-first differ from parent-first?
+3. Why can't WEB-INF/lib override java.lang.String?
+4. Why doesn't adding a Servlet API JAR to a WAR upgrade the container's API?
+5. Why shouldn't you assume every jakarta.* package is an API provided by Tomcat?
+6. What changes when Loader delegate=true is configured?
+7. Why can't two classes with the same name but different loaders be cast to each other?
+8. When encountering NoSuchMethodError, what should you check first?
+9. How does TCCL support ServiceLoader and frameworks?
+10. Which resources need cleanup on redeploy so the old ClassLoader can be freed?
 
-## 18. Tổng kết quy tắc cần nhớ
+## 18. Summary of key rules to remember
 
-Có ba điểm cốt lõi:
+Three core points:
 
-1. **Java thông thường ưu tiên delegation parent-first**: loader hỏi parent trước, giúp bảo vệ class chung.
-2. **Webapp ClassLoader của Tomcat thường ưu tiên local-first với thư viện ứng dụng**: giúp mỗi WAR quản lý dependency độc lập.
-3. **Java SE và các API chuẩn do Tomcat triển khai là ngoại lệ quan trọng**: không được thay thế chỉ bằng cách thả class/JAR cùng tên vào WEB-INF/lib.
+1. **Standard Java favors parent-first delegation**: loaders ask their parent first, protecting shared classes.
+2. **Tomcat's Webapp ClassLoader favors local-first for application libraries**: allowing each WAR to manage dependencies independently.
+3. **Java SE and standard APIs implemented by Tomcat are crucial exceptions**: they cannot be replaced simply by dropping a same-named class/JAR into WEB-INF/lib.
 
-Cấu hình **delegate=true** đổi thứ tự ưu tiên cho nhiều thư viện bình thường nhưng **không bỏ qua các ràng buộc của JVM hoặc API container**.
+Configuring **delegate=true** changes precedence for many regular libraries, but **does not bypass JVM constraints or container APIs**.
 
-Khi xử lý lỗi classloading, hãy xác minh **class được định nghĩa bởi loader nào, lấy bytecode từ JAR nào và được gọi qua API nào**. Cách phân tích dựa trên class identity và ranh giới loader giúp phân biệt lỗi thiếu dependency, trùng thư viện, không tương thích javax/jakarta và rò rỉ classloader sau redeploy.
-
+When troubleshooting classloading errors, verify **which loader defined the class, which JAR provided the bytecode, and which API invoked it**. Analysis grounded in class identity and loader boundaries distinguishes missing dependencies, duplicate libraries, javax/jakarta incompatibilities, and post-redeploy classloader leaks.

@@ -1,12 +1,12 @@
-# Chất lượng tooling
+# Tooling Quality
 
-**Tooling** là tập hợp công cụ hỗ trợ người dùng tạo, kiểm tra, hiểu, gỡ lỗi và duy trì chương trình. Với một DSL, tooling có thể gồm command-line interface (CLI), IDE plugin, language server, syntax highlighting, code completion, formatter, diagnostics, debugger, documentation generator, schema validator và build integration.
+**Tooling** is the set of tools that help users author, validate, understand, debug, and maintain programs. For a DSL, tooling may include a command-line interface (CLI), IDE plugins, a language server, syntax highlighting, code completion, a formatter, diagnostics, a debugger, a documentation generator, a schema validator, and build integration.
 
-**Chất lượng tooling** (*tooling quality*) mô tả mức độ các công cụ này giúp người dùng làm việc chính xác, nhanh, dễ hiểu và đáng tin cậy. Một DSL có grammar tốt nhưng không có diagnostics rõ ràng, completion sai hoặc formatter làm thay đổi semantics vẫn tạo trải nghiệm phát triển kém.
+**Tooling quality** describes how effectively these tools help users work accurately, quickly, clearly, and reliably. A DSL with a sound grammar that lacks clear diagnostics, emits wrong completions, or relies on a formatter that alters semantics still delivers a poor developer experience.
 
-Chất lượng tooling là một phần của chất lượng thiết kế DSL. Nó ảnh hưởng thời gian học, tốc độ phát triển, khả năng phát hiện lỗi, chi phí bảo trì và mức độ tin cậy của hệ thống.
+Tooling quality is part of DSL design quality. It affects learning time, development speed, defect detection, maintenance costs, and overall system trustworthiness.
 
-Ví dụ, khi người dùng viết:
+For example, when a user writes:
 
 ~~~text
 service "catalog" {
@@ -15,89 +15,89 @@ service "catalog" {
 }
 ~~~
 
-Tooling tốt có thể phát hiện timeout cần kiểu Duration, chỉ rõ vị trí lỗi, đề xuất cách sửa và liên kết đến reference của field timeout. Người dùng không cần đợi đến runtime mới biết cấu hình sai.
+Good tooling detects that `timeout` requires type `Duration`, highlights the exact error location, suggests a fix, and links to the `timeout` field reference. Users do not have to wait until runtime to catch configuration errors.
 
-## 1. Tooling trong hệ sinh thái DSL
+## 1. Tooling in the DSL Ecosystem
 
-Tooling không chỉ là editor plugin. Nó bao gồm toàn bộ công cụ trong vòng đời tạo và vận hành chương trình DSL.
+Tooling is more than an editor plugin. It spans the entire set of tools used across authoring and operating DSL programs.
 
-| Tool | Vai trò |
+| Tool | Role |
 |---|---|
-| CLI | Parse, validate, compile, run và inspect |
-| Syntax highlighter | Tô màu token và cấu trúc |
-| Language server | Completion, hover, diagnostics và navigation |
-| Formatter | Chuẩn hóa cách trình bày source |
-| Linter | Phát hiện vấn đề về style, maintainability hoặc policy |
-| Debugger | Theo dõi execution, breakpoint và state |
-| Documentation tool | Sinh và tra cứu reference |
-| Schema validator | Kiểm tra cấu hình theo schema |
-| Build integration | Kết nối DSL với build pipeline |
-| Migration tool | Chuyển đổi source hoặc configuration giữa version |
+| CLI | Parse, validate, compile, run, and inspect |
+| Syntax highlighter | Colorize tokens and structural elements |
+| Language server | Completion, hover, diagnostics, and navigation |
+| Formatter | Standardize source presentation |
+| Linter | Flag style, maintainability, or policy issues |
+| Debugger | Inspect execution, breakpoints, and state |
+| Documentation tool | Generate and search reference docs |
+| Schema validator | Validate configurations against schemas |
+| Build integration | Connect the DSL to build pipelines |
+| Migration tool | Transform source files or configurations across versions |
 
 ### 1.1. CLI
 
-CLI là điểm vào phổ biến để parse, check, compile, execute, format hoặc inspect chương trình.
+The CLI is the common entry point for parsing, checking, compiling, executing, formatting, or inspecting programs.
 
-### 1.2. IDE và editor
+### 1.2. IDEs and editors
 
-IDE cung cấp syntax highlighting, completion, navigation, quick fix và hiển thị diagnostics ngay khi người dùng sửa source.
+IDEs provide syntax highlighting, completion, navigation, quick fixes, and live diagnostics while users edit source files.
 
 ### 1.3. Language server
 
-Language server chuẩn hóa các chức năng ngôn ngữ để nhiều editor có thể dùng chung backend.
+A language server standardizes language services so multiple editors can share a single backend.
 
-### 1.4. Debugging và observability
+### 1.4. Debugging and observability
 
-Debugger và execution inspector giúp hiểu chương trình chạy như thế nào, vì sao một nhánh được chọn và dữ liệu đi qua các bước ra sao.
+Debuggers and execution inspectors reveal how a program ran, why a branch was taken, and how data flowed across steps.
 
-### 1.5. Tooling cho CI/CD
+### 1.5. CI/CD tooling
 
-Build integration chạy formatter check, validation, compilation và policy check trong pipeline.
+Build integration runs formatting checks, validation, compilation, and policy checks inside pipelines.
 
-## 2. Các chiều chất lượng tooling
+## 2. Dimensions of Tooling Quality
 
-Chất lượng tooling có nhiều chiều và đôi khi chúng xung đột.
+Tooling quality spans multiple dimensions that sometimes conflict.
 
-| Chiều chất lượng | Câu hỏi đánh giá |
+| Quality dimension | Evaluation question |
 |---|---|
-| Correctness | Tool có hiểu đúng syntax và semantics không? |
-| Accuracy | Diagnostics và completion có chính xác không? |
-| Responsiveness | Tool phản hồi đủ nhanh khi project lớn không? |
-| Consistency | CLI, IDE và compiler có cùng cách hiểu không? |
-| Discoverability | Người dùng có tìm thấy chức năng cần thiết không? |
-| Usability | Kết quả có dễ hiểu và dễ hành động không? |
-| Reliability | Tool có ổn định khi file lỗi hoặc dependency thiếu không? |
-| Compatibility | Tool có tương thích editor, OS và DSL version không? |
-| Accessibility | Tool có hỗ trợ keyboard và assistive technology không? |
-| Maintainability | Tool có dễ phát triển và cập nhật không? |
+| Correctness | Does the tool understand syntax and semantics accurately? |
+| Accuracy | Are diagnostics and completions precise? |
+| Responsiveness | Does the tool respond fast enough on large projects? |
+| Consistency | Do the CLI, IDE, and compiler agree on meaning? |
+| Discoverability | Can users find the capabilities they need? |
+| Usability | Are outputs easy to understand and act upon? |
+| Reliability | Does the tool stay stable with broken files or missing dependencies? |
+| Compatibility | Is the tool compatible across editors, OSes, and DSL versions? |
+| Accessibility | Does the tool support keyboard navigation and assistive technology? |
+| Maintainability | Is the tool easy to extend and keep up to date? |
 
 ### 2.1. Correctness
 
-Tooling phải phản ánh semantics của DSL. Completion không được đề xuất field không hợp lệ trong context hiện tại; formatter không được thay đổi thứ tự có ý nghĩa.
+Tooling must reflect DSL semantics faithfully. Completion must not suggest fields invalid in the current context; formatting must not alter meaningful statement order.
 
 ### 2.2. Responsiveness
 
-Người dùng thường kỳ vọng editor phản hồi gần như tức thời. Tool cần incremental processing, cancellation và giới hạn công việc trên mỗi request.
+Users expect near-instant feedback in editors. Tools need incremental processing, cancellation, and per-request work bounds.
 
 ### 2.3. Consistency
 
-Một file được IDE chấp nhận nhưng CLI từ chối sẽ làm người dùng mất niềm tin. Các công cụ nên dùng chung parser, semantic model và version configuration.
+A file accepted by the IDE yet rejected by the CLI erodes trust. Tools should share the same parser, semantic model, and version configuration.
 
 ### 2.4. Reliability
 
-Tool phải xử lý được source chưa hoàn chỉnh, file lớn, dependency thiếu và project đang thay đổi mà không crash.
+Tools must handle incomplete source files, large files, missing dependencies, and actively edited projects without crashing.
 
 ### 2.5. Maintainability
 
-Tooling cần có API rõ, test phù hợp và cơ chế tương thích khi grammar hoặc compiler thay đổi.
+Tooling needs clean APIs, adequate test coverage, and compatibility mechanisms as grammars or compilers evolve.
 
-## 3. CLI quality
+## 3. CLI Quality
 
-CLI thường được dùng trong local development, scripting và CI.
+The CLI is heavily used in local development, scripting, and CI.
 
 ### 3.1. Command design
 
-Command và option cần tên nhất quán, predictable và help đầy đủ.
+Commands and options need consistent, predictable names and thorough help text.
 
 ~~~text
 dsl parse project.dsl
@@ -107,63 +107,63 @@ dsl compile project.dsl --output build/
 dsl run project.dsl --environment staging
 ~~~
 
-### 3.2. Exit code
+### 3.2. Exit codes
 
-CLI nên trả exit code ổn định. CI cần dựa vào exit code thay vì parse message tự do. Có thể phân biệt parse, validation, compilation và execution failure nếu contract của CLI quy định.
+The CLI should return stable exit codes. CI pipelines should rely on exit codes instead of parsing free-form text messages. Parse, validation, compilation, and execution failures can map to distinct codes if specified by the CLI contract.
 
-### 3.3. Standard output và standard error
+### 3.3. Standard output and standard error
 
-Kết quả thành công hoặc machine-readable output có thể đi qua stdout. Diagnostics và progress thường đi qua stderr để script có thể capture kết quả.
+Successful results or machine-readable output can go to `stdout`. Diagnostics and progress logs usually go to `stderr` so scripts can capture primary output cleanly.
 
 ### 3.4. Machine-readable output
 
-JSON hoặc structured output giúp CI, editor và automation tiêu thụ diagnostics mà không phải parse text.
+JSON or structured output enables CI, editors, and automation to consume diagnostics without brittle text parsing.
 
 ### 3.5. Stable output
 
-Không nên thay đổi format output machine-readable mà không version hóa. Human-readable message có thể cải thiện, nhưng automation cần schema ổn định.
+Do not change machine-readable output schemas without versioning. Human-readable messages can improve over time, while automation expects stable schemas.
 
-### 3.6. Help và examples
+### 3.6. Help and examples
 
-CLI cần có help theo command, ví dụ hoàn chỉnh, option default và link đến reference.
+The CLI should provide per-command help, complete examples, option defaults, and links to reference docs.
 
 ### 3.7. Offline behavior
 
-Các lệnh parse và format thường nên hoạt động offline nếu không cần resolve remote dependency. Nếu command cần network, thông báo rõ.
+Commands like `parse` and `format` should generally work offline unless remote dependency resolution is required. When a command requires network access, inform the user clearly.
 
 ### 3.8. Configuration precedence
 
-CLI cần hiển thị hoặc giải thích precedence giữa command-line option, config file, environment variable và default.
+The CLI should display or explain precedence across command-line flags, config files, environment variables, and defaults.
 
-## 4. Syntax highlighting
+## 4. Syntax Highlighting
 
-Syntax highlighting giúp người dùng nhận diện cấu trúc source nhanh hơn.
+Syntax highlighting helps users recognize source structure faster.
 
 ### 4.1. Token categories
 
-Highlighter có thể phân biệt keyword, identifier, string, number, operator, comment, type và annotation.
+Highlighters can distinguish keywords, identifiers, strings, numbers, operators, comments, types, and annotations.
 
 ### 4.2. Lexical accuracy
 
-Highlighter nên dựa trên lexer hoặc grammar có cùng quy tắc với parser. Regex đơn giản có thể tô màu sai khi có multiline string hoặc nested syntax.
+Highlighters should rely on a lexer or grammar matching the parser's rules. Simple regular expressions often mis-highlight multiline strings or nested constructs.
 
 ### 4.3. Incomplete source
 
-Editor thường chứa source chưa hoàn chỉnh. Highlighter cần xử lý được dấu ngoặc chưa đóng, string chưa kết thúc hoặc block đang được nhập.
+Editors routinely hold incomplete source files. Highlighters must tolerate unclosed brackets, unterminated strings, or partially typed blocks.
 
 ### 4.4. Theme compatibility
 
-Token scope cần rõ để theme khác nhau có thể trình bày phù hợp. Không nên dựa vào màu cố định.
+Token scopes must be clean so different editor themes render appropriately. Avoid hardcoding fixed colors.
 
 ### 4.5. Performance
 
-Highlighting nên cập nhật theo vùng thay đổi và không parse lại toàn bộ project cho mỗi ký tự nếu không cần thiết.
+Highlighting should update incrementally over changed regions rather than re-parsing the entire project on every keystroke unless necessary.
 
-## 5. Language server
+## 5. Language Server
 
-Language server cung cấp các dịch vụ ngôn ngữ cho editor thông qua một protocol chung.
+A language server delivers language intelligence to editors over a shared protocol.
 
-Các chức năng phổ biến:
+Common capabilities:
 
 - Diagnostics.
 - Completion.
@@ -178,60 +178,60 @@ Các chức năng phổ biến:
 
 ### 5.1. Shared language core
 
-Language server nên dùng cùng frontend và semantic analyzer với CLI/compiler. Nó có thể xây dựng thêm index hoặc cache cho trải nghiệm tương tác.
+The language server should share the same frontend and semantic analyzer as the CLI/compiler, adding indexes or caches for interactive responsiveness.
 
 ### 5.2. Document lifecycle
 
-Server nhận thông báo mở, thay đổi, lưu và đóng document. Cần quản lý document version để không áp dụng kết quả cũ lên nội dung mới.
+The server receives open, change, save, and close notifications. Track document versions so stale analysis results are never applied to newer text.
 
-### 5.3. Incremental update
+### 5.3. Incremental updates
 
-Editor thường gửi text changes. Server có thể cập nhật syntax tree hoặc invalidation theo phạm vi thay đổi.
+Editors send incremental text edits. The server can update syntax trees or invalidate only affected scopes.
 
 ### 5.4. Request cancellation
 
-Completion hoặc diagnostics cũ có thể bị hủy khi người dùng tiếp tục gõ. Server cần hỗ trợ cancellation để tránh lãng phí CPU.
+Outdated completion or diagnostic requests should be cancelled when the user keeps typing. Cancellation prevents wasted CPU work.
 
 ### 5.5. Workspace awareness
 
-Language server cần hiểu project root, module, import path và dependency để resolve symbol xuyên file.
+The language server must understand project roots, modules, import paths, and dependencies to resolve symbols across files.
 
 ### 5.6. Capability negotiation
 
-Editor có thể hỗ trợ một số tính năng khác nhau. Server cần thương lượng capability thay vì giả định mọi client giống nhau.
+Editors differ in supported features. The server must negotiate capabilities instead of assuming every client supports identical features.
 
 ### 5.7. Server lifecycle
 
-Server cần xử lý startup, shutdown, restart và crash recovery. Log và protocol message cần tách biệt để không làm hỏng giao tiếp.
+The server must handle startup, shutdown, restarts, and crash recovery cleanly. Keep logs separate from the protocol channel so framing is never corrupted.
 
-## 6. Code completion
+## 6. Code Completion
 
-Completion đề xuất construct, field, symbol hoặc value hợp lệ tại vị trí con trỏ.
+Completion suggests valid constructs, fields, symbols, or values at the cursor position.
 
 ### 6.1. Context-aware completion
 
-Gợi ý cần phụ thuộc vị trí:
+Suggestions must adapt to cursor location:
 
-- Top-level: module, service hoặc workflow.
-- Trong block endpoint: scheme, hostname, port và timeout.
-- Trong expression: variable, function và operator.
-- Sau import: module hoặc package có thể truy cập.
+- Top-level: modules, services, or workflows.
+- Inside an `endpoint` block: `scheme`, `hostname`, `port`, and `timeout`.
+- Inside expressions: variables, functions, and operators.
+- After `import`: accessible modules or packages.
 
 ### 6.2. Type-aware completion
 
-Nếu field yêu cầu Duration, completion nên ưu tiên duration literal hoặc expression có type tương thích.
+When a field expects `Duration`, completion should prioritize duration literals or type-compatible expressions.
 
 ### 6.3. Scope-aware completion
 
-Chỉ đề xuất biến và function đang visible trong scope hiện tại.
+Suggest only variables and functions visible within the current scope.
 
 ### 6.4. Ranking
 
-Đề xuất phù hợp nhất nên xuất hiện trước. Ranking có thể dựa trên context, prefix, symbol kind và usage history nếu được phép.
+The most relevant suggestions should appear first. Ranking can weigh context, prefix match, symbol kind, and usage frequency where appropriate.
 
-### 6.5. Snippet
+### 6.5. Snippets
 
-Snippet có thể chèn một block hoàn chỉnh với placeholder:
+Snippets can insert a complete block with placeholders:
 
 ~~~text
 service "name" {
@@ -240,96 +240,96 @@ service "name" {
 }
 ~~~
 
-### 6.6. Completion không hợp lệ
+### 6.6. Invalid completions
 
-Không nên đề xuất field deprecated hoặc inaccessible mà không có label rõ. Nếu vẫn đề xuất để hỗ trợ migration, cần phân biệt với API hiện hành.
+Avoid suggesting deprecated or inaccessible fields without clear labels. When offered to assist migration, distinguish them visually from current APIs.
 
-## 7. Hover, navigation và symbol index
+## 7. Hover, Navigation, and Symbol Indexing
 
-Các tính năng navigation giúp người dùng hiểu chương trình lớn.
+Navigation features help users understand large programs.
 
 ### 7.1. Hover
 
-Hover có thể hiển thị symbol type, documentation, default value, deprecation và source location.
+Hover tooltips can display symbol types, documentation, default values, deprecation notices, and source locations.
 
 ### 7.2. Go to definition
 
-Từ reference, người dùng có thể đi đến declaration trong cùng file hoặc module khác.
+From a reference, users can jump directly to its declaration in the same file or another module.
 
 ### 7.3. Find references
 
-Cho biết symbol được sử dụng ở đâu. Kết quả cần phân biệt read, write, import và call nếu có.
+Lists every usage of a symbol, distinguishing reads, writes, imports, and calls where applicable.
 
 ### 7.4. Rename
 
-Rename phải dựa trên symbol identity, không chỉ thay chuỗi giống nhau. Cần tránh đổi string literal hoặc identifier không liên quan.
+Renaming must operate on symbol identity rather than plain string matching, avoiding corrupting string literals or unrelated identifiers.
 
 ### 7.5. Symbol index
 
-Project index lưu symbol, type, file location và dependency. Index cần được cập nhật incremental khi file thay đổi.
+A project index stores symbols, types, file locations, and dependencies, updating incrementally as files change.
 
 ### 7.6. Cross-file resolution
 
-Import và module resolution cần dùng cùng quy tắc với compiler để navigation không dẫn đến symbol sai.
+Import and module resolution must follow the exact same rules as the compiler so navigation never jumps to the wrong symbol.
 
-## 8. Diagnostics và error presentation
+## 8. Diagnostics and Error Presentation
 
-Diagnostics giúp người dùng phát hiện và sửa lỗi trong source hoặc configuration.
+Diagnostics help users spot and resolve errors in source code or configurations.
 
 ### 8.1. Diagnostic structure
 
-Một diagnostic nên có:
+A diagnostic should contain:
 
-- Error hoặc warning code.
+- Error or warning code.
 - Severity.
 - Message.
 - Source range.
-- Related location nếu có.
-- Suggested action hoặc documentation link.
+- Related locations, if applicable.
+- Suggested actions or documentation links.
 
-### 8.2. Precise source range
+### 8.2. Precise source ranges
 
-Underline nên trỏ đến token hoặc expression gây lỗi, không tô cả file nếu có thể xác định vị trí cụ thể.
+Underlines should point to the exact offending token or expression rather than highlighting an entire file when a specific span is known.
 
-### 8.3. Actionable message
+### 8.3. Actionable messages
 
-Message nên nói điều gì sai và gợi ý cách sửa. Ví dụ, unknown property có thể đề xuất property gần giống nếu việc gợi ý đủ tin cậy.
+Messages should explain what is wrong and suggest how to fix it—for instance, an unknown property error can suggest similarly named properties when confidence is high.
 
 ### 8.4. Related information
 
-Khi lỗi phát sinh do hai declaration xung đột, diagnostics có thể chỉ ra cả vị trí khai báo hiện tại và vị trí khai báo trước.
+When an error stems from conflicting declarations, diagnostics can point to both the current declaration and the prior declaration.
 
 ### 8.5. Severity
 
-Phân biệt error, warning, information và hint. Không biến mọi vấn đề style thành compile error.
+Distinguish `error`, `warning`, `information`, and `hint`. Do not elevate every style issue to a compilation error.
 
 ### 8.6. Error recovery
 
-Tooling cần tiếp tục phân tích phần source còn lại sau lỗi cú pháp để người dùng nhận được nhiều diagnostics hữu ích.
+Tooling must continue analyzing the remainder of the source after a syntax error so users still receive useful downstream diagnostics.
 
-### 8.7. Avoid diagnostic cascades
+### 8.7. Avoiding diagnostic cascades
 
-Một lỗi parse có thể tạo nhiều lỗi semantic giả. Analyzer cần nhận biết node không hợp lệ và hạn chế báo lỗi thứ cấp gây nhiễu.
+A single parse error can trigger numerous spurious semantic errors. Analyzers should recognize error nodes and suppress noisy secondary diagnostics.
 
-### 8.8. Quick fix
+### 8.8. Quick fixes
 
-Quick fix có thể thêm field, sửa tên, import symbol hoặc thay syntax deprecated. Chỉ đề xuất thay đổi khi có thể xác định kết quả an toàn.
+Quick fixes can add missing fields, fix typos, insert imports, or rewrite deprecated syntax. Only offer automated fixes when the outcome is deterministic and safe.
 
 ### 8.9. Diagnostic stability
 
-Error code và structured output cần ổn định để IDE, CI và automation có thể dựa vào.
+Error codes and structured outputs must remain stable so IDEs, CI, and automation can rely on them.
 
-## 9. Formatter quality
+## 9. Formatter Quality
 
-Formatter chuẩn hóa source để giảm khác biệt không cần thiết trong code review.
+A formatter standardizes source layout to reduce irrelevant noise during code reviews.
 
 ### 9.1. Deterministic formatting
 
-Cùng source và cùng formatter version nên tạo cùng output. Điều này giúp tránh diff ngẫu nhiên giữa các máy.
+Identical source input and formatter version should yield identical output, eliminating machine-to-machine diff noise.
 
 ### 9.2. Idempotence
 
-Format một lần rồi format lần nữa không nên tiếp tục thay đổi file:
+Formatting an already formatted file must produce no further changes:
 
 ~~~text
 format(format(source)) = format(source)
@@ -337,31 +337,31 @@ format(format(source)) = format(source)
 
 ### 9.3. Semantics preservation
 
-Formatter chỉ thay đổi presentation. Nó không được thay đổi thứ tự statement nếu thứ tự có ý nghĩa, không đổi literal hoặc loại bỏ comment có ý nghĩa.
+A formatter changes only presentation. It must never reorder statements when order matters, alter literals, or strip meaningful comments.
 
 ### 9.4. Configuration
 
-Các option như indent width, line width, brace style và trailing comma cần có default nhất quán. Quá nhiều option làm tăng chi phí hỗ trợ.
+Options such as indent width, line width, brace style, and trailing commas need consistent defaults. Too many options increase maintenance costs.
 
 ### 9.5. Comment preservation
 
-Formatter cần giữ comment và liên kết comment với node phù hợp. Comment gắn với declaration có thể cần được giữ vị trí.
+The formatter must preserve comments and keep them attached to the right AST nodes, maintaining positions for declaration comments.
 
 ### 9.6. Partial formatting
 
-Editor có thể yêu cầu format một range. Formatter cần tránh làm thay đổi phần ngoài range ngoài những điều chỉnh bắt buộc về cấu trúc.
+Editors may request formatting over a selected range. Avoid modifying code outside that range beyond required structural alignment.
 
 ### 9.7. Format check
 
-CLI có thể hỗ trợ check-only mode để CI phát hiện source chưa được format mà không sửa file.
+The CLI can provide a check-only mode so CI detects unformatted files without mutating them.
 
-## 10. Linter và static analysis
+## 10. Linters and Static Analysis
 
-Linter phát hiện vấn đề về style, maintainability, reliability hoặc policy mà grammar và type checker không nhất thiết bắt được.
+Linters flag style, maintainability, reliability, or policy issues that grammars and type checkers do not necessarily catch.
 
 ### 10.1. Rule categories
 
-Rule có thể chia thành:
+Rules can be grouped into:
 
 - Style.
 - Correctness.
@@ -372,29 +372,29 @@ Rule có thể chia thành:
 
 ### 10.2. Static analysis
 
-Analyzer có thể phát hiện unused variable, unreachable branch, deprecated function, risky operation hoặc dependency không được phép.
+Analyzers can detect unused variables, unreachable branches, deprecated functions, risky operations, or disallowed dependencies.
 
 ### 10.3. Rule severity
 
-Mỗi rule nên có severity và khả năng override có kiểm soát. Một policy bảo mật bắt buộc không nên bị tắt bởi config thông thường.
+Every rule should have a severity and controlled override support. Mandatory security policies must not be disableable through ordinary project config.
 
 ### 10.4. Suppression
 
-Suppression cần có scope nhỏ, lý do và có thể có expiration. Tránh tắt toàn bộ rule chỉ để che một cảnh báo.
+Suppressions should have narrow scopes, documented reasons, and optional expiration. Avoid disabling an entire rule globally to silence one warning.
 
-### 10.5. False positive
+### 10.5. False positives
 
-False positive làm người dùng mất niềm tin. Rule cần dựa trên dữ liệu semantic đủ chính xác và có cơ chế báo lỗi analyzer.
+False positives erode user trust. Rules should rely on accurate semantic data and offer a clear mechanism to report analyzer bugs.
 
 ### 10.6. Rule configuration
 
-Linter config nên có version, default profile và cách override theo project hoặc directory.
+Linter configurations should support versioning, default profiles, and project- or directory-level overrides.
 
-## 11. Refactoring và code actions
+## 11. Refactoring and Code Actions
 
-Refactoring giúp thay đổi cấu trúc chương trình mà giữ behavior.
+Refactorings restructure programs while preserving behavior.
 
-Các thao tác thường gặp:
+Common operations:
 
 - Rename symbol.
 - Extract variable.
@@ -402,392 +402,392 @@ Các thao tác thường gặp:
 - Inline variable.
 - Organize imports.
 - Convert deprecated syntax.
-- Add missing field.
-- Change type annotation.
+- Add missing fields.
+- Update type annotations.
 
 ### 11.1. Semantic refactoring
 
-Refactoring phải dựa trên symbol và type information. Thay thế chuỗi văn bản đơn giản có thể sửa nhầm identifier hoặc literal.
+Refactorings must rely on symbol and type information. Naive text search-and-replace corrupts identifiers or string literals.
 
 ### 11.2. Preview
 
-Với thay đổi nhiều file, tooling nên cho phép xem diff trước khi áp dụng.
+For multi-file edits, tooling should display a diff preview before applying changes.
 
-### 11.3. Atomic edit
+### 11.3. Atomic edits
 
-Một refactoring cần áp dụng các edit như một đơn vị để tránh trạng thái nửa hoàn thành nếu một file không ghi được.
+A refactoring should apply edits as a single unit to avoid leaving half-migrated state if one file write fails.
 
-### 11.4. Code action
+### 11.4. Code actions
 
-Code action có thể gắn với diagnostic hoặc vùng code được chọn. Mô tả action cần nói rõ thay đổi sẽ xảy ra.
+Code actions can attach to diagnostics or selected code ranges. Action titles should clearly state what change will happen.
 
 ### 11.5. Behavior preservation
 
-Refactoring cần giữ semantics, evaluation order, comments và source mapping ở mức phù hợp.
+Refactorings must preserve semantics, evaluation order, comments, and source mappings appropriately.
 
-## 12. Debugger và execution tooling
+## 12. Debuggers and Execution Tooling
 
-Debugger giúp quan sát execution thay vì chỉ xem output cuối.
+Debuggers expose runtime execution rather than showing only final output.
 
-### 12.1. Breakpoint
+### 12.1. Breakpoints
 
-Breakpoint có thể gắn với source line, statement hoặc DSL node. Runtime cần map breakpoint đến instruction hoặc execution plan.
+Breakpoints can attach to source lines, statements, or DSL nodes. The runtime maps breakpoints to instructions or execution plan nodes.
 
 ### 12.2. Step execution
 
-Debugger có thể hỗ trợ step into, step over, step out và continue.
+Debuggers can support step into, step over, step out, and continue.
 
 ### 12.3. Variable inspection
 
-Người dùng có thể xem giá trị biến, type và scope hiện tại. Secret hoặc dữ liệu nhạy cảm cần được redacted.
+Users can inspect variable values, types, and current scopes. Secrets and sensitive data must be redacted.
 
 ### 12.4. Call stack
 
-Call stack cần thể hiện DSL function và host call theo cách dễ hiểu, đồng thời liên kết đến source location.
+The call stack should present DSL functions and host calls clearly while linking back to source locations.
 
-### 12.5. Source map
+### 12.5. Source maps
 
-Nếu DSL được compile sang bytecode hoặc code khác, source map liên kết generated instruction với dòng DSL gốc.
+When a DSL compiles to bytecode or another language, source maps link generated instructions back to original DSL lines.
 
-### 12.6. Execution trace
+### 12.6. Execution traces
 
-Trace có thể ghi rule, task, branch hoặc host operation đã chạy. Cần giới hạn dung lượng và tránh ghi dữ liệu nhạy cảm.
+Traces can record rules, tasks, branches, or host operations executed. Bound trace sizes and omit sensitive data.
 
 ### 12.7. Deterministic replay
 
-Với DSL workflow hoặc rule, replay có thể giúp tái dựng lỗi nếu runtime lưu input, dependency version và external response cần thiết.
+For workflow or rule DSLs, replay helps reproduce bugs when the runtime captures inputs, dependency versions, and external responses.
 
 ### 12.8. Debug mode overhead
 
-Debug instrumentation có thể làm execution chậm. Cần phân biệt debug build và production behavior.
+Debug instrumentation can slow execution. Distinguish debug builds from production execution behavior.
 
-## 13. Documentation tooling
+## 13. Documentation Tooling
 
-Documentation tooling giúp tạo, kiểm tra và tra cứu tài liệu DSL.
+Documentation tooling automates generating, checking, and searching DSL docs.
 
 ### 13.1. API reference generator
 
-Có thể sinh signature, type, default và deprecation metadata từ symbol registry.
+Generates signatures, types, defaults, and deprecation metadata directly from the symbol registry.
 
 ### 13.2. Example runner
 
-Code examples có thể được chạy trong pipeline để phát hiện syntax hoặc API đã lỗi thời.
+Code examples can execute in CI pipelines to catch outdated syntax or APIs.
 
 ### 13.3. Link checker
 
-Kiểm tra internal anchor, reference link và URL bên ngoài.
+Verifies internal anchors, reference links, and external URLs.
 
 ### 13.4. Versioned documentation
 
-Người dùng cần xem reference phù hợp với language/compiler version đang sử dụng.
+Users must be able to read reference docs matching their active language/compiler version.
 
 ### 13.5. Search
 
-Search nên index keyword, symbol, field, error code và alias.
+Search should index keywords, symbols, fields, error codes, and aliases.
 
 ### 13.6. IDE integration
 
-Hover và completion có thể lấy documentation metadata từ cùng source với website reference.
+Hover tooltips and completions can pull documentation metadata from the same source as the reference website.
 
-## 14. Schema validation và configuration tooling
+## 14. Schema Validation and Configuration Tooling
 
-Với configuration DSL, tooling có thể dùng schema để hỗ trợ editor và CI.
+For configuration DSLs, schemas power both editor assistance and CI checks.
 
 ### 14.1. Schema
 
-Schema mô tả property, type, required condition, default, enum và nested object.
+Schemas describe properties, types, required constraints, defaults, enums, and nested objects.
 
-### 14.2. Completion từ schema
+### 14.2. Schema-driven completion
 
-Editor có thể gợi ý property và value hợp lệ.
+Editors can suggest valid properties and values directly from the schema.
 
 ### 14.3. Validation
 
-Validator kiểm tra type, range, unknown property và cross-field constraint.
+Validators check types, ranges, unknown properties, and cross-field constraints.
 
-### 14.4. Schema version
+### 14.4. Schema versions
 
-Schema cần gắn với DSL/runtime version để tránh validate file theo quy tắc khác với deployment target.
+Schemas must be tied to DSL/runtime versions so files are not validated against rules that differ from the deployment target.
 
 ### 14.5. Custom validation
 
-Một số constraint phụ thuộc domain hoặc host context, không thể biểu diễn đầy đủ bằng schema tĩnh. Có thể gọi semantic validation service.
+Some constraints depend on domain or host context and cannot be expressed purely in static schemas. Tooling can invoke a semantic validation service.
 
 ### 14.6. Secret-aware tooling
 
-Editor và CLI không nên yêu cầu tải secret thật chỉ để hiển thị completion hoặc validate cấu trúc. Secret resolution cần được tách khỏi static analysis khi có thể.
+Editors and CLIs must not require fetching live secrets merely to show completion or validate structure. Separate secret resolution from static analysis wherever possible.
 
-## 15. Shared language services
+## 15. Shared Language Services
 
-Một trong những quyết định kiến trúc quan trọng là dùng chung language core giữa compiler, CLI và IDE.
+A critical architectural decision is sharing a single language core across the compiler, CLI, and IDE.
 
 ### 15.1. Single source of truth
 
-Lexer, parser, type checker và symbol resolver nên có implementation chung. Nếu IDE có parser riêng, syntax acceptance có thể khác compiler.
+The lexer, parser, type checker, and symbol resolver should share one implementation. If the IDE uses a separate parser, accepted syntax can diverge from the compiler.
 
 ### 15.2. Shared diagnostics
 
-Diagnostic code, severity và source span nên được tạo ở core. Mỗi client chỉ chuyển thành presentation phù hợp.
+Diagnostic codes, severities, and source spans should originate in the core. Each client only formats them for its presentation layer.
 
 ### 15.3. Shared semantic model
 
-Completion, hover, navigation và validation cần dùng cùng symbol/type model để kết quả nhất quán.
+Completion, hover, navigation, and validation must query the same symbol/type model for consistent results.
 
 ### 15.4. Different execution modes
 
-IDE có thể chạy analyzer ở chế độ incomplete hoặc tolerant; compiler chạy strict mode. Hai chế độ vẫn nên dùng chung grammar và semantics nền tảng.
+The IDE may run the analyzer in an incomplete or tolerant mode while the compiler runs in strict mode. Both modes should still share the foundational grammar and semantics.
 
-### 15.5. API boundary
+### 15.5. API boundaries
 
-Tooling API cần tránh expose internal mutable AST nếu consumer có thể giữ reference lâu. Immutable snapshot hoặc query API giúp quản lý lifecycle rõ hơn.
+Tooling APIs should avoid exposing mutable internal ASTs if consumers retain references over time. Immutable snapshots or query APIs make lifecycles cleaner.
 
-## 16. Incremental analysis và project indexing
+## 16. Incremental Analysis and Project Indexing
 
-Project lớn không thể parse và analyze lại toàn bộ sau mỗi thay đổi nhỏ.
+Large projects cannot afford full re-parsing and re-analysis on every tiny edit.
 
-### 16.1. Document-level cache
+### 16.1. Document-level caching
 
-Giữ parse result và semantic result của từng document, kèm document version.
+Retain parse and semantic results per document, keyed by document version.
 
 ### 16.2. Incremental parsing
 
-Khi một vùng source thay đổi, parser có thể tái sử dụng node không bị ảnh hưởng nếu implementation hỗ trợ.
+When part of a file changes, the parser can reuse unaffected syntax nodes if supported by the implementation.
 
 ### 16.3. Dependency invalidation
 
-Nếu module A import module B và B thay đổi, semantic result của A có thể cần được tính lại. Dependency graph giúp xác định phạm vi invalidation.
+If module A imports module B and B changes, A's semantic results may require recomputation. A dependency graph bounds invalidation scope.
 
 ### 16.4. Project index
 
-Index lưu symbol và import graph để navigation và completion không phải scan toàn bộ file mỗi lần.
+An index stores symbols and import graphs so navigation and completion avoid scanning every file repeatedly.
 
-### 16.5. Cancellation và stale result
+### 16.5. Cancellation and stale results
 
-Khi document version mới xuất hiện, request cũ có thể bị cancel. Nếu kết quả cũ hoàn tất muộn, server cần bỏ qua nó.
+When a newer document version arrives, cancel older requests. If an older computation finishes late, discard its stale result.
 
 ### 16.6. Background work
 
-Index toàn workspace hoặc resolve remote dependency có thể chạy nền. UI cần thể hiện trạng thái chưa hoàn tất mà không chặn thao tác nhập.
+Workspace-wide indexing or remote dependency resolution can run in the background. The UI should indicate pending status without blocking typing.
 
 ### 16.7. Cache invalidation
 
-Cache key cần bao gồm language version, compiler version, dependency revision và config ảnh hưởng semantics.
+Cache keys must include language version, compiler version, dependency revisions, and any configuration affecting semantics.
 
-## 17. Performance và responsiveness
+## 17. Performance and Responsiveness
 
-Tooling thường chạy song song với thao tác nhập liệu. Độ trễ nhỏ nhưng lặp lại có thể ảnh hưởng đáng kể trải nghiệm.
+Tooling runs concurrently with typing. Small repeated delays noticeably degrade UX.
 
-### 17.1. Latency budget
+### 17.1. Latency budgets
 
-Đặt mục tiêu phản hồi riêng cho highlighting, completion, hover và full workspace indexing. Không phải mọi request cần cùng mức latency.
+Set distinct response targets for highlighting, completion, hover, and full workspace indexing. Not every request needs the same latency target.
 
-### 17.2. Fast path
+### 17.2. Fast paths
 
-Completion theo prefix hoặc syntax highlighting có thể dùng thông tin lexical trước khi semantic analysis hoàn tất.
+Prefix-based completion or syntax highlighting can rely on lexical data before full semantic analysis completes.
 
 ### 17.3. Lazy resolution
 
-Không resolve mọi remote dependency nếu người dùng chỉ đang sửa một file không liên quan. Resolve khi feature cần thông tin đó.
+Avoid resolving every remote dependency while the user edits an unrelated file. Resolve lazily when a feature requires it.
 
 ### 17.4. Bounded work
 
-Giới hạn kích thước file, recursion, number of diagnostics và thời gian cho request để tránh editor bị treo.
+Bound file sizes, recursion, diagnostic counts, and request durations to prevent editor freezes.
 
 ### 17.5. Background indexing
 
-Index lớn nên chạy nền với progress và cancellation.
+Large indexing jobs should run in the background with progress reporting and cancellation.
 
 ### 17.6. Memory management
 
-Document snapshot, AST và symbol index có thể chiếm memory lớn. Cần eviction policy và quản lý reference lifecycle.
+Document snapshots, ASTs, and symbol indexes can consume substantial memory. Apply eviction policies and manage reference lifecycles.
 
-### 17.7. Measure real workload
+### 17.7. Measure real workloads
 
-Benchmark project lớn, nhiều module, dependency graph sâu và file đang incomplete. Microbenchmark parser riêng không phản ánh toàn bộ trải nghiệm.
+Benchmark large workspaces with many modules, deep dependency graphs, and incomplete files. Parser microbenchmarks alone do not reflect real UX.
 
-## 18. Compatibility và portability
+## 18. Compatibility and Portability
 
-Tooling cần hoạt động trên nhiều editor, hệ điều hành và version DSL.
+Tooling must operate across editors, operating systems, and DSL versions.
 
-### 18.1. Editor protocol
+### 18.1. Editor protocols
 
-Language server giúp tái sử dụng backend giữa editor, nhưng cần kiểm tra capability và khác biệt implementation.
+A language server enables reusing one backend across editors, though capability checks and client implementation quirks must still be tested.
 
 ### 18.2. OS portability
 
-Path separator, file watcher, case sensitivity và process behavior khác nhau giữa OS. Tooling cần xử lý theo platform abstraction.
+Path separators, file watchers, case sensitivity, and process behavior differ across OSes. Tooling should use platform abstractions.
 
-### 18.3. Runtime version
+### 18.3. Runtime versions
 
-IDE có thể hỗ trợ nhiều DSL version. Workspace cần xác định version mục tiêu và language server phải dùng đúng grammar.
+An IDE may support multiple DSL versions. Workspaces should declare their target version so the language server applies the matching grammar.
 
 ### 18.4. Plugin compatibility
 
-IDE plugin và language server có thể release độc lập. Cần version matrix hoặc protocol negotiation.
+IDE plugins and language servers may ship independently. Maintain a version matrix or protocol negotiation.
 
 ### 18.5. Offline development
 
-Tooling trong môi trường hạn chế mạng cần cache package, reference và compiler artifact theo policy.
+Tooling in restricted-network environments must cache packages, reference docs, and compiler artifacts according to policy.
 
 ### 18.6. Graceful degradation
 
-Nếu một feature không được editor hỗ trợ, server vẫn nên cung cấp các chức năng cơ bản như diagnostics và completion nếu có thể.
+If an editor lacks support for an advanced feature, the server should still deliver core capabilities such as diagnostics and completion whenever possible.
 
-## 19. Accessibility và user experience
+## 19. Accessibility and User Experience
 
-Tooling tốt cần phục vụ nhiều cách làm việc và khả năng sử dụng khác nhau.
+Good tooling serves diverse workflows and user accessibility needs.
 
 ### 19.1. Keyboard navigation
 
-Các chức năng chính nên truy cập được bằng keyboard và shortcut có thể tùy chỉnh.
+Primary actions must be reachable by keyboard with customizable shortcuts.
 
-### 19.2. Screen reader
+### 19.2. Screen readers
 
-Diagnostics, completion và navigation cần label có ý nghĩa, không chỉ dựa vào màu hoặc icon.
+Diagnostics, completions, and navigation entries need meaningful text labels rather than relying solely on color or icons.
 
 ### 19.3. Color contrast
 
-Syntax theme cần đủ contrast và không dựa duy nhất vào màu để phân biệt token.
+Syntax themes need sufficient contrast and must not rely exclusively on color to distinguish token types.
 
 ### 19.4. Clear messages
 
-Thông báo lỗi nên dùng ngôn ngữ dễ hiểu, tránh chỉ hiển thị stack trace hoặc internal class name.
+Error messages should use plain, understandable language instead of raw stack traces or internal class names.
 
 ### 19.5. Progressive disclosure
 
-Hiển thị thông tin quan trọng trước; chi tiết stack, trace hoặc raw metadata có thể mở rộng khi người dùng cần.
+Surface essential information first; detailed stack traces or raw metadata can expand on demand.
 
 ### 19.6. Predictable interaction
 
-Quick fix, formatter và refactoring nên có kết quả có thể dự đoán, có preview khi thay đổi lớn.
+Quick fixes, formatters, and refactorings should behave predictably and provide previews for wide-ranging edits.
 
-## 20. Security của tooling
+## 20. Tooling Security
 
-Tooling có thể đọc source, load plugin, resolve dependency và gọi external service. Nó cần cùng nguyên tắc bảo mật như compiler/runtime.
+Tooling reads source files, loads plugins, resolves dependencies, and contacts external services. It needs the same security rigor as the compiler/runtime.
 
-### 20.1. Untrusted project
+### 20.1. Untrusted projects
 
-Không tự động thực thi build script hoặc plugin từ project không tin cậy chỉ vì người dùng mở folder trong IDE.
+Never automatically run build scripts or plugins from an untrusted project simply because a user opened the folder in an IDE.
 
 ### 20.2. Plugin permissions
 
-Plugin cần khai báo quyền và được cấp theo nguyên tắc tối thiểu.
+Plugins must declare permissions and receive only least-privilege access.
 
 ### 20.3. Secret redaction
 
-Diagnostics, logs, hover và debug inspection không được vô tình hiển thị token hoặc credential.
+Diagnostics, logs, hover popups, and debug inspections must never leak tokens or credentials.
 
 ### 20.4. Dependency resolution
 
-Package registry và dependency metadata cần được xác thực. Không để tooling tải và chạy code từ nguồn không tin cậy mà không có policy.
+Package registries and dependency metadata must be authenticated. Never let tooling fetch and execute untrusted code without policy controls.
 
 ### 20.5. Resource exhaustion
 
-File rất lớn, nesting sâu hoặc expression phức tạp có thể làm language server dùng quá nhiều CPU/memory. Cần limit và cancellation.
+Huge files, deep nesting, or complex expressions can make the language server spike CPU/memory. Enforce limits and cancellation.
 
 ### 20.6. Workspace trust
 
-Có thể yêu cầu người dùng xác nhận workspace trước khi bật chức năng có side effect như task execution hoặc plugin activation.
+Prompt users to trust a workspace before enabling side-effecting features such as task execution or plugin activation.
 
-## 21. Testing và quality assurance cho tooling
+## 21. Testing and Quality Assurance for Tooling
 
-Tooling cần được kiểm thử ở mức function, protocol và trải nghiệm.
+Tooling requires testing at the functional, protocol, and UX levels.
 
 ### 21.1. Unit tests
 
-Test lexer, parser, completion ranking, formatter và diagnostic mapping.
+Test the lexer, parser, completion ranking, formatter, and diagnostic span mapping.
 
 ### 21.2. Golden tests
 
-Lưu input và expected output cho formatter, diagnostics hoặc generated documentation. Golden update cần được review khi semantics thay đổi.
+Store input and expected output fixtures for formatting, diagnostics, or generated docs. Review golden updates whenever semantics change.
 
 ### 21.3. Protocol tests
 
-Kiểm tra language server request/response, cancellation, document version và lifecycle.
+Test language server requests/responses, cancellation, document versioning, and lifecycle states.
 
 ### 21.4. Editor integration tests
 
-Kiểm tra behavior thực tế trong editor được hỗ trợ, bao gồm completion, hover, rename và code action.
+Verify real behavior in supported editors, including completion, hover, rename, and code actions.
 
 ### 21.5. Large workspace tests
 
-Test workspace có nhiều file, dependency sâu và thay đổi liên tục để phát hiện vấn đề performance.
+Test workspaces with numerous files, deep dependencies, and rapid edits to catch performance regressions.
 
 ### 21.6. Fault injection
 
-Mô phỏng compiler crash, dependency unavailable, file watcher failure và network timeout.
+Simulate compiler crashes, unavailable dependencies, file watcher failures, and network timeouts.
 
 ### 21.7. Accessibility tests
 
-Kiểm tra keyboard flow, screen reader label và contrast.
+Verify keyboard workflows, screen reader labels, and contrast ratios.
 
 ### 21.8. Regression tests
 
-Giữ fixture cho lỗi tooling đã được báo cáo để bảo đảm không tái xuất hiện.
+Keep fixtures for reported tooling bugs to ensure they never recur.
 
-## 22. Metrics đánh giá chất lượng tooling
+## 22. Metrics for Measuring Tooling Quality
 
-Chất lượng tooling có thể được theo dõi bằng metrics kỹ thuật và feedback người dùng.
+Tooling quality can be tracked through technical metrics and user feedback.
 
 ### 22.1. Responsiveness
 
-Theo dõi p50, p95 và p99 latency của completion, hover, diagnostics và formatting.
+Track p50, p95, and p99 latency for completion, hover, diagnostics, and formatting.
 
 ### 22.2. Reliability
 
-Theo dõi crash rate, request failure, restart và cancellation failure.
+Track crash rates, request failures, server restarts, and cancellation failures.
 
 ### 22.3. Accuracy
 
-Đo tỷ lệ false positive/false negative của diagnostics và completion theo bộ fixture hoặc feedback đã xác minh.
+Measure false-positive and false-negative rates of diagnostics and completions against curated fixtures or verified reports.
 
 ### 22.4. Adoption
 
-Theo dõi mức sử dụng formatter, language server, quick fix và documentation search nếu telemetry được phép thu thập.
+Track usage of the formatter, language server, quick fixes, and doc search where telemetry is permitted.
 
 ### 22.5. User feedback
 
-Theo dõi báo lỗi, thời gian giải quyết issue và các điểm người dùng thường bị mắc kẹt.
+Track bug reports, resolution times, and recurring friction points.
 
 ### 22.6. Privacy
 
-Telemetry cần thu thập tối thiểu, tránh gửi source code hoặc identifier nhạy cảm nếu không có consent và policy rõ.
+Collect minimal telemetry and avoid transmitting source code or sensitive identifiers without explicit consent and clear policy.
 
-## 23. Trade-off trong thiết kế tooling
+## 23. Trade-Offs in Tooling Design
 
-Tooling tốt cần cân bằng độ chính xác, tốc độ, tính năng và chi phí bảo trì.
+Good tooling balances accuracy, speed, feature breadth, and maintenance cost.
 
-### 23.1. Parser chính xác và parser tolerant
+### 23.1. Strict vs. tolerant parsers
 
-Parser strict phù hợp compiler. Parser tolerant phù hợp editor đang có source chưa hoàn chỉnh. Có thể dùng chung grammar nhưng khác recovery strategy.
+Strict parsers fit batch compilers. Tolerant parsers fit editors handling incomplete code. Both can share a grammar while differing in recovery strategies.
 
-### 23.2. Full analysis và incremental analysis
+### 23.2. Full analysis vs. incremental analysis
 
-Full analysis đơn giản và dễ đảm bảo consistency. Incremental analysis nhanh hơn ở project lớn nhưng phức tạp về invalidation và stale result.
+Full analysis is simple and easily stays consistent. Incremental analysis scales better on large projects at the cost of complex invalidation and stale-state handling.
 
-### 23.3. Local và remote language service
+### 23.3. Local vs. remote language services
 
-Local server giảm network dependency và bảo vệ source khỏi gửi ra ngoài. Remote service có thể chia sẻ index hoặc compute, nhưng tăng yêu cầu về privacy, latency và availability.
+Local servers avoid network dependencies and keep source code on-device. Remote services can share indexes or compute, yet raise privacy, latency, and availability demands.
 
-### 23.4. Rich diagnostics và noise
+### 23.4. Rich diagnostics vs. noise
 
-Nhiều cảnh báo có thể hữu ích nhưng cũng làm người dùng bỏ qua diagnostics. Chọn severity và suppression policy rõ.
+Many warnings can help catch issues, yet too many warnings cause users to ignore diagnostics. Choose clear severities and suppression policies.
 
-### 23.5. Configurability và consistency
+### 23.5. Configurability vs. consistency
 
-Quá nhiều option formatter hoặc linter khiến project khó thống nhất. Một default tốt và số override hạn chế thường dễ quản trị hơn.
+Too many formatter or linter options fragment project styles. Strong defaults with limited overrides are easier to govern.
 
-### 23.6. Plugin extensibility và safety
+### 23.6. Plugin extensibility vs. safety
 
-Plugin tăng khả năng mở rộng nhưng tạo trust boundary, compatibility và support cost.
+Plugins expand capabilities while adding trust boundaries, compatibility matrices, and support burdens.
 
-### 23.7. Feature breadth và maintainability
+### 23.7. Feature breadth vs. maintainability
 
-Thêm debugger, refactoring hoặc semantic index có chi phí lớn. Ưu tiên theo nhu cầu người dùng và mức ảnh hưởng đến workflow.
+Adding a debugger, refactorings, or semantic indexing requires substantial engineering. Prioritize features by user impact on daily workflows.
 
-## 24. Ví dụ end-to-end: diagnostics trong IDE
+## 24. End-to-End Example: Diagnostics in the IDE
 
-Người dùng viết cấu hình:
+A user writes a configuration:
 
 ~~~text
 service "catalog" {
@@ -796,27 +796,27 @@ service "catalog" {
 }
 ~~~
 
-Một chuỗi tooling có thể hoạt động như sau:
+A tooling pipeline can process it as follows:
 
-1. Syntax highlighter nhận diện block service, string literal và duration literal.
-2. Language server nhận text document version mới.
-3. Frontend parse source thành AST.
-4. Semantic analyzer xác định port yêu cầu Integer.
-5. Analyzer phát diagnostic tại string literal.
-6. IDE hiển thị lỗi cùng message và source range.
-7. Completion hoặc quick fix có thể gợi ý giá trị số hợp lệ.
-8. Khi người dùng sửa thành 8080, server phân tích lại document và xóa diagnostic cũ.
+1. The syntax highlighter recognizes the `service` block, string literal, and duration literal.
+2. The language server receives the updated text document version.
+3. The frontend parses source text into an AST.
+4. The semantic analyzer determines that `port` expects `Integer`.
+5. The analyzer emits a diagnostic targeting the string literal.
+6. The IDE displays the error message and underlines the source range.
+7. Completion or a quick fix may suggest valid numeric values.
+8. When the user edits it to `8080`, the server re-analyzes the document and clears the old diagnostic.
 
-Diagnostic mẫu:
+Sample diagnostic:
 
 ~~~text
 DSL-TYPE-004:
 Expected Integer for property 'port', found String.
 ~~~
 
-Điểm quan trọng là IDE và CLI cần dùng cùng type rule. Nếu IDE không báo lỗi nhưng CLI từ chối source, người dùng phải đối mặt với hai cách hiểu khác nhau.
+Crucially, the IDE and CLI must share identical type rules. If the IDE accepts a file that the CLI rejects, users face two conflicting interpretations.
 
-## 25. Ví dụ formatter và format check
+## 25. Example: Formatter and Format Check
 
 Input:
 
@@ -834,17 +834,17 @@ service "catalog" {
 }
 ~~~
 
-Formatter nên tạo output xác định và giữ nguyên semantics. CI có thể chạy:
+The formatter should produce deterministic output and preserve semantics. CI can run:
 
 ~~~bash
 dsl format --check .
 ~~~
 
-Nếu file chưa theo format chuẩn, command trả exit code khác 0 và chỉ rõ file cần cập nhật. Nó không nên tự sửa file trong check-only mode.
+If files violate standard formatting, the command exits non-zero and lists which files need updating, without mutating files in check-only mode.
 
-## 26. Ví dụ completion theo context
+## 26. Example: Context-Aware Completion
 
-Trong block:
+Inside a block:
 
 ~~~text
 endpoint "catalog" {
@@ -852,26 +852,26 @@ endpoint "catalog" {
 }
 ~~~
 
-Tool có thể gợi ý:
+The tool can suggest:
 
-- scheme
-- hostname
-- port
-- basePath
-- tls
-- timeout
+- `scheme`
+- `hostname`
+- `port`
+- `basePath`
+- `tls`
+- `timeout`
 
-Trong expression:
+Inside an expression:
 
 ~~~text
 if customer.
 ~~~
 
-Tool nên gợi ý field của type Customer theo semantic model. Nó không nên gợi ý mọi symbol trong workspace nếu chúng không nằm trong scope.
+The tool should suggest fields of type `Customer` from the semantic model rather than listing unrelated symbols across the workspace that are out of scope.
 
-## 27. Ví dụ architecture cho tooling
+## 27. Example: Tooling Architecture
 
-Một thiết kế có thể chia:
+An architecture can separate layers as follows:
 
 ~~~text
 Editor
@@ -894,7 +894,7 @@ Language Server
              +----> Documentation Registry
 ~~~
 
-CLI có thể dùng chung Language Core:
+The CLI can share the same Language Core:
 
 ~~~text
 CLI
@@ -903,118 +903,118 @@ CLI
 Language Core
 ~~~
 
-Nhờ dùng chung core, parser, diagnostics và semantic rules nhất quán giữa editor và CI.
+Sharing one core keeps parsing, diagnostics, and semantic rules consistent across editors and CI.
 
-## 28. Quy trình phát triển tooling
+## 28. Process for Building Tooling
 
-Một quy trình thực tế có thể gồm:
+A practical workflow may follow these steps:
 
-1. Thu thập workflow và pain point của người dùng DSL.
-2. Chọn capability có tác động lớn nhất.
-3. Xác định language core API dùng chung.
-4. Định nghĩa protocol và document lifecycle.
-5. Xây dựng diagnostics và source mapping trước các tính năng nâng cao.
-6. Thêm completion, hover và navigation.
-7. Thêm formatter, linter và code action.
-8. Đo latency và memory trên workspace đại diện.
-9. Kiểm tra compatibility với editor và DSL version.
-10. Thu thập feedback và cải thiện theo dữ liệu.
+1. Gather workflows and pain points from DSL users.
+2. Select capabilities with the highest impact.
+3. Define the shared language core API.
+4. Specify the protocol and document lifecycle.
+5. Build diagnostics and source mapping before advanced features.
+6. Add completion, hover, and navigation.
+7. Add a formatter, linter, and code actions.
+8. Measure latency and memory on representative workspaces.
+9. Verify compatibility across editors and DSL versions.
+10. Collect user feedback and iterate based on data.
 
 ### 28.1. Start with diagnostics
 
-Diagnostics chính xác thường tạo giá trị lớn vì giúp người dùng phát hiện lỗi sớm.
+Accurate diagnostics deliver immediate value by helping users catch mistakes early.
 
-### 28.2. Reuse before duplicate
+### 28.2. Reuse before duplicating
 
-Trước khi tạo parser hoặc type checker riêng cho tooling, kiểm tra xem compiler core có thể cung cấp service phù hợp không.
+Before building a custom parser or type checker for tooling, check whether the compiler core can expose the needed services.
 
 ### 28.3. Optimize measured bottlenecks
 
-Đo request latency và allocation trước khi tối ưu. Completion chậm có thể do workspace indexing chứ không phải parser.
+Measure request latency and memory allocations before optimizing. Slow completion may stem from workspace indexing rather than parsing.
 
 ### 28.4. Ship incrementally
 
-Có thể phát hành từng nhóm tính năng để giảm rủi ro và nhận feedback sớm.
+Release feature groups incrementally to lower risk and gather early feedback.
 
-## 29. Anti-patterns trong tooling
+## 29. Tooling Anti-Patterns
 
-**IDE parser khác compiler parser.** Hai công cụ có thể chấp nhận syntax khác nhau và tạo lỗi chỉ xuất hiện khi build.
+**Separate IDE and compiler parsers.** Both tools can accept different syntax, causing errors that appear only at build time.
 
-**Dùng regex cho mọi semantic task.** Regex phù hợp lexical hint đơn giản nhưng không thay thế parser và symbol resolver.
+**Using regex for semantic tasks.** Regex suits simple lexical hints, not parsing or symbol resolution.
 
-**Full workspace analysis trên mỗi phím gõ.** Điều này làm editor lag khi project lớn.
+**Full workspace re-analysis on every keystroke.** Causes severe editor lag on large projects.
 
-**Không hủy request cũ.** Kết quả diagnostics cũ có thể ghi đè kết quả mới và tiếp tục tiêu tốn tài nguyên.
+**Not cancelling stale requests.** Outdated diagnostic results can overwrite newer ones while wasting CPU.
 
-**Diagnostic message chỉ có internal exception.** Người dùng không biết phải sửa gì.
+**Diagnostic messages exposing only internal exceptions.** Leaves users clueless about how to fix the issue.
 
-**Formatter không idempotent.** File thay đổi ở mỗi lần format và tạo diff nhiễu.
+**Non-idempotent formatter.** Files change on every format pass, generating noisy diffs.
 
-**Rename bằng text replacement.** Tool có thể đổi nhầm string literal hoặc symbol trùng tên ở scope khác.
+**Text-based rename.** Corrupts string literals or unrelated symbols sharing the same name in other scopes.
 
-**Quick fix không có preview cho thay đổi lớn.** Người dùng khó biết tool sẽ sửa những file nào.
+**Quick fixes without previews for large edits.** Users cannot verify which files will change.
 
-**Language server ghi log vào protocol channel.** Output debug có thể làm hỏng message framing.
+**Language server logging onto the protocol stream.** Debug text corrupts protocol message framing.
 
-**Không version hóa schema output.** CI và plugin có thể bị hỏng khi structured diagnostics thay đổi.
+**Unversioned structured output schemas.** CI and plugins break whenever structured diagnostics change.
 
-**Bỏ qua accessibility.** Tool chỉ dùng được bằng mouse hoặc màu sắc có thể loại trừ người dùng.
+**Ignoring accessibility.** Tools usable only via mouse or color cues exclude users.
 
-**Thu thập source telemetry quá mức.** Điều này tạo rủi ro riêng tư và làm giảm niềm tin.
+**Excessive source telemetry.** Creates privacy risks and erodes user trust.
 
-**Quá nhiều formatter option.** Mỗi project tạo một style riêng và làm tăng chi phí hỗ trợ.
+**Too many formatter options.** Every project invents its own style, raising support overhead.
 
-## 30. Nguyên tắc xây dựng tooling chất lượng
+## 30. Principles for Building Quality Tooling
 
-1. Dùng chung grammar và semantic core với compiler.
-2. Coi diagnostics là API có cấu trúc, không chỉ là text.
-3. Giữ source span và document version qua mọi bước.
-4. Hỗ trợ incomplete source và error recovery.
-5. Dùng incremental analysis, cancellation và stale-result protection.
-6. Completion phải context-aware, scope-aware và type-aware.
-7. Formatter phải deterministic, idempotent và bảo toàn semantics.
-8. Refactoring phải dựa trên symbol identity.
-9. Debugger cần source mapping và execution metadata.
-10. CLI cần exit code và machine-readable output ổn định.
-11. Tách secret và dữ liệu nhạy cảm khỏi diagnostics, logs và telemetry.
-12. Kiểm thử protocol, large workspace, compatibility và accessibility.
-13. Theo dõi latency, reliability, accuracy và feedback.
-14. Cân bằng feature breadth với chi phí bảo trì.
+1. Share the grammar and semantic core with the compiler.
+2. Treat diagnostics as structured APIs, not plain text.
+3. Preserve source spans and document versions across every stage.
+4. Support incomplete source files and error recovery.
+5. Use incremental analysis, cancellation, and stale-result guards.
+6. Keep completion context-aware, scope-aware, and type-aware.
+7. Keep formatting deterministic, idempotent, and semantics-preserving.
+8. Base refactorings on symbol identity.
+9. Provide source maps and execution metadata for debuggers.
+10. Give the CLI stable exit codes and machine-readable outputs.
+11. Strip secrets and sensitive data from diagnostics, logs, and telemetry.
+12. Test protocols, large workspaces, compatibility, and accessibility.
+13. Monitor latency, reliability, accuracy, and user feedback.
+14. Balance feature breadth against maintenance cost.
 
-## 31. Ghi nhớ
+## 31. Key Takeaways
 
-- Tooling gồm CLI, IDE, language server, formatter, linter, debugger, documentation và build integration.
-- Chất lượng tooling được đánh giá qua correctness, responsiveness, consistency, reliability, compatibility, accessibility và maintainability.
-- CLI cần command rõ, exit code ổn định, structured output và behavior offline có thể dự đoán.
-- Syntax highlighting nên dùng lexer/grammar phù hợp và hỗ trợ source chưa hoàn chỉnh.
-- Language server cần quản lý document lifecycle, incremental update, cancellation và workspace index.
-- Completion phải dựa trên context, type và scope.
-- Diagnostics cần source range chính xác, message có thể hành động và error code ổn định.
-- Formatter cần deterministic, idempotent và giữ semantics.
-- Linter và static analysis cần severity, suppression và kiểm soát false positive.
-- Refactoring phải dựa trên symbol identity và có preview khi thay đổi lớn.
-- Debugger cần breakpoint, source map, variable inspection và execution trace.
-- Shared language core giúp CLI, IDE và compiler hiểu DSL nhất quán.
-- Tooling cần đo performance, kiểm tra compatibility, bảo mật workspace và hỗ trợ accessibility.
-- Thiết kế tooling là một chuỗi trade-off giữa độ chính xác, tốc độ, tính năng và chi phí bảo trì.
+- Tooling spans CLI, IDE, language server, formatter, linter, debugger, documentation, and build integration.
+- Tooling quality is measured across correctness, responsiveness, consistency, reliability, compatibility, accessibility, and maintainability.
+- CLIs need clear commands, stable exit codes, structured output, and predictable offline behavior.
+- Syntax highlighting should use an accurate lexer/grammar and tolerate incomplete source.
+- Language servers must manage document lifecycles, incremental updates, cancellation, and workspace indexes.
+- Completions must be context-, type-, and scope-aware.
+- Diagnostics require precise source ranges, actionable messages, and stable error codes.
+- Formatters must be deterministic, idempotent, and semantics-preserving.
+- Linters and static analysis require severities, scoped suppressions, and false-positive control.
+- Refactorings must use symbol identity and preview large edits.
+- Debuggers need breakpoints, source maps, variable inspection, and execution traces.
+- Sharing one language core ensures the CLI, IDE, and compiler interpret the DSL consistently.
+- Tooling must measure performance, test compatibility, protect workspace security, and support accessibility.
+- Tooling design is a continuous trade-off among accuracy, speed, features, and maintenance cost.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-Check Questions
 
-1. Tooling của DSL gồm những công cụ nào và chúng hỗ trợ giai đoạn nào của vòng đời phát triển?
-2. Những chiều chất lượng tooling quan trọng là gì?
-3. Vì sao CLI cần exit code và structured output ổn định?
-4. Syntax highlighting nên dùng lexer hay regex? Vì sao?
-5. Language server cần quản lý document version và cancellation như thế nào?
-6. Completion context-aware, type-aware và scope-aware khác nhau ra sao?
-7. Một diagnostic hữu ích nên có những trường nào?
-8. Formatter cần bảo đảm deterministic, idempotence và semantics preservation như thế nào?
-9. Linter khác compiler type checker ở mục tiêu nào?
-10. Vì sao rename symbol không thể chỉ là text replacement?
-11. Source map giúp debugger làm gì khi DSL được compile sang IR hoặc bytecode?
-12. Documentation tooling có thể dùng chung metadata với IDE ra sao?
-13. Incremental analysis và project indexing giúp workspace lớn phản hồi nhanh như thế nào?
-14. Những rủi ro bảo mật nào xuất hiện khi mở project hoặc plugin không tin cậy?
-15. Nên đo những metrics nào để đánh giá responsiveness và reliability?
-16. Phân tích trade-off giữa parser strict và parser tolerant.
-17. Hãy thiết kế luồng diagnostics từ parser đến IDE khi một field có sai type.
-18. Hãy đề xuất kiến trúc tooling dùng chung language core cho CLI, IDE và CI.
+1. Which tools belong to DSL tooling, and which lifecycle stages do they support?
+2. What are the key dimensions of tooling quality?
+3. Why does a CLI need stable exit codes and structured output?
+4. Should syntax highlighting use a lexer or regular expressions? Why?
+5. How must a language server manage document versions and request cancellation?
+6. How do context-aware, type-aware, and scope-aware completion differ?
+7. Which fields should a helpful diagnostic contain?
+8. How should a formatter guarantee determinism, idempotence, and semantics preservation?
+9. How do linter goals differ from compiler type-checker goals?
+10. Why can symbol renaming not rely on plain text replacement?
+11. How do source maps help a debugger when a DSL compiles to IR or bytecode?
+12. How can documentation tooling share metadata with the IDE?
+13. How do incremental analysis and project indexing keep large workspaces responsive?
+14. What security risks arise when opening untrusted projects or plugins?
+15. Which metrics should be tracked to assess responsiveness and reliability?
+16. Analyze the trade-off between strict and tolerant parsers.
+17. Design the diagnostic pipeline from parser to IDE when a field has a type mismatch.
+18. Propose a tooling architecture sharing a single language core across CLI, IDE, and CI.

@@ -1,30 +1,30 @@
-# Ánh xạ DI thủ công sang cơ chế đăng ký và phân giải của framework
+# Mapping Manual DI to Framework Registration and Resolution
 
-Trong chương **DI trong framework** của module **Dependency Injection**, bước chuyển quan trọng không phải là thay mọi câu lệnh `new` bằng annotation. Đó là chuyển **trách nhiệm lắp ghép đối tượng** từ những câu lệnh tường minh ở **composition root** sang những **định nghĩa đăng ký và quy tắc phân giải** do một DI container quản lý.
+In the **DI in Frameworks** chapter of the **Dependency Injection** module, the key transition is not replacing every `new` statement with an annotation. It is shifting **the responsibility of assembling objects** from explicit statements in a **composition root** to **registration definitions and resolution rules** managed by a DI container.
 
-Khi viết Java thuần, ta có thể tạo repository, chính sách giá và dịch vụ bằng constructor injection. Khi dùng framework như Spring hoặc CDI, các constructor vẫn diễn đạt cùng những phụ thuộc bắt buộc; điểm khác là container tiếp nhận khai báo, tìm implementation, tạo instance trong scope phù hợp và đưa vào constructor. **Inversion of Control (IoC)** thể hiện ở chỗ service nghiệp vụ không quyết định ai tạo và kết nối các cộng tác viên của mình.
+When writing plain Java, we can create repositories, pricing policies, and services using constructor injection. When using a framework such as Spring or CDI, constructors still express the same required dependencies; the difference is that the container receives the declarations, locates the implementations, creates instances in the appropriate scope, and passes them into the constructors. **Inversion of Control (IoC)** is reflected in the fact that the business service does not decide who creates and wires its collaborators.
 
-Một chuyển đổi có chất lượng phải **bảo toàn hợp đồng phụ thuộc, ranh giới nghiệp vụ, scope và quyền sở hữu tài nguyên**, chứ không chỉ làm cho ứng dụng khởi động được.
+A high-quality migration must **preserve dependency contracts, business boundaries, scopes, and resource ownership**, not merely make the application start up.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Ánh xạ từng bước từ `new` và constructor injection thủ công sang **registration**, **resolution** và **injection** của framework.
-- Phân biệt **bean definition** với **instance thực tế**, **đăng ký** với **lựa chọn implementation** và **scope** với **vòng đời tài nguyên**.
-- Dùng một ví dụ Java 11 thuần làm cơ sở, rồi đối chiếu với cấu hình Spring bằng `@Configuration` và `@Bean`.
-- Hiểu vai trò của `@Component`, `@Inject`, qualifier, provider, factory và các scope khi dùng Spring/CDI.
-- Nhận biết các lỗi thiếu binding, trùng ứng viên, phụ thuộc vòng, scope không tương thích và service locator.
-- Giữ kiểm thử Java thuần ở tầng nghiệp vụ, bổ sung kiểm tra cấu hình container và tích hợp hạ tầng ở đúng chỗ.
+- Map step by step from `new` and manual constructor injection to framework **registration**, **resolution**, and **injection**.
+- Distinguish a **bean definition** from an **actual instance**, **registration** from **implementation selection**, and **scope** from **resource lifecycle**.
+- Use a plain Java 11 example as a baseline, then compare it against Spring configuration using `@Configuration` and `@Bean`.
+- Understand the roles of `@Component`, `@Inject`, qualifiers, providers, factories, and scopes when using Spring/CDI.
+- Recognize errors involving missing bindings, duplicate candidates, circular dependencies, incompatible scopes, and service locators.
+- Keep plain-Java tests in the business layer, while adding container configuration checks and infrastructure integration tests in the right places.
 
-## 1. Điểm không đổi: service vẫn phụ thuộc vào hợp đồng
+## 1. What stays constant: the service still depends on contracts
 
-Giả sử ứng dụng thuê xe có một use case tạo booking. Nó cần:
+Suppose a car rental application has a use case for creating a booking. It needs:
 
-1. `PricingPolicy` để tính tổng tiền.
-2. `BookingRepository` để lưu booking.
-3. `BookingNotifier` để thông báo xác nhận.
-4. `RentalSettings` chứa giá và giới hạn số ngày thuê đã được kiểm tra.
+1. `PricingPolicy` to calculate the total price.
+2. `BookingRepository` to persist the booking.
+3. `BookingNotifier` to send a confirmation notification.
+4. `RentalSettings` containing validated pricing and maximum rental day limits.
 
-Thiết kế của consumer không phụ thuộc cách lắp ghép:
+The consumer's design does not depend on how assembly is performed:
 
 ```java
 final class BookingService {
@@ -43,19 +43,19 @@ final class BookingService {
         this.notifier = java.util.Objects.requireNonNull(notifier);
         this.settings = java.util.Objects.requireNonNull(settings);
     }
-    // Phương thức book(...) chỉ dùng các phụ thuộc đã được cấp.
+    // The book(...) method only uses the supplied dependencies.
 }
 ```
 
-Đoạn rút gọn trên minh họa chữ ký constructor; ví dụ **tự chứa, chạy được bằng Java thuần** nằm ở phần 4.
+The abbreviated snippet above illustrates the constructor signature; a **self-contained, runnable plain-Java** example is in section 4.
 
-`BookingService` không tự đọc biến môi trường, không gọi `new JdbcBookingRepository(...)` và không truy vấn một registry để tìm notifier. Khi chuyển từ DI thủ công sang DI container, **constructor này không cần đổi** nếu hợp đồng và cách sử dụng không thay đổi.
+`BookingService` does not read environment variables itself, does not call `new JdbcBookingRepository(...)`, and does not query a registry to find the notifier. When migrating from manual DI to a DI container, **this constructor does not need to change** if the contracts and usage remain unchanged.
 
-Đó là tiêu chí quan trọng để đánh giá migration: **mã nghiệp vụ ít hoặc không cần biết container**.
+That is an important criterion for evaluating a migration: **business code needs little or no awareness of the container**.
 
-## 2. Từ các câu lệnh `new` sang các định nghĩa đăng ký
+## 2. From `new` statements to registration definitions
 
-Trong Java thuần, composition root quyết định các implementation:
+In plain Java, the composition root decides the implementations:
 
 ```java
 RentalSettings settings = new RentalSettings(200_000L, 30);
@@ -66,51 +66,51 @@ BookingService service =
         new BookingService(pricing, repository, notifier, settings);
 ```
 
-Đây là ví dụ lắp ghép tóm tắt; các kiểu được định nghĩa đầy đủ ở phần 4. Trong framework, các quyết định tương đương cần được biểu đạt bằng **định nghĩa bean/binding**.
+This is a summarized wiring example; the types are defined in full in section 4. In a framework, the equivalent decisions need to be expressed as **bean/binding definitions**.
 
-| DI thủ công | Khái niệm DI framework | Câu hỏi được trả lời |
+| Manual DI | Framework DI concept | Question answered |
 | --- | --- | --- |
-| `new WeeklyPricing()` | Đăng ký một definition cung cấp `PricingPolicy` | Ai biết cách tạo implementation này? |
-| `new InMemoryBookingRepository()` | Đăng ký bean/producer cho `BookingRepository` | Port này được nối với adapter nào? |
-| `new BookingService(pricing, repo, notifier, settings)` | Constructor injection hoặc factory method có tham số | Khi tạo service, container lấy các phụ thuộc ở đâu? |
-| Biến local giữ instance để chia sẻ | Singleton/application scope hay scope tương đương | Có tạo lại hay tái sử dụng instance? |
-| Tạo instance riêng cho mỗi request | Request scope, provider hoặc factory phù hợp | Thời điểm nào tạo instance mới? |
-| `try-with-resources`/`close()` ở root | Lifecycle callback hoặc bean destroy method | Ai sở hữu và thu hồi tài nguyên? |
-| Chọn `WeeklyPricing` thay vì `StandardPricing` | Qualifier, bean name, điều kiện đăng ký hoặc selection rõ | Khi có nhiều ứng viên, ai quyết định dùng cái nào? |
+| `new WeeklyPricing()` | Register a definition providing `PricingPolicy` | Who knows how to create this implementation? |
+| `new InMemoryBookingRepository()` | Register a bean/producer for `BookingRepository` | Which adapter is wired to this port? |
+| `new BookingService(pricing, repo, notifier, settings)` | Constructor injection or parameterized factory method | When creating the service, where does the container obtain its dependencies? |
+| Local variable holding an instance for sharing | Singleton/application scope or equivalent scope | Should the instance be recreated or reused? |
+| Creating a separate instance per request | Request scope, provider, or appropriate factory | When is a new instance created? |
+| `try-with-resources`/`close()` at the root | Lifecycle callback or bean destroy method | Who owns and reclaims the resource? |
+| Choosing `WeeklyPricing` instead of `StandardPricing` | Qualifier, bean name, conditional registration, or explicit selection | When multiple candidates exist, who decides which one to use? |
 
-**Đăng ký không phải là tạo ngay lập tức.** Tùy container và scope, definition có thể được dùng để tạo bean lúc khởi động hoặc khi được yêu cầu sau này. **Phân giải** (*resolution*) là quá trình container xác định definition nào đáp ứng một điểm injection, theo kiểu, qualifier và quy tắc framework. **Injection** là đưa instance đã phân giải vào constructor, method hoặc field theo cơ chế được hỗ trợ.
+**Registration is not immediate creation.** Depending on the container and scope, a definition may be used to create a bean at startup or when requested later. **Resolution** is the process by which the container determines which definition satisfies an injection point, based on type, qualifiers, and framework rules. **Injection** is passing the resolved instance into a constructor, method, or field via a supported mechanism.
 
-### 2.1. Luồng tư duy từ manual sang framework
+### 2.1. Mental flow from manual to framework
 
 ```mermaid
 flowchart TD
-    Manual["Java thuần: composition root"] --> Create["Chọn implementation và new đối tượng"]
-    Create --> Inject["Truyền qua constructor"]
-    Registry["Framework: bean definitions / bindings"] --> Resolve["Container phân giải type + qualifier + scope"]
-    Resolve --> Make["Tạo hoặc lấy lại instance"]
+    Manual["Plain Java: composition root"] --> Create["Choose implementation and new objects"]
+    Create --> Inject["Pass via constructor"]
+    Registry["Framework: bean definitions / bindings"] --> Resolve["Container resolves type + qualifier + scope"]
+    Resolve --> Make["Create or retrieve existing instance"]
     Make --> Inject
-    Inject --> Service["BookingService sử dụng hợp đồng"]
+    Inject --> Service["BookingService uses contracts"]
 ```
 
-Phía bên dưới, consumer vẫn gọi `pricing.total(...)`, `repository.save(...)` và `notifier.confirmed(...)`. **DI container không làm đổi quy tắc nghiệp vụ**, mà thay cơ chế lắp ghép và quản lý những instance đứng sau các hợp đồng đó.
+Underneath, the consumer still calls `pricing.total(...)`, `repository.save(...)`, and `notifier.confirmed(...)`. **A DI container does not change business rules**; it replaces the wiring mechanism and manages the instances behind those contracts.
 
-## 3. Trách nhiệm trong và ngoài container
+## 3. Responsibilities inside and outside the container
 
-Khi chuyển sang framework, thường có ba vùng rõ ràng:
+When moving to a framework, there are usually three clear areas:
 
-| Vùng | Biết những gì? | Không nên làm gì? |
+| Area | What does it know? | What should it not do? |
 | --- | --- | --- |
-| **Domain/application service** | Các hợp đồng và giá trị cần để chạy use case | Tự lấy bean từ container, tự quyết định môi trường, tự tạo adapter |
-| **Infrastructure adapter** | Cách triển khai database, API, gửi thông báo; phụ thuộc kỹ thuật của adapter | Bắt domain phải biết chi tiết JDBC, HTTP hoặc annotation framework |
-| **Composition root / configuration** | Bean definitions, lựa chọn implementation, thông số cấu hình và lifecycle | Chứa thuật toán nghiệp vụ hoặc lan cơ chế registry vào consumer |
+| **Domain/application service** | The contracts and values needed to execute the use case | Fetch beans from the container itself, decide the environment itself, instantiate adapters itself |
+| **Infrastructure adapter** | How to implement database access, API calls, notifications; technical dependencies of the adapter | Force the domain to know JDBC, HTTP, or framework annotation details |
+| **Composition root / configuration** | Bean definitions, implementation choices, configuration parameters, and lifecycle | Contain business algorithms or leak the registry mechanism into consumers |
 
-Trong Spring, configuration có thể là các class `@Configuration` với method `@Bean`, các class được quét `@Component`, hoặc sự kết hợp được kiểm soát. Trong CDI, tương đương ở mức ý tưởng là bean discovery, producer, injection point và scope. **Mỗi framework có quy tắc cụ thể**; không nên đồng nhất các annotation chỉ vì tên khái niệm giống nhau.
+In Spring, configuration can be `@Configuration` classes with `@Bean` methods, scanned `@Component` classes, or a controlled combination. In CDI, the conceptual equivalents are bean discovery, producers, injection points, and scopes. **Each framework has specific rules**; do not treat annotations as identical just because the conceptual names are similar.
 
-Không bắt buộc mỗi class đều có interface. Một `RentalSettings` bất biến có thể được đăng ký dưới kiểu cụ thể; một port `BookingRepository` có lý do tồn tại vì cần cô lập hạ tầng. DI container không tự làm mọi abstraction trở nên cần thiết.
+Not every class requires an interface. An immutable `RentalSettings` can be registered under its concrete type; a `BookingRepository` port has a reason to exist because infrastructure must be isolated. A DI container does not by itself make every abstraction necessary.
 
-## 4. Cơ sở đối chiếu: Java 11 thuần, không container
+## 4. Baseline for comparison: plain Java 11, no container
 
-Lưu nội dung sau vào một file `ManualWiringDemo.java`. Ví dụ tương thích **Java 11 trở lên**, tự chứa các kiểu cần thiết, có composition root và kiểm thử bằng fake.
+Save the following content into a file named `ManualWiringDemo.java`. The example is compatible with **Java 11 and later**, is self-contained with all required types, includes a composition root, and tests using fakes.
 
 ```bash
 javac ManualWiringDemo.java
@@ -125,7 +125,7 @@ import java.util.Map;
 import java.util.Objects;
 
 public final class ManualWiringDemo {
-    // Cấu hình là giá trị đã được kiểm tra, không tự đọc môi trường.
+    // Configuration is a validated value, not self-reading from the environment.
     static final class RentalSettings {
         final long dailyRate;
         final int maxDays;
@@ -196,7 +196,7 @@ public final class ManualWiringDemo {
     static final class ConsoleBookingNotifier implements BookingNotifier {
         @Override
         public void confirmed(Booking booking) {
-            System.out.println("Da xac nhan " + booking.id);
+            System.out.println("Confirmed " + booking.id);
         }
     }
 
@@ -232,7 +232,7 @@ public final class ManualWiringDemo {
         }
     }
 
-    // Có thể gom đầu ra của composition root nếu cần dùng ở startup.
+    // Outputs of the composition root can be grouped if needed at startup.
     static final class Graph {
         final BookingService service;
         final InMemoryBookingRepository repository;
@@ -268,7 +268,7 @@ public final class ManualWiringDemo {
                 || notified.size() != 1 || notified.get(0) != booking) {
             throw new AssertionError("Incorrect booking flow");
         }
-        System.out.println("Kiem thu Java thuan: PASS");
+        System.out.println("Plain Java test: PASS");
     }
 
     public static void main(String[] args) {
@@ -278,21 +278,21 @@ public final class ManualWiringDemo {
                 || graph.repository.find("BK-001") != booking) {
             throw new AssertionError("Incorrect booking result");
         }
-        System.out.println("Tong tien: " + booking.totalPrice + " VND");
+        System.out.println("Total price: " + booking.totalPrice + " VND");
         testWithFakes();
     }
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-Da xac nhan BK-001
-Tong tien: 1260000 VND
-Kiem thu Java thuan: PASS
+Confirmed BK-001
+Total price: 1260000 VND
+Plain Java test: PASS
 ```
 
-Với giá `200_000` VND/ngày, thuê 7 ngày có giá gốc `1_400_000` VND, giảm 10% còn **1_260_000 VND**. Đồ thị dependency được nối tại `compose()`:
+At a rate of `200_000` VND/day, a 7-day rental has a gross price of `1_400_000` VND, minus a 10% discount equals **1_260_000 VND**. The dependency graph wired in `compose()`:
 
 ```text
 ManualWiringDemo.compose()
@@ -303,13 +303,13 @@ ManualWiringDemo.compose()
     -> BookingService(pricing, repository, notifier, settings)
 ```
 
-**Ý chính:** `BookingService` không biết `compose()` tồn tại. Vì thế khi thay cách lắp ghép bằng framework, service không cần biết về container; chỉ cấu hình ở biên ứng dụng thay đổi.
+**Key point:** `BookingService` does not know `compose()` exists. Therefore, when replacing the assembly mechanism with a framework, the service does not need to know about the container; only the configuration at the application boundary changes.
 
-## 5. Ánh xạ sang Spring bằng `@Configuration` và `@Bean`
+## 5. Mapping to Spring with `@Configuration` and `@Bean`
 
-Với Spring Framework, một cách chuyển đổi dễ theo dõi là **giữ nguyên các class nghiệp vụ** và di chuyển những quyết định của `compose()` thành method `@Bean` trong một class `@Configuration`.
+With Spring Framework, an easy-to-follow migration approach is to **keep the business classes unchanged** and move the decisions from `compose()` into `@Bean` methods inside a `@Configuration` class.
 
-Đoạn dưới sử dụng các nested type từ `ManualWiringDemo.java` ở phần 4. Đặt cả hai file cùng package để các kiểu package-private trong ví dụ có thể được truy cập. **Ví dụ Spring cần dependency `spring-context` và phiên bản JDK tương thích với Spring đang sử dụng** (ví dụ Spring Framework 6 yêu cầu Java 17 trở lên). Phần Java thuần ở trên vẫn chạy với Java 11 và không cần Spring.
+The snippet below uses the nested types from `ManualWiringDemo.java` in section 4. Place both files in the same package so the package-private types in the example are accessible. **The Spring example requires the `spring-context` dependency and a JDK version compatible with the Spring version being used** (for example, Spring Framework 6 requires Java 17 or later). The plain Java section above still runs on Java 11 without Spring.
 
 ```java
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -366,20 +366,20 @@ public final class SpringWiringDemo {
 }
 ```
 
-Nếu classpath được cấu hình đúng cho Spring, kết quả nghiệp vụ tương đương phần Java thuần: tổng tiền thuê 7 ngày là **1.260.000 VND**. Ví dụ này dùng `getBean(...)` **chỉ ở entry point** để lấy service gốc, chứ không gọi container từ bên trong `BookingService`.
+If the classpath is configured properly for Spring, the business outcome matches the plain Java section: the 7-day rental total is **1,260,000 VND**. This example uses `getBean(...)` **only at the entry point** to obtain the root service, rather than calling the container from inside `BookingService`.
 
-### 5.1. Đọc quá trình phân giải từng bước
+### 5.1. Reading the resolution process step by step
 
-1. `new AnnotationConfigApplicationContext(RentalConfiguration.class)` tạo Spring context và xử lý các bean definition được khai báo.
-2. Method `@Bean pricingPolicy()` đăng ký cách cung cấp một `PricingPolicy`; tương tự các method khác tạo repository, notifier và settings.
-3. `@Bean bookingService(...)` khai báo rằng khi tạo `BookingService`, container cần phân giải bốn tham số theo type (cùng các quy tắc qualifier và ứng viên của Spring).
-4. Trong cấu hình này mỗi tham số có đúng một bean tương thích, nên container có đủ thông tin để tạo service.
-5. Scope mặc định của bean kiểu này trong Spring là **singleton trong một application context**: nhiều consumer trong cùng context có thể nhận cùng một instance, không có nghĩa một singleton toàn JVM.
-6. Khi `context.close()` được gọi, Spring thực hiện quy trình hủy những bean do context quản lý theo các lifecycle callback áp dụng. Ví dụ in-memory không mở tài nguyên cần đóng.
+1. `new AnnotationConfigApplicationContext(RentalConfiguration.class)` creates the Spring context and processes the declared bean definitions.
+2. The `@Bean pricingPolicy()` method registers how to provide a `PricingPolicy`; similarly, the other methods create the repository, notifier, and settings.
+3. `@Bean bookingService(...)` declares that when creating `BookingService`, the container needs to resolve four parameters by type (along with Spring's qualifier and candidate rules).
+4. In this configuration, each parameter has exactly one compatible bean, so the container has enough information to create the service.
+5. The default scope for this kind of bean in Spring is **singleton within an application context**: multiple consumers in the same context can receive the same instance, which does not mean a JVM-wide singleton.
+6. When `context.close()` is called, Spring executes the destruction sequence for context-managed beans according to applicable lifecycle callbacks. The in-memory example opens no resources that need closing.
 
-**Lưu ý về `proxyBeanMethods = false`:** Spring vẫn phân giải tham số method `@Bean` qua container. Ta **không gọi trực tiếp** `pricingPolicy()` từ `bookingService()`; vì nếu gọi như phương thức Java bình thường, kết quả có thể không đi qua cơ chế lấy bean chung. Truyền tham số vào bean factory method làm quan hệ phụ thuộc rõ và ít phụ thuộc vào proxy của configuration class.
+**Note on `proxyBeanMethods = false`:** Spring still resolves `@Bean` method parameters through the container. We **do not call** `pricingPolicy()` directly from `bookingService()`; because if called like a normal Java method, the result may bypass the shared bean lookup mechanism. Passing parameters into the bean factory method makes dependency relationships explicit and less reliant on configuration class proxies.
 
-### 5.2. Một phép ánh xạ có kiểm soát
+### 5.2. A controlled mapping
 
 | `ManualWiringDemo.compose()` | `SpringWiringDemo.RentalConfiguration` |
 | --- | --- |
@@ -388,15 +388,15 @@ Nếu classpath được cấu hình đúng cho Spring, kết quả nghiệp v�
 | `new InMemoryBookingRepository()` | `@Bean bookingRepository()` |
 | `new ConsoleBookingNotifier()` | `@Bean bookingNotifier()` |
 | `new BookingService(pricing, repo, notifier, settings)` | `@Bean bookingService(pricing, repo, notifier, settings)` |
-| `graph.service.book(...)` | Entry point lấy root bean rồi gọi `service.book(...)` |
+| `graph.service.book(...)` | Entry point retrieves root bean then calls `service.book(...)` |
 
-Trong cả hai cách, **sơ đồ phụ thuộc của `BookingService` giữ nguyên**. Đó là kết quả mong đợi khi tách đúng code nghiệp vụ khỏi composition root ngay từ đầu.
+In both approaches, **the dependency diagram of `BookingService` stays unchanged**. That is the expected outcome when business code is properly separated from the composition root from the start.
 
-## 6. Component scanning và constructor injection
+## 6. Component scanning and constructor injection
 
-Spring còn hỗ trợ quét các class gắn annotation như `@Component`, `@Service` hoặc `@Repository` để đăng ký bean. Với một class được Spring quản lý và chỉ có **một constructor**, cơ chế tự động tiêm constructor của Spring có thể phân giải các tham số mà không cần ghi `@Autowired` lên constructor đó.
+Spring also supports scanning classes annotated with `@Component`, `@Service`, or `@Repository` to register beans. For a Spring-managed class with only **one constructor**, Spring's automatic constructor injection can resolve the parameters without annotating that constructor with `@Autowired`.
 
-Ví dụ **minh họa**, không đặt trùng với class `BookingService` trong file tự chạy ở phần 4:
+**Illustrative** example, not named identically to the `BookingService` class in the standalone file in section 4:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -415,18 +415,18 @@ public final class BookingApplicationService {
 }
 ```
 
-Các kiểu `BookingRepository` và `PricingPolicy` ở đây được hiểu là các hợp đồng trong package ứng dụng thực tế, không phải code dùng trực tiếp với nested type ở phần 4. Để Spring nhìn thấy service và các dependency, cần cấu hình component scanning/import hoặc `@Bean` phù hợp.
+The types `BookingRepository` and `PricingPolicy` here are understood as contracts in an actual application package, not code to be used directly with the nested types in section 4. For Spring to see the service and its dependencies, appropriate component scanning/imports or `@Bean` definitions must be configured.
 
-**Hai cách đăng ký không loại trừ nhau**, nhưng đừng vô tình đăng ký *cùng một service* vừa bằng `@Service` qua scanning vừa bằng một `@Bean` khác, rồi tạo ra hai ứng viên không mong muốn. Có thể chọn một chiến lược rõ ràng theo module: cấu hình tường minh cho adapter/phần tích hợp và quét có kiểm soát các service phù hợp.
+**The two registration approaches are not mutually exclusive**, but do not accidentally register *the same service* both via `@Service` scanning and via another `@Bean`, creating two unintended candidates. You can choose a clear strategy per module: explicit configuration for adapters/integration parts and controlled scanning for suitable services.
 
-### 6.1. CDI cũng ánh xạ cùng một ý tưởng
+### 6.1. CDI maps the same idea
 
-Trong CDI/Jakarta Dependency Injection, constructor có thể được đánh dấu `@Inject`; producer `@Produces` đóng vai trò khai báo nguồn tạo dependency; qualifier phân biệt những bean cùng kiểu; scope như `@ApplicationScoped` và `@RequestScoped` điều khiển vòng đời theo CDI.
+In CDI/Jakarta Dependency Injection, a constructor can be marked with `@Inject`; a `@Produces` producer acts as a declaration of how to create a dependency; qualifiers distinguish beans of the same type; scopes such as `@ApplicationScoped` and `@RequestScoped` control lifecycle according to CDI.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
-// Ví dụ phác thảo CDI, không nằm trong file Java 11 tự chạy.
+// Conceptual CDI sketch, not part of the standalone Java 11 file.
 @ApplicationScoped
 class BookingService {
     private final PricingPolicy pricing;
@@ -438,25 +438,25 @@ class BookingService {
 }
 ```
 
-Với CDI, dependency và annotation được cung cấp bởi API cùng runtime CDI tương ứng; cú pháp, discovery, producer và scoped proxy không hoàn toàn giống Spring. **Đừng bê nguyên quy tắc của Spring sang CDI** chỉ vì hai bên đều gọi chung là DI container.
+With CDI, dependencies and annotations are provided by the corresponding CDI API and runtime; syntax, discovery, producers, and scoped proxies are not completely identical to Spring. **Do not copy Spring's rules verbatim into CDI** just because both are called DI containers.
 
-## 7. Khi có nhiều implementation: đăng ký khác với lựa chọn
+## 7. When multiple implementations exist: registration differs from selection
 
-Ở phần 5 chỉ có một bean `PricingPolicy`. Giả sử thêm `StandardPricing` bên cạnh `WeeklyPricing`. Nếu điểm injection vẫn chỉ yêu cầu `PricingPolicy` nhưng có nhiều ứng viên hợp lệ, container cần một quy tắc lựa chọn:
+In section 5 there was only one `PricingPolicy` bean. Suppose we add `StandardPricing` alongside `WeeklyPricing`. If the injection point still simply requests `PricingPolicy` while multiple valid candidates exist, the container needs a selection rule:
 
 ```mermaid
 flowchart TD
-    Checkout["BookingService<br/>cần PricingPolicy"] --> Type["PricingPolicy"]
+    Checkout["BookingService<br/>needs PricingPolicy"] --> Type["PricingPolicy"]
     Type --> Weekly["weeklyPricing<br/>WeeklyPricing"]
     Type --> Standard["standardPricing<br/>StandardPricing"]
-    Type --> Choice{"Chọn ứng viên nào?"}
-    Choice --> Qualifier["Qualifier / binding có chủ đích"]
+    Type --> Choice{"Which candidate to choose?"}
+    Choice --> Qualifier["Intentional qualifier / binding"]
 ```
 
-Trong Spring, có thể chỉ định bean qua qualifier:
+In Spring, a bean can be specified via a qualifier:
 
 ```java
-// Đoạn cấu hình minh họa khi có hai policy cùng tồn tại.
+// Illustrative configuration snippet when two policies coexist.
 @Bean("weeklyPricing")
 PricingPolicy weeklyPricing() {
     return new WeeklyPricing();
@@ -477,147 +477,147 @@ BookingService bookingService(
 }
 ```
 
-Các tên class trong snippet này là dạng **top-level** được trích ra từ ví dụ để minh họa; khi dùng trong project cần tổ chức package, import và cấu hình Spring phù hợp. Nó thay thế các bean method tương ứng ở phần 5, **không thêm song song** với bean `pricingPolicy()` cũ.
+The class names in this snippet are **top-level** forms extracted from the example for illustration; when used in a project, organize packages, imports, and Spring configuration appropriately. It replaces the corresponding bean methods in section 5; **do not add it alongside** the old `pricingPolicy()` bean.
 
-Ngoài qualifier, Spring còn có `@Primary`, cơ chế conditional/configuration và các quy tắc chọn bean khác. CDI có qualifier riêng. **Không nên chọn đại một implementation chỉ để hết lỗi ambiguous**: chính sách giá là quyết định nghiệp vụ; điểm chọn phải công khai và kiểm thử được.
+Besides qualifiers, Spring also has `@Primary`, conditional/configuration mechanisms, and other bean selection rules. CDI has its own qualifiers. **Do not pick an implementation arbitrarily just to silence an ambiguous error**: the pricing policy is a business decision; the selection point must be explicit and testable.
 
-Nếu use case cần **tất cả** các policy (ví dụ chạy nhiều quy tắc khuyến mãi) thay vì đúng một policy, hãy mô hình hóa một tập hợp hoặc selector có hợp đồng rõ ràng, bao gồm thứ tự và cách kết hợp. Đừng nhầm nhu cầu nhiều implementation với lỗi cấu hình.
+If a use case needs **all** policies (for example, running multiple promotion rules) instead of exactly one policy, model a collection or selector with a clear contract, including ordering and combination rules. Do not confuse the need for multiple implementations with a configuration error.
 
-## 8. Scope: tạo một lần, tạo nhiều lần và phụ thuộc sống ngắn
+## 8. Scope: create once, create many times, and short-lived dependencies
 
-DI container quản lý **scope** của bean, nhưng scope không giống việc một field trong service được khai báo `final`. Một field `private final BookingRepository repository` không cho biết repository là singleton, request-scoped, proxy hay một instance được tạo cho mỗi lời gọi.
+A DI container manages bean **scope**, but scope is not the same as declaring a field `final` in a service. A field `private final BookingRepository repository` does not indicate whether the repository is a singleton, request-scoped, a proxy, or an instance created per call.
 
-| Scope/nhu cầu | DI thủ công thường làm gì? | Framework thường hỗ trợ gì? |
+| Scope/need | What does manual DI typically do? | What does a framework typically support? |
 | --- | --- | --- |
-| Một policy không trạng thái dùng chung | Tạo một instance ở composition root, inject cho nhiều service | Singleton/application scope |
-| Một đối tượng mới cho mỗi lần yêu cầu | Factory/provider tạo theo request | Request scope hoặc provider theo API container |
-| Mỗi lần cần instance mới | `Supplier<T>` hoặc factory có hợp đồng tạo mới | Prototype/dependent scope, tùy framework |
-| Một transaction/session ngắn hạn | Factory mở session, `try-with-resources` để đóng | Scoped bean/factory cùng transaction manager |
-| Một resource như pool/network client | Root sở hữu và đóng theo shutdown | Bean lifecycle/destroy hook do container quản lý nếu phù hợp |
+| A shared stateless policy | Create one instance at the composition root, inject into multiple services | Singleton/application scope |
+| A new object per request | Factory/provider creates per request | Request scope or provider via container API |
+| A new instance every time it is needed | `Supplier<T>` or factory with a create-new contract | Prototype/dependent scope, depending on framework |
+| A short-lived transaction/session | Factory opens session, `try-with-resources` closes it | Scoped bean/factory with transaction manager |
+| A resource like a pool/network client | Root owns and closes on shutdown | Container-managed bean lifecycle/destroy hook if appropriate |
 
-### 8.1. Bẫy singleton giữ prototype hoặc request instance
+### 8.1. The trap of a singleton holding a prototype or request instance
 
-Giả sử `CheckoutService` là singleton và constructor nhận một `BookingSession` được tạo theo request. Nếu session được tạo đúng **một lần** trong quá trình dựng singleton, service có thể giữ lại cùng một session xuyên suốt nhiều request. Trong Spring, việc khai báo dependency là `prototype` không tự làm cho singleton nhận **instance mới ở mỗi lần gọi phương thức**: constructor của singleton vẫn được chạy theo lifecycle của singleton. Khi cần tạo theo thao tác, nên thiết kế rõ một `BookingSessionFactory` hoặc một cơ chế như provider có scope phù hợp.
+Suppose `CheckoutService` is a singleton and its constructor receives a `BookingSession` created per request. If the session is created **once** while constructing the singleton, the service can retain the same session across multiple requests. In Spring, declaring a dependency as `prototype` does not automatically cause a singleton to receive a **new instance on every method call**: the singleton's constructor still runs according to the singleton's lifecycle. When per-operation creation is needed, explicitly design a `BookingSessionFactory` or a mechanism such as an appropriately scoped provider.
 
-Một số framework có proxy cho request scope; nó có thể chuyển lời gọi sang instance hiện hành. Nhưng **proxy không làm cho việc sử dụng request context ngoài request trở nên hợp lệ**, cũng không tự chứng minh thread-safety.
+Some frameworks provide proxies for request scope; they can delegate calls to the current instance. However, **a proxy does not make using a request context outside a request valid**, nor does it automatically guarantee thread safety.
 
-### 8.2. Quyền sở hữu tài nguyên không tự chuyển vì đã đăng ký bean
+### 8.2. Resource ownership does not automatically transfer just from bean registration
 
-Nếu container tạo và sở hữu connection pool, phải thiết lập cơ chế dừng phù hợp. Nếu root tạo một HTTP client ở bên ngoài rồi chỉ đăng ký instance đó, **không thể mặc định** container sẽ đóng client đúng như một bean nó tự tạo; điều này phụ thuộc cách đăng ký và lifecycle của framework.
+If the container creates and owns a connection pool, an appropriate shutdown mechanism must be configured. If the root creates an HTTP client externally and merely registers that instance, **you cannot assume by default** that the container will close the client just like a bean it created itself; this depends on the registration method and framework lifecycle.
 
-Consumer không nên gọi `pool.close()` trong một request chỉ vì giữ tham chiếu tới pool. Với JDBC, code mượn connection thường đóng logical connection theo thao tác để trả về pool, còn pool được đóng khi application runtime/context kết thúc. Tương tự, `ExecutorService` dùng chung cần một owner dừng nhận task, chờ công việc đang chạy rồi shutdown đúng thứ tự.
+A consumer should not call `pool.close()` during a request just because it holds a reference to the pool. With JDBC, code borrowing a connection normally closes the logical connection per operation to return it to the pool, while the pool is closed when the application runtime/context shuts down. Similarly, a shared `ExecutorService` needs an owner that stops accepting tasks, waits for running work, and then shuts down in proper order.
 
-## 9. Kiểm tra đồ thị khi container chịu trách nhiệm phân giải
+## 9. Verifying the graph when the container is responsible for resolution
 
-Với Java thuần, thiếu một tham số constructor có thể lộ ngay khi biên dịch lệnh `new BookingService(...)`. Với container, lỗi thường chuyển sang bước **phân giải graph** theo các definition hiệu lực.
+With plain Java, a missing constructor parameter can surface immediately at compile time in the `new BookingService(...)` call. With a container, errors often shift to the **graph resolution** step according to the active definitions.
 
-| Dấu hiệu | Ví dụ | Hướng xử lý |
+| Symptom | Example | How to handle |
 | --- | --- | --- |
-| **Thiếu bean/binding** | `BookingService` yêu cầu `BookingRepository` nhưng chưa đăng ký adapter | Bổ sung definition/import module cấu hình đúng |
-| **Mơ hồ** | Hai `PricingPolicy` đều phù hợp với một injection point | Qualifier hoặc quy tắc lựa chọn có chủ đích |
-| **Vòng constructor** | `BookingService → PaymentService → BookingService` | Xem lại trách nhiệm; có thể trích xuất coordinator |
-| **Sai scope** | Singleton giữ session gắn với request | Factory/provider/scoped proxy nếu thực sự cần, và quản lý ownership |
-| **Lỗi lúc tạo bean** | Thiếu biến cấu hình hoặc kết nối pool không thành công | Validate cấu hình, fail fast và thu hồi tài nguyên đã mở |
-| **Lỗi trong bean lazy** | Dependency chưa được tạo ở startup | Kiểm thử những nhánh tạo muộn quan trọng |
+| **Missing bean/binding** | `BookingService` requires `BookingRepository` but no adapter is registered | Add the definition or import the right configuration module |
+| **Ambiguity** | Two `PricingPolicy` beans both match an injection point | Use a qualifier or an intentional selection rule |
+| **Constructor cycle** | `BookingService → PaymentService → BookingService` | Review responsibilities; consider extracting a coordinator |
+| **Wrong scope** | Singleton holds a request-bound session | Use a factory/provider/scoped proxy if truly needed, and manage ownership |
+| **Bean creation failure** | Missing config property or connection pool fails to connect | Validate configuration, fail fast, and reclaim already opened resources |
+| **Failure in a lazy bean** | Dependency was not created at startup | Test critical lazily created branches |
 
-**Startup thành công không bảo đảm mọi thứ chạy đúng.** Một bean tạo lazy hoặc một cấu hình profile khác có thể chỉ hỏng khi được dùng. Đồ thị hợp lệ cũng không chứng minh database đang mở, HTTP client không timeout hoặc một chính sách giá tính đúng.
+**Successful startup does not guarantee everything runs correctly.** A lazily created bean or a different profile configuration may only fail when used. Nor does a valid graph prove the database is reachable, the HTTP client won't time out, or a pricing policy calculates correctly.
 
-Khi migration, hãy giữ các cấp độ kiểm tra tách biệt:
+During migration, keep verification levels separate:
 
-1. **Unit test bằng Java thuần:** xác minh thuật toán và use case, cấp fake/in-memory adapter qua constructor.
-2. **Container wiring test:** khởi tạo context với cấu hình chính, chắc chắn các dependency bắt buộc được phân giải và các qualifier đúng.
-3. **Integration test:** dùng adapter thật để xác minh kết nối, transaction, lỗi mạng và shutdown.
+1. **Plain-Java unit tests:** verify algorithms and use cases by supplying fake/in-memory adapters through the constructor.
+2. **Container wiring tests:** start the context with the main configuration, ensuring required dependencies are resolved and qualifiers are correct.
+3. **Integration tests:** use real adapters to verify connectivity, transactions, network errors, and shutdown.
 
-Không cần biến mọi unit test thành một bài test khởi động Spring. Một `BookingService` giữ constructor thông thường vẫn có thể được tạo bằng `new BookingService(...)` trong test nhanh, độc lập với container.
+There is no need to turn every unit test into a test that boots Spring. A `BookingService` that keeps a normal constructor can still be instantiated with `new BookingService(...)` in fast, container-independent tests.
 
-## 10. Quy trình chuyển một ứng dụng từ manual DI sang framework
+## 10. Process for migrating an application from manual DI to a framework
 
-Thay vì thêm annotation khắp codebase, hãy làm theo một lộ trình có thể kiểm tra:
+Instead of sprinkling annotations across the codebase, follow a verifiable roadmap:
 
-### Bước 1 — Xác định composition root hiện tại
+### Step 1 — Identify the current composition root
 
-Tìm nơi tạo các adapter, chính sách và service gốc. Ghi lại danh sách cạnh, cấu hình, scope và tài nguyên cần đóng. Nếu logic `new` đang bị rải rác trong service, **tách quyền tạo trước** rồi mới thay cơ chế bằng framework.
+Find where adapters, policies, and root services are created. Document the list of edges, configurations, scopes, and resources that must be closed. If `new` logic is scattered inside services, **extract creation responsibility first** before replacing the mechanism with a framework.
 
-### Bước 2 — Giữ constructor và hợp đồng nghiệp vụ
+### Step 2 — Preserve constructors and business contracts
 
-Consumer nhận những phụ thuộc thật sự cần qua constructor; không đưa container API hoặc service locator vào domain. Không tạo interface máy móc chỉ vì framework có chức năng autowire theo interface.
+Consumers receive the dependencies they genuinely need via constructors; do not introduce container APIs or service locators into the domain. Do not mechanically create interfaces just because the framework supports autowiring by interface.
 
-### Bước 3 — Đăng ký những thành phần có chủ sở hữu rõ
+### Step 3 — Register components with clear owners
 
-Dùng `@Bean`/producer để đăng ký adapter cần cấu hình, network client, pool hoặc giá trị đã xác thực. Có thể dùng component scanning cho service phù hợp. Xác định tên, qualifier, điều kiện môi trường và scope **trước khi** ứng dụng phụ thuộc vào chúng.
+Use `@Bean`/producers to register adapters that require configuration, network clients, pools, or validated values. Component scanning can be used for suitable services. Define names, qualifiers, environment conditions, and scopes **before** the application depends on them.
 
-### Bước 4 — Chuyển quyền phân giải cho container
+### Step 4 — Hand resolution over to the container
 
-Thay các câu lệnh `new BookingService(...)` ở root bằng một bean definition hoặc một service được container tạo qua constructor. Đảm bảo từng điểm injection có đúng tập ứng viên theo nhu cầu. Chỉ dùng `getBean(...)` ở entry point hoặc phần tích hợp có lý do rõ ràng; **không lấy bean theo tên trong logic nghiệp vụ**.
+Replace `new BookingService(...)` statements at the root with a bean definition or a container-constructed service via constructor. Ensure each injection point has the exact set of candidates required. Only use `getBean(...)` at the entry point or integration boundaries with clear justification; **do not look up beans by name inside business logic**.
 
-### Bước 5 — Xác định scope và lifecycle
+### Step 5 — Define scopes and lifecycle
 
-Liệt kê singleton, request/session, factory/provider và tài nguyên có `close` hoặc `shutdown`. Với service dùng chung, xác minh các phụ thuộc có trạng thái được quản lý an toàn; với request-scoped state, tránh giữ instance ngắn hạn vào singleton theo cách không hợp lệ.
+List singletons, request/session beans, factories/providers, and resources with `close` or `shutdown`. For shared services, verify that stateful dependencies are managed safely; for request-scoped state, avoid holding short-lived instances inside singletons improperly.
 
-### Bước 6 — Kiểm thử tính tương đương
+### Step 6 — Test equivalence
 
-Giữ một bộ test hành vi không phụ thuộc container để so sánh manual wiring và framework wiring. Bổ sung context test cho cấu hình môi trường, qualifier/bean khác nhau, xử lý lỗi startup, rồi kiểm thử tích hợp những adapter có I/O.
+Keep a container-independent behavioral test suite to compare manual wiring and framework wiring. Add context tests for environment configuration, different qualifiers/beans, startup error handling, and then integration test adapters that perform I/O.
 
-### Bước 7 — Chỉ sử dụng khả năng framework khi có nhu cầu
+### Step 7 — Use framework capabilities only when needed
 
-Provider, conditional bean, lazy, interceptor và scoped proxy hữu ích khi giải quyết một yêu cầu cụ thể. Không thêm chúng chỉ để che phụ thuộc vòng hoặc thay thế một quyết định nghiệp vụ chưa được mô hình hóa.
+Providers, conditional beans, laziness, interceptors, and scoped proxies are useful when solving a concrete requirement. Do not add them merely to mask circular dependencies or replace an unmodeled business decision.
 
-## 11. Những sai lầm thường gặp
+## 11. Common mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to improve |
 | --- | --- | --- |
-| Dùng `ApplicationContext.getBean(...)` bên trong mọi service | Service locator, phụ thuộc bị che khuất | Constructor injection bằng kiểu/hợp đồng rõ |
-| Vừa component-scan vừa khai báo thêm bean cùng vai trò mà không kiểm soát | Hai ứng viên hoặc bean trùng tên | Chọn một strategy đăng ký rõ và kiểm tra context |
-| Gắn `@Component` lên mọi class dữ liệu | Tạo bean không cần thiết và vòng đời khó hiểu | Chỉ quản lý service/adapter phù hợp; value object được tạo theo ngữ cảnh |
-| Cho container tự chọn policy khi có nhiều implementation | Có thể mơ hồ hoặc dùng nhầm quy tắc giá | Qualifier/default/selector có chủ đích |
-| Cho rằng bean singleton là thread-safe | Rủi ro race condition với mutable state | Kiểm tra khả năng dùng đồng thời và scope các dependency |
-| Inject session/transaction ngắn hạn trực tiếp vào singleton | Giữ object sai vòng đời | Factory/provider/scoped mechanism theo nhu cầu |
-| Bật circular reference/proxy chỉ để khởi động | Che vòng trách nhiệm chưa được giải quyết | Refactor coordinator hoặc tách hợp đồng |
-| Bỏ `close`/shutdown vì container "sẽ tự lo" | Leak connection, thread hoặc client | Xác định owner và cấu hình destroy callback hợp lệ |
-| Chạy toàn bộ unit test bằng context framework | Chậm và khó phân biệt lỗi nghiệp vụ/lắp ghép | Giữ test Java thuần, bổ sung wiring test chọn lọc |
-| Coi annotation của Spring và CDI có cùng ngữ nghĩa | Sai bean discovery, qualifier hoặc scope | Dùng tài liệu của container/phiên bản thực tế |
+| Using `ApplicationContext.getBean(...)` inside every service | Service locator, hidden dependencies | Constructor injection with explicit types/contracts |
+| Both component-scanning and declaring another bean for the same role without control | Two candidates or duplicate bean names | Pick one clear registration strategy and test the context |
+| Putting `@Component` on every data class | Unnecessary beans and confusing lifecycles | Manage only suitable services/adapters; create value objects per context |
+| Letting the container arbitrarily pick a policy when multiple implementations exist | Possible ambiguity or wrong pricing rule used | Intentional qualifier/default/selector |
+| Assuming a singleton bean is thread-safe | Risk of race conditions with mutable state | Audit concurrency and dependency scopes |
+| Injecting a short-lived session/transaction directly into a singleton | Holding an object with the wrong lifecycle | Factory/provider/scoped mechanism as needed |
+| Enabling circular references/proxies just to start up | Masks an unresolved responsibility cycle | Refactor a coordinator or split contracts |
+| Omitting `close`/shutdown because the container "will take care of it" | Connection, thread, or client leaks | Identify the owner and configure valid destroy callbacks |
+| Running all unit tests with a framework context | Slow and hard to distinguish business vs wiring bugs | Keep plain-Java tests and add selective wiring tests |
+| Treating Spring and CDI annotations as having identical semantics | Wrong bean discovery, qualifiers, or scopes | Follow the documentation for the actual container and version |
 
-## 12. Tự đánh giá
+## 12. Self-assessment
 
-**Bài 1 — Ánh xạ registration.** Java thuần có `PricingPolicy policy = new WeeklyPricing();` và `new BookingService(policy, repo, notifier, settings)`. Trong Spring với `@Bean`, hai hành động tương ứng được diễn đạt như thế nào?
+**Exercise 1 — Mapping registration.** Plain Java has `PricingPolicy policy = new WeeklyPricing();` and `new BookingService(policy, repo, notifier, settings)`. In Spring with `@Bean`, how are the two corresponding actions expressed?
 
-*Gợi ý:* Khai báo `@Bean` cung cấp `PricingPolicy` và một `@Bean` khác cung cấp `BookingService` với các dependency là tham số. Container phân giải các tham số từ bean definitions hiệu lực.
+*Hint:* Declare a `@Bean` providing `PricingPolicy` and another `@Bean` providing `BookingService` with its dependencies as parameters. The container resolves the parameters from active bean definitions.
 
-**Bài 2 — Không đổi service.** Tại sao `BookingService` ở phần 4 không cần kế thừa class Spring hay gọi `getBean` khi chuyển sang `SpringWiringDemo`?
+**Exercise 2 — Leaving the service unchanged.** Why does `BookingService` in section 4 not need to extend a Spring class or call `getBean` when moving to `SpringWiringDemo`?
 
-*Gợi ý:* Consumer đã nhận các hợp đồng qua constructor. Điều thay đổi là bên cấp phụ thuộc, không phải hành vi nghiệp vụ.
+*Hint:* The consumer already receives its contracts through the constructor. What changes is the dependency supplier, not the business behavior.
 
-**Bài 3 — Hai bean cùng kiểu.** Một context có `WeeklyPricing` và `StandardPricing` cùng cung cấp `PricingPolicy`. Constructor chỉ yêu cầu `PricingPolicy`. Điều gì cần làm?
+**Exercise 3 — Two beans of the same type.** A context has both `WeeklyPricing` and `StandardPricing` providing `PricingPolicy`. The constructor only asks for `PricingPolicy`. What must be done?
 
-*Gợi ý:* Quy tắc phân giải của container phải xác định ứng viên rõ; dùng qualifier/default hợp lý hoặc selector nghiệp vụ khi cần chọn theo request. Không dựa vào thứ tự đăng ký ngẫu nhiên.
+*Hint:* The container's resolution rules must identify an unambiguous candidate; use a sensible qualifier/default or a business selector when selection per request is needed. Do not rely on accidental registration order.
 
-**Bài 4 — Prototype trong singleton.** Một singleton nhận trực tiếp instance từ bean prototype qua constructor. Có chắc mỗi lần gọi method của singleton nhận một instance mới không?
+**Exercise 4 — Prototype inside a singleton.** A singleton receives an instance from a prototype bean directly via its constructor. Is it guaranteed that every method call on the singleton receives a new instance?
 
-*Gợi ý:* Không. Constructor của singleton chỉ thực hiện khi singleton được tạo; muốn mỗi thao tác có instance mới cần factory/provider hoặc cơ chế scope phù hợp.
+*Hint:* No. The singleton's constructor only runs when the singleton is created; to get a new instance per operation, use a factory/provider or an appropriate scope mechanism.
 
-**Bài 5 — Component scanning.** Bạn đã đánh dấu class `BookingService` bằng `@Service` và vẫn có một `@Bean bookingService(...)` khác. Nếu hai bean cùng thỏa điểm injection, có vấn đề gì?
+**Exercise 5 — Component scanning.** You annotated `BookingService` with `@Service` and still have another `@Bean bookingService(...)`. If both beans satisfy an injection point, what problem occurs?
 
-*Gợi ý:* Có nguy cơ mơ hồ hoặc đăng ký thừa; kiểm tra bean names và cấu hình hiệu lực, chọn cách đăng ký rõ ràng.
+*Hint:* There is a risk of ambiguity or duplicate registration; check bean names and active configuration, and choose one clear registration approach.
 
-**Bài 6 — Bean lifecycle.** Container tạo một connection pool và một repository dùng pool. Ai nên đóng connection sau mỗi transaction và ai đóng pool khi context kết thúc?
+**Exercise 6 — Bean lifecycle.** The container creates a connection pool and a repository using that pool. Who should close a connection after each transaction, and who closes the pool when the context shuts down?
 
-*Gợi ý:* Thành phần mượn connection trả lại lease/connection theo transaction; container/runtime sở hữu pool đóng khi dừng theo lifecycle đã cấu hình. Repository không tự đóng pool sau một request.
+*Hint:* The component borrowing the connection returns the lease/connection per transaction; the container/runtime owning the pool closes it on shutdown according to the configured lifecycle. The repository does not close the pool itself after a single request.
 
-**Bài 7 — Phạm vi kiểm thử.** Context khởi động thành công nhưng `BookingService.book(...)` có thể tính sai giá. Cần thêm loại test nào?
+**Exercise 7 — Testing scope.** The context starts up successfully, yet `BookingService.book(...)` could calculate the wrong price. What kinds of tests need to be added?
 
-*Gợi ý:* Test thuật toán/chức năng bằng Java thuần và integration test cho adapter ngoài. Wiring test không chứng minh quy tắc nghiệp vụ đúng.
+*Hint:* Plain-Java algorithm/functional tests and integration tests for external adapters. A wiring test does not prove business rules are correct.
 
-## 13. Checklist trước khi chuyển sang framework DI
+## 13. Pre-migration checklist for framework DI
 
-- Mã nghiệp vụ đã dùng **constructor injection**, không tự tạo hoặc tìm hạ tầng chưa?
-- Đã xác định **composition root** và những quyết định về implementation, cấu hình, scope tại đó chưa?
-- Mỗi câu lệnh tạo object trong DI thủ công đã có **bean definition/registration tương ứng** nếu container cần sở hữu nó chưa?
-- Với mọi điểm injection, type, generic, qualifier và tập ứng viên có rõ ràng trong đúng môi trường không?
-- Có tránh đăng ký cùng một thành phần nhiều lần bằng scan và `@Bean` mà không có chủ đích không?
-- Đã phân biệt scope singleton, request, prototype, factory/provider và ownership của tài nguyên cần đóng chưa?
-- Có kiểm tra vòng constructor, dependency thiếu, bean lazy quan trọng và sự khác biệt giữa cấu hình test/production chưa?
-- Việc dừng container có đóng pool/client/executor theo hợp đồng và thứ tự an toàn không?
-- Có giữ unit test Java thuần cho consumer và thêm wiring/integration test ở các ranh giới cần thiết không?
-- Nếu framework bị thay thế, domain/application service còn có thể được tạo và kiểm thử bằng constructor thông thường không?
+- Does business code already use **constructor injection** rather than instantiating or looking up infrastructure itself?
+- Have you identified the **composition root** and the implementation, configuration, and scope decisions made there?
+- Does each object-creation statement in manual DI have a **corresponding bean definition/registration** if the container needs to own it?
+- For every injection point, are the type, generics, qualifiers, and candidate set unambiguous in the target environment?
+- Have you avoided registering the same component multiple times via both scanning and `@Bean` unintentionally?
+- Have you distinguished singleton, request, and prototype scopes, factories/providers, and ownership of closable resources?
+- Have you checked for constructor cycles, missing dependencies, critical lazy beans, and differences between test and production configs?
+- Does shutting down the container close pools, clients, and executors according to contract and in a safe order?
+- Have you preserved plain-Java unit tests for consumers and added wiring/integration tests at necessary boundaries?
+- If the framework were replaced, could domain/application services still be constructed and tested using plain constructors?
 
-**Ánh xạ DI thủ công sang framework** không làm mất vai trò của composition root; nó **chuyển cách biểu diễn và thực thi việc lắp ghép** sang registration, resolution và lifecycle do container quản lý. Constructor vẫn là nơi khai báo phụ thuộc bắt buộc, hợp đồng vẫn do thiết kế xác định, còn chính sách chọn implementation và scope phải được kiểm soát có chủ đích. Thành thạo Java thuần trước khi dùng container giúp bạn đọc cấu hình DI như một **đồ thị đối tượng có thể giải thích và kiểm thử**, thay vì coi annotation là một cơ chế tự động không cần hiểu.
+**Mapping manual DI to a framework** does not eliminate the role of the composition root; it **shifts how assembly is expressed and executed** to container-managed registration, resolution, and lifecycle. Constructors remain the place to declare required dependencies, contracts remain defined by the design, and implementation selection and scoping policies must be controlled intentionally. Mastering plain Java before adopting a container helps you read DI configuration as an **explainable, testable object graph**, rather than treating annotations as an automatic mechanism you do not need to understand.

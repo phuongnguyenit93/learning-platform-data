@@ -1,76 +1,76 @@
-# Iframe allow attribute: ủy quyền có chọn lọc các tính năng trình duyệt
+# Iframe allow attribute: selectively delegating browser features
 
-> **Chương:** Iframe  
-> **Học phần:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** Iframe  
+> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — analyzing security boundaries between the browser, origins, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms; practicing XSS, CSRF, and clickjacking defenses with CSP, Trusted Types, security headers, and verifying real-world behavior.
 
-Thuộc tính `allow` của phần tử `<iframe>` khai báo **Permissions Policy container policy** cho nội dung được nhúng. Nó cho phép trang cha quyết định iframe cụ thể có thể sử dụng những tính năng trình duyệt nào, chẳng hạn geolocation, camera, microphone, fullscreen, autoplay hoặc payment. Nhờ vậy, ứng dụng có thể cấp một quyền cần thiết cho iframe đáng tin cậy, đồng thời tắt cùng tính năng ở những iframe khác.
+The `allow` attribute of an `<iframe>` element declares the **Permissions Policy container policy** for the embedded content. It lets the parent page decide which browser features a specific iframe can use, such as geolocation, camera, microphone, fullscreen, autoplay, or payment. As a result, an application can grant a required permission to a trusted iframe while disabling that same feature in other iframes.
 
-`allow` không phải là lời cấp quyền tuyệt đối. Nó chỉ tạo ra một giới hạn hoặc ủy quyền cho browsing context con; chính sách `Permissions-Policy` trong response của trang cha vẫn đặt giới hạn phía trên. Browser còn áp dụng yêu cầu secure context, quyền do người dùng cấp, user activation và các quy tắc riêng của từng API. Nếu một ancestor đã tắt một tính năng, iframe không thể tự bật lại tính năng đó.
+`allow` is not an unconditional permission grant. It only creates a limit or delegation for the child browsing context; the `Permissions-Policy` header in the parent page's response still sets the upper bound. The browser also enforces secure context requirements, user-granted permissions, user activation, and API-specific rules. If an ancestor has disabled a feature, an iframe cannot re-enable that feature on its own.
 
-Bài này phân tích cú pháp `allow`, allowlist origin, cách nó kết hợp với HTTP header `Permissions-Policy`, hành vi khi iframe điều hướng, sự khác nhau giữa allow, sandbox và CSP, cùng cách kiểm chứng bằng DevTools và Node.js.
+This lesson analyzes `allow` syntax, origin allowlists, how it combines with the `Permissions-Policy` HTTP header, behavior when an iframe navigates, the differences among allow, sandbox, and CSP, and verification using DevTools and Node.js.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích `allow` là container policy dành cho iframe và thuộc Permissions Policy.
-2. Viết allowlist cho origin của thuộc tính `src`, origin của trang cha và origin cụ thể.
-3. Phân biệt cú pháp `allow` trong HTML với cú pháp structured header của `Permissions-Policy`.
-4. Giải thích cách policy của trang cha giới hạn quyền mà iframe có thể nhận.
-5. Phân biệt việc cho phép API trong policy với quyền người dùng cấp và điều kiện bảo mật của browser.
-6. Hiểu ảnh hưởng của redirect/navigation sang origin khác đối với `'src'`.
-7. Phân biệt `allow` với `sandbox`, `allowfullscreen`, CSP `frame-src`/`frame-ancestors` và CORS.
-8. Thiết kế allowlist tối thiểu, tránh wildcard không cần thiết và xử lý browser không hỗ trợ.
-9. Thực hành kiểm tra geolocation và fullscreen trong iframe trên localhost.
+1. Explain that `allow` is a container policy for an iframe belonging to Permissions Policy.
+2. Write allowlists for the `src` attribute's origin, the parent page's origin, and specific origins.
+3. Distinguish HTML `allow` syntax from the structured header syntax of `Permissions-Policy`.
+4. Explain how the parent page's policy bounds the permissions an iframe can receive.
+5. Distinguish permitting an API in policy from user-granted permissions and browser security requirements.
+6. Understand the impact of cross-origin redirects/navigation on `'src'`.
+7. Distinguish `allow` from `sandbox`, `allowfullscreen`, CSP `frame-src`/`frame-ancestors`, and CORS.
+8. Design minimal allowlists, avoid unnecessary wildcards, and handle unsupported browsers.
+9. Practice testing geolocation and fullscreen inside an iframe on localhost.
 
-## 1. Iframe và các tính năng trình duyệt
+## 1. Iframes and browser features
 
-### 1.1 Iframe tạo browsing context riêng
+### 1.1 An iframe creates its own browsing context
 
-Phần tử `<iframe>` nhúng một tài liệu khác vào trang hiện tại. Tài liệu con có browsing context riêng và có thể thuộc cùng origin hoặc khác origin với trang cha.
+The `<iframe>` element embeds another document into the current page. The child document has its own browsing context and can be same-origin or cross-origin with the parent page.
 
-Ví dụ:
+Example:
 
 ~~~html
 <iframe
   src="https://maps.example.net/embed"
-  title="Bản đồ vị trí cửa hàng"
+  title="Store location map"
   width="640"
   height="360">
 </iframe>
 ~~~
 
-Nếu iframe thuộc origin khác, Same-Origin Policy giới hạn việc trang cha đọc DOM của nó và ngược lại. Tuy nhiên, nội dung iframe vẫn có thể cần một số tính năng trình duyệt, ví dụ:
+If the iframe belongs to another origin, the Same-Origin Policy restricts the parent page from reading its DOM and vice versa. However, iframe content may still need certain browser features, for example:
 
-- Bản đồ cần geolocation để xác định vị trí.
-- Ứng dụng hội nghị cần camera và microphone.
-- Trình phát video cần autoplay hoặc picture-in-picture.
-- Ứng dụng trình chiếu cần fullscreen.
-- Widget thanh toán cần Payment Request API trong browser hỗ trợ.
-- Ứng dụng web cần USB, serial hoặc display capture trong những trường hợp đặc biệt.
+- Maps need geolocation to determine location.
+- Conferencing apps need camera and microphone.
+- Video players need autoplay or picture-in-picture.
+- Presentation apps need fullscreen.
+- Payment widgets need the Payment Request API in supported browsers.
+- Web apps need USB, serial, or display capture in special cases.
 
-Trang cha không nên mặc định rằng một iframe bên thứ ba cần mọi quyền. Hãy xác định tính năng nào thực sự cần cho từng nội dung nhúng.
+The parent page should not assume a third-party iframe needs every permission. Identify which features are actually required for each piece of embedded content.
 
-### 1.2 Permissions Policy kiểm soát feature, không kiểm soát DOM
+### 1.2 Permissions Policy controls features, not the DOM
 
-Permissions Policy cho biết một document hoặc browsing context có được phép sử dụng một tính năng được kiểm soát hay không. Nó không thay đổi Same-Origin Policy và không cấp quyền đọc DOM cross-origin.
+Permissions Policy determines whether a document or browsing context is allowed to use a controlled feature. It does not change the Same-Origin Policy and does not grant cross-origin DOM read access.
 
-Ví dụ, cho phép geolocation trong iframe không đồng nghĩa với việc trang cha có thể đọc DOM của iframe. Tương tự, CORS không cấp quyền camera hoặc fullscreen; mỗi cơ chế có mục tiêu riêng.
+For example, permitting geolocation in an iframe does not mean the parent page can read the iframe's DOM. Likewise, CORS does not grant camera or fullscreen permissions; each mechanism has its own objective.
 
-### 1.3 Hai nơi có thể khai báo policy
+### 1.3 Two places where policy can be declared
 
-| Cơ chế | Phạm vi chính | Nơi khai báo |
+| Mechanism | Primary scope | Where declared |
 |---|---|---|
-| `Permissions-Policy` | Policy của document và giới hạn các browsing context con | HTTP response header |
-| `allow` | Container policy cho một iframe cụ thể | Thuộc tính HTML trên `<iframe>` |
+| `Permissions-Policy` | Document policy and bounds for child browsing contexts | HTTP response header |
+| `allow` | Container policy for a specific iframe | HTML attribute on `<iframe>` |
 
-Header định nghĩa tập origin tối đa có thể được phép sử dụng feature. Thuộc tính `allow` chọn quyền cho iframe cụ thể trong phạm vi mà policy phía trên cho phép. Các ancestor cũng có thể đã giới hạn feature trước khi đến trang cha hiện tại.
+The header defines the maximum set of origins allowed to use a feature. The `allow` attribute selects permissions for a specific iframe within the bounds allowed by upstream policies. Ancestors may also have restricted a feature before reaching the current parent page.
 
-## 2. Cú pháp của allow attribute
+## 2. Syntax of the allow attribute
 
-### 2.1 Cấu trúc tổng quát
+### 2.1 General structure
 
-Cú pháp trong HTML:
+HTML syntax:
 
 ~~~html
 <iframe
@@ -79,36 +79,36 @@ Cú pháp trong HTML:
 </iframe>
 ~~~
 
-Cấu trúc gồm:
+The structure consists of:
 
-- Tên feature, ví dụ `geolocation` hoặc `fullscreen`.
-- Allowlist cho feature đó.
-- Nhiều directive được phân tách bằng dấu chấm phẩy.
-- Nhiều origin trong cùng allowlist được phân tách bằng khoảng trắng.
+- Feature name, such as `geolocation` or `fullscreen`.
+- An allowlist for that feature.
+- Multiple directives separated by semicolons.
+- Multiple origins in the same allowlist separated by spaces.
 
-Các tên feature thường gặp là `camera`, `microphone`, `geolocation`, `fullscreen`, `autoplay`, `payment`, `usb` và `display-capture`. Danh sách feature và mức hỗ trợ thay đổi theo browser; không phải browser nào cũng triển khai mọi directive.
+Common feature names include `camera`, `microphone`, `geolocation`, `fullscreen`, `autoplay`, `payment`, `usb`, and `display-capture`. The feature list and support vary by browser; not every browser implements every directive.
 
-### 2.2 Các giá trị allowlist
+### 2.2 Allowlist values
 
-Trong `allow`, các giá trị đặc biệt thường dùng:
+In `allow`, commonly used special values are:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `'src'` | Origin của URL trong thuộc tính `src` của iframe |
-| `'self'` | Origin của document cha hiện tại |
-| `'none'` | Không cho phép origin nào |
-| `*` | Cho phép mọi origin |
-| `https://widget.example.net` | Chỉ cho phép origin cụ thể |
+| `'src'` | Origin of the URL in the iframe's `src` attribute |
+| `'self'` | Origin of the current parent document |
+| `'none'` | Allow no origins |
+| `*` | Allow all origins |
+| `https://widget.example.net` | Allow only a specific origin |
 
-Các từ khóa `'src'`, `'self'` và `'none'` được đặt trong dấu nháy đơn. Origin cụ thể trong cú pháp HTML không đặt trong dấu nháy.
+The keywords `'src'`, `'self'`, and `'none'` are enclosed in single quotes. Explicit origins in HTML syntax are not enclosed in quotes.
 
-Giá trị `*` và `'none'` được dùng độc lập trong allowlist. `'self'` và `'src'` có thể kết hợp với một hoặc nhiều origin cụ thể.
+The values `*` and `'none'` are used standalone in an allowlist. `'self'` and `'src'` can be combined with one or more explicit origins.
 
-### 2.3 Không ghi allowlist có nghĩa là 'src'
+### 2.3 Omitting an allowlist defaults to 'src'
 
-Nếu một feature được liệt kê nhưng không ghi allowlist, browser dùng `'src'` làm giá trị mặc định cho feature đó.
+If a feature is listed without an allowlist, the browser uses `'src'` as the default value for that feature.
 
-Hai cách sau tương đương:
+The following two forms are equivalent:
 
 ~~~html
 <iframe
@@ -124,23 +124,23 @@ Hai cách sau tương đương:
 </iframe>
 ~~~
 
-Điều đó có nghĩa feature được cho phép trong iframe nếu document đang tải có cùng origin với URL trong `src`. Đây là cách ngắn gọn và thường phù hợp khi chỉ muốn cấp quyền cho đúng widget được nhúng.
+This means the feature is allowed inside the iframe if the loaded document has the same origin as the URL in `src`. This is a concise form and is usually appropriate when granting permission only to the embedded widget itself.
 
-Cần phân biệt trường hợp **feature không xuất hiện trong `allow`**. Khi không liệt kê, browser dùng default allowlist của feature theo Permissions Policy và policy được kế thừa. Default allowlist có thể là `self` hoặc `*` tùy feature. Vì vậy, không thể kết luận mọi feature đều bị tắt chỉ vì bỏ qua nó trong `allow`.
+Distinguish this from when **a feature does not appear in `allow`**. When omitted, the browser uses the feature's default allowlist under Permissions Policy and inherited policies. The default allowlist may be `self` or `*` depending on the feature. Therefore, do not conclude every feature is disabled simply because it is omitted from `allow`.
 
-### 2.4 Ví dụ cho phép hoặc từ chối nhiều feature
+### 2.4 Examples allowing or denying multiple features
 
-Chỉ cho iframe có origin khớp `src` sử dụng geolocation và fullscreen; tắt camera/microphone:
+Allow only an iframe matching the `src` origin to use geolocation and fullscreen; disable camera/microphone:
 
 ~~~html
 <iframe
   src="https://maps.example.net/embed"
-  title="Bản đồ"
+  title="Map"
   allow="geolocation 'src'; fullscreen 'src'; camera 'none'; microphone 'none'">
 </iframe>
 ~~~
 
-Cho phép geolocation ở trang cha và một origin đối tác:
+Allow geolocation on the parent page and a partner origin:
 
 ~~~html
 <iframe
@@ -149,7 +149,7 @@ Cho phép geolocation ở trang cha và một origin đối tác:
 </iframe>
 ~~~
 
-Tắt hoàn toàn các feature nhạy cảm trong iframe:
+Completely disable sensitive features inside the iframe:
 
 ~~~html
 <iframe
@@ -158,33 +158,33 @@ Tắt hoàn toàn các feature nhạy cảm trong iframe:
 </iframe>
 ~~~
 
-Không cấp mọi feature cho mọi origin nếu không có yêu cầu cụ thể:
+Do not grant features to all origins without a specific requirement:
 
 ~~~html
-<!-- Phạm vi rất rộng; chỉ dùng khi có lý do rõ ràng. -->
+<!-- Very broad scope; use only with a clear justification. -->
 <iframe src="https://widget.example.net" allow="camera *; microphone *">
 </iframe>
 ~~~
 
-Wildcard `*` làm tăng số origin có thể nhận quyền và khiến việc đánh giá bên nhận khó hơn. Với nội dung bên thứ ba, ưu tiên `'src'` hoặc origin cụ thể.
+The `*` wildcard increases the number of origins that can receive permissions and makes auditing recipients harder. For third-party content, prefer `'src'` or explicit origins.
 
-## 3. Origin trong allow attribute
+## 3. Origins in the allow attribute
 
-### 3.1 Origin bao gồm scheme, host và port
+### 3.1 An origin includes scheme, host, and port
 
-Origin là tổ hợp scheme, host và port. Ví dụ:
+An origin is the combination of scheme, host, and port. For example:
 
 - `https://maps.example.net`
 - `https://maps.example.net:8443`
 - `http://maps.example.net`
 
-là các origin khác nhau nếu scheme hoặc port khác nhau. Path không thuộc origin: `https://maps.example.net/map` và `https://maps.example.net/embed` vẫn cùng origin.
+are different origins if the scheme or port differs. The path is not part of the origin: `https://maps.example.net/map` and `https://maps.example.net/embed` are still same-origin.
 
-Vì vậy, allowlist cần chỉ rõ origin đầy đủ. Đừng dùng tên miền gần đúng hoặc kiểm tra chuỗi suffix trong JavaScript để thay thế quy tắc origin của browser.
+Therefore, allowlists must specify full origins. Do not use approximate domain names or suffix string checks in JavaScript to replace browser origin rules.
 
-### 3.2 'src' gắn với URL ban đầu của iframe
+### 3.2 'src' is tied to the iframe's initial URL
 
-Ví dụ:
+Example:
 
 ~~~html
 <iframe
@@ -193,9 +193,9 @@ Ví dụ:
 </iframe>
 ~~~
 
-`'src'` đại diện cho origin của URL được đặt trong thuộc tính `src`. Nếu iframe điều hướng sang một origin khác, policy không tự động được áp dụng cho origin mới đó.
+`'src'` represents the origin of the URL set in the `src` attribute. If the iframe navigates to a different origin, the policy does not automatically apply to that new origin.
 
-Giả sử widget ban đầu tại `https://maps.example.net` chuyển sang `https://login.partner.example`. Nếu muốn cho origin điều hướng này sử dụng feature, cần liệt kê origin đó một cách có chủ đích:
+Suppose the widget initially at `https://maps.example.net` navigates to `https://login.partner.example`. If you want to let that navigated origin use the feature, you must intentionally list that origin:
 
 ~~~html
 <iframe
@@ -204,13 +204,13 @@ Giả sử widget ban đầu tại `https://maps.example.net` chuyển sang `htt
 </iframe>
 ~~~
 
-Chỉ thêm origin đích nếu luồng điều hướng là một phần đã được kiểm soát của tích hợp. Không dùng wildcard để xử lý redirect chưa rõ nguồn.
+Add the target origin only if the navigation flow is a controlled part of the integration. Do not use a wildcard to handle redirects from unknown sources.
 
-### 3.3 'self' không có nghĩa là origin của iframe
+### 3.3 'self' does not mean the iframe's origin
 
-Trong cú pháp `allow`, `'self'` tham chiếu đến origin của document cha. `'src'` tham chiếu origin của URL trong `src` của iframe.
+In `allow` syntax, `'self'` refers to the origin of the parent document. `'src'` refers to the origin of the URL in the iframe's `src`.
 
-Ví dụ trang cha tại `https://app.example.com` nhúng widget tại `https://maps.example.net`:
+For example, a parent page at `https://app.example.com` embeds a widget at `https://maps.example.net`:
 
 ~~~html
 <iframe
@@ -219,11 +219,11 @@ Ví dụ trang cha tại `https://app.example.com` nhúng widget tại `https://
 </iframe>
 ~~~
 
-Allowlist `'self'` là origin của app, không phải maps. Widget khác origin sẽ không khớp allowlist này. Nếu mục tiêu là cấp quyền cho widget đúng theo URL nhúng, dùng `'src'`.
+The `'self'` allowlist is the app's origin, not maps. The cross-origin widget will not match this allowlist. If the goal is to grant permission to the widget matching the embedded URL, use `'src'`.
 
-### 3.4 Nhiều origin cụ thể
+### 3.4 Multiple specific origins
 
-Có thể cho phép nhiều origin:
+Multiple origins can be allowed:
 
 ~~~html
 <iframe
@@ -232,26 +232,26 @@ Có thể cho phép nhiều origin:
 </iframe>
 ~~~
 
-Các origin trong cú pháp HTML không đặt trong dấu nháy. Nếu dùng wildcard subdomain, hãy kiểm tra hỗ trợ browser và nhớ wildcard subdomain không tự động bao gồm apex domain. Ví dụ `https://*.example.net` không đồng nghĩa với `https://example.net`.
+Origins in HTML syntax are not enclosed in quotes. If using subdomain wildcards, check browser support and remember a subdomain wildcard does not automatically include the apex domain. For example, `https://*.example.net` is not equivalent to `https://example.net`.
 
-## 4. Quan hệ giữa iframe allow và Permissions-Policy header
+## 4. Relationship between iframe allow and the Permissions-Policy header
 
-### 4.1 Header tạo giới hạn phía trên
+### 4.1 The header sets the upper bound
 
-Response của trang cha có thể gửi:
+The parent page's response can send:
 
 ~~~http
 Permissions-Policy: geolocation=(self "https://maps.example.net"), camera=(), microphone=(), fullscreen=(self "https://maps.example.net")
 ~~~
 
-Cú pháp HTTP header khác cú pháp HTML `allow`:
+The HTTP header syntax differs from HTML `allow` syntax:
 
-- Header dùng `feature=(allowlist)`.
-- Origin trong header được đặt trong dấu nháy kép.
-- Allowlist rỗng được viết `()`.
-- `self` trong header là token không đặt trong dấu nháy đơn.
+- The header uses `feature=(allowlist)`.
+- Origins in the header are enclosed in double quotes.
+- An empty allowlist is written `()`.
+- `self` in the header is a token without single quotes.
 
-Trong khi đó, HTML attribute dùng dạng:
+Meanwhile, the HTML attribute takes the form:
 
 ~~~html
 <iframe
@@ -260,19 +260,19 @@ Trong khi đó, HTML attribute dùng dạng:
 </iframe>
 ~~~
 
-Không sao chép nguyên cú pháp header vào attribute hoặc ngược lại.
+Do not copy the header syntax verbatim into the attribute or vice versa.
 
-### 4.2 Iframe chỉ nhận quyền trong tập mà ancestor cho phép
+### 4.2 An iframe only receives permissions within what ancestors allow
 
-Giả sử header của trang cha là:
+Suppose the parent page's header is:
 
 ~~~http
 Permissions-Policy: geolocation=(self "https://maps.example.net"), camera=()
 ~~~
 
-Trang cha cho phép geolocation ở chính nó và maps origin; camera bị tắt cho mọi browsing context con.
+The parent page permits geolocation for itself and the maps origin; camera is disabled for all child browsing contexts.
 
-Nếu iframe là maps:
+If the iframe is maps:
 
 ~~~html
 <iframe
@@ -281,9 +281,9 @@ Nếu iframe là maps:
 </iframe>
 ~~~
 
-maps có thể nhận geolocation nếu các điều kiện khác đáp ứng. `allow="geolocation"` là shorthand cho allowlist `'src'`, phù hợp với origin trong `src`.
+maps can receive geolocation if other conditions are met. `allow="geolocation"` is shorthand for the `'src'` allowlist, matching the origin in `src`.
 
-Nếu iframe cố bật camera:
+If the iframe tries to enable camera:
 
 ~~~html
 <iframe
@@ -292,11 +292,11 @@ Nếu iframe cố bật camera:
 </iframe>
 ~~~
 
-camera vẫn bị chặn vì header phía trên đã đặt `camera=()`. Child không thể nới lỏng giới hạn do parent/ancestor áp đặt.
+camera remains blocked because the upstream header set `camera=()`. A child cannot relax a restriction imposed by a parent/ancestor.
 
-### 4.3 Quyền bị tắt không thể bật lại ở descendant
+### 4.3 Disabled permissions cannot be re-enabled in descendants
 
-Permissions Policy có tính chất một chiều khi một feature đã bị tắt ở ancestor:
+Permissions Policy is unidirectional once a feature has been disabled at an ancestor:
 
 ~~~text
 Top-level response
@@ -309,65 +309,65 @@ Parent document
 <iframe allow="camera *">
           |
           v
-Camera vẫn bị chặn
+Camera remains blocked
 ~~~
 
-Một child frame không thể tự cấp lại feature đã bị ancestor từ chối. Đây là nguyên tắc quan trọng khi xây dựng hệ thống nhiều lớp iframe hoặc nhúng widget của bên thứ ba.
+A child frame cannot re-grant itself a feature denied by an ancestor. This is an important principle when building multi-layer iframe systems or embedding third-party widgets.
 
-### 4.4 Nếu header không khai báo feature thì sao?
+### 4.4 What if the header does not declare a feature?
 
-Khi header không có directive cho một feature, khả năng delegate còn phụ thuộc default allowlist của feature và policy được kế thừa. `allow` có thể cấp feature cho origin được liệt kê nếu feature vẫn được bật trong parent document. Tuy nhiên, nếu feature đã bị chặn bởi ancestor hoặc default policy không cho phép origin đó, attribute không thể vượt qua giới hạn này.
+When the header does not contain a directive for a feature, delegation ability depends on the feature's default allowlist and inherited policy. `allow` can grant the feature to listed origins if the feature remains enabled in the parent document. However, if the feature is already blocked by an ancestor or the default policy does not allow that origin, the attribute cannot override this restriction.
 
-Đừng giả định rằng việc không gửi header đồng nghĩa mọi feature được bật cho mọi iframe. Hãy kiểm tra default allowlist của từng feature trong tài liệu browser/spec và đặt header rõ ràng cho các feature nhạy cảm mà ứng dụng cần quản lý.
+Do not assume omitting the header means every feature is enabled for every iframe. Check each feature's default allowlist in browser/spec documentation and set explicit headers for sensitive features your application needs to manage.
 
-### 4.5 Phạm vi header của document con
+### 4.5 Scope of the child document's header
 
-Document con cũng có thể gửi Permissions-Policy header cho chính nó và các descendant của nó. Header đó tiếp tục thu hẹp quyền ở nhánh cây bên dưới; nó không thể mở lại feature mà ancestor đã tắt.
+The child document can also send a Permissions-Policy header for itself and its descendants. That header further narrows permissions in the subtree below; it cannot re-open a feature disabled by an ancestor.
 
-Nếu ứng dụng lồng nhiều iframe, hãy kiểm tra policy tại từng tầng. Quyền cần phải được cho phép xuyên suốt chuỗi ancestor và container policy.
+If an application nests multiple iframes, check policies at every layer. Permission must be allowed throughout the ancestor chain and container policies.
 
-## 5. allow không phải là lời cấp quyền của người dùng
+## 5. allow is not user consent
 
-### 5.1 Permissions Policy và Permissions API giải quyết hai điều khác nhau
+### 5.1 Permissions Policy and Permissions API address two different things
 
-Permissions Policy xác định feature có được phép sử dụng trong document/browsing context hay không. Permissions API và cơ chế permission của browser xác định người dùng đã cấp quyền cho website hoặc feature đó chưa.
+Permissions Policy determines whether a feature is permitted in a document/browsing context. The Permissions API and the browser's permission mechanism determine whether the user has granted permission to that website or feature.
 
-Với camera, microphone và geolocation, việc policy cho phép iframe sử dụng API **không đồng nghĩa browser tự động cấp quyền**. Browser vẫn có thể hỏi người dùng, trả về trạng thái denied hoặc yêu cầu điều kiện khác.
+For camera, microphone, and geolocation, allowing an iframe to use the API in policy **does not mean the browser automatically grants permission**. The browser can still prompt the user, return a denied state, or require other conditions.
 
-Một feature có thể thất bại vì:
+A feature can fail because:
 
-- Permissions Policy chặn feature.
-- Người dùng đã từ chối quyền.
-- Trang không ở secure context.
-- Browser hoặc thiết bị không hỗ trợ API.
-- Người dùng chưa thực hiện thao tác cần thiết.
-- Hệ điều hành không cấp quyền cho browser.
-- Quy tắc riêng của API không được đáp ứng.
+- Permissions Policy blocks the feature.
+- The user denied the permission.
+- The page is not in a secure context.
+- The browser or device does not support the API.
+- The user has not performed a required interaction.
+- The operating system does not grant permission to the browser.
+- API-specific rules are not met.
 
 ### 5.2 Secure context
 
-Các API nhạy cảm thường yêu cầu secure context. HTTPS là lựa chọn triển khai thông thường; localhost được browser xem là trustworthy trong nhiều tình huống phát triển, nên lab local có thể kiểm tra một số API mà không cần domain public.
+Sensitive APIs normally require a secure context. HTTPS is the standard deployment option; localhost is treated as trustworthy by browsers in many development scenarios, so local labs can test certain APIs without a public domain.
 
-Nếu iframe nhúng HTTP từ một host không được xem là secure context, thêm `allow="geolocation"` không thể biến nó thành secure context.
+If an iframe embeds HTTP from a host not considered a secure context, adding `allow="geolocation"` cannot turn it into a secure context.
 
 ### 5.3 User activation
 
-Một số API cần thao tác người dùng trực tiếp:
+Some APIs require direct user interaction:
 
-- Fullscreen thường cần transient user activation, ví dụ click nút.
-- Autoplay có thể bị browser hạn chế theo chính sách trải nghiệm người dùng.
-- Một số API thiết bị cần prompt hoặc gesture cụ thể.
+- Fullscreen normally requires transient user activation, such as clicking a button.
+- Autoplay may be restricted by the browser under user experience policies.
+- Certain device APIs require a prompt or specific gesture.
 
-Vì vậy, `allow="fullscreen"` không có nghĩa iframe được tự động bật fullscreen khi vừa tải.
+Therefore, `allow="fullscreen"` does not mean an iframe automatically enters fullscreen on load.
 
-### 5.4 Kiểm tra trạng thái permission
+### 5.4 Checking permission state
 
-Có thể kiểm tra permission ở nơi API được hỗ trợ:
+Permission state can be queried where the API is supported:
 
 ~~~js
 async function inspectGeolocationPermission() {
   if (!navigator.permissions?.query) {
-    return 'Permissions API không được hỗ trợ ở browser này.';
+    return 'Permissions API is not supported in this browser.';
   }
 
   try {
@@ -381,43 +381,43 @@ async function inspectGeolocationPermission() {
 }
 ~~~
 
-Kết quả `granted`, `prompt` hoặc `denied` phản ánh trạng thái permission mà browser báo. Nếu policy chặn feature, browser có thể báo `denied` hoặc từ chối API mà không hiện prompt. Không phải feature nào cũng có thể truy vấn qua Permissions API; hãy kiểm tra support theo API cụ thể.
+Results `granted`, `prompt`, or `denied` reflect the permission state reported by the browser. If policy blocks a feature, the browser may report `denied` or reject the API without showing a prompt. Not every feature can be queried via the Permissions API; check support per specific API.
 
-## 6. Những feature thường được delegate
+## 6. Commonly delegated features
 
-| Feature | API/khả năng liên quan | Điều cần lưu ý |
+| Feature | Related API/capability | Notes |
 |---|---|---|
-| `geolocation` | `navigator.geolocation` | Secure context và quyền người dùng |
-| `camera` | `navigator.mediaDevices.getUserMedia()` với video | Permission, thiết bị và secure context |
-| `microphone` | `navigator.mediaDevices.getUserMedia()` với audio | Permission, thiết bị và secure context |
-| `fullscreen` | `Element.requestFullscreen()` | Thường cần user activation |
-| `autoplay` | Tự động phát media | Còn phụ thuộc chính sách autoplay của browser |
-| `picture-in-picture` | Picture-in-Picture API | Hỗ trợ và điều kiện theo browser |
-| `payment` | Payment Request API | Hỗ trợ theo browser và phương thức thanh toán |
-| `usb` | WebUSB | Secure context, hỗ trợ thiết bị và permission |
-| `display-capture` | Screen Capture API | Yêu cầu user gesture/permission theo API |
-| `clipboard-read` | Clipboard API | Permission và user activation theo browser |
+| `geolocation` | `navigator.geolocation` | Secure context and user permission |
+| `camera` | `navigator.mediaDevices.getUserMedia()` with video | Permission, device, and secure context |
+| `microphone` | `navigator.mediaDevices.getUserMedia()` with audio | Permission, device, and secure context |
+| `fullscreen` | `Element.requestFullscreen()` | Usually requires user activation |
+| `autoplay` | Automatic media playback | Also depends on browser autoplay policy |
+| `picture-in-picture` | Picture-in-Picture API | Browser support and conditions |
+| `payment` | Payment Request API | Browser support and payment methods |
+| `usb` | WebUSB | Secure context, device support, and permission |
+| `display-capture` | Screen Capture API | Requires user gesture/permission per API |
+| `clipboard-read` | Clipboard API | Permission and user activation per browser |
 
-Tên directive là identifier do Permissions Policy quy định. Không tự đặt tên feature theo tên JavaScript API. Kiểm tra danh sách directive và browser support trước khi triển khai.
+Directive names are identifiers defined by Permissions Policy. Do not invent feature names from JavaScript API names. Check directive lists and browser support before deploying.
 
-## 7. allow, sandbox và các cơ chế iframe khác
+## 7. allow, sandbox, and other iframe mechanisms
 
-### 7.1 allow và sandbox khác nhau
+### 7.1 allow and sandbox differ
 
-| Thuộc tính | Mục đích | Ví dụ |
+| Attribute | Purpose | Example |
 |---|---|---|
-| `allow` | Delegation/giới hạn các feature được kiểm soát bởi Permissions Policy | Cho phép geolocation trong một iframe |
-| `sandbox` | Áp dụng hạn chế cho tài liệu nhúng như script, form, popup, navigation và origin | Nhúng nội dung không tin cậy với ít quyền hơn |
-| `allowfullscreen` | Thuộc tính legacy cho khả năng fullscreen | Được thay dần bằng feature `fullscreen` trong `allow` |
-| `referrerpolicy` | Kiểm soát Referrer header khi tải iframe | Giảm lộ URL nguồn |
-| `loading` | Điều khiển lazy loading | Tải iframe khi gần viewport |
+| `allow` | Delegates/restricts features governed by Permissions Policy | Allowing geolocation in an iframe |
+| `sandbox` | Applies restrictions to the embedded document such as scripts, forms, popups, navigation, and origin | Embedding untrusted content with fewer permissions |
+| `allowfullscreen` | Legacy attribute for fullscreen capability | Gradually replaced by the `fullscreen` feature in `allow` |
+| `referrerpolicy` | Controls the Referrer header when loading the iframe | Reducing source URL leakage |
+| `loading` | Controls lazy loading | Loading an iframe when near the viewport |
 
-Ví dụ kết hợp:
+Combined example:
 
 ~~~html
 <iframe
   src="https://usercontent.example.net/view"
-  title="Nội dung người dùng"
+  title="User content"
   sandbox="allow-scripts"
   allow="camera 'none'; microphone 'none'; geolocation 'none'; fullscreen 'none'"
   referrerpolicy="no-referrer"
@@ -425,19 +425,19 @@ Ví dụ kết hợp:
 </iframe>
 ~~~
 
-`sandbox` giới hạn khả năng của tài liệu theo các token được cấp. `allow` kiểm soát các policy-controlled feature. Cả hai có thể cùng áp dụng; cho phép một feature trong `allow` không gỡ bỏ hạn chế sandbox.
+`sandbox` restricts document capabilities according to granted tokens. `allow` controls policy-controlled features. Both can apply together; permitting a feature in `allow` does not remove sandbox restrictions.
 
-Đặc biệt thận trọng với tổ hợp `allow-scripts` và `allow-same-origin` khi nhúng nội dung cùng origin với trang cha. Với nội dung không tin cậy, tổ hợp này có thể làm suy yếu mục đích cô lập của sandbox.
+Be especially cautious with the combination of `allow-scripts` and `allow-same-origin` when embedding content same-origin with the parent page. For untrusted content, this combination can undermine the isolation goal of sandbox.
 
-### 7.2 allowfullscreen là legacy attribute
+### 7.2 allowfullscreen is a legacy attribute
 
-Trước đây, ứng dụng thường viết:
+Previously, applications commonly wrote:
 
 ~~~html
 <iframe src="https://video.example.net/embed" allowfullscreen></iframe>
 ~~~
 
-Cách hiện đại là dùng Permissions Policy feature:
+The modern approach uses the Permissions Policy feature:
 
 ~~~html
 <iframe
@@ -446,57 +446,57 @@ Cách hiện đại là dùng Permissions Policy feature:
 </iframe>
 ~~~
 
-Khi `allow` có khai báo feature `fullscreen`, thuộc tính `allowfullscreen` không còn tác dụng đối với feature đó. Nếu chỉ dùng `allowfullscreen` cũ mà không khai báo fullscreen trong `allow`, cơ chế tương thích legacy có thể tạo allowlist rộng `*`. Vì vậy, `allow="fullscreen"` có phạm vi hẹp hơn theo origin `src` mặc định.
+When `allow` declares the `fullscreen` feature, the `allowfullscreen` attribute no longer takes effect for that feature. If only legacy `allowfullscreen` is used without declaring fullscreen in `allow`, legacy compatibility handling may create a broad `*` allowlist. Thus, `allow="fullscreen"` has a narrower scope defaulting to the `src` origin.
 
-### 7.3 allow và CSP frame-src
+### 7.3 allow and CSP frame-src
 
-CSP `frame-src` của trang cha kiểm soát những origin mà trang được phép tải trong iframe:
+The parent page's CSP `frame-src` controls which origins the page is allowed to load in an iframe:
 
 ~~~http
 Content-Security-Policy: frame-src 'self' https://maps.example.net
 ~~~
 
-CSP `frame-ancestors` trong response của trang con kiểm soát những trang nào được phép nhúng nó:
+CSP `frame-ancestors` in the child page's response controls which pages are allowed to embed it:
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'self' https://portal.example.com
 ~~~
 
-`allow` không thay thế hai directive này:
+`allow` does not replace these two directives:
 
-- CSP `frame-src` quyết định có được tải frame đó không.
-- CSP `frame-ancestors` quyết định ai được nhúng tài liệu.
-- Permissions Policy `allow` quyết định feature nào có thể được delegate cho iframe.
+- CSP `frame-src` decides whether that frame may be loaded.
+- CSP `frame-ancestors` decides who may embed the document.
+- Permissions Policy `allow` decides which features can be delegated to the iframe.
 
-### 7.4 allow không phải CORS
+### 7.4 allow is not CORS
 
-CORS kiểm soát việc JavaScript ở origin khác có được đọc response hay không. `allow` kiểm soát feature trình duyệt được phép sử dụng trong iframe. Một iframe có thể được delegate geolocation nhưng vẫn không cho trang cha đọc DOM do SOP; một API fetch cross-origin vẫn cần CORS nếu script muốn đọc response.
+CORS controls whether JavaScript at another origin may read a response. `allow` controls which browser features are allowed inside the iframe. An iframe may be delegated geolocation while still preventing the parent page from reading its DOM due to SOP; a cross-origin fetch API call still needs CORS if scripts want to read the response.
 
-## 8. Thiết kế allowlist an toàn
+## 8. Designing a secure allowlist
 
-### 8.1 Chỉ cấp feature mà widget cần
+### 8.1 Grant only features the widget needs
 
-Ví dụ widget bản đồ chỉ cần geolocation:
+For example, a map widget that only needs geolocation:
 
 ~~~html
 <iframe
   src="https://maps.example.net/embed"
-  title="Bản đồ"
+  title="Map"
   allow="geolocation">
 </iframe>
 ~~~
 
-Không cấp camera, microphone, USB hoặc clipboard nếu widget không sử dụng. Khi tích hợp một bên thứ ba, yêu cầu danh sách feature cụ thể và lý do nghiệp vụ.
+Do not grant camera, microphone, USB, or clipboard if the widget does not use them. When integrating a third party, require a specific list of features and business justification.
 
-### 8.2 Dùng header làm giới hạn tối đa
+### 8.2 Use the header as the upper bound
 
-Ví dụ trang cha chỉ cho phép geolocation và fullscreen ở origin chính cùng widget bản đồ:
+For example, a parent page only permits geolocation and fullscreen for the main origin and the map widget:
 
 ~~~http
 Permissions-Policy: geolocation=(self "https://maps.example.net"), fullscreen=(self "https://maps.example.net"), camera=(), microphone=(), usb=()
 ~~~
 
-Sau đó iframe chỉ nhận đúng feature cần:
+Then the iframe receives only the exact needed features:
 
 ~~~html
 <iframe
@@ -505,87 +505,87 @@ Sau đó iframe chỉ nhận đúng feature cần:
 </iframe>
 ~~~
 
-Header giữ giới hạn tối đa ở cấp trang; attribute cho phép từng frame trong tập đó. Một iframe khác không khai báo hoặc bị giới hạn riêng sẽ không mặc nhiên nhận cùng quyền như widget bản đồ.
+The header enforces the upper bound at the page level; the attribute permits individual frames within that set. Another iframe that omits the declaration or is separately restricted will not automatically receive the same permissions as the map widget.
 
-### 8.3 Tránh wildcard
+### 8.3 Avoid wildcards
 
-Không dùng:
+Do not use:
 
 ~~~html
 <iframe src="https://widget.example.net" allow="camera *; microphone *">
 </iframe>
 ~~~
 
-trừ khi mọi origin có thể điều hướng/được phép trong browsing context thực sự cần feature và đã được đánh giá. Với camera/microphone, wildcard đặc biệt nhạy cảm.
+unless every origin that can be navigated to or permitted inside the browsing context genuinely needs the feature and has been assessed. For camera/microphone, wildcards are especially sensitive.
 
-Ưu tiên:
+Prefer:
 
-- `'src'` khi chỉ origin của URL nhúng cần feature.
-- Origin cụ thể khi có luồng điều hướng đã biết.
-- `'none'` khi muốn tắt feature trong iframe.
-- Header allowlist tối thiểu cho những origin có thể nhận quyền.
+- `'src'` when only the embedded URL's origin needs the feature.
+- Specific origins when there is a known navigation flow.
+- `'none'` when disabling a feature in the iframe.
+- Minimal header allowlists for origins eligible to receive permissions.
 
-### 8.4 Không xem iframe là ranh giới tin cậy tuyệt đối
+### 8.4 Do not treat an iframe as an absolute trust boundary
 
-Iframe cross-origin tạo ranh giới SOP cho DOM và nhiều API, nhưng nội dung bên trong vẫn có thể thực hiện hành động được delegate. Hãy xem xét:
+A cross-origin iframe creates an SOP boundary for the DOM and many APIs, but content inside can still perform delegated actions. Consider:
 
-- Nhà cung cấp và chủ sở hữu origin.
-- Redirect và navigation trong iframe.
-- Script/SDK được tải trong tài liệu con.
-- Quyền thiết bị được delegate.
-- Thông điệp postMessage giữa parent và child.
-- Chính sách cookie và đăng nhập của bên thứ ba.
-- CSP, sandbox và Permissions Policy ở các tầng.
+- The provider and origin owner.
+- Redirects and navigation inside the iframe.
+- Scripts/SDKs loaded inside the child document.
+- Delegated device permissions.
+- postMessage communication between parent and child.
+- Third-party cookie and login policies.
+- CSP, sandbox, and Permissions Policy across layers.
 
-Chỉ cấp quyền cho origin có lý do và có thể quản lý vòng đời tích hợp.
+Grant permissions only to origins with a valid reason and manageable integration lifecycle.
 
-## 9. Kiểm thử và chẩn đoán
+## 9. Testing and diagnostics
 
-### 9.1 Kiểm tra trong DevTools
+### 9.1 Inspecting in DevTools
 
-Mở DevTools của trang cha và kiểm tra:
+Open DevTools on the parent page and inspect:
 
-1. Network → chọn response HTML của trang cha.
-2. Xem header `Permissions-Policy`.
-3. Elements → chọn iframe, kiểm tra `src` và `allow` thực tế sau khi framework render.
-4. Console → tìm thông báo Permissions Policy violation.
-5. Network → kiểm tra iframe có tải đúng origin hay bị redirect.
-6. Application/Frames hoặc frame selector trong DevTools để chọn execution context của iframe.
-7. Trong context iframe, kiểm tra API và thử feature sau thao tác người dùng.
+1. Network → select the parent page's HTML response.
+2. Check the `Permissions-Policy` header.
+3. Elements → select the iframe, inspect the actual `src` and `allow` after framework rendering.
+4. Console → look for Permissions Policy violation messages.
+5. Network → check whether the iframe loaded the expected origin or redirected.
+6. Application/Frames or the frame selector in DevTools to switch to the iframe's execution context.
+7. Inside the iframe context, inspect APIs and test the feature after a user action.
 
-Một số browser cung cấp thông tin policy qua API chẩn đoán riêng như `document.featurePolicy` (tên API legacy/khả năng hỗ trợ có thể khác). Không dựa vào API chẩn đoán không chuẩn hóa như một cơ chế bảo mật; response header, DOM và hành vi API thực tế là bằng chứng chính.
+Some browsers expose policy information via dedicated diagnostic APIs such as `document.featurePolicy` (legacy API names and support may vary). Do not rely on non-standard diagnostic APIs as a security mechanism; response headers, DOM, and actual API behavior are the primary evidence.
 
-### 9.2 Phân biệt lỗi policy với lỗi permission
+### 9.2 Distinguishing policy errors from permission errors
 
-| Hiện tượng | Nguyên nhân có thể |
+| Symptom | Possible cause |
 |---|---|
-| API không tồn tại | Browser/thiết bị không hỗ trợ hoặc API không được expose trong context |
-| Console báo Permissions Policy violation | Header ancestor hoặc iframe allowlist không cho phép feature |
-| API trả NotAllowedError | Policy chặn, người dùng từ chối hoặc permission không được cấp; cần kiểm tra ngữ cảnh |
-| Không hiện prompt | Feature bị policy chặn, permission đã bị từ chối, hoặc browser không yêu cầu prompt trong trường hợp đó |
-| Geolocation lỗi trên HTTP | Trang không ở secure context |
-| Fullscreen bị từ chối | Thiếu user activation, policy không cho phép hoặc browser không hỗ trợ |
-| Widget redirect sang origin khác rồi mất quyền | Origin mới không nằm trong allowlist của iframe |
-| allow có vẻ đúng nhưng feature vẫn bị chặn | Header ở ancestor đã chặn, feature không được hỗ trợ hoặc có giới hạn API khác |
+| API does not exist | Browser/device lacks support or API is not exposed in this context |
+| Console reports Permissions Policy violation | Ancestor header or iframe allowlist does not allow the feature |
+| API returns NotAllowedError | Policy blocked it, user denied it, or permission was not granted; check context |
+| No prompt appears | Feature is blocked by policy, permission was already denied, or browser does not prompt in that case |
+| Geolocation fails on HTTP | Page is not in a secure context |
+| Fullscreen is denied | Missing user activation, policy disallows it, or browser does not support it |
+| Widget redirects to another origin then loses permission | New origin is not in the iframe's allowlist |
+| allow looks right but feature is still blocked | Ancestor header blocked it, feature is unsupported, or another API restriction applies |
 
-Không kết luận mọi `NotAllowedError` đều là do `allow`. Kiểm tra header, origin thực tế, permission người dùng và console message.
+Do not assume every `NotAllowedError` is caused by `allow`. Check headers, actual origin, user permissions, and console messages.
 
-## 10. Thực hành: delegate geolocation và fullscreen trên localhost
+## 10. Hands-on: delegating geolocation and fullscreen on localhost
 
-Bài lab tạo hai server HTTP local ở hai port khác nhau. Hai port tạo ra hai origin khác nhau, giúp kiểm tra delegation cross-origin. Browser thường xem localhost là secure context cho mục đích phát triển, nhưng geolocation vẫn cần người dùng cấp quyền và fullscreen cần thao tác click.
+This lab creates two local HTTP servers on two different ports. Two ports create two different origins, allowing testing of cross-origin delegation. Browsers typically treat localhost as a secure context for development purposes, though geolocation still requires user permission and fullscreen requires a click interaction.
 
-### 10.1 Tạo file `iframe-allow-lab.mjs`
+### 10.1 Create file `iframe-allow-lab.mjs`
 
 ~~~js
 import { createServer } from 'node:http';
 
 const parentHtml = [
   '<!doctype html>',
-  '<html lang="vi">',
+  '<html lang="en">',
   '<head><meta charset="utf-8"><title>Iframe allow parent</title></head>',
   '<body>',
   '<h1>Parent: localhost:3000</h1>',
-  '<p>Child chạy ở localhost:3001, khác origin do khác port.</p>',
+  '<p>Child runs at localhost:3001, a different origin due to a different port.</p>',
   '<iframe',
   '  src="http://localhost:3001/child"',
   '  title="Permissions Policy demo"',
@@ -598,30 +598,30 @@ const parentHtml = [
 
 const childHtml = [
   '<!doctype html>',
-  '<html lang="vi">',
+  '<html lang="en">',
   '<head><meta charset="utf-8"><title>Iframe allow child</title></head>',
   '<body>',
   '<h2>Child: localhost:3001</h2>',
-  '<p>Nhấn từng nút để kiểm tra feature được delegate.</p>',
-  '<button id="geo" type="button">Thử geolocation</button>',
-  '<button id="full" type="button">Thử fullscreen</button>',
-  '<pre id="result">Chưa chạy.</pre>',
+  '<p>Click each button to test delegated features.</p>',
+  '<button id="geo" type="button">Test geolocation</button>',
+  '<button id="full" type="button">Test fullscreen</button>',
+  '<pre id="result">Not run yet.</pre>',
   '<script>',
   'const result = document.querySelector("#result");',
   'document.querySelector("#geo").addEventListener("click", () => {',
   '  if (!navigator.geolocation) {',
-  '    result.textContent = "Geolocation API không khả dụng.";',
+  '    result.textContent = "Geolocation API is unavailable.";',
   '    return;',
   '  }',
   '  navigator.geolocation.getCurrentPosition(',
-  '    () => { result.textContent = "Geolocation thành công; lab không hiển thị tọa độ."; },',
+  '    () => { result.textContent = "Geolocation succeeded; lab does not display coordinates."; },',
   '    error => { result.textContent = error.name + ": " + error.message; }',
   '  );',
   '});',
   'document.querySelector("#full").addEventListener("click", async () => {',
   '  try {',
   '    await document.documentElement.requestFullscreen();',
-  '    result.textContent = "Fullscreen được kích hoạt.";',
+  '    result.textContent = "Fullscreen activated.";',
   '  } catch (error) {',
   '    result.textContent = error.name + ": " + error.message;',
   '  }',
@@ -669,38 +669,38 @@ childServer.listen(3001, 'localhost', () => {
 });
 ~~~
 
-### 10.2 Chạy lab
+### 10.2 Run the lab
 
 ~~~bash
 node iframe-allow-lab.mjs
 ~~~
 
-Mở `http://localhost:3000`. Parent gửi header:
+Open `http://localhost:3000`. The parent sends the header:
 
 ~~~http
 Permissions-Policy: geolocation=(self "http://localhost:3001"), fullscreen=(self "http://localhost:3001"), camera=(), microphone=()
 ~~~
 
-Iframe khai báo:
+The iframe declares:
 
 ~~~html
 allow="geolocation; fullscreen; camera 'none'; microphone 'none'"
 ~~~
 
-Các điểm cần quan sát:
+Points to observe:
 
-1. Child ở port 3001 là cross-origin với parent ở port 3000.
-2. `geolocation` và `fullscreen` được delegate cho origin của iframe.
-3. Nhấn nút geolocation. Browser có thể hiện prompt; chỉ cấp quyền nếu muốn thử. Lab không hiển thị tọa độ.
-4. Nhấn nút fullscreen. Hành động được gọi từ click nên đáp ứng yêu cầu user activation thông thường.
-5. Camera và microphone bị tắt ở header parent và trong allowlist của iframe; attribute con không thể bật lại.
-6. Mở DevTools Console để xem lỗi policy hoặc lỗi permission nếu feature không hoạt động.
+1. Child on port 3001 is cross-origin with parent on port 3000.
+2. `geolocation` and `fullscreen` are delegated to the iframe's origin.
+3. Click the geolocation button. The browser may show a prompt; grant permission only if you want to test. The lab does not display coordinates.
+4. Click the fullscreen button. The action is invoked from a click, satisfying typical user activation requirements.
+5. Camera and microphone are disabled in the parent header and in the iframe's allowlist; the child attribute cannot re-enable them.
+6. Open DevTools Console to observe policy errors or permission errors if a feature fails to run.
 
-### 10.3 Thử thay đổi policy
+### 10.3 Experiment with policy changes
 
-Thử từng thay đổi, tải lại trang và so sánh:
+Try each change, reload the page, and compare:
 
-**A. Từ chối geolocation ở iframe**
+**A. Deny geolocation at the iframe**
 
 ~~~html
 <iframe
@@ -709,107 +709,107 @@ Thử từng thay đổi, tải lại trang và so sánh:
 </iframe>
 ~~~
 
-Geolocation phải bị chặn trong child, dù header parent cho phép origin đó.
+Geolocation must be blocked in the child, even though the parent header allows that origin.
 
-**B. Từ chối geolocation ở header**
+**B. Deny geolocation in the header**
 
 ~~~http
 Permissions-Policy: geolocation=(), fullscreen=(self "http://localhost:3001"), camera=(), microphone=()
 ~~~
 
-Ngay cả khi iframe vẫn có `allow="geolocation"`, geolocation không thể được bật lại.
+Even while the iframe still has `allow="geolocation"`, geolocation cannot be re-enabled.
 
-**C. Thử origin không khớp**
+**C. Try a mismatched origin**
 
-Đổi iframe sang một origin khác hoặc để endpoint child redirect sang origin khác. Khi origin đích không nằm trong header allowlist/iframe allowlist phù hợp, feature sẽ không được kế thừa như trước.
+Change the iframe to another origin or have the child endpoint redirect to another origin. When the target origin is not in the appropriate header allowlist/iframe allowlist, the feature will no longer be inherited as before.
 
-**D. Thử bỏ allow attribute**
+**D. Try removing the allow attribute**
 
-Xóa `allow` khỏi iframe rồi kiểm tra lại. Feature sẽ tuân theo default allowlist của feature và header/ancestor policy. Kết quả có thể khác nhau giữa các feature; không giả định tất cả đều bị chặn giống nhau.
+Remove `allow` from the iframe and test again. Features will follow the feature's default allowlist and header/ancestor policies. Results may vary across features; do not assume all are blocked identically.
 
-Sau lab, dừng cả hai server. Không dùng wildcard hoặc cấp camera/microphone cho nội dung bên thứ ba chỉ để làm thử nghiệm.
+After the lab, stop both servers. Do not use wildcards or grant camera/microphone to third-party content just to run tests.
 
-## 11. Lỗi thường gặp
+## 11. Common mistakes
 
-| Lỗi | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | How to fix |
 |---|---|---|
-| Nghĩ `allow="geolocation"` tự động cấp quyền người dùng | Attribute chỉ cho phép feature trong policy; browser vẫn áp dụng permission và secure context | Xử lý prompt, denied state và API error |
-| Dùng `allow="geolocation 'self'"` cho widget khác origin | `'self'` là origin trang cha | Dùng `'src'` hoặc origin widget cụ thể |
-| Nghĩ allow có thể ghi đè header | Header/ancestor tạo giới hạn phía trên | Mở đúng origin trong header rồi giới hạn từng iframe |
-| Dùng cú pháp header trong HTML attribute | Hai cú pháp serialization khác nhau | Dùng `feature 'src'` trong HTML; `feature=(...)` trong header |
-| Dùng wildcard cho mọi iframe | Mở rộng feature sang origin không cần thiết | Allowlist origin cụ thể |
-| Không xét redirect | `'src'` chỉ đại diện origin của URL src | Liệt kê origin điều hướng đã biết hoặc giữ redirect trong cùng origin |
-| Nhầm allow với sandbox | Một cái quản lý feature, một cái áp hạn chế browsing context | Thiết kế và kiểm thử cả hai độc lập |
-| Nhầm frame-src với allow | CSP quyết định nguồn frame; allow quyết định feature | Khai báo cả CSP và Permissions Policy theo mục tiêu |
-| Nhầm allow với CORS | CORS kiểm soát đọc response, không cấp feature | Xử lý CORS riêng cho request cross-origin |
-| Nghĩ allowfullscreen và allow="fullscreen" giống hệt | Legacy allowfullscreen có semantics allowlist rộng hơn | Dùng allow="fullscreen" và kiểm tra browser mục tiêu |
-| Dựa vào API featurePolicy như chuẩn bảo mật | API chẩn đoán có thể khác/legacy giữa browser | Kiểm tra response header và hành vi thực tế |
-| Không kiểm tra browser support | Feature/directive có thể không được hỗ trợ | Test browser mục tiêu và xử lý graceful fallback |
+| Thinking `allow="geolocation"` automatically grants user permission | The attribute only permits the feature in policy; the browser still enforces permissions and secure context | Handle prompts, denied states, and API errors |
+| Using `allow="geolocation 'self'"` for a cross-origin widget | `'self'` is the parent page's origin | Use `'src'` or the widget's specific origin |
+| Thinking allow can override the header | Header/ancestors create the upper bound | Open only the needed origin in the header, then restrict per iframe |
+| Using header syntax inside the HTML attribute | The two serialization syntaxes differ | Use `feature 'src'` in HTML; `feature=(...)` in the header |
+| Using wildcards for all iframes | Expands features to unnecessary origins | Allowlist specific origins |
+| Ignoring redirects | `'src'` only represents the origin of the src URL | List known navigation origins or keep redirects same-origin |
+| Confusing allow with sandbox | One manages features, the other applies browsing context restrictions | Design and test both independently |
+| Confusing frame-src with allow | CSP determines frame sources; allow determines features | Declare both CSP and Permissions Policy per objective |
+| Confusing allow with CORS | CORS controls response reading, not feature delegation | Handle CORS separately for cross-origin requests |
+| Thinking allowfullscreen and allow="fullscreen" are identical | Legacy allowfullscreen has broader allowlist semantics | Use allow="fullscreen" and test target browsers |
+| Relying on the featurePolicy API as a security guarantee | Diagnostic APIs vary/are legacy across browsers | Inspect response headers and actual behavior |
+| Skipping browser support checks | Features/directives may be unsupported | Test target browsers and handle graceful fallbacks |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-**Câu 1.** Thuộc tính `allow` của iframe kiểm soát điều gì?
+**Question 1.** What does the iframe `allow` attribute control?
 
-**Đáp án:** Nó khai báo container Permissions Policy cho iframe, xác định feature nào được delegate cho browsing context con và origin nào được phép dùng feature.
+**Answer:** It declares the container Permissions Policy for the iframe, specifying which features are delegated to the child browsing context and which origins are allowed to use them.
 
-**Câu 2.** `allow="geolocation"` tương đương với cú pháp nào?
+**Question 2.** What syntax is `allow="geolocation"` equivalent to?
 
-**Đáp án:** `allow="geolocation 'src'"`. Khi allowlist bị bỏ qua sau tên feature, mặc định là origin của URL trong thuộc tính `src`.
+**Answer:** `allow="geolocation 'src'"`. When the allowlist is omitted after the feature name, it defaults to the origin of the URL in the `src` attribute.
 
-**Câu 3.** Trong `allow`, `'self'` và `'src'` khác nhau thế nào?
+**Question 3.** In `allow`, how do `'self'` and `'src'` differ?
 
-**Đáp án:** `'self'` là origin của document cha; `'src'` là origin của URL trong thuộc tính src của iframe.
+**Answer:** `'self'` is the origin of the parent document; `'src'` is the origin of the URL in the iframe's src attribute.
 
-**Câu 4.** Vì sao `allow="camera *"` không bật camera nếu header cha đặt `camera=()`?
+**Question 4.** Why does `allow="camera *"` fail to enable the camera if the parent header sets `camera=()`?
 
-**Đáp án:** Header/ancestor đã tắt feature. Iframe không thể nới lỏng policy đã bị ancestor từ chối.
+**Answer:** The header/ancestor disabled the feature. An iframe cannot relax a policy denied by an ancestor.
 
-**Câu 5.** Cú pháp `Permissions-Policy` header khác `allow` HTML ở điểm nào?
+**Question 5.** How does `Permissions-Policy` header syntax differ from HTML `allow`?
 
-**Đáp án:** Header dùng structured syntax như `geolocation=(self "https://maps.example")`; HTML attribute dùng cú pháp feature policy cũ như `geolocation 'src'`, origin cụ thể không đặt trong dấu nháy.
+**Answer:** The header uses structured syntax like `geolocation=(self "https://maps.example")`; the HTML attribute uses legacy feature policy syntax like `geolocation 'src'`, with explicit origins unquoted.
 
-**Câu 6.** `allow="fullscreen"` có tự động làm iframe fullscreen khi tải trang không?
+**Question 6.** Does `allow="fullscreen"` automatically put an iframe into fullscreen on page load?
 
-**Đáp án:** Không. Feature được phép trong policy nhưng requestFullscreen thường vẫn cần user activation và điều kiện browser.
+**Answer:** No. The feature is permitted by policy, but requestFullscreen usually still requires user activation and browser conditions.
 
-**Câu 7.** Nếu iframe có `allow="geolocation 'src'"` rồi điều hướng sang origin khác, origin mới có tự động nhận quyền không?
+**Question 7.** If an iframe has `allow="geolocation 'src'"` and navigates to another origin, does the new origin automatically receive the permission?
 
-**Đáp án:** Không. Cần liệt kê origin điều hướng đó trong allowlist nếu muốn delegate feature cho nó và header ancestor cũng phải cho phép.
+**Answer:** No. That navigated origin must be listed in the allowlist to delegate the feature to it, and the ancestor header must also allow it.
 
-**Câu 8.** `allow` khác `sandbox` như thế nào?
+**Question 8.** How does `allow` differ from `sandbox`?
 
-**Đáp án:** allow kiểm soát Permissions Policy feature; sandbox giới hạn khả năng của tài liệu nhúng như script, form, popup, navigation và origin. Chúng có thể cùng áp dụng.
+**Answer:** allow controls Permissions Policy features; sandbox restricts embedded document capabilities such as scripts, forms, popups, navigation, and origin. Both can apply together.
 
-**Câu 9.** `allow` có thay thế CSP `frame-src` hoặc `frame-ancestors` không?
+**Question 9.** Does `allow` replace CSP `frame-src` or `frame-ancestors`?
 
-**Đáp án:** Không. frame-src kiểm soát trang cha được tải iframe từ đâu; frame-ancestors kiểm soát ai được nhúng trang con; allow kiểm soát feature của iframe.
+**Answer:** No. frame-src controls where the parent page can load iframes from; frame-ancestors controls who can embed the child page; allow controls features of the iframe.
 
-**Câu 10.** Vì sao một iframe được phép geolocation vẫn có thể nhận lỗi NotAllowedError?
+**Question 10.** Why might an iframe allowed geolocation still receive a NotAllowedError?
 
-**Đáp án:** Người dùng có thể từ chối quyền, trang không phải secure context, browser/thiết bị không hỗ trợ, feature bị ancestor policy chặn hoặc API có điều kiện riêng.
+**Answer:** The user may deny the permission, the page may not be a secure context, the browser/device may lack support, the feature may be blocked by an ancestor policy, or API-specific conditions may apply.
 
-## 13. Checklist triển khai allow attribute
+## 13. Checklist for implementing the allow attribute
 
-Trước khi nhúng iframe có sử dụng feature trình duyệt, hãy kiểm tra:
+Before embedding an iframe that uses browser features, check:
 
-1. **Nhu cầu:** widget thực sự cần feature nào? Bỏ mọi quyền không cần.
-2. **Origin:** xác định chính xác scheme, host và port của iframe.
-3. **Allowlist:** dùng `'src'` hoặc origin cụ thể; tránh `*` nếu không có lý do rõ.
-4. **Header:** đặt Permissions-Policy header làm giới hạn tối đa cho các feature nhạy cảm.
-5. **Inheritance:** kiểm tra policy của mọi ancestor; child không thể bật lại feature đã bị tắt.
-6. **Navigation:** đánh giá redirect và origin đích; `'src'` không tự bao gồm origin mới.
-7. **User permission:** xử lý prompt, denied state và secure context; không coi allow là user consent.
-8. **User activation:** kiểm tra gesture cần thiết cho fullscreen/autoplay và API liên quan.
-9. **Sandbox:** thiết kế sandbox độc lập, đặc biệt với nội dung không tin cậy.
-10. **CSP:** cấu hình frame-src và frame-ancestors theo nguồn được phép nhúng/tải.
-11. **Browser support:** kiểm tra từng feature trên browser mục tiêu và graceful fallback.
-12. **Quan sát:** kiểm tra response header, iframe attribute, console violation và API error.
-13. **Bên thứ ba:** review nhà cung cấp, script, redirect, postMessage và quyền thiết bị trước khi delegate.
-14. **Rà soát định kỳ:** bỏ origin/feature không còn dùng và kiểm tra các tích hợp mới.
+1. **Need:** which features does the widget genuinely require? Remove all unnecessary permissions.
+2. **Origin:** identify the exact scheme, host, and port of the iframe.
+3. **Allowlist:** use `'src'` or specific origins; avoid `*` unless clearly justified.
+4. **Header:** set the Permissions-Policy header as the upper bound for sensitive features.
+5. **Inheritance:** check policies of all ancestors; a child cannot re-enable a disabled feature.
+6. **Navigation:** evaluate redirects and target origins; `'src'` does not automatically cover new origins.
+7. **User permission:** handle prompts, denied states, and secure context; do not treat allow as user consent.
+8. **User activation:** check gestures required for fullscreen/autoplay and related APIs.
+9. **Sandbox:** design sandbox independently, especially for untrusted content.
+10. **CSP:** configure frame-src and frame-ancestors for permitted embedding/loading sources.
+11. **Browser support:** test each feature on target browsers and implement graceful fallbacks.
+12. **Observation:** inspect response headers, iframe attributes, console violations, and API errors.
+13. **Third parties:** review providers, scripts, redirects, postMessage, and device permissions before delegating.
+14. **Periodic review:** remove unused origins/features and inspect new integrations.
 
-**Ghi nhớ:** `allow` là cách cấp feature có chọn lọc cho từng iframe. Dùng `'src'` để giới hạn vào origin của URL nhúng, dùng origin cụ thể cho luồng đã biết, và phối hợp với Permissions-Policy header để giữ giới hạn tối đa. Browser vẫn cần áp dụng secure context, user permission và điều kiện riêng của API. `allow` không thay sandbox, CSP, SOP hay CORS.
+**Key takeaway:** `allow` is a way to selectively grant features to individual iframes. Use `'src'` to restrict to the embedded URL's origin, use explicit origins for known flows, and coordinate with the Permissions-Policy header to maintain upper bounds. Browsers still enforce secure contexts, user permissions, and API-specific conditions. `allow` does not replace sandbox, CSP, SOP, or CORS.
 
-## Tài liệu tham khảo
+## References
 
 - [W3C — Permissions Policy](https://www.w3.org/TR/permissions-policy/)
 - [MDN — Permissions Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy)
@@ -817,4 +817,3 @@ Trước khi nhúng iframe có sử dụng feature trình duyệt, hãy kiểm t
 - [MDN — iframe element](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe)
 - [MDN — Permissions-Policy header](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy)
 - [Chrome for Developers — Control browser features with Permissions Policy](https://developer.chrome.com/docs/privacy-security/permissions-policy)
-

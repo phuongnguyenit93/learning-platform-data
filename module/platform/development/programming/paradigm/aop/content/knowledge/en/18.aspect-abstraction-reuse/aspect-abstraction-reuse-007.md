@@ -1,107 +1,107 @@
-# Giới hạn phụ thuộc vào tên gói và chữ ký nội bộ
+# Limiting Dependencies on Package Names and Internal Signatures
 
-## 1. Vấn đề: pointcut chạy đúng hôm nay nhưng biến mất sau một lần refactor
+## 1. The problem: a pointcut works today and vanishes after one refactor
 
-Trong **Aspect-Oriented Programming (AOP)**, một aspect tập trung hóa hành vi xuyên suốt như tracing, logging, metrics, kiểm soát điều kiện, retry hoặc audit. Để áp dụng advice, một **pointcut** phải xác định đúng các **join point** mà cơ chế AOP hỗ trợ. Với Java, những join point liên quan đến lời gọi/thực thi phương thức thường được mô tả hoặc lọc bằng tên kiểu, tên gói, tên phương thức, modifiers, argument types hay metadata.
+In **Aspect-Oriented Programming (AOP)**, an aspect centralizes cross-cutting behavior such as tracing, logging, metrics, condition checks, retries, or auditing. To apply advice, a **pointcut** must identify the right **join points** supported by the AOP mechanism. In Java, join points tied to method calls/executions are often described or filtered using type names, package names, method names, modifiers, argument types, or metadata.
 
-Cách nhanh nhất là viết một quy tắc kiểu:
+The quickest way is writing a rule like:
 
 ~~~text
-Ví dụ giả mã pointcut (không phải cú pháp thống nhất của mọi AOP engine):
+Pointcut pseudocode example (not universal syntax across all AOP engines):
     within package com.example.orders.internal
     AND method name startsWith "handle"
     AND first parameter type = com.example.orders.internal.LegacyCommand
 ~~~
 
-Cấu hình trông tiện, nhưng có những phụ thuộc ẩn:
+The configuration looks convenient, yet carries hidden dependencies:
 
-- Đổi `com.example.orders.internal` thành `com.example.sales.engine` làm selector cũ mất match.
-- Đổi helper `handlePayment(...)` thành `runChargeStep(...)` khiến metrics không còn chạy.
-- Thay class `LegacyCommand` bằng interface `ChargeRequest` thay đổi signature dù ý nghĩa use case vẫn như cũ.
-- Một overload mới có cùng tên `handlePayment` được bổ sung, làm selector quá rộng hoặc sai type.
-- Một class khác vô tình đáp ứng wildcard pattern, khiến advice được áp vào nơi không thuộc chính sách.
-- Một generated/bridge method làm số join points hay signature quan sát được khác dự tính.
-- Một caller gọi thẳng target hoặc một self-call không qua proxy, nên pointcut dù “đúng mẫu” vẫn không được kích hoạt.
+- Renaming `com.example.orders.internal` to `com.example.sales.engine` makes the old selector stop matching.
+- Renaming helper `handlePayment(...)` to `runChargeStep(...)` causes metrics to stop firing.
+- Replacing class `LegacyCommand` with interface `ChargeRequest` changes the signature even though use-case meaning stays the same.
+- Adding a new overload with the same name `handlePayment` makes the selector too broad or wrong-typed.
+- Another class accidentally satisfies a wildcard pattern, applying advice outside policy.
+- A generated or bridge method changes observed join-point counts or signatures from expectations.
+- A caller invokes the target directly or a self-call skips the proxy, so the pointcut does not trigger even though it “matches the pattern”.
 
-Vì thế: **giới hạn phụ thuộc vào tên gói và chữ ký nội bộ** có nghĩa là thiết kế pointcut và abstraction theo **ý nghĩa/capability/hợp đồng ổn định**, thay vì ghép kiến trúc AOP chặt vào chi tiết triển khai dễ đổi.
+Therefore: **limiting dependencies on package names and internal signatures** means designing pointcuts and abstractions around **stable semantics, capabilities, and published contracts**, rather than coupling the AOP architecture tightly to volatile implementation details.
 
-> **Nguyên tắc trung tâm:** Điểm mà một aspect cần quan sát hoặc áp chính sách nên được xác định bằng **ranh giới nghiệp vụ hoặc kỹ thuật được công bố**, không phải tình cờ nằm ở một package hay mang tên helper nào. Nếu vẫn phải dùng package/signature matching, hãy xem đó là một dependency cần được tài liệu hóa, kiểm tra và bảo trì.
+> **Core principle:** The points where an aspect observes or enforces policy should be identified by **published business or technical boundaries**, not by what package they happen to sit in or what internal helpers are named. Whenever package/signature matching is still necessary, treat it as a documented, tested, and maintained dependency.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài, bạn có thể:
+After this article, you will be able to:
 
-1. Phân biệt **semantic boundary** với **lexical/structural selector**.
-2. Hiểu coupling do package name, class name, method signature, visibility và call/execution join-point kind.
-3. Đánh giá trade-off giữa **annotation marker**, **interface/role-based selection**, **named pointcut composition** và **package patterns**.
-4. Phát hiện thay đổi khi rename/move package, overload, generic erasure, bridge method hoặc thêm implementation.
-5. Tránh nhầm **điểm được matcher chọn** với **điểm thực sự được engine intercept**.
-6. Thiết kế reusable pointcut theo stable vocabulary và áp nguyên tắc ownership/versioning.
-7. Hiểu giới hạn của annotation inheritance, interface metadata, runtime reflection và build/weaving.
-8. Kiểm soát advice order, result/error contract, security và side effects khi selector mở rộng.
-9. Viết **Java 17 runnable demo** chọn interface method bằng annotation thay vì tên class implementation.
-10. Lập regression tests để refactor không làm mất hoặc làm tăng ngoài ý muốn độ phủ advice.
+1. Distinguish a **semantic boundary** from a **lexical/structural selector**.
+2. Understand coupling caused by package names, class names, method signatures, visibility, and call vs. execution join-point kinds.
+3. Evaluate trade-offs among **marker annotations**, **interface/role-based selection**, **named pointcut composition**, and **package patterns**.
+4. Detect breakage when renaming/moving packages, adding overloads, encountering generic erasure or bridge methods, or adding implementations.
+5. Avoid confusing **points selected by a matcher** with **points actually intercepted by the engine**.
+6. Design reusable pointcuts using stable vocabulary and apply ownership/versioning principles.
+7. Understand limitations of annotation inheritance, interface metadata, runtime reflection, and build/weaving scope.
+8. Control advice ordering, result/error contracts, security, and side effects when selectors expand.
+9. Write a **runnable Java 17 demo** selecting an interface method by annotation rather than implementation class names.
+10. Build regression tests so refactors do not silently drop or expand advice coverage.
 
-Bài thuộc kiến thức AOP cơ bản và nâng cao nói chung. **Không có một cú pháp pointcut duy nhất cho mọi engine**. Các biểu thức so khớp được trình bày dưới dạng giả mã hoặc thiết kế trừu tượng trừ khi ghi rõ đó là Java runnable code.
+This article covers general basic and advanced AOP. **There is no single pointcut syntax across all engines.** Matching expressions are shown as pseudocode or abstract designs unless explicitly marked as runnable Java code.
 
-## 2. Những dạng coupling nào thường phát sinh?
+## 2. What kinds of coupling commonly arise?
 
 ### 2.1. Package coupling
 
-Aspect chọn “mọi method trong `company.application.impl`”. Quy tắc gắn chính sách vào **vị trí lưu source/type trong namespace**. Package có thể được tách theo bounded context, đổi tên, gom module, chuyển từ package `impl` sang `adapter`, hoặc tái cấu trúc mà behavior API vẫn giữ.
+An aspect selects “all methods in `company.application.impl`”. The rule binds policy to **where source/types live in the namespace**. Packages may be split by bounded context, renamed, merged across modules, moved from `impl` to `adapter`, or restructured while API behavior remains unchanged.
 
-**Nguy cơ:** refactor package làm thiếu match; hoặc chuyển thêm class mới vào vùng match khiến advice áp quá rộng.
+**Risk:** package refactors drop matches; or moving new classes into the matched region applies advice too broadly.
 
 ### 2.2. Concrete-type coupling
 
-Aspect chỉ chọn methods thuộc `LegacyPaymentService`. Sau khi code thay bằng `DefaultPaymentGateway` hoặc hai implementations, policy không tự mở rộng theo vai trò “payment gateway”.
+An aspect selects only methods belonging to `LegacyPaymentService`. Once code moves to `DefaultPaymentGateway` or two implementations, policy fails to extend automatically to the “payment gateway” role.
 
-**Nguy cơ:** chính sách được định nghĩa theo concrete class thay vì capability mà contract yêu cầu.
+**Risk:** policy is defined by concrete class rather than the capability required by the contract.
 
 ### 2.3. Signature coupling
 
-Aspect phụ thuộc `charge(String,long)`, nhưng API đổi sang `charge(ChargeRequest)`, overload `charge(String,BigDecimal)`, hoặc generic erasure làm cách runtime phản ánh method khác.
+An aspect depends on `charge(String,long)`, yet the API evolves to `charge(ChargeRequest)`, adds overload `charge(String,BigDecimal)`, or generic erasure alters how runtime reflects the method.
 
-**Nguy cơ:** selector trượt khỏi operation gốc hoặc chọn cả những methods mới không đúng ý định.
+**Risk:** the selector drifts away from the original operation or picks up unintended new methods.
 
 ### 2.4. Internal-helper coupling
 
-Aspect đặt tại private/internal method `preCommit()`. Một lần inline, split, rename hoặc điều chỉnh thuật toán làm method biến mất nhưng *public operation* vẫn hoạt động đúng.
+An aspect attaches to a private/internal method `preCommit()`. Inlining, splitting, renaming, or tweaking the algorithm removes the method while the *public operation* still works properly.
 
-**Nguy cơ:** việc bảo trì implementation vô tình sửa semantics của một concern xuyên suốt.
+**Risk:** implementation maintenance accidentally alters cross-cutting concern semantics.
 
 ### 2.5. Call-path/tool coupling
 
-Selector có thể nhắm đúng interface method, nhưng cơ chế interception cụ thể chỉ thấy những lời gọi đi qua proxy. Một call nội bộ `this.work()` có thể không qua handler. Một weaver nhìn method-execution join point lại có phạm vi khác.
+A selector may target the right interface method, yet the interception mechanism observes only calls passing through a proxy. An internal `this.work()` call skips the handler. A weaver observing method-execution join points has a different scope.
 
-**Nguy cơ:** developer nhìn pattern và cho rằng chính sách “bao phủ toàn bộ”, mặc dù interception model không đáp ứng.
+**Risk:** developers read the pattern and assume policy “covers everything”, even though the interception model does not.
 
 ### 2.6. Metadata coupling
 
-Đưa `@Observed` vào interface tạo một hợp đồng mới; aspect phụ thuộc vị trí annotation, retention và metadata-resolution policy. Annotation ổn định hơn tên helper trong nhiều trường hợp, nhưng **không miễn phí coupling**. Nó phải có owner, versioning và tests.
+Adding `@Observed` to an interface establishes a new contract; the aspect depends on annotation placement, retention, and metadata-resolution policy. Annotations are often more stable than helper names, yet **not coupling-free**. They need ownership, versioning, and tests.
 
-## 3. Selector theo cú pháp khác selector theo ý nghĩa
+## 3. Lexical selectors vs. semantic selectors
 
-Một **lexical selector** có thể viết bằng các thuộc tính dễ nhìn trong source: namespace, chữ ký, tên class. Một **semantic selector** biểu diễn “operation này thuộc capability X”, “method này là public domain boundary” hoặc “invocation này được đánh dấu cho audit”.
+A **lexical selector** relies on properties easily seen in source text: namespaces, signatures, class names. A **semantic selector** expresses “this operation belongs to capability X”, “this method is a public domain boundary”, or “this invocation is marked for audit”.
 
-Bảng so sánh:
+Comparison table:
 
-| Cơ sở chọn điểm | Điều nó thật sự nói | Độ ổn định khi refactor | Rủi ro |
+| Selection basis | What it really says | Refactor stability | Risks |
 | --- | --- | --- | --- |
-| Package `*.impl.*` | Mã hiện nằm trong một vùng namespace. | Thấp nếu package chỉ là chi tiết tổ chức. | Rename/move tạo false negative. |
-| Concrete class | Loại runtime/declaration cụ thể. | Thấp khi thay implementation. | Bỏ sót implementations mới. |
-| Method name wildcard | Một quy tắc tên. | Trung bình/thấp tùy naming convention. | False positive/negative. |
-| Exact method signature | Một declaration chính xác. | Tốt khi signature là published contract. | Dễ vỡ nếu ký hiệu nội bộ thay. |
-| Interface/role | Một abstraction được công bố. | Tốt khi interface ổn định. | Phụ thuộc proxy/weaver, override metadata. |
-| Annotation/marker | Một ý định được tác giả công bố. | Tốt nếu marker được quản trị. | Missing/overused marker, metadata lookup. |
-| Named pointcut | Một khái niệm selection dùng lại. | Tốt nếu định nghĩa trung tâm ổn định. | Định nghĩa bên trong vẫn có thể giòn. |
-| Runtime context predicate | Điều kiện dựa flow/arguments/context. | Hữu ích cho semantic policy. | Overhead, context validity, nondeterminism. |
+| Package `*.impl.*` | Code currently sits in a namespace area. | Low if package is merely organizational layout. | Rename/move causes false negatives. |
+| Concrete class | Specific runtime/declared type. | Low when swapping implementations. | Misses new implementations. |
+| Method name wildcard | A naming convention. | Medium/low depending on naming discipline. | False positives/negatives. |
+| Exact method signature | One precise declaration. | Good when signature is a published contract. | Brittle if internal symbols change. |
+| Interface/role | A published abstraction. | Good when interface is stable. | Depends on proxy/weaver, override metadata. |
+| Annotation/marker | Author-declared intent. | Good if marker is governed. | Missing/overused markers, metadata lookup. |
+| Named pointcut | A reusable selection concept. | Good if central definition is stable. | Inner definition can still be brittle. |
+| Runtime context predicate | Condition on flow/arguments/context. | Useful for semantic policies. | Overhead, context validity, nondeterminism. |
 
-Không phải lúc nào package là sai và annotation là đúng. Nếu chính sách **cố ý áp cho mọi class ở một module boundary**, và package là một phần của kiến trúc được bảo vệ, package matching có thể thích hợp. Nhưng cần khẳng định package boundary là contract, không phải thư mục ngẫu nhiên.
+Package matching is not always wrong, nor are annotations always right. If a policy **intentionally targets every class at a module boundary**, and packages are an enforced architectural boundary, package matching can fit well. Just confirm the package boundary is a contract, not an accidental folder.
 
-## 4. Đi từ “tên method” đến “hợp đồng được công bố”
+## 4. Moving from “method name” to “published contract”
 
-Giả sử có business operation `submitOrder`, còn implementation hiện tại gọi các helpers:
+Suppose there is a business operation `submitOrder`, whose current implementation calls helpers:
 
 ~~~text
 Public API: OrderSubmission.submit(order)
@@ -111,15 +111,15 @@ Public API: OrderSubmission.submit(order)
        +-- DefaultSubmitter.persistInternal(...)
 ~~~
 
-Nếu concern là **latency của một logical submission**, điểm thích hợp thường là **public use-case boundary** `OrderSubmission.submit`, thay vì `persistInternal`:
-- Helper có thể được gọi hai lần hoặc thay thế khi đổi database.
-- Helper có thể biến mất sau khi tối ưu.
-- Một lần `submit` có thể vẫn phải trả kết quả dù bước persist được gộp.
-- Metrics ở helper dễ đếm attempts/thành phần, không phải logical submissions.
+If the concern is **latency of a logical submission**, the right point is usually the **public use-case boundary** `OrderSubmission.submit`, rather than `persistInternal`:
+- The helper might be called twice or replaced when changing databases.
+- The helper might vanish after optimization.
+- One `submit` might still return a result even if persistence is batched.
+- Metrics on helpers count internal attempts/steps rather than logical submissions.
 
-Nếu concern lại là **storage-attempt latency**, internal method có thể là điểm đo đúng — nhưng khi đó metric phải được ghi rõ là **storage attempt**, và selection cần owner của storage module bảo trì cùng code nội bộ.
+If the concern is **storage-attempt latency**, the internal method may be the right spot — provided the metric is clearly labeled **storage attempt** and the selection is maintained by the storage module owner alongside internal code.
 
-### 4.1. Cùng một workflow có nhiều ranh giới hợp lệ
+### 4.1. One workflow can have multiple valid boundaries
 
 ~~~text
 SubmitOrder API
@@ -129,19 +129,19 @@ SubmitOrder API
   -> Return receipt
 ~~~
 
-Một aspect muốn đo **logical call** nên quanh boundary SubmitOrder. Một aspect đo **mỗi retry attempt** nên ở storage-attempt boundary. Không có một pointcut duy nhất đúng cho mọi metric; trước tiên phải xác định đơn vị quan sát.
+An aspect measuring **logical calls** belongs around the `SubmitOrder` boundary. An aspect measuring **each retry attempt** belongs at the storage-attempt boundary. No single pointcut fits every metric; define the unit of observation first.
 
-### 4.2. Tránh chọn điểm chỉ vì có sẵn `public`
+### 4.2. Avoid selecting points merely because they are `public`
 
-Một public method có thể là helper hoặc implementation detail của một library. Một API boundary cũng có thể là interface method do proxy bảo vệ chứ không đồng nghĩa mọi public methods trong package. Chọn điểm theo **hợp đồng và chức năng**, sau đó mới biểu diễn bằng khả năng selector của công cụ.
+A public method might be a library helper or implementation detail. An API boundary might be an interface method guarded by a proxy rather than every public method in a package. Choose points by **contract and function**, then express them using your tool's selector capabilities.
 
-### 4.3. Stable boundary cần có người sở hữu
+### 4.3. Stable boundaries need an owner
 
-Nếu `OrderSubmission.submit` là contract chính thức, một thay đổi breaking signature phải đi qua review/versioning. Điều này khiến pointcut đáng tin hơn nhiều so với `normalizeFields` không có lời hứa ổn định.
+If `OrderSubmission.submit` is an official contract, breaking signature changes go through review and versioning. That makes the pointcut far more reliable than `normalizeFields`, which carries no stability promise.
 
 ## 5. Interface/role-based selection
 
-Một hướng giảm coupling là chọn join points gắn với một **interface hoặc role** ổn định:
+One way to reduce coupling is selecting join points tied to a stable **interface or role**:
 
 ~~~java
 interface PaymentPort {
@@ -149,81 +149,81 @@ interface PaymentPort {
 }
 ~~~
 
-Đây là **mã minh họa**, các types `Receipt`/`ChargeRequest` chưa được khai báo, không phải chương trình độc lập.
+This is **illustrative code**; `Receipt` and `ChargeRequest` are undeclared, so this is not a standalone program.
 
-Nếu `PaymentPort` định nghĩa operation mà AOP cần theo dõi, công cụ có thể chọn method theo:
-- Declaration của interface.
-- Implementation của interface.
-- Những proxy implements interface.
-- Annotation metadata đặt trên interface method.
+If `PaymentPort` defines the operation AOP should observe, tools can select the method by:
+- Interface declaration.
+- Interface implementation.
+- Proxies implementing the interface.
+- Annotation metadata placed on interface methods.
 
-Tuy nhiên, **engine phải cho biết** nó match declaration nào, tại call site hay execution, và metadata được tìm ở đâu.
+Still, **the engine must clarify** which declaration it matches, whether at call site or execution, and where metadata is searched.
 
-### 5.1. Lợi ích
+### 5.1. Benefits
 
-- Đổi `LegacyPaymentImpl` thành `ModernPaymentImpl` vẫn giữ role `PaymentPort`.
-- Đổi package implementation không nhất thiết sửa interface contract.
-- Có thể thêm một implementation mới và dùng cùng concern.
-- Compiler có thể giúp kiểm method contract.
-- Tests có thể dùng interface-level test fixtures.
+- Replacing `LegacyPaymentImpl` with `ModernPaymentImpl` preserves the `PaymentPort` role.
+- Changing the implementation's package need not alter the interface contract.
+- New implementations can be added and automatically share the concern.
+- The compiler helps enforce method contracts.
+- Tests can use interface-level fixtures.
 
-### 5.2. Giới hạn
+### 5.2. Limitations
 
-- Một interface quá rộng có thể kéo advice vào operations không phù hợp.
-- Một class implements nhiều interfaces; cùng method signature có thể có nhiều nguồn metadata.
-- Implementation có thể thêm methods ngoài interface mà selector không chọn.
-- Interface annotations không tự được Java reflection kế thừa sang implementation methods.
-- Một JDK proxy chỉ có những method được expose bởi interfaces của nó, không tự bao tất cả concrete methods.
-- Direct calls hoặc self-invocations có thể bypass proxy.
+- An overly broad interface pulls advice onto unintended operations.
+- A class implementing multiple interfaces may have multiple metadata sources for the same signature.
+- Implementations may add methods outside the interface that selectors miss.
+- Interface annotations are not automatically inherited onto implementation methods by Java reflection.
+- A JDK proxy exposes only interface methods, not all concrete methods.
+- Direct calls or self-invocations can bypass proxies.
 
-**Thiết kế đúng:** tách một interface theo capability có ý nghĩa, đặt contract ổn định và test những operations được chọn/không chọn.
+**Proper design:** keep interfaces cohesive around meaningful capabilities, stabilize contracts, and test both selected and unselected operations.
 
-## 6. Annotation-based selection: ý định rõ, nhưng phải quản lý metadata
+## 6. Annotation-based selection: clear intent, yet metadata must be governed
 
-Một marker kiểu:
+A marker such as:
 
 ~~~java
-// Minh họa; thiếu các imports và API đầy đủ.
+// Illustrative; omits imports and full API.
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.METHOD)
 @interface ObservedOperation { }
 ~~~
 
-cho phép developer nói rõ “operation này được quan sát”, thay vì “bất kỳ method tên `execute*`”. Khi có nhiều implementations, một marker trên **interface method** có thể trở thành selection contract nếu interceptor nhìn vào interface declaration.
+lets developers state explicitly “this operation is observed”, instead of “any method named `execute*`”. With multiple implementations, a marker on the **interface method** can become the selection contract if the interceptor inspects interface declarations.
 
-### 6.1. Annotation không tự lan mọi nơi
+### 6.1. Annotations do not propagate everywhere automatically
 
-Với Java reflection:
-- `@Retention(RUNTIME)` giúp annotation sẵn ở runtime reflection theo mục tiêu khai báo.
-- `@Target(METHOD)` giới hạn nơi annotation được đặt.
-- `@Inherited` chỉ có semantics inheritance cho **class-level annotations**, không tự làm method annotations từ interface appear trên implementation method.
-- Một `Method` lấy từ interface và một `Method` lấy từ implementation là hai metadata views khác nhau.
-- Một AOP engine có thể tìm annotation theo convention riêng, nhưng phải dựa vào tài liệu và tests của engine đó.
+With Java reflection:
+- `@Retention(RUNTIME)` keeps annotations visible to runtime reflection on the declared element.
+- `@Target(METHOD)` restricts placement to methods.
+- `@Inherited` applies inheritance semantics only to **class-level annotations**; it does not make method annotations on interfaces appear on implementation methods.
+- A `Method` obtained from an interface and a `Method` obtained from an implementation are two distinct metadata views.
+- An AOP engine may resolve annotations by its own conventions; rely on that engine's documentation and tests.
 
-Nếu marker đặt trên interface, handler dùng `method.getDeclaringClass()` hoặc `isAnnotationPresent` phải chắc chắn `method` thực sự đại diện interface declaration, không lầm tưởng mọi execution join point nhìn thấy annotation giống nhau.
+If a marker sits on an interface, a handler calling `method.getDeclaringClass()` or `isAnnotationPresent` must ensure `method` actually represents the interface declaration, rather than assuming every execution join point sees identical annotations.
 
-### 6.2. Annotation vừa là API vừa là policy binding
+### 6.2. Annotations are both API and policy binding
 
-Một `@ObservedOperation` công bố intent. Khi thêm annotation cho method mới, toàn bộ instrumentation có thể áp dụng; khi xóa annotation, coverage thay đổi. Do đó marker nên được quản lý:
-- Đặt tên phản ánh semantics, không phản ánh tên team/package cũ.
-- Có owner và documentation.
-- Có tests kiểm coverage.
-- Review annotation changes như thay đổi behavior.
-- Không thêm hàng loạt bằng wildcard mà không hiểu side effects.
+`@ObservedOperation` declares intent. Annotating a new method can enable whole instrumentation suites; removing it alters coverage. Therefore markers must be governed:
+- Name them after semantics, not legacy team or package names.
+- Assign an owner and write documentation.
+- Write coverage tests.
+- Review annotation edits as behavioral changes.
+- Never apply markers wholesale via scripts/wildcards without understanding side effects.
 
-### 6.3. Không lạm dụng một marker cho nhiều concerns khác nhau
+### 6.3. Never overload one marker for unrelated concerns
 
-Nếu cùng marker dùng để enable logging, retry, transaction, authorization và masking, một thay đổi annotation có thể bật cả loạt policies. Tách vocabulary theo ý nghĩa:
-- Boundary cho tracing/metric.
-- Idempotent operation được phép retry.
-- Audited operation theo hợp đồng lưu bền.
-- Protected operation theo security policy đáng tin.
+If the same marker enables logging, retries, transactions, authorization, and masking, one annotation edit flips multiple policies at once. Separate vocabulary by meaning:
+- Boundary for tracing/metrics.
+- Idempotent operation eligible for retry.
+- Audited operation with durable persistence contract.
+- Protected operation under trusted security policy.
 
-Một marker không tự bảo đảm các yêu cầu ấy; annotation chỉ là **tín hiệu selection**, còn policy phải được hiện thực và kiểm thử.
+A marker does not enforce those properties by itself; the annotation is only a **selection signal**, while policies must still be implemented and tested.
 
-## 7. Named pointcut: trừu tượng hóa việc chọn join point
+## 7. Named pointcuts: abstracting join-point selection
 
-Nếu nhiều aspects đều dùng cùng một pattern:
+When multiple aspects repeat the same pattern:
 
 ~~~text
 aspect Trace:
@@ -236,7 +236,7 @@ aspect Audit:
     select methods under package x.y.impl
 ~~~
 
-một refactor cần sửa cả ba. Một số engine cho phép định nghĩa **named pointcut** hoặc một abstraction equivalent:
+one refactor forces editing all three. Some engines support **named pointcuts** or equivalent abstractions:
 
 ~~~text
 pointcut LogicalOperations:
@@ -247,44 +247,44 @@ Metrics: select LogicalOperations
 Audit:   select LogicalOperations
 ~~~
 
-Đây là **giả mã**, không mô tả cú pháp chuẩn. Lợi ích:
-- Một nơi quản lý selection contract.
-- Các aspects có ngôn ngữ chung về “logical operation”.
-- Dễ có tests kiểm matcher.
-- Giảm duplicate wildcard patterns.
-- Giảm nguy cơ một aspect vẫn bám tên package cũ.
+This is **pseudocode**, not standard syntax. Benefits:
+- Single place to manage the selection contract.
+- Shared vocabulary across aspects for “logical operation”.
+- Easier matcher testing.
+- Fewer duplicate wildcard patterns.
+- Lower risk of one aspect clinging to an old package name.
 
-### 7.1. Trừu tượng hóa không làm quy tắc sai thành đúng
+### 7.1. Abstracting a bad rule does not make it good
 
-Nếu `LogicalOperations` bên trong vẫn đơn giản là `package(*.impl)`, nó vẫn coupling với package; chỉ là coupling được **đóng gói tập trung**. Muốn bền vững, cần review nội dung semantic của matcher.
+If `LogicalOperations` still resolves internally to `package(*.impl)`, it remains package-coupled — merely **centralized coupling**. To be resilient, review the semantic basis of the matcher.
 
-### 7.2. Tách các role theo cấp độ
+### 7.2. Separating roles by level
 
-Một kiến trúc có thể định nghĩa:
+An architecture can define:
 - `BusinessOperation`: logical business API entry.
-- `RepositoryAttempt`: một lần truy cập dữ liệu.
-- `ExternalCall`: lời gọi tới dependency.
-- `AuditedMutation`: operation sửa dữ liệu cần audit.
+- `RepositoryAttempt`: single data access attempt.
+- `ExternalCall`: call to an external dependency.
+- `AuditedMutation`: data-modifying operation requiring audit.
 
-Các role này hữu ích hơn một pointcut `allMethods` quá rộng. Nếu một operation thuộc hai roles, thứ tự aspects và policy cần được khai rõ.
+These roles are far more useful than a sweeping `allMethods` pointcut. When an operation belongs to two roles, clarify aspect ordering and policies.
 
-### 7.3. Named pointcut có lifecycle/version
+### 7.3. Named pointcuts have lifecycles and versions
 
-Nếu hai modules dùng một named selector, đổi định nghĩa có thể đổi logging/metrics/audit đồng thời. Cần integration tests và thông tin về tương thích, không coi nó chỉ là refactor “không đổi hành vi”.
+If two modules share a named selector, modifying its definition changes logging, metrics, and auditing at once. Require integration tests and compatibility notes rather than treating it as a “behavior-preserving refactor”.
 
-## 8. Java 17 runnable: theo interface marker, không theo tên implementation
+## 8. Runnable Java 17: selecting by interface marker, not implementation name
 
-Ví dụ này dùng **JDK dynamic proxy** để minh họa một chiến lược selection có mục đích rõ. Nó không khẳng định đây là syntax hoặc thuật toán của mọi AOP engine.
+This example uses **JDK dynamic proxy** to demonstrate a clear selection strategy. It does not claim this is the syntax or algorithm of every AOP engine.
 
-**Ý tưởng:**
-- Interface `Gateway` công bố method `execute(String)` có marker `@Boundary`.
-- `LegacyEngine` và `RefactoredEngine` có tên class và cách xử lý nội bộ khác nhau nhưng cùng implement `Gateway`.
-- Một proxy interceptor đọc annotation của **interface method** mà proxy nhận, không kiểm package hay tên class cụ thể của implementation.
-- `ping()` không có marker nên vẫn delegate nhưng không có log advice.
-- Khi target ném `IllegalArgumentException`, interceptor gỡ `InvocationTargetException` và rethrow cause.
-- Bộ đếm `matched` tính **mọi invocation được đánh dấu** bao gồm cả invocation kết thúc bằng lỗi.
+**Idea:**
+- Interface `Gateway` publishes `execute(String)` marked with `@Boundary`.
+- `LegacyEngine` and `RefactoredEngine` have different class names and internal logic while both implementing `Gateway`.
+- A proxy interceptor inspects annotations on the **interface method** received by the proxy, never checking implementation packages or concrete class names.
+- `ping()` lacks the marker, so it delegates normally without advice logs.
+- When the target throws `IllegalArgumentException`, the interceptor unwraps `InvocationTargetException` and rethrows the cause.
+- Counter `matched` counts **every marked invocation**, including invocations ending in failure.
 
-Tạo file **`StableBoundaryDemo.java`**:
+Create file **`StableBoundaryDemo.java`**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -400,14 +400,14 @@ public class StableBoundaryDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ~~~bash
 javac StableBoundaryDemo.java
 java StableBoundaryDemo
 ~~~
 
-**Stdout kỳ vọng:**
+**Expected stdout:**
 
 ~~~text
 ADVICE before execute
@@ -427,130 +427,130 @@ ERROR=invalid id
 MATCHED=3
 ~~~
 
-### 8.1. Vì sao đổi tên implementation không phá selector?
+### 8.1. Why does renaming the implementation not break the selector?
 
-Handler xét annotation trên `method` được JDK proxy đưa tới: đây là method thuộc interface `Gateway`. Cả hai targets đều implement cùng interface contract nên selector dựa trên `@Boundary` của `execute` vẫn match, bất kể class concrete tên `LegacyEngine` hay `RefactoredEngine`.
+The handler inspects annotations on the `method` passed to the JDK proxy: that method belongs to interface `Gateway`. Both targets implement the same interface contract, so the selector based on `@Boundary` on `execute` continues matching regardless of whether the concrete class is named `LegacyEngine` or `RefactoredEngine`.
 
-Trong demo, hai implementation classes cùng nằm trong một source file; **không mô phỏng refactor package thật**. Tuy nhiên, điều kiện matching không chứa package/tên class implementation, nên một lần đổi tên/refactor hợp lệ giữ interface contract sẽ không cần sửa selector này.
+In the demo, both implementations sit in one source file; **it does not simulate a real package refactor**. Even so, the match condition contains no package or implementation class names, so a valid rename/refactor preserving the interface contract requires no edit to this selector.
 
-### 8.2. Vì sao `ping()` không xuất hiện ADVICE before/after?
+### 8.2. Why does `ping()` not print ADVICE before/after?
 
-`ping()` không có `@Boundary` tại interface declaration. Handler vẫn gọi target (nên in `TARGET ping`) nhưng không emit instrumentation. Điều này minh họa **positive/negative coverage**: điểm được chọn và điểm không được chọn đều cần test.
+`ping()` has no `@Boundary` on the interface declaration. The handler still invokes the target (printing `TARGET ping`) without emitting instrumentation. This illustrates **positive/negative coverage**: both matched and unmatched points require tests.
 
-### 8.3. Vì sao `MATCHED=3` chứ không phải 2?
+### 8.3. Why is `MATCHED=3` instead of 2?
 
-Có ba lời gọi `execute`: A thành công, B thành công và BAD ném exception. Bộ đếm tăng khi advice thấy method được chọn, **trước khi gọi target**, nên nó đo số lần attempted boundary invocations, không phải success count.
+There are three `execute` calls: A succeeds, B succeeds, and BAD throws. The counter increments when advice sees the method selected, **before calling the target**, so it measures attempted boundary invocations rather than success count.
 
-Nếu muốn đo thành công, tăng counter ở đường `method.invoke` hoàn tất bình thường. Nếu muốn đo cả result/error độc lập, dùng counters riêng.
+To count successes, increment on the normal completion path of `method.invoke`. To count results and errors separately, maintain separate counters.
 
-### 8.4. Lỗi từ target có được giữ nguyên không?
+### 8.4. Is the target error preserved intact?
 
-Khi `RefactoredEngine.execute("BAD")` ném `IllegalArgumentException`, `Method.invoke` bọc trong `InvocationTargetException`. Handler lấy `getCause()`, log lỗi rồi ném lại cause. Caller bắt đúng loại `IllegalArgumentException` và thấy message `invalid id`. Chỉ là **instrumentation**, không chuyển lỗi thành value giả.
+When `RefactoredEngine.execute("BAD")` throws `IllegalArgumentException`, `Method.invoke` wraps it in `InvocationTargetException`. The handler retrieves `getCause()`, logs the error, and rethrows the cause. The caller catches the exact `IllegalArgumentException` with message `invalid id`. It is strictly **instrumentation**, never turning failures into fake values.
 
-### 8.5. Giới hạn của ví dụ
+### 8.5. Limitations of the example
 
-- JDK dynamic proxy intercept **các lời gọi đi qua proxy**, không tất cả executions nội bộ của target.
-- Interface marker chỉ được đọc trực tiếp từ `Method` mà proxy nhận; method annotation trên concrete implementation không tự bị Java reflection “merge” vào đó.
-- `method.getDeclaringClass() == Object.class` xử lý riêng ba Object methods cơ bản với identity semantics của proxy. Đây không phải equality policy phù hợp cho mọi domain.
-- Code chạy tuần tự; `AtomicInteger` chỉ minh họa counter an toàn nếu nhiều threads cập nhật, không làm target tự thread-safe.
-- Không có annotation processor, aspect compiler, bytecode weaving hay DSL pointcut trong chương trình.
-- Không có methods trùng signature giữa nhiều interfaces; nếu có, cần kiểm method-resolution behavior của proxy cụ thể.
-- Không chứng minh “mọi operation quan trọng đều đã được annotate”; đó là trách nhiệm thiết kế và coverage tests.
-- Không đo transaction commits, async completions hoặc retries; bộ đếm chỉ đo proxy invocation match.
+- JDK dynamic proxy intercepts **calls going through the proxy**, not internal target executions.
+- The interface marker is read directly from the `Method` passed to the proxy; method annotations placed only on concrete implementations are not automatically “merged” there by Java reflection.
+- `method.getDeclaringClass() == Object.class` handles three core `Object` methods with proxy identity semantics. That is not an equality policy suited to every domain.
+- The code runs sequentially; `AtomicInteger` merely demonstrates a thread-safe counter if multiple threads update it, without making targets thread-safe.
+- There is no annotation processor, aspect compiler, bytecode weaving, or pointcut DSL here.
+- There are no signature collisions across multiple interfaces; if present, verify the specific proxy's method-resolution behavior.
+- Does not prove “every critical operation is annotated”; that belongs to design review and coverage tests.
+- Does not measure transaction commits, async completions, or retries; the counter counts only proxy invocation matches.
 
-### 8.6. Bài tập mở rộng demo
+### 8.6. Exercise to extend the demo
 
-Thêm một implementation `RemoteEngine` thuộc package/module khác nhưng vẫn implement `Gateway`; tạo proxy bằng cùng factory và xác nhận `execute` được quan sát. Nếu đổi tên helper private bên trong `RemoteEngine`, selector vẫn phải không đổi.
+Add an implementation `RemoteEngine` in another package/module still implementing `Gateway`; wrap it via the same factory and confirm `execute` is observed. Renaming private helpers inside `RemoteEngine` must leave the selector unaffected.
 
-Thử bỏ `@Boundary` khỏi interface method và xác nhận `MATCHED=0` nhưng target methods vẫn chạy. Thử đặt marker **chỉ** trên implementation method và lưu ý proxy matcher trong demo sẽ không match nếu interface method không có marker. Đây là một bài test hữu ích về metadata lookup contract.
+Try removing `@Boundary` from the interface method and verify `MATCHED=0` while target methods still run. Try placing the marker **only** on the implementation method and note that the demo's proxy matcher will not match unless the interface method carries it. That is a useful test of metadata lookup contracts.
 
-## 9. Signature nội bộ: vì sao một lần refactor có thể đổi join-point set?
+## 9. Internal signatures: why one refactor can change the join-point set
 
-### 9.1. Rename nội bộ
+### 9.1. Internal renames
 
-Method `calculateInternalTotal(Order)` đổi thành `recalculateTotals(Order)`. Nếu selector so exact name, matcher ngừng chọn. Chức năng nghiệp vụ vẫn đúng, nên functional tests không tự phát hiện metrics/audit mất.
+Method `calculateInternalTotal(Order)` is renamed `recalculateTotals(Order)`. If a selector matches the exact name, it stops matching. Business behavior still works, so functional tests miss the lost metrics/audit.
 
-### 9.2. Move giữa packages
+### 9.2. Moving across packages
 
-Method `PaymentHelper.authorize` chuyển từ `legacy.impl` sang `payment.internal`. Một wildcard `within legacy.impl..` mất match. Ngoài ra, package boundary còn ảnh hưởng Java visibility, reflection access và JPMS exports/opens.
+Method `PaymentHelper.authorize` moves from `legacy.impl` to `payment.internal`. A wildcard `within legacy.impl..` loses the match. Package boundaries also affect Java visibility, reflection access, and JPMS exports/opens.
 
-### 9.3. Thêm overload
+### 9.3. Adding overloads
 
-Ví dụ trước có `process(String)`, nay thêm `process(Request)`. Một selector theo tên `process` có thể match cả hai. Nếu chỉ `process(Request)` biểu diễn operation công khai, thì overload cũ có thể trở thành helper, nhưng metrics/audit sẽ bị đếm gấp đôi nếu cả hai cùng chạy.
+Previously there was `process(String)`, now `process(Request)` is added. A selector matching name `process` matches both. If only `process(Request)` represents the public operation, the old overload might become a helper, causing metrics/audits to double-count whenever one calls the other.
 
-### 9.4. Thay parameter representation
+### 9.4. Changing parameter representation
 
-Đổi `int amountInCents` thành `Money amount` có thể là một refactor làm tốt type safety. Nếu pointcut bám `charge(int)`, nó sẽ trượt dù operation `charge` vẫn tồn tại trong interface mới.
+Changing `int amountInCents` to `Money amount` is a type-safety improvement. If the pointcut binds `charge(int)`, it breaks even though `charge` still exists in the new interface.
 
-### 9.5. Generic erasure/bridge methods
+### 9.5. Generic erasure and bridge methods
 
-Java generic APIs có thể sinh **bridge methods** để giữ overriding semantics sau type erasure, tùy compilation. Một matcher dựa reflection vào runtime method set có thể thấy synthetic/bridge entries; một engine AOP có thể có logic riêng để bỏ qua/gộp chúng.
+Java generic APIs can generate **bridge methods** to preserve overriding semantics after type erasure, depending on compilation. Reflection matchers inspecting runtime methods may see synthetic/bridge entries; AOP engines may apply their own rules to skip or merge them.
 
-Đừng giả định các methods trông giống nhau ở source tương ứng 1–1 với join points ở bytecode hoặc reflection. Cần test với generic interface implementations, covariant returns và bridge methods khi concern có nguy cơ bị đếm hai lần.
+Do not assume source-level methods map 1-to-1 to bytecode or reflection join points. Test generic interface implementations, covariant returns, and bridge methods whenever double counting matters.
 
-### 9.6. Private/final/static methods
+### 9.6. Private, final, and static methods
 
-Một số interception models dựa proxy có giới hạn với private, final hoặc static methods; một weaver khác có thể hỗ trợ những join-point kinds khác. Một selector khớp tên private helper chưa chắc là một điểm có thể intercept trong công cụ hiện tại.
+Some proxy-based interception models have limits on private, final, or static methods; weavers may support different join-point kinds. A selector matching a private helper name does not guarantee the current tool can intercept it.
 
-**Ranh giới của bài:** nói đúng về Java và cơ chế AOP nói chung; khả năng match/intercept thực tế phải xác minh trên engine/toolchain đã chọn, không suy mọi engine như nhau.
+**Scope note:** this accurately describes Java and general AOP; verify actual match/interception capabilities on your chosen engine and toolchain rather than assuming all engines behave identically.
 
-## 10. Binary API khác internal source signature
+## 10. Binary APIs differ from internal source signatures
 
-Một **public interface method** có thể là phần của compatibility contract. Một private helper có thể đổi tên bất kỳ lúc nào khi refactor.
+A **public interface method** may belong to a compatibility contract. A private helper can be renamed at any time during refactoring.
 
-Nhưng “public” không tự có nghĩa stable:
-- Một public method có thể nằm trong internal package không cam kết compatibility.
-- Một interface public có thể vẫn được xem là internal API của module.
-- Một method package-private có thể là architectural boundary được một team quản lý nhưng không phù hợp cross-module use.
-- Generated methods và bridge methods có thể public ở bytecode mà không phải API dành cho callers.
+Yet “public” does not automatically mean stable:
+- A public method can sit inside an internal package offering no compatibility guarantee.
+- A public interface can still be module-internal API.
+- A package-private method might be a team-managed architectural boundary unsuitable for cross-module use.
+- Generated and bridge methods can be `public` in bytecode while not intended for callers.
 
-Một stable selector cần một **semantic contract** do người quản trị công bố, không chỉ một modifier.
+A stable selector needs a **semantic contract** published by maintainers, not just a visibility modifier.
 
-### 10.1. Tạo vocabulary ranh giới
+### 10.1. Creating a boundary vocabulary
 
-Ví dụ một hệ thống dùng các khái niệm được quản trị:
+For example, a system establishes governed terms:
 - `BusinessCommand`
 - `QueryBoundary`
 - `ExternalDependencyCall`
 - `AuditedMutation`
 - `RetryableRead`
 
-Mỗi từ cần định nghĩa:
-- Những operations nào thuộc nhóm?
-- Những operations nào cố ý bị loại?
-- Method return-handle hay task-completion có được tính?
-- Có đếm internal calls?
-- Có cần annotation/interface?
-- Ai phê duyệt thêm/bớt?
-- Có dùng để bảo mật hay chỉ instrumentation?
+Each term should define:
+- Which operations belong to the group?
+- Which operations are intentionally excluded?
+- Are handle-returns or task completions counted?
+- Are internal calls counted?
+- Are annotations/interfaces required?
+- Who approves additions/removals?
+- Is it for security or only instrumentation?
 
-### 10.2. Tránh “tập hợp tất cả mọi thứ”
+### 10.2. Avoid “catch-all” buckets
 
-Nếu một pointcut rộng áp tracing+audit+retry+authorization cho mọi method có tên `execute`, một method mới có thể vô tình nhận retry cho lệnh không idempotent. Selector càng rộng, policy càng cần tách role và review.
+If a broad pointcut applies tracing+audit+retry+authorization to every method named `execute`, a newly added non-idempotent command can accidentally get retries. The broader the selector, the more strictly policies need role separation and review.
 
-### 10.3. Contract thay đổi thì selector cũng có thể cần thay
+### 10.3. When contracts change, selectors may rightly change too
 
-Giới hạn coupling không có nghĩa pointcut **không bao giờ thay đổi**. Nếu published business boundary thật sự đổi (chia use case hoặc đổi semantics), advice placement phải được xem lại một cách có chủ đích. Mục tiêu là **chỉ đổi khi contract đổi**, không đổi vì một helper rename.
+Limiting coupling does not mean pointcuts **never change**. If a published business boundary genuinely changes (splitting use cases or altering semantics), advice placement should be intentionally revisited. The goal is **changing only when contracts change**, not breaking on helper renames.
 
-## 11. Chọn call hay execution join point có ảnh hưởng lớn
+## 11. Choosing call vs. execution join points has major impact
 
-Một số AOP models phân biệt:
-- **Call join point:** điểm có lời gọi tới method.
-- **Execution join point:** điểm method body được thực thi.
-- **Initialization/field/constructor events:** khi engine hỗ trợ.
+Some AOP models distinguish:
+- **Call join point:** the site calling a method.
+- **Execution join point:** execution of the method body itself.
+- **Initialization/field/constructor events:** where supported by the engine.
 
-Nếu muốn đo một logical operation, call/execution có thể cho số occurrences khác nhau:
-- Một method được gọi nhiều lần từ các callers.
-- Một proxy có thể thấy call qua wrapper nhưng không thấy direct call.
-- AOP tại execution có thể thấy invocation nội bộ mà call-site pointcut không chọn.
-- Async calls return stage sớm nhưng actual task tiếp tục.
-- Retry làm cùng execution xảy ra nhiều lần.
+To measure one logical operation, call and execution can produce different counts:
+- One method may be called multiple times by callers.
+- A proxy sees wrapper calls while missing direct calls.
+- Execution-level AOP sees internal invocations that call-site pointcuts miss.
+- Async calls return early while actual tasks continue.
+- Retries execute the same method body multiple times.
 
-Vì vậy, **ổn định tên method không đủ**; phải chọn **join-point kind** phù hợp với semantics.
+Therefore, **stabilizing method names is not enough**; choose the **join-point kind** matching your semantics.
 
 ### 11.1. Self-invocation
 
-Trong delegating proxy:
+In delegating proxies:
 
 ~~~text
 Caller -> proxy.outer()
@@ -558,37 +558,37 @@ Caller -> proxy.outer()
                     -> this.inner()
 ~~~
 
-Handler thường không thấy `inner()` vì target gọi trực tiếp `this.inner()`. Nếu pointcut cho `inner` cần bắt mọi method-executions, proxy-only may be insufficient. Không sửa bằng cách đổi wildcard package; cần xem **interception boundary**.
+The handler generally misses `inner()` because the target invokes `this.inner()` directly. If `inner`'s pointcut must catch all executions, proxy-only interception may be insufficient. Do not try fixing that by changing package wildcards; inspect the **interception boundary**.
 
-### 11.2. Aspect weaving có thể quan sát khác proxy
+### 11.2. Aspect weaving observes differently from proxies
 
-Source/bytecode weaving có thể chèn code tại execution/call sites theo loại join points được engine hỗ trợ. Nhưng weaving scope, classloader và generated artifacts vẫn quyết định độ phủ. Không tuyên bố dệt trực tiếp luôn bao hết mọi đường gọi.
+Source/bytecode weaving can inject code at execution or call sites according to engine-supported join-point kinds. Still, weaving scope, classloaders, and generated artifacts govern actual coverage. Never claim direct weaving automatically covers every call path.
 
-### 11.3. Chọn ranh giới tin cậy
+### 11.3. Choosing trusted boundaries
 
-Nếu concern là security/authorization **bắt buộc**, cần bảo vệ ở trusted boundary mà mọi access đi qua. Không dựa độc nhất vào pointcut có thể bị bỏ qua khi caller giữ target gốc hoặc module khác không được weave. Một stable interface marker không tự tạo một security boundary.
+If the concern is **mandatory** security/authorization, enforce it at a trusted boundary traversed by all accesses. Never rely solely on a pointcut that callers can bypass via raw target references or unwoven modules. A stable interface marker alone does not create a security boundary.
 
-## 12. Mở rộng pointcut mà không tạo implicit dependencies mới
+## 12. Extending pointcuts without introducing new implicit dependencies
 
-### 12.1. Tách matcher và policy
+### 12.1. Separate matchers from policies
 
-Một lớp chọn join points không nên đồng thời hardcode:
+The layer selecting join points should not simultaneously hardcode:
 - Business eligibility.
 - Authorization.
-- Audit sink.
-- Retry type filter.
-- Exception mapping.
+- Audit sinks.
+- Retry exception filters.
+- Exception mappings.
 
-Nếu tất cả chồng vào một wildcard, thay pattern là thay tất cả. Một thiết kế compositional dùng:
-- Selection contract: **điểm nào được chọn**.
-- Advice: **làm gì tại điểm đó**.
-- Policy: **điều kiện nào được phép thay outcome**.
-- Ordering: **khung xử lý lồng nhau ra sao**.
-- Testing: **khả năng match/intercept/side effects**.
+If everything rides on one wildcard, changing the pattern changes everything. A compositional design uses:
+- Selection contract: **which points are chosen**.
+- Advice: **what runs at those points**.
+- Policy: **conditions permitted to alter outcomes**.
+- Ordering: **how nested frames wrap**.
+- Testing: **matching, interception, and side-effect verification**.
 
 ### 12.2. Pointcut composition
 
-Một số engine hỗ trợ kết hợp điều kiện:
+Some engines support combining conditions:
 
 ~~~text
 BusinessBoundary
@@ -597,234 +597,234 @@ AND NOT HealthChecks
 AND WithinAllowedDeploymentModule
 ~~~
 
-Giả mã này cho thấy:
-- Positive selector theo role.
-- Negative selector loại instrumentation recursion/health checks.
-- Deployment scope tránh can thiệp nhầm module.
+This pseudocode shows:
+- Positive role-based selector.
+- Negative selector excluding instrumentation recursion and health checks.
+- Deployment scope preventing unintended module interception.
 
-Khi có một naming convention ổn định cho **module boundary**, điều kiện package/module có thể là một phần nhỏ của composite selector thay vì toàn bộ định nghĩa.
+When a **module boundary** has a stable naming convention, package/module conditions can be one small clause in a composite selector rather than the entire definition.
 
-### 12.3. Explicit exclusion thay vì đoán theo tên
+### 12.3. Explicit exclusions rather than guessing by name
 
-Nếu mọi class có hậu tố `Helper` đều bị loại, một business service tên `RiskHelper` có thể bị bỏ sót; nếu dùng `!startsWith("internal")`, dễ bị lệch khi team đổi naming conventions. Khi có thể, dùng typed markers/roles chính thức hoặc metadata của deployment.
+If every class ending in `Helper` is excluded, a business service named `RiskHelper` gets skipped; `!startsWith("internal")` breaks when teams change naming habits. Prefer formal typed markers/roles or deployment metadata whenever possible.
 
-### 12.4. Đặt fallback semantics khi metadata thiếu
+### 12.4. Define fallback semantics when metadata is missing
 
-Nếu một method mới không có annotation, nên:
-- Không match và có test phát hiện thiếu coverage?
-- Fail build/lint khi published boundary thiếu marker?
-- Có quy tắc mặc định match theo interface?
+If a newly added method lacks an annotation, should it:
+- Not match, with tests catching missing coverage?
+- Fail build/lint when published boundaries lack markers?
+- Match by interface rule as default?
 
-Tùy concern. Không nên để một unannotated method âm thầm vượt policy bảo mật bắt buộc.
+It depends on the concern. Never let an unannotated method silently bypass mandatory security policies.
 
-## 13. Scope, module và package boundary có thể là hợp đồng thật
+## 13. Scopes, modules, and package boundaries can be real contracts
 
-Không phải mọi package dependency đều cần loại bỏ. Có thể một module áp chuẩn: “mọi class trong namespace `company.adapters.outbound` là outbound adapter”. Khi đó package là **architecture boundary được enforced**, không đơn thuần source layout.
+Not every package dependency must be eliminated. A module might enforce: “all classes in namespace `company.adapters.outbound` are outbound adapters”. Here the package is an **enforced architectural boundary**, not arbitrary source layout.
 
-### 13.1. Điều kiện để package-based policy đáng tin
+### 13.1. Conditions for reliable package-based policies
 
-1. Naming/packaging convention được tài liệu hóa.
-2. CI có architecture tests/lint ngăn class sai vùng.
-3. Mỗi lần move package được review như đổi behavior.
-4. Matcher positive/negative rõ, tránh wildcard quá rộng.
-5. Có tests trên compile/runtime artifact thực.
-6. Toolchain dùng đúng classloader và module boundaries.
-7. Có owner chịu trách nhiệm versioning.
-8. Không dùng package như security trust boundary duy nhất.
+1. Naming/packaging conventions are documented.
+2. CI runs architecture tests/linters preventing misplaced classes.
+3. Package moves are reviewed as behavioral changes.
+4. Positive/negative matchers are explicit, avoiding overly broad wildcards.
+5. Tests run against real compiled/runtime artifacts.
+6. Toolchain respects classloaders and module boundaries.
+7. An owner maintains versioning.
+8. Packages are never treated as the sole security trust boundary.
 
-### 13.2. Java packages và JPMS modules
+### 13.2. Java packages and JPMS modules
 
-Package name là không gian tên, còn module descriptors có thể kiểm soát exports/opens và reflective access. Một aspect phụ thuộc reflection vào implementation package có thể bị ảnh hưởng khi modules thay quyền mở, dù matcher theo tên vẫn nghĩ method đúng.
+Package names are namespaces, whereas module descriptors govern exports/opens and reflective access. Aspects relying on reflection into implementation packages can break when modules tighten access, even when name matchers still recognize the method.
 
-Nếu source/bytecode weaving cần truy cập thành viên không public, phải kiểm công cụ xử lý modules, classloaders và access restrictions thế nào. Không suy rằng regex package hợp lệ làm reflective invocation hợp lệ.
+If source/bytecode weaving accesses non-public members, verify how the tool handles modules, classloaders, and access restrictions. Do not assume a matching package regex grants reflective invocation rights.
 
-### 13.3. Tái tổ chức module có thể là thay đổi semantics
+### 13.3. Module reorganization can be a semantic change
 
-Nếu team chuyển code từ `internal` sang `public-api` vì chính sách ownership thay đổi, pointcut đáng lẽ được review. Mục tiêu là **không bị vỡ ngoài ý muốn**, chứ không ép selector cố phủ cả các boundary đã thay về nghĩa.
+If a team moves code from `internal` to `public-api` because ownership policy changed, the pointcut *should* be reviewed. The goal is **avoiding accidental breakage**, not forcing selectors to keep matching boundaries whose meaning changed.
 
-## 14. Annotation và interface cũng có rủi ro về độ ổn định
+## 14. Annotations and interfaces carry stability risks too
 
-Một selector dựa trên annotation còn có các giới hạn:
+Annotation-based selectors still have limitations:
 
-### 14.1. Marker được đặt sai
+### 14.1. Misplaced markers
 
-Một developer annotate private helper thay vì published operation, dẫn đến instrumentation sai đơn vị. Cần coverage tests và documentation.
+A developer annotates a private helper instead of the published operation, instrumenting the wrong unit. Coverage tests and clear docs are needed.
 
-### 14.2. Marker bị copy-paste
+### 14.2. Copy-pasted markers
 
-Annotation `@Retryable` có thể bị copy vào một command non-idempotent, dẫn tới side effects nhân đôi. Đặt marker đúng không tự chứng minh policy an toàn; cần kiểm business semantics.
+`@Retryable` gets copy-pasted onto a non-idempotent command, duplicating side effects. Placing a marker does not prove policy safety; verify business semantics.
 
-### 14.3. Marker chỉ ở implementation
+### 14.3. Markers only on implementations
 
-Nếu proxy interceptor chọn bằng interface method reflection, marker trên implementation method không được tự thấy. Ngược lại, một weaver xét target execution declaration có thể không thấy annotation của interface. Cần định nghĩa **metadata lookup rule** tường minh.
+If a proxy interceptor inspects interface method reflection, markers placed solely on implementation methods are invisible. Conversely, a weaver inspecting target execution declarations may miss interface annotations. Define an explicit **metadata lookup rule**.
 
-### 14.4. Type hierarchy quá rộng
+### 14.4. Overly broad type hierarchies
 
-Một base interface được đặt marker có thể kéo toàn bộ subclasses/implementations vào pointcut khi không phải tất cả operations đều thuộc concern. Tách marker method-level hoặc specialized interface theo use case.
+Placing a marker on a base interface pulls all subclasses/implementations into the pointcut even when not all operations belong to the concern. Prefer method-level markers or use-case-specific interfaces.
 
 ### 14.5. Annotation versioning
 
-Đổi tên marker, package của annotation hoặc `@Retention` có thể là một breaking contract đối với selectors và processors. Một bước relocation cần deprecation/compatibility plan, không chỉ rename IDE.
+Renaming a marker, moving its package, or changing `@Retention` breaks selectors and processors. Relocation requires deprecation and migration plans, not just an IDE rename.
 
-### 14.6. Dynamic proxies và sealed interfaces
+### 14.6. Dynamic proxies and sealed interfaces
 
-JDK proxies chỉ được tạo với interfaces hợp lệ cho runtime proxy generation; không suy mọi sealed interface đều có thể được proxy implement tùy ý. Nếu runtime class proxy không tạo được, pointcut strategy dựa proxy không giải quyết được boundary. Adapter/explicit composition hoặc cơ chế AOP khác có thể cần thiết, tùy ràng buộc Java.
+JDK proxies can only be generated for interfaces permitted for runtime proxy generation; do not assume every sealed interface can be arbitrarily proxy-implemented. Where runtime proxies cannot be built, proxy-based pointcut strategies cannot cover that boundary. Adapters, explicit composition, or other AOP mechanisms may be needed depending on Java constraints.
 
-## 15. Refactoring an toàn cho những pointcut hiện có
+## 15. Safely refactoring existing pointcuts
 
-Một module lâu năm có thể đã có hàng chục selectors theo `com.old.project.impl..`. Không nhất thiết phải đổi hết sang annotations trong một commit. Có thể chuyển theo lộ trình có bằng chứng.
+A long-lived module may have dozens of selectors matching `com.old.project.impl..`. You do not have to convert everything to annotations in one commit. Migrate systematically with evidence.
 
-### Bước 1 — Inventory pointcuts
+### Step 1 — Inventory pointcuts
 
-Liệt kê:
-- Pointcut và advice dùng chúng.
-- Positive/negative patterns.
-- Những classes/methods thực được chọn.
-- Concern là metrics, tracing, audit, security hay transformation.
-- Những hiệu ứng khi pointcut không match hoặc match thừa.
-- Engine/join-point kind/compile vs load time.
+List:
+- Pointcuts and the advice using them.
+- Positive and negative patterns.
+- Actual matched classes/methods.
+- Whether the concern is metrics, tracing, audit, security, or transformation.
+- Effects of missed matches or over-matches.
+- Engine, join-point kind, compile-time vs. load-time.
 
-Không chỉ đếm patterns; cần hiểu **vì sao** mỗi pattern có mặt.
+Do not merely count patterns; understand **why** each pattern exists.
 
-### Bước 2 — Xác định semantic boundary
+### Step 2 — Identify semantic boundaries
 
-Từ danh sách match thực:
-- Chúng có cùng domain role không?
-- Có một public API/interface stable tương ứng không?
-- Một số helper bị match tình cờ không?
-- Chúng là logical operations hay internal attempts?
-- Có module boundary được governance không?
+From the actual match list:
+- Do matches share a domain role?
+- Is there a corresponding stable public API/interface?
+- Are some helpers matched accidentally?
+- Are matches logical operations or internal attempts?
+- Are there governed module boundaries?
 
-Định nghĩa một vocabulary hợp đồng trước khi thay selector.
+Define a contract vocabulary before changing selectors.
 
-### Bước 3 — Chọn cơ chế biểu đạt
+### Step 3 — Choose the representation mechanism
 
-Cân nhắc:
+Consider:
 - Interface/role.
 - Annotation.
 - Named pointcut composition.
-- Một module-level boundary thực sự ổn định.
-- Một context predicate có validation và lifecycle.
-- Instrumentation trực tiếp ở API boundary nếu tool không hỗ trợ semantic selector.
+- A genuinely stable module-level boundary.
+- A validated context predicate with clear lifecycle.
+- Direct instrumentation at API boundaries if the tool lacks semantic selectors.
 
-Không nhất thiết chỉ dùng một tiêu chí.
+You need not rely on just one criterion.
 
-### Bước 4 — Xác lập tập match chuẩn (golden set)
+### Step 4 — Establish a baseline match set (golden set)
 
-Chạy kiểm thử/inspection để xác định:
-- Những join points bắt buộc được match.
-- Những join points tuyệt đối không được match.
-- Những join points optional.
-- Số occurrences kỳ vọng theo workload.
-- Những direct-target/internal calls hiện bị bypass.
+Run tests/inspections to establish:
+- Join points that must match.
+- Join points that must never match.
+- Optional join points.
+- Expected occurrence counts per workload.
+- Direct-target/internal calls currently bypassed.
 
-Golden set là một **specification**, không đơn giản snapshot matcher cũ vì matcher cũ có thể đã sai.
+The golden set is a **specification**, not a blind snapshot of the old matcher, because the old matcher may already be wrong.
 
-### Bước 5 — So sánh selectors cũ/mới
+### Step 5 — Compare old vs. new selectors
 
-Trong một môi trường kiểm thử, so coverage:
-- Mới thêm matches nào?
-- Mới bỏ matches nào?
-- Những thay đổi ấy có chủ đích không?
-- Advice order và số side effects có đổi không?
-- Dynamic binding/cflow có làm tăng overhead?
+In a test environment, compare coverage:
+- Which matches were added?
+- Which matches were dropped?
+- Are those differences intentional?
+- Did advice ordering or side-effect counts change?
+- Did dynamic binding/cflow increase overhead?
 
-Tránh bật cả hai advices sản xuất một lúc nếu chúng gây duplicate audit/retry; nếu cần giai đoạn so sánh, dùng read-only match diagnostics.
+Avoid enabling two production advices simultaneously if they cause duplicate audits/retries; during comparison phases, use read-only match diagnostics.
 
-### Bước 6 — Refactor và chạy regression tests
+### Step 6 — Refactor and run regression tests
 
-Thử:
-- Rename implementation classes.
-- Move implementation packages.
-- Thay private helpers.
-- Thêm implementation mới.
-- Thêm overload.
-- Thay generic type/covariant return.
-- Direct target vs proxy paths.
-- Exception/async/cancellation.
+Test:
+- Renaming implementation classes.
+- Moving implementation packages.
+- Modifying private helpers.
+- Adding new implementations.
+- Adding overloads.
+- Changing generic types / covariant returns.
+- Direct target vs. proxy paths.
+- Exceptions, async, and cancellation.
 - Module/classloader build variants.
 
-### Bước 7 — Theo dõi deployment
+### Step 7 — Monitor deployment
 
-Sau khi phát hành, đo:
+After release, track:
 - Expected boundary invocations.
-- Join point match counts.
-- Tỷ lệ missing instrumentation.
+- Join-point match counts.
+- Missing instrumentation rates.
 - Duplicate events.
-- Latency và error changes.
-- Policy bypass detection theo thiết kế.
+- Latency and error shifts.
+- Designed policy-bypass detection.
 
-Một selector “ổn định” vẫn cần bảo trì và kiểm tra khi hệ thống phát triển.
+Even a “stable” selector needs maintenance and verification as the system evolves.
 
-## 16. Coverage tests: điều kiện tối thiểu để hạn chế coupling
+## 16. Coverage tests: the minimum requirement to limit coupling
 
-Việc thay một wildcard bằng annotation chỉ dịch rủi ro từ “rename package” sang “quên marker”. Giải pháp là **test coverage như một hợp đồng**.
+Replacing a wildcard with an annotation merely shifts the risk from “package rename” to “forgotten marker”. The solution is **treating coverage tests as a contract**.
 
 ### 16.1. Positive tests
 
-Bảo đảm advice chạy:
-- Trên interface boundary chính.
-- Với implementation cũ/mới.
-- Sau khi implementation đổi package.
-- Với subclass hoặc proxy hợp lệ.
-- Trên cả normal return và exception.
-- Với generic/overloaded method theo semantics đã công bố.
+Ensure advice runs:
+- On primary interface boundaries.
+- With both old and new implementations.
+- After an implementation changes packages.
+- With valid subclasses or proxies.
+- On both normal returns and exceptions.
+- With generic/overloaded methods per published semantics.
 
 ### 16.2. Negative tests
 
-Bảo đảm advice **không chạy**:
-- Health check/diagnostic method ngoài policy.
-- Internal helper chỉ dùng trong implementation.
-- Methods khác tên nhưng cùng package.
-- Object methods `equals`, `hashCode`, `toString` nếu không thuộc concern.
-- Một newly added public helper chưa được đánh dấu.
-- Method ở tenant/module không được phép.
+Ensure advice **does not run**:
+- Out-of-policy health checks or diagnostics.
+- Internal helpers inside implementations.
+- Differently named methods in the same package.
+- `Object` methods (`equals`, `hashCode`, `toString`) if excluded from the concern.
+- Newly added unmarked public helpers.
+- Disallowed tenant/module methods.
 
-### 16.3. Test refactor giả lập
+### 16.3. Simulated refactor tests
 
-Một contract test có thể tạo hai implementations cùng stable interface nhưng tên class khác nhau, giống demo Java. Với AOP engine thật, có thể tạo test fixtures trong hai packages/module khác nhau và xác nhận selector matched set không đổi.
+A contract test can define two implementations of one stable interface with different class names, as in the Java demo. With real AOP engines, create test fixtures in separate packages/modules and assert the matched set stays unchanged.
 
-### 16.4. Test thực sự kích hoạt, không chỉ tính biểu thức
+### 16.4. Test actual activation, not expression evaluation alone
 
-Một metadata matcher có thể trả true cho method, nhưng proxy chưa được tạo/đăng ký hoặc call path đi trực tiếp target. Integration test cần **gọi qua đúng runtime boundary** và assert advice event thực sự được emit.
+A metadata matcher may return true for a method while the proxy was never created/registered or calls bypass directly to the target. Integration tests must **call through the real runtime boundary** and assert advice events are actually emitted.
 
-### 16.5. Test kiểu lỗi, không chỉ số lần log
+### 16.5. Test error behavior, not only log counts
 
-Nếu logging advice throw trong failure path, nó có thể che lỗi target. Nếu around advice retry làm external command chạy lại, code có thể có đúng match count nhưng sai domain contract. Kiểm cả **result, exception, side effects và order**.
+If logging advice throws on the failure path, it can mask the target's error. If around advice retries and re-runs an external command, match counts may look right while domain contracts fail. Check **results, exceptions, side effects, and ordering**.
 
-## 17. Runtime discovery, bridge/synthetic và compiler-generated code
+## 17. Runtime discovery, bridge/synthetic methods, and compiler-generated code
 
-### 17.1. Reflection nhận những declarations nào?
+### 17.1. Which declarations does reflection return?
 
-`Class.getMethods()` trả public methods gồm inherited public methods. `getDeclaredMethods()` trả methods được khai báo trực tiếp trong class, không bao gồm inherited. Hai API không trả cùng tập.
+`Class.getMethods()` returns public methods including inherited public methods. `getDeclaredMethods()` returns methods declared directly on the class, excluding inherited ones. The two APIs do not return identical sets.
 
-Một runtime matcher sử dụng một API nhưng tài liệu pointcut mô tả API khác sẽ khó debug. Khi tạo matcher riêng, cần hiểu chính xác metadata source và method identity.
+A runtime matcher using one API while pointcut docs describe the other is painful to debug. When writing custom matchers, know exact metadata sources and method identities.
 
 ### 17.2. Bridge methods
 
-Generics và covariant overriding có thể sinh bridge methods. `Method.isBridge()` và `Method.isSynthetic()` hỗ trợ kiểm tra metadata khi dùng reflection; nhưng việc loại/gộp bridge methods phải đúng mục tiêu.
+Generics and covariant overriding can generate bridge methods. `Method.isBridge()` and `Method.isSynthetic()` help inspect metadata under reflection; however, filtering/merging bridge methods must align with the goal.
 
-Không viết một rule “bỏ tất cả synthetic methods” mà chưa hiểu engine cần thấy chúng để preserve dispatch.
+Never write a rule “skip all synthetic methods” without understanding whether the engine relies on them to preserve dispatch.
 
-### 17.3. Lambda/generated types
+### 17.3. Lambdas and generated types
 
-Tên class của lambda, generated proxy, anonymous class hoặc code generation có thể không ổn định/được công bố. Dùng regular expression trên tên runtime classes như một business boundary rất dễ giòn. Quan tâm đến role/interface/metadata ở boundary, không hardcode generated class name.
+Class names of lambdas, generated proxies, anonymous classes, or code-generated types are unstable and unpublished. Matching runtime class names with regular expressions as a business boundary is very brittle. Target interface/role/metadata at the boundary instead of hardcoding generated class names.
 
-### 17.4. Build artifact thay source view
+### 17.4. Build artifacts vs. source views
 
-Pointcut matching tại bytecode có thể phản ánh compiled descriptors khác source-level generic type names. Nếu tiêu chí phụ thuộc generic parameterization, cần chọn công cụ/metadata hỗ trợ và test hiện thực, không giả định JVM runtime giữ đầy đủ generic type semantics trong mọi dispatch.
+Bytecode-level pointcut matching reflects compiled descriptors that differ from source-level generic type names. If criteria rely on generic parameterization, choose supporting tools/metadata and test the real implementation rather than assuming JVM runtime preserves full generic type semantics across every dispatch.
 
-## 18. Aspect ordering: giảm coupling ở selector chưa đủ
+## 18. Aspect ordering: decoupling selectors alone is not enough
 
-Một operation có thể đồng thời được chọn bởi:
+A single operation may match simultaneously:
 - Authorization.
-- Cache.
-- Retry.
+- Caching.
+- Retries.
 - Metrics.
-- Trace.
-- Audit.
+- Tracing.
+- Auditing.
 
-Nếu trừu tượng hóa pointcut khiến chúng cùng match ở một boundary mới, **thứ tự** có thể thay đổi kết quả:
+If pointcut abstraction causes them to converge on a new boundary, **ordering** can alter outcomes:
 
 ~~~text
 Auth(Cache(Target))
@@ -832,260 +832,260 @@ versus
 Cache(Auth(Target))
 ~~~
 
-Với một cache short-circuit, authorization nằm bên trong có thể bị bypass nếu cache trả thẳng. Ngược lại, `Metrics(Retry(Target))` và `Retry(Metrics(Target))` đo logical call và per-attempt khác nhau.
+With cache short-circuiting, inner authorization can be bypassed on cache hits. Conversely, `Metrics(Retry(Target))` vs. `Retry(Metrics(Target))` measure logical calls vs. per-attempt counts differently.
 
-Đó là **hệ quả hành vi**, không chỉ chuyện hiệu suất.
+Those are **behavioral consequences**, not merely performance details.
 
-### 18.1. Stable matcher không đảm bảo stable ordering
+### 18.1. Stable matchers do not guarantee stable ordering
 
-Một selector có thể không đổi sau refactor nhưng aspect registration/precedence có thể thay khi thêm module, đổi build hoặc thay classloader. Khai ordering contract một cách tường minh theo engine và test effective chain.
+A selector may stay untouched after refactoring while aspect registration/precedence shifts when adding modules, changing builds, or altering classloaders. Declare ordering contracts explicitly per engine and test the effective chain.
 
-### 18.2. Overmatching nguy hiểm hơn missing metrics trong một số policy
+### 18.2. Overmatching hurts worse than missing metrics for some policies
 
-Nếu một pointcut mở rộng đột ngột chọn mọi methods trong `*.service.*`, một retry aspect có thể lặp thao tác ghi dữ liệu; một logging aspect có thể xuất secrets; một transaction aspect có thể mở/đóng resource sai scope.
+If a pointcut suddenly expands to match all methods in `*.service.*`, a retry aspect can repeat data-modifying writes; a logging aspect can leak secrets; a transaction aspect can open/close resources in the wrong scope.
 
-Vì vậy cần negative coverage mạnh đặc biệt cho advices **thay outcome hoặc side effects**.
+Maintain strong negative coverage especially for advice that **alters outcomes or side effects**.
 
-### 18.3. Security cần trusted enforcement
+### 18.3. Security requires trusted enforcement
 
-Một permission aspect hoạt động tốt trên proxy có thể không bảo vệ direct calls. Dù selector dựa annotation ổn định, nó không chứng minh mọi entry path đi qua trusted boundary. Authorization cần được thiết kế như một invariant bảo mật, không chỉ như một naming convention.
+A permission aspect working well on proxies may still fail to guard direct calls. Even a stable annotation-based selector does not prove every entry path traverses a trusted boundary. Design authorization as a security invariant, not merely a naming convention.
 
-## 19. Performance: pattern matching và metadata lookup
+## 19. Performance: pattern matching and metadata lookup
 
-Một pointcut rộng có thể tăng số join points được instrument, tạo overhead cho:
-- Advice invocation.
+A broad pointcut increases the number of instrumented join points, adding overhead to:
+- Advice invocations.
 - Reflection/metadata resolution.
-- Context/binding allocation.
+- Context/binding allocations.
 - Tracing/metric events.
 - Lock contention/aggregation.
-- Log I/O và serializing args/results.
+- Log I/O and serializing args/results.
 - Class loading/weaving work.
 
-### 19.1. Không đoán chi phí chỉ từ loại selector
+### 19.1. Do not guess costs solely from selector type
 
-“Annotation matching luôn chậm hơn package matching” hoặc ngược lại không phải kết luận tổng quát: nhiều engines resolve selectors ở compile/load time hoặc cache metadata. Hiệu năng phụ thuộc pointcut model, caching, JIT, số joins thực và advice body.
+“Annotation matching is always slower than package matching” or vice versa is not universally true: many engines resolve selectors at compile/load time or cache metadata. Performance depends on the pointcut model, caching, JIT, actual matched join counts, and advice bodies.
 
-### 19.2. Chi phí chính thường nằm ở hành vi advice
+### 19.2. Main costs usually sit in advice behavior
 
-Một advice ghi JSON của mọi arguments vào disk có thể tốn nhiều hơn so metadata matcher. Một selector quá rộng có thể khiến logging khối lượng lớn, nhiều secrets hoặc metrics cardinality cao. Tối ưu hóa nên bắt đầu bằng **đúng phạm vi**, rồi đo CPU/allocation/latency.
+Advice writing JSON of every argument to disk often costs far more than metadata matching. Overbroad selectors produce massive log volumes, secret exposure, or high-cardinality metrics. Optimize by starting with **accurate scope**, then profiling CPU, allocations, and latency.
 
-### 19.3. Cache metadata có rủi ro lifecycle
+### 19.3. Metadata caches carry lifecycle risks
 
-Nếu tự tạo `Map<Method,Descriptor>`, có thể giữ references tới classes/classloaders lâu hơn khi hot reload/plugin unload. Chọn registry owner/eviction/weak association thích hợp, không biến tối ưu metadata thành memory leak.
+Building custom `Map<Method,Descriptor>` caches can retain references to classes and classloaders across hot reloads or plugin unloads. Use proper registry ownership, eviction, or weak references so metadata caching does not become a memory leak.
 
-### 19.4. Semantic boundary giúp giảm noise
+### 19.4. Semantic boundaries reduce noise
 
-Chọn đúng một public operation thay vì mười internal helpers thường làm traces rõ nghĩa hơn, giảm event volume và giảm rủi ro nhầm metric per-attempt với per-request. Nhưng nếu cần low-level profiling, internal join points vẫn có giá trị khi được bảo trì theo module.
+Selecting one public operation instead of ten internal helpers makes traces clearer, cuts event volume, and avoids confusing per-attempt with per-request metrics. When low-level profiling is actually needed, internal join points remain valuable if maintained within the module.
 
-## 20. Ma trận quyết định: package, signature, interface hay annotation?
+## 20. Decision matrix: package, signature, interface, or annotation?
 
-| Tình huống | Cơ chế nghiêng về | Điều cần kiểm |
+| Situation | Favored mechanism | What to verify |
 | --- | --- | --- |
-| Public business API ổn định | Interface/role boundary. | Proxy/weaving coverage, method semantics. |
-| Nhiều types không chung hierarchy nhưng cùng concern | Marker annotation hoặc named selection. | Governance/retention/lookup. |
-| Internal storage attempts được module owner công bố | Một named internal boundary/signature. | Refactor tests, owner/version. |
-| Chỉ chọn operations trong một layer được enforce | Package/module plus architecture checks. | Rename/move review và exclusions. |
-| Không thể sửa third-party source | Adapter/instrumentation ở boundary sở hữu. | API availability, deployment/classloader. |
-| Privacy/security enforcement bắt buộc | Trusted entrypoint/domain boundary. | Direct calls, bypass, authorization tests. |
-| Generated/proxy implementation tên runtime thay đổi | Interface/contract metadata. | Không dựa generated class name. |
-| Generic methods bị bridge/erasure | Stable logical method identity. | Synthetic/bridge behavior engine. |
-| Async task completion metric | Async completion hook/policy. | Không nhầm method return với task end. |
-| Debug profiling tạm theo private helper | Selector nội bộ có vòng đời ngắn. | Không quảng bá thành production contract. |
+| Stable public business API | Interface/role boundary. | Proxy/weaving coverage, method semantics. |
+| Unrelated types sharing a concern | Marker annotation or named selection. | Governance, retention, lookup rules. |
+| Internal storage attempts published by module owner | Named internal boundary/signature. | Refactor tests, owner/versioning. |
+| Selecting operations strictly inside an enforced layer | Package/module plus architecture checks. | Rename/move reviews and exclusions. |
+| Cannot modify third-party source | Adapter/instrumentation at owned boundary. | API availability, deployment/classloaders. |
+| Mandatory privacy/security enforcement | Trusted entry point / domain boundary. | Direct calls, bypasses, authorization tests. |
+| Generated/proxy implementations with shifting runtime names | Interface/contract metadata. | Never rely on generated class names. |
+| Generic methods with bridges/erasure | Stable logical method identity. | Engine handling of synthetic/bridge methods. |
+| Async task completion metrics | Async completion hook/policy. | Never confuse method return with task end. |
+| Temporary debug profiling of private helpers | Short-lived internal selector. | Never promote to a production contract. |
 
-**Không có một chiến lược thắng mọi ô.** Khi lựa chọn, luôn viết rõ **selector quản trị nghĩa gì**, **ai chịu trách nhiệm bảo trì**, và **cách kiểm thử drift**.
+**No single strategy wins every row.** Always document **what the selector governs**, **who maintains it**, and **how drift is tested**.
 
-## 21. Lộ trình kiến trúc hóa một module AOP tái sử dụng
+## 21. Roadmap for architecting a reusable AOP module
 
-### 21.1. Tầng vocabulary
+### 21.1. Vocabulary layer
 
-Định nghĩa một số khái niệm ổn định:
+Define stable concepts:
 - Logical business operation.
 - External dependency attempt.
 - Auditable mutation.
 - Retryable idempotent read.
 
-Các khái niệm này nên được document kèm examples và anti-examples.
+Document these concepts with examples and anti-examples.
 
-### 21.2. Tầng binding contract
+### 21.2. Binding contract layer
 
-Chọn cách biểu diễn:
+Choose the representation:
 - Interface method declaration.
 - Typed annotation.
 - Explicit API wrapper.
 - Engine-specific named pointcut.
-- Stable module/package boundary (khi được enforce).
+- Stable module/package boundary (when enforced).
 
-Không để business concern phải biết implementation package từng team.
+Keep business concerns ignorant of each team's implementation packages.
 
-### 21.3. Tầng advice độc lập
+### 21.3. Independent advice layer
 
-Advice nhận context có type/contract phù hợp, không nên hardcode:
-- Package prefix của caller.
-- Concrete service class.
-- Private helper name.
-- Generated proxy class name.
-- Một thứ tự tự phát giữa các aspects.
+Advice receives typed/contracted context and avoids hardcoding:
+- Caller package prefixes.
+- Concrete service classes.
+- Private helper names.
+- Generated proxy class names.
+- Implicit ordering across aspects.
 
-Một observer nên trả nguyên result/error trừ khi tài liệu có chính sách transformation. State per-invocation nên giữ local, shared metrics dùng concurrent primitives đúng semantics.
+Observers return original results/errors unless transformation policy is documented. Per-invocation state stays local; shared metrics use appropriate concurrent primitives.
 
-### 21.4. Tầng integration test
+### 21.4. Integration test layer
 
-Chạy test matrix trên nhiều implementations, packages và refactor fixtures. Có snapshot về những operations matched nhưng tránh snapshot mọi chi tiết generated bytecode không ổn định.
+Run a test matrix across implementations, packages, and refactor fixtures. Snapshot matched operations while avoiding brittle snapshots of unstable generated bytecode details.
 
-### 21.5. Tầng vận hành
+### 21.5. Operations layer
 
-Theo dõi coverage/drift, instrumentation failures, performance và security policy. Khi một interface được thay bằng API version mới, review migration cùng aspects chứ không giả định wildcard sẽ “tự bắt”.
+Monitor coverage/drift, instrumentation failures, performance, and security policies. When an interface upgrades to a new API version, review aspect migration explicitly instead of assuming wildcards will “just catch it”.
 
-## 22. Các lỗi phổ biến và cách sửa
+## 22. Common mistakes and fixes
 
-**“Pointcut match được tất cả methods trong package `impl`, vậy là đủ.”** Không nếu package là chi tiết tổ chức và thay đổi theo refactor. Chọn semantic boundary hoặc enforce package architecture.
+**“The pointcut matches all methods in package `impl`, so we're good.”** Not if the package is an organizational detail subject to refactoring. Prefer semantic boundaries or enforced package architectures.
 
-**“Đổi tên helper là refactor không thể ảnh hưởng behavior.”** Có thể ảnh hưởng behavior của aspect nếu selector bám tên helper. Viết refactor regression tests.
+**“Renaming a helper is a refactor that can't change behavior.”** It changes aspect behavior if selectors depend on helper names. Write refactor regression tests.
 
-**“Annotation đã đặt ở interface nên reflection trên implementation luôn thấy.”** Sai về Java method annotation inheritance. Kiểm lookup site.
+**“An annotation is on the interface, so reflection on the implementation always sees it.”** Wrong regarding Java method annotation inheritance. Verify lookup sites.
 
-**“Một interface marker chắc chắn đồng nghĩa method được intercept.”** Không. Proxy creation, weaver scope, call path và join-point kind đều quan trọng.
+**“An interface marker guarantees the method is intercepted.”** No. Proxy creation, weaver scope, call paths, and join-point kinds all matter.
 
-**“Chỉ cần đổi pointcut sang public methods là ổn.”** Không. Public có thể bao helper, overload hoặc method có semantics khác.
+**“Just change the pointcut to public methods.”** No. Public methods can include helpers, overloads, or methods with differing semantics.
 
-**“Matcher theo method name không thay khi thêm overload.”** Không; thêm overload có thể làm matcher match thêm method.
+**“Name-based matchers don't change when overloads are added.”** False; new overloads can match unintentionally.
 
-**“Generic type xuất hiện đầy đủ trong runtime method descriptor.”** Java có erasure và bridge methods; phải xem metadata source/engine.
+**“Full generic types appear in runtime method descriptors.”** Java has erasure and bridge methods; check metadata sources and engines.
 
-**“Một pointcut trừu tượng hóa sẽ không còn coupling.”** Không nếu bên trong vẫn là hardcoded package.
+**“Abstracting a pointcut eliminates coupling.”** Not if it still hardcodes a package inside.
 
-**“Thêm annotation chỉ ảnh hưởng logging.”** Có thể ảnh hưởng nhiều advices nếu cùng marker dùng cho retry/audit/security. Tách policy vocabulary.
+**“Adding an annotation affects only logging.”** It can trigger multiple advices if the same marker drives retries, audits, or security. Separate policy vocabularies.
 
-**“Callback async fail giống method invocation throw.”** Không. Method có thể return stage bình thường và stage fail về sau.
+**“Async callback failure equals method invocation throw.”** No. Methods return pending stages normally while stages fail later.
 
-**“Metrics count luôn là success count.”** Không nếu tăng counter trước `proceed()`; đó có thể là attempted invocation count.
+**“Metrics counts are always success counts.”** Not if incremented before `proceed()`; that counts attempted invocations.
 
-**“Đặt authorization trên một proxy nghĩa là mọi method gốc được bảo vệ.”** Không nếu có direct-target/self-invocation bypass.
+**“Putting authorization on a proxy protects every underlying method.”** Not if direct-target or self-invocation bypasses exist.
 
-**“Tăng wildcard scope chỉ khiến hệ thống đo được nhiều hơn.”** Có thể kích hoạt side effects như retries, masking hoặc resource handling trên operations không phù hợp.
+**“Broadening wildcard scopes only measures more.”** It can trigger side effects like retries, masking, or resource handling on unsuitable operations.
 
-**“Class name generated proxy là API bền vững.”** Không. Tránh matching theo generated names.
+**“Generated proxy class names are stable APIs.”** Never match on generated names.
 
-**“Một test pass sau rename có nghĩa mọi đường đều có instrumentation.”** Không. Cần coverage dương/âm, failure/async/direct calls và integration artifact.
+**“One passing test after a rename means instrumentation covers everything.”** No. Verify positive/negative coverage, failures, async, direct calls, and integrated artifacts.
 
-## 23. Bài tập vận dụng kèm đáp án
+## 23. Applied exercises with answers
 
-### Câu 1 — Package refactor
+### Q1 — Package refactor
 
-Aspect đo mọi method trong `billing.impl`. Team chuyển implementation sang `billing.engine` nhưng API `BillingPort` giữ nguyên. Vì sao metrics biến mất?
+An aspect measures all methods in `billing.impl`. The team moves implementations to `billing.engine` while keeping the `BillingPort` API unchanged. Why did metrics vanish?
 
-**Đáp án:** Matcher phụ thuộc package path, không phụ thuộc semantic boundary. Chuyển selection sang stable interface/role hoặc có named selector được governance và test trên package rename.
+**Answer:** The matcher depended on package paths instead of semantic boundaries. Move selection to a stable interface/role or a governed named selector tested across package renames.
 
-### Câu 2 — Internal helper rename
+### Q2 — Internal helper rename
 
-Một pointcut match `saveInternal`, method bị inline vào `save`. Business behavior không đổi nhưng audit không chạy. Hướng cải thiện?
+A pointcut matches `saveInternal`, which gets inlined into `save`. Business behavior stays identical, yet auditing stops running. How to improve?
 
-**Đáp án:** Đặt audit ở operation boundary thật sự (ví dụ public commit/event) hoặc tạo explicit contract cho storage attempt; không dựa internal helper tồn tại mãi.
+**Answer:** Place auditing at the real operation boundary (e.g., public commit/event) or define an explicit contract for storage attempts; never rely on internal helpers lasting forever.
 
-### Câu 3 — Annotation trên interface
+### Q3 — Interface annotations
 
-`Gateway.execute` có annotation, implementation override không khai annotation. Java reflection trên implementation method có tự thấy annotation interface không?
+`Gateway.execute` is annotated, and the overriding implementation has no annotation. Does Java reflection on the implementation method automatically see the interface annotation?
 
-**Đáp án:** Không mặc định. Trong demo, handler xét interface `Method` do proxy nhận nên thấy marker. Engine khác phải có metadata lookup rõ.
+**Answer:** Not by default. In the demo, the handler inspects the interface `Method` passed to the proxy, so it sees the marker. Other engines need explicit metadata lookup rules.
 
-### Câu 4 — Overload
+### Q4 — Overloads
 
-`process(String)` được đo. Team thêm `process(Request)`; pointcut chỉ match name `process`. Rủi ro?
+`process(String)` is measured. The team adds `process(Request)`; the pointcut matches only the name `process`. What is the risk?
 
-**Đáp án:** Nó có thể match thêm một operation không thuộc policy hoặc đo hai lần khi overload này gọi overload kia. Test đúng từng signature/role.
+**Answer:** It may match an out-of-policy operation or double-count when one overload delegates to the other. Test exact signatures and roles.
 
-### Câu 5 — Bridge methods
+### Q5 — Bridge methods
 
-Một class generic override method tạo bridge method. Có thể log method twice không?
+A generic class overrides a method, producing a bridge method. Could the method be logged twice?
 
-**Đáp án:** Có thể phụ thuộc engine/matcher. Kiểm sự hiện diện của bridge/synthetic methods và join-point semantics, không giả định một method source chỉ cho một event trong mọi model.
+**Answer:** Possibly, depending on the engine/matcher. Inspect synthetic/bridge methods and join-point semantics rather than assuming one source method produces one event in every model.
 
-### Câu 6 — Direct target
+### Q6 — Direct targets
 
-Một test chỉ gọi service qua proxy thấy advice chạy. Caller khác giữ target gốc, gọi trực tiếp không có advice. Điểm sai ở đâu?
+One test calls the service through a proxy and sees advice run. Another caller holds the raw target and calls it directly without advice. Where is the flaw?
 
-**Đáp án:** Interception coverage/boundary, không phải tên package. Nếu policy bắt buộc, phải kiểm soát đường truy cập ở trusted boundary hoặc dùng cơ chế phù hợp.
+**Answer:** Interception coverage/boundary, not package naming. Mandatory policies require controlling access at trusted boundaries or using an appropriate interception mechanism.
 
-### Câu 7 — Retry marker
+### Q7 — Retry markers
 
-Một developer copy marker retry sang method ghi tiền không idempotent. Marker-based selector có làm nó an toàn không?
+A developer copies a retry marker onto a non-idempotent money-transfer method. Does marker-based selection make it safe?
 
-**Đáp án:** Không. Marker chỉ chọn join point; idempotency và allowed failure conditions là domain policy cần được review/test.
+**Answer:** No. Markers only select join points; idempotency and allowed failure conditions are domain policies requiring review and testing.
 
-### Câu 8 — Package là kiến trúc
+### Q8 — Packages as architecture
 
-Một project enforce mọi outbound adapters trong `app.outbound`, có architecture tests. Có phải pointcut package luôn xấu?
+A project enforces placing all outbound adapters in `app.outbound` via architecture tests. Are package pointcuts always bad?
 
-**Đáp án:** Không. Khi package là contract được quản trị, chọn theo package có thể hợp lý. Vẫn cần monitor moves, exclusions và tool scope.
+**Answer:** No. When packages are governed architectural contracts, package-based selection can be sensible. Still monitor moves, exclusions, and tool scope.
 
-### Câu 9 — Async success
+### Q9 — Async success
 
-`submitAsync()` trả future pending. Around advice báo success ngay sau `proceed()` return. Nó đã đo đúng task completion chưa?
+`submitAsync()` returns a pending future. Around advice reports success right after `proceed()` returns. Did it measure task completion?
 
-**Đáp án:** Chưa. Nó chỉ quan sát method return-handle; phải hook terminal outcome nếu metric là task success.
+**Answer:** Not yet. It observed only returning the handle; hook terminal outcomes when measuring task success.
 
-### Câu 10 — Shared named pointcut
+### Q10 — Shared named pointcuts
 
-Trace, audit và retry đều dùng một named pointcut `OperationBoundary`. Team mở rộng selector để thêm query method. Rủi ro?
+Trace, audit, and retry all share a named pointcut `OperationBoundary`. The team expands the selector to include a query method. What is the risk?
 
-**Đáp án:** Cả ba concerns có thể cùng được áp, kể cả retry/audit không mong muốn. Phân tách selection vocabulary hoặc policy predicates và test negative cases.
+**Answer:** All three concerns apply together, including unwanted retries or audits. Separate selection vocabularies or policy predicates and test negative cases.
 
-### Câu 11 — Refactor generic API
+### Q11 — Generic API refactors
 
-API đổi `load(String)` thành `load(Key)`, selector hardcode `String` mất match. Có phải luôn cần giữ `String` để AOP chạy?
+An API changes `load(String)` to `load(Key)`, and a `String`-hardcoded selector breaks. Must you keep `String` forever for AOP to work?
 
-**Đáp án:** Không. Pointcut nên thay theo published contract, hoặc chọn role/marker được quản trị. Không giữ API kém type-safe chỉ vì selector cũ.
+**Answer:** No. Update pointcuts alongside published contracts, or target governed roles/markers. Never preserve weakly typed APIs for the sake of brittle selectors.
 
-### Câu 12 — Security và marker
+### Q12 — Security and markers
 
-Một method cần authorization nhưng quên `@Protected`. Có thể coi “không match” là cho phép không?
+A method needing authorization forgot `@Protected`. Can “no match” mean “allowed”?
 
-**Đáp án:** Không mặc định; trusted authorization boundary phải bảo vệ invariant. Có thể fail build/lint khi published operations thiếu policy metadata và có integration tests cho bypass paths.
+**Answer:** Not safely; trusted authorization boundaries must uphold invariants. Fail build/lint checks when published operations lack policy metadata and test bypass paths.
 
-### Câu 13 — Generated class name
+### Q13 — Generated class names
 
-Aspect match tên class bắt đầu bằng một prefix do proxy generator tạo. Sau nâng JDK, tên thay. Kết luận?
+An aspect matches class names starting with a prefix emitted by a proxy generator. After a JDK upgrade, names change. Conclusion?
 
-**Đáp án:** Generated class naming không phải semantic contract. Chọn interface/API boundary hoặc tool-provided metadata ổn định.
+**Answer:** Generated class names are not semantic contracts. Match interface/API boundaries or tool-provided stable metadata.
 
-### Câu 14 — Metric logical/attempt
+### Q14 — Logical vs. attempt metrics
 
-Một operation retry ba lần, `Metrics` đặt trong retry. Count=3 có đúng không?
+An operation retries three times, with `Metrics` inside retry. Is count=3 correct?
 
-**Đáp án:** Có nếu metric là **attempts**. Sai nếu dashboard gắn nhãn **logical operations**. Thiết kế pointcut và aspect order theo đơn vị đo.
+**Answer:** Yes if the metric counts **attempts**. Wrong if dashboards label it **logical operations**. Align pointcuts and aspect ordering with the unit being measured.
 
-## 24. Checklist thiết kế và review pointcut bền vững
+## 24. Checklist for designing and reviewing resilient pointcuts
 
-1. **Mục tiêu:** Concern thực sự muốn chọn logical boundary nào?
-2. **Abstraction:** Có interface/role/annotation được công bố không?
-3. **Ownership:** Ai có quyền đổi contract selector?
-4. **Package:** Nếu dùng package matcher, package có phải architecture boundary được enforce không?
-5. **Signature:** Có hardcode method/parameter types nội bộ dễ refactor không?
-6. **Overloads:** Thêm method cùng tên có làm selector match thừa không?
-7. **Generics:** Bridge/synthetic/covariant behavior đã được xét chưa?
-8. **Join-point kind:** Call/execution/proxy method invocation loại nào được engine hỗ trợ?
-9. **Visibility:** Private/static/final methods có intercept được theo mechanism không?
-10. **Metadata:** Annotation nằm trên interface, implementation hay wrapper? Lookup rule là gì?
-11. **Retention:** Marker có tồn tại ở compile/load/runtime phase cần thiết không?
-12. **Named selector:** Có thể gom selection logic để tái sử dụng mà vẫn giữ semantic contract không?
-13. **Positive coverage:** Các operations bắt buộc được chọn chưa?
-14. **Negative coverage:** Health/internal helpers/object methods đã được loại đúng chưa?
-15. **Direct paths:** Direct target và self-invocation có bypass không?
-16. **Ordering:** Retry/cache/security/metrics/audit có thứ tự đúng không?
-17. **Errors:** Advice có bảo toàn exception/result không?
-18. **Side effects:** Selector mở rộng có nhân số lần target chạy ngoài ý định không?
-19. **Async:** Return-handle và task completion có được phân biệt không?
-20. **Security:** Policy bắt buộc có nằm ở trusted boundary không?
-21. **Concurrency:** Aspect dùng shared state có thread-safe không?
-22. **Performance:** Match count, logging overhead, cardinality và p99 có được đo không?
-23. **Build:** Compile/weaving/configuration đúng artifact/classloader/module chưa?
-24. **Refactor tests:** Rename/move/overload/impl swap có giữ intended coverage không?
-25. **Versioning:** Annotation/interface/named pointcut có deprecation/migration plan không?
-26. **Documentation:** Những exceptions và rules đặc biệt có được giải thích cho contributors không?
-27. **Rollback:** Nếu selector overmatches production, có cách thu hẹp/rollback an toàn không?
+1. **Goal:** Which logical boundary does the concern truly target?
+2. **Abstraction:** Is there a published interface, role, or annotation?
+3. **Ownership:** Who is authorized to change the selector contract?
+4. **Package:** If using package matchers, is the package an enforced architectural boundary?
+5. **Signature:** Are refactor-prone internal method or parameter types hardcoded?
+6. **Overloads:** Will adding same-named methods cause unintended matches?
+7. **Generics:** Have bridge, synthetic, and covariant behaviors been evaluated?
+8. **Join-point kind:** Which of call, execution, or proxy invocation does the engine support?
+9. **Visibility:** Can private, static, or final methods be intercepted under this mechanism?
+10. **Metadata:** Do annotations sit on interfaces, implementations, or wrappers? What is the lookup rule?
+11. **Retention:** Do markers survive into the required compile/load/runtime phase?
+12. **Named selectors:** Can selection logic be shared while keeping semantic contracts clear?
+13. **Positive coverage:** Are all required operations matched?
+14. **Negative coverage:** Are health checks, internal helpers, and `Object` methods excluded?
+15. **Direct paths:** Do direct targets or self-invocations bypass?
+16. **Ordering:** Are retry, cache, security, metrics, and audit properly ordered?
+17. **Errors:** Does advice preserve exceptions and results?
+18. **Side effects:** Could broadening the selector unintentionally multiply target executions?
+19. **Async:** Are handle-returns distinguished from task completion?
+20. **Security:** Are mandatory policies enforced at trusted boundaries?
+21. **Concurrency:** Is shared aspect state thread-safe?
+22. **Performance:** Are match counts, logging overhead, cardinality, and p99 measured?
+23. **Build:** Do compile/weaving/config settings cover the right artifacts, classloaders, and modules?
+24. **Refactor tests:** Do renames, moves, overloads, and implementation swaps preserve intended coverage?
+25. **Versioning:** Do annotations, interfaces, and named pointcuts have deprecation/migration plans?
+26. **Documentation:** Are exceptions and special rules explained for contributors?
+27. **Rollback:** If a selector overmatches in production, is there a safe way to narrow or roll back?
 
-## Kết luận
+## Conclusion
 
-Giới hạn phụ thuộc vào **tên gói và chữ ký nội bộ** là một yêu cầu về **trừu tượng hóa và tái sử dụng AOP**. Thay vì đặt concern vào nơi implementation tình cờ có method tên `doInternal`, hãy xác định một **ranh giới có ý nghĩa và được công bố**: interface role, marker annotation, named pointcut semantic, hoặc một module/package boundary có governance rõ. Khi implementation được đổi tên, chia helper, đổi package hoặc thêm implementation mới, pointcut nên chỉ cần thay nếu **hợp đồng thật sự đổi**, chứ không vỡ vì những refactor vô hại.
+Limiting dependencies on **package names and internal signatures** is a core requirement for **AOP abstraction and reuse**. Rather than anchoring concerns where implementations happen to have a method named `doInternal`, define a **meaningful, published boundary**: an interface role, marker annotation, semantic named pointcut, or governed module/package boundary. When implementations are renamed, helpers split, packages moved, or new implementations added, pointcuts should need updates only if **the contract itself changes**, never breaking on benign refactors.
 
-Không có kỹ thuật nào miễn phí coupling. Interface/annotation là một hợp đồng mới phải được sở hữu và kiểm thử; package patterns vẫn phù hợp nếu package chính là boundary được enforce; proxy-only interception vẫn có đường bypass; bytecode weaving vẫn chịu phạm vi build/classloader. Muốn aspect vừa **tái sử dụng**, vừa **đáng tin**, hãy kết hợp **semantic selectors + explicit ownership + positive/negative coverage tests + integration checks trên runtime thật**, và luôn giữ return/error, side effects, concurrency cùng security invariants theo hợp đồng đã công bố.
+No technique is coupling-free. Interfaces and annotations form new contracts requiring ownership and testing; package patterns remain valid when packages are enforced boundaries; proxy-only interception still has bypass paths; bytecode weaving remains subject to build and classloader scopes. To make aspects both **reusable** and **trustworthy**, combine **semantic selectors + explicit ownership + positive/negative coverage tests + real-runtime integration checks**, always upholding return/error, side-effect, concurrency, and security invariants per published contracts.

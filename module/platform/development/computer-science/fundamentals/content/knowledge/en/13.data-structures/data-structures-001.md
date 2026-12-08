@@ -1,56 +1,56 @@
-# Mảng và truy cập phần tử theo chỉ số
+# Arrays and Index-Based Element Access
 
-## 1. Mảng là gì và vì sao xuất hiện ở khắp nơi?
+## 1. What Is an Array and Why Does It Appear Everywhere?
 
-Giả sử một nền tảng học tập lưu điểm của 5 lần làm bài:
+Suppose a learning platform stores scores from 5 quiz attempts:
 
 ~~~text
-Vị trí (index)     0    1    2    3    4
-Điểm (value)      80   65   90   75   95
+Position (index)   0    1    2    3    4
+Score (value)     80   65   90   75   95
 ~~~
 
-Nếu muốn lấy điểm lần thứ ba, ta không cần tìm lần lượt từ đầu. Chỉ cần biết vị trí của phần tử và truy cập theo **chỉ số**: `scores[2]` có giá trị 90 trong một ngôn ngữ đánh chỉ số từ 0.
+If we want to get the third score, we do not need to search sequentially from the beginning. We only need to know the element's position and access it by **index**: `scores[2]` has the value 90 in a 0-indexed language.
 
-**Mảng (array)** là cấu trúc dữ liệu lưu một dãy phần tử theo những vị trí có thứ tự. Mỗi vị trí có một **chỉ số (index)**; chỉ số giúp xác định phần tử cần đọc hoặc cập nhật. Với mô hình mảng thông thường trên bộ nhớ truy cập ngẫu nhiên, việc đọc/ghi một phần tử theo chỉ số hợp lệ có chi phí **O(1)** theo số phần tử, bởi không cần duyệt qua những phần tử đứng trước nó.
+An **array** is a data structure that stores a sequence of elements at ordered positions. Each position has an **index**; the index identifies which element to read or update. Under the standard array model in random-access memory, reading or writing an element at a valid index has **O(1)** cost in the number of elements, because there is no need to traverse the elements preceding it.
 
-Đây là một trong những cấu trúc dữ liệu nền tảng nhất trong khoa học máy tính. Mảng xuất hiện trong:
+This is one of the most foundational data structures in computer science. Arrays appear in:
 
-- Danh sách điểm, thời lượng bài học và tiến độ học viên.
-- Mảng các số để sắp xếp, tìm kiếm, tính tổng và thống kê.
-- Bộ đệm nhận/gửi dữ liệu của hệ điều hành và mạng.
-- Bộ nhớ ảnh, âm thanh, bảng số liệu và vector trong tính toán khoa học.
-- Phần bên trong của các cấu trúc dữ liệu khác như **stack**, **heap**, **hash table** và **dynamic array**.
+- Lists of scores, lesson durations, and learner progress.
+- Arrays of numbers for sorting, searching, summing, and statistics.
+- Operating system and network send/receive data buffers.
+- Image memory, audio buffers, data tables, and vectors in scientific computing.
+- The internal representation of other data structures such as **stack**, **heap**, **hash table**, and **dynamic array**.
 
-Bài học thuộc chương **Cấu trúc dữ liệu** của module nền tảng khoa học máy tính: ta kết nối cách biểu diễn thông tin, thuật toán, phân tích độ phức tạp và việc chương trình thật truy cập RAM, CPU cache cũng như dữ liệu trong ứng dụng.
+This lesson belongs to the **Data Structures** chapter of the computer science fundamentals module: we connect information representation, algorithms, and complexity analysis with how real programs access RAM, CPU cache, and application data.
 
-**Sau bài này, người học có thể** xác định chỉ số hợp lệ, giải thích công thức địa chỉ, phân tích độ phức tạp đọc/ghi/chèn/xóa, phân biệt mảng cố định và động, xử lý mảng 2 chiều, tìm lỗi vượt chỉ số và chọn cách duyệt dữ liệu phù hợp.
+**After this lesson, learners can** determine valid indices, explain the address formula, analyze the complexity of reading/writing/inserting/deleting, distinguish fixed and dynamic arrays, handle 2D arrays, find out-of-bounds bugs, and choose appropriate data traversal methods.
 
-### 1.1. “Mảng” có nhiều biểu diễn trong ngôn ngữ lập trình
+### 1.1. "Array" Has Multiple Representations Across Programming Languages
 
-Cần phân biệt **mô hình trừu tượng** với **cách cài đặt**:
+It is necessary to distinguish the **abstract model** from the **implementation**:
 
-- Trong C, mảng kiểu `int a[5]` có 5 phần tử `int` được lưu liên tiếp trong bộ nhớ theo biểu diễn của C.
-- Trong Python, `list` là một **dãy động có thể thay đổi**, thường được cài bằng một mảng liên tiếp các **tham chiếu đến đối tượng**, không nhất thiết lưu trực tiếp các đối tượng số nguyên ở các ô liên tiếp.
-- Trong Java, mảng kiểu `int[]` có độ dài cố định, các phần tử được truy cập theo chỉ số và JVM kiểm tra giới hạn.
-- Một mảng số chuyên dụng, ví dụ dạng *typed array*, lưu phần tử với kiểu và kích thước cụ thể, gần với mô hình bộ nhớ liên tiếp.
+- In C, an array of type `int a[5]` has 5 `int` elements stored contiguously in memory according to C's representation.
+- In Python, `list` is a **mutable dynamic sequence**, typically implemented as a contiguous array of **references to objects**, not necessarily storing integer objects directly in consecutive slots.
+- In Java, an array of type `int[]` has a fixed length, elements are accessed by index, and the JVM performs bounds checking.
+- A specialized numeric array, such as a *typed array*, stores elements with a specific type and size, close to the contiguous memory model.
 
-Vì thế câu “mọi mảng đều chứa trực tiếp các giá trị có cùng kích thước nằm liền nhau” chỉ đúng với **một số cách biểu diễn**, không phải mọi cấu trúc có cú pháp `a[i]`.
+Therefore, the statement "every array directly contains same-sized values lying next to each other" is only true for **certain representations**, not for every structure that supports the `a[i]` syntax.
 
-## 2. Chỉ số: vị trí của phần tử, không phải giá trị của nó
+## 2. Index: The Position of an Element, Not Its Value
 
-Với mảng gồm `n` phần tử đánh số từ 0:
+For a 0-indexed array of `n` elements:
 
 \[
 a=[a_0,a_1,\ldots,a_{n-1}].
 \]
 
-**Miền chỉ số hợp lệ** là:
+The **valid index domain** is:
 
 \[
 0\le i<n.
 \]
 
-Trong ví dụ:
+In the example:
 
 ~~~text
 a = [12, 7, 20, 7]
@@ -58,92 +58,92 @@ a = [12, 7, 20, 7]
 i =  0   1   2  3
 ~~~
 
-- `a[0]` là **12**, phần tử đầu tiên.
-- `a[1]` là **7**, phần tử thứ hai.
-- `a[3]` là **7**, phần tử cuối cùng.
-- `a[4]` **không tồn tại** khi `n=4`.
-- Giá trị 7 xuất hiện ở **hai chỉ số** khác nhau: 1 và 3.
+- `a[0]` is **12**, the first element.
+- `a[1]` is **7**, the second element.
+- `a[3]` is **7**, the last element.
+- `a[4]` **does not exist** when `n=4`.
+- The value 7 appears at **two different indices**: 1 and 3.
 
-**Chỉ số** là vị trí trong dãy, còn **giá trị** là dữ liệu được lưu tại vị trí đó. Hai khái niệm không được đánh đồng.
+An **index** is the position in the sequence, whereas a **value** is the data stored at that position. The two concepts must not be conflated.
 
-### 2.1. Vì sao nhiều ngôn ngữ dùng chỉ số 0?
+### 2.1. Why Do Many Languages Use 0-Based Indexing?
 
-Trong mô hình lưu liên tiếp, phần tử đầu có độ lệch (*offset*) bằng 0 so với địa chỉ đầu mảng. Phần tử thứ `i` cách đầu mảng đúng `i` phần tử, nên chỉ số bắt đầu từ 0 phù hợp trực tiếp với cách tính độ lệch.
+In the contiguous storage model, the first element has an *offset* of 0 from the starting address of the array. The `i`-th element is exactly `i` elements away from the start of the array, so starting indices at 0 aligns directly with offset calculation.
 
-Có ngôn ngữ và API cho phép chỉ số bắt đầu từ 1 hoặc từ một cận khác. Do đó **chỉ số 0 là quy ước rất phổ biến chứ không phải quy luật bắt buộc của mọi ngôn ngữ**.
+Some languages and APIs allow indexing to start at 1 or another bound. Therefore, **0-based indexing is a very common convention rather than a mandatory rule of every language**.
 
-### 2.2. Độ dài và chỉ số cuối cùng
+### 2.2. Length and the Last Index
 
-Với `n>0`, chỉ số cuối cùng là `n−1`. Với mảng rỗng `n=0`, **không có chỉ số hợp lệ nào**.
+For `n>0`, the last index is `n−1`. For an empty array `n=0`, **there are no valid indices**.
 
-| Độ dài n | Các chỉ số hợp lệ | Chỉ số cuối |
+| Length n | Valid indices | Last index |
 | ---: | --- | --- |
-| 0 | Không có | Không tồn tại |
+| 0 | None | Does not exist |
 | 1 | 0 | 0 |
 | 3 | 0, 1, 2 | 2 |
 | 5 | 0, 1, 2, 3, 4 | 4 |
 
-Lỗi *off-by-one* phổ biến là dùng `i≤n` trong vòng lặp cần truy cập `a[i]`, khiến lần cuối cố đọc `a[n]`, nằm ngoài mảng.
+A common *off-by-one* bug is using `i≤n` in a loop that accesses `a[i]`, causing the final iteration to attempt to read `a[n]`, which is out of bounds.
 
-## 3. Vì sao truy cập theo chỉ số có thể là O(1)?
+## 3. Why Can Index-Based Access Be O(1)?
 
-Hãy xét một mảng **đồng nhất** có các phần tử cùng độ rộng `w` byte, lưu liên tiếp, bắt đầu tại địa chỉ bộ nhớ `B`.
+Consider a **homogeneous** array whose elements each have width `w` bytes, stored contiguously, starting at memory address `B`.
 
-Địa chỉ phần tử thứ `i` được tính:
+The address of the `i`-th element is calculated as:
 
 \[
 \operatorname{addr}(a[i])=B+i\cdot w.
 \]
 
-Ví dụ minh họa, giả sử `B=1000`, mỗi phần tử rộng 4 byte:
+For illustration, suppose `B=1000` and each element is 4 bytes wide:
 
-| Chỉ số i | Địa chỉ giả định | Giá trị |
+| Index i | Hypothetical address | Value |
 | ---: | ---: | ---: |
 | 0 | 1000 | 12 |
 | 1 | 1004 | 7 |
 | 2 | 1008 | 20 |
 | 3 | 1012 | 7 |
 
-Để truy cập phần tử thứ 3 theo cách đếm thông thường, tức `i=2`, ta tính `1000+2×4=1008`. Không cần lần lượt đọc các ô 1000, 1004 trước khi tìm đến 1008.
+To access the 3rd element in ordinary counting, i.e., `i=2`, we compute `1000+2×4=1008`. There is no need to read cells 1000 and 1004 sequentially before reaching 1008.
 
-### 3.1. “O(1)” chính xác đang nói gì?
+### 3.1. What Exactly Is "O(1)" Saying?
 
-Trong mô hình RAM cơ bản, việc:
+In the basic RAM model, the operations of:
 
-1. Tính `B+i×w`.
-2. Đọc hoặc ghi một ô nhớ chứa một phần tử có kích thước cố định.
+1. Computing `B+i×w`.
+2. Reading or writing a memory cell containing a fixed-size element.
 
-được xem là số lượng thao tác hằng số, **không tăng theo n**. Vì vậy:
+are considered a constant number of operations that **do not grow with n**. Thus:
 
 \[
 T_{\text{access}}(n)=O(1).
 \]
 
-Cần giữ đúng phạm vi kết luận:
+Keep the conclusion within its proper scope:
 
-- Đây là **chi phí truy cập một vị trí hợp lệ**, không phải chi phí **tìm vị trí của một giá trị**.
-- CPU thực có cache, bộ nhớ ảo, page fault và các khác biệt độ trễ, nên O(1) không có nghĩa **mọi lần đọc mất đúng số nanosecond như nhau**.
-- Nếu phần tử là một đối tượng lớn hoặc một tham chiếu tới dữ liệu phức tạp, **đọc/ghi sâu vào đối tượng** có thể có chi phí khác.
-- Một phép gán phần tử có thể kích hoạt thêm thao tác runtime trong ngôn ngữ quản lý bộ nhớ; phân tích O(1) thông thường nói về thao tác truy cập vị trí trong mô hình dãy.
+- This is the **cost of accessing a valid position**, not the cost of **finding the position of a value**.
+- Real CPUs have caches, virtual memory, page faults, and latency differences, so O(1) does not mean **every read takes the exact same number of nanoseconds**.
+- If an element is a large object or a reference to complex data, **deeply reading/writing into the object** can have different costs.
+- An element assignment may trigger additional runtime operations in memory-managed languages; standard O(1) analysis refers to position access in the sequence model.
 
-### 3.2. Phân biệt truy cập và tìm kiếm
+### 3.2. Distinguishing Access from Search
 
-Cho:
+Given:
 
 ~~~text
 a = [12, 7, 20, 7]
 ~~~
 
-- **Truy cập chỉ số 2:** biết sẵn vị trí, đọc ngay `a[2]` → 20, **O(1)**.
-- **Tìm giá trị 20:** phải xác định giá trị ấy ở đâu; trên mảng chưa sắp xếp, duyệt tuyến tính có trường hợp xấu nhất **O(n)**.
-- **Tìm giá trị 7:** có thể tìm thấy đầu tiên ở chỉ số 1, nhưng để biết **mọi** vị trí xuất hiện có thể vẫn cần duyệt toàn bộ.
-- **Tìm kiếm nhị phân:** nếu mảng **đã sắp xếp** và thỏa điều kiện so sánh, có thể xác định vị trí trong **O(log n)** phép so sánh.
+- **Access index 2:** position is already known, read `a[2]` directly → 20, **O(1)**.
+- **Search for value 20:** must determine where that value is; on an unsorted array, linear traversal has worst-case **O(n)**.
+- **Search for value 7:** may first be found at index 1, but finding **all** occurrences may still require scanning the entire array.
+- **Binary search:** if the array is **sorted** and satisfies comparison conditions, the position can be determined in **O(log n)** comparisons.
 
-Cấu trúc mảng giúp truy cập ngẫu nhiên; nó **không tự động biến mọi dạng tìm kiếm thành O(1)**.
+The array structure enables random access; it **does not automatically turn every kind of search into O(1)**.
 
-## 4. Thao tác đọc và ghi: giá trị, vị trí và tính biến đổi được
+## 4. Read and Write Operations: Value, Position, and Mutability
 
-Với một mảng có thể thay đổi, ta có hai thao tác cơ bản:
+For a mutable array, we have two basic operations:
 
 \[
 \operatorname{get}(a,i)\longrightarrow a[i],
@@ -153,11 +153,11 @@ Với một mảng có thể thay đổi, ta có hai thao tác cơ bản:
 \operatorname{set}(a,i,v):\ a[i]\leftarrow v.
 \]
 
-Giả sử mảng `a=[8,6,9]`. Lệnh gán `a[1]=10` biến mảng thành `[8,10,9]`. **Số phần tử không đổi**, chỉ giá trị tại vị trí 1 thay đổi.
+Suppose array `a=[8,6,9]`. The assignment `a[1]=10` transforms the array into `[8,10,9]`. **The number of elements does not change**; only the value at position 1 changes.
 
-Ngược lại, **chèn một phần tử mới** vào vị trí 1 làm độ dài tăng; các phần tử phía sau thường phải dịch vị trí. Hai thao tác này có **chi phí khác nhau**.
+In contrast, **inserting a new element** at position 1 increases the length; subsequent elements typically must shift positions. These two operations have **different costs**.
 
-### 4.1. Ví dụ bằng Python
+### 4.1. Python Example
 
 ~~~python
 scores = [80, 65, 90, 75, 95]
@@ -170,42 +170,42 @@ scores[1] = 70
 print(scores)       # [80, 70, 90, 75, 95]
 ~~~
 
-Nếu truy cập ngoài giới hạn dương:
+If accessing beyond the positive bound:
 
 ~~~python
 scores = [80, 65, 90]
 # print(scores[3])  # IndexError
 ~~~
 
-Python còn hỗ trợ **chỉ số âm**:
+Python also supports **negative indexing**:
 
 ~~~python
 scores = [80, 65, 90]
-print(scores[-1])  # 90, phần tử cuối
+print(scores[-1])  # 90, last element
 print(scores[-2])  # 65
 ~~~
 
-Đây là **ngữ nghĩa riêng của dãy trong Python**: chỉ số `−1` nói đến phần tử cuối. Không được đem quy tắc này áp dụng cho mảng C; chỉ số âm khi dùng phép truy cập mảng thô có thể dẫn tới hành vi không xác định.
+This is **Python-specific sequence semantics**: index `−1` refers to the last element. Do not apply this rule to C arrays; negative indices in raw array access can lead to undefined behavior.
 
-### 4.2. Kiểm tra chỉ số hợp lệ trước khi truy cập
+### 4.2. Validating Indices Before Access
 
-Một API Python có thể cố ý chỉ chấp nhận **chỉ số không âm**, ngay cả khi `list` mặc định cho phép chỉ số âm:
+A Python API may intentionally accept only **non-negative indices**, even though `list` allows negative indices by default:
 
 ~~~python
 def lay_theo_vi_tri(a: list[int], i: int) -> int:
     if not isinstance(i, int) or isinstance(i, bool):
-        raise TypeError("Chi so phai la so nguyen")
+        raise TypeError("Index must be an integer")
     if not (0 <= i < len(a)):
-        raise IndexError("Chi so nam ngoai [0, len(a))")
+        raise IndexError("Index outside [0, len(a))")
     return a[i]
 
 
 print(lay_theo_vi_tri([5, 8, 13], 1))  # 8
 ~~~
 
-Điều quan trọng là **hợp đồng của hàm**: nếu yêu cầu chỉ số theo thứ tự từ đầu, có thể loại chỉ số âm; nếu muốn giống Python, có thể hỗ trợ chúng nhưng phải đặc tả rõ.
+What matters is the **function's contract**: if indexing from the front is required, negative indices can be rejected; if Python-like behavior is desired, they can be supported, provided they are clearly specified.
 
-### 4.3. Mảng trong C và kích thước phần tử
+### 4.3. Arrays in C and Element Size
 
 ~~~c
 #include <stdio.h>
@@ -226,11 +226,11 @@ int main(void) {
 }
 ~~~
 
-Trong ngữ cảnh này, `sizeof(a)/sizeof(a[0])` cho số phần tử vì `a` là **mảng thực sự tại phạm vi khai báo**, không phải tham số con trỏ của hàm.
+In this context, `sizeof(a)/sizeof(a[0])` gives the number of elements because `a` is an **actual array in the declaration scope**, not a pointer parameter of a function.
 
-Trong C, biểu thức `a[i]` tương đương về ý nghĩa truy cập với `*(a+i)` khi chỉ số hợp lệ; nhưng **truy cập ngoài giới hạn** là **hành vi không xác định (undefined behavior)**. Máy có thể không báo lỗi, có thể đọc dữ liệu sai hoặc gặp sự cố; **không được dựa vào việc chương trình “vẫn chạy” để coi là đúng**.
+In C, the expression `a[i]` is equivalent in access semantics to `*(a+i)` when the index is valid; however, **out-of-bounds access** is **undefined behavior**. The machine might not report an error, might read wrong data, or might crash; **never rely on a program "still running" to consider it correct**.
 
-### 4.4. Độ dài không tự đi cùng con trỏ trong C
+### 4.4. Length Does Not Automatically Travel with a Pointer in C
 
 ~~~c
 int sum_array(const int *a, size_t n) {
@@ -242,19 +242,19 @@ int sum_array(const int *a, size_t n) {
 }
 ~~~
 
-Hàm cần nhận `n` riêng vì tham số `const int *a` không chứa số phần tử. Trong ví dụ này còn phải bảo đảm:
+The function must receive `n` separately because the parameter `const int *a` does not carry the element count. In this example, one must also ensure:
 
-- `a` trỏ tới vùng chứa ít nhất `n` phần tử `int` hợp lệ.
-- Tổng không vượt miền `int` nếu muốn tránh tràn số nguyên có dấu.
-- Không có truy cập cạnh tranh bất hợp lệ làm dữ liệu thay đổi trong lúc duyệt.
+- `a` points to a region containing at least `n` valid `int` elements.
+- The sum does not exceed the `int` range if signed integer overflow is to be avoided.
+- No invalid concurrent access mutates the data during traversal.
 
-Mảng không tự động bảo đảm những điều kiện ấy chỉ vì cú pháp `a[i]` ngắn gọn.
+An array does not automatically guarantee those conditions just because the `a[i]` syntax is concise.
 
-## 5. Duyệt mảng: cách đi từ một phần tử tới toàn bộ dãy
+## 5. Array Traversal: Going from One Element to the Whole Sequence
 
-Mặc dù lấy `a[i]` là O(1), **xử lý mọi phần tử** thường cần O(n) thao tác.
+Even though fetching `a[i]` is O(1), **processing every element** typically requires O(n) operations.
 
-### 5.1. Vòng lặp từ 0 tới n−1
+### 5.1. Looping from 0 to n−1
 
 ~~~python
 a = [12, 7, 20, 7]
@@ -264,13 +264,13 @@ for i in range(n):
     print(i, a[i])
 ~~~
 
-`range(n)` sinh các chỉ số `0,1,\ldots,n−1`, đúng với miền hợp lệ. Mỗi vòng thực hiện một thao tác đọc theo chỉ số nên tổng thời gian:
+`range(n)` generates indices `0,1,\ldots,n−1`, matching the valid domain. Each iteration performs one indexed read, so total time is:
 
 \[
 T(n)=c\cdot n+O(1)=O(n).
 \]
 
-Một biến thể tự viết:
+A manual variant:
 
 ~~~python
 i = 0
@@ -279,27 +279,27 @@ while i < len(a):
     i += 1
 ~~~
 
-Điều kiện **`i<len(a)`** là thiết yếu. Nếu viết `i<=len(a)`, vòng cuối cố đọc `a[n]` và gây `IndexError`.
+The condition **`i<len(a)`** is essential. Writing `i<=len(a)` causes the last iteration to try reading `a[n]` and raises `IndexError`.
 
-### 5.2. Duyệt trực tiếp giá trị và duyệt kèm chỉ số
+### 5.2. Iterating Directly Over Values vs. Iterating with Indices
 
-Nếu không cần vị trí, vòng lặp trực tiếp thường rõ hơn:
+If the position is not needed, direct iteration is usually clearer:
 
 ~~~python
 for value in a:
     print(value)
 ~~~
 
-Nếu cần cả vị trí và giá trị:
+If both position and value are needed:
 
 ~~~python
 for i, value in enumerate(a):
-    print(f"Vi tri {i}: {value}")
+    print(f"Position {i}: {value}")
 ~~~
 
-Không phải lúc nào cũng cần viết `range(len(a))`. Hãy chọn cách duyệt phản ánh đúng **đặc tả**: cần giá trị, cần chỉ số, hay cần cập nhật mảng tại chỗ.
+It is not always necessary to write `range(len(a))`. Choose a traversal style that accurately reflects the **specification**: whether you need values, indices, or in-place array updates.
 
-### 5.3. Bất biến khi tính tổng
+### 5.3. Loop Invariant When Summing
 
 ~~~python
 def sum_ints(a: list[int]) -> int:
@@ -311,7 +311,7 @@ def sum_ints(a: list[int]) -> int:
     return total
 ~~~
 
-Với mảng hữu hạn không bị sửa trong lúc chạy, bất biến ở đầu mỗi vòng:
+For a finite array not modified during execution, the invariant at the start of each iteration is:
 
 \[
 0\le i\le n
@@ -319,189 +319,189 @@ Với mảng hữu hạn không bị sửa trong lúc chạy, bất biến ở �
 total=\sum_{j=0}^{i-1}a[j].
 \]
 
-- Ban đầu `i=0`, tổng rỗng bằng 0.
-- Mỗi vòng thêm `a[i]` rồi tăng `i` nên bất biến tiếp tục đúng.
-- Khi vòng dừng, `i=n`, suy ra `total=\sum_{j=0}^{n-1}a[j]`.
-- Đại lượng `n-i` là số nguyên không âm, giảm mỗi bước nên vòng lặp kết thúc.
+- Initially `i=0`, the empty sum equals 0.
+- Each iteration adds `a[i]` and then increments `i`, so the invariant continues to hold.
+- When the loop terminates, `i=n`, implying `total=\sum_{j=0}^{n-1}a[j]`.
+- The quantity `n-i` is a non-negative integer that decreases at each step, so the loop terminates.
 
-Đây là cầu nối giữa **truy cập mảng**, **tư duy bất biến** và **chứng minh đúng đắn của chương trình**.
+This is the bridge between **array access**, **invariant thinking**, and **proving program correctness**.
 
-### 5.4. Truy cập nhiều lần không đồng nghĩa cùng một độ phức tạp
+### 5.4. Multiple Accesses Do Not Imply the Same Complexity
 
 ~~~python
 a = [1, 2, 3, 4]
 for i in range(len(a)):
-    print(a[i])       # O(n) lần đọc tổng cộng
+    print(a[i])       # O(n) reads in total
 ~~~
 
-Còn:
+Whereas:
 
 ~~~python
 a = [1, 2, 3, 4]
 for i in range(len(a)):
     for j in range(len(a)):
-        print(a[i], a[j])  # O(n^2) cặp chỉ số
+        print(a[i], a[j])  # O(n^2) index pairs
 ~~~
 
-Mỗi lần `a[i]` hay `a[j]` là O(1), nhưng **số lần** truy cập có thể là `n` hoặc `n^2`. Phân tích độ phức tạp phải đếm toàn bộ các thao tác thực hiện, không chỉ chi phí của từng dòng.
+Each `a[i]` or `a[j]` access is O(1), but the **number** of accesses can be `n` or `n^2`. Complexity analysis must count all operations executed, not just the cost of an individual line.
 
-## 6. Mảng liên tiếp và tính cục bộ của bộ nhớ
+## 6. Contiguous Arrays and Memory Locality
 
-Một lợi thế lớn của mảng phần tử cố định lưu liên tiếp là **tính cục bộ theo không gian (spatial locality)**.
+A major advantage of a contiguous fixed-element array is **spatial locality**.
 
-CPU thường tải dữ liệu theo **cache line**, không lấy từng byte độc lập. Khi truy cập các phần tử liên tiếp, nhiều phần tử nằm gần nhau có thể được tải sẵn hoặc dùng chung dữ liệu đã có trong cache.
+CPUs typically load data by **cache line**, rather than fetching individual bytes independently. When accessing consecutive elements, multiple adjacent elements may be preloaded or share data already present in the cache.
 
-### 6.1. Vì sao duyệt tuần tự thường nhanh?
+### 6.1. Why Is Sequential Traversal Usually Fast?
 
-Giả sử mỗi phần tử 4 byte và một cache line chứa 64 byte. Theo mô hình lý tưởng, một dòng cache có thể chứa khoảng:
+Suppose each element is 4 bytes and a cache line holds 64 bytes. In an ideal model, one cache line can hold about:
 
 \[
 64/4=16
 \]
 
-phần tử liên tiếp, nếu chúng được căn chỉnh phù hợp. Duyệt `a[0],a[1],\ldots` có thể tận dụng dữ liệu đã được đưa vào cache và cơ chế **prefetch**.
+consecutive elements, if properly aligned. Traversing `a[0],a[1],\ldots` can leverage data already brought into cache as well as hardware **prefetch**.
 
-Ngược lại, duyệt theo các chỉ số rải rác trên một mảng rất lớn có thể gây nhiều lần cache miss hơn.
+Conversely, traversing scattered indices across a very large array can cause significantly more cache misses.
 
-Đây là lý do mảng và vector thường phù hợp với xử lý số lượng lớn dữ liệu, ngay cả khi một cấu trúc khác cũng có độ phức tạp lý thuyết tuyến tính.
+This is why arrays and vectors are often well-suited for processing large volumes of data, even when another structure also has linear theoretical complexity.
 
-### 6.2. Những giới hạn của nhận xét về cache
+### 6.2. Caveats to Cache Observations
 
-- Cache line có kích thước tùy kiến trúc.
-- Python `list` thường liên tiếp các **tham chiếu**, nhưng đối tượng mà tham chiếu trỏ tới có thể nằm ở nhiều vị trí bộ nhớ khác nhau.
-- Cấu trúc của đối tượng, branch prediction, bộ cấp phát, bộ nhớ ảo và nhiều yếu tố khác có thể ảnh hưởng hiệu năng.
-- Nếu thao tác với mỗi phần tử là một phép tính rất tốn kém, lợi ích của truy cập liên tiếp có thể không chi phối tổng thời gian.
+- Cache line size depends on the architecture.
+- A Python `list` typically has contiguous **references**, but the objects those references point to may reside at dispersed memory locations.
+- Object layout, branch prediction, allocators, virtual memory, and many other factors can affect performance.
+- If the per-element operation is a very expensive computation, the benefit of contiguous access may not dominate total runtime.
 
-**Big-O** và **hiệu năng bộ nhớ thực** là hai góc nhìn bổ sung: cần cả hai khi thiết kế ứng dụng hiệu quả.
+**Big-O** and **actual memory performance** are two complementary perspectives: both are needed when designing efficient applications.
 
-## 7. Mảng cố định và mảng động: độ dài khác dung lượng
+## 7. Fixed Arrays vs. Dynamic Arrays: Length Differs from Capacity
 
-### 7.1. Mảng độ dài cố định
+### 7.1. Fixed-Length Arrays
 
-Một **mảng cố định** thường có số phần tử được xác định khi tạo và không tự tăng thêm vị trí. Ví dụ, `int a[4]` trong C có đúng bốn phần tử trong phạm vi tồn tại của đối tượng. Nếu muốn lưu thêm, chương trình cần một vùng chứa lớn hơn hoặc cấu trúc khác.
+A **fixed array** typically has its element count determined at creation and does not automatically add slots. For example, `int a[4]` in C has exactly four elements for the lifetime of the object. To store more, the program needs a larger buffer or a different structure.
 
-### 7.2. Mảng động (dynamic array)
+### 7.2. Dynamic Arrays
 
-**Mảng động** có thể hỗ trợ thêm/xóa phần tử trong quá trình chạy. Hai đại lượng cần phân biệt:
+A **dynamic array** supports adding/removing elements at runtime. Two quantities must be distinguished:
 
-- **length / size:** số phần tử đang có ý nghĩa trong dãy.
-- **capacity:** số vị trí phần tử mà vùng lưu trữ đã cấp phát có thể chứa **trước khi phải cấp phát lại**.
+- **length / size:** the number of meaningful elements currently in the sequence.
+- **capacity:** the number of element slots the allocated storage can hold **before needing reallocation**.
 
-Ví dụ minh họa:
+Illustration:
 
 ~~~text
 length = 3
 capacity = 6
 
-Đã dùng:      [A][B][C]
-Chưa dùng:              [_][_][_]
+Used:         [A][B][C]
+Unused:                 [_][_][_]
                0  1  2  3  4  5
 ~~~
 
-Vùng chưa dùng không phải là phần tử hợp lệ để truy cập như phần tử của dãy: `a[4]` vẫn **ngoài phạm vi length** dù capacity còn chỗ.
+The unused region does not contain valid elements accessible as sequence items: `a[4]` is still **out of length bounds** even though capacity has room.
 
-Python `list`, C++ `std::vector` và nhiều dạng danh sách động dùng chiến lược cấp thêm dung lượng để giảm số lần cấp phát khi `append`. Chiến lược tăng dung lượng cụ thể là **chi tiết cài đặt/runtime**, không được mặc định mọi ngôn ngữ luôn nhân đôi chính xác.
+Python `list`, C++ `std::vector`, and many dynamic list implementations use an over-allocation strategy to reduce the number of allocations during `append`. The exact capacity growth strategy is an **implementation/runtime detail**; do not assume every language always doubles capacity exactly.
 
-### 7.3. Khi dung lượng đã đầy
+### 7.3. When Capacity Is Full
 
-Giả sử vùng hiện tại có capacity 4 và đang chứa 4 phần tử. Khi thêm phần tử thứ 5, cài đặt mảng động có thể:
+Suppose the current buffer has capacity 4 and holds 4 elements. When adding a 5th element, a dynamic array implementation can:
 
-1. Cấp phát một vùng mới đủ lớn hơn.
-2. Chép hoặc di chuyển các phần tử/tham chiếu cũ sang vùng mới.
-3. Thêm phần tử mới.
-4. Giải phóng vùng cũ khi phù hợp.
+1. Allocate a sufficiently larger new buffer.
+2. Copy or move the old elements/references to the new buffer.
+3. Add the new element.
+4. Free the old buffer when appropriate.
 
-Vì vậy **một lần append riêng lẻ** có thể tốn `O(n)` khi phải sao chép `n` phần tử. Tuy nhiên nhiều lần append liên tục có thể có **chi phí khấu hao O(1) mỗi lần**, nếu chiến lược tăng dung lượng tuân các giả định phù hợp.
+Therefore, a **single append** can cost `O(n)` when `n` elements must be copied. However, many consecutive appends can achieve **O(1) amortized cost per append**, if the growth strategy satisfies appropriate assumptions.
 
-### 7.4. Chi phí khấu hao (amortized) với tăng dung lượng hình học
+### 7.4. Amortized Cost with Geometric Growth
 
-Xét mô hình đơn giản: capacity ban đầu 1, và mỗi khi đầy thì **nhân đôi capacity**.
+Consider a simple model: initial capacity 1, and **double capacity** whenever full.
 
-Trong quá trình thêm `n` phần tử, các lần tăng dung lượng có thể sao chép:
+While adding `n` elements, the capacity expansions may copy:
 
 \[
 1+2+4+\cdots+2^k<2n
 \]
 
-phần tử cũ, nếu `2^k` là dung lượng cũ lớn nhất trước thời điểm có `n` phần tử.
+old elements, where `2^k` is the largest old capacity prior to reaching `n` elements.
 
-Ngoài các thao tác sao chép, có `n` thao tác ghi phần tử mới. Tổng công việc trong mô hình:
+In addition to copying operations, there are `n` writes for the new elements. Total work in the model:
 
 \[
 O(n)+O(n)=O(n).
 \]
 
-Vì vậy `n` lần append có **tổng O(n)**, tương ứng **O(1) khấu hao trên mỗi append**.
+Thus `n` appends have **O(n) total cost**, corresponding to **O(1) amortized per append**.
 
-**“Khấu hao O(1)” không có nghĩa mỗi append đều O(1) trường hợp xấu nhất.** Một append kích hoạt mở rộng vẫn có thể phải di chuyển nhiều dữ liệu. Khấu hao là bảo đảm về **tổng chi phí trên một chuỗi thao tác**, không phải phân phối xác suất của thời gian chạy từng thao tác.
+**"O(1) amortized" does not mean every append is O(1) worst-case.** An append that triggers resizing can still move a lot of data. Amortization is a guarantee over the **total cost across a sequence of operations**, not a probability distribution of individual operation runtimes.
 
-### 7.5. Mảng động không miễn phí
+### 7.5. Dynamic Arrays Are Not Free
 
-Mảng động có thể dùng dung lượng dự phòng chưa sử dụng, làm tăng mức chiếm RAM. Khi vùng lưu trữ phải cấp phát lại, địa chỉ các ô có thể thay đổi; con trỏ/iterator/tham chiếu tới vị trí lưu trữ cần tuân thủ quy tắc hiệu lực của ngôn ngữ và container.
+Dynamic arrays may hold unused spare capacity, increasing RAM consumption. When storage is reallocated, slot addresses can change; pointers/iterators/references to storage positions must obey the validity rules of the language and container.
 
-Ví dụ, trong C++ `std::vector`, việc cấp phát lại có thể làm **mất hiệu lực iterator và tham chiếu** đến phần tử trước đó. Trong Python, `list` chứa tham chiếu đến các đối tượng, nên một tham chiếu Python tới **chính đối tượng** không có cùng ý nghĩa với một con trỏ C++ tới ô bên trong vector.
+For example, in C++ `std::vector`, reallocation can **invalidate iterators and references** to prior elements. In Python, a `list` holds references to objects, so a Python reference to the **object itself** does not have the same semantics as a C++ pointer to an internal slot of a vector.
 
-## 8. Đọc, tìm, chèn, xóa: bảng độ phức tạp thao tác
+## 8. Read, Search, Insert, Delete: Operation Complexity Table
 
-Đối với mảng phần tử có kích thước cố định, lưu liên tiếp, hoặc mảng động có khả năng truy cập ngẫu nhiên, những chi phí thường gặp là:
+For a fixed-size-element contiguous array, or a dynamic array with random access, typical costs are:
 
-| Thao tác | Chi phí điển hình | Lý do |
+| Operation | Typical cost | Reason |
 | --- | --- | --- |
-| Đọc phần tử `a[i]` khi `i` hợp lệ | **O(1)** | Tính độ lệch hoặc lấy ô tham chiếu trực tiếp |
-| Gán `a[i]=x` | **O(1)** ở mức vị trí | Không cần dịch các phần tử khác |
-| Lấy độ dài đã được lưu | **O(1)** | Container thường duy trì trường `length` |
-| Duyệt toàn bộ `n` phần tử | **O(n)** | Phải xem từng phần tử |
-| Tìm giá trị trong mảng chưa sắp xếp | **O(n)** trường hợp xấu | Có thể phải xem hết |
-| Tìm kiếm nhị phân trong mảng đã sắp xếp | **O(log n)** | Mỗi bước loại khoảng một nửa |
-| Thêm cuối mảng động còn capacity | **O(1)** ở mức lưu trữ | Ghi thêm vào vị trí cuối |
-| Thêm cuối mảng động cần cấp phát lại | **O(n)** cho lần đó | Di chuyển/sao chép vùng chứa |
-| Thêm cuối mảng động tăng dung lượng hình học | **O(1) khấu hao** | Tổng chi phí mở rộng trải trên nhiều lần thêm |
-| Chèn ở đầu hoặc giữa mảng có thứ tự | **O(n)** trường hợp xấu | Dịch các phần tử về sau |
-| Xóa ở đầu hoặc giữa và giữ thứ tự | **O(n)** trường hợp xấu | Dồn các phần tử còn lại |
-| Xóa phần tử cuối mảng động | **O(1)** theo thao tác thông thường | Thường giảm độ dài; chính sách giảm capacity tùy container |
-| Sao chép `n` phần tử sang mảng mới | **O(n)** | Cần ghi lại từng phần tử/tham chiếu |
+| Read `a[i]` when `i` is valid | **O(1)** | Direct offset computation or reference slot lookup |
+| Assign `a[i]=x` | **O(1)** at position level | No need to shift other elements |
+| Get stored length | **O(1)** | Container typically maintains a `length` field |
+| Traverse all `n` elements | **O(n)** | Must inspect each element |
+| Search for value in unsorted array | **O(n)** worst-case | May have to inspect all elements |
+| Binary search in sorted array | **O(log n)** | Each step eliminates roughly half |
+| Append to dynamic array with spare capacity | **O(1)** at storage level | Write into the trailing slot |
+| Append to dynamic array needing reallocation | **O(n)** for that call | Move/copy storage buffer |
+| Append to dynamic array with geometric growth | **O(1) amortized** | Expansion cost spread across many appends |
+| Insert at front or middle of ordered array | **O(n)** worst-case | Shift subsequent elements right |
+| Delete at front or middle preserving order | **O(n)** worst-case | Shift remaining elements left |
+| Delete last element of dynamic array | **O(1)** as standard operation | Usually decrements length; shrink policy varies by container |
+| Copy `n` elements to a new array | **O(n)** | Must write each element/reference |
 
-Bảng áp dụng trong mô hình thông thường và các giả định về lưu trữ, dữ liệu và phép toán cơ bản. Có cấu trúc cung cấp thao tác khác, ví dụ **bộ đệm vòng (circular buffer)** hỗ trợ thao tác đầu/cuối hiệu quả hơn hoặc **mảng không giữ thứ tự** cho phép xóa bằng cách thay phần tử cuối.
+This table applies under standard models and assumptions regarding storage, data, and primitive operations. Other structures offer different operations—for example, a **circular buffer** supports front/back operations more efficiently, or an **unordered array** allows deletion by swapping with the last element.
 
-### 8.1. Vì sao chèn vào giữa tốn O(n)?
+### 8.1. Why Does Middle Insertion Cost O(n)?
 
 ~~~text
-Trước chèn: [A][B][C][D]    length = 4
-Chèn X ở vị trí 1
+Before insert: [A][B][C][D]    length = 4
+Insert X at position 1
 
-Dịch D từ 3 -> 4
-Dịch C từ 2 -> 3
-Dịch B từ 1 -> 2
-Ghi X vào vị trí 1
+Shift D from 3 -> 4
+Shift C from 2 -> 3
+Shift B from 1 -> 2
+Write X at position 1
 
-Sau chèn: [A][X][B][C][D]  length = 5
+After insert:  [A][X][B][C][D]  length = 5
 ~~~
 
-Cần dịch 3 phần tử. Tổng quát chèn ở chỉ số `i` của mảng độ dài `n` cần dịch `n−i` phần tử nếu giữ nguyên thứ tự.
+3 elements must be shifted. In general, inserting at index `i` of an array of length `n` requires shifting `n−i` elements if order is preserved.
 
-Trường hợp xấu nhất `i=0` phải dịch `n` phần tử, do đó:
+In the worst case `i=0`, `n` elements must be shifted, so:
 
 \[
 T(n)=\Theta(n).
 \]
 
-Chèn **không chỉ là một lần gán**: lệnh `a[i]=x` thay một phần tử, còn `insert(i,x)` tạo thêm vị trí.
+Insertion **is not just a single assignment**: `a[i]=x` replaces an element, whereas `insert(i,x)` creates an additional position.
 
-### 8.2. Vì sao xóa ở giữa cũng tốn O(n)?
+### 8.2. Why Does Middle Deletion Also Cost O(n)?
 
 ~~~text
 [A][B][C][D][E]
       ^
-     xóa C
+     delete C
 
 [A][B][D][E]
 ~~~
 
-Nếu giữ thứ tự, D và E phải được dời trái một vị trí. Xóa tại `i` cần dời `n−i−1` phần tử.
+If order is preserved, D and E must be shifted left by one position. Deleting at `i` requires shifting `n−i−1` elements.
 
-Nếu không cần giữ thứ tự, có thể đưa phần tử cuối tới vị trí cần xóa rồi bỏ phần tử cuối. Cách này có thể đạt O(1) ở mức thao tác nhưng **thay đổi thứ tự**, nên chỉ phù hợp khi thứ tự không thuộc đặc tả.
+If order does not need to be preserved, the last element can be moved into the deleted position and the last slot removed. This can achieve O(1) at the operation level but **changes the order**, so it is only valid when order is not part of the specification.
 
-### 8.3. Code Python minh họa
+### 8.3. Illustrative Python Code
 
 ~~~python
 a = [10, 20, 30, 40]
@@ -519,16 +519,16 @@ last = a.pop()
 print(last)        # 50
 ~~~
 
-`append` là thao tác của **Python list dạng mảng động**, không phải thuộc tính tự động của mảng cố định trong C.
+`append` is an operation on **Python's dynamic-array `list`**, not an automatic property of fixed arrays in C.
 
-## 9. Xóa không giữ thứ tự: một tối ưu có điều kiện
+## 9. Unordered Deletion: A Conditional Optimization
 
-Giả sử quản lý một tập công việc đang hoạt động. Không cần lưu thứ tự xuất hiện, chỉ cần danh sách để duyệt. Muốn xóa phần tử tại chỉ số `i`, ta có thể ghi đè bằng phần tử cuối rồi bỏ phần tử cuối:
+Suppose we manage an active set of jobs. Arrival order does not matter; we just need a list to iterate over. To delete the element at index `i`, we can overwrite it with the last element and pop the end:
 
 ~~~python
 def xoa_khong_giu_thu_tu(a: list[int], i: int) -> int:
     if not (0 <= i < len(a)):
-        raise IndexError("Chi so khong hop le")
+        raise IndexError("Invalid index")
     removed = a[i]
     a[i] = a[-1]
     a.pop()
@@ -540,15 +540,15 @@ print(xoa_khong_giu_thu_tu(jobs, 1))  # 20
 print(jobs)                         # [10, 50, 30, 40]
 ~~~
 
-Trong mô hình `list` thông thường, thao tác này gồm một số hằng phép truy cập và một lần `pop` ở cuối, nên có chi phí **O(1) khấu hao** nếu bỏ qua chi phí xử lý đối tượng đặc biệt.
+In the standard `list` model, this operation consists of a constant number of accesses and one `pop` at the end, giving **O(1) amortized** cost ignoring special object-handling costs.
 
-Nhưng nó **không hợp lệ** nếu chỉ số đại diện vị trí ổn định của một người dùng, dữ liệu phải giữ thứ tự thời gian, hoặc cấu trúc khác đang lưu chỉ số từng phần tử mà không cập nhật khi hoán đổi.
+However, it is **invalid** if indices represent stable user positions, if data must retain chronological order, or if another structure stores element indices without updating them upon swap.
 
-**Tối ưu thuật toán luôn phụ thuộc vào điều kiện nghiệp vụ.**
+**Algorithmic optimization always depends on business constraints.**
 
-## 10. Truy cập theo lát cắt (slice): không phải truy cập một phần tử
+## 10. Slice Access: Not Single-Element Access
 
-Trong Python:
+In Python:
 
 ~~~python
 a = [2, 4, 6, 8, 10]
@@ -560,66 +560,66 @@ print(a[::2])    # [2, 6, 10]
 print(a[::-1])   # [10, 8, 6, 4, 2]
 ~~~
 
-Với `start:stop`, lát cắt lấy từ `start` tới **trước** `stop`. Cú pháp `[lo:hi]` tương ứng ký hiệu khoảng nửa mở `[lo,hi)`.
+With `start:stop`, a slice takes from `start` up to **before** `stop`. The `[lo:hi]` syntax corresponds to the half-open interval `[lo,hi)`.
 
-**Độ phức tạp:** trong Python `list`, `a[lo:hi]` tạo **list mới** chứa các tham chiếu được sao chép; nếu có `k` phần tử được lấy thì tốn **O(k)** thời gian và O(k) vùng lưu tham chiếu. Nó không chỉ tính một địa chỉ rồi trả về “một mảng con miễn phí”.
+**Complexity:** in Python `list`, `a[lo:hi]` creates a **new list** containing copied references; if `k` elements are taken, it costs **O(k)** time and O(k) storage for references. It does not merely compute an address and return a "free subarray."
 
-Một số thư viện cung cấp **view**: lát cắt có thể tham chiếu cùng vùng dữ liệu gốc, không sao chép lúc tạo. Khi sửa view hoặc đổi kích thước dữ liệu nền, phải tuân hợp đồng của thư viện.
+Some libraries provide **views**: a slice can reference the same underlying data region without copying at creation time. When mutating a view or resizing the underlying data, the library's contract must be followed.
 
-### 10.1. Sao chép nông và chia sẻ đối tượng
+### 10.1. Shallow Copy and Shared Objects
 
 ~~~python
 a = [[1], [2]]
-b = a[:]       # list mới, nhưng phần tử bên trong được chia sẻ
+b = a[:]       # new list, but inner elements are shared
 
 b[0].append(9)
 print(a)       # [[1, 9], [2]]
 print(b)       # [[1, 9], [2]]
 ~~~
 
-`a` và `b` là hai list khác nhau, nhưng `a[0]` và `b[0]` tham chiếu **cùng một list con**. “Sao chép mảng” không nhất thiết là **sao chép sâu** toàn bộ đối tượng.
+`a` and `b` are two distinct lists, but `a[0]` and `b[0]` reference the **same sublist**. "Copying an array" is not necessarily a **deep copy** of all objects.
 
-## 11. Mảng nhiều chiều: chỉ số kép và cách trải phẳng bộ nhớ
+## 11. Multidimensional Arrays: Double Indexing and Memory Flattening
 
-Mảng không nhất thiết chỉ có một chiều. Một bảng `R` hàng và `C` cột có thể biểu diễn:
+Arrays need not be one-dimensional. A table of `R` rows and `C` columns can be represented as:
 
 \[
 A[i][j],\quad 0\le i<R,\quad 0\le j<C.
 \]
 
-Ví dụ bảng điểm ba người học cho bốn bài:
+For example, a grade table for three learners across four assignments:
 
 ~~~text
-        Bài 0  Bài 1  Bài 2  Bài 3
-Học 0      8      7      9      6
-Học 1      5      8      8      7
-Học 2      9      9     10      8
+           Assgn 0  Assgn 1  Assgn 2  Assgn 3
+Learner 0        8        7        9        6
+Learner 1        5        8        8        7
+Learner 2        9        9       10        8
 ~~~
 
-`A[1][2]` là 8.
+`A[1][2]` is 8.
 
-### 11.1. Lưu theo hàng (row-major)
+### 11.1. Row-Major Storage
 
-Với mảng 2 chiều **hình chữ nhật**, lưu liên tiếp theo từng hàng, mỗi phần tử rộng `w` byte và địa chỉ đầu `B`:
+For a **rectangular** 2D array stored contiguously row by row, with each element `w` bytes wide and base address `B`:
 
 \[
 \operatorname{addr}(A[i][j])
 =B+(i\cdot C+j)\cdot w.
 \]
 
-Trong bảng 3×4, phần tử `A[1][2]` có độ lệch phần tử `1×4+2=6`, tương ứng phần tử thứ 6 từ 0 trong vùng phẳng.
+In a 3×4 table, element `A[1][2]` has element offset `1×4+2=6`, corresponding to the 6th 0-based element in the flat region.
 
-### 11.2. Lưu theo cột (column-major)
+### 11.2. Column-Major Storage
 
-Một số ngôn ngữ/thư viện lưu theo cột:
+Some languages/libraries store column by column:
 
 \[
 \operatorname{offset}(A[i][j])=j\cdot R+i.
 \]
 
-Không được dùng công thức row-major cho vùng lưu column-major. Thư viện mảng số còn có thể cung cấp **stride**, view, vùng không liên tiếp hoặc transpose không sao chép.
+Do not apply the row-major formula to column-major storage. Numerical array libraries may also provide **strides**, views, non-contiguous regions, or zero-copy transposes.
 
-### 11.3. Python list-of-lists
+### 11.3. Python List-of-Lists
 
 ~~~python
 grades = [
@@ -634,9 +634,9 @@ for row in grades:
         print(score)
 ~~~
 
-Đây là **list chứa các list con**; các hàng không bắt buộc cùng độ dài hay nằm liên tiếp trong RAM. Vì vậy công thức địa chỉ row-major **không trực tiếp mô tả bộ nhớ vật lý** của Python list-of-lists.
+This is a **list containing sublists**; rows are not required to have the same length or reside contiguously in RAM. Hence the row-major address formula **does not directly describe the physical memory** of a Python list-of-lists.
 
-### 11.4. Lỗi nhân bản hàng bằng tham chiếu
+### 11.4. Row Replication by Reference Bug
 
 ~~~python
 rows, cols = 3, 4
@@ -647,9 +647,9 @@ print(bad)
 # [[9, 0, 0, 0], [9, 0, 0, 0], [9, 0, 0, 0]]
 ~~~
 
-Nguyên nhân: phép nhân list ngoài lặp lại **tham chiếu tới cùng list con**, không tạo các hàng độc lập.
+Cause: the outer list multiplication repeats **references to the same sublist**, rather than creating independent rows.
 
-Cách đúng:
+Correct approach:
 
 ~~~python
 rows, cols = 3, 4
@@ -659,7 +659,7 @@ print(good)
 # [[9, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]
 ~~~
 
-### 11.5. Mảng phẳng cho bảng 2 chiều
+### 11.5. Flat Array for a 2D Table
 
 ~~~python
 rows, cols = 3, 4
@@ -667,18 +667,18 @@ flat = [0] * (rows * cols)
 
 def index(i: int, j: int) -> int:
     if not (0 <= i < rows and 0 <= j < cols):
-        raise IndexError("Vi tri ngoai bang")
+        raise IndexError("Position out of bounds")
     return i * cols + j
 
 flat[index(1, 2)] = 8
 print(flat[index(1, 2)])  # 8
 ~~~
 
-Với dữ liệu số chuyên dụng, mảng phẳng hoặc typed array có thể giảm chi phí đối tượng và cải thiện tính cục bộ, tùy kiểu dữ liệu và runtime.
+For specialized numeric data, a flat array or typed array can reduce object overhead and improve locality, depending on data type and runtime.
 
-### 11.6. Duyệt theo thứ tự bộ nhớ
+### 11.6. Traversing in Memory Order
 
-Nếu mảng lưu row-major, duyệt từng cột **trong một hàng** thường tận dụng cache tốt hơn duyệt theo cột trên ma trận lớn.
+If an array is stored row-major, iterating across columns **within a row** generally utilizes cache better than scanning column by column on a large matrix.
 
 ~~~text
 Row-major:
@@ -690,11 +690,11 @@ Column scan:
   (0,1), (1,1), ...
 ~~~
 
-Cả hai đều có thời gian tiệm cận **O(RC)**, nhưng số lần cache miss có thể khác.
+Both have asymptotic time **O(RC)**, but the number of cache misses can differ.
 
-## 12. Mảng C: layout, con trỏ và giới hạn
+## 12. C Arrays: Layout, Pointers, and Bounds
 
-C giúp hình dung truy cập theo địa chỉ, nhưng cũng cho thấy nguy cơ khi không kiểm soát chỉ số.
+C helps visualize address-based access, while also showing the hazards of unchecked indices.
 
 ~~~c
 #include <stdio.h>
@@ -710,65 +710,65 @@ int main(void) {
 }
 ~~~
 
-Ba phần tử `int` được lưu liên tiếp trong đối tượng mảng. Cú pháp `a[i]` có ngữ nghĩa truy cập như `*(a+i)` khi i hợp lệ.
+The three `int` elements are stored contiguously in the array object. The syntax `a[i]` has access semantics equivalent to `*(a+i)` when `i` is valid.
 
-### 12.1. One-past-the-end không phải phần tử hợp lệ
+### 12.1. One-Past-the-End Is Not a Valid Element
 
-Với `int a[3]`:
+For `int a[3]`:
 
-- `&a[0]`, `&a[1]`, `&a[2]` là các vị trí phần tử.
-- `a+3` là con trỏ **one-past-the-end** hợp lệ trong ngữ cảnh thích hợp.
-- `*(a+3)` hay `a[3]` là truy cập ngoài mảng, **undefined behavior**.
+- `&a[0]`, `&a[1]`, `&a[2]` are element addresses.
+- `a+3` is a valid **one-past-the-end** pointer in appropriate contexts.
+- `*(a+3)` or `a[3]` is an out-of-bounds access, **undefined behavior**.
 
-`a[-1]` cũng không mang ngữ nghĩa “lấy phần tử cuối” như Python.
+`a[-1]` likewise does not mean "get the last element" as in Python.
 
-### 12.2. Kích thước phần tử và tràn số
+### 12.2. Element Size and Overflow
 
-Trong C, `sizeof(int)` phụ thuộc nền tảng, không bắt buộc bằng 4 byte. Công thức địa chỉ dùng `sizeof(T)` cho phần tử kiểu `T`.
+In C, `sizeof(int)` is platform-dependent, not guaranteed to be 4 bytes. The address formula uses `sizeof(T)` for elements of type `T`.
 
-Với một hàm nhận `pointer` và `length` từ dữ liệu không tin cậy, cần kiểm tra cả độ dài vùng đệm và phép tính kích thước cấp phát như `count*sizeof(T)` có nguy cơ **tràn số nguyên** hay không. Một phép tính tràn có thể dẫn đến cấp phát vùng thiếu dung lượng rồi truy cập ngoài giới hạn.
+For a function receiving `pointer` and `length` from untrusted data, one must check both the buffer length and whether allocation size calculations such as `count*sizeof(T)` risk **integer overflow**. An overflowing calculation can lead to allocating an undersized buffer followed by out-of-bounds access.
 
-## 13. Chuỗi, byte và mảng ký tự: một chỉ số có thể mang nhiều ý nghĩa
+## 13. Strings, Bytes, and Character Arrays: One Index Can Mean Different Things
 
-Trong ứng dụng thực tế, dữ liệu không phải lúc nào cũng là số nguyên kích thước cố định. Cần phân biệt:
+In real-world applications, data is not always fixed-size integers. Distinguish:
 
-- **Byte:** đơn vị dữ liệu thô trong bộ đệm.
-- **Phần tử mảng:** giá trị mà API dùng làm đơn vị chỉ số.
-- **Code point Unicode và grapheme cluster:** các cách nhìn khác nhau về văn bản.
+- **Byte:** raw unit of data in a buffer.
+- **Array element:** the value an API uses as its indexing unit.
+- **Unicode code point and grapheme cluster:** different views of text.
 
-Một chuỗi Unicode mã hóa UTF-8 có thể dùng số byte **khác nhau cho mỗi code point**. Vì vậy không thể dùng công thức `B+i×w` với một `w` cố định để truy cập code point thứ `i` trong chuỗi UTF-8 thuần.
+A UTF-8 encoded Unicode string can use **varying numbers of bytes per code point**. Therefore, one cannot use `B+i×w` with a fixed `w` to access the `i`-th code point in a raw UTF-8 string.
 
 ~~~python
 s = "Aé😊"
-print(len(s))              # 3 code point
+print(len(s))              # 3 code points
 b = s.encode("utf-8")
-print(len(b))              # 7 byte
-print(b[0])                # 65, giá trị byte đầu
+print(len(b))              # 7 bytes
+print(b[0])                # 65, value of the first byte
 ~~~
 
-`len(s)` trong Python đếm số code point, **không nhất thiết** bằng số ký tự hiển thị mà người dùng nhận thấy. `len(b)` đếm byte và `b[i]` lấy giá trị byte tại vị trí thứ `i`.
+`len(s)` in Python counts code points, which **does not necessarily** equal the number of visible characters a user perceives. `len(b)` counts bytes, and `b[i]` gets the byte value at position `i`.
 
-**Lỗi thường gặp:** nhầm vị trí byte trong dữ liệu truyền mạng với vị trí ký tự trong văn bản. Nếu một giao thức gửi độ dài tính bằng byte, không thể tùy tiện dùng số code point làm số byte của bộ đệm.
+**Common bug:** confusing byte positions in network data with character positions in text. If a protocol sends a length in bytes, one cannot arbitrarily use code point counts as buffer byte lengths.
 
-## 14. Khi nào mảng phù hợp hơn cấu trúc dữ liệu khác?
+## 14. When Is an Array Better Suited Than Other Data Structures?
 
-| Nhu cầu | Mảng / mảng động | Lựa chọn thay thế |
+| Need | Array / dynamic array | Alternative |
 | --- | --- | --- |
-| Đọc phần tử thứ `i` nhiều lần | **O(1)** theo vị trí | Linked list thường cần đi theo liên kết, O(n) |
-| Duyệt khối dữ liệu lớn | Tính cục bộ thường tốt | Linked list có overhead con trỏ và locality khác |
-| Chèn nhiều lần ở đầu | Dịch phần tử, thường O(n) | Deque hoặc linked list có thao tác đầu phù hợp |
-| Thêm cuối lặp lại | O(1) khấu hao với mảng động | Linked list thêm cuối O(1) nếu giữ tail |
-| Tìm theo khóa bất kỳ | Duyệt O(n) nếu chưa sắp | Hash table tìm kiếm trung bình O(1) trong giả định phù hợp |
-| Dữ liệu cần giữ thứ tự sắp | Tìm nhị phân O(log n), cập nhật giữa O(n) | Cây tìm kiếm cân bằng có thể cập nhật O(log n) |
-| Lấy phần tử ưu tiên liên tục | Nếu không có cấu trúc bổ sung, tìm min O(n) | Heap lấy min O(1), cập nhật O(log n) |
-| Hàng đợi FIFO dài | `pop(0)` của Python list thường O(n) | Deque hoặc circular buffer |
-| Lưu đồ thị thưa | Mảng chứa danh sách kề rất phù hợp | Ma trận kề có thể tốn `O(V^2)` bộ nhớ |
+| Read the `i`-th element repeatedly | **O(1)** by position | Linked list usually follows links, O(n) |
+| Scan large blocks of data | Typically good locality | Linked list has pointer overhead and different locality |
+| Repeated insertions at front | Shifts elements, usually O(n) | Deque or linked list with appropriate front operation |
+| Repeated appends at end | O(1) amortized with dynamic array | Linked list appends in O(1) if tail is maintained |
+| Search by arbitrary key | O(n) scan if unsorted | Hash table averages O(1) lookup under suitable assumptions |
+| Maintain sorted data | Binary search O(log n), middle update O(n) | Balanced search tree can update in O(log n) |
+| Repeatedly extract priority element | Without auxiliary structure, finding min is O(n) | Heap peeks min in O(1), updates in O(log n) |
+| Long FIFO queue | Python list `pop(0)` is typically O(n) | Deque or circular buffer |
+| Store sparse graph | Array of adjacency lists fits well | Adjacency matrix may consume `O(V^2)` memory |
 
-Thứ tự phần tử, vị trí ổn định, tốc độ chèn/xóa, chi phí bộ nhớ và kiểu truy vấn đều ảnh hưởng lựa chọn. Không nên tối ưu riêng một thao tác mà bỏ qua các thao tác quan trọng khác.
+Element ordering, stable positions, insert/delete speed, memory overhead, and query patterns all influence the choice. Do not optimize one operation in isolation while ignoring other critical operations.
 
-### 14.1. Stack trên mảng động
+### 14.1. Stack on a Dynamic Array
 
-Stack tuân theo **LIFO (Last In, First Out)**: phần tử thêm sau lấy ra trước.
+A stack follows **LIFO (Last In, First Out)**: the element added last is removed first.
 
 ~~~python
 stack = []
@@ -779,16 +779,16 @@ print(stack.pop())  # B
 print(stack.pop())  # A
 ~~~
 
-### 14.2. Queue không nên dùng xóa đầu Python list liên tục
+### 14.2. Queue Should Not Repeatedly Delete from the Front of a Python List
 
-Queue tuân theo **FIFO (First In, First Out)**:
+A queue follows **FIFO (First In, First Out)**:
 
 ~~~python
 queue = [1, 2, 3, 4]
 first = queue.pop(0)
 ~~~
 
-`pop(0)` thường phải dồn các phần tử còn lại, tốn O(n). Dùng `collections.deque` cho thao tác đầu/cuối:
+`pop(0)` typically shifts the remaining elements, costing O(n). Use `collections.deque` for front/back operations:
 
 ~~~python
 from collections import deque
@@ -798,23 +798,23 @@ queue.append(4)
 print(queue.popleft())  # 1
 ~~~
 
-**Circular buffer** cũng có thể dùng mảng cố định và chỉ số `head`, `tail` di chuyển theo modulo capacity để tránh dồn toàn bộ phần tử. Phải xác định rõ điều kiện **đầy/rỗng** và cách xử lý ghi đè.
+A **circular buffer** can also use a fixed array with `head` and `tail` indices wrapping modulo capacity to avoid shifting all elements. The **full/empty** conditions and overwrite behavior must be clearly defined.
 
-## 15. Kiểu dữ liệu, khả năng thay đổi và tham chiếu phần tử
+## 15. Data Types, Mutability, and Element References
 
-### 15.1. List thay đổi được, tuple không cho gán lại vị trí
+### 15.1. Lists Are Mutable, Tuples Do Not Allow Position Reassignment
 
 ~~~python
 a = [1, 2, 3]
-a[0] = 9             # hợp lệ: list mutable
+a[0] = 9             # valid: list is mutable
 
 b = (1, 2, 3)
-# b[0] = 9           # TypeError: tuple immutable
+# b[0] = 9           # TypeError: tuple is immutable
 ~~~
 
-Cả `list` và `tuple` trong Python hỗ trợ truy cập chỉ số O(1) trong mô hình thông dụng, nhưng `tuple` không cho gán lại phần tử. Nếu một tuple chứa một đối tượng có thể thay đổi như list con, **đối tượng con** vẫn có thể thay đổi.
+Both `list` and `tuple` in Python support O(1) indexed access in the standard model, but `tuple` does not allow element reassignment. If a tuple contains a mutable object such as a nested list, the **inner object** can still be mutated.
 
-### 15.2. Gán phần tử không nhất thiết sao chép đối tượng
+### 15.2. Element Assignment Does Not Necessarily Copy Objects
 
 ~~~python
 item = {"name": "An", "score": 8}
@@ -825,19 +825,19 @@ a[0]["score"] = 10
 print(b[0]["score"])  # 10
 ~~~
 
-Hai mảng chứa **tham chiếu tới cùng một đối tượng**. Một thao tác sửa đối tượng thông qua mảng thứ nhất có thể được quan sát qua mảng thứ hai.
+Both arrays hold **references to the same object**. Mutating the object through the first array is observable through the second array.
 
-Khi hệ thống cần bản chụp dữ liệu độc lập, phải thiết kế **sao chép nông/sâu hoặc bất biến dữ liệu** cho phù hợp; chỉ tạo list mới chưa đủ bảo đảm độc lập hoàn toàn.
+When a system needs independent data snapshots, design appropriate **shallow/deep copying or immutable data**; simply creating a new list is insufficient to guarantee complete independence.
 
-## 16. Tìm kiếm nhị phân: tận dụng mảng truy cập ngẫu nhiên
+## 16. Binary Search: Leveraging Random-Access Arrays
 
-Truy cập phần tử `a[mid]` trong O(1) là một thành phần quan trọng của **tìm kiếm nhị phân (binary search)** trên mảng **đã sắp xếp**.
+Accessing `a[mid]` in O(1) is a key component of **binary search** on a **sorted** array.
 
-### 16.1. Đề bài lower bound
+### 16.1. The Lower Bound Problem
 
-Cho mảng `a` gồm `n` số nguyên đã sắp xếp **không giảm**. Tìm **chỉ số nhỏ nhất `p`** sao cho `a[p]≥x`. Nếu không có, trả `p=n`.
+Given an array `a` of `n` integers sorted in **non-decreasing** order, find the **smallest index `p`** such that `a[p]≥x`. If none exists, return `p=n`.
 
-Ví dụ:
+Example:
 
 ~~~text
 a     = [1, 3, 3, 3, 7, 9]
@@ -848,9 +848,9 @@ lower_bound(a, 4) = 4
 lower_bound(a, 10) = 6
 ~~~
 
-Đây là bài toán về **vị trí chèn** để duy trì thứ tự, chưa chắc đầu ra là chỉ số một phần tử bằng `x`.
+This is the **insertion position** problem to maintain order; the output is not necessarily the index of an element equal to `x`.
 
-### 16.2. Cài đặt
+### 16.2. Implementation
 
 ~~~python
 def lower_bound(a: list[int], x: int) -> int:
@@ -871,9 +871,9 @@ print(lower_bound([1, 3, 3, 3, 7, 9], 4))   # 4
 print(lower_bound([1, 3, 3, 3, 7, 9], 10))  # 6
 ~~~
 
-### 16.3. Bất biến để chứng minh đúng
+### 16.3. Invariant for Proving Correctness
 
-Ở đầu mỗi vòng:
+At the start of each iteration:
 
 \[
 0\le lo\le hi\le n,
@@ -887,31 +887,31 @@ print(lower_bound([1, 3, 3, 3, 7, 9], 10))  # 6
 \forall i\ge hi,\ i<n:\ a[i]\ge x.
 \]
 
-Nghĩa là mọi phần tử **trước lo** đã biết nhỏ hơn `x`, mọi phần tử **từ hi trở đi** đã biết lớn hơn hoặc bằng `x`.
+That is, all elements **before `lo`** are known to be less than `x`, and all elements **from `hi` onward** are known to be greater than or equal to `x`.
 
-- **Khởi tạo:** `lo=0, hi=n`; hai vùng được phân loại rỗng.
-- **Nhánh `a[mid]<x`:** vì mảng không giảm, mọi phần tử tới `mid` đều nhỏ hơn `x`, nên `lo=mid+1` giữ bất biến.
-- **Nhánh `a[mid]≥x`:** vì mảng không giảm, mọi phần tử từ `mid` trở đi đều không nhỏ hơn `x`, nên `hi=mid` giữ bất biến.
-- **Kết thúc:** `lo=hi`; từ bất biến, đó là chỉ số đầu tiên có `a[i]≥x` hoặc `n` nếu không có.
-- **Tiến triển:** độ dài `hi−lo` là số nguyên không âm và giảm nghiêm ngặt qua mỗi vòng.
+- **Initialization:** `lo=0, hi=n`; both classified regions are empty.
+- **Branch `a[mid]<x`:** since the array is non-decreasing, all elements up through `mid` are less than `x`, so `lo=mid+1` preserves the invariant.
+- **Branch `a[mid]≥x`:** since the array is non-decreasing, all elements from `mid` onward are not less than `x`, so `hi=mid` preserves the invariant.
+- **Termination:** `lo=hi`; by the invariant, this is the first index where `a[i]≥x`, or `n` if none exists.
+- **Progress:** the length `hi−lo` is a non-negative integer that strictly decreases on every iteration.
 
-Vì khoảng ứng viên gần như chia đôi sau mỗi lần, số lần lặp là **O(log n)**, mỗi lần dùng truy cập chỉ số O(1). Bộ nhớ phụ của đoạn code chỉ O(1).
+Because the candidate interval roughly halves on each step, the number of iterations is **O(log n)**, each using O(1) indexed access. Auxiliary memory of this code is only O(1).
 
-### 16.4. Nếu mảng chưa sắp xếp
+### 16.4. If the Array Is Unsorted
 
-Tìm kiếm nhị phân **không hợp lệ** khi dữ liệu chưa sắp, vì không thể suy ra từ `a[mid]<x` rằng mọi phần tử bên trái cũng nhỏ hơn `x`. Khi ấy phải:
+Binary search is **invalid** when data is unsorted, because `a[mid]<x` does not imply that all elements to the left are also less than `x`. In that case, one must:
 
-- Duyệt tuyến tính, hoặc
-- Sắp xếp trước `O(n log n)` rồi thực hiện nhiều truy vấn nhị phân, hoặc
-- Dùng cấu trúc dữ liệu khác phù hợp với kiểu truy vấn.
+- Perform a linear scan, or
+- Sort first in `O(n log n)` and then perform many binary queries, or
+- Use another data structure suited to the query pattern.
 
-Việc trả lời **một truy vấn** và **hàng triệu truy vấn** có thể dẫn tới quyết định thiết kế khác nhau do chi phí tiền xử lý.
+Answering **one query** versus **millions of queries** can lead to different design decisions due to preprocessing cost.
 
-## 17. Prefix sum: biến nhiều truy vấn tổng đoạn thành truy cập O(1)
+## 17. Prefix Sum: Turning Many Range-Sum Queries into O(1) Access
 
-Giả sử có dãy số nguyên `a` và cần trả lời nhiều câu hỏi: “Tổng các phần tử từ chỉ số `l` đến `r−1` là bao nhiêu?”
+Suppose we have an integer sequence `a` and need to answer many queries: "What is the sum of elements from index `l` to `r−1`?"
 
-Nếu mỗi lần duyệt từ `l` đến `r−1`, một truy vấn có thể cần `O(n)` thời gian. Ta có thể **tiền xử lý mảng tổng tiền tố (prefix sum)**:
+Scanning from `l` to `r−1` each time could take `O(n)` per query. We can **precompute a prefix sum array**:
 
 \[
 pref[0]=0,
@@ -921,14 +921,14 @@ pref[0]=0,
 pref[i+1]=pref[i]+a[i],\qquad 0\le i<n.
 \]
 
-Khi đó:
+Then:
 
 \[
 \sum_{i=l}^{r-1}a[i]=pref[r]-pref[l],
 \quad 0\le l\le r\le n.
 \]
 
-### 17.1. Ví dụ cụ thể
+### 17.1. Concrete Example
 
 ~~~text
 a index:     0   1   2   3
@@ -938,13 +938,13 @@ pref index:  0   1   2   3   4
 pref value:  0   2   7   6  10
 ~~~
 
-Tổng đoạn `[1,4)` là:
+The sum over range `[1,4)` is:
 
 \[
 pref[4]-pref[1]=10-2=8.
 \]
 
-Kiểm tra trực tiếp: `5+(-1)+4=8`.
+Direct check: `5+(-1)+4=8`.
 
 ~~~python
 def tao_prefix_sum(a: list[int]) -> list[int]:
@@ -957,7 +957,7 @@ def tao_prefix_sum(a: list[int]) -> list[int]:
 def tong_doan(pref: list[int], left: int, right: int) -> int:
     n = len(pref) - 1
     if not (0 <= left <= right <= n):
-        raise IndexError("Doan ngoai mien hop le")
+        raise IndexError("Range outside valid bounds")
     return pref[right] - pref[left]
 
 
@@ -967,17 +967,17 @@ print(pref)                     # [0, 2, 7, 6, 10]
 print(tong_doan(pref, 1, 4))    # 8
 ~~~
 
-### 17.2. Độ phức tạp và đánh đổi
+### 17.2. Complexity and Trade-Offs
 
-- Xây `pref`: **O(n)** thời gian, **O(n)** bộ nhớ.
-- Mỗi truy vấn tổng đoạn sau tiền xử lý: **O(1)** thao tác số học.
-- Nếu cập nhật `a[i]`, nhiều giá trị `pref` phía sau có thể thay đổi, nên xây lại hoặc cập nhật trực tiếp có thể cần **O(n)**.
+- Building `pref`: **O(n)** time, **O(n)** space.
+- Each range-sum query after preprocessing: **O(1)** arithmetic operations.
+- If `a[i]` is updated, many subsequent `pref` values may change, so rebuilding or updating directly can take **O(n)**.
 
-Prefix sum phù hợp với **mảng ít thay đổi nhưng truy vấn tổng đoạn nhiều lần**. Nếu vừa cập nhật nhiều vừa hỏi tổng đoạn, có thể cân nhắc **Fenwick tree (Binary Indexed Tree)** hoặc **segment tree** để hỗ trợ cập nhật và truy vấn trong `O(log n)` dưới những giả định tương ứng.
+Prefix sums suit **arrays that rarely change but receive many range-sum queries**. If updates and range-sum queries are both frequent, consider a **Fenwick tree (Binary Indexed Tree)** or **segment tree** to support updates and queries in `O(log n)` under their respective assumptions.
 
-### 17.3. Chứng minh công thức
+### 17.3. Proof of the Formula
 
-Từ định nghĩa:
+From the definition:
 
 \[
 pref[r]=a[0]+\cdots+a[r-1],
@@ -987,21 +987,21 @@ pref[r]=a[0]+\cdots+a[r-1],
 pref[l]=a[0]+\cdots+a[l-1].
 \]
 
-Lấy hiệu, toàn bộ phần tử trước `l` bị triệt tiêu, còn đúng:
+Taking the difference cancels all elements before `l`, leaving exactly:
 
 \[
 a[l]+\cdots+a[r-1].
 \]
 
-Công thức là một ví dụ của **tận dụng cấu trúc mảng để đổi chi phí tiền xử lý lấy tốc độ truy vấn**.
+This formula exemplifies **leveraging array structure to trade preprocessing cost for query speed**.
 
-## 18. Hai con trỏ và cửa sổ trượt trên mảng
+## 18. Two Pointers and Sliding Window on Arrays
 
-Mảng hỗ trợ truy cập hiệu quả tại hai vị trí `left` và `right`. Nhiều thuật toán khai thác điều này để tránh tính lại những đoạn đã xử lý.
+Arrays support efficient access at two positions `left` and `right`. Many algorithms exploit this to avoid recomputing already-processed segments.
 
-### 18.1. Hai con trỏ trên mảng đã sắp xếp
+### 18.1. Two Pointers on a Sorted Array
 
-Bài toán: cho mảng số nguyên **đã sắp xếp tăng không giảm**, tìm hai phần tử tại **hai chỉ số khác nhau** có tổng bằng `target` hay không.
+Problem: given an integer array **sorted in non-decreasing order**, determine whether two elements at **two distinct indices** sum to `target`.
 
 ~~~python
 def co_hai_phan_tu_tong(a: list[int], target: int) -> bool:
@@ -1022,21 +1022,21 @@ def co_hai_phan_tu_tong(a: list[int], target: int) -> bool:
 print(co_hai_phan_tu_tong([1, 2, 4, 7, 11], 9))  # True: 2 + 7
 ~~~
 
-**Vì sao di chuyển được một đầu?**
+**Why can we advance one end?**
 
-- Nếu `a[left]+a[right]<target`, vì mảng đã sắp, ghép `a[left]` với bất kỳ phần tử ở giữa cũng **không thể lớn hơn** tổng với `a[right]`. Do đó có thể bỏ vị trí `left`.
-- Nếu tổng quá lớn, ghép `a[right]` với bất kỳ phần tử từ `left` trở đi cũng **không thể nhỏ hơn** tổng với `a[left]`; có thể bỏ vị trí `right`.
+- If `a[left]+a[right]<target`, since the array is sorted, pairing `a[left]` with any element in between **cannot exceed** its sum with `a[right]`. Thus position `left` can be eliminated.
+- If the sum is too large, pairing `a[right]` with any element from `left` onward **cannot be smaller** than its sum with `a[left]`; position `right` can be eliminated.
 
-Mỗi bước tăng `left` hoặc giảm `right` nên có tối đa O(n) bước. Không có giả định sắp xếp thì lập luận loại bỏ này không hợp lệ.
+Each step increments `left` or decrements `right`, so there are at most O(n) steps. Without the sorted assumption, this elimination argument is invalid.
 
-### 18.2. Cửa sổ trượt cho tổng không âm
+### 18.2. Sliding Window for Non-Negative Sums
 
-Giả sử `a` gồm **số nguyên không âm** và muốn tìm **độ dài nhỏ nhất của đoạn liên tiếp có tổng ít nhất `K>0`**.
+Suppose `a` consists of **non-negative integers** and we want the **minimum length of a contiguous subarray with sum at least `K>0`**.
 
 ~~~python
 def min_len_sum_at_least(a: list[int], k: int) -> int | None:
     if k <= 0 or any(x < 0 for x in a):
-        raise ValueError("Yeu cau k > 0 va phan tu khong am")
+        raise ValueError("Requires k > 0 and non-negative elements")
 
     left = 0
     total = 0
@@ -1054,34 +1054,34 @@ def min_len_sum_at_least(a: list[int], k: int) -> int | None:
 
 
 print(min_len_sum_at_least([2, 3, 1, 2, 4, 3], 7))
-# 2: đoạn [4, 3]
+# 2: subarray [4, 3]
 ~~~
 
-Mỗi phần tử được thêm vào cửa sổ tối đa một lần và bị loại khỏi cửa sổ tối đa một lần. Tổng số bước di chuyển con trỏ là O(n), dù mã có vòng `while` nằm trong vòng `for`.
+Each element enters the window at most once and leaves the window at most once. Total pointer movement is O(n), even though the code has a `while` loop nested inside a `for` loop.
 
-**Điều kiện không âm rất quan trọng:** khi loại một phần tử không âm, tổng cửa sổ không tăng. Với số âm, quy tắc thu nhỏ này có thể bỏ mất nghiệm tối ưu; cần một thuật toán khác phù hợp.
+**The non-negative condition is crucial:** removing a non-negative element never increases the window sum. With negative numbers, this shrinking rule can miss the optimal solution; another suitable algorithm is needed.
 
-## 19. An toàn chỉ số: biên đúng quan trọng hơn cú pháp ngắn
+## 19. Index Safety: Correct Bounds Matter More Than Concise Syntax
 
-Một lỗi chỉ số có thể khiến chương trình trả dữ liệu sai, ném ngoại lệ hoặc gây truy cập bộ nhớ không hợp lệ, tùy ngôn ngữ và môi trường.
+An index bug can cause a program to return wrong data, throw an exception, or perform invalid memory access, depending on the language and environment.
 
-### 19.1. Những lỗi thường gặp
+### 19.1. Common Mistakes
 
-| Lỗi | Ví dụ | Cách xử lý |
+| Mistake | Example | How to handle |
 | --- | --- | --- |
-| Lệch một đơn vị | Lặp `i≤n` rồi đọc `a[i]` | Dùng `0≤i<n` khi duyệt phần tử |
-| Mảng rỗng | Đọc `a[0]` khi `n=0` | Kiểm tra không rỗng trước |
-| Nhầm chỉ số với số thứ tự | “Phần tử thứ 3” lại truy cập `a[3]` | Nếu đếm từ 1, chỉ số thường là 2 |
-| Chỉ số âm | Nghĩ `a[-1]` giống nhau ở mọi ngôn ngữ | Xem hợp đồng ngôn ngữ: Python khác C |
-| Chèn thay vì gán | Dùng `a[2]=x` khi cần tăng độ dài | Dùng API chèn đúng loại |
-| Dùng capacity như length | Truy cập vùng chưa có phần tử | Kiểm tra theo **length/size** |
-| Quên mảng đã sắp | Chạy tìm kiếm nhị phân trên dữ liệu bất kỳ | Kiểm tra điều kiện sắp xếp |
-| Nhầm khoảng đóng/nửa mở | Cần `[l,r)` nhưng truy cập cả `r` | Đặc tả nhất quán biên |
-| Chỉ số từ người dùng | Dùng trực tiếp mà không kiểm tra | Kiểm tra kiểu và miền |
-| Không kiểm tra kích thước cấp phát | `count*width` bị tràn | Kiểm tra trước khi nhân/cấp phát |
-| Sửa mảng trong lúc duyệt | Xóa phần tử khiến những phần tử còn lại dịch vị trí | Duyệt có chủ đích hoặc tạo kết quả riêng |
+| Off-by-one | Loop `i≤n` and read `a[i]` | Use `0≤i<n` when traversing elements |
+| Empty array | Read `a[0]` when `n=0` | Check non-empty first |
+| Confusing index with ordinal position | "3rd element" accesses `a[3]` | When 1-based counting is used, index is typically 2 |
+| Negative index | Assuming `a[-1]` behaves alike across all languages | Check language contract: Python differs from C |
+| Assigning instead of inserting | Using `a[2]=x` when length needs to grow | Use the proper insert API |
+| Treating capacity as length | Accessing unpopulated slots | Check against **length/size** |
+| Forgetting sorted requirement | Running binary search on arbitrary data | Verify sorted precondition |
+| Confusing closed/half-open intervals | Need `[l,r)` but access `r` too | Specify bounds consistently |
+| User-supplied index | Using directly without validation | Validate type and range |
+| Unchecked allocation size | `count*width` overflows | Validate before multiplying/allocating |
+| Mutating array while iterating | Deleting elements shifts remaining indices | Iterate intentionally or build separate output |
 
-### 19.2. Khi danh sách rỗng
+### 19.2. When a List Is Empty
 
 ~~~python
 a = []
@@ -1092,107 +1092,107 @@ a = []
 if a:
     print(a[0])
 else:
-    print("Khong co phan tu")
+    print("No elements")
 ~~~
 
-**Giới hạn:** kiểm tra rỗng không tự bảo đảm dữ liệu không đổi giữa bước kiểm tra và bước truy cập nếu cấu trúc có thể bị thay đổi đồng thời.
+**Limitation:** checking for emptiness does not guarantee the data will not change between the check and the access if the structure can be concurrently mutated.
 
-### 19.3. Kiểm tra `0≤i<n` trước khi chuyển thành byte offset
+### 19.3. Checking `0≤i<n` Before Converting to Byte Offset
 
-Trong các API nhận dữ liệu không tin cậy, nên xác thực chỉ số ở **mức logic** trước khi thực hiện phép tính địa chỉ hoặc vùng cắt. Nếu dùng số nguyên có giới hạn, cần kiểm tra khả năng tràn của `i×w` hoặc của phép tính `start+length`.
+In APIs receiving untrusted input, validate indices at the **logical level** before computing addresses or slices. If using bounded-width integers, check for potential overflow in `i×w` or in `start+length`.
 
-Một quy tắc phổ biến khi so sánh độ dài với các số nguyên không âm là tránh tính một tổng có thể tràn trước khi kiểm tra. Ví dụ, thay vì kiểm tra `start+count≤capacity`, có thể kiểm tra `start≤capacity` và `count≤capacity−start` sau khi xác nhận các giá trị không âm, cùng kiểu phù hợp.
+A common rule when comparing lengths with non-negative integers is to avoid computing a potentially overflowing sum before checking. For example, instead of checking `start+count≤capacity`, check `start≤capacity` and `count≤capacity−start` after verifying values are non-negative and of matching appropriate types.
 
-Đây là vấn đề của **an toàn dữ liệu và bộ nhớ**, không chỉ của thuật toán.
+This is a matter of **data and memory safety**, not just algorithms.
 
-## 20. Mảng trong chương trình đồng thời và API dữ liệu
+## 20. Arrays in Concurrent Programs and Data APIs
 
-### 20.1. Truy cập O(1) không nói lên tính an toàn khi nhiều luồng
+### 20.1. O(1) Access Does Not Imply Thread Safety
 
-Giả sử hai luồng cùng cập nhật phần tử `counter[0]`:
+Suppose two threads simultaneously update `counter[0]`:
 
 ~~~text
 counter[0] = 0
 
-Luồng A đọc 0
-Luồng B đọc 0
-Luồng A ghi 1
-Luồng B ghi 1
+Thread A reads 0
+Thread B reads 0
+Thread A writes 1
+Thread B writes 1
 
-Kết quả cuối = 1, dù có 2 lần tăng.
+Final result = 1, despite 2 increments.
 ~~~
 
-Hai phép truy cập đơn lẻ có thể có độ phức tạp O(1) nhưng phép **đọc–sửa–ghi** `counter[0] += 1` không mặc nhiên là một thao tác nguyên tử. Cần cơ chế đồng bộ, thao tác nguyên tử hoặc thiết kế tránh dữ liệu chia sẻ tùy ngôn ngữ.
+Two individual accesses may have O(1) complexity, yet the **read–modify–write** `counter[0] += 1` is not automatically an atomic operation. Synchronization mechanisms, atomic operations, or designs avoiding shared mutable data are needed depending on the language.
 
-Trong C/C++, một **data race** trên đối tượng không nguyên tử có thể dẫn tới hành vi không xác định. Trong Python, mức độ an toàn phụ thuộc trình thông dịch, loại thao tác và mô hình đa luồng; không nên xem GIL như bảo đảm đúng đắn cho mọi thao tác ghép hay mọi runtime.
+In C/C++, a **data race** on a non-atomic object can lead to undefined behavior. In Python, safety depends on the interpreter, operation type, and threading model; do not treat the GIL as a correctness guarantee for compound operations or across all runtimes.
 
-### 20.2. Một container có thể thay đổi độ dài trong lúc duyệt
+### 20.2. A Container May Change Length During Traversal
 
-Nếu mảng động bị thêm/xóa trong khi thuật toán đang dùng những chỉ số được tính trước, các chỉ số đó có thể:
+If a dynamic array is appended to or deleted from while an algorithm uses precomputed indices, those indices may:
 
-- Trỏ tới **phần tử khác** sau khi dịch vị trí.
-- Không còn hợp lệ sau khi độ dài giảm.
-- Trở thành tham chiếu/iterator đã mất hiệu lực sau cấp phát lại, tùy container.
+- Point to **different elements** after shifting.
+- Become invalid after length shrinks.
+- Become invalidated references/iterators after reallocation, depending on the container.
 
-Thiết kế thuật toán phải xác định mảng là **bất biến trong suốt tác vụ**, chỉ một luồng ghi, hay có khóa/snapshot để bảo vệ quá trình đọc.
+Algorithm design must specify whether the array is **immutable during the task**, single-writer, or protected by locks/snapshots during reads.
 
-### 20.3. Cơ sở dữ liệu không phải một mảng chỉ số vật lý
+### 20.3. A Database Is Not a Physical Indexed Array
 
-Một bảng cơ sở dữ liệu quan hệ không có thứ tự hàng cố định chỉ vì lưu nhiều bản ghi. Nếu cần phần tử ở “vị trí thứ i”, truy vấn phải xác định **thứ tự** rõ ràng, thường bằng `ORDER BY` với các cột đủ phân biệt.
+A relational database table has no fixed row order merely because it stores many records. To fetch the "i-th" item, a query must specify an explicit **order**, typically via `ORDER BY` with sufficiently distinguishing columns.
 
-Kể cả sau khi sắp theo thứ tự, truy vấn `OFFSET i` không nhất thiết tương đương truy cập mảng `a[i]` với chi phí O(1); công cụ truy vấn có thể phải quét, sắp xếp hoặc bỏ qua các bản ghi trước đó.
+Even when ordered, an `OFFSET i` query is not necessarily equivalent to O(1) array access `a[i]`; the query engine may have to scan, sort, or skip preceding records.
 
-Khi ứng dụng lấy nhiều bản ghi từ DB rồi đưa vào mảng, **mảng trong bộ nhớ** và **truy vấn dữ liệu lưu trữ** là hai tầng khác nhau. Không được lấy độ phức tạp O(1) của truy cập mảng để dự đoán chi phí truy vấn DB theo offset.
+When an application fetches records from a DB into an array, **in-memory arrays** and **stored data queries** are two different layers. Never use O(1) array access complexity to predict DB offset query costs.
 
-## 21. Ứng dụng thực tế: mảng là nền của nhiều cấu trúc phức tạp
+## 21. Real-World Applications: Arrays as the Foundation of Complex Structures
 
-### 21.1. Bộ đệm mạng và I/O
+### 21.1. Network and I/O Buffers
 
-Dữ liệu nhận từ mạng thường đi vào một **buffer byte**. Giao thức có thể chỉ định rằng:
+Data received over the network typically enters a **byte buffer**. A protocol may specify that:
 
-- Byte 0–1 là trường độ dài.
-- Byte 2 là loại bản tin.
-- Các byte tiếp theo là payload.
+- Bytes 0–1 are the length field.
+- Byte 2 is the message type.
+- Subsequent bytes are the payload.
 
-Một parser cần kiểm tra **độ dài buffer trước khi đọc từng trường**. Truy cập byte theo chỉ số giúp giải mã nhanh, nhưng đọc ngoài buffer hoặc nhầm endianness có thể tạo lỗi nghiêm trọng.
+A parser must check **buffer length before reading each field**. Indexed byte access makes decoding fast, while reading past the buffer or confusing endianness can cause serious bugs.
 
-### 21.2. Ảnh số
+### 21.2. Digital Images
 
-Một ảnh RGB có `H` hàng, `W` cột và mỗi điểm ảnh có ba kênh màu. Với biểu diễn byte liên tiếp theo row-major và mỗi kênh một byte:
+An RGB image has `H` rows, `W` columns, and three color channels per pixel. With contiguous row-major byte representation and one byte per channel:
 
 \[
 offset(y,x,c)=(yW+x)\cdot3+c,
 \]
 
-với `0≤y<H`, `0≤x<W`, `0≤c<3`.
+with `0≤y<H`, `0≤x<W`, `0≤c<3`.
 
-Đây là một dạng mở rộng của công thức chỉ số 2 chiều. Trong thư viện ảnh thật, có thể tồn tại **stride của mỗi hàng, padding, số kênh khác hoặc kiểu dữ liệu nhiều byte**, nên phải đọc đúng hợp đồng định dạng.
+This is an extension of the 2D indexing formula. Real image libraries may involve **per-row stride, padding, different channel counts, or multi-byte data types**, so always read the format's contract carefully.
 
-### 21.3. Heap nhị phân
+### 21.3. Binary Heaps
 
-Một **binary heap** có thể lưu trong mảng thay vì tạo các nút liên kết. Với chỉ số gốc từ 0:
+A **binary heap** can be stored in an array instead of creating linked nodes. With 0-based indexing:
 
-- Nút cha của `i>0`: \(\lfloor(i-1)/2\rfloor\).
-- Con trái của `i`: `2i+1`.
-- Con phải của `i`: `2i+2`.
+- Parent of `i>0`: \(\lfloor(i-1)/2\rfloor\).
+- Left child of `i`: `2i+1`.
+- Right child of `i`: `2i+2`.
 
-Khi chỉ số con không nhỏ hơn độ dài mảng, nút đó không có con tương ứng.
+When a child index is greater than or equal to the array length, that node lacks the corresponding child.
 
-Nhờ truy cập theo chỉ số và cách ánh xạ này, heap hỗ trợ tìm phần tử ưu tiên ở gốc trong O(1), cùng các thao tác cập nhật cấu trúc thường O(log n). Sự liên hệ giữa **mảng**, **cây nhị phân** và **độ phức tạp** là một ví dụ quan trọng của tư duy biểu diễn.
+Thanks to indexed access and this mapping, a heap finds the priority element at the root in O(1), with structural update operations typically O(log n). The connection between **arrays**, **binary trees**, and **complexity** is an important example of representational thinking.
 
-### 21.4. Bảng tần suất và counting sort
+### 21.4. Frequency Tables and Counting Sort
 
-Nếu dữ liệu chỉ gồm các số nguyên trong miền nhỏ `[0,K]`, một mảng độ dài `K+1` có thể lưu số lần xuất hiện của từng giá trị:
+If data consists solely of integers within a small range `[0,K]`, an array of length `K+1` can store the occurrence count of each value:
 
 ~~~python
 def frequency(values: list[int], k: int) -> list[int]:
     if k < 0:
-        raise ValueError("k phai khong am")
+        raise ValueError("k must be non-negative")
 
     counts = [0] * (k + 1)
     for value in values:
         if not (0 <= value <= k):
-            raise ValueError("Gia tri ngoai mien")
+            raise ValueError("Value out of range")
         counts[value] += 1
     return counts
 
@@ -1200,53 +1200,53 @@ def frequency(values: list[int], k: int) -> list[int]:
 print(frequency([2, 0, 2, 1, 2], 2))  # [1, 1, 3]
 ~~~
 
-Thời gian `O(n+K)`, bộ nhớ `O(K)`. Mặc dù thao tác đọc/ghi `counts[value]` là O(1), cách này chỉ hợp lý nếu miền khóa đủ nhỏ và liên tục; với khóa rất lớn nhưng thưa, hash map có thể tiết kiệm bộ nhớ hơn.
+Time `O(n+K)`, space `O(K)`. Although reading/writing `counts[value]` is O(1), this approach only makes sense if the key domain is sufficiently small and dense; for very large sparse keys, a hash map can be more memory-efficient.
 
-### 21.5. Dữ liệu số học và vector hóa
+### 21.5. Numerical Data and Vectorization
 
-Một mảng số học lưu các phần tử kiểu cố định trong vùng liên tiếp tạo điều kiện cho:
+A numerical array storing fixed-type elements in a contiguous region enables:
 
-- Thực hiện phép toán SIMD/vectorization trên nhiều phần tử.
-- Truy cập tuần tự để tận dụng cache/prefetch.
-- Chuyển khối dữ liệu giữa các tầng xử lý hiệu quả hơn khi layout phù hợp.
+- SIMD/vectorized operations across multiple elements.
+- Sequential access to leverage cache/prefetch.
+- More efficient bulk data transfers across processing layers when layout matches.
 
-Nhưng lợi ích phụ thuộc **kiểu dữ liệu, căn chỉnh, stride, kích thước khối, vector hóa của thư viện và chi phí chuyển dữ liệu**. Chỉ thay Python `list` bằng một thư viện số không bảo đảm mọi thao tác đều nhanh hơn, đặc biệt với dữ liệu rất nhỏ hoặc thao tác không phù hợp.
+However, actual gains depend on **data type, alignment, stride, block size, library vectorization, and data transfer overhead**. Merely replacing a Python `list` with a numeric library does not guarantee every operation becomes faster, especially for very small datasets or mismatched operations.
 
-## 22. Bài tập thực hành kèm lời giải
+## 22. Practice Exercises with Solutions
 
-### Bài 1. Chỉ số và giá trị
+### Exercise 1. Index and Value
 
-**Đề:** Cho `a=[5,8,13,21,34]`. Giá trị của `a[3]` là bao nhiêu? Chỉ số của phần tử thứ ba là gì?
+**Problem:** Given `a=[5,8,13,21,34]`. What is the value of `a[3]`? What is the index of the third element?
 
-**Lời giải:** `a[3]=21`. Phần tử thứ ba theo cách đếm từ 1 có chỉ số **2**, giá trị 13.
+**Solution:** `a[3]=21`. The third element in 1-based counting has index **2**, value 13.
 
-### Bài 2. Vượt giới hạn
+### Exercise 2. Out of Bounds
 
-**Đề:** Mảng có `n=7` phần tử, đánh số từ 0. Chỉ số `7` có hợp lệ không?
+**Problem:** An array has `n=7` elements, 0-indexed. Is index `7` valid?
 
-**Lời giải:** Không. Miền hợp lệ là `0≤i<7`, tức từ 0 đến 6.
+**Solution:** No. The valid range is `0≤i<7`, i.e., 0 through 6.
 
-### Bài 3. Địa chỉ bộ nhớ
+### Exercise 3. Memory Address
 
-**Đề:** Mảng lưu liên tiếp, địa chỉ đầu `B=2000`, mỗi phần tử chiếm 8 byte. Địa chỉ của `a[5]` là gì?
+**Problem:** A contiguous array has base address `B=2000` and each element takes 8 bytes. What is the address of `a[5]`?
 
-**Lời giải:**
+**Solution:**
 
 \[
 2000+5\cdot8=2040.
 \]
 
-Đây là địa chỉ trong mô hình giả định, không phải địa chỉ cố định có thể dự đoán trên một chương trình thật.
+This is an address in a hypothetical model, not a fixed address predictable in a real program.
 
-### Bài 4. Đọc và tìm kiếm
+### Exercise 4. Read vs. Search
 
-**Đề:** Vì sao lấy `a[100]` là O(1) nhưng tìm giá trị 100 trong mảng chưa sắp xếp là O(n) trường hợp xấu nhất?
+**Problem:** Why is reading `a[100]` O(1) while searching for value 100 in an unsorted array is O(n) worst-case?
 
-**Lời giải:** Truy cập theo chỉ số đã biết **vị trí** và tính địa chỉ trực tiếp. Tìm giá trị phải xác định vị trí của phần tử; không có thông tin thứ tự hoặc chỉ mục bổ sung, có thể phải thử tất cả phần tử.
+**Solution:** Index-based access already knows the **position** and computes the address directly. Searching for a value must locate the element; without ordering information or an auxiliary index, it may have to inspect all elements.
 
-### Bài 5. Lỗi vòng lặp
+### Exercise 5. Loop Bug
 
-**Đề:** Đoạn code sau sai chỗ nào?
+**Problem:** What is wrong with the following code?
 
 ~~~python
 a = [1, 2, 3]
@@ -1254,131 +1254,128 @@ for i in range(len(a) + 1):
     print(a[i])
 ~~~
 
-**Lời giải:** `range(len(a)+1)` sinh cả chỉ số 3, nằm ngoài mảng có `n=3`. Thay bằng `range(len(a))`, sinh 0,1,2.
+**Solution:** `range(len(a)+1)` also generates index 3, which is out of bounds for an array with `n=3`. Replace with `range(len(a))`, generating 0, 1, 2.
 
-### Bài 6. Chi phí chèn
+### Exercise 6. Insertion Cost
 
-**Đề:** Với mảng độ dài `n=12`, chèn phần tử tại chỉ số 3 và giữ thứ tự. Cần dời bao nhiêu phần tử cũ?
+**Problem:** Given an array of length `n=12`, insert an element at index 3 while preserving order. How many old elements must be shifted?
 
-**Lời giải:** `n−i=12−3=9` phần tử cũ, tại các chỉ số 3 đến 11. Tổng quát là O(n) trường hợp xấu.
+**Solution:** `n−i=12−3=9` old elements, at indices 3 through 11. In general, worst-case O(n).
 
-### Bài 7. Xóa không giữ thứ tự
+### Exercise 7. Unordered Deletion
 
-**Đề:** Mảng `[A,B,C,D,E]`. Xóa B bằng cách đưa phần tử cuối vào vị trí xóa. Mảng còn lại là gì?
+**Problem:** Array `[A,B,C,D,E]`. Delete B by moving the last element into the deleted slot. What remains in the array?
 
-**Lời giải:** `[A,E,C,D]`. Thao tác nhanh nhưng không giữ thứ tự cũ.
+**Solution:** `[A,E,C,D]`. The operation is fast but does not preserve the original order.
 
-### Bài 8. Slicing Python
+### Exercise 8. Python Slicing
 
-**Đề:** Cho `a=[10,20,30,40,50]`. `a[1:4]` là gì? Tại sao không coi thao tác đó là O(1) như `a[1]`?
+**Problem:** Given `a=[10,20,30,40,50]`. What is `a[1:4]`? Why is that operation not considered O(1) like `a[1]`?
 
-**Lời giải:** Kết quả `[20,30,40]`. Python `list` tạo list mới chứa ba tham chiếu; tổng quát lát cắt lấy `k` phần tử tốn O(k) để sao chép các tham chiếu.
+**Solution:** Result `[20,30,40]`. Python `list` creates a new list containing three references; in general, a slice taking `k` elements costs O(k) to copy the references.
 
-### Bài 9. Mảng 2 chiều
+### Exercise 9. 2D Array
 
-**Đề:** Mảng row-major có `R=5` hàng, `C=7` cột. Phần tử `A[2][3]` có chỉ số phẳng từ 0 bằng bao nhiêu?
+**Problem:** A row-major array has `R=5` rows and `C=7` columns. What is the 0-based flat index of element `A[2][3]`?
 
-**Lời giải:**
+**Solution:**
 
 \[
 2\cdot7+3=17.
 \]
 
-Nếu mỗi phần tử 4 byte, độ lệch byte so với đầu là `17×4=68` byte.
+If each element is 4 bytes, the byte offset from the start is `17×4=68` bytes.
 
-### Bài 10. Tham chiếu list con
+### Exercise 10. Sublist References
 
-**Đề:** Tại sao `[[0]*3]*2` gây lỗi khi cập nhật một hàng? Viết cách tạo đúng.
+**Problem:** Why does `[[0]*3]*2` cause a bug when updating one row? Write the correct way to construct it.
 
-**Lời giải:** Hai hàng trỏ tới **cùng list con**. Tạo độc lập:
+**Solution:** Both rows point to the **same sublist**. Create independent rows:
 
 ~~~python
 a = [[0] * 3 for _ in range(2)]
 ~~~
 
-### Bài 11. Chi phí thêm cuối
+### Exercise 11. Append Cost
 
-**Đề:** Vì sao một lần `append` của mảng động có thể O(n), trong khi nhiều lần append có O(1) khấu hao mỗi lần?
+**Problem:** Why can a single `append` on a dynamic array be O(n), while many appends are O(1) amortized each?
 
-**Lời giải:** Lúc capacity đầy cần cấp vùng lớn và sao chép `n` phần tử. Nhưng nếu capacity tăng theo hệ số hình học, tổng số phần tử phải sao chép trong `n` lần append bị chặn bởi O(n). Chi phí trung bình khấu hao cho mỗi thao tác là O(1).
+**Solution:** When capacity is full, a larger buffer must be allocated and `n` elements copied. However, if capacity grows geometrically, the total number of elements copied across `n` appends is bounded by O(n). The amortized average cost per operation is O(1).
 
-### Bài 12. Lower bound
+### Exercise 12. Lower Bound
 
-**Đề:** Cho `a=[1,2,2,2,5,8]`. Tính `lower_bound(a,2)` và `lower_bound(a,3)`.
+**Problem:** Given `a=[1,2,2,2,5,8]`. Compute `lower_bound(a,2)` and `lower_bound(a,3)`.
 
-**Lời giải:** Kết quả lần lượt là **1** và **4**. Chỉ số 1 là vị trí đầu tiên có giá trị ≥2; chỉ số 4 là vị trí đầu tiên có giá trị ≥3.
+**Solution:** The results are **1** and **4**, respectively. Index 1 is the first position with value ≥2; index 4 is the first position with value ≥3.
 
-### Bài 13. Prefix sum
+### Exercise 13. Prefix Sum
 
-**Đề:** Với `a=[3,−2,5,1]` và `pref[0]=0`, hãy lập mảng `pref` và tính tổng `[1,4)`.
+**Problem:** Given `a=[3,−2,5,1]` and `pref[0]=0`, construct array `pref` and compute the sum over `[1,4)`.
 
-**Lời giải:** `pref=[0,3,1,6,7]`. Tổng `[1,4)` bằng `pref[4]−pref[1]=7−3=4`, khớp `−2+5+1=4`.
+**Solution:** `pref=[0,3,1,6,7]`. The sum over `[1,4)` equals `pref[4]−pref[1]=7−3=4`, matching `−2+5+1=4`.
 
-### Bài 14. Chi phí hai vòng lặp
+### Exercise 14. Cost of Nested Loops
 
-**Đề:** Hai vòng lặp lồng nhau đều duyệt `0..n−1`, mỗi lần đọc `a[i]` và `a[j]`. Tổng số cặp được xét là bao nhiêu?
+**Problem:** Two nested loops both iterate `0..n−1`, each reading `a[i]` and `a[j]`. How many pairs are examined in total?
 
-**Lời giải:** `n×n=n^2` cặp, nên tổng thời gian là **O(n²)** nếu xử lý mỗi cặp có chi phí hằng số. Một lần truy cập O(1) không đồng nghĩa toàn bộ thuật toán O(1).
+**Solution:** `n×n=n^2` pairs, so total time is **O(n²)** if processing each pair takes constant cost. A single O(1) access does not make an entire algorithm O(1).
 
-### Bài 15. Stack hay queue?
+### Exercise 15. Stack or Queue?
 
-**Đề:** Cần hàng đợi nhận yêu cầu mạng FIFO, thường thêm cuối và lấy đầu. Có nên dùng Python list rồi `pop(0)` liên tục không?
+**Problem:** You need a FIFO network request queue, frequently appending at the back and removing from the front. Should you use a Python list and repeatedly call `pop(0)`?
 
-**Lời giải:** Không nên khi hàng đợi lớn vì xóa đầu phải dời nhiều tham chiếu, thường O(n). Dùng `collections.deque` hoặc một circular buffer phù hợp cho thao tác đầu/cuối hiệu quả.
+**Solution:** No, when the queue is large, front deletion must shift many references, typically O(n). Use `collections.deque` or an appropriate circular buffer for efficient front/back operations.
 
-### Bài 16. Bài toán mảng rỗng
+### Exercise 16. Empty Array Problem
 
-**Đề:** Hàm tìm giá trị lớn nhất của mảng rỗng nên trả giá trị nào?
+**Problem:** What should a function finding the maximum value of an empty array return?
 
-**Lời giải:** Không có đáp án chung. Hợp đồng có thể yêu cầu **ném ngoại lệ**, trả `None` hay sử dụng một kiểu kết quả “không có giá trị”. Không được tự truy cập `a[0]` khi mảng rỗng.
+**Solution:** There is no universal answer. The contract might require **raising an exception**, returning `None`, or using a "no value" result type. Never blindly access `a[0]` when the array is empty.
 
-### Bài 17. Độ phức tạp và kiểu dữ liệu
+### Exercise 17. Complexity and Data Types
 
-**Đề:** Một Python list lưu 1 triệu số nguyên. Vì sao nói các **tham chiếu** nằm liên tiếp không đồng nghĩa 1 triệu đối tượng số nguyên nằm liên tiếp?
+**Problem:** A Python list stores 1 million integers. Why does saying the **references** lie contiguously not mean 1 million integer objects lie contiguously?
 
-**Lời giải:** List Python thường lưu một vùng **tham chiếu tới đối tượng**. Mỗi tham chiếu có thể trỏ tới đối tượng được cấp phát tại nơi khác. Chi phí và tính cục bộ của thao tác trên các đối tượng phụ thuộc layout thực, không chỉ layout của list.
+**Solution:** A Python list typically stores a region of **object references**. Each reference may point to an object allocated elsewhere. The cost and locality of operating on those objects depend on actual layout, not just list layout.
 
-### Bài 18. Đánh đổi tiền xử lý
+### Exercise 18. Preprocessing Trade-Off
 
-**Đề:** Một mảng ít thay đổi nhưng phải trả hàng triệu truy vấn tổng đoạn `[l,r)`. Duyệt mỗi đoạn hay dùng prefix sum tốt hơn?
+**Problem:** An array rarely changes but must answer millions of range-sum queries `[l,r)`. Is scanning each segment or using a prefix sum better?
 
-**Lời giải:** Dùng prefix sum: xây `O(n)` rồi mỗi truy vấn `O(1)`. Nếu mảng được cập nhật thường xuyên, cần xem lại chiến lược và cân nhắc Fenwick/segment tree.
+**Solution:** Use a prefix sum: build in `O(n)` and answer each query in `O(1)`. If the array is updated frequently, revisit the strategy and consider a Fenwick/segment tree.
 
-## 23. Checklist sử dụng mảng trong chương trình
+## 23. Checklist for Using Arrays in Programs
 
-Trước khi áp dụng một thao tác theo chỉ số, hãy kiểm tra:
+Before applying an index-based operation, check:
 
-1. **Loại mảng là gì?** Mảng C cố định, Python list động, typed array, view hay list-of-lists?
-2. **Các phần tử có kiểu/kích thước cố định không?** Có đang truy cập giá trị trực tiếp hay tham chiếu?
-3. **Chỉ số bắt đầu từ đâu?** 0, 1 hay một cận khác?
-4. **Miền hợp lệ đã rõ chưa?** Với `n` phần tử, thông thường `0≤i<n`.
-5. **Mảng có thể rỗng không?** Nếu có, thao tác truy cập đầu/cuối xử lý thế nào?
-6. **Có hỗ trợ chỉ số âm không?** Quy tắc của ngôn ngữ là gì?
-7. **Chỉ cần đọc/ghi hay phải chèn/xóa?** Đừng nhầm `a[i]=x` và `insert`.
-8. **Có cần giữ thứ tự không?** Nếu không, có thể dùng xóa không giữ thứ tự.
-9. **Có phải sao chép không?** Slice tạo bản sao hay view? Sao chép sâu hay nông?
-10. **Độ dài khác capacity thế nào?** Vùng dự phòng không đồng nghĩa phần tử đã tồn tại.
-11. **Dữ liệu có bất biến trong lúc thuật toán chạy không?** Có luồng khác sửa hoặc đổi kích thước không?
-12. **Thuật toán có đòi dữ liệu đã sắp xếp không?** Điều kiện này đã được bảo đảm chưa?
-13. **Có nhiều truy vấn lặp không?** Prefix sum, chỉ mục hay tiền xử lý có đáng chi phí không?
-14. **Bộ nhớ và cache có quan trọng không?** Layout liên tiếp, stride và kích thước đối tượng ra sao?
-15. **Chỉ số/độ dài đến từ đầu vào không tin cậy không?** Cần kiểm tra cả giới hạn và tràn số.
-16. **Đã test biên chưa?** `n=0`, `n=1`, chỉ số 0, `n−1`, `n`, dữ liệu trùng, dữ liệu rất lớn.
-17. **Đang đo thao tác hay toàn thuật toán?** Một lần đọc O(1) không làm vòng lặp O(n²) thành O(1).
+1. **What kind of array is it?** Fixed C array, dynamic Python list, typed array, view, or list-of-lists?
+2. **Do elements have fixed type/size?** Are you accessing values directly or through references?
+3. **Where does indexing start?** 0, 1, or another bound?
+4. **Is the valid range clear?** For `n` elements, normally `0≤i<n`.
+5. **Can the array be empty?** If so, how do front/back accesses behave?
+6. **Are negative indices supported?** What are the language's rules?
+7. **Do you only need read/write or insert/delete?** Do not confuse `a[i]=x` with `insert`.
+8. **Does order need to be preserved?** If not, unordered deletion may be used.
+9. **Is copying required?** Does slicing create a copy or a view? Shallow or deep copy?
+10. **How does length differ from capacity?** Spare slots do not imply existing elements.
+11. **Is data immutable while the algorithm runs?** Could another thread modify or resize it?
+12. **Does the algorithm require sorted data?** Has that condition been guaranteed?
+13. **Are there many repeated queries?** Is a prefix sum, index, or preprocessing worth the cost?
+14. **Do memory and cache matter?** What are the contiguous layout, stride, and object sizes?
+15. **Do indices/lengths come from untrusted input?** Check both bounds and integer overflow.
+16. **Have edge cases been tested?** `n=0`, `n=1`, index 0, `n−1`, `n`, duplicate values, very large inputs.
+17. **Are you measuring one operation or the whole algorithm?** An O(1) read does not turn an O(n²) loop into O(1).
 
-## 24. Tổng kết: sức mạnh của mảng đến từ cách biểu diễn
+## 24. Summary: The Power of Arrays Comes from Representation
 
-Mảng cung cấp một **ánh xạ ổn định từ chỉ số sang vị trí phần tử**. Với dữ liệu có bố trí phù hợp, địa chỉ của phần tử thứ `i` được tính trực tiếp từ địa chỉ đầu và kích thước phần tử, giúp **truy cập ngẫu nhiên O(1)** trong mô hình chuẩn.
+An array provides a **stable mapping from index to element position**. With appropriately laid-out data, the address of the `i`-th element is computed directly from the base address and element size, enabling **O(1) random access** in the standard model.
 
-Nhưng đặc tính ấy đi cùng các đánh đổi:
+However, that property comes with trade-offs:
 
-- **Chèn/xóa ở giữa** thường tốn O(n) khi cần giữ thứ tự.
-- **Mảng động** hỗ trợ mở rộng với chi phí O(1) khấu hao cho thao tác thêm cuối dưới chiến lược tăng dung lượng phù hợp, nhưng vẫn có những lần cấp phát lại tốn kém.
-- **Mảng nhiều chiều** cần hiểu layout, stride và sự khác nhau giữa mảng phẳng với list chứa list.
-- **Kiểu phần tử và ngôn ngữ** quyết định khả năng sửa, ý nghĩa chỉ số âm, kiểu lỗi khi vượt giới hạn và việc dữ liệu nằm trực tiếp hay qua tham chiếu.
-- **Tính cục bộ bộ nhớ** giúp mảng hiệu quả trong nhiều tác vụ số học và xử lý dữ liệu, nhưng không thay thế phân tích CPU/cache/I/O thực tế.
+- **Middle insertion/deletion** typically costs O(n) when order must be preserved.
+- **Dynamic arrays** support growth at O(1) amortized cost for appends under suitable capacity growth strategies, though occasional expensive reallocations still occur.
+- **Multidimensional arrays** require understanding layout, strides, and the difference between flat arrays and lists of lists.
+- **Element type and language** govern mutability, negative index semantics, out-of-bounds error behavior, and whether data resides inline or via references.
+- **Memory locality** makes arrays effective in many numerical and data-processing tasks, though it does not replace real CPU/cache/I/O analysis.
 
-Từ một mảng điểm học viên đơn giản, người học có thể xây dựng **tìm kiếm nhị phân**, **tổng tiền tố**, **hai con trỏ**, **heap**, **stack**, **buffer mạng** và nhiều cấu trúc dữ liệu phức tạp hơn. Hiểu rõ **chỉ số, độ dài, địa chỉ, chi phí thao tác và bất biến** là nền tảng để viết chương trình đúng, an toàn và hiệu quả.
-
-
-
+From a simple array of learner scores, learners can build **binary search**, **prefix sums**, **two pointers**, **heaps**, **stacks**, **network buffers**, and many more complex data structures. Understanding **indices, length, addresses, operation costs, and invariants** is the foundation for writing correct, safe, and efficient programs.

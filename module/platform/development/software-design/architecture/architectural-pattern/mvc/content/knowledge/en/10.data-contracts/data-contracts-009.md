@@ -1,75 +1,75 @@
-# Giữ hợp đồng giao diện ổn định khi mô hình lưu trữ thay đổi
+# Keeping UI Contracts Stable When the Storage Model Changes
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Trong ứng dụng MVC, dữ liệu đi qua nhiều ranh giới: cơ sở dữ liệu, Domain Model, dịch vụ ứng dụng, Controller và View hoặc API client. Các lớp này có mục đích khác nhau nên không nhất thiết phải dùng chung một cấu trúc đối tượng.
+In an MVC application, data crosses multiple boundaries: the database, the Domain Model, application services, the Controller, and the View or API client. These layers serve different purposes, so they do not need to share a single object structure.
 
-Mô hình lưu trữ thường thay đổi theo nhu cầu vận hành và phát triển. Một bảng có thể được tách thành nhiều bảng; tên cột có thể được chuẩn hóa; dữ liệu có thể chuyển từ một cơ sở dữ liệu quan hệ sang dịch vụ khác; hoặc một trường được tính toán thay vì lưu trực tiếp. Những thay đổi đó không nên tự động buộc giao diện HTML hoặc client API phải thay đổi theo.
+Storage models frequently change with operational and development needs. One table may be split into multiple tables; column names may be normalized; data may migrate from a relational database to another service; or a field may become computed rather than stored directly. Those changes should not automatically force HTML UIs or API clients to change alongside them.
 
-Ví dụ, ban đầu bảng `customer` lưu một cột `full_name`. Sau này hệ thống tách thành `first_name` và `last_name`, hoặc chuyển thông tin hồ sơ sang bảng `customer_profile`. Nếu Controller trả trực tiếp entity được ánh xạ từ bảng, thay đổi lưu trữ có thể làm thay đổi JSON hoặc thuộc tính mà View đang sử dụng. Client bị ảnh hưởng dù ý nghĩa nghiệp vụ “tên hiển thị của khách hàng” không đổi.
+For example, initially a `customer` table stores a single `full_name` column. Later the system splits it into `first_name` and `last_name`, or moves profile details into a `customer_profile` table. If the Controller returns the table-mapped entity directly, storage changes alter the JSON or properties the View relies upon. Clients are disrupted even though the business meaning of "the customer's display name" did not change.
 
-Giải pháp là xác định **hợp đồng giao diện riêng** cho dữ liệu vào và dữ liệu ra, rồi ánh xạ giữa hợp đồng đó với Domain Model và mô hình lưu trữ. Controller và View phụ thuộc vào hợp đồng được thiết kế có chủ đích; chi tiết database được giữ phía sau repository và adapter.
+The solution is to define **dedicated interface contracts** for inbound and outbound data, and map between those contracts, the Domain Model, and the storage model. The Controller and View depend on purposefully designed contracts; database details stay behind repositories and adapters.
 
-## 2. Phân biệt các mô hình dữ liệu
+## 2. Distinguishing Data Models
 
-Từ *Model* thường được dùng cho nhiều loại đối tượng. Cần phân biệt vai trò để tránh vô tình làm giao diện phụ thuộc vào schema.
+The word *Model* is often applied to many kinds of objects. Distinguishing their roles prevents accidentally coupling the UI to the database schema.
 
-| Loại mô hình | Mục đích | Ví dụ |
+| Model Type | Purpose | Example |
 |---|---|---|
-| Persistence Model / Entity | Ánh xạ dữ liệu được lưu trữ và quan hệ trong database | `CustomerEntity` có `firstName`, `lastName`, `profileId` |
-| Domain Model | Thể hiện khái niệm, trạng thái và quy tắc nghiệp vụ | `Customer` có hành vi đổi tên và kiểm tra trạng thái |
-| Request DTO / Form Object | Mô tả dữ liệu client được phép gửi vào | `UpdateCustomerRequest` |
-| Response DTO | Mô tả dữ liệu API cam kết trả về | `CustomerResponse` |
-| View Model / Page Model | Mô tả dữ liệu và trạng thái cần cho một màn hình | `CustomerDetailPage` |
-| Framework Model | Vùng chứa thuộc tính Controller chuyển cho template | `org.springframework.ui.Model` |
+| Persistence Model / Entity | Maps stored data and database relationships | `CustomerEntity` with `firstName`, `lastName`, `profileId` |
+| Domain Model | Expresses business concepts, state, and rules | `Customer` with rename behavior and status checks |
+| Request DTO / Form Object | Describes data clients are allowed to submit | `UpdateCustomerRequest` |
+| Response DTO | Describes data the API commits to return | `CustomerResponse` |
+| View Model / Page Model | Describes data and state needed by a screen | `CustomerDetailPage` |
+| Framework Model | Attribute container the Controller passes to templates | `org.springframework.ui.Model` |
 
-Các mô hình này có thể có trường trùng nhau, nhưng không nên đồng nhất chúng theo mặc định. Entity phục vụ lưu trữ; Domain Model bảo vệ nghiệp vụ; DTO và View Model xác định hợp đồng ở ranh giới giao tiếp.
+These models may share overlapping fields, yet they should not be conflated by default. Entities serve storage; Domain Models protect business logic; DTOs and View Models define boundary communication contracts.
 
-Đặc biệt, `org.springframework.ui.Model` của Spring MVC chỉ là nơi đặt thuộc tính để View sử dụng. Nó không phải Domain Model và cũng không phải entity của ORM.
+Specifically, Spring MVC's `org.springframework.ui.Model` is merely a place to attach attributes for the View. It is neither a Domain Model nor an ORM entity.
 
-## 3. Vì sao không nên trả trực tiếp entity cho giao diện?
+## 3. Why Should Entities Not Be Returned Directly to the UI?
 
-Trả trực tiếp JPA entity hoặc đối tượng persistence cho View/API có vẻ tiện vì giảm số lớp ánh xạ. Tuy nhiên, cách làm này tạo ra một hợp đồng ngầm dựa trên chi tiết lưu trữ.
+Returning a JPA entity or persistence object directly to a View or API seems convenient because it reduces mapping classes. However, this approach creates an implicit contract tied to storage details.
 
-Những rủi ro thường gặp:
+Common risks include:
 
-- **Rò rỉ schema:** đổi tên cột hoặc quan hệ entity có thể làm thay đổi cấu trúc JSON hoặc thuộc tính template.
-- **Lộ dữ liệu ngoài ý muốn:** entity có thể chứa email nội bộ, cờ quản trị, thông tin thanh toán hoặc trường chỉ dành cho máy chủ.
-- **Quan hệ ORM bị kéo theo:** serialize quan hệ lazy có thể gây truy vấn ngoài ý muốn, vòng tham chiếu hoặc lỗi khi session persistence đã đóng.
-- **Khó kiểm soát thay đổi:** thêm một trường vào entity có thể vô tình làm lộ trường đó ra response.
-- **Ghép chặt hai vòng đời:** database phải được thay đổi theo nhu cầu của client, hoặc client phải sửa theo từng lần refactor database.
-- **Khó biểu diễn dữ liệu phù hợp cho giao diện:** entity có thể chứa cấu trúc phức tạp trong khi màn hình chỉ cần một số trường đã định dạng.
+- **Schema leakage:** renaming columns or entity relationships can alter JSON structures or template properties.
+- **Unintended data exposure:** entities may hold internal emails, admin flags, payment details, or server-only fields.
+- **ORM relationships dragged along:** serializing lazy relationships can trigger unintended queries, circular references, or errors after the persistence session closes.
+- **Poor change control:** adding a field to an entity can accidentally expose that field in responses.
+- **Tightly coupled lifecycles:** the database must change around client needs, or clients must update on every database refactor.
+- **Awkward UI representation:** entities can contain complex structures whereas screens only need a few formatted fields.
 
-Không phải mọi ứng dụng đều cần một lớp DTO cho từng bảng. Nhưng tại ranh giới công khai hoặc ranh giới có vòng đời thay đổi độc lập, hợp đồng rõ ràng giúp giảm phụ thuộc và kiểm soát dữ liệu tốt hơn.
+Not every application needs a DTO class per table. At public boundaries or boundaries with independent change lifecycles, however, explicit contracts reduce coupling and tighten data control.
 
-## 4. Hợp đồng giao diện ổn định hoạt động như thế nào?
+## 4. How Does a Stable Interface Contract Work?
 
-Một luồng đọc điển hình trong Web MVC:
+A typical read flow in Web MVC:
 
 ```mermaid
 flowchart TD
     A[Database schema] --> B[Repository / Persistence Adapter]
-    B --> C[Persistence Model hoặc Query Model]
+    B --> C[Persistence Model or Query Model]
     C --> D[Mapper / Application Service]
-    D --> E[Response DTO hoặc View Model]
+    D --> E[Response DTO or View Model]
     E --> F[Controller]
-    F --> G[JSON response hoặc View]
-    G --> H[API client / Trình duyệt]
+    F --> G[JSON response or View]
+    G --> H[API client / Browser]
 ```
 
-Mỗi ranh giới có một nhiệm vụ:
+Each boundary has a distinct duty:
 
-1. Repository đọc và ghi dữ liệu theo schema hiện tại.
-2. Persistence Model mô tả cách dữ liệu được lưu hoặc truy vấn.
-3. Mapper hoặc application layer chuyển dữ liệu sang mô hình phù hợp với use case.
-4. Response DTO hoặc View Model thể hiện hợp đồng mà giao diện cần.
-5. Controller trả hợp đồng đó qua JSON hoặc đưa vào View.
+1. The Repository reads and writes data under the current schema.
+2. The Persistence Model describes how data is stored or queried.
+3. The Mapper or application layer translates data into a model suited to the use case.
+4. The Response DTO or View Model expresses the contract the UI needs.
+5. The Controller returns that contract as JSON or supplies it to a View.
 
-Khi schema thay đổi, phần repository và mapping có thể được điều chỉnh trong khi hợp đồng giao diện vẫn giữ nguyên. Nếu ý nghĩa nghiệp vụ thực sự thay đổi, hợp đồng có thể cần thay đổi có chủ đích và theo chính sách tương thích.
+When the schema changes, repositories and mappings can be adjusted while the UI contract stays unchanged. If the underlying business meaning genuinely changes, the contract can evolve deliberately under a compatibility policy.
 
-## 5. Ví dụ: đổi cấu trúc bảng khách hàng nhưng giữ API
+## 5. Example: Changing the Customer Table Structure While Keeping the API
 
-Giả sử API hiện tại trả về:
+Suppose the current API returns:
 
 ```json
 {
@@ -80,11 +80,11 @@ Giả sử API hiện tại trả về:
 }
 ```
 
-Đây là hợp đồng mà client sử dụng. Client cần biết khách hàng có `displayName`, `email` và trạng thái `active`; client không cần biết tên được lưu trong một cột hay ghép từ hai cột.
+This is the contract clients rely on. Clients need to know that a customer has `displayName`, `email`, and `active` status; clients do not need to know whether the name is stored in one column or combined from two columns.
 
-### 5.1. Persistence Model ban đầu
+### 5.1. Initial Persistence Model
 
-Ở phiên bản đầu, entity có thể ánh xạ một cột `full_name`:
+In the first version, the entity maps a single `full_name` column:
 
 ```java
 @Entity
@@ -103,7 +103,7 @@ public class CustomerEntity {
     private boolean active;
 
     protected CustomerEntity() {
-        // Constructor mặc định cho JPA
+        // Default constructor for JPA
     }
 
     public CustomerEntity(UUID id, String fullName,
@@ -114,13 +114,13 @@ public class CustomerEntity {
         this.active = active;
     }
 
-    // Getters và setters
+    // Getters and setters
 }
 ```
 
-### 5.2. Hợp đồng Response DTO
+### 5.2. Response DTO Contract
 
-Response DTO được định nghĩa theo ngôn ngữ của API:
+The Response DTO is defined in the language of the API:
 
 ```java
 public record CustomerResponse(
@@ -131,7 +131,7 @@ public record CustomerResponse(
 }
 ```
 
-Mapper chuyển entity sang DTO:
+The Mapper transforms the entity into the DTO:
 
 ```java
 public class CustomerResponseMapper {
@@ -145,7 +145,7 @@ public class CustomerResponseMapper {
 }
 ```
 
-Controller trả DTO:
+The Controller returns the DTO:
 
 ```java
 @RestController
@@ -170,11 +170,11 @@ public class CustomerController {
 }
 ```
 
-Ví dụ được rút gọn để minh họa mapping; trong ứng dụng lớn, Controller thường gọi query service hoặc Application Service thay vì trực tiếp dùng repository.
+This example is abridged to illustrate mapping; in larger applications, the Controller typically calls a query service or Application Service instead of using the repository directly.
 
-### 5.3. Persistence Model sau khi đổi schema
+### 5.3. Persistence Model After Schema Change
 
-Sau này database tách `full_name` thành hai cột:
+Later, the database splits `full_name` into two columns:
 
 ```java
 @Entity
@@ -196,7 +196,7 @@ public class CustomerEntity {
     private boolean active;
 
     protected CustomerEntity() {
-        // Constructor mặc định cho JPA
+        // Default constructor for JPA
     }
 
     public CustomerEntity(UUID id, String firstName, String lastName,
@@ -208,11 +208,11 @@ public class CustomerEntity {
         this.active = active;
     }
 
-    // Getters và setters
+    // Getters and setters
 }
 ```
 
-Chỉ mapper cần biết cách tạo tên hiển thị từ hai trường:
+Only the mapper needs to know how to assemble the display name from the two fields:
 
 ```java
 public class CustomerResponseMapper {
@@ -229,13 +229,13 @@ public class CustomerResponseMapper {
 }
 ```
 
-`CustomerResponse` vẫn giữ nguyên cấu trúc. Client tiếp tục đọc `displayName`, không cần biết schema mới có hai cột. Đây là lợi ích của việc đặt hợp đồng ở ranh giới giao diện thay vì để entity quyết định JSON.
+`CustomerResponse` keeps the exact same structure. Clients continue reading `displayName` without needing to know the new schema has two columns. This is the benefit of defining the contract at the interface boundary rather than letting the entity dictate JSON.
 
-## 6. Tách hợp đồng cho dữ liệu vào và dữ liệu ra
+## 6. Separating Input and Output Data Contracts
 
-Request và response thường có mục đích khác nhau, vì vậy nên thiết kế riêng.
+Requests and responses usually serve different purposes, so they should be designed separately.
 
-Ví dụ form cập nhật khách hàng:
+Example customer update form:
 
 ```java
 public record UpdateCustomerRequest(
@@ -245,9 +245,9 @@ public record UpdateCustomerRequest(
 }
 ```
 
-Request chỉ cho phép client gửi những trường được cập nhật. Các trường như `id`, `createdAt`, `role`, `active`, `approvedBy` hoặc `version` có thể do máy chủ quản lý và không nên tự động bind từ body nếu use case không cho phép.
+The request allows clients to submit only updatable fields. Fields such as `id`, `createdAt`, `role`, `active`, `approvedBy`, or `version` can be server-managed and must not be automatically bound from the body if the use case forbids it.
 
-Response có thể bao gồm dữ liệu dẫn xuất mà request không có:
+Responses can include derived data absent from requests:
 
 ```java
 public record CustomerDetailResponse(
@@ -260,13 +260,13 @@ public record CustomerDetailResponse(
 }
 ```
 
-Không nên dùng một DTO duy nhất cho mọi thao tác chỉ vì các trường có vẻ giống nhau. Tạo, cập nhật, danh sách và chi tiết có thể có các hợp đồng khác nhau. Tuy vậy, cũng không cần tách DTO quá mức nếu hai use case thật sự có cùng yêu cầu và cùng vòng đời.
+Do not use a single DTO for every operation merely because the fields look similar. Create, update, list, and detail operations can each require different contracts. However, avoid over-splitting DTOs if two use cases genuinely share the exact same requirements and lifecycle.
 
-## 7. Hợp đồng cho View HTML và API có thể khác nhau
+## 7. Contracts for HTML Views and APIs Can Differ
 
-Một màn hình HTML và một API response có thể cùng dựa trên một Domain Model nhưng cần dữ liệu trình bày khác nhau.
+An HTML screen and an API response may be backed by the same Domain Model yet need different presentation data.
 
-Ví dụ trang chi tiết khách hàng có thể cần:
+For example, a customer detail page might need:
 
 ```java
 public record CustomerDetailPage(
@@ -278,144 +278,144 @@ public record CustomerDetailPage(
 }
 ```
 
-API có thể trả `createdAt` ở dạng thời gian chuẩn ISO 8601 và trạng thái dưới dạng mã ổn định; View Model có thể có `formattedCreatedAt` và `statusLabel` đã được bản địa hóa. Không nên buộc API dùng chuỗi ngày đã định dạng theo locale của một trình duyệt.
+The API can return `createdAt` in standard ISO 8601 time and status as a stable code; the View Model can carry `formattedCreatedAt` and a localized `statusLabel`. Do not force an API to return date strings formatted for one browser's locale.
 
-Một số nguyên tắc:
+Key principles:
 
-- Response DTO của API nên biểu diễn dữ liệu theo hợp đồng máy có thể xử lý ổn định.
-- View Model có thể chứa nhãn, trạng thái hiển thị, URL điều hướng và các cờ phục vụ giao diện.
-- Không đưa logic phân quyền thực sự vào View Model. `canEdit` chỉ giúp ẩn/hiện điều khiển; endpoint vẫn phải kiểm tra quyền ở máy chủ.
-- Không để template phụ thuộc vào entity hoặc quan hệ ORM.
+- API Response DTOs should represent data in a machine-processable, stable contract.
+- View Models may contain labels, display states, navigation URLs, and UI flags.
+- Do not place real authorization logic in a View Model. `canEdit` only toggles UI controls; endpoints must still check permissions on the server.
+- Never let templates depend on entities or ORM relationships.
 
-## 8. Quy tắc thiết kế hợp đồng ổn định
+## 8. Rules for Designing Stable Contracts
 
-Hợp đồng ổn định không có nghĩa là không bao giờ thay đổi. Nó có nghĩa là thay đổi được quản lý và có chủ đích.
+A stable contract does not mean one that never changes. It means changes are managed and intentional.
 
-### 8.1. Giữ tên và ý nghĩa trường
+### 8.1. Preserve Field Names and Meanings
 
-Nếu client đang dùng `displayName`, không đổi thành `name` chỉ vì database đổi cột thành `first_name` và `last_name`. Tên trường giao diện nên phản ánh ngôn ngữ của hợp đồng, không sao chép tên cột.
+If clients rely on `displayName`, do not rename it to `name` just because the database renamed columns to `first_name` and `last_name`. Interface field names should reflect the contract language, not mirror column names.
 
-### 8.2. Bổ sung trường theo cách tương thích
+### 8.2. Add Fields Compatibly
 
-Thêm trường tùy chọn thường ít gây ảnh hưởng hơn xóa hoặc đổi kiểu trường. Tuy nhiên, một số client dùng schema nghiêm ngặt hoặc deserialize vào kiểu không chấp nhận trường lạ. Hãy kiểm tra hành vi client thực tế và ghi rõ chính sách tương thích.
+Adding optional fields is usually less disruptive than deleting or changing field types. Still, some clients enforce strict schemas or deserialize into types that reject unknown fields. Check actual client behavior and document compatibility policies.
 
-Khi thêm trường:
+When adding a field:
 
-- Xác định giá trị có thể vắng mặt hay luôn có.
-- Quy định ý nghĩa khi trường là `null`, không xuất hiện hoặc có giá trị mặc định.
-- Không thay đổi ý nghĩa của trường cũ.
-- Cập nhật tài liệu và contract test.
+- Specify whether the value may be absent or is always present.
+- Specify the meaning when `null`, omitted, or holding a default value.
+- Never alter the meaning of existing fields.
+- Update documentation and contract tests.
 
-### 8.3. Không đổi kiểu hoặc đơn vị âm thầm
+### 8.3. Do Not Silently Change Types or Units
 
-Không đổi `price` từ decimal sang chuỗi hoặc từ đồng sang nghìn đồng mà không thay đổi hợp đồng. Không đổi timestamp UTC thành chuỗi giờ địa phương không kèm múi giờ. Nếu cần thay đổi, cung cấp trường hoặc phiên bản mới và có kế hoạch chuyển client.
+Do not change `price` from decimal to string or from VND to thousands of VND without changing the contract. Do not change a UTC timestamp to a time-zone-less local time string. When changes are needed, introduce new fields or versions with a client migration plan.
 
-### 8.4. Thiết kế enum có khả năng mở rộng
+### 8.4. Design Extensible Enums
 
-Client có thể nhận một giá trị enum mới khi nghiệp vụ bổ sung trạng thái. Client nên có nhánh mặc định để xử lý giá trị chưa biết, hoặc API cần quy định cách mở rộng enum. Không giả định tập enum sẽ mãi cố định nếu hợp đồng cho phép thêm trạng thái.
+Clients may encounter new enum values as business logic adds states. Clients should have a default branch for unknown values, or the API must document how enums evolve. Do not assume an enum set is forever fixed if the contract permits new statuses.
 
-### 8.5. Phân trang và lọc là một phần của hợp đồng
+### 8.5. Pagination and Filtering Are Part of the Contract
 
-Không để cách database phân trang quyết định trực tiếp giao diện. Hợp đồng có thể cung cấp `items`, `page`, `size`, `totalElements` hoặc cursor. Nếu chuyển từ offset pagination sang cursor pagination, cần đánh giá tác động đến client và có thể cung cấp endpoint hoặc phiên bản mới.
+Do not let database pagination mechanics dictate the UI directly. The contract can expose `items`, `page`, `size`, `totalElements`, or cursors. Switching from offset pagination to cursor pagination requires assessing client impact and potentially introducing a new endpoint or version.
 
-## 9. Thay đổi schema database mà không phá vỡ ứng dụng
+## 9. Changing Database Schemas Without Breaking the Application
 
-Khi schema thay đổi, có thể dùng chiến lược **expand-and-contract** để triển khai an toàn, đặc biệt khi nhiều phiên bản ứng dụng cùng chạy trong quá trình deploy.
+When schemas change, the **expand-and-contract** strategy enables safe rollouts, especially when multiple application versions run concurrently during deployments.
 
-Ví dụ chuyển từ `full_name` sang `first_name` và `last_name`:
+Example migrating from `full_name` to `first_name` and `last_name`:
 
-1. **Expand:** thêm hai cột mới, ban đầu cho phép nullable hoặc có giá trị mặc định phù hợp; chưa xóa cột cũ.
-2. **Backfill:** chuyển dữ liệu cũ sang hai cột mới bằng migration có thể kiểm soát và kiểm tra.
-3. **Dual compatibility:** triển khai code có thể đọc cấu trúc mới và, nếu cần, tiếp tục ghi tương thích trong giai đoạn chuyển đổi.
-4. **Switch:** chuyển truy vấn chính sang các cột mới sau khi dữ liệu đã sẵn sàng.
-5. **Verify:** theo dõi số lượng bản ghi, dữ liệu thiếu, lỗi ghi và kết quả đọc trong thời gian chuyển đổi.
-6. **Contract:** chỉ xóa `full_name` sau khi mọi phiên bản ứng dụng, job, báo cáo và consumer không còn phụ thuộc vào cột đó.
+1. **Expand:** add the two new columns, initially nullable or with suitable defaults; keep the old column intact.
+2. **Backfill:** populate the new columns from existing data via a controllable, verifiable migration.
+3. **Dual compatibility:** deploy code that reads the new structure and, if required, continues writing compatibly during the transition window.
+4. **Switch:** route primary queries to the new columns once data is ready.
+5. **Verify:** monitor record counts, missing data, write errors, and read outputs during transition.
+6. **Contract:** drop `full_name` only after every application instance, job, report, and consumer no longer depends on it.
 
 ```mermaid
 flowchart LR
-    A[Schema cũ] --> B[Expand: thêm cột mới]
-    B --> C[Backfill dữ liệu]
-    C --> D[Code tương thích cũ và mới]
-    D --> E[Chuyển đọc/ghi sang schema mới]
-    E --> F[Kiểm tra consumer]
-    F --> G[Contract: bỏ cột cũ]
+    A[Old schema] --> B[Expand: add new columns]
+    B --> C[Backfill data]
+    C --> D[Code compatible with old and new]
+    D --> E[Switch reads/writes to new schema]
+    E --> F[Verify consumers]
+    F --> G[Contract: drop old column]
 ```
 
-Chiến lược cụ thể phụ thuộc database, quy mô dữ liệu và cách deploy. Không phải lúc nào cũng cần dual-write; nếu dùng, phải xác định thứ tự ghi, xử lý lỗi một phía và cơ chế đối soát. Với dữ liệu lớn, backfill nên theo batch, có thể tiếp tục hoặc chạy lại an toàn.
+Specific strategies depend on the database, data scale, and deployment model. Dual-writes are not always necessary; if used, define write ordering, partial-failure handling, and reconciliation checks. For large datasets, run backfills in resumable, idempotent batches.
 
-Điểm quan trọng là migration schema và thay đổi API/View contract là hai loại thay đổi độc lập. Có thể đổi schema mà không đổi response; cũng có thể thay đổi response trong khi schema vẫn giữ nguyên.
+The key point is that schema migrations and API/View contract changes are independent kinds of changes. Schemas can evolve without changing responses; responses can also evolve while schemas remain unchanged.
 
-## 10. Mapping và vị trí của nó trong MVC
+## 10. Mapping and Its Placement in MVC
 
-Mapping có thể đặt ở nhiều nơi tùy mức độ phức tạp:
+Mapping can live in different places depending on complexity:
 
-- Mapper thuần cho DTO đơn giản có thể nằm ở application layer hoặc một package mapping riêng.
-- Query service có thể chiếu dữ liệu trực tiếp thành read DTO nếu chỉ cần đọc và không cần nạp toàn bộ aggregate.
-- Domain Model không nên chứa annotation JSON hoặc biết tên trường API nếu điều đó làm nó phụ thuộc vào giao thức.
-- Controller có thể thực hiện mapping rất nhỏ, nhưng không nên chứa quy tắc chuyển đổi phức tạp hoặc lặp lại ở nhiều endpoint.
-- Repository không nên trả cấu trúc JSON công khai như một cách để tránh định nghĩa hợp đồng, trừ khi đó là một read model được thiết kế có chủ đích cho query boundary.
+- Pure mappers for simple DTOs can live in the application layer or a dedicated mapping package.
+- Query services can project data directly into read DTOs when only reading and loading full aggregates is unnecessary.
+- Domain Models should not hold JSON annotations or know API field names if doing so couples them to the protocol.
+- Controllers can perform tiny mappings, yet should not hold complex or duplicated transformation logic across endpoints.
+- Repositories should not return public JSON structures to avoid defining contracts, unless it is an explicitly designed read model at a query boundary.
 
-Một mapper tốt cần rõ ràng và có thể kiểm thử. Không nên tạo một framework mapping phức tạp cho vài trường đơn giản; cũng không nên viết lại cùng phép chuyển đổi ở nhiều Controller.
+A good mapper is clear and testable. Do not introduce heavy mapping frameworks for a few simple fields; equally, do not repeat identical conversions across multiple Controllers.
 
-## 11. Hợp đồng lỗi và dữ liệu tùy chọn
+## 11. Error Contracts and Optional Data
 
-Hợp đồng không chỉ gồm response thành công. Client còn cần biết cách diễn giải lỗi, dữ liệu vắng mặt và các trường có thể null.
+Contracts cover more than success responses. Clients also need to know how to interpret errors, missing data, and nullable fields.
 
-Ví dụ một response lỗi ổn định:
+Example of a stable error response:
 
 ```json
 {
   "type": "https://api.example.test/problems/customer-not-found",
-  "title": "Không tìm thấy khách hàng",
+  "title": "Customer not found",
   "status": 404,
   "code": "CUSTOMER_NOT_FOUND",
-  "detail": "Không tìm thấy khách hàng được yêu cầu."
+  "detail": "The requested customer could not be found."
 }
 ```
 
-Mã `code` giúp client xử lý theo chương trình; `title` và `detail` dành cho con người. Không để client phải phân tích câu thông báo để đoán nguyên nhân.
+The `code` lets clients handle errors programmatically; `title` and `detail` are for humans. Never force clients to parse message prose to guess the error cause.
 
-Với trường tùy chọn, cần quy định rõ:
+For optional fields, define clearly:
 
-- Trường không xuất hiện nghĩa là không được cung cấp, chưa tải hoặc không áp dụng?
-- `null` nghĩa là không có giá trị, bị ẩn hay chưa xác định?
-- Chuỗi rỗng có khác với `null` không?
-- Khi cập nhật một phần, bỏ trường có nghĩa là giữ nguyên hay xóa giá trị?
+- Does an omitted field mean not provided, not loaded, or not applicable?
+- Does `null` mean no value, hidden, or unknown?
+- Does an empty string differ from `null`?
+- On partial updates, does omitting a field keep it unchanged or clear its value?
 
-Đặc biệt với `PATCH`, ngữ nghĩa của trường bị bỏ qua và trường được gửi với `null` phụ thuộc định dạng patch được chọn. Hãy định nghĩa rõ trong hợp đồng.
+Specifically for `PATCH`, the semantics of omitted fields and fields sent as `null` depend on the chosen patch format. Document them clearly in the contract.
 
-## 12. Versioning khi thực sự cần thay đổi hợp đồng
+## 12. Versioning When Contract Changes Are Genuinely Needed
 
-Nếu cần một thay đổi không tương thích, có thể dùng versioning thay vì âm thầm phá vỡ client.
+If a breaking change is necessary, use versioning instead of silently breaking clients.
 
-Các chiến lược thường gặp:
+Common strategies:
 
-- Version trong URL, ví dụ `/api/v1/customers` và `/api/v2/customers`.
-- Version qua media type hoặc header theo chính sách API.
-- Duy trì endpoint cũ trong thời gian chuyển đổi rồi ngừng hỗ trợ theo lịch đã công bố.
+- URL versioning, such as `/api/v1/customers` and `/api/v2/customers`.
+- Media type or header versioning per API policy.
+- Maintaining the old endpoint during a transition period before sunsetting on a published schedule.
 
-Không cần tăng version chỉ vì database đổi schema. Versioning dành cho thay đổi hợp đồng bên ngoài. Khi version mới ra đời, cần xác định:
+Do not bump API versions merely because the database schema changed. Versioning is for external contract changes. When introducing a new version, specify:
 
-1. Khác biệt giữa phiên bản cũ và mới.
-2. Thời gian hỗ trợ phiên bản cũ.
-3. Cách client phát hiện và chuyển sang phiên bản mới.
-4. Kiểm thử tương thích cho cả hai phiên bản trong giai đoạn chuyển tiếp.
-5. Thời điểm ngừng hỗ trợ và thông báo cho consumer.
+1. Differences between the old and new versions.
+2. Support window for the old version.
+3. How clients discover and migrate to the new version.
+4. Compatibility tests for both versions during transition.
+5. Sunset date and consumer notification plan.
 
-## 13. Kiểm thử hợp đồng dữ liệu
+## 13. Testing Data Contracts
 
-Kiểm thử hợp đồng giúp bảo đảm thay đổi nội bộ không vô tình thay đổi response mà client đang sử dụng.
+Contract tests ensure internal changes do not accidentally alter responses that clients depend on.
 
-| Loại kiểm thử | Mục tiêu | Ví dụ |
+| Test Type | Goal | Example |
 |---|---|---|
-| Mapper unit test | Mapping từ persistence/domain model sang DTO đúng | `firstName` + `lastName` tạo `displayName` |
-| Controller test | Endpoint trả đúng status, content type và trường dữ liệu | JSON vẫn có `displayName`, `email`, `active` |
-| Serialization test | Kiểu dữ liệu và định dạng JSON ổn định | UUID, timestamp, decimal và nullability |
-| Consumer contract test | Provider đáp ứng kỳ vọng của client đã đăng ký | Client cần `displayName` và mã lỗi `CUSTOMER_NOT_FOUND` |
-| Schema migration test | Dữ liệu cũ được chuyển đúng sang schema mới | Backfill tên và kiểm tra bản ghi thiếu |
-| Compatibility test | Phiên bản mới vẫn phục vụ consumer cũ trong thời gian hỗ trợ | Response bổ sung trường nhưng không đổi trường cũ |
+| Mapper unit test | Mapping from persistence/domain model to DTO is accurate | `firstName` + `lastName` produces `displayName` |
+| Controller test | Endpoint returns right status, content type, and fields | JSON still contains `displayName`, `email`, `active` |
+| Serialization test | Data types and JSON formats remain stable | UUID, timestamp, decimal, and nullability |
+| Consumer contract test | Provider satisfies registered client expectations | Client expects `displayName` and error code `CUSTOMER_NOT_FOUND` |
+| Schema migration test | Old data migrates accurately to new schema | Backfill names and check missing records |
+| Compatibility test | New version still serves old consumers during support window | Response adds field without changing existing fields |
 
-Ví dụ mapper test:
+Example mapper test:
 
 ```java
 class CustomerResponseMapperTest {
@@ -438,35 +438,35 @@ class CustomerResponseMapperTest {
 }
 ```
 
-Test trên tập trung vào hợp đồng đầu ra, không cần biết dữ liệu đến từ cột nào. Ngoài unit test, nên lưu mẫu response hoặc schema OpenAPI và kiểm tra thay đổi trong CI để phát hiện breaking change sớm.
+This test focuses on the output contract regardless of which columns stored the data. Beyond unit tests, save sample responses or OpenAPI schemas and verify them in CI to catch breaking changes early.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-1. **Serialize entity trực tiếp:** schema database vô tình trở thành API contract.
-2. **Dùng chung một lớp cho request, entity và response:** client có thể cập nhật trường nội bộ hoặc nhận quá nhiều dữ liệu.
-3. **Đổi tên trường API theo tên cột:** một refactor database buộc mọi client sửa theo.
-4. **Đưa logic mapping vào nhiều Controller:** cùng một dữ liệu có thể được chuyển đổi không nhất quán giữa endpoint.
-5. **Ẩn thay đổi ý nghĩa sau tên trường cũ:** giữ tên `price` nhưng đổi đơn vị hoặc tiền tệ là breaking change về ngữ nghĩa.
-6. **Xóa cột cũ quá sớm:** phiên bản ứng dụng cũ hoặc job nền vẫn có thể đang đọc/ghi cột đó.
-7. **Không định nghĩa null và trường tùy chọn:** client không biết cách xử lý dữ liệu vắng mặt.
-8. **Không kiểm thử contract:** thay đổi serializer hoặc mapper có thể làm hỏng client mà unit test nghiệp vụ không phát hiện.
-9. **Version API vì thay đổi database:** trộn lẫn vòng đời nội bộ với vòng đời hợp đồng bên ngoài.
+1. **Serializing entities directly:** the database schema accidentally becomes the API contract.
+2. **Sharing one class for request, entity, and response:** clients may update internal fields or receive excessive data.
+3. **Renaming API fields to match column names:** every database refactor forces all clients to update.
+4. **Spreading mapping logic across Controllers:** the same data gets converted inconsistently across endpoints.
+5. **Hiding semantic changes behind old field names:** keeping `price` while changing currency or units is a semantic breaking change.
+6. **Dropping old columns too early:** older app versions or background jobs may still read/write them.
+7. **Leaving null and optional fields undefined:** clients do not know how to handle absent data.
+8. **Skipping contract tests:** serializer or mapper changes can break clients unnoticed by business unit tests.
+9. **Versioning APIs for database changes:** conflating internal lifecycles with external contract lifecycles.
 
-## 15. Quy trình giữ hợp đồng ổn định
+## 15. Process for Keeping Contracts Stable
 
-Khi cần thay đổi mô hình lưu trữ, có thể thực hiện theo trình tự:
+When modifying the storage model, follow this sequence:
 
-1. Liệt kê các View, API client và consumer đang sử dụng dữ liệu bị ảnh hưởng.
-2. Xác định hợp đồng bên ngoài hiện tại và những trường client thực sự phụ thuộc.
-3. Thiết kế schema mới cùng chiến lược migration tương thích.
-4. Điều chỉnh repository, query model và mapper để vẫn tạo ra hợp đồng cũ.
-5. Chạy mapper test, controller/serialization test, consumer contract test và migration test.
-6. Triển khai theo expand-and-contract nếu các phiên bản có thể cùng tồn tại.
-7. Theo dõi lỗi và mức sử dụng schema cũ trước khi loại bỏ cột hoặc bảng cũ.
-8. Chỉ version API khi hợp đồng bên ngoài thực sự cần thay đổi không tương thích.
+1. List all Views, API clients, and consumers using the affected data.
+2. Identify the current external contract and fields clients truly depend on.
+3. Design the new schema along with a compatible migration strategy.
+4. Update repositories, query models, and mappers so they continue producing the old contract.
+5. Run mapper tests, controller/serialization tests, consumer contract tests, and migration tests.
+6. Deploy using expand-and-contract if multiple versions can coexist.
+7. Monitor errors and old-schema usage before removing legacy columns or tables.
+8. Version the API only when the external contract genuinely requires a breaking change.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Giữ hợp đồng giao diện ổn định khi mô hình lưu trữ thay đổi bằng cách tách Persistence Model, Domain Model, Request DTO, Response DTO và View Model theo trách nhiệm của chúng. Repository và mapper hấp thụ thay đổi schema; Controller và View tiếp tục sử dụng hợp đồng đã được thiết kế cho client.
+Keep UI contracts stable as the storage model evolves by separating Persistence Models, Domain Models, Request DTOs, Response DTOs, and View Models by responsibility. Repositories and mappers absorb schema changes; Controllers and Views continue using client-designed contracts.
 
-Hợp đồng cần có tên trường, kiểu dữ liệu, nullability, ngữ nghĩa và cách xử lý lỗi rõ ràng. Thay đổi database nên được triển khai theo chiến lược migration an toàn như expand-and-contract; thay đổi API không tương thích cần có versioning và lộ trình chuyển đổi. Contract test giúp xác minh rằng các thay đổi nội bộ không vô tình phá vỡ giao diện đang được sử dụng.
+Contracts require clear field names, data types, nullability, semantics, and error handling. Database changes should roll out via safe migration strategies like expand-and-contract; breaking API changes require versioning and a transition path. Contract tests verify that internal modifications do not unintentionally break active interfaces.

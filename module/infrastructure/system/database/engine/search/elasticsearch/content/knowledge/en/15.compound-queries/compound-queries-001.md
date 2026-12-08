@@ -1,34 +1,34 @@
-# Bool query với must, filter, should và must_not
+# Bool query with must, filter, should, and must_not
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Truy vấn kết hợp** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, một truy vấn thực tế thường cần phối hợp nhiều điều kiện: có từ khóa phù hợp, thuộc danh mục được chọn, thỏa giới hạn giá, ưu tiên một số đặc điểm và loại những document không được phép xuất hiện. `bool` query là công cụ nền tảng để kết hợp các điều kiện đó trong Elasticsearch Query DSL.
+In the **Compound Queries** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, a real-world query often needs to coordinate multiple conditions: matching keywords, belonging to a selected category, satisfying a price limit, boosting certain traits, and excluding documents that must not appear. The `bool` query is the foundational tool for combining these conditions in Elasticsearch Query DSL.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cấu trúc `bool` và vai trò của bốn clause `must`, `filter`, `should`, `must_not`.
-2. Phân biệt **query context** (tính relevance score) và **filter context** (chỉ xác định khớp/không khớp).
-3. Kết hợp điều kiện AND, OR, NOT đúng theo yêu cầu nghiệp vụ.
-4. Hiểu quy tắc mặc định của `minimum_should_match` và vì sao `should` đôi khi chỉ tăng điểm mà không bắt buộc document phải khớp.
-5. Dùng bool lồng nhau để nhóm logic, kiểm soát phạm vi điều kiện và tránh lỗi do đặt sai clause.
-6. Kiểm chứng query bằng mapping, Validate API, tập dữ liệu đối chứng và Search API.
-7. Thiết kế bool query dễ bảo trì cho ứng dụng Java/Spring Data Elasticsearch, đồng thời kiểm soát relevance và hiệu năng.
+1. Explain the `bool` structure and the roles of the four clauses: `must`, `filter`, `should`, and `must_not`.
+2. Distinguish between **query context** (calculates relevance score) and **filter context** (determines match/no-match only).
+3. Combine AND, OR, and NOT conditions accurately according to business requirements.
+4. Understand the default rules for `minimum_should_match` and why `should` sometimes only boosts the score without requiring a document to match.
+5. Use nested bool queries to group logic, control condition scopes, and avoid errors caused by misplaced clauses.
+6. Verify queries using mappings, the Validate API, a reference dataset, and the Search API.
+7. Design maintainable bool queries for Java/Spring Data Elasticsearch applications while controlling relevance and performance.
 
-Các ví dụ sử dụng Elasticsearch REST API trong Kibana Dev Tools. `bool` query có thể được lồng với nhiều query type khác; chi tiết scoring và rewrite có thể thay đổi theo cấu hình/version, vì vậy cần kiểm thử trên cluster mục tiêu.
+The examples use the Elasticsearch REST API in Kibana Dev Tools. `bool` queries can be nested with many other query types; scoring and rewrite details may vary by configuration and version, so testing on the target cluster is required.
 
-## 1. Vì sao cần compound query?
+## 1. Why do we need compound queries?
 
-Một trang tìm kiếm sản phẩm có thể cần đáp ứng đồng thời:
+A product search page may need to satisfy all of the following simultaneously:
 
-- Tiêu đề phải liên quan đến từ khóa “Elasticsearch”.
-- Sản phẩm thuộc category `search`.
-- Giá không vượt quá 300.000 VND.
-- Ưu tiên sản phẩm có tag `java` hoặc `vector`.
-- Loại sản phẩm có trạng thái `draft`.
+- The title must be relevant to the keyword "Elasticsearch".
+- The product belongs to the `search` category.
+- The price does not exceed 300,000 VND.
+- Products with the `java` or `vector` tag are prioritized.
+- Products with the `draft` status are excluded.
 
-Đây không phải một điều kiện đơn lẻ. Có điều kiện **bắt buộc**, điều kiện **lọc cấu trúc**, điều kiện **ưu tiên**, và điều kiện **loại trừ**.
+This is not a single condition. There are **mandatory** conditions, **structural filter** conditions, **priority/boost** conditions, and **exclusion** conditions.
 
-`bool` query cho phép biểu diễn tất cả trong một cấu trúc:
+A `bool` query allows expressing all of them in a single structure:
 
 ```json
 {
@@ -54,19 +54,19 @@ Một trang tìm kiếm sản phẩm có thể cần đáp ứng đồng thời:
 }
 ```
 
-Đọc theo nghiệp vụ:
+Reading this in business terms:
 
-- `must`: phải tìm thấy từ khóa trong tiêu đề.
-- `filter`: category và giá phải thỏa điều kiện, không cần tính điểm cho các filter này.
-- `should`: ưu tiên document có tag java hoặc vector; với `minimum_should_match: 1`, ít nhất một tag phải khớp.
-- `must_not`: loại document có status draft.
-- `minimum_should_match`: quy định số clause `should` tối thiểu phải khớp.
+- `must`: the keyword must be found in the title.
+- `filter`: category and price must satisfy the conditions, without needing to compute scores for these filters.
+- `should`: prioritize documents with the `java` or `vector` tag; with `minimum_should_match: 1`, at least one tag must match.
+- `must_not`: exclude documents with status `draft`.
+- `minimum_should_match`: specifies the minimum number of `should` clauses that must match.
 
-**Không phải mọi clause trong bool đều mang cùng ý nghĩa.** Đặt một điều kiện vào `should` thay vì `filter` có thể thay đổi tập kết quả; đặt nó vào `must` thay vì `filter` có thể thay đổi relevance score.
+**Not every clause in a bool query carries the same semantics.** Placing a condition in `should` instead of `filter` can change the result set; placing it in `must` instead of `filter` can alter the relevance score.
 
-## 2. Cấu trúc Bool Query
+## 2. Bool Query Structure
 
-### 2.1. Cú pháp tổng quát
+### 2.1. General syntax
 
 ```json
 {
@@ -83,48 +83,48 @@ Một trang tìm kiếm sản phẩm có thể cần đáp ứng đồng thời:
 }
 ```
 
-Các mảng `must`, `filter`, `should`, `must_not` có thể chứa một hoặc nhiều query. Một số thuộc tính như `minimum_should_match` và `boost` là tùy chọn. Không cần khai báo mảng rỗng nếu không sử dụng clause đó.
+The `must`, `filter`, `should`, and `must_not` arrays can contain one or more queries. Attributes such as `minimum_should_match` and `boost` are optional. You do not need to declare an empty array if a clause is not used.
 
-### 2.2. Bốn clause và logic tương ứng
+### 2.2. The four clauses and their corresponding logic
 
-| Clause | Ý nghĩa | Logic gần đúng | Có tính điểm? |
+| Clause | Meaning | Approximate logic | Scored? |
 |---|---|---|---|
-| `must` | Query con bắt buộc phải khớp | AND | Có |
-| `filter` | Điều kiện lọc bắt buộc phải khớp | AND | Không |
-| `should` | Điều kiện nên khớp; có thể bắt buộc tùy `minimum_should_match` | OR/boost | Có |
-| `must_not` | Query con không được khớp | NOT | Không |
+| `must` | Sub-queries must match | AND | Yes |
+| `filter` | Filter conditions must match | AND | No |
+| `should` | Conditions that should match; may be required depending on `minimum_should_match` | OR/boost | Yes |
+| `must_not` | Sub-queries must not match | NOT | No |
 
-Một bool query có thể chứa nhiều clause cùng loại. Tất cả `must` và `filter` phải khớp; bất kỳ query con nào trong `must_not` khớp thì document bị loại; `should` được diễn giải theo quy tắc minimum match.
+A bool query can contain multiple clauses of the same type. All `must` and `filter` clauses must match; if any sub-query in `must_not` matches, the document is excluded; `should` is interpreted according to the minimum match rules.
 
-### 2.3. Minh họa logic
+### 2.3. Logic illustration
 
 ```mermaid
 flowchart TD
-    D["Document"] --> M{"Tất cả must khớp?"}
-    M -->|Không| X["Loại document"]
-    M -->|Có| F{"Tất cả filter khớp?"}
-    F -->|Không| X
-    F -->|Có| N{"Có must_not nào khớp?"}
-    N -->|Có| X
-    N -->|Không| S{"Đạt minimum_should_match?"}
-    S -->|Không| X
-    S -->|Có| H["Document được trả về"]
-    H --> SCORE["Score từ các clause query context phù hợp"]
+    D["Document"] --> M{"All must match?"}
+    M -->|No| X["Exclude document"]
+    M -->|Yes| F{"All filter match?"}
+    F -->|No| X
+    F -->|Yes| N{"Any must_not matches?"}
+    N -->|Yes| X
+    N -->|No| S{"Meets minimum_should_match?"}
+    S -->|No| X
+    S -->|Yes| H["Document returned"]
+    H --> SCORE["Score from matching query-context clauses"]
 ```
 
-Sơ đồ thể hiện logic chọn document ở mức khái niệm. Trong thực thi thực tế, Elasticsearch/Lucene xử lý các query clause và scoring theo cách tối ưu nội bộ; không nên hiểu đây là thứ tự chạy tuần tự cố định.
+The diagram illustrates document selection logic at a conceptual level. In actual execution, Elasticsearch/Lucene processes query clauses and scoring using internal optimizations; this should not be interpreted as a fixed sequential execution order.
 
-## 3. Query context và Filter context
+## 3. Query context and Filter context
 
-### 3.1. Query context: document khớp đến mức nào?
+### 3.1. Query context: how well does a document match?
 
-Query context trả lời câu hỏi:
+Query context answers the question:
 
-> Document có phù hợp với truy vấn này không, và mức độ phù hợp cao đến đâu?
+> Does the document match this query, and how relevant is it?
 
-Các query đặt trong `must` và `should` thường chạy ở query context. Elasticsearch có thể tính `_score` dựa trên loại query, term statistics, similarity (thường là BM25 cho full-text nếu cấu hình mặc định phù hợp), boost và các điều kiện liên quan.
+Queries placed in `must` and `should` typically run in query context. Elasticsearch can calculate `_score` based on query type, term statistics, similarity (usually BM25 for full-text under default settings), boost, and related factors.
 
-Ví dụ:
+Example:
 
 ```http
 GET /products/_search
@@ -143,13 +143,13 @@ GET /products/_search
 }
 ```
 
-Các document có title khớp “Elasticsearch” được tính điểm liên quan. Hai document cùng khớp vẫn có thể có `_score` khác nhau do tần suất term, độ dài field, similarity và các yếu tố scoring khác.
+Documents whose title matches "Elasticsearch" receive a relevance score. Two matching documents can still have different `_score` values due to term frequency, field length, similarity, and other scoring factors.
 
-### 3.2. Filter context: document có thỏa điều kiện không?
+### 3.2. Filter context: does the document satisfy the condition?
 
-Filter context chỉ trả lời đúng/sai. Nó không tính relevance score cho điều kiện đó.
+Filter context only answers true/false. It does not calculate a relevance score for that condition.
 
-Ví dụ:
+Example:
 
 ```http
 GET /products/_search
@@ -175,30 +175,30 @@ GET /products/_search
 }
 ```
 
-Các điều kiện category và price là điều kiện cấu trúc. Sản phẩm có giá 250.000 không “liên quan hơn” sản phẩm giá 300.000 theo relevance chỉ vì giá thấp hơn; chúng chỉ cùng thỏa filter.
+The category and price conditions are structural conditions. A product priced at 250,000 is not "more relevant" than one priced at 300,000 simply because its price is lower; they merely both satisfy the filter.
 
-### 3.3. Khi nào dùng clause nào?
+### 3.3. When to use which clause?
 
-| Yêu cầu | Clause phù hợp | Lý do |
+| Requirement | Appropriate clause | Reason |
 |---|---|---|
-| Tiêu đề phải chứa từ khóa | `must` | Full-text relevance cần đóng góp score |
-| Category phải bằng search | `filter` | Điều kiện exact match, không cần score |
-| Giá phải dưới ngưỡng | `filter` | Điều kiện range cấu trúc |
-| Tag java hoặc vector giúp kết quả hữu ích hơn | `should` | Tăng điểm hoặc yêu cầu match tùy minimum |
-| Không được là sản phẩm draft | `must_not` | Loại trừ |
-| Phải có field published_at | `filter` chứa `exists` | Kiểm tra điều kiện dữ liệu |
+| Title must contain the keyword | `must` | Full-text relevance needs to contribute to the score |
+| Category must equal search | `filter` | Exact match condition, no score needed |
+| Price must be below threshold | `filter` | Structural range condition |
+| Tag java or vector makes results more useful | `should` | Boosts score or requires match depending on minimum |
+| Must not be a draft product | `must_not` | Exclusion |
+| Must have the published_at field | `filter` containing `exists` | Data condition check |
 
-Một nguyên tắc thực dụng: **dùng filter cho điều kiện đúng/sai ổn định; dùng must/should khi nội dung truy vấn cần ảnh hưởng relevance**. Không nên đặt tất cả vào `must` chỉ vì muốn query “dễ đọc”.
+A practical rule of thumb: **use `filter` for stable true/false conditions; use `must`/`should` when the query content needs to affect relevance**. Do not put everything in `must` just to make the query look "readable".
 
-### 3.4. Filter không có nghĩa luôn được cache
+### 3.4. Filter does not mean always cached
 
-Filter context không tính score và có thể tận dụng các cơ chế tối ưu/cache của Elasticsearch/Lucene. Nhưng không nên khẳng định mọi filter đều được cache hoặc luôn nhanh hơn trong mọi trường hợp. Cache phụ thuộc loại query, segment, tần suất, bộ nhớ, phiên bản và trạng thái shard.
+Filter context does not compute scores and can leverage Elasticsearch/Lucene optimizations and caching mechanisms. However, you should not claim that every filter is cached or always faster in every scenario. Caching depends on query type, segments, frequency, memory, version, and shard state.
 
-Hãy chọn `filter` vì đúng semantics của nghiệp vụ; sau đó đo hiệu năng trên workload thực tế.
+Choose `filter` for accurate business semantics first; then measure performance on actual workloads.
 
-## 4. `must` — tất cả điều kiện bắt buộc và có scoring
+## 4. `must` — all mandatory conditions with scoring
 
-### 4.1. Nhiều must tương đương logic AND
+### 4.1. Multiple must clauses equal AND logic
 
 ```http
 GET /products/_search
@@ -222,15 +222,15 @@ GET /products/_search
 }
 ```
 
-Document phải thỏa cả hai query con: title liên quan đến Elasticsearch **và** description liên quan đến Java.
+A document must satisfy both sub-queries: title relevant to Elasticsearch **and** description relevant to Java.
 
-Mỗi query trong `must` có thể đóng góp vào điểm số tổng hợp của bool query. Nếu chỉ cần điều kiện đúng/sai, hãy cân nhắc đặt query phù hợp trong `filter`.
+Each query in `must` can contribute to the combined score of the bool query. If you only need a true/false check, consider placing the appropriate query in `filter`.
 
-### 4.2. Must với nhiều loại query
+### 4.2. Must with multiple query types
 
-`must` không chỉ chứa `match`. Nó có thể chứa `term`, `range`, `exists`, `nested`, bool lồng nhau và nhiều query khác. Tuy nhiên, cách dùng clause cần phù hợp với scoring.
+`must` does not only contain `match`. It can contain `term`, `range`, `exists`, `nested`, nested bools, and many other queries. However, clause usage should align with scoring needs.
 
-Ví dụ bắt buộc khớp tiêu đề và một cụm từ trong mô tả:
+Example requiring a title match and a phrase in the description:
 
 ```json
 {
@@ -251,11 +251,11 @@ Ví dụ bắt buộc khớp tiêu đề và một cụm từ trong mô tả:
 }
 ```
 
-Cả hai điều kiện đều cần đúng. Nếu query mô tả chỉ là điều kiện kiểm tra tồn tại, không phải tín hiệu relevance, có thể thiết kế lại để không tính điểm không cần thiết.
+Both conditions must hold. If the description query is purely an existence check rather than a relevance signal, it can be redesigned to avoid unnecessary scoring.
 
-### 4.3. Must không phải lúc nào cũng là lựa chọn tốt nhất cho exact condition
+### 4.3. Must is not always the best choice for exact conditions
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -268,11 +268,11 @@ Ví dụ:
 }
 ```
 
-Query vẫn hợp lệ. Tuy nhiên, nếu category và giá chỉ là filter cấu trúc, nên chuyển sang `filter` để diễn đạt đúng mục đích và tránh score không cần thiết.
+This query is valid. However, if category and price are merely structural filters, they should be moved to `filter` to express the intent accurately and avoid unnecessary scoring.
 
-## 5. `filter` — điều kiện bắt buộc không tính điểm
+## 5. `filter` — mandatory conditions without scoring
 
-### 5.1. Dùng filter cho category, trạng thái, ngày và giá
+### 5.1. Using filter for category, status, date, and price
 
 ```http
 GET /products/_search
@@ -310,11 +310,11 @@ GET /products/_search
 }
 ```
 
-Tất cả filter phải thỏa. Không có filter nào làm tăng hoặc giảm `_score`.
+All filters must be satisfied. None of the filters increase or decrease `_score`.
 
-### 5.2. Kết hợp must và filter
+### 5.2. Combining must and filter
 
-Một truy vấn tìm kiếm sản phẩm thường có cả relevance và điều kiện cấu trúc:
+A product search query usually has both relevance and structural conditions:
 
 ```http
 GET /products/_search
@@ -352,11 +352,11 @@ GET /products/_search
 }
 ```
 
-Document phải liên quan tới từ khóa và đồng thời đáp ứng category, status, price. Điểm số chủ yếu đến từ query ở `must`; các filter chỉ giới hạn tập document được xét.
+A document must be relevant to the keyword while simultaneously meeting category, status, and price criteria. The score primarily comes from the queries in `must`; the filters merely restrict the set of candidate documents.
 
-### 5.3. Filter có thể lồng nhau
+### 5.3. Filters can be nested
 
-Có thể đặt bool query trong filter khi cần nhóm logic:
+You can place a bool query inside `filter` when you need to group logic:
 
 ```json
 {
@@ -383,11 +383,11 @@ Có thể đặt bool query trong filter khi cần nhóm logic:
 }
 ```
 
-Nghĩa là category phải là search **hoặc** database, và giá không quá 300.000. Bool con nằm trong filter context nên nhóm điều kiện này không đóng góp relevance score.
+This means category must be `search` **or** `database`, and price must not exceed 300,000. Because the inner bool sits inside filter context, this condition group contributes no relevance score.
 
-## 6. `should` — điều kiện OR và tăng relevance
+## 6. `should` — OR conditions and boosting relevance
 
-### 6.1. Nhiều should thường mang nghĩa OR
+### 6.1. Multiple should clauses usually mean OR
 
 ```http
 GET /products/_search
@@ -412,15 +412,15 @@ GET /products/_search
 }
 ```
 
-Document phải khớp ít nhất một trong hai điều kiện. Nếu không đặt `minimum_should_match`, quy tắc mặc định cần được hiểu trước khi dự đoán kết quả.
+A document must match at least one of the two conditions. If `minimum_should_match` is omitted, you need to understand the default rule before predicting results.
 
-### 6.2. `should` mặc định có thể chỉ tăng điểm
+### 6.2. Default `should` behavior may only boost scores
 
-Đây là một trong những lỗi thường gặp nhất.
+This is one of the most common mistakes.
 
-Nếu bool query có ít nhất một `must` hoặc `filter`, và có `should` nhưng **không chỉ định `minimum_should_match`**, giá trị mặc định là **0**. Điều đó có nghĩa các should clause là tùy chọn: document không cần khớp should vẫn có thể được trả về nếu thỏa must/filter.
+If a bool query has at least one `must` or `filter` clause, and has `should` clauses **without specifying `minimum_should_match`**, the default value is **0**. That means the `should` clauses are optional: a document does not need to match any `should` clause to be returned as long as it satisfies `must`/`filter`.
 
-Ví dụ:
+Example:
 
 ```http
 GET /products/_search
@@ -458,14 +458,14 @@ GET /products/_search
 }
 ```
 
-Với query này:
+With this query:
 
-- Document bắt buộc phải khớp title Elasticsearch.
-- Document bắt buộc thuộc category search.
-- Có tag java hoặc vector thì được tăng score.
-- Không có hai tag này vẫn có thể xuất hiện nếu thỏa must và filter.
+- A document must match the title "Elasticsearch".
+- A document must belong to category `search`.
+- Having the `java` or `vector` tag increases the score.
+- Documents without either tag can still appear if they satisfy `must` and `filter`.
 
-Nếu yêu cầu nghiệp vụ là “phải có ít nhất một tag java hoặc vector”, cần viết:
+If the business requirement is "must have at least one tag: `java` or `vector`", you must write:
 
 ```json
 {
@@ -473,21 +473,21 @@ Nếu yêu cầu nghiệp vụ là “phải có ít nhất một tag java hoặ
 }
 ```
 
-### 6.3. Quy tắc mặc định của minimum_should_match
+### 6.3. Default rules for minimum_should_match
 
-| Cấu trúc bool | Giá trị mặc định của `minimum_should_match` khi có `should` |
+| Bool structure | Default `minimum_should_match` when `should` is present |
 |---|---:|
-| Chỉ có `should`, không có `must` và `filter` | 1 |
-| Có ít nhất một `must` hoặc `filter` | 0 |
-| Đã khai báo rõ `minimum_should_match` | Dùng giá trị đã khai báo |
+| Only `should`, no `must` and no `filter` | 1 |
+| At least one `must` or `filter` present | 0 |
+| `minimum_should_match` explicitly declared | Uses the declared value |
 
-Quy tắc này khiến cùng một mảng `should` có thể bắt buộc khớp trong một query, nhưng chỉ đóng vai trò tăng điểm trong query khác.
+This rule causes the exact same `should` array to be mandatory in one query while acting purely as a score boost in another.
 
-**Hãy khai báo tường minh `minimum_should_match` khi yêu cầu nghiệp vụ phụ thuộc vào nó.** Điều này giúp người đọc query và test suite không phải suy luận từ cấu trúc các clause còn lại.
+**Explicitly declare `minimum_should_match` whenever the business requirement depends on it.** This saves query readers and test suites from having to infer behavior from the remaining clauses.
 
-### 6.4. Dùng should để xếp hạng thay vì bắt buộc
+### 6.4. Using should for ranking instead of a requirement
 
-Ví dụ tìm mọi sản phẩm liên quan tới Elasticsearch trong category search, nhưng ưu tiên sách có tag java:
+For example, finding all products relevant to "Elasticsearch" in category `search`, while prioritizing books with the `java` tag:
 
 ```http
 GET /products/_search
@@ -521,11 +521,11 @@ GET /products/_search
 }
 ```
 
-Tất cả sản phẩm liên quan vẫn có thể xuất hiện. Sản phẩm có tag java được ưu tiên qua score của should clause. Nếu bỏ tag java mà sản phẩm vẫn thỏa must/filter, nó không bị loại.
+All relevant products can still appear. Products with the `java` tag are prioritized via the `should` clause score. If a product lacks the `java` tag but still satisfies `must`/`filter`, it is not excluded.
 
-### 6.5. Boost cho should clause
+### 6.5. Boosting a should clause
 
-Có thể đặt `boost` để điều chỉnh mức đóng góp của query:
+You can set `boost` to adjust a query's contribution:
 
 ```json
 {
@@ -550,11 +550,11 @@ Có thể đặt `boost` để điều chỉnh mức đóng góp của query:
 }
 ```
 
-Ở đây, match tag java được tăng trọng số tương đối. Boost không đảm bảo một thứ hạng cố định trong mọi corpus; cần đánh giá score và thứ tự bằng tập truy vấn thực tế.
+Here, matching the `java` tag receives a higher relative weight. Boosting does not guarantee a fixed ranking order across every corpus; scores and ordering must be evaluated using real test queries.
 
-## 7. `must_not` — loại document thỏa điều kiện
+## 7. `must_not` — excluding matching documents
 
-### 7.1. Cú pháp
+### 7.1. Syntax
 
 ```http
 GET /products/_search
@@ -578,16 +578,16 @@ GET /products/_search
 }
 ```
 
-Document bị loại nếu khớp **bất kỳ** query con nào trong `must_not`. Có thể hiểu logic là:
+A document is excluded if it matches **any** sub-query in `must_not`. The logic can be understood as:
 
 ```text
 NOT status = archived
 AND NOT is_deleted = true
 ```
 
-`must_not` chạy trong filter context, không đóng góp score.
+`must_not` executes in filter context and does not contribute to the score.
 
-### 7.2. Kết hợp must_not với must và filter
+### 7.2. Combining must_not with must and filter
 
 ```http
 GET /products/_search
@@ -625,11 +625,11 @@ GET /products/_search
 }
 ```
 
-Document phải liên quan tới Elasticsearch, thuộc category search, đồng thời không phải draft và không bị đánh dấu xóa.
+A document must be relevant to Elasticsearch, belong to category `search`, and simultaneously not be `draft` and not be marked as deleted.
 
-### 7.3. Must_not và dữ liệu thiếu field
+### 7.3. Must_not and missing fields
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -645,19 +645,19 @@ Ví dụ:
 }
 ```
 
-Query trả document không có indexed value cho `published_at`. Kết quả có thể bao gồm field bị thiếu, explicit null mặc định, mảng rỗng hoặc giá trị bị bỏ qua do mapping. Hãy đọc mapping trước khi diễn giải thành “JSON không có key”.
+This query returns documents that have no indexed value for `published_at`. Results may include documents with a missing field, default explicit `null`, empty arrays, or values ignored due to mapping. Inspect the mapping before interpreting this simply as "JSON lacks the key".
 
-### 7.4. Phân biệt must_not với xóa document
+### 7.4. Distinguishing must_not from deleting documents
 
-`must_not` chỉ loại document khỏi kết quả của truy vấn. Nó không xóa dữ liệu khỏi index. Muốn xóa document cần dùng Delete API hoặc Delete By Query theo quy trình có kiểm soát.
+`must_not` only excludes documents from a query's results. It does not delete data from the index. To delete documents, you need to use the Delete API or Delete By Query through a controlled process.
 
-Nếu ứng dụng cần bảo vệ dữ liệu nhạy cảm, không dựa duy nhất vào `must_not` do client tự gửi. Điều kiện phân quyền phải được áp dụng ở server hoặc Elasticsearch security, tránh để người dùng có thể bỏ clause loại trừ.
+If the application needs to protect sensitive data, do not rely solely on a client-submitted `must_not` clause. Authorization conditions must be enforced on the server or via Elasticsearch security to prevent users from dropping exclusion clauses.
 
-## 8. Bool lồng nhau để nhóm logic
+## 8. Nested bool queries for grouping logic
 
-### 8.1. AND kết hợp OR
+### 8.1. Combining AND with OR
 
-Yêu cầu: sản phẩm phải thuộc category search, và có tag java **hoặc** vector.
+Requirement: a product must belong to category `search`, and have tag `java` **or** `vector`.
 
 ```http
 GET /products/_search
@@ -685,11 +685,11 @@ GET /products/_search
 }
 ```
 
-Bool con biểu diễn OR. Bool cha đặt bool con và category trong filter, vì vậy cả category lẫn nhóm OR phải thỏa.
+The inner bool expresses OR. The outer bool places both the inner bool and the category condition in `filter`, so both the category and the OR group must be satisfied.
 
-### 8.2. NOT kết hợp nhóm OR
+### 8.2. Combining NOT with an OR group
 
-Yêu cầu: lấy sản phẩm không thuộc category database và không có trạng thái draft hoặc archived.
+Requirement: retrieve products that do not belong to category `database` and do not have status `draft` or `archived`.
 
 ```json
 {
@@ -710,11 +710,11 @@ Yêu cầu: lấy sản phẩm không thuộc category database và không có t
 }
 ```
 
-Các query con trong `must_not` được kết hợp theo logic loại trừ: document khớp một trong hai nhóm sẽ bị loại.
+Sub-queries in `must_not` are combined with exclusion logic: a document matching either group will be excluded.
 
-### 8.3. Tránh lỗi ngoặc logic khi chuyển từ yêu cầu nghiệp vụ sang DSL
+### 8.3. Avoiding logical grouping errors when translating business requirements to DSL
 
-Yêu cầu:
+Requirement:
 
 ```text
 (category = search OR category = database)
@@ -722,7 +722,7 @@ AND price_vnd <= 300000
 AND status != archived
 ```
 
-Cấu trúc DSL tương ứng:
+Corresponding DSL structure:
 
 ```json
 {
@@ -756,19 +756,19 @@ Cấu trúc DSL tương ứng:
 }
 ```
 
-Khi query có nhiều tầng AND/OR/NOT, hãy viết biểu thức nghiệp vụ trước rồi mới chuyển thành bool lồng nhau. Điều này giúp tránh đặt `minimum_should_match` ở sai cấp hoặc vô tình làm một nhóm OR trở thành điều kiện tùy chọn.
+When a query has multiple levels of AND/OR/NOT, write out the business expression first before translating it into nested bools. This helps prevent placing `minimum_should_match` at the wrong level or accidentally turning an OR group into an optional condition.
 
-### 8.4. Bool lồng nhau không tự tạo nested document semantics
+### 8.4. Nested bools do not automatically create nested document semantics
 
-Bool query lồng nhau chỉ nhóm logic query. Nó không tương đương với mapping `nested`.
+A nested bool query only groups query logic. It is not equivalent to a `nested` mapping.
 
-Nếu document chứa mảng object và cần nhiều điều kiện cùng khớp **một phần tử mảng**, cần dùng `nested` query đúng path. Đặt hai bool clause trong một bool thông thường trên field object không tự giữ tương quan giữa các phần tử mảng.
+If a document contains an array of objects and multiple conditions must match **the same array element**, you must use a `nested` query targeting the right path. Placing two bool clauses inside a regular bool on an `object` field does not automatically preserve correlation across array elements.
 
-## 9. `minimum_should_match` chi tiết hơn
+## 9. `minimum_should_match` in more detail
 
-### 9.1. Số nguyên
+### 9.1. Integer
 
-Với bốn should clause:
+With four `should` clauses:
 
 ```json
 {
@@ -776,9 +776,9 @@ Với bốn should clause:
 }
 ```
 
-Document phải khớp ít nhất hai trong bốn query con.
+The document must match at least two out of the four sub-queries.
 
-### 9.2. Phần trăm
+### 9.2. Percentage
 
 ```json
 {
@@ -786,9 +786,9 @@ Document phải khớp ít nhất hai trong bốn query con.
 }
 ```
 
-Với bốn clause, 75% tương ứng ít nhất ba clause. Với số clause khác, Elasticsearch áp dụng quy tắc làm tròn theo cú pháp minimum_should_match; cần kiểm tra ví dụ cụ thể thay vì tự tính bằng cách làm tròn tùy ý.
+With four clauses, 75% corresponds to at least three clauses. For other clause counts, Elasticsearch applies rounding rules according to the `minimum_should_match` syntax; verify specific cases instead of assuming arbitrary rounding behavior.
 
-### 9.3. Giá trị âm
+### 9.3. Negative value
 
 ```json
 {
@@ -796,11 +796,11 @@ Với bốn clause, 75% tương ứng ít nhất ba clause. Với số clause kh
 }
 ```
 
-Với bốn clause, giá trị -1 có nghĩa cho phép thiếu một clause, tức cần ba clause khớp. Cách biểu diễn âm hữu ích khi số clause thay đổi nhưng vẫn muốn cho phép một số lượng không khớp cố định.
+With four clauses, `-1` means one clause is allowed to be missing, so three matching clauses are required. Negative values are useful when the number of clauses varies dynamically while you still want to permit a fixed number of non-matching clauses.
 
 ### 9.4. Conditional minimum
 
-Cú pháp điều kiện có thể biểu diễn ngưỡng thay đổi theo tổng số should clause, ví dụ:
+Conditional syntax can express a threshold that changes depending on the total number of `should` clauses, for example:
 
 ```json
 {
@@ -808,19 +808,19 @@ Cú pháp điều kiện có thể biểu diễn ngưỡng thay đổi theo tổ
 }
 ```
 
-Đây là cú pháp nâng cao: ngưỡng áp dụng thay đổi theo số clause. Khi dùng trong query builder động, hãy đọc tài liệu phiên bản Elasticsearch và viết test cho các số lượng clause đại diện (ít, vừa, nhiều). Không đưa một biểu thức phức tạp vào production nếu không có test chứng minh số clause cần khớp.
+This is an advanced syntax: the effective threshold changes based on clause count. When using it in a dynamic query builder, consult the documentation for your Elasticsearch version and write tests for representative clause counts (low, medium, high). Do not deploy a complex expression to production without tests proving the required match counts.
 
-## 10. Thực hành: xây dựng Bool Query với dữ liệu đối chứng
+## 10. Hands-on lab: building a Bool Query with a reference dataset
 
-Bài lab dùng Kibana Dev Tools Console. Index riêng có tên `es-lab-bool-001`. Bạn cần quyền tạo index, ghi document và search. Kiểm tra trước khi tạo:
+This lab uses the Kibana Dev Tools Console. Use a dedicated index named `es-lab-bool-001`. You need permissions to create an index, write documents, and search. Check before creating:
 
 ```http
 HEAD /es-lab-bool-001
 ```
 
-Nếu index đã tồn tại, chọn một tên mới và thay thống nhất trong tất cả request; không xóa hoặc ghi đè dữ liệu khác.
+If the index already exists, pick a new name and replace it consistently across all requests; do not delete or overwrite other data.
 
-### Bước 1 — Tạo mapping
+### Step 1 — Create the mapping
 
 ```http
 PUT /es-lab-bool-001
@@ -844,22 +844,22 @@ PUT /es-lab-bool-001
 }
 ```
 
-Các field được chọn theo vai trò:
+The fields are chosen by role:
 
-- `title` và `description` là text cho full-text query.
-- `category`, `status` và `tags` là keyword cho exact term/filter.
-- `price_vnd` là long cho range/sort số.
-- `stock` là integer cho điều kiện số lượng.
+- `title` and `description` are `text` for full-text queries.
+- `category`, `status`, and `tags` are `keyword` for exact term/filter matching.
+- `price_vnd` is `long` for numeric range/sort.
+- `stock` is `integer` for quantity conditions.
 
-Đọc lại mapping:
+Read back the mapping:
 
 ```http
 GET /es-lab-bool-001/_mapping
 ```
 
-### Bước 2 — Nạp sáu document
+### Step 2 — Ingest six documents
 
-Dữ liệu có các trường hợp để phân biệt từng clause:
+The dataset includes cases to distinguish each clause:
 
 ```http
 POST /es-lab-bool-001/_bulk
@@ -877,20 +877,20 @@ POST /es-lab-bool-001/_bulk
 {"sku":"ES-006","title":"Elasticsearch và Vector Search","description":"Tìm kiếm vector kết hợp","category":"search","status":"published","price_vnd":280000,"stock":2,"tags":["vector","search"]}
 ```
 
-`_bulk` dùng NDJSON: mỗi dòng action đi kèm một dòng document và payload kết thúc bằng newline. Kiểm tra `errors: false` cùng từng `items[].index`; HTTP 200 không bảo đảm mọi item đều thành công.
+`_bulk` uses NDJSON: each action line is paired with a document line, and the payload ends with a newline. Check `errors: false` along with each entry in `items[].index`; HTTP 200 does not guarantee that every item succeeded.
 
-Refresh để search thấy fixture:
+Refresh so that searches see the fixtures:
 
 ```http
 POST /es-lab-bool-001/_refresh
 GET /es-lab-bool-001/_count
 ```
 
-Kỳ vọng `count: 6`. Nếu không bằng 6, dừng và xử lý lỗi ingest trước khi đánh giá query.
+Expect `count: 6`. If it does not equal 6, stop and resolve ingest errors before evaluating queries.
 
-### Bước 3 — T01: Chỉ dùng must
+### Step 3 — T01: Using must only
 
-Tìm sản phẩm có tiêu đề liên quan đến Elasticsearch:
+Find products whose title is relevant to Elasticsearch:
 
 ```http
 POST /es-lab-bool-001/_search
@@ -914,11 +914,11 @@ POST /es-lab-bool-001/_search
 }
 ```
 
-Expected IDs: **`p01`, `p02`, `p04`, `p06`**. Tất cả đều có title chứa từ Elasticsearch. `_score` có thể khác nhau theo nội dung và cấu hình similarity.
+Expected IDs: **`p01`, `p02`, `p04`, `p06`**. All of them have a title containing the word "Elasticsearch". `_score` may differ depending on content and similarity configuration.
 
-### Bước 4 — T02: Chỉ dùng filter
+### Step 4 — T02: Using filter only
 
-Lọc sản phẩm thuộc search và giá không quá 300.000:
+Filter products belonging to `search` with a price not exceeding 300,000:
 
 ```http
 POST /es-lab-bool-001/_search
@@ -939,9 +939,9 @@ POST /es-lab-bool-001/_search
 }
 ```
 
-Expected IDs: **`p01`, `p02`, `p06`**. `p04` bị loại vì giá 450.000. Đây là filter context; các điều kiện không cần đóng góp score.
+Expected IDs: **`p01`, `p02`, `p06`**. `p04` is excluded because its price is 450,000. This is filter context; these conditions do not need to contribute to the score.
 
-### Bước 5 — T03: Kết hợp must và filter
+### Step 5 — T03: Combining must and filter
 
 ```http
 POST /es-lab-bool-001/_search
@@ -969,11 +969,11 @@ POST /es-lab-bool-001/_search
 }
 ```
 
-Expected IDs: **`p01`, `p02`, `p06`**. Từ khóa title bắt buộc, đồng thời category và giá phải thỏa.
+Expected IDs: **`p01`, `p02`, `p06`**. The title keyword is mandatory, while category and price must also be satisfied.
 
-### Bước 6 — T04: Thêm must_not
+### Step 6 — T04: Adding must_not
 
-Loại document có trạng thái draft:
+Exclude documents with status `draft`:
 
 ```http
 POST /es-lab-bool-001/_search
@@ -1008,11 +1008,11 @@ POST /es-lab-bool-001/_search
 }
 ```
 
-Expected IDs: **`p01` và `p06`**. `p02` thỏa must và filter nhưng bị loại bởi must_not.
+Expected IDs: **`p01` and `p06`**. `p02` satisfies `must` and `filter` but is excluded by `must_not`.
 
-### Bước 7 — T05: should mặc định là tùy chọn khi có must/filter
+### Step 7 — T05: should is optional by default when must/filter is present
 
-Thêm hai điều kiện ưu tiên nhưng không đặt minimum:
+Add two priority conditions without setting a minimum:
 
 ```http
 POST /es-lab-bool-001/_search
@@ -1041,11 +1041,11 @@ POST /es-lab-bool-001/_search
 }
 ```
 
-Expected IDs: **`p01`, `p02`, `p06`**. `should` mặc định không bắt buộc vì bool có `must` và `filter`. `p01` có tag java, `p06` có tag vector nên hai document này có thể được tăng điểm so với `p02`. Không dự đoán score cụ thể vì nó phụ thuộc corpus và similarity.
+Expected IDs: **`p01`, `p02`, `p06`**. `should` is optional by default because the bool query has `must` and `filter`. `p01` has tag `java` and `p06` has tag `vector`, so these two documents may receive a higher score than `p02`. Do not predict exact scores because they depend on the corpus and similarity.
 
-### Bước 8 — T06: Đặt minimum_should_match = 1
+### Step 8 — T06: Setting minimum_should_match = 1
 
-Giữ nguyên query trước, thêm:
+Keep the previous query and add:
 
 ```json
 {
@@ -1053,7 +1053,7 @@ Giữ nguyên query trước, thêm:
 }
 ```
 
-Request đầy đủ:
+Full request:
 
 ```http
 POST /es-lab-bool-001/_search
@@ -1082,11 +1082,11 @@ POST /es-lab-bool-001/_search
 }
 ```
 
-Expected IDs: **`p01` và `p06`**. `p02` bị loại vì không khớp tag java hoặc vector. Đây là khác biệt về **tập kết quả**, không chỉ về score.
+Expected IDs: **`p01` and `p06`**. `p02` is excluded because it matches neither the `java` nor `vector` tag. This is a difference in the **result set**, not just the score.
 
-### Bước 9 — T07: Nhóm OR bằng bool lồng nhau
+### Step 9 — T07: Grouping OR using a nested bool
 
-Yêu cầu: sản phẩm có category search hoặc database, đồng thời status published:
+Requirement: products with category `search` or `database`, and status `published`:
 
 ```http
 POST /es-lab-bool-001/_search
@@ -1119,9 +1119,9 @@ POST /es-lab-bool-001/_search
 }
 ```
 
-Expected IDs: **`p01`, `p03`, `p04`, `p06`**. `p02` là draft; `p05` archived và category application.
+Expected IDs: **`p01`, `p03`, `p04`, `p06`**. `p02` is `draft`; `p05` is `archived` and has category `application`.
 
-### Bước 10 — T08: Bool chỉ có should
+### Step 10 — T08: Bool with only should
 
 ```http
 POST /es-lab-bool-001/_search
@@ -1142,9 +1142,9 @@ POST /es-lab-bool-001/_search
 }
 ```
 
-Vì bool chỉ có `should` và không có `must`/`filter`, mặc định `minimum_should_match` là 1. Expected IDs: **`p01`, `p05` và `p06`**. `p01`/`p05` có java; `p06` có vector.
+Because the bool query has only `should` and no `must`/`filter`, the default `minimum_should_match` is 1. Expected IDs: **`p01`, `p05`, and `p06`**. `p01`/`p05` have `java`; `p06` has `vector`.
 
-### Bước 11 — Bảng đối chiếu expected IDs
+### Step 11 — Expected IDs reference table
 
 | Test | Logic | Expected IDs |
 |---|---|---|
@@ -1152,18 +1152,18 @@ Vì bool chỉ có `should` và không có `must`/`filter`, mặc định `minim
 | T02 | filter category search AND price ≤ 300000 | `p01, p02, p06` |
 | T03 | must title AND filter category/price | `p01, p02, p06` |
 | T04 | T03 AND NOT status draft | `p01, p06` |
-| T05 | T03 + should java/vector mặc định tùy chọn | `p01, p02, p06` |
+| T05 | T03 + should java/vector optional by default | `p01, p02, p06` |
 | T06 | T03 + should java/vector, minimum 1 | `p01, p06` |
 | T07 | category search OR database AND status published | `p01, p03, p04, p06` |
-| T08 | Chỉ should java OR vector | `p01, p05, p06` |
+| T08 | Only should java OR vector | `p01, p05, p06` |
 
-Khi kiểm thử, so sánh cả **tập ID** và tổng số hit. Nếu thứ tự là yêu cầu, khai báo sort rõ ràng như các ví dụ; không dùng thứ tự ngẫu nhiên làm assertion.
+When testing, compare both the **ID set** and the total hit count. If ordering is a requirement, declare an explicit sort as in the examples; do not use arbitrary ordering in assertions.
 
-## 11. Debug Bool Query
+## 11. Debugging Bool Queries
 
-### 11.1. Validate query trước khi search
+### 11.1. Validate the query before searching
 
-Có thể kiểm tra cấu trúc query:
+You can verify the query structure:
 
 ```http
 POST /es-lab-bool-001/_validate/query?explain=true&rewrite=true
@@ -1188,9 +1188,9 @@ POST /es-lab-bool-001/_validate/query?explain=true&rewrite=true
 }
 ```
 
-Validate API xác nhận query có hợp lệ theo target/mapping và có thể cung cấp thông tin diễn giải. Nó không chứng minh expected IDs đúng; cần chạy Search trên fixture.
+The Validate API confirms whether the query is valid for the target/mapping and can provide explanation details. It does not prove that expected IDs are right; you still need to run Search against fixtures.
 
-### 11.2. Search explain để hiểu scoring
+### 11.2. Search explain to understand scoring
 
 ```http
 POST /es-lab-bool-001/_search
@@ -1210,9 +1210,9 @@ POST /es-lab-bool-001/_search
 }
 ```
 
-Search explain giúp hiểu vì sao một hit có `_score` như vậy. Nó có thể hiển thị đóng góp của query con, nhưng output chi tiết có thể dài và phụ thuộc phiên bản.
+Search explain helps explain why a hit has a particular `_score`. It can display contributions from sub-queries, though the detailed output can be verbose and version-dependent.
 
-### 11.3. Profile API để kiểm tra chi phí
+### 11.3. Profile API to inspect execution cost
 
 ```http
 POST /es-lab-bool-001/_search
@@ -1232,105 +1232,105 @@ POST /es-lab-bool-001/_search
 }
 ```
 
-Profile cung cấp thông tin thực thi query trên shard. Bật profile có overhead; dùng để điều tra có chủ đích, không bật mặc định cho mọi request production.
+Profile provides query execution information per shard. Enabling profile introduces overhead; use it purposefully for investigation, not by default on every production request.
 
-### 11.4. Những câu hỏi cần hỏi khi query trả sai
+### 11.4. Questions to ask when a query returns wrong results
 
-1. Có phải một điều kiện bắt buộc đang nằm trong `should` mà `minimum_should_match` mặc định bằng 0?
-2. Có phải một điều kiện chỉ dùng lọc nhưng bị đặt trong `must` và ảnh hưởng score không cần thiết?
-3. Có phải một clause `must_not` loại quá rộng?
-4. Có phải bool con được đặt ở cấp sai, khiến AND/OR khác biểu thức nghiệp vụ?
-5. Có phải query đang tham chiếu nhầm field hoặc sai type?
-6. Có phải nested array cần `nested` query thay vì bool thông thường?
-7. Có phải analyzer làm thay đổi term trước khi match?
+1. Is a mandatory condition sitting in `should` where `minimum_should_match` defaults to 0?
+2. Is a filter-only condition placed in `must`, affecting the score unnecessarily?
+3. Is a `must_not` clause excluding too broadly?
+4. Is a child bool placed at the wrong level, making AND/OR differ from the business expression?
+5. Is the query referencing the wrong field or wrong field type?
+6. Does a nested array require a `nested` query instead of a regular bool?
+7. Is the analyzer altering terms before matching?
 
-Viết lại yêu cầu dưới dạng biểu thức logic trước khi sửa DSL thường giúp tìm lỗi nhanh hơn.
+Writing the requirement back out as a logical expression before editing the DSL often helps locate bugs faster.
 
-## 12. Lỗi thường gặp và cách tránh
+## 12. Common pitfalls and how to avoid them
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Dùng `should` cho điều kiện bắt buộc nhưng quên `minimum_should_match` | Document không khớp should vẫn xuất hiện khi có must/filter | Đặt minimum rõ ràng |
-| Dùng `must` cho mọi filter | Tính score cho điều kiện chỉ cần đúng/sai | Chuyển điều kiện cấu trúc sang `filter` |
-| Hiểu `must_not` là xóa document | Nhầm kết quả search với trạng thái lưu trữ | Dùng Delete API nếu thật sự cần xóa |
-| Đặt `minimum_should_match` ở sai cấp bool | OR group có logic khác dự kiến | Nhóm bằng bool lồng nhau và test riêng |
-| Không hiểu default should | Cùng query con nhưng thay đổi tập kết quả khi thêm must/filter | Ghi rõ minimum và viết regression test |
-| Đặt hai điều kiện nested trong hai nested query độc lập | Có thể khớp hai phần tử mảng khác nhau | Gộp điều kiện cần cùng phần tử trong một nested query |
-| Dùng bool lồng nhau thay cho nested | Không giữ được tương quan phần tử object | Dùng mapping/query nested đúng path |
-| Kết hợp nhiều OR nhưng không có negative test | Query có thể trả thừa document | Thêm forbidden IDs |
-| Dựa vào score để kiểm tra filter đúng | Score không phải bằng chứng query đúng nghiệp vụ | So sánh expected IDs và filter assertions |
-| Không khai báo sort khi kiểm thử thứ tự | Kết quả giữa các lần chạy có thể đổi | Dùng sort ổn định và tie-breaker |
-| Cho rằng filter luôn cache | Dự đoán hiệu năng sai | Đo query thực tế và quan sát cache/cluster |
-| Dùng must_not làm cơ chế phân quyền duy nhất | Client có thể thay query và bỏ điều kiện | Áp dụng security ở server/cluster |
+| Using `should` for mandatory conditions without `minimum_should_match` | Documents not matching `should` still appear when `must`/`filter` is present | Set the minimum explicitly |
+| Using `must` for all filters | Computes scores for conditions that only need true/false | Move structural conditions to `filter` |
+| Thinking `must_not` deletes documents | Confusing search results with storage state | Use the Delete API if actual deletion is needed |
+| Placing `minimum_should_match` at the wrong bool level | The OR group has unintended logic | Group with nested bools and test separately |
+| Not understanding default `should` behavior | Same sub-query changes result sets when adding `must`/`filter` | Specify minimum explicitly and write regression tests |
+| Placing two nested conditions in two separate `nested` queries | Can match two different array elements | Combine conditions targeting the same element into one `nested` query |
+| Using nested bools instead of `nested` | Fails to preserve object element correlation | Use `nested` mapping/query with the right path |
+| Combining multiple ORs without negative tests | Query may return extra documents | Add forbidden IDs to tests |
+| Relying on scores to verify filter correctness | Score does not prove business logic accuracy | Compare expected IDs and filter assertions |
+| Omitting sort when testing ordering | Order between runs may change | Use deterministic sorting and tie-breakers |
+| Assuming filters are always cached | Wrong performance predictions | Measure real queries and monitor cache/cluster |
+| Using `must_not` as the sole authorization mechanism | Clients can alter the query and drop the clause | Enforce security at the server/cluster level |
 
-## 13. Lưu ý khi tích hợp Java / Spring Data Elasticsearch
+## 13. Notes for Java / Spring Data Elasticsearch integration
 
-Ứng dụng Java có thể tạo bool query bằng Elasticsearch Java API Client, Spring Data Elasticsearch Criteria/NativeQuery hoặc cơ chế query builder tương ứng với phiên bản.
+Java applications can build bool queries using the Elasticsearch Java API Client, Spring Data Elasticsearch Criteria/NativeQuery, or the corresponding query builder for their version.
 
-Dù dùng API nào, hãy giữ semantics:
+Regardless of the API used, preserve the semantics:
 
-- `must` cho full-text hoặc query cần đóng góp relevance.
-- `filter` cho điều kiện cấu trúc như category, trạng thái, giá và ngày.
-- `should` cho lựa chọn OR hoặc tín hiệu tăng điểm; khai báo `minimum_should_match` nếu phải khớp tối thiểu.
-- `must_not` cho điều kiện loại trừ; không xem nó là thao tác xóa hoặc cơ chế bảo mật độc lập.
-- Bool lồng nhau để thể hiện nhóm logic AND/OR/NOT.
-- `nested` query riêng khi cần giữ quan hệ giữa field của cùng phần tử mảng nested.
+- `must` for full-text or queries that need to contribute to relevance.
+- `filter` for structural conditions like category, status, price, and dates.
+- `should` for OR choices or score-boosting signals; declare `minimum_should_match` if a minimum match is required.
+- `must_not` for exclusion conditions; do not treat it as a delete operation or standalone security mechanism.
+- Nested bools to express AND/OR/NOT logic groups.
+- Dedicated `nested` queries when relationships between fields of the same nested array element must be preserved.
 
-Khi xây query động từ request người dùng:
+When building dynamic queries from user requests:
 
-1. Kiểm tra danh sách filter rỗng và giá trị không hợp lệ.
-2. Phân biệt OR trong cùng một nhóm với AND giữa các nhóm.
-3. Chỉ thêm `should` nếu biết nó là tùy chọn hay bắt buộc.
-4. Tránh tạo một mảng `should` rỗng nhưng vẫn gán minimum không phù hợp.
-5. Không ghép input thành Query DSL tùy ý; dùng builder/API có kiểm soát.
-6. Viết unit test cho cấu trúc query builder và integration test cho tập document thực tế.
+1. Check for empty filter lists and invalid values.
+2. Distinguish OR within a group from AND across groups.
+3. Only add `should` when you know whether it is optional or mandatory.
+4. Avoid creating an empty `should` array while still setting an incompatible minimum.
+5. Never concatenate untrusted input into Query DSL; use controlled builders/APIs.
+6. Write unit tests for query builder structure and integration tests against a realistic dataset.
 
-Tên class, builder và cách thiết lập minimum phụ thuộc phiên bản Spring Data Elasticsearch/Java Client. Hãy kiểm tra API tương ứng với dependency của dự án.
+Class names, builders, and methods for setting minimums depend on the Spring Data Elasticsearch / Java Client version. Check the API matching your project dependencies.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. Bốn clause của `bool` query là gì và mỗi clause có semantics ra sao?
-2. Query context và filter context khác nhau ở điểm nào?
-3. Khi nào nên đặt một điều kiện trong `must` thay vì `filter`?
-4. `must` có bao nhiêu điều kiện thì document cần khớp bao nhiêu?
-5. `filter` có đóng góp vào `_score` không?
-6. Nếu bool có `must`, `filter` và `should` nhưng không khai báo minimum, `should` có bắt buộc không?
-7. Nếu bool chỉ có `should`, minimum mặc định là bao nhiêu?
-8. Làm thế nào để yêu cầu ít nhất hai trong bốn should clause khớp?
-9. `must_not` kết hợp nhiều query con theo logic nào?
-10. Vì sao bool lồng nhau hữu ích khi biểu diễn `(A OR B) AND C`?
-11. Bool lồng nhau có thay thế `nested` query không?
-12. Query có `should` chỉ để tăng điểm nên khai báo minimum bao nhiêu?
-13. Vì sao không nên dựa vào score để xác nhận một filter nghiệp vụ đúng?
-14. Khi nào nên dùng `must_not` chứa `exists`?
-15. Nếu một điều kiện bắt buộc vô tình đặt trong `should` và minimum bằng 0, lỗi gì có thể xảy ra?
-16. Làm thế nào kiểm tra query hợp lệ và kết quả đúng trên tập dữ liệu đối chứng?
-17. Tại sao filter context không có nghĩa mọi filter luôn được cache?
-18. Trong Java/Spring Data Elasticsearch, vì sao cần cả unit test query builder và integration test?
+1. What are the four clauses of a `bool` query, and what are their semantics?
+2. How do query context and filter context differ?
+3. When should a condition be placed in `must` instead of `filter`?
+4. If `must` has multiple conditions, how many must a document match?
+5. Does `filter` contribute to `_score`?
+6. If a bool query has `must`, `filter`, and `should` without an explicit minimum, is `should` mandatory?
+7. If a bool query only has `should`, what is the default minimum?
+8. How do you require at least two out of four `should` clauses to match?
+9. What logic does `must_not` use to combine multiple sub-queries?
+10. Why is a nested bool useful when expressing `(A OR B) AND C`?
+11. Does a nested bool replace a `nested` query?
+12. When a query uses `should` purely for boosting, what minimum should be declared?
+13. Why shouldn't you rely on scores to verify that a business filter is correct?
+14. When should `must_not` containing `exists` be used?
+15. If a mandatory condition is accidentally placed in `should` with minimum 0, what bug can occur?
+16. How do you verify that a query is valid and returns accurate results against a reference dataset?
+17. Why doesn't filter context mean every filter is always cached?
+18. In Java/Spring Data Elasticsearch, why are both query builder unit tests and integration tests needed?
 
-**Đáp án định hướng:**
+**Guided answers:**
 
-1. must, filter, should, must_not: bắt buộc có score; bắt buộc không score; tùy chọn/OR hoặc bắt buộc theo minimum; loại trừ.
-2. Query context tính mức độ liên quan; filter context chỉ kiểm tra đúng/sai.
-3. Khi query cần đóng góp relevance score.
-4. Tất cả query con trong must phải khớp.
-5. Không.
-6. Không; mặc định minimum là 0 khi có must hoặc filter.
+1. `must`, `filter`, `should`, `must_not`: mandatory with score; mandatory without score; optional/OR or mandatory by minimum; exclusion.
+2. Query context computes relevance; filter context only checks true/false.
+3. When the query needs to contribute to the relevance score.
+4. All sub-queries in `must` must match.
+5. No.
+6. No; the default minimum is 0 when `must` or `filter` is present.
 7. 1.
-8. Đặt `minimum_should_match: 2`.
-9. Chỉ cần một query con trong must_not khớp là document bị loại.
-10. Để nhóm OR thành một điều kiện con, rồi kết hợp với C bằng AND.
-11. Không; nested giữ quan hệ phần tử mảng ở cấp Lucene.
+8. Set `minimum_should_match: 2`.
+9. Matching just one sub-query in `must_not` excludes the document.
+10. To group the OR into a single sub-condition, then combine it with C via AND.
+11. No; `nested` preserves array element correlation at the Lucene level.
 12. 0.
-13. Score phản ánh relevance, không chứng minh tập filter/ID đúng.
-14. Khi tìm document không có indexed value cho field.
-15. Document không thỏa điều kiện vẫn có thể xuất hiện nếu các must/filter khác khớp.
-16. Validate API rồi Search API trên golden dataset và so sánh expected IDs.
-17. Cache phụ thuộc loại query, segment, tần suất, bộ nhớ và trạng thái hệ thống.
-18. Unit test kiểm tra cấu trúc builder; integration test xác minh semantics với mapping và cluster thực tế.
+13. Score reflects relevance, not correctness of the filter/ID set.
+14. When finding documents that lack an indexed value for a field.
+15. Documents failing the condition can still appear if the other `must`/`filter` clauses match.
+16. Run the Validate API, then the Search API on a golden dataset and compare expected IDs.
+17. Caching depends on query type, segments, frequency, memory, and system state.
+18. Unit tests verify builder structure; integration tests verify semantics against actual mappings and a live cluster.
 
-## 15. Ghi nhớ
+## 15. Key takeaways
 
-`bool` query kết hợp bốn cách xử lý điều kiện: **`must` yêu cầu khớp và tính score; `filter` yêu cầu khớp nhưng không tính score; `should` biểu diễn OR hoặc tín hiệu tăng relevance; `must_not` loại document khớp điều kiện con.** Điểm dễ sai nhất là quy tắc mặc định của `minimum_should_match`: khi có `must` hoặc `filter`, các `should` mặc định không bắt buộc.
+A `bool` query combines four ways of handling conditions: **`must` requires a match and calculates score; `filter` requires a match without scoring; `should` represents OR or a relevance-boosting signal; `must_not` excludes documents matching its sub-conditions.** The most common pitfall is the default rule for `minimum_should_match`: when `must` or `filter` is present, `should` clauses are optional by default.
 
-Khi thiết kế truy vấn, hãy viết biểu thức nghiệp vụ trước, chọn clause theo mục đích scoring, nhóm AND/OR/NOT bằng bool lồng nhau, đặt minimum tường minh và kiểm tra bằng dataset có expected/forbidden IDs. Trong Java/Spring Data Elasticsearch, giữ test cho cả query builder lẫn kết quả thực tế giúp logic tìm kiếm ổn định khi mapping, analyzer và yêu cầu sản phẩm thay đổi.
+When designing queries, write the business expression first, pick clauses according to scoring intent, group AND/OR/NOT with nested bools, set minimums explicitly, and validate using a dataset with expected/forbidden IDs. In Java/Spring Data Elasticsearch, maintaining tests for both the query builder and actual search results keeps search logic reliable as mappings, analyzers, and product requirements evolve.

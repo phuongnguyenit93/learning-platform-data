@@ -1,33 +1,33 @@
-# Ngăn xếp lời gọi, khung hàm và dữ liệu cục bộ
+# Call Stack, Stack Frames, and Local Data
 
-Khi chương trình đang thực hiện hàm A, hàm A gọi B và B lại gọi C, hệ thống phải nhớ **lời gọi nào đang chạy**, **nơi nào cần tiếp tục sau khi C trả kết quả**, cũng như các tham số và biến cục bộ của từng lần gọi. Chỉ một định nghĩa hàm được viết trong mã nguồn vẫn có thể có nhiều **lần kích hoạt** khác nhau, nhất là trong đệ quy.
+When a program is executing function A, function A calls B, and B calls C, the system must remember **which call is currently running**, **where to resume after C returns its result**, as well as the parameters and local variables of each invocation. A single function definition written in source code can still have multiple distinct **activations**, especially in recursion.
 
-**Ngăn xếp lời gọi (call stack)** là mô hình giúp hiểu việc quản lý các lần gọi đang hoạt động. Mỗi lần gọi có một **khung hàm (stack frame/activation record)** chứa hoặc đại diện thông tin cần thiết để thực thi và quay lại. Với lời gọi đồng bộ thông thường, các khung vào và ra theo quy tắc **vào sau, ra trước (LIFO)**.
+The **call stack** is a model for understanding how active calls are managed. Each call has a **stack frame (activation record)** containing or representing the information needed to execute and return. For ordinary synchronous calls, frames enter and exit according to the **last-in, first-out (LIFO)** rule.
 
-Cần phân biệt **mô hình khái niệm** với **bố trí bộ nhớ thực tế**. Trong ngôn ngữ biên dịch như C, một phần dữ liệu cục bộ và thông tin gọi có thể được đặt trên ngăn xếp máy, nhưng trình biên dịch có thể tối ưu chúng vào thanh ghi hoặc vùng khác. Trong Python, tên cục bộ thường gắn với **tham chiếu tới đối tượng** do runtime quản lý; không thể kết luận mọi đối tượng cục bộ đều nằm trên native stack.
+We must distinguish the **conceptual model** from **actual memory layout**. In compiled languages like C, some local data and call information may be placed on the machine stack, yet the compiler may optimize them into registers or other regions. In Python, local names are typically bound to **object references** managed by the runtime; you cannot conclude every local object resides on the native stack.
 
-Bài thuộc chương **Chương trình và bộ nhớ** của **COMPUTER_SCIENCE_FUNDAMENTALS**, kết nối tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp với việc chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và những bài toán thực tế.
+This lesson belongs to the **Programs and Memory** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, connecting computational thinking, information representation, logic, algorithms, data structures, and complexity with how programs run on operating systems, networks, databases, and real-world problems.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích lý do cần ngăn xếp lời gọi và quy tắc **LIFO**.
-2. Phân biệt **định nghĩa hàm** và **một lần gọi/kích hoạt hàm**.
-3. Mô tả thành phần khái niệm của **khung hàm**, gồm tham số, trạng thái cục bộ và vị trí tiếp tục.
-4. Vẽ được call stack ở một thời điểm cụ thể và truy vết kết quả khi hàm trả về.
-5. Phân biệt **phạm vi tên (scope)** với **thời gian sống của đối tượng (lifetime)**.
-6. Hiểu cách truyền tham số trong Python, sự khác biệt giữa **gán lại tên** và **thay đổi đối tượng mutable**.
-7. Phân biệt call stack, **heap bộ nhớ động** và **stack tường minh** do lập trình viên tạo.
-8. Phân tích **độ sâu đệ quy**, số lời gọi và bộ nhớ khung hàm.
-9. Giải thích **stack unwinding** khi ngoại lệ truyền qua nhiều lời gọi.
-10. Hiểu tác động của **closure, generator, async/await và thread** tới ngữ cảnh thực thi.
-11. Dùng traceback và kiểm thử để xác định dữ liệu sai xuất hiện ở bước nào.
-12. Chọn đệ quy, vòng lặp hoặc stack tường minh phù hợp với giới hạn tài nguyên.
+1. Explain why a call stack is needed and the **LIFO** rule.
+2. Distinguish a **function definition** from a **function call/activation**.
+3. Describe the conceptual components of a **stack frame**, including parameters, local state, and continuation point.
+4. Draw the call stack at a specific point in time and trace results as functions return.
+5. Distinguish **name scope** from **object lifetime**.
+6. Understand argument passing in Python, and the difference between **rebinding a name** and **mutating a mutable object**.
+7. Distinguish the call stack, the **dynamic memory heap**, and an **explicit stack** created by the programmer.
+8. Analyze **recursion depth**, call count, and frame memory.
+9. Explain **stack unwinding** when an exception propagates across multiple calls.
+10. Understand the impact of **closures, generators, async/await, and threads** on execution context.
+11. Use tracebacks and tests to pinpoint at which step bad data appears.
+12. Choose recursion, iteration, or an explicit stack suited to resource limits.
 
-## 2. Tại sao chương trình phải nhớ nơi quay về?
+## 2. Why must a program remember where to return?
 
-Xét chương trình:
+Consider the program:
 
 ~~~python
 def square(x):
@@ -45,74 +45,74 @@ if __name__ == "__main__":
     main()
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 25
 ~~~
 
-Luồng thực hiện:
+Execution flow:
 
 ~~~mermaid
 flowchart TD
     A["main()"] --> B["add_then_square(2, 3)"]
     B --> C["square(5)"]
-    C --> D["Trả 25 cho add_then_square"]
-    D --> E["Trả 25 cho main"]
+    C --> D["Return 25 to add_then_square"]
+    D --> E["Return 25 to main"]
     E --> F["print(25)"]
 ~~~
 
-Trong khi **square(5)** chạy, **add_then_square** đang chờ nó trả kết quả; **main** lại đang chờ **add_then_square**. Muốn tiếp tục đúng, runtime phải giữ trạng thái của hai lời gọi chưa hoàn tất.
+While **square(5)** runs, **add_then_square** is waiting for it to return a result; **main** is in turn waiting for **add_then_square**. To resume properly, the runtime must preserve the state of the two unfinished calls.
 
-### 2.1. Định nghĩa hàm khác với lần gọi
+### 2.1. Function definition vs. function call
 
-**square** là định nghĩa của một hàm. **square(5)** là một lần kích hoạt cụ thể.
+**square** is the definition of a function. **square(5)** is one specific activation.
 
-Nếu gọi **square(2)** rồi **square(3)**, đó là hai lần kích hoạt khác nhau. Khi đệ quy, cùng định nghĩa **factorial** có thể có nhiều lần kích hoạt đang chờ nhau, với tham số n khác nhau.
+Calling **square(2)** and then **square(3)** are two different activations. During recursion, the same **factorial** definition can have multiple activations waiting on each other simultaneously, with different values of parameter `n`.
 
-## 3. Call stack và nguyên tắc LIFO
+## 3. Call stack and the LIFO principle
 
-**Stack** là một cấu trúc dữ liệu có thao tác:
+A **stack** is a data structure supporting:
 
-- **Push:** đưa phần tử lên đỉnh.
-- **Pop:** lấy phần tử đỉnh ra.
-- **Peek/top:** xem phần tử đỉnh mà không loại.
+- **Push:** place an element on top.
+- **Pop:** remove the top element.
+- **Peek/top:** inspect the top element without removing it.
 
-**Call stack** áp dụng cách tổ chức tương tự cho **ngữ cảnh của những lời gọi đang hoạt động**.
+The **call stack** applies a similar organization to **the contexts of active calls**.
 
 ~~~text
-           ĐỈNH CALL STACK (mô hình logic)
+           TOP OF CALL STACK (logical model)
         +----------------------------+
         | square(x = 5)              |
         +----------------------------+
         | add_then_square(a=2,b=3)   |
         | total = 5                  |
         +----------------------------+
-        | main(): chờ kết quả        |
+        | main(): waiting for result |
         +----------------------------+
-           ĐÁY PHẦN MINH HỌA
+           BOTTOM OF ILLUSTRATION
 ~~~
 
-Khi gọi **square**, một khung mới được đưa lên. Khi **square** trả kết quả, ngữ cảnh của nó được kết thúc và lời gọi **add_then_square** tiếp tục. Sau đó lời gọi này trả về **main**.
+When calling **square**, a new frame is pushed on top. When **square** returns its result, its context ends and the **add_then_square** call resumes. Afterward, that call returns to **main**.
 
-Hình minh họa không tuyên bố stack trong bộ nhớ tiến trình luôn có **đỉnh ở địa chỉ cao hơn**; cách hiển thị chỉ giúp nhận diện thứ tự hoạt động.
+The illustration does not claim the stack in process memory always has its **top at a higher address**; the layout only helps identify activation order.
 
-## 4. Khung hàm (activation record) gồm những gì?
+## 4. What does a stack frame (activation record) contain?
 
-Một khung hàm là trạng thái gắn với **một lần thực thi**. Thành phần khái niệm có thể bao gồm:
+A stack frame is state tied to **one execution**. Conceptual components may include:
 
-| Thành phần | Chức năng |
+| Component | Purpose |
 | --- | --- |
-| **Tham số** | Các đối số của lần gọi hiện tại |
-| **Tên/giá trị cục bộ** | Dữ liệu cần thiết trong phạm vi hàm |
-| **Vị trí tiếp tục** | Nơi điều khiển quay lại sau khi lời gọi hoàn tất |
-| **Thông tin caller** | Phục hồi ngữ cảnh gọi trước đó |
-| **Giá trị trung gian** | Dữ liệu phục vụ biểu thức và câu lệnh |
-| **Trạng thái runtime** | Thông tin ngoại lệ, máy ảo, gỡ lỗi hoặc tối ưu |
+| **Parameters** | Arguments of the current call |
+| **Local names/values** | Data needed within the function's scope |
+| **Continuation location** | Where control returns after the call finishes |
+| **Caller info** | Restoring the previous calling context |
+| **Intermediate values** | Data supporting expressions and statements |
+| **Runtime state** | Exception info, VM, debugging, or optimization metadata |
 
-Không phải mọi thành phần đều nằm ở một khối nhớ liền nhau. **Calling convention (ABI)** có thể truyền đối số và kết quả qua thanh ghi; trình biên dịch có thể bỏ một số biến hoặc giữ chúng trong thanh ghi.
+Not all components reside in a single contiguous memory block. A **calling convention (ABI)** may pass arguments and results in registers; a compiler may omit some variables or keep them in registers.
 
-### 4.1. Một định nghĩa, nhiều khung
+### 4.1. One definition, multiple frames
 
 ~~~python
 def greeting(name):
@@ -123,32 +123,32 @@ a = greeting("Lan")
 b = greeting("Minh")
 ~~~
 
-Hai lời gọi có các giá trị tham số và biến cục bộ riêng. Không có quy tắc cho rằng **message** của lần gọi đầu tự động trở thành biến của lần gọi sau.
+The two calls have separate parameter and local variable values. There is no rule that the first call's **message** automatically becomes the next call's variable.
 
-## 5. Truy vết ngăn xếp theo từng thời điểm
+## 5. Tracing the stack step by step
 
-Với chương trình ở Mục 2:
+For the program in Section 2:
 
-| Thời điểm | Khung đang hoạt động (đáy → đỉnh) | Điều đang xảy ra |
+| Time | Active frames (bottom → top) | What is happening |
 | --- | --- | --- |
-| T1 | main | Chuẩn bị gọi add_then_square |
+| T1 | main | Preparing to call add_then_square |
 | T2 | main → add_then_square | a=2, b=3, total=5 |
-| T3 | main → add_then_square → square | x=5; square tính 25 |
-| T4 | main → add_then_square | square vừa trả 25 |
-| T5 | main | add_then_square vừa trả 25 |
-| T6 | Không còn các khung trên | main đã hoàn tất |
+| T3 | main → add_then_square → square | x=5; square computes 25 |
+| T4 | main → add_then_square | square just returned 25 |
+| T5 | main | add_then_square just returned 25 |
+| T6 | None of the frames above remain | main has completed |
 
-### 5.1. Từng giá trị đi qua đâu?
+### 5.1. Where does each value travel?
 
-- **a, b và total** thuộc lần gọi add_then_square.
-- **x** thuộc lần gọi square.
-- Sau khi square trả 25, kết quả được chuyển cho biểu thức **return square(total)**.
-- Sau khi add_then_square trả 25, tên **result** trong main được gắn với kết quả.
-- **main** sau đó gọi print.
+- **a, b, and total** belong to the `add_then_square` call.
+- **x** belongs to the `square` call.
+- After `square` returns 25, the result is passed to the expression **return square(total)**.
+- After `add_then_square` returns 25, the name **result** in `main` is bound to that result.
+- **main** then calls `print`.
 
-Điều người học cần quan sát là **một lời gọi tạm dừng không mất các tên cục bộ cần thiết khi lời gọi con chạy**.
+What learners should observe is that **a suspended call does not lose the local names it needs while a child call runs**.
 
-## 6. Return và vị trí tiếp tục thực thi
+## 6. Return and the resumption point
 
 ~~~python
 def multiply(a, b):
@@ -163,16 +163,16 @@ def calculate():
 print(calculate())  # 34
 ~~~
 
-Khi multiply đang chạy, calculate phải **chờ kết quả** trước khi biết y bằng bao nhiêu. Sau khi multiply trả 30, calculate tiếp tục tại phép gán y, rồi tính z=34.
+While `multiply` runs, `calculate` must **wait for the result** before knowing what `y` equals. After `multiply` returns 30, `calculate` resumes at the assignment to `y`, then computes `z=34`.
 
-### 6.1. Hai ý nghĩa của return
+### 6.1. Two meanings of return
 
-Một câu lệnh **return** thông thường:
+An ordinary **return** statement:
 
-1. Cung cấp giá trị cho biểu thức gọi hàm.
-2. Kết thúc lần gọi hiện tại, chuyển điều khiển về nơi gọi.
+1. Provides a value to the calling expression.
+2. Ends the current call, transferring control back to the caller.
 
-Nếu không có return tường minh, một hàm Python trả **None**:
+Without an explicit `return`, a Python function returns **None**:
 
 ~~~python
 def display_total(total):
@@ -182,13 +182,13 @@ result = display_total(42)
 print(result)  # None
 ~~~
 
-**print** tạo tác dụng phụ ghi đầu ra, không thay thế **return**.
+**print** produces an output side effect; it does not replace **return**.
 
-### 6.2. Vị trí lưu giá trị trả về là chi tiết triển khai
+### 6.2. Where the return value is stored is an implementation detail
 
-Với mã máy, kết quả có thể truyền qua thanh ghi hoặc vùng nhớ cụ thể theo ABI. Hình minh họa “giá trị đi từ khung con lên khung cha” là **mô hình logic**, không phải mô tả vị trí vật lý của từng byte.
+In machine code, a result may be passed via a register or a specific memory location per the ABI. The illustration "values travel from child frame to parent frame" is a **logical model**, not a description of the physical location of individual bytes.
 
-## 7. Scope: dữ liệu cục bộ được nhìn thấy ở đâu?
+## 7. Scope: where is local data visible?
 
 ~~~python
 def calculate_total(scores):
@@ -199,19 +199,19 @@ def calculate_total(scores):
 
 print(calculate_total([10, 20]))  # 30
 
-# print(total)  # NameError ở phạm vi ngoài hàm.
+# print(total)  # NameError outside the function.
 ~~~
 
-**total** là tên cục bộ trong calculate_total. Ở ngoài hàm, tên đó không tự có nghĩa.
+**total** is a local name inside `calculate_total`. Outside the function, that name does not automatically have meaning.
 
-### 7.1. Scope và lifetime khác nhau
+### 7.1. Scope and lifetime are different
 
-- **Scope (phạm vi):** vùng mã nguồn trong đó một tên có thể được phân giải theo quy tắc của ngôn ngữ.
-- **Lifetime (thời gian tồn tại):** thời gian một đối tượng, giá trị hoặc ngữ cảnh thực thi còn sống trong runtime.
+- **Scope:** the region of source code in which a name can be resolved according to language rules.
+- **Lifetime:** the duration for which an object, value, or execution context remains alive in the runtime.
 
-Một tên có phạm vi cục bộ vẫn có thể **trỏ đến đối tượng sống sau khi hàm đã kết thúc**.
+A locally scoped name can still **point to an object that lives on after the function finishes**.
 
-### 7.2. Mỗi lần gọi có các binding riêng
+### 7.2. Each call has its own bindings
 
 ~~~python
 def add_one(value):
@@ -222,9 +222,9 @@ first = add_one(5)
 second = add_one(10)
 ~~~
 
-Hai lần gọi tạo hai kết quả 6 và 11. Một lần gọi không dùng chung tên cục bộ **result** với lần kia theo nghĩa cùng một binding của lần kích hoạt.
+The two calls produce 6 and 11. One call does not share the local name **result** with the other in the sense of sharing the same activation binding.
 
-## 8. Tham số và dữ liệu của một lần gọi
+## 8. Parameters and per-call data
 
 ~~~python
 def is_passing(score, threshold):
@@ -234,23 +234,23 @@ a = is_passing(80, 70)
 b = is_passing(60, 70)
 ~~~
 
-Hai lần gọi có bộ tham số riêng. Lựa chọn ngưỡng được truyền rõ ràng; không cần đọc một biến toàn cục có thể thay đổi bất ngờ.
+The two calls have separate parameter sets. The threshold choice is passed explicitly; there is no need to read a global variable that could change unexpectedly.
 
-### 8.1. Các ngôn ngữ truyền tham số khác nhau
+### 8.1. Languages pass parameters differently
 
-- **C:** tham số thông thường được truyền theo giá trị; một **con trỏ** cũng là một giá trị được truyền, từ đó có thể truy cập đối tượng qua con trỏ.
-- **Python:** tên tham số được gắn với **đối tượng nhận được từ nơi gọi**, thường gọi là *call by sharing*.
-- Một số ngôn ngữ hỗ trợ tham số theo tham chiếu hoặc đầu ra với ngữ nghĩa khác.
+- **C:** ordinary parameters are passed by value; a **pointer** is also a value passed, through which the pointed-to object can be accessed.
+- **Python:** parameter names are bound to **the objects received from the caller**, often called *call by sharing*.
+- Some languages support pass-by-reference or out parameters with different semantics.
 
-Vì thế, câu “hàm luôn sao chép toàn bộ dữ liệu đầu vào” là không chính xác.
+Therefore, the statement "functions always copy all input data" is inaccurate.
 
-### 8.2. Đơn vị và bất biến dữ liệu
+### 8.2. Units and data invariants
 
-Một hàm nhận **timeout_seconds** không nên được truyền giá trị mili giây mà không chuyển đổi. Dù đều là số, ý nghĩa nghiệp vụ khác nhau. Hợp đồng hàm cần nêu **kiểu, đơn vị, miền giá trị và tác dụng phụ**.
+A function expecting **timeout_seconds** must not be passed milliseconds without conversion. Even though both are numbers, their business meanings differ. A function contract must state **types, units, value ranges, and side effects**.
 
-## 9. Python: gán lại tên và thay đổi đối tượng mutable
+## 9. Python: rebinding a name vs. mutating a mutable object
 
-### 9.1. Gán lại tham số
+### 9.1. Rebinding a parameter
 
 ~~~python
 def increase(value):
@@ -264,9 +264,9 @@ print(number)       # 10
 print(new_number)   # 11
 ~~~
 
-Việc gán lại tên **value** trong hàm không gán lại tên **number** của nơi gọi.
+Rebinding the name **value** inside the function does not rebind the caller's name **number**.
 
-### 9.2. Sửa đối tượng dùng chung
+### 9.2. Mutating a shared object
 
 ~~~python
 def append_score(scores):
@@ -278,9 +278,9 @@ append_score(original_scores)
 print(original_scores)  # [70, 80, 90]
 ~~~
 
-Tham số **scores** và tên **original_scores** cùng tham chiếu một đối tượng list. **append** sửa list nên kết quả được quan sát ở cả hai nơi.
+Parameter **scores** and name **original_scores** reference the same list object. **append** mutates the list, so the result is observed in both places.
 
-### 9.3. Sơ đồ tham chiếu
+### 9.3. Reference diagram
 
 ~~~mermaid
 flowchart LR
@@ -288,9 +288,9 @@ flowchart LR
     Callee["scores (callee)"] --> L
 ~~~
 
-Sơ đồ cho thấy **hai tên khác nhau, một đối tượng**. Khi list được thay đổi, không có yêu cầu phải gán lại tên ở caller.
+The diagram shows **two distinct names, one object**. When the list is mutated, there is no requirement to rebind the name in the caller.
 
-### 9.4. Copy để tránh thay đổi ngoài ý muốn
+### 9.4. Copying to avoid unintended mutation
 
 ~~~python
 def with_new_score(scores, score):
@@ -305,9 +305,9 @@ print(a)  # [70, 80]
 print(b)  # [70, 80, 90]
 ~~~
 
-Bản sao dùng **O(n)** thời gian và bộ nhớ cho n phần tử. **list.copy** là sao chép nông: các đối tượng lồng bên trong vẫn có thể được chia sẻ.
+Copying takes **O(n)** time and memory for `n` elements. **list.copy** is a shallow copy: nested inner objects can still be shared.
 
-## 10. Tên cục bộ biến mất nhưng đối tượng có thể còn sống
+## 10. Local names disappear while objects may stay alive
 
 ~~~python
 def build_scores():
@@ -318,11 +318,11 @@ saved_scores = build_scores()
 print(saved_scores)  # [75, 80, 90]
 ~~~
 
-Sau khi build_scores trả về, ngữ cảnh gọi ấy không còn hoạt động. Nhưng list có một tham chiếu ở **saved_scores**, nên vẫn có thể sử dụng.
+After `build_scores` returns, that call context is no longer active. However, the list has a reference in **saved_scores**, so it remains usable.
 
-**Không được suy ra rằng mọi dữ liệu được tạo trong hàm đều bị hủy khi khung hàm kết thúc.**
+**Do not infer that all data created in a function is destroyed when its stack frame ends.**
 
-### 10.1. Alias
+### 10.1. Aliases
 
 ~~~python
 first = {"score": 80}
@@ -332,66 +332,66 @@ second["score"] = 95
 print(first["score"])  # 95
 ~~~
 
-Cả hai tên cùng tham chiếu dictionary; thay đổi qua **second** cũng xuất hiện khi đọc qua **first**.
+Both names reference the dictionary; changes via **second** also appear when reading via **first**.
 
-### 10.2. Thu gom bộ nhớ
+### 10.2. Memory reclamation
 
-Trong môi trường có garbage collection, một đối tượng có thể tồn tại khi còn tham chiếu hữu hiệu giữ nó sống. CPython còn sử dụng **reference counting** và cơ chế thu gom chu trình.
+In a garbage-collected environment, an object can remain alive as long as effective references keep it alive. CPython also uses **reference counting** and a cycle collector.
 
-Không nên dựa vào thời điểm hủy đối tượng chính xác của một runtime Python như một hợp đồng nghiệp vụ, nhất là đối với file, socket hoặc kết nối dữ liệu.
+Do not rely on exact object destruction timing in a Python runtime as a business contract, especially for files, sockets, or database connections.
 
-## 11. Call stack, memory heap và stack dữ liệu khác nhau
+## 11. Call stack, memory heap, and data stack differ
 
-Ba thuật ngữ dễ bị nhầm:
+Three easily confused terms:
 
-1. **Call stack:** ngữ cảnh lời gọi đang hoạt động.
-2. **Memory heap:** vùng/cơ chế cấp phát bộ nhớ động cho đối tượng.
-3. **Stack data structure:** cấu trúc LIFO do người lập trình tạo, ví dụ list dùng append/pop.
+1. **Call stack:** contexts of active function calls.
+2. **Memory heap:** region/mechanism for dynamically allocating objects.
+3. **Stack data structure:** a LIFO structure built by the programmer, e.g., a list using `append`/`pop`.
 
-Ngoài ra, **heap data structure** cho priority queue là một cấu trúc khác, không phải memory heap.
+In addition, a **heap data structure** for priority queues is another structure altogether, not the memory heap.
 
-### 11.1. Mô hình bộ nhớ tiến trình
+### 11.1. Process memory model
 
 ~~~text
 +------------------------------------------+
-| Mã chương trình và dữ liệu runtime       |
+| Program code and runtime data            |
 +------------------------------------------+
-| Dữ liệu/đối tượng cấp phát động           |
+| Dynamically allocated data/objects       |
 +------------------------------------------+
-| Vùng ánh xạ, thư viện, tài nguyên khác    |
+| Mapped regions, libraries, other res.    |
 +------------------------------------------+
-| Stack thực thi của một luồng              |
+| Execution stack of a thread              |
 +------------------------------------------+
 ~~~
 
-Hình trên **không phải sơ đồ địa chỉ cố định** của mọi tiến trình. Thực tế có thể có nhiều stack, nhiều vùng cấp phát động, vùng ánh xạ và cách sắp xếp tùy hệ điều hành.
+The figure above is **not a fixed address map** for every process. In reality there may be multiple stacks, multiple dynamic allocation regions, mapped regions, and layouts depending on the OS.
 
-### 11.2. Bảng phân biệt
+### 11.2. Comparison table
 
-| Tiêu chí | Ngữ cảnh call stack | Memory heap |
+| Criterion | Call stack context | Memory heap |
 | --- | --- | --- |
-| Mục đích | Giữ trạng thái lời gọi và nơi tiếp tục | Quản lý dữ liệu cấp phát có vòng đời linh hoạt |
-| Vòng đời khái niệm | Gắn với thời gian thực thi lời gọi | Theo tham chiếu, ownership hoặc quản lý bộ nhớ |
-| Cơ chế kết thúc | Hoàn tất, return hoặc unwind | GC/free/allocator và các quy tắc runtime |
-| Ví dụ | factorial(n=3) đang chờ factorial(2) | List trả ra cho caller và tiếp tục được dùng |
+| Purpose | Holds call state and continuation point | Manages allocated data with flexible lifetimes |
+| Conceptual lifetime | Tied to call execution duration | Follows references, ownership, or memory management |
+| Termination mechanism | Completion, return, or unwind | GC/free/allocator and runtime rules |
+| Example | `factorial(n=3)` waiting on `factorial(2)` | List returned to caller and kept in use |
 
-### 11.3. Không đồng nhất local với native stack
+### 11.3. Do not equate local variables with the native stack
 
-Trong C, biến tự động có thể được lưu trên stack nhưng cũng có thể nằm ở thanh ghi hoặc được tối ưu. Trong Python, các binding cục bộ thường tham chiếu tới đối tượng được runtime cấp phát và quản lý. Cần phân biệt **phạm vi logic** với **vị trí vật lý**.
+In C, automatic variables may be stored on the stack, yet can also reside in registers or be optimized away. In Python, local bindings typically reference objects allocated and managed by the runtime. Distinguish **logical scope** from **physical location**.
 
-## 12. Biến local, thanh ghi và tối ưu trình biên dịch
+## 12. Local variables, registers, and compiler optimizations
 
-Các công cụ biên dịch có thể thay đổi cách mã thực thi mà vẫn giữ hành vi được ngôn ngữ quy định:
+Compilation tools can transform how code executes while preserving language-specified behavior:
 
-- Một biến cục bộ có thể được giữ trong **thanh ghi**.
-- Một biến tạm có thể không cần vùng nhớ riêng.
-- Một lời gọi nhỏ có thể được **inline** trong một số trường hợp.
-- Giá trị trả về có thể được truyền qua thanh ghi hoặc cơ chế khác.
-- Debugger có thể thấy một số biến đã bị tối ưu không còn tồn tại như một ô nhớ riêng.
+- A local variable may be kept in a **register**.
+- A temporary variable may not need its own memory location.
+- A small call may be **inlined** in some cases.
+- Return values may be passed via registers or other mechanisms.
+- A debugger may show some optimized-out variables no longer exist as distinct memory slots.
 
-Vì vậy, **khung hàm trong bài học là mô hình để suy luận**, không phải một bản đặc tả rằng mọi runtime luôn tạo khung vật lý giống nhau cho từng lời gọi ở mức mã nguồn.
+Thus, **the stack frame in this lesson is a model for reasoning**, not a specification that every runtime builds identical physical frames for each source-level call.
 
-## 13. Shadowing: cùng tên, khác binding
+## 13. Shadowing: same name, different binding
 
 ~~~python
 threshold = 70
@@ -404,9 +404,9 @@ print(local_threshold())  # 80
 print(threshold)          # 70
 ~~~
 
-Tên **threshold** cục bộ che tên ở cấp mô-đun. Hai binding là khác nhau.
+The local name **threshold** shadows the module-level name. The two bindings are distinct.
 
-### 13.1. Global
+### 13.1. `global`
 
 ~~~python
 total = 0
@@ -419,9 +419,9 @@ add_to_global(5)
 print(total)  # 5
 ~~~
 
-**global** làm thao tác gán lại tác động tới binding cấp mô-đun. Điều này tạo phụ thuộc vào trạng thái của các lần gọi trước.
+**global** makes reassignment affect the module-level binding. This creates dependence on state from previous calls.
 
-### 13.2. Cách làm tường minh hơn
+### 13.2. A more explicit approach
 
 ~~~python
 def add_to_total(current_total, value):
@@ -431,9 +431,9 @@ total_a = add_to_total(0, 5)
 total_b = add_to_total(0, 10)
 ~~~
 
-Không phải mọi biến global đều xấu: hằng số hoặc thành phần chia sẻ có vòng đời và đồng bộ phù hợp vẫn có thể hợp lý. Rủi ro thường đến từ **trạng thái mutable bị thay đổi ngầm**.
+Not every global variable is bad: constants or shared components with proper lifecycles and synchronization can still be reasonable. Risk usually comes from **implicitly mutated mutable state**.
 
-## 14. Closure: một hàm giữ dữ liệu sau khi hàm bao ngoài kết thúc
+## 14. Closures: a function retaining data after its enclosing function ends
 
 ~~~python
 def make_multiplier(factor):
@@ -448,11 +448,11 @@ print(double(5))  # 10
 print(triple(5))  # 15
 ~~~
 
-Khi **make_multiplier(2)** trả về, khung gọi ấy không còn hoạt động. Tuy nhiên hàm **multiply** được trả ra vẫn có thể truy cập binding **factor=2** trong môi trường từ vựng của nó. Đây là **closure**.
+When **make_multiplier(2)** returns, that call frame is no longer active. Yet the returned **multiply** function can still access the **factor=2** binding in its lexical environment. This is a **closure**.
 
-Closure không đòi runtime giữ nguyên toàn bộ khung cũ trên native call stack. Dữ liệu cần thiết có thể được quản lý theo cơ chế riêng.
+Closures do not require the runtime to keep the entire old frame on the native call stack. Needed data can be managed by a separate mechanism.
 
-### 14.1. nonlocal
+### 14.1. `nonlocal`
 
 ~~~python
 def make_counter():
@@ -473,9 +473,9 @@ print(counter_a())  # 2
 print(counter_b())  # 1
 ~~~
 
-Hai lần gọi make_counter có hai trạng thái count độc lập. Tên cục bộ theo phạm vi bao ngoài vẫn có thể tồn tại qua **binding được closure giữ lại**.
+The two calls to `make_counter` have two independent `count` states. A local name in an enclosing scope can continue existing through **bindings retained by closures**.
 
-## 15. Đệ quy tạo nhiều khung cho cùng một hàm
+## 15. Recursion creates multiple frames for the same function
 
 ~~~python
 def factorial(n):
@@ -488,51 +488,51 @@ def factorial(n):
 print(factorial(4))  # 24
 ~~~
 
-Chuỗi gọi:
+Call chain:
 
 ~~~text
 factorial(4)
-  cần 4 * factorial(3)
-    cần 3 * factorial(2)
-      cần 2 * factorial(1)
+  needs 4 * factorial(3)
+    needs 3 * factorial(2)
+      needs 2 * factorial(1)
         factorial(1) -> 1
       factorial(2) -> 2
     factorial(3) -> 6
   factorial(4) -> 24
 ~~~
 
-### 15.1. Hình dạng stack tại mức sâu nhất
+### 15.1. Stack shape at deepest point
 
 ~~~text
-             ĐỈNH
+             TOP
         +----------------+
         | factorial(1)   |
         +----------------+
         | factorial(2)   |
-        | chờ n=1        |
+        | waiting n=1    |
         +----------------+
         | factorial(3)   |
-        | chờ n=2        |
+        | waiting n=2    |
         +----------------+
         | factorial(4)   |
-        | chờ n=3        |
+        | waiting n=3    |
         +----------------+
-             ĐÁY
+            BOTTOM
 ~~~
 
-Dù cùng định nghĩa **factorial**, các tham số n khác nhau thuộc từng lần gọi.
+Even with the same **factorial** definition, different `n` parameter values belong to individual calls.
 
-### 15.2. Điều kiện đúng của đệ quy
+### 15.2. Correctness conditions for recursion
 
-Đệ quy cần:
+Recursion needs:
 
-1. **Base case** có kết quả trực tiếp.
-2. **Bước đệ quy** giảm bài toán.
-3. Một lập luận rằng dữ liệu đầu vào hợp lệ sẽ **tiến tới base case**.
+1. A **base case** with a direct result.
+2. A **recursive step** that reduces the problem.
+3. An argument that valid inputs **make progress toward the base case**.
 
-Nếu thiếu base case hoặc tiến triển sai, lời gọi có thể tiếp tục cho tới khi vượt giới hạn tài nguyên.
+Without a base case or valid progress, calls can continue until resource limits are exceeded.
 
-## 16. Đệ quy gián tiếp
+## 16. Indirect recursion
 
 ~~~python
 def is_even(n):
@@ -549,9 +549,9 @@ print(is_even(4))  # True
 print(is_odd(5))   # True
 ~~~
 
-Ví dụ giả định n nguyên không âm. Với n âm, việc liên tục trừ 1 không tiến tới 0.
+The example assumes `n` is a non-negative integer. For negative `n`, repeatedly subtracting 1 never reaches 0.
 
-Các lời gọi có thể đi theo chuỗi:
+Calls can follow the chain:
 
 ~~~text
 is_even(4)
@@ -561,23 +561,23 @@ is_even(4)
         -> is_even(0)
 ~~~
 
-**Đệ quy gián tiếp** là khi các hàm gọi qua lại tạo đường gọi quay về hàm ban đầu. Nó vẫn tạo nhiều khung có tham số riêng.
+**Indirect recursion** occurs when functions call each other, forming a call path back to the initial function. It still creates multiple frames with their own parameters.
 
-Trong thực tế, kiểm tra chẵn lẻ của số nguyên thường chỉ cần **n % 2 == 0** mà không cần đệ quy theo n.
+In practice, parity checks on integers only need **n % 2 == 0** rather than recursing over `n`.
 
-## 17. Tổng số lời gọi không bằng độ sâu stack
+## 17. Total call count is not equal to stack depth
 
-Để đánh giá bộ nhớ, cần phân biệt:
+To evaluate memory, distinguish:
 
-- **Tổng số lần gọi hàm:** ảnh hưởng chi phí thời gian.
-- **Số khung hoạt động cùng lúc:** liên quan **độ sâu stack**.
-- **Dữ liệu được giữ bởi các khung:** có thể làm tăng bộ nhớ thực tế.
+- **Total function calls:** affects time cost.
+- **Simultaneously active frames:** determines **stack depth**.
+- **Data held by frames:** can increase actual memory usage.
 
-### 17.1. Giai thừa
+### 17.1. Factorial
 
-factorial(n) có O(n) lần gọi và độ sâu O(n) trong mô hình đơn giản.
+`factorial(n)` has O(n) calls and O(n) depth in the simple model.
 
-### 17.2. Chia đôi
+### 17.2. Halving
 
 ~~~python
 def count_halvings(n):
@@ -588,9 +588,9 @@ def count_halvings(n):
     return 1 + count_halvings(n // 2)
 ~~~
 
-Mỗi bước n giảm khoảng một nửa: **O(log n)** số lời gọi, **O(log n)** độ sâu.
+At each step `n` roughly halves: **O(log n)** calls, **O(log n)** depth.
 
-### 17.3. Fibonacci đệ quy ngây thơ
+### 17.3. Naive recursive Fibonacci
 
 ~~~python
 def fibonacci_naive(n):
@@ -599,20 +599,20 @@ def fibonacci_naive(n):
     return fibonacci_naive(n - 1) + fibonacci_naive(n - 2)
 ~~~
 
-Tổng công việc tăng theo **hàm mũ** vì nhiều trạng thái bị tính lại; nhưng một nhánh sâu nhất chỉ có O(n) khung hoạt động cùng lúc.
+Total work grows **exponentially** because many states are recomputed; yet the deepest single branch only has O(n) active frames simultaneously.
 
-### 17.4. Bảng ghi nhớ
+### 17.4. Reference table
 
-| Mẫu | Thời gian điển hình | Độ sâu stack |
+| Pattern | Typical time | Stack depth |
 | --- | --- | --- |
-| Giảm n đi 1, một lời gọi con | O(n) | O(n) |
-| Giảm n còn một nửa, một lời gọi con | O(log n) | O(log n) |
-| Chia thành hai nửa, tổng xử lý tuyến tính mỗi mức | O(n log n) | O(log n) |
-| Fibonacci đệ quy ngây thơ | Hàm mũ | O(n) |
+| Decrease n by 1, one child call | O(n) | O(n) |
+| Halve n, one child call | O(log n) | O(log n) |
+| Split into two halves, linear work per level | O(n log n) | O(log n) |
+| Naive recursive Fibonacci | Exponential | O(n) |
 
-Các ước lượng giả định phép toán cơ bản trên số vừa kích thước máy có chi phí hằng và không tính riêng các bản sao dữ liệu lớn trong mỗi frame.
+Estimates assume basic operations on machine-sized numbers cost constant time and exclude large data copies inside each frame.
 
-## 18. Giới hạn đệ quy và stack overflow
+## 18. Recursion limits and stack overflow
 
 ~~~python
 def countdown(n):
@@ -620,32 +620,32 @@ def countdown(n):
         return
     countdown(n - 1)
 
-# countdown(100000) có thể vượt giới hạn đệ quy.
+# countdown(100000) may exceed the recursion limit.
 ~~~
 
-Trong CPython, lời gọi đệ quy Python thường bị giới hạn và có thể phát sinh **RecursionError** khi quá sâu. Một chương trình có mã native hoặc runtime khác có thể gặp rủi ro **tràn stack** hay kết thúc không mong muốn; đừng xem RecursionError là cơ chế tự động làm thuật toán đệ quy đúng.
+In CPython, Python recursive calls are typically bounded and can raise **RecursionError** when too deep. A program with native code or another runtime may risk **stack overflow** or unexpected termination; do not treat `RecursionError` as a mechanism that automatically makes a recursive algorithm right.
 
-### 18.1. Không tăng giới hạn một cách tùy tiện
+### 18.1. Do not raise limits arbitrarily
 
-Việc tăng giới hạn đệ quy có thể tăng mức sử dụng tài nguyên và không sửa được vòng lặp đệ quy vô hạn. Cách xử lý đúng có thể là:
+Increasing the recursion limit can increase resource consumption and does not fix infinite recursion. Proper fixes may be:
 
-- Xác minh base case.
-- Dùng vòng lặp.
-- Dùng stack tường minh.
-- Giới hạn độ sâu dữ liệu.
-- Dùng visited khi duyệt cấu trúc có thể có chu trình.
+- Verify the base case.
+- Use iteration.
+- Use an explicit stack.
+- Bound data depth.
+- Track `visited` when traversing potentially cyclic structures.
 
-### 18.2. Hết stack khác hết heap
+### 18.2. Running out of stack vs. running out of heap
 
-Một thuật toán có thể:
+An algorithm can:
 
-- Dùng quá nhiều **khung gọi**, dẫn đến lỗi liên quan stack/độ sâu.
-- Giữ quá nhiều **đối tượng**, dẫn đến thiếu bộ nhớ cấp phát động.
-- Bị cả hai nếu vừa gọi sâu vừa tạo dữ liệu lớn ở mỗi mức.
+- Use too many **call frames**, causing stack/depth errors.
+- Retain too many **objects**, causing dynamic allocation out-of-memory.
+- Hit both if it both recurses deeply and creates large data at each level.
 
-Phải xác định tài nguyên nào tăng trước khi chọn giải pháp.
+You must identify which resource grows first before picking a solution.
 
-## 19. Chuyển giai thừa sang vòng lặp
+## 19. Converting factorial to iteration
 
 ~~~python
 def factorial_iterative(n):
@@ -661,20 +661,20 @@ def factorial_iterative(n):
 print(factorial_iterative(4))  # 24
 ~~~
 
-So sánh:
+Comparison:
 
-| Tiêu chí | Đệ quy | Vòng lặp |
+| Criterion | Recursion | Iteration |
 | --- | --- | --- |
-| Số phép nhân theo n trong mô hình đơn giản | Θ(n) | Θ(n) |
-| Số khung hoạt động cùng lúc | Θ(n) | O(1) |
-| Bộ nhớ cho trạng thái điều khiển | O(n) | O(1) |
-| Rủi ro giới hạn đệ quy | Có khi n lớn | Không theo số lượt vòng lặp |
+| Multiplications in n in simple model | Θ(n) | Θ(n) |
+| Simultaneously active frames | Θ(n) | O(1) |
+| Memory for control state | O(n) | O(1) |
+| Recursion limit risk | Yes for large n | Independent of iteration count |
 
-Với số nguyên tùy ý, n! có độ dài bit tăng theo n; không nên suy ra tổng chi phí bit-level chỉ là O(n) vì mỗi phép nhân không còn miễn phí.
+For arbitrary-precision integers, `n!` grows in bit length with `n`; do not infer total bit-level cost is just O(n), since each multiplication is no longer constant-time.
 
-## 20. Dùng stack tường minh để duyệt cây
+## 20. Using an explicit stack for tree traversal
 
-Một số thuật toán đệ quy có thể dùng **cấu trúc dữ liệu stack** thay thế:
+Some recursive algorithms can use a **stack data structure** instead:
 
 ~~~python
 def preorder(tree, root):
@@ -702,15 +702,15 @@ print(preorder(tree, "A"))
 # ['A', 'B', 'D', 'E', 'C']
 ~~~
 
-Stack của thuật toán ở đây chứa **nút cây**, không phải khung gọi hàm. Để duyệt **trái trước**, ta đẩy con **phải trước**, vì stack là LIFO.
+The algorithm's stack here holds **tree nodes**, not function call frames. To traverse **left first**, we push the **right child first**, because a stack is LIFO.
 
-Ví dụ giả định dữ liệu là **cây không có chu trình**. Nếu áp dụng trên đồ thị tổng quát, cần cơ chế **visited** để tránh xử lý lặp vô hạn.
+The example assumes the data is an **acyclic tree**. If applied to general graphs, a **visited** mechanism is needed to avoid infinite loops.
 
-### 20.1. Đổi sang stack tường minh không làm mất chi phí bộ nhớ
+### 20.1. Switching to an explicit stack does not eliminate memory cost
 
-Một cây rộng hoặc thuật toán có nhiều phần việc đang chờ vẫn có thể cần O(V) bộ nhớ cho stack hoặc visited. Lợi ích chủ yếu là **không dùng n mức đệ quy của ngôn ngữ cho dữ liệu sâu**, không phải phép biến dữ liệu lớn thành O(1) RAM.
+A wide tree or an algorithm with many pending work items can still need O(V) memory for the stack or `visited`. The main benefit is **avoiding `n` language recursion levels on deep data**, not magically turning large data into O(1) RAM.
 
-## 21. Ngoại lệ và stack unwinding
+## 21. Exceptions and stack unwinding
 
 ~~~python
 def parse_score(text):
@@ -729,7 +729,7 @@ def main():
 main()
 ~~~
 
-Lệnh int("invalid") phát sinh **ValueError**. Hàm parse_score không trả kết quả bình thường; ngoại lệ đi qua load_score đến **except ValueError** ở main.
+`int("invalid")` raises **ValueError**. `parse_score` does not return normally; the exception propagates through `load_score` to **except ValueError** in `main`.
 
 ~~~text
 main
@@ -738,16 +738,16 @@ main
        ValueError
     <- unwind
   <- unwind
-main bắt lỗi và tiếp tục theo nhánh except
+main catches error and continues along except branch
 ~~~
 
-### 21.1. Tháo stack là gì?
+### 21.1. What is stack unwinding?
 
-Khi một ngoại lệ không được xử lý ngay, runtime rời các ngữ cảnh gọi theo cơ chế ngoại lệ cho tới khi gặp nơi xử lý phù hợp hoặc kết thúc lời gọi cấp cao.
+When an exception is not handled immediately, the runtime exits calling contexts under its exception mechanism until it finds a matching handler or terminates the top-level call.
 
-Những hàm trên đường đi **không bắt buộc thực hiện return thông thường**. Thông tin traceback có thể ghi lại chuỗi lời gọi gây lỗi.
+Functions along the path **do not necessarily execute normal returns**. Traceback info can record the call chain where the error occurred.
 
-### 21.2. finally
+### 21.2. `finally`
 
 ~~~python
 def example():
@@ -761,23 +761,23 @@ print(example())
 # ok
 ~~~
 
-Khối finally được thực thi khi rời try theo các đường điều khiển thông thường, kể cả return và ngoại lệ. Tuy nhiên, không có bảo đảm nó chạy nếu tiến trình bị kết thúc cưỡng bức ở cấp hệ điều hành.
+The `finally` block executes when leaving `try` via normal control paths, including `return` and exceptions. However, there is no guarantee it runs if the process is forcibly terminated at the OS level.
 
-Tránh đặt **return** trong finally chỉ để dọn dẹp, vì nó có thể che ngoại lệ hoặc giá trị trả về đang chờ.
+Avoid placing **return** inside `finally` merely for cleanup, as it can mask pending exceptions or return values.
 
-## 22. Dọn tài nguyên khác với pop frame
+## 22. Cleaning up resources differs from popping a frame
 
-Một hàm có thể mở:
+A function may open:
 
-- File.
-- Socket mạng.
-- Kết nối database.
-- Transaction.
-- Lock đồng bộ.
+- Files.
+- Network sockets.
+- Database connections.
+- Transactions.
+- Synchronization locks.
 
-Một khung lời gọi kết thúc **không tự bảo đảm** mọi tài nguyên ngoài bộ nhớ được đóng hoặc rollback đúng chính sách.
+A call frame ending **does not automatically guarantee** every external resource is closed or rolled back per policy.
 
-### 22.1. Context manager
+### 22.1. Context managers
 
 ~~~python
 def read_first_line(path):
@@ -786,9 +786,9 @@ def read_first_line(path):
         return line.rstrip("\n")
 ~~~
 
-**with** dùng cơ chế context manager để thực hiện bước đóng tài nguyên khi rời khối theo cách thông thường, kể cả với return hoặc ngoại lệ.
+**with** uses the context manager protocol to run resource-closing steps upon exiting the block along normal paths, including `return` or exceptions.
 
-### 22.2. Transaction
+### 22.2. Transactions
 
 ~~~python
 def update_score(repository, student_id, score):
@@ -796,63 +796,63 @@ def update_score(repository, student_id, score):
         repository.update_score(student_id, score)
 ~~~
 
-Đây là **mã minh họa giao diện repository**. Cần xác định context manager sẽ **commit khi thành công, rollback khi lỗi** hay xử lý theo chính sách khác. Bảo vệ tính nhất quán database là trách nhiệm của thiết kế giao dịch, không phải tính chất tự động của call stack.
+This is **illustrative repository interface code**. You must verify whether the context manager **commits on success and rolls back on error** or handles another policy. Protecting database consistency is the responsibility of transaction design, not an automatic property of the call stack.
 
-## 23. Closure và traceback có thể giữ tham chiếu
+## 23. Closures and tracebacks can retain references
 
-Một lời gọi kết thúc không đồng nghĩa tất cả đối tượng nó từng dùng được giải phóng ngay:
+A call ending does not mean every object it used is freed immediately:
 
-- **Closure** có thể giữ binding ở phạm vi ngoài.
-- **Generator/coroutine** có thể giữ trạng thái đang tạm dừng.
-- **Traceback/frame object** có thể giữ thông tin và tham chiếu phục vụ truy vết.
-- Một **giá trị trả về** có thể được caller giữ trong thời gian dài.
+- **Closures** can retain bindings in outer scopes.
+- **Generators/coroutines** can retain suspended state.
+- **Tracebacks/frame objects** can retain diagnostic info and references.
+- A **returned value** can be retained by the caller for a long time.
 
-Nếu một chương trình giữ rất nhiều traceback hoặc callback với payload lớn, bộ nhớ có thể tăng không phải vì **call stack đang sâu**, mà vì **đối tượng vẫn có tham chiếu giữ chúng sống**.
+If a program retains many tracebacks or callbacks with large payloads, memory can grow not because **the call stack is deep**, but because **objects still have references keeping them alive**.
 
-Không nên giả định chi tiết bố trí frame của CPython giống nhau qua mọi phiên bản.
+Do not assume CPython frame layout details remain identical across all versions.
 
-## 24. Mỗi thread có ngăn xếp thực thi riêng
+## 24. Each thread has its own execution stack
 
-Trong mô hình luồng phổ biến, mỗi **thread** có stack thực thi riêng để quản lý chuỗi gọi của nó, nhưng các thread có thể **chia sẻ đối tượng và tài nguyên của tiến trình**.
+In common threading models, each **thread** has its own execution stack to manage its call chain, yet threads can **share process objects and resources**.
 
 ~~~text
-Tiến trình
+Process
 ├── Thread A
 │   └── stack: handle_request -> validate
 ├── Thread B
 │   └── stack: worker -> process_task
-└── Vùng dữ liệu dùng chung theo mô hình runtime
+└── Shared data region per runtime model
     ├── Cache
-    ├── Các đối tượng mutable
-    └── Kết nối và tài nguyên
+    ├── Mutable objects
+    └── Connections and resources
 ~~~
 
-### 24.1. Local riêng không bảo đảm thread-safe
+### 24.1. Separate locals do not guarantee thread safety
 
 ~~~python
 def add_result(results, value):
     results.append(value)
 ~~~
 
-Hai thread có thể gọi hàm với cùng một **results**. Tên tham số thuộc từng lần gọi, nhưng đối tượng list được chia sẻ. Vì vậy phải xem xét **mức đồng bộ và hợp đồng an toàn luồng**.
+Two threads can call the function with the same **results**. Parameter names belong to each call, yet the list object is shared. Therefore, you must consider **synchronization levels and thread-safety contracts**.
 
 ### 24.2. Race condition
 
 ~~~text
-Thread A đọc counter=5
-Thread B đọc counter=5
-Thread A tính và ghi 6
-Thread B tính và ghi 6
-Kết quả: 6 thay vì 7
+Thread A reads counter=5
+Thread B reads counter=5
+Thread A computes and writes 6
+Thread B computes and writes 6
+Result: 6 instead of 7
 ~~~
 
-Đây là một tình huống đọc–sửa–ghi không nguyên tử trong mô hình chia sẻ trạng thái. Cách giải quyết có thể là lock, atomic operation, message passing hoặc transaction, tùy môi trường.
+This is a non-atomic read–modify–write scenario under shared state. Fixes may involve locks, atomic operations, message passing, or transactions, depending on the environment.
 
-Không thể suy ra “dùng local” đồng nghĩa “không có race” khi local tham chiếu tới một object dùng chung.
+You cannot infer "using locals" means "no races" when a local references a shared object.
 
-## 25. Generator và async: trạng thái có thể tạm dừng
+## 25. Generators and async: suspendable state
 
-### 25.1. Generator
+### 25.1. Generators
 
 ~~~python
 def numbers():
@@ -866,9 +866,9 @@ print(next(generator))  # 1
 print(next(generator))  # 2
 ~~~
 
-**yield** tạm dừng generator và giữ trạng thái cần thiết để lần sau tiếp tục. Nó không giống **return kết thúc vĩnh viễn** lần thực thi.
+**yield** suspends the generator and preserves the state needed to resume next time. It is not like a **return that permanently ends** execution.
 
-### 25.2. Coroutine bất đồng bộ
+### 25.2. Asynchronous coroutines
 
 ~~~python
 async def fetch_then_process(client):
@@ -876,44 +876,44 @@ async def fetch_then_process(client):
     return response["value"] * 2
 ~~~
 
-Đây là ví dụ về giao diện bất đồng bộ minh họa. Khi gặp **await**, coroutine có thể nhường điều khiển và được tiếp tục sau khi kết quả sẵn sàng. Trạng thái cần thiết được lưu theo cơ chế của runtime.
+This illustrates an asynchronous interface. Upon hitting **await**, the coroutine can yield control and resume once the result is ready. Needed state is saved by runtime mechanisms.
 
-### 25.3. Stack logic và native stack
+### 25.3. Logical stack vs. native stack
 
-Một coroutine đang tạm dừng không nhất thiết giữ nguyên một chuỗi frame trên native stack đang chạy. Máy ảo có thể biểu diễn trạng thái tiếp tục bằng các đối tượng hoặc cấu trúc riêng.
+A suspended coroutine does not necessarily keep a chain of frames on an active native stack. The virtual machine can represent continuation state using dedicated objects or structures.
 
-Vì vậy **mô hình call stack đồng bộ** vẫn hữu ích nhưng không mô tả trọn vẹn vòng đời của mọi coroutine và generator.
+Thus **the synchronous call stack model** remains useful, yet does not fully describe the lifecycle of every coroutine and generator.
 
-## 26. Các ngôn ngữ và runtime triển khai khác nhau
+## 26. Different languages and runtimes implement things differently
 
-| Môi trường | Mô hình cốt lõi | Điều cần tránh suy diễn |
+| Environment | Core model | Inferences to avoid |
 | --- | --- | --- |
-| **C/C++** | Automatic storage duration, ABI, native stack, con trỏ | Không khẳng định mọi local có ô stack cố định |
-| **JVM/Java** | Mỗi thread có JVM stack và frame theo mô hình máy ảo | Không đồng nhất object với các slot frame |
-| **Python/CPython** | Frame/binding và đối tượng được runtime quản lý | Không đồng nhất local với vùng native stack |
-| **JavaScript** | Execution context, closure, event loop | Không giả định async giữ một chuỗi gọi vật lý |
-| **Go** | Goroutine và stack được runtime quản lý | Không coi một goroutine là một OS thread cố định |
+| **C/C++** | Automatic storage duration, ABI, native stack, pointers | Do not claim every local has a fixed stack slot |
+| **JVM/Java** | Each thread has a JVM stack and frames per VM model | Do not equate objects with frame slots |
+| **Python/CPython** | Frames/bindings and runtime-managed objects | Do not equate locals with native stack regions |
+| **JavaScript** | Execution contexts, closures, event loop | Do not assume async maintains one physical call chain |
+| **Go** | Goroutines and runtime-managed stacks | Do not treat a goroutine as a fixed OS thread |
 
 ### 26.1. Tail-call optimization
 
-Một lời gọi ở vị trí cuối cùng của hàm có thể được tối ưu để giảm tăng trưởng khung trong một số ngôn ngữ/runtime. Nhưng **không phải môi trường nào cũng bảo đảm tối ưu đệ quy đuôi**.
+A call in tail position of a function can be optimized to avoid frame growth in some languages/runtimes. However, **not every environment guarantees tail-recursion optimization**.
 
-Không nên trông cậy vào việc CPython tự động chuyển mọi đệ quy đuôi thành vòng lặp để tránh RecursionError.
+Do not rely on CPython automatically turning tail recursion into a loop to avoid `RecursionError`.
 
-## 27. Vòng đời và ownership: ví dụ C so với Python
+## 27. Lifetime and ownership: C vs. Python example
 
-Trong C:
+In C:
 
 ~~~c
 int* invalid_pointer(void) {
     int local = 42;
-    return &local;  /* Không hợp lệ: local hết thời gian sống sau khi trả. */
+    return &local;  /* Invalid: local's lifetime ends upon return. */
 }
 ~~~
 
-Đối tượng **local** có thời gian sống tự động kết thúc khi rời hàm. Sử dụng địa chỉ đó để truy cập giá trị sau khi hàm trả về là hành vi không hợp lệ theo quy tắc ngôn ngữ.
+The **local** object has automatic lifetime ending when leaving the function. Using that address to access the value after return is invalid under language rules.
 
-Cách an toàn cho ví dụ này:
+Safe approach for this example:
 
 ~~~c
 int valid_value(void) {
@@ -922,7 +922,7 @@ int valid_value(void) {
 }
 ~~~
 
-Trong Python:
+In Python:
 
 ~~~python
 def make_list():
@@ -930,11 +930,11 @@ def make_list():
     return result
 ~~~
 
-List có thể tiếp tục sống sau khi hàm trả vì đối tượng được runtime quản lý và caller giữ tham chiếu tới nó.
+The list can keep living after the function returns because the object is runtime-managed and the caller retains a reference to it.
 
-**Hai ngôn ngữ có quy tắc lifetime khác nhau**; không nên áp đặt mô hình vùng nhớ của C lên mọi đối tượng Python.
+**The two languages have different lifetime rules**; do not impose C's memory-region model on every Python object.
 
-## 28. Đọc stack trace để gỡ lỗi
+## 28. Reading stack traces to debug
 
 ~~~python
 def parse_percentage(text):
@@ -950,7 +950,7 @@ def import_records(rows):
 import_records([{"percentage": "not-a-number"}])
 ~~~
 
-Khi ValueError xảy ra, traceback có thể cho thấy đường gọi:
+When `ValueError` occurs, the traceback shows the call path:
 
 ~~~text
 import_records
@@ -959,39 +959,39 @@ import_records
        ValueError
 ~~~
 
-### 28.1. Cách điều tra
+### 28.1. Investigation workflow
 
-1. Xác định **loại ngoại lệ** và nguyên nhân gần nhất.
-2. Xem **khung/điểm gọi** nơi lỗi phát sinh.
-3. Lần ngược qua các tham số tại từng bước.
-4. Đối chiếu với **hợp đồng dữ liệu** của hàm.
-5. Tạo kiểm thử tái hiện và sửa ở ranh giới thích hợp.
+1. Identify the **exception type** and immediate cause.
+2. Inspect the **frame/call site** where the error arose.
+3. Trace backward through arguments at each step.
+4. Check against the function's **data contract**.
+5. Write a reproducing test and fix at the appropriate boundary.
 
-### 28.2. Không nuốt lỗi
+### 28.2. Do not swallow errors
 
-Việc bắt mọi **Exception** rồi trả None có thể khiến caller không phân biệt **dữ liệu không tồn tại**, **dữ liệu sai** và **lỗi hạ tầng**.
+Catching every **Exception** and returning `None` can prevent callers from distinguishing **missing data**, **invalid data**, and **infrastructure failures**.
 
-### 28.3. Cẩn thận thông tin nhạy cảm
+### 28.3. Beware sensitive information
 
-Log và traceback có thể chứa đường dẫn, tham số hoặc đối tượng nhạy cảm; cần kiểm soát thông tin được ghi. Không in token, mật khẩu, khóa bí mật hoặc dữ liệu cá nhân nhạy cảm chỉ để tiện debug.
+Logs and tracebacks can contain sensitive paths, arguments, or objects; control what gets logged. Do not print tokens, passwords, secret keys, or sensitive personal data just for debugging convenience.
 
-## 29. Bộ nhớ, độ sâu và an toàn đầu vào
+## 29. Memory, depth, and input safety
 
-Với dữ liệu bên ngoài như cây JSON rất sâu, tài liệu lồng nhiều mức hoặc đồ thị có chu trình, một chương trình đệ quy thiếu giới hạn có thể tiêu tốn nhiều tài nguyên.
+With external data such as deeply nested JSON trees, multi-level nested documents, or cyclic graphs, an unbounded recursive program can consume excessive resources.
 
-Nên xác định:
+You should define:
 
-- **Giới hạn độ sâu** phù hợp với bài toán.
-- **Giới hạn số phần tử/cạnh** được xử lý.
-- Cơ chế **visited** nếu cấu trúc có thể có chu trình.
-- **Timeout và giới hạn bộ nhớ** cho những tác vụ lớn.
-- Cách trả lỗi rõ khi yêu cầu vượt giới hạn.
+- **Depth limits** suited to the problem.
+- **Element/edge count limits** processed.
+- A **visited** mechanism if structures may contain cycles.
+- **Timeouts and memory limits** for large tasks.
+- Clear error reporting when requests exceed limits.
 
-Trong ngôn ngữ quản lý bộ nhớ thủ công, việc ghi vượt giới hạn bộ đệm cũng có thể gây lỗi bộ nhớ, kể cả làm hỏng thông tin điều khiển. Các cơ chế bảo vệ hệ thống không thay thế kiểm tra giới hạn và thiết kế an toàn.
+In manually memory-managed languages, writing past buffer bounds can also cause memory corruption, including overwriting control info. System protections do not replace bounds checks and safe design.
 
-## 30. Ví dụ xuyên suốt: chuỗi gọi khi tổng hợp điểm
+## 30. End-to-end example: call chain when aggregating scores
 
-Một dịch vụ muốn tính tỷ lệ học viên đạt ngưỡng:
+A service wants to compute the pass ratio of learners:
 
 ~~~python
 def validate_score(score):
@@ -1026,56 +1026,56 @@ if __name__ == "__main__":
     main()
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 0.6666666666666666
 ~~~
 
-### 30.1. Chuỗi khung
+### 30.1. Frame chain
 
 ~~~mermaid
 flowchart TD
     A["main"] --> B["passing_ratio"]
     B --> C["passing_count"]
     C --> D["validate_score"]
-    D --> E["Trả score về passing_count"]
-    E --> F["Trả count=2 về passing_ratio"]
-    F --> G["Trả ratio=2/3 về main"]
+    D --> E["Return score to passing_count"]
+    E --> F["Return count=2 to passing_ratio"]
+    F --> G["Return ratio=2/3 to main"]
     G --> H["print"]
 ~~~
 
-Mỗi lần **validate_score** được gọi cho 65, 80, 90 rồi hoàn tất trước lần tiếp theo. Vì vậy có **ba lần gọi tổng cộng** nhưng không có ba khung validate_score cùng tồn tại tại một thời điểm trong vòng lặp này.
+Each call to **validate_score** runs for 65, 80, and 90 and completes before the next. Thus there are **three total calls**, yet never three `validate_score` frames alive simultaneously in this loop.
 
-### 30.2. Dữ liệu cục bộ của từng bước
+### 30.2. Local data at each step
 
-- **scores** trong main và trong các hàm con là những tên khác nhau có thể tham chiếu cùng một list.
-- **count** thuộc một lần gọi passing_count.
-- **checked** được gán lại qua các lượt của **cùng một lần gọi**.
-- **ratio** trong main chỉ được gán sau khi passing_ratio hoàn tất.
+- **scores** in `main` and helper functions are distinct names that can reference the same list.
+- **count** belongs to one `passing_count` call.
+- **checked** is reassigned across iterations of **the same call**.
+- **ratio** in `main` is only assigned after `passing_ratio` completes.
 
-Trong Python, vòng **for** không tự tạo phạm vi hàm mới; biến tên **checked** thuộc phạm vi passing_count.
+In Python, a **for** loop does not create a new function scope; the variable **checked** belongs to `passing_count`'s scope.
 
-### 30.3. Đường dữ liệu rỗng
+### 30.3. Empty-data path
 
-Nếu scores=[], passing_ratio trả **None** và không gọi passing_count. Call stack của lần xử lý này **nông hơn** đường xử lý danh sách có phần tử.
+If `scores=[]`, `passing_ratio` returns **None** and never calls `passing_count`. The call stack for this run is **shallower** than for a non-empty list.
 
-### 30.4. Trường hợp dữ liệu sai
+### 30.4. Invalid-data case
 
-Nếu một điểm là 120, validate_score phát sinh **ValueError** và ngoại lệ truyền qua passing_count và passing_ratio trừ khi được xử lý ở một khung phù hợp.
+If a score is 120, `validate_score` raises **ValueError** and the exception propagates through `passing_count` and `passing_ratio` unless handled in a suitable frame.
 
-### 30.5. Độ phức tạp
+### 30.5. Complexity
 
-Với n điểm và giả định so sánh số máy O(1):
+For `n` scores assuming O(1) machine-number comparisons:
 
-- **passing_count**: O(n) thời gian.
-- **passing_ratio**: O(n) thời gian khi n>0.
-- **Độ sâu lời gọi**: O(1) theo n.
-- **Bộ nhớ khung đang hoạt động**: O(1) theo n trong mô hình này, không tính list đầu vào.
+- **passing_count**: O(n) time.
+- **passing_ratio**: O(n) time when `n>0`.
+- **Call depth**: O(1) in `n`.
+- **Active frame memory**: O(1) in `n` in this model, excluding the input list.
 
-Điều này minh họa rõ **n lần gọi hàm** không đồng nghĩa **n khung đang hoạt động đồng thời**.
+This clearly illustrates **n function calls** does not imply **n simultaneously active frames**.
 
-## 31. Kiểm thử logic và điều kiện biên
+## 31. Testing logic and edge cases
 
 ~~~python
 def test_passing_ratio():
@@ -1094,13 +1094,13 @@ def test_invalid_score():
         raise AssertionError("Phai tu choi diem sai")
 ~~~
 
-### 31.1. Hạn chế hợp đồng của ví dụ
+### 31.1. Contract limitation of the example
 
-Hàm minh họa **chưa kiểm tra threshold** nằm trong [0,100]. Nếu nhận threshold từ API hoặc dữ liệu không tin cậy, cần bổ sung validation ở ranh giới thích hợp.
+The illustrative function **does not yet check `threshold`** is in `[0,100]`. If receiving `threshold` from an API or untrusted data, add validation at the appropriate boundary.
 
-Đây là vấn đề **hợp đồng dữ liệu**, không phải call stack; nêu rõ giới hạn giúp không nhầm đoạn mã giảng dạy với triển khai sản xuất hoàn chỉnh.
+This is a **data contract** issue, not a call-stack issue; stating limitations clearly prevents confusing teaching code with a complete production implementation.
 
-### 31.2. Đối chiếu không sửa đầu vào
+### 31.2. Verifying input is not mutated
 
 ~~~python
 scores = [65, 80, 90]
@@ -1112,29 +1112,29 @@ assert scores == before
 assert ratio == 2 / 3
 ~~~
 
-Các hàm trên không chủ động sửa list; tuy nhiên không có gì ngăn một phần khác của chương trình sửa object dùng chung nếu không có hợp đồng hoặc đồng bộ phù hợp.
+These functions do not intentionally mutate the list; however, nothing prevents another part of a program from mutating the shared object without proper contracts or synchronization.
 
-## 32. Các hiểu nhầm cần tránh
+## 32. Misconceptions to avoid
 
-| Hiểu nhầm | Vì sao sai? | Cách hiểu đúng |
+| Misconception | Why is it wrong? | Accurate understanding |
 | --- | --- | --- |
-| Một hàm chỉ có một khung | Đệ quy có nhiều lần gọi cùng định nghĩa | Khung gắn với **lần gọi** |
-| Call stack lưu mọi object | Object có thể sống độc lập với khung | Phân biệt khung và bộ nhớ động |
-| Mọi local nằm vật lý trên native stack | Runtime/compiler có nhiều cách triển khai | Local là khái niệm scope/binding |
-| Hàm trả về thì mọi dữ liệu mất ngay | Đối tượng có thể được trả ra hoặc giữ bởi closure | Lifetime phụ thuộc tham chiếu/ownership |
-| Gán lại tham số Python làm biến caller đổi | Rebinding khác mutation | Xem đối tượng dùng chung hay không |
-| Trả list tức trả bản sao | Thường là cùng đối tượng được tham chiếu | Copy khi hợp đồng cần |
-| Call stack giống list stack do mình tạo | Một cái quản lý lời gọi, một cái lưu dữ liệu thuật toán | Cùng LIFO nhưng vai trò khác |
-| Tổng n lời gọi đồng nghĩa độ sâu n | Lời gọi nối tiếp hoàn tất từng khung | Đếm đường sâu nhất |
-| Đệ quy luôn dùng O(n) stack | Có thể O(log n) hoặc mức khác | Phân tích tốc độ thu nhỏ đầu vào |
-| Bắt Exception tự giải phóng mọi tài nguyên | Cần cơ chế close/rollback | Dùng with/finally/transaction |
-| Thread có local riêng nên thread-safe | Cùng object mutable có thể bị chia sẻ | Xét race và đồng bộ |
-| await luôn giữ nguyên native stack | Coroutine có thể lưu trạng thái riêng | Phân biệt continuation và stack vật lý |
-| Traceback an toàn để in mọi dữ liệu | Có thể lộ thông tin và giữ tham chiếu | Log có kiểm soát |
+| A function has only one frame | Recursion creates multiple calls to the same definition | Frames attach to **invocations** |
+| The call stack stores every object | Objects can live independently of frames | Distinguish frames from dynamic memory |
+| Every local resides physically on the native stack | Runtimes/compilers have multiple implementation strategies | Local is a scope/binding concept |
+| When a function returns, all data immediately vanishes | Objects can be returned or retained by closures | Lifetime depends on references/ownership |
+| Rebinding a Python parameter changes the caller's variable | Rebinding differs from mutation | Check whether an object is shared |
+| Returning a list means returning a copy | Usually the same referenced object is returned | Copy when the contract requires |
+| The call stack is the same as a list stack you create | One manages calls, the other stores algorithm data | Both are LIFO yet serve different roles |
+| Total `n` calls means depth `n` | Sequential calls finish one frame before the next | Count the deepest path |
+| Recursion always uses O(n) stack | Can be O(log n) or another level | Analyze input reduction rate |
+| Catching `Exception` frees all resources automatically | Explicit close/rollback mechanisms are needed | Use `with`/`finally`/transactions |
+| Threads have separate locals so they are thread-safe | The same mutable object can be shared | Consider races and synchronization |
+| `await` always preserves a native stack | Coroutines can store state separately | Distinguish continuations from physical stacks |
+| Tracebacks are safe to print with any data | Can leak sensitive info and retain references | Log under control |
 
-## 33. Bài tập vận dụng
+## 33. Practice exercises
 
-### Bài 1 — Truy vết call stack
+### Exercise 1 — Tracing the call stack
 
 ~~~python
 def double(x):
@@ -1147,13 +1147,13 @@ def run():
     return add_three(4)
 ~~~
 
-Tính run() và viết call stack logic tại thời điểm double đang chạy.
+Compute `run()` and write the logical call stack at the moment `double` is running.
 
-### Bài 2 — Khung cục bộ riêng
+### Exercise 2 — Separate local frames
 
-Hàm f(x) tạo **total=x+1**, rồi trả total. Nếu gọi f(1) và f(10) lần lượt, total ở hai lần có phải cùng một binding không?
+Function `f(x)` creates **total=x+1**, then returns `total`. If `f(1)` and `f(10)` are called sequentially, is `total` in both calls the same binding?
 
-### Bài 3 — Print và return
+### Exercise 3 — Print vs. return
 
 ~~~python
 def show_total(a, b):
@@ -1162,9 +1162,9 @@ def show_total(a, b):
 result = show_total(2, 3)
 ~~~
 
-Giá trị result là gì? Vì sao màn hình hiển thị 5 nhưng result không bằng 5?
+What is `result`? Why does the screen display 5 yet `result` does not equal 5?
 
-### Bài 4 — Shadowing
+### Exercise 4 — Shadowing
 
 ~~~python
 value = 10
@@ -1177,9 +1177,9 @@ print(get_value())
 print(value)
 ~~~
 
-Dự đoán hai kết quả.
+Predict both outputs.
 
-### Bài 5 — Aliasing
+### Exercise 5 — Aliasing
 
 ~~~python
 def append_score(scores):
@@ -1190,9 +1190,9 @@ append_score(data)
 print(data)
 ~~~
 
-Dự đoán kết quả và viết cách trả list mới mà không sửa data.
+Predict the output and write how to return a new list without modifying `data`.
 
-### Bài 6 — Thời gian sống của object
+### Exercise 6 — Object lifetime
 
 ~~~python
 def make_list():
@@ -1202,9 +1202,9 @@ def make_list():
 answer = make_list()
 ~~~
 
-Vì sao answer vẫn dùng được sau khi make_list kết thúc?
+Why does `answer` remain usable after `make_list` ends?
 
-### Bài 7 — Closure
+### Exercise 7 — Closure
 
 ~~~python
 def make_counter():
@@ -1220,25 +1220,25 @@ b = make_counter()
 print(a(), a(), b())
 ~~~
 
-Dự đoán kết quả và giải thích scope/lifetime.
+Predict the output and explain scope/lifetime.
 
-### Bài 8 — Đệ quy giai thừa
+### Exercise 8 — Recursive factorial
 
-Với factorial(4), liệt kê tham số n của các khung ở điểm sâu nhất và thứ tự giá trị trả về.
+For `factorial(4)`, list the `n` parameters of frames at the deepest point and the order of return values.
 
-### Bài 9 — Số lời gọi khác độ sâu
+### Exercise 9 — Call count vs. depth
 
-Vì sao Fibonacci đệ quy ngây thơ có tổng số lời gọi tăng theo hàm mũ nhưng độ sâu đồng thời chỉ O(n)?
+Why does naive recursive Fibonacci have an exponential total call count yet only O(n) simultaneous depth?
 
-### Bài 10 — Đệ quy chia đôi
+### Exercise 10 — Halving recursion
 
-Viết phiên bản vòng lặp tính số lần chia đôi một số nguyên dương cho tới 1, rồi so sánh bộ nhớ phụ với phiên bản đệ quy.
+Write an iterative version counting how many times a positive integer is halved until reaching 1, then compare auxiliary memory with the recursive version.
 
-### Bài 11 — Duyệt cây
+### Exercise 11 — Tree traversal
 
-Cây A có con B và C; B có con D và E. Nếu dùng stack LIFO để preorder và muốn trái trước, phải đẩy hai con theo thứ tự nào?
+Tree A has children B and C; B has children D and E. When using a LIFO stack for preorder and wanting left-first, in what order must the two children be pushed?
 
-### Bài 12 — Ngoại lệ
+### Exercise 12 — Exceptions
 
 ~~~python
 def parse(x):
@@ -1254,43 +1254,43 @@ def main():
         return "invalid"
 ~~~
 
-main() trả gì và các khung nào được unwind?
+What does `main()` return and which frames are unwound?
 
-### Bài 13 — Dọn tài nguyên
+### Exercise 13 — Resource cleanup
 
-Vì sao mở file bằng **with** an toàn hơn khi hàm có nhiều return/ngoại lệ so với open rồi chỉ close ở dòng cuối?
+Why is opening a file with **with** safer when a function has multiple returns/exceptions than calling `open` and only calling `close` on the final line?
 
-### Bài 14 — Thread và local
+### Exercise 14 — Threads and locals
 
-Hai thread cùng gọi update(shared_dict). Tham số data trong mỗi lần gọi là biến local nhưng tham chiếu cùng shared_dict. Có thể kết luận không có race condition không?
+Two threads both call `update(shared_dict)`. Parameter `data` in each call is a local variable yet references the same `shared_dict`. Can you conclude there is no race condition?
 
-### Bài 15 — Generator
+### Exercise 15 — Generators
 
-Một generator yield một giá trị rồi sử dụng lại biến local trong lần next tiếp theo. Vì sao mô hình “hàm trả thì mất toàn bộ local” không diễn tả đầy đủ hành vi này?
+A generator yields a value and reuses a local variable on the next `next` call. Why does the model "when a function returns, all locals vanish" fail to fully describe this behavior?
 
-### Bài 16 — Giới hạn tài nguyên
+### Exercise 16 — Resource limits
 
-Một API duyệt đệ quy cây JSON sâu hàng trăm nghìn tầng. Hãy nêu ít nhất ba rủi ro hoặc biện pháp bảo vệ.
+An API recursively traverses a JSON tree hundreds of thousands of levels deep. List at least three risks or protective measures.
 
-### Bài 17 — Python và C
+### Exercise 17 — Python vs. C
 
-Vì sao trả địa chỉ biến local tự động trong C là nguy hiểm nhưng trả list từ hàm Python có thể hợp lệ?
+Why is returning the address of an automatic local variable in C dangerous, whereas returning a list from a Python function can be valid?
 
-### Bài 18 — Độ phức tạp
+### Exercise 18 — Complexity
 
-Một vòng lặp gọi validate_record 1.000.000 lần **tuần tự**. Có đồng thời 1.000.000 khung validate_record không? Phân biệt tổng lời gọi và độ sâu.
+A loop calls `validate_record` 1,000,000 times **sequentially**. Are there 1,000,000 simultaneous `validate_record` frames? Distinguish total calls from depth.
 
-## 34. Gợi ý lời giải
+## 34. Solution hints
 
-**Bài 1.** add_three(4) gọi double(7), kết quả **14**. Stack logic: **run → add_three → double**.
+**Exercise 1.** `add_three(4)` calls `double(7)`, result **14**. Logical stack: **run → add_three → double**.
 
-**Bài 2.** Không. Hai lần gọi tạo hai ngữ cảnh, trả lần lượt **2** và **11**.
+**Exercise 2.** No. The two calls create two contexts, returning **2** and **11** respectively.
 
-**Bài 3.** result là **None** vì hàm chỉ print. In ra màn hình không làm hàm trả về 5.
+**Exercise 3.** `result` is **None** because the function only prints. Printing to screen does not make a function return 5.
 
-**Bài 4.** In **20** rồi **10**. Tên local trong get_value che tên cấp mô-đun, không gán lại biến ngoài.
+**Exercise 4.** Prints **20** then **10**. The local name in `get_value` shadows the module-level name without rebinding the outer variable.
 
-**Bài 5.** In **[70,100]**. Cách trả bản mới:
+**Exercise 5.** Prints **[70,100]**. Returning a new copy:
 
 ~~~python
 def with_appended_score(scores):
@@ -1299,15 +1299,15 @@ def with_appended_score(scores):
     return copied
 ~~~
 
-**Bài 6.** Caller nhận tham chiếu đến list, nên đối tượng vẫn sống khi **answer** giữ nó; scope của tên local values đã kết thúc.
+**Exercise 6.** The caller receives a reference to the list, so the object stays alive while **answer** holds it; the scope of local name `values` has ended.
 
-**Bài 7.** In **1 2 1**. Hai lần make_counter tạo các binding count độc lập; closure giữ môi trường cần thiết cho next_value.
+**Exercise 7.** Prints **1 2 1**. Two calls to `make_counter` create independent `count` bindings; closures retain the environment needed for `next_value`.
 
-**Bài 8.** Ở điểm sâu nhất có **n=4,3,2,1**. Kết quả trả ngược: **1 → 2 → 6 → 24**.
+**Exercise 8.** At the deepest point there are **n=4,3,2,1**. Return values going back up: **1 → 2 → 6 → 24**.
 
-**Bài 9.** Lời gọi phân nhánh tạo rất nhiều công việc ở các nhánh được xử lý lần lượt. Nhưng trên một đường gọi sâu nhất, số khung đang chờ theo n chỉ O(n).
+**Exercise 9.** Branching calls create huge total work across branches processed one after another. Along any single deepest call path, the number of waiting frames in `n` is only O(n).
 
-**Bài 10.** Ví dụ:
+**Exercise 10.** Example:
 
 ~~~python
 def count_halvings_iterative(n):
@@ -1320,67 +1320,66 @@ def count_halvings_iterative(n):
     return steps
 ~~~
 
-Thời gian O(log n), bộ nhớ điều khiển O(1) trong mô hình đơn giản. Đệ quy có O(log n) khung.
+Time O(log n), control memory O(1) in the simple model. Recursion has O(log n) frames.
 
-**Bài 11.** Đẩy **con phải trước**, rồi **con trái**. Preorder: **A, B, D, E, C**.
+**Exercise 11.** Push **right child first**, then **left child**. Preorder: **A, B, D, E, C**.
 
-**Bài 12.** main trả **"invalid"**. ValueError phát sinh ở parse, truyền lên load rồi được main bắt; parse và load không hoàn tất bằng return bình thường.
+**Exercise 12.** `main` returns **"invalid"**. `ValueError` is raised in `parse`, propagates up through `load`, and is caught by `main`; `parse` and `load` do not complete via normal `return`.
 
-**Bài 13.** Context manager thực hiện xử lý thoát khối kể cả return hoặc ngoại lệ theo cơ chế thông thường; close ở cuối có thể bị bỏ qua.
+**Exercise 13.** Context managers handle block exit including returns or exceptions along normal paths; a `close` at the end could be bypassed.
 
-**Bài 14.** Không. Các tên local riêng nhưng có thể cùng tham chiếu tới shared_dict và sửa cùng một đối tượng; cần xét đồng bộ.
+**Exercise 14.** No. The local names are separate yet can reference the same `shared_dict` and mutate the same object; synchronization must be considered.
 
-**Bài 15.** Yield tạm dừng và giữ trạng thái cần thiết; lần next sau tiếp tục từ điểm dừng, không bắt đầu lại như lần gọi mới bình thường.
+**Exercise 15.** `yield` suspends and preserves needed state; the next `next` resumes from the suspension point rather than starting fresh like an ordinary new call.
 
-**Bài 16.** Rủi ro: giới hạn đệ quy/stack, CPU và bộ nhớ lớn, dữ liệu có vòng tham chiếu nếu mô hình cho phép, từ chối dịch vụ. Có thể dùng stack tường minh, giới hạn độ sâu/kích thước, visited khi cần, timeout và báo lỗi có kiểm soát.
+**Exercise 16.** Risks: recursion/stack limit, high CPU and memory, cyclic data if allowed by model, denial of service. Measures: explicit stack, depth/size limits, `visited` when needed, timeouts, and controlled error reporting.
 
-**Bài 17.** Trong C, local có thời gian sống tự động kết thúc sau khi hàm trả; địa chỉ của nó không còn hợp lệ để truy cập. Trong Python, list là đối tượng do runtime quản lý, vẫn sống khi được caller giữ tham chiếu.
+**Exercise 17.** In C, a local's automatic lifetime ends after the function returns; its address is no longer valid to access. In Python, a list is a runtime-managed object that remains alive while the caller holds a reference.
 
-**Bài 18.** Không. Có **1.000.000 lần gọi tổng cộng**, nhưng mỗi lần hoàn tất trước lần tiếp theo. Độ sâu của nhánh process_records → validate_record là hằng số theo số bản ghi; số lần gọi không bằng số khung đồng thời.
+**Exercise 18.** No. There are **1,000,000 total calls**, yet each finishes before the next. The depth of `process_records → validate_record` is constant in the record count; call count does not equal simultaneous frames.
 
-## 35. Checklist tự kiểm tra
+## 35. Self-check checklist
 
-### Luồng điều khiển
+### Control flow
 
-- [ ] Đã phân biệt định nghĩa hàm với **một lần gọi**?
-- [ ] Có thể vẽ các khung đang hoạt động ở một thời điểm?
-- [ ] Có biết nơi lời gọi cha cần tiếp tục sau khi hàm con trả?
-- [ ] Đã phân biệt return, print và raise?
-- [ ] Có hiểu thứ tự LIFO trong chuỗi gọi đồng bộ?
+- [ ] Distinguished a function definition from **one invocation**?
+- [ ] Can draw active frames at a specific point in time?
+- [ ] Know where a parent call resumes after a child function returns?
+- [ ] Distinguished `return`, `print`, and `raise`?
+- [ ] Understand LIFO order in synchronous call chains?
 
-### Dữ liệu và bộ nhớ
+### Data and memory
 
-- [ ] Đã phân biệt **scope, binding và lifetime**?
-- [ ] Đã phân biệt **rebind tham số** và **mutate object**?
-- [ ] Có object nào sống sau khi hàm trả?
-- [ ] Có closure, traceback hoặc generator giữ dữ liệu không?
-- [ ] Có tránh câu “mọi local luôn nằm trên native stack”?
-- [ ] Có phân biệt call stack, memory heap và stack tường minh?
+- [ ] Distinguished **scope, binding, and lifetime**?
+- [ ] Distinguished **rebinding a parameter** from **mutating an object**?
+- [ ] Are any objects surviving after the function returns?
+- [ ] Are closures, tracebacks, or generators retaining data?
+- [ ] Avoided claiming "all locals always reside on the native stack"?
+- [ ] Distinguished call stack, memory heap, and explicit stack?
 
-### Tài nguyên
+### Resources
 
-- [ ] Đã tính tổng số lời gọi khác với **độ sâu lớn nhất**?
-- [ ] Đệ quy có base case và bảo đảm tiến triển?
-- [ ] Có tính dữ liệu lớn được giữ lại bởi các khung?
-- [ ] Có giới hạn độ sâu cho đầu vào không tin cậy?
-- [ ] Có dùng with/finally/transaction phù hợp cho tài nguyên?
-- [ ] Có xem xét race khi nhiều lời gọi cùng truy cập object mutable?
+- [ ] Counted total calls separately from **maximum depth**?
+- [ ] Does recursion have a base case and guaranteed progress?
+- [ ] Accounted for large data retained by frames?
+- [ ] Set depth limits for untrusted inputs?
+- [ ] Used `with`/`finally`/transactions appropriately for resources?
+- [ ] Considered races when multiple calls access a mutable object?
 
-### Thực tế
+### Practice
 
-- [ ] Có nhận ra giới hạn đệ quy của runtime?
-- [ ] Có thể chuyển sang stack tường minh khi cần?
-- [ ] Có hiểu async/generator không giống return kết thúc?
-- [ ] Có biết đọc stack trace mà không lộ dữ liệu nhạy cảm?
-- [ ] Đã kiểm thử dữ liệu rỗng, sai kiểu, độ sâu lớn và ngoại lệ?
+- [ ] Aware of the runtime's recursion limit?
+- [ ] Able to convert to an explicit stack when needed?
+- [ ] Understand async/generators differ from terminating returns?
+- [ ] Know how to read stack traces without exposing sensitive data?
+- [ ] Tested empty data, wrong types, large depth, and exceptions?
 
-## 36. Tổng kết
+## 36. Summary
 
-**Ngăn xếp lời gọi** giúp chương trình ghi nhớ những lời gọi đang hoạt động: khung mới được kích hoạt, khung cũ chờ, và khi lời gọi con kết thúc thì ngữ cảnh cha tiếp tục. **Khung hàm** gắn với **một lần kích hoạt cụ thể**, không chỉ với định nghĩa hàm trong mã nguồn.
+The **call stack** lets programs keep track of active calls: new frames are activated, older frames wait, and when a child call finishes, the parent context resumes. A **stack frame** is tied to **a specific activation**, not merely the function definition in source code.
 
-**Phạm vi của biến cục bộ** khác với **thời gian sống của đối tượng**. Một tên local có thể hết hiệu lực khi hàm trả nhưng đối tượng được trả ra, closure giữ hoặc generator tạm dừng vẫn còn. Vị trí vật lý của dữ liệu phụ thuộc trình biên dịch, máy ảo, hệ điều hành và runtime, nên phải phân biệt mô hình stack logic với việc bố trí byte thực.
+**Local variable scope** differs from **object lifetime**. A local name can go out of scope when a function returns, while a returned object, closure-captured variable, or suspended generator remains. Physical data placement depends on compilers, virtual machines, operating systems, and runtimes, so you must distinguish the logical stack model from actual byte layout.
 
-Đệ quy làm rõ nhiều khung cùng chờ nhưng cũng gây nguy cơ vượt giới hạn stack; vòng lặp và stack tường minh là những lựa chọn phù hợp trong các bài toán có độ sâu lớn. Ngoại lệ, tài nguyên I/O, thread và async bổ sung những yêu cầu về dọn dẹp, đồng bộ và theo dõi vòng đời dữ liệu.
+Recursion makes multiple waiting frames explicit, yet risks exceeding stack limits; iteration and explicit stacks are suitable alternatives for deep problems. Exceptions, I/O resources, threads, and async add requirements for cleanup, synchronization, and lifecycle tracking.
 
-Khi gặp một chương trình khó hiểu, hãy hỏi: **“Hiện có những lời gọi nào đang hoạt động, mỗi lời gọi giữ trạng thái gì, lời gọi nào sẽ nhận kết quả tiếp theo, và dữ liệu nào vẫn còn sau khi một khung kết thúc?”** Trả lời được những câu hỏi đó là nền tảng để suy luận chính xác về chương trình và bộ nhớ.
-
+When facing a confusing program, ask: **"Which calls are currently active, what state does each hold, which call receives the next result, and what data remains after a frame ends?"** Being able to answer those questions is foundational to reasoning accurately about programs and memory.

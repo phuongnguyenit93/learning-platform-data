@@ -1,97 +1,97 @@
-# Sai lầm: Dùng aspect cho mọi đoạn mã trùng mà không xét ý nghĩa
+# Pitfall: Using Aspects for Every Duplicate Code Snippet Without Considering Meaning
 
-Khi học lập trình hướng khía cạnh (Aspect-Oriented Programming, AOP), một ý tưởng dễ gây hiểu nhầm là: “Đoạn mã xuất hiện ở nhiều nơi thì đưa ngay vào aspect để tránh lặp”. Sự lặp lại về **cú pháp** không có nghĩa là nhiều đoạn mã cùng thực hiện **một trách nhiệm**. AOP thích hợp khi một hành vi có ý nghĩa rõ ràng cần được áp dụng **xuyên suốt nhiều join point** theo quy tắc ổn định. AOP không phải cơ chế thay thế mặc định cho mọi hàm chung, lớp nghiệp vụ, chính sách miền hay phép trừu tượng hóa thông thường.
+When learning Aspect-Oriented Programming (AOP), a common misconception is: "If a piece of code appears in multiple places, put it straight into an aspect to avoid repetition." **Syntactic** repetition does not mean multiple code snippets share **one responsibility**. AOP is appropriate when a behavior with a clear meaning needs to be applied **across multiple join points** under a stable rule. AOP is not a default replacement mechanism for every utility function, business class, domain policy, or ordinary abstraction.
 
-Ví dụ, hai phương thức đều có điều kiện “giá trị ít nhất 10”, nhưng một nơi là ngưỡng phân luồng vận chuyển theo khối lượng, nơi khác là ngưỡng hạng khách hàng theo số đơn hàng. Chúng trông giống nhau nhưng khác đơn vị đo, chủ thể quyết định, người sở hữu quy tắc, thông báo lỗi và lịch thay đổi. Đưa điều kiện đó thành một advice “áp dụng mọi nơi” sẽ trộn lẫn hai chính sách độc lập, khiến sửa quy tắc vận chuyển có thể vô tình đổi chính sách khách hàng.
+For example, two methods both have a condition "value is at least 10", but in one place it is a shipping routing threshold by weight, and in another place it is a customer tier threshold by order count. They look similar, yet differ in unit of measure, decision owner, rule owner, error messages, and change schedule. Turning that condition into a "universal" advice mixes two independent policies, so changing the shipping rule could accidentally alter the customer policy.
 
-Mục tiêu của bài là nhận diện **khi nào sự trùng lặp phản ánh một mối quan tâm xuyên suốt thực sự**, khi nào nó phản ánh logic miền riêng, và cách lựa chọn ranh giới aspect sao cho chương trình vẫn dễ hiểu, kiểm thử và thay đổi.
+The goal of this article is to identify **when duplication reflects a true cross-cutting concern**, when it reflects separate domain logic, and how to choose aspect boundaries so that the program remains easy to understand, test, and change.
 
-## 1. Phân biệt “mã giống nhau” và “một mối quan tâm xuyên suốt”
+## 1. Distinguishing "similar code" from "a cross-cutting concern"
 
-Một **mối quan tâm (concern)** là trách nhiệm hoặc lý do thay đổi của một phần chương trình. Hai đoạn mã có thể giống nhau ở hiện tại nhưng có **lý do thay đổi khác nhau**. Ngược lại, cùng một concern như ghi nhận thời gian thực thi có thể được cài đặt lặp lại ở nhiều phương thức khác nhau, đôi khi không giống từng ký tự.
+A **concern** is a responsibility or reason for change of a part of the program. Two code snippets can look identical today while having **different reasons to change**. Conversely, the same concern such as recording execution time can be implemented repeatedly across different methods, sometimes without being character-for-character identical.
 
-Một **cross-cutting concern** thường cần hiện diện tại nhiều vị trí trong những lớp chức năng khác nhau, chẳng hạn đo độ trễ, thu thập dấu vết thực thi hoặc kiểm toán một loại thao tác đã được định nghĩa rõ. Trong AOP, logic này có thể được đóng gói bằng advice; pointcut chọn nơi áp dụng; weaving hoặc interception đưa advice vào quá trình chạy. Cơ chế AOP cụ thể quyết định loại join point có sẵn và giới hạn của advice.
+A **cross-cutting concern** typically needs to be present at multiple locations across different functional classes, such as measuring latency, collecting execution traces, or auditing a well-defined category of operations. In AOP, this logic can be encapsulated in advice; a pointcut selects where it applies; weaving or interception introduces the advice at runtime. The specific AOP mechanism determines which join points are available and the limitations of advice.
 
-Cần phân biệt ba câu hỏi:
+Three questions must be distinguished:
 
-1. **Trùng cú pháp?** Hai đoạn cùng dùng if, try/finally, phép so sánh, kiểm tra null hoặc cùng gọi một API.
-2. **Trùng ý nghĩa và lý do thay đổi?** Cả hai có cùng chính sách, cùng chủ sở hữu, cùng tiêu chí đúng/sai và sẽ thay đổi đồng thời khi yêu cầu đổi không?
-3. **Cần tác động xuyên suốt ở join point?** Hành vi đó có thể xác định bằng một hợp đồng điểm áp dụng rõ ràng, không phải bằng tên hàm hoặc biểu thức quá rộng, và có thể chèn mà không bóp méo logic nghiệp vụ không?
+1. **Syntactic duplication?** Do the two snippets merely share `if`, `try/finally`, comparison operators, null checks, or calls to the same API?
+2. **Shared meaning and reason to change?** Do both share the same policy, the same owner, the same pass/fail criteria, and will they change together when requirements change?
+3. **Need to act cross-cuttingly at join points?** Can the behavior be defined by a clear point-of-application contract rather than by method names or an overly broad expression, and can it be inserted without distorting business logic?
 
-Câu trả lời “có” cho câu đầu tiên **không kéo theo** hai câu sau. Đôi khi chia sẻ một **hàm, giá trị miền, service hoặc thư viện** là hợp lý; đôi khi nên giữ hai đoạn mã riêng vì chúng chỉ giống nhau tình cờ. Aspect nên được chọn từ ý nghĩa và hợp đồng hành vi, không từ số lần một cấu trúc cú pháp lặp lại.
+A "yes" to the first question **does not imply** the other two. Sometimes sharing a **function, domain value, service, or library** makes sense; sometimes the two snippets should stay separate because they only look alike by coincidence. An aspect should be chosen based on meaning and behavioral contract, not on how many times a syntactic construct repeats.
 
-## 2. Ba dạng lặp cần xử lý khác nhau
+## 2. Three forms of duplication that require different handling
 
-| Dạng lặp | Ví dụ | Cách xử lý thường phù hợp | Vì sao |
+| Form of duplication | Example | Usually appropriate handling | Why |
 | --- | --- | --- | --- |
-| Giống cú pháp, khác chính sách | “>= 10” là kilogram trong giao vận, nhưng là số lần mua trong chương trình thưởng | Giữ chính sách trong đúng miền, dùng tên/kiểu dữ liệu rõ nghĩa | Hai quy tắc có thể thay đổi độc lập |
-| Cùng logic miền thật sự | Nhiều luồng đều tính phí theo một bảng giá do cùng nhóm quản lý | Hàm miền, policy object, domain service hoặc thư viện chung | Nơi gọi cần biết công khai quy tắc nào được dùng |
-| Cùng hành vi kỹ thuật xuyên suốt | Ghi metric thời gian cho mọi thao tác thuộc nhóm đã công bố | Aspect hoặc interceptor/decorator với pointcut chính xác | Hành vi bổ sung không thay nội dung quyết định nghiệp vụ |
+| Same syntax, different policy | `>= 10` is kilograms in shipping, but purchase count in a loyalty program | Keep each policy in its proper domain, using clear names/types | The two rules can change independently |
+| Same true domain logic | Multiple flows calculate fees from one pricing table managed by the same team | Domain function, policy object, domain service, or shared library | Callers need to know explicitly which rule is used |
+| Same cross-cutting technical behavior | Record timing metrics for all operations in a declared group | Aspect or interceptor/decorator with a precise pointcut | Additional behavior does not alter the content of business decisions |
 
-Ngoài ra còn có **lặp vì công cụ hoặc kiến trúc**: mã chuyển đổi dữ liệu, triển khai giao diện, phần boilerplate. Tùy trường hợp, dùng helper, template method, code generation, composition hoặc một API rõ ràng. Việc loại lặp này xuất hiện nhiều nơi không tự chứng minh cần pointcut.
+There is also **duplication caused by tooling or architecture**: data-mapping code, interface implementations, boilerplate. Depending on the case, use helpers, template methods, code generation, composition, or an explicit API. The mere fact that this kind of duplication appears in many places does not by itself justify a pointcut.
 
-Một tiêu chí quan trọng là **quyền sở hữu và lý do thay đổi**. Nếu chính sách A thay đổi theo quy định giao vận còn chính sách B thay đổi theo chiến dịch khách hàng, chúng phải giữ khả năng thay đổi độc lập, dù hiện tại cùng biểu thức. Gộp chúng vào cùng aspect tạo ra coupling ẩn.
+An important criterion is **ownership and reason to change**. If policy A changes according to shipping regulations while policy B changes according to customer campaigns, they must retain the ability to change independently, even if they currently share the same expression. Merging them into the same aspect creates hidden coupling.
 
-## 3. Vì sao lạm dụng aspect gây hại
+## 3. Why overusing aspects causes harm
 
-### 3.1. Che khuất quy tắc nghiệp vụ
+### 3.1. Obscuring business rules
 
-Khi phương thức tên calculateShipping chỉ nhìn thấy một lời gọi nghiệp vụ nhưng một advice tự động sửa giá trị, người đọc không thể hiểu đầy đủ quy tắc chỉ từ mã phương thức. Điều đó đặc biệt nguy hiểm với định giá, giới hạn số lượng, quyền truy cập, điều kiện hoàn tiền và các điều kiện kiểm tra đầu vào theo ngữ cảnh.
+When a method named `calculateShipping` appears to make only one business call, yet an advice automatically modifies the value, a reader cannot fully understand the rules from the method code alone. This is especially dangerous for pricing, quantity limits, access permissions, refund conditions, and context-dependent input checks.
 
-Aspect có thể phù hợp cho một chính sách bắt buộc **được định nghĩa và sở hữu tập trung**, nếu hợp đồng điểm áp dụng và semantics đã rõ. Nhưng **đưa mọi loại kiểm tra vào advice** khiến chính sách miền không còn ở vị trí cần được đánh giá trong luồng nghiệp vụ.
+An aspect may fit a mandatory policy **defined and owned centrally**, provided the point-of-application contract and semantics are clear. However, **pushing every kind of check into advice** removes domain policy from the place where it should be evaluated within the business flow.
 
-### 3.2. Ghép chung các lý do thay đổi độc lập
+### 3.2. Coupling independent reasons to change
 
-Một pointcut gom mọi phương thức có tiền tố validate, check hoặc calculate trông có vẻ tiện lợi. Tuy nhiên tên phương thức là dấu hiệu cấu trúc, chưa chắc phản ánh hợp đồng ngữ nghĩa. Đổi tên, thêm overload hoặc chuyển package có thể làm tập join point biến đổi ngoài ý muốn. Một chỉnh sửa nhỏ ở advice có thể ảnh hưởng cả nghiệp vụ không liên quan.
+A pointcut matching every method prefixed with `validate`, `check`, or `calculate` looks convenient. Yet a method name is a structural clue and does not necessarily reflect a semantic contract. Renaming, adding an overload, or moving packages can cause the set of join points to drift unintentionally. A small edit in the advice can affect completely unrelated business flows.
 
-Mức độ rủi ro tăng theo **số join point × độ nhạy cảm ngữ nghĩa × mức khó phát hiện**. Cần giới hạn phạm vi aspect theo mục đích rõ ràng và có phép kiểm chứng điểm áp dụng.
+Risk grows with **number of join points × semantic sensitivity × difficulty of detection**. Aspect scope must be constrained to an explicit purpose and backed by verification of its application points.
 
-### 3.3. Thêm hành vi không tường minh
+### 3.3. Introducing implicit behavior
 
-Với advice dạng around, thứ tự thực thi, thời điểm tiếp tục lời gọi gốc, giá trị trả về, ngoại lệ và side effect đều có thể bị thay đổi bởi logic bao quanh. Cơ chế và ngôn ngữ AOP cụ thể quyết định cách tiếp tục lời gọi gốc hoạt động; không thể mặc định tất cả around advice có cùng semantics.
+With around advice, execution order, when the original call proceeds, return values, exceptions, and side effects can all be altered by the surrounding logic. The specific AOP mechanism and language determine how continuing the original call works; one cannot assume all around advice share identical semantics.
 
-Một lời gọi tưởng là thuần tính toán có thể bất ngờ ghi file, mở kết nối, gọi API, retry hoặc thay tham số nếu logic này được đưa vào aspect. Cách làm đó khiến debugging khó hơn và phép kiểm thử unit vốn chỉ đọc mã nghiệp vụ không còn phản ánh đầy đủ hành vi runtime.
+A call that looks like a pure computation can unexpectedly write files, open connections, call APIs, retry, or alter arguments if that logic is placed in an aspect. That makes debugging harder, and unit tests that only inspect the business code no longer reflect full runtime behavior.
 
-### 3.4. Làm pointcut quá rộng và tăng chi phí
+### 3.4. Making pointcuts overly broad and increasing overhead
 
-Một biểu thức chọn “mọi phương thức” có thể bắt cả mã hạ tầng, test utilities, hàm trợ giúp và các lời gọi không cần quan sát. Tùy công cụ, advice có thể gây chi phí dispatch, đo đồng hồ, cấp phát, logging, lock hoặc I/O ở từng join point. Với tần suất cao, phần chi phí nhỏ mỗi lần có thể tích lũy đáng kể.
+An expression selecting "every method" can match infrastructure code, test utilities, helper methods, and calls that do not need observation. Depending on the tool, advice can incur dispatch, timing, allocation, logging, locking, or I/O overhead at every join point. At high frequency, a small per-call cost can accumulate substantially.
 
-Nếu aspect bắt cả các lời gọi bên trong chính hệ thống logging/monitoring, có thể xuất hiện reentrancy, recursion hoặc nhân đôi sự kiện. Đây là hậu quả của việc chọn phạm vi theo hình dạng mã thay vì chủ đích.
+If the aspect also matches calls inside the logging/monitoring system itself, reentrancy, recursion, or event duplication can occur. This is a consequence of choosing scope by code shape rather than intent.
 
-### 3.5. Làm phụ thuộc vào cơ chế AOP bị che giấu
+### 3.5. Hiding dependencies on the AOP mechanism
 
-Một giải pháp dùng proxy chỉ quan sát những lời gọi đi qua proxy; lời gọi trực tiếp nội bộ có thể bỏ qua hành vi bổ sung. Một giải pháp weaving bytecode có tập join point và thời điểm tác động khác. Nếu thiết kế nghiệp vụ **đòi hỏi** một aspect chạy để quy tắc chính xác nhưng người viết code không biết giới hạn của cơ chế, hành vi có thể thay đổi theo đường gọi.
+A proxy-based solution only observes calls passing through the proxy; direct internal calls may bypass the additional behavior. A bytecode-weaving solution has a different set of join points and weaving times. If the business design **requires** an aspect to run for a rule to be correct, yet developers are unaware of the mechanism's limits, behavior can vary depending on the call path.
 
-Với các điều kiện nghiệp vụ cốt lõi, cách biểu diễn trực tiếp bằng đối tượng miền hoặc service thường dễ chứng minh tính đúng đắn hơn. AOP cần một hợp đồng triển khai minh bạch nếu được dùng cho yêu cầu bắt buộc.
+For core business conditions, expressing them directly via domain objects or services is usually easier to prove correct. AOP requires a transparent deployment contract if used for mandatory requirements.
 
-## 4. Tình huống trước–sau: cùng biểu thức, khác ý nghĩa
+## 4. Before–after scenario: same expression, different meaning
 
-Giả sử một ứng dụng có hai quy tắc:
+Suppose an application has two rules:
 
-- Đơn hàng có khối lượng từ 10 kg trở lên được chuyển sang luồng FREIGHT; ít hơn đi PARCEL.
-- Khách có ít nhất 10 đơn hàng hoàn tất đạt hạng GOLD; ít hơn có hạng STANDARD.
+- Orders weighing 10 kg or more are routed to the `FREIGHT` flow; less goes to `PARCEL`.
+- Customers with at least 10 completed orders reach the `GOLD` tier; fewer gets `STANDARD`.
 
-Hai điều kiện dùng toán tử và hằng số giống nhau, nhưng **kg** khác **completed orders**. Nếu tạo advice “mọi hàm có tham số số nguyên từ 10 trở lên áp dụng ưu đãi”, chúng ta đã nhầm tiêu chí kết hợp dữ liệu với tiêu chí kết hợp hành vi.
+Both conditions use the same operator and constant, but **kg** is different from **completed orders**. If we create an advice saying "every function with an integer parameter of 10 or more applies a benefit," we have confused data-matching criteria with behavior-combining criteria.
 
-Phân tích quyết định:
+Decision analysis:
 
-| Câu hỏi | Vận chuyển | Hạng khách hàng |
+| Question | Shipping | Customer tier |
 | --- | --- | --- |
-| Đơn vị đầu vào | Kilogram | Số đơn hoàn tất |
-| Lý do thay đổi | Chính sách logistics | Chương trình khách hàng |
-| Đầu ra | FREIGHT/PARCEL | GOLD/STANDARD |
-| Ai sở hữu | Nhóm vận hành giao vận | Nhóm kinh doanh khách hàng |
-| Có nên dùng chung một aspect điều kiện >= 10? | Không | Không |
+| Input unit | Kilograms | Number of completed orders |
+| Reason to change | Logistics policy | Customer program |
+| Output | `FREIGHT`/`PARCEL` | `GOLD`/`STANDARD` |
+| Who owns it | Shipping operations team | Customer business team |
+| Should both share a `>= 10` condition aspect? | No | No |
 
-Trong tình huống này, giữ mỗi quy tắc trong đúng đối tượng chính sách. Nếu quy tắc thực sự được dùng bởi nhiều luồng **cùng miền**, đưa nó vào một hàm miền hoặc policy được đặt tên rõ nghĩa. Không ép hai nghiệp vụ trùng cú pháp đi qua một aspect.
+In this scenario, keep each rule in its proper policy object. If the rule is genuinely used by multiple flows **within the same domain**, place it in a clearly named domain function or policy. Do not force two syntactically matching business rules through a single aspect.
 
-Ngược lại, nếu yêu cầu là **ghi một sự kiện rằng thao tác đã thành công hay lỗi** cho cả hai nhóm, đó có thể là concern xuyên suốt với hợp đồng độc lập. Advice có thể chèn chức năng ghi sự kiện mà **không quyết định** loại vận chuyển hay hạng khách hàng.
+Conversely, if the requirement is to **record an event stating whether an operation succeeded or failed** for both groups, that can be a cross-cutting concern with an independent contract. Advice can insert the event-recording behavior **without deciding** the shipping type or customer tier.
 
-## 5. Ví dụ Java 17 chạy độc lập: quy tắc miền riêng, hành vi ghi nhận chung
+## 5. Standalone Java 17 example: separate domain rules, shared recording behavior
 
-Chương trình dưới đây dùng JDK dynamic proxy làm ví dụ **chặn lời gọi kiểu AOP**. Đây không phải một trình dệt bytecode tổng quát: nó chỉ minh họa interception các lời gọi đi qua interface do proxy triển khai. Logic miền vẫn nằm trong hai class riêng; phần ghi nhận kết quả lời gọi thành công/thất bại nằm ở một nơi chung.
+The program below uses a JDK dynamic proxy as an example of **AOP-style call interception**. This is not a general-purpose bytecode weaver: it only illustrates intercepting calls passing through an interface implemented by a proxy. Domain logic remains in two separate classes; recording success/failure outcomes sits in one shared place.
 
-Lưu file **MeaningBeforeAspect.java**:
+Save the file **MeaningBeforeAspect.java**:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -162,14 +162,14 @@ public class MeaningBeforeAspect {
 }
 ```
 
-Biên dịch, chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac --release 17 MeaningBeforeAspect.java
 java MeaningBeforeAspect
 ```
 
-Kết quả:
+Output:
 
 ```text
 Shipping: FREIGHT
@@ -178,135 +178,135 @@ Rejected: kg must be >= 0
 Events: [Shipping:OK, Loyalty:OK, Shipping:ERROR]
 ```
 
-**Điểm cần quan sát:**
+**Points to observe:**
 
-1. Shipping và Loyalty cùng dùng ngưỡng 10 nhưng không chia sẻ policy vì ngữ nghĩa độc lập. Nếu sau này ngưỡng logistics đổi thành 15 kg, kết quả hạng khách hàng vẫn giữ nguyên.
-2. Phần ghi nhận được áp dụng bên ngoài mã nghiệp vụ và **không thay đổi kết quả** của lời gọi thành công; ngoại lệ gốc được mở lại từ InvocationTargetException và chuyển tới caller.
-3. List sự kiện chỉ là công cụ minh họa có tính xác định. Nếu dùng cho nhiều luồng đồng thời, phải chọn phương án ghi sự kiện thread-safe, hạn chế dữ liệu nhạy cảm và xử lý được lỗi của kênh ghi nhận.
-4. Advice trong sản phẩm thực tế cần quy định rõ xử lý cả unchecked error, ngoại lệ từ chính hệ thống ghi log, lời gọi bất đồng bộ và các join point đặc biệt. Đoạn proxy này **không** định nghĩa chính sách đầy đủ cho các tình huống đó.
-5. Đường gọi trực tiếp đến đối tượng Shipping không đi qua proxy sẽ không tạo sự kiện. Vì thế cần tài liệu hóa điểm áp dụng và test hợp đồng interception; không suy ra mọi lệnh gọi đều được chặn.
+1. `Shipping` and `Loyalty` both use a threshold of 10, yet do not share a policy because their semantics are independent. If the logistics threshold later changes to 15 kg, the customer tier outcome stays the same.
+2. Recording is applied outside business code and **does not alter the return value** of a successful call; the original exception is unwrapped from `InvocationTargetException` and propagated to the caller.
+3. The event list is only a deterministic illustration aid. In concurrent multi-threaded code, choose a thread-safe event-recording mechanism, limit sensitive data, and handle errors from the recording sink.
+4. Production advice must explicitly specify how to handle unchecked errors, exceptions from the logging system itself, asynchronous calls, and special join points. This proxy snippet **does not** define a full policy for those situations.
+5. Direct call paths to a `Shipping` instance that bypass the proxy will not emit events. Therefore, application points must be documented and interception contracts tested; never assume every call is intercepted.
 
-Để tự kiểm tra quyết định thiết kế, thử thay **chỉ** ngưỡng của Shipping thành 15 và chạy lại. Khi gọi shipping.perform(12), kết quả mới là PARCEL; Loyalty vẫn trả GOLD. Sự độc lập đó là một thuộc tính có chủ đích. Nếu ngưỡng bị nhét chung trong một aspect, yêu cầu “thay vận chuyển nhưng giữ chính sách khách hàng” trở nên khó thực hiện và khó kiểm thử hơn.
+To test the design decision yourself, try changing **only** the threshold in `Shipping` to 15 and re-running. When calling `shipping.perform(12)`, the new result is `PARCEL`; `Loyalty` still returns `GOLD`. That independence is an intentional property. If the threshold had been stuffed into one shared aspect, the requirement "change shipping while keeping customer policy" would become harder to implement and harder to test.
 
-## 6. Khi nào nên chọn aspect?
+## 6. When should you choose an aspect?
 
-Một aspect hợp lý thường trả lời rõ được cả bốn câu hỏi:
+A well-justified aspect typically answers all four questions clearly:
 
-**(a) Hành vi này có một mục đích và một owner không?** Ví dụ “ghi metric thời lượng cho nhóm thao tác công khai” hoặc “thêm trace context vào các lời gọi được chỉ định” có chủ thể sở hữu và quy tắc đánh giá độc lập với phần lớn nghiệp vụ.
+**(a) Does this behavior have a single purpose and a single owner?** For example, "record duration metrics for a declared group of operations" or "attach trace context to designated calls" has an owner and evaluation rules independent of most business logic.
 
-**(b) Có thể chọn join point theo hợp đồng ổn định không?** Dùng phạm vi package/interface/annotation/điểm gọi theo công cụ hỗ trợ hoặc danh sách explicit join point khi cần; không chọn chỉ vì những phương thức đang có vài dòng giống nhau. Tên và cấu trúc có thể dùng để biểu diễn một hợp đồng **đã được xác định bằng ngữ nghĩa**, chứ không phải nguồn tạo ra hợp đồng.
+**(b) Can join points be selected by a stable contract?** Use package/interface/annotation/call-site scope supported by the tooling, or an explicit list of join points when needed; do not select merely because several methods currently share a few similar lines. Names and structure may express a contract **already defined by semantics**, rather than being the source that invents the contract.
 
-**(c) Advice có giữ đúng semantics nghiệp vụ không?** Với aspect mang tính quan sát, giá trị trả về, ngoại lệ, thứ tự side effect và số lần thực thi tác vụ gốc phải giữ nguyên theo yêu cầu. Với aspect cố ý thay đổi semantics, phải có hợp đồng nghiệp vụ rõ ràng, owner và phép kiểm chứng.
+**(c) Does the advice preserve the right business semantics?** For observational aspects, return values, exceptions, side-effect order, and execution count of the original task must remain unchanged as required. For aspects that intentionally alter semantics, there must be an explicit business contract, an owner, and verification tests.
 
-**(d) Có thể kiểm thử và vận hành độc lập không?** Có test pointcut matching và số lần advice chạy, có số đo chi phí, tài liệu hóa trình tự chạy và cơ chế debugging. Nếu câu trả lời là “chỉ hoạt động vì hiện các class trùng mẫu tên”, phạm vi aspect chưa đáng tin.
+**(d) Can it be tested and operated independently?** There are pointcut-matching tests and advice invocation-count checks, overhead measurements, documented execution order, and debugging mechanisms. If the answer is "it only works because current classes match a naming pattern," the aspect scope is not yet trustworthy.
 
-Một số trường hợp sử dụng có thể phù hợp:
+Several use cases that can be a good fit:
 
-- Thu thập thời gian thực thi/metric ở các đường gọi quan sát được và đã định nghĩa trước, với cardinality và sampling được kiểm soát.
-- Ghi dấu kiểm toán cho **một nhóm thao tác được phân loại cụ thể**, khi cấu trúc sự kiện, quyền sở hữu và yêu cầu dữ liệu đã rõ.
-- Thiết lập và dọn dẹp context của lời gọi trong một ranh giới kỹ thuật có hợp đồng nhất quán.
-- Kiểm tra một quy tắc kỹ thuật chung tại nhiều entry point **chỉ khi** semantics, chính sách thất bại và điểm thực thi đã được xác nhận là giống nhau.
+- Collecting execution times/metrics on predefined, observable call paths with controlled cardinality and sampling.
+- Recording audit trails for **a specifically categorized group of operations**, when event structure, ownership, and data requirements are clear.
+- Setting up and cleaning up call context across a technical boundary with a consistent contract.
+- Checking a common technical rule at multiple entry points **only when** semantics, failure policy, and execution point have been confirmed identical.
 
-Ngay cả trong các trường hợp này, aspect là **một lựa chọn**, bên cạnh decorator, explicit interceptor hoặc các API được gọi trực tiếp. Có thể chọn giải pháp tường minh hơn nếu số điểm cần áp dụng ít, thay đổi giữa các trường hợp lớn hoặc cần hiện rõ luồng nghiệp vụ tại vị trí gọi.
+Even in these cases, an aspect is **one option**, alongside decorators, explicit interceptors, or directly called APIs. A more explicit solution can be chosen if the number of application points is small, variation across cases is high, or the business flow needs to stay visible at the call site.
 
-## 7. Khi nào nên giữ logic ở hàm, lớp hoặc chính sách miền?
+## 7. When should logic stay in a function, class, or domain policy?
 
-Các tín hiệu mạnh để **không tự động chuyển thành aspect**:
+Strong signals **not to automatically convert into an aspect**:
 
-- Điều kiện dùng dữ liệu miền như giá, hạn mức, số lượng, trạng thái đơn hàng, chính sách hoàn tiền hoặc eligibility.
-- Hai đoạn có cùng biểu thức nhưng được quyết định bởi các nhóm nghiệp vụ khác nhau.
-- Người sửa cần nhìn trực tiếp rule khi đọc phương thức hoặc khi review nghiệp vụ.
-- Các đường chạy cần thông báo lỗi khác nhau, xử lý ngoại lệ khác nhau hoặc cần truyền kết quả khác nhau.
-- Chỉ có một vài nơi dùng, áp dụng bằng lời gọi tường minh dễ hiểu hơn pointcut.
-- Kết quả phụ thuộc thứ tự các bước hoặc transaction boundary; “giấu” logic phía sau advice khiến thứ tự khó nhận biết.
-- Muốn tái sử dụng cùng thuật toán có tham số cấu hình, nhưng chẳng có join point xuyên suốt phù hợp.
+- The condition uses domain data such as price, limits, quantity, order status, refund policy, or eligibility.
+- Two snippets share the same expression but are decided by different business teams.
+- Developers editing the code need to see the rule directly when reading the method or during business review.
+- Different execution paths need different error messages, different exception handling, or need to pass different results.
+- Only a few places use it, so applying via an explicit call is easier to understand than a pointcut.
+- Results depend on step ordering or transaction boundaries; "hiding" logic behind advice makes ordering hard to perceive.
+- You want to reuse the same algorithm with configuration parameters, without any natural cross-cutting join point.
 
-Nếu logic thuộc một miền và thật sự được chia sẻ, ưu tiên một **abstraction có tên nghiệp vụ**. Ví dụ ShippingPolicy.chooseRoute(weight) được nhiều luồng vận chuyển gọi; RewardPolicy.classify(completedOrders) được các luồng khách hàng gọi. Không nên tạo một UniversalThresholdAspect so sánh giá trị số bất kỳ với 10.
+If logic belongs to one domain and is genuinely shared, prefer an **abstraction with a business name**. For example, `ShippingPolicy.chooseRoute(weight)` called by multiple shipping flows; `RewardPolicy.classify(completedOrders)` called by customer flows. Never create a `UniversalThresholdAspect` that compares any numeric value against 10.
 
-Nếu cần áp dụng hành vi bổ sung cho đúng **một đối tượng** thay vì chọn pointcut xuyên suốt, composition hoặc decorator có thể minh bạch hơn. Nếu mỗi use case chỉ có vài lời gọi và việc gọi policy chính là nội dung cần đọc hiểu, lời gọi tường minh thường hiệu quả hơn “ma thuật” chặn ngầm.
+If additional behavior only needs to be applied to **one specific object** rather than across a cross-cutting pointcut, composition or a decorator can be more transparent. If each use case only makes a few calls and calling the policy is the very thing a reader needs to see, explicit calls are usually more effective than implicit interception "magic."
 
-## 8. Quy trình phân tích đoạn mã trùng trước khi refactor
+## 8. Process for analyzing duplicate code before refactoring
 
-Đừng bắt đầu từ công cụ. Hãy bắt đầu từ **bản đồ trách nhiệm**:
+Do not start from the tool. Start from a **responsibility map**:
 
-1. **Liệt kê các vị trí trùng:** class/phương thức, đầu vào, đầu ra, ngoại lệ, side effect, caller và tần suất chạy. Đừng lấy việc giống một vài dòng làm kết luận.
-2. **Viết lại mục đích bằng một câu nghiệp vụ:** “đo độ trễ của nhóm X” khác “chọn nhóm vận chuyển” dù cả hai cùng dùng if/try/finally.
-3. **Hỏi về lý do thay đổi:** nếu chỉ một rule thay đổi, các đoạn kia có cần thay không? Nếu không, chúng không chia sẻ một chính sách duy nhất.
-4. **Nhận diện owner và ranh giới:** ai phê duyệt logic, tiêu chí đúng/sai, thông báo lỗi và ngưỡng hiệu năng? Nếu owner khác nhau, cẩn trọng với một abstraction chung.
-5. **Xác định điểm thực thi:** liệu có join point rõ ràng và được công cụ hỗ trợ? Có lời gọi bị bỏ sót do proxy, class loader, inlining hoặc mode weaving không?
-6. **Chọn phương án nhỏ nhất đáp ứng ý nghĩa:** giữ nguyên nếu lặp ngẫu nhiên; trích hàm/kiểu miền nếu chung quy tắc; decorator/interceptor nếu chỉ cần wrap một ranh giới; aspect nếu concern cần áp dụng nhất quán ở nhiều join point.
-7. **Xác minh semantics trước–sau:** so kết quả, ngoại lệ, side effect, thứ tự lời gọi và phân quyền; với aspect, test pointcut đúng cả trường hợp được chọn và trường hợp bị loại.
-8. **Đo chi phí và tính dễ bảo trì:** benchmark nếu advice chạy thường xuyên, kiểm tra stack trace, khả năng tìm nguồn hành vi, độ phức tạp cấu hình và mức ảnh hưởng của mỗi lần sửa.
+1. **List the duplicate locations:** classes/methods, inputs, outputs, exceptions, side effects, callers, and execution frequency. Do not treat a few similar lines as a conclusion.
+2. **Rewrite the purpose in one business sentence:** "measure latency of group X" differs from "choose shipping group" even if both use `if`/`try/finally`.
+3. **Ask about reasons to change:** if only one rule changes, do the other snippets need to change? If not, they do not share a single policy.
+4. **Identify owners and boundaries:** who approves the logic, pass/fail criteria, error messages, and performance thresholds? If owners differ, be cautious with a shared abstraction.
+5. **Determine the execution point:** is there a clear join point supported by the tooling? Can calls be missed due to proxies, class loaders, inlining, or weaving mode?
+6. **Choose the smallest option that fits the meaning:** leave separate if accidental duplication; extract a function/domain type if sharing a rule; use a decorator/interceptor if wrapping a single boundary; use an aspect if the concern must apply consistently across multiple join points.
+7. **Verify before–after semantics:** compare results, exceptions, side effects, call order, and permissions; for aspects, test that the pointcut matches included cases and excludes excluded cases.
+8. **Measure overhead and maintainability:** benchmark if advice runs frequently, check stack traces, discoverability of behavior sources, configuration complexity, and blast radius per edit.
 
-Đặt câu hỏi phản chứng quan trọng: **“Nếu hai đoạn code này ngày mai trông khác hẳn nhau nhưng vẫn cùng trách nhiệm, tôi có muốn áp dụng cùng advice không?”** Nếu có, đó là tín hiệu concern xuyên suốt đáng cân nhắc. Và **“Nếu hai đoạn vẫn giống nhau nhưng một yêu cầu nghiệp vụ thay đổi riêng, tôi có muốn chúng tách ra không?”** Nếu có, đừng gộp chỉ vì trùng cú pháp.
+Ask the critical counterfactual questions: **"If these two snippets looked completely different tomorrow while keeping the same responsibility, would I still want to apply the same advice?"** If yes, that is a signal of a cross-cutting concern worth considering. And **"If the two snippets stayed identical while one business requirement changed independently, would I want them separated?"** If yes, do not merge them solely for syntactic duplication.
 
-## 9. Pointcut dựa trên cấu trúc chỉ an toàn khi hợp đồng ngữ nghĩa đã rõ
+## 9. Structure-based pointcuts are only safe when the semantic contract is clear
 
-Trong nhiều công cụ AOP, pointcut mô tả join point bằng biểu thức dựa trên tên, kiểu, package, annotation hoặc ngữ cảnh chạy. Cú pháp và tập join point được hỗ trợ tùy công cụ. Một selector cấu trúc có thể rất tiện nhưng không tự mang nghĩa nghiệp vụ.
+In many AOP tools, a pointcut describes join points using expressions based on names, types, packages, annotations, or runtime context. Syntax and supported join point kinds depend on the tool. A structural selector can be convenient, but it carries no business meaning on its own.
 
-Ví dụ có thể tồn tại nhiều phương thức có tên bắt đầu bằng validate, nhưng:
+For example, multiple methods may start with `validate`, yet:
 
-- validatePayment kiểm tra điều kiện thanh toán theo chính sách tài chính.
-- validateStock kiểm tra số tồn kho theo thời điểm.
-- validateMessageFormat kiểm tra cú pháp thông điệp.
-- validateTelemetryPayload xác nhận cấu trúc dữ liệu quan sát.
+- `validatePayment` checks payment conditions against financial policy.
+- `validateStock` checks inventory count at a point in time.
+- `validateMessageFormat` checks message syntax.
+- `validateTelemetryPayload` verifies observational data structure.
 
-Những phương thức này không có cùng error policy hoặc side effect. Pointcut kiểu “mọi validate*” không làm chúng có semantics giống nhau. Việc duy nhất chúng cùng tên chỉ là **đặc điểm chữ viết**.
+These methods do not share an error policy or side effects. A pointcut like "every `validate*`" does not give them identical semantics. The only thing their names share is **a textual prefix**.
 
-Nếu thật sự có nhu cầu gắn advice kiểm toán cho một nhóm điểm vào hệ thống, hãy định nghĩa một **danh sách/nhóm thao tác được phê duyệt** và tạo test cho nó. Nếu chọn annotation làm dấu, annotation cũng phải có ngữ nghĩa rõ ràng, quy tắc sử dụng, review và test; biến mọi annotation thành một nhãn mơ hồ sẽ lặp lại lỗi thiết kế dưới hình thức khác.
+If there is a genuine need to attach auditing advice to a group of system entry points, define an **approved list/category of operations** and write tests for it. If an annotation is chosen as a marker, the annotation itself must have clear semantics, usage rules, reviews, and tests; turning any annotation into a vague tag simply repeats the design mistake in another form.
 
-Đồng thời cần để ý **thay đổi phạm vi theo thời gian**: thêm method mới trùng wildcard, chuyển package, sinh code tự động hoặc đổi loader có thể làm join point tăng/giảm. Các công cụ khác nhau có thể áp dụng aspect ở execution, call, constructor hay field access khác nhau; test phải phù hợp với khả năng thực tế của công cụ đã chọn.
+Also watch for **scope drift over time**: adding a new method matching a wildcard, moving packages, code generation, or changing loaders can grow or shrink the join point set. Different tools apply aspects to `execution`, `call`, `constructor`, or `field` access differently; tests must match the actual capabilities of the chosen tool.
 
-## 10. Kiểm thử để phát hiện aspect bị dùng sai chỗ
+## 10. Testing to catch misplaced aspects
 
-Kiểm thử tốt phải phát hiện cả **áp dụng thiếu** lẫn **áp dụng thừa**.
+Good tests must catch both **under-application** and **over-application**.
 
-| Loại kiểm thử | Mục đích | Ví dụ khẳng định |
+| Test type | Purpose | Example assertion |
 | --- | --- | --- |
-| Unit test nghiệp vụ không advice | Chứng minh chính sách miền tự thân đúng | Shipping ở 9/10/15 kg; Loyalty ở 9/10/15 đơn |
-| Contract test pointcut | Đảm bảo đúng tập join point | Advice ghi metric chạy cho thao tác đã chọn, không chạy cho helper |
-| Equivalence test | Advice kỹ thuật không đổi kết quả/ngoại lệ gốc | Bật/tắt advice trả cùng kết quả và cùng loại ngoại lệ |
-| Advice ordering test | Phát hiện thay đổi thứ tự/tác dụng phụ | Kiểm toán được ghi ở giai đoạn hợp đồng yêu cầu |
-| Integration test | Kiểm tra đường gọi và cơ chế áp dụng thực | Đường đi qua proxy/weaver đúng; không double advice |
-| Concurrency test | Kiểm tra state dùng chung và context | Không rò context, race condition hay ghi đè sự kiện |
-| Performance test | Đánh giá tác động khi join point nhiều | p95/p99, throughput, CPU, GC nằm trong ngưỡng |
-| Change-isolation test | Chứng minh hai quy tắc giống cú pháp vẫn tách biệt | Đổi ngưỡng vận chuyển không đổi hạng khách |
+| Domain unit test without advice | Prove the domain policy itself is correct | `Shipping` at 9/10/15 kg; `Loyalty` at 9/10/15 orders |
+| Pointcut contract test | Ensure the exact join point set | Metrics advice runs for selected operations, not helpers |
+| Equivalence test | Technical advice does not alter original outcome/exception | Enabling/disabling advice yields the same result and exception type |
+| Advice ordering test | Detect changes in execution order/side effects | Audit is recorded at the stage required by the contract |
+| Integration test | Verify real call paths and application mechanism | Calls go through proxy/weaver properly; no double advice |
+| Concurrency test | Check shared state and context | No context leaks, race conditions, or event overwrites |
+| Performance test | Assess impact when join points are frequent | p95/p99, throughput, CPU, GC stay within thresholds |
+| Change-isolation test | Prove two syntactically similar rules stay decoupled | Changing shipping threshold does not change customer tier |
 
-Với aspect dạng quan sát, test nên kiểm tra **không can thiệp semantics** theo hợp đồng của thao tác gốc. Nếu yêu cầu thực tế cho phép advice chủ động ngắt, retry hay thay đổi kết quả, test phải mô tả rõ hành vi đó, số lần gọi gốc, cách xử lý ngoại lệ và ảnh hưởng lên side effect; đừng dùng khẩu hiệu “advice luôn trong suốt” khi bản thân yêu cầu không như vậy.
+For observational aspects, tests should verify **non-interference with semantics** per the original operation's contract. If actual requirements allow advice to short-circuit, retry, or alter results, tests must explicitly describe that behavior, original invocation count, exception handling, and impact on side effects; do not repeat the slogan "advice is always transparent" when the requirement itself is not.
 
-Để test ảnh hưởng của việc pointcut mở rộng, nên có các trường hợp **negative**: helper mới có tên giống tên nghiệp vụ, utility có cùng annotation sai mục đích, hoặc phương thức không thuộc nhóm được quan sát. Đây là cách phát hiện cấu hình AOP “bắt nhầm” mà test happy path không phát hiện được.
+To test the impact of pointcut expansion, include **negative** cases: a new helper with a name resembling a business name, a utility carrying the same annotation for the wrong purpose, or a method outside the observed group. This is how "accidental match" AOP misconfigurations are caught—something happy-path tests miss.
 
-## 11. Dấu hiệu cần cảnh giác khi review AOP
+## 11. Warning signs during AOP code review
 
-| Dấu hiệu | Rủi ro | Câu hỏi review |
+| Warning sign | Risk | Review question |
 | --- | --- | --- |
-| “Có ba đoạn if giống nhau nên làm aspect” | Đồng nhất nhầm chính sách | Có cùng owner và lý do thay đổi không? |
-| Pointcut bắt toàn bộ class/method | Chi phí và side effect lan rộng | Tập join point chủ đích đã có test chưa? |
-| Advice chứa bảng giá hoặc quy tắc phân loại | Ẩn miền trong hạ tầng | Quy tắc nên thuộc policy/service nào? |
-| Advice thay tham số, kết quả hoặc ngoại lệ không được công bố | Phá hợp đồng caller | Có tài liệu và test semantics không? |
-| Cùng một thay đổi làm hỏng hai nghiệp vụ độc lập | Coupling theo cấu trúc mã | Có cần tách owner và chính sách không? |
-| Test một phương thức trực tiếp nhưng runtime gọi qua proxy | Độ phủ test không phản ánh đường chạy | Test đã chạy trên cơ chế áp dụng thật chưa? |
-| Advice tự bắt hệ thống logging/telemetry | Recursion, log trùng, nghẽn tài nguyên | Có loại trừ mã hạ tầng và test số lần gọi không? |
-| Một aspect chứa nhiều trách nhiệm không liên quan | Khó hiểu, khó rollback | Có thể chia theo từng concern và hợp đồng không? |
-| Cần đọc nhiều cấu hình ngầm để hiểu một rule | Giảm khả năng bảo trì | Có cách biểu diễn trực tiếp dễ theo dõi hơn không? |
+| "There are three similar `if` blocks, so let's make an aspect" | Mistakenly equating policies | Do they share the same owner and reason to change? |
+| Pointcut matches entire classes/methods | Broadening overhead and side effects | Is the intended join point set covered by tests? |
+| Advice contains pricing tables or classification rules | Hiding domain logic in infrastructure | Which domain policy/service should own the rule? |
+| Advice alters parameters, results, or exceptions unannounced | Breaks caller contract | Are semantics documented and tested? |
+| One change breaks two independent business flows | Coupling by code structure | Should owners and policies be separated? |
+| Testing a method directly while runtime calls go through a proxy | Test coverage misses actual execution path | Do tests run on the real application mechanism? |
+| Advice intercepts the logging/telemetry system itself | Recursion, duplicate logs, resource exhaustion | Is infrastructure excluded and call count tested? |
+| One aspect contains multiple unrelated responsibilities | Hard to understand, hard to roll back | Can it be split by individual concern and contract? |
+| Must read multiple hidden configs to understand one rule | Reduces maintainability | Is a direct, easier-to-follow representation possible? |
 
-Đừng đánh giá chất lượng AOP bằng số dòng code bị xóa. Một refactor “giảm lặp” nhưng làm khó debug, tăng phụ thuộc và trộn chính sách có thể khiến **tổng chi phí bảo trì tăng**.
+Do not judge AOP quality by lines of code deleted. A refactor that "reduces duplication" while making debugging harder, increasing dependencies, and mixing policies can increase **total maintenance cost**.
 
-## 12. Tiêu chí quyết định và bài tập suy nghĩ
+## 12. Decision criteria and thought exercises
 
-Trước khi tạo aspect mới, tự trả lời năm câu:
+Before creating a new aspect, answer five questions:
 
-1. **Ý nghĩa:** Có thể đặt một tên concern độc lập với tên phương thức và cấu trúc if/try hiện tại không?
-2. **Biên:** Có thể mô tả chính xác điểm nào phải nhận advice và điểm nào không, đồng thời kiểm thử hai tập đó không?
-3. **Hợp đồng:** Giá trị trả về, ngoại lệ, thứ tự và side effect nào phải được giữ nguyên? Phần nào được chủ động thay đổi?
-4. **Chủ sở hữu:** Khi business rule thay đổi, ai phê duyệt và phạm vi bị ảnh hưởng là gì?
-5. **Giá trị ròng:** Lợi ích của việc tập trung hành vi có lớn hơn chi phí cấu hình ngầm, truy vết, testing và tài nguyên hay không?
+1. **Meaning:** Can you name the concern independently of current method names and `if/try` structures?
+2. **Boundaries:** Can you specify exactly which points must receive advice and which must not, and test both sets?
+3. **Contract:** Which return values, exceptions, ordering, and side effects must be preserved? Which may be intentionally changed?
+4. **Ownership:** When the business rule changes, who approves it and what is the blast radius?
+5. **Net value:** Do the benefits of centralizing behavior outweigh the costs of implicit configuration, tracing, testing, and resources?
 
-Áp dụng cho các tình huống sau:
+Apply these to the following scenarios:
 
-- **A:** Năm phương thức chuyển định dạng ngày cùng dùng quy tắc timezone do một thư viện chung quản lý. **Gợi ý:** ưu tiên utility/API chuyển đổi thống nhất nếu caller cần kết quả chuyển đổi; không nhất thiết cần aspect.
-- **B:** Mười loại thao tác thuộc danh mục đã phê duyệt đều cần một bản ghi thời gian hoàn thành với cấu trúc giống nhau. **Gợi ý:** có thể dùng aspect nếu điểm áp dụng, trạng thái lỗi và cơ chế logging rõ ràng; kiểm thử không bắt nhầm thao tác ngoài danh mục.
-- **C:** Hai nghiệp vụ dùng chung “nếu số lượng >= 10 thì đổi kết quả”, nhưng đơn vị đo và owner khác nhau. **Gợi ý:** giữ policy riêng, không gộp bằng điều kiện cú pháp.
-- **D:** Một advice đang che giấu bước kiểm tra hạn mức riêng của từng loại giao dịch. **Gợi ý:** đưa rule về policy miền có tên; nếu tồn tại một điều kiện bảo vệ kỹ thuật chung thực sự, định nghĩa nó như concern độc lập và kiểm thử đầy đủ.
+- **A:** Five date-formatting methods all use timezone rules managed by a shared library. **Hint:** prefer a unified conversion utility/API if callers need the converted result; an aspect is not necessarily needed.
+- **B:** Ten operations in an approved catalog all need a completion-time record with identical structure. **Hint:** an aspect can be used if application points, error states, and logging mechanism are clear; test that operations outside the catalog are not accidentally matched.
+- **C:** Two business flows share "if quantity >= 10 then change outcome," but units and owners differ. **Hint:** keep policies separate; do not merge via syntactic conditions.
+- **D:** An advice is hiding per-transaction-type limit checks. **Hint:** move the rule into a named domain policy; if a genuinely common technical guard exists, define it as an independent concern and test it thoroughly.
 
-Quyết định cuối cùng phụ thuộc vào **ý nghĩa của hành vi và ranh giới thay đổi**, không phụ thuộc đơn thuần vào số dòng mã trùng. AOP đạt giá trị khi một concern xuyên suốt được đặt đúng chỗ, với pointcut có chủ đích và hợp đồng được kiểm chứng. Việc cố đưa mọi đoạn mã trùng vào aspect thường chỉ chuyển sự lặp nhìn thấy được thành phụ thuộc và hành vi ngầm khó phát hiện hơn.
+The final decision rests on **behavioral meaning and boundaries of change**, not merely on the count of duplicate lines. AOP delivers value when a cross-cutting concern is placed appropriately, with purposeful pointcuts and verified contracts. Trying to force every duplicate snippet into an aspect usually just turns visible repetition into hidden dependencies and harder-to-detect implicit behavior.

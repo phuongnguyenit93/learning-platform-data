@@ -1,89 +1,89 @@
-# Build không tương tác với `-noinput` và property từ môi trường trong Apache Ant
+# Non-Interactive Builds with `-noinput` and Environment Properties in Apache Ant
 
-Một bản build chạy thủ công có thể dừng lại để hỏi: “Nhập phiên bản phát hành”, “Chọn môi trường”, “Có chắc muốn tiếp tục không?”. Với hệ thống **CI/CD**, không có người ngồi trước terminal để trả lời. Nếu build dừng chờ bàn phím, job có thể treo, hết thời gian chờ hoặc sử dụng một giá trị mặc định không phù hợp. Một pipeline tốt phải biết **mọi đầu vào cần thiết trước khi thực thi**, có thể báo lỗi ngay nếu thiếu và trả kết quả rõ ràng cho hệ thống CI.
+A manually run build may pause to ask: “Enter release version”, “Choose environment”, or “Are you sure you want to continue?”. In a **CI/CD** system, nobody sits at a terminal to type answers. If a build stops waiting for keyboard input, the job can hang, hit a timeout, or fall back to an inappropriate default. A sound pipeline must know **all required inputs before execution**, fail immediately if any are missing, and return a clear result to the CI system.
 
-Trong **Build Tool Ant → CI/CD**, hai cơ chế trọng tâm là:
+In **Build Tool Ant → CI/CD**, the two central mechanisms are:
 
-- Tùy chọn `ant -noinput`: cấm các yêu cầu nhập tương tác do Ant điều phối.
-- Các **Ant property** được cấp trước từ `-D`, `-propertyfile` hoặc biến môi trường hệ điều hành: cho phép job chạy với cấu hình rõ ràng, không cần người nhập trực tiếp.
+- The `ant -noinput` option: forbids interactive input prompts coordinated by Ant.
+- **Ant properties** supplied upfront via `-D`, `-propertyfile`, or OS environment variables: allow jobs to run with explicit configuration without manual prompts.
 
-Chủ đề còn liên quan đến cách kiểm tra property bắt buộc, thứ tự ưu tiên giữa các nguồn cấu hình, bảo vệ secret, xử lý công cụ con có khả năng yêu cầu tương tác và cách viết một pipeline có thể lặp lại.
+This topic also covers validating required properties, precedence across configuration sources, protecting secrets, handling child tools that might request interactive input, and writing repeatable pipelines.
 
-## 1. Vì sao build tương tác không phù hợp với CI/CD?
+## 1. Why Interactive Builds Are Unsuitable for CI/CD
 
-Xét target Ant sau:
+Consider this Ant target:
 
 ```xml
 <project name="legacy-demo" default="release">
     <target name="release">
-        <input message="Nhập phiên bản phát hành:"
+        <input message="Enter release version:"
                addproperty="release.version"/>
-        <echo message="Đang xử lý phiên bản ${release.version}"/>
+        <echo message="Processing version ${release.version}"/>
     </target>
 </project>
 ```
 
-Lệnh:
+Running:
 
 ```bash
 ant release
 ```
 
-có thể hiện lời nhắc và chờ người dùng cung cấp `release.version`. Cách này có thể tiện khi thao tác bằng tay, nhưng không đáng tin cậy với job chạy trên runner, container hoặc lịch tự động. Job không có terminal tương tác có thể thất bại hoặc phải chờ đến timeout.
+can display a prompt and wait for the user to supply `release.version`. While convenient for manual runs, this is unreliable for jobs running on runners, containers, or automated schedules. A job without an interactive terminal may fail or hang until it times out.
 
-Khi chạy:
+When running:
 
 ```bash
 ant -noinput release
 ```
 
-Ant không cho phép yêu cầu input tương tác. Nếu target vẫn cần một câu trả lời chưa có, thao tác input không thể tiếp tục như trong terminal của người dùng và build sẽ báo lỗi, thay vì dựa vào việc có ai đó trả lời.
+Ant disallows interactive input prompts. If the target still needs an unanswered prompt, the input operation cannot proceed as it would in a user's terminal and the build fails, rather than waiting for someone to respond.
 
-Với task `<input addproperty="release.version"/>`, Ant bỏ qua lời nhắc khi property cần thiết **đã được đặt**. Có thể chuyển giá trị vào lệnh gọi:
+With `<input addproperty="release.version"/>`, Ant skips the prompt if the required property **is already set**. The value can be passed on invocation:
 
 ```bash
 ant -noinput -Drelease.version=1.4.2 release
 ```
 
-Đây là cách tương thích với build cũ. Đối với build CI mới, nên đưa việc xác thực property vào một target riêng, không cần `<input>` trong luồng tự động.
+This is a compatibility approach for legacy builds. For new CI builds, move property validation into a dedicated target and avoid `<input>` altogether in automated flows.
 
-### Phạm vi chính xác của `-noinput`
+### Exact Scope of `-noinput`
 
-| Tình huống | `-noinput` có ý nghĩa gì? |
-| --- | --- |
-| Task Ant `<input>` cần hỏi người dùng | Ant không cho phép tương tác và báo lỗi khi chưa có câu trả lời thích hợp |
-| Input đã cấp dưới dạng property trước khi gọi target | Có thể bỏ qua prompt phụ thuộc property, tùy cách target được viết |
-| Property chưa được định nghĩa | `-noinput` không tự tạo giá trị hoặc tự chọn mặc định |
-| Task gọi `git`, `ssh`, script hoặc tool ngoài bằng `<exec>` | Công cụ con có cơ chế đọc input riêng; cần cấu hình không tương tác cho từng công cụ |
-| Task cần credential, quyền deploy hoặc xác nhận môi trường | `-noinput` không thay thế hệ thống secret/approval |
-| Tiến trình chờ mạng hoặc treo | Vẫn cần timeout và cơ chế dừng job ở CI |
+| Situation | What Does `-noinput` Mean? |
+|---|---|
+| Ant `<input>` task needs to prompt the user | Ant disallows interaction and fails when no suitable answer is set |
+| Input already supplied as a property before calling the target | Prompts bound to that property may be skipped, depending on target design |
+| Property is undefined | `-noinput` does not synthesize a value or pick a default |
+| Task invokes `git`, `ssh`, scripts, or external tools via `<exec>` | Child tools have their own stdin handling; configure non-interactive mode per tool |
+| Task needs credentials, deploy permissions, or environment approval | `-noinput` does not replace secret management or approval gates |
+| Process hangs or waits on network | CI still needs timeouts and job cancellation |
 
-Do đó, `-noinput` là một **hàng rào chống tương tác** ở cấp Ant, không phải một tùy chọn tự động trả lời “yes” cho mọi câu hỏi.
+Therefore, `-noinput` is an **anti-interaction guardrail** at the Ant level, not an option that automatically answers “yes” to every prompt.
 
-## 2. Ant property là gì và đến từ đâu?
+## 2. What Are Ant Properties and Where Do They Come From?
 
-Ant property là cặp tên–giá trị được tham chiếu bằng `${ten.property}`. Chúng giúp phân biệt **logic build** trong `build.xml` với các giá trị thay đổi theo lượt chạy như version, profile, đường dẫn output hoặc URL dịch vụ.
+Ant properties are name–value pairs referenced as `${property.name}`. They separate **build logic** in `build.xml` from values that vary per run such as version, profile, output path, or service URL.
 
-| Nguồn giá trị | Cú pháp | Vai trò phù hợp |
-| --- | --- | --- |
-| Command line | `-Dbuild.version=1.4.2` | Chỉ định thông tin riêng cho một lượt CI |
-| File được nạp khi khởi động | `-propertyfile ci.properties` | Cung cấp một nhóm cấu hình cho job |
-| File nạp trong script | `<property file="build.properties"/>` | Đặt cấu hình chung của dự án |
-| Environment | `<property environment="env"/>` | Nhập các biến CI cung cấp |
-| Default trong script | `<property name="build.profile" value="dev"/>` | Đặt mặc định an toàn khi không có nguồn ưu tiên hơn |
-| Java system property | Chẳng hạn `${java.version}` | Thông tin JVM mà Ant có thể truy cập |
+| Value Source | Syntax | Suitable Role |
+|---|---|---|
+| Command line | `-Dbuild.version=1.4.2` | Specify run-specific CI metadata |
+| File loaded at startup | `-propertyfile ci.properties` | Supply a group of settings for a job |
+| File loaded in script | `<property file="build.properties"/>` | Set shared project defaults |
+| Environment | `<property environment="env"/>` | Import CI-provided variables |
+| Script default | `<property name="build.profile" value="dev"/>` | Provide safe defaults when no higher-precedence source sets it |
+| Java system property | Such as `${java.version}` | JVM metadata accessible to Ant |
 
-Trong dự án Java/Ant, property không giống biến mutable trong ngôn ngữ lập trình thông thường. **Property được đặt trước thường giữ giá trị cho phần còn lại của build**. Vì vậy, thứ tự nạp rất quan trọng.
+In Java/Ant projects, properties do not behave like mutable variables in typical programming languages. **A property set earlier generally keeps its value for the rest of the build**. Consequently, loading order matters greatly.
 
-## 3. Cấp property bằng `-D` khi gọi Ant
+## 3. Passing Properties with `-D` When Invoking Ant
 
-Ví dụ:
+Example:
 
 ```bash
 ant -noinput -Dbuild.version=1.4.2 -Dbuild.profile=ci package
 ```
 
-Trong file Ant:
+In the Ant file:
 
 ```xml
 <project name="args-demo" default="package">
@@ -94,9 +94,9 @@ Trong file Ant:
 </project>
 ```
 
-Ant dùng các giá trị `1.4.2` và `ci` tương ứng. Nếu trong `build.xml` có `<property name="build.profile" value="dev"/>`, giá trị do `-Dbuild.profile=ci` được ưu tiên.
+Ant uses `1.4.2` and `ci` respectively. If `build.xml` contains `<property name="build.profile" value="dev"/>`, the value from `-Dbuild.profile=ci` takes precedence.
 
-Đặt dấu quote phù hợp khi giá trị chứa dấu cách:
+Quote appropriately when values contain spaces:
 
 ```bash
 # Bash
@@ -108,21 +108,21 @@ ant -noinput "-Drelease.label=Candidate 1" package
 ant -noinput "-Drelease.label=Candidate 1" package
 ```
 
-**Không dùng `-Dsecret=...` để truyền token hoặc mật khẩu khi có cách an toàn hơn.** Giá trị trên command line có thể xuất hiện trong log của shell, nhật ký chạy job hoặc công cụ quan sát tiến trình. `-D` thích hợp với metadata không nhạy cảm: version, profile, tên artifact, đường dẫn config hoặc tên nhánh.
+**Do not use `-Dsecret=...` to pass tokens or passwords when safer mechanisms exist.** Command-line values can appear in shell history, job logs, or process-inspection tools. `-D` is suited for non-sensitive metadata: version, profile, artifact name, config path, or branch name.
 
-### Đừng nhầm `-D` với biến môi trường
+### Do Not Confuse `-D` with Environment Variables
 
-Lệnh:
+The command:
 
 ```bash
 ant -Dbuild.version=1.4.2 package
 ```
 
-đặt một **Ant property** tên `build.version`. Nó không tạo biến môi trường mới tên `BUILD_VERSION` cho mọi tiến trình khác. Nếu một công cụ con yêu cầu environment variable cụ thể, phải truyền bằng cơ chế của công cụ hoặc qua `<exec><env .../></exec>`, không mặc định mọi property đều tự trở thành environment variable.
+sets an **Ant property** named `build.version`. It does not create a new OS environment variable named `BUILD_VERSION` for child processes. If a child tool expects a specific environment variable, pass it using the tool's mechanism or `<exec><env .../></exec>`; do not assume Ant properties automatically become environment variables.
 
-## 4. Nạp property từ file bằng `-propertyfile`
+## 4. Loading Properties from a File with `-propertyfile`
 
-Giả sử có file `config/ci.properties`:
+Suppose there is a file `config/ci.properties`:
 
 ```properties
 build.version=1.4.2
@@ -130,24 +130,24 @@ build.profile=ci
 artifact.name=sample
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant -noinput -propertyfile config/ci.properties package
 ```
 
-Nếu muốn thay riêng phiên bản cho một job:
+To override only the version for a single run:
 
 ```bash
 ant -noinput -propertyfile config/ci.properties \
     -Dbuild.version=1.4.3 package
 ```
 
-Trong trường hợp này, `-Dbuild.version=1.4.3` **ưu tiên hơn** giá trị `build.version=1.4.2` ở `config/ci.properties`. Điều này cho phép đặt cấu hình chung trong file, còn hệ thống CI ghi đè một số metadata của lượt chạy.
+Here, `-Dbuild.version=1.4.3` **takes precedence over** `build.version=1.4.2` in `config/ci.properties`. This allows keeping common settings in a file while CI overrides run-specific metadata.
 
-### Phân biệt hai cách đọc file
+### Distinguishing Two Ways to Read Property Files
 
-Hai cú pháp sau có thời điểm xử lý khác nhau:
+These two forms are processed at different times:
 
 ```bash
 ant -propertyfile config/ci.properties package
@@ -157,21 +157,21 @@ ant -propertyfile config/ci.properties package
 <property file="config/ci.properties"/>
 ```
 
-Tùy chọn `-propertyfile` được Ant xử lý lúc khởi động. Task `<property file="..."/>` được xử lý theo thứ tự xuất hiện trong build file. Với task `<property file>`, một file không tồn tại có thể bị bỏ qua mà không làm build thất bại ở mức log thông thường. Vì vậy **đầu vào bắt buộc** vẫn phải được kiểm tra trong target validate, thay vì giả định chỉ cần có dòng nạp property là đủ.
+The `-propertyfile` option is processed by Ant at startup. The `<property file="..."/>` task is executed in the order it appears in the build file. With `<property file>`, a nonexistent file may be silently skipped without failing the build at standard log levels. Hence **mandatory inputs** must still be validated in a validation target rather than assuming loading a property file guarantees they exist.
 
-File properties tuân theo định dạng `java.util.Properties`, không phải YAML. Với đường dẫn Windows, cần lưu ý dấu `\` có thể được hiểu là ký tự escape:
+Property files follow `java.util.Properties` format, not YAML. For Windows paths, note that `\` can be interpreted as an escape character:
 
 ```properties
 output.dir=build/dist
-# Nếu phải viết dấu backslash trong value:
+# If backslashes must be written in a value:
 legacy.dir=C:\\workspace\\legacy
 ```
 
-Nếu file cấu hình chứa thông tin bí mật, hãy để CI cấp file theo cơ chế quản lý secret, giới hạn quyền đọc và không commit vào repository.
+If a configuration file holds sensitive data, have CI provision it via secret management with restricted permissions and never commit it to the repository.
 
-## 5. Đọc biến môi trường bằng `<property environment="env"/>`
+## 5. Reading Environment Variables with `<property environment="env"/>`
 
-Nền tảng CI thường cấp thông tin như commit SHA, run ID, tên nhánh hoặc môi trường triển khai dưới dạng environment variable. Ant có thể nhập những biến này:
+CI platforms commonly provide information like commit SHA, run ID, branch name, or deployment environment via environment variables. Ant can import them:
 
 ```xml
 <project name="env-demo" default="show-context">
@@ -184,14 +184,14 @@ Nền tảng CI thường cấp thông tin như commit SHA, run ID, tên nhánh 
 </project>
 ```
 
-Trên Bash:
+In Bash:
 
 ```bash
 CI_BUILD_VERSION=1.4.2 BUILD_PROFILE=ci \
     ant -noinput show-context
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 $env:CI_BUILD_VERSION = "1.4.2"
@@ -199,7 +199,7 @@ $env:BUILD_PROFILE = "ci"
 ant -noinput show-context
 ```
 
-Trên Windows Command Prompt:
+In Windows Command Prompt:
 
 ```bat
 set "CI_BUILD_VERSION=1.4.2"
@@ -207,7 +207,7 @@ set "BUILD_PROFILE=ci"
 ant -noinput show-context
 ```
 
-`<property environment="env"/>` tạo những Ant property có prefix `env.`. Ví dụ, biến hệ điều hành `CI_BUILD_VERSION` trở thành `env.CI_BUILD_VERSION` trong Ant, **không tự động trở thành `build.version`**. Muốn các target dùng tên trung lập với nền tảng CI, có thể ánh xạ tên:
+`<property environment="env"/>` creates Ant properties prefixed with `env.`. For example, the OS variable `CI_BUILD_VERSION` becomes `env.CI_BUILD_VERSION` in Ant, **not automatically `build.version`**. To keep targets independent of CI-platform variable names, map them explicitly:
 
 ```xml
 <property environment="env"/>
@@ -218,27 +218,27 @@ ant -noinput show-context
 </condition>
 ```
 
-Nếu trước đó có `-Dbuild.version=1.4.3`, property từ command line vẫn được giữ. Nếu không, `<condition>` đặt `build.version` từ biến môi trường.
+If `-Dbuild.version=1.4.3` was already passed, the command-line property is preserved. Otherwise, `<condition>` sets `build.version` from the environment variable.
 
-**Tên property Ant phân biệt chữ hoa/thường.** Trên Windows, tên environment variable có thể xuất hiện với kiểu chữ khác tùy hệ thống; không nên mặc định `env.Path` và `env.PATH` là cùng một Ant property. Với biến do đội phát triển tự định nghĩa, hãy chọn tên thống nhất, chẳng hạn `CI_BUILD_VERSION` và `BUILD_PROFILE`.
+**Ant property names are case-sensitive.** On Windows, environment variable names may appear with varying casing depending on the host; do not assume `env.Path` and `env.PATH` are the same Ant property. For team-defined variables, choose consistent uppercase names such as `CI_BUILD_VERSION` and `BUILD_PROFILE`.
 
-## 6. Xây thứ tự ưu tiên cấu hình có chủ đích
+## 6. Designing Intentional Configuration Precedence
 
-Vì Ant properties thường bất biến, các nguồn nên được đặt theo thứ tự ưu tiên rõ ràng.
+Because Ant properties are generally immutable, sources must be ordered with explicit precedence.
 
-Một hợp đồng phổ biến:
+A common contract:
 
 ```text
-Ưu tiên cao
-  1. -D trên lệnh gọi Ant
-  2. -propertyfile của lượt CI
-  3. Các biến môi trường được ánh xạ sang property chuẩn
-  4. build.properties được commit trong repository
-  5. Default an toàn trong build.xml
-Ưu tiên thấp
+High precedence
+  1. -D on the Ant command line
+  2. -propertyfile for the CI run
+  3. Environment variables mapped to canonical properties
+  4. build.properties committed in the repository
+  5. Safe defaults in build.xml
+Low precedence
 ```
 
-Ví dụ:
+Example:
 
 ```xml
 <property environment="env"/>
@@ -257,12 +257,12 @@ Ví dụ:
 <property name="build.profile" value="dev"/>
 ```
 
-Như vậy nếu có `-Dbuild.version`, nó thắng. Nếu không có, Ant chọn giá trị từ environment khi biến tồn tại. Nếu chưa có thì mới đọc `build.properties`. Giá trị mặc định `dev` chỉ được dùng khi `build.profile` chưa được đặt từ nguồn nào trước đó.
+Thus, if `-Dbuild.version` is provided, it wins. Otherwise, Ant takes the environment variable if set. If not set, it falls back to `build.properties`. The default `dev` is used only when `build.profile` was not set by any earlier source.
 
-Đừng viết ngược:
+Do not write it backwards:
 
 ```xml
-<!-- Sai về thứ tự ưu tiên mong muốn: dev đã được đặt trước. -->
+<!-- Incorrect precedence: dev is already set first. -->
 <property name="build.profile" value="dev"/>
 <condition property="build.profile"
            value="${env.BUILD_PROFILE}">
@@ -270,35 +270,35 @@ Như vậy nếu có `-Dbuild.version`, nó thắng. Nếu không có, Ant chọ
 </condition>
 ```
 
-Ở đây `<condition>` không thể thay default đã được đặt trước. Quy tắc “giá trị đầu tiên thường thắng” nên được quyết định **trước khi triển khai pipeline**, tránh tình trạng CI gửi biến đúng mà build vẫn dùng local profile.
+Here `<condition>` cannot overwrite the default set beforehand. The “first value usually wins” rule should be decided **before implementing the pipeline**, avoiding cases where CI exports the right variable yet the build still uses the local profile.
 
-## 7. Kiểm tra property bắt buộc và thất bại sớm
+## 7. Validating Mandatory Properties and Failing Fast
 
-Trong nhiều ngữ cảnh, nếu một property chưa được định nghĩa, biểu thức `${missing.property}` có thể còn nguyên thay vì chuyển thành chuỗi rỗng. Nếu biểu thức đó được dùng đặt tên artifact hoặc tạo URL, build có thể sinh ra đầu ra sai mà lỗi chỉ được phát hiện rất muộn.
+In many contexts, an undefined property leaves `${missing.property}` unexpanded as a literal string instead of becoming empty. If that expression is used in an artifact filename or URL, the build can produce wrong outputs whose cause is discovered very late.
 
-Không nên:
+Avoid:
 
 ```xml
 <target name="publish">
-    <echo message="Đang publish ${release.version} tới ${deploy.target}"/>
-    <!-- Có thể dùng giá trị chưa tồn tại ở các task sau. -->
+    <echo message="Publishing ${release.version} to ${deploy.target}"/>
+    <!-- Subsequent tasks may use undefined values. -->
 </target>
 ```
 
-Nên kiểm tra sớm:
+Validate early instead:
 
 ```xml
 <target name="validate-input">
     <fail unless="release.version"
-          message="Thiếu release.version: truyền -Drelease.version=..."/>
+          message="Missing release.version: pass -Drelease.version=..."/>
     <fail unless="deploy.target"
-          message="Thiếu deploy.target: truyền -Ddeploy.target=..."/>
+          message="Missing deploy.target: pass -Ddeploy.target=..."/>
 </target>
 ```
 
-Tuy nhiên, `<fail unless="..."/>` chủ yếu kiểm tra **property đã tồn tại**, không đủ để cấm chuỗi rỗng hoặc chỉ toàn dấu cách.
+However, `<fail unless="..."/>` mainly checks **whether the property exists**, which is not enough to reject empty or whitespace-only strings.
 
-Ví dụ kiểm tra khác:
+Stronger check example:
 
 ```xml
 <condition property="build.version.nonblank">
@@ -311,10 +311,10 @@ Ví dụ kiểm tra khác:
 </condition>
 
 <fail unless="build.version.nonblank"
-      message="build.version bắt buộc và không được rỗng"/>
+      message="build.version is required and must not be blank"/>
 ```
 
-Nếu version nằm trong tên file, cần kiểm tra **định dạng**, tránh dấu gạch chéo, ký tự điều khiển hoặc ký tự không hợp lệ. Ví dụ một quy tắc tên artifact:
+If a version appears in a filename, validate its **format** to prevent slashes, control characters, or invalid characters. Example artifact naming rule:
 
 ```xml
 <condition property="build.version.valid">
@@ -326,12 +326,12 @@ Nếu version nằm trong tên file, cần kiểm tra **định dạng**, tránh
 </condition>
 
 <fail unless="build.version.valid"
-      message="build.version chỉ cho phép chữ, số, dấu chấm, gạch dưới hoặc gạch nối"/>
+      message="build.version allows only letters, digits, dots, underscores, or hyphens"/>
 ```
 
-Quy tắc regex này là **ví dụ chính sách tên file**, không phải định nghĩa SemVer. Dự án có thể dùng quy tắc SemVer hoặc tên release khác, miễn nhất quán giữa CI và local.
+This regex rule is a **filename policy example**, not a SemVer definition. Projects may enforce SemVer or another release naming rule as long as CI and local are consistent.
 
-Với môi trường triển khai, nên dùng danh sách giá trị được cho phép:
+For deployment environments, use an allowlist of permitted values:
 
 ```xml
 <condition property="build.profile.valid">
@@ -341,16 +341,16 @@ Với môi trường triển khai, nên dùng danh sách giá trị được cho
     </or>
 </condition>
 <fail unless="build.profile.valid"
-      message="build.profile phải là ci hoặc release"/>
+      message="build.profile must be ci or release"/>
 ```
 
-Nếu thiếu hoặc sai dữ liệu, nên dừng **trước khi compile, đóng gói hoặc phát hành**, thay vì tự chọn một giá trị có thể gây hậu quả ngoài ý muốn.
+When data is missing or invalid, stop **before compiling, packaging, or releasing**, instead of picking a fallback that could cause unintended side effects.
 
-## 8. Dự án Ant hoàn chỉnh cho build CI không tương tác
+## 8. Complete Ant Project for Non-Interactive CI Builds
 
-Ví dụ sau chỉ dùng các task có sẵn của Ant. Nó lấy một file nguồn được commit, thêm metadata không nhạy cảm và tạo ZIP. Version và profile có thể đến từ `-D`, `-propertyfile` hoặc environment. Vì không có prompt, nó phù hợp để gọi với `-noinput`.
+The following example uses only built-in Ant tasks. It reads a committed source file, adds non-sensitive metadata, and produces a ZIP. Version and profile can come from `-D`, `-propertyfile`, or environment variables. Because there are no prompts, it works cleanly with `-noinput`.
 
-### Cấu trúc
+### Structure
 
 ```text
 ant-ci-demo/
@@ -358,7 +358,7 @@ ant-ci-demo/
 ├── build.properties
 ├── src/
 │   └── message.txt
-└── build/                  # Được tạo ra, không commit
+└── build/                  # Generated, do not commit
 ```
 
 **`build.properties`**:
@@ -382,7 +382,7 @@ Hello from an unattended Ant build.
     <!-- Environment -> env.* -->
     <property environment="env"/>
 
-    <!-- -D và -propertyfile đã có thì vẫn được ưu tiên. -->
+    <!-- Existing -D and -propertyfile still take precedence. -->
     <condition property="build.version"
                value="${env.CI_BUILD_VERSION}">
         <isset property="env.CI_BUILD_VERSION"/>
@@ -393,7 +393,7 @@ Hello from an unattended Ant build.
         <isset property="env.BUILD_PROFILE"/>
     </condition>
 
-    <!-- Cấu hình repository và các default không nhạy cảm. -->
+    <!-- Repository config and non-sensitive defaults. -->
     <property file="build.properties"/>
     <property name="artifact.name" value="ant-ci-demo"/>
     <property name="build.profile" value="dev"/>
@@ -411,7 +411,7 @@ Hello from an unattended Ant build.
             </and>
         </condition>
         <fail unless="build.version.valid"
-              message="Thiếu hoặc sai build.version. Cấp -Dbuild.version=... hoặc CI_BUILD_VERSION."/>
+              message="Missing or invalid build.version. Pass -Dbuild.version=... or CI_BUILD_VERSION."/>
 
         <condition property="build.profile.valid">
             <or>
@@ -420,7 +420,7 @@ Hello from an unattended Ant build.
             </or>
         </condition>
         <fail unless="build.profile.valid"
-              message="build.profile phải là ci hoặc release."/>
+              message="build.profile must be ci or release."/>
     </target>
 
     <target name="prepare" depends="validate-ci">
@@ -433,13 +433,13 @@ Hello from an unattended Ant build.
             <fileset dir="src"/>
         </copy>
 
-        <!-- Chỉ ghi metadata không nhạy cảm. -->
+        <!-- Write non-sensitive metadata only. -->
         <echo file="${stage.dir}/build-info.properties">version=${build.version}
 profile=${build.profile}</echo>
 
         <zip destfile="${dist.dir}/${artifact.name}-${build.version}.zip"
              basedir="${stage.dir}"/>
-        <echo message="Đã tạo ${artifact.name}-${build.version}.zip"/>
+        <echo message="Created ${artifact.name}-${build.version}.zip"/>
     </target>
 
     <target name="clean">
@@ -448,22 +448,22 @@ profile=${build.profile}</echo>
 </project>
 ```
 
-Trong bản build này:
+In this build:
 
-- `validate-ci` kiểm tra version và profile trước khi tạo artifact. Khi thiếu hoặc sai, Ant báo lỗi ngay.
-- `build.version` không có default giả. CI phải cung cấp thông tin thật gắn với lượt chạy.
-- `build.profile=dev` là mặc định nhận diện local; target package của luồng CI chỉ chấp nhận `ci` hoặc `release`.
-- `-D` và `-propertyfile` có thể override. Khi không có, `<condition>` lấy environment; sau đó mới đến file dự án và default.
-- Bước `package` chỉ tạo dữ liệu từ `src/` và metadata đã cho phép. Nó không ghi token hay cấu hình secret vào artifact.
-- `clean` xóa đầu ra cũ để mỗi lượt build không dựa vào file còn sót.
+- `validate-ci` verifies version and profile before creating artifacts. When missing or invalid, Ant fails immediately.
+- `build.version` has no fake default. CI must supply a real value tied to the run.
+- `build.profile=dev` is the local default identifier; the CI flow's `package` target only accepts `ci` or `release`.
+- `-D` and `-propertyfile` can override. Otherwise, `<condition>` reads the environment, followed by the project file and defaults.
+- The `package` step only writes data from `src/` and allowed metadata. It writes no tokens or secret configuration into the artifact.
+- `clean` deletes old outputs so each build does not rely on leftover files.
 
-Chạy với `-D`:
+Run with `-D`:
 
 ```bash
 ant -noinput -Dbuild.version=1.4.2 -Dbuild.profile=ci clean package
 ```
 
-Kết quả:
+Output:
 
 ```text
 build/
@@ -474,14 +474,14 @@ build/
     └── ant-ci-demo-1.4.2.zip
 ```
 
-Chạy với biến môi trường (Bash):
+Run with environment variables (Bash):
 
 ```bash
 CI_BUILD_VERSION=2.0.0 BUILD_PROFILE=ci \
     ant -noinput clean package
 ```
 
-Chạy với biến môi trường (PowerShell):
+Run with environment variables (PowerShell):
 
 ```powershell
 $env:CI_BUILD_VERSION = "2.0.0"
@@ -489,10 +489,10 @@ $env:BUILD_PROFILE = "ci"
 ant -noinput clean package
 ```
 
-Chạy với `-propertyfile`:
+Run with `-propertyfile`:
 
 ```properties
-# File ci-run.properties do CI cấp:
+# ci-run.properties provided by CI:
 build.version=2.0.0-rc1
 build.profile=release
 artifact.name=ant-ci-demo
@@ -502,11 +502,11 @@ artifact.name=ant-ci-demo
 ant -noinput -propertyfile ci-run.properties clean package
 ```
 
-Nếu chạy `ant -noinput -Dbuild.profile=ci clean package` mà không cấp version từ bất kỳ nguồn nào, target `validate-ci` báo lỗi: không chờ người dùng, không tự tạo phiên bản mặc định.
+If you run `ant -noinput -Dbuild.profile=ci clean package` without providing a version from any source, `validate-ci` fails: no user prompt, no fabricated default version.
 
-## 9. Chuyển target có `<input>` sang target CI an toàn
+## 9. Migrating Targets Using `<input>` to Safe CI Targets
 
-Một build cũ có thể vừa hỏi môi trường vừa hỏi xác nhận:
+A legacy build might prompt for both environment and confirmation:
 
 ```xml
 <target name="publish">
@@ -516,13 +516,13 @@ Một build cũ có thể vừa hỏi môi trường vừa hỏi xác nhận:
     <input message="Continue? yes/no"
            validargs="yes,no"
            addproperty="deploy.confirm"/>
-    <!-- Các thao tác deploy thật. -->
+    <!-- Actual deployment operations. -->
 </target>
 ```
 
-Nếu CI cấp `-Ddeploy.environment=staging -Ddeploy.confirm=yes`, hai câu hỏi có thể được bỏ qua. Nhưng như vậy **không có nghĩa giá trị do `-D` cung cấp đã được `validargs` kiểm tra**. Bản build cần xác thực property trực tiếp, để cả input thủ công lẫn input từ CI đều tuân cùng quy tắc.
+If CI passes `-Ddeploy.environment=staging -Ddeploy.confirm=yes`, both prompts may be skipped. However, that **does not mean values supplied via `-D` were checked against `validargs`**. The build needs to validate properties directly so both manual and CI inputs obey the same rules.
 
-Ví dụ target dùng chung:
+Shared target example:
 
 ```xml
 <project name="deployment-gate" default="validate-deploy">
@@ -536,21 +536,21 @@ Ví dụ target dùng chung:
             </or>
         </condition>
         <fail unless="deploy.environment.valid"
-              message="deploy.environment phải là staging hoặc production"/>
+              message="deploy.environment must be staging or production"/>
 
         <condition property="deploy.confirm.valid">
             <equals arg1="${deploy.confirm}" arg2="yes"/>
         </condition>
         <fail unless="deploy.confirm.valid"
-              message="Cần deploy.confirm=yes để tiếp tục"/>
+              message="deploy.confirm=yes is required to continue"/>
     </target>
 
-    <!-- Chỉ minh họa validation gate; không thực hiện deploy. -->
+    <!-- Illustrates the validation gate only; performs no deployment. -->
     <target name="deploy" depends="validate-deploy">
-        <echo message="Đầu vào triển khai đã hợp lệ."/>
+        <echo message="Deployment inputs are valid."/>
     </target>
 
-    <!-- Lối tương tác được tách riêng cho thao tác local. -->
+    <!-- Interactive path separated for local manual runs. -->
     <target name="ask-and-deploy">
         <input message="Deployment environment?"
                validargs="staging,production"
@@ -563,22 +563,22 @@ Ví dụ target dùng chung:
 </project>
 ```
 
-CI gọi trực tiếp target không tương tác:
+CI calls the non-interactive target directly:
 
 ```bash
 ant -noinput -Ddeploy.environment=staging \
     -Ddeploy.confirm=yes deploy
 ```
 
-Đây chỉ là ví dụ cổng kiểm tra, **không phải quy trình phát hành production**. Giá trị `deploy.confirm=yes` không thay thế quyền triển khai, chính sách approval môi trường và cơ chế kiểm soát của nền tảng CI. Target thật phải tách bước kiểm tra khỏi bước tạo thay đổi bên ngoài.
+This is only a validation gate example, **not a production release workflow**. Passing `deploy.confirm=yes` does not replace deployment permissions, environment approval policies, and CI platform access controls. Real targets must separate validation from external side effects.
 
-### Vì sao không pipe `yes` vào mọi prompt?
+### Why Not Pipe `yes` to Every Prompt?
 
-Việc pipe `yes` hoặc giá trị cố định vào stdin có thể làm ẩn những câu hỏi mới xuất hiện sau khi script thay đổi. Nó cũng có thể tự động chấp nhận hành động sai. Với CI, cách tốt hơn là biết rõ **dữ liệu nào được phép**, cấp nó bằng property và kiểm tra trước khi thao tác.
+Piping `yes` or fixed strings to stdin can silently answer new prompts added after script changes. It can also automatically confirm the wrong action. For CI, the safer approach is knowing exactly **which data is permitted**, passing it via properties, and validating before acting.
 
-## 10. Công cụ bên ngoài vẫn có thể yêu cầu tương tác
+## 10. External Tools Can Still Prompt for Input
 
-`-noinput` điều khiển cơ chế input của Ant, **không tự kiểm soát mọi tiến trình con** mà Ant gọi. Ví dụ:
+`-noinput` governs Ant's own input handling; **it does not automatically govern every child process** Ant invokes. For example:
 
 ```xml
 <target name="fetch">
@@ -589,9 +589,9 @@ Việc pipe `yes` hoặc giá trị cố định vào stdin có thể làm ẩn 
 </target>
 ```
 
-Nếu Git remote yêu cầu credential mà runner chưa có, Git hoặc credential helper có thể cố mở prompt theo cơ chế riêng. Điều này cần được xử lý ở bước chuẩn bị môi trường hoặc bằng cờ của chính công cụ.
+If the Git remote requires credentials that the runner lacks, Git or its credential helper may try to open its own prompt. This must be handled during environment setup or via flags on the tool itself.
 
-Ví dụ Git trong CI:
+Git example in CI:
 
 ```xml
 <target name="fetch">
@@ -605,34 +605,34 @@ Ví dụ Git trong CI:
 </target>
 ```
 
-`GIT_TERMINAL_PROMPT=0` yêu cầu Git không hỏi trên terminal nếu thiếu credential; nó **không tạo credential**. CI vẫn phải cấp quyền truy cập repository bằng cơ chế phù hợp.
+`GIT_TERMINAL_PROMPT=0` tells Git not to prompt on the terminal when credentials are missing; it **does not supply credentials**. CI must still grant repository access through an appropriate mechanism.
 
-Các công cụ ngoài khác cũng cần xử lý riêng:
+Other external tools require their own handling:
 
-| Công cụ | Vấn đề có thể gặp | Hướng khắc phục |
-| --- | --- | --- |
-| `ssh` | Hỏi xác nhận host key hoặc mật khẩu | Chuẩn bị known hosts, authentication và chế độ batch thích hợp |
-| Package manager | Hỏi xác nhận cài đặt, chọn repository | Sử dụng chế độ non-interactive được công cụ hỗ trợ |
-| Script shell/Python | Dùng `read` hoặc `input()` | Truyền tham số, environment hoặc file cấu hình |
-| Công cụ ký | Hỏi passphrase/credential | Cấp secret qua cơ chế phù hợp, giới hạn quyền và ngăn log |
-| Git/HTTP client | Chờ credential hoặc kết nối mạng | Cấp credential, timeout và chính sách retry |
+| Tool | Potential Issue | Fix |
+|---|---|---|
+| `ssh` | Prompts for host key confirmation or password | Pre-populate known hosts, authentication, and batch mode |
+| Package managers | Prompts to confirm installs or choose repositories | Use tool-supported non-interactive flags |
+| Shell/Python scripts | Uses `read` or `input()` | Pass CLI arguments, environment variables, or config files |
+| Signing tools | Prompts for passphrase/credentials | Supply secrets securely, restrict permissions, prevent logging |
+| Git/HTTP clients | Hangs waiting for credentials or network | Configure credentials, timeouts, and retry policies |
 
-Trong Ant, nên dùng `failonerror="true"` cho `<exec>` khi tiến trình trả mã lỗi khác 0 phải làm pipeline thất bại. Nếu bỏ qua lỗi từ công cụ con, CI có thể báo thành công dù phần việc quan trọng đã thất bại.
+In Ant, use `failonerror="true"` on `<exec>` whenever a non-zero child exit code must fail the pipeline. Ignoring child tool errors can cause CI to report success even when a critical step failed.
 
-## 11. Property chứa secret: kiểm tra mà không làm lộ giá trị
+## 11. Properties Containing Secrets: Validate Without Exposing Values
 
-Một số job CI cần token hoặc mật khẩu. Thông thường nền tảng CI cấp secret qua cơ chế lưu trữ có kiểm soát, rồi tiêm vào biến môi trường của step cần sử dụng. Ant có thể đọc những biến đó:
+Some CI jobs need tokens or passwords. Typically the CI platform stores secrets in a controlled vault and injects them as environment variables for the step that needs them. Ant can inspect those variables:
 
 ```xml
 <property environment="env"/>
 
 <target name="validate-secret">
     <fail unless="env.DEPLOY_TOKEN"
-          message="Thiếu DEPLOY_TOKEN trong môi trường CI"/>
+          message="Missing DEPLOY_TOKEN in CI environment"/>
 </target>
 ```
 
-Ví dụ này chỉ kiểm tra property tồn tại. Một biến được đặt nhưng rỗng vẫn có thể vượt qua phép kiểm tra tồn tại. Khi token bắt buộc không được rỗng:
+This example only checks existence. A variable that is set to an empty string still passes an existence check. When a required token must be non-empty:
 
 ```xml
 <condition property="deploy.token.present">
@@ -644,23 +644,23 @@ Ví dụ này chỉ kiểm tra property tồn tại. Một biến được đặ
     </and>
 </condition>
 <fail unless="deploy.token.present"
-      message="Thiếu DEPLOY_TOKEN hoặc token rỗng"/>
+      message="Missing DEPLOY_TOKEN or token is empty"/>
 ```
 
-Các điểm cần lưu ý:
+Key precautions:
 
-1. Cấp secret trong phạm vi step/job cần thiết; không cung cấp credential phát hành cho code hoặc pull request chưa được tin cậy.
-2. Tránh `<echo message="${env.DEPLOY_TOKEN}"/>` và `<echoproperties/>` trên job có secret.
-3. Không đưa token vào tên artifact, manifest, ZIP/JAR, file report hoặc metadata được upload.
-4. Không để script wrapper in toàn bộ command line có secret, kể cả khi dùng `-debug` hoặc `-verbose` để điều tra lỗi.
-5. Nếu phải tạo file chứa secret, sử dụng đường dẫn tạm, quyền đọc phù hợp và quy trình dọn dẹp của runner.
-6. Dữ liệu biến môi trường vẫn cần được xác thực trước khi dùng làm URL, tên file hoặc tham số command, nhất là khi nó bắt nguồn từ input không đáng tin cậy.
+1. Scope secrets strictly to the job/step that needs them; do not expose release credentials to untrusted code or pull requests.
+2. Avoid `<echo message="${env.DEPLOY_TOKEN}"/>` and `<echoproperties/>` in jobs with secrets.
+3. Never embed tokens in artifact names, manifests, ZIP/JAR archives, reports, or uploaded metadata.
+4. Do not let wrapper scripts print full command lines containing secrets, even when debugging with `-debug` or `-verbose`.
+5. If a temporary file containing a secret must be written, use a temp path, strict file permissions, and runner cleanup.
+6. Still validate environment variable inputs before using them in URLs, filenames, or command arguments, especially if derived from untrusted inputs.
 
-Không phải mọi environment variable đều là bí mật: `CI_BUILD_VERSION` thường chỉ là metadata. Nhưng **việc dùng namespace `env.*` không tự tạo ra cơ chế che giấu secret**.
+Not every environment variable is secret: `CI_BUILD_VERSION` is usually just metadata. However, **using the `env.*` namespace does not automatically mask or protect secrets**.
 
-### Tránh chuyển input không tin cậy thành lệnh shell
+### Avoid Turning Untrusted Inputs into Shell Commands
 
-Không nên:
+Avoid:
 
 ```xml
 <property environment="env"/>
@@ -670,17 +670,17 @@ Không nên:
 </exec>
 ```
 
-Nếu `CI_CUSTOM_COMMAND` được lấy từ dữ liệu có thể bị người khác điều khiển, nó có nguy cơ trở thành lệnh shell tùy ý. Thay vào đó, giữ tên lệnh cố định và dùng các `<arg>` riêng cho tham số đã được xác thực.
+If `CI_CUSTOM_COMMAND` comes from data someone else can influence, it poses an arbitrary shell execution risk. Instead, keep the executable name fixed and pass validated parameters as separate `<arg>` elements.
 
-## 12. `-D` của Ant và Java system property không phải một thứ
+## 12. Ant's `-D` and Java System Properties Are Not the Same
 
-Trong môi trường CI, cần phân biệt ba cơ chế:
+In CI environments, distinguish three mechanisms:
 
-- `ant -Dbuild.version=1.4.2` tạo **Ant property** để `build.xml` sử dụng.
-- Biến `ANT_OPTS` của Ant launcher chuyển tùy chọn cho **JVM chạy Ant**, chẳng hạn `-Xmx1g`.
-- Một số thành phần Ant hoặc thư viện yêu cầu **Java system property** thực sự. Khi đó phải cấp vào JVM, không chỉ dùng `-D` trên command line của Ant.
+- `ant -Dbuild.version=1.4.2` creates an **Ant property** for `build.xml` to use.
+- The Ant launcher's `ANT_OPTS` variable passes options to the **JVM running Ant**, such as `-Xmx1g`.
+- Certain Ant components or libraries require an actual **Java system property**. Those must be supplied to the JVM, not merely via Ant's `-D` CLI argument.
 
-Ví dụ với một build cũ phải nhận input qua `PropertyFileInputHandler`, có thể sử dụng:
+For example, in a legacy build that must receive answers via `PropertyFileInputHandler`, you can use:
 
 ```bash
 ANT_OPTS="-Dant.input.properties=/ci/input-answers.properties" \
@@ -689,28 +689,28 @@ ANT_OPTS="-Dant.input.properties=/ci/input-answers.properties" \
       legacy-target
 ```
 
-Ở đây `ant.input.properties` là **Java system property** chứa tên file câu trả lời. Handler tra cứu câu trả lời từ file dựa trên nội dung prompt; khi không tìm được input hợp lệ, nó báo lỗi. Chỉ dùng `ant -Dant.input.properties=...` không tương đương với đặt Java system property mà handler cần.
+Here `ant.input.properties` is a **Java system property** holding the path to the answers file. The handler looks up answers by prompt text; if a valid entry is missing, it fails. Simply running `ant -Dant.input.properties=...` is not equivalent to setting the Java system property the handler expects.
 
-Đây là **giải pháp tương thích riêng cho build kế thừa**, khác với cách được khuyến nghị cho CI mới: chuyển các câu hỏi thành property rõ ràng, validate đầu vào rồi dùng `-noinput`. Không ghép hai chiến lược một cách tùy tiện và giả định mọi InputHandler đều hoạt động giống nhau.
+This is a **legacy compatibility workaround**, distinct from the recommended approach for new CI pipelines: convert prompts into explicit properties, validate inputs, and run with `-noinput`. Do not mix both strategies haphazardly or assume every InputHandler behaves identically.
 
-## 13. Ví dụ pipeline GitHub Actions
+## 13. GitHub Actions Pipeline Example
 
-Một pipeline có thể chia thành bốn phần: checkout source, chuẩn bị toolchain, cấp property, chạy Ant không tương tác và lưu artifact nếu thành công.
+A pipeline can be divided into four stages: check out source, provision toolchain, supply properties, run Ant non-interactively, and store artifacts on success.
 
 ```mermaid
 flowchart TD
-    A["Checkout source"] --> B["Chuẩn bị JDK, Ant và dependency"]
-    B --> C["CI cấp version/profile và secret cần thiết"]
+    A["Checkout source"] --> B["Provision JDK, Ant, and dependencies"]
+    B --> C["CI supplies version/profile and required secrets"]
     C --> D["ant -noinput ..."]
-    D --> E{"Validate input hợp lệ?"}
-    E -->|Không| F["Fail với exit code khác 0"]
-    E -->|Có| G["Build / test / package"]
-    G --> H{"Các bước thành công?"}
-    H -->|Không| F
-    H -->|Có| I["Lưu artifact và publish nếu được phép"]
+    D --> E{"Inputs valid?"}
+    E -->|No| F["Fail with non-0 exit code"]
+    E -->|Yes| G["Build / test / package"]
+    G --> H{"Steps succeeded?"}
+    H -->|No| F
+    H -->|Yes| I["Save artifact and publish if permitted"]
 ```
 
-Ví dụ workflow cho dự án `ant-ci-demo`:
+Example workflow for `ant-ci-demo`:
 
 ```yaml
 name: Ant CI
@@ -750,45 +750,45 @@ jobs:
           if-no-files-found: error
 ```
 
-Điểm chính:
+Key takeaways:
 
-- `CI_BUILD_VERSION` và `BUILD_PROFILE` được khai báo ở step cần chúng. Ant thấy các biến khi tiến trình được khởi chạy.
-- `ant -noinput` ngăn các yêu cầu input do Ant xử lý.
-- Nếu `validate-ci` hoặc `package` trả lỗi, bước build thất bại và workflow sẽ không tiến đến bước upload thông thường.
-- `if-no-files-found: error` tránh trường hợp lưu artifact rỗng mà pipeline không cảnh báo.
-- Bước cài bằng package manager là ví dụ dễ hiểu. Để build tái lập nghiêm ngặt hơn, cần **pin phiên bản Ant** bằng image hoặc toolchain được quản lý thay vì nhận phiên bản hệ thống mới nhất.
-- Đây là quy trình **đóng gói**, chưa thực hiện deploy production. Quyền deploy và approval là một luồng riêng.
+- `CI_BUILD_VERSION` and `BUILD_PROFILE` are declared on the step that needs them. Ant sees them when launched.
+- `ant -noinput` prevents Ant-handled interactive prompts.
+- If `validate-ci` or `package` errors, the build step fails and the workflow will not proceed to the normal upload step.
+- `if-no-files-found: error` prevents silently storing an empty artifact without warning.
+- Installing via the OS package manager is an easy-to-follow example. For stricter build reproducibility, **pin the Ant version** using a managed image or toolchain rather than pulling the newest distro package.
+- This is a **packaging** workflow, not a production deployment. Deploy permissions and approvals belong to a separate flow.
 
-Với nền tảng CI khác, ý tưởng vẫn giữ nguyên: map các biến sẵn có của runner sang tên chung như `CI_BUILD_VERSION` và `BUILD_PROFILE`, rồi gọi Ant với cùng bộ tham số.
+On other CI platforms, the idea stays the same: map runner-provided variables to canonical names like `CI_BUILD_VERSION` and `BUILD_PROFILE`, then invoke Ant with the same arguments.
 
-### Giữ cùng một lệnh trên local và CI
+### Keeping the Same Command Locally and in CI
 
-Lập trình viên có thể mô phỏng hành vi của CI:
+Developers can simulate CI behavior locally:
 
 ```bash
 ant -noinput -Dbuild.version=1.0.5 -Dbuild.profile=ci \
     clean package
 ```
 
-Nếu lệnh này còn đòi hỏi người nhập, còn đọc file trong home cá nhân hoặc phụ thuộc vào bước IDE chưa được khai báo, cần xử lý trước khi đưa lên runner. Với dự án Java thật, cũng nên cố định phiên bản JDK, Ant, dependency, encoding và output directory để giảm khác biệt môi trường.
+If this command still asks for user input, reads files from a personal home directory, or depends on undeclared IDE steps, fix those issues before moving it to a runner. For real Java projects, also pin JDK, Ant, dependencies, encoding, and output directories to minimize environmental drift.
 
-## 14. Vấn đề thường gặp khi chuyển sang non-interactive
+## 14. Common Issues When Moving to Non-Interactive Mode
 
-| Triệu chứng | Nguyên nhân có thể xảy ra | Hướng xử lý |
-| --- | --- | --- |
-| Job dừng ở “Enter value” | `<input>` hoặc công cụ ngoài đang hỏi stdin | Loại prompt khỏi CI; cấp property và bật `-noinput` |
-| Ant báo lỗi về input handler | Target cần input khi ở non-interactive mode | Xác định task hỏi; validate và cấp input trước |
-| File tạo ra tên `${build.version}` | Property chưa định nghĩa | `<isset>`, `<condition>`, `<fail>` trước khi dùng |
-| Có biến CI nhưng `${env.CI_BUILD_VERSION}` không thay | Chưa gọi `<property environment="env"/>` hoặc sai tên biến | Nạp namespace và kiểm tra tên/case |
-| `-Dbuild.profile=ci` không có tác dụng mong đợi | Target đang đọc property khác, ví dụ `env.BUILD_PROFILE` trực tiếp | Thống nhất property đích và cách ánh xạ |
-| Biến environment có tồn tại nhưng rỗng | CI chưa cấp giá trị/secret | Kiểm tra chuỗi rỗng, không chỉ `<isset>` |
-| Property trong file không được dùng | Sai path, sai key hoặc file đọc ở thứ tự không đúng | Xác định nguồn, thứ tự nạp và validate |
-| Tool con lỗi nhưng CI vẫn success | `<exec>` không fail khi exit code khác 0 | Dùng `failonerror="true"`, truyền lỗi lên runner |
-| Git/SSH dừng chờ credential | Công cụ con vẫn tự hỏi | Cấp credential và bật batch/non-interactive mode của công cụ |
-| Secret xuất hiện trong log | Dùng `-Dsecret=...`, `<echo>` hoặc verbose/debug | Cấp secret đúng phạm vi, không in giá trị |
-| Build thành công nhưng artifact khác giữa các runner | Toolchain/dependency động hoặc đầu vào không rõ | Kiểm soát môi trường, nguồn dependency và version |
+| Symptom | Possible Cause | Fix |
+|---|---|---|
+| Job hangs at “Enter value” | `<input>` or an external tool is reading stdin | Remove prompts from CI; pass properties and enable `-noinput` |
+| Ant errors about input handler | Target requires input in non-interactive mode | Locate the prompting task; validate and pass inputs upfront |
+| Generated file is named `${build.version}` | Property is undefined | Use `<isset>`, `<condition>`, `<fail>` before referencing |
+| CI variable exists but `${env.CI_BUILD_VERSION}` is unexpanded | Missing `<property environment="env"/>` or wrong variable name | Load the namespace and verify exact spelling/casing |
+| `-Dbuild.profile=ci` has no expected effect | Target reads another property directly, e.g., `env.BUILD_PROFILE` | Standardize target properties and mapping logic |
+| Environment variable exists but is empty | CI did not populate the value/secret | Check for blank strings, not just `<isset>` |
+| Property in file is ignored | Wrong path, wrong key, or file loaded in wrong order | Check source, load order, and validation |
+| Child tool fails yet CI stays green | `<exec>` does not fail on non-zero exit code | Set `failonerror="true"` and propagate failures to the runner |
+| Git/SSH hangs waiting for credentials | Child tool is still prompting | Provide credentials and enable batch/non-interactive flags |
+| Secret appears in logs | Passed via `-Dsecret=...`, `<echo>`, or verbose/debug | Scope secrets properly and never print values |
+| Build succeeds but artifacts differ across runners | Dynamic toolchain/dependencies or unclear inputs | Control environment, dependency sources, and versions |
 
-### Phân biệt các tên dễ gây nhầm lẫn
+### Distinguishing Easily Confused Names
 
 ```text
 build.version
@@ -797,39 +797,39 @@ env.BUILD_VERSION
 env.CI_BUILD_VERSION
 ```
 
-Đó là **bốn Ant property khác nhau**. Nếu shell đặt `CI_BUILD_VERSION=1.4.2` và build nạp `<property environment="env"/>`, Ant thấy `env.CI_BUILD_VERSION`. Cần ánh xạ để target có thể tham chiếu `build.version`, hoặc trực tiếp cấp `-Dbuild.version=1.4.2`.
+These are **four distinct Ant properties**. If the shell exports `CI_BUILD_VERSION=1.4.2` and the build loads `<property environment="env"/>`, Ant sees `env.CI_BUILD_VERSION`. Map it so targets can reference `build.version`, or pass `-Dbuild.version=1.4.2` directly.
 
-### `-quiet` và `-silent` không thay `-noinput`
+### `-quiet` and `-silent` Do Not Replace `-noinput`
 
-`-quiet` / `-silent` chỉ thay đổi mức log, không phải cơ chế cấm tương tác. Ngược lại, `-noinput` không có nhiệm vụ ẩn log hoặc che secret. CI nên để log lỗi rõ ràng nhưng tránh in thông tin nhạy cảm.
+`-quiet` / `-silent` only alter logging verbosity; they do not disable interactive prompts. Conversely, `-noinput` does not hide logs or mask secrets. CI should keep error logs clear while avoiding printing sensitive values.
 
-### Không bỏ qua mã trả về
+### Never Ignore Exit Codes
 
-Build thành công thường kết thúc với mã trả về 0; lỗi build trả mã khác 0 để CI phát hiện. Không được bọc Ant bằng script nuốt lỗi, chẳng hạn lệnh sau trong Bash:
+Successful builds typically exit with `0`; build failures exit non-zero so CI detects them. Never wrap Ant in a script that swallows errors, such as in Bash:
 
 ```bash
-# Không nên: ép cả bước thành công kể cả khi Ant thất bại.
+# Avoid: forces the step to succeed even when Ant fails.
 ant -noinput package || true
 ```
 
-Với tool con, dùng `failonerror="true"` khi cần và để runner nhận nguyên trạng lỗi của Ant. Đối với luồng phát hành, phải kiểm tra build/test/package thành công trước khi thực thi bước tạo thay đổi bên ngoài.
+For child tools, use `failonerror="true"` where appropriate and let the runner receive Ant's unmodified error status. For release flows, verify that build/test/package succeeded before performing external changes.
 
-## 15. Quy tắc thiết kế có thể áp dụng cho mọi pipeline Ant
+## 15. Design Rules Applicable to Every Ant Pipeline
 
-1. **Khai báo mọi đầu vào bắt buộc.** Version, profile, đường dẫn artifact, endpoint và cấu hình hệ thống phải có nguồn rõ ràng.
-2. **Có thứ tự ưu tiên duy nhất.** Ví dụ `-D` → `-propertyfile` → environment → property file trong repository → default. Tránh đặt default trước rồi mong giá trị phía sau sẽ thay thế.
-3. **Validate sớm, đầy đủ.** Phân biệt “property chưa đặt”, “đã đặt nhưng rỗng” và “đã đặt nhưng không hợp lệ”.
-4. **CI không gọi target có prompt.** Chạy `ant -noinput`, tách target dành cho tương tác thủ công nếu thật sự cần.
-5. **Công cụ con cũng dùng batch mode.** Với Git, SSH, script và package manager, cần cấu hình non-interactive và timeout riêng.
-6. **Không lộ secret.** Cấp secret qua cơ chế CI, chỉ trong phạm vi cần thiết, không đưa vào command line/log/artifact.
-7. **Truyền lỗi tới CI.** Khi Ant hoặc công cụ ngoài lỗi, job phải dừng với trạng thái thất bại; không bị nuốt bởi wrapper script.
-8. **Kiểm soát cả toolchain.** Không có prompt mới chỉ giải quyết tính tự động. Muốn build ổn định giữa local và CI còn phải xác định JDK, Ant, dependency và môi trường.
+1. **Declare every mandatory input.** Version, profile, artifact path, endpoints, and system settings must have explicit sources.
+2. **Use a single precedence order.** For example: `-D` → `-propertyfile` → environment → repository property file → default. Never set defaults first expecting later sources to overwrite them.
+3. **Validate early and thoroughly.** Distinguish “property unset”, “set but empty”, and “set but invalid”.
+4. **CI never calls prompting targets.** Run `ant -noinput`, separating interactive targets if manual local use truly needs them.
+5. **Child tools must also run in batch mode.** For Git, SSH, scripts, and package managers, configure non-interactive flags and explicit timeouts.
+6. **Never leak secrets.** Supply secrets through CI vaults scoped strictly where needed, never via command lines, logs, or artifacts.
+7. **Propagate errors to CI.** When Ant or an external tool fails, the job must stop in a failed state—never swallowed by a wrapper script.
+8. **Control the toolchain as well.** Avoiding prompts only solves automation. Stable parity between local and CI also requires pinning JDK, Ant, dependencies, and environment settings.
 
-Một câu hỏi thực hành quan trọng là: **nếu pipeline được kích hoạt trên runner mới lúc nửa đêm, mọi giá trị mà Ant và công cụ con cần đã được cung cấp và xác thực trước khi dùng chưa?** Khi câu trả lời là có, `ant -noinput ...` giúp build thực thi dựa trên cấu hình đã khai báo, thất bại rõ ràng khi thiếu input và không phụ thuộc vào sự có mặt của người vận hành.
+A practical litmus test is: **if the pipeline triggers on a brand-new runner at midnight, are every value Ant and its child tools need already supplied and validated before use?** When the answer is yes, `ant -noinput ...` ensures the build executes from declared configuration, fails clearly when inputs are missing, and never depends on an operator sitting at the keyboard.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Ant Manual — Running Apache Ant](https://ant.apache.org/manual/running.html): tùy chọn `-noinput`, `-D`, `-propertyfile` và mã trả về.
-- [Apache Ant Manual — Property Task](https://ant.apache.org/manual/Tasks/property.html): property từ file, environment, thứ tự nạp và tính bất biến.
-- [Apache Ant Manual — Input Task](https://ant.apache.org/manual/Tasks/input.html): prompt, `addproperty` và điều kiện bỏ qua prompt khi property đã có.
-- [Apache Ant Manual — InputHandler](https://ant.apache.org/manual/inputhandler.html): cách Ant xử lý input và `PropertyFileInputHandler` cho build kế thừa.
+- [Apache Ant Manual — Running Apache Ant](https://ant.apache.org/manual/running.html): `-noinput`, `-D`, `-propertyfile` options and return codes.
+- [Apache Ant Manual — Property Task](https://ant.apache.org/manual/Tasks/property.html): properties from files, environment, loading order, and immutability.
+- [Apache Ant Manual — Input Task](https://ant.apache.org/manual/Tasks/input.html): prompts, `addproperty`, and skipping prompts when a property is already set.
+- [Apache Ant Manual — InputHandler](https://ant.apache.org/manual/inputhandler.html): how Ant handles input and `PropertyFileInputHandler` for legacy builds.

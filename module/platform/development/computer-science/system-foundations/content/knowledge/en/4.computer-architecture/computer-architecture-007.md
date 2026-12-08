@@ -1,150 +1,150 @@
-# Kiến trúc 32 bit, 64 bit: độ rộng dữ liệu và không gian địa chỉ
+# 32-Bit and 64-Bit Architectures: Data Widths and Address Spaces
 
-## 1. Ý nghĩa của kiến trúc 32 bit và 64 bit
+## 1. Meaning of 32-Bit and 64-Bit Architectures
 
-Các thuật ngữ **32 bit** và **64 bit** thường dùng để mô tả kiến trúc bộ xử lý, môi trường thực thi hoặc mô hình dữ liệu của một chương trình. Chúng liên quan tới độ rộng thanh ghi, phép toán số nguyên, con trỏ và khả năng biểu diễn địa chỉ. Tuy nhiên, không nên hiểu rằng mọi thành phần của máy tính đều rộng đúng 32 hoặc 64 bit.
+The terms **32-bit** and **64-bit** are commonly used to describe processor architectures, execution environments, or a program's data model. They relate to register widths, integer operations, pointers, and address representation capability. However, one should not assume that every component of a computer is strictly 32 or 64 bits wide.
 
-Khi nói một hệ thống là 64 bit, cần xác định đang nói tới lớp nào:
+When calling a system 64-bit, identify which layer is meant:
 
-- **ISA (Instruction Set Architecture):** tập lệnh và trạng thái kiến trúc mà CPU cung cấp, gồm các thanh ghi, kiểu toán hạng và chế độ thực thi.
-- **CPU implementation:** cách vi xử lý thực hiện lệnh, tổ chức ALU, pipeline, cache và các đơn vị xử lý.
-- **Hệ điều hành:** kernel, driver, memory manager và ABI mà hệ điều hành hỗ trợ.
-- **Application binary interface (ABI):** quy ước nhị phân giữa chương trình, compiler, thư viện và hệ điều hành, gồm kích thước kiểu dữ liệu, cách truyền tham số, alignment và layout cấu trúc.
-- **Process/application:** chương trình được biên dịch và chạy theo ABI 32 bit hoặc 64 bit.
+- **ISA (Instruction Set Architecture):** the instruction set and architectural state provided by the CPU, including registers, operand types, and execution modes.
+- **CPU implementation:** how the microprocessor carries out instructions, organizes the ALU, pipeline, caches, and processing units.
+- **Operating system:** the kernel, drivers, memory manager, and ABIs supported by the OS.
+- **Application Binary Interface (ABI):** the binary contract among programs, compilers, libraries, and the OS, including data-type sizes, argument passing, alignment, and struct layout.
+- **Process/application:** a program compiled and executed under a 32-bit or 64-bit ABI.
 
-Một CPU 64 bit có thể chạy ứng dụng 32 bit nếu kiến trúc, hệ điều hành và thư viện tương thích hỗ trợ. Ngược lại, một hệ điều hành 32 bit thường không thể chạy trực tiếp binary 64 bit vì kernel và môi trường thực thi không cung cấp ABI cần thiết.
+A 64-bit CPU can run 32-bit applications if the architecture, OS, and compatibility libraries support it. Conversely, a 32-bit OS generally cannot run 64-bit binaries directly because the kernel and execution environment do not provide the required ABI.
 
-Để hiểu đúng khác biệt, cần tách riêng độ rộng dữ liệu, độ rộng địa chỉ ảo, địa chỉ vật lý và mô hình dữ liệu của ABI.
+To understand the differences accurately, separate data width, virtual address width, physical address width, and the ABI data model.
 
-## 2. Bit, byte, word và độ rộng thanh ghi
+## 2. Bits, Bytes, Words, and Register Width
 
-### 2.1. Bit và byte
+### 2.1. Bits and Bytes
 
-Bit là đơn vị thông tin cơ bản, có giá trị 0 hoặc 1. Một byte trong các nền tảng máy tính hiện đại thường gồm 8 bit. C chuẩn C biểu diễn số bit trong một byte bằng hằng `CHAR_BIT`; trên các nền tảng phổ biến, giá trị này là 8.
+A bit is the basic unit of information, having value 0 or 1. A byte on modern computing platforms typically consists of 8 bits. Standard C represents the number of bits in a byte with the constant `CHAR_BIT`; on common platforms, this value is 8.
 
-Một số nguyên 32 bit có thể biểu diễn \(2^{32}\) mẫu bit; số nguyên 64 bit có thể biểu diễn \(2^{64}\) mẫu bit. Với kiểu unsigned, các giá trị tương ứng bắt đầu từ 0. Với kiểu signed, miền giá trị phụ thuộc cách biểu diễn và chuẩn ngôn ngữ; các CPU hiện đại thường dùng two's complement.
+A 32-bit integer can represent \(2^{32}\) bit patterns; a 64-bit integer can represent \(2^{64}\) bit patterns. For unsigned types, corresponding values start at 0. For signed types, value ranges depend on representation and language standard; modern CPUs commonly use two's complement.
 
-### 2.2. Word size
+### 2.2. Word Size
 
-**Word size** là độ rộng dữ liệu mà kiến trúc hoặc tài liệu CPU xem là đơn vị tự nhiên trong một số thao tác. Tuy nhiên, từ “word” không có một định nghĩa duy nhất cho mọi ISA. Có tài liệu dùng word để chỉ độ rộng thanh ghi tổng quát, có tài liệu dùng để chỉ đơn vị dữ liệu của một kiến trúc cụ thể.
+**Word size** is the data width that an architecture or CPU documentation treats as a natural unit for certain operations. However, the term "word" has no single universal definition across all ISAs. Some manuals use word for general-purpose register width, while others use it for a specific architectural data unit.
 
-Vì vậy, khi đọc thông số phần cứng, nên kiểm tra cụ thể:
+Therefore, when reading hardware specifications, check specifically for:
 
-- Độ rộng general-purpose register (GPR).
-- Độ rộng toán hạng số nguyên mà ISA hỗ trợ.
-- Độ rộng thanh ghi địa chỉ hoặc con trỏ theo ABI.
-- Độ rộng bus dữ liệu và bus địa chỉ, nếu đang nói về thiết kế phần cứng.
+- General-purpose register (GPR) width.
+- Integer operand widths supported by the ISA.
+- Address register or pointer width per the ABI.
+- Data bus and address bus widths, when discussing hardware design.
 
-Các độ rộng này có liên quan nhưng không nhất thiết bằng nhau.
+These widths are related but not necessarily equal.
 
-### 2.3. Thanh ghi 32 bit và 64 bit
+### 2.3. 32-Bit and 64-Bit Registers
 
-Thanh ghi là vùng lưu trữ rất nhỏ và nhanh bên trong CPU. Thanh ghi tổng quát giữ toán hạng, địa chỉ, kết quả trung gian hoặc giá trị mà lệnh cần xử lý.
+Registers are very small, fast storage inside the CPU. General-purpose registers hold operands, addresses, intermediate results, or values needed by instructions.
 
-Một thanh ghi 32 bit chứa 32 bit dữ liệu. Một thanh ghi 64 bit chứa 64 bit dữ liệu. Với phép toán unsigned, số bit quyết định miền giá trị có thể biểu diễn trong thanh ghi:
+A 32-bit register holds 32 bits of data. A 64-bit register holds 64 bits of data. For unsigned operations, the bit count determines the range representable in the register:
 
 \[
 0 \leq x \leq 2^n - 1
 \]
 
-Trong đó \(n\) là số bit. Với \(n=32\), giá trị lớn nhất là 4.294.967.295; với \(n=64\), giá trị lớn nhất là 18.446.744.073.709.551.615.
+Where \(n\) is the number of bits. For \(n=32\), the maximum value is 4,294,967,295; for \(n=64\), the maximum value is 18,446,744,073,709,551,615.
 
-CPU 64 bit vẫn có thể thực hiện phép toán 8, 16 hoặc 32 bit. Ví dụ, x86-64 hỗ trợ nhiều dạng lệnh 8/16/32/64 bit. Do đó, “CPU 64 bit” không có nghĩa mọi phép toán đều phải xử lý 64 bit.
+A 64-bit CPU can still perform 8-, 16-, or 32-bit operations. For example, x86-64 supports multiple 8/16/32/64-bit instruction forms. Thus, "64-bit CPU" does not mean every operation must process 64 bits.
 
-### 2.4. ALU và dữ liệu
+### 2.4. ALU and Data
 
-ALU (Arithmetic Logic Unit) thực hiện các phép toán số học và logic. Kiến trúc 64 bit thường cung cấp các phép toán số nguyên 64 bit trực tiếp trong ISA. Tuy nhiên, độ rộng ALU vật lý, số cổng thực thi và cách chia nhỏ phép toán là chi tiết của từng vi kiến trúc.
+The ALU (Arithmetic Logic Unit) executes arithmetic and logic operations. A 64-bit architecture typically provides direct 64-bit integer operations in the ISA. However, physical ALU width, execution port counts, and how operations are split are microarchitectural implementation details.
 
-Một CPU có thể thực hiện nhiều phép toán song song trên các đơn vị khác nhau. Vector/SIMD register còn có thể rộng 128, 256, 512 bit hoặc hơn, dù CPU được gọi là 64 bit. Đây là một lý do khác khiến không nên đồng nhất word size với mọi độ rộng dữ liệu trong chip.
+A CPU can execute multiple operations in parallel across different units. Vector/SIMD registers can also be 128, 256, 512 bits wide or more, even though the CPU is called 64-bit. This is another reason not to equate word size with every data width in the chip.
 
-## 3. Không gian địa chỉ: 32 bit và 64 bit
+## 3. Address Space: 32-Bit and 64-Bit
 
-### 3.1. Địa chỉ byte
+### 3.1. Byte Addressing
 
-Trong mô hình bộ nhớ byte-addressable, mỗi địa chỉ trỏ tới một byte. Nếu có \(n\) bit địa chỉ và mọi mẫu bit đều được dùng làm địa chỉ byte, không gian địa chỉ lý thuyết là:
-
-\[
-2^n \text{ byte}
-\]
-
-Với 32 bit:
+In a byte-addressable memory model, each address points to one byte. With \(n\) address bits and every bit pattern usable as a byte address, the theoretical address space is:
 
 \[
-2^{32} = 4.294.967.296 \text{ byte} = 4 \text{ GiB}
+2^n \text{ bytes}
 \]
 
-Với 64 bit:
+For 32 bits:
 
 \[
-2^{64} \text{ byte} = 16 \text{ EiB}
+2^{32} = 4,294,967,296 \text{ bytes} = 4 \text{ GiB}
 \]
 
-Đây là giới hạn toán học của không gian địa chỉ byte với đúng số bit đó. Nó không nói rằng máy có từng ấy RAM, hoặc CPU và hệ điều hành thực sự triển khai toàn bộ các bit địa chỉ.
+For 64 bits:
 
-### 3.2. Không gian địa chỉ ảo của tiến trình
+\[
+2^{64} \text{ bytes} = 16 \text{ EiB}
+\]
 
-Mỗi process thường có **không gian địa chỉ ảo (virtual address space)** riêng. Chương trình dùng địa chỉ ảo; MMU và page table giúp ánh xạ địa chỉ đó tới trang vật lý hoặc vùng nhớ được quản lý theo cơ chế khác.
+This is the mathematical limit of a byte-addressable space with that exact bit count. It does not mean the machine has that much RAM, or that the CPU and OS actually implement all those address bits.
 
-Không gian địa chỉ ảo 32 bit có tối đa \(2^{32}\) địa chỉ byte trong mô hình đơn giản, tương đương 4 GiB. Trên hệ điều hành thực tế, một phần không gian có thể dành cho kernel, vùng bảo vệ, thư viện hoặc mapping, nên ứng dụng không nhất thiết dùng được toàn bộ 4 GiB.
+### 3.2. Process Virtual Address Space
 
-Với process 64 bit, không gian địa chỉ ảo có thể lớn hơn nhiều. Tuy nhiên, không phải hệ thống 64 bit nào cũng triển khai đủ 64 bit địa chỉ ảo.
+Each process typically has its own **virtual address space**. Programs use virtual addresses; the MMU and page tables map those addresses to physical frames or memory regions managed by other mechanisms.
 
-### 3.3. 64 bit không có nghĩa CPU dùng đủ 64 bit địa chỉ ảo
+A 32-bit virtual address space has at most \(2^{32}\) byte addresses in the simple model, equivalent to 4 GiB. On real operating systems, part of that space may be reserved for the kernel, guard regions, libraries, or mappings, so an application does not necessarily get to use the full 4 GiB.
 
-Một kiến trúc có thể dùng con trỏ 64 bit trong ABI nhưng chỉ một phần số bit được phép dùng làm địa chỉ ảo hợp lệ. Các bit còn lại có thể phải tuân theo quy tắc canonical address hoặc được dành cho mở rộng trong tương lai.
+For a 64-bit process, the virtual address space can be far larger. However, not every 64-bit system implements all 64 bits of virtual address.
 
-Ví dụ, các thế hệ x86-64 phổ biến triển khai địa chỉ ảo 48 bit; một số nền tảng hỗ trợ chế độ 57 bit. AArch64 có nhiều cấu hình kích thước địa chỉ ảo tùy CPU, page granule và hệ điều hành. Những con số cụ thể phụ thuộc nền tảng và cấu hình khởi động.
+### 3.3. 64-Bit Does Not Mean the CPU Uses All 64 Virtual Address Bits
 
-Điều cần nhớ: **độ rộng con trỏ của ABI, số bit địa chỉ ảo được CPU triển khai và số bit địa chỉ vật lý là ba đại lượng khác nhau**.
+An architecture can use 64-bit pointers in its ABI while allowing only a subset of bits as valid virtual addresses. Remaining bits may have to follow canonical address rules or be reserved for future expansion.
 
-### 3.4. Địa chỉ vật lý và dung lượng RAM
+For example, common x86-64 generations implement 48-bit virtual addresses; some platforms support a 57-bit mode. AArch64 has multiple virtual address size configurations depending on CPU, page granule, and OS. Exact numbers depend on the platform and boot configuration.
 
-Địa chỉ vật lý dùng để xác định vị trí trong không gian bộ nhớ vật lý mà phần cứng quản lý. Số bit địa chỉ vật lý do CPU, memory controller, chipset và nền tảng quyết định.
+Key takeaway: **ABI pointer width, CPU-implemented virtual address bits, and physical address bits are three distinct quantities**.
 
-Dung lượng RAM có thể nhỏ hơn rất nhiều giới hạn địa chỉ vật lý. Một CPU hỗ trợ địa chỉ vật lý rộng không có nghĩa bo mạch chủ, firmware, memory controller hoặc hệ điều hành hỗ trợ lắp lượng RAM tối đa tương ứng.
+### 3.4. Physical Addresses and RAM Capacity
 
-Cũng cần phân biệt:
+Physical addresses identify locations within the physical memory space managed by hardware. Physical address bit width is determined by the CPU, memory controller, chipset, and platform.
 
-- **Virtual address space:** phạm vi địa chỉ mà process nhìn thấy.
-- **Physical address space:** phạm vi địa chỉ mà phần cứng dùng để định vị tài nguyên vật lý.
-- **Installed RAM:** lượng RAM thực sự được lắp.
-- **Usable RAM:** phần RAM hệ điều hành có thể sử dụng sau khi dành vùng cho firmware, thiết bị và các mục đích khác.
+Installed RAM can be far smaller than the physical address limit. A CPU supporting wide physical addresses does not mean the motherboard, firmware, memory controller, or OS supports installing the corresponding maximum RAM.
 
-## 4. Phân biệt pointer width, virtual address width và physical address width
+Also distinguish:
 
-Ba đại lượng thường bị nhầm lẫn:
+- **Virtual address space:** address range seen by a process.
+- **Physical address space:** address range hardware uses to locate physical resources.
+- **Installed RAM:** amount of RAM physically installed.
+- **Usable RAM:** portion of RAM the OS can use after reserving regions for firmware, devices, and other purposes.
 
-| Đại lượng | Ý nghĩa | Ví dụ thường gặp |
+## 4. Distinguishing Pointer Width, Virtual Address Width, and Physical Address Width
+
+Three quantities frequently confused:
+
+| Quantity | Meaning | Common examples |
 |---|---|---|
-| Pointer width | Số bit của con trỏ trong ABI của chương trình | 32 bit hoặc 64 bit |
-| Virtual address width | Số bit địa chỉ ảo hợp lệ mà CPU/OS triển khai | Có thể là 48 hoặc 57 bit trên một số x86-64 |
-| Physical address width | Số bit địa chỉ vật lý mà nền tảng hỗ trợ | Thay đổi theo CPU và thế hệ phần cứng |
+| Pointer width | Number of bits in a pointer in the program's ABI | 32-bit or 64-bit |
+| Virtual address width | Number of valid virtual address bits implemented by CPU/OS | Can be 48 or 57 bits on some x86-64 systems |
+| Physical address width | Number of physical address bits supported by the platform | Varies by CPU and hardware generation |
 
-Một chương trình 64 bit thường có pointer 64 bit, nhưng không thể mặc định mọi bit trong con trỏ đều là bit địa chỉ vật lý. Con trỏ cũng có thể chứa hoặc tuân theo quy tắc kiến trúc, ABI, tagging hay capability trên một số nền tảng.
+A 64-bit program typically has 64-bit pointers, yet one cannot assume every bit in a pointer is a physical address bit. Pointers may also contain or obey architectural rules, ABI conventions, tagging, or capabilities on certain platforms.
 
-Một ví dụ khác là PAE trên một số hệ thống x86 32 bit. PAE mở rộng khả năng địa chỉ hóa bộ nhớ vật lý của hệ thống, cho phép kernel quản lý RAM vượt 4 GiB trên nền tảng hỗ trợ. Tuy vậy, một process 32 bit thông thường vẫn có không gian địa chỉ ảo bị giới hạn bởi con trỏ 32 bit và cách hệ điều hành chia vùng địa chỉ.
+Another example is PAE on some 32-bit x86 systems. PAE expands the system's physical memory addressing capability, allowing the kernel to manage RAM beyond 4 GiB on supported platforms. Still, a regular 32-bit process remains constrained by 32-bit pointers and how the OS partitions address space.
 
-Vì vậy, có thể một máy cài nhiều hơn 4 GiB RAM nhưng một ứng dụng 32 bit riêng lẻ vẫn không thể ánh xạ một vùng liên tục lớn hơn giới hạn không gian địa chỉ của nó.
+Thus, a machine can have more than 4 GiB of RAM installed while an individual 32-bit application still cannot map a contiguous region exceeding its address-space limit.
 
-## 5. Paging và vai trò của MMU
+## 5. Paging and the Role of the MMU
 
-### 5.1. Trang bộ nhớ
+### 5.1. Memory Pages
 
-Hệ điều hành thường chia bộ nhớ ảo thành các **page** có kích thước cố định. Bộ nhớ vật lý được chia thành các **frame** tương ứng. Page table ánh xạ page ảo của process tới frame vật lý hoặc mô tả trạng thái chưa hiện diện, quyền truy cập và các thuộc tính khác.
+Operating systems typically divide virtual memory into fixed-size **pages**. Physical memory is divided into corresponding **frames**. Page tables map a process's virtual pages to physical frames or describe non-resident status, access permissions, and other attributes.
 
-Ví dụ, nếu page size là 4 KiB thì offset trong một page cần 12 bit vì:
+For example, if the page size is 4 KiB, the offset within a page needs 12 bits because:
 
 \[
-4 \text{ KiB} = 4096 = 2^{12} \text{ byte}
+4 \text{ KiB} = 4096 = 2^{12} \text{ bytes}
 \]
 
-Địa chỉ ảo được chia thành phần chỉ số trang và phần offset. Số cấp page table và số bit index phụ thuộc kiến trúc, page size và cấu hình địa chỉ.
+A virtual address is split into page index bits and offset bits. The number of page-table levels and index bits depends on the architecture, page size, and address configuration.
 
-### 5.2. Page table nhiều cấp
+### 5.2. Multi-Level Page Tables
 
-Không gian địa chỉ lớn khiến page table phẳng có thể rất tốn bộ nhớ. Nhiều kiến trúc dùng page table nhiều cấp để chỉ cấp phát cấu trúc cho những vùng địa chỉ đang được dùng.
+A large address space makes a flat page table very memory-intensive. Many architectures use multi-level page tables so structures are allocated only for actively used address regions.
 
-Ví dụ khái quát:
+High-level example:
 
     Virtual address
           |
@@ -160,74 +160,74 @@ Ví dụ khái quát:
           v
     Physical frame + page offset
 
-Đây là sơ đồ khái niệm; số cấp và tên các cấp không giống nhau giữa x86, ARM và các kiến trúc khác.
+This is a conceptual diagram; level counts and level names differ across x86, ARM, and other architectures.
 
 ### 5.3. TLB
 
-Translation Lookaside Buffer (TLB) lưu cache các phép dịch địa chỉ ảo sang địa chỉ vật lý gần đây. Nếu TLB hit, CPU có thể dùng kết quả dịch nhanh mà không phải đi qua toàn bộ page table. Nếu TLB miss, phần cứng hoặc hệ điều hành phải thực hiện quy trình page-table walk/translation tương ứng.
+The Translation Lookaside Buffer (TLB) caches recent virtual-to-physical address translations. On a TLB hit, the CPU uses the cached translation quickly without walking the full page table. On a TLB miss, hardware or the OS must perform the corresponding page-table walk/translation procedure.
 
-Không gian địa chỉ lớn và số lượng mapping lớn có thể làm tăng áp lực lên TLB/page table, nhưng hiệu năng thực tế phụ thuộc locality, page size, số process và thiết kế CPU. Khi TLB miss, MMU thường thực hiện page-table walk; nếu mapping không hiện diện hoặc quyền truy cập không phù hợp, CPU phát sinh page fault để hệ điều hành xử lý. Không thể kết luận mọi chương trình 64 bit sẽ chậm hơn chỉ vì pointer rộng hơn.
+A larger address space and more mappings can increase pressure on the TLB/page tables, though actual performance depends on locality, page size, process count, and CPU design. On a TLB miss, the MMU typically performs a page-table walk; if the mapping is absent or permissions fail, the CPU raises a page fault for the OS to handle. One cannot conclude every 64-bit program will be slower simply because pointers are wider.
 
-## 6. Mô hình dữ liệu của ABI: ILP32, LP64 và LLP64
+## 6. ABI Data Models: ILP32, LP64, and LLP64
 
-### 6.1. Vì sao cần data model?
+### 6.1. Why Are Data Models Needed?
 
-ISA xác định những gì CPU có thể thực thi; ABI xác định cách compiler biểu diễn kiểu dữ liệu và giao tiếp nhị phân. Hai hệ thống cùng là 64 bit có thể có kích thước kiểu `long` khác nhau.
+The ISA defines what the CPU can execute; the ABI defines how the compiler represents data types and binary interfaces. Two 64-bit systems can have different sizes for `long`.
 
-Ba mô hình thường gặp:
+Three common models:
 
 | Data model | `int` | `long` | `long long` | Pointer |
 |---|---:|---:|---:|---:|
-| ILP32 | 32 bit | 32 bit | Ít nhất 64 bit | 32 bit |
-| LP64 | 32 bit | 64 bit | Ít nhất 64 bit | 64 bit |
-| LLP64 | 32 bit | 32 bit | Ít nhất 64 bit | 64 bit |
+| ILP32 | 32-bit | 32-bit | At least 64-bit | 32-bit |
+| LP64 | 32-bit | 64-bit | At least 64-bit | 64-bit |
+| LLP64 | 32-bit | 32-bit | At least 64-bit | 64-bit |
 
-Tên gọi biểu thị các kiểu có kích thước tương ứng với mô hình: I là int, L là long, P là pointer. Bảng thể hiện các ABI phổ biến, không thay thế tài liệu ABI cụ thể.
+The naming indicates which types match the model's width: I is `int`, L is `long`, P is pointer. The table summarizes common ABIs and does not replace platform-specific ABI documentation.
 
 ### 6.2. LP64
 
-LP64 thường gặp trên Unix-like 64 bit như Linux và macOS:
+LP64 is common on 64-bit Unix-like systems such as Linux and macOS:
 
-- `int` thường 32 bit.
-- `long` 64 bit.
-- Con trỏ 64 bit.
-- `long long` ít nhất 64 bit và thường 64 bit.
+- `int` is typically 32-bit.
+- `long` is 64-bit.
+- Pointers are 64-bit.
+- `long long` is at least 64-bit and typically 64-bit.
 
-Điều này có nghĩa chương trình dùng `long` để lưu một giá trị 32 bit cố định có thể thay đổi layout khi chuyển từ ILP32 sang LP64.
+This means a program using `long` to store a fixed 32-bit value can change layout when moving from ILP32 to LP64.
 
 ### 6.3. LLP64
 
-LLP64 thường gặp trên Windows 64 bit:
+LLP64 is common on 64-bit Windows:
 
-- `int` 32 bit.
-- `long` vẫn 32 bit.
-- `long long` 64 bit.
-- Con trỏ 64 bit.
+- `int` is 32-bit.
+- `long` remains 32-bit.
+- `long long` is 64-bit.
+- Pointers are 64-bit.
 
-Vì vậy, không được giả định `sizeof(long) == sizeof(void *)` chỉ vì chương trình đang chạy trên hệ điều hành 64 bit. Đây là nguồn lỗi portability khi chuyển mã giữa Windows và Unix-like.
+Therefore, never assume `sizeof(long) == sizeof(void *)` just because a program runs on a 64-bit OS. This is a classic portability bug when porting code between Windows and Unix-like systems.
 
-### 6.4. size_t, ptrdiff_t và kiểu cố định độ rộng
+### 6.4. size_t, ptrdiff_t, and Fixed-Width Types
 
-`size_t` là kiểu unsigned dùng để biểu diễn kích thước đối tượng và kết quả `sizeof`. `ptrdiff_t` là kiểu signed dùng cho hiệu giữa một số con trỏ trong cùng đối tượng mảng theo quy tắc ngôn ngữ. Trên các ABI 64 bit phổ biến, hai kiểu này thường rộng 64 bit; trên ILP32 thường 32 bit.
+`size_t` is the unsigned type used for object sizes and `sizeof` results. `ptrdiff_t` is the signed type for the difference between pointers into the same array object per language rules. On common 64-bit ABIs, both types are typically 64-bit; on ILP32, typically 32-bit.
 
-Khi cần kiểu có độ rộng xác định cho file format, giao thức mạng hoặc dữ liệu nhị phân, dùng các kiểu như `uint32_t`, `int32_t`, `uint64_t` từ `<stdint.h>` khi implementation cung cấp chúng. Không dùng `long` chỉ vì nghĩ rằng nó luôn 64 bit.
+When fixed widths are needed for file formats, network protocols, or binary data, use types such as `uint32_t`, `int32_t`, and `uint64_t` from `<stdint.h>` when provided by the implementation. Never use `long` assuming it is always 64 bits.
 
-## 7. Độ rộng con trỏ ảnh hưởng tới chương trình thế nào?
+## 7. How Does Pointer Width Affect Programs?
 
-### 7.1. Kích thước con trỏ
+### 7.1. Pointer Size
 
-Trên ABI 32 bit phổ biến, một con trỏ thường chiếm 4 byte. Trên ABI 64 bit phổ biến, con trỏ thường chiếm 8 byte. Do đó:
+On common 32-bit ABIs, a pointer occupies 4 bytes. On common 64-bit ABIs, a pointer occupies 8 bytes. Consequently:
 
-- Mảng một triệu con trỏ có thể tăng khoảng 3,8 MiB khi mỗi con trỏ tăng từ 4 lên 8 byte (tăng 4.000.000 byte).
-- Cấu trúc chứa nhiều pointer có thể lớn hơn.
-- Pointer-heavy data structure có thể dùng nhiều RAM và cache hơn.
-- Một số layout struct thay đổi do alignment và padding.
+- An array of one million pointers grows by about 3.8 MiB when each pointer grows from 4 to 8 bytes (an increase of 4,000,000 bytes).
+- Structs containing many pointers can grow larger.
+- Pointer-heavy data structures can consume more RAM and cache.
+- Some struct layouts change due to alignment and padding.
 
-Ví dụ, linked list, cây, hash table hoặc object graph có rất nhiều pointer có thể chịu tác động rõ hơn một mảng số nguyên thuần.
+For instance, linked lists, trees, hash tables, or object graphs with many pointers are affected more noticeably than a plain integer array.
 
-### 7.2. Alignment và padding
+### 7.2. Alignment and Padding
 
-Compiler có thể chèn padding giữa các trường hoặc ở cuối struct để đáp ứng alignment. Khi pointer tăng kích thước, vị trí và kích thước cấu trúc có thể thay đổi.
+Compilers may insert padding between fields or at the end of a struct to satisfy alignment. When pointers grow in size, field offsets and total struct size can change.
 
 ~~~c
 #include <stdint.h>
@@ -239,101 +239,101 @@ struct record {
 };
 ~~~
 
-Kích thước `struct record` không chỉ là tổng kích thước các trường. Nó còn phụ thuộc alignment của pointer, alignment của kiểu số và quy tắc ABI. Không nên serialize trực tiếp bytes của một struct có pointer hoặc padding sang file/network rồi mong mọi kiến trúc đọc giống nhau.
+The size of `struct record` is not simply the sum of its field sizes. It also depends on pointer alignment, numeric-type alignment, and ABI rules. Never serialize raw bytes of a struct containing pointers or padding directly to a file or network expecting all architectures to read it identically.
 
-### 7.3. Bộ nhớ cache
+### 7.3. CPU Caches
 
-Cache line có kích thước phụ thuộc CPU. Khi con trỏ và cấu trúc lớn hơn, số đối tượng có thể chứa trong một cache line giảm. Điều này có thể làm tăng cache miss trong workload pointer-heavy.
+Cache line size depends on the CPU. When pointers and structs grow larger, fewer objects fit in a single cache line. This can increase cache misses in pointer-heavy workloads.
 
-Tuy nhiên, 64 bit cũng có thể đem lại lợi ích: nhiều thanh ghi hơn trên một số ISA, ít thao tác ghép số nguyên lớn, không gian địa chỉ rộng hơn và khả năng dùng bộ nhớ lớn trực tiếp. Cần đo workload thay vì kết luận từ kích thước pointer riêng lẻ.
+However, 64-bit also brings benefits: more registers on some ISAs, fewer multi-instruction operations for large integers, wider address spaces, and direct access to large memory. Measure your workload rather than drawing conclusions from pointer size alone.
 
-## 8. Tác động tới hiệu năng
+## 8. Performance Impact
 
-### 8.1. 64 bit không tự động nhanh gấp đôi
+### 8.1. 64-Bit Is Not Automatically Twice as Fast
 
-Chuyển từ 32 bit sang 64 bit không làm mọi chương trình nhanh gấp đôi. Tốc độ phụ thuộc:
+Moving from 32-bit to 64-bit does not double the speed of every program. Speed depends on:
 
-- Tỷ lệ phép toán 64 bit trong workload.
-- Số lượng và loại thanh ghi của ISA.
-- Compiler và tối ưu hóa.
-- Cache, TLB và memory bandwidth.
-- Kích thước working set.
-- Thư viện và ABI.
-- Hệ điều hành, driver và thiết bị.
+- Proportion of 64-bit operations in the workload.
+- Number and types of registers in the ISA.
+- Compiler and optimizations.
+- Caches, TLB, and memory bandwidth.
+- Working set size.
+- Libraries and ABI.
+- Operating system, drivers, and devices.
 
-Một workload xử lý số nguyên 64 bit hoặc cần nhiều thanh ghi có thể hưởng lợi. Một workload chứa hàng triệu pointer và cấu trúc nhỏ có thể tăng footprint bộ nhớ, gây áp lực cache.
+A workload processing 64-bit integers or needing more registers can benefit. A workload with millions of pointers and small structs can increase memory footprint and pressure caches.
 
-### 8.2. Số thanh ghi và ISA
+### 8.2. Register Count and ISA
 
-x86-64 bổ sung các thanh ghi general-purpose 64 bit và tăng số lượng GPR so với x86 32 bit. Điều này có thể giúp compiler giữ nhiều giá trị trong thanh ghi, giảm spill ra stack trong một số workload.
+x86-64 adds 64-bit general-purpose registers and increases the GPR count compared to 32-bit x86. This helps compilers keep more values in registers, reducing stack spills in some workloads.
 
-AArch64 cũng có bộ thanh ghi tổng quát và tập lệnh riêng cho chế độ 64 bit. Chi tiết số thanh ghi và quy tắc ABI khác x86-64.
+AArch64 also has its own general-purpose register set and instruction set for 64-bit mode. Specific register counts and ABI rules differ from x86-64.
 
-Lợi ích không chỉ đến từ việc thanh ghi rộng gấp đôi; nó còn đến từ những thay đổi trong ISA, calling convention và khả năng tối ưu của compiler.
+Benefits come not only from double-wide registers, but also from changes in the ISA, calling conventions, and compiler optimization opportunities.
 
-### 8.3. Memory footprint và cache pressure
+### 8.3. Memory Footprint and Cache Pressure
 
-Với pointer-heavy application, chuyển pointer từ 4 lên 8 byte có thể làm tăng:
+For pointer-heavy applications, moving pointers from 4 to 8 bytes can increase:
 
-- Dung lượng mảng pointer.
-- Kích thước node của linked list/tree.
-- Kích thước bảng hash có pointer.
-- Số page cần ánh xạ.
-- Áp lực lên cache và TLB.
+- Pointer array sizes.
+- Linked list/tree node sizes.
+- Pointer-based hash table sizes.
+- Number of pages needing mapping.
+- Pressure on caches and TLBs.
 
-Nếu ứng dụng dùng mảng dữ liệu liên tục, compact representation hoặc offset 32 bit trong một arena có giới hạn phù hợp, có thể giảm footprint. Tuy nhiên, các kỹ thuật nén pointer/offset cần kiểm tra phạm vi, alignment, overflow và lifetime; không được đánh đổi tính đúng đắn lấy vài byte.
+If an application uses contiguous arrays, compact representations, or 32-bit offsets within a bounded arena, footprint can be reduced. However, pointer/offset compression techniques require bounds, alignment, overflow, and lifetime checks; never trade correctness for a few bytes.
 
-### 8.4. Khi nào 32 bit vẫn có ích?
+### 8.4. When Is 32-Bit Still Useful?
 
-Một môi trường 32 bit có thể phù hợp với thiết bị nhúng, firmware hoặc ứng dụng có giới hạn RAM, không cần không gian địa chỉ lớn và có hệ sinh thái thư viện tương thích. Một số thiết bị nhỏ dùng CPU 32 bit vì chi phí, điện năng hoặc yêu cầu sản phẩm.
+A 32-bit environment can fit embedded devices, firmware, or applications with limited RAM that do not need a large address space and have a compatible library ecosystem. Some small devices use 32-bit CPUs for cost, power, or product requirements.
 
-Tuy nhiên, quyết định còn phụ thuộc hỗ trợ bảo mật, vòng đời phần cứng, toolchain, driver và khả năng duy trì phần mềm. Không nên chọn 32 bit chỉ vì binary hoặc pointer nhỏ hơn nếu hệ thống cần RAM lớn hoặc thư viện hiện đại không còn hỗ trợ.
+However, the decision also depends on security support, hardware lifecycle, toolchains, drivers, and software maintainability. Do not pick 32-bit merely for smaller binaries or pointers if the system needs large RAM or modern libraries have dropped support.
 
-## 9. Tương thích giữa 32 bit và 64 bit
+## 9. Compatibility Between 32-Bit and 64-Bit
 
-### 9.1. CPU 64 bit chạy chương trình 32 bit
+### 9.1. 64-Bit CPUs Running 32-Bit Programs
 
-Một số kiến trúc cung cấp chế độ tương thích để CPU 64 bit thực thi mã 32 bit. Hệ điều hành cũng phải hỗ trợ ABI tương ứng và cung cấp thư viện 32 bit cần thiết.
+Some architectures provide compatibility modes allowing a 64-bit CPU to execute 32-bit code. The operating system must also support the corresponding ABI and supply required 32-bit libraries.
 
-Trên x86-64, CPU có các chế độ thực thi khác nhau, gồm long mode và compatibility mode cho một số mã 32 bit. Trên ARM, khả năng chạy AArch32 phụ thuộc thế hệ CPU và hỗ trợ của hệ điều hành; không phải mọi CPU AArch64 đều còn hỗ trợ AArch32.
+On x86-64, the CPU has different execution modes, including long mode and compatibility mode for certain 32-bit code. On ARM, running AArch32 depends on CPU generation and OS support; not all AArch64 CPUs still support AArch32.
 
-### 9.2. Kernel 64 bit và process 32 bit
+### 9.2. 64-Bit Kernel and 32-Bit Processes
 
-Một hệ điều hành 64 bit có thể chạy process 32 bit qua compatibility layer nếu được cấu hình và cài thư viện phù hợp. Process 32 bit vẫn có pointer và ABI 32 bit, nên không tự động có không gian địa chỉ 64 bit chỉ vì kernel là 64 bit.
+A 64-bit OS can run 32-bit processes via a compatibility layer if configured and appropriate libraries are installed. A 32-bit process still has 32-bit pointers and a 32-bit ABI, so it does not automatically gain a 64-bit address space just because the kernel is 64-bit.
 
-Ngược lại, một process 64 bit thường cần kernel và runtime hỗ trợ chế độ 64 bit. Một hệ điều hành 32 bit thông thường không cung cấp môi trường đó.
+Conversely, a 64-bit process generally requires a kernel and runtime supporting 64-bit mode. A typical 32-bit OS does not provide that environment.
 
-### 9.3. Dữ liệu giữa process 32 bit và 64 bit
+### 9.3. Data Between 32-Bit and 64-Bit Processes
 
-Khi hai process khác ABI trao đổi dữ liệu qua file, socket, shared memory hoặc IPC, không nên gửi raw struct chứa pointer. Layout, kích thước kiểu và alignment có thể khác nhau.
+When two processes with different ABIs exchange data via files, sockets, shared memory, or IPC, avoid sending raw structs containing pointers. Layouts, type sizes, and alignments can differ.
 
-Dùng protocol có trường độ rộng xác định, byte order rõ ràng và version. Nếu shared memory dùng chung giữa hai ABI, cần thiết kế layout độc lập ABI, thường dùng fixed-width integer và offset tương đối thay cho pointer tuyệt đối.
+Use a protocol with fixed-width fields, explicit byte order, and versioning. If shared memory is shared between two ABIs, design an ABI-independent layout, typically using fixed-width integers and relative offsets instead of absolute pointers.
 
-## 10. Những lỗi lập trình khi chuyển từ 32 bit sang 64 bit
+## 10. Programming Bugs When Porting from 32-Bit to 64-Bit
 
-### 10.1. Cắt cụt pointer
+### 10.1. Pointer Truncation
 
-Nếu ép con trỏ 64 bit vào biến 32 bit, các bit cao có thể bị mất. Khi chuyển ngược lại thành pointer, địa chỉ có thể sai.
+Casting a 64-bit pointer into a 32-bit variable can lose the upper bits. Casting back to a pointer can produce an invalid address.
 
 ~~~c
 #include <stdint.h>
 
-void *object = (void *)0; /* chỉ minh họa kiểu con trỏ */
+void *object = (void *)0; /* pointer type illustration only */
 uintptr_t raw = (uintptr_t)object;
 
-/* Không được lưu pointer 64 bit bằng cách ép xuống uint32_t. */
+/* Do not store a 64-bit pointer by casting down to uint32_t. */
 uint32_t truncated = (uint32_t)raw;
 ~~~
 
-Ví dụ minh họa thao tác cắt cụt; chương trình thực tế không nên làm điều này. Nếu cần lưu handle, dùng ID hoặc offset có định nghĩa rõ thay vì cắt địa chỉ pointer.
+This example illustrates truncation; real programs should not do this. If a handle is needed, use a well-defined ID or offset rather than truncating a pointer address.
 
-### 10.2. Giả định long bằng pointer
+### 10.2. Assuming long Equals Pointer
 
-Code cũ đôi khi dùng `long` để chứa pointer hoặc địa chỉ. Cách này có thể hoạt động trên LP64 nhưng sai trên LLP64 vì `long` vẫn 32 bit. Dùng kiểu phù hợp với mục đích và API, chẳng hạn `uintptr_t` khi implementation cung cấp và khi thực sự cần chuyển pointer sang integer; tốt hơn là tránh lưu pointer dưới dạng số nếu không cần.
+Legacy code sometimes uses `long` to hold pointers or addresses. This may work on LP64 yet fail on LLP64 because `long` remains 32-bit. Use types matching the intent and API, such as `uintptr_t` when provided by the implementation and when converting a pointer to an integer is genuinely required; better yet, avoid storing pointers as integers unless needed.
 
-### 10.3. Format string sai
+### 10.3. Wrong Format Strings
 
-Kích thước kiểu thay đổi có thể khiến format specifier cũ không còn đúng. Ví dụ, `size_t` nên in bằng `%zu`, pointer dùng `%p`, còn kiểu fixed-width nên dùng macro format trong `<inttypes.h>` như `PRIu64`.
+Changing type sizes can break old format specifiers. For example, `size_t` should be printed with `%zu`, pointers with `%p`, and fixed-width types with `<inttypes.h>` format macros such as `PRIu64`.
 
 ~~~c
 #include <inttypes.h>
@@ -351,11 +351,11 @@ int main(void) {
 }
 ~~~
 
-Không dùng `%lu` cho mọi kiểu số lớn hoặc `%x` để in pointer. Mismatch giữa format specifier và kiểu đối số có thể gây hành vi không xác định.
+Do not use `%lu` for every large integer type or `%x` to print pointers. Mismatches between format specifiers and argument types can cause undefined behavior.
 
-### 10.4. Tràn số trong phép tính kích thước
+### 10.4. Overflow in Size Calculations
 
-Khi tính kích thước mảng, cần kiểm tra phép nhân trước khi cấp phát. Chuyển sang 64 bit có thể làm giới hạn lớn hơn, nhưng không loại bỏ integer overflow. Một phép nhân trên `size_t` vẫn có thể overflow nếu dữ liệu đầu vào đủ lớn.
+When computing array allocation sizes, check multiplications before allocating. Moving to 64-bit raises limits, but does not eliminate integer overflow. A multiplication on `size_t` can still overflow if inputs are large enough.
 
 ~~~c
 #include <stdint.h>
@@ -371,31 +371,31 @@ void *allocate_items(size_t count, size_t item_size) {
 }
 ~~~
 
-Kiểm tra này ngăn phép nhân vượt miền của `size_t`. Ứng dụng vẫn cần giới hạn nghiệp vụ và xử lý lỗi cấp phát.
+This check prevents multiplication from exceeding the range of `size_t`. Applications still need business-logic bounds and allocation error handling.
 
-## 11. Kiểu dữ liệu cố định và thiết kế dữ liệu portable
+## 11. Fixed-Width Types and Portable Data Design
 
-### 11.1. Dùng fixed-width integer cho giao thức
+### 11.1. Use Fixed-Width Integers for Protocols
 
-Nếu file format hoặc protocol quy định trường 32 bit, dùng `uint32_t` hoặc encoding 4 byte rõ ràng. Không dùng `int`, `long` hoặc `size_t` cho trường trên wire nếu kích thước của chúng không được chuẩn giao thức cố định.
+If a file format or protocol specifies a 32-bit field, use `uint32_t` or an explicit 4-byte encoding. Do not use `int`, `long`, or `size_t` for wire fields if their sizes are not fixed by the protocol standard.
 
-Ví dụ, trường length 32 bit trong packet phải được đọc theo byte order đã quy định, kiểm tra giới hạn và chuyển sang `size_t` sau khi xác minh giá trị phù hợp với nền tảng.
+For example, a 32-bit length field in a packet should be read in the specified byte order, bounds-checked, and converted to `size_t` after verifying the value fits the platform.
 
-### 11.2. Không serialize raw struct
+### 11.2. Do Not Serialize Raw Structs
 
-Một struct có thể chứa:
+A struct can contain:
 
-- Padding không được khởi tạo.
-- Pointer chỉ có nghĩa trong process hiện tại.
-- Kiểu `long` hoặc `size_t` khác kích thước giữa ABI.
-- Alignment khác nhau giữa compiler/architecture.
-- Biểu diễn phụ thuộc endian.
+- Uninitialized padding.
+- Pointers meaningful only within the current process.
+- `long` or `size_t` types that vary across ABIs.
+- Alignment differences across compilers/architectures.
+- Endian-dependent representations.
 
-Vì vậy, ghi nguyên bytes của struct xuống đĩa hoặc gửi qua mạng thường không portable và có thể làm lộ dữ liệu padding. Hãy serialize từng trường theo định dạng đã định nghĩa.
+Therefore, writing raw struct bytes to disk or sending them over the network is generally non-portable and can leak padding contents. Serialize each field explicitly in a defined format.
 
-### 11.3. Offset thay cho pointer trong shared memory
+### 11.3. Offsets Instead of Pointers in Shared Memory
 
-Nếu hai process ánh xạ cùng vùng shared memory tại địa chỉ ảo khác nhau, pointer tuyệt đối của process A không nhất thiết hợp lệ ở process B. Có thể lưu offset tính từ đầu mapping:
+If two processes map the same shared memory region at different virtual addresses, an absolute pointer from process A is not necessarily valid in process B. Store an offset relative to the start of the mapping:
 
 ~~~c
 #include <stddef.h>
@@ -419,29 +419,29 @@ unsigned char *get_shared_data(void *mapping_base,
 }
 ~~~
 
-Ví dụ kiểm tra offset và length trước khi tính địa chỉ; trong hệ thống thực tế còn cần xác minh offset phù hợp alignment của kiểu dữ liệu được truy cập. Offset là dữ liệu tương đối có thể dùng giữa các process; pointer vẫn được tính lại cục bộ trong từng process.
+The example validates offset and length before computing the address; real systems must also verify that the offset satisfies alignment for the accessed data type. Offsets are relative data usable across processes; pointers are still computed locally inside each process.
 
-## 12. 32 bit và 64 bit trong bảo mật hệ thống
+## 12. 32-Bit and 64-Bit in System Security
 
-### 12.1. Không gian địa chỉ và ASLR
+### 12.1. Address Space and ASLR
 
-Không gian địa chỉ lớn hơn có thể cung cấp nhiều vị trí ngẫu nhiên hơn cho ASLR (Address Space Layout Randomization), làm khó việc đoán địa chỉ mapping. Tuy nhiên, hiệu quả phụ thuộc số bit thực sự được triển khai, entropy, cách nạp module và việc chương trình có làm lộ địa chỉ hay không.
+A larger address space provides more randomized locations for ASLR (Address Space Layout Randomization), making mapping addresses harder to guess. However, effectiveness depends on the actual implemented address bits, entropy, module loading, and whether the program leaks addresses.
 
-64 bit không tự động làm chương trình an toàn. Buffer overflow, use-after-free, integer overflow và lỗi logic vẫn có thể xảy ra.
+64-bit does not automatically make a program secure. Buffer overflows, use-after-free, integer overflows, and logic flaws can still occur.
 
-### 12.2. Pointer truncation và integer overflow
+### 12.2. Pointer Truncation and Integer Overflow
 
-Việc cắt cụt pointer hoặc tính sai offset có thể dẫn tới truy cập sai vùng nhớ. Một chương trình 64 bit vẫn cần kiểm tra bounds, lifetime, signedness và phép tính kích thước.
+Truncating pointers or miscalculating offsets can lead to out-of-bounds memory accesses. A 64-bit program still needs bounds, lifetime, signedness, and size-calculation checks.
 
-Đừng giả định mở rộng từ 32 lên 64 bit sẽ tự sửa lỗi số nguyên. Một số biểu thức có thể vẫn được tính trong kiểu 32 bit trước khi gán vào biến 64 bit, tùy kiểu của toán hạng và quy tắc promotion.
+Do not assume widening from 32 to 64 bits automatically fixes integer bugs. Expressions may still be evaluated in 32-bit types before assignment to a 64-bit variable, depending on operand types and promotion rules.
 
-### 12.3. Tính tương thích và bề mặt tấn công
+### 12.3. Compatibility and Attack Surface
 
-Hỗ trợ nhiều ABI có thể yêu cầu nhiều thư viện, parser và đường code khác nhau. Các thành phần 32 bit cũ có thể thiếu bản vá hoặc phụ thuộc thư viện không còn được duy trì. Khi giữ compatibility layer, cần theo dõi vòng đời, nguồn cập nhật và chính sách bảo mật của từng thành phần.
+Supporting multiple ABIs can require multiple libraries, parsers, and code paths. Legacy 32-bit components may lack patches or depend on unmaintained libraries. When keeping a compatibility layer, monitor lifecycles, update sources, and security policies for each component.
 
-## 13. Đo kích thước kiểu dữ liệu trên hệ thống thực tế
+## 13. Measuring Data-Type Sizes on a Real System
 
-Không nên đoán data model chỉ từ tên hệ điều hành. Có thể viết chương trình nhỏ để quan sát kích thước các kiểu mà compiler hiện tại sử dụng:
+Never guess a data model solely from the OS name. You can write a small program to inspect the type sizes your current compiler uses:
 
 ~~~c
 #include <stdio.h>
@@ -468,20 +468,20 @@ int main(void) {
 }
 ~~~
 
-`sizeof` trả kích thước theo byte của kiểu trong ABI đang biên dịch. Kết quả không nói CPU có bao nhiêu bit địa chỉ vật lý, cũng không cho biết lượng RAM đã lắp.
+`sizeof` returns the byte size of each type in the ABI being compiled for. The output does not tell you how many physical address bits the CPU has, nor how much RAM is installed.
 
-Nếu có toolchain hỗ trợ cross-compile, có thể biên dịch cùng mã nguồn cho target 32 bit và 64 bit rồi so sánh kết quả. Cần bảo đảm đã cài header, runtime và thư viện của target; chỉ thêm một cờ compiler không đảm bảo môi trường 32 bit hoàn chỉnh.
+If your toolchain supports cross-compilation, you can compile the same source for 32-bit and 64-bit targets and compare outputs. Ensure target headers, runtime, and libraries are installed; passing a single compiler flag does not guarantee a complete 32-bit environment.
 
-## 14. Ví dụ thực tế: chọn kiểu dữ liệu cho ứng dụng
+## 14. Practical Example: Choosing Data Types for an Application
 
-Giả sử ứng dụng quản lý tệp lớn, có các trường:
+Suppose an application manages large files with the following fields:
 
-- Kích thước tệp: có thể vượt 4 GiB.
-- Offset trong tệp: có thể lớn hơn giới hạn 32 bit.
-- Mã loại tệp: chỉ cần một số nguyên nhỏ.
-- Số lượng phần tử trong một mảng: dùng `size_t` để phù hợp kích thước đối tượng trong process.
+- File size: may exceed 4 GiB.
+- File offset: may exceed the 32-bit limit.
+- File type code: only needs a small integer.
+- Element count in an array: use `size_t` to match in-process object sizes.
 
-Một thiết kế hợp lý:
+A clean design:
 
 ~~~c
 #include <stdint.h>
@@ -500,39 +500,38 @@ struct in_memory_index {
 };
 ~~~
 
-`file_record` có thể là một phần của định dạng dữ liệu nếu encoding và byte order được serialize rõ ràng; không nên ghi raw struct trực tiếp vì padding và endian. `in_memory_index` chỉ dành cho process hiện tại, vì nó chứa `size_t` và pointer phụ thuộc ABI.
+`file_record` can be part of a data format if encoding and byte order are explicitly serialized; raw struct bytes should not be written directly due to padding and endianness. `in_memory_index` is strictly for the current process, as it contains ABI-dependent `size_t` and pointer fields.
 
-Sự tách biệt này giúp dữ liệu bền vững/trao đổi giữa hệ thống có định dạng cố định, trong khi cấu trúc runtime dùng kiểu phù hợp với process đang chạy.
+This separation gives persistent/interchanged data a fixed format, while runtime structures use types suited to the running process.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-**“CPU 64 bit có nghĩa mọi thanh ghi đều 64 bit.”** Không. CPU có nhiều loại thanh ghi với độ rộng khác nhau, bao gồm thanh ghi vector rộng hơn 64 bit.
+**"A 64-bit CPU means every register is 64 bits."** No. CPUs have multiple register kinds with varying widths, including vector registers wider than 64 bits.
 
-**“64 bit nghĩa là dùng được 16 EiB RAM.”** Không. Đây là giới hạn lý thuyết của 64 bit địa chỉ byte; địa chỉ ảo, địa chỉ vật lý, phần cứng và hệ điều hành thực tế giới hạn thấp hơn nhiều.
+**"64-bit means 16 EiB of RAM is usable."** No. That is the theoretical limit of 64-bit byte addressing; actual virtual addresses, physical addresses, hardware, and OS impose much lower limits.
 
-**“Pointer 64 bit nghĩa có 64 bit địa chỉ ảo hợp lệ.”** Không nhất thiết. Một phần bit có thể không được triển khai hoặc phải tuân theo quy tắc kiến trúc.
+**"A 64-bit pointer means 64 valid virtual address bits."** Not necessarily. Some bits may be unimplemented or must follow architectural rules.
 
-**“Máy có hơn 4 GiB RAM thì mọi ứng dụng 32 bit dùng được hết.”** Không. PAE có thể mở rộng địa chỉ vật lý của hệ thống hỗ trợ, nhưng từng process 32 bit vẫn có giới hạn không gian địa chỉ riêng.
+**"If a machine has over 4 GiB of RAM, every 32-bit app can use all of it."** No. PAE can expand physical addressing on supported systems, yet each 32-bit process still has its own address-space limit.
 
-**“Hệ điều hành 64 bit làm ứng dụng 32 bit thành 64 bit.”** Không. Process vẫn chạy theo ABI 32 bit nếu binary của nó là 32 bit.
+**"A 64-bit OS turns 32-bit apps into 64-bit apps."** No. A process still runs under the 32-bit ABI if its binary is 32-bit.
 
-**“long luôn bằng pointer.”** Không. LP64 và LLP64 có quy tắc khác nhau; Windows 64 bit thường dùng LLP64.
+**"long is always the same size as a pointer."** No. LP64 and LLP64 have different rules; 64-bit Windows typically uses LLP64.
 
-**“Chuyển sang 64 bit luôn nhanh hơn.”** Không. Lợi ích phụ thuộc workload, ISA, compiler, cache và memory footprint.
+**"Switching to 64-bit is always faster."** No. Gains depend on workload, ISA, compiler, caches, and memory footprint.
 
-**“Struct có thể gửi nguyên bytes qua mạng.”** Không nên. Padding, endian, pointer và kích thước kiểu có thể khác nhau. Hãy dùng serialization có định dạng rõ.
+**"Structs can be sent as raw bytes over a network."** Avoid doing so. Padding, endianness, pointers, and type sizes can differ. Use explicitly defined serialization.
 
-## 16. Kết nối với nền tảng hệ thống máy tính
+## 16. Connecting to Computer System Foundations
 
-Kiến trúc 32 bit và 64 bit kết nối các lớp phần cứng và phần mềm:
+32-bit and 64-bit architectures connect hardware and software layers:
 
-- **Biểu diễn dữ liệu:** số bit quyết định miền giá trị, phép toán và nguy cơ tràn số.
-- **CPU và ISA:** thanh ghi, ALU, chế độ thực thi và tập lệnh xác định cách chương trình xử lý dữ liệu.
-- **Bộ nhớ ảo:** pointer width, virtual address width, page table và TLB quyết định cách process nhìn thấy bộ nhớ.
-- **Hệ điều hành:** kernel, driver, PAE, paging và compatibility layer quản lý tài nguyên và binary.
-- **Compiler và ABI:** data model ILP32/LP64/LLP64, calling convention, alignment và layout struct ảnh hưởng khả năng tương thích.
-- **Lưu trữ và mạng:** file format/protocol cần kiểu fixed-width, endian và serialization rõ ràng.
-- **Bảo mật:** ASLR, pointer truncation, integer overflow và tương thích thư viện ảnh hưởng độ an toàn của chương trình.
+- **Data representation:** bit counts determine value ranges, arithmetic, and overflow risks.
+- **CPU and ISA:** registers, ALU, execution modes, and instruction sets define how programs process data.
+- **Virtual memory:** pointer width, virtual address width, page tables, and TLBs determine how processes see memory.
+- **Operating system:** kernel, drivers, PAE, paging, and compatibility layers manage resources and binaries.
+- **Compiler and ABI:** ILP32/LP64/LLP64 data models, calling conventions, alignment, and struct layouts affect compatibility.
+- **Storage and networking:** file formats/protocols require fixed-width types, explicit endianness, and serialization.
+- **Security:** ASLR, pointer truncation, integer overflow, and library compatibility affect program safety.
 
-Khi đánh giá một hệ thống 32 bit hoặc 64 bit, hãy xác định ISA, ABI, kích thước pointer, số bit địa chỉ ảo và vật lý, lượng RAM thực tế, cùng workload của ứng dụng. Những thông tin đó mới cho biết hệ thống có thể xử lý dữ liệu lớn đến đâu, dùng bộ nhớ ra sao và cần điều chỉnh phần mềm như thế nào.
-
+When evaluating a 32-bit or 64-bit system, identify the ISA, ABI, pointer size, virtual and physical address bits, actual RAM, and application workload. Those details tell you how much data the system can handle, how it uses memory, and what software adjustments are needed.

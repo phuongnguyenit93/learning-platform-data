@@ -1,151 +1,151 @@
-# Tìm đoạn con có tổng lớn nhất bằng chia để trị
+# Maximum Subarray via Divide and Conquer
 
-**Bài toán đoạn con có tổng lớn nhất (maximum subarray sum)** yêu cầu tìm một đoạn **liên tiếp** của dãy sao cho tổng các phần tử trong đoạn là lớn nhất. Phương pháp **chia để trị (divide and conquer)** giải bài toán bằng cách chia dãy thành hai nửa, giải độc lập từng nửa, rồi xem xét đoạn tối ưu **đi qua ranh giới** giữa hai nửa. Bước kết hợp này làm rõ một ý tưởng quan trọng: nghiệm tối ưu toàn cục có thể không nằm trọn trong bất kỳ bài toán con nào.
+The **maximum subarray sum** problem asks for a **contiguous** slice of a sequence whose elements have the largest possible sum. **Divide and conquer** solves it by splitting the sequence into two halves, solving each half independently, and then examining the optimal slice **crossing the boundary** between the two halves. This combine step highlights a crucial idea: the global optimum may not lie completely inside any single subproblem.
 
-Bài học sử dụng **đoạn không rỗng** cho mảng có ít nhất một phần tử, chỉ số Java bắt đầu từ 0, và định nghĩa thêm quy tắc xử lý kết quả khi nhiều đoạn có cùng tổng. Mục tiêu không chỉ là nhớ công thức độ phức tạp `O(n log n)` mà còn phải tự suy ra ba trường hợp, viết hàm tính tổng vượt ranh giới, chứng minh đúng, phân tích bộ nhớ và nhận biết khi nào nên thay bằng thuật toán tuyến tính như Kadane.
+This lesson uses **non-empty subarrays** for arrays with at least one element, 0-based Java indexing, and defines a deterministic tie-breaking rule when multiple subarrays share the same sum. The goal is not merely memorizing `O(n log n)`, but deriving the three cases yourself, writing the boundary-crossing scan, proving correctness, analyzing space, and recognizing when to switch to a linear algorithm such as Kadane's.
 
-**Sau bài học, bạn có thể:** phát biểu đúng hợp đồng đầu vào/đầu ra; phân biệt đoạn liên tiếp với dãy con không liên tiếp; giải thích quan hệ truy hồi; xử lý số âm, mảng một phần tử và nhiều nghiệm tối ưu; cài đặt Java 17+ trả về tổng và hai đầu đoạn; tự đối chiếu với lời giải O(n) và liệt kê các lỗi phổ biến.
+**After this lesson, you will be able to:** state the input/output contract accurately; distinguish contiguous subarrays from non-contiguous subsequences; explain the recurrence relation; handle negatives, single-element arrays, and tied optima; implement a Java 17+ solution returning both sum and endpoints; compare against an `O(n)` solution; and list common pitfalls.
 
-## 1. Phát biểu bài toán và quy ước kết quả
+## 1. Problem Statement and Output Conventions
 
-Cho mảng số nguyên `a[0..n−1]` với `n≥1`. Tìm hai chỉ số `L,R` thỏa `0≤L≤R<n` để tối đa hóa:
+Given an integer array `a[0..n−1]` with `n ≥ 1`, find two indices `L, R` satisfying `0 ≤ L ≤ R < n` to maximize:
 
-**`S(L,R) = a[L] + a[L+1] + ... + a[R]`.**
+**`S(L, R) = a[L] + a[L + 1] + ... + a[R]`.**
 
-Đoạn này là **subarray**: mọi vị trí từ L tới R phải xuất hiện liên tiếp. Nó khác với **subsequence**: dãy con không liên tiếp được phép bỏ một số phần tử giữa đường.
+This slice is a **subarray**: every position from `L` to `R` must be contiguous. It differs from a **subsequence**, which allows skipping elements in between.
 
-Ví dụ:
+Example:
 
 `a = [-2, 1, -3, 4, -1, 2, 1, -5, 4]`.
 
-Đoạn `[4,-1,2,1]` tại chỉ số **`[3,6]`** có tổng `4+(-1)+2+1=6`. Đây là tổng đoạn liên tiếp lớn nhất của toàn mảng. Nếu tùy ý chọn các phần tử dương không liên tiếp thì bài toán đã thay đổi và có thể cho đáp án khác.
+The slice `[4, -1, 2, 1]` at indices **`[3, 6]`** sums to `4 + (-1) + 2 + 1 = 6`. That is the maximum contiguous subarray sum of the array. Arbitrarily picking non-contiguous positive elements changes the problem and can yield a different answer.
 
-### Trường hợp nhiều đoạn cùng tổng lớn nhất
+### Multiple Subarrays with the Same Maximum Sum
 
-Có thể có nhiều nghiệm. Để ví dụ và mã chạy có **một kết quả xác định**, đặt quy tắc:
+Multiple solutions may tie. To make examples and code produce a **deterministic result**, define:
 
-1. Ưu tiên **tổng lớn nhất**.
-2. Nếu cùng tổng, ưu tiên **L nhỏ nhất**.
-3. Nếu vẫn cùng L, ưu tiên **R nhỏ nhất**.
+1. Prefer the **largest sum**.
+2. On equal sums, prefer the **smallest `L`**.
+3. If `L` also ties, prefer the **smallest `R`**.
 
-Đây là thứ tự từ điển của cặp `(L,R)` sau khi đã tối đa hóa tổng. Ví dụ `a=[2,-2,2]` có các đoạn `[0,0]`, `[0,2]` và `[2,2]` cùng tổng 2; quy tắc chọn `[0,0]` vì cùng L=0 với `[0,2]` nhưng R nhỏ hơn, và L=0 nhỏ hơn 2.
+This is lexicographic order on `(L, R)` after maximizing sum. For example, `a = [2, -2, 2]` has `[0, 0]`, `[0, 2]`, and `[2, 2]` all summing to `2`; this rule selects `[0, 0]` because it shares `L = 0` with `[0, 2]` yet has smaller `R`, and `L = 0` is smaller than `2`.
 
-Đề bài chỉ yêu cầu **tổng số học** thì không bắt buộc quy tắc phá hòa; nhưng một khi trả cả chỉ số hoặc kiểm thử kết quả chính xác, cần nêu rõ quy ước để các cách cài đặt nhất quán.
+If a problem asks only for the **arithmetic sum**, tie-breaking is unnecessary; once indices are returned or exact outputs are tested, state the tie-breaking rule clearly so implementations stay consistent.
 
-### Mảng chỉ gồm số âm và mảng rỗng
+### All-Negative Arrays and Empty Arrays
 
-Với định nghĩa **đoạn không rỗng**, dãy `[-8,-3,-6,-2,-5,-4]` có tổng lớn nhất **-2** tại đoạn `[3,3]`. Trả 0 bằng cách “không chọn phần tử nào” sẽ **sai** với hợp đồng này.
+Under the **non-empty subarray** definition, `[-8, -3, -6, -2, -5, -4]` has maximum sum **`-2`** at `[3, 3]`. Returning `0` by "selecting no elements" is **wrong** under this contract.
 
-Bài toán toán học ở đây chỉ định nghĩa trên `n≥1`. Để API Java an toàn và có thể thử mảng rỗng, ví dụ ở phần sau **chọn một hợp đồng riêng cho mảng rỗng**: trả bản ghi `(sum=0, left=-1, right=-1)` như dấu hiệu **không có đoạn hợp lệ**. Không diễn giải cặp `(-1,-1)` là một đoạn không rỗng có tổng 0. Những đề bài khác có thể yêu cầu ném lỗi hoặc cho phép đoạn rỗng; phải tuân theo hợp đồng của đề.
+Mathematically, the problem here is defined for `n ≥ 1`. To keep the Java API safe and testable on empty arrays, the example below **adopts an explicit API contract for empty arrays**: returning `(sum = 0, left = -1, right = -1)` as a sentinel for **no valid subarray**. Do not interpret `(-1, -1)` as a non-empty subarray of sum `0`. Other problem specs might throw an exception or allow empty subarrays; always follow the problem's contract.
 
-## 2. Ý tưởng chia để trị: ba khả năng bao phủ mọi nghiệm
+## 2. Divide-and-Conquer Idea: Three Cases Covering All Solutions
 
-Xét bài toán con tìm đoạn tốt nhất trong phần mảng `a[lo..hi]`, gồm cả hai đầu, với `lo≤hi`.
+Consider the subproblem of finding the best slice within `a[lo..hi]`, inclusive at both ends, with `lo ≤ hi`.
 
-- **Cơ sở:** nếu `lo==hi`, chỉ có một đoạn không rỗng là `[lo,lo]`; kết quả có tổng `a[lo]`.
-- **Chia:** chọn `mid = lo + (hi-lo)/2`, chia thành nửa trái `[lo,mid]` và nửa phải `[mid+1,hi]`. Khi `lo<hi`, cả hai nửa đều không rỗng.
-- **Trị:** đệ quy tìm đoạn tốt nhất hoàn toàn nằm trong nửa trái và hoàn toàn nằm trong nửa phải.
-- **Kết hợp:** tính đoạn tốt nhất **cắt qua ranh giới**, nghĩa là chứa phần tử ở `mid` **và** phần tử ở `mid+1`, rồi chọn kết quả tốt nhất trong ba ứng viên.
+- **Base case:** if `lo == hi`, the only non-empty slice is `[lo, lo]`; its sum is `a[lo]`.
+- **Divide:** choose `mid = lo + (hi - lo) / 2`, splitting into left half `[lo, mid]` and right half `[mid + 1, hi]`. Whenever `lo < hi`, both halves are non-empty.
+- **Conquer:** recursively find the best slice lying completely in the left half and completely in the right half.
+- **Combine:** compute the best slice **crossing the boundary**—meaning it includes the element at `mid` **and** the element at `mid + 1`—then pick the best among all three candidates.
 
-Tại sao chỉ có ba trường hợp? Với một đoạn liên tiếp `[L,R]` thuộc `[lo,hi]`, chỉ có:
+Why only these three cases? Any contiguous slice `[L, R]` inside `[lo, hi]` satisfies exactly one of:
 
-1. `R≤mid`: nằm hoàn toàn bên trái.
-2. `L≥mid+1`: nằm hoàn toàn bên phải.
-3. `L≤mid<R`: đi qua cả hai nửa.
+1. `R ≤ mid`: lies wholly on the left.
+2. `L ≥ mid + 1`: lies wholly on the right.
+3. `L ≤ mid < R`: spans both halves.
 
-Ba khả năng loại trừ lẫn nhau và bao phủ tất cả các đoạn hợp lệ. Nếu không xét trường hợp thứ ba, thuật toán có thể bỏ lỡ nghiệm tối ưu.
+These three cases are mutually exclusive and cover every valid subarray. Omitting the third case can miss the optimal solution.
 
-Ví dụ trên dãy kinh điển:
+Classic sequence example:
 
 ~~~text
-Chỉ số:    0   1   2   3   4 |  5   6   7   8
-Giá trị:  -2   1  -3   4  -1 |  2   1  -5   4
-                               ranh giới 4 | 5
+Index:     0   1   2   3   4 |  5   6   7   8
+Value:    -2   1  -3   4  -1 |  2   1  -5   4
+                               boundary 4 | 5
 ~~~
 
-Ở mức chia đầu tiên, nửa trái `[0,4]` có đoạn tốt nhất `[3,3]` tổng 4; nửa phải `[5,8]` có đoạn tốt nhất `[8,8]` tổng 4. Nhưng đoạn đi qua ranh giới `[3,6]` có tổng 6, **lớn hơn cả hai nghiệm con**. Vì vậy chỉ lấy `max(left,right)` là không đủ.
+At the top split, the left half `[0, 4]` has best slice `[3, 3]` with sum `4`; the right half `[5, 8]` has best slice `[8, 8]` with sum `4`. Yet the boundary-crossing slice `[3, 6]` sums to `6`, **beating both sub-solutions**. Taking only `max(left, right)` is therefore insufficient.
 
-## 3. Tính đoạn tốt nhất đi qua ranh giới
+## 3. Computing the Best Boundary-Crossing Slice
 
-Mọi đoạn đi qua ranh giới đều có dạng:
+Every boundary-crossing slice has the form:
 
-`[L,R] = [L,mid] ∪ [mid+1,R]`, với `lo≤L≤mid` và `mid+1≤R≤hi`.
+`[L, R] = [L, mid] ∪ [mid + 1, R]`, with `lo ≤ L ≤ mid` and `mid + 1 ≤ R ≤ hi`.
 
-Tổng đoạn bằng:
+Its sum is:
 
-`sum(L,R) = sum(L,mid) + sum(mid+1,R)`.
+`sum(L, R) = sum(L, mid) + sum(mid + 1, R)`.
 
-Hai thành phần dùng những phần tử ở hai nửa **không chồng lấn**, nên tối ưu hóa chúng độc lập:
+The two parts use **non-overlapping** elements in the two halves, so we can optimize them independently:
 
-- Tìm **hậu tố (suffix) có tổng lớn nhất của nửa trái**, bắt buộc kết thúc tại `mid`.
-- Tìm **tiền tố (prefix) có tổng lớn nhất của nửa phải**, bắt buộc bắt đầu tại `mid+1`.
-- Ghép hai đoạn để được đoạn cắt ranh giới có tổng lớn nhất.
+- Find the **maximum-sum suffix of the left half**, forced to end at `mid`.
+- Find the **maximum-sum prefix of the right half**, forced to start at `mid + 1`.
+- Join the two segments to form the maximum-sum crossing subarray.
 
-Không được thay “hậu tố trái” bằng “đoạn tốt nhất ở nửa trái”: đoạn tốt nhất ấy có thể kết thúc trước `mid` và không tiếp giáp ranh giới. Tương tự, phải dùng **tiền tố phải**, không phải đoạn tốt nhất bất kỳ trong nửa phải.
+Never replace "left suffix" with "best slice anywhere in the left half": that slice might end before `mid` and fail to touch the boundary. Likewise, you must use a **right prefix**, not an arbitrary slice inside the right half.
 
-### 3.1. Quét hậu tố nửa trái
+### 3.1. Scanning the Left Half Suffix
 
-Bắt đầu `running=0`, đi từ `mid` ngược về `lo`. Sau khi thêm `a[i]`, `running` là tổng `a[i]+...+a[mid]`. Ghi lại tổng lớn nhất và chỉ số bắt đầu `i`.
+Start with `running = 0` and walk from `mid` down to `lo`. After adding `a[i]`, `running` equals `a[i] + ... + a[mid]`. Track the highest sum and its starting index `i`.
 
-Ví dụ với nửa trái `[-2,1,-3,4,-1]`, `mid=4`:
+For the left half `[-2, 1, -3, 4, -1]` with `mid = 4`:
 
-| Điểm bắt đầu i | Hậu tố `a[i..4]` | Tổng |
+| Start Index `i` | Suffix `a[i..4]` | Sum |
 |---:|---|---:|
 | 4 | `[-1]` | -1 |
-| 3 | `[4,-1]` | 3 |
-| 2 | `[-3,4,-1]` | 0 |
-| 1 | `[1,-3,4,-1]` | 1 |
-| 0 | `[-2,1,-3,4,-1]` | -1 |
+| 3 | `[4, -1]` | 3 |
+| 2 | `[-3, 4, -1]` | 0 |
+| 1 | `[1, -3, 4, -1]` | 1 |
+| 0 | `[-2, 1, -3, 4, -1]` | -1 |
 
-Hậu tố tốt nhất là `[3,4]`, tổng 3. Khởi tạo giá trị tốt nhất bằng **`Long.MIN_VALUE`** thay vì 0 để kết quả luôn là một đoạn không rỗng, kể cả khi mọi phần tử âm.
+The best suffix is `[3, 4]` with sum `3`. Initialize the best sum to **`Long.MIN_VALUE`** instead of `0` so the result is always a non-empty slice, even when all elements are negative.
 
-### 3.2. Quét tiền tố nửa phải
+### 3.2. Scanning the Right Half Prefix
 
-Đặt lại `running=0`, đi từ `mid+1` tới `hi`. Sau khi thêm `a[j]`, `running` là tổng `a[mid+1]+...+a[j]`. Giữ tổng lớn nhất và chỉ số kết thúc `j`.
+Reset `running = 0` and walk from `mid + 1` up to `hi`. After adding `a[j]`, `running` equals `a[mid + 1] + ... + a[j]`. Track the highest sum and its ending index `j`.
 
-Với nửa phải `[2,1,-5,4]`, bắt đầu ở chỉ số 5:
+For the right half `[2, 1, -5, 4]` starting at index `5`:
 
-| Điểm kết thúc j | Tiền tố `a[5..j]` | Tổng |
+| End Index `j` | Prefix `a[5..j]` | Sum |
 |---:|---|---:|
 | 5 | `[2]` | 2 |
-| 6 | `[2,1]` | 3 |
-| 7 | `[2,1,-5]` | -2 |
-| 8 | `[2,1,-5,4]` | 2 |
+| 6 | `[2, 1]` | 3 |
+| 7 | `[2, 1, -5]` | -2 |
+| 8 | `[2, 1, -5, 4]` | 2 |
 
-Tiền tố tốt nhất là `[5,6]`, tổng 3. Ghép hậu tố trái `[3,4]` và tiền tố phải `[5,6]` được đoạn `[3,6]` tổng **6**.
+The best prefix is `[5, 6]` with sum `3`. Joining left suffix `[3, 4]` and right prefix `[5, 6]` gives `[3, 6]` with sum **`6`**.
 
-### 3.3. Quy tắc phá hòa ngay trong phép ghép
+### 3.3. Applying Tie-Breaking Directly During the Join
 
-Nếu hai hậu tố trái có cùng tổng tốt nhất, hãy chọn hậu tố có **chỉ số bắt đầu nhỏ hơn**. Nếu hai tiền tố phải có cùng tổng tốt nhất, chọn tiền tố có **chỉ số kết thúc nhỏ hơn**. Khi đó, đoạn cắt ranh giới được chọn đúng quy tắc: tổng lớn nhất, rồi L nhỏ nhất, rồi R nhỏ nhất.
+If two left suffixes tie for highest sum, choose the one with the **smaller start index**. If two right prefixes tie for highest sum, choose the one with the **smaller end index**. That guarantees the crossing slice obeys the rule: largest sum, then smallest `L`, then smallest `R`.
 
-Điều này đặc biệt quan trọng với các số 0. Ví dụ nếu một hậu tố kết thúc tại mid có tổng 0 và mở rộng thêm các phần tử 0 về bên trái mà vẫn tổng 0, chọn L nhỏ hơn tương ứng đoạn bắt đầu sớm hơn.
+This matters especially with zeros. For instance, if a suffix ending at `mid` sums to `0` and extending leftward across zeros keeps sum `0`, choosing smaller `L` selects the earlier start.
 
-Vì mỗi phía chỉ được quét một lần, bước kết hợp với đoạn cắt ranh giới dài `s=hi-lo+1` dùng **Θ(s)** thời gian và **O(1)** trạng thái tạm ngoài kết quả trả về.
+Because each side is scanned once, the boundary-crossing combine step for length `s = hi - lo + 1` takes **`Θ(s)`** time and **`O(1)`** temporary state beyond the returned result.
 
-## 4. Công thức thuật toán và quan hệ truy hồi
+## 4. Algorithm Formulation and Recurrence Relation
 
-Gọi `Solve(lo,hi)` trả về một bản ghi gồm:
+Let `Solve(lo, hi)` return a record containing:
 
-- `sum`: tổng lớn nhất của một đoạn không rỗng trong `[lo,hi]`.
-- `left`, `right`: hai chỉ số của đoạn đạt tổng đó theo quy tắc phá hòa.
+- `sum`: maximum sum of a non-empty slice in `[lo, hi]`.
+- `left`, `right`: endpoints of a slice achieving that sum under the tie-breaking rule.
 
-Khi `lo==hi`:
+When `lo == hi`:
 
-`Solve(lo,hi) = (a[lo],lo,lo)`.
+`Solve(lo, hi) = (a[lo], lo, lo)`.
 
-Khi `lo<hi`, đặt `mid=lo+(hi-lo)/2`:
+When `lo < hi`, set `mid = lo + (hi - lo) / 2`:
 
-`leftAnswer = Solve(lo,mid)`
+`leftAnswer = Solve(lo, mid)`
 
-`rightAnswer = Solve(mid+1,hi)`
+`rightAnswer = Solve(mid + 1, hi)`
 
-`crossAnswer = BestSuffix(lo,mid) + BestPrefix(mid+1,hi)`
+`crossAnswer = BestSuffix(lo, mid) + BestPrefix(mid + 1, hi)`
 
-`Solve(lo,hi) = Best(leftAnswer,rightAnswer,crossAnswer)`.
+`Solve(lo, hi) = Best(leftAnswer, rightAnswer, crossAnswer)`.
 
-Trong đó `Best` so sánh tổng trước, sau đó so L và R; `crossAnswer` cần mang tổng và chỉ số của đoạn ghép, không chỉ một con số.
+Here `Best` compares sum first, then `L` and `R`; `crossAnswer` must carry both the sum and endpoints of the joined slice, not just a single number.
 
-### Pseudocode độc lập với Java
+### Language-Independent Pseudocode
 
 ~~~text
 Solve(a, lo, hi):
@@ -176,114 +176,114 @@ Solve(a, lo, hi):
     return Best(left, right, cross)
 ~~~
 
-Đây là **pseudocode**, không phải tệp Java. Mã Java có thể biên dịch ở phần 8.
+This is **pseudocode**, not a Java file. Compilable Java code is in Section 8.
 
-## 5. Chứng minh tính đúng đắn của chia để trị
+## 5. Proving Correctness of Divide and Conquer
 
-Có thể chứng minh bằng quy nạp theo độ dài `s=hi-lo+1` của bài toán con.
+We prove correctness by induction on the subproblem length `s = hi - lo + 1`.
 
-### Cơ sở: độ dài một
+### Base Case: Length One
 
-Nếu `s=1`, chỉ có duy nhất một đoạn không rỗng `[lo,lo]`. Hàm trả đúng tổng `a[lo]` và đúng tọa độ. Quy tắc phá hòa không tạo khác biệt vì chỉ có một ứng viên.
+If `s = 1`, the only non-empty slice is `[lo, lo]`. The function returns the exact sum `a[lo]` and exact coordinates. Tie-breaking makes no difference since there is only one candidate.
 
-### Giả thiết quy nạp
+### Inductive Hypothesis
 
-Giả sử với mọi đoạn đầu vào ngắn hơn s, lời gọi `Solve` trả về một đoạn tối ưu và, nếu có hòa, chọn cặp chỉ số `(L,R)` nhỏ nhất theo quy ước.
+Assume for all input slices shorter than `s`, `Solve` returns an optimal slice and, on ties, picks the lexicographically smallest `(L, R)` under the convention.
 
-### Bước quy nạp
+### Inductive Step
 
-Xét `[lo,hi]` độ dài s>1 và ranh giới `mid | mid+1`. Mọi đoạn tối ưu đều thuộc đúng một trong ba loại:
+Consider `[lo, hi]` of length `s > 1` and boundary `mid | mid + 1`. Every optimal slice falls into exactly one of three categories:
 
-1. **Nằm trọn nửa trái:** theo giả thiết quy nạp, `leftAnswer` tối ưu trong loại này.
-2. **Nằm trọn nửa phải:** `rightAnswer` tối ưu trong loại này.
-3. **Cắt qua ranh giới:** mọi đoạn trong loại này gồm một hậu tố trái bắt buộc kết thúc tại mid và một tiền tố phải bắt buộc bắt đầu tại mid+1. Vì tổng là tổng của hai phần độc lập, chọn phần có tổng lớn nhất ở mỗi bên tạo ra tổng lớn nhất trong loại. Quy tắc phá hòa khi quét bảo đảm chọn đúng cặp tọa độ tốt nhất của loại này.
+1. **Wholly in left half:** by the inductive hypothesis, `leftAnswer` is optimal in this category.
+2. **Wholly in right half:** `rightAnswer` is optimal in this category.
+3. **Crossing the boundary:** every slice here consists of a left suffix forced to end at `mid` and a right prefix forced to start at `mid + 1`. Since the sum is the sum of two independent parts, maximizing each side yields the maximum sum in this category. Tie-breaking during each scan ensures the best coordinate pair in this category is chosen.
 
-Lấy `Best` trên ba đại diện tối ưu của ba loại sẽ trả đoạn có tổng lớn nhất trong toàn bộ `[lo,hi]`. Nếu tổng hòa, quy tắc so L/R chọn cặp tọa độ nhỏ nhất trong toàn bộ các ứng viên. Như vậy hàm đúng cho đoạn dài s.
+Taking `Best` over the optimal representatives of all three categories returns the maximum-sum slice across `[lo, hi]`. On ties, comparing `L` then `R` chooses the minimum coordinate pair overall. Hence the function is correct for length `s`.
 
-### Vì sao thuật toán dừng?
+### Why Does the Algorithm Terminate?
 
-Mỗi lời gọi với `lo<hi` chia thành hai đoạn **ngắn hơn** và **không rỗng**. Cuối cùng các đoạn có độ dài 1, nên đệ quy dừng. Các vòng quét từ mid về lo và từ mid+1 tới hi đều hữu hạn; chỉ số đi đúng một bước mỗi lượt.
+Every call with `lo < hi` splits into two **shorter**, **non-empty** ranges. Eventually ranges reach length `1`, so recursion terminates. Both loops—from `mid` down to `lo` and `mid + 1` up to `hi`—are finite; indices step by `1` each iteration.
 
-**Điều kiện cần:** các tổng được tính **chính xác** trong kiểu số đã chọn, không bị tràn khiến phép so sánh tổng sai. Với mảng Java `int[]` có độ dài thực tế và dùng `long` cho tổng, đây là một lựa chọn an toàn cho tổng các phần tử mảng có độ dài biểu diễn được bằng chỉ số `int`; nếu mở rộng sang `long[]` với giá trị tùy ý, phải chứng minh miền tổng hoặc dùng số nguyên tùy ý.
+**Required condition:** sums must be computed **accurately** in the chosen numeric type without overflow corrupting comparisons. For Java `int[]` arrays of valid length using `long` for sums, this is safe for any array whose length fits in an `int` index; if extended to `long[]` with arbitrary values, you must bound sums or use arbitrary-precision integers.
 
-## 6. Phân tích thời gian: T(n) = 2T(n/2) + Θ(n)
+## 6. Time Analysis: `T(n) = 2T(n/2) + Θ(n)`
 
-Gọi `n` là số phần tử của đoạn đang xét. Khi n>1:
+Let `n` be the number of elements in the current range. When `n > 1`:
 
-- Chia hai nửa và tính mid: O(1).
-- Đệ quy trên hai nửa: `T(⌊n/2⌋) + T(⌈n/2⌉)`.
-- Tìm đoạn tốt nhất cắt ranh giới: quét hai nửa, tổng cộng Θ(n) bước.
-- So sánh ba kết quả: O(1).
+- Splitting in half and finding `mid`: `O(1)`.
+- Recursing on both halves: `T(⌊n/2⌋) + T(⌈n/2⌉)`.
+- Finding the best crossing slice: scanning both halves takes `Θ(n)` steps total.
+- Comparing three results: `O(1)`.
 
-Quan hệ truy hồi là:
+The recurrence relation is:
 
-**`T(n) = T(⌊n/2⌋) + T(⌈n/2⌉) + Θ(n)`**, với `T(1)=Θ(1)`.
+**`T(n) = T(⌊n/2⌋) + T(⌈n/2⌉) + Θ(n)`**, with `T(1) = Θ(1)`.
 
-Có thể viết gọn thành `T(n)=2T(n/2)+Θ(n)` khi bỏ qua làm tròn.
+Written compactly when ignoring rounding: `T(n) = 2T(n/2) + Θ(n)`.
 
-### Giải theo cây đệ quy
+### Solving via Recursion Tree
 
-Ở mức gốc, tổng chi phí quét kết hợp xấp xỉ n. Ở mức tiếp theo có hai bài toán con tổng kích thước n, nên tổng quét vẫn xấp xỉ n. Mức sau nữa có bốn bài toán con tổng kích thước n, và cứ như vậy.
+At the root level, crossing scan work is roughly `n`. At the next level, two subproblems have combined size `n`, so scan work remains roughly `n`. The level after has four subproblems of combined size `n`, and so on.
 
-Số mức chia tới các đoạn một phần tử là **Θ(log n)** với n≥2. Mỗi mức thực hiện tổng cộng Θ(n) công việc kết hợp trong các nút có thể chia (ngoại trừ mức lá, tốn Θ(n) tổng cộng). Vì vậy:
+The number of levels down to single-element ranges is **`Θ(log n)`** for `n ≥ 2`. Each splittable level performs `Θ(n)` combine work in total (excluding the leaf level, which costs `Θ(n)` total). Hence:
 
-**`T(n)=Θ(n log n)`** cho n≥2, hoặc viết `Θ(n log(n+1))` khi muốn biểu diễn cả n=1 mà không có log 1 bằng 0.
+**`T(n) = Θ(n log n)`** for `n ≥ 2`, or written `Θ(n log(n + 1))` when covering `n = 1` without `log 1 = 0`.
 
-Theo định lý Master cho trường hợp hai nửa bằng nhau: `a=2`, `b=2`, `f(n)=Θ(n)`, nên thuộc trường hợp `f(n)=Θ(n^{log_b a})` và cho `Θ(n log n)`.
+By the Master theorem for equal halves: `a = 2`, `b = 2`, `f(n) = Θ(n)`, matching `f(n) = Θ(n^{log_b a})` and yielding `Θ(n log n)`.
 
-**Chi phí xấu nhất và tốt nhất của chính cài đặt này cùng bậc Θ(n log n)** khi n lớn: các lời gọi đệ quy và hai vòng quét vẫn chạy đầy đủ bất kể giá trị phần tử. Một đoạn tốt xuất hiện sớm không khiến mã tự dừng trước khi kiểm tra các trường hợp còn lại.
+**Worst-case and best-case runtimes of this implementation are both `Θ(n log n)`** for large `n`: all recursive calls and both crossing scans execute regardless of element values. Finding a good subarray early does not stop the code from checking remaining cases.
 
-### Bộ nhớ phụ
+### Auxiliary Space
 
-Hàm **không tạo bản sao của hai nửa mảng**: chỉ truyền tham chiếu `a` và hai chỉ số. Độ sâu lời gọi là **O(log n)**, mỗi lời gọi giữ một số hằng biến, nên bộ nhớ phụ đang hoạt động cho lời gọi đệ quy là **O(log n)**.
+The function **never copies array halves**: it passes only the reference `a` and two indices. Call depth is **`O(log n)`**, each frame holds a constant number of variables, so active stack memory for recursion is **`O(log n)`**.
 
-Nếu Java trả bản ghi `Result` mới ở nhiều nút, tổng số đối tượng kết quả **được cấp phát trong cả quá trình** là O(n), dù số đối tượng kết quả cần giữ đồng thời cùng ngăn xếp chỉ tăng theo độ sâu đệ quy. Việc cấp phát, thu gom rác và kích thước record là chi phí thực tế đáng lưu ý; không được đồng nhất “O(log n) bộ nhớ sống do thuật toán” với “chỉ O(log n) đối tượng từng được cấp phát”.
+Because Java allocates a new `Result` record at many nodes, total result objects **allocated over the entire execution** are `O(n)`, even though live result objects held simultaneously with the call stack scale only with recursion depth. Allocation, GC, and record footprint are practical costs worth noting; never equate "`O(log n)` live algorithm memory" with "only `O(log n)` objects ever allocated".
 
-Nếu một bản cài đặt dùng `Arrays.copyOfRange` để sao chép từng nửa ở các mức, chi phí bộ nhớ và thời gian thực tế sẽ khác; mã mẫu tránh sao chép.
+If an implementation used `Arrays.copyOfRange` to copy halves at every level, both memory and runtime behavior would differ; the sample code avoids copying.
 
-## 7. Bảng truy vết trên ví dụ kinh điển
+## 7. Trace Table on the Classic Example
 
-Dùng `a = [-2,1,-3,4,-1,2,1,-5,4]` với n=9, bài toán gốc `Solve(0,8)`.
+Using `a = [-2, 1, -3, 4, -1, 2, 1, -5, 4]` with `n = 9`, root call `Solve(0, 8)`.
 
-| Thành phần của lời gọi gốc | Đoạn | Tổng | Lý do |
+| Component of Root Call | Slice | Sum | Reason |
 |---|---|---:|---|
-| Nửa trái `[0,4]` | `[3,3]` chứa `[4]` | 4 | Tối ưu hoàn toàn ở nửa trái |
-| Nửa phải `[5,8]` | `[8,8]` chứa `[4]` | 4 | Tối ưu hoàn toàn ở nửa phải |
-| Hậu tố trái kết thúc tại 4 | `[3,4]` chứa `[4,-1]` | 3 | Không thể bỏ phần tử chỉ số 4 |
-| Tiền tố phải bắt đầu tại 5 | `[5,6]` chứa `[2,1]` | 3 | Không thể bỏ phần tử chỉ số 5 |
-| Kết hợp cắt ranh giới | `[3,6]` chứa `[4,-1,2,1]` | 6 | Tổng hai phần bắt buộc tiếp giáp |
-| Kết quả cuối | **`[3,6]`** | **6** | Lớn hơn 4 và 4 |
+| Left half `[0, 4]` | `[3, 3]` holding `[4]` | 4 | Optimal wholly inside left half |
+| Right half `[5, 8]` | `[8, 8]` holding `[4]` | 4 | Optimal wholly inside right half |
+| Left suffix ending at `4` | `[3, 4]` holding `[4, -1]` | 3 | Cannot drop index `4` |
+| Right prefix starting at `5` | `[5, 6]` holding `[2, 1]` | 3 | Cannot drop index `5` |
+| Boundary-crossing join | `[3, 6]` holding `[4, -1, 2, 1]` | 6 | Sum of two mandatory adjacent parts |
+| Final result | **`[3, 6]`** | **6** | Greater than `4` and `4` |
 
-Bước quét hậu tố trái và tiền tố phải mỗi bên **không bỏ qua ranh giới**. Nếu vô tình cho phép “hậu tố rỗng” có tổng 0, khi tất cả giá trị âm thuật toán có thể chọn một đoạn không hợp lệ hoặc làm sai định nghĩa trường hợp cắt qua cả hai nửa.
+The left suffix scan and right prefix scan must **never skip the boundary**. Accidentally allowing an "empty suffix" of sum `0` would make all-negative inputs select invalid slices or break the definition of crossing both halves.
 
-### Ví dụ toàn âm
+### All-Negative Example
 
-Với `[-8,-3,-6,-2,-5,-4]`, không tồn tại đoạn có tổng dương hay bằng 0. Tất cả đoạn chứa nhiều phần tử đều có tổng không lớn hơn phần tử lớn nhất trong các số âm này. Đáp án là đoạn `[-2]` tại `[3,3]`, tổng **-2**. Đây là bài kiểm thử tối thiểu để phát hiện thuật toán khởi tạo tổng tốt nhất bằng 0 không đúng quy ước.
+For `[-8, -3, -6, -2, -5, -4]`, no slice has positive or zero sum. Every multi-element slice sums to no more than the largest negative number among them. The answer is `[-2]` at `[3, 3]`, sum **`-2`**. This is the minimal test case for catching algorithms that wrongly initialize the best sum to `0`.
 
-### Ví dụ nhiều nghiệm hòa
+### Multiple Tied Optima Example
 
-Với `[2,-2,2]`:
+For `[2, -2, 2]`:
 
-- `[0,0]` có tổng 2.
-- `[0,2]` cũng có tổng 2.
-- `[2,2]` cũng có tổng 2.
+- `[0, 0]` has sum `2`.
+- `[0, 2]` also has sum `2`.
+- `[2, 2]` also has sum `2`.
 
-Nếu chỉ tối đa hóa tổng thì cả ba đều đúng. Với quy tắc phá hòa L rồi R, chọn **`[0,0]`**. Khi so sánh kết quả nửa trái, nửa phải và cắt ranh giới, không được chỉ dùng phép `>=` tùy tiện mà bỏ qua quy tắc tọa độ.
+If only maximizing sum, all three are valid. Under the `L`-then-`R` tie-breaker, **`[0, 0]`** is chosen. When comparing left, right, and crossing candidates, do not use an arbitrary `>=` while ignoring the coordinate rule.
 
-## 8. Chương trình Java 17+ hoàn chỉnh
+## 8. Complete Java 17+ Program
 
-Chương trình sau cung cấp:
+The program below provides:
 
-- `maximumDivideAndConquer`: trả kết quả bằng phương pháp chia để trị và quét đoạn vượt ranh giới.
-- `maximumKadane`: lời giải tham chiếu tuyến tính trên cùng hợp đồng và cùng quy tắc phá hòa.
-- `Result(sum,left,right)`: bản ghi chứa tổng `long` và hai chỉ số bao gồm.
-- `better`: hàm so sánh tập trung, dùng cho cả hai thuật toán để xử lý các trường hợp hòa nhất quán.
-- `show`: in kết quả của phương pháp chia để trị, đồng thời kiểm tra kết quả bằng Kadane; nếu khác nhau, báo lỗi kiểm chứng.
-- Mảng rỗng được báo bằng `sum=0, range=[-1,-1]` theo **hợp đồng API riêng**, không phải một đoạn không rỗng.
+- `maximumDivideAndConquer`: computes the result via divide and conquer with boundary-crossing scans.
+- `maximumKadane`: linear reference solution under the exact same contract and tie-breaker.
+- `Result(sum, left, right)`: record holding a `long` sum and two inclusive indices.
+- `better`: centralized comparator shared by both algorithms for consistent tie-breaking.
+- `show`: prints divide-and-conquer output and cross-checks against Kadane; throws on mismatch.
+- Empty arrays return `sum = 0, range = [-1, -1]` per an **explicit API contract**, not as a non-empty subarray.
 
-**Đầu vào hợp lệ:** `int[]` khác `null`. Tổng sử dụng kiểu `long`. Mã không thay đổi mảng ban đầu; các giới hạn RAM và chỉ số mảng Java vẫn áp dụng.
+**Valid input:** non-`null` `int[]`. Sums use `long`. The code never mutates the input array; standard Java RAM and array-index limits apply.
 
-Lưu thành tệp **`MaximumSubarrayDivideConquerDemo.java`**:
+Save as **`MaximumSubarrayDivideConquerDemo.java`**:
 
 ~~~java
 public final class MaximumSubarrayDivideConquerDemo {
@@ -291,7 +291,7 @@ public final class MaximumSubarrayDivideConquerDemo {
 
     private static final Result EMPTY = new Result(0, -1, -1);
 
-    // Ưu tiên tổng lớn, rồi chỉ số trái nhỏ, rồi chỉ số phải nhỏ.
+    // Prefer larger sum, then smaller left index, then smaller right index.
     private static Result better(Result a, Result b) {
         if (a.sum() != b.sum()) {
             return a.sum() > b.sum() ? a : b;
@@ -333,7 +333,7 @@ public final class MaximumSubarrayDivideConquerDemo {
         long bestLeftSum = Long.MIN_VALUE;
         int leftStart = mid;
 
-        // Hậu tố trái phải kết thúc tại mid.
+        // Left suffix must end at mid.
         for (int i = mid; i >= lo; i--) {
             running += values[i];
             if (running > bestLeftSum
@@ -347,7 +347,7 @@ public final class MaximumSubarrayDivideConquerDemo {
         long bestRightSum = Long.MIN_VALUE;
         int rightEnd = mid + 1;
 
-        // Tiền tố phải phải bắt đầu tại mid+1.
+        // Right prefix must start at mid+1.
         for (int j = mid + 1; j <= hi; j++) {
             running += values[j];
             if (running > bestRightSum
@@ -361,7 +361,7 @@ public final class MaximumSubarrayDivideConquerDemo {
                 bestLeftSum + bestRightSum, leftStart, rightEnd);
     }
 
-    // Lời giải O(n) với cùng quy tắc phá hòa.
+    // O(n) solution with the exact same tie-breaking rule.
     static Result maximumKadane(int[] values) {
         if (values == null) {
             throw new IllegalArgumentException("Null input");
@@ -382,7 +382,7 @@ public final class MaximumSubarrayDivideConquerDemo {
                 endingSum = restart;
                 endingStart = i;
             } else {
-                // Nếu hòa, giữ điểm bắt đầu cũ nhỏ hơn.
+                // On a tie, keep the smaller earlier start index.
                 endingSum = extend;
             }
 
@@ -422,14 +422,14 @@ public final class MaximumSubarrayDivideConquerDemo {
 }
 ~~~
 
-Biên dịch và chạy trong cùng thư mục, với JDK 17 hoặc mới hơn:
+Compile and run in the same directory with JDK 17 or newer:
 
 ~~~bash
 javac MaximumSubarrayDivideConquerDemo.java
 java MaximumSubarrayDivideConquerDemo
 ~~~
 
-**Kết quả đầu ra chính xác:**
+**Exact output:**
 
 ~~~text
 Classic: sum=6, range=[3,6]
@@ -441,25 +441,25 @@ All positive: sum=6, range=[0,2]
 Empty: sum=0, range=[-1,-1]
 ~~~
 
-### Đọc mã và kiểm tra tính đúng
+### Code Walkthrough and Correctness Check
 
-- `mid` được tính bằng `lo + (hi-lo)/2` để tránh cộng trực tiếp `lo+hi` có thể tràn trong những thuật toán chỉ số tổng quát.
-- `solve` luôn chia hai đoạn không rỗng khi `lo<hi`; không có vòng đệ quy vô hạn.
-- `crossing` khởi tạo `bestLeftSum` và `bestRightSum` bằng `Long.MIN_VALUE`, vì hai phía **bắt buộc có ít nhất một phần tử**. Nếu dùng 0, bài toàn âm có thể bị sai.
-- Khi hai tổng hậu tố trái bằng nhau, lấy chỉ số bắt đầu nhỏ hơn; khi hai tổng tiền tố phải bằng nhau, lấy chỉ số kết thúc nhỏ hơn.
-- `better` áp dụng đúng quy tắc tổng rồi L rồi R, không phụ thuộc thứ tự truyền đối số trừ khi hai kết quả giống hệt theo các trường đó.
-- `maximumKadane` khi so sánh “mở rộng” với “bắt đầu mới” dùng phép lớn hơn nghiêm ngặt `restart > extend`. Nếu bằng nhau, chọn mở rộng vì có chỉ số bắt đầu **sớm hơn**, đúng quy tắc phá hòa.
-- `Result` là `record` trong Java 17, có `equals` so sánh các thành phần. `show` báo `AssertionError` nếu hai thuật toán cho kết quả khác nhau, nên ví dụ còn kiểm tra tính nhất quán trên bộ dữ liệu mẫu.
-- Hai thuật toán đều dùng kiểu `long` cho tổng; phép cộng `int` vào `long` được thực hiện theo kiểu `long`. Đối với `int[]`, trị tuyệt đối của mọi phần tử không vượt `2³¹` và số phần tử biểu diễn được bằng chỉ số `int`, nên tổng độ lớn của một đoạn không vượt `(2³¹−1)·2³¹ < 2⁶²`; không vượt miền `long`.
+- `mid` is computed as `lo + (hi - lo) / 2` to avoid `lo + hi` overflow in general index-based algorithms.
+- `solve` always splits into two non-empty ranges when `lo < hi`; no infinite recursion can happen.
+- `crossing` initializes `bestLeftSum` and `bestRightSum` to `Long.MIN_VALUE`, since both sides **must include at least one element**. Using `0` breaks all-negative inputs.
+- On tied left suffix sums, the smaller start index is kept; on tied right prefix sums, the smaller end index is kept.
+- `better` enforces sum, then `L`, then `R`, independent of argument order unless two results are identical in all three fields.
+- `maximumKadane` compares "restart" vs. "extend" using strict `restart > extend`. On equality, it chooses extend because that keeps the **earlier** start index, matching the tie-breaker.
+- `Result` is a Java 17 `record` whose auto-generated `equals` compares components. `show` throws `AssertionError` if the two algorithms disagree, checking consistency across sample inputs.
+- Both algorithms use `long` for sums; adding `int` to `long` promotes to `long`. For any `int[]` array, element magnitudes are at most `2³¹` and lengths fit in `int` indices, so any subarray sum magnitude is strictly under `(2³¹ − 1)·2³¹ < 2⁶²`, never overflowing `long`.
 
-**Lưu ý:** so sánh kết quả hai thuật toán trên bộ dữ liệu mẫu chỉ là **một mức kiểm thử**, không thay thế chứng minh bất biến. Hai thuật toán có thể cùng mắc lỗi nếu cùng sai về hợp đồng. Nên tiếp tục kiểm thử bằng lời giải liệt kê trên mảng nhỏ như phần sau.
+**Note:** comparing two algorithms on sample inputs is only **one level of verification**, not a substitute for invariant proofs. Both algorithms could fail identically if both misinterpret the contract. Continue testing with an exhaustive brute-force oracle on small arrays as shown next.
 
-## 9. Kiểm thử độc lập bằng vét cạn
+## 9. Independent Verification via Brute Force
 
-Để xác nhận cả tổng lẫn chỉ số, với mảng ngắn có thể thử **mọi cặp chỉ số `L≤R`** và tính tổng theo vòng lặp tăng dần:
+To verify both sum and indices, for short arrays you can check **every index pair `L ≤ R`** and accumulate sums incrementally:
 
 ~~~java
-// Pseudocode Java ở trong một phương thức nhận int[] a và trả Result.
+// Java pseudocode inside a method receiving int[] a and returning Result.
 Result best = null;
 for (int l = 0; l < a.length; l++) {
     long running = 0;
@@ -469,16 +469,16 @@ for (int l = 0; l < a.length; l++) {
         best = best == null ? candidate : better(best, candidate);
     }
 }
-// Nếu mảng rỗng, dùng EMPTY theo hợp đồng riêng.
+// If empty array, return EMPTY per the explicit contract.
 ~~~
 
-Đoạn trên **không phải một lớp Java độc lập**; nó chỉ minh họa cách làm kiểm thử tham chiếu. Có `n(n+1)/2` đoạn không rỗng trong mảng độ dài n. Với mỗi l, cập nhật `running` khi r tăng, nên liệt kê và tính tổng tất cả đoạn trong **Θ(n²)** thời gian, O(1) trạng thái cộng thêm (không kể các đối tượng kết quả tạo tạm).
+The snippet above is **not a standalone Java class**; it only illustrates a reference test oracle. There are `n(n + 1) / 2` non-empty subarrays in an array of length `n`. Updating `running` as `r` advances enumerates and sums all slices in **`Θ(n²)`** time and `O(1)` extra state (excluding temporary result objects).
 
-Nếu tính lại tổng bằng một vòng lặp mới cho **từng** cặp `(L,R)` thì độ phức tạp sẽ thành O(n³) trong trường hợp xấu. Dùng tổng chạy `running` giảm chi phí của cách kiểm thử xuống Θ(n²).
+Recomputing each slice's sum from scratch with a third loop per `(L, R)` pair would worsen the oracle to `O(n³)`. Maintaining `running` keeps the test oracle `Θ(n²)`.
 
-### Bộ test quan trọng
+### Essential Test Cases
 
-| Dãy | Tổng lớn nhất | Đoạn theo quy tắc phá hòa |
+| Sequence | Maximum Sum | Range Under Tie-Breaker |
 |---|---:|---|
 | `[7]` | 7 | `[0,0]` |
 | `[-7]` | -7 | `[0,0]` |
@@ -491,104 +491,104 @@ Nếu tính lại tổng bằng một vòng lặp mới cho **từng** cặp `(L
 | `[0,1,0]` | 1 | `[0,1]` |
 | `[-2,1,-3,4,-1,2,1,-5,4]` | 6 | `[3,6]` |
 
-Thử các trường hợp này giúp phát hiện lỗi: không xử lý đoạn một phần tử, trả 0 cho toàn âm, sai dấu chỉ số, phá hòa không nhất quán, quên đoạn cắt ranh giới hoặc làm phép cộng với kiểu `int`.
+Testing these cases catches bugs: mishandling single-element arrays, returning `0` on all-negatives, off-by-one indices, inconsistent tie-breaking, omitting crossing slices, or summing in `int`.
 
-**Đối chiếu ngẫu nhiên:** sinh mảng nhỏ độ dài 0..12 với các giá trị -5..5; kết quả đệ quy và Kadane phải khớp với vét cạn về cả `sum`, `left` và `right`, sau khi áp dụng cùng hợp đồng mảng rỗng. Không cần sinh mảng lớn để kiểm chứng trường hợp biên, nhưng cần mảng lớn khi đo chi phí hiệu năng.
+**Randomized cross-checking:** generate small arrays of length `0..12` with values `-5..5`; both recursive and Kadane results must match brute force on `sum`, `left`, and `right` under the same empty-array contract. Large arrays are unnecessary for boundary bugs, though needed for performance benchmarking.
 
-## 10. Phương pháp tuyến tính Kadane và sự đánh đổi
+## 10. Kadane's Linear Algorithm and Trade-Offs
 
-**Kadane** sử dụng quy hoạch động theo vị trí cuối của đoạn. Đặt:
+**Kadane's algorithm** applies dynamic programming keyed by the ending position of the slice. Define:
 
-`ending[i]` = tổng lớn nhất của một đoạn không rỗng **kết thúc đúng tại i**.
+`ending[i]` = maximum sum of a non-empty subarray **ending exactly at `i`**.
 
-Với `i≥1`:
+For `i ≥ 1`:
 
-**`ending[i] = max(a[i], ending[i−1] + a[i])`**,
+**`ending[i] = max(a[i], ending[i − 1] + a[i])`**,
 
-và `ending[0]=a[0]`. Ở mỗi chỉ số, đoạn tốt nhất kết thúc tại i chỉ có hai dạng: bắt đầu tại i, hoặc nối thêm `a[i]` vào một đoạn tốt nhất kết thúc tại i−1. Đáp án toàn cục là tổng lớn nhất trong các `ending[i]`.
+with `ending[0] = a[0]`. At each index, the best subarray ending at `i` either starts fresh at `i` or appends `a[i]` to the best subarray ending at `i − 1`. The global answer is the maximum across all `ending[i]`.
 
-Mỗi phần tử được xử lý một lần, nên thời gian **Θ(n)**, bộ nhớ phụ **Θ(1)** nếu chỉ giữ trạng thái cần thiết. Để trả tọa độ, theo dõi điểm bắt đầu của đoạn tốt nhất kết thúc tại i và cập nhật đáp án toàn cục khi cần. Nếu đề yêu cầu phá hòa, phải giữ quy tắc nhất quán; mã mẫu đã làm điều đó.
+Each element is processed once, yielding **`Θ(n)`** time and **`Θ(1)`** auxiliary state if keeping only the running state. To recover indices, track the start index of the current ending subarray and update the global best as needed. If tie-breaking is required, keep the rule consistent; the sample code does so.
 
-### So sánh giữa hai cách
+### Comparing the Two Approaches
 
-| Tiêu chí | Chia để trị với quét đoạn cắt | Kadane |
+| Criterion | Divide and Conquer with Crossing Scan | Kadane |
 |---|---|---|
-| Ý tưởng | Giải tối ưu trái, tối ưu phải, tối ưu cắt ranh giới | Tối ưu của đoạn kết thúc tại từng vị trí |
-| Thời gian | **Θ(n log n)** | **Θ(n)** |
-| Bộ nhớ phụ hoạt động | **O(log n)** cho đệ quy; không sao chép mảng | **O(1)** trạng thái |
-| Có thể trả chỉ số? | Có; mang tổng và hai đầu đoạn qua đệ quy | Có; theo dõi đầu đoạn đang chạy |
-| Xử lý toàn âm | Đúng nếu bắt buộc hai phần cắt ranh giới không rỗng và base đúng | Đúng nếu khởi tạo bằng phần tử đầu, không mặc định tổng tốt nhất là 0 |
-| Điểm học thuật | Chia–trị–kết hợp, chứng minh trường hợp cắt ranh giới, truy hồi | Quy hoạch động, tối ưu một lượt, trạng thái |
-| Tình huống thực dụng | Cần minh họa chia để trị hoặc mở rộng sang cấu trúc phân đoạn | Tìm max subarray một lần trên dãy tĩnh, thường thích hợp hơn |
+| Core idea | Best left, best right, best boundary-crossing | Best subarray ending at each index |
+| Time | **`Θ(n log n)`** | **`Θ(n)`** |
+| Active auxiliary space | **`O(log n)`** for recursion; no array copying | **`O(1)`** state |
+| Can return indices? | Yes; carry sum and endpoints through recursion | Yes; track start of active run |
+| Handles all-negative? | Yes if both crossing halves are non-empty and base case is sound | Yes if initialized to first element, not `0` |
+| Pedagogical focus | Divide-conquer-combine, crossing proof, recurrence | Dynamic programming, single-pass optimum, state |
+| Practical use | Demonstrating divide and conquer or extending to segment structures | Single-pass static max subarray, usually preferred |
 
-**Không nên tuyên bố O(n log n) là tốt hơn O(n)** vì cùng là thuật toán chuẩn. Nếu chỉ cần tìm đoạn có tổng lớn nhất một lần trên dãy và dữ liệu có thể duyệt tuần tự, Kadane đạt cận tốt hơn. Giá trị chính của lời giải chia để trị là phương pháp thiết kế và khả năng mở rộng sang những bài có phép **gộp thông tin hai nửa**.
+**Never claim `O(n log n)` beats `O(n)`** among standard algorithms. If you only need the maximum subarray once on a sequential array, Kadane achieves a strictly better bound. The primary value of the divide-and-conquer solution lies in its design pattern and extensibility to problems that **merge half-range summaries**.
 
-## 11. Mở rộng: gộp bốn thông tin để đạt O(n)
+## 11. Extension: Merging Four Summary Fields to Achieve `O(n)`
 
-Có một biến thể chia để trị khác **không cần quét toàn bộ đoạn cắt ranh giới ở mỗi mức**. Thay vào đó, mỗi nút trả bốn thông tin:
+Another divide-and-conquer variant **avoids scanning the crossing region at every level**. Instead, each node returns four values:
 
-1. **Total:** tổng của toàn bộ đoạn.
-2. **Prefix:** tổng lớn nhất của đoạn không rỗng bắt đầu tại đầu đoạn.
-3. **Suffix:** tổng lớn nhất của đoạn không rỗng kết thúc tại cuối đoạn.
-4. **Best:** tổng lớn nhất của đoạn không rỗng bất kỳ trong đoạn.
+1. **Total:** sum of the entire slice.
+2. **Prefix:** maximum sum of a non-empty prefix starting at the slice start.
+3. **Suffix:** maximum sum of a non-empty suffix ending at the slice end.
+4. **Best:** maximum sum of any non-empty subarray inside the slice.
 
-Với nửa trái A và nửa phải B:
+Given left half `A` and right half `B`:
 
-- `Total(A+B) = Total(A) + Total(B)`.
-- `Prefix(A+B) = max(Prefix(A), Total(A)+Prefix(B))`.
-- `Suffix(A+B) = max(Suffix(B), Total(B)+Suffix(A))`.
-- `Best(A+B) = max(Best(A), Best(B), Suffix(A)+Prefix(B))`.
+- `Total(A + B) = Total(A) + Total(B)`.
+- `Prefix(A + B) = max(Prefix(A), Total(A) + Prefix(B))`.
+- `Suffix(A + B) = max(Suffix(B), Total(B) + Suffix(A))`.
+- `Best(A + B) = max(Best(A), Best(B), Suffix(A) + Prefix(B))`.
 
-Các phép gộp trên cần **O(1)** phép toán số học mỗi nút khi đã có bốn thông tin của hai con. Vì vậy quan hệ truy hồi là:
+Each combine takes **`O(1)`** arithmetic operations once both children provide those four values. Hence the recurrence is:
 
-`T(n)=2T(n/2)+O(1)=Θ(n)`.
+`T(n) = 2T(n/2) + O(1) = Θ(n)`.
 
-Đây là **một thuật toán chia để trị khác**, không phải chi phí của lời giải quét đoạn cắt ranh giới đã triển khai ở trên. Để trả **chỉ số** và thực hiện phá hòa theo L/R, mỗi trường Prefix/Suffix/Best phải mang thêm tọa độ phù hợp và quy tắc gộp nhất quán. Không chỉ đổi công thức số học rồi mặc nhiên cho rằng chỉ số vẫn đúng.
+This is **a different divide-and-conquer algorithm**, not the cost of the crossing-scan version implemented above. To return **indices** and break ties by `L`/`R`, each `Prefix`/`Suffix`/`Best` field must also carry endpoints and apply a consistent merge rule. Never swap arithmetic formulas and assume indices automatically remain valid.
 
-Cách gộp bốn thông tin còn là nền tảng của **segment tree cho maximum subarray**: mỗi nút lưu tổng, tiền tố tốt nhất, hậu tố tốt nhất và đoạn tốt nhất; khi cập nhật một phần tử, chỉ phải cập nhật các nút trên đường từ lá tới gốc, thường O(log n) bước. Nếu không có cập nhật và chỉ cần kết quả một lần, Kadane vẫn đơn giản hơn.
+This four-field merge also forms the basis of a **segment tree for maximum subarray**: each node stores total, best prefix, best suffix, and best subarray; on a point update, only nodes along the leaf-to-root path need updating, typically `O(log n)` steps. Without updates and with only a single query, Kadane remains simpler.
 
-## 12. Mở rộng: quan hệ với tổng tiền tố
+## 12. Extension: Connection to Prefix Sums
 
-Đặt `P[0]=0` và `P[i+1]=P[i]+a[i]`. Tổng đoạn đóng `[L,R]` có thể viết:
+Define `P[0] = 0` and `P[i + 1] = P[i] + a[i]`. The sum of closed slice `[L, R]` can be written:
 
-**`S(L,R)=P[R+1]-P[L]`**.
+**`S(L, R) = P[R + 1] − P[L]`**.
 
-Với mỗi vị trí kết thúc `R`, ta cần chọn `L≤R` sao cho `P[L]` nhỏ nhất. Vì vậy có thể duyệt từ trái qua phải, lưu **giá trị tiền tố nhỏ nhất đã gặp trước vị trí hiện tại**, lấy hiệu với `P[R+1]` để có tổng lớn nhất kết thúc tại R. Sau đó chọn tốt nhất qua mọi R.
+For each ending position `R`, we want `L ≤ R` minimizing `P[L]`. Thus we can scan left to right, tracking the **minimum prefix value seen prior to the current position**, and subtract it from `P[R + 1]` to get the maximum sum ending at `R`. Taking the best across all `R` yields the answer.
 
-Cách này cũng đạt **Θ(n)** thời gian và có thể dùng O(1) trạng thái nếu không lưu cả mảng P. Nếu cần phá hòa bằng L nhỏ nhất, khi có nhiều vị trí tiền tố nhỏ nhất bằng nhau nên giữ vị trí xuất hiện sớm nhất. Sau đó xét R theo thứ tự tăng giúp xử lý tie của R đúng quy tắc.
+This also runs in **`Θ(n)`** time and can use `O(1)` state without storing the full `P` array. To break ties by smallest `L`, whenever multiple prefixes tie for the minimum value, retain the earliest index. Scanning `R` in increasing order then handles `R` ties consistently.
 
-**Liên hệ tư duy:** Kadane tối ưu một đoạn theo **điểm kết thúc**; cách tổng tiền tố tối ưu bằng cách chọn **điểm bắt đầu có tiền tố nhỏ nhất**; chia để trị tối ưu bằng cách phân loại nghiệm theo **ranh giới chia**. Ba góc nhìn giải cùng bài toán nhưng có đặc tính triển khai và độ phức tạp khác nhau.
+**Conceptual link:** Kadane optimizes by **ending position**; prefix sums optimize by picking the **starting position with minimum prefix**; divide and conquer optimizes by classifying solutions relative to the **split boundary**. Three perspectives solve the same problem with distinct implementation traits and complexities.
 
-## 13. Sai lầm thường gặp và cách tránh
+## 13. Common Mistakes and How to Avoid Them
 
-1. **Trả 0 cho mảng toàn âm dù đề yêu cầu đoạn không rỗng.** Phải lấy tổng lớn nhất trong những đoạn có ít nhất một phần tử; đáp án có thể âm.
-2. **Quên trường hợp cắt ranh giới.** Chỉ xét đáp án bên trái và bên phải sẽ bỏ lỡ các đoạn như `[4,-1,2,1]`.
-3. **Gộp hậu tố/trước tố sai.** Đoạn cắt ranh giới phải sử dụng hậu tố **kết thúc tại mid** và tiền tố **bắt đầu tại mid+1**. Đoạn tốt nhất nội bộ từng nửa không nhất thiết nối được với nhau.
-4. **Khởi tạo tổng hậu tố/tiền tố tốt nhất bằng 0.** Điều đó cho phép bên trái hoặc bên phải rỗng, vi phạm định nghĩa đoạn cắt qua cả hai nửa.
-5. **Tạo hai nửa bằng sao chép mảng ở mọi mức.** Tăng chi phí cấp phát; chỉ cần truyền `lo,hi` và mảng gốc.
-6. **Lỗi chỉ số ranh giới:** nửa trái dùng `[lo,mid]`, nửa phải dùng `[mid+1,hi]`, không có phần tử bị bỏ hoặc đếm hai lần.
-7. **Trộn chỉ số 0-based với 1-based:** vị trí đầu trong Java là 0. Nếu đề cần 1-based, chuyển chỉ số sau khi tìm xong.
-8. **Sai quy tắc hòa:** nếu trả chỉ số, hai cài đặt có cùng tổng nhưng chọn cặp khác không nhất thiết “sai” khi đề không quy định tie; nhưng sẽ không khớp bài này vì đã đặt quy tắc L rồi R.
-9. **Dùng int cho tổng lớn:** một `int` có thể đủ cho mỗi phần tử nhưng tổng nhiều phần tử có thể vượt `Integer.MAX_VALUE`. Dùng `long` cho tổng.
-10. **Quên n=0 khi API cho phép rỗng:** không gọi `solve(a,0,-1)`; phải xử lý rỗng theo một hợp đồng riêng trước khi đệ quy.
-11. **Nói lời giải chia để trị chuẩn là O(n) chỉ vì chia đôi n:** bước tìm đoạn cắt ranh giới quét Θ(n) tại mỗi mức, nên tổng Θ(n log n).
-12. **Nói thuật toán luôn dùng O(n) bộ nhớ phụ:** nếu chỉ truyền chỉ số, bộ nhớ ngăn xếp hoạt động O(log n); nhưng bản cài đặt tạo O(n) đối tượng `Result` qua toàn bộ quá trình.
-13. **Dùng Kadane dạng cho phép đoạn rỗng trong khi so sánh với chia để trị không rỗng:** hai thuật toán sẽ bất đồng trên dãy toàn âm. Phải đồng bộ hợp đồng.
-14. **So sánh kết quả Java `record` không đúng kiểu:** với record, `equals` so sánh các thành phần theo định nghĩa sinh tự động. Với lớp tự định nghĩa không override `equals`, không được mặc nhiên dựa vào `Object.equals` để kiểm tra giá trị các trường.
+1. **Returning `0` for all-negative arrays when non-empty is required.** Must take the maximum sum among slices with at least one element; the answer can be negative.
+2. **Forgetting the boundary-crossing case.** Checking only left and right misses slices like `[4, -1, 2, 1]`.
+3. **Joining wrong suffix/prefix.** The crossing slice must use a suffix **ending at `mid`** and a prefix **starting at `mid + 1`**. Internal best slices in each half do not necessarily meet.
+4. **Initializing best suffix/prefix sum to `0`.** That allows one side to be empty, violating the definition of crossing both halves.
+5. **Copying subarrays at every recursion level.** Increases allocation overhead; pass `lo, hi` and the original array instead.
+6. **Boundary index bugs:** left uses `[lo, mid]` and right uses `[mid + 1, hi]`, with no element dropped or double-counted.
+7. **Mixing 0-based and 1-based indexing:** Java arrays start at `0`. If 1-based output is required, convert only after solving.
+8. **Inconsistent tie-breaking:** when returning indices, two implementations returning different slices of equal sum are not necessarily "wrong" if the spec leaves ties open, yet they will fail to match this lesson's `L`-then-`R` contract.
+9. **Using `int` for large sums:** `int` may hold each element, yet their sum can exceed `Integer.MAX_VALUE`. Use `long` for sums.
+10. **Forgetting `n = 0` when empty arrays are allowed:** never call `solve(a, 0, -1)`; handle empty arrays via the explicit contract before recursing.
+11. **Claiming the standard divide-and-conquer solution is `O(n)` just because it halves `n`:** the crossing scan takes `Θ(n)` per level, giving `Θ(n log n)` total.
+12. **Claiming the algorithm always uses `O(n)` auxiliary space:** passing indices keeps active stack space `O(log n)`, though this implementation allocates `O(n)` `Result` objects over the full run.
+13. **Comparing an empty-allowing Kadane against a non-empty divide-and-conquer:** they will disagree on all-negative inputs. Align the contracts.
+14. **Misusing `equals` on non-record result classes:** Java `record` types compare components automatically. For custom classes without an `equals` override, never rely on `Object.equals` to compare field values.
 
-## 14. Checklist trước khi hoàn thành bài toán
+## 14. Pre-Completion Checklist
 
-- Đề yêu cầu **đoạn liên tiếp** hay tập con không liên tiếp?
-- Đoạn có bắt buộc **không rỗng** không? Nếu mảng rỗng, API báo bằng cách nào?
-- Có cần trả **chỉ số** hay chỉ tổng? Nếu nhiều nghiệm cùng tổng, quy tắc phá hòa là gì?
-- Với mỗi lời gọi `Solve(lo,hi)`, cơ sở `lo==hi` đã trả đúng phần tử đơn lẻ chưa?
-- Khi `lo<hi`, hai nửa có bao phủ toàn bộ và không trùng nhau không?
-- Bước kết hợp có lấy **hậu tố trái buộc chạm mid** và **tiền tố phải buộc chạm mid+1** không?
-- Các tổng đều tính bằng kiểu `long` và không có tràn số trong phạm vi dữ liệu hợp lệ không?
-- Hàm chọn đáp án có so **tổng, L, R** theo đúng thứ tự và dùng thống nhất trong mọi nhánh không?
-- Đã chứng minh ba loại đoạn bao phủ mọi nghiệm và thuật toán luôn dừng chưa?
-- Đã tính chi phí quét Θ(n) ở mỗi mức, dẫn tới Θ(n log n) và bộ nhớ đệ quy O(log n) chưa?
-- Đã thử mảng một phần tử, toàn âm, toàn 0, toàn dương, nhiều nghiệm hòa, và đoạn tốt nhất cắt ranh giới chưa?
-- Khi chỉ cần đáp án trên mảng tĩnh một lần, có nên dùng Kadane Θ(n) thay vì chia để trị Θ(n log n) không?
+- Does the problem ask for a **contiguous subarray** or a non-contiguous subsequence?
+- Must the subarray be **non-empty**? How does the API signal an empty array?
+- Should it return **indices** or only the sum? On tied sums, what is the tie-breaking rule?
+- For `Solve(lo, hi)`, does the base case `lo == hi` return the single element properly?
+- When `lo < hi`, do the two halves cover the entire range without overlap?
+- Does the combine step take the **left suffix forced to touch `mid`** and the **right prefix forced to touch `mid + 1`**?
+- Are all sums computed in **`long`** without overflow over valid inputs?
+- Does the candidate selector compare **sum, `L`, `R`** in the exact order consistently across every branch?
+- Have you proved the three cases cover all solutions and the recursion terminates?
+- Did you account for the `Θ(n)` scan at every level, leading to `Θ(n log n)` time and `O(log n)` recursion space?
+- Have you tested single-element, all-negative, all-zero, all-positive, tied optima, and boundary-crossing cases?
+- When only a one-off answer on a static array is needed, should you use `Θ(n)` Kadane instead of `Θ(n log n)` divide and conquer?
 
-**Ghi nhớ:** với bài toán đoạn con liên tiếp có tổng lớn nhất, chia để trị thành công vì mọi đoạn tối ưu hoặc nằm trọn bên trái, nằm trọn bên phải, hoặc **bắt buộc đi qua ranh giới**. Đoạn cắt ranh giới được tạo từ **hậu tố tốt nhất của nửa trái** và **tiền tố tốt nhất của nửa phải**; việc quét này ở mỗi mức khiến lời giải cơ bản tốn **Θ(n log n)**, còn Kadane hoặc phép gộp bốn thông tin có thể đạt **Θ(n)**.
+**Key takeaway:** for the maximum contiguous subarray problem, divide and conquer works because every optimal slice lies wholly on the left, wholly on the right, or **necessarily crosses the split boundary**. The crossing slice combines the **left half's best suffix** and the **right half's best prefix**; scanning these at each level makes the basic solution **`Θ(n log n)`**, whereas Kadane or four-field summary merging achieves **`Θ(n)`**.

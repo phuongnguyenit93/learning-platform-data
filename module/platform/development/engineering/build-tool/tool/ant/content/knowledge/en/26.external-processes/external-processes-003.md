@@ -1,19 +1,19 @@
-# Thiết lập executable, dir, environment và điều kiện hệ điều hành
+# Configuring executable, dir, environment, and OS Conditions
 
-Apache Ant thường được dùng để biên dịch, kiểm thử và đóng gói Java, nhưng một quy trình build còn có thể cần gọi chương trình bên ngoài: Git, Docker, một script triển khai, công cụ sinh mã hoặc một CLI chuyên dụng. Task `<exec>` cho phép Ant khởi chạy tiến trình ngoài và truyền cho tiến trình đó lệnh, thư mục làm việc, biến môi trường cùng các đối số.
+Apache Ant is commonly used to compile, test, and package Java, but a build process may also need to invoke external programs: Git, Docker, a deployment script, a code generator, or a specialized CLI. The `<exec>` task allows Ant to launch an external process and pass it the command, working directory, environment variables, and arguments.
 
-Khi build chạy trên nhiều máy hoặc nhiều hệ điều hành, bốn phần cấu hình cần được hiểu rõ:
+When a build runs across multiple machines or operating systems, four configuration areas must be clearly understood:
 
-- `executable`: chương trình hoặc script cần chạy.
-- `dir`: thư mục làm việc hiện tại của tiến trình con.
-- `env` và `newenvironment`: các biến môi trường được truyền cho tiến trình.
-- `os` hoặc điều kiện `<os>`: giới hạn lệnh theo hệ điều hành hiện tại.
+- `executable`: the program or script to run.
+- `dir`: the current working directory of the child process.
+- `env` and `newenvironment`: the environment variables passed to the process.
+- `os` or the `<os>` condition: restricting commands to the current operating system.
 
-Thiết lập đúng những phần này giúp build không phụ thuộc ngầm vào thư mục terminal, PATH hay cấu hình riêng của một máy phát triển.
+Configuring these parts properly prevents the build from implicitly depending on a terminal directory, `PATH`, or the private setup of a single developer machine.
 
-## 1. Cấu trúc cơ bản của task exec
+## 1. Basic Structure of the exec Task
 
-Ví dụ gọi Git để lấy phiên bản:
+Example calling Git to retrieve its version:
 
 ```xml
 <target name="show-git-version">
@@ -23,9 +23,9 @@ Ví dụ gọi Git để lấy phiên bản:
 </target>
 ```
 
-Task `<exec>` khởi chạy chương trình `git` với đối số `--version`. `failonerror="true"` yêu cầu Ant làm build thất bại nếu chương trình trả mã thoát khác 0.
+The `<exec>` task launches the `git` program with the `--version` argument. `failonerror="true"` tells Ant to fail the build if the program returns a non-zero exit code.
 
-Một lệnh gọi đầy đủ có thể có dạng:
+A full invocation might look like:
 
 ```xml
 <exec executable="tools/release-checker"
@@ -39,11 +39,11 @@ Một lệnh gọi đầy đủ có thể có dạng:
 </exec>
 ```
 
-Trong ví dụ, Ant chạy executable trong thư mục project, truyền đường dẫn artifact và chế độ kiểm tra, đồng thời đặt timeout 60 giây. Đối số được khai báo thành từng phần tử riêng để giữ đúng ranh giới token, kể cả khi đường dẫn có dấu cách.
+In the example, Ant runs the executable in the project directory, passes the artifact path and verification mode, and sets a 60-second timeout. Arguments are declared as separate elements to preserve token boundaries, even when paths contain spaces.
 
-## 2. Thiết lập executable
+## 2. Configuring executable
 
-Thuộc tính `executable` chỉ định tên lệnh hoặc đường dẫn đến chương trình cần khởi chạy. Ví dụ:
+The `executable` attribute specifies the command name or path to the program to launch. Example:
 
 ```xml
 <exec executable="java" failonerror="true">
@@ -56,7 +56,7 @@ Thuộc tính `executable` chỉ định tên lệnh hoặc đường dẫn đ�
 </exec>
 ```
 
-Nếu chương trình đã nằm trong `PATH` của môi trường chạy Ant, có thể dùng tên lệnh như `java`, `git` hoặc `docker`. Nếu chương trình nằm ở vị trí riêng của dự án, có thể chỉ định đường dẫn:
+If the program is already in the `PATH` of the environment running Ant, you can use command names like `java`, `git`, or `docker`. If the program resides in a project-specific location, you can specify the path:
 
 ```xml
 <property name="tool.dir" location="${basedir}/tools"/>
@@ -68,13 +68,13 @@ Nếu chương trình đã nằm trong `PATH` của môi trường chạy Ant, c
 </exec>
 ```
 
-Đường dẫn executable có thể khác nhau giữa Windows, Linux và macOS. Khi dự án cung cấp script theo từng nền tảng, nên đặt đường dẫn trong property riêng và chọn target phù hợp với hệ điều hành.
+Executable paths may differ across Windows, Linux, and macOS. When a project provides per-platform scripts, put the paths in separate properties and choose the target matching the operating system.
 
-Không ghép cả câu lệnh và tham số vào `executable`. Chương trình cần chạy thuộc `executable`; các tham số của nó đặt trong `<arg>`. Điều này giúp Ant truyền đối số trực tiếp mà không phải dựa vào cách shell phân tích chuỗi.
+Do not combine both the command and arguments into `executable`. The program to run belongs in `executable`; its parameters go inside `<arg>`. This lets Ant pass arguments directly without relying on shell string parsing.
 
-## 3. Truyền đối số cho tiến trình con
+## 3. Passing Arguments to the Child Process
 
-Mỗi `<arg value="..."/>` biểu diễn một đối số. Ví dụ:
+Each `<arg value="..."/>` represents a single argument. Example:
 
 ```xml
 <exec executable="java" failonerror="true">
@@ -85,23 +85,23 @@ Mỗi `<arg value="..."/>` biểu diễn một đối số. Ví dụ:
 </exec>
 ```
 
-Task truyền bốn đối số riêng cho executable `java`. `file` phù hợp khi đối số là đường dẫn vì Ant xử lý nó như một giá trị đường dẫn, kể cả khi có khoảng trắng.
+The task passes four separate arguments to the `java` executable. `file` is suitable when the argument is a path because Ant handles it as a path value, even when it contains spaces.
 
-Một số thuộc tính thường dùng của nested `<arg>`:
+Some commonly used attributes of nested `<arg>`:
 
-| Thuộc tính | Công dụng |
+| Attribute | Purpose |
 |---|---|
-| `value` | Truyền một đối số với giá trị đã chỉ định |
-| `file` | Truyền đường dẫn file dưới dạng một đối số |
-| `path` | Chuyển một path thành chuỗi theo dấu phân cách của nền tảng |
-| `pathref` | Dùng một path đã khai báo bằng `id` |
-| `line` | Phân tích một dòng thành nhiều đối số |
+| `value` | Passes a single argument with the specified value |
+| `file` | Passes a file path as a single argument |
+| `path` | Converts a path into a string using the platform's path separator |
+| `pathref` | Uses a path already declared with `id` |
+| `line` | Parses a line into multiple arguments |
 
-Ưu tiên `value` hoặc `file` cho từng token. `line` ngắn hơn nhưng cần chú ý quy tắc quote và tokenization. Không thêm dấu nháy kép chỉ để giữ một chuỗi có dấu cách khi đã dùng `value` hoặc `file`; Ant truyền mỗi phần tử `<arg>` như một đối số độc lập.
+Prefer `value` or `file` for individual tokens. `line` is shorter, but requires care with quoting and tokenization rules. Do not add double quotes just to preserve a string with spaces when already using `value` or `file`; Ant passes each `<arg>` element as an independent argument.
 
-## 4. Thiết lập thư mục làm việc bằng dir
+## 4. Setting the Working Directory with dir
 
-Thuộc tính `dir` xác định working directory (thư mục làm việc hiện tại) của tiến trình con. Các đường dẫn tương đối mà chương trình bên ngoài tự mở thường được tính từ thư mục này.
+The `dir` attribute defines the working directory (current working directory) of the child process. Relative paths that the external program opens itself are normally resolved from this directory.
 
 ```xml
 <exec executable="git"
@@ -111,13 +111,13 @@ Thuộc tính `dir` xác định working directory (thư mục làm việc hiệ
 </exec>
 ```
 
-Nếu bỏ `dir`, tiến trình thường kế thừa thư mục làm việc của Ant. Thư mục đó có thể khác nhau tùy cách build được gọi: terminal của IDE, CI runner hoặc một script cha. Để build dễ tái hiện, nên đặt `dir` rõ ràng.
+If `dir` is omitted, the process typically inherits Ant's working directory. That directory may differ depending on how the build is invoked: an IDE terminal, a CI runner, or a parent script. For reproducible builds, set `dir` explicitly.
 
-### 4.1. dir không thay đổi basedir của Ant
+### 4.1. dir Does Not Change Ant's basedir
 
-`dir` chỉ thay đổi working directory của tiến trình được `<exec>` khởi chạy. Nó không thay đổi property `${basedir}` và cũng không thay đổi cách Ant phân giải các đường dẫn trong những task khác.
+`dir` only changes the working directory of the process launched by `<exec>`. It does not change the `${basedir}` property, nor does it alter how Ant resolves paths in other tasks.
 
-Ví dụ:
+Example:
 
 ```xml
 <property name="project.root" location="${basedir}"/>
@@ -129,11 +129,11 @@ Ví dụ:
 <echo message="Ant basedir remains ${project.root}"/>
 ```
 
-Git chạy trong thư mục `frontend`, còn `project.root` vẫn trỏ đến project root của Ant. Hai khái niệm này độc lập.
+Git runs in the `frontend` directory, while `project.root` still points to Ant's project root. These two concepts are independent.
 
-### 4.2. Bảo đảm working directory tồn tại
+### 4.2. Ensuring the Working Directory Exists
 
-Nếu thư mục làm việc được tạo trong build, hãy tạo nó trước khi gọi tiến trình:
+If the working directory is created during the build, create it before invoking the process:
 
 ```xml
 <target name="prepare-tool-dir">
@@ -149,11 +149,11 @@ Nếu thư mục làm việc được tạo trong build, hãy tạo nó trước
 </target>
 ```
 
-Đường dẫn `dir` phải trỏ đến một thư mục hợp lệ và có thể truy cập. Nếu thư mục không tồn tại hoặc tiến trình không có quyền truy cập, Ant có thể không khởi chạy được command.
+The `dir` path must point to a valid, accessible directory. If the directory does not exist or the process lacks access permissions, Ant may fail to launch the command.
 
-## 5. Thiết lập biến môi trường bằng env
+## 5. Setting Environment Variables with env
 
-Nested element `<env>` truyền biến môi trường cho tiến trình con. Ví dụ:
+The nested `<env>` element passes environment variables to the child process. Example:
 
 ```xml
 <exec executable="java"
@@ -166,25 +166,25 @@ Nested element `<env>` truyền biến môi trường cho tiến trình con. Ví
 </exec>
 ```
 
-Trong tiến trình Java, có thể đọc các biến đó bằng:
+Inside the Java process, those variables can be read via:
 
 ```java
 String environment = System.getenv("APP_ENV");
 String appHome = System.getenv("APP_HOME");
 ```
 
-Các thuộc tính thường dùng của `<env>`:
+Commonly used attributes of `<env>`:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `key` | Tên biến môi trường |
-| `value` | Giá trị dạng chuỗi |
-| `path` | Giá trị dạng đường dẫn, được chuyển sang dấu phân cách phù hợp hệ điều hành |
-| `file` | Giá trị lấy từ đường dẫn file |
+| `key` | Environment variable name |
+| `value` | String value |
+| `path` | Path value, converted to the operating system's separator |
+| `file` | Value taken from a file path |
 
-Thông thường, dùng `key` cùng một trong các thuộc tính `value`, `path` hoặc `file`. `path` hữu ích cho biến như `PATH`, `CLASSPATH` hoặc biến chứa danh sách thư mục theo quy ước nền tảng.
+Typically, use `key` together with one of `value`, `path`, or `file`. `path` is useful for variables like `PATH`, `CLASSPATH`, or variables holding a directory list according to platform conventions.
 
-Ví dụ đặt biến chứa đường dẫn:
+Example setting a variable containing a path:
 
 ```xml
 <exec executable="java" dir="${basedir}" failonerror="true">
@@ -194,11 +194,11 @@ Ví dụ đặt biến chứa đường dẫn:
 </exec>
 ```
 
-Giá trị `path` được Ant chuyển theo quy tắc phân cách path của hệ điều hành. Nếu chương trình cần một chuỗi đường dẫn thông thường chứ không phải path-list, dùng `value`.
+A `path` value is converted by Ant according to the operating system's path-separator rules. If the program needs an ordinary path string rather than a path list, use `value`.
 
-## 6. Kế thừa môi trường và newenvironment
+## 6. Environment Inheritance and newenvironment
 
-Theo mặc định, tiến trình con nhận môi trường kế thừa từ tiến trình Ant, sau đó các biến được khai báo trong `<env>` được bổ sung hoặc thay thế theo tên tương ứng.
+By default, the child process inherits the environment from the Ant process, and variables declared in `<env>` are then added or replaced by matching name.
 
 ```xml
 <exec executable="java" dir="${basedir}" failonerror="true">
@@ -207,7 +207,7 @@ Theo mặc định, tiến trình con nhận môi trường kế thừa từ ti�
 </exec>
 ```
 
-Nếu cần một môi trường hoàn toàn mới, có thể đặt `newenvironment="true"`:
+If a completely fresh environment is needed, you can set `newenvironment="true"`:
 
 ```xml
 <exec executable="java"
@@ -220,13 +220,13 @@ Nếu cần một môi trường hoàn toàn mới, có thể đặt `newenviron
 </exec>
 ```
 
-Với `newenvironment="true"`, tiến trình chỉ nhận các biến môi trường được khai báo cho task. Các biến hệ thống có thể cần thiết như `PATH`, `SystemRoot`, `TEMP`, `HOME` hoặc biến định vị runtime có thể không còn sẵn có nếu không khai báo lại.
+With `newenvironment="true"`, the process receives only the environment variables declared for the task. Potentially required system variables such as `PATH`, `SystemRoot`, `TEMP`, `HOME`, or runtime-locating variables may no longer be available unless re-declared.
 
-Vì vậy, chỉ bật `newenvironment="true"` khi thực sự muốn cô lập môi trường và đã xác định đầy đủ biến cần thiết. Với phần lớn build thông thường, giữ mặc định để kế thừa môi trường rồi ghi đè một số biến cần thiết sẽ đơn giản hơn.
+Therefore, only enable `newenvironment="true"` when you genuinely want to isolate the environment and have identified every required variable. For most regular builds, keeping the default to inherit the environment and overriding specific needed variables is simpler.
 
-## 7. Đọc biến môi trường hiện có vào Ant property
+## 7. Reading Existing Environment Variables into Ant Properties
 
-Nếu cần đọc giá trị môi trường hiện tại trong build file, có thể dùng task `<property environment="..."/>`:
+If you need to read current environment values in the build file, you can use `<property environment="..."/>`:
 
 ```xml
 <property environment="env"/>
@@ -237,9 +237,9 @@ Nếu cần đọc giá trị môi trường hiện tại trong build file, có 
 </target>
 ```
 
-Ant đưa các biến môi trường vào property với prefix đã chỉ định. Trong ví dụ, biến `PATH` trở thành `${env.PATH}`, còn `JAVA_HOME` trở thành `${env.JAVA_HOME}`.
+Ant maps environment variables into properties with the specified prefix. In the example, `PATH` becomes `${env.PATH}`, and `JAVA_HOME` becomes `${env.JAVA_HOME}`.
 
-Có thể dùng property này để cấu hình executable hoặc truyền lại cho tiến trình con:
+You can use these properties to configure executables or pass them along to child processes:
 
 ```xml
 <property environment="env"/>
@@ -252,13 +252,13 @@ Có thể dùng property này để cấu hình executable hoặc truyền lại
 </target>
 ```
 
-Ví dụ trên gọi `java` qua PATH; nếu muốn gọi executable bên trong `JAVA_HOME`, hãy ghép đúng tên file theo nền tảng, chẳng hạn `bin/java` trên Unix-like hoặc `bin/java.exe` trên Windows.
+The example above invokes `java` via `PATH`; if you want to call the executable inside `JAVA_HOME`, append the platform-specific filename, such as `bin/java` on Unix-like systems or `bin/java.exe` on Windows.
 
-Lưu ý tên biến môi trường có thể khác cách viết hoa/thường giữa hệ điều hành. Property Ant có phân biệt tên, vì vậy hãy dùng đúng tên đã được môi trường cung cấp. Nếu `JAVA_HOME` không được thiết lập, tham chiếu `${env.JAVA_HOME}` có thể không có giá trị; nên kiểm tra trước khi sử dụng.
+Note that environment variable casing may vary across operating systems. Ant properties are case-sensitive, so use the exact name provided by the environment. If `JAVA_HOME` is not set, referencing `${env.JAVA_HOME}` may be unset; check beforehand before using it.
 
-## 8. Giới hạn lệnh theo hệ điều hành bằng thuộc tính os
+## 8. Restricting Commands by Operating System with the os Attribute
 
-Task `<exec>` có thuộc tính `os` để chỉ định danh sách tên hệ điều hành được phép chạy command. Danh sách được phân tách bằng dấu phẩy.
+The `<exec>` task has an `os` attribute to specify a comma-separated list of operating system names allowed to run the command.
 
 ```xml
 <exec executable="tools/windows-tool.exe"
@@ -269,13 +269,13 @@ Task `<exec>` có thuộc tính `os` để chỉ định danh sách tên hệ đ
 </exec>
 ```
 
-Nếu hệ điều hành hiện tại không khớp danh sách `os`, task bỏ qua việc chạy command. `os` phù hợp khi chỉ một lệnh duy nhất cần giới hạn theo tên OS.
+If the current operating system does not match the `os` list, the task skips running the command. `os` is suitable when only a single command needs to be restricted by OS name.
 
-Tuy nhiên, tên OS cụ thể có thể khác giữa phiên bản Windows hoặc JDK. Ví dụ, `os.name` trên máy Windows có thể được JVM báo là `Windows 10` kể cả trên một số phiên bản Windows mới hơn. Vì vậy, nếu mục tiêu là phân biệt nhóm hệ điều hành, kiểm tra theo `family` thường bền vững hơn.
+However, specific OS names can vary across Windows or JDK versions. For example, `os.name` on a Windows machine may be reported by the JVM as `Windows 10` even on some newer Windows versions. Therefore, if the goal is distinguishing OS families, checking by `family` is usually more durable.
 
-## 9. Dùng điều kiện os để tạo target riêng cho từng nền tảng
+## 9. Using the os Condition to Create Per-Platform Targets
 
-Ant có điều kiện `<os>` để kiểm tra hệ điều hành theo family, name hoặc architecture. Có thể dùng `<condition>` để đặt property rồi điều khiển target bằng `if`/`unless`.
+Ant has the `<os>` condition to check the operating system by `family`, `name`, or `architecture`. You can use `<condition>` to set properties and then control targets via `if`/`unless`.
 
 ```xml
 <condition property="os.windows">
@@ -288,7 +288,7 @@ Ant có điều kiện `<os>` để kiểm tra hệ điều hành theo family, n
 
 ```
 
-Sau đó định nghĩa target tương ứng:
+Then define the corresponding targets:
 
 ```xml
 <target name="run-windows-tool" if="os.windows">
@@ -312,13 +312,13 @@ Sau đó định nghĩa target tương ứng:
         depends="run-windows,run-unix"/>
 ```
 
-Mỗi target có điều kiện riêng. Target không phù hợp với hệ điều hành hiện tại sẽ bị bỏ qua; target phù hợp sẽ thực thi command tương ứng.
+Each target has its own condition. A target not matching the current operating system is skipped; the matching target executes its corresponding command.
 
-Điều kiện `if` của target kiểm tra property có tồn tại hay không. Trong ví dụ, `<condition>` chỉ đặt `os.windows` hoặc `os.unix` khi family phù hợp, nên target tương ứng được bật theo hệ điều hành.
+A target's `if` condition checks whether the property exists. In the example, `<condition>` only sets `os.windows` or `os.unix` when the family matches, so the corresponding target is enabled according to the operating system.
 
-## 10. Kiểm tra hệ điều hành và báo lỗi nếu không hỗ trợ
+## 10. Validating the Operating System and Failing If Unsupported
 
-Nếu build chỉ hỗ trợ một số nền tảng nhất định, không nên để tất cả target bị bỏ qua rồi kết thúc như thành công. Có thể tạo property tổng hợp và dừng bằng `<fail>` khi hệ điều hành không nằm trong danh sách hỗ trợ.
+If the build only supports certain platforms, do not let all targets be skipped and finish as a success. You can create a combined property and stop with `<fail>` when the operating system is not in the supported list.
 
 ```xml
 <condition property="os.windows">
@@ -342,13 +342,13 @@ Nếu build chỉ hỗ trợ một số nền tảng nhất định, không nên
 </target>
 ```
 
-Đặt target nền tảng phụ thuộc vào `validate-platform` nếu các bước sau chỉ hợp lệ trên hệ điều hành được hỗ trợ.
+Make platform targets depend on `validate-platform` if subsequent steps are only valid on supported operating systems.
 
-Nếu cần kiểm tra cả kiến trúc CPU, điều kiện `<os>` có thể dùng `arch`, ví dụ `arch="amd64"` hoặc `arch="aarch64"`. Giá trị architecture là chuỗi do JVM báo về và có thể khác giữa nhà cung cấp JDK; hãy kiểm tra trên môi trường CI thực tế.
+If CPU architecture also needs to be checked, the `<os>` condition can use `arch`, such as `arch="amd64"` or `arch="aarch64"`. Architecture values are strings reported by the JVM and may vary across JDK vendors; verify them in the actual CI environment.
 
-## 11. Kết hợp executable, dir, env và điều kiện OS
+## 11. Combining executable, dir, env, and OS Conditions
 
-Ví dụ sau chọn script theo nền tảng, đặt thư mục làm việc và cung cấp cấu hình runtime:
+The following example selects a script by platform, sets the working directory, and provides runtime configuration:
 
 ```xml
 <project name="external-tool-demo" default="run-tool" basedir=".">
@@ -410,22 +410,22 @@ Ví dụ sau chọn script theo nền tảng, đặt thư mục làm việc và 
 </project>
 ```
 
-Trong ví dụ:
+In the example:
 
-1. `prepare` tạo thư mục làm việc.
-2. `validate-platform` xác nhận OS được hỗ trợ.
-3. `run-windows` chỉ chạy trên Windows và dùng `cmd.exe /c` để gọi file `.cmd`.
-4. `run-unix` chỉ chạy trên Unix-like OS và gọi script qua `/bin/sh`.
-5. Cả hai nhánh đều chạy trong `${work.dir}` và nhận `APP_ENV`, `APP_MODE`.
-6. `failonerror` và `timeout` bảo vệ build khi command lỗi hoặc chạy quá lâu.
+1. `prepare` creates the working directory.
+2. `validate-platform` confirms the OS is supported.
+3. `run-windows` runs only on Windows and uses `cmd.exe /c` to invoke the `.cmd` file.
+4. `run-unix` runs only on Unix-like OSes and invokes the script via `/bin/sh`.
+5. Both branches run inside `${work.dir}` and receive `APP_ENV` and `APP_MODE`.
+6. `failonerror` and `timeout` protect the build when the command errors or runs too long.
 
-Đường dẫn script và artifact cần tồn tại trước khi target chạy. Nếu script yêu cầu quyền thực thi trên Unix, có thể gọi qua `/bin/sh` như ví dụ hoặc cấp executable permission cho file trong repository.
+Script paths and artifacts must exist before the target runs. If a script requires execute permission on Unix, you can invoke it via `/bin/sh` as shown or grant the executable permission to the file in the repository.
 
-## 12. Thu thập stdout, stderr và exit code
+## 12. Collecting stdout, stderr, and Exit Code
 
-Tiến trình ngoài thường ghi kết quả ra stdout và diagnostics ra stderr. Ant có thể hiển thị hai luồng trong log hoặc ghi chúng vào file/property.
+External processes typically write results to stdout and diagnostics to stderr. Ant can display both streams in the log or write them to files/properties.
 
-Ví dụ lưu output vào file:
+Example saving output to files:
 
 ```xml
 <target name="capture-git-status">
@@ -444,19 +444,19 @@ Ví dụ lưu output vào file:
 </target>
 ```
 
-Các thuộc tính liên quan:
+Related attributes:
 
-- `output`: file nhận stdout.
-- `error`: file nhận stderr.
-- `outputproperty`: property nhận stdout.
-- `errorproperty`: property nhận stderr.
-- `resultproperty`: property nhận mã thoát của tiến trình.
-- `failonerror`: làm build thất bại nếu command trả mã khác 0.
-- `timeout`: giới hạn thời gian chạy.
+- `output`: file receiving stdout.
+- `error`: file receiving stderr.
+- `outputproperty`: property receiving stdout.
+- `errorproperty`: property receiving stderr.
+- `resultproperty`: property receiving the process exit code.
+- `failonerror`: fails the build if the command returns a non-zero code.
+- `timeout`: limits execution time.
 
-Nếu dùng `failonerror="false"`, cần kiểm tra `resultproperty` nếu mã thoát khác 0 vẫn phải được xem là lỗi. Ant property có tính bất biến, vì vậy nên dùng tên property riêng cho mỗi command cần kiểm tra trong cùng invocation.
+If using `failonerror="false"`, check `resultproperty` if a non-zero exit code should still be treated as an error. Ant properties are immutable, so use distinct property names for each command that needs checking within the same invocation.
 
-Ví dụ dừng sau khi kiểm tra mã thoát:
+Example stopping after checking the exit code:
 
 ```xml
 <exec executable="tools/validator"
@@ -474,13 +474,13 @@ Ví dụ dừng sau khi kiểm tra mã thoát:
       message="External validation failed with exit code ${validator.exit.code}."/>
 ```
 
-Không dựa vào nội dung stdout để quyết định thành công nếu command đã cung cấp exit code rõ ràng. Quy ước phổ biến của tiến trình là `0` biểu thị thành công và giá trị khác `0` biểu thị lỗi.
+Do not rely on stdout content to determine success if the command already provides a clear exit code. The standard process convention is `0` indicating success and a non-zero value indicating failure.
 
-## 13. Shell, script và sự khác biệt giữa các hệ điều hành
+## 13. Shells, Scripts, and Differences Between Operating Systems
 
-Task `<exec>` khởi chạy executable trực tiếp; nó không tự xử lý các toán tử shell như `>`, `|`, `&&`, wildcard hoặc biến `$NAME` như một shell tương tác.
+The `<exec>` task launches an executable directly; it does not automatically process shell operators like `>`, `|`, `&&`, wildcards, or `$NAME` variables like an interactive shell.
 
-Ví dụ sau không phải cách chuyển hướng output đáng tin cậy:
+The following example is not a reliable way to redirect output:
 
 ```xml
 <exec executable="java">
@@ -490,9 +490,9 @@ Ví dụ sau không phải cách chuyển hướng output đáng tin cậy:
 </exec>
 ```
 
-Ở đây `>` được truyền như một đối số cho chương trình Java, không phải lệnh chuyển hướng của shell.
+Here `>` is passed as an argument to the Java program, not as a shell redirection operator.
 
-Nếu cần shell syntax, hãy gọi shell tường minh. Trên Windows:
+If shell syntax is needed, invoke the shell explicitly. On Windows:
 
 ```xml
 <exec executable="cmd.exe" dir="${basedir}" failonerror="true">
@@ -501,7 +501,7 @@ Nếu cần shell syntax, hãy gọi shell tường minh. Trên Windows:
 </exec>
 ```
 
-Trên Unix-like:
+On Unix-like systems:
 
 ```xml
 <exec executable="/bin/sh" dir="${basedir}" failonerror="true">
@@ -510,11 +510,11 @@ Trên Unix-like:
 </exec>
 ```
 
-Chỉ dùng shell khi thực sự cần cú pháp shell. Khi có thể, hãy dùng `output`, `error` và các `<arg>` trực tiếp của Ant; cách đó ít phụ thuộc môi trường hơn và tránh phải xử lý quote phức tạp.
+Only use a shell when shell syntax is genuinely needed. When possible, use Ant's `output`, `error`, and direct `<arg>` elements; that approach is less environment-dependent and avoids complex quoting.
 
-### 13.1. Gọi file batch trên Windows
+### 13.1. Calling Batch Files on Windows
 
-File `.bat` hoặc `.cmd` cần được chạy qua command interpreter. Ví dụ:
+`.bat` or `.cmd` files need to be run through the command interpreter. Example:
 
 ```xml
 <exec executable="cmd.exe" dir="${basedir}" failonerror="true">
@@ -524,9 +524,9 @@ File `.bat` hoặc `.cmd` cần được chạy qua command interpreter. Ví d�
 </exec>
 ```
 
-`/c` yêu cầu `cmd.exe` chạy lệnh được truyền rồi thoát. Dùng `<arg>` riêng để giữ đúng đối số của script.
+`/c` tells `cmd.exe` to run the passed command and then exit. Use separate `<arg>` elements to preserve the script's arguments accurately.
 
-### 13.2. Gọi shell script trên Unix-like
+### 13.2. Calling Shell Scripts on Unix-like Systems
 
 ```xml
 <exec executable="/bin/sh" dir="${basedir}" failonerror="true">
@@ -535,13 +535,13 @@ File `.bat` hoặc `.cmd` cần được chạy qua command interpreter. Ví d�
 </exec>
 ```
 
-Gọi qua `/bin/sh` không yêu cầu script có executable bit, nhưng script phải tương thích với shell đó. Nếu script yêu cầu Bash, hãy gọi `/bin/bash` thay vì giả định `/bin/sh` hỗ trợ mọi cú pháp Bash.
+Invoking via `/bin/sh` does not require the script to have the executable bit set, but the script must be compatible with that shell. If the script requires Bash, invoke `/bin/bash` rather than assuming `/bin/sh` supports all Bash syntax.
 
-## 14. PATH và cách tìm executable
+## 14. PATH and How Executables Are Found
 
-Khi `executable` chỉ là tên lệnh như `git`, Ant và hệ điều hành cần tìm được chương trình trong môi trường thực thi. Nếu CI không có PATH như máy cá nhân, command có thể không được tìm thấy.
+When `executable` is just a command name like `git`, Ant and the operating system must locate the program in the execution environment. If CI does not have the same `PATH` as a personal machine, the command may not be found.
 
-Có thể kiểm tra môi trường:
+You can inspect the environment:
 
 ```xml
 <property environment="env"/>
@@ -552,13 +552,13 @@ Có thể kiểm tra môi trường:
 </target>
 ```
 
-Một số phiên bản/cấu hình Ant cung cấp các thuộc tính `resolveexecutable` và `searchpath` để kiểm soát việc phân giải executable tương đối hoặc tìm executable trên PATH. Khi dùng chúng, hãy đọc đúng tài liệu phiên bản Ant của dự án và kiểm tra hành vi trên CI.
+Some Ant versions/configurations provide the `resolveexecutable` and `searchpath` attributes to control resolving relative executables or searching executables on `PATH`. When using them, read the documentation for your project's Ant version and test the behavior in CI.
 
-Đối với công cụ quan trọng của release, cách dễ dự đoán nhất thường là cung cấp đường dẫn đã được cấu hình rõ ràng hoặc kiểm tra trước rằng executable tồn tại. Không hard-code đường dẫn cá nhân như `C:/Users/...` vào build file dùng chung.
+For critical release tools, the most predictable approach is usually providing an explicitly configured path or verifying beforehand that the executable exists. Do not hard-code personal paths such as `C:/Users/...` into shared build files.
 
-## 15. Kiểm tra executable trước khi gọi
+## 15. Checking the Executable Before Invoking
 
-Có thể dùng `<available>` để kiểm tra một file executable tại đường dẫn đã biết:
+You can use `<available>` to check for an executable file at a known path:
 
 ```xml
 <property name="tool.path" location="${basedir}/tools/release-checker.exe"/>
@@ -578,75 +578,75 @@ Có thể dùng `<available>` để kiểm tra một file executable tại đư�
 </target>
 ```
 
-Kiểm tra file chỉ phù hợp khi vị trí executable đã biết. Nếu executable được tìm từ PATH, cần một cách kiểm tra khác phù hợp với OS hoặc chạy lệnh version/health-check rồi kiểm tra exit code.
+Checking the file only works when the executable's location is known. If the executable is found from `PATH`, another check appropriate to the OS is needed, or run a version/health-check command and check the exit code.
 
-## 16. Một số thuộc tính exec cần biết khi vận hành
+## 16. Important exec Attributes for Operations
 
-| Thuộc tính | Mục đích | Khi nên dùng |
+| Attribute | Purpose | When to Use |
 |---|---|---|
-| `executable` | Chương trình cần chạy | Luôn cần chỉ định |
-| `dir` | Working directory của tiến trình con | Khi command dùng đường dẫn tương đối hoặc cần chạy trong module cụ thể |
-| `os` | Danh sách OS name được phép chạy | Khi một command chỉ hợp lệ trên một số OS name cụ thể |
-| `failonerror` | Build fail khi exit code khác 0 | Khi command là bước bắt buộc |
-| `resultproperty` | Lưu exit code | Khi cần phân loại hoặc xử lý kết quả sau lệnh |
-| `output` / `error` | Lưu stdout/stderr vào file | Khi cần giữ log để chẩn đoán hoặc làm artifact |
-| `outputproperty` / `errorproperty` | Lưu output vào property | Khi output nhỏ và cần dùng trong build logic |
-| `timeout` | Giới hạn thời gian chạy | Khi command có thể treo hoặc chờ tài nguyên ngoài |
-| `newenvironment` | Không kế thừa môi trường cha | Khi cần môi trường cô lập và đã khai báo đầy đủ biến |
-| `spawn` | Khởi chạy không chờ tiến trình kết thúc | Chỉ cho tiến trình nền không cần kết quả trong build |
+| `executable` | Program to run | Always required |
+| `dir` | Child process working directory | When the command uses relative paths or must run in a specific module |
+| `os` | List of permitted OS names | When a command is only valid on certain OS names |
+| `failonerror` | Fail build on non-zero exit code | When the command is a mandatory step |
+| `resultproperty` | Store exit code | When you need to classify or handle the result after the command |
+| `output` / `error` | Save stdout/stderr to file | When logs are needed for diagnostics or as artifacts |
+| `outputproperty` / `errorproperty` | Store output in property | When output is small and needed in build logic |
+| `timeout` | Limit execution time | When a command might hang or wait on external resources |
+| `newenvironment` | Do not inherit parent environment | When an isolated environment is needed and all variables are declared |
+| `spawn` | Launch without waiting for process completion | Only for background processes whose result is not needed in the build |
 
-Với `spawn="true"`, Ant không đợi tiến trình hoàn tất theo cách thông thường; vì vậy không phù hợp với bước build cần exit code, output hoặc xác nhận hoàn thành trước khi target tiếp tục. Không dùng spawn cho compiler, test runner, validator hoặc bước publish cần kiểm soát kết quả.
+With `spawn="true"`, Ant does not wait for the process to finish in the normal way; hence it is unsuitable for build steps requiring an exit code, output, or confirmation of completion before the target continues. Do not use `spawn` for compilers, test runners, validators, or publish steps where results must be verified.
 
-## 17. Bảo mật khi truyền environment và tham số
+## 17. Security When Passing Environments and Arguments
 
-Biến môi trường thường được dùng để truyền endpoint, profile, thư mục làm việc hoặc secret cho tiến trình con. Cần tránh ghi giá trị nhạy cảm vào log:
+Environment variables are often used to pass endpoints, profiles, working directories, or secrets to child processes. Avoid writing sensitive values to logs:
 
-- Không in toàn bộ environment ra terminal hoặc report.
-- Không hard-code mật khẩu, token hay private key trong `build.xml`.
-- Dùng secret store hoặc cơ chế bảo mật của CI để cung cấp giá trị.
-- Chỉ truyền biến mà command thực sự cần.
-- Hạn chế dùng `newenvironment="true"` nếu chưa biết hết các biến hệ thống cần thiết.
-- Tránh đưa secret vào `<arg>` nếu công cụ có thể ghi lại command line hoặc process list.
+- Do not print the entire environment to the terminal or reports.
+- Do not hard-code passwords, tokens, or private keys in `build.xml`.
+- Use a secret store or CI security mechanism to supply values.
+- Only pass variables the command actually needs.
+- Avoid using `newenvironment="true"` unless you know all required system variables.
+- Avoid putting secrets into `<arg>` if tools might log command lines or process lists.
 
-Một số hệ điều hành cho phép người dùng khác cùng máy quan sát command line của tiến trình. Nếu CLI hỗ trợ đọc secret từ environment, file tạm có quyền truy cập hạn chế hoặc secret manager, hãy ưu tiên cách phù hợp với chính sách bảo mật của dự án.
+Some operating systems allow other users on the same machine to inspect process command lines. If a CLI supports reading secrets from environment variables, restricted temporary files, or a secret manager, prefer the method matching your project's security policy.
 
-## 18. Lỗi thường gặp và cách xử lý
+## 18. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `Execute failed: ... Cannot run program` | Executable không tồn tại hoặc không tìm thấy trong PATH | Kiểm tra `executable`, PATH và quyền chạy |
-| Command chạy sai file cấu hình | Working directory không đúng | Đặt `dir` tường minh và kiểm tra đường dẫn tương đối |
-| Script không tìm thấy input | Script giả định cwd là thư mục khác | Truyền đường dẫn tuyệt đối hoặc cấu hình `dir` |
-| Biến môi trường không có trong process | Chưa khai báo `<env>` hoặc tên biến sai | Kiểm tra `key`, `value`, tên biến và `newenvironment` |
-| Command mất PATH/JAVA_HOME | Dùng `newenvironment="true"` nhưng không khai báo lại | Kế thừa môi trường hoặc thêm đầy đủ biến cần thiết |
-| Command chạy trên OS không phù hợp | Thiếu `os` hoặc điều kiện target | Dùng `os` hay `<condition><os .../></condition>` |
-| Target kết thúc thành công dù command trả lỗi | `failonerror="false"` và không kiểm tra resultproperty | Bật failonerror hoặc kiểm tra exit code rồi `<fail>` |
-| Build treo khi chạy công cụ ngoài | Tiến trình chờ vô hạn hoặc đợi input | Đặt `timeout`, cung cấp input hoặc sửa command ở chế độ non-interactive |
-| Dấu `>` không tạo file | Ant truyền nó như đối số bình thường | Dùng `output` hoặc gọi shell tường minh |
-| Đối số có dấu cách bị tách | Ghép lệnh bằng chuỗi `line` không đúng | Dùng một `<arg value>` hoặc `<arg file>` cho từng đối số |
+| `Execute failed: ... Cannot run program` | Executable does not exist or is not found in `PATH` | Check `executable`, `PATH`, and execute permissions |
+| Command reads the wrong config file | Incorrect working directory | Set `dir` explicitly and check relative paths |
+| Script cannot find input | Script assumes cwd is another directory | Pass absolute paths or configure `dir` |
+| Environment variable missing in process | `<env>` not declared or wrong variable name | Check `key`, `value`, variable name, and `newenvironment` |
+| Command loses `PATH`/`JAVA_HOME` | `newenvironment="true"` used without re-declaring them | Inherit the environment or add all required variables |
+| Command runs on the wrong OS | Missing `os` or target condition | Use `os` or `<condition><os .../></condition>` |
+| Target succeeds even though command returned an error | `failonerror="false"` and `resultproperty` not checked | Enable `failonerror` or check exit code then `<fail>` |
+| Build hangs running external tool | Process waits indefinitely or waits for input | Set `timeout`, supply input, or run command in non-interactive mode |
+| `>` symbol does not create a file | Ant passes it as an ordinary argument | Use `output` or invoke a shell explicitly |
+| Argument with spaces gets split | Command concatenated incorrectly with `line` string | Use one `<arg value>` or `<arg file>` per argument |
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-1. Viết target gọi `java -version` bằng `<exec>`.
-2. Thêm `dir` để command chạy trong một thư mục con và cho chương trình in working directory hiện tại.
-3. Truyền `APP_ENV=development` bằng `<env>` rồi đọc bằng `System.getenv()` trong chương trình Java.
-4. Đặt `newenvironment="true"`, chạy lại và quan sát biến môi trường nào không còn được kế thừa; sau đó khai báo lại các biến cần thiết.
-5. Dùng `<property environment="env"/>` để in `JAVA_HOME` và `PATH`.
-6. Tạo hai script: `run-windows.cmd` và `run-unix.sh`; dùng `<os family="windows"/>` và `<os family="unix"/>` để chọn target.
-7. Thử thuộc tính `os` trực tiếp trên `<exec>` và quan sát command bị bỏ qua trên OS không khớp.
-8. Gọi một chương trình trả mã thoát khác 0; so sánh `failonerror="true"` với `failonerror="false" resultproperty="..."`.
-9. Cấu hình `output` và `error` để lưu stdout/stderr riêng.
-10. Đặt timeout ngắn cho một command chạy lâu và quan sát cách Ant xử lý khi hết thời gian.
+1. Write a target that invokes `java -version` using `<exec>`.
+2. Add `dir` so the command runs in a subdirectory and have the program print the current working directory.
+3. Pass `APP_ENV=development` using `<env>` and read it via `System.getenv()` in a Java program.
+4. Set `newenvironment="true"`, run again, and observe which environment variables are no longer inherited; then re-declare the required variables.
+5. Use `<property environment="env"/>` to print `JAVA_HOME` and `PATH`.
+6. Create two scripts: `run-windows.cmd` and `run-unix.sh`; use `<os family="windows"/>` and `<os family="unix"/>` to select the target.
+7. Test the `os` attribute directly on `<exec>` and observe the command being skipped on a non-matching OS.
+8. Call a program returning a non-zero exit code; compare `failonerror="true"` with `failonerror="false" resultproperty="..."`.
+9. Configure `output` and `error` to store stdout/stderr separately.
+10. Set a short `timeout` for a long-running command and observe how Ant handles the timeout.
 
-Sau bài tập, người học cần giải thích được `executable` khác `dir` như thế nào, vì sao environment của Ant không tự động trở thành property nếu chưa khai báo, cách `newenvironment` ảnh hưởng đến tiến trình con và cách giới hạn command theo hệ điều hành.
+After the exercises, learners should be able to explain how `executable` differs from `dir`, why Ant's environment does not automatically become properties unless declared, how `newenvironment` affects the child process, and how to restrict commands by operating system.
 
-## 20. Nguyên tắc sử dụng exec trong build thực tế
+## 20. Principles for Using exec in Production Builds
 
-Hãy chỉ định executable rõ ràng, đặt working directory có chủ đích, truyền đối số theo từng `<arg>` và khai báo đúng biến môi trường mà chương trình cần. Dùng `os` cho command đơn giản chỉ chạy trên một số OS name; dùng điều kiện `<os>` và target riêng khi mỗi nền tảng cần executable hoặc script khác nhau.
+Specify `executable` clearly, set the working directory intentionally, pass arguments via individual `<arg>` elements, and declare the exact environment variables the program needs. Use `os` for simple commands that run only on specific OS names; use `<os>` conditions and separate targets when each platform requires a different executable or script.
 
-Với command bắt buộc, đặt `failonerror="true"` hoặc kiểm tra exit code rồi dừng bằng `<fail>`. Thu thập stdout/stderr khi cần chẩn đoán, đặt timeout cho lệnh có nguy cơ treo và tránh ghi secret vào log. Những quy tắc này giúp tiến trình ngoài trở thành một bước build có thể tái hiện, kiểm soát và vận hành ổn định trên máy phát triển lẫn CI.
+For mandatory commands, set `failonerror="true"` or check the exit code and stop with `<fail>`. Collect stdout/stderr when diagnostics are needed, set `timeout` for commands at risk of hanging, and avoid writing secrets to logs. These rules turn external processes into build steps that are reproducible, controllable, and stable across developer machines and CI.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
 - [Apache Ant Manual: Exec Task](https://ant.apache.org/manual/Tasks/exec.html)
 - [Apache Ant Manual: Conditions – OS Condition](https://ant.apache.org/manual/Conditions.html)

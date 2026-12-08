@@ -1,47 +1,47 @@
-# Kiểm thử định tuyến, liên kết dữ liệu và kiểm tra đầu vào
+# Testing Routing, Data Binding, and Input Validation
 
-Trong ứng dụng web theo kiến trúc **MODEL_VIEW_CONTROLLER (MVC)**, Controller là ranh giới tiếp nhận HTTP request và điều phối request đến use case phù hợp. Một request cần được định tuyến đúng handler, dữ liệu từ URL hoặc body cần được bind vào đúng tham số, giá trị cần được chuyển đổi đúng kiểu và đầu vào không hợp lệ phải được từ chối theo hợp đồng đã thiết kế.
+In a web application built on the **MODEL_VIEW_CONTROLLER (MVC)** architecture, the Controller is the boundary that accepts HTTP requests and dispatches them to the right use cases. A request must route to the right handler, data from the URL or body must bind to the right parameters, values must convert to the right types, and invalid inputs must be rejected according to the designed contract.
 
-Kiểm thử các phần này giúp phát hiện lỗi trước khi chúng xuất hiện ở giao diện hoặc trong dữ liệu nghiệp vụ. Một route sai có thể trả nhầm trang; một tham số không bind đúng có thể làm truy vấn thiếu điều kiện; một lỗi conversion không được xử lý có thể biến thành HTTP 500; một DTO nhận trường ngoài ý muốn có thể tạo ra lỗ hổng mass assignment.
+Testing these concerns catches bugs before they surface in the UI or corrupt business data. A wrong route can serve the wrong page; a misbound parameter can drop a query filter; an unhandled conversion failure can turn into an HTTP 500; and a DTO accepting unintended fields can open a mass-assignment vulnerability.
 
-Bài học này tập trung vào cách kiểm thử định tuyến, liên kết dữ liệu và validation trong Spring MVC. Nội dung bao gồm route mapping, path/query/form/body binding, kiểu dữ liệu và định dạng, lỗi HTTP, `MockMvc`, controller slice test, integration test và các kiểm tra bảo mật cần thiết.
+This lesson focuses on testing routing, data binding, and validation in Spring MVC. Topics include route mapping, path/query/form/body binding, data types and formatting, HTTP errors, `MockMvc`, controller slice tests, integration tests, and essential security checks.
 
-## 1. Những gì cần được kiểm thử ở ranh giới MVC
+## 1. What needs to be tested at the MVC boundary
 
-Một HTTP request đi qua nhiều bước trước khi Controller gọi tầng ứng dụng:
+An HTTP request passes through multiple steps before the Controller invokes the application layer:
 
 ```mermaid
 flowchart TD
     A[HTTP request] --> B[Handler mapping]
-    B --> C{Tìm thấy handler?}
-    C -- Không --> X[404 hoặc lỗi mapping phù hợp]
-    C -- Có --> D[Kiểm tra method, params, headers, content type]
+    B --> C{Handler found?}
+    C -- No --> X[404 or appropriate mapping error]
+    C -- Yes --> D[Check method, params, headers, content type]
     D --> E[Bind path/query/form/body]
-    E --> F[Conversion và validation]
-    F --> G{Đầu vào hợp lệ?}
-    G -- Không --> H[BindingResult hoặc exception]
+    E --> F[Conversion and validation]
+    F --> G{Valid input?}
+    G -- No --> H[BindingResult or exception]
     H --> I[HTTP error / render form]
-    G -- Có --> J[Controller gọi use case]
+    G -- Yes --> J[Controller calls use case]
     J --> K[Response / View]
 ```
 
-Các nhóm kiểm thử chính:
+Main test categories:
 
-| Nhóm | Câu hỏi cần xác minh | Ví dụ |
+| Category | Question to verify | Example |
 |---|---|---|
-| Định tuyến | URL và HTTP method có chọn đúng handler không? | `GET /orders/42` gọi handler chi tiết |
-| Điều kiện mapping | `params`, `headers`, `consumes`, `produces` có được áp dụng không? | JSON endpoint từ chối XML nếu không hỗ trợ |
-| Binding | Dữ liệu đến từ path, query, form hay body có vào đúng tham số không? | `page=2` bind thành số nguyên 2 |
-| Conversion | Chuỗi có được chuyển thành UUID, enum, ngày hoặc số đúng không? | Ngày sai định dạng trả lỗi 400 |
-| Validation | Ràng buộc đầu vào có được thực thi không? | Tiêu đề rỗng bị từ chối |
-| Error handling | Lỗi được ánh xạ sang status và nội dung phù hợp không? | Không tìm thấy đơn trả 404 |
-| Security | Request giả mạo có vượt qua CSRF, authentication hoặc authorization không? | Người dùng không có quyền nhận 403 |
+| Routing | Do the URL and HTTP method pick the right handler? | `GET /orders/42` invokes the detail handler |
+| Mapping conditions | Are `params`, `headers`, `consumes`, `produces` enforced? | JSON endpoint rejects XML if unsupported |
+| Binding | Does data from path, query, form, or body land in the right parameters? | `page=2` binds to integer `2` |
+| Conversion | Are strings converted accurately to UUID, enum, date, or numbers? | Malformed date returns 400 |
+| Validation | Are input constraints enforced? | Blank title is rejected |
+| Error handling | Are errors mapped to appropriate statuses and payloads? | Order not found returns 404 |
+| Security | Can forged requests bypass CSRF, authentication, or authorization? | Unauthorized user receives 403 |
 
-Kiểm thử ranh giới HTTP không thay thế kiểm thử Domain Model hoặc Application Service. Mỗi lớp cần kiểm thử đúng trách nhiệm của nó.
+HTTP boundary testing does not replace Domain Model or Application Service testing. Each layer must test its own responsibilities.
 
-## 2. Ví dụ Controller làm cơ sở kiểm thử
+## 2. Baseline Controller example for testing
 
-Giả sử ứng dụng quản lý đơn hàng có API đọc danh sách, đọc chi tiết và tạo mới. Controller có thể được viết như sau:
+Suppose an order management application exposes endpoints to list, view details, and create orders. The Controller might look like this:
 
 ```java
 @RestController
@@ -82,7 +82,7 @@ class OrderController {
 }
 ```
 
-Các kiểu `OrderQueryService`, `CreateOrderUseCase` và response DTO là thành phần minh họa. Trong dự án thực tế, route và kiểu trả về phải tuân theo hợp đồng API của ứng dụng. Mục đích của ví dụ là làm rõ những điểm mà test cần quan sát: mapping, binding, validation, lời gọi use case và response.
+The `OrderQueryService`, `CreateOrderUseCase`, and response DTO types are illustrative. In real projects, routes and return types must follow the application's API contract. The goal of this example is to highlight what tests need to observe: mapping, binding, validation, use case invocations, and responses.
 
 Request DTO:
 
@@ -106,22 +106,22 @@ public record CreateOrderLineRequest(
 ) {}
 ```
 
-Test cần xác minh cả request hợp lệ và các trường hợp thiếu, sai kiểu hoặc vi phạm giới hạn.
+Tests must verify valid requests as well as missing, mistyped, or out-of-bounds values.
 
-## 3. Kiểm thử định tuyến (route mapping)
+## 3. Testing routing (route mapping)
 
-Định tuyến xác định Controller method nào sẽ xử lý request. Trong Spring MVC, các annotation như `@RequestMapping`, `@GetMapping`, `@PostMapping`, `@PutMapping`, `@PatchMapping` và `@DeleteMapping` mô tả các điều kiện mapping.
+Routing determines which Controller method handles an incoming request. In Spring MVC, annotations such as `@RequestMapping`, `@GetMapping`, `@PostMapping`, `@PutMapping`, `@PatchMapping`, and `@DeleteMapping` define mapping conditions.
 
-Một route có thể phụ thuộc vào:
+A route can depend on:
 
 - Path: `/orders/{id}`.
 - HTTP method: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`.
-- Query parameter: `?view=compact`.
-- Header: `Accept`, `X-API-Version`.
+- Query parameters: `?view=compact`.
+- Headers: `Accept`, `X-API-Version`.
 - Content type: `Content-Type: application/json`.
-- Kiểu dữ liệu response được hỗ trợ qua `produces`.
+- Supported response media types via `produces`.
 
-### Kiểm tra đúng path và method
+### Verifying exact path and method
 
 ```java
 @WebMvcTest(OrderController.class)
@@ -154,11 +154,11 @@ class OrderControllerRoutingTest {
 }
 ```
 
-Ví dụ dùng `@MockitoBean` của các phiên bản Spring Framework mới. Với dự án Spring Boot/Spring Framework cũ hơn, có thể dùng `@MockBean` theo phiên bản đang sử dụng. Test xác minh request đến đúng handler thông qua kết quả và lời gọi service.
+This example uses `@MockitoBean` from recent Spring Framework releases. In older Spring Boot/Spring Framework versions, use `@MockBean` as supported by your version. The test verifies the request reaches the right handler via the response and service invocation.
 
-### Kiểm tra HTTP method không được hỗ trợ
+### Testing unsupported HTTP methods
 
-Nếu endpoint chỉ khai báo `GET`, gửi `POST` đến cùng path thường nhận `405 Method Not Allowed` khi path khớp nhưng method không phù hợp. Hãy kiểm thử để bảo đảm endpoint không vô tình chấp nhận phương thức ngoài hợp đồng.
+If an endpoint only declares `GET`, sending `POST` or another unsupported method to the same path typically returns `405 Method Not Allowed` when the path matches but the method does not. Test this to ensure endpoints do not accidentally accept out-of-contract methods.
 
 ```java
 @Test
@@ -170,11 +170,11 @@ void unsupportedMethodReturns405() throws Exception {
 }
 ```
 
-Kết quả chính xác có thể chịu ảnh hưởng bởi security filter hoặc cấu hình exception handler. Nếu security chặn request trước khi handler mapping xử lý, status có thể khác; test cần phản ánh cấu hình ứng dụng thực tế.
+Exact outcomes can be affected by security filters or custom exception handlers. If security blocks the request before handler mapping runs, the status may differ; tests should reflect the real application setup.
 
-### Route tĩnh và route có biến
+### Static routes vs. parameterized routes
 
-Các route như `/orders/search` và `/orders/{id}` có thể gây nhầm lẫn nếu mapping không được thiết kế rõ. Hãy kiểm thử các path dễ va chạm:
+Routes such as `/orders/search` and `/orders/{id}` can conflict if mappings are not cleanly designed. Test paths prone to collision:
 
 ```java
 @GetMapping("/search")
@@ -184,13 +184,13 @@ OrderSearchResponse search(@RequestParam String q) { ... }
 OrderDetailResponse detail(@PathVariable UUID id) { ... }
 ```
 
-Test nên xác minh `/search` đi vào handler tìm kiếm và ID không hợp lệ không bị xử lý nhầm như một đơn hàng. Với Spring MVC, quy tắc path matching và conversion quyết định kết quả cuối cùng; đừng dựa vào giả định thứ tự khai báo method.
+Tests should verify `/search` hits the search handler and that invalid IDs are not mishandled as an order lookup. In Spring MVC, path-matching rules and type conversion determine the outcome; never rely on assumptions about method declaration order.
 
-## 4. Kiểm thử điều kiện mapping
+## 4. Testing mapping conditions
 
-Spring MVC cho phép giới hạn handler theo query parameter, header, `consumes` và `produces`. Các điều kiện này là một phần của hợp đồng route và nên có test riêng.
+Spring MVC lets you narrow handlers by query parameters, headers, `consumes`, and `produces`. These conditions are part of the route contract and deserve dedicated tests.
 
-### Mapping theo query parameter
+### Mapping by query parameter
 
 ```java
 @GetMapping(value = "/report", params = "format=summary")
@@ -205,9 +205,9 @@ mockMvc.perform(get("/api/orders/report")
     .andExpect(status().isOk());
 ```
 
-Nếu thiếu hoặc truyền giá trị khác, request không thỏa điều kiện mapping có thể trả 400 hoặc 404 tùy cấu hình và các mapping còn lại. Hãy kiểm tra response thực tế thay vì gắn một mã cứng không phù hợp với ứng dụng.
+If the parameter is missing or carries another value, a request failing the mapping condition may return 400 or 404 depending on configuration and remaining mappings. Assert the actual expected response rather than hardcoding an arbitrary status that mismatches the application.
 
-### Mapping theo header và content negotiation
+### Mapping by headers and content negotiation
 
 ```java
 @GetMapping(value = "/export", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -217,17 +217,17 @@ OrderExportResponse exportJson() { ... }
 void importJson(@RequestBody ImportOrdersRequest request) { ... }
 ```
 
-Các tình huống cần kiểm tra:
+Scenarios to verify:
 
-| Request | Kết quả cần xác minh |
+| Request | Expected outcome |
 |---|---|
-| `Accept: application/json` | Response JSON đúng schema |
-| `Accept` không tương thích với `produces` | `406 Not Acceptable` nếu không có representation phù hợp |
-| `Content-Type: application/json` | Body được đọc qua JSON converter |
-| `Content-Type: text/plain` gửi đến JSON-only endpoint | `415 Unsupported Media Type` nếu không có converter/mapping phù hợp |
-| Header phiên bản API hợp lệ | Handler/representation đúng phiên bản |
+| `Accept: application/json` | JSON response matching schema |
+| `Accept` incompatible with `produces` | `406 Not Acceptable` if no matching representation exists |
+| `Content-Type: application/json` | Body parsed by JSON message converter |
+| `Content-Type: text/plain` sent to JSON-only endpoint | `415 Unsupported Media Type` if no matching converter/mapping exists |
+| Valid API version header | Handler/representation matches requested version |
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -243,18 +243,18 @@ void rejectsUnsupportedContentType() throws Exception {
 }
 ```
 
-Nếu ứng dụng có exception handler tùy chỉnh, hãy kiểm tra cả cấu trúc response lỗi.
+If the application defines a custom exception handler, assert the error response structure as well.
 
-## 5. Kiểm thử PathVariable binding
+## 5. Testing PathVariable binding
 
-`@PathVariable` lấy dữ liệu từ một đoạn path. Test cần xác minh:
+`@PathVariable` extracts data from a URI path segment. Tests must verify:
 
-- Giá trị hợp lệ được chuyển thành đúng kiểu.
-- Giá trị không parse được tạo lỗi phù hợp.
-- Thiếu segment hoặc sai cấu trúc URL không gọi use case.
-- ID được chuyển đúng, không bị thay đổi hoặc nhầm với tham số khác.
+- Valid values convert to the expected type.
+- Unparseable values yield the appropriate error.
+- Missing segments or malformed URLs do not invoke use cases.
+- IDs are passed accurately without truncation or parameter mix-ups.
 
-Ví dụ với UUID:
+Example with UUID:
 
 ```java
 @Test
@@ -267,15 +267,15 @@ void invalidUuidDoesNotCallQueryService() throws Exception {
 }
 ```
 
-Mặc định Spring MVC thường ánh xạ lỗi conversion của path variable thành 400. Nếu ứng dụng định nghĩa converter hoặc exception handler riêng, hãy kiểm thử quy ước đã chọn.
+By default, Spring MVC maps path variable conversion failures to 400. If the application defines custom converters or exception handlers, test the agreed convention.
 
-Với ID dạng số, cần chú ý tràn số và giá trị âm. Với UUID, cần chú ý chuỗi sai định dạng. Với slug, cần xác định rõ ký tự hợp lệ và cách chuẩn hóa.
+For numeric IDs, watch for overflow and negative numbers. For UUIDs, watch for malformed strings. For slugs, clearly define allowed characters and normalization rules.
 
-## 6. Kiểm thử RequestParam binding
+## 6. Testing RequestParam binding
 
-`@RequestParam` lấy giá trị từ query string hoặc form parameter. Những thuộc tính cần kiểm thử gồm `required`, `defaultValue`, kiểu dữ liệu và nhiều giá trị cùng tên.
+`@RequestParam` reads values from the query string or form parameters. Attributes to test include `required`, `defaultValue`, data types, and multi-valued parameters.
 
-Ví dụ:
+Example:
 
 ```java
 @GetMapping
@@ -287,7 +287,7 @@ Page<OrderSummaryResponse> search(
 }
 ```
 
-Test mặc định và query cụ thể:
+Testing defaults and explicit query values:
 
 ```java
 @Test
@@ -318,9 +318,9 @@ void bindsQueryParameters() throws Exception {
 }
 ```
 
-### Giá trị sai kiểu và tham số bị thiếu
+### Wrong types and missing parameters
 
-Nếu `page=abc`, conversion sang `int` thất bại. Nếu một tham số `required=true` không có, Spring MVC có thể trả 400. Test cần xác minh lỗi không gọi service với giá trị mặc định ngoài ý muốn.
+If `page=abc`, conversion to `int` fails. If a `required=true` parameter is absent, Spring MVC returns 400. Tests must verify failures do not invoke the service with unintended default values.
 
 ```java
 @Test
@@ -333,11 +333,11 @@ void rejectsNonNumericPage() throws Exception {
 }
 ```
 
-Ngoài việc kiểm tra conversion, cần kiểm thử giới hạn nghiệp vụ của pagination. `page=-1` có thể chuyển đổi thành công nhưng vẫn là giá trị không được phép. `size=1000000` là số nguyên hợp lệ nhưng có thể gây tải quá lớn. Những điều kiện này cần được kiểm tra ở Controller boundary hoặc tầng ứng dụng theo hợp đồng.
+Beyond conversion, test business boundaries on pagination. `page=-1` converts cleanly to an integer yet is still invalid. `size=1000000` is a valid integer that can overload the system. Enforce and test these bounds at the Controller boundary or application layer per contract.
 
-## 7. Kiểm thử Form Data và ModelAttribute
+## 7. Testing Form Data and ModelAttribute
 
-Trong ứng dụng server-rendered, `@ModelAttribute` thường bind request parameter vào Form Object. Test cần xác minh dữ liệu form được bind đúng, validation lỗi được giữ lại và View nhận đúng lỗi.
+In server-rendered applications, `@ModelAttribute` typically binds request parameters into a Form Object. Tests must confirm form fields bind properly, validation errors are preserved, and the View receives those errors.
 
 Form object:
 
@@ -351,7 +351,7 @@ public class UpdateProfileForm {
     @NotBlank
     private String email;
 
-    // Getter và setter phục vụ data binding.
+    // Getters and setters for data binding.
 }
 ```
 
@@ -383,7 +383,7 @@ class ProfileController {
 }
 ```
 
-Test lỗi validation:
+Validation error test:
 
 ```java
 @WebMvcTest(ProfileController.class)
@@ -411,24 +411,24 @@ class ProfileControllerTest {
 }
 ```
 
-Khi test thành công, xác minh service nhận đúng dữ liệu đã bind và Controller redirect theo hợp đồng. Không chỉ kiểm tra view name; cần kiểm tra lời gọi use case để phát hiện trường bị đảo hoặc bị mất.
+For valid submissions, verify the service receives the bound data accurately and the Controller redirects per contract. Do not assert only the view name; inspect the use case invocation to catch swapped or dropped fields.
 
-### BindingResult phải ở đúng vị trí
+### BindingResult must be positioned right after the validated parameter
 
-Với tham số `@Valid` hoặc `@Validated`, `BindingResult` cần nằm ngay sau tham số được validate nếu Controller muốn tự xử lý lỗi. Nếu đặt sai vị trí, Spring có thể ném exception thay vì đi vào nhánh xử lý lỗi dự kiến. Đây là lỗi chữ ký handler mà một test MVC có thể phát hiện.
+With `@Valid` or `@Validated`, `BindingResult` must immediately follow the validated parameter for the Controller to handle errors itself. Misplacing it causes Spring to throw an exception instead of entering the error-handling branch. This is a handler-signature defect that MVC tests catch immediately.
 
-## 8. Kiểm thử JSON RequestBody binding
+## 8. Testing JSON RequestBody binding
 
-Với API JSON, `@RequestBody` dùng message converter để đọc body thành DTO. Test cần kiểm tra:
+For JSON APIs, `@RequestBody` uses a message converter to deserialize the body into a DTO. Tests must verify:
 
-- Body JSON hợp lệ được deserialize đúng.
-- Trường thiếu hoặc `null` được xử lý theo validation.
-- Sai kiểu JSON tạo lỗi đọc body.
-- Content-Type không được hỗ trợ bị từ chối.
-- Trường không thuộc DTO không thể thay đổi dữ liệu nội bộ.
-- Response thành công có đúng status, header và JSON schema.
+- Valid JSON payloads deserialize cleanly.
+- Missing or `null` fields are handled by validation.
+- Type mismatches in JSON produce a body-reading error.
+- Unsupported `Content-Type` headers are rejected.
+- Fields outside the DTO cannot mutate internal state.
+- Success responses have the right status, headers, and JSON schema.
 
-Ví dụ:
+Example:
 
 ```java
     @Test
@@ -461,11 +461,11 @@ Ví dụ:
     }
 ```
 
-Text block yêu cầu Java 15 trở lên. Nếu dự án dùng Java cũ hơn, thay bằng chuỗi JSON phù hợp hoặc fixture file. Không cần kiểm thử cách Jackson hoạt động nội bộ; hãy kiểm tra hợp đồng deserialize và kết quả ứng dụng.
+Text blocks require Java 15 or newer. On older Java versions, use regular strings or fixture files. There is no need to test Jackson's internal mechanics; verify the deserialization contract and application outcome.
 
-### Body sai cấu trúc
+### Malformed request bodies
 
-Ví dụ gửi chuỗi vào trường UUID hoặc gửi JSON không đóng ngoặc. Những trường hợp này thường tạo `HttpMessageNotReadableException` và response 400. Test nên xác minh service không được gọi và lỗi trả về không chứa stack trace.
+Examples include passing a non-UUID string into a UUID field or sending unclosed JSON braces. These normally trigger `HttpMessageNotReadableException` and a 400 response. Tests should confirm the service is not invoked and the error response omits stack traces.
 
 ```java
 @Test
@@ -480,53 +480,53 @@ void malformedJsonReturns400() throws Exception {
 }
 ```
 
-## 9. Kiểm thử validation đầu vào
+## 9. Testing input validation
 
-Validation thường bao gồm nhiều loại điều kiện:
+Validation typically spans several kinds of rules:
 
-- Trường bắt buộc: `@NotNull`, `@NotBlank`, `@NotEmpty`.
-- Độ dài: `@Size`, `@Length` tùy thư viện.
-- Số: `@Min`, `@Max`, `@Positive`, `@DecimalMin`.
-- Định dạng: `@Email`, `@Pattern`.
-- Lồng nhau: `@Valid` trên object hoặc phần tử collection.
-- Điều kiện liên trường: custom class-level constraint hoặc validator chuyên biệt.
+- Required fields: `@NotNull`, `@NotBlank`, `@NotEmpty`.
+- Length: `@Size`, `@Length` depending on library.
+- Numeric bounds: `@Min`, `@Max`, `@Positive`, `@DecimalMin`.
+- Format: `@Email`, `@Pattern`.
+- Nested objects: `@Valid` on nested objects or collection elements.
+- Cross-field rules: custom class-level constraints or dedicated validators.
 
-### Kiểm thử biên
+### Boundary testing
 
-Nếu trường có giới hạn từ 2 đến 80 ký tự, nên kiểm tra:
+If a field allows 2 to 80 characters, test:
 
-| Giá trị | Kết quả kỳ vọng |
+| Value | Expected result |
 |---|---|
-| `null` | Tùy annotation; `@Size` có thể bỏ qua null, `@NotNull`/`@NotBlank` mới bắt buộc |
-| Chuỗi rỗng | Bị từ chối nếu dùng `@NotBlank` |
-| Một ký tự | Bị từ chối vì dưới min |
-| Hai ký tự | Được chấp nhận nếu các điều kiện khác đúng |
-| 80 ký tự | Được chấp nhận |
-| 81 ký tự | Bị từ chối |
-| Chỉ có khoảng trắng | Bị từ chối với `@NotBlank` |
+| `null` | Depends on annotations; `@Size` skips null, while `@NotNull`/`@NotBlank` rejects it |
+| Empty string | Rejected when `@NotBlank` is applied |
+| 1 character | Rejected for being below minimum |
+| 2 characters | Accepted if other constraints pass |
+| 80 characters | Accepted |
+| 81 characters | Rejected |
+| Whitespace only | Rejected under `@NotBlank` |
 
-Đừng chỉ test một ví dụ lỗi và một ví dụ thành công. Giá trị biên thường phát hiện sai khác giữa validation client và server.
+Do not test only one failing and one passing example. Boundary values frequently catch discrepancies between client-side and server-side validation.
 
-### Kiểm thử validation lồng nhau
+### Testing nested validation
 
-Với `List<@Valid CreateOrderLineRequest>`, test cần gửi ít nhất một dòng hàng có quantity bằng 0 hoặc product ID sai để xác minh lỗi lồng nhau được phát hiện. Nếu thiếu `@Valid`, validation trên phần tử có thể không được kích hoạt.
+With `List<@Valid CreateOrderLineRequest>`, send at least one line item with quantity `0` or an invalid product ID to confirm nested validation runs. Missing `@Valid` can leave element-level constraints unexecuted.
 
-### Kiểm thử custom validator
+### Testing custom validators
 
-Nếu form yêu cầu ngày kết thúc sau ngày bắt đầu, hãy test:
+If a form requires the end date to follow the start date, test:
 
-- Ngày kết thúc trước ngày bắt đầu.
-- Hai ngày bằng nhau theo quy tắc đã chọn.
-- Ngày kết thúc sau ngày bắt đầu.
-- Một trong hai giá trị bị thiếu.
+- End date before start date.
+- Equal dates according to the chosen rule.
+- End date after start date.
+- Either value missing.
 
-Custom validator nên có unit test riêng cho logic điều kiện và một MVC test để xác minh lỗi được đưa về đúng response hoặc field.
+Custom validators should have unit tests for condition logic plus an MVC test confirming errors propagate to the expected response or field.
 
-## 10. Kiểm thử conversion: ngày, giờ, enum và locale
+## 10. Testing conversion: dates, times, enums, and locales
 
-Dữ liệu HTTP thường là chuỗi. Spring cần chuyển chuỗi thành kiểu Java thông qua converter hoặc formatter. Đây là nơi dễ xuất hiện lỗi định dạng và lệch múi giờ.
+HTTP payloads arrive as strings. Spring converts strings into Java types via converters or formatters. This is a common source of formatting mismatches and time-zone drift.
 
-Ví dụ query parameter:
+Example query parameter:
 
 ```java
 @GetMapping("/by-date")
@@ -538,7 +538,7 @@ List<OrderSummaryResponse> byDate(
 }
 ```
 
-Test định dạng ISO:
+Test ISO format:
 
 ```java
 mockMvc.perform(get("/api/orders/by-date").with(user("reader"))
@@ -546,7 +546,7 @@ mockMvc.perform(get("/api/orders/by-date").with(user("reader"))
     .andExpect(status().isOk());
 ```
 
-Và test giá trị sai:
+And test an invalid value:
 
 ```java
 mockMvc.perform(get("/api/orders/by-date").with(user("reader"))
@@ -554,48 +554,48 @@ mockMvc.perform(get("/api/orders/by-date").with(user("reader"))
     .andExpect(status().isBadRequest());
 ```
 
-Nếu API chấp nhận nhiều định dạng hoặc dùng locale cụ thể, phải khai báo rõ và test từng định dạng. Không phụ thuộc vào locale mặc định của máy chạy test.
+If an API supports multiple formats or a specific locale, declare it explicitly and test each format. Never depend on the default locale of the test runner machine.
 
-### Múi giờ
+### Time zones
 
-Phân biệt `LocalDate`, `LocalDateTime`, `OffsetDateTime` và `Instant`. Một ngày nghiệp vụ như ngày sinh thường là `LocalDate`; thời điểm giao dịch cần một mốc thời gian có múi giờ hoặc UTC như `Instant`. Test nên xác minh giá trị chuyển đổi đúng, không lệch ngày khi chạy ở môi trường timezone khác.
+Distinguish `LocalDate`, `LocalDateTime`, `OffsetDateTime`, and `Instant`. A calendar date such as a birth date is usually a `LocalDate`, whereas a transaction timestamp requires an instant in time or UTC such as `Instant`. Tests should confirm converted values do not shift dates when executed under a different machine time zone.
 
-### Enum
+### Enums
 
-Nếu query nhận `OrderStatus`, hãy test cả giá trị hợp lệ và không hợp lệ. Có thể chọn trả 400 với mã lỗi rõ ràng thay vì để lỗi conversion trở thành trang lỗi chung.
+When a query accepts `OrderStatus`, test both valid and invalid values. Consider returning 400 with a clear error code instead of letting conversion failures surface as generic error pages.
 
-## 11. Kiểm thử lỗi và HTTP status
+## 11. Testing errors and HTTP status codes
 
-Một hợp đồng Controller nên ánh xạ các trường hợp phổ biến thành status phù hợp:
+A Controller contract should map common outcomes to appropriate statuses:
 
-| Trường hợp | Status thường dùng |
+| Case | Typical status |
 |---|---|
-| Request hợp lệ đọc dữ liệu | `200 OK` |
-| Tạo mới thành công | `201 Created` |
-| Xóa thành công không có body | `204 No Content` |
-| Binding hoặc cú pháp request sai | `400 Bad Request` |
-| Chưa xác thực | `401 Unauthorized` |
-| Không đủ quyền | `403 Forbidden` hoặc `404` theo chính sách che giấu tài nguyên |
-| Không tìm thấy tài nguyên | `404 Not Found` |
-| HTTP method không được hỗ trợ | `405 Method Not Allowed` |
-| Không có representation phù hợp | `406 Not Acceptable` |
-| Content-Type không hỗ trợ | `415 Unsupported Media Type` |
-| Xung đột trạng thái | `409 Conflict` |
-| Nội dung đúng cú pháp nhưng không thỏa điều kiện | `422 Unprocessable Content` theo hợp đồng API |
+| Valid read request | `200 OK` |
+| Resource created | `201 Created` |
+| Successful delete with empty body | `204 No Content` |
+| Invalid binding or request syntax | `400 Bad Request` |
+| Unauthenticated | `401 Unauthorized` |
+| Forbidden | `403 Forbidden` or `404` per resource-hiding policy |
+| Resource not found | `404 Not Found` |
+| Unsupported HTTP method | `405 Method Not Allowed` |
+| No matching representation | `406 Not Acceptable` |
+| Unsupported Content-Type | `415 Unsupported Media Type` |
+| State conflict | `409 Conflict` |
+| Syntactically valid but violates domain constraints | `422 Unprocessable Content` per API contract |
 
-Không nên dùng một status duy nhất cho mọi lỗi. Test phải xác minh cả status lẫn response body/headers theo hợp đồng.
+Do not reuse one status code for every failure. Tests must assert both status codes and response bodies/headers per contract.
 
-### Kiểm thử ControllerAdvice
+### Testing ControllerAdvice
 
-Nếu ứng dụng dùng `@ControllerAdvice` hoặc `@RestControllerAdvice`, hãy test rằng exception nghiệp vụ được chuyển thành response đúng. Ví dụ, `OrderNotFoundException` trả 404 với mã `ORDER_NOT_FOUND`; lỗi version trả 409; lỗi không dự kiến trả 500 nhưng không lộ stack trace.
+If the application uses `@ControllerAdvice` or `@RestControllerAdvice`, test that business exceptions translate into the right responses. For instance, `OrderNotFoundException` returns 404 with code `ORDER_NOT_FOUND`; version conflicts return 409; unexpected errors return 500 without exposing stack traces.
 
-Controller slice test cần import advice nếu nó không được nạp tự động trong cấu hình test. Integration test có thể xác minh toàn bộ cấu hình exception handler của ứng dụng.
+Controller slice tests must import the advice if it is not picked up automatically in the slice context. Integration tests can verify the application's complete exception-handling configuration.
 
-## 12. Kiểm thử mass assignment và trường ngoài hợp đồng
+## 12. Testing mass assignment and out-of-contract fields
 
-Một request có thể gửi thêm các trường không xuất hiện trong form. Nếu Controller bind trực tiếp vào entity hoặc DTO có quá nhiều setter, người dùng có thể thay đổi trường nội bộ ngoài ý muốn.
+A request may include extra fields not shown in the UI form. If a Controller binds directly to an entity or an overly permissive DTO, users can overwrite internal fields unintentionally.
 
-Ví dụ request giả mạo:
+Example forged request:
 
 ```json
 {
@@ -606,7 +606,7 @@ Ví dụ request giả mạo:
 }
 ```
 
-Nếu hợp đồng chỉ cho phép cập nhật `displayName` và `email`, test cần xác minh `role` và `enabled` không thể thay đổi. Cách phòng vệ chính là dùng request DTO giới hạn trường, mapping có chủ đích và kiểm tra quyền ở server.
+If the contract permits updating only `displayName` and `email`, tests must verify `role` and `enabled` cannot be altered. Primary defenses are narrow request DTOs, explicit mapping, and server-side authorization checks.
 
 ```java
 public record UpdateProfileRequest(
@@ -615,23 +615,23 @@ public record UpdateProfileRequest(
 ) {}
 ```
 
-Test nên gửi trường thừa và kiểm tra đối tượng/command chuyển vào service chỉ chứa trường được phép. Tùy cấu hình Jackson, trường không biết có thể bị bỏ qua hoặc bị từ chối; điều quan trọng là nó không được áp dụng vào trạng thái nghiệp vụ.
+Tests should send extra fields and verify the object/command passed to the service contains only permitted attributes. Depending on Jackson settings, unknown properties may be ignored or rejected; what matters is that they are never applied to business state.
 
-## 13. Kiểm thử bảo mật tại ranh giới Controller
+## 13. Testing security at the Controller boundary
 
-Validation đúng không có nghĩa request an toàn. Một số kiểm tra cần có ở lớp web:
+Passing validation does not make a request safe. Essential web-layer checks include:
 
-- CSRF token cho request thay đổi dữ liệu khi ứng dụng dùng cookie/session authentication.
-- Authentication cho endpoint cần đăng nhập.
-- Authorization theo hành động, tài nguyên và tenant.
-- Giới hạn kích thước request và upload.
-- Không tin `ownerId`, `tenantId`, `role`, `price` hoặc `status` từ client nếu server phải tự xác định.
-- Không trả stack trace hoặc dữ liệu nhạy cảm trong lỗi.
-- Không dùng GET để thực hiện thay đổi trạng thái nghiệp vụ.
+- CSRF tokens on state-changing requests when using cookie/session authentication.
+- Authentication on protected endpoints.
+- Authorization by action, resource, and tenant.
+- Request size and upload size limits.
+- Never trusting client-supplied `ownerId`, `tenantId`, `role`, `price`, or `status` when the server must determine them.
+- Never returning stack traces or sensitive data in error payloads.
+- Never using GET to perform business state mutations.
 
-### Kiểm thử CSRF
+### Testing CSRF
 
-Với Spring Security Test, có thể gửi token hợp lệ bằng `csrf()`:
+With Spring Security Test, send a valid token using `csrf()`:
 
 ```java
 @Test
@@ -648,19 +648,19 @@ void updateRequiresValidCsrfToken() throws Exception {
 }
 ```
 
-Test này giả định CSRF được bật và request hợp lệ với các điều kiện khác. Nếu ứng dụng dùng stateless bearer-token API và cấu hình CSRF khác, test phải phản ánh chính sách thực tế. Không tắt security filter trong toàn bộ test chỉ để tránh xử lý CSRF.
+This test assumes CSRF protection is enabled and the request satisfies all other conditions. If the application is a stateless bearer-token API with a different CSRF policy, tests must match the real policy. Never disable security filters globally just to bypass CSRF checks.
 
-### Kiểm thử authorization
+### Testing authorization
 
-Một test nên xác minh người dùng đã đăng nhập nhưng không có quyền vẫn không thể truy cập hoặc sửa tài nguyên. Dùng `@WithMockUser` với role/authority phù hợp và kiểm tra 403 hoặc 404 theo chính sách ứng dụng. Đồng thời xác minh application service không thực hiện lệnh ghi khi quyền bị từ chối.
+Tests must confirm that an authenticated user lacking permissions cannot view or mutate a resource. Use `@WithMockUser` with appropriate roles/authorities and assert 403 or 404 per application policy. Also verify the application service performs no writes when permission is denied.
 
-## 14. Dùng MockMvc để kiểm thử MVC
+## 14. Using MockMvc to test MVC
 
-`MockMvc` thực thi Spring MVC request handling mà không cần mở HTTP server thật. Nó cho phép tạo request, chạy qua DispatcherServlet và các thành phần web được cấu hình trong test context, sau đó kiểm tra status, header, body, model và view.
+`MockMvc` executes Spring MVC request handling without opening a real HTTP port. It constructs requests, routes them through `DispatcherServlet` and configured web components in the test context, and inspects status, headers, body, model, and view.
 
-Các request builder thường dùng:
+Common request builders:
 
-| Builder | Mục đích |
+| Builder | Purpose |
 |---|---|
 | `get()` | HTTP GET |
 | `post()` | HTTP POST |
@@ -672,42 +672,42 @@ Các request builder thường dùng:
 | `.content()` | Request body |
 | `.contentType()` | Content-Type |
 | `.accept()` | Accept header |
-| `.header()` | Header tùy chỉnh |
-| `.with(csrf())` | CSRF token trong Spring Security Test |
+| `.header()` | Custom header |
+| `.with(csrf())` | CSRF token in Spring Security Test |
 
-Các matcher thường dùng:
+Common matchers:
 
-- `status()` kiểm tra HTTP status.
-- `header()` kiểm tra response header.
-- `content()` kiểm tra content type hoặc body.
-- `jsonPath()` kiểm tra JSON response.
-- `model()` kiểm tra model attribute.
-- `view()` kiểm tra view name.
-- `redirectedUrl()` kiểm tra redirect URL.
-- `flash()` kiểm tra flash attribute.
-- `handler()` kiểm tra handler method nếu cần xác minh mapping cụ thể.
+- `status()` asserts HTTP status.
+- `header()` asserts response headers.
+- `content()` asserts content type or body.
+- `jsonPath()` asserts JSON responses.
+- `model()` asserts model attributes.
+- `view()` asserts view name.
+- `redirectedUrl()` asserts redirect URL.
+- `flash()` asserts flash attributes.
+- `handler()` asserts handler method when verifying ambiguous routing.
 
-Ví dụ kiểm tra handler:
+Example asserting the handler:
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", id))
     .andExpect(handler().methodName("detail"));
 ```
 
-Không nên kiểm tra quá nhiều chi tiết nội bộ của Controller nếu hợp đồng bên ngoài đã đủ chứng minh hành vi. Kiểm tra handler method hữu ích khi có nhiều route gần giống và nguy cơ mapping nhầm.
+Avoid asserting excessive internal Controller details when the external contract already proves behavior. Checking the handler method is helpful when similar routes risk mis-mapping.
 
-## 15. Chọn loại test: WebMvcTest, standaloneSetup hay integration test
+## 15. Choosing between WebMvcTest, standaloneSetup, and integration tests
 
-Không phải mọi bài test Controller đều cần khởi động toàn bộ ứng dụng.
+Not every Controller test needs to boot the full application.
 
-| Loại test | Phạm vi | Khi phù hợp | Giới hạn |
+| Test type | Scope | When appropriate | Limitations |
 |---|---|---|---|
-| `@WebMvcTest` | MVC slice: Controller, converter, validation, advice và cấu hình web được chọn | Kiểm tra mapping, binding, validation, response | Dependency tầng ứng dụng thường cần mock/import |
-| `MockMvcBuilders.standaloneSetup` | Một hoặc vài Controller được đăng ký thủ công | Test nhỏ, nhanh, ít phụ thuộc Spring context | Không tự nạp toàn bộ cấu hình MVC, converter, security hoặc advice của ứng dụng |
-| `@SpringBootTest` + `@AutoConfigureMockMvc` | Application context rộng hơn, không cần server thật | Xác minh wiring, filter, security và exception handling tích hợp | Chạy chậm hơn, cần quản lý dependency và fixture |
-| HTTP end-to-end test | Client gửi HTTP đến server đang chạy | Kiểm tra proxy, server/container và triển khai gần thực tế | Chậm hơn, nhiều yếu tố môi trường |
+| `@WebMvcTest` | MVC slice: Controller, converters, validation, advice, and selected web configs | Testing mapping, binding, validation, and responses | Application-layer dependencies usually mocked or imported |
+| `MockMvcBuilders.standaloneSetup` | One or a few manually registered Controllers | Small, fast tests with minimal Spring context overhead | Does not automatically load app MVC config, converters, security, or advice |
+| `@SpringBootTest` + `@AutoConfigureMockMvc` | Broader application context without a real server | Verifying integrated wiring, filters, security, and exception handling | Slower, requires managing dependencies and fixtures |
+| HTTP end-to-end test | Client sends real HTTP to a running server | Verifying proxies, server/container behavior, and near-production setup | Slower, more environmental variables |
 
-### Ví dụ `@WebMvcTest`
+### `@WebMvcTest` example
 
 ```java
 @WebMvcTest(OrderController.class)
@@ -724,24 +724,24 @@ class OrderControllerTest {
 }
 ```
 
-Đây là lựa chọn phù hợp để test route và binding mà không cần database thật. Mock các dependency mà Controller sử dụng, sau đó kiểm tra request/response và tương tác cần thiết.
+This fits well for testing routing and binding without a real database. Mock the Controller's dependencies, then verify requests, responses, and essential interactions.
 
-### Khi cần integration test
+### When integration tests are needed
 
-Nếu mục tiêu là xác minh custom converter, `ControllerAdvice`, Spring Security, cấu hình `WebDataBinder` hoặc message converter của ứng dụng hoạt động cùng nhau, hãy dùng context rộng hơn. Nếu test chỉ dùng standalone setup, cấu hình quan trọng có thể không được nạp nên kết quả khác production.
+If the goal is verifying that custom converters, `ControllerAdvice`, Spring Security, `WebDataBinder` configuration, and message converters collaborate together, use a broader context. Relying solely on standalone setup can omit critical configuration and diverge from production behavior.
 
-## 16. Kiểm thử multipart và file upload
+## 16. Testing multipart requests and file uploads
 
-Với form upload, cần kiểm tra:
+For upload forms, verify:
 
-- Multipart request được định tuyến đúng.
-- Tên part và kiểu dữ liệu được bind đúng.
-- File rỗng hoặc vượt giới hạn bị từ chối.
-- Content type và nội dung thực tế được kiểm tra ở server.
-- Tên file không được dùng trực tiếp làm đường dẫn lưu.
-- Lỗi upload không làm lộ đường dẫn nội bộ.
+- Multipart requests route to the expected handler.
+- Part names and data types bind accurately.
+- Empty or oversized files are rejected.
+- Content types and actual file contents are validated server-side.
+- Client-supplied filenames are never used directly as storage paths.
+- Upload errors never expose internal filesystem paths.
 
-Ví dụ MockMvc:
+MockMvc example:
 
 ```java
 @Test
@@ -760,33 +760,33 @@ void uploadsDocument() throws Exception {
 }
 ```
 
-Nội dung `%PDF-1.7` chỉ là vài byte minh họa cho request multipart, không phải một PDF đầy đủ để kiểm tra parser. Test xác minh định tuyến và binding cần dùng fixture phù hợp; test xác minh nội dung file phải dùng tệp hợp lệ và kiểm tra chữ ký/nội dung thực tế.
+The `%PDF-1.7` content is merely a few placeholder bytes for the multipart request, not a full PDF for parser testing. Routing and binding tests need appropriate fixtures, while file-validation tests must use real files and inspect magic bytes/contents.
 
-## 17. Kiểm thử lỗi validation trong response
+## 17. Testing validation errors in responses
 
-Với API, lỗi validation nên có cấu trúc ổn định để client biết trường nào cần sửa. Ví dụ:
+For APIs, validation errors should follow a stable schema so clients know which fields need fixing. Example:
 
 ```json
 {
   "type": "validation_error",
-  "title": "Dữ liệu chưa hợp lệ",
+  "title": "Invalid input data",
   "status": 400,
   "errors": {
-    "reference": ["Vui lòng nhập mã tham chiếu"],
-    "lines[0].quantity": ["Số lượng phải lớn hơn 0"]
+    "reference": ["Please enter a reference code"],
+    "lines[0].quantity": ["Quantity must be greater than 0"]
   }
 }
 ```
 
-Test có thể dùng `jsonPath()` để xác minh status, mã lỗi và đường dẫn field. Không khóa test vào câu văn dịch nếu sản phẩm cho phép thay đổi ngôn ngữ; có thể kiểm tra error code ổn định và một số nội dung quan trọng.
+Tests can use `jsonPath()` to verify status, error codes, and field paths. Avoid locking tests to translated prose if wording or language may change; assert stable error codes and key structural fields.
 
-Với server-rendered MVC, test nên kiểm tra `BindingResult` có lỗi đúng field và View được render lại. Cũng cần xác minh các lựa chọn phụ trợ của form được nạp lại và dữ liệu nhạy cảm không được trả lại.
+For server-rendered MVC, tests should verify `BindingResult` holds errors on the right fields and the View re-renders. Also verify auxiliary dropdown/select options are reloaded and sensitive inputs are not echoed back.
 
-## 18. Kiểm thử binding allowlist và DataBinder
+## 18. Testing binding allowlists and DataBinder
 
-Spring `WebDataBinder` có cơ chế kiểm soát trường được bind. Dù dùng allowlist hay DTO hẹp, hãy kiểm thử rằng request không thể thay đổi thuộc tính ngoài hợp đồng.
+Spring `WebDataBinder` provides controls over which fields can bind. Whether using an allowlist or a narrow DTO, test that requests cannot mutate out-of-contract properties.
 
-Ví dụ nếu form chỉ nhận `displayName`:
+For instance, if a form accepts only `displayName`:
 
 ```java
 @InitBinder("form")
@@ -795,128 +795,128 @@ void configureBinder(WebDataBinder binder) {
 }
 ```
 
-Test gửi thêm `role` hoặc `enabled` và xác minh các trường này không được áp dụng. Lưu ý `BindingResult` có thể ghi nhận suppressed fields; ứng dụng cần quyết định có từ chối request khi có trường bị loại bỏ hay không. Với API JSON, dùng DTO giới hạn thuộc tính và kiểm tra unknown property theo chính sách serialization.
+Tests submit extra fields like `role` or `enabled` and verify they are not applied. Note that `BindingResult` can record suppressed fields; the application should decide whether to reject requests carrying suppressed fields. For JSON APIs, use constrained DTOs and test unknown-property handling per serialization policy.
 
-Đừng dùng `setDisallowedFields` như danh sách chặn duy nhất khi entity có nhiều thuộc tính mới được thêm sau này; allowlist hẹp hoặc DTO riêng thường an toàn hơn.
+Do not rely solely on `setDisallowedFields` as a blocklist when entities may gain new fields later; a narrow allowlist or dedicated DTO is much safer.
 
-## 19. Kiểm thử tham số sắp xếp và phân trang
+## 19. Testing sorting and pagination parameters
 
-Query parameter `sort`, `page` và `size` thường được dùng để điều khiển truy vấn. Test cần bao gồm:
+Query parameters `sort`, `page`, and `size` commonly drive list queries. Tests must cover:
 
-- Giá trị mặc định.
-- Page âm hoặc vượt giới hạn.
-- Size bằng 0 hoặc quá lớn.
-- Tên trường sort không được phép.
-- Hướng sort không hợp lệ.
-- Tham số trùng lặp hoặc nhiều giá trị.
-- Thứ tự ổn định khi nhiều bản ghi có cùng timestamp.
+- Default values.
+- Negative or out-of-range page numbers.
+- Zero or excessively large page sizes.
+- Disallowed sort field names.
+- Invalid sort directions.
+- Duplicate or multi-valued parameters.
+- Deterministic ordering when multiple records share the same timestamp.
 
-Không nối trực tiếp chuỗi sort từ request vào SQL. Hãy ánh xạ giá trị được allowlist sang thuộc tính hoặc `Sort` đã xác định. Test cần xác minh giá trị không hợp lệ bị từ chối hoặc chuẩn hóa theo đúng hợp đồng.
+Never concatenate sort strings from requests directly into SQL. Map allowlisted values to known properties or `Sort` objects. Tests must verify invalid values are rejected or normalized according to contract.
 
-## 20. Kiểm thử routing và binding với Spring Security
+## 20. Testing routing and binding with Spring Security
 
-Spring Security filter chạy trước hoặc bao quanh việc xử lý MVC. Vì vậy, một request có thể bị chặn trước khi đến Controller. Test cần xác minh kết quả bảo mật thay vì tắt toàn bộ filter mặc định.
+Spring Security filters execute before or wrap MVC processing, so a request can be blocked before reaching the Controller. Tests should verify security outcomes rather than disabling all filters by default.
 
-Các kịch bản:
+Scenarios:
 
-| Người gọi | Endpoint | Kết quả mong đợi |
+| Caller | Endpoint | Expected result |
 |---|---|---|
-| Anonymous | Route công khai | Được truy cập |
-| Anonymous | Route yêu cầu đăng nhập | 401 hoặc redirect login theo kiểu ứng dụng |
-| User đã đăng nhập | Đọc tài nguyên được phép | 200 |
-| User đã đăng nhập | Sửa tài nguyên không thuộc quyền | 403 hoặc 404 theo chính sách |
-| User có role phù hợp | Thực hiện thao tác được phép | Thành công |
-| Request thiếu CSRF token | POST form có CSRF protection | Bị từ chối |
+| Anonymous | Public route | Accessible |
+| Anonymous | Protected route | 401 or login redirect depending on app type |
+| Authenticated user | Permitted resource | 200 |
+| Authenticated user | Resource outside permissions | 403 or 404 per policy |
+| User with matching role | Permitted action | Succeeds |
+| Request missing CSRF token | CSRF-protected POST form | Rejected |
 
-Nếu dùng `@WebMvcTest`, cấu hình security có thể vẫn được nạp. Dùng `@WithMockUser`, `.with(user(...))` và `.with(csrf())` khi phù hợp. Chỉ tắt filter trong test tập trung vào logic Controller và ghi rõ phạm vi test; cần có test khác bao phủ security thực tế.
+Under `@WebMvcTest`, security configurations may still be active. Use `@WithMockUser`, `.with(user(...))`, and `.with(csrf())` appropriately. Disable filters only in tests strictly targeting Controller logic and document the narrow scope; keep separate tests covering real security behavior.
 
-## 21. Tổ chức test theo hợp đồng thay vì kiểm tra implementation
+## 21. Organizing tests around contracts instead of implementation
 
-Một test tốt tập trung vào điều người gọi có thể quan sát:
+Good tests focus on what callers can observe:
 
-- Route nào được hỗ trợ?
-- Tham số nào bắt buộc và mặc định là gì?
-- Body phải có schema nào?
-- Dữ liệu sai tạo status và error body nào?
-- Service có được gọi khi request hợp lệ không?
-- Service không được gọi khi binding/validation thất bại không?
-- Người dùng không đủ quyền có bị từ chối không?
+- Which routes are supported?
+- Which parameters are required and what are the defaults?
+- What schema must the body follow?
+- Which status and error body result from invalid data?
+- Is the service called when the request is valid?
+- Is the service skipped when binding/validation fails?
+- Are unauthorized callers rejected?
 
-Tránh kiểm tra chi tiết không ổn định như thứ tự gọi getter, tên biến cục bộ hoặc mọi dòng SQL khi test Controller. Nếu cần xác minh repository query hoặc transaction, hãy viết test ở tầng tương ứng.
+Avoid verifying unstable details such as getter invocation order, local variable names, or exact SQL statements in Controller tests. Verify repository queries and transactions in their own layer tests.
 
-## 22. Ma trận kiểm thử cho một endpoint
+## 22. Test matrix for an endpoint
 
-Với endpoint `POST /api/orders`, một ma trận cơ bản có thể là:
+For `POST /api/orders`, a baseline matrix could include:
 
-| Trường hợp | Input | Kết quả cần xác minh |
+| Case | Input | Assertions |
 |---|---|---|
-| Thành công | JSON hợp lệ, user có quyền, CSRF phù hợp | 201, Location và response DTO đúng |
-| Thiếu reference | `reference` rỗng | 400/validation error; use case không được gọi |
-| Reference quá dài | Vượt `@Size(max=120)` | 400; lỗi gắn đúng field |
-| Không có lines | Danh sách rỗng | Bị validation từ chối |
-| Quantity bằng 0 | Dòng hàng không hợp lệ | 400; không tạo đơn |
-| Product ID sai kiểu | Chuỗi không phải UUID | 400 binding error |
-| JSON sai cú pháp | Body không parse được | 400; không gọi use case |
-| Content-Type sai | `text/plain` | 415 |
-| Accept không hỗ trợ | Header không có representation phù hợp | 406 nếu endpoint chỉ hỗ trợ JSON |
-| Chưa đăng nhập | Anonymous request | 401 hoặc login redirect theo cấu hình |
-| Không có quyền | User không được tạo đơn | 403/404 theo chính sách |
-| Thiếu CSRF | POST form/session request không token | Bị security từ chối |
-| Trường thừa | Có `status=PAID` hoặc `ownerId` | Không thay đổi trường ngoài hợp đồng |
+| Success | Valid JSON, authorized user, valid CSRF | 201, `Location` header, and accurate response DTO |
+| Missing reference | Blank `reference` | 400/validation error; use case not called |
+| Reference too long | Exceeds `@Size(max=120)` | 400; error bound to right field |
+| Missing lines | Empty list | Rejected by validation |
+| Zero quantity | Invalid line item | 400; no order created |
+| Invalid product ID type | Non-UUID string | 400 binding error |
+| Malformed JSON | Unparseable body | 400; use case not called |
+| Wrong Content-Type | `text/plain` | 415 |
+| Unsupported Accept | Header with no matching representation | 406 if endpoint supports JSON only |
+| Unauthenticated | Anonymous request | 401 or login redirect per configuration |
+| Forbidden | User lacking permission to create orders | 403/404 per policy |
+| Missing CSRF | Form/session POST without token | Rejected by security |
+| Extra fields | Includes `status=PAID` or `ownerId` | Out-of-contract fields not modified |
 
-Ma trận cần điều chỉnh theo loại ứng dụng. Ví dụ, stateless API dùng bearer token có thể có chính sách CSRF khác server-rendered form dùng cookie/session.
+Adjust the matrix to the application style. For example, a stateless API using bearer tokens will have a different CSRF policy than server-rendered cookie/session forms.
 
-## 23. Những lỗi kiểm thử thường gặp
+## 23. Common testing mistakes
 
-### Chỉ kiểm tra status 200
+### Checking only status 200
 
-Test không chứng minh route, binding hoặc dữ liệu response đúng. Hãy kiểm tra body, header, lời gọi service và trường hợp lỗi.
+Tests fail to verify routing, binding, or response payloads. Assert bodies, headers, service calls, and error paths.
 
-### Chỉ test dữ liệu hợp lệ
+### Testing only valid data
 
-Lỗi thường nằm ở giá trị thiếu, sai kiểu hoặc biên giới hạn. Hãy test cả giá trị hợp lệ, không hợp lệ và giá trị biên.
+Bugs hide in missing, mistyped, and boundary values. Test valid, invalid, and boundary inputs.
 
-### Mock quá nhiều thành phần
+### Over-mocking components
 
-Nếu mock converter, validator hoặc handler mapping, test không còn kiểm tra được các thành phần MVC cần xác minh. Dùng `@WebMvcTest` hoặc integration test để giữ các thành phần web thực.
+Mocking converters, validators, or handler mappings defeats testing the MVC machinery. Use `@WebMvcTest` or integration tests to keep real web components active.
 
-### Dùng standalone setup nhưng giả định có toàn bộ cấu hình ứng dụng
+### Using standalone setup while assuming full app config
 
-Standalone setup không tự nạp mọi filter, converter, advice hoặc binder. Khi kiểm tra hành vi phụ thuộc cấu hình, hãy dùng test context phù hợp.
+Standalone setup does not load all filters, converters, advice, or binders. Use an appropriate test context when behavior depends on application configuration.
 
-### Tắt security trong mọi test
+### Disabling security across all tests
 
-Test có thể bỏ sót CSRF, authentication và authorization. Giữ security trong test cần xác minh và tạo test riêng cho logic không liên quan security khi cần.
+Tests miss CSRF, authentication, and authorization defects. Keep security active where relevant and separate pure logic tests only when justified.
 
-### Không xác minh service không được gọi khi request sai
+### Failing to verify the service is not called on bad requests
 
-Một request validation lỗi vẫn có thể đi tiếp nếu Controller xử lý sai. Dùng `verifyNoInteractions` hoặc kiểm tra tương đương để chứng minh use case không chạy.
+Invalid requests can still slip through if Controllers mishandle errors. Use `verifyNoInteractions` or equivalent assertions to prove write use cases do not run.
 
-### Chỉ kiểm tra form HTML không có trường nhạy cảm
+### Checking only that HTML forms omit sensitive fields
 
-Client có thể tự thêm trường. Hãy gửi request giả mạo và xác minh server không áp dụng thuộc tính ngoài hợp đồng.
+Clients can inject arbitrary fields. Send forged requests and confirm the server never applies out-of-contract attributes.
 
-### Kiểm tra câu thông báo thay vì error code ổn định
+### Asserting prose messages instead of stable error codes
 
-Văn bản có thể được dịch hoặc chỉnh sửa. Hãy kiểm tra error code và cấu trúc hợp đồng; kiểm tra text khi nó là yêu cầu sản phẩm.
+Copy changes and translations break fragile text checks. Assert stable error codes and schema structure; assert exact prose only when mandated by product requirements.
 
-## 24. Quy trình xây dựng bộ test cho route và binding
+## 24. Workflow for testing routes and binding
 
-Khi thêm một endpoint MVC, hãy thực hiện theo trình tự:
+When adding an MVC endpoint, follow this sequence:
 
-1. **Ghi hợp đồng route:** path, HTTP method, query, header, `consumes` và `produces`.
-2. **Xác định nguồn dữ liệu:** path variable, query parameter, form field, multipart hay JSON body.
-3. **Xác định kiểu và conversion:** UUID, enum, ngày, số, locale và timezone.
-4. **Liệt kê validation:** trường bắt buộc, độ dài, giới hạn, lồng nhau và điều kiện liên trường.
-5. **Xác định quyền:** anonymous, authenticated, role và quyền trên từng tài nguyên/tenant.
-6. **Viết test thành công:** đúng route, bind đúng dữ liệu, gọi đúng use case và trả đúng response.
-7. **Viết test lỗi:** route sai, method sai, thiếu/sai kiểu, validation, content type và accept.
-8. **Kiểm tra không có side effect:** request không hợp lệ hoặc không có quyền không gọi use case ghi.
-9. **Kiểm tra response lỗi:** status, error code, field path và không lộ chi tiết nội bộ.
-10. **Chọn phạm vi test:** controller slice cho MVC contract; integration cho cấu hình web/security thực tế.
+1. **Document the route contract:** path, HTTP method, query params, headers, `consumes`, and `produces`.
+2. **Identify data sources:** path variables, query params, form fields, multipart parts, or JSON body.
+3. **Define types and conversions:** UUID, enum, date, number, locale, and time zone.
+4. **List validation rules:** required fields, lengths, bounds, nesting, and cross-field conditions.
+5. **Define permissions:** anonymous, authenticated, roles, and per-resource/tenant access.
+6. **Write success tests:** right route, accurate binding, right use case call, right response.
+7. **Write failure tests:** wrong route, wrong method, missing/mistyped data, validation, content type, and accept headers.
+8. **Verify zero side effects:** invalid or unauthorized requests never invoke write use cases.
+9. **Verify error responses:** status, error code, field paths, and no leaked internal details.
+10. **Pick test scope:** controller slice for the MVC contract; integration tests for full web/security configuration.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử định tuyến, liên kết dữ liệu và validation xác minh rằng ranh giới HTTP của ứng dụng MVC hoạt động đúng như hợp đồng. Route phải chọn đúng handler theo path, method và điều kiện mapping; dữ liệu từ path, query, form hoặc body phải được bind và chuyển đổi chính xác; đầu vào sai phải bị từ chối trước khi use case thực hiện thay đổi.
+Testing routing, data binding, and validation confirms that the HTTP boundary of an MVC application honors its contract. Routes must dispatch to the intended handler by path, method, and mapping conditions; data from paths, queries, forms, or bodies must bind and convert accurately; and invalid inputs must be rejected before use cases mutate state.
 
-`MockMvc` cùng `@WebMvcTest` phù hợp để kiểm tra phần lớn hành vi Controller mà không cần khởi động server thật. Integration test cần thiết khi muốn xác minh converter, exception handler, filter và security configuration cùng hoạt động. Kết hợp test thành công, test biên, test lỗi, test authorization và test trường ngoài hợp đồng giúp phát hiện lỗi binding và validation trước khi chúng ảnh hưởng đến dữ liệu nghiệp vụ hoặc trải nghiệm người dùng.
+`MockMvc` with `@WebMvcTest` covers most Controller behaviors without starting a real server. Integration tests are necessary to confirm converters, exception handlers, filters, and security configurations work together. Combining success, boundary, failure, authorization, and out-of-contract field tests catches binding and validation bugs before they compromise business data or user experience.

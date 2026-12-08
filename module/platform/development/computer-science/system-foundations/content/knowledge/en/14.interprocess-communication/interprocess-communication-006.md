@@ -1,113 +1,113 @@
-# Tín hiệu và sự kiện: thông báo không đồng nghĩa với lưu dữ liệu
+# Signals and Events: Notification Does Not Mean Data Storage
 
-## 1. Tín hiệu và sự kiện trong giao tiếp tiến trình
+## 1. Signals and Events in Interprocess Communication
 
-Các tiến trình và luồng cần biết khi nào một điều kiện đã thay đổi: tiến trình con kết thúc, socket có dữ liệu, bộ định thời hết hạn, worker hoàn tất công việc hoặc ứng dụng cần dừng. Một cách thông báo là **tín hiệu (signal)** hoặc **sự kiện (event notification)**.
+Processes and threads need to know when a condition has changed: a child process exited, a socket has data, a timer expired, a worker finished a task, or the application must stop. One notification mechanism is a **signal** or an **event notification**.
 
-Tín hiệu và sự kiện thường chỉ cho biết một điều gì đó cần được xử lý. Chúng không nhất thiết mang toàn bộ dữ liệu của sự kiện, không bảo đảm mỗi lần phát sinh đều tạo một thông báo riêng và không tự lưu lại thông tin để xử lý sau khi tiến trình khởi động lại.
+Signals and events typically only indicate that something needs attention. They do not necessarily carry the full data of the event, do not guarantee that every occurrence produces a distinct notification, and do not persist information for processing after a process restarts.
 
-Cần phân biệt bốn khái niệm:
+Four concepts must be distinguished:
 
-- **Trạng thái (state):** sự thật hiện tại mà chương trình có thể truy vấn, ví dụ số công việc đang chờ hoặc trạng thái kết nối.
-- **Dữ liệu (data):** nội dung cần xử lý, ví dụ payload của một packet hoặc bản ghi công việc.
-- **Thông báo (notification):** lời nhắc rằng trạng thái có thể đã thay đổi hoặc có việc cần kiểm tra.
-- **Hàng đợi/lưu trữ (queue/storage):** nơi giữ payload hoặc bản ghi để consumer lấy ra sau, theo một chính sách vòng đời và độ bền cụ thể.
+- **State:** the current truth a program can query, such as the number of pending jobs or connection status.
+- **Data:** the content to be processed, such as a packet payload or job record.
+- **Notification:** a reminder that state may have changed or work needs checking.
+- **Queue/storage:** where payloads or records are held for a consumer to retrieve later, under a specific lifecycle and durability policy.
 
-Một signal có thể báo rằng tiến trình con đã kết thúc; thông tin về tiến trình con vẫn phải được lấy bằng **waitpid()**. Một event loop có thể được đánh thức vì socket đọc được; dữ liệu thực tế vẫn phải được lấy bằng **recv()** hoặc API tương ứng. Một condition variable có thể đánh thức consumer; consumer vẫn phải kiểm tra predicate dùng chung dưới mutex.
+A signal can notify that a child process has terminated; information about that child still must be retrieved using **`waitpid()`**. An event loop can wake up because a socket is readable; the actual data still must be read using **`recv()`** or an equivalent API. A condition variable can wake a consumer; the consumer still must check the shared predicate under a mutex.
 
-Vì vậy, không nên xem một lần nhận notification là bằng chứng rằng dữ liệu đã được lưu, đã được xử lý hay không thể bị mất.
+Therefore, receiving a notification must never be treated as proof that data has been saved, processed, or cannot be lost.
 
-## 2. Mô hình signal của POSIX
+## 2. The POSIX Signal Model
 
-### 2.1. Signal được tạo, pending và delivery
+### 2.1. Signal Generation, Pending, and Delivery
 
-Một signal POSIX thường đi qua các giai đoạn:
+A POSIX signal typically goes through these stages:
 
-1. **Generation:** một sự kiện tạo signal, ví dụ gọi **kill()**, **raise()**, lỗi phần cứng hoặc trạng thái của tiến trình con thay đổi.
-2. **Pending:** signal đang chờ được giao, thường vì signal bị block hoặc kernel chưa giao ngay.
-3. **Delivery:** signal được giao tới tiến trình hoặc luồng phù hợp.
-4. **Disposition:** tiến trình thực hiện hành động đã đăng ký cho signal đó: chạy handler, bỏ qua hoặc áp dụng hành vi mặc định.
+1. **Generation:** an event produces the signal, such as calling **`kill()`**, **`raise()`**, a hardware fault, or a child process state change.
+2. **Pending:** the signal is waiting to be delivered, usually because it is blocked or the kernel has not delivered it yet.
+3. **Delivery:** the signal is delivered to an appropriate process or thread.
+4. **Disposition:** the process executes the registered action for that signal: run a handler, ignore it, or apply the default behavior.
 
-Hành vi mặc định tùy signal. Một số signal làm tiến trình kết thúc, một số tạo core dump, một số dừng hoặc tiếp tục tiến trình. Ứng dụng có thể thay đổi disposition cho nhiều signal bằng **sigaction()**.
+The default action depends on the signal. Some signals terminate the process, some produce a core dump, and some stop or continue the process. An application can change the disposition for many signals using **`sigaction()`**.
 
-Hai signal đặc biệt không thể bị bắt, bỏ qua hoặc block:
+Two special signals cannot be caught, ignored, or blocked:
 
-- **SIGKILL:** yêu cầu kernel kết thúc tiến trình.
-- **SIGSTOP:** yêu cầu dừng tiến trình.
+- **`SIGKILL`:** instructs the kernel to terminate the process.
+- **`SIGSTOP`:** instructs the kernel to stop the process.
 
-### 2.2. Process-directed và thread-directed signal
+### 2.2. Process-Directed and Thread-Directed Signals
 
-Trong chương trình đa luồng, cần phân biệt:
+In multithreaded programs, distinguish between:
 
-- **Process-directed signal:** gửi tới tiến trình, ví dụ dùng **kill(pid, sig)**. Nếu có nhiều thread không block signal đó, kernel có thể chọn một thread phù hợp để nhận.
-- **Thread-directed signal:** gửi tới một thread cụ thể, ví dụ **pthread_kill()** hoặc signal đồng bộ phát sinh từ thao tác của thread đó.
+- **Process-directed signal:** sent to the process, for example via **`kill(pid, sig)`**. If multiple threads do not block that signal, the kernel may choose an eligible thread to receive it.
+- **Thread-directed signal:** sent to a specific thread, for example via **`pthread_kill()`** or a synchronous signal triggered by that thread's own operation.
 
-Disposition của signal là thuộc tính của tiến trình, còn signal mask là thuộc tính từng thread. Mỗi thread có thể block hoặc unblock các signal khác nhau. Thread mới thường kế thừa signal mask của thread tạo nó.
+Signal disposition is a process-wide attribute, whereas the signal mask is a per-thread attribute. Each thread can block or unblock different signals. New threads typically inherit the signal mask of the creating thread.
 
-Điều này quan trọng khi thiết kế server nhiều luồng: nếu muốn một thread chuyên nhận signal bằng **sigwaitinfo()**, nên block các signal liên quan trước khi tạo những thread khác để chúng kế thừa mask đã thiết lập.
+This matters when designing a multithreaded server: if you want one dedicated thread to receive signals using **`sigwaitinfo()`**, block the relevant signals before spawning other threads so they inherit the configured mask.
 
-### 2.3. Signal mask
+### 2.3. Signal Masks
 
-Signal mask xác định signal nào đang bị block đối với thread hiện tại. Signal bị block vẫn có thể được tạo và trở thành pending; nó chưa được giao cho tới khi được unblock hoặc được nhận đồng bộ bằng API phù hợp.
+The signal mask specifies which signals are currently blocked for the current thread. A blocked signal can still be generated and become pending; it is not delivered until unblocked or synchronously consumed via an appropriate API.
 
-Các API thường dùng:
+Common APIs:
 
-- **sigemptyset()** và **sigfillset()**: khởi tạo tập signal.
-- **sigaddset()** và **sigdelset()**: thêm hoặc xóa signal khỏi tập.
-- **sigprocmask()**: thay đổi signal mask trong chương trình đơn luồng; trong chương trình đa luồng nên dùng **pthread_sigmask()**.
-- **sigpending()**: truy vấn signal đang pending.
-- **sigaction()**: thiết lập disposition và handler.
+- **`sigemptyset()`** and **`sigfillset()`**: initialize a signal set.
+- **`sigaddset()`** and **`sigdelset()`**: add or remove a signal from a set.
+- **`sigprocmask()`**: change the signal mask in single-threaded programs; in multithreaded programs, use **`pthread_sigmask()`**.
+- **`sigpending()`**: query pending signals.
+- **`sigaction()`**: configure disposition and handler.
 
-Không nên thay signal mask tùy tiện quanh một đoạn mã nếu không hiểu khả năng signal phát sinh trong khoảng thời gian đó. Các thao tác block/unblock phải được phối hợp với cách nhận signal và trạng thái ứng dụng.
+Do not alter the signal mask casually around a code section without understanding when signals might arise during that window. Block/unblock operations must be coordinated with how signals are received and with application state.
 
-## 3. Standard signal và real-time signal
+## 3. Standard Signals and Real-Time Signals
 
-### 3.1. Standard signal có thể bị gộp
+### 3.1. Standard Signals Can Be Coalesced
 
-Với standard signal, nhiều lần phát sinh cùng một signal number trong lúc signal đó đang pending thường được gộp thành một trạng thái pending duy nhất. Ví dụ, nếu **SIGUSR1** bị block rồi được gửi 5 lần trước khi unblock, chương trình không được giả định sẽ nhận đủ 5 lần.
+With standard signals, multiple occurrences of the same signal number while that signal is already pending are typically coalesced into a single pending state. For example, if **`SIGUSR1`** is blocked and sent 5 times before being unblocked, the program must not assume it will receive 5 separate deliveries.
 
-Điều này có nghĩa standard signal phù hợp với ý nghĩa “có điều gì đó cần kiểm tra”, nhưng không phù hợp để đếm chính xác số lần sự kiện xảy ra.
+This means standard signals work well for "something needs checking," but are unsuitable for accurately counting event occurrences.
 
-Ví dụ điển hình là **SIGCHLD**: nhiều tiến trình con có thể kết thúc trong lúc parent chưa xử lý signal. Parent nên gọi **waitpid()** trong vòng lặp để thu hồi tất cả trạng thái con đã kết thúc, thay vì giả định một signal tương ứng đúng một child.
+A classic example is **`SIGCHLD`**: multiple child processes can terminate before the parent handles the signal. The parent should call **`waitpid()`** in a loop to reap all terminated children, rather than assuming one signal equals exactly one child.
 
-### 3.2. Real-time signal có hàng đợi
+### 3.2. Real-Time Signals Are Queued
 
-POSIX real-time signals có khả năng xếp hàng nhiều instance của cùng signal, theo giới hạn tài nguyên của hệ thống. Chúng hỗ trợ gửi kèm một giá trị nhỏ qua **sigqueue()** và có quy tắc ưu tiên/thứ tự theo chuẩn.
+POSIX real-time signals can queue multiple instances of the same signal, subject to system resource limits. They support attaching a small value via **`sigqueue()`** and follow standard priority/ordering rules.
 
-Tuy nhiên, real-time signal vẫn không phải message queue tổng quát:
+However, real-time signals are still not a general-purpose message queue:
 
-- Số signal pending bị giới hạn bởi tài nguyên hệ thống.
-- **sigqueue()** có thể thất bại khi vượt giới hạn.
-- Payload đi kèm là một giá trị **sigval**, không phải buffer tùy ý.
-- Không có cơ chế lưu trữ bền vững qua khi tiến trình kết thúc hoặc máy khởi động lại.
-- Consumer vẫn cần xác thực và xử lý trạng thái ứng dụng.
+- The number of pending signals is bounded by system resources.
+- **`sigqueue()`** can fail when the limit is exceeded.
+- The attached payload is a **`sigval`** value, not an arbitrary buffer.
+- There is no persistent storage across process exit or machine reboot.
+- The consumer must still validate and process application state.
 
-Dùng real-time signal chỉ phù hợp khi số lượng sự kiện, payload nhỏ và chính sách khi queue đầy được xác định rõ.
+Real-time signals are appropriate only when event counts, small payloads, and queue-full policies are clearly bounded.
 
-### 3.3. Bảng so sánh
+### 3.3. Comparison Table
 
-| Đặc điểm | Standard signal | Real-time signal |
+| Characteristic | Standard Signal | Real-Time Signal |
 |---|---|---|
-| Nhiều lần phát sinh khi pending | Có thể bị gộp | Có thể xếp hàng nhiều instance |
-| Payload | Thông tin signal cơ bản | Có thể kèm **sigval** qua **sigqueue()** |
-| Giới hạn | Pending theo quy tắc signal | Có giới hạn queue/tài nguyên |
-| Thứ tự | Không nên giả định thứ tự giữa các standard signal khác nhau | Có quy tắc ưu tiên và thứ tự theo POSIX |
-| Độ bền | Không phải lưu trữ bền vững | Không phải lưu trữ bền vững |
-| Mục tiêu | Thông báo sự kiện cần kiểm tra | Thông báo nhiều instance nhỏ trong giới hạn |
+| Multiple occurrences while pending | May be coalesced | Can queue multiple instances |
+| Payload | Basic signal info | Can attach **`sigval`** via **`sigqueue()`** |
+| Limits | Pending per signal rules | Subject to queue/resource limits |
+| Ordering | Do not assume ordering across different standard signals | Follows POSIX priority and ordering rules |
+| Durability | Not durable storage | Not durable storage |
+| Purpose | Notify of an event requiring inspection | Notify multiple small instances within bounds |
 
-## 4. Signal handler và giới hạn async-signal-safe
+## 4. Signal Handlers and Async-Signal-Safe Constraints
 
-### 4.1. Handler có thể ngắt luồng ở thời điểm bất kỳ
+### 4.1. Handlers Can Interrupt a Thread at Any Point
 
-Signal handler có thể chạy bất đồng bộ, xen vào khi thread đang thực hiện một hàm thư viện. Nếu handler gọi lại hàm đang giữ trạng thái nội bộ dở dang, có thể gây deadlock hoặc làm hỏng trạng thái.
+A signal handler can execute asynchronously, interrupting a thread while it is inside a library function. If the handler invokes a function holding inconsistent internal state, it can cause deadlock or state corruption.
 
-Ví dụ, **printf()** có thể đang giữ lock nội bộ của thư viện I/O khi signal tới. Nếu handler lại gọi **printf()**, thread có thể tự deadlock hoặc gặp hành vi không an toàn.
+For instance, **`printf()`** might be holding an internal I/O library lock when a signal arrives. If the handler also calls **`printf()`**, the thread can self-deadlock or encounter unsafe behavior.
 
-Trong handler, chỉ nên thực hiện thao tác rất nhỏ và dùng các hàm được chuẩn xác định là **async-signal-safe**. Những việc như cấp phát bộ nhớ, ghi log phức tạp, lấy mutex, truy cập container hoặc gọi API ứng dụng thường không phù hợp.
+Inside a handler, perform only minimal operations and use only functions standardized as **async-signal-safe**. Tasks such as memory allocation, complex logging, acquiring mutexes, accessing containers, or calling general application APIs are generally unsafe.
 
-### 4.2. Dùng volatile sig_atomic_t cho cờ đơn giản
+### 4.2. Using `volatile sig_atomic_t` for Simple Flags
 
-Một cách phổ biến là handler chỉ đặt cờ kiểu **volatile sig_atomic_t**:
+A common pattern is having the handler only set a **`volatile sig_atomic_t`** flag:
 
 ~~~c
 #include <signal.h>
@@ -120,15 +120,15 @@ static void handle_signal(int signo) {
 }
 ~~~
 
-Luồng chính kiểm tra cờ ở điểm an toàn rồi thực hiện shutdown. **volatile sig_atomic_t** phù hợp cho trao đổi đơn giản giữa handler và luồng bị ngắt theo mô hình signal của C; nó không phải primitive đồng bộ tổng quát cho nhiều thread và không bảo vệ cấu trúc dữ liệu phức tạp.
+The main thread checks the flag at a safe point and performs shutdown. **`volatile sig_atomic_t`** fits simple communication between a handler and the interrupted thread under the C signal model; it is not a general-purpose synchronization primitive across multiple threads and does not protect complex data structures.
 
-Trong chương trình đa luồng, không dùng cờ này như cơ chế đồng bộ tùy ý giữa handler có thể chạy trên một worker và một thread khác đang đọc cờ. Nếu cần xử lý signal tập trung, hãy block signal ở các thread và dùng **sigwaitinfo()** hoặc **signalfd**; nếu cần đánh thức event loop, có thể dùng self-pipe với quy tắc lifetime và đồng bộ descriptor rõ ràng.
+In multithreaded programs, do not use this flag as arbitrary synchronization between a handler that might run on one worker and another thread reading the flag. If centralized signal handling is needed, block signals in all threads and use **`sigwaitinfo()`** or **`signalfd`**; if an event loop must be woken, a self-pipe with clear lifetime and descriptor synchronization rules can be used.
 
-Handler không nên gọi **malloc()**, **free()**, **printf()**, **pthread_mutex_lock()** hoặc các hàm không async-signal-safe. Cũng không nên thực hiện nghiệp vụ nặng trong handler.
+Handlers must not call **`malloc()`**, **`free()`**, **`printf()`**, **`pthread_mutex_lock()`**, or other non-async-signal-safe functions. Heavy business logic should also not run inside a handler.
 
-### 4.3. Đăng ký handler bằng sigaction()
+### 4.3. Registering a Handler with `sigaction()`
 
-**sigaction()** cho phép chỉ định handler, mask bổ sung và cờ hành vi:
+**`sigaction()`** lets you specify a handler, additional mask, and behavior flags:
 
 ~~~c
 #include <signal.h>
@@ -154,21 +154,21 @@ int main(void) {
     }
 
     while (!stop_requested) {
-        /* Công việc chính; cần có cách thức chờ có thể được đánh thức. */
+        /* Main work; needs a wakeable waiting mechanism. */
     }
 
-    /* Thực hiện shutdown ở luồng chính. */
+    /* Perform shutdown on the main thread. */
     return 0;
 }
 ~~~
 
-Ví dụ minh họa đăng ký handler, chưa phải vòng chờ production hoàn chỉnh. Vòng lặp polling liên tục sẽ tiêu thụ CPU; ứng dụng thực tế nên kết hợp cờ với cơ chế chờ có thể được đánh thức, hoặc nhận signal đồng bộ bằng **sigwaitinfo()**/**signalfd**.
+This example demonstrates registering a handler and is not a complete production wait loop. A tight polling loop wastes CPU; real applications should combine the flag with a wakeable wait mechanism, or consume signals synchronously via **`sigwaitinfo()`**/**`signalfd`**.
 
-**SA_RESTART** có thể yêu cầu một số lời gọi hệ thống tự khởi động lại sau signal, nhưng không phải mọi API đều được restart và chi tiết phụ thuộc lời gọi/hệ điều hành. Chương trình vẫn cần xử lý **EINTR** khi API có thể trả về do bị signal ngắt.
+**`SA_RESTART`** can request automatic restart of certain system calls after a signal, though not all APIs are restarted and details depend on the call and OS. Programs must still handle **`EINTR`** when an API can return due to signal interruption.
 
-### 4.4. Vì sao handler không nên làm công việc chính?
+### 4.4. Why Should Handlers Not Do the Main Work?
 
-Handler nên ghi nhận sự kiện và trả quyền điều khiển về luồng bình thường. Các thao tác như đóng hàng loạt kết nối, flush file, ghi log, giải phóng object hoặc khóa nhiều mutex cần được thực hiện ở ngữ cảnh ứng dụng kiểm soát được.
+A handler should record the event and return control to normal execution. Operations like closing batches of connections, flushing files, logging, freeing objects, or locking multiple mutexes should happen in a controlled application context.
 
     Signal arrives
          |
@@ -182,17 +182,17 @@ Handler nên ghi nhận sự kiện và trả quyền điều khiển về luồ
          v
     Normal shutdown or event processing
 
-Cách này giảm nguy cơ gọi hàm không an toàn trong handler và giúp quy trình dừng có trật tự.
+This reduces the risk of calling unsafe functions inside handlers and supports orderly shutdown.
 
-## 5. Nhận signal đồng bộ bằng sigwaitinfo()
+## 5. Receiving Signals Synchronously with `sigwaitinfo()`
 
-### 5.1. Thay handler bằng dedicated signal thread
+### 5.1. Replacing Handlers with a Dedicated Signal Thread
 
-Một cách thường dễ quản lý trong chương trình đa luồng là block các signal cần xử lý trong mọi thread, rồi tạo một thread chuyên chờ chúng bằng **sigwait()** hoặc **sigwaitinfo()**.
+An approach often easier to manage in multithreaded programs is blocking target signals in all threads, then spawning a thread dedicated to waiting for them with **`sigwait()`** or **`sigwaitinfo()`**.
 
-Thread nhận signal đồng bộ trong luồng điều khiển bình thường, nên có thể gọi các hàm ứng dụng thông thường, miễn là vẫn tuân thủ quy tắc đồng bộ và vòng đời.
+That thread receives signals synchronously in normal control flow, so it can call ordinary application functions as long as synchronization and lifecycle rules are respected.
 
-Mã giả:
+Pseudocode:
 
 ~~~c
 sigset_t set;
@@ -200,10 +200,10 @@ sigemptyset(&set);
 sigaddset(&set, SIGINT);
 sigaddset(&set, SIGTERM);
 
-/* Block trước khi tạo worker để thread mới kế thừa signal mask. */
+/* Block before spawning workers so new threads inherit the signal mask. */
 pthread_sigmask(SIG_BLOCK, &set, NULL);
 
-/* Tạo signal thread. */
+/* Spawn the signal thread. */
 for (;;) {
     siginfo_t info;
     int signo = sigwaitinfo(&set, &info);
@@ -215,29 +215,29 @@ for (;;) {
 }
 ~~~
 
-Đây là mã giả tập trung vào trình tự; chương trình thực tế cần kiểm tra mã lỗi của **pthread_sigmask()** và **sigwaitinfo()**, quản lý vòng đời signal thread và tránh tạo nhiều thread cùng chờ một signal nếu không có chủ đích.
+This pseudocode focuses on sequencing; real programs must check return codes from **`pthread_sigmask()`** and **`sigwaitinfo()`**, manage the signal thread's lifecycle, and avoid spawning multiple threads waiting on the same signal unintentionally.
 
-### 5.2. sigwait() và sigwaitinfo()
+### 5.2. `sigwait()` and `sigwaitinfo()`
 
-- **sigwait()** chờ một signal trong tập và trả signal number qua tham số.
-- **sigwaitinfo()** trả thêm thông tin trong **siginfo_t**, tùy nguồn phát signal.
-- **sigtimedwait()** cho phép chờ với timeout.
+- **`sigwait()`** waits for a signal in a set and returns the signal number via an output parameter.
+- **`sigwaitinfo()`** additionally returns details in **`siginfo_t`**, depending on the signal source.
+- **`sigtimedwait()`** supports waiting with a timeout.
 
-Các API này nhận signal theo cách đồng bộ, tránh việc handler bất đồng bộ chen vào giữa một hàm thư viện. Đây thường là lựa chọn rõ ràng cho server đa luồng muốn xử lý **SIGINT**/**SIGTERM** ở một nơi tập trung.
+These APIs consume signals synchronously, preventing asynchronous handlers from interrupting library calls mid-execution. This is often a clean option for multithreaded servers handling **`SIGINT`**/**`SIGTERM`** in one central place.
 
-### 5.3. Linux signalfd
+### 5.3. Linux `signalfd`
 
-Linux cung cấp **signalfd()** để nhận signal qua một file descriptor có thể theo dõi bằng **poll()**, **epoll()** hoặc event loop. Ứng dụng block các signal tương ứng rồi đọc bản ghi signal từ signalfd.
+Linux provides **`signalfd()`** to receive signals through a file descriptor monitorable with **`poll()`**, **`epoll()`**, or an event loop. The application blocks the target signals and reads signal records from the signalfd.
 
-**signalfd** giúp tích hợp signal vào event loop cùng socket và timer. Nó là API Linux-specific, không phải POSIX portable. Signal mask vẫn cần được thiết lập đúng trong các thread; nếu một thread khác không block signal, signal có thể được giao theo cơ chế thông thường thay vì tới signalfd như ứng dụng dự định.
+**`signalfd`** helps integrate signals into an event loop alongside sockets and timers. It is a Linux-specific API, not portable POSIX. The signal mask must still be configured properly across threads; if another thread leaves the signal unblocked, the signal may be delivered via normal disposition instead of going to the signalfd as intended.
 
-## 6. Signal chỉ thông báo; trạng thái thật nằm ở nơi khác
+## 6. Signals Only Notify; True State Lives Elsewhere
 
-### 6.1. Ví dụ SIGCHLD
+### 6.1. `SIGCHLD` Example
 
-Khi child process thay đổi trạng thái, parent có thể nhận **SIGCHLD**. Nhưng signal không chứa toàn bộ trạng thái kết thúc của tất cả child. Parent phải gọi **waitpid()** để đọc trạng thái và thu hồi tài nguyên kernel.
+When a child process changes state, the parent may receive **`SIGCHLD`**. However, the signal does not contain the exit statuses of all children. The parent must call **`waitpid()`** to read statuses and reap kernel resources.
 
-Mẫu xử lý:
+Handling pattern:
 
 ~~~c
 #include <sys/types.h>
@@ -252,7 +252,7 @@ static void on_sigchld(int signo) {
     child_event = 1;
 }
 
-/* Trong luồng chính, khi child_event được quan sát: */
+/* On the main thread, when child_event is observed: */
 static void reap_children(void) {
     int status;
 
@@ -260,11 +260,11 @@ static void reap_children(void) {
         pid_t result = waitpid(-1, &status, WNOHANG);
 
         if (result > 0) {
-            /* Xử lý trạng thái của child vừa được thu hồi. */
+            /* Handle the exit status of the reaped child. */
             continue;
         }
         if (result == 0) {
-            /* Chưa còn child nào đã kết thúc ở thời điểm kiểm tra. */
+            /* No more terminated children at this moment. */
             break;
         }
         if (result == -1 && errno == EINTR) {
@@ -275,29 +275,29 @@ static void reap_children(void) {
 }
 ~~~
 
-Đây là minh họa phần thu hồi child; việc cài đặt đầy đủ cần phối hợp cờ và cơ chế đánh thức main loop. Vòng lặp **waitpid()** quan trọng vì một **SIGCHLD** có thể đại diện cho nhiều child đã kết thúc trong lúc signal pending.
+This illustrates the child-reaping loop; a full implementation must coordinate the flag with a mechanism to wake the main loop. The **`waitpid()`** loop is essential because a single **`SIGCHLD`** can represent multiple children that exited while the signal was pending.
 
-### 6.2. Ví dụ timer
+### 6.2. Timer Example
 
-**SIGALRM** có thể báo timer hết hạn, nhưng nếu signal bị block hoặc chương trình bận xử lý, nhiều lần hết hạn không nên được giả định sẽ tạo đủ callback riêng biệt. Với timer POSIX, có thể dùng **timer_getoverrun()** để truy vấn số lần hết hạn vượt trong một số trường hợp timer signal notification.
+**`SIGALRM`** can signal timer expiration, but if the signal is blocked or the program is busy, multiple expirations should not be assumed to produce separate callbacks. With POSIX timers, **`timer_getoverrun()`** can query the overrun count in certain timer signal notification scenarios.
 
-Nếu cần đếm chính xác tick hoặc tích hợp timer với event loop, có thể cân nhắc timerfd trên Linux hoặc timer/event API phù hợp nền tảng. Dù dùng API nào, cần phân biệt thời điểm hết hạn với việc ứng dụng đã thực hiện xong công việc tương ứng.
+If exact tick counting or event-loop integration is needed, consider `timerfd` on Linux or platform-appropriate timer/event APIs. Regardless of the API, distinguish the expiration instant from whether the application has finished the corresponding work.
 
-### 6.3. Ví dụ tín hiệu không mang payload
+### 6.3. Payload-Free Signal Example
 
-Một tiến trình gửi **SIGUSR1** để báo “có cấu hình mới”. Tiến trình nhận không nên suy luận rằng signal chứa cấu hình. Nó nên đọc cấu hình từ file, shared memory hoặc IPC channel đã định nghĩa, rồi kiểm tra phiên bản và tính toàn vẹn.
+A process sends **`SIGUSR1`** to signal "new configuration available." The receiving process must not infer that the signal carries the configuration. It should read the configuration from a file, shared memory, or defined IPC channel, then verify version and integrity.
 
-Nếu nhiều lần cập nhật cấu hình xảy ra trước khi tiến trình nhận xử lý signal, standard signal có thể bị gộp. Điều này vẫn ổn nếu ý nghĩa là “hãy đọc phiên bản mới nhất”. Nếu cần xử lý từng bản cập nhật, phải lưu từng bản ghi trong queue hoặc log.
+If multiple configuration updates occur before the receiver handles the signal, standard signals may coalesce. This is fine when the semantics are "read the latest version." If every individual update must be processed, each record must be stored in a queue or log.
 
-## 7. Event notification và predicate dùng chung
+## 7. Event Notification and Shared Predicates
 
-### 7.1. Notification không phải predicate
+### 7.1. Notifications Are Not Predicates
 
-Trong lập trình đồng thời, **predicate** là điều kiện logic mà consumer cần kiểm tra, ví dụ **queue_not_empty**, **shutdown_requested** hoặc **available_slots > 0**.
+In concurrent programming, a **predicate** is the logical condition a consumer needs to check, such as **`queue_not_empty`**, **`shutdown_requested`**, or **`available_slots > 0`**.
 
-Condition variable chỉ giúp thread chờ cho tới khi có khả năng predicate thay đổi. Bản thân condition variable không lưu trạng thái predicate và không đếm số lần signal.
+A condition variable only lets a thread wait until the predicate might have changed. The condition variable itself does not store predicate state and does not count signals.
 
-Mẫu đúng:
+Correct pattern:
 
 ~~~c
 pthread_mutex_lock(&shared->mutex);
@@ -306,7 +306,7 @@ while (!shared->queue_not_empty && !shared->shutdown) {
     pthread_cond_wait(&shared->not_empty, &shared->mutex);
 }
 
-/* Predicate đã được kiểm tra khi đang giữ mutex. */
+/* Predicate has been verified while holding the mutex. */
 if (shared->queue_not_empty) {
     consume_one_item(shared);
 }
@@ -314,43 +314,43 @@ if (shared->queue_not_empty) {
 pthread_mutex_unlock(&shared->mutex);
 ~~~
 
-Producer cập nhật predicate dưới cùng mutex rồi gọi **pthread_cond_signal()** hoặc **pthread_cond_broadcast()**. Consumer kiểm tra trong vòng **while** vì có thể có spurious wakeup hoặc một consumer khác đã lấy dữ liệu trước khi thread được đánh thức chạy lại.
+The producer updates the predicate under the same mutex and calls **`pthread_cond_signal()`** or **`pthread_cond_broadcast()`**. The consumer checks inside a **`while`** loop because spurious wakeups can occur or another consumer may have taken the data before the woken thread resumes.
 
-### 7.2. Lost wakeup
+### 7.2. Lost Wakeups
 
-Nếu consumer kiểm tra predicate mà không giữ mutex, producer có thể cập nhật trạng thái và phát notification đúng giữa thời điểm kiểm tra và lúc consumer bắt đầu chờ. Consumer sau đó ngủ dù dữ liệu đã sẵn sàng. Đây là lost wakeup.
+If a consumer checks the predicate without holding the mutex, the producer could update state and emit the notification right between the check and when the consumer enters wait. The consumer then sleeps even though data is ready. This is a lost wakeup.
 
-Mutex và condition variable được thiết kế để phối hợp thao tác kiểm tra predicate với việc chuyển sang trạng thái chờ. Điều kiện phải được kiểm tra và cập nhật dưới cùng mutex; notification chỉ là lời nhắc để waiter kiểm tra lại điều kiện.
+Mutexes and condition variables are designed to coordinate checking the predicate with entering the wait state. Conditions must be checked and updated under the same mutex; the notification is merely a cue for the waiter to recheck the condition.
 
-### 7.3. signal và broadcast
+### 7.3. `signal` and `broadcast`
 
-- **pthread_cond_signal()** đánh thức một waiter đang chờ.
-- **pthread_cond_broadcast()** đánh thức tất cả waiter đang chờ.
+- **`pthread_cond_signal()`** wakes one waiting thread.
+- **`pthread_cond_broadcast()`** wakes all waiting threads.
 
-Chọn API theo điều kiện nghiệp vụ. Nếu một item mới chỉ cho phép một consumer tiến hành, signal thường phù hợp. Nếu shutdown hoặc thay đổi trạng thái ảnh hưởng mọi waiter, broadcast thường cần thiết. Sau khi thức dậy, từng waiter vẫn phải kiểm tra predicate dưới mutex.
+Choose the API based on business conditions. If one new item only lets one consumer proceed, `signal` is usually appropriate. If shutdown or a state change affects every waiter, `broadcast` is generally necessary. After waking, each waiter must still check the predicate under the mutex.
 
-## 8. Các primitive event và counter
+## 8. Event and Counter Primitives
 
-### 8.1. POSIX semaphore
+### 8.1. POSIX Semaphores
 
-Semaphore lưu một bộ đếm đồng bộ:
+A semaphore stores a synchronization counter:
 
-- **sem_post()** tăng bộ đếm và có thể đánh thức waiter.
-- **sem_wait()** giảm bộ đếm nếu lớn hơn 0; nếu bằng 0, lời gọi chờ.
-- **sem_trywait()** thử lấy token mà không chờ.
-- **sem_timedwait()** chờ trong khoảng thời gian giới hạn.
+- **`sem_post()`** increments the counter and may wake a waiter.
+- **`sem_wait()`** decrements the counter if greater than 0; if 0, the call blocks.
+- **`sem_trywait()`** attempts to acquire a token without blocking.
+- **`sem_timedwait()`** waits for a bounded duration.
 
-Semaphore khác condition variable ở chỗ token/bộ đếm được lưu lại. Nếu **sem_post()** xảy ra trước khi consumer gọi **sem_wait()**, token vẫn còn để consumer lấy sau. Tuy nhiên, semaphore chỉ lưu số lượng token, không tự lưu payload hoặc định danh từng công việc.
+Semaphores differ from condition variables in that tokens/counts are retained. If **`sem_post()`** happens before the consumer calls **`sem_wait()`**, the token remains available for the consumer to acquire later. However, a semaphore only stores a token count; it does not store payloads or individual job identifiers.
 
-Nếu mỗi lần post đại diện một công việc, payload cần nằm ở queue hoặc cấu trúc dữ liệu khác; consumer dùng semaphore để biết có thể lấy một item.
+If each post represents a job, the payload must live in a queue or another data structure; the consumer uses the semaphore to know an item can be taken.
 
-### 8.2. Linux eventfd
+### 8.2. Linux `eventfd`
 
-**eventfd()** tạo file descriptor chứa một bộ đếm 64 bit trong kernel. Tiến trình hoặc thread có thể ghi một giá trị 64 bit để tăng counter và đọc để lấy giá trị đang tích lũy. File descriptor có thể theo dõi bằng **poll()** hoặc **epoll()**.
+**`eventfd()`** creates a file descriptor backed by a 64-bit counter in the kernel. Processes or threads can write a 64-bit value to add to the counter and read to retrieve the accumulated value. The file descriptor can be monitored with **`poll()`** or **`epoll()`**.
 
-Chế độ mặc định: một lần **read()** lấy giá trị counter hiện tại rồi đặt counter về 0. Với cờ **EFD_SEMAPHORE**, mỗi lần **read()** trả 1 và giảm counter đi 1.
+Default behavior: one **`read()`** retrieves the current counter value and resets it to 0. With the **`EFD_SEMAPHORE`** flag, each **`read()`** returns 1 and decrements the counter by 1.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~c
 #include <sys/eventfd.h>
@@ -363,70 +363,70 @@ int notify_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
 uint64_t one = 1;
 if (notify_fd != -1) {
     ssize_t n = write(notify_fd, &one, sizeof one);
-    /* Xử lý EAGAIN và lỗi khác theo chính sách. */
+    /* Handle EAGAIN and other errors per policy. */
 }
 ~~~
 
-**eventfd** hữu ích để đánh thức event loop hoặc đếm số lần thông báo tích lũy. Nó không chứa payload công việc và không phải log bền vững. Nếu counter đạt giới hạn, thao tác write có thể block hoặc trả **EAGAIN** trong chế độ non-blocking; ứng dụng phải xác định cách xử lý.
+**`eventfd`** is useful for waking an event loop or counting accumulated notifications. It holds no business payload and is not a durable log. If the counter reaches its limit, writes can block or return **`EAGAIN`** in non-blocking mode; applications must define how to handle this.
 
-### 8.3. Windows Event object
+### 8.3. Windows Event Objects
 
-Windows cung cấp Event object có thể ở hai chế độ:
+Windows provides Event objects with two modes:
 
-- **Auto-reset event:** một waiter được đánh thức rồi trạng thái signaled tự reset.
-- **Manual-reset event:** trạng thái tiếp tục signaled cho tới khi ứng dụng reset; nhiều waiter có thể được đánh thức.
+- **Auto-reset event:** one waiter is woken and the signaled state automatically resets.
+- **Manual-reset event:** the state stays signaled until the application resets it; multiple waiters can be woken.
 
-Event object biểu diễn trạng thái signaled/not-signaled, không phải một hàng đợi payload. Nhiều lần **SetEvent()** khi event đã signaled không tạo ra nhiều bản ghi riêng. Nếu cần đếm token, Windows semaphore phù hợp hơn; nếu cần payload, cần queue hoặc IPC object khác.
+An Event object represents a signaled/not-signaled state, not a payload queue. Multiple **`SetEvent()`** calls while already signaled do not create multiple distinct records. If token counting is needed, a Windows semaphore fits better; if payloads are needed, use a queue or another IPC object.
 
-### 8.4. Bảng so sánh notification primitive
+### 8.4. Comparison Table of Notification Primitives
 
-| Primitive | Điều được lưu | Có payload nghiệp vụ? | Nếu phát trước khi consumer chờ |
+| Primitive | What Is Stored | Carries Business Payload? | If Emitted Before Consumer Waits |
 |---|---|---|---|
-| POSIX condition variable | Không lưu số notification | Không | Signal có thể không còn; predicate phải giữ trạng thái |
-| POSIX semaphore | Counter token | Không | Token còn để consumer lấy |
-| Linux eventfd | Counter 64 bit | Chỉ số đếm | Counter tích lũy |
-| Windows Event | Trạng thái signaled | Không | Auto/manual reset giữ trạng thái theo chế độ |
-| Standard signal | Pending state theo signal number | Không | Có thể gộp các lần phát sinh |
-| Real-time signal | Queue signal instance có giới hạn | sigval nhỏ | Instance pending được xếp hàng trong giới hạn |
+| POSIX condition variable | Does not store notification count | No | Signal may have no effect; predicate must hold state |
+| POSIX semaphore | Token counter | No | Token remains for consumer to take |
+| Linux `eventfd` | 64-bit counter | Only counter value | Counter accumulates |
+| Windows Event | Signaled state | No | Auto/manual reset preserves state per mode |
+| Standard signal | Pending state per signal number | No | Multiple emissions may coalesce |
+| Real-time signal | Bounded queue of signal instances | Small `sigval` | Pending instances are queued within limits |
 
-Không primitive nào trong bảng tự cung cấp kho dữ liệu nghiệp vụ bền vững qua restart. Counter hoặc trạng thái event chỉ tồn tại theo vòng đời đối tượng kernel tương ứng.
+None of the primitives in this table provides durable business storage across restarts. Counters or event states live only for the lifetime of the corresponding kernel object.
 
-## 9. Readiness notification trong lập trình mạng
+## 9. Readiness Notification in Network Programming
 
-### 9.1. Readiness không phải dữ liệu
+### 9.1. Readiness Is Not Data
 
-Các API như **select()**, **poll()**, **epoll()** hoặc **kqueue** thông báo rằng một descriptor có thể thực hiện thao tác I/O mà không phải chờ theo điều kiện readiness tại thời điểm được báo.
+APIs such as **`select()`**, **`poll()`**, **`epoll()`**, or **`kqueue`** notify that a descriptor can perform an I/O operation without blocking according to readiness conditions at the moment of reporting.
 
-Ví dụ, socket báo readable có nghĩa là có thể đọc mà không block theo trạng thái hiện tại; không có nghĩa một packet hoàn chỉnh của ứng dụng đã có sẵn. **recv()** có thể trả ít byte hơn header hoặc payload mà giao thức cần. Ứng dụng vẫn phải xử lý partial read, framing, EOF và lỗi.
+For example, a socket reported readable means reading can proceed without blocking in its current state; it does not mean a complete application packet is available. **`recv()`** may return fewer bytes than a protocol header or payload requires. The application must still handle partial reads, framing, EOF, and errors.
 
-Tương tự, writable thường chỉ cho biết buffer gửi có một phần dung lượng; không bảo đảm toàn bộ payload lớn sẽ được ghi trong một lần.
+Similarly, writable usually only indicates the send buffer has some free space; it does not guarantee an entire large payload will be written in one call.
 
-### 9.2. Level-triggered và edge-triggered
+### 9.2. Level-Triggered and Edge-Triggered
 
-- **Level-triggered:** nếu điều kiện readiness vẫn đúng, hệ thống tiếp tục báo sự kiện. Ví dụ socket vẫn còn dữ liệu chưa đọc thì poll có thể tiếp tục báo readable.
-- **Edge-triggered:** thông báo chủ yếu gắn với chuyển trạng thái sang ready. Với **epoll** edge-triggered, ứng dụng thường phải dùng non-blocking I/O và đọc/ghi cho tới khi gặp **EAGAIN**; nếu dừng quá sớm, dữ liệu còn lại có thể không tạo edge mới để đánh thức.
+- **Level-triggered:** as long as the readiness condition remains true, the system keeps reporting the event. For instance, if a socket still has unread data, poll continues reporting readable.
+- **Edge-triggered:** notifications primarily tie to transitions into the ready state. With **`epoll`** edge-triggered mode, applications typically must use non-blocking I/O and read/write until **`EAGAIN`**; stopping early can leave remaining data without generating a new edge wakeup.
 
-Edge-triggered có thể giảm số lần thông báo nhưng đòi hỏi xử lý trạng thái cẩn thận. Readiness event không phải bản ghi cho từng packet hay từng lần send.
+Edge-triggered mode can reduce notification counts but requires careful state handling. A readiness event is not a record for each packet or each send call.
 
-### 9.3. Một sự kiện có thể đại diện nhiều dữ liệu
+### 9.3. One Event Can Represent Multiple Data Units
 
-Một lần event loop thức dậy vì socket readable có thể đọc được nhiều packet hoặc nhiều chunk. Ngược lại, một packet lớn có thể cần nhiều lần read. Vì vậy, ứng dụng cần vòng lặp parse theo số byte thực tế nhận được.
+A single event-loop wakeup for a readable socket may read multiple packets or chunks. Conversely, one large packet may require multiple reads. Therefore, applications need a parsing loop driven by actual bytes received.
 
-Không nên đếm số lần callback để suy ra số packet hoặc số message. Hãy đếm message sau khi parser xác định được ranh giới ở tầng giao thức.
+Do not count callback invocations to infer packet or message counts. Count messages only after the parser identifies protocol-level boundaries.
 
-### 9.4. Timer và completion event
+### 9.4. Timers and Completion Events
 
-Completion-based API báo thao tác I/O đã hoàn tất; readiness-based API báo thao tác có thể tiến hành. Đây là hai mô hình khác nhau.
+Completion-based APIs report that an I/O operation has finished; readiness-based APIs report that an operation can proceed. These are two different models.
 
-Với completion, ứng dụng vẫn cần đọc kết quả, số byte hoàn tất và trạng thái lỗi. Một completion notification không có nghĩa nghiệp vụ phía trên đã hoàn tất, ví dụ dữ liệu đã được commit xuống cơ sở dữ liệu.
+With completion, the application still needs to inspect the result, completed byte count, and error status. A completion notification does not mean higher-level business work is finished—for example, that data has been committed to a database.
 
-## 10. Tích hợp signal với event loop: self-pipe và signalfd
+## 10. Integrating Signals with Event Loops: Self-Pipe and `signalfd`
 
-### 10.1. Self-pipe technique
+### 10.1. Self-Pipe Technique
 
-Trên POSIX, một kỹ thuật cổ điển là tạo pipe non-blocking. Signal handler chỉ ghi một byte vào đầu ghi của pipe; event loop theo dõi đầu đọc cùng các socket khác. Khi pipe readable, event loop biết có signal cần xử lý trong ngữ cảnh bình thường.
+On POSIX, a classic technique creates a non-blocking pipe. The signal handler simply writes one byte to the pipe's write end; the event loop monitors the read end alongside other sockets. When the pipe becomes readable, the event loop knows a signal needs handling in normal execution context.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~c
 #include <signal.h>
@@ -447,186 +447,185 @@ static void on_sigint(int signo) {
 }
 ~~~
 
-Đầu ghi cần được cấu hình non-blocking trước khi cài handler. **write()** là async-signal-safe. Nếu pipe đầy, **write()** có thể trả **EAGAIN**; pipe đã đầy cũng đang readable, nên event loop đã có notification chờ xử lý. Handler phải giữ tối giản và không thực hiện thao tác I/O phức tạp.
+The write end must be configured non-blocking before installing the handler. **`write()`** is async-signal-safe. If the pipe is full, **`write()`** may return **`EAGAIN`**; a full pipe is already readable, so the event loop already has a pending notification. The handler must stay minimal and perform no complex I/O.
 
-Self-pipe chỉ chuyển tín hiệu thành một dấu hiệu đánh thức. Byte trong pipe không phải payload nghiệp vụ đầy đủ; event loop vẫn cần truy vấn trạng thái hoặc queue liên quan.
+The self-pipe only converts a signal into a wakeup marker. The byte in the pipe is not a full business payload; the event loop must still query the associated state or queue.
 
-### 10.2. Linux signalfd
+### 10.2. Linux `signalfd`
 
-**signalfd** cho phép event loop đọc signal record trực tiếp từ file descriptor. Cách này tránh handler bất đồng bộ cho các signal được block và tích hợp với **epoll()**.
+**`signalfd`** lets an event loop read signal records directly from a file descriptor. This avoids asynchronous handlers for blocked signals and integrates with **`epoll()`**.
 
-Cần block signal trong tất cả thread có thể nhận chúng và cấu hình đúng trước khi tạo worker. Nếu signal không bị block ở một thread khác, nó có thể được giao tới thread đó theo disposition thông thường.
+Target signals must be blocked in all threads that could receive them and configured before spawning workers. If a signal is unblocked in another thread, it may be delivered to that thread via normal disposition instead.
 
-### 10.3. Chọn cơ chế nào?
+### 10.3. Which Mechanism to Choose?
 
-- Dùng handler tối giản khi cần phản ứng đơn giản và nền tảng portable.
-- Dùng **sigwaitinfo()** khi muốn một thread xử lý signal đồng bộ.
-- Dùng self-pipe khi cần đánh thức event loop portable trên POSIX.
-- Dùng **signalfd** nếu ứng dụng Linux muốn tích hợp signal với file descriptor.
-- Dùng timerfd/eventfd khi cần bộ đếm hoặc timer có thể poll trên Linux.
+- Use a minimal handler when simple reaction and broad portability are needed.
+- Use **`sigwaitinfo()`** when you want a dedicated thread to process signals synchronously.
+- Use a self-pipe when waking an event loop portably on POSIX.
+- Use **`signalfd`** if a Linux application wants signal integration via a file descriptor.
+- Use `timerfd`/`eventfd` when pollable counters or timers are needed on Linux.
 
-Không nên chọn chỉ dựa trên số dòng code. Cần xem signal mask, tính portable, semantics khi gộp, khả năng queue và chính sách lỗi.
+Do not choose solely by line count. Consider signal masks, portability, coalescing semantics, queuing capability, and error policies.
 
-## 11. Notification, queue và durable storage
+## 11. Notification, Queues, and Durable Storage
 
-### 11.1. Ba tầng cần phân biệt
+### 11.1. Three Layers to Distinguish
 
-Một thiết kế có thể có ba tầng:
+A design may have three layers:
 
     Durable log / database
-       (bản ghi cần giữ)
+       (records to retain)
                 |
                 v
        Work queue / shared state
-       (payload đang chờ xử lý)
+       (pending payloads)
                 |
                 v
        Notification primitive
-       (đánh thức consumer)
+       (wakes consumer)
 
-Notification có thể chỉ nói “queue có thể không rỗng”. Payload vẫn nằm trong queue. Khi consumer thức dậy, nó đọc queue cho tới khi hết việc hoặc đạt giới hạn batch.
+A notification may simply say "the queue might be non-empty." The payload still sits in the queue. When the consumer wakes, it drains the queue until empty or a batch limit is reached.
 
-Nếu chỉ dùng notification mà không lưu trạng thái công việc ở đâu khác, consumer có thể không biết cần xử lý dữ liệu nào. Nếu notification bị gộp hoặc mất trong lúc không có waiter, thông tin sự kiện có thể không được phục hồi.
+If only notifications are used without storing work state elsewhere, the consumer may not know what data to process. If notifications coalesce or are missed while no waiter is active, event information may be unrecoverable.
 
-### 11.2. Coalescing có thể là đặc tính mong muốn
+### 11.2. Coalescing Can Be Desirable
 
-Có những sự kiện chỉ cần biết trạng thái mới nhất:
+Some events only care about the latest state:
 
-- Cấu hình đã thay đổi.
-- Giao diện cần vẽ lại.
-- Socket trở nên readable.
-- Có child cần được reap.
-- Worker cần kiểm tra cờ shutdown.
+- Configuration changed.
+- UI needs redrawing.
+- Socket became readable.
+- A child needs reaping.
+- Worker needs to check shutdown flag.
 
-Trong trường hợp này, gộp nhiều notification thành một có thể hiệu quả. Consumer chỉ cần đọc trạng thái mới nhất.
+In such cases, coalescing multiple notifications into one can be efficient. The consumer simply reads the latest state.
 
-Ngược lại, nếu mỗi sự kiện là một giao dịch riêng như thanh toán, đơn hàng hoặc bản ghi audit, việc gộp làm mất số lượng và nội dung là không chấp nhận được. Mỗi sự kiện cần một bản ghi trong queue/log/database có vòng đời rõ.
+Conversely, if each event is a distinct transaction such as a payment, order, or audit record, coalescing that drops counts or contents is unacceptable. Each event needs a record in a queue/log/database with a clear lifecycle.
 
-### 11.3. Acknowledgment và retry
+### 11.3. Acknowledgment and Retries
 
-Nếu cần bảo đảm công việc được xử lý, queue nên giữ message cho tới khi consumer xác nhận theo semantics của hệ thống. Với at-least-once, message có thể được giao lại; consumer cần idempotency hoặc deduplication.
+If work completion must be guaranteed, the queue should retain messages until the consumer acknowledges according to system semantics. Under at-least-once delivery, messages can be redelivered; consumers need idempotency or deduplication.
 
-Signal hoặc event notification không tự cung cấp ACK, retry hay redelivery. Chúng chỉ có thể đánh thức worker để worker kiểm tra queue có cơ chế giao nhận riêng.
+Signals or event notifications do not automatically provide ACKs, retries, or redelivery. They can only wake workers to inspect a queue that implements its own delivery semantics.
 
-### 11.4. Persistence qua restart
+### 11.4. Persistence Across Restarts
 
-Một signal pending, eventfd counter, condition variable notification hoặc trạng thái Windows Event không phải kho dữ liệu bền vững qua reboot. Nếu máy tắt hoặc tiến trình kết thúc, thông tin notification có thể biến mất cùng đối tượng.
+A pending signal, `eventfd` counter, condition variable notification, or Windows Event state is not persistent storage across reboots. If the machine shuts down or the process exits, notification state can vanish with the kernel object.
 
-Nếu yêu cầu xử lý sau restart, phải ghi công việc vào durable queue, write-ahead log hoặc database trước khi dựa vào notification để đánh thức consumer. Sau restart, consumer quét lại nguồn lưu trữ và tiếp tục từ trạng thái đã commit.
+If processing must survive restarts, persist work to a durable queue, write-ahead log, or database before relying on notifications to wake consumers. After restart, consumers scan the persistent store and resume from committed state.
 
-## 12. Race condition giữa trạng thái và notification
+## 12. Race Conditions Between State and Notification
 
-### 12.1. Cập nhật state trước, notify sau
+### 12.1. Update State First, Notify After
 
-Một producer-consumer có thể tuân theo trình tự:
+A producer–consumer flow can follow this sequence:
 
-1. Producer khóa mutex.
-2. Producer ghi payload và cập nhật predicate **queue_not_empty**.
-3. Producer phát notification hoặc signal condition variable.
-4. Producer nhả mutex.
-5. Consumer được đánh thức, khóa mutex và kiểm tra predicate.
-6. Consumer lấy payload rồi cập nhật trạng thái queue.
+1. Producer locks mutex.
+2. Producer writes payload and updates predicate **`queue_not_empty`**.
+3. Producer emits notification or signals condition variable.
+4. Producer unlocks mutex.
+5. Consumer wakes, locks mutex, and checks predicate.
+6. Consumer retrieves payload and updates queue state.
 
-Nếu notification được phát trước khi payload sẵn sàng, consumer có thể thức dậy và thấy trạng thái chưa hợp lệ. Vì vậy, cần công bố state nhất quán trước khi báo.
+If the notification is emitted before the payload is ready, the consumer could wake and observe invalid state. Always publish consistent state before notifying.
 
-### 12.2. Notification có thể gộp; state phải đủ thông tin
+### 12.2. Notifications Can Coalesce; State Must Hold Enough Information
 
-Nếu 10 công việc được thêm vào queue nhưng chỉ một notification được quan sát, consumer vẫn có thể xử lý đủ 10 công việc nếu queue lưu đủ payload và consumer drain queue theo đúng giao thức.
+If 10 jobs are added to a queue yet only one notification is observed, the consumer can still process all 10 jobs provided the queue holds all payloads and the consumer drains the queue per protocol.
 
-Mô hình tốt là notification đánh thức consumer, còn queue/state quyết định lượng công việc. Không nên giả định một notification tương ứng một item trừ khi primitive và giao thức thực sự bảo đảm điều đó.
+A solid model is: notifications wake the consumer, while the queue/state dictates how much work exists. Do not assume one notification equals one item unless the primitive and protocol strictly guarantee it.
 
-### 12.3. Shutdown và đánh thức waiter
+### 12.3. Shutdown and Waking Waiters
 
-Khi dừng ứng dụng, chỉ đặt cờ **shutdown = true** là chưa đủ nếu worker đang ngủ trên condition variable, semaphore hoặc I/O wait. Cần phát broadcast/post hoặc cơ chế wakeup phù hợp để waiter có cơ hội quan sát trạng thái mới.
+When stopping an application, merely setting **`shutdown = true`** is insufficient if workers are sleeping on condition variables, semaphores, or I/O waits. You must broadcast/post or invoke an appropriate wakeup mechanism so waiters get a chance to observe the new state.
 
-Một giao thức shutdown cần xác định:
+A shutdown protocol should specify:
 
-- Ai có quyền đặt trạng thái dừng.
-- Cách đánh thức mọi worker đang chờ.
-- Cách worker kết thúc công việc đang chạy.
-- Cách xử lý payload còn tồn.
-- Khi nào đóng descriptor và giải phóng queue.
-- Có cần ghi trạng thái shutdown bền vững hay không.
+- Who is allowed to set shutdown state.
+- How all waiting workers are woken.
+- How workers finish in-flight work.
+- How remaining queued payloads are handled.
+- When descriptors are closed and queues released.
+- Whether shutdown state must be persisted durably.
 
-## 13. Bảo mật và độ tin cậy của signal/event
+## 13. Security and Reliability of Signals/Events
 
-Signal có thể được gửi từ tiến trình khác nếu quyền và chính sách hệ điều hành cho phép. Không nên xem việc nhận **SIGUSR1** hoặc một event là bằng chứng rằng nguồn gửi đáng tin cậy.
+Signals can be sent from other processes if OS permissions and policies permit. Receiving **`SIGUSR1`** or an event must not be treated as proof of a trusted sender.
 
-Các nguyên tắc:
+Principles:
 
-- Xác định quyền và danh tính của bên có thể gửi signal hoặc mở event object.
-- Không dùng signal number làm cơ chế truyền dữ liệu nhạy cảm.
-- Kiểm tra trạng thái thực tế trước khi hành động.
-- Chống lặp thao tác bằng state machine hoặc idempotency nếu notification có thể lặp.
-- Giới hạn tốc độ xử lý notification để tránh CPU exhaustion.
-- Không để signal handler gọi hàm không async-signal-safe.
-- Kiểm tra lỗi **sigqueue()**, **write()**, **sem_post()** và các API tương ứng.
-- Ghi log trạng thái xử lý trong ngữ cảnh an toàn, không log phức tạp từ handler.
+- Restrict permissions and identities of parties allowed to send signals or open event objects.
+- Never use signal numbers to transmit sensitive data.
+- Verify actual state before acting.
+- Guard against repeated actions using a state machine or idempotency if notifications may repeat.
+- Rate-limit notification handling to prevent CPU exhaustion.
+- Never let signal handlers call non-async-signal-safe functions.
+- Check errors from **`sigqueue()`**, **`write()`**, **`sem_post()`**, and equivalent APIs.
+- Log processing status in a safe context, not via complex logging inside handlers.
 
-Notification giả hoặc lặp có thể gây từ chối dịch vụ nếu mỗi lần nhận kích hoạt công việc tốn kém. Consumer nên kiểm tra predicate, xác thực payload ở nguồn dữ liệu và áp dụng rate limit.
+Spurious or repeated notifications can cause denial of service if each wakeup triggers expensive work. Consumers should validate predicates, verify payloads at the data source, and apply rate limits.
 
-## 14. Quan sát và gỡ lỗi
+## 14. Observability and Debugging
 
-Các chỉ số hữu ích tùy primitive:
+Useful metrics depend on the primitive:
 
-| Nhóm | Chỉ số | Câu hỏi cần trả lời |
+| Category | Metrics | Questions to Answer |
 |---|---|---|
-| Signal | Số signal nhận, pending, lỗi gửi | Có bị gộp hoặc gửi vượt giới hạn không? |
-| Queue | Queue depth, enqueue/dequeue rate | Payload còn tồn ở đâu? |
-| Event loop | Số wakeup, event batch, thời gian xử lý | Có wakeup quá nhiều hoặc xử lý thiếu dữ liệu không? |
-| Semaphore/eventfd | Counter, số lần wait/post, EAGAIN | Có mất cân bằng token hoặc counter tăng bất thường không? |
-| Condition variable | Số waiter, số lần wakeup, predicate | Có spurious wakeup, lost wakeup hoặc waiter không được đánh thức không? |
-| Độ bền | Commit position, ACK, retry, replay | Công việc có thể phục hồi sau restart không? |
-| Latency | Thời gian từ enqueue tới xử lý | Consumer có bị đánh thức chậm hoặc queue bị nghẽn không? |
+| Signal | Signals received, pending, send errors | Are signals coalescing or hitting queue limits? |
+| Queue | Queue depth, enqueue/dequeue rates | Where are payloads accumulating? |
+| Event loop | Wakeup counts, event batches, handling time | Are there excessive wakeups or under-read data? |
+| Semaphore/`eventfd` | Counter value, wait/post counts, `EAGAIN` | Is there token imbalance or abnormal counter growth? |
+| Condition variable | Waiter count, wakeup count, predicate | Are there spurious wakeups, lost wakeups, or un-woken waiters? |
+| Durability | Commit position, ACK, retry, replay | Can work recover after restart? |
+| Latency | Time from enqueue to processing | Are consumers waking slowly or are queues congested? |
 
-Khi điều tra “mất event”, hãy kiểm tra riêng ba lớp: sự kiện có được tạo không, notification có được giao không, và dữ liệu/trạng thái cần xử lý có còn tồn tại không. Ba câu hỏi này thường dẫn tới nguyên nhân khác nhau.
+When investigating "lost events," check three layers separately: was the event generated, was the notification delivered, and does the underlying data/state still exist? These three questions usually point to different root causes.
 
-## 15. Khi nào dùng signal, event, semaphore hay message queue?
+## 15. When to Use Signals, Events, Semaphores, or Message Queues?
 
-| Nhu cầu | Cơ chế thường phù hợp | Lý do |
+| Need | Usually Suitable Mechanism | Reason |
 |---|---|---|
-| Yêu cầu tiến trình dừng | **SIGTERM** rồi shutdown có trật tự | Signal là thông báo điều khiển đơn giản |
-| Phát hiện child thay đổi trạng thái | **SIGCHLD** + vòng lặp **waitpid()** | Signal nhắc parent truy vấn trạng thái kernel |
-| Đếm token/công việc đang chờ | Semaphore hoặc counter | Bộ đếm giữ số lượng token |
-| Đánh thức event loop Linux | **eventfd**, **signalfd**, **timerfd** | File descriptor tích hợp với poll/epoll |
-| Chờ predicate dùng chung | Mutex + condition variable | State được kiểm tra dưới mutex |
-| Truyền payload từng message | Message queue hoặc socket message-oriented | Giữ ranh giới và nội dung từng message |
-| Ghi nhận mọi giao dịch cần phục hồi | Durable queue, log hoặc database | Lưu payload và trạng thái qua restart |
-| Theo dõi socket sẵn sàng | **poll**, **epoll**, **kqueue**, IOCP | Báo trạng thái I/O, ứng dụng tự đọc/ghi dữ liệu |
+| Request process termination | **`SIGTERM`** followed by orderly shutdown | Signal is a simple control notification |
+| Detect child state change | **`SIGCHLD`** + **`waitpid()`** loop | Signal prompts parent to query kernel state |
+| Count pending tokens/jobs | Semaphore or counter | Counter holds token count |
+| Wake a Linux event loop | **`eventfd`**, **`signalfd`**, **`timerfd`** | File descriptors integrate with poll/epoll |
+| Wait on a shared predicate | Mutex + condition variable | State is checked under a mutex |
+| Transfer per-message payloads | Message queue or message-oriented socket | Preserves boundaries and content per message |
+| Persist every transaction for recovery | Durable queue, log, or database | Retains payloads and state across restarts |
+| Monitor socket readiness | **`poll`**, **`epoll`**, **`kqueue`**, IOCP | Reports I/O readiness; application reads/writes data |
 
-Không có một primitive phù hợp cho mọi tình huống. Hãy chọn theo điều cần lưu: một cờ trạng thái, một bộ đếm, một predicate, một payload hay một bản ghi bền vững.
+No single primitive fits every scenario. Choose based on what must be stored: a status flag, a counter, a predicate, a payload, or a durable record.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common Misconceptions
 
-**“Mỗi signal tương ứng một sự kiện.”** Standard signal có thể bị gộp khi pending. Nếu cần đếm từng sự kiện, dùng counter hoặc queue phù hợp.
+**"Each signal corresponds to one event."** Standard signals can coalesce while pending. If individual event counts matter, use an appropriate counter or queue.
 
-**“Nhận SIGCHLD nghĩa là biết child nào kết thúc.”** Signal chỉ báo trạng thái có thể đã thay đổi; parent cần **waitpid()** để truy vấn và thu hồi từng child.
+**"Receiving `SIGCHLD` tells you which child exited."** The signal only indicates state may have changed; the parent needs **`waitpid()`** to query and reap each child.
 
-**“Condition variable lưu notification cho waiter đến sau.”** Không. Signal khi không có waiter không được lưu thành token; predicate phải giữ trạng thái và được kiểm tra dưới mutex.
+**"Condition variables save notifications for future waiters."** No. A signal with no active waiter is not stored as a token; the predicate must retain state and be checked under a mutex.
 
-**“Semaphore chứa payload.”** Semaphore chỉ giữ counter token. Payload cần nằm trong queue hoặc vùng dữ liệu khác.
+**"Semaphores hold payloads."** Semaphores only hold a token counter. Payloads belong in a queue or another data structure.
 
-**“Socket readable nghĩa là nhận được một message đầy đủ.”** Readiness chỉ báo thao tác đọc có thể tiến hành; giao thức stream vẫn cần framing và xử lý partial read.
+**"A readable socket means a complete message arrived."** Readiness only indicates a read can proceed; stream protocols still require framing and partial-read handling.
 
-**“Một lần event loop callback tương ứng một packet.”** Một callback có thể đọc nhiều packet hoặc chỉ một phần packet. Phải đếm ở tầng parser.
+**"One event-loop callback equals one packet."** One callback may read multiple packets or part of one packet. Count at the parser layer.
 
-**“eventfd là durable event log.”** eventfd chỉ giữ counter trong vòng đời đối tượng kernel; nó không lưu bản ghi nghiệp vụ qua restart.
+**"`eventfd` is a durable event log."** `eventfd` only holds a counter for the lifetime of the kernel object; it does not persist business records across restarts.
 
-**“Handler có thể gọi printf hoặc khóa mutex.”** Handler chạy bất đồng bộ và chỉ được gọi các hàm async-signal-safe. Hãy chuyển việc xử lý sang luồng bình thường.
+**"Handlers can call `printf` or lock a mutex."** Handlers run asynchronously and may only call async-signal-safe functions. Defer processing to normal execution flow.
 
-**“Notification bị mất thì dữ liệu chắc chắn mất.”** Nếu payload đã được lưu trong queue hoặc durable log, consumer có thể khôi phục bằng cách kiểm tra trạng thái và drain queue. Notification và payload có vòng đời khác nhau.
+**"If a notification is lost, the data is definitely lost."** If the payload was already stored in a queue or durable log, the consumer can recover by checking state and draining the queue. Notifications and payloads have different lifecycles.
 
-## 17. Kết nối với nền tảng hệ thống máy tính
+## 17. Connections to Computer System Foundations
 
-Signal và event notification kết nối nhiều chủ đề:
+Signals and event notifications connect several topics:
 
-- **Tiến trình và luồng:** signal mask, signal delivery và thread scheduling quyết định thread nào nhận thông báo.
-- **Hệ điều hành:** kernel quản lý pending signal, file descriptor, semaphore, event object và trạng thái I/O.
-- **Đồng bộ:** mutex, condition variable, semaphore và atomic operation bảo vệ state/predicate.
-- **Mạng:** readiness notification đánh thức event loop; socket API mới lấy payload thực tế.
-- **Bộ nhớ:** notification thường tách khỏi vùng lưu dữ liệu; shared state phải có memory ordering và lifetime rõ ràng.
-- **Hệ phân tán:** message queue, durable log, ACK và retry cần thiết khi thông tin phải tồn tại qua lỗi tiến trình hoặc máy.
-- **Quan sát hệ thống:** correlation ID, queue depth, event counter và latency giúp phân biệt notification với công việc thực tế.
+- **Processes and threads:** signal masks, signal delivery, and thread scheduling determine which thread receives notifications.
+- **Operating system:** the kernel manages pending signals, file descriptors, semaphores, event objects, and I/O state.
+- **Synchronization:** mutexes, condition variables, semaphores, and atomic operations protect state and predicates.
+- **Networking:** readiness notifications wake event loops; socket APIs retrieve actual payloads.
+- **Memory:** notifications are typically separate from data storage; shared state requires clear memory ordering and lifetimes.
+- **Distributed systems:** message queues, durable logs, ACKs, and retries are necessary when information must survive process or machine failures.
+- **Observability:** correlation IDs, queue depth, event counters, and latency help distinguish notifications from actual work.
 
-Khi thiết kế cơ chế thông báo, hãy hỏi: notification biểu thị điều kiện nào, có thể bị gộp hay lặp không, payload nằm ở đâu, consumer truy vấn trạng thái nào, điều gì xảy ra nếu consumer chưa chờ hoặc đang restart, và có cần phục hồi mọi sự kiện sau lỗi hay không. Trả lời rõ các câu hỏi này giúp chọn đúng primitive và tránh nhầm một lần được đánh thức với việc dữ liệu đã được lưu hoặc xử lý.
-
+When designing a notification mechanism, ask: what condition does the notification represent, can it coalesce or repeat, where does the payload live, what state does the consumer query, what happens if the consumer is not yet waiting or is restarting, and must every event be recovered after failure? Answering these questions clearly helps pick the right primitive and avoid mistaking a wakeup for stored or processed data.

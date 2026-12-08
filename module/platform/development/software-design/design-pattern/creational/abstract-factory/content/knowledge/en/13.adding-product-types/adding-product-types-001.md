@@ -1,28 +1,28 @@
-# Thêm Slider vào ví dụ để quan sát sự thay đổi theo chiều loại sản phẩm
+# Adding Slider to the Example to Observe Changes Along the Product Type Dimension
 
-Trong module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — **Học về abstract factory trong design pattern** — ta đã xem cách **Abstract Factory** tạo ra các đối tượng thuộc cùng một họ giao diện. Bài này mở rộng ví dụ giao diện người dùng (GUI): ngoài `Button` và `Checkbox`, ứng dụng cần thêm **`Slider`** (thanh trượt). Qua thay đổi này, ta thấy rõ chi phí mở rộng theo **chiều loại sản phẩm** và phân biệt nó với việc thêm **một họ sản phẩm mới**.
+In the `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` module — **Learning about Abstract Factory in Design Patterns** — we saw how **Abstract Factory** creates objects belonging to the same UI family. This lesson extends the graphical user interface (GUI) example: in addition to `Button` and `Checkbox`, the application needs to add **`Slider`**. Through this change, we clearly see the cost of extending along the **product type dimension** and distinguish it from adding **a new product family**.
 
-## 1. Tình huống: ứng dụng cần thêm thanh điều chỉnh
+## 1. Scenario: the application needs to add a slider control
 
-Giả sử một ứng dụng chạy trên **Windows** và **macOS**, với các thành phần giao diện mang phong cách riêng của từng hệ điều hành. Trước đây, mỗi màn hình cần một nút bấm và một ô chọn. Nay màn hình cài đặt còn cần thanh trượt điều chỉnh mức âm lượng từ 0 đến 100.
+Suppose an application runs on **Windows** and **macOS**, with UI components styled specifically for each operating system. Previously, each screen needed a button and a checkbox. Now the settings screen also needs a slider to adjust the volume level from 0 to 100.
 
-Ta có hai chiều biến thiên:
+We have two dimensions of variation:
 
-- **Họ sản phẩm (product family / variant):** Windows và macOS. Mỗi họ quy định phong cách hiển thị nhất quán.
-- **Loại sản phẩm (product type):** `Button`, `Checkbox`, và giờ là `Slider`. Mỗi loại thể hiện một chức năng giao diện khác nhau.
+- **Product family / variant:** Windows and macOS. Each family defines a consistent visual style.
+- **Product type:** `Button`, `Checkbox`, and now `Slider`. Each type represents a different UI function.
 
-| Họ giao diện | Trước khi mở rộng | Sau khi thêm Slider |
+| UI Family | Before Extension | After Adding Slider |
 | --- | --- | --- |
 | Windows | `WindowsButton`, `WindowsCheckbox` | `WindowsButton`, `WindowsCheckbox`, **`WindowsSlider`** |
 | macOS | `MacButton`, `MacCheckbox` | `MacButton`, `MacCheckbox`, **`MacSlider`** |
 
-Mục tiêu của ứng dụng là tạo cả ba thành phần **thông qua một factory cùng họ**, để mã xử lý màn hình không cần biết đó là Windows hay macOS.
+The application's goal is to create all three components **through a factory of the same family**, so that the screen-handling code does not need to know whether it is Windows or macOS.
 
-> Điểm cốt lõi: thêm một loại sản phẩm buộc **hợp đồng của abstract factory và từng concrete factory** cùng mở rộng. Đây là đặc tính quan trọng khi cân nhắc sử dụng mẫu thiết kế này.
+> Key point: adding a product type forces **the contract of the abstract factory and every concrete factory** to expand together. This is an important characteristic when considering whether to use this design pattern.
 
-## 2. Nhìn cấu trúc trước và sau
+## 2. Looking at the structure before and after
 
-Trước khi có thanh trượt, giao diện `GUIFactory` chỉ công bố hai phương thức:
+Before having a slider, the `GUIFactory` interface only declared two methods:
 
 ```java
 interface GUIFactory {
@@ -31,7 +31,7 @@ interface GUIFactory {
 }
 ```
 
-Khi bổ sung `Slider`, ta thêm một **abstract product** mới và một phương thức tạo tương ứng:
+When adding `Slider`, we add a new **abstract product** and a corresponding creation method:
 
 ```java
 interface Slider {
@@ -42,11 +42,11 @@ interface Slider {
 interface GUIFactory {
     Button createButton();
     Checkbox createCheckbox();
-    Slider createSlider(); // Phương thức mới
+    Slider createSlider(); // New method
 }
 ```
 
-Giờ `WindowsFactory` chịu trách nhiệm tạo `WindowsSlider`, còn `MacFactory` tạo `MacSlider`. Không nên để client tự quyết định bằng `new WindowsSlider()` hay `new MacSlider()`, vì như vậy client lại phụ thuộc trực tiếp vào họ giao diện.
+Now `WindowsFactory` is responsible for creating `WindowsSlider`, while `MacFactory` creates `MacSlider`. You should not let the client decide on its own with `new WindowsSlider()` or `new MacSlider()`, because then the client depends directly on the UI family again.
 
 ```mermaid
 classDiagram
@@ -81,18 +81,18 @@ classDiagram
     MacFactory ..> MacSlider : creates
 ```
 
-Sơ đồ chỉ tập trung vào **phần mới**. `Button` và `Checkbox` vẫn tồn tại, do cùng factory tạo ra; chúng được lược bớt khỏi sơ đồ để dễ thấy đường mở rộng `Slider`.
+The diagram focuses only on **the new part**. `Button` and `Checkbox` still exist and are created by the same factory; they are omitted from the diagram to make the `Slider` extension path easier to see.
 
-## 3. Cài đặt minh họa hoàn chỉnh bằng Java
+## 3. Complete illustrative implementation in Java
 
-Ví dụ sau chạy trên console để quan sát **họ giao diện được chọn**. Các chuỗi trả về bởi `render()` chỉ **mô phỏng** cách vẽ; trong ứng dụng GUI thực tế, mỗi thành phần sẽ gọi API của thư viện giao diện tương ứng.
+The following example runs on the console to observe **which UI family is selected**. The strings returned by `render()` only **simulate** rendering; in a real GUI application, each component calls the API of the corresponding UI library.
 
-Lưu toàn bộ đoạn mã vào `AbstractFactorySliderDemo.java`:
+Save the entire code snippet into `AbstractFactorySliderDemo.java`:
 
 ```java
 public class AbstractFactorySliderDemo {
 
-    // Các abstract product: hợp đồng mà ứng dụng sử dụng.
+    // Abstract products: the contract used by the application.
     interface Button {
         String render();
     }
@@ -101,20 +101,20 @@ public class AbstractFactorySliderDemo {
         String render();
     }
 
-    // LOẠI SẢN PHẨM MỚI
+    // NEW PRODUCT TYPE
     interface Slider {
         void setValue(int value);
         String render();
     }
 
-    // Abstract factory: tạo trọn bộ sản phẩm cùng một họ.
+    // Abstract factory: creates a complete set of products from the same family.
     interface GUIFactory {
         Button createButton();
         Checkbox createCheckbox();
-        Slider createSlider(); // Phương thức mới
+        Slider createSlider(); // New method
     }
 
-    // Họ Windows: các concrete product.
+    // Windows family: concrete products.
     static class WindowsButton implements Button {
         public String render() {
             return "[Windows] Button";
@@ -127,7 +127,7 @@ public class AbstractFactorySliderDemo {
         }
     }
 
-    // Logic giá trị dùng chung; không quyết định phong cách hiển thị.
+    // Shared value logic; does not decide the rendering style.
     static abstract class BaseSlider implements Slider {
         private int value = 0;
 
@@ -145,14 +145,14 @@ public class AbstractFactorySliderDemo {
         }
     }
 
-    // CONCRETE PRODUCT MỚI: WindowsSlider.
+    // NEW CONCRETE PRODUCT: WindowsSlider.
     static class WindowsSlider extends BaseSlider {
         public String render() {
             return "[Windows] Slider = " + getValue() + "%";
         }
     }
 
-    // Họ macOS: các concrete product.
+    // macOS family: concrete products.
     static class MacButton implements Button {
         public String render() {
             return "[macOS] Button";
@@ -165,14 +165,14 @@ public class AbstractFactorySliderDemo {
         }
     }
 
-    // CONCRETE PRODUCT MỚI: MacSlider.
+    // NEW CONCRETE PRODUCT: MacSlider.
     static class MacSlider extends BaseSlider {
         public String render() {
             return "[macOS] Slider = " + getValue() + "%";
         }
     }
 
-    // Các concrete factory tạo đủ ba loại sản phẩm.
+    // Concrete factories create all three product types.
     static class WindowsFactory implements GUIFactory {
         public Button createButton() {
             return new WindowsButton();
@@ -201,7 +201,7 @@ public class AbstractFactorySliderDemo {
         }
     }
 
-    // Client chỉ phụ thuộc vào các interface.
+    // Client depends only on the interfaces.
     static class SettingsScreen {
         private final GUIFactory factory;
 
@@ -221,7 +221,7 @@ public class AbstractFactorySliderDemo {
         }
     }
 
-    // Chọn họ giao diện duy nhất tại điểm khởi tạo.
+    // Choose a single UI family at the initialization point.
     public static void main(String[] args) {
         boolean useMac = args.length > 0
             && args[0].equalsIgnoreCase("mac");
@@ -234,7 +234,7 @@ public class AbstractFactorySliderDemo {
 }
 ```
 
-Chạy trong thư mục chứa file:
+Run in the directory containing the file:
 
 ```bash
 javac AbstractFactorySliderDemo.java
@@ -242,7 +242,7 @@ java AbstractFactorySliderDemo
 java AbstractFactorySliderDemo mac
 ```
 
-Lệnh thứ hai (mặc định chọn Windows) in ra:
+The second command (defaulting to Windows) prints:
 
 ```text
 [Windows] Button
@@ -250,7 +250,7 @@ Lệnh thứ hai (mặc định chọn Windows) in ra:
 [Windows] Slider = 70%
 ```
 
-Lệnh thứ ba (chọn macOS) in ra:
+The third command (selecting macOS) prints:
 
 ```text
 [macOS] Button
@@ -258,75 +258,75 @@ Lệnh thứ ba (chọn macOS) in ra:
 [macOS] Slider = 70%
 ```
 
-Khi thay đổi đối số từ mặc định sang `mac`, **toàn bộ họ sản phẩm** thay đổi theo một quyết định tại `main`. `SettingsScreen` vẫn gọi `createButton()`, `createCheckbox()`, `createSlider()` và `render()` như cũ. Trong ví dụ này, `BaseSlider` chỉ tái sử dụng quy tắc giới hạn 0–100; nó là lựa chọn cài đặt, **không phải thành phần bắt buộc** của Abstract Factory.
+When changing the argument from default to `mac`, **the entire product family** changes according to a single decision in `main`. `SettingsScreen` still calls `createButton()`, `createCheckbox()`, `createSlider()`, and `render()` as before. In this example, `BaseSlider` only reuses the 0–100 bounds rule; it is an implementation choice, **not a mandatory component** of Abstract Factory.
 
-## 4. Những chỗ phải thay đổi khi thêm một loại sản phẩm
+## 4. Places that must change when adding a product type
 
-Quan sát bốn trách nhiệm khác nhau:
+Observe the four distinct responsibilities:
 
-| Vị trí | Thay đổi | Vì sao cần |
+| Location | Change | Why it is needed |
 | --- | --- | --- |
-| Abstract product | Khai báo `Slider` với `setValue()`, `render()` | Client có hợp đồng chung, độc lập hệ điều hành |
-| Concrete product | Tạo `WindowsSlider`, `MacSlider` | Mỗi họ cung cấp cách hiển thị tương thích |
-| Abstract factory | Thêm `Slider createSlider()` vào `GUIFactory` | Mọi factory phải có khả năng tạo loại mới |
-| Concrete factory | Cài đặt `createSlider()` ở `WindowsFactory` và `MacFactory` | Factory trả về đúng phiên bản trong họ mình |
-| Client sử dụng loại mới | Gọi `factory.createSlider()`, thao tác qua `Slider` | Bổ sung chức năng mới mà không kiểm tra hệ điều hành |
+| Abstract product | Declare `Slider` with `setValue()`, `render()` | The client has a common, OS-independent contract |
+| Concrete product | Create `WindowsSlider`, `MacSlider` | Each family provides a compatible rendering |
+| Abstract factory | Add `Slider createSlider()` to `GUIFactory` | Every factory must be able to create the new type |
+| Concrete factory | Implement `createSlider()` in `WindowsFactory` and `MacFactory` | The factory returns the right variant from its own family |
+| Client using the new type | Call `factory.createSlider()`, interact via `Slider` | Add new functionality without checking the OS |
 
-Vì Java kiểm tra hợp đồng interface ở thời điểm biên dịch, sau khi thêm `createSlider()` vào `GUIFactory`, một concrete factory thiếu phương thức này sẽ **không còn biên dịch được** (trừ khi nó là lớp `abstract`). Điều đó giúp phát hiện sớm họ sản phẩm chưa được bổ sung đầy đủ.
+Because Java checks interface contracts at compile time, after adding `createSlider()` to `GUIFactory`, a concrete factory missing this method will **no longer compile** (unless it is an `abstract` class). That helps detect incomplete product families early.
 
-Thứ tự triển khai hợp lý là: xác định hành vi chung của `Slider` → cài đặt mọi biến thể `Slider` cần hỗ trợ → mở rộng hợp đồng factory → cập nhật tất cả concrete factory → tích hợp vào client. Khi chỉnh sửa một codebase có sẵn, việc cập nhật interface và các lớp triển khai thường diễn ra cùng một thay đổi để hệ thống luôn nhất quán.
+A sensible implementation order is: define the shared behavior of `Slider` → implement all `Slider` variants to support → extend the factory contract → update all concrete factories → integrate into the client. When modifying an existing codebase, updating the interface and its implementing classes usually happens in the same change so the system stays consistent.
 
-## 5. Phân biệt hai chiều mở rộng
+## 5. Distinguishing the two dimensions of extension
 
-Abstract Factory tổ chức sản phẩm thành một **ma trận**: hàng là họ giao diện; cột là loại sản phẩm.
+Abstract Factory organizes products into a **matrix**: rows are UI families; columns are product types.
 
 | | Button | Checkbox | Slider |
 | --- | --- | --- | --- |
 | Windows | `WindowsButton` | `WindowsCheckbox` | `WindowsSlider` |
 | macOS | `MacButton` | `MacCheckbox` | `MacSlider` |
-| *Linux (giả sử thêm sau)* | `LinuxButton` | `LinuxCheckbox` | `LinuxSlider` |
+| *Linux (hypothetically added later)* | `LinuxButton` | `LinuxCheckbox` | `LinuxSlider` |
 
-**Thêm một họ sản phẩm** (ví dụ Linux) chủ yếu tạo thêm các lớp concrete product của họ đó và một `LinuxFactory` cài đặt **hợp đồng factory đang có**. Client chỉ cần được cung cấp factory mới ở điểm cấu hình; các interface `Button`, `Checkbox`, `Slider` không cần đổi.
+**Adding a product family** (for example, Linux) mainly creates additional concrete product classes for that family and a `LinuxFactory` implementing **the existing factory contract**. The client only needs to be provided with the new factory at the configuration point; the `Button`, `Checkbox`, and `Slider` interfaces do not need to change.
 
-**Thêm một loại sản phẩm** (ví dụ `Slider`) thay đổi **hợp đồng `GUIFactory`**, kéo theo việc sửa **tất cả concrete factory** hiện có để tạo loại đó. Nếu có \(N\) họ giao diện, về nguyên tắc cần ít nhất \(N\) concrete product tương ứng và \(N\) phương thức factory được cài đặt cho loại mới.
+**Adding a product type** (for example, `Slider`) changes **the `GUIFactory` contract**, requiring updates to **all existing concrete factories** to create that type. If there are \(N\) UI families, in principle at least \(N\) corresponding concrete products and \(N\) implemented factory methods are needed for the new type.
 
-Do đó:
+Therefore:
 
-- Abstract Factory **thuận lợi khi số loại sản phẩm tương đối ổn định**, còn số họ/biến thể có thể tăng.
-- Abstract Factory **tốn công hơn khi liên tục bổ sung loại sản phẩm**, vì thay đổi lan tới toàn bộ hệ thống factory.
-- Mọi họ cần cung cấp **một bộ sản phẩm tương ứng**. Nếu một họ thực sự không hỗ trợ `Slider`, cần thiết kế lại khả năng hỗ trợ hoặc hợp đồng; không nên lặng lẽ trả `null` rồi đẩy lỗi cho client.
+- Abstract Factory is **favorable when the number of product types is relatively stable**, while the number of families/variants may grow.
+- Abstract Factory is **more costly when product types are continuously added**, because changes ripple through the entire factory hierarchy.
+- Every family must provide **a corresponding set of products**. If a family truly does not support `Slider`, you should redesign the capability model or contract; you should not silently return `null` and push the error onto the client.
 
-Đây là một đánh đổi có chủ đích. Không nên diễn giải nguyên tắc *Open/Closed* thành tuyên bố rằng Abstract Factory cho phép thêm **mọi loại tính năng** mà không sửa mã cũ. Trong bài này, thêm `Slider` rõ ràng **phải sửa** hợp đồng factory; ưu thế của mẫu nằm ở việc tạo các **họ đối tượng nhất quán** và giảm sự phụ thuộc vào lớp cụ thể.
+This is an intentional trade-off. You should not interpret the *Open/Closed* principle as claiming that Abstract Factory lets you add **every kind of feature** without modifying existing code. In this lesson, adding `Slider` clearly **requires modifying** the factory contract; the pattern's strength lies in creating **consistent families of objects** and reducing coupling to concrete classes.
 
-## 6. Vì sao không tạo Slider trực tiếp trong client?
+## 6. Why not create Slider directly in the client?
 
-Giả sử `SettingsScreen` tự kiểm tra hệ điều hành:
+Suppose `SettingsScreen` checks the operating system itself:
 
 ```java
-// Ví dụ phản diện: logic chọn họ bị đẩy vào client.
+// Counter-example: family selection logic is pushed into the client.
 Slider volume = isMac ? new MacSlider() : new WindowsSlider();
 ```
 
-Khi đó, client phải biết `MacSlider`, `WindowsSlider` và điều kiện chọn hệ điều hành. Mỗi nơi tạo Slider có nguy cơ lặp lại logic này. Tệ hơn, client có thể lấy `Button` của Windows từ factory nhưng tự tạo `MacSlider`, dẫn đến một giao diện trộn lẫn các họ.
+In that case, the client must know about `MacSlider`, `WindowsSlider`, and the OS selection condition. Every place that creates a Slider risks duplicating this logic. Worse, the client might obtain a Windows `Button` from the factory yet instantiate `MacSlider` itself, resulting in a UI that mixes families.
 
-Khi dùng `Slider volume = factory.createSlider();`, client chỉ biết hợp đồng `Slider`. Quy tắc tạo sản phẩm đồng bộ nằm tại `WindowsFactory` hoặc `MacFactory`. Client vẫn quyết định **cần Slider làm gì** (ở đây đặt giá trị 70), nhưng không quyết định **Slider thuộc họ nào**.
+When using `Slider volume = factory.createSlider();`, the client only knows the `Slider` contract. The rule for creating matching products resides in `WindowsFactory` or `MacFactory`. The client still decides **what the Slider needs to do** (here, setting the value to 70), but does not decide **which family the Slider belongs to**.
 
-## 7. Các lỗi thường gặp và cách tự kiểm tra
+## 7. Common mistakes and how to self-check
 
-1. **Quên cập nhật một concrete factory:** sau khi khai báo `createSlider()`, hãy rà soát mọi lớp triển khai `GUIFactory`. Trình biên dịch Java thường báo lỗi ngay nếu lớp thiếu phương thức.
-2. **Trả sai họ sản phẩm:** `MacFactory.createSlider()` mà trả về `WindowsSlider` vẫn có thể biên dịch vì cùng implement `Slider`, nhưng vi phạm ý nghĩa nhất quán của Abstract Factory. Cần đối chiếu bảng ma trận họ–loại.
-3. **Ép kiểu ở client:** nếu phải ép từ `Slider` thành `WindowsSlider` để gọi một chức năng thiết yếu, hợp đồng chung có thể đang thiếu hành vi thật sự dùng chung. Hãy xem lại interface trước khi thêm phụ thuộc cụ thể.
-4. **Đưa logic giao diện vào `GUIFactory`:** factory có nhiệm vụ *tạo* đối tượng; việc đặt âm lượng, phản ứng với sự kiện hay vẽ màn hình thuộc về sản phẩm và client phù hợp.
-5. **Bỏ qua trạng thái hợp lệ:** giá trị thanh trượt phải được kiểm tra. Trong mã ví dụ, `setValue(-1)` hoặc `setValue(101)` ném `IllegalArgumentException` như đã định nghĩa.
+1. **Forgetting to update a concrete factory:** after declaring `createSlider()`, review every class implementing `GUIFactory`. The Java compiler usually reports an error immediately if a class is missing the method.
+2. **Returning the wrong product family:** `MacFactory.createSlider()` returning `WindowsSlider` can still compile because both implement `Slider`, but it violates the consistency intent of Abstract Factory. Cross-check against the family–type matrix.
+3. **Casting in the client:** if you must cast from `Slider` to `WindowsSlider` to call an essential capability, the shared contract may be missing genuinely common behavior. Review the interface before adding concrete dependencies.
+4. **Putting UI logic into `GUIFactory`:** the factory's job is to *create* objects; setting volume, reacting to events, or rendering screens belongs to the appropriate products and clients.
+5. **Ignoring valid state constraints:** the slider value must be validated. In the example code, `setValue(-1)` or `setValue(101)` throws `IllegalArgumentException` as defined.
 
-Có thể tự kiểm tra ba hành vi cốt lõi: chọn `WindowsFactory` tạo đủ ba sản phẩm Windows; chọn `MacFactory` tạo đủ ba sản phẩm macOS; thay `factory` đầu vào không yêu cầu sửa `SettingsScreen`. Sau đó thử thay 70 bằng 0, 100 và 101 để quan sát ranh giới hợp lệ.
+You can verify three core behaviors yourself: selecting `WindowsFactory` creates all three Windows products; selecting `MacFactory` creates all three macOS products; swapping the input `factory` requires no changes to `SettingsScreen`. Then try replacing 70 with 0, 100, and 101 to observe the valid boundaries.
 
-## 8. Bài tập mở rộng
+## 8. Extension exercises
 
-**Bài tập 1 — Thêm họ Linux.** Giữ nguyên ba interface sản phẩm và `GUIFactory`. Viết `LinuxButton`, `LinuxCheckbox`, `LinuxSlider`, rồi tạo `LinuxFactory`. Thử thêm lựa chọn `linux` tại điểm khởi tạo. Theo dõi những tệp/lớp cần bổ sung và những nơi không phải sửa.
+**Exercise 1 — Add the Linux family.** Keep the three product interfaces and `GUIFactory` unchanged. Write `LinuxButton`, `LinuxCheckbox`, and `LinuxSlider`, then create `LinuxFactory`. Try adding a `linux` option at the initialization point. Track which files/classes must be added and which places do not need modification.
 
-**Bài tập 2 — Thêm loại ProgressBar.** Đặt ra giao diện `ProgressBar` với `setProgress(int)` và `render()`. Bổ sung sản phẩm tương ứng cho từng họ, mở rộng `GUIFactory` bằng `createProgressBar()`, sau đó dùng trong `SettingsScreen`. So sánh số vị trí phải chỉnh sửa với bài tập 1.
+**Exercise 2 — Add the ProgressBar type.** Define a `ProgressBar` interface with `setProgress(int)` and `render()`. Add corresponding products for each family, extend `GUIFactory` with `createProgressBar()`, and then use it in `SettingsScreen`. Compare the number of places that must be edited with Exercise 1.
 
-**Câu hỏi suy ngẫm:** Nếu roadmap dự kiến cứ mỗi tuần thêm một loại control mới nhưng hiếm khi thêm hệ điều hành mới, Abstract Factory có còn là lựa chọn thuận tiện nhất không? Hãy đánh giá theo tần suất thay đổi của **hai chiều** và yêu cầu giữ giao diện nhất quán, thay vì chọn mẫu thiết kế chỉ vì ứng dụng có nhiều lớp.
+**Reflection question:** If the roadmap expects adding a new control type every week while rarely adding new operating systems, is Abstract Factory still the most convenient choice? Evaluate based on the change frequency of **both dimensions** and the requirement to keep the UI consistent, rather than choosing a design pattern just because an application has many classes.
 
-**Ghi nhớ:** `Slider` minh họa chiều mở rộng **loại sản phẩm**. Nó cần một hợp đồng sản phẩm mới, các hiện thực cho từng họ và một phương thức tạo mới ở **tất cả** factory. Đổi lại, mã client tiếp tục làm việc với các abstraction và nhận được trọn bộ giao diện nhất quán từ factory đã chọn.
+**Takeaway:** `Slider` illustrates the **product type** extension dimension. It requires a new product contract, implementations for each family, and a new creation method across **all** factories. In return, client code continues working with abstractions and receives a complete, consistent UI set from the selected factory.

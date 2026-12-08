@@ -1,20 +1,20 @@
-# Quản lý thứ tự build và sản phẩm phụ thuộc giữa các dự án trong Apache Ant
+# Managing Build Order and Dependent Artifacts Across Projects in Apache Ant
 
-Khi một hệ thống Java được chia thành nhiều dự án hoặc module, mỗi dự án thường có buildfile riêng và tạo ra một sản phẩm trung gian như JAR, WAR, thư viện dùng chung hoặc thư mục tài nguyên. Dự án phía sau chỉ có thể biên dịch hoặc đóng gói đúng khi sản phẩm mà nó phụ thuộc đã được tạo xong và có thể tìm thấy ở vị trí đã thống nhất.
+When a Java system is divided into multiple projects or modules, each project usually has its own buildfile and produces an intermediate artifact such as a JAR, WAR, shared library, or resource directory. A downstream project can compile or package properly only when the artifacts it depends on have already been built and can be located at an agreed path.
 
-Apache Ant cho phép tổ chức quy trình nhiều dự án bằng cách điều phối các build con. Buildfile gốc xác định thứ tự các module, gọi buildfile của từng module, truyền cấu hình cần thiết và tập hợp các artifact thành sản phẩm cuối. Hai cơ chế thường dùng là task ant để gọi một buildfile cụ thể và task subant để gọi cùng một target trên nhiều buildfile.
+Apache Ant allows organizing a multi-project workflow by orchestrating child builds. The root buildfile determines module ordering, invokes each module's buildfile, passes required configuration, and assembles artifacts into the final deliverable. Two common mechanisms are the `ant` task to invoke a specific buildfile and the `subant` task to invoke the same target across multiple buildfiles.
 
-Điểm cần nắm vững là dependency giữa target trong một buildfile và dependency giữa các dự án là hai phạm vi khác nhau. Thuộc tính depends chỉ mô tả thứ tự target trong cùng project Ant. Để gọi target thuộc buildfile khác, cần dùng cơ chế điều phối như ant hoặc subant, rồi thể hiện thứ tự module trong buildfile gốc.
+A key point to grasp is that dependencies between targets in a buildfile and dependencies between projects are two different scopes. The `depends` attribute only describes target ordering within the same Ant project. To invoke targets belonging to another buildfile, use an orchestration mechanism such as `ant` or `subant`, then express module order in the root buildfile.
 
-## 1. Mô hình một hệ thống gồm nhiều dự án
+## 1. Model of a System Composed of Multiple Projects
 
-Giả sử ứng dụng Inventory được chia thành ba module:
+Suppose the Inventory application is divided into three modules:
 
-- common: cung cấp các lớp và tiện ích dùng chung.
-- service: sử dụng common để xử lý nghiệp vụ.
-- web: sử dụng service và common để cung cấp giao diện hoặc API.
+- common: provides shared classes and utilities.
+- service: uses common to handle business logic.
+- web: uses service and common to provide a UI or API.
 
-Cấu trúc thư mục có thể như sau:
+The directory structure might look like:
 
 ~~~text
 inventory-suite/
@@ -34,7 +34,7 @@ inventory-suite/
         └── src/main/java/
 ~~~
 
-Mỗi module chịu trách nhiệm xây dựng sản phẩm của chính nó. Buildfile gốc điều phối thứ tự:
+Each module is responsible for building its own artifact. The root buildfile orchestrates the order:
 
 ~~~text
 common.jar
@@ -49,13 +49,13 @@ web.jar
 inventory-suite distribution
 ~~~
 
-Module common không phụ thuộc hai module còn lại nên có thể build trước. Module service cần common.jar để biên dịch. Module web cần cả common.jar và service.jar. Gói phân phối cuối cùng chỉ được tạo sau khi các artifact cần thiết đã sẵn sàng.
+The `common` module does not depend on the other two modules, so it can build first. The `service` module needs `common.jar` to compile. The `web` module needs both `common.jar` and `service.jar`. The final distribution package is created only after all required artifacts are ready.
 
-Cách tổ chức này tạo ra một đồ thị phụ thuộc có hướng. Một module là prerequisite của module khác khi sản phẩm của nó được module phía sau sử dụng.
+This organization forms a directed dependency graph. One module is a prerequisite of another when its artifact is consumed by the downstream module.
 
-## 2. Phân biệt depends trong cùng project với phụ thuộc giữa các project
+## 2. Distinguishing Same-Project depends from Inter-Project Dependencies
 
-Trong một buildfile, thuộc tính depends của target khai báo target khác trong cùng project cần chạy trước:
+In a buildfile, a target's `depends` attribute declares other targets in the same project that must run first:
 
 ~~~xml
 <target name="compile" depends="prepare">
@@ -65,15 +65,15 @@ Trong một buildfile, thuộc tính depends của target khai báo target khác
 </target>
 ~~~
 
-Quan hệ này không tự gọi buildfile của module khác. Ví dụ, nếu service cần common.jar được tạo bởi modules/common/build.xml, khai báo:
+This relationship does not automatically invoke another module's buildfile. For example, if `service` needs `common.jar` produced by `modules/common/build.xml`, declaring:
 
 ~~~xml
 <target name="compile-service" depends="build-common" />
 ~~~
 
-chỉ có ý nghĩa nếu target build-common đã được định nghĩa trong cùng buildfile điều phối. Ant không tự hiểu tên target hoặc tên module trong một buildfile khác.
+only makes sense if a `build-common` target is defined in the same orchestrating buildfile. Ant does not automatically recognize target names or module names inside another buildfile.
 
-Buildfile gốc có thể tạo target trung gian để gọi các build con:
+The root buildfile can create intermediate targets to invoke child builds:
 
 ~~~xml
 <target name="build-common">
@@ -89,33 +89,33 @@ Buildfile gốc có thể tạo target trung gian để gọi các build con:
 </target>
 ~~~
 
-Ở đây, depends nối các target điều phối trong buildfile gốc. Task ant bên trong từng target gọi buildfile riêng của module.
+Here, `depends` connects orchestration targets in the root buildfile. The `ant` task inside each target invokes the module's own buildfile.
 
-Có thể hiểu:
+To summarize:
 
-- depends điều khiển thứ tự target trong một project Ant.
-- ant gọi một buildfile khác như một build con.
-- subant gọi cùng một target hoặc một cấu hình build trên nhiều buildfile.
-- Artifact như JAR là sản phẩm vật lý mà module sau nhận làm đầu vào.
+- `depends` controls target ordering within one Ant project.
+- `ant` invokes another buildfile as a child build.
+- `subant` invokes the same target or build configuration across multiple buildfiles.
+- Artifacts such as JARs are the physical products consumed as inputs by downstream modules.
 
-Không nên nhầm quan hệ giữa các module với quan hệ depends trong một buildfile. Hãy mô tả rõ cả thứ tự gọi build con lẫn đường dẫn artifact mà module tiêu thụ cần dùng.
+Do not confuse inter-module relationships with `depends` relationships inside a single buildfile. Explicitly specify both the child-build invocation order and the artifact paths required by consuming modules.
 
-## 3. Gọi một buildfile khác bằng task ant
+## 3. Invoking Another Buildfile with the ant Task
 
-Task ant thực hiện một buildfile khác trong một project Ant con. Những thuộc tính quan trọng:
+The `ant` task executes another buildfile in a child Ant project. Important attributes:
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 |---|---|
-| antfile | Buildfile cần chạy; mặc định là build.xml |
-| dir | Thư mục làm basedir cho project con |
-| target | Target cần gọi trong buildfile con |
-| inheritAll | Có truyền các property thông thường từ project cha hay không |
-| inheritRefs | Có kế thừa các reference của project cha hay không |
-| output | File nhận output của build con |
-| outputproperty | Property nhận output của build con |
-| useNativeBasedir | Điều khiển việc dùng basedir gốc được khai báo trong buildfile con thay vì thư mục được truyền qua dir |
+| antfile | Buildfile to run; defaults to build.xml |
+| dir | Directory used as basedir for the child project |
+| target | Target to invoke in the child buildfile |
+| inheritAll | Whether to pass regular properties from the parent project |
+| inheritRefs | Whether to inherit references of the parent project |
+| output | File receiving the child build's output |
+| outputproperty | Property receiving the child build's output |
+| useNativeBasedir | Controls using the original basedir declared in the child buildfile instead of the directory passed via dir |
 
-Ví dụ gọi target jar trong module common:
+Example invoking the `jar` target in the `common` module:
 
 ~~~xml
 <target name="build-common">
@@ -126,13 +126,13 @@ Ví dụ gọi target jar trong module common:
 </target>
 ~~~
 
-Task ant gọi build.xml trong thư mục modules/common và yêu cầu target jar. Build con chạy đồng bộ: task ant chỉ hoàn tất sau khi build con kết thúc. Vì vậy, target kế tiếp trong buildfile cha có thể dựa vào việc build con đã hoàn thành.
+The `ant` task invokes `build.xml` in `modules/common` and requests the `jar` target. Child builds run synchronously: the `ant` task completes only after the child build finishes. Therefore, subsequent targets in the parent buildfile can rely on the child build having finished.
 
-Nếu không chỉ định target, Ant dùng target mặc định được khai báo trong project con. Với build nhiều module, nên chỉ định target rõ ràng để người đọc biết buildfile cha đang yêu cầu module tạo sản phẩm nào.
+If `target` is omitted, Ant uses the default target declared in the child project. For multi-module builds, specify the target explicitly so readers know which artifact the parent buildfile is asking the module to produce.
 
-### 3.1. Gọi nhiều target trong build con
+### 3.1. Invoking Multiple Targets in a Child Build
 
-Có thể gọi nhiều target của build con bằng các nested element target:
+Multiple targets of a child build can be invoked using nested `target` elements:
 
 ~~~xml
 <ant antfile="build.xml"
@@ -143,36 +143,36 @@ Có thể gọi nhiều target của build con bằng các nested element target
 </ant>
 ~~~
 
-Các target được yêu cầu sẽ được thực hiện theo dependency của chúng. Nếu jar đã depends vào compile, Ant xử lý prerequisite theo đồ thị trong project common.
+Requested targets execute along with their dependencies. If `jar` already depends on `compile`, Ant processes prerequisites according to the graph in the `common` project.
 
-Trong quy trình thông thường, target jar nên tự khai báo dependency nội bộ cần thiết. Buildfile cha chỉ cần gọi target công khai của module, thay vì lặp lại các bước prepare, compile và package ở bên ngoài.
+In a standard workflow, the `jar` target should declare its necessary internal dependencies itself. The parent buildfile only needs to invoke the module's public target rather than repeating `prepare`, `compile`, and `package` steps externally.
 
-### 3.2. Xử lý basedir
+### 3.2. Handling basedir
 
-Thuộc tính dir xác định thư mục làm việc của build con. Điều này quan trọng vì đường dẫn tương đối trong buildfile con được phân giải theo basedir của project con.
+The `dir` attribute determines the child build's working directory. This matters because relative paths in the child buildfile are resolved against the child project's `basedir`.
 
-Ví dụ, trong modules/service/build.xml:
+For example, in `modules/service/build.xml`:
 
 ~~~xml
 <property name="src.dir" location="src/main/java" />
 <property name="classes.dir" location="build/classes" />
 ~~~
 
-Hai đường dẫn trên được tính từ thư mục modules/service khi buildfile được gọi với dir="modules/service".
+These two paths are resolved from `modules/service` when the buildfile is invoked with `dir="modules/service"`.
 
-Nếu không chỉ định dir, task ant dùng basedir của project cha làm thư mục cơ sở cho build con. Khi các module có cây thư mục riêng, nên đặt dir rõ ràng để đường dẫn nguồn, output và dependency dễ dự đoán.
+If `dir` is omitted, the `ant` task uses the parent project's `basedir` as the base directory for the child build. When modules have separate directory trees, set `dir` explicitly so source, output, and dependency paths are predictable.
 
-## 4. Truyền property từ buildfile gốc sang module
+## 4. Passing Properties from the Root Buildfile to Modules
 
-Mỗi module thường cần nhận một số cấu hình chung:
+Each module typically needs to receive certain shared settings:
 
-- Phiên bản phát hành.
-- Thư mục tập hợp artifact.
-- Profile hoặc môi trường build.
-- Đường dẫn JAR của module phụ thuộc.
-- Cờ biên dịch hoặc encoding.
+- Release version.
+- Artifact staging directory.
+- Build profile or environment.
+- JAR paths of dependency modules.
+- Compiler flags or encoding.
 
-Có thể truyền các property này qua nested element property của task ant:
+These properties can be passed via nested `property` elements of the `ant` task:
 
 ~~~xml
 <property name="app.version" value="1.4.0" />
@@ -189,22 +189,22 @@ Có thể truyền các property này qua nested element property của task ant
 </target>
 ~~~
 
-Build con nhận hai giá trị được truyền rõ ràng. Trong child buildfile, có thể đặt mặc định:
+The child build receives the two explicitly passed values. Inside the child buildfile, defaults can be declared:
 
 ~~~xml
 <property name="app.version" value="0.0.0-dev" />
 <property name="artifact.dir" location="dist" />
 ~~~
 
-Property được truyền vào build con đã được thiết lập trước khi các giá trị mặc định trong buildfile con được xử lý. Vì property Ant thông thường bất biến, các khai báo mặc định phía sau không thay thế giá trị đã nhận.
+Properties passed into the child build are already set before default values in the child buildfile are processed. Because regular Ant properties are immutable, subsequent default declarations do not replace the received values.
 
-### 4.1. Hiểu inheritAll
+### 4.1. Understanding inheritAll
 
-Task ant mặc định kế thừa property từ project cha. Khi inheritAll="true", các property của cha được đưa sang build con. Điều này thuận tiện với build nhỏ nhưng có thể vô tình truyền nhiều cấu hình không liên quan, khiến module phụ thuộc vào môi trường của buildfile gốc.
+By default, the `ant` task inherits properties from the parent project. When `inheritAll="true"`, the parent's properties are carried over to the child build. This is convenient for small builds, but can accidentally pass unrelated settings, making the module depend on the root buildfile's environment.
 
-Khi đặt inheritAll="false", build con chỉ nhận các property được truyền rõ ràng như user property hoặc nested property. Đây thường là cách tốt cho module có giao diện build rõ ràng: module chỉ nhận các giá trị mà buildfile cha chủ động cung cấp.
+When `inheritAll="false"` is set, the child build receives only explicitly passed properties such as user properties or nested properties. This is usually a better practice for modules with a clear build interface: the module receives only the values the parent buildfile deliberately supplies.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <ant antfile="build.xml"
@@ -217,24 +217,24 @@ Ví dụ:
 </ant>
 ~~~
 
-Cách này giúp service nhận đúng phiên bản, thư mục artifact và dependency cần thiết mà không phụ thuộc vào mọi property nội bộ của project cha.
+This ensures `service` receives the exact version, artifact directory, and dependency it needs without depending on all internal properties of the parent project.
 
-### 4.2. Tránh trùng tên property
+### 4.2. Avoiding Property Name Collisions
 
-Nếu project cha và project con dùng cùng tên property cho ý nghĩa khác nhau, kế thừa property có thể tạo ra hành vi khó hiểu. Nên đặt tên có tiền tố hoặc quy ước rõ ràng, ví dụ:
+If the parent project and child project use the same property name for different meanings, property inheritance can produce confusing behavior. Use prefixed names or clear conventions, for example:
 
-- suite.version: phiên bản chung của toàn bộ sản phẩm.
-- suite.artifact.dir: nơi lưu artifact dùng chung.
-- service.common.jar: đường dẫn dependency common của service.
-- web.service.jar: đường dẫn dependency service của web.
+- suite.version: shared version of the entire product.
+- suite.artifact.dir: location storing shared artifacts.
+- service.common.jar: path to `service`'s `common` dependency.
+- web.service.jar: path to `web`'s `service` dependency.
 
-Property của Ant bất biến sau lần thiết lập đầu tiên. Vì vậy, một property được truyền từ cha có thể khiến giá trị mặc định trong build con không còn tác dụng. Hãy xác định property nào là cấu hình đầu vào và property nào là mặc định riêng của module.
+Ant properties are immutable after their first assignment. Thus, a property passed from the parent can render a default value in the child build ineffective. Decide which properties are input configuration and which are module-specific defaults.
 
-## 5. Truyền sản phẩm phụ thuộc giữa các module
+## 5. Passing Dependent Artifacts Between Modules
 
-Thứ tự build chỉ có ích khi module tiêu thụ biết chính xác artifact ở đâu. Cần thống nhất hợp đồng đầu ra giữa module tạo sản phẩm và module sử dụng sản phẩm.
+Build ordering is only useful when the consuming module knows the exact artifact location. An output contract must be agreed upon between the producing module and the consuming module.
 
-Ví dụ quy ước tên:
+Example naming convention:
 
 ~~~text
 build/artifacts/
@@ -243,9 +243,9 @@ build/artifacts/
 └── web-1.4.0.jar
 ~~~
 
-Module common tạo common-1.4.0.jar. Module service nhận đường dẫn đó làm classpath khi biên dịch. Module web nhận cả common-1.4.0.jar và service-1.4.0.jar.
+The `common` module creates `common-1.4.0.jar`. The `service` module takes that path as its compile classpath. The `web` module takes both `common-1.4.0.jar` and `service-1.4.0.jar`.
 
-Trong buildfile gốc, định nghĩa đường dẫn:
+In the root buildfile, define the paths:
 
 ~~~xml
 <property name="suite.version" value="1.4.0" />
@@ -259,13 +259,13 @@ Trong buildfile gốc, định nghĩa đường dẫn:
           location="${suite.artifact.dir}/web-${suite.version}.jar" />
 ~~~
 
-Sau khi common được build, đường dẫn common.jar được truyền sang service. Sau khi service được build, service.jar được truyền sang web.
+After `common` is built, the `common.jar` path is passed to `service`. After `service` is built, `service.jar` is passed to `web`.
 
-Không nên để module sau tự đoán vị trí artifact bằng cách ghép nhiều đường dẫn tương đối không thống nhất. Hãy chọn một quy ước output và tên file, rồi dùng property để truyền đường dẫn đầy đủ.
+Do not let downstream modules guess artifact locations by concatenating inconsistent relative paths. Pick an output and filename convention, then use properties to pass full paths.
 
-### 5.1. Dùng artifact làm classpath
+### 5.1. Using an Artifact as Classpath
 
-Buildfile của service có thể nhận common.jar và đưa vào javac:
+The `service` buildfile can accept `common.jar` and pass it to `javac`:
 
 ~~~xml
 <property name="common.jar" location="../common/dist/common.jar" />
@@ -284,13 +284,13 @@ Buildfile của service có thể nhận common.jar và đưa vào javac:
 </target>
 ~~~
 
-Khi buildfile cha truyền property common.jar, giá trị mặc định trong service không thay thế nó. Khi chạy service độc lập, module vẫn có thể dùng đường dẫn mặc định nếu artifact common tồn tại ở vị trí tương ứng.
+When the parent buildfile passes the `common.jar` property, the default value in `service` does not replace it. When running `service` standalone, the module can still use the default path if the `common` artifact exists at that location.
 
-Đây là cách giúp module có thể được build độc lập trong môi trường phát triển và vẫn được điều phối bởi buildfile tổng hợp.
+This approach allows modules to be built standalone in a development environment while still being orchestrated by the aggregate buildfile.
 
-### 5.2. Kiểm tra artifact trước khi sử dụng
+### 5.2. Checking Artifacts Before Use
 
-Nếu module phụ thuộc không tạo ra file như mong đợi, javac có thể báo lỗi classpath hoặc không tìm thấy kiểu dữ liệu. Có thể kiểm tra artifact trước khi gọi build con:
+If a dependency module failed to produce the expected file, `javac` may report classpath or missing-type errors. You can check the artifact before invoking the child build:
 
 ~~~xml
 <target name="check-common">
@@ -302,13 +302,13 @@ Nếu module phụ thuộc không tạo ra file như mong đợi, javac có th�
 </target>
 ~~~
 
-Trong quy trình chuẩn, target service phụ thuộc target build-common nên file phải được tạo trước. Kiểm tra tường minh vẫn hữu ích khi artifact có thể bị xóa, bị đặt sai tên hoặc được cung cấp từ một nguồn bên ngoài.
+In a standard workflow, the `service` target depends on `build-common`, so the file must have been created beforehand. Explicit checks remain useful when artifacts might be deleted, misnamed, or supplied from an external source.
 
-Đừng chỉ kiểm tra sự tồn tại nếu cần bảo đảm artifact đúng phiên bản. Với yêu cầu chặt hơn, có thể lưu checksum, metadata version hoặc xác minh nội dung manifest trước khi sử dụng.
+Do not check existence alone if you need to guarantee the artifact is the right version. For stricter requirements, store checksums, version metadata, or verify manifest contents before use.
 
-## 6. Tạo đồ thị build trong buildfile gốc
+## 6. Creating the Build Graph in the Root Buildfile
 
-Buildfile gốc là nơi thích hợp để mô tả thứ tự module. Ví dụ:
+The root buildfile is the right place to describe module order. Example:
 
 ~~~xml
 <project name="inventory-suite"
@@ -370,21 +370,21 @@ Buildfile gốc là nơi thích hợp để mô tả thứ tự module. Ví dụ
 </project>
 ~~~
 
-Buildfile gốc thể hiện rõ thứ tự:
+The root buildfile clearly expresses the order:
 
-1. prepare tạo thư mục artifact.
-2. build-common gọi buildfile common và tạo common.jar.
-3. build-service chỉ chạy sau build-common và nhận đường dẫn common.jar.
-4. build-web chỉ chạy sau build-service và nhận common.jar cùng service.jar.
-5. release tạo gói phân phối sau khi các module đã hoàn thành.
+1. `prepare` creates the artifact directory.
+2. `build-common` invokes the `common` buildfile and produces `common.jar`.
+3. `build-service` runs only after `build-common` and receives the `common.jar` path.
+4. `build-web` runs only after `build-service` and receives both `common.jar` and `service.jar`.
+5. `release` builds the distribution package after all modules have completed.
 
-Task ant là thao tác đồng bộ nên khi target build-common hoàn tất, Ant mới chuyển sang target build-service. Quan hệ depends ở buildfile gốc làm thứ tự này rõ ràng và có thể quan sát bằng log.
+The `ant` task is synchronous, so once `build-common` completes, Ant moves on to `build-service`. `depends` relationships in the root buildfile make this order explicit and observable in logs.
 
-Trong các buildfile module, target jar nên tự depends vào compile hoặc target chuẩn bị tương ứng. Như vậy, mỗi module vẫn chịu trách nhiệm quy trình nội bộ của mình.
+In module buildfiles, the `jar` target should depend on `compile` or the corresponding preparation target itself. That way, each module retains responsibility for its internal workflow.
 
-## 7. Ví dụ buildfile của module tạo JAR
+## 7. Example Buildfile of a JAR-Producing Module
 
-Buildfile modules/common/build.xml có thể đơn giản:
+The `modules/common/build.xml` buildfile can be straightforward:
 
 ~~~xml
 <project name="common" default="jar" basedir=".">
@@ -413,21 +413,21 @@ Buildfile modules/common/build.xml có thể đơn giản:
 </project>
 ~~~
 
-Khi gọi độc lập từ thư mục modules/common:
+When invoked standalone from `modules/common`:
 
 ~~~bash
 ant jar
 ~~~
 
-Module dùng giá trị mặc định app.version=dev và artifact.dir=dist.
+The module uses default values `app.version=dev` and `artifact.dir=dist`.
 
-Khi được gọi từ buildfile gốc, các nested property app.version và artifact.dir được truyền vào, nên module tạo JAR đúng phiên bản và đúng thư mục artifact chung.
+When invoked from the root buildfile, nested properties `app.version` and `artifact.dir` are passed in, so the module builds the JAR with the proper version and into the shared artifact directory.
 
-Đây là một hợp đồng đơn giản: build con nhận property đầu vào và tạo một artifact có tên xác định. Buildfile cha không cần biết module biên dịch bao nhiêu source file hoặc có bao nhiêu target nội bộ.
+This is a simple contract: the child build receives input properties and produces an artifact with a defined name. The parent buildfile does not need to know how many source files the module compiles or how many internal targets it has.
 
-## 8. Ví dụ buildfile của module tiêu thụ JAR
+## 8. Example Buildfile of a JAR-Consuming Module
 
-Module service cần common.jar:
+The `service` module needs `common.jar`:
 
 ~~~xml
 <project name="service" default="jar" basedir=".">
@@ -462,15 +462,15 @@ Module service cần common.jar:
 </project>
 ~~~
 
-Module service không tự build common trong buildfile của nó. Nó sử dụng common.jar đã được cung cấp. Buildfile gốc chịu trách nhiệm bảo đảm common được build trước và truyền đúng đường dẫn.
+The `service` module does not build `common` inside its own buildfile. It consumes the supplied `common.jar`. The root buildfile is responsible for ensuring `common` is built first and passing the right path.
 
-Tách trách nhiệm như vậy tránh việc nhiều module tự gọi lẫn nhau theo các hướng khó theo dõi. Buildfile gốc điều phối; buildfile module thực hiện công việc nội bộ và công bố artifact.
+Separating responsibilities like this prevents modules from calling each other in hard-to-follow directions. The root buildfile orchestrates; module buildfiles perform internal work and publish artifacts.
 
-## 9. Gọi cùng một target trên nhiều dự án bằng subant
+## 9. Invoking the Same Target Across Multiple Projects with subant
 
-Khi nhiều module độc lập có cùng target, ví dụ clean hoặc test, có thể dùng task subant để gọi target đó trên nhiều buildfile.
+When multiple independent modules share the same target, such as `clean` or `test`, you can use the `subant` task to invoke that target across multiple buildfiles.
 
-Ví dụ chạy target test trong mọi module có build.xml ngay dưới thư mục modules:
+Example running the `test` target in every module having `build.xml` directly under the `modules` directory:
 
 ~~~xml
 <target name="test-all">
@@ -484,26 +484,26 @@ Ví dụ chạy target test trong mọi module có build.xml ngay dưới thư m
 </target>
 ~~~
 
-Task subant tìm các buildfile theo FileSet rồi gọi target test trong từng build. Cách này giảm việc khai báo lặp một task ant cho từng module.
+The `subant` task finds buildfiles matching the FileSet and invokes the `test` target in each build. This reduces repeating an `ant` task for every module.
 
-Có thể dùng subant cho các thao tác chung như:
+`subant` can be used for common operations such as:
 
-- clean trên nhiều module.
-- test trên các module độc lập.
-- validate buildfile hoặc kiểm tra tài liệu.
-- Chạy một target chuẩn hóa trên tập dự án được chọn.
+- `clean` across multiple modules.
+- `test` across independent modules.
+- Validating buildfiles or checking documentation.
+- Running a standardized target across a selected set of projects.
 
-### 9.1. Không dùng thứ tự quét FileSet làm đồ thị dependency
+### 9.1. Do Not Use FileSet Scan Order as a Dependency Graph
 
-Khi module phụ thuộc sản phẩm của module khác, không nên dựa vào thứ tự file mà FileSet tìm thấy để bảo đảm build đúng. Thứ tự duyệt file có thể không thể hiện quan hệ phụ thuộc nghiệp vụ và có thể thay đổi theo môi trường hoặc cấu trúc thư mục.
+When a module depends on another module's artifact, do not rely on the order in which FileSet finds files to guarantee a correct build. File traversal order may not reflect business dependencies and can vary by environment or directory layout.
 
-Với module có quan hệ producer-consumer, hãy khai báo target điều phối rõ ràng bằng depends và gọi ant theo đúng thứ tự. Dùng subant cho các module độc lập hoặc các thao tác có cùng target mà không cần thứ tự đặc biệt.
+For modules with producer-consumer relationships, declare explicit orchestration targets using `depends` and invoke `ant` in the proper order. Use `subant` for independent modules or operations sharing the same target without strict ordering requirements.
 
-Nếu muốn điều phối một danh sách buildfile theo thứ tự xác định, hãy tạo danh sách tường minh hoặc các target trung gian thay vì dùng wildcard rộng rồi hy vọng kết quả quét khớp thứ tự dependency.
+If you want to orchestrate a list of buildfiles in a deterministic order, create an explicit list or intermediate targets rather than using a broad wildcard and hoping the scan matches dependency order.
 
-### 9.2. Cấu hình buildpath của subant
+### 9.2. Configuring subant's buildpath
 
-Subant hỗ trợ các cách chỉ định buildfile thông qua buildpath và các resource collection như FileSet hoặc FileList. Với một danh sách module cố định, FileList có thể thể hiện rõ từng buildfile hơn:
+Subant supports specifying buildfiles via `buildpath` and resource collections such as `FileSet` or `FileList`. For a fixed module list, `FileList` can make each buildfile explicit:
 
 ~~~xml
 <subant target="clean"
@@ -514,19 +514,19 @@ Subant hỗ trợ các cách chỉ định buildfile thông qua buildpath và c�
 </subant>
 ~~~
 
-FileList giúp liệt kê rõ các buildfile cần chạy. Tuy vậy, với dependency giữa các module, vẫn nên dùng các target điều phối riêng để thể hiện prerequisite và truyền artifact path cần thiết.
+`FileList` explicitly enumerates the buildfiles to run. Still, for inter-module dependencies, separate orchestration targets remain preferable to express prerequisites and pass required artifact paths.
 
-## 10. Phân biệt ant, subant và antcall
+## 10. Distinguishing ant, subant, and antcall
 
-Ba task này có mục đích khác nhau:
+These three tasks serve different purposes:
 
-| Task | Phạm vi | Trường hợp phù hợp |
+| Task | Scope | Suitable use case |
 |---|---|---|
-| ant | Gọi một buildfile/project con cụ thể | Gọi target jar của module common hoặc service |
-| subant | Gọi buildfile trên một tập dự án | Chạy clean/test trên nhiều module |
-| antcall | Gọi target khác trong cùng buildfile hiện tại | Tái sử dụng một target trong cùng project |
+| ant | Invoke a specific child buildfile/project | Invoke the `jar` target of module `common` or `service` |
+| subant | Invoke buildfiles across a set of projects | Run `clean`/`test` across multiple modules |
+| antcall | Invoke another target within the current buildfile | Reuse a target within the same project |
 
-Ví dụ antcall:
+Example of `antcall`:
 
 ~~~xml
 <target name="prepare-release">
@@ -535,22 +535,22 @@ Ví dụ antcall:
 </target>
 ~~~
 
-antcall không phải cơ chế gọi buildfile module khác. Nếu cần chạy target trong modules/common/build.xml, dùng ant hoặc subant.
+`antcall` is not a mechanism to invoke another module's buildfile. If you need to run a target in `modules/common/build.xml`, use `ant` or `subant`.
 
-Không nên lạm dụng antcall để tạo đồ thị phụ thuộc phức tạp trong cùng project. Thuộc tính depends thường rõ ràng hơn khi một target luôn cần target khác chạy trước.
+Do not overuse `antcall` to create complex dependency graphs within the same project. The `depends` attribute is usually clearer whenever one target always needs another target to run first.
 
-## 11. Truyền reference và classpath giữa các build
+## 11. Passing References and Classpaths Across Builds
 
-Task ant có thuộc tính inheritRefs để kế thừa reference từ project cha. Mặc định inheritRefs là false. Có thể bật khi thực sự cần dùng lại reference, nhưng cần hiểu rủi ro:
+The `ant` task has an `inheritRefs` attribute to inherit references from the parent project. By default `inheritRefs` is `false`. It can be enabled when you genuinely need to reuse references, but understand the risks:
 
-- Reference có thể chứa đối tượng gắn với project cha.
-- Không phải mọi datatype hoặc reference đều có thể dùng an toàn trong project con.
-- Tên reference trùng nhau có thể gây xung đột.
-- Một Path chứa đường dẫn tương đối có thể được hiểu khác khi basedir của child thay đổi.
+- References may hold objects tied to the parent project.
+- Not all datatypes or references can be used safely in a child project.
+- Duplicate reference names can cause collisions.
+- A Path containing relative paths may resolve differently when the child's `basedir` changes.
 
-Thông thường, truyền property chứa đường dẫn artifact rõ ràng sẽ dễ kiểm soát hơn truyền cả reference classpath.
+Usually, passing properties containing explicit artifact paths is easier to control than passing an entire classpath reference.
 
-Ví dụ, thay vì cố kế thừa reference compile.classpath từ cha, truyền các dependency dưới dạng property:
+For example, instead of trying to inherit a `compile.classpath` reference from the parent, pass dependencies as properties:
 
 ~~~xml
 <ant antfile="build.xml"
@@ -562,17 +562,17 @@ Ví dụ, thay vì cố kế thừa reference compile.classpath từ cha, truy�
 </ant>
 ~~~
 
-Build con tự tạo classpath bằng Path dựa trên property common.jar. Cách này giữ module độc lập với object nội bộ của project cha.
+The child build constructs its own classpath using `Path` based on the `common.jar` property. This keeps the module independent of the parent project's internal objects.
 
-Nếu thật sự cần reference, task ant có thể dùng nested reference để ánh xạ refid từ project cha sang tên trong project con. Chỉ dùng khi reference đó được thiết kế để chia sẻ và đường dẫn của nó có ý nghĩa trong cả hai project. Với build nhiều module, property artifact path thường là giao diện ổn định và dễ đọc hơn.
+If a reference is genuinely needed, the `ant` task can use nested `reference` to map a `refid` from the parent project to a name in the child project. Use this only when the reference is designed to be shared and its paths are valid in both projects. For multi-module builds, artifact path properties usually provide a more stable and readable interface.
 
-## 12. Xử lý lỗi khi build module phụ thuộc
+## 12. Handling Failures When Building Dependent Modules
 
-Một build con thất bại thường phải làm buildfile gốc dừng lại. Nếu common không tạo được JAR, service không nên tiếp tục biên dịch với artifact cũ hoặc artifact thiếu.
+A failing child build should normally halt the root buildfile. If `common` fails to create its JAR, `service` should not continue compiling against a stale or missing artifact.
 
-Với task ant, lỗi từ build con được truyền về build cha và làm target gọi thất bại. Với subant, thuộc tính failonerror mặc định là true; khi một build con lỗi, task báo lỗi và build cha thất bại.
+With the `ant` task, errors from the child build propagate to the parent build and fail the calling target. With `subant`, the `failonerror` attribute defaults to `true`; when a child build errors, the task reports an error and the parent build fails.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="build-service" depends="build-common">
@@ -585,11 +585,11 @@ Ví dụ:
 </target>
 ~~~
 
-Không nên cấu hình bỏ qua lỗi chỉ để pipeline tiếp tục nếu module phía sau cần artifact vừa được tạo. Nếu muốn chạy các bước thu log hoặc cleanup sau khi một module thất bại, hãy thiết kế riêng target xử lý lỗi và ghi nhận trạng thái rõ ràng.
+Do not configure error suppression just to keep the pipeline moving if downstream modules need the newly built artifact. If you want to run log collection or cleanup steps after a module fails, design dedicated error-handling targets and record status explicitly.
 
-### 12.1. Kiểm tra artifact đầu ra sau build
+### 12.1. Checking Output Artifacts After Building
 
-Có thể kiểm tra file được tạo:
+You can verify the generated file:
 
 ~~~xml
 <target name="build-common" depends="prepare">
@@ -609,21 +609,21 @@ Có thể kiểm tra file được tạo:
 </target>
 ~~~
 
-Việc kiểm tra này phát hiện trường hợp build con kết thúc mà artifact mong đợi không nằm ở đúng vị trí hoặc tên file không khớp. Nếu artifact có thể tồn tại từ lần build trước, hãy xóa hoặc cách ly output cũ trước khi build để tránh nhầm file cũ với kết quả mới.
+This check catches cases where a child build finishes without the expected artifact in the right location or with a mismatched filename. If an artifact could remain from a previous build, clean or isolate old outputs beforehand to avoid mistaking a stale file for a fresh build result.
 
-## 13. Xây dựng và dọn dẹp theo đúng thứ tự
+## 13. Building and Cleaning in the Proper Order
 
-Thứ tự build thường đi từ module nền đến module tiêu thụ:
+Build order usually proceeds from foundational modules to consuming modules:
 
 ~~~text
 common -> service -> web -> distribution
 ~~~
 
-Thứ tự clean thường ngược lại khi thao tác dọn dẹp cần giữ các sản phẩm mà module khác còn sử dụng. Ví dụ, nếu web hoặc service cần artifact common để hoàn tất một bước cleanup, hãy clean consumer trước rồi mới clean producer.
+Clean order is often reversed when cleanup operations still rely on artifacts used by other modules. For example, if `web` or `service` needs the `common` artifact to complete a cleanup step, clean consumers first and producers afterward.
 
-Tuy nhiên, nếu clean chỉ xóa thư mục build riêng của từng module và không cần đọc artifact phụ thuộc, các module có thể được dọn theo thứ tự bất kỳ. Hãy xác định tác dụng thực tế của target clean thay vì mặc định thứ tự ngược luôn bắt buộc.
+However, if `clean` only deletes each module's own build directory and does not read dependent artifacts, modules can be cleaned in any order. Determine the actual side effects of the `clean` target instead of assuming reverse order is always mandatory.
 
-Một target clean-all có thể gọi từng buildfile:
+A `clean-all` target can invoke each buildfile:
 
 ~~~xml
 <target name="clean-all">
@@ -635,18 +635,18 @@ Một target clean-all có thể gọi từng buildfile:
 </target>
 ~~~
 
-Target này clean các module theo thứ tự consumer trước, producer sau, rồi xóa thư mục artifact tổng hợp.
+This target cleans modules in consumer-first, producer-last order, then deletes the aggregated artifact and distribution directories.
 
-## 14. Tổ chức sản phẩm phụ thuộc ở thời gian biên dịch và thời gian chạy
+## 14. Organizing Dependent Artifacts at Compile Time and Runtime
 
-Một module có thể cần dependency ở hai giai đoạn:
+A module may need dependencies at two stages:
 
-- Compile-time: compiler cần các kiểu dữ liệu được tham chiếu trong mã nguồn.
-- Runtime: JVM cần các lớp và resource để thực thi ứng dụng.
+- Compile-time: the compiler needs the types referenced in source code.
+- Runtime: the JVM needs the classes and resources to execute the application.
 
-Ví dụ service biên dịch với common.jar. Khi web chạy, nó có thể cần cả service.jar và common.jar. Việc chỉ đưa dependency vào classpath javac không tự động làm chúng xuất hiện trong gói phân phối.
+For example, `service` compiles with `common.jar`. When `web` runs, it may need both `service.jar` and `common.jar`. Merely adding dependencies to `javac`'s classpath does not automatically include them in the distribution package.
 
-Có thể tổ chức runtime distribution:
+A runtime distribution can be organized as:
 
 ~~~text
 inventory-suite/
@@ -660,7 +660,7 @@ inventory-suite/
     └── application.properties
 ~~~
 
-Buildfile gốc có thể copy artifact vào lib và tạo ZIP:
+The root buildfile can copy artifacts into `lib` and create a ZIP:
 
 ~~~xml
 <target name="distribution" depends="build-web">
@@ -685,19 +685,19 @@ Buildfile gốc có thể copy artifact vào lib và tạo ZIP:
 </target>
 ~~~
 
-Cần thêm script hoặc manifest Class-Path phù hợp để ứng dụng chạy với các JAR trong lib. Không nên giả định rằng việc đóng gói nhiều JAR vào ZIP tự động khiến JVM nhận biết chúng; script khởi chạy phải cung cấp classpath hoặc dùng cơ chế nạp dependency tương ứng.
+Add an appropriate launch script or manifest `Class-Path` so the application runs with the JARs in `lib`. Do not assume that packing multiple JARs into a ZIP automatically makes the JVM discover them; the startup script must supply the classpath or use an appropriate dependency-loading mechanism.
 
-## 15. Giữ phiên bản dependency nhất quán
+## 15. Keeping Dependency Versions Consistent
 
-Một lỗi phổ biến trong build nhiều module là common.jar và service.jar được tạo từ các phiên bản không tương thích. Ví dụ web được build với service 1.4.0 nhưng lại đóng gói common 1.3.0.
+A common bug in multi-module builds is that `common.jar` and `service.jar` are built from incompatible versions. For example, `web` is built against `service` 1.4.0 yet packages `common` 1.3.0.
 
-Hãy dùng một property phiên bản chung trong buildfile gốc và truyền nó cho mọi module:
+Use a shared version property in the root buildfile and pass it to every module:
 
 ~~~xml
 <property name="suite.version" value="1.4.0" />
 ~~~
 
-Tên artifact có thể chứa cùng version:
+Artifact filenames can include the same version:
 
 ~~~text
 common-1.4.0.jar
@@ -705,118 +705,117 @@ service-1.4.0.jar
 web-1.4.0.jar
 ~~~
 
-Nếu các module có vòng đời phiên bản độc lập, cần mô tả rõ phiên bản dependency tương thích thay vì buộc tất cả cùng số version. Có thể truyền riêng common.version và service.version khi cần.
+If modules have independent version lifecycles, explicitly state compatible dependency versions instead of forcing every module to share the same version number. You can pass `common.version` and `service.version` separately when needed.
 
-Không nên dùng tên artifact không có version nếu thư mục repository có thể chứa sản phẩm của nhiều lượt build. Tên có version giúp phát hiện nhầm lẫn và hỗ trợ lưu nhiều bản phát hành.
+Do not use unversioned artifact filenames if a repository directory may hold outputs from multiple builds. Versioned names help detect mismatches and support storing multiple releases.
 
-## 16. Build độc lập và build tổng hợp
+## 16. Standalone Builds and Aggregate Builds
 
-Một module tốt nên hỗ trợ cả hai cách sử dụng:
+A well-structured module should support both usage modes:
 
-1. Build độc lập trong thư mục module với các giá trị mặc định hoặc dependency đã cài đặt.
-2. Build từ buildfile gốc với các property được truyền rõ ràng và thứ tự module được điều phối.
+1. Standalone build inside the module directory with default values or installed dependencies.
+2. Build from the root buildfile with explicitly passed properties and orchestrated module ordering.
 
-Ví dụ, service có thể mặc định common.jar ở vị trí tương đối trong workspace để lập trình viên chạy riêng. Buildfile gốc lại truyền đường dẫn artifact tập trung vào build/artifacts.
+For example, `service` can default `common.jar` to a relative workspace path so developers can run it standalone. Meanwhile, the root buildfile passes the centralized artifact path in `build/artifacts`.
 
-Điều này giúp module dễ phát triển mà không làm build tổng hợp phụ thuộc vào cấu hình máy cá nhân.
+This keeps modules easy to develop without making the aggregate build depend on personal machine setup.
 
-Một số nguyên tắc:
+Some guidelines:
 
-- Target công khai của module nên có tên ổn định như compile, test, jar, clean.
-- Target jar nên phụ thuộc vào compile.
-- Buildfile module nên cung cấp default cho property cần thiết khi chạy độc lập.
-- Buildfile gốc nên truyền property rõ ràng và đặt inheritAll=false khi muốn giới hạn cấu hình.
-- Artifact đầu ra phải có tên và vị trí nhất quán.
-- Module tiêu thụ nên kiểm tra dependency đầu vào khi có thể.
+- Public module targets should have stable names such as `compile`, `test`, `jar`, `clean`.
+- The `jar` target should depend on `compile`.
+- Module buildfiles should provide defaults for properties needed when running standalone.
+- The root buildfile should pass properties explicitly and set `inheritAll=false` when restricting configuration.
+- Output artifacts must have consistent names and locations.
+- Consuming modules should verify input dependencies when possible.
 
-## 17. Khi nào dùng subant, khi nào dùng ant?
+## 17. When to Use subant vs. ant
 
-Chọn ant khi:
+Choose `ant` when:
 
-- Gọi một module cụ thể.
-- Cần truyền các artifact path riêng cho module đó.
-- Cần thể hiện dependency rõ ràng giữa producer và consumer.
-- Cần chọn target khác nhau cho từng module.
+- Invoking a specific module.
+- Passing dedicated artifact paths for that module.
+- Expressing explicit dependencies between producer and consumer.
+- Selecting different targets for different modules.
 
-Chọn subant khi:
+Choose `subant` when:
 
-- Nhiều module có cùng cấu trúc build.
-- Muốn chạy cùng target trên nhiều buildfile.
-- Các module độc lập hoặc thứ tự không phải yếu tố quan trọng.
-- Có thể chọn tập buildfile bằng FileSet, FileList hoặc buildpath.
+- Multiple modules share the same build structure.
+- Running the same target across multiple buildfiles.
+- Modules are independent or order is not critical.
+- The set of buildfiles can be selected via `FileSet`, `FileList`, or `buildpath`.
 
-Nếu một module phụ thuộc module khác, cách dễ hiểu thường là target điều phối rõ ràng với task ant. Không dùng subant quét wildcard như một bộ lập lịch dependency vì nó không tự phân tích sản phẩm nào cần được tạo trước.
+If one module depends on another, the clearest approach is usually explicit orchestration targets with the `ant` task. Do not use wildcard-scanning `subant` as a dependency scheduler because it does not analyze which artifacts must be produced first.
 
-## 18. Lỗi thường gặp
+## 18. Common Errors
 
-### 18.1. Nghĩ rằng depends gọi được target ở buildfile khác
+### 18.1. Thinking depends Can Invoke a Target in Another Buildfile
 
-depends chỉ tham chiếu target trong cùng project. Dùng ant hoặc subant để gọi buildfile con, rồi dùng depends để sắp xếp target điều phối ở buildfile gốc.
+`depends` only references targets within the same project. Use `ant` or `subant` to invoke child buildfiles, then use `depends` to order orchestration targets in the root buildfile.
 
-### 18.2. Module sau chạy trước khi artifact được tạo
+### 18.2. Downstream Module Runs Before Artifact Is Created
 
-Kiểm tra target điều phối có khai báo depends đúng không. Task ant chạy đồng bộ, nhưng nếu target cha không khai báo quan hệ prerequisite, Ant không tự biết thứ tự module cần thiết.
+Check whether the orchestration target declares `depends` properly. The `ant` task runs synchronously, but if the parent target does not declare the prerequisite relationship, Ant does not automatically know the required module order.
 
-### 18.3. Sai basedir khiến đường dẫn dependency không tìm thấy
+### 18.3. Wrong basedir Causes Dependency Paths Not to Be Found
 
-Khi gọi build con, kiểm tra dir và cách các đường dẫn tương đối được phân giải. Dùng property location hoặc truyền đường dẫn đầy đủ để giảm phụ thuộc vào thư mục gọi lệnh.
+When invoking a child build, check `dir` and how relative paths are resolved. Use `location` properties or pass full paths to reduce dependence on the invocation directory.
 
-### 18.4. Property mặc định của module ghi đè cấu hình mong muốn
+### 18.4. Module Default Property Overrides Desired Configuration
 
-Property Ant bất biến. Nếu build cha truyền property vào child, giá trị mặc định khai báo sau trong child không thay thế nó. Kiểm tra tên property và dùng inheritAll phù hợp.
+Ant properties are immutable. If the parent build passes a property into the child, a default value declared later in the child does not replace it. Check property names and use `inheritAll` appropriately.
 
-### 18.5. Kế thừa quá nhiều property
+### 18.5. Inheriting Too Many Properties
 
-inheritAll mặc định true có thể truyền cấu hình nội bộ không cần thiết sang build con. Dùng inheritAll=false và truyền các property module cần qua nested property.
+The default `inheritAll=true` can pass unnecessary internal configuration to child builds. Use `inheritAll=false` and pass the properties a module needs via nested `property`.
 
-### 18.6. Kế thừa reference classpath không an toàn
+### 18.6. Unsafely Inheriting Classpath References
 
-Reference có thể chứa object hoặc đường dẫn gắn với project cha. Mặc định inheritRefs=false là lựa chọn an toàn hơn; ưu tiên truyền artifact path và để module tự tạo Path.
+References may contain objects or paths tied to the parent project. The default `inheritRefs=false` is safer; prefer passing artifact paths and letting modules construct their own `Path`.
 
-### 18.7. Dùng subant wildcard cho module có dependency
+### 18.7. Using Wildcard subant for Dependent Modules
 
-Tập buildfile được tìm thấy không phải đồ thị dependency. Tạo target điều phối và gọi module theo thứ tự tường minh.
+The set of discovered buildfiles is not a dependency graph. Create orchestration targets and invoke modules in explicit order.
 
-### 18.8. Artifact cũ che giấu lỗi build mới
+### 18.8. Stale Artifacts Mask New Build Failures
 
-Nếu file JAR cũ vẫn còn, module tiêu thụ có thể vô tình dùng nó dù producer không tạo artifact mới. Clean output hoặc kiểm tra timestamp/checksum/version trước khi sử dụng.
+If an old JAR file remains, a consuming module may accidentally use it even if the producer failed to create a new artifact. Clean outputs or verify timestamps/checksums/versions before use.
 
-### 18.9. Compile có dependency nhưng runtime thiếu dependency
+### 18.9. Compile Has Dependencies but Runtime Lacks Them
 
-Classpath biên dịch và runtime là hai cấu hình riêng. Hãy đưa các JAR cần thiết vào gói phân phối và script khởi chạy.
+Compile classpath and runtime classpath are separate configurations. Include all required JARs in the distribution package and startup script.
 
-### 18.10. Bỏ qua lỗi của build con
+### 18.10. Ignoring Child Build Failures
 
-Nếu common build thất bại, không tiếp tục build service dựa trên artifact cũ. Giữ hành vi fail-fast hoặc thu thập lỗi có kiểm soát trước khi quyết định bước tiếp theo.
+If the `common` build fails, do not continue building `service` against stale artifacts. Maintain fail-fast behavior or collect failures in a controlled way before deciding on subsequent steps.
 
-## 19. Thực hành tốt
+## 19. Best Practices
 
-- **Dùng buildfile gốc làm bộ điều phối.** Để mỗi module tự quản lý compile, test và package nội bộ.
-- **Mô hình hóa quan hệ producer-consumer.** Module tạo JAR phải chạy trước module sử dụng JAR đó.
-- **Dùng depends cho target điều phối.** depends không gọi project khác nhưng nối các bước orchestration trong buildfile gốc.
-- **Dùng ant cho module có dependency cụ thể.** Truyền target và artifact path rõ ràng.
-- **Dùng subant cho các thao tác đồng nhất trên module độc lập.** Không dựa vào thứ tự quét wildcard để lập lịch dependency.
-- **Đặt basedir rõ ràng.** Mỗi child build nên chạy trong thư mục module tương ứng.
-- **Giới hạn property inheritance.** Dùng inheritAll=false và truyền các property module thực sự cần.
-- **Hạn chế kế thừa reference.** Truyền đường dẫn artifact thay vì object classpath của project cha khi có thể.
-- **Đặt quy ước artifact ổn định.** Dùng tên có module và version, lưu trong thư mục chung hoặc repository đã thống nhất.
-- **Kiểm tra đầu ra producer.** Xác nhận file tồn tại và đúng phiên bản trước khi consumer biên dịch.
-- **Giữ compile-time và runtime dependency đầy đủ.** Module chạy được sau khi đóng gói phải nhận đủ các JAR cần thiết.
-- **Dừng khi prerequisite thất bại.** Tránh build tiếp với artifact cũ hoặc thiếu.
-- **Giữ khả năng build độc lập.** Mỗi module nên có default hợp lý và target công khai.
-- **Dọn output cũ có chủ đích.** Tránh artifact cũ bị nhầm là kết quả của lần build hiện tại.
+- **Use the root buildfile as the orchestrator.** Let each module manage its own internal compile, test, and package steps.
+- **Model producer-consumer relationships.** A module producing a JAR must run before any module consuming that JAR.
+- **Use `depends` for orchestration targets.** `depends` does not invoke other projects, but connects orchestration steps in the root buildfile.
+- **Use `ant` for modules with specific dependencies.** Pass targets and artifact paths explicitly.
+- **Use `subant` for uniform operations across independent modules.** Do not rely on wildcard scan order for dependency scheduling.
+- **Set `basedir` explicitly.** Each child build should run in its corresponding module directory.
+- **Restrict property inheritance.** Use `inheritAll=false` and pass only properties the module genuinely needs.
+- **Limit reference inheritance.** Pass artifact paths rather than parent project classpath objects whenever possible.
+- **Establish stable artifact conventions.** Use names with module and version, stored in a shared directory or agreed repository.
+- **Verify producer outputs.** Confirm files exist and match the expected version before compiling consumers.
+- **Keep compile-time and runtime dependencies complete.** A module that runs after packaging must receive all required JARs.
+- **Stop when prerequisites fail.** Avoid continuing builds with stale or missing artifacts.
+- **Preserve standalone build capability.** Each module should have sensible defaults and public targets.
+- **Clean stale outputs intentionally.** Prevent old artifacts from being mistaken for results of the current build.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Quản lý nhiều dự án trong Apache Ant cần hai lớp điều phối: mỗi buildfile quản lý thứ tự target nội bộ bằng depends, còn buildfile gốc gọi các build con bằng ant hoặc subant và xác định thứ tự giữa các module. Khi module tiêu thụ cần sản phẩm của module khác, buildfile gốc phải bảo đảm producer hoàn thành trước, truyền đường dẫn artifact và giữ phiên bản nhất quán.
+Managing multiple projects in Apache Ant requires two layers of orchestration: each buildfile manages its internal target order with `depends`, while the root buildfile invokes child builds with `ant` or `subant` and defines ordering between modules. When a consuming module needs another module's artifact, the root buildfile must ensure the producer finishes first, pass artifact paths, and keep versions consistent.
 
-Task ant phù hợp để gọi một module cụ thể và truyền property riêng. Task subant phù hợp khi cần chạy cùng target trên nhiều buildfile, đặc biệt với các module độc lập. Dùng inheritAll=false và truyền cấu hình tường minh giúp giảm phụ thuộc ngầm; dùng artifact path ổn định giúp module không cần chia sẻ object nội bộ của project cha. Khi đồ thị build rõ ràng, các module có thể được phát triển riêng, build tổng hợp dễ theo dõi và gói phân phối có thể tái tạo.
+The `ant` task is suited for invoking a specific module and passing dedicated properties. The `subant` task is suited when running the same target across many buildfiles, especially for independent modules. Using `inheritAll=false` and explicit configuration passing reduces implicit coupling; using stable artifact paths avoids sharing internal objects of the parent project. With a clear build graph, modules can be developed independently, aggregate builds remain easy to follow, and distribution packages are reproducible.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant Ant Task](https://ant.apache.org/manual/Tasks/ant.html)
 - [Apache Ant SubAnt Task](https://ant.apache.org/manual/Tasks/subant.html)
 - [Apache Ant Targets and Dependencies](https://ant.apache.org/manual/targets.html)
 - [Apache Ant Property Task](https://ant.apache.org/manual/Tasks/property.html)
 - [Apache Ant Path-like Structures](https://ant.apache.org/manual/using.html#path)
-

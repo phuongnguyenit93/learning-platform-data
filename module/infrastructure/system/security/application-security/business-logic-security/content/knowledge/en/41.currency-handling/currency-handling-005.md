@@ -1,94 +1,94 @@
-# Currency precision: bảo vệ độ chính xác của tiền trong logic nghiệp vụ
+# Currency precision: protecting monetary precision in business logic
 
-## 1. Một chữ số thừa có thể phá vỡ quy tắc nghiệp vụ
+## 1. One extra digit can break a business rule
 
-Giả sử API nhận yêu cầu trả 10,009 đơn vị tiền. Lớp kiểm tra số dư cắt xuống thành 10,00, nhưng lớp ghi nhận cho người nhận lại làm tròn thành 10,01. Mỗi lần xử lý, hệ thống có thể tạo ra một chênh lệch nhỏ. Khi lặp lại nhiều lần hoặc chia giao dịch thành nhiều phần, sai lệch trở thành một cách lạm dụng nghiệp vụ.
+Suppose an API receives a request to pay 10.009 currency units. The balance-checking layer truncates down to 10.00, while the recipient-crediting layer rounds to 10.01. On each operation, the system can create a small discrepancy. Repeated many times or split across many parts, that discrepancy becomes a business logic abuse vector.
 
-Một tình huống khác: backend chấp nhận giá trị có ba chữ số thập phân, database tự làm tròn xuống hai chữ số, còn mã idempotency được tính từ chuỗi đầu vào chưa chuẩn hóa. Cùng một ý nghĩa tiền có nhiều cách biểu diễn; một yêu cầu có thể được kiểm tra, lưu và đối chiếu theo các giá trị khác nhau.
+Another scenario: the backend accepts values with three decimal places, the database implicitly rounds to two decimal places, and the idempotency key is computed from the unnormalized input string. The same monetary meaning has multiple representations; one request can be validated, stored, and reconciled under different values.
 
-*Currency precision* là việc xác định và duy trì độ chính xác của số tiền theo tiền tệ, đơn vị biểu diễn và công đoạn xử lý. Trong bảo mật logic nghiệp vụ, mục tiêu là giữ invariant: **số tiền được xác thực, được duyệt, được trừ, được cộng và được đối soát phải có cùng ý nghĩa nghiệp vụ**.
+*Currency precision* is defining and maintaining the precision of monetary amounts by currency, representation unit, and processing stage. In business logic security, the goal is preserving the invariant: **the amount validated, approved, debited, credited, and reconciled must share the same business meaning**.
 
-Bài học tập trung vào cách biểu diễn tiền, kiểm tra phần lẻ, làm tròn, chuyển đổi đơn vị và ngăn lợi dụng sai lệch. Những cơ chế này cần kết hợp với quyền theo đối tượng, state machine, transaction và idempotency; tính toán chính xác vẫn có thể chuyển tiền sai người nếu thiếu kiểm tra quyền.
+This lesson focuses on representing money, validating fractional digits, rounding, unit conversion, and preventing discrepancy exploitation. These mechanisms must combine with object-level permissions, state machines, transactions, and idempotency; exact arithmetic can still send money to the wrong person if authorization checks are missing.
 
-## 2. Phân biệt precision, scale và đơn vị tiền
+## 2. Distinguishing precision, scale, and currency units
 
-### 2.1. Precision và scale không phải cùng một khái niệm
+### 2.1. Precision and scale are not the same concept
 
-Trong `BigDecimal` của Java:
+In Java's `BigDecimal`:
 
-- **Precision** là số chữ số của phần số nguyên không dấu dùng để biểu diễn giá trị, tức unscaled value.
-- **Scale** mô tả vị trí dấu thập phân: giá trị bằng `unscaledValue × 10^(-scale)`.
+- **Precision** is the number of digits in the unsigned integer used to represent the value, i.e., the unscaled value.
+- **Scale** describes the decimal point position: the value equals `unscaledValue × 10^(-scale)`.
 
-Ví dụ:
+Example:
 
-| Chuỗi tạo `BigDecimal` | Unscaled value | Precision | Scale |
+| String constructing `BigDecimal` | Unscaled value | Precision | Scale |
 |---|---:|---:|---:|
 | `123.45` | 12345 | 5 | 2 |
 | `10.000` | 10000 | 5 | 3 |
 | `0.10` | 10 | 2 | 2 |
 
-Precision không có nghĩa là “số chữ số sau dấu thập phân”. `new MathContext(2)` giới hạn hai chữ số có nghĩa; nó không tương đương với quy tắc tiền có hai chữ số thập phân. Ví dụ, làm tròn `123.45` với precision bằng 2 có thể cho giá trị `1.2E+2`, tức 120, tùy chế độ làm tròn.
+Precision does not mean "number of digits after the decimal point." `new MathContext(2)` limits to two significant digits; it is not equivalent to a rule for money with two decimal places. For example, rounding `123.45` with precision 2 can produce `1.2E+2`, i.e., 120, depending on the rounding mode.
 
-`BigDecimal` cũng có thể có scale âm, chẳng hạn sau một số thao tác loại bỏ số 0 tận cùng. Không dùng dấu của scale hoặc một kiểm tra chuỗi đơn giản để suy ra tiền tệ của giá trị.
+`BigDecimal` can also have a negative scale, such as after certain trailing-zero stripping operations. Never use the sign of scale or a naive string check to infer the currency of a value.
 
-### 2.2. Đơn vị hiển thị và đơn vị lưu trữ
+### 2.2. Display units and storage units
 
-Giả sử một sản phẩm cấu hình USD với hai chữ số thập phân:
+Suppose a product configures USD with two decimal places:
 
 ```text
-Đơn vị chính:       12.34 USD
-Đơn vị nhỏ nhất:      1234 đơn vị, với scale = 2
+Major unit: 12.34 USD
+Minor unit: 1234 units, with scale = 2
 
 major = minor / 10^scale
 minor = major × 10^scale
 ```
 
-Trong bài, ví dụ dùng USD với scale 2, JPY với scale 0 và KWD với scale 3. Đây là các cấu hình minh họa theo tiền tệ; triển khai thực tế phải có danh mục được quản lý và đối chiếu thêm hợp đồng của nhà cung cấp. Không dùng một hằng số `100` cho mọi tiền tệ.
+In this lesson, examples use USD with scale 2, JPY with scale 0, and KWD with scale 3. These are illustrative per-currency configurations; real implementations must maintain a governed catalog and cross-check provider contracts. Never hardcode a constant `100` for every currency.
 
-Cần phân biệt ba loại quy tắc:
+Distinguish three kinds of rules:
 
-| Quy tắc | Ví dụ | Ý nghĩa |
+| Rule | Example | Meaning |
 |---|---|---|
-| Độ chính xác của số tiền | Cho phép hai chữ số thập phân | Miền số tiền có thể ghi nhận |
-| Bước giao dịch | Chỉ cho đặt số tiền theo bội của 0,05 | Giới hạn bổ sung của sản phẩm hoặc phương thức |
-| Độ chính xác tính trung gian | Tỷ giá hoặc đơn giá có nhiều chữ số hơn số tiền cuối | Giữ thông tin để tính và lượng tử hóa tại điểm đã định |
+| Amount precision | Allow two decimal places | Domain of recordable monetary amounts |
+| Transaction step (quantum) | Allow amounts only in multiples of 0.05 | Additional constraint of a product or payment method |
+| Intermediate calculation precision | Exchange rates or unit prices have more digits than final amounts | Preserve information to compute and quantize at the defined point |
 
-Một số tiền biểu diễn được bằng hai chữ số thập phân chưa chắc là bội của 0,05. Ngược lại, không được lấy quy tắc làm tròn tiền mặt của một phương thức áp cho mọi giao dịch điện tử.
+An amount representable with two decimal places is not necessarily a multiple of 0.05. Conversely, do not apply a cash-rounding rule from one payment method to all electronic transactions.
 
-### 2.3. Tiền luôn đi kèm ngữ cảnh
+### 2.3. Money always travels with context
 
-`1000` đứng một mình không đủ để diễn giải tiền. Nó có thể là 1.000 đơn vị chính hoặc 10,00 đơn vị chính tùy hợp đồng.
+`1000` standing alone is insufficient to interpret money. It could be 1,000 major units or 10.00 major units depending on the contract.
 
-Một giá trị tiền cần gắn với:
+A monetary value must be bound to:
 
 ```text
-currency + amount + đơn vị biểu diễn + quy tắc đơn vị đã áp dụng
+currency + amount + representation unit + applied unit rule
 ```
 
-Nếu lưu số nguyên đơn vị nhỏ nhất, phải biết số nguyên đó thuộc tiền tệ và định nghĩa đơn vị nào. Khi quy tắc thay đổi, không được diễn giải dữ liệu lịch sử theo một scale mới mà không có kế hoạch chuyển đổi rõ ràng.
+If storing minor-unit integers, you must know which currency and unit definition that integer belongs to. When rules change, never reinterpret historical data under a new scale without an explicit migration plan.
 
-## 3. Chốt invariant trước khi chọn kiểu dữ liệu
+## 3. Lock invariants before choosing data types
 
-Đối với API chuyển tiền, có thể xác định những invariant sau:
+For a money transfer API, you can define these invariants:
 
-1. Tiền tệ thuộc danh mục được phép cho sản phẩm và tài khoản liên quan.
-2. Số tiền dương, đạt mức tối thiểu và không vượt giới hạn nghiệp vụ.
-3. Đầu vào biểu diễn chính xác theo đơn vị cho phép; không âm thầm bỏ phần lẻ không hợp lệ.
-4. Chuyển đổi giữa đơn vị chính và đơn vị nhỏ nhất không làm mất thông tin hoặc tràn số.
-5. Mọi phép cộng, nhân, tính phí và hoàn tiền dùng cùng quy tắc đã định.
-6. Số tiền được thực thi khớp nội dung đã được phê duyệt.
-7. Tổng tiền sau phân bổ vẫn bằng tổng tiền trước phân bổ theo chính sách.
-8. Retry không tạo hiệu lực tài chính mới và không thay đổi ý nghĩa số tiền.
+1. Currency belongs to the allowed catalog for the product and involved accounts.
+2. Amount is positive, meets the minimum, and does not exceed business limits.
+3. Input represents the allowed unit exactly; never silently drop invalid fractional digits.
+4. Converting between major and minor units loses no information and does not overflow.
+5. All additions, multiplications, fee calculations, and refunds follow the same defined rules.
+6. The executed amount matches the approved contents.
+7. Total money after allocation still equals total money before allocation per policy.
+8. Retries create no new financial effect and do not alter amount meaning.
 
-Một endpoint điều chỉnh sổ cái có thể cho phép số âm, nhưng đó là loại hành động khác với chuyển tiền dương. Không vì cần điều chỉnh mà bỏ kiểm tra dấu trên toàn bộ API thanh toán.
+A ledger-adjustment endpoint may allow negative numbers, yet that is a different action type from a positive transfer. Never drop sign checks across the entire payment API merely because adjustments need them.
 
-Lựa chọn số nguyên hay `BigDecimal` chỉ là một phần của giải pháp. Cả hai đều cần giới hạn đầu vào, đơn vị rõ ràng và kiểm tra tại mọi đường ghi.
+Choosing integers or `BigDecimal` is only part of the solution. Both require input bounds, explicit units, and validation on every write path.
 
-## 4. Thiết kế hợp đồng API không mơ hồ
+## 4. Designing an unambiguous API contract
 
-### 4.1. Hai cách biểu diễn phổ biến
+### 4.1. Two common representations
 
-Cách thứ nhất là số nguyên đơn vị nhỏ nhất, biểu diễn bằng chuỗi để tránh mất chính xác ở các hệ thống xử lý JSON:
+The first is minor-unit integers, represented as strings to avoid precision loss in JSON-processing systems:
 
 ```json
 {
@@ -97,7 +97,7 @@ Cách thứ nhất là số nguyên đơn vị nhỏ nhất, biểu diễn bằn
 }
 ```
 
-Cách thứ hai là chuỗi thập phân theo đơn vị chính:
+The second is decimal strings in major units:
 
 ```json
 {
@@ -106,94 +106,94 @@ Cách thứ hai là chuỗi thập phân theo đơn vị chính:
 }
 ```
 
-Trong cùng một endpoint, nên có một biểu diễn có thẩm quyền. Nếu nhận đồng thời `amount = "12.34"` và `amount_minor = "9999"`, phải có quy tắc từ chối xung đột; không để lớp kiểm tra dùng trường này còn lớp ghi tiền dùng trường kia.
+Within a single endpoint, there should be one authoritative representation. If both `amount = "12.34"` and `amount_minor = "9999"` are accepted simultaneously, define a rule rejecting conflicts; never let validation inspect one field while posting uses the other.
 
-Nếu nhận tiền tệ từ client, backend phải đối chiếu với tiền tệ của tài khoản, đơn hàng hoặc báo giá liên quan. Client không được tự gửi `scale = 0` để làm cho `1234` được hiểu theo đơn vị có lợi hơn.
+If receiving currency from the client, the backend must cross-check it against the currency of the related account, order, or quote. Clients must never pass `scale = 0` to cause `1234` to be interpreted in a more favorable unit.
 
-### 4.2. Chuỗi tiền cho máy khác chuỗi tiền cho người
+### 4.2. Machine money strings differ from human display strings
 
-Một hợp đồng máy có thể quy định dấu chấm là dấu thập phân và không có dấu phân cách hàng nghìn. Các chuỗi hiển thị như `1.234,56` hoặc `1,234.56` phải được xử lý theo locale tại giao diện rồi chuyển sang định dạng API đã định.
+A machine contract can specify `.` as the decimal separator with no thousands separators. Display strings such as `1.234,56` or `1,234.56` must be parsed according to locale in the UI and converted into the defined API format.
 
-Không dùng thao tác thay mọi dấu phẩy bằng dấu chấm để parse tiền. Chuỗi `1,234` có thể được hiểu là một phẩy hai ba bốn hoặc một nghìn hai trăm ba mươi bốn tùy locale.
+Never replace all commas with dots to parse money. The string `1,234` can mean one point two three four or one thousand two hundred thirty-four depending on locale.
 
-Hợp đồng cần nói rõ có chấp nhận hay không:
+The contract must explicitly state whether to accept:
 
-- Ký pháp khoa học như `1e3`.
-- Khoảng trắng, dấu cộng và số 0 ở đầu.
-- Phần lẻ chỉ gồm số 0, như `10.000` cho tiền tệ scale 2.
-- Số âm, giá trị 0 và đầu vào quá dài.
+- Scientific notation such as `1e3`.
+- Whitespace, plus signs, and leading zeros.
+- All-zero fractional parts, such as `10.000` for a scale-2 currency.
+- Negative numbers, zero, and overly long inputs.
 
-Nên giới hạn chiều dài trước khi parse. Đầu vào chứa hàng triệu chữ số hoặc số mũ cực lớn có thể tiêu tốn tài nguyên dù thư viện số học có độ chính xác tùy ý.
+Limit length before parsing. Inputs containing millions of digits or huge exponents can exhaust resources even in arbitrary-precision arithmetic libraries.
 
-### 4.3. Không đưa tiền qua dấu phẩy động
+### 4.3. Do not pass money through floating point
 
-Các số thập phân như 0,1 thường không có biểu diễn nhị phân hữu hạn. Vì thế, không dùng `float` hoặc `double` làm đường trung gian cho số tiền cần chính xác.
+Decimal numbers like `0.1` usually lack an exact finite binary representation. Therefore, never use `float` or `double` as an intermediate path for money requiring exactness.
 
-Trong Java:
+In Java:
 
 ```java
-// Không giữ được ý nghĩa thập phân ban đầu một cách đáng tin cậy.
+// Does not reliably preserve the original decimal meaning.
 BigDecimal fromBinary = new BigDecimal(0.1);
 
-// Giá trị thập phân chính xác từ hợp đồng chuỗi.
+// Exact decimal value from a string contract.
 BigDecimal fromText = new BigDecimal("0.10");
 ```
 
-`BigDecimal.valueOf(double)` có cách chuyển đổi thuận tiện hơn việc gọi constructor từ `double`, nhưng không thể khôi phục thông tin đã mất ở một phép tính dấu phẩy động trước đó. Giữ chuỗi thập phân hoặc số nguyên chính xác xuyên suốt luồng.
+`BigDecimal.valueOf(double)` converts more safely than calling the `double` constructor, yet cannot recover information already lost in an earlier floating-point calculation. Keep exact decimal strings or integers end-to-end across the flow.
 
-Tương tự, không để client JavaScript chuyển số nguyên rất lớn sang `Number` rồi mới biến thành chuỗi; phần chính xác có thể đã mất. Hợp đồng chuỗi chỉ giúp nếu các thành phần giữ đúng hợp đồng đó.
+Similarly, never let a JavaScript client convert very large integers into `Number` before stringifying them; precision may already be lost. A string contract only helps if all components respect that contract.
 
-## 5. Biểu diễn bằng số nguyên đơn vị nhỏ nhất
+## 5. Representing amounts as minor-unit integers
 
-### 5.1. Lợi ích và giới hạn
+### 5.1. Benefits and limitations
 
-Với một tiền tệ có scale cố định, số nguyên giúp cộng trừ số tiền cuối mà không có phần lẻ. Ví dụ `1234` đơn vị nhỏ nhất cộng `66` bằng đúng `1300`.
+For a currency with a fixed scale, integers allow adding and subtracting final amounts without fractional parts. For example, `1234` minor units plus `66` equals `1300` exactly.
 
-Tuy nhiên:
+However:
 
-- Phải kiểm tra tràn số.
-- Không thể cộng hai giá trị khác tiền tệ chỉ vì đều là `long`.
-- Đơn giá, tỷ giá và tỷ lệ phí có thể cần số thập phân ở bước trung gian.
-- Đơn vị của nhà cung cấp có thể khác đơn vị nội bộ.
+- You must check for integer overflow.
+- You cannot add two values of different currencies simply because both are `long`.
+- Unit prices, exchange rates, and fee percentages may require decimals in intermediate steps.
+- Provider units may differ from internal units.
 
-`long` có miền hữu hạn. Nếu nhân tiền với số lượng bằng phép `*` thông thường rồi kết quả tràn, hệ thống có thể kiểm tra sai hạn mức hoặc ghi số âm.
+`long` has a finite range. If multiplying amount by quantity with plain `*` overflows, the system may mischeck limits or record negative values.
 
 ```java
 long lineTotalMinor = Math.multiplyExact(unitPriceMinor, quantity);
 long orderTotalMinor = Math.addExact(previousTotalMinor, lineTotalMinor);
 ```
 
-Các phép toán chính xác vẫn cần giới hạn nghiệp vụ cho số lượng và số tiền. Lỗi tràn phải trở thành lỗi đầu vào hoặc lỗi miền nghiệp vụ được xử lý, không được bắt rồi trả về 0.
+Exact arithmetic still needs business bounds on quantities and amounts. Overflow errors must become handled input or domain errors, never caught and turned into `0`.
 
-### 5.2. Đầu vào số nguyên vẫn cần validation
+### 5.2. Integer inputs still require validation
 
-Với `amount_minor`, chỉ nhận chuỗi số nguyên theo schema đã định, kiểm tra giới hạn chiều dài, chuyển đổi chính xác và so với hạn mức. Không parse chuỗi bằng `double`, không gọi `longValue()` trên giá trị có phần lẻ để âm thầm cắt số.
+For `amount_minor`, accept only integer strings matching the defined schema, enforce length bounds, convert exactly, and check against limits. Never parse strings via `double`, and never call `longValue()` on a fractional value to silently truncate it.
 
-`BigInteger` có thể phù hợp với miền giá trị lớn hơn, nhưng không có nghĩa là được nhận đầu vào không giới hạn. Cơ sở dữ liệu, giao thức và nhà cung cấp vẫn có miền hỗ trợ riêng.
+`BigInteger` can fit larger ranges, yet does not mean accepting unbounded input. Databases, protocols, and providers still have their own supported ranges.
 
-## 6. Dùng `BigDecimal` và từ chối phần lẻ không hợp lệ
+## 6. Using `BigDecimal` and rejecting invalid fractions
 
-### 6.1. Từ chối không đồng nghĩa với làm tròn
+### 6.1. Rejection is not rounding
 
-Khi API nhận một số tiền thanh toán cuối cùng, thường cần xác minh giá trị đã thuộc miền cho phép. `RoundingMode.UNNECESSARY` hữu ích cho mục đích này:
+When an API receives a final payment amount, it usually needs to verify that the value is already within the allowed domain. `RoundingMode.UNNECESSARY` is useful for this purpose:
 
 ```java
 BigDecimal accepted = new BigDecimal("10.000")
-    .setScale(2, RoundingMode.UNNECESSARY); // 10.00, không đổi giá trị
+    .setScale(2, RoundingMode.UNNECESSARY); // 10.00, value unchanged
 
 BigDecimal rejected = new BigDecimal("10.001")
     .setScale(2, RoundingMode.UNNECESSARY); // ArithmeticException
 ```
 
-Ví dụ chọn chấp nhận chữ số 0 thừa vì giá trị vẫn biểu diễn chính xác ở scale 2. Nếu hợp đồng yêu cầu đúng số chữ số trong chuỗi, cần kiểm tra cú pháp thêm; đó là quy tắc biểu diễn khác với quy tắc giá trị.
+The example chooses to accept trailing zeros because the value is still exact at scale 2. If the contract requires an exact digit count in the string, add a syntax check; that is a representation rule distinct from a value rule.
 
-`BigDecimal` là bất biến. Gọi `amount.setScale(...)` mà bỏ qua giá trị trả về không thay đổi biến `amount`.
+`BigDecimal` is immutable. Calling `amount.setScale(...)` and ignoring its return value does not change the `amount` variable.
 
-### 6.2. Ví dụ Java chuyển đầu vào sang tiền nguyên chính xác
+### 6.2. Java example converting input into exact integer money
 
-Lớp dưới đây minh họa Java 17 trở lên. `CurrencyRule` phải được backend lấy từ cấu hình đáng tin cậy sau khi xác minh tiền tệ và sản phẩm; không dựng rule từ `fractionDigits` hay hạn mức do client gửi.
+The class below illustrates Java 17+. `CurrencyRule` must be retrieved by the backend from trusted configuration after verifying the currency and product; never build the rule from client-supplied `fractionDigits` or limits.
 
-Miền scale từ 0 đến 6 và chiều dài chuỗi tối đa 32 trong ví dụ là giới hạn của sản phẩm minh họa, không phải định nghĩa chung cho mọi tài sản hoặc tiền tệ.
+The `0..6` scale range and 32-character max length in the example are illustrative product limits, not universal definitions for all assets or currencies.
 
 ```java
 import java.math.BigDecimal;
@@ -273,178 +273,178 @@ public final class MoneyAmount {
 }
 ```
 
-Điểm quan trọng của ví dụ:
+Key takeaways from the example:
 
-- Regex cố ý không chấp nhận dấu, số mũ, khoảng trắng hoặc dấu phân cách hàng nghìn.
-- Kiểm tra chiều dài xảy ra trước parse.
-- `UNNECESSARY` không cho bỏ đi phần giá trị không biểu diễn được.
-- `longValueExact()` không cho cắt phần lẻ hoặc tràn miền `long`.
-- Giới hạn cuối được so trên cùng đơn vị nguyên.
-- Giá trị kết quả giữ tiền tệ và scale để không format bằng một quy tắc ngẫu nhiên khác.
+- The regex intentionally rejects signs, exponents, whitespace, and thousands separators.
+- Length checking happens before parsing.
+- `UNNECESSARY` forbids dropping unrepresentable value.
+- `longValueExact()` forbids truncating fractions or overflowing `long`.
+- Final limits are compared in the same integer unit.
+- The resulting value retains its currency and scale so it is never formatted using a different arbitrary rule.
 
-Lớp này chưa xử lý quyền, đối tượng nguồn/đích, số dư, transaction hoặc idempotency. Những kiểm tra đó thuộc luồng nghiệp vụ sử dụng giá trị tiền đã được chuẩn hóa.
+This class does not yet handle permissions, source/target objects, balances, transactions, or idempotency. Those checks belong to the business flow consuming the normalized monetary value.
 
-Ví dụ hành vi, giả sử hạn mức cấu hình đủ lớn trừ khi có ghi chú:
+Illustrative behavior, assuming sufficiently large configured limits unless noted:
 
-| Rule | Chuỗi đầu vào | Kết quả |
+| Rule | Input string | Outcome |
 |---|---|---|
-| USD, scale 2 | `10.00` | 1000 đơn vị nhỏ nhất |
-| USD, scale 2 | `10.000` | 1000, không thay đổi giá trị |
-| USD, scale 2 | `10.001` | Từ chối phần lẻ |
-| KWD, scale 3 | `0.001` | 1 đơn vị nhỏ nhất |
-| JPY, scale 0 | `10.0` | 10, giá trị vẫn nguyên |
-| JPY, scale 0 | `10.5` | Từ chối phần lẻ |
-| USD, scale 2 | `0` | Từ chối vì chuyển tiền yêu cầu dương |
-| USD, scale 2 | `1e3` | Từ chối theo schema ví dụ |
-| USD, scale 2 | `92233720368547758.08` | Từ chối vì vượt miền `long` sau đổi đơn vị |
+| USD, scale 2 | `10.00` | 1000 minor units |
+| USD, scale 2 | `10.000` | 1000, value unchanged |
+| USD, scale 2 | `10.001` | Fraction rejected |
+| KWD, scale 3 | `0.001` | 1 minor unit |
+| JPY, scale 0 | `10.0` | 10, value remains whole |
+| JPY, scale 0 | `10.5` | Fraction rejected |
+| USD, scale 2 | `0` | Rejected because transfer requires positive |
+| USD, scale 2 | `1e3` | Rejected under example schema |
+| USD, scale 2 | `92233720368547758.08` | Rejected for overflowing `long` after unit conversion |
 
-### 6.3. So sánh tiền phải xét cả giá trị và tiền tệ
+### 6.3. Money comparisons must inspect both value and currency
 
-Trong Java, `new BigDecimal("10.0").equals(new BigDecimal("10.00"))` là `false` do khác scale, còn `compareTo()` trả về 0 vì cùng giá trị số.
+In Java, `new BigDecimal("10.0").equals(new BigDecimal("10.00"))` is `false` due to differing scales, whereas `compareTo()` returns 0 because the numeric values match.
 
-Nếu kiểm tra giá trị tiền, dùng quy tắc so sánh đã chuẩn hóa, đồng thời kiểm tra tiền tệ. Không chỉ đổi `equals()` thành `compareTo()` rồi cho phép cộng hoặc so hạn mức giữa USD và JPY.
+When checking monetary values, use a canonical comparison rule while also checking currency. Never merely switch `equals()` to `compareTo()` and then allow adding or comparing limits between USD and JPY.
 
-Với object dùng làm khóa map, fingerprint hoặc nội dung ký, cần một biểu diễn chuẩn thống nhất. Hai đối tượng “cùng tiền” không được bất ngờ trở thành hai khóa nghiệp vụ khác nhau do scale chuỗi khác nhau.
+For objects used as map keys, fingerprints, or signed payloads, enforce a single canonical representation. Two objects representing "the same money" must not unexpectedly become two distinct business keys due to differing string scales.
 
-## 7. Làm tròn tại điểm nghiệp vụ đã xác định
+## 7. Rounding at defined business points
 
-### 7.1. Phân biệt validation và tính toán
+### 7.1. Distinguish validation from calculation
 
-Đầu vào số tiền cuối có thể phải bị từ chối nếu thừa phần lẻ. Trong khi đó, tính phí, thuế, chia khoản hoặc quy đổi có thể tạo kết quả cần làm tròn. Hai tình huống không nên dùng chung một hàm “normalize money” luôn tự làm tròn.
+Final input amounts may need rejection if they contain excess fractions. Meanwhile, calculating fees, taxes, splits, or conversions can produce results requiring rounding. These two situations should not share a single "normalize money" function that always auto-rounds.
 
-Quy tắc làm tròn cần nêu rõ:
+A rounding rule must specify:
 
-- Áp dụng ở bước nào: từng dòng, từng hóa đơn, từng giao dịch hay tổng trong một kỳ.
-- Scale hoặc bước tiền mục tiêu.
-- Chế độ làm tròn.
-- Cách xử lý chênh lệch phân bổ.
-- Phiên bản quy tắc gắn với báo giá hoặc quyết định phê duyệt.
+- At which step it applies: per line, per invoice, per transaction, or periodic total.
+- Target scale or monetary quantum.
+- Rounding mode.
+- How allocation discrepancies are handled.
+- Policy version bound to the quote or approval decision.
 
-Ví dụ với giá trị dương ở scale 2:
+Example with positive values at scale 2:
 
-| Giá trị | `HALF_UP` | `HALF_EVEN` |
+| Value | `HALF_UP` | `HALF_EVEN` |
 |---|---:|---:|
 | 1.005 | 1.01 | 1.00 |
 | 1.015 | 1.02 | 1.02 |
 
-Không có một chế độ làm tròn đúng cho mọi nghiệp vụ. Chọn theo chính sách sản phẩm và hợp đồng áp dụng, rồi dùng nhất quán. Không để mỗi service tự chọn mặc định.
+There is no single right rounding mode for every business case. Choose according to product policy and applicable contracts, then apply consistently. Never let each service pick its own default.
 
-`RoundingMode.DOWN` là hướng về 0, còn `FLOOR` là về âm vô cùng; chúng khác nhau với số âm. Nếu dùng số âm cho điều chỉnh, cần kiểm thử riêng thay vì suy từ các ví dụ số dương.
+`RoundingMode.DOWN` rounds toward zero, whereas `FLOOR` rounds toward negative infinity; they differ for negative numbers. If using negative numbers for adjustments, test them explicitly rather than extrapolating from positive examples.
 
-### 7.2. Thứ tự làm tròn ảnh hưởng tổng
+### 7.2. Rounding order affects totals
 
-Giả sử có ba dòng trung gian, mỗi dòng là 0,335 đơn vị tiền. Với `HALF_UP` tại scale 2:
+Suppose there are three intermediate lines, each equal to 0.335 currency units. With `HALF_UP` at scale 2:
 
 ```text
-Làm tròn từng dòng rồi cộng:
+Round each line then sum:
   0.34 + 0.34 + 0.34 = 1.02
 
-Cộng trước rồi làm tròn:
+Sum first then round:
   0.335 × 3 = 1.005 -> 1.01
 ```
 
-Hai kết quả khác nhau dù không có lỗi dấu phẩy động. Đây là khác biệt chính sách về điểm làm tròn.
+Both results differ even with zero floating-point error. This is a policy difference in the rounding point.
 
-Kẻ tấn công có thể thay đổi cách chia dòng, số lượng hoặc số giao dịch để hưởng cách làm tròn có lợi. Nếu nghiệp vụ yêu cầu phí tính theo tổng đơn hàng, không cho client tách payload thành nhiều phần rồi tính phí độc lập để giảm tổng phí.
+An attacker can vary line splits, quantities, or transaction counts to obtain favorable rounding. If business rules require calculating fees on the order total, never let the client split the payload into multiple parts and compute fees independently to lower the total fee.
 
-Ngược lại, nếu hợp đồng quy định tính từng dòng, hệ thống phải giữ quy tắc đó và ghi nhận phần chênh lệch theo cách nhất quán. Không tự chuyển sang làm tròn cuối chỉ vì kết quả nhỏ hơn.
+Conversely, if the contract specifies per-line calculation, the system must preserve that rule and account for variances consistently. Never silently switch to total-level rounding merely because the output is smaller.
 
-### 7.3. Bước tiền không phải số chữ số thập phân
+### 7.3. Monetary step is not the same as decimal places
 
-Muốn số tiền là bội của 0,05 trong một miền scale 2, có thể kiểm tra số nguyên đơn vị nhỏ nhất chia hết cho 5. `setScale(2)` chỉ bảo đảm độ chính xác đến phần trăm; nó vẫn chấp nhận 0,03.
+To enforce multiples of 0.05 within a scale-2 domain, check that the minor-unit integer is divisible by 5. `setScale(2)` guarantees only precision to the hundredth; it still accepts `0.03`.
 
-Nếu sản phẩm cần làm tròn theo bước, phải quy định riêng cách làm tròn bước và thời điểm áp dụng. Không dùng định dạng hiển thị hai chữ số để giả lập quy tắc này.
+If a product requires step rounding, explicitly specify the step-rounding method and when it applies. Do not use two-digit display formatting to simulate this rule.
 
-## 8. Phân bổ và hoàn tiền không được tạo thêm phần lẻ
+## 8. Allocations and refunds must not create extra fractions
 
-### 8.1. Chia tổng có thể phát sinh số dư
+### 8.1. Splitting a total can produce remainders
 
-Chia 0,05 đơn vị tiền cho ba người ở scale 2 không thể cho ba phần bằng nhau tuyệt đối. Nếu mỗi phần 0,01666... được làm tròn thành 0,02, tổng thành 0,06, vượt số tiền gốc.
+Dividing 0.05 currency units among three people at scale 2 cannot yield three strictly equal parts. If each `0.01666...` share rounds to `0.02`, the sum becomes `0.06`, exceeding the original amount.
 
-Một cách phân bổ cho các phần có trọng số bằng nhau là làm việc bằng số nguyên:
+One way to allocate equal-weight shares is working in integers:
 
 ```text
-Tổng: 5 đơn vị nhỏ nhất
-Số phần: 3
+Total: 5 minor units
+Parts: 3
 
-Thương nguyên: 5 / 3 = 1
-Số dư:        5 % 3 = 2
+Integer quotient: 5 / 3 = 1
+Remainder:        5 % 3 = 2
 
-Phân bổ: 2, 2, 1
-Tổng:    5
+Allocation: 2, 2, 1
+Total:      5
 ```
 
-Quy tắc chọn hai phần được thêm một đơn vị phải xác định được, chẳng hạn theo khóa đối tượng ổn định. Không để client sắp xếp lại mảng tùy ý để luôn nhận phần dư vào đối tượng có lợi.
+The rule choosing which two parts receive the extra unit must be deterministic, such as ordering by a stable object key. Never let clients reorder an array arbitrarily to consistently route remainders to a favored recipient.
 
-Với trọng số khác nhau, có thể phân bổ theo phần nguyên và phần dư theo một thuật toán được quy định rõ. Cần giữ các invariant:
+For unequal weights, allocate integer parts and remainders using a clearly defined algorithm. Preserve these invariants:
 
-- Tổng các phần bằng đúng tổng ban đầu.
-- Mỗi phần thuộc đơn vị được hỗ trợ.
-- Không có phần âm ngoài ý nghĩa nghiệp vụ cho phép.
-- Cùng đầu vào và cùng phiên bản chính sách cho cùng kết quả.
+- The sum of parts equals the exact initial total.
+- Every part uses a supported unit.
+- No negative parts exist outside permitted business meaning.
+- Identical inputs and policy version yield identical outputs.
 
-### 8.2. Hoàn tiền dựa trên số đã thu và phân bổ gốc
+### 8.2. Refunds depend on captured amounts and original allocations
 
-Khi hoàn từng phần, không nên tính lại mọi thứ theo giá, tỷ giá hoặc quy tắc làm tròn hiện tại nếu nghiệp vụ yêu cầu hoàn theo khoản gốc. Cần tham chiếu số tiền đã thu, phân bổ và chính sách hoàn tương ứng.
+When refunding partially, do not recalculate everything at current prices, rates, or rounding rules if the business requires refunding against the original transaction. Reference the captured amounts, original allocations, and corresponding refund policy.
 
-Ví dụ một đơn chỉ thu 0,05 nhưng ba lần hoàn độc lập đều làm tròn lên 0,02 sẽ tạo tổng hoàn 0,06. Cần giới hạn tổng hoàn thành công cộng phần đang giữ hạn mức không vượt số được phép hoàn.
+For example, an order capturing only 0.05 where three independent refunds each round up to 0.02 would create a 0.06 total refund. Cap total succeeded refunds plus pending held refund capacity so they never exceed the refundable amount.
 
-Kiểm tra tổng này phải an toàn khi chạy đồng thời. Hai request cùng đọc “còn được hoàn 0,03” không được cùng hoàn 0,02 mà không phối hợp bằng transaction hoặc cập nhật có điều kiện.
+This sum check must be concurrency-safe. Two requests reading "0.03 refundable remaining" must not both refund 0.02 without coordination via transactions or conditional updates.
 
-Idempotency ngăn cùng một yêu cầu tạo hiệu lực lặp. Hạn mức hoàn bảo vệ tổng giữa nhiều yêu cầu khác nhau, kể cả khi kẻ tấn công đổi idempotency key.
+Idempotency stops the same request from repeating its effect. Refund caps protect the aggregate across multiple distinct requests, even when an attacker changes idempotency keys.
 
-## 9. Tỷ giá có precision riêng với số tiền
+## 9. Exchange rates have their own precision separate from money
 
-### 9.1. Không làm tròn tỷ giá theo scale của tiền
+### 9.1. Do not round exchange rates to the scale of money
 
-Tỷ giá là một tỷ lệ có hướng, không phải một số tiền trong tiền tệ nguồn. Scale 2 của một số tiền không có nghĩa tỷ giá cũng chỉ được giữ hai chữ số thập phân.
+An exchange rate is a directed ratio, not an amount in the source currency. A money scale of 2 does not mean the exchange rate should also retain only two decimal places.
 
-Ví dụ giả định, không phải báo giá thị trường:
+Hypothetical example, not a market quote:
 
 ```text
-Nguồn: 10.01 USD
-Tỷ giá: 25000 VND cho 1 USD
+Source: 10.01 USD
+Rate:   25000 VND per 1 USD
 
 10.01 USD × 25000 VND/USD = 250250 VND
 ```
 
-Nếu nhận số nguyên nguồn là 1001 mà quên đổi scale 2 trước khi nhân tỷ giá, kết quả sẽ sai 100 lần. Phải ghi rõ tỷ giá áp dụng cho đơn vị chính hay đơn vị nhỏ nhất của từng phía.
+If taking the source integer `1001` and forgetting to undo scale 2 before multiplying by the rate, the result will be off by a factor of 100. Explicitly state whether the rate applies to major units or minor units on each side.
 
-### 9.2. Chỉ lượng tử hóa ở ranh giới đã định
+### 9.2. Quantize only at defined boundaries
 
-Một luồng chuyển đổi có thể gồm:
+A conversion flow can consist of:
 
-1. Chuyển số nguyên nguồn sang đơn vị chính chính xác.
-2. Nhân với tỷ giá thập phân có độ chính xác phù hợp.
-3. Tính phí hoặc chênh lệch theo thứ tự đã quy định.
-4. Làm tròn số tiền đích theo chính sách của sản phẩm và tiền tệ đích.
-5. Chuyển sang đơn vị nhỏ nhất đích bằng phép chuyển đổi chính xác.
+1. Convert source integer to exact major units.
+2. Multiply by a decimal rate with appropriate precision.
+3. Compute fees or spread in the defined order.
+4. Round target amount per product and target currency policy.
+5. Convert to target minor units via exact conversion.
 
-Phép chia tỷ giá có thể tạo số thập phân vô hạn; cần precision trung gian hoặc scale và chế độ làm tròn được thiết kế cho công thức đó. `BigDecimal.divide()` không có quy tắc làm tròn có thể ném lỗi khi kết quả không biểu diễn hữu hạn. Không bắt lỗi rồi tùy tiện giảm độ chính xác cho tới khi chạy được.
+Dividing rates can produce non-terminating decimals; specify intermediate precision or scale and rounding mode designed for that formula. `BigDecimal.divide()` without a rounding mode throws an exception when the result has no finite decimal representation. Never catch the exception and arbitrarily lower precision until it stops throwing.
 
-Precision tính trung gian phải đủ cho miền giá trị và sai số cho phép đã xác định. Không có một con số precision mặc định bảo đảm đúng mọi công thức nhiều bước.
+Intermediate calculation precision must suffice for the supported value range and defined tolerance. There is no single default precision number guaranteed to be accurate for all multi-step formulas.
 
-### 9.3. Gắn báo giá với nội dung được thực thi
+### 9.3. Bind quotes to executed contents
 
-Một báo giá có thể cần lưu tiền tệ nguồn/đích, số tiền, hướng tỷ giá, phí, chế độ làm tròn, thời hạn và phiên bản chính sách. Backend phải xác minh báo giá thuộc đúng người hoặc ngữ cảnh nghiệp vụ.
+A quote may need to store source/target currencies, amounts, rate direction, fees, rounding mode, expiration, and policy version. The backend must verify the quote belongs to the exact person or business context.
 
-Không cho client tự thay tỷ giá, thay mã tiền tệ hoặc đổi số tiền nguồn trong khi tái sử dụng quyết định duyệt cũ. Nếu chỉ lưu số tiền cuối mà không lưu hoặc tham chiếu được phép tính đã áp dụng, việc đối soát chênh lệch sau này sẽ khó khăn.
+Never let clients swap the rate, currency code, or source amount while reusing an old approval decision. If only the final amount is stored without saving or referencing the applied calculation, reconciling variances later will be difficult.
 
-Việc đổi qua lại hai tiền tệ nhiều lần có thể làm lộ lỗi làm tròn hoặc quy tắc phí không nhất quán. Kiểm thử cần bao gồm chuỗi thao tác, không chỉ từng phép đổi đơn lẻ.
+Converting back and forth between two currencies repeatedly can expose rounding bugs or inconsistent fee rules. Testing must cover operation chains, not just isolated single conversions.
 
-## 10. Giữ nguyên độ chính xác qua database và nhà cung cấp
+## 10. Preserving precision across database and providers
 
-### 10.1. Kiểu decimal có scale cố định có thể tự làm tròn
+### 10.1. Fixed-scale decimal types can silently auto-round
 
-Trong PostgreSQL, cột `NUMERIC(18, 2)` giới hạn precision và scale, nhưng đầu vào có phần lẻ thừa có thể được làm tròn về scale trước khi lưu. Không coi việc chọn kiểu cột đó là bằng chứng đầu vào thừa phần lẻ đã bị từ chối.
+In PostgreSQL, a `NUMERIC(18, 2)` column restricts precision and scale, yet inputs with excess fractional digits may be rounded to scale before storage. Never treat choosing that column type as proof that over-precise inputs were rejected.
 
-Một `CHECK` trên giá trị đã lưu kiểu scale 2 không thể khôi phục các chữ số đã bị loại khi chuyển kiểu. Điều kiện dạng “giá trị bằng chính nó sau làm tròn hai chữ số” không phát hiện được `10.009` nếu nó đã trở thành `10.01` trước lúc kiểm tra.
+A `CHECK` constraint on an already scale-2 stored value cannot recover digits stripped during type coercion. A condition like "value equals itself rounded to two decimals" will not detect `10.009` if it already became `10.01` before the check ran.
 
-Nếu yêu cầu phải từ chối phần lẻ, thực hiện validation trước chuyển đổi mất thông tin và kiểm soát các đường ghi khác. Với lớp database cần kiểm tra đầu vào nguyên gốc, phải chọn cấu trúc lưu hoặc thủ tục tiếp nhận còn giữ được giá trị để kiểm tra; không dựa vào một constraint đặt sau phép ép kiểu đã làm tròn.
+If excess fractions must be rejected, validate before lossy conversions and guard all other write paths. Where the database layer itself must inspect original inputs, choose a storage structure or ingestion procedure that preserves raw precision for validation rather than relying on a constraint evaluated after a rounding cast.
 
-### 10.2. Lưu số nguyên vẫn phải gắn đúng tiền tệ
+### 10.2. Integer storage must still bind the exact currency
 
-Một thiết kế có thể lưu:
+A design can store:
 
 ```text
 tenant_id
@@ -454,126 +454,126 @@ unit_policy_version
 amount_minor
 ```
 
-`amount_minor` có thể dùng kiểu số nguyên phù hợp với miền giá trị. Cần constraint về dấu và phạm vi, khóa ngoại hoặc quan hệ đảm bảo tiền tệ phù hợp với tài khoản, cùng kiểm tra quyền theo đối tượng ở luồng nghiệp vụ.
+`amount_minor` can use an integer type matching the value range. Enforce sign and range constraints, foreign keys or relationships ensuring currency matches the account, and object-level permission checks in business flows.
 
-JDBC cần bind theo kiểu chính xác, chẳng hạn `setLong` cho số nguyên hoặc `setBigDecimal` cho decimal. Không qua `setDouble` hoặc lớp mapping tự chuyển tiền sang dấu phẩy động.
+JDBC must bind with exact types, such as `setLong` for integers or `setBigDecimal` for decimals. Never go through `setDouble` or mapping layers that coerce money through floating point.
 
-Các batch job, import, script quản trị và webhook handler phải theo cùng đơn vị và quy tắc. Validation chỉ nằm ở controller không bảo vệ đường ghi bỏ qua controller.
+Batch jobs, imports, admin scripts, and webhook handlers must follow the exact same units and rules. Validation residing only in controllers fails to protect write paths that bypass controllers.
 
-### 10.3. Chuyển đổi qua adapter có hợp đồng riêng
+### 10.3. Convert through adapters with explicit contracts
 
-Nhà cung cấp có thể nhận số nguyên, chuỗi thập phân hoặc quy ước đơn vị riêng. Adapter phải xác định rõ:
+Providers may accept integers, decimal strings, or custom unit conventions. Adapters must define clearly:
 
-- Giá trị nội bộ đang dùng đơn vị nào.
-- Trường API bên ngoài yêu cầu đơn vị nào.
-- Có thể chuyển đổi chính xác hay cần quy tắc lượng tử hóa nào.
-- Số tiền tối thiểu, tối đa và tiền tệ được hỗ trợ.
+- Which unit the internal value uses.
+- Which unit the external API field expects.
+- Whether exact conversion is possible or which quantization rules apply.
+- Minimums, maximums, and supported currencies.
 
-Không chỉ đổi tên `amount_minor` thành `amount` rồi gửi đi. Cần kiểm thử giá trị đã serialize thực tế, nhất là tiền tệ scale 0 hoặc scale 3, nơi giả định nhân chia 100 thường gây lỗi.
+Never merely rename `amount_minor` to `amount` and send it out. Test the actual serialized payloads, especially for scale-0 or scale-3 currencies where multiply/divide-by-100 assumptions commonly fail.
 
-Khi nhận phản hồi hoặc webhook, so khớp số tiền và tiền tệ theo đơn vị được khai báo. Không lấy chuỗi hiển thị trên trình duyệt làm nguồn xác nhận thanh toán.
+When receiving responses or webhooks, match amounts and currencies under the declared units. Never take a browser display string as the source confirming payment.
 
-## 11. Chuẩn hóa, phê duyệt và idempotency phải dùng cùng giá trị
+## 11. Normalization, approval, and idempotency must use the same value
 
-### 11.1. Một số tiền có nhiều biểu diễn
+### 11.1. One monetary amount can have multiple representations
 
-Theo chính sách chấp nhận số 0 thừa, các chuỗi `10`, `10.0` và `10.00` đều có thể cùng biểu diễn 1000 đơn vị nhỏ nhất của USD.
+Under a policy accepting trailing zeros, the strings `10`, `10.0`, and `10.00` can all represent 1000 minor units of USD.
 
-Nếu fingerprint nghiệp vụ tính trên JSON thô, các biểu diễn này cho kết quả khác nhau dù cùng tiền. Ngược lại, nếu chuẩn hóa bằng cách làm tròn cả `10.001` về `10.00`, hệ thống có thể che mất đầu vào không hợp lệ.
+If a business fingerprint hashes raw JSON, those representations produce different hashes for the same money. Conversely, normalizing by rounding `10.001` down to `10.00` can mask invalid input.
 
-Thứ tự an toàn cho hợp đồng giá trị là:
+The safe order for a value contract is:
 
 ```text
-Kiểm tra schema và giới hạn tài nguyên
-  -> xác minh tiền tệ và quy tắc đơn vị từ nguồn tin cậy
-  -> kiểm tra số tiền biểu diễn chính xác
-  -> tạo giá trị tiền chuẩn
-  -> tính fingerprint nội dung nghiệp vụ
-  -> kiểm tra idempotency và thực thi theo quyền
+Validate schema and resource limits
+  -> verify currency and unit rules from authoritative source
+  -> verify exact amount representation
+  -> construct canonical Money value
+  -> compute business-content fingerprint
+  -> check idempotency and execute under authorization
 ```
 
-Đây không phải yêu cầu mọi hệ thống ký HTTP đều phải bỏ body gốc. Nếu có chữ ký trên bytes của request, vẫn xác minh chữ ký theo đúng giao thức trước khi xử lý. Fingerprint nghiệp vụ và chữ ký truyền tải có mục đích khác nhau.
+This does not require HTTP signing schemes to discard raw bodies. If a signature covers raw request bytes, still verify that signature per protocol before processing. Business fingerprints and transport signatures serve different purposes.
 
-### 11.2. Fingerprint phải chứa đủ ngữ cảnh
+### 11.2. Fingerprints must include sufficient context
 
-Ngoài số tiền chuẩn, cần có tenant, loại thao tác, tiền tệ, nguồn, đích và các tham chiếu ảnh hưởng ý nghĩa nghiệp vụ. `1000` USD không tương đương `1000` JPY, dù cùng một chuỗi số nguyên.
+Beyond the canonical amount, include tenant, operation type, currency, source, destination, and references affecting business meaning. `1000` USD is not equivalent to `1000` JPY, even as the exact same integer string.
 
-Cùng idempotency key nhưng nội dung nghiệp vụ khác phải bị từ chối theo hợp đồng. Việc đổi cách viết số không được tạo thêm hiệu lực hoặc bỏ qua kiểm tra quyền.
+Reusing an idempotency key with different business content must be rejected per contract. Changing number formatting must never create extra effects or bypass permission checks.
 
-Nếu số tiền cần phê duyệt, gắn quyết định duyệt với giá trị chuẩn và phiên bản chính sách đã áp dụng. Không duyệt chuỗi ở UI rồi để backend thực thi một giá trị được tính lại bằng quy tắc khác.
+If an amount requires approval, bind the approval decision to the canonical value and applied policy version. Never approve a string in the UI while letting the backend execute a value recalculated under different rules.
 
-### 11.3. Audit đủ để tái dựng phép tính
+### 11.3. Audit sufficient to reconstruct calculations
 
-Với thao tác nhạy cảm, cần lưu hoặc tham chiếu được:
+For sensitive operations, store or reference:
 
-- Số tiền chuẩn, tiền tệ và định nghĩa đơn vị.
-- Giá trị trung gian cần thiết để giải thích phí, phân bổ hoặc quy đổi.
-- Chế độ và điểm làm tròn, phiên bản chính sách.
-- Nội dung được duyệt và movement đã thực thi.
-- Số tiền thực tế gửi/nhận với nhà cung cấp theo đơn vị của họ.
+- Canonical amount, currency, and unit definition.
+- Intermediate values needed to explain fees, allocations, or conversions.
+- Rounding mode, rounding point, and policy version.
+- Approved contents and executed movements.
+- Actual amounts sent to or received from the provider in their units.
 
-Không ghi bí mật hoặc toàn bộ payload thanh toán vô điều kiện. Mục tiêu là bằng chứng tính toán đủ dùng, có cấu trúc và có kiểm soát truy cập.
+Never unconditionally log secrets or full payment payloads. The goal is sufficient, structured, access-controlled calculation evidence.
 
-## 12. Kiểm thử theo tình huống tấn công logic
+## 12. Testing by logic attack scenario
 
-### 12.1. Ma trận đầu vào và ranh giới
+### 12.1. Input and boundary matrix
 
-| Nhóm tình huống | Ví dụ | Điều cần chứng minh |
+| Scenario group | Example | What to prove |
 |---|---|---|
-| Biên phần lẻ | `0.001` với scale 2 | Bị từ chối, không làm tròn ngầm |
-| Số 0 thừa | `10.000` | Theo đúng chính sách biểu diễn; không đổi ý nghĩa tiền |
-| Tiền tệ khác scale | Scale 0, 2, 3 | Không hardcode nhân chia 100 |
-| Dấu và giá trị 0 | `-1`, `0`, `-0.00` | Không vượt điều kiện số tiền dương của API chuyển tiền |
-| Locale | `1,234`, `1.234,56` | Không được diễn giải mơ hồ trong API máy |
-| Ký pháp số | `1e3`, `+10`, khoảng trắng | Theo schema rõ ràng, không có parser trước/sau hiểu khác nhau |
-| Miền lớn | Vượt giới hạn `long`, tổng nhiều dòng lớn | Không tràn số hoặc cắt giá trị |
-| Tài nguyên | Chuỗi rất dài, số mũ cực lớn | Bị chặn sớm theo giới hạn đầu vào |
-| Nhầm tiền tệ | Đơn USD nhưng request ghi JPY | Bị từ chối dù số tiền nguyên hợp lệ |
-| Nhầm đơn vị | Nội bộ minor, nhà cung cấp major | Giá trị serialize đúng, không chênh 10, 100 hoặc 1000 lần |
+| Fraction boundary | `0.001` with scale 2 | Rejected; not silently rounded |
+| Trailing zeros | `10.000` | Follows exact representation policy; does not alter monetary meaning |
+| Varying currency scales | Scale 0, 2, 3 | No hardcoded multiply/divide by 100 |
+| Signs and zero | `-1`, `0`, `-0.00` | Cannot bypass positive-amount rule on transfer APIs |
+| Locales | `1,234`, `1.234,56` | Not interpreted ambiguously in machine APIs |
+| Number syntax | `1e3`, `+10`, whitespace | Follows strict schema; no mismatch between pre- and post-parsers |
+| Large range | Exceeding `long` limits, large multi-line sums | No overflow or truncation |
+| Resources | Very long strings, huge exponents | Blocked early by input limits |
+| Wrong currency | USD order, request specifies JPY | Rejected even though integer amount is valid |
+| Wrong unit | Internal minor, provider major | Serialized value is accurate; no 10x, 100x, or 1000x error |
 
-### 12.2. Kiểm thử chuỗi hành động và đồng thời
+### 12.2. Testing action chains and concurrency
 
-Các kịch bản cần đi xa hơn việc gọi riêng hàm parse:
+Scenarios must go beyond calling a parse function in isolation:
 
-1. Chia một giao dịch thành nhiều phần để tìm lợi ích từ phí hoặc làm tròn.
-2. Thay số lượng, thứ tự dòng hoặc thứ tự người nhận để chiếm phần dư phân bổ.
-3. Hoàn từng phần nhiều lần sao cho tổng các phần sau làm tròn vượt khoản đã thu.
-4. Gửi hai yêu cầu hoàn đồng thời cùng tranh hạn mức còn lại.
-5. Thay scale hoặc tiền tệ trong request sau khi có phê duyệt.
-6. Gửi lại cùng idempotency key với các biểu diễn số tương đương hoặc nội dung thực sự khác.
-7. Đổi tiền qua lại nhiều lượt để phát hiện cách làm tròn hoặc tính phí không nhất quán.
-8. Ghi qua import, job nền và webhook để tìm đường bypass validation của API.
+1. Split one transaction into many parts to gain from fees or rounding.
+2. Alter quantities, line order, or recipient order to capture allocation remainders.
+3. Partially refund multiple times so the sum of rounded parts exceeds what was captured.
+4. Send two concurrent refund requests competing for the remaining cap.
+5. Change scale or currency in the request after approval.
+6. Resend the same idempotency key with equivalent numeric spellings or genuinely different contents.
+7. Convert back and forth across multiple rounds to expose inconsistent rounding or fees.
+8. Write via imports, background jobs, and webhooks to find paths bypassing API validation.
 
-Với các trường hợp có tranh chấp dữ liệu, cần kiểm tra trạng thái cuối sau commit và dùng điểm đồng bộ để tạo cuộc đua có kiểm soát. Hàm số học chính xác không tự bảo vệ hạn mức khi hai transaction cùng ghi.
+For contended cases, verify final post-commit state and use synchronization points to trigger controlled races. Exact arithmetic functions do not protect caps by themselves when two transactions write concurrently.
 
-### 12.3. Những thuộc tính có thể kiểm tra
+### 12.3. Properties that can be tested
 
-Ngoài ví dụ cụ thể, có thể sinh nhiều đầu vào trong miền được phép để kiểm tra:
+Beyond specific examples, generate inputs across valid ranges to verify:
 
 ```text
-Đổi major -> minor -> major giữ nguyên giá trị số đã chấp nhận.
+major -> minor -> major preserves the accepted numeric value.
 
-Tổng phần phân bổ = tổng ban đầu.
+Sum of allocated parts = initial total.
 
-Tổng tiền đã hoàn + phần còn giữ hạn mức <= số được phép hoàn.
+Total refunded + pending held cap <= refundable amount.
 
-Cùng dữ liệu chuẩn và cùng chính sách -> cùng kết quả tính.
+Same canonical data and same policy -> same calculation output.
 
-Thực thi một lần hay nhận lại cùng yêu cầu -> cùng hiệu lực tài chính.
+Executing once or retrying the same request -> same financial effect.
 ```
 
-Không yêu cầu phép quy đổi qua lại tiền tệ luôn trả đúng số ban đầu: phí, chênh lệch tỷ giá và làm tròn có thể làm giảm số tiền theo chính sách. Thuộc tính cần kiểm tra phải phản ánh mô hình nghiệp vụ, tránh đặt một điều kiện toán học không đúng với sản phẩm.
+Do not require round-trip currency conversion to always return the exact starting amount: fees, exchange spreads, and rounding can reduce amounts per policy. Tested properties must reflect the business model rather than asserting a mathematical rule false for the product.
 
-Sau kiểm thử, quan sát cả database, bút toán, số dư, audit và payload nhà cung cấp. Mã HTTP đúng chưa chứng minh tiền được giữ chính xác trên toàn bộ luồng.
+After tests, inspect the database, ledger entries, balances, audit records, and provider payloads. A green HTTP status does not prove money precision held across the whole flow.
 
-## 13. Những quyết định phải được thống nhất
+## 13. Decisions that must be aligned
 
-- Mỗi tiền tệ, sản phẩm và phương thức sử dụng đơn vị nào?
-- Số tiền cuối nhận từ client sẽ bị từ chối hay được làm tròn khi thừa phần lẻ?
-- Precision trung gian, điểm làm tròn và chế độ làm tròn do chính sách nào quyết định?
-- Tổng, từng dòng, phí và phần dư phân bổ được giữ nhất quán thế nào?
-- API, Java, database và nhà cung cấp có chuyển đổi qua kiểu hoặc đơn vị gây mất thông tin không?
-- Phê duyệt, idempotency và audit có cùng tham chiếu một giá trị tiền chuẩn không?
-- Hạn mức hoàn, số dư và tổng tiền được bảo vệ ra sao khi có nhiều request đồng thời?
+- Which unit does each currency, product, and payment method use?
+- Will final client-submitted amounts with excess fractions be rejected or rounded?
+- Which policy governs intermediate precision, rounding point, and rounding mode?
+- How are totals, line items, fees, and allocation remainders kept consistent?
+- Do APIs, Java, databases, and providers convert through lossy types or units?
+- Do approvals, idempotency, and audit records reference the same canonical monetary value?
+- How are refund caps, balances, and totals guarded under concurrent requests?
 
-Khi các quyết định này được mô hình hóa rõ, độ chính xác tiền trở thành một invariant có thể kiểm chứng. Mọi lớp xử lý cùng một giá trị tiền có ý nghĩa thống nhất, thay vì mỗi lớp tự diễn giải, làm tròn hoặc đổi đơn vị theo cách riêng.
+When these decisions are modeled explicitly, monetary precision becomes a verifiable invariant. Every layer handles the same monetary value with unified meaning, instead of each layer interpreting, rounding, or scaling units on its own.

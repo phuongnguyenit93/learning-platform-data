@@ -1,45 +1,45 @@
-# Phụ thuộc rõ ràng thay vì truy cập trạng thái toàn cục
+# Explicit Dependencies Instead of Accessing Global State
 
-Một chức năng kiểm tra mã giảm giá chạy đúng trên máy của lập trình viên nhưng đôi khi thất bại trong bộ kiểm thử. Khi chạy riêng, bài kiểm thử thành công; khi chạy cùng các bài khác, kết quả thay đổi. Kiểm tra kỹ mới phát hiện chức năng đang đọc repository từ một biến `static` có thể bị thay thế và lấy thời gian trực tiếp từ đồng hồ hệ thống. Kết quả không chỉ phụ thuộc vào tham số truyền vào mà còn phụ thuộc vào **trạng thái nằm ngoài phạm vi nhìn thấy của người gọi**.
+A coupon-validation feature passes on a developer's machine yet occasionally fails in the test suite. When run in isolation, the test passes; when run alongside other tests, the result changes. Closer inspection reveals the feature reads its repository from a mutable `static` variable and pulls the current time directly from the system clock. The outcome depends not only on the arguments passed in, but also on **state lying outside the caller's visibility**.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu những thuộc tính quyết định mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Bài thuộc chương **Cấu trúc và phụ thuộc** này tập trung vào nguyên tắc: **một thành phần nên thể hiện rõ những gì nó cần để hoạt động, thay vì âm thầm tìm hoặc thay đổi trạng thái toàn cục**. Điều đó giúp người đọc hiểu luồng dữ liệu, người kiểm thử kiểm soát điều kiện và người bảo trì thay một thành phần mà ít ảnh hưởng đến nơi khác.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we study the properties that make source code **reliable, understandable, and easy to change**. This lesson in the **Structure and Dependencies** chapter focuses on the principle: **a component should explicitly declare what it needs to operate, rather than silently looking up or mutating global state**. Doing so helps readers follow data flow, testers control conditions, and maintainers swap a component with minimal impact elsewhere.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **phụ thuộc tường minh**, **phụ thuộc ẩn** và **trạng thái toàn cục có thể thay đổi**.
-- Giải thích vì sao truy cập trạng thái toàn cục làm giảm tính dễ hiểu, khả năng kiểm thử và độ tin cậy khi chạy đồng thời.
-- Viết mã Java truyền phụ thuộc qua constructor hoặc tham số, đặc biệt với repository, cấu hình và `Clock`.
-- Nhận biết ranh giới khởi tạo, phạm vi sống và trách nhiệm sở hữu của phụ thuộc.
-- Chọn cách cải tiến vừa đủ, tránh biến dependency injection thành nhiều lớp hoặc tham số không cần thiết.
+- Distinguish **explicit dependencies**, **hidden dependencies**, and **mutable global state**.
+- Explain why accessing global state reduces understandability, testability, and concurrency reliability.
+- Write Java code that passes dependencies via constructor or parameters, especially for repositories, configuration, and `Clock`.
+- Recognize initialization boundaries, lifetime scope, and dependency ownership responsibilities.
+- Choose right-sized improvements, avoiding turning dependency injection into unnecessary classes or parameters.
 
-## 1. Phụ thuộc là gì và khi nào nó bị che giấu?
+## 1. What Is a Dependency and When Is It Hidden?
 
-Một **phụ thuộc (dependency)** là thứ mà một thành phần cần để thực hiện trách nhiệm: dữ liệu đầu vào, nguồn thời gian, nơi lưu trữ, ứng dụng khách HTTP, cấu hình chính sách hoặc dịch vụ khác. Phụ thuộc không nhất thiết là một đối tượng; nó có thể là một giá trị như múi giờ, giới hạn số lần thử lại hoặc mã tiền tệ.
+A **dependency** is something a component needs in order to carry out its responsibility: input data, a time source, a storage mechanism, an HTTP client, policy configuration, or another service. A dependency does not have to be an object; it can be a value such as a time zone, a retry limit, or a currency code.
 
-So sánh:
+Compare:
 
 ~~~java
-// Phụ thuộc nhìn thấy ngay trong chữ ký.
+// Dependency is immediately visible in the signature.
 boolean isExpired(Instant expiresAt, Instant now) {
     return !now.isBefore(expiresAt);
 }
 ~~~
 
 ~~~java
-// Phụ thuộc vào thời gian hiện tại bị ẩn trong thân hàm.
+// Dependency on current time is hidden inside the method body.
 boolean isExpired(Instant expiresAt) {
     return !Instant.now().isBefore(expiresAt);
 }
 ~~~
 
-Cả hai phiên bản đều có thể đúng về nghiệp vụ. Nhưng ở phiên bản thứ hai, kết quả thay đổi theo thời gian thực mà người gọi không kiểm soát được. Đây là **phụ thuộc ẩn vào đồng hồ**, dù bản thân `Instant.now()` không làm thay đổi một biến toàn cục.
+Both versions can be business-correct. Yet in the second version, the result changes with wall-clock time outside the caller's control. That is a **hidden dependency on the clock**, even though `Instant.now()` itself does not mutate a global variable.
 
-Vấn đề trở nên rõ hơn khi thành phần truy cập một đối tượng dùng chung có thể bị sửa từ nhiều nơi:
+The problem becomes clearer when a component accesses a shared object that can be modified from many places:
 
 ~~~java
-// Ví dụ minh họa cách tổ chức dễ gây phụ thuộc ẩn.
+// Example illustrating an organization prone to hidden dependencies.
 final class GlobalState {
     static CouponRepository couponRepository;
 }
@@ -53,49 +53,49 @@ boolean canRedeem(String code) {
 }
 ~~~
 
-Chữ ký `canRedeem(String code)` chỉ cho biết cần `code`, nhưng để kết quả đúng còn cần `GlobalState.couponRepository` đã được khởi tạo, kho dữ liệu ở trạng thái phù hợp và đồng hồ hệ thống ở thời điểm mong đợi. Một bài kiểm thử khác có thể thay repository toàn cục và vô tình ảnh hưởng đến bài hiện tại.
+The signature `canRedeem(String code)` only indicates that `code` is needed, yet producing the right result also requires `GlobalState.couponRepository` to have been initialized, the repository to be in the right state, and the system clock to be at the expected instant. Another test could swap the global repository and unintentionally affect the current test.
 
-### Các khái niệm cần phân biệt
+### Concepts to Distinguish
 
-| Khái niệm | Cách nhận biết | Hệ quả thường gặp |
+| Concept | How to Recognize | Common Consequence |
 | --- | --- | --- |
-| Phụ thuộc tường minh | Xuất hiện trong tham số, constructor hoặc hợp đồng của thành phần | Dễ biết cần cung cấp gì để tạo và dùng thành phần |
-| Phụ thuộc ẩn | Thành phần tự truy xuất nguồn bên ngoài mà hợp đồng không nói rõ | Khó kiểm soát khi kiểm thử, khó nhận ra nguyên nhân thay đổi hành vi |
-| Trạng thái toàn cục có thể thay đổi | Dữ liệu dùng chung, có thể đọc/ghi từ nhiều nơi, ví dụ trường `static` không được bảo vệ | Dễ có tác động ngoài ý muốn giữa các tính năng và luồng |
-| Hằng số bất biến dùng chung | Giá trị không thay đổi sau khởi tạo, ví dụ `static final int MAX_RETRIES = 3` | Thường không gây vấn đề về chia sẻ trạng thái, nếu giá trị phù hợp ngữ cảnh |
-| Hàm tĩnh thuần túy | Hàm `static` chỉ phụ thuộc tham số và không có tác dụng phụ | Thường dễ kiểm thử; bản thân `static` không phải lỗi thiết kế |
+| Explicit dependency | Appears in parameters, constructor, or contract of the component | Easy to see what must be provided to construct and use the component |
+| Hidden dependency | Component reaches out to an external source not stated in the contract | Hard to control during testing, hard to diagnose why behavior changed |
+| Mutable global state | Shared data readable/writable from many places, e.g., an unprotected `static` field | Prone to unintended side effects across features and threads |
+| Shared immutable constant | Value never changes after initialization, e.g., `static final int MAX_RETRIES = 3` | Usually causes no state-sharing issues if the value fits the context |
+| Pure static function | `static` function depending only on parameters with no side effects | Usually easy to test; `static` itself is not a design flaw |
 
-**Không phải mọi sử dụng `static` đều xấu.** Điều cần xem là thành phần có đọc hoặc sửa **trạng thái ẩn, có thể biến động**, và điều đó gây khó khăn gì khi hiểu, thay đổi hoặc kiểm chứng hành vi.
+**Not every use of `static` is bad.** What matters is whether a component reads or mutates **hidden, mutable state**, and what difficulties that creates for understanding, changing, or verifying behavior.
 
-## 2. Những tác động thực tế của trạng thái toàn cục
+## 2. Practical Effects of Global State
 
-Giả sử hệ thống có biến `GlobalState.couponRepository` như trên. Ba nơi khác nhau có thể sử dụng nó: bộ xử lý yêu cầu web, tác vụ nền và bộ kiểm thử. Nếu một nơi thay thế repository bằng phiên bản giả lập, nơi khác có thể nhận kết quả bất ngờ.
+Suppose a system has `GlobalState.couponRepository` as above. Three different places may use it: web request handlers, background jobs, and the test suite. If one place replaces the repository with a mock version, another place can observe unexpected results.
 
-| Vấn đề | Cơ chế phát sinh | Biểu hiện |
+| Problem | How It Arises | Symptom |
 | --- | --- | --- |
-| Thứ tự chạy kiểm thử ảnh hưởng kết quả | Test A đổi biến toàn cục, test B đọc lại biến đã đổi | Test chạy riêng thành công nhưng chạy chung thất bại |
-| Khó tái hiện lỗi | Kết quả phụ thuộc dữ liệu, thời gian và trạng thái ngoài tham số | Gửi cùng tham số nhưng không tái tạo được cùng kết quả |
-| Tăng liên kết giữa các thành phần | Nhiều lớp truy cập trực tiếp một đối tượng dùng chung | Thay cách lưu trữ phải sửa ở nhiều nơi |
-| Khó chạy nhiều cấu hình cùng lúc | Biến toàn cục chỉ giữ một giá trị tại một thời điểm | Hai tenant hoặc hai bài test cần cấu hình khác nhau |
-| Rủi ro đồng thời | Nhiều luồng đọc/ghi trạng thái chia sẻ thiếu đồng bộ phù hợp | Race condition, mất cập nhật, dữ liệu không nhất quán |
-| Vòng đời khó quản lý | Không rõ ai tạo, ai đóng và khi nào thay thế tài nguyên | Tài nguyên bị giữ quá lâu hoặc bị đóng khi vẫn đang dùng |
+| Test execution order affects results | Test A mutates global variable; Test B reads mutated value | Tests pass in isolation but fail when run together |
+| Hard-to-reproduce bugs | Output depends on external data, time, and state beyond parameters | Sending identical arguments fails to reproduce the same outcome |
+| Increased inter-component coupling | Many classes access a single shared object directly | Changing storage requires edits in many places |
+| Hard to run multiple configs simultaneously | Global variable holds only one value at a time | Two tenants or two tests need different settings |
+| Concurrency hazards | Multiple threads read/write shared state without proper synchronization | Race conditions, lost updates, inconsistent data |
+| Hard-to-manage lifecycle | Unclear who creates, closes, and swaps resources | Resources stay open too long or are closed while still in use |
 
-Với Java, một trường `static` có thể được nhiều luồng truy cập. Việc thêm `volatile` có thể hỗ trợ một số yêu cầu về khả năng nhìn thấy cập nhật, nhưng **không tự biến chuỗi thao tác đọc–kiểm tra–ghi thành nguyên tử** và không giải quyết việc nhiều nơi tùy ý đổi cùng trạng thái. Cần xem lại trách nhiệm sở hữu và mô hình đồng thời, thay vì chỉ bổ sung một từ khóa.
+In Java, a `static` field can be accessed by multiple threads. Adding `volatile` can satisfy certain update visibility needs, yet **does not automatically make read-check-write sequences atomic** and does not solve arbitrary mutation from many places. Revisit ownership responsibilities and the concurrency model instead of merely adding a keyword.
 
-## 3. Ví dụ xuyên suốt: kiểm tra mã giảm giá
+## 3. Running Example: Validating Coupon Codes
 
-Giả sử yêu cầu nghiệp vụ đã được xác nhận như sau:
+Suppose the confirmed business requirements are:
 
-- Mã giảm giá tồn tại và đang ở trạng thái hoạt động.
-- Mã chỉ hợp lệ **trước thời điểm hết hạn**; đúng thời điểm hết hạn đã không còn hợp lệ.
-- Mã rỗng hoặc không tồn tại được xem là không hợp lệ.
-- Chức năng chỉ kiểm tra điều kiện, không trừ số lần sử dụng hoặc ghi dữ liệu.
+- The coupon exists and is currently active.
+- The coupon is valid only **before its expiration instant**; at the exact expiration instant it is no longer valid.
+- Blank or non-existent codes are treated as invalid.
+- The function only checks eligibility; it does not decrement usage counts or persist data.
 
-Ta cần hai loại dữ liệu bên ngoài: **kho mã giảm giá** và **thời gian hiện tại**. Hai nguồn này nên xuất hiện rõ ở ranh giới tạo đối tượng, thay vì được tự tìm trong biến toàn cục.
+We need two external sources: **the coupon repository** and **the current time**. Both sources should appear explicitly at the object creation boundary rather than being looked up in global variables.
 
-### Mô hình dữ liệu và hợp đồng kho lưu trữ
+### Data Model and Repository Contract
 
-Các đoạn mã dưới đây minh họa Java 17 trở lên. Nếu đưa vào dự án, hãy đặt các kiểu `public` vào tệp Java phù hợp.
+The snippets below illustrate Java 17 or newer. When placing them into a project, put each `public` type in its corresponding Java file.
 
 ~~~java
 import java.time.Instant;
@@ -117,9 +117,9 @@ public interface CouponRepository {
 }
 ~~~
 
-`CouponRepository` diễn đạt đúng thứ mà logic cần: tìm mã giảm giá theo định danh. Nó chưa quy định dữ liệu đến từ JDBC, bộ nhớ hay một dịch vụ khác. Cách tổ chức này giúp thành phần kiểm tra mã tập trung vào chính sách nghiệp vụ.
+`CouponRepository` expresses exactly what the logic needs: look up a coupon by identifier. It does not prescribe whether data comes from JDBC, memory, or another service. This organization keeps the coupon validator focused on business policy.
 
-### Truyền phụ thuộc qua constructor
+### Passing Dependencies via Constructor
 
 ~~~java
 import java.time.Clock;
@@ -147,21 +147,21 @@ public final class CouponEligibility {
 }
 ~~~
 
-Thiết kế này diễn đạt rõ:
+This design clearly expresses:
 
-1. **Đầu vào nghiệp vụ của mỗi lần gọi** là `code`.
-2. **Phụ thuộc dùng trong vòng đời đối tượng** là `CouponRepository` và `Clock`, được cung cấp khi tạo `CouponEligibility`.
-3. **Quy tắc hết hạn** là `now < expiresAt`; khi `now == expiresAt`, kết quả là `false`.
-4. **Không tồn tại hoặc không hoạt động** cũng cho kết quả `false`.
-5. Đối tượng không thể tự đổi repository hay clock sau khi được tạo, vì các trường là `final` và không có setter.
+1. **Per-call business input** is `code`.
+2. **Object-lifetime dependencies** are `CouponRepository` and `Clock`, supplied when constructing `CouponEligibility`.
+3. **Expiration rule** is `now < expiresAt`; when `now == expiresAt`, the result is `false`.
+4. **Missing or inactive** coupons also yield `false`.
+5. The object cannot swap its own repository or clock after creation because fields are `final` with no setters.
 
-Các trường `final` giúp cố định **tham chiếu** tới phụ thuộc. Chúng **không bảo đảm** đối tượng repository bên trong là bất biến, an toàn luồng hoặc không có tác dụng phụ. Một repository thực tế vẫn có thể truy cập cơ sở dữ liệu; đó là hành vi phù hợp với trách nhiệm của nó.
+`final` fields fix the **references** to dependencies. They **do not guarantee** that the underlying repository object is immutable, thread-safe, or side-effect-free. A real repository may still query a database; that matches its responsibility.
 
-## 4. Tại sao truyền `Clock` giúp kiểm thử đáng tin cậy?
+## 4. Why Passing `Clock` Makes Testing Reliable
 
-Lấy thời gian từ `Instant.now()` ngay trong logic khiến bài kiểm thử phụ thuộc vào đồng hồ thực. Nếu kiểm thử đúng lúc ranh giới hết hạn hoặc dùng `Thread.sleep()` để chờ, kết quả dễ bị ảnh hưởng bởi thời điểm chạy và tốc độ máy.
+Reading `Instant.now()` directly inside business logic ties tests to the real clock. If testing right around the expiration boundary or using `Thread.sleep()` to wait, results easily fluctuate with execution timing and machine speed.
 
-`Clock.fixed(...)` giúp tạo một thời điểm có thể lặp lại:
+`Clock.fixed(...)` lets us create a repeatable point in time:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -223,37 +223,37 @@ class CouponEligibilityTest {
 }
 ~~~
 
-Bộ test xác nhận những mốc **trước, đúng và sau thời điểm hết hạn**, không cần chờ đồng hồ thực trôi. Repository giả lập ở đây là một lambda đơn giản, tạo đủ dữ liệu để kiểm tra chính sách. Nó không cần khởi động hệ thống hay ghi vào biến toàn cục.
+This test suite verifies points **before, at, and after the expiration instant** without waiting for real time to pass. The fake repository here is a simple lambda providing just enough data to test the policy. It neither boots the system nor writes to global variables.
 
-**Giới hạn:** kiểm thử đơn vị này chưa chứng minh adapter lưu trữ thật truy vấn đúng dữ liệu. Nếu triển khai `CouponRepository` bằng JDBC hoặc HTTP, vẫn cần kiểm thử tích hợp cho adapter đó, bao gồm cách xử lý dữ liệu thiếu, lỗi kết nối và thời điểm hết hạn. Việc truyền phụ thuộc giúp tách trách nhiệm kiểm thử, không tự thay thế mọi mức kiểm thử.
+**Limitation:** these unit tests do not prove the real storage adapter queries data accurately. If `CouponRepository` is implemented with JDBC or HTTP, integration tests are still needed for that adapter, covering missing data, connection failures, and expiration timestamps. Passing dependencies separates testing responsibilities; it does not replace every testing layer.
 
-## 5. Constructor, tham số và ranh giới khởi tạo
+## 5. Constructors, Parameters, and Initialization Boundaries
 
-Phụ thuộc nên xuất hiện ở nơi phù hợp với **thời gian sử dụng** và **trách nhiệm sở hữu**:
+Dependencies should appear at the level matching their **usage lifetime** and **ownership responsibility**:
 
-| Cách truyền | Hợp với trường hợp nào? | Ví dụ |
+| Passing Mechanism | When It Fits | Example |
 | --- | --- | --- |
-| **Tham số phương thức** | Giá trị thay đổi theo mỗi lời gọi | `canRedeem(String code)` |
-| **Constructor injection** | Dịch vụ cần một cộng tác viên trong suốt vòng đời | `CouponEligibility(CouponRepository, Clock)` |
-| **Factory hoặc điểm khởi tạo ứng dụng** | Cần tạo và nối các đối tượng, chọn adapter, cấu hình | Tạo repository thật, clock thật rồi truyền vào dịch vụ |
-| **Đối tượng ngữ cảnh có phạm vi rõ** | Nhiều giá trị cùng thuộc một request/job cụ thể | `RequestContext` chứa tenant ID, correlation ID đã xác thực |
+| **Method parameter** | Values varying per call | `canRedeem(String code)` |
+| **Constructor injection** | Service needs a collaborator throughout its lifecycle | `CouponEligibility(CouponRepository, Clock)` |
+| **Factory or application startup point** | Need to create and wire objects, select adapters, configure | Create real repository, real clock, then pass into service |
+| **Explicitly scoped context object** | Multiple values belonging to one specific request/job | `RequestContext` holding verified tenant ID, correlation ID |
 
-Ở điểm khởi tạo ứng dụng (thường gọi là **composition root**), mã có thể nối các thành phần:
+At the application startup point (often called the **composition root**), code can wire components together:
 
 ~~~java
-// Minh họa ở nơi đã tạo repository dùng cho môi trường chạy thực tế.
+// Illustration at the place where the production repository has been created.
 CouponRepository repository = createCouponRepository();
 Clock clock = Clock.systemUTC();
 CouponEligibility eligibility = new CouponEligibility(repository, clock);
 ~~~
 
-Trong đoạn phác thảo, `createCouponRepository()` biểu thị công đoạn tạo adapter thật, không phải hàm đã được định nghĩa trong ví dụ. Điểm quan trọng là **một nơi biết cách tạo đối tượng**, còn thành phần nghiệp vụ chỉ biết **hợp đồng của phụ thuộc**.
+In this sketch, `createCouponRepository()` represents creating the real adapter, not a function defined in the example. The key point is that **one place knows how to construct objects**, while the business component knows only **the dependency contracts**.
 
-Không bắt buộc dùng Spring hoặc một DI framework để áp dụng cách thiết kế này. Constructor và tham số Java thông thường đã đủ cho nhiều chương trình. Framework có thể giúp tự động lắp ghép và quản lý vòng đời khi ứng dụng lớn, nhưng nó không thay thế việc thiết kế hợp đồng và phạm vi sống rõ ràng.
+You do not need Spring or a DI framework to apply this design. Plain Java constructors and parameters suffice for many programs. A framework can help automate wiring and lifecycle management as an application grows, yet it does not replace designing clear contracts and lifetimes.
 
-### Đừng biến tham số thành một “túi toàn cục” mới
+### Do Not Turn a Parameter into a New "Global Bag"
 
-Một cách làm kém là truyền một đối tượng `ApplicationContext` cực lớn cho mọi lớp:
+A poor practice is passing a giant `ApplicationContext` object into every class:
 
 ~~~java
 class CouponEligibility {
@@ -263,62 +263,62 @@ class CouponEligibility {
         this.context = context;
     }
 
-    // Bên trong tự lấy repository, clock, config và bất kỳ dịch vụ nào khác.
+    // Internally pulls repository, clock, config, and any other service.
 }
 ~~~
 
-Mặc dù `context` được truyền qua constructor, thành phần vẫn có thể tự do lấy **mọi** phụ thuộc từ bên trong. Người đọc khó biết nó cần thứ gì thực sự; mỗi lớp lại bị buộc vào một container rộng. Kiểu thiết kế này thường được gọi là **service locator** hoặc biến thể của nó.
+Even though `context` is passed through the constructor, the component can freely pull **any** dependency from inside it. Readers struggle to tell what it genuinely needs; every class becomes tied to a broad container. This pattern is often called a **service locator** or a variant of it.
 
-Hãy truyền **đúng các hợp đồng cần thiết**. Nếu constructor cần tới mười dịch vụ khác nhau, hãy xem lớp có đang ôm quá nhiều trách nhiệm không. Không nên tự động giấu tất cả vào một đối tượng context chỉ để rút ngắn chữ ký.
+Pass **only the exact contracts needed**. If a constructor requires ten different services, check whether the class shoulders too many responsibilities. Do not automatically hide everything inside a context object just to shorten the signature.
 
-## 6. Phụ thuộc vào hợp đồng, không phụ thuộc cách tạo
+## 6. Depending on Contracts, Not Construction Details
 
-Trong ví dụ trên, `CouponEligibility` cần `CouponRepository` chứ không cần biết `JdbcCouponRepository` hay `InMemoryCouponRepository` được tạo ra thế nào. Đây là cách hạn chế liên kết giữa logic nghiệp vụ và chi tiết hạ tầng.
+In the example above, `CouponEligibility` needs `CouponRepository`, not how `JdbcCouponRepository` or `InMemoryCouponRepository` is constructed. This limits coupling between business logic and infrastructure details.
 
 ~~~text
-      Điểm khởi tạo ứng dụng
+      Application startup point
                 |
-        Tạo adapter cụ thể
+        Create concrete adapter
                 |
                 v
     +-------------------------+
     | CouponEligibility       |
-    | - CouponRepository      | ---> hợp đồng tra cứu
-    | - Clock                 | ---> nguồn thời gian
+    | - CouponRepository      | ---> lookup contract
+    | - Clock                 | ---> time source
     +-------------------------+
                 |
                 v
-       Quy tắc hợp lệ coupon
+       Coupon validity rules
 ~~~
 
-Thay một repository JDBC bằng một adapter khác không yêu cầu thay đổi quy tắc hết hạn nếu **cả hai triển khai tuân thủ cùng hợp đồng**. Đây là một lợi ích của tách phụ thuộc.
+Replacing a JDBC repository with another adapter requires no edits to expiration rules as long as **both implementations adhere to the same contract**. That is a key benefit of separating dependencies.
 
-Tuy nhiên, không phải mọi đối tượng phải có interface. Một đối tượng giá trị đơn giản, một lớp thuần với hành vi ổn định hoặc một utility không có phụ thuộc I/O có thể được gọi trực tiếp. Tạo interface chỉ để luôn có “một interface cho một class” thường làm tăng mã mà không tăng khả năng thay đổi thực tế.
+However, not every object needs an interface. A simple value object, a pure class with stable behavior, or a utility with no I/O dependencies can be called directly. Creating interfaces solely to enforce "one interface per class" often increases code volume without increasing practical modifiability.
 
-## 7. Giới hạn phạm vi sống và đồng thời
+## 7. Lifetime Scoping and Concurrency
 
-Ngay cả khi phụ thuộc được truyền rõ ràng, **vòng đời và phạm vi sử dụng** vẫn phải được xác định.
+Even when dependencies are passed explicitly, **lifecycle and usage scope** must still be defined.
 
-Ví dụ:
+For example:
 
-- `Clock.systemUTC()` có thể được dùng chung bởi nhiều dịch vụ nếu cách dùng đáp ứng yêu cầu.
-- Một repository dùng kết nối hoặc transaction có thể cần tài nguyên riêng cho mỗi thao tác; không nên mặc định một kết nối JDBC có thể được chia sẻ tùy ý giữa nhiều luồng.
-- Dữ liệu của một yêu cầu cụ thể, như `tenantId` hoặc quyền người dùng, cần được ràng buộc vào đúng request/operation. Đặt chúng trong biến `static` dùng chung có thể dẫn tới đọc nhầm ngữ cảnh của người khác.
-- Nếu dùng `ThreadLocal` hoặc request context do framework quản lý, phải hiểu cách lan truyền và dọn dẹp trong luồng xử lý bất đồng bộ; chúng không biến phụ thuộc thành vô hình một cách an toàn.
+- `Clock.systemUTC()` can be shared by multiple services if usage requirements allow.
+- A repository using a connection or transaction may need per-operation resources; never assume a JDBC connection can be freely shared across threads.
+- Request-specific data, such as `tenantId` or user permissions, must be bound to the exact request/operation. Putting them in shared `static` variables risks reading another user's context.
+- If using `ThreadLocal` or a framework-managed request context, understand propagation and cleanup across asynchronous threads; they do not safely make dependencies invisible.
 
-| Câu hỏi thiết kế | Ví dụ cần làm rõ |
+| Design Question | Example to Clarify |
 | --- | --- |
-| Ai tạo phụ thuộc? | Điểm khởi tạo ứng dụng hay một factory cho từng request? |
-| Ai sở hữu tài nguyên và đóng nó? | Ai chịu trách nhiệm đóng pool, client HTTP hoặc kết nối? |
-| Có thể dùng chung giữa luồng không? | Repository, cache và đối tượng có trạng thái có thread-safe không? |
-| Phạm vi dữ liệu là gì? | Cấu hình toàn ứng dụng, tenant hay từng request? |
-| Có thể thay trong test không? | Có truyền được fake repository và fixed clock không? |
+| Who creates the dependency? | Application startup point or a per-request factory? |
+| Who owns the resource and closes it? | Who is responsible for closing pools, HTTP clients, or connections? |
+| Can it be shared across threads? | Are repositories, caches, and stateful objects thread-safe? |
+| What is the data scope? | Application-wide config, tenant-scoped, or per-request? |
+| Can it be swapped in tests? | Can a fake repository and fixed clock be supplied? |
 
-**Truyền phụ thuộc tường minh giải quyết việc nhìn thấy mối quan hệ; bảo đảm an toàn đồng thời và quản lý tài nguyên còn cần quyết định thiết kế riêng.**
+**Explicit dependency passing solves relationship visibility; ensuring concurrency safety and resource management still requires separate design decisions.**
 
-## 8. Khi nào không cần dependency injection?
+## 8. When Is Dependency Injection Unnecessary?
 
-Một hàm không phụ thuộc I/O, thời gian hoặc trạng thái dùng chung thường có thể giữ rất đơn giản:
+A function with no I/O, clock, or shared-state dependencies can usually stay very simple:
 
 ~~~java
 public final class Percentage {
@@ -334,27 +334,27 @@ public final class Percentage {
 }
 ~~~
 
-Hàm này chỉ cần các tham số và không truy cập trạng thái bên ngoài. Nó có thể được kiểm thử bằng đầu vào/đầu ra mà không tạo đối tượng hoặc mock. `Math.multiplyExact` giúp báo lỗi nếu phép nhân vượt miền `long`; chính sách xử lý tràn số cần phù hợp với yêu cầu nghiệp vụ.
+This function only needs its parameters and accesses no external state. It can be tested with inputs/outputs without instantiating objects or mocks. `Math.multiplyExact` signals an error if multiplication exceeds `long` range; overflow policy should match business requirements.
 
-Không có lợi ích rõ ràng nếu tạo `PercentageCalculatorInterface`, một factory và container chỉ để gọi hàm trên. Hãy ưu tiên phương án **đơn giản nhất vẫn diễn đạt đầy đủ phụ thuộc và giữ được hành vi cần kiểm chứng**.
+There is no clear benefit to creating `PercentageCalculatorInterface`, a factory, and a container just to call this function. Prefer the **simplest approach that fully expresses dependencies and preserves testable behavior**.
 
-Các hằng số bất biến như `static final int SECONDS_PER_MINUTE = 60` cũng thường hợp lý. Vấn đề trọng tâm là **trạng thái có thể thay đổi, phụ thuộc khó kiểm soát hoặc trách nhiệm không rõ**, chứ không phải sự xuất hiện của từ khóa `static`.
+Immutable constants such as `static final int SECONDS_PER_MINUTE = 60` are also usually appropriate. The central issue is **mutable state, hard-to-control dependencies, or unclear responsibilities**, not the mere presence of the `static` keyword.
 
-## 9. Chuyển dần mã cũ đang dùng trạng thái toàn cục
+## 9. Incrementally Migrating Legacy Code Using Global State
 
-Một dự án lớn có thể đã sử dụng một singleton hoặc các biến `static` trong nhiều năm. Không cần thay toàn bộ trong một lần nếu rủi ro cao. Có thể tiến hành theo từng bước:
+A large project may have used a singleton or `static` variables for years. You do not need to replace everything at once if risk is high. Proceed step by step:
 
-1. **Xác định phụ thuộc ẩn:** đọc thân phương thức để tìm nơi gọi `getInstance()`, đọc biến `static` có thể sửa, tự khởi tạo client, lấy `Instant.now()` hoặc tự đọc cấu hình hệ thống.
-2. **Mô tả hành vi hiện có và quy tắc nghiệp vụ:** xác định đầu vào, kết quả, lỗi và tác dụng phụ cần giữ. Bổ sung test ở những nhánh có rủi ro.
-3. **Đưa một phụ thuộc ra ranh giới:** ví dụ bổ sung tham số `Clock` hoặc constructor nhận `CouponRepository`.
-4. **Cập nhật nơi tạo đối tượng:** chọn adapter và nối phụ thuộc tại lớp khởi tạo phù hợp, tránh để mỗi nơi gọi tự tạo một cách.
-5. **Viết test độc lập:** dùng fake/stub và dữ liệu cố định, xác minh có thể chạy không phụ thuộc thứ tự các test khác.
-6. **Loại bỏ đường truy cập toàn cục cũ:** khi mọi nơi đã chuyển và kiểm thử đạt, xóa đường dùng chung không còn cần thiết.
-7. **Xem lại vòng đời và triển khai:** bảo đảm tài nguyên được tạo, chia sẻ và đóng đúng phạm vi; kiểm tra luồng tích hợp thật.
+1. **Identify hidden dependencies:** read method bodies for `getInstance()`, mutable `static` reads, inline client instantiation, `Instant.now()`, or direct system configuration reads.
+2. **Document existing behavior and business rules:** clarify inputs, outputs, errors, and side effects to preserve. Add tests around risky branches.
+3. **Bring one dependency to the boundary:** e.g., add a `Clock` parameter or a constructor accepting `CouponRepository`.
+4. **Update object creation sites:** select adapters and wire dependencies at an appropriate initialization layer, avoiding letting every call site construct them differently.
+5. **Write independent tests:** use fakes/stubs and fixed data, verifying tests pass regardless of execution order.
+6. **Remove old global access paths:** once all callers have migrated and tests pass, delete the unneeded shared path.
+7. **Review lifecycle and deployment:** ensure resources are created, shared, and closed in the right scope; verify real integration flows.
 
-### Một ví dụ chuyển đổi an toàn
+### A Safe Migration Example
 
-Giả sử lớp cũ đọc trực tiếp `System.getenv("COUPON_ENABLED")` ở nhiều phương thức. Nếu chính sách chỉ cần biết một cờ bật/tắt tại thời điểm tạo dịch vụ, có thể dùng:
+Suppose a legacy class reads `System.getenv("COUPON_ENABLED")` directly in multiple methods. If policy only needs an enable/disable flag at service creation time, you can use:
 
 ~~~java
 public final class CouponFeature {
@@ -370,37 +370,37 @@ public final class CouponFeature {
 }
 ~~~
 
-Giá trị `enabled` được đọc từ môi trường ở nơi khởi tạo và truyền vào. Test có thể tạo `new CouponFeature(true)` hoặc `new CouponFeature(false)` mà không phải chỉnh biến môi trường toàn tiến trình.
+The `enabled` value is read from the environment at initialization and passed in. Tests can construct `new CouponFeature(true)` or `new CouponFeature(false)` without mutating process-wide environment variables.
 
-Nhưng nếu sản phẩm yêu cầu **thay đổi cờ động mà không khởi động lại**, chụp giá trị một lần trong constructor sẽ **đổi hành vi**. Khi đó phụ thuộc tường minh nên là một `FeatureFlagProvider` có hợp đồng rõ về thời điểm đọc và tính nhất quán của cập nhật. Cách truyền phụ thuộc phải bám vào **yêu cầu thực tế**, không cố ép mọi thứ thành giá trị bất biến.
+However, if the product requires **toggling the flag dynamically without restarting**, snapshotting the value once in the constructor will **change behavior**. In that case, the explicit dependency should be a `FeatureFlagProvider` with a clear contract regarding read timing and update consistency. How dependencies are passed must follow **real requirements**, not force everything into immutable values.
 
-## 10. Cách đánh giá sau khi cải tiến
+## 10. How to Evaluate After Refactoring
 
-Không nên đánh giá kết quả chỉ bằng số lớp sử dụng injection. Hãy kiểm tra tác động đến hành vi và khả năng bảo trì:
+Do not judge the outcome solely by how many classes use injection. Check the impact on behavior and maintainability:
 
-| Tiêu chí | Trước: trạng thái toàn cục | Sau: phụ thuộc tường minh |
+| Criterion | Before: Global State | After: Explicit Dependencies |
 | --- | --- | --- |
-| Đọc chữ ký/constructor | Khó biết dùng repository và đồng hồ nào | Nhìn thấy `CouponRepository` và `Clock` |
-| Test điều kiện thời gian | Phụ thuộc thời gian thật hoặc phải thay global | Dùng `Clock.fixed` |
-| Chạy test độc lập | Có thể phụ thuộc thứ tự nếu test sửa trạng thái chung | Mỗi test tạo dịch vụ và fake riêng |
-| Thay adapter lưu trữ | Nhiều nơi có thể truy cập trực tiếp cách tạo | Chọn adapter tại nơi nối các thành phần |
-| Truy vết lỗi | Phải dò nơi sửa biến toàn cục | Có thể lần từ nơi tạo dịch vụ và phụ thuộc truyền vào |
-| Phạm vi tài nguyên | Dễ mơ hồ nếu không ai chịu trách nhiệm | Có nơi rõ ràng để quy định tạo và đóng tài nguyên |
+| Reading signatures/constructors | Hard to tell which repository and clock are used | `CouponRepository` and `Clock` are visible |
+| Testing time conditions | Depends on wall clock or requires global swap | Uses `Clock.fixed` |
+| Running tests independently | May depend on order if tests mutate shared state | Each test builds its own service and fakes |
+| Swapping storage adapter | Many places may access creation directly | Adapter selected at the wiring point |
+| Tracing bugs | Must hunt where global state was mutated | Traceable from service construction and passed dependencies |
+| Resource scope | Easily ambiguous if no one owns lifecycle | Clear location defining resource creation and closing |
 
-Đây là **kỳ vọng thiết kế**, không phải bảo đảm tự động. Nếu repository bên trong vẫn có trạng thái chia sẻ không an toàn, hoặc nơi khởi tạo truyền nhầm adapter, lỗi vẫn có thể xảy ra. Cần kiểm thử và review các đường đi quan trọng.
+These are **design expectations**, not automatic guarantees. If the underlying repository still holds unsafe shared state, or initialization passes the wrong adapter, bugs can still occur. Test and review critical paths.
 
-Khi code review, có thể đặt những câu hỏi:
+During code review, ask:
 
-- Thành phần đang cần những phụ thuộc nào? Người đọc có nhận ra chúng từ chữ ký hoặc constructor không?
-- Những giá trị như thời gian, cấu hình, quyền và tenant ID có thuộc đúng phạm vi sử dụng không?
-- Test có phải can thiệp vào trạng thái của cả tiến trình để kiểm tra một chức năng nhỏ không?
-- Một thay đổi ở adapter hạ tầng có buộc sửa quy tắc nghiệp vụ không?
-- Ai chịu trách nhiệm tạo, dùng chung và giải phóng tài nguyên?
-- Việc tạo thêm interface hoặc factory có thật sự giải quyết một biến động cần hỗ trợ không?
+- What dependencies does this component need? Can a reader spot them from its signature or constructor?
+- Are values like time, configuration, permissions, and tenant ID scoped appropriately?
+- Do tests have to alter process-wide state just to check one small feature?
+- Does a change in an infrastructure adapter force edits to business rules?
+- Who is responsible for creating, sharing, and releasing resources?
+- Does adding an interface or factory genuinely solve a variation that needs support?
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Cho đoạn mã sau trong hệ thống xử lý đơn hàng:
+Given the following snippet in an order-processing system:
 
 ~~~java
 final class AppGlobals {
@@ -420,19 +420,19 @@ class PaymentService {
 }
 ~~~
 
-Giả sử `PaymentGateway` là một giao diện có phương thức `boolean charge(String orderId)`. Đoạn mã nhằm minh họa phụ thuộc và chưa bao gồm chính sách an toàn xử lý thanh toán thực tế.
+Assume `PaymentGateway` is an interface with method `boolean charge(String orderId)`. The snippet illustrates dependencies and omits real payment-safety policies.
 
-**Câu hỏi A.** Những phụ thuộc nào bị ẩn trong `PaymentService`? Điều gì xảy ra nếu một test thay `AppGlobals.gateway` trong lúc test khác chạy?
+**Question A.** Which dependencies are hidden in `PaymentService`? What happens if one test swaps `AppGlobals.gateway` while another test is running?
 
-**Câu hỏi B.** Hãy thiết kế lại chữ ký constructor để `PaymentService` nhận đúng các phụ thuộc cần thiết.
+**Question B.** Redesign the constructor signature so `PaymentService` receives the exact dependencies it needs.
 
-**Câu hỏi C.** Vì sao chỉ thêm constructor injection vẫn chưa đủ để kết luận thao tác thanh toán đúng và an toàn khi retry?
+**Question C.** Why is adding constructor injection alone insufficient to conclude that charging is correct and safe during retries?
 
-### Gợi ý đáp án
+### Answer Hints
 
-**A.** Hai phụ thuộc ẩn là `maxRetries` và `gateway`. Nếu bị thay đổi trong lúc đang chạy, các lời gọi có thể dùng cấu hình hoặc đối tượng không mong đợi; test trở nên phụ thuộc thứ tự hoặc gây lỗi đồng thời.
+**A.** The two hidden dependencies are `maxRetries` and `gateway`. If modified while running, calls can receive unexpected configuration or objects; tests become order-dependent or suffer concurrency failures.
 
-**B.** Có thể dùng:
+**B.** You can use:
 
 ~~~java
 class PaymentService {
@@ -447,14 +447,14 @@ class PaymentService {
         this.maxRetries = maxRetries;
     }
 
-    // Phương thức charge sẽ dùng hai trường của đối tượng này.
+    // The charge method will use these two fields of the object.
 }
 ~~~
 
-**C.** Một lời gọi charge có thể thành công ở phía đối tác nhưng phản hồi bị mất. Gọi lại thiếu cơ chế idempotency có thể thu tiền hai lần. Cần quy định rõ các loại lỗi được phép retry, timeout, khoảng chờ, giới hạn số lần, định danh yêu cầu duy nhất và cách đối chiếu trạng thái giao dịch. Dependency injection giúp kiểm soát `gateway` và `maxRetries`, nhưng không tự giải quyết quy tắc nghiệp vụ hoặc tính nhất quán giữa các hệ thống.
+**C.** A charge call may succeed on the partner side while the response is lost. Retrying without an idempotency mechanism can charge twice. You must specify retryable error types, timeouts, backoff intervals, attempt limits, unique request identifiers, and transaction reconciliation. Dependency injection gives control over `gateway` and `maxRetries`, yet does not solve business rules or cross-system consistency on its own.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Phụ thuộc tường minh giúp người đọc biết thành phần cần gì và ai cung cấp những điều kiện để nó hoạt động.** Khi thay việc truy cập trạng thái toàn cục bằng tham số, constructor và hợp đồng rõ ràng, mã thường dễ hiểu hơn, test có thể lặp lại và thay đổi hạ tầng có phạm vi ảnh hưởng nhỏ hơn.
+**Explicit dependencies let readers see what a component needs and who supplies the conditions for it to run.** Replacing global state access with parameters, constructors, and clear contracts typically makes code easier to understand, tests repeatable, and infrastructure changes narrower in impact.
 
-Hãy ưu tiên **làm rõ nguồn dữ liệu, thời gian, cấu hình, quyền và vòng đời của tài nguyên**, đồng thời giữ thiết kế vừa đủ đơn giản. Việc bỏ trạng thái toàn cục là một phương tiện nâng chất lượng cấu trúc và phụ thuộc; kết quả cuối cùng vẫn cần được xác nhận bằng **hành vi đúng, kiểm thử phù hợp và quản lý đồng thời an toàn**.
+Prioritize **clarifying sources of data, time, configuration, permissions, and resource lifetimes**, while keeping the design just simple enough. Eliminating global state is a means to raise structure and dependency quality; final results still require confirmation through **correct behavior, suitable tests, and safe concurrency management**.

@@ -1,40 +1,40 @@
-# Chọn công cụ ngoài theo hệ điều hành và xác minh trước khi chạy trong Apache Ant
+# Selecting External Tools by OS and Verifying Before Execution in Apache Ant
 
-Một dự án dùng **Apache Ant** có thể hoạt động trên Windows, Linux và macOS nhưng vẫn phải gọi chương trình ngoài: Git để lấy revision, một trình đóng gói, trình ký số, trình chuyển đổi tài liệu hoặc script do dự án cung cấp. Khó khăn nằm ở chỗ **tên executable, cách truyền lệnh, đường dẫn và công cụ được cài sẵn không giống nhau giữa các hệ điều hành**.
+A project using **Apache Ant** may run across Windows, Linux, and macOS yet still have to invoke external programs: Git to retrieve a revision, a packager, a code-signing tool, a documentation converter, or a project-provided script. The difficulty is that **executable names, invocation conventions, paths, and pre-installed tools differ across operating systems**.
 
-Trong chương **Đa nền tảng** của **Build Tool Ant**, bài học này hướng dẫn cách nhận diện hệ điều hành từ JVM đang chạy Ant, chọn đúng executable, xác minh công cụ sẵn sàng, rồi mới gọi nó bằng `<exec>`. Một luồng build đáng tin cậy cần có thông báo rõ ràng nếu nền tảng không được hỗ trợ, công cụ không tồn tại, không thể khởi chạy, sai phiên bản hoặc trả về mã lỗi.
+In the **Cross-Platform** chapter of **Build Tool Ant**, this guide shows how to detect the operating system from the JVM running Ant, select the proper executable, verify tool readiness, and only then invoke it via `<exec>`. A reliable build pipeline needs clear error messages when a platform is unsupported, a tool is missing, cannot start, has the wrong version, or returns a non-zero exit code.
 
-## 1. Vấn đề: “đã chọn đúng OS” chưa có nghĩa là chạy được
+## 1. The Problem: "Picked the Right OS" Does Not Mean It Can Run
 
-Giả sử build cần chạy Git để xác định commit hiện tại:
+Suppose the build needs to run Git to determine the current commit:
 
 ```bash
 git rev-parse --verify HEAD
 ```
 
-Cùng ý nghĩa nghiệp vụ nhưng các môi trường có thể khác nhau:
+The business intent is the same, yet environments can differ:
 
-| Môi trường | Cách gọi thường gặp | Điểm phải xác minh |
+| Environment | Typical Invocation | What Must Be Verified |
 | --- | --- | --- |
-| Windows | `git.exe`, có thể ở `C:\Program Files\Git\cmd\git.exe` | Git có trên PATH hay có đường dẫn cấu hình cụ thể; file `.exe` khởi chạy được |
-| Linux | `git`, thường từ một thư mục trên PATH | Git đã được cài, có quyền thực thi, đúng phiên bản |
-| macOS | `git` | Git thực sự sẵn sàng; không chỉ có một launcher yêu cầu cài thêm công cụ |
-| Container/CI | `git` hoặc path riêng do image cấp | Binary có trong image, cấu hình môi trường và quyền chạy phù hợp |
+| Windows | `git.exe`, possibly at `C:\Program Files\Git\cmd\git.exe` | Whether Git is on `PATH` or configured via a specific path; `.exe` launches properly |
+| Linux | `git`, usually from a directory on `PATH` | Git is installed, executable, and at a compatible version |
+| macOS | `git` | Git is actually functional; not just a stub launcher prompting to install developer tools |
+| Container/CI | `git` or a custom path provided by the image | Binary exists in the image with appropriate environment settings and permissions |
 
-Một build Ant có thể gặp nhiều trường hợp lỗi khác nhau:
+An Ant build can fail in several ways:
 
-- Script chỉ gọi `git.exe` nên thất bại trên Linux/macOS.
-- Script gọi `git` nhưng Git chưa được cài vào CI.
-- Trình đóng gói chỉ có dạng `.cmd` trên Windows, trong khi `<exec>` gọi file đó như executable trực tiếp.
-- Công cụ tồn tại nhưng không thể chạy, hoặc chạy được nhưng trả mã lỗi khác `0`.
-- Task `<exec>` bị bỏ qua bởi điều kiện `osfamily`, trong khi các task phía sau vẫn giả định đầu ra đã được tạo.
-- Công cụ trên PATH thuộc phiên bản khác, không hỗ trợ tham số mà build cần.
+- A script hardcodes `git.exe`, failing on Linux/macOS.
+- A script calls `git`, but Git is not installed in the CI environment.
+- A packager is only a `.cmd` file on Windows while `<exec>` tries to run it directly as a native executable.
+- The tool exists on disk but fails to launch, or runs and exits with a non-zero status.
+- An `<exec>` task is skipped by an `osfamily` filter while downstream tasks assume its output was produced.
+- The tool on `PATH` is a different version that lacks flags required by the build.
 
-Vì vậy, quá trình phải đi theo thứ tự **xác định nền tảng → chọn công cụ → kiểm tra khả năng sử dụng → thực thi → xác nhận kết quả**.
+Therefore, the workflow must follow the sequence: **detect platform → select tool → verify usability → execute → validate results**.
 
-## 2. Nhận diện hệ điều hành bằng Ant
+## 2. Detecting the Operating System in Ant
 
-Ant cung cấp điều kiện `<os>` trong `<condition>`. Đây là cách khai báo độc lập với cú pháp shell:
+Ant provides the `<os>` condition inside `<condition>`. This is declarative and independent of shell syntax:
 
 ```xml
 <target name="detect-platform">
@@ -52,18 +52,18 @@ Ant cung cấp điều kiện `<os>` trong `<condition>`. Đây là cách khai b
 </target>
 ```
 
-Các giá trị được xét theo thông tin hệ điều hành do JVM mà Ant đang chạy cung cấp.
+Values are evaluated against the operating system metadata reported by the JVM running Ant.
 
-| Điều kiện | Ý nghĩa |
+| Condition | Meaning |
 | --- | --- |
-| `<os family="windows"/>` | Các phiên bản Windows |
-| `<os family="unix"/>` | Nhóm Unix-like, gồm Linux và macOS |
-| `<os family="mac"/>` | Họ hệ điều hành Apple Macintosh/macOS |
-| `<os name="Linux"/>` | Tên hệ điều hành đúng theo `os.name` của JVM |
-| `<os arch="amd64"/>` | Kiểm tra kiến trúc JVM/OS báo cáo |
-| `<os family="unix" arch="aarch64"/>` | Chỉ đúng khi đồng thời thỏa cả họ OS và kiến trúc |
+| `<os family="windows"/>` | Windows editions |
+| `<os family="unix"/>` | Unix-like family, including Linux and macOS |
+| `<os family="mac"/>` | Apple Macintosh/macOS family |
+| `<os name="Linux"/>` | Exact OS name matching JVM `os.name` |
+| `<os arch="amd64"/>` | Checks architecture reported by JVM/OS |
+| `<os family="unix" arch="aarch64"/>` | True only when both OS family and architecture match |
 
-**Chú ý:** macOS thường thỏa cả `family="mac"` và `family="unix"`. Đừng viết hai nhánh độc lập rồi giả định chúng không bao giờ cùng chạy. Nếu dùng hai nhóm **Windows và Unix**, nhánh macOS nằm trong Unix và hai nhánh thường tách biệt. Nếu cần khác biệt giữa macOS và Unix khác, hãy dùng điều kiện loại trừ:
+**Note:** macOS typically satisfies both `family="mac"` and `family="unix"`. Do not write two independent branches assuming they will never both run. When dividing into **Windows and Unix**, the macOS branch falls under Unix and the two branches stay disjoint. If you need to distinguish macOS from other Unix systems, use an exclusion condition:
 
 ```xml
 <condition property="platform.unix.nonmac">
@@ -76,11 +76,11 @@ Các giá trị được xét theo thông tin hệ điều hành do JVM mà Ant 
 </condition>
 ```
 
-Đây là nhóm “Unix nhưng không phải macOS”, **không đồng nghĩa với Linux**: BSD và các biến thể Unix khác có thể cũng thuộc nhóm này. Khi chỉ hỗ trợ Linux, kiểm tra rõ `<os name="Linux"/>` hoặc điều kiện thích hợp đã kiểm thử.
+This represents "Unix but not macOS," which is **not synonymous with Linux**: BSD and other Unix variants also match. If only Linux is supported, check `<os name="Linux"/>` or an appropriate tested condition explicitly.
 
-### Điều kiện `if` của target xét *sự tồn tại* property
+### Target `if` Checks Property *Existence*
 
-Ví dụ sau hoạt động đúng, vì `platform.windows` chỉ được đặt khi điều kiện đúng:
+The following example works as intended because `platform.windows` is only set when the condition holds:
 
 ```xml
 <condition property="platform.windows">
@@ -88,11 +88,11 @@ Ví dụ sau hoạt động đúng, vì `platform.windows` chỉ được đặt
 </condition>
 
 <target name="windows-step" if="platform.windows">
-    <echo message="Chạy riêng trên Windows"/>
+    <echo message="Running only on Windows"/>
 </target>
 ```
 
-**Bẫy phổ biến:**
+**Common pitfall:**
 
 ```xml
 <condition property="platform.windows" value="true" else="false">
@@ -100,16 +100,16 @@ Ví dụ sau hoạt động đúng, vì `platform.windows` chỉ được đặt
 </condition>
 
 <target name="windows-step" if="platform.windows">
-    <!-- Nhánh này vẫn chạy trên Unix vì property tồn tại,
-         dù giá trị của nó là chuỗi "false". -->
+    <!-- This branch still runs on Unix because the property exists,
+         even though its value is the string "false". -->
 </target>
 ```
 
-Trong cơ chế `if="property-name"` truyền thống của target, giá trị chuỗi `false` **không làm property trở thành “chưa tồn tại”**. Nếu cần kiểm tra giá trị boolean, dùng điều kiện phù hợp hoặc cơ chế `if:true` của Ant phiên bản tương ứng; trong ví dụ bài học, chỉ đặt property khi điều kiện đúng là cách dễ hiểu.
+In Ant's classic `if="property-name"` target attribute, the string value `"false"` **does not make the property "unset."** If you need boolean value evaluation, use an appropriate condition or the `if:true` syntax supported in newer Ant versions; in this lesson's examples, setting the property only when the condition is true is straightforward and clear.
 
-### Không được bỏ qua nền tảng không hỗ trợ
+### Do Not Silently Skip Unsupported Platforms
 
-Nếu build bắt buộc phải có một nhánh công cụ, thêm điều kiện nền tảng hỗ trợ:
+If the build requires a tool branch to execute, enforce a supported-platform check:
 
 ```xml
 <condition property="platform.supported">
@@ -119,16 +119,16 @@ Nếu build bắt buộc phải có một nhánh công cụ, thêm điều kiệ
     </or>
 </condition>
 <fail unless="platform.supported"
-      message="Build này chỉ hỗ trợ Windows hoặc Unix-like."/>
+      message="This build only supports Windows or Unix-like systems."/>
 ```
 
-Nếu không có `<fail>`, một nhóm `<exec osfamily="...">` có thể bị bỏ qua trên OS không khớp, khiến pipeline báo thành công giả.
+Without `<fail>`, an `<exec osfamily="...">` task could be silently skipped on a non-matching OS, causing the pipeline to report a false success.
 
-## 3. Chọn executable: hai mô hình thường dùng
+## 3. Selecting the Executable: Two Common Patterns
 
-### 3.1. Cùng chương trình, khác tên/path
+### 3.1. Same Program, Different Name or Path
 
-Git là ví dụ đơn giản: tên thường là `git.exe` trên Windows và `git` trên Linux/macOS. Ant có thể chọn một trong hai bằng `<condition>`:
+Git is a simple example: the executable is normally `git.exe` on Windows and `git` on Linux/macOS. Ant can pick between them using `<condition>`:
 
 ```xml
 <condition property="git.executable"
@@ -138,25 +138,25 @@ Git là ví dụ đơn giản: tên thường là `git.exe` trên Windows và `g
 </condition>
 ```
 
-Nếu không có cấu hình trước đó, `git.executable` được gán theo OS. Do property Ant thường bất biến sau khi được đặt, môi trường CI có thể chủ động chỉ định đường dẫn riêng:
+If not already configured, `git.executable` is assigned based on OS. Because Ant properties are normally immutable once set, a CI environment can intentionally supply a custom path:
 
 ```bash
 ant -Dgit.executable=/opt/tools/git/bin/git show-revision
 ```
 
-Trên Windows, giá trị có thể chứa dấu cách:
+On Windows, the path may contain spaces:
 
 ```powershell
 ant '-Dgit.executable=C:\Program Files\Git\cmd\git.exe' show-revision
 ```
 
-Tùy shell, có thể cần điều chỉnh cách quote tham số `-D`, nhưng giá trị truyền cho Ant phải là **đường dẫn executable**, không gộp thêm `--version` hay tham số khác.
+Depending on the shell, quoting around `-D` may need adjustment, but the value passed to Ant must be **the executable path itself**, without appending `--version` or other arguments.
 
-Điểm cần nhớ: `executable` xác định một chương trình; mỗi tham số nên được đưa qua một `<arg>` riêng.
+Key takeaway: `executable` identifies one program; each argument should be passed via its own `<arg>`.
 
-### 3.2. Mỗi nền tảng dùng một chương trình hoặc script khác
+### 3.2. Each Platform Uses a Different Program or Script
 
-Chẳng hạn dự án có `scripts/export.cmd` cho Windows và `scripts/export.sh` cho Unix. Thay vì ép cả hai dùng cú pháp shell của một OS, tạo hai target tách biệt và gọi bằng interpreter tương ứng:
+Suppose a project has `scripts/export.cmd` for Windows and `scripts/export.sh` for Unix. Instead of forcing both platforms through one OS's shell syntax, create two separate targets and invoke them with their respective interpreters:
 
 ```xml
 <target name="export-windows"
@@ -186,17 +186,17 @@ Chẳng hạn dự án có `scripts/export.cmd` cho Windows và `scripts/export.
 <target name="export" depends="export-windows,export-unix"/>
 ```
 
-Đây là **cách chọn nhánh**; bản triển khai hoàn chỉnh cần xác minh script có tồn tại và interpreter có thể chạy trước khi gọi. Phần dưới trình bày riêng việc xác minh đó.
+This is the **branch-selection pattern**; a complete implementation must verify that the script exists and its interpreter can run before invoking it. The next section covers that verification separately.
 
-Trên Windows, Ant thường không thể chạy trực tiếp `.bat` hoặc `.cmd` qua cơ chế khởi tạo process của Java, vì vậy dùng `cmd.exe /c`. Trên Unix, dùng `sh script.sh` để không phải phụ thuộc bit thực thi của file script; nếu script dùng cú pháp Bash, phải gọi `bash` và xác minh Bash tồn tại thay vì mặc định rằng `sh` tương đương Bash.
+On Windows, Ant generally cannot launch `.bat` or `.cmd` files directly via Java's process-spawning API, so `cmd.exe /c` is used. On Unix, calling `sh script.sh` avoids depending on the script's execute bit; if a script uses Bash-specific syntax, invoke `bash` and probe for Bash beforehand rather than assuming `sh` equals Bash.
 
-## 4. Ba mức xác minh trước khi chạy
+## 4. Three Levels of Pre-Execution Verification
 
-Việc chọn đúng tên file mới chỉ là bước đầu. Tùy công cụ, có thể xác minh theo các lớp sau.
+Picking the right filename is only the first step. Depending on the tool, you can verify across the following layers.
 
-### 4.1. Kiểm tra file cấu hình có tồn tại
+### 4.1. Checking That a Configured File Exists
 
-Khi được cung cấp **đường dẫn file cụ thể**, `<available>` có thể kiểm tra:
+When given a **specific file path**, `<available>` can check whether it exists:
 
 ```xml
 <property name="tool.executable"
@@ -207,12 +207,12 @@ Khi được cung cấp **đường dẫn file cụ thể**, `<available>` có t
            property="tool.file.exists"/>
 
 <fail unless="tool.file.exists"
-      message="Thiếu công cụ tại ${tool.executable}"/>
+      message="Missing tool at ${tool.executable}"/>
 ```
 
-`location` tạo đường dẫn tuyệt đối để Ant tìm file, nhưng không bắt buộc đường dẫn đó đi vào artifact. `<available type="file">` kiểm tra sự tồn tại và loại đối tượng, **không bảo đảm file có quyền chạy, đúng định dạng hoặc đúng phiên bản**.
+`location` resolves an absolute path for Ant to check, without requiring that path to appear in artifacts. `<available type="file">` verifies existence and file type; it **does not guarantee execute permissions, valid binary format, or compatible version**.
 
-Khi chương trình nằm trên PATH, có thể dùng `<available file="..." filepath="...">` để dò tên file trong tập thư mục được chỉ định:
+When a program lives on `PATH`, `<available file="..." filepath="...">` can search for a filename across a list of directories:
 
 ```xml
 <property environment="env"/>
@@ -222,11 +222,11 @@ Khi chương trình nằm trên PATH, có thể dùng `<available file="..." fil
            property="git.found.on.path"/>
 ```
 
-Ví dụ trên phù hợp khi biến môi trường `PATH` có đúng tên như vậy trong môi trường đang chạy, nhưng một số môi trường Windows có cách viết `Path` khác, và file trên Windows thường là `git.exe`. Hơn nữa, PATH chứa file chưa chứng minh chương trình chạy được. Vì vậy với công cụ trên PATH, **thử chạy lệnh kiểm tra nhẹ** là cách xác minh thực dụng và sát yêu cầu hơn.
+This works when the environment variable is literally named `PATH` in the current runtime, though some Windows environments use different casing like `Path`, and the Windows file is typically `git.exe`. Moreover, finding a file on `PATH` does not prove the program can run. Therefore, for tools on `PATH`, **running a lightweight probe command** is a more practical and accurate check.
 
-### 4.2. Kiểm tra có thể khởi chạy và trả kết quả thành công
+### 4.2. Checking That the Tool Launches and Succeeds
 
-Một chương trình có thể có sẵn file nhưng hỏng thư viện động, thiếu quyền hoặc không tương thích kiến trúc. Với công cụ hỗ trợ `--version`, có thể probe:
+A file may exist on disk yet fail due to missing dynamic libraries, lack of permissions, or an incompatible architecture. For tools supporting `--version`, you can probe:
 
 ```xml
 <exec executable="${git.executable}"
@@ -241,7 +241,7 @@ Một chương trình có thể có sẵn file nhưng hỏng thư viện động
 </exec>
 
 <fail unless="git.probe.exit"
-      message="Không khởi chạy được Git: ${git.executable}"/>
+      message="Unable to launch Git: ${git.executable}"/>
 
 <condition property="git.probe.nonzero">
     <not>
@@ -250,34 +250,34 @@ Một chương trình có thể có sẵn file nhưng hỏng thư viện động
 </condition>
 
 <fail if="git.probe.nonzero"
-      message="Git --version thất bại: exit=${git.probe.exit}"/>
+      message="Git --version failed: exit=${git.probe.exit}"/>
 ```
 
-Trong pha **probe**, `failifexecutionfails="false"` cho phép Ant tiếp tục đến `<fail>` tùy chỉnh, để đưa ra thông báo rõ ràng khi không khởi tạo được tiến trình. Sau đó kiểm tra property chứa mã thoát có tồn tại và có bằng `0` hay không. Nếu không được thiết lập, báo lỗi thiếu/không chạy được công cụ. Nếu là mã khác `0`, coi bước xác minh thất bại.
+During the **probe** phase, `failifexecutionfails="false"` lets Ant reach the custom `<fail>` task so it can print a clear message if the process could not be created. Next, check both whether the exit-code property was set and whether it equals `0`. If unset, report that the tool is missing or could not start. If non-zero, treat verification as failed.
 
-Tuy nhiên không phải công cụ nào cũng hỗ trợ `--version`. Có công cụ dùng `-version`, `/?` hoặc yêu cầu tham số probe riêng. Hãy chọn **lệnh nhẹ, không tạo tác dụng phụ**, rồi quy định mã thành công theo công cụ. Không lấy một cú pháp probe bất kỳ áp vào mọi chương trình.
+However, not every tool supports `--version`. Some tools use `-version`, `/?`, or require a specific probe argument. Choose a **lightweight, side-effect-free command** and define success criteria according to that tool's contract. Do not apply an arbitrary probe flag to every program.
 
-### 4.3. Kiểm tra phiên bản và năng lực đúng yêu cầu
+### 4.3. Checking Required Version and Capabilities
 
-`git --version` thoát `0` chứng minh khả năng chạy cơ bản, nhưng chưa chứng minh nó hỗ trợ tất cả cờ build cần. Nếu dự án yêu cầu **Git tối thiểu 2.40**, hoặc một trình ký số có provider cụ thể, cần áp dụng thêm chính sách:
+`git --version` exiting `0` proves basic execution, not that the tool supports every flag the build needs. If the project requires **Git 2.40 or newer**, or a signing tool with a specific provider, enforce additional checks:
 
-- Parse và so phiên bản theo **thành phần số**, tránh so sánh chuỗi từ điển như `"2.9" > "2.40"`.
-- Thử một tính năng cụ thể không có tác dụng phụ nếu khó xác định năng lực bằng version.
-- Kiểm tra module/plugin/license cần thiết trước khi tạo artifact.
-- Nếu cần tính tái lập cao, cố định binary bằng toolchain/container được kiểm soát và ghi rõ phiên bản dự kiến trong cấu hình CI.
+- Parse and compare versions by **numeric components** to avoid lexicographical string bugs such as `"2.9" > "2.40"`.
+- Probe a specific side-effect-free capability if version numbers alone are insufficient.
+- Verify required modules, plugins, or licenses before generating artifacts.
+- For high reproducibility, pin the binary using a managed toolchain or container and document the expected version in CI configuration.
 
-Một số lệnh `--version` có thể ghi ra stderr mà vẫn thoát `0`; điều kiện thành công phải dựa vào hợp đồng của từng công cụ. Đừng giả định mọi chương trình đều in stdout.
+Some `--version` commands write to stderr while still exiting `0`; success conditions must reflect each tool's contract. Never assume every program prints to stdout.
 
-## 5. Ví dụ hoàn chỉnh: chọn Git theo OS, probe trước, dùng sau
+## 5. Complete Example: Select Git by OS, Probe First, Use Afterward
 
-Ví dụ sau là một file `build.xml` dùng **Apache Ant 1.7+** với Git. Dự án chứa file này trong **một Git repository có ít nhất một commit**. Mục tiêu là lấy commit hiện tại; nếu không hỗ trợ OS hoặc không có Git dùng được, Ant dừng với thông báo rõ ràng.
+The following `build.xml` uses **Apache Ant 1.7+** with Git. The project resides inside **a Git repository with at least one commit**. The goal is to read the current commit; if the OS is unsupported or no usable Git is available, Ant fails with a clear message.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="portable-git" default="show-revision" basedir=".">
 
-    <!-- 1. Nhận diện OS và chọn binary mặc định.
-         Cho phép -Dgit.executable=... ghi đè từ lúc gọi Ant. -->
+    <!-- 1. Detect OS and pick default binary.
+         Allows -Dgit.executable=... override when invoking Ant. -->
     <target name="detect-platform">
         <condition property="platform.windows">
             <os family="windows"/>
@@ -294,7 +294,7 @@ Ví dụ sau là một file `build.xml` dùng **Apache Ant 1.7+** với Git. D�
         </condition>
 
         <fail unless="platform.supported"
-              message="Chỉ hỗ trợ Windows hoặc Unix-like (Linux/macOS)."/>
+              message="Only Windows or Unix-like (Linux/macOS) systems are supported."/>
 
         <condition property="git.executable"
                    value="git.exe"
@@ -303,7 +303,7 @@ Ví dụ sau là một file `build.xml` dùng **Apache Ant 1.7+** với Git. D�
         </condition>
     </target>
 
-    <!-- 2. Chạy một lệnh thăm dò có chi phí thấp. -->
+    <!-- 2. Run a low-cost probe command. -->
     <target name="verify-git" depends="detect-platform">
         <exec executable="${git.executable}"
               dir="${basedir}"
@@ -316,14 +316,14 @@ Ví dụ sau là một file `build.xml` dùng **Apache Ant 1.7+** với Git. D�
             <arg value="--version"/>
         </exec>
 
-        <!-- Nếu process không khởi tạo được, resultproperty
-             có thể không được thiết lập. -->
+        <!-- If the process cannot start, resultproperty
+             may remain unset. -->
         <fail unless="git.check.exit"
-              message="Không tìm thấy hoặc không khởi chạy được Git.
-                       Hãy cài Git, cập nhật PATH hoặc truyền
-                       -Dgit.executable=đường_dẫn_đến_git"/>
+              message="Git not found or could not be launched.
+                       Install Git, update PATH, or pass
+                       -Dgit.executable=path_to_git"/>
 
-        <!-- Không nhầm 'property tồn tại' với 'exit code bằng 0'. -->
+        <!-- Do not confuse 'property exists' with 'exit code is 0'. -->
         <condition property="git.check.failed">
             <not>
                 <equals arg1="${git.check.exit}" arg2="0"/>
@@ -331,13 +331,13 @@ Ví dụ sau là một file `build.xml` dùng **Apache Ant 1.7+** với Git. D�
         </condition>
 
         <fail if="git.check.failed"
-              message="Git không chạy thành công.
+              message="Git did not succeed.
                        Exit=${git.check.exit}; stderr=${git.check.stderr}"/>
 
-        <echo message="Git đã sẵn sàng: ${git.check.stdout}"/>
+        <echo message="Git is ready: ${git.check.stdout}"/>
     </target>
 
-    <!-- 3. Sau khi verify mới chạy lệnh công việc thật. -->
+    <!-- 3. Run the actual work command only after verification. -->
     <target name="show-revision" depends="verify-git">
         <exec executable="${git.executable}"
               dir="${basedir}"
@@ -355,56 +355,56 @@ Ví dụ sau là một file `build.xml` dùng **Apache Ant 1.7+** với Git. D�
 </project>
 ```
 
-**Chạy bình thường:**
+**Normal run:**
 
 ```bash
 ant show-revision
 ```
 
-**Chạy khi Git ở vị trí riêng (Linux/macOS):**
+**Run when Git is in a custom location (Linux/macOS):**
 
 ```bash
 ant -Dgit.executable=/opt/git/bin/git show-revision
 ```
 
-**Chạy khi Git có đường dẫn chứa khoảng trắng (PowerShell):**
+**Run when Git path contains spaces (PowerShell):**
 
 ```powershell
 ant '-Dgit.executable=C:\Program Files\Git\cmd\git.exe' show-revision
 ```
 
-Luồng thực tế:
+Execution flow:
 
 ```text
 ant show-revision
        |
        v
 detect-platform
-       |-- không phải Windows/Unix -> FAIL
-       |-- Windows -> git.exe (nếu chưa cấu hình)
-       '-- Unix    -> git     (nếu chưa cấu hình)
+       |-- not Windows/Unix -> FAIL
+       |-- Windows -> git.exe (if unconfigured)
+       '-- Unix    -> git     (if unconfigured)
        |
        v
 verify-git: git --version
-       |-- không tạo được process -> FAIL
-       |-- exit code != 0         -> FAIL
-       '-- exit code == 0         -> tiếp tục
+       |-- cannot spawn process -> FAIL
+       |-- exit code != 0       -> FAIL
+       '-- exit code == 0       -> continue
        |
        v
 show-revision: git rev-parse --verify HEAD
-       |-- trả lỗi                  -> FAIL
-       '-- thành công               -> hiển thị commit
+       |-- returns error        -> FAIL
+       '-- succeeds             -> display commit
 ```
 
-**Vì sao có hai cách đặt `failonerror`?** Lệnh probe dùng `false` để có thể diễn giải exit code bằng thông báo riêng. Khi chạy lệnh chính, dùng `true` để mọi exit code thất bại khiến build dừng. `<exec>` mặc định **không fail build chỉ vì process trả mã khác 0** nếu không đặt `failonerror="true"`, nên phải chỉ định rõ.
+**Why are there two `failonerror` settings?** The probe command uses `false` so you can interpret the exit code with a custom diagnostic message. When running the main command, `true` ensures any failing exit code aborts the build. By default, `<exec>` **does not fail the build just because the process returns a non-zero code** unless `failonerror="true"` is set, so it must be specified explicitly.
 
-**Vì sao cần `dir="${basedir}"`?** Đường dẫn làm việc ảnh hưởng lệnh Git và nhiều công cụ khác. Ghi rõ thư mục chạy giúp tránh dựa vào working directory hiện tại của quá trình Java/Ant.
+**Why set `dir="${basedir}"`?** The working directory affects Git commands and many other tools. Specifying the execution directory avoids relying on the Java/Ant process's accidental current working directory.
 
-**Vì sao dùng ba `<arg value="..."/>`?** Mỗi argument đi vào process dưới dạng một phần tử riêng. Tránh viết `<arg line="rev-parse --verify HEAD"/>` khi có đầu vào động chứa khoảng trắng hoặc ký tự đặc biệt. Với file path, ưu tiên `<arg file="..."/>` để Ant giải quyết đường dẫn.
+**Why use three `<arg value="..."/>` elements?** Each argument enters the process as a separate element. Avoid `<arg line="rev-parse --verify HEAD"/>` whenever dynamic inputs may contain spaces or special characters. For file paths, prefer `<arg file="..."/>` so Ant resolves them properly.
 
-## 6. Ví dụ chọn script khác nhau và kiểm tra file trước khi chạy
+## 6. Example: Selecting Different Scripts and Checking Files Before Execution
 
-Khi mỗi OS có một script riêng, có thể chia thành target có điều kiện. Ví dụ dưới dùng hai file dự kiến ở `scripts/export.cmd` và `scripts/export.sh`.
+When each OS has its own script, you can split execution into conditional targets. The example below expects `scripts/export.cmd` and `scripts/export.sh`.
 
 ```xml
 <project name="portable-export" default="export" basedir=".">
@@ -423,7 +423,7 @@ Khi mỗi OS có một script riêng, có thể chia thành target có điều k
             </or>
         </condition>
         <fail unless="platform.supported"
-              message="Không có script export cho hệ điều hành này."/>
+              message="No export script available for this operating system."/>
     </target>
 
     <target name="export-windows"
@@ -434,9 +434,9 @@ Khi mỗi OS có một script riêng, có thể chia thành target có điều k
                    type="file"
                    property="export.windows.exists"/>
         <fail unless="export.windows.exists"
-              message="Thiếu scripts/export.cmd"/>
+              message="Missing scripts/export.cmd"/>
 
-        <!-- cmd.exe là interpreter cho .cmd/.bat. -->
+        <!-- cmd.exe is the interpreter for .cmd/.bat scripts. -->
         <exec executable="cmd.exe"
               osfamily="windows"
               dir="${basedir}"
@@ -456,10 +456,10 @@ Khi mỗi OS có một script riêng, có thể chia thành target có điều k
                    type="file"
                    property="export.unix.exists"/>
         <fail unless="export.unix.exists"
-              message="Thiếu scripts/export.sh"/>
+              message="Missing scripts/export.sh"/>
 
-        <!-- Nếu script dùng Bash-specific syntax, gọi bash
-             và probe bash trước thay vì giả định sh == bash. -->
+        <!-- If the script uses Bash-specific syntax, call bash
+             and probe bash first rather than assuming sh == bash. -->
         <exec executable="sh"
               osfamily="unix"
               dir="${basedir}"
@@ -474,7 +474,7 @@ Khi mỗi OS có một script riêng, có thể chia thành target có điều k
 </project>
 ```
 
-Để thử cách điều phối, hai script tối thiểu có thể chỉ in một dòng:
+To test the orchestration, two minimal scripts can simply print a line:
 
 **`scripts/export.cmd`**
 
@@ -492,36 +492,36 @@ set -eu
 printf '%s\n' 'Export hook on Unix'
 ```
 
-Khi thay bằng script xuất file thực tế, cần thêm xác nhận output sau khi chạy, ví dụ:
+When replacing these with real export scripts, add output verification afterward, for example:
 
 ```xml
 <available file="dist/export.zip"
            type="file"
            property="export.artifact.exists"/>
 <fail unless="export.artifact.exists"
-      message="Lệnh export thoát thành công nhưng thiếu dist/export.zip"/>
+      message="Export succeeded but dist/export.zip is missing"/>
 ```
 
-Đoạn kiểm tra output phải được đặt **sau target export** tương ứng và trong target kiểm tra có dependency đúng; không đặt phía trước rồi mong Ant tự chạy lại điều kiện.
+This output check must run **after the corresponding export target**, inside a verification target with the proper `depends` chain; do not place it beforehand expecting Ant to re-evaluate the condition later.
 
-Chỉ kiểm tra file có tồn tại có thể vẫn chưa đủ nếu output của lần trước còn nguyên. Với build cần độ tin cậy cao, hãy dọn đầu ra cũ trước khi chạy hoặc kiểm tra thêm kích thước/hash/định dạng đầu ra theo hợp đồng.
+Checking only for file existence may still be insufficient if an artifact from a previous run remains on disk. For high-reliability builds, clean stale outputs before running or also verify output size, checksum, or format against the contract.
 
-**Lưu ý về shell trên Windows:** `cmd.exe /c` phải xử lý đường dẫn chứa khoảng trắng và quy tắc quote riêng của `cmd`. `<arg file="..."/>` giải quyết đường dẫn thành một argument, nhưng khi thêm nội suy dữ liệu tùy ý vào script/shell, vẫn phải kiểm tra các ký tự có ý nghĩa với interpreter. Với công cụ có executable trực tiếp, gọi trực tiếp qua `<exec>` và tách argument thường đơn giản, an toàn hơn.
+**Windows shell note:** `cmd.exe /c` must handle paths with spaces and `cmd`'s own quoting rules. `<arg file="..."/>` resolves a path into a single argument, yet whenever arbitrary data is interpolated into scripts or shells, you must check characters significant to the interpreter. For tools that provide a native executable directly, calling them via `<exec>` with separate arguments is simpler and safer.
 
-## 7. Đường dẫn, PATH và môi trường chạy
+## 7. Paths, `PATH`, and Runtime Environment
 
-### 7.1. Không giả định có cùng PATH
+### 7.1. Do Not Assume the Same `PATH`
 
-Một công cụ chạy được từ terminal của lập trình viên chưa chắc xuất hiện trong PATH của Ant khi được mở từ IDE, dịch vụ Windows, container hay CI. Ant có thể đọc môi trường:
+A tool that works in a developer's terminal may not be on Ant's `PATH` when launched from an IDE, a Windows service, a container, or CI. Ant can read the environment:
 
 ```xml
 <property environment="env"/>
 <echo message="Java OS: ${os.name}"/>
 ```
 
-Khi cần chẩn đoán, xem PATH của **process Ant thực sự chạy**; việc mở terminal khác và gọi `git --version` chỉ chứng minh terminal đó tìm được Git. Cũng cần kiểm tra tên `Path` / `PATH` theo môi trường Windows.
+When troubleshooting, inspect the `PATH` of the **actual Ant process**; opening a separate terminal and running `git --version` only proves that terminal can find Git. Also check `Path` vs. `PATH` casing on Windows environments.
 
-Nếu cần thay đổi PATH riêng cho process con, `<exec>` có nested `<env>`:
+If you need to customize `PATH` specifically for a child process, `<exec>` supports nested `<env>`:
 
 ```xml
 <exec executable="git"
@@ -531,18 +531,18 @@ Nếu cần thay đổi PATH riêng cho process con, `<exec>` có nested `<env>`
 </exec>
 ```
 
-Ví dụ trên **chỉ minh họa Unix PATH**. Trên Windows dấu phân tách và tên biến môi trường có thể khác; không copy cấu hình này cho mọi OS. Việc thay PATH cũng thay đổi thứ tự ưu tiên binary, nên cần được quy định rõ trong CI. Khi có path tuyệt đối đến công cụ đã chốt, có thể cấu hình thẳng `executable`.
+The snippet above **illustrates a Unix `PATH` only**. On Windows, the separator and variable name may differ; do not copy that configuration across all OSes. Overriding `PATH` also alters binary precedence, so it should be explicitly specified in CI. When you have an absolute path to a pinned tool, configure `executable` directly.
 
-### 7.2. Path chứa khoảng trắng
+### 7.2. Paths Containing Spaces
 
-**Không gộp executable và arguments:**
+**Do not merge the executable and its arguments:**
 
 ```xml
-<!-- Sai: đây không phải một executable hợp lệ. -->
+<!-- Wrong: this is not a valid executable path. -->
 <exec executable="C:\Program Files\Git\cmd\git.exe --version"/>
 ```
 
-**Tách riêng:**
+**Keep them separate:**
 
 ```xml
 <exec executable="C:\Program Files\Git\cmd\git.exe"
@@ -551,7 +551,7 @@ Ví dụ trên **chỉ minh họa Unix PATH**. Trên Windows dấu phân tách v
 </exec>
 ```
 
-Với tên file/path là một argument:
+When a file or path is an argument:
 
 ```xml
 <exec executable="${converter.executable}"
@@ -563,14 +563,14 @@ Với tên file/path là một argument:
 </exec>
 ```
 
-`<arg file="..."/>` phù hợp khi tham số là đường dẫn file; Ant chuyển nó thành path phù hợp theo hệ điều hành. Phải dùng `<arg value="..."/>` nếu tham số là một chuỗi option hoặc chuỗi logic không phải file.
+`<arg file="..."/>` is appropriate when the parameter is a file path; Ant converts it to the OS-native path format. Always use `<arg value="..."/>` when the parameter is a flag or logical string that is not a file.
 
-### 7.3. Không phụ thuộc cú pháp shell khi không cần
+### 7.3. Do Not Rely on Shell Syntax Unnecessarily
 
-`<exec>` bình thường gọi **một chương trình** với một danh sách tham số. Nó không mặc định hiểu toán tử shell như `|`, `>`, `&&` hoặc mở rộng `*.txt` giống một shell tương tác.
+Normally, `<exec>` invokes **a single program** with an argument list. It does not interpret shell operators such as `|`, `>`, `&&`, or expand `*.txt` like an interactive shell.
 
 ```xml
-<!-- Sai kỳ vọng: '>' sẽ thành argument, không tự redirect. -->
+<!-- Wrong expectation: '>' becomes an argument, not redirection. -->
 <exec executable="git">
     <arg value="--version"/>
     <arg value=">"/>
@@ -578,7 +578,7 @@ Với tên file/path là một argument:
 </exec>
 ```
 
-Nếu cần lưu stdout, dùng thuộc tính chuẩn của Ant:
+To save stdout, use Ant's standard attribute:
 
 ```xml
 <exec executable="git"
@@ -588,104 +588,103 @@ Nếu cần lưu stdout, dùng thuộc tính chuẩn của Ant:
 </exec>
 ```
 
-Đối với lệnh phức tạp buộc dùng shell, thực thi interpreter thích hợp qua `cmd.exe /c` hoặc `sh -c` và kiểm soát quoting. Không ghép trực tiếp chuỗi do người dùng cung cấp vào lệnh shell; ký tự `&`, `|`, `>`, dấu quote và ký tự thay thế biến có thể đổi ý nghĩa lệnh.
+For complex commands that genuinely require a shell, invoke the appropriate interpreter via `cmd.exe /c` or `sh -c` and manage quoting carefully. Never concatenate user-supplied strings directly into shell commands; characters such as `&`, `|`, `>`, quotes, and variable expansion tokens can alter command semantics.
 
-### 7.4. Cách tìm executable của Ant
+### 7.4. How Ant Resolves Executables
 
-`<exec>` có các tùy chọn:
+`<exec>` provides several options:
 
-- `resolveexecutable="true"`: thử phân giải đường dẫn chương trình theo thư mục dự án và thư mục thực thi.
-- `searchpath="true"`: cho phép tra cứu trong đường dẫn tìm kiếm của hệ thống khi phân giải executable.
-- `vmlauncher="false"`: có thể khiến Ant dùng cơ chế shell trung gian ở một số OS; không nên coi đây là cách chung để “sửa mọi lỗi PATH”.
-- `osfamily="windows"` hoặc `osfamily="unix"`: hạn chế nơi task chạy, nhưng **không tự báo lỗi** nếu task bị bỏ qua vì không khớp OS.
+- `resolveexecutable="true"`: attempts to resolve the executable path relative to the project directory and current directory.
+- `searchpath="true"`: allows searching the system `PATH` when resolving the executable.
+- `vmlauncher="false"`: can cause Ant to use an intermediate shell mechanism on some OSes; do not treat it as a universal fix for "`PATH` issues."
+- `osfamily="windows"` or `osfamily="unix"`: restricts where the task runs, but **does not report an error** if the task is skipped due to an OS mismatch.
 
-Đừng mặc định `resolveexecutable="true"` sẽ luôn ưu tiên binary trong PATH: hành vi này có thể thay đổi nơi tìm công cụ theo project directory. Nếu mục tiêu là chọn đúng toolchain được quản lý, truyền **path tuyệt đối đến binary đã phê duyệt** sẽ rõ ràng hơn.
+Do not assume `resolveexecutable="true"` always prefers a binary on `PATH`: its behavior can vary by project directory. If your goal is to run a specific managed toolchain, passing the **absolute path to the approved binary** is much clearer.
 
-Trên Windows, Java process launcher không áp dụng đầy đủ quy tắc `PATHEXT` của shell để tìm `.cmd`/`.bat` từ tên không có extension. Vì thế dùng `git.exe` cho binary và `cmd.exe /c` cho batch script là lựa chọn rõ ràng.
+On Windows, Java's process launcher does not fully apply shell `PATHEXT` rules to locate `.cmd`/`.bat` files from an extensionless name. Using `git.exe` for native binaries and `cmd.exe /c` for batch scripts keeps behavior explicit.
 
-## 8. Điều khiển lỗi: bắt buộc khác với tùy chọn
+## 8. Error Handling: Required vs. Optional Tools
 
-Không phải công cụ nào cũng bắt buộc. Ví dụ Git có thể cần cho bản phát hành, còn công cụ tạo ảnh preview có thể chỉ là bước phụ.
+Not every tool is mandatory. Git might be required for a release build, whereas a preview-image generator might be an optional step.
 
-| Loại công cụ | Nếu thiếu | Cách triển khai |
+| Tool Category | If Missing | Implementation Pattern |
 | --- | --- | --- |
-| Bắt buộc để tạo artifact đúng | **Dừng build** | Probe, `<fail>` có thông báo, rồi `<exec failonerror="true">` |
-| Tùy chọn, không ảnh hưởng artifact chính | Có thể bỏ qua có chủ đích | Đánh dấu rõ capability; log thông điệp; không báo đầu ra giả |
-| Chỉ hỗ trợ trên một vài OS | Chặn hoặc disable chức năng có thông báo | Kiểm tra OS trước; nhánh target có điều kiện |
-| Có phiên bản được chốt | Sai version là lỗi | Kiểm tra capability/version theo yêu cầu |
-| Phải xuất file | Exit code chưa đủ | Kiểm tra artifact được sinh, loại bỏ output cũ |
+| Required to produce valid artifacts | **Fail the build** | Probe, `<fail>` with message, then `<exec failonerror="true">` |
+| Optional, does not affect core artifacts | Skip intentionally | Record capability explicitly; log message; do not pretend output exists |
+| Supported only on select OSes | Block or disable cleanly with message | Check OS first; use conditional target branches |
+| Pinned to a specific version | Wrong version is an error | Check required capability/version |
+| Must emit an output file | Exit code alone is insufficient | Check generated artifact and clean stale outputs |
 
-Khi dùng target `if`/`unless`, phân biệt một property **chưa được đặt** với property mang chuỗi `false`. Khi dùng `resultproperty` của `<exec>`, phân biệt process **không thể khởi chạy** (có thể chưa có property kết quả) với process đã chạy và trả **exit code khác 0**.
+When using target `if`/`unless`, distinguish an **unset** property from a property holding the string `"false"`. When using `<exec>`'s `resultproperty`, distinguish a process that **failed to start** (so the result property may remain unset) from one that ran and returned a **non-zero exit code**.
 
-Đối với task quan trọng, đừng dùng `spawn="true"`, vì Ant không chờ và không thể dựa vào các property kết quả như khi gọi đồng bộ. Nếu chương trình có khả năng treo, cấu hình `timeout` hợp lý; kết quả bị timeout phải được coi là thất bại khi nghiệp vụ yêu cầu thành công.
+For critical tasks, avoid `spawn="true"`, because Ant will not wait for completion and cannot inspect result properties as in synchronous execution. If a program might hang, set an appropriate `timeout`; treat a timeout as a failure whenever business logic requires success.
 
-Ngoài ra, Ant property thường chỉ gán một lần. Nếu nhiều `<exec>` dùng chung một tên `resultproperty` hoặc `outputproperty`, lần sau có thể không ghi đè giá trị lần đầu. Đặt tên property **riêng cho từng bước** như `git.check.exit` và `converter.check.exit`.
+In addition, Ant properties are normally write-once. If multiple `<exec>` tasks share the same `resultproperty` or `outputproperty` name, later calls may fail to overwrite the first value. Use **distinct property names per step**, such as `git.check.exit` and `converter.check.exit`.
 
-## 9. Giữ tính tái lập và an toàn khi chạy tool ngoài
+## 9. Maintaining Reproducibility and Safety with External Tools
 
-Việc chọn nhánh đúng giúp build **chạy được** trên nhiều OS; chưa đủ để bảo đảm bản build **tái lập** trên nhiều OS. Hai hệ điều hành có thể tạo ra artifact khác byte do line ending, locale, timezone, quyền file, đường dẫn tuyệt đối, timestamps, phiên bản compiler và thứ tự đóng gói.
+Choosing the right branch makes a build **run** across OSes; it does not by itself guarantee **reproducible** outputs across OSes. Two operating systems can produce byte-different artifacts due to line endings, locales, timezones, file permissions, absolute paths, timestamps, compiler versions, and archive entry ordering.
 
-Một hợp đồng toolchain có thể chỉ rõ:
+A toolchain contract might specify:
 
-| Thành phần | Ví dụ quy định |
+| Component | Example Specification |
 | --- | --- |
-| Supported OS | Windows 11 x64, Ubuntu x64, macOS ARM64 (theo dự án) |
-| Executable | `git.exe` hoặc `git`; cho phép path cấu hình |
-| Phiên bản | Git tối thiểu/đúng phiên bản đã kiểm thử |
-| Tham số probe | `--version`, tối đa 10 giây |
-| Thư mục thực thi | `basedir` của dự án |
-| Môi trường | PATH, locale, timezone/encoding, biến cấu hình cần thiết |
-| Thành công | Exit code `0` và đầu ra theo hợp đồng |
-| Thất bại | Fail build với tên công cụ và gợi ý cấu hình |
-| Artifact | Tên file, vị trí và phép kiểm tra sau thực thi |
+| Supported OS | Windows 11 x64, Ubuntu x64, macOS ARM64 (per project) |
+| Executable | `git.exe` or `git`; configurable path allowed |
+| Version | Minimum/exact tested Git version |
+| Probe arguments | `--version`, max 10 seconds |
+| Working directory | Project `basedir` |
+| Environment | `PATH`, locale, timezone/encoding, required config variables |
+| Success | Exit code `0` and output matching contract |
+| Failure | Fail build naming the tool and configuration hint |
+| Artifact | Filename, path, and post-execution validation |
 
-Các biện pháp bảo vệ thực tế:
+Practical safeguards:
 
-- **Ưu tiên task thuần Ant** khi tính năng đã có: `<copy>`, `<zip>`, `<checksum>`... thường tránh được phụ thuộc vào một executable hệ điều hành cụ thể.
-- **Pin toolchain trong CI**: version cụ thể, container image hoặc đường dẫn binary do pipeline quản lý. Kiểm tra `--version` là phép phát hiện ban đầu, không chứng minh nguồn gốc đáng tin của binary trên PATH.
-- **Tránh shell injection**: gọi executable trực tiếp và dùng `<arg value>`/`<arg file>`. Chỉ dùng shell khi cần và không chèn input không tin cậy vào chuỗi command.
-- **Không ghi bí mật ra log**: đừng in token/password trong `<echo>`, dòng lệnh hay stdout được lưu làm artifact.
-- **Đảm bảo output sạch**: dọn/kiểm tra output cũ trước khi xác thực rằng lệnh vừa tạo ra file mới.
-- **Không nuốt lỗi**: nếu external tool là điều kiện để thành công, không cho phép Ant kết thúc `BUILD SUCCESSFUL` khi tool thực sự thất bại.
+- **Prefer pure Ant tasks** when available: `<copy>`, `<zip>`, `<checksum>`, etc., avoid reliance on OS-specific executables.
+- **Pin toolchains in CI**: specific versions, container images, or pipeline-managed binary paths. Running `--version` is a basic sanity check, not proof of trust for an arbitrary binary on `PATH`.
+- **Avoid shell injection**: invoke executables directly with `<arg value>`/`<arg file>`. Only use a shell when necessary and never interpolate untrusted input into command strings.
+- **Do not log secrets**: never print tokens or passwords via `<echo>`, command lines, or captured stdout archived as artifacts.
+- **Ensure clean outputs**: delete or inspect stale outputs before confirming a command created a fresh file.
+- **Never swallow errors**: if an external tool is required for success, never let Ant finish with `BUILD SUCCESSFUL` when that tool actually failed.
 
-## 10. Tình huống lỗi và cách đọc thông điệp
+## 10. Failure Scenarios and Reading Error Messages
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Likely Cause | Next Step |
 | --- | --- | --- |
-| `Cannot run program "git": CreateProcess error=2` | Windows không tìm thấy binary tương ứng | Dùng `git.exe`; kiểm tra PATH của Ant; truyền path tuyệt đối |
-| `No such file or directory` | Executable/path sai hoặc không có trong container/CI | Xác nhận phiên bản image, PATH và file thực tế |
-| `Permission denied` | File không có quyền thực thi hoặc hệ thống không cho phép | Kiểm tra permission/interpreter/volume mount; không chỉ kiểm tra `available` |
-| `error=193` trên Windows | Có thể cố thực thi script/file không phải executable Win32 | Dùng đúng interpreter, chẳng hạn `cmd.exe /c` cho `.cmd` |
-| `git --version` trả mã khác 0 | Công cụ lỗi khi khởi chạy, thiếu phụ thuộc, policy | Xem stderr, chạy probe trong cùng môi trường của Ant |
-| Build báo thành công dù script lỗi | `failonerror` mặc định false, hoặc target bị skip | Đặt `failonerror="true"` và kiểm tra nhánh bắt buộc |
-| Có đầu ra từ lần build trước | Không dọn output hoặc không xác nhận file mới | Clean output, sau đó kiểm tra artifact |
-| macOS chạy nhầm hai target | Cả `family="mac"` lẫn `family="unix"` đều đúng | Dùng nhánh loại trừ hoặc thiết kế target phụ thuộc rõ ràng |
-| Chạy từ IDE lỗi nhưng terminal được | PATH, working directory, JDK hoặc env của IDE khác | In thông tin môi trường an toàn và quy định `dir` |
-| Path có khoảng trắng làm mất argument | Gộp executable với option, quote sai trong shell | Tách executable, dùng từng `<arg>` độc lập |
+| `Cannot run program "git": CreateProcess error=2` | Windows cannot find the matching binary | Use `git.exe`; inspect Ant's `PATH`; pass an absolute path |
+| `No such file or directory` | Wrong executable/path or missing in container/CI | Check container image version, `PATH`, and actual file |
+| `Permission denied` | Missing execute bit or blocked by system policy | Check permissions, interpreter, or volume mount flags; do not rely solely on `available` |
+| `error=193` on Windows | Attempted to directly execute a script or non-Win32 executable | Use the proper interpreter, such as `cmd.exe /c` for `.cmd` |
+| `git --version` returns non-zero | Tool failed on startup, missing dependency, or policy error | Check stderr; run the probe inside Ant's actual environment |
+| Build reports success despite script failure | `failonerror` defaults to false, or target was skipped | Set `failonerror="true"` and verify required branches |
+| Output comes from a previous build | Output was not cleaned or verified fresh | Clean output first, then validate the artifact |
+| macOS mistakenly runs two targets | Both `family="mac"` and `family="unix"` evaluate true | Use an exclusion branch or clear target dependencies |
+| Fails in IDE but works in terminal | IDE `PATH`, working directory, JDK, or env differs | Print safe environment diagnostics and specify `dir` explicitly |
+| Path with spaces drops or splits arguments | Executable merged with flags, or bad shell quoting | Separate `executable` and use independent `<arg>` elements |
 
-**Phân tích lỗi theo từng tầng:** Nếu không thấy cả output của bước probe, xem OS và điều kiện target. Nếu probe có chạy nhưng không có `resultproperty`, xem lỗi khởi tạo process. Nếu exit code khác 0, đọc stderr và cách sử dụng tham số. Nếu exit code 0 mà artifact thiếu, kiểm tra logic của chương trình và bước kiểm tra đầu ra.
+**Layered troubleshooting:** If the probe step produces no output at all, check the OS and target conditions. If the probe runs yet `resultproperty` is unset, check process-creation errors. If the exit code is non-zero, read stderr and argument usage. If the exit code is `0` yet the artifact is missing, inspect program logic and post-build checks.
 
-## 11. Bài thực hành
+## 11. Practice Exercises
 
-**Bài 1 — Chọn Git và xử lý lỗi thiếu executable.** Tạo repository tối thiểu, dùng `build.xml` ở mục 5 và chạy `ant show-revision`. Sau đó truyền `-Dgit.executable=not-a-real-program`, quan sát Ant dừng ở bước probe với thông báo yêu cầu cấu hình công cụ. Khôi phục executable hợp lệ và chạy lại.
+**Exercise 1 — Selecting Git and Handling a Missing Executable.** Create a minimal repository, use the `build.xml` from Section 5, and run `ant show-revision`. Next, pass `-Dgit.executable=not-a-real-program` and observe Ant stopping during the probe step with a message asking to configure the tool. Restore a valid executable and rerun.
 
-**Bài 2 — Chọn script theo OS.** Tạo `scripts/export.cmd` và `scripts/export.sh` như mục 6. Trên Windows, kiểm tra nhánh `cmd.exe` được chọn; trên Linux/macOS, kiểm tra nhánh `sh` được chọn. Xóa tạm **một script của đúng nền tảng đang kiểm thử** rồi quan sát `<available>` và `<fail>` đưa ra thông báo lỗi cụ thể. Khôi phục script để kết thúc thử nghiệm.
+**Exercise 2 — Selecting Scripts by OS.** Create `scripts/export.cmd` and `scripts/export.sh` as in Section 6. On Windows, verify the `cmd.exe` branch runs; on Linux/macOS, verify the `sh` branch runs. Temporarily remove **the script for the platform under test** and observe `<available>` and `<fail>` reporting the specific error. Restore the script to complete the test.
 
-**Bài 3 — Phân biệt có file và có thể chạy.** Cấu hình một executable bằng path có tồn tại nhưng không có quyền chạy (trong môi trường thử nghiệm phù hợp). So sánh kết quả `<available type="file">` với bước probe `<exec>`. Giải thích vì sao bước đầu không đủ để xác thực tool.
+**Exercise 3 — File Existence vs. Runnability.** Point the executable to a path that exists on disk without execute permissions (in an appropriate test environment). Compare the result of `<available type="file">` with the `<exec>` probe step. Explain why the first check alone is insufficient to validate a tool.
 
-**Bài 4 — Lỗi exit code.** Tạo một script luôn trả mã `7`, gọi bằng `<exec failonerror="false" resultproperty="demo.exit">` để đọc mã thoát. Sau đó chuyển sang `failonerror="true"` trong bước nghiệp vụ và quan sát build dừng. Giải thích vai trò của `failifexecutionfails` khi process thậm chí không thể bắt đầu.
+**Exercise 4 — Non-Zero Exit Codes.** Create a script that always exits with code `7` and call it using `<exec failonerror="false" resultproperty="demo.exit">` to inspect the exit code. Then switch to `failonerror="true"` in the business step and observe the build halting. Explain the role of `failifexecutionfails` when a process cannot even start.
 
-**Bài 5 — Chuẩn bị CI đa nền tảng.** Viết bảng công cụ bắt buộc, phiên bản, lệnh probe, PATH dự kiến và đầu ra phải có cho Windows/Linux/macOS. Từ đó quyết định công cụ nào có thể thay bằng task Ant và công cụ nào cần cài/pin riêng.
+**Exercise 5 — Preparing Cross-Platform CI.** Build a table of required tools, versions, probe commands, expected `PATH`, and required outputs for Windows, Linux, and macOS. From that table, decide which tools can be replaced by Ant tasks and which must be installed or pinned explicitly.
 
-## Tài liệu tham khảo
+## References
 
-- Apache Ant — [Exec Task](https://ant.apache.org/manual/Tasks/exec.html): `executable`, `osfamily`, `arg`, `dir`, `resultproperty`, `failonerror`, `failifexecutionfails`, `timeout`, lưu ý Windows.
-- Apache Ant — [Conditions](https://ant.apache.org/manual/Tasks/conditions.html): điều kiện `<os>`, các OS family và điều kiện logic.
-- Apache Ant — [Condition Task](https://ant.apache.org/manual/Tasks/condition.html): thiết lập property dựa trên điều kiện.
-- Apache Ant — [Available Task](https://ant.apache.org/manual/Tasks/available.html): kiểm tra file, resource và `filepath`.
-- Apache Ant — [Arg/Command-line Types](https://ant.apache.org/manual/using.html#arg): phân biệt `value`, `file` và các tham số dòng lệnh.
-- Apache Ant — [Target](https://ant.apache.org/manual/targets.html): dependency và điều kiện `if`/`unless`.
-- Apache Ant — [Property](https://ant.apache.org/manual/Tasks/property.html): nạp property từ môi trường và cơ chế giá trị bất biến.
+- Apache Ant — [Exec Task](https://ant.apache.org/manual/Tasks/exec.html): `executable`, `osfamily`, `arg`, `dir`, `resultproperty`, `failonerror`, `failifexecutionfails`, `timeout`, and Windows notes.
+- Apache Ant — [Conditions](https://ant.apache.org/manual/Tasks/conditions.html): `<os>` condition, OS families, and logical combinators.
+- Apache Ant — [Condition Task](https://ant.apache.org/manual/Tasks/condition.html): setting properties conditionally.
+- Apache Ant — [Available Task](https://ant.apache.org/manual/Tasks/available.html): checking files, resources, and `filepath`.
+- Apache Ant — [Arg/Command-line Types](https://ant.apache.org/manual/using.html#arg): distinguishing `value`, `file`, and command-line arguments.
+- Apache Ant — [Target](https://ant.apache.org/manual/targets.html): dependencies and `if`/`unless` conditions.
+- Apache Ant — [Property](https://ant.apache.org/manual/Tasks/property.html): loading environment properties and immutability rules.
 
-**Kết luận thực hành:** Hãy để Ant nhận biết OS bằng `<os>`, chọn executable qua property cấu hình, rồi kiểm tra sự tồn tại hoặc chạy một probe không gây tác dụng phụ trước khi chạy tác vụ thật. Với công cụ bắt buộc, dùng mã thoát và kiểm tra artifact để dừng build khi công việc thực tế thất bại. Cách này giúp một build Ant chạy có chủ đích trên từng nền tảng và báo lỗi đủ rõ để khắc phục.
-
+**Practical conclusion:** Let Ant detect the OS via `<os>`, choose the executable via a configurable property, and verify existence or run a side-effect-free probe before running the real task. For mandatory tools, use exit codes and artifact checks to halt the build whenever real work fails. This keeps an Ant build intentional on every platform and surfaces actionable errors when things go wrong.

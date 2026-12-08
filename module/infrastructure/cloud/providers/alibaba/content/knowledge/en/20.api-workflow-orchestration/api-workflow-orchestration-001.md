@@ -1,75 +1,75 @@
-# API Gateway và quản lý vòng đời API
+# API Gateway and API Lifecycle Management
 
-## 1. Bài toán: một điểm vào API phải quản lý được cả thay đổi và rủi ro
+## 1. The problem: a single API entry point must manage both change and risk
 
-Một doanh nghiệp thương mại điện tử chạy **Spring Boot** trên **Elastic Compute Service (ECS)** và **Container Service for Kubernetes (ACK)**; dịch vụ đơn hàng dùng **ApsaraDB RDS**, ảnh sản phẩm lưu ở **Object Storage Service (OSS)**, một số xử lý bất đồng bộ dùng **Function Compute (FC)** và **EventBridge**. Mobile app, website, đối tác giao vận và dashboard nội bộ đều cần gọi API. Khi mỗi nhóm tự đưa ra URL công khai, hệ thống gặp:
+An e-commerce company runs **Spring Boot** on **Elastic Compute Service (ECS)** and **Container Service for Kubernetes (ACK)**; the order service uses **ApsaraDB RDS**, product images are stored in **Object Storage Service (OSS)**, and some asynchronous processing uses **Function Compute (FC)** and **EventBridge**. Mobile apps, websites, shipping partners, and internal dashboards all need to call APIs. When each team exposes its own public URL, the system suffers from:
 
-- Nhiều hostname/certificate và cách xác thực không nhất quán; bí mật API bị đặt trong JavaScript frontend.
-- Người dùng A có thể thử `GET /orders/{orderId}` của người dùng B nếu backend thiếu authorization.
-- Một đối tác gửi 10.000 requests/giây khiến backend RDS cạn connections trong khi các đối tác khác bị ảnh hưởng.
-- Triển khai phiên bản mới làm đổi trường JSON, client cũ lỗi; không có versioning và canary.
-- Không phân biệt lỗi gateway `route_not_found`, lỗi authentication và backend `503`.
-- Đội phát triển sửa route trong console production mà không có OpenAPI contract, test, rollback hoặc audit.
-- Chi phí gateway, public traffic, WAF, SLS và backend tăng nhưng không có owner và usage dashboard.
+- Multiple hostnames/certificates and inconsistent authentication mechanisms; API secrets placed inside frontend JavaScript.
+- User A being able to attempt `GET /orders/{orderId}` belonging to User B if the backend lacks authorization.
+- A partner sending 10,000 requests/second, exhausting backend RDS connections while other partners are impacted.
+- Deploying a new version that changes JSON fields, breaking legacy clients; no versioning or canary.
+- Inability to distinguish gateway `route_not_found` errors, authentication errors, and backend `503` errors.
+- Development teams modifying routes directly in the production console without an OpenAPI contract, tests, rollback, or audit.
+- Rising gateway, public traffic, WAF, SLS, and backend costs with no owner and no usage dashboard.
 
-**API Gateway** tạo một lớp tiếp nhận và quản trị traffic: nhận request trên domain được kiểm soát, match route/operation, áp chính sách bảo mật và lưu lượng, chọn backend, ghi metrics/logs và hỗ trợ xuất bản/thu hồi API. Tuy vậy **gateway không thay thế authorization nghiệp vụ, database transactions, event orchestration hay API design review**.
+**API Gateway** provides an ingress and traffic governance layer: receiving requests on controlled domains, matching routes/operations, applying security and traffic policies, selecting backends, recording metrics/logs, and supporting API publishing/unpublishing. However, **the gateway does not replace business authorization, database transactions, event orchestration, or API design reviews**.
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, bài thuộc chương **API và điều phối ứng dụng**. Người học xây dựng và vận hành ứng dụng trên Alibaba Cloud từ tài khoản/RAM, VPC/ECS/OSS/RDS, ACK/FC đến tích hợp sự kiện, giám sát, bảo mật và FinOps. Ở đây trọng tâm là **vòng đời API từ ý tưởng tới deprecation**, kết nối mạng/backend và kiểm soát thay đổi ở tầng API.
+In the **CLOUD_PROVIDERS_ALIBABA** module, this lesson belongs to the **API and Workflow Orchestration** chapter. Learners build and operate applications on Alibaba Cloud from accounts/RAM, VPC/ECS/OSS/RDS, ACK/FC to event integration, monitoring, security, and FinOps. Here the focus is on **the API lifecycle from concept to deprecation**, network/backend connectivity, and change control at the API layer.
 
-### Mục tiêu học tập
+### Learning objectives
 
-1. Phân biệt **Cloud-native API Gateway**, **Traditional API Gateway**, **AI Gateway**, ingress/load balancer và backend business service.
-2. Hiểu mô hình **gateway instance, domain, REST API, operation, route, service/endpoint, consumer, policy/plugin, version và publish history**.
-3. Thiết kế API contract theo **OpenAPI 3**, URI/method/status/error, pagination, idempotency, compatibility.
-4. Triển khai luồng **design → review → implement → test/mock → publish → observe → evolve → deprecate/unpublish**.
-5. Cấu hình đường mạng private từ Cloud-native API Gateway tới ACK/Nacos/FC/fixed endpoint, cùng HTTPS domain và certificate.
-6. Phân biệt **API key, HMAC, JWT**, consumer authorization và **authorization của chính nghiệp vụ**.
-7. Xây chính sách **throttling, concurrency, retry, timeout, circuit breaker, health check, canary và rollback** phù hợp tải.
-8. Quản lý shared API version qua Path/Query/Header, môi trường test/prod bằng instances riêng, publish history.
-9. Gắn quan sát **QPS, latency, gateway/backend status, SLS access logs, ARMS traces**, audit và cảnh báo.
-10. Thực hành lab an toàn, kiểm thử lỗi/tính nhất quán, sizing, FinOps và di chuyển từ Traditional.
+1. Distinguish **Cloud-native API Gateway**, **Traditional API Gateway**, **AI Gateway**, ingress/load balancers, and backend business services.
+2. Understand the model of **gateway instance, domain, REST API, operation, route, service/endpoint, consumer, policy/plugin, version, and publish history**.
+3. Design an API contract following **OpenAPI 3**, URI/method/status/error, pagination, idempotency, and compatibility.
+4. Implement the flow **design → review → implement → test/mock → publish → observe → evolve → deprecate/unpublish**.
+5. Configure private network paths from Cloud-native API Gateway to ACK/Nacos/FC/fixed endpoints, along with HTTPS domains and certificates.
+6. Distinguish **API key, HMAC, JWT**, consumer authorization, and **business-level authorization**.
+7. Build **throttling, concurrency, retry, timeout, circuit breaker, health check, canary, and rollback** policies appropriate for the load.
+8. Manage shared API versions via Path/Query/Header, test/prod environments using separate instances, and publish history.
+9. Attach observability for **QPS, latency, gateway/backend status, SLS access logs, ARMS traces**, auditing, and alerting.
+10. Practice safe labs, error/consistency testing, sizing, FinOps, and migration from Traditional.
 
-**Phạm vi:** dùng **Cloud-native API Gateway** làm tuyến triển khai mới theo tài liệu Alibaba Cloud **2026**; phần Traditional chỉ dành cho hệ đang vận hành và migration. Ví dụ API, tài nguyên và traffic là **giả định**. Không phát hành domain công khai, tạo gateway tính phí, cấp AppSecret hay chỉnh route production chỉ để đọc bài.
+**Scope:** use **Cloud-native API Gateway** as the path for new deployments according to Alibaba Cloud **2026** documentation; Traditional content is only for existing operating systems and migration. Example APIs, resources, and traffic are **illustrative**. Do not publish public domains, create billable gateways, issue AppSecrets, or edit production routes solely for reading this lesson.
 
-## 2. Chọn đúng sản phẩm trước khi thiết kế API
+## 2. Choose the right product before designing APIs
 
-Tài liệu Alibaba Cloud hiện có các tên gần nhau nhưng mô hình quản lý khác:
+Alibaba Cloud documentation currently has similar-sounding names with different management models:
 
-| Sản phẩm/lớp | Vai trò | Trường hợp dùng |
+| Product/Layer | Role | Use case |
 | --- | --- | --- |
-| **Cloud-native API Gateway** | Gateway quản trị traffic/microservices/API, tích hợp ACK/Nacos/FC và REST/HTTP/WebSocket, plugin policies | **Lựa chọn chính cho API mới** |
-| **Traditional API Gateway** | Hệ cũ với **API Group → API → Stage/Environment → App authorization** | Bảo trì và **di chuyển** hệ hiện có |
-| **AI Gateway** | Truy cập LLM/MCP models và policies theo tokens/AI workload | Học riêng khi xây AI applications |
-| **Application Load Balancer (ALB)** | HTTP(S) load balancing/routing host/path, health checks | Phân phối lưu lượng web; không tự cung cấp mọi chức năng quản trị API lifecycle |
-| **Nginx Ingress / Kubernetes Gateway API** | Cấu hình ingress/routing trong K8s | Ingress backend; cần vận hành gateway/controller |
-| **EventBridge / MNS** | Event routing, asynchronous messaging | Không thay HTTP API front door |
-| **Spring Boot application** | Authentication context, domain rules, transactions, data access | Không nên nhờ gateway quyết định mọi quyền truy cập record |
+| **Cloud-native API Gateway** | Gateway governing traffic/microservices/APIs, integrating ACK/Nacos/FC and REST/HTTP/WebSocket, plugin policies | **Primary choice for new APIs** |
+| **Traditional API Gateway** | Legacy system with **API Group → API → Stage/Environment → App authorization** | Maintaining and **migrating** existing systems |
+| **AI Gateway** | Accessing LLM/MCP models and policies by tokens/AI workload | Studied separately when building AI applications |
+| **Application Load Balancer (ALB)** | HTTP(S) load balancing/routing by host/path, health checks | Distributing web traffic; does not natively provide all API lifecycle governance features |
+| **Nginx Ingress / Kubernetes Gateway API** | Ingress/routing configuration inside K8s | Backend ingress; requires operating the gateway/controller |
+| **EventBridge / MNS** | Event routing, asynchronous messaging | Does not replace an HTTP API front door |
+| **Spring Boot application** | Authentication context, domain rules, transactions, data access | Should not rely on the gateway to decide every record-level access permission |
 
-### 2.1. Mốc ngừng cung cấp Traditional API Gateway
+### 2.1. Traditional API Gateway end-of-service milestones
 
-Theo trang **Traditional API Gateway – Product introduction** cập nhật 23/07/2026, Alibaba Cloud công bố:
+According to the **Traditional API Gateway – Product introduction** page updated 23/07/2026, Alibaba Cloud announced:
 
-| Ngày/giờ **UTC+8** | Thay đổi |
+| Date/time **UTC+8** | Change |
 | --- | --- |
-| **23/08/2026 00:00** | Ngừng mua mới Traditional API Gateway |
-| **21/03/2027 00:00** | Ngừng gia hạn và nâng cấp phiên bản |
-| **21/09/2027 00:00** | Ngừng dịch vụ Traditional API Gateway hoàn toàn |
+| **23/08/2026 00:00** | End of new purchases for Traditional API Gateway |
+| **21/03/2027 00:00** | End of renewals and version upgrades |
+| **21/09/2027 00:00** | Complete discontinuation of Traditional API Gateway service |
 
-Vì hiện tại là cuối **tháng 11/2026**, không nên hướng dẫn người học tạo **hệ Traditional mới** như phương án production dài hạn. Hãy ưu tiên **Cloud-native API Gateway**, lưu ý lộ trình migration/contract compatibility cho khách hàng cũ. Mốc có thể được nhà cung cấp cập nhật, nên kiểm [thông báo chính thức](https://www.alibabacloud.com/help/en/api-gateway/traditional-api-gateway/product-overview/what-is-api-gateway) khi lập kế hoạch sản xuất.
+Since it is currently late **November 2026**, learners should not be instructed to create **new Traditional systems** as a long-term production solution. Prioritize **Cloud-native API Gateway**, while noting the migration roadmap and contract compatibility for existing customers. Milestones may be updated by the provider, so check the [official announcement](https://www.alibabacloud.com/help/en/api-gateway/traditional-api-gateway/product-overview/what-is-api-gateway) when planning production.
 
-### 2.2. Khái niệm Traditional không ánh xạ 1:1 sang Cloud-native
+### 2.2. Traditional concepts do not map 1:1 to Cloud-native
 
-| Traditional API Gateway | Cloud-native API Gateway | Ý nghĩa |
+| Traditional API Gateway | Cloud-native API Gateway | Meaning |
 | --- | --- | --- |
-| **API Group** | Thường tương ứng **REST API** theo mô hình OpenAPI | Nhóm nhiều endpoints/operations |
-| **API trong Group** | **Operation** của REST API | Một method + operation path |
-| **Environment/Stage** (RELEASE, PRE, TEST theo cơ chế cũ) | **Không có môi trường cùng kiểu**; dùng gateway **instances** riêng để cô lập | Không copy trực tiếp logic stage routing |
-| Application + **AppKey/AppSecret** | **Consumer** + API key/JWT/HMAC policy/authorization theo khả năng hiện hành | Phải rà phương thức xác thực |
-| Xuất bản một API trong stage | Publish REST API/operations lên gateway instance và domain | Có scope/publish history khác |
+| **API Group** | Usually corresponds to a **REST API** under the OpenAPI model | Groups multiple endpoints/operations |
+| **API inside a Group** | An **Operation** of a REST API | One method + operation path |
+| **Environment/Stage** (RELEASE, PRE, TEST under the legacy mechanism) | **No equivalent environment object**; use separate gateway **instances** for isolation | Do not directly copy stage routing logic |
+| Application + **AppKey/AppSecret** | **Consumer** + API key/JWT/HMAC policy/authorization under current capabilities | Must review authentication methods |
+| Publish an API in a stage | Publish REST API/operations to a gateway instance and domain | Different scope/publish history |
 
-Tài liệu migration tháng 08/2026 xác nhận **Cloud-native không có khái niệm environments** tương đương Traditional. Không gọi instance `staging` là một **Stage object** giống hệ cũ.
+August 2026 migration documentation confirms that **Cloud-native does not have an `environments` concept** equivalent to Traditional. Do not treat a `staging` instance as a **Stage object** like the legacy system.
 
-## 3. Kiến trúc tham chiếu: Edge đến backend private
+## 3. Reference architecture: Edge to private backend
 
 ~~~mermaid
 flowchart TB
@@ -88,25 +88,25 @@ flowchart TB
     GW -. "Traces/metrics" .-> OBS["ARMS / gateway observability"]
 ~~~
 
-*Sơ đồ logic:* plugin order cụ thể do gateway config quyết định; WAF không phải tự nhiên bật cho mọi route. Gateway và backend cần **VPC/SG/route** phù hợp; không có chuyện mọi ECS/ACK/FC trong tài khoản mặc nhiên truy cập được. DNS domain và TLS là điều kiện trước khi expose public endpoint.
+*Logical diagram:* exact plugin execution order depends on gateway configuration; WAF is not automatically enabled for every route. The gateway and backend need proper **VPC/SG/routes**; not every ECS/ACK/FC resource in the account is reachable by default. A DNS domain and TLS are prerequisites before exposing a public endpoint.
 
-### 3.1. Đường đi một request
+### 3.1. Path of a request
 
-1. Client resolve `api.example.test` (domain minh họa, không dùng làm endpoint thật).
-2. TLS handshake tới listener HTTPS gateway; certificate/hostname phải hợp lệ.
-3. Gateway chọn domain → REST API base path → **operation method/path** → route policy.
-4. Policy kiểm **consumer authentication** và **consumer authorization**, rate limits, WAF/filters nếu bật.
-5. Gateway chuyển request đến backend **service** đã đăng ký và health checks bảo đảm còn healthy endpoints.
-6. Backend kiểm user/tenant/record permission, thực hiện nghiệp vụ/RDS transaction/OSS operation.
-7. Response đi ngược lại, gateway ghi access log/metrics, client nhận status/body.
+1. Client resolves `api.example.test` (illustrative domain, do not use as a real endpoint).
+2. TLS handshake to the gateway HTTPS listener; the certificate/hostname must be valid.
+3. Gateway selects domain → REST API base path → **operation method/path** → route policy.
+4. Policy checks **consumer authentication** and **consumer authorization**, rate limits, and WAF/filters if enabled.
+5. Gateway forwards the request to the registered backend **service**, and health checks ensure healthy endpoints remain.
+6. Backend checks user/tenant/record permissions and executes business logic/RDS transactions/OSS operations.
+7. Response travels back, the gateway records access logs/metrics, and the client receives the status/body.
 
-**Kết luận về trust boundary:** `JWT valid` ở gateway chỉ xác minh token theo policy cấu hình; backend vẫn phải kiểm `tenantId`, `orderId`, scope và quyền truy cập thực tế. Không biến `X-User-Id` do client tự gửi thành trusted identity.
+**Trust boundary conclusion:** `JWT valid` at the gateway only verifies the token according to configured policies; the backend must still verify `tenantId`, `orderId`, scopes, and actual access permissions. Never treat a client-supplied `X-User-Id` as a trusted identity.
 
-### 3.2. Gateway không phải database or orchestration engine
+### 3.2. The gateway is not a database or orchestration engine
 
-API Gateway xử lý **HTTP request flow**; không bảo đảm distributed transaction giữa RDS + OSS + FC. Tác vụ dài như tạo báo cáo 20 phút nên dùng **202 Accepted + job ID**, đẩy work qua EventBridge/MNS/FC/ACK worker và cung cấp API tra trạng thái, thay vì giữ HTTP connection cho đến khi xong.
+API Gateway handles the **HTTP request flow**; it does not guarantee distributed transactions across RDS + OSS + FC. Long-running tasks such as generating a 20-minute report should use **202 Accepted + job ID**, offload work via EventBridge/MNS/FC/ACK workers, and provide a status-lookup API rather than holding an HTTP connection open until completion.
 
-## 4. Từ API contract tới API lifecycle
+## 4. From API contract to API lifecycle
 
 ~~~mermaid
 flowchart LR
@@ -125,11 +125,11 @@ flowchart LR
     DEPRECATE --> UNPUB["Unpublish after consumers migrate"]
 ~~~
 
-**API lifecycle không kết thúc khi nhận HTTP 200 lần đầu.** Thay đổi payload, auth policy, quota, backend hostname và SDK có thể phá client sau ngày publish. Mỗi thay đổi cần version/change owner, test và rollback plan.
+**The API lifecycle does not end upon receiving the first HTTP 200.** Changes to payloads, auth policies, quotas, backend hostnames, and SDKs can break clients after publish day. Every change needs a version/change owner, tests, and a rollback plan.
 
-### 4.1. Ma trận trách nhiệm theo giai đoạn
+### 4.1. Responsibility matrix by phase
 
-| Giai đoạn | Đầu ra | Người chịu trách nhiệm |
+| Phase | Deliverable | Responsible owner |
 | --- | --- | --- |
 | Discover | Use cases, personas, clients, data classification, SLA | Product/API owner |
 | Design | OpenAPI, schemas, error contract, auth, deprecation policy | Backend architect + API consumers |
@@ -141,29 +141,29 @@ flowchart LR
 | Evolve | Compatible releases, major version, SDK migration | API owner + client teams |
 | Retire | Sunset notice, migration, revoke access/unpublish | API governance |
 
-## 5. Ba loại API trong Cloud-native Gateway
+## 5. Three API types in Cloud-native Gateway
 
-| Loại | Mô hình | Khi chọn |
+| Type | Model | When to choose |
 | --- | --- | --- |
-| **REST API** | Business API với operations (method + path), request/response definitions, version, SDK/docs | Hợp đồng API hướng client và quản trị vòng đời rõ |
-| **HTTP API** | Route-based API nhẹ, forwarding HTTP traffic và policies | Expose K8s ingress/microservices nhanh, không cần REST contract chi tiết |
-| **WebSocket API** | Upgrade connection, trao đổi song công lâu dài | Chat realtime, push, collaboration |
+| **REST API** | Business API with operations (method + path), request/response definitions, version, SDK/docs | Client-facing API contracts and clear lifecycle governance |
+| **HTTP API** | Lightweight route-based API, forwarding HTTP traffic and policies | Quickly exposing K8s ingress/microservices without needing a detailed REST contract |
+| **WebSocket API** | Connection upgrade, long-lived full-duplex exchange | Real-time chat, push, collaboration |
 
-Trong bài, ta dùng **REST API** vì cần **OpenAPI contract, consumer authentication, versioning, publish/unpublish và SDK**. Không tự coi HTTP API là tên khác của một REST API operation; UI/routes và khả năng quản trị có khác biệt.
+In this lesson, we use **REST API** because we need **OpenAPI contracts, consumer authentication, versioning, publish/unpublish, and SDKs**. Do not treat HTTP API as another name for a REST API operation; UI/routes and governance capabilities differ.
 
-### 5.1. REST API bên ngoài và bên trong instance
+### 5.1. REST APIs outside vs inside an instance
 
-Tài liệu **Create a REST API and add an operation** phân biệt:
+The **Create a REST API and add an operation** documentation distinguishes:
 
-- **Shared API (outside an instance):** definition quản lý tập trung, có thể publish lên nhiều instances và hỗ trợ **version management**.
-- **Instance-scoped API (inside an instance):** definition trong instance, phù hợp cô lập tài nguyên hoặc API chỉ thuộc một gateway, **không hỗ trợ add versions** theo hướng dẫn quản lý hiện hành.
+- **Shared API (outside an instance):** centrally managed definition that can be published to multiple instances and supports **version management**.
+- **Instance-scoped API (inside an instance):** definition inside an instance, suited for resource isolation or APIs belonging to a single gateway; **does not support adding versions** according to current management documentation.
 
-**Điểm thực hành quan trọng:** muốn cung cấp API `v1` và `v2` có contract/version khác nhau, **xác nhận dùng Shared API** nếu cần version feature có sẵn. Không tự hứa instance-scoped API có menu Add Version.
+**Key practical point:** if you want to provide `v1` and `v2` APIs with different contracts/versions, **confirm using a Shared API** if built-in version features are needed. Do not assume an instance-scoped API has an Add Version menu.
 
-## 6. Mô hình resource: instance, domain, API, operation, service
+## 6. Resource model: instance, domain, API, operation, service
 
 ~~~text
-Region: Singapore (ví dụ)
+Region: Singapore (example)
   VPC: vpc-shop
     Gateway instance: apig-shop-staging
       Domain: api-staging.example.test
@@ -187,11 +187,11 @@ Region: Singapore (ví dụ)
     retail-orders v1 → production, approved
 ~~~
 
-**Lưu ý:** API global/shared vẫn có scope/Region và attachment rules của sản phẩm; không suy `Shared API` nghĩa API tự chạy trên mọi Region hoặc tự có public endpoint. Domain name, TLS, gateway instance và backend service phải được cấu hình/publish đúng.
+**Note:** Global/shared APIs still have product Region scope and attachment rules; do not infer that `Shared API` means the API automatically runs in every Region or automatically has a public endpoint. Domain names, TLS, gateway instances, and backend services must be properly configured and published.
 
-### 6.1. Cách tính URL khi bật version theo Path
+### 6.1. How URLs are computed when Path versioning is enabled
 
-Với domain `api.example.test`, base path `/shop`, version `v1`, operation `/orders/{orderId}`:
+With domain `api.example.test`, base path `/shop`, version `v1`, and operation `/orders/{orderId}`:
 
 ~~~http
 GET /shop/v1/orders/ord-demo-1001 HTTP/1.1
@@ -200,29 +200,29 @@ Authorization: Bearer <REDACTED_JWT>
 Accept: application/json
 ~~~
 
-Giá trị `v1` là cách **đặt version identifier minh họa**; kiểm định dạng version actual trong console. Nếu chọn version usage **Query** hoặc **Header**, request URL/path tương ứng thay đổi; đừng định nghĩa cả `v1` trên path rồi lại yêu cầu header version khi không có quy ước.
+The value `v1` is an **illustrative version identifier convention**; verify the actual version format in the console. If you select **Query** or **Header** version usage, the request URL/path changes accordingly; do not put `v1` in the path while also requiring a version header without an explicit convention.
 
-### 6.2. Hậu quả của operation routing không rõ
+### 6.2. Consequences of unclear operation routing
 
-`GET /orders/{id}` và `GET /orders/search` có khả năng trùng pattern nếu không định tuyến cẩn thận; tránh wildcard quá rộng, overlap domains/base paths và những route catch-all có thể nhận request sai. Kiểm **HTTP method + exact operation path** trong staging và negative tests `405/404` trước publish.
+`GET /orders/{id}` and `GET /orders/search` can collide on pattern matching if not routed carefully; avoid overly broad wildcards, overlapping domains/base paths, and catch-all routes that might intercept the wrong requests. Test **HTTP method + exact operation path** in staging along with `405/404` negative tests before publishing.
 
-## 7. Thiết kế API-first với OpenAPI 3
+## 7. API-first design with OpenAPI 3
 
-Một hợp đồng API tốt mô tả **endpoint, schemas, auth, error responses, pagination, idempotency và backward compatibility**, độc lập với implementation cụ thể trong Spring Boot/FC.
+A solid API contract describes **endpoints, schemas, auth, error responses, pagination, idempotency, and backward compatibility**, independent of the specific Spring Boot/FC implementation.
 
 ~~~yaml
 openapi: 3.0.3
 info:
   title: Retail Orders API
   version: "1.0.0"
-  description: Contract mẫu không chứa dữ liệu thật.
+  description: Sample contract containing no real data.
 servers:
   - url: https://api.example.test/shop/v1
 paths:
   /orders/{orderId}:
     get:
       operationId: getOrderById
-      summary: Lấy chi tiết đơn hàng
+      summary: Get order details
       security:
         - bearerAuth: []
       parameters:
@@ -244,7 +244,7 @@ paths:
   /orders:
     post:
       operationId: createOrder
-      summary: Tạo đơn có idempotency key
+      summary: Create order with idempotency key
       security:
         - bearerAuth: []
       parameters:
@@ -284,60 +284,60 @@ components:
         total: { type: number, format: double }
 ~~~
 
-**Lưu ý:** Đây là **OpenAPI mô tả interface**, không phải config Alibaba Cloud thực thi tự động. `total` dùng number/double cho dễ đọc; hệ thống tiền tệ nên dùng **integer minor units hoặc decimal-safe string**, không sử dụng floating point để tính số tiền thật. Domain `example.test` chỉ là địa chỉ minh họa.
+**Note:** This is an **OpenAPI interface description**, not an Alibaba Cloud config that executes automatically. `total` uses number/double for readability; monetary systems should use **integer minor units or decimal-safe strings**, never floating point to compute real monetary amounts. The `example.test` domain is strictly an illustrative address.
 
-### 7.1. Định nghĩa không đồng nghĩa runtime validation
+### 7.1. Definition does not equal runtime validation
 
-Tài liệu Cloud-native **Create REST API and add operation** ghi rõ **Request Definition** và **Response Definition** trên operation được dùng cho **SDK/document generation**, **không tự validate nội dung ở runtime**. Muốn chặn `quantity=-3` hoặc JSON sai định dạng cần **validation tại backend** hoặc policy/plugin được hỗ trợ đã cấu hình rõ; đừng nghĩ import OpenAPI đã biến gateway thành schema validator.
+The Cloud-native **Create REST API and add operation** documentation explicitly notes that **Request Definition** and **Response Definition** on an operation are used for **SDK/document generation** and **do not automatically validate content at runtime**. To block `quantity=-3` or malformed JSON, you need **backend validation** or an explicitly configured supported policy/plugin; do not assume importing OpenAPI turns the gateway into a schema validator.
 
-### 7.2. REST semantics cần thống nhất
+### 7.2. REST semantics to standardize
 
-| Method / status | Ý nghĩa đề xuất | Điều phải kiểm |
+| Method / status | Recommended meaning | What must be checked |
 | --- | --- | --- |
-| GET /orders/{id} → 200 | Đọc tài nguyên | Không rò rỉ order của tenant khác |
-| GET → 404 | Không tồn tại **hoặc che giấu tài nguyên** theo security policy | Không tạo enumeration side-channel |
-| POST /orders → 201 | Tạo tài nguyên | Idempotency key và duplicate handling |
-| POST /jobs → 202 | Chấp nhận tác vụ bất đồng bộ | Cung cấp job ID/status API |
-| PATCH → 200/204 | Cập nhật một phần | ETag/version/precondition nếu cạnh tranh |
-| 400/422 | Input invalid theo contract | Lỗi có code rõ, không lộ stack trace |
-| 401 | Chưa xác thực | Chỉ ra nhu cầu credentials, không log tokens |
-| 403 | Không được phép | Backend vẫn kiểm ACL/tenant |
+| GET /orders/{id} → 200 | Read resource | Do not leak another tenant's order |
+| GET → 404 | Does not exist **or hide resource existence** per security policy | Do not create an enumeration side-channel |
+| POST /orders → 201 | Create resource | Idempotency key and duplicate handling |
+| POST /jobs → 202 | Accept asynchronous task | Provide job ID/status API |
+| PATCH → 200/204 | Partial update | ETag/version/precondition under contention |
+| 400/422 | Input invalid per contract | Clear error code, do not expose stack traces |
+| 401 | Unauthenticated | Indicate credentials required, do not log tokens |
+| 403 | Forbidden | Backend still verifies ACL/tenant |
 | 409 | Conflict | Version mismatch/idempotency mismatch |
-| 429 | Rate limit | Retry-After theo khả năng và bounded retries |
-| 5xx | Server/gateway/backend lỗi | Trace ID, SLO, retry policy |
+| 429 | Rate limit | `Retry-After` if supported and bounded retries |
+| 5xx | Server/gateway/backend error | Trace ID, SLO, retry policy |
 
-**API governance** còn gồm thống nhất query pagination (`cursor`), sorting, timezone, error shape và backward compatibility. Không dùng `GET` cho hành động ghi dữ liệu vì browser/cache/crawler có thể gửi lại GET.
+**API governance** also includes standardizing query pagination (`cursor`), sorting, timezones, error shapes, and backward compatibility. Never use `GET` for data-mutating actions because browsers/caches/crawlers can resend GET requests.
 
-## 8. Tư duy contract versioning trước khi phát hành
+## 8. Contract versioning mindset before release
 
-| Thay đổi | Có breaking change? | Cách xử lý |
+| Change | Breaking change? | How to handle |
 | --- | --- | --- |
-| Thêm optional response field | Thường **không** nếu clients tolerant | Contract test |
-| Thêm required request field | Có | New major version hoặc migration |
-| Đổi kiểu `total` number → string | Có thể | Version rõ ràng |
-| Đổi HTTP status / error code semantics | Có thể | Consumer contract review |
-| Bỏ `GET /orders/{id}` | Có | Deprecated window + unpublish |
-| Chuyển auth public → JWT | Có với clients cũ | Phased rollout, consumer grants và docs |
-| Đổi backend implementation nhưng giữ contract | Không nhất thiết | Canary và regression |
-| Thêm rate limit rất thấp | Có thể là compatibility issue vận hành | Notify clients + quota policy |
+| Add optional response field | Usually **no** if clients are tolerant | Contract test |
+| Add required request field | Yes | New major version or migration |
+| Change `total` type number → string | Possibly | Explicit versioning |
+| Change HTTP status / error code semantics | Possibly | Consumer contract review |
+| Remove `GET /orders/{id}` | Yes | Deprecation window + unpublish |
+| Switch auth public → JWT | Yes for legacy clients | Phased rollout, consumer grants, and docs |
+| Change backend implementation while keeping contract | Not necessarily | Canary and regression |
+| Add a very low rate limit | Can be an operational compatibility issue | Notify clients + quota policy |
 
-**Không ép mọi API thay đổi vào `v2`**; version chỉ khi contract/behavior công khai bị phá vỡ đáng kể. Đồng thời “non-breaking” chỉ là giả thuyết cần test: một client codegen strict có thể lỗi khi gặp enum value mới.
+**Do not force every API change into `v2`**; version only when the public contract/behavior is significantly broken. At the same time, "non-breaking" is only a hypothesis until tested: a strict code-generated client can fail when encountering a new enum value.
 
-## 9. Chuẩn bị Cloud-native API Gateway instance
+## 9. Preparing a Cloud-native API Gateway instance
 
-Theo tài liệu **Create a gateway instance** cập nhật 25/08/2026, cần xác nhận trước:
+According to the **Create a gateway instance** documentation updated 25/08/2026, confirm beforehand:
 
-1. **Region** cùng backend hoặc đường kết nối mạng có thể truy cập.
-2. **VPC + vSwitch** đã được tạo, nên đặt gateway cùng VPC với services khi tích hợp mặc định.
-3. **Service-linked role** cần thiết cho tích hợp ACK/VPC/SLB/MSE và FC được cấp theo quy trình IAM.
-4. **Instance specification/capacity** và billing mode được duyệt; sandbox cũng có thể tính phí.
-5. **Domain certificate** hợp lệ, sở hữu domain và DNS plan.
-6. **Service discovery** và security group rules cho gateway → backend.
-7. **Observability** SLS/metrics cùng data classification/retention.
+1. **Region** matching the backend or having reachable network connectivity.
+2. **VPC + vSwitch** already created; place the gateway in the same VPC as services for default integration.
+3. **Service-linked roles** required for ACK/VPC/SLB/MSE and FC integration granted per IAM process.
+4. **Instance specification/capacity** and billing mode approved; sandboxes can also incur charges.
+5. Valid **domain certificate**, domain ownership, and DNS plan.
+6. **Service discovery** and security group rules for gateway → backend.
+7. **Observability** SLS/metrics along with data classification/retention.
 
-Tài liệu nêu service-linked roles như `AliyunServiceRoleForNativeApiGw` và role policy liên quan invoke FC; **không dùng root AccessKey hoặc cấp admin toàn account** cho developer chỉ vì muốn kết nối backend.
+Documentation mentions service-linked roles such as `AliyunServiceRoleForNativeApiGw` and role policies related to invoking FC; **do not use a root AccessKey or grant account-wide admin** to developers just to connect backends.
 
-### 9.1. Network access phải đi qua đường cho phép
+### 9.1. Network access must follow permitted paths
 
 ~~~text
 Gateway (VPC A/vSwitch A)
@@ -345,31 +345,31 @@ Gateway (VPC A/vSwitch A)
   → ACK service endpoints in same reachable VPC
   → or fixed address / DNS / FC connector with permissions
 
-Nếu backend ở VPC B:
-  cần CEN/PrivateLink/route theo docs, SG ingress/egress, DNS.
+If the backend is in VPC B:
+  requires CEN/PrivateLink/routes per docs, SG ingress/egress, DNS.
 
-Nếu backend public Internet:
-  có thể cần NAT Internet egress theo kiến trúc và docs.
+If the backend is on the public Internet:
+  may require NAT Internet egress per architecture and docs.
 ~~~
 
-Không tự suy rằng một `service` trong gateway UI tự mở route mạng. Với ACK, gateway cần quyền khám phá service endpoints và SG cho phép đúng port. Backend RDS **không nên expose trực tiếp qua API Gateway**; business API trên ACK/ECS quyết định query và quyền dữ liệu.
+Do not assume creating a `service` in the gateway UI automatically opens network routes. With ACK, the gateway needs permission to discover service endpoints and SGs must allow the exact port. An RDS backend **should not be exposed directly through API Gateway**; business APIs on ACK/ECS control queries and data permissions.
 
-### 9.2. Health checks, readiness và failover
+### 9.2. Health checks, readiness, and failover
 
-Một backend còn TCP reachable nhưng không kết nối được RDS vẫn có thể trả lỗi. Tùy kiến trúc, dùng **health/readiness** tách liveness, kiểm load balancer/gateway active health-check settings, circuit breaking và deployment graceful shutdown. Tránh readiness sâu làm mọi Pod `unready` cùng lúc vì dependency chung bị chập chờn.
+A backend that is still TCP reachable but cannot connect to RDS can still return errors. Depending on architecture, use **health/readiness** separated from liveness, check load balancer/gateway active health-check settings, circuit breaking, and graceful deployment shutdown. Avoid deep readiness checks that mark all Pods `unready` simultaneously due to a flaky shared dependency.
 
-## 10. Tạo REST API, operation và backend service
+## 10. Creating REST APIs, operations, and backend services
 
-Luồng console trong Cloud-native:
+Console flow in Cloud-native:
 
-1. **Cloud-native API Gateway → API → Create API → REST API** để tạo **Shared API**, hoặc vào **Instance → API → Create API** cho instance-scoped API.
-2. Đặt `API Name`, `Base path`, version management/usage (nếu supported), description và resource group.
-3. Chọn/đăng ký **domain name** có HTTPS certificate, rồi định nghĩa operation `GET /orders/{orderId}` / `POST /orders`.
-4. Gắn request/response definitions và **backend service** vào routes; với Shared API có thể chọn instance/domain/scenario khi publish.
-5. Cấu hình **consumer auth/authorization**, limit, security plugins và logging trước public release.
-6. Test trên sandbox/staging instance, publish, kiểm endpoint thực và version.
+1. **Cloud-native API Gateway → API → Create API → REST API** to create a **Shared API**, or go to **Instance → API → Create API** for an instance-scoped API.
+2. Set `API Name`, `Base path`, version management/usage (if supported), description, and resource group.
+3. Select/register a **domain name** with an HTTPS certificate, then define operations `GET /orders/{orderId}` / `POST /orders`.
+4. Attach request/response definitions and **backend services** to routes; with Shared APIs you can choose instance/domain/scenario when publishing.
+5. Configure **consumer auth/authorization**, limits, security plugins, and logging before public release.
+6. Test on a sandbox/staging instance, publish, and verify the real endpoint and version.
 
-**Backend service sources theo docs** bao gồm **ACK**, **MSE Nacos**, **fixed IP**, **DNS name** và **Function Compute**. Có thể tạo route tới service có sẵn; nếu chưa nhận service endpoints, kiểm đồng bộ/refresh, registry và SG. Không trỏ production route tới DNS/IP của staging do copy cấu hình.
+**Backend service sources per docs** include **ACK**, **MSE Nacos**, **fixed IP**, **DNS name**, and **Function Compute**. You can create routes to existing services; if service endpoints are not picked up yet, check sync/refresh, registry, and SGs. Never point a production route to a staging DNS/IP due to copied configuration.
 
 ### 10.1. Backend vs OpenAPI operation path
 
@@ -383,175 +383,175 @@ Gateway route:
   Auth: consumer JWT + authorization
   Backend service: order-api-prod (ACK, port 8080)
 
-Backend implementation có thể nhận:
+Backend implementation may receive:
   GET /internal/orders/ord-1001
 
-Path mapping/rewrite phải được cấu hình cụ thể nếu khác public path.
+Path mapping/rewrite must be explicitly configured if different from the public path.
 ~~~
 
-**Không mặc định gateway tự rewrite** `/shop/v1/orders/ord-1001` thành `/internal/orders/ord-1001`; kiểm route policy/transformation plugin và integration tests.
+**Do not assume the gateway automatically rewrites** `/shop/v1/orders/ord-1001` to `/internal/orders/ord-1001`; check route policies/transformation plugins and integration tests.
 
-## 11. HTTPS domain, TLS certificate và DNS
+## 11. HTTPS domain, TLS certificate, and DNS
 
-Một API public production phải dùng **custom domain** do tổ chức quản lý và **TLS**; không dùng domain mặc định hoặc HTTP plaintext để truyền token/PII. Cloud-native API Gateway hỗ trợ HTTP/HTTPS, và theo tài liệu **Create a domain name** cập nhật 01/09/2026, domain có thể cấu hình HTTPS certificates, luôn sử dụng HTTPS và HTTP/2 theo điều kiện gateway.
+A public production API must use an organization-managed **custom domain** and **TLS**; never use default domains or plaintext HTTP to transmit tokens/PII. Cloud-native API Gateway supports HTTP/HTTPS, and according to **Create a domain name** updated 01/09/2026, domains can configure HTTPS certificates, enforce HTTPS, and use HTTP/2 per gateway conditions.
 
-| Thành phần | Cần làm | Sai lầm phổ biến |
+| Component | Required action | Common mistake |
 | --- | --- | --- |
-| DNS zone | `api.shop.example.com`, record trỏ tới gateway ingress theo docs | Trỏ nhầm production qua staging |
-| Certificate | Certificate đúng hostname, còn hạn, chain/cipher phù hợp | Wildcard cert không khớp nhiều cấp subdomain |
-| TLS policy | Bật HTTPS, TLS version/cipher suite phù hợp | Để token chạy qua HTTP |
-| Gateway domain | Bind domain với gateway/REST API đúng scope | Chỉ tạo DNS mà chưa publish API |
-| Rotation | Alert trước expiry, test chứng chỉ mới | Đợi cert hết hạn |
-| Rollback | TTL/DNS plan, old gateway trong transition | Xóa old listener ngay sau đổi DNS |
+| DNS zone | `api.shop.example.com`, record pointing to gateway ingress per docs | Accidentally pointing production to staging |
+| Certificate | Certificate matching hostname, unexpired, valid chain/ciphers | Wildcard cert not matching multi-level subdomains |
+| TLS policy | Enable HTTPS, appropriate TLS version/cipher suite | Allowing tokens over HTTP |
+| Gateway domain | Bind domain to gateway/REST API in the right scope | Creating DNS without publishing the API |
+| Rotation | Alert before expiry, test new certificate | Waiting until cert expires |
+| Rollback | TTL/DNS plan, keep old gateway during transition | Deleting old listener immediately after DNS change |
 
-### 11.1. Wildcard DNS không đồng nghĩa wildcard certificate ở mọi cấp
+### 11.1. Wildcard DNS does not mean a multi-level wildcard certificate
 
-Ví dụ `*.shop.example.com` thường chỉ bao phủ **một cấp** như `api.shop.example.com`, không bao phủ `v1.api.shop.example.com` theo semantics TLS certificate wildcard. Phải test hostname/SNI và certificate chain. Tài liệu cloud-native domain management còn chú ý wildcard domain matching có thể rộng hơn certificate wildcard, nên **match route** và **chứng chỉ** là hai việc khác nhau.
+For example, `*.shop.example.com` typically covers only **one level** such as `api.shop.example.com`, not `v1.api.shop.example.com` under TLS wildcard certificate semantics. You must test hostname/SNI and the certificate chain. Cloud-native domain management docs also note that wildcard domain matching can be broader than certificate wildcards, so **route matching** and **certificates** are two separate concerns.
 
-### 11.2. ICP filing khi triển khai tại Trung Quốc đại lục
+### 11.2. ICP filing when deploying in Mainland China
 
-Với custom domain gắn Cloud-native API Gateway ở Region Trung Quốc đại lục, cần **ICP filing** theo quy định và hướng dẫn Alibaba Cloud. Các Region ngoài Trung Quốc đại lục có điều kiện khác; kiểm dữ liệu và vùng pháp lý trước khi chọn Region.
+For custom domains attached to Cloud-native API Gateway in Mainland China Regions, **ICP filing** is required per regulations and Alibaba Cloud guidelines. Regions outside Mainland China have different requirements; verify data and jurisdictional rules before choosing a Region.
 
-### 11.3. Client TLS và backend TLS là hai chặng khác nhau
+### 11.3. Client TLS and backend TLS are two separate hops
 
 ~~~text
-Mobile client ── HTTPS/TLS ──► Gateway ── HTTP hoặc HTTPS ──► ACK service
-        Chặng 1                              Chặng 2
+Mobile client ── HTTPS/TLS ──► Gateway ── HTTP or HTTPS ──► ACK service
+        Hop 1                                    Hop 2
 ~~~
 
-Chặng client→gateway có HTTPS **không tự đảm bảo** gateway→backend cũng mã hóa. Khi có yêu cầu bảo mật end-to-end, cấu hình upstream HTTPS/mTLS và chứng thư tin cậy theo policy sản phẩm, kiểm host verification. Trong VPC, **private** chỉ hạn chế phạm vi mạng, không tự thay IAM và encryption.
+Having HTTPS on client→gateway **does not guarantee** gateway→backend is also encrypted. When end-to-end encryption is required, configure upstream HTTPS/mTLS and trusted certificates per product policy, and verify host validation. Inside a VPC, **private** only restricts network reachability; it does not replace IAM and encryption.
 
-## 12. Consumer authentication: API key, JWT và HMAC
+## 12. Consumer authentication: API key, JWT, and HMAC
 
-Cloud-native REST API hỗ trợ **API key, JSON Web Token (JWT), HMAC** ở policy tương ứng. Traditional có **AppCode, AppKey/AppSecret signature, JWT** với mô hình authorization khác. Không sao chép AppCode vào REST API Cloud-native rồi giả định cùng semantics.
+Cloud-native REST APIs support **API key, JSON Web Token (JWT), and HMAC** under the corresponding policies. Traditional has **AppCode, AppKey/AppSecret signatures, and JWT** with a different authorization model. Do not copy AppCode into a Cloud-native REST API and assume identical semantics.
 
-| Cách xác thực | Cách hoạt động | Phù hợp | Rủi ro và yêu cầu |
+| Auth method | How it works | Suitable for | Risks and requirements |
 | --- | --- | --- | --- |
-| **API key** | Client đưa key, gateway tra consumer | Server-to-server/lab | Key lộ → impersonation; rotate, HTTPS |
-| **HMAC** | Signature từ secret + canonical request | Đối tác backend-to-backend | Clock, canonicalization, replay protection |
-| **JWT** | Signed token chứa claims, gateway verify | Mobile/web/API consumers có IdP | Validate issuer/audience/alg/expiry; backend RBAC/ABAC |
-| **Không auth** | Bỏ credential ở gateway | Chỉ health/mock public không nhạy cảm nếu được phép | **Không** dùng với đơn hàng/PII |
-| **Traditional AppCode/digest** | Cơ chế hệ cũ | Migration | Không lưu AppSecret vào frontend |
+| **API key** | Client presents key, gateway looks up consumer | Server-to-server/lab | Key leak → impersonation; rotate, HTTPS |
+| **HMAC** | Signature from secret + canonical request | B2B backend-to-backend | Clock skew, canonicalization, replay protection |
+| **JWT** | Signed token with claims, gateway verifies | Mobile/web/API consumers with IdP | Validate issuer/audience/alg/expiry; backend RBAC/ABAC |
+| **No auth** | Skip credentials at gateway | Only non-sensitive public health/mock if permitted | **Never** use for orders/PII |
+| **Traditional AppCode/digest** | Legacy mechanism | Migration | Never store AppSecret in frontend |
 
-**Quan trọng theo docs Cloud-native 2026:** sau khi bật **consumer authentication**, phải **gắn consumer authorization vào REST API/route**; nếu không, request có thể bị từ chối dù token/key hợp lệ. Thay đổi policy auth có thể phải **republish API** mới có hiệu lực.
+**Important per 2026 Cloud-native docs:** after enabling **consumer authentication**, you must **bind consumer authorization to the REST API/route**; otherwise, requests may be rejected even with a valid token/key. Auth policy changes may require **republishing the API** to take effect.
 
-### 12.1. Authentication khác authorization
+### 12.1. Authentication is different from authorization
 
 ~~~mermaid
 flowchart LR
-    REQ["GET /orders/ord-1001 + JWT"] --> JWT{"Signature/iss/aud/exp hợp lệ?"}
+    REQ["GET /orders/ord-1001 + JWT"] --> JWT{"Signature/iss/aud/exp valid?"}
     JWT -->|No| E401["401 unauthenticated"]
-    JWT -->|Yes| CONS{"Consumer có quyền gọi API?"}
+    JWT -->|Yes| CONS{"Consumer authorized to call API?"}
     CONS -->|No| E403["403 unauthorized"]
     CONS -->|Yes| BACK["Spring Boot / ACK backend"]
-    BACK --> ACL{"user thuộc tenant và sở hữu order?"}
-    ACL -->|No| E404["404/403 theo contract"]
+    BACK --> ACL{"User in tenant and owns order?"}
+    ACL -->|No| E404["404/403 per contract"]
     ACL -->|Yes| OK["200 order details"]
 ~~~
 
-*HTTP codes trong sơ đồ là quy ước thiết kế; gateway thực tế trả mã theo policy và engine version.* JWT có chữ ký hợp lệ **không** cấp quyền xem mọi `orderId`. Backend phải lấy user/tenant identity từ verified claims/đường trusted, không tin `tenantId` do URL/query tự khai.
+*HTTP codes in the diagram are design conventions; actual gateways return codes per policy and engine version.* A JWT with a valid signature **does not** grant permission to view every `orderId`. The backend must extract user/tenant identity from verified claims/trusted channels and never trust a self-declared `tenantId` from the URL/query.
 
-### 12.2. Checklist JWT
+### 12.2. JWT checklist
 
-- Allowlist **thuật toán ký**, từ chối `alg=none`/mismatch.
-- Verify **issuer (`iss`)**, **audience (`aud`)**, expiry (`exp`), not-before (`nbf`) và clock skew.
-- Quản lý **JWKS/key rotation** và cache TTL, có runbook khi IdP outage.
-- Kiểm **scope/consumer mapping** của gateway policy.
-- Áp **business authorization** theo user ID/tenant ID, order ownership.
-- Tránh đưa access token vào **query string**, log hoặc client bundle.
-- Không log JWT toàn vẹn; dùng request ID và masked subject khi cần.
+- Allowlist **signing algorithms**, rejecting `alg=none`/mismatches.
+- Verify **issuer (`iss`)**, **audience (`aud`)**, expiry (`exp`), not-before (`nbf`), and clock skew.
+- Manage **JWKS/key rotation** and cache TTL, with a runbook for IdP outages.
+- Check **scope/consumer mapping** in the gateway policy.
+- Enforce **business authorization** by user ID/tenant ID and order ownership.
+- Avoid putting access tokens in **query strings**, logs, or client bundles.
+- Never log full JWTs; use request IDs and masked subjects when needed.
 
-### 12.3. API key và secret hygiene
+### 12.3. API key and secret hygiene
 
-API key/HMAC secret là bí mật. Lưu trong secrets manager/CI secret store được duyệt, rotate, phân quyền per consumer, disable khi bị lộ, không đưa vào Git, OpenAPI hay SLS. Key trong HTTPS vẫn có thể lộ ở browser devtools và logs.
+API keys/HMAC secrets are secrets. Store them in an approved secrets manager/CI secret store, rotate them, scope permissions per consumer, disable upon compromise, and never put them in Git, OpenAPI, or SLS. Keys sent over HTTPS can still be exposed in browser devtools and logs.
 
-### 12.4. HMAC không tự nhiên chống replay
+### 12.4. HMAC does not automatically prevent replay
 
-HMAC chứng minh bên gửi có secret và message không bị thay đổi theo canonicalization. Chống replay cần **timestamp, nonce, request ID, replay cache/expiration** nếu tính năng hỗ trợ hoặc backend thực hiện. Tài liệu migration tháng 08/2026 nêu **Cloud-native khi đó chưa có anti-replay feature** tương đương Traditional; kiểm engine version hiện hành trước khi chuyển API tài chính.
+HMAC proves the sender possesses the secret and the message was not tampered with per canonicalization. Replay protection requires **timestamp, nonce, request ID, and replay cache/expiration** if supported by features or implemented by the backend. August 2026 migration docs note that **Cloud-native at that time did not have an anti-replay feature** equivalent to Traditional; check the current engine version before migrating financial APIs.
 
-## 13. Consumer và cấp quyền truy cập
+## 13. Consumers and access grants
 
-Một đối tác giao hàng và ứng dụng web nội bộ nên có **consumer identities** riêng theo ứng dụng, môi trường và phạm vi:
+A shipping partner and an internal web app should have separate **consumer identities** per application, environment, and scope:
 
-| Consumer | API được phép | Quota minh họa | Owner |
+| Consumer | Permitted APIs | Illustrative quota | Owner |
 | --- | --- | --- | --- |
 | `partner-shipping-prod` | `GET /orders/{id}/status` | 50 req/s | Partner integration |
-| `mobile-shop-prod` | `GET /orders/{id}`, `POST /orders` | Theo capacity | Mobile/Identity |
+| `mobile-shop-prod` | `GET /orders/{id}`, `POST /orders` | Per capacity | Mobile/Identity |
 | `internal-reporting` | Aggregate read-only | 10 req/s | Data platform |
-| `sandbox-load-test` | Chỉ staging | 5 req/s | QA |
+| `sandbox-load-test` | Staging only | 5 req/s | QA |
 
-**Không** dùng cùng một API key cho tất cả đối tác: nếu rò rỉ không thể revoke/trace riêng. Per-consumer quotas hỗ trợ fairness khi có noisy neighbor.
+**Do not** share one API key across all partners: if leaked, you cannot revoke or trace individually. Per-consumer quotas support fairness against noisy neighbors.
 
-### 13.1. Quy trình cấp quyền
+### 13.1. Granting workflow
 
-1. API owner xác định operations/data classification được phép.
-2. Consumer owner đăng ký identity, purpose, contact và expiry.
-3. Security duyệt phương thức auth, scopes/network restrictions nếu cần.
-4. Platform tạo consumer/credentials, **gắn authorization** tới API/operations theo khả năng UI.
-5. Client test bằng sandbox credentials và **negative tests** tới API khác.
-6. Ghi audit, áp quota, rotate và thu hồi quyền khi hợp đồng kết thúc.
+1. API owner defines permitted operations and data classification.
+2. Consumer owner registers identity, purpose, contact, and expiry.
+3. Security approves auth method, scopes, and network restrictions if needed.
+4. Platform creates consumer/credentials and **binds authorization** to APIs/operations per UI capabilities.
+5. Client tests with sandbox credentials and **negative tests** against other APIs.
+6. Record audit trail, enforce quotas, rotate, and revoke access when contracts end.
 
-### 13.2. Consumer authorization không thay tenant isolation
+### 13.2. Consumer authorization does not replace tenant isolation
 
-Consumer `partner-shipping-prod` được gọi `GET /orders/{id}/status` không có nghĩa xem được mọi order của mọi partner. Backend kiểm `order.partnerId == authenticatedPartnerId` hoặc ACL tương đương; ngăn **IDOR (Insecure Direct Object References)**.
+Consumer `partner-shipping-prod` being allowed to call `GET /orders/{id}/status` does not mean it can view every order of every partner. The backend must check `order.partnerId == authenticatedPartnerId` or equivalent ACL to prevent **IDOR (Insecure Direct Object References)**.
 
-## 14. Throttling, concurrency và circuit breaking
+## 14. Throttling, concurrency, and circuit breaking
 
-Gateway là nơi bảo vệ backend trước burst/retry storm nhưng **không tự tăng khả năng xử lý SQL/RDS của dịch vụ**.
+The gateway protects the backend against bursts and retry storms, but **does not magically increase the SQL/RDS processing capacity of a service**.
 
-| Chính sách | Kiểm soát | Ví dụ |
+| Policy | Controls | Example |
 | --- | --- | --- |
-| **Rate/QPS limiting** | Số requests trong một cửa sổ | 100 req/s cho route đọc |
-| **Key-based limiting** | Per consumer/header/query field đã tin cậy | 20 req/s/partner |
-| **Concurrency limit** | Số requests đang xử lý | Tối đa 50 in-flight/route |
-| **Circuit breaker** | Cô lập backend lỗi/chậm theo điều kiện | Ngắt tạm tới unhealthy service |
-| **Timeout** | Thời gian tối đa tại mỗi hop | Client > gateway > backend budget |
-| **Retry** | Thử lại transient failures | Bounded, idempotent-only |
-| **WAF/security** | Lọc traffic đáng ngờ | Injection patterns và flood |
+| **Rate/QPS limiting** | Requests within a time window | 100 req/s for read route |
+| **Key-based limiting** | Per verified consumer/header/query field | 20 req/s/partner |
+| **Concurrency limit** | Number of in-flight requests | Max 50 in-flight/route |
+| **Circuit breaker** | Isolates failing/slow backends conditionally | Temporarily trip unhealthy service |
+| **Timeout** | Maximum time per hop | Client > gateway > backend budget |
+| **Retry** | Retry transient failures | Bounded, idempotent-only |
+| **WAF/security** | Filter suspicious traffic | Injection patterns and floods |
 
-### 14.1. QPS limit có thể phân chia theo gateway nodes
+### 14.1. QPS limits may be split across gateway nodes
 
-Tài liệu Cloud-native **Configure a throttling policy** (23/06/2026) nêu quota cấu hình **ở mức gateway** có thể được chia theo số nodes:
+Cloud-native **Configure a throttling policy** docs (23/06/2026) state that quotas configured **at the gateway level** can be divided across the number of nodes:
 
 \[
-\text{QPS mỗi node}=\left\lceil\frac{\text{gateway-level QPS}}{\text{number of nodes}}\right\rceil.
+\text{QPS per node}=\left\lceil\frac{\text{gateway-level QPS}}{\text{number of nodes}}\right\rceil.
 \]
 
-Ví dụ QPS=1001, gateway có 2 nodes → **501 QPS/node**. Đây **không bảo đảm** toàn cluster giới hạn chính xác 1001 requests trong mọi cửa sổ do phân phối traffic và local counters. Nếu cần quota toàn cluster nghiêm ngặt, đánh giá **cluster-key-rate-limit plugin backed by Redis/Tair** hoặc service quota theo engine version, và benchmark.
+For example, QPS=1001 with 2 gateway nodes → **501 QPS/node**. This **does not guarantee** the whole cluster strictly enforces 1001 requests in every window due to traffic distribution and local counters. If strict cluster-wide quotas are needed, evaluate the **cluster-key-rate-limit plugin backed by Redis/Tair** or service quotas per engine version, and benchmark.
 
-### 14.2. Rate limiting key phải được xác minh
+### 14.2. Rate limiting keys must be verified
 
-Nếu rule dựa trên `X-Tenant-ID` do client tự gửi không qua auth, người gửi có thể đổi header để nhận quota mới. Lấy key từ **verified consumer/JWT claim** hoặc trusted header do auth plugin tạo, strip giá trị spoof. Rate-limit theo IP cần kiểm proxy/CDN và `X-Forwarded-For` trust boundary.
+If a rule relies on a client-supplied `X-Tenant-ID` without authentication, callers can change the header to get a fresh quota. Extract the key from a **verified consumer/JWT claim** or trusted header produced by an auth plugin, stripping spoofed values. IP-based rate limiting requires checking proxy/CDN and `X-Forwarded-For` trust boundaries.
 
-### 14.3. 429 khác 503
+### 14.3. 429 vs 503
 
-`429 Too Many Requests` biểu thị **rate limit**, có thể trả `Retry-After` nếu policy hỗ trợ; `503 Service Unavailable` có thể do không còn healthy upstream endpoints/circuit breaker/backend overload. Không tự retry mọi `POST /orders` khi không có idempotency key, vì dễ tạo đơn trùng.
+`429 Too Many Requests` indicates **rate limiting**, optionally returning `Retry-After` if supported by policy; `503 Service Unavailable` may result from no healthy upstream endpoints, an open circuit breaker, or backend overload. Never automatically retry every `POST /orders` without an idempotency key, as that easily creates duplicate orders.
 
-### 14.4. Capacity budget minh họa
+### 14.4. Illustrative capacity budget
 
-Giả sử `order-api` chạy 8 ACK Pods, mỗi Pod chịu được **100 requests/s** theo benchmark đã bao gồm database calls:
+Suppose `order-api` runs 8 ACK Pods, each handling **100 requests/s** per benchmarks that include database calls:
 
 \[
-8 \times 100 = 800\ \text{requests/s backend peak (ước lượng)}.
+8 \times 100 = 800\ \text{requests/s backend peak (estimated)}.
 \]
 
-Không cho gateway 5.000 req/s chỉ vì gateway instance đủ mạnh; chọn safety margin, ví dụ **600–700 requests/s total** và quotas từng consumer theo chính sách. ACK autoscale còn chịu giới hạn **RDS connections, locks và downstream dependencies**. **Số liệu chỉ minh họa, không phải benchmark sản phẩm.**
+Do not give the gateway 5,000 req/s just because the gateway instance is powerful enough; pick a safety margin, e.g., **600–700 requests/s total** and per-consumer quotas per policy. ACK autoscaling is still constrained by **RDS connections, locks, and downstream dependencies**. **Numbers are illustrative only, not product benchmarks.**
 
-## 15. Traffic management và canary releases
+## 15. Traffic management and canary releases
 
-Cloud-native API Gateway hỗ trợ các kịch bản routing khi publish REST API:
+Cloud-native API Gateway supports routing scenarios when publishing REST APIs:
 
-| Scenario | Cách chọn backend | Khi dùng |
+| Scenario | How backend is selected | When to use |
 | --- | --- | --- |
-| **Single Service** | Một backend | Stable release |
-| **By Percentage (Multi-service)** | Phân phối theo tỷ trọng | Canary 5/95, 20/80 |
-| **By Content (Multi-service)** | Match query/header bằng rule | Cohort/internal traffic |
-| **By Tag / proportion-based** | Chọn service versions theo tag/trọng số | Microservice governance |
-| **Mock** | Trả response cấu hình từ operation | Contract test trước khi có backend |
+| **Single Service** | One backend | Stable release |
+| **By Percentage (Multi-service)** | Weighted distribution | Canary 5/95, 20/80 |
+| **By Content (Multi-service)** | Rule matching query/header | Cohort/internal traffic |
+| **By Tag / proportion-based** | Select service versions by tag/weight | Microservice governance |
+| **Mock** | Return configured response from operation | Contract testing before backend exists |
 
-Với percentage routing, **tổng weights của backend services phải bằng 100%**. Mock chỉ hỗ trợ khi operations có mock config và đúng API creation mode theo docs; không coi mọi instance-scoped API đều có mock publication.
+For percentage routing, **the sum of backend service weights must equal 100%**. Mock is only supported when operations have mock configs and use the appropriate API creation mode per docs; do not assume every instance-scoped API supports mock publication.
 
-### 15.1. Kịch bản canary có approval
+### 15.1. Approved canary scenario
 
 ~~~mermaid
 flowchart LR
@@ -563,43 +563,43 @@ flowchart LR
     GW -. "metrics by backend version" .-> SLO["SLS/ARMS release dashboard"]
 ~~~
 
-1. Deploy backend v2 cùng health/readiness và **database migration backward compatible**.
-2. Publish route dùng traffic 95/5 ở staging trước, rồi production khi duyệt.
-3. Đo 5xx, p95/p99, timeout, DB errors và business correctness riêng v1/v2.
-4. Tăng 5% → 20% → 50% → 100% khi đạt exit criteria từng giai đoạn.
-5. Nếu metric xấu, **đưa trọng số v2 về 0** hoặc route về v1, rollback code nếu cần.
+1. Deploy backend v2 with health/readiness probes and **backward-compatible database migrations**.
+2. Publish route with 95/5 traffic in staging first, then production upon approval.
+3. Measure 5xx, p95/p99, timeouts, DB errors, and business correctness separately for v1 and v2.
+4. Ramp 5% → 20% → 50% → 100% when exit criteria are met at each stage.
+5. If metrics degrade, **set v2 weight to 0** or route back to v1, and roll back code if needed.
 
-**Canary không bảo đảm rollback schema:** nếu v2 ghi định dạng không tương thích vào RDS, chuyển route về v1 vẫn có thể lỗi. Dùng **expand-and-contract migration**, dual-read/dual-write có kiểm soát và compatibility tests.
+**Canary does not guarantee schema rollback:** if v2 writes an incompatible format to RDS, shifting traffic back to v1 can still fail. Use **expand-and-contract migrations**, controlled dual-read/dual-write, and compatibility tests.
 
-### 15.2. Header canary không cấp quyền đặc biệt
+### 15.2. Canary headers do not grant special privileges
 
-Canary header chỉ để chọn backend cohort; người dùng có thể tự gắn header nếu public. Muốn route thử nghiệm kín, dùng verified consumer/allowlist/signed claims và backend ACL, không dựa trên chuỗi header đơn thuần.
+Canary headers only select a backend cohort; users can forge headers if public. For closed beta routing, use verified consumers/allowlists/signed claims and backend ACLs rather than relying solely on a header string.
 
-## 16. Timeout, retry và idempotency
+## 16. Timeout, retry, and idempotency
 
-Mỗi request có **latency budget**:
+Every request has a **latency budget**:
 
 ~~~text
-Client total timeout:      5.0 s  (giả định)
+Client total timeout:      5.0 s  (assumed)
 Gateway request timeout:   4.0 s
 Backend service timeout:   3.0 s
-RDS/OSS call budget:       theo endpoint/business operation
+RDS/OSS call budget:       per endpoint/business operation
 
-Nếu backend commit đơn hàng ở 3.2 s nhưng client timeout:
-  Client nhận timeout KHÔNG có nghĩa thao tác chưa xảy ra.
+If backend commits the order at 3.2 s while client times out:
+  Client receiving a timeout does NOT mean the operation did not occur.
 ~~~
 
-### 16.1. Quy tắc retry
+### 16.1. Retry rules
 
-| Request | Retry tự động? | Vì sao |
+| Request | Auto-retry? | Why |
 | --- | --- | --- |
-| `GET /products/{id}` | Có thể với transient 502/503, bounded | Read-only |
-| `GET /orders/{id}` | Có thể nếu backend idempotent | Không side effects |
-| `POST /orders` | **Chỉ** nếu có `Idempotency-Key` và server dedup | Tránh duplicate orders |
-| `POST /payments` | Chính sách riêng rất chặt | Có thể charge trùng/unknown commit |
-| `DELETE /resources/{id}` | Khi business logic idempotent | Không phải mọi DELETE đều safe |
+| `GET /products/{id}` | Possibly for transient 502/503, bounded | Read-only |
+| `GET /orders/{id}` | Possibly if backend is idempotent | No side effects |
+| `POST /orders` | **Only** with `Idempotency-Key` and server dedup | Prevent duplicate orders |
+| `POST /payments` | Strict dedicated policy | Risk of double charging/unknown commit |
+| `DELETE /resources/{id}` | When business logic is idempotent | Not every DELETE is safe |
 
-### 16.2. Idempotency ở backend
+### 16.2. Idempotency at the backend
 
 ~~~text
 Client:
@@ -616,66 +616,66 @@ Backend:
   Commit order and idempotency state atomically where possible.
 ~~~
 
-**API Gateway không tự lưu idempotency state của nghiệp vụ**. Khi client retry do 504, backend phải xử lý trường hợp “đã commit nhưng response thất lạc”.
+**API Gateway does not automatically store business idempotency state.** When a client retries due to 504, the backend must handle the "committed but response lost" case.
 
-## 17. Request/response transformation, CORS và header trust
+## 17. Request/response transformation, CORS, and header trust
 
-Khi thay backend URL hoặc di chuyển legacy API sang Cloud-native, có thể cần **path rewriting, header mutation, response mapping, CORS** qua plugin theo engine version.
+When changing backend URLs or migrating legacy APIs to Cloud-native, you may need **path rewriting, header mutation, response mapping, and CORS** via plugins depending on engine version.
 
-| Policy | Dùng khi | Nguy cơ |
+| Policy | When to use | Risk |
 | --- | --- | --- |
-| Rewrite `public /v1/...` → `internal /...` | Backend path khác public | Sai path gây 404 |
-| Add authenticated identity header | Gateway đã verify JWT/consumer | Header spoof nếu không strip client value |
-| CORS | Browser cross-origin frontend | `*` + credentials hoặc allowlist sai |
-| Remove sensitive backend headers | Không lộ stack/security details | Vẫn phải sanitize response body |
-| Transform query/body | Legacy compatibility | Mapping lỗi hoặc HMAC mismatch |
-| Cache responses | Public read-heavy API | Cache leak dữ liệu theo tenant |
+| Rewrite `public /v1/...` → `internal /...` | Backend path differs from public | Wrong path causes 404 |
+| Add authenticated identity header | Gateway already verified JWT/consumer | Header spoofing if client value is not stripped |
+| CORS | Browser cross-origin frontend | `*` + credentials or wrong allowlist |
+| Remove sensitive backend headers | Avoid exposing stack/security details | Still must sanitize response body |
+| Transform query/body | Legacy compatibility | Mapping bugs or HMAC mismatch |
+| Cache responses | Public read-heavy APIs | Cache leak across tenants |
 
-### 17.1. CORS không phải authentication
+### 17.1. CORS is not authentication
 
-Browser CORS policy chỉ quản lý JavaScript cross-origin access; attacker dùng `curl`/server-to-server vẫn có thể gọi API. Không dùng `Access-Control-Allow-Origin` làm access control.
+Browser CORS policies only govern cross-origin JavaScript access; attackers using `curl` or server-to-server clients can still call the API. Never use `Access-Control-Allow-Origin` as access control.
 
-### 17.2. Headers ở trust boundary
+### 17.2. Headers at the trust boundary
 
-`X-Forwarded-For`, `X-User-Id`, `X-Tenant-Id`, `X-Forwarded-Proto` có thể bị client spoof nếu proxy chain không strip/overwrite. Xác định trusted proxies và dùng **verified identity**.
+`X-Forwarded-For`, `X-User-Id`, `X-Tenant-Id`, and `X-Forwarded-Proto` can be spoofed by clients if the proxy chain does not strip/overwrite them. Define trusted proxies and use **verified identities**.
 
-## 18. WAF, chống abuse và bảo vệ API
+## 18. WAF, anti-abuse, and API protection
 
-Theo docs **Cloud-native API Gateway + WAF 3.0**, có thể bảo vệ ở **instance-level** hoặc **route-level** theo Region/engine version. WAF giúp lọc khai thác ứng dụng và HTTP flood, nhưng không thay:
+According to **Cloud-native API Gateway + WAF 3.0** docs, protection can be applied at **instance-level** or **route-level** depending on Region/engine version. WAF helps filter application exploits and HTTP floods, but does not replace:
 
 - Backend SQL parameterization/validation.
-- JWT/consumer authorization và multi-tenant ACL.
-- Rate limit/concurrency/circuit breaker.
-- DDoS/network defense theo mô hình hạ tầng.
-- Secrets rotation, SG và data classification.
+- JWT/consumer authorization and multi-tenant ACLs.
+- Rate limiting/concurrency/circuit breaking.
+- Infrastructure-layer DDoS/network defense.
+- Secrets rotation, SGs, and data classification.
 
-**Chi phí:** tích hợp WAF có thể không bị tính phí riêng, nhưng **WAF 3.0 tính phí theo sử dụng**. Một số thao tác bật WAF có thể **restart gateway instance**, cần change approval.
+**Cost:** WAF integration may not incur a separate integration fee, but **WAF 3.0 bills by usage**. Some WAF-enabling actions can **restart the gateway instance**, requiring change approval.
 
 ### 18.1. Security baseline
 
 1. HTTPS-only, certificate lifecycle alerts.
-2. Deny by default; bắt buộc consumer authentication + authorization.
-3. Backend xác minh resource-level/tenant-level access.
-4. Restrict gateway→backend SG/port, chặn public backend bypass.
-5. Throttle theo verified consumer và có safety cap.
-6. WAF và input validation theo nhu cầu.
-7. Giới hạn request body size, timeout, media type.
-8. SLS logs mask secrets/PII, retention theo policy.
-9. IAM least privilege cho người sửa gateway/consumer/route.
-10. Test 401/403/404/429 và rate-limit bypass trong staging.
+2. Deny by default; enforce consumer authentication + authorization.
+3. Backend verifies resource-level/tenant-level access.
+4. Restrict gateway→backend SGs/ports, block public backend bypass.
+5. Throttle by verified consumer with a safety cap.
+6. WAF and input validation as needed.
+7. Limit request body size, timeouts, and media types.
+8. SLS logs mask secrets/PII with retention per policy.
+9. Least-privilege IAM for anyone modifying gateway/consumer/route configs.
+10. Test 401/403/404/429 and rate-limit bypass in staging.
 
-## 19. Publish và environments đúng mô hình Cloud-native
+## 19. Publishing and environments under the Cloud-native model
 
-Với **Shared REST API**, docs **Manage REST APIs** 10/08/2026 hướng dẫn Publish chọn:
+For **Shared REST API**, **Manage REST APIs** docs (10/08/2026) specify Publish selections:
 
-- **Domain Name** công khai.
-- **Gateway Instance** đích; các instances khác nhau cô lập **staging/production**.
-- **Scenario** và backend services, có thể canary.
-- **Publish Description** ghi bản thay đổi.
+- Public **Domain Name**.
+- Target **Gateway Instance**; different instances isolate **staging/production**.
+- **Scenario** and backend services, optionally with canary.
+- **Publish Description** recording the change.
 
-Với **Instance-scoped API**, publish vào instance tương ứng và chọn operation scope trong UI. Không có object `RELEASE/PRE/TEST` như Traditional; **tách environments bằng gateway instances, domain và backend resources/configuration**.
+For **Instance-scoped API**, publish into the corresponding instance and select operation scope in the UI. There is no `RELEASE/PRE/TEST` object like Traditional; **separate environments using gateway instances, domains, and backend resources/configs**.
 
-### 19.1. Release flow có kiểm soát
+### 19.1. Controlled release flow
 
 ~~~mermaid
 flowchart LR
@@ -688,32 +688,32 @@ flowchart LR
     CAN --> VERIFY["SLO + audit + docs/SDK"]
 ~~~
 
-**Publish** làm API có hiệu lực trên gateway/domain cấu hình, nhưng không tự đảm bảo DNS đúng, backend reachable hay consumer credentials được cấp quyền. Test từ đúng vị trí mạng, gồm positive và negative auth cases.
+**Publish** makes the API live on the configured gateway/domain, but does not guarantee DNS is right, the backend is reachable, or consumer credentials have been granted. Test from the proper network location, including positive and negative auth cases.
 
-### 19.2. Publish history và rollback
+### 19.2. Publish history and rollback
 
-Docs Cloud-native hiện nêu **last 10 publication records** trong **Publish History**. Đây là bằng chứng cấu hình gần đây, **không phải backup vô hạn** hoặc cam kết rollback một-click cho mọi policy. Lưu **OpenAPI, route/service weights, auth rules, gateway config, certificates** trong version control; rollback bằng known-good configuration/backend routing theo UI/API được hỗ trợ và test lại.
+Current Cloud-native docs mention the **last 10 publication records** in **Publish History**. This serves as evidence of recent configurations, **not an unlimited backup** or guaranteed one-click rollback for every policy. Store **OpenAPI specs, route/service weights, auth rules, gateway configs, and certificates** in version control; roll back via known-good configuration/backend routing using supported UI/APIs and re-test.
 
-### 19.3. API version khác backend deployment version
+### 19.3. API version vs backend deployment version
 
-**API v1/v2** là **contract với consumer**. **Backend v2.3.7** là implementation: có thể deploy nhiều backend releases mà contract vẫn v1. Canary backend và API contract versioning là hai trục độc lập.
+**API v1/v2** is the **contract with consumers**. **Backend v2.3.7** is the implementation: you can deploy many backend releases while the contract stays v1. Backend canarying and API contract versioning are two independent axes.
 
 ## 20. Version management: Path, Query, Header
 
-Cloud-native **Shared REST API** có thể bật version management lúc tạo API với Usage:
+Cloud-native **Shared REST API** can enable version management at API creation with Usage:
 
-| Usage | Public request minh họa | Đánh đổi |
+| Usage | Illustrative public request | Trade-off |
 | --- | --- | --- |
-| **Path** | `GET /shop/v1/orders/123` | Rõ trong docs/cache/logs, đổi URL khi major |
-| **Query** | `GET /shop/orders/123?api-version=v1` | Path ổn định, cache phải vary theo query |
-| **Header** | `GET /shop/orders/123` với `X-API-Version: v1` | URL gọn nhưng CDN/cache phải vary theo header |
+| **Path** | `GET /shop/v1/orders/123` | Clear in docs/caches/logs, URL changes on major versions |
+| **Query** | `GET /shop/orders/123?api-version=v1` | Stable path, cache must vary by query |
+| **Header** | `GET /shop/orders/123` with `X-API-Version: v1` | Clean URL, but CDN/caches must vary by header |
 
-Docs nêu **Shared API** hỗ trợ **More → Add Version**, còn **Instance-scoped API không có Add Version**. Khi publish v2, không unpublish v1 trước khi consumer migration xong.
+Docs state **Shared API** supports **More → Add Version**, whereas **Instance-scoped API does not have Add Version**. When publishing v2, do not unpublish v1 before consumer migration finishes.
 
 ### 20.1. Deprecation metadata
 
 ~~~yaml
-# API governance metadata; KHÔNG phải Alibaba Cloud API payload.
+# API governance metadata; NOT an Alibaba Cloud API payload.
 api: retail-orders
 version: v1
 status: DEPRECATED
@@ -730,29 +730,29 @@ decommission_gates:
   - rollback_window_reviewed
 ~~~
 
-**Ngày chỉ minh họa**, không phải cam kết. Sunset phải được product/legal/security duyệt; đo active clients bằng identifiers đã được phép ghi log, không chỉ gửi một email rồi xóa route.
+**Dates are illustrative only**, not commitments. Sunsets must be approved by product/legal/security; measure active clients using permitted logged identifiers rather than sending one email and deleting the route.
 
-## 21. Observability: không chỉ đo request đã đi qua gateway
+## 21. Observability: don't just count requests passing through the gateway
 
-API lifecycle cần phân biệt **gateway errors**, **upstream errors**, **network failures** và **nghiệp vụ trả lỗi hợp lệ**. Cloud-native Gateway hỗ trợ metrics theo REST API và operations; tài liệu cập nhật 08/06/2026 nêu **PV, UV, traffic, method distribution, gateway/backend status, QPS, success rate, latency và request distribution**.
+API lifecycle management requires distinguishing **gateway errors**, **upstream errors**, **network failures**, and **valid business error responses**. Cloud-native Gateway supports metrics by REST API and operations; docs updated 08/06/2026 list **PV, UV, traffic, method distribution, gateway/backend status, QPS, success rate, latency, and request distribution**.
 
-| Lớp | Metrics cần có | Giải thích |
+| Layer | Essential metrics | Explanation |
 | --- | --- | --- |
-| Gateway ingress | Requests/s, bytes, 2xx/4xx/5xx | Traffic thực vào gateway |
-| API/operation | QPS, p50/p95/p99 latency, status by version | SLO cho hợp đồng |
-| Authentication | 401/403, denied consumer, invalid JWT | Lỗi login khác backend |
+| Gateway ingress | Requests/s, bytes, 2xx/4xx/5xx | Actual traffic entering gateway |
+| API/operation | QPS, p50/p95/p99 latency, status by version | Contract SLO |
+| Authentication | 401/403, denied consumers, invalid JWT | Login errors separate from backend |
 | Throttling | 429 count, per-consumer rate, in-flight queue | Overload/abuse |
-| Routing | Route-not-found, no healthy upstream, canary weights | Detect route sai |
-| Upstream | Connection errors, timeouts, upstream status | ACK/FC/ECS sức khỏe |
-| Business | Conversion, duplicate orders, 409 rate | Gateway 200 không đủ |
-| Security | WAF blocks, unusual paths/IPs | Điều tra abuse |
-| FinOps | Instance/data-processing/egress, WAF/SLS costs | Chi phí API |
+| Routing | Route-not-found, no healthy upstream, canary weights | Detect misrouting |
+| Upstream | Connection errors, timeouts, upstream status | ACK/FC/ECS health |
+| Business | Conversion, duplicate orders, 409 rate | Gateway 200 is not enough |
+| Security | WAF blocks, unusual paths/IPs | Abuse investigation |
+| FinOps | Instance/data-processing/egress, WAF/SLS costs | API cost |
 
 ### 21.1. Golden signals
 
-**Traffic, Errors, Latency và Saturation** là nền quan sát. SLO nên đo kết quả **client thực nhận**: upstream trả 200 nhưng thiếu dữ liệu quan trọng thì HTTP SLO vẫn xanh, còn **contract correctness** sai. Phải có contract tests và business invariants.
+**Traffic, Errors, Latency, and Saturation** form the observability foundation. SLOs should measure what **clients actually receive**: if upstream returns 200 but omits critical fields, the HTTP SLO stays green while **contract correctness** fails. You need contract tests and business invariants.
 
-### 21.2. Tách gateway latency khỏi upstream latency
+### 21.2. Separating gateway latency from upstream latency
 
 ~~~text
 End-to-end latency ≈
@@ -762,79 +762,79 @@ End-to-end latency ≈
   + response transfer
 ~~~
 
-Không suy p95 gateway là thời gian SQL; so timing breakdown, trace ID, backend logs và RDS slow queries.
+Do not assume gateway p95 equals SQL duration; compare timing breakdowns, trace IDs, backend logs, and RDS slow queries.
 
-### 21.3. SLO minh họa cho API đơn hàng
+### 21.3. Illustrative SLOs for the orders API
 
-| Indicator | Mục tiêu giả định | Window |
+| Indicator | Assumed target | Window |
 | --- | --- | --- |
-| Successful GET order | 99.9% requests hợp lệ không 5xx | 30 ngày |
-| P95 GET latency | Dưới 300 ms | 5 phút sustained |
-| P99 POST order latency | Dưới 1.5 s | 5 phút |
-| Throttled 429 | Theo per-consumer quota duyệt | 10 phút |
-| Consumer auth failures | Không tăng bất thường sau release | 15 phút |
-| Duplicate order incidents | 0 confirmed | Báo ngay |
+| Successful GET order | 99.9% valid requests without 5xx | 30 days |
+| P95 GET latency | Under 300 ms | 5 minutes sustained |
+| P99 POST order latency | Under 1.5 s | 5 minutes |
+| Throttled 429 | Within approved per-consumer quota | 10 minutes |
+| Consumer auth failures | No abnormal spike post-release | 15 minutes |
+| Duplicate order incidents | 0 confirmed | Immediate alert |
 
-Ngưỡng **chỉ là ví dụ**, phải lấy baseline, business SLA và error budget thực tế.
+Thresholds are **examples only**; establish baselines, business SLAs, and real error budgets.
 
-## 22. SLS access logs, request ID và ARMS traces
+## 22. SLS access logs, request IDs, and ARMS traces
 
-Cloud-native Gateway có thể chuyển access logs tới **Simple Log Service (SLS)**. Theo tài liệu **Enable gateway log delivery** cập nhật 21/09/2026, bật ở **Instance → Parameters → Observability Parameters → Access Log Shipping Settings**. Gateway có thể không thu phí log shipping riêng, nhưng **SLS ingest/storage/query tính phí**.
+Cloud-native Gateway can ship access logs to **Simple Log Service (SLS)**. Per **Enable gateway log delivery** docs updated 21/09/2026, enable it under **Instance → Parameters → Observability Parameters → Access Log Shipping Settings**. The gateway may not charge a separate log shipping fee, but **SLS charges for ingest/storage/queries**.
 
-### 22.1. Các trường log nên hiểu
+### 22.1. Log fields to understand
 
-| Field/nhóm | Dùng để chẩn đoán |
+| Field/Group | Diagnostic purpose |
 | --- | --- |
-| `response_code` và `response_code_details` | Route so với backend HTTP status |
-| `response_flags` | `NR`, `UH`, `UC` theo engine/Envoy |
-| `upstream_host` | Backend endpoint nhận request |
-| `downstream_remote_address` | Network peer trực tiếp |
-| `x-forwarded-for` | Forwarded chain, cần trust policy |
-| Host/method/path | Route matching, mask query nhạy cảm |
-| Request ID/trace ID | Join gateway với ACK/FC/ARMS logs |
-| Bytes in/out | Bandwidth và costs |
-| Latency | Gateway/upstream timings nếu bật fields |
+| `response_code` and `response_code_details` | Route vs backend HTTP status |
+| `response_flags` | `NR`, `UH`, `UC` per engine/Envoy |
+| `upstream_host` | Backend endpoint receiving the request |
+| `downstream_remote_address` | Direct network peer |
+| `x-forwarded-for` | Forwarded chain, requires trust policy |
+| Host/method/path | Route matching, mask sensitive queries |
+| Request ID/trace ID | Join gateway with ACK/FC/ARMS logs |
+| Bytes in/out | Bandwidth and costs |
+| Latency | Gateway/upstream timings if fields enabled |
 
-FAQ Cloud-native nêu `response_code_details: "route_not_found"` khi request không match route, thường có `response_flags = NR`; `503` có thể do `UH` (no healthy upstream) hoặc `UC` (upstream connection closed). **Không tự kết luận từ HTTP status đơn lẻ.**
+Cloud-native FAQ cites `response_code_details: "route_not_found"` when a request matches no route, typically with `response_flags = NR`; `503` can come from `UH` (no healthy upstream) or `UC` (upstream connection closed). **Never jump to conclusions from HTTP status alone.**
 
-### 22.2. SLS query minh họa
+### 22.2. Illustrative SLS query
 
 ~~~sql
--- Chọn Logstore và indexed fields phù hợp.
+-- Select the appropriate Logstore and indexed fields.
 response_code_details: "route_not_found"
 
--- Ví dụ thống kê các yêu cầu không match:
+-- Example count of unmatched requests:
 response_code_details: "route_not_found"
 | SELECT COUNT(*) AS unmatched_requests
 ~~~
 
-Đây là **SLS log-query syntax**, không phải MaxCompute SQL. Index/schema phải được bật trong Logstore; không ghi request bodies chứa PII chỉ để debug 404.
+This is **SLS log-query syntax**, not MaxCompute SQL. Indexes/schemas must be enabled on the Logstore; never log request bodies containing PII just to debug 404s.
 
 ### 22.3. Distributed tracing
 
-Với ARMS và tracing tích hợp, truyền W3C `traceparent` hoặc request ID tin cậy qua gateway, Spring Boot/FC tới RDS calls. Một số traces thiếu nếu `EnableGenerateRequestId` tắt và client không gửi compliant `x-request-id`; kiểm gateway parameters theo docs. **Không tin tracing baggage/headers từ Internet để làm authorization**.
+With ARMS and integrated tracing, propagate W3C `traceparent` or trusted request IDs across the gateway, Spring Boot/FC, and RDS calls. Some traces may be missing if `EnableGenerateRequestId` is off and clients do not send a compliant `x-request-id`; check gateway parameters per docs. **Never trust tracing baggage/headers from the Internet for authorization.**
 
 ### 22.4. Log redaction
 
-Không ghi JWT nguyên vẹn, API key/HMAC secrets, cookies/session IDs, signed OSS URLs, payment payload và dữ liệu khách hàng. Cần đủ log tìm nguyên nhân nhưng không tạo kho PII mới; thiết lập SLS retention và permissions theo policy.
+Never log full JWTs, API keys/HMAC secrets, cookies/session IDs, signed OSS URLs, payment payloads, or customer data. Log enough to diagnose root causes without creating a new PII store; configure SLS retention and permissions per policy.
 
-## 23. Contract testing: OpenAPI không tự làm backend đúng
+## 23. Contract testing: OpenAPI alone does not make the backend compliant
 
-Một OpenAPI file hợp lệ cú pháp chưa bảo đảm Spring Boot/FC tuân contract. Cần:
+A syntactically valid OpenAPI file does not guarantee Spring Boot/FC follows the contract. You need:
 
-| Test | Mục tiêu | Ví dụ |
+| Test | Objective | Example |
 | --- | --- | --- |
-| Schema lint | Parse, operationId unique, references hợp lệ | Detect typo trước import |
-| Mock | Client dùng response giả | Mobile SDK trước khi backend sẵn |
-| Consumer contract | Backward compatibility | v1 clients không lỗi khi v2 deploy |
-| Backend integration | Route → Spring Boot → RDS/OSS | GET đúng order của tenant |
+| Schema lint | Parse, unique operationIds, valid references | Catch typos before import |
+| Mock | Clients consume stub responses | Mobile SDK before backend is ready |
+| Consumer contract | Backward compatibility | v1 clients do not break when v2 deploys |
+| Backend integration | Route → Spring Boot → RDS/OSS | GET returns tenant's own order |
 | Auth negative | No key, expired JWT, wrong `aud`, ungranted consumer | Deny |
-| Network | VPC/SG → ACK/FC | Không gặp 503 upstream |
-| Performance | p95/p99/QPS/DB connection budget | Không overload |
-| Resilience | Timeout, Pod eviction, no healthy endpoint | Error/rollback phù hợp |
-| Version | Path/Query/Header, v1/v2 | Không route collision |
-| Canary | 95/5, rollback stable | Không hỏng data |
-| Observability | SLS/request ID/traces/alerts | Đủ root-cause evidence |
+| Network | VPC/SG → ACK/FC | No upstream 503s |
+| Performance | p95/p99/QPS/DB connection budget | No overload |
+| Resilience | Timeout, Pod eviction, no healthy endpoint | Proper error/rollback |
+| Version | Path/Query/Header, v1/v2 | No route collision |
+| Canary | 95/5, stable rollback | No data corruption |
+| Observability | SLS/request ID/traces/alerts | Sufficient root-cause evidence |
 
 ### 23.1. Contract assertions
 
@@ -848,15 +848,15 @@ Một OpenAPI file hợp lệ cú pháp chưa bảo đảm Spring Boot/FC tuân 
 }
 ~~~
 
-Kiểm field types, status enum, UTC timestamps, `totalMinorUnits >= 0` và không trả PII người khác. Response này **khác** ví dụ OpenAPI đầu bài dùng `total` number; đây là minh họa **breaking change cần version/migration**, không tự đổi v1.
+Check field types, status enums, UTC timestamps, `totalMinorUnits >= 0`, and absence of other users' PII. This response **differs** from the earlier OpenAPI example using `total` number; it illustrates a **breaking change requiring versioning/migration**, not silently altering v1.
 
-### 23.2. Mock không chứng minh backend đã chạy
+### 23.2. Mock success does not prove the backend runs
 
-API publish **Mock scenario** có thể trả 200 khi ACK service chưa được gọi. Trước production phải test **Single Service/Canary** với backend thật trong staging, kiểm `upstream_host` và business state.
+An API published in the **Mock scenario** can return 200 even when the ACK service has never been called. Before production, test **Single Service/Canary** against a real backend in staging, verifying `upstream_host` and business state.
 
-## 24. CI/CD và quản trị cấu hình API theo code
+## 24. CI/CD and managing API configuration as code
 
-Một pipeline phát hành không nên dựa vào sửa console production thủ công:
+A release pipeline should not rely on manual edits in the production console:
 
 ~~~mermaid
 flowchart TD
@@ -873,99 +873,99 @@ flowchart TD
 
 ### 24.1. Source of truth
 
-| Artifact | Nên version | Lưu ý |
+| Artifact | Should version | Notes |
 | --- | --- | --- |
-| OpenAPI YAML/JSON | PR review, contract versions | Không chứa credentials |
-| Gateway instance/domain binding | Staging/prod configuration | DNS/cert references theo môi trường |
+| OpenAPI YAML/JSON | PR review, contract versions | Contains no credentials |
+| Gateway instance/domain binding | Staging/prod configuration | Per-environment DNS/cert references |
 | Operations/routes/services | Paths, HTTP methods, backend targets | Drift detection |
-| Auth policies | Consumer types, claims, grants | Không commit secrets |
-| Throttling/WAF plugins | Algorithms, scope, safe limits | Có thể cần republish |
-| Canary weights | 95/5 cùng change record | Rollback bằng policy |
-| Client SDK | Generate từ approved OAS | Không publish SDK cũ |
-| Smoke tests/runbook | Assertions và error codes | Test staging trước prod |
+| Auth policies | Consumer types, claims, grants | Do not commit secrets |
+| Throttling/WAF plugins | Algorithms, scope, safe limits | May require republishing |
+| Canary weights | 95/5 with change record | Policy-based rollback |
+| Client SDK | Generated from approved OAS | Do not publish stale SDKs |
+| Smoke tests/runbook | Assertions and error codes | Test staging before prod |
 
-Cloud-native API Gateway có Alibaba Cloud OpenAPI/management actions cho nhiều cấu hình. **Không giả định mọi setting đều có Terraform resource hoặc automation tương đương UI**; trước khi viết IaC, kiểm action/schema/Region/engine version hỗ trợ. Setting buộc làm tay phải có evidence và config drift detection.
+Cloud-native API Gateway exposes Alibaba Cloud OpenAPIs/management actions for many settings. **Do not assume every setting has a Terraform resource or UI-equivalent automation**; check supported actions/schemas/Regions/engine versions before writing IaC. Any setting configured manually must have evidence and config drift detection.
 
 ### 24.2. Release strategy
 
-1. Deploy backend v2 lên ACK/FC nhưng chưa nhận public traffic.
-2. Apply gateway routes/policies tới staging, smoke test.
-3. Kiểm cert, DNS, RAM roles, SG, backend health.
-4. Đưa production canary 5% có approval; quan sát error budget.
-5. Nếu vượt threshold, đổi traffic về stable; không chỉ revert Git nếu gateway đã thay.
-6. Sau ổn định, publish docs/SDK và thông báo consumers.
+1. Deploy backend v2 to ACK/FC without public traffic yet.
+2. Apply gateway routes/policies to staging and smoke test.
+3. Verify certs, DNS, RAM roles, SGs, and backend health.
+4. Shift production canary to 5% with approval; watch error budget.
+5. If thresholds are breached, shift traffic back to stable; do not merely revert Git if the gateway already changed.
+6. Once stable, publish docs/SDKs and notify consumers.
 
-### 24.3. Secrets trong CI
+### 24.3. Secrets in CI
 
-AppKey/HMAC secret, JWT private signing key, SSL private key và cloud AccessKey không vào Git. CI identity nên dùng RAM role/STS hoặc temporary credentials, tách quyền staging/prod. Audit ai thay consumer, WAF, domain và API routing; approval cho unpublish/delete.
+AppKeys/HMAC secrets, JWT private signing keys, SSL private keys, and cloud AccessKeys do not belong in Git. CI identities should use RAM roles/STS or temporary credentials, separating staging/prod privileges. Audit who changes consumers, WAF, domains, and API routing; require approval for unpublish/delete.
 
-## 25. API inventory và governance
+## 25. API inventory and governance
 
-Khi có hàng trăm operations, tổ chức cần **API catalog**:
+When managing hundreds of operations, organizations need an **API catalog**:
 
-| Metadata | Ví dụ |
+| Metadata | Example |
 | --- | --- |
 | API ID/version | `retail-orders/v1` |
 | Owner | `commerce-api` |
 | Base path/method | `/shop`, GET/POST orders |
 | Deployment | Gateway instance/Region/domain |
-| Backend | ACK namespace/Service, FC hoặc fixed IP |
+| Backend | ACK namespace/Service, FC, or fixed IP |
 | Consumers | Partner IDs, mobile/web, reporting |
-| Auth | JWT + scopes, HMAC cho đối tác |
+| Auth | JWT + scopes, HMAC for partners |
 | Data class | Customer/order PII |
 | SLO/quotas | p95/availability/QPS |
 | Contract | OpenAPI link/commit/version |
-| Deprecation | Sunset date và replacement |
+| Deprecation | Sunset date and replacement |
 | Logs/security | SLS Logstore, WAF policy |
 | FinOps | Billing owner/cost allocation tag |
 
-**API catalog khác resource inventory**: một gateway instance phục vụ nhiều APIs, một Shared REST API có thể publish tới nhiều instances, một backend phục vụ nhiều operations. Dùng owner/IDs để truy vết.
+**An API catalog differs from a resource inventory**: one gateway instance serves many APIs, one Shared REST API can publish to multiple instances, and one backend serves many operations. Use owner/IDs for traceability.
 
-### 25.1. Mức độ rủi ro thay đổi
+### 25.1. Change risk levels
 
-| Change | Mức rủi ro | Review |
+| Change | Risk level | Review |
 | --- | --- | --- |
-| Sửa mô tả/docs | Thấp | API owner |
-| Thêm optional response field | Thấp/trung | Contract regression |
-| Đổi base path/version usage | Cao | Consumer migration |
-| Bật JWT cho v1 đang public | Cao | Security + partner readiness |
-| Giảm quota 10 lần | Cao | Capacity + consumer notice |
-| Đổi WAF/circuit breaker toàn instance | Cao | SRE + maintenance |
-| Xóa domain/unpublish đang dùng | Rất cao | Formal change approval |
+| Edit description/docs | Low | API owner |
+| Add optional response field | Low/medium | Contract regression |
+| Change base path/version usage | High | Consumer migration |
+| Enable JWT on previously public v1 | High | Security + partner readiness |
+| Cut quota by 10x | High | Capacity + consumer notice |
+| Change instance-wide WAF/circuit breaker | High | SRE + maintenance |
+| Delete active domain/unpublish | Very high | Formal change approval |
 
-### 25.2. Quét shadow APIs
+### 25.2. Scanning for shadow APIs
 
-Tìm endpoints có traffic nhưng không owner, domain thiếu cert rotation, consumers idle lâu, v1 đã sunset nhưng vẫn có requests và APIs bật **No Authentication**. Không tự xóa API chỉ vì 7 ngày không có traffic; partner có thể gọi hàng tháng/quý.
+Identify endpoints receiving traffic with no owner, domains missing cert rotation, long-idle consumers, sunset v1 versions still receiving calls, and APIs set to **No Authentication**. Never automatically delete an API just because it had zero traffic for 7 days; partners may run monthly or quarterly jobs.
 
-## 26. Deprecate, sunset và unpublish đúng quy trình
+## 26. Proper deprecate, sunset, and unpublish process
 
-**Deprecation** thông báo contract sẽ hết hỗ trợ; **sunset** là hạn dự kiến ngừng; **unpublish** là thao tác kỹ thuật khiến API không còn được phục vụ ở phạm vi đã chọn. Ba trạng thái **khác nhau**.
+**Deprecation** announces a contract will lose support; **sunset** is the scheduled termination date; **unpublish** is the technical action removing the API from service in a target scope. These three states are **distinct**.
 
-### 26.1. Runbook sunset một version
+### 26.1. Version sunset runbook
 
-1. Lập danh sách consumers và mức sử dụng thực tế v1.
-2. Publish v2 + migration guide, ví dụ đổi `total` sang `totalMinorUnits`.
-3. Thông báo deprecated/sunset date và contact owner theo hợp đồng.
-4. Gửi thông báo cho đối tác, thu acknowledgements hoặc extensions có approval.
-5. Theo dõi request share v1/v2 và các client còn v1.
-6. Chỉ giảm quota v1 có kiểm soát nếu policy và thông báo cho phép.
-7. Khi đủ gates, **unpublish đúng version/scope/instance**, không xóa cả gateway.
-8. Test v2, xác minh behavior v1 theo contract và cập nhật SDK/catalog.
-9. Giữ rollback window nếu policy cho phép; không xóa dữ liệu nghiệp vụ vì retire HTTP route.
+1. List v1 consumers and actual usage.
+2. Publish v2 + migration guide, e.g., switching `total` to `totalMinorUnits`.
+3. Announce deprecated/sunset dates and contact owners per contract.
+4. Notify partners and collect acknowledgements or approved extensions.
+5. Track v1/v2 request share and remaining v1 clients.
+6. Only throttle down v1 under control if policies and notices permit.
+7. Once gates are met, **unpublish the specific version/scope/instance**, without deleting the whole gateway.
+8. Test v2, verify v1 behavior per contract, and update SDK/catalog.
+9. Maintain a rollback window if policy permits; never delete business data just because an HTTP route is retired.
 
-### 26.2. Sunset headers và chuẩn HTTP
+### 26.2. Sunset headers and HTTP standards
 
-Có thể dùng HTTP deprecation/sunset metadata theo chuẩn và backend/gateway plugin hỗ trợ, nhưng **không mặc định Cloud-native tự tạo các headers này** khi chọn Unpublish. Kiểm qua integration tests và tài liệu consumer.
+Standard HTTP deprecation/sunset metadata may be used via supported backend/gateway plugins, but **do not assume Cloud-native automatically injects these headers** when selecting Unpublish. Verify via integration tests and consumer docs.
 
-### 26.3. Unpublish khác delete
+### 26.3. Unpublish is not delete
 
-Unpublish route không tự xóa RDS orders, OSS objects hoặc consumer credentials. Khi retire hoàn toàn, còn domain/cert/backend/security resources cần được dọn theo asset lifecycle và retention policy riêng. **Không gộp retire API với hủy dữ liệu.**
+Unpublishing a route does not delete RDS orders, OSS objects, or consumer credentials. During full retirement, domains/certs/backends/security resources must be cleaned up according to separate asset lifecycle and retention policies. **Do not conflate retiring an API with destroying data.**
 
-## 27. Migration từ Traditional API Gateway sang Cloud-native
+## 27. Migration from Traditional API Gateway to Cloud-native
 
-Tài liệu Alibaba Cloud **Migrate to Cloud-native API Gateway (manual migration)** cập nhật 14/08/2026 đề xuất export **OAS 3.0**, import metadata, cấu hình lại backend/consumer/policy, test và chuyển DNS dần.
+Alibaba Cloud's **Migrate to Cloud-native API Gateway (manual migration)** doc updated 14/08/2026 recommends exporting **OAS 3.0**, importing metadata, reconfiguring backends/consumers/policies, testing, and shifting DNS gradually.
 
-### 27.1. Mapping metadata
+### 27.1. Metadata mapping
 
 ~~~text
 Traditional:
@@ -983,87 +983,87 @@ Cloud-native:
     Consumers: API key / JWT / HMAC plus authorization
 ~~~
 
-**API group → REST API**, **API → operation** là mapping chính, nhưng stages, plugins, backend signatures, quotas và domain publishing **không ánh xạ 1:1**.
+**API group → REST API** and **API → operation** are the primary mappings, while stages, plugins, backend signatures, quotas, and domain publishing **do not map 1:1**.
 
 ### 27.2. Migration checklist
 
-| Workstream | Kiểm gì |
+| Workstream | What to check |
 | --- | --- |
 | Inventory | Groups, APIs, stages, domains, certificates, Apps, plugins, traffic |
 | Capability gaps | Marketplace integrations, anti-replay, OCSP, wildcard domain parameters, backend support |
-| OpenAPI | Export standard OAS 3.0 theo hướng dẫn |
-| Network | Cloud-native instance ở VPC backend reachable; ENI/SG/CEN/PrivateLink |
-| Backend | VPC auth → fixed address/DNS, ACK/Nacos/FC khi được hỗ trợ |
-| Identity | Consumer credentials/auth policy/grants an toàn |
-| Routing | URL/headers/body transformation nếu mappings đổi |
+| OpenAPI | Export standard OAS 3.0 per guidelines |
+| Network | Cloud-native instance in backend-reachable VPC; ENI/SG/CEN/PrivateLink |
+| Backend | VPC auth → fixed address/DNS, ACK/Nacos/FC where supported |
+| Identity | Secure consumer credentials/auth policies/grants |
+| Routing | URL/headers/body transformation if mappings change |
 | Limits | Benchmark RPS/p95, quotas, throttling |
 | Publishing | Shared REST API/operations/instances/domain |
 | Monitoring | SLS/ARMS, baseline per operation |
 | Cutover | DNS TTL, staged traffic, rollback |
 
-### 27.3. Những trường hợp không migrate máy móc
+### 27.3. Cases not to migrate mechanically
 
-Tài liệu migration năm 2026 nêu một số tình huống **chưa khuyến nghị chuyển** theo khả năng lúc công bố: Alibaba Cloud Marketplace, OCSP hoặc `ssl_client_s_dn` pass-through, wildcard domain parameters và anti-replay. Một số backend direct integrations của Traditional như **EventBridge, OSS, Dataphin/DMS** không có tương ứng trực tiếp trong bảng migration Cloud-native. Cần dựng FC/ACK adapter hoặc thay kiến trúc; kiểm feature availability theo engine version/Region trước khi quyết định.
+2026 migration documentation highlights scenarios **not yet recommended for migration** based on capabilities at publication: Alibaba Cloud Marketplace, OCSP or `ssl_client_s_dn` pass-through, wildcard domain parameters, and anti-replay. Some Traditional direct backend integrations such as **EventBridge, OSS, Dataphin/DMS** lack direct equivalents in the Cloud-native migration matrix. You may need an FC/ACK adapter or architectural change; check feature availability by engine version/Region before deciding.
 
-### 27.4. Chuyển DNS dần
+### 27.4. Gradual DNS cutover
 
-1. Tạo Cloud-native instance/cert/domain ở VPC phù hợp.
+1. Create Cloud-native instance/cert/domain in the right VPC.
 2. Import OAS 3.0, map operations, verify backend path rewrites.
-3. Cấu hình consumers/grants và negative auth tests.
-4. Gửi controlled traffic tới endpoint mới, so responses.
-5. Hạ DNS TTL **trước** cutover theo DNS policy, giữ gateway cũ trong window.
-6. Chuyển một phần traffic bằng cơ chế DNS/client routing đã được duyệt, đo SLO.
-7. Chuyển toàn bộ khi đạt; tiếp tục theo dõi traffic gateway cũ.
-8. Decommission Traditional trước hạn discontinue sau sign-off.
+3. Configure consumers/grants and negative auth tests.
+4. Send controlled traffic to the new endpoint and compare responses.
+5. Lower DNS TTL **before** cutover per DNS policy, keeping the old gateway during the window.
+6. Shift a portion of traffic using an approved DNS/client routing mechanism and measure SLOs.
+7. Shift 100% when criteria pass; continue monitoring legacy gateway traffic.
+8. Decommission Traditional before the discontinuation deadline after sign-off.
 
-**DNS không bảo đảm mọi client tuân TTL**: mobile app/CDN/keep-alive hoặc đối tác hardcode IP có thể chậm chuyển. Lập inventory và verify usage lâu hơn một TTL window.
+**DNS does not guarantee every client obeys TTL**: mobile apps/CDNs/keep-alive connections or partners hardcoding IPs can be slow to switch. Inventory callers and verify usage longer than one TTL window.
 
-## 28. Runbook troubleshooting: phân biệt gateway, mạng và backend
+## 28. Troubleshooting runbook: distinguishing gateway, network, and backend
 
-| Triệu chứng | Tầng có thể lỗi | Kiểm tra |
+| Symptom | Potential failing layer | Checks |
 | --- | --- | --- |
-| DNS NXDOMAIN, host sai | DNS/domain | Record/zone, custom domain binding |
+| DNS NXDOMAIN, wrong host | DNS/domain | Record/zone, custom domain binding |
 | TLS handshake/cert expired | Certificate/SNI | Cert hostname/chain/expiry, TLS policy |
 | 404 route not found, `NR` | Gateway routing | Host, base path, version, operation/method |
-| 405 hoặc route mismatch | API contract | Method/operation path và version usage |
-| 401 sau bật auth | Missing/invalid credentials | Consumer, JWT signature/issuer/aud, API key |
-| 403 dù token valid | Consumer grant hoặc backend ACL | Auth policy + tenant permission |
+| 405 or route mismatch | API contract | Method/operation path and version usage |
+| 401 after enabling auth | Missing/invalid credentials | Consumer, JWT signature/issuer/aud, API key |
+| 403 despite valid token | Consumer grant or backend ACL | Auth policy + tenant permission |
 | 429 | Rate-limit plugin/quota | Consumer identity, node count, policy scope |
-| 503 có `UH` | No healthy upstream | ACK endpoints/readiness, service discovery |
-| 503 có `UC` | Upstream connection closed | Idle timeout, backend restarts/network |
+| 503 with `UH` | No healthy upstream | ACK endpoints/readiness, service discovery |
+| 503 with `UC` | Upstream connection closed | Idle timeout, backend restarts/network |
 | 502/504 | Network/connection/timeout | SG, route, proxy timeout, application timeouts |
 | API returns mock 200 | Publish scenario | Mock vs real backend |
-| 200 nhưng dữ liệu sai | Business/schema/cache | Backend request/response, RDS state |
-| v2 không có hiệu lực | Publish/config scope | Shared/instance API, republish, version header |
-| Canary v2 nhận 100% | Rule order/weights/tag | Percent weights, default route/match |
-| No tracing | Request ID config hoặc log delivery | `EnableGenerateRequestId`, ARMS/SLS |
-| WAF block false positive | WAF policy | WAF event logs, allowlist/review |
-| Chi phí tăng bất ngờ | Gateway/DataProcess/Internet/SLS/WAF | Billing breakdown, retries, response size |
+| 200 but wrong data | Business/schema/cache | Backend request/response, RDS state |
+| v2 not taking effect | Publish/config scope | Shared/instance API, republish, version header |
+| Canary v2 gets 100% | Rule order/weights/tag | Percent weights, default route/match |
+| No tracing | Request ID config or log delivery | `EnableGenerateRequestId`, ARMS/SLS |
+| WAF false positive block | WAF policy | WAF event logs, allowlist/review |
+| Unexpected cost spike | Gateway/DataProcess/Internet/SLS/WAF | Billing breakdown, retries, response size |
 
-### 28.1. Thứ tự điều tra
+### 28.1. Investigation order
 
-1. Thu **UTC timestamp, Region, instance ID, domain, method/path, API version, consumer ID, request ID** (không lưu secrets).
-2. Phân loại **DNS/TLS** trước khi xem application.
-3. Kiểm **gateway route match** và `response_code_details` trong SLS.
-4. Kiểm **consumer authentication/authorization**, policies và thứ tự publish.
-5. Kiểm **upstream_host**, route destination, VPC/SG, ACK Endpoints, FC permissions.
-6. Kiểm **latency breakdown/trace**, backend logs, RDS/OSS dependencies.
-7. Nếu lỗi trùng release, so config, backend versions, canary weights và certificate changes.
-8. Áp **rollback nhỏ nhất** đã duyệt: route weights, policy hoặc backend release.
-9. Xác minh smoke tests positive/negative, SLO, business correctness và cost.
-10. Ghi postmortem owner/action items; đừng chỉ nâng rate limit để làm mất 429 rồi gây RDS outage.
+1. Collect **UTC timestamp, Region, instance ID, domain, method/path, API version, consumer ID, request ID** (without storing secrets).
+2. Triage **DNS/TLS** before inspecting the application.
+3. Check **gateway route match** and `response_code_details` in SLS.
+4. Check **consumer authentication/authorization**, policies, and publish status.
+5. Check **upstream_host**, route destination, VPC/SGs, ACK Endpoints, FC permissions.
+6. Inspect **latency breakdown/traces**, backend logs, RDS/OSS dependencies.
+7. If failures coincide with a release, diff configs, backend versions, canary weights, and certificate changes.
+8. Apply the **smallest approved rollback**: route weights, policy, or backend release.
+9. Verify positive/negative smoke tests, SLOs, business correctness, and cost.
+10. Document postmortem owner/action items; never just raise rate limits to hide 429s and trigger an RDS outage.
 
-### 28.2. Phân biệt mạng và chính sách
+### 28.2. Distinguishing network from policy
 
-Nếu **GET không token** nhận 401, route/backend có thể vẫn hoàn toàn healthy; không sửa SG. Nếu token valid nhưng 503 `UH`, kiểm service discovery/readiness chứ không đổi JWT secret. Nếu `route_not_found`, đối chiếu hostname/base path/version/HTTP method trước khi mở backend logs.
+If a **tokenless GET** returns 401, the route/backend may be completely healthy; do not edit SGs. If a token is valid but returns 503 `UH`, check service discovery/readiness rather than changing the JWT secret. If `route_not_found` appears, verify hostname/base path/version/HTTP method before opening backend logs.
 
-### 28.3. Không bật debug log nhạy cảm vô thời hạn
+### 28.3. Never leave sensitive debug logging enabled indefinitely
 
-Để điều tra request body, chỉ thu mẫu có approval, redact tokens/PII, giới hạn retention, bảo vệ Logstore. Debug mode toàn bộ traffic có thể tăng SLS billing và tạo rủi ro dữ liệu.
+To inspect request bodies, sample only with approval, redact tokens/PII, cap retention, and secure the Logstore. Full-traffic debug mode can spike SLS bills and create data exposure risks.
 
-## 29. FinOps: chi phí gateway không phải chỉ là số API calls
+## 29. FinOps: gateway costs are more than just API call counts
 
-Tài liệu **Cloud-native API Gateway – Billing overview** 18/06/2026 mô tả ba thành phần lớn của dedicated instances: **gateway instance fees, data processing fees và Internet traffic fees**. Gateway instance có integrated load-balancing capability; chi phí phụ trợ vẫn có thể phát sinh tùy kiến trúc.
+**Cloud-native API Gateway – Billing overview** (18/06/2026) describes three major components for dedicated instances: **gateway instance fees, data processing fees, and Internet traffic fees**. A gateway instance includes integrated load-balancing capability; auxiliary costs can still arise depending on architecture.
 
 ~~~text
 Total API serving cost ≈
@@ -1078,52 +1078,52 @@ Total API serving cost ≈
   + TLS certificates/domain management as applicable
 ~~~
 
-**Giá thay đổi theo Region, gateway spec, billing mode, edition và lưu lượng**; không hardcode giá USD/giờ từ một vùng vào bài. Dùng Billing Console/cost allocation tags, ngân sách và forecast trước khi tạo instance.
+**Pricing varies by Region, gateway spec, billing mode, edition, and traffic**; do not hardcode USD/hour prices from one region into docs. Use the Billing Console, cost allocation tags, budgets, and forecasts before creating instances.
 
-### 29.1. Tính traffic trên một route
+### 29.1. Calculating traffic on a route
 
-Giả sử API nhận **200 req/s** liên tục, response trung bình **10 KiB** và tính đơn giản chỉ chiều response:
+Suppose an API handles **200 req/s** continuously, average response size is **10 KiB**, and we calculate response egress alone for simplicity:
 
 \[
-200 \times 10 \times 86{,}400 = 172{,}800{,}000\ \text{KiB/ngày}
-\approx 164.8\ \text{GiB/ngày}.
+200 \times 10 \times 86{,}400 = 172{,}800{,}000\ \text{KiB/day}
+\approx 164.8\ \text{GiB/day}.
 \]
 
-Đó là traffic **chỉ chiều response**, chưa cộng headers, inbound requests, protocol overhead, compression, retry, logs, cross-zone và billing rules. Nâng response payload từ 10 lên 100 KiB có thể tăng egress gần **10 lần**, dù số API calls không đổi.
+That covers **response payload only**, before headers, inbound requests, protocol overhead, compression, retries, logs, cross-zone traffic, and billing rules. Growing response payloads from 10 to 100 KiB can increase egress nearly **10x** even with identical API call counts.
 
-### 29.2. Giảm chi phí mà không phá API SLO
+### 29.2. Reducing costs without breaking API SLOs
 
-- Dùng pagination và chỉ trả các fields cần thiết; tránh full RDS objects quá lớn.
-- Cache **public/non-sensitive GET** có invalidation/vary đúng, không cache riêng tư sai key.
-- Rate-limit abusive clients để bảo vệ gateway/backend.
-- Tối ưu compression nếu có lợi (xem gateway engine support, CPU cost).
-- Scale gateway theo metrics thực, không chọn largest spec chỉ vì peak ngắn.
-- Giảm verbose logging/tracing sample rate nhưng giữ đủ security evidence.
-- Tách staging và production resources rõ, cleanup **sandbox gateway** sau lab theo approval.
+- Use pagination and return only needed fields; avoid oversized full RDS objects.
+- Cache **public/non-sensitive GET** responses with proper invalidation/vary rules; never cache private data under the wrong key.
+- Rate-limit abusive clients to protect the gateway and backend.
+- Optimize compression where beneficial (check gateway engine support and CPU cost).
+- Scale the gateway based on real metrics rather than provisioning the largest spec solely for a short spike.
+- Tune verbose logging/tracing sample rates while preserving sufficient security evidence.
+- Strictly separate staging and production resources, cleaning up **sandbox gateways** post-lab upon approval.
 
-### 29.3. Chi phí ẩn của retry storm
+### 29.3. Hidden cost of retry storms
 
-Nếu app retry 3 lần cho mỗi 503, 1.000 req/s gốc có thể biến thành 4.000 attempted req/s; gateway, ACK/FC, RDS và SLS đều chịu tải. Rate-limit và retry budget **giảm chi phí lẫn downtime**, không chỉ tăng hiệu năng.
+If an app retries 3 times per 503, 1,000 original req/s can amplify into 4,000 attempted req/s; the gateway, ACK/FC, RDS, and SLS all absorb the load. Rate limits and retry budgets **cut both costs and downtime**, not just improve performance.
 
-## 30. Case study: nền tảng bán lẻ mở API cho mobile và đối tác giao hàng
+## 30. Case study: retail platform exposing APIs to mobile and shipping partners
 
-**Bối cảnh giả định:** ứng dụng có 20.000 concurrent users trong một đợt flash sale; checkout API chạy Spring Boot trên ACK, RDS MySQL lưu đơn, FC phát event `order.created`, đối tác giao hàng chỉ xem trạng thái đơn do họ phụ trách. Yêu cầu API public `api.shop.example.test` phải:
+**Assumed context:** the application has 20,000 concurrent users during a flash sale; checkout API runs Spring Boot on ACK, RDS MySQL stores orders, FC emits `order.created` events, and shipping partners only view status for orders assigned to them. The public API `api.shop.example.test` must:
 
-- Không lộ thông tin khách hàng giữa tenants/partners.
-- Cho phép client cũ dùng v1 trong giai đoạn nâng cấp v2.
-- Giới hạn traffic từng partner, vẫn bảo vệ RDS trước spikes.
-- Canary backend checkout v2 có rollback trong phút nếu SLO xấu.
-- Ghi logs đủ để chẩn đoán, không chứa JWT/API key/PII.
-- Có báo cáo QPS/latency/errors, cost và chủ sở hữu mỗi operation.
+- Never leak customer data across tenants/partners.
+- Allow legacy clients to stay on v1 during v2 upgrades.
+- Throttle each partner's traffic while protecting RDS against spikes.
+- Canary checkout v2 backend with minute-level rollback if SLOs degrade.
+- Log enough for diagnostics without storing JWTs/API keys/PII.
+- Report QPS/latency/errors, cost, and owners per operation.
 
-### 30.1. Các API và quyền
+### 30.1. APIs and permissions
 
 | Operation | Consumer | Auth | Backend | Risk level |
 | --- | --- | --- | --- | --- |
-| `GET /shop/v1/products/{sku}` | Mobile/web, có thể public theo policy | Public/cache hoặc auth tùy loại | Catalog ACK + Tair | Low/medium |
-| `GET /shop/v1/orders/{id}` | User đã login | JWT + backend ownership | Order API ACK/RDS | High, PII |
-| `POST /shop/v1/orders` | User đã login | JWT + idempotency key | Checkout ACK/RDS | High, write/duplicate |
-| `GET /shop/v1/orders/{id}/status` | Partner shipping | HMAC/consumer grants + backend partner ACL | Order API ACK/RDS | High |
+| `GET /shop/v1/products/{sku}` | Mobile/web, possibly public per policy | Public/cache or auth per type | Catalog ACK + Tair | Low/medium |
+| `GET /shop/v1/orders/{id}` | Logged-in user | JWT + backend ownership | Order API ACK/RDS | High, PII |
+| `POST /shop/v1/orders` | Logged-in user | JWT + idempotency key | Checkout ACK/RDS | High, write/duplicate |
+| `GET /shop/v1/orders/{id}/status` | Shipping partner | HMAC/consumer grants + backend partner ACL | Order API ACK/RDS | High |
 | `POST /shop/v1/jobs/export` | Internal ops | Strong auth/role | FC/EventBridge async workflow | High, data exfiltration |
 
 ### 30.2. Architecture
@@ -1147,46 +1147,46 @@ flowchart LR
 
 ### 30.3. Capacity planning
 
-Giả định benchmark checkout cho thấy mỗi ACK Pod có thể xử lý **75 POST orders/s** trước khi p95 tăng đáng kể, và HPA cho phép 8 Pods ở trạng thái steady:
+Assume checkout benchmarks show each ACK Pod handles **75 POST orders/s** before p95 degrades significantly, and HPA maintains 8 Pods at steady state:
 
 \[
-8 \times 75 = 600\ \text{POST/s lý thuyết}.
+8 \times 75 = 600\ \text{POST/s theoretical}.
 \]
 
-Đây là upper bound minh họa, không phải throughput nhà cung cấp bảo đảm. Một thiết kế an toàn có thể giới hạn **400 POST/s toàn route** và **20 POST/s từng consumer** tùy tính chất traffic, có queue/backpressure với user experience phù hợp. Phải kiểm **RDS connection pool, lock contention và dữ liệu thực trong checkout**; gateway autoscale không tự làm RDS scale.
+This is an illustrative upper bound, not a provider-guaranteed throughput. A safe design might cap at **400 POST/s route-wide** and **20 POST/s per consumer** depending on traffic characteristics, paired with queuing/backpressure for a graceful UX. You must check **RDS connection pools, lock contention, and real checkout data**; gateway autoscaling does not scale RDS.
 
-### 30.4. Canary v2 và rollback gates
+### 30.4. Canary v2 and rollback gates
 
-| Giai đoạn | Traffic v1/v2 | Đo điều gì | Chuyển tiếp khi |
+| Stage | Traffic v1/v2 | What to measure | Advance when |
 | --- | --- | --- | --- |
-| Staging | Test 100% v2 | Contract/security/DB semantics | Toàn bộ tests pass |
-| Prod canary | 95/5 | 5xx, p95, duplicate orders, RDS locks | SLO không xấu |
-| Prod expanded | 80/20 | Metrics theo backend version | Stable trong cửa sổ xác định |
+| Staging | Test 100% v2 | Contract/security/DB semantics | All tests pass |
+| Prod canary | 95/5 | 5xx, p95, duplicate orders, RDS locks | SLOs do not degrade |
+| Prod expanded | 80/20 | Metrics per backend version | Stable over defined window |
 | Prod majority | 20/80 | Traffic shape, caches, downstream | Consumer correctness |
-| Prod stable | 0/100 | SLO dài hơn + cost | Release sign-off |
-| Rollback | 100/0 | Dừng lỗi v2, giữ data correctness | Có approval hoặc emergency policy |
+| Prod stable | 0/100 | Longer-term SLO + cost | Release sign-off |
+| Rollback | 100/0 | Stop v2 errors, preserve data correctness | Approved or emergency policy |
 
-Nếu v2 đưa migration DB không tương thích, route rollback không đủ. Áp dụng **expand schema first → deploy compatible backend → contract switch → remove old fields later**.
+If v2 introduces an incompatible DB migration, route rollback is insufficient. Apply **expand schema first → deploy compatible backend → contract switch → remove old fields later**.
 
-### 30.5. Quy trình một sự cố giả
+### 30.5. Simulated incident walkthrough
 
-Trong canary 20%, `POST /orders` báo 504 tăng và customer retry:
+During the 20% canary, `POST /orders` sees rising 504s and customer retries:
 
-1. Operation p95 tăng, error budget alert trong gateway dashboard.
-2. SLS upstream latency tăng ở backend v2, không có 401/403 spikes.
-3. ARMS cho thấy v2 giữ RDS transaction lâu; rollback weights v2 về 0.
-4. Kiểm **idempotency ledger** để xác nhận không tạo duplicate orders khi client mất response.
-5. Reconcile orders và `order.created` events, không reemit blindly.
-6. Lưu incident report, fix code transaction/SQL rồi chạy lại staging và canary.
+1. Operation p95 climbs and error budget alerts fire on the gateway dashboard.
+2. SLS shows elevated upstream latency on backend v2, with no 401/403 spikes.
+3. ARMS reveals v2 holds RDS transactions open too long; roll v2 weights back to 0.
+4. Check the **idempotency ledger** to confirm no duplicate orders were created when clients lost responses.
+5. Reconcile orders and `order.created` events without blindly re-emitting.
+6. Record the incident report, fix transaction/SQL code, and re-run staging and canary.
 
-Case này cho thấy **API management, application transactions, security và observability** phải phối hợp; một dashboard gateway “healthy” chưa chứng minh kết quả nghiệp vụ đúng.
+This case shows **API management, application transactions, security, and observability** must work together; a "healthy" gateway dashboard does not prove business outcomes are correct.
 
-## 31. Spring Boot backend: ranh giới giữa gateway và authorization
+## 31. Spring Boot backend: boundary between gateway and authorization
 
-Gateway xác thực consumer/JWT và có thể forward identity context; để chắc chắn **business ACL** luôn đúng, backend có thể tự xác minh JWT qua Spring Security OAuth2 Resource Server hoặc sử dụng một **trusted identity channel** được thiết kế có mTLS/header hardening. Mẫu dưới dùng trường hợp backend kiểm JWT trực tiếp:
+The gateway authenticates consumers/JWTs and can forward identity context; to ensure **business ACLs** are always enforced, the backend can independently verify JWTs via Spring Security OAuth2 Resource Server or use a **trusted identity channel** built with mTLS/header hardening. The sample below illustrates the backend validating JWTs directly:
 
 ~~~java
-// Imports minh họa cho Spring Boot 3 + Spring Security OAuth2 Resource Server.
+// Illustrative imports for Spring Boot 3 + Spring Security OAuth2 Resource Server.
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -1205,8 +1205,8 @@ public final class OrderController {
     public ResponseEntity<OrderDto> getOrder(
             @PathVariable String orderId,
             @AuthenticationPrincipal Jwt jwt) {
-        // jwt.subject phải được verify bởi Spring Security filter chain.
-        // Business layer kiểm ownership bằng identity thực.
+        // jwt.subject must be verified by the Spring Security filter chain.
+        // Business layer checks ownership using verified identity.
         String userId = jwt.getSubject();
         return orderService.findVisibleOrder(userId, orderId)
                 .map(ResponseEntity::ok)
@@ -1215,23 +1215,23 @@ public final class OrderController {
 }
 ~~~
 
-**Phụ thuộc chưa khai báo trong snippet:** `OrderService` và `OrderDto` là các loại domain của ứng dụng; ứng dụng phải bật Spring Security resource-server JWT validation với issuer/JWKS/audience phù hợp. Không copy snippet rồi cho rằng nó tự chạy nếu chưa có configuration.
+**Undeclared dependencies in snippet:** `OrderService` and `OrderDto` are application domain types; the app must enable Spring Security resource-server JWT validation with appropriate issuer/JWKS/audience settings. Do not copy the snippet expecting it to run without configuration.
 
-### 31.1. Query an toàn ở data layer
+### 31.1. Safe data-layer queries
 
 ~~~sql
--- Predicate MUST lấy userId/tenantId từ verified identity context.
+-- Predicate MUST take userId/tenantId from the verified identity context.
 SELECT order_id, status, total_minor_units
 FROM orders
 WHERE order_id = :orderId
   AND owner_user_id = :verifiedUserId;
 ~~~
 
-**Binding parameters** qua JDBC/JPA thay vì string concatenation; xác minh role đối tác nếu path truy cập bởi `partnerId`. Với multi-tenant phức tạp, dùng row-level security/ABAC theo thiết kế, không chỉ dựa vào việc user ID “khó đoán”.
+Use **parameter binding** via JDBC/JPA instead of string concatenation; verify partner roles if accessed by `partnerId`. For complex multi-tenancy, use row-level security/ABAC as designed rather than relying on user IDs being "hard to guess."
 
-### 31.2. Tránh bypass gateway
+### 31.2. Preventing gateway bypass
 
-Nếu order-api được publish public trực tiếp từ ACK LoadBalancer bên cạnh Gateway, attacker có thể gọi backend để **bỏ qua rate limit/WAF**. Bảo vệ service với private ingress/SG, chỉ cho gateway ENI/subnets truy cập; backend vẫn phải auth. Không dùng “ẩn IP” làm lớp bảo mật duy nhất.
+If `order-api` is publicly exposed directly via an ACK LoadBalancer alongside the Gateway, attackers can call the backend directly to **bypass rate limits and WAF**. Protect services with private ingress/SGs allowing only gateway ENIs/subnets; the backend must still authenticate requests. Never rely on "hiding the IP" as the sole security layer.
 
 ### 31.3. Health endpoint
 
@@ -1240,153 +1240,153 @@ Nếu order-api được publish public trực tiếp từ ACK LoadBalancer bên
 public final class HealthController {
     @GetMapping("/internal/health/ready")
     public ResponseEntity<Void> ready() {
-        // Thực tế: readiness do Spring Boot Actuator/K8s probes quản lý.
+        // In practice: readiness is managed by Spring Boot Actuator/K8s probes.
         return ResponseEntity.ok().build();
     }
 }
 ~~~
 
-Snippet chỉ minh họa URI, không chứng minh RDS/OSS healthy. Trong production nên dùng **Spring Boot Actuator readiness/liveness**, kiểm upstream health policy và avoid probing dependencies quá nặng khiến mọi Pod unready khi RDS có latency spike.
+The snippet only illustrates the URI; it does not prove RDS/OSS are healthy. Production should use **Spring Boot Actuator readiness/liveness**, verify upstream health policies, and avoid overly heavy dependency probing that marks all Pods unready during a brief RDS latency spike.
 
-## 32. Lab 1: thiết kế OpenAPI contract và migration test không cần cloud
+## 32. Lab 1: OpenAPI contract design and migration testing without cloud resources
 
-**Mục tiêu:** thực hành API-first mà không tạo gateway instance tính phí.
+**Objective:** practice API-first design without creating billable gateway instances.
 
-1. Dùng OpenAPI ở mục 7 làm bản `v1`, kiểm tất cả `operationId`, references và status codes bằng OpenAPI validator bất kỳ được tổ chức phê duyệt.
-2. Mô tả consumer mobile gọi `GET /orders/{id}` và partner gọi `GET /orders/{id}/status`.
-3. Xác định yêu cầu JWT scopes/consumer grants và **resource-level ACL** cho từng operation.
-4. Thêm `409` khi `Idempotency-Key` bị dùng lại với body khác.
-5. Tạo hợp đồng v2 đổi `total` sang `totalMinorUnits`; giữ v1 không đổi.
-6. Lập **compatibility matrix**: client v1 nhận v1, client v2 nhận v2; test missing fields, unknown enums, wrong content type.
-7. Đặt owner, data classification, SLA, rate policy, deprecation notice, rollback strategy trong API catalog.
+1. Use the OpenAPI spec in section 7 as `v1`, validating all `operationId`s, references, and status codes with any organization-approved OpenAPI validator.
+2. Define a mobile consumer calling `GET /orders/{id}` and a partner calling `GET /orders/{id}/status`.
+3. Specify JWT scopes/consumer grants and **resource-level ACLs** for each operation.
+4. Add `409` when `Idempotency-Key` is reused with a different body.
+5. Create a v2 contract changing `total` to `totalMinorUnits`; keep v1 unchanged.
+6. Build a **compatibility matrix**: v1 clients receive v1, v2 clients receive v2; test missing fields, unknown enums, and wrong content types.
+7. Document owner, data classification, SLA, rate policy, deprecation notice, and rollback strategy in the API catalog.
 
-### 32.1. Kết quả cần nộp
+### 32.1. Deliverables
 
-| Deliverable | Tiêu chí |
+| Deliverable | Criteria |
 | --- | --- |
-| OpenAPI v1/v2 | Parse được, không credentials, operationIds unique |
-| Security matrix | Có 401/403/IDOR negative tests |
-| Compatibility matrix | Bảo vệ v1 contract |
-| Publish plan | Staging/prod, version Path/Query/Header rõ |
-| Deprecation notice | Có replacement, owner, time window, contact |
-| Cost note | Xác định phí gateway/egress/SLS/WAF/backends |
+| OpenAPI v1/v2 | Validly parses, no credentials, unique operationIds |
+| Security matrix | Includes 401/403/IDOR negative tests |
+| Compatibility matrix | Preserves v1 contract |
+| Publish plan | Clear staging/prod, Path/Query/Header versioning |
+| Deprecation notice | Includes replacement, owner, time window, contact |
+| Cost note | Identifies gateway/egress/SLS/WAF/backend fees |
 
-**Không cần đăng nhập tài khoản Alibaba Cloud** để hoàn thành lab này.
+**No Alibaba Cloud account login is required** to complete this lab.
 
-## 33. Lab 2: REST API sandbox trên Cloud-native Gateway
+## 33. Lab 2: REST API sandbox on Cloud-native Gateway
 
-**Điều kiện:** tài khoản sandbox được cấp budget và quyền; gateway instance, VPC/vSwitch, một backend **ACK/FC/fixed endpoint chỉ chứa dữ liệu giả**, domain/cert sandbox đã được phê duyệt. Không tạo gateway hoặc public DNS production khi chưa có authorization.
+**Prerequisites:** sandbox account with approved budget and permissions; gateway instance, VPC/vSwitch, an **ACK/FC/fixed endpoint backend containing synthetic data only**, and approved sandbox domain/cert. Never create production gateways or public DNS without authorization.
 
-### 33.1. Quy trình
+### 33.1. Procedure
 
-1. Chọn Region phù hợp và kiểm billing/capacity budget.
-2. Dùng **Cloud-native API Gateway → Instances** để xem/khởi tạo sandbox instance theo quyền.
-3. Bind VPC/vSwitch/SG và backend service source như **ACK Service** hoặc Function Compute.
-4. Kiểm backend readiness qua private network, đừng expose backend public.
-5. Tạo HTTPS domain sandbox (nếu có) và certificate hợp lệ.
-6. Tạo **Shared REST API** `retail-orders-lab`, base path `/shop` và version usage **Path**.
-7. Thêm operation `GET /health` hoặc `GET /orders/{orderId}` trỏ vào backend sandbox.
-8. Trong staging, cấu hình consumer auth policy, tạo/authorize sandbox consumer.
-9. **Publish** API tới đúng sandbox instance/domain; test response với auth valid và auth invalid.
-10. Xem **SLS access logs, gateway response code, upstream host** và latency.
-11. Ghi publish description, operation IDs, screenshots và cấu hình rollback.
+1. Select the appropriate Region and verify billing/capacity budgets.
+2. Use **Cloud-native API Gateway → Instances** to inspect/create a sandbox instance per permissions.
+3. Bind VPC/vSwitch/SGs and a backend service source such as an **ACK Service** or Function Compute.
+4. Verify backend readiness over the private network; do not expose the backend publicly.
+5. Create a sandbox HTTPS domain (if applicable) with a valid certificate.
+6. Create a **Shared REST API** `retail-orders-lab`, base path `/shop`, and **Path** version usage.
+7. Add operations `GET /health` or `GET /orders/{orderId}` pointing to the sandbox backend.
+8. In staging, configure a consumer auth policy and create/authorize a sandbox consumer.
+9. **Publish** the API to the right sandbox instance/domain; test responses with valid and invalid auth.
+10. Inspect **SLS access logs, gateway response code, upstream host**, and latency.
+11. Record the publish description, operation IDs, screenshots, and rollback configuration.
 
-### 33.2. Ví dụ curl chỉ dùng placeholder
+### 33.2. Placeholder curl example
 
 ~~~bash
-# Địa chỉ giả: đổi sang domain sandbox thật sau khi được phê duyệt.
+# Fake address: replace with your approved sandbox domain.
 curl --fail-with-body --silent --show-error \
   -H "Authorization: Bearer <SANDBOX_TOKEN_REDACTED>" \
   -H "Accept: application/json" \
   "https://api.example.test/shop/v1/orders/ord-demo-1001"
 ~~~
 
-**Đây là request minh họa**; token placeholder không hợp lệ, domain `example.test` không là tài nguyên thật. Cú pháp `curl --fail-with-body` cần phiên bản curl có hỗ trợ; nếu không, bỏ flag và xem HTTP status riêng. Khi auth policy dùng API key/HMAC, thay bằng request signing/headers theo hướng dẫn gateway/SDK, không nhét secret vào query string.
+**This is an illustrative request**; the placeholder token is invalid and `example.test` is not a real resource. `curl --fail-with-body` requires a supporting curl version; otherwise omit the flag and check the HTTP status separately. When auth policies use API key/HMAC, substitute request signing/headers per gateway/SDK docs; never put secrets in query strings.
 
-### 33.3. Dọn môi trường
+### 33.3. Environment cleanup
 
-Gateway sandbox, service, domain/cert bindings và logging có thể phát sinh phí. Chỉ xóa resource **đúng scope lab và không phục vụ ai khác** sau khi owner phê duyệt; không gọi delete instance/cluster của môi trường dùng chung.
+Sandbox gateways, services, domain/cert bindings, and logging can incur charges. Delete **only lab-scoped resources not serving anyone else** after owner approval; never delete shared-environment instances or clusters.
 
-## 34. Lab 3: kiểm consumer authorization và chống IDOR
+## 34. Lab 3: verifying consumer authorization and preventing IDOR
 
-**Mục tiêu:** thấy `valid token` khác `được phép xem order`.
+**Objective:** demonstrate that a `valid token` is different from `authorized to view an order`.
 
-Thiết kế dữ liệu giả:
+Synthetic dataset:
 
 | Account | Tenant | Order |
 | --- | --- | --- |
 | user-A | tenant-a | ord-a-001 |
 | user-B | tenant-b | ord-b-001 |
-| partner-P | shipping-p | Được xem status của ord-a-001 theo assignment |
+| partner-P | shipping-p | Allowed to view status of ord-a-001 per assignment |
 
-### 34.1. Các tests
+### 34.1. Tests
 
-1. Không có credentials gọi GET order: mong đợi **deny**.
-2. JWT signature bị thay một byte: deny.
-3. JWT expired/wrong `aud`: deny.
-4. JWT valid cho user-A gọi `ord-a-001`: 200 nếu owner hợp lệ.
-5. JWT valid cho user-A gọi `ord-b-001`: 403/404 theo contract, **không rò PII**.
-6. Partner-P có consumer grant status endpoint, gọi chi tiết địa chỉ shipping: deny.
-7. Consumer không được authorize API: deny dù JWT/token valid.
-8. Nhập `X-User-Id: user-B` giả, kiểm gateway/backend không tin header.
-9. Rotate API key/HMAC secret rồi xác minh credential cũ bị revoke theo policy.
-10. Kiểm logs không chứa raw JWT/secrets.
+1. Call GET order without credentials: expect **deny**.
+2. Tamper one byte in JWT signature: deny.
+3. Expired JWT or wrong `aud`: deny.
+4. Valid JWT for user-A calling `ord-a-001`: 200 if valid owner.
+5. Valid JWT for user-A calling `ord-b-001`: 403/404 per contract, **zero PII leaked**.
+6. Partner-P with consumer grant on status endpoint calling shipping address detail endpoint: deny.
+7. Unauthorized consumer for API: deny even with valid JWT/token.
+8. Inject fake `X-User-Id: user-B`, verify gateway/backend do not trust the header.
+9. Rotate API key/HMAC secret and verify old credentials are revoked per policy.
+10. Verify logs contain no raw JWTs/secrets.
 
-### 34.2. Kết luận cần ghi
+### 34.2. Conclusion to record
 
-Tách rõ **gateway validates caller**, **gateway grants allowed operation** và **backend validates ownership/tenant/business rule**; API Gateway không tự đảm bảo IDOR protection trên dữ liệu RDS.
+Clearly separate **gateway validates caller**, **gateway grants allowed operation**, and **backend validates ownership/tenant/business rule**; API Gateway alone does not provide IDOR protection over RDS data.
 
-## 35. Lab 4: giới hạn QPS và kiểm 429 mà không tạo load lớn
+## 35. Lab 4: QPS limiting and verifying 429s without heavy load
 
-**Điều kiện:** gateway sandbox và backend giả; **không** gửi 10.000 req/s để thử. Bài này có thể tính bằng bảng tính nếu không có tài khoản.
+**Prerequisites:** sandbox gateway and mock backend; **do not** send 10,000 req/s to test. This exercise can be calculated in a spreadsheet if no account is available.
 
-### 35.1. Thiết lập dự kiến
+### 35.1. Planned setup
 
-| Mục | Giá trị lab giả định |
+| Item | Assumed lab value |
 | --- | --- |
 | Gateway nodes | 2 |
-| Route QPS limit | 10 requests/s total theo policy |
-| Per-consumer limit | 3 requests/s cho `sandbox-client` |
-| Backend capacity | Ít nhất 30 req/s cho `/health` trong sandbox |
-| Test duration | 10–20 giây có approval |
-| Expected exceeded requests | 429 hoặc policy-specific rejection |
-| Alert | Per-consumer 429 tăng trong test window |
+| Route QPS limit | 10 requests/s total per policy |
+| Per-consumer limit | 3 requests/s for `sandbox-client` |
+| Backend capacity | At least 30 req/s for `/health` in sandbox |
+| Test duration | 10–20 seconds with approval |
+| Expected exceeded requests | 429 or policy-specific rejection |
+| Alert | Per-consumer 429 spike during test window |
 
-**Cần test thực tế** vì local per-node QPS làm tròn và policy/plugin có thể khác theo engine version. Với limit 10 gateway-level và 2 nodes, theoretical allocation là 5 QPS/node; request distribution có thể uneven.
+**Real testing is required** because per-node QPS rounding and policies/plugins vary by engine version. With a gateway-level limit of 10 and 2 nodes, theoretical allocation is 5 QPS/node; actual request distribution can be uneven.
 
-### 35.2. Bước thực hành
+### 35.2. Practice steps
 
-1. Trong sandbox route, cấu hình low QPS limit và consumer-specific policy nếu hỗ trợ.
-2. Gửi vài request hợp lệ từng giây để kiểm không throttle ngoài ý muốn.
-3. Tăng lên 4–6 request/giây từ **một** consumer trong 10–20 giây, tuyệt đối không tăng unlimited concurrency.
-4. Quan sát 429 và response fields; so with upstream logs để xác nhận những requests bị chặn không vào backend.
-5. Nếu cần exact global cap, đánh giá cluster plugin Redis-backed và test theo tài liệu.
-6. Tắt/restore policy test sau khi hoàn thành, ghi kết quả và billing impact.
+1. On the sandbox route, configure a low QPS limit and consumer-specific policy if supported.
+2. Send a few valid requests per second to confirm no unintended throttling.
+3. Increase to 4–6 requests/second from **one** consumer for 10–20 seconds; never ramp unlimited concurrency.
+4. Observe 429s and response fields; compare against upstream logs to confirm blocked requests did not reach the backend.
+5. If an exact global cap is needed, evaluate the Redis-backed cluster plugin and test per docs.
+6. Disable/restore test policies after completion, recording results and billing impact.
 
-**Không** dùng test load thật để “đốt” gateway instance hoặc làm quá tải RDS chia sẻ.
+**Never** run real load tests to "burn" a gateway instance or overload shared RDS.
 
-## 36. Lab 5: canary 95/5 và rollback có kiểm soát
+## 36. Lab 5: 95/5 canary and controlled rollback
 
-**Mục tiêu:** thao tác release management khi cả stable và canary backend đã tồn tại trong sandbox.
+**Objective:** practice release management when both stable and canary backends already exist in the sandbox.
 
-1. Chuẩn bị `orders-stable` và `orders-canary`, mỗi backend trả test header khác nhau (`X-Backend-Version`), không có PII.
-2. Kiểm route staging đến từng backend và health checks.
-3. Trong Publish scenario **By Percentage**, đặt 95% stable + 5% canary; sum=100.
-4. Gửi số lượng request có **rate limit thấp**, ví dụ 100–200 calls trong nhiều cửa sổ, ghi phân bố thực tế. **5% chỉ là expected distribution trên mẫu lớn**, không cam kết đúng 5 calls/100.
-5. So p95/5xx của từng backend; thử một canary returning 500 để quan sát alerts.
-6. Khi canary fail, đổi weights về 100/0 hoặc route stable theo policy đã duyệt, verify traffic.
-7. Ghi publish history, release description, configuration version.
-8. Không tự xóa backend canary nếu có clients/deployments khác còn sử dụng.
+1. Prepare `orders-stable` and `orders-canary`, each returning a distinct test header (`X-Backend-Version`) with no PII.
+2. Verify staging routing to each backend and health checks.
+3. In the **By Percentage** Publish scenario, set 95% stable + 5% canary; sum=100.
+4. Send a bounded **low-rate** batch of requests, e.g., 100–200 calls across multiple windows, recording actual distribution. **5% is only an expected ratio over large samples**, not a guarantee of exactly 5 out of 100 calls.
+5. Compare p95/5xx per backend; test a canary returning 500 to observe alerts.
+6. When canary fails, revert weights to 100/0 or route to stable per approved policy and verify traffic.
+7. Record publish history, release description, and configuration version.
+8. Do not delete the canary backend if other clients/deployments still rely on it.
 
-### 36.1. Bài tập mở rộng
+### 36.1. Extension exercise
 
-Nếu v2 phải đổi `order_amount` từ `DOUBLE` sang `DECIMAL`, hãy thiết kế **expand-and-contract** sao cho stable v1 vẫn đọc/ghi được trong rollback window; nêu vì sao chỉ đổi gateway weights không phục hồi schema cũ.
+If v2 must change `order_amount` from `DOUBLE` to `DECIMAL`, design an **expand-and-contract** migration so stable v1 continues reading/writing during the rollback window; explain why simply adjusting gateway weights does not restore the old schema.
 
-## 37. Lab 6: diễn tập di chuyển Traditional Gateway bằng tài liệu
+## 37. Lab 6: Traditional Gateway migration tabletop exercise
 
-**Mục tiêu:** lập kế hoạch migration mà **không** tạo gateway Traditional mới hoặc đổi DNS thật.
+**Objective:** draft a migration plan **without** creating a new Traditional gateway or changing real DNS.
 
-### 37.1. Inventory giả
+### 37.1. Mock inventory
 
 ~~~text
 Traditional API Group: delivery-partners
@@ -1401,253 +1401,253 @@ Traditional API Group: delivery-partners
   Business requirement: callback must be replay-protected
 ~~~
 
-### 37.2. Bài tập
+### 37.2. Exercise
 
-1. Mapping `delivery-partners` thành **Cloud-native Shared REST API** và hai operations.
-2. Quyết định **staging/prod instances** thay cho Traditional environments.
-3. Export/import định dạng **standard OAS 3.0** trên giấy; ghi những route parameters cần transform.
-4. Chọn fixed address/DNS service cho ECS, kiểm ENI/vSwitch/SG.
-5. Thiết kế consumer HMAC/JWT grants; kiểm **replay protection** vì migration docs nêu gap khi công bố.
-6. Mô tả cách tạo **nonce+timestamp+dedup** tại backend nếu cần bảo đảm non-replay.
-7. Thiết kế staged DNS cutover, metrics song song và rollback.
-8. Dự toán billing instances/SLS/WAF/network và lịch dừng Traditional trước **21/09/2027 (UTC+8)** nếu thời hạn không thay đổi.
+1. Map `delivery-partners` to a **Cloud-native Shared REST API** and two operations.
+2. Decide on **staging/prod instances** replacing Traditional environments.
+3. Draft **standard OAS 3.0** export/import on paper; document route parameters needing transformation.
+4. Choose a fixed address/DNS service for ECS, checking ENI/vSwitch/SG.
+5. Design consumer HMAC/JWT grants; evaluate **replay protection** since migration docs note a gap at publication.
+6. Describe how to implement **nonce+timestamp+dedup** at the backend if non-replay guarantees are needed.
+7. Design staged DNS cutover, parallel metrics, and rollback.
+8. Estimate instance/SLS/WAF/network billing and schedule Traditional retirement prior to **21/09/2027 (UTC+8)** assuming the deadline remains unchanged.
 
-### 37.3. Kết quả mong đợi
+### 37.3. Expected deliverable
 
-Một migration plan **không** chỉ có bảng mapping endpoints; phải bao gồm **consumer migration, anti-replay behavior, security, network, domain/certificate, versioning, rollback và observability**. Mốc ngừng sản phẩm phải được kiểm lại ở trang chính thức trước release.
+A migration plan is **not** just an endpoint mapping table; it must cover **consumer migration, anti-replay behavior, security, networking, domains/certificates, versioning, rollback, and observability**. Product discontinuation dates must be re-verified on official pages prior to release.
 
-## 38. Ma trận kiểm thử nghiệm thu API lifecycle
+## 38. API lifecycle acceptance test matrix
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| A01 | Tạo API với name/base path hợp lệ | Có REST API definition đúng scope |
-| A02 | Thêm GET `/orders/{id}` | Method/path unique trong API |
-| A03 | Thêm duplicate method/path | Bị từ chối hoặc ngăn ở validation |
-| A04 | Request/Response Definition có `minLength` | **Không** tự runtime validate nếu chưa có plugin/backend |
-| A05 | Import OpenAPI malformed | Precheck báo lỗi |
-| A06 | Shared API bật version management | Hỗ trợ Path/Query/Header usage theo cấu hình |
-| A07 | Instance-scoped API cố Add Version | Không hỗ trợ theo docs hiện hành |
-| A08 | Publish Shared API tới staging instance | Route chỉ ở instance/domain được chọn |
-| A09 | Publish chưa gắn backend service | Không nhận production traffic thành công |
-| A10 | Domain DNS không trỏ gateway | Client không tới API dù đã Publish |
-| A11 | HTTPS cert sai hostname/hết hạn | TLS handshake bị từ chối/cảnh báo |
-| A12 | Backend ACK in private VPC nhưng SG sai | Network/upstream lỗi, không sửa bằng auth |
-| A13 | Backend service source ACK endpoints stale | Phải kiểm discovery/health/refresh |
-| A14 | Mock response trả 200 | Không được coi backend thật đã chạy |
-| A15 | JWT missing/expired/wrong audience | Auth deny |
-| A16 | JWT valid nhưng consumer chưa authorize | Không gọi được API |
-| A17 | Consumer hợp lệ gọi tenant/order khác | Backend ACL từ chối, không lộ PII |
-| A18 | Client gửi `X-User-Id` giả | Không bypass backend identity |
-| A19 | API key/HMAC secret bị rotate | Key cũ không còn quyền theo policy |
-| A20 | HTTPS gateway nhưng HTTP backend | Phải đánh giá TLS upstream riêng |
-| A21 | Bật WAF route-level | Kiểm Region/cost/restart impact |
-| A22 | Gateway throttling QPS=1001, 2 nodes | Local distribution làm tròn theo docs |
-| A23 | Header rate limiting từ untrusted tenant header | Không cho bypass quotas |
-| A24 | Traffic vượt quota | 429/policy rejection; backend không overload |
-| A25 | Không healthy upstream endpoints | Có 503/UH và runbook |
-| A26 | Upstream connection đóng sớm | 503/UC hoặc lỗi tương ứng |
-| A27 | Host/path/version không match | 404/NR route_not_found |
-| A28 | POST order timeout sau DB commit | Idempotency tránh tạo duplicate |
-| A29 | Canary 95/5 | Weights=100; kiểm actual distribution |
-| A30 | Canary v2 lỗi | Rollback route về stable và verify |
-| A31 | Backend DB migration breaking | Gateway rollback **không** tự cứu dữ liệu |
-| A32 | Gateway plugin đổi nhưng chưa republish | Xem publish/enable semantics theo policy |
-| A33 | Publish history ghi release | Có evidence gần đây, không coi backup vô hạn |
-| A34 | SLS access log bật | Query route flags/status được, có phí SLS |
-| A35 | Request ID xuyên gateway/ACK/FC | Trace join được hoặc có plan khi thiếu |
-| A36 | Logs chứa JWT/query PII | Bị security review chặn |
-| A37 | API v1 Deprecated nhưng client còn dùng | Có notice và migration plan, không unpublish sớm |
-| A38 | Unpublish v1 | v2 vẫn hoạt động đúng scope, data không bị xóa |
-| A39 | Traditional Group export OAS 3.0 | Mapping đúng API→operation |
-| A40 | Traditional Stage sang Cloud-native | Tách instances; không giả Stage object |
-| A41 | Traditional dùng anti-replay | Compatibility gap được xử lý trước cutover |
-| A42 | API cost vượt budget | Có breakdown gateway/data/egress/WAF/SLS/backend |
-| A43 | Scale gateway nhưng RDS bão hòa | Quota/concurrency điều chỉnh theo backend |
-| A44 | Release không có owner/rollback | Block production approval |
-| A45 | Gateway instance/delete domain ngoài sandbox | Bị chặn nếu không có explicit production change |
+| A01 | Create API with valid name/base path | REST API definition created in proper scope |
+| A02 | Add GET `/orders/{id}` | Unique method/path within API |
+| A03 | Add duplicate method/path | Rejected or blocked by validation |
+| A04 | Request/Response Definition has `minLength` | Does **not** auto-validate at runtime without plugin/backend |
+| A05 | Import malformed OpenAPI | Precheck reports error |
+| A06 | Shared API enables version management | Supports Path/Query/Header usage per config |
+| A07 | Instance-scoped API attempts Add Version | Unsupported per current docs |
+| A08 | Publish Shared API to staging instance | Route active only on selected instance/domain |
+| A09 | Publish without bound backend service | Cannot serve production traffic successfully |
+| A10 | Domain DNS does not point to gateway | Clients cannot reach API despite Publish |
+| A11 | HTTPS cert wrong hostname/expired | TLS handshake rejected/warned |
+| A12 | ACK backend in private VPC with wrong SG | Network/upstream failure; do not fix via auth |
+| A13 | ACK service source endpoints stale | Check discovery/health/refresh |
+| A14 | Mock response returns 200 | Must not be treated as real backend running |
+| A15 | Missing/expired/wrong-audience JWT | Auth deny |
+| A16 | Valid JWT but consumer unauthorized | Cannot call API |
+| A17 | Authorized consumer calls another tenant/order | Backend ACL rejects, no PII leaked |
+| A18 | Client sends fake `X-User-Id` | Does not bypass backend identity |
+| A19 | API key/HMAC secret rotated | Old key loses access per policy |
+| A20 | HTTPS gateway with HTTP backend | Must assess upstream TLS separately |
+| A21 | Enable route-level WAF | Check Region/cost/restart impact |
+| A22 | Gateway throttling QPS=1001, 2 nodes | Local distribution rounds up per docs |
+| A23 | Header rate limiting using untrusted tenant header | Cannot bypass quotas |
+| A24 | Traffic exceeds quota | 429/policy rejection; backend protected from overload |
+| A25 | No healthy upstream endpoints | 503/UH observed and runbook triggered |
+| A26 | Upstream connection closes early | 503/UC or corresponding error |
+| A27 | Host/path/version mismatch | 404/NR route_not_found |
+| A28 | POST order times out after DB commit | Idempotency prevents duplicates |
+| A29 | Canary 95/5 | Weights=100; verify actual distribution |
+| A30 | Canary v2 fails | Roll back route to stable and verify |
+| A31 | Breaking backend DB migration | Gateway rollback does **not** rescue data automatically |
+| A32 | Gateway plugin changed without republish | Check publish/enable semantics per policy |
+| A33 | Publish history records release | Recent evidence available, not unlimited backup |
+| A34 | SLS access log enabled | Can query route flags/status, incurs SLS cost |
+| A35 | Request ID across gateway/ACK/FC | Traces joinable or remediation planned if missing |
+| A36 | Logs contain JWT/query PII | Blocked by security review |
+| A37 | API v1 Deprecated while clients still active | Notice and migration plan in place, no premature unpublish |
+| A38 | Unpublish v1 | v2 still operates in scope, data untouched |
+| A39 | Traditional Group exported to OAS 3.0 | Accurate API→operation mapping |
+| A40 | Traditional Stage to Cloud-native | Separate instances; no fake Stage object |
+| A41 | Traditional uses anti-replay | Compatibility gap resolved before cutover |
+| A42 | API cost exceeds budget | Breakdown across gateway/data/egress/WAF/SLS/backend |
+| A43 | Scale gateway while RDS saturated | Tune quotas/concurrency to match backend |
+| A44 | Release lacks owner/rollback | Block production approval |
+| A45 | Gateway instance/domain deletion outside sandbox | Blocked without explicit production change |
 
-**Bằng chứng nghiệm thu** gồm `API ID`, `Operation ID`, Region, instance, domain, OAS hash/version, backend service, consumer/policy grants, timestamps, HTTP status, request ID, SLS fields, p95/p99, data correctness và phí. **Không** kết luận chỉ từ một screenshot API Publish thành công.
+**Acceptance evidence** includes `API ID`, `Operation ID`, Region, instance, domain, OAS hash/version, backend service, consumer/policy grants, timestamps, HTTP status, request ID, SLS fields, p95/p99, data correctness, and costs. **Never** sign off solely from a screenshot showing API Publish succeeded.
 
-## 39. Checklist API Gateway trước production
+## 39. Pre-production API Gateway checklist
 
-### 39.1. Product và network
+### 39.1. Product and network
 
-- [ ] Đã chọn **Cloud-native API Gateway** cho API mới, không tiếp tục mua Traditional sau mốc dừng.
-- [ ] Với Traditional hiện hữu, có migration plan và tracking deadline.
-- [ ] Region, VPC/vSwitch và gateway instance spec phù hợp backend và billing.
-- [ ] Gateway có quyền service discovery/invoke FC theo least-privilege policy.
-- [ ] ACK/Nacos/FC/fixed endpoint service đã đăng ký, health checks và network SG cho phép.
-- [ ] Backend không public bypass gateway ngoài những đường được phê duyệt.
-- [ ] Custom domain/DNS/SNI/TLS cert đúng, có rotation và HTTPS-only.
-- [ ] Nếu China mainland domain, ICP requirements được giải quyết.
+- [ ] **Cloud-native API Gateway** chosen for new APIs; no new Traditional purchases after cutoff.
+- [ ] For existing Traditional gateways, migration plan and deadline tracking in place.
+- [ ] Region, VPC/vSwitch, and gateway instance spec align with backend and billing.
+- [ ] Gateway has service discovery/FC invoke permissions under least-privilege policy.
+- [ ] ACK/Nacos/FC/fixed endpoint service registered, health checks configured, and network SGs open.
+- [ ] Backend not publicly accessible bypassing the gateway outside approved paths.
+- [ ] Custom domain/DNS/SNI/TLS cert valid, rotation configured, HTTPS-only.
+- [ ] If Mainland China domain, ICP requirements resolved.
 
-### 39.2. Contract và version
+### 39.2. Contract and version
 
-- [ ] API-first OpenAPI spec được lint/review, không có secrets hoặc PII samples thật.
-- [ ] Paths/methods/operationIds unique, request/response/error schemas rõ.
-- [ ] Nhớ **Operation definitions không tự runtime validate** payload.
-- [ ] REST API Shared/Instance scope được chọn theo nhu cầu versioning.
-- [ ] Version usage Path/Query/Header được test qua gateway thực tế.
-- [ ] Các breaking changes có new version và migration notice.
-- [ ] SDK/docs generate từ version approved, không phải draft cũ.
-- [ ] Có deprecation và sunset policy, owner và consumer inventory.
+- [ ] API-first OpenAPI spec linted/reviewed, free of secrets or real PII samples.
+- [ ] Unique paths/methods/operationIds, clear request/response/error schemas.
+- [ ] Remember **Operation definitions do not auto-validate payloads at runtime**.
+- [ ] Shared vs Instance-scoped REST API chosen based on versioning needs.
+- [ ] Path/Query/Header version usage tested through the real gateway.
+- [ ] Breaking changes have a new version and migration notice.
+- [ ] SDK/docs generated from the approved version, not stale drafts.
+- [ ] Deprecation and sunset policy, owner, and consumer inventory established.
 
-### 39.3. Security và policy
+### 39.3. Security and policy
 
-- [ ] Consumer JWT/API key/HMAC policy được cấu hình, **authorize đúng consumer**.
-- [ ] Valid JWT không đồng nghĩa được xem mọi record; backend có tenant ACL.
-- [ ] Auth secrets được quản lý bằng secret store, rotate, không lộ trong Git/SLS.
-- [ ] Không dùng `X-User-Id` public làm nguồn identity.
-- [ ] Có rate/concurrency/timeout budget theo backend capacity và client category.
-- [ ] Rate keys không spoofable, local vs cluster limit semantics được hiểu đúng.
-- [ ] WAF/CORS/security plugins phù hợp, không nhầm CORS là authentication.
-- [ ] API POST có idempotency và bounded retries; không double charge/order.
-- [ ] RDS/OSS data policies và retention được tuân thủ.
+- [ ] Consumer JWT/API key/HMAC policy configured and **consumers properly authorized**.
+- [ ] Valid JWT does not imply access to every record; backend enforces tenant ACLs.
+- [ ] Auth secrets stored in a secret store, rotated, never exposed in Git/SLS.
+- [ ] Public `X-User-Id` never used as an identity source.
+- [ ] Rate/concurrency/timeout budgets aligned with backend capacity and client categories.
+- [ ] Rate keys non-spoofable; local vs cluster limit semantics understood.
+- [ ] Appropriate WAF/CORS/security plugins configured; CORS not mistaken for authentication.
+- [ ] POST APIs implement idempotency and bounded retries; no double charges/orders.
+- [ ] RDS/OSS data policies and retention complied with.
 
-### 39.4. Release và observability
+### 39.4. Release and observability
 
-- [ ] Staging gateway/instance tách production, đã test VPC backend path.
-- [ ] Publish scenarios/weights/route conditions được review, canary sum=100%.
-- [ ] Change ticket, OpenAPI commit, route policy, backend version và rollback path lưu lại.
-- [ ] Theo dõi last publish history và giữ config trong version control.
-- [ ] Contract + security + load + failure + rollback tests đạt.
-- [ ] SLS log delivery bật theo policy; mask tokens/PII và set retention.
-- [ ] Trace/request IDs liên kết gateway và backend, ARMS/SLS có quyền truy cập phù hợp.
-- [ ] Có alerts 5xx/429/p95/no healthy upstream/cert expiry/consumer abuse.
-- [ ] Billing gateway/data/egress/WAF/SLS/ACK/FC/RDS có budget và tags.
-- [ ] Có runbook từ DNS/TLS tới auth/routing/upstream, incident owner và SLA.
-- [ ] Không unpublish hoặc delete production khi chưa phê duyệt và xác minh consumer migration.
+- [ ] Staging gateway/instance isolated from production; VPC backend path tested.
+- [ ] Publish scenarios/weights/route conditions reviewed; canary sum=100%.
+- [ ] Change ticket, OpenAPI commit, route policy, backend version, and rollback path recorded.
+- [ ] Track recent publish history and keep configs in version control.
+- [ ] Contract + security + load + failure + rollback tests passed.
+- [ ] SLS log delivery enabled per policy; tokens/PII masked and retention set.
+- [ ] Trace/request IDs link gateway and backend; ARMS/SLS access properly scoped.
+- [ ] Alerts configured for 5xx/429/p95/no healthy upstream/cert expiry/consumer abuse.
+- [ ] Budgets and tags set for gateway/data/egress/WAF/SLS/ACK/FC/RDS billing.
+- [ ] Runbook covering DNS/TLS through auth/routing/upstream, incident owner, and SLA.
+- [ ] Never unpublish or delete production without approval and verified consumer migration.
 
-## 40. Sai lầm phổ biến
+## 40. Common pitfalls
 
-| Sai lầm | Hậu quả | Thiết kế đúng |
+| Pitfall | Consequence | Correct design |
 | --- | --- | --- |
-| “Traditional API Gateway vẫn nên mua mới cho lab production” | Sản phẩm đã ngừng mua mới và có EOL | Cloud-native là hướng chính |
-| “Cloud-native có Stage TEST/PRE/RELEASE giống Traditional” | Sai config môi trường | Tách gateway instances/domain |
-| “API Group cũ là một operation mới” | Route mapping sai | API Group → REST API, API → operation |
-| “Instance-scoped API hỗ trợ Add Version như Shared” | Không có menu/tính năng | Dùng Shared API nếu cần version feature |
-| “Bật OpenAPI schema là gateway tự validate mọi JSON” | Input invalid vượt gateway | Backend/plugin validation được cấu hình |
-| “Publish là DNS/certificate và backend tự sẵn sàng” | Client không gọi được | Test DNS/TLS/network |
-| “Gateway HTTPS nghĩa backend cũng HTTPS” | Chặng upstream có thể plaintext | TLS/mTLS upstream theo policy |
-| “API key trên frontend an toàn vì HTTPS” | Key bị lộ trong app bundle | User login JWT/IdP, private secrets ở server |
-| “JWT hợp lệ = được đọc mọi order” | IDOR/tenant leakage | Backend ACL/ABAC |
-| “Bật consumer auth không cần cấp quyền cho consumer” | API bị chặn | Gắn authorization |
-| “HMAC luôn chống replay” | Replay POST/payment | Timestamp/nonce/dedup theo capability |
-| “Header tenant ID bất kỳ đủ làm rate-limit key” | Caller đổi ID bypass quota | Verified claims/consumer |
-| “CORS bảo mật API” | Curl/server clients vẫn truy cập | Auth và resource permissions |
-| “WAF thay SQL validation” | Lộ SQL injection/logic bug | Parameterization + WAF |
-| “Gateway QPS limit luôn exact global trên multi-node” | Lệch quota theo node | Test local vs cluster algorithm |
-| “Gateway autoscale thì RDS không bao giờ nghẽn” | DB saturated | Capacity budget end-to-end |
-| “Retry POST sau 504 luôn an toàn” | Duplicate orders/payments | Idempotency ledger |
-| “Canary rollback phục hồi database schema” | v1 không đọc được data mới | Expand-and-contract |
-| “Mock 200 chứng minh backend đã được gọi” | Không phát hiện network failure | Staging real-upstream tests |
-| “X-Forwarded-For từ Internet luôn đáng tin” | Spoof client IP | Trusted proxy rules |
-| “Không có access logs thì vẫn debug được mọi lỗi 503” | Không xác định upstream/response flags | SLS + request ID |
-| “Publish History giữ mọi version mãi mãi” | Mất config rollback | Source control và backups |
-| “Unpublish v1 tức là xóa dữ liệu của v1” | Nhầm API lifecycle với data lifecycle | Decommission theo từng tầng |
-| “Cloud-native migration chỉ là đổi DNS” | Mất auth/route/replay/security | Metadata, network, capability gap review |
-| “Gateway là nguyên nhân duy nhất của 502/503” | Sửa sai tầng | Route flags, network, health, backend logs |
-| “Bật WAF tích hợp tức WAF 3.0 miễn phí” | Surprise bill | WAF service billed separately |
-| “SLS shipping không tính phí nghĩa SLS miễn phí” | Log ingest/storage/query phí | FinOps logs |
-| “API không có request 7 ngày có thể xóa” | Partner jobs monthly bị gãy | Consumer inventory và sunset notice |
+| "Traditional API Gateway should still be purchased for new production" | End of new purchases and upcoming EOL | Cloud-native is the primary path |
+| "Cloud-native has TEST/PRE/RELEASE Stages like Traditional" | Broken environment config | Separate gateway instances/domains |
+| "A legacy API Group is a new operation" | Wrong route mapping | API Group → REST API, API → operation |
+| "Instance-scoped API supports Add Version like Shared" | Missing menu/feature | Use Shared API if version management is needed |
+| "Enabling OpenAPI schema makes the gateway auto-validate all JSON" | Invalid input passes gateway | Configure backend/plugin validation |
+| "Publishing means DNS/certificates and backend are automatically ready" | Clients cannot connect | Test DNS/TLS/network |
+| "Gateway HTTPS means backend is also HTTPS" | Upstream hop may be plaintext | Upstream TLS/mTLS per policy |
+| "API key in frontend is safe because of HTTPS" | Key exposed in app bundle | User login JWT/IdP; private secrets server-side |
+| "Valid JWT = allowed to read every order" | IDOR/tenant leakage | Backend ACL/ABAC |
+| "Enabling consumer auth needs no consumer grants" | API blocked | Bind authorization |
+| "HMAC always prevents replay" | Replayed POST/payment | Timestamp/nonce/dedup per capability |
+| "Any tenant ID header works as a rate-limit key" | Callers change ID to bypass quota | Verified claims/consumer |
+| "CORS secures the API" | Curl/server clients still access it | Auth and resource permissions |
+| "WAF replaces SQL validation" | SQL injection/logic bugs exposed | Parameterization + WAF |
+| "Gateway QPS limit is always exact global on multi-node" | Quota skew per node | Test local vs cluster algorithms |
+| "Gateway autoscaling prevents RDS bottlenecks" | DB saturated | End-to-end capacity budget |
+| "Retrying POST after 504 is always safe" | Duplicate orders/payments | Idempotency ledger |
+| "Canary rollback restores database schema" | v1 fails reading new data | Expand-and-contract |
+| "Mock 200 proves the real backend was called" | Network failures missed | Staging real-upstream tests |
+| "X-Forwarded-For from Internet is always trustworthy" | Spoofed client IP | Trusted proxy rules |
+| "We can debug any 503 without access logs" | Cannot pinpoint upstream/response flags | SLS + request ID |
+| "Publish History keeps every version forever" | Lost rollback config | Source control and backups |
+| "Unpublishing v1 means deleting v1 data" | Confuses API lifecycle with data lifecycle | Decommission layer by layer |
+| "Cloud-native migration is just swapping DNS" | Broken auth/routes/replay/security | Metadata, network, capability gap review |
+| "The gateway is the sole cause of 502/503" | Fixing the wrong layer | Route flags, network, health, backend logs |
+| "Enabling WAF integration means WAF 3.0 is free" | Surprise bill | WAF service billed separately |
+| "Free SLS shipping means SLS is free" | Log ingest/storage/query fees | Logs FinOps |
+| "An API with 0 requests for 7 days can be deleted" | Monthly partner jobs break | Consumer inventory and sunset notice |
 
-## 41. Câu hỏi tự kiểm tra
+## 41. Self-check questions
 
-**1. API Gateway và ALB khác nhau thế nào?** ALB phân phối HTTP traffic và routing; Cloud-native API Gateway bổ sung lớp quản lý **API lifecycle, operations/consumers/version/auth/plugin policies**.
+**1. How do API Gateway and ALB differ?** ALB distributes HTTP traffic and routing; Cloud-native API Gateway adds an **API lifecycle, operations/consumers/versioning/auth/plugin policies** governance layer.
 
-**2. Alibaba Cloud ưu tiên gateway nào cho API mới trong 11/2026?** Cloud-native API Gateway; Traditional có lộ trình discontinuation.
+**2. Which gateway does Alibaba Cloud prioritize for new APIs in 11/2026?** Cloud-native API Gateway; Traditional has a discontinuation schedule.
 
-**3. Khi nào Traditional API Gateway dừng phục vụ hoàn toàn theo thông báo 2026?** **21/09/2027 00:00 UTC+8**, cần kiểm lại khi triển khai.
+**3. When does Traditional API Gateway completely cease service per the 2026 announcement?** **21/09/2027 00:00 UTC+8**; re-verify when deploying.
 
-**4. API Group Traditional tương ứng gì trong Cloud-native?** Một REST API; từng API cũ tương ứng operation.
+**4. What does a Traditional API Group correspond to in Cloud-native?** A REST API; each legacy API corresponds to an operation.
 
-**5. Cloud-native có Stage TEST/PRE/RELEASE như Traditional không?** Không; tách bằng instances/domain/backend resources.
+**5. Does Cloud-native have TEST/PRE/RELEASE Stages like Traditional?** No; isolate via instances/domains/backend resources.
 
-**6. Shared REST API khác Instance-scoped REST API thế nào?** Shared definition ngoài instance có thể publish nhiều instances và hỗ trợ version management; instance-scoped cô lập trong instance, không Add Version theo docs hiện hành.
+**6. How does a Shared REST API differ from an Instance-scoped REST API?** A Shared definition outside an instance can publish to multiple instances and supports version management; instance-scoped is isolated inside one instance and lacks Add Version per current docs.
 
-**7. Những version usage nào được Cloud-native Shared REST API hỗ trợ?** Path, Query hoặc Header khi cấu hình version management.
+**7. Which version usages are supported by Cloud-native Shared REST API?** Path, Query, or Header when version management is configured.
 
-**8. Với base path `/shop`, version Path `v1`, operation `/orders/{id}`, đường dẫn public là gì?** `/shop/v1/orders/{id}` trên domain đã publish.
+**8. With base path `/shop`, Path version `v1`, and operation `/orders/{id}`, what is the public path?** `/shop/v1/orders/{id}` on the published domain.
 
-**9. Request Definition của REST operation có tự validate body JSON runtime không?** Không; chủ yếu phục vụ SDK/docs, cần backend/plugin runtime validation.
+**9. Does a REST operation's Request Definition automatically validate JSON bodies at runtime?** No; it primarily drives SDKs/docs, so backend/plugin runtime validation is required.
 
-**10. Consumer authentication khác consumer authorization?** Auth xác minh caller; authorization cho phép consumer gọi API được chọn.
+**10. How does consumer authentication differ from consumer authorization?** Auth verifies the caller; authorization permits that consumer to invoke selected APIs.
 
-**11. JWT valid có cho phép user-A xem order user-B không?** Không; backend phải kiểm ownership/tenant.
+**11. Does a valid JWT let user-A view user-B's order?** No; the backend must enforce ownership/tenant checks.
 
-**12. HMAC có tự đảm bảo chống replay không?** Không, phải kiểm nonce/timestamp/dedup và capability thực tế.
+**12. Does HMAC automatically guarantee anti-replay?** No, you must handle nonces/timestamps/dedup and check actual capabilities.
 
-**13. API key có nên để trong JavaScript bundle?** Không, có thể bị đọc và sử dụng trái phép.
+**13. Should an API key be placed in a JavaScript bundle?** No, it can be read and abused.
 
-**14. CORS có ngăn curl gọi API không?** Không; CORS là chính sách browser.
+**14. Does CORS block curl from calling an API?** No; CORS is a browser policy.
 
-**15. Rate-limit theo `X-Tenant-ID` do client tự gửi an toàn không?** Không, phải dùng verified consumer/identity.
+**15. Is rate-limiting by a client-supplied `X-Tenant-ID` safe?** No, use verified consumers/identities.
 
-**16. Gateway QPS=1001, hai nodes thì policy có thể tính mỗi node bao nhiêu?** 501 QPS/node theo quy tắc làm tròn trong tài liệu.
+**16. With Gateway QPS=1001 across two nodes, how much might policy calculate per node?** 501 QPS/node per the rounding rule in docs.
 
-**17. Tại sao phải phân biệt rate limit local/cluster?** Local counters và distribution có thể khiến tổng requests không bằng đúng global threshold tuyệt đối.
+**17. Why distinguish local vs cluster rate limits?** Local counters and traffic distribution can cause total requests to differ from an exact global threshold.
 
-**18. Khi nhận 429 client nên làm gì?** Bounded retry/backoff theo hợp đồng và `Retry-After` nếu có; không flood.
+**18. What should a client do upon receiving 429?** Bounded retry/backoff per contract and `Retry-After` if present; do not flood.
 
-**19. Khi POST /orders timeout sau DB commit, làm sao tránh trùng?** Server lưu `Idempotency-Key` + request fingerprint và kết quả theo transaction.
+**19. When POST /orders times out after DB commit, how do you prevent duplicates?** The server stores `Idempotency-Key` + request fingerprint and result within the transaction.
 
-**20. Canary 95/5 có nghĩa chính xác 5 request trong 100 luôn tới v2 không?** Không; đó là tỷ lệ mong đợi trên mẫu đủ lớn.
+**20. Does a 95/5 canary mean exactly 5 out of every 100 requests always go to v2?** No; it is an expected ratio over a sufficiently large sample.
 
-**21. Nếu canary làm sai schema RDS, đưa route về stable đã đủ chưa?** Chưa; cần backward-compatible migration/rollback data plan.
+**21. If a canary corrupts the RDS schema, is routing traffic back to stable enough?** No; you need backward-compatible migrations and a data rollback plan.
 
-**22. SLS `response_flags = NR` cho biết gì?** Request không match route; kiểm host/base path/version/method.
+**22. What does SLS `response_flags = NR` indicate?** The request matched no route; check host/base path/version/method.
 
-**23. `UH` và `UC` gợi ý gì?** `UH` no healthy upstream; `UC` upstream connection closed theo FAQ.
+**23. What do `UH` and `UC` suggest?** `UH` no healthy upstream; `UC` upstream connection closed per FAQ.
 
-**24. SLS log delivery gateway có miễn phí tất cả không?** Không; SLS storage/query/ingest vẫn có phí.
+**24. Is SLS log delivery completely free for the gateway?** No; SLS storage/query/ingest still incur charges.
 
-**25. Vì sao cần request ID/trace?** Liên kết gateway errors với ACK/FC/DB calls để tìm root cause.
+**25. Why are request IDs/traces needed?** To correlate gateway errors with ACK/FC/DB calls for root-cause analysis.
 
-**26. Publish API xong mà DNS chưa đúng thì sao?** Client vẫn không tới được endpoint đúng.
+**26. What happens if an API is published before DNS is configured properly?** Clients still cannot reach the intended endpoint.
 
-**27. Gắn HTTPS ở gateway đã mã hóa hop tới ACK chưa?** Không tự động; kiểm upstream TLS riêng.
+**27. Does enabling HTTPS on the gateway encrypt the hop to ACK?** Not automatically; configure upstream TLS separately.
 
-**28. Publish History có bao nhiêu records theo docs 08/2026?** **10 bản ghi gần nhất**.
+**28. How many records does Publish History keep per 08/2026 docs?** The **last 10 publication records**.
 
-**29. Unpublish có tự xóa RDS orders không?** Không; API lifecycle và data lifecycle riêng.
+**29. Does unpublishing delete RDS orders?** No; API lifecycle and data lifecycle are separate.
 
-**30. Những chi phí chính của dedicated Cloud-native Gateway?** Instance fees, data processing, Internet traffic, cộng WAF/SLS/backend/network liên quan.
+**30. What are the main cost components of a dedicated Cloud-native Gateway?** Instance fees, data processing, Internet traffic, plus related WAF/SLS/backend/network costs.
 
-**31. Có thể bỏ qua ICP filing khi custom domain ở China mainland Region?** Không mặc định; xem yêu cầu ICP của Region/domain.
+**31. Can ICP filing be skipped for custom domains in Mainland China Regions?** Not by default; verify Region/domain ICP requirements.
 
-**32. WAF có thay backend SQL injection prevention không?** Không; vẫn dùng parameterized queries/validation.
+**32. Does WAF replace backend SQL injection prevention?** No; continue using parameterized queries/validation.
 
-**33. Cloud-native migration có tự giữ AppKey/AppSecret semantics y hệt Traditional không?** Không, phải map consumer authentication/authorization và kiểm capability gaps.
+**33. Does Cloud-native migration preserve AppKey/AppSecret semantics identically to Traditional?** No, you must map consumer authentication/authorization and review capability gaps.
 
-**34. Backend nhận `X-User-Id` do client gửi có tin được không?** Không nếu không qua trusted gateway/identity verification.
+**34. Should a backend trust a client-sent `X-User-Id`?** Not unless passed through a trusted gateway/identity verification path.
 
-**35. Một API không có owner nhưng vẫn có traffic nên làm gì?** Bổ sung ownership, audit consumers và policy trước khi quyết định deprecate.
+**35. What should be done with an ownerless API that still receives traffic?** Assign ownership, audit consumers and policies before deciding to deprecate.
 
-**36. Tại sao cần kiểm SLO riêng từng backend version trong canary?** Tổng metrics có thể che lỗi v2 chỉ chiếm 5%.
+**36. Why monitor SLOs separately per backend version during a canary?** Aggregate metrics can mask failures in v2 when it carries only 5% of traffic.
 
-**37. JWT signature và claims phải được kiểm những gì?** Thuật toán, issuer, audience, expiry, key rotation và business scopes.
+**37. What must be validated on JWT signatures and claims?** Algorithm, issuer, audience, expiry, key rotation, and business scopes.
 
-**38. Vì sao không log token vào SLS?** Gây rò credentials và tạo kho dữ liệu nhạy cảm.
+**38. Why shouldn't tokens be logged to SLS?** It leaks credentials and creates a sensitive data store.
 
-**39. Một API v1 đã được deprecated thì có phải xóa ngay không?** Không; cần thời gian migration, usage tracking và sunset approvals.
+**39. Should a deprecated v1 API be deleted immediately?** No; allow a migration window, track usage, and obtain sunset approvals.
 
-**40. Dấu hiệu gateway 503 nhưng app không có lỗi code là gì?** Có thể không healthy endpoints, SG/network hoặc upstream connection; xem gateway logs/flags và readiness.
+**40. What causes gateway 503 when application code has no errors?** Possibly no healthy endpoints, SG/network issues, or upstream connection failures; inspect gateway logs/flags and readiness.
 
-## 42. Tài liệu chính thức Alibaba Cloud và tài liệu kỹ thuật
+## 42. Official Alibaba Cloud documentation and technical references
 
-Các nguồn dưới đây được đối chiếu với tài liệu Alibaba Cloud trong **năm 2026** (phần lớn cập nhật từ tháng 05 đến 10/2026), trước ngày viết bài **29/11/2026**. Tính năng, Region, quota, engine version, migration deadline và billing có thể thay đổi sau thời điểm này. Khi triển khai hãy kiểm docs/Console đang áp dụng:
+The sources below were cross-checked against Alibaba Cloud documentation in **2026** (mostly updated between May and October 2026), prior to writing on **29/11/2026**. Features, Regions, quotas, engine versions, migration deadlines, and billing may change afterward. Always check current docs/Console when deploying:
 
-1. [API Gateway – Quick start](https://www.alibabacloud.com/help/en/api-gateway/quick-start) – lựa chọn Cloud-native API Gateway cho microservices và AI Gateway cho AI.
-2. [Cloud-native API Gateway – Product overview](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/product-overview/what-is-cloud-native-api-gateway) – kiến trúc gateway traffic, security, API lifecycle.
+1. [API Gateway – Quick start](https://www.alibabacloud.com/help/en/api-gateway/quick-start) – choosing Cloud-native API Gateway for microservices and AI Gateway for AI.
+2. [Cloud-native API Gateway – Product overview](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/product-overview/what-is-cloud-native-api-gateway) – gateway traffic, security, and API lifecycle architecture.
 3. [Traditional API Gateway – Product introduction and retirement](https://www.alibabacloud.com/help/en/api-gateway/traditional-api-gateway/product-overview/what-is-api-gateway) – **23/08/2026, 21/03/2027, 21/09/2027 (UTC+8)**.
-4. [Traditional → Cloud-native migration](https://www.alibabacloud.com/help/en/api-gateway/traditional-api-gateway/use-cases/migrate-existing-api-gateway-instances-to-cloud-native-api-gateway) – API group→API, API→operation, OAS 3.0, domain, VPC, anti-replay và những khác biệt.
-5. [Cloud-native API Gateway – API management](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/api-management/) – REST, HTTP, WebSocket API.
+4. [Traditional → Cloud-native migration](https://www.alibabacloud.com/help/en/api-gateway/traditional-api-gateway/use-cases/migrate-existing-api-gateway-instances-to-cloud-native-api-gateway) – API group→API, API→operation, OAS 3.0, domains, VPC, anti-replay, and differences.
+5. [Cloud-native API Gateway – API management](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/api-management/) – REST, HTTP, and WebSocket APIs.
 6. [Cloud-native – REST API introduction](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/rest-api/) – consumer auth, publishing/import/export, SDK.
 7. [Cloud-native – REST API lifecycle](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/getting-started/api-lifecycle-management) – design, define operation, publish, debug, unpublish.
-8. [Cloud-native – Create an API and operation](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/create-an-api-and-add-an-operation) – Shared/Instance-scoped API, base path, version usage, schema docs-only.
+8. [Cloud-native – Create an API and operation](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/create-an-api-and-add-an-operation) – Shared/Instance-scoped API, base path, version usage, docs-only schema.
 9. [Cloud-native – Manage REST APIs](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/manage-rest-apis) – publish scenarios, API versions, last 10 publication records, SDK generation.
-10. [Cloud-native – Create a gateway instance](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/create-gateway) – VPC/vSwitch, roles, capacity và options.
-11. [Cloud-native – Service management](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/service/) – ACK/Nacos/FC/DNS/fixed backends, health check và versions.
+10. [Cloud-native – Create a gateway instance](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/create-gateway) – VPC/vSwitch, roles, capacity, and options.
+11. [Cloud-native – Service management](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/service/) – ACK/Nacos/FC/DNS/fixed backends, health checks, and versions.
 12. [Cloud-native – Manage service sources](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/create-service-source) – ACK/MSE registry integration, security groups.
 13. [Cloud-native – Create a domain](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/create-a-domain-name) – HTTPS/cert/wildcard/ICP filing.
 14. [Cloud-native – Change domain protocol/certificate](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/change-the-protocol-and-certificate-of-the-domain-name) – TLS certificate update.
@@ -1658,18 +1658,18 @@ Các nguồn dưới đây được đối chiếu với tài liệu Alibaba Clo
 19. [Cloud-native – Throttling plugins](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/flow-control/) – cluster-level/Redis-backed policies.
 20. [Cloud-native – Platform plugins](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/platform-plug-ins/) – authentication, throttling, security, transmission.
 21. [Cloud-native – Enable WAF](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/enable-web-application-firewall) – WAF 3.0 instance/route integration, billing.
-22. [Cloud-native – View REST API monitoring](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/view-the-monitoring-data-of-apis-and-operations) – QPS, latency, success, status and traffic.
+22. [Cloud-native – View REST API monitoring](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/view-the-monitoring-data-of-apis-and-operations) – QPS, latency, success, status, and traffic.
 23. [Cloud-native – Enable gateway log delivery](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/enable-gateway-log-delivery) – SLS access logs and cost.
-24. [Cloud-native – FAQ/troubleshooting](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/support/faq) – response flags `NR`, `UH`, `UC` và request ID.
+24. [Cloud-native – FAQ/troubleshooting](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/support/faq) – response flags `NR`, `UH`, `UC`, and request ID.
 25. [Cloud-native – Billing overview](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/product-overview/billing-overview) – dedicated instance, data processing, Internet traffic.
-26. [Cloud-native – Engine versions](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/product-overview/engine-version-description) – feature availability và bản cập nhật.
+26. [Cloud-native – Engine versions](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/product-overview/engine-version-description) – feature availability and updates.
 27. [Traditional – API authentication](https://www.alibabacloud.com/help/en/api-gateway/traditional-api-gateway/user-guide/api-authentication/) – AppCode, AppKey/AppSecret, JWT.
-28. [Traditional – API authorization](https://www.alibabacloud.com/help/en/api-gateway/traditional-api-gateway/user-guide/api-authorization) – app grants trong hệ cũ.
+28. [Traditional – API authorization](https://www.alibabacloud.com/help/en/api-gateway/traditional-api-gateway/user-guide/api-authorization) – legacy app grants.
 29. [Traditional – Digest authentication signing](https://www.alibabacloud.com/help/en/api-gateway/traditional-api-gateway/user-guide/use-digest-authentication-to-call-an-api) – request signature semantics.
 30. [Cloud-native – Gateway management](https://www.alibabacloud.com/help/en/api-gateway/cloud-native-api-gateway/user-guide/gateway-management/) – instance settings, SG, WAF, autoscaling.
 
-### Tổng kết
+### Summary
 
-**API Gateway và quản lý vòng đời API** là bài toán **thiết kế hợp đồng, kiểm soát truy cập, điều phối request, phát hành an toàn và vận hành có chứng cứ**, không phải chỉ dựng một HTTP reverse proxy. Trên Alibaba Cloud cuối năm 2026, nên ưu tiên **Cloud-native API Gateway** cho hệ thống mới; với Traditional hiện hữu phải có kế hoạch migration vì **mốc discontinued năm 2027**.
+**API Gateway and API lifecycle management** is a challenge of **contract design, access control, request routing, safe releases, and evidence-based operations**, not merely setting up an HTTP reverse proxy. On Alibaba Cloud in late 2026, prioritize **Cloud-native API Gateway** for new systems; for existing Traditional systems, establish a migration plan ahead of the **2027 discontinuation milestones**.
 
-Một API production đúng cần **OpenAPI được review**, runtime validation ở backend, consumer authentication cùng authorization thực tế, private networking, HTTPS, rate limit bảo vệ RDS, canary/rollback, version/deprecation notice, SLS/ARMS observability, dashboard SLO và FinOps. **Công bố một endpoint thành công chỉ là điểm giữa vòng đời**: phải chứng minh client được phục vụ đúng, dữ liệu an toàn, hệ thống chịu tải, sự cố có thể điều tra và một API cũ được ngừng mà không làm đứt các consumer đang có trách nhiệm hỗ trợ.
+A proper production API requires a **reviewed OpenAPI spec**, backend runtime validation, consumer authentication with real authorization, private networking, HTTPS, rate limits protecting RDS, canary/rollback, version/deprecation notices, SLS/ARMS observability, SLO dashboards, and FinOps. **Publishing an endpoint successfully is only the midpoint of the lifecycle**: you must prove clients are served accurately, data stays safe, the system handles load, incidents are diagnosable, and old APIs are retired without breaking supported consumers.

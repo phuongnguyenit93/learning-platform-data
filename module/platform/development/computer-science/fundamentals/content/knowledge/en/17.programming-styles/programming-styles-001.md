@@ -1,23 +1,23 @@
-# Lập trình mệnh lệnh và mô tả các bước thay đổi trạng thái
+# Imperative Programming and Describing State-Changing Steps
 
-Giả sử một nền tảng học tập đang ghi nhận số bài học đã hoàn thành của một người dùng. Ban đầu người học đã hoàn thành 3 bài. Khi họ đánh dấu một bài mới là hoàn tất, hệ thống phải kiểm tra bài đó có thuộc khóa học, chưa được ghi nhận trước đây, sau đó cập nhật tập bài đã hoàn thành và tính lại tiến độ. **Trạng thái trước khác trạng thái sau**, và thứ tự thực hiện các bước ảnh hưởng đến kết quả.
+Suppose a learning platform is recording the number of lessons completed by a user. Initially, the learner has completed 3 lessons. When they mark a new lesson as completed, the system must check that the lesson belongs to the course, has not been recorded before, then update the set of completed lessons and recalculate progress. **The state before differs from the state after**, and the execution order of steps affects the outcome.
 
-Đây là cách nhìn đặc trưng của **lập trình mệnh lệnh (imperative programming)**: mô tả chương trình bằng những **lệnh cần thực hiện** để chuyển hệ thống từ trạng thái này sang trạng thái khác. Thay vì chỉ phát biểu “kết quả cần có”, mã còn chỉ ra **đọc dữ liệu nào, gán biến gì, rẽ nhánh ra sao, lặp bao nhiêu lần và khi nào thực hiện tác dụng phụ**.
+This is the characteristic perspective of **imperative programming**: describing a program through **commands to execute** to transition a system from one state to another. Instead of merely stating "the desired result," the code also specifies **which data to read, which variables to assign, how to branch, how many times to loop, and when to perform side effects**.
 
-Trong chương **Phong cách lập trình** của mô-đun **COMPUTER_SCIENCE_FUNDAMENTALS**, bài học xây dựng nền tảng từ tư duy thuật toán, logic, cách biểu diễn dữ liệu đến thực thi trên hệ điều hành, mạng và cơ sở dữ liệu. Ta dùng Python 3 cho ví dụ, nhưng những nguyên tắc cốt lõi cũng xuất hiện ở C, Java, JavaScript, Go và nhiều ngôn ngữ khác.
+In the **Programming Styles** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** module, this lesson builds foundations from computational thinking, logic, and data representation to execution on the operating system, network, and database. We use Python 3 for examples, while the core principles also appear in C, Java, JavaScript, Go, and many other languages.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích thế nào là **trạng thái chương trình**, **lệnh** và **chuyển trạng thái**.
-- Đọc và viết mã mệnh lệnh với phép gán, trình tự, điều kiện, vòng lặp và lời gọi hàm.
-- Lập **vết thực thi**, phát biểu **bất biến vòng lặp**, lý giải tính dừng và tính đúng.
-- Phân biệt **thay đổi biến**, **thay đổi đối tượng**, **tác dụng phụ I/O** và **thay đổi dữ liệu bền vững**.
-- Nhận diện rủi ro khi các bước thay đổi trạng thái có ngoại lệ, thực thi đồng thời hoặc đi qua mạng.
-- So sánh lối viết mệnh lệnh với **lối viết khai báo** mà không nhầm phong cách mã với công nghệ lưu trữ hoặc kiến trúc triển khai.
+- Explain what **program state**, **commands**, and **state transitions** are.
+- Read and write imperative code with assignments, sequences, conditionals, loops, and function calls.
+- Construct an **execution trace**, state a **loop invariant**, and reason about termination and correctness.
+- Distinguish **variable reassignment**, **object mutation**, **I/O side effects**, and **persistent data changes**.
+- Identify risks when state-changing steps encounter exceptions, concurrent execution, or network boundaries.
+- Compare the imperative style with the **declarative style** without confusing code style with storage technology or deployment architecture.
 
-## 1. Lập trình mệnh lệnh trả lời câu hỏi nào?
+## 1. What Question Does Imperative Programming Answer?
 
-Xét yêu cầu: “Tính tổng số phút đã học trong một danh sách phiên học”. Một cách giải theo phong cách mệnh lệnh:
+Consider the requirement: "Compute the total minutes studied in a list of study sessions." One solution in the imperative style:
 
 ~~~python
 durations = [20, 35, 15]
@@ -29,42 +29,42 @@ for minutes in durations:
 assert total == 70
 ~~~
 
-Chương trình không chỉ nói kết quả bằng 70. Nó đưa ra một **quy trình**:
+The program does not just say the result is 70. It specifies a **procedure**:
 
-1. Tạo biến `total` với giá trị 0.
-2. Lấy lần lượt từng thời lượng.
-3. Cập nhật `total` bằng giá trị cũ cộng thời lượng hiện tại.
-4. Khi duyệt hết danh sách, sử dụng `total` làm kết quả.
+1. Create a variable `total` with value 0.
+2. Take each duration one by one.
+3. Update `total` with its old value plus the current duration.
+4. After traversing the list, use `total` as the result.
 
-Ở từng bước, ta có thể hỏi **trước lệnh này biến có giá trị gì, sau lệnh có giá trị gì?**
+At each step, we can ask: **what value does the variable have before this statement, and what value does it have after?**
 
-### 1.1. Điều cốt lõi không phải cú pháp `for`
+### 1.1. The Essence Is Not the `for` Syntax
 
-Một chương trình mệnh lệnh có thể dùng `for`, `while`, lệnh gán, hàm và đối tượng. Tuy nhiên, điều phân biệt là **cách mô tả phép tính như một chuỗi hành động tác động lên trạng thái**. Các hàm gọi nhau, đối tượng giữ dữ liệu mutable và thao tác tệp đều có thể là phần của phong cách này.
+An imperative program can use `for`, `while`, assignment statements, functions, and objects. However, what distinguishes it is **describing computation as a sequence of actions operating on state**. Functions calling each other, objects holding mutable data, and file operations can all be part of this style.
 
-**Không phải chương trình có câu lệnh `if` thì tự động “thuần mệnh lệnh”, và không phải chương trình dùng `map` thì tự động “thuần hàm”.** Một ngôn ngữ có thể hỗ trợ nhiều phong cách; nhiều ứng dụng cố ý kết hợp chúng.
+**A program with an `if` statement is not automatically "purely imperative," and a program using `map` is not automatically "purely functional."** A language can support multiple styles; many applications intentionally combine them.
 
-### 1.2. Tại sao vẫn dùng rộng rãi?
+### 1.2. Why Is It Still Widely Used?
 
-Lập trình mệnh lệnh thuận tiện khi cần:
+Imperative programming is convenient when you need to:
 
-- Điều khiển **thứ tự thao tác** theo một quy trình.
-- Cập nhật trạng thái có chủ sở hữu rõ ràng.
-- Tương tác với tài nguyên và thiết bị: tệp, bộ nhớ, socket, cơ sở dữ liệu.
-- Cài đặt thuật toán có vòng lặp, cấu trúc dữ liệu mutable hoặc thao tác cập nhật tại chỗ.
-- Mô tả các **bước kiểm tra–thực thi–xử lý lỗi** ở tầng ứng dụng.
+- Control the **order of operations** according to a procedure.
+- Update state with a clear owner.
+- Interact with resources and devices: files, memory, sockets, databases.
+- Implement algorithms with loops, mutable data structures, or in-place update operations.
+- Describe **validate–execute–handle error** steps at the application layer.
 
-Nó cũng có rủi ro: khi trạng thái được sửa ở quá nhiều nơi, người đọc khó biết một biến có thể đổi khi nào. Vì vậy điều cần học không chỉ là **viết lệnh**, mà là **kiểm soát quá trình thay đổi trạng thái**.
+It also carries risk: when state is modified in too many places, readers struggle to know when a variable may change. Therefore, what needs to be learned is not only **writing commands**, but **controlling the process of state change**.
 
-## 2. Mô hình trừu tượng: trạng thái, lệnh và phép chuyển
+## 2. Abstract Model: State, Command, and Transition
 
-Ở mức đơn giản, **trạng thái** \(S\) là tập những thông tin đủ để xác định hành vi bước kế tiếp của chương trình. Một lệnh \(c\) biến trạng thái ban đầu thành trạng thái mới:
+At a simple level, **state** \(S\) is the set of information sufficient to determine the behavior of the next step of the program. A command \(c\) transforms the initial state into a new state:
 
 \[
 \langle c,S\rangle\longrightarrow S'.
 \]
 
-Trong ngữ cảnh có nhiều bước, có thể dùng:
+In a multi-step context, one can use:
 
 \[
 S_0\xrightarrow{c_1}S_1
@@ -72,25 +72,25 @@ S_0\xrightarrow{c_1}S_1
 \xrightarrow{c_3}\cdots\xrightarrow{c_n}S_n.
 \]
 
-Đây là **mô hình để suy luận**, không phải khẳng định mọi ngôn ngữ được triển khai bằng đúng một bảng trạng thái đơn giản. Hệ điều hành và runtime có thể có heap, ngăn xếp lời gọi, thanh ghi, luồng, tệp và nhiều trạng thái khác.
+This is a **model for reasoning**, not a claim that every language is implemented with literally one simple state table. An operating system and runtime may have a heap, call stack, registers, threads, files, and many other states.
 
-### 2.1. Trạng thái gồm những gì?
+### 2.1. What Does State Include?
 
-Tùy bài toán, \(S\) có thể chứa:
+Depending on the problem, \(S\) may contain:
 
-| Phần của trạng thái | Ví dụ | Có thể thay đổi bằng |
+| Part of state | Example | Can be changed by |
 | --- | --- | --- |
-| Giá trị các biến cục bộ | `count = 3`, `index = 5` | Phép gán |
-| Đối tượng trong bộ nhớ | Danh sách bài học, từ điển hồ sơ | `append`, cập nhật phần tử |
-| Vị trí thực thi | Lệnh tiếp theo trong vòng lặp | Rẽ nhánh, lời gọi, `return` |
-| Ngăn xếp lời gọi | Hàm nào đang chờ lời gọi con | Gọi hàm, trả về |
-| Trạng thái tệp | Nội dung, vị trí đọc/ghi | Lời gọi I/O |
-| Trạng thái CSDL | Các bản ghi và phiên bản đã commit | Giao dịch |
-| Trạng thái mạng | Kết nối, yêu cầu đã gửi, phản hồi | Socket, giao thức |
+| Values of local variables | `count = 3`, `index = 5` | Assignment |
+| Objects in memory | List of lessons, profile dictionary | `append`, element update |
+| Execution position | Next statement in a loop | Branching, calls, `return` |
+| Call stack | Which function is waiting on a subcall | Function call, return |
+| File state | Content, read/write position | I/O calls |
+| Database state | Committed records and versions | Transactions |
+| Network state | Connections, sent requests, responses | Sockets, protocols |
 
-Đối với một chương trình rất nhỏ, ta có thể chỉ xét **biến cục bộ**. Nhưng với chương trình thực tế, nói “không sửa biến nào” chưa đủ để kết luận “không thay đổi trạng thái”: một hàm vẫn có thể gửi HTTP request hoặc ghi tệp.
+For a very small program, we might consider only **local variables**. But for real programs, saying "no variable is modified" is not enough to conclude "state does not change": a function can still send an HTTP request or write a file.
 
-### 2.2. Trạng thái cục bộ và trạng thái bên ngoài
+### 2.2. Local State and External State
 
 ~~~python
 def calculate_next_count(current: int) -> int:
@@ -102,29 +102,29 @@ def append_line(path: str, line: str) -> None:
         file.write(line + "\n")
 ~~~
 
-`calculate_next_count` nhận giá trị rồi tính giá trị mới mà không có tác dụng phụ quan sát được trong hợp đồng. `append_line` thay đổi **nội dung một tệp** ngoài phạm vi biến cục bộ. Cả hai đều có thể được gọi từ chương trình mệnh lệnh; ta cần phân biệt **kết quả tính toán** với **hiệu ứng khi thực thi**.
+`calculate_next_count` takes a value and computes a new value without observable side effects under its contract. `append_line` modifies **the contents of a file** outside the scope of local variables. Both can be called from an imperative program; we must distinguish **computation results** from **effects during execution**.
 
-### 2.3. Trạng thái không nhất thiết là một đối tượng mutable duy nhất
+### 2.3. State Is Not Necessarily a Single Mutable Object
 
-Một biến Python có thể được gán lại để tham chiếu một đối tượng mới mà không sửa đối tượng cũ. Ngược lại, hai biến có thể cùng tham chiếu một danh sách và quan sát được thay đổi do biến kia gây ra.
+A Python variable can be reassigned to reference a new object without modifying the old object. Conversely, two variables can reference the same list and observe changes caused through the other variable.
 
-Vì vậy, khi mô hình hóa \(S\), cần phân biệt:
+Therefore, when modeling \(S\), we must distinguish:
 
-- **Ánh xạ tên biến đến đối tượng**.
-- **Nội dung của các đối tượng**.
-- **Tài nguyên/tác dụng phụ bên ngoài**.
+- **Mapping from variable names to objects**.
+- **Contents of the objects**.
+- **External resources/side effects**.
 
-Điều này đặc biệt quan trọng với Python, JavaScript và Java vì chương trình thường làm việc qua **tham chiếu đến đối tượng**.
+This is especially important in Python, JavaScript, and Java because programs commonly work through **references to objects**.
 
-## 3. Ba cấu trúc điều khiển cơ bản
+## 3. Three Basic Control Structures
 
-Phần lớn thuật toán mệnh lệnh dùng ba cách kết hợp lệnh cơ bản:
+Most imperative algorithms use three fundamental ways of combining commands:
 
-1. **Tuần tự (sequence):** thực hiện bước A rồi bước B.
-2. **Lựa chọn (selection):** chọn một nhánh dựa vào điều kiện.
-3. **Lặp (iteration):** thực hiện lại một khối lệnh theo điều kiện hoặc số lần.
+1. **Sequence:** execute step A then step B.
+2. **Selection:** choose a branch based on a condition.
+3. **Iteration:** repeat a block of statements based on a condition or count.
 
-### 3.1. Tuần tự
+### 3.1. Sequence
 
 ~~~python
 subtotal = 100
@@ -134,7 +134,7 @@ final_price = subtotal - discount
 assert final_price == 80
 ~~~
 
-Lệnh sau có thể đọc giá trị do lệnh trước tạo ra. **Đổi thứ tự** không luôn giữ nguyên kết quả.
+A subsequent statement can read a value produced by an earlier statement. **Changing the order** does not always preserve the result.
 
 ~~~python
 balance = 100
@@ -144,26 +144,26 @@ balance = balance * 2
 assert balance == 140
 ~~~
 
-Nếu nhân 2 trước rồi trừ 30, kết quả là 170. Đây là ví dụ **thứ tự lệnh là một phần ngữ nghĩa**.
+If we multiply by 2 first and then subtract 30, the result is 170. This is an example where **statement order is part of the semantics**.
 
-### 3.2. Lựa chọn
+### 3.2. Selection
 
 ~~~python
 score = 78
 
 if score >= 80:
-    grade = "Giỏi"
+    grade = "Excellent"
 elif score >= 50:
-    grade = "Đạt"
+    grade = "Pass"
 else:
-    grade = "Chưa đạt"
+    grade = "Fail"
 
-assert grade == "Đạt"
+assert grade == "Pass"
 ~~~
 
-Với chuỗi `if/elif/else`, chương trình kiểm tra các điều kiện theo thứ tự và chọn **nhánh đầu tiên phù hợp**. Điều kiện chồng lấn khiến thứ tự quan trọng: nếu kiểm tra `score >= 50` trước `score >= 80`, nhánh “Giỏi” có thể không bao giờ chạy.
+With an `if/elif/else` chain, the program checks conditions in order and chooses the **first matching branch**. Overlapping conditions make order important: if `score >= 50` is checked before `score >= 80`, the "Excellent" branch may never run.
 
-### 3.3. Lặp
+### 3.3. Iteration
 
 ~~~python
 remaining = 3
@@ -174,16 +174,16 @@ while remaining > 0:
 assert remaining == 0
 ~~~
 
-Lệnh trong vòng lặp lặp lại với **trạng thái đã được thay đổi ở lần trước**. Nếu quên giảm `remaining`, điều kiện `remaining > 0` có thể vẫn đúng mãi, dẫn đến vòng lặp không kết thúc.
+Statements inside the loop repeat with **the state modified in the previous iteration**. If we forget to decrement `remaining`, the condition `remaining > 0` may stay true forever, leading to a non-terminating loop.
 
-### 3.4. Hàm giúp đóng gói các bước
+### 3.4. Functions Help Encapsulate Steps
 
 ~~~python
 def completion_percentage(completed: int, total: int) -> float:
     if total <= 0:
-        raise ValueError("total phải dương")
+        raise ValueError("total must be positive")
     if not 0 <= completed <= total:
-        raise ValueError("completed ngoài miền")
+        raise ValueError("completed out of range")
 
     ratio = completed / total
     percentage = ratio * 100
@@ -193,65 +193,65 @@ def completion_percentage(completed: int, total: int) -> float:
 assert completion_percentage(3, 4) == 75.0
 ~~~
 
-Hàm trên vẫn mô tả **trình tự tính toán**, nhưng tạo một **ranh giới hợp đồng**: đầu vào hợp lệ, các bước nội bộ và kết quả cuối. Việc dùng hàm không làm mất tính mệnh lệnh; nó giúp **giới hạn phạm vi trạng thái và trách nhiệm**.
+The function above still describes a **sequence of computations**, but creates a **contract boundary**: valid inputs, internal steps, and final result. Using functions does not remove the imperative nature; it helps **limit the scope of state and responsibility**.
 
-## 4. Phép gán: đọc giá trị cũ và thiết lập giá trị mới
+## 4. Assignment: Reading the Old Value and Setting the New Value
 
-Trong thuật toán:
+In algorithms:
 
 ~~~python
 count = count + 1
 ~~~
 
-dấu `=` là **phép gán**, không phải khẳng định toán học \(count=count+1\), vốn vô lý với số thông thường. Ý nghĩa là:
+the `=` sign is **assignment**, not the mathematical assertion \(count=count+1\), which is impossible for ordinary numbers. Its meaning is:
 
-1. Đọc giá trị hiện tại của `count`.
-2. Tính giá trị ấy cộng 1.
-3. Gán kết quả trở lại tên `count`.
+1. Read the current value of `count`.
+2. Compute that value plus 1.
+3. Assign the result back to the name `count`.
 
-Nếu ban đầu `count = 4`, sau lệnh ta có `count = 5`.
+If initially `count = 4`, after the statement we have `count = 5`.
 
-### 4.1. Đặt tên giá trị trước và sau để tránh nhầm
+### 4.1. Naming Before and After Values to Avoid Confusion
 
-Khi chứng minh, có thể ký hiệu:
+When proving correctness, one can denote:
 
 \[
 count_{\mathrm{after}}=count_{\mathrm{before}}+1.
 \]
 
-Trong mã, `count += 1` thường tương đương **về mục đích tăng giá trị số** với `count = count + 1`. Nhưng với các kiểu có thể thay đổi hoặc quá tải toán tử, `+=` có thể **sửa đối tượng tại chỗ**, còn `x = x + y` có thể tạo đối tượng mới; phải hiểu ngữ nghĩa kiểu dữ liệu.
+In code, `count += 1` is usually equivalent **in terms of incrementing a numeric value** to `count = count + 1`. However, for mutable types or operator overloading, `+=` may **modify the object in place**, whereas `x = x + y` may create a new object; one must understand the data type's semantics.
 
-### 4.2. Ví dụ gán lại và sửa tại chỗ
+### 4.2. Example of Reassignment and In-Place Modification
 
 ~~~python
 a = [1, 2]
 b = a
 
-a = a + [3]       # Tạo list mới rồi gán a sang đó
+a = a + [3]       # Create a new list and rebind a to it
 
 assert a == [1, 2, 3]
 assert b == [1, 2]
 assert a is not b
 ~~~
 
-Với kiểu `list`:
+With `list`:
 
 ~~~python
 a = [1, 2]
 b = a
 
-a += [3]          # Mở rộng list hiện tại
+a += [3]          # Extend the existing list
 
 assert a == [1, 2, 3]
 assert b == [1, 2, 3]
 assert a is b
 ~~~
 
-Hai đoạn cùng làm biến `a` có giá trị danh sách `[1, 2, 3]`, nhưng **hiệu ứng đối với `b` khác nhau**. Khi đọc chương trình mệnh lệnh, cần hỏi không chỉ “giá trị mới là gì?” mà còn “**đối tượng nào bị sửa?**”.
+Both snippets leave variable `a` with list value `[1, 2, 3]`, but the **effect on `b` differs**. When reading imperative programs, ask not only "what is the new value?" but also "**which object is modified?**"
 
-### 4.3. Thứ tự đánh giá biểu thức
+### 4.3. Expression Evaluation Order
 
-Trong Python, biểu thức bên phải của phép gán thông thường được đánh giá trước khi kết quả được gán vào mục tiêu bên trái. Vì vậy:
+In Python, the right-hand side expression of a standard assignment is evaluated before the result is assigned to the left-hand target. Therefore:
 
 ~~~python
 x = 10
@@ -259,13 +259,13 @@ x = x * 2
 assert x == 20
 ~~~
 
-Lệnh thứ hai tính bằng giá trị `x=10` trước đó. Với phép gán có nhiều mục tiêu, thuộc tính, chỉ số hoặc toán tử tùy biến, phải xét thêm quy tắc đánh giá của **ngôn ngữ cụ thể**. Không nên suy luận về C, Java hoặc JavaScript chỉ từ hành vi Python.
+The second statement computes using the previous value `x=10`. For assignments with multiple targets, attributes, subscripts, or custom operators, one must also consider the evaluation rules of the **specific language**. Do not infer behavior in C, Java, or JavaScript solely from Python behavior.
 
-## 5. Lập vết thực thi để nhìn thấy trạng thái chuyển đổi
+## 5. Building an Execution Trace to See State Transitions
 
-**Execution trace** hay **vết thực thi** ghi lại các trạng thái quan trọng sau từng bước. Đây là phương pháp cơ bản để hiểu, kiểm thử và tìm lỗi thuật toán.
+An **execution trace** records key states after each step. This is a fundamental method for understanding, testing, and debugging algorithms.
 
-Xét mã:
+Consider the code:
 
 ~~~python
 numbers = [4, -2, 7, 0]
@@ -278,54 +278,54 @@ for value in numbers:
         positive_count += 1
 ~~~
 
-Ta lập bảng:
+We construct a table:
 
-| Bước | `value` vừa đọc | `value > 0` | `positive_sum` sau bước | `positive_count` sau bước |
+| Step | `value` just read | `value > 0` | `positive_sum` after step | `positive_count` after step |
 | ---: | ---: | --- | ---: | ---: |
-| 0 | Chưa đọc | — | 0 | 0 |
-| 1 | 4 | Đúng | 4 | 1 |
-| 2 | -2 | Sai | 4 | 1 |
-| 3 | 7 | Đúng | 11 | 2 |
-| 4 | 0 | Sai | 11 | 2 |
+| 0 | Not read yet | — | 0 | 0 |
+| 1 | 4 | True | 4 | 1 |
+| 2 | -2 | False | 4 | 1 |
+| 3 | 7 | True | 11 | 2 |
+| 4 | 0 | False | 11 | 2 |
 
-Kết thúc: tổng các số dương bằng 11, có 2 số dương.
+Conclusion: the sum of positive numbers is 11, and there are 2 positive numbers.
 
-### 5.1. Trạng thái cần theo dõi phụ thuộc bài toán
+### 5.1. Which State to Track Depends on the Problem
 
-Nếu chỉ cần tính tổng, `positive_count` không cần có trong thuật toán. Nếu cần số lượng, nó là phần trạng thái cần thiết. Nếu đầu vào rất dài, có thể không cần giữ **toàn bộ lịch sử các trạng thái** trong bộ nhớ; chỉ cần giữ **trạng thái hiện tại** và ghi trace có chọn lọc khi gỡ lỗi.
+If only the sum is needed, `positive_count` does not need to exist in the algorithm. If the count is needed, it is a necessary part of state. If the input is very long, we may not need to keep the **entire history of states** in memory; we only need to keep the **current state** and selectively log traces when debugging.
 
-### 5.2. Một lỗi trace có thể phát hiện
+### 5.2. A Bug a Trace Can Detect
 
 ~~~python
 numbers = [4, -2, 7, 0]
 positive_sum = 0
 
 for value in numbers:
-    positive_sum += value       # Sai nếu chỉ muốn cộng số dương
+    positive_sum += value       # Wrong if only positive numbers should be summed
 ~~~
 
-Lập vết thực thi sẽ cho thấy `-2` được cộng ngay cả khi yêu cầu chỉ tính số dương. Bảng trạng thái giúp đối chiếu **hành vi thực thi** với **bất biến mong muốn**, thay vì chỉ nhìn kết quả của một lần thử.
+An execution trace will reveal that `-2` gets added even though the requirement is to sum only positive numbers. A state table helps compare **execution behavior** against the **desired invariant**, rather than looking only at the output of one test run.
 
-### 5.3. Trace và debugger
+### 5.3. Trace and Debugger
 
-Một debugger thường cho phép:
+A debugger typically allows you to:
 
-- Dừng tại một dòng (*breakpoint*).
-- Xem biến cục bộ và ngăn xếp lời gọi.
-- Thực hiện từng bước (*step*).
-- Xem một cấu trúc dữ liệu thay đổi trước/sau lệnh.
+- Pause at a line (*breakpoint*).
+- Inspect local variables and the call stack.
+- Execute step by step (*step*).
+- Observe a data structure changing before/after a statement.
 
-Trace bằng tay phù hợp với ví dụ nhỏ và chứng minh; debugger và logging phù hợp hơn với chương trình lớn. Cả hai đều dựa trên cùng ý tưởng: **trạng thái nào tồn tại tại thời điểm nào?**
+Manual tracing suits small examples and proofs; debuggers and logging are better suited for large programs. Both rest on the same idea: **which state exists at which point in time?**
 
-## 6. Vòng lặp và bất biến: mô tả điều luôn đúng
+## 6. Loops and Invariants: Describing What Always Holds
 
-Một vòng lặp mệnh lệnh biến trạng thái nhiều lần. Muốn chứng minh kết quả cuối, chỉ kiểm tra vài lần chạy chưa đủ. Ta cần một **bất biến vòng lặp (loop invariant)** — mệnh đề đúng:
+An imperative loop modifies state repeatedly. To prove the final result, testing a few runs is not enough. We need a **loop invariant** — a proposition that is true:
 
-1. Trước lần lặp đầu tiên.
-2. Sau mỗi lần lặp, nếu nó đúng trước lần ấy.
-3. Kết hợp với điều kiện kết thúc để suy ra hậu điều kiện.
+1. Before the first iteration.
+2. After each iteration, assuming it was true before that iteration.
+3. Combined with the termination condition to deduce the postcondition.
 
-### 6.1. Ví dụ tính tổng một dãy
+### 6.1. Example: Summing a Sequence
 
 ~~~python
 def total_of(values: list[int]) -> int:
@@ -344,7 +344,7 @@ assert total_of([2, 3, 5]) == 10
 assert total_of([-2, 7]) == 5
 ~~~
 
-Đặt \(n=\operatorname{len}(values)\). Bất biến tại đầu mỗi lần kiểm tra điều kiện:
+Let \(n=\operatorname{len}(values)\). Invariant at the start of each condition check:
 
 \[
 0\le index\le n,
@@ -352,87 +352,87 @@ assert total_of([-2, 7]) == 5
 total=\sum_{j=0}^{index-1}values[j].
 \]
 
-Tổng của đoạn rỗng khi `index=0` được định nghĩa bằng 0.
+The sum of the empty slice when `index=0` is defined as 0.
 
-### 6.2. Khởi tạo
+### 6.2. Initialization
 
-Ngay trước vòng lặp, `index = 0` và `total = 0`. Chưa có phần tử nào được xử lý nên bất biến đúng.
+Right before the loop, `index = 0` and `total = 0`. No elements have been processed yet, so the invariant holds.
 
-### 6.3. Duy trì
+### 6.3. Maintenance
 
-Giả sử bất biến đúng ở đầu vòng lặp và `index < n`. Lệnh:
+Assume the invariant holds at the start of an iteration and `index < n`. The statements:
 
 ~~~python
 total = total + values[index]
 index = index + 1
 ~~~
 
-thêm đúng phần tử tiếp theo vào tổng, rồi tăng chỉ số. Vì vậy, sau bước này, `total` là tổng các phần tử từ vị trí 0 đến `index-1` theo **chỉ số mới**; bất biến vẫn đúng.
+add the exact next element to the sum, then increment the index. Therefore, after this step, `total` is the sum of elements from position 0 to `index-1` under the **new index**; the invariant still holds.
 
-### 6.4. Kết thúc
+### 6.4. Termination
 
-Vòng lặp dừng khi `index >= n`. Kết hợp với bất biến `index <= n`, suy ra `index = n` và:
+The loop stops when `index >= n`. Combined with the invariant `index <= n`, it follows that `index = n` and:
 
 \[
 total=\sum_{j=0}^{n-1}values[j].
 \]
 
-Vậy hàm trả đúng tổng các phần tử đầu vào.
+Thus the function returns the exact sum of the input elements.
 
-### 6.5. Tính dừng
+### 6.5. Termination Proof
 
-Ta dùng **hàm biến thiên (variant)**:
+We use a **variant function**:
 
 \[
 V=n-index.
 \]
 
-Mỗi lần lặp `index` tăng 1 nên \(V\) giảm 1; khi còn lặp, \(V>0\). Vì \(V\) là số nguyên không âm, không thể giảm mãi. Do đó vòng lặp dừng với một danh sách hữu hạn không bị thay đổi kích thước trong khi lặp.
+Each iteration increments `index` by 1 so \(V\) decreases by 1; while the loop continues, \(V>0\). Since \(V\) is a non-negative integer, it cannot decrease forever. Hence the loop terminates for a finite list whose size is not modified during iteration.
 
-**Lưu ý giả thiết:** nếu một luồng khác sửa danh sách trong lúc chạy hoặc mã trong vòng lặp tự thêm phần tử, cần xem lại chứng minh. Một bất biến chỉ đúng **trong mô hình và các tiền điều kiện đã nêu**.
+**Note on assumptions:** if another thread modifies the list while running or code inside the loop appends elements itself, the proof must be revisited. An invariant holds only **within the stated model and preconditions**.
 
-## 7. Tiền điều kiện, hậu điều kiện và Hoare logic
+## 7. Preconditions, Postconditions, and Hoare Logic
 
-**Hoare triple** mô tả quan hệ giữa điều kiện trước, đoạn mã và điều kiện sau:
+A **Hoare triple** describes the relationship between a precondition, a code fragment, and a postcondition:
 
 \[
 \{P\}\ C\ \{Q\}.
 \]
 
-Ý nghĩa **tính đúng bộ phận (partial correctness)**: nếu \(P\) đúng và đoạn mã \(C\) **kết thúc bình thường**, thì \(Q\) đúng. Để chứng minh **tính đúng toàn phần (total correctness)**, phải chứng minh thêm **tính dừng**.
+Meaning of **partial correctness**: if \(P\) holds and code \(C\) **terminates normally**, then \(Q\) holds. To prove **total correctness**, one must additionally prove **termination**.
 
-### 7.1. Một phép gán đơn giản
+### 7.1. A Simple Assignment
 
 ~~~python
 x = 8
 x = x + 2
 ~~~
 
-Ta có thể phát biểu:
+We can state:
 
 \[
 \{x=8\}\quad x:=x+2\quad\{x=10\}.
 \]
 
-Ký hiệu `:=` thường được dùng trong giả mã để **tránh nhầm phép gán với đẳng thức toán học**.
+The `:=` notation is often used in pseudocode to **avoid confusing assignment with mathematical equality**.
 
-### 7.2. Quy tắc gán nhìn ngược từ hậu điều kiện
+### 7.2. Assignment Rule Working Backward from the Postcondition
 
-Muốn đảm bảo sau `x := x + 2` có `x >= 10`, điều kiện trước cần:
+To guarantee `x >= 10` after `x := x + 2`, the precondition needs:
 
 \[
 x+2\ge 10,
 \]
 
-tức:
+that is:
 
 \[
 x\ge 8.
 \]
 
-Cách thay biểu thức gán vào hậu điều kiện là một ý tưởng quan trọng của **suy luận ngược về điều kiện cần** (*weakest precondition* trong phạm vi giả thiết phù hợp).
+Substituting the assigned expression into the postcondition is an important idea behind **backward reasoning for necessary conditions** (*weakest precondition* under appropriate assumptions).
 
-### 7.3. Nhánh phải đáp ứng hậu điều kiện ở mọi đường đi
+### 7.3. Branches Must Satisfy the Postcondition on Every Path
 
 ~~~python
 def absolute_value(x: int) -> int:
@@ -443,22 +443,22 @@ def absolute_value(x: int) -> int:
     return result
 ~~~
 
-Muốn chứng minh `result >= 0`:
+To prove `result >= 0`:
 
-- Nếu `x < 0`, `-x > 0`.
-- Nếu `x >= 0`, `result = x >= 0`.
+- If `x < 0`, `-x > 0`.
+- If `x >= 0`, `result = x >= 0`.
 
-Hai nhánh bao phủ toàn bộ số nguyên nên hậu điều kiện đúng. Một nhánh thiếu, hoặc một đường đi không gán `result`, sẽ làm chứng minh thất bại.
+Both branches cover all integers, so the postcondition holds. A missing branch, or a path that fails to assign `result`, breaks the proof.
 
-### 7.4. Giới hạn của lý luận trên số toán học
+### 7.4. Limits of Reasoning Over Mathematical Numbers
 
-Trong Python, số nguyên có độ chính xác tùy ý trong phạm vi tài nguyên; với kiểu số nguyên độ rộng cố định ở những ngôn ngữ khác, tràn số có thể thay đổi kết quả. Với số dấu phẩy động, NaN và làm tròn cũng có thể phá các suy luận đại số tưởng như hiển nhiên.
+In Python, integers have arbitrary precision within available resources; with fixed-width integer types in other languages, overflow can alter results. With floating-point numbers, NaN and rounding can also break seemingly obvious algebraic inferences.
 
-Chứng minh phải gắn với **kiểu số thực tế**, không chỉ ký hiệu toán học.
+Proofs must correspond to the **actual numeric types**, not just mathematical symbols.
 
-## 8. Bộ nhớ, tham chiếu và tác dụng phụ của thao tác mutable
+## 8. Memory, References, and Side Effects of Mutable Operations
 
-Trong ngôn ngữ hỗ trợ đối tượng mutable, hai biến có thể cùng trỏ đến **một đối tượng**. Một lệnh cập nhật đối tượng có thể tác động đến mọi nơi giữ tham chiếu đó.
+In languages supporting mutable objects, two variables can point to **the same object**. A command updating that object can affect everywhere that holds a reference to it.
 
 ~~~python
 completed = ["L1"]
@@ -470,9 +470,9 @@ assert alias == ["L1", "L2"]
 assert alias is completed
 ~~~
 
-`alias` không phải bản sao; nó giữ cùng tham chiếu đến danh sách mà `completed` đang trỏ tới.
+`alias` is not a copy; it holds the same reference to the list that `completed` points to.
 
-### 8.1. Phân biệt cập nhật và sao chép
+### 8.1. Distinguishing Mutation from Copying
 
 ~~~python
 original = ["L1"]
@@ -484,7 +484,7 @@ assert original == ["L1", "L2"]
 assert shallow_copy == ["L1"]
 ~~~
 
-Với danh sách các chuỗi trong ví dụ, bản sao ngoài không bị thay đổi khi thêm phần tử vào bản gốc. Nhưng nếu các phần tử là những **đối tượng mutable lồng nhau**, sao chép nông vẫn giữ các tham chiếu bên trong.
+For the list of strings in this example, the outer copy is not altered when an element is appended to the original. However, if the elements are **nested mutable objects**, a shallow copy still shares the inner references.
 
 ~~~python
 source = {"lessons": ["L1"]}
@@ -495,16 +495,16 @@ source["lessons"].append("L2")
 assert copy_outer["lessons"] == ["L1", "L2"]
 ~~~
 
-### 8.2. Side effect và aliasing liên quan thế nào?
+### 8.2. How Do Side Effects and Aliasing Relate?
 
-Một hàm:
+A function:
 
 ~~~python
 def add_completed(lessons: list[str], lesson_id: str) -> None:
     lessons.append(lesson_id)
 ~~~
 
-thay đổi đối tượng mà người gọi truyền vào. Người gọi có thể quan sát **tác dụng phụ** này:
+modifies the object passed in by the caller. The caller can observe this **side effect**:
 
 ~~~python
 items = ["L1"]
@@ -512,20 +512,20 @@ add_completed(items, "L2")
 assert items == ["L1", "L2"]
 ~~~
 
-Đây có thể là hành vi **có chủ đích**. Nhưng nếu tên và hợp đồng hàm khiến người gọi nghĩ nó chỉ tính toán và không sửa đầu vào, đó là **lỗi thiết kế giao diện**, dù Python không báo lỗi cú pháp.
+This may be **intentional** behavior. However, if the function's name and contract lead the caller to believe it only computes and does not mutate inputs, that is an **interface design bug**, even if Python raises no syntax error.
 
-### 8.3. Chọn mutable hay immutable?
+### 8.3. Choosing Mutable or Immutable?
 
-- **Mutable:** phù hợp khi có một nơi chịu trách nhiệm cập nhật trạng thái, cần thao tác hiệu quả hoặc giao diện phản ánh thay đổi tại chỗ.
-- **Immutable:** giúp giảm aliasing khó kiểm soát, hỗ trợ so sánh snapshot và dễ suy luận về dữ liệu đầu vào/đầu ra.
+- **Mutable:** suitable when there is one owner responsible for updating state, efficient manipulation is needed, or the interface reflects in-place changes.
+- **Immutable:** helps reduce hard-to-control aliasing, supports snapshot comparisons, and makes input/output reasoning easier.
 
-Không có lựa chọn tuyệt đối. Tạo bản sao lớn sau mọi cập nhật có thể tốn thời gian và bộ nhớ; sửa cùng một đối tượng từ quá nhiều nơi có thể tạo lỗi khó tìm. **Quyền sở hữu trạng thái và hợp đồng thay đổi** thường quan trọng hơn tên phong cách.
+There is no absolute choice. Creating large copies on every update can be costly in time and memory; modifying the same object from too many places can create hard-to-find bugs. **State ownership and mutation contracts** often matter more than the style name.
 
-## 9. Biến cục bộ, tham số, phạm vi và trạng thái toàn cục
+## 9. Local Variables, Parameters, Scope, and Global State
 
-Độ dễ hiểu của chương trình mệnh lệnh phụ thuộc mạnh vào việc **ai có thể thay đổi trạng thái nào**.
+How understandable an imperative program is depends heavily on **who can modify which state**.
 
-### 9.1. Trạng thái cục bộ dễ theo dõi hơn
+### 9.1. Local State Is Easier to Track
 
 ~~~python
 def count_passing(scores: list[int]) -> int:
@@ -539,12 +539,12 @@ def count_passing(scores: list[int]) -> int:
 assert count_passing([80, 40, 50]) == 2
 ~~~
 
-`count` chỉ tồn tại trong phạm vi lời gọi. Người đọc có thể xác định mọi chỗ cập nhật nó trong hàm.
+`count` exists only within the scope of the call. Readers can identify every place inside the function where it is updated.
 
-### 9.2. Trạng thái toàn cục mutable có thể che phụ thuộc
+### 9.2. Mutable Global State Can Hide Dependencies
 
 ~~~python
-# Ví dụ cần cân nhắc, không phải cách khuyến nghị mặc định.
+# Example requiring caution, not a default recommendation.
 completed_count = 0
 
 
@@ -553,11 +553,11 @@ def mark_completed_global():
     completed_count += 1
 ~~~
 
-Hàm không nhận tham số và không trả kết quả, nhưng **phụ thuộc vào và thay đổi biến toàn cục**. Nếu nhiều phần của ứng dụng gọi nó, việc dự đoán trạng thái phụ thuộc vào **thứ tự các lời gọi**.
+The function takes no parameters and returns no result, yet **depends on and modifies a global variable**. If multiple parts of the application call it, predicting the state depends on the **order of calls**.
 
-Trong chương trình đa luồng, thao tác `+= 1` cũng không phải cơ chế đồng bộ có bảo đảm nguyên tử chỉ vì nó có một dòng. Muốn đảm bảo tính đúng dưới đồng thời, cần thiết kế khóa, cập nhật nguyên tử hoặc ràng buộc của môi trường.
+In multithreaded programs, `+= 1` is also not a synchronization mechanism with guaranteed atomicity just because it is a single line. To ensure correctness under concurrency, one needs locks, atomic updates, or environment constraints.
 
-### 9.3. Chuyển trạng thái qua tham số và kết quả
+### 9.3. Passing State Through Parameters and Return Values
 
 ~~~python
 def next_completed_count(current: int) -> int:
@@ -569,15 +569,15 @@ count = next_completed_count(count)
 assert count == 1
 ~~~
 
-Người gọi quản lý khi nào gán trạng thái mới, còn hàm chuyển trạng thái chỉ tính **giá trị tiếp theo**. Cách này kết hợp được **luồng điều khiển mệnh lệnh** với **hàm tính toán thuần**.
+The caller manages when to assign the new state, while the state-transition function only computes the **next value**. This combines **imperative control flow** with **pure computation functions**.
 
-### 9.4. Trong Python, truyền đối tượng không tự sao chép
+### 9.4. In Python, Passing Objects Does Not Automatically Copy Them
 
-Nếu truyền một `list` vào hàm, tham số của hàm tham chiếu đến cùng đối tượng. Hàm có thể sửa tại chỗ bằng `append`. Nhưng việc gán lại tên tham số trong hàm không tự gán lại biến của người gọi.
+If a `list` is passed into a function, the function's parameter references the same object. The function can modify it in place via `append`. However, rebinding the parameter name inside the function does not rebind the caller's variable.
 
 ~~~python
 def replace_local(items: list[int]) -> None:
-    items = [9, 9]  # Chỉ thay tham chiếu của tên cục bộ
+    items = [9, 9]  # Only changes the binding of the local name
 
 
 def mutate_shared(items: list[int]) -> None:
@@ -592,46 +592,46 @@ mutate_shared(values)
 assert values == [1, 9]
 ~~~
 
-Đây là nguồn nhầm lẫn phổ biến khi suy luận về tác dụng phụ và tính đúng trong Python.
+This is a common source of confusion when reasoning about side effects and correctness in Python.
 
-## 10. Ví dụ xuyên suốt: ghi nhận bài học đã hoàn thành
+## 10. Running Example: Recording Completed Lessons
 
-Ta xây dựng một chương trình mệnh lệnh nhỏ có trạng thái rõ ràng. Quy tắc:
+We build a small imperative program with explicit state. Rules:
 
-1. Mỗi khóa học có một **tập ID bài học hợp lệ**.
-2. Người học có một **tập ID đã hoàn thành**.
-3. Chỉ được đánh dấu bài học thuộc khóa học.
-4. Đánh dấu cùng một bài nhiều lần **không tăng số bài đã hoàn thành**.
-5. Tỷ lệ hoàn thành bằng số ID hợp lệ đã hoàn thành chia tổng số ID, nếu tổng dương.
+1. Each course has a **set of valid lesson IDs**.
+2. Each learner has a **set of completed IDs**.
+3. Only lessons belonging to the course may be marked.
+4. Marking the same lesson multiple times **does not increase the completed lesson count**.
+5. Completion rate equals the number of valid completed IDs divided by the total number of IDs, if the total is positive.
 
-### 10.1. Đặc tả trạng thái
+### 10.1. State Specification
 
-Đặt:
+Let:
 
 \[
-L=\text{tập tất cả bài học hợp lệ},\qquad
-C=\text{tập bài đã hoàn thành}.
+L=\text{set of all valid lessons},\qquad
+C=\text{set of completed lessons}.
 \]
 
-Bất biến cần giữ:
+Invariant to preserve:
 
 \[
 C\subseteq L.
 \]
 
-Sự kiện `complete(x)` có quy tắc chuyển:
+The event `complete(x)` has the transition rule:
 
 \[
 C'=
 \begin{cases}
 C\cup\{x\}, & x\in L,\\
-\text{báo lỗi và giữ }C\text{ không đổi}, & x\notin L.
+\text{raise an error and keep }C\text{ unchanged}, & x\notin L.
 \end{cases}
 \]
 
-Khi \(x\in C\), phép hợp với `{x}` vẫn bằng \(C\), nên cập nhật **idempotent ở mức trạng thái tập hợp trong bộ nhớ**.
+When \(x\in C\), the union with `{x}` still equals \(C\), so the update is **idempotent at the level of in-memory set state**.
 
-### 10.2. Cài đặt mệnh lệnh
+### 10.2. Imperative Implementation
 
 ~~~python
 class CourseProgress:
@@ -641,7 +641,7 @@ class CourseProgress:
 
     def complete(self, lesson_id: str) -> bool:
         if lesson_id not in self._all_lessons:
-            raise ValueError("Bài học không thuộc khóa học")
+            raise ValueError("Lesson does not belong to the course")
 
         if lesson_id in self._completed:
             return False
@@ -671,61 +671,61 @@ assert progress.completed_count() == 2
 assert progress.completion_rate() == 2 / 3
 ~~~
 
-### 10.3. Đọc chương trình thành chuỗi chuyển trạng thái
+### 10.3. Reading the Program as a Sequence of State Transitions
 
-| Sự kiện | Trạng thái trước \(C\) | Kiểm tra | Trạng thái sau \(C'\) | Kết quả |
+| Event | State before \(C\) | Check | State after \(C'\) | Result |
 | --- | --- | --- | --- | --- |
-| `complete("L1")` | `{}` | L1 thuộc L, chưa hoàn thành | `{"L1"}` | `True` |
-| `complete("L1")` | `{"L1"}` | L1 đã hoàn thành | `{"L1"}` | `False` |
-| `complete("L2")` | `{"L1"}` | L2 thuộc L, chưa hoàn thành | `{"L1","L2"}` | `True` |
-| `complete("L9")` | `{"L1","L2"}` | L9 không thuộc L | Không đổi | `ValueError` |
+| `complete("L1")` | `{}` | L1 in L, not completed | `{"L1"}` | `True` |
+| `complete("L1")` | `{"L1"}` | L1 already completed | `{"L1"}` | `False` |
+| `complete("L2")` | `{"L1"}` | L2 in L, not completed | `{"L1","L2"}` | `True` |
+| `complete("L9")` | `{"L1","L2"}` | L9 not in L | Unchanged | `ValueError` |
 
-Ngữ nghĩa trả về được quy định:
+The return semantics are specified as:
 
-- `True`: trạng thái thực sự có thêm một ID hoàn thành.
-- `False`: bài học hợp lệ nhưng đã hoàn thành từ trước.
-- `ValueError`: ID nằm ngoài phạm vi bài học cho phép.
+- `True`: the state actually gained a newly completed ID.
+- `False`: the lesson is valid but was already completed.
+- `ValueError`: the ID is outside the allowed set of lessons.
 
-Đây là **ba kết quả khác nhau**. Không nên đổi mọi trường hợp thành `True` chỉ vì chương trình không bị lỗi runtime.
+These are **three distinct outcomes**. One should not turn every case into `True` merely because the program did not crash at runtime.
 
-### 10.4. Bảo toàn bất biến
+### 10.4. Preserving the Invariant
 
-Giả sử ban đầu \(C\subseteq L\). Khi gọi `complete(x)`:
+Assume initially \(C\subseteq L\). When `complete(x)` is called:
 
-- Nếu \(x\notin L\), hàm từ chối trước khi cập nhật, nên \(C'=C\subseteq L\).
-- Nếu \(x\in C\), không sửa, nên bất biến giữ nguyên.
-- Nếu \(x\in L\setminus C\), `add(x)` tạo \(C'=C\cup\{x\}\subseteq L\).
+- If \(x\notin L\), the function rejects before updating, so \(C'=C\subseteq L\).
+- If \(x\in C\), no modification occurs, so the invariant holds.
+- If \(x\in L\setminus C\), `add(x)` produces \(C'=C\cup\{x\}\subseteq L\).
 
-Vậy mọi lời gọi hợp lệ giữ được bất biến về tập ID.
+Thus every valid call preserves the ID-set invariant.
 
-### 10.5. Giới hạn của ví dụ
+### 10.5. Limitations of the Example
 
-Đối tượng trên là **trạng thái trong RAM của một tiến trình**. Nó chưa giải quyết:
+The object above represents **in-RAM state of a single process**. It does not yet address:
 
-- Xác thực người học nào có quyền đánh dấu.
-- Đồng thời giữa nhiều yêu cầu hoặc nhiều tiến trình.
-- Ghi tiến độ bền vững vào cơ sở dữ liệu.
-- Theo dõi lịch sử và thời điểm hoàn tất.
-- Trường hợp danh sách bài học thay đổi sau khi tạo tiến độ.
+- Authenticating which learner has permission to mark completion.
+- Concurrency across multiple requests or multiple processes.
+- Persisting progress durably to a database.
+- Tracking history and completion timestamps.
+- Cases where the list of lessons changes after progress is created.
 
-Không nên suy ra bất biến trong một object Python là đủ để bảo đảm bất biến **toàn hệ thống**. Khi qua ranh giới lưu trữ, cần cơ chế dữ liệu riêng.
+One should not conclude that an invariant inside a Python object is enough to guarantee a **system-wide** invariant. Crossing storage boundaries requires dedicated data mechanisms.
 
-## 11. Thủ tục, hàm và lệnh: quản lý tác dụng phụ
+## 11. Procedures, Functions, and Commands: Managing Side Effects
 
-Một chương trình mệnh lệnh thường được chia thành các **thủ tục (procedure)** hoặc hàm. Một số hàm chủ yếu **tính giá trị**, số khác chủ yếu **thực hiện hành động**.
+An imperative program is often divided into **procedures** or functions. Some functions primarily **compute values**, while others primarily **perform actions**.
 
-### 11.1. Hàm tính toán thuần
+### 11.1. Pure Computation Function
 
 ~~~python
 def completed_percentage(completed: int, total: int) -> float:
     if total <= 0:
-        raise ValueError("total phải dương")
+        raise ValueError("total must be positive")
     return completed / total * 100
 ~~~
 
-Với đầu vào hợp lệ, hàm không tự ghi tệp, không thay đổi CSDL và không sửa object của người gọi. Điều này làm nó dễ kiểm thử bằng các cặp đầu vào–đầu ra.
+For valid inputs, the function does not write files, modify a database, or mutate caller objects. This makes it easy to test with input–output pairs.
 
-### 11.2. Thủ tục thay đổi trạng thái
+### 11.2. State-Changing Procedure
 
 ~~~python
 def append_completion_event(
@@ -741,43 +741,43 @@ append_completion_event(events, "learner-1", "L1")
 assert events == [("learner-1", "L1")]
 ~~~
 
-Thủ tục này có tác dụng phụ trên danh sách nhận vào. Tác dụng phụ **không mặc nhiên xấu**; nó cần được **đặt tên, quy định và giới hạn**.
+This procedure has a side effect on the passed-in list. Side effects are **not inherently bad**; they need to be **named, specified, and bounded**.
 
 ### 11.3. Command–Query Separation
 
-Một nguyên tắc thiết kế hữu ích là phân biệt:
+A useful design principle distinguishes:
 
-- **Query:** hỏi trạng thái, không thay đổi nó theo hợp đồng.
-- **Command:** yêu cầu thay đổi trạng thái, công bố hiệu ứng.
+- **Query:** asks about state without changing it under the contract.
+- **Command:** requests a state change, declaring its effects.
 
-Ví dụ `completed_count()` là query; `complete(lesson_id)` là command. Trong ứng dụng thực tế, query vẫn có thể phát sinh **hiệu ứng kỹ thuật** như ghi log hoặc cập nhật cache; điều quan trọng là hợp đồng **không làm thay đổi trạng thái nghiệp vụ quan sát được** nếu không có chủ đích.
+For example, `completed_count()` is a query; `complete(lesson_id)` is a command. In real applications, a query may still produce **technical effects** such as logging or cache updates; what matters is that the contract **does not change observable business state** unintentionally.
 
-### 11.4. Một lệnh có thể vừa đổi trạng thái vừa trả thông tin
+### 11.4. A Command Can Both Change State and Return Information
 
-`list.pop()` vừa loại phần tử vừa trả phần tử đã lấy. Vì vậy “command không bao giờ trả giá trị” là một quy tắc thiết kế tùy chọn, **không phải định nghĩa bắt buộc của lập trình mệnh lệnh**.
+`list.pop()` both removes an element and returns the removed element. Thus "a command must never return a value" is an optional design rule, **not a mandatory definition of imperative programming**.
 
-Điều quan trọng là tên và tài liệu hàm cho biết rõ **đầu vào, kết quả và hiệu ứng**.
+What matters is that the function's name and documentation clearly state its **inputs, result, and effects**.
 
-## 12. Trạng thái hữu hạn và các lệnh chuyển trạng thái
+## 12. Finite State and State-Transition Commands
 
-Một số đối tượng nghiệp vụ có một **tập trạng thái hữu hạn**. Ví dụ bài học có thể là:
+Some business objects have a **finite set of states**. For example, a lesson might be:
 
 ~~~text
 DRAFT --publish--> PUBLISHED --archive--> ARCHIVED
 ~~~
 
-Thay vì dùng ba cờ Boolean `is_draft`, `is_published` và `is_archived`, mô hình có thể dùng **một biến trạng thái**.
+Instead of using three Boolean flags `is_draft`, `is_published`, and `is_archived`, the model can use **one state variable**.
 
-### 12.1. Bảng chuyển trạng thái
+### 12.1. State-Transition Table
 
-| Trạng thái hiện tại | Lệnh/sự kiện | Trạng thái tiếp theo | Hợp lệ? |
+| Current state | Command/event | Next state | Valid? |
 | --- | --- | --- | --- |
-| `DRAFT` | `publish` | `PUBLISHED` | Có |
-| `PUBLISHED` | `archive` | `ARCHIVED` | Có |
-| `DRAFT` | `archive` | — | Không theo quy tắc ví dụ |
-| `ARCHIVED` | `publish` | — | Không theo quy tắc ví dụ |
+| `DRAFT` | `publish` | `PUBLISHED` | Yes |
+| `PUBLISHED` | `archive` | `ARCHIVED` | Yes |
+| `DRAFT` | `archive` | — | No per example rules |
+| `ARCHIVED` | `publish` | — | No per example rules |
 
-### 12.2. Cài đặt bằng Enum
+### 12.2. Implementation Using Enum
 
 ~~~python
 from enum import Enum
@@ -797,7 +797,7 @@ def next_status(
         return LessonStatus.PUBLISHED
     if current is LessonStatus.PUBLISHED and action == "archive":
         return LessonStatus.ARCHIVED
-    raise ValueError("Chuyển trạng thái không hợp lệ")
+    raise ValueError("Invalid state transition")
 
 
 assert next_status(
@@ -805,7 +805,7 @@ assert next_status(
 ) is LessonStatus.PUBLISHED
 ~~~
 
-`next_status` tính trạng thái kế tiếp **mà không tự ghi dữ liệu**. Người gọi có thể dùng trong chuỗi lệnh mệnh lệnh:
+`next_status` computes the next state **without persisting data itself**. The caller can use it in an imperative command sequence:
 
 ~~~python
 status = LessonStatus.DRAFT
@@ -813,24 +813,24 @@ status = next_status(status, "publish")
 assert status is LessonStatus.PUBLISHED
 ~~~
 
-Đây là ví dụ kết hợp **mô hình chuyển trạng thái thuần** với **phép gán mệnh lệnh**.
+This is an example combining a **pure state-transition model** with **imperative assignment**.
 
-### 12.3. Máy trạng thái hữu hạn không phải mọi trạng thái chương trình
+### 12.3. A Finite State Machine Is Not All Program State
 
-Một trạng thái bài học có ba lựa chọn là hữu hạn. Nhưng chương trình còn giữ ID, thời điểm, số tiến độ, tệp, bộ nhớ và trạng thái các dịch vụ. Mô hình máy trạng thái hữu hạn thường **trừu tượng hóa những chi tiết không liên quan đến quy tắc chuyển**.
+A lesson status with three choices is finite. However, the program also holds IDs, timestamps, progress counts, files, memory, and service states. A finite state machine model usually **abstracts away details unrelated to transition rules**.
 
-Việc trừu tượng hóa giúp chứng minh **không thể chuyển từ ARCHIVED sang DRAFT** theo bảng đã quy định, nhưng chưa tự chứng minh dữ liệu đã được commit xuống CSDL hoặc thông báo đã gửi thành công.
+That abstraction helps prove **one cannot transition from ARCHIVED to DRAFT** under the specified table, but does not by itself prove data was committed to the database or notifications were successfully sent.
 
-## 13. Đệ quy và vòng lặp: hai cách mô tả tiến trình
+## 13. Recursion and Iteration: Two Ways to Describe a Process
 
-Trong chương trình mệnh lệnh, một bài toán có thể dùng **vòng lặp** hoặc **gọi hàm đệ quy**.
+In an imperative program, a problem can use **iteration** or **recursive function calls**.
 
-### 13.1. Giai thừa bằng vòng lặp
+### 13.1. Factorial with Iteration
 
 ~~~python
 def factorial_iterative(n: int) -> int:
     if n < 0:
-        raise ValueError("n phải không âm")
+        raise ValueError("n must be non-negative")
 
     result = 1
     for value in range(2, n + 1):
@@ -842,14 +842,14 @@ assert factorial_iterative(0) == 1
 assert factorial_iterative(5) == 120
 ~~~
 
-Ở mỗi vòng, `result` được cập nhật. Bất biến sau khi xử lý các số từ 2 đến `k` là `result = k!`. Vòng lặp kết thúc sau hữu hạn giá trị trong `range`.
+In each iteration, `result` is updated. The invariant after processing numbers from 2 to `k` is `result = k!`. The loop terminates after a finite number of values in `range`.
 
-### 13.2. Giai thừa bằng đệ quy
+### 13.2. Factorial with Recursion
 
 ~~~python
 def factorial_recursive(n: int) -> int:
     if n < 0:
-        raise ValueError("n phải không âm")
+        raise ValueError("n must be non-negative")
     if n <= 1:
         return 1
     return n * factorial_recursive(n - 1)
@@ -858,23 +858,23 @@ def factorial_recursive(n: int) -> int:
 assert factorial_recursive(5) == 120
 ~~~
 
-Đệ quy làm việc thông qua **các lời gọi lồng nhau**. Runtime thường dùng ngăn xếp lời gọi để lưu ngữ cảnh cần quay về. Trong Python, độ sâu đệ quy có giới hạn; với \(n\) lớn, phiên bản vòng lặp thường tránh được giới hạn khung lời gọi, dù việc tính \(n!\) vẫn cần số nguyên ngày càng lớn.
+Recursion works through **nested calls**. The runtime typically uses the call stack to store the context needed to return. In Python, recursion depth is limited; for large \(n\), the iterative version usually avoids call-frame limits, although computing \(n!\) still requires increasingly large integers.
 
-### 13.3. Đệ quy không tự động thuộc phong cách nào?
+### 13.3. Recursion Does Not Automatically Belong to One Style
 
-Đệ quy được dùng trong cả chương trình mệnh lệnh và lập trình hàm. Bản thân cú pháp đệ quy **không quyết định phong cách**. Điều cần xét là:
+Recursion is used in both imperative and functional programming. Recursive syntax itself **does not determine the style**. What must be examined is:
 
-- Hàm có thay đổi trạng thái ngoài hay không?
-- Bài toán được mô tả như phép biến đổi giá trị hay chuỗi lệnh?
-- Có lời gọi và tác dụng phụ được sắp xếp theo trình tự không?
+- Does the function mutate external state?
+- Is the problem described as value transformation or a sequence of commands?
+- Are calls and side effects arranged in an explicit order?
 
-Mỗi cách có ưu điểm tùy yêu cầu tính đúng, hiệu năng, khả năng đọc và giới hạn runtime.
+Each approach has advantages depending on correctness, performance, readability, and runtime constraints.
 
-## 14. Thuật toán cập nhật tại chỗ: ví dụ hoán đổi và sắp xếp
+## 14. In-Place Update Algorithms: Swap and Sort Examples
 
-Một đặc trưng thường gặp của lập trình mệnh lệnh là **thay đổi trực tiếp cấu trúc dữ liệu** thay vì luôn tạo kết quả mới.
+A common characteristic of imperative programming is **modifying data structures directly** rather than always creating new results.
 
-### 14.1. Hoán đổi hai vị trí
+### 14.1. Swapping Two Positions
 
 ~~~python
 values = [7, 3]
@@ -883,7 +883,7 @@ values[0], values[1] = values[1], values[0]
 assert values == [3, 7]
 ~~~
 
-Python hỗ trợ gán nhiều mục tiêu nên ta có thể hoán đổi mà không cần biến tạm tường minh. Dưới dạng giả mã khái niệm:
+Python supports multi-target assignment so we can swap without an explicit temporary variable. In conceptual pseudocode:
 
 ~~~text
 temp := values[0]
@@ -891,16 +891,16 @@ values[0] := values[1]
 values[1] := temp
 ~~~
 
-Các lệnh thể hiện rõ trạng thái trung gian. Nếu viết:
+The commands make the intermediate state explicit. If we wrote:
 
 ~~~text
 values[0] := values[1]
 values[1] := values[0]
 ~~~
 
-thì giá trị cũ của `values[0]` có thể đã mất khi thực hiện lệnh thứ hai.
+the old value of `values[0]` would already be lost when the second statement executes.
 
-### 14.2. Ví dụ insertion sort
+### 14.2. Insertion Sort Example
 
 ~~~python
 def insertion_sort_in_place(values: list[int]) -> None:
@@ -920,34 +920,34 @@ insertion_sort_in_place(data)
 assert data == [1, 2, 4, 5]
 ~~~
 
-Thuật toán này sửa **chính danh sách đầu vào**:
+This algorithm modifies the **input list itself**:
 
-1. Phần tiền tố đã xử lý được giữ ở trạng thái sắp tăng dần.
-2. Lấy phần tử mới `key`.
-3. Dịch các phần tử lớn hơn `key` sang phải.
-4. Đặt `key` đúng vị trí.
+1. The processed prefix is maintained in non-decreasing order.
+2. Take the new element `key`.
+3. Shift elements greater than `key` to the right.
+4. Place `key` into its proper position.
 
-### 14.3. Bất biến của vòng ngoài
+### 14.3. Outer Loop Invariant
 
-Trước vòng thứ `i`, tiền tố `values[0:i]` đã được sắp tăng dần và chứa đúng các phần tử ban đầu thuộc tiền tố ấy (theo nghĩa đa tập). Vòng trong chèn `values[i]` vào tiền tố mà không làm mất phần tử, nên tiền tố dài `i+1` tiếp tục được sắp. Khi `i = len(values)`, toàn bộ danh sách có thứ tự đúng.
+Before iteration `i`, the prefix `values[0:i]` is already sorted in non-decreasing order and contains the exact original elements belonging to that prefix (as a multiset). The inner loop inserts `values[i]` into the prefix without losing elements, so the prefix of length `i+1` remains sorted. When `i = len(values)`, the entire list is properly ordered.
 
-### 14.4. Chi phí và tác dụng phụ
+### 14.4. Cost and Side Effects
 
-Insertion sort có:
+Insertion sort has:
 
-- Thời gian trường hợp xấu nhất \(O(n^2)\) do dịch chuyển phần tử nhiều lần.
-- Thời gian trường hợp tốt nhất \(\Theta(n)\) với dãy đã tăng dần.
-- Bộ nhớ phụ \(O(1)\) theo mô hình một số biến tạm, **không tính bộ nhớ giữ dữ liệu đầu vào**.
+- Worst-case time \(O(n^2)\) due to repeated element shifts.
+- Best-case time \(\Theta(n)\) on an already sorted sequence.
+- Auxiliary space \(O(1)\) under a model of a few temporary variables, **excluding memory holding the input data**.
 
-Nếu người gọi khác có tham chiếu đến cùng danh sách, họ sẽ thấy danh sách đã đổi thứ tự. Nếu hợp đồng đòi **không thay đổi đầu vào**, ta phải sao chép trước khi sắp hoặc dùng một hàm tạo kết quả mới.
+If another caller holds a reference to the same list, they will see the list reordered. If the contract requires **not mutating the input**, we must copy before sorting or use a function that produces a new result.
 
-## 15. Lập trình mệnh lệnh và lập trình khai báo
+## 15. Imperative Programming and Declarative Programming
 
-**Imperative** diễn đạt nhiều chi tiết về **cách thực hiện**, còn **declarative** thường nhấn vào **kết quả hoặc quan hệ mong muốn**, để hệ thống chọn một phần cách thực hiện.
+**Imperative** expresses more detail about **how to execute**, while **declarative** generally emphasizes the **desired result or relationship**, letting the system choose part of the execution strategy.
 
-### 15.1. Cùng bài toán, hai cách diễn đạt
+### 15.1. Same Problem, Two Ways of Expressing It
 
-Mệnh lệnh:
+Imperative:
 
 ~~~python
 scores = [45, 88, 73, 30]
@@ -960,7 +960,7 @@ for score in scores:
 assert passed == [88, 73]
 ~~~
 
-Diễn đạt bằng một biểu thức:
+Expressed as a single expression:
 
 ~~~python
 scores = [45, 88, 73, 30]
@@ -969,11 +969,11 @@ passed = [score for score in scores if score >= 50]
 assert passed == [88, 73]
 ~~~
 
-Cả hai chạy trên Python; dạng thứ hai diễn đạt **kết quả mong muốn của phép lọc** cô đọng hơn. Tuy nhiên, list comprehension vẫn có trình tự đánh giá xác định trong Python và có thể gọi các hàm mang tác dụng phụ. Không nên chỉ dựa vào dấu ngoặc hoặc số dòng để gán nhãn “khai báo thuần”.
+Both run in Python; the second form expresses the **desired result of filtering** more concisely. However, a list comprehension still has a deterministic evaluation order in Python and can call functions with side effects. One should not label code "purely declarative" based solely on brackets or line count.
 
-### 15.2. So sánh với SQL
+### 15.2. Comparison with SQL
 
-Mệnh lệnh trên một danh sách:
+Imperative over a list:
 
 ~~~python
 passed_ids = []
@@ -982,7 +982,7 @@ for learner in learners:
         passed_ids.append(learner["id"])
 ~~~
 
-Truy vấn SQL:
+SQL query:
 
 ~~~sql
 SELECT learner_id
@@ -990,28 +990,28 @@ FROM learner_scores
 WHERE score >= 50;
 ~~~
 
-SQL nêu **điều kiện chọn dữ liệu**. Hệ quản trị có thể chọn cách truy xuất dựa trên chỉ mục, thống kê và kế hoạch thực thi. Mã Python mô tả **vòng lặp cụ thể** trên dữ liệu đã nằm trong bộ nhớ.
+SQL states the **selection condition for the data**. The DBMS can choose an access path based on indexes, statistics, and execution plans. The Python code describes a **specific loop** over data already in memory.
 
-SQL không loại bỏ việc thay đổi trạng thái: `INSERT`, `UPDATE`, `DELETE` rõ ràng thay đổi CSDL; điểm khác là **cách chỉ định tập hàng và quan hệ**, còn DBMS chọn nhiều chi tiết thực thi.
+SQL does not eliminate state changes: `INSERT`, `UPDATE`, and `DELETE` clearly modify the database; the difference lies in **how row sets and relations are specified**, while the DBMS chooses many execution details.
 
-### 15.3. Không nhầm phong cách với chất lượng
+### 15.3. Do Not Confuse Style with Quality
 
-| Tiêu chí | Viết mệnh lệnh rõ bước | Viết mô tả / biểu thức |
+| Criterion | Explicit-step imperative style | Descriptive / expression style |
 | --- | --- | --- |
-| Dễ thấy thứ tự cập nhật | Thường trực tiếp | Có thể ít trực tiếp hơn |
-| Diễn đạt bộ lọc và phép biến đổi đơn giản | Có thể nhiều dòng | Thường cô đọng |
-| Bảo toàn input bất biến | Phải thiết kế có chủ đích | Thường thuận tiện nếu API trả dữ liệu mới |
-| Kiểm soát từng bước I/O | Trực tiếp | Vẫn cần cơ chế thực thi |
-| Tối ưu hóa bởi hệ thống | Tùy trình biên dịch/runtime | Một số DSL/SQL có nhiều tự do tối ưu |
-| Khả năng đọc | Phụ thuộc cách viết, độ phức tạp | Phụ thuộc mức cô đọng và tính quen thuộc |
+| Visibility of update order | Usually direct | Can be less direct |
+| Expressing simple filters and transforms | Can take multiple lines | Usually concise |
+| Preserving immutable input | Must be designed intentionally | Often convenient if APIs return new data |
+| Step-by-step I/O control | Direct | Still requires an execution mechanism |
+| Optimization by the system | Depends on compiler/runtime | Some DSLs/SQL allow greater optimization freedom |
+| Readability | Depends on coding style and complexity | Depends on conciseness and familiarity |
 
-Không có kết luận “khai báo luôn tốt hơn” hay “mệnh lệnh luôn nhanh hơn”. Cần so **ngữ nghĩa, dữ liệu, chi phí và yêu cầu bảo trì**.
+There is no conclusion that "declarative is always better" or "imperative is always faster." One must compare **semantics, data, cost, and maintenance needs**.
 
-## 16. Tác dụng phụ và ranh giới với hệ điều hành
+## 16. Side Effects and the Operating System Boundary
 
-Những lệnh mệnh lệnh không chỉ tác động lên biến. Khi chương trình mở tệp hoặc dùng socket, nó tương tác với **tài nguyên do hệ điều hành quản lý**.
+Imperative commands do not only act on variables. When a program opens a file or uses a socket, it interacts with **resources managed by the operating system**.
 
-### 16.1. Đọc và ghi tệp
+### 16.1. Reading and Writing Files
 
 ~~~python
 def save_completion_log(path: str, line: str) -> None:
@@ -1019,15 +1019,15 @@ def save_completion_log(path: str, line: str) -> None:
         file.write(line + "\n")
 ~~~
 
-Theo hợp đồng thông thường:
+Under the typical contract:
 
-1. Mở tệp ở chế độ thêm nội dung.
-2. Ghi một dòng.
-3. Đóng tệp qua context manager khi rời khối.
+1. Open the file in append mode.
+2. Write one line.
+3. Close the file via the context manager upon exiting the block.
 
-Nhưng lệnh `write` có thể thất bại: không có quyền, đầy đĩa, lỗi thiết bị hoặc tiến trình bị dừng. Đối với dữ liệu quan trọng, còn phải xem **buffering, flush, fsync** và bảo đảm lưu bền vững theo yêu cầu. Việc hàm `write` trả về không tự chứng minh dữ liệu sẽ tồn tại sau mọi loại sự cố nguồn điện hoặc lỗi phần cứng.
+However, `write` can fail: missing permissions, disk full, device error, or process termination. For critical data, one must also consider **buffering, flush, fsync**, and durability guarantees as required. Returning from `write` does not by itself prove data will survive every power failure or hardware fault.
 
-### 16.2. Quản lý tài nguyên theo phạm vi
+### 16.2. Scope-Based Resource Management
 
 ~~~python
 def read_notes(path: str) -> str:
@@ -1035,28 +1035,28 @@ def read_notes(path: str) -> str:
         return file.read()
 ~~~
 
-`with` giúp quản lý vòng đời tài nguyên mà không phải viết thủ công nhiều nhánh `close()`. Đây là cách kiểm soát **các tác dụng phụ phải hoàn tất khi thoát phạm vi**.
+`with` manages resource lifecycles without manually writing multiple `close()` branches. This is a way to control **side effects that must complete upon leaving a scope**.
 
-### 16.3. Trạng thái ngoài tiến trình không thể được hiểu bằng biến cục bộ
+### 16.3. Out-of-Process State Cannot Be Reasoned About Using Local Variables
 
-Một chương trình có thể đặt `sent = True` ngay sau lời gọi gửi thông điệp. Nhưng:
+A program can set `sent = True` immediately after calling a message-send function. However:
 
-- Hàm gửi có thể chỉ **xếp thông điệp vào buffer cục bộ**.
-- Server có thể đã nhận nhưng chưa ghi.
-- Phản hồi có thể báo đã nhận nhưng chưa xử lý nghiệp vụ.
-- Một timeout có thể xảy ra sau khi server đã thực hiện thao tác.
+- The send function may only have **queued the message into a local buffer**.
+- The server may have received it without persisting it.
+- The response may indicate receipt before business processing.
+- A timeout may occur after the server already executed the operation.
 
-Vì vậy cần đặc tả chính xác **“đã gửi”, “đã nhận”, “đã commit” và “đã hoàn tất nghiệp vụ”** có nghĩa gì trong từng giao thức.
+Therefore, one must specify precisely what **"sent," "received," "committed," and "business-completed"** mean in each protocol.
 
-## 17. Cơ sở dữ liệu: thay đổi trạng thái bền vững theo giao dịch
+## 17. Databases: Persistent State Changes Under Transactions
 
-Trong ứng dụng quản lý khóa học, lệnh:
+In a course management application, the statement:
 
 ~~~python
 course["remaining_seats"] -= 1
 ~~~
 
-chỉ cập nhật đối tượng trong **bộ nhớ tiến trình**. Nếu dữ liệu nằm ở CSDL, chương trình còn phải thực hiện một thao tác ghi:
+only updates an object in **process memory**. If the data lives in a database, the program must also perform a write operation:
 
 ~~~sql
 UPDATE courses
@@ -1065,69 +1065,69 @@ WHERE course_id = :course_id
   AND remaining_seats > 0;
 ~~~
 
-Điều kiện trong `WHERE` nhằm tránh làm số chỗ còn lại âm khi thao tác cập nhật được CSDL thực hiện với cơ chế đồng thời thích hợp. Ứng dụng phải kiểm tra **số hàng được cập nhật** và xử lý việc tạo bản ghi đăng ký trong **giao dịch** phù hợp.
+The condition in `WHERE` prevents `remaining_seats` from becoming negative when the update is executed by the database with appropriate concurrency mechanisms. The application must check the **number of updated rows** and handle creating the enrollment record within a suitable **transaction**.
 
-### 17.1. Một quy trình có thể thất bại giữa chừng
-
-~~~text
-1. Kiểm tra điều kiện tiên quyết
-2. Giữ một chỗ
-3. Tạo bản ghi đăng ký
-4. Ghi sự kiện EnrollmentCreated
-5. Gửi email
-~~~
-
-Nếu bước 3 thất bại sau khi bước 2 đã commit riêng lẻ, hệ thống có thể mất chỗ mà không có đăng ký. Nếu bước 5 thất bại, không nhất thiết nên xóa đăng ký đã thành công.
-
-Thứ tự lệnh **đúng trong mã** không tự tạo ra **tính nguyên tử cho mọi bước**. Cần chọn:
-
-- **Giao dịch CSDL** cho các cập nhật có thể được bao trong cùng một transaction.
-- **Transactional outbox** khi cần ghi sự kiện cùng giao dịch rồi phát ra sau.
-- **Idempotency/đối soát/bù trừ** cho các thao tác ngoài ranh giới giao dịch.
-
-### 17.2. Kiểm tra trước rồi ghi sau có thể không an toàn
+### 17.1. A Workflow Can Fail Mid-Way
 
 ~~~text
-Request A đọc seats=1
-Request B đọc seats=1
-Request A thấy còn chỗ
-Request B thấy còn chỗ
-Request A đăng ký
-Request B đăng ký
+1. Check preconditions
+2. Reserve a seat
+3. Create enrollment record
+4. Write EnrollmentCreated event
+5. Send email
 ~~~
 
-Nếu hai request dựa trên snapshot cũ và cùng ghi thiếu ràng buộc, tổng đăng ký có thể vượt sức chứa. Đây là dạng **TOCTOU (time-of-check to time-of-use)**: điều kiện đúng khi đọc nhưng chưa chắc đúng khi hành động.
+If step 3 fails after step 2 committed separately, the system may lose a seat without an enrollment. If step 5 fails, a completed enrollment should not necessarily be deleted.
 
-Giải pháp liên quan đến **transaction isolation**, cập nhật có điều kiện, ràng buộc duy nhất và khóa phù hợp — không phải chỉ thêm một `if` trong mã Python.
+Correct command order **in code** does not automatically create **atomicity across all steps**. One must choose:
 
-### 17.3. Nhìn SQL như biến đổi trạng thái có hợp đồng
+- **Database transactions** for updates that can be enclosed in the same transaction.
+- **Transactional outbox** when an event must be recorded with the transaction and published afterward.
+- **Idempotency/reconciliation/compensation** for operations outside transaction boundaries.
 
-SQL `UPDATE` mô tả **tập hàng cần thay đổi**. CSDL quyết định kế hoạch truy cập và thứ tự thực thi chi tiết theo ngữ nghĩa giao dịch. Điều này kết hợp **phong cách khai báo của câu truy vấn** với **thay đổi trạng thái bền vững**.
-
-Nhận xét quan trọng: **“lập trình khai báo” không đồng nghĩa “không có trạng thái”**.
-
-## 18. Đồng thời: các bước đúng riêng lẻ có thể sai khi xen kẽ
-
-Một chương trình đơn luồng có thể suy luận theo một thứ tự lệnh tuần tự. Nhưng khi có **nhiều luồng/tiến trình**, những bước trên cùng dữ liệu có thể **xen kẽ**.
-
-### 18.1. Lost update
-
-Giả sử `counter = 0`. Hai tác vụ đều muốn tăng 1:
+### 17.2. Check-Then-Write Can Be Unsafe
 
 ~~~text
-Tác vụ A đọc counter=0
-Tác vụ B đọc counter=0
-Tác vụ A tính 0+1
-Tác vụ B tính 0+1
-Tác vụ A ghi counter=1
-Tác vụ B ghi counter=1
+Request A reads seats=1
+Request B reads seats=1
+Request A sees a seat available
+Request B sees a seat available
+Request A enrolls
+Request B enrolls
 ~~~
 
-Kết quả là 1, dù hai thao tác tăng đã được yêu cầu. Đây là **lost update**.
+If two requests act on stale snapshots and both write without constraints, total enrollments can exceed capacity. This is a form of **TOCTOU (time-of-check to time-of-use)**: the condition was true when read, but not necessarily true when acted upon.
 
-Một biểu thức `counter += 1` không tự đảm bảo cập nhật nguyên tử theo yêu cầu hệ thống. Cần xét ngữ nghĩa runtime, cơ chế đồng bộ, shared memory và ranh giới tiến trình. Không nên dựa vào chi tiết triển khai như GIL của một phiên bản Python để chứng minh an toàn đa luồng tổng quát.
+Solutions involve **transaction isolation**, conditional updates, unique constraints, and appropriate locking — not merely adding an `if` in Python code.
 
-### 18.2. Giữ vùng cập nhật có tính nguyên tử
+### 17.3. Viewing SQL as Contracted State Transformation
+
+SQL `UPDATE` describes the **set of rows to modify**. The database decides the access plan and detailed execution order according to transaction semantics. This combines the **declarative style of queries** with **persistent state changes**.
+
+Important observation: **"declarative programming" does not mean "stateless."**
+
+## 18. Concurrency: Individually Correct Steps Can Fail When Interleaved
+
+A single-threaded program can be reasoned about along one sequential order of commands. However, when there are **multiple threads/processes**, steps on the same data can **interleave**.
+
+### 18.1. Lost Update
+
+Suppose `counter = 0`. Two tasks both want to increment by 1:
+
+~~~text
+Task A reads counter=0
+Task B reads counter=0
+Task A computes 0+1
+Task B computes 0+1
+Task A writes counter=1
+Task B writes counter=1
+~~~
+
+The result is 1, even though two increments were requested. This is a **lost update**.
+
+A single-line expression `counter += 1` does not automatically guarantee an atomic update under system requirements. One must consider runtime semantics, synchronization mechanisms, shared memory, and process boundaries. One should not rely on implementation details like a Python version's GIL to prove general multithreaded safety.
+
+### 18.2. Keeping the Update Region Atomic
 
 ~~~python
 import threading
@@ -1146,13 +1146,13 @@ class SafeCounter:
             return self._value
 ~~~
 
-Đối với những luồng cùng chia sẻ **một instance `SafeCounter` trong một tiến trình**, khóa bảo vệ vùng đọc–sửa–ghi theo hợp đồng khóa. Nó không đồng bộ dữ liệu giữa **những tiến trình riêng** hoặc những máy khác.
+For threads sharing **the same `SafeCounter` instance within one process**, the lock protects the read–modify–write region under the lock's contract. It does not synchronize data across **separate processes** or other machines.
 
-### 18.3. Hệ quả của thay đổi thứ tự
+### 18.3. Consequences of Reordering
 
-Hai lệnh có thể **giao hoán (commute)** nếu đổi thứ tự không làm thay đổi kết quả quan sát được theo đặc tả.
+Two commands **commute** if swapping their order does not change the observable result under the specification.
 
-Ví dụ, cập nhật hai biến độc lập:
+For example, updating two independent variables:
 
 ~~~python
 x = 1
@@ -1161,93 +1161,93 @@ x += 1
 y += 1
 ~~~
 
-Khi không có phụ thuộc/tác dụng phụ ẩn, đổi thứ tự hai lệnh tăng có thể giữ kết quả cuối. Nhưng hai lệnh:
+Without hidden dependencies or side effects, swapping the order of the two increments preserves the final result. However, the two statements:
 
 ~~~python
 x = x + 1
 y = x * 2
 ~~~
 
-có quan hệ dữ liệu nên đổi thứ tự có thể làm thay đổi `y`.
+have a data dependency, so changing their order changes `y`.
 
-Trong hệ thống đồng thời, xác định thao tác **độc lập, có thể giao hoán, hay bắt buộc có thứ tự** là bước quan trọng để lựa chọn khóa, transaction hoặc cơ chế thông điệp.
+In concurrent systems, identifying which operations are **independent, commutative, or strictly ordered** is a key step in choosing locks, transactions, or messaging mechanisms.
 
-## 19. Hệ thống phân tán: không có một “trạng thái chung tức thời” đơn giản
+## 19. Distributed Systems: There Is No Simple "Instantaneous Global State"
 
-Khi một ca sử dụng đi qua **nhiều dịch vụ mạng**, các bước không còn là những lệnh trong một không gian bộ nhớ chung.
+When a use case spans **multiple network services**, the steps are no longer commands in a single shared memory space.
 
 ~~~text
 Enrollment Service
    |
-   | tạo đăng ký
+   | create enrollment
    v
 Enrollment Database
    |
-   | sự kiện EnrollmentCreated
+   | EnrollmentCreated event
    v
 Message Broker
    |
-   | chuyển tới consumer
+   | deliver to consumer
    v
 Notification Service
    |
-   | gửi thông báo
+   | send notification
    v
 Email Provider
 ~~~
 
-Một phần hệ thống có thể đã đổi trạng thái, trong khi phần khác chưa nhận được thông tin.
+Part of the system may have already changed state while another part has not yet received the information.
 
-### 19.1. Mệnh lệnh không đồng nghĩa thực thi toàn cục tức thời
+### 19.1. Imperative Code Does Not Mean Instant Global Execution
 
-Mã tại một dịch vụ có thể viết:
+Code in a service might look like:
 
 ~~~text
 save_enrollment()
 publish_event()
 ~~~
 
-Nhưng sau `save_enrollment`, dịch vụ có thể bị dừng trước `publish_event`. Khi đó dữ liệu đã ghi mà thông điệp chưa phát. Ngược lại, nếu phát sự kiện rồi commit thất bại, consumer có thể xử lý một sự kiện không tương ứng dữ liệu đã lưu.
+Yet after `save_enrollment`, the service could crash before `publish_event`. Then the data is written while the message is never emitted. Conversely, if the event is published and the commit fails, consumers may process an event that does not correspond to persisted data.
 
-**Transactional outbox** là một cách đưa việc ghi dữ liệu nghiệp vụ và **ghi ý định phát sự kiện** vào cùng giao dịch, sau đó công bố sự kiện bất đồng bộ.
+**Transactional outbox** is a way to place writing business data and **recording the intent to emit an event** in the same transaction, then publish the event asynchronously.
 
-### 19.2. Thử lại và tính lặp an toàn
+### 19.2. Retries and Safe Idempotency
 
-Một thông điệp `LessonCompleted(learner-1, L1)` có thể được gửi hoặc nhận nhiều lần. Nếu handler chỉ:
+A message `LessonCompleted(learner-1, L1)` may be sent or received multiple times. If the handler only does:
 
 ~~~text
 completed_count := completed_count + 1
 ~~~
 
-thì xử lý trùng làm tăng tiến độ sai. Nếu mô hình lưu **tập ID bài hoàn thành** và thao tác thêm bảo đảm **không có bản ghi trùng** theo cặp khóa liên quan, việc xử lý lặp có thể không đổi kết quả nghiệp vụ.
+then duplicate processing inflates progress incorrectly. If the model stores the **set of completed lesson IDs** and the insert operation ensures **no duplicate records** for the relevant key pair, repeated processing may leave the business outcome unchanged.
 
-Tuy nhiên, idempotency toàn hệ thống còn phụ thuộc:
+However, system-wide idempotency also depends on:
 
-- Khóa định danh sự kiện và phạm vi xử lý.
-- Ràng buộc duy nhất hoặc ghi nhận đã xử lý.
-- Giao dịch giữa lưu trạng thái và ghi dấu đã xử lý.
-- Hành vi của những tác dụng phụ ngoài CSDL, như gửi email.
+- Event identification keys and processing scope.
+- Unique constraints or processed-event records.
+- Atomicity between saving state and recording processed markers.
+- Behavior of side effects outside the database, such as sending emails.
 
-Không nên coi phép `set.add` trong một object RAM là đã bảo đảm xử lý trùng an toàn qua các lần khởi động hoặc nhiều máy.
+One should not treat `set.add` on an in-RAM object as guaranteeing safe deduplication across restarts or multiple machines.
 
-### 19.3. Trạng thái chưa xác định sau timeout
+### 19.3. Indeterminate State After a Timeout
 
-Nếu client yêu cầu ghi đăng ký và nhận timeout, server **có thể đã commit** nhưng phản hồi bị mất. Do đó “không nhận được kết quả” không suy ra “không thay đổi trạng thái”.
+If a client requests an enrollment write and receives a timeout, the server **may have already committed** while the response was lost. Thus "no response received" does not imply "no state change occurred."
 
-Thiết kế cần cách **tra cứu kết quả**, **idempotency key** hoặc **đối soát**, thay vì thử lại thao tác có tác dụng phụ một cách mù quáng.
+The design needs **result lookup**, **idempotency keys**, or **reconciliation**, rather than blindly retrying operations with side effects.
 
-## 20. Ngoại lệ, lỗi và tính đúng khi chuyển trạng thái
+## 20. Exceptions, Errors, and Correctness During State Transitions
 
-Một lệnh mệnh lệnh có thể không kết thúc bình thường:
+An imperative command may fail to terminate normally:
 
-- `IndexError` khi truy cập ngoài danh sách.
-- `ValueError` khi đầu vào ngoài miền.
-- `OSError` khi ghi tệp thất bại.
-- Timeout hoặc lỗi kết nối khi gọi dịch vụ.
+- `IndexError` when accessing outside a list.
+- `ValueError` when an input is out of domain.
+- `OSError` when file writing fails.
+- Timeout or connection errors when calling a service.
 
-Nếu có lỗi sau một số bước đã cập nhật trạng thái, ta phải biết **những thay đổi nào đã xảy ra**.
+If an error occurs after some steps have already updated state, we must know **which changes actually occurred**.
 
-### 20.1. Thay đổi một phần
+### 20.1. Partial Modification
 
 ~~~python
 def update_both_counters(state: dict[str, int]) -> None:
@@ -1255,14 +1255,14 @@ def update_both_counters(state: dict[str, int]) -> None:
     state["certificates"] += 1
 ~~~
 
-Đoạn trên giả định hai khóa đã tồn tại và có giá trị thích hợp. Nếu khóa `"certificates"` không tồn tại, lệnh thứ hai ném `KeyError` **sau khi `"completed"` đã tăng**. Chương trình có thể nằm ở trạng thái không nhất quán theo bất biến nghiệp vụ.
+The snippet assumes both keys exist with suitable values. If `"certificates"` does not exist, the second statement raises `KeyError` **after `"completed"` was already incremented**. The program may be left in an inconsistent state under business invariants.
 
-### 20.2. Kiểm tra trước khi thay đổi, khi có thể
+### 20.2. Validate Before Mutating When Possible
 
 ~~~python
 def update_both_counters(state: dict[str, int]) -> None:
     if "completed" not in state or "certificates" not in state:
-        raise ValueError("Thiếu trường bắt buộc")
+        raise ValueError("Missing required fields")
 
     new_completed = state["completed"] + 1
     new_certificates = state["certificates"] + 1
@@ -1271,9 +1271,9 @@ def update_both_counters(state: dict[str, int]) -> None:
     state["certificates"] = new_certificates
 ~~~
 
-Phiên bản này **giảm** khả năng lỗi do thiếu khóa xuất hiện sau bước cập nhật đầu. Nhưng nó **không biến hai phép gán dict thành một giao dịch nguyên tử**, và không bảo vệ trước mọi ngoại lệ, custom object hoặc truy cập đồng thời. Với bất biến quan trọng, phải dùng mô hình trạng thái và cơ chế cập nhật phù hợp.
+This version **reduces** the chance of a missing-key error occurring after the first update step. However, it **does not turn two dict assignments into an atomic transaction**, nor does it protect against every exception, custom object, or concurrent access. For critical invariants, an appropriate state model and update mechanism must be used.
 
-### 20.3. Dọn dẹp tài nguyên
+### 20.3. Resource Cleanup
 
 ~~~python
 def load_first_line(path: str) -> str:
@@ -1281,33 +1281,33 @@ def load_first_line(path: str) -> str:
         return file.readline()
 ~~~
 
-Context manager là cách thể hiện **bước dọn dẹp bắt buộc** ngay cả khi đường chạy có ngoại lệ. Với tài nguyên khác có thể dùng `try/finally`. Không nên dùng `finally: return ...` vì có thể làm mất ngoại lệ đang được truyền.
+A context manager expresses **mandatory cleanup steps** even when the execution path hits an exception. For other resources, `try/finally` can be used. Avoid using `finally: return ...` because it can swallow a propagating exception.
 
-### 20.4. Đường thành công và đường thất bại là hai phần của đặc tả
+### 20.4. Success Paths and Failure Paths Are Both Parts of the Specification
 
-Đối với thao tác `register()` cần phân biệt:
+For a `register()` operation, one should distinguish:
 
 ~~~text
 SUCCESS:
-  Đăng ký đã commit.
+  Enrollment committed.
 
 BUSINESS_REJECTED:
-  Chưa đủ điều kiện hoặc hết chỗ, không tạo đăng ký.
+  Ineligible or full, no enrollment created.
 
 INFRASTRUCTURE_FAILURE:
-  Không thể hoàn tất do hạ tầng, cần xác định tác dụng phụ.
+  Could not complete due to infrastructure; side effects must be determined.
 
 UNKNOWN_AFTER_TIMEOUT:
-  Chưa biết thao tác đã commit chưa.
+  Unknown whether the operation committed.
 ~~~
 
-Nếu hàm trả `True` ngay khi **đã gửi request**, người gọi có thể hiểu sai là **đã đăng ký thành công**. Đặc tả cần nêu chính xác **mốc trạng thái** mà kết quả xác nhận.
+If a function returns `True` as soon as the **request was sent**, callers may misinterpret it as **enrollment succeeded**. Specifications must state the exact **state milestone** confirmed by the result.
 
-## 21. Chi phí tính toán: đếm thao tác thay đổi trạng thái
+## 21. Computational Cost: Counting State-Changing Operations
 
-Trong phân tích thuật toán, một chương trình mệnh lệnh thường được xem như chuỗi các phép đọc, so sánh, gán, cập nhật và thao tác cấu trúc dữ liệu.
+In algorithm analysis, an imperative program is often viewed as a sequence of reads, comparisons, assignments, updates, and data structure operations.
 
-### 21.1. Một vòng lặp tuyến tính
+### 21.1. A Linear Loop
 
 ~~~python
 def count_even(values: list[int]) -> int:
@@ -1318,15 +1318,15 @@ def count_even(values: list[int]) -> int:
     return count
 ~~~
 
-Với \(n\) phần tử và giả thiết phép toán số nguyên trên kích thước từ máy có chi phí \(O(1)\), mỗi phần tử được xử lý một lần:
+With \(n\) elements and assuming machine-word integer operations cost \(O(1)\), each element is processed once:
 
 \[
 T(n)=\Theta(n),\qquad S_{\mathrm{aux}}(n)=O(1).
 \]
 
-Nếu số nguyên có kích thước bit rất lớn, cần tính thêm chi phí toán học của `%`; kết luận hằng số cho mỗi phần tử chỉ là giả thiết của mô hình chi phí.
+If integers have very large bit widths, the mathematical cost of `%` must be accounted for; constant cost per element is only a cost-model assumption.
 
-### 21.2. Hai vòng lặp lồng nhau
+### 21.2. Two Nested Loops
 
 ~~~python
 def count_equal_pairs(values: list[int]) -> int:
@@ -1338,7 +1338,7 @@ def count_equal_pairs(values: list[int]) -> int:
     return pairs
 ~~~
 
-Số cặp được xem là:
+The number of pairs is:
 
 \[
 \sum_{i=0}^{n-1}(n-i-1)
@@ -1346,33 +1346,33 @@ Số cặp được xem là:
 =\Theta(n^2).
 \]
 
-Nếu phép so sánh phần tử có chi phí hằng và truy cập danh sách theo chỉ số là \(O(1)\), thuật toán tốn \(\Theta(n^2)\) thời gian và \(O(1)\) bộ nhớ phụ ngoài dữ liệu đầu vào.
+If element comparison is constant time and list indexing is \(O(1)\), the algorithm takes \(\Theta(n^2)\) time and \(O(1)\) auxiliary memory beyond the input data.
 
-### 21.3. Cập nhật tại chỗ không nhất thiết là \(O(1)\)
+### 21.3. In-Place Updates Are Not Necessarily \(O(1)\)
 
-| Thao tác Python | Chi phí thường gặp | Ghi chú |
+| Python operation | Typical cost | Notes |
 | --- | --- | --- |
-| `values[i] = x` | \(O(1)\) | Với chỉ số hợp lệ của list |
-| `values.append(x)` | \(O(1)\) khấu hao | Đôi khi phải mở rộng mảng |
-| `values.insert(0, x)` | \(O(n)\) | Phải dịch chuyển các tham chiếu |
-| `values.pop()` | Thường \(O(1)\) | Lấy phần tử cuối |
-| `values.pop(0)` | \(O(n)\) | Dịch chuyển các phần tử còn lại |
-| `key in some_set` | Kỳ vọng thường \(O(1)\) | Phụ thuộc hash, kích thước khóa và dữ liệu |
-| `list(values)` | \(O(n)\) | Sao chép cấu trúc ngoài, không sao chép sâu |
+| `values[i] = x` | \(O(1)\) | For valid list index |
+| `values.append(x)` | \(O(1)\) amortized | Occasionally resizes array |
+| `values.insert(0, x)` | \(O(n)\) | Must shift references |
+| `values.pop()` | Usually \(O(1)\) | Removes last element |
+| `values.pop(0)` | \(O(n)\) | Shifts remaining elements |
+| `key in some_set` | Expected usually \(O(1)\) | Depends on hashing, key size, and data |
+| `list(values)` | \(O(n)\) | Shallow copy of outer structure |
 
-Một dòng mã có thể đắt: **đếm số dòng không thay thế phân tích số bước và thao tác dữ liệu**.
+One line of code can be expensive: **counting lines does not replace analyzing step counts and data operations**.
 
-### 21.4. Bộ nhớ trạng thái và bộ nhớ lịch sử
+### 21.4. State Memory and History Memory
 
-Một vòng lặp có thể giữ **một trạng thái tích lũy \(O(1)\)** mà không lưu mọi trạng thái cũ. Ngược lại, nếu ghi toàn bộ snapshot sau mỗi bước trên một mảng dài \(n\), bộ nhớ có thể tăng rất nhanh.
+A loop can maintain **one accumulated state in \(O(1)\)** without storing all previous states. Conversely, recording full snapshots after every step over an array of length \(n\) can grow memory very rapidly.
 
-Lập vết để gỡ lỗi và lưu lịch sử phục vụ Undo là **yêu cầu khác** so với bộ nhớ cần thiết để tính kết quả cuối.
+Tracing for debugging and storing history for Undo are **different requirements** from the memory needed to compute the final result.
 
-## 22. Kiểm thử chương trình mệnh lệnh theo chuyển trạng thái
+## 22. Testing Imperative Programs via State Transitions
 
-Một bài kiểm thử tốt không chỉ xác nhận **giá trị trả về**, mà còn kiểm tra **trạng thái sau thao tác** và **những trạng thái không được phép xuất hiện**.
+A good test suite verifies not only **return values**, but also **post-operation state** and **states that must never occur**.
 
-### 22.1. Kiểm tra trước/sau của `CourseProgress`
+### 22.1. Before/After Checks on `CourseProgress`
 
 ~~~python
 progress = CourseProgress({"L1", "L2"})
@@ -1389,16 +1389,16 @@ try:
 except ValueError:
     pass
 else:
-    raise AssertionError("Phải từ chối bài học không hợp lệ")
+    raise AssertionError("Must reject invalid lesson")
 
 assert progress.completed_ids() == frozenset({"L1"})
 ~~~
 
-Kiểm thử xác nhận **lệnh thất bại không được làm tăng số bài hoàn thành** theo hợp đồng của lớp minh họa.
+The test verifies that **a failed command must not increase the completed lesson count** under the illustrative class's contract.
 
-### 22.2. Kiểm thử các chuỗi lệnh, không chỉ một lệnh
+### 22.2. Testing Command Sequences, Not Just Single Commands
 
-Nhiều lỗi chỉ xuất hiện sau **một chuỗi** thao tác:
+Many bugs appear only after **a sequence** of operations:
 
 ~~~text
 complete(L1)
@@ -1408,118 +1408,118 @@ complete(UNKNOWN)
 query_progress()
 ~~~
 
-Nếu quy tắc là mỗi bài học chỉ tính một lần và ID không hợp lệ không được thêm vào, kết quả cuối phải giữ \(C=\{L1,L2\}\). Các kiểm thử theo chuỗi trạng thái rất quan trọng đối với **workflow, protocol và cấu trúc dữ liệu mutable**.
+If the rule is that each lesson counts only once and invalid IDs are not added, the final result must keep \(C=\{L1,L2\}\). State-sequence tests are crucial for **workflows, protocols, and mutable data structures**.
 
-### 22.3. Kiểm thử bất biến như thuộc tính
+### 22.3. Testing Invariants as Properties
 
-Với mọi chuỗi ID hợp lệ, ta có thể kiểm tra:
+For any sequence of valid IDs, we can check:
 
 \[
 C\subseteq L,\qquad
 0\le |C|\le |L|.
 \]
 
-Nếu \(L\ne\varnothing\):
+If \(L\ne\varnothing\):
 
 \[
 0\le \operatorname{completion\_rate}\le1.
 \]
 
-Đó là **property-based testing** ở mức ý tưởng: sinh nhiều trình tự hành động rồi kiểm tra bất biến sau mỗi bước. Bộ sinh không thay thế chứng minh tổng quát, nhưng giúp tìm những chuỗi trạng thái khó nhìn thấy bằng vài ví dụ tay.
+That is **property-based testing** at the conceptual level: generating many action sequences and checking invariants after each step. Generators do not replace general proofs, but help uncover state sequences hard to spot with a few manual examples.
 
-### 22.4. Kiểm thử đồng thời khác kiểm thử đơn luồng
+### 22.4. Concurrency Testing Differs from Single-Threaded Testing
 
-Đoạn `CourseProgress` đúng trên một tiến trình đơn luồng theo các giả thiết của mô hình chưa chứng minh an toàn khi hai request đồng thời:
+`CourseProgress` being correct in a single-threaded process under its model assumptions does not prove safety under two concurrent requests:
 
-- Hai tác vụ có thể kiểm tra **chưa tồn tại ID** cùng lúc.
-- Các thao tác có thể xen kẽ khi có chia sẻ trạng thái.
-- Nhiều tiến trình có thể có **hai bản sao tiến độ RAM khác nhau**.
+- Two tasks can check that an **ID does not yet exist** simultaneously.
+- Operations can interleave when state is shared.
+- Multiple processes can hold **two different in-RAM progress copies**.
 
-Muốn khẳng định an toàn hệ thống cần kiểm thử và thiết kế cho **shared memory, giao dịch CSDL hoặc giao thức phân tán thực tế**.
+Claiming system-wide safety requires testing and designing for **actual shared memory, database transactions, or distributed protocols**.
 
-### 22.5. Thử tại những ranh giới dễ sai
+### 22.5. Testing Error-Prone Boundaries
 
-Với vòng lặp hoặc phép chuyển trạng thái, nên thử:
+For loops or state transitions, test:
 
-- Dữ liệu rỗng, một phần tử, nhiều phần tử.
-- Giá trị đúng bằng ngưỡng, ngay dưới và ngay trên ngưỡng.
-- Lệnh lặp lại nhiều lần.
-- Lệnh không hợp lệ ở trạng thái đầu và trạng thái cuối.
-- Ngoại lệ sau một vài bước cập nhật.
-- Timeout khi thao tác từ xa có thể đã commit.
+- Empty input, single element, multiple elements.
+- Values equal to, just below, and just above thresholds.
+- Commands repeated multiple times.
+- Invalid commands in initial and final states.
+- Exceptions after several update steps.
+- Timeouts when remote operations may have committed.
 
-Một ca kiểm thử có thể đi qua tất cả nhánh `if` nhưng vẫn bỏ sót **thứ tự các bước cập nhật** hoặc **một đường lỗi sau khi đã sửa dữ liệu**.
+A test suite can execute every `if` branch yet still miss **the order of update steps** or **an error path after mutating data**.
 
-## 23. Lỗi tư duy và phản mẫu khi lập trình mệnh lệnh
+## 23. Thinking Errors and Anti-Patterns in Imperative Programming
 
-| Lỗi thường gặp | Ví dụ | Hậu quả | Cách suy nghĩ đúng |
+| Common error | Example | Consequence | Correct way of thinking |
 | --- | --- | --- | --- |
-| Nhầm phép gán với đẳng thức | `x = x + 1` bị hiểu là phương trình | Khó lập vết trạng thái | Phân biệt giá trị trước và sau |
-| Quên cập nhật điều kiện lặp | `while count < 10` mà `count` không đổi | Vòng lặp không dừng | Xác định variant giảm hoặc tiến triển |
-| Dùng biến toàn cục mutable khắp nơi | Hàm âm thầm tăng `global_count` | Kết quả phụ thuộc thứ tự gọi | Giới hạn chủ sở hữu trạng thái |
-| Nhầm gán tham chiếu với sao chép | `b = a` với list | Sửa `a` làm `b` thay đổi | Phân biệt tên, tham chiếu, đối tượng |
-| Sửa đầu vào nhưng hàm không công bố | `sort_in_place(values)` bị gọi như hàm thuần | Tác dụng phụ ngoài mong đợi | Đặt tên và nêu hậu điều kiện |
-| Cập nhật nhiều biến mà không bảo toàn bất biến | Tăng count rồi lỗi trước bước ghi event | Trạng thái không nhất quán | Thiết kế transaction hoặc phép chuyển |
-| Đổi thứ tự lệnh có phụ thuộc dữ liệu | Ghi `y=x*2` trước khi tăng x | Kết quả sai | Phân tích quan hệ dữ liệu |
-| Trộn logic nghiệp vụ với I/O | Hàm tính điểm tự gửi email | Khó kiểm thử, khó khôi phục | Tách tính toán và thực thi tác dụng phụ |
-| Chỉ kiểm tra kết quả cuối | Không kiểm tra trạng thái trung gian bất hợp lệ | Bỏ sót lỗi workflow | Dùng bất biến và kiểm thử theo chuỗi |
-| Tin rằng `if seats>0` bảo vệ đồng thời | Hai request cùng giữ chỗ cuối | Vượt sức chứa | Cập nhật có điều kiện nguyên tử |
-| Tin timeout nghĩa là chưa ghi | Retry tạo hai đăng ký | Trùng tác dụng phụ | Idempotency, đối soát trạng thái |
-| Tưởng mã mệnh lệnh là luôn nhanh | Dùng `insert(0)` trong vòng lặp | Độ phức tạp xấu | Phân tích thao tác thực |
-| Tưởng mã khai báo không thay đổi trạng thái | `UPDATE` trong SQL | Hiểu sai tác dụng phụ | Phân biệt cách diễn đạt với hiệu ứng |
+| Confusing assignment with equality | `x = x + 1` read as an equation | Hard to trace state | Distinguish before and after values |
+| Forgetting to update loop condition | `while count < 10` with unchanged `count` | Non-terminating loop | Identify a decreasing or progressing variant |
+| Using mutable globals everywhere | Function silently increments `global_count` | Output depends on call order | Limit state ownership |
+| Confusing reference binding with copying | `b = a` on a list | Modifying `a` changes `b` | Distinguish names, references, and objects |
+| Mutating inputs without declaring it | `sort_in_place(values)` called as pure | Unexpected side effects | Name clearly and state postconditions |
+| Updating multiple variables without preserving invariants | Increment count then fail before writing event | Inconsistent state | Design transactions or atomic transitions |
+| Reordering statements with data dependencies | Writing `y=x*2` before incrementing x | Wrong result | Analyze data dependencies |
+| Mixing business logic with I/O | Scoring function sends emails itself | Hard to test and recover | Separate computation from side-effect execution |
+| Checking only final results | Not checking illegal intermediate states | Misses workflow bugs | Use invariants and sequence tests |
+| Believing `if seats>0` protects concurrency | Two requests grab the last seat | Overbooking capacity | Atomic conditional updates |
+| Believing timeout means no write occurred | Retry creates two enrollments | Duplicate side effects | Idempotency, state reconciliation |
+| Assuming imperative code is always fast | Using `insert(0)` in a loop | Poor complexity | Analyze actual operations |
+| Assuming declarative code never changes state | `UPDATE` in SQL | Misunderstood side effects | Distinguish expression style from effects |
 
-### 23.1. Cách cải thiện một hàm nhiều trạng thái
+### 23.1. How to Improve a State-Heavy Function
 
-Nếu gặp một hàm dài chứa nhiều phép gán và I/O:
+When encountering a long function with many assignments and I/O calls:
 
-1. Liệt kê **những trạng thái nó đọc và có thể sửa**.
-2. Viết tiền điều kiện, kết quả và đường thất bại.
-3. Tách các phép **tính toán thuần** có thể.
-4. Giới hạn cập nhật mutable trong một **phạm vi sở hữu**.
-5. Nhóm những bước cần cùng thành công vào một giao dịch hoặc cơ chế bù trừ thích hợp.
-6. Đưa nhật ký, email và API ngoài vào ranh giới I/O rõ.
-7. Viết test theo cả **chuỗi chuyển trạng thái** và bất biến.
-8. Đo hiệu năng sau khi bảo đảm hành vi đúng.
+1. List **which states it reads and may modify**.
+2. Write preconditions, outputs, and failure paths.
+3. Extract **pure computations** where possible.
+4. Confine mutable updates within a **single ownership scope**.
+5. Group steps that must succeed together into a transaction or appropriate compensation mechanism.
+6. Push logging, email, and external APIs to clear I/O boundaries.
+7. Write tests covering both **state-transition sequences** and invariants.
+8. Measure performance after ensuring correct behavior.
 
-Việc refactor không nên đồng thời tự ý đổi cả **quy tắc nghiệp vụ, thứ tự hiệu ứng và công nghệ lưu trữ** mà thiếu kiểm thử hồi quy. Trong chương trình mệnh lệnh, **thứ tự tác dụng phụ** chính là một phần hành vi có thể quan sát.
+Refactoring must not simultaneously and arbitrarily alter **business rules, effect ordering, and storage technology** without regression tests. In imperative programs, **the order of side effects** is itself part of observable behavior.
 
-## 24. Bài tập thực hành có hướng dẫn giải
+## 24. Guided Practice Exercises
 
-### Bài 1 — Lập vết một biến
+### Exercise 1 — Tracing a Variable
 
-**Đề:** Từ `x = 4`, thực hiện `x += 3`, `x *= 2`, `x -= 5`. Kết quả?
+**Prompt:** Starting from `x = 4`, execute `x += 3`, `x *= 2`, `x -= 5`. Result?
 
-**Gợi ý giải:** 4 → 7 → 14 → 9. Thứ tự quan trọng: nhân trước cộng sẽ cho kết quả khác.
+**Solution hint:** 4 → 7 → 14 → 9. Order matters: multiplying before adding yields a different result.
 
-### Bài 2 — Gán và đẳng thức
+### Exercise 2 — Assignment and Equality
 
-**Đề:** Vì sao `count = count + 1` hợp lệ trong Python nhưng không thể xem là một phương trình số học?
+**Prompt:** Why is `count = count + 1` valid in Python but cannot be treated as an arithmetic equation?
 
-**Gợi ý giải:** `=` là **phép gán**. Vế phải đọc giá trị cũ, tính cộng 1 rồi gán giá trị mới cho tên `count`. Ký hiệu toán học nên dùng `count_after = count_before + 1`.
+**Solution hint:** `=` is **assignment**. The right-hand side reads the old value, adds 1, and assigns the new value to the name `count`. Mathematical notation should use `count_after = count_before + 1`.
 
-### Bài 3 — Trình tự hai lệnh
+### Exercise 3 — Sequence of Two Statements
 
-**Đề:** Với `x=5, y=0`, hãy so sánh:
+**Prompt:** With `x=5, y=0`, compare:
 
 ~~~python
 x += 1
 y = x * 2
 ~~~
 
-và:
+and:
 
 ~~~python
 y = x * 2
 x += 1
 ~~~
 
-**Gợi ý giải:** cách đầu cho `x=6, y=12`; cách sau cho `x=6, y=10`. Kết quả `y` phụ thuộc **thứ tự đọc trạng thái của `x`**.
+**Solution hint:** the first yields `x=6, y=12`; the second yields `x=6, y=10`. The value of `y` depends on **when `x`'s state is read**.
 
-### Bài 4 — Tính tổng bằng vòng lặp
+### Exercise 4 — Summing with a Loop
 
-**Đề:** Viết hàm tính tổng các số chẵn trong danh sách bằng một vòng `for`.
+**Prompt:** Write a function to sum even numbers in a list using one `for` loop.
 
-**Gợi ý giải:**
+**Solution hint:**
 
 ~~~python
 def sum_even(values: list[int]) -> int:
@@ -1532,23 +1532,23 @@ def sum_even(values: list[int]) -> int:
 assert sum_even([1, 2, 4, 5]) == 6
 ~~~
 
-Bất biến: sau khi xử lý một tiền tố, `total` bằng tổng **các số chẵn trong tiền tố đó**.
+Invariant: after processing a prefix, `total` equals the sum of **even numbers in that prefix**.
 
-### Bài 5 — Bất biến tổng tiền tố
+### Exercise 5 — Prefix Sum Invariant
 
-**Đề:** Với hàm `total_of` ở phần 6, phát biểu bất biến khi `index=i`.
+**Prompt:** For `total_of` in section 6, state the invariant when `index=i`.
 
-**Gợi ý giải:** `total` bằng tổng `values[0]` đến `values[i-1]` và \(0\le i\le n\). Khi vòng lặp dừng tại \(i=n\), tổng bao phủ toàn bộ danh sách.
+**Solution hint:** `total` equals the sum of `values[0]` through `values[i-1]` and \(0\le i\le n\). When the loop stops at \(i=n\), the sum covers the entire list.
 
-### Bài 6 — Chứng minh tính dừng
+### Exercise 6 — Proving Termination
 
-**Đề:** Vì sao vòng lặp `while remaining > 0: remaining -= 1` dừng nếu ban đầu `remaining` là số nguyên không âm?
+**Prompt:** Why does the loop `while remaining > 0: remaining -= 1` terminate if `remaining` is initially a non-negative integer?
 
-**Gợi ý giải:** chọn variant `remaining`, là số nguyên không âm; mỗi lần lặp nó giảm 1 và không thể giảm vô hạn trong tập số nguyên không âm. Nếu ban đầu bằng 0, vòng lặp không chạy.
+**Solution hint:** choose the variant `remaining`, a non-negative integer; each iteration it decreases by 1 and cannot decrease indefinitely within non-negative integers. If initially 0, the loop does not run.
 
-### Bài 7 — Aliasing
+### Exercise 7 — Aliasing
 
-**Đề:** Sau:
+**Prompt:** After:
 
 ~~~python
 a = [1]
@@ -1557,102 +1557,102 @@ a.append(2)
 a = [9]
 ~~~
 
-Giá trị `a` và `b` là gì?
+What are the values of `a` and `b`?
 
-**Gợi ý giải:** `a == [9]`, `b == [1, 2]`. `append` sửa list mà `b` cùng tham chiếu; phép gán sau chỉ chuyển `a` sang một list mới.
+**Solution hint:** `a == [9]`, `b == [1, 2]`. `append` modifies the list shared with `b`; the subsequent assignment only rebinds `a` to a new list.
 
-### Bài 8 — Tính idempotent của phép đánh dấu hoàn thành
+### Exercise 8 — Idempotency of Marking Completion
 
-**Đề:** Trong ví dụ `CourseProgress`, vì sao gọi `complete("L1")` hai lần không làm số bài hoàn thành tăng hai lần?
+**Prompt:** In the `CourseProgress` example, why does calling `complete("L1")` twice not increment the completed count twice?
 
-**Gợi ý giải:** trạng thái là **tập ID**; phép thêm lại ID đã có không làm tập thay đổi. Hàm còn kiểm tra ID đã tồn tại trước khi `add`. Đây là idempotency ở mức object, **chưa đủ** cho nhiều tiến trình/CSDL.
+**Solution hint:** state is a **set of IDs**; adding an already-present ID leaves the set unchanged. The function also checks whether the ID already exists before `add`. This is object-level idempotency, **not sufficient** across multiple processes/databases.
 
-### Bài 9 — Phân biệt thay đổi trạng thái và trả giá trị
+### Exercise 9 — Distinguishing State Mutation from Returning Values
 
-**Đề:** Hàm `next_status(current, action)` trả một `LessonStatus` mới nhưng không tự sửa dữ liệu. Nó có thể được dùng trong chương trình mệnh lệnh không?
+**Prompt:** `next_status(current, action)` returns a new `LessonStatus` without modifying data itself. Can it be used in an imperative program?
 
-**Gợi ý giải:** có. Người gọi viết `status = next_status(status, "publish")`; phần tính trạng thái thuần được kết hợp với **phép gán mệnh lệnh** tại nơi sở hữu trạng thái.
+**Solution hint:** yes. The caller writes `status = next_status(status, "publish")`; pure state calculation is combined with **imperative assignment** where state is owned.
 
-### Bài 10 — Trường hợp lỗi giữa hai cập nhật
+### Exercise 10 — Error Between Two Updates
 
-**Đề:** Một hàm tăng `state["completed"]` rồi mới truy cập `state["certificates"]`. Nếu khóa thứ hai không tồn tại thì sao?
+**Prompt:** A function increments `state["completed"]` before accessing `state["certificates"]`. What happens if the second key does not exist?
 
-**Gợi ý giải:** có thể ném `KeyError` sau khi trường đầu đã tăng, để lại **thay đổi một phần**. Cần validate dữ liệu và dùng cơ chế cập nhật bảo toàn bất biến; riêng việc validate trước không tạo nguyên tử khi đồng thời.
+**Solution hint:** it can raise `KeyError` after the first field has already incremented, leaving a **partial modification**. Input validation and an invariant-preserving update mechanism are needed; validation beforehand alone does not create atomicity under concurrency.
 
-### Bài 11 — Vòng lặp và độ phức tạp
+### Exercise 11 — Loops and Complexity
 
-**Đề:** Hàm đếm mọi cặp bằng nhau với hai vòng lặp theo `i<j` có độ phức tạp nào?
+**Prompt:** What is the complexity of a function counting all equal pairs using two loops with `i<j`?
 
-**Gợi ý giải:** số cặp \(n(n-1)/2\), nên thời gian \(\Theta(n^2)\) với phép so bằng nhau \(O(1)\). Bộ nhớ phụ có thể \(O(1)\) nếu chỉ giữ bộ đếm.
+**Solution hint:** the number of pairs is \(n(n-1)/2\), so time is \(\Theta(n^2)\) assuming \(O(1)\) equality checks. Auxiliary memory can be \(O(1)\) if only a counter is kept.
 
-### Bài 12 — Chương trình mệnh lệnh hay khai báo?
+### Exercise 12 — Imperative or Declarative?
 
-**Đề:** So sánh vòng `for` lọc điểm lớn hơn 50 và truy vấn `SELECT ... WHERE score > 50`.
+**Prompt:** Compare a `for` loop filtering scores greater than 50 with the query `SELECT ... WHERE score > 50`.
 
-**Gợi ý giải:** vòng `for` mô tả cụ thể bước đọc và thêm kết quả; truy vấn SQL mô tả **điều kiện lấy dữ liệu**, để DBMS chọn kế hoạch thực thi. Cả hai có thể cho cùng tập kết quả nếu dữ liệu và ngữ nghĩa được đối chiếu đúng.
+**Solution hint:** the `for` loop specifies concrete steps for reading and appending results; the SQL query describes the **data selection condition**, letting the DBMS choose an execution plan. Both can produce the same result set if data and semantics match properly.
 
-### Bài 13 — Đồng thời và tăng bộ đếm
+### Exercise 13 — Concurrency and Incrementing a Counter
 
-**Đề:** Hai tác vụ cùng đọc `counter=0` rồi cùng ghi `counter=1`. Vì sao kết quả sai nếu cần tăng hai lần?
+**Prompt:** Two tasks both read `counter=0` and both write `counter=1`. Why is the result wrong when two increments were needed?
 
-**Gợi ý giải:** **lost update** do hai phép đọc–sửa–ghi xen kẽ. Cần đồng bộ hoặc phép cập nhật nguyên tử ở nơi lưu trữ có thẩm quyền. Cộng 1 bằng một dòng mã không tự giải quyết vấn đề.
+**Solution hint:** **lost update** due to two interleaved read–modify–write operations. Synchronization or atomic updates at the authoritative store are required. Adding 1 in a single line of code does not solve the issue.
 
-### Bài 14 — Đăng ký khóa học hết chỗ
+### Exercise 14 — Enrolling in a Full Course
 
-**Đề:** Vì sao `if seats > 0: seats -= 1` trong hai tiến trình không tự bảo đảm không vượt sức chứa?
+**Prompt:** Why does `if seats > 0: seats -= 1` across two processes not guarantee staying within capacity?
 
-**Gợi ý giải:** mỗi tiến trình có thể kiểm tra một snapshot cũ. Cần ràng buộc và cập nhật có điều kiện **tại CSDL**, kiểm tra số hàng cập nhật, đồng thời xử lý tạo đăng ký bằng giao dịch phù hợp.
+**Solution hint:** each process may check a stale snapshot. Constraints and conditional updates **at the database** are required, checking updated row counts and handling enrollment creation in an appropriate transaction.
 
-### Bài 15 — Timeout sau thao tác ghi
+### Exercise 15 — Timeout After a Write Operation
 
-**Đề:** Client không nhận phản hồi sau khi gọi API tạo đăng ký. Có thể kết luận đăng ký chưa tồn tại không?
+**Prompt:** A client receives no response after calling an enrollment creation API. Can it conclude the enrollment does not exist?
 
-**Gợi ý giải:** không. Server có thể đã commit và mất phản hồi. Cần idempotency key, tra cứu hoặc đối soát theo hợp đồng thay vì thử lại mù quáng.
+**Solution hint:** no. The server may have committed and lost the response. An idempotency key, lookup, or reconciliation per contract is required instead of blindly retrying.
 
-### Bài 16 — Bảo toàn hợp đồng khi refactor
+### Exercise 16 — Preserving Contracts During Refactoring
 
-**Đề:** Một hàm vừa tính điểm vừa gửi email. Sau khi tách, email được gửi **trước khi** kết quả được commit vào CSDL. Có thể phát sinh vấn đề gì?
+**Prompt:** A function both calculates scores and sends emails. After splitting, the email is sent **before** the result is committed to the database. What problem can arise?
 
-**Gợi ý giải:** người học có thể nhận email báo hoàn thành dù giao dịch lưu điểm sau đó thất bại. Cần xác định mốc phát thông báo phù hợp và cơ chế đáng tin như transactional outbox nếu cần; tách hàm không tự tạo bảo đảm giao dịch.
+**Solution hint:** learners could receive completion emails even if the score-saving transaction subsequently fails. One must establish the right notification milestone and reliable mechanisms such as a transactional outbox if needed; splitting functions does not automatically create transaction guarantees.
 
-### Bài 17 — Chứng minh một chuyển trạng thái
+### Exercise 17 — Proving a State Transition
 
-**Đề:** Nếu \(C\subseteq L\), và `complete(x)` chỉ thêm \(x\) khi \(x\in L\), chứng minh trạng thái sau vẫn là tập con của \(L\).
+**Prompt:** If \(C\subseteq L\), and `complete(x)` only adds \(x\) when \(x\in L\), prove the resulting state remains a subset of \(L\).
 
-**Gợi ý giải:** nếu \(x\in L\), \(C'=C\cup\{x\}\subseteq L\). Nếu \(x\notin L\), hàm từ chối và \(C'=C\subseteq L\). Vì vậy bất biến được bảo toàn.
+**Solution hint:** if \(x\in L\), \(C'=C\cup\{x\}\subseteq L\). If \(x\notin L\), the function rejects and \(C'=C\subseteq L\). Therefore the invariant is preserved.
 
-### Bài 18 — Phân tích phụ thuộc thứ tự
+### Exercise 18 — Analyzing Order Dependencies
 
-**Đề:** Khi nào hai lệnh cập nhật hai biến khác nhau có thể đổi thứ tự mà không đổi kết quả?
+**Prompt:** When can two commands updating two different variables be reordered without changing the result?
 
-**Gợi ý giải:** khi không có phụ thuộc đọc–ghi, không có tác dụng phụ chồng lấn hoặc quan sát thứ tự theo đặc tả, và không có ngoại lệ/tương tác đồng thời làm thay đổi kết quả. Cần xét **hành vi quan sát được**, không chỉ việc tên biến khác nhau.
+**Solution hint:** when there are no read–write dependencies, no overlapping or order-observed side effects under the specification, and no exceptions or concurrent interactions that alter the outcome. One must examine **observable behavior**, not just whether variable names differ.
 
-## 25. Checklist tư duy khi viết chương trình mệnh lệnh
+## 25. Mindset Checklist When Writing Imperative Programs
 
 ~~~text
-[ ] Tôi biết những phần nào thuộc trạng thái chương trình.
-[ ] Tôi phân biệt tên biến, đối tượng mutable và tài nguyên ngoài.
-[ ] Tôi biết mỗi lệnh đọc trạng thái nào và ghi trạng thái nào.
-[ ] Tôi đã xác định thứ tự các lệnh có bắt buộc không.
-[ ] Tôi không nhầm phép gán với đẳng thức toán học.
-[ ] Tôi hiểu khi nào += có thể sửa đối tượng tại chỗ.
-[ ] Tôi kiểm soát phạm vi và người sở hữu trạng thái mutable.
-[ ] Tôi có tiền điều kiện và hậu điều kiện cho hàm quan trọng.
-[ ] Tôi phát biểu được bất biến vòng lặp khi cần chứng minh.
-[ ] Tôi có lý do bảo đảm vòng lặp kết thúc.
-[ ] Tôi đã xét đầu vào rỗng, trường hợp biên và dữ liệu không hợp lệ.
-[ ] Tôi phân biệt query với command và nêu rõ tác dụng phụ.
-[ ] Tôi không sửa đầu vào ngoài hợp đồng đã công bố.
-[ ] Tôi kiểm tra trạng thái sau cả thành công và thất bại.
-[ ] Tôi không giả định nhiều phép gán là một giao dịch nguyên tử.
-[ ] Tôi có chính sách đồng thời nếu nhiều luồng cùng sửa dữ liệu.
-[ ] Tôi không nhầm trạng thái RAM với dữ liệu đã commit ở CSDL.
-[ ] Tôi không coi timeout là bằng chứng chưa có tác dụng phụ.
-[ ] Tôi kiểm thử chuỗi lệnh và bất biến, không chỉ giá trị cuối.
-[ ] Tôi phân tích độ phức tạp theo thao tác, không theo số dòng.
-[ ] Tôi kết hợp phong cách khác khi nó làm đặc tả rõ hơn.
+[ ] I know which parts belong to program state.
+[ ] I distinguish variable names, mutable objects, and external resources.
+[ ] I know which state each command reads and which state it writes.
+[ ] I have determined whether command ordering is mandatory.
+[ ] I do not confuse assignment with mathematical equality.
+[ ] I understand when += can mutate an object in place.
+[ ] I control the scope and ownership of mutable state.
+[ ] I have preconditions and postconditions for key functions.
+[ ] I can state a loop invariant when a proof is needed.
+[ ] I have a reason guaranteeing that loops terminate.
+[ ] I have considered empty inputs, edge cases, and invalid data.
+[ ] I distinguish queries from commands and explicitly state side effects.
+[ ] I do not mutate inputs outside the declared contract.
+[ ] I check state after both success and failure.
+[ ] I do not assume multiple assignments form an atomic transaction.
+[ ] I have a concurrency policy if multiple threads modify data.
+[ ] I do not confuse RAM state with committed database data.
+[ ] I do not treat a timeout as proof that no side effect occurred.
+[ ] I test command sequences and invariants, not only final values.
+[ ] I analyze complexity by operations, not by line count.
+[ ] I combine other styles when they make the specification clearer.
 ~~~
 
-**Kết luận:** Lập trình mệnh lệnh là cách diễn đạt tính toán bằng **những bước có thứ tự làm trạng thái thay đổi**. Ba công cụ nền tảng là **tuần tự, rẽ nhánh và lặp**; phép gán, hàm, đối tượng mutable và I/O cho phép xây dựng những chương trình thực hiện công việc thực tế. Muốn hiểu một thuật toán, hãy theo dõi **trạng thái trước–sau**, phát biểu **bất biến**, chứng minh **tính dừng** và tính **đúng trên mọi đường đi hợp lệ**.
+**Conclusion:** Imperative programming is a way of expressing computation through **ordered steps that change state**. The three foundational tools are **sequence, selection, and iteration**; assignments, functions, mutable objects, and I/O allow building programs that perform real-world work. To understand an algorithm, trace **before–after states**, state **invariants**, prove **termination**, and verify **correctness along all valid paths**.
 
-Khi kết nối với hệ điều hành, mạng và cơ sở dữ liệu, một bước “gán giá trị” trong mã không còn đủ để mô tả mọi hiệu ứng: dữ liệu có thể được chia sẻ, cập nhật đồng thời, ghi một phần hoặc đã commit trước khi nhận timeout. Vì vậy, thiết kế mệnh lệnh đáng tin cần **quyền sở hữu trạng thái rõ ràng, ranh giới tác dụng phụ có hợp đồng, giao dịch hoặc đồng bộ phù hợp và kiểm thử theo chuỗi chuyển trạng thái**. Hiểu sâu những điều đó giúp ta lựa chọn và kết hợp phong cách lập trình theo đúng bài toán — thay vì chỉ chọn một cách viết ngắn dòng hơn.
+When connected to the operating system, network, and database, an "assign value" step in code is no longer enough to describe all effects: data can be shared, updated concurrently, partially written, or already committed before a timeout arrives. Therefore, reliable imperative design requires **clear state ownership, contracted side-effect boundaries, appropriate transactions or synchronization, and testing over state-transition sequences**. Understanding these deeply helps us choose and combine programming styles to fit the problem — rather than just picking a style with fewer lines.

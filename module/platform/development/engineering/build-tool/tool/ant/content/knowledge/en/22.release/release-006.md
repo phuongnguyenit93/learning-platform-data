@@ -1,36 +1,36 @@
-# Truyền thông tin xác thực cho tác vụ phát hành qua môi trường
+# Passing Credentials to Release Tasks via Environment
 
-## Mục tiêu
+## Objective
 
-Một quy trình phát hành thường phải đăng nhập vào máy chủ để tải artifact lên, chạy lệnh triển khai từ xa hoặc ký JAR bằng keystore. Các thông tin như tên tài khoản, mật khẩu, token, đường dẫn khóa riêng và passphrase là dữ liệu nhạy cảm. Nếu ghi trực tiếp chúng vào build.xml hoặc tệp properties được commit, bí mật có thể bị lộ qua lịch sử Git, log CI, bản sao lưu hoặc quyền đọc repository.
+A release workflow often needs to log into a server to upload artifacts, run remote deployment commands, or sign JARs with a keystore. Information such as usernames, passwords, tokens, private key paths, and passphrases is sensitive data. If written directly into build.xml or committed properties files, secrets can leak through Git history, CI logs, backups, or repository read permissions.
 
-Apache Ant cho phép nhận giá trị từ môi trường của tiến trình rồi truyền chúng vào thuộc tính của task. Nhờ đó, buildfile có thể giữ cấu hình phát hành trong mã nguồn nhưng nhận thông tin xác thực từ môi trường chạy.
+Apache Ant can read values from the process environment and pass them to task attributes. This lets the buildfile keep release configuration in source control while receiving credentials from the runtime environment.
 
-Quy trình nên được tổ chức như sau:
+The workflow should be organized as follows:
 
-1. Hệ thống CI hoặc người vận hành cung cấp biến môi trường cho tiến trình Ant.
-2. Ant nạp các biến môi trường thành property bằng task property.
-3. Target kiểm tra những thông tin bắt buộc đã được cung cấp.
-4. Task phát hành nhận giá trị qua các thuộc tính username, password, keyfile, passphrase, storepass hoặc token tương ứng.
-5. Build thực hiện ký và chuyển artifact, đồng thời không in giá trị bí mật ra log.
-6. Hệ thống CI thu hồi hoặc hết hạn thông tin xác thực sau công việc phát hành.
+1. The CI system or operator supplies environment variables to the Ant process.
+2. Ant loads environment variables into properties using the property task.
+3. A target validates that required information has been provided.
+4. Release tasks receive values through the appropriate username, password, keyfile, passphrase, storepass, or token attributes.
+5. The build signs and transfers artifacts without printing secret values to logs.
+6. The CI system revokes or expires credentials after the release job.
 
-Điểm cần nhớ là biến môi trường giúp tách bí mật khỏi buildfile, nhưng bản thân biến môi trường không phải kho lưu trữ bí mật. Hãy kết hợp chúng với secret store của CI, quyền truy cập tối thiểu và thời hạn sử dụng ngắn.
+Remember that environment variables separate secrets from the buildfile, but environment variables themselves are not a secret vault. Combine them with your CI secret store, least-privilege permissions, and short lifetimes.
 
-## 1. Phân biệt cấu hình phát hành và thông tin xác thực
+## 1. Distinguishing Release Configuration and Credentials
 
-Không phải mọi giá trị trong buildfile đều là bí mật. Hãy tách cấu hình thông thường khỏi thông tin xác thực.
+Not every value in a buildfile is a secret. Separate ordinary configuration from credentials.
 
-| Loại dữ liệu | Ví dụ | Nơi phù hợp |
+| Data type | Example | Suitable place |
 |---|---|---|
-| Cấu hình không nhạy cảm | Tên môi trường, phiên bản phát hành, tên artifact, thư mục đích | build.xml hoặc release.properties |
-| Thông tin định tuyến | Tên máy chủ, cổng SSH, URL repository | build.xml hoặc cấu hình môi trường |
-| Tên tài khoản | Tài khoản upload, alias ký | Biến môi trường hoặc cấu hình được quản lý |
-| Mật khẩu và token | SSH password, FTP password, API token | Secret store của CI, sau đó inject vào môi trường |
-| Khóa riêng | SSH private key, keystore | Secret file hoặc secret manager, với quyền truy cập hạn chế |
-| Passphrase | Mật khẩu bảo vệ khóa riêng hoặc keystore | Secret store, inject khi job chạy |
+| Non-sensitive configuration | Environment name, release version, artifact name, target directory | build.xml or release.properties |
+| Routing information | Hostname, SSH port, repository URL | build.xml or environment config |
+| Account names | Upload username, signing alias | Environment variable or managed configuration |
+| Passwords and tokens | SSH password, FTP password, API token | CI secret store, then injected into environment |
+| Private keys | SSH private key, keystore | Secret file or secret manager, with restricted permissions |
+| Passphrases | Password protecting private key or keystore | Secret store, injected when the job runs |
 
-Ví dụ, file release.properties có thể chứa các giá trị không nhạy cảm:
+For example, release.properties can hold non-sensitive values:
 
 ~~~properties
 release.name=sample-app
@@ -39,27 +39,27 @@ release.host=release.example.org
 release.directory=/srv/releases/sample-app
 ~~~
 
-Không đưa RELEASE_PASSWORD, DEPLOY_TOKEN, SIGNING_STOREPASS hoặc private key vào file này nếu file nằm trong repository. Các giá trị nhạy cảm nên được cung cấp riêng bởi môi trường CI hoặc cơ chế quản lý bí mật của hệ thống.
+Do not place RELEASE_PASSWORD, DEPLOY_TOKEN, SIGNING_STOREPASS, or private keys into this file if it lives in the repository. Sensitive values should be supplied separately by the CI environment or the system's secret management mechanism.
 
-## 2. Nạp biến môi trường thành Ant property
+## 2. Loading Environment Variables Into Ant Properties
 
-### 2.1. Cú pháp property environment
+### 2.1. property environment Syntax
 
-Task property có thuộc tính environment. Giá trị của thuộc tính này là tiền tố Ant dùng để đặt tên property được tạo từ các biến môi trường:
+The property task has an environment attribute. Its value is the prefix Ant uses to name properties created from environment variables:
 
 ~~~xml
 <property environment="env"/>
 ~~~
 
-Sau khi thực hiện, Ant có thể tham chiếu biến môi trường RELEASE_USER bằng property:
+Once executed, Ant can reference the RELEASE_USER environment variable via the property:
 
 ~~~text
 ${env.RELEASE_USER}
 ~~~
 
-Tương tự:
+Similarly:
 
-| Biến môi trường | Ant property |
+| Environment variable | Ant property |
 |---|---|
 | RELEASE_USER | env.RELEASE_USER |
 | RELEASE_PASSWORD | env.RELEASE_PASSWORD |
@@ -68,11 +68,11 @@ Tương tự:
 | SIGNING_STOREPASS | env.SIGNING_STOREPASS |
 | SSH_KNOWN_HOSTS | env.SSH_KNOWN_HOSTS |
 
-Tiền tố env là quy ước do buildfile chọn. Có thể dùng tên khác, chẳng hạn secrets hoặc releaseEnv, nhưng nên chọn một tên thống nhất trong toàn bộ dự án.
+The prefix env is a convention chosen by the buildfile. Another name such as secrets or releaseEnv can be used, but pick one consistent name across the entire project.
 
-### 2.2. Sử dụng property trong task
+### 2.2. Using Properties in Tasks
 
-Sau khi nạp môi trường, giá trị có thể được truyền trực tiếp vào thuộc tính task:
+After loading the environment, values can be passed directly to task attributes:
 
 ~~~xml
 <property environment="env"/>
@@ -85,71 +85,71 @@ Sau khi nạp môi trường, giá trị có thể được truyền trực ti�
          knownhosts="${env.SSH_KNOWN_HOSTS}"/>
 ~~~
 
-Buildfile không chứa mật khẩu thật. Khi Ant chạy, các biểu thức property được thay bằng giá trị trong môi trường tiến trình.
+The buildfile contains no real password. When Ant runs, property expressions are substituted with values from the process environment.
 
-Không viết task echo để in giá trị của env.DEPLOY_PASSWORD hoặc env.DEPLOY_TOKEN. Nếu cần chẩn đoán, chỉ in trạng thái có/không hoặc tên biến đang thiếu.
+Do not write echo tasks to print values of env.DEPLOY_PASSWORD or env.DEPLOY_TOKEN. If diagnostics are needed, print only present/missing status or the name of the missing variable.
 
-### 2.3. Ant nạp toàn bộ biến môi trường
+### 2.3. Ant Loads All Environment Variables
 
-Task property với environment="env" tạo property cho mọi biến môi trường mà Ant có thể đọc được, không chỉ các biến RELEASE_* đã chọn. Vì vậy:
+The property task with environment="env" creates properties for every environment variable Ant can read, not just selected RELEASE_* variables. Therefore:
 
-- Không dùng echoproperties để in toàn bộ property trong job phát hành.
-- Không bật debug hoặc verbose nếu chưa hiểu dữ liệu task có thể ghi ra log.
-- Không in trực tiếp các property có tiền tố env.
-- Chỉ tham chiếu đúng những biến cần thiết trong target phát hành.
+- Do not use echoproperties to print all properties in release jobs.
+- Do not enable debug or verbose without understanding what data tasks may write to logs.
+- Do not directly print properties prefixed with env.
+- Reference only the exact variables needed in release targets.
 
-Nếu chỉ cần truyền một biến cho chương trình bên ngoài thông qua task exec, có thể dùng phần tử env lồng trong exec để truyền biến đó cho tiến trình con. Cách này không yêu cầu tạo property toàn cục cho mọi biến môi trường.
+If you only need to pass a single variable to an external program via the exec task, you can use a nested env element inside exec to pass that variable to the child process. This avoids creating global properties for all environment variables.
 
-### 2.4. Phân biệt tên biến môi trường và tên Ant property
+### 2.4. Case Sensitivity Between Environment Variables and Ant Properties
 
-Tên property của Ant phân biệt chữ hoa và chữ thường. Trên một số hệ điều hành, tên biến môi trường không phân biệt chữ hoa và chữ thường, nhưng Ant vẫn có thể tạo property với cách viết đúng như tên được hệ thống trả về.
+Ant property names are case-sensitive. On some operating systems, environment variable names are case-insensitive, yet Ant may still create properties using the exact casing returned by the system.
 
-Ví dụ, trên Windows, biến hệ thống Path có thể xuất hiện dưới tên env.Path thay vì env.PATH. Với biến do dự án tự đặt, hãy dùng tên chữ hoa nhất quán như RELEASE_USER và tham chiếu đúng env.RELEASE_USER.
+For example, on Windows, the system variable Path may appear as env.Path instead of env.PATH. For project-defined variables, use consistent uppercase names such as RELEASE_USER and reference env.RELEASE_USER consistently.
 
-Khả năng đọc biến môi trường cũng phụ thuộc nền tảng và phiên bản Java/Ant. Nếu build phải chạy trên nhiều hệ điều hành, hãy kiểm tra cơ chế môi trường trong các runner thực tế.
+Environment variable reading behavior also depends on platform and Java/Ant versions. If builds must run on multiple operating systems, test environment handling on actual runners.
 
-## 3. Cung cấp biến môi trường cho tiến trình Ant
+## 3. Supplying Environment Variables to the Ant Process
 
-### 3.1. Trong CI
+### 3.1. In CI
 
-Cách phù hợp nhất cho pipeline là tạo secret trong hệ thống CI rồi ánh xạ secret đó thành biến môi trường chỉ trong job phát hành.
+The best approach for pipelines is creating secrets in the CI system and mapping those secrets to environment variables only inside the release job.
 
-Ví dụ về ánh xạ khái niệm:
+Conceptual mapping example:
 
-| Secret trong CI | Biến môi trường đưa vào Ant |
+| CI secret | Environment variable passed to Ant |
 |---|---|
-| Secret chứa tài khoản deploy | RELEASE_USER |
-| Secret chứa mật khẩu deploy | RELEASE_PASSWORD |
-| Secret chứa token repository | REPOSITORY_TOKEN |
-| Secret chứa passphrase khóa ký | SIGNING_KEYPASS |
-| Secret file chứa SSH private key | DEPLOY_KEY_FILE |
+| Secret holding deploy user | RELEASE_USER |
+| Secret holding deploy password | RELEASE_PASSWORD |
+| Secret holding repository token | REPOSITORY_TOKEN |
+| Secret holding signing key passphrase | SIGNING_KEYPASS |
+| Secret file holding SSH private key | DEPLOY_KEY_FILE |
 
-Tên và cú pháp khai báo secret khác nhau giữa các nền tảng CI. Dù dùng nền tảng nào, hãy bảo đảm:
+Secret declaration names and syntax vary across CI platforms. Regardless of platform, ensure:
 
-- Secret chỉ được cấp cho job hoặc environment cần phát hành.
-- Pull request từ nhánh không tin cậy không được nhận secret phát hành.
-- Log được cấu hình che giá trị secret, nhưng không dựa hoàn toàn vào chức năng masking.
-- Tài khoản deploy chỉ có quyền ghi vào thư mục hoặc repository cần thiết.
-- Token có thời hạn ngắn và có thể thu hồi.
-- Job phát hành được bảo vệ bằng điều kiện branch, approval hoặc environment protection phù hợp.
+- Secrets are granted only to jobs or environments that need to release.
+- Pull requests from untrusted branches never receive release secrets.
+- Logs are configured to mask secret values, though do not rely solely on masking.
+- The deploy account only has write permission to required directories or repositories.
+- Tokens are short-lived and revocable.
+- Release jobs are protected by appropriate branch conditions, approvals, or environment protection rules.
 
-### 3.2. Chạy Ant từ shell
+### 3.2. Running Ant From the Shell
 
-Nếu môi trường đã có các biến RELEASE_USER và RELEASE_PASSWORD, Ant có thể đọc chúng trực tiếp:
+If the environment already has RELEASE_USER and RELEASE_PASSWORD variables, Ant can read them directly:
 
 ~~~text
 ant publish
 ~~~
 
-Có thể đặt biến trong phạm vi một tiến trình trên Unix-like shell:
+Variables can be scoped to a single process in Unix-like shells:
 
 ~~~text
 RELEASE_USER="$CI_RELEASE_USER" RELEASE_PASSWORD="$CI_RELEASE_PASSWORD" ant publish
 ~~~
 
-Lệnh trên lấy giá trị từ các biến đã được môi trường CI cấp. Lịch sử shell chỉ chứa tên biến tham chiếu, không chứa giá trị bí mật nếu người vận hành không thay chúng bằng chuỗi thật.
+The command pulls values from variables already supplied by the CI environment. Shell history contains only referenced variable names, not secret values, provided operators do not substitute literal strings.
 
-Trong PowerShell, có thể ánh xạ biến CI đã được inject vào biến dùng cho Ant:
+In PowerShell, CI-injected variables can be mapped to variables used by Ant:
 
 ~~~powershell
 $env:RELEASE_USER = $env:CI_RELEASE_USER
@@ -157,33 +157,33 @@ $env:RELEASE_PASSWORD = $env:CI_RELEASE_PASSWORD
 ant publish
 ~~~
 
-Không gõ mật khẩu thật trực tiếp vào lệnh được lưu trong shell history hoặc tài liệu. Với máy cá nhân, nên dùng secret manager hoặc cơ chế cấp biến tạm thời của hệ điều hành thay vì lưu lâu dài trong profile.
+Do not type real passwords directly into commands saved in shell history or documentation. On personal workstations, use a secret manager or temporary OS variable injection rather than persisting secrets in shell profiles.
 
-### 3.3. Truyền qua -D có phù hợp không?
+### 3.3. Is Passing via -D Suitable?
 
-Ant hỗ trợ truyền property bằng tham số -D:
+Ant supports passing properties via the -D flag:
 
 ~~~text
 ant -Drelease.environment=staging publish
 ~~~
 
-Cách này phù hợp với giá trị không nhạy cảm như tên môi trường, phiên bản hoặc tùy chọn build. Không nên truyền password hoặc token bằng tham số như:
+This works well for non-sensitive values like environment name, version, or build options. Do not pass passwords or tokens via arguments like:
 
 ~~~text
 ant -Dpassword=secret-value publish
 ~~~
 
-Đối số dòng lệnh có thể xuất hiện trong danh sách tiến trình, log runner hoặc thông tin chẩn đoán. Tài liệu task SSH của Ant cũng cảnh báo mật khẩu trên command line có thể bị người dùng khác trên hệ thống Unix nhìn thấy qua công cụ như ps.
+Command-line arguments can appear in process lists, runner logs, or diagnostic output. Ant's SSH task documentation also warns that passwords on the command line may be visible to other users on Unix systems via tools like ps.
 
-Hãy dùng -D cho giá trị điều khiển không nhạy cảm và dùng biến môi trường được cấp từ secret store cho thông tin xác thực.
+Use -D for non-sensitive control values and environment variables supplied from a secret store for credentials.
 
-## 4. Kiểm tra biến bắt buộc trước khi phát hành
+## 4. Checking Required Variables Before Releasing
 
-Không nên để task phát hành bắt đầu rồi mới phát hiện thiếu username, password hoặc token. Hãy tạo target kiểm tra trước.
+Do not let a release task start only to fail halfway due to a missing username, password, or token. Create a validation target beforehand.
 
-### 4.1. Kiểm tra property tồn tại và không rỗng
+### 4.1. Checking That Properties Exist and Are Non-Empty
 
-Ví dụ target validate:
+Example validate target:
 
 ~~~xml
 <project name="release-project" default="publish" basedir=".">
@@ -209,13 +209,13 @@ Ví dụ target validate:
 </project>
 ~~~
 
-Condition chỉ tạo property release.credentials.ready khi cả hai giá trị đều tồn tại và không rỗng. Task fail kiểm tra sự tồn tại của property cờ, không in nội dung mật khẩu.
+The condition sets release.credentials.ready only when both values exist and are non-empty. The fail task checks for existence of the flag property without printing password contents.
 
-Nếu biến môi trường chưa được định nghĩa, biểu thức property tương ứng có thể chưa được thay thế. Điều kiện isset giúp phát hiện trường hợp đó. Điều kiện equals giúp phát hiện biến có tồn tại nhưng giá trị rỗng.
+If an environment variable is undefined, the corresponding property expression may remain unexpanded. The isset condition catches that case. The equals condition catches variables that exist with an empty value.
 
-### 4.2. Kiểm tra nhiều nhóm thông tin
+### 4.2. Checking Multiple Groups of Information
 
-Một job có thể cần host, user, password và thư mục đích:
+A job might require host, user, password, and destination directory:
 
 ~~~xml
 <condition property="upload.settings.ready">
@@ -245,27 +245,27 @@ Một job có thể cần host, user, password và thư mục đích:
 </target>
 ~~~
 
-Thông báo lỗi nên nêu tên biến hoặc nhóm cấu hình bị thiếu, nhưng không nối giá trị thực tế vào message.
+Error messages should name the missing variable or configuration group, without concatenating actual values into the message.
 
-### 4.3. Tách validate khỏi publish
+### 4.3. Separating Validate From Publish
 
-Một target phát hành nên phụ thuộc vào target kiểm tra:
+A release target should depend on the validation target:
 
 ~~~xml
 <target name="publish" depends="validate-release-env">
-    <!-- Các task ký và upload artifact -->
+    <!-- Signing and artifact upload tasks -->
 </target>
 ~~~
 
-Nếu validation thất bại, Ant dừng trước khi thực hiện tác vụ phát hành. Có thể tạo các target validate riêng cho SSH, signing hoặc repository để chỉ kiểm tra đúng nhóm thông tin cần thiết.
+If validation fails, Ant halts before executing release actions. Separate validation targets can be created for SSH, signing, or repositories to check only the needed group of parameters.
 
-## 5. Truyền thông tin xác thực cho SSH và SCP
+## 5. Passing Credentials for SSH and SCP
 
-### 5.1. Dùng SSH key thay cho password
+### 5.1. Using SSH Keys Instead of Passwords
 
-Đối với máy chủ hỗ trợ SSH, xác thực bằng key thường thuận tiện hơn việc dùng mật khẩu tài khoản. Ant có task scp để chuyển tệp và sshexec để chạy lệnh trên máy chủ từ xa.
+For servers supporting SSH, key-based authentication is generally more convenient than account passwords. Ant provides the scp task to transfer files and sshexec to run commands on remote hosts.
 
-Ví dụ biến môi trường cần có:
+Example required environment variables:
 
 ~~~text
 DEPLOY_HOST
@@ -275,9 +275,9 @@ DEPLOY_KEY_PASSPHRASE
 SSH_KNOWN_HOSTS
 ~~~
 
-DEPLOY_KEY_FILE là đường dẫn đến tệp private key đã được CI tạo hoặc mount vào runner. DEPLOY_KEY_PASSPHRASE là passphrase bảo vệ private key; nếu key không có passphrase, có thể cấp một biến rỗng theo quy ước của job.
+DEPLOY_KEY_FILE is the path to the private key file generated or mounted into the runner by CI. DEPLOY_KEY_PASSPHRASE is the passphrase protecting the private key; if the key has no passphrase, an empty variable can be provided per job convention.
 
-### 5.2. Upload artifact bằng scp
+### 5.2. Uploading Artifacts With scp
 
 ~~~xml
 <property environment="env"/>
@@ -294,23 +294,23 @@ DEPLOY_KEY_FILE là đường dẫn đến tệp private key đã được CI t�
 </target>
 ~~~
 
-Các thuộc tính có ý nghĩa:
+Meaning of the attributes:
 
-- localFile chỉ rõ tệp cục bộ cần gửi.
-- remoteTodir chỉ rõ tài khoản, máy chủ và thư mục đích từ xa.
-- keyfile trỏ đến private key.
-- passphrase cung cấp mật khẩu bảo vệ key nếu có.
-- knownhosts xác minh danh tính máy chủ SSH.
-- trust="false" yêu cầu máy chủ đã có trong known_hosts.
-- sftp="true" dùng giao thức SFTP trên SSH2 thay vì SCP1.
+- localFile specifies the local file to send.
+- remoteTodir specifies the remote account, host, and target directory.
+- keyfile points to the private key.
+- passphrase provides the password protecting the key if present.
+- knownhosts verifies the SSH server's identity.
+- trust="false" requires the host to already exist in known_hosts.
+- sftp="true" uses SFTP over SSH2 instead of SCP1.
 
-Task scp cần thư viện SSH bổ sung theo tài liệu Ant; các thư viện này không được đóng gói đầy đủ trong bản Ant chuẩn. Hãy cài đúng dependency và phiên bản tương thích.
+The scp task requires additional SSH libraries per Ant documentation; these libraries are not fully bundled in standard Ant distributions. Install the proper dependencies and compatible versions.
 
-Không đặt trust="true" trong pipeline phát hành chỉ để bỏ qua lỗi host key. Cách đó chấp nhận máy chủ chưa xác minh và làm suy yếu khả năng phát hiện kết nối đến nhầm máy chủ.
+Do not set trust="true" in release pipelines merely to bypass host key errors. Doing so accepts unverified servers and weakens detection of connecting to the wrong machine.
 
-### 5.3. Chạy lệnh từ xa bằng sshexec
+### 5.3. Running Remote Commands With sshexec
 
-Nếu cần chạy lệnh triển khai sau khi upload:
+If deployment commands must run after upload:
 
 ~~~xml
 <sshexec host="${env.DEPLOY_HOST}"
@@ -324,13 +324,13 @@ Nếu cần chạy lệnh triển khai sau khi upload:
          timeout="120000"/>
 ~~~
 
-Task sshexec chạy lệnh trên máy chủ SSH. Timeout được tính bằng mili giây. failonerror mặc định là true, nhưng khai báo rõ giúp người đọc hiểu rằng deploy thất bại sẽ làm build thất bại.
+The sshexec task runs commands on the SSH host. Timeout is measured in milliseconds. failonerror defaults to true, though stating it explicitly makes clear to readers that a failed deploy fails the build.
 
-Nếu lệnh từ xa nhận tham số do người dùng hoặc môi trường cung cấp, cần xử lý quoting và kiểm tra dữ liệu đầu vào. Không ghép trực tiếp chuỗi không tin cậy vào command vì nó có thể bị diễn giải thành cú pháp shell.
+If the remote command accepts user- or environment-supplied parameters, handle quoting and validate inputs carefully. Do not concatenate untrusted strings directly into command as they could be interpreted as shell syntax.
 
-### 5.4. Khi buộc phải dùng password SSH
+### 5.4. When Password SSH Is Unavoidable
 
-Task scp và sshexec có thuộc tính password. Có thể lấy giá trị từ môi trường:
+The scp and sshexec tasks have a password attribute. Its value can come from the environment:
 
 ~~~xml
 <sshexec host="${env.DEPLOY_HOST}"
@@ -342,24 +342,24 @@ Task scp và sshexec có thuộc tính password. Có thể lấy giá trị từ
          failonerror="true"/>
 ~~~
 
-Không ghi mật khẩu trong URL remote, thuộc tính password cố định hoặc file được commit. Nếu máy chủ hỗ trợ key authentication, ưu tiên key với quyền hạn và thời hạn phù hợp.
+Do not embed passwords in remote URLs, fixed password attributes, or committed files. If the host supports key authentication, prefer keys with appropriate scopes and lifetimes.
 
-Task SSH phụ thuộc thư viện bên ngoài và cấu hình host key. Kiểm tra known_hosts trước khi chạy, không tắt xác minh máy chủ để làm pipeline qua lỗi.
+SSH tasks depend on external libraries and host key configuration. Verify known_hosts beforehand; never disable host verification to push a pipeline past errors.
 
-## 6. Truyền thông tin xác thực cho task signjar
+## 6. Passing Credentials to the signjar Task
 
-### 6.1. Các giá trị cần thiết khi ký JAR
+### 6.1. Values Needed When Signing JARs
 
-Task signjar gọi công cụ jarsigner để ký JAR. Các thông tin thường cần gồm:
+The signjar task invokes the jarsigner tool to sign JARs. Typically required details include:
 
-- Đường dẫn keystore.
-- Alias của chứng thư hoặc khóa cần ký.
-- storepass để mở hoặc kiểm tra tính toàn vẹn keystore.
-- keypass nếu khóa riêng có mật khẩu khác với storepass.
+- Path to the keystore.
+- Alias of the certificate or signing key.
+- storepass to open or verify integrity of the keystore.
+- keypass if the private key has a different password from storepass.
 
-Không commit keystore phát hành và mật khẩu của nó vào repository. CI có thể mount keystore dưới dạng secret file và cấp mật khẩu qua biến môi trường.
+Do not commit release keystores and their passwords to the repository. CI can mount the keystore as a secret file and supply passwords via environment variables.
 
-### 6.2. Ví dụ dùng environment properties
+### 6.2. Example Using Environment Properties
 
 ~~~xml
 <property environment="env"/>
@@ -377,32 +377,32 @@ Không commit keystore phát hành và mật khẩu của nó vào repository. C
 </target>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- SIGNING_KEYSTORE là đường dẫn đến keystore đã được cung cấp cho job.
-- SIGNING_ALIAS xác định khóa dùng để ký.
-- SIGNING_STOREPASS và SIGNING_KEYPASS là bí mật do CI inject.
-- signedjar tạo bản đã ký riêng, giúp giữ artifact chưa ký để so sánh hoặc lưu trữ nếu cần.
+- SIGNING_KEYSTORE is the path to the keystore supplied to the job.
+- SIGNING_ALIAS identifies the key used for signing.
+- SIGNING_STOREPASS and SIGNING_KEYPASS are CI-injected secrets.
+- signedjar produces a separate signed copy, preserving the unsigned artifact for comparison or archival if needed.
 
-Nếu keypass giống storepass, có thể bỏ thuộc tính keypass theo yêu cầu của keystore. Nếu task được dùng với HSM hoặc provider đặc biệt, cấu hình có thể cần thêm provider hoặc cơ chế xác thực tương ứng.
+If keypass is identical to storepass, the keypass attribute may be omitted depending on keystore requirements. When using the task with an HSM or special provider, configuration may require additional provider or authentication settings.
 
-Tài liệu Ant nêu rằng signjar không truyền storepass bằng tùy chọn -storepass trên command line; task gửi mật khẩu cho jarsigner khi được hỏi. Dù vậy, vẫn phải bảo vệ property và log vì giá trị có thể bị lộ qua cách chẩn đoán hoặc cấu hình build khác.
+Ant documentation notes that signjar does not pass storepass via the -storepass command-line option; the task feeds the password to jarsigner when prompted. Even so, protect properties and logs since values can still leak through other diagnostics or build configurations.
 
-### 6.3. Kiểm tra kết quả ký
+### 6.3. Verifying the Signing Result
 
-Sau khi ký, có thể dùng jarsigner để xác minh chữ ký:
+After signing, jarsigner can verify the signature:
 
 ~~~text
 jarsigner -verify -verbose -certs dist/signed/sample-app.jar
 ~~~
 
-Có thể đưa bước xác minh vào target exec hoặc công cụ phù hợp. Không in storepass/keypass trong lệnh kiểm tra. Khi phát hành chính thức, cần kiểm tra chứng thư, chuỗi tin cậy, timestamp và chính sách chữ ký theo yêu cầu của nền tảng phân phối.
+Verification can be placed in an exec target or appropriate tool. Never print storepass/keypass in verification commands. For official releases, check certificates, trust chains, timestamps, and signature policies per distribution platform requirements.
 
-## 7. Truyền thông tin xác thực cho FTP/FTPS
+## 7. Passing Credentials for FTP/FTPS
 
-### 7.1. Thuộc tính userid và password
+### 7.1. userid and password Attributes
 
-Task ftp của Ant nhận userid và password:
+Ant's ftp task accepts userid and password:
 
 ~~~xml
 <property environment="env"/>
@@ -421,13 +421,13 @@ Task ftp của Ant nhận userid và password:
 </ftp>
 ~~~
 
-Ví dụ này minh họa cách truyền thông tin đăng nhập từ môi trường vào task. Task ftp cần thư viện bổ sung, thường là Apache Commons Net, theo hướng dẫn dependency của Ant.
+This example shows passing login credentials from the environment into the task. The ftp task requires an additional library, typically Apache Commons Net, per Ant's dependency documentation.
 
-### 7.2. Không dùng FTP thuần cho thông tin xác thực nhạy cảm
+### 7.2. Do Not Use Plain FTP for Sensitive Credentials
 
-FTP thông thường không mã hóa username, password và nội dung truyền tải. Không dùng FTP thuần qua mạng không tin cậy để phát hành artifact nhạy cảm.
+Plain FTP does not encrypt usernames, passwords, or transferred contents. Do not use plain FTP over untrusted networks to release sensitive artifacts.
 
-Nếu phải dùng FTP, xem xét FTPS khi phiên bản Ant và máy chủ hỗ trợ. Ant bổ sung thuộc tính useFtps từ phiên bản 1.10.13 và useSecureDataChannel từ 1.10.15:
+If FTP must be used, consider FTPS when supported by your Ant version and server. Ant added useFtps in version 1.10.13 and useSecureDataChannel in 1.10.15:
 
 ~~~xml
 <ftp server="${env.RELEASE_FTP_HOST}"
@@ -446,11 +446,11 @@ Nếu phải dùng FTP, xem xét FTPS khi phiên bản Ant và máy chủ hỗ t
 </ftp>
 ~~~
 
-Hãy xác nhận phiên bản Ant và cấu hình TLS của máy chủ. FTPS là FTP được bảo vệ bằng TLS; nó khác với SFTP, vốn chạy trên SSH. Nếu hệ thống cung cấp SSH/SFTP, task scp với sftp="true" thường là lựa chọn rõ ràng hơn.
+Verify your Ant version and the server's TLS configuration. FTPS is FTP protected by TLS; it differs from SFTP, which runs over SSH. If the system offers SSH/SFTP, the scp task with sftp="true" is usually a clearer choice.
 
-## 8. Truyền token cho chương trình triển khai bên ngoài
+## 8. Passing Tokens to External Deployment Programs
 
-Nhiều nhóm phát hành bằng CLI riêng của nền tảng hoặc nhà cung cấp. Nếu công cụ nhận token từ biến môi trường, task exec có nested env:
+Many teams release using a platform's or vendor's dedicated CLI. If the tool reads a token from an environment variable, the exec task supports nested env:
 
 ~~~xml
 <property environment="env"/>
@@ -464,17 +464,17 @@ Nhiều nhóm phát hành bằng CLI riêng của nền tảng hoặc nhà cung 
 </target>
 ~~~
 
-Nested env đặt biến RELEASE_TOKEN cho tiến trình con. Cách này hữu ích khi CLI yêu cầu biến môi trường thay vì đối số command line.
+Nested env sets the RELEASE_TOKEN variable for the child process. This is useful when the CLI requires an environment variable instead of a command-line argument.
 
-Nếu không cần Ant đọc token như một property, có thể để CI inject trực tiếp biến môi trường vào tiến trình Ant và truyền tiếp cho CLI. Tránh dùng đối số như --token actual-secret vì command line có thể được ghi lại.
+If Ant does not need to read the token as a property itself, CI can inject the environment variable directly into the Ant process, which passes through to the CLI. Avoid options like --token actual-secret because command lines can be logged.
 
-Mặc định exec kế thừa môi trường của tiến trình Ant. Nếu đặt newenvironment="true", tiến trình con không nhận các biến môi trường cũ; khi đó cần truyền lại mọi biến bắt buộc như PATH, JAVA_HOME hoặc các biến cấu hình khác. Không bật newenvironment chỉ để cố che một biến bí mật.
+By default, exec inherits the Ant process's environment. Setting newenvironment="true" prevents the child process from receiving existing environment variables; in that case, all required variables such as PATH, JAVA_HOME, or other settings must be passed explicitly. Do not enable newenvironment merely to try hiding a secret variable.
 
-Luôn đặt failonerror="true" hoặc kiểm tra mã trả về nếu lỗi của CLI phải làm pipeline thất bại.
+Always set failonerror="true" or check return codes if CLI failures must fail the pipeline.
 
-## 9. Tổ chức target phát hành hoàn chỉnh
+## 9. Organizing a Complete Release Target
 
-Một buildfile có thể tách validation, signing và upload:
+A buildfile can separate validation, signing, and upload:
 
 ~~~xml
 <project name="release-build" default="publish" basedir=".">
@@ -530,7 +530,7 @@ Một buildfile có thể tách validation, signing và upload:
 </project>
 ~~~
 
-Ví dụ này tập trung vào SSH key authentication. Job cần cung cấp các biến:
+This example focuses on SSH key authentication. The job must supply these variables:
 
 ~~~text
 DEPLOY_HOST
@@ -540,32 +540,32 @@ DEPLOY_KEY_PASSPHRASE
 SSH_KNOWN_HOSTS
 ~~~
 
-DEPLOY_KEY_PASSPHRASE có thể là chuỗi rỗng nếu private key không được bảo vệ bằng passphrase; hãy bảo đảm biến vẫn được cung cấp nếu buildfile tham chiếu nó.
+DEPLOY_KEY_PASSPHRASE may be an empty string if the private key is not passphrase-protected; ensure the variable is still supplied if the buildfile references it.
 
-Target validate-release kiểm tra thông tin xác thực và sự tồn tại của artifact trước khi upload. Target publish chỉ ghi một thông báo không nhạy cảm sau khi upload thành công.
+The validate-release target checks credentials and artifact existence before upload. The publish target prints only a non-sensitive confirmation after upload succeeds.
 
-Trong dự án thực tế, có thể tách signing thành target riêng và đặt nó trước upload. Nếu chữ ký là điều kiện bắt buộc, không cho phép target upload chạy khi signing thất bại.
+In real projects, signing can be separated into its own target placed before upload. If a signature is mandatory, never allow the upload target to run when signing fails.
 
-## 10. Quản lý biến môi trường và tính bất biến của Ant property
+## 10. Managing Environment Variables and Ant Property Immutability
 
-Ant property không phải biến có thể thay đổi tùy ý. Khi một property được thiết lập lần đầu, giá trị đó được giữ trong phần còn lại của build.
+Ant properties are not variables that can be freely mutated. Once a property is set for the first time, that value persists for the remainder of the build.
 
-Điều này có một số hệ quả:
+This has several consequences:
 
-- Task property environment="env" nạp snapshot các biến môi trường tại thời điểm task chạy.
-- Nếu property env.RELEASE_USER đã được thiết lập trước đó, việc nạp môi trường sau có thể không ghi đè nó.
-- Nạp hai tệp properties có cùng key trong một project không tạo ra cơ chế thay đổi giá trị theo target.
-- Không thể đổi giá trị property giữa hai target rồi mong task sau tự nhận giá trị mới.
+- The property environment="env" task loads a snapshot of environment variables at the moment the task runs.
+- If the env.RELEASE_USER property was already set beforehand, loading the environment later will not overwrite it.
+- Loading two properties files with identical keys in one project does not create per-target value switching.
+- You cannot change a property's value between two targets and expect a later task to receive the new value.
 
-Hãy nạp môi trường sớm, trước khi dùng các property này. Nếu mỗi môi trường phát hành cần bộ credential khác nhau, nên chạy Ant thành tiến trình riêng cho từng môi trường hoặc dùng build invocation riêng. Không cố nạp nhiều credential có cùng tên tuần tự trong một project.
+Load the environment early, before these properties are used. If each release environment needs a different credential set, run Ant as a separate process per environment or use separate build invocations. Do not try loading multiple credential sets with the same names sequentially within one project.
 
-Property được truyền bằng -D từ dòng lệnh có ưu tiên cao hơn property được khai báo trong buildfile hoặc tệp properties. Điều này hữu ích với cấu hình thông thường, nhưng không phải lý do để truyền bí mật bằng -D.
+Properties passed via -D on the command line take precedence over properties declared in the buildfile or properties files. This is useful for ordinary configuration, not a reason to pass secrets via -D.
 
-## 11. Bảo vệ secret trong log, repository và artifact
+## 11. Protecting Secrets in Logs, Repositories, and Artifacts
 
-### 11.1. Không in giá trị bí mật
+### 11.1. Do Not Print Secret Values
 
-Tránh các lệnh:
+Avoid commands such as:
 
 ~~~xml
 <echo message="Password: ${env.RELEASE_PASSWORD}"/>
@@ -573,82 +573,82 @@ Tránh các lệnh:
 <echoproperties/>
 ~~~
 
-Không dùng debug/verbose trong job phát hành nếu chưa kiểm tra task có thể ghi dữ liệu nào. Một số task hoặc công cụ bên ngoài có thể hiển thị command, URL, header hoặc tham số khi chạy verbose.
+Do not enable debug/verbose in release jobs without checking what data tasks might log. Some tasks or external tools may display commands, URLs, headers, or parameters when running verbosely.
 
-Thay vào đó, in thông báo không chứa giá trị:
+Instead, print messages containing no values:
 
 ~~~xml
 <echo message="Release credentials have been supplied."/>
 ~~~
 
-Nếu cần kiểm tra một biến có được cung cấp không, dùng isset hoặc condition rồi chỉ in trạng thái.
+If you need to check whether a variable was provided, use isset or condition and print only status.
 
-### 11.2. Không commit bí mật
+### 11.2. Do Not Commit Secrets
 
-Không đưa password, token, private key, keystore phát hành hoặc passphrase vào:
+Never place passwords, tokens, private keys, release keystores, or passphrases into:
 
 - build.xml.
-- release.properties được commit.
-- Tệp manifest hoặc JAR.
-- Script shell/batch nằm trong repository.
-- File report, log hoặc thông báo lỗi.
-- URL remote có chứa user:password.
+- Committed release.properties files.
+- Manifests or JAR files.
+- Shell/batch scripts stored in the repository.
+- Report files, logs, or error messages.
+- Remote URLs containing user:password.
 
-Nếu lỡ commit secret, xóa dòng khỏi file không đủ để thu hồi rủi ro vì secret vẫn có thể nằm trong Git history. Hãy thu hồi hoặc xoay vòng credential trước, sau đó xử lý lịch sử repository theo quy trình của tổ chức.
+If a secret is accidentally committed, removing the line from the file is insufficient because the secret may remain in Git history. Revoke or rotate the credential first, then handle repository history according to organizational policy.
 
-### 11.3. Không coi environment là vault
+### 11.3. Do Not Treat the Environment as a Vault
 
-Biến môi trường giúp tách bí mật khỏi mã nguồn, nhưng tiến trình Ant và tiến trình con có thể truy cập môi trường được cấp. Người có quyền đủ cao trên runner cũng có thể quan sát hoặc thu thập dữ liệu của tiến trình.
+Environment variables separate secrets from source code, yet the Ant process and child processes can access the supplied environment. Users with sufficient privileges on the runner can also inspect or capture process data.
 
-Vì vậy:
+Therefore:
 
-- Chỉ cấp secret cho job phát hành cần dùng.
-- Không chạy mã không tin cậy trong cùng job có secret.
-- Dùng runner riêng hoặc môi trường cô lập khi cần.
-- Giới hạn quyền đọc file private key và keystore.
-- Xóa file secret tạm sau job nếu runner không tự hủy.
-- Ưu tiên token ngắn hạn, phạm vi quyền nhỏ và có thể thu hồi.
-- Không để secret xuất hiện trong artifact hoặc cache của CI.
+- Supply secrets only to release jobs that need them.
+- Never run untrusted code in the same job that holds secrets.
+- Use dedicated runners or isolated environments when necessary.
+- Restrict read permissions on private key and keystore files.
+- Delete temporary secret files after the job if runners are not ephemeral.
+- Prefer short-lived, least-privilege, revocable tokens.
+- Never allow secrets to enter CI artifacts or caches.
 
-### 11.4. Masking của CI không phải lớp bảo vệ duy nhất
+### 11.4. CI Masking Is Not the Only Layer of Defense
 
-Nền tảng CI thường có chức năng che secret trong log. Tuy nhiên, masking có thể không nhận diện được giá trị đã mã hóa, cắt nhỏ, biến đổi hoặc nối với chuỗi khác.
+CI platforms often mask secrets in logs. However, masking may fail to recognize encoded, sliced, transformed, or concatenated values.
 
-Không cố tình in secret với hy vọng CI sẽ che nó. Hãy thiết kế buildfile để không ghi giá trị bí mật ra output ngay từ đầu.
+Never intentionally print a secret expecting CI to mask it. Design the buildfile so secret values are never written to output in the first place.
 
-## 12. Lựa chọn cơ chế xác thực theo tác vụ
+## 12. Choosing Authentication Mechanisms per Task
 
-| Tác vụ phát hành | Cách nhận thông tin xác thực | Gợi ý |
+| Release task | How credentials are received | Recommendation |
 |---|---|---|
-| SCP/SFTP | keyfile, passphrase hoặc password | Ưu tiên SSH key; kiểm tra known_hosts |
-| Chạy lệnh SSH | username, keyfile/passphrase hoặc password | Giữ trust=false và failonerror=true |
-| Ký JAR | keystore, alias, storepass, keypass | Keystore từ secret file; mật khẩu từ secret env |
-| FTP/FTPS | userid, password | Tránh FTP thuần; dùng FTPS hoặc SFTP |
-| CLI bên ngoài | Nested env hoặc môi trường tiến trình | Truyền token qua env, không qua command arguments |
-| Repository publish | Token/API credential theo task hoặc CLI | Dùng token ngắn hạn và quyền publish tối thiểu |
+| SCP/SFTP | keyfile, passphrase, or password | Prefer SSH keys; verify known_hosts |
+| SSH command execution | username, keyfile/passphrase, or password | Keep trust=false and failonerror=true |
+| JAR signing | keystore, alias, storepass, keypass | Keystore from secret file; passwords from secret env |
+| FTP/FTPS | userid, password | Avoid plain FTP; use FTPS or SFTP |
+| External CLI | Nested env or process environment | Pass tokens via env, not command arguments |
+| Repository publish | Token/API credential per task or CLI | Use short-lived tokens and minimal publish permissions |
 
-Task không tự động biến mọi loại thông tin xác thực thành bí mật. Việc bảo vệ nguồn cấp, phạm vi quyền, log và file đầu ra vẫn thuộc quy trình phát hành.
+Tasks do not automatically turn every credential into a secret. Protecting the supply source, permission scope, logs, and output files remains part of the release process.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to resolve |
 |---|---|---|
-| Property env.RELEASE_USER không tồn tại | Biến môi trường chưa được cấp hoặc sai tên | Kiểm tra cấu hình CI và cách viết tên biến |
-| Property có giá trị rỗng | Secret được cấu hình nhưng giá trị chưa được gán | Kiểm tra secret mapping và validation không rỗng |
-| Task dùng giá trị cũ | Property đã được thiết lập trước đó và không ghi đè | Nạp env sớm hoặc chạy Ant invocation riêng |
-| Chạy trên Windows được nhưng Linux thất bại | Sai chữ hoa/chữ thường hoặc khác cách đặt env | Chuẩn hóa tên biến và tham chiếu đúng property |
-| SSH từ chối kết nối | Sai user/key/passphrase hoặc host key chưa được tin cậy | Kiểm tra credential, known_hosts và quyền file |
-| SCP báo thiếu thư viện | Chưa cài dependency SSH tùy chọn của Ant | Cài đúng thư viện theo tài liệu Ant |
-| Ký JAR báo lỗi keystore | Sai đường dẫn keystore, alias hoặc password | Kiểm tra secret file và alias, không in password |
-| FTP đăng nhập được nhưng upload lỗi | Quyền thư mục, chế độ passive hoặc cấu hình TLS | Kiểm tra quyền remote và cấu hình FTPS |
-| CLI báo thiếu token | Token chưa được truyền vào môi trường tiến trình con | Dùng nested env hoặc inject trực tiếp từ CI |
-| Secret xuất hiện trong log | Echo property, debug/verbose hoặc công cụ con in tham số | Xóa output nhạy cảm và xoay vòng secret đã lộ |
-| Job test cũng nhận được secret release | Secret được cấp ở phạm vi pipeline quá rộng | Chỉ inject secret trong job/environment phát hành |
-| Task bỏ qua lỗi upload | Cấu hình ignore hoặc không kiểm tra exit code | Đặt failonerror=true hoặc kiểm tra result property |
+| Property env.RELEASE_USER does not exist | Environment variable not supplied or misspelled | Check CI configuration and variable casing |
+| Property has empty value | Secret configured but unassigned | Check secret mapping and non-empty validation |
+| Task uses stale value | Property was set earlier and not overwritten | Load env early or run separate Ant invocation |
+| Works on Windows but fails on Linux | Case mismatch or different env setup | Standardize variable names and reference exact property |
+| SSH refuses connection | Wrong user/key/passphrase or untrusted host key | Verify credentials, known_hosts, and file permissions |
+| SCP reports missing library | Ant optional SSH dependencies not installed | Install required libraries per Ant documentation |
+| JAR signing reports keystore error | Wrong keystore path, alias, or password | Check secret file and alias; never print password |
+| FTP logs in but upload fails | Directory permissions, passive mode, or TLS config | Check remote permissions and FTPS settings |
+| CLI reports missing token | Token not passed to child process environment | Use nested env or inject directly from CI |
+| Secret appears in logs | Property echo, debug/verbose, or child tool printing arguments | Remove sensitive output and rotate leaked secret |
+| Test job also receives release secrets | Secret scoped too broadly at pipeline level | Inject secrets only in the release job/environment |
+| Task ignores upload failure | Ignore configured or exit code unchecked | Set failonerror=true or check result property |
 
-### 13.1. Chẩn đoán mà không lộ giá trị
+### 13.1. Diagnosing Without Exposing Values
 
-Có thể kiểm tra trạng thái của property bằng condition:
+You can check property status using condition:
 
 ~~~xml
 <condition property="deploy.user.present">
@@ -659,63 +659,63 @@ Có thể kiểm tra trạng thái của property bằng condition:
       message="DEPLOY_USER is not available in the Ant environment."/>
 ~~~
 
-Không dùng echo để in giá trị thực. Nếu cần biết biến có rỗng không, dùng equals trong condition như ví dụ validation trước đó.
+Do not use echo to print actual values. If you need to verify a variable is non-empty, use equals inside condition as in the validation example earlier.
 
-### 13.2. Kiểm tra quyền của secret file
+### 13.2. Checking Secret File Permissions
 
-Nếu CI tạo private key hoặc keystore dưới dạng file, kiểm tra:
+If CI creates a private key or keystore as a file, verify:
 
-- Đường dẫn tồn tại.
-- Tiến trình Ant có quyền đọc.
-- File chỉ cho tài khoản runner hoặc nhóm cần thiết truy cập.
-- File được tạo trong thư mục tạm của job.
-- File không bị upload vào artifact hoặc cache.
-- File được xóa khi job kết thúc nếu runner được tái sử dụng.
+- The path exists.
+- The Ant process has read permission.
+- Only the runner account or required group can access the file.
+- The file is created inside a job temporary directory.
+- The file is not uploaded to artifacts or caches.
+- The file is deleted when the job finishes if the runner is reused.
 
-Trên Unix-like, private key thường cần quyền đọc hạn chế, chẳng hạn chỉ chủ sở hữu đọc được. Trên Windows, dùng ACL để giới hạn tài khoản có thể truy cập.
+On Unix-like systems, private keys typically require restricted read permissions, such as owner-read-only. On Windows, use ACLs to restrict accessible accounts.
 
-## 14. Thực hành tốt
+## 14. Best Practices
 
-- Giữ cấu hình không nhạy cảm trong build.xml hoặc release.properties.
-- Cấp password, token và passphrase từ secret store của CI.
-- Dùng property environment để đọc biến môi trường khi task Ant cần giá trị trực tiếp.
-- Dùng nested env trong exec khi chỉ cần chuyển một biến cho tiến trình con.
-- Nạp môi trường trước khi target phát hành sử dụng property.
-- Kiểm tra biến bắt buộc tồn tại và không rỗng trước khi ký hoặc upload.
-- Không truyền password/token qua tham số -D hoặc command line.
-- Không echo secret, không in toàn bộ property và hạn chế debug/verbose.
-- Ưu tiên SSH key hoặc token ngắn hạn thay cho password dùng lâu dài.
-- Kiểm tra SSH host key bằng known_hosts; không bật trust chỉ để bỏ qua xác minh.
-- Dùng FTPS hoặc SFTP thay FTP thuần khi truyền dữ liệu xác thực.
-- Bảo vệ private key và keystore bằng secret file, quyền đọc hạn chế và thời gian tồn tại ngắn.
-- Chỉ cấp credential cho job phát hành cần dùng.
-- Không để credential đi vào manifest, artifact, report hoặc cache.
-- Dùng tài khoản deploy với quyền tối thiểu và thư mục đích giới hạn.
-- Xoay vòng credential ngay khi có dấu hiệu bị lộ.
-- Chạy Ant invocation riêng nếu các môi trường cần bộ credential khác nhau.
+- Keep non-sensitive configuration in build.xml or release.properties.
+- Supply passwords, tokens, and passphrases from the CI secret store.
+- Use property environment to read environment variables when Ant tasks need values directly.
+- Use nested env inside exec when passing a variable strictly to a child process.
+- Load the environment before release targets consume properties.
+- Validate required variables exist and are non-empty before signing or uploading.
+- Never pass passwords/tokens via -D flags or command lines.
+- Never echo secrets, print all properties, or casually enable debug/verbose.
+- Prefer SSH keys or short-lived tokens over long-lived passwords.
+- Verify SSH host keys with known_hosts; never enable trust just to skip verification.
+- Use FTPS or SFTP instead of plain FTP when transmitting credentials.
+- Protect private keys and keystores with secret files, restricted read permissions, and short lifetimes.
+- Supply credentials only to release jobs that need them.
+- Never let credentials enter manifests, artifacts, reports, or caches.
+- Use a deploy account with least privilege and restricted target directories.
+- Rotate credentials immediately at any sign of exposure.
+- Run separate Ant invocations if environments require different credential sets.
 
-## 15. Tự kiểm tra trước khi chạy target publish
+## 15. Self-Check Before Running the publish Target
 
-Trước khi phát hành, hãy tự trả lời:
+Before releasing, answer:
 
-1. Credential được cấp từ secret store hoặc nguồn được kiểm soát nào?
-2. Biến môi trường có được inject vào đúng job và đúng phạm vi không?
-3. Buildfile đã nạp environment trước khi dùng các property chưa?
-4. Tên biến và cách viết property có thống nhất giữa Windows và Linux không?
-5. Các giá trị bắt buộc đã được kiểm tra tồn tại và không rỗng chưa?
-6. Task đang dùng password, SSH key, keystore hay token?
-7. Nếu dùng SSH, known_hosts có xác minh đúng máy chủ không?
-8. Nếu ký JAR, keystore và alias có đúng artifact phát hành không?
-9. Nếu dùng FTP, dữ liệu đăng nhập có được bảo vệ bằng TLS không?
-10. Có secret nào bị in vào log, truyền qua command line hoặc ghi vào artifact không?
-11. Secret có bị cấp cho test job hoặc pull request không đáng tin cậy không?
-12. Credential có quyền tối thiểu, thời hạn phù hợp và khả năng thu hồi không?
-13. Nếu một task phát hành thất bại, build có dừng với mã lỗi phù hợp không?
-14. File private key/keystore tạm có được bảo vệ và dọn dẹp sau job không?
+1. From which secret store or controlled source are credentials supplied?
+2. Are environment variables injected into the right job and scope?
+3. Does the buildfile load the environment before using properties?
+4. Are variable names and property casing consistent between Windows and Linux?
+5. Are required values checked for existence and non-emptiness?
+6. Is the task using a password, SSH key, keystore, or token?
+7. If using SSH, does known_hosts verify the exact server?
+8. If signing a JAR, do the keystore and alias match the release artifact?
+9. If using FTP, are credentials protected by TLS?
+10. Could any secret be printed to logs, passed on command lines, or written into artifacts?
+11. Are secrets exposed to test jobs or untrusted pull requests?
+12. Do credentials have least privilege, proper expiration, and revocability?
+13. If a release task fails, does the build halt with an appropriate error code?
+14. Are temporary private key/keystore files protected and cleaned up after the job?
 
-Truyền thông tin xác thực qua môi trường giúp buildfile không phải chứa password hoặc token cố định. Khi kết hợp secret store của CI, validation sớm, SSH host verification, quyền tối thiểu và kiểm soát log, các task phát hành của Ant có thể dùng credential theo cách dễ quản lý và ít rủi ro hơn.
+Passing credentials through the environment keeps fixed passwords and tokens out of buildfiles. When combined with a CI secret store, early validation, SSH host verification, least privilege, and log controls, Ant release tasks can consume credentials in a manageable and lower-risk way.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant — Property Task](https://ant.apache.org/manual/Tasks/property.html)
 - [Apache Ant — Running Ant and environment variables](https://ant.apache.org/manual/running.html)
@@ -724,4 +724,3 @@ Truyền thông tin xác thực qua môi trường giúp buildfile không phải
 - [Apache Ant — SignJar Task](https://ant.apache.org/manual/Tasks/signjar.html)
 - [Apache Ant — FTP Task](https://ant.apache.org/manual/Tasks/ftp.html)
 - [Apache Ant — Exec Task](https://ant.apache.org/manual/Tasks/exec.html)
-

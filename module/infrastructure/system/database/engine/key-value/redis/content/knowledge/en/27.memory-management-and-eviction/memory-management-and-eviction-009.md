@@ -1,86 +1,86 @@
-# Lazy freeing, UNLINK và giải phóng đối tượng lớn trong Redis
+# Lazy Freeing, UNLINK, and Freeing Large Objects in Redis
 
-Redis lưu phần lớn dữ liệu làm việc trong RAM để phục vụ lệnh rất nhanh. Tuy nhiên, **xóa một key không chỉ là xóa tên key khỏi bảng tra cứu**: Redis còn phải giải phóng những vùng nhớ được cấp phát cho value, field, member, node của cấu trúc dữ liệu và các metadata liên quan. Với một String nhỏ, chi phí ấy thường không đáng kể; với một Hash có hàng triệu field, Set lớn hoặc Stream chứa nhiều entry, việc giải phóng có thể làm luồng xử lý lệnh bị chậm đáng kể nếu thực hiện đồng bộ.
+Redis holds most working data in RAM to serve commands very quickly. However, **deleting a key is not merely removing a key name from a lookup table**: Redis also must free memory regions allocated for values, fields, members, data structure nodes, and related metadata. For a small String, that cost is usually negligible; for a Hash with millions of fields, a huge Set, or a Stream containing many entries, freeing can noticeably stall the command-processing thread if performed synchronously.
 
-Redis hỗ trợ **lazy freeing** để tách một phần công việc thu hồi bộ nhớ ra khỏi đường xử lý lệnh chính. Lệnh tiêu biểu là **`UNLINK`**: gỡ key ra khỏi keyspace ngay để lệnh đọc sau đó không còn tìm thấy key, còn phần giải phóng object có chi phí lớn có thể được đưa sang luồng nền. Đây là công cụ quan trọng khi làm mới cache, xóa dữ liệu theo tenant, dọn namespace và hạn chế độ trễ p99. Nhưng dùng `UNLINK` không đồng nghĩa RAM vật lý lập tức giảm, không loại bỏ giới hạn `maxmemory` và cũng không tạo một thao tác xóa phân tán nguyên tử giữa các shard của Redis Cluster.
+Redis supports **lazy freeing** to offload part of memory reclamation off the main command path. The flagship command is **`UNLINK`**: detaching the key from the keyspace immediately so subsequent reads no longer find it, while expensive object freeing can be delegated to a background thread. This is a vital tool for cache refreshes, per-tenant deletion, namespace cleanup, and curbing p99 latency. Yet using `UNLINK` does not make physical RAM drop instantly, does not remove `maxmemory` limits, and does not create an atomic distributed delete across Redis Cluster shards.
 
-Bài thuộc chương **Bộ nhớ và thu hồi** trong mô-đun Redis. Nội dung liên hệ mô hình String/Hash/Set/Sorted Set/Streams, TTL, eviction, RDB/AOF, replication, clustering, Java Lettuce và quan sát hiệu năng. Mục tiêu là biết **khi nào dùng `DEL`, khi nào dùng `UNLINK`, nên cấu hình lazy freeing ra sao và xác minh việc giải phóng bằng chỉ số nào**.
+This lesson belongs to the **Memory Management and Eviction** chapter in the Redis module. It ties together String/Hash/Set/Sorted Set/Stream models, TTL, eviction, RDB/AOF, replication, clustering, Java Lettuce, and performance monitoring. The goal is knowing **when to use `DEL`, when to use `UNLINK`, how to configure lazy freeing, and which metrics verify reclamation**.
 
-> **Lưu ý vận hành:** Tất cả ví dụ xóa, thay `CONFIG SET` và tạo dữ liệu lớn chỉ thực hiện trên Redis lab cô lập. Không dùng `FLUSHALL`, `FLUSHDB` hoặc quy trình quét/xóa hàng loạt trên Redis production hay môi trường chia sẻ khi chưa được phê duyệt. Các giá trị cấu hình mặc định có thể thay đổi theo Redis version hoặc nhà cung cấp managed Redis; luôn kiểm tra `CONFIG GET` thực tế.
+> **Operational note:** All delete examples, `CONFIG SET` changes, and large data creation must run only on an isolated lab Redis. Never execute `FLUSHALL`, `FLUSHDB`, or bulk scan/delete routines on production Redis or shared environments without approval. Default config values can change by Redis version or managed Redis provider; always inspect live `CONFIG GET`.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **key biến mất khỏi keyspace** với **đối tượng trong RAM được giải phóng** và **RSS hệ điều hành giảm xuống**.
-2. Giải thích vì sao `DEL` có thể tốn thời gian với object lớn, trong khi `UNLINK` ưu tiên tách đường xử lý xóa khỏi việc free bộ nhớ tốn kém.
-3. Nêu vai trò của bộ đệm công việc và các luồng nền `BIO_LAZY_FREE`, đồng thời hiểu lazy freeing **không miễn phí về CPU/RAM**.
-4. Sử dụng `UNLINK`, `EXISTS`, `MEMORY USAGE` và `INFO memory` để xác minh hành vi quan sát được.
-5. Hiểu các cấu hình `lazyfree-lazy-user-del`, `lazyfree-lazy-server-del`, `lazyfree-lazy-expire`, `lazyfree-lazy-eviction`, `lazyfree-lazy-user-flush` và `replica-lazy-flush`.
-6. Phân biệt xóa ứng dụng, hết hạn TTL, eviction do `maxmemory`, overwrite và xóa toàn keyspace.
-7. Dùng `SCAN` cùng `UNLINK` theo batch giới hạn thay vì `KEYS *` và một đợt xóa quá lớn.
-8. Đọc `lazyfree_pending_objects`, `used_memory`, `used_memory_rss`, fragmentation và eviction metrics đúng ngữ cảnh.
-9. Nhận biết tình huống lazy freeing có thể làm memory tăng tạm thời hoặc làm CPU nền quá tải.
-10. Thiết kế xử lý xóa dữ liệu lớn trong Redis Cluster, replication và môi trường có persistence.
-11. Viết ví dụ Java Lettuce có xóa key bằng `UNLINK` và giám sát trạng thái thay vì đợi RSS giảm ngay.
-12. Xây dựng kế hoạch thử nghiệm có latency, peak RAM và điều kiện dừng rõ ràng.
+1. Distinguish **key disappearing from the keyspace** from **objects in RAM being freed** and **OS RSS dropping**.
+2. Explain why `DEL` can take significant time on large objects, whereas `UNLINK` prioritizes separating deletion handling from expensive memory freeing.
+3. Describe the role of work queues and `BIO_LAZY_FREE` background threads, and understand lazy freeing is **not free in CPU/RAM**.
+4. Use `UNLINK`, `EXISTS`, `MEMORY USAGE`, and `INFO memory` to verify observed behavior.
+5. Understand configs `lazyfree-lazy-user-del`, `lazyfree-lazy-server-del`, `lazyfree-lazy-expire`, `lazyfree-lazy-eviction`, `lazyfree-lazy-user-flush`, and `replica-lazy-flush`.
+6. Distinguish application deletion, TTL expiration, `maxmemory` eviction, overwrite, and whole-keyspace flushing.
+7. Combine `SCAN` with bounded-batch `UNLINK` instead of `KEYS *` and oversized deletion waves.
+8. Read `lazyfree_pending_objects`, `used_memory`, `used_memory_rss`, fragmentation, and eviction metrics in context.
+9. Recognize cases where lazy freeing temporarily raises memory or saturates background CPU.
+10. Design large-data deletion in Redis Cluster, replication, and persistence-enabled environments.
+11. Write Java Lettuce code deleting keys with `UNLINK` and monitoring state rather than waiting for RSS to drop instantly.
+12. Build a test plan with clear latency, peak RAM, and stop criteria.
 
-## 2. Vì sao xóa một key có thể đắt?
+## 2. Why Can Deleting One Key Be Expensive?
 
-Một key Redis gồm ít nhất **tên key**, **value** và metadata cần thiết để quản lý object, TTL, kiểu dữ liệu, mã hóa bộ nhớ và các cấu trúc nội bộ.
+A Redis key consists of at least the **key name**, **value**, and metadata required to manage objects, TTLs, data types, memory encodings, and internal structures.
 
-Với một String nhỏ:
+For a small String:
 
 ```text
 demo:lazy:greeting  ->  "hello"
 ```
 
-Redis có thể giải phóng các allocation rất nhanh khi xóa. Nhưng một Hash lớn có thể chứa nhiều field và value được cấp phát; một Sorted Set lớn có cấu trúc tra cứu và thứ tự; một Stream có nhiều node và entry. **Chi phí giải phóng không chỉ phụ thuộc số byte**, mà còn phụ thuộc **số allocation và cấu trúc dữ liệu nội bộ**.
+Redis frees the allocations very quickly upon deletion. Yet a large Hash can hold many individually allocated fields and values; a large Sorted Set has lookup and ordering structures; a Stream has many nodes and entries. **Freeing cost depends not only on byte count**, but also on **the number of allocations and internal data structures**.
 
-### 2.1. Ví dụ hai key khác nhau rất nhiều
+### 2.1. Examples of Widely Varying Keys
 
-| Key | Kiểu dữ liệu | Nội dung | Nhận xét về việc free |
+| Key | Data type | Content | Notes on freeing |
 | --- | --- | --- | --- |
-| `cache:flag:42` | String | `"1"` | Thường rất ít công việc |
-| `cache:profile:42` | Hash | 8 field nhỏ | Tương đối nhẹ |
-| `analytics:daily:2026-11-29` | Hash | Hàng trăm nghìn field | Có thể nhiều allocation |
-| `followers:user42` | Set | Hàng triệu member | Có thể tốn CPU khi giải phóng |
-| `rank:global` | Sorted Set | Hàng triệu member/score | Cấu trúc phức tạp |
-| `events:tenant42` | Stream | Nhiều segment/entry | Phải giải phóng cấu trúc Stream |
+| `cache:flag:42` | String | `"1"` | Usually minimal work |
+| `cache:profile:42` | Hash | 8 small fields | Relatively light |
+| `analytics:daily:2026-11-29` | Hash | Hundreds of thousands of fields | Potentially many allocations |
+| `followers:user42` | Set | Millions of members | Can consume heavy CPU when freed |
+| `rank:global` | Sorted Set | Millions of members/scores | Complex structure |
+| `events:tenant42` | Stream | Many segments/entries | Must free Stream structure |
 
-**Không có ngưỡng “key lớn hơn 1 MB thì DEL chắc chắn chậm”** áp dụng cho mọi type. Một String lớn được lưu trong một số ít allocation có thể khác xa Hash cùng số byte nhưng hàng triệu field.
+**There is no universal "keys over 1 MB make DEL definitely slow" rule** across every type. A large String stored in a handful of allocations differs drastically from a Hash of the same byte size with millions of fields.
 
-### 2.2. Chi phí latency hay chi phí tài nguyên?
+### 2.2. Latency Cost vs. Resource Cost
 
-Khi dùng `DEL`, công việc free lớn có thể diễn ra trên đường thực thi lệnh và kéo dài thời gian các client khác phải đợi. Khi dùng `UNLINK`, một phần công việc đó được chuyển sang nền; **tổng CPU tiêu thụ không tự biến mất** mà được dời tới thread và thời điểm khác.
+With `DEL`, heavy freeing work can run right on the command execution path, stretching how long other clients wait. With `UNLINK`, part of that work shifts to the background; **total CPU consumed does not vanish**—it is deferred to another thread and time.
 
-Đây là tối ưu **độ trễ và cách phân bố công việc**, không phải thuật toán nén dữ liệu hoặc tăng dung lượng RAM.
+This optimizes **latency and work scheduling**, not data compression or RAM capacity.
 
-## 3. Hai pha cần tách: unlink keyspace và free object
+## 3. Two Phases to Separate: Keyspace Unlink and Object Freeing
 
-Hình dung một Redis node chứa một Hash lớn:
+Imagine a Redis node holding a huge Hash:
 
 ```mermaid
 flowchart TD
-    Client["Client gửi UNLINK bigHash"] --> Main["Luồng xử lý lệnh Redis"]
-    Main --> Lookup["Tìm key trong keyspace"]
-    Lookup --> Remove["Gỡ key khỏi dictionary / TTL metadata"]
-    Remove --> Cost{"Chi phí free object đáng kể?"}
-    Cost -->|"Không"| Inline["Giải phóng nhanh ngay"]
-    Cost -->|"Có"| Queue["Đưa object vào hàng đợi lazyfree"]
+    Client["Client sends UNLINK bigHash"] --> Main["Redis command thread"]
+    Main --> Lookup["Look up key in keyspace"]
+    Lookup --> Remove["Remove key from dictionary / TTL metadata"]
+    Remove --> Cost{"Significant object free cost?"}
+    Cost -->|"No"| Inline["Free quickly inline"]
+    Cost -->|"Yes"| Queue["Enqueue object into lazyfree queue"]
     Queue --> BIO["BIO_LAZY_FREE thread"]
-    BIO --> Free["Giải phóng allocations"]
-    Remove --> Reply["Client nhận số key đã xóa"]
+    BIO --> Free["Free allocations"]
+    Remove --> Reply["Client receives deleted key count"]
     Inline --> Reply
 ```
 
-Nhìn từ ứng dụng:
+From the application's view:
 
-- **Logical deletion:** key đã được gỡ khỏi keyspace của node, `GET`/`HGETALL`/`EXISTS` không còn truy cập dữ liệu cũ đó.
-- **Physical object reclamation:** vùng nhớ cho object được giải phóng bởi allocator, có thể chạy sau phản hồi `UNLINK`.
-- **Process RSS:** số trang nhớ vật lý gắn với tiến trình Redis theo hệ điều hành; không nhất thiết giảm cùng lúc với allocator được báo đã free.
+- **Logical deletion:** the key is removed from the node's keyspace; `GET`/`HGETALL`/`EXISTS` can no longer read that old data.
+- **Physical object reclamation:** memory regions for the object are freed by the allocator, possibly running after `UNLINK` replies.
+- **Process RSS:** physical memory pages attached to the Redis process per the OS; does not necessarily drop at the same instant the allocator marks memory free.
 
-### 3.1. Một key không thể đọc lại ngay khi UNLINK đã xóa nó
+### 3.1. A Key Cannot Be Read Once UNLINK Removes It
 
 ```bash
 redis-cli SET demo:lazy:single value
@@ -88,7 +88,7 @@ redis-cli UNLINK demo:lazy:single
 redis-cli EXISTS demo:lazy:single
 ```
 
-Kết quả hợp lý:
+Expected output:
 
 ```text
 SET      -> OK
@@ -96,17 +96,17 @@ UNLINK   -> (integer) 1
 EXISTS   -> (integer) 0
 ```
 
-**`UNLINK` không có nghĩa “key vẫn tồn tại cho đến khi background thread xong”**. Key đã bị bỏ khỏi keyspace; phần có thể trì hoãn là chi phí giải phóng object.
+**`UNLINK` does not mean "the key still exists until the background thread finishes"**. The key is gone from the keyspace; what can be deferred is the cost of freeing the object.
 
-### 3.2. Có thể free đồng bộ đối tượng nhỏ
+### 3.2. Small Objects May Be Freed Synchronously
 
-Không phải mọi `UNLINK` đều phải tạo một job nền. Redis có thể giải phóng đồng bộ object có chi phí rất nhỏ, tránh overhead scheduling/background work không cần thiết. Quyết định này dựa trên ước lượng chi phí nội bộ, vốn phụ thuộc loại object, encoding, số allocation và phiên bản Redis.
+Not every `UNLINK` spawns a background job. Redis can synchronously free very cheap objects, avoiding unnecessary scheduling/background thread overhead. This decision uses internal cost estimates depending on object type, encoding, allocation count, and Redis version.
 
-**Không dùng số key/byte đơn lẻ để suy luận chắc chắn rằng một `UNLINK` sẽ được free ở background.**
+**Do not use a single key/byte count to assert with certainty that a given `UNLINK` will run freeing in the background.**
 
-## 4. DEL và UNLINK: giống nhau ở logic, khác nhau ở đường free
+## 4. DEL and UNLINK: Identical Logic, Different Freeing Paths
 
-Hai lệnh đều xóa key khỏi keyspace, và đều trả **số key thực sự tồn tại đã được xóa**.
+Both commands delete keys from the keyspace, and both return **the number of existing keys actually removed**.
 
 ```bash
 redis-cli SET demo:lazy:a A
@@ -116,87 +116,87 @@ redis-cli DEL demo:lazy:a demo:lazy:missing
 redis-cli UNLINK demo:lazy:b demo:lazy:missing
 ```
 
-Kết quả dự kiến:
+Expected result:
 
 ```text
 DEL    -> 1
 UNLINK -> 1
 ```
 
-| Tiêu chí | `DEL` | `UNLINK` |
+| Criterion | `DEL` | `UNLINK` |
 | --- | --- | --- |
-| Xóa key ngay khỏi keyspace | Có | Có |
-| Trả số key đã xóa | Có | Có |
-| Chờ toàn bộ công việc free lớn trong lệnh | Có thể | Thường giảm bớt nhờ background free |
-| Độ phức tạp free object | Có thể tăng theo kích thước/cấu trúc | Công việc nặng có thể dời ra nền |
-| Phản hồi đồng nghĩa RSS giảm | **Không** | **Không** |
-| Có thể xóa nhiều key một lệnh | Có | Có |
-| Có đảm bảo toàn hệ thống không còn bản sao replica/client cache ngay | Không | Không |
-| Có giữ lại bản ghi để khôi phục | Không | Không |
+| Immediately removes key from keyspace | Yes | Yes |
+| Returns count of removed keys | Yes | Yes |
+| Waits for all heavy freeing work inline | Potentially | Usually reduced via background free |
+| Object freeing complexity | Scales with size/structure | Heavy work can move to background |
+| Reply implies RSS dropped | **No** | **No** |
+| Can delete multiple keys in one command | Yes | Yes |
+| Guarantees replicas/client caches immediately lose copies | No | No |
+| Retains records for recovery | No | No |
 
-### 4.1. Độ phức tạp tính toán
+### 4.1. Computational Complexity
 
-Theo ngữ nghĩa Redis:
+Per Redis semantics:
 
-- `DEL` có thể cần công việc tỷ lệ với cấu trúc object được giải phóng, ví dụ số phần tử của List/Set/Hash/Sorted Set, với chi tiết phụ thuộc encoding.
-- `UNLINK` gỡ mỗi key khỏi keyspace với chi phí ngắn trên đường lệnh, còn phần giải phóng tốn công có thể thực hiện bất đồng bộ.
-- Tổng thời gian làm sạch RAM vẫn phụ thuộc số allocation/object mà Redis cần giải phóng; không thể nói chi phí tổng của `UNLINK` luôn là O(1).
+- `DEL` can require work proportional to the freed object's structure, e.g., element counts of List/Set/Hash/Sorted Set, with details depending on encoding.
+- `UNLINK` detaches each key from the keyspace with short command-path cost, while expensive freeing can execute asynchronously.
+- Total time to clear RAM still depends on how many allocations/objects Redis must free; you cannot claim the total cost of `UNLINK` is always O(1).
 
-**Phân biệt latency của command với tổng CPU cần giải phóng bộ nhớ.** Đó là điều quan trọng khi benchmark.
+**Separate command latency from total CPU needed to free memory.** That distinction is crucial when benchmarking.
 
-### 4.2. Trường hợp vẫn dùng DEL
+### 4.2. Cases Where DEL Still Makes Sense
 
-`DEL` không phải lệnh “sai” hay đã lỗi thời. Nó phù hợp khi:
+`DEL` is neither a "wrong" nor an obsolete command. It fits when:
 
-- Key nhỏ, số allocation ít, chi phí free không đáng kể.
-- Bạn muốn hành vi đơn giản và đã đo `DEL` không ảnh hưởng tail latency.
-- Đang vận hành một phiên bản/cấu hình mà đường free của `UNLINK` không đem lại lợi ích đáng kể.
-- Workflow đã được kiểm chứng với `DEL` và không có nhu cầu thay đổi.
+- Keys are small with few allocations and negligible freeing cost.
+- You want simple behavior and measurements show `DEL` does not hurt tail latency.
+- Running a version/configuration where `UNLINK`'s freeing path yields no meaningful gain.
+- Workflows are already validated with `DEL` and have no need to change.
 
-Ngược lại, với key lớn có nguy cơ gây spike latency, **`UNLINK` thường là ứng viên ưu tiên thử nghiệm**.
+Conversely, for large keys risking latency spikes, **`UNLINK` is usually the preferred candidate to test**.
 
-## 5. Vì sao UNLINK không phải phép giải phóng RAM tức thì?
+## 5. Why Is UNLINK Not Instantaneous RAM Liberation?
 
-Giả sử ứng dụng có Hash chiếm nhiều RAM. Sau `UNLINK`:
+Suppose an app holds a Hash occupying substantial RAM. After `UNLINK`:
 
 ```text
-T0   UNLINK demo:lazy:large-hash trả 1
-T1   EXISTS demo:lazy:large-hash trả 0
-T2   lazyfree_pending_objects có thể còn > 0
-T3   Background thread hoàn thành free
-T4   used_memory có thể giảm
-T5   used_memory_rss có thể chưa giảm vì allocator giữ trang
+T0   UNLINK demo:lazy:large-hash returns 1
+T1   EXISTS demo:lazy:large-hash returns 0
+T2   lazyfree_pending_objects may still be > 0
+T3   Background thread completes freeing
+T4   used_memory may decrease
+T5   used_memory_rss may not drop yet as allocator retains pages
 ```
 
-Thứ tự thời điểm mang tính khái niệm. Việc tài khoản bộ nhớ được cập nhật và cách job được gom phụ thuộc Redis implementation; không xây hệ thống dựa vào một lịch hẹn chính xác giữa T2–T5.
+This timeline is conceptual. Exact memory-accounting updates and job batching depend on the Redis implementation; never build systems relying on exact timing across T2–T5.
 
-### 5.1. `used_memory` và RSS phản ánh hai lớp khác nhau
+### 5.1. used_memory and RSS Reflect Different Layers
 
-- **`used_memory`:** lượng bộ nhớ Redis allocator báo đang sử dụng theo cách Redis thống kê.
-- **`used_memory_rss`:** lượng resident memory của tiến trình Redis từ hệ điều hành.
-- **`mem_fragmentation_ratio`:** chỉ số ước lượng phân mảnh/độ chênh, dễ bị ảnh hưởng bởi overhead và trạng thái allocator.
-- **`allocator_allocated`, `allocator_active`, `allocator_resident`:** các lớp thông tin allocator có thể có theo build/version.
-- **`lazyfree_pending_objects`:** số object còn trong backlog công việc lazy freeing ở thời điểm đo.
+- **`used_memory`:** memory reported by the Redis allocator as in use per Redis accounting.
+- **`used_memory_rss`:** resident memory of the Redis process from the OS.
+- **`mem_fragmentation_ratio`:** fragmentation/divergence estimate, easily affected by overhead and allocator state.
+- **`allocator_allocated`, `allocator_active`, `allocator_resident`:** allocator tiers exposed depending on build/version.
+- **`lazyfree_pending_objects`:** number of objects remaining in the lazy-freeing backlog at measurement time.
 
-Khi object được free, Redis allocator có thể giữ các trang memory để tái sử dụng. Do đó **RSS không giảm ngay không đủ chứng minh `UNLINK` bị lỗi**.
+Once objects are freed, the Redis allocator can keep memory pages for reuse. Therefore **RSS failing to drop immediately does not prove `UNLINK` failed**.
 
-### 5.2. `MEMORY USAGE` sau khi key biến mất
+### 5.2. MEMORY USAGE After the Key Vanishes
 
 ```bash
 redis-cli MEMORY USAGE demo:lazy:large-hash
 ```
 
-Nếu key không còn tồn tại, phản hồi sẽ là null. Điều này nói rằng **key không còn trong keyspace**, chứ không phải chứng nhận toàn bộ memory của tiến trình hoặc hệ điều hành đã được trả lại.
+If the key no longer exists, the reply is null. This tells you **the key is gone from the keyspace**, not that all process or OS memory has been returned.
 
-### 5.3. Không coi Redis free giống giải phóng disk
+### 5.3. Do Not Equate Redis Freeing with Disk Deletion
 
-`UNLINK` không tự xóa file `dump.rdb` hay rewrite AOF ngay lập tức. Persistence được quản lý theo đường riêng; một RDB/AOF hiện có có thể vẫn chứa dữ liệu theo thời điểm ghi snapshot/log trước đó cho tới khi lifecycle persistence cập nhật.
+`UNLINK` does not immediately delete `dump.rdb` or rewrite the AOF. Persistence follows its own lifecycle; existing RDB/AOF files can still hold prior snapshot/log data until the persistence lifecycle rotates them.
 
-Nếu bài toán là tuân thủ xóa dữ liệu nhạy cảm khỏi mọi bản sao/backup, **xóa key trên primary không tự hoàn thành toàn bộ quy trình data retention/purge**.
+If compliance requires purging sensitive data from every copy/backup, **deleting keys on the primary does not complete the entire data retention/purge workflow**.
 
-## 6. BIO_LAZY_FREE và thread nền
+## 6. BIO_LAZY_FREE and Background Threads
 
-Redis sử dụng các **background I/O workers** cho một số tác vụ ngoài luồng lệnh chính. Lazy freeing có đường xử lý nền riêng, thường được gọi là **BIO_LAZY_FREE**, nhằm giải phóng object tốn kém mà không giữ main thread chờ toàn bộ việc free.
+Redis uses **background I/O workers** for tasks outside the main command loop. Lazy freeing has a dedicated background pipeline, often called **BIO_LAZY_FREE**, to free expensive objects without stalling the main thread waiting for full deallocation.
 
 ```mermaid
 sequenceDiagram
@@ -205,82 +205,82 @@ sequenceDiagram
     participant Queue as Lazyfree queue
     participant BIO as BIO_LAZY_FREE
     App->>Main: UNLINK key:large
-    Main->>Main: Gỡ key khỏi keyspace
-    Main->>Queue: Gửi object cần free
+    Main->>Main: Detach key from keyspace
+    Main->>Queue: Enqueue object to free
     Main-->>App: (integer) 1
     App->>Main: EXISTS key:large
     Main-->>App: (integer) 0
-    Queue->>BIO: Chuyển job
-    BIO->>BIO: Giải phóng allocations
-    Note over BIO: RAM allocator/RSS có thể giảm sau
+    Queue->>BIO: Dispatch job
+    BIO->>BIO: Free allocations
+    Note over BIO: Allocator RAM/RSS may drop later
 ```
 
-### 6.1. Lợi ích thực tế
+### 6.1. Practical Benefits
 
-- Giảm nguy cơ một lần xóa object rất lớn làm tăng **p99 latency** của các command khác.
-- Hữu ích với cache theo tenant, session data nhiều field, kết quả batch lớn, Stream/Sorted Set hoặc dữ liệu nhập/xóa theo đợt.
-- Giúp tách công việc free lớn khỏi thời gian phản hồi của lệnh xóa.
+- Reduces risk that deleting one huge object spikes **p99 latency** for other commands.
+- Useful for per-tenant caches, multi-field session data, large batch outputs, Streams/Sorted Sets, or batch ingest/cleanup data.
+- Decouples heavy freeing work from the delete command's response time.
 
-### 6.2. Giới hạn cần hiểu
+### 6.2. Limitations to Understand
 
-- Thread nền cũng dùng **CPU** và cạnh tranh cache/memory bandwidth với main thread.
-- Một queue lazyfree lớn có thể giữ nhiều object còn chờ free, khiến **RAM thực tế tăng tạm thời**.
-- Một key có object lớn có thể tốn thời gian free dù main thread đã trả reply.
-- Số thread, chính sách scheduling và cách Redis ước lượng free effort thay đổi theo phiên bản; không thiết kế SLA dựa vào số thread nội bộ cố định.
-- **Không** thay thế kế hoạch limit, TTL, eviction, data modeling hay capacity.
+- Background threads also consume **CPU** and contend with the main thread for cache/memory bandwidth.
+- A large lazyfree queue can hold many pending objects, causing **actual RAM to rise temporarily**.
+- A key with a massive object can take time to free even after the main thread replied.
+- Thread count, scheduling policies, and Redis's free-effort estimation vary by version; never base SLAs on fixed internal thread counts.
+- Does **not** replace limits, TTLs, eviction, data modeling, or capacity planning.
 
-### 6.3. Không có “async” cho mọi thứ
+### 6.3. Not Everything Is "Async"
 
-`UNLINK` **không** làm thao tác tìm key, xóa entry khỏi dictionary và phần metadata liên quan chạy hoàn toàn nền. Một phần công việc vẫn nằm trên đường command; đó là lý do batch nhiều key hoặc một lượng request UNLINK cực lớn vẫn có thể gây latency spike.
+`UNLINK` **does not** offload key lookup, dictionary entry removal, and related metadata work completely to the background. Part of the work remains on the command path; hence batching many keys or flooding huge `UNLINK` volumes can still spike latency.
 
-## 7. Redis ước lượng đối tượng cần lazy free như thế nào?
+## 7. How Does Redis Estimate Which Objects Need Lazy Freeing?
 
-Redis có thể đánh giá **ước lượng số allocation** hoặc công việc free của value và quyết định:
+Redis can inspect **estimated allocation counts** or freeing effort of a value and decide:
 
-- Free ngay vì object nhỏ.
-- Đưa sang background vì object lớn/cấu trúc tốn công.
+- Free inline because the object is small.
+- Defer to background because the object/structure is large and expensive.
 
-Một số implementation có ngưỡng nội bộ để tránh overhead thread khi chỉ có ít allocation. **Đây không phải tham số application được bảo đảm ổn định giữa phiên bản**. Nếu muốn biết một loại dữ liệu thực tế có hưởng lợi, hãy đo trên phiên bản Redis đã triển khai.
+Some implementations have an internal threshold to avoid thread scheduling overhead when only a few allocations exist. **This is not a public application contract guaranteed stable across versions.** To know whether a specific data type benefits, measure on your deployed Redis version.
 
-### 7.1. Số member không luôn bằng số allocation
+### 7.1. Member Count Does Not Always Equal Allocation Count
 
-Một Hash được lưu bằng encoding nén, một List dạng quicklist, một Set dạng cấu trúc khác nhau có thể có tỷ lệ allocation khác nhau. Vì thế:
+A compactly encoded Hash, a `quicklist` List, and Sets of different structures have different allocation ratios. Hence:
 
 ```text
-50.000 field trong một Hash
-≠ 50.000 allocation chắc chắn cần free
+50,000 fields in a Hash
+≠ 50,000 allocations necessarily needing freeing
 ```
 
-Tương tự, một String rất lớn nhưng bố trí trong một allocation khác một Set gồm rất nhiều member nhỏ. Đừng thiết kế “khi `HLEN > 1000` thì dùng UNLINK, còn dưới đó DEL” như quy tắc tuyệt đối nếu chưa benchmark.
+Likewise, one huge String laid out in a single allocation differs from a Set of many tiny members. Never hardcode a blanket rule like "use `UNLINK` when `HLEN > 1000`, `DEL` below" without benchmarking.
 
-### 7.2. Dùng đo thực nghiệm thay suy luận chủ quan
+### 7.2. Use Empirical Measurement Over Guesswork
 
-Một thử nghiệm đúng phải giữ tương đương:
+A valid experiment holds constant:
 
-- Cùng data type và encoding.
-- Cùng số phần tử và kích thước value.
-- Cùng Redis version và allocator.
-- Cùng tải nền.
-- Cùng cách đo command latency, server CPU, peak RAM và pending lazyfree.
+- Same data type and encoding.
+- Same element counts and value sizes.
+- Same Redis version and allocator.
+- Same background load.
+- Same measurements of command latency, server CPU, peak RAM, and pending lazyfree.
 
-Nếu chỉ đo thời gian round-trip của `UNLINK` nhỏ hơn `DEL`, bạn **chưa đo được** chi phí tổng của việc free.
+Merely timing a faster round-trip for `UNLINK` than `DEL` **has not measured** the total cost of freeing.
 
-## 8. Cấu hình lazy freeing: nhiều nguồn xóa khác nhau
+## 8. Lazy Freeing Configuration: Multiple Deletion Sources
 
-Các option `lazyfree-*` cho Redis biết khi nào nên ưu tiên đường lazy freeing cho những **nguồn xóa cụ thể**.
+The `lazyfree-*` options tell Redis when to prefer the lazy-freeing path for **specific deletion sources**.
 
-| Cấu hình | Kịch bản chính | Ý nghĩa |
+| Config | Primary scenario | Meaning |
 | --- | --- | --- |
-| `lazyfree-lazy-user-del` | Lệnh `DEL` do client gửi | Cho phép DEL theo đường xóa bất đồng bộ tương tự UNLINK khi phù hợp |
-| `lazyfree-lazy-server-del` | Xóa object cũ ngầm do Redis xử lý, ví dụ overwrite | Giảm chi phí free trên server-side implicit deletions |
-| `lazyfree-lazy-expire` | Key hết hạn TTL | Có thể đưa free object hết hạn sang nền |
-| `lazyfree-lazy-eviction` | Key bị evict do maxmemory | Có thể đưa free object bị evict sang nền |
-| `lazyfree-lazy-user-flush` | `FLUSHDB`/`FLUSHALL` không chỉ rõ SYNC/ASYNC | Ảnh hưởng hành vi mặc định của flush do user |
-| `replica-lazy-flush` | Replica cần loại dataset cũ khi đồng bộ đầy đủ | Có thể dùng đường giải phóng nền trong các trường hợp được hỗ trợ |
+| `lazyfree-lazy-user-del` | Client-sent `DEL` commands | Allows `DEL` to follow an asynchronous free path like `UNLINK` when eligible |
+| `lazyfree-lazy-server-del` | Implicit deletion of old objects by Redis, e.g., overwrites | Reduces freeing cost on server-side implicit deletions |
+| `lazyfree-lazy-expire` | Keys expiring by TTL | Can offload freeing expired objects to background |
+| `lazyfree-lazy-eviction` | Keys evicted by `maxmemory` | Can offload freeing evicted objects to background |
+| `lazyfree-lazy-user-flush` | `FLUSHDB`/`FLUSHALL` without explicit `SYNC`/`ASYNC` | Controls default behavior of user-triggered flushes |
+| `replica-lazy-flush` | Replica discarding old dataset during full sync | Can use background freeing in supported cases |
 
-**Đây không phải một công tắc “bật lazyfree cho mọi hoạt động”.** Một số lệnh như `UNLINK` và `FLUSHDB ASYNC` đã có ngữ nghĩa riêng, còn các option quyết định nguồn implicit delete hoặc hành vi mặc định cụ thể.
+**This is not a single toggle "enabling lazyfree for everything".** Commands like `UNLINK` and `FLUSHDB ASYNC` carry explicit intent, while these options govern implicit deletion sources or specific defaults.
 
-### 8.1. Xem cấu hình thực tế
+### 8.1. Checking Active Configuration
 
 ```bash
 redis-cli CONFIG GET lazyfree-lazy-user-del
@@ -291,132 +291,132 @@ redis-cli CONFIG GET lazyfree-lazy-user-flush
 redis-cli CONFIG GET replica-lazy-flush
 ```
 
-Các cấu hình có thể bị chặn trên managed Redis hoặc bởi ACL. Một bản Redis hoặc dịch vụ không hỗ trợ option được nêu có thể trả lỗi; hãy **kiểm tra version** thay vì giả định mọi option đều có trên mọi instance.
+These configs can be blocked on managed Redis or via ACLs. A Redis version or service not supporting a listed option may return an error; **check version** rather than assuming every option exists everywhere.
 
-### 8.2. Khi nào dùng `CONFIG SET`?
+### 8.2. When to Use `CONFIG SET`?
 
-Chỉ thực hiện trên lab hoặc change window đã được phê duyệt:
+Only execute in a lab or an approved change window:
 
 ```bash
 redis-cli CONFIG SET lazyfree-lazy-user-del yes
 redis-cli CONFIG GET lazyfree-lazy-user-del
 ```
 
-Khi bật option này, client vẫn có thể gửi `DEL`, nhưng Redis có thể áp dụng cách xóa “lazy” theo cấu hình cho object phù hợp. Không khẳng định mọi DEL nhất thiết tạo một job background.
+When enabled, clients can still send `DEL`, yet Redis can apply configured lazy deletion for eligible objects. Do not claim every `DEL` necessarily spawns a background job.
 
-**Khác với `UNLINK`:** `UNLINK` biểu đạt rõ ý định xóa key theo hướng asynchronous freeing; bật `lazyfree-lazy-user-del` thay đổi hành vi mặc định khi **ứng dụng đang gửi DEL**.
+**Difference from `UNLINK`:** `UNLINK` explicitly expresses asynchronous-freeing intent; enabling `lazyfree-lazy-user-del` changes default behavior when **applications are sending `DEL`**.
 
-### 8.3. Cấu hình runtime không chắc tồn tại qua restart
+### 8.3. Runtime Configs May Not Survive Restarts
 
-`CONFIG SET` thay đổi trạng thái đang chạy. Tùy cách triển khai Redis, thay đổi có thể phải được lưu bằng cấu hình khai báo/qua quản lý container, ConfigMap hoặc cơ chế tương đương.
+`CONFIG SET` modifies running state. Depending on how Redis is deployed, changes may need to be persisted via declarative config, container management, ConfigMaps, or equivalent mechanisms.
 
-Đừng bật option trong production một lần rồi giả định restart/rolling deployment vẫn giữ. Đồng thời, `CONFIG REWRITE` chỉ dùng khi file config và quyền ghi được quản lý phù hợp, không phải lệnh cần thiết cho bài lab.
+Never flip an option once in production and assume restarts/rolling deployments keep it. Likewise, `CONFIG REWRITE` should only be used when config files and write permissions are properly managed, and is unnecessary for lab exercises.
 
-## 9. Xóa ngầm khi overwrite: lazyfree-lazy-server-del
+## 9. Implicit Deletion on Overwrite: lazyfree-lazy-server-del
 
-Một thao tác ghi có thể **thay thế** object cũ bằng object mới. Ví dụ:
+A write operation can **replace** an old object with a new object. For example:
 
 ```bash
 redis-cli HSET demo:lazy:profile:42 name Linh tier gold
 redis-cli SET demo:lazy:profile:42 "replaced"
 ```
 
-Nếu Redis cho phép overwrite key với kiểu/value mới, object Hash cũ cần được giải phóng. Cấu hình `lazyfree-lazy-server-del` có thể ảnh hưởng đường giải phóng ở những trường hợp **server-side implicit deletion** được hỗ trợ.
+If Redis allows overwriting the key with a new type/value, the old Hash object must be freed. `lazyfree-lazy-server-del` affects the freeing path in supported **server-side implicit deletion** cases.
 
-Điểm cần phân biệt:
+Key distinctions:
 
-- `UNLINK`: ứng dụng chủ động yêu cầu xóa key.
-- `DEL`: ứng dụng chủ động yêu cầu xóa key, có thể chịu `lazyfree-lazy-user-del`.
-- **Overwrite**: Redis cần xử lý object cũ dù application không gọi DEL/UNLINK.
-- `EXPIRE`: key hết hạn do thời gian, không phải overwrite.
-- **Eviction**: Redis chọn key để loại theo chính sách bộ nhớ.
+- `UNLINK`: application explicitly requests deleting a key.
+- `DEL`: application explicitly requests deleting a key, potentially governed by `lazyfree-lazy-user-del`.
+- **Overwrite**: Redis must dispose of the old object even though the app did not call `DEL`/`UNLINK`.
+- `EXPIRE`: key expires by time, not overwrite.
+- **Eviction**: Redis chooses keys to remove per memory policy.
 
-### 9.1. Đừng suy rằng mọi update field đều xóa toàn object
+### 9.1. Do Not Assume Every Field Update Deletes the Whole Object
 
-`HSET` một field của Hash thường cập nhật value/field trong cùng object; `SET` lên một Hash key thay toàn key là tình huống khác. Mỗi lệnh có logic cấp phát/giải phóng riêng, không nhất thiết chịu mọi config lazyfree giống nhau.
+`HSET` on one Hash field usually updates a field/value inside the existing object; `SET` on a Hash key replacing the whole key is different. Each command has its own allocation/deallocation logic and does not necessarily obey every lazyfree config identically.
 
-**Không** cố tạo một key mới dưới cùng tên mỗi lần chỉ vì muốn kích hoạt lazyfree; cách này có thể gây memory peak, invalidation và thay đổi TTL ngoài ý muốn.
+**Do not** deliberately overwrite whole keys under the same name every time just to trigger lazyfree; that can cause memory peaks, invalidation bugs, and unintended TTL changes.
 
-## 10. TTL expiration và lazyfree-lazy-expire
+## 10. TTL Expiration and lazyfree-lazy-expire
 
-Redis loại key hết hạn bằng các cơ chế expiration, gồm kiểm tra khi truy cập và quá trình chủ động quét/thu hồi key hết hạn. Khi một **key lớn** hết hạn, công việc giải phóng nó có thể gây độ trễ nếu thực hiện đồng bộ.
+Redis removes expired keys via expiration mechanisms, including access-time checks and active expiration scanning. When a **large key** expires, freeing it synchronously can cause latency spikes.
 
-`lazyfree-lazy-expire yes` cho phép Redis dùng đường lazy freeing cho những object bị xóa vì hết hạn, khi phù hợp.
+`lazyfree-lazy-expire yes` allows Redis to use the lazy-freeing path for objects deleted due to expiration, when appropriate.
 
-### 10.1. TTL vẫn quyết định thời điểm key không còn hợp lệ
+### 10.1. TTL Still Governs When a Key Stops Being Valid
 
 ```bash
 redis-cli SET demo:lazy:session "token" EX 10
 redis-cli TTL demo:lazy:session
 ```
 
-Sau khi hết TTL, key không được trả như giá trị còn hợp lệ. Nhưng điều đó không có nghĩa Redis luôn đã giải phóng mọi page RSS của key vào đúng mili giây TTL = 0.
+Once TTL expires, the key is no longer returned as valid. Yet that does not mean Redis has always returned every RSS page of the key at the exact millisecond `TTL = 0`.
 
-### 10.2. Phân biệt ba thời điểm
+### 10.2. Distinguish Three Points in Time
 
-1. **Deadline TTL** theo metadata của key.
-2. **Thời điểm Redis nhận ra/loại key** bằng passive hoặc active expiration.
-3. **Thời điểm allocations được free và allocator/RSS phản ánh thay đổi**.
+1. **TTL deadline** per key metadata.
+2. **When Redis detects/removes the key** via passive or active expiration.
+3. **When allocations are freed and allocator/RSS reflect the change**.
 
-Bật lazyfree chỉ tác động phần giải phóng có thể trì hoãn, **không biến expiration thành hệ thống scheduler chính xác đến từng mili giây**.
+Enabling lazyfree only affects deferrable freeing work; it **does not turn expiration into a millisecond-accurate scheduler**.
 
-### 10.3. Không thay mô hình TTL bằng background deletion
+### 10.3. Do Not Substitute Background Deletion for TTL Modeling
 
-Nếu cache lớn hết hạn đồng loạt, hệ thống có thể gặp:
+If large caches expire together simultaneously, the system can face:
 
-- Nhiều cache miss cùng lúc.
-- Tải rebuild đổ xuống database.
-- Nhiều object cần free.
-- Nhiều key được tạo mới trong khi object cũ còn chờ giải phóng.
+- Many simultaneous cache misses.
+- Rebuild load crashing into the database.
+- Many objects needing freeing.
+- Many new keys allocated while old objects still await freeing.
 
-Lazyfree giảm một phần chi phí free trên luồng lệnh, nhưng **không giải quyết cache stampede hay tăng tải nguồn**. Cần TTL jitter, single-flight/locking hợp lý và giới hạn concurrency.
+Lazyfree cuts part of the command-thread freeing cost, yet **does not solve cache stampedes or source overload**. You need TTL jitter, proper single-flight/locking, and concurrency caps.
 
-## 11. Eviction và lazyfree-lazy-eviction
+## 11. Eviction and lazyfree-lazy-eviction
 
-**Eviction** là Redis tự loại key để tuân thủ `maxmemory` theo `maxmemory-policy`. Không phải mọi key bị xóa do TTL đều là eviction, và không phải mọi `UNLINK` đều là eviction.
+**Eviction** is Redis proactively removing keys to obey `maxmemory` per `maxmemory-policy`. Not every TTL deletion is eviction, and not every `UNLINK` is eviction.
 
-Ví dụ cấu hình lab:
+Lab check example:
 
 ```bash
 redis-cli CONFIG GET maxmemory
 redis-cli CONFIG GET maxmemory-policy
 ```
 
-Các nhóm chính sách phổ biến:
+Common policy groups:
 
-- `noeviction`: khi memory limit bị chạm, những thao tác cần thêm bộ nhớ có thể bị từ chối.
-- `allkeys-lru`, `allkeys-lfu`, `allkeys-random`: chọn key trong phạm vi toàn keyspace theo ước lượng/chiến lược tương ứng.
-- `volatile-lru`, `volatile-lfu`, `volatile-random`, `volatile-ttl`: chỉ xét key có TTL theo chính sách.
-- Các policy có cách đánh đổi hit rate và độ ổn định khác nhau, không có một policy tốt nhất cho mọi workload.
+- `noeviction`: when memory limit is reached, operations needing extra memory can be rejected.
+- `allkeys-lru`, `allkeys-lfu`, `allkeys-random`: select keys across the entire keyspace per respective estimation/strategy.
+- `volatile-lru`, `volatile-lfu`, `volatile-random`, `volatile-ttl`: consider only keys with TTL per policy.
+- Policies trade off hit rate and stability differently; no single policy fits all workloads.
 
-### 11.1. Khi bật lazyfree-lazy-eviction
+### 11.1. When lazyfree-lazy-eviction Is Enabled
 
-`lazyfree-lazy-eviction yes` có thể chuyển việc giải phóng object bị evict sang background, giảm tác động của một số thao tác thu hồi object lớn lên main thread.
+`lazyfree-lazy-eviction yes` can offload freeing evicted objects to the background, curbing the main-thread impact of evicting large objects.
 
-Tuy nhiên, **eviction đang xảy ra vì Redis cần có bộ nhớ**. Nếu chỉ gỡ key khỏi keyspace mà bytes còn chờ free, memory có thể tiếp tục cao hoặc tạm thời vượt mục tiêu trong lúc background thread xử lý.
+However, **eviction happens because Redis needs memory**. If keys leave the keyspace while bytes still sit awaiting freeing, memory can remain high or temporarily overshoot target while the background thread catches up.
 
-Kết quả có thể là:
+Possible consequences:
 
-- `evicted_keys` tăng, nhưng `used_memory` chưa giảm tương ứng ngay.
-- `lazyfree_pending_objects` tăng.
-- Áp lực memory/allocator/RSS vẫn lớn, đặc biệt khi ghi nhanh.
-- Những command cần thêm RAM vẫn có thể lỗi hoặc latency cao theo chính sách và trạng thái thực.
+- `evicted_keys` rises, yet `used_memory` does not fall proportionally right away.
+- `lazyfree_pending_objects` rises.
+- Memory/allocator/RSS pressure stays high, especially under rapid writes.
+- Commands needing more RAM can still fail or suffer high latency depending on policy and actual state.
 
-### 11.2. Đừng dùng lazy eviction để chữa maxmemory cấu hình quá nhỏ
+### 11.2. Do Not Use Lazy Eviction to Fix an Undersized maxmemory
 
-Nếu dataset làm việc bình thường đã lớn hơn RAM khả dụng, lazyfree không tạo ra bộ nhớ mới. Cần điều chỉnh:
+If the normal working dataset exceeds available RAM, lazyfree does not invent new memory. You must adjust:
 
-- Dung lượng dữ liệu/TTL/định dạng key.
-- Chính sách cache và chiến lược loại dữ liệu.
-- Phân phối shard/hot keys trong Redis Cluster.
-- `maxmemory` so với RAM hệ điều hành và overhead/replication/persistence.
-- Resource headroom cho fork, COW, buffer và background free.
+- Data size/TTL/key format.
+- Cache policy and data-pruning strategy.
+- Shard/hot-key distribution in Redis Cluster.
+- `maxmemory` relative to OS RAM and replication/persistence overhead.
+- Resource headroom for fork, COW, buffers, and background freeing.
 
-**Chỉ tăng `maxmemory` hay bật lazyfree** mà không tính headroom vật lý có thể làm OOM-killer can thiệp vào tiến trình.
+**Merely raising `maxmemory` or enabling lazyfree** without budgeting physical headroom can invite the OOM-killer to terminate the process.
 
-## 12. FLUSHDB/FLUSHALL ASYNC: xóa toàn keyspace theo hai tầng
+## 12. FLUSHDB/FLUSHALL ASYNC: Two-Layer Whole-Keyspace Deletion
 
-Redis hỗ trợ `FLUSHDB` và `FLUSHALL` với các lựa chọn như `SYNC` và `ASYNC` trên những phiên bản hỗ trợ.
+Redis supports `FLUSHDB` and `FLUSHALL` with options such as `SYNC` and `ASYNC` on supported versions.
 
 ```redis
 FLUSHDB ASYNC
@@ -425,85 +425,85 @@ FLUSHALL ASYNC
 FLUSHALL SYNC
 ```
 
-**Đây là các lệnh phá hủy dữ liệu.** Không thực hiện trên môi trường dùng chung chỉ để kiểm tra lazy freeing.
+**These are data-destructive commands.** Never execute them on shared environments just to test lazy freeing.
 
-### 12.1. `FLUSHDB ASYNC` hoạt động ở mức logical keyspace
+### 12.1. `FLUSHDB ASYNC` Works at the Logical Keyspace Level
 
-Khi bắt đầu flush bất đồng bộ, Redis có thể tách cấu trúc keyspace cũ để các key đó **không còn truy cập được theo database**, rồi background thread giải phóng dữ liệu cũ. Tức là client có thể bắt đầu sử dụng database mới trong khi old allocations vẫn còn chờ free.
+When starting an async flush, Redis can detach the old keyspace structures so those keys **are no longer accessible from the database**, and then a background thread frees the old data. Thus clients can start using the fresh database while old allocations still await freeing.
 
-Một điểm quan trọng được Redis nêu cho asynchronous flushing: **các key mới được tạo sau thời điểm bắt đầu flush không bị xóa bởi chính đợt flush cũ đó**.
+An important property Redis documents for asynchronous flushing: **new keys created after the flush starts are not deleted by that earlier flush**.
 
-### 12.2. FLUSHDB khác FLUSHALL
+### 12.2. FLUSHDB Differs from FLUSHALL
 
-- `FLUSHDB`: xóa database được chọn.
-- `FLUSHALL`: xóa mọi database của instance.
-- Redis Cluster chỉ dùng database 0, và một `FLUSHDB` chạy trên một node **không phải thao tác “xóa toàn cluster” có transaction toàn cục**.
-- Những command này **không thay retention/backup/compliance workflow**.
+- `FLUSHDB`: clears the selected database.
+- `FLUSHALL`: clears every database on the instance.
+- Redis Cluster uses only database 0, and running `FLUSHDB` on one node **is not a globally transactional "flush entire cluster" operation**.
+- These commands **do not replace retention/backup/compliance workflows**.
 
 ### 12.3. `lazyfree-lazy-user-flush`
 
-Cấu hình này ảnh hưởng hành vi mặc định của `FLUSHDB`/`FLUSHALL` **khi không chỉ rõ `ASYNC` hay `SYNC`**. Đừng dựa vào giá trị mặc định giả định trên một phiên bản hoặc managed service khác:
+This configuration controls the default behavior of `FLUSHDB`/`FLUSHALL` **when neither `ASYNC` nor `SYNC` is specified**. Never rely on assumed defaults from another version or managed service:
 
 ```bash
 redis-cli CONFIG GET lazyfree-lazy-user-flush
 ```
 
-Trong automation thật, nên chọn rõ sync/async nếu Redis version hỗ trợ và cách thức xóa đã được chấp thuận, tránh thay đổi ngữ nghĩa do môi trường khác cấu hình.
+In real automation, explicitly specify sync/async if supported by the Redis version and approved for deletion, preventing semantic shifts across differently configured environments.
 
-## 13. Replica và replica-lazy-flush trong full synchronization
+## 13. Replicas and replica-lazy-flush During Full Synchronization
 
-Khi replica phải **đồng bộ đầy đủ** từ primary, nó có thể cần loại bỏ dataset trước đó rồi nạp snapshot RDB mới. Với dataset lớn, việc free các object cũ có thể tạo chi phí đáng kể.
+When a replica must perform a **full synchronization** from the primary, it may need to discard its prior dataset before loading a new RDB snapshot. On large datasets, freeing old objects can incur substantial cost.
 
-Cấu hình `replica-lazy-flush` (tên trường hợp dùng trong Redis) ảnh hưởng cách replica giải phóng dữ liệu cũ trong những đường full synchronization được hỗ trợ.
+The `replica-lazy-flush` setting (Redis config name) governs how replicas free old data during supported full synchronization paths.
 
-### 13.1. Không nhầm với replication backlog
+### 13.1. Do Not Confuse with Replication Backlog
 
-- **Replication backlog:** giữ phần recent replication stream trên primary để có cơ hội partial resync sau outage.
-- **replica-lazy-flush:** liên quan cách giải phóng dataset cũ khi replica full sync.
-- **UNLINK:** lệnh ứng dụng chủ động xóa một hoặc nhiều key.
-- **FLUSHDB ASYNC:** xóa logical keyspace của một Redis database trên một instance.
+- **Replication backlog:** holds recent replication stream history on the primary to enable partial resync after outages.
+- **`replica-lazy-flush`:** governs how old datasets are freed when a replica full-syncs.
+- **`UNLINK`:** application command explicitly deleting one or more keys.
+- **`FLUSHDB ASYNC`:** clears the logical keyspace of one Redis database on one instance.
 
-Backlog nhỏ làm replica dễ phải full sync; `replica-lazy-flush` có thể ảnh hưởng chi phí loại dataset cũ **khi full sync xảy ra**, nhưng không sửa được nguyên nhân backlog thiếu.
+A tiny backlog pushes replicas into full syncs; `replica-lazy-flush` can change the cost of dropping old datasets **when a full sync happens**, yet never fixes an undersized backlog.
 
-### 13.2. Memory peak lúc full sync
+### 13.2. Memory Peak During Full Sync
 
-Một replica đang nạp RDB mới có thể cần memory cho snapshot mới trong lúc object cũ còn được giữ để lazy free. Do đó phải tính headroom cho:
+A replica loading a new RDB may need memory for the incoming snapshot while old objects remain queued for lazy freeing. Thus reserve headroom for:
 
-- Dataset cũ chờ free.
-- Dữ liệu/snapshot mới được nạp.
+- Old dataset awaiting freeing.
+- Newly loaded data/snapshot.
 - Replication buffers.
-- Cấu trúc quản lý keyspace.
-- RSS/allocator chưa hoàn trả trang.
-- AOF/RDB/persistence, nếu cấu hình có áp lực bổ sung.
+- Keyspace management structures.
+- Unreturned RSS/allocator pages.
+- AOF/RDB/persistence, if configured with added pressure.
 
-Đừng bật replica-lazy-flush trên một replica đã sát giới hạn RAM rồi giả định nó sẽ dùng ít bộ nhớ hơn ở mọi thời điểm.
+Never turn on `replica-lazy-flush` on a replica already hugging its RAM limit assuming it uses less memory at all times.
 
-## 14. Xóa theo namespace: SCAN kết hợp UNLINK, không dùng KEYS *
+## 14. Namespace Cleanup: SCAN Plus UNLINK, Never KEYS *
 
-Một yêu cầu vận hành hay gặp là: “Xóa tất cả cache có prefix `demo:lazy:report:`”. Cách sai dễ thấy:
+A common operational request is: "Delete all caches prefixed `demo:lazy:report:`." The obvious wrong approach:
 
 ```redis
 KEYS demo:lazy:report:*
 ```
 
-`KEYS` phải duyệt keyspace theo cách có thể gây tác động đáng kể khi key nhiều và đưa toàn bộ danh sách key về client. Đây không phải công cụ thích hợp cho cleanup production.
+`KEYS` traverses the keyspace in a way that can cause severe impact on large keysets and return the entire key list to the client. It is unsuitable for production cleanup.
 
-### 14.1. Dùng SCAN theo batch
+### 14.1. Using SCAN in Batches
 
 ```bash
 redis-cli SCAN 0 MATCH 'demo:lazy:report:*' COUNT 100
 ```
 
-Trả một **cursor mới** và một nhóm key, không bảo đảm đúng 100 key. Tăng `COUNT` chỉ là gợi ý về lượng công việc, không phải page size tuyệt đối.
+Returns a **new cursor** and a batch of keys, with no guarantee of exactly 100 keys. Raising `COUNT` is only a work hint, not a strict page size.
 
-Lặp với cursor cho tới khi nhận lại cursor `0`. Ứng dụng cần hiểu:
+Iterate with the cursor until receiving cursor `0` again. Applications must understand:
 
-- Một vòng SCAN hoàn chỉnh có thể trả một key nhiều lần.
-- Những key thêm/xóa trong lúc scan tạo ra tình huống nhất quán đặc thù; SCAN không là snapshot cố định.
-- Pattern có thể match key được tạo mới sau khi cleanup bắt đầu, nên cần chiến lược generation/prefix swap nếu muốn xóa theo “đợt dữ liệu cũ”.
-- Đừng giữ mọi key trong một danh sách Java khổng lồ trước khi xóa.
+- A full `SCAN` pass can return the same key multiple times.
+- Keys added/deleted mid-scan create specific consistency quirks; `SCAN` is not a point-in-time snapshot.
+- Patterns can match newly created keys after cleanup began, requiring a generation/prefix-swap strategy to clean only "old data batches".
+- Never load all keys into a giant Java list before deleting.
 
-### 14.2. Dọn một nhóm key cụ thể bằng UNLINK
+### 14.2. Cleaning Specific Keys with UNLINK
 
 ```bash
 redis-cli UNLINK \
@@ -512,39 +512,39 @@ redis-cli UNLINK \
   demo:lazy:report:2026-11-27
 ```
 
-Đây chỉ là ví dụ tên key đã xác định. Để tự động hóa một namespace lớn:
+This only shows explicit key names. To automate a large namespace:
 
-1. SCAN lấy một nhóm key (ví dụ tối đa vài trăm key ứng viên).
-2. Validate prefix hoặc metadata để tránh xóa nhầm.
-3. UNLINK nhóm đó theo giới hạn count và bytes dự kiến.
-4. Quan sát latency, pending free, memory và error.
-5. Throttle nếu Redis/Java chịu tải cao.
-6. Tiếp tục tới khi hết cursor; có thể scan lần kiểm tra bổ sung.
-7. Nếu có nhiều writer, dùng namespace có generation hoặc cơ chế phối hợp để không xóa dữ liệu vừa tạo của thế hệ mới.
+1. `SCAN` a small batch of keys (e.g., up to a few hundred candidates).
+2. Validate prefix or metadata to avoid accidental deletion.
+3. `UNLINK` that batch within count and estimated byte caps.
+4. Monitor latency, pending free, memory, and errors.
+5. Throttle if Redis/Java experiences high load.
+6. Continue until cursor exhausts; optionally run a verification pass.
+7. With concurrent writers, use generation-tagged namespaces or coordination to avoid deleting freshly created new-generation data.
 
-Không đưa arbitrary key từ nguồn không tin cậy vào command xóa mà không kiểm tra quyền/tenant.
+Never pass arbitrary user-supplied patterns into deletion commands without validating permissions/tenants.
 
-### 14.3. Một ví dụ Java SCAN cần quản lý cursor
+### 14.3. A Java SCAN Worker Must Manage Cursors
 
-Nếu viết worker Java, nên dùng API scan có trả cursor và giữ vòng lặp theo từng node. Đừng sử dụng `SCAN 0` lặp đi lặp lại mà không cập nhật cursor; cách đó sẽ quét mãi page đầu.
+If writing a Java worker, use scan APIs returning cursors and maintain per-node loops. Never repeatedly call `SCAN 0` without updating the cursor; that endlessly re-scans the first page.
 
-Với Redis Cluster, phải **SCAN từng primary** hoặc dùng Cluster client/công cụ hỗ trợ quét các node phù hợp. SCAN trên một node không tự tìm hết key ở tất cả shard.
+For Redis Cluster, **SCAN each primary** or use Cluster clients/tools capable of iterating relevant nodes. Scanning one node does not cover keys on all shards.
 
-## 15. Xóa hàng loạt có an toàn không khi dùng UNLINK?
+## 15. Is Bulk Deletion Safe When Using UNLINK?
 
-`UNLINK` giúp giảm free time trên luồng lệnh, nhưng **một command có hàng trăm nghìn tên key** vẫn cần:
+`UNLINK` cuts freeing time on the command path, yet **one command naming hundreds of thousands of keys** still must:
 
-- Parse command và tra cứu từng key.
-- Gỡ entry khỏi keyspace.
-- Xử lý replication/AOF/notifications phù hợp.
-- Trả response cho command.
-- Đẩy các object cần free vào job queue.
+- Parse the command and look up every key.
+- Detach entries from the keyspace.
+- Handle replication/AOF/notifications accordingly.
+- Return the command reply.
+- Push objects needing freeing onto the job queue.
 
-Vì thế “dùng UNLINK” không đồng nghĩa “có thể xóa vô hạn không ảnh hưởng latency”.
+So "using `UNLINK`" does not mean "unlimited deletions have zero latency impact".
 
-### 15.1. Giới hạn batch dựa trên số lượng và byte
+### 15.1. Bounding Batches by Count and Bytes
 
-Các ngưỡng vận hành gợi ý, cần thử nghiệm:
+Suggested operational thresholds to benchmark:
 
 ```text
 maxKeysPerBatch
@@ -555,17 +555,17 @@ maxP99Latency
 maxAllowedRSS
 ```
 
-Nếu pending free hoặc RSS tăng nhanh, giảm tốc producer để background worker xử lý dần. Không có con số batch size chung cho mọi encoding và loại key.
+If pending free or RSS climbs quickly, throttle the producer so background workers can catch up. There is no universal batch size across all encodings and key types.
 
-### 15.2. Không tạo job frees nhanh hơn khả năng xử lý nền
+### 15.2. Do Not Enqueue Frees Faster Than Background Processing
 
-Nếu mỗi giây ứng dụng tạo nhiều object lớn rồi UNLINK chúng, Redis có thể bị “đốt” CPU cho cả tạo mới và free. Background thread chỉ dịch chuyển thời gian free, không xóa chi phí.
+If every second an application creates huge objects and then `UNLINK`s them, Redis can burn CPU on both allocation and freeing. Background threads only shift when freeing happens, never erasing the cost.
 
-Cần giảm **churn** của dữ liệu, thiết kế TTL hợp lý, dùng incremental updates hoặc reuse một phần cấu trúc nếu phù hợp nghiệp vụ.
+Reduce data **churn**, design sensible TTLs, use incremental updates, or reuse parts of structures where business rules allow.
 
-## 16. Quan sát: INFO memory, MEMORY STATS và latency
+## 16. Observation: INFO memory, MEMORY STATS, and Latency
 
-Trên Redis lab:
+On a lab Redis:
 
 ```bash
 redis-cli INFO memory
@@ -578,52 +578,52 @@ redis-cli SLOWLOG GET 10
 redis-cli LATENCY LATEST
 ```
 
-### 16.1. Metric chính cần ghi
+### 16.1. Key Metrics to Record
 
-| Metric / nhóm | Ý nghĩa | Điều không thể suy ra |
+| Metric / group | Meaning | What cannot be inferred |
 | --- | --- | --- |
-| `used_memory` | Bộ nhớ allocator Redis đang tính | Tổng RSS lập tức bằng số này |
-| `used_memory_rss` | Resident memory tiến trình | Mọi byte đang thuộc key còn truy cập |
-| `lazyfree_pending_objects` | Công việc object lazyfree đang chờ tại thời điểm đo | Chính xác số byte còn phải free |
-| `used_memory_dataset` | Phần bộ nhớ dataset theo cách Redis thống kê | Tổng application payload bytes trên mạng |
-| `used_memory_overhead` | Overhead metadata/structures | Toàn bộ memory OS ngoài Redis |
-| `mem_fragmentation_ratio` | Gợi ý phân mảnh/chênh lệch | Có lỗi memory leak chỉ từ một mẫu |
-| `allocator_active`/`allocator_resident` | Thông tin allocator khi được expose | RSS phải xuống ngay khi object free |
-| `evicted_keys` | Tổng số key bị eviction theo thống kê | Có bao nhiêu key vừa UNLINK |
-| `expired_keys` | Tổng số key bị expiration | Số key đang chờ free |
-| `keyspace_hits` / `keyspace_misses` | Hiệu quả lookup cache theo thống kê | Tất cả cache hit/miss của Java local cache |
-| `total_error_replies` | Một chỉ số reply lỗi theo version | Chắc chắn do memory pressure |
+| `used_memory` | Memory currently counted by Redis allocator | Total RSS immediately equals this |
+| `used_memory_rss` | Process resident memory | Every byte belongs to accessible keys |
+| `lazyfree_pending_objects` | Lazyfree object jobs waiting at sample time | Exact bytes left to free |
+| `used_memory_dataset` | Dataset portion per Redis accounting | Total app network payload bytes |
+| `used_memory_overhead` | Metadata/structure overhead | All OS memory outside Redis |
+| `mem_fragmentation_ratio` | Fragmentation/discrepancy hint | Memory leak bug from a single sample |
+| `allocator_active`/`allocator_resident` | Allocator details when exposed | RSS drops right as objects free |
+| `evicted_keys` | Total evicted keys per stats | How many keys were just `UNLINK`ed |
+| `expired_keys` | Total keys expired by TTL | Keys waiting to be freed |
+| `keyspace_hits` / `keyspace_misses` | Redis-level cache lookup stats | All Java local cache hits/misses |
+| `total_error_replies` | Error reply count depending on version | Definitely caused by memory pressure |
 
-`lazyfree_pending_objects` có thể thay đổi nhanh; một giá trị bằng 0 tại thời điểm đọc **không chứng minh Redis chưa bao giờ xếp job free nền**. Đo theo thời gian và kết hợp `used_memory`, CPU và latency.
+`lazyfree_pending_objects` can change rapidly; reading `0` at one instant **does not prove Redis never queued background freeing**. Sample over time alongside `used_memory`, CPU, and latency.
 
-### 16.2. SLOWLOG không cho biết toàn bộ chi phí free nền
+### 16.2. SLOWLOG Does Not Show Total Background Freeing Cost
 
-`SLOWLOG` ghi các command được Redis xử lý chậm theo ngưỡng cấu hình, không đo trọn network round-trip. Với `UNLINK`, command có thể trả nhanh dù thread nền vẫn đang free object.
+`SLOWLOG` records commands exceeding configured Redis processing thresholds, not full network round-trips. For `UNLINK`, the command can return fast while the background thread is still freeing the object.
 
-Do đó cần:
+Therefore also track:
 
-- Command latency từ Java và Redis.
-- Pending lazyfree count.
-- CPU system/process.
-- Used memory và RSS.
+- Command latency from both Java and Redis.
+- Pending lazyfree counts.
+- System/process CPU.
+- `used_memory` and RSS.
 - Application p95/p99.
-- GC, network hoặc client timeouts nếu có.
+- GC, network, or client timeouts if any.
 
-### 16.3. Thời gian thực và đường đi của bộ nhớ
+### 16.3. Real Timeline and Memory Path
 
 ```mermaid
 flowchart LR
-    Delete["UNLINK xóa logical key"] --> Pending["Pending lazyfree tăng<br/>nếu có job nền"]
-    Pending --> Freed["Allocator free hoàn tất"]
-    Freed --> Reuse["Pages có thể được Redis tái sử dụng"]
-    Reuse --> RSS["RSS có thể giảm hoặc giữ cao"]
+    Delete["UNLINK removes logical key"] --> Pending["Pending lazyfree rises<br/>if background job queued"]
+    Pending --> Freed["Allocator freeing completes"]
+    Freed --> Reuse["Pages may be reused by Redis"]
+    Reuse --> RSS["RSS may drop or stay high"]
 ```
 
-Nếu Redis vẫn giữ memory pages để phục vụ lượt cấp phát sau, `used_memory_rss` có thể không giảm. Cần phân biệt **memory leak thật**, **allocator fragmentation** và **pages còn resident để tái sử dụng**.
+If Redis retains memory pages for future allocations, `used_memory_rss` may stay flat. Distinguish **true memory leaks**, **allocator fragmentation**, and **resident pages retained for reuse**.
 
-## 17. MEMORY USAGE và big key: xác định đối tượng cần tối ưu
+## 17. MEMORY USAGE and Big Keys: Pinpointing Objects to Optimize
 
-Để tìm object gây memory/latency lớn, dùng kết hợp:
+To locate objects causing high memory/latency, combine:
 
 ```bash
 redis-cli TYPE demo:lazy:large-hash
@@ -632,29 +632,29 @@ redis-cli MEMORY USAGE demo:lazy:large-hash
 redis-cli OBJECT ENCODING demo:lazy:large-hash
 ```
 
-Với Set/List/Sorted Set/Stream có thể dùng `SCARD`, `LLEN`, `ZCARD`, `XLEN` để biết số phần tử; **không** có nghĩa số phần tử trực tiếp quy ra bytes.
+For Set/List/Sorted Set/Stream, use `SCARD`, `LLEN`, `ZCARD`, `XLEN` to inspect element counts; element count does **not** translate directly to bytes.
 
-### 17.1. `MEMORY USAGE` có thể lấy mẫu
+### 17.1. `MEMORY USAGE` Can Sample
 
-Đối với aggregate types, Redis có thể sử dụng sampling để ước lượng memory usage cho nested structures; có tùy chọn `SAMPLES` theo phiên bản:
+For aggregate types, Redis can sample nested structures to estimate memory usage; a `SAMPLES` option exists by version:
 
 ```bash
 redis-cli MEMORY USAGE demo:lazy:large-hash SAMPLES 0
 ```
 
-`SAMPLES 0` có thể yêu cầu khảo sát đầy đủ theo ngữ nghĩa Redis, làm lệnh tốn chi phí trên key rất lớn. **Không chạy bừa trên production**. Nếu cần điều tra, giới hạn key và chấp nhận chi phí, hoặc dùng sampling mặc định để giảm tác động.
+`SAMPLES 0` can trigger a full traversal per Redis semantics, making the command costly on giant keys. **Do not run it indiscriminately in production**. When investigating, limit keys and accept the cost, or rely on default sampling to minimize impact.
 
-### 17.2. Quét big keys có kiểm soát
+### 17.2. Controlled Big-Key Scanning
 
-`redis-cli --bigkeys` có thể giúp khảo sát những key lớn theo phương pháp SCAN, nhưng vẫn tạo tải duyệt keyspace và command kiểm tra trên node. Với Cluster, phải xem topology và quét từng primary phù hợp. Dùng trong maintenance window hoặc môi trường lab có tải được kiểm soát.
+`redis-cli --bigkeys` helps survey large keys via `SCAN`, yet still drives keyspace traversal and inspection commands on the node. In Cluster, respect topology and scan each primary appropriately. Run during maintenance windows or load-controlled lab environments.
 
-Một điều cần tách: **big key** có thể gây vấn đề khi đọc/serialize (`HGETALL` lớn), ngay cả khi xóa bằng `UNLINK` rất nhanh. UNLINK không làm các command khác trên key lớn trở nên nhẹ hơn.
+One distinction to keep clear: **big keys** still hurt reads/serialization (e.g., giant `HGETALL`), even if deleting them with `UNLINK` is fast. `UNLINK` does not make other commands on big keys any lighter.
 
-## 18. Lab Docker: so sánh DEL và UNLINK theo đúng ngữ nghĩa
+## 18. Docker Lab: Comparing DEL and UNLINK with Exact Semantics
 
-Lab dùng một container Redis riêng, image `redis:7.4` làm ví dụ. Không bật persistence để dễ dọn dữ liệu; các kết quả đo phụ thuộc máy/Redis version.
+This lab uses an isolated Redis container with `redis:7.4` as an example. Persistence is off for easy cleanup; measured results depend on machine/Redis version.
 
-### Bước 1. Chạy Redis lab cô lập
+### Step 1. Run an Isolated Lab Redis
 
 ```bash
 docker run -d --name redis-lazy-lab \
@@ -662,9 +662,9 @@ docker run -d --name redis-lazy-lab \
   redis:7.4 redis-server --save "" --appendonly no
 ```
 
-Trên máy Windows có thể chạy lệnh Docker tương đương trong terminal phù hợp; cú pháp nhiều dòng với `\` minh họa Bash.
+On Windows, run the equivalent Docker command in an appropriate terminal; multiline `\` syntax illustrates Bash.
 
-### Bước 2. Chuẩn bị key nhỏ
+### Step 2. Prepare a Small Key
 
 ```bash
 docker exec redis-lazy-lab redis-cli SET demo:lazy:small hello
@@ -672,11 +672,11 @@ docker exec redis-lazy-lab redis-cli DEL demo:lazy:small
 docker exec redis-lazy-lab redis-cli EXISTS demo:lazy:small
 ```
 
-Kỳ vọng `DEL` trả 1 và `EXISTS` trả 0.
+Expect `DEL` to return 1 and `EXISTS` to return 0.
 
-### Bước 3. Tạo một Hash tương đối lớn trong lab
+### Step 3. Create a Moderately Large Hash in the Lab
 
-Để không cần thêm file, có thể dùng một script Lua **hữu hạn, chỉ 5.000 field** trên Redis lab:
+Without extra files, a **finite, 5,000-field-only** Lua script on lab Redis can build one:
 
 ```bash
 docker exec redis-lazy-lab redis-cli EVAL \
@@ -684,9 +684,9 @@ docker exec redis-lazy-lab redis-cli EVAL \
   1 demo:lazy:large-hash
 ```
 
-Kỳ vọng `HLEN` là 5000. Script chạy trên luồng Redis và cần xử lý 5000 lệnh `HSET`, nên **chỉ chạy trong container lab**, không dùng để xây dataset production bằng Lua loop dài.
+Expect `HLEN` = 5000. The script executes 5,000 `HSET` calls on Redis's thread, so **run only in the lab container**, never to build production datasets with long Lua loops.
 
-### Bước 4. Đo memory trước khi xóa
+### Step 4. Measure Memory Before Deletion
 
 ```bash
 docker exec redis-lazy-lab redis-cli MEMORY USAGE demo:lazy:large-hash
@@ -694,9 +694,9 @@ docker exec redis-lazy-lab redis-cli INFO memory
 docker exec redis-lazy-lab redis-cli HLEN demo:lazy:large-hash
 ```
 
-Ghi lại `used_memory`, `used_memory_rss`, `lazyfree_pending_objects`. Với object 5000 field trên máy nhanh, pending có thể trở về 0 trước khi bạn kịp đọc; **đừng dùng pending = 0 làm bằng chứng lazyfree không chạy**.
+Record `used_memory`, `used_memory_rss`, and `lazyfree_pending_objects`. For a 5,000-field object on a fast machine, pending can drop to 0 before you read it; **do not treat `pending = 0` as proof lazyfree did not run**.
 
-### Bước 5. Dùng UNLINK
+### Step 5. Use UNLINK
 
 ```bash
 docker exec redis-lazy-lab redis-cli UNLINK demo:lazy:large-hash
@@ -704,11 +704,11 @@ docker exec redis-lazy-lab redis-cli EXISTS demo:lazy:large-hash
 docker exec redis-lazy-lab redis-cli INFO memory
 ```
 
-Kỳ vọng `UNLINK` trả 1, `EXISTS` trả 0. `used_memory` có thể giảm sau khi background free hoàn tất; RSS có thể giảm chậm hoặc hầu như không đổi.
+Expect `UNLINK` = 1, `EXISTS` = 0. `used_memory` may drop once background freeing finishes; RSS may drop slowly or stay virtually unchanged.
 
-### Bước 6. Đối chứng DEL
+### Step 6. Compare with DEL
 
-Tạo lại một Hash cùng cấu trúc:
+Recreate an identical Hash:
 
 ```bash
 docker exec redis-lazy-lab redis-cli EVAL \
@@ -719,19 +719,19 @@ docker exec redis-lazy-lab redis-cli DEL demo:lazy:large-hash
 docker exec redis-lazy-lab redis-cli INFO memory
 ```
 
-**Không kết luận từ hai lần command latency trên CLI**. Để benchmark đúng, lặp nhiều vòng với dataset tương đương, khống chế tải nền và đo p50/p95/p99 cùng peak RSS/pending objects. Lệnh EVAL tạo dữ liệu cũng gây tải, nên tách giai đoạn tạo/ổn định khỏi giai đoạn đo xóa.
+**Do not draw conclusions from two CLI latency timings**. To benchmark properly, repeat across multiple rounds with equivalent datasets, controlled background load, and measure p50/p95/p99 alongside peak RSS/pending objects. `EVAL` data creation also adds load, so separate setup/stabilization from deletion measurement.
 
-### Bước 7. Dọn lab
+### Step 7. Clean Up the Lab
 
 ```bash
 docker rm -f redis-lazy-lab
 ```
 
-Chỉ xóa container lab do bạn tạo; tránh xóa container khác cùng tên nếu đang được sử dụng bởi service nào đó.
+Only remove the lab container you created; avoid deleting another container with the same name if used by another service.
 
-## 19. Thí nghiệm mở rộng: thay cấu hình lazyfree trong lab
+## 19. Extended Experiment: Changing lazyfree Configs in the Lab
 
-Với container lab đang chạy, có thể thử:
+With the lab container running, you can test:
 
 ```bash
 docker exec redis-lazy-lab redis-cli CONFIG GET lazyfree-lazy-user-del
@@ -739,28 +739,28 @@ docker exec redis-lazy-lab redis-cli CONFIG SET lazyfree-lazy-user-del yes
 docker exec redis-lazy-lab redis-cli CONFIG GET lazyfree-lazy-user-del
 ```
 
-Sau đó tạo một Hash tương đương và dùng `DEL` thay `UNLINK`. Đo:
+Then create an equivalent Hash and use `DEL` instead of `UNLINK`. Measure:
 
-1. Thời gian command trả lời.
-2. `lazyfree_pending_objects` theo nhiều mẫu liên tục.
-3. `used_memory` sau khi toàn bộ free hoàn tất.
-4. Peak RSS, CPU và latency của các lệnh `PING`/`GET` chạy song song.
-5. Tổng thời gian từ bắt đầu xóa tới khi memory ổn định.
+1. Command response time.
+2. `lazyfree_pending_objects` across consecutive samples.
+3. `used_memory` after all freeing completes.
+4. Peak RSS, CPU, and latency of concurrent `PING`/`GET` commands.
+5. Total duration from deletion start until memory stabilizes.
 
-**Quan trọng:** bật `lazyfree-lazy-user-del yes` không thay tính đúng đắn xóa key khỏi keyspace, nhưng đổi cách Redis tổ chức công việc free cho object được hỗ trợ. Kết quả sẽ rất khác nếu dùng String nhỏ thay vì Hash/Set lớn.
+**Important:** setting `lazyfree-lazy-user-del yes` does not alter keyspace deletion correctness, yet changes how Redis schedules freeing for eligible objects. Results will differ drastically if using small Strings instead of large Hashes/Sets.
 
-Để xem các option khác trong lab:
+To view other options in the lab:
 
 ```bash
 docker exec redis-lazy-lab redis-cli CONFIG GET 'lazyfree-*'
 docker exec redis-lazy-lab redis-cli CONFIG GET replica-lazy-flush
 ```
 
-Không bật tất cả option cùng lúc chỉ để “thấy nhanh hơn”. Muốn phân tích tác động, **thay một biến một lần**, ghi số đo và so với baseline.
+Do not flip all options on together just to "look faster". To analyze effects, **change one variable at a time**, record measurements, and compare against baseline.
 
-## 20. Java Lettuce: xóa cache lớn an toàn và đọc trạng thái
+## 20. Java Lettuce: Deleting Large Caches Safely and Reading State
 
-Ví dụ Java 17/Lettuce (API Redis standalone) cho thấy `UNLINK` trả **số key đã được gỡ**, chứ không phải số bytes đã giải phóng. Chương trình dùng connection bình thường, không cần chạy Redis-specific script.
+Java 17/Lettuce example (standalone Redis API) demonstrating that `UNLINK` returns **the number of removed keys**, not freed bytes. The program uses a standard connection without Redis-specific scripts.
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -778,7 +778,7 @@ public final class RedisLazyFreeExample {
 
             String key = "demo:lazy:java:large-profile";
 
-            // Chỉ dùng key demo của ứng dụng; không xóa namespace lạ.
+            // Only use this app's demo key; never delete foreign namespaces.
             redis.hset(key, "name", "Linh");
             redis.hset(key, "tier", "gold");
 
@@ -788,8 +788,8 @@ public final class RedisLazyFreeExample {
             Long exists = redis.exists(key);
             System.out.println("Key still exists = " + exists);
 
-            // Quan sát memory ở server, không dùng RSS để quyết định
-            // rằng UNLINK chưa hoàn thành phần xóa logical key.
+            // Inspect server memory; never use RSS to judge
+            // whether UNLINK finished logical key deletion.
             String memoryInfo = redis.info("memory");
             System.out.println(memoryInfo);
         } finally {
@@ -799,163 +799,163 @@ public final class RedisLazyFreeExample {
 }
 ```
 
-**Điều cần nhớ:**
+**Points to remember:**
 
-- `redis.unlink(key)` là command xóa key trong Redis, còn `redis.del(key)` là command DEL.
-- Số `removed` là **số key thực sự bị xóa**, không phải số object vẫn đang pending.
-- `exists(key) == 0` chứng minh key không còn truy cập được ở node đang hỏi theo trạng thái tại thời điểm đo.
-- `INFO memory` có thể có nhiều metric/version-specific fields; ở production cần parse có kiểm tra và sử dụng hệ thống metrics tập trung.
-- Với Redis Cluster, dùng `RedisClusterClient` để route theo slot, không dùng một endpoint standalone cố định và mong nó tự xóa toàn cluster.
-- Nếu một request timeout sau UNLINK, có thể key đã xóa; retry xóa cùng key nhìn chung idempotent về trạng thái không tồn tại, **nhưng một writer khác có thể đã tạo lại key** dưới cùng tên.
+- `redis.unlink(key)` issues Redis `UNLINK`, while `redis.del(key)` issues `DEL`.
+- `removed` is **the count of keys actually deleted**, not pending objects.
+- `exists(key) == 0` proves the key is no longer accessible on the queried node at measurement time.
+- `INFO memory` can contain many metric/version-specific fields; in production parse defensively and use centralized metric pipelines.
+- For Redis Cluster, use `RedisClusterClient` for slot routing, never a fixed standalone endpoint expecting cluster-wide deletion.
+- If a request times out after `UNLINK`, the key may already be deleted; retrying deletion on the same key is generally idempotent regarding non-existence, **yet another writer may have recreated the key** under the same name.
 
-### 20.1. Khi xử lý nhiều key trong Java
+### 20.1. Handling Many Keys in Java
 
-Lặp hàng triệu lần gọi `redis.unlink` đồng bộ một key/lần có thể tốn nhiều round-trip. Có thể:
+Looping millions of synchronous single-key `redis.unlink` calls incurs massive round-trips. You can:
 
-- Gộp một số key theo batch **trong giới hạn cùng slot** nếu dùng Redis Cluster.
-- Dùng async/pipeline cho những lệnh UNLINK độc lập, quản lý backpressure.
-- SCAN theo cursor để lấy key, tránh nạp mọi key vào RAM JVM.
-- Giới hạn số key/estimated bytes và theo dõi pending free sau mỗi batch.
-- Không retry mù một đợt xóa namespace khi có writer đang tạo dữ liệu mới.
+- Batch multiple keys **within the same slot constraint** if using Redis Cluster.
+- Use async/pipelining for independent `UNLINK` commands while managing backpressure.
+- `SCAN` by cursor to fetch keys, avoiding loading all keys into JVM RAM.
+- Bound key counts/estimated bytes and watch pending frees after each batch.
+- Never blindly retry a namespace cleanup pass when writers are creating new data.
 
-**Không nhầm Lettuce async API với server lazyfree:** gửi command theo nonblocking Java chỉ giải quyết **thread của Java**, còn `UNLINK`/`DEL` và `lazyfree-*` mới quyết định Redis free object trên đường nào.
+**Do not confuse Lettuce async APIs with server lazyfree:** non-blocking Java dispatch only frees **the Java thread**, whereas `UNLINK`/`DEL` and `lazyfree-*` determine which path Redis uses to free objects.
 
-## 21. Redis Cluster, replication và tính đúng đắn khi UNLINK
+## 21. Redis Cluster, Replication, and Correctness During UNLINK
 
-### 21.1. Nhiều key khác hash slot
+### 21.1. Multiple Keys Across Different Hash Slots
 
-Một `UNLINK key1 key2` gửi nguyên gốc tới Redis Cluster phải tuân thủ quy tắc nhiều key cùng slot, tương tự nhiều multi-key command khác.
+A raw `UNLINK key1 key2` sent to Redis Cluster must obey same-slot multi-key rules, just like other multi-key commands.
 
-Ví dụ key có cùng tag:
+Example keys sharing a hash tag:
 
 ```text
 cache:{user42}:profile
 cache:{user42}:permissions
 ```
 
-Hai key này cùng slot, nên có thể được xóa trong một command UNLINK trên primary sở hữu slot (khi topology ổn định). Nhưng:
+These two share a slot, so one `UNLINK` command can delete both on the slot-owning primary (while topology is stable). However:
 
 ```text
 cache:{user42}:profile
 cache:{user99}:profile
 ```
 
-thường nằm ở slot khác nhau; một command nhiều key qua Cluster có thể gặp `CROSSSLOT`. Khi đó dùng Cluster-aware client để gửi **những command riêng** tới từng key/slot, không cố chuyển mọi key sang cùng hash tag global.
+typically map to different slots; a multi-key command across Cluster can hit `CROSSSLOT`. Use a Cluster-aware client to dispatch **separate commands** per key/slot rather than putting everything under a global hash tag.
 
-### 21.2. Một UNLINK trên primary không đồng nghĩa replica đọc đã hội tụ
+### 21.2. UNLINK on Primary Does Not Mean Replica Reads Have Converged
 
-Redis replication thường bất đồng bộ. Sau khi primary đã xóa key và trả phản hồi, một replica có thể chưa nhận/applied thay đổi tương ứng.
+Redis replication is typically asynchronous. Right after the primary deletes a key and replies, a replica may not yet have received/applied the mutation.
 
-Nếu ứng dụng lập tức đọc từ replica, nó có thể **tạm thấy key cũ**. Cần route những thao tác cần consistency mạnh tới primary hoặc dùng cơ chế version/WAIT/read routing phù hợp, không dựa vào việc sử dụng `UNLINK` thay `DEL`.
+If the application immediately reads from a replica, it may **briefly see stale keys**. Route strong-consistency operations to the primary or use versioning/`WAIT`/appropriate read routing, rather than relying on `UNLINK` vs. `DEL`.
 
-### 21.3. UNLINK không thay ACL hoặc phạm vi tenant
+### 21.3. UNLINK Does Not Bypass ACLs or Tenant Scope
 
-Một client chỉ nên được phép xóa key thuộc đúng namespace. Redis ACL có thể giới hạn command/key patterns phù hợp triển khai; tầng ứng dụng vẫn phải validate tenant và user authorization.
+A client should only be permitted to delete keys in its own namespace. Redis ACLs can restrict commands/key patterns per deployment; the application layer must still validate tenant and user authorization.
 
-Đừng cho người dùng cuối truyền một pattern tự do rồi chạy `SCAN + UNLINK` trên tất cả primary; lỗi namespace có thể xóa dữ liệu của tenant khác.
+Never let end users pass an arbitrary pattern to trigger `SCAN + UNLINK` across all primaries; a namespace bug can wipe another tenant's data.
 
-## 22. Race condition: xóa cache rồi một writer khác tạo lại key
+## 22. Race Condition: Deleting Cache While Another Writer Recreates It
 
-Giả sử luồng A muốn dọn cache cũ, trong khi luồng B đang xây cache mới:
+Suppose thread A cleans old caches while thread B builds a new cache:
 
 ```mermaid
 sequenceDiagram
     participant A as Cleanup
     participant R as Redis
     participant B as Cache writer
-    A->>R: SCAN tìm cache:report:42
+    A->>R: SCAN finds cache:report:42
     B->>R: SET cache:report:42 new-value
     A->>R: UNLINK cache:report:42
     R-->>A: 1
-    Note over R: Giá trị mới cũng bị xóa, dù tên key được scan lúc cũ
+    Note over R: New value is also deleted, even though key name was scanned earlier
 ```
 
-`UNLINK` không hiểu một key đã được tái tạo từ lúc `SCAN` trả tên. Xóa theo tên key là xóa **object hiện tại dưới tên ấy**, không phải xóa đúng “phiên bản object từng được scan”.
+`UNLINK` does not know a key was recreated since `SCAN` returned its name. Deleting by key name deletes **the current object under that name**, not "the specific object version seen during scan".
 
-### 22.1. Namespace có generation
+### 22.1. Generation-Tagged Namespaces
 
-Một cách thiết kế:
+A design pattern:
 
 ```text
 cache:report:v41:...
 cache:report:v42:...
 ```
 
-Ứng dụng chuyển đọc/ghi sang `v42`, rồi cleanup chỉ quét và UNLINK `v41`. Cách này tránh cleanup cũ xóa nhầm key thuộc thế hệ mới, với điều kiện version/generation được quản lý chặt.
+The app switches reads/writes to `v42`, then cleanup scans and `UNLINK`s only `v41`. This prevents old cleanup from deleting new-generation keys, provided versions/generations are strictly managed.
 
-### 22.2. Xóa có điều kiện theo version
+### 22.2. Conditional Deletion by Version
 
-Nếu business logic bắt buộc “xóa chỉ khi version còn là 41”, **UNLINK riêng lẻ không có tùy chọn compare-and-delete**. Có thể dùng Lua/Redis Function hoặc transaction với optimistic check trên cùng key/slot, nhưng cần cân nhắc free object và retry.
+If business logic requires "delete only if version is still 41", **standalone `UNLINK` has no compare-and-delete option**. You can use a Lua/Redis Function or transaction with optimistic check on the same key/slot, weighing freeing and retries.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```lua
 local value = redis.call('GET', KEYS[1])
 
 if value == ARGV[1] then
-    -- Redis có thể cho phép UNLINK trong script trên phiên bản phù hợp.
+    -- Redis may allow UNLINK inside scripts on supported versions.
     return redis.call('UNLINK', KEYS[1])
 end
 
 return 0
 ```
 
-Đoạn script so sánh **toàn bộ String value**, không phù hợp mặc định với Hash/JSON hoặc object lớn cần version riêng. Dùng một field version hoặc key metadata riêng có điều kiện và cùng slot khi cần mở rộng.
+This script compares the **entire String value**, which is unsuitable by default for Hashes/JSON or large objects needing dedicated versions. Use a version field or separate metadata key conditionally within the same slot when scaling.
 
-**Một race khác:** client đã đọc một bản cũ trước khi UNLINK, sau đó ghi lại giá trị cũ. Để tránh stale cache repopulation, cần generation/version/fencing ở đường ghi, không chỉ xóa key nhanh.
+**Another race:** a client read an old copy before `UNLINK` and later wrote the stale value back. Preventing stale cache repopulation requires generation/version/fencing on the write path, not just fast key deletion.
 
-## 23. COW, persistence và giới hạn của lazy freeing
+## 23. COW, Persistence, and Limits of Lazy Freeing
 
-Khi Redis tạo RDB hoặc tiến hành AOF rewrite bằng child process, hệ điều hành có thể dùng **copy-on-write (COW)**. Hoạt động ghi/xóa/tái phân bổ bộ nhớ trong parent có thể làm số trang bị copy tăng, dẫn tới peak RSS cao trong một khoảng.
+When Redis writes an RDB or performs an AOF rewrite via a child process, the OS may use **copy-on-write (COW)**. Parent writes/deletes/reallocations can increase copied pages, producing temporary high RSS peaks.
 
-### 23.1. Xóa lớn không tự là cách giải cứu RAM trước fork
+### 23.1. Large Deletions Do Not Automatically Rescue RAM Before Fork
 
-Một plan sai:
+A flawed plan:
 
 ```text
 UNLINK 10 GiB cache
-ngay lập tức chạy BGSAVE
-giả định RSS đã giảm đủ 10 GiB
+immediately run BGSAVE
+assume RSS already dropped by 10 GiB
 ```
 
-Thực tế object có thể còn chờ free, allocator có thể giữ resident pages, và fork/COW có thể làm memory peak thêm. Cần quan sát cả `lazyfree_pending_objects`, RSS, COW metrics và thời gian background free trước khi chạy tác vụ memory-intensive kế tiếp.
+In reality, objects may still be awaiting freeing, the allocator may keep resident pages, and fork/COW can drive memory even higher. Monitor `lazyfree_pending_objects`, RSS, COW metrics, and background-freeing duration before launching the next memory-intensive task.
 
-### 23.2. Async freeing có thể đổi thời điểm chi phí, không đổi RPO
+### 23.2. Async Freeing Shifts Cost Timing, Not RPO
 
-`UNLINK` là thao tác **xóa logic key** và sẽ tham gia đường persistence/replication theo ngữ nghĩa Redis, nhưng nó không bảo đảm dữ liệu xóa đã fsync bền vào disk tại thời điểm trả reply.
+`UNLINK` is a **logical key deletion** participating in Redis's persistence/replication paths, yet it does not guarantee the deletion is durably fsynced to disk when the reply returns.
 
-Một crash/failover trước khi các tiến trình liên quan hội tụ có thể ảnh hưởng trạng thái dữ liệu theo chính sách persistence/replication. Đừng nhầm **background free memory** với **durability của thao tác xóa**.
+A crash/failover before processes converge can affect state per persistence/replication policies. Never confuse **background memory freeing** with **durability of deletion**.
 
-### 23.3. Không xóa dữ liệu khỏi backup
+### 23.3. Does Not Erase Data from Backups
 
-Xóa bằng `UNLINK` trên primary không tự xóa dữ liệu khỏi RDB backup cũ, snapshot của cloud provider, bản sao lưu ngoài hay log ứng dụng. Quy trình tuân thủ retention cần xử lý riêng backup lifecycle, access logs và các nguồn dữ liệu khác.
+Deleting with `UNLINK` on the primary does not purge data from old RDB backups, cloud provider snapshots, off-site archives, or application logs. Retention compliance workflows must separately handle backup lifecycles, access logs, and other data stores.
 
-## 24. Lỗi thường gặp và cách chẩn đoán
+## 24. Common Failures and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra/xử lý |
+| Symptom | Possible cause | Verification/mitigation |
 | --- | --- | --- |
-| `UNLINK` trả 1 nhưng `used_memory_rss` không giảm | Background free chưa xong hoặc allocator giữ trang | Xem pending/used_memory/allocator stats theo thời gian |
-| `UNLINK` trả 0 | Key không tồn tại tại thời điểm thực thi | `EXISTS`/đường key đúng; kiểm tra TTL/race |
-| `DEL` một Hash lớn gây spike latency | Free nhiều allocations trên đường lệnh | Đo DEL vs UNLINK, xem encoding/HLEN |
-| `UNLINK` vẫn làm CPU cao | Free chạy nền tiêu tốn CPU | Theo dõi CPU, giảm churn/batch |
-| Pending objects tăng kéo dài | Producer tạo job nhanh hơn background free | Throttle, giới hạn queue, điều chỉnh workload |
-| Eviction tăng nhưng memory vẫn cao | Lazyfree eviction và tốc độ ghi cao | Xem maxmemory, used_memory, RSS, eviction/reject |
-| `maxmemory-policy=noeviction` khiến write lỗi | Không đủ bộ nhớ cho thao tác | Capacity, TTL, cấu hình eviction có chủ đích |
-| RSS không giảm sau nhiều giờ dù used_memory giảm | Allocator fragmentation/resident pages | MEMORY STATS, workload, xem quy trình defrag/purge thích hợp |
-| TTL key hết rồi nhưng memory chưa giảm ngay | Expiration và freeing khác thời điểm | INFO memory, latency/expired_keys, TTL jitter |
-| `UNLINK` nhiều key lỗi `CROSSSLOT` | Keys thuộc nhiều slot khác nhau | Tách theo slot hoặc xóa từng key qua Cluster client |
-| Ứng dụng đọc replica vẫn thấy key | Replication lag hoặc route sai node | Kiểm tra primary/replica offset, read routing |
-| `FLUSHDB ASYNC` xóa không hết Cluster | Chỉ thao tác node/database được gọi | Hiểu scope per-node, không chạy flush tùy tiện |
-| Cleanup theo SCAN xóa key mới | Cùng tên key được tái sử dụng giữa scan và delete | Namespace generations/version/fencing |
-| Thay `CONFIG SET` rồi restart mất hiệu lực | Runtime config chưa được khai báo bền | Kiểm tra config management |
-| Quét key bằng `KEYS *` làm chậm Redis | Duyệt keyspace lớn đồng bộ | SCAN có cursor + rate limit |
-| MEMORY USAGE key trả null, RSS vẫn cao | Key đã xóa logic nhưng allocator chưa trả pages | Không suy ra memory leak từ một metric |
-| Cùng một large String nhưng UNLINK không tạo nhiều pending | Số allocation/effort free nhỏ | Đo type/encoding, không dựa vào kích thước value |
-| Java async xóa nhanh nhưng server p99 vẫn cao | Async phía client không thay semantics DEL | Dùng UNLINK/lazyfree thích hợp và đo server |
+| `UNLINK` returns 1 yet `used_memory_rss` stays flat | Background free unfinished or allocator keeps pages | Track pending/`used_memory`/allocator stats over time |
+| `UNLINK` returns 0 | Key did not exist at execution time | `EXISTS`/correct key path; check TTL/races |
+| `DEL` on large Hash spikes latency | Freeing many allocations inline | Compare `DEL` vs. `UNLINK`, check encoding/`HLEN` |
+| `UNLINK` still drives high CPU | Background freeing consumes CPU | Monitor CPU, cut churn/batch size |
+| Pending objects climb continuously | Producers generate jobs faster than background frees | Throttle, bound queues, adjust workload |
+| Evictions rise yet memory stays high | Lazyfree eviction plus high write rate | Check `maxmemory`, `used_memory`, RSS, evictions/rejects |
+| `maxmemory-policy=noeviction` fails writes | Insufficient memory for operation | Capacity, TTL, intentional eviction config |
+| RSS stays flat hours after `used_memory` drops | Allocator fragmentation/resident pages | `MEMORY STATS`, workload, appropriate defrag/purge procedure |
+| TTL keys expired yet memory doesn't drop immediately | Expiration and freeing occur at different times | `INFO memory`, latency/`expired_keys`, TTL jitter |
+| Multi-key `UNLINK` errors `CROSSSLOT` | Keys belong to different slots | Split by slot or delete individually via Cluster client |
+| App reading replica still sees key | Replication lag or wrong-node routing | Check primary/replica offsets, read routing |
+| `FLUSHDB ASYNC` doesn't clear whole Cluster | Only acts on called node/database | Understand per-node scope; never flush indiscriminately |
+| `SCAN`-based cleanup deletes new keys | Key name reused between scan and delete | Namespace generations/versioning/fencing |
+| `CONFIG SET` changes vanish on restart | Runtime config not persisted declaratively | Check config management |
+| Scanning keys with `KEYS *` stalls Redis | Synchronous full-keyspace traversal | Cursor `SCAN` + rate limits |
+| `MEMORY USAGE` returns null, RSS stays high | Key logically deleted yet allocator holds pages | Never infer memory leak from one metric |
+| Large String `UNLINK` produces little pending work | Few allocations/low free effort | Measure type/encoding, not value size alone |
+| Java async delete is fast yet server p99 spikes | Client async doesn't change `DEL` semantics | Use `UNLINK`/lazyfree appropriately and measure server |
 
-## 25. Case study: dọn cache tenant trước giờ cao điểm
+## 25. Case Study: Cleaning Tenant Cache Before Peak Hours
 
-Một dịch vụ báo cáo Redis giữ mỗi tenant dưới những key:
+A Redis reporting service stores each tenant under keys:
 
 ```text
 report:{tenant42}:summary
@@ -964,166 +964,166 @@ report:{tenant42}:ranking
 report:{tenant42}:metadata
 ```
 
-Trong đó:
+Where:
 
-- `summary` là String nhỏ.
-- `events` là Stream lớn.
-- `ranking` là Sorted Set hàng trăm nghìn member.
-- `metadata` là Hash vài chục field.
+- `summary` is a small String.
+- `events` is a large Stream.
+- `ranking` is a Sorted Set with hundreds of thousands of members.
+- `metadata` is a Hash with dozens of fields.
 
-Khi tenant cập nhật báo cáo, ứng dụng cần xóa cache cũ nhưng không muốn một `DEL` của Stream/ranking làm tăng p99 latency.
+When a tenant refreshes reports, the app must clear old caches without letting a `DEL` of Stream/ranking spike p99 latency.
 
-### 25.1. Phương án thô, có rủi ro
+### 25.1. Naive, Risky Approach
 
 ```text
 SCAN report:{tenant42}:*
-DEL tất cả key trong một batch cực lớn
-ngay lập tức bắt đầu tạo lại dữ liệu
+DEL all keys in one giant batch
+immediately start regenerating data
 ```
 
-Rủi ro:
+Risks:
 
-- DEL object lớn làm main thread chậm.
-- SCAN và delete có race với cache refill.
-- Rebuild tạo memory mới trong khi memory cũ chưa hẳn đã được trả.
-- Nếu nhiều tenant đồng thời, CPU/RAM/network spike.
+- `DEL` of large objects stalls the main thread.
+- `SCAN` and deletion race with cache refills.
+- Rebuilding allocates new memory before old memory is necessarily returned.
+- Across many concurrent tenants, CPU/RAM/network spike.
 
-### 25.2. Phương án được kiểm soát
+### 25.2. Controlled Approach
 
-1. **Chuyển namespace sang version mới** hoặc dùng version key để những request mới không ghi lại key của thế hệ cũ.
-2. Quét key của version cũ theo cursor/batch hữu hạn.
-3. Ưu tiên `UNLINK` cho object lớn hoặc dùng `lazyfree-lazy-user-del` đã được benchmark.
-4. Giới hạn số batch đồng thời và số byte ước lượng cần free.
-5. Theo dõi `lazyfree_pending_objects`, `used_memory`, RSS và p99.
-6. Nếu queue/p99/CPU vượt ngưỡng, giảm tốc cleanup và dời rebuild.
-7. Sau cleanup, xác minh các key cũ đã biến mất theo logic ứng dụng.
-8. Giữ metric/alert để phát hiện background free backlog kéo dài.
+1. **Switch namespace to a new version** or use versioned keys so new requests do not recreate old-generation keys.
+2. Scan old-version keys via bounded cursors/batches.
+3. Prefer `UNLINK` for large objects or benchmarked `lazyfree-lazy-user-del`.
+4. Bound concurrent batches and estimated bytes to free.
+5. Watch `lazyfree_pending_objects`, `used_memory`, RSS, and p99.
+6. If queues/p99/CPU exceed limits, throttle cleanup and defer rebuilds.
+7. Post-cleanup, verify old keys disappeared per app logic.
+8. Keep metrics/alerts to catch prolonged background-freeing backlogs.
 
-### 25.3. Kết quả cần báo cáo
+### 25.3. What Results to Report
 
-Không chỉ nói “đã xóa 100.000 key”. Nên báo:
+Never report merely "deleted 100,000 keys." Report:
 
-- Số key thực tế đã xóa và loại dữ liệu.
-- Tổng số batch, max batch size, duration.
-- Peak command p99 và application p99.
+- Actual deleted key counts and data types.
+- Total batches, max batch size, duration.
+- Peak command p99 and application p99.
 - Peak pending lazyfree.
-- Used memory/RSS trước, trong và sau.
-- Số lỗi TIMEOUT, OOM, CROSSSLOT.
-- Thời gian cache mới sẵn sàng và tỷ lệ stale/error.
-- Hành động rollback/retry nếu cleanup bị gián đoạn.
+- `used_memory`/RSS before, during, and after.
+- Counts of `TIMEOUT`, `OOM`, `CROSSSLOT` errors.
+- Time until new cache is ready and stale/error rates.
+- Rollback/retry actions if cleanup is interrupted.
 
-**Thông điệp:** Lazy freeing giúp điều khiển thời điểm free object, còn **tính đúng đắn của việc thay thế thế hệ cache** cần versioning và phối hợp writer/reader.
+**Takeaway:** Lazy freeing governs when objects are freed, while **correctness of cache generation swaps** requires versioning and writer/reader coordination.
 
-## 26. Câu hỏi vận dụng có đáp án
+## 26. Applied Questions with Answers
 
-**Câu 1.** `UNLINK largeKey` trả 1; ngay sau đó `EXISTS largeKey` trả 0. Có thể kết luận toàn bộ RAM của key đã được trả về OS không?
+**Question 1.** `UNLINK largeKey` returns 1; right afterward `EXISTS largeKey` returns 0. Can you conclude all RAM of the key has been returned to the OS?
 
-**Đáp án:** Không. Key đã mất khỏi keyspace, nhưng object có thể chờ background free; allocator cũng có thể giữ các trang trong RSS.
+**Answer:** No. The key is gone from the keyspace, yet the object may await background freeing; the allocator may also retain pages in RSS.
 
-**Câu 2.** `DEL` có luôn chậm hơn `UNLINK` không?
+**Question 2.** Is `DEL` always slower than `UNLINK`?
 
-**Đáp án:** Không. Với object nhỏ, chi phí free thấp và `DEL` có thể rất nhanh; `UNLINK` cũng có overhead riêng. Cần benchmark cùng loại dữ liệu và workload.
+**Answer:** No. For small objects, freeing cost is low and `DEL` can be very fast; `UNLINK` also carries its own overhead. Benchmark on identical data types and workloads.
 
-**Câu 3.** Tại sao một Hash 100.000 field có thể free khác một String cùng kích thước byte?
+**Question 3.** Why can freeing a 100,000-field Hash behave differently from freeing a String of identical byte size?
 
-**Đáp án:** Chi phí free phụ thuộc cấu trúc/encoding và số allocation, không chỉ số bytes. Hash có thể chứa nhiều allocation liên quan field/value.
+**Answer:** Freeing cost depends on structure/encoding and allocation count, not just bytes. A Hash can hold many field/value-related allocations.
 
-**Câu 4.** `lazyfree-lazy-user-del yes` có biến mọi `DEL` thành job nền không?
+**Question 4.** Does `lazyfree-lazy-user-del yes` turn every `DEL` into a background job?
 
-**Đáp án:** Không bảo đảm. Redis có thể free những object nhỏ ngay; config cho phép dùng đường lazyfree cho deletion từ client khi phù hợp.
+**Answer:** Not guaranteed. Redis can still free small objects inline; the setting enables the lazyfree path for client deletions when appropriate.
 
-**Câu 5.** Bật `lazyfree-lazy-eviction yes` có tăng dung lượng RAM thật không?
+**Question 5.** Does enabling `lazyfree-lazy-eviction yes` increase physical RAM capacity?
 
-**Đáp án:** Không. Nó có thể làm công việc free theo eviction chạy nền nhưng không tạo RAM mới. Nếu xóa không kịp tốc độ ghi, memory pressure vẫn còn.
+**Answer:** No. It can offload eviction freeing work to the background, without creating RAM. If freeing lags behind writes, memory pressure persists.
 
-**Câu 6.** `FLUSHDB ASYNC` đã trả thành công, một client tạo key mới ngay sau đó. Đợt flush cũ có tự xóa key mới không?
+**Question 6.** `FLUSHDB ASYNC` returned success, and a client creates a new key right afterward. Will that old flush wipe the new key?
 
-**Đáp án:** Không theo ngữ nghĩa asynchronous flush được Redis mô tả: các key tạo **sau** thời điểm bắt đầu flush không thuộc dataset cũ được flush.
+**Answer:** No, per Redis's asynchronous flush semantics: keys created **after** the flush started do not belong to the flushed old dataset.
 
-**Câu 7.** `repl-backlog-size` có giải quyết được `lazyfree_pending_objects` cao không?
+**Question 7.** Does `repl-backlog-size` solve high `lazyfree_pending_objects`?
 
-**Đáp án:** Không. Replication backlog giữ lịch sử stream để partial resync; lazyfree pending là công việc giải phóng object. Hai cơ chế khác nhau.
+**Answer:** No. Replication backlog keeps stream history for partial resyncs; lazyfree pending tracks object-freeing work. They are separate mechanisms.
 
-**Câu 8.** Khi xóa hàng triệu key, vì sao `SCAN` tốt hơn `KEYS *`?
+**Question 8.** When deleting millions of keys, why is `SCAN` better than `KEYS *`?
 
-**Đáp án:** SCAN cho phép duyệt tăng dần theo cursor để chia công việc; KEYS duyệt keyspace theo một lệnh có thể chặn lâu và trả danh sách lớn. SCAN vẫn cần giới hạn batch và xử lý key trùng.
+**Answer:** `SCAN` iterates incrementally via cursor to spread work; `KEYS` traverses the keyspace in one command that can block long and return huge lists. `SCAN` still needs batch limits and duplicate handling.
 
-**Câu 9.** `UNLINK k1 k2` qua Redis Cluster gặp CROSSSLOT. Nên retry nguyên command tới node khác không?
+**Question 9.** `UNLINK k1 k2` on Redis Cluster hits `CROSSSLOT`. Should you retry the exact command against another node?
 
-**Đáp án:** Không. CROSSSLOT là ràng buộc các key không cùng slot. Hãy tách command theo slot hoặc xóa từng key qua client Cluster-aware.
+**Answer:** No. `CROSSSLOT` means keys do not share a slot. Split commands by slot or delete individual keys through a Cluster-aware client.
 
-**Câu 10.** `used_memory` đã giảm mạnh nhưng RSS chưa giảm. Đây có chắc là memory leak không?
+**Question 10.** `used_memory` dropped sharply while RSS stayed flat. Is this definitely a memory leak?
 
-**Đáp án:** Không. Allocator có thể giữ trang để tái sử dụng; cần phân tích fragmentation, allocator stats và xu hướng dài hạn trước khi kết luận.
+**Answer:** No. The allocator may retain pages for reuse; analyze fragmentation, allocator stats, and long-term trends before concluding.
 
-**Câu 11.** Một application đặt `lazyfree-lazy-expire yes` nhưng cache stampede sau lúc TTL hết vẫn xảy ra. Vì sao?
+**Question 11.** An app enables `lazyfree-lazy-expire yes`, yet cache stampedes still happen upon TTL expiry. Why?
 
-**Đáp án:** Lazyfree xử lý chi phí giải phóng object, không giảm số request cache miss đồng loạt. Cần TTL jitter, single-flight/lock và quản lý rebuild.
+**Answer:** Lazyfree addresses object-freeing cost, not simultaneous cache-miss floods. You need TTL jitter, single-flight/locking, and controlled rebuilds.
 
-**Câu 12.** Xóa bằng UNLINK trên primary rồi đọc ngay từ replica, dữ liệu cũ có thể còn hiện không?
+**Question 12.** After deleting via `UNLINK` on the primary and immediately reading a replica, can stale data still appear?
 
-**Đáp án:** Có nếu replication chưa hội tụ. UNLINK không thay tính chất replication bất đồng bộ.
+**Answer:** Yes, if replication hasn't converged yet. `UNLINK` does not change asynchronous replication semantics.
 
-**Câu 13.** Nếu Java dùng async API `redis.del`, vậy đã có server lazy freeing chưa?
+**Question 13.** If Java calls async `redis.del`, does server lazy freeing happen automatically?
 
-**Đáp án:** Không thể suy ra. Async Java chỉ không block thread client; server-side freeing vẫn phụ thuộc `DEL` và cấu hình `lazyfree-lazy-user-del`. Dùng `UNLINK` khi muốn yêu cầu server unlink theo ngữ nghĩa của nó.
+**Answer:** Cannot be assumed. Java async only avoids blocking client threads; server-side freeing still depends on `DEL` and `lazyfree-lazy-user-del`. Use `UNLINK` when requesting server unlinking semantics.
 
-**Câu 14.** Khi cleanup đang SCAN tên key v41, worker khác ghi lại một value v42 dưới cùng tên, UNLINK có xóa value v42 không?
+**Question 14.** While cleanup is `SCAN`ning key name `v41`, another worker writes `v42` under the same name; can `UNLINK` delete `v42`?
 
-**Đáp án:** Có thể có. UNLINK theo tên key hiện tại, không kiểm tra object version được thấy lúc scan. Dùng namespace version/generation hoặc compare-and-delete để tránh race.
+**Answer:** Potentially yes. `UNLINK` acts on the current key name without checking the object version seen during scan. Use namespace versioning/generations or compare-and-delete to avoid races.
 
-**Câu 15.** Trong khi Redis đang tạo RDB, có nên giả định UNLINK vài GB sẽ lập tức giải cứu headroom cho fork/COW?
+**Question 15.** While Redis is writing an RDB, should you assume `UNLINK`ing a few GBs immediately rescues headroom for fork/COW?
 
-**Đáp án:** Không. Object có thể chờ free, allocator/RSS có thể giữ trang; cần đo memory/COW và quản lý tải, không xây kế hoạch theo giả định giảm RSS ngay.
+**Answer:** No. Objects may await freeing, allocator/RSS may keep pages; measure memory/COW and manage load rather than planning on instant RSS drops.
 
-## 27. Checklist triển khai production
+## 27. Production Deployment Checklist
 
-Trước khi chọn `UNLINK` hay bật lazyfree trong hệ thống Redis/Java:
+Before choosing `UNLINK` or enabling lazyfree in Redis/Java systems:
 
-1. **Mục tiêu:** cần giảm p99 latency khi xóa, giảm RAM, hay dọn namespace? Ba mục tiêu khác nhau.
-2. **Data type:** key là String, Hash, Set, Sorted Set, List hay Stream; encoding và số allocation ước lượng?
-3. **Benchmark:** `DEL` trên loại object hiện tại có thực sự tạo spike latency không?
-4. **Logical deletion:** client có phân biệt key đã mất khỏi keyspace với object chờ free không?
-5. **Metrics:** đã đo `lazyfree_pending_objects`, `used_memory`, RSS, fragmentation và server CPU?
-6. **Memory limit:** `maxmemory` và RAM host còn headroom cho lazyfree backlog, AOF/RDB/fork/COW?
-7. **Config:** các option `lazyfree-*`/`replica-lazy-flush` được kiểm tra đúng Redis version?
-8. **Change scope:** thay `CONFIG SET` runtime hay thay config bền vững, rollback thế nào?
-9. **Batching:** giới hạn key count/bytes, số lệnh đang in-flight, concurrency và retry?
-10. **SCAN:** cleanup có cursor đúng, pattern đúng tenant, xử lý duplicate và key được tạo trong lúc scan?
-11. **Race:** có generation/version để không xóa nhầm cache mới?
-12. **TTL:** lazyfree-expire không thay yêu cầu chống cache stampede, TTL jitter và single-flight.
-13. **Eviction:** lazyfree-eviction có thể để memory cao tạm thời; đã theo dõi eviction/oom?
-14. **Replica:** read-after-delete có thể stale; API nào cần đọc primary?
-15. **Cluster:** key multi-delete có cùng slot không? Có SCAN từng primary và dùng client Cluster-aware?
-16. **Persistence:** đã tính snapshot/AOF/backup và vấn đề dữ liệu nhạy cảm tồn tại ngoài Redis?
-17. **Security:** người chạy cleanup có quyền keyspace phù hợp, không xóa nhầm tenant?
-18. **Latency:** đo p50/p95/p99 trong lúc dọn big key, không chỉ command UNLINK latency.
-19. **Observability:** có alert khi pending free tăng kéo dài, RSS sát giới hạn, write error hoặc p99 tăng?
-20. **Kill switch:** có cách dừng producer cleanup/giảm batch khi Redis căng tải?
-21. **Verification:** sau cleanup, kiểm tra key logic biến mất và workload thật vẫn hoạt động.
-22. **Rollback:** xóa dữ liệu không tự undo; có source-of-truth và quy trình rebuild/restoration?
-23. **Documentation:** lưu Redis version, allocator, configs, workload và kết quả benchmark để so sau nâng cấp.
+1. **Goal:** lower deletion p99 latency, reduce RAM, or clean a namespace? These are three distinct goals.
+2. **Data type:** is the key String, Hash, Set, Sorted Set, List, or Stream; what are its encoding and estimated allocations?
+3. **Benchmark:** does `DEL` on current object types actually cause latency spikes?
+4. **Logical deletion:** do clients distinguish a key gone from the keyspace from objects awaiting freeing?
+5. **Metrics:** have you tracked `lazyfree_pending_objects`, `used_memory`, RSS, fragmentation, and server CPU?
+6. **Memory limit:** do `maxmemory` and host RAM have headroom for lazyfree backlog, AOF/RDB/fork/COW?
+7. **Config:** are `lazyfree-*`/`replica-lazy-flush` options verified on your exact Redis version?
+8. **Change scope:** runtime `CONFIG SET` or persistent config change, and how to roll back?
+9. **Batching:** capped key counts/bytes, in-flight commands, concurrency, and retries?
+10. **SCAN:** does cleanup manage cursors right, filter exact tenant patterns, and handle duplicates/new keys mid-scan?
+11. **Race:** do generations/versions prevent accidentally deleting fresh caches?
+12. **TTL:** `lazyfree-expire` does not replace stampede protection, TTL jitter, and single-flight.
+13. **Eviction:** `lazyfree-eviction` can keep memory temporarily high; are evictions/OOM monitored?
+14. **Replica:** read-after-delete can be stale; which APIs require primary reads?
+15. **Cluster:** do multi-delete keys share slots? Do you `SCAN` each primary with a Cluster-aware client?
+16. **Persistence:** accounted for snapshots/AOF/backups and sensitive data persisting outside Redis?
+17. **Security:** does the cleanup runner have scoped keyspace ACLs without risking other tenants?
+18. **Latency:** measuring p50/p95/p99 during big-key cleanup, not just `UNLINK` command latency?
+19. **Observability:** alerts for sustained pending-free growth, RSS near limits, write errors, or p99 spikes?
+20. **Kill switch:** mechanism to stop cleanup producers/shrink batches under Redis stress?
+21. **Verification:** post-cleanup checks verifying logical keys are gone and real workloads stay healthy?
+22. **Rollback:** deletions do not self-undo; are sources of truth and rebuild/restoration procedures ready?
+23. **Documentation:** recorded Redis version, allocator, configs, workload, and benchmarks for post-upgrade comparison?
 
-## 28. Ghi nhớ
+## 28. Key Takeaways
 
-- **`DEL` và `UNLINK` đều xóa key khỏi keyspace ngay theo ngữ nghĩa lệnh.** Điểm khác là phần giải phóng object lớn có thể được `UNLINK` chuyển ra background.
-- **Lazy freeing là tối ưu cách phân bố công việc**, không làm tổng CPU bằng 0 và không tạo thêm RAM.
-- **`UNLINK` trả số key đã xóa**, không phải bytes freed hoặc số job đã hoàn tất.
-- **Object nhỏ có thể được free đồng bộ** ngay cả khi dùng UNLINK; hành vi cụ thể phụ thuộc Redis implementation.
-- **`lazyfree_pending_objects`** giúp quan sát backlog lazyfree, nhưng cần xem cùng `used_memory`, RSS, CPU và latency.
-- **RSS không giảm ngay không có nghĩa UNLINK thất bại.** Allocator có thể giữ memory pages cho lần cấp phát sau.
-- **`lazyfree-lazy-user-del`, `lazyfree-lazy-expire`, `lazyfree-lazy-eviction`, `lazyfree-lazy-server-del`** tác động lên những nguồn xóa khác nhau; đừng bật bừa mọi option.
-- **Eviction do maxmemory không được chữa bằng lazyfree.** Memory pressure vẫn có thể rất cao khi việc giải phóng chưa bắt kịp.
-- **`FLUSHDB ASYNC`/`FLUSHALL ASYNC`** là thao tác phá hủy dữ liệu và khác phạm vi với UNLINK một số key; không dùng để dọn cache tùy tiện.
-- **SCAN + UNLINK theo batch hữu hạn** thường phù hợp hơn KEYS + DEL hàng loạt, nhưng vẫn phải có rate limit và xử lý race.
-- **Redis Cluster yêu cầu cùng hash slot cho multi-key command**; không có một UNLINK toàn cluster nguyên tử.
-- **Replication bất đồng bộ khiến replica có thể thấy dữ liệu cũ** sau khi primary xóa key; phải thiết kế read routing/consistency riêng.
-- **Dữ liệu nhạy cảm có thể còn ở backup/persistence**, nên deletion compliance không kết thúc bằng UNLINK.
-- **Phải đo trước/sau trên dữ liệu thật**: p99 latency, memory peak, pending lazyfree, throughput và khả năng rebuild cache.
+- **Both `DEL` and `UNLINK` immediately remove keys from the keyspace per command semantics.** The difference is that `UNLINK` can offload freeing large objects to the background.
+- **Lazy freeing optimizes work scheduling**, never zeroing total CPU or inventing new RAM.
+- **`UNLINK` returns deleted key count**, not freed bytes or completed jobs.
+- **Small objects may be freed synchronously** even with `UNLINK`; exact behavior depends on Redis implementation.
+- **`lazyfree_pending_objects`** tracks lazyfree backlog, yet must be read alongside `used_memory`, RSS, CPU, and latency.
+- **RSS not dropping immediately does not mean `UNLINK` failed.** The allocator may keep pages for future allocations.
+- **`lazyfree-lazy-user-del`, `lazyfree-lazy-expire`, `lazyfree-lazy-eviction`, `lazyfree-lazy-server-del`** govern different deletion sources; never enable everything blindly.
+- **`maxmemory` eviction is not cured by lazyfree.** Memory pressure can stay very high if freeing lags behind writes.
+- **`FLUSHDB ASYNC`/`FLUSHALL ASYNC`** are data-destructive and different in scope from `UNLINK`ing specific keys; never use them carelessly to clear cache.
+- **Bounded-batch `SCAN` + `UNLINK`** usually outperforms bulk `KEYS` + `DEL`, yet still needs rate limits and race handling.
+- **Redis Cluster requires same hash slot for multi-key commands**; there is no atomic cluster-wide `UNLINK`.
+- **Asynchronous replication means replicas can still see stale data** after primary deletion; design read routing/consistency explicitly.
+- **Sensitive data can persist in backups/persistence**, so deletion compliance does not end at `UNLINK`.
+- **Measure before/after on real data:** p99 latency, memory peaks, pending lazyfree, throughput, and cache rebuild behavior.
 
-Lựa chọn `UNLINK` đúng giúp Redis tránh để việc giải phóng một đối tượng lớn chặn luồng xử lý lệnh quá lâu. Nhưng một thiết kế vận hành tốt phải nhìn **cả ba lớp: tính đúng đắn của keyspace, tiến độ background free và áp lực RAM/CPU của tiến trình**, kèm giới hạn batch, chính sách cache và phương án phục hồi.
+Choosing `UNLINK` wisely keeps freeing a giant object from stalling Redis's command loop. Still, a sound operational design monitors **all three layers: keyspace correctness, background freeing progress, and process RAM/CPU pressure**, backed by batch limits, cache policies, and recovery plans.
 
-### Tài liệu tham khảo Redis
+### Redis References
 
 - [UNLINK command](https://redis.io/docs/latest/commands/unlink/)
 - [DEL command](https://redis.io/docs/latest/commands/del/)
@@ -1133,4 +1133,3 @@ Lựa chọn `UNLINK` đúng giúp Redis tránh để việc giải phóng một
 - [INFO command](https://redis.io/docs/latest/commands/info/)
 - [MEMORY USAGE command](https://redis.io/docs/latest/commands/memory-usage/)
 - [SCAN command](https://redis.io/docs/latest/commands/scan/)
-

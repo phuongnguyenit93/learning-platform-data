@@ -1,20 +1,20 @@
-# Phân biệt lỗi công cụ con, lỗi kiểm thử và lỗi gói phân phối trong Apache Ant
+# Distinguishing Child Tool Failures, Test Failures, and Packaging Failures in Apache Ant
 
-Khi chạy một bản build bằng **Apache Ant**, dòng `BUILD FAILED` chỉ cho biết Ant đã dừng do một lỗi. Dòng này không tự cho biết lỗi xuất phát từ **công cụ con**, **kiểm thử** hay **gói phân phối**. Muốn xử lý đúng, cần xác định task đang thực hiện, thông tin lỗi đầu tiên có ý nghĩa, mã thoát của tiến trình (nếu có) và trạng thái của các sản phẩm trung gian.
+When running a build with **Apache Ant**, the `BUILD FAILED` line only tells you that Ant stopped due to an error. That line does not by itself tell you whether the failure came from a **child tool**, **tests**, or **packaging**. To handle it properly, you must identify the active task, the first meaningful error message, the process exit code (if any), and the state of intermediate artifacts.
 
-Bài học nằm trong chủ đề **Nhật ký và lỗi** của **Build Tool Ant**, tập trung vào cách nhận diện ba nhóm lỗi thường gặp, phân biệt triệu chứng với nguyên nhân gốc, tổ chức target để lỗi không bị che khuất, và đọc log để chọn hướng sửa thích hợp.
+This lesson belongs to the **Logging and Errors** topic of **Build Tool Ant**, focusing on how to identify these three common failure groups, separate symptoms from root causes, organize targets so failures are not masked, and read logs to choose the right fix.
 
-## 1. Ba nhóm lỗi có gì khác nhau?
+## 1. How Do the Three Failure Groups Differ?
 
-| Nhóm lỗi | Đối tượng gặp vấn đề | Tín hiệu tiêu biểu | Câu hỏi cần trả lời trước tiên |
+| Failure group | Failing component | Typical signals | First question to answer |
 |---|---|---|---|
-| **Lỗi công cụ con** (*child tool failure*) | Chương trình được Ant gọi: `java`, `javac`, `git`, trình tạo mã, trình phân tích tĩnh, script hệ thống… | Không khởi chạy được chương trình; tiến trình trả mã thoát khác `0`; thông báo từ `<exec>`, `<java>` hoặc task bao bọc công cụ | Công cụ nào được gọi, với tham số và môi trường nào; nó đã chạy hay chưa? |
-| **Lỗi kiểm thử** (*test failure/test error*) | Trường hợp kiểm thử hoặc môi trường chạy kiểm thử | Assertion thất bại, ngoại lệ trong test, timeout, lỗi khởi tạo bộ kiểm thử, báo cáo JUnit có `failures`/`errors` | Test nào thất bại? Do hành vi phần mềm sai hay do không chạy được test? |
-| **Lỗi gói phân phối** (*packaging/distribution failure*) | Việc tạo hoặc xác thực đầu ra để phát hành: JAR, ZIP, WAR, manifest, tài nguyên, chữ ký số… | Task `<jar>`/`<zip>`/`<war>` thất bại; thiếu tệp đầu vào; không ghi được artifact; artifact tạo xong nhưng thiếu nội dung | Đầu vào đóng gói có đầy đủ không? Artifact có đúng cấu trúc, metadata và cách chạy mong đợi không? |
+| **Child tool failure** | External program invoked by Ant: `java`, `javac`, `git`, code generators, static analyzers, system scripts... | Program fails to launch; process returns non-zero exit code; messages from `<exec>`, `<java>`, or wrapper tasks | Which tool was invoked, with what arguments and environment; did it actually run? |
+| **Test failure/test error** | Test case or test execution environment | Failed assertion, exception in test, timeout, test runner startup failure, JUnit report showing `failures`/`errors` | Which test failed? Was it wrong software behavior or inability to run tests? |
+| **Packaging/distribution failure** | Creating or validating distributable outputs: JAR, ZIP, WAR, manifest, resources, digital signatures... | `<jar>`/`<zip>`/`<war>` task fails; missing input files; cannot write artifact; artifact created yet missing contents | Are packaging inputs complete? Does the artifact have the expected structure, metadata, and run behavior? |
 
-Một lỗi có thể mang **hai nhãn**: *giai đoạn* và *nguyên nhân*. Ví dụ, một script ký JAR được gọi ở giai đoạn `package` nhưng trả mã thoát `1`. Giai đoạn bị lỗi là **đóng gói**, còn cơ chế lỗi trực tiếp là **công cụ con trả mã thất bại**. Tương tự, test runner không thể khởi động do thiếu thư viện là lỗi trong giai đoạn kiểm thử, nhưng nguyên nhân nằm ở môi trường hoặc công cụ chạy test, chưa phải lỗi logic trong code được kiểm thử.
+A single failure can carry **two labels**: *phase* and *cause*. For example, a JAR-signing script invoked during the `package` phase returns exit code `1`. The failing phase is **packaging**, while the immediate failure mechanism is **a child tool returning a failure code**. Likewise, a test runner failing to start due to a missing library is a failure during the test phase, yet the root cause lies in the test environment or runner rather than a logic bug in the code under test.
 
-### Minh họa chuỗi build
+### Illustrating the Build Chain
 
 ~~~text
 prepare
@@ -22,57 +22,57 @@ prepare
    v
 compile ------> tool-check ------> test ------> package
   |                 |               |              |
-  |                 |               |              +-- Tao JAR/ZIP/WAR, manifest
-  |                 |               +----------------- Chay test, doc report
-  |                 +--------------------------------- Chay CLI, script, tool
-  +--------------------------------------------------- Bien dich nguon
+  |                 |               |              +-- Create JAR/ZIP/WAR, manifest
+  |                 |               +----------------- Run tests, read reports
+  |                 +--------------------------------- Run CLI, script, tool
+  +--------------------------------------------------- Compile sources
 
-Neu mot giai doan THAT BAI va Ant dung build:
-cac giai doan phu thuoc phia sau khong duoc chay.
+If a phase FAILS and Ant stops the build:
+subsequent dependent phases are not executed.
 ~~~
 
-Điều cần truy tìm là **sự kiện thất bại đầu tiên**, không phải thông báo thất bại cuối cùng. Khi `compile` lỗi, `package` có thể bị bỏ qua. Nếu cố chạy `package` riêng và thấy thiếu file `.class`, sự thiếu file đó có thể chỉ là hậu quả của lỗi biên dịch trước đó.
+What you need to trace is the **first failure event**, not the last failure message. When `compile` fails, `package` may be skipped. If you try running `package` in isolation and see missing `.class` files, those missing files may simply be a consequence of the earlier compilation failure.
 
-## 2. Cách đọc thông báo `BUILD FAILED`
+## 2. How to Read `BUILD FAILED` Messages
 
-Giả sử cuối terminal xuất hiện:
+Suppose the terminal ends with:
 
 ~~~text
 BUILD FAILED
 .../build.xml:42: External command failed with exit code 2
 ~~~
 
-Hãy đọc ngược từ chỗ Ant báo lỗi để tìm:
+Read backward from where Ant reports the error to find:
 
-1. **Target** nào đang chạy, ví dụ `tool-check`, `unit-test` hay `package`.
-2. **Task** nào phát sinh lỗi, ví dụ `<exec>`, `<junit>`, `<jar>` hoặc `<fail>`.
-3. **Thông báo cụ thể** từ công cụ hoặc báo cáo: đường dẫn thiếu, tên test, tên class, exit code, stack trace.
-4. **Điều kiện kích hoạt**: thay đổi mã nguồn, phiên bản JDK, classpath, quyền ghi, tham số CLI, file manifest…
-5. **Bằng chứng độc lập**: tệp log, báo cáo kiểm thử, danh sách file trong artifact, timestamp của file đầu ra.
+1. Which **target** was running, e.g., `tool-check`, `unit-test`, or `package`.
+2. Which **task** raised the error, e.g., `<exec>`, `<junit>`, `<jar>`, or `<fail>`.
+3. **Specific message** from the tool or report: missing path, test name, class name, exit code, stack trace.
+4. **Triggering conditions**: source code changes, JDK version, classpath, write permissions, CLI flags, manifest file...
+5. **Independent evidence**: log files, test reports, file listing inside the artifact, output file timestamps.
 
-Một lỗi được phát ra bởi `<fail>` đôi khi chỉ là **cổng kiểm tra** do người viết build đặt ra. Ví dụ, `<fail if="tool.failed"/>` báo lỗi ở dòng chứa task `fail`, nhưng nguyên nhân thực nằm ở tiến trình chạy trước đó. Vì vậy không nên chỉ nhìn tên task cuối cùng để phân loại.
+An error emitted by `<fail>` is sometimes just a **validation gate** placed by the build author. For example, `<fail if="tool.failed"/>` reports the line of the `fail` task, yet the actual cause occurred in an earlier process. Therefore, do not classify failures solely by looking at the final task name.
 
-Để có log tổng thể, chạy:
+To capture a full log, run:
 
 ~~~bash
 ant -verbose -logfile build.log build
 ~~~
 
-`-verbose` giúp in thêm thông tin của Ant; `-logfile` đưa log của lệnh vào tệp. Nếu dự án có các task `<record>` riêng cho từng giai đoạn, có thể đối chiếu `build.log` với log của target đang lỗi. Không nên kết luận rằng một giai đoạn đã thành công chỉ vì tệp log của giai đoạn đó tồn tại: nó có thể là tệp còn lại từ lần build trước.
+`-verbose` prints extra Ant details; `-logfile` directs the command's log to a file. If the project has separate `<record>` tasks per phase, you can cross-check `build.log` with the failing target's log. Never conclude a phase succeeded just because its log file exists: it could be left over from a previous build.
 
-## 3. Lỗi công cụ con: khởi chạy, mã thoát và đầu ra
+## 3. Child Tool Failures: Launch, Exit Codes, and Output
 
-Ant có thể thực hiện tác vụ bằng chương trình bên ngoài qua `<exec>` hoặc tiến trình Java qua `<java fork="true">`. Với nhóm lỗi này, phân biệt ít nhất ba tình huống:
+Ant can execute tasks via external programs using `<exec>` or Java processes via `<java fork="true">`. Within this group, distinguish at least three scenarios:
 
-| Tình huống | Ví dụ | Ý nghĩa |
+| Scenario | Example | Meaning |
 |---|---|---|
-| **Không khởi chạy được** | Sai đường dẫn executable; thiếu quyền thực thi; không tìm thấy công cụ trong `PATH` | Chương trình chưa thực thi thành công; chưa thể suy luận lỗi từ logic của chương trình đó. |
-| **Đã chạy, trả mã thoát khác 0** | Một CLI trả `2` do tham số không hợp lệ; script trả `1` vì thiếu file | Công cụ báo không thành công theo quy ước mã thoát của chính nó. |
-| **Có thông báo đáng chú ý nhưng mã thoát 0** | Chương trình in cảnh báo ra `stderr` rồi kết thúc với `0` | Chưa đủ cơ sở kết luận lỗi; cần đọc tài liệu và quy ước của công cụ. |
+| **Failed to start** | Wrong executable path; missing execute permission; tool not found in `PATH` | Program never executed successfully; cannot yet infer bugs from that program's logic. |
+| **Ran, returned non-zero exit code** | A CLI returns `2` for invalid flags; a script returns `1` for a missing file | Tool signaled failure according to its own exit code convention. |
+| **Notable output yet exit code 0** | Program prints warnings to `stderr` and exits with `0` | Insufficient basis to declare failure; check the tool's documentation and conventions. |
 
-### Ví dụ `<exec>` ghi log và kiểm tra mã thoát
+### Example `<exec>` Logging and Checking Exit Codes
 
-Đoạn sau **cố ý truyền tùy chọn không hợp lệ** cho `java` để tạo lỗi công cụ con. Máy cần có lệnh `java` trong `PATH`:
+The snippet below **intentionally passes an invalid option** to `java` to produce a child tool failure. The machine must have `java` in `PATH`:
 
 ~~~xml
 <target name="tool-check">
@@ -94,19 +94,19 @@ Ant có thể thực hiện tác vụ bằng chương trình bên ngoài qua `<e
     </condition>
 
     <fail if="tool.failed"
-          message="TOOL FAILURE: java thoat voi ma ${tool.exit}; xem logs/tool.stderr.log"/>
+          message="TOOL FAILURE: java exited with code ${tool.exit}; see logs/tool.stderr.log"/>
 </target>
 ~~~
 
-Cách đọc:
+How to read it:
 
-- `executable="java"` là chương trình Ant gọi; phần `<arg>` là tham số truyền cho chương trình.
-- `resultproperty="tool.exit"` nhận mã thoát khi tiến trình đã thực thi và kết thúc.
-- `failonerror="false"` cho phép Ant xử lý mã thoát bằng `<condition>` và `<fail>`. Nếu chỉ đặt `false` rồi bỏ qua mã thoát, bản build có thể báo thành công dù công cụ đã lỗi.
-- `failifexecutionfails="true"` giữ hành vi thất bại ngay nếu Ant không thể khởi chạy chương trình. Đây là trường hợp khác với chương trình đã chạy rồi trả mã khác `0`.
-- `output` và `error` tách đầu ra chuẩn và thông báo lỗi chuẩn thành tệp để dễ điều tra. Không phải mọi công cụ đều dùng hai luồng này theo cùng một quy ước.
+- `executable="java"` is the program Ant invokes; `<arg>` passes arguments to it.
+- `resultproperty="tool.exit"` captures the exit code once the process runs and finishes.
+- `failonerror="false"` lets Ant inspect the exit code using `<condition>` and `<fail>`. Setting `false` and then ignoring the exit code would let the build report success even when the tool failed.
+- `failifexecutionfails="true"` preserves immediate failure if Ant cannot launch the executable at all—distinct from a program that launches and returns a non-zero exit code.
+- `output` and `error` split standard output and standard error into files for easier investigation. Not every tool uses both streams by the same convention.
 
-Khi chỉ muốn Ant dừng ngay nếu tiến trình trả mã thất bại, có thể dùng:
+When you only want Ant to stop immediately if the process returns a failure code, you can use:
 
 ~~~xml
 <exec executable="java" failonerror="true">
@@ -114,9 +114,9 @@ Khi chỉ muốn Ant dừng ngay nếu tiến trình trả mã thất bại, có
 </exec>
 ~~~
 
-Đây là cách ngắn hơn nhưng khó tùy biến thông báo hoặc phân loại exit code theo quy ước riêng. Mã thoát **khác 0** thường là bằng chứng tốt hơn việc chỉ tìm từ `ERROR` trong log; tuy nhiên ý nghĩa cụ thể của mã `1`, `2`, `127`… phụ thuộc vào công cụ và hệ điều hành.
+This is shorter, though harder to customize messages or classify exit codes by custom rules. A **non-zero** exit code is usually stronger evidence than grepping for `ERROR` in logs; however, the exact meaning of `1`, `2`, `127`, etc. depends on the tool and operating system.
 
-### Với chương trình Java do Ant khởi chạy
+### For Java Programs Launched by Ant
 
 ~~~xml
 <java classname="demo.Checker"
@@ -129,23 +129,23 @@ Khi chỉ muốn Ant dừng ngay nếu tiến trình trả mã thất bại, có
 </java>
 ~~~
 
-Khi dùng `fork="true"`, ứng dụng chạy trong tiến trình JVM riêng và Ant có thể lấy mã thoát qua `resultproperty`. Nếu ứng dụng tự kết thúc bằng `System.exit(3)`, đó là mã thoát của ứng dụng. Ngược lại, stack trace do lỗi không tìm thấy main class hoặc sai classpath cho biết cần kiểm tra cách khởi chạy trước khi sửa chức năng nghiệp vụ.
+When `fork="true"` is used, the application runs in a separate JVM process and Ant can read its exit code via `resultproperty`. If the application terminates itself with `System.exit(3)`, that is the application's exit code. Conversely, a stack trace for a missing main class or wrong classpath tells you to check launch configuration before debugging business logic.
 
-**Trường hợp dễ nhầm:** `<javac>` cũng có thể gọi compiler, nhưng Ant thường hiển thị trực tiếp lỗi biên dịch qua task `javac`. Về mặt xử lý, hãy coi lỗi cú pháp, type hoặc classpath trong biên dịch là **lỗi giai đoạn compile**. Đừng gắn nhãn lỗi kiểm thử chỉ vì test chưa chạy được.
+**Easy-to-confuse case:** `<javac>` may also invoke a compiler, yet Ant usually surfaces compilation errors directly through the `javac` task. Practically, treat syntax, type, or classpath errors during compilation as **compile-phase failures**. Do not label them test failures simply because tests could not run yet.
 
-## 4. Lỗi kiểm thử: test thất bại hay test không chạy được?
+## 4. Test Failures: Failing Test vs. Unable to Run Tests
 
-Trong một lần chạy test, có ba kết quả đáng phân biệt:
+In a test run, three outcomes deserve distinction:
 
-- **Test pass:** các assertion và kiểm tra dự kiến thành công.
-- **Test failure:** một assertion không đúng, chẳng hạn hàm trả `3` trong khi test mong đợi `2`.
-- **Test error hoặc infrastructure error:** test ném ngoại lệ ngoài kiểm tra mong đợi, lỗi khởi tạo fixture, thiếu dependency, lỗi kết nối dịch vụ, không chạy được JVM test…
+- **Test pass:** expected assertions and checks succeed.
+- **Test failure:** an assertion is wrong—for instance, a function returns `3` when the test expects `2`.
+- **Test error or infrastructure error:** a test throws an unexpected exception, fixture setup fails, a dependency is missing, a service connection fails, or the test JVM cannot start...
 
-Báo cáo dạng JUnit XML thường có các số liệu như `tests`, `failures`, `errors` và `skipped`. Một báo cáo có `failures="1"` với tên case cụ thể khác với tình huống test runner không khởi động nên không tạo báo cáo nào.
+JUnit XML reports typically include metrics such as `tests`, `failures`, `errors`, and `skipped`. A report with `failures="1"` naming a concrete case differs from a test runner failing to start and producing no report at all.
 
-### Ví dụ sử dụng `<junit>`
+### Example Using `<junit>`
 
-Giả sử dự án đã có class `demo.CalculatorTest`, class đã biên dịch và một path `test.classpath` chứa các thư viện cần thiết. Ant cần các thư viện hỗ trợ JUnit phù hợp với phiên bản đang dùng. Đoạn dưới là **mẫu tích hợp** vào build có cấu hình test sẵn:
+Assume the project has `demo.CalculatorTest`, compiled classes, and a `test.classpath` path containing the required libraries. Ant needs the JUnit support libraries matching the version in use. Below is an **integration template** for a build with existing test configuration:
 
 ~~~xml
 <target name="unit-test" depends="compile">
@@ -168,25 +168,25 @@ Giả sử dự án đã có class `demo.CalculatorTest`, class đã biên dịc
     </junit>
 
     <fail if="test.execution.error"
-          message="TEST ERROR: khong thuc thi duoc mot hoac nhieu test; xem build/reports/tests"/>
+          message="TEST ERROR: could not execute one or more tests; see build/reports/tests"/>
 
     <fail if="test.assertion.failed"
-          message="TEST FAILURE: assertion that bai; xem build/reports/tests"/>
+          message="TEST FAILURE: assertion failed; see build/reports/tests"/>
 </target>
 ~~~
 
-Ở đây:
+Here:
 
-- `haltonfailure="false"` và `haltonerror="false"` để task có cơ hội ghi báo cáo và đặt các thuộc tính kết quả.
-- `failureproperty` biểu thị nhóm test thất bại theo assertion; `errorproperty` biểu thị nhóm test error do JUnit phân loại.
-- Hai lệnh `<fail>` ở cuối biến kết quả không thành công thành **lỗi build rõ ràng**. Nếu không cấu hình cơ chế dừng tương đương, pipeline có thể đi tiếp dù test lỗi.
-- Nếu chính task JUnit không khởi tạo được do thiếu thư viện hỗ trợ hoặc cấu hình sai, Ant có thể ném lỗi trước khi các thuộc tính kết quả được đặt. Trường hợp đó cần đọc lỗi task và kiểm tra `classpath` hoặc test runner.
+- `haltonfailure="false"` and `haltonerror="false"` allow the task to finish writing reports and set result properties.
+- `failureproperty` flags test assertion failures; `errorproperty` flags JUnit-classified test errors.
+- The two trailing `<fail>` tasks convert unsuccessful test outcomes into **explicit build errors**. Without an equivalent halt check, the pipeline could proceed despite failing tests.
+- If the JUnit task itself cannot initialize due to missing support libraries or misconfiguration, Ant may throw an error before result properties are ever set. In that case, read the task error and check `classpath` or the test runner.
 
-Các phiên bản JUnit khác nhau dùng cơ chế tích hợp phù hợp: cấu hình `<junit>` truyền thống dành cho các test được task này hỗ trợ; với JUnit Platform/JUnit 5, dự án có thể dùng `<junitlauncher>` hoặc runner khác. Dù dùng cách nào, nguyên tắc vẫn giống nhau: **ghi nhận kết quả test và bảo đảm build không âm thầm bỏ qua failure**.
+Different JUnit versions use appropriate integration mechanisms: traditional `<junit>` configuration works for tests supported by that task; for JUnit Platform/JUnit 5, projects can use `<junitlauncher>` or another runner. Whichever you use, the principle remains: **record test results and ensure the build never silently ignores failures**.
 
-### Đọc một báo cáo kiểm thử
+### Reading a Test Report
 
-Ví dụ thông tin rút gọn từ một báo cáo:
+Abbreviated example from a report:
 
 ~~~xml
 <testsuite name="demo.CalculatorTest"
@@ -197,29 +197,29 @@ Ví dụ thông tin rút gọn từ một báo cáo:
 </testsuite>
 ~~~
 
-Đây là **test failure**: runner đã chạy test, một kiểm tra cho kết quả không đúng. Hướng xử lý là tái hiện đầu vào của case `addsTwoNumbers`, kiểm tra mong đợi của test và logic của hàm được kiểm thử.
+This is a **test failure**: the runner executed the test, and one check produced an incorrect result. Next steps are reproducing the `addsTwoNumbers` inputs, verifying the test's expectation, and inspecting the logic of the function under test.
 
-Nếu thay vào đó báo cáo có `errors="1"` kèm `ClassNotFoundException`, `NoClassDefFoundError` hay lỗi khởi tạo môi trường, cần xem xét đường dẫn class, dependencies, cấu hình fixture và điều kiện thực thi. Không nên tự động kết luận rằng hàm tính toán sai.
+If instead the report shows `errors="1"` with `ClassNotFoundException`, `NoClassDefFoundError`, or an environment initialization error, inspect class paths, dependencies, fixture setup, and execution preconditions. Do not automatically conclude the calculation logic is wrong.
 
-**Lưu ý:** Chỉ nhìn mã thoát tiến trình test có thể chưa đủ, nhất là khi runner được cấu hình không dừng trên lỗi. Đồng thời, số test chạy bằng `0` có thể khiến một pipeline trông như “xanh” dù bộ test không được phát hiện. Hãy xem số lượng test trong báo cáo và đặt chính sách tối thiểu theo yêu cầu của dự án.
+**Note:** Checking only the test runner's exit code may be insufficient, especially when the runner is configured not to halt on failure. Also, `0` tests executed can make a pipeline look "green" even when the test suite was never discovered. Inspect test counts in reports and enforce a minimum policy matching project requirements.
 
-## 5. Lỗi gói phân phối: tạo file được chưa chắc phát hành được
+## 5. Packaging Failures: Creating a File Does Not Guarantee It Is Shippable
 
-Giai đoạn packaging biến các sản phẩm biên dịch và tài nguyên thành dạng phát hành, chẳng hạn:
+The packaging phase turns compiled artifacts and resources into distributable form, such as:
 
-- `.jar` cho ứng dụng hoặc thư viện Java;
-- `.war` cho ứng dụng web;
-- `.zip` hoặc `.tar` cho bản phân phối gồm script, cấu hình, tài liệu và thư viện;
-- gói đã ký số hoặc đã bổ sung metadata phát hành.
+- `.jar` for Java applications or libraries;
+- `.war` for web applications;
+- `.zip` or `.tar` for distributions containing scripts, configs, documentation, and libraries;
+- signed packages or packages enriched with release metadata.
 
-Nhóm lỗi này có hai lớp:
+This group has two classes:
 
-| Lớp | Biểu hiện | Ví dụ |
+| Class | Symptom | Examples |
 |---|---|---|
-| **Task đóng gói thất bại trực tiếp** | Ant không thể tạo artifact | `basedir` không tồn tại; thư mục đích không ghi được; file bị khóa; ổ đĩa hết chỗ; manifest không hợp lệ. |
-| **Artifact có tạo nhưng chưa đúng yêu cầu** | Build có thể báo thành công, nhưng gói không dùng được | Thiếu class, resource, thư viện; sai `Main-Class`; cấu trúc ZIP không đúng; script thiếu quyền thực thi; file quá cũ do dùng nhầm đầu ra. |
+| **Packaging task fails directly** | Ant cannot create the artifact | `basedir` does not exist; destination directory unwritable; locked file; disk full; invalid manifest. |
+| **Artifact created yet fails requirements** | Build may report success, yet the package is unusable | Missing classes, resources, or libraries; wrong `Main-Class`; wrong ZIP structure; scripts missing execute permission; stale files from wrong outputs. |
 
-### Ví dụ đóng gói JAR và kiểm tra tồn tại
+### Example JAR Packaging and Existence Check
 
 ~~~xml
 <target name="package" depends="unit-test">
@@ -230,7 +230,7 @@ Nhóm lỗi này có hai lớp:
                type="dir"
                property="package.inputs.present"/>
     <fail unless="package.inputs.present"
-          message="PACKAGE INPUT ERROR: chua co thu muc class ${classes.dir}"/>
+          message="PACKAGE INPUT ERROR: missing class directory ${classes.dir}"/>
 
     <mkdir dir="${dist.dir}"/>
 
@@ -246,54 +246,54 @@ Nhóm lỗi này có hai lớp:
                type="file"
                property="package.artifact.exists"/>
     <fail unless="package.artifact.exists"
-          message="PACKAGE ERROR: khong tim thay app.jar"/>
+          message="PACKAGE ERROR: app.jar not found"/>
 </target>
 ~~~
 
-Mẫu này giả định target `compile` và `unit-test` đã tồn tại và gói có class `demo.Main` phù hợp. Các `<available>` cùng `<fail>` tạo thông báo rõ hơn khi thiếu đầu vào hoặc đầu ra. `whenempty="fail"` giúp tránh tạo gói rỗng khi không có tài nguyên phù hợp. Các thuộc tính kết quả kiểm tra trong Ant thường được đặt một lần trong một lần chạy, nên dùng tên riêng để tránh tái sử dụng trạng thái cũ ngoài ý muốn.
+This template assumes `compile` and `unit-test` targets exist and the package has a valid `demo.Main` class. `<available>` paired with `<fail>` produces clearer messages when inputs or outputs are missing. `whenempty="fail"` prevents creating empty archives when no matching resources exist. Check-result properties in Ant are normally set once per run, so use distinct names to avoid accidentally reusing stale state.
 
-Điều kiện `app.jar` **tồn tại** mới là kiểm tra đầu tiên. Nó không chứng minh trong JAR đã có đúng class, tài nguyên hoặc manifest. Sau bước đóng gói, có thể kiểm tra thủ công bằng JDK:
+Checking that `app.jar` **exists** is only the first check. It does not prove the JAR contains the right classes, resources, or manifest. After packaging, you can manually inspect with the JDK:
 
 ~~~bash
 jar tf build/dist/app.jar
 java -jar build/dist/app.jar
 ~~~
 
-`jar tf` liệt kê nội dung lưu trong JAR. `java -jar` là một phép thử chạy thực tế chỉ phù hợp với **JAR có điểm vào thực thi**; JAR thư viện không nhất thiết phải chạy theo cách này. Với WAR hoặc ZIP, kiểm tra cấu trúc, các thư viện/tài nguyên bắt buộc và quy tắc triển khai tương ứng.
+`jar tf` lists contents stored in the JAR. `java -jar` is a practical runtime check suitable only for **executable JARs with an entry point**; library JARs do not necessarily run this way. For WAR or ZIP archives, verify structure, required libraries/resources, and corresponding deployment rules.
 
-### Lỗi đóng gói có thể là hậu quả của giai đoạn trước
+### Packaging Failures Can Stem from an Earlier Phase
 
-Xét tình huống:
+Consider this scenario:
 
 ~~~text
-compile: KHONG thanh cong -> khong co build/classes/demo/Main.class
-package: duoc goi thu cong -> JAR thieu Main.class
+compile: FAILED -> no build/classes/demo/Main.class
+package: invoked manually -> JAR missing Main.class
 java -jar: Could not find or load main class ...
 ~~~
 
-Thông báo ở bước chạy JAR phản ánh gói bị thiếu class, nhưng **nguyên nhân gốc** có thể là compile chưa hoàn thành. Cách sửa đúng là tìm lý do compile không sinh ra file, rồi build lại từ đầu. Chỉnh manifest sẽ không khắc phục được class chưa tồn tại.
+The message when running the JAR reflects a package missing a class, yet the **root cause** may be that compilation never completed. The proper fix is finding why compilation did not emit the file, then rebuilding from the start. Editing the manifest will not fix a missing class.
 
-Ngược lại, nếu `build/classes/demo/Main.class` có đủ nhưng manifest trỏ đến `demo.Start`, nguyên nhân thuộc về **cấu hình đóng gói**.
+Conversely, if `build/classes/demo/Main.class` is present yet the manifest points to `demo.Start`, the cause belongs to **packaging configuration**.
 
-## 6. Bảng phân loại nhanh theo triệu chứng
+## 6. Quick Triage Table by Symptom
 
-| Triệu chứng quan sát | Chẩn đoán bước đầu | Bằng chứng cần tìm | Hành động hợp lý |
+| Observed symptom | Initial diagnosis | Evidence to look for | Reasonable action |
 |---|---|---|---|
-| `Cannot run program ...` hoặc `CreateProcess error` | Công cụ con không khởi chạy được | Giá trị `executable`, `PATH`, quyền, hệ điều hành | Xác nhận đường dẫn và môi trường chạy. |
-| `exec returned: 2` hoặc `Result: 2` | Công cụ con đã chạy rồi thất bại | Exit code, stdout/stderr, tham số CLI | Đọc thông điệp của công cụ và quy ước exit code. |
-| `expected: ... but was: ...` | Test assertion thất bại | Tên testcase, input, assertion, báo cáo JUnit | Tái hiện case và kiểm tra logic/mong đợi. |
-| `NoClassDefFoundError` khi chạy test | Lỗi thực thi test hoặc dependency | Classpath, thư viện, test runner | Sửa dependency và môi trường test trước. |
-| `Tests run: 0` trong khi mong đợi có test | Khả năng không phát hiện test | Tên class, filter, runner, thư mục biên dịch | Sửa cấu hình phát hiện và thêm điều kiện bắt buộc có test. |
-| `basedir ... does not exist` ở task `jar` | Đầu vào packaging không có | Đường dẫn thư mục, kết quả compile | Xác định vì sao đầu vào chưa được tạo. |
-| `Unable to create jar ...` | Lỗi ghi đầu ra đóng gói | Quyền ghi, path, dung lượng, file lock | Sửa điều kiện tạo artifact. |
-| `no main manifest attribute` khi chạy JAR | Artifact thiếu metadata thực thi | `META-INF/MANIFEST.MF` | Cấu hình `Main-Class` nếu đây là JAR chạy trực tiếp. |
-| JAR tồn tại nhưng thiếu file cấu hình | Artifact sai nội dung | `jar tf`, `fileset`, `zipfileset`, quy tắc include/exclude | Sửa lựa chọn file đưa vào gói. |
+| `Cannot run program ...` or `CreateProcess error` | Child tool failed to launch | `executable` value, `PATH`, permissions, OS | Verify path and execution environment. |
+| `exec returned: 2` or `Result: 2` | Child tool ran and failed | Exit code, stdout/stderr, CLI arguments | Read tool's messages and exit code conventions. |
+| `expected: ... but was: ...` | Test assertion failed | Test case name, inputs, assertion, JUnit report | Reproduce case and check logic/expectations. |
+| `NoClassDefFoundError` during tests | Test execution or dependency error | Classpath, libraries, test runner | Fix test dependencies and environment first. |
+| `Tests run: 0` when tests are expected | Tests likely not discovered | Class names, filters, runner, compiled directory | Fix discovery config and enforce a non-zero test check. |
+| `basedir ... does not exist` in `jar` task | Packaging input missing | Directory path, compile results | Find why inputs were not created. |
+| `Unable to create jar ...` | Packaging output write error | Write permissions, path, disk space, file lock | Fix artifact creation conditions. |
+| `no main manifest attribute` when running JAR | Artifact lacks execution metadata | `META-INF/MANIFEST.MF` | Configure `Main-Class` if this is a runnable JAR. |
+| JAR exists yet lacks config files | Wrong artifact contents | `jar tf`, `fileset`, `zipfileset`, include/exclude rules | Fix file selection included in the archive. |
 
-Bảng này dùng để khoanh vùng, **không thay thế việc đọc log**. Ví dụ, `ClassNotFoundException` có thể xảy ra trong test, chạy công cụ con hoặc khi chạy bản phân phối; ngữ cảnh quyết định giai đoạn đang lỗi.
+This table is for scoping, **not a substitute for reading logs**. For instance, `ClassNotFoundException` can occur in tests, a child tool, or when running the packaged distribution; context determines which phase is failing.
 
-## 7. Tổ chức target để giữ đúng ranh giới lỗi
+## 7. Organizing Targets to Preserve Clear Failure Boundaries
 
-Một lỗi rất khó truy tìm khi toàn bộ tác vụ bị nhét trong một target dài. Nên chia target theo trách nhiệm và tạo quan hệ phụ thuộc rõ ràng:
+Failures become hard to trace when every task is crammed into one long target. Split targets by responsibility and declare clear dependencies:
 
 ~~~xml
 <project name="sample-build" default="build" basedir=".">
@@ -310,25 +310,25 @@ Một lỗi rất khó truy tìm khi toàn bộ tác vụ bị nhét trong một
                includeantruntime="false"/>
     </target>
 
-    <!-- Chen quy trinh chay cong cu con va kiem tra exit code. -->
+    <!-- Insert child tool execution and exit code check. -->
     <target name="tool-check" depends="compile">
-        <echo message="[TOOL] Bat dau"/>
-        <!-- <exec .../> va dieu kien <fail .../> o day -->
-        <echo message="[TOOL] Hoan tat"/>
+        <echo message="[TOOL] Start"/>
+        <!-- <exec .../> and <fail .../> conditions here -->
+        <echo message="[TOOL] Complete"/>
     </target>
 
-    <!-- Chen task JUnit va dieu kien chan khi test loi. -->
+    <!-- Insert JUnit task and halt conditions on test errors. -->
     <target name="unit-test" depends="tool-check">
-        <echo message="[TEST] Bat dau"/>
-        <!-- <junit .../> va dieu kien <fail .../> o day -->
-        <echo message="[TEST] Hoan tat"/>
+        <echo message="[TEST] Start"/>
+        <!-- <junit .../> and <fail .../> conditions here -->
+        <echo message="[TEST] Complete"/>
     </target>
 
-    <!-- Chen task jar/zip/war va kiem tra artifact. -->
+    <!-- Insert jar/zip/war task and artifact verification. -->
     <target name="package" depends="unit-test">
-        <echo message="[PACKAGE] Bat dau"/>
-        <!-- <jar .../> va dieu kien xac thuc goi o day -->
-        <echo message="[PACKAGE] Hoan tat"/>
+        <echo message="[PACKAGE] Start"/>
+        <!-- <jar .../> and package verification conditions here -->
+        <echo message="[PACKAGE] Complete"/>
     </target>
 
     <target name="build" depends="package"/>
@@ -336,28 +336,28 @@ Một lỗi rất khó truy tìm khi toàn bộ tác vụ bị nhét trong một
 </project>
 ~~~
 
-Đây là **khung minh họa**, cần thay comment bằng các task thật trước khi sử dụng. Nhờ các `depends`, Ant chỉ đi đến `package` khi các giai đoạn trước đã hoàn tất mà không phát sinh lỗi dừng build.
+This is an **illustrative skeleton**; replace comments with real tasks before use. Through `depends`, Ant reaches `package` only when prior phases finish without raising build-stopping errors.
 
-Một số nguyên tắc khi thiết kế:
+Design principles:
 
-1. **Đặt thông điệp nhận diện ở đầu giai đoạn:** marker `[TOOL]`, `[TEST]`, `[PACKAGE]` giúp tìm nhanh log liên quan.
-2. **Kiểm tra kết quả thực sự:** với `exec`, kiểm tra mã thoát; với test, kiểm tra failure/error; với package, kiểm tra cả việc tạo và tính hợp lệ của artifact.
-3. **Không nuốt lỗi:** các cấu hình như `failonerror="false"` hoặc `haltonfailure="false"` chỉ an toàn nếu đi kèm điều kiện chuyển lỗi thành trạng thái build thất bại.
-4. **Không dùng tên property lỗi giống nhau cho nhiều lệnh:** Ant thường coi property đã đặt là bất biến; đặt tên theo giai đoạn để tránh đánh dấu nhầm kết quả.
-5. **Không sử dụng artifact cũ làm bằng chứng:** nếu một target không chạy, file còn trên đĩa từ lần build trước vẫn có thể xuất hiện. Dùng thư mục đầu ra sạch hoặc tách artifact theo lần chạy khi phù hợp.
+1. **Place identifying messages at phase start:** `[TOOL]`, `[TEST]`, `[PACKAGE]` markers make relevant logs quick to find.
+2. **Verify actual outcomes:** for `exec`, check exit codes; for tests, check failures/errors; for packaging, check both artifact creation and content validity.
+3. **Never swallow errors:** settings like `failonerror="false"` or `haltonfailure="false"` are safe only when paired with conditions that turn failures into failed build status.
+4. **Do not reuse the same error property name across commands:** Ant treats set properties as immutable; scope names by phase to avoid false flags.
+5. **Never treat stale artifacts as proof:** if a target did not run, files left on disk from an earlier build may still be present. Use clean output directories or isolate artifacts per run when appropriate.
 
-## 8. Thực hành tái hiện ba kiểu lỗi
+## 8. Practice Reproducing All Three Failure Types
 
-Để thấy khác biệt trong thông điệp mà **không cần cài JUnit**, có thể thử file `build.xml` độc lập dưới đây. Target `test-failure-demo` dùng `<fail>` để **mô phỏng** một assertion lỗi, nên nó không thay thế cho bộ kiểm thử JUnit thực tế.
+To observe message differences **without installing JUnit**, try the standalone `build.xml` below. The `test-failure-demo` target uses `<fail>` to **simulate** a failed assertion, so it does not replace an actual JUnit suite.
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="ant-error-lab" default="help" basedir=".">
 
     <target name="help">
-        <echo message="Chay: ant child-tool-failure"/>
-        <echo message="Hoac: ant test-failure-demo"/>
-        <echo message="Hoac: ant package-failure"/>
+        <echo message="Run: ant child-tool-failure"/>
+        <echo message="Or: ant test-failure-demo"/>
+        <echo message="Or: ant package-failure"/>
     </target>
 
     <target name="child-tool-failure">
@@ -377,18 +377,18 @@ Một số nguyên tắc khi thiết kế:
         </condition>
 
         <fail if="demo.tool.failed"
-              message="TOOL FAILURE: exit=${demo.tool.exit}; xem logs/tool-error.log"/>
+              message="TOOL FAILURE: exit=${demo.tool.exit}; see logs/tool-error.log"/>
     </target>
 
     <target name="test-failure-demo">
         <echo message="[TEST] assert: expected=2, actual=3"/>
-        <fail message="TEST FAILURE (mo phong): assertion khong dat"/>
+        <fail message="TEST FAILURE (simulated): assertion not met"/>
     </target>
 
     <target name="package-failure">
         <mkdir dir="build/dist"/>
 
-        <!-- Co y chi den thu muc chua ton tai. -->
+        <!-- Intentionally point to a non-existent directory. -->
         <jar destfile="build/dist/demo.jar"
              basedir="build/classes-does-not-exist"/>
     </target>
@@ -396,7 +396,7 @@ Một số nguyên tắc khi thiết kế:
 </project>
 ~~~
 
-Từ thư mục chứa file trên, chạy từng lệnh **riêng biệt**:
+From the directory containing the file above, run each command **separately**:
 
 ~~~bash
 ant child-tool-failure
@@ -404,64 +404,64 @@ ant test-failure-demo
 ant package-failure
 ~~~
 
-Mỗi lệnh được thiết kế để thất bại theo một cách khác nhau:
+Each command is designed to fail differently:
 
-| Lệnh | Nguồn lỗi chủ đạo | Bạn nên thấy |
+| Command | Primary failure source | What you should see |
 |---|---|---|
-| `ant child-tool-failure` | Công cụ `java` nhận tham số sai và trả exit code khác 0 | Thông báo từ `<fail>` kèm mã thoát và tệp `logs/tool-error.log`, giả sử Java có trong `PATH`. |
-| `ant test-failure-demo` | Mô phỏng test assertion không đạt | Marker `[TEST]` và thông báo `TEST FAILURE (mo phong)`. |
-| `ant package-failure` | Task `jar` nhận `basedir` không tồn tại | Thông báo về thư mục đầu vào packaging bị thiếu. |
+| `ant child-tool-failure` | `java` tool receives invalid option and returns non-zero exit code | Message from `<fail>` with exit code and `logs/tool-error.log`, assuming Java is in `PATH`. |
+| `ant test-failure-demo` | Simulated test assertion failure | `[TEST]` marker and `TEST FAILURE (simulated)` message. |
+| `ant package-failure` | `jar` task receives a non-existent `basedir` | Message about missing packaging input directory. |
 
-Bài thực hành này cho thấy cùng một dòng `BUILD FAILED` có thể kết thúc ba chuỗi bằng chứng rất khác nhau. Khi chuyển sang dự án thật, thay lỗi mô phỏng bằng test chạy qua JUnit và kiểm tra báo cáo của nó.
+This exercise shows how the same `BUILD FAILED` line can conclude three very different chains of evidence. When moving to a real project, replace the simulated failure with tests executed via JUnit and inspect their reports.
 
-## 9. Quy trình xử lý khi pipeline nhiều giai đoạn thất bại
+## 9. Workflow When a Multi-Phase Pipeline Fails
 
-### Bước 1: Xác định giai đoạn cuối đã bắt đầu
+### Step 1: Identify the Last Phase Started
 
-Tìm marker, tên target trong log hoặc thời điểm tạo báo cáo. Nếu dừng ở `unit-test`, chưa nên phân tích JAR cuối cùng. Nếu dừng ở `package`, xác nhận compile và test vừa chạy thành công trong **cùng lần build**, thay vì dựa vào file cũ.
+Look for markers, target names in the log, or report timestamps. If execution stopped at `unit-test`, do not analyze the final JAR yet. If it stopped at `package`, confirm compile and tests just succeeded in the **same build run**, rather than relying on stale files.
 
-### Bước 2: Tìm tín hiệu được phát ra gần nguồn nhất
+### Step 2: Find the Signal Emitted Closest to the Source
 
-- Với **công cụ con**: bắt đầu từ command line, executable, exit code và stderr/stdout.
-- Với **kiểm thử**: bắt đầu từ tên testcase, assertion hoặc ngoại lệ đầu tiên; xem số test chạy và báo cáo.
-- Với **đóng gói**: bắt đầu từ đường dẫn input/output, task `jar`/`zip`, manifest và danh sách nội dung artifact.
+- For **child tools**: start with command line, executable, exit code, and stderr/stdout.
+- For **tests**: start with test case name, assertion, or first exception; inspect test count and report.
+- For **packaging**: start with input/output paths, `jar`/`zip` task, manifest, and artifact contents listing.
 
-### Bước 3: Kiểm tra lỗi gốc hay lỗi lan truyền
+### Step 3: Check Root Cause vs. Cascading Failure
 
-Nếu `package` thiếu class, xác nhận compile có sinh class. Nếu test không tải được thư viện, kiểm tra bước chuẩn bị dependency. Nếu script ký số thất bại, phân biệt lệnh bị gọi sai với bản thân file gói không hợp lệ.
+If `package` lacks classes, verify whether compile produced classes. If tests cannot load a library, check the dependency preparation step. If a signing script fails, distinguish an invalid command invocation from an invalid package file itself.
 
-### Bước 4: Sửa tại đúng giai đoạn và chạy lại chuỗi phụ thuộc
+### Step 4: Fix at the Exact Phase and Re-Run the Dependency Chain
 
-Sửa classpath của test tại cấu hình test, sửa manifest tại target package, sửa tham số bên ngoài tại target exec. Sau đó chạy lại những bước phụ thuộc cần thiết để chắc chắn artifact cuối cùng lấy từ đầu ra mới.
+Fix test classpaths in test configuration, fix manifests in the package target, and fix external arguments in the exec target. Then re-run the necessary dependent steps so the final artifact comes from fresh outputs.
 
-### Bước 5: Giữ log và artifact đúng phiên để đối chiếu
+### Step 5: Keep Logs and Artifacts Scoped per Run for Comparison
 
-Trên CI, có thể lưu log riêng theo job/build number và báo cáo test XML. Với artifact phát hành, nên có nhãn phiên bản hoặc checksum để xác nhận đang kiểm tra đúng file. Các thông tin này giúp phân biệt lỗi tái hiện được với lỗi môi trường theo từng lần chạy.
+In CI, archive logs per job/build number alongside XML test reports. For release artifacts, include version labels or checksums to verify the exact file being inspected. These records help separate reproducible defects from run-specific environment failures.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-**“Cứ thấy stderr là công cụ con thất bại.”** Không hẳn. Một số công cụ đưa warning hoặc output trạng thái ra stderr nhưng trả exit code `0`. Cần xét quy ước của công cụ.
+**"Any stderr output means the child tool failed."** Not necessarily. Some tools emit warnings or status output to stderr while returning exit code `0`. Check the tool's conventions.
 
-**“Build báo thành công nghĩa là test đã pass.”** Chưa chắc. Nếu task kiểm thử không dừng build trên failure hoặc không tìm được test nào, Ant vẫn có thể đi tiếp. Hãy kiểm tra report và chính sách chặn build.
+**"A passing build means tests passed."** Not guaranteed. If the test task does not halt the build on failure or discovers zero tests, Ant can still proceed. Check reports and build-blocking policies.
 
-**“Tạo được JAR là đóng gói thành công hoàn toàn.”** Chưa đủ. Một JAR có thể thiếu class, resource, manifest hoặc dependency. Kiểm tra cấu trúc và chạy smoke test tương ứng với loại artifact.
+**"Producing a JAR means packaging succeeded completely."** Not enough. A JAR can lack classes, resources, a manifest, or dependencies. Inspect archive contents and run an appropriate smoke test for that artifact type.
 
-**“Lỗi ở task `<fail>` nghĩa là do task `fail` gây ra.”** Task này có thể chỉ chuyển một kết quả trước đó thành lỗi build. Cần truy tiếp về command exit, kết quả JUnit hoặc điều kiện thiếu artifact.
+**"An error at `<fail>` means the `fail` task caused the bug."** That task may merely be translating an earlier result into a build failure. Trace further back to command exit codes, JUnit results, or missing artifact conditions.
 
-**“Cùng xuất hiện lúc kiểm thử thì đều là lỗi logic của ứng dụng.”** Một lỗi kết nối database test, thiếu class của runner hoặc sai cấu hình Java có thể thuộc môi trường test. Chỉ khi có bằng chứng test case chạy và assertion không đạt mới nên kết luận failure của hành vi được kiểm thử.
+**"Anything failing during testing is an application logic bug."** A test database connection failure, missing runner class, or wrong Java configuration can belong to the test environment. Conclude a failure of tested behavior only when there is evidence the test case ran and an assertion failed.
 
-**“Chỉ cần chạy lại target package là biết gói đã ổn.”** Không nhất thiết. Nếu đầu vào là sản phẩm biên dịch cũ hoặc dependency khác phiên, target package có thể tạo ra gói sai. Hãy kiểm tra nguồn tạo ra các tệp đầu vào.
+**"Re-running only the `package` target proves the package is fine."** Not necessarily. If inputs are stale compiled outputs or mismatched dependency versions, `package` can produce a broken archive. Check the origin of all input files.
 
-## 11. Tự luyện tập và củng cố
+## 11. Self-Practice and Reinforcement
 
-1. Trong một project dùng `<exec>`, đặt `failonerror="false"` và `resultproperty`, rồi thử lệnh trả mã khác `0`. Bổ sung `<fail>` để build dừng với thông báo có mã thoát.
-2. Với dự án có JUnit, tạo một assertion sai và ghi nhận `tests`, `failures`, `errors` trong báo cáo. Sau đó làm thiếu một dependency test để đối chiếu với lỗi không khởi tạo được test.
-3. Đóng gói JAR hợp lệ, dùng `jar tf` kiểm tra danh sách class. Tiếp theo sửa `Main-Class` thành tên class sai, thử `java -jar` và giải thích vì sao task `jar` vẫn có thể thành công.
-4. Ghi lại cho mỗi tình huống: **giai đoạn phát hiện**, **cơ chế thất bại**, **bằng chứng đầu tiên**, **nguyên nhân gốc** và **thao tác sửa**.
+1. In a project using `<exec>`, set `failonerror="false"` and `resultproperty`, then test a command returning a non-zero exit code. Add `<fail>` so the build stops with a message containing the exit code.
+2. In a JUnit project, introduce a failing assertion and record `tests`, `failures`, and `errors` in the report. Then break a test dependency to compare it with a test initialization failure.
+3. Package a valid JAR and run `jar tf` to check the class list. Next, change `Main-Class` to a wrong class name, try `java -jar`, and explain why the `jar` task itself could still succeed.
+4. Record for each scenario: **phase detected**, **failure mechanism**, **first evidence**, **root cause**, and **corrective action**.
 
-Điểm cần ghi nhớ: trong Apache Ant, **lỗi công cụ con** được nhận diện qua khả năng khởi chạy và trạng thái tiến trình; **lỗi kiểm thử** qua kết quả test và điều kiện thực thi test; còn **lỗi gói phân phối** qua quá trình tạo và chất lượng nội dung của artifact. Khi phân biệt thêm giai đoạn với nguyên nhân, bạn sẽ tránh sửa triệu chứng ở cuối pipeline trong khi lỗi thực bắt đầu ở bước trước.
+Key point to remember: in Apache Ant, **child tool failures** are identified via launchability and process status; **test failures** via test results and test execution preconditions; and **packaging failures** via artifact creation and content quality. Separating phase from cause keeps you from patching downstream symptoms when the real bug started earlier.
 
-### Tài liệu tham khảo
+### References
 
 - [Apache Ant Manual — Exec task](https://ant.apache.org/manual/Tasks/exec.html)
 - [Apache Ant Manual — Java task](https://ant.apache.org/manual/Tasks/java.html)

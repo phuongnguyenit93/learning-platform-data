@@ -1,307 +1,307 @@
-# Biến ví dụ nghiệp vụ thành tiêu chí chấp nhận có thể thực thi
+# Turning Business Examples into Executable Acceptance Criteria
 
-Trong Domain-Driven Design (DDD), mô hình miền được hình thành qua trao đổi liên tục giữa chuyên gia nghiệp vụ và đội phát triển. Những câu như “đơn hợp lệ thì có thể xác nhận” hoặc “khách hàng thân thiết được ưu đãi” thường là điểm bắt đầu, chưa phải quy tắc đủ rõ để triển khai. Muốn biến hiểu biết đó thành phần mềm đáng tin cậy, đội ngũ cần làm rõ ví dụ cụ thể, xác định điều kiện và kết quả mong đợi, rồi chuyển chúng thành tiêu chí chấp nhận có thể kiểm tra tự động.
+In Domain-Driven Design (DDD), a domain model is shaped through continuous collaboration between domain experts and the development team. Statements like "a valid order can be confirmed" or "loyal customers receive discounts" are usually starting points, not rules clear enough for implementation. To turn that understanding into reliable software, the team needs to clarify concrete examples, determine preconditions and expected outcomes, and then convert them into acceptance criteria that can be verified automatically.
 
-Tiêu chí chấp nhận (acceptance criteria) mô tả hành vi mà một chức năng phải thể hiện để được xem là đáp ứng nhu cầu nghiệp vụ. Khi các tiêu chí được viết bằng ví dụ rõ ràng và có thể thực thi, chúng trở thành một đặc tả sống: chuyên gia có thể đọc để xác nhận ý nghĩa, lập trình viên có thể dùng để định hướng thiết kế, và hệ thống kiểm thử có thể chạy để phát hiện sai lệch.
+Acceptance criteria describe the behavior a feature must exhibit to be considered as meeting business needs. When criteria are written as clear, executable examples, they become a living specification: experts can read them to confirm meaning, developers can use them to guide design, and the test suite can run them to detect regressions or discrepancies.
 
-Bài học này trình bày cách khám phá ví dụ với chuyên gia, tổ chức quy tắc bằng Example Mapping và decision table, diễn đạt bằng Given–When–Then, rồi triển khai thành domain test và executable acceptance test. Ví dụ xuyên suốt là xác nhận đơn hàng trong Sales Context. Các chính sách trong ví dụ được giả định để minh họa; khi áp dụng vào một miền thật, đội ngũ phải xác nhận lại với người có thẩm quyền nghiệp vụ.
+This lesson explains how to discover examples with experts, organize rules using Example Mapping and decision tables, express them using Given–When–Then, and then implement them as domain tests and executable acceptance tests. The running example is confirming an order in the Sales Context. The policies in the example are assumed for illustration; when applying this to a real domain, the team must verify them with an authorized business stakeholder.
 
-## 1. Tiêu chí chấp nhận là gì?
+## 1. What Are Acceptance Criteria?
 
-### 1.1. Mô tả kết quả có thể quan sát
+### 1.1. Describing Observable Outcomes
 
-Tiêu chí chấp nhận mô tả điều người dùng hoặc hệ thống liên quan có thể quan sát khi một hành động xảy ra.
+Acceptance criteria describe what a user or related system can observe when an action occurs.
 
-Ví dụ còn mơ hồ:
+A vague example:
 
-> Người mua có thể xác nhận đơn hợp lệ.
+> A buyer can confirm a valid order.
 
-Câu này chưa giải thích:
-- Đơn hợp lệ cần có những dữ liệu nào?
-- Đơn không có dòng hàng được xử lý ra sao?
-- Giá trị đơn được tính theo giá hiện tại hay giá đã chốt?
-- Có cho phép xác nhận lại đơn đã xác nhận không?
-- Nếu xác nhận thất bại, trạng thái có thay đổi không?
+This sentence does not explain:
+- What data does a valid order need to have?
+- How is an order with no order lines handled?
+- Is the order value calculated from current prices or locked-in prices?
+- Is confirming an already confirmed order allowed?
+- If confirmation fails, does the state change?
 
-Một tiêu chí rõ hơn:
+A clearer criterion:
 
-> Với một đơn ở trạng thái Draft có người mua và ít nhất một dòng hàng hợp lệ, khi người mua xác nhận đơn, hệ thống chuyển đơn sang Confirmed, giữ nguyên các snapshot giá đã chốt và ghi nhận sự kiện SalesOrderConfirmed.
+> Given a Draft order with a buyer and at least one valid order line, when the buyer confirms the order, the system transitions the order to Confirmed, preserves the locked-in price snapshots, and records a SalesOrderConfirmed event.
 
-Tiêu chí này xác định được điều kiện trước, hành động và kết quả. Nó có thể được chuyển thành một test tự động.
+This criterion identifies the precondition, action, and outcome. It can be translated into an automated test.
 
-### 1.2. Phân biệt yêu cầu, quy tắc và tiêu chí chấp nhận
+### 1.2. Distinguishing Requirements, Rules, and Acceptance Criteria
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| Yêu cầu (requirement) | Nhu cầu hoặc mục tiêu cần đạt | Người mua cần xác nhận đơn hàng |
-| Business rule | Quy tắc quyết định điều gì được phép hoặc phải xảy ra | Chỉ đơn Draft mới được xác nhận |
-| Acceptance criterion | Điều kiện cụ thể để chứng minh chức năng đáp ứng quy tắc | Khi xác nhận đơn Draft có ít nhất một dòng hợp lệ, trạng thái chuyển thành Confirmed |
-| Acceptance test | Kiểm thử thực thi một hoặc nhiều tiêu chí | Test gọi use case và xác minh trạng thái cùng event được ghi nhận |
+| Requirement | The need or goal to be achieved | A buyer needs to confirm an order |
+| Business rule | A rule deciding what is allowed or must happen | Only Draft orders can be confirmed |
+| Acceptance criterion | A specific condition proving a feature satisfies a rule | When confirming a Draft order with at least one valid line, the status transitions to Confirmed |
+| Acceptance test | A test executing one or more criteria | A test invokes the use case and verifies the status and recorded event |
 
-Một yêu cầu có thể có nhiều business rule. Mỗi rule có thể cần nhiều ví dụ và tiêu chí chấp nhận. Một acceptance test có thể kiểm tra một tiêu chí hoặc một nhóm tiêu chí liên quan.
+A requirement can have multiple business rules. Each rule may need multiple examples and acceptance criteria. An acceptance test can verify a single criterion or a group of related criteria.
 
-### 1.3. Tiêu chí tốt phải rõ và có thể kiểm chứng
+### 1.3. Good Criteria Must Be Clear and Verifiable
 
-Một tiêu chí chấp nhận hữu ích thường có các đặc điểm:
+A useful acceptance criterion typically has these characteristics:
 
-- Có điều kiện đầu vào cụ thể.
-- Nêu hành động hoặc sự kiện kích hoạt.
-- Nêu kết quả quan sát được.
-- Không dùng từ mơ hồ như “hợp lý”, “nhanh”, “đầy đủ” nếu chưa có định nghĩa.
-- Có thể phân biệt trường hợp đạt và không đạt.
-- Dùng thuật ngữ đã thống nhất trong ngôn ngữ miền.
-- Không quy định chi tiết triển khai nếu đó không phải yêu cầu nghiệp vụ.
+- Has specific input preconditions.
+- States the triggering action or event.
+- States the observable outcome.
+- Avoids vague terms like "reasonable", "fast", or "complete" unless defined.
+- Can clearly distinguish passing and failing cases.
+- Uses terms agreed upon in the domain language.
+- Does not prescribe implementation details unless that is a business requirement.
 
-Tiêu chí chấp nhận không nên yêu cầu hệ thống phải gọi một private method cụ thể, dùng một framework cụ thể hoặc tạo đúng số lượng object nội bộ. Đó là quyết định thiết kế, trừ khi chúng tạo ra một cam kết vận hành có ý nghĩa.
+Acceptance criteria should not require the system to call a specific private method, use a specific framework, or create an exact number of internal objects. Those are design decisions, unless they represent a meaningful operational commitment.
 
-## 2. Khám phá ví dụ cùng chuyên gia nghiệp vụ
+## 2. Discovering Examples with Domain Experts
 
-### 2.1. Bắt đầu bằng một tình huống cụ thể
+### 2.1. Start with a Concrete Scenario
 
-Thay vì hỏi “quy trình xác nhận đơn hoạt động thế nào?”, hãy hỏi một ví dụ gần với thực tế:
+Instead of asking "how does the order confirmation process work?", ask for a realistic example:
 
-- Một đơn hàng bình thường được xác nhận ra sao?
-- Dữ liệu nào đã có trước khi xác nhận?
-- Ai có quyền thực hiện?
-- Hệ thống thay đổi điều gì sau khi xác nhận?
-- Có trường hợp nào trông giống bình thường nhưng phải xử lý khác?
+- How is a normal order confirmed?
+- What data already exists before confirmation?
+- Who has permission to perform it?
+- What does the system change after confirmation?
+- Are there cases that look normal but must be handled differently?
 
-Ví dụ cụ thể khiến các giả định ẩn xuất hiện. Chuyên gia có thể nói rằng đơn không có dòng hàng không thể xác nhận, hoặc đơn đã xác nhận không được sửa giá. Những điều này có thể không xuất hiện trong mô tả tổng quát ban đầu.
+Concrete examples bring hidden assumptions to light. An expert might say that an order without lines cannot be confirmed, or that a confirmed order's prices cannot be edited. These details might not surface in an initial high-level description.
 
-### 2.2. Hỏi về trường hợp ngoại lệ
+### 2.2. Ask About Exception Cases
 
-Sau happy path, hãy tìm các trường hợp biên:
+After the happy path, look for edge cases:
 
-- Đơn không có dòng hàng thì sao?
-- Một dòng có số lượng bằng 0 thì sao?
-- Người mua chưa được gán thì sao?
-- Giá của một dòng không cùng tiền tệ với tổng đơn thì sao?
-- Hai yêu cầu xác nhận đến gần như đồng thời thì sao?
-- Người dùng gửi lại yêu cầu vì không nhận được phản hồi thì sao?
+- What if the order has no lines?
+- What if a line has quantity equal to 0?
+- What if the buyer has not been assigned yet?
+- What if a line's price has a different currency from the order total?
+- What if two confirmation requests arrive almost simultaneously?
+- What if the user resends the request because they did not receive a response?
 
-Không phải mọi ngoại lệ đều cần được giải quyết ngay, nhưng câu hỏi chưa có lời giải cần được ghi nhận. Đừng tự biến suy đoán của đội phát triển thành chính sách chính thức.
+Not every exception needs to be solved immediately, but unanswered questions must be recorded. Do not turn the development team's guesses into official policy.
 
-### 2.3. Phân biệt ví dụ với quy tắc
+### 2.3. Distinguish Examples from Rules
 
-Một ví dụ cho thấy điều gì xảy ra trong một tình huống. Quy tắc giải thích vì sao kết quả đó đúng và áp dụng cho những trường hợp nào.
+An example shows what happens in one situation. A rule explains why that outcome is right and which cases it applies to.
 
-Ví dụ:
-- Ví dụ: đơn có hai dòng hàng và tổng tiền 250.000 đồng được xác nhận.
-- Quy tắc có thể là: đơn Draft có ít nhất một dòng hàng hợp lệ được xác nhận, tổng tiền được tính từ số lượng nhân đơn giá đã chốt.
+For example:
+- Example: an order with two lines and a total of 250,000 VND is confirmed.
+- The rule might be: a Draft order with at least one valid line is confirmed, and the total is calculated from quantity multiplied by the locked-in unit price.
 
-Nếu chỉ ghi ví dụ 250.000 đồng mà không rút ra quy tắc, đội phát triển dễ hard-code một trường hợp cụ thể. Ngược lại, nếu chỉ ghi quy tắc chung mà không có ví dụ, các bên có thể hiểu khác nhau về cách áp dụng.
+If you only record the 250,000 VND example without extracting the rule, the development team can easily hard-code a specific case. Conversely, if you only record a general rule without examples, stakeholders may interpret its application differently.
 
-### 2.4. Dùng ví dụ phản chứng để kiểm tra cách hiểu
+### 2.4. Use Counterexamples to Test Understanding
 
-Một ví dụ phản chứng là tình huống cho thấy giả định hiện tại có thể sai.
+A counterexample is a situation showing that the current assumption might be wrong.
 
-Nếu nhóm cho rằng “đơn đã xác nhận thì không thay đổi”, hãy hỏi:
-- Có cho phép thay đổi địa chỉ giao hàng không?
-- Có cho phép thêm ghi chú không?
-- Có cho phép thay đổi người nhận nhưng giữ nguyên cam kết thương mại không?
-- Có quy trình sửa đổi đơn riêng không?
+If the team assumes "a confirmed order does not change", ask:
+- Is changing the shipping address allowed?
+- Is adding a note allowed?
+- Is changing the recipient while keeping the commercial commitment unchanged allowed?
+- Is there a separate order amendment process?
 
-Câu trả lời có thể cho thấy cần phân biệt dữ liệu bất biến của giao dịch với thông tin vận hành có thể cập nhật. Ví dụ phản chứng giúp mô hình không bị đơn giản hóa quá mức.
+The answers may show a need to distinguish immutable transaction data from updatable operational information. Counterexamples prevent the model from being oversimplified.
 
-## 3. Tổ chức buổi làm rõ bằng Example Mapping
+## 3. Facilitating Clarification Sessions with Example Mapping
 
-### 3.1. Example Mapping là gì?
+### 3.1. What Is Example Mapping?
 
-Example Mapping là một kỹ thuật cộng tác để khám phá yêu cầu bằng bốn nhóm thông tin:
+Example Mapping is a collaborative technique for exploring requirements using four groups of information:
 
-- **Story**: câu chuyện hoặc chức năng đang thảo luận.
-- **Rules**: các quy tắc chi phối chức năng.
-- **Examples**: ví dụ cụ thể minh họa từng quy tắc.
-- **Questions**: câu hỏi chưa được trả lời.
+- **Story**: the story or feature under discussion.
+- **Rules**: the rules governing the feature.
+- **Examples**: concrete examples illustrating each rule.
+- **Questions**: unanswered questions.
 
-Cách tổ chức này giúp buổi trao đổi tập trung vào hành vi và những điểm chưa rõ, thay vì bắt đầu bằng thiết kế class hoặc database.
+This structure keeps discussions focused on behavior and ambiguities rather than starting with class or database design.
 
-### 3.2. Ví dụ Example Mapping cho xác nhận đơn
+### 3.2. Example Mapping Sample for Order Confirmation
 
 ~~~text
 STORY
-Người mua xác nhận một Sales Order
+Buyer confirms a Sales Order
 
 RULE 1
-Chỉ đơn Draft mới được xác nhận
-  EXAMPLE: Đơn Draft có dòng hàng hợp lệ -> Confirmed
-  EXAMPLE: Đơn đã Confirmed -> không xác nhận lần nữa
+Only Draft orders can be confirmed
+  EXAMPLE: Draft order with valid lines -> Confirmed
+  EXAMPLE: Already Confirmed order -> cannot confirm again
 
 RULE 2
-Đơn phải có ít nhất một dòng hàng hợp lệ
-  EXAMPLE: Đơn rỗng -> từ chối
-  EXAMPLE: Dòng có quantity = 0 -> từ chối
+Order must have at least one valid line
+  EXAMPLE: Empty order -> rejected
+  EXAMPLE: Line with quantity = 0 -> rejected
 
 RULE 3
-Tổng tiền dùng số lượng và đơn giá đã chốt
-  EXAMPLE: 2 x 100.000 + 1 x 50.000 -> 250.000
+Total amount uses locked-in quantity and unit price
+  EXAMPLE: 2 x 100,000 + 1 x 50,000 -> 250,000
 
 QUESTIONS
-Nếu người mua bị khóa thì có được xác nhận không?
-Có cần kiểm tra tồn kho ngay ở Sales Context không?
-Nếu hai lệnh xác nhận đến đồng thời thì kết quả nào được trả?
+If the buyer is blocked, can the order be confirmed?
+Do we need to check inventory immediately in Sales Context?
+If two confirmation commands arrive concurrently, what result should be returned?
 ~~~
 
-Các câu hỏi ở cuối không nên bị lấp bằng giả định. Cần người có thẩm quyền trả lời trước khi đưa chúng thành rule chính thức.
+The questions at the end should not be filled in with assumptions. An authorized stakeholder needs to answer them before turning them into official rules.
 
-### 3.3. Khi nào cần chia nhỏ story?
+### 3.3. When Should a Story Be Split?
 
-Nếu một story có quá nhiều rule hoặc quá nhiều câu hỏi, nó có thể đang mô tả nhiều hành vi khác nhau.
+If a story has too many rules or too many questions, it may be describing multiple distinct behaviors.
 
-Ví dụ “xác nhận đơn và giao hàng” có thể bao gồm:
-- Xác nhận cam kết bán hàng.
-- Yêu cầu giữ hàng.
-- Phân bổ kho.
-- Tạo đợt giao.
-- Theo dõi giao hàng.
+For example, "confirm order and deliver" might include:
+- Confirming the sales commitment.
+- Requesting stock reservation.
+- Allocating warehouse inventory.
+- Creating a shipment batch.
+- Tracking delivery.
 
-Các hành vi này có thể thuộc nhiều Bounded Context và có vòng đời khác nhau. Hãy chia thành các story có kết quả quan sát được và người sở hữu nghiệp vụ rõ ràng.
+These behaviors may belong to multiple Bounded Contexts and have different lifecycles. Split them into stories with observable outcomes and clear business owners.
 
-### 3.4. Ghi lại câu hỏi chưa được giải quyết
+### 3.4. Record Unresolved Questions
 
-Mỗi câu hỏi nên có người chịu trách nhiệm và thời điểm cần trả lời. Không biến câu hỏi thành một điều kiện ngầm trong code.
+Each question should have an owner and a due date for an answer. Do not turn an open question into an implicit condition in code.
 
-Nếu câu hỏi chưa ảnh hưởng đến phần đang triển khai, có thể tách ra khỏi phạm vi hiện tại. Nếu nó quyết định hành vi cốt lõi, cần làm rõ trước khi chốt acceptance criteria.
+If a question does not affect the part currently being implemented, it can be deferred out of the current scope. If it determines core behavior, it needs to be clarified before finalizing acceptance criteria.
 
-## 4. Chuyển quy tắc thành decision table
+## 4. Turning Rules into a Decision Table
 
-### 4.1. Liệt kê điều kiện và kết quả
+### 4.1. List Conditions and Outcomes
 
-Decision table giúp nhìn thấy các tổ hợp điều kiện và hành động tương ứng. Với ví dụ xác nhận đơn, giả định chính sách như sau:
+A decision table makes combinations of conditions and corresponding actions visible. For the order confirmation example, assume the policy is:
 
-- Chỉ đơn Draft mới được xác nhận.
-- Đơn phải có người mua.
-- Đơn phải có ít nhất một dòng hàng.
-- Mỗi dòng phải có quantity dương và đơn giá không âm.
-- Các khoản tiền phải cùng currency.
+- Only Draft orders can be confirmed.
+- The order must have a buyer.
+- The order must have at least one line.
+- Each line must have a positive quantity and a non-negative unit price.
+- All monetary amounts must share the same currency.
 
-| Trạng thái | Có người mua | Có dòng hàng | Dữ liệu dòng hợp lệ | Kết quả |
+| Status | Has buyer | Has lines | Line data valid | Outcome |
 |---|---|---|---|---|
-| Draft | Có | Có | Có | Xác nhận |
-| Draft | Không | Có | Có | Từ chối: thiếu người mua |
-| Draft | Có | Không | — | Từ chối: đơn rỗng |
-| Draft | Có | Có | Không | Từ chối: dòng hàng không hợp lệ |
-| Confirmed | Có | Có | Có | Từ chối: trạng thái không cho phép |
+| Draft | Yes | Yes | Yes | Confirm |
+| Draft | No | Yes | Yes | Reject: missing buyer |
+| Draft | Yes | No | — | Reject: empty order |
+| Draft | Yes | Yes | No | Reject: invalid order line |
+| Confirmed | Yes | Yes | Yes | Reject: status not allowed |
 
-Dấu gạch ngang biểu thị điều kiện không còn ảnh hưởng vì một điều kiện trước đó đã quyết định kết quả. Thứ tự ưu tiên giữa các lỗi cần được thống nhất nếu API chỉ trả về một lỗi đầu tiên.
+A dash indicates the condition no longer matters because a preceding condition already determined the outcome. Error precedence must be agreed upon if the API only returns the first error.
 
-### 4.2. Kiểm tra tính đầy đủ của bảng
+### 4.2. Check Table Completeness
 
-Với mỗi điều kiện, hỏi:
-- Điều kiện này có thể đúng hoặc sai trong thực tế không?
-- Có tổ hợp nào chưa được bao phủ?
-- Hai rule có thể cùng thất bại không?
-- Nếu cùng thất bại, kết quả nào được ưu tiên?
-- Có trường hợp ngoại lệ được phép không?
+For each condition, ask:
+- Can this condition be true or false in practice?
+- Are any combinations uncovered?
+- Can two rules fail at the same time?
+- If they fail together, which outcome takes precedence?
+- Are there any permitted exception cases?
 
-Không nhất thiết phải tạo mọi tổ hợp nếu số lượng quá lớn. Có thể dùng phân tích rủi ro, decision table hoặc pairwise testing để chọn tập trường hợp phù hợp.
+It is not always necessary to generate every combination if the count is too large. Risk analysis, decision tables, or pairwise testing can be used to select an appropriate set of cases.
 
-### 4.3. Phân biệt rule nghiệp vụ và validation kỹ thuật
+### 4.3. Distinguish Business Rules from Technical Validation
 
-Một chuỗi ID sai định dạng có thể là lỗi validation ở API boundary. Một đơn Draft không có dòng hàng là vi phạm điều kiện nghiệp vụ khi xác nhận.
+A malformed ID string may be a validation error at the API boundary. A Draft order without lines is a violation of a business condition upon confirmation.
 
-Hai loại lỗi có thể được trình bày khác nhau:
-- Lỗi giao thức hoặc dữ liệu đầu vào không hợp lệ.
-- Từ chối nghiệp vụ vì trạng thái hoặc điều kiện không cho phép.
+The two types of errors can be presented differently:
+- Protocol error or invalid input data.
+- Business rejection because the state or condition does not allow the action.
 
-Tách rõ giúp caller biết có nên sửa request, hiển thị lý do nghiệp vụ hay thử lại.
+Separating them clearly helps the caller know whether to fix the request, display a business reason, or retry.
 
-## 5. Viết tiêu chí theo Given–When–Then
+## 5. Writing Criteria with Given–When–Then
 
-### 5.1. Cấu trúc cơ bản
+### 5.1. Basic Structure
 
-Given–When–Then gồm:
+Given–When–Then consists of:
 
-- **Given**: bối cảnh và điều kiện ban đầu.
-- **When**: hành động hoặc sự kiện được kích hoạt.
-- **Then**: kết quả mong đợi có thể quan sát.
+- **Given**: initial context and preconditions.
+- **When**: the triggered action or event.
+- **Then**: observable expected outcomes.
 
-Ví dụ:
+Example:
 
 ~~~text
-Given một Sales Order ở trạng thái Draft
-And đơn có người mua và ít nhất một dòng hàng hợp lệ
-When người mua xác nhận đơn
-Then trạng thái đơn chuyển thành Confirmed
-And tổng tiền bằng tổng giá trị các dòng hàng
+Given a Sales Order in Draft status
+And the order has a buyer and at least one valid line
+When the buyer confirms the order
+Then the order status becomes Confirmed
+And the total amount equals the sum of the line totals
 ~~~
 
-Cấu trúc này giúp cả chuyên gia và lập trình viên đọc cùng một kịch bản.
+This structure allows both experts and developers to read the same scenario.
 
-### 5.2. Một scenario nên tập trung vào một hành vi
+### 5.2. A Scenario Should Focus on One Behavior
 
-Tránh viết một scenario vừa xác nhận đơn, vừa thanh toán, vừa phân bổ kho, vừa gửi email. Nếu có nhiều kết quả độc lập, hãy chia thành các scenario hoặc feature riêng.
+Avoid writing a single scenario that confirms an order, processes payment, allocates inventory, and sends an email. If there are multiple independent outcomes, split them into separate scenarios or features.
 
-Một scenario có thể kiểm tra nhiều kết quả cùng thuộc một hành vi, chẳng hạn trạng thái được cập nhật và event được ghi nhận khi xác nhận đơn.
+One scenario can verify multiple outcomes belonging to the same behavior, such as the status being updated and an event being recorded when confirming an order.
 
-### 5.3. Given phải mô tả trạng thái nghiệp vụ
+### 5.3. Given Should Describe Business State
 
-Given nên diễn đạt bối cảnh bằng ngôn ngữ miền, ví dụ:
-- Một đơn Draft có người mua.
-- Một hợp đồng đang có hiệu lực.
-- Một tài khoản có đủ số dư khả dụng.
+Given should express context in the domain language, for example:
+- A Draft order with a buyer.
+- An active contract.
+- An account with sufficient available balance.
 
-Tránh mô tả chi tiết cách dựng dữ liệu kỹ thuật như “insert một row vào bảng orders” trong đặc tả nghiệp vụ. Chi tiết đó thuộc test fixture hoặc test setup.
+Avoid describing technical data setup details like "insert a row into the orders table" in the business specification. Those details belong in test fixtures or test setup.
 
-### 5.4. When nên mô tả một hành động rõ ràng
+### 5.4. When Should Describe One Clear Action
 
-When thường có một hành động chính:
-- Người mua xác nhận đơn.
-- Nhân viên phê duyệt hoàn tiền.
-- Hệ thống ghi nhận giao hàng.
-- Khách gửi yêu cầu hủy.
+When usually has one main action:
+- The buyer confirms the order.
+- A staff member approves the refund.
+- The system records delivery.
+- The customer submits a cancellation request.
 
-Nếu một scenario có nhiều When độc lập, hãy xem xét chia nhỏ hoặc mô tả một quy trình nhiều bước với các trạng thái trung gian rõ ràng.
+If a scenario has multiple independent When clauses, consider splitting it or describing a multi-step process with clear intermediate states.
 
-### 5.5. Then phải kiểm tra kết quả, không lặp lại hành động
+### 5.5. Then Must Verify Outcomes, Not Repeat the Action
 
-Then không nên viết “đơn được xác nhận thành công” nếu điều đó chỉ lặp lại When. Hãy nêu dấu hiệu chứng minh:
-- Status là Confirmed.
-- Tổng tiền được tính đúng.
-- Event có định danh đơn và thời điểm phù hợp được ghi nhận.
-- Một thao tác không hợp lệ bị từ chối và trạng thái không đổi.
+Then should not state "the order is confirmed successfully" if that merely repeats When. State the proving evidence:
+- Status is Confirmed.
+- Total amount is calculated correctly.
+- An event with the order ID and appropriate timestamp is recorded.
+- An invalid operation is rejected and the state remains unchanged.
 
-## 6. Từ tiêu chí chấp nhận đến executable specification
+## 6. From Acceptance Criteria to Executable Specifications
 
-### 6.1. Đặc tả sống là gì?
+### 6.1. What Is a Living Specification?
 
-Executable specification là tập ví dụ hoặc tiêu chí có thể chạy tự động để kiểm tra hệ thống. Khi code thay đổi, bộ kiểm thử chạy lại và cho biết hành vi có còn phù hợp với ví dụ đã thống nhất hay không.
+An executable specification is a set of examples or criteria that can run automatically to verify the system. When code changes, the test suite reruns and reports whether the behavior still matches the agreed-upon examples.
 
-Một đặc tả sống cần:
-- Được viết bằng ngôn ngữ mà chuyên gia hiểu.
-- Có dữ liệu đầu vào và kết quả rõ.
-- Chạy được trong pipeline kiểm thử.
-- Có người chịu trách nhiệm cập nhật khi chính sách thay đổi.
-- Không phụ thuộc quá mức vào chi tiết nội bộ.
+A living specification needs to:
+- Be written in language experts understand.
+- Have clear input data and outcomes.
+- Run in the test pipeline.
+- Have someone responsible for updating it when policy changes.
+- Not depend excessively on internal details.
 
-### 6.2. BDD là cách cộng tác, không chỉ là cú pháp Gherkin
+### 6.2. BDD Is About Collaboration, Not Just Gherkin Syntax
 
-Behavior-Driven Development (BDD) tập trung vào việc khám phá hành vi thông qua ví dụ và ngôn ngữ chung. Gherkin, Cucumber hoặc SpecFlow chỉ là công cụ có thể hỗ trợ tự động hóa.
+Behavior-Driven Development (BDD) focuses on discovering behavior through examples and shared language. Gherkin, Cucumber, or SpecFlow are merely tools that can assist automation.
 
-Chỉ viết file Feature mà không trao đổi với chuyên gia không tự động tạo ra BDD. Giá trị nằm ở việc các bên thống nhất ý nghĩa của từng ví dụ trước khi code.
+Simply writing Feature files without collaborating with experts does not automatically create BDD. The value lies in stakeholders agreeing on the meaning of each example before coding.
 
-### 6.3. Không phải mọi acceptance criterion đều cần Cucumber
+### 6.3. Not Every Acceptance Criterion Needs Cucumber
 
-Có thể thực thi tiêu chí bằng:
-- Unit test cho Value Object và Aggregate.
-- Application service test.
-- Integration test qua database và message broker.
-- API acceptance test.
-- Cucumber hoặc framework BDD.
+Criteria can be executed using:
+- Unit tests for Value Objects and Aggregates.
+- Application service tests.
+- Integration tests across database and message broker.
+- API acceptance tests.
+- Cucumber or BDD frameworks.
 
-Chọn công cụ theo ranh giới hành vi cần kiểm tra. Một rule thuần túy của Money không cần chạy qua HTTP chỉ để có nhãn acceptance test.
+Choose the tool based on the behavioral boundary being verified. A pure Money rule does not need to run over HTTP just to carry an acceptance test label.
 
-## 7. Xây dựng mô hình miền cho ví dụ
+## 7. Building the Domain Model for the Example
 
-Các chính sách dưới đây là giả định của bài học:
-- Sales Order mới ở trạng thái Draft.
-- Chỉ đơn Draft có Buyer và ít nhất một dòng hợp lệ mới được xác nhận.
-- Mỗi dòng có quantity dương và unit price không âm.
-- Tổng tiền được tính từ quantity nhân unit price đã chốt.
-- Xác nhận thành công làm đơn chuyển sang Confirmed và ghi nhận Domain Event.
-- Đơn đã Confirmed không thể xác nhận lại.
+The policies below are assumed for this lesson:
+- A new Sales Order starts in Draft status.
+- Only a Draft order with a Buyer and at least one valid line can be confirmed.
+- Each line has a positive quantity and a non-negative unit price.
+- The total amount is calculated from quantity multiplied by the locked-in unit price.
+- Successful confirmation transitions the order to Confirmed and records a Domain Event.
+- An already Confirmed order cannot be confirmed again.
 
-### 7.1. Kiểu định danh và tiền
+### 7.1. Identity and Money Types
 
 ~~~java
 public record SalesOrderId(UUID value) {
@@ -366,9 +366,9 @@ public record Money(
 }
 ~~~
 
-Money bảo vệ quy tắc tiền tệ. Trong hệ thống thực tế, cần xác nhận scale, rounding mode, precision và quy tắc thuế/chiết khấu với nghiệp vụ.
+Money protects currency rules. In a real system, scale, rounding mode, precision, and tax/discount rules must be confirmed with the business.
 
-### 7.2. Dòng hàng giữ snapshot đơn giá
+### 7.2. Order Line Holding a Unit Price Snapshot
 
 ~~~java
 public record SalesOrderLine(
@@ -393,9 +393,9 @@ public record SalesOrderLine(
 }
 ~~~
 
-Đơn giá được chốt khi dòng hàng được thêm hoặc khi đơn được tạo theo chính sách đã chọn. Không nên để một thay đổi giá trong Product Catalog tự động làm thay đổi tổng tiền của đơn đã xác nhận.
+The unit price is locked in when the line is added or when the order is created according to the chosen policy. A price change in the Product Catalog should not automatically alter the total of a confirmed order.
 
-### 7.3. Kết quả xác nhận và Domain Event
+### 7.3. Confirmation Result and Domain Event
 
 ~~~java
 public enum SalesOrderStatus {
@@ -411,9 +411,9 @@ public record SalesOrderConfirmed(
 }
 ~~~
 
-Event biểu diễn sự kiện nghiệp vụ. Trong hệ thống thật, có thể bổ sung eventId, schemaVersion và metadata cần thiết cho outbox hoặc integration event.
+The event represents a business occurrence. In a real system, eventId, schemaVersion, and metadata needed for outbox or integration events can be added.
 
-### 7.4. Aggregate Root bảo vệ quy tắc
+### 7.4. Aggregate Root Protecting Rules
 
 ~~~java
 public final class SalesOrder {
@@ -496,11 +496,11 @@ public final class SalesOrder {
 }
 ~~~
 
-Đoạn code là mô hình minh họa; constructor, cách quản lý event và các kiểu ProductId cần được hoàn thiện theo dự án. Việc ghi event vào outbox nên được thực hiện cùng transaction lưu Aggregate để không phát thông điệp khi thay đổi chưa commit.
+This code snippet is an illustrative model; constructors, event management, and types like ProductId need to be completed per project standards. Writing events to an outbox should be performed in the same transaction that saves the Aggregate so messages are not published when changes have not committed.
 
-## 8. Viết domain test cho từng quy tắc
+## 8. Writing Domain Tests for Each Rule
 
-### 8.1. Test xác nhận đơn hợp lệ
+### 8.1. Test Confirming a Valid Order
 
 ~~~java
 @Test
@@ -526,9 +526,9 @@ void confirmsDraftOrderWithValidLines() {
 }
 ~~~
 
-Test xác nhận hành vi chính và kết quả có thể quan sát. Factory newDraftOrderWithBuyer và line được giả định là fixture test; currency được giữ nhất quán trong ví dụ.
+The test verifies the main behavior and observable outcomes. Factories `newDraftOrderWithBuyer` and `line` are assumed to be test fixtures; currency is kept consistent in the example.
 
-### 8.2. Test đơn rỗng bị từ chối
+### 8.2. Test Rejecting an Empty Order
 
 ~~~java
 @Test
@@ -545,9 +545,9 @@ void rejectsConfirmationWhenOrderHasNoLines() {
 }
 ~~~
 
-Test không chỉ kiểm tra exception. Nó còn xác nhận trạng thái không thay đổi và không có event được ghi nhận khi hành động thất bại.
+The test does not merely check the exception. It also verifies that the status did not change and no event was recorded when the action failed.
 
-### 8.3. Test không cho xác nhận lần thứ hai
+### 8.3. Test Disallowing a Second Confirmation
 
 ~~~java
 @Test
@@ -566,122 +566,122 @@ void rejectsConfirmationOfAlreadyConfirmedOrder() {
 }
 ~~~
 
-Đây là một ví dụ về state transition. Một hành động không hợp lệ không được tạo thêm event hoặc làm thay đổi trạng thái đã xác nhận.
+This is an example of a state transition. An invalid action must not produce additional events or alter the already confirmed state.
 
-### 8.4. Test Value Object và dòng hàng
+### 8.4. Testing Value Objects and Order Lines
 
-Các test độc lập nên kiểm tra:
-- Quantity bằng 0 hoặc âm bị từ chối.
-- Money âm bị từ chối.
-- Cộng hai Money khác currency bị từ chối.
-- Line total bằng unit price nhân quantity.
-- Giá trị tiền giữ đúng precision và rounding theo chính sách.
+Independent tests should verify:
+- Zero or negative quantity is rejected.
+- Negative Money is rejected.
+- Adding two Money values with different currencies is rejected.
+- Line total equals unit price multiplied by quantity.
+- Monetary values preserve precision and rounding according to policy.
 
-Những test này giúp tìm lỗi gần nơi quy tắc được định nghĩa và chạy rất nhanh.
+These tests help locate bugs close to where rules are defined and execute very quickly.
 
-## 9. Viết acceptance criteria cho use case
+## 9. Writing Acceptance Criteria for Use Cases
 
-### 9.1. Tiêu chí AC-01: xác nhận thành công
-
-**Given**
-- Một Sales Order ở trạng thái Draft.
-- Đơn có Buyer.
-- Đơn có hai dòng hợp lệ: 2 sản phẩm A giá 100.000 đồng và 1 sản phẩm B giá 50.000 đồng.
-
-**When**
-- Người mua xác nhận đơn.
-
-**Then**
-- Đơn chuyển sang Confirmed.
-- Tổng tiền là 250.000 đồng.
-- Một sự kiện SalesOrderConfirmed được ghi nhận cho đúng SalesOrderId.
-
-### 9.2. Tiêu chí AC-02: từ chối đơn không có dòng hàng
+### 9.1. Criterion AC-01: Successful Confirmation
 
 **Given**
-- Một Sales Order ở trạng thái Draft.
-- Đơn có Buyer nhưng không có dòng hàng.
+- A Sales Order in Draft status.
+- The order has a Buyer.
+- The order has two valid lines: 2 units of product A at 100,000 VND and 1 unit of product B at 50,000 VND.
 
 **When**
-- Người mua xác nhận đơn.
+- The buyer confirms the order.
 
 **Then**
-- Hành động bị từ chối với lý do đơn cần ít nhất một dòng hàng.
-- Trạng thái vẫn là Draft.
-- Không có SalesOrderConfirmed event được ghi nhận.
+- The order transitions to Confirmed.
+- The total amount is 250,000 VND.
+- A SalesOrderConfirmed event is recorded for the corresponding SalesOrderId.
 
-### 9.3. Tiêu chí AC-03: từ chối xác nhận lại
+### 9.2. Criterion AC-02: Rejecting an Order Without Lines
 
 **Given**
-- Một Sales Order đã ở trạng thái Confirmed.
+- A Sales Order in Draft status.
+- The order has a Buyer but no order lines.
 
 **When**
-- Người mua gửi lại lệnh xác nhận.
+- The buyer confirms the order.
 
 **Then**
-- Hệ thống từ chối vì trạng thái hiện tại không cho phép xác nhận.
-- Không tạo thêm sự kiện xác nhận.
-- Dữ liệu đơn không thay đổi.
+- The action is rejected because the order requires at least one line.
+- The status remains Draft.
+- No SalesOrderConfirmed event is recorded.
 
-### 9.4. Tiêu chí AC-04: dữ liệu đầu vào không hợp lệ
+### 9.3. Criterion AC-03: Rejecting Re-confirmation
 
 **Given**
-- Một yêu cầu tạo dòng hàng có quantity bằng 0.
+- A Sales Order already in Confirmed status.
 
 **When**
-- Hệ thống tiếp nhận yêu cầu.
+- The buyer resends the confirm command.
 
 **Then**
-- Yêu cầu bị từ chối với lỗi validation phù hợp.
-- Dòng hàng không được thêm vào đơn.
+- The system rejects it because the current status does not allow confirmation.
+- No additional confirmation event is created.
+- Order data remains unchanged.
 
-Tiêu chí này có thể được kiểm tra ở domain boundary hoặc API tùy cách hệ thống phân chia trách nhiệm. Điều quan trọng là không để một dòng hàng không hợp lệ đi vào Aggregate.
+### 9.4. Criterion AC-04: Invalid Input Data
 
-## 10. Viết Gherkin để chuyên gia và đội phát triển cùng đọc
+**Given**
+- A request to create an order line with quantity equal to 0.
 
-### 10.1. Feature cho xác nhận đơn
+**When**
+- The system receives the request.
 
-Một file Feature có thể mô tả các ví dụ:
+**Then**
+- The request is rejected with an appropriate validation error.
+- The line is not added to the order.
+
+This criterion can be checked at the domain boundary or API depending on how the system divides responsibilities. The crucial part is not letting an invalid line enter the Aggregate.
+
+## 10. Writing Gherkin for Experts and Developers to Read Together
+
+### 10.1. Feature for Confirming an Order
+
+A Feature file can describe the examples:
 
 ~~~gherkin
-Feature: Xác nhận Sales Order
+Feature: Confirm Sales Order
 
-  Rule: Chỉ đơn Draft có dữ liệu hợp lệ mới được xác nhận
+  Rule: Only Draft orders with valid data can be confirmed
 
-    Scenario: Xác nhận đơn có hai dòng hàng hợp lệ
-      Given một Sales Order Draft của buyer "BUYER-1"
-      And đơn có dòng hàng "PRODUCT-A" số lượng 2 đơn giá 100000 VND
-      And đơn có dòng hàng "PRODUCT-B" số lượng 1 đơn giá 50000 VND
-      When buyer "BUYER-1" xác nhận đơn
-      Then trạng thái đơn là "CONFIRMED"
-      And tổng tiền đơn là 250000 VND
-      And có một sự kiện "SalesOrderConfirmed"
+    Scenario: Confirm order with two valid lines
+      Given a Draft Sales Order for buyer "BUYER-1"
+      And the order has line "PRODUCT-A" with quantity 2 and unit price 100000 VND
+      And the order has line "PRODUCT-B" with quantity 1 and unit price 50000 VND
+      When buyer "BUYER-1" confirms the order
+      Then the order status is "CONFIRMED"
+      And the order total is 250000 VND
+      And there is one "SalesOrderConfirmed" event
 
-    Scenario: Không xác nhận đơn chưa có dòng hàng
-      Given một Sales Order Draft của buyer "BUYER-1"
-      When buyer "BUYER-1" xác nhận đơn
-      Then yêu cầu bị từ chối với lý do "ORDER_HAS_NO_LINES"
-      And trạng thái đơn vẫn là "DRAFT"
-      And không có sự kiện "SalesOrderConfirmed"
+    Scenario: Do not confirm order with no lines
+      Given a Draft Sales Order for buyer "BUYER-1"
+      When buyer "BUYER-1" confirms the order
+      Then the request is rejected with reason "ORDER_HAS_NO_LINES"
+      And the order status remains "DRAFT"
+      And there is no "SalesOrderConfirmed" event
 
-    Scenario: Không xác nhận lại đơn đã xác nhận
-      Given một Sales Order đã ở trạng thái "CONFIRMED"
-      When buyer "BUYER-1" xác nhận đơn
-      Then yêu cầu bị từ chối với lý do "ORDER_NOT_DRAFT"
-      And chỉ có một sự kiện "SalesOrderConfirmed"
+    Scenario: Do not re-confirm an already confirmed order
+      Given a Sales Order already in "CONFIRMED" status
+      When buyer "BUYER-1" confirms the order
+      Then the request is rejected with reason "ORDER_NOT_DRAFT"
+      And there is only one "SalesOrderConfirmed" event
 ~~~
 
-Tên trạng thái và mã lý do là một phần hợp đồng ví dụ. Dự án thật nên dùng thuật ngữ mà chuyên gia hiểu, đồng thời giữ mapping rõ ràng sang error code kỹ thuật.
+Status names and reason codes are part of the example contract. A real project should use terms experts understand while maintaining a clear mapping to technical error codes.
 
-### 10.2. Scenario Outline cho nhiều trường hợp dữ liệu
+### 10.2. Scenario Outline for Multiple Data Cases
 
-Khi cùng một quy tắc cần kiểm tra với nhiều dữ liệu, dùng Scenario Outline:
+When the same rule needs to be checked with multiple datasets, use Scenario Outline:
 
 ~~~gherkin
-Scenario Outline: Từ chối dòng hàng có quantity không hợp lệ
-  Given một Sales Order Draft của buyer "BUYER-1"
-  When thêm dòng hàng "PRODUCT-A" với quantity <quantity>
-  Then dòng hàng bị từ chối
+Scenario Outline: Reject order line with invalid quantity
+  Given a Draft Sales Order for buyer "BUYER-1"
+  When adding line "PRODUCT-A" with quantity <quantity>
+  Then the order line is rejected
 
   Examples:
     | quantity |
@@ -689,32 +689,32 @@ Scenario Outline: Từ chối dòng hàng có quantity không hợp lệ
     | -1       |
 ~~~
 
-Không dùng Scenario Outline chỉ để rút ngắn file. Nếu mỗi ví dụ có ý nghĩa hoặc kết quả khác nhau, scenario riêng thường dễ đọc hơn.
+Do not use Scenario Outline solely to shorten a file. If each example has a different meaning or outcome, separate scenarios are usually easier to read.
 
-### 10.3. Gắn rule với nguồn quyết định
+### 10.3. Linking Rules to Decision Sources
 
-Mỗi Feature hoặc Scenario có thể tham chiếu mã yêu cầu hoặc ticket. Tuy nhiên, không nên biến file Gherkin thành bản sao của hệ thống quản lý công việc. Hãy giữ nội dung tập trung vào hành vi và liên kết đến nguồn quyết định ở metadata hoặc tài liệu liên quan.
+Each Feature or Scenario can reference a requirement ID or ticket. However, do not turn Gherkin files into a mirror of the issue tracker. Keep the content focused on behavior and link to decision sources in metadata or related documentation.
 
-## 11. Kết nối Gherkin với code kiểm thử
+## 11. Connecting Gherkin to Test Code
 
-### 11.1. Step definition chuyển ngôn ngữ nghiệp vụ thành thao tác test
+### 11.1. Step Definitions Translate Business Language into Test Operations
 
-Một step definition có thể gọi test fixture hoặc application boundary:
+A step definition can invoke a test fixture or an application boundary:
 
 ~~~java
-@Given("một Sales Order Draft của buyer {string}")
+@Given("a Draft Sales Order for buyer {string}")
 public void createDraftOrder(String buyerCode) {
     testContext.order = testContext.orderFixture
         .draftFor(new BuyerId(buyerCode));
 }
 
-@When("buyer {string} xác nhận đơn")
+@When("buyer {string} confirms the order")
 public void confirmOrder(String buyerCode) {
     testContext.result = testContext.confirmOrderUseCase
         .execute(testContext.order.id(), new BuyerId(buyerCode));
 }
 
-@Then("trạng thái đơn là {string}")
+@Then("the order status is {string}")
 public void assertOrderStatus(String expectedStatus) {
     SalesOrder reloaded =
         testContext.orderRepository.get(testContext.order.id());
@@ -726,289 +726,288 @@ public void assertOrderStatus(String expectedStatus) {
 }
 ~~~
 
-Đây là khung minh họa. Step definition cần có test context, fixture và cách ánh xạ kết quả phù hợp với framework đang dùng. Không nên để mỗi step tự tạo database connection hoặc chứa toàn bộ logic nghiệp vụ.
+This is an illustrative skeleton. Step definitions require a test context, fixtures, and result mapping suited to the chosen framework. Do not let each step create its own database connection or contain full business logic.
 
-### 11.2. Step definition nên mỏng
+### 11.2. Step Definitions Should Be Thin
 
-Step definition nên:
-- Chuyển dữ liệu từ Gherkin sang kiểu miền.
-- Gọi use case hoặc API.
-- Lưu kết quả để bước Then xác minh.
-- Không tự thực hiện quy tắc mà hệ thống cần kiểm thử.
+Step definitions should:
+- Convert data from Gherkin into domain types.
+- Invoke the use case or API.
+- Store the result for the Then step to verify.
+- Not re-implement the rules the system is supposed to test.
 
-Nếu step definition tự tính tổng tiền hoặc tự kiểm tra trạng thái theo cùng thuật toán production, test có thể xác nhận chính logic test thay vì logic ứng dụng.
+If a step definition computes the total itself or checks the status using the same algorithm as production, the test may end up verifying the test logic rather than the application logic.
 
-### 11.3. Chọn ranh giới thực thi
+### 11.3. Choosing the Execution Boundary
 
-Một acceptance test có thể chạy:
-- Qua HTTP API để kiểm tra toàn bộ request/response boundary.
-- Qua application use case để kiểm tra điều phối và persistence.
-- Qua message consumer để kiểm tra integration flow.
-- Qua UI khi hành vi giao diện là một phần tiêu chí.
+An acceptance test can run:
+- Over HTTP API to verify the full request/response boundary.
+- Through the application use case to verify orchestration and persistence.
+- Through a message consumer to verify an integration flow.
+- Through the UI when interface behavior is part of the criterion.
 
-Không phải mọi scenario đều cần chạy qua browser. Hãy chọn ranh giới thấp nhất vẫn chứng minh được hành vi mà tiêu chí yêu cầu.
+Not every scenario needs to run through a browser. Choose the lowest boundary that still proves the behavior required by the criterion.
 
-## 12. Kiểm tra sự kiện và tác động phụ
+## 12. Verifying Events and Side Effects
 
-### 12.1. Phân biệt event được ghi nhận với event đã giao
+### 12.1. Distinguish Recorded Events from Delivered Events
 
-Khi Aggregate xác nhận đơn, nó có thể ghi nhận Domain Event trong bộ nhớ. Application layer lưu Aggregate và event/outbox trong cùng transaction. Một publisher khác giao message sau đó.
+When an Aggregate confirms an order, it may record a Domain Event in memory. The Application layer saves the Aggregate and the event/outbox in the same transaction. A separate publisher delivers the message afterward.
 
-Do đó, tiêu chí cần nói rõ điều gì được cam kết:
-- Domain Event được tạo trong mô hình.
-- Outbox record được lưu cùng transaction.
-- Message được broker nhận.
-- Consumer hoàn thành xử lý.
+Therefore, criteria need to state clearly what is guaranteed:
+- The Domain Event is created in the model.
+- The Outbox record is saved in the same transaction.
+- The message is received by the broker.
+- The consumer completes processing.
 
-Đây là các mốc khác nhau. Không viết Then “event đã được xử lý” nếu acceptance test chỉ xác nhận một outbox row tồn tại.
+These are distinct milestones. Do not write Then "the event has been processed" if the acceptance test only verifies that an outbox row exists.
 
-### 12.2. Test transactional outbox
+### 12.2. Testing Transactional Outbox
 
-Với yêu cầu event chỉ được công bố sau khi đơn được lưu thành công, integration test có thể xác nhận:
-- Khi xác nhận thành công, Order và Outbox record cùng commit.
-- Khi transaction rollback, không có Outbox record.
-- Publisher có thể gửi lại message mà không làm consumer áp dụng hành vi hai lần.
+For the requirement that an event is published only after the order is saved successfully, an integration test can verify:
+- When confirmation succeeds, the Order and Outbox record commit together.
+- When the transaction rolls back, no Outbox record exists.
+- The publisher can redeliver a message without causing the consumer to apply the behavior twice.
 
-Không cần khởi động toàn bộ hệ thống production nếu test database và broker test đủ kiểm tra ranh giới đang quan tâm.
+There is no need to spin up the entire production system if a test database and test broker are sufficient to verify the boundary of interest.
 
-### 12.3. Idempotency của command
+### 12.3. Command Idempotency
 
-Nếu client gửi lại command do timeout, hệ thống cần quy tắc riêng về idempotency. Việc đơn đã Confirmed không nhất thiết có nghĩa lần gửi lại phải tạo lỗi; API có thể trả kết quả đã xác nhận trước đó nếu cùng idempotency key và cùng request.
+If a client resends a command due to a timeout, the system needs dedicated rules for idempotency. The fact that an order is already Confirmed does not necessarily mean a retry must produce an error; the API might return the previously confirmed result if it has the same idempotency key and the same request.
 
-Tiêu chí cần phân biệt:
-- Cùng command và cùng idempotency key.
-- Cùng command nhưng key khác.
-- Cùng key nhưng payload khác.
-- Command mới trên đơn đã xác nhận.
+Criteria need to distinguish:
+- Same command and same idempotency key.
+- Same command but different key.
+- Same key but different payload.
+- A new command on an already confirmed order.
 
-Đây là các tình huống khác nhau, không nên gộp thành một scenario “xác nhận hai lần”.
+These are different situations and should not be lumped into a single "confirm twice" scenario.
 
-## 13. Kiểm thử ranh giới và trường hợp biên
+## 13. Boundary and Edge Case Testing
 
-### 13.1. Kiểm tra giá trị ở ngưỡng
+### 13.1. Checking Threshold Values
 
-Với quantity, kiểm tra:
-- Giá trị nhỏ hơn 1.
-- Đúng 1.
-- Giá trị lớn hơn 1.
+For quantity, check:
+- Value less than 1.
+- Exactly 1.
+- Value greater than 1.
 
-Với Money, kiểm tra:
-- Giá trị âm.
-- Bằng 0 nếu được phép.
-- Giá trị dương.
-- Currency không khớp.
-- Precision và rounding theo chính sách.
+For Money, check:
+- Negative values.
+- Equal to 0 if allowed.
+- Positive values.
+- Mismatched currency.
+- Precision and rounding according to policy.
 
-### 13.2. Kiểm tra trạng thái trước và sau hành động
+### 13.2. Checking Pre- and Post-Action State
 
-Một state transition nên có:
-- Trạng thái được phép.
-- Hành động hợp lệ.
-- Trạng thái đích.
-- Trạng thái không được phép.
-- Kết quả khi hành động thất bại.
+A state transition should cover:
+- Allowed source states.
+- Valid action.
+- Target state.
+- Disallowed source states.
+- Outcome when the action fails.
 
-Ví dụ Draft -> Confirmed là chuyển đổi hợp lệ. Confirmed -> Confirmed qua lệnh xác nhận lại có thể bị từ chối hoặc trả lại kết quả idempotent tùy hợp đồng. Quyết định này phải được chuyên gia và product owner xác nhận.
+For example, Draft -> Confirmed is a valid transition. Confirmed -> Confirmed via a re-confirm command may be rejected or return an idempotent result depending on the contract. This decision must be confirmed by domain experts and the product owner.
 
-### 13.3. Kiểm tra dữ liệu thiếu và sai phạm vi
+### 13.3. Checking Missing Data and Scope Violations
 
-Một ID có định dạng hợp lệ nhưng không thuộc tenant hiện tại không đồng nghĩa người gọi có quyền truy cập. Acceptance test bảo mật cần kiểm tra quyền truy cập và tenant scope nếu chúng là tiêu chí của chức năng.
+A validly formatted ID that does not belong to the current tenant does not mean the caller has access permission. Security acceptance tests need to check access permissions and tenant scope if they are criteria of the feature.
 
-Tương tự, một BuyerId tồn tại ở Customer Context không tự động có nghĩa Buyer được phép đặt đơn trong Sales Context. Quy tắc này cần được làm rõ và kiểm tra qua integration boundary phù hợp.
+Similarly, a BuyerId existing in the Customer Context does not automatically mean the Buyer is permitted to place orders in the Sales Context. This rule needs to be clarified and tested across the appropriate integration boundary.
 
-### 13.4. Kiểm tra cạnh tranh khi có invariant dùng chung
+### 13.4. Testing Concurrency When There Are Shared Invariants
 
-Nếu hai yêu cầu cùng xác nhận một đơn, hoặc cùng tiêu thụ một tài nguyên có giới hạn, test unit đơn luồng không chứng minh được concurrency safety.
+If two requests confirm the same order simultaneously, or consume a limited resource together, single-threaded unit tests do not prove concurrency safety.
 
-Nếu đây là rủi ro nghiệp vụ, acceptance/integration test cần chạy nhiều request đồng thời với persistence thật và xác minh invariant sau commit. Không nên tạo test đồng thời phức tạp cho một quy tắc không có shared mutable state.
+If this is a business risk, acceptance/integration tests need to execute multiple concurrent requests against real persistence and verify the invariant after commit. Do not create complex concurrency tests for a rule that has no shared mutable state.
 
-## 14. Chọn đúng loại kiểm thử cho từng tiêu chí
+## 14. Choosing the Right Test Type for Each Criterion
 
-| Loại kiểm thử | Ranh giới | Điều nên xác minh |
+| Test Type | Boundary | What Should Be Verified |
 |---|---|---|
-| Unit/domain test | Value Object, Entity, Aggregate | Invariant và hành vi miền |
-| Application service test | Use case | Điều phối, quyền gọi và kết quả |
+| Unit/domain test | Value Object, Entity, Aggregate | Invariants and domain behavior |
+| Application service test | Use case | Orchestration, authorization, and outcome |
 | Integration test | Database, repository, outbox | Mapping, transaction, persistence |
-| Contract test | API hoặc message schema | Producer/consumer tương thích |
-| Acceptance test | Ranh giới chức năng đã chọn | Tiêu chí người dùng/nghiệp vụ |
-| UI test | Giao diện | Hành vi tương tác cần thiết |
+| Contract test | API or message schema | Producer/consumer compatibility |
+| Acceptance test | Selected functional boundary | User/business criteria |
+| UI test | User interface | Required interactive behavior |
 
-### 14.1. Kim tự tháp kiểm thử
+### 14.1. The Testing Pyramid
 
 ~~~text
              /\
             /  \
-           / UI \          Ít, chậm, qua giao diện
+           / UI \          Few, slow, through the UI
           /------\
-         /Acceptance\      Một số luồng nghiệp vụ trọng yếu
+         /Acceptance\      Key business flows
         /------------\
-       / Integration  \    Adapter, database, message
+       / Integration  \    Adapters, database, messaging
       /----------------\
-     / Domain / Unit    \  Nhiều, nhanh, kiểm tra rule
+     / Domain / Unit    \  Many, fast, checking rules
     /____________________\
 ~~~
 
-Phần lớn quy tắc miền nên được kiểm tra bằng unit/domain test nhanh. Acceptance test nên tập trung vào các luồng quan trọng và ranh giới thực tế. Nếu mọi rule đều chạy qua UI, bộ test sẽ chậm và khó chẩn đoán.
+Most domain rules should be verified with fast unit/domain tests. Acceptance tests should focus on critical flows and realistic boundaries. If every rule runs through the UI, the test suite will be slow and hard to diagnose.
 
-### 14.2. Một tiêu chí có thể được kiểm tra ở nhiều lớp
+### 14.2. A Criterion Can Be Verified at Multiple Layers
 
-Ví dụ “đơn rỗng không thể xác nhận” có thể có:
-- Domain test chứng minh Aggregate từ chối.
-- Acceptance test chứng minh API trả response đúng và dữ liệu không đổi.
+For example, "an empty order cannot be confirmed" can have:
+- A domain test proving the Aggregate rejects it.
+- An acceptance test proving the API returns the right response and data remains unchanged.
 
-Hai test có mục đích khác nhau. Domain test kiểm tra quy tắc; acceptance test kiểm tra hành vi được cung cấp cho caller.
+The two tests serve different purposes. The domain test verifies the rule; the acceptance test verifies the behavior delivered to the caller.
 
-## 15. Duy trì chất lượng của executable acceptance criteria
+## 15. Maintaining the Quality of Executable Acceptance Criteria
 
-### 15.1. Dùng dữ liệu có ý nghĩa
+### 15.1. Use Meaningful Data
 
-Ưu tiên fixture dễ đọc:
-- Buyer có mã rõ ràng.
-- Đơn có dòng hàng và giá cụ thể.
-- Trạng thái được nêu trong Given.
-- Kết quả được kiểm tra bằng business term.
+Prefer readable fixtures:
+- Buyers with clear codes.
+- Orders with specific lines and prices.
+- State explicitly declared in Given.
+- Outcomes checked using business terms.
 
-Tránh fixture ngẫu nhiên hoặc phụ thuộc vào dữ liệu dùng chung giữa các test. Mỗi scenario nên tự thiết lập bối cảnh cần thiết.
+Avoid random fixtures or depending on shared data across tests. Each scenario should set up its own required context.
 
-### 15.2. Không lặp logic production trong test
+### 15.2. Do Not Duplicate Production Logic in Tests
 
-Nếu test tự tính tổng tiền bằng cùng đoạn code với production, nó có thể lặp lại cùng lỗi. Hãy dùng kết quả mong đợi được tính độc lập từ ví dụ cụ thể.
+If a test computes the total amount using the same code as production, it can repeat the same bug. Use expected results calculated independently from concrete examples.
 
-Ví dụ 2 x 100.000 + 1 x 50.000 = 250.000 là một oracle dễ kiểm tra. Không gọi chính phương thức total() để tính expected value.
+For example, 2 x 100,000 + 1 x 50,000 = 250,000 is an easy-to-verify oracle. Do not call the `total()` method itself to compute the expected value.
 
-### 15.3. Giữ scenario độc lập và có thể chạy riêng
+### 15.3. Keep Scenarios Independent and Runnable in Isolation
 
-Một scenario không nên phụ thuộc scenario trước đã tạo dữ liệu. Mỗi test phải thiết lập Given của chính nó và dọn dẹp dữ liệu theo chiến lược cô lập.
+One scenario should not rely on a previous scenario having created data. Each test must establish its own Given and clean up data according to an isolation strategy.
 
-Nếu dùng database, có thể dùng transaction rollback, schema riêng hoặc dữ liệu có namespace. Với message broker, cần topic hoặc correlation riêng và chờ điều kiện cụ thể thay vì sleep tùy tiện.
+If using a database, transaction rollback, separate schemas, or namespaced data can be used. With a message broker, use dedicated topics or correlation IDs and wait for specific conditions rather than arbitrary sleeps.
 
-### 15.4. Tránh test phụ thuộc thứ tự hoặc thời gian thực
+### 15.4. Avoid Tests Dependent on Order or Real Time
 
-Dùng Clock cố định nếu quy tắc phụ thuộc thời gian. Không dùng Thread.sleep để chờ một trạng thái có thể kiểm tra bằng polling có timeout hoặc cơ chế đồng bộ của test framework.
+Use a fixed Clock if rules depend on time. Do not use `Thread.sleep` to wait for a state that can be checked with polling and a timeout or test framework synchronization mechanisms.
 
-Không dùng ngày hiện tại trong ví dụ nếu nó làm kết quả thay đổi theo thời gian.
+Do not use the current date in examples if it causes outcomes to change over time.
 
-### 15.5. Tránh Gherkin dài và trừu tượng
+### 15.5. Avoid Long and Abstract Gherkin
 
-Một Feature nên phản ánh một năng lực nghiệp vụ. Nếu scenario có quá nhiều bước kỹ thuật, nhiều đối tượng không liên quan hoặc Then khó hiểu với chuyên gia, hãy chia nhỏ.
+A Feature should reflect a business capability. If a scenario has too many technical steps, unrelated objects, or Then clauses hard for experts to understand, split it up.
 
-Step phrase dùng chung cần có ý nghĩa ổn định. Đừng tạo một step chung như “hệ thống xử lý dữ liệu” có thể làm bất cứ điều gì.
+Shared step phrases should have stable meaning. Do not create a generic step like "the system processes data" that could do anything.
 
-### 15.6. Cập nhật tiêu chí khi quy tắc thay đổi
+### 15.6. Update Criteria When Rules Change
 
-Khi chuyên gia xác nhận chính sách mới:
-1. Cập nhật rule và ví dụ.
-2. Cập nhật acceptance criteria.
-3. Điều chỉnh test bị ảnh hưởng.
-4. Cập nhật mô hình và code.
-5. Chạy bộ test liên quan và toàn bộ kiểm tra cần thiết.
+When experts confirm a new policy:
+1. Update the rule and examples.
+2. Update the acceptance criteria.
+3. Adjust affected tests.
+4. Update the model and code.
+5. Run the relevant test suite and all necessary checks.
 
-Nếu test thất bại vì chính sách đã thay đổi, đừng xóa test ngay. Xác nhận thay đổi với người sở hữu nghiệp vụ rồi cập nhật đặc tả để giữ lịch sử quyết định nếu cần.
+If a test fails because the policy has changed, do not delete the test immediately. Confirm the change with the business owner and update the specification to preserve decision history if needed.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-### Viết tiêu chí bằng từ mơ hồ
+### Writing Criteria with Vague Terms
 
-“Đơn hợp lệ”, “xử lý nhanh” hoặc “khách đủ điều kiện” không thể kiểm thử nếu không định nghĩa. Hãy chuyển thành điều kiện cụ thể và kết quả đo được.
+"Valid order", "fast processing", or "eligible customer" cannot be tested without definitions. Turn them into concrete conditions and measurable outcomes.
 
-### Chỉ viết happy path
+### Writing Only the Happy Path
 
-Nếu chỉ kiểm tra trường hợp thành công, các rule về trạng thái, dữ liệu thiếu và biên thường bị bỏ sót. Bổ sung ví dụ từ chối và trường hợp ngoại lệ.
+If only successful cases are verified, rules about state, missing data, and boundaries are often missed. Add rejection examples and edge cases.
 
-### Đưa giải pháp kỹ thuật vào tiêu chí nghiệp vụ
+### Putting Technical Solutions into Business Criteria
 
-“Dùng Redis cache trong 5 phút” là quyết định kỹ thuật nếu người dùng không yêu cầu cam kết đó. Acceptance criteria nên mô tả hành vi và chất lượng dịch vụ có ý nghĩa.
+"Use Redis cache for 5 minutes" is a technical decision unless the user requested that specific commitment. Acceptance criteria should describe meaningful behavior and quality of service.
 
-### Viết Gherkin sau khi code xong để hợp thức hóa
+### Writing Gherkin After Coding Just to Formalize
 
-Khi ví dụ chỉ được viết sau implementation, chúng có thể chỉ mô tả cách code hiện tại hoạt động. Hãy dùng ví dụ để làm rõ và kiểm tra hiểu biết trước khi triển khai.
+When examples are written only after implementation, they may merely describe how the current code happens to work. Use examples to clarify and verify understanding before implementation.
 
-### Để step definition tự thực hiện quy tắc
+### Letting Step Definitions Execute Rules Themselves
 
-Test có thể xanh dù production sai nếu step definition tính kết quả riêng. Step nên gọi hệ thống và xác minh kết quả.
+A test can pass even if production is wrong when the step definition calculates the result separately. Steps should invoke the system and verify the result.
 
-### Chạy tất cả test qua UI
+### Running All Tests Through the UI
 
-Điều này làm suite chậm, khó tìm nguyên nhân và dễ flaky. Dùng domain test cho rule, integration test cho adapter và acceptance test cho luồng trọng yếu.
+This makes the suite slow, hard to diagnose, and prone to flakiness. Use domain tests for rules, integration tests for adapters, and acceptance tests for critical flows.
 
-### Kiểm tra implementation thay vì hành vi
+### Testing Implementation Instead of Behavior
 
-Assert số lần gọi private helper hoặc thứ tự method nội bộ làm test dễ vỡ khi refactor. Kiểm tra kết quả nghiệp vụ và side effect có ý nghĩa.
+Asserting private helper call counts or internal method order makes tests brittle during refactoring. Verify business outcomes and meaningful side effects.
 
-### Không ghi nhận câu hỏi chưa được giải quyết
+### Not Recording Unresolved Questions
 
-Giả định không được xác nhận có thể trở thành rule sai. Giữ danh sách Questions và giao người chịu trách nhiệm trả lời.
+Unconfirmed assumptions can turn into wrong rules. Maintain a Questions list and assign someone responsible for answering them.
 
-### Dùng chung dữ liệu giữa các scenario
+### Sharing Data Between Scenarios
 
-Scenario phụ thuộc nhau gây lỗi khó tái hiện khi chạy riêng hoặc song song. Tạo dữ liệu độc lập và kiểm soát side effect.
+Dependent scenarios cause bugs that are hard to reproduce when running individually or in parallel. Create independent data and control side effects.
 
-### Nhầm event được tạo với event được xử lý
+### Confusing Event Creation with Event Processing
 
-Một outbox row chưa chứng minh consumer đã xử lý. Tiêu chí phải xác định chính xác ranh giới và trạng thái cần kiểm tra.
+An outbox row does not prove the consumer has processed it. Criteria must specify the exact boundary and state to verify.
 
-## 17. Bài tập thực hành: làm rõ quy tắc hủy đơn
+## 17. Practical Exercise: Clarifying Order Cancellation Rules
 
-Một nền tảng thương mại điện tử cho phép người mua yêu cầu hủy đơn. Nhóm nghiệp vụ cung cấp thông tin ban đầu:
+An e-commerce platform allows buyers to request order cancellation. The business team provides initial information:
 
-- Đơn Draft có thể hủy.
-- Đơn Confirmed có thể hủy nếu Fulfillment chưa bắt đầu xử lý.
-- Nếu Fulfillment đã bắt đầu picking, cần một quy trình yêu cầu hủy riêng.
-- Nếu hàng đã được bàn giao cho đơn vị vận chuyển, người mua cần dùng quy trình trả hàng.
-- Khi hủy thành công, Sales phải phát sự kiện để các context liên quan xử lý.
+- Draft orders can be cancelled.
+- Confirmed orders can be cancelled if Fulfillment has not started processing.
+- If Fulfillment has started picking, a separate cancellation request workflow is needed.
+- If goods have been handed over to the carrier, the buyer must use the return process.
+- Upon successful cancellation, Sales must emit an event for related contexts to handle.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Tổ chức Example Mapping với Story, Rules, Examples và Questions.
-2. Hỏi chuyên gia định nghĩa chính xác “Fulfillment đã bắt đầu”.
-3. Làm rõ trạng thái của đơn nếu yêu cầu hủy đang chờ phản hồi.
-4. Viết decision table cho Draft, Confirmed, Picking, Dispatched và Delivered.
-5. Viết Given–When–Then cho trường hợp hủy thành công và bị từ chối.
-6. Xác định Aggregate nào sở hữu quyết định hủy.
-7. Thiết kế integration event hoặc command để phối hợp với Fulfillment.
-8. Viết domain test cho state transition và acceptance test qua use case.
-9. Kiểm tra message lặp và phản hồi đến muộn.
-10. Xác nhận các tiêu chí với chuyên gia trước khi coi chúng là đặc tả chính thức.
+1. Organize Example Mapping with Story, Rules, Examples, and Questions.
+2. Ask experts for the exact definition of "Fulfillment has started".
+3. Clarify the order status if a cancellation request is awaiting response.
+4. Write a decision table for Draft, Confirmed, Picking, Dispatched, and Delivered.
+5. Write Given–When–Then for successful and rejected cancellations.
+6. Identify which Aggregate owns the cancellation decision.
+7. Design an integration event or command to coordinate with Fulfillment.
+8. Write domain tests for state transitions and acceptance tests through the use case.
+9. Check duplicate messages and late responses.
+10. Confirm the criteria with experts before treating them as an official specification.
 
-### 17.1. Mẫu bảng quyết định
+### 17.1. Sample Decision Table
 
-| Trạng thái Sales | Trạng thái Fulfillment | Kết quả cần làm rõ |
+| Sales Status | Fulfillment Status | Outcome to Clarify |
 |---|---|---|
-| Draft | Chưa tạo | Có thể hủy trực tiếp |
-| Confirmed | Chưa bắt đầu | Có thể yêu cầu hủy |
-| Confirmed | Picking | Chuyển quy trình yêu cầu hủy |
-| Confirmed | Dispatched | Dùng quy trình trả hàng |
-| Confirmed | Delivered | Dùng quy trình trả hàng/hoàn tiền |
+| Draft | Not created | Can cancel directly |
+| Confirmed | Not started | Can request cancellation |
+| Confirmed | Picking | Route to cancellation request process |
+| Confirmed | Dispatched | Use return process |
+| Confirmed | Delivered | Use return/refund process |
 
-Bảng này là giả thuyết ban đầu. Chuyên gia cần xác nhận trạng thái nào thực sự tồn tại và điều kiện chuyển giữa chúng. Không tự giả định mọi trạng thái Fulfillment đều có thể được đọc đồng bộ từ Sales.
+This table is an initial hypothesis. Experts need to confirm which states actually exist and the transition conditions between them. Do not assume all Fulfillment states can be read synchronously from Sales.
 
-## 18. Checklist biến ví dụ thành tiêu chí chấp nhận thực thi được
+## 18. Checklist for Turning Examples into Executable Acceptance Criteria
 
-Trước khi đưa một chức năng vào phát triển hoặc nghiệm thu, hãy kiểm tra:
+Before taking a feature into development or acceptance, check:
 
-- Story mô tả đúng nhu cầu và người sử dụng.
-- Thuật ngữ được thống nhất với chuyên gia nghiệp vụ.
-- Rule được tách khỏi ví dụ cụ thể.
-- Có happy path, negative path và trường hợp biên.
-- Câu hỏi chưa giải quyết được ghi nhận rõ.
-- Decision table bao phủ các điều kiện quan trọng.
-- Given mô tả bối cảnh nghiệp vụ cụ thể.
-- When có hành động hoặc sự kiện rõ ràng.
-- Then mô tả kết quả quan sát được.
-- Mỗi scenario tập trung vào một hành vi chính.
-- Tiêu chí không áp đặt chi tiết nội bộ không cần thiết.
-- Test gọi hệ thống thật qua ranh giới phù hợp.
-- Step definition không lặp logic production.
-- Domain invariant được kiểm tra gần mô hình.
-- Persistence, outbox và message được kiểm tra ở integration boundary.
-- Dữ liệu test độc lập và kết quả lặp lại được.
-- Clock, timezone và concurrency được kiểm soát khi có liên quan.
-- Event được tạo, được giao và được consumer xử lý được phân biệt.
-- Tiêu chí có người sở hữu và được cập nhật khi rule đổi.
+- Does the Story describe the right need and user?
+- Are terms agreed upon with domain experts?
+- Are Rules separated from specific Examples?
+- Are happy paths, negative paths, and edge cases included?
+- Are unresolved Questions clearly recorded?
+- Does the decision table cover important conditions?
+- Does Given describe specific business context?
+- Does When have a clear action or event?
+- Does Then describe observable outcomes?
+- Does each scenario focus on one main behavior?
+- Do the criteria avoid imposing unnecessary internal details?
+- Do tests invoke the real system across the appropriate boundary?
+- Do step definitions avoid duplicating production logic?
+- Are domain invariants checked close to the model?
+- Are persistence, outbox, and messaging checked at integration boundaries?
+- Is test data independent and are results repeatable?
+- Are Clock, timezone, and concurrency controlled when relevant?
+- Are created events, delivered events, and consumer-processed events distinguished?
+- Do criteria have owners and get updated when rules change?
 
-## Kết luận
+## Conclusion
 
-Biến ví dụ nghiệp vụ thành tiêu chí chấp nhận có thể thực thi bắt đầu bằng việc hiểu đúng tình huống, không phải bằng việc viết test framework. Example Mapping giúp đội ngũ làm rõ Story, Rules, Examples và Questions. Decision table giúp nhìn thấy các tổ hợp điều kiện. Given–When–Then diễn đạt bối cảnh, hành động và kết quả bằng ngôn ngữ chung.
+Turning business examples into executable acceptance criteria starts with understanding the situation properly, not with writing a test framework. Example Mapping helps the team clarify Story, Rules, Examples, and Questions. Decision tables expose condition combinations. Given–When–Then expresses context, action, and outcome in a shared language.
 
-Khi các tiêu chí được tự động hóa ở ranh giới phù hợp, chúng trở thành đặc tả sống của mô hình miền. Domain test bảo vệ invariant, integration test xác nhận persistence và message, còn acceptance test chứng minh luồng nghiệp vụ mà người dùng quan tâm. Cách làm này giúp chuyên gia, lập trình viên và kiểm thử viên cùng hiểu một hành vi, phát hiện giả định sai sớm và giữ cho mô hình DDD phản ánh đúng quy tắc của tổ chức.
-
+When criteria are automated at the right boundaries, they become the living specification of the domain model. Domain tests protect invariants, integration tests verify persistence and messaging, and acceptance tests prove the business flows users care about. This approach helps experts, developers, and testers share the same understanding of behavior, catch wrong assumptions early, and keep the DDD model aligned with the organization's rules.

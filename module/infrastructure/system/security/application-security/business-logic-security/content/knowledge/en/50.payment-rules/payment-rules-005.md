@@ -1,180 +1,180 @@
-# Payment retry behavior: thử lại thanh toán mà không tạo thêm lần thu tiền
+# Payment retry behavior: retrying payments without creating extra charges
 
-## 1. Retry thanh toán là vấn đề về ý nghĩa nghiệp vụ
+## 1. Payment retry is a question of business semantics
 
-Trong chương Payment Rules, **payment retry behavior** là tập quy tắc xác định khi nào hệ thống được thử lại, thử lại thao tác nào, giữ nguyên những định danh nào và xử lý ra sao khi chưa biết kết quả của lần trước.
+In the Payment Rules chapter, **payment retry behavior** is the set of rules defining when the system may retry, which operation is retried, which identifiers must stay unchanged, and how to handle an unknown outcome from the prior attempt.
 
-Một lần gọi API thất bại ở tầng mạng không chứng minh việc thu tiền đã thất bại. Nhà cung cấp có thể đã xử lý giao dịch nhưng response bị mất. Nếu server hoặc người dùng tạo một giao dịch mới ngay sau timeout, khách có thể bị thu hai lần cho cùng một nghĩa vụ thanh toán.
+An API call failure at the network layer does not prove the collection failed. The provider may have processed the transaction while the response was lost. If the server or user creates a new transaction immediately after a timeout, the customer can be charged twice for the same payment obligation.
 
-Ví dụ:
+Example:
 
 ```text
-T0: server gửi yêu cầu thu 500.000 VND cho đơn O1
-T1: nhà cung cấp thu thành công, tạo giao dịch C1
-T2: kết nối bị ngắt trước khi server nhận response
-T3: client gửi lại vì màn hình chưa có kết quả
+T0: server sends request to collect 500.000 VND for order O1
+T1: provider collects successfully, creates transaction C1
+T2: connection drops before server receives response
+T3: client resends because the screen has no result yet
 ```
 
-Tại T3, kết luận đúng là “chưa xác định được kết quả lần gửi trước”, không phải “chưa thu tiền”. Hành vi an toàn cần giữ liên kết với thao tác cũ, truy vấn hoặc chờ nguồn xác nhận đáng tin cậy, và chỉ gửi lại khi hợp đồng idempotency cho phép.
+At T3, the right conclusion is "the outcome of the previous submission is undetermined," not "no funds were collected." Safe behavior must keep the link to the previous operation, query or wait for a trusted confirmation source, and resend only when the idempotency contract allows.
 
-Mục tiêu bài học là bảo vệ bất biến không thu tiền lặp bằng quyền theo đối tượng, state machine, transaction, idempotency và đối soát. Chỉ thêm vòng lặp `try/catch` hoặc cấu hình retry trong HTTP client không đủ bảo vệ logic nghiệp vụ.
+The goal of this lesson is to protect the non-duplicate-charging invariant using object-level authorization, state machines, transactions, idempotency, and reconciliation. Merely adding a `try/catch` loop or configuring HTTP client retries is not enough to protect business logic.
 
-## 2. Phân biệt ý định thanh toán, attempt và lần gửi mạng
+## 2. Distinguish payment intent, attempt, and network dispatch
 
-| Khái niệm | Đại diện cho | Quan hệ khi retry |
+| Concept | Represents | Relationship during retry |
 |---|---|---|
-| Payment intent nội bộ | Nghĩa vụ thanh toán một số tiền, tiền tệ và phiên bản đơn cụ thể | Giữ ổn định khi xử lý cùng nghĩa vụ |
-| Payment attempt | Một lần thực hiện thanh toán với phương thức và ngữ cảnh đã chọn | Có thể có nhiều lần gửi mạng cho cùng attempt |
-| Provider operation | Một thao tác có hiệu ứng như authorize, capture hoặc refund | Mỗi thao tác cần định danh và khóa idempotency phù hợp |
-| Transport try | Một lần gửi HTTP hoặc gọi SDK | Gửi lại không mặc nhiên tạo ý định nghiệp vụ mới |
-| Provider transaction | Giao dịch thực tế tại nhà cung cấp | Là căn cứ đối chiếu dòng tiền, khác với ID request |
-| Client idempotency key | Nhận diện một ý định gửi lại từ client tới backend | Không tự thay thế khóa idempotency gửi tới nhà cung cấp |
+| Internal payment intent | Obligation to pay a specific amount, currency, and order version | Remains stable when handling the same obligation |
+| Payment attempt | One try at executing payment with a chosen method and context | Can have multiple network dispatches for the same attempt |
+| Provider operation | An operation with effects such as authorize, capture, or refund | Each operation needs an identifier and appropriate idempotency key |
+| Transport try | One HTTP send or SDK call | Resending does not automatically create a new business intent |
+| Provider transaction | Actual transaction at the provider | Ground truth for cash-flow reconciliation, distinct from request ID |
+| Client idempotency key | Identifies a retried intent from client to backend | Does not automatically replace the idempotency key sent to the provider |
 
-Không nhất thiết dùng đúng những tên bảng hoặc tên đối tượng này. Điều quan trọng là mô hình không gộp mọi thứ vào một cột `retryCount` hoặc tạo payment mới sau mỗi lỗi HTTP.
+You do not have to use these exact table or object names. What matters is that the model does not collapse everything into a `retryCount` column or create a new payment after every HTTP error.
 
-Trong ví dụ chính của bài, một intent được thu toàn bộ số tiền bằng một thao tác charge/capture theo hợp đồng nhà cung cấp. Nếu hệ thống tách authorize và capture, hoặc có nhiều lần capture, trả góp, đặt cọc, thanh toán nhiều phương tiện, phải mô hình hóa nghĩa vụ và từng thao tác riêng. Authorization thành công không tự đồng nghĩa tiền đã được capture hoặc đơn đã đủ điều kiện `PAID`.
+In this lesson's primary example, an intent is collected in full via a single charge/capture operation under the provider contract. If the system separates authorize and capture, or has multiple captures, installments, deposits, or split-tender payments, model the obligation and each operation separately. A successful authorization does not mean funds were captured or the order meets `PAID` conditions.
 
-## 3. Các business invariants phải được giữ
+## 3. Business invariants that must hold
 
-### 3.1. Retry giữ nguyên thao tác đã chấp nhận
+### 3.1. Retries preserve the accepted operation
 
-- Cùng thao tác thu tiền phải giữ nguyên intent, attempt, số tiền, tiền tệ và định danh nghiệp vụ tương ứng.
-- Khóa idempotency tại nhà cung cấp ổn định qua các lần gửi lại của cùng thao tác.
-- Thay số tiền, phương thức, tài khoản merchant hoặc loại thao tác không còn là một retry thuần túy.
-- Số tiền lấy từ dữ liệu đã được server chấp nhận, chẳng hạn snapshot giá bất biến; không lấy lại từ payload tùy ý của client hoặc giá catalog hiện tại.
+- The same collection operation must preserve its intent, attempt, amount, currency, and corresponding business identifiers.
+- The provider-side idempotency key stays stable across resends of the same operation.
+- Changing the amount, method, merchant account, or operation type is no longer a pure retry.
+- The amount comes from server-accepted data, such as an immutable pricing snapshot; never re-read it from arbitrary client payloads or current catalog prices.
 
-### 3.2. Kết quả chưa rõ không được biến thành thất bại chắc chắn
+### 3.2. Unknown outcomes must not be turned into definite failures
 
-- Timeout, mất kết nối hoặc worker dừng không tự tạo ra trạng thái thất bại nghiệp vụ cuối cùng.
-- Hết ngân sách retry chỉ có nghĩa ngừng tự động thử, không chứng minh khách chưa bị thu tiền.
-- Yêu cầu hủy đã gửi không chứng minh nhà cung cấp đã hủy thành công và không thể tiếp tục thu.
-- Một kết quả truy vấn “không thấy” chỉ đủ kết luận khi hợp đồng nguồn cho phép; dữ liệu có thể cập nhật chậm hoặc request trước còn đang trên đường xử lý.
+- Timeouts, dropped connections, or worker crashes do not by themselves produce a final business failure state.
+- Exhausting the retry budget only means stopping automatic retries; it does not prove the customer was not charged.
+- Sending a cancellation request does not prove the provider canceled successfully and can no longer collect.
+- A query result of "not found" suffices as a conclusion only when the source contract guarantees it; data may update with delay or the previous request may still be in flight.
 
-### 3.3. Một nghĩa vụ không có hai đường thu độc lập đang chạy ngoài kiểm soát
+### 3.3. One obligation must not have two uncontrolled active collection paths
 
-Với mô hình thanh toán một lần toàn bộ đơn, chỉ cho phép một attempt có khả năng thu tiền hoạt động cho cùng intent tại một thời điểm. Một attempt chưa rõ kết quả vẫn có khả năng đã hoặc sẽ thu tiền, nên không được bỏ qua chỉ vì nó quá thời gian chờ của giao diện.
+In a single full-payment model, allow at most one active attempt capable of collecting funds for the same intent at a time. An attempt with an unknown outcome may still have collected or may yet collect funds, so it must not be ignored merely because it exceeded a UI wait timeout.
 
-Retry cùng client key không tạo attempt mới. Hai client key khác nhau cũng không được vượt qua bất biến của intent. Việc đổi sang phương thức hoặc nhà cung cấp khác phải chờ kết quả an toàn của lần cũ, hoặc đi qua một quy trình ngoại lệ được thiết kế rõ ràng cho rủi ro thu trùng.
+Retrying with the same client key does not create a new attempt. Two different client keys must also not bypass the intent's invariant. Switching to another method or provider must wait for a safe outcome on the old attempt, or go through an explicit exception workflow designed for double-collection risk.
 
-### 3.4. Ghi nhận tiền và tác động nghiệp vụ không bị lặp
+### 3.4. Money recording and business effects are not duplicated
 
-Một giao dịch capture đã được xác minh không được cộng vào sổ ghi nhận hai lần chỉ vì webhook và response đồng bộ cùng xuất hiện. Việc đánh dấu đơn đã trả đủ, phát sự kiện hoặc tạo quyền lợi phải dựa trên bản ghi tiền hợp lệ và có cơ chế chống lặp riêng.
+A verified capture transaction must not be booked twice just because both a webhook and a synchronous response appear. Marking an order paid in full, emitting events, or granting entitlements must rely on valid monetary records and have their own deduplication mechanisms.
 
-Hoàn tiền hoặc đảo giao dịch sau đó là các thao tác có định danh và vòng đời riêng. Không sửa lịch sử capture thành “chưa từng thành công” để che đi việc đã thu rồi hoàn.
+Subsequent refunds or reversals are operations with their own identifiers and lifecycles. Never rewrite capture history as "never succeeded" to hide that funds were collected and then refunded.
 
-## 4. Phân loại kết quả trước khi quyết định retry
+## 4. Classify outcomes before deciding to retry
 
-Không chỉ nhìn HTTP status rồi áp một quy tắc chung cho mọi nhà cung cấp. Cần đọc kết quả theo hợp đồng của thao tác và phân biệt lỗi vận chuyển với trạng thái nghiệp vụ.
+Do not look solely at HTTP status codes and apply one generic rule across all providers. Interpret outcomes per the operation's contract and distinguish transport errors from business states.
 
-| Quan sát | Có thể kết luận gì? | Hành vi phù hợp |
+| Observation | What can be concluded? | Appropriate behavior |
 |---|---|---|
-| Response thành công cho thao tác cần thu | Có bằng chứng theo nguồn, nhưng vẫn phải đối chiếu đúng giao dịch và số tiền | Áp dụng kết quả idempotent, không gọi thu lại |
-| Nhà cung cấp báo đang xử lý | Request đã được nhận, kết quả cuối chưa có | Chờ webhook hoặc truy vấn; không tạo charge mới |
-| Cần xác thực hoặc tương tác khách hàng | Chưa hoàn tất quy trình cần người dùng tham gia | Trả `REQUIRES_ACTION` theo mô hình; tiếp tục đúng thao tác khi được phép |
-| Từ chối cuối cùng đã được xác định | Thao tác đó thất bại theo hợp đồng và không còn có thể thu | Có thể cho người dùng bắt đầu attempt mới sau kiểm tra điều kiện |
-| Timeout sau khi gửi, mất response hoặc kết nối đứt | Có thể đã xử lý, có thể chưa | Đánh dấu chưa rõ, giữ định danh cũ, đối soát hoặc gửi lại an toàn theo hợp đồng |
-| Lỗi 5xx | Có thể lỗi trước hoặc sau khi đã tạo hiệu ứng | Không mặc định chưa thu; dùng chính sách idempotency và truy vấn |
-| Rate limit hoặc yêu cầu đợi | Không được gửi dồn; ý nghĩa xử lý request phụ thuộc hợp đồng nguồn | Tôn trọng thời gian chờ và ngân sách; không đổi khóa để vượt giới hạn |
-| Sai tham số hoặc cấu hình | Gửi nguyên request thường không tự hết lỗi | Dừng retry máy móc, sửa căn nguyên; xác định kết quả lần trước trước khi đổi thao tác |
-| Lỗi xác thực tích hợp | Cần xử lý quyền hoặc thông tin xác thực của server | Không lặp vô hạn và không tự tạo nghĩa vụ thanh toán mới |
+| Success response for collection operation | Evidence per source, though still must match exact transaction and amount | Apply outcome idempotently; do not call to collect again |
+| Provider reports processing | Request was received; final outcome not yet available | Wait for webhook or query; do not create a new charge |
+| Customer authentication or interaction required | Workflow requiring user participation is incomplete | Return `REQUIRES_ACTION` per model; resume that exact operation when permitted |
+| Definite final decline determined | That operation failed per contract and can no longer collect | User may start a new attempt after precondition checks |
+| Post-send timeout, lost response, or dropped connection | May have been processed or may not | Mark unknown, keep old identifier, reconcile or safely resend per contract |
+| 5xx error | May have failed before or after creating an effect | Do not assume uncollected; use idempotency policy and query |
+| Rate limit or wait request | Must not flood; request processing semantics depend on source contract | Respect backoff/wait time and budget; do not rotate keys to bypass limits |
+| Invalid parameters or configuration | Resending the exact request usually will not self-heal | Stop blind retries, fix root cause; determine previous outcome before changing operation |
+| Integration authentication error | Requires fixing server permissions or credentials | Do not loop infinitely and do not create a new payment obligation |
 
-Một mã từ chối cần người dùng xác thực thêm không nên bị coi là lỗi mạng để SDK tự gọi lại liên tục. Tương tự, sự cố cấu hình merchant không được xử lý bằng cách âm thầm chuyển tiền sang một merchant khác.
+A decline code requiring additional user authentication must not be treated as a network error for the SDK to loop automatically. Similarly, a merchant configuration error must not be handled by silently routing funds to a different merchant.
 
-Backend nên chuẩn hóa kết quả về những nhóm nội bộ đủ rõ, đồng thời giữ mã và tham chiếu nguồn để điều tra. Không để client tự quyết định `retryable = true` rồi buộc server thực hiện lại.
+The backend should normalize outcomes into sufficiently clear internal categories while retaining source codes and references for investigation. Never let the client set `retryable = true` and force the server to execute again.
 
-## 5. State machine cho attempt và công việc retry
+## 5. State machine for attempts and retry work
 
 ```mermaid
 stateDiagram-v2
     [*] --> CREATED
-    CREATED --> SUBMITTING: Ghi nhận chuẩn bị gửi thao tác
-    SUBMITTING --> PROCESSING: Nguồn xác nhận đang xử lý
-    SUBMITTING --> REQUIRES_ACTION: Cần tương tác của khách
-    SUBMITTING --> SUCCEEDED: Xác minh thao tác thu thành công
-    SUBMITTING --> FAILED_FINAL: Xác minh thất bại cuối cùng
-    SUBMITTING --> UNKNOWN: Không biết kết quả lần gửi
-    UNKNOWN --> PROCESSING: Truy vấn thấy đang xử lý
-    UNKNOWN --> REQUIRES_ACTION: Xác định cần tương tác
-    UNKNOWN --> SUCCEEDED: Xác minh đã thu
-    UNKNOWN --> FAILED_FINAL: Xác minh không thể thu từ thao tác này
-    PROCESSING --> SUCCEEDED: Có kết quả cuối hợp lệ
-    PROCESSING --> FAILED_FINAL: Có kết quả cuối thất bại
-    REQUIRES_ACTION --> PROCESSING: Tiếp tục đúng quy trình xác thực
-    REQUIRES_ACTION --> FAILED_FINAL: Quy trình kết thúc thất bại theo hợp đồng
+    CREATED --> SUBMITTING: Persist intent to dispatch operation
+    SUBMITTING --> PROCESSING: Source confirms processing
+    SUBMITTING --> REQUIRES_ACTION: Customer interaction required
+    SUBMITTING --> SUCCEEDED: Collection operation verified succeeded
+    SUBMITTING --> FAILED_FINAL: Definite final failure verified
+    SUBMITTING --> UNKNOWN: Dispatch outcome unknown
+    UNKNOWN --> PROCESSING: Query shows processing
+    UNKNOWN --> REQUIRES_ACTION: Interaction determined required
+    UNKNOWN --> SUCCEEDED: Verified collected
+    UNKNOWN --> FAILED_FINAL: Verified unable to collect from this operation
+    PROCESSING --> SUCCEEDED: Valid final success outcome
+    PROCESSING --> FAILED_FINAL: Valid final failure outcome
+    REQUIRES_ACTION --> PROCESSING: Continue exact authentication workflow
+    REQUIRES_ACTION --> FAILED_FINAL: Workflow ended in failure per contract
 ```
 
-Đây là state machine minh họa cho một thao tác thu trong phạm vi đã nêu. Tên trạng thái tại nhà cung cấp có thể khác; adapter phải ánh xạ theo ngữ nghĩa thực tế.
+This is an illustrative state machine for a collection operation within the stated scope. Status names at the provider may differ; the adapter must map according to actual semantics.
 
-`UNKNOWN` biểu thị không xác định được kết quả của lần gửi. Nếu đã biết chắc nhà cung cấp đang xử lý, một lần truy vấn sau bị timeout không làm mất sự thật đó: có thể giữ `PROCESSING` và ghi riêng lần kiểm tra thất bại.
+`UNKNOWN` indicates that the outcome of the dispatch could not be determined. If it is already known for certain that the provider is processing, a later query timeout does not erase that fact: keep `PROCESSING` and log the failed check separately.
 
-Nên tách trạng thái attempt khỏi trạng thái công việc nền:
+Separate attempt state from background job state:
 
 ```text
-Attempt outcome: UNKNOWN hoặc PROCESSING
+Attempt outcome: UNKNOWN or PROCESSING
 Retry work:      SCHEDULED / RUNNING / BUDGET_EXHAUSTED / NEEDS_RECONCILIATION
 ```
 
-Như vậy, hết ngân sách tự động không buộc hệ thống đổi attempt sang `FAILED_FINAL`. Một phản hồi thành công đến muộn vẫn được xử lý đúng căn cứ.
+That way, exhausting the automatic budget does not force the system to flip the attempt to `FAILED_FINAL`. A late-arriving success response is still processed on its proper basis.
 
-Sơ đồ cũng không có nghĩa được bỏ mọi sự kiện mâu thuẫn với trạng thái cuối. Nếu có bằng chứng đáng tin cho thấy tiền thực sự đã thu sau một kết luận thất bại trước đó, phải lưu giao dịch và đưa vào đối soát. Không được bỏ mất dòng tiền chỉ vì một nhánh code cho rằng state đã terminal.
+The diagram also does not mean discarding every event that conflicts with a final state. If reliable evidence arrives showing funds were actually collected after an earlier failure conclusion, store the transaction and route it to reconciliation. Never drop cash-flow facts just because a code branch considers the state terminal.
 
-## 6. Thiết kế khóa idempotency và dữ liệu bất biến của thao tác
+## 6. Design idempotency keys and immutable operation data
 
-### 6.1. Khóa ở hai ranh giới khác nhau
+### 6.1. Keys at two different boundaries
 
-| Ranh giới | Khóa và phạm vi | Mục tiêu |
+| Boundary | Key and scope | Goal |
 |---|---|---|
-| Client → backend | Tenant, chủ thể, thao tác, client key và fingerprint | Không tạo ý định/attempt mới vì request gửi lại |
-| Backend → nhà cung cấp | Provider account, môi trường, operation và provider key | Nhà cung cấp nhận ra cùng thao tác dù có nhiều lần gửi |
-| Message → consumer | Event ID và định danh hiệu ứng nghiệp vụ | Không áp dụng lại kết quả hoặc quyền lợi |
+| Client → backend | Tenant, principal, operation, client key, and fingerprint | Do not create a new intent/attempt on resent requests |
+| Backend → provider | Provider account, environment, operation, and provider key | Provider recognizes the same operation across multiple dispatches |
+| Message → consumer | Event ID and business-effect identifier | Do not re-apply outcomes or entitlements |
 
-Một provider key có thể được sinh từ định danh attempt và loại thao tác, chẳng hạn một biểu diễn ổn định của `attemptId + CHARGE + operationRevision`. Dạng chuỗi cụ thể phải tuân theo giới hạn và hợp đồng của nhà cung cấp. Không đưa thông tin cá nhân hoặc bí mật thanh toán vào khóa.
+A provider key can be derived from the attempt identifier and operation type, such as a stable representation of `attemptId + CHARGE + operationRevision`. Exact string format must obey the provider's limits and contract. Never put personal data or payment secrets into keys.
 
-Không sinh UUID mới bên trong mỗi lần thực hiện hàm retry. Khóa cần được ghi bền trước lần gửi mạng đầu tiên. Worker khởi động lại hoặc chuyển máy vẫn phải tìm lại được cùng khóa.
+Do not generate a new UUID inside each retry function execution. The key must be durably persisted before the first network dispatch. A worker that restarts or migrates machines must still locate the same key.
 
-Authorize, capture và refund là các thao tác khác nhau, không dùng chung khóa một cách tùy tiện. Ngược lại, retry cùng capture không được tạo capture operation mới chỉ để có một khóa khác.
+Authorize, capture, and refund are distinct operations; do not share keys across them arbitrarily. Conversely, retrying the same capture must not create a new capture operation just to get a different key.
 
-### 6.2. Fingerprint phải biểu diễn ý định đã được chấp nhận
+### 6.2. Fingerprints must represent the accepted intent
 
-Các đầu vào thường cần ràng buộc gồm:
+Inputs that typically need binding include:
 
-- Tenant, order/payment intent và revision nghĩa vụ thanh toán.
-- Snapshot giá, số tiền và tiền tệ.
-- Phương thức thanh toán hoặc tham chiếu được phép sử dụng.
-- Loại thao tác và routing/account nhà cung cấp đã chọn.
+- Tenant, order/payment intent, and payment obligation revision.
+- Pricing snapshot, amount, and currency.
+- Payment method or permitted usage reference.
+- Operation type and chosen provider routing/account.
 
-Không đưa các trường thay đổi thuần túy theo lần gửi, như tracing ID hoặc thời điểm tạo chữ ký HTTP, vào fingerprint nghiệp vụ nếu chúng không thay đổi ý định. Cũng không lưu payload nhạy cảm nguyên văn chỉ để phục vụ so sánh.
+Do not include fields that vary purely per request—such as tracing IDs or HTTP signature timestamps—in the business fingerprint if they do not alter the intent. Also do not store raw sensitive payloads solely for comparison.
 
-Cùng client key với fingerprint khác phải bị từ chối xung đột. Cùng provider key với payload khác có thể bị nhà cung cấp từ chối hoặc có hành vi theo hợp đồng riêng; hệ thống không nên đi tới tình huống đó bằng cách sửa attempt đã gửi.
+Same client key with a different fingerprint must be rejected with a conflict. Same provider key with a different payload may be rejected by the provider or trigger contract-specific behavior; the system should avoid reaching that situation by not mutating already-sent attempts.
 
-### 6.3. Thời hạn bảo đảm idempotency có ảnh hưởng trực tiếp
+### 6.3. Idempotency guarantee lifetimes have direct impact
 
-Không mặc định provider key được ghi nhớ mãi mãi. Khi hết thời gian bảo đảm, gửi lại cùng chuỗi khóa có thể không còn được xem là cùng thao tác. Cần lưu mốc gửi và giới hạn bảo đảm theo hợp đồng, rồi quyết định retry trong khoảng an toàn.
+Do not assume provider keys are remembered forever. Once the guarantee window expires, resending the same key string may no longer be treated as the same operation. Record dispatch timestamps and guarantee windows per contract, and decide retries within the safe window.
 
-Một attempt cũ chưa rõ kết quả sau thời hạn đó cần đối soát bằng reference/giao dịch nguồn hoặc quy trình xử lý ngoại lệ. Không dùng việc “khóa vẫn giống nhau” làm lý do duy nhất để gửi lại. Bản ghi idempotency nội bộ cũng cần thời hạn và ràng buộc nghiệp vụ đủ để retry muộn không tạo thu tiền trùng sau khi dữ liệu khóa đã bị dọn.
+An old attempt with an unknown outcome past that window requires reconciliation via source reference/transaction or an exception workflow. Never use "the key is still the same" as the sole reason to resend. Internal idempotency records also need sufficient retention and business constraints so late retries cannot create duplicate charges after key records are purged.
 
-## 7. Mô hình dữ liệu bảo vệ quyết định retry
+## 7. Data model protecting retry decisions
 
-| Nhóm | Trường minh họa | Ý nghĩa bảo mật nghiệp vụ |
+| Group | Illustrative fields | Business security meaning |
 |---|---|---|
-| Payment intent | `intentId`, tenant, owner, order, snapshot/revision, amount, currency, state, version | Cố định nghĩa vụ và kiểm soát ai được thanh toán |
-| Payment attempt | `attemptId`, intent, phương thức tham chiếu, provider/account, state, version | Không nhầm lần gửi mạng với lần thanh toán mới |
-| Provider operation | `operationId`, type, provider key, fingerprint, immutable request reference | Khôi phục đúng thao tác sau crash hoặc retry |
-| Dispatch/retry | số lần gửi, lần gửi đầu, `nextRetryAt`, deadline, lease, lý do dừng | Kiểm soát tải và không đánh mất lịch sử công việc |
-| Source observation | nguồn đã xác thực, event/reference, trạng thái, thời điểm nhận, kết quả đối chiếu | Hợp nhất response, webhook và truy vấn |
-| Monetary record | Provider account, transaction/capture ID, loại hiệu ứng, số tiền, tiền tệ | Ngăn cộng tiền hai lần và phát hiện tiền thu dư |
-| Command record | Phạm vi client key, fingerprint, handle kết quả | Trả lại cùng thao tác cho request lặp |
-| Outbox/inbox | Event ID và trạng thái phát/áp dụng | Phối hợp các hiệu ứng sau commit |
+| Payment intent | `intentId`, tenant, owner, order, snapshot/revision, amount, currency, state, version | Fixes the obligation and controls who may pay |
+| Payment attempt | `attemptId`, intent, method reference, provider/account, state, version | Prevents confusing network dispatches with new payments |
+| Provider operation | `operationId`, type, provider key, fingerprint, immutable request reference | Recovers the exact operation after crashes or retries |
+| Dispatch/retry | dispatch count, first dispatch, `nextRetryAt`, deadline, lease, stop reason | Controls load and preserves job history |
+| Source observation | verified source, event/reference, state, received time, reconciliation result | Unifies responses, webhooks, and queries |
+| Monetary record | Provider account, transaction/capture ID, effect type, amount, currency | Prevents double-crediting and detects over-collection |
+| Command record | Client key scope, fingerprint, result handle | Returns the same operation for repeated requests |
+| Outbox/inbox | Event ID and publish/apply status | Coordinates post-commit effects |
 
-Không lưu PAN, mã bảo mật thẻ, token truy cập hoặc dữ liệu bí mật vào log retry. Với phương thức thanh toán, dùng tham chiếu được bảo vệ và quyền truy cập thích hợp; một reference tồn tại không chứng minh người gọi có quyền dùng nó.
+Never store PANs, card security codes, access tokens, or secret data in retry logs. For payment methods, use protected references and proper access controls; an existing reference does not prove the caller has permission to use it.
 
-Các ràng buộc lưu trữ hữu ích có thể gồm unique theo phạm vi client key, unique provider key trong phạm vi tài khoản/môi trường/thao tác thích hợp, và unique cho định danh hiệu ứng tiền từ nhà cung cấp. Quy tắc chỉ một attempt có khả năng thu còn hoạt động cần được thực thi bằng khóa, cập nhật có điều kiện hoặc ràng buộc phù hợp với database và mô hình trạng thái.
+Useful storage constraints include uniqueness on client key scope, uniqueness on provider key within the appropriate account/environment/operation scope, and uniqueness on provider monetary-effect identifiers. The rule of at most one active chargeable attempt must be enforced via locks, conditional updates, or constraints suited to the database and state model.
 
-Unique theo khóa request không thay thế bất biến intent. Hai request dùng hai client key khác nhau vẫn có thể cố tạo hai attempt nếu service chỉ kiểm tra idempotency mà không bảo vệ intent.
+Uniqueness on request keys does not replace the intent invariant. Two requests using two different client keys can still try to create two attempts if the service only checks idempotency without protecting the intent.
 
-## 8. Ví dụ Java: tạo hoặc tiếp tục cùng một thanh toán
+## 8. Java example: creating or resuming the same payment
 
-Đoạn sau là mã mô tả tầng application và các cổng lưu trữ, không phải lớp có thể biên dịch độc lập. Ví dụ dùng transaction local cho intent, attempt, command và outbox; không gọi mạng tới nhà cung cấp trong transaction này.
+The snippet below illustrates the application layer and storage ports, not a standalone compilable class. It uses a local transaction for intent, attempt, command, and outbox; no network call to the provider happens inside this transaction.
 
 ```java
 PaymentView startOrResume(PayCommand command, AuthenticatedActor actor) {
@@ -229,175 +229,175 @@ PaymentView startOrResume(PayCommand command, AuthenticatedActor actor) {
 }
 ```
 
-Những điều kiện quan trọng:
+Important conditions:
 
-- Khóa intent hoặc cơ chế tương đương phải được mọi đường tạo attempt tuân theo, kể cả job nền và đường đổi phương thức.
-- `claimOrRead` cần unique và xử lý cạnh tranh thật tại adapter; cùng khóa nhưng fingerprint khác bị từ chối.
-- Retry đã hoàn tất phải về cùng payment handle sau kiểm tra quyền. View hiện tại được đọc từ trạng thái server để không giữ mãi một response “đang xử lý” cũ.
-- `findChargeableOrUnresolved` phải bao gồm cả attempt chưa rõ kết quả, không chỉ các attempt đang có worker chạy.
-- `requireSameOperationOrBlockMethodChange` không được âm thầm dùng phương thức mới cho operation cũ. Nếu ý định khác bị chặn, response cần nói rõ đang có thanh toán cần xử lý.
-- Amount, currency, provider routing và khóa của operation được cố định từ dữ liệu đã chấp nhận, không sửa tại chỗ khi retry.
-- Lỗi ghi attempt, operation, outbox hoặc command result phải rollback toàn bộ thay đổi local.
+- The intent lock or equivalent mechanism must be respected by all attempt-creation paths, including background jobs and method-switching flows.
+- `claimOrRead` needs uniqueness and real contention handling in the adapter; same key with a different fingerprint is rejected.
+- Completed retries must return the same payment handle after checking permissions. The current view is read from server state so a stale "processing" response is not returned forever.
+- `findChargeableOrUnresolved` must include attempts with unknown outcomes, not only attempts with an actively running worker.
+- `requireSameOperationOrBlockMethodChange` must not silently swap the new method onto an old operation. If a differing intent is blocked, the response should clearly state an active payment requires resolution.
+- Amount, currency, provider routing, and operation keys are fixed from accepted data, never mutated in place during retries.
+- Failures writing attempt, operation, outbox, or command result must roll back all local changes.
 
-Với authorize/capture tách rời, cần service và operation riêng cho từng giai đoạn cùng các điều kiện phụ thuộc. Không dùng lại đoạn minh họa như một lệnh charge mới sau mỗi lần xác thực khách hàng.
+With separated authorize/capture, separate services and operations are needed for each phase along with dependency checks. Do not reuse the illustrative snippet as a new charge command after every customer authentication step.
 
-## 9. Worker gửi lại như thế nào khi có thể dừng ở mọi điểm?
+## 9. How workers retry when crashes can happen at any point
 
-Một worker an toàn phải giả định rằng tiến trình có thể dừng trước khi gửi, sau khi gửi hoặc sau khi nhà cung cấp đã xử lý nhưng trước khi lưu kết quả.
+A safe worker must assume the process can stop before sending, after sending, or after the provider processed it but before saving the result.
 
 ```text
-1. Claim công việc bằng lease/cơ chế cạnh tranh phù hợp.
-2. Đọc operation bất biến và trạng thái mới nhất.
-3. Nếu đã có kết quả cuối hợp lệ, không gửi thu lại.
-4. Kiểm tra deadline, ngân sách và bảo đảm idempotency còn phù hợp.
-5. Ghi bền thông tin chuẩn bị dispatch theo thiết kế.
-6. Gửi bằng cùng provider key và cùng nội dung nghiệp vụ.
-7. Đưa response hoặc quan sát lỗi vào luồng xử lý kết quả chung.
-8. Nếu chưa rõ kết quả, lên lịch truy vấn/đối soát hoặc retry an toàn.
+1. Claim work using an appropriate lease/contention mechanism.
+2. Read the immutable operation and latest state.
+3. If a valid final outcome already exists, do not resend the charge.
+4. Check deadline, budget, and idempotency guarantee validity.
+5. Durably record dispatch preparation per design.
+6. Send using the same provider key and same business content.
+7. Pass the response or error observation into the unified result handler.
+8. If outcome is unknown, schedule query/reconciliation or safe retry.
 ```
 
-Ghi “chuẩn bị gửi” trước mạng không chứng minh request đã ra ngoài. Ghi “đã gửi” sau mạng cũng có khoảng crash trước khi ghi. Vì không thể làm một transaction database thông thường bao trùm hiệu ứng bên nhà cung cấp, cần idempotency hoặc cơ chế tương đương tại ranh giới đó, cùng đối soát.
+Writing "preparing to send" before the network call does not prove the request went out. Writing "sent" after the network call still leaves a crash window before the write. Because an ordinary database transaction cannot span external provider effects, idempotency or an equivalent boundary mechanism plus reconciliation are required.
 
-Lease giúp giảm worker chạy trùng nhưng không bảo đảm worker cũ đã ngừng thực hiện request khi lease hết hạn. Khi worker mới tiếp quản, nó vẫn dùng cùng operation và provider key. Fencing/version giúp kiểm soát cập nhật local; nó không tự thu hồi request đã nằm trong mạng bên ngoài.
+Leases reduce duplicate worker runs, but do not guarantee an old worker has stopped executing a request when its lease expires. When a new worker takes over, it still uses the same operation and provider key. Fencing/versioning controls local updates; it does not recall a request already on the external wire.
 
-Kết quả về muộn không được ghi đè một thành công đã xác minh bằng trạng thái timeout cũ. Các lần ghi trạng thái cần điều kiện version hoặc phép hợp nhất kết quả đúng ngữ nghĩa. Nếu nhận bằng chứng tiền thực tế từ một worker cũ, vẫn đưa qua luồng ghi nhận nguồn để không mất dấu giao dịch chỉ vì lease không còn thuộc worker đó.
+Late-returning outcomes must not overwrite a verified success with an old timeout status. State writes require version checks or semantically valid merge rules. If real monetary evidence arrives from an old worker, still pass it through source recording so the transaction is not lost merely because the lease moved on.
 
-Nếu nhà cung cấp không hỗ trợ idempotency hoặc tham chiếu duy nhất có bảo đảm tương đương, local lock và outbox không đủ chứng minh gửi lại sẽ không thu thêm. Khi kết quả chưa rõ, phải hạn chế tự động gửi lại và dùng khả năng truy vấn/đối soát được hợp đồng hỗ trợ. Không được quảng bá “thu đúng một lần” chỉ dựa trên việc có một worker tại một thời điểm.
+If the provider does not support idempotency or equivalent unique references, local locks and outboxes are insufficient to prove resending will not charge again. When the outcome is unknown, restrict automatic resends and use contract-supported query/reconciliation capabilities. Never advertise "charged exactly once" based solely on running one worker at a time.
 
-## 10. Backoff, jitter và ngân sách retry
+## 10. Backoff, jitter, and retry budgets
 
-Retry quá nhanh có thể khuếch đại sự cố: nhiều client và worker cùng gọi lại khi nhà cung cấp đang quá tải. Cần ngân sách theo operation, deadline tổng và khoảng đợi tăng dần có jitter.
+Retrying too fast can amplify incidents: many clients and workers repeatedly calling a degraded provider. Per-operation budgets, overall deadlines, and increasing delays with jitter are needed.
 
-Một công thức minh họa:
+An illustrative formula:
 
 ```text
-retryIndex = 0 cho lần retry đầu tiên
+retryIndex = 0 for the first retry
 cap        = min(maxDelay, baseDelay × 2^retryIndex)
-jitter     = random trong khoảng [0, cap]
-delay      = max(jitter, thời gian chờ tối thiểu hợp lệ do nguồn yêu cầu)
+jitter     = random in range [0, cap]
+delay      = max(jitter, minimum valid wait requested by source)
 ```
 
-Ví dụ học tập có thể đặt baseDelay là 500 ms và maxDelay là 30 giây. Đây chỉ là các số để hiểu công thức; chính sách thật phụ thuộc giới hạn nhà cung cấp, loại thao tác và thời gian có thể chờ của nghiệp vụ.
+A learning example might set `baseDelay` to 500 ms and `maxDelay` to 30 seconds. These are just numbers to illustrate the formula; actual policy depends on provider limits, operation type, and acceptable business wait times.
 
-Cần quy định rõ:
+Explicitly specify:
 
-- Giới hạn tính theo tổng số lần gửi hay chỉ số lần gửi lại.
-- Deadline tổng của thao tác tự động và thời điểm chuyển sang đối soát.
-- Ngân sách dùng chung cho SDK retry, HTTP client, worker và cơ chế retry của queue.
-- Thời gian chờ từ nguồn, nếu được hỗ trợ, phải được diễn giải đúng và không bị bỏ qua chỉ vì maxDelay local nhỏ hơn.
-- Nếu lần gửi tiếp theo vượt deadline hoặc khoảng bảo đảm idempotency, dừng việc gửi tự động thay vì ép delay xuống để vẫn gửi.
-- Những kết quả cần tương tác khách hàng không được biến thành vòng retry không có người dùng.
+- Whether the limit counts total dispatches or only retries.
+- Total deadline for automatic operations and when to transition to reconciliation.
+- Shared budget across SDK retries, HTTP clients, workers, and queue retry mechanisms.
+- Wait times requested by the source, if supported, must be interpreted accurately and not ignored merely because local `maxDelay` is smaller.
+- If the next send exceeds the deadline or idempotency guarantee window, stop automatic sending instead of clamping the delay down to squeeze it in.
+- Outcomes requiring customer interaction must not become retry loops without a user present.
 
-Nếu SDK tự thử ba lần và worker cũng thử lại nhiều vòng, số request thực tế có thể lớn hơn nhiều so với con số được cấu hình ở một lớp. Retry count phải quan sát được ở cấp operation, không chỉ trong một lần chạy tiến trình.
+If an SDK retries three times on its own and the worker retries multiple rounds, actual requests can far exceed the number configured at any single layer. Retry counts must be observable at the operation level, not only within a single process run.
 
-Hết ngân sách nên dẫn tới trạng thái công việc như `NEEDS_RECONCILIATION`, giữ nguyên sự không chắc chắn của attempt. Giao diện không nên đổi thành “chắc chắn chưa thanh toán” chỉ vì backend ngừng tự thử.
+Exhausting the budget should lead to a work state like `NEEDS_RECONCILIATION`, preserving the attempt's uncertainty. The UI should not switch to "definitely unpaid" just because the backend stopped automatic retries.
 
-## 11. Hợp nhất response, webhook và truy vấn mà không cộng tiền lặp
+## 11. Unifying responses, webhooks, and queries without double-crediting
 
-Response đồng bộ, webhook và kết quả truy vấn có thể cùng báo về một giao dịch. Chúng nên đi qua một luồng đối chiếu kết quả có chung bất biến, thay vì mỗi nhánh tự cập nhật order theo cách riêng.
+Synchronous responses, webhooks, and query results can all report the same transaction. They should pass through one unified result-reconciliation pipeline sharing the same invariants, instead of each branch updating the order in its own way.
 
-Trước khi ghi nhận thành công, cần xác minh:
+Before recording success, verify:
 
-1. Nguồn hoặc kênh truy vấn đúng theo hợp đồng tích hợp và đúng provider account/môi trường.
-2. Giao dịch liên kết đúng intent, attempt và operation nội bộ đã tạo.
-3. Loại hiệu ứng là thao tác mong đợi; authorization không bị ghi nhận như capture.
-4. Số tiền và tiền tệ khớp nghĩa vụ hoặc phần nghĩa vụ được phép xử lý.
-5. Định danh giao dịch và hiệu ứng chưa được ghi nhận trước đó.
+1. Source or query channel matches the integration contract and the right provider account/environment.
+2. Transaction links to the exact internal intent, attempt, and operation created.
+3. Effect type matches the expected operation; authorization is not recorded as capture.
+4. Amount and currency match the obligation or permitted portion of the obligation.
+5. Transaction and effect identifiers have not been recorded previously.
 
-Trong phạm vi dữ liệu cùng database, luồng áp dụng có thể thực hiện:
+Within a single-database scope, the application flow might execute:
 
 ```text
-Lưu/deduplicate quan sát nguồn
-  → khóa hoặc bảo vệ version intent/attempt
-  → đối chiếu giao dịch và bất biến tiền
-  → ghi monetary record với unique theo hiệu ứng nguồn
-  → cập nhật kết quả attempt và mức đáp ứng nghĩa vụ
-  → cập nhật trạng thái order nếu đủ điều kiện
-  → ghi history và outbox tương ứng
+Store/deduplicate source observation
+  → lock or version-guard intent/attempt
+  → cross-check transaction and monetary invariants
+  → insert monetary record with unique key on source effect
+  → update attempt outcome and obligation satisfaction level
+  → update order status if conditions are met
+  → write history and corresponding outbox
   → commit
 ```
 
-ID webhook không phải luôn là ID hiệu ứng tiền. Hai webhook khác ID có thể cùng nói về một capture. Ngược lại, hai capture khác nhau cho cùng intent là hai dòng tiền thực tế, không được bỏ một dòng chỉ vì order đã `PAID`.
+A webhook ID is not always the monetary effect ID. Two webhooks with different IDs can describe the same capture. Conversely, two different captures for the same intent are two real cash flows; do not drop one just because the order is already `PAID`.
 
-Nếu đã thu dư do lỗi hoặc do một luồng ngoại lệ, phải lưu cả giao dịch, ngăn tạo thêm quyền lợi không đúng và đưa vào quy trình đối soát/hoàn tiền theo chính sách. Không bỏ qua giao dịch thứ hai như một duplicate giả, cũng không tự gửi refund nhiều lần khi nhận lại cùng webhook.
+If over-collection occurred due to a bug or an exception flow, save both transactions, prevent granting duplicate entitlements, and route to reconciliation/refund workflows per policy. Never ignore the second transaction as a false duplicate, nor automatically send multiple refunds when receiving the same webhook again.
 
-Webhook đến trước response là tình huống bình thường. Sau khi webhook đã chốt thành công, response hoặc lỗi mạng đến sau không được hạ trạng thái về thất bại. Sự kiện nguồn mâu thuẫn cần được lưu và phân giải theo căn cứ, không chỉ theo thứ tự message đến.
+A webhook arriving before the synchronous response is normal. Once the webhook finalizes success, a later-arriving response or network error must not downgrade the state to failed. Conflicting source events must be stored and resolved on evidence, not solely by message arrival order.
 
-## 12. Đổi phương thức, hủy và retry thủ công
+## 12. Switching methods, cancellation, and manual retries
 
-### 12.1. Khi nào được tạo attempt mới?
+### 12.1. When is creating a new attempt allowed?
 
-Có thể cho tạo attempt mới khi nghĩa vụ vẫn còn phải trả và attempt trước đã được xác định không còn có thể thu theo hợp đồng, hoặc đã bị hủy an toàn với bằng chứng phù hợp. Cần kiểm tra lại quyền, revision, amount và điều kiện phương thức mới.
+A new attempt may be created when the obligation still has an unpaid balance and the previous attempt is verified as no longer able to collect under the contract, or was safely canceled with appropriate evidence. Re-check permissions, revision, amount, and new method conditions.
 
-Một attempt thất bại cuối cùng có thể được giữ nguyên lịch sử và attempt mới có định danh/khóa mới. Điều đó khác với đổi khóa của một request đang timeout để thử vận may.
+A definitively failed attempt can have its history preserved while a new attempt gets a new identifier/key. That differs from changing the key of a timed-out request to try one's luck.
 
-Nếu kết quả cũ còn chưa rõ mà nghiệp vụ buộc phải chấp nhận phương thức khác, cần một quy trình ngoại lệ cụ thể: ai có quyền quyết định, theo dõi hai nguồn tiền thế nào, phát hiện thu dư ra sao và xử lý tiền đến muộn thế nào. Một nút “thử lại” thông thường không nên tự kích hoạt ngoại lệ này.
+If the old outcome is still unknown and business rules force accepting another method, a concrete exception workflow is needed: who has decision authority, how both funding sources are tracked, how over-collection is detected, and how late funds are handled. An ordinary "retry" button should not trigger this exception automatically.
 
-### 12.2. Hủy local không hủy được request đang bay
+### 12.2. Local cancellation does not cancel an in-flight request
 
-Người dùng đóng cửa sổ, frontend abort request hoặc backend đánh dấu hết hạn không chứng minh thao tác bên nhà cung cấp đã dừng. Nếu cần hủy, ghi nhận ý định và theo dõi kết quả hủy theo quy trình nguồn.
+The user closing the window, the frontend aborting the request, or the backend marking expiration does not prove the provider-side operation stopped. If cancellation is needed, record the intent and track cancellation outcomes via the source workflow.
 
-Không mở attempt mới chỉ vì đã gửi lệnh hủy. Lệnh thu và lệnh hủy có thể cạnh tranh; kết quả thực tế phải được đối chiếu. Nếu tiền đã thu cho đơn không còn được tiếp tục, chuyển sang nghiệp vụ xử lý tiền/đơn thích hợp, không làm như tiền chưa từng được thu.
+Do not open a new attempt merely because a cancel command was sent. Charge and cancel commands can race; actual outcomes must be reconciled. If funds were collected for an order that can no longer proceed, move to appropriate funds/order handling rather than pretending funds were never collected.
 
-### 12.3. Công cụ quản trị cũng phải giữ bất biến
+### 12.3. Admin tools must also preserve invariants
 
-Retry thủ công phải chọn operation hiện hữu, hiển thị số tiền/phương thức/trạng thái chưa rõ và dùng lại khóa khi đó là cùng thao tác. Không cung cấp thao tác đổi `UNKNOWN` thành `FAILED_FINAL` tùy ý để mở đường thu mới.
+Manual retries must select an existing operation, display its amount/method/unknown status, and reuse the key when retrying the same operation. Do not provide an arbitrary action flipping `UNKNOWN` to `FAILED_FINAL` to clear the way for a new charge.
 
-Các thao tác ngoại lệ cần quyền riêng, lý do, căn cứ kiểm tra và audit phù hợp. Sửa trực tiếp status trong database rồi chạy lại job có thể phá cả lớp idempotency lẫn khả năng đối soát.
+Exception actions require dedicated permissions, justification, verification basis, and proper audits. Directly editing status in the database and re-running a job can break both idempotency and reconciliation.
 
-## 13. Hành vi giao diện và API khi chưa có kết quả cuối
+## 13. UI and API behavior before a final outcome exists
 
-Frontend nên gửi một client key ổn định cho cùng ý định, giữ payment handle được server trả và đọc trạng thái từ backend. Refresh trang hoặc mở lại ứng dụng không nên mặc định tạo charge mới.
+The frontend should send a stable client key for the same intent, retain the server-returned payment handle, and read status from the backend. Refreshing the page or reopening the app should not automatically create a new charge.
 
-API có thể trả một trạng thái đang xử lý cùng định danh để theo dõi, thay vì giữ request mở tới lúc hết timeout. Cần phân biệt rõ các kết quả cho người dùng:
+The API can return a processing status along with a tracking identifier instead of holding the request open until timeout. Clearly distinguish outcomes for the user:
 
-| Trạng thái có thẩm quyền | Thông tin có thể hiển thị |
+| Authoritative state | Information that can be displayed |
 |---|---|
-| Đang xử lý hoặc chưa rõ kết quả | Hệ thống đang kiểm tra; tiếp tục theo dõi giao dịch hiện tại |
-| Cần tương tác | Thực hiện bước xác thực hoặc hành động được cung cấp cho attempt đó |
-| Thành công | Đã ghi nhận thanh toán cho nghĩa vụ tương ứng |
-| Thất bại cuối cùng | Có thể bắt đầu lần thanh toán mới nếu server xác nhận còn được phép |
-| Cần đối soát | Chưa thể kết luận tự động; hiển thị mã tham chiếu và quy trình hỗ trợ |
+| Processing or outcome unknown | System is checking; continue tracking the current transaction |
+| Interaction required | Complete the authentication step or action provided for that attempt |
+| Succeeded | Payment recorded for the corresponding obligation |
+| Final failure | May start a new payment attempt if the server confirms it is still permitted |
+| Needs reconciliation | Cannot conclude automatically; display reference code and support workflow |
 
-Không coi redirect về trang thành công hoặc một biến local của trình duyệt là bằng chứng đã trả tiền. Không tin `paid=true`, `amount` hoặc transaction ID do client tự khai nếu chưa đối chiếu với nguồn chuẩn.
+Never treat a redirect to a success page or a local browser variable as proof of payment. Never trust client-declared `paid=true`, `amount`, or transaction ID without reconciling against an authoritative source.
 
-Khóa nút thanh toán giúp giảm thao tác lặp trên giao diện, nhưng backend vẫn phải chống request trực tiếp, nhiều tab, ứng dụng khác và job chạy đồng thời. Mất client key cũng không được làm mất bất biến của intent.
+Disabling the pay button helps reduce accidental UI double-clicks, but the backend must still defend against direct requests, multiple tabs, other apps, and concurrent jobs. Losing the client key must also not break the intent's invariants.
 
-## 14. Kiểm thử theo kịch bản lỗi và tấn công logic
+## 14. Testing by failure scenario and business logic attack
 
-| Tình huống | Thiết lập và hành động | Kết quả cần chứng minh |
+| Scenario | Setup and action | Outcome to prove |
 |---|---|---|
-| Thu thành công nhưng mất response | Nhà cung cấp tạo C1 rồi mô phỏng timeout, client gửi lại | Vẫn cùng attempt/operation/key; chỉ một hiệu ứng thu được chấp nhận |
-| Crash trước gửi | Worker ghi chuẩn bị dispatch rồi dừng trước mạng | Worker mới khôi phục đúng operation và không tạo ý định mới |
-| Crash sau xử lý nguồn | Nhà cung cấp xử lý xong, worker dừng trước khi lưu | Retry hoặc truy vấn tìm lại kết quả bằng cùng định danh, không thu độc lập lần nữa |
-| Cùng client key | Gửi đồng thời nhiều request cùng fingerprint | Cùng payment handle; không tạo nhiều attempt |
-| Cùng key, khác ý định | Đổi amount, method hoặc revision nhưng giữ key | Từ chối xung đột; không sửa operation đã gửi |
-| Khác client key | Hai tab gửi hai khóa cho cùng intent | Khóa/version/bất biến intent ngăn hai attempt chargeable không kiểm soát |
-| Webhook đến trước | Gửi webhook thành công rồi mới trả response | Một monetary record, một kết quả nghiệp vụ, không hạ trạng thái khi response đến |
-| Webhook lặp | Gửi cùng event nhiều lần và nhiều event cho cùng capture | Deduplicate ở cả sự kiện và hiệu ứng tiền thích hợp |
-| Lỗi đến muộn | Ghi thành công trước rồi nhận timeout từ worker cũ | Không chuyển thành FAILED hoặc UNKNOWN do quan sát cũ |
-| Lease hết hạn | Worker cũ vẫn gửi khi worker mới tiếp quản | Cùng operation/provider key; cập nhật local được bảo vệ; không mất giao dịch về muộn |
-| Hết ngân sách | Làm các lần truy vấn/gửi an toàn không có kết quả cuối | Dừng tự động, giữ chưa rõ và chuyển đối soát; không báo chắc chắn chưa thu |
-| Hết bảo đảm key | Mô phỏng attempt chưa rõ sau hạn idempotency nguồn | Không tự gửi lại chỉ vì chuỗi key không đổi; có đường đối soát |
-| Query chưa thấy | Nguồn chưa trả giao dịch do độ trễ | Không coi “not found” tạm thời là bằng chứng đủ để mở thu mới |
-| Rate limit | Nguồn yêu cầu chờ và nhiều job cùng retry | Không gửi sớm hơn yêu cầu, không tạo bão retry hoặc đổi key để vượt hạn mức |
-| Cần xác thực | Nguồn trả yêu cầu tương tác người dùng | Không tự lặp charge; tiếp tục đúng quy trình và cùng liên kết thao tác |
-| Sai quyền | Gửi intent hoặc method reference của người/tenant khác | Không tạo, retry hoặc đọc được thanh toán ngoài phạm vi |
-| Sửa giá | Client gửi tổng tiền thấp hơn hoặc catalog đổi giữa các lần thử | Operation giữ nghĩa vụ đã chấp nhận; payload client không quyết định tiền thu |
-| Đổi phương thức khi chưa rõ | Attempt cũ timeout, người dùng chọn method mới | Bị chặn hoặc đi đúng quy trình ngoại lệ đã định nghĩa |
-| Hủy cạnh tranh | Gửi hủy trong khi request thu còn đang xử lý | Kết quả nguồn được đối chiếu; không mặc định hủy đã ngăn thu |
-| Thu dư thực tế | Hai capture khác ID cùng trả về cho intent | Lưu cả dòng tiền, phát hiện thu dư và xử lý ngoại lệ, không bỏ mất giao dịch |
-| Lỗi transaction local | Gây lỗi khi ghi monetary record/order/outbox | Không có trạng thái PAID hoặc hiệu ứng thành công bị lệch với bản ghi tiền |
-| SDK và worker cùng retry | Bật retry ở nhiều lớp và gây lỗi liên tục | Ngân sách cấp operation kiểm soát tổng request thực tế |
+| Collection succeeded but response lost | Provider creates C1 then simulates timeout; client resends | Same attempt/operation/key; only one collection effect accepted |
+| Crash before send | Worker logs dispatch preparation then stops before network call | New worker recovers exact operation and creates no new intent |
+| Crash after source processing | Provider finishes, worker stops before saving | Retry or query retrieves result using same identifier; no independent recharge |
+| Same client key | Concurrently send multiple requests with same fingerprint | Same payment handle; does not create multiple attempts |
+| Same key, different intent | Change amount, method, or revision while keeping key | Conflict rejected; does not modify sent operation |
+| Different client keys | Two tabs send two keys for the same intent | Lock/version/intent invariant prevents two uncontrolled chargeable attempts |
+| Webhook arrives first | Deliver success webhook before returning response | One monetary record, one business outcome; response does not downgrade state |
+| Duplicate webhook | Send same event multiple times and multiple events for same capture | Deduplicated at both event and monetary-effect layers as appropriate |
+| Late-arriving error | Record success first, then receive timeout from old worker | Does not transition to FAILED or UNKNOWN from stale observation |
+| Expired lease | Old worker still sends while new worker takes over | Same operation/provider key; local updates protected; late transaction not lost |
+| Budget exhausted | Perform safe queries/sends with no final outcome | Stops automatically, stays unknown, moves to reconciliation; never claims unpaid |
+| Key guarantee expired | Simulate unknown attempt past source idempotency window | Does not automatically resend solely because key string matches; reconciliation path exists |
+| Query not found yet | Source does not return transaction yet due to lag | Temporary "not found" not treated as proof to open a new charge |
+| Rate limit | Source requests wait while multiple jobs retry | Does not send earlier than requested, no retry storm or key rotation to bypass limits |
+| Authentication required | Source returns user interaction required | Does not auto-loop charges; continues exact workflow with same operation link |
+| Wrong permissions | Submit another user's/tenant's intent or method reference | Cannot create, retry, or read payments out of scope |
+| Price tampering | Client sends lower total or catalog changes between tries | Operation keeps accepted obligation; client payload does not decide charge amount |
+| Method switch while unknown | Old attempt times out; user picks a new method | Blocked or follows explicitly defined exception workflow |
+| Racing cancellation | Send cancel while charge request is still processing | Source outcome reconciled; never assumes cancel prevented collection |
+| Actual over-collection | Two captures with different IDs both returned for intent | Both cash flows stored, over-collection detected, exception handled without dropping transaction |
+| Local transaction failure | Inject failure when writing monetary record/order/outbox | No `PAID` state or success effect out of sync with monetary records |
+| SDK and worker both retry | Enable retries at multiple layers and inject continuous errors | Operation-level budget bounds total actual requests |
 
-Với kịch bản mất response, stub nhà cung cấp cần thực sự ghi nhận một giao dịch rồi mới gây timeout; chỉ ném exception trước mọi xử lý không kiểm tra được nguy cơ thu hai lần. Với race condition, dùng điểm đồng bộ để các request hoặc worker đi vào vùng cạnh tranh cùng lúc.
+For lost-response scenarios, the mock provider must actually record a transaction before inducing a timeout; simply throwing an exception before any processing fails to test double-charging risk. For race conditions, use synchronization points so requests or workers enter the critical section simultaneously.
 
-Kiểm thử cần quan sát cả định danh provider operation, số lần tạo hiệu ứng tại nguồn giả lập, bản ghi tiền nội bộ, trạng thái intent/order và outbox. Đếm request HTTP không đồng nghĩa đếm số lần thu: nhiều request có thể hợp lệ cho một operation idempotent, còn một request cũng có thể về timeout sau khi đã thu.
+Tests must inspect provider operation identifiers, number of effects created at the mock source, internal monetary records, intent/order states, and outbox. Counting HTTP requests is not equivalent to counting charges: multiple requests can be valid for one idempotent operation, while a single request can time out after already collecting funds.
 
-## 15. Audit và đối soát một lần retry đáng ngờ
+## 15. Auditing and reconciling a suspicious retry
 
-Audit nên liên kết được tenant/order, intent, attempt, operation, provider account, provider key hoặc tham chiếu được phép lưu, client command, source transaction và các quan sát kết quả. Ghi thời điểm gửi, thời điểm nhận, lý do retry/dừng, ngân sách còn lại và quyết định tạo attempt mới.
+Audit logs should connect tenant/order, intent, attempt, operation, provider account, storable provider keys or references, client commands, source transactions, and outcome observations. Record dispatch timestamps, reception timestamps, retry/stop reasons, remaining budget, and decisions to create new attempts.
 
-Theo dõi tỷ lệ UNKNOWN, số attempt chờ đối soát, tuổi của trạng thái chưa rõ, xung đột fingerprint, số lần provider key bị dùng sai payload, lượng thu dư và số operation vượt ngân sách. Những chỉ số này giúp phát hiện lỗi nghiệp vụ mà tỷ lệ HTTP thành công không thể hiện hết.
+Track the `UNKNOWN` rate, attempts awaiting reconciliation, age of unknown states, fingerprint conflicts, times a provider key was reused with mismatched payloads, over-collections, and operations exceeding budgets. These metrics surface logic flaws that HTTP success rates cannot fully expose.
 
-Khi điều tra một ca nghi thu trùng, bắt đầu từ nghĩa vụ thanh toán rồi lần theo mọi attempt và giao dịch nguồn, thay vì chỉ xem request cuối. Xác định lần nào là gửi lại cùng operation, lần nào đã vô tình tạo thao tác mới, tiền nào thực sự đã được thu và hiệu ứng nào đã được áp dụng. Mọi điều chỉnh tiếp theo phải giữ dấu vết để lịch sử thanh toán vẫn giải thích được sau sự cố.
+When investigating a suspected duplicate charge, start from the payment obligation and trace every attempt and source transaction instead of looking only at the last request. Determine which dispatches were retries of the same operation, which accidentally created new operations, which funds were actually collected, and which effects were applied. All subsequent adjustments must preserve audit trails so payment history remains explainable after the incident.

@@ -1,14 +1,14 @@
-# Chẩn đoán lỗi do settings, profile, JDK hoặc metadata kho
+# Diagnosing Failures Caused by Settings, Profiles, JDK, or Repository Metadata
 
-> **Thực hành tổng hợp — Build Tool Maven.** Một dự án Java có thể chạy thành công trên máy A nhưng thất bại trên CI dù mã nguồn không thay đổi. Bốn nhóm nguyên nhân thường bị nhầm lẫn là **settings.xml/mirror và quyền truy cập kho**, **profile được kích hoạt khác nhau**, **JDK chạy Maven hoặc JDK biên dịch không khớp**, và **repository metadata/cache khiến Maven resolve artifact khác hoặc không tìm thấy**. Bài này dạy cách tách bốn nhóm bằng bằng chứng, tái hiện trong sandbox, sửa đúng lớp cấu hình và xác minh bằng một build Java 17 hoàn chỉnh.
+> **Comprehensive Practice — Build Tool Maven.** A Java project may succeed on machine A while failing on CI even though source code is unchanged. Four commonly confused root-cause groups are **`settings.xml`/mirrors and repository access**, **different active profiles**, **mismatched JDK running Maven vs. compiling**, and **repository metadata/cache causing Maven to resolve a different artifact or fail to find it**. This lesson teaches how to isolate the four groups with evidence, reproduce them in a sandbox, fix the right configuration layer, and verify with a complete Java 17 build.
 
-## 1. Sơ đồ chẩn đoán: kiểm lớp nào trước?
+## 1. Diagnostic Flowchart: Which Layer to Check First?
 
 ~~~text
 Maven build FAIL / local PASS - CI FAIL
                     |
                     v
-  Ghi commit, cwd, câu lệnh Maven, exit code
+  Record commit, cwd, Maven command, exit code
                     |
                     v
   mvn -version / JAVA_HOME / Java runtime?
@@ -16,74 +16,74 @@ Maven build FAIL / local PASS - CI FAIL
          +----------+-------------+
          |                        |
          v                        v
-    Java/toolchain             Đúng JDK
-    không phù hợp                 |
-                                 v
-                 Maven đang dùng settings nào?
-                 effective-settings, -s, mirrors
-                                 |
-                 +---------------+--------------+
-                 |                              |
-                 v                              v
-           401/403/timeout               Settings không lạ
-           mirror/ACL/network                    |
-                                                v
-                         Active profiles và effective POM?
+    Unsuitable                Right JDK
+    Java/toolchain                |
+                                  v
+                  Which settings is Maven using?
+                  effective-settings, -s, mirrors
+                                  |
+                  +---------------+--------------+
+                  |                              |
+                  v                              v
+            401/403/timeout               Settings look clean
+            mirror/ACL/network                   |
+                                                 v
+                          Active profiles and effective POM?
+                                                 |
+                                  +--------------+-------------+
+                                  |                            |
+                                  v                            v
+                            Wrong profile                Right profile
+                            properties/plugin                  |
+                                                               v
+                                       Artifact/plugin resolution error?
+                                                               |
+                                                +-------------+-----------+
+                                                |                         |
+                                                v                         v
+                                      Repository/cache/             Compiler/test/
+                                      metadata/policy               application code
                                                 |
-                                 +--------------+-------------+
-                                 |                            |
-                                 v                            v
-                           Sai profile                  Profile đúng
-                           properties/plugin                  |
-                                                             v
-                                      Có lỗi resolve artifact/plugin?
-                                                             |
-                                               +-------------+-----------+
-                                               |                         |
-                                               v                         v
-                                     Repository/cache/             Compiler/test/
-                                     metadata/policy               application code
-                                               |
-                                               v
-                                      Sửa đúng nguyên nhân,
-                                      targeted verify rồi full verify
+                                                v
+                                       Fix the root cause,
+                                       targeted verify then full verify
 ~~~
 
-Đây là **thứ tự điều tra gợi ý**, không phải một quy tắc tuyệt đối. Ví dụ JDK không phù hợp có thể làm một profile được kích hoạt theo JDK; settings lại chọn một mirror mà snapshot metadata không tồn tại. Nguyên nhân có thể là **kết hợp nhiều lớp**, vì vậy phải giữ bản chụp lệnh và cấu hình thực tế.
+This is a **suggested investigation order**, not an absolute rule. For example, an unsuitable JDK can trigger a JDK-activated profile; settings can pick a mirror lacking snapshot metadata. A failure can involve **multiple combined layers**, so always capture the exact command and active configuration.
 
-### Nhìn triệu chứng để đi đúng hướng
+### Reading Symptoms to Head in the Right Direction
 
-| Triệu chứng trong log | Nghi ngờ đầu tiên | Chứng cứ cần thu |
+| Symptom in log | First suspect | Evidence to gather |
 | --- | --- | --- |
-| `401 Unauthorized`, `403 Forbidden` | Settings server ID, credentials, quyền repo | Effective settings, repository/mirror ID, status HTTP |
-| `Could not transfer artifact ...`, TLS/timeout | Mirror/proxy/network | Mirror URL, `-X` đã redact, CI network |
-| `No plugin found for prefix` | Plugin group metadata/`pluginGroups` | Fully-qualified plugin GAV và effective settings |
-| Property đổi, test/resource khác nhau | POM/settings profiles hoặc `-D` override | `help:active-profiles`, `help:evaluate` |
-| `invalid target release: 17` | Maven đang dùng JDK không hỗ trợ Java 17 | `mvn -version`, `JAVA_HOME` |
-| `UnsupportedClassVersionError` | JVM runtime chạy class quá cũ | Java class file version, `java -version` |
-| Enforcer `RequireJavaVersion` fail | JDK chạy Maven không thỏa policy | Enforcer execution, Maven JDK |
-| `Could not find artifact ...-SNAPSHOT` | GAV, snapshot policy, local cache/metadata, mirror | `maven-metadata.xml`, repo URL và effective POM |
-| `Failure to find ... was cached` | Resolver đã cache một lần không tìm thấy | `*.lastUpdated` trong local repo và update policy |
-| `Non-resolvable parent POM` | Parent GAV, relativePath, repositories/settings | Parent coordinates, mirror, cache |
-| Local PASS nhưng CI FAIL | Khác source/mvn args/JDK/settings/profile/cache | So snapshot hai môi trường |
-| `BUILD SUCCESS` nhưng không test đúng môi trường | Profile chưa active hoặc tests bị skip | Active profiles, Surefire reports, effective POM |
+| `401 Unauthorized`, `403 Forbidden` | Settings server ID, credentials, repo permissions | Effective settings, repository/mirror ID, HTTP status |
+| `Could not transfer artifact ...`, TLS/timeout | Mirror/proxy/network | Mirror URL, redacted `-X`, CI network |
+| `No plugin found for prefix` | Plugin group metadata/`pluginGroups` | Fully-qualified plugin GAV and effective settings |
+| Property changed, different test/resource | POM/settings profiles or `-D` override | `help:active-profiles`, `help:evaluate` |
+| `invalid target release: 17` | Maven is running on a JDK not supporting Java 17 | `mvn -version`, `JAVA_HOME` |
+| `UnsupportedClassVersionError` | Runtime JVM too old for classfile | Java classfile version, `java -version` |
+| Enforcer `RequireJavaVersion` fails | JDK running Maven violates policy | Enforcer execution, Maven JDK |
+| `Could not find artifact ...-SNAPSHOT` | GAV, snapshot policy, local cache/metadata, mirror | `maven-metadata.xml`, repo URL, and effective POM |
+| `Failure to find ... was cached` | Resolver cached a prior not-found failure | `*.lastUpdated` in local repo and update policy |
+| `Non-resolvable parent POM` | Parent GAV, `relativePath`, repositories/settings | Parent coordinates, mirror, cache |
+| Local PASSES yet CI FAILS | Different source/mvn args/JDK/settings/profile/cache | Compare snapshots of both environments |
+| `BUILD SUCCESS` yet wrong environment tested | Profile inactive or tests skipped | Active profiles, Surefire reports, effective POM |
 
-**Một câu log không đủ:** “Could not resolve dependencies” chưa phân biệt được sai version, sai remote repository, proxy lỗi, snapshot chưa được deploy hay metadata cũ.
+**One log line is not enough:** "Could not resolve dependencies" does not distinguish a wrong version, wrong remote repository, broken proxy, undeployed snapshot, or stale metadata.
 
-## 2. Bốn lớp cấu hình không nên đánh đồng
+## 2. Four Configuration Layers Not to Conflate
 
-| Lớp | Nơi khai báo | Phạm vi ảnh hưởng | Lệnh để chẩn đoán |
+| Layer | Where declared | Scope of impact | Command to diagnose |
 | --- | --- | --- | --- |
-| `settings.xml` | `~/.m2/settings.xml`, Maven global settings, hoặc `-s` | Mirrors, servers, proxies, repositories trong settings profiles, local repo | `help:effective-settings` |
-| Maven profile | `pom.xml` hoặc `settings.xml` | Properties, repositories, plugins/build logic (tùy nguồn profile) | `help:active-profiles`, `help:effective-pom` |
-| JDK | `JAVA_HOME`, PATH, Maven process, toolchains | Runtime Maven/plugin, compiler, tests, bytecode | `mvn -version`, toolchains config |
-| Repository metadata | Remote Maven repo và local resolver cache | Versions/snapshots, plugin prefix mapping, negative resolution cache | `maven-metadata.xml`, `-U`, repository URL/log |
+| `settings.xml` | `~/.m2/settings.xml`, Maven global settings, or `-s` | Mirrors, servers, proxies, repositories in settings profiles, local repo | `help:effective-settings` |
+| Maven profile | `pom.xml` or `settings.xml` | Properties, repositories, plugins/build logic (depending on profile source) | `help:active-profiles`, `help:effective-pom` |
+| JDK | `JAVA_HOME`, PATH, Maven process, toolchains | Maven/plugin runtime, compiler, tests, bytecode | `mvn -version`, toolchains config |
+| Repository metadata | Remote Maven repo and local resolver cache | Versions/snapshots, plugin prefix mapping, negative resolution cache | `maven-metadata.xml`, `-U`, repository URL/log |
 
-**Chú ý:** `settings.xml` không nên chứa project business code hoặc build plugin executions. Profiles trong settings chủ yếu chứa properties, repositories và pluginRepositories; một **POM profile** mới có thể cấu hình đầy đủ build/plugins. Không kỳ vọng hai loại profile hỗ trợ những phần XML giống hệt nhau.
+**Note:** `settings.xml` must not hold project business code or build plugin executions. Profiles in `settings.xml` primarily declare properties, repositories, and pluginRepositories; a **POM profile** can configure full build/plugins. Do not expect both profile types to support identical XML elements.
 
-## 3. Checklist lấy bằng chứng trước khi sửa
+## 3. Evidence Checklist Before Changing Anything
 
-Trên môi trường gặp lỗi, ghi lại:
+On the failing environment, record:
 
 ~~~bash
 pwd
@@ -93,14 +93,14 @@ javac -version
 mvn -B -ntp -e clean verify
 ~~~
 
-Nếu ở Git checkout:
+If inside a Git checkout:
 
 ~~~bash
 git rev-parse HEAD
 git status --porcelain
 ~~~
 
-Với Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-Location
@@ -112,9 +112,9 @@ Get-Command java
 Get-Command javac
 ~~~
 
-**Không vội thay POM.** Nếu máy A chạy Maven với JDK 17 nhưng CI dùng JDK 11, một lỗi compile target 17 không phải lỗi dependency. Nếu CI tự bật `-Pci` trong khi local đang bật `dev`, hai build chưa tương đương.
+**Do not rush to edit the POM.** If machine A runs Maven on JDK 17 while CI uses JDK 11, a compile target 17 failure is not a dependency bug. If CI passes `-Pci` while local runs `dev`, the two builds are not equivalent.
 
-### Một bản ghi chẩn đoán tối thiểu
+### Minimal Diagnostic Record
 
 ~~~text
 Source SHA/tag: ...
@@ -134,13 +134,13 @@ Hypothesis / experiment / outcome: ...
 Validation after fix: ...
 ~~~
 
-Không đưa user password/token, proxy secret, internal endpoints chưa được phép hoặc toàn bộ debug log chưa redact vào ticket công khai.
+Never paste user passwords/tokens, proxy secrets, unauthorized internal endpoints, or unredacted full debug logs into public tickets.
 
-## 4. Dự án Java 17 có profile dev/ci để thực hành
+## 4. Java 17 Practice Project with `dev`/`ci` Profiles
 
-Ta dùng project độc lập `triage-app` có hai profiles: **dev** activeByDefault, **ci** bật bằng `-Pci`. POM lọc một resource `lab.properties` thành giá trị `DEV` hoặc `CI`. Java main đọc resource và in mode. Một JUnit test kiểm resource đúng giá trị được Maven truyền vào Surefire. CI profile còn bật một Enforcer rule yêu cầu **JDK chạy Maven** ở major version 17.
+We use a standalone project `triage-app` with two profiles: **`dev`** (`activeByDefault`) and **`ci`** (enabled via `-Pci`). The POM filters a `lab.properties` resource to `DEV` or `CI`. Java main reads the resource and prints the mode. A JUnit test checks that the resource matches the value Maven passes into Surefire. The `ci` profile also activates an Enforcer rule requiring **the JDK running Maven** to be major version 17.
 
-### Cấu trúc
+### Structure
 
 ~~~text
 maven-triage-lab/
@@ -151,18 +151,18 @@ maven-triage-lab/
 │       │   ├── java/dev/lesson/triage/DiagnosticApp.java
 │       │   └── resources/lab.properties
 │       └── test/java/dev/lesson/triage/DiagnosticAppTest.java
-├── catalog-lib/             # thêm ở phần metadata SNAPSHOT
+├── catalog-lib/             # added in the SNAPSHOT metadata section
 │   ├── pom.xml
 │   └── src/main/java/dev/lesson/catalog/CatalogValue.java
-├── remote-repo/             # tạo bằng Maven file:// demo
-├── .m2-producer/            # local Maven cache thử nghiệm
-├── .m2-snapshot-consumer/   # local Maven cache thứ hai
-└── settings-bad.xml         # tùy chọn tạo riêng để thử lỗi mirror
+├── remote-repo/             # created using Maven file:// demo
+├── .m2-producer/            # scratch local Maven cache
+├── .m2-snapshot-consumer/   # second scratch local Maven cache
+└── settings-bad.xml         # optional file created to test mirror error
 ~~~
 
-Những thư mục local Maven cache và repository được tạo khi thực hành; không lưu vào Git và không động chạm `~/.m2` toàn máy.
+These local Maven caches and repository folders are created during practice; do not commit them to Git or modify machine-wide `~/.m2`.
 
-### 4.1. Tệp `triage-app/pom.xml`
+### 4.1. File `triage-app/pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -282,29 +282,29 @@ Những thư mục local Maven cache và repository được tạo khi thực h�
 </project>
 ~~~
 
-**Đúng mục đích của POM:**
+**Intentional POM design:**
 
-- `activeByDefault=true` làm profile **dev** hoạt động khi không có profile khác trong cùng POM được kích hoạt.
-- `-Pci` kích hoạt profile **ci** và làm profile activeByDefault dev trong cùng POM bị tắt theo quy tắc activation.
-- `lab.mode` là Maven property ảnh hưởng cả Maven Resources Plugin filtering và Surefire system properties.
-- `generate-resources/process-resources` sẽ sinh tệp `target/classes/lab.properties` với đúng giá trị profile.
-- Enforcer execution `require-maven-jdk17` chỉ nằm trong **ci** profile và chạy ở `validate` khi CI profile active.
-- Enforcer `requireJavaVersion [17,18)` kiểm Java **runtime chạy Maven**, không chỉ Java bytecode target.
-- Compiler `maven.compiler.release=17` cấu hình Java language/API target; một JDK mới hơn (ví dụ JDK21) thường vẫn có thể compile `--release 17`, nên rule Enforcer là một policy **riêng**.
-- Surefire `failIfNoTests=true` ngăn build xanh khi Maven không tìm thấy bài test.
-- JAR có Main-Class, chạy được bằng `java -jar`.
+- `activeByDefault=true` activates **`dev`** when no other profile in the same POM is active.
+- `-Pci` activates **`ci`** and deactivates the `activeByDefault` `dev` profile in the same POM per activation rules.
+- `lab.mode` is a Maven property affecting both Maven Resources Plugin filtering and Surefire system properties.
+- `generate-resources`/`process-resources` produces `target/classes/lab.properties` with the active profile's value.
+- Enforcer execution `require-maven-jdk17` sits inside the **`ci`** profile only and runs at `validate` when CI profile is active.
+- Enforcer `requireJavaVersion [17,18)` checks the Java **runtime running Maven**, not just the Java bytecode target.
+- Compiler `maven.compiler.release=17` configures the Java language/API target; a newer JDK (e.g., JDK 21) can still compile `--release 17`, so the Enforcer rule is a **separate** policy.
+- Surefire `failIfNoTests=true` prevents green builds when Maven discovers zero tests.
+- The JAR has `Main-Class`, runnable via `java -jar`.
 
-**Không dùng `-DskipTests` khi thực hành chẩn đoán**, vì bỏ test có thể che vấn đề giữa resource filtering và cấu hình môi trường.
+**Do not use `-DskipTests` while practicing diagnostics**, because skipping tests hides mismatches between resource filtering and environment config.
 
-### 4.2. Tệp `triage-app/src/main/resources/lab.properties`
+### 4.2. File `triage-app/src/main/resources/lab.properties`
 
 ~~~properties
 lab.mode=${lab.mode}
 ~~~
 
-Đây là resource template. Với `<filtering>true</filtering>`, Maven tạo giá trị cuối cùng như `lab.mode=DEV` hoặc `lab.mode=CI` trong `target/classes`. File nguồn trong `src/main/resources` vẫn giữ biểu thức Maven.
+This is a resource template. With `<filtering>true</filtering>`, Maven writes the final value such as `lab.mode=DEV` or `lab.mode=CI` into `target/classes`. The source file in `src/main/resources` retains the Maven expression.
 
-### 4.3. Tệp `triage-app/src/main/java/dev/lesson/triage/DiagnosticApp.java`
+### 4.3. File `triage-app/src/main/java/dev/lesson/triage/DiagnosticApp.java`
 
 ~~~java
 package dev.lesson.triage;
@@ -353,9 +353,9 @@ public final class DiagnosticApp {
 }
 ~~~
 
-`Properties.load(InputStream)` sử dụng quy tắc encoding của Java properties; trong ví dụ **DEV/CI là ASCII**, nên không mơ hồ. Nếu resource có tiếng Việt, cần chọn cách đọc UTF-8 phù hợp thay vì mặc định nhận InputStream.
+`Properties.load(InputStream)` uses Java `.properties` encoding rules; in this example **`DEV`/`CI` are ASCII**, so there is no ambiguity. If resources contain Vietnamese characters, choose an appropriate UTF-8 reader instead of the default `InputStream` overload.
 
-### 4.4. Tệp `triage-app/src/test/java/dev/lesson/triage/DiagnosticAppTest.java`
+### 4.4. File `triage-app/src/test/java/dev/lesson/triage/DiagnosticAppTest.java`
 
 ~~~java
 package dev.lesson.triage;
@@ -383,11 +383,11 @@ class DiagnosticAppTest {
 }
 ~~~
 
-**Quan trọng:** hai đầu vào của test profile được Maven cấp từ cùng property, nên test xác minh **resource filtering nhất quán với Surefire injection**; để chứng minh profile thực sự là dev hay ci, còn phải đọc **active-profiles** và kiểm stdout/effective POM. Đây là giới hạn có chủ đích, không được phóng đại JUnit test thành kiểm toán toàn môi trường.
+**Important:** both inputs to the profile test come from the same Maven property, so the test verifies **resource filtering is consistent with Surefire injection**; to prove which profile is actually `dev` or `ci`, you must also inspect **`active-profiles`**, stdout, and effective POM. This is an intentional limitation; do not exaggerate a JUnit test into a full-environment audit.
 
-## 5. Chạy baseline trong sandbox và ghi kết quả
+## 5. Running the Baseline in Sandbox and Recording Results
 
-Bash/Linux/macOS, đứng trong `maven-triage-lab`:
+Bash/Linux/macOS, from inside `maven-triage-lab`:
 
 ~~~bash
 LAB="$(pwd)"
@@ -399,16 +399,16 @@ mvn -B -ntp "-Dmaven.repo.local=$REPO" \
 java -jar triage-app/target/triage-app-1.0.0.jar
 ~~~
 
-Với JDK17 hợp lệ, Maven Central/mirror hoạt động, và không có profile khác can thiệp, **stdout từ ứng dụng** là chính xác:
+With a valid JDK 17, working Maven Central/mirror, and no interfering profile, **application stdout** is exact:
 
 ~~~text
 MODE=DEV
 SUM=5
 ~~~
 
-**Maven output** còn bao gồm reports và BUILD SUCCESS; ví dụ trên chỉ ghi stdout của Java main.
+**Maven output** also includes reports and `BUILD SUCCESS`; the block above shows only Java `main`'s stdout.
 
-Chạy profile ci:
+Run the `ci` profile:
 
 ~~~bash
 mvn -B -ntp "-Dmaven.repo.local=$REPO" \
@@ -417,16 +417,16 @@ mvn -B -ntp "-Dmaven.repo.local=$REPO" \
 java -jar triage-app/target/triage-app-1.0.0.jar
 ~~~
 
-Với Maven chạy trên JDK17, Enforcer pass. Stdout chính xác:
+With Maven running on JDK 17, Enforcer passes. Exact stdout:
 
 ~~~text
 MODE=CI
 SUM=5
 ~~~
 
-Hai lệnh tạo JAR ở **cùng đường dẫn**, nhưng resource được filter theo profile nên **nội dung JAR có thể khác**; đừng coi hai build là cùng binary chỉ vì chung version/name.
+Both commands output a JAR at **the same path**, yet the resource is filtered differently by profile so **the JAR contents differ**; do not treat both builds as identical binaries merely because version and name match.
 
-### Baseline trên PowerShell
+### Baseline on PowerShell
 
 ~~~powershell
 $lab = (Get-Location).Path
@@ -437,13 +437,13 @@ mvn -B -ntp "-Dmaven.repo.local=$repo" -f triage-app/pom.xml -Pci clean verify
 java -jar triage-app/target/triage-app-1.0.0.jar
 ~~~
 
-PowerShell dùng các lệnh trên một dòng để tránh nhầm ký tự nối dòng Bash.
+PowerShell keeps commands on single lines to avoid confusing Bash line-continuation characters.
 
-## 6. Nhánh lỗi PROFILE: cùng POM nhưng giá trị bị đổi
+## 6. PROFILE Failure Branch: Same POM, Changed Values
 
-Giả sử máy cá nhân in `MODE=DEV`, CI in `MODE=CI`. Đó không nhất thiết là bug Java; profile thay đổi **resource trong JAR**.
+Suppose a personal laptop prints `MODE=DEV` while CI prints `MODE=CI`. That is not necessarily a Java bug; profiles alter **resources inside the JAR**.
 
-### Kiểm profile nào được kích hoạt
+### Checking Which Profile Is Active
 
 ~~~bash
 mvn -B -ntp "-Dmaven.repo.local=$REPO" -f triage-app/pom.xml \
@@ -453,9 +453,9 @@ mvn -B -ntp "-Dmaven.repo.local=$REPO" -f triage-app/pom.xml \
   -Pci org.apache.maven.plugins:maven-help-plugin:3.5.2:active-profiles
 ~~~
 
-Dự kiến trường hợp đầu có profile dev trong project; trường hợp hai có ci.
+Expect the first to list `dev` in the project, and the second to list `ci`.
 
-### Kiểm giá trị property thực sự
+### Checking the Effective Property Value
 
 ~~~bash
 mvn -B -ntp "-Dmaven.repo.local=$REPO" -f triage-app/pom.xml \
@@ -467,9 +467,9 @@ mvn -B -ntp "-Dmaven.repo.local=$REPO" -f triage-app/pom.xml -Pci \
   -Dexpression=lab.mode -q -DforceStdout
 ~~~
 
-Giá trị kỳ vọng tương ứng: **DEV** và **CI**. `-q -DforceStdout` được dùng khi muốn nhận trực tiếp giá trị; các logs không liên quan có thể đã bị suppress.
+Expected values respectively: **DEV** and **CI**. `-q -DforceStdout` prints the value directly; unrelated logs are suppressed.
 
-### Xem effective POM
+### Inspecting Effective POM
 
 ~~~bash
 mvn -B -ntp "-Dmaven.repo.local=$REPO" -f triage-app/pom.xml -Pci \
@@ -477,44 +477,44 @@ mvn -B -ntp "-Dmaven.repo.local=$REPO" -f triage-app/pom.xml -Pci \
   -Dverbose
 ~~~
 
-Đọc phần properties, Enforcer execution và active profile effects. `-Dverbose` thêm chú thích nguồn cấu hình trong effective POM giúp biết một giá trị đến từ parent/profile/POM nào.
+Check properties, the Enforcer execution, and active profile effects. `-Dverbose` adds source-origin comments in the effective POM showing which parent/profile/POM contributed each setting.
 
-### Trường hợp profile active nhưng output vẫn bất ngờ
+### When the Profile Is Active Yet Output Still Surprises You
 
 ~~~bash
 mvn -B -ntp "-Dmaven.repo.local=$REPO" -f triage-app/pom.xml \
   -Pci -Dlab.mode=DEV clean verify
 ~~~
 
-CI profile **vẫn active**, Enforcer vẫn được bind, nhưng CLI user property `-Dlab.mode=DEV` có thể ghi đè property cùng tên trong POM. Kết quả resource sẽ là **DEV**, không phải CI. Vì vậy **active profile** và **effective value** đều phải được kiểm.
+The `ci` profile **remains active** and Enforcer still binds, yet the CLI user property `-Dlab.mode=DEV` overrides the POM property of the same name. The resource ends up **DEV**, not CI. Therefore both **active profiles** and **effective values** must be checked.
 
-### Những bẫy profile thường gặp
+### Common Profile Traps
 
-- `activeByDefault` của một POM có thể tự tắt khi một profile khác trong chính POM được kích hoạt; không chỉ cộng thêm mọi profile.
-- Profiles trong POM và settings có phạm vi khai báo XML khác nhau.
-- Profiles được resolved sớm, bản thân profile definition không được inherit nguyên vẹn; **effects của active profiles** có thể được inherit.
-- JDK, OS, properties hoặc file existence có thể tự kích hoạt profile.
-- Các files khác nhau giữa CI và local có thể làm file-activated profile khác nhau.
-- Nếu CI dùng `-Pci` nhưng local không, bạn chưa kiểm cùng build plan.
-- Nếu Maven 4 được dùng thay vì Maven 3, cách xử lý profile ID không tồn tại nghiêm ngặt hơn; cần kiểm version và command.
+- A POM's `activeByDefault` turns off when another profile in the same POM activates; it does not simply stack with every profile.
+- POM profiles and `settings.xml` profiles differ in allowed XML sections.
+- Profiles are resolved early; profile definitions themselves are not inherited verbatim, whereas **effects of active profiles** can be inherited.
+- JDK, OS, properties, or file existence can auto-activate profiles.
+- File differences between CI and local can trigger different file-activated profiles.
+- If CI passes `-Pci` while local does not, you have not tested the same build plan.
+- If Maven 4 is used instead of Maven 3, handling of non-existent profile IDs is stricter; check version and command.
 
-**Kết luận nhánh PROFILE:** đừng sửa Java trước khi chứng minh **profile nào active, property cuối cùng là gì và resource/plugin nào bị ảnh hưởng**.
+**PROFILE branch takeaway:** never edit Java before proving **which profile is active, what the final property value is, and which resource/plugin was affected**.
 
-## 7. Nhánh lỗi JDK: Maven runtime và compiler target là hai thứ
+## 7. JDK Failure Branch: Maven Runtime and Compiler Target Are Two Separate Things
 
-Khi log có:
+When logs show:
 
 ~~~text
 release version 17 not supported
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 invalid target release: 17
 ~~~
 
-hãy hỏi **JDK nào đang chạy Maven**. Lệnh kiểm:
+ask **which JDK is running Maven**. Check commands:
 
 ~~~bash
 mvn -version
@@ -525,7 +525,7 @@ command -v java
 command -v javac
 ~~~
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 mvn -version
@@ -536,23 +536,23 @@ Get-Command java
 Get-Command javac
 ~~~
 
-**`mvn -version` là dấu vết quan trọng**, vì nó hiển thị Java runtime Maven đã khởi động. `java -version` và `javac -version` từ shell có thể trỏ đến installation khác, tùy JAVA_HOME/PATH.
+**`mvn -version` is the critical clue**, because it prints the Java runtime Maven actually launched with. `java -version` and `javac -version` from the shell can point to different installations depending on `JAVA_HOME`/PATH.
 
-### Ba khái niệm cần phân biệt
+### Three Concepts to Distinguish
 
-| Khái niệm | Ví dụ | Ảnh hưởng |
+| Concept | Example | Impact |
 | --- | --- | --- |
-| Java chạy Maven | `mvn -version` → Java 11/17/21 | Plugin runtime, Enforcer RequireJavaVersion |
-| Java compiler/toolchain | JDK được Maven Compiler Plugin chọn | Phiên bản javac và khả năng compile |
-| Java release target | `maven.compiler.release=17` | Language/API/classfile Java 17 |
+| Java running Maven | `mvn -version` → Java 11/17/21 | Plugin runtime, Enforcer `RequireJavaVersion` |
+| Java compiler/toolchain | JDK chosen by Maven Compiler Plugin | `javac` version and compilation capability |
+| Java release target | `maven.compiler.release=17` | Java 17 language/API/classfiles |
 
-JDK21 có thể compile với `--release 17`, nhưng trong demo **-Pci** Enforcer yêu cầu Maven runtime Java17, nên CI vẫn **fail** ở `validate` trên JDK21. Đó là policy của ví dụ, không phải Java21 không thể biên dịch Java17.
+JDK 21 can compile with `--release 17`, yet in our **`-Pci`** demo Enforcer requires Maven runtime Java 17, so CI **fails** at `validate` on JDK 21. That is the example's policy, not that Java 21 cannot compile Java 17.
 
-Với JDK11, Compiler Plugin không thể dùng compiler đó để tạo `--release 17` (nếu không có toolchain khác), nên build có thể fail trước khi test.
+With JDK 11, Compiler Plugin cannot use that compiler to target `--release 17` (absent another toolchain), so the build fails before tests.
 
-### Dùng Enforcer để chẩn đoán rõ ràng
+### Using Enforcer for Clear Diagnostics
 
-Trong POM demo, CI profile có execution:
+In the demo POM, the `ci` profile declares:
 
 ~~~xml
 <execution>
@@ -571,7 +571,7 @@ Trong POM demo, CI profile có execution:
 </execution>
 ~~~
 
-Đây là **fragment lấy từ POM đầy đủ**, không phải plugin độc lập. Nếu Java runtime Maven là 21, lỗi có thể có dạng:
+This is a **fragment from the complete POM**, not a standalone plugin. If Maven's Java runtime is 21, the failure looks like:
 
 ~~~text
 maven-enforcer-plugin:3.5.0:enforce
@@ -579,11 +579,11 @@ maven-enforcer-plugin:3.5.0:enforce
 RequireJavaVersion failed
 ~~~
 
-Đừng xóa rule để che lỗi. Kiểm runner của CI có thiết lập Java17 trước bước Maven và chạy lại.
+Do not delete the rule to mask the error. Verify the CI runner sets up Java 17 before the Maven step and re-run.
 
-### Khi cần JDK compiler khác JDK chạy Maven
+### When the Compiler JDK Differs from the JDK Running Maven
 
-Maven Toolchains cho phép plugin biết một JDK cụ thể dùng để biên dịch/test, tách khỏi JDK chạy Maven. Ví dụ **fragment tùy chọn** trong `build/plugins`:
+Maven Toolchains lets plugins target a specific JDK for compiling/testing separate from Maven's runtime JDK. Optional **fragment** inside `build/plugins`:
 
 ~~~xml
 <plugin>
@@ -607,7 +607,7 @@ Maven Toolchains cho phép plugin biết một JDK cụ thể dùng để biên 
 </plugin>
 ~~~
 
-Trong môi trường developer/CI cần có `~/.m2/toolchains.xml` hoặc file được chỉ định bằng `-t`, ví dụ **mẫu không độc lập với path thực tế**:
+Developer/CI environments need `~/.m2/toolchains.xml` or a file passed via `-t`, e.g., **an example dependent on real host paths**:
 
 ~~~xml
 <toolchains>
@@ -623,31 +623,31 @@ Trong môi trường developer/CI cần có `~/.m2/toolchains.xml` hoặc file �
 </toolchains>
 ~~~
 
-**Không tự điền path giả rồi kỳ vọng toolchain hoạt động.** Dùng đường dẫn JDK17 thật. Toolchains chỉ ảnh hưởng các plugins biết dùng toolchain; nếu Enforcer vẫn kiểm `RequireJavaVersion` của **Maven runtime** thì chọn JDK17 compiler bằng toolchain không tự làm Enforcer pass khi Maven chạy Java21.
+**Do not enter a fake path and expect toolchains to work.** Use the real JDK 17 installation path. Toolchains affect only toolchain-aware plugins; if Enforcer still checks `RequireJavaVersion` on **Maven's runtime**, selecting JDK 17 via toolchain will not make Enforcer pass while Maven runs on Java 21.
 
-## 8. Nhánh lỗi SETTINGS: nhìn đúng file settings đã có hiệu lực
+## 8. SETTINGS Failure Branch: Inspecting the Effective Settings File
 
-Maven settings thường nằm tại:
+Maven settings normally reside at:
 
 - User settings: `~/.m2/settings.xml`.
-- Global settings: `MAVEN_HOME/conf/settings.xml` (tùy cài đặt).
-- Một file khác được chỉ định qua `mvn -s path/to/settings.xml`.
-- Local repository mặc định: `~/.m2/repository`, trừ khi settings hoặc `-Dmaven.repo.local` đổi.
+- Global settings: `MAVEN_HOME/conf/settings.xml` (varies by installation).
+- An explicit file passed via `mvn -s path/to/settings.xml`.
+- Default local repository: `~/.m2/repository`, unless changed by settings or `-Dmaven.repo.local`.
 
-Settings có các mục như `mirrors`, `servers`, `proxies`, `profiles`, `activeProfiles`, `pluginGroups`. Nó không phải chỗ để đặt Java source, dependencyManagement hay plugin executions của project.
+Settings holds `mirrors`, `servers`, `proxies`, `profiles`, `activeProfiles`, and `pluginGroups`. It is not the place for Java sources, `dependencyManagement`, or project plugin executions.
 
-### Xem effective settings mà không tự in password
+### Viewing Effective Settings Without Printing Passwords
 
 ~~~bash
 mvn -B -ntp "-Dmaven.repo.local=$REPO" -f triage-app/pom.xml \
   org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-settings
 ~~~
 
-Goal này kết hợp global/user settings và hiển thị XML đã tính. Mặc định nó **ẩn password**. Không dùng tham số `-DshowPasswords=true` chỉ để debug, và vẫn redact usernames, URLs, server IDs nội bộ trước khi chia sẻ.
+This goal merges global/user settings and displays the resulting XML. By default it **masks passwords**. Do not pass `-DshowPasswords=true` just for debugging, and still redact usernames, URLs, and internal server IDs before sharing.
 
-### Mirrors: chỉ một mirror được chọn
+### Mirrors: Only One Mirror Is Chosen
 
-Một fragment settings ví dụ:
+An example settings fragment:
 
 ~~~xml
 <mirrors>
@@ -659,18 +659,18 @@ Một fragment settings ví dụ:
 </mirrors>
 ~~~
 
-**Đây là địa chỉ ví dụ không có thật.** Nó diễn tả Maven có thể đổi truy cập repository ID `central` sang mirror `company-mirror`. Nếu URL sai hoặc mirror không proxy đủ artifacts, build fail dù POM dependency hợp lệ.
+**This is a fictional example address.** It instructs Maven to route requests for repository ID `central` to mirror `company-mirror`. If the URL is wrong or the mirror fails to proxy needed artifacts, the build fails even though POM dependencies are valid.
 
-- `mirrorOf=central` thay Central.
-- `mirrorOf=*` ánh xạ mọi repositories, kể cả repositories nội bộ/file-based trừ khi cấu hình ngoại lệ.
-- `external:*` chọn repositories bên ngoài localhost/file repositories.
-- `*,!repo-local` loại trừ repository ID cụ thể (không thêm khoảng trắng thừa).
-- Maven không kết hợp nhiều mirrors phù hợp thành một nhóm; nó chọn mapping tương ứng theo thứ tự ưu tiên, match ID chính xác trước wildcard.
-- Nếu mirror ID đã được chọn, credentials trong settings thường cần `server id` khớp **ID của mirror**.
+- `mirrorOf=central` replaces Central.
+- `mirrorOf=*` maps all repositories, including internal/file-based ones unless excluded.
+- `external:*` selects repositories outside localhost/file repositories.
+- `*,!repo-local` excludes a specific repository ID (with no extra whitespace).
+- Maven does not merge multiple matching mirrors into a fallback chain; it picks the matching mapping by priority order, exact ID match before wildcard.
+- Once a mirror ID is selected, credentials in settings typically need a `server id` matching **the mirror's ID**.
 
-### Servers và credentials
+### Servers and Credentials
 
-Fragment minh họa **không chứa token thật**:
+Illustrative fragment **containing no real tokens**:
 
 ~~~xml
 <servers>
@@ -682,17 +682,17 @@ Fragment minh họa **không chứa token thật**:
 </servers>
 ~~~
 
-**Không sử dụng plaintext placeholder trên vào triển khai thật.** CI nên inject credentials bằng secret manager và settings được tạo an toàn; không commit password, token hoặc privateKey vào Git. Khi kiểm HTTP401/403, đối chiếu **server ID**, auth method, tài khoản có quyền repo và trạng thái của repository; không giả sử mọi 403 đều do sai password.
+**Never use plaintext placeholders like this in real deployments.** CI should inject credentials via a secret manager and securely generated settings; never commit passwords, tokens, or private keys to Git. When debugging HTTP 401/403, verify **server ID**, auth method, account repository permissions, and repository state; never assume every 403 means a bad password.
 
-Đối với Maven3.10+ và Maven4, credential origin-binding còn phụ thuộc scheme/host/port của repository/mirror; khi migrate giữa phiên bản cần kiểm tài liệu settings tương ứng. Đây không phải thay thế cho cấu hình secret đúng.
+In Maven 3.10+ and Maven 4, credential origin-binding also depends on repository/mirror scheme/host/port; review settings documentation when migrating versions. That does not replace proper secret configuration.
 
-### Proxy và certificate
+### Proxies and Certificates
 
-Nếu corporate proxy/TLS gây lỗi, cần xác định Maven chạy trong network nào, system trust store/JDK nào, proxy trong settings có active hay không, và URL thật đã được mirror chọn. Không tắt TLS validation hoặc bật HTTP không mã hóa chỉ để build pass.
+When a corporate proxy or TLS fails, determine which network Maven runs in, which system trust store/JDK is active, whether a proxy is active in settings, and the exact URL selected by mirrors. Never disable TLS validation or switch to unencrypted HTTP just to pass a build.
 
-## 9. Thực hành an toàn: một settings mirror cố tình sai
+## 9. Safe Practice: An Intentionally Broken Mirror Settings File
 
-**Chỉ dùng trong sandbox học tập.** Tạo một file mới `settings-bad.xml` trong `maven-triage-lab`:
+**Use only in a learning sandbox.** Create a new file `settings-bad.xml` in `maven-triage-lab`:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
@@ -708,7 +708,7 @@ Nếu corporate proxy/TLS gây lỗi, cần xác định Maven chạy trong netw
 </settings>
 ~~~
 
-Domain `example.invalid` không phải repository Maven thật. Nếu cần tạo một **negative test** với local repo chưa cache plugins, chạy một lệnh ở workspace test riêng:
+The `example.invalid` domain is not a real Maven repository. To run a **negative test** with a local repo lacking cached plugins, run in a separate test workspace:
 
 ~~~bash
 LAB="$(pwd)"
@@ -717,13 +717,13 @@ mvn -B -ntp -s "$LAB/settings-bad.xml" \
   -f triage-app/pom.xml clean verify
 ~~~
 
-**Kỳ vọng:** Maven có thể fail khi tải plugins/dependencies qua broken mirror. Đó là failure **do settings**, không phải Java code. Không hứa một dòng HTTP cụ thể vì lỗi thực tế tùy DNS/network/cache. Nếu Maven đã có đủ artifacts trong cache riêng đó, một lệnh có thể chưa chạm remote; muốn tái hiện thì dùng local repo mới và mạng được kiểm soát.
+**Expectation:** Maven fails when downloading plugins/dependencies through the broken mirror. That is a **settings-caused** failure, not Java code. Do not expect one specific HTTP line since the exact error depends on DNS/network/cache. If Maven already has every artifact inside that specific cache, a command might skip hitting remote; to reproduce cleanly, use a brand-new local repo and controlled network.
 
-**Phục hồi:** dùng lại settings hợp lệ và local repo được phép. Không xóa hay sửa `~/.m2/settings.xml` toàn máy hoặc corporate mirror để phục vụ bài tập.
+**Recovery:** return to valid settings and an authorized local repo. Never delete or edit machine-wide `~/.m2/settings.xml` or corporate mirrors for an exercise.
 
-### Chẩn đoán từ logs
+### Diagnosing from Logs
 
-Tìm lines kiểu:
+Look for lines like:
 
 ~~~text
 Using mirror broken-mirror for central
@@ -731,28 +731,28 @@ Could not transfer artifact ... from/to broken-mirror
 Unknown host / timeout / handshake / authentication error
 ~~~
 
-Đây là những **mẫu triệu chứng**, không phải output chính xác của một run thật. Maven `-X` cho thấy repository/mirror được chọn nhưng có thể tiết lộ dữ liệu nhạy cảm. Redact trước khi lưu ticket.
+These are **symptom patterns**, not exact output from a real run. Maven `-X` shows which repository/mirror was picked, yet can expose sensitive data. Redact before attaching to a ticket.
 
-**Điểm quan trọng:** khi settings mirrorOf=* trỏ sai, thay version của JUnit hay Maven Compiler Plugin thường **không giải quyết root cause**.
+**Key takeaway:** when `mirrorOf=*` in settings points to a bad endpoint, changing JUnit or Maven Compiler Plugin versions **will not fix the root cause**.
 
-## 10. Dependency repositories và plugin repositories không giống nhau
+## 10. Dependency Repositories and Plugin Repositories Are Distinct
 
-Trong Maven có ít nhất hai kiểu artifact được resolver tìm:
+Maven resolves at least two artifact categories:
 
-- **Project dependency**: JAR/POM ở `<dependencies>`.
-- **Build plugin**: Maven Compiler, Surefire, custom plugins ở `build/plugins`.
+- **Project dependencies**: JAR/POMs in `<dependencies>`.
+- **Build plugins**: Maven Compiler, Surefire, custom plugins in `build/plugins`.
 
-POM/settings có thể khai **repositories** cho dependencies và **pluginRepositories** cho plugins. Một mirror có thể chuyển hướng các repositories theo cấu hình. Vì vậy:
+POMs/settings can declare **repositories** for dependencies and **pluginRepositories** for plugins. A mirror can redirect either depending on configuration. Thus:
 
-- `Could not resolve plugin org.apache.maven.plugins:maven-compiler-plugin` không nhất thiết chứng minh dependency JUnit sai.
-- `Could not find artifact dev.lesson:triage-catalog:jar:1.0.0-SNAPSHOT` không nhất thiết chứng minh plugin repository sai.
-- Plugin prefix lookup (ví dụ `mvn demo:goal`) còn phụ thuộc `pluginGroups` và group-level plugin metadata.
+- `Could not resolve plugin org.apache.maven.plugins:maven-compiler-plugin` does not imply the JUnit dependency is wrong.
+- `Could not find artifact dev.lesson:triage-catalog:jar:1.0.0-SNAPSHOT` does not imply the plugin repository is broken.
+- Plugin prefix lookup (e.g., `mvn demo:goal`) also depends on `pluginGroups` and group-level plugin metadata.
 
-Khi debug, ghi **GAV**, repo ID và lỗi HTTP chính xác. Đừng chỉ viết “repo Maven lỗi”.
+When debugging, log exact **GAV**, repo ID, and HTTP error. Never write merely "Maven repo broken."
 
-### Thứ tự repository và mirrors
+### Repository Ordering and Mirrors
 
-Maven tổng hợp repositories từ effective settings, effective POM và dependency context; profiles active có thể thêm repositories. Sau đó Maven áp mirror mapping **trước khi tải**. Đọc:
+Maven aggregates repositories from effective settings, effective POM, and dependency context; active profiles can add repositories. Then Maven applies mirror mapping **before downloading**. Inspect:
 
 ~~~bash
 mvn -B -ntp "-Dmaven.repo.local=$REPO" -f triage-app/pom.xml \
@@ -763,43 +763,43 @@ mvn -B -ntp "-Dmaven.repo.local=$REPO" -f triage-app/pom.xml \
   -Dverbose
 ~~~
 
-Không suy thứ tự chỉ từ danh sách repositories viết trong một POM; settings profiles và mirrors có thể thay đổi route cuối cùng.
+Do not guess repository order purely from a list in one POM; settings profiles and mirrors can change the final route.
 
-## 11. Repository metadata là gì và nó khác artifact file thế nào?
+## 11. What Is Repository Metadata and How Does It Differ from Artifact Files?
 
-Maven repositories có các file `maven-metadata.xml` để giúp khám phá versions, snapshots và plugin prefix mapping.
+Maven repositories maintain `maven-metadata.xml` files to discover versions, snapshots, and plugin prefix mappings.
 
-| Cấp metadata | Vị trí logic | Dùng để |
+| Metadata level | Logical path | Purpose |
 | --- | --- | --- |
-| G-level, theo groupId | `dev/lesson/maven-metadata.xml` | Plugin prefix → plugin artifactId |
-| A-level, theo groupId/artifactId | `dev/lesson/triage-catalog/maven-metadata.xml` | List versions, latest/release/lastUpdated |
-| V-level, theo SNAPSHOT baseVersion | `dev/lesson/triage-catalog/1.0.0-SNAPSHOT/maven-metadata.xml` | Map base SNAPSHOT sang timestamped snapshot files |
+| G-level, per `groupId` | `dev/lesson/maven-metadata.xml` | Plugin prefix → plugin `artifactId` |
+| A-level, per `groupId/artifactId` | `dev/lesson/triage-catalog/maven-metadata.xml` | Version list, `latest`/`release`/`lastUpdated` |
+| V-level, per SNAPSHOT `baseVersion` | `dev/lesson/triage-catalog/1.0.0-SNAPSHOT/maven-metadata.xml` | Maps base SNAPSHOT to timestamped snapshot files |
 
-Trong một Maven remote snapshot repository, các tệp thực có thể đặt tên:
+In a remote Maven snapshot repository, actual files can be named:
 
 ~~~text
 triage-catalog-1.0.0-20261110.120001-1.jar
 triage-catalog-1.0.0-20261110.120001-1.pom
 ~~~
 
-Timestamp/build number ở trên **chỉ minh họa**, không phải output của một lần publish thực tế. Resolver có thể đọc V-level metadata để biết version timestamp nào cần tải.
+The timestamp/build number above is **illustrative only**, not output from a real publish. The resolver reads V-level metadata to learn which timestamped version to fetch.
 
-### Metadata khác POM/JAR
+### Metadata vs. POM/JAR
 
-- **JAR** chứa mã đã biên dịch.
-- **POM** chứa tọa độ và dependency model.
-- **maven-metadata.xml** giúp Maven biết version nào có thể được chọn hoặc file snapshot nào tương ứng.
-- **.lastUpdated** trong local repo có thể ghi nhận kết quả/negative cache của các lần thử fetch.
-- **maven-metadata-[repoId].xml** trong local repo có thể gắn metadata được lưu theo repository ID.
-- **_remote.repositories** ghi thông tin nguồn artifact trong local resolver, không phải metadata để người dùng tự sửa nhằm “khôi phục” GAV.
+- **JAR** holds compiled bytecode.
+- **POM** holds coordinates and dependency model.
+- **`maven-metadata.xml`** tells Maven which versions can be chosen or which snapshot file corresponds.
+- **`*.lastUpdated`** in the local repo records fetch attempts / negative cache state.
+- **`maven-metadata-[repoId].xml`** in the local repo tracks metadata per repository ID.
+- **`_remote.repositories`** records artifact provenance in the local resolver, not metadata for users to edit manually to "fix" a GAV.
 
-Một POM/JAR **đúng tên và tồn tại ở remote** chưa đảm bảo client có thể tìm thấy nếu snapshot metadata bị thiếu, repository policy chặn snapshots, hoặc mirror trỏ sai.
+A properly named POM/JAR **existing on remote** still cannot be resolved if snapshot metadata is missing, repository policy blocks snapshots, or a mirror points elsewhere.
 
-## 12. Lab file://: tự tạo SNAPSHOT repository không cần server thật
+## 12. `file://` Lab: Creating a SNAPSHOT Repository Without a Real Server
 
-Để nhìn tận mắt V-level metadata, tạo project Maven `catalog-lib` độc lập cạnh `triage-app`.
+To observe V-level metadata firsthand, create a standalone Maven project `catalog-lib` next to `triage-app`.
 
-### 12.1. Tệp `catalog-lib/pom.xml`
+### 12.1. File `catalog-lib/pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -839,7 +839,7 @@ Một POM/JAR **đúng tên và tồn tại ở remote** chưa đảm bảo clie
 </project>
 ~~~
 
-### 12.2. Tệp `catalog-lib/src/main/java/dev/lesson/catalog/CatalogValue.java`
+### 12.2. File `catalog-lib/src/main/java/dev/lesson/catalog/CatalogValue.java`
 
 ~~~java
 package dev.lesson.catalog;
@@ -858,21 +858,21 @@ public final class CatalogValue {
 }
 ~~~
 
-Nếu Java classes đã được compile, chạy:
+Once Java classes are compiled, run:
 
 ~~~bash
 java -cp catalog-lib/target/classes dev.lesson.catalog.CatalogValue
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 CATALOG_1
 ~~~
 
-### 12.3. Build trong sandbox
+### 12.3. Building in the Sandbox
 
-Từ root `maven-triage-lab`, Bash:
+From `maven-triage-lab` root, Bash:
 
 ~~~bash
 LAB="$(pwd)"
@@ -895,15 +895,15 @@ mkdir -p "$REMOTE_REPO"
 )
 ~~~
 
-**Ý nghĩa:**
+**Meaning:**
 
-- `clean package` tạo snapshot JAR và POM trong project sandbox.
-- Goal **deploy:deploy-file** chuyển JAR/POM đã có vào Maven repository ở path `file://`, **không phải remote Internet**.
-- `repositoryId=lab-file` đặt ID của target local file repository; demo này không cần username/password.
-- Maven Deploy Plugin cập nhật metadata cần thiết trong `remote-repo`. Với SNAPSHOT, mục tiêu là quan sát cả đường dẫn baseVersion lẫn timestamped files/metadata.
-- Repo đích chỉ nằm trong `maven-triage-lab/remote-repo` do người học mới tạo. **Không dùng URL của repository thật hoặc GAV/version đang được đội khác sử dụng.**
+- `clean package` creates the snapshot JAR and POM inside the sandbox project.
+- **`deploy:deploy-file`** transfers the existing JAR/POM into the Maven repository at the `file://` path, **not the Internet**.
+- `repositoryId=lab-file` assigns the target local file repository ID; this demo needs no username/password.
+- Maven Deploy Plugin updates the necessary metadata in `remote-repo`. For SNAPSHOTs, notice both the `baseVersion` path and the timestamped files/metadata.
+- The target repo lives solely inside `maven-triage-lab/remote-repo` created by the learner. **Never use a real repository URL or a GAV/version used by another team.**
 
-### 12.4. Kiểm metadata ở remote
+### 12.4. Inspecting Remote Metadata
 
 ~~~bash
 find remote-repo/dev/lesson/triage-catalog \
@@ -912,18 +912,18 @@ find remote-repo/dev/lesson/triage-catalog \
 cat remote-repo/dev/lesson/triage-catalog/1.0.0-SNAPSHOT/maven-metadata.xml
 ~~~
 
-Bạn sẽ thấy thông tin liên quan `snapshot`/`snapshotVersions`, gồm timestamp/build number do tool tạo. Không bịa timestamp cố định để assert. Cần xác minh:
+You will see `snapshot`/`snapshotVersions` entries with a tool-generated timestamp and build number. Do not hardcode a fake timestamp to assert. Verify:
 
-- File JAR/POM timestamped thực tồn tại dưới `1.0.0-SNAPSHOT`.
-- Metadata trỏ tới version có file thật.
-- Artifact group/artifact/baseVersion đúng.
-- Repository được Maven consumer sử dụng là **chính file URL này**, không phải một mirror khác.
+- Real timestamped JAR/POM files exist under `1.0.0-SNAPSHOT`.
+- Metadata points to the version with real files.
+- Artifact group/artifact/baseVersion match.
+- The repository used by the Maven consumer is **this exact file URL**, not another mirror.
 
-Nếu metadata không có hoặc cấu trúc khác, mở log deploy để kiểm plugin thật đã chạy, repo được ghi, và có thể package trên filesystem nào.
+If metadata is absent or structured differently, check the deploy log to confirm the plugin ran, which repo was written, and what was packaged on the filesystem.
 
-### 12.5. Resolve SNAPSHOT từ một local cache khác
+### 12.5. Resolving the SNAPSHOT from a Different Local Cache
 
-Dùng cache **consumer mới**, không dùng cache producer đã có artifact:
+Use a **fresh consumer cache**, not the producer cache that already holds the artifact:
 
 ~~~bash
 CONSUMER_CACHE="$LAB/.m2-snapshot-consumer"
@@ -936,22 +936,22 @@ mvn -B -ntp "-Dmaven.repo.local=$CONSUMER_CACHE" \
   -Dtransitive=false
 ~~~
 
-Lệnh dùng Maven Dependency Plugin goal **get** để resolve **một artifact** từ remote file repo. `-Dtransitive=false` giữ scope bài tập đơn giản, không resolve dependencies đi kèm của artifact demo. Plugins của Maven vẫn có thể được tải từ Central/mirror; `remoteRepositories` chỉ bổ sung repository để tìm artifact được yêu cầu, không tự thay thế mọi plugin repository.
+This uses Maven Dependency Plugin's **`get`** goal to resolve **one artifact** from the remote file repo. `-Dtransitive=false` keeps the exercise simple without pulling transitive dependencies. Maven plugins may still download from Central/mirror; `remoteRepositories` adds a lookup repo for the requested artifact without replacing plugin repositories.
 
-**Kỳ vọng:** Maven có thể tìm SNAPSHOT đúng trong file repo và lưu vào `.m2-snapshot-consumer`. Xem:
+**Expectation:** Maven locates the SNAPSHOT in the file repo and saves it into `.m2-snapshot-consumer`. Inspect:
 
 ~~~bash
 find .m2-snapshot-consumer/dev/lesson/triage-catalog \
   -maxdepth 2 -type f -print
 ~~~
 
-Các file/tên local có thể khác layout timestamped của remote, tùy resolver; **đừng giả định local JAR nhất thiết có cùng tên timestamped với remote**.
+Local filenames/layout can differ from remote timestamped names depending on the resolver; **do not assume the local JAR necessarily keeps the remote timestamped filename**.
 
-## 13. Thử lỗi metadata/negative cache theo cách không phá dữ liệu
+## 13. Testing Metadata/Negative-Cache Errors Without Corrupting Data
 
-### Case 1: Yêu cầu version không có
+### Case 1: Requesting a Non-Existent Version
 
-Trong khi remote file repo mới chỉ có `1.0.0-SNAPSHOT`, chạy:
+While the remote file repo only holds `1.0.0-SNAPSHOT`, run:
 
 ~~~bash
 mvn -B -ntp "-Dmaven.repo.local=$CONSUMER_CACHE" \
@@ -962,20 +962,20 @@ mvn -B -ntp "-Dmaven.repo.local=$CONSUMER_CACHE" \
   -Dtransitive=false
 ~~~
 
-**Dự kiến failure** do `1.0.1-SNAPSHOT` chưa được publish. Đây là lỗi **version/remote content** không phải JDK hay compiler plugin.
+**Expected failure** because `1.0.1-SNAPSHOT` was never published. This is a **version/remote content** error, not a JDK or compiler plugin error.
 
-### Case 2: Maven báo failure bị cache
+### Case 2: Maven Reports Cached Failure
 
-Nếu lần get thất bại, Maven có thể ghi negative-cache records ở local repo và báo tương tự:
+Once `get` fails, Maven may record negative-cache markers in the local repo and report something like:
 
 ~~~text
 Failure to find ... was cached in the local repository,
 resolution will not be reattempted until the update interval ...
 ~~~
 
-Thông báo tùy Maven/Resolver version và repository policy. Các file `*.lastUpdated` có thể cho biết failed attempt. Đừng mặc định cache bị hỏng; nó có thể **đang ghi lại đúng sự thật rằng artifact chưa tồn tại ở lần tìm trước**.
+The exact message depends on Maven/Resolver version and repository policy. `*.lastUpdated` files indicate failed attempts. Do not assume the cache is corrupt; it may be **accurately recording that the artifact did not exist on the previous attempt**.
 
-### Case 3: Bắt Maven kiểm lại theo update policy
+### Case 3: Forcing Maven to Re-Check per Update Policy
 
 ~~~bash
 mvn -B -ntp -U "-Dmaven.repo.local=$CONSUMER_CACHE" \
@@ -986,43 +986,43 @@ mvn -B -ntp -U "-Dmaven.repo.local=$CONSUMER_CACHE" \
   -Dtransitive=false
 ~~~
 
-`-U` yêu cầu kiểm lại missing releases và updated snapshots theo Maven CLI; **nó không thể tạo artifact chưa được publish**. Khi repo vẫn không có `1.0.1-SNAPSHOT`, lệnh vẫn phải fail.
+`-U` instructs Maven to re-check missing releases and updated snapshots per CLI behavior; **it cannot conjure up an unpublished artifact**. While the repo lacks `1.0.1-SNAPSHOT`, the command must still fail.
 
-Để thực sự sửa case này, xuất bản **1.0.1-SNAPSHOT** (sau khi sửa version trong catalog-lib POM, build và publish đúng artifact) hoặc yêu cầu đúng `1.0.0-SNAPSHOT`; không xóa metadata để “ép” Maven thấy version không tồn tại.
+To actually fix this case, publish **`1.0.1-SNAPSHOT`** (after bumping the version in `catalog-lib` POM, building, and publishing the artifact) or request `1.0.0-SNAPSHOT`; never delete metadata to "force" Maven to see a nonexistent version.
 
-### Case 4: `-o` và `-nsu`
+### Case 4: `-o` and `-nsu`
 
-| Cờ | Ý nghĩa | Tác dụng chẩn đoán |
+| Flag | Meaning | Diagnostic effect |
 | --- | --- | --- |
-| `-U` | Force re-check missing releases/updated snapshots | Hữu ích sau khi remote artifact đã được publish/sửa metadata |
-| `-nsu` | Không cập nhật snapshots theo policy | Có thể giữ snapshot đã cache, tránh refresh ngoài ý muốn |
-| `-o` | Offline | Chỉ dùng những artifacts/plugins đã có trong cache |
-| `-Dmaven.repo.local=path` | Chọn local Maven repository | Tách môi trường, tránh lấy nhầm artifact cũ |
-| `-X` | Maven debug | Xem repo/mirror/cache trace; cần redact secrets |
-| `-s path` | Dùng file user settings khác | So sánh settings có/không có mirror |
-| `-Pci` | Bật profile ci | Kiểm build plan/config riêng của CI |
+| `-U` | Force re-check of missing releases/updated snapshots | Helpful right after remote artifact/metadata is published/fixed |
+| `-nsu` | No snapshot updates per policy | Keeps cached snapshot, avoiding unwanted refresh |
+| `-o` | Offline | Uses only artifacts/plugins already in local cache |
+| `-Dmaven.repo.local=path` | Select local Maven repository | Isolates environment, avoids picking up stale artifacts |
+| `-X` | Maven debug | Shows repo/mirror/cache trace; redact secrets |
+| `-s path` | Use different user settings file | Compare settings with/without mirror |
+| `-Pci` | Activate `ci` profile | Inspect CI-specific build plan/config |
 
-Nếu dùng `-o` với một local repo trống, Maven có thể fail ngay tại **plugin resolution**, trước khi tới artifact SNAPSHOT mà bạn muốn debug. Vì vậy không suy “metadata snapshot sai” từ một offline failure chung chung.
+Running `-o` against an empty local repo causes Maven to fail immediately at **plugin resolution**, before even reaching the SNAPSHOT artifact you wanted to debug. Never diagnose "broken snapshot metadata" from a generic offline failure.
 
-### Case 5: metadata và artifact không khớp
+### Case 5: Metadata and Artifact Mismatch
 
-Trong một repository thật, có thể gặp metadata version level trỏ tới timestamped JAR đã bị xóa, publish chưa đồng bộ POM/JAR, hoặc mirror/cache có bản cũ. Cần:
+In a real repository, V-level metadata might point to a deleted timestamped JAR, a POM/JAR publish might be out of sync, or a mirror/cache might serve stale data. Steps:
 
-1. Xác nhận **đúng repository URL sau mirror mapping**.
-2. Đọc remote `maven-metadata.xml` tại đúng GAV/baseVersion.
-3. Xác nhận file timestamped JAR/POM thực tồn tại, không chỉ version list.
-4. Kiểm repository snapshots/release policy và quyền.
-5. Kiểm local metadata cache/update interval, rồi thử `-U` sau khi remote đã đúng.
-6. Dùng local repo thử nghiệm mới để phân biệt **cache cũ** với **remote server**.
-7. Nếu vẫn fail, báo repository maintainer sửa metadata/asset consistency; không sửa tay metadata trên remote sản xuất nếu không có quy trình quản trị.
+1. Verify the **exact repository URL after mirror mapping**.
+2. Read remote `maven-metadata.xml` at the right GAV/baseVersion.
+3. Verify the timestamped JAR/POM files actually exist, not just the version listing.
+4. Check repository snapshot/release policies and permissions.
+5. Check local metadata cache/update interval, then try `-U` once remote is fixed.
+6. Test with a fresh local repo to separate **stale cache** from **remote server**.
+7. If it still fails, ask the repository maintainer to repair metadata/asset consistency; never hand-edit metadata on a production remote without administrative governance.
 
-### Case 6: khác repository ID
+### Case 6: Different Repository IDs
 
-Local cache metadata theo repository ID có thể khiến cùng một artifact được resolver xử lý khác khi bạn đổi mirror/repository ID. Không chỉ so URL bằng mắt; xem `maven-metadata-[repoId].xml`, `_remote.repositories` và effective settings để biết artifact đến từ repository nào.
+Local metadata caches keyed by repository ID can cause the resolver to treat the same artifact differently when you switch mirrors or repository IDs. Do not compare URLs by eye alone; inspect `maven-metadata-[repoId].xml`, `_remote.repositories`, and effective settings to identify which repository supplied the artifact.
 
-## 14. Thứ tự thực hiện thử nghiệm để phân biệt bốn root causes
+## 14. Experiment Sequence to Separate the Four Root Causes
 
-Một trình tự ít tạo lỗi giả:
+A sequence minimizing false leads:
 
 **A. Reproduce baseline**
 
@@ -1031,48 +1031,48 @@ mvn -B -ntp "-Dmaven.repo.local=$REPO" \
   -f triage-app/pom.xml clean verify
 ~~~
 
-Kỳ vọng JDK17 và dev profile tạo stdout `MODE=DEV`. Nếu không, điều tra settings/JDK trước.
+Expect JDK 17 and `dev` profile to output `MODE=DEV`. Otherwise inspect settings/JDK first.
 
-**B. Bật CI profile mà không đổi JDK/settings**
+**B. Enable CI profile without changing JDK/settings**
 
 ~~~bash
 mvn -B -ntp "-Dmaven.repo.local=$REPO" \
   -f triage-app/pom.xml -Pci clean verify
 ~~~
 
-Nếu JDK17, kỳ vọng `MODE=CI`. Nếu JDK khác, Enforcer policy có thể chặn.
+On JDK 17, expect `MODE=CI`. On another JDK, Enforcer policy will block.
 
-**C. So settings**
+**C. Compare settings**
 
-Đọc effective-settings với settings mặc định, sau đó nếu có file riêng, truyền `-s` cùng cache đã kiểm soát. Không chép secrets vào logs.
+Inspect `effective-settings` with default settings, then pass `-s` with a controlled cache if using a custom file. Never copy secrets into logs.
 
-**D. So Maven metadata**
+**D. Compare Maven metadata**
 
-Với file:// repo riêng, đọc `maven-metadata.xml` từ remote, rồi dùng Dependency Plugin get với cache riêng. Thử một GAV thiếu để quan sát cached not found; giải thích vì sao `-U` không sửa được GAV sai.
+With the private `file://` repo, read remote `maven-metadata.xml`, then run Dependency Plugin `get` with a fresh cache. Try a missing GAV to observe cached not-found; explain why `-U` cannot fix a nonexistent GAV.
 
-**E. Xác nhận full build**
+**E. Confirm with full build**
 
-Sau khi sửa settings/profile/JDK/repository, chạy lại **cùng invocation CI mong muốn** và đọc Surefire reports; không tuyên bố fixed chỉ vì một lệnh `help:evaluate` hiển thị đúng property.
+After fixing settings/profile/JDK/repository, re-run **the exact intended CI invocation** and inspect Surefire reports; never declare fixed merely because `help:evaluate` prints the expected property.
 
-## 15. Một số cặp nguyên nhân dễ bị nhầm
+## 15. Easily Confused Root-Cause Pairs
 
-| Quan sát | Có thể là A | Có thể là B | Phép phân biệt |
+| Observation | Could be A | Could be B | How to distinguish |
 | --- | --- | --- | --- |
-| `Could not find artifact` | GAV sai | Mirror trỏ repo không có artifact | So GAV và actual mirror/repo URL |
-| `Cannot access central` | Proxy/TLS | Offline mode trong settings | Effective settings, network, `-o`/`offline` |
-| Compile Java17 fail | Maven chạy JDK11 | Maven compiler/toolchain chọn JDK khác | `mvn -version`, compiler config |
-| CI JDK21 fail, local JDK17 pass | Enforcer require 17 | Java API incompatibility | Goal/execution và `Caused by` |
-| JAR khác trong cùng commit | `-Pci` lọc resource khác | JDK/plugin/dependency resolution khác | Effective POM, sha256, JDK |
-| Snapshot mới không xuất hiện | `-nsu`/update policy/cache | Repo metadata chưa đổi hoặc mirror cũ | Local/remote metadata và `-U` |
-| Plugin goal không tìm thấy | Plugin prefix metadata | Plugin GAV/version không có | Fully qualified goal và help:describe |
-| `401` sau đổi mirror | Credentials id không khớp | Repo account hết quyền | Effective server/mirror IDs, policy |
-| Dev profile tự biến mất | Một profile khác trong cùng POM active | Settings/CLI override property | `active-profiles`, `help:evaluate` |
-| Tests pass nhưng build fail | Enforcer policy | Artifact resolver fail sau test phase | Đọc đúng Maven goal/execution |
-| Local pass, CI fail | CI settings/proxy khác | CI repository cache sạch | Cùng settings/JDK với fresh cache |
+| `Could not find artifact` | Wrong GAV | Mirror points to repo lacking artifact | Compare GAV and actual mirror/repo URL |
+| `Cannot access central` | Proxy/TLS | Offline mode in settings | Effective settings, network, `-o`/`offline` |
+| Java 17 compile fails | Maven runs on JDK 11 | Compiler/toolchain picks another JDK | `mvn -version`, compiler config |
+| CI JDK 21 fails, local JDK 17 passes | Enforcer requires 17 | Java API incompatibility | Goal/execution and `Caused by` |
+| Different JAR on same commit | `-Pci` filters different resource | Different JDK/plugin/dependency resolution | Effective POM, sha256, JDK |
+| New snapshot does not appear | `-nsu`/update policy/cache | Remote metadata unchanged or stale mirror | Local/remote metadata and `-U` |
+| Plugin goal not found | Plugin prefix metadata | Missing plugin GAV/version | Fully qualified goal and `help:describe` |
+| `401` after mirror change | Mismatched credentials ID | Repo account lost permissions | Effective server/mirror IDs, policy |
+| `dev` profile vanishes | Another profile in same POM activated | Settings/CLI property override | `active-profiles`, `help:evaluate` |
+| Tests pass yet build fails | Enforcer policy | Artifact resolver fails after test phase | Read exact failing Maven goal/execution |
+| Local passes, CI fails | Different CI settings/proxy | Clean CI repository cache | Same settings/JDK with fresh cache |
 
-**Không sửa bằng trực giác:** nếu log chỉ nói “Failed to execute goal”, cần đọc plugin:version:goal, execution ID, project artifactId và nguyên nhân sâu hơn.
+**Do not guess by intuition:** when the log says "Failed to execute goal," read `plugin:version:goal`, execution ID, project `artifactId`, and the deeper cause.
 
-## 16. Lưu log chẩn đoán mà không làm mất exit code
+## 16. Saving Diagnostic Logs Without Losing the Exit Code
 
 Bash:
 
@@ -1081,162 +1081,162 @@ set -o pipefail
 mvn -B -ntp -Pci -e -f triage-app/pom.xml clean verify 2>&1 | tee build.log
 ~~~
 
-`set -o pipefail` giúp pipeline giữ exit failure của Maven thay vì chỉ thấy status của `tee`. Sau đó tìm:
+`set -o pipefail` preserves Maven's failing exit code instead of letting `tee`'s status mask it. Then search:
 
 ~~~bash
 grep -nE 'Failed to execute goal|Caused by:|Reactor Summary|Could not resolve|Could not transfer|RequireJavaVersion|Tests run:' build.log
 ~~~
 
-**Tìm được dòng không có nghĩa tìm được nguyên nhân.** Quay lên xem goal banner, execution ID, module, source line và repository URL (đã redact).
+**Finding a matching line is not the same as finding the root cause.** Scroll up to check the goal banner, execution ID, module, source line, and redacted repository URL.
 
-Khi cần thêm chi tiết:
+When more detail is needed:
 
 ~~~bash
 mvn -B -ntp -e -f triage-app/pom.xml clean verify
 mvn -B -ntp -X -f triage-app/pom.xml clean verify
 ~~~
 
-`-e` thêm error stack; `-X` có thể lộ file paths, usernames, internal registry endpoints, system properties và environment data. Dùng để debug cục bộ, không tự upload log nguyên văn lên ticket.
+`-e` prints error stack traces; `-X` can expose file paths, usernames, internal registry endpoints, system properties, and environment variables. Use it for local debugging and never upload raw `-X` logs straight to tickets.
 
-## 17. Chẩn đoán trên CI: giữ cùng một nguồn sự thật
+## 17. Diagnosing on CI: Keeping a Single Source of Truth
 
-Một CI job tối thiểu nên ghi:
+A CI job should log at minimum:
 
-- Source commit/tag đã check out.
-- Maven wrapper/Maven version nếu có và output `mvn -version`.
-- JDK được setup trước Maven; nếu Maven toolchain riêng, log JDK compiler/test.
+- Checked-out source commit/tag.
+- Maven Wrapper/Maven version if present and `mvn -version` output.
+- JDK configured before Maven; if using Maven toolchains, log compiler/test JDK.
 - Exact Maven command, `-P`, `-D`, `-s`, working directory.
-- File settings được cấp (chỉ pathname và mirror/server IDs đã redact).
-- Local Maven cache path và cache strategy.
-- Effective profiles/property cần thiết, không dump passwords.
-- Artifact GAV và repository IDs mà Maven thực sự resolve.
-- Surefire/Failsafe reports và build exit code.
-- Bản Maven metadata/HTTP status liên quan khi xảy ra SNAPSHOT lỗi.
-- Kết quả targeted reproduction và full `clean verify` sau fix.
+- Settings file supplied (pathname and redacted mirror/server IDs only).
+- Local Maven cache path and caching strategy.
+- Needed effective profiles/properties without dumping passwords.
+- Artifact GAVs and repository IDs Maven actually resolved from.
+- Surefire/Failsafe reports and build exit code.
+- Relevant Maven metadata/HTTP status when SNAPSHOT errors occur.
+- Targeted reproduction results and full `clean verify` after the fix.
 
-### Quy trình CI hợp lý
+### Sound CI Workflow
 
 ~~~text
 checkout
-  -> setup JDK đúng phiên bản
-  -> chuẩn bị settings qua secret manager (không commit credentials)
+  -> setup exact JDK version
+  -> prepare settings via secret manager (no committed credentials)
   -> mvn -version
   -> print active profile names and safe properties
   -> mvn -B -ntp -Pci clean verify
   -> archive test reports, triage logs (redacted)
-  -> chỉ phát hành artifact sau quality gates
+  -> release artifacts only after quality gates
 ~~~
 
-Nếu dùng Maven Toolchains, bảo đảm toolchains.xml JDK paths tồn tại trong runner. Một POM hợp lệ không tự cài JDK.
+If using Maven Toolchains, ensure `toolchains.xml` JDK paths exist on the runner. A valid POM does not install a JDK.
 
-**Cache policy:** SNAPSHOT metadata và local negative-cache records có thể khác nhau giữa CI runs; để kiểm root cause, dùng một lần chạy với **local repository riêng** nhưng không tùy tiện xóa global cache của đồng nghiệp.
+**Cache policy:** SNAPSHOT metadata and local negative-cache records can vary between CI runs; to isolate a root cause, run once with a **dedicated local repository** without wiping teammates' shared/global caches.
 
-## 18. Những cách chữa sai thường gặp
+## 18. Common Wrong Fixes
 
-| Cách làm sai | Vì sao không giải quyết root cause | Cách đúng |
+| Wrong approach | Why it fails to solve root cause | Right approach |
 | --- | --- | --- |
-| Xóa `~/.m2` mỗi khi Maven fail | Mất thông tin, chậm và có thể che cache/policy issue | Dùng isolated repo, inspect metadata trước |
-| Gọi `-U` cho mọi lỗi | Không tạo artifact thiếu, không sửa ACL/TLS/JDK | Chỉ dùng khi refresh metadata hợp lý |
-| Dùng `-o` để “tránh lỗi repo” | Cache thiếu sẽ gây lỗi mới | Kiểm nguồn remote và chuẩn bị offline cache |
-| Tắt Enforcer rule | Che JDK policy violation | Dùng runtime/toolchain hợp policy |
-| Thay `maven.compiler.release` thành 8 để build pass | Thay hợp đồng Java/API, che yêu cầu Java17 | Setup đúng JDK/target đã thiết kế |
-| Thêm password vào POM | Rò rỉ secret, sai nơi chứa config | Settings/CI secret injection |
-| Tắt TLS validation | Tăng rủi ro MITM/supply-chain | Sửa trust store/proxy/cert hợp lệ |
-| Đổi dependency thành version mới nhất | Build không tái lập, khó debug | Pin GAV đúng và kiểm repo metadata |
-| Thêm repository mới vào mọi POM | Có thể phá policy bảo mật/lookup | Dùng repository manager/approved mirrors |
-| Bật `-fn` hoặc `skipTests` | Làm CI xanh giả | Giữ quality gate và sửa nguyên nhân |
-| Chỉ xem source POM | Bỏ sót parent, settings, active profile | Effective POM/settings và properties |
-| Nhìn `java -version` mà không xem `mvn -version` | Maven có thể dùng JVM khác | Kiểm JVM trong Maven process |
-| Dùng cùng local repo producer để kiểm remote | Artifact đã install local, có thể không tải remote | Tạo consumer local cache riêng |
-| Tự sửa `maven-metadata.xml` trên production | Dễ làm repo không nhất quán | Theo quy trình admin/republish và audit |
+| Delete `~/.m2` whenever Maven fails | Loses info, slows builds, hides cache/policy issues | Use isolated repo, inspect metadata first |
+| Pass `-U` for every error | Doesn't create missing artifacts or fix ACL/TLS/JDK | Use only to refresh metadata appropriately |
+| Use `-o` to "avoid repo errors" | Missing cache triggers new errors | Fix remote source and prepare offline cache |
+| Disable Enforcer rule | Hides JDK policy violation | Use runtime/toolchain matching policy |
+| Lower `maven.compiler.release` to 8 | Breaks Java/API contract, hides Java 17 requirement | Set up the designed JDK/target |
+| Put passwords in POM | Leaks secrets, wrong config layer | Settings/CI secret injection |
+| Disable TLS validation | Increases MITM/supply-chain risk | Fix trust store/proxy/valid certs |
+| Switch dependency to "latest" | Unreproducible build, harder to debug | Pin exact GAV and verify repo metadata |
+| Add extra repositories to every POM | Can break security/lookup policies | Use repository manager / approved mirrors |
+| Enable `-fn` or `skipTests` | Produces fake green CI | Keep quality gates and fix root cause |
+| Read only source POM | Misses parent, settings, active profiles | Check effective POM/settings and properties |
+| Check `java -version` without `mvn -version` | Maven may use a different JVM | Inspect JVM inside Maven process |
+| Use producer local repo to test remote | Artifact already installed locally, skips remote fetch | Use a fresh consumer local cache |
+| Hand-edit `maven-metadata.xml` in production | Easily corrupts repo consistency | Follow admin/republish and audit process |
 
-## 19. Bài tập tự kiểm chứng
+## 19. Self-Verification Exercises
 
-**Bài 1 — Profile:** chạy dev rồi ci; ghi `active-profiles`, `lab.mode` từ Help Plugin và stdout của `java -jar`. Giải thích tại sao cùng source có mode khác.
+**Exercise 1 — Profile:** run `dev` then `ci`; record `active-profiles`, `lab.mode` from Help Plugin, and `java -jar` stdout. Explain why the same source yields different modes.
 
-**Bài 2 — Property override:** bật `-Pci` đồng thời truyền `-Dlab.mode=DEV`. Dự đoán file resource và test trước khi chạy. Giải thích profile vẫn active nhưng output mode bị override.
+**Exercise 2 — Property override:** pass `-Pci` together with `-Dlab.mode=DEV`. Predict the filtered resource and test outcome before running. Explain how the profile stays active while the output mode is overridden.
 
-**Bài 3 — JDK policy:** trên một môi trường có JDK21, so `mvn -version` với `java -version` và chạy `-Pci`. Xác định Enforcer goal/execution fail vì runtime version, không phải JUnit logic.
+**Exercise 3 — JDK policy:** in an environment with JDK 21, compare `mvn -version` with `java -version` and run `-Pci`. Identify that the Enforcer goal/execution fails due to runtime version, not JUnit logic.
 
-**Bài 4 — Settings:** trên sandbox, so một settings hợp lệ với `settings-bad.xml`. Ghi mirror ID thực, xác định tại sao plugin/dependency không download.
+**Exercise 4 — Settings:** in a sandbox, compare valid settings against `settings-bad.xml`. Record the actual mirror ID and explain why plugins/dependencies fail to download.
 
-**Bài 5 — Snapshot metadata:** tạo `triage-catalog:1.0.0-SNAPSHOT` vào file repo. Đọc V-level metadata, đối chiếu timestamped artifact file với metadata. Thử resolve 1.0.1-SNAPSHOT chưa tồn tại; giải thích vì sao `-U` không sửa được.
+**Exercise 5 — Snapshot metadata:** deploy `triage-catalog:1.0.0-SNAPSHOT` to the file repo. Inspect V-level metadata and match the timestamped artifact file to metadata. Try resolving nonexistent `1.0.1-SNAPSHOT`; explain why `-U` cannot fix it.
 
-**Bài 6 — CI replay:** ghi một failure ticket chứa commit, JDK, profiles, settings/mirror IDs, GAV, exception, kết quả sau sửa. Không đưa secrets vào báo cáo.
+**Exercise 6 — CI replay:** write a failure ticket capturing commit, JDK, profiles, settings/mirror IDs, GAV, exception, and post-fix results. Include no secrets in the report.
 
-## 20. Câu hỏi ôn tập
+## 20. Review Questions
 
-**Câu 1:** `mvn -version` khác `java -version` ở đâu?
+**Q1:** How does `mvn -version` differ from `java -version`?
 
-**Đáp án:** `mvn -version` cho JVM thực sự đang chạy Maven; shell `java -version` có thể dùng một JDK khác.
+**Answer:** `mvn -version` shows the JVM actually running Maven; shell `java -version` can point to a different JDK.
 
-**Câu 2:** Vì sao `-Pci` có thể làm dev profile activeByDefault biến mất?
+**Q2:** Why can `-Pci` make an `activeByDefault` `dev` profile disappear?
 
-**Đáp án:** Một profile khác active trong cùng POM làm activeByDefault không còn được chọn.
+**Answer:** Activating another profile in the same POM disables `activeByDefault` profiles in that POM.
 
-**Câu 3:** Tại sao chỉ xem `help:active-profiles` chưa đủ?
+**Q3:** Why is running only `help:active-profiles` insufficient?
 
-**Đáp án:** CLI property `-D` hoặc settings property có thể đổi effective value; cần thêm `help:evaluate` hoặc effective POM.
+**Answer:** CLI `-D` properties or settings properties can override effective values; also check `help:evaluate` or effective POM.
 
-**Câu 4:** Maven settings có thể thay Central bằng mirror không?
+**Q4:** Can Maven settings replace Central with a mirror?
 
-**Đáp án:** Có, cấu hình mirrorOf. Repo URL cuối phải được xác định từ effective settings và Maven logs.
+**Answer:** Yes, via `mirrorOf` configuration. The final repository URL must be verified from effective settings and Maven logs.
 
-**Câu 5:** `server id` khớp ID nào sau khi mirror được chọn?
+**Q5:** Which ID must `server id` match once a mirror is selected?
 
-**Đáp án:** ID của repository/mirror đang được dùng để kết nối; thường là mirror ID, không tự động luôn là central.
+**Answer:** The ID of the repository/mirror actually connected to; typically the mirror ID, not automatically `central`.
 
-**Câu 6:** Compiler release 17 có buộc Maven chạy bằng Java17 không?
+**Q6:** Does compiler `release 17` force Maven itself to run on Java 17?
 
-**Đáp án:** Không. JDK mới hơn có thể compile target 17. Enforcer RequireJavaVersion là policy riêng về JVM chạy Maven.
+**Answer:** No. Newer JDKs can compile target 17. Enforcer `RequireJavaVersion` is a separate policy on Maven's runtime JVM.
 
-**Câu 7:** Vì sao một SNAPSHOT dùng metadata ở version level?
+**Q7:** Why does a SNAPSHOT use version-level metadata?
 
-**Đáp án:** Để ánh xạ baseVersion `1.0.0-SNAPSHOT` sang timestamped snapshot files thực.
+**Answer:** To map `baseVersion` `1.0.0-SNAPSHOT` to the real timestamped snapshot files.
 
-**Câu 8:** `-U` có sửa version GAV không tồn tại không?
+**Q8:** Does `-U` fix a nonexistent GAV version?
 
-**Đáp án:** Không. Nó làm Maven kiểm lại theo update policy, nhưng artifact chưa publish vẫn không thể được resolve.
+**Answer:** No. It makes Maven re-check per update policy, yet an unpublished artifact still cannot resolve.
 
-**Câu 9:** `-o` dùng làm gì?
+**Q9:** What is `-o` used for?
 
-**Đáp án:** Chạy offline bằng những artifacts/plugins đã có trong local cache; không tải thứ chưa được cache.
+**Answer:** Running offline using only artifacts/plugins already in the local cache, downloading nothing uncached.
 
-**Câu 10:** Vì sao phải dùng local repo riêng khi test file:// repository?
+**Q10:** Why use a separate local repo when testing a `file://` repository?
 
-**Đáp án:** Producer đã có artifact local; consumer cache riêng giúp chứng minh Maven thật sự resolve từ remote test repo.
+**Answer:** The producer already has the artifact locally; a fresh consumer cache proves Maven actually resolved from the remote test repo.
 
-**Câu 11:** `maven-metadata.xml` và `*.lastUpdated` có giống nhau không?
+**Q11:** Are `maven-metadata.xml` and `*.lastUpdated` the same?
 
-**Đáp án:** Không. Metadata mô tả versions/snapshots/plugin prefixes; `*.lastUpdated` có thể lưu lịch sử attempt hoặc negative cache của resolver.
+**Answer:** No. Metadata describes versions/snapshots/plugin prefixes; `*.lastUpdated` records fetch attempts or negative cache state in the resolver.
 
-**Câu 12:** Khi local pass CI fail, nên sửa POM trước hay thu evidence?
+**Q12:** When local passes and CI fails, should you edit the POM first or gather evidence?
 
-**Đáp án:** Thu exact invocation, JDK, settings, profile, repo/cache và error cause trước; sửa lớp đúng khi đã có bằng chứng.
+**Answer:** Gather exact invocation, JDK, settings, profiles, repo/cache, and error cause first; fix the right layer once backed by evidence.
 
-## 21. Checklist trước khi kết luận đã sửa lỗi
+## 21. Checklist Before Concluding an Issue Is Fixed
 
-- [ ] Đã xác nhận source SHA, cwd và command giống mục tiêu CI.
-- [ ] Có `mvn -version`/`JAVA_HOME` và compiler/toolchain JDK evidence.
-- [ ] Biết user/global settings hoặc `-s` file nào được dùng.
-- [ ] Biết effective mirrors, server IDs, proxy và local repo path.
-- [ ] Không tiết lộ credentials/secret logs.
-- [ ] Biết active profiles và effective property value.
-- [ ] Biết POM profile, settings profile và default activation khác nhau.
-- [ ] Nếu lỗi JDK, phân biệt runtime Maven, compiler toolchain và release target.
-- [ ] Nếu lỗi repository, ghi chính xác GAV, plugin/dependency, repo ID và HTTP code.
-- [ ] Nếu SNAPSHOT, kiểm V-level metadata, file timestamped và update policy.
-- [ ] Nếu cached failure, xác minh remote đã sửa trước khi dùng `-U`.
-- [ ] Không xóa global cache hoặc sửa remote metadata mù.
-- [ ] Chạy targeted reproduction trong sandbox và ghi output.
-- [ ] Chạy full `mvn -B -ntp -Pci clean verify` với CI environment chính xác.
-- [ ] Xác minh Surefire reports, exit status, profile mode và artifact.
-- [ ] Có ticket root cause/biện pháp khắc phục và regression evidence.
-- [ ] Không che lỗi bằng `-fn`, `skipTests` hay bỏ policy.
+- [ ] Verified source SHA, cwd, and command match the CI target.
+- [ ] Collected `mvn -version`/`JAVA_HOME` and compiler/toolchain JDK evidence.
+- [ ] Identified which user/global settings or `-s` file is active.
+- [ ] Identified effective mirrors, server IDs, proxies, and local repo path.
+- [ ] Redacted all credentials and sensitive logs.
+- [ ] Verified active profiles and effective property values.
+- [ ] Distinguished POM profile, settings profile, and default activation.
+- [ ] For JDK errors, separated Maven runtime, compiler toolchain, and release target.
+- [ ] For repository errors, recorded exact GAV, plugin/dependency, repo ID, and HTTP code.
+- [ ] For SNAPSHOTs, checked V-level metadata, timestamped files, and update policy.
+- [ ] For cached failures, confirmed remote is fixed before running `-U`.
+- [ ] Avoided deleting the global cache or hand-editing remote metadata.
+- [ ] Executed targeted reproduction in sandbox and recorded output.
+- [ ] Executed full `mvn -B -ntp -Pci clean verify` in the exact CI environment.
+- [ ] Verified Surefire reports, exit status, profile mode, and artifact.
+- [ ] Recorded root cause, remediation, and regression evidence in the ticket.
+- [ ] Did not mask failures with `-fn`, `skipTests`, or dropping policies.
 
-**Kết luận:** Khi Maven thất bại, đừng mặc định nguyên nhân là dependency hoặc Java code. Dùng **effective-settings** để nhìn mirror/credentials routing, **active-profiles/effective-pom/evaluate** để nhìn build configuration, **mvn -version/toolchains** để nhìn JDK thực, và **remote/local repository metadata** để xác định Maven đang tìm phiên bản nào ở đâu. Chỉ khi bốn nhóm đã được tách bằng chứng và **full build được xác minh lại** mới có cơ sở báo lỗi đã được sửa.
+**Conclusion:** When Maven fails, do not assume the cause is a dependency or Java code. Use **`effective-settings`** to inspect mirror/credential routing, **`active-profiles`/`effective-pom`/`evaluate`** to inspect build configuration, **`mvn -version`/toolchains** to inspect the actual JDK, and **remote/local repository metadata** to see which version Maven resolves and from where. Only when all four layers are separated with evidence and **the full build is re-verified** can you reliably conclude the issue is fixed.
 
-## Nguồn tài liệu chính thức
+## Official Documentation
 
 - [Apache Maven — Settings Reference](https://maven.apache.org/settings.html)
 - [Apache Maven — Using Mirrors for Repositories](https://maven.apache.org/guides/mini/guide-mirror-settings.html)
@@ -1253,4 +1253,4 @@ Nếu dùng Maven Toolchains, bảo đảm toolchains.xml JDK paths tồn tại 
 - [Maven Deploy Plugin — deploy:deploy-file](https://maven.apache.org/plugins/maven-deploy-plugin/deploy-file-mojo.html)
 - [Apache Maven — CLI Options Reference](https://maven.apache.org/ref/3.9.11/maven-embedder/cli.html)
 
-*Ví dụ đã được thiết kế cho Java 17 và Maven 3.9.x; các đoạn log “dự kiến” không phải log ghi lại từ một build đã chạy trong lượt soạn bài. File URL, repository cache, settings-bad.xml và ứng dụng đều là môi trường học tập độc lập. Mọi thay đổi trong ví dụ là các thao tác người học tự thực hiện tại sandbox; không có lệnh nào yêu cầu sửa cấu hình hay artifact repository sản xuất.*
+*These examples are designed for Java 17 and Maven 3.9.x; "expected" log snippets are not logs captured from a live run while authoring this lesson. File URLs, repository caches, `settings-bad.xml`, and the applications are all standalone learning environments. All steps in the examples are actions learners run inside a sandbox; no command requires modifying production configuration or artifact repositories.*

@@ -1,41 +1,41 @@
-# Giữ View có thể thay đổi mà không làm đổi quy tắc nghiệp vụ
+# Keeping the View Changeable Without Changing Business Rules
 
-Trong kiến trúc Model–View–Controller (MVC), View chịu trách nhiệm trình bày thông tin và cung cấp cách người dùng tương tác với ứng dụng. Một giao diện có thể thay đổi màu sắc, bố cục, ngôn ngữ, công nghệ hiển thị hoặc cách sắp xếp dữ liệu mà không làm thay đổi quy tắc nghiệp vụ. Điều đó chỉ đạt được khi View nhận dữ liệu qua một hợp đồng rõ ràng và không tự sở hữu các quyết định nghiệp vụ.
+In the Model–View–Controller (MVC) architecture, the View is responsible for presenting information and providing ways for users to interact with the application. A UI should be able to change colors, layout, language, rendering technology, or data arrangement without altering business rules. That is achievable only when the View receives data through a clear contract and does not own business decisions itself.
 
-Ví dụ, ứng dụng quản lý đơn hàng có thể hiển thị chi tiết đơn hàng bằng trang HTML, giao diện di động hoặc API JSON. Dù cách trình bày khác nhau, quy tắc như “chỉ đơn hàng ở trạng thái nháp mới được xác nhận” vẫn phải được thực thi tại Model hoặc lớp nghiệp vụ. View có thể hiển thị nút xác nhận khi ứng dụng cho biết thao tác đang khả dụng, nhưng việc gửi request trực tiếp vẫn phải được kiểm tra lại ở phía máy chủ.
+For instance, an order management app can render order details via an HTML page, a mobile UI, or a JSON API. Even as presentation differs, a rule like “only orders in draft state may be confirmed” must still be enforced in the Model or business layer. The View may display a confirm button when the application signals the action is available, yet direct requests must still be re-verified on the server.
 
-## 1. Vai trò của View trong MVC
+## 1. The Role of View in MVC
 
-View nhận dữ liệu đã được chuẩn bị và chuyển dữ liệu đó thành nội dung mà người dùng có thể quan sát hoặc tương tác. Trong ứng dụng web, View có thể là template HTML, trang được dựng ở phía máy khách, một thành phần giao diện hoặc một định dạng biểu diễn khác.
+The View takes prepared data and turns it into content users can observe or interact with. In web applications, a View can be an HTML template, a client-rendered page, a UI component, or another presentation format.
 
-View thường đảm nhiệm các việc sau:
+The View typically handles:
 
-- Hiển thị dữ liệu theo bố cục phù hợp với mục đích của màn hình.
-- Định dạng ngày giờ, số tiền, số lượng và trạng thái để người dùng dễ hiểu.
-- Hiển thị nhãn, thông báo, lỗi biểu mẫu và trạng thái rỗng.
-- Cung cấp điều khiển giao diện như liên kết, nút bấm, biểu mẫu và bộ lọc.
-- Thể hiện trạng thái tương tác như đang tải, đã lưu hoặc có lỗi.
-- Hỗ trợ ngôn ngữ, khả năng truy cập và các kích thước màn hình khác nhau.
+- Displaying data in a layout matching the screen's purpose.
+- Formatting dates, times, monetary amounts, quantities, and statuses so users understand them easily.
+- Displaying labels, notices, form errors, and empty states.
+- Providing UI controls such as links, buttons, forms, and filters.
+- Expressing interactive states such as loading, saved, or error.
+- Supporting localization, accessibility, and varying screen sizes.
 
-View không nên quyết định một hành động có hợp lệ theo nghiệp vụ hay không. Nó cũng không nên tự truy vấn cơ sở dữ liệu, tự cập nhật trạng thái đơn hàng hoặc tự thực hiện giao dịch. Những công việc đó thuộc các thành phần nghiệp vụ và lớp điều phối.
+The View should not decide whether an action is valid by business rules. Nor should it query the database, mutate order status, or execute transactions itself. Those tasks belong to business components and orchestration layers.
 
 ```mermaid
 flowchart TD
-    U[Người dùng] --> C[Controller]
-    C --> A[Model / dịch vụ nghiệp vụ]
+    U[User] --> C[Controller]
+    C --> A[Model / Business Service]
     A --> C
-    C -->|Dữ liệu dành cho trình bày| V[View]
-    V -->|HTML / nội dung giao diện| U
-    U -->|Hành động tiếp theo| C
+    C -->|Presentation data| V[View]
+    V -->|HTML / UI content| U
+    U -->|Next action| C
 ```
 
-Controller nhận yêu cầu, gọi Model hoặc dịch vụ ứng dụng, rồi cung cấp dữ liệu cho View. View chỉ sử dụng dữ liệu đó để trình bày. Khi người dùng gửi một hành động tiếp theo, request quay lại Controller và được xử lý theo luồng nghiệp vụ tương ứng.
+The Controller receives requests, invokes the Model or application service, and supplies data to the View. The View merely uses that data for presentation. When users trigger a follow-up action, the request returns to the Controller and runs through the corresponding business flow.
 
-### Phân biệt Model nghiệp vụ và `Model` của Spring MVC
+### Distinguishing Business Model from Spring MVC's `Model`
 
-Trong Spring MVC, tham số `org.springframework.ui.Model` của một phương thức Controller là nơi chứa các thuộc tính để template sử dụng khi render. Nó không đồng nghĩa với toàn bộ Model nghiệp vụ của kiến trúc MVC.
+In Spring MVC, the `org.springframework.ui.Model` parameter of a Controller method is an attribute holder for templates to read during rendering. It is not synonymous with the architectural MVC business Model.
 
-Ví dụ:
+For example:
 
 ```java
 @GetMapping("/orders/{id}")
@@ -46,62 +46,62 @@ public String details(@PathVariable UUID id, Locale locale, Model model) {
 }
 ```
 
-Ở đây, `Model` của Spring chỉ mang thuộc tính `order` sang template `orders/details`. Quy tắc nghiệp vụ vẫn nằm trong các thành phần nghiệp vụ được gọi thông qua `orderQueryService` và các đối tượng miền liên quan.
+Here, Spring's `Model` simply carries the `order` attribute to the `orders/details` template. Business rules remain inside the business components invoked via `orderQueryService` and related domain objects.
 
-## 2. Vì sao View cần tách khỏi quy tắc nghiệp vụ?
+## 2. Why Should the View Be Decoupled from Business Rules?
 
-Giao diện thay đổi thường xuyên vì nhu cầu sử dụng, nhận diện thương hiệu, thiết bị, ngôn ngữ hoặc công nghệ trình bày. Quy tắc nghiệp vụ thường thay đổi theo chính sách và yêu cầu vận hành của tổ chức. Hai loại thay đổi có lý do khác nhau.
+UIs change frequently due to usability needs, branding, devices, languages, or presentation technologies. Business rules usually change due to organizational policies and operational requirements. The two evolve for different reasons.
 
-Hãy xét quy tắc xác nhận đơn hàng:
+Consider an order confirmation rule:
 
-> Một đơn hàng chỉ được xác nhận nếu đang ở trạng thái `DRAFT` và có ít nhất một dòng hàng.
+> An order may be confirmed only if it is in `DRAFT` state and contains at least one line item.
 
-Quy tắc này phải được giữ nguyên dù người dùng thực hiện hành động từ trang HTML, ứng dụng di động, API dành cho đối tác hay một tác vụ nội bộ. Nếu quy tắc được viết trong template, từng giao diện sẽ phải tự triển khai lại. Một giao diện mới có thể quên điều kiện, còn giao diện cũ có thể vẫn dùng quy tắc đã lỗi thời.
+This rule must hold whether the user triggers the action from an HTML page, mobile app, partner API, or internal tool. If the rule lives in a template, each UI must re-implement it. A new UI might omit a condition while an older UI keeps enforcing an outdated policy.
 
-Khi quy tắc nằm trong Model hoặc dịch vụ nghiệp vụ:
+When rules reside in the Model or business services:
 
-- Các giao diện cùng sử dụng một hành vi nghiệp vụ thống nhất.
-- Có thể thay template hoặc chuyển từ giao diện server-side sang client-side mà không viết lại quy tắc.
-- Kiểm thử nghiệp vụ không cần khởi tạo giao diện.
-- Nhóm phát triển giao diện có thể thay đổi bố cục và cách trình bày theo hợp đồng dữ liệu ổn định.
-- Các lỗi nghiệp vụ được xử lý tập trung và có thể được ánh xạ khác nhau cho từng kênh giao tiếp.
+- All UIs share one consistent business behavior.
+- Templates can be swapped or migrated from server-side to client-side rendering without rewriting rules.
+- Business tests do not require spinning up UI layers.
+- UI teams can evolve layouts and presentation against a stable data contract.
+- Business errors are handled centrally and can be mapped differently per communication channel.
 
 ```mermaid
 flowchart LR
-    H[View HTML] -->|Cùng hợp đồng hành động| S[Dịch vụ nghiệp vụ]
-    M[View di động] -->|Cùng hợp đồng hành động| S
-    J[View API JSON] -->|Cùng hợp đồng hành động| S
-    S --> R[Quy tắc nghiệp vụ dùng chung]
+    H[HTML View] -->|Same action contract| S[Business Service]
+    M[Mobile View] -->|Same action contract| S
+    J[JSON API View] -->|Same action contract| S
+    S --> R[Shared Business Rules]
 ```
 
-Các View có thể trình bày khác nhau, nhưng đều gọi cùng ca sử dụng. Quy tắc không được nhân bản theo số lượng giao diện.
+Views can present differently while invoking the same use cases. Rules are never duplicated per UI count.
 
-## 3. Phân biệt quy tắc nghiệp vụ và logic trình bày
+## 3. Distinguishing Business Rules from Presentation Logic
 
-Một số điều kiện xuất hiện trong View là hợp lý. Điều quan trọng là xác định điều kiện đó chỉ ảnh hưởng đến cách hiển thị hay quyết định tính hợp lệ của hành động.
+Certain conditionals inside a View are completely reasonable. The key is distinguishing conditions that only control display from those deciding action validity.
 
-| Tình huống | Thuộc về đâu? | Ví dụ |
+| Scenario | Where does it belong? | Example |
 |---|---|---|
-| Định dạng số tiền theo đơn vị và locale | View hoặc presenter | `1.250.000 ₫` |
-| Hiển thị ngày theo múi giờ của người dùng | View hoặc presenter | `19/11/2026` |
-| Chọn nhãn và màu cho trạng thái | View hoặc presenter | `Đang xử lý` |
-| Chia dữ liệu thành các nhóm để trình bày | View hoặc presenter | Nhóm đơn hàng theo tháng |
-| Kiểm tra đơn hàng có đủ điều kiện xác nhận | Model / dịch vụ nghiệp vụ | Trạng thái phải là `DRAFT` và có dòng hàng |
-| Tính số tiền phải thanh toán theo chính sách giảm giá | Model / dịch vụ nghiệp vụ | Áp dụng mức giảm hợp lệ và thuế |
-| Kiểm tra người dùng có quyền hủy đơn hàng | Lớp bảo mật / policy nghiệp vụ | Chủ đơn hàng hoặc nhân viên có quyền phù hợp |
-| Bảo đảm không hủy đơn hàng đã giao | Model / dịch vụ nghiệp vụ | Chặn chuyển trạng thái không hợp lệ |
+| Formatting money by unit and locale | View or presenter | `1,250,000 ₫` |
+| Displaying date in the user's time zone | View or presenter | `19/11/2026` |
+| Choosing label and color for a status | View or presenter | `Processing` |
+| Grouping data for visual display | View or presenter | Grouping orders by month |
+| Checking if an order qualifies for confirmation | Model / business service | Status must be `DRAFT` with line items |
+| Computing payable amount under discount policies | Model / business service | Applying valid discounts and tax |
+| Checking whether a user may cancel an order | Security layer / business policy | Order owner or authorized staff |
+| Preventing cancellation of shipped orders | Model / business service | Blocking invalid state transitions |
 
-### Điều kiện hiển thị không phải là hàng rào bảo mật
+### Display Conditions Are Not a Security Barrier
 
-View có thể ẩn nút “Hủy đơn hàng” khi dữ liệu cho biết thao tác không khả dụng. Điều này giúp giao diện dễ dùng, nhưng người dùng vẫn có thể gửi request bằng công cụ khác hoặc gọi trực tiếp endpoint. Controller, lớp bảo mật và dịch vụ nghiệp vụ phải xác minh quyền cùng điều kiện trước khi thay đổi dữ liệu.
+The View can hide a “Cancel order” button when data indicates the action is unavailable. This improves usability, yet users can still send requests using other tools or hit the endpoint directly. The Controller, security layer, and business service must verify permissions and conditions before mutating data.
 
-Tương tự, việc vô hiệu hóa nút gửi biểu mẫu khi trường còn trống giúp phản hồi nhanh, nhưng máy chủ vẫn phải kiểm tra dữ liệu đầu vào. Không được coi trạng thái giao diện là bằng chứng rằng request hợp lệ.
+Likewise, disabling a submit button when fields are empty speeds up feedback, yet the server must still validate input. Never treat UI state as proof that a request is valid.
 
-## 4. Dùng ViewModel để tạo hợp đồng trình bày ổn định
+## 4. Using a ViewModel for a Stable Presentation Contract
 
-View không nên phụ thuộc trực tiếp vào cấu trúc nội bộ của entity hoặc đối tượng miền. Thay vào đó, Controller hoặc một thành phần chuyển đổi dữ liệu có thể tạo ViewModel (còn gọi là presentation model) chỉ chứa những thông tin mà màn hình cần.
+The View should not depend directly on internal structures of entities or domain objects. Instead, the Controller or a data-conversion component can build a ViewModel (also called a presentation model) containing only information needed by the screen.
 
-Ví dụ, entity `Order` có thể chứa quan hệ với khách hàng, dòng hàng, lịch sử thay đổi, thông tin thanh toán và các trường kỹ thuật của ORM. Trang chi tiết đơn hàng chỉ cần mã đơn, tên khách hàng, tổng tiền, nhãn trạng thái và khả năng hiển thị các thao tác.
+For instance, an `Order` entity may hold associations to customers, line items, audit history, payment info, and ORM technical fields. An order detail page only needs order number, customer name, total, status label, and action visibility flags.
 
 ```java
 public record OrderDetailsView(
@@ -115,13 +115,13 @@ public record OrderDetailsView(
 ) {}
 ```
 
-ViewModel được thiết kế theo nhu cầu trình bày. Nó không nhất thiết phải giống entity hoặc response DTO của API. Khi bố cục thay đổi, có thể thay đổi ViewModel hoặc presenter mà không cần thay đổi đối tượng miền.
+A ViewModel is designed around presentation needs. It does not need to mirror entities or API response DTOs. When layout changes, you can adjust the ViewModel or presenter without changing domain objects.
 
-### Ai tạo ViewModel?
+### Who Creates the ViewModel?
 
-Tùy quy mô ứng dụng, có thể tạo ViewModel ở Controller, presenter hoặc một lớp mapper. Với màn hình đơn giản, Controller có thể chuyển đổi trực tiếp. Khi logic định dạng, nhãn đa ngôn ngữ hoặc cấu trúc màn hình phức tạp hơn, tách presenter sẽ giúp Controller gọn và dễ kiểm thử.
+Depending on application size, ViewModels can be built in the Controller, a presenter, or a mapper class. For simple screens, the Controller can convert directly. When formatting logic, multilingual labels, or screen structures grow complex, extracting a presenter keeps Controllers lean and testable.
 
-Ví dụ kiểu dữ liệu truy vấn mà application service cung cấp:
+Example query data supplied by the application service:
 
 ```java
 public record OrderDetailsData(
@@ -135,7 +135,7 @@ public record OrderDetailsData(
 ) {}
 ```
 
-Ví dụ presenter:
+Example presenter:
 
 ```java
 @Component
@@ -164,9 +164,9 @@ public class OrderDetailsPresenter {
 }
 ```
 
-`OrderDetailsData` là dữ liệu truy vấn được cung cấp bởi lớp ứng dụng. `canConfirm` và `canCancel` là thông tin về khả năng thao tác do ứng dụng tính theo chính sách hiện tại. Presenter chỉ chuyển dữ liệu thành nhãn và định dạng phù hợp với locale. Khi người dùng gửi thao tác, dịch vụ vẫn phải kiểm tra lại điều kiện vì trạng thái có thể đã thay đổi sau khi trang được tải.
+`OrderDetailsData` is query output supplied by the application layer. `canConfirm` and `canCancel` indicate action availability computed per current policy. The presenter merely turns data into locale-appropriate labels and formatting. When a user submits an action, the service must still re-verify conditions since state may have changed after the page loaded.
 
-### Controller cung cấp dữ liệu cho View
+### Controller Supplies Data to the View
 
 ```java
 @Controller
@@ -189,92 +189,92 @@ public class OrderPageController {
 }
 ```
 
-Controller nhận mã đơn hàng, gọi dịch vụ truy vấn, tạo ViewModel và chọn tên template. Nó không tự viết quy tắc xác nhận hoặc hủy đơn hàng. View chỉ nhận đối tượng `order` với các trường dành cho trình bày.
+The Controller takes the order ID, calls the query service, builds the ViewModel, and returns the template name. It does not write order confirmation or cancellation rules itself. The View receives only the `order` object with presentation-oriented fields.
 
-## 5. Ví dụ View bằng Thymeleaf
+## 5. Thymeleaf View Example
 
-Template có thể sử dụng ViewModel để hiển thị nội dung:
+The template uses the ViewModel to render content:
 
 ```html
 <main>
-  <h1>Chi tiết đơn hàng</h1>
+  <h1>Order Details</h1>
 
   <dl>
-    <dt>Mã đơn hàng</dt>
+    <dt>Order number</dt>
     <dd th:text="${order.orderNumber}">ORD-001</dd>
 
-    <dt>Khách hàng</dt>
-    <dd th:text="${order.customerName}">Nguyễn An</dd>
+    <dt>Customer</dt>
+    <dd th:text="${order.customerName}">Nguyen An</dd>
 
-    <dt>Tổng tiền</dt>
-    <dd th:text="${order.totalText}">1.250.000 ₫</dd>
+    <dt>Total</dt>
+    <dd th:text="${order.totalText}">1,250,000 ₫</dd>
 
-    <dt>Trạng thái</dt>
-    <dd th:text="${order.statusLabel}">Đang xử lý</dd>
+    <dt>Status</dt>
+    <dd th:text="${order.statusLabel}">Processing</dd>
   </dl>
 
   <form th:if="${order.showConfirmAction}"
         th:action="@{/orders/{id}/confirm(id=${order.id})}"
         method="post">
-    <button type="submit">Xác nhận đơn hàng</button>
+    <button type="submit">Confirm order</button>
   </form>
 
   <form th:if="${order.showCancelAction}"
         th:action="@{/orders/{id}/cancel(id=${order.id})}"
         method="post">
-    <button type="submit">Hủy đơn hàng</button>
+    <button type="submit">Cancel order</button>
   </form>
 </main>
 ```
 
-Các biểu thức trong template chỉ đọc dữ liệu và quyết định có hiển thị một thành phần giao diện hay không. Template không tự tính tổng tiền, truy vấn dữ liệu hoặc thay đổi trạng thái. ViewModel có trường `id` riêng cho route và `orderNumber` để hiển thị, vì mã định danh nội bộ và mã đơn hàng người dùng nhìn thấy có thể khác nhau.
+Expressions in the template only read data and decide whether to render a UI element. The template does not calculate totals, query data, or mutate state. The ViewModel carries `id` separately for routing and `orderNumber` for display, since internal identifiers and user-facing order codes can differ.
 
-Một biểu thức như `th:if="${order.showConfirmAction}"` là quyết định hiển thị. Nó không thay thế kiểm tra quyền hoặc quy tắc trong endpoint xác nhận. Request POST vẫn cần được bảo vệ bằng xác thực, phân quyền, CSRF protection phù hợp và kiểm tra điều kiện nghiệp vụ.
+An expression like `th:if="${order.showConfirmAction}"` is a display decision. It does not replace permission checks or rules in the confirm endpoint. POST requests still require authentication, authorization, appropriate CSRF protection, and business condition validation.
 
-## 6. Khi giao diện thay đổi, điều gì nên thay đổi?
+## 6. When the UI Changes, What Should Change?
 
-Tách View khỏi nghiệp vụ giúp các thay đổi trình bày tập trung ở lớp trình bày và hợp đồng dữ liệu dành cho nó.
+Separating the View from business rules keeps presentation changes localized to the presentation layer and its data contracts.
 
-| Yêu cầu thay đổi | Phần thường cần thay đổi | Phần nên giữ ổn định |
+| Change requirement | Usually needs to change | Should remain stable |
 |---|---|---|
-| Đổi màu sắc, font và bố cục | CSS, component hoặc template | Quy tắc miền và ca sử dụng |
-| Chuyển từ Thymeleaf sang React | View, adapter giao tiếp và cách cung cấp dữ liệu | Hành vi nghiệp vụ |
-| Thêm giao diện di động | ViewModel và bố cục dành cho thiết bị | Quy tắc xác nhận/hủy đơn hàng |
-| Thêm ngôn ngữ mới | Message bundle, nhãn và định dạng locale | Trạng thái và quy tắc đơn hàng |
-| Hiển thị thêm trường trên trang | Query/ViewModel/template | Quy tắc miền nếu trường chỉ phục vụ trình bày |
-| Thay đổi điều kiện được phép xác nhận | Model hoặc policy nghiệp vụ, cùng kiểm thử | Cấu trúc giao diện nếu không cần thay đổi nội dung hiển thị |
+| Changing colors, fonts, and layout | CSS, components, or templates | Domain rules and use cases |
+| Migrating from Thymeleaf to React | Views, communication adapters, and data delivery | Business behavior |
+| Adding a mobile interface | ViewModels and device-oriented layouts | Order confirmation/cancellation rules |
+| Adding a new language | Message bundles, labels, and locale formatting | Order states and rules |
+| Displaying an extra field on a page | Query/ViewModel/template | Domain rules if the field is presentation-only |
+| Changing eligibility rules for confirmation | Model or business policy, plus tests | UI structure if display content needs no change |
 
-Không phải mọi thay đổi giao diện đều hoàn toàn không ảnh hưởng đến Controller hoặc hợp đồng dữ liệu. Ví dụ, thêm một biểu đồ có thể cần bổ sung dữ liệu truy vấn hoặc ViewModel. Điều quan trọng là thay đổi đó không buộc phải sao chép hay viết lại quy tắc nghiệp vụ.
+Not every UI change leaves the Controller or data contract completely untouched. For example, adding a chart might require extending query data or the ViewModel. What matters is that the change does not force duplicating or rewriting business rules.
 
-### Nhiều View cho cùng một nghiệp vụ
+### Multiple Views for the Same Business Logic
 
-Một ca sử dụng có thể có nhiều cách trình bày:
+One use case can serve multiple presentations:
 
-- Trang HTML hiển thị thông tin chi tiết cho khách hàng.
-- Giao diện quản trị hiển thị thêm lịch sử và thông tin vận hành.
-- Ứng dụng di động hiển thị các hành động phù hợp với màn hình nhỏ.
-- API trả JSON cho hệ thống tích hợp.
-- Báo cáo xuất PDF hoặc CSV phục vụ nghiệp vụ nội bộ.
+- HTML page displaying details for customers.
+- Admin UI showing extra audit history and operational info.
+- Mobile app presenting actions suited for smaller screens.
+- JSON API for partner integrations.
+- PDF or CSV exports for internal workflows.
 
-Mỗi View có thể dùng một ViewModel hoặc response DTO riêng. Chúng cùng gọi các ca sử dụng và tuân theo cùng quy tắc miền. Không nên trả toàn bộ entity ra mọi giao diện chỉ để tránh viết mapper; việc đó dễ làm lộ dữ liệu nội bộ và khiến hợp đồng bên ngoài phụ thuộc cấu trúc lưu trữ.
+Each View can have its own ViewModel or response DTO. All invoke the same use cases and obey the same domain rules. Never dump entire entities to every interface just to avoid writing mappers; doing so risks leaking internal data and coupling external contracts to storage structure.
 
-## 7. Xử lý biểu mẫu và lỗi mà không đưa nghiệp vụ vào View
+## 7. Handling Forms and Errors Without Putting Business Logic in the View
 
-View có thể hiển thị biểu mẫu, gợi ý định dạng và lỗi để người dùng sửa dữ liệu. Cần phân biệt hai nhóm kiểm tra:
+The View can render forms, format hints, and errors so users can correct input. Distinguish two validation layers:
 
-- **Kiểm tra đầu vào ở biên giao tiếp:** trường bắt buộc, độ dài, kiểu dữ liệu, định dạng email hoặc ngày tháng. Có thể dùng validation annotation và hiển thị lỗi ngay cạnh trường tương ứng.
-- **Kiểm tra nghiệp vụ:** đơn hàng có được phép thay đổi địa chỉ sau khi giao hay không, tài khoản có đủ quyền thực hiện hành động hay không, số lượng đặt có đáp ứng quy tắc tồn kho hay không. Các điều kiện này phải được kiểm tra trong lớp nghiệp vụ.
+- **Boundary input validation:** required fields, length limits, data types, email or date formats. Use validation annotations and display errors adjacent to matching fields.
+- **Business checks:** whether an order's shipping address can change after dispatch, whether the account has permission for the action, or whether order quantities satisfy inventory rules. Enforce these conditions in the business layer.
 
-Ví dụ, biểu mẫu có thể yêu cầu người dùng nhập ghi chú xác nhận:
+For example, a form may ask users for a confirmation note:
 
 ```java
 public record ConfirmOrderForm(
-    @Size(max = 300, message = "Ghi chú không được vượt quá 300 ký tự")
+    @Size(max = 300, message = "Note cannot exceed 300 characters")
     String note
 ) {}
 ```
 
-Controller nhận và chuyển dữ liệu sang ca sử dụng:
+The Controller receives and forwards the input to the use case:
 
 ```java
 @PostMapping("/{id}/confirm")
@@ -290,47 +290,47 @@ public String confirm(
     }
 
     orderApplicationService.confirm(id, principal.userId(), form.note());
-    redirectAttributes.addFlashAttribute("message", "Đã gửi yêu cầu xác nhận");
+    redirectAttributes.addFlashAttribute("message", "Confirmation request submitted");
     return "redirect:/orders/" + id;
 }
 ```
 
-Đoạn mã minh họa việc kiểm tra cấu trúc biểu mẫu và điều phối ca sử dụng. Dịch vụ vẫn cần xác minh đơn hàng còn ở trạng thái có thể xác nhận tại thời điểm xử lý. Nếu quy tắc nghiệp vụ không thỏa mãn, Controller hoặc bộ xử lý lỗi ánh xạ lỗi đó thành thông báo phù hợp để View hiển thị.
+This snippet illustrates form structure validation and use-case orchestration. The service must still verify that the order remains confirmable at execution time. If a business rule fails, the Controller or error handler maps that failure into an appropriate message for the View to render.
 
-Không nên đưa thông báo lỗi kỹ thuật, câu SQL hoặc stack trace vào View. Hãy cung cấp thông báo rõ ràng cho người dùng, đồng thời ghi log chi tiết ở phía máy chủ theo chính sách của ứng dụng.
+Never pass technical error messages, SQL queries, or stack traces to the View. Provide clear notices for users while logging technical details server-side per application policy.
 
-## 8. Bảo mật và chất lượng trình bày
+## 8. Security and Presentation Quality
 
-Tách View khỏi nghiệp vụ không làm giảm yêu cầu bảo mật của giao diện. Một View tốt cần bảo vệ dữ liệu và cung cấp trải nghiệm rõ ràng:
+Decoupling the View from business rules does not relax UI security requirements. A good View protects data and provides a clear experience:
 
-- **Mã hóa đầu ra:** dùng cơ chế escape theo ngữ cảnh của template để dữ liệu người dùng không bị diễn giải thành HTML hoặc JavaScript. Tránh chèn chuỗi chưa tin cậy vào HTML thô.
-- **Không lộ dữ liệu nội bộ:** chỉ đưa các trường cần hiển thị vào ViewModel; không gửi mật khẩu, token, thông tin nhạy cảm hoặc trường nội bộ của entity ra giao diện.
-- **Bảo vệ thao tác thay đổi trạng thái:** dùng xác thực, phân quyền, CSRF protection cho biểu mẫu phù hợp và kiểm tra lại quy tắc tại máy chủ.
-- **Khả năng truy cập:** dùng nhãn cho trường biểu mẫu, cấu trúc heading hợp lý, thông báo lỗi có thể nhận biết bằng công nghệ hỗ trợ và điều khiển dùng được bằng bàn phím.
-- **Đa ngôn ngữ:** đặt nhãn và thông báo trong message bundle; định dạng ngày, số và tiền theo locale thay vì gắn chuỗi cố định vào quy tắc miền.
-- **Thiết kế đáp ứng:** bố cục có thể thích nghi với điện thoại, máy tính bảng và màn hình lớn mà không làm thay đổi hành vi nghiệp vụ.
+- **Output encoding:** use template context escaping so user data cannot be interpreted as HTML or JavaScript. Avoid putting untrusted strings into raw HTML.
+- **No internal data leaks:** put only display fields in ViewModels; omit passwords, tokens, sensitive details, or internal entity fields.
+- **Protect state-changing actions:** apply authentication, authorization, CSRF protection for appropriate forms, and server-side rule re-validation.
+- **Accessibility:** label form fields, use logical heading structure, expose errors to assistive technologies, and support keyboard operability.
+- **Localization:** store labels and messages in message bundles; format dates, numbers, and money by locale rather than embedding fixed strings in domain rules.
+- **Responsive design:** adapt layouts across phones, tablets, and desktops without altering business behavior.
 
-Ví dụ, nếu một khách hàng không được phép xem ghi chú nội bộ, Controller/query service phải loại dữ liệu đó khỏi ViewModel theo quyền truy cập. Ẩn phần tử bằng CSS hoặc `th:if` không đủ để bảo vệ dữ liệu nếu thông tin vẫn được gửi xuống trình duyệt.
+For example, if a customer may not view internal notes, the Controller/query service must omit them from the ViewModel per access rights. Hiding elements with CSS or `th:if` does not protect data already sent to the browser.
 
-## 9. Kiểm thử View độc lập với nghiệp vụ
+## 9. Testing the View Independently from Business Logic
 
-Tách trách nhiệm cho phép kiểm thử từng lớp theo mục tiêu riêng:
+Separating responsibilities allows testing each layer for its specific purpose:
 
-| Loại kiểm thử | Nội dung cần xác minh | Ví dụ |
+| Test type | What to verify | Example |
 |---|---|---|
-| Unit test nghiệp vụ | Quy tắc vẫn đúng khi không có giao diện | Đơn hàng đã hủy không thể xác nhận |
-| Unit test presenter/mapper | Dữ liệu được định dạng và ánh xạ đúng | Tổng tiền hiển thị theo locale, trạng thái có nhãn phù hợp |
-| Kiểm thử Controller | Request được chuyển đúng và chọn View/response phù hợp | Mã đơn hàng được truyền vào query service |
-| Kiểm thử template | Các trường và trạng thái giao diện được render đúng | Hiển thị tên khách hàng và thông báo lỗi |
-| Kiểm thử tích hợp | Luồng request đến nghiệp vụ và phản hồi hoạt động cùng nhau | Gửi biểu mẫu hợp lệ làm thay đổi trạng thái và chuyển hướng |
-| Kiểm thử bảo mật giao diện | Dữ liệu không tin cậy được escape và dữ liệu riêng tư không bị lộ | Chuỗi HTML trong tên khách hàng hiển thị như văn bản |
+| Business unit tests | Rules hold without any UI | Cancelled order cannot be confirmed |
+| Presenter/mapper unit tests | Data is formatted and mapped properly | Total displays per locale; status gets right label |
+| Controller tests | Request routing and View/response selection | Order ID passes to query service |
+| Template tests | Fields and UI states render accurately | Customer name and error notices appear |
+| Integration tests | Request-to-business flow and response work together | Submitting a valid form updates state and redirects |
+| UI security tests | Untrusted data is escaped and private info is hidden | HTML characters in customer name render as plain text |
 
-Ví dụ unit test cho quy tắc miền không cần biết View đang dùng Thymeleaf hay React:
+A domain rule unit test needs no knowledge of whether the View uses Thymeleaf or React:
 
 ```java
 @Test
 void cannotConfirmCancelledOrder() {
-    // Hàm fixture tạo một đơn hàng có trạng thái CANCELLED.
+    // Fixture helper creates an order with CANCELLED status.
     Order order = anOrderWithStatus(OrderStatus.CANCELLED);
 
     assertThrows(InvalidOrderStateException.class,
@@ -338,33 +338,33 @@ void cannotConfirmCancelledOrder() {
 }
 ```
 
-Presenter có thể được kiểm thử riêng bằng dữ liệu truy vấn mẫu. Kiểm thử template nên tập trung vào cấu trúc quan trọng, trường dữ liệu, liên kết và thông báo. Tránh phụ thuộc quá mức vào toàn bộ HTML sinh ra nếu một thay đổi nhỏ về khoảng trắng hoặc cấu trúc không ảnh hưởng đến hành vi người dùng.
+Presenters can be tested independently with sample query data. Template tests should focus on critical structure, data fields, links, and notices. Avoid brittle assertions against full rendered HTML where minor whitespace or layout adjustments do not affect user behavior.
 
-## 10. Những dấu hiệu View đang chứa quá nhiều nghiệp vụ
+## 10. Signs the View Holds Too Much Business Logic
 
-| Dấu hiệu | Vấn đề | Hướng cải thiện |
+| Sign | Problem | Improvement |
 |---|---|---|
-| Template tự tính giá hoặc giảm giá | Quy tắc bị gắn với cách hiển thị | Tính trong Model/dịch vụ nghiệp vụ; View chỉ định dạng kết quả |
-| Template kiểm tra trạng thái để quyết định request có hợp lệ không | Quy tắc không được bảo vệ khi endpoint được gọi trực tiếp | Kiểm tra trong Model hoặc policy nghiệp vụ |
-| View truy vấn repository hoặc gọi trực tiếp cơ sở dữ liệu | Lớp trình bày phụ thuộc hạ tầng và khó kiểm thử | Controller/application service cung cấp dữ liệu |
-| Nhiều View tự triển khai cùng một quy tắc | Các giao diện có thể cho kết quả khác nhau | Tập trung quy tắc trong một ca sử dụng hoặc đối tượng miền |
-| View nhận toàn bộ entity và quan hệ ORM | Có thể lộ dữ liệu và tạo phụ thuộc vào cấu trúc lưu trữ | Dùng ViewModel/DTO phù hợp |
-| Template chứa nhiều biểu thức lồng nhau để xử lý nghiệp vụ | Khó đọc và khó thay đổi | Chuyển việc chuẩn bị dữ liệu sang presenter hoặc application service |
+| Template computes prices or discounts | Rules couple to display markup | Compute in Model/business service; View only formats results |
+| Template checks state to decide request validity | Rules go unprotected on direct endpoint calls | Enforce in Model or business policy |
+| View queries repositories or hits the database directly | Presentation couples to infrastructure and becomes hard to test | Controller/application service supplies data |
+| Multiple Views duplicate the same rule | Different UIs can yield inconsistent results | Centralize the rule in a use case or domain object |
+| View receives full entities and ORM associations | Risks exposing data and coupling to storage structure | Use appropriate ViewModels/DTOs |
+| Template has deeply nested expressions processing business logic | Hard to read and maintain | Move data preparation to presenter or application service |
 
-Một template có điều kiện không mặc nhiên là sai. Ví dụ, `th:if` để ẩn phần mô tả khi dữ liệu không có là logic trình bày. Vấn đề xuất hiện khi template trở thành nơi quyết định quyền, giá trị giao dịch, tính hợp lệ của chuyển trạng thái hoặc những điều kiện phải đúng với mọi kênh truy cập.
+A template with conditionals is not inherently wrong. For instance, `th:if` hiding a description when absent is presentation logic. Problems arise when templates decide permissions, transaction values, state-transition validity, or conditions that must hold across every access channel.
 
-## 11. Checklist giữ View độc lập
+## 11. Checklist for Keeping the View Independent
 
-- View có nhận dữ liệu đã được chuẩn bị qua một hợp đồng rõ ràng không?
-- ViewModel có chỉ chứa dữ liệu cần cho màn hình hoặc định dạng đầu ra không?
-- Quy tắc nghiệp vụ có được thực thi ở Model hoặc dịch vụ nghiệp vụ không?
-- Controller có tập trung vào tiếp nhận request, điều phối và chọn phản hồi không?
-- View có tránh truy vấn cơ sở dữ liệu và cập nhật trực tiếp trạng thái nghiệp vụ không?
-- Các điều kiện hiển thị có được xem là hỗ trợ trải nghiệm thay vì cơ chế phân quyền không?
-- Dữ liệu đầu ra có được escape và giới hạn theo quyền truy cập không?
-- Nhãn, định dạng, khả năng truy cập và bố cục có thể thay đổi mà không sửa quy tắc nghiệp vụ không?
-- Có kiểm thử riêng cho nghiệp vụ, presenter, Controller, template và luồng tích hợp không?
+- Does the View receive prepared data through a clear contract?
+- Does the ViewModel hold only fields needed for the screen or output format?
+- Are business rules enforced in the Model or business service?
+- Does the Controller stay focused on receiving requests, orchestration, and choosing responses?
+- Does the View avoid querying the database or mutating business state directly?
+- Are display conditions treated strictly as UX aids rather than authorization mechanisms?
+- Is output data escaped and restricted by access rights?
+- Can labels, formatting, accessibility, and layout change without modifying business rules?
+- Are there separate tests for business logic, presenters, Controllers, templates, and integration flows?
 
-## Kết luận
+## Conclusion
 
-Giữ View độc lập nghĩa là để View tập trung vào trình bày và tương tác, nhận dữ liệu qua ViewModel hoặc hợp đồng phản hồi phù hợp. Controller điều phối request và cung cấp dữ liệu; Model cùng dịch vụ nghiệp vụ bảo vệ quy tắc và trạng thái của ứng dụng. Nhờ ranh giới này, nhóm phát triển có thể thay đổi template, bố cục, ngôn ngữ, thiết bị hoặc công nghệ giao diện mà không phải sao chép hay viết lại quy tắc nghiệp vụ.
+Keeping the View independent means keeping it focused on presentation and interaction, receiving data via a suitable ViewModel or response contract. The Controller coordinates requests and supplies data; the Model and business services protect application rules and state. Thanks to this boundary, teams can change templates, layouts, languages, devices, or frontend frameworks without duplicating or rewriting business rules.

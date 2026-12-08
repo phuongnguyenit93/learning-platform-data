@@ -1,638 +1,638 @@
-# Tách câu chuyện theo luồng sử dụng, quy tắc nghiệp vụ và mức độ rủi ro
+# Splitting Stories by User Flow, Business Rules, and Risk
 
-Một yêu cầu sản phẩm thường bắt đầu bằng câu chuyện có vẻ đơn giản: “Là học viên, tôi muốn tiếp tục bài học đang dở để không phải tìm lại tiến độ”. Khi thảo luận, nhóm phát hiện hàng loạt tình huống: học trên một hoặc nhiều thiết bị, bài đã hoàn thành, mạng gián đoạn, khóa học bị thu hồi quyền truy cập, dữ liệu cũ không nhất quán và việc đồng bộ tiến độ cần đáp ứng yêu cầu bảo mật. Nếu đưa tất cả vào một user story, nhóm có thể phải chờ lâu mới giao được giá trị; nếu chia thành các đầu việc “làm database”, “làm API”, “làm UI”, từng phần lại chưa mang đến trải nghiệm sử dụng được.
+A product requirement often starts as a deceptively simple story: "As a learner, I want to resume my unfinished lesson so that I do not have to hunt for my progress." Upon discussion, the team uncovers dozens of scenarios: single or multiple devices, completed lessons, dropped connections, revoked course access, inconsistent legacy data, and security requirements around syncing progress. Putting everything into one user story forces a long wait before delivering value; splitting into "build database," "build API," and "build UI" leaves each piece without a usable experience.
 
-**Tách user story (story splitting)** là chia một nhu cầu lớn thành các câu chuyện nhỏ hơn, mỗi câu chuyện thể hiện một **lát cắt giá trị theo chiều dọc**: người dùng hoặc bên nhận giá trị có thể thực hiện một hành vi có ích, còn nhóm có thể kiểm tra kết quả và nhận phản hồi. Ba góc nhìn đặc biệt hữu ích để tìm những lát cắt đó là **luồng sử dụng**, **quy tắc nghiệp vụ** và **mức độ rủi ro**.
+**Story splitting** means breaking a large need into smaller stories, each representing a **vertical slice of value**: a user or beneficiary can perform a useful behavior, and the team can verify the result and gather feedback. Three especially practical lenses for finding those slices are **user flow**, **business rules**, and **risk level**.
 
-Bài thuộc chương **User story** của module **AGILE_DEVELOPMENT**. Theo tinh thần Agile, nhóm cần học từ phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục. Cách tách câu chuyện quyết định nhóm có thể kiểm chứng giả định sản phẩm nhanh tới đâu, duy trì chất lượng kỹ thuật bằng các thực hành như XP, tổ chức backlog trong Scrum hoặc quản lý dòng chảy bằng Kanban như thế nào.
+This lesson belongs to the **User story** chapter of the **AGILE_DEVELOPMENT** module. In the Agile spirit, teams learn from early feedback, deliver incrementally, and continuously improve. How stories are split shapes how quickly a team tests product assumptions, maintains technical quality with practices like XP, organizes the backlog in Scrum, or manages flow with Kanban.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **chia việc kỹ thuật** và **tách user story thành lát cắt tạo giá trị**.
-2. Nhận diện luồng sử dụng chính, biến thể, điểm ngoại lệ và ranh giới của từng câu chuyện.
-3. Phân nhóm quy tắc nghiệp vụ để mở rộng hành vi sản phẩm theo những bước có thể kiểm chứng.
-4. Đánh giá rủi ro **giá trị, khả dụng, khả thi, chất lượng và phụ thuộc** nhằm chọn thứ tự tách và thực hiện.
-5. Viết câu chuyện nhỏ cùng tiêu chí chấp nhận rõ ràng, có thể kiểm thử, với điều kiện hoàn tất thích hợp.
-6. Tránh các cách tách khiến backlog nhiều ticket nhưng không có Increment sử dụng được.
-7. Thiết kế một chuỗi câu chuyện từ yêu cầu lớn, cân đối phản hồi sớm với bảo mật, dữ liệu, tính đúng đắn và nợ kỹ thuật.
+1. Distinguish **technical task breakdown** from **splitting user stories into value-creating slices**.
+2. Identify the main user flow, variants, exceptions, and boundaries of each story.
+3. Group business rules to expand product behavior in verifiable steps.
+4. Assess risks around **value, usability, feasibility, quality, and dependencies** to order splitting and execution.
+5. Write small stories with clear, testable acceptance criteria and appropriate completion standards.
+6. Avoid splitting patterns that fill the backlog with tickets while yielding no usable Increment.
+7. Design a sequence of stories from a broad request, balancing early feedback with security, data integrity, correctness, and technical debt.
 
-## 2. “Nhỏ hơn” không tự động đồng nghĩa “tốt hơn”
+## 2. "Smaller" Does Not Automatically Mean "Better"
 
-User story thường được diễn đạt theo dạng:
+A user story is often phrased as:
 
-> **Là** [vai trò/người dùng], **tôi muốn** [khả năng hoặc hành vi] **để** [đạt lợi ích hoặc giải quyết vấn đề].
+> **As a** [role/user], **I want** [capability or behavior] **so that** [I achieve a benefit or solve a problem].
 
-Đây là một khuôn mẫu giao tiếp hữu ích, không phải định nghĩa duy nhất của user story. Câu chuyện cần có **cuộc trao đổi** làm rõ nhu cầu và **tiêu chí xác nhận** kết quả. Chỉ viết đúng ba vế chưa đủ để nhóm hiểu và kiểm thử.
+This is a helpful communication template, not the sole definition of a user story. Stories still need **conversation** to clarify needs and **confirmation criteria** to verify results. Simply filling in three clauses is not enough for a team to understand and test.
 
-Một câu chuyện lớn có thể mô tả đúng nhu cầu nhưng vẫn khó triển khai:
+A large story can accurately capture a need yet still be tough to build:
 
-> “Là học viên, tôi muốn học tiếp trên mọi thiết bị, cả khi mạng yếu, để không mất tiến độ trong bất kỳ tình huống nào.”
+> "As a learner, I want to resume learning across every device, even on weak networks, so that I never lose progress under any circumstances."
 
-Yêu cầu này chứa nhiều luồng và rủi ro. Có thể tách theo hai kiểu:
+This request packs multiple flows and risks. It can be split in two ways:
 
-| Cách chia | Hạng mục tạo ra | Vấn đề hoặc lợi ích |
+| Split Style | Resulting Items | Issue or Benefit |
 | --- | --- | --- |
-| **Theo lớp kỹ thuật** | Thiết kế bảng tiến độ; viết API; tạo giao diện; viết kiểm thử | Thuận tiện phân công kỹ thuật, nhưng từng hạng mục không nhất thiết tạo kết quả người dùng quan sát được; giá trị thường chỉ xuất hiện khi ghép đủ |
-| **Theo lát cắt hành vi** | Học viên đã đăng nhập tiếp tục bài đang dở trên cùng thiết bị; sau đó thêm đồng bộ giữa thiết bị; sau đó xử lý retry khi mất mạng | Mỗi lát cắt hoàn chỉnh một hành vi có thể kiểm tra, giao, học từ phản hồi và mở rộng |
+| **By technical layer** | Design progress table; build API; create UI; write tests | Convenient for engineering assignment, yet individual items rarely give users an observable outcome; value appears only when all pieces combine |
+| **By behavioral slice** | Logged-in learner resumes an unfinished lesson on the same device; then add cross-device sync; then handle offline retry | Each slice completes a testable behavior that can ship, gather feedback, and expand |
 
-**Chia việc kỹ thuật vẫn cần thiết**. Developers có thể chia một story thành tác vụ API, UI, database, kiểm thử và triển khai để phối hợp. Điểm quan trọng là không trình bày từng tác vụ đó như một user story đã đem lại giá trị độc lập.
+**Technical breakdown is still needed.** Developers can break one story into API, UI, DB, testing, and deployment tasks to coordinate. Just never present each technical task as a user story delivering independent value.
 
-### Lát cắt theo chiều dọc
+### Vertical Slice Across Layers
 
 ~~~mermaid
 flowchart TB
-    U["Hành vi người học:<br/>Tiếp tục bài đang dở"] --> UI["Giao diện"]
-    UI --> API["Xử lý ứng dụng / API"]
-    API --> DATA["Lưu và truy xuất tiến độ"]
-    DATA --> TEST["Kiểm thử, quan sát và tiêu chuẩn Done"]
-    TEST --> V["Một khả năng sử dụng được,<br/>có thể nhận phản hồi"]
+    U["Learner behavior:<br/>Resume unfinished lesson"] --> UI["User interface"]
+    UI --> API["Application logic / API"]
+    API --> DATA["Persist and retrieve progress"]
+    DATA --> TEST["Testing, observability, and Done bar"]
+    TEST --> V["One usable capability,<br/>ready for feedback"]
 ~~~
 
-Sơ đồ minh họa một lát cắt đi qua các thành phần cần thiết của hệ thống. Tùy kiến trúc, một lát cắt có thể dùng dữ liệu giả lập được kiểm soát hoặc chưa cần xây kho dữ liệu mới; điều quyết định là **lời hứa của story được thực hiện trung thực, không che giấu giới hạn ảnh hưởng người dùng**.
+The diagram illustrates a slice passing through the needed system components. Depending on architecture, a slice might use controlled stubs or avoid creating a brand-new datastore right away; what decides validity is **honoring the story's promise without hiding limits that affect users**.
 
-## 3. Ba lăng kính tách chuyện: luồng, quy tắc và rủi ro
+## 3. Three Splitting Lenses: Flow, Rules, and Risk
 
-| Lăng kính | Câu hỏi để tách | Ví dụ lát cắt | Tác dụng chính |
+| Lens | Splitting Questions | Sample Slice | Primary Benefit |
 | --- | --- | --- | --- |
-| **Luồng sử dụng (workflow / path)** | Người dùng đi qua những bước nào? Đâu là hành trình tối thiểu đem lại giá trị? Có nhánh ít phổ biến nào có thể triển khai sau? | Trước tiên tiếp tục bài dở trên cùng thiết bị; sau đó tiếp tục trên thiết bị khác | Giao sớm đường đi có giá trị, quan sát hành vi thực |
-| **Quy tắc nghiệp vụ (business rules)** | Có các điều kiện, giới hạn, phân loại hoặc phép tính nào quyết định hành vi? Quy tắc nào là bắt buộc ngay từ đầu? | Trước tiên tiến độ của bài đang học; sau đó xử lý bài đã hoàn thành và bài bị khóa | Giới hạn độ phức tạp từng bước, kiểm thử ranh giới |
-| **Mức độ rủi ro (risk / uncertainty)** | Điều gì sai sẽ làm mất giá trị, gây lỗi nghiêm trọng hoặc khiến phải làm lại nhiều? Cần chứng minh điều gì sớm? | Kiểm tra sớm tính đúng đắn của đồng bộ tiến độ trước khi đầu tư UI nâng cao | Giảm bất định, phát hiện điểm khó hoặc hướng sai khi chi phí còn thấp |
+| **User flow (workflow / path)** | Which steps does the user follow? What is the minimum valuable journey? Which uncommon branches can wait? | First resume an unfinished lesson on the same device; later resume across devices | Delivers a valuable path early; observes real usage |
+| **Business rules** | Which conditions, limits, classifications, or calculations drive behavior? Which rules are mandatory upfront? | First handle in-progress lessons; later handle completed and locked lessons | Bounds complexity per step; enables boundary testing |
+| **Risk / uncertainty** | What failure would destroy value, cause severe defects, or force major rework? What must be proven early? | Verify progress-sync correctness early before investing in rich UI | Cuts uncertainty; spots dead ends while change is cheap |
 
-Ba lăng kính có thể **kết hợp**, không phải ba phương pháp loại trừ nhau. Một story có thể là “luồng chính cho người học đã đăng nhập, theo quy tắc bài chưa hoàn thành, được thử nghiệm trước vì rủi ro giá trị cao”. Tách tốt là cách chọn **ranh giới có ý nghĩa** giữa giá trị, quy tắc và rủi ro.
+These three lenses **combine**, rather than excluding each other. One story can be "the main flow for logged-in learners, under the incomplete-lesson rule, tested early due to high value risk." Good splitting chooses **meaningful boundaries** across value, rules, and risk.
 
-### Những câu hỏi mở đầu một phiên refinement
+### Opening Questions for a Refinement Session
 
-- **Giá trị:** Ai cần hành vi này? Khi nào họ cần? Nếu thiếu, họ phải làm gì bằng cách thủ công?
-- **Luồng:** Hành trình ngắn nhất từ ý định tới kết quả là gì? Nhánh nào xảy ra thường xuyên nhất?
-- **Quy tắc:** Điều kiện nào thay đổi quyết định của hệ thống? Có trường hợp nào không được phép bỏ qua?
-- **Rủi ro:** Điều nào nhóm chỉ đang giả định? Nếu sai, phần nào của giải pháp phải làm lại?
-- **Hoàn tất:** Thế nào là Done theo tiêu chuẩn chất lượng? Có thể cho một nhóm người dùng dùng thử an toàn không?
-- **Phản hồi:** Sau khi giao lát cắt này, nhóm sẽ biết được điều gì trước đây chưa biết?
+- **Value:** Who needs this behavior? When? Without it, what manual workaround do they use?
+- **Flow:** What is the shortest path from intent to outcome? Which branch occurs most often?
+- **Rules:** Which conditions change system decisions? Are any rules non-negotiable upfront?
+- **Risk:** What are we only assuming? If wrong, how much of the solution would require rework?
+- **Completion:** What does Done mean under quality standards? Can a target group safely try it?
+- **Feedback:** After delivering this slice, what will we know that we do not know today?
 
-## 4. Bắt đầu từ một câu chuyện lớn và mục tiêu giá trị
+## 4. Starting from a Broad Story and Value Goal
 
-Giả sử sản phẩm cần hỗ trợ người học tiếp tục khóa học. Mục tiêu sản phẩm được phát biểu:
+Suppose the product needs to help learners continue courses. Product objective:
 
-> “Giúp học viên tìm lại điểm học dở và tiếp tục học thuận tiện, đồng thời bảo đảm tiến độ được lưu đúng.”
+> "Help learners find where they stopped and continue smoothly while keeping progress accurate."
 
-Câu chuyện ban đầu:
+Initial broad story:
 
-> “Là học viên, tôi muốn tiếp tục bất kỳ khóa học nào từ vị trí gần nhất trên mọi thiết bị, kể cả khi mất mạng hoặc thay đổi quyền truy cập, để không lãng phí thời gian và không mất tiến độ.”
+> "As a learner, I want to resume any course from my latest spot across every device, even when offline or when access changes, so that I waste no time and lose no progress."
 
-Điều này thường quá lớn cho một vòng phát triển ngắn vì chứa nhiều hành vi độc lập và điều kiện phức tạp. Trước khi tách, hãy làm rõ:
+This is usually too big for one short cycle because it bundles independent behaviors and tricky edge cases. Before splitting, clarify:
 
-1. **Ai được hưởng giá trị trước?** Học viên đã đăng nhập đang học dở một khóa.
-2. **Khoảnh khắc tạo giá trị là gì?** Mở lại đúng bài và vị trí có thể tiếp tục.
-3. **Hành trình chính có những bước nào?** Mở trang khóa học → nhìn thấy bài đang học → chọn “Học tiếp” → hệ thống mở bài phù hợp.
-4. **Những quy tắc nào bắt buộc?** Không cho người dùng khác xem tiến độ; không mở bài đã mất quyền truy cập; không ghi dữ liệu sai.
-5. **Rủi ro lớn là gì?** Không biết học viên có gặp khó khăn thật không; đồng bộ tiến độ có thể gây ghi đè; log hành vi có thể không đáng tin.
-6. **Làm sao đo?** Thời gian tìm bài, tỷ lệ mở đúng bài, lỗi điều hướng, phản hồi người dùng và tỷ lệ học tiếp; các chỉ số phải có định nghĩa rõ.
+1. **Who benefits first?** Logged-in learners mid-way through a course.
+2. **What is the moment of value?** Reopening the right lesson at a spot they can continue from.
+3. **What are the main journey steps?** Open course page → see current lesson → click "Resume" → system opens the right lesson.
+4. **Which rules are mandatory?** Never expose another user's progress; never open revoked content; never corrupt data.
+5. **What are the biggest risks?** Uncertainty whether learners truly struggle here; sync overwrites; unreliable event logs.
+6. **How do we measure?** Time to find lesson, rate of opening the right lesson, navigation errors, user feedback, and continuation rate—all with clear definitions.
 
-Từ đây, nhóm mới chọn các story nhỏ. Nếu bắt đầu bằng “chia đều cho bốn lập trình viên”, backlog có thể phản ánh cấu trúc tổ chức hơn là hành trình tạo giá trị.
+Only from here should the team select small stories. Starting from "split work evenly across four developers" shapes the backlog around org charts rather than value delivery.
 
-## 5. Tách theo luồng sử dụng: giao đường đi đơn giản trước
+## 5. Splitting by User Flow: Deliver the Simple Path First
 
-**Luồng sử dụng** là chuỗi bước người dùng thực hiện để đạt mục đích. Một hệ thống thường có luồng chính, các nhánh thay thế và tình huống ngoại lệ.
+A **user flow** is the sequence of steps a user takes toward a goal. Systems typically have a main path, alternate branches, and exception states.
 
-Ví dụ:
+Example:
 
 ~~~text
-Học viên mở trang khóa học
-  ├─ Có bài đang học dở
-  │    ├─ Cùng thiết bị, đang trực tuyến
-  │    ├─ Thiết bị khác, đang trực tuyến
-  │    └─ Mất mạng, vừa khôi phục kết nối
-  ├─ Đã hoàn thành tất cả bài
-  ├─ Chưa bắt đầu bài nào
-  └─ Không còn quyền truy cập khóa học
+Learner opens course page
+  ├─ Has an unfinished lesson
+  │    ├─ Same device, online
+  │    ├─ Different device, online
+  │    └─ Offline, connection just restored
+  ├─ Completed all lessons
+  ├─ Has not started any lesson
+  └─ Lost course access permissions
 ~~~
 
-Thay vì gom mọi nhánh vào một story, nhóm xác định **đường đi đầu tiên có thể sử dụng được**. Một chuỗi ví dụ:
+Instead of stuffing every branch into one story, identify **the first usable path**. Sample sequence:
 
-| Story | Luồng được bổ sung | Giá trị kiểm chứng được |
+| Story | Added Flow | Verifiable Value |
 | --- | --- | --- |
-| **US-01: Tiếp tục bài dở trực tuyến trên cùng thiết bị** | Học viên đã đăng nhập, có quyền truy cập, đang học dở một bài | Có thể trở lại bài đang học bằng một thao tác |
-| **US-02: Tiếp tục sau khi đổi thiết bị** | Học viên cùng tài khoản truy cập từ thiết bị thứ hai | Trải nghiệm nhất quán giữa thiết bị, không phải tìm thủ công |
-| **US-03: Tiếp tục khi kết nối vừa được khôi phục** | Thiết bị có thay đổi tiến độ trong lúc mạng gián đoạn rồi đồng bộ | Giảm nguy cơ mất tiến độ và xử lý được một hành trình khó |
-| **US-04: Hướng dẫn khi chưa có tiến độ** | Học viên mới chưa học bài nào | Có điểm bắt đầu rõ thay vì nút dẫn sai |
-| **US-05: Thông báo khi không còn quyền học** | Bài/khóa học không còn quyền truy cập | Học viên hiểu trạng thái và tránh truy cập trái phép |
+| **US-01: Resume online on same device** | Logged-in learner with access, mid-lesson | Returns to current lesson in one action |
+| **US-02: Resume after switching devices** | Same account accesses from a second device | Consistent cross-device experience without manual searching |
+| **US-03: Resume when connectivity returns** | Progress changed while offline then synced | Reduces lost progress; handles a complex edge journey |
+| **US-04: Guide new learners with no progress** | Learner has not started any lesson | Clear starting point instead of broken/misleading buttons |
+| **US-05: Explain revoked access** | Lesson/course is no longer accessible | Learner understands status; unauthorized access blocked |
 
-Các mã US là minh họa, không phải thứ tự bắt buộc. Nếu dữ liệu cho thấy phần lớn học viên đổi thiết bị và đó là vấn đề quan trọng nhất, **luồng nhiều thiết bị có thể cần ưu tiên ngay từ đầu**. Nếu trường hợp không còn quyền truy cập là ràng buộc an toàn bắt buộc, kiểm tra quyền truy cập phải có từ lát cắt đầu tiên dù màn hình hướng dẫn chi tiết có thể phát triển sau.
+These US IDs are illustrative, not a mandatory sequence. If data shows most learners switch devices and that is the top pain point, **multi-device flow may come first**. If revoked access is a mandatory security constraint, access checks must exist from slice one even if polished explanatory UI arrives later.
 
-### Một lát cắt “đơn giản” vẫn phải đúng và an toàn
+### A "Simple" Slice Must Still Be Correct and Safe
 
-Làm luồng chính trước **không có nghĩa** cho phép bỏ qua xác thực, phân quyền, kiểm soát dữ liệu, quy tắc tính tiền hoặc các điều kiện chất lượng thiết yếu. Những yêu cầu bắt buộc này được đưa vào **Definition of Done**, tiêu chí chấp nhận hoặc quy tắc tối thiểu của story đầu tiên.
+Building the main flow first **never means** skipping authentication, authorization, data validation, billing rules, or baseline quality. Mandatory requirements belong in the **Definition of Done**, acceptance criteria, or minimum baseline of the first story.
 
-Ví dụ, US-01 có thể chưa xử lý đồng bộ offline phức tạp, nhưng **không được** trả tiến độ của người dùng khác. Nếu không thể cung cấp hành vi đã hứa một cách an toàn trong phạm vi hẹp, lát cắt đó chưa đủ điều kiện để giao.
+For instance, US-01 may defer complex offline conflict resolution, yet **must never** return another user's progress. If a narrow slice cannot deliver its promised behavior safely, it is not ready to ship.
 
-### Luồng chính trước, ngoại lệ sau: khi nào hợp lý?
+### Main Path First, Exceptions Later: When Does It Make Sense?
 
-Phù hợp khi:
+Appropriate when:
 
-- Luồng chính đủ thường xuyên và có giá trị để lấy phản hồi thực.
-- Ngoại lệ là những mở rộng được xác định rõ, có thể giới hạn phạm vi mà không gây hại.
-- Nhóm có thể kiểm tra đủ các điều kiện bắt buộc ngay ở lát cắt đầu tiên.
+- The main path occurs often enough and carries real value for feedback.
+- Exceptions are well-bounded extensions that can be scoped out harmlessly.
+- The team can still verify all mandatory conditions in the first slice.
 
-Không phù hợp khi:
+Inappropriate when:
 
-- “Ngoại lệ” thực ra là con đường sử dụng chủ đạo của phần lớn người dùng.
-- Thiếu xử lý ngoại lệ tạo nguy cơ mất dữ liệu, lộ thông tin hoặc thu tiền sai.
-- Không có cách giới hạn người dùng/phạm vi của bản đầu tiên, khiến hành vi thiếu hoàn chỉnh gây hậu quả lớn.
+- The "exception" is actually how most users interact with the system.
+- Omitting exception handling risks data loss, data leaks, or wrong charges.
+- There is no way to constrain users/scope of version one, causing severe real-world impact.
 
-## 6. Tách theo quy tắc nghiệp vụ: đi từ bộ quy tắc tối thiểu đến biến thể
+## 6. Splitting by Business Rules: From Minimal Rules to Variants
 
-**Quy tắc nghiệp vụ** xác định hệ thống phải xử lý thế nào dựa trên các điều kiện của lĩnh vực: quyền truy cập, trạng thái bài học, điều kiện tính hoàn thành, giới hạn thời gian, giá, loại tài khoản hoặc chính sách hỗ trợ.
+**Business rules** dictate how the system behaves under domain conditions: access permissions, lesson status, completion criteria, time limits, pricing, account tiers, or support policies.
 
-Ví dụ với hành vi “Học tiếp”, có thể có các quy tắc:
+For "Resume learning," rules might include:
 
-| Mã | Quy tắc | Mức bắt buộc | Cách dùng để tách |
+| ID | Rule | Mandatory Level | How to Use for Splitting |
 | --- | --- | --- | --- |
-| R1 | Người dùng chỉ xem và cập nhật tiến độ thuộc tài khoản của mình | **Bắt buộc ngay** | Điều kiện chất lượng và bảo mật của mọi lát cắt, không được hoãn |
-| R2 | Với bài đã bắt đầu nhưng chưa hoàn thành, “Học tiếp” mở đúng bài | Cốt lõi của luồng chính | Story đầu tiên |
-| R3 | Khi bài hiện tại đã hoàn thành, đề xuất bài kế tiếp hợp lệ | Giá trị bổ sung rõ | Story riêng theo trạng thái hoàn thành |
-| R4 | Nếu chưa có tiến độ, gợi ý bài đầu tiên được phép học | Biến thể cho người học mới | Story riêng theo trạng thái chưa bắt đầu |
-| R5 | Nếu khóa học không còn quyền truy cập, không mở nội dung được bảo vệ | **Bắt buộc ngay ở phần phân quyền** | Chặn truy cập từ đầu; trải nghiệm giải thích chi tiết có thể là story sau |
-| R6 | Khi nhận nhiều cập nhật tiến độ gần nhau, hệ thống tránh mất dữ liệu hoặc ghi đè sai | Rủi ro tính đúng đắn | Kiểm chứng sớm nếu kiến trúc dự kiến có cập nhật cạnh tranh |
-| R7 | Với bài đánh dấu “đã hoàn thành”, tiếp tục tại điểm thích hợp theo chính sách khóa học | Quy tắc theo loại bài/khóa học | Tách thành story biến thể nếu chưa cần ở lát cắt đầu |
+| R1 | Users only view and update progress belonging to their own account | **Mandatory immediately** | Security and quality baseline for every slice; never deferred |
+| R2 | For a started but unfinished lesson, "Resume" opens that lesson | Core of main flow | First story |
+| R3 | Once current lesson finishes, suggest next valid lesson | Clear additive value | Separate story by completion state |
+| R4 | With no prior progress, suggest first accessible lesson | Variant for new learners | Separate story by unstarted state |
+| R5 | If course access is revoked, never open protected content | **Mandatory immediately in auth** | Enforce block upfront; rich guidance UI can be a later story |
+| R6 | When near-simultaneous progress updates arrive, avoid data loss or bad overwrites | Correctness risk | Verify early if architecture allows concurrent updates |
+| R7 | For lessons marked "completed," resume at policy-defined point | Rule by lesson/course type | Split into variant story if unneeded in slice one |
 
-Cần phân biệt **quy tắc bắt buộc cho tính đúng đắn** với **quy tắc mở rộng hành vi**. Chỉ nhóm thứ hai mới có thể trì hoãn tương đối an toàn. Khi một quy tắc liên quan pháp lý, phân quyền, thanh toán hay bảo toàn dữ liệu, phải đánh giá rủi ro cụ thể trước khi quyết định thứ tự.
+Separate **rules mandatory for correctness** from **rules expanding behavior**. Only the latter can be deferred relatively safely. Whenever a rule involves legal compliance, authorization, payments, or data preservation, assess concrete risk before deciding order.
 
-### Những kỹ thuật tách theo quy tắc
+### Rule-Based Splitting Techniques
 
-**Theo trạng thái:** chưa bắt đầu → đang học → hoàn thành → bị khóa. Mỗi trạng thái là một nhánh hành vi có thể kiểm tra nếu được xác định rõ.
+**By state:** not started → in progress → completed → locked. Each well-defined state forms a testable branch.
 
-**Theo loại đối tượng:** khóa học miễn phí trước, khóa học có kiểm tra đầu vào sau, nếu không làm sai quy tắc đối với khóa học đang được hỗ trợ. Tránh giới hạn không được thông báo khiến người dùng tưởng mọi loại khóa học đã được xử lý.
+**By object type:** free courses first, prerequisite-gated courses later—provided supported courses obey accurate rules. Never hide unsupported scope so users assume all course types work.
 
-**Theo mức phức tạp của phép tính:** tính tiến độ theo số bài hoàn thành trước, rồi tính thêm trọng số theo thời lượng nếu sản phẩm thực sự cần. Không triển khai công thức đơn giản nhưng gọi đó là “tiến độ chính xác” nếu nó đưa ra kết quả gây hiểu nhầm.
+**By calculation complexity:** calculate progress by completed lesson count first, then weight by duration if genuinely needed. Never ship a naive formula labeled "exact progress" if it misleads users.
 
-**Theo tham số hoặc chính sách:** trước tiên hỗ trợ một ngưỡng có căn cứ, sau đó thêm các cấu hình khác. Ví dụ chính sách nhắc học một lần trước khi hỗ trợ lịch nhắc tùy chỉnh.
+**By parameter or policy:** support one grounded default first, then custom settings. For instance, one standard reminder timing before custom schedules.
 
-**Theo đầu vào và điều kiện biên:** ưu tiên đầu vào hợp lệ phổ biến, sau đó mở rộng định dạng đặc biệt; tuy nhiên kiểm tra đầu vào không hợp lệ mang tính an toàn vẫn phải có ngay.
+**By input and boundaries:** prioritize common valid inputs first, expanding special formats later—while keeping safety-critical invalid-input checks from day one.
 
-### Cách diễn đạt dễ kiểm thử
+### Writing Rules in Testable Language
 
-Tránh:
+Avoid:
 
-> “Hệ thống phải xử lý mọi tình huống tiến độ hợp lý.”
+> "The system must handle all reasonable progress scenarios."
 
-Nên dùng:
+Prefer:
 
-> “Với học viên đã đăng nhập, còn quyền truy cập và đang học dở bài A, khi chọn ‘Học tiếp’ trên trang khóa học thì hệ thống mở bài A và khôi phục điểm dừng đã lưu hợp lệ.”
+> "For a logged-in learner with active access who paused Lesson A mid-way, selecting 'Resume' on the course page opens Lesson A and restores the valid saved position."
 
-Một câu chuyện rõ ranh giới giúp nhóm thảo luận tiêu chí chấp nhận, thiết kế kiểm thử và biết khi nào cần mở rộng quy tắc.
+Clear boundaries help the team discuss acceptance criteria, design tests, and know when to expand rules.
 
-## 7. Sử dụng bảng quyết định để nhìn thấy các trường hợp
+## 7. Using Decision Tables to Expose Cases
 
-Khi có nhiều điều kiện kết hợp, thảo luận bằng văn bản dài rất dễ bỏ sót các trường hợp. **Bảng quyết định (decision table)** giúp tách quy tắc và xác định phản hồi mong đợi.
+When multiple conditions combine, long prose easily misses edge cases. A **decision table** isolates rules and defines expected responses.
 
-Ví dụ giản lược cho nút “Học tiếp”:
+Simplified example for the "Resume" button:
 
-| Đăng nhập | Có quyền học | Có bài đang dở | Mọi bài đã hoàn tất | Hành vi mong đợi |
+| Logged In | Course Access | In-Progress Lesson | All Lessons Finished | Expected Behavior |
 | --- | --- | --- | --- | --- |
-| Không | — | — | — | Yêu cầu đăng nhập trước khi truy xuất tiến độ cá nhân |
-| Có | Không | — | — | Không mở nội dung bị hạn chế; hiển thị trạng thái phù hợp |
-| Có | Có | Có | Không | Mở đúng bài đang dở tại tiến độ hợp lệ |
-| Có | Có | Không | Không | Đề xuất bài chưa học đầu tiên được phép truy cập |
-| Có | Có | Không | Có | Hiển thị hoàn thành hoặc hành động học lại theo chính sách |
+| No | — | — | — | Prompt login before accessing personal progress |
+| Yes | No | — | — | Do not open restricted content; show appropriate status |
+| Yes | Yes | Yes | No | Open the unfinished lesson at valid saved progress |
+| Yes | Yes | No | No | Suggest the first uncompleted accessible lesson |
+| Yes | Yes | No | Yes | Show completion state or review action per policy |
 
-Dấu “—” nghĩa là điều kiện không quyết định kết quả ở dòng đó. Bảng chỉ mô tả trường hợp mẫu; hệ thống thực tế còn có thể phải xét đăng ký khóa học, lịch mở bài, dữ liệu hết hạn và đồng bộ.
+A dash "—" means that condition does not affect the outcome in that row. This table shows sample cases; a real system may also consider enrollment status, release schedules, expired data, and sync states.
 
-Một cách tách theo bảng:
+One way to slice from this table:
 
-1. Dòng “Có quyền, có bài đang dở” là lát cắt cốt lõi có giá trị.
-2. Dòng “Không có bài đang dở, chưa hoàn tất” tạo hành vi riêng cho người mới.
-3. Dòng “Mọi bài đã hoàn tất” thêm quy tắc hoàn thành.
-4. Dòng “Không có quyền” **phải được bảo vệ ngay trong mọi xử lý truy cập**; giao diện thông báo chi tiết có thể thay đổi sau.
+1. Row "Has access, has unfinished lesson" is the core valuable slice.
+2. Row "No unfinished lesson, not all finished" gives new learners a starting flow.
+3. Row "All lessons finished" adds completion rules.
+4. Row "No access" **must be enforced immediately in every access check**; detailed explanation screens can evolve later.
 
-Bảng quyết định giúp xác định ranh giới, không tự động chứng minh các story độc lập hoặc có thể phát hành an toàn. Developers và người hiểu nghiệp vụ cần cùng xem xét hậu quả nếu trì hoãn từng dòng.
+Decision tables clarify boundaries; they do not automatically prove stories are independent or safe to release. Developers and domain experts must weigh consequences before deferring any row.
 
-## 8. Tách theo rủi ro: học sớm điều có thể làm thay đổi hướng
+## 8. Splitting by Risk: Learning Early What Might Change Direction
 
-Không phải story nào đem lại nhiều giá trị trực tiếp nhất cũng nên làm đầu tiên. Có những giả định kỹ thuật hoặc sản phẩm mà nếu sai sẽ khiến nhóm phải làm lại phần lớn giải pháp. Lúc đó, chọn lát cắt giúp **giảm rủi ro lớn** là hợp lý.
+The story delivering the most direct visible value is not always the smartest one to build first. Some technical or product assumptions would force major rework if wrong. Choosing a slice that **mitigates major risk** makes good sense then.
 
-### Những nhóm rủi ro phổ biến
+### Common Risk Categories
 
-| Nhóm rủi ro | Câu hỏi cần giải đáp | Bằng chứng hữu ích |
+| Risk Type | Question to Answer | Useful Evidence |
 | --- | --- | --- |
-| **Rủi ro giá trị** | Người dùng có thực sự gặp vấn đề và muốn thay đổi hành vi không? | Phỏng vấn trải nghiệm thực, quan sát tác vụ, thử nghiệm sản phẩm nhỏ |
-| **Rủi ro khả dụng** | Người dùng có hiểu và hoàn thành hành vi mong muốn không? | Prototype và usability test với người dùng phù hợp |
-| **Rủi ro khả thi kỹ thuật** | API, lưu trữ và cơ chế đồng bộ có hoạt động trong điều kiện quan trọng không? | Spike, proof of concept, kiểm thử tích hợp hoặc thử tải |
-| **Rủi ro tính đúng đắn/chất lượng** | Có mất tiến độ, truy cập sai quyền hay lỗi hồi quy nghiêm trọng không? | Kiểm thử tự động, kiểm thử điều kiện biên, đánh giá bảo mật phù hợp |
-| **Rủi ro phụ thuộc** | Nhóm có phải chờ API, quyền truy cập, thiết kế, dữ liệu hay phê duyệt từ bên khác không? | Hợp đồng tích hợp, môi trường thử, xác nhận phụ thuộc, phối hợp sớm |
-| **Rủi ro vận hành** | Có theo dõi, phát hành, rollback và xử lý sự cố được không? | Diễn tập triển khai, kiểm tra cảnh báo, thử phục hồi phù hợp |
+| **Value risk** | Do users truly face this problem and want to change behavior? | Contextual interviews, task observation, small product experiments |
+| **Usability risk** | Do users understand and complete the intended action? | Prototypes and usability tests with target users |
+| **Technical feasibility risk** | Do APIs, storage, and sync hold up under real conditions? | Spikes, proofs of concept, integration or load tests |
+| **Correctness / quality risk** | Could progress be lost, leaked across accounts, or regressed severely? | Automated tests, boundary tests, appropriate security reviews |
+| **Dependency risk** | Are we waiting on APIs, permissions, designs, data, or external approvals? | Integration contracts, test environments, early coordination |
+| **Operational risk** | Can we monitor, release, roll back, and handle incidents? | Deployment drills, alert checks, recovery tests |
 
-### Quy tắc ưu tiên đơn giản
+### Simple Prioritization Heuristic
 
-Đánh giá từng giả định theo bốn chiều:
+Evaluate each assumption across four dimensions:
 
-1. **Khả năng sai / mức bất định:** hiện có bao nhiêu bằng chứng tin cậy?
-2. **Tác động nếu sai:** mất giá trị, mất dữ liệu, chi phí làm lại hay ảnh hưởng uy tín ở mức nào?
-3. **Thời điểm cần biết:** phải quyết trước khi nhóm cam kết công việc lớn hoặc phụ thuộc kéo dài không?
-4. **Chi phí học:** có cách kiểm chứng sớm, an toàn và tương đối ít tốn kém không?
+1. **Likelihood of being wrong / uncertainty:** how much reliable evidence exists today?
+2. **Impact if wrong:** how severe is lost value, data corruption, rework cost, or reputational harm?
+3. **When we need to know:** must we decide before committing large effort or long dependencies?
+4. **Cost to learn:** is there a fast, safe, relatively cheap way to test it early?
 
-| Giả định | Bất định | Hậu quả nếu sai | Thứ tự xử lý gợi ý |
+| Assumption | Uncertainty | Impact if Wrong | Suggested Order |
 | --- | --- | --- | --- |
-| Học viên thực sự khó tìm lại bài đang học | Cao | Cao vì có thể xây sai tính năng | Quan sát người học và thử lát cắt giao diện sớm |
-| API tiến độ không bị ghi đè khi cập nhật đồng thời | Trung bình | Rất cao vì nguy cơ mất dữ liệu | Kiểm thử kỹ thuật và xác định chính sách xung đột trước khi mở rộng |
-| Biểu tượng trên nút màu xanh dễ nhận ra hơn màu xám | Trung bình | Thấp, dễ đảo ngược | Thử sau các rủi ro nền tảng |
-| Bên cung cấp dịch vụ xác thực sẽ cấp môi trường tuần tới | Cao | Cao vì chặn tích hợp | Xác nhận sớm, làm hợp đồng mô phỏng có kiểm chứng |
+| Learners actually struggle finding their paused lesson | High | High (risk building unwanted feature) | Observe learners and test a UI slice early |
+| Progress API avoids overwrites during concurrent updates | Medium | Very high (risk of data loss) | Run technical tests and define conflict rules before scaling |
+| A green button icon stands out more than gray | Medium | Low (easy to reverse) | Test after foundational risks |
+| Auth provider will deliver test environment next week | High | High (blocks integration) | Confirm early; build verifiable contract mocks |
 
-Các mức trên là **ví dụ định tính**, không phải phép tính xác suất. Đừng bịa điểm số chính xác để tạo cảm giác khách quan.
+These levels are **qualitative examples**, not probability calculations. Never invent fake numeric scores to simulate objectivity.
 
-### Kiểm chứng rủi ro bằng story hay bằng spike?
+### Testing Risk with a Story vs. a Spike
 
-Nếu có thể tạo **một hành vi sử dụng được và học từ nó**, ưu tiên story dọc. Ví dụ: “Học viên lưu và khôi phục tiến độ một bài trên cùng tài khoản” vừa mang giá trị vừa kiểm chứng cơ chế lưu trữ.
+If you can build **a usable behavior and learn from it**, prefer a vertical story. For example, "Learner saves and restores single-lesson progress on one account" both delivers value and verifies storage mechanics.
 
-Nếu cần tìm lời giải cho bất định kỹ thuật trước khi triển khai đầy đủ, nhóm có thể làm **spike có giới hạn thời gian**: dựng thử cách giải quyết xung đột đồng bộ và kiểm tra khả thi. Spike có đầu ra là kiến thức, bằng chứng, phương án kỹ thuật hoặc quyết định; **nó không tự động là Increment sử dụng được**. Sau spike, nhóm vẫn cần story hoàn chỉnh và tiêu chuẩn Done trước khi tuyên bố đã giao giá trị sản phẩm.
+If you must resolve technical uncertainty before full implementation, run a **timeboxed spike**: prototype sync conflict handling and test feasibility. A spike outputs knowledge, evidence, technical options, or a decision; **it is not automatically a usable Increment**. Afterward, the team still needs complete stories and DoD before claiming product value was delivered.
 
-Một spike tốt có câu hỏi rõ, thời gian dừng, cách đo và kết quả ra quyết định. Spike mơ hồ kiểu “nghiên cứu đồng bộ cho đến khi thấy ổn” dễ kéo dài vô hạn.
+A good spike has a clear question, stop time, evaluation method, and decision goal. Vague spikes like "research sync until it feels right" drag on endlessly.
 
-## 9. Kết hợp ba lăng kính trong cùng một backlog
+## 9. Combining All Three Lenses in One Backlog
 
-Khi lập kế hoạch, hãy xem ba góc nhìn như các bộ lọc liên tiếp:
+When planning, view the three lenses as sequential filters:
 
 ~~~mermaid
 flowchart TD
-    A["Nhu cầu lớn của người dùng"] --> B["Xác định hành trình tạo giá trị"]
-    B --> C["Chọn luồng đầu tiên<br/>có ích và quan sát được"]
-    C --> D["Làm rõ quy tắc bắt buộc,<br/>quy tắc có thể mở rộng"]
-    D --> E["Đánh giá rủi ro giá trị,<br/>kỹ thuật, chất lượng, phụ thuộc"]
-    E --> F["Viết một story nhỏ<br/>và tiêu chí chấp nhận"]
-    F --> G{"Có thể đạt Done<br/>và kiểm chứng giá trị?"}
-    G -->|Chưa| H["Điều chỉnh ranh giới,<br/>giảm phụ thuộc hoặc thử spike"]
+    A["Large user need"] --> B["Identify value-creating journey"]
+    B --> C["Pick first useful,<br/>observable flow"]
+    C --> D["Clarify mandatory rules vs.<br/>extensible rules"]
+    D --> E["Assess value, technical,<br/>quality, and dependency risks"]
+    E --> F["Write a small story<br/>and acceptance criteria"]
+    F --> G{"Can it reach Done<br/>and verify value?"}
+    G -->|Not yet| H["Adjust boundaries,<br/>decouple, or run a spike"]
     H --> F
-    G -->|Có| I["Ưu tiên, triển khai,<br/>kiểm tra và học"]
-    I --> J["Cập nhật thứ tự<br/>các lát cắt tiếp theo"]
+    G -->|Yes| I["Prioritize, build,<br/>verify, and learn"]
+    I --> J["Reorder upcoming<br/>slices"]
 ~~~
 
-Ví dụ, nếu hành trình “tiếp tục trên thiết bị khác” được nhiều học viên quan tâm nhưng nguy cơ ghi đè tiến độ lớn, nhóm có thể:
+For instance, if "resume on another device" attracts high learner interest yet carries severe overwrite risk, the team can:
 
-1. Chọn luồng sử dụng nhiều thiết bị làm mục tiêu.
-2. Tách quy tắc thành “đọc tiến độ từ máy chủ” và “cập nhật tiến độ theo nguyên tắc xử lý xung đột đã xác nhận”.
-3. Kiểm tra sớm rủi ro đồng thời/ghi đè bằng spike hoặc kiểm thử nhỏ.
-4. Giao story khôi phục đúng tiến độ với kiểm thử tích hợp, phân quyền, theo dõi lỗi và phạm vi người dùng phù hợp.
-5. Lấy phản hồi rồi quyết định có mở rộng sang đồng bộ offline phức tạp hay không.
+1. Target the multi-device user flow.
+2. Split rules into "read progress from server" and "update progress under confirmed conflict policy."
+3. Test concurrency/overwrite risk early with a spike or small integration test.
+4. Deliver the progress-restoration story with integration tests, authorization, monitoring, and an appropriate trial user scope.
+5. Gather feedback before deciding whether complex offline sync is worthwhile.
 
-Ở đây rủi ro không phải lý do để trì hoãn giá trị mãi mãi; nó giúp chọn **bằng chứng tối thiểu cần có trước khi mở rộng**.
+Here, risk is not an excuse to delay value forever; it identifies **the minimum evidence needed before expanding**.
 
-## 10. Ví dụ chi tiết: tách một yêu cầu thành các Increment tăng dần
+## 10. Detailed Example: Splitting a Request into Incremental Releases
 
-### 10.1. Epic ban đầu
+### 10.1. Initial Epic
 
-> “Là học viên, tôi muốn tiếp tục học từ nơi đã dừng trong mọi tình huống để giữ được tiến độ.”
+> "As a learner, I want to resume learning from where I stopped under every condition so that my progress is always preserved."
 
-Epic chứa mục tiêu hợp lý nhưng quá rộng. Nhóm phân tích theo luồng, quy tắc và rủi ro:
+The epic holds a valid goal yet is far too broad. The team analyzes across flow, rules, and risk:
 
-| Nhánh | Câu hỏi còn thiếu | Hành động khám phá |
+| Lens | Missing Question | Discovery Action |
 | --- | --- | --- |
-| Luồng | Học viên thường quay lại cùng thiết bị hay đổi thiết bị? | Phân tích hành vi theo tài khoản và phỏng vấn theo trải nghiệm đã xảy ra |
-| Quy tắc | “Tiến độ” là bài gần nhất, phút phát video hay câu hỏi đang làm? | Trao đổi người hiểu nghiệp vụ và viết ví dụ minh họa |
-| Rủi ro | Có thể mất tiến độ khi nhiều thiết bị cùng cập nhật? | Thử nghiệm đồng thời và kiểm thử tính đúng đắn |
-| Giá trị | Giảm thao tác tìm bài có làm người học quay lại nhiều hơn không? | Thử lát cắt “Học tiếp”, quan sát thời gian tìm bài và hành vi học tiếp |
+| Flow | Do learners mostly return on the same device or switch devices? | Analyze account behavior and interview based on real past sessions |
+| Rules | Does "progress" mean latest lesson, video timestamp, or active quiz question? | Consult domain experts and write concrete examples |
+| Risk | Could simultaneous updates across devices lose progress? | Test concurrency and correctness invariants |
+| Value | Does reducing search clicks actually bring learners back more often? | Trial a "Resume" slice; observe search time and continuation behavior |
 
-### 10.2. Chuỗi story minh họa
+### 10.2. Illustrative Story Sequence
 
-| Thứ tự minh họa | Story nhỏ | Lăng kính chính | Tiêu chí quan sát được |
+| Sample Order | Small Story | Primary Lens | Observable Verification |
 | --- | --- | --- | --- |
-| **S1** | Học viên đã đăng nhập, có quyền học, tiếp tục bài chưa hoàn thành trên cùng thiết bị đang trực tuyến | Luồng chính | Từ trang khóa học, nhấn “Học tiếp” mở đúng bài và vị trí lưu hợp lệ |
-| **S2** | Học viên mới chưa bắt đầu được dẫn đến bài đầu tiên có thể học | Quy tắc theo trạng thái | Không có tiến độ thì nút bắt đầu mở bài hợp lệ, không báo lỗi trống |
-| **S3** | Học viên hoàn tất bài đang học được gợi ý bài kế tiếp theo thứ tự khóa học | Quy tắc nghiệp vụ | Không quay lại bài cũ sai chính sách; đề xuất đúng bài tiếp theo |
-| **S4** | Học viên đăng nhập trên thiết bị thứ hai có thể tiếp tục từ tiến độ đã lưu | Luồng nhiều thiết bị | Truy xuất và hiển thị đúng tiến độ máy chủ; không lộ dữ liệu tài khoản khác |
-| **S5** | Tiến độ được bảo toàn khi hai thiết bị cập nhật gần nhau theo chính sách xung đột đã thống nhất | Rủi ro tính đúng đắn | Kiểm thử các tình huống xung đột, retry và dữ liệu không hợp lệ |
-| **S6** | Học viên đang học khi mất mạng có thể đồng bộ lại sau khi kết nối trở lại | Luồng ngoại lệ + rủi ro | Hiển thị trạng thái đồng bộ, tránh ghi đè sai, có thể phục hồi |
-| **S7** | Học viên nhận hướng dẫn rõ khi khóa học không còn quyền truy cập | Quy tắc quyền truy cập + UX | Không thể xem nội dung bị khóa; biết vì sao không thể tiếp tục |
+| **S1** | Logged-in learner with access resumes an unfinished lesson on the same online device | Main flow | Clicking "Resume" on course page opens exact lesson and valid saved spot |
+| **S2** | New learner with no progress is guided to the first accessible lesson | State rule | With zero progress, start action opens valid lesson without empty errors |
+| **S3** | Learner finishing a lesson is suggested the next lesson in course order | Business rule | Never sends them back to finished lesson wrongly; suggests right next lesson |
+| **S4** | Learner logging in on a second device resumes from saved server progress | Multi-device flow | Reads and displays server progress accurately; zero cross-account leaks |
+| **S5** | Progress is preserved under near-simultaneous updates per agreed conflict policy | Correctness risk | Tests covering conflicts, retries, and malformed payloads |
+| **S6** | Learner studying offline can sync once connectivity returns | Exception flow + risk | Shows sync status, prevents bad overwrites, recovers safely |
+| **S7** | Learner receives clear guidance when course access is revoked | Auth rule + UX | Restricted content blocked; clear explanation of why access stopped |
 
-**Chú ý:** Điều kiện phân quyền, tính đúng đắn dữ liệu cần thiết, kiểm thử, theo dõi lỗi và bảo mật áp dụng từ S1. S7 chỉ bổ sung **trải nghiệm giải thích** sau khi quyền truy cập đã được kiểm soát, không trì hoãn bảo vệ dữ liệu đến S7. Tương tự, việc xử lý xung đột không được để sau nếu S1 đã có thể gây mất dữ liệu trong vận hành thực tế.
+**Note:** Authorization, core data correctness, testing, error tracking, and security apply from S1. S7 only enhances **explanatory UX** after access checks are already enforced—never defer access protection until S7. Likewise, conflict handling cannot wait if S1 already exposes users to real data loss.
 
-Chuỗi này chỉ minh họa. Product Owner cùng nhóm có thể đổi thứ tự khi bằng chứng cho thấy một nhánh quan trọng hơn, phụ thuộc phải xử lý sớm hơn hoặc tính năng ban đầu cần giới hạn phạm vi rõ.
+This sequence is purely illustrative. The Product Owner and team can reorder whenever evidence highlights a higher-value branch, an urgent dependency, or tighter initial scope boundaries.
 
-### 10.3. Đọc một lát cắt từ đầu đến cuối
+### 10.3. Reading One Slice End-to-End
 
 Story S1:
 
-> **Là** học viên đã đăng nhập và có quyền vào khóa học, **tôi muốn** mở lại bài chưa hoàn thành ngay trên trang khóa học **để** tiếp tục học mà không phải tìm thủ công.
+> **As a** logged-in learner with access to a course, **I want to** reopen my unfinished lesson directly from the course page **so that** I can continue without searching manually.
 
-**Phạm vi:** Một học viên, một khóa học được phép truy cập, có bài dở dang; thao tác đang trực tuyến; hệ thống lưu và khôi phục vị trí hợp lệ. Không hứa hỗ trợ offline hoặc đồng bộ đồng thời nhiều thiết bị trong bản đầu nếu chưa có cơ chế đầy đủ và chưa mở quyền sử dụng cho các trường hợp đó.
+**Scope:** One learner, one authorized course, one unfinished lesson; performed online; system stores and restores valid position. Does not promise offline mode or multi-device concurrent sync in version one unless mechanisms exist and those cases are explicitly enabled.
 
-**Giá trị có thể quan sát:** Học viên tìm được bài dở và tiếp tục ngay. Nhóm có thể quan sát người dùng thực hiện nhiệm vụ và đo thời gian từ khi mở trang khóa học đến khi mở đúng bài, với dữ liệu đo tin cậy.
+**Observable value:** Learner locates the paused lesson and resumes immediately. The team can watch users complete the task and measure time from course page open to opening the right lesson using trustworthy telemetry.
 
-**Chất lượng bắt buộc:** Phân quyền, truy xuất tiến độ đúng tài khoản, kiểm thử tự động theo tiêu chí, xử lý dữ liệu không hợp lệ theo thiết kế, logging không lộ dữ liệu nhạy cảm và đạt Definition of Done.
+**Mandatory quality:** Authorization, account-scoped progress lookup, automated tests covering criteria, graceful handling of malformed data, logs free of sensitive PII, and meeting Definition of Done.
 
-### 10.4. Cùng một epic, những cách chia khác nhau
+### 10.4. Same Epic, Different Splits for Different Goals
 
-| Nếu mục tiêu hiện tại là... | Ưu tiên lát cắt... | Lý do |
+| If the current priority is... | Prioritize slice... | Why |
 | --- | --- | --- |
-| Xác minh người học có cần nút “Học tiếp” không | S1 với nhóm người dùng phù hợp | Nhận phản hồi về vấn đề và luồng chính sớm |
-| Giảm lỗi đồng bộ gây mất tiến độ hiện có | S5 hoặc kiểm chứng nền tảng tính đúng đắn trước khi mở rộng | Rủi ro dữ liệu quan trọng hơn giao diện mới |
-| Phục vụ người học chủ yếu trên điện thoại khác nhau | S4 có thể ưu tiên rất sớm | Luồng nhiều thiết bị là giá trị cốt lõi của phân khúc |
-| Tuân thủ yêu cầu quyền truy cập nội dung | Kiểm soát quyền trong mọi story, bổ sung S7 về giải thích | Tính an toàn bắt buộc, không phải tính năng tùy chọn |
+| Validate whether learners even use a "Resume" shortcut | S1 with an appropriate user group | Get early feedback on core value and flow |
+| Fix existing sync bugs losing user progress | S5 or foundational correctness checks before expanding | Data integrity outranks new UI |
+| Serve learners constantly switching phones | S4 much earlier | Multi-device flow is core value for that segment |
+| Enforce content licensing rules | Access checks in every story, plus S7 for guidance | Mandatory safety, not an optional feature |
 
-Không tồn tại một “danh sách story chuẩn” dùng được cho mọi sản phẩm. Thứ tự hợp lý phụ thuộc bằng chứng về giá trị, quy tắc bắt buộc và rủi ro thực tế.
+No universal "standard story list" fits every product. Proper order depends on value evidence, mandatory rules, and actual risks.
 
-## 11. Viết tiêu chí chấp nhận cho từng lát cắt
+## 11. Writing Acceptance Criteria for Each Slice
 
-**Acceptance criteria** mô tả điều kiện để một story được chấp nhận về mặt hành vi và nghiệp vụ. Nó cần rõ ràng, có thể kiểm tra và phù hợp ranh giới đã chọn. Đối với những hành vi có nhiều điều kiện, cú pháp **Given–When–Then** có thể giúp nhóm trao đổi bằng ví dụ cụ thể.
+**Acceptance criteria** specify behavioral and business conditions for a story to be accepted. They must be clear, testable, and aligned with chosen slice boundaries. When behaviors involve multiple conditions, **Given–When–Then** helps teams align using concrete examples.
 
-Ví dụ S1:
+Example S1:
 
 ~~~gherkin
-Feature: Tiếp tục bài đang học
+Feature: Resume unfinished lesson
 
-  Scenario: Học viên mở lại bài đang dở
-    Given học viên đã đăng nhập và còn quyền truy cập khóa học K
-      And học viên đã học dở bài B trong khóa học K
-      And hệ thống có tiến độ hợp lệ của học viên ở bài B
-    When học viên mở trang khóa học K và chọn "Học tiếp"
-    Then hệ thống mở bài B tại vị trí đã lưu
-      And không hiển thị tiến độ thuộc tài khoản khác
+  Scenario: Learner reopens an unfinished lesson
+    Given a learner is logged in and has access to course K
+      And the learner has an unfinished lesson B in course K
+      And the system holds valid progress for the learner on lesson B
+    When the learner opens course K and selects "Resume"
+    Then the system opens lesson B at the saved position
+      And does not display progress belonging to any other account
 
-  Scenario: Học viên không còn quyền truy cập
-    Given học viên đã đăng nhập nhưng không còn quyền truy cập khóa học K
-    When học viên yêu cầu tiếp tục bài B của khóa học K
-    Then hệ thống không trả về nội dung bài B
-      And hiển thị trạng thái không thể truy cập phù hợp
+  Scenario: Learner no longer has course access
+    Given a learner is logged in but no longer has access to course K
+    When the learner requests to resume lesson B in course K
+    Then the system does not return lesson B content
+      And displays an appropriate inaccessible status
 ~~~
 
-Tại sao có kịch bản “không còn quyền truy cập” dù S7 nằm sau? Vì **bảo vệ truy cập là quy tắc bắt buộc** từ lát cắt đầu tiên. S7 có thể hoàn thiện nội dung hướng dẫn và hướng xử lý khi bị hạn chế; S1 phải chặn việc trả nội dung ngay.
+Why include the "no access" scenario even though S7 comes later? Because **access protection is mandatory** from the very first slice. S7 refines helpful messages and recovery paths; S1 must block unauthorized content immediately.
 
-### Tách tiêu chí chấp nhận khỏi Definition of Done
+### Separating Acceptance Criteria from Definition of Done
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Answers the Question | Example |
 | --- | --- | --- |
-| **Acceptance criteria** | Story này phải hoạt động ra sao? | Nhấn “Học tiếp” mở đúng bài và vị trí cho học viên hợp lệ |
-| **Definition of Done** | Công việc phải đạt tiêu chuẩn chất lượng chung nào để Increment được xem là hoàn tất? | Code review, kiểm thử phù hợp, tích hợp, bảo mật, tài liệu/giám sát theo chuẩn tổ chức |
-| **Tiêu chí kiểm chứng outcome** | Sau khi giao, liệu giải pháp có thật sự tạo giá trị? | Thời gian tìm bài giảm và tỷ lệ hoàn thành thao tác học tiếp thay đổi theo hướng mong muốn |
+| **Acceptance criteria** | How must this specific story behave? | Clicking "Resume" opens the right lesson and position for eligible learners |
+| **Definition of Done** | What shared quality bar must work meet to count as a complete Increment? | Code reviewed, appropriate tests pass, integrated, secure, docs/monitoring per org standards |
+| **Outcome validation criteria** | Once shipped, did the solution truly deliver value? | Time to find lesson drops and resume completion shifts as hoped |
 
-Một story có thể đạt acceptance criteria và Definition of Done nhưng giả thuyết giá trị vẫn chưa được thị trường xác nhận. Khi đó, phản hồi từ người dùng cần quay trở lại backlog để điều chỉnh.
+A story can pass both acceptance criteria and Definition of Done while its value hypothesis remains unproven by users. User feedback must then flow back into the backlog for adaptation.
 
-## 12. Tách bằng ví dụ cụ thể: từ quy tắc mơ hồ đến các trường hợp
+## 12. Splitting with Concrete Examples: Turning Vague Rules into Cases
 
-Khi nhóm bất đồng về ý nghĩa “học xong”, hãy dùng **example mapping** hoặc bảng ví dụ:
+When the team disagrees on what "lesson finished" means, use **example mapping** or an example table:
 
-**Câu chuyện:** “Khi học viên hoàn thành một bài, hệ thống đề xuất bài tiếp theo.”
+**Story:** "When a learner finishes a lesson, the system suggests the next lesson."
 
-| Loại thẻ/thành phần | Ví dụ thảo luận | Kết quả mong muốn |
+| Card / Element | Discussion Example | Expected Result |
 | --- | --- | --- |
-| **Quy tắc** | Bài được đánh dấu hoàn thành khi học viên đạt điều kiện học của loại bài | Cần làm rõ điều kiện theo loại bài |
-| **Ví dụ** | Video đã xem đủ ngưỡng theo quy tắc khóa học | Đánh dấu hoàn thành; gợi ý bài hợp lệ tiếp theo |
-| **Ví dụ** | Bài trắc nghiệm chưa đạt điểm yêu cầu | Giữ trạng thái chưa hoàn thành; hướng dẫn làm lại |
-| **Ví dụ** | Bài cuối cùng của khóa học đã hoàn tất | Thông báo hoàn thành thay vì gợi ý bài không tồn tại |
-| **Câu hỏi chưa biết** | Bài được mở có điều kiện tiên quyết từ mô-đun khác không? | Cần quyết định quy tắc quyền học trước khi xác nhận story |
+| **Rule** | A lesson is marked finished when the learner meets that lesson type's completion rule | Clarify rule per lesson type |
+| **Example** | Video watched past course-configured threshold | Mark finished; suggest next valid lesson |
+| **Example** | Quiz score below passing threshold | Keep unfinished; guide learner to retry |
+| **Example** | Final lesson of the course finished | Show course completion instead of suggesting a nonexistent lesson |
+| **Open Question** | Can the next lesson have unmet module prerequisites? | Must decide access rule before confirming story |
 
-Các tấm thẻ ví dụ cho thấy quy tắc “hoàn thành” chứa nhiều chính sách. Có thể chọn **loại bài được sử dụng nhiều nhất** cho lát cắt đầu tiên, sau đó bổ sung loại bài khác. Nhưng tiêu chí nào bắt buộc từ đầu phải thống nhất với người hiểu nghiệp vụ và hậu quả khi hỗ trợ chưa đủ.
+Example cards reveal that "finished" hides several policies. You can pick the **most common lesson type** for slice one and add other types later. Still, agree with domain experts on baseline expectations and consequences of partial support.
 
-### Khi nào nên tách một quy tắc thành story riêng?
+### When Should a Rule Become Its Own Story?
 
-Một quy tắc đáng tách khi nó tạo ra **hành vi mới có thể quan sát**, có lợi ích hoặc rủi ro rõ, và có thể làm hoàn chỉnh trong một phạm vi nhỏ. Ngược lại, quy tắc chỉ là điều kiện kiểm tra an toàn chung (như “không được xem dữ liệu của người khác”) thường nên là phần bắt buộc của mọi story liên quan.
+A rule warrants its own story when it introduces **a new observable behavior** with clear value or risk and can be completed cleanly in a small scope. By contrast, cross-cutting safety rules (like "never view another user's data") belong as mandatory baseline checks on every relevant story.
 
-Tránh tạo story vô nghĩa như “Là hệ thống, tôi muốn kiểm tra quyền truy cập để hợp lệ” nếu điều đó chỉ là một phần kỹ thuật của hành vi người dùng và chưa có lợi ích độc lập để kiểm chứng. Tuy nhiên, một công việc cải thiện hạ tầng an toàn có thể là backlog item kỹ thuật chính đáng khi cần; không nhất thiết gượng ép nó vào mẫu “Là người dùng...”.
+Avoid hollow stories like "As the system, I want to check permissions to be valid" if it is just an internal technical check of a user action without standalone verifiable benefit. Yet legitimate security infrastructure upgrades can be valid technical backlog items without forcing "As a user..." syntax.
 
-## 13. Kiểm tra kích thước và chất lượng của story trước khi nhận làm
+## 13. Checking Story Size and Quality Before Starting
 
-Một tiêu chí tham khảo quen thuộc là **INVEST**:
+A familiar reference checklist is **INVEST**:
 
-| Tiêu chí | Câu hỏi thực tế |
+| Criterion | Practical Question |
 | --- | --- |
-| **Independent — tương đối độc lập** | Story có thể được ưu tiên, triển khai và kiểm tra mà không buộc hoàn tất một loạt story khác cùng lúc không? |
-| **Negotiable — có thể thương lượng** | Nhóm còn không gian trao đổi giải pháp, phạm vi và cách triển khai không? |
-| **Valuable — có giá trị** | Người dùng hoặc bên nhận giá trị được lợi gì sau lát cắt này? |
-| **Estimable — có thể ước lượng hợp lý** | Bất định đã đủ rõ để dự báo phạm vi/năng lực tương đối chưa? |
-| **Small — đủ nhỏ** | Có khả năng hoàn thành với chất lượng cần thiết trong nhịp làm việc hiện tại không? |
-| **Testable — có thể kiểm tra** | Có ví dụ và kết quả quan sát được để xác định chấp nhận không? |
+| **Independent** | Can the story be prioritized, built, and tested without forcing a chain of other stories at once? |
+| **Negotiable** | Is there room to discuss implementation, scope, and approach? |
+| **Valuable** | What benefit do users or beneficiaries gain from this slice? |
+| **Estimable** | Is uncertainty clear enough to gauge relative scope and effort? |
+| **Small** | Can it be finished at required quality within the current work cadence? |
+| **Testable** | Are there concrete examples and observable results to confirm acceptance? |
 
-INVEST là **heuristic** (bộ câu hỏi hỗ trợ) chứ không phải bộ luật tuyệt đối. Một số story vẫn có phụ thuộc hoặc khó ước lượng do công nghệ mới; lúc đó nhóm cần nhận diện và giảm rủi ro thay vì che giấu.
+INVEST is a **heuristic** (a thinking aid), not an absolute law. Some stories carry real dependencies or estimation uncertainty from new tech; surface and mitigate those risks instead of hiding them.
 
-### Một bảng rà soát nhanh
+### Quick Review Table
 
-| Câu hỏi | Nếu câu trả lời là “không” |
+| Question | If the Answer Is "No" |
 | --- | --- |
-| Story mô tả được một kết quả sử dụng cụ thể? | Quay lại xác định nhu cầu/hành vi; xem đang mô tả task kỹ thuật hay không |
-| Có thể kiểm thử từ góc nhìn người dùng/nghiệp vụ? | Bổ sung ví dụ và acceptance criteria |
-| Có thể hoàn thành qua các lớp cần thiết? | Giảm phạm vi theo luồng/quy tắc, tháo phụ thuộc |
-| Quy tắc an toàn bắt buộc có mặt? | Bổ sung vào lát cắt hiện tại; không coi là chuyện “làm sau” |
-| Có dữ liệu hoặc cách lấy phản hồi? | Làm rõ giả thuyết giá trị và cách quan sát |
-| Các điều kiện còn lại đã được ghi vào backlog? | Ghi nhận biến thể/ngoại lệ để tránh quên khi giao phần đầu |
+| Does the story describe a concrete usage outcome? | Revisit the user need/behavior; check if it is actually a technical task |
+| Can it be tested from a user/business viewpoint? | Add concrete examples and acceptance criteria |
+| Can it finish across needed layers? | Narrow scope by flow/rule; decouple dependencies |
+| Are mandatory safety rules included? | Put them in the current slice; never defer them |
+| Is there data or a way to gather feedback? | Clarify the value hypothesis and how to observe it |
+| Are deferred cases captured in the backlog? | Record variants/exceptions so they are not forgotten after slice one |
 
-“Đủ nhỏ” không có nghĩa bắt buộc mọi story phải cùng số giờ hay cùng số story point. Kích thước hợp lý phụ thuộc khả năng nhóm, độ phức tạp, tiêu chuẩn Done và mức bất định. Nếu story thường xuyên bị kéo qua nhiều chu kỳ, hãy kiểm tra cách tách và các trở ngại hệ thống thay vì chỉ ép ước lượng thấp hơn.
+"Small enough" does not mean every story must take identical hours or story points. Reasonable size depends on team capability, complexity, DoD standards, and uncertainty. If stories repeatedly spill across cycles, inspect splitting habits and systemic blockers rather than pressuring lower estimates.
 
-## 14. Những mẫu tách dễ gây ra backlog sai
+## 14. Splitting Anti-Patterns That Create Bad Backlogs
 
-### 14.1. Tách theo tầng kỹ thuật rồi gọi mỗi tầng là user story
+### 14.1. Splitting by Tech Layer and Calling Each a User Story
 
-> Story A: tạo bảng tiến độ. Story B: viết REST API. Story C: làm nút giao diện.
+> Story A: create progress table. Story B: build REST API. Story C: build UI button.
 
-Các công việc này có thể là **task** cần thiết, nhưng chỉ khi chúng được kết nối thành một trải nghiệm hoàn chỉnh, người dùng mới nhận được giá trị. Nếu không thể giao tăng dần, nhóm nên đặt chúng dưới cùng một story dọc và phối hợp để đạt Done.
+These may be necessary **tasks**, yet users get zero value until all connect into a complete experience. Whenever possible, keep them under one vertical story and collaborate to reach Done.
 
-### 14.2. Tách đến mức mỗi story chỉ thay đổi một dòng chữ
+### 14.2. Splitting So Fine Each Story Changes One Text Label
 
-Story “Thêm nhãn nút”, “Thêm màu nút”, “Thêm icon” có thể khiến backlog dài nhưng thiếu mối liên hệ với nhu cầu. Thường chúng là bước hoàn thiện giao diện hoặc task của một story lớn hơn. Chỉ nên xem như story độc lập nếu một thay đổi thật sự là giả thuyết giá trị có thể kiểm chứng độc lập.
+Stories like "Add button label," "Set button color," and "Add icon" bloat the backlog while losing connection to user needs. Usually these are UI polish steps or tasks inside a larger story. Treat a tiny tweak as an independent story only when it genuinely tests an independent value hypothesis.
 
-### 14.3. Cố làm đường đi đẹp nhưng bỏ qua điều kiện an toàn
+### 14.3. Building a Pretty Happy Path While Skipping Safety
 
-“Phát hành nhanh trước, sau mới thêm phân quyền” không phải cách tách hợp lý nếu hệ thống có thể lộ dữ liệu. Quy tắc bắt buộc về bảo mật, tính đúng đắn và quyền truy cập phải được thỏa mãn ngay trong phần giao.
+"Ship fast first, add authorization later" is an unsafe split if user data can leak. Mandatory rules for security, correctness, and access control must hold inside the shipped increment.
 
-### 14.4. Gom toàn bộ ngoại lệ vào một story cuối cùng
+### 14.4. Dumping All Exceptions into One Final Story
 
-Story “Xử lý mọi trường hợp đặc biệt” không rõ ranh giới, khó ước lượng và khó kiểm thử. Nên phân loại ngoại lệ theo nguyên nhân: mất mạng, hết quyền truy cập, trạng thái hoàn thành, dữ liệu cũ, đồng bộ đồng thời. Ngoại lệ rủi ro cao cần được xử lý sớm hơn.
+A story like "Handle all edge cases" lacks boundaries, resists estimation, and is hard to test. Group exceptions by cause: network loss, revoked access, completion state, legacy data, concurrent sync. High-risk exceptions belong much earlier.
 
-### 14.5. Dùng thứ tự “dễ làm trước” thay cho giá trị và rủi ro
+### 14.5. Ordering by "Easiest First" Instead of Value and Risk
 
-Xử lý màu giao diện rất nhanh nhưng giả định nền tảng về đồng bộ sai có thể khiến toàn bộ thiết kế phải làm lại. Ưu tiên tốt kết hợp **giá trị, bất định, hậu quả và phụ thuộc**, không chỉ sự thuận tiện của người thực hiện.
+Polishing button colors is fast, yet getting foundational sync assumptions wrong can force rewriting the whole architecture. Good ordering combines **value, uncertainty, impact, and dependencies**, not merely developer convenience.
 
-### 14.6. Tách xong nhưng không định nghĩa giới hạn hỗ trợ
+### 14.6. Splitting Without Defining Support Boundaries
 
-Nếu sản phẩm chỉ hỗ trợ tiếp tục học trên cùng thiết bị, giao diện và tài liệu không nên tạo kỳ vọng “đồng bộ mọi thiết bị” khi chưa triển khai. Cần định nghĩa rõ điều được hỗ trợ, cho đúng nhóm người dùng dùng thử nếu cần và có phương án chuyển đổi khi mở rộng.
+If the product only supports resuming on the same device, UI and docs must not imply "cross-device sync everywhere" before it exists. Clearly state supported boundaries, target trial groups, and migration plans when expanding.
 
-### 14.7. Tối ưu số story hoàn thành thay vì kết quả
+### 14.7. Optimizing Completed Story Counts Instead of Outcomes
 
-Tăng số ticket Done có thể do story bị chia vụn, chưa chắc làm giá trị tới người dùng nhanh hơn. Theo dõi cả **thời gian từ ý tưởng đến phần sử dụng được, chất lượng, phản hồi và outcome**, không xếp hạng cá nhân theo số story đóng.
+Higher Done counts can come purely from slicing tickets tiny without getting value to users any faster. Track **time from idea to usable increment, quality, feedback, and outcomes**, never ranking individuals by closed story counts.
 
-## 15. Tách story và phối hợp trong Scrum
+## 15. Story Splitting and Collaboration in Scrum
 
-Trong Scrum, Product Backlog là danh sách được sắp xếp thứ tự về những gì cần để cải thiện sản phẩm. **Product Backlog refinement** là hoạt động liên tục nhằm làm các mục nhỏ hơn và rõ hơn; nó không phải một sự kiện bắt buộc có thời lượng cố định trong Scrum Guide.
+In Scrum, the Product Backlog is an ordered list of what is needed to improve the product. **Product Backlog refinement** is the ongoing activity of making items smaller and clearer; it is not a mandatory timeboxed event in the Scrum Guide.
 
-Nhóm có thể sử dụng ba lăng kính tách story khi refinement:
+Teams can apply the three splitting lenses during refinement:
 
-1. **Product Owner** làm rõ mục tiêu, giá trị, thứ tự ưu tiên và các giả định sản phẩm cần kiểm chứng.
-2. **Developers** trao đổi các luồng, quy tắc, rủi ro kỹ thuật, phụ thuộc, cách kiểm thử và phạm vi có thể đưa tới Done.
-3. **Người hiểu nghiệp vụ, thiết kế, vận hành, bảo mật hoặc người dùng** bổ sung các trường hợp thực tế trong phạm vi cần thiết.
-4. **Scrum Master** hỗ trợ Scrum Team hiểu và thực hành refinement hiệu quả, tháo gỡ trở ngại; không thay quyền quyết định Product Backlog của Product Owner.
+1. **Product Owner** clarifies goals, value, priority order, and product assumptions needing verification.
+2. **Developers** examine flows, rules, technical risks, dependencies, testability, and what scope can reach Done.
+3. **Domain experts, design, ops, security, or users** contribute real-world edge cases within relevant scope.
+4. **Scrum Master** helps the Scrum Team understand and practice effective refinement and remove impediments, without overriding the Product Owner's Product Backlog accountability.
 
-### Liên hệ với Sprint Goal
+### Link to the Sprint Goal
 
-Sprint Goal là mục tiêu chung của Sprint, không phải một tập hợp ticket không liên quan. Nếu Sprint Goal là “Học viên đã đăng nhập có thể trở lại đúng bài đang học”, nhóm có thể chọn story S1 cùng công việc chất lượng cần thiết. Các story nâng cao như đa thiết bị hoặc offline có thể đưa vào Sprint sau khi có bằng chứng và năng lực.
+A Sprint Goal is a shared objective for the Sprint, not a grab bag of unrelated tickets. If the Sprint Goal is "Logged-in learners can return directly to their current lesson," the team can select story S1 along with required quality work. Advanced stories like multi-device or offline support wait for a later Sprint once evidence and capacity align.
 
-Khi xuất hiện thông tin mới, Developers và Product Owner có thể thương lượng phạm vi để bảo vệ Sprint Goal và Definition of Done. **Đổi phạm vi hợp lý không đồng nghĩa bỏ tiêu chuẩn chất lượng.**
+As new insights emerge, Developers and the Product Owner renegotiate scope to protect the Sprint Goal and Definition of Done. **Sensible scope adjustment never means lowering quality standards.**
 
-### Một Increment hoàn chỉnh có thể nhỏ
+### A Complete Increment Can Be Small
 
-Increment không phải đợi đủ mọi khả năng của epic mới có ích. Một luồng “tiếp tục bài dở trên cùng thiết bị” đạt Definition of Done, giới hạn người dùng phù hợp và có thể sử dụng thực tế đã giúp nhóm học sớm. Increment có thể được phát hành trong Sprint khi sẵn sàng; Scrum không bắt buộc chờ đến cuối Sprint.
+An Increment does not have to wait for an entire epic's features to be useful. A "resume unfinished lesson on same device" flow meeting Definition of Done within a fitting user scope already lets the team learn early. Increments can even release mid-Sprint once ready; Scrum does not force waiting until Sprint end.
 
-## 16. Tách story và quản lý dòng công việc bằng Kanban
+## 16. Story Splitting and Flow Management in Kanban
 
-Kanban giúp nhóm trực quan hóa những story đang được xử lý, giới hạn WIP và nhìn ra nút thắt. Tách quá lớn khiến item nằm lâu trong “Doing” và khó nhận phản hồi; tách quá nhỏ có thể tăng chi phí điều phối và làm số đo throughput trở nên khó diễn giải.
+Kanban helps teams visualize active stories, limit WIP, and spot bottlenecks. Splitting too large leaves items aging in "Doing" and delays feedback; splitting too tiny inflates coordination overhead and distorts throughput metrics.
 
-Ví dụ workflow:
+Example workflow:
 
 ~~~text
-Đã làm rõ → Sẵn sàng → Đang phát triển → Review/kiểm thử → Hoàn tất
-                WIP theo chính sách của nhóm ở các bước đang xử lý
+Refined → Ready → In Development → Review / Test → Done
+                  WIP limits per team policy across active stages
 ~~~
 
-Các chỉ số hỗ trợ:
+Supporting metrics:
 
-| Chỉ số | Ý nghĩa | Tín hiệu liên quan việc tách story |
+| Metric | Meaning | Signal Related to Story Splitting |
 | --- | --- | --- |
-| **Cycle time** | Thời gian từ mốc bắt đầu đến mốc hoàn tất được định nghĩa | Story lớn hoặc phụ thuộc nhiều có thể tạo thời gian hoàn tất dài và biến thiên cao |
-| **Work item age** | Tuổi của item đang thực hiện | Câu chuyện quá rộng hoặc bị kẹt ở quy tắc chưa rõ sẽ ngày càng già |
-| **WIP** | Số item đã bắt đầu nhưng chưa Done | Nếu quá nhiều story dở dang, nên hoàn thành lát cắt hiện tại trước khi nhận thêm |
-| **Throughput** | Số item hoàn tất trong một khoảng thời gian | Chỉ có ý nghĩa khi hiểu kích thước và loại công việc; không dùng làm “điểm năng suất” tuyệt đối |
+| **Cycle time** | Elapsed time from defined start point to completion point | Oversized or heavily coupled stories drive long, erratic cycle times |
+| **Work item age** | Age of an item still in flight | Broad stories or unclear rules cause items to keep aging |
+| **WIP** | Number of started, unfinished items | If active WIP piles up, finish current slices before pulling new ones |
+| **Throughput** | Items completed per time window | Meaningful only alongside item size and work type; never an absolute "productivity score" |
 
-**Thay đổi cách tách story sẽ làm thay đổi ý nghĩa của chỉ số.** Nếu hôm qua mỗi ticket bằng một luồng hoàn chỉnh, hôm nay mỗi ticket chỉ là một thay đổi CSS, throughput tăng không chứng minh nhóm giao giá trị nhanh hơn. Cần giữ định nghĩa loại công việc nhất quán hoặc chú thích rõ khi có thay đổi.
+**Changing how you split stories changes what your metrics mean.** If yesterday one ticket equaled a full user flow and today one ticket equals a CSS tweak, rising throughput does not prove faster value delivery. Keep work-item sizing consistent or annotate shifts explicitly.
 
-Nhóm có thể đặt chính sách: “Một item chỉ vào Ready khi có mục tiêu giá trị, luồng/điều kiện chính, tiêu chí chấp nhận và phụ thuộc quan trọng đã được làm rõ đủ”. Nhưng chính sách phải phù hợp ngữ cảnh, được nhóm xem xét khi dữ liệu chỉ ra vấn đề.
+Teams can define a policy: "An item enters Ready only when value goal, main flow/conditions, acceptance criteria, and key dependencies are clear enough." Keep policies pragmatic and revisit them when flow data exposes friction.
 
-## 17. XP giúp những lát cắt nhỏ vẫn an toàn khi thay đổi
+## 17. XP Keeps Small Slices Safe to Change
 
-Tách theo luồng và quy tắc thường làm nhóm thay đổi cùng một phần hệ thống nhiều lần. Nếu mỗi lần sửa đều làm hỏng hành vi đã có, lợi ích giao tăng dần sẽ mất đi. Các thực hành kỹ thuật thường gắn với **Extreme Programming (XP)** giúp giảm rủi ro đó:
+Splitting by flow and rules often means touching the same parts of the codebase repeatedly. If each edit breaks prior behavior, incremental delivery loses its advantage. Engineering practices commonly associated with **Extreme Programming (XP)** curb that risk:
 
-- **Test-Driven Development (TDD)** phù hợp giúp định nghĩa và kiểm tra hành vi từng lát cắt, nhất là quy tắc nghiệp vụ.
-- **Refactoring** cải thiện cấu trúc mã trong khi giữ hành vi cũ, giảm chi phí mở rộng quy tắc.
-- **Continuous Integration (CI)** phát hiện xung đột và lỗi tích hợp sớm khi nhiều story đi qua cùng các lớp kỹ thuật.
-- **Pair programming/code review** hỗ trợ trao đổi hiểu biết về trường hợp biên và quyết định thiết kế.
-- **Small releases** giúp nhận phản hồi sớm với thay đổi nhỏ, hạn chế lượng chức năng chưa được kiểm chứng.
+- **Test-Driven Development (TDD)** defines and checks behavior per slice, especially business rules.
+- **Refactoring** improves code structure while preserving existing behavior, keeping future rule additions cheap.
+- **Continuous Integration (CI)** detects merge conflicts and integration errors early as multiple stories touch shared layers.
+- **Pair programming / code review** spreads understanding of edge cases and design choices.
+- **Small releases** gather early feedback on focused changes, limiting unverified work.
 
-### Ví dụ TDD cho quy tắc chọn bài tiếp theo
+### TDD Example for Next-Lesson Selection Rules
 
 ~~~text
 Red:
-  Khi học viên chưa hoàn thành bài B,
-  "Học tiếp" phải mở bài B, không nhảy sang bài C.
+  When learner has not finished lesson B,
+  "Resume" must open lesson B, not jump to lesson C.
 
 Green:
-  Viết lượng mã nhỏ nhất để quy tắc được đáp ứng.
+  Write the minimal code needed to satisfy the rule.
 
 Refactor:
-  Tách logic chọn bài thành hàm có tên rõ,
-  giữ các kiểm thử cũ luôn chạy qua.
+  Extract lesson-selection logic into a clearly named function,
+  keeping all prior tests green.
 
-Story kế tiếp:
-  Khi bài B đã hoàn thành, chọn bài C hợp lệ
-  theo chính sách khóa học.
+Next story:
+  Once lesson B is finished, select valid lesson C
+  per course policy.
 ~~~
 
-TDD không thay thế kiểm thử tích hợp, kiểm thử bảo mật hay kiểm chứng giá trị người dùng. Nó giúp nhóm mở rộng nhiều trường hợp nghiệp vụ mà vẫn duy trì tín hiệu chất lượng trong quá trình thay đổi.
+TDD does not replace integration testing, security testing, or user value validation. It helps the team add business cases smoothly while preserving strong quality signals during change.
 
-## 18. Quy trình workshop tách story trong 45–60 phút
+## 18. A 45–60 Minute Story-Splitting Workshop Flow
 
-Một buổi refinement có Product Owner, Developers và đại diện nghiệp vụ có thể diễn ra theo sáu bước dưới đây. Thời lượng chỉ là gợi ý để tập trung, không phải quy định Scrum:
+A refinement session with Product Owner, Developers, and domain representatives can follow six steps. Timings are suggestions for focus, not Scrum rules:
 
-| Bước | Thời gian gợi ý | Hoạt động | Sản phẩm đầu ra |
+| Step | Suggested Time | Activity | Output |
 | --- | --- | --- | --- |
-| 1. Nhắc mục tiêu | 5 phút | Làm rõ người dùng, vấn đề, outcome và lý do ưu tiên | Một câu mục tiêu giá trị |
-| 2. Vẽ hành trình | 10 phút | Liệt kê bước, luồng chính và nhánh khác | Bản đồ luồng sử dụng |
-| 3. Làm rõ quy tắc | 10–15 phút | Viết điều kiện, ví dụ đúng/sai, tình huống biên | Bảng quy tắc và câu hỏi chưa rõ |
-| 4. Nhìn rủi ro | 10 phút | Đánh giá giả định giá trị, kỹ thuật, dữ liệu, an toàn và phụ thuộc | Những rủi ro cần chứng minh sớm |
-| 5. Đề xuất lát cắt | 10–15 phút | Chọn một story nhỏ có thể Done, gắn acceptance criteria và giới hạn hỗ trợ | Story đầu tiên và các story tiếp theo |
-| 6. Kiểm tra và quyết định | 5 phút | Hỏi giá trị, độc lập tương đối, cách đo, chất lượng, thứ tự ưu tiên | Backlog được tinh chỉnh và chủ sở hữu câu hỏi mở |
+| 1. Restate goal | 5 min | Clarify user, problem, outcome, and why prioritize now | One value-goal sentence |
+| 2. Map journey | 10 min | List steps, main flow, and alternate branches | Flow map |
+| 3. Clarify rules | 10–15 min | Write conditions, pass/fail examples, boundary cases | Rule table and open questions |
+| 4. Spot risks | 10 min | Assess value, tech, data, safety, and dependency assumptions | Risks needing early proof |
+| 5. Propose slices | 10–15 min | Pick one small story able to reach Done with AC and clear limits | First slice and follow-up stories |
+| 6. Review & decide | 5 min | Check value, independence, measurement, quality, priority | Refined backlog and question owners |
 
-### Minh họa cuộc trao đổi
+### Sample Dialogue
 
-**Product Owner:** “Học viên phàn nàn không tìm lại được bài đang học. Chúng ta muốn giảm thời gian họ mất để tiếp tục.”
+**Product Owner:** "Learners complain they cannot find where they stopped. We want to cut the time they spend resuming."
 
-**Developer:** “Ở bản đầu, một người học đã đăng nhập trên cùng thiết bị có thể mở bài dở chỉ bằng một nút. Đồng bộ nhiều thiết bị rủi ro hơn vì cập nhật cạnh tranh.”
+**Developer:** "For version one, a logged-in learner on the same device can reopen their unfinished lesson with one button. Cross-device sync is riskier because of concurrent writes."
 
-**Người hiểu nghiệp vụ:** “Nhưng phải kiểm tra quyền truy cập khóa học từ đầu; chúng ta không thể cho người hết quyền mở bài cũ.”
+**Domain Expert:** "We still must check course access from the start; users who lost access cannot open old lessons."
 
-**Tester:** “Tôi đề xuất bảng ví dụ cho đang học, chưa bắt đầu, đã hoàn thành, hết quyền. Luồng đang học là story đầu, phân quyền là điều kiện bắt buộc.”
+**Tester:** "I suggest an example table for in-progress, unstarted, completed, and revoked access. In-progress is story one; authorization is mandatory."
 
-**Product Owner:** “Đồng ý. Chúng ta ưu tiên luồng đang học trong phạm vi an toàn, đồng thời thử nghiệm kỹ thuật cho xung đột dữ liệu trước khi mở rộng nhiều thiết bị. Sau bản đầu sẽ quan sát người dùng có thực sự tìm bài nhanh hơn không.”
+**Product Owner:** "Agreed. Let's prioritize the in-progress flow safely while running a technical check on data conflicts before expanding cross-device. After slice one, we'll see if users actually find lessons faster."
 
-Điểm hữu ích của cuộc trao đổi là **mỗi góc nhìn làm rõ một phần bất định**, không phải một bên “viết story xong rồi giao cho bên khác thực hiện”.
+The magic of this conversation is that **each perspective resolves a different piece of uncertainty**, rather than one side "writing a story and tossing it over the wall."
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-### Bài tập A — Nhận diện story dọc và task kỹ thuật
+### Exercise A — Identify Vertical Stories vs. Technical Tasks
 
-Phân loại những hạng mục sau:
+Classify these items:
 
-1. “Tạo bảng lưu giỏ hàng trong database.”
-2. “Là khách đã đăng nhập, tôi muốn thêm một sản phẩm còn hàng vào giỏ để tiếp tục mua sau.”
-3. “Viết endpoint POST cho chức năng lưu tiến độ.”
-4. “Là học viên đang học dở, tôi muốn nhấn ‘Học tiếp’ và mở đúng bài để không tìm thủ công.”
-5. “Tạo bộ kiểm thử hồi quy cho việc từ chối truy cập dữ liệu tiến độ người dùng khác.”
+1. "Create shopping-cart table in database."
+2. "As a logged-in shopper, I want to add an in-stock item to my cart so that I can buy it later."
+3. "Write POST endpoint for saving progress."
+4. "As an in-progress learner, I want to click 'Resume' and open the right lesson without manual search."
+5. "Create regression test suite verifying denial of access to another user's progress."
 
-**Gợi ý:** (2) và (4) là những story theo hành vi người dùng có thể phát triển thành lát cắt dọc. (1), (3) và (5) là các task kỹ thuật hoặc công việc chất lượng có thể nằm trong story hoặc là backlog item kỹ thuật cần thiết. Task không phải không quan trọng; vấn đề là **cách nhận diện giá trị và trạng thái hoàn tất**.
+**Hint:** (2) and (4) are user-behavior stories suitable for vertical slicing. (1), (3), and (5) are technical tasks or quality work belonging inside stories or as justified technical backlog items. Tasks still matter; the key is **identifying value and completion correctly**.
 
-### Bài tập B — Tách theo ba lăng kính
+### Exercise B — Split Using All Three Lenses
 
-Epic: “Là người mua hàng, tôi muốn áp mã khuyến mãi khi thanh toán để nhận ưu đãi phù hợp.”
+Epic: "As a shopper, I want to apply promo codes at checkout so that I receive eligible discounts."
 
-Hãy đề xuất ít nhất ba story, lần lượt giải thích:
+Propose at least three stories, explaining each by lens:
 
-- **Theo luồng sử dụng:** Người mua nhập một mã hợp lệ rồi thấy tổng tiền được cập nhật; biến thể có mã tự động hoặc sửa mã sau đó.
-- **Theo quy tắc nghiệp vụ:** Mã giảm theo phần trăm, giảm số tiền cố định, chỉ áp dụng cho một nhóm sản phẩm, giới hạn mỗi tài khoản hoặc thời gian hiệu lực.
-- **Theo rủi ro:** Không cho dùng lại mã một lần, tránh giảm tiền âm, chống cập nhật đồng thời khiến khuyến mãi bị tính sai, bảo đảm tổng thanh toán chính xác.
+- **By user flow:** Shopper enters one valid code and sees updated order total; variants for auto-applied codes or editing codes come later.
+- **By business rules:** Percentage discount, fixed-amount discount, product-category restrictions, per-account limits, or expiration dates.
+- **By risk:** Block reusing single-use codes, prevent negative totals, prevent race conditions double-applying discounts, ensure accurate payment totals.
 
-**Điều kiện:** Không được tách để một story “giảm giá đơn giản” cho phép thu sai tiền hoặc bỏ qua các kiểm soát bắt buộc. Nếu quy tắc an toàn chưa được giải quyết, phần đó phải được kiểm chứng và triển khai trước khi giao chức năng thanh toán.
+**Constraint:** Never split so a "simple discount" story charges wrong totals or skips mandatory guards. If safety rules are unsolved, verify and enforce them before shipping checkout functionality.
 
-### Bài tập C — Chọn story đầu tiên
+### Exercise C — Pick the First Story
 
-Giả sử nghiên cứu cho thấy:
+Suppose research shows:
 
-- 70% người dùng được khảo sát sử dụng một thiết bị trong một khóa học, nhưng mẫu khảo sát còn hạn chế.
-- Phản hồi hỗ trợ ghi nhận lỗi mất tiến độ ở một số tài khoản dùng nhiều thiết bị.
-- Nhóm chưa có kiểm thử cập nhật tiến độ đồng thời.
-- Product Owner muốn chứng minh nút “Học tiếp” giúp người dùng tìm bài nhanh hơn.
+- 70% of surveyed users study on one device per course, though the sample is small.
+- Support logs report lost progress on some multi-device accounts.
+- The team has zero tests for concurrent progress updates.
+- The Product Owner wants proof that a "Resume" button speeds up finding lessons.
 
-Bạn sẽ chọn story nào trước và vì sao? Có cần một spike kỹ thuật song song không? Điều gì phải nằm trong Definition of Done ngay ở bản đầu? Làm sao tránh dùng một con số khảo sát nhỏ để kết luận cho toàn bộ học viên?
+Which story would you pick first and why? Do you need a parallel technical spike? What must be in Definition of Done for slice one? How do you avoid over-generalizing from a small survey?
 
-**Gợi ý lập luận:** Có thể làm luồng trực tuyến đơn giản để kiểm chứng nhu cầu, đồng thời ưu tiên kiểm thử rủi ro mất dữ liệu và phân quyền nếu chúng có thể ảnh hưởng người dùng. Thứ tự cụ thể tùy điều kiện giới hạn phát hành và bằng chứng bổ sung. Một câu trả lời tốt phải thể hiện **đánh đổi có lý do**, không chỉ chọn việc dễ.
+**Reasoning hint:** You might build the simple online flow to test demand while simultaneously testing data-loss and authorization risks if real users could be affected. Exact order depends on release constraints and extra evidence. A strong answer demonstrates **reasoned trade-offs**, not merely picking easy work.
 
-### Bài tập D — Viết acceptance criteria
+### Exercise D — Write Acceptance Criteria
 
-Viết ít nhất ba ví dụ Given–When–Then cho story “Học viên đã hoàn thành bài hiện tại được đề xuất bài kế tiếp hợp lệ”, bao gồm:
+Write at least three Given–When–Then examples for "Learner who finishes current lesson is suggested the next valid lesson," covering:
 
-1. Còn bài tiếp theo, học viên có quyền.
-2. Đã hoàn thành bài cuối cùng.
-3. Bài tiếp theo có điều kiện tiên quyết chưa được đáp ứng.
+1. A next lesson exists and the learner has access.
+2. The learner just finished the final lesson.
+3. The next lesson has unmet prerequisites.
 
-Sau đó trả lời: tiêu chí nào thuộc hành vi của story, tiêu chí nào phải là yêu cầu chất lượng xuyên suốt và điều gì cần được đo sau khi phát hành để xác nhận người dùng thật sự được lợi?
+Then answer: which criteria belong to story behavior, which are cross-cutting quality standards, and what post-release metric confirms users actually benefit?
 
-## 20. Checklist trước khi chốt các lát cắt
+## 20. Pre-Commit Checklist for Story Splits
 
-- [ ] Đã nêu rõ **người dùng, vấn đề và giá trị mong muốn** của câu chuyện lớn.
-- [ ] Đã vẽ **luồng sử dụng chính** và các biến thể quan trọng.
-- [ ] Lát cắt đầu tiên đủ nhỏ để tạo một **hành vi hoàn chỉnh, sử dụng được**.
-- [ ] Không gọi các lớp database/API/UI rời rạc là những user story tạo giá trị độc lập.
-- [ ] Đã tách **quy tắc mở rộng** khỏi **quy tắc bắt buộc về an toàn và tính đúng đắn**.
-- [ ] Bảng quyết định hoặc ví dụ cụ thể giúp nhìn thấy trạng thái, điều kiện và trường hợp biên.
-- [ ] Các **rủi ro giá trị, khả dụng, kỹ thuật, chất lượng, phụ thuộc** quan trọng được nhận diện.
-- [ ] Những giả định có hậu quả lớn được kiểm chứng **trước khi đầu tư mở rộng**.
-- [ ] Có sự phân biệt rõ giữa **spike giảm bất định** và **story giao Increment**.
-- [ ] Story có acceptance criteria rõ và phù hợp Definition of Done.
-- [ ] Ranh giới tính năng, đối tượng được hỗ trợ và hành vi chưa hỗ trợ được công bố đúng.
-- [ ] Có cách quan sát **outcome** sau khi giao, bên cạnh việc xác nhận phần mềm chạy đúng.
-- [ ] Những story còn lại được ghi trong backlog, có thể sắp xếp lại theo phản hồi mới.
-- [ ] Thứ tự thực hiện cân đối **giá trị, rủi ro và năng lực nhóm**, không chỉ độ dễ viết mã.
-- [ ] Các chỉ số flow được hiểu theo kích thước/loại story và không bị dùng để xếp hạng cá nhân.
+- [ ] **User, problem, and desired value** of the large story are clearly stated.
+- [ ] **Main user flow** and key variants are mapped out.
+- [ ] The first slice is small enough to deliver one **complete, usable behavior**.
+- [ ] Separate database/API/UI layers are not disguised as standalone value-delivering user stories.
+- [ ] **Extensible rules** are separated from **mandatory safety and correctness rules**.
+- [ ] Decision tables or concrete examples surface states, conditions, and edge cases.
+- [ ] Major **value, usability, technical, quality, and dependency risks** are identified.
+- [ ] High-consequence assumptions are tested **before broad investment**.
+- [ ] **Spikes reducing uncertainty** are clearly distinguished from **stories delivering Increments**.
+- [ ] Stories carry clear acceptance criteria and meet Definition of Done.
+- [ ] Feature boundaries, supported users, and unsupported behaviors are communicated honestly.
+- [ ] **Outcome** observation is planned alongside functional verification.
+- [ ] Remaining stories stay in the backlog, ready to reorder on new feedback.
+- [ ] Execution order balances **value, risk, and team capacity**, not coding ease alone.
+- [ ] Flow metrics are interpreted alongside story size/type and never used to rank individuals.
 
-## 21. Tóm tắt và tài liệu đọc tiếp
+## 21. Summary and Further Reading
 
-**Tách theo luồng sử dụng** trả lời: *đường đi nhỏ nhất nào đã tạo ra giá trị và có thể thử với người dùng?*  
-**Tách theo quy tắc nghiệp vụ** trả lời: *hành vi nào thay đổi theo trạng thái, điều kiện và chính sách, trong khi những quy tắc bắt buộc vẫn phải đúng từ đầu?*  
-**Tách theo rủi ro** trả lời: *điều gì cần chứng minh sớm để tránh xây sai, làm mất dữ liệu hoặc tạo phụ thuộc tốn kém?*
+**Splitting by user flow** answers: *what is the smallest path that already delivers value and can be tested with users?*  
+**Splitting by business rules** answers: *which behavior varies by state, condition, and policy while mandatory rules hold from day one?*  
+**Splitting by risk** answers: *what must we prove early to avoid building the wrong thing, corrupting data, or creating costly coupling?*
 
-Ba cách này kết hợp với nhau để tạo một chuỗi **Increment nhỏ, có thể kiểm tra và học từ phản hồi**. User story là lời mời trao đổi về kết quả người dùng mong muốn; task kỹ thuật, kiểm thử, thiết kế và triển khai là những phần công việc cần thiết để biến kết quả ấy thành hiện thực. Agile có được khả năng thích ứng khi nhóm giao được giá trị từng phần, bảo vệ chất lượng và sử dụng điều vừa học để điều chỉnh backlog.
+Combined, these three lenses produce a stream of **small Increments ready to verify and learn from**. User stories invite conversation about desired user outcomes; technical tasks, tests, design, and deployment make those outcomes real. Agile gains adaptability when teams deliver incremental value, protect quality, and use what they learn to steer the backlog.
 
-Tài liệu tham khảo hữu ích:
+Helpful references:
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/): giá trị và nguyên tắc giao phần mềm sớm, phản hồi và thích ứng.
-- [The Scrum Guide](https://scrumguides.org/): Product Backlog refinement, Sprint Goal, Increment, Definition of Done và trách nhiệm trong Scrum.
-- Bill Wake, “INVEST in Good Stories, and SMART Tasks” (2003): bộ câu hỏi về tính độc lập, giá trị, khả năng ước lượng, kích thước và kiểm thử của câu chuyện.
-- Jeff Patton, *User Story Mapping* (2014): cách nhìn hành trình người dùng để tạo lát cắt phát hành có giá trị.
-- Gojko Adzic, *Specification by Example* (2011): làm rõ quy tắc nghiệp vụ và các trường hợp bằng ví dụ có thể kiểm chứng.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/): values and principles of early delivery, feedback, and adaptation.
+- [The Scrum Guide](https://scrumguides.org/): Product Backlog refinement, Sprint Goal, Increment, Definition of Done, and Scrum accountabilities.
+- Bill Wake, "INVEST in Good Stories, and SMART Tasks" (2003): guiding questions on story independence, value, estimability, size, and testability.
+- Jeff Patton, *User Story Mapping* (2014): visualizing user journeys to find valuable release slices.
+- Gojko Adzic, *Specification by Example* (2011): clarifying business rules and scenarios with verifiable examples.
 
-**Điểm cần nhớ:** Một story được tách tốt không chỉ “vừa để lập trình”; nó **đủ trọn vẹn để tạo ra một kết quả người dùng có thể nhận ra, đủ rõ để kiểm thử và đủ nhỏ để nhóm sớm kiểm chứng giá trị hoặc giảm rủi ro**.
+**Key takeaway:** A well-split story is not merely "small enough to code"; it is **complete enough to yield a user-recognizable outcome, clear enough to test, and small enough for the team to validate value or cut risk early**.

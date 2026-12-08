@@ -1,43 +1,43 @@
-# Script Score và kiểm soát chi phí tính điểm
+# Script Score and Controlling Scoring Cost
 
-## 1. Khi nào cần Script Score?
+## 1. When Do You Need Script Score?
 
-Elasticsearch mặc định xếp hạng kết quả full-text bằng similarity, thường là BM25. Cách tính này xét mức độ khớp term, độ hiếm của term và độ dài field. Với nhiều ứng dụng, BM25 là điểm khởi đầu tốt. Tuy nhiên, thứ hạng thực tế đôi khi cần thêm tín hiệu nghiệp vụ:
+By default, Elasticsearch ranks full-text results using similarity, typically BM25. This approach considers term match degree, term rarity, and field length. For many applications, BM25 is a solid starting point. However, real-world rankings sometimes require additional business signals:
 
-- Sản phẩm phổ biến có thể được ưu tiên nhẹ khi hai kết quả có mức liên quan văn bản gần nhau.
-- Bài viết mới có thể được ưu tiên trong trang tin tức.
-- Tài liệu đang hoạt động có thể cần điểm cao hơn tài liệu cũ.
-- Kết quả có điểm chất lượng, độ tin cậy hoặc mức độ phù hợp đã tính trước có thể cần kết hợp với lexical score.
-- Một số trường hợp tìm kiếm vector cần tính điểm tương đồng trên tập ứng viên đã được giới hạn.
+- Popular products may need a slight boost when two results have close textual relevance.
+- Newer articles may need priority on a news page.
+- Active documents may need higher scores than older ones.
+- Results with precomputed quality, trust, or fit scores may need to be combined with lexical scores.
+- Some vector search scenarios require computing similarity scores over a bounded candidate set.
 
-**Script Score** cho phép dùng Painless script để tính lại điểm của từng document khớp với query bên trong. Nó rất linh hoạt, nhưng cũng có chi phí: Elasticsearch phải thực thi script trên các document ứng viên, đọc các giá trị cần thiết và tính điểm trước khi chọn top hits.
+**Script Score** lets you use a Painless script to recompute the score of each document matching an inner query. It is highly flexible, yet comes with a cost: Elasticsearch must execute the script on candidate documents, read the required values, and compute scores before selecting top hits.
 
-Bài thuộc chương **Điểm và xếp hạng** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung kết nối Query DSL, BM25, mapping/doc values, lọc ứng viên, vector search, shard, profiling và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Scoring and Ranking** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. Its content connects Query DSL, BM25, mappings/doc values, candidate filtering, vector search, shards, profiling, and Java/Spring Data Elasticsearch integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cách Script Score thay đổi điểm từ query bên trong.
-2. Viết Painless script dùng _score, doc values và params an toàn.
-3. Xử lý field thiếu, giá trị âm, ngày tương lai và điểm số quá lớn.
-4. Chọn function_score hoặc công thức dựng sẵn khi không cần script tùy biến.
-5. Giảm chi phí bằng cách thu hẹp candidate set trước khi tính điểm.
-6. Đo ảnh hưởng tới latency, CPU, heap và chất lượng xếp hạng.
-7. Phân biệt script scoring với approximate kNN và reranking.
-8. Tích hợp script đã version hóa vào Java/Spring Data Elasticsearch.
+1. Explain how Script Score modifies the score from an inner query.
+2. Write Painless scripts safely using `_score`, doc values, and `params`.
+3. Handle missing fields, negative values, future dates, and excessive scores.
+4. Choose `function_score` or built-in formulas when custom scripting is unnecessary.
+5. Reduce cost by narrowing the candidate set prior to scoring.
+6. Measure impacts on latency, CPU, heap, and ranking quality.
+7. Distinguish script scoring from approximate kNN and reranking.
+8. Integrate versioned scripts into Java/Spring Data Elasticsearch.
 
-**Nguyên tắc quan trọng:** chỉ dùng Script Score khi một công thức nghiệp vụ không thể biểu diễn gọn bằng query boost hoặc function_score. Tính linh hoạt không miễn phí; hãy giới hạn số document phải chạy script và giữ công thức càng đơn giản càng tốt.
+**Key rule:** only use Script Score when a business formula cannot be expressed cleanly using query boosts or `function_score`. Flexibility is not free; limit the number of documents evaluated by scripts and keep formulas as simple as possible.
 
-## 2. Elasticsearch tính điểm tìm kiếm như thế nào?
+## 2. How Does Elasticsearch Score Searches?
 
-### 2.1. Query score và BM25
+### 2.1. Query Score and BM25
 
-Với full-text query, Elasticsearch tính _score cho từng document khớp. BM25 thường dựa trên:
+For full-text queries, Elasticsearch computes `_score` for each matching document. BM25 typically relies on:
 
-- **Term frequency:** term xuất hiện bao nhiêu lần trong field.
-- **Inverse document frequency:** term hiếm trong index có sức phân biệt cao hơn term phổ biến.
-- **Field length normalization:** nội dung dài có thể bị điều chỉnh để tránh lợi thế chỉ vì chứa nhiều từ.
+- **Term frequency:** how many times a term appears in the field.
+- **Inverse document frequency:** rare terms in the index carry more discriminative power than common terms.
+- **Field length normalization:** long content can be adjusted down to avoid winning merely by containing more words.
 
-Ví dụ query:
+Query example:
 
 ~~~json
 {
@@ -49,37 +49,37 @@ Ví dụ query:
 }
 ~~~
 
-Elasticsearch phân tích truy vấn, tìm document khớp và tính _score theo similarity của field. Score là giá trị phục vụ **xếp hạng tương đối trong tập kết quả**; không nên diễn giải trực tiếp thành phần trăm xác suất hoặc chất lượng tuyệt đối.
+Elasticsearch analyzes the query, finds matching documents, and computes `_score` according to the field's similarity. Score is a value for **relative ranking within the result set**; do not interpret it directly as a probability percentage or absolute quality metric.
 
-### 2.2. Khi nào BM25 chưa đủ?
+### 2.2. When Is BM25 Not Enough?
 
-BM25 chủ yếu đo mức độ khớp văn bản. Nó không tự hiểu:
+BM25 primarily measures textual match degree. It does not inherently understand:
 
-- Sản phẩm bán chạy có nên được ưu tiên hơn một sản phẩm ít người quan tâm hay không.
-- Bài viết mới có cần được ưu tiên theo thời gian hay không.
-- Một tài liệu có trạng thái đã xác minh có đáng tin hơn tài liệu nháp hay không.
-- Một tín hiệu nghiệp vụ có giới hạn và trọng số riêng cần kết hợp ra sao.
+- Whether best-selling products should outrank products with low interest.
+- Whether newer articles should be prioritized by time.
+- Whether a verified document is more trustworthy than a draft.
+- How a bounded business signal with custom weights should be combined.
 
-Có thể đưa tín hiệu vào query bằng boost, function_score hoặc script_score. Chọn cơ chế đơn giản nhất đáp ứng yêu cầu.
+Signals can be introduced into queries via boosts, `function_score`, or `script_score`. Choose the simplest mechanism that satisfies the requirement.
 
-### 2.3. Vị trí của Script Score trong luồng truy vấn
+### 2.3. Position of Script Score in the Query Flow
 
 ~~~mermaid
 flowchart TD
-    A["Search request"] --> B["Query bên trong"]
-    B --> C["Match/filter để tìm candidate"]
-    C --> D["Đọc doc values cần thiết"]
-    D --> E["Chạy Painless script cho candidate"]
-    E --> F["Điểm mới cho từng document"]
-    F --> G["Sắp xếp và chọn top hits"]
-    G --> H["Trả kết quả"]
+    A["Search request"] --> B["Inner query"]
+    B --> C["Match/filter to find candidates"]
+    C --> D["Read required doc values"]
+    D --> E["Run Painless script for candidates"]
+    E --> F["New score per document"]
+    F --> G["Sort and select top hits"]
+    G --> H["Return results"]
 ~~~
 
-Query bên trong xác định document nào được xét. Script tính score cho các document đó. Nếu query bên trong quá rộng như match_all trên hàng triệu document, Script Score có thể trở thành nút thắt.
+The inner query determines which documents are considered. The script computes scores for those documents. If the inner query is overly broad like `match_all` across millions of documents, Script Score can become a bottleneck.
 
-## 3. Cấu trúc Script Score query
+## 3. Structure of a Script Score Query
 
-Cấu trúc cơ bản:
+Basic structure:
 
 ~~~json
 {
@@ -98,20 +98,20 @@ Cấu trúc cơ bản:
 }
 ~~~
 
-Thành phần:
+Components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| query | Query bên trong, xác định tập candidate và có thể tạo _score gốc |
-| script | Painless script tính score mới |
-| _score | Điểm từ query bên trong, có thể được đọc trong script |
-| doc | Truy cập giá trị field qua doc values |
-| params | Tham số động truyền từ request |
-| min_score | Ngưỡng lọc hit theo score ở cấp Search request |
+| `query` | Inner query, determines candidate set and can generate initial `_score` |
+| `script` | Painless script computing the new score |
+| `_score` | Score from the inner query, readable inside the script |
+| `doc` | Accesses field values via doc values |
+| `params` | Dynamic parameters passed from the request |
+| `min_score` | Hit score filtering threshold at the Search request level |
 
-Trong Script Score, giá trị trả về của script trở thành score mới. Nếu muốn giữ ảnh hưởng BM25, thường kết hợp _score vào công thức. Nếu bỏ qua _score và chỉ trả một giá trị nghiệp vụ, thứ hạng có thể không còn phản ánh độ khớp văn bản.
+In Script Score, the script's return value becomes the new score. To preserve BM25 influence, `_score` is normally combined into the formula. If `_score` is ignored and only a business value is returned, rankings may no longer reflect textual match quality.
 
-### 3.1. Giữ điểm gốc và cộng một boost nhỏ
+### 3.1. Keeping the Original Score and Adding a Small Boost
 
 ~~~json
 {
@@ -133,25 +133,25 @@ Trong Script Score, giá trị trả về của script trở thành score mới.
 }
 ~~~
 
-Công thức trên cộng cùng một lượng vào mọi document khớp. Nó có thể làm điểm tổng lớn hơn nhưng **không thay đổi thứ tự tương đối** giữa các document nếu boost giống nhau cho tất cả. Muốn thay đổi ranking, tín hiệu phải khác nhau theo document hoặc theo query.
+The formula above adds the same amount to every matching document. It can make total scores larger, yet **does not alter relative ordering** among documents if the boost is identical for all. To change ranking, the signal must vary by document or by query.
 
-### 3.2. Điểm phải hợp lệ
+### 3.2. Scores Must Be Valid
 
-Script Score phải trả về score là số hữu hạn và không âm. Tránh:
+Script Score must return a finite, non-negative number. Avoid:
 
-- Giá trị âm.
-- NaN do phép chia cho 0 hoặc dữ liệu không hợp lệ.
-- Infinity do phép tính tràn.
-- Giá trị quá lớn làm score mất ý nghĩa hoặc gây bất ổn thứ hạng.
-- Dữ liệu field thiếu nhưng script vẫn đọc .value.
+- Negative values.
+- `NaN` from division by zero or invalid inputs.
+- `Infinity` from arithmetic overflow.
+- Huge values that make scores meaningless or destabilize ranking.
+- Missing field data where the script still reads `.value`.
 
-Đặt ràng buộc nghiệp vụ và clamp giá trị đầu vào. Không dựa vào giả định mọi document đều có đầy đủ field.
+Enforce business constraints and clamp input values. Do not assume every document has all fields populated.
 
-## 4. Truy cập field bằng doc values
+## 4. Accessing Fields via Doc Values
 
-### 4.1. Dùng doc values thay vì đọc _source trong mỗi lần tính điểm
+### 4.1. Use Doc Values Instead of Reading `_source` Per Score Calculation
 
-Painless scoring script thường đọc field bằng:
+Painless scoring scripts normally read fields via:
 
 ~~~text
 doc['popularity'].value
@@ -159,13 +159,13 @@ doc['published_at'].value
 doc['rating'].value
 ~~~
 
-Đây là truy cập **doc values**, cấu trúc cột được Elasticsearch/Lucene tối ưu cho truy vấn và sắp xếp. Các field numeric, date, keyword thường bật doc values mặc định.
+This accesses **doc values**, a columnar structure optimized by Elasticsearch/Lucene for queries and sorting. Numeric, date, and keyword fields typically have doc values enabled by default.
 
-Không nên lấy toàn bộ _source rồi parse trong mỗi lần chạy script nếu có thể đọc doc values. Đọc source, tạo object hoặc lặp qua cấu trúc JSON trong hot path sẽ tăng chi phí CPU và memory.
+Do not fetch and parse full `_source` on every script execution if doc values can be read instead. Reading source, allocating objects, or iterating JSON structures on the hot path raises CPU and memory costs.
 
-### 4.2. Field text thường không có doc values
+### 4.2. `text` Fields Typically Lack Doc Values
 
-Field kiểu text thường không hỗ trợ doc values. Nếu cần đọc giá trị text trong script, cân nhắc multi-field keyword hoặc một field keyword riêng nếu có ý nghĩa nghiệp vụ:
+`text` fields do not normally support doc values. If you need to read a text value in a script, consider a `keyword` multi-field or a separate `keyword` field when business-appropriate:
 
 ~~~json
 {
@@ -190,11 +190,11 @@ Field kiểu text thường không hỗ trợ doc values. Nếu cần đọc gi�
 }
 ~~~
 
-Không bật fielddata trên text chỉ để tiện truy cập trong scoring nếu chưa đánh giá kỹ memory; fielddata có thể tiêu tốn heap đáng kể.
+Do not enable `fielddata` on `text` merely for scoring convenience without carefully evaluating memory; `fielddata` can consume significant heap.
 
-### 4.3. Kiểm tra field thiếu trước khi đọc value
+### 4.3. Check for Missing Fields Before Reading `.value`
 
-Nếu document không có field, truy cập trực tiếp .value có thể gây lỗi. Dùng size():
+If a document lacks a field, accessing `.value` directly can throw an error. Use `size()`:
 
 ~~~painless
 double popularity = 0.0;
@@ -204,7 +204,7 @@ if (doc['popularity'].size() != 0) {
 }
 ~~~
 
-Với date:
+For dates:
 
 ~~~painless
 double recency = 0.0;
@@ -215,11 +215,11 @@ if (doc['published_at'].size() != 0) {
 }
 ~~~
 
-Quy tắc: **kiểm tra tồn tại trước khi đọc**. Với field nhiều giá trị, .value chỉ đọc một giá trị theo cách truy cập doc values; nếu nghiệp vụ cần min/max/sum hoặc mọi giá trị, hãy định nghĩa rõ và kiểm tra chi phí vòng lặp.
+Rule: **verify existence before reading**. For multi-valued fields, `.value` reads only one value according to doc values access behavior; if business logic needs min/max/sum or all values, define it clearly and check loop costs.
 
-### 4.4. Dùng params cho dữ liệu động
+### 4.4. Use `params` for Dynamic Data
 
-Không ghép giá trị người dùng vào source script. Truyền tham số qua params:
+Do not concatenate user values into script `source`. Pass parameters through `params`:
 
 ~~~json
 {
@@ -232,47 +232,47 @@ Không ghép giá trị người dùng vào source script. Truyền tham số qu
 }
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Giữ source script ổn định, hỗ trợ cache compiled script.
-- Tránh compile một source khác nhau cho mỗi giá trị request.
-- Tách công thức khỏi dữ liệu đầu vào.
-- Dễ kiểm thử và giới hạn miền giá trị tham số.
+- Keeps script `source` stable, enabling compiled script caching.
+- Avoids compiling a different `source` for each request value.
+- Separates the formula from input data.
+- Simplifies testing and parameter range validation.
 
-Nếu query cần thời điểm hiện tại, truyền now_millis từ ứng dụng để kết quả phân trang và test có thể tái lập. Không tạo source string mới chỉ để thay một con số.
+If a query needs the current timestamp, pass `now_millis` from the application so pagination and tests are reproducible. Do not build a new `source` string just to swap a number.
 
-## 5. Ví dụ thực tế: kết hợp BM25, độ phổ biến và độ mới
+## 5. Practical Example: Combining BM25, Popularity, and Freshness
 
-Giả sử một trang nội dung muốn xếp hạng theo:
+Suppose a content site wants to rank by:
 
-1. Mức độ khớp tiêu đề/nội dung do BM25 tính.
-2. Độ phổ biến, nhưng giới hạn tác động để một document cực kỳ phổ biến không lấn át mọi kết quả.
-3. Độ mới, giảm dần theo thời gian với half-life cấu hình được.
+1. Title/body match degree computed by BM25.
+2. Popularity, capped so an extremely popular document does not dominate every result.
+3. Freshness, decaying over time with a configurable half-life.
 
-### 5.1. Công thức
+### 5.1. Formula
 
-Đặt:
+Let:
 
-- S là _score gốc từ query.
-- P là popularity không âm.
-- A là tuổi document tính theo ngày, không âm.
-- H là half-life tính theo ngày.
-- Wp là trọng số popularity.
-- Wr là trọng số recency.
+- `S` be the original `_score` from the query.
+- `P` be non-negative popularity.
+- `A` be document age in days, non-negative.
+- `H` be half-life in days.
+- `Wp` be popularity weight.
+- `Wr` be recency weight.
 
-Chuẩn hóa popularity:
+Normalize popularity:
 
 ~~~text
 popularityBoost = min(log(1 + max(P, 0)), maxPopularityBoost)
 ~~~
 
-Tính độ mới:
+Compute freshness:
 
 ~~~text
 recency = exp(-ln(2) × A / H)
 ~~~
 
-Điểm cuối:
+Final score:
 
 ~~~text
 finalScore =
@@ -280,9 +280,9 @@ finalScore =
   + Wr × recency
 ~~~
 
-Khi tuổi document tăng bằng H, recency giảm còn một nửa. Popularity được log-transform và giới hạn trên để giảm tác động của các giá trị cực lớn.
+As document age increases by `H`, `recency` drops by half. Popularity is log-transformed and upper-bounded to dampen extreme values.
 
-### 5.2. Painless script
+### 5.2. Painless Script
 
 ~~~painless
 double popularity = 0.0;
@@ -317,19 +317,19 @@ return _score * (
 ) + params.recency_weight * recency;
 ~~~
 
-Các tham số phải được kiểm soát:
+Parameters must be validated:
 
-| Param | Ví dụ | Ràng buộc |
+| Param | Example | Constraint |
 |---|---:|---|
-| now_millis | Thời điểm hiện tại từ ứng dụng | Epoch milliseconds, cố định trong một lượt phân trang |
-| half_life_days | 14.0 | Phải lớn hơn 0 |
-| popularity_weight | 0.15 | Không âm nếu chỉ muốn boost |
-| max_popularity_boost | 5.0 | Giới hạn đóng góp từ popularity |
-| recency_weight | 0.20 | Không âm nếu chỉ muốn boost |
+| `now_millis` | Current time from application | Epoch milliseconds, fixed within one pagination session |
+| `half_life_days` | 14.0 | Must be greater than 0 |
+| `popularity_weight` | 0.15 | Non-negative if only boosting |
+| `max_popularity_boost` | 5.0 | Caps popularity contribution |
+| `recency_weight` | 0.20 | Non-negative if only boosting |
 
-Script clamp tuổi document về 0, do đó nội dung có timestamp tương lai được coi là mới nhất. Nếu nghiệp vụ không cho phép bài tương lai xuất hiện, phải lọc chúng trong query hoặc dùng chính sách riêng.
+The script clamps document age to 0, so content with a future timestamp is treated as newest. If business rules forbid future articles from appearing, filter them in the query or use a separate policy.
 
-### 5.3. Query DSL hoàn chỉnh
+### 5.3. Complete Query DSL
 
 ~~~json
 {
@@ -377,37 +377,37 @@ Script clamp tuổi document về 0, do đó nội dung có timestamp tương la
 }
 ~~~
 
-Giá trị now_millis trong ví dụ chỉ minh họa cách truyền epoch milliseconds. Ứng dụng cần cung cấp thời điểm thực tế và dùng cùng một giá trị cho mọi trang của cùng một lượt tìm kiếm.
+The `now_millis` value in the example only illustrates passing epoch milliseconds. The application must supply the actual timestamp and reuse the same value across all pages of a single search session.
 
-### 5.4. Vì sao có filter bên trong query?
+### 5.4. Why Filter Inside the Inner Query?
 
-Script chỉ chạy trên candidate do query bên trong trả về. Ở ví dụ trên:
+The script only runs on candidates returned by the inner query. In the example above:
 
-- match title thu hẹp candidate theo ý định tìm kiếm.
-- status published loại nội dung chưa công khai.
-- range published_at loại nội dung có ngày xuất bản tương lai.
-- Script mới tính popularity và recency cho các document còn lại.
+- `match` on `title` narrows candidates by search intent.
+- `status` `published` excludes unpublished content.
+- `range` on `published_at` excludes content with future publication dates.
+- Only then does the script compute popularity and recency for remaining documents.
 
-Nếu dùng match_all, script có thể phải chạy trên gần như toàn bộ index. Đó thường là thiết kế đắt đỏ và không cần thiết cho search box.
+Using `match_all` can force the script to run on nearly the entire index. That is usually an expensive design unnecessary for a search box.
 
-## 6. Script Score và function_score
+## 6. Script Score vs. `function_score`
 
-Không phải mọi công thức scoring đều cần Painless. Elasticsearch có các function dựng sẵn trong function_score.
+Not every scoring formula needs Painless. Elasticsearch provides built-in functions inside `function_score`.
 
-### 6.1. Những lựa chọn có sẵn
+### 6.1. Built-in Alternatives
 
-| Cơ chế | Dùng khi | Ưu điểm |
+| Mechanism | Use When | Advantage |
 |---|---|---|
-| boost trong match/multi_match | Muốn ưu tiên field hoặc query branch | Đơn giản, ít chi phí |
-| field_value_factor | Muốn kết hợp một numeric field | Không cần tự viết script |
-| weight | Muốn nhân điểm bởi một hằng số | Rõ ràng, dễ kiểm soát |
-| gauss/linear/exp decay | Muốn giảm điểm theo khoảng cách thời gian/vị trí | Có sẵn mô hình decay |
-| random_score | Muốn thứ tự ngẫu nhiên có seed | Không cần tự tạo random logic |
-| script_score | Công thức tùy biến nhiều tín hiệu | Linh hoạt nhưng tốn chi phí theo candidate |
+| `boost` in `match`/`multi_match` | Prioritizing a field or query branch | Simple, low overhead |
+| `field_value_factor` | Incorporating one numeric field | No custom script needed |
+| `weight` | Multiplying score by a constant | Clear, easy to control |
+| `gauss`/`linear`/`exp` decay | Decreasing score by time/location distance | Built-in decay models |
+| `random_score` | Deterministic seeded random order | No custom random logic needed |
+| `script_score` | Custom multi-signal formula | Flexible, but incurs per-candidate cost |
 
-### 6.2. Dùng field_value_factor thay script đơn giản
+### 6.2. Using `field_value_factor` Instead of a Simple Script
 
-Ví dụ boost theo popularity:
+Example boosting by popularity:
 
 ~~~json
 {
@@ -429,11 +429,11 @@ Ví dụ boost theo popularity:
 }
 ~~~
 
-Cơ chế này thích hợp khi một field numeric đơn giản đã đủ. Không cần Painless chỉ để lấy một giá trị, log-transform rồi cộng vào score.
+This mechanism suits cases where a single numeric field suffices. You do not need Painless just to read one value, log-transform it, and add it to the score.
 
-### 6.3. Dùng decay function cho độ mới
+### 6.3. Using Decay Functions for Freshness
 
-Ví dụ giảm điểm theo khoảng cách thời gian từ ngày xuất bản:
+Example decreasing score by time elapsed since publication date:
 
 ~~~json
 {
@@ -463,48 +463,48 @@ Ví dụ giảm điểm theo khoảng cách thời gian từ ngày xuất bản:
 }
 ~~~
 
-Decay function phù hợp khi muốn điểm giảm theo khoảng cách tới origin với một hình dạng đã được Elasticsearch hỗ trợ. Hãy kiểm tra ý nghĩa scale, offset và decay theo dữ liệu thực; không thay bằng script nếu decay dựng sẵn đã diễn đạt đúng nghiệp vụ.
+Decay functions fit when you want scores to drop with distance from `origin` using a curve already supported by Elasticsearch. Verify `scale`, `offset`, and `decay` semantics on real data; do not replace built-in decay with a script if it already expresses the business rule accurately.
 
-### 6.4. score_mode và boost_mode
+### 6.4. `score_mode` and `boost_mode`
 
-Khi function_score có nhiều functions:
+When `function_score` has multiple functions:
 
-- **score_mode** kết hợp điểm của các function, ví dụ multiply, sum, avg, max, min hoặc first.
-- **boost_mode** kết hợp điểm query với điểm function, ví dụ multiply, sum, replace, avg, max hoặc min.
+- **`score_mode`** combines function scores, e.g., `multiply`, `sum`, `avg`, `max`, `min`, or `first`.
+- **`boost_mode`** combines the query score with the function score, e.g., `multiply`, `sum`, `replace`, `avg`, `max`, or `min`.
 
-Không nhầm hai cấp kết hợp này. Chọn mode có ý nghĩa nghiệp vụ, sau đó đo phân phối score và thứ hạng. Một function có giá trị rất lớn có thể chi phối score nếu dùng sum/multiply không kiểm soát.
+Do not confuse these two combination levels. Choose modes with clear business meaning, then measure score distributions and rankings. A single very large function value can dominate scores if `sum`/`multiply` is left unbounded.
 
-## 7. Kiểm soát chi phí Script Score
+## 7. Controlling Script Score Cost
 
-### 7.1. Chi phí tỷ lệ với candidate set
+### 7.1. Cost Scales with the Candidate Set
 
-Một mô hình gần đúng:
+An approximate mental model:
 
 ~~~text
 scoring_work ≈ candidate_documents × script_cost_per_document
 ~~~
 
-Nếu mỗi document script phải đọc 3 field, chạy log/exp và một số nhánh điều kiện, chi phí trên hàng trăm nghìn candidate có thể đáng kể. Nếu query bên trong chỉ còn 200 document, cùng script có thể rẻ hơn nhiều.
+If each document requires reading 3 fields, running `log`/`exp`, and executing branches, the cost across hundreds of thousands of candidates can be significant. If the inner query narrows down to 200 documents, the exact same script can be far cheaper.
 
-Với vector similarity, chi phí còn tỷ lệ với số chiều vector:
+For vector similarity, cost also scales with vector dimensionality:
 
 ~~~text
 vector_scoring_work ≈ candidate_documents × vector_dimensions
 ~~~
 
-Đây là mô hình ước lượng để tư duy, không phải công thức dự đoán CPU chính xác. Cache, shard, concurrency, segment và phần cứng đều ảnh hưởng thực tế.
+This is an estimation model for reasoning, not an exact CPU prediction formula. Caches, shards, concurrency, segments, and hardware all affect actual runtime.
 
-### 7.2. Thu hẹp candidate trước khi tính điểm
+### 7.2. Narrow Candidates Before Scoring
 
-Ưu tiên theo thứ tự:
+Prioritize in order:
 
-1. Dùng match/multi_match hoặc query phù hợp để lấy candidate có liên quan.
-2. Dùng bool.filter cho tenant, trạng thái, loại nội dung, thời gian hoặc giá.
-3. Chỉ đưa document đủ điều kiện vào Script Score.
-4. Giữ script ngắn và tránh vòng lặp lớn.
-5. Chỉ trả số hit cần thiết và giới hạn các field trong response.
+1. Use `match`/`multi_match` or an appropriate query to retrieve relevant candidates.
+2. Use `bool.filter` for tenant, status, content type, time range, or price.
+3. Pass only eligible documents into Script Score.
+4. Keep scripts short and avoid large loops.
+5. Return only the needed hit count and limit response fields.
 
-Ví dụ filter:
+Filter example:
 
 ~~~json
 {
@@ -531,11 +531,11 @@ Ví dụ filter:
 }
 ~~~
 
-Đặt điều kiện lọc vào query bên trong Script Score để giảm số document cần tính score. Filter không đóng góp vào _score nhưng có thể giảm candidate set đáng kể.
+Place filter conditions in the query inside Script Score to shrink the number of documents requiring scoring. Filters do not contribute to `_score`, yet they can dramatically reduce the candidate set.
 
-### 7.3. size không giới hạn số document phải tính script
+### 7.3. `size` Does Not Limit How Many Documents Run the Script
 
-Một hiểu nhầm phổ biến:
+A common misconception:
 
 ~~~json
 {
@@ -553,35 +553,35 @@ Một hiểu nhầm phổ biến:
 }
 ~~~
 
-size=10 chỉ giới hạn số hit trả về. Nó **không có nghĩa script chỉ chạy trên 10 document**. Elasticsearch vẫn cần đánh giá candidate để xác định document nào có điểm cao nhất.
+`size=10` only limits how many hits are returned. It **does not mean the script runs on only 10 documents**. Elasticsearch still has to evaluate candidates to determine which documents have the highest scores.
 
-Tương tự, track_total_hits=false có thể giảm chi phí đếm chính xác tổng hit nhưng không loại bỏ việc cần tính score trên candidate set. Vì vậy, điều chỉnh size không thay thế việc thu hẹp query bên trong.
+Similarly, `track_total_hits=false` can cut the cost of exact total hit counting, yet does not eliminate scoring over the candidate set. Therefore, tuning `size` is no substitute for narrowing the inner query.
 
-### 7.4. min_score không phải pre-filter
+### 7.4. `min_score` Is Not a Pre-Filter
 
-Có thể dùng min_score ở cấp Search request để loại document có score thấp hơn ngưỡng. Tuy nhiên, để biết document có vượt ngưỡng hay không, Elasticsearch phải tính score trước. Vì thế min_score hữu ích cho semantics kết quả nhưng **không phải cách giảm số candidate phải chạy script**.
+You can use `min_score` at the Search request level to discard documents scoring below a threshold. However, to know whether a document clears the threshold, Elasticsearch must compute the score first. Thus `min_score` helps with result semantics, yet **is not a way to reduce how many candidates execute the script**.
 
-Nếu muốn loại một loại document trước scoring, dùng filter dựa trên field nghiệp vụ thay vì cố biến ngưỡng score thành filter.
+If you want to exclude a document category before scoring, use a filter on business fields rather than trying to turn a score threshold into a filter.
 
-### 7.5. Dùng doc values và tránh xử lý nặng
+### 7.5. Use Doc Values and Avoid Heavy Processing
 
-Trong hot path:
+On the hot path:
 
-- Đọc numeric/date/keyword bằng doc values.
-- Kiểm tra field missing trước khi truy cập value.
-- Tránh đọc hoặc parse _source trong mỗi lần tính điểm.
-- Tránh tạo chuỗi lớn, map/list mới hoặc object phức tạp không cần thiết.
-- Tránh vòng lặp qua toàn bộ giá trị nhiều phần tử nếu có thể tiền tính một field numeric.
-- Tránh regex phức tạp hoặc biểu thức có thể tăng chi phí theo độ dài input.
-- Giới hạn số field được dùng trong công thức.
+- Read numeric/date/keyword fields using doc values.
+- Check for missing fields before accessing `.value`.
+- Avoid reading or parsing `_source` per score computation.
+- Avoid allocating large strings, new maps/lists, or unnecessary complex objects.
+- Avoid looping over all elements of multi-valued fields if a numeric value can be precomputed.
+- Avoid complex regexes or expressions whose cost grows with input length.
+- Limit the number of fields used in the formula.
 
-Nếu một giá trị có thể tính trước ở ingest time, cân nhắc lưu thành field numeric đã chuẩn hóa. Chi phí tính một lần khi ghi thường tốt hơn tính lại cho mọi search request, miễn là giá trị đó không phụ thuộc query.
+If a value can be precomputed at ingest time, consider storing it as a normalized numeric field. Computing once at write time is usually better than recomputing on every search request, provided the value does not depend on the query.
 
-### 7.6. Giữ source script ổn định để tận dụng compilation cache
+### 7.6. Keep Script `source` Stable to Leverage the Compilation Cache
 
-Elasticsearch cache compiled scripts. Nếu mỗi request tạo một source string khác nhau bằng cách ghép giá trị người dùng, cache có thể bị giảm hiệu quả và phát sinh compile overhead.
+Elasticsearch caches compiled scripts. If every request builds a different `source` string by interpolating user values, cache effectiveness drops and compilation overhead spikes.
 
-Nên:
+Do this:
 
 ~~~json
 {
@@ -594,11 +594,11 @@ Nên:
 }
 ~~~
 
-Không nên tạo script source mới chỉ để thay weight. Truyền dữ liệu động qua params. Compilation cache giảm chi phí compile; **nó không loại bỏ chi phí thực thi script cho mỗi candidate**.
+Do not generate a new script `source` just to change `weight`. Pass dynamic data via `params`. The compilation cache reduces compile overhead; **it does not eliminate per-candidate script execution cost**.
 
-### 7.7. Stored script
+### 7.7. Stored Scripts
 
-Với công thức dùng chung, có thể lưu script có ID:
+For shared formulas, you can store a script by ID:
 
 ~~~http
 PUT /_scripts/content-ranking-v1
@@ -612,7 +612,7 @@ Content-Type: application/json
 }
 ~~~
 
-Dùng stored script:
+Using a stored script:
 
 ~~~json
 {
@@ -634,19 +634,19 @@ Dùng stored script:
 }
 ~~~
 
-Stored script giúp quản lý source tập trung, version hóa và giảm payload client. Nó không làm phép tính per-document rẻ hơn. Khi thay công thức, phát hành ID version mới, chạy regression và có đường rollback.
+Stored scripts centralize source management, versioning, and reduce client payload size. They do not make per-document computation cheaper. When changing a formula, publish a new version ID, run regressions, and keep a rollback path.
 
-### 7.8. Giới hạn query expensive
+### 7.8. Restricting Expensive Queries
 
-Script Score là loại truy vấn có chi phí cao. Nếu cluster đặt search.allow_expensive_queries=false, Script Score query có thể bị từ chối. Đây là một chính sách bảo vệ tài nguyên ở cấp cluster; không nên yêu cầu quản trị viên bật lại chỉ để che một query không được giới hạn candidate.
+Script Score is a high-cost query type. If a cluster sets `search.allow_expensive_queries=false`, Script Score queries may be rejected. This is a cluster-level resource protection policy; do not ask administrators to re-enable it merely to cover an unbounded candidate query.
 
-Trước khi phát hành, kiểm tra setting và xác nhận query pattern có được phép trong môi trường đích. Nếu không, xem xét function_score dựng sẵn, query boost, tiền tính điểm hoặc một pipeline reranking khác được cho phép.
+Before releasing, check the cluster setting and verify whether the query pattern is permitted in the target environment. If not, consider built-in `function_score`, query boosts, precomputed scores, or another permitted reranking pipeline.
 
-## 8. Script Score cho vector similarity: dùng đúng chỗ
+## 8. Script Score for Vector Similarity: Use in the Right Place
 
-### 8.1. Ví dụ cosine similarity
+### 8.1. Cosine Similarity Example
 
-Với dense_vector, Painless có các hàm vector như cosineSimilarity. Ví dụ:
+For `dense_vector`, Painless provides vector functions such as `cosineSimilarity`. Example:
 
 ~~~json
 {
@@ -672,37 +672,37 @@ Với dense_vector, Painless có các hàm vector như cosineSimilarity. Ví d�
 }
 ~~~
 
-Vector trong ví dụ có 4 chiều để minh họa cú pháp; trong ứng dụng thật, số chiều phải khớp mapping và model embedding. Offset +1.0 giúp score cosine nằm trong miền không âm phù hợp cho scoring. Xác minh similarity và miền điểm của field trước khi chọn phép biến đổi.
+The vector in the example has 4 dimensions to illustrate syntax; in real applications, dimensionality must match the mapping and embedding model. The `+ 1.0` offset keeps cosine scores in a non-negative range suitable for scoring. Verify your field's similarity metric and score range before choosing a transformation.
 
-### 8.2. Vì sao brute-force vector script đắt?
+### 8.2. Why Are Brute-Force Vector Scripts Expensive?
 
-Script Score tính similarity trên các document thuộc tập query bên trong. Nếu filter còn hàng triệu document và vector có hàng trăm/hàng nghìn chiều, lượng phép tính có thể rất lớn.
+Script Score computes similarity across every document in the inner query's set. If the filter leaves millions of documents and vectors have hundreds or thousands of dimensions, the computation volume can be huge.
 
-Vì vậy:
+Therefore:
 
-- Lọc theo tenant, trạng thái, category hoặc phạm vi thời gian trước.
-- Giữ candidate set vừa phải.
-- Kiểm tra vector dimension và model version.
-- Không gửi query vector sai kích thước.
-- Đo latency và memory trên corpus đại diện.
+- Filter by tenant, status, category, or time range first.
+- Keep the candidate set moderate.
+- Verify vector dimensions and model version.
+- Never send a query vector of the wrong size.
+- Measure latency and memory on a representative corpus.
 
-### 8.3. Script Score không thay approximate kNN
+### 8.3. Script Score Does Not Replace Approximate kNN
 
-Phân biệt:
+Distinguish:
 
-| Cơ chế | Cách làm | Khi phù hợp |
+| Mechanism | Approach | When Appropriate |
 |---|---|---|
-| Script Score + vector similarity | Tính chính xác trên mọi document candidate của inner query | Candidate set đã nhỏ hoặc cần reranking trên tập giới hạn |
-| kNN/ANN | Tìm lân cận gần đúng qua cấu trúc vector index | Tìm semantic trên tập dữ liệu lớn |
-| Hybrid search | Kết hợp lexical và vector retrieval/ranking | Cần tận dụng cả khớp từ khóa và ngữ nghĩa |
+| Script Score + vector similarity | Exact computation across all candidates from inner query | Candidate set is already small or reranking a bounded set |
+| kNN/ANN | Approximate nearest-neighbor search via vector index structures | Semantic search over large datasets |
+| Hybrid search | Combines lexical and vector retrieval/ranking | Need to leverage both keyword matching and semantics |
 
-Với dữ liệu lớn, dùng kNN để lấy candidate rồi áp dụng reranking theo chiến lược được hỗ trợ, thay vì script brute-force toàn index. Kiến trúc hybrid có thể dùng lexical query, kNN và cơ chế hợp nhất thứ hạng như reciprocal rank fusion tùy phiên bản/tính năng.
+For large datasets, use kNN to retrieve candidates and then apply supported reranking strategies rather than brute-force scripting across the whole index. Hybrid architectures can combine lexical queries, kNN, and rank fusion methods such as reciprocal rank fusion depending on version and features.
 
-## 9. Lab REST API: so sánh BM25 với Script Score
+## 9. REST API Lab: Comparing BM25 with Script Score
 
-Lab dùng index riêng và dữ liệu giả. Cần Elasticsearch endpoint HTTPS, API key có quyền tạo index, ghi document và search.
+This lab uses a dedicated index and dummy data. You need an HTTPS Elasticsearch endpoint and an API key with permissions to create indices, write documents, and search.
 
-### 9.1. Chuẩn bị
+### 9.1. Preparation
 
 ~~~bash
 export ES_URL="https://your-elasticsearch-endpoint"
@@ -710,9 +710,9 @@ export ES_API_KEY="your-api-key"
 export INDEX="lab_script_score_004"
 ~~~
 
-Các giá trị là placeholder. Không commit credential hoặc đưa secret vào URL/log. Nếu index trùng tên đã tồn tại, chọn tên khác; không xóa dữ liệu không rõ quyền sở hữu.
+These values are placeholders. Do not commit credentials or put secrets into URLs/logs. If an index with the same name exists, pick another name; do not delete data of unclear ownership.
 
-### 9.2. Tạo index với field phục vụ scoring
+### 9.2. Create an Index with Scoring Fields
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -739,9 +739,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Numeric/date/keyword fields có doc values mặc định trong các trường hợp thông thường; script có thể đọc chúng qua doc values.
+Numeric/date/keyword fields have doc values by default in typical cases; scripts can read them via doc values.
 
-### 9.3. Ghi dữ liệu thử
+### 9.3. Index Test Data
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -833,9 +833,9 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Nếu tất cả thao tác thành công, _count dự kiến là 6. Hai document a4 và a5 có popularity cao nhưng khác trạng thái/tenant để kiểm tra filter candidate.
+If all operations succeed, `_count` should be 6. Documents `a4` and `a5` have high popularity yet different status/tenant values to verify candidate filtering.
 
-### 9.4. Chạy baseline BM25
+### 9.4. Run BM25 Baseline
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -859,11 +859,11 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kỳ vọng candidate gồm **a1, a2 và a3**. Document a4 bị loại do status draft; a5 bị loại do tenant khác. Thứ tự và _score phụ thuộc thống kê BM25 của index; không hardcode điểm tuyệt đối.
+Expected candidates are **a1, a2, and a3**. Document `a4` is excluded because its status is `draft`; `a5` is excluded due to a different tenant. Order and `_score` depend on the index's BM25 statistics; do not hardcode absolute scores.
 
-### 9.5. Chạy Script Score
+### 9.5. Run Script Score
 
-Dùng công thức popularity + recency đơn giản:
+Use a simple popularity + recency formula:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -899,13 +899,13 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Trong shell Bash, JSON nằm trong chuỗi single-quoted. Phần nháy đơn của Painless được escape để shell truyền đúng nội dung. Nếu dùng PowerShell hoặc Kibana Dev Tools, chuyển cú pháp quoting tương ứng; không copy nguyên cách escape Bash sang mọi terminal.
+In Bash, JSON is enclosed in a single-quoted string. Single quotes inside Painless are escaped so the shell passes the exact content. If using PowerShell or Kibana Dev Tools, adapt the quoting syntax accordingly; do not copy Bash escaping verbatim across every terminal.
 
-Kết quả vẫn chỉ có **a1, a2, a3** do filter. Thứ tự có thể thay đổi vì popularity và recency bổ sung tín hiệu. Thử đổi trọng số trong params và quan sát ranking; không thay source script cho từng lần thử.
+Results still contain only **a1, a2, a3** because of the filter. Ordering may shift as popularity and recency add signals. Try changing weights in `params` and observe rankings; do not alter script `source` across experiments.
 
-### 9.6. Kiểm tra field thiếu
+### 9.6. Test Missing Fields
 
-Thêm một document không có popularity:
+Add a document without `popularity`:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -921,11 +921,11 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Chạy lại Script Score. Document a7 không được làm truy vấn lỗi vì script dùng size() để gán popularity mặc định bằng 0. Nếu bỏ guard và đọc .value trực tiếp, script có thể lỗi khi gặp document thiếu field.
+Re-run Script Score. Document `a7` must not fail the query because the script uses `size()` to default `popularity` to 0. Removing the guard and reading `.value` directly can cause errors when encountering documents missing the field.
 
-### 9.7. Xem giải thích score
+### 9.7. Inspect Score Explanations
 
-Dùng Explain API cho một document cụ thể:
+Use the Explain API for a specific document:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -951,9 +951,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Explain giúp hiểu một document cụ thể được match và tính score ra sao. Nó không thay thế benchmark trên toàn bộ query set; không bật explain cho mọi request production vì response lớn và chi phí chẩn đoán.
+Explain helps understand how a specific document matched and scored. It does not replace benchmarking over the entire query set; do not enable explain on every production request due to large responses and diagnostic overhead.
 
-### 9.8. Dùng Profile API khi cần chẩn đoán
+### 9.8. Use the Profile API When Diagnosing
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -987,11 +987,11 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Profile API cho biết thời gian các phần query ở từng shard, nhưng bản thân profiling có overhead và không phản ánh hoàn toàn latency end-to-end. Chỉ dùng để chẩn đoán có mục tiêu, sau đó đo lại bằng tải bình thường.
+The Profile API shows timing of query parts per shard, though profiling itself adds overhead and does not fully reflect normal end-to-end latency. Use it only for targeted diagnostics, then re-measure under normal load.
 
-### 9.9. Dọn index lab
+### 9.9. Clean Up Lab Index
 
-Chỉ chạy khi xác nhận index do bạn tạo và không còn cần:
+Run only after confirming you created the index and no longer need it:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -999,45 +999,45 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Lệnh xóa toàn bộ index. Không dùng với index nghiệp vụ.
+This command deletes the entire index. Do not run it against business indices.
 
-## 10. Benchmark và đánh giá chất lượng ranking
+## 10. Benchmarking and Evaluating Ranking Quality
 
-### 10.1. Benchmark phải thay đổi từng yếu tố
+### 10.1. Benchmarks Must Vary One Factor at a Time
 
-Một kế hoạch benchmark có thể thử:
+A benchmark plan you can try:
 
-| Run | Candidate query | Scoring | Mục tiêu |
+| Run | Candidate Query | Scoring | Goal |
 |---|---|---|---|
 | A | Match + filter | BM25 | Baseline |
-| B | Match + filter | Field value factor | Kiểm tra boost dựng sẵn |
-| C | Match + filter | Script popularity | Chi phí script tối thiểu |
-| D | Match + filter | Popularity + recency | Công thức nhiều tín hiệu |
-| E | Match + filter hẹp | Script đầy đủ | Đo lợi ích prefilter |
-| F | Match rộng | Script đầy đủ | Đo rủi ro candidate lớn |
+| B | Match + filter | Field value factor | Test built-in boost |
+| C | Match + filter | Script popularity | Minimal script cost |
+| D | Match + filter | Popularity + recency | Multi-signal formula |
+| E | Match + narrow filter | Full script | Measure prefilter benefit |
+| F | Broad match | Full script | Measure large-candidate risk |
 
-Giữ nguyên corpus, mapping, shard, refresh và concurrency. Chạy warm-up, lặp nhiều lượt và ghi median/p95/p99. Đừng so một lượt chạy đơn lẻ.
+Keep corpus, mapping, shards, refresh, and concurrency fixed. Run warm-ups, repeat multiple iterations, and record median/p95/p99. Never compare single runs.
 
-### 10.2. Metrics cần ghi
+### 10.2. Metrics to Record
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Search latency p50/p95/p99 | Thời gian người dùng thực sự chờ |
-| Query CPU / profile time | Chi phí thực thi query/script theo shard |
-| Candidate count | Số document đi vào scoring |
-| Script compilation count/time | Phát hiện source churn hoặc cache kém |
-| Heap/GC | Áp lực bộ nhớ và pause |
-| Shard-level latency | Phát hiện shard chậm hoặc skew |
-| Throughput queries/s | Khả năng chịu tải |
-| Precision@k, Recall@k | Độ chính xác và độ bao phủ |
-| NDCG@k, MRR | Chất lượng thứ hạng |
-| Score distribution | Phát hiện boost quá lớn hoặc score lệch |
+| Search latency p50/p95/p99 | Actual time users wait |
+| Query CPU / profile time | Per-shard query/script execution cost |
+| Candidate count | Number of documents entering scoring |
+| Script compilation count/time | Detects source churn or poor caching |
+| Heap/GC | Memory pressure and pauses |
+| Shard-level latency | Detects slow shards or skew |
+| Throughput queries/s | Load capacity |
+| Precision@k, Recall@k | Accuracy and coverage |
+| NDCG@k, MRR | Ranking quality |
+| Score distribution | Detects oversized boosts or skewed scores |
 
-Không chỉ tối ưu latency. Một script rất nhanh nhưng làm kết quả sai thứ tự vẫn là một thay đổi tệ. Ngược lại, một cải thiện relevance nhỏ có thể không đáng nếu p99 tăng mạnh trên workload lớn.
+Do not optimize latency alone. A fast script that scrambles result ordering is still a bad change. Conversely, a tiny relevance gain may not justify a sharp p99 spike on heavy workloads.
 
-### 10.3. Candidate set là biến quan trọng nhất
+### 10.3. Candidate Set Size Is the Most Important Variable
 
-So sánh query bên trong:
+Compare inner queries:
 
 ~~~text
 A. match_all
@@ -1046,78 +1046,78 @@ C. match title + tenant/status filters
 D. match title + filters + date/price range
 ~~~
 
-Cùng một script nhưng số candidate giảm từ hàng trăm nghìn xuống vài trăm có thể thay đổi latency đáng kể. Ghi lại candidate count hoặc dùng profile/diagnostic query phù hợp để hiểu tác động.
+With the exact same script, shrinking candidate count from hundreds of thousands to a few hundred can dramatically alter latency. Record candidate counts or use appropriate diagnostic/profile queries to understand the impact.
 
-### 10.4. Dùng ngưỡng chất lượng và ngân sách latency
+### 10.4. Enforce Quality Thresholds and Latency Budgets
 
-Đặt ngưỡng theo sản phẩm, ví dụ:
+Set product thresholds, such as:
 
-- Precision@10 không giảm quá ngưỡng được thống nhất.
-- NDCG@10 tăng đủ để biện minh cho chi phí.
-- p95/p99 không vượt SLO tìm kiếm.
-- Error rate và script failures bằng 0.
-- CPU/heap còn headroom cho traffic cao điểm.
-- Không có tenant hoặc shard nào bị ảnh hưởng bất cân xứng.
+- Precision@10 does not drop beyond an agreed threshold.
+- NDCG@10 improves enough to justify the cost.
+- p95/p99 stay within the search SLO.
+- Error rate and script failures equal 0.
+- CPU/heap retain headroom for peak traffic.
+- No tenant or shard is disproportionately affected.
 
-Không có một ngưỡng score chung cho mọi index. Nếu dùng min_score, hiệu chỉnh nó trên tập query và dữ liệu đã gán nhãn, không chọn một con số chỉ vì trông hợp lý.
+There is no universal score threshold across indices. If using `min_score`, calibrate it on a labeled query set and dataset rather than picking a number just because it looks plausible.
 
-## 11. Các lỗi thường gặp và cách xử lý
+## 11. Common Issues and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Script lỗi khi document thiếu field | Đọc .value mà không kiểm tra size | Guard bằng doc[field].size() |
-| Script trả negative score | Công thức trừ tín hiệu hoặc field âm | Clamp/normalize và bảo đảm score không âm |
-| Score thành NaN/Infinity | Chia 0, log giá trị sai, overflow | Kiểm tra miền đầu vào và giới hạn phép tính |
-| Query chậm khi index lớn | Inner query quá rộng | Thu hẹp candidate bằng match/filter |
-| Heap tăng | Đọc source, fielddata hoặc buffer lớn | Dùng doc values, tránh fielddata text |
-| Compilation tăng liên tục | Ghép tham số vào script source | Giữ source ổn định, truyền params |
-| Popularity lấn át BM25 | Giá trị field lớn hoặc boost không giới hạn | log1p, cap, weight nhỏ và benchmark |
-| Nội dung tương lai có recency tối đa | Tuổi được clamp về 0 | Lọc timestamp tương lai hoặc đổi chính sách |
-| Fuzzy/vector/script query bị từ chối | expensive queries bị tắt | Dùng query khác hoặc giới hạn candidate; không bật setting tùy tiện |
-| Thứ hạng khác giữa các trang | now_millis thay đổi giữa requests | Cố định now trong phiên tìm kiếm, dùng PIT khi phù hợp |
-| Score threshold bỏ nhầm kết quả | min_score không được hiệu chỉnh | Đánh giá trên relevance labels |
-| Profile cho kết quả rất chậm | Profiling overhead | Dùng để chẩn đoán, benchmark lại không profile |
+| Script fails when a document lacks a field | Reading `.value` without checking size | Guard with `doc[field].size()` |
+| Script returns negative score | Formula subtracts signals or field is negative | Clamp/normalize and ensure non-negative scores |
+| Score becomes NaN/Infinity | Division by zero, invalid log input, overflow | Validate input domain and bound operations |
+| Query slow on large indices | Inner query too broad | Narrow candidates with match/filter |
+| Heap grows | Reading `_source`, `fielddata`, or large buffers | Use doc values, avoid `text` `fielddata` |
+| Compilations keep rising | Interpolating parameters into script `source` | Keep `source` stable, pass `params` |
+| Popularity overwhelms BM25 | Huge field values or uncapped boost | Use `log1p`, caps, smaller weights, and benchmark |
+| Future content gets max recency | Age clamped to 0 | Filter future timestamps or change policy |
+| Fuzzy/vector/script queries rejected | Expensive queries disabled | Use alternative queries or narrow candidates; do not flip setting blindly |
+| Rankings shift across pages | `now_millis` changes across requests | Fix `now` per search session, use PIT where appropriate |
+| Score threshold drops valid results | Uncalibrated `min_score` | Evaluate against relevance labels |
+| Profile shows very slow results | Profiling overhead | Use for diagnosis, re-benchmark without `profile` |
 
-### 11.1. Trình tự chẩn đoán
+### 11.1. Diagnostic Sequence
 
-1. Xác nhận mapping và field doc values.
-2. Chạy query bên trong không có Script Score để xem candidate và baseline BM25.
-3. Kiểm tra số candidate sau filter.
-4. Thử script tối giản như _score để cô lập overhead.
-5. Thêm từng tín hiệu một và kiểm tra missing values.
-6. Dùng Explain cho vài document và Profile trên một query đại diện.
-7. So p95/p99 và relevance metrics trên cùng tập dữ liệu.
-8. Nếu script không còn cần thiết, chuyển sang function_score hoặc tiền tính field.
+1. Confirm mappings and field doc values.
+2. Run the inner query without Script Score to inspect candidates and BM25 baseline.
+3. Check candidate count after filters.
+4. Test a minimal script like `_score` to isolate overhead.
+5. Add one signal at a time and check missing values.
+6. Use Explain on a few documents and Profile on a representative query.
+7. Compare p95/p99 and relevance metrics on the same dataset.
+8. If the script is no longer necessary, switch to `function_score` or precomputed fields.
 
-## 12. Phân trang và tính ổn định của score
+## 12. Pagination and Score Stability
 
-Nếu score phụ thuộc thời gian hiện tại, mỗi trang truy vấn có thể có điểm khác nhau khi thời gian trôi qua. Điều đó có thể khiến document đổi thứ tự giữa page 1 và page 2.
+If scores depend on the current time, each page request may compute slightly different scores as time advances. This can cause documents to swap positions between page 1 and page 2.
 
-Để phân trang ổn định:
+For stable pagination:
 
-- Ứng dụng tính now_millis một lần khi bắt đầu phiên tìm kiếm.
-- Dùng lại đúng giá trị đó cho tất cả request trong cùng phiên.
-- Nếu cần snapshot ổn định trên index đang thay đổi, cân nhắc Point in Time (PIT).
-- Dùng sort ổn định, thêm tie-breaker duy nhất nếu cần.
-- Với search_after, truyền lại sort values từ response và giữ nguyên tham số scoring.
+- Have the application compute `now_millis` once at the start of a search session.
+- Reuse that exact value for every request in the same session.
+- If a stable snapshot is needed over a mutating index, consider Point in Time (PIT).
+- Use deterministic sorting, adding a unique tie-breaker if needed.
+- With `search_after`, pass back `sort` values from the response while keeping scoring parameters constant.
 
-Không truyền một giá trị now mới ở mỗi trang nếu mục tiêu là duyệt một kết quả nhất quán.
+Do not pass a fresh `now` value on each page when browsing a consistent result set.
 
-## 13. Java và Spring Data Elasticsearch
+## 13. Java and Spring Data Elasticsearch
 
-### 13.1. Quản lý script trong ứng dụng
+### 13.1. Managing Scripts in the Application
 
-Ứng dụng nên tách:
+Applications should separate:
 
-- Source script có version và review.
-- Params thay đổi theo request.
-- Validation cho trọng số, half-life, thời gian và ngưỡng.
-- Query builder tạo inner query có filter.
-- Metrics ghi candidate size, latency, failures và fallback.
+- Versioned, reviewed script source.
+- Per-request parameters.
+- Validation for weights, half-life, timestamps, and thresholds.
+- Query builders constructing filtered inner queries.
+- Metrics recording candidate size, latency, failures, and fallbacks.
 
-Không để client ngoài gửi tùy ý Painless source. API ứng dụng nên nhận các tham số nghiệp vụ đã kiểm tra, không nhận script code.
+Never accept arbitrary Painless source from external clients. Application APIs should accept validated business parameters, not script code.
 
-### 13.2. Truyền now_millis từ Java
+### 13.2. Passing `now_millis` from Java
 
 ~~~java
 import java.time.Clock;
@@ -1135,11 +1135,11 @@ public final class RankingParameters {
 }
 ~~~
 
-Dùng Clock giúp test có thể cố định thời gian. Trong cùng một lượt phân trang, lưu nowMillis và dùng lại thay vì gọi clock cho mỗi request.
+Using `Clock` allows tests to freeze time. Within a single pagination session, capture `nowMillis` once and reuse it rather than calling `clock` on every request.
 
-### 13.3. Query DSL phía Java/Spring
+### 13.3. Query DSL on the Java/Spring Side
 
-JSON logic mà client cần tạo tương đương:
+The logical JSON your client needs to generate corresponds to:
 
 ~~~json
 {
@@ -1169,84 +1169,84 @@ JSON logic mà client cần tạo tương đương:
 }
 ~~~
 
-API builder cụ thể thay đổi theo phiên bản Elasticsearch Java API Client và Spring Data Elasticsearch. Hãy kiểm tra JSON thực tế gửi đi, version tương thích và cách response được deserialize. Không dựa vào tên method cũ từ một phiên bản thư viện khác.
+Specific builder APIs vary across versions of the Elasticsearch Java API Client and Spring Data Elasticsearch. Inspect the actual JSON sent, verify version compatibility, and check response deserialization. Do not rely on old method names from a different library version.
 
-### 13.4. Những kiểm thử tích hợp nên có
+### 13.4. Integration Tests You Should Have
 
-- Document thiếu popularity hoặc published_at không làm script lỗi.
-- Popularity âm được xử lý theo chính sách.
-- Half-life bằng 0 bị từ chối ở tầng ứng dụng.
-- now_millis cố định tạo thứ tự ổn định.
-- Filter tenant/status luôn được áp dụng.
-- Script version mới không làm mất baseline query.
-- Query khi search.allow_expensive_queries=false được xử lý có chủ đích.
-- Thứ hạng được kiểm tra bằng expected hit IDs và relevance labels, không chỉ score tuyệt đối.
+- Documents missing `popularity` or `published_at` do not fail the script.
+- Negative popularity is handled per policy.
+- Half-life of 0 is rejected at the application layer.
+- Fixed `now_millis` produces deterministic ordering.
+- Tenant/status filters are always enforced.
+- New script versions do not break baseline queries.
+- Queries when `search.allow_expensive_queries=false` are handled intentionally.
+- Rankings are asserted with expected hit IDs and relevance labels, not just absolute scores.
 
-## 14. Bảo mật và vận hành
+## 14. Security and Operations
 
-- Không nhận source script trực tiếp từ người dùng.
-- Chỉ dùng Painless và API/contexts được cluster cho phép.
-- Giới hạn params theo miền hợp lệ, tránh số âm hoặc quá lớn.
-- Không dùng script để bỏ qua filter tenant hoặc authorization.
-- Tránh log toàn bộ params nếu có dữ liệu nhạy cảm.
-- Dùng stored script ID có version và kiểm soát quyền cập nhật.
-- Theo dõi script compilation, failures, query latency và expensive query rejections.
-- Kiểm tra ảnh hưởng theo shard và tenant; query tập trung có thể tạo hot shard.
-- Nếu score phụ thuộc dữ liệu có thể tính trước, cân nhắc cập nhật field ở ingest thay vì tính mỗi lần search.
-- Có rollback về query BM25/function_score nếu script gây regression.
+- Never accept script source directly from users.
+- Only use Painless and cluster-allowed APIs/contexts.
+- Constrain `params` to valid domains, avoiding negative or overly large numbers.
+- Never use scripts to bypass tenant filters or authorization.
+- Avoid logging full `params` if they contain sensitive data.
+- Use versioned stored script IDs with controlled update permissions.
+- Monitor script compilations, failures, query latency, and expensive query rejections.
+- Watch per-shard and per-tenant impact; skewed queries can create hot shards.
+- If scores depend on precomputable data, consider updating a field at ingest time instead of computing on every search.
+- Maintain a rollback path to BM25/`function_score` queries if a script causes regressions.
 
-## 15. Checklist trước khi đưa Script Score vào production
+## 15. Pre-Production Checklist for Script Score
 
-- [ ] Đã xác nhận BM25/boost/function_score không đủ đáp ứng yêu cầu.
-- [ ] Query bên trong thu hẹp candidate bằng match và filter phù hợp.
-- [ ] Script chỉ đọc các field cần thiết qua doc values.
-- [ ] Mọi field có thể thiếu đều được guard trước khi đọc value.
-- [ ] Field text không bị truy cập bằng doc values không tồn tại.
-- [ ] Script không đọc/parse _source trong hot path nếu có lựa chọn khác.
-- [ ] Công thức clamp giá trị âm, NaN/Infinity và tín hiệu quá lớn.
-- [ ] Score trả về là số hữu hạn, không âm.
-- [ ] Tham số động được truyền qua params; source script ổn định.
-- [ ] Script compilation cache được tận dụng; source không churn theo request.
-- [ ] Đã đánh giá function_score và decay functions dựng sẵn.
-- [ ] Candidate count, p95/p99, CPU, heap và shard latency được đo.
-- [ ] size và track_total_hits không bị hiểu nhầm là giới hạn candidate scoring.
-- [ ] min_score không được dùng thay cho pre-filter.
-- [ ] Đã xác nhận search.allow_expensive_queries và chính sách cluster.
-- [ ] Nếu dùng vector similarity, candidate set và vector dimension được kiểm soát.
-- [ ] now_millis cố định trong cùng phiên phân trang nếu score phụ thuộc thời gian.
-- [ ] Có golden queries, relevance labels và rollback plan.
-- [ ] Script/version/params được quản lý trong quy trình phát hành.
+- [ ] Confirmed BM25/boost/`function_score` cannot meet requirements.
+- [ ] Inner query narrows candidates with appropriate matches and filters.
+- [ ] Script reads only needed fields via doc values.
+- [ ] Every potentially missing field is guarded before reading `.value`.
+- [ ] `text` fields are not accessed via nonexistent doc values.
+- [ ] Script avoids reading/parsing `_source` on the hot path where alternatives exist.
+- [ ] Formula clamps negative values, NaN/Infinity, and oversized signals.
+- [ ] Returned score is finite and non-negative.
+- [ ] Dynamic parameters are passed via `params`; script `source` stays stable.
+- [ ] Script compilation cache is utilized; `source` does not churn per request.
+- [ ] Built-in `function_score` and decay functions have been evaluated.
+- [ ] Candidate count, p95/p99, CPU, heap, and shard latency are measured.
+- [ ] `size` and `track_total_hits` are not mistaken for candidate scoring limits.
+- [ ] `min_score` is not used as a replacement for pre-filtering.
+- [ ] `search.allow_expensive_queries` and cluster policy are verified.
+- [ ] If using vector similarity, candidate set and vector dimensions are controlled.
+- [ ] `now_millis` is fixed within a pagination session if scoring is time-dependent.
+- [ ] Golden queries, relevance labels, and a rollback plan exist.
+- [ ] Script/version/params are managed in the release workflow.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-1. Script Score khác BM25 ở điểm nào? _score trong script đại diện cho điều gì?
-2. Vì sao Script Score có thể chậm khi inner query là match_all?
-3. Giải thích vì sao size=10 không có nghĩa chỉ có 10 document chạy script.
-4. Vì sao min_score không phải cách pre-filter candidate?
-5. Viết Painless script đọc popularity có guard field thiếu.
-6. Vì sao doc values phù hợp cho scoring hơn đọc _source?
-7. Khi nào field_value_factor đủ thay thế Script Score?
-8. Phân biệt score_mode và boost_mode trong function_score.
-9. Với half-life 14 ngày, recency thay đổi thế nào khi document già thêm 14 ngày?
-10. Vì sao phải clamp popularity và kiểm tra giá trị âm?
-11. Nếu score script trả NaN hoặc Infinity, điều gì có thể xảy ra?
-12. Tại sao truyền tham số qua params tốt hơn ghép vào source?
-13. Khi nào nên dùng stored script? Stored script có loại bỏ chi phí chạy script per document không?
-14. Vì sao script cosineSimilarity trên hàng triệu candidate có thể đắt hơn kNN?
-15. Thiết kế benchmark so sánh BM25, field_value_factor và script_score với cùng corpus.
-16. Làm sao giữ phân trang ổn định khi score phụ thuộc now?
-17. Nếu search.allow_expensive_queries=false, cần đánh giá những phương án nào?
-18. Đề xuất ba tín hiệu nghiệp vụ cho một catalog và giải thích cách kiểm soát trọng số để không lấn át độ khớp văn bản.
+1. How does Script Score differ from BM25? What does `_score` inside the script represent?
+2. Why can Script Score be slow when the inner query is `match_all`?
+3. Explain why `size=10` does not mean only 10 documents run the script.
+4. Why is `min_score` not a way to pre-filter candidates?
+5. Write a Painless script reading `popularity` with a missing-field guard.
+6. Why are doc values better suited for scoring than reading `_source`?
+7. When is `field_value_factor` sufficient to replace Script Score?
+8. Distinguish `score_mode` from `boost_mode` in `function_score`.
+9. With a 14-day half-life, how does `recency` change when a document ages another 14 days?
+10. Why must popularity be clamped and negative values checked?
+11. What can happen if a scoring script returns `NaN` or `Infinity`?
+12. Why is passing parameters via `params` better than interpolating them into `source`?
+13. When should you use a stored script? Does a stored script eliminate per-document execution cost?
+14. Why can scripting `cosineSimilarity` over millions of candidates be more expensive than kNN?
+15. Design a benchmark comparing BM25, `field_value_factor`, and `script_score` on the same corpus.
+16. How do you keep pagination stable when scores depend on `now`?
+17. If `search.allow_expensive_queries=false`, what alternatives should be evaluated?
+18. Propose three business signals for a catalog and explain how to control weights so they do not overwhelm textual matching.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-- [Elasticsearch — Script score query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-script-score): cấu trúc script_score, _score, doc values, vector functions và giới hạn chi phí.
-- [Elasticsearch — Function score query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-function-score): field_value_factor, weight, decay, score_mode và boost_mode.
-- [Elasticsearch — Painless contexts](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-contexts): biến và API được phép trong từng context.
-- [Elasticsearch — Script caching](https://www.elastic.co/docs/explore-analyze/scripting/modules-scripting-use-parameters): sử dụng params và cache compiled scripts.
-- [Elasticsearch — Doc values](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/doc-values): truy cập field theo dạng cột cho query/sort/aggregation.
-- [Elasticsearch — Search profile](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile): chẩn đoán chi phí query theo shard.
-- [Elasticsearch — Search API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-search): min_score, track_total_hits, size, search_after và các tùy chọn tìm kiếm.
-- [Elasticsearch — kNN search](https://www.elastic.co/docs/solutions/search/vector/knn): tìm kiếm vector approximate và pre-filtering.
+- [Elasticsearch — Script score query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-script-score): `script_score` structure, `_score`, doc values, vector functions, and cost limits.
+- [Elasticsearch — Function score query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-function-score): `field_value_factor`, `weight`, decay, `score_mode`, and `boost_mode`.
+- [Elasticsearch — Painless contexts](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-contexts): variables and APIs permitted in each context.
+- [Elasticsearch — Script caching](https://www.elastic.co/docs/explore-analyze/scripting/modules-scripting-use-parameters): using `params` and caching compiled scripts.
+- [Elasticsearch — Doc values](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/doc-values): columnar field access for queries, sorting, and aggregations.
+- [Elasticsearch — Search profile](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile): diagnosing query costs per shard.
+- [Elasticsearch — Search API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-search): `min_score`, `track_total_hits`, `size`, `search_after`, and search options.
+- [Elasticsearch — kNN search](https://www.elastic.co/docs/solutions/search/vector/knn): approximate vector search and pre-filtering.
 
-**Ghi nhớ:** Script Score mạnh vì có thể kết hợp _score với tín hiệu nghiệp vụ, nhưng mỗi candidate đều có thể phải chạy script. Hãy ưu tiên query/filter chọn đúng candidate, đọc doc values, truyền params thay vì tạo source mới, giới hạn công thức và đo cả relevance lẫn chi phí. Khi function_score hoặc boost dựng sẵn đã đủ, chọn chúng để giữ đường tìm kiếm đơn giản và dễ vận hành.
+**Key Takeaway:** Script Score is powerful because it can combine `_score` with business signals, yet every candidate may have to execute the script. Prioritize queries/filters that select the right candidates, read doc values, pass `params` instead of creating new sources, bound your formulas, and measure both relevance and cost. When built-in `function_score` or boosts suffice, prefer them to keep the search path simple and easy to operate.

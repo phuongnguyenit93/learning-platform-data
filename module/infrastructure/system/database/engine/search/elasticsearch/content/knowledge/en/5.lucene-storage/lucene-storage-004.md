@@ -1,80 +1,80 @@
-# Refresh, flush và commit khác nhau như thế nào?
+# How Do Refresh, Flush, and Commit Differ?
 
-Elasticsearch lập chỉ mục và tìm kiếm document bằng các cấu trúc của **Apache Lucene**, nhưng đồng thời phải đáp ứng hai yêu cầu không hoàn toàn giống nhau: **document mới sớm xuất hiện trong kết quả tìm kiếm** và **dữ liệu được phục hồi an toàn khi node gặp sự cố**. Hai yêu cầu này dẫn đến ba khái niệm dễ nhầm: **refresh**, **flush** và **commit**.
+Elasticsearch indexes and searches documents using **Apache Lucene** structures, while simultaneously having to satisfy two not-entirely-identical requirements: **new documents should appear in search results soon** and **data must be recovered safely when a node crashes**. These two requirements lead to three easily confused concepts: **refresh**, **flush**, and **commit**.
 
-Trong chương **Lucene và lưu trữ** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, việc hiểu ba cơ chế này giúp giải thích độ trễ *near real-time* của Query DSL, giới hạn của một yêu cầu ghi thành công, hiệu năng bulk indexing, quá trình phục hồi shard và cách chọn cấu hình phù hợp khi ứng dụng Java hoặc Spring Data Elasticsearch kết nối đến cluster. Kiến thức cũng hữu ích khi vận hành shard, làm việc với aggregation, vector search và xây dựng chính sách sao lưu.
+In the **Lucene and Storage** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, understanding these three mechanisms helps explain the *near real-time* latency of Query DSL, the guarantees and limits of a successful write request, bulk indexing performance, shard recovery, and how to choose proper settings when Java or Spring Data Elasticsearch applications connect to a cluster. This knowledge is also useful when operating shards, working with aggregations, vector search, and designing backup policies.
 
-## 1. Câu trả lời cốt lõi
+## 1. Core Answer
 
-- **Refresh:** đưa các thay đổi đã lập chỉ mục vào **searcher** mới để truy vấn tìm kiếm có thể thấy chúng. Refresh không yêu cầu một **Lucene commit** bền vững xuống đĩa.
-- **Commit (Lucene commit):** tạo một **điểm cam kết nhất quán trên lưu trữ** của chỉ mục Lucene, gồm những segment có thể dùng để mở lại chỉ mục sau sự cố.
-- **Flush (Elasticsearch flush):** yêu cầu Elasticsearch **thực hiện Lucene commit và bắt đầu một thế hệ translog mới**, qua đó giảm lượng thao tác phải phát lại từ transaction log trong quá trình phục hồi.
+- **Refresh:** exposes newly indexed changes to a new **searcher** so search queries can see them. Refresh does not require a durable **Lucene commit** to disk.
+- **Commit (Lucene commit):** creates a **durable, consistent commit point on storage** for a Lucene index, comprising segments that can be used to reopen the index after a failure.
+- **Flush (Elasticsearch flush):** instructs Elasticsearch to **perform a Lucene commit and start a new translog generation**, thereby reducing the volume of operations that must be replayed from the transaction log during recovery.
 
-Như vậy, **refresh phục vụ khả năng nhìn thấy của search**, còn **flush/commit gắn với điểm lưu trữ bền vững và phục hồi**. Elasticsearch tự động thực hiện cả refresh lẫn flush theo cơ chế phù hợp; phần lớn ứng dụng không cần gọi thủ công sau mỗi lần ghi.
+Thus, **refresh serves search visibility**, while **flush/commit relates to durable storage points and recovery**. Elasticsearch runs both refresh and flush automatically under appropriate conditions; most applications do not need to call them manually after every write.
 
-| Câu hỏi | Refresh | Lucene commit | Elasticsearch flush |
+| Question | Refresh | Lucene Commit | Elasticsearch Flush |
 | --- | --- | --- | --- |
-| Mục đích trực tiếp | Làm thay đổi mới có thể tìm qua search | Tạo điểm nhất quán, bền vững cho Lucene index | Lưu phần thay đổi chưa commit vào Lucene và tiến tới thế hệ translog mới |
-| Công việc tiêu biểu | Ghi/mở segment mới cho searcher; làm mới view tìm kiếm | Đồng bộ dữ liệu Lucene cần thiết và ghi commit point | Thực hiện Lucene commit, chuyển translog generation |
-| Bảo đảm `_search` thấy thay đổi mới? | Có, đối với các thay đổi được refresh hoàn tất | Không phải API/cơ chế dùng để hứa hẹn search visibility | Không nên dùng thay refresh để chờ search visibility |
-| Có phải điều kiện để thao tác ghi được xác nhận? | Không | Không bắt buộc mỗi request có một Lucene commit | Không |
-| Chi phí nếu gọi quá thường xuyên | Nhiều segment nhỏ, tăng chi phí mở searcher và tìm kiếm | I/O và đồng bộ dữ liệu xuống đĩa | I/O, commit, quản lý translog |
-| Điều khiển thường gặp | `POST /index/_refresh`; `refresh` trên request ghi | Nội bộ Lucene; không có `POST /index/_commit` tương ứng | `POST /index/_flush` |
+| Direct purpose | Make recent changes searchable | Create a durable, consistent point for the Lucene index | Persist uncommitted changes to Lucene and advance to a new translog generation |
+| Typical work | Write/open new segments for the searcher; refresh the search view | Sync required Lucene files and write commit point | Perform Lucene commit, rotate translog generation |
+| Guarantees `_search` sees new changes? | Yes, for changes included in the completed refresh | Not an API/mechanism used to promise search visibility | Should not be used instead of refresh to wait for search visibility |
+| Prerequisite for write acknowledgment? | No | Each request is not required to trigger a Lucene commit | No |
+| Cost if called too frequently | Many small segments, higher searcher-opening and search cost | Disk I/O and data synchronization | I/O, commit, translog management |
+| Common controls | `POST /index/_refresh`; `refresh` parameter on write requests | Internal to Lucene; no equivalent `POST /index/_commit` | `POST /index/_flush` |
 
-**Một từ “commit” có hai ngữ cảnh:** *Lucene commit* là điểm cam kết của dữ liệu chỉ mục; *translog commit* trong tài liệu về durability là việc `fsync` và xác nhận checkpoint của transaction log. Hai thao tác này **khác nhau** và cần được phân biệt khi phân tích rủi ro mất dữ liệu.
+**One word “commit” has two contexts:** a *Lucene commit* is a commit point of indexed data; a *translog commit* in durability documentation refers to `fsync`ing and confirming the transaction log checkpoint. These two operations are **different** and must be distinguished when analyzing data-loss risk.
 
-## 2. Các thành phần lưu trữ liên quan
+## 2. Related Storage Components
 
-Trước khi tìm hiểu từng thao tác, cần nắm cấu trúc cơ bản:
+Before examining each operation, grasp the basic components:
 
-| Thành phần | Nhiệm vụ | Liên hệ với refresh/flush |
+| Component | Role | Relation to Refresh/Flush |
 | --- | --- | --- |
-| **Indexing buffer** | Chứa những thay đổi đang được Lucene xử lý trong bộ nhớ | Refresh có thể đưa nội dung buffer thành segment cho search |
-| **Lucene segment** | Cấu trúc chỉ mục với postings, stored fields, doc values và các dữ liệu phục vụ tìm kiếm | Segment mới có thể được mở cho search trước khi có commit |
-| **Filesystem cache** | Bộ nhớ đệm của hệ điều hành cho file được ghi/đọc | Segment có thể được searcher mở từ cache trước khi được đồng bộ bền vững |
-| **Lucene commit point** | Danh sách tập file/segment tạo thành trạng thái Lucene nhất quán | Do quá trình commit tạo ra, giúp mở lại index |
-| **Translog (transaction log)** | Ghi lại các thao tác chưa được bảo đảm trong Lucene commit | Có thể được replay để khôi phục sau crash; flush tạo generation mới |
-| **Searcher / reader** | Phiên bản nhìn thấy của dữ liệu phục vụ truy vấn | Refresh mở reader/searcher với các thay đổi mới |
+| **Indexing buffer** | Holds changes currently being processed by Lucene in memory | Refresh can write buffer contents out into segments for search |
+| **Lucene segment** | Index structure with postings, stored fields, doc values, and search data | New segments can be opened for search before a commit occurs |
+| **Filesystem cache** | OS page cache for written/read files | Segments can be opened by a searcher from cache before being durably synced |
+| **Lucene commit point** | List of files/segments forming a consistent Lucene state | Created by commit, enabling reopening the index |
+| **Translog (transaction log)** | Records operations not yet secured in a Lucene commit | Can be replayed to recover after a crash; flush starts a new generation |
+| **Searcher / reader** | Visible snapshot of data serving queries | Refresh opens a reader/searcher with new changes |
 
-Một shard Elasticsearch dùng một Lucene index ở bên dưới và có translog tương ứng. Các **primary shard** và **replica shard** là các bản sao shard phân tán trên data node, mỗi bản sao có cơ chế ghi và khôi phục riêng. Chi tiết có thể thay đổi theo phiên bản và công nghệ lưu trữ, nhưng ranh giới giữa **search visibility**, **durability** và **recovery** vẫn là mô hình đúng để suy luận.
+An Elasticsearch shard uses an underlying Lucene index and has a corresponding translog. **Primary shards** and **replica shards** are distributed shard copies across data nodes, each with its own write and recovery mechanisms. Implementation details can vary by version and storage technology, but the boundary between **search visibility**, **durability**, and **recovery** remains the right mental model.
 
-### 2.1. Vì sao cần translog?
+### 2.1. Why Is the Translog Needed?
 
-Lucene commit tương đối tốn chi phí. Nếu Elasticsearch phải thực hiện một Lucene commit bền vững cho từng document, tốc độ ghi sẽ bị ảnh hưởng nặng. Thay vào đó, Elasticsearch dùng **translog** để ghi nhận những thao tác chưa được đưa vào một Lucene commit an toàn.
+A Lucene commit is relatively expensive. If Elasticsearch had to execute a durable Lucene commit for every individual document, write throughput would suffer severely. Instead, Elasticsearch uses the **translog** to record operations not yet safely persisted in a Lucene commit.
 
-Khi node phải khôi phục một shard, nó có thể nạp trạng thái Lucene từ **commit point gần nhất** và **phát lại các thao tác hợp lệ còn cần thiết trong translog**. Translog giúp giảm sự phụ thuộc vào việc commit Lucene liên tục.
+When a node must recover a shard, it can load Lucene state from the **latest commit point** and **replay any valid operations still needed from the translog**. The translog reduces reliance on continuous Lucene commits.
 
-Không vì thế mà có thể coi translog là một cơ chế backup. Translog chủ yếu phục vụ tính bền vững và khôi phục hoạt động của shard; để phục hồi trước xóa nhầm, lỗi logic hoặc sự cố diện rộng vẫn cần **snapshot** và quy trình khôi phục được kiểm thử.
+Even so, the translog cannot be treated as a backup mechanism. The translog primarily serves durability and operational shard recovery; recovering from accidental deletion, logic bugs, or widespread disasters still requires **snapshots** and a tested restore procedure.
 
-## 3. Refresh: từ document đã ghi sang document có thể tìm kiếm
+## 3. Refresh: From Written Document to Searchable Document
 
-**Refresh** làm các thay đổi mới của một hoặc nhiều shard trở nên nhìn thấy được qua **search**. Ở tầng Lucene, dữ liệu có thể được ghi thành segment và mở bởi searcher mới **mà chưa cần full commit xuống đĩa**. Đây là cơ sở của tìm kiếm **near real-time (NRT)**.
+**Refresh** makes recent changes in one or more shards visible to **search**. At the Lucene layer, data can be written into segments and opened by a new searcher **without waiting for a full commit to disk**. This is the basis of **near real-time (NRT)** search.
 
-Hình dung một document sản phẩm vừa được ghi:
+Picture a newly written product document:
 
 ~~~text
 PUT /products/_doc/p-42
        |
        v
-Primary shard: cập nhật Lucene + ghi translog
+Primary shard: update Lucene + write translog
        |
-       +--> HTTP ghi thành công (theo điều kiện durability/replication)
+       +--> HTTP write succeeds (per durability/replication conditions)
        |
-       +--> Chưa chắc thấy qua _search
+       +--> Not necessarily visible via _search yet
                          |
                     [REFRESH]
                          |
                          v
-                Searcher nhìn thấy document
+                Searcher sees the document
 ~~~
 
-**Request index thành công không đồng nghĩa với việc `_search` đã thấy document ngay trong khoảnh khắc nhận phản hồi.** Điều này cũng đúng với `update` và `delete`: truy vấn tìm kiếm có thể còn nhìn thấy trạng thái cũ cho đến khi một refresh phù hợp hoàn tất.
+**A successful index request does not mean `_search` already sees the document the instant the response arrives.** The same holds for `update` and `delete`: search queries may continue seeing the previous state until an appropriate refresh finishes.
 
-### 3.1. Cấu hình refresh interval
+### 3.1. Configuring the Refresh Interval
 
-Setting `index.refresh_interval` điều khiển chu kỳ refresh nền của index. Trên Elastic Stack truyền thống, giá trị mặc định thường là **1 giây** đối với shard đang có hoạt động tìm kiếm; Elastic Cloud Serverless có mặc định khác, thường là **5 giây**. Khi không đặt setting một cách tường minh, các shard không nhận search/get trong một khoảng thời gian có thể được xem là **search idle** và được tối ưu bằng cách không refresh nền cho đến khi có search mới.
+The `index.refresh_interval` setting controls an index's background refresh cycle. On traditional Elastic Stack deployments, the default is typically **1 second** for shards receiving search activity; Elastic Cloud Serverless has a different default, typically **5 seconds**. When the setting is not explicitly set, shards that receive no search/get traffic for a period can be treated as **search idle** and optimized by skipping background refreshes until a new search arrives.
 
-Ví dụ thay chu kỳ thành 30 giây:
+Example changing the interval to 30 seconds:
 
 ~~~http
 PUT /products/_settings
@@ -87,20 +87,20 @@ Content-Type: application/json
 }
 ~~~
 
-Tăng interval có thể cải thiện thông lượng ghi vì giảm số lần refresh, nhưng đổi lại là **độ trễ nhìn thấy qua search** có thể cao hơn. Đặt `index.refresh_interval: -1` tắt refresh **định kỳ**, không phải mọi cơ chế refresh: một số thao tác nội bộ hoặc lệnh thủ công vẫn có thể tạo refresh.
+Increasing the interval can improve write throughput by reducing refreshes, at the trade-off of higher **search visibility latency**. Setting `index.refresh_interval: -1` disables **periodic** refresh, not every refresh mechanism: certain internal operations or manual calls can still trigger a refresh.
 
-### 3.2. Ba cách kiểm soát refresh khi ghi
+### 3.2. Three Ways to Control Refresh on Writes
 
-Các API Index, Update, Delete và Bulk hỗ trợ tham số `refresh`:
+The Index, Update, Delete, and Bulk APIs accept the `refresh` parameter:
 
-| Tham số | Ý nghĩa | Tình huống |
+| Parameter | Meaning | Use Case |
 | --- | --- | --- |
-| Mặc định / `refresh=false` | Không yêu cầu hành động refresh đặc biệt cho request này | Ghi thông thường, bulk indexing |
-| `refresh=wait_for` | Chờ đến khi một refresh làm thay đổi của request có thể tìm kiếm được, rồi trả phản hồi | Workflow cần “ghi rồi tìm” |
-| `refresh=true` | Yêu cầu refresh các shard liên quan ngay sau thao tác | Kiểm thử hoặc trường hợp thật sự cần nhìn thấy ngay |
+| Default / `refresh=false` | Requests no special refresh action for this request | Normal writes, bulk indexing |
+| `refresh=wait_for` | Waits until a refresh makes the request's changes searchable before responding | Workflows needing “write then immediately search” |
+| `refresh=true` | Triggers an immediate refresh of affected shards after the operation | Testing or rare cases genuinely needing instant visibility |
 
 ~~~http
-# Ghi bình thường
+# Normal write
 PUT /products/_doc/p-42?refresh=false
 Content-Type: application/json
 
@@ -109,7 +109,7 @@ Content-Type: application/json
   "category": "audio"
 }
 
-# Ghi rồi đợi dữ liệu trở nên tìm kiếm được
+# Write and wait for data to become searchable
 PUT /products/_doc/p-43?refresh=wait_for
 Content-Type: application/json
 
@@ -119,167 +119,167 @@ Content-Type: application/json
 }
 ~~~
 
-`refresh=wait_for` thông thường **đợi một refresh xảy ra**, không chủ động ép một refresh ngay như `refresh=true`. Khi thiếu refresh định kỳ hoặc gặp giới hạn listener, hành vi thực tế có thể khác; cần đọc tài liệu phiên bản tương ứng và tránh để request treo chờ vô hạn trong ứng dụng.
+`refresh=wait_for` normally **waits for a refresh to happen** rather than forcing an immediate one like `refresh=true`. When periodic refresh is disabled or listener limits are hit, actual behavior can vary; check the relevant version's documentation and avoid letting application requests hang indefinitely.
 
-Đừng gắn `refresh=true` vào mọi request chỉ vì muốn giao diện cập nhật nhanh: refresh quá thường xuyên dễ tạo segment nhỏ và làm giảm hiệu năng index/search/merge. Với workflow thông thường, nên dùng mặc định; chỉ chọn `wait_for` khi nghiệp vụ yêu cầu.
+Do not attach `refresh=true` to every request just to make a UI feel snappier: overly frequent refreshes create many small segments and degrade indexing, search, and merge performance. For normal workflows, use the default; choose `wait_for` only where business logic requires it.
 
-### 3.3. Realtime GET không giống search
+### 3.3. Real-Time GET Is Not Search
 
-Elasticsearch **GET theo document ID** có cơ chế đọc thời gian thực theo mặc định và có thể lấy phiên bản mới trực tiếp từ dữ liệu đang ghi/translog **ngay cả trước refresh**. Ngược lại, `_search` dựa trên searcher/segment đã được refresh.
+Elasticsearch **GET by document ID** uses real-time reads by default and can fetch the latest version directly from in-flight write data/translog **even before a refresh**. Conversely, `_search` relies on refreshed searchers/segments.
 
-Do đó, hai quan sát sau **có thể cùng đúng**:
+Consequently, the following two observations **can both be true at the same time**:
 
 ~~~http
 GET /products/_doc/p-42
-# Có thể thấy document mới, dù chưa refresh
+# Can see the new document, even before refresh
 
 GET /products/_search
-# Có thể chưa thấy document vừa ghi nếu chưa refresh
+# May not yet see the newly written document before refresh
 ~~~
 
-Đây không phải bằng chứng ghi dữ liệu bị mất. Cần kiểm tra độ trễ refresh và loại API đọc, thay vì lập tức gọi `_flush` hoặc reindex.
+This is not evidence of lost writes. Check refresh latency and which read API was used instead of immediately calling `_flush` or reindexing.
 
-## 4. Lucene commit: điểm lưu trữ nhất quán để phục hồi
+## 4. Lucene Commit: Consistent Storage Point for Recovery
 
-**Lucene commit** tạo một trạng thái bền vững của Lucene index với danh sách file/segment nhất quán. Việc commit liên quan đến đồng bộ các file cần thiết và ghi commit point, thường được biểu diễn bằng metadata như file `segments_N`.
+A **Lucene commit** creates a durable state of a Lucene index with a consistent list of files/segments. Committing involves syncing the necessary files and writing a commit point, typically represented by metadata such as a `segments_N` file.
 
-Trước commit, searcher có thể nhìn thấy segment qua filesystem cache, nhưng segment đó chưa chắc thuộc một điểm commit bền vững để dùng khi mở lại index sau crash. Sau commit, trạng thái Lucene được mô tả bởi commit point có thể được dùng làm mốc khôi phục.
+Before a commit, a searcher can see a segment via the filesystem cache, but that segment is not necessarily part of a durable commit point used to reopen the index after a crash. After a commit, the Lucene state described by the commit point can serve as a recovery baseline.
 
 ~~~text
-Segment A (đã có trong commit cũ)
-Segment B (mới, có thể đã được refresh cho search)
+Segment A (already in old commit)
+Segment B (new, possibly already refreshed for search)
                   |
           [LUCENE COMMIT]
                   |
                   v
-Commit point mới: A + B và metadata nhất quán
+New commit point: A + B and consistent metadata
 ~~~
 
-Điểm cần tránh:
+Points to avoid confusing:
 
-- **Commit không đồng nghĩa “mỗi API ghi HTTP thành công”.** Elasticsearch không phải lúc nào cũng Lucene-commit sau từng request.
-- **Commit không đồng nghĩa “refresh”.** Refresh phục vụ phiên bản searcher; commit phục vụ điểm dữ liệu bền vững.
-- **Commit không đồng nghĩa “backup”.** Một commit vẫn nằm trong cùng phạm vi lưu trữ và rủi ro với shard; snapshot mới là cơ chế sao lưu để phục hồi.
-- **Commit không đồng nghĩa segment merge.** Merge gộp những segment để tối ưu cấu trúc; nó có cơ chế và mục tiêu khác với commit.
+- **Commit does not mean “every HTTP write API succeeded”.** Elasticsearch does not Lucene-commit after every request.
+- **Commit does not mean “refresh”.** Refresh serves the searcher's view; commit serves a durable data checkpoint.
+- **Commit does not mean “backup”.** A commit still lives in the same storage scope and shares the shard's failure domain; snapshots are the backup mechanism for recovery.
+- **Commit does not mean segment merge.** Merging combines segments to optimize structure; it has a different mechanism and goal from commit.
 
-### 4.1. Hai nghĩa của “commit” trong tài liệu Elasticsearch
+### 4.1. Two Meanings of “Commit” in Elasticsearch Documentation
 
-Tài liệu về `index.translog.durability` dùng cụm **fsync and commit the translog**. Đây là việc đồng bộ/xác nhận các thao tác trong **translog**, khác với việc tạo **Lucene commit point** cho dữ liệu chỉ mục.
+Documentation for `index.translog.durability` uses the phrase **fsync and commit the translog**. This refers to syncing/confirming operations in the **translog**, which differs from creating a **Lucene commit point** for indexed segment data.
 
-Vì vậy:
+Therefore:
 
-| Cụm từ | Đối tượng | Tác dụng |
+| Phrase | Target | Effect |
 | --- | --- | --- |
-| **Translog fsync/commit** | Transaction log và checkpoint liên quan | Giúp những thao tác đã ghi vào translog bền vững theo cấu hình durability |
-| **Lucene commit** | Các segment/file của Lucene index | Tạo điểm nhất quán bền vững của dữ liệu chỉ mục |
-| **Elasticsearch flush** | Tập hợp thao tác trên Lucene index và translog | Tiến hành Lucene commit và bắt đầu translog generation mới |
+| **Translog fsync/commit** | Transaction log and related checkpoint | Makes operations written to the translog durable per durability configuration |
+| **Lucene commit** | Segments/files of the Lucene index | Creates a durable, consistent point of indexed data |
+| **Elasticsearch flush** | Combined operation on Lucene index and translog | Performs a Lucene commit and starts a new translog generation |
 
-Không có REST endpoint chung **`POST /products/_commit`** để ứng dụng trực tiếp tạo Lucene commit sau từng document. Elasticsearch quản lý điểm commit thông qua cơ chế flush nội bộ và API flush.
+There is no general REST endpoint **`POST /products/_commit`** for applications to directly create a Lucene commit after each document. Elasticsearch manages commit points through internal flushing and the flush API.
 
-## 5. Flush: Lucene commit cộng với vòng đời translog
+## 5. Flush: Lucene Commit Plus Translog Lifecycle
 
-Trong Elasticsearch, **flush** là quá trình đưa những thay đổi chưa được commit an toàn vào một **Lucene commit** và bắt đầu một **thế hệ translog mới**. Khi các thế hệ translog cũ không còn cần thiết cho phục hồi/đồng bộ, Elasticsearch có thể xóa chúng.
+In Elasticsearch, **flush** is the process of safely persisting uncommitted changes into a **Lucene commit** and starting a **new translog generation**. Once older translog generations are no longer needed for recovery/replication, Elasticsearch can delete them.
 
 ~~~mermaid
 flowchart TD
-    A["Write: Lucene indexing + translog"] --> B["Translog có những thao tác chưa thuộc Lucene commit"]
+    A["Write: Lucene indexing + translog"] --> B["Translog holds operations not yet in a Lucene commit"]
     B --> C["Elasticsearch FLUSH"]
-    C --> D["Lucene commit point mới"]
-    C --> E["Translog generation mới"]
-    D --> F["Phục hồi có thể bắt đầu từ commit mới"]
-    E --> G["Các generation cũ được dọn khi không còn cần"]
+    C --> D["New Lucene commit point"]
+    C --> E["New translog generation"]
+    D --> F["Recovery can start from new commit"]
+    E --> G["Old generations cleaned up when no longer needed"]
 ~~~
 
-Nếu không bao giờ flush, translog có thể tích lũy rất nhiều thao tác; khi cần khôi phục shard, Elasticsearch phải replay một lịch sử lớn hơn. Vì vậy flush được **thực hiện tự động trong nền** dựa trên điều kiện và giới hạn về translog, cân bằng giữa chi phí commit và thời gian phục hồi.
+If flushing never happened, the translog could accumulate a huge number of operations; when shard recovery is needed, Elasticsearch would have to replay a much larger history. Therefore, flush runs **automatically in the background** based on translog conditions and limits, balancing commit cost against recovery time.
 
-### 5.1. API flush
+### 5.1. Flush API
 
 ~~~http
-# Yêu cầu flush một index
+# Request flushing a single index
 POST /products/_flush
 
-# Yêu cầu flush tất cả index được phép truy cập
+# Request flushing all accessible indices
 POST /_flush
 ~~~
 
-Flush thủ công hiếm khi cần trong ứng dụng bình thường. Nó có thể phù hợp trong một số quy trình bảo trì/đo đạc có kiểm soát, nhưng **không nên gọi sau mỗi lần index, bulk hay update**: chi phí I/O không cần thiết có thể làm giảm thông lượng.
+Manual flushing is rarely needed in normal applications. It can fit certain controlled maintenance or measurement workflows, but **should not be called after every index, bulk, or update call**: unnecessary I/O cost can degrade throughput.
 
-`_flush` **không phải API chờ dữ liệu xuất hiện trong kết quả tìm kiếm**. Nếu mục tiêu của ứng dụng là “vừa ghi xong thì truy vấn phải thấy”, hãy tìm hiểu `refresh=wait_for` hoặc `_refresh`.
+`_flush` **is not an API to wait for data to appear in search results**. If your application's goal is “once written, queries must see it”, look into `refresh=wait_for` or `_refresh`.
 
-### 5.2. Flush không thay thế snapshot
+### 5.2. Flush Does Not Replace Snapshots
 
-Ví dụ một ứng dụng xóa nhầm hàng nghìn document rồi flush. Lucene commit mới có thể ghi nhận việc xóa; không có gì bảo đảm tài liệu xóa nhầm sẽ quay trở lại chỉ nhờ một commit. **Snapshot** là cơ chế backup/recovery độc lập, cần được thiết kế và kiểm thử theo yêu cầu lưu giữ dữ liệu.
+Suppose an application accidentally deletes thousands of documents and then flushes. The new Lucene commit records those deletions; nothing brings accidentally deleted documents back just because a commit occurred. **Snapshots** are an independent backup/recovery mechanism that must be designed and tested for data retention requirements.
 
-Replica cũng không thay backup: lỗi thao tác logic được nhân bản có thể xuất hiện trên cả primary và replica.
+Replicas also do not replace backups: logical operation errors are replicated and appear on both primary and replicas.
 
-## 6. Trình tự thời gian khi ghi một document
+## 6. Timeline When Writing a Document
 
-Giả sử một index tồn tại và ứng dụng ghi document `p-7`. Sơ đồ minh họa tiến trình logic, không phải lịch trình hệ thống cố định:
+Assume an index exists and an application writes document `p-7`. The diagram illustrates the logical progression, not a fixed system schedule:
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant ES as Elasticsearch shard
     participant TL as Translog
     participant L as Lucene
     participant S as Searcher
     App->>ES: PUT /products/_doc/p-7
-    ES->>L: Cập nhật index buffer
-    ES->>TL: Ghi operation
-    TL-->>ES: Durable theo chế độ translog
-    ES-->>App: Ack khi đủ điều kiện
-    Note over S: _search có thể chưa thấy p-7
-    ES->>L: Refresh: mở segment/searcher mới
-    L-->>S: View mới có p-7
-    Note over S: _search nhìn thấy p-7
-    ES->>L: Flush: tạo Lucene commit
-    ES->>TL: Bắt đầu thế hệ translog mới
-    Note over ES,TL: Giảm thao tác phải replay khi phục hồi
+    ES->>L: Update index buffer
+    ES->>TL: Write operation
+    TL-->>ES: Durable per translog mode
+    ES-->>App: Ack when conditions met
+    Note over S: _search may not see p-7 yet
+    ES->>L: Refresh: open new segment/searcher
+    L-->>S: New view includes p-7
+    Note over S: _search sees p-7
+    ES->>L: Flush: create Lucene commit
+    ES->>TL: Start new translog generation
+    Note over ES,TL: Reduces operations to replay on recovery
 ~~~
 
-Nhìn theo **thời điểm**:
+Viewed by **milestones**:
 
-| Mốc | Những gì có thể đúng | Những gì chưa thể kết luận |
+| Milestone | What May Be True | What Cannot Yet Be Concluded |
 | --- | --- | --- |
-| T0: ghi chưa được ack | Operation đang xử lý, có thể chưa được lưu đủ | Chưa có cam kết thành công của API |
-| T1: API index trả thành công | Operation đã đáp ứng điều kiện ghi/durability/replication của request | `_search` đã thấy ngay hoặc đã có Lucene commit |
-| T2: refresh hoàn tất | Searcher mới nhìn thấy các thay đổi được refresh | Dữ liệu đã có Lucene commit hoặc có thể bỏ translog |
-| T3: flush hoàn tất | Đã tạo điểm Lucene commit mới và tiến tới generation translog mới | Cluster có snapshot hoặc an toàn trước xóa nhầm |
+| T0: write not yet acked | Operation is in progress, may not yet be sufficiently persisted | No API success guarantee yet |
+| T1: index API returns success | Operation met the request's write/durability/replication conditions | `_search` already sees it or a Lucene commit occurred |
+| T2: refresh completes | New searcher sees refreshed changes | Data has a Lucene commit or translog can be discarded |
+| T3: flush completes | New Lucene commit point created and translog advanced to new generation | Cluster has a snapshot or is safe from accidental deletes |
 
-Các bước trong thực tế **có thể xen kẽ** do Elasticsearch chạy refresh, flush, merge, replication và các tác vụ nền độc lập. Refresh nhiều lần trước một flush là bình thường; flush tự động có thể xảy ra mà ứng dụng không gọi API.
+In practice, steps **can interleave** because Elasticsearch runs refreshes, flushes, merges, replication, and background tasks independently. Multiple refreshes before a single flush are normal; automatic flushes can happen without the application calling any API.
 
-## 7. Durability: vì sao ghi thành công chưa cần Lucene commit?
+## 7. Durability: Why Can a Write Succeed Without a Lucene Commit?
 
-Elasticsearch có cơ chế **translog durability** riêng. Setting quan trọng:
+Elasticsearch has its own **translog durability** mechanism. Key setting:
 
 ~~~yaml
 index.translog.durability: request
 ~~~
 
-Theo hành vi mặc định của chế độ **`request`**, Elasticsearch chỉ xác nhận yêu cầu ghi sau khi translog đã được **fsync/commit** theo điều kiện áp dụng cho primary và replica được phân bổ. Đây là lý do Elasticsearch có thể xác nhận request mà **chưa cần Lucene commit cho từng request**.
+Under the default **`request`** mode, Elasticsearch acknowledges a write request only after the translog has been **fsynced/committed** according to the conditions applicable to the primary and assigned replicas. This is why Elasticsearch can acknowledge requests **without needing a Lucene commit per request**.
 
-Chế độ khác là **`async`**:
+The alternative mode is **`async`**:
 
 ~~~yaml
-# Ví dụ để giải thích, không phải cấu hình khuyến nghị mặc định
+# Explanatory example, not a recommended default setting
 index.translog.durability: async
 ~~~
 
-Với `async`, Elasticsearch thực hiện đồng bộ translog theo khoảng thời gian `index.translog.sync_interval`. Nếu shard/node hoặc hệ thống gặp sự cố trước lần đồng bộ tiếp theo, một số thao tác **đã được ack vẫn có thể mất**. Bởi vậy, chỉ cân nhắc chế độ này khi nghiệp vụ hiểu và chấp nhận đánh đổi về rủi ro mất dữ liệu.
+With `async`, Elasticsearch syncs the translog periodically at `index.translog.sync_interval`. If a shard/node or system crashes before the next sync, operations that were **already acked can still be lost**. Consequently, consider this mode only when the business understands and accepts the trade-off in data-loss risk.
 
-| Tình huống | `durability=request` (mặc định) | `durability=async` |
+| Scenario | `durability=request` (default) | `durability=async` |
 | --- | --- | --- |
-| Ghi được ack, chưa refresh | Translog đã được đồng bộ theo điều kiện của request; có thể replay khi recovery | Vẫn có khả năng mất thao tác nếu translog chưa được đồng bộ |
-| Đã refresh, chưa flush | Search đã thấy, còn dựa vào translog/điểm commit để phục hồi | Nhìn thấy qua search không xóa được rủi ro mất dữ liệu chưa fsync |
-| Đã flush thành công | Lucene có commit point mới, giảm lịch sử translog cần replay | Commit Lucene tạo mốc lưu trữ nhưng không biến setting async thành an toàn cho mọi request kế tiếp |
+| Write acked, not yet refreshed | Translog synced per request conditions; replayable on recovery | Operations may still be lost if translog was not yet synced |
+| Refreshed, not yet flushed | Search sees it; recovery still relies on translog/commit point | Search visibility does not eliminate the risk of losing un-fsynced data |
+| Flush succeeded | Lucene has a newer commit point, reducing translog history to replay | Lucene commit sets a checkpoint, but does not make async safe for subsequent requests |
 
-**Lưu ý về phạm vi bảo đảm:** tính bền vững vẫn phụ thuộc vào hệ điều hành, phần cứng, filesystem, phân bố replica, quy trình khôi phục và loại sự cố. Không diễn giải `durability=request` thành bảo đảm tuyệt đối trước mọi mất mát dữ liệu vật lý hoặc lỗi ứng dụng.
+**Note on guarantee scope:** durability still depends on the operating system, hardware, filesystem, replica placement, recovery procedures, and failure type. Do not interpret `durability=request` as an absolute guarantee against all physical data loss or application bugs.
 
-## 8. Thực hành bằng REST API
+## 8. Hands-On Practice via REST API
 
-Bài lab dưới đây giúp quan sát khác biệt giữa thao tác ghi, search visibility và flush. Thực hiện trên **cluster thử nghiệm**, không chỉnh settings của index đang phục vụ người dùng.
+The lab below lets you observe the differences between write operations, search visibility, and flush. Run on a **test cluster**; do not modify settings on user-facing indices.
 
-### Bước 1. Tạo index với refresh nền bị tắt để quan sát
+### Step 1. Create an Index with Background Refresh Disabled for Observation
 
 ~~~http
 PUT /lab-refresh-flush
@@ -300,9 +300,9 @@ Content-Type: application/json
 }
 ~~~
 
-`number_of_replicas: 0` chỉ để thực hành trên một node. Một bản sao shard không có replica **không có khả năng chịu lỗi node**. `refresh_interval: -1` tắt chu kỳ refresh nền; nó **không bảo đảm tuyệt đối** rằng sẽ không có refresh nào khác xảy ra.
+`number_of_replicas: 0` is solely for single-node practice. A shard copy with zero replicas **has no node fault tolerance**. `refresh_interval: -1` disables the background refresh cycle; it **does not strictly guarantee** that no other refresh will occur.
 
-### Bước 2. Ghi một document và đọc bằng hai API
+### Step 2. Write a Document and Read via Two APIs
 
 ~~~http
 PUT /lab-refresh-flush/_doc/doc-1?refresh=false
@@ -325,9 +325,9 @@ Content-Type: application/json
 }
 ~~~
 
-Sau khi ghi thành công, **GET theo ID có thể thấy ngay** document. `_search` **có thể chưa thấy** khi chưa có refresh; kết quả của lab còn phụ thuộc những refresh khác do hệ thống thực hiện. Đây là thí nghiệm về tính gần thời gian thực, không phải test luôn trả cùng số hit trong mọi môi trường.
+After the write succeeds, **GET by ID can see the document immediately**. `_search` **may not see it yet** before a refresh; lab output still depends on any system-triggered refreshes. This is an experiment in near real-time behavior, not a test guaranteed to return the same hit count in every environment.
 
-### Bước 3. Chủ động refresh và kiểm tra search
+### Step 3. Trigger Refresh Manually and Verify Search
 
 ~~~http
 POST /lab-refresh-flush/_refresh
@@ -344,9 +344,9 @@ Content-Type: application/json
 }
 ~~~
 
-Sau refresh hoàn tất, truy vấn `match` sẽ có thể trả document vừa ghi, giả sử không có thao tác xóa hay cập nhật xung đột. Từ đó kết luận **refresh quyết định search visibility**, không suy ra rằng đã có Lucene commit.
+Once refresh completes, the `match` query can return the newly written document, assuming no conflicting delete or update occurred. From this, conclude **refresh determines search visibility**, not that a Lucene commit has taken place.
 
-### Bước 4. Flush và quan sát các thống kê
+### Step 4. Flush and Observe Statistics
 
 ~~~http
 POST /lab-refresh-flush/_flush
@@ -356,9 +356,9 @@ GET /lab-refresh-flush/_stats/refresh,flush,translog
 GET /_cat/segments/lab-refresh-flush?v
 ~~~
 
-`_stats` hỗ trợ quan sát thống kê refresh/flush/translog của index; CAT segments cho biết các segment đang được quản lý. Số đếm và dung lượng có thể khác nhau theo trạng thái nền của cluster. **Không suy ra sự tồn tại hay kích thước một commit point chỉ bằng số segment hiển thị**.
+`_stats` lets you inspect refresh/flush/translog statistics for the index; CAT segments displays the managed segments. Counts and sizes can vary with background cluster activity. **Do not infer the existence or size of a commit point solely from the displayed segment count.**
 
-### Bước 5. Khôi phục refresh thông thường
+### Step 5. Restore Normal Refresh
 
 ~~~http
 PUT /lab-refresh-flush/_settings
@@ -371,73 +371,73 @@ Content-Type: application/json
 }
 ~~~
 
-`1s` là ví dụ cho một môi trường Elastic Stack thông thường; môi trường Serverless hoặc phiên bản khác có thể có mặc định và giới hạn riêng. Nếu không cần giữ dữ liệu lab, có thể xóa index thử nghiệm sau khi xác nhận đúng tên index và hoàn tất bài tập.
+`1s` is an example for a typical Elastic Stack environment; Serverless or other versions may have different defaults and limits. If you no longer need the lab data, you can delete the test index after confirming the exact index name and finishing the exercises.
 
-## 9. Khi nào nên điều chỉnh refresh và flush?
+## 9. When Should You Tune Refresh and Flush?
 
-| Nhu cầu | Quyết định thường phù hợp | Lý do |
+| Need | Typically Suitable Decision | Reason |
 | --- | --- | --- |
-| Ghi nhiều, không cần tìm ngay | Giữ `refresh=false`, dùng Bulk API và cơ chế refresh nền | Giảm thao tác refresh không cần thiết |
-| Ghi rồi phải tìm ngay trong cùng luồng nghiệp vụ | Cân nhắc `refresh=wait_for` tại điểm cần thiết | Chờ search visibility thay vì ép refresh thường xuyên |
-| Import dữ liệu rất lớn, ít search | Cân nhắc tăng refresh interval có kiểm soát | Cải thiện thông lượng lập chỉ mục |
-| Dữ liệu phải thấy ngay trong một test cụ thể | Gọi `_refresh` hoặc `refresh=true` khi thực sự cần | Làm điều kiện kiểm thử rõ ràng |
-| Translog tăng, cần hiểu thời gian recovery | Quan sát thống kê và cơ chế flush tự động | Flush quản lý commit/translog, không phải độ trễ search |
-| Muốn bảo vệ dữ liệu trước sự cố | Giữ durability phù hợp, thiết kế replica và snapshot | Refresh/flush đơn lẻ không thay thế kế hoạch an toàn dữ liệu |
+| High write rate, no immediate search needed | Keep `refresh=false`, use Bulk API and background refresh | Avoids unnecessary refresh operations |
+| Write then search immediately in the same business flow | Consider `refresh=wait_for` where needed | Waits for search visibility without forcing frequent refreshes |
+| Very large data import, minimal search | Consider raising refresh interval in a controlled way | Improves indexing throughput |
+| Data must be visible immediately in a specific test | Call `_refresh` or `refresh=true` when truly needed | Makes test conditions explicit |
+| Translog growing, need to understand recovery time | Inspect stats and automatic flush behavior | Flush manages commits/translog, not search visibility latency |
+| Want to protect data against failures | Maintain proper durability, replicas, and snapshots | Refresh/flush alone do not replace a data safety plan |
 
-**Không tối ưu bằng cách flush thủ công liên tục.** Elasticsearch vốn đã tự flush. Nếu recovery chậm, cần xem kích thước translog, số shard, I/O, tài nguyên node, replica và nguyên nhân restart; gọi flush bừa bãi có thể làm tăng chi phí mà không giải quyết gốc rễ.
+**Do not optimize by calling manual flush repeatedly.** Elasticsearch already flushes automatically. If recovery is slow, check translog size, shard count, I/O, node resources, replicas, and restart causes; indiscriminate flushing adds overhead without solving the root cause.
 
-**Không giảm refresh interval tới mức quá nhỏ chỉ để giao diện trông nhanh hơn.** Độ trễ người dùng cảm nhận còn chịu ảnh hưởng từ đồng bộ dữ liệu ứng dụng, ingest pipeline, thread pool, queue, query latency và caching. Cần đo cả p95/p99, thông lượng indexing và mức tiêu thụ tài nguyên.
+**Do not shrink refresh interval excessively just to make the UI seem faster.** User-perceived latency also depends on application data sync, ingest pipelines, thread pools, queues, query latency, and caching. Measure p95/p99, indexing throughput, and resource consumption together.
 
-## 10. Các hiểu lầm thường gặp
+## 10. Common Misconceptions
 
-**Hiểu lầm 1: “Index API trả HTTP 200/201 thì `_search` bắt buộc thấy document”.** Phản hồi ghi và khả năng nhìn thấy qua search là hai mốc khác nhau. Hãy kiểm tra refresh.
+**Misconception 1: “If Index API returns HTTP 200/201, `_search` must see the document.”** Write acknowledgment and search visibility are two separate milestones. Check refresh.
 
-**Hiểu lầm 2: “Gọi `_flush` để ép document xuất hiện trong search”.** Flush dùng cho Lucene commit và translog. Nếu ứng dụng cần search visibility, dùng cơ chế refresh phù hợp.
+**Misconception 2: “Call `_flush` to force documents to appear in search.”** Flush is for Lucene commit and translog. If an application needs search visibility, use an appropriate refresh mechanism.
 
-**Hiểu lầm 3: “Refresh ghi dữ liệu bền vững xuống đĩa”.** Refresh có thể mở segment từ filesystem cache khi chưa full commit. Tính bền vững của thao tác chưa commit ở Lucene dựa vào translog và cấu hình durability.
+**Misconception 3: “Refresh writes data durably to disk.”** Refresh can open segments from the filesystem cache without a full commit. Durability of operations not yet committed in Lucene depends on the translog and durability settings.
 
-**Hiểu lầm 4: “Commit là một yêu cầu ứng dụng cần gọi sau mỗi `PUT`”.** Lucene commit được Elasticsearch quản lý; không có API commit của ứng dụng tương đương transaction commit trong RDBMS.
+**Misconception 4: “Commit is an application call needed after every `PUT`.”** Lucene commits are managed by Elasticsearch; there is no application-level commit API analogous to an RDBMS transaction commit.
 
-**Hiểu lầm 5: “`durability=async` an toàn vì document đã được refresh”.** Search visibility không bảo đảm translog đã được fsync; một số thao tác đã ack có thể mất khi gặp crash.
+**Misconception 5: “`durability=async` is safe because the document was refreshed.”** Search visibility does not guarantee the translog has been fsynced; acknowledged operations can still be lost in a crash.
 
-**Hiểu lầm 6: “Có Lucene commit/replica thì không cần snapshot”.** Commit chỉ là điểm lưu trữ cục bộ của Lucene; replica sao chép thay đổi. Xóa nhầm, sai logic, sự cố diện rộng hoặc hỏng môi trường vẫn cần kế hoạch backup/restore.
+**Misconception 6: “Having Lucene commits/replicas means snapshots are unnecessary.”** A commit is only a local Lucene checkpoint; replicas replicate changes. Accidental deletes, logic errors, widespread disasters, or environment corruption still require a backup/restore plan.
 
-**Hiểu lầm 7: “Refresh, flush và merge là một”.** Refresh cập nhật searcher; flush tạo Lucene commit và thế hệ translog; merge kết hợp các segment để tối ưu cấu trúc. Chúng có thể ảnh hưởng lẫn nhau về I/O nhưng không cùng chức năng.
+**Misconception 7: “Refresh, flush, and merge are the same thing.”** Refresh updates the searcher; flush creates a Lucene commit and translog generation; merge combines segments to optimize structure. They can affect each other's I/O, but do not perform the same function.
 
-## 11. Bài tập và tình huống kiểm tra
+## 11. Exercises and Assessment Scenarios
 
-1. **Document `p-100` đã được Index API xác nhận thành công, nhưng `_search` chưa trả về.** Nêu ít nhất hai nguyên nhân hợp lý và giải thích vì sao gọi `_flush` không phải cách xử lý trực tiếp nhất.
-2. **Ứng dụng ghi hàng triệu log, không cần tìm trong 20 giây đầu.** Bạn sẽ đánh đổi refresh interval như thế nào? Vì sao vẫn phải quan sát độ trễ search và CPU/heap?
-3. **Một node crash sau khi API ghi đã ack, trước refresh, trước flush.** Với `index.translog.durability=request`, hệ thống dựa vào thành phần nào để phục hồi các thao tác chưa thuộc Lucene commit?
-4. **Node dùng `durability=async` rồi crash sau khi ghi được ack.** Vì sao khả năng mất thao tác không phụ thuộc hoàn toàn vào việc đã refresh hay chưa?
-5. **Một kỹ sư gọi `POST /products/_flush` sau từng request ghi.** Nêu tác hại về hiệu năng và trình bày cơ chế mà Elasticsearch vốn sử dụng để quản lý translog.
-6. **Một index vừa được flush thành công nhưng bị xóa nhầm.** Vì sao cần snapshot thay vì trông chờ “rollback commit” như cách hiểu về giao dịch cơ sở dữ liệu?
+1. **Document `p-100` was acknowledged by the Index API, yet `_search` has not returned it.** Give at least two plausible reasons and explain why calling `_flush` is not the most direct fix.
+2. **An application ingests millions of logs and does not need to search them for the first 20 seconds.** How would you trade off the refresh interval? Why must you still monitor search latency and CPU/heap?
+3. **A node crashes after the write API acked, before refresh and before flush.** With `index.translog.durability=request`, which component does the system rely on to recover operations not yet in a Lucene commit?
+4. **A node using `durability=async` crashes after a write is acked.** Why does the risk of losing operations not depend entirely on whether a refresh occurred?
+5. **An engineer calls `POST /products/_flush` after every single write request.** State the performance harms and describe the mechanism Elasticsearch already uses to manage the translog.
+6. **An index was just flushed successfully and then accidentally deleted.** Why are snapshots needed instead of expecting a “commit rollback” as in relational database transactions?
 
-## 12. Bảng ghi nhớ cho ứng dụng Java/Spring
+## 12. Cheat Sheet for Java/Spring Applications
 
-Khi lập trình bằng **Elasticsearch Java API Client** hoặc **Spring Data Elasticsearch**, hãy gắn mỗi nhu cầu với thao tác phù hợp:
+When developing with the **Elasticsearch Java API Client** or **Spring Data Elasticsearch**, map each requirement to the right mechanism:
 
-| Mong muốn của ứng dụng | Cơ chế nên tìm hiểu |
+| Application Requirement | Mechanism to Look Into |
 | --- | --- |
-| Ghi document, cho phép search nhìn thấy theo chu kỳ bình thường | Index/Update/Delete/Bulk mặc định |
-| Ghi xong rồi search trong một luồng kiểm thử/UX | `refresh=wait_for`, hoặc refresh thủ công khi có lý do |
-| Đọc ngay một document theo ID | Realtime GET và ngữ nghĩa đọc của API |
-| Tăng thông lượng nạp dữ liệu | Bulk, refresh interval, shard/indexing settings và đo hiệu năng |
-| Hạn chế replay khi phục hồi shard | Flush tự động, trạng thái translog, Lucene commit |
-| Giảm mất dữ liệu do crash | Translog durability, replica và hạ tầng lưu trữ |
-| Phục hồi sau xóa nhầm/hỏng dữ liệu | Snapshot/restore được kiểm tra định kỳ |
+| Write documents and let search see them on the normal schedule | Default Index/Update/Delete/Bulk |
+| Write then search within a test/UX flow | `refresh=wait_for`, or manual refresh when justified |
+| Read a document immediately by ID | Real-time GET and API read semantics |
+| Increase ingestion throughput | Bulk, refresh interval, shard/indexing settings, and performance benchmarking |
+| Limit replay during shard recovery | Automatic flush, translog state, Lucene commit |
+| Reduce crash data loss | Translog durability, replicas, and storage infrastructure |
+| Recover from accidental deletion/data corruption | Periodically tested snapshot/restore |
 
-**Công thức nhớ:**
+**Mnemonic formula:**
 
-> **Refresh = thấy khi tìm kiếm. Lucene commit = mốc chỉ mục bền vững. Elasticsearch flush = Lucene commit + thế hệ translog mới.**
+> **Refresh = visible to search. Lucene commit = durable index checkpoint. Elasticsearch flush = Lucene commit + new translog generation.**
 
-Khi các lớp này được hiểu đúng, việc điều chỉnh refresh interval, phân tích recovery và lựa chọn cách ghi trong Java/Spring Data Elasticsearch trở nên có cơ sở. Điều đó giúp tối ưu chi phí lập chỉ mục và truy vấn mà vẫn giữ yêu cầu an toàn dữ liệu của hệ thống.
+When these layers are understood accurately, tuning refresh intervals, analyzing recovery, and choosing write patterns in Java/Spring Data Elasticsearch become well-grounded decisions. That helps optimize indexing and query costs while preserving the system's data safety guarantees.
 
-### Tài liệu tham khảo
+### References
 
-- [Elastic Docs – Near real-time search](https://www.elastic.co/docs/manage-data/data-store/near-real-time-search): cơ chế segment và refresh.
-- [Elastic Docs – Refresh an index](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-refresh): API refresh và tác động đến search visibility.
-- [Elastic Docs – The refresh parameter](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/refresh-parameter): phân biệt `false`, `true` và `wait_for`.
-- [Elastic Docs – Flush data streams or indices](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-flush): flush và dọn translog.
-- [Elastic Docs – Translog settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/translog): `request`/`async`, fsync và recovery.
-- [Elastic Docs – General index settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-modules): `index.refresh_interval` và search-idle behavior.
+- [Elastic Docs – Near real-time search](https://www.elastic.co/docs/manage-data/data-store/near-real-time-search): segment and refresh mechanisms.
+- [Elastic Docs – Refresh an index](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-refresh): refresh API and impact on search visibility.
+- [Elastic Docs – The refresh parameter](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/refresh-parameter): distinguishing `false`, `true`, and `wait_for`.
+- [Elastic Docs – Flush data streams or indices](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-flush): flush and translog cleanup.
+- [Elastic Docs – Translog settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/translog): `request`/`async`, fsync, and recovery.
+- [Elastic Docs – General index settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-modules): `index.refresh_interval` and search-idle behavior.

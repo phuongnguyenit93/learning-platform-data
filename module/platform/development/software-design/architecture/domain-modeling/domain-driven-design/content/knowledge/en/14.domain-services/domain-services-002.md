@@ -1,166 +1,166 @@
-# Phân biệt Domain Service với Application Service và dịch vụ hạ tầng
+# Distinguishing Domain Services from Application Services and Infrastructure Services
 
-Trong DDD, từ “service” thường xuất hiện ở nhiều nơi trong kiến trúc. Một lớp có thể được gọi là `PricingService`, `PlaceOrderService` hoặc `PaymentGatewayAdapter`, nhưng hậu tố `Service` không cho biết trách nhiệm thực sự của nó. Điều quan trọng là lớp đó đang giải quyết loại vấn đề nào: một quy tắc nghiệp vụ, một ca sử dụng của ứng dụng hay một thao tác kỹ thuật với hệ thống bên ngoài.
+In DDD, the word “service” appears in many places across an architecture. A class might be named `PricingService`, `PlaceOrderService`, or `PaymentGatewayAdapter`, yet the `Service` suffix does not indicate its true responsibility. What matters is what kind of problem the class solves: a business rule, an application use case, or a technical operation with an external system.
 
-Ba vai trò cần phân biệt là:
+The three roles to distinguish are:
 
-- **Domain Service (dịch vụ miền):** biểu diễn một quy tắc hoặc hành vi nghiệp vụ có ý nghĩa trong mô hình, nhưng không tự nhiên thuộc về một Entity hay Value Object cụ thể.
-- **Application Service (dịch vụ ứng dụng):** điều phối một use case, gọi các đối tượng miền và các cổng tích hợp theo đúng trình tự.
-- **Infrastructure Service (dịch vụ hạ tầng):** cung cấp hoặc triển khai khả năng kỹ thuật như lưu trữ, gửi thông điệp, gọi API ngoài, đọc đồng hồ hệ thống hoặc gửi email.
+- **Domain Service:** represents a meaningful business rule or behavior in the model that does not naturally belong to a specific Entity or Value Object.
+- **Application Service:** orchestrates a use case, invoking domain objects and integration ports in the proper sequence.
+- **Infrastructure Service:** provides or implements technical capabilities such as persistence, messaging, calling external APIs, reading the system clock, or sending emails.
 
-Nếu đặt đúng trách nhiệm, mô hình miền tập trung vào nghiệp vụ, application layer điều phối công việc và infrastructure layer xử lý chi tiết kỹ thuật. Nếu trộn ba vai trò, quy tắc dễ bị phân tán, lớp dịch vụ phình to và thay đổi công nghệ có thể kéo theo thay đổi nghiệp vụ.
+When responsibilities are placed correctly, the domain model focuses on business logic, the application layer coordinates work, and the infrastructure layer handles technical details. Mixing the three roles scatters rules, bloats service classes, and causes technology changes to trigger business changes.
 
-Lưu ý về thuật ngữ: Domain Service và Application Service là những cách phân loại trách nhiệm thường dùng trong DDD. “Infrastructure Service” ở đây mô tả vai trò của một thành phần thuộc tầng hạ tầng; nó không phải một mẫu tactical design đối xứng hoàn toàn với hai loại service còn lại.
+Terminology note: Domain Service and Application Service are standard responsibility classifications in DDD. “Infrastructure Service” here describes the role of an infrastructure-layer component; it is not a tactical design pattern strictly symmetrical with the other two service types.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Domain Service, Application Service và Infrastructure Service dựa trên trách nhiệm.
-- Nhận biết quy tắc nào nên thuộc Entity/Value Object và quy tắc nào phù hợp với Domain Service.
-- Giải thích vai trò điều phối của Application Service trong một use case.
-- Nhận diện các thao tác kỹ thuật thuộc Infrastructure Service hoặc adapter.
-- Hiểu hướng phụ thuộc giữa domain, application và infrastructure.
-- Thiết kế ví dụ Java/Spring với ranh giới trách nhiệm rõ ràng.
-- Tránh các lỗi như đưa quy tắc nghiệp vụ vào controller, biến Domain Service thành nơi điều phối hoặc để Infrastructure quyết định chính sách miền.
+- Distinguish Domain Services, Application Services, and Infrastructure Services based on responsibility.
+- Identify which rules belong to an Entity/Value Object and which suit a Domain Service.
+- Explain the orchestration role of an Application Service in a use case.
+- Recognize technical operations that belong to an Infrastructure Service or adapter.
+- Understand dependency direction across domain, application, and infrastructure.
+- Design Java/Spring examples with clear responsibility boundaries.
+- Avoid mistakes such as putting business rules in controllers, turning a Domain Service into an orchestrator, or letting Infrastructure decide domain policies.
 
-## 1. Vì sao cần phân biệt các loại Service?
+## 1. Why Distinguish Service Types?
 
-Một hệ thống bán hàng có thể cần tính giá đơn hàng, tiếp nhận yêu cầu đặt hàng, lưu đơn vào cơ sở dữ liệu và gửi yêu cầu thanh toán đến nhà cung cấp. Các việc này cùng xuất hiện trong một hành trình nghiệp vụ, nhưng bản chất khác nhau.
+A sales system may need to calculate an order's price, accept an order placement request, persist the order to a database, and send a payment request to a provider. These tasks appear together in a single business journey, yet their natures differ.
 
-- “Khách hàng thuộc hạng thành viên nào được áp dụng mức chiết khấu nào?” là câu hỏi về chính sách nghiệp vụ.
-- “Khi khách đặt hàng, cần tải giỏ hàng, tính giá, tạo đơn, lưu đơn và phát sự kiện theo thứ tự nào?” là câu hỏi về điều phối use case.
-- “Làm thế nào để ghi dữ liệu bằng JPA hoặc gửi yêu cầu HTTPS đến cổng thanh toán?” là câu hỏi kỹ thuật.
+- “Which membership tier receives which discount rate?” is a question about business policy.
+- “When a customer places an order, in what order should we load the cart, calculate the price, create the order, save it, and emit an event?” is a question about use case orchestration.
+- “How do we persist data using JPA or send an HTTPS request to a payment gateway?” is a technical question.
 
-Không nên đặt tất cả vào một `OrderService` chỉ vì chúng cùng liên quan đến đơn hàng. Tên lớp có thể giống nhau giữa các dự án, nhưng trách nhiệm và vị trí kiến trúc phải được xác định từ nội dung công việc.
+Do not place everything into a single `OrderService` simply because they all relate to orders. Class names may look similar across projects, but responsibility and architectural placement must be determined by the substance of the work.
 
-### Nhìn vào quyết định mà lớp đang thực hiện
+### Look at the Decision the Class Is Making
 
-Một cách phân loại hữu ích là hỏi:
+A helpful way to classify is to ask:
 
-1. Lớp đang quyết định điều gì đúng hoặc được phép theo nghiệp vụ? Đây thường là trách nhiệm của mô hình miền.
-2. Lớp đang quyết định use case gồm những bước nào, gọi đối tượng nào và kết thúc ra sao? Đây thường là trách nhiệm của application layer.
-3. Lớp đang quyết định cách kết nối, lưu trữ, chuyển đổi giao thức hoặc sử dụng thư viện nào? Đây thường là trách nhiệm của infrastructure layer.
+1. Is the class deciding what is true or permitted according to the business? This is usually a domain model responsibility.
+2. Is the class deciding which steps make up a use case, which objects to call, and how it finishes? This is usually an application layer responsibility.
+3. Is the class deciding how to connect, store data, translate protocols, or use a library? This is usually an infrastructure layer responsibility.
 
-Một use case có thể cần cả ba vai trò. Chúng phối hợp với nhau nhưng không nên thay thế trách nhiệm của nhau.
+A single use case may require all three roles. They collaborate with each other, but should not take over one another's responsibilities.
 
-## 2. Domain Service: hành vi hoặc chính sách thuộc về miền
+## 2. Domain Service: Behavior or Policy Belonging to the Domain
 
-Domain Service biểu diễn một hành vi nghiệp vụ có ý nghĩa nhưng không thuộc tự nhiên về một Entity hoặc Value Object cụ thể. Nó thường được dùng khi một quy tắc:
+A Domain Service represents a meaningful business behavior that does not naturally belong to a specific Entity or Value Object. It is typically used when a rule:
 
-- Liên quan đến nhiều khái niệm miền.
-- Không có một đối tượng đơn lẻ nào phù hợp để sở hữu hành vi.
-- Cần có tên rõ ràng trong ngôn ngữ chung.
-- Không nên bị đặt vào application service chỉ vì use case đầu tiên cần đến nó.
+- Involves multiple domain concepts.
+- Has no single object suited to own the behavior.
+- Needs a clear name in the Ubiquitous Language.
+- Should not be placed into an application service simply because the first use case needs it.
 
-Ví dụ, chính sách định giá có thể xét hạng thành viên, tổng giá trị giỏ hàng, chương trình khuyến mãi và thời điểm áp dụng. Nếu quy tắc này là năng lực của Pricing trong miền bán hàng và không thuộc riêng một Order hay Product, một `PricingService` có thể phù hợp.
+For example, a pricing policy might consider membership tier, total cart value, promotional campaigns, and the effective date. If this rule is a Pricing capability in the sales domain and does not belong solely to an `Order` or `Product`, a `PricingService` may be appropriate.
 
-Domain Service tập trung vào ý nghĩa nghiệp vụ. Nó không nên biết controller nào gọi nó, endpoint nào đang chạy, database dùng bảng gì hoặc nhà cung cấp thanh toán nào được tích hợp.
+A Domain Service focuses on business meaning. It should not know which controller called it, which endpoint is running, which database table is used, or which payment provider is integrated.
 
-### Không tạo Domain Service khi hành vi thuộc Entity hoặc Value Object
+### Do Not Create a Domain Service When Behavior Belongs to an Entity or Value Object
 
-Trước khi tạo service, hãy hỏi liệu hành vi có thuộc về một đối tượng miền hiện có hay không.
+Before creating a service, ask whether the behavior belongs to an existing domain object.
 
-Ví dụ:
+Examples:
 
-- `order.confirm()` thường thuộc Order vì Order có trạng thái và bảo vệ điều kiện xác nhận.
-- `money.add(other)` thuộc Money vì phép cộng là hành vi tự nhiên của giá trị tiền.
-- Một chính sách định giá kết hợp nhiều yếu tố có thể thuộc Pricing Domain Service.
-- Một quy trình tải Order, lưu Order và phát thông điệp thường thuộc Application Service.
+- `order.confirm()` usually belongs to `Order` because `Order` holds state and protects confirmation conditions.
+- `money.add(other)` belongs to `Money` because addition is a natural behavior of a monetary value.
+- A pricing policy combining multiple factors may belong to a Pricing Domain Service.
+- A workflow that loads `Order`, saves `Order`, and publishes a message usually belongs to an Application Service.
 
-Nếu tạo `OrderDomainService` cho mọi thao tác liên quan đến Order, Entity sẽ trở thành túi dữ liệu và quy tắc mất nơi sở hữu tự nhiên.
+Creating an `OrderDomainService` for every operation involving `Order` turns Entities into data bags and strips rules of their natural owner.
 
-### Đặc điểm thường gặp
+### Common Characteristics
 
-Domain Service thường không giữ trạng thái nghiệp vụ riêng và có thể được thiết kế stateless. Đầu vào và đầu ra nên là các khái niệm miền như Entity, Value Object, enum hoặc kiểu kết quả nghiệp vụ. Nó có thể sử dụng các Domain Service khác hoặc abstraction phù hợp, nhưng không phụ thuộc vào chi tiết triển khai hạ tầng.
+A Domain Service typically holds no domain state of its own and can be designed to be stateless. Inputs and outputs should be domain concepts such as Entities, Value Objects, enums, or business result types. It may use other Domain Services or appropriate abstractions, but does not depend on infrastructure implementation details.
 
-Domain Service không nhất thiết phải là một class có hậu tố `Service`. Trong một số mô hình, một hàm hoặc policy object đã đủ rõ. Mục tiêu là thể hiện trách nhiệm miền, không phải tăng số lượng lớp.
+A Domain Service does not necessarily have to be a class with a `Service` suffix. In some models, a function or policy object is clear enough. The goal is to express domain responsibility, not to increase class count.
 
-## 3. Application Service: điều phối một use case
+## 3. Application Service: Orchestrating a Use Case
 
-Application Service cung cấp điểm vào cho một thao tác của ứng dụng, ví dụ `PlaceOrder`, `CancelOrder` hoặc `ChangeShippingAddress`. Nó phối hợp các thành phần để hoàn thành use case:
+An Application Service provides the entry point for an application operation, such as `PlaceOrder`, `CancelOrder`, or `ChangeShippingAddress`. It coordinates components to complete the use case:
 
-1. Nhận command hoặc dữ liệu đầu vào từ adapter bên ngoài.
-2. Kiểm tra điều kiện ở cấp ứng dụng như quyền truy cập hoặc trạng thái của quy trình.
-3. Tải Aggregate qua Repository.
-4. Gọi hành vi trên Entity, Value Object hoặc Domain Service.
-5. Lưu thay đổi trong ranh giới giao dịch thích hợp.
-6. Yêu cầu gửi sự kiện hoặc thực hiện các bước tích hợp cần thiết.
-7. Trả kết quả phù hợp cho adapter gọi nó.
+1. Receives a command or input data from an external adapter.
+2. Checks application-level conditions such as access permissions or workflow state.
+3. Loads Aggregates via Repositories.
+4. Invokes behaviors on Entities, Value Objects, or Domain Services.
+5. Persists changes within an appropriate transaction boundary.
+6. Requests event emission or performs necessary integration steps.
+7. Returns an appropriate result to the calling adapter.
 
-Application Service biết use case cần phối hợp những gì, nhưng không nên trở thành nơi chứa mọi quy tắc nghiệp vụ. Nó có thể kiểm tra rằng request đã được xác thực, người dùng có quyền gọi thao tác hoặc use case đang ở bước phù hợp. Những quyết định như đơn có được xác nhận hay mức giảm giá nào hợp lệ nên được bảo vệ trong mô hình miền hoặc policy miền.
+An Application Service knows what the use case needs to coordinate, but should not become the home for all business rules. It can check that the request is authenticated, that the user has permission to invoke the operation, or that the use case is at the appropriate step. Decisions such as whether an order can be confirmed or what discount is valid should be protected in the domain model or a domain policy.
 
-### Application Service không phải Domain Service
+### An Application Service Is Not a Domain Service
 
-Hai loại service có thể cùng được gọi trong một use case nhưng trả lời hai câu hỏi khác nhau.
+Both types of services may be called within the same use case, yet they answer two different questions.
 
-- Domain Service trả lời: “Theo chính sách nghiệp vụ, kết quả này là gì?”
-- Application Service trả lời: “Để hoàn thành yêu cầu này, ứng dụng cần phối hợp những bước nào?”
+- Domain Service answers: “According to business policy, what is this result?”
+- Application Service answers: “To fulfill this request, what steps does the application need to coordinate?”
 
-Ví dụ, `PricingService` tính báo giá theo chính sách. `PlaceOrderService` tải dữ liệu cần thiết, gọi PricingService, tạo Order, lưu Aggregate và điều phối các bước tiếp theo.
+For example, `PricingService` calculates a quote according to policy. `PlaceOrderService` loads the required data, calls `PricingService`, creates `Order`, saves the Aggregate, and coordinates subsequent steps.
 
-### Application Service thường là stateless
+### Application Services Are Usually Stateless
 
-Application Service thường không giữ trạng thái nghiệp vụ lâu dài giữa các request. Trạng thái cần lưu thuộc về Aggregate hoặc một mô hình quy trình riêng. Application Service có thể nhận dependency qua constructor như Repository, Domain Service, Unit of Work hoặc các port tích hợp.
+An Application Service typically does not retain long-lived business state across requests. State that needs to be persisted belongs to an Aggregate or a dedicated process model. An Application Service can receive dependencies through its constructor, such as Repositories, Domain Services, a Unit of Work, or integration ports.
 
-Nó có thể định nghĩa ranh giới giao dịch hoặc dùng annotation của framework để yêu cầu transaction. Đây là chi tiết điều phối ứng dụng; transaction không nên biến Application Service thành nơi thực thi mọi quy tắc miền.
+It may define a transaction boundary or use a framework annotation to request a transaction. This is an application orchestration detail; transactions should not turn an Application Service into the place where all domain rules are executed.
 
-## 4. Infrastructure Service: thực hiện khả năng kỹ thuật
+## 4. Infrastructure Service: Providing Technical Capabilities
 
-Infrastructure Service cung cấp chi tiết kỹ thuật để ứng dụng có thể tương tác với thế giới bên ngoài hoặc với cơ chế lưu trữ. Ví dụ:
+An Infrastructure Service provides technical details so the application can interact with the outside world or with a persistence mechanism. Examples:
 
-- Repository implementation dùng JPA, JDBC hoặc một database client.
-- Adapter gửi email hoặc SMS.
-- Client gọi API thanh toán hoặc vận chuyển.
-- Adapter publish message lên broker.
-- Thành phần đọc thời gian hệ thống hoặc tạo số ngẫu nhiên.
-- Adapter lưu file, mã hóa dữ liệu hoặc truy cập object storage.
+- A Repository implementation using JPA, JDBC, or a database client.
+- An adapter that sends emails or SMS.
+- A client calling payment or shipping APIs.
+- An adapter publishing messages to a broker.
+- A component reading system time or generating random numbers.
+- An adapter storing files, encrypting data, or accessing object storage.
 
-Infrastructure Service trả lời câu hỏi “làm thế nào để thực hiện thao tác kỹ thuật?”. Nó không nên tự quyết định chính sách nghiệp vụ.
+An Infrastructure Service answers the question “how do we perform this technical operation?”. It should not decide business policies on its own.
 
-Ví dụ, cổng thanh toán trả về mã `DECLINED`. Adapter có thể chuyển mã kỹ thuật đó thành một kết quả chuẩn như `PaymentRejected` hoặc `PaymentUnavailable`. Nhưng chính sách liệu một đơn có được tiếp tục khi thanh toán bị từ chối, có được thử lại hay cần hủy reservation thuộc về application/domain workflow.
+For example, a payment gateway returns the code `DECLINED`. The adapter can translate that technical code into a standard result such as `PaymentRejected` or `PaymentUnavailable`. However, the policy on whether an order may continue when payment is declined, whether it may be retried, or whether reservations must be canceled belongs to the application/domain workflow.
 
-### Infrastructure thường triển khai các port
+### Infrastructure Typically Implements Ports
 
-Application hoặc domain layer có thể định nghĩa interface thể hiện nhu cầu mà hệ thống cần, còn infrastructure cung cấp implementation cụ thể.
+The application or domain layer can define interfaces expressing what the system needs, while infrastructure provides concrete implementations.
 
-Ví dụ, application layer cần một `PaymentGateway` để yêu cầu thanh toán. Infrastructure có thể triển khai interface đó bằng REST client của nhà cung cấp A. Khi đổi nhà cung cấp, implementation có thể thay đổi trong khi use case vẫn gọi cùng một port.
+For example, the application layer needs a `PaymentGateway` to request a payment. Infrastructure can implement that interface using provider A's REST client. When switching providers, the implementation can change while the use case continues calling the same port.
 
-Hướng phụ thuộc này giúp mô hình nghiệp vụ không bị khóa vào framework hoặc nhà cung cấp cụ thể.
+This dependency direction keeps the business model from being locked into a specific framework or provider.
 
-## 5. So sánh ba vai trò
+## 5. Comparing the Three Roles
 
-| Tiêu chí | Domain Service | Application Service | Infrastructure Service |
+| Criterion | Domain Service | Application Service | Infrastructure Service |
 | --- | --- | --- | --- |
-| Trọng tâm | Quy tắc hoặc hành vi nghiệp vụ | Điều phối use case | Khả năng kỹ thuật |
-| Câu hỏi | Nghiệp vụ quyết định điều gì? | Cần làm những bước nào? | Thực hiện bằng công nghệ nào? |
-| Đầu vào/đầu ra | Khái niệm miền, kết quả nghiệp vụ | Command, ID, kết quả use case | Request/response kỹ thuật, dữ liệu persistence |
-| Phụ thuộc điển hình | Entity, Value Object, policy và abstraction phù hợp | Domain model, repository/port, transaction abstraction | Framework, database, broker, HTTP client, provider SDK |
-| Có chứa quy tắc miền? | Có, khi quy tắc không thuộc tự nhiên về Entity/Value Object | Nên điều phối và gọi nơi sở hữu quy tắc | Không nên tự quyết định quy tắc miền |
-| Ví dụ | PricingService, CreditAssessmentService | PlaceOrderService, CancelOrderService | JpaOrderRepository, PaymentGatewayAdapter |
-| Kiểm thử trọng tâm | Kết quả quy tắc với dữ liệu miền | Trình tự và phối hợp use case | Tương tác công nghệ và hợp đồng bên ngoài |
+| Focus | Business rules or behavior | Use case orchestration | Technical capability |
+| Question | What does the business decide? | What steps need to be performed? | Which technology is used to execute it? |
+| Input/output | Domain concepts, business outcomes | Commands, IDs, use case results | Technical requests/responses, persistence data |
+| Typical dependencies | Entities, Value Objects, policies, and suitable abstractions | Domain model, repositories/ports, transaction abstractions | Frameworks, databases, brokers, HTTP clients, provider SDKs |
+| Contains domain rules? | Yes, when rules do not naturally belong to an Entity/Value Object | Should orchestrate and call the owners of the rules | Should not decide domain rules on its own |
+| Examples | `PricingService`, `CreditAssessmentService` | `PlaceOrderService`, `CancelOrderService` | `JpaOrderRepository`, `PaymentGatewayAdapter` |
+| Testing focus | Rule outcomes with domain data | Use case sequence and coordination | Technical interaction and external contracts |
 
-Không nên phân loại chỉ dựa vào tên hoặc annotation. Trong Spring, `@Service` là một stereotype để đăng ký bean; nó không tự biến class thành Domain Service hay Application Service. Package, dependency và trách nhiệm thực tế mới cho biết vai trò kiến trúc.
+Do not classify solely by name or annotation. In Spring, `@Service` is a stereotype for registering a bean; it does not turn a class into a Domain Service or an Application Service. The package, dependencies, and actual responsibilities reveal its architectural role.
 
-## 6. Ví dụ xuyên suốt: đặt hàng và tính giá
+## 6. End-to-End Example: Placing an Order and Calculating Price
 
-Giả sử cửa hàng áp dụng chính sách giảm giá theo hạng thành viên và giá trị đơn. Khi khách đặt hàng, ứng dụng cần tính giá, tạo đơn và lưu kết quả. Nếu khách thanh toán trực tuyến, ứng dụng còn cần gọi cổng thanh toán.
+Suppose a store applies a discount policy based on membership tier and order value. When a customer places an order, the application needs to calculate the price, create the order, and save the result. If the customer pays online, the application also needs to call a payment gateway.
 
-Có thể chia trách nhiệm như sau:
+Responsibilities can be divided as follows:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `PricingService` (Domain) | Tính mức giảm theo chính sách thành viên và giá trị đơn |
-| `Order` (Domain Entity/Aggregate) | Bảo vệ trạng thái đơn và các dòng hàng |
-| `PlaceOrderService` (Application) | Tải dữ liệu, gọi định giá, tạo và lưu đơn, điều phối use case |
-| `OrderRepository` (Port) | Khai báo cách application truy xuất/lưu Order |
-| `JpaOrderRepository` (Infrastructure) | Thực hiện persistence bằng JPA |
-| `PaymentGateway` (Port) | Khai báo khả năng yêu cầu thanh toán |
-| `ExternalPaymentGateway` (Infrastructure) | Gọi API nhà cung cấp và chuyển đổi phản hồi |
+| `PricingService` (Domain) | Calculates the discount according to membership policy and order value |
+| `Order` (Domain Entity/Aggregate) | Protects order state and line items |
+| `PlaceOrderService` (Application) | Loads data, invokes pricing, creates and saves the order, orchestrates the use case |
+| `OrderRepository` (Port) | Declares how the application retrieves/persists `Order` |
+| `JpaOrderRepository` (Infrastructure) | Performs persistence using JPA |
+| `PaymentGateway` (Port) | Declares the capability to request payment |
+| `ExternalPaymentGateway` (Infrastructure) | Calls the provider API and translates responses |
 
-### Domain Service tính giá theo chính sách
+### Domain Service Calculating Price by Policy
 
-Ví dụ dưới đây dùng Value Object và policy để thể hiện một quy tắc miền. Các kiểu dữ liệu được rút gọn để tập trung vào trách nhiệm:
+The example below uses Value Objects and a policy to express a domain rule. Data types are simplified to focus on responsibility:
 
 ```java
 public record Money(BigDecimal amount, Currency currency) {
@@ -227,13 +227,13 @@ public final class PricingService {
 }
 ```
 
-PricingService thực hiện một phép tính mang ý nghĩa nghiệp vụ. Nó không tải khách hàng từ database, không lưu đơn và không gọi cổng thanh toán. DiscountPolicy là một abstraction cho chính sách giảm giá; implementation của policy cũng cần được đặt ở nơi phù hợp với việc chính sách được cấu hình hay thay đổi.
+`PricingService` performs a calculation with business meaning. It does not load customers from the database, save orders, or call a payment gateway. `DiscountPolicy` is an abstraction for the discount policy; the policy implementation should also be placed appropriately according to how policies are configured or changed.
 
-Nếu quy tắc giảm giá chỉ đơn giản là một hành vi tự nhiên của một đối tượng miền và không cần phối hợp nhiều khái niệm, hãy đặt nó ở đối tượng đó thay vì tạo service. Ví dụ trên giả định chính sách định giá là năng lực riêng, được dùng cho nhiều loại đơn hoặc nhiều use case.
+If a discount rule is simply a natural behavior of a single domain object and does not require coordinating multiple concepts, place it on that object instead of creating a service. The example above assumes pricing policy is an independent capability used across multiple order types or use cases.
 
-### Application Service điều phối việc đặt hàng
+### Application Service Orchestrating Order Placement
 
-Application Service phối hợp các bước để hoàn tất use case. Ví dụ rút gọn:
+The Application Service coordinates the steps to complete the use case. Simplified example:
 
 ```java
 public final class PlaceOrderService {
@@ -275,11 +275,11 @@ public final class PlaceOrderService {
 }
 ```
 
-PlaceOrderService điều phối use case: tải dữ liệu, gọi PricingService, yêu cầu factory tạo Order và lưu Aggregate. Những quy tắc như đơn có được xác nhận hay một dòng hàng có số lượng hợp lệ vẫn cần được bảo vệ trong mô hình miền. Ví dụ không mô tả đầy đủ transaction, kiểm tra quyền, giỏ hàng hết hạn hoặc xử lý tồn kho; các bước đó cần được bổ sung theo use case thực tế.
+`PlaceOrderService` orchestrates the use case: it loads data, calls `PricingService`, asks the factory to create `Order`, and saves the Aggregate. Rules such as whether an order can be confirmed or whether a line item has a valid quantity still need to be protected in the domain model. The example does not show full transaction handling, permission checks, expired cart handling, or inventory processing; those steps must be added according to the actual use case.
 
-### Infrastructure Adapter gọi nhà cung cấp thanh toán
+### Infrastructure Adapter Calling the Payment Provider
 
-Application layer có thể định nghĩa port:
+The application layer can define a port:
 
 ```java
 public interface PaymentGateway {
@@ -287,7 +287,7 @@ public interface PaymentGateway {
 }
 ```
 
-Infrastructure triển khai port bằng API cụ thể:
+Infrastructure implements the port using a specific API:
 
 ```java
 public final class ExternalPaymentGateway implements PaymentGateway {
@@ -314,11 +314,11 @@ public final class ExternalPaymentGateway implements PaymentGateway {
 }
 ```
 
-Adapter biết giao thức, tên trường và mã phản hồi của provider. Nó chuyển những chi tiết đó thành kiểu kết quả mà application layer hiểu. Quyết định nghiệp vụ sau kết quả thanh toán thuộc use case hoặc domain policy thích hợp.
+The adapter knows the provider's protocol, field names, and response codes. It translates those details into result types understood by the application layer. Business decisions following the payment result belong to the use case or an appropriate domain policy.
 
-## 7. Hướng phụ thuộc giữa các layer
+## 7. Dependency Direction Across Layers
 
-Một kiến trúc phân lớp thường tách trách nhiệm thành Presentation, Application, Domain và Infrastructure. Cách tổ chức cụ thể có thể khác nhau, nhưng nguyên tắc quan trọng là chi tiết hạ tầng không được chi phối mô hình miền.
+A layered architecture commonly separates responsibilities into Presentation, Application, Domain, and Infrastructure. Specific structures may vary, but the essential principle is that infrastructure details must not dictate the domain model.
 
 ```mermaid
 flowchart TB
@@ -332,122 +332,122 @@ flowchart TB
     I -.->|"Implements ports defined inward"| A
 ```
 
-Sơ đồ nhấn mạnh rằng application layer gọi mô hình miền để thực thi quy tắc và sử dụng các abstraction cho persistence hoặc tích hợp. Infrastructure cung cấp implementation cho những abstraction đó. Tùy cách tổ chức, port có thể được khai báo trong application hoặc domain layer; điều quan trọng là domain model không phụ thuộc vào implementation cụ thể.
+The diagram emphasizes that the application layer invokes the domain model to execute rules and uses abstractions for persistence or integration. Infrastructure provides implementations for those abstractions. Depending on organization, ports may be declared in the application or domain layer; what matters is that the domain model does not depend on concrete implementations.
 
-Một số nguyên tắc thực hành:
+Some practical guidelines:
 
-- Domain không import controller, Spring Web, JPA EntityManager hoặc SDK của nhà cung cấp.
-- Application không tự viết SQL hoặc phụ thuộc trực tiếp vào một HTTP client cụ thể.
-- Infrastructure có thể phụ thuộc vào domain/application types để triển khai adapter.
-- Các interface/port nên thể hiện nhu cầu của phía gọi, không sao chép nguyên API của provider.
-- Việc mapping giữa DTO bên ngoài và kiểu miền được thực hiện tại ranh giới phù hợp.
+- Domain does not import controllers, Spring Web, JPA `EntityManager`, or vendor SDKs.
+- Application does not write raw SQL itself or depend directly on a specific HTTP client.
+- Infrastructure may depend on domain/application types to implement adapters.
+- Interfaces/ports should express the caller's needs rather than mirroring the provider's API verbatim.
+- Mapping between external DTOs and domain types is performed at the appropriate boundary.
 
-## 8. Đặt lớp vào đúng vai trò
+## 8. Placing Classes in the Right Role
 
-Một số câu hỏi giúp quyết định vị trí của lớp:
+Several questions help decide where a class belongs:
 
-### Có phải Domain Service không?
+### Is It a Domain Service?
 
-- Lớp có diễn đạt một chính sách hoặc hành vi mà chuyên gia nghiệp vụ nhận ra không?
-- Quy tắc có liên quan đến nhiều Entity/Value Object hoặc không thuộc tự nhiên về một đối tượng nào?
-- Lớp có thể làm việc bằng các khái niệm miền mà không cần biết HTTP, SQL, framework hay provider không?
-- Nếu chính sách thay đổi, chuyên gia nghiệp vụ có xem đó là thay đổi của miền không?
+- Does the class express a policy or behavior recognized by domain experts?
+- Does the rule involve multiple Entities/Value Objects or not naturally belong to any single object?
+- Can the class operate using domain concepts without knowing HTTP, SQL, frameworks, or providers?
+- If the policy changes, would domain experts consider it a domain change?
 
-Nếu câu trả lời chủ yếu là có, Domain Service có thể phù hợp. Nếu hành vi thuộc tự nhiên về Entity hoặc Value Object, hãy đặt nó ở đó.
+If the answers are mostly yes, a Domain Service may fit. If the behavior naturally belongs to an Entity or Value Object, place it there.
 
-### Có phải Application Service không?
+### Is It an Application Service?
 
-- Lớp có đại diện cho một use case hoặc thao tác của ứng dụng không?
-- Nó có tải Aggregate, gọi domain behavior, lưu kết quả và điều phối các bước không?
-- Nó có xác định transaction hoặc xử lý workflow ở cấp ứng dụng không?
-- Nó có thể được gọi từ nhiều adapter như REST, message handler hoặc CLI không?
+- Does the class represent a use case or application operation?
+- Does it load Aggregates, invoke domain behaviors, save results, and coordinate steps?
+- Does it define transactions or handle application-level workflow?
+- Can it be called from multiple adapters such as REST, a message handler, or a CLI?
 
-Nếu có, đó thường là Application Service. Nó nên mỏng ở phần nghiệp vụ: điều phối các đối tượng có trách nhiệm thay vì tự sở hữu các quy tắc miền.
+If yes, it is usually an Application Service. It should stay thin on business logic: coordinating responsible objects instead of owning domain rules itself.
 
-### Có phải Infrastructure Service không?
+### Is It an Infrastructure Service?
 
-- Lớp có giao tiếp với database, message broker, filesystem, clock, email hoặc API bên ngoài không?
-- Nó có phụ thuộc SDK, framework, giao thức hoặc cấu hình môi trường không?
-- Có thể thay implementation mà không thay đổi chính sách nghiệp vụ không?
+- Does the class communicate with a database, message broker, filesystem, clock, email, or external API?
+- Does it depend on SDKs, frameworks, protocols, or environment configuration?
+- Can the implementation be swapped without changing business policies?
 
-Nếu có, lớp thường thuộc infrastructure hoặc adapter. Hãy đặt tên theo khả năng kỹ thuật hoặc hệ thống mà nó kết nối, đồng thời giữ hợp đồng phía trong ổn định.
+If yes, the class usually belongs to infrastructure or an adapter. Name it after the technical capability or system it connects to, while keeping the inner contract stable.
 
-## 9. Các trường hợp dễ nhầm
+## 9. Easily Confused Cases
 
-### Kiểm tra quyền truy cập
+### Checking Access Permissions
 
-Kiểm tra danh tính đăng nhập và quyền gọi endpoint thường thuộc presentation/application security. Nhưng một quy tắc như “chỉ chủ hợp đồng mới được thay đổi điều khoản” có ý nghĩa nghiệp vụ và có thể cần được bảo vệ trong mô hình miền. Một use case có thể thực hiện cả kiểm tra quyền ứng dụng và kiểm tra quyền sở hữu theo nghiệp vụ.
+Verifying login identity and endpoint permissions usually belongs to presentation/application security. However, a rule such as “only the contract owner may modify terms” has business meaning and may need to be protected in the domain model. A use case may perform both application permission checks and business ownership checks.
 
-### Gửi email sau khi đơn được xác nhận
+### Sending Email After Order Confirmation
 
-Quyết định rằng đơn đã được xác nhận là nghiệp vụ, thường được thể hiện bằng trạng thái và Domain Event. Việc dựng template, gọi SMTP hoặc nhà cung cấp email là hạ tầng. Application layer hoặc event handler điều phối việc gửi thông báo theo chính sách ứng dụng.
+Deciding that an order is confirmed is business logic, usually expressed through state and a Domain Event. Rendering templates and calling SMTP or an email provider are infrastructure. The application layer or an event handler coordinates sending notifications according to application policy.
 
-### Đọc thời gian hiện tại
+### Reading the Current Time
 
-Lấy thời gian từ hệ điều hành là chi tiết hạ tầng. Nhưng quyết định “đơn được đặt trước hạn 17:00 của ngày làm việc” là quy tắc nghiệp vụ. Có thể định nghĩa một `Clock` port để kiểm thử thời gian và để domain policy làm việc với một thời điểm được truyền vào. Cần tách nguồn lấy giờ khỏi quy tắc sử dụng giờ.
+Fetching time from the operating system is an infrastructure detail. However, deciding that “an order placed before the 17:00 business-day cutoff” is a business rule. You can define a `Clock` port to test time and have the domain policy work with a passed-in timestamp. Separate the source of time from the rule using that time.
 
-### Truy vấn dữ liệu
+### Querying Data
 
-Tải Aggregate qua Repository là bước điều phối ứng dụng, còn JPA/SQL là implementation hạ tầng. Nếu một phép tính hoặc quyết định nghiệp vụ cần dữ liệu từ repository, hãy xem liệu nó có thực sự thuộc Domain Service hay nên được application service chuẩn bị dữ liệu rồi truyền vào. Không để Domain Service trở thành một nơi điều phối truy vấn tùy tiện.
+Loading an Aggregate via a Repository is an application orchestration step, while JPA/SQL is an infrastructure implementation. If a business calculation or decision needs data from a repository, consider whether it truly belongs in a Domain Service or whether the application service should prepare the data and pass it in. Do not let a Domain Service become an arbitrary query orchestrator.
 
-### Giao dịch và retry
+### Transactions and Retries
 
-Transaction boundary thường do application layer điều phối thông qua abstraction hoặc framework. Retry khi gọi provider thường là kỹ thuật hạ tầng, nhưng số lần thử, thời hạn hoặc điều kiện cho phép thử lại có thể chịu ảnh hưởng của chính sách nghiệp vụ. Cần phân biệt cơ chế retry với quyết định nghiệp vụ có nên tiếp tục hay không.
+Transaction boundaries are usually coordinated by the application layer via abstractions or frameworks. Retrying a provider call is usually an infrastructure technique, though the number of attempts, deadlines, or conditions allowing a retry may be influenced by business policy. Distinguish the retry mechanism from the business decision of whether to continue.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-- **Đặt mọi thứ vào một Service:** một lớp lớn vừa tính giá, lưu dữ liệu, gửi email và gọi API khiến trách nhiệm khó hiểu.
-- **Đưa quy tắc miền vào Application Service:** các quy tắc có thể bị lặp lại khi có use case hoặc adapter mới.
-- **Biến Domain Service thành Application Service:** nếu lớp chủ yếu tải repository, mở transaction và điều phối nhiều bước, nó đang làm công việc ứng dụng.
-- **Để Domain Service phụ thuộc framework hoặc provider:** mô hình miền bị khóa vào chi tiết triển khai.
-- **Đưa quyết định nghiệp vụ vào Infrastructure:** mã trạng thái của provider hoặc cấu trúc database không nên tự quyết định chính sách miền.
-- **Tạo Domain Service cho mọi hành vi:** Entity và Value Object trở thành cấu trúc dữ liệu thụ động.
-- **Dùng `@Service` làm tiêu chí phân loại:** annotation Spring chỉ đăng ký bean, không định nghĩa vai trò DDD.
-- **Đặt tên chung chung:** `CommonService`, `Manager` hoặc `Processor` che giấu ý nghĩa và trách nhiệm.
-- **Để Application Service trả về Entity trực tiếp cho API:** có thể làm lộ mô hình nội bộ; adapter nên chuyển sang response DTO phù hợp.
-- **Đặt port theo API của provider:** application bị phụ thuộc vào ngôn ngữ và cấu trúc của hệ thống ngoài.
+- **Putting everything into one Service:** a large class that calculates prices, persists data, sends emails, and calls APIs obscures responsibilities.
+- **Putting domain rules into an Application Service:** rules may be duplicated when new use cases or adapters are added.
+- **Turning a Domain Service into an Application Service:** if a class mainly loads repositories, opens transactions, and coordinates multiple steps, it is doing application work.
+- **Letting a Domain Service depend on frameworks or providers:** the domain model becomes locked to implementation details.
+- **Putting business decisions into Infrastructure:** provider status codes or database structures should not decide domain policies on their own.
+- **Creating a Domain Service for every behavior:** Entities and Value Objects become passive data structures.
+- **Using `@Service` as a classification criterion:** the Spring annotation only registers a bean; it does not define a DDD role.
+- **Using generic names:** `CommonService`, `Manager`, or `Processor` hide intent and responsibility.
+- **Letting an Application Service return Entities directly to APIs:** this can leak the internal model; adapters should convert to appropriate response DTOs.
+- **Defining ports after the provider's API:** the application becomes coupled to the external system's language and structure.
 
-## 11. Kiểm thử theo đúng loại Service
+## 11. Testing by Service Type
 
-Ba vai trò có trọng tâm kiểm thử khác nhau:
+The three roles have different testing focuses:
 
-| Loại | Cách kiểm thử phù hợp | Điều cần xác nhận |
+| Type | Appropriate Testing Approach | What to Verify |
 | --- | --- | --- |
-| Domain Service | Unit test với Entity/Value Object và policy giả lập | Kết quả nghiệp vụ, biên và trường hợp không hợp lệ |
-| Application Service | Unit test với Repository/port fake hoặc mock | Đúng trình tự điều phối, gọi đúng domain behavior và lưu kết quả |
-| Infrastructure Service | Integration/contract test với database, broker hoặc provider sandbox | Mapping, giao thức, timeout, lỗi và hợp đồng tích hợp |
+| Domain Service | Unit tests with Entities/Value Objects and stubbed policies | Business outcomes, boundaries, and invalid cases |
+| Application Service | Unit tests with fake or mock Repositories/ports | Correct orchestration order, calling the right domain behaviors, and saving results |
+| Infrastructure Service | Integration/contract tests with database, broker, or provider sandbox | Mapping, protocols, timeouts, errors, and integration contracts |
 
-Domain Service nên kiểm thử được mà không cần khởi động Spring hoặc database nếu quy tắc không phụ thuộc các thành phần đó. Application Service cần kiểm tra luồng use case và hành vi khi một dependency trả lỗi. Infrastructure Adapter cần kiểm tra tương tác thực tế hoặc hợp đồng với công nghệ được sử dụng.
+A Domain Service should be testable without starting Spring or a database if the rules do not depend on those components. An Application Service needs tests for the use case flow and behavior when a dependency returns an error. An Infrastructure Adapter needs tests for actual interaction or contracts with the technology used.
 
-Không nên mock mọi đối tượng miền trong unit test Domain Service đến mức chỉ kiểm tra lời gọi. Hãy dùng dữ liệu miền có ý nghĩa để xác minh kết quả của quy tắc.
+Do not mock every domain object in a Domain Service unit test to the point where you only verify method calls. Use meaningful domain data to verify the outcome of the rule.
 
-## 12. Quy trình phân loại một lớp Service mới
+## 12. Process for Classifying a New Service Class
 
-Khi tạo một service, hãy thực hiện theo trình tự:
+When creating a service, follow this sequence:
 
-1. Viết một câu mô tả trách nhiệm bằng ngôn ngữ nghiệp vụ hoặc kỹ thuật cụ thể.
-2. Xác định lớp đang sở hữu quyết định nào: quyết định nghiệp vụ, điều phối use case hay thao tác kỹ thuật.
-3. Kiểm tra hành vi có thể đặt tự nhiên trên Entity hoặc Value Object hiện có không.
-4. Nếu là quy tắc miền không thuộc một đối tượng cụ thể, thiết kế Domain Service với đầu vào/đầu ra miền.
-5. Nếu là điều phối use case, thiết kế Application Service và giữ nó tập trung vào trình tự công việc.
-6. Nếu là giao tiếp kỹ thuật, đặt implementation trong Infrastructure và cung cấp port phù hợp cho phía trong.
-7. Kiểm tra dependency để bảo đảm domain không phụ thuộc framework hoặc provider.
-8. Viết kiểm thử theo vai trò của lớp.
-9. Review tên, package và API để người khác nhận biết trách nhiệm ngay khi đọc.
+1. Write a one-sentence description of its responsibility in concrete business or technical language.
+2. Identify which decision the class owns: a business decision, use case orchestration, or a technical operation.
+3. Check whether the behavior can naturally sit on an existing Entity or Value Object.
+4. If it is a domain rule not belonging to a specific object, design a Domain Service with domain inputs/outputs.
+5. If it is use case orchestration, design an Application Service and keep it focused on workflow sequence.
+6. If it is technical communication, place the implementation in Infrastructure and provide an appropriate port for the inside.
+7. Check dependencies to ensure the domain does not depend on frameworks or providers.
+8. Write tests aligned with the class's role.
+9. Review its name, package, and API so others can recognize its responsibility at a glance.
 
-Checklist review:
+Review checklist:
 
-- [ ] Lớp có một trách nhiệm chính có thể diễn đạt rõ không?
-- [ ] Quy tắc nghiệp vụ có nằm trong Domain Model hoặc Domain Service phù hợp không?
-- [ ] Application Service có chủ yếu điều phối use case không?
-- [ ] Chi tiết kỹ thuật có nằm sau port/adapter phù hợp không?
-- [ ] Domain không phụ thuộc framework, database hoặc provider cụ thể?
-- [ ] Tên lớp diễn đạt đúng ý nghĩa, không chỉ phản ánh cách triển khai?
-- [ ] Kiểm thử xác nhận đúng trách nhiệm của lớp?
-- [ ] Có thể thay provider hoặc persistence implementation mà không đổi quy tắc miền?
+- [ ] Does the class have one primary responsibility that can be clearly stated?
+- [ ] Are business rules placed in the Domain Model or an appropriate Domain Service?
+- [ ] Does the Application Service primarily orchestrate the use case?
+- [ ] Are technical details placed behind appropriate ports/adapters?
+- [ ] Is the Domain independent of specific frameworks, databases, or providers?
+- [ ] Does the class name express meaning rather than just implementation?
+- [ ] Do tests verify the class's actual responsibility?
+- [ ] Can the provider or persistence implementation be changed without altering domain rules?
 
-## Kết luận
+## Conclusion
 
-Domain Service, Application Service và Infrastructure Service cùng có thể tham gia một use case nhưng giải quyết ba loại trách nhiệm khác nhau. Domain Service diễn đạt quy tắc hoặc hành vi nghiệp vụ không thuộc tự nhiên về một Entity hay Value Object. Application Service điều phối các bước để hoàn thành use case. Infrastructure Service thực hiện các khả năng kỹ thuật và tích hợp với hệ thống bên ngoài.
+Domain Services, Application Services, and Infrastructure Services can all participate in the same use case, yet they address three distinct kinds of responsibilities. A Domain Service expresses a business rule or behavior that does not naturally belong to an Entity or Value Object. An Application Service orchestrates the steps to complete a use case. An Infrastructure Service performs technical capabilities and integrates with external systems.
 
-Hãy bắt đầu bằng việc xác định lớp đang đưa ra quyết định gì. Đặt quy tắc ở mô hình miền, đặt trình tự use case ở application layer và đặt chi tiết công nghệ ở infrastructure layer. Khi ranh giới rõ, chính sách nghiệp vụ dễ kiểm thử, use case dễ đọc và hệ thống có thể thay đổi công nghệ mà không làm biến dạng mô hình miền.
+Start by identifying what decision the class is making. Place rules in the domain model, place use case sequencing in the application layer, and place technology details in the infrastructure layer. When boundaries are clear, business policies are easy to test, use cases are easy to read, and the system can change technology without distorting the domain model.

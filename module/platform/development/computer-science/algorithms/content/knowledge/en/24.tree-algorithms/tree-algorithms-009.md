@@ -1,103 +1,103 @@
-# Tâm cây, trọng tâm và các tiêu chí cân bằng
+# Tree Center, Centroid, and Balancing Criteria
 
-Trong **thuật toán trên cây**, từ “đỉnh ở giữa” có thể chỉ những đối tượng rất khác nhau. **Tâm cây (tree center)** giảm khoảng cách xa nhất tới một đỉnh; **trọng tâm cây (tree centroid)** giảm kích thước thành phần lớn nhất còn lại sau khi loại bỏ một đỉnh; **trung vị cây (tree median)** giảm **tổng** khoảng cách tới các đỉnh. Trên một số cây đối xứng chúng trùng nhau, nhưng trên cây lệch nhánh, **tâm và trọng tâm thường khác nhau**. Chọn nhầm tiêu chí sẽ dẫn đến lời giải tối ưu cho *một bài toán khác*, không phải bài người dùng đặt ra.
+In **tree algorithms**, the phrase “middle vertex” can refer to very different objects. The **tree center** minimizes the farthest distance to any vertex; the **tree centroid** minimizes the size of the largest remaining component after removing one vertex; the **tree median** minimizes the **sum** of distances to all vertices. On some symmetric trees they coincide, but on unbalanced trees, **the center and centroid often differ**. Choosing the wrong criterion solves *a different problem* than the one actually asked.
 
-Bài học này thuộc nhóm **Thuật toán trên cây** của Computer Science Algorithms. Ta sẽ xác định từng hàm mục tiêu, giải tâm bằng **đường kính** hoặc **bóc lá**, tìm trọng tâm bằng **kích thước cây con**, tính tổng khoảng cách bằng **đổi gốc (rerooting DP)**, chứng minh các tính chất, xử lý cây một/hai đỉnh và cây có trọng số, phân tích O(n), rồi kiểm chứng bằng chương trình **Java 17+** kèm đầu ra xác định và **300 cây kiểm thử** với phương pháp brute-force độc lập.
+This lesson belongs to the **Tree Algorithms** section of Computer Science Algorithms. We will define each objective function, find centers via **diameter** or **leaf peeling**, find centroids via **subtree sizes**, compute distance sums via **rerooting DP**, prove their properties, handle 1- and 2-vertex trees and weighted trees, analyze O(n) complexity, and verify with a **Java 17+** program producing deterministic output and checking **300 test trees** against an independent brute-force oracle.
 
-## 1. Cây là gì và các giả định
+## 1. What Is a Tree and What Are the Assumptions?
 
-Một **cây vô hướng** có n đỉnh và n−1 cạnh, đồng thời **liên thông và không có chu trình**. Giữa hai đỉnh bất kỳ u,v có đúng **một đường đi đơn**. Với các thuật toán chính trong bài:
+An **undirected tree** has n vertices, n−1 edges, and is **connected and acyclic**. Between any two vertices u,v there is **exactly one simple path**. For the main algorithms in this lesson:
 
-- n là **số nguyên dương**, đỉnh mang ID `0..n−1`.
-- Mỗi cạnh **vô hướng** dài **1 đơn vị** trong mô hình không trọng số.
-- Một đỉnh được tính là **một đơn vị khối lượng/kích thước** nếu đề hỏi cân bằng theo số đỉnh.
-- Khoảng cách `dist(u,v)` là số cạnh trên đường đi duy nhất u–v.
-- Khi xóa đỉnh v, xóa luôn mọi cạnh kề v; phần còn lại có thể tách thành nhiều **thành phần liên thông**.
-- Chương trình Java **từ chối n=0, đồ thị thiếu cạnh, không liên thông, khuyên, cạnh trùng làm sai tính cây**; một cây một đỉnh n=1 hoàn toàn hợp lệ.
+- n is a **positive integer**, with vertex IDs `0..n−1`.
+- Each **undirected** edge has length **1 unit** in the unweighted model.
+- Each vertex counts as **one unit of mass/size** when balancing by vertex count.
+- Distance `dist(u,v)` is the number of edges on the unique u–v path.
+- Removing vertex v also removes all edges incident to v; the remainder may split into multiple **connected components**.
+- The Java program **rejects n=0, missing edges, disconnected graphs, self-loops, and duplicate edges violating tree structure**; a single-vertex tree n=1 is completely valid.
 
-Một cạnh có **trọng số độ dài** khác 1 sẽ làm thay đổi khoảng cách và có thể làm thay đổi tâm, nhưng **không tự động làm đổi trọng tâm theo số đỉnh**. Nếu mỗi đỉnh mang **trọng lượng/nhu cầu riêng**, định nghĩa trọng tâm theo tổng khối lượng cần được sửa tương ứng. Các biến thể này được trình bày tách biệt ở phần sau.
+Edges with **length weights** other than 1 change distances and can move the center, yet **do not automatically change the vertex-count centroid**. If each vertex carries its own **weight/demand**, the mass-balanced centroid definition changes accordingly. Those variants are covered separately later.
 
-## 2. Tâm cây — giảm khoảng cách xa nhất
+## 2. Tree Center — Minimizing the Farthest Distance
 
-Với đỉnh v, định nghĩa **độ lệch tâm (eccentricity)**:
+For a vertex v, define **eccentricity**:
 
 `ecc(v) = max_{u∈V} dist(v,u)`
 
-**Bán kính cây (radius)** là `R = min_{v∈V} ecc(v)`. Các đỉnh đạt R là **tâm cây**.
+The **tree radius** is `R = min_{v∈V} ecc(v)`. The vertices achieving R are the **tree centers**.
 
-Tâm giải các câu hỏi như:
+The center answers questions such as:
 
-- Đặt **một trạm phục vụ** ở đỉnh nào để khách xa nhất phải đi **ít bước nhất**?
-- Chọn **gốc cây** nào để chiều cao (độ sâu lớn nhất tính theo cạnh) của cây đã gốc hóa nhỏ nhất?
-- Nếu truyền thông tin từ gốc, mỗi cạnh mất một đơn vị thời gian và mọi nhánh truyền song song, nên bắt đầu ở đâu để hoàn tất sớm nhất?
+- Where should **one service station** be placed so the farthest customer travels **the fewest steps**?
+- Which **root** minimizes the height (maximum edge depth) of the rooted tree?
+- If information broadcasts from a root, taking one time unit per edge in parallel along all branches, where should it start to finish earliest?
 
-Tâm tối ưu **trường hợp xấu nhất**, tức đối tượng xa nhất; nó không trực tiếp quan tâm có bao nhiêu đỉnh ở các nhánh gần nguồn.
+The center optimizes the **worst case** (the farthest node); it does not directly care how many vertices lie on branches close to the source.
 
-**Ví dụ đường thẳng 6 đỉnh:**
+**6-vertex path example:**
 
 ~~~text
 0 -- 1 -- 2 -- 3 -- 4 -- 5
 ~~~
 
-Giá trị `ecc(v)` lần lượt là `[5,4,3,3,4,5]`. Bán kính là **3**, nên có **hai tâm [2,3]**. Đường kính dài **5 cạnh**. Nếu có 5 đỉnh thay vì 6, tâm duy nhất là đỉnh 2, bán kính 2, đường kính 4.
+The values `ecc(v)` are `[5,4,3,3,4,5]`. The radius is **3**, so there are **two centers `[2,3]`**. The diameter has length **5 edges**. With 5 vertices instead of 6, the unique center is vertex 2, radius 2, diameter 4.
 
-### Đặc tính tâm với cạnh không trọng số
+### Properties of the Center with Unweighted Edges
 
-Với cây có **đường kính D** (khoảng cách lớn nhất giữa hai đỉnh), ta có:
+For a tree with **diameter D** (maximum distance between two vertices):
 
 `radius = ceil(D/2)`
 
-Số tâm theo đỉnh là **một hoặc hai**:
+The number of vertex centers is **one or two**:
 
-- D **chẵn**: tâm là đỉnh ở chính giữa một đường kính.
-- D **lẻ**: tâm là hai đỉnh kề nhau bao quanh giữa đường kính.
+- D **even**: the center is the single middle vertex of a diameter.
+- D **odd**: the centers are the two adjacent vertices straddling the middle of a diameter.
 
-**Một đỉnh**: D=0, tâm [0], bán kính 0.
+**One vertex:** D=0, center `[0]`, radius 0.
 
-**Hai đỉnh**: D=1, cả hai đỉnh là tâm, bán kính 1.
+**Two vertices:** D=1, both vertices are centers, radius 1.
 
-Lưu ý: công thức trên giả định **mỗi cạnh dài đúng 1** và tâm phải nằm ở **đỉnh**. Nếu được đặt cơ sở **giữa cạnh**, hoặc các cạnh có độ dài khác nhau, bài toán trung tâm liên tục có một cách giải thích khác.
+Note: the formulas above assume **every edge has length 1** and centers must be **vertices**. If a facility can be placed **in the middle of an edge**, or edges have varying lengths, the continuous center problem is interpreted differently.
 
-## 3. Trọng tâm cây — giảm nhánh lớn nhất sau khi bỏ một đỉnh
+## 3. Tree Centroid — Minimizing the Largest Remaining Branch After Removal
 
-Xóa đỉnh v của cây sẽ chia phần còn lại thành nhiều thành phần liên thông, mỗi thành phần nằm về một hướng hàng xóm của v. Gọi:
+Removing vertex v from the tree splits the remainder into connected components, one toward each neighbor of v. Define:
 
-`largest(v) = max{size(C): C là một thành phần của T−v}`
+`largest(v) = max{size(C): C is a component of T−v}`
 
-Với cây một đỉnh, sau khi xóa đỉnh không còn thành phần nào; quy ước `largest(v)=0`.
+For a single-vertex tree, removing the vertex leaves no components; by convention `largest(v)=0`.
 
-**Trọng tâm cây (centroid)** là đỉnh v **tối thiểu hóa largest(v)**. Một đặc tính mạnh hơn, đặc biệt hữu ích khi cài đặt:
+A **tree centroid** is a vertex v that **minimizes `largest(v)`**. A stronger characterization, especially handy in code:
 
-> v là trọng tâm **khi và chỉ khi** mọi thành phần còn lại sau khi xóa v có **không quá n/2 đỉnh**.
+> v is a centroid **if and only if** every remaining component after removing v has **at most n/2 vertices**.
 
-Do kích thước là số nguyên, cũng có thể viết `largest(v) ≤ floor(n/2)`. Vậy mục tiêu không phải làm **độ sâu** nhỏ nhất, mà là làm **nhánh lớn nhất theo số đỉnh** nhỏ nhất.
+Since component sizes are integers, this can also be written `largest(v) ≤ floor(n/2)`. Thus the goal is not minimizing **depth**, but minimizing the **largest branch by vertex count**.
 
-Trọng tâm phù hợp khi:
+Centroids are ideal for:
 
-- Chọn một điểm chia cây để **mỗi bài toán con có nhiều nhất một nửa số đỉnh**.
-- Xây dựng **centroid decomposition**: chọn trọng tâm, xóa nó, rồi làm tương tự cho từng thành phần còn lại.
-- Cân bằng khối lượng công việc khi mỗi đỉnh tương ứng một phần việc có cùng chi phí.
-- Chọn điểm “đại diện” nhằm giảm số đối tượng còn ở bên lớn nhất sau khi chia.
+- Choosing a split point so **each subproblem has at most half the vertices**.
+- Building **centroid decomposition**: pick a centroid, remove it, and recurse on each remaining component.
+- Balancing workload when each vertex represents a unit-cost task.
+- Picking a “representative” that minimizes the largest side after splitting.
 
-Trên cây có n≥1 và tất cả đỉnh nặng bằng nhau, tồn tại **một hoặc hai trọng tâm**. Nếu có hai, chúng là **hai đỉnh kề nhau**, và khi xóa cạnh nối chúng, cây tách thành hai phía đều có **n/2 đỉnh**. Hai trọng tâm chỉ có thể xảy ra khi n **chẵn**.
+In any tree with n≥1 and equal vertex weights, there exist **one or two centroids**. If there are two, they are **adjacent**, and removing the edge between them splits the tree into two sides of **n/2 vertices** each. Two centroids can occur only when n is **even**.
 
-### Ví dụ đường thẳng 6 đỉnh
+### 6-Vertex Path Example
 
 ~~~text
 0 -- 1 -- 2 -- 3 -- 4 -- 5
 ~~~
 
-Xóa 2: có phần `{0,1}` cỡ 2 và `{3,4,5}` cỡ 3, nên `largest(2)=3`.
+Remove 2: leaves `{0,1}` of size 2 and `{3,4,5}` of size 3, so `largest(2)=3`.
 
-Xóa 3: có phần `{0,1,2}` cỡ 3 và `{4,5}` cỡ 2, nên `largest(3)=3`.
+Remove 3: leaves `{0,1,2}` of size 3 and `{4,5}` of size 2, so `largest(3)=3`.
 
-Xóa 1: phần bên phải `{2,3,4,5}` cỡ 4, nên `largest(1)=4`.
+Remove 1: right side `{2,3,4,5}` has size 4, so `largest(1)=4`.
 
-Vì vậy **trọng tâm [2,3]**, giống tâm của đường thẳng này. Tuy nhiên, điều đó không cho phép coi hai khái niệm luôn trùng nhau.
+Hence **centroids are `[2,3]`**, matching the centers on this path. However, that does not mean the two concepts always coincide.
 
-## 4. Ví dụ “cán chổi”: tâm và trọng tâm khác nhau
+## 4. “Broom” Example: Center and Centroid Differ
 
-Dùng cây 10 đỉnh gồm một đường 6 đỉnh `0−1−2−3−4−5` và **bốn lá gắn vào 0** là `6,7,8,9`:
+Use a 10-vertex tree consisting of a 6-vertex path `0−1−2−3−4−5` and **four leaves attached to 0**: `6,7,8,9`:
 
 ~~~text
        6
@@ -106,14 +106,14 @@ Dùng cây 10 đỉnh gồm một đường 6 đỉnh `0−1−2−3−4−5` v�
       /|\
      7 8 9
 
-Các cạnh:
+Edges:
 (0,1),(1,2),(2,3),(3,4),(4,5),
 (0,6),(0,7),(0,8),(0,9)
 ~~~
 
-### Tìm tâm theo khoảng cách xa nhất
+### Finding the Center by Farthest Distance
 
-Đường từ một lá bất kỳ `6,7,8,9` đến đỉnh 5 có **6 cạnh**, nên đường kính D=6. Đỉnh giữa trên đường ấy là **2**, do đó:
+The path from any leaf `6,7,8,9` to vertex 5 has **6 edges**, so diameter `D=6`. The middle vertex on that path is **2**, hence:
 
 ~~~text
 center = [2]
@@ -121,76 +121,76 @@ diameter = 6
 radius = 3
 ~~~
 
-Từ đỉnh 2 đến lá treo ở 0 mất 3 cạnh và đến đỉnh 5 cũng mất 3 cạnh. Từ đỉnh 0, đỉnh 5 cách 5 cạnh nên 0 không thể là tâm theo khoảng cách.
+From vertex 2, leaves attached to 0 are 3 edges away, and vertex 5 is also 3 edges away. From vertex 0, vertex 5 is 5 edges away, so 0 cannot be a distance center.
 
-### Tìm trọng tâm theo số đỉnh còn lại
+### Finding the Centroid by Remaining Vertex Counts
 
-Xóa **0**: nhánh đường `{1,2,3,4,5}` có 5 đỉnh, bốn lá `{6},{7},{8},{9}` có mỗi nhánh 1 đỉnh. Nhánh lớn nhất bằng **5**.
+Remove **0**: the path branch `{1,2,3,4,5}` has 5 vertices, and the four leaves `{6},{7},{8},{9}` each have 1 vertex. The largest branch is **5**.
 
-Xóa **1**: phía 0 cùng bốn lá có 5 đỉnh; phía `{2,3,4,5}` có 4 đỉnh. Nhánh lớn nhất cũng bằng **5**.
+Remove **1**: the 0 side with four leaves has 5 vertices; `{2,3,4,5}` has 4 vertices. The largest branch is also **5**.
 
-Xóa **2**: phía trái `{0,1,6,7,8,9}` có **6 đỉnh**, phía phải `{3,4,5}` có 3 đỉnh. Vì 6>5 nên 2 **không phải trọng tâm**.
+Remove **2**: the left side `{0,1,6,7,8,9}` has **6 vertices**, and the right side `{3,4,5}` has 3 vertices. Since 6>5, 2 is **not a centroid**.
 
-Kết quả:
+Result:
 
 ~~~text
 centroids = [0,1]
 minimumLargestComponent = 5
 ~~~
 
-**Kết luận đối chiếu:** **tâm là [2]**, **trọng tâm là [0,1]**. Đỉnh 2 cân bằng độ **xa** của đầu mút, nhưng bỏ đỉnh 2 tạo một nhánh chứa **6/10** số đỉnh nên không cân bằng theo **quy mô**.
+**Contrast:** **center is `[2]`**, **centroids are `[0,1]`**. Vertex 2 balances endpoint **distance**, yet removing 2 leaves a branch with **6/10** of all vertices, failing to balance **size**.
 
-### Tổng khoảng cách cũng cho một tiêu chí khác
+### Total Distance Gives Yet Another Criterion
 
-Nếu đặt dịch vụ tại 0, tổng khoảng cách đến mọi đỉnh là:
+If we place a service at 0, the sum of distances to all vertices is:
 
 `0+1+2+3+4+5+1+1+1+1 = 19`
 
-Tại 1, tổng cũng bằng **19**. Tại 2, tổng bằng **21**.
+At 1, the sum is also **19**. At 2, the sum is **21**.
 
-Vì vậy **trung vị cây [0,1]** và giá trị tổng nhỏ nhất **19**. Trên cây với mọi đỉnh có trọng lượng như nhau và các cạnh có độ dài dương, **tập trung vị theo tổng khoảng cách trùng với tập trọng tâm theo khối lượng đỉnh**; đây là một định lý riêng, **không** đồng nhất với tâm tối thiểu hóa khoảng cách tối đa.
+Thus **tree medians are `[0,1]`** with minimum total distance **19**. On a tree where every vertex has equal demand and every edge has positive length, **the median set by total distance coincides with the vertex-mass centroid set**; that is a separate theorem and **does not** match the center minimizing maximum distance.
 
-## 5. Ba tiêu chí tối ưu dễ bị đánh đồng
+## 5. Three Optimization Criteria Often Confused
 
-| Câu hỏi cần giải | Hàm mục tiêu tại đỉnh v | Tên | Kỹ thuật |
+| Question to Solve | Objective at Vertex v | Name | Technique |
 | --- | --- | --- | --- |
-| Đỉnh xa nhất cách v bao nhiêu? | `max_u dist(v,u)`, lấy min | **Tâm cây / 1-center** | Đường kính, BFS/DFS, bóc lá |
-| Xóa v, nhánh lớn nhất còn bao nhiêu đỉnh? | `max size(component of T−v)`, lấy min | **Trọng tâm / centroid** | DFS kích thước cây con |
-| Tổng khoảng cách từ v đến các đỉnh bao nhiêu? | `Σ_u dist(v,u)`, lấy min | **Trung vị / 1-median** | Đổi gốc; trên cây unit-demand trùng centroid |
-| Chọn gốc để chiều cao lớn nhất nhỏ nhất? | `max depth_root(u)`, lấy min | **Tâm cây** | Đường kính, bóc lá |
-| Chọn gốc để cây con lớn nhất của các con nhỏ nhất? | `max(size(child subtree))`, lấy min | **Không luôn là centroid** | Phải tính cả phần phía cha khi đổi gốc |
-| Chia để trị sao cho mọi phần sau xóa gốc ≤n/2? | Cận trên kích thước thành phần | **Trọng tâm** | Centroid decomposition |
+| How far is the farthest vertex from v? | `max_u dist(v,u)`, minimize | **Tree center / 1-center** | Diameter, BFS/DFS, leaf peeling |
+| Remove v; how large is the largest remaining branch? | `max size(component of T−v)`, minimize | **Centroid** | Subtree-size DFS |
+| What is the total distance from v to all vertices? | `Σ_u dist(v,u)`, minimize | **Median / 1-median** | Rerooting; matches centroid under unit demand |
+| Pick root to minimize maximum height? | `max depth_root(u)`, minimize | **Tree center** | Diameter, leaf peeling |
+| Pick root to minimize largest child subtree? | `max(size(child subtree))`, minimize | **Not always centroid** | Must account for parent-side component when rerooting |
+| Divide-and-conquer so every part after removing root ≤n/2? | Upper bound on component size | **Centroid** | Centroid decomposition |
 
-**Cảnh báo về “cây con lớn nhất”:** nếu chỉ tính những nhánh xuống dưới trong một cây đã chọn gốc cố định, ta có thể bỏ sót thành phần **phía cha** của đỉnh đang xét. Để đánh giá đúng `largest(v)` khi coi **v là điểm bị xóa**, phải tính cả **n−subtreeSize[v]**.
+**Warning on “largest subtree”:** if you only examine downward branches in a tree with a fixed root, you will miss the **parent-side** component of the vertex under evaluation. To evaluate `largest(v)` properly when **removing v**, you must include **`n−subtreeSize[v]`**.
 
-**Không có tiêu chí nào tự nhiên “tốt hơn” tiêu chí khác.** Bài toán hỏi tối thiểu hóa độ trễ xa nhất thì tâm phù hợp; bài hỏi chia thành nhóm gần bằng nhau thì trọng tâm phù hợp; bài hỏi tổng chi phí phục vụ thì trung vị phù hợp.
+**No criterion is inherently “better” than another.** If the problem minimizes worst-case latency, center is right; if it splits into roughly equal halves, centroid is right; if it minimizes total service travel, median is right.
 
-## 6. Tìm tâm bằng hai (hoặc ba) lượt BFS: đường kính
+## 6. Finding Centers via Two (or Three) BFS Sweeps: Diameter
 
-Trên cây **không trọng số**, dùng tính chất đường kính:
+On an **unweighted** tree, use the diameter property:
 
-1. Chọn bất kỳ đỉnh s (ví dụ 0), chạy BFS để tìm một đỉnh xa s nhất, gọi là a.
-2. Chạy BFS từ a, tìm đỉnh b xa a nhất; khoảng cách `dist(a,b)` chính là **đường kính D**.
-3. Có thể lần ngược parent từ b về a để lấy đường kính, rồi chọn **một hoặc hai đỉnh giữa** làm tâm.
-4. Hoặc chạy thêm BFS từ b, có hai mảng `distA[v]` và `distB[v]`; tính:
+1. Pick any vertex s (e.g., 0), run BFS to find a farthest vertex from s, called a.
+2. Run BFS from a to find a vertex b farthest from a; `dist(a,b)` is the **diameter D**.
+3. You can backtrack parents from b to a to extract a diameter path and pick its **one or two middle vertices** as centers.
+4. Or run one more BFS from b to get `distA[v]` and `distB[v]`, and compute:
 
 `ecc(v) = max(distA[v], distB[v])`
 
-Sau đó chọn những v có ecc nhỏ nhất. Cách hai mảng còn cho **eccentricity của mọi đỉnh**, hữu ích nếu cần nhiều truy vấn hoặc báo cáo giá trị từng đỉnh.
+Then collect all v with minimum `ecc`. The two-array approach also yields **the eccentricity of every vertex**, useful for extra queries or per-vertex reporting.
 
-### Vì sao chọn xa nhất hai lần tìm được đường kính?
+### Why Does Picking Farthest Twice Find a Diameter?
 
-Trên cây chỉ có một đường đi đơn giữa mọi cặp đỉnh. Một đỉnh a xa nhất từ s là đầu mút của **một đường kính**; sau đó đỉnh b xa nhất từ a là đầu mút đối diện của một đường kính. Đây là tính chất đặc biệt của **cây**, không phải phát biểu đúng cho mọi đồ thị tổng quát có chu trình.
+In a tree, there is a unique simple path between every pair of vertices. Any vertex a farthest from s is an endpoint of **some diameter**; then a vertex b farthest from a is the opposite endpoint of a diameter. This is a special property of **trees**, not true for arbitrary graphs with cycles.
 
-Từ a và b là hai đầu một đường kính, mọi đỉnh v có:
+Given endpoints a and b of a diameter, every vertex v satisfies:
 
 `ecc(v)=max(dist(v,a),dist(v,b))`
 
-Vì nếu có đỉnh x còn xa v hơn cả hai đầu đường kính thì, khi chiếu các đường đi lên đường kính a–b và xét nhánh chứa x, ta sẽ xây được một đường dài hơn D — mâu thuẫn tính cực đại của đường kính. Hai đầu đường kính đủ mô tả độ lệch tâm của mọi đỉnh.
+Because if some vertex x were farther from v than both diameter endpoints, projecting the paths onto the `a–b` diameter and extending into x's branch would construct a path strictly longer than D, contradicting diameter maximality. The two diameter endpoints suffice to determine every vertex's eccentricity.
 
-Từ đó, chọn đỉnh ở giữa đường kính giảm giá trị lớn hơn trong hai khoảng cách về hai đầu, đạt bán kính `ceil(D/2)` đối với cạnh đơn vị.
+Consequently, picking the middle of a diameter minimizes the larger of the two distances to its endpoints, achieving radius `ceil(D/2)` for unit-length edges.
 
-### Giả mã
+### Pseudocode
 
 ~~~text
 FUNCTION TREE_CENTERS_BY_DIAMETER(tree)
@@ -215,20 +215,20 @@ FUNCTION TREE_CENTERS_BY_DIAMETER(tree)
 END FUNCTION
 ~~~
 
-BFS trên cây n đỉnh có n−1 cạnh nên mỗi lượt **O(n)**, ba lượt vẫn O(n) thời gian, O(n) bộ nhớ. Không cần chạy BFS từ **mọi** đỉnh, vốn sẽ tốn O(n²) với cây lớn.
+BFS on an n-vertex tree with n−1 edges takes **O(n)** per sweep, so three sweeps remain O(n) time and O(n) space. There is no need to run BFS from **every** vertex, which would take O(n²) on large trees.
 
-### Khi nào không được dùng thẳng hai BFS theo số cạnh?
+### When Must You Not Use Two Edge-Count BFS Sweeps Directly?
 
-- Nếu đề hỏi **khoảng cách theo tổng độ dài cạnh** (cạnh có trọng số), BFS FIFO không còn tính tổng trọng số. Vì cây có **đường đi duy nhất**, có thể dùng DFS/lượt duyệt cây cộng trọng số **không âm** dọc đường; không cần Dijkstra nếu chỉ cần khoảng cách từ một nguồn trên cây và đã biết cấu trúc.
-- Nếu có **trọng số âm**, khoảng cách không còn là metric thông thường và các tính chất đường kính/tâm cần phát biểu lại; thuật toán bài học không áp dụng.
-- Nếu đồ thị **không phải cây**, hai lần BFS không bảo đảm tìm đường kính của đồ thị tổng quát.
-- Nếu tâm được phép ở **giữa cạnh**, điểm tối ưu có thể không phải một đỉnh; cần xác định miền nghiệm.
+- If the problem measures **distance by total edge length** (weighted edges), FIFO BFS no longer sums weights. Because a tree has a **unique path**, use DFS/tree traversal accumulating **nonnegative** weights along the path; Dijkstra is unnecessary for single-source distances on a known tree.
+- If there are **negative weights**, distances are no longer a standard metric and diameter/center properties must be restated; this lesson's algorithms do not apply.
+- If the graph is **not a tree**, two BFS sweeps are not guaranteed to find the diameter of a general graph.
+- If centers are allowed **inside an edge**, the optimal point may not be a vertex; define the continuous search domain appropriately.
 
-## 7. Tìm tâm bằng cách bóc lá từng lớp
+## 7. Finding Centers by Layer-by-Layer Leaf Peeling
 
-Có một cách tìm **tâm cây không trọng số** rất trực quan: liên tục xóa đồng thời các **lá** — đỉnh có bậc 1 (trường hợp n=1, đỉnh duy nhất cũng là tâm) — cho đến khi còn **một hoặc hai đỉnh**.
+There is a very intuitive way to find **unweighted tree centers**: repeatedly remove all current **leaves** simultaneously — vertices of degree 1 (for n=1, the single vertex is itself the center) — until **one or two vertices** remain.
 
-Bài toán ở đây là tính tâm của **cây vô hướng**, không phải chỉ tìm lá trong một cây gốc hóa.
+The problem here is computing the center of an **undirected tree**, not merely finding leaves of a rooted tree.
 
 ~~~text
 FUNCTION CENTERS_BY_LEAF_PEELING(tree)
@@ -256,36 +256,36 @@ FUNCTION CENTERS_BY_LEAF_PEELING(tree)
 END FUNCTION
 ~~~
 
-**Quan trọng:** xóa **đồng thời cả một lớp lá** mỗi vòng. Nếu xóa từng lá và ngay lập tức coi đỉnh mới trở thành lá trong **cùng vòng** mà không giữ số lượng lớp cũ, có thể xóa quá sâu vào một bên và trả tâm sai.
+**Crucial:** remove **an entire layer of leaves simultaneously** each round. If you peel one leaf and immediately treat a newly exposed degree-1 neighbor as removable in **the same round** without tracking `layerSize`, you can peel too deep from one side and return the wrong center.
 
-### Vì sao bóc lá đúng?
+### Why Does Leaf Peeling Work?
 
-Mọi đường đi dài nhất của một cây có ít nhất hai đỉnh đều bắt đầu và kết thúc tại **lá**. Xóa đồng thời tất cả lá làm độ dài các đường dài nhất còn lại giảm **hai cạnh** trong mỗi vòng khi còn cây không tầm thường, nhưng không thay đổi phần **giữa** của đường kính. Vì thế đỉnh ở giữa của đường kính ban đầu vẫn ở giữa cây sau mỗi lần bóc.
+Every longest path in a tree with at least two vertices starts and ends at **leaves**. Simultaneously removing all leaves shrinks the length of every remaining longest path by **two edges** per round while the tree is nontrivial, preserving the **middle** of the diameters. Thus the middle vertex (or vertices) of the original diameter stays at the center after every round.
 
-Khi chỉ còn một hoặc hai đỉnh, chúng chính là tâm. Độ phức tạp **O(n)** vì mỗi đỉnh bị đưa vào hàng đợi tối đa một lần, mỗi cạnh được cập nhật bậc một số lần hằng định.
+When only one or two vertices remain, they are the centers. Time complexity is **O(n)** because each vertex enters the queue at most once and each edge updates degrees a constant number of times.
 
-**Tâm bằng bóc lá và tâm bằng đường kính phải cho cùng tập đỉnh**. Đây là một phép đối chiếu mạnh vì hai thuật toán có cách tổ chức khác nhau.
+**Leaf-peeling centers and diameter-based centers must yield the exact same vertex set.** This makes a strong cross-check because the two algorithms are organized completely differently.
 
-## 8. Tính trọng tâm bằng kích thước cây con
+## 8. Finding Centroids Using Subtree Sizes
 
-Chọn **một gốc bất kỳ**, thường là đỉnh 0. Duyệt cây để xác định `parent[v]` và thứ tự xử lý con trước cha. Gọi:
+Choose **any root**, typically vertex 0. Traverse the tree to build `parent[v]` and a children-before-parent processing order. Define:
 
 `subtreeSize[v] = 1 + Σ subtreeSize[child]`
 
-với các con theo cây gốc hóa tại 0.
+over direct children in the tree rooted at 0.
 
-Khi **xóa v**, các thành phần còn lại chính là:
+When **removing v**, the remaining components are:
 
-- Mỗi cây con trực tiếp c của v, có `subtreeSize[c]` đỉnh.
-- Nếu v không phải gốc, **phần còn lại phía cha** có `n−subtreeSize[v]` đỉnh.
+- Each direct child subtree c of v, with `subtreeSize[c]` vertices.
+- If v is not the root, the **parent-side remainder**, with `n−subtreeSize[v]` vertices.
 
-Vì vậy:
+Therefore:
 
 `largest(v)=max(n−subtreeSize[v], max_{child c} subtreeSize[c])`
 
-Đối với gốc, `n−subtreeSize[root]=0` nên công thức vẫn đúng.
+For the root, `n−subtreeSize[root]=0`, so the formula still holds.
 
-### Giả mã hậu thứ tự
+### Postorder / Reverse-Order Pseudocode
 
 ~~~text
 parent[root] = NONE
@@ -305,56 +305,56 @@ bestBalance = min(largest)
 centroids = all v with largest[v] == bestBalance
 ~~~
 
-Dùng một lượt DFS hoặc BFS dựng parent và order, một lượt ngược tính subtree size, một lượt xét các cạnh: **O(n)** thời gian và bộ nhớ.
+One DFS/BFS builds `parent` and `order`, one reverse pass computes subtree sizes, and one edge pass computes `largest`: **O(n)** time and space.
 
-### Vì sao tồn tại một đỉnh cân bằng n/2?
+### Why Does an n/2-Balanced Vertex Always Exist?
 
-Bắt đầu tại bất kỳ đỉnh v. Nếu khi xóa v có một thành phần chứa **hơn n/2 đỉnh**, di chuyển sang đỉnh hàng xóm thuộc thành phần ấy. Sau khi chuyển từ v sang w, **nhánh lớn trước đó co lại** khi xét phía v; các phía khác của w nằm trong nhánh cũ và đều nhỏ hơn nhánh cũ. Có thể chứng minh đại lượng lớn nhất giảm nghiêm ngặt qua bước di chuyển này. Vì cây hữu hạn, ta sẽ dừng tại đỉnh không còn nhánh nào >n/2, tức một trọng tâm.
+Start at any vertex v. If removing v leaves a component with **more than n/2 vertices**, step to the neighbor entering that large component. After moving from v to w, the **previous side** shrinks from v's perspective, while w's other branches lie inside the old branch and are strictly smaller than it. One can show the largest component size decreases strictly on each move. Since the tree is finite, you must stop at a vertex with no component `>n/2`, i.e., a centroid.
 
-Một cách chứng minh khác dựa trên công thức `largest(v)`: nếu có thành phần sau xóa v kích thước >n/2 thì thành phần ấy là **duy nhất** có thể lớn hơn n/2. Đi sang hàng xóm thuộc thành phần lớn đó sẽ giảm phần lớn nhất và quá trình không quay lại, vì phía vừa rời chỉ có <n/2 đỉnh.
+Another proof using `largest(v)`: if removing v leaves a component of size `>n/2`, that component is **uniquely** the only one that can exceed `n/2`. Stepping into that large component reduces the maximum side and never steps backward, since the side just left has `<n/2` vertices.
 
-### Vì sao có nhiều nhất hai trọng tâm?
+### Why Are There at Most Two Centroids?
 
-Nếu hai đỉnh u và v khác nhau đều đạt điều kiện mọi phần sau khi xóa ≤n/2, chúng phải nằm **kề nhau** và cạnh u–v phải chia cây thành hai phía cùng có n/2 đỉnh. Nếu chúng cách nhau hơn một cạnh, các phía được tách dọc đường nối sẽ tạo yêu cầu không tương thích với việc mỗi phía đều ≤n/2.
+If two distinct vertices u and v both satisfy the `≤n/2` condition for every component after removal, they must be **adjacent**, and edge `u–v` must split the tree into two sides of exactly `n/2` vertices each. If they were more than one edge apart, the components separated along their connecting path would impose incompatible bounds requiring each side to be `≤n/2`.
 
-Vì vậy tập centroid theo **số đỉnh** có:
+Hence the **vertex-count** centroid set has:
 
-- Một đỉnh trong mọi cây có n lẻ.
-- Một hoặc hai đỉnh khi n chẵn.
-- Nếu hai đỉnh, chúng kề nhau.
+- One vertex in every tree with odd n.
+- One or two vertices when n is even.
+- When there are two, they are adjacent.
 
-**Ví dụ n=10 cán chổi:** bestBalance=5, có hai centroid [0,1]. Đây là ví dụ cân bằng đúng bằng một nửa.
+**Broom n=10 example:** `bestBalance=5`, with two centroids `[0,1]`. This demonstrates an exact half split.
 
-## 9. Đổi gốc để tính tổng khoảng cách và trung vị
+## 9. Rerooting to Compute Distance Sums and Medians
 
-Một tiêu chí khác là:
+Another criterion is:
 
 `sumDist(v) = Σ_{u∈V} dist(v,u)`
 
-Một **trung vị cây (tree median)** tối thiểu hóa sumDist(v). Nếu chạy BFS từ từng v để tính tổng, thời gian O(n²). Trên cây, ta tính được tổng cho **mọi v trong O(n)** bằng **rerooting DP**.
+A **tree median** minimizes `sumDist(v)`. Running BFS from each v separately takes O(n²). On a tree, we can compute sums for **all v in O(n)** via **rerooting DP**.
 
-### Tổng khoảng cách ở gốc ban đầu
+### Total Distance at the Initial Root
 
-Chọn gốc 0, duyệt một lần tính `depth[v]=dist(0,v)`. Khi đó:
+Pick root 0 and run one traversal to compute `depth[v]=dist(0,v)`. Then:
 
 `sumDist(0) = Σ depth[v]`
 
-### Công thức chuyển gốc qua một cạnh
+### Rerooting Transition Across One Edge
 
-Giả sử c là con của p theo gốc ban đầu và `s=subtreeSize[c]`.
+Suppose c is a child of p under the initial root, and let `s=subtreeSize[c]`.
 
-Khi chuyển gốc từ p sang c:
+When moving the root from p to c:
 
-- Có **s đỉnh** ở phía cây con c: khoảng cách tới chúng **giảm 1**.
-- Có **n−s đỉnh** ngoài cây con c: khoảng cách tới chúng **tăng 1**.
+- There are **s vertices** inside c's subtree: their distance **decreases by 1**.
+- There are **n−s vertices** outside c's subtree: their distance **increases by 1**.
 
-Vì thế:
+Therefore:
 
 `sumDist(c) = sumDist(p) − s + (n−s) = sumDist(p) + n−2s`
 
-Trong Java, tổng khoảng cách dùng `long` vì O(n²) có thể vượt giới hạn `int` khi n lớn.
+In Java, store total distances in `long` because O(n²) sums can overflow `int` for large n.
 
-### Giả mã
+### Pseudocode
 
 ~~~text
 sumDist[root] = sum(depth[v] for every vertex v)
@@ -368,52 +368,52 @@ minimumSum = min(sumDist)
 medians = all v with sumDist[v] == minimumSum
 ~~~
 
-Duyệt theo thứ tự parent trước child giúp mọi `sumDist[p]` sẵn sàng khi tính `sumDist[c]`. Mỗi cạnh sử dụng một lần, tổng **O(n)**.
+Iterating in parent-before-child order ensures `sumDist[p]` is ready when computing `sumDist[c]`. Each edge is processed once, totaling **O(n)**.
 
-### Vì sao trung vị trùng trọng tâm khi mỗi đỉnh có khối lượng 1?
+### Why Do Medians Match Centroids When Every Vertex Has Mass 1?
 
-Trên cạnh p–c, dấu của hiệu:
+Along edge `p–c`, the sign of the difference is:
 
 `sumDist(c)−sumDist(p)=n−2s`
 
-Nếu `s>n/2`, đi vào phía c **làm giảm tổng khoảng cách**, nên p không thể là tối ưu. Nếu `s<n/2`, đi vào phía c làm **tăng** tổng khoảng cách. Chỉ khi `s=n/2` hai phía hòa.
+If `s>n/2`, moving toward c **strictly decreases the total distance**, so p cannot be optimal. If `s<n/2`, moving toward c **increases** total distance. Only when `s=n/2` do both sides tie.
 
-Vì vậy một đỉnh tối ưu tổng khoảng cách chính là đỉnh mà **không có phía nào chứa hơn n/2 đỉnh** — điều kiện của centroid. Khi có hai centroid kề nhau, tổng khoảng cách ở chúng bằng nhau.
+Thus a vertex minimizes total distance precisely when **no side has more than n/2 vertices** — the centroid condition. When two adjacent centroids exist, their total distances are equal.
 
-Kết luận:
+Conclusion:
 
-> **Trên cây với nhu cầu 1 tại mỗi đỉnh, medians = centroids theo số đỉnh.** Tâm cây có thể khác cả hai.
+> **On a tree with demand 1 at every vertex, medians = vertex-count centroids.** The tree center can differ from both.
 
-Điều này vẫn đúng khi **độ dài các cạnh dương nhưng không đồng nhất**, nếu vẫn đặt nhu cầu 1 tại mỗi đỉnh. Khi đi qua cạnh dài L>0, hiệu là `L·(n−2s)`; dấu không đổi. Nếu **khối lượng đỉnh khác nhau**, ta cần thay n và s bằng **tổng khối lượng**, không còn dựa đơn thuần vào số đỉnh.
+This still holds when **edge lengths are positive yet non-uniform**, provided demand remains 1 at every vertex. Crossing an edge of length `L>0` yields difference `L·(n−2s)`; the sign does not change. If **vertex weights differ**, replace n and s with **total mass** rather than raw vertex counts.
 
-## 10. Đối chiếu trên một số cây quen thuộc
+## 10. Comparison on Familiar Tree Shapes
 
-| Hình dạng | Tâm | Trọng tâm | Trung vị |
+| Shape | Center | Centroid | Median |
 | --- | --- | --- | --- |
-| Đường 5 đỉnh 0–1–2–3–4 | [2] | [2] | [2] |
-| Đường 6 đỉnh 0–1–2–3–4–5 | [2,3] | [2,3] | [2,3] |
-| Sao 6 đỉnh, tâm nối 5 lá | [0] nếu 0 là hub | [0] | [0] |
-| Cây 1 đỉnh | [0] | [0] | [0] |
-| Cây 2 đỉnh | [0,1] | [0,1] | [0,1] |
-| “Cán chổi” 10 đỉnh, bốn lá tại 0 | [2] | [0,1] | [0,1] |
+| 5-vertex path 0–1–2–3–4 | `[2]` | `[2]` | `[2]` |
+| 6-vertex path 0–1–2–3–4–5 | `[2,3]` | `[2,3]` | `[2,3]` |
+| 6-vertex star, hub joined to 5 leaves | `[0]` if 0 is hub | `[0]` | `[0]` |
+| 1-vertex tree | `[0]` | `[0]` | `[0]` |
+| 2-vertex tree | `[0,1]` | `[0,1]` | `[0,1]` |
+| 10-vertex “broom”, 4 leaves at 0 | `[2]` | `[0,1]` | `[0,1]` |
 
-Tại sao sao 6 đỉnh có hub 0 là trọng tâm? Xóa hub để lại 5 thành phần đơn đỉnh, nên `largest(0)=1`; xóa một lá thì 5 đỉnh còn lại nối với nhau, `largest(leaf)=5`. Hub cũng là tâm vì nó cách tất cả lá 1 cạnh, trong khi từ lá này đến lá khác phải đi 2 cạnh.
+Why is hub 0 the centroid of the 6-vertex star? Removing the hub leaves 5 single-vertex components, so `largest(0)=1`; removing a leaf leaves 5 connected vertices, so `largest(leaf)=5`. The hub is also the center because it is 1 edge from every leaf, whereas leaves are 2 edges from each other.
 
-Ở cây đường, các đỉnh nằm giữa vừa giảm khoảng cách đến đầu xa nhất, vừa chia đôi số đỉnh. Nhưng hình dạng cây có nhiều nhánh lệch sẽ phá sự trùng hợp này.
+On path trees, middle vertices simultaneously minimize worst-case distance and split vertex count in half. Asymmetric branching breaks that coincidence.
 
-## 11. Cây có trọng số: cần xác định đang cân bằng điều gì
+## 11. Weighted Trees: Clarify What Is Being Balanced
 
-### 11.1. Trọng số trên cạnh là độ dài
+### 11.1. Edge Weights as Lengths
 
-Nếu cạnh `(u,v)` có độ dài L>0, khoảng cách là **tổng độ dài dọc đường đi duy nhất**. Khi đó **tâm theo khoảng cách** có thể thay đổi so với cây không trọng số.
+If edge `(u,v)` has length `L>0`, distance is the **total length along the unique path**. In that case, the **distance center** can shift compared to the unweighted tree.
 
-**Ví dụ:** đường bốn đỉnh:
+**Example:** four-vertex path:
 
 ~~~text
 0 --(2)-- 1 --(7)-- 2 --(1)-- 3
 ~~~
 
-Đường kính theo tổng độ dài là **10**. Độ lệch tâm tại các đỉnh:
+The diameter by total length is **10**. Vertex eccentricities:
 
 ~~~text
 ecc(0)=10
@@ -422,51 +422,51 @@ ecc(2)=9
 ecc(3)=10
 ~~~
 
-Nếu tâm buộc là **một đỉnh**, tâm là **1**, bán kính **8**. Nhưng nếu được phép đặt tâm **trong lòng cạnh**, điểm tối ưu nằm trên cạnh 1–2, cách 1 đúng **3 đơn vị độ dài**, để cân bằng hai phía đường kính, với bán kính **5**.
+If the center must be a **vertex**, the center is **1** with radius **8**. If the center may lie **inside an edge**, the optimal point sits on edge `1–2`, **3 length units** from 1, balancing both ends of the diameter with radius **5**.
 
-**Trọng tâm theo số đỉnh** của đường bốn đỉnh vẫn là **[1,2]**, vì xóa 1 hoặc 2 chia cây thành hai phía bằng hai đỉnh; độ dài cạnh không đổi số đỉnh.
+The **vertex-count centroids** of this four-vertex path remain **`[1,2]`**, since removing 1 or 2 leaves two sides of two vertices; edge lengths do not change vertex counts.
 
-**Trung vị tổng độ dài theo nhu cầu một đơn vị/đỉnh** cũng là [1,2] với tổng khoảng cách nhỏ nhất **17**. Vì khi đi qua cạnh độ dài L, công thức đổi gốc trở thành:
+The **unit-demand length medians** are also `[1,2]` with minimum total distance **17**. Crossing an edge of length L changes the rerooting formula to:
 
 `sumDist(c) = sumDist(p) + L·(n−2·subtreeSize[c])`
 
-L>0 không đổi dấu nên tập median vẫn bằng centroid theo số đỉnh.
+Since `L>0` preserves sign, the median set still equals the vertex-count centroid set.
 
-**Nếu có cạnh độ dài 0:** nhiều đỉnh có thể cùng độ lệch tâm/tổng khoảng cách; định lý “tâm chỉ 1 hoặc 2 đỉnh” có thể không còn đúng. Nếu độ dài âm, nhiều tính chất metric ở trên không còn áp dụng. Mã Java minh họa **chỉ giải cây không trọng số**.
+**If zero-length edges exist:** many vertices can tie in eccentricity or total distance; the theorem “at most 1 or 2 centers” may no longer hold. If negative lengths exist, metric properties above fail. The Java demo **solves only unweighted trees**.
 
-### 11.2. Trọng số trên đỉnh là khối lượng/nhu cầu
+### 11.2. Vertex Weights as Mass/Demand
 
-Giả sử mỗi đỉnh u mang một khối lượng `mass[u]>0`. Định nghĩa:
+Suppose each vertex u has mass `mass[u]>0`. Define:
 
 `totalMass=Σ mass[u]`
 
-Sau khi xóa v, khối lượng của mỗi thành phần được tính bằng tổng mass của các đỉnh nằm trong thành phần đó (không tính mass[v] đã xóa). Nếu muốn cân bằng khối lượng, định nghĩa `largestMass(v)` là khối lượng lớn nhất trong các phần còn lại.
+After removing v, each remaining component's mass is the sum of `mass` of vertices in that component (excluding the removed `mass[v]`). To balance remaining mass, define `largestMass(v)` as the maximum component mass left after removing v.
 
-Để tìm điểm cân bằng theo một định nghĩa **weighted centroid** chuẩn dùng cận nửa **tổng khối lượng ban đầu** (tính cả mass[v]), ta tìm v sao cho không thành phần nào sau xóa v có khối lượng **lớn hơn totalMass/2**. Đây cũng là điều kiện để v tối thiểu hóa **tổng khoảng cách có trọng số nhu cầu**:
+Under the standard **weighted centroid** definition using half the **initial total mass** (including `mass[v]`), we seek v such that no component after removing v has mass **greater than `totalMass/2`**. This is also the condition minimizing **demand-weighted total distance**:
 
 `weightedSum(v)=Σ_u mass[u]·dist(v,u)`
 
-Nếu đổi gốc qua cạnh p–c có độ dài L>0, gọi `subtreeMass[c]` là tổng nhu cầu phía c, ta có:
+Rerooting across edge `p–c` of length `L>0`, letting `subtreeMass[c]` be total demand on c's side, gives:
 
 `weightedSum(c)−weightedSum(p) = L·(totalMass−2·subtreeMass[c])`
 
-**Lưu ý tinh tế:** với khối lượng đỉnh không đồng đều, tiêu chí “tối thiểu hóa **largestMass sau xóa v**” không nhất thiết đồng nhất với tiêu chí “mọi phần ≤ totalMass/2” hay với **weighted median**, vì khối lượng **của chính v** được loại bỏ và có thể rất lớn. Cần đọc kỹ đề đang muốn **minimax kích thước phần còn lại**, **minimax khối lượng phần còn lại**, hay **tổng chi phí phục vụ có nhu cầu**.
+**Subtle note:** with non-uniform vertex masses, “minimizing **`largestMass` after removing v**” need not coincide with “all components `≤ totalMass/2`” or with **weighted median**, because **v's own mass** is removed and can be huge. Read carefully whether the problem asks for **minimax remaining component size**, **minimax remaining component mass**, or **minimum demand-weighted service sum**.
 
-Ví dụ đường 3 đỉnh A–B–C với khối lượng `[100,1,1]`:
+Example: 3-vertex path `A–B–C` with masses `[100,1,1]`:
 
-- Xóa A: phần còn lại B–C có khối lượng **2**, nên `largestMass(A)=2`.
-- Xóa B: hai phần A và C có khối lượng **100** và **1**, nên `largestMass(B)=100`.
-- Xóa C: phần A–B có khối lượng **101**, nên `largestMass(C)=101`.
+- Remove A: remaining `B–C` has mass **2**, so `largestMass(A)=2`.
+- Remove B: A and C have masses **100** and **1**, so `largestMass(B)=100`.
+- Remove C: `A–B` has mass **101**, so `largestMass(C)=101`.
 
-Ở đây A vừa tối ưu largestMass sau xóa vừa là weighted median, nhưng sự trùng hợp **không phải định lý tổng quát cho mọi bộ trọng số**. Khi đề định nghĩa weighted centroid bằng **bất đẳng thức nửa tổng**, phải phân biệt với “đỉnh làm khối lượng phần lớn nhất nhỏ nhất” nếu định nghĩa ấy được dùng.
+Here A both minimizes `largestMass` after removal and is the weighted median, yet that coincidence **is not a general theorem for arbitrary weights**. When a problem defines weighted centroid via the **half-total inequality**, distinguish it from “minimizing the heaviest remaining piece” if that objective is used instead.
 
-### 11.3. Nếu độ dài cạnh hoặc nhu cầu thay đổi theo thời gian
+### 11.3. What If Edge Lengths or Demands Change Over Time?
 
-Trên cây động, khi thêm/xóa cạnh, thay đổi khối lượng đỉnh hoặc thay đổi độ dài, cần xét lại đại lượng mục tiêu. Các thuật toán O(n) đơn giản trong bài thích hợp **cây tĩnh**, không tự động giải truy vấn cập nhật online quy mô lớn. Khi có nhiều truy vấn động, có thể cần cấu trúc dữ liệu phức tạp hoặc tiền xử lý riêng.
+On dynamic trees—when edges are added/removed or masses/lengths change—the target metrics must be re-evaluated. The simple O(n) algorithms in this lesson target **static trees** and do not automatically handle large-scale online updates. Frequent dynamic queries may require advanced dynamic data structures or targeted recomputation.
 
-## 12. Centroid decomposition: chia để trị nhờ trọng tâm
+## 12. Centroid Decomposition: Divide and Conquer Using Centroids
 
-Trọng tâm hữu ích vì khi xóa nó, mọi thành phần còn lại có nhiều nhất `n/2` đỉnh. Lặp lại quy tắc trên từng thành phần:
+Centroids are valuable because removing one leaves every component with at most `n/2` vertices. Repeating this recursively on each component yields:
 
 ~~~text
 CENTROID_DECOMPOSITION(component):
@@ -481,25 +481,25 @@ CENTROID_DECOMPOSITION(component):
         connect decomposition root(part) under c
 ~~~
 
-Mỗi bước đệ quy giảm quy mô bài toán con xuống không quá một nửa, nên **độ sâu cây phân rã O(log n)**. Nếu mỗi tầng duyệt toàn bộ các đỉnh của thành phần để tính centroid, thời gian xây thường **O(n log n)**, bộ nhớ phụ O(n) ngoài stack/metadata (có thể phụ thuộc cách tổ chức).
+Each recursive step halves subproblem sizes, so the **decomposition tree depth is O(log n)**. If each level scans all vertices in the component to find a centroid, total build time is typically **O(n log n)**, with O(n) auxiliary space beyond stack/metadata (depending on organization).
 
-**Đừng nhầm centroid decomposition với việc “root cây một lần ở centroid”**. Centroid decomposition **chọn lại trọng tâm cho từng phần sau khi xóa trọng tâm trước**, xây một cây cấu trúc mới để hỗ trợ các truy vấn khoảng cách/đánh dấu động. Một centroid duy nhất chỉ tạo được một lần chia.
+**Do not confuse centroid decomposition with “rooting the tree once at a centroid.”** Centroid decomposition **recomputes a new centroid for each component after removing previous centroids**, constructing a new hierarchy tree to support dynamic distance/marking queries. A single centroid gives only one split.
 
-**Cũng đừng dùng tâm thay centroid để bảo đảm nửa số đỉnh.** Trên cây cán chổi, tâm 2 để lại nhánh 6/10, không đáp ứng yêu cầu của phân rã theo n/2.
+**Also do not substitute a center for a centroid to guarantee half-size parts.** On the broom tree, center 2 leaves a 6/10 branch, violating the `n/2` decomposition bound.
 
-## 13. Java 17+: giải cả ba tiêu chí trong O(n)
+## 13. Java 17+: Solving All Three Criteria in O(n)
 
-Chương trình độc lập sau thực hiện:
+The standalone program implements:
 
-- `Tree`: kiểm tra cây vô hướng hợp lệ, yêu cầu n≥1 và đúng n−1 cạnh, không khuyên, duyệt kiểm tra liên thông. Điều này đồng thời loại bỏ trường hợp cạnh lặp làm sai tính cây.
-- `bfs`: khoảng cách theo số cạnh từ nguồn, tìm đỉnh xa nhất.
-- `analyze`: ba lượt BFS lấy đường kính, bán kính, tâm; tính trọng tâm qua subtree size; đổi gốc để tìm median.
-- `peelCenters`: bóc lá theo từng lớp, độc lập với phương pháp đường kính.
-- `verifySmall`: chạy BFS từ **từng đỉnh** để brute-force eccentricity/tổng khoảng cách, đồng thời thử **xóa từng đỉnh và đếm lại** cỡ thành phần lớn nhất; so với thuật toán tuyến tính.
-- `randomCrossCheck`: kiểm tra **300 cây nhỏ** sinh với hạt ngẫu nhiên cố định.
-- `main`: in kết quả 6 cây mẫu, chứng minh tâm ≠ trọng tâm ở cây cán chổi, thử input không phải cây.
+- `Tree`: validates an undirected tree, requiring `n≥1` and `n−1` edges, no self-loops, and connectivity verified by traversal. This simultaneously rejects duplicate edges that break tree structure.
+- `bfs`: edge-count distances from a source, finding the farthest vertex.
+- `analyze`: three BFS sweeps for diameter, radius, and centers; subtree sizes for centroids; rerooting for medians.
+- `peelCenters`: layer-by-layer leaf peeling, independent of the diameter method.
+- `verifySmall`: runs BFS from **every vertex** to brute-force eccentricity and distance sums, and also **removes every vertex and recounts** the largest component size; compares against the linear algorithms.
+- `randomCrossCheck`: verifies **300 small trees** generated with a fixed random seed.
+- `main`: prints results for 6 sample trees, demonstrates `center ≠ centroid` on the broom tree, and tests invalid non-tree input.
 
-**Tệp:** `TreeCenterCentroidDemo.java`
+**File:** `TreeCenterCentroidDemo.java`
 
 ~~~java
 import java.util.ArrayDeque;
@@ -744,7 +744,7 @@ public class TreeCenterCentroidDemo {
                 eccentricity, largest, sums);
     }
 
-    // Oracle chậm: xóa từng đỉnh, đo thành phần lớn nhất.
+    // Slow oracle: remove each vertex and measure the largest component.
     static int bruteLargestPiece(Tree tree, int removed) {
         boolean[] seen = new boolean[tree.n];
         seen[removed] = true;
@@ -844,7 +844,7 @@ public class TreeCenterCentroidDemo {
             int n = 1 + random.nextInt(12);
             int[][] edges = new int[n - 1][2];
 
-            // Sinh cây: nối mỗi đỉnh mới v với một đỉnh cũ < v.
+            // Generate tree: connect each new vertex v to an old vertex < v.
             for (int v = 1; v < n; v++) {
                 edges[v - 1][0] = v;
                 edges[v - 1][1] = random.nextInt(v);
@@ -891,14 +891,14 @@ public class TreeCenterCentroidDemo {
 }
 ~~~
 
-### Chạy trên JDK 17 trở lên
+### Run on JDK 17 or Later
 
 ~~~bash
 javac TreeCenterCentroidDemo.java
 java TreeCenterCentroidDemo
 ~~~
 
-**Đầu ra dự kiến chính xác** (danh sách dùng định dạng mặc định của Java):
+**Exact expected output** (lists use Java's default formatting):
 
 ~~~text
 broom diameter=6 radius=3 centers=[2] peeled=[2] centroids=[0, 1] largest=5 medians=[0, 1] sum=19
@@ -911,161 +911,161 @@ invalidGraph=rejected
 randomCrossCheck=PASS (300 trees)
 ~~~
 
-### Giải thích các trường được in
+### Explanation of Printed Fields
 
-- `diameter`: số cạnh của đường đi dài nhất giữa hai đỉnh.
-- `radius`: khoảng cách xa nhất nhỏ nhất có thể đạt tại một đỉnh; với cây đơn vị, bằng `ceil(diameter/2)`.
-- `centers`: các đỉnh minimax khoảng cách tìm bằng hai đầu đường kính.
-- `peeled`: các đỉnh còn lại sau bóc lá theo lớp; phải khớp hoàn toàn `centers`.
-- `centroids`: các đỉnh tối thiểu hóa số đỉnh của thành phần lớn nhất sau xóa.
-- `largest`: kích thước phần lớn nhất tối ưu tại centroid.
-- `medians`: các đỉnh tối thiểu hóa tổng khoảng cách tới mọi đỉnh.
-- `sum`: tổng khoảng cách tối thiểu tại medians.
+- `diameter`: edge count of the longest path between two vertices.
+- `radius`: minimum possible farthest distance from a vertex; for unit edges, equals `ceil(diameter/2)`.
+- `centers`: minimax-distance vertices found from both diameter endpoints.
+- `peeled`: vertices remaining after layer-by-layer leaf peeling; must match `centers` exactly.
+- `centroids`: vertices minimizing the vertex count of the largest remaining component after removal.
+- `largest`: optimal largest-component size at centroids.
+- `medians`: vertices minimizing the sum of distances to all vertices.
+- `sum`: minimum distance sum at medians.
 
-Ở **broom**, các trường `centers=[2]` và `centroids=[0,1]` khác nhau, trong khi `medians=[0,1]` trùng centroid. Ở **path6**, cả ba tập đều là `[2,3]`; điều này không phải tính chất tổng quát.
+On **broom**, `centers=[2]` and `centroids=[0,1]` differ, whereas `medians=[0,1]` matches centroids. On **path6**, all three sets equal `[2,3]`; that is not a general property.
 
-### Kiểm tra độc lập trong chương trình
+### Independent Verification in the Program
 
-Hàm `verifySmall` không lấy các kết quả diameter/centroid/median của thuật toán nhanh làm oracle. Nó:
+`verifySmall` does not take the fast algorithm's diameter/centroid/median outputs as an oracle. It:
 
-1. Chạy BFS từ **từng đỉnh** để tự tính độ lệch tâm, tổng khoảng cách và đường kính bằng cách tối đa hóa khoảng cách trên mọi cặp.
-2. **Xóa từng đỉnh** (giả lập bằng đánh dấu đỉnh bị cấm), chạy BFS trên phần còn lại để đo kích thước thành phần lớn nhất.
-3. Tìm argmin theo các bảng giá trị brute-force.
-4. So chính xác mọi giá trị và danh sách đỉnh với phân tích tuyến tính; đồng thời kiểm tra tập tâm bóc lá và tập median/centroid.
+1. Runs BFS from **every vertex** to compute eccentricities, distance sums, and diameter by maximizing distance over all pairs.
+2. **Removes each vertex** (simulated by marking it blocked) and runs BFS over the remainder to measure the largest component size.
+3. Finds the `argmin` over the brute-force tables.
+4. Compares every value and vertex list against the linear-time analysis, while also verifying peeled centers and median/centroid equality.
 
-Vì n≤12 trong 300 cây sinh ngẫu nhiên, oracle O(n²) là đủ nhanh. Nếu có bất kỳ sai lệch, mã ném `AssertionError`; nếu tất cả khớp, in PASS.
+Because n≤12 across the 300 random trees, the O(n²) oracle is plenty fast. Any mismatch throws `AssertionError`; if all match, it prints `PASS`.
 
-### Về đầu vào không phải cây
+### Regarding Non-Tree Inputs
 
-Với n=4 và các cạnh `(0,1),(1,0),(2,3)`, danh sách có **n−1=3 cạnh**, nhưng đồ thị **không liên thông** và có cạnh lặp 0–1. Constructor phát hiện chỉ có 2 đỉnh tới được từ 0 và ném `IllegalArgumentException`. Điều này minh họa vì sao kiểm tra **chỉ n−1 cạnh chưa đủ** để khẳng định đầu vào là cây: còn cần kiểm tra tính liên thông (hoặc không chu trình).
+With n=4 and edges `(0,1),(1,0),(2,3)`, the list has **n−1=3 edges**, yet the graph is **disconnected** and has a duplicate edge `0–1`. The constructor detects that only 2 vertices are reachable from 0 and throws `IllegalArgumentException`. This illustrates why checking **only n−1 edges is insufficient** to verify a tree: connectivity (or acyclicity) must also be checked.
 
-## 14. Độ phức tạp của toàn quy trình
+## 14. Complexity of the Entire Pipeline
 
-Với n đỉnh và n−1 cạnh:
+For n vertices and n−1 edges:
 
-| Bước | Thời gian | Bộ nhớ phụ |
+| Step | Time | Auxiliary Space |
 | --- | ---: | ---: |
-| Xây danh sách kề và kiểm tra liên thông | O(n) | O(n) |
-| BFS tìm hai đầu đường kính + mảng eccentricity | O(n) | O(n) |
-| Bóc lá theo lớp | O(n) | O(n) |
-| Duyệt thứ tự gốc và kích thước cây con | O(n) | O(n) |
-| Tính largest(v) và danh sách centroid | O(n) | O(n) |
-| Đổi gốc tính sumDist mọi đỉnh | O(n) | O(n) |
-| **Kết hợp các thuật toán chính** | **O(n)** | **O(n)** |
-| Brute-force verifySmall trên một cây nhỏ | O(n²) | O(n) mỗi lần |
+| Build adjacency lists and check connectivity | O(n) | O(n) |
+| BFS for diameter endpoints + eccentricity array | O(n) | O(n) |
+| Layer-by-layer leaf peeling | O(n) | O(n) |
+| Rooted traversal order and subtree sizes | O(n) | O(n) |
+| Compute `largest(v)` and centroid list | O(n) | O(n) |
+| Reroot to compute `sumDist` for all vertices | O(n) | O(n) |
+| **Combined main algorithms** | **O(n)** | **O(n)** |
+| Brute-force `verifySmall` on one small tree | O(n²) | O(n) per run |
 
-**Không nhầm:** chương trình chạy `verifySmall` và 300 bài thử trong chế độ demo; đó là **kiểm thử**, không nằm trong chi phí O(n) của thuật toán giải một cây. Nếu sử dụng `analyze` hoặc `peelCenters` để xử lý bài thi với n lớn, không chạy oracle O(n²) cho mọi đầu vào.
+**Do not confuse:** the program runs `verifySmall` and 300 tests in demo mode; that is **testing**, not part of the O(n) cost of solving a single tree. When using `analyze` or `peelCenters` on large inputs, do not run the O(n²) oracle on every input.
 
-**Độ sâu đệ quy:** code dùng BFS/array-order thay vì DFS đệ quy, nên không gặp lỗi tràn call stack trên cây đường dài chỉ vì thuật toán bị lồng n lời gọi Java. Đổi lại, nó dùng các mảng phụ O(n).
+**Recursion depth:** the code uses BFS/array-order instead of recursive DFS, so it cannot hit call-stack overflow on long path trees from n nested Java calls. In exchange, it uses O(n) auxiliary arrays.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-1. **Gọi trọng tâm là tâm** mà không xem định nghĩa: minimax độ xa và minimax nhánh lớn nhất khác nhau.
-2. **Thấy tâm và trọng tâm trùng trên đường thẳng/sao rồi suy ra luôn trùng**, bị phản ví dụ cây cán chổi bác bỏ.
-3. **Tính eccentricity bằng tổng khoảng cách** thay vì khoảng cách xa nhất.
-4. **Tính centroid bằng chiều cao nhỏ nhất** thay vì kích thước thành phần lớn nhất sau xóa.
-5. **Bỏ quên phần phía cha n−subtreeSize[v]** khi đánh giá một đỉnh không phải gốc DFS.
-6. **Chỉ tìm một centroid rồi cho rằng không bao giờ có hai**; cây đường chẵn có hai trọng tâm kề nhau.
-7. **Cho rằng n lẻ có hai centroid theo số đỉnh**, trái với tính chất hai centroid phải chia n/2.
-8. **Dùng diameter/leaf-peeling cho đồ thị có chu trình** mà không kiểm tra giả định cây.
-9. **Bóc lá không theo từng lớp**, làm lệch tâm.
-10. **Đếm số cạnh trong đường đi bằng số đỉnh**, sai lệch 1.
-11. **Quên trường hợp n=1**, làm hàng đợi bóc lá rỗng hoặc công thức cây con hỏng.
-12. **Cho rằng n=0 có một tâm tự nhiên**; cần hợp đồng đầu vào riêng.
-13. **Không khởi tạo khoảng cách/visited** trước BFS, khiến đỉnh bị thăm nhiều lần hoặc bỏ sót.
-14. **Để DFS đi ngược cha vô hạn** trong danh sách kề vô hướng.
-15. **Tính subtreeSize theo thứ tự cha trước con khi cộng dồn**, trong khi cần con trước cha (thứ tự ngược).
-16. **Tính reroot sumDist mà chưa có sumDist[parent]**, phải duyệt cha trước con.
-17. **Dùng int cho tổng khoảng cách n lớn**, có thể tràn.
-18. **Quên nhân độ dài cạnh L** khi đổi gốc ở cây có cạnh trọng số.
-19. **Dùng BFS theo số cạnh để tính khoảng cách có trọng số 2,7,1**, giải nhầm metric.
-20. **Cho rằng cạnh độ dài 0 vẫn bảo đảm một/hai tâm**, có thể có nhiều đỉnh cùng độ lệch tâm.
-21. **Gộp trọng lượng đỉnh với độ dài cạnh**, dẫn đến sai khối lượng cân bằng hoặc sai hàm tổng khoảng cách.
-22. **Tưởng tối thiểu hóa nhánh lớn nhất sau xóa theo khối lượng tùy ý luôn đồng nhất weighted median**, phải xét đúng định nghĩa và việc loại trọng lượng chính đỉnh bị xóa.
-23. **Áp dụng centroid decomposition bằng tâm** và kỳ vọng mọi bài con ≤n/2.
-24. **Quên rằng mọi đường giữa hai đỉnh trong cây là duy nhất**, dẫn đến dùng Dijkstra/heap không cần thiết khi chỉ cộng trọng số cạnh trên cây.
-25. **Không kiểm tra tính liên thông** khi nhận n−1 cạnh, có thể là đồ thị có chu trình ở một phần và đỉnh cô lập ở phần khác.
-26. **Lấy leaf-peeling center làm centroid** vì đều có thể “xóa lá” ở một cách cài đặt khác; đó là hai tiêu chí khác.
-27. **Dùng tính chất hai đầu đường kính cho mọi đồ thị tổng quát** mà chưa chứng minh.
-28. **Đánh giá một phép thử O(n²) rồi gọi toàn bộ thuật toán O(n)**, nhầm chế độ kiểm thử với chế độ giải chính.
-29. **Giữ chỉ một centroid dù đề cần liệt kê tất cả điểm tối ưu**; trong trường hợp hòa phải trả cả hai.
-30. **Không kiểm tra kết quả tâm/trọng tâm trên một cây bất đối xứng**, bỏ sót phân biệt quan trọng nhất.
+1. **Calling the centroid the center** without checking definitions: minimax farthest distance and minimax largest component differ.
+2. **Seeing center and centroid coincide on paths/stars and assuming they always coincide**, refuted by the broom counterexample.
+3. **Computing eccentricity as total distance** instead of farthest distance.
+4. **Computing centroid by minimum height** instead of largest remaining component size after removal.
+5. **Forgetting the parent-side piece `n−subtreeSize[v]`** when evaluating a non-root vertex in DFS.
+6. **Finding only one centroid and assuming there can never be two**; even-length paths have two adjacent centroids.
+7. **Thinking odd n can have two vertex-count centroids**, contradicting the exact `n/2` split property.
+8. **Using diameter/leaf-peeling on cyclic graphs** without verifying the tree assumption.
+9. **Peeling leaves without tracking layer boundaries**, skewing the center.
+10. **Counting edges in a path as the number of vertices**, off by 1.
+11. **Forgetting `n=1`**, causing an empty leaf-peeling queue or broken subtree formulas.
+12. **Assuming `n=0` has a natural center**; it needs a separate input contract.
+13. **Failing to initialize distance/visited** before BFS, revisiting or skipping vertices.
+14. **Letting DFS walk back to the parent endlessly** in an undirected adjacency list.
+15. **Accumulating `subtreeSize` in parent-before-child order**, when children-before-parent (reverse order) is needed.
+16. **Computing rerooted `sumDist` before `sumDist[parent]` is computed**; must go parent before child.
+17. **Using `int` for distance sums on large n**, risking overflow.
+18. **Forgetting to multiply by edge length L** when rerooting a weighted tree.
+19. **Using edge-count BFS to compute distances with edge weights 2,7,1**, solving the wrong metric.
+20. **Assuming 0-length edges still guarantee 1 or 2 centers**; many vertices can tie in eccentricity.
+21. **Conflating vertex masses with edge lengths**, corrupting mass balance or distance-sum formulas.
+22. **Assuming minimizing largest remaining mass after removal under arbitrary weights always equals weighted median**, ignoring the definition and the removal of the vertex's own mass.
+23. **Building centroid decomposition using centers** and expecting every subproblem to be `≤n/2`.
+24. **Forgetting every path between two vertices in a tree is unique**, leading to unnecessary Dijkstra/heaps just to sum edge weights.
+25. **Failing to check connectivity** given `n−1` edges, admitting a cycle in one component and an isolated vertex elsewhere.
+26. **Treating leaf-peeling centers as centroids** just because both can be framed around “removing leaves”; they optimize different criteria.
+27. **Applying the two-sweep diameter property to general graphs** without proof.
+28. **Evaluating an O(n²) test run and calling the whole algorithm O(n)**, confusing test-oracle mode with production solving.
+29. **Keeping only one centroid when a problem requires listing all optimal points**; ties require returning both.
+30. **Not testing center/centroid on an asymmetric tree**, missing the most important distinction.
 
-## 16. Bài tập có lời giải
+## 16. Exercises with Solutions
 
-**Bài 1.** Tâm cây tối thiểu hóa đại lượng nào? **Đáp án:** khoảng cách **lớn nhất** từ đỉnh được chọn đến một đỉnh bất kỳ, tức eccentricity.
+**Exercise 1.** What quantity does the tree center minimize? **Answer:** the **maximum** distance from the chosen vertex to any other vertex, i.e., eccentricity.
 
-**Bài 2.** Trọng tâm tối thiểu hóa đại lượng nào? **Đáp án:** kích thước thành phần liên thông **lớn nhất** sau khi xóa đỉnh đó, với mỗi đỉnh tính là một đơn vị.
+**Exercise 2.** What quantity does the centroid minimize? **Answer:** the size of the **largest** connected component remaining after removing that vertex, counting each vertex as one unit.
 
-**Bài 3.** Trung vị cây tối thiểu hóa gì? **Đáp án:** **tổng** khoảng cách từ điểm được chọn đến mọi đỉnh (hoặc tổng có trọng số nhu cầu nếu đề nêu).
+**Exercise 3.** What does the tree median minimize? **Answer:** the **sum** of distances from the chosen vertex to all vertices (or demand-weighted sum if specified).
 
-**Bài 4.** Đường 0–1–2–3–4 có đường kính và bán kính? **Đáp án:** D=4, R=2, tâm [2].
+**Exercise 4.** What are the diameter and radius of path `0–1–2–3–4`? **Answer:** `D=4`, `R=2`, center `[2]`.
 
-**Bài 5.** Đường 0–1–2–3–4–5 có bao nhiêu tâm? **Đáp án:** hai, [2,3], vì D=5 lẻ.
+**Exercise 5.** How many centers does path `0–1–2–3–4–5` have? **Answer:** two, `[2,3]`, since `D=5` is odd.
 
-**Bài 6.** Với đường sáu đỉnh, nếu xóa đỉnh 2 thì thành phần lớn nhất có mấy đỉnh? **Đáp án:** 3, gồm {3,4,5}.
+**Exercise 6.** On the six-vertex path, if vertex 2 is removed, how many vertices are in the largest component? **Answer:** 3, namely `{3,4,5}`.
 
-**Bài 7.** Vì sao centroid có tối đa hai đỉnh? **Đáp án:** hai centroid, nếu tồn tại, phải kề nhau và cạnh nối chúng chia đúng n/2 đỉnh mỗi phía.
+**Exercise 7.** Why are there at most two centroids? **Answer:** two centroids, if they exist, must be adjacent, and the edge between them splits exactly `n/2` vertices onto each side.
 
-**Bài 8.** Một cây n=1 có tâm và centroid nào? **Đáp án:** cùng là đỉnh duy nhất; radius=0, largest sau xóa=0.
+**Exercise 8.** What are the center and centroid of an `n=1` tree? **Answer:** both are the sole vertex; `radius=0`, `largest` after removal=0.
 
-**Bài 9.** Trên cây cán chổi 10 đỉnh, tâm là gì? **Đáp án:** [2], vì khoảng cách xa nhất tại 2 bằng 3.
+**Exercise 9.** On the 10-vertex broom tree, what is the center? **Answer:** `[2]`, since the farthest distance from 2 is 3.
 
-**Bài 10.** Trên cùng cây, centroid là gì? **Đáp án:** [0,1], vì xóa mỗi đỉnh ấy cho thành phần lớn nhất cỡ 5; xóa 2 tạo nhánh cỡ 6.
+**Exercise 10.** On the same tree, what are the centroids? **Answer:** `[0,1]`, since removing either leaves a largest component of size 5; removing 2 leaves a branch of size 6.
 
-**Bài 11.** Tổng khoảng cách tối thiểu trên cây cán chổi? **Đáp án:** 19, đạt ở 0 và 1.
+**Exercise 11.** What is the minimum total distance on the broom tree? **Answer:** 19, achieved at 0 and 1.
 
-**Bài 12.** Có cần chạy BFS từ mọi đỉnh để tìm tâm không? **Đáp án:** không; hai đầu đường kính qua vài lượt BFS cho eccentricity của mọi đỉnh trong O(n).
+**Exercise 12.** Must we run BFS from every vertex to find the centers? **Answer:** no; two diameter endpoints found via a few BFS sweeps give every vertex's eccentricity in O(n).
 
-**Bài 13.** Vì sao bóc lá cùng một lớp? **Đáp án:** để đồng thời loại hai đầu của mọi đường dài nhất, giữ nguyên giữa đường kính.
+**Exercise 13.** Why peel leaves layer by layer? **Answer:** to simultaneously trim both ends of every longest path, preserving the middle of the diameters.
 
-**Bài 14.** Tại sao bỏ đỉnh có subtreeSize[v]=4 trong cây 10 đỉnh thì phía cha có cỡ 6? **Đáp án:** vì phần ngoài cây con v gồm `n−4=6` đỉnh.
+**Exercise 14.** Why does removing a vertex with `subtreeSize[v]=4` in a 10-vertex tree leave a parent-side component of size 6? **Answer:** because the complement outside v's subtree contains `n−4=6` vertices.
 
-**Bài 15.** Cho n=10 và một con c có subtreeSize[c]=7. Đổi gốc từ cha sang c làm sumDist biến đổi bao nhiêu? **Đáp án:** `10−2·7=−4`, tức tổng giảm 4.
+**Exercise 15.** Given `n=10` and child c with `subtreeSize[c]=7`, by how much does `sumDist` change when moving the root from parent to c? **Answer:** `10−2·7=−4`, so the sum decreases by 4.
 
-**Bài 16.** Khi nào median và centroid trùng nhau? **Đáp án:** trên cây có mỗi đỉnh mang nhu cầu bằng nhau và cạnh có độ dài dương, tập đỉnh tối ưu tổng khoảng cách trùng tập đỉnh cân bằng theo số đỉnh.
+**Exercise 16.** When do medians and centroids coincide? **Answer:** on a tree where each vertex has equal demand and edges have positive length, the set minimizing total distance equals the set balanced by vertex count.
 
-**Bài 17.** Trong đường trọng số 0–(2)–1–(7)–2–(1)–3, tâm là đỉnh nào nếu buộc đặt tại đỉnh? **Đáp án:** 1, có eccentricity 8.
+**Exercise 17.** In weighted path `0–(2)–1–(7)–2–(1)–3`, which vertex is the center if forced to sit on a vertex? **Answer:** 1, with eccentricity 8.
 
-**Bài 18.** Cùng đường trọng số, nếu được đặt giữa cạnh thì bán kính nhỏ nhất là bao nhiêu? **Đáp án:** 5, tại trung điểm theo độ dài của đường kính 10.
+**Exercise 18.** On the same weighted path, if placement inside an edge is allowed, what is the minimum radius? **Answer:** 5, at the midpoint by length of the diameter 10.
 
-**Bài 19.** Nếu chỉ thay độ dài cạnh nhưng giữ số đỉnh mỗi phía, centroid theo số đỉnh đổi không? **Đáp án:** không, vì largest(v) tính số đỉnh chứ không tính độ dài.
+**Exercise 19.** If only edge lengths change while vertex counts on every side stay fixed, do vertex-count centroids change? **Answer:** no, because `largest(v)` counts vertices, not lengths.
 
-**Bài 20.** Vì sao centroid decomposition có chiều sâu O(log n)? **Đáp án:** mỗi lần chọn centroid để xóa, mọi thành phần con còn tối đa một nửa số đỉnh của phần trước.
+**Exercise 20.** Why does centroid decomposition have depth O(log n)? **Answer:** each time a centroid is chosen and removed, every remaining subcomponent has at most half as many vertices as the previous component.
 
-**Bài 21.** Nếu một đồ thị có n=6 và đúng 5 cạnh nhưng không liên thông, có chắc là cây không? **Đáp án:** không; phải kiểm tra liên thông/chu trình.
+**Exercise 21.** If a graph has n=6 and exactly 5 edges yet is disconnected, is it guaranteed to be a tree? **Answer:** no; you must verify connectivity/acyclicity.
 
-**Bài 22.** Nếu một đỉnh có hàng xóm con với các subtreeSize [2,3,1] và phía cha có 4 đỉnh, largest(v) là bao nhiêu? **Đáp án:** 4, vì tính max của tất cả phía sau khi xóa v.
+**Exercise 22.** If a vertex has child neighbors with `subtreeSize` `[2,3,1]` and 4 vertices on the parent side, what is `largest(v)`? **Answer:** 4, taking the max over all sides after removing v.
 
-**Bài 23.** Nếu đoạn đường có chiều dài cạnh 0, có còn bảo đảm tâm theo đỉnh chỉ có 1 hoặc 2 không? **Đáp án:** không; nhiều đỉnh nối bởi cạnh độ dài 0 có thể cùng đạt bán kính.
+**Exercise 23.** If a path contains 0-length edges, is the vertex center still guaranteed to have only 1 or 2 vertices? **Answer:** no; multiple vertices connected by 0-length edges can tie for the radius.
 
-**Bài 24.** Tại sao chương trình dùng `long` cho sumDist? **Đáp án:** tổng khoảng cách O(n²) trong cây đường dài, có thể vượt giới hạn `int`.
+**Exercise 24.** Why does the program use `long` for `sumDist`? **Answer:** total distance is O(n²) on long path trees, which can exceed `int` bounds.
 
-**Bài 25.** Đặt một trạm để giảm **thời gian đi xa nhất** nên chọn tâm hay centroid? **Đáp án:** tâm theo metric thời gian, không nhất thiết centroid.
+**Exercise 25.** To place one station minimizing **worst-case travel time**, should you pick a center or a centroid? **Answer:** a center under the time metric, not necessarily a centroid.
 
-**Bài 26.** Chia việc thành nhiều nhóm, muốn **nhóm lớn nhất** sau khi bỏ người điều phối ≤n/2 nên chọn gì? **Đáp án:** trọng tâm cây.
+**Exercise 26.** To split work into groups so the **largest group** after removing a coordinator is `≤n/2`, what should you pick? **Answer:** a tree centroid.
 
-**Bài 27.** Nếu n chẵn nhưng mọi nhánh sau xóa một đỉnh có ít hơn n/2, có thể có hai centroid không? **Đáp án:** không; hai centroid chỉ xảy ra khi tồn tại cạnh chia cây thành hai nửa đúng n/2.
+**Exercise 27.** If n is even yet every branch after removing one vertex has fewer than `n/2` vertices, can there be two centroids? **Answer:** no; two centroids occur only when an edge splits the tree into two exact `n/2` halves.
 
-**Bài 28.** Có thể dùng cách đổi gốc để tính sumDist mọi đỉnh trong O(n) không? **Đáp án:** có, dùng `sumDist(child)=sumDist(parent)+n−2·subtreeSize[child]` trên cây cạnh đơn vị.
+**Exercise 28.** Can rerooting compute `sumDist` for all vertices in O(n)? **Answer:** yes, via `sumDist(child)=sumDist(parent)+n−2·subtreeSize[child]` on unit-edge trees.
 
-## 17. Checklist chọn tiêu chí và cài đặt
+## 17. Criterion Selection and Implementation Checklist
 
-1. **Đầu vào là cây vô hướng thật sự?** Có liên thông và đúng n−1 cạnh không?
-2. **Đề hỏi khoảng cách xa nhất, nhánh lớn nhất hay tổng khoảng cách?** Chọn tương ứng center, centroid, median.
-3. **Khoảng cách đo theo cạnh đơn vị hay độ dài có trọng số?** Không dùng BFS sai metric.
-4. **Gốc có thể chọn là đỉnh hay ở giữa cạnh?** Với center liên tục, đáp án có thể nằm trên cạnh.
-5. **Khi tính centroid, có kể phía cha `n−subtreeSize[v]` không?**
-6. **Có xét tất cả con của từng đỉnh khi tính thành phần lớn nhất sau xóa?**
-7. **Đã xử lý n=1, n=2 và khả năng có hai tâm/hai centroid chưa?**
-8. **Bóc lá có giữ đúng ranh giới từng lớp không?**
-9. **Nếu tìm center qua đường kính, có chạy BFS từ hai đầu và tính max khoảng cách không?**
-10. **SubtreeSize có cộng từ con lên cha theo thứ tự ngược chưa?**
-11. **Reroot sumDist có duyệt cha trước con và dùng kiểu long cho tổng không?**
-12. **Nếu vertex mass không đều, có xác định rõ cân bằng theo khối lượng hay theo số đỉnh không?**
-13. **Nếu bài cần centroid decomposition, có chọn lại centroid cho từng thành phần sau khi xóa không?**
-14. **Đã đối chiếu center qua đường kính với bóc lá, centroid qua brute xóa đỉnh và median qua BFS mọi nguồn trên cây nhỏ chưa?**
-15. **Có thử cây đường, sao, cán chổi bất đối xứng và cây một đỉnh chưa?**
-16. **Đã phân tích O(n) cho thuật toán chính, tách khỏi O(n²) của oracle kiểm thử chưa?**
+1. **Is the input truly an undirected tree?** Is it connected with exactly `n−1` edges?
+2. **Does the problem ask for farthest distance, largest remaining branch, or total distance?** Pick center, centroid, or median accordingly.
+3. **Is distance measured in unit edges or weighted lengths?** Never use BFS under the wrong metric.
+4. **Must the location be a vertex, or can it lie inside an edge?** For continuous centers, the answer can lie on an edge.
+5. **When computing centroids, did you include the parent side `n−subtreeSize[v]`?**
+6. **Did you examine all children of every vertex when computing largest remaining component?**
+7. **Have you handled `n=1`, `n=2`, and the possibility of two centers or two centroids?**
+8. **Does leaf peeling preserve exact layer boundaries?**
+9. **If finding centers via diameter, did you run BFS from both endpoints and take the max of both distances?**
+10. **Are `subtreeSize` values accumulated bottom-up in reverse order?**
+11. **Does rerooting `sumDist` iterate parent-before-child and use `long` for sums?**
+12. **If vertex masses are uneven, did you clarify mass-based vs. count-based balance?**
+13. **If the problem needs centroid decomposition, do you recompute a centroid for each subcomponent after removal?**
+14. **Have you cross-checked diameter centers against leaf peeling, centroids against brute-force removal, and medians against all-sources BFS on small trees?**
+15. **Have you tested path trees, stars, the asymmetric broom, and single-vertex trees?**
+16. **Did you separate the O(n) complexity of the main algorithm from the O(n²) test oracle?**
 
-**Ghi nhớ:** **tâm** giảm *khoảng cách xa nhất*; **trọng tâm** giảm *nhánh lớn nhất sau xóa đỉnh*; **trung vị** giảm *tổng khoảng cách*. Tâm tìm bằng **đường kính/bóc lá**; trọng tâm tìm bằng **kích thước cây con**, luôn tính cả phía cha; tổng khoảng cách tìm bằng **đổi gốc**. Trên cây đơn vị với nhu cầu đồng đều, median trùng centroid, nhưng **center không nhất thiết trùng centroid**.
+**Summary:** the **center** minimizes *farthest distance*; the **centroid** minimizes *largest branch after vertex removal*; the **median** minimizes *total distance*. Centers are found via **diameter/leaf peeling**; centroids via **subtree sizes**, always counting the parent side; total distances via **rerooting**. On unit trees with uniform demand, medians coincide with centroids, whereas **centers need not coincide with centroids**.

@@ -1,21 +1,21 @@
-# Ghép, tách và chuyển đoạn nút giữa các danh sách
+# Concatenating, Splitting, and Splicing Node Ranges Between Lists
 
-Giả sử một hệ thống quản lý các tác vụ đang chờ xử lý. Khi chuyển một nhóm tác vụ từ hàng đợi A sang hàng đợi B, ta có nhất thiết phải tạo bản sao từng tác vụ, rồi xóa bản cũ không? Nếu danh sách được lưu bằng các **nút liên kết**, nhiều trường hợp chỉ cần đổi một số liên kết là có thể chuyển nguyên cả đoạn nút sang vị trí khác. Các đối tượng trong nút không cần bị sao chép hoặc tạo lại.
+Suppose a system manages pending tasks. When moving a group of tasks from queue A to queue B, do we have to copy every task and then delete the old copies? If the lists are stored as **linked nodes**, in many cases we only need to update a few links to transfer an entire segment of nodes to another location. The objects inside the nodes do not need to be copied or recreated.
 
-Bài học thuộc chương **Danh sách liên kết** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; rèn tư duy về bất biến, thao tác và chi phí thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với bài toán. Trong bài này, chúng ta tập trung vào ba nhóm thao tác trên danh sách liên kết: **ghép danh sách**, **tách danh sách** và **chuyển một đoạn nút** (*splice*).
+This lesson belongs to the **Linked Lists** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, cultivating thinking about invariants, operations, and time/memory costs to select the right structure for a problem. Here we focus on three groups of operations on linked lists: **concatenating lists**, **splitting a list**, and **transferring a node range** (*splicing*).
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt ghép bằng **nối lại các nút cũ** với ghép bằng **sao chép giá trị**.
-- Thiết kế thao tác ghép và tách cho danh sách liên kết đơn có `head`, `tail` và `size`.
-- Mô tả cách di chuyển đoạn nút liên tiếp giữa hai danh sách, hoặc đến một vị trí khác trong cùng danh sách.
-- Duy trì bất biến về liên kết, nút đầu/cuối, số phần tử, vòng đời và quyền sở hữu nút.
-- Phân tích khi nào thao tác chỉ cần `O(1)` phép nối con trỏ, và khi nào việc tìm ranh giới hoặc đếm nút khiến tổng thời gian là `O(k)` hay `O(n)`.
-- Sử dụng đúng ngữ nghĩa `std::list::splice` trong C++ và nhận diện các trường hợp nguy hiểm như đoạn chồng lấn hoặc tham chiếu vào nút đã xóa.
+- Distinguish concatenation by **relinking existing nodes** from concatenation by **copying values**.
+- Design concatenation and splitting operations for a singly linked list with `head`, `tail`, and `size`.
+- Describe how to move a contiguous range of nodes between two lists, or to another position within the same list.
+- Maintain invariants on links, head/tail, element count, node lifetimes, and ownership.
+- Analyze when an operation requires only `O(1)` pointer assignments, and when locating boundaries or counting nodes makes total time `O(k)` or `O(n)`.
+- Use `std::list::splice` semantics properly in C++ and recognize hazardous cases like overlapping ranges or references to deleted nodes.
 
-## 1. Vì sao danh sách liên kết thích hợp để nối và chuyển nút?
+## 1. Why Are Linked Lists Suited for Connecting and Moving Nodes?
 
-Trong **danh sách liên kết đơn** (*singly linked list*), mỗi nút chứa một giá trị và liên kết `next` đến nút kế tiếp:
+In a **singly linked list**, each node holds a value and a `next` link to the following node:
 
 ```text
 head
@@ -25,9 +25,9 @@ head
                             tail
 ```
 
-Các nút không cần nằm liền nhau trong bộ nhớ. Vì vậy, để nối thêm một chuỗi nút sau `C`, ta có thể sửa `C.next` thay vì di chuyển toàn bộ phần tử như khi chèn ở giữa một mảng.
+Nodes do not need to reside contiguously in memory. Therefore, to append a chain of nodes after `C`, we can modify `C.next` instead of shifting all elements as when inserting into the middle of an array.
 
-Trong **danh sách liên kết đôi** (*doubly linked list*), mỗi nút có cả `prev` và `next`:
+In a **doubly linked list**, each node has both `prev` and `next`:
 
 ```text
 head                              tail
@@ -35,70 +35,70 @@ head                              tail
 [A] <-> [B] <-> [C] <-> [D]
 ```
 
-Nhờ hai chiều liên kết, nếu đã có tham chiếu đến nút biên, ta có thể tháo hoặc lắp một đoạn bằng một số phép gán con trỏ hằng số. Nhưng cần nhớ: **tìm đến vị trí thứ `i` trong danh sách liên kết thông thường vẫn tốn `O(i)` bước duyệt**.
+Thanks to bidirectional links, once holding references to boundary nodes, we can detach or attach a range using a constant number of pointer assignments. Keep in mind, however: **finding the `i`-th position in a standard linked list still takes `O(i)` traversal steps**.
 
-Hai cách thực hiện một thao tác tưởng như giống nhau:
+Two ways to perform a seemingly similar operation:
 
-| Cách thực hiện | Bản chất | Hậu quả |
+| Approach | Nature | Consequence |
 | --- | --- | --- |
-| **Sao chép phần tử** | Tạo nút mới ở đích, chép giá trị từ nguồn | Có thêm cấp phát và sao chép; nút nguồn vẫn tồn tại cho đến khi được xóa |
-| **Chuyển nút** (*node transfer/splice*) | Tháo các liên kết cũ rồi nối chính những nút đó vào đích | Không cấp phát nút cho từng phần tử; **danh tính nút** được giữ trong phạm vi hợp đồng |
+| **Copying elements** | Creates new nodes in destination, copies values from source | Extra allocation and copying; source nodes remain until deleted |
+| **Node transfer / splice** | Unlinks old connections and relinks those exact nodes into destination | No per-element node allocation; **node identity** is preserved within contract scope |
 
-Ví dụ, nếu `B` đang là nút chứa một tác vụ có trạng thái nội bộ, chuyển chính nút `B` giúp tránh tạo bản sao của tác vụ. Tuy nhiên điều này cũng đòi hỏi quản lý chặt **quyền sở hữu**, **vị trí** và **vòng đời** của nút.
+For example, if `B` is a node holding a task with internal state, moving node `B` itself avoids creating a copy of the task. However, this also demands strict management of node **ownership**, **position**, and **lifetime**.
 
-## 2. Đặc tả trạng thái và bất biến trước khi thao tác
+## 2. State Specification and Pre-Operation Invariants
 
-Để phân tích nhất quán, trước tiên xét danh sách liên kết đơn **không có chu trình**, có ba trường:
+For consistent analysis, first consider an **acyclic** singly linked list with three fields:
 
-- `head`: nút đầu hoặc `None` khi rỗng.
-- `tail`: nút cuối hoặc `None` khi rỗng.
-- `size`: số nút hiện có.
+- `head`: first node, or `None` when empty.
+- `tail`: last node, or `None` when empty.
+- `size`: current node count.
 
-Các bất biến phải đúng ở mọi thời điểm quan sát công khai sau khi thao tác hoàn tất:
+Invariants that must hold at every public observation point after an operation completes:
 
-1. `size >= 0` và `size == 0` khi và chỉ khi `head is None` và `tail is None`.
-2. Nếu không rỗng, đi theo `next` từ `head` sẽ gặp **đúng `size` nút phân biệt**, rồi đến `None`.
-3. Nếu không rỗng, `tail` là nút cuối đi được từ `head` và `tail.next is None`.
-4. Với hai danh sách sở hữu nút độc lập, **một nút không được đồng thời thuộc cả hai**. Chuyển nút phải đồng thời loại nút khỏi nguồn và thêm nút vào đích.
-5. Nếu thao tác hứa giữ nguyên thứ tự tương đối của đoạn chuyển, liên kết trong đoạn không được đảo chiều hoặc thay thứ tự.
+1. `size >= 0`, and `size == 0` if and only if `head is None` and `tail is None`.
+2. If non-empty, following `next` from `head` visits **exactly `size` distinct nodes**, then reaches `None`.
+3. If non-empty, `tail` is the last node reachable from `head` and `tail.next is None`.
+4. For two lists with independent node ownership, **a node must not simultaneously belong to both**. Moving nodes must simultaneously remove them from the source and add them to the destination.
+5. If the operation promises to preserve relative order of the moved range, links inside the range must not be reversed or reordered.
 
-Đối với danh sách liên kết đôi, cần bổ sung:
+For a doubly linked list, add:
 
-- Với hai nút kề nhau `x` và `y`: nếu `x.next is y` thì `y.prev is x`.
-- Liên kết ở hai đầu phải nhất quán với quy ước `head/tail` hoặc với **nút canh gác** (*sentinel*).
+- For adjacent nodes `x` and `y`: if `x.next is y`, then `y.prev is x`.
+- Links at both ends must agree with the `head/tail` convention or with **sentinel nodes**.
 
-Ví dụ danh sách đôi dùng sentinel ở hai đầu:
+Example of a doubly linked list using sentinels at both ends:
 
 ```text
 [HEAD] <-> [A] <-> [B] <-> [C] <-> [TAIL]
 ```
 
-Hai sentinel không phải phần tử dữ liệu; danh sách rỗng có `HEAD.next = TAIL` và `TAIL.prev = HEAD`. Cách này loại bỏ nhiều nhánh kiểm tra `None` trong công thức nối con trỏ.
+The two sentinels are not data elements; an empty list has `HEAD.next = TAIL` and `TAIL.prev = HEAD`. This eliminates many `None`-check branches in pointer-linking formulas.
 
-**Ranh giới quan trọng:** mọi sơ đồ nối nút dưới đây giả định mỗi danh sách có một chủ sở hữu hợp lệ và không có liên kết chia sẻ bất ngờ. Nếu hai danh sách đang cùng trỏ vào một đoạn nút, các phép ghép thông thường có thể tạo chu trình hoặc dẫn đến hủy một nút hai lần trong mô hình quản lý bộ nhớ thủ công.
+**Important boundary:** all node-linking diagrams below assume each list has a valid owner and no unexpected shared links. If two lists already point into a shared node segment, ordinary concatenation can create cycles or lead to freeing a node twice under manual memory management.
 
-## 3. Ghép hai danh sách: nối toàn bộ nguồn vào cuối đích
+## 3. Concatenating Two Lists: Appending All of Source to Destination
 
-Gọi danh sách đích là `A` và danh sách nguồn là `B`. Ta định nghĩa:
+Let the destination list be `A` and the source list be `B`. Define:
 
-`concat(A, B)`: đưa toàn bộ các nút đang thuộc `B` vào **cuối `A`**, giữ nguyên thứ tự từng danh sách; sau thao tác, `B` rỗng.
+`concat(A, B)`: moves all nodes currently belonging to `B` to the **end of `A`**, preserving the order of each list; afterward, `B` is empty.
 
-Ví dụ:
+Example:
 
 ```text
-Trước:
+Before:
 A: head -> [1] -> [2] -> [3] -> null   tail = 3, size = 3
 B: head -> [4] -> [5] -> null          tail = 5, size = 2
 
-Sau concat(A, B):
+After concat(A, B):
 A: head -> [1] -> [2] -> [3] -> [4] -> [5] -> null
                                             tail = 5, size = 5
 B: head = null, tail = null, size = 0
 ```
 
-### 3.1. Công thức nối
+### 3.1. Linking Formula
 
-Khi cả hai danh sách không rỗng:
+When both lists are non-empty:
 
 ```text
 A.tail.next = B.head
@@ -110,25 +110,25 @@ B.tail = null
 B.size = 0
 ```
 
-Các trường hợp biên phải được xử lý riêng:
+Edge cases must be handled separately:
 
-| Trạng thái đầu vào | Kết quả mong muốn |
+| Input state | Expected result |
 | --- | --- |
-| `B` rỗng | `A` không đổi, `B` vẫn rỗng |
-| `A` rỗng, `B` không rỗng | Chuyển `head` và `tail` của `B` sang `A` |
-| Cả hai rỗng | Cả hai vẫn rỗng |
-| `A` và `B` chính là **cùng một đối tượng** | Với hợp đồng “chuyển nút không sao chép”, nên từ chối hoặc định nghĩa rõ là không hợp lệ |
+| `B` empty | `A` unchanged, `B` remains empty |
+| `A` empty, `B` non-empty | Move `B`'s `head` and `tail` to `A` |
+| Both empty | Both remain empty |
+| `A` and `B` are **the exact same object** | Under a "move nodes without copying" contract, reject or explicitly specify as invalid |
 
-Nếu có sẵn `tail` và `size`, số phép gán con trỏ/metadata để ghép là **`O(1)`**, không phụ thuộc số nút. Nếu danh sách đơn **không lưu `tail`**, phải đi từ `head` đến cuối `A`, tốn `O(|A|)`. Nếu thiếu thông tin `size` mà vẫn yêu cầu cập nhật kích thước chính xác, phải đếm những nút cần thiết, có thể mất `O(|B|)`.
+When `tail` and `size` are already maintained, the number of pointer/metadata assignments to concatenate is **`O(1)`**, independent of node count. If a singly linked list **does not store `tail`**, it must walk from `head` to the end of `A`, taking `O(|A|)`. If `size` is missing yet accurate size maintenance is required, counting nodes can cost `O(|B|)`.
 
-Ghép chuyển nút khác với biểu thức tạo **danh sách mới** chứa bản sao của `A` và `B`. Bản sao có thể cần `Θ(|A|+|B|)` thời gian và bộ nhớ nút mới; một phép ghép chuyển nút có thể giữ bộ nhớ phụ `O(1)`.
+Node-transfer concatenation differs from an expression creating a **new list** containing copies of `A` and `B`. Copying can take `Θ(|A|+|B|)` time and new node memory; node-transfer concatenation can keep auxiliary memory at `O(1)`.
 
-## 4. Tách danh sách tại một ranh giới
+## 4. Splitting a List at a Boundary
 
-Định nghĩa `split_at(L, k)`: giữ **`k` nút đầu tiên** ở `L`, trả về một danh sách mới chứa toàn bộ nút còn lại, với `0 <= k <= size`.
+Define `split_at(L, k)`: keep the **first `k` nodes** in `L`, and return a new list containing all remaining nodes, for `0 <= k <= size`.
 
 ```text
-Ban đầu:
+Initially:
 L: [A] -> [B] -> [C] -> [D] -> [E] -> null   size = 5
 
 split_at(L, 3):
@@ -136,7 +136,7 @@ L:      [A] -> [B] -> [C] -> null             size = 3
 suffix: [D] -> [E] -> null                    size = 2
 ```
 
-Để tách tại `k` trong danh sách đơn, ta cần biết nút `before` ở vị trí `k-1` (nếu `0 < k < size`). Sau đó:
+To split at `k` in a singly linked list, we need node `before` at position `k-1` (when `0 < k < size`). Then:
 
 ```text
 suffix.head = before.next
@@ -148,47 +148,47 @@ L.tail      = before
 L.size      = k
 ```
 
-`L.head` không đổi. Cả hai danh sách đều kết thúc bằng `null` và không còn chia sẻ nút.
+`L.head` does not change. Both lists end with `null` and no longer share nodes.
 
-### 4.1. Hai trường hợp biên
+### 4.1. Two Boundary Cases
 
-- **`k = 0`:** chuyển toàn bộ `head/tail/size` sang danh sách trả về; đặt `L` rỗng.
-- **`k = size`:** danh sách trả về rỗng; `L` giữ nguyên.
+- **`k = 0`:** move all `head/tail/size` to the returned list; set `L` empty.
+- **`k = size`:** returned list is empty; `L` stays unchanged.
 
-Không được truy cập `before.next` khi `k = 0` và không được giả định nút kế tiếp tồn tại khi `k = size`.
+Never access `before.next` when `k = 0`, and never assume a next node exists when `k = size`.
 
-### 4.2. Chi phí thực tế của việc tách
+### 4.2. Actual Cost of Splitting
 
-Nếu chỉ biết **chỉ số `k`**, phải duyệt từ `head` để tìm nút biên: `O(k)` thời gian, `O(1)` bộ nhớ phụ. Khi đã có sẵn con trỏ `before` **và biết số phần tử ở mỗi phía**, việc tháo và gán `head/tail/size` cần `O(1)` thao tác.
+If only **index `k`** is known, traversing from `head` to find the boundary node takes `O(k)` time and `O(1)` auxiliary memory. Once the `before` pointer is available **and the element counts on each side are known**, detaching and assigning `head/tail/size` takes `O(1)` operations.
 
-Điều kiện “biết số phần tử” không nên bỏ qua: nếu một API tách bằng con trỏ mà các danh sách luôn duy trì `size` chính xác, nó có thể phải duyệt để đếm số nút ở một phía. Vì vậy **`O(1)` để nối con trỏ** chưa chắc tương đương **`O(1)` cho toàn bộ lời gọi API**.
+The condition "element counts are known" must not be overlooked: if an API splits by pointer while both lists always maintain accurate `size`, it may have to walk and count nodes on one side. Thus **`O(1)` for relinking pointers** does not automatically equal **`O(1)` for the entire API call**.
 
-## 5. Chuyển một đoạn liên tiếp giữa hai danh sách đơn
+## 5. Moving a Contiguous Range Between Two Singly Linked Lists
 
-Xét hai danh sách không có nút chung:
-
-```text
-Nguồn S: [A] -> [B] -> [C] -> [D] -> [E] -> null
-Đích   T: [X] -> [Y] -> [Z] -> null
-```
-
-Ta muốn chuyển nguyên đoạn **`[B, C]`** của `S` vào sau nút `X` trong `T`. Kết quả:
+Consider two lists with no shared nodes:
 
 ```text
-Nguồn S: [A] -> [D] -> [E] -> null
-Đích   T: [X] -> [B] -> [C] -> [Y] -> [Z] -> null
+Source S: [A] -> [B] -> [C] -> [D] -> [E] -> null
+Dest   T: [X] -> [Y] -> [Z] -> null
 ```
 
-Cách làm không phải sao chép `B` hoặc `C`. Giả sử đã có:
+We want to move the range **`[B, C]`** from `S` to right after node `X` in `T`. Result:
 
-- `before_first = A`: nút ngay trước đoạn cần tách, trong nguồn.
-- `first = B`, `last = C`: hai biên của đoạn cần chuyển.
-- `after_last = D`: nút ngay sau đoạn.
-- `dest_before = X`, `dest_after = Y`: vị trí chèn trong đích.
+```text
+Source S: [A] -> [D] -> [E] -> null
+Dest   T: [X] -> [B] -> [C] -> [Y] -> [Z] -> null
+```
 
-### 5.1. Tháo đoạn rồi lắp lại
+This does not copy `B` or `C`. Suppose we already have:
 
-**Bước 1 — Xác định đầy đủ các ranh giới trước khi thay liên kết.**
+- `before_first = A`: node immediately before the range to detach, in source.
+- `first = B`, `last = C`: the two ends of the range to move.
+- `after_last = D`: node immediately after the range.
+- `dest_before = X`, `dest_after = Y`: insertion position in destination.
+
+### 5.1. Detach the Range Then Reattach It
+
+**Step 1 — Capture all boundaries before modifying links.**
 
 ```text
 first       = before_first.next
@@ -196,75 +196,75 @@ after_last  = last.next
 dest_after  = dest_before.next
 ```
 
-**Bước 2 — Tháo đoạn khỏi nguồn.**
+**Step 2 — Detach the range from source.**
 
 ```text
 before_first.next = after_last
 ```
 
-**Bước 3 — Lắp đoạn vào đích.**
+**Step 3 — Splice the range into destination.**
 
 ```text
 dest_before.next = first
 last.next        = dest_after
 ```
 
-Cuối cùng cập nhật `head`, `tail` và `size` nếu biên đoạn chạm vào đầu/cuối danh sách. Trong ví dụ, cả hai danh sách đều có nút đứng trước/sau đoạn, nên `head/tail` có thể giữ nguyên; còn kích thước thay đổi:
+Finally update `head`, `tail`, and `size` if range boundaries touch list ends. In the example, both lists have nodes before and after the splice, so `head/tail` can remain unchanged while sizes change:
 
 ```text
 S.size -= 2
 T.size += 2
 ```
 
-**Tại sao lưu `after_last` và `dest_after` trước?** Sau khi gán một liên kết, cấu trúc ban đầu có thể không còn đường đi để tìm vị trí biên bằng cách cũ. Việc giữ các mốc cần thiết giúp không làm thất lạc phần còn lại của danh sách.
+**Why save `after_last` and `dest_after` first?** Once a link is reassigned, the original structure may no longer have a path to find boundary positions the old way. Saving the needed markers prevents misplacing the remainder of a list.
 
-### 5.2. Chèn ở đầu, ở cuối hoặc chuyển hết
+### 5.2. Inserting at Front, Back, or Moving Everything
 
-Ví dụ vừa rồi dùng nút đứng trước đoạn và vị trí chèn. Nếu đoạn cần chuyển bắt đầu từ `head`, danh sách có thể dùng **nút giả** (*dummy head*) làm `before_first`. Nếu chèn vào đầu đích, dùng nút giả của đích làm `dest_before`. Khi không có sentinel, phải gán lại `head` trực tiếp.
+The example above used nodes preceding the range and insertion site. If the moved range starts at `head`, the list can use a **dummy head** as `before_first`. If inserting at the front of destination, use destination's dummy head as `dest_before`. Without sentinels, `head` must be reassigned directly.
 
-Nếu đoạn chứa `tail` của nguồn, `tail` mới là nút ngay trước đoạn; nếu chuyển toàn bộ nút nguồn, cả `head` và `tail` nguồn phải trở thành `None`. Nếu chèn vào cuối đích, `tail` đích phải thành `last`.
+If the range includes the source's `tail`, the new `tail` is the node right before the range; if all source nodes move, both source `head` and `tail` must become `None`. If inserting at the back of destination, destination's `tail` must become `last`.
 
-Hợp đồng nên xử lý rõ **đoạn rỗng**: chuyển `0` nút là thao tác không đổi. Nếu không xác định trước quy tắc đó, code có thể dereference một con trỏ `first` không tồn tại.
+The contract should handle an **empty range** explicitly: moving `0` nodes is a no-op. Without establishing that rule first, code might dereference a nonexistent `first` pointer.
 
-### 5.3. Chuyển đoạn bên trong cùng một danh sách
+### 5.3. Moving a Range Within the Same List
 
-Có thể dùng ý tưởng tương tự để di chuyển đoạn trong **một** danh sách:
+A similar idea moves a range inside **one** list:
 
 ```text
-Ban đầu: A -> B -> C -> D -> E -> F
-Chuyển [B, C] ra sau E:
-Kết quả: A -> D -> E -> B -> C -> F
+Initially: A -> B -> C -> D -> E -> F
+Move [B, C] after E:
+Result:    A -> D -> E -> B -> C -> F
 ```
 
-Điểm nguy hiểm là **vị trí nhận không được nằm bên trong chính đoạn đang chuyển**. Nếu `dest_before = B` hoặc `C`, những phép gán trực tiếp có thể tạo chu trình, cắt mất nút hoặc làm cấu trúc sai bất biến. Một API an toàn nên từ chối trường hợp chồng lấn, hoặc định nghĩa các trường hợp đặc biệt là không thay đổi.
+The danger is that **the destination position must not lie inside the range being moved**. If `dest_before = B` or `C`, direct assignments can create cycles, drop nodes, or break structural invariants. A safe API should reject overlapping cases, or define special no-op cases explicitly.
 
-Với thao tác ngay trong một danh sách, `size` tổng **không đổi**; với hai danh sách khác nhau, phải cộng/trừ đúng số nút chuyển. Nếu API kiểm tra xem vị trí đích có nằm trong đoạn hay không bằng cách duyệt đoạn, bước kiểm tra ấy có thể tốn `O(k)`.
+When operating within a single list, total `size` **does not change**; across two distinct lists, add/subtract the exact number of moved nodes. If the API verifies that the destination is outside the range by scanning the range, that check itself can take `O(k)`.
 
-## 6. Danh sách đôi: công thức splice bằng bốn biên
+## 6. Doubly Linked Lists: Four-Boundary Splice Formula
 
-Với danh sách đôi dùng sentinel, việc tháo và lắp một đoạn dễ viết hơn vì ta biết cả nút đứng trước lẫn đứng sau qua `prev/next`.
+With a sentinel-based doubly linked list, detaching and attaching a range is simpler to write because both preceding and following nodes are known via `prev/next`.
 
-Đặc tả thao tác:
+Operation specification:
 
 `move_before(position, first, last_exclusive)`
 
-chuyển mọi nút trong đoạn nửa mở `[first, last_exclusive)` vào **ngay trước `position`**, giữ nguyên thứ tự. Các giả định:
+moves every node in the half-open range `[first, last_exclusive)` to **immediately before `position`**, preserving order. Assumptions:
 
-- `first` đến `last_exclusive` phải là một đoạn hợp lệ của nguồn.
-- `position` là vị trí hợp lệ của danh sách đích (có thể là sentinel `TAIL`).
-- Nếu chuyển trong cùng danh sách, `position` không nằm bên trong đoạn chuyển; trường hợp `position == last_exclusive` có thể được quy định là không đổi.
-- Hai danh sách không chia sẻ nút ngoài thao tác chuyển và các bộ phận quản lý bộ nhớ cho phép chuyển quyền sở hữu.
+- `first` to `last_exclusive` must be a valid range in source.
+- `position` is a valid position in destination (may be the `TAIL` sentinel).
+- If moving within the same list, `position` does not lie inside the moved range; the case `position == last_exclusive` can be defined as a no-op.
+- The two lists do not share nodes outside this transfer, and memory managers allow ownership transfer.
 
-Gọi `before = first.prev` và `last = last_exclusive.prev`, trong đó `last` là nút cuối **được chuyển**.
+Let `before = first.prev` and `last = last_exclusive.prev`, where `last` is the last node **being moved**.
 
-**Tháo:**
+**Detach:**
 
 ```text
 before.next         = last_exclusive
 last_exclusive.prev = before
 ```
 
-**Lắp vào ngay trước `position`:**
+**Attach right before `position`:**
 
 ```text
 left = position.prev
@@ -275,28 +275,28 @@ last.next       = position
 position.prev   = last
 ```
 
-Mô hình liên kết:
+Link diagram:
 
 ```text
-Nguồn trước:  [P] <-> [B] <-> [C] <-> [Q]
-                        first    last_exclusive = Q
-Nguồn sau:    [P] <-> [Q]
+Source before: [P] <-> [B] <-> [C] <-> [Q]
+                       first    last_exclusive = Q
+Source after:  [P] <-> [Q]
 
-Đích trước:   [X] <-> [Y]
-Đích sau:     [X] <-> [B] <-> [C] <-> [Y]
+Dest before:   [X] <-> [Y]
+Dest after:    [X] <-> [B] <-> [C] <-> [Y]
 ```
 
-Khi các mốc đã biết và không có yêu cầu duyệt để đếm hoặc kiểm tra, số phép gán con trỏ cần cho thao tác là **`O(1)`**, bất kể đoạn chứa hai hay hai triệu nút. Còn **tìm các mốc** và **cập nhật kích thước** có thể làm tổng chi phí lớn hơn, tùy thiết kế.
+When markers are known and no traversal is needed to count or validate, the pointer assignments required take **`O(1)`**, regardless of whether the range holds two or two million nodes. **Locating the markers** and **updating sizes**, however, can increase total cost depending on the design.
 
-### 6.1. Không nhầm ranh giới nửa mở
+### 6.1. Do Not Misread Half-Open Boundaries
 
-Đoạn `[first, last_exclusive)` **có `first` nhưng không chứa `last_exclusive`**. Khi `first == last_exclusive`, đoạn rỗng; không được truy cập `last_exclusive.prev` như thể đó là nút thuộc đoạn và lắp lại theo công thức dành cho đoạn không rỗng.
+The range `[first, last_exclusive)` **includes `first` but excludes `last_exclusive`**. When `first == last_exclusive`, the range is empty; never read `last_exclusive.prev` as if it were inside the range and splice using the non-empty formula.
 
-Nếu một API dùng đoạn **đóng** `[first,last]`, cách tìm `after_last` và điều kiện kiểm tra sẽ khác. Phải thống nhất một quy ước trước khi cài đặt, nhất là khi chuyển mã giữa thư viện C++ và mã con trỏ tự viết.
+If an API uses a **closed** range `[first,last]`, finding `after_last` and checking emptiness differ. Agree on a single convention before implementing, especially when porting between C++ libraries and custom pointer code.
 
-## 7. Ví dụ Python: ghép, tách và chuyển tiền tố bằng nút cũ
+## 7. Python Example: Concatenating, Splitting, and Moving a Prefix Using Existing Nodes
 
-Python cung cấp `list` kiểu mảng động, nên để minh họa **chuyển nút** thật sự, ta tự tạo một danh sách liên kết đơn. Mã dưới đây không sao chép hoặc cấp phát nút khi gọi `concat`, `split_at` hay `move_prefix_to_end`; chỉ `append` tạo nút mới.
+Python's built-in `list` is a dynamic array, so to demonstrate true **node transfer**, let us build a custom singly linked list. The code below neither copies nor allocates nodes during `concat`, `split_at`, or `move_prefix_to_end`; only `append` creates new nodes.
 
 ```python
 class Node:
@@ -321,9 +321,9 @@ class Chain:
         self.size += 1
 
     def concat(self, other: "Chain") -> None:
-        """Chuyển mọi nút của other vào cuối self."""
+        """Move all nodes from other to the end of self."""
         if self is other:
-            raise ValueError("Không được ghép danh sách với chính nó")
+            raise ValueError("Cannot concatenate a list with itself")
         if other.head is None:
             return
 
@@ -339,9 +339,9 @@ class Chain:
         other.size = 0
 
     def split_at(self, k: int) -> "Chain":
-        """Giữ k nút đầu; trả danh sách chứa các nút còn lại."""
+        """Keep first k nodes; return a list containing the remaining nodes."""
         if not 0 <= k <= self.size:
-            raise IndexError("Vị trí tách nằm ngoài danh sách")
+            raise IndexError("Split position out of list bounds")
 
         suffix = Chain()
         if k == self.size:
@@ -369,11 +369,11 @@ class Chain:
         return suffix
 
     def move_prefix_to_end(self, dest: "Chain", k: int) -> None:
-        """Chuyển k nút đầu của self sang cuối dest."""
+        """Move the first k nodes of self to the end of dest."""
         if self is dest:
-            raise ValueError("Ví dụ này chỉ nhận hai danh sách khác nhau")
+            raise ValueError("This example only accepts two distinct lists")
         if not 0 <= k <= self.size:
-            raise IndexError("Số nút chuyển không hợp lệ")
+            raise IndexError("Invalid number of nodes to move")
         if k == 0:
             return
 
@@ -426,18 +426,18 @@ assert suffix.values() == []
 assert (a.size, b.size, suffix.size) == (4, 3, 0)
 ```
 
-Trong ví dụ:
+In this example:
 
-- `split_at(3)` tìm ranh giới bằng cách đi `3` nút đầu, nên tốn `O(3)` trong trường hợp cụ thể và `O(k)` nếu tham số là `k`; không tạo lại nút.
-- `move_prefix_to_end(dest,k)` đi qua `k` nút để biết nút cuối đoạn, nên tốn `O(k)`; sau khi tìm được biên chỉ cần số phép nối con trỏ hằng số.
-- `concat` là `O(1)` khi có `tail` và `size`.
-- `values()` chỉ phục vụ quan sát/kiểm thử; nó tạo **danh sách Python mới**, do đó mất `O(n)` thời gian và bộ nhớ. Chi phí này không thuộc các thao tác chuyển nút.
+- `split_at(3)` locates the boundary by walking the first `3` nodes, taking `O(3)` here and `O(k)` for parameter `k`; no nodes are recreated.
+- `move_prefix_to_end(dest,k)` walks `k` nodes to find the last node of the segment, taking `O(k)`; once boundaries are found, only a constant number of pointer assignments are needed.
+- `concat` is `O(1)` when `tail` and `size` are present.
+- `values()` is solely for inspection/testing; it builds a **new Python list**, thus costing `O(n)` time and memory. That cost does not belong to the node-transfer operations.
 
-Ví dụ trên **không hỗ trợ hai danh sách khác nhau nhưng đang chia sẻ nút từ trước**. Đó là tiền điều kiện của cấu trúc tự cài: mỗi nút có đúng một chủ sở hữu, và các thao tác tạo danh sách phải tuân theo tiền điều kiện đó.
+This example **does not support two different lists already sharing nodes beforehand**. That is a precondition of the custom structure: each node has exactly one owner, and operations creating lists must respect that precondition.
 
-### 7.1. Kiểm tra danh tính nút được giữ
+### 7.1. Verifying Node Identity Is Preserved
 
-Sau `split_at` hoặc `concat`, giá trị của các nút vẫn như cũ; quan trọng hơn, **chính đối tượng nút** cũng không bị thay. Có thể tự xác minh bằng cách giữ tham chiếu trước khi chuyển:
+After `split_at` or `concat`, node values remain intact; more importantly, **the exact node objects themselves** are unchanged. You can verify this by holding a reference before transferring:
 
 ```python
 left, right = Chain(), Chain()
@@ -452,17 +452,17 @@ assert right.values() == [7, 8]
 assert left.values() == [9]
 ```
 
-Trong hệ thống dùng nút chứa tài nguyên, việc giữ danh tính này hữu ích nhưng cũng yêu cầu chú ý vòng đời. Nếu một nút bị xóa hoặc trả lại cho bộ nhớ tái sử dụng, một tham chiếu hoặc con trỏ bên ngoài không thể tiếp tục xem nó là nút đang thuộc danh sách cũ.
+In systems using resource-holding nodes, preserving identity is useful yet also demands attention to lifetimes. If a node is deleted or returned to a reuse pool, an external reference or pointer cannot continue treating it as belonging to the old list.
 
-## 8. Thư viện C++: chuyển đoạn bằng `std::list::splice`
+## 8. C++ Standard Library: Transferring Ranges with `std::list::splice`
 
-`std::list<T>` là danh sách liên kết đôi và cung cấp `splice` để chuyển **nút hiện có** giữa hai danh sách. Các dạng thường gặp:
+`std::list<T>` is a doubly linked list providing `splice` to transfer **existing nodes** between two lists. Common overloads:
 
-- `dest.splice(pos, source)`: chuyển **toàn bộ** `source` vào trước `pos`.
-- `dest.splice(pos, source, it)`: chuyển **một nút** `it`.
-- `dest.splice(pos, source, first, last)`: chuyển **đoạn nửa mở** `[first,last)`.
+- `dest.splice(pos, source)`: moves **all** of `source` before `pos`.
+- `dest.splice(pos, source, it)`: moves **one node** `it`.
+- `dest.splice(pos, source, first, last)`: moves the **half-open range** `[first,last)`.
 
-Ví dụ chuyển hai nút `2` và `3` từ nguồn sang cuối đích:
+Example moving nodes `2` and `3` from source to the end of destination:
 
 ```cpp
 #include <cassert>
@@ -473,118 +473,118 @@ int main() {
     std::list<int> source{1, 2, 3, 4};
     std::list<int> dest{10, 20};
 
-    auto first = std::next(source.begin()); // Nút chứa 2
-    auto last = std::next(first, 2);        // Nút chứa 4 (không chuyển)
-    auto moved = first;                     // Giữ iterator tới nút 2
+    auto first = std::next(source.begin()); // Node containing 2
+    auto last = std::next(first, 2);        // Node containing 4 (not moved)
+    auto moved = first;                     // Keep iterator to node 2
 
     dest.splice(dest.end(), source, first, last);
 
     assert((source == std::list<int>{1, 4}));
     assert((dest == std::list<int>{10, 20, 2, 3}));
-    assert(*moved == 2); // Iterator vẫn trỏ đúng nút vừa chuyển
+    assert(*moved == 2); // Iterator still points to the moved node
 }
 ```
 
-Iterator/reference trỏ đến các phần tử **được chuyển bằng `splice`** của `std::list` vẫn hợp lệ và từ đó tham chiếu các phần tử trong danh sách đích. Đây là lợi ích của chuyển **nút** trên container có bảo đảm ổn định địa chỉ; không được suy ra điều tương tự cho `std::vector` khi cấp phát lại.
+Iterators/references pointing to elements **transferred via `splice`** in `std::list` remain valid and henceforth refer to elements in the destination list. This is a benefit of moving **nodes** in a container with address-stability guarantees; do not assume the same for `std::vector` upon reallocation.
 
-### 8.1. Những điều kiện cần đọc trong hợp đồng `splice`
+### 8.1. Conditions to Read in the `splice` Contract
 
-1. Với biến thể chuyển **đoạn**, các iterator `first` và `last` phải xác định đoạn hợp lệ trong nguồn; `pos` là vị trí hợp lệ trong đích.
-2. Nếu chuyển đoạn **trong cùng danh sách**, `pos` không được nằm bên trong đoạn `[first,last)`; muốn giữ nguyên thứ tự, có thể chọn vị trí không làm thay đổi dãy theo đúng hợp đồng thư viện.
-3. Nếu chuyển **toàn bộ** danh sách bằng dạng `splice(pos, source)`, không dùng chính danh sách đó làm cả nguồn và đích theo biến thể này.
-4. Trong C++, các bộ cấp phát (*allocator*) của hai `std::list` phải đáp ứng điều kiện bằng nhau mà chuẩn yêu cầu khi splice; không được giả định chuyển nút tự do giữa những vùng sở hữu không tương thích.
+1. For the **range** overload, iterators `first` and `last` must designate a valid range in source; `pos` must be a valid position in destination.
+2. When moving a range **within the same list**, `pos` must not lie inside `[first,last)`; to preserve order, you may choose a position that leaves the sequence unchanged per library contract.
+3. When transferring the **entire** list via `splice(pos, source)`, do not pass the same list as both source and destination for this overload.
+4. In C++, the **allocators** of the two `std::list` objects must satisfy the standard's equality requirement for splice; never assume free node transfer across incompatible ownership arenas.
 
-**Điểm quan trọng về độ phức tạp:** theo đặc tả của `std::list`, splice toàn bộ một danh sách và splice một phần tử đều có độ phức tạp **hằng số**. Với splice một **đoạn**, nếu nguồn và đích là **cùng một danh sách** thì độ phức tạp **hằng số**; nếu là hai danh sách khác nhau thì độ phức tạp **tuyến tính theo số phần tử trong đoạn**. Điều này phù hợp với việc cần điều chỉnh metadata kích thước của hai danh sách, cho dù bản thân thao tác nối lại các liên kết nút là `O(1)`.
+**Important complexity point:** by the `std::list` specification, splicing an entire list and splicing a single element both have **constant** complexity. When splicing a **range**, if source and destination are **the same list**, complexity is **constant**; if they are two different lists, complexity is **linear in the number of elements in the range**. This reflects the need to update size metadata on both lists, even though rewiring the node links themselves is `O(1)`.
 
-`std::forward_list<T>` là danh sách liên kết đơn của C++, có API `splice_after` để chuyển nút/đoạn theo vị trí **đứng trước**, thay vì `splice` theo vị trí **đứng sau** như `std::list`. Đọc sai quy ước “trước/sau” rất dễ dẫn đến lỗi lệch một nút.
+`std::forward_list<T>` is C++'s singly linked list, providing `splice_after` to move nodes/ranges relative to the **preceding** position, rather than `splice` relative to the **following** position as in `std::list`. Misreading the "before/after" convention easily causes an off-by-one-node bug.
 
-## 9. Phân tích chi phí và lựa chọn biểu diễn
+## 9. Cost Analysis and Representation Selection
 
-Giả sử `n` là số nút nguồn, `m` là số nút đích và `k` là số nút cần chuyển. Bảng dưới mô tả danh sách liên kết đơn có `head/tail/size`, không cấp phát nút mới khi chuyển:
+Let `n` be source node count, `m` be destination node count, and `k` be moved node count. The table below describes a singly linked list with `head/tail/size`, allocating no new nodes during transfer:
 
-| Phép toán | Đã có đủ nút biên và số lượng? | Chi phí khi chỉ biết đầu danh sách/chỉ số | Bộ nhớ phụ |
+| Operation | Boundary nodes and counts already known? | Cost when only list head/index known | Auxiliary memory |
 | --- | --- | --- | --- |
-| Ghép toàn bộ `B` vào cuối `A` | `O(1)` với `tail` và `size` | `O(m)` nếu phải tìm cuối đích không lưu `tail` | `O(1)` |
-| Tách tại chỉ số `k` | `O(1)` nếu biết nút đứng trước và kích thước hai phía | `O(k)` để tìm ranh giới trong danh sách đơn | `O(1)` ngoài đối tượng danh sách kết quả |
-| Chuyển `k` nút đầu nguồn sang cuối đích | `O(1)` khi biết nút cuối đoạn và `k` | `O(k)` để tìm nút cuối đoạn | `O(1)` |
-| Chuyển đoạn giữa nguồn sang giữa đích | `O(1)` để gán liên kết với các mốc đã biết | Có thể `O(n+m)` nếu phải duyệt để tìm hai vị trí, thêm `O(k)` nếu cần đếm đoạn | `O(1)` |
-| Sao chép `k` phần tử sang nút mới | Không áp dụng tối ưu nối lại nút | `Θ(k)` thao tác sao chép/cấp phát nút trong mô hình thường gặp | `Θ(k)` bộ nhớ cho nút mới |
+| Concatenate all of `B` to end of `A` | `O(1)` with `tail` and `size` | `O(m)` if walking to end of destination without `tail` | `O(1)` |
+| Split at index `k` | `O(1)` if predecessor and both-side sizes known | `O(k)` to find boundary in singly linked list | `O(1)` besides result list object |
+| Move first `k` nodes of source to end of dest | `O(1)` when range end node and `k` are known | `O(k)` to find range end node | `O(1)` |
+| Move middle range from source to middle of dest | `O(1)` to link with known markers | Can be `O(n+m)` if traversing to find both positions, plus `O(k)` if range must be counted | `O(1)` |
+| Copy `k` elements to new nodes | Node-relinking optimization does not apply | `Θ(k)` copy/node-allocation operations in standard model | `Θ(k)` memory for new nodes |
 
-Giả định một lần gán/truy cập con trỏ là `O(1)` và không tính chi phí nội tại của `T` nếu không sao chép giá trị. Trong chương trình có kiểm tra quyền sở hữu từng nút, ghi log từng phần tử hoặc yêu cầu thay metadata riêng cho từng nút, thao tác chuyển đoạn có thể cần `Ω(k)` dù các liên kết chính chỉ thay đổi hằng số lần.
+Assume a pointer assignment/access is `O(1)` and ignore intrinsic costs of `T` when values are not copied. In programs checking per-node ownership, logging per element, or updating per-node metadata, a range transfer may require `Ω(k)` even though the main boundary links change a constant number of times.
 
-### 9.1. So sánh với mảng động
+### 9.1. Comparison with Dynamic Arrays
 
-Nếu có hai mảng động, chuyển một đoạn phần tử ở giữa thường đòi hỏi sao chép/di chuyển các phần tử, dồn phần tử còn lại, hoặc cấp phát vùng mới. Dù có chỉ số biên trong `O(1)`, chi phí cập nhật có thể tăng theo số phần tử bị dời.
+With two dynamic arrays, moving a slice of elements from the middle usually requires copying/moving elements, compacting remaining elements, or allocating a new region. Even with `O(1)` boundary indices, update costs grow with the number of shifted elements.
 
-Danh sách liên kết phù hợp hơn khi thao tác chủ yếu là **chèn, xóa hoặc chuyển đoạn tại các nút biên đã biết**. Mảng động có lợi thế **truy cập ngẫu nhiên `O(1)`**, lưu trữ liên tiếp và tính cục bộ cache tốt hơn. Danh sách liên kết có thể tốn thêm bộ nhớ cho con trỏ, cấp phát nhiều nút riêng và mất `O(n)` để tìm đến vị trí bất kỳ.
+Linked lists fit better when operations are primarily **inserting, deleting, or transferring ranges at known boundary nodes**. Dynamic arrays have advantages in **`O(1)` random access**, contiguous storage, and better cache locality. Linked lists can incur extra pointer memory, many separate node allocations, and `O(n)` to reach an arbitrary position.
 
-Một lựa chọn tốt phụ thuộc toàn bộ tải công việc: cần chuyển đoạn thường xuyên hay tra cứu theo chỉ số? Có sẵn iterator đến các nút không? Có cần giữ địa chỉ phần tử không? Có yêu cầu truy cập đồng thời không?
+A good choice depends on the whole workload: are range transfers frequent, or indexed lookups? Are iterators to nodes already held? Must element addresses stay stable? Are there concurrent access requirements?
 
-### 9.2. Bảo toàn thứ tự và bất biến là phần của chi phí đúng
+### 9.2. Preserving Order and Invariants Is Part of Correctness Cost
 
-Khi chuyển đoạn `[B,C,D]`, yêu cầu **giữ thứ tự** nghĩa là kết quả phải chứa `B -> C -> D`, không phải `D -> C -> B`. Nếu thuật toán vô tình đổi `next` bên trong đoạn theo chiều ngược, tính đúng của danh sách đã bị phá ngay cả khi thời gian chạy là `O(1)`.
+When moving range `[B,C,D]`, **preserving order** means the result must contain `B -> C -> D`, not `D -> C -> B`. If an algorithm accidentally reverses `next` links inside the range, list correctness is broken even if runtime is `O(1)`.
 
-Sau mỗi thao tác, nên kiểm tra ít nhất:
+After every operation, verify at least:
 
-- Đi từ `head` gặp đúng `size` nút rồi kết thúc.
-- `tail.next` là `None` nếu danh sách không rỗng.
-- Không có chu trình ngoài ý muốn và không có nút chung giữa nguồn/đích.
-- Dãy phần tử ở mỗi danh sách đúng thứ tự đặc tả.
-- Khi chuyển giữa hai danh sách, **tổng số nút được bảo toàn**: `size(source) + size(dest)` sau bằng trước.
+- Following `next` from `head` visits exactly `size` nodes and terminates.
+- `tail.next` is `None` if the list is non-empty.
+- No unintended cycles and no shared nodes between source and destination.
+- Element sequences in each list match the specified order.
+- When transferring between two lists, **total node count is conserved**: `size(source) + size(dest)` after equals before.
 
-## 10. Những lỗi thường gặp khi ghép, tách và splice
+## 10. Common Bugs in Concatenation, Splitting, and Splicing
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Bug | Consequence | How to prevent |
 | --- | --- | --- |
-| Chỉ nối `tail.next` nhưng quên đổi `tail` | Lần thêm sau có thể gắn nút vào vị trí sai | Cập nhật cùng lúc `head/tail/size` |
-| Không xóa `head` và `tail` của nguồn sau ghép | Hai danh sách cùng sở hữu nút, dễ tạo chu trình hoặc giải phóng lặp | Chuyển quyền sở hữu và đặt nguồn rỗng |
-| Tách rồi quên gán `before.next = None` | Hai danh sách còn thông nhau | Cắt đúng liên kết tại ranh giới |
-| Không xử lý tách tại `k=0` hoặc `k=size` | Truy cập nút không tồn tại hoặc sai `tail` | Chọn nhánh biên trước khi thao tác |
-| Tính `O(1)` chỉ từ phép nối con trỏ | Bỏ qua `O(k)` để tìm mốc, đếm nút, kiểm tra chồng lấn | Tách chi phí tìm ranh giới, cập nhật metadata và nối |
-| Chuyển đoạn vào vị trí nằm trong chính đoạn | Có thể tạo chu trình, mất nút hoặc vi phạm tiền điều kiện API | Chặn chồng lấn hoặc dùng biến thể được đặc tả |
-| Chuyển từ danh sách sang chính nó bằng `concat` thường | Có thể tự nối `tail` với `head` thành chu trình | Từ chối self-concat hoặc thiết kế riêng thao tác sắp lại |
-| Chèn đoạn nhưng quên nối `last.next` tới phần tiếp theo | Làm thất lạc phần đuôi danh sách đích | Lưu `dest_after` rồi nối đủ hai biên |
-| Xóa nút nguồn sau khi đã chuyển nó sang đích | Đích giữ con trỏ treo | Phân biệt **chuyển sở hữu** với **sao chép** |
-| Giữ iterator đến nút bị `erase` rồi sử dụng lại | Iterator/tham chiếu đến nút đã xóa mất hiệu lực | Dùng API trả iterator kế tiếp hoặc cập nhật tay nắm |
-| Suy `splice` luôn `O(1)` cho mọi overload | Phân tích sai khi chuyển đoạn giữa hai `std::list` có theo dõi kích thước | Đọc bảng độ phức tạp của đúng overload |
-| Cập nhật danh sách từ nhiều luồng mà không đồng bộ | Quan sát trạng thái liên kết dở dang, có thể hỏng cấu trúc | Dùng khóa hoặc cơ chế đồng bộ thích hợp cho thao tác nhiều liên kết |
+| Linking `tail.next` only and forgetting to update `tail` | Subsequent append attaches node at wrong place | Update `head/tail/size` together |
+| Not clearing source's `head` and `tail` after concatenation | Both lists own the same nodes, risking cycles or double free | Transfer ownership and set source empty |
+| Splitting while forgetting `before.next = None` | Both lists remain connected | Sever the link at the boundary |
+| Failing to handle splitting at `k=0` or `k=size` | Accessing nonexistent node or stale `tail` | Handle boundary branches before acting |
+| Counting `O(1)` from pointer assignments alone | Overlooks `O(k)` to locate markers, count nodes, check overlap | Separate costs of finding boundaries, updating metadata, and linking |
+| Moving a range to a position inside the range itself | Can create cycles, drop nodes, or violate API preconditions | Reject overlaps or use specified variant |
+| Moving a list onto itself with standard `concat` | Can link `tail` to `head` forming a cycle | Reject self-concat or design dedicated reordering |
+| Inserting range while forgetting to link `last.next` to successor | Loses destination's trailing segment | Save `dest_after` and connect both boundaries |
+| Deleting source node after transferring it to destination | Destination holds dangling pointer | Distinguish **ownership transfer** from **copying** |
+| Keeping iterator to an `erase`d node and reusing it | Iterator/reference to deleted node is invalidated | Use APIs returning next iterator or update handles |
+| Assuming `splice` is always `O(1)` across all overloads | Mis-analyzes range transfer between two size-tracking `std::list`s | Check the complexity table of the exact overload |
+| Updating lists from multiple threads without synchronization | Observes half-updated links, risking structural corruption | Use locks or suitable synchronization for multi-link updates |
 
-**Lưu ý về cập nhật nguyên tử:** ví dụ thay nhiều con trỏ có thể đúng trong chương trình tuần tự, nhưng không tự trở thành thao tác nguyên tử trong môi trường đa luồng. Một luồng khác đọc danh sách giữa các phép gán có thể thấy trạng thái chưa hoàn chỉnh. Nếu có đọc/ghi đồng thời, phải định nghĩa rõ cơ chế đồng bộ và thời điểm quan sát hợp lệ.
+**Note on atomic updates:** changing multiple pointers can be correct in sequential programs without automatically being atomic in multi-threaded environments. Another thread reading the list mid-assignment can observe an incomplete state. If concurrent reads/writes occur, define synchronization mechanisms and valid observation points clearly.
 
-## 11. Bài tập vận dụng
+## 11. Applied Exercises
 
-**Bài 1 — Ghép toàn bộ.** Cho `A: 1 -> 3 -> 5` và `B: 2 -> 4`, mỗi danh sách có `head`, `tail`, `size`. Hãy vẽ trạng thái sau `concat(A,B)` theo hợp đồng chuyển nút, nêu giá trị metadata và độ phức tạp.
+**Exercise 1 — Full concatenation.** Given `A: 1 -> 3 -> 5` and `B: 2 -> 4`, each with `head`, `tail`, `size`. Draw the state after `concat(A,B)` under the node-transfer contract, listing metadata values and complexity.
 
-**Bài 2 — Tách tại chỉ số.** Danh sách `L=[A,B,C,D,E]` được tách bằng `split_at(L,2)`. Hai danh sách sau thao tác chứa gì? Nút nào có `next = None` sau khi tách? Phân tích chi phí nếu chỉ có `head` và chỉ số `2`.
+**Exercise 2 — Split at index.** List `L=[A,B,C,D,E]` is split via `split_at(L,2)`. What do the two lists contain afterward? Which nodes have `next = None` after splitting? Analyze cost if only `head` and index `2` are known.
 
-**Bài 3 — Đoạn ở giữa.** Nguồn `S=[1,2,3,4,5,6]`, đích `T=[10,20,30]`. Chuyển đoạn `[3,4,5]` sang ngay sau `10`, giữ thứ tự. Hãy viết hai dãy kết quả và cho biết phải lưu những nút biên nào.
+**Exercise 3 — Middle range.** Source `S=[1,2,3,4,5,6]`, destination `T=[10,20,30]`. Move range `[3,4,5]` to immediately after `10`, preserving order. Write the two resulting sequences and state which boundary nodes must be saved.
 
-**Bài 4 — Trường hợp nguy hiểm.** Danh sách `A -> B -> C -> D -> E`; yêu cầu di chuyển đoạn `[B,C,D]` vào sau `C`. Vì sao công thức nối trực tiếp không được áp dụng? Hãy đề xuất hợp đồng xử lý hợp lệ.
+**Exercise 4 — Hazardous case.** List `A -> B -> C -> D -> E`; requested to move range `[B,C,D]` after `C`. Why cannot the direct splicing formula be applied? Propose a valid handling contract.
 
-**Bài 5 — Độ phức tạp.** So sánh: (a) ghép hai danh sách đơn có `tail`; (b) ghép khi chỉ có `head`; (c) chuyển một đoạn `k` nút khi đã có đủ mốc và biết `k`; (d) chuyển khi phải tìm mốc bằng cách đi từng nút.
+**Exercise 5 — Complexity.** Compare: (a) concatenating two singly linked lists with `tail`; (b) concatenating with only `head`; (c) moving a `k`-node range when all markers and `k` are already known; (d) moving when markers must be found by stepping node by node.
 
-**Bài 6 — `std::list::splice`.** Với `source={1,2,3,4}`, `dest={10,20}`, chuyển đoạn `[2,3]` vào cuối đích bằng C++ `std::list::splice`. Iterator tới nút `2` trước thao tác có còn hợp lệ không? Chi phí chuyển một đoạn giữa hai danh sách được chuẩn nêu ra sao?
+**Exercise 6 — `std::list::splice`.** Given `source={1,2,3,4}`, `dest={10,20}`, move range `[2,3]` to the end of destination using C++ `std::list::splice`. Does an iterator to node `2` obtained before the operation remain valid? How does the standard specify the cost of moving a range between two lists?
 
-**Bài 7 — Khác biệt với mảng động.** Một hệ thống liên tục chuyển khối 500 nút giữa hai hàng đợi, luôn có sẵn con trỏ tới biên đoạn. Vì sao cấu trúc liên kết có thể hữu ích hơn mảng động? Cần tính thêm khoản chi phí nào nếu hàng đợi còn phục vụ truy cập phần tử thứ `i` rất thường xuyên?
+**Exercise 7 — Difference from dynamic arrays.** A system continually moves blocks of 500 nodes between two queues, always holding pointers to range boundaries. Why can a linked structure be more beneficial than a dynamic array? What extra cost must be considered if the queues also frequently serve indexed accesses to the `i`-th element?
 
-**Bài 8 — Thiết kế kiểm thử.** Hãy nêu ít nhất sáu trường hợp biên cần kiểm tra cho `concat`, `split_at` và `move_prefix_to_end`, và ít nhất ba bất biến phải giữ sau mỗi thao tác.
+**Exercise 8 — Test design.** List at least six edge cases to test for `concat`, `split_at`, and `move_prefix_to_end`, and at least three invariants that must hold after each operation.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. `A=[1,3,5,2,4]` với `head=1`, `tail=4`, `size=5`. `B` rỗng: `head=None`, `tail=None`, `size=0`. Với `tail` và `size` sẵn có, cập nhật liên kết/metadata tốn `O(1)`.
-2. `L=[A,B]`, danh sách mới `[C,D,E]`. Nút `B` là `tail` mới của `L` nên `B.next=None`; `E.next=None` vốn đã là cuối danh sách. Dò ranh giới bằng `head` tốn `O(k)` với `k=2`.
-3. `S=[1,2,6]`; `T=[10,3,4,5,20,30]`. Cần biết nút trước đoạn `2`, đầu `3`, cuối `5`, nút sau đoạn `6` và vị trí đích `10`, nút tiếp theo `20`.
-4. `C` nằm trong đoạn `[B,C,D]`; nối dựa trên `C` trong lúc tháo đoạn có thể tạo vòng hoặc làm mất liên kết. Hợp đồng nên từ chối vị trí đích nằm trong đoạn; một biến thể có thể định nghĩa thao tác này là không đổi và xử lý trước khi gán con trỏ.
-5. (a) `O(1)`; (b) `O(|A|)` để tìm `tail` của đích nếu không có mốc; (c) `O(1)` cho relink và metadata nếu đã biết số nút; (d) có thể `O(n+m)` để xác định vị trí, hoặc `O(k)` khi chỉ cần tìm nút cuối đoạn tiền tố.
-6. `source={1,4}`, `dest={10,20,2,3}`. Iterator trỏ đến nút `2` vẫn hợp lệ và nay thuộc `dest`. Với đoạn chuyển giữa hai `std::list` khác nhau, chuẩn quy định độ phức tạp tuyến tính theo số nút trong đoạn, dù chỉ nối lại một số liên kết.
-7. Khi đã biết biên, có thể nối chuyển một khối nút bằng số thao tác con trỏ hằng số; với mảng động có thể phải dịch nhiều phần tử. Ngược lại, danh sách liên kết thường cần `O(i)` để tới phần tử thứ `i` và có thêm chi phí cấp phát nút, con trỏ, cache.
-8. Ví dụ: ghép vào đích rỗng, ghép nguồn rỗng, ghép hai danh sách rỗng, từ chối self-concat, tách `k=0`, tách `k=size`, tách giữa danh sách, chuyển `k=0`, chuyển hết nguồn, chuyển vào đích rỗng, từ chối `k>size`. Bất biến: `size` đúng; `head/tail` khớp trạng thái rỗng; `tail.next=None`; không có chu trình; không có nút chung giữa các danh sách sau chuyển; thứ tự đoạn giữ nguyên.
+1. `A=[1,3,5,2,4]` with `head=1`, `tail=4`, `size=5`. `B` empty: `head=None`, `tail=None`, `size=0`. With `tail` and `size` already available, link/metadata updates cost `O(1)`.
+2. `L=[A,B]`, new list `[C,D,E]`. Node `B` is the new `tail` of `L` so `B.next=None`; `E.next=None` was already the end of the list. Walking to the boundary from `head` costs `O(k)` with `k=2`.
+3. `S=[1,2,6]`; `T=[10,3,4,5,20,30]`. Need node before range `2`, start `3`, end `5`, node after range `6`, and destination node `10`, next node `20`.
+4. `C` lies inside range `[B,C,D]`; linking based on `C` while detaching the range can form a cycle or drop links. The contract should reject a destination inside the range; an alternative variant can define no-op destinations and handle them before assigning pointers.
+5. (a) `O(1)`; (b) `O(|A|)` to find destination `tail` without a marker; (c) `O(1)` for relinking and metadata if node count is known; (d) may be `O(n+m)` to locate positions, or `O(k)` when only finding the end of a prefix segment.
+6. `source={1,4}`, `dest={10,20,2,3}`. The iterator pointing to node `2` remains valid and now belongs to `dest`. For a range moved between two distinct `std::list` objects, the standard specifies linear complexity in the number of nodes in the range, even though only a few links are rewired.
+7. Once boundaries are known, a block of nodes can be relinked in a constant number of pointer operations; dynamic arrays may have to shift many elements. Conversely, linked lists usually take `O(i)` to reach the `i`-th element and incur node allocation, pointer, and cache costs.
+8. Examples: concat onto empty dest, concat empty source, concat two empty lists, reject self-concat, split `k=0`, split `k=size`, split mid-list, move `k=0`, move entire source, move onto empty dest, reject `k>size`. Invariants: accurate `size`; `head/tail` match empty state; `tail.next=None`; acyclic; no shared nodes across lists after transfer; range order preserved.
 
 </details>
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-**Ghép, tách và chuyển đoạn trên danh sách liên kết là các thao tác chỉnh sửa liên kết giữa nút.** Nếu đã biết các nút biên, có `tail`/`size` hoặc thông tin chiều dài cần thiết, ta có thể chuyển cả một đoạn bằng `O(1)` phép gán liên kết, không sao chép phần tử. Nhưng nếu phải **tìm vị trí, đếm số nút, kiểm tra chồng lấn hoặc cập nhật thông tin sở hữu từng nút**, toàn bộ thao tác có thể tốn `O(k)` hay `O(n)`.
+**Concatenating, splitting, and splicing on linked lists are operations that edit links between nodes.** If boundary nodes, `tail`/`size`, or necessary lengths are already known, an entire range can be transferred with `O(1)` link assignments without copying elements. However, if you must **locate positions, count nodes, check overlaps, or update per-node ownership info**, the whole operation can take `O(k)` or `O(n)`.
 
-Khi triển khai, hãy luôn xác định rõ **đoạn nào được chuyển, biên nào không thuộc đoạn, nguồn có còn sở hữu nút hay không, và `head/tail/size` thay đổi thế nào**. Đặc biệt, tránh tự ghép một danh sách với chính nó và tránh chuyển đoạn vào một vị trí nằm trong đoạn. Một thao tác đúng phải giữ bất biến liên kết và danh tính nút, đồng thời có chi phí phù hợp với nhu cầu thực tế.
+When implementing, always clarify **which range is transferred, which boundary is excluded, whether the source still owns nodes, and how `head/tail/size` change**. In particular, avoid concatenating a list to itself and avoid moving a range to a position inside itself. A correct operation must preserve link invariants and node identity while matching the cost needs of the real workload.

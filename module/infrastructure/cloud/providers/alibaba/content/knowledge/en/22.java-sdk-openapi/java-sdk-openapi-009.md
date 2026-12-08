@@ -1,31 +1,31 @@
-# Idempotency token và xử lý kết quả request chưa xác định với Alibaba Cloud Java SDK/OpenAPI
+# Idempotency Tokens and Handling Unknown Request Outcomes with Alibaba Cloud Java SDK/OpenAPI
 
-Một ứng dụng Spring Boot quản lý hạ tầng trên Alibaba Cloud gọi **ECS RunInstances** để tạo một máy ảo. Alibaba Cloud nhận và xử lý request, nhưng ngay trước khi phản hồi về ứng dụng, kết nối TCP bị ngắt. Java SDK thấy **read timeout**, còn người vận hành không biết liệu ECS đã được tạo và bắt đầu tính phí hay chưa. Nếu ứng dụng lập tức gửi yêu cầu mới bằng dữ liệu giống hệt nhưng **ClientToken mới**, có thể tạo **hai máy ảo**. Nếu đánh dấu đơn yêu cầu là FAILED và bỏ qua, máy đã tạo có thể thành **tài nguyên mồ côi**.
+A Spring Boot application managing infrastructure on Alibaba Cloud calls **ECS RunInstances** to create a virtual machine. Alibaba Cloud receives and processes the request, yet right before the response reaches the application, the TCP connection drops. The Java SDK sees a **read timeout**, leaving operators unsure whether the ECS instance was created and already accruing charges. If the application immediately submits a new request with identical parameters but a **new `ClientToken`**, it may create **two virtual machines**. If it marks the request FAILED and drops it, the created VM can become an **orphan resource**.
 
-**Idempotency token** giải quyết một phần vấn đề: cùng một thao tác logic được thử lại với **cùng token và cùng tham số** để dịch vụ có khả năng nhận ra yêu cầu lặp. Nhưng token **không tự bảo đảm mọi tác vụ OpenAPI chạy đúng một lần mãi mãi**, không thay việc kiểm tra trạng thái thực tế, và không tạo transaction nguyên tử giữa ứng dụng, Alibaba Cloud cùng database của người dùng.
+An **idempotency token** solves part of this problem: the same logical operation is retried with the **same token and the same parameters** so the service can recognize repeated requests. Still, a token **does not automatically make every OpenAPI operation execute exactly once forever**, does not replace checking actual resource state, and does not create an atomic transaction across your application, Alibaba Cloud, and your database.
 
-Bài thuộc chương **SDK và OpenAPI cho Java** của mô-đun **CLOUD_PROVIDERS_ALIBABA**. Người học xây dựng và vận hành ứng dụng Spring Boot trên ECS/ACK, dùng Java SDK gọi API để quản lý VPC, ECS, OSS, RAM, cơ sở dữ liệu và tích hợp dịch vụ; đồng thời thực hành **an toàn, khả năng phục hồi, quan sát chi phí và truy vết**. Trọng tâm là **ClientToken của các API hỗ trợ, kết quả chưa xác định sau timeout, chính sách retry, state machine và reconciliation**.
+This lesson belongs to the **SDK and OpenAPI for Java** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. Learners build and operate Spring Boot applications on ECS/ACK using the Java SDK to manage VPC, ECS, OSS, RAM, databases, and service integrations while practicing **safety, resilience, cost visibility, and traceability**. The focus is on **`ClientToken` for supported APIs, unknown outcomes after timeouts, retry policies, state machines, and reconciliation**.
 
-> **Mốc tham khảo: 29/11/2026.** Nội dung tập trung vào **Alibaba Cloud Java SDK V2 (Darabonba/Tea)**, ví dụ **ECS RunInstances, VPC CreateVpc**. Mỗi OpenAPI có các tham số, idempotency scope, error codes, quotas, timeouts và trạng thái riêng; **không khẳng định tất cả API hỗ trợ ClientToken**. Các ID, account, region, role và chi phí được ghi là ví dụ, không phải tài nguyên đang tồn tại. Những thao tác **tạo, mua, sửa hoặc xóa tài nguyên thật** chỉ thực hiện trong tài khoản lab có phê duyệt và ngân sách.
+> **Reference baseline: 29/11/2026.** This lesson focuses on **Alibaba Cloud Java SDK V2 (Darabonba/Tea)** with examples such as **ECS `RunInstances` and VPC `CreateVpc`**. Every OpenAPI has its own parameters, idempotency scope, error codes, quotas, timeouts, and states; **never assume every API supports `ClientToken`**. IDs, accounts, regions, roles, and costs shown are examples, not existing resources. Actions that **create, purchase, modify, or delete real resources** must only run in an approved, budgeted lab account.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **request attempt**, **logical operation**, **ClientToken**, **RequestId**, **resource ID**, **signature nonce** và **business idempotency key**.
-2. Giải thích tại sao timeout, TCP reset, HTTP 500/503 hoặc SDK exception **không luôn chứng minh thao tác phía server đã thất bại**.
-3. Kiểm tra một API **có hỗ trợ ClientToken hay không** và ranh giới bảo đảm theo tài liệu của chính API đó.
-4. Hiểu quy tắc **giữ ClientToken + semantic parameters**, lỗi **IdempotentParameterMismatch** và cách xử lý request trước đang được xử lý.
-5. Sử dụng **Java SDK V2**, DefaultCredentialProvider, ECS request builders, **RuntimeOptions**, TeaException và TeaUnretryableException một cách an toàn.
-6. Thiết kế **durable operation ledger** trong RDS với trạng thái REQUESTED, IN_FLIGHT, UNKNOWN, ACKNOWLEDGED, SUCCEEDED, FAILED, RECONCILE_REQUIRED.
-7. Xây quy trình **observe → retry safely hoặc reconcile → verify convergence**, thay vì blind retry và xóa tài nguyên dựa trên suy đoán.
-8. Phân biệt **OpenAPI nhận request thành công** với tài nguyên bất đồng bộ thực sự **Ready/Running**.
-9. Xây **Spring Boot idempotent API endpoint/outbox worker**, giới hạn concurrency, retry budgets, audit, IAM và theo dõi chi phí.
-10. Kiểm thử **lost response, concurrent duplicate, parameter drift, delayed completion, insufficient capacity và token reuse** trên lab/mock trước production.
+1. Distinguish **request attempt**, **logical operation**, **`ClientToken`**, **`RequestId`**, **resource ID**, **signature nonce**, and **business idempotency key**.
+2. Explain why timeouts, TCP resets, HTTP 500/503, or SDK exceptions **do not always prove the server-side operation failed**.
+3. Check whether an API **supports `ClientToken`** and verify its guarantee boundaries in that API's documentation.
+4. Understand the rule of **preserving `ClientToken` + semantic parameters**, the **`IdempotentParameterMismatch`** error, and how to handle in-flight prior requests.
+5. Safely use **Java SDK V2**, `DefaultCredentialProvider`, ECS request builders, **`RuntimeOptions`**, `TeaException`, and `TeaUnretryableException`.
+6. Design a **durable operation ledger** in RDS with states `REQUESTED`, `IN_FLIGHT`, `UNKNOWN`, `ACKNOWLEDGED`, `SUCCEEDED`, `FAILED`, and `RECONCILE_REQUIRED`.
+7. Build an **observe → retry safely or reconcile → verify convergence** workflow rather than blind retries or speculative resource deletion.
+8. Distinguish **OpenAPI accepting a request** from an asynchronous resource actually reaching **`Ready`/`Running`**.
+9. Build a **Spring Boot idempotent API endpoint/outbox worker** with concurrency limits, retry budgets, auditing, IAM, and cost tracking.
+10. Test **lost responses, concurrent duplicates, parameter drift, delayed completion, insufficient capacity, and token reuse** in labs/mocks prior to production.
 
-## 2. Nguồn gốc của kết quả request chưa xác định
+## 2. Origins of Unknown Request Outcomes
 
-### 2.1 Chuỗi sự kiện điển hình
+### 2.1 Typical Sequence of Events
 
 ~~~mermaid
 sequenceDiagram
@@ -44,50 +44,50 @@ sequenceDiagram
   App->>API: Reconcile or retry same T1 + same parameters
 ~~~
 
-**Kết quả cục bộ** là SDK không nhận được response. **Kết quả cloud** có thể là đã nhận yêu cầu, đang thực thi, đã tạo tài nguyên hoặc thực sự chưa nhận request. Hai góc nhìn khác nhau phải được nối bằng **idempotent retry và đọc trạng thái tài nguyên**.
+**The local observation** is that the SDK never received a response. **The cloud outcome** may be that the request was accepted, is still running, already created resources, or truly never arrived. These two perspectives must be bridged through **idempotent retries and resource state reads**.
 
-### 2.2 Điểm rơi của lỗi và điều có thể biết
+### 2.2 Where Failures Happen and What Can Be Known
 
-| Vị trí lỗi | SDK quan sát được | Cloud có thể đã làm gì? | Hành động an toàn |
+| Failure point | SDK observation | What the cloud might have done | Safe action |
 | --- | --- | --- | --- |
-| Lỗi local trước khi xây request | ValidateException/input invalid | Chưa có lời gọi nếu xác minh chưa gửi | Sửa input, giữ operation record; không retry mù |
-| DNS/connect thất bại trước khi bắt tay | Connect error | Thường chưa tới API; không nên suy tuyệt đối nếu có proxy/retry nhiều tầng | Kiểm tra logs/attempts; giữ token |
-| Mất mạng sau khi request rời máy | Timeout/reset | API có thể đã nhận, xử lý và tạo tài nguyên | UNKNOWN, giữ token, reconcile |
-| API trả 200/2xx và resource IDs | Response nhận được | API chấp nhận hoặc khởi tạo xử lý | Lưu IDs rồi poll status; chưa khẳng định Ready |
-| API trả HTTP 500/503 | Server error | Có thể lỗi trước/sau side effect | Theo tài liệu API, retry an toàn với token |
-| API trả 429/Throttling | Rate limit | Tùy API; thường không nên gửi dồn dập | Backoff, retry budget, giữ token |
-| API trả 400 InvalidParameter | Input không hợp lệ | Không mặc định cần retry cùng params | Sửa input sau khi đánh giá logical operation |
-| API trả IdempotentParameterMismatch | Token cũ, tham số khác | Có request trước dùng token đó | **Dừng và điều tra**, không đổi token tùy tiện |
-| API trả request still processing | Request token đang xử lý | Thao tác trước chưa kết thúc | Chờ/backoff, tra trạng thái; không đổi token |
-| Instance ID đã được trả | ECS create accepted | Instance có thể Pending/Starting | DescribeInstanceStatus/DescribeInstances |
+| Local failure before building request | `ValidateException` / invalid input | No call sent if verified before dispatch | Fix input, preserve operation record; do not blindly retry |
+| DNS/connect failure before handshake | Connect error | Usually did not reach API; do not assert absolutely if multi-hop proxies/retries exist | Inspect logs/attempts; preserve token |
+| Network loss after request left host | Timeout/reset | API may have received, processed, and created resources | Mark `UNKNOWN`, keep token, reconcile |
+| API returns 200/2xx and resource IDs | Response received | API accepted or started processing | Persist IDs then poll status; do not assert `Ready` yet |
+| API returns HTTP 500/503 | Server error | May have failed before or after side effects | Per API docs, safe retry with same token |
+| API returns 429 / Throttling | Rate limit | API-dependent; avoid hammering | Backoff, retry budget, keep token |
+| API returns 400 `InvalidParameter` | Invalid input | Retrying identical params is usually pointless | Fix input after evaluating the logical operation |
+| API returns `IdempotentParameterMismatch` | Old token, different parameters | Earlier request already used that token | **Stop and investigate**; never casually swap tokens |
+| API returns request still processing | Request token in progress | Earlier attempt has not finished | Wait/backoff, check status; do not change token |
+| Instance IDs already returned | ECS creation accepted | Instances may still be `Pending`/`Starting` | `DescribeInstanceStatus`/`DescribeInstances` |
 
-Mã lỗi và HTTP status **khác theo service và operation**. Ví dụ VPC CreateVpc có **TOKEN_PROCESSING** theo bảng lỗi; ECS dùng **IdempotentParameterMismatch** ở nhiều APIs. Không viết chung một if cho mọi 4xx rồi xem đó là cùng một trạng thái nghiệp vụ.
+Error codes and HTTP statuses **vary by service and operation**. For example, VPC `CreateVpc` lists **`TOKEN_PROCESSING`** in its error table; ECS uses **`IdempotentParameterMismatch`** across many APIs. Never write a blanket `if` covering all 4xx responses as if they meant the same business state.
 
-### 2.3 Ba trạng thái khác nhau
+### 2.3 Three Distinct States
 
-- **Transport success:** có nhận được response từ API endpoint.
-- **Operation accepted:** OpenAPI kiểm tra tham số/quota và chấp nhận yêu cầu; có thể trả RequestId/resource ID.
-- **Business resource ready:** tài nguyên đã được tạo hoàn chỉnh, đạt trạng thái mong muốn và đáp ứng postconditions.
+- **Transport success:** a response was received from the API endpoint.
+- **Operation accepted:** OpenAPI validated parameters/quotas and accepted the request, potentially returning a `RequestId` and resource IDs.
+- **Business resource ready:** the resource is completely provisioned, reached the desired state, and satisfies postconditions.
 
-**HTTP 200 không đồng nghĩa ECS Running hoặc VPC Created.** Theo [ECS RunInstances](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-runinstances) (10/2026) và [VPC CreateVpc](https://www.alibabacloud.com/help/en/vpc/developer-reference/api-vpc-2016-04-28-createvpc) (07/2026), cả hai đều có xử lý **bất đồng bộ**. Sau khi nhận resource ID, cần gọi API Describe thích hợp để xác nhận trạng thái.
+**HTTP 200 does not mean ECS `Running` or VPC `Created`.** Per [ECS RunInstances](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-runinstances) (10/2026) and [VPC CreateVpc](https://www.alibabacloud.com/help/en/vpc/developer-reference/api-vpc-2016-04-28-createvpc) (07/2026), both perform **asynchronous processing**. After receiving resource IDs, invoke the corresponding `Describe` API to confirm state.
 
-## 3. Idempotency: một logical operation có nhiều attempts
+## 3. Idempotency: One Logical Operation Across Multiple Attempts
 
-### 3.1 Các định danh dễ nhầm
+### 3.1 Easily Confused Identifiers
 
-| Định danh | Ai tạo? | Dùng cho | Phạm vi, thời hạn |
+| Identifier | Who generates it? | Purpose | Scope and lifetime |
 | --- | --- | --- | --- |
-| **Business operation ID** | Spring Boot/backend | Một ý định nghiệp vụ như tạo environment | Tồn tại trong DB theo retention nghiệp vụ |
-| **ClientToken** | Client, trước khi gọi API | Chống xử lý lặp tại API có hỗ trợ | Theo quy định **riêng từng API** |
-| **RequestId** | Alibaba Cloud API | Truy vết một response/attempt | Có thể khác trên những lần gửi lại |
-| **SignatureNonce** | Ký request RPC/SDK | Chống replay ở tầng xác thực | Phải thay theo từng HTTP attempt |
-| **Resource ID** | Cloud service | Tài nguyên cụ thể: instance ID, VpcId | Có khi chỉ nhận được sau response hoặc reconciliation |
-| **Trace ID** | App/OTel | Liên kết spans/logs qua retries | Không thay ClientToken |
-| **Job/Order ID** | Cloud API trả theo operation | Theo dõi tác vụ hoặc đơn đặt hàng | Không luôn là final resource ID |
+| **Business operation ID** | Spring Boot/backend | One business intent such as creating an environment | Persists in DB per business retention policy |
+| **`ClientToken`** | Client, before calling API | Prevent duplicate processing on supported APIs | Governed **per individual API** |
+| **`RequestId`** | Alibaba Cloud API | Trace a single attempt/response | May differ across resends |
+| **`SignatureNonce`** | RPC/SDK request signing | Prevent replay at the auth layer | Must change on every HTTP attempt |
+| **Resource ID** | Cloud service | Specific resource: instance ID, `VpcId` | Sometimes obtained only from response or reconciliation |
+| **Trace ID** | App/OTel | Link spans/logs across retries | Does not replace `ClientToken` |
+| **Job/Order ID** | Cloud API per operation | Track a task or order | Not always the final resource ID |
 
-**Không sử dụng RequestId làm ClientToken cho mọi lần retry.** RequestId là thông tin server phản hồi, có thể hoàn toàn mất khi timeout. **SignatureNonce** phải thay mỗi HTTP request trong cơ chế ký, trong khi **ClientToken** giữ nguyên cho cùng logical operation.
+**Never use `RequestId` as your `ClientToken` across retries.** `RequestId` comes back from the server and may be absent entirely on timeouts. **`SignatureNonce`** must change on each HTTP request for signing, while **`ClientToken`** remains fixed for the same logical operation.
 
-### 3.2 Công thức tư duy
+### 3.2 Mental Model
 
 ~~~text
 Logical operation:
@@ -109,102 +109,102 @@ New independent logical operation:
   token T2 (not T1)
 ~~~
 
-**ClientToken nên được cấp và lưu trước lần gửi đầu tiên.** Nếu worker crash rồi tạo UUID khác trong lần chạy lại, cùng yêu cầu nghiệp vụ có thể tạo thêm một tài nguyên dù ứng dụng nghĩ nó đang retry.
+**`ClientToken` should be issued and persisted before the first dispatch.** If a worker crashes and generates a different UUID on restart, the same business request can spawn an extra resource even while the app believes it is retrying.
 
-### 3.3 Idempotent retry không phải một lệnh “undo”
+### 3.3 Idempotent Retry Is Not an "Undo" Command
 
-Tài liệu [ECS How to ensure idempotence](https://www.alibabacloud.com/help/en/ecs/developer-reference/how-to-ensure-idempotence), cập nhật 10/04/2026, xác nhận:
+Documentation [ECS How to ensure idempotence](https://www.alibabacloud.com/help/en/ecs/developer-reference/how-to-ensure-idempotence), updated 10/04/2026, confirms:
 
-- ECS ClientToken là chuỗi **phân biệt hoa thường**, tối đa **64 ký tự ASCII**.
-- Với cùng token và **cùng các tham số còn lại**, ECS có thể trả lại kết quả ban đầu, không tạo thêm một instance mới.
-- Cùng token nhưng đổi tham số có thể trả **IdempotentParameterMismatch**.
-- Retry RPC phải có **SignatureNonce, Timestamp, Signature mới**; SDK tạo chữ ký, ứng dụng chỉ cần giữ logical ClientToken.
-- Nếu lỗi do **thiếu capacity** khiến yêu cầu chưa thực hiện được, sau khi xử lý capacity thì việc khởi tạo **một thao tác mới** có thể dùng token mới; cần xác minh trước đó không có tài nguyên/đơn hàng còn tồn tại.
+- ECS `ClientToken` is a **case-sensitive string** of up to **64 ASCII characters**.
+- Given the same token and **identical remaining parameters**, ECS can return the original result without launching a new instance.
+- Same token with altered parameters can return **`IdempotentParameterMismatch`**.
+- RPC retries require a **new `SignatureNonce`, `Timestamp`, and `Signature`**; the SDK generates signatures while the application keeps the logical `ClientToken`.
+- If a request failed due to **insufficient capacity** and did not execute, initiating **a new operation** after addressing capacity may use a new token—provided you first confirm no prior resource/order exists.
 
-**Không áp dụng nguyên xi quy tắc 64 ASCII, mismatch error hay retention của ECS cho OSS, RAM, RDS, SMS, RocketMQ hoặc API không có ClientToken.** Trước khi dùng một API hãy kiểm tra reference của operation và field **ClientToken**.
+**Never copy ECS's 64-ASCII rule, mismatch error name, or retention window verbatim onto OSS, RAM, RDS, SMS, RocketMQ, or APIs lacking `ClientToken`.** Before using any API, verify the operation reference and its **`ClientToken`** parameter documentation.
 
-### 3.4 Phạm vi token theo API
+### 3.4 Token Scope Depends on the API
 
-Một implementation có thể kiểm soát token theo **account, region, API/action, resource hoặc thời gian lưu dedup**. Phạm vi và retention cụ thể do từng service quy định; **không tự suy ra token duy nhất toàn Alibaba Cloud hoặc bảo đảm vĩnh viễn**. Ứng dụng vẫn phải quản lý uniqueness trong hệ mình, ví dụ unique key:
+An implementation may scope tokens by **account, region, API/action, resource, or deduplication window**. Exact scope and retention are defined by each service; **never assume global cloud-wide uniqueness or permanent lifetime**. Applications must enforce uniqueness internally, such as a unique key:
 
 ~~~text
 (tenantId, businessOperationId, actionType, targetRegion)
 ~~~
 
-Đây là key DB của ứng dụng, **không phải mô tả chính thức về scope ClientToken của server**. Cần xác minh quy tắc phía server bằng API reference; đừng tái sử dụng token cho một thao tác khác sau khi quên log cũ.
+This is an application DB key, **not the official specification of server `ClientToken` scope**. Verify server rules in API references, and never reuse an old token for a different operation simply because you purged old logs.
 
-## 4. Các API có và không có ClientToken
+## 4. APIs With and Without `ClientToken`
 
-### 4.1 Ví dụ có ClientToken được công bố
+### 4.1 Published Examples Supporting `ClientToken`
 
-| Service/API | Ý nghĩa | Kết quả cần xác minh |
+| Service/API | Meaning | Postconditions to verify |
 | --- | --- | --- |
-| **ECS RunInstances** | Tạo một hoặc nhiều ECS | Instance IDs, Pending → Running/failed |
-| **ECS CreateDisk** | Tạo ESSD/disk | Disk ID, status, ownership |
-| **ECS CreateSnapshot** | Chụp snapshot | Snapshot ID, progress/availability |
-| **ECS CreateSecurityGroup** | Tạo SG | SG ID và membership/rules |
-| **ECS DeleteInstances** | Xóa ECS instances | Resource đã release, billing và dependencies |
-| **VPC CreateVpc** | Tạo VPC | VpcId, Creating → Created |
-| **ECS RenewInstance** | Gia hạn instance | Order ID, payment/billing state |
+| **ECS `RunInstances`** | Create one or more ECS instances | Instance IDs, `Pending` → `Running`/failed |
+| **ECS `CreateDisk`** | Create ESSD/disk | Disk ID, status, ownership |
+| **ECS `CreateSnapshot`** | Take snapshot | Snapshot ID, progress/availability |
+| **ECS `CreateSecurityGroup`** | Create SG | SG ID and membership/rules |
+| **ECS `DeleteInstances`** | Delete ECS instances | Resource released, billing, and dependencies |
+| **VPC `CreateVpc`** | Create VPC | `VpcId`, `Creating` → `Created` |
+| **ECS `RenewInstance`** | Renew instance | Order ID, payment/billing state |
 
-Các ví dụ trên dựa vào reference ECS/VPC (2026) và **không có nghĩa mọi operation list/create/delete khác có token**. Ngay cả API có token vẫn có **postcondition riêng**. Ví dụ xóa tài nguyên cần quan tâm **có xóa thật hay chưa**, không chỉ một response “accepted”.
+These examples come from ECS/VPC references (2026) and **do not imply every other list/create/delete operation has a token**. Even tokenized APIs carry **distinct postconditions**. Deletion operations, for example, require checking whether **the resource is actually gone**, not just receiving an "accepted" response.
 
-### 4.2 Khi API không công bố ClientToken
+### 4.2 When an API Does Not Publish `ClientToken`
 
-Không thêm field ClientToken tùy ý vào OpenAPI model rồi hy vọng server tự chống duplicate. Với API không có hợp đồng idempotency:
+Do not arbitrarily inject a `ClientToken` field into an OpenAPI model hoping the server deduplicates it. For APIs lacking an idempotency contract:
 
-1. Phân loại thao tác: **read-only, set desired state, append, create, delete, charge/payment**.
-2. Dùng **business operation ledger** để tránh hai workers cùng phát yêu cầu.
-3. Dùng **natural unique key** hoặc resource tags/name nếu server bảo đảm uniqueness thích hợp.
-4. Sau timeout, **query/reconcile** bằng read APIs và audit logs.
-5. Nếu outcome vẫn ambiguous và side effect không thể đảo ngược, **manual review**; không blind retry.
-6. Nếu có khả năng tạo duplicate, có quy trình cleanup với owner và phê duyệt.
+1. Classify the action: **read-only, set desired state, append, create, delete, or charge/payment**.
+2. Use a **business operation ledger** so two workers never submit simultaneously.
+3. Use a **natural unique key** or resource tags/names only if the server enforces atomic uniqueness.
+4. After a timeout, **query/reconcile** via read APIs and audit logs.
+5. If outcomes remain ambiguous and side effects are irreversible, require **manual review**—never retry blindly.
+6. If duplicates could occur, define a cleanup procedure with ownership verification and approval.
 
-**Tên tài nguyên hoặc Tag không phải idempotency token của cloud API** trừ khi tài liệu ghi rõ tính duy nhất/atomicity. Hai create requests đồng thời có thể tạo hai resources cùng Name/Tag.
+**Resource names or Tags are not cloud API idempotency tokens** unless the API documentation explicitly guarantees uniqueness/atomicity. Two concurrent create calls can spawn two distinct resources sharing the same Name/Tag.
 
-### 4.3 Tìm trường ClientToken đúng cách
+### 4.3 Finding the `ClientToken` Field Properly
 
-Trên **Alibaba Cloud OpenAPI Explorer** chọn Product → API operation → Request parameters:
+In **Alibaba Cloud OpenAPI Explorer**, select Product → API operation → Request parameters:
 
-- Tìm **ClientToken**, kiểu dữ liệu, max length, case sensitivity và required/optional.
-- Đọc **Operation description, error codes, concurrency quota, asynchronous behavior**.
-- Đọc mô tả xử lý **same token same params, same token different params**.
-- Xác định API để **Describe/List resource hoặc operation history**.
-- Tạo Java SDK V2 sample cho **phiên bản API** và region cụ thể, không copy SDK package của sản phẩm khác.
+- Check **`ClientToken`**, data type, max length, case sensitivity, and required/optional status.
+- Read the **Operation description, error codes, concurrency quotas, and asynchronous behavior**.
+- Read the documented handling for **same token + same params** and **same token + different params**.
+- Identify the API for **Describe/List resource or operation history**.
+- Generate Java SDK V2 samples for your exact **API version** and region rather than copying SDK packages from another product.
 
-**Tài liệu API version và generated SDK artifact** là hợp đồng chính xác hơn một snippet generic trong bài học.
+**The API version documentation and generated SDK artifact** are the authoritative contract—more accurate than any generic snippet in a tutorial.
 
-## 5. Tại sao không được tạo ClientToken trong vòng retry?
+## 5. Why `ClientToken` Must Never Be Generated Inside a Retry Loop
 
 ~~~java
-// SAI: mỗi attempt gửi một ClientToken khác nhau.
+// WRONG: each attempt sends a different ClientToken.
 for (int attempt = 0; attempt < 3; attempt++) {
     String token = java.util.UUID.randomUUID().toString();
     // client.runInstances(request.withClientToken(token)) ...
 }
 ~~~
 
-Giả sử attempt 1 đã tạo ECS nhưng mất response. Attempt 2 dùng token mới được coi là **một thao tác tạo độc lập**, gây duplicate và bill tăng.
+Suppose attempt 1 created an ECS instance before the response dropped. Attempt 2 sends a new token, which the cloud treats as **an independent creation**, producing duplicates and extra charges.
 
 ~~~java
-// ĐÚNG HƠN: token được cấp một lần và lưu durable.
+// BETTER: token is allocated once and persisted durably.
 String clientToken = operationRepository.loadOrCreateToken(operationId);
 for (int attempt = 0; attempt < maxAttempts; attempt++) {
-    // Dùng nguyên clientToken và immutable request specification.
-    // Mỗi HTTP attempt do SDK ký lại với nonce/timestamp mới.
+    // Reuse exact clientToken and immutable request specification.
+    // SDK re-signs each HTTP attempt with a fresh nonce/timestamp.
 }
 ~~~
 
-Ví dụ loadOrCreateToken là **abstraction của ứng dụng**; cần implement bằng **RDS unique transaction** hoặc store có atomic compare-and-insert. Nếu chỉ lưu vào biến trong RAM, Pod restart làm mất token và vẫn có duplicate.
+`loadOrCreateToken` here is an **application abstraction**; implement it with a **durable RDS transaction** or an atomic compare-and-insert store. Storing the token only in JVM memory loses it on Pod restart and still risks duplicates.
 
-## 6. Java SDK V2: credentials, generated client và timeout
+## 6. Java SDK V2: Credentials, Generated Client, and Timeouts
 
-### 6.1 Các dependency
+### 6.1 Dependencies
 
-Java SDK V2 sử dụng các **product SDK** sinh từ OpenAPI và các mô hình **Tea/Darabonba**. Với ECS API phiên bản 2014-05-26, tài liệu 10/04/2026 cung cấp Maven artifact:
+Java SDK V2 uses OpenAPI-generated **product SDKs** and **Tea/Darabonba** models. For ECS API version `2014-05-26`, documentation dated 10/04/2026 specifies the Maven artifact:
 
 ~~~xml
-<!-- Trích từ pom.xml: pin version theo SDK Center và security review. -->
+<!-- Excerpt from pom.xml: pin versions per SDK Center and security review. -->
 <dependencies>
   <dependency>
     <groupId>com.aliyun</groupId>
@@ -219,9 +219,9 @@ Java SDK V2 sử dụng các **product SDK** sinh từ OpenAPI và các mô hìn
 </dependencies>
 ~~~
 
-Đây là **snippet**, không phải POM có thể build trực tiếp vì placeholder version credentials phải được thay. SDK Center có thể cung cấp bản vá mới hơn; **không tự lấy latest động** trên production. [ECS Java SDK V2 example](https://www.alibabacloud.com/help/en/ecs/developer-reference/use-sdk-for-java) và [Java SDK V2 common dependencies](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-sdk/).
+This is a **snippet**, not a directly buildable POM because the credentials version placeholder must be filled in. SDK Center may offer newer patches; **never pull `latest` dynamically** in production. See [ECS Java SDK V2 example](https://www.alibabacloud.com/help/en/ecs/developer-reference/use-sdk-for-java) and [Java SDK V2 common dependencies](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-sdk/).
 
-### 6.2 Dùng default credential chain
+### 6.2 Using the Default Credential Chain
 
 ~~~java
 import com.aliyun.ecs20140526.Client;
@@ -230,7 +230,7 @@ import com.aliyun.teaopenapi.models.Config;
 public final class AlibabaEcsClientFactory {
     public static Client newClient() throws Exception {
         // Default credential provider chain.
-        // Trên ECS/ACK ưu tiên RAM role / STS theo cơ chế hỗ trợ.
+        // On ECS/ACK prefer supported RAM role / STS mechanisms.
         com.aliyun.credentials.Client credentials =
             new com.aliyun.credentials.Client();
         Config config = new Config()
@@ -242,11 +242,11 @@ public final class AlibabaEcsClientFactory {
 }
 ~~~
 
-**Không đưa AccessKey ID/Secret vào source, image, workflow input hoặc Git.** Default credential chain có thể dùng nhiều cơ chế tùy môi trường; phải bảo đảm nó thực sự tìm thấy **instance RAM role/STS/Workload Identity** được hỗ trợ, không âm thầm dùng secret dài hạn của developer. [Java SDK FAQ – default credentials](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-faq) (10/2026).
+**Never embed AccessKey ID/Secrets in source code, images, workflow inputs, or Git.** The default credential chain resolves multiple mechanisms depending on environment; ensure it resolves an approved **instance RAM role / STS / Workload Identity** rather than silently picking up a developer's long-lived secret. See [Java SDK FAQ – default credentials](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-faq) (10/2026).
 
-Java SDK V2 **Client có thể tái sử dụng giữa các threads**, không tạo new Client cho từng request nếu không có lý do. Quản lý client lifecycle, HTTP connection pooling, timeout, thread safety và credential rotation theo SDK version. [Integrate Java SDK V2](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-integrated-sdk) (09/2026).
+The Java SDK V2 **`Client` can be reused across threads**—never construct `new Client()` per request without good reason. Manage client lifecycle, HTTP connection pooling, timeouts, thread safety, and credential rotation according to SDK version. See [Integrate Java SDK V2](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-integrated-sdk) (09/2026).
 
-### 6.3 RuntimeOptions và precedence
+### 6.3 `RuntimeOptions` and Precedence
 
 ~~~java
 import com.aliyun.teautil.models.RuntimeOptions;
@@ -254,26 +254,26 @@ import com.aliyun.teautil.models.RuntimeOptions;
 RuntimeOptions runtime = new RuntimeOptions();
 runtime.connectTimeout = 3000;  // Milliseconds: TCP/TLS connect phase.
 runtime.readTimeout = 8000;     // Milliseconds: response wait.
-runtime.autoretry = false;      // Ví dụ: ứng dụng điều phối retry riêng.
-// Chỉ bật auto retry khi request có idempotency protection phù hợp.
+runtime.autoretry = false;      // Example: application coordinates its own retries.
+// Enable auto retry only when requests have proper idempotency protection.
 // runtime.autoretry = true;
 // runtime.maxAttempts = 3;
 ~~~
 
-Theo [Java SDK V2 retry mechanism](https://www.alibabacloud.com/help/en/sdk/developer-reference/configuration-for-retries) (10/2025), **auto retry mặc định tắt**; bật mà không đặt giới hạn thì tài liệu nêu **tối đa ba lần retry**, nhưng phải kiểm tra **maxAttempts** theo SDK cụ thể và phân biệt attempts/retries trong instrumentation. Các **RuntimeOptions** ghi đè các mặc định ở Config. [Java SDK V2 timeout mechanism](https://www.alibabacloud.com/help/en/sdk/developer-reference/timeout-configuration): mặc định connect **5.000 ms**, read **10.000 ms**; RuntimeOptions có ưu tiên cao nhất.
+Per [Java SDK V2 retry mechanism](https://www.alibabacloud.com/help/en/sdk/developer-reference/configuration-for-retries) (10/2025), **auto-retry is disabled by default**; when enabled without specifying a limit, docs mention **up to three retries**, though you should verify **`maxAttempts`** in your exact SDK and instrument physical attempts separately. **`RuntimeOptions`** overrides client `Config` defaults. Per [Java SDK V2 timeout mechanism](https://www.alibabacloud.com/help/en/sdk/developer-reference/timeout-configuration), default connect timeout is **5,000 ms** and read timeout is **10,000 ms**; `RuntimeOptions` has highest precedence.
 
-### 6.4 Timeout không phải operation deadline
+### 6.4 Timeouts Are Not Operation Deadlines
 
-- **Connect timeout:** hết thời gian chờ thiết lập kết nối, không xác nhận request có được một proxy/adapter chuyển tới API chưa khi có layers khác.
-- **Read timeout:** không nhận phản hồi kịp thời; request **có thể đã được xử lý**.
-- **Client business deadline:** thời gian tối đa cả request API, retries, backoff và reconciliation của một logical operation; **không chỉ** connectTimeout+readTimeout.
-- **Provisioning deadline:** thời hạn mong đợi ECS Running/VPC Created; thường **dài hơn** thời gian chờ một HTTP request.
+- **Connect timeout:** waiting to establish TCP/TLS; does not prove whether an adapter/proxy already forwarded a call in multi-layer setups.
+- **Read timeout:** response did not arrive in time; the request **may already have been processed**.
+- **Client business deadline:** total time budget covering API attempts, retries, backoff, and reconciliation for a logical operation—**not merely** `connectTimeout + readTimeout`.
+- **Provisioning deadline:** expected duration until ECS `Running` or VPC `Created`; usually **much longer** than one HTTP request timeout.
 
-Nếu một ECS creation mất 90 giây nhưng client readTimeout 8 giây, **không tăng readTimeout lên 2 phút rồi kỳ vọng mọi ambiguity biến mất**. Nên nhận resource IDs hoặc dùng token để hồi phục, sau đó **poll Describe** có bounded deadline.
+If ECS provisioning takes 90 seconds while client `readTimeout` is 8 seconds, **do not raise `readTimeout` to 2 minutes expecting ambiguity to vanish**. Receive resource IDs or recover via token, then **poll `Describe`** under a bounded deadline.
 
-## 7. Java SDK V2: RunInstances có ClientToken
+## 7. Java SDK V2: `RunInstances` with `ClientToken`
 
-### 7.1 Request builder
+### 7.1 Request Builder
 
 ~~~java
 import com.aliyun.ecs20140526.Client;
@@ -295,7 +295,7 @@ public final class EcsProvisionGateway {
             String vSwitchId,
             String securityGroupId) throws Exception {
 
-        // Giá trị token đã được persist trước khi gọi hàm này.
+        // Token was already persisted before calling this method.
         RunInstancesRequest request = new RunInstancesRequest()
             .setRegionId("ap-southeast-1")
             .setImageId(imageId)
@@ -311,41 +311,41 @@ public final class EcsProvisionGateway {
         runtime.readTimeout = 8000;
         runtime.autoretry = false;
 
-        // HÀNH ĐỘNG TẠO ECS CÓ THỂ PHÁT SINH CHI PHÍ.
-        // Chỉ gọi trên account/region lab được phép.
+        // CREATING AN ECS INSTANCE MAY INCUR CHARGES.
+        // Only invoke on an authorized lab account and region.
         return ecs.runInstancesWithOptions(request, runtime);
     }
 }
 ~~~
 
-**Những field cần thay** là imageId, instanceType, vSwitchId, securityGroupId, cấu hình bill/spot, tags và các yêu cầu cụ thể của region. Mẫu minh họa một ECS **pay-as-you-go** và **có thể tạo tài nguyên mất phí** khi được gọi; không chạy mặc định trong unit test. Product SDK phải đúng API version, RAM phải có **ecs:RunInstances** cùng dependent permissions theo tài liệu operation. [RunInstances API reference](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-runinstances).
+**Fields to replace** include `imageId`, `instanceType`, `vSwitchId`, `securityGroupId`, billing/spot configuration, tags, and region-specific requirements. This example demonstrates a **pay-as-you-go** ECS instance that **may incur charges if executed**; never run it by default in unit tests. Match the product SDK to the exact API version, and ensure RAM grants **`ecs:RunInstances`** plus dependent permissions listed in the operation docs. See [RunInstances API reference](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-runinstances).
 
-### 7.2 Đọc response đúng kỳ vọng
+### 7.2 Reading the Response Properly
 
 ~~~java
 RunInstancesResponse response = gateway.submitOneInstance(
     persistedToken, imageId, instanceType, vSwitchId, sgId);
 
-// V2 generated response có typed body. Trích các trường cần thiết
-// từ response.body và chuyển ngay thành persisted operation record.
-System.out.println(response.body.toMap()); // Chỉ in trên lab đã redact.
+// V2 generated responses expose a typed body. Extract required fields
+// from response.body and immediately update the persisted operation record.
+System.out.println(response.body.toMap()); // Print only in redacted lab tests.
 
 // Production:
-// 1. Lưu ECS InstanceIdSet/RequestId + operationId trong RDS.
-// 2. Mark ACKNOWLEDGED, KHÔNG mark RUNNING ngay.
-// 3. Poll DescribeInstanceStatus / DescribeInstances đến trạng thái đúng.
+// 1. Persist ECS InstanceIdSet/RequestId + operationId in RDS.
+// 2. Mark ACKNOWLEDGED, DO NOT mark RUNNING yet.
+// 3. Poll DescribeInstanceStatus / DescribeInstances until desired state.
 ~~~
 
-Tùy generated SDK version, accessors của response body có thể khác. Dùng **OpenAPI Explorer / SDK Center generated model** để map InstanceIdSets/RequestId an toàn; không parse JSON bằng một regex và không log full response nếu có metadata nhạy cảm.
+Depending on generated SDK version, response body accessors may vary. Use **OpenAPI Explorer / SDK Center generated models** to map `InstanceIdSets`/`RequestId` safely; never parse JSON via regex, and never log full responses if they include sensitive metadata.
 
-### 7.3 DryRun không tạo instance
+### 7.3 `DryRun` Does Not Create Instances
 
-**ECS RunInstances** hỗ trợ **DryRun=true** để kiểm tra request. Theo API reference, khi DryRun kiểm tra hợp lệ, có thể trả **DryRunOperation** dưới dạng lỗi có chủ ý và **không tạo instance**. DryRun rất hữu ích để test RAM, limits và tham số, nhưng:
+**ECS `RunInstances`** supports **`DryRun=true`** to validate a request. Per the API reference, when `DryRun` checks pass, it returns **`DryRunOperation`** as an intentional error and **creates no instances**. `DryRun` is great for verifying RAM, limits, and parameters, yet:
 
-- **DryRunOperation không phải runtime success của tạo ECS**.
-- Không mọi API có DryRun; phải kiểm tra reference.
-- DryRun không bảo đảm inventory/capacity còn khi thực thi sau đó.
-- Không dùng cùng operation ledger state để nói resource đã được tạo.
+- **`DryRunOperation` is not runtime success for creating an ECS instance**.
+- Not every API supports `DryRun`; verify in the reference.
+- `DryRun` does not guarantee capacity remains available during actual execution later.
+- Never update the operation ledger state to indicate a resource was created.
 
 ~~~java
 RunInstancesRequest dryRunRequest = new RunInstancesRequest()
@@ -358,27 +358,27 @@ RunInstancesRequest dryRunRequest = new RunInstancesRequest()
     .setClientToken("lab-dryrun-001")
     .setDryRun(true);
 
-// Trong lab: gọi ecs.runInstancesWithOptions(dryRunRequest, runtime),
-// kiểm tra TeaException.code == DryRunOperation là validation pass.
-// Không gọi API thật nếu các placeholder chưa được thay.
+// In lab: call ecs.runInstancesWithOptions(dryRunRequest, runtime),
+// check TeaException.code == DryRunOperation for validation pass.
+// Do not call the real API if placeholders have not been replaced.
 ~~~
 
-## 8. Java SDK V2 exception classification
+## 8. Java SDK V2 Exception Classification
 
-### 8.1 Hai loại exceptions quan trọng
+### 8.1 Two Crucial Exception Types
 
-Tài liệu [Java SDK V2 Exception handling](https://www.alibabacloud.com/help/en/sdk/developer-reference/exception-handling), cập nhật 04/06/2026:
+Documentation [Java SDK V2 Exception handling](https://www.alibabacloud.com/help/en/sdk/developer-reference/exception-handling), updated 04/06/2026:
 
-| Exception | Mô tả | Hành động |
+| Exception | Description | Action |
 | --- | --- | --- |
-| **TeaException** | Server trả lỗi OpenAPI/business; có **code, message, data** | Phân loại theo operation/error code |
-| **TeaUnretryableException** | Network-related failure sau khi chính sách retries hết | Ghi UNKNOWN nếu có thể request đã tới server; reconcile |
-| **ValidateException** | SDK input validation failure | Sửa request/fields; không coi là accepted nếu xác minh chưa gửi |
-| Exception khác | Config, credential, serialization, runtime | Điều tra trước khi retry, tránh lost side effects |
+| **`TeaException`** | Server returned an OpenAPI/business error; carries **code, message, data** | Classify by operation and error code |
+| **`TeaUnretryableException`** | Network-related failure after retry policy exhausted | Mark `UNKNOWN` if request may have reached server; reconcile |
+| **`ValidateException`** | SDK input validation failure | Fix request/fields; do not treat as accepted if verified unsent |
+| Other exceptions | Config, credentials, serialization, runtime | Investigate before retrying to avoid orphaned side effects |
 
-**Không suy từ tên TeaUnretryableException rằng API không thể retry một cách an toàn.** Tên class là trạng thái retry mechanism/transport, trong khi **có được gửi lại hay không** phụ thuộc ClientToken/idempotency guarantee và kết quả reconciliation.
+**Do not infer from the name `TeaUnretryableException` that the API cannot be retried safely.** The class name reflects SDK transport/retry state, whereas **whether resending is safe** depends on `ClientToken`/idempotency guarantees and reconciliation results.
 
-### 8.2 Phân loại lỗi theo client code
+### 8.2 Error Classification by Client Error Code
 
 ~~~java
 import com.aliyun.tea.TeaException;
@@ -426,34 +426,34 @@ public final class OpenApiFailureClassifier {
 }
 ~~~
 
-**Đây là ví dụ policy classifier, không phải bảng error-code đầy đủ của Alibaba Cloud.** Tên code (đặc biệt capacity/permission) có thể khác theo ECS/VPC/API, và HTTP status không phải tiêu chí duy nhất. Chính sách production phải tra **error code list của từng operation**; code dạng unknown phải **quarantine/investigate**, không tạo request mới với token khác.
+**This is an illustrative policy classifier, not an exhaustive Alibaba Cloud error-code table.** Error codes (especially capacity/permission codes) vary across ECS, VPC, and individual APIs, and HTTP status alone is insufficient. Production policies must inspect each **operation's error code list**; unknown codes must be **quarantined/investigated**, never retried with a different token.
 
-### 8.3 Không in toàn bộ exception request
+### 8.3 Do Not Print Full Exception Request Details
 
-TeaUnretryableException có **getLastRequest()** để điều tra, nhưng record có thể chứa **headers, endpoint, query/body và metadata nhạy cảm**. Không ghi raw object này vào SLS/issue tracker; chỉ log có kiểm soát **operationId, action, region, ClientToken fingerprint, error class, code, RequestId nếu có** cùng time range.
+`TeaUnretryableException` exposes **`getLastRequest()`** for debugging, which can contain **headers, endpoints, queries/bodies, and sensitive metadata**. Never write the raw object into SLS or issue trackers; log only controlled fields: **`operationId`, action, region, `ClientToken` fingerprint, error class, code, and `RequestId` if present**, alongside the time window.
 
-### 8.4 RequestId không thay response outcome
+### 8.4 `RequestId` Does Not Replace the Response Outcome
 
-Nếu TeaException chứa RequestId, dùng **OpenAPI Diagnostics** và Alibaba Cloud Support để tra cứu. Khi lỗi network không có RequestId, cung cấp **ClientToken fingerprint + time + account/region/action + SDK version + traceId**, không suy luận rằng request chưa đến server. RequestId có thể khác giữa attempts; không dùng nó làm key trong bảng dedup nghiệp vụ.
+If `TeaException` carries a `RequestId`, look it up via **OpenAPI Diagnostics** and Alibaba Cloud Support. When network failures lack a `RequestId`, supply **`ClientToken` fingerprint + timestamp + account/region/action + SDK version + `traceId`**—never conclude the request never reached the server. `RequestId` can vary between attempts; never use it as the business deduplication key.
 
-## 9. Retry policy: khi nào tự động, khi nào reconcile?
+## 9. Retry Policy: When to Retry Automatically vs. Reconcile
 
-### 9.1 Bảng quyết định
+### 9.1 Decision Matrix
 
-| Operation | Lỗi | Quyết định gợi ý |
+| Operation | Failure | Recommended decision |
 | --- | --- | --- |
-| GET DescribeInstances | Timeout/503 | Bounded retry, backoff, deadline |
-| ECS RunInstances có ClientToken | Read timeout | Giữ token/spec, reconcile hoặc retry same token |
-| ECS RunInstances có ClientToken | 500/503 | Bounded retry same token hoặc query state |
-| ECS RunInstances | IdempotentParameterMismatch | STOP, kiểm tra saved payload; không đổi token |
-| VPC CreateVpc | TOKEN_PROCESSING | Wait/backoff/poll; không tạo token mới |
-| Create API không có ClientToken | Read timeout | UNKNOWN + query/audit/manual; không blind retry |
-| DeleteInstances có ClientToken | Read timeout | Reconcile resource/termination state; tránh assume completed |
-| Payment/renewal billable | API timeout | Check order/billing status và idempotency semantics trước retry |
-| Bất kỳ write | Validation 400 | Sửa input ở logical operation mới nếu previous action terminal/verified |
-| Bất kỳ API | 401/403 | Sửa RAM/STS/region/endpoint; không spam retries |
+| GET `DescribeInstances` | Timeout / 503 | Bounded retry, backoff, deadline |
+| ECS `RunInstances` with `ClientToken` | Read timeout | Keep token/spec, reconcile or retry same token |
+| ECS `RunInstances` with `ClientToken` | 500/503 | Bounded retry with same token or query state |
+| ECS `RunInstances` | `IdempotentParameterMismatch` | STOP, inspect persisted payload; never change token |
+| VPC `CreateVpc` | `TOKEN_PROCESSING` | Wait/backoff/poll; do not generate a new token |
+| Create API without `ClientToken` | Read timeout | `UNKNOWN` + query/audit/manual review; no blind retry |
+| `DeleteInstances` with `ClientToken` | Read timeout | Reconcile resource/termination state; avoid assuming completion |
+| Billable payment/renewal | API timeout | Inspect order/billing state and idempotency semantics before retrying |
+| Any write | Validation 400 | Fix input in a new logical operation only if prior action is terminal/verified |
+| Any API | 401/403 | Fix RAM/STS/region/endpoint; do not spam retries |
 
-### 9.2 Một retry budget từ đầu tới cuối
+### 9.2 End-to-End Retry Budget
 
 ~~~text
 Business operation budget: 120 seconds
@@ -465,27 +465,27 @@ Business operation budget: 120 seconds
   - Poll async status every 2-5s with jitter
   - If still unresolved at deadline: RECONCILE_REQUIRED
 
-Không cần tiêu hết budget nếu lỗi permanent.
-Không retry vô hạn chỉ vì server còn trả 503.
+No need to burn the entire budget on permanent failures.
+Never retry infinitely just because the server keeps returning 503.
 ~~~
 
-**Chỉ là ví dụ planning**; 120 giây không phải SLA ECS, còn thời gian provisioning thực tế có thể dài hơn. Business API có thể trả **202 Accepted + operationId** sớm và cho worker tiếp tục reconcile sau khi HTTP client đã đóng.
+**Planning example only**; 120 seconds is not an ECS SLA, and real provisioning can take longer. Your business API can return **`202 Accepted` + `operationId`** early and let workers reconcile after the HTTP client disconnects.
 
-### 9.3 SDK retries và application retries có thể nhân nhau
+### 9.3 SDK Retries and Application Retries Can Multiply
 
 ~~~text
 SDK:        auto retry maxAttempts=3
-App worker: retry vòng ngoài 4 lần
-Queue:      deliver job thêm 3 lần do ACK mất
+App worker: outer retry loop 4 times
+Queue:      redelivers job 3 times due to lost ACK
 
-Nếu mọi tầng đều gửi lại:
-  tới 3 × 4 × 3 = 36 API attempts
-  cho 1 logical operation.
+If every layer retries independently:
+  up to 3 × 4 × 3 = 36 API attempts
+  for 1 logical operation.
 ~~~
 
-Những con số mô tả **worst-case minh họa**, không phải mọi SDK version hiểu maxAttempts giống nhau. Một chính sách an toàn là **vô hiệu hóa SDK auto retry cho create/write có side effects khi chưa có protection**, dùng **một owner của retry** theo durable operation ledger; hoặc bật SDK retries có giới hạn chỉ khi request **ClientToken đã persist + cùng spec bất biến**, quan sát actual attempt count.
+These numbers show **an illustrative worst case**, and not all SDK versions interpret `maxAttempts` identically. A safer policy is to **disable SDK auto-retry on side-effecting creates/writes lacking protection**, assign **a single retry owner** driven by the durable operation ledger, or enable bounded SDK retries only once **`ClientToken` + immutable spec** are persisted and actual attempt counts are monitored.
 
-### 9.4 Backoff và throttling
+### 9.4 Backoff and Throttling
 
 ~~~text
 attempt 1: immediately
@@ -495,13 +495,13 @@ attempt 4: after ~2000 ms + jitter
 cap:      overall retry/deadline budget
 ~~~
 
-Khi API trả **Throttling/429**, giảm concurrency và tôn trọng Retry-After nếu operation cung cấp. Không tăng số ECS creation requests khi capacity/quotas cạn. Khi API không hỗ trợ client token, quy tắc bảo thủ là **không retry write sau ambiguous response** mà không có reconciliation tin cậy.
+When an API returns **Throttling/429**, reduce concurrency and honor `Retry-After` if returned by the operation. Never ramp up ECS creation requests when capacity or quotas are exhausted. When an API lacks client token support, the conservative rule is **never retry writes after an ambiguous response** without trustworthy reconciliation.
 
-## 10. Operation ledger: nguồn sự thật về ý định gọi OpenAPI
+## 10. Operation Ledger: Source of Truth for OpenAPI Intent
 
-**ClientToken phải sống lâu hơn Java process.** Một API web có nhiều Pods, outbox worker và scheduler có thể nhận cùng một business request do client retry, gateway timeout hoặc MQ redelivery. Không thể dùng **ConcurrentHashMap**, local cache hay Redis key không có durability guarantees làm nguồn dedup cuối cùng cho tài nguyên tính tiền.
+**`ClientToken` must outlive the Java process.** Web APIs with multiple Pods, outbox workers, and schedulers can receive identical business requests from client retries, gateway timeouts, or MQ redeliveries. Never use **`ConcurrentHashMap`**, local caches, or non-durable Redis keys as the authoritative deduplication store for billable resources.
 
-### 10.1 State machine cho một logical operation
+### 10.1 State Machine for a Logical Operation
 
 ~~~mermaid
 stateDiagram-v2
@@ -520,26 +520,26 @@ stateDiagram-v2
   SUCCEEDED --> [*]
 ~~~
 
-**UNKNOWN là trạng thái nghiệp vụ riêng**, không phải một enum phụ của FAILED. Một worker phải có cách khôi phục trạng thái sau restart; operator phải biết request đó **có thể đã tạo tài nguyên và có thể phát sinh bill**.
+**`UNKNOWN` is a first-class business state**, not a sub-flag under `FAILED`. Workers must recover state across restarts, and operators must recognize that the request **may have created a resource and incurred billing**.
 
-### 10.2 Bảng trạng thái
+### 10.2 State Table
 
-| State | Điều đã biết | Cho phép làm gì | Không được làm |
+| State | What is known | Permitted actions | Forbidden actions |
 | --- | --- | --- | --- |
-| REQUESTED | Intent + token/spec đã được lưu | Worker gửi attempt đầu | Sinh token mới cho cùng intent |
-| IN_FLIGHT | Worker có lease và đang gửi | Theo dõi attempt, chờ deadline | Worker khác tạo token mới |
-| UNKNOWN | Không nhận definitive response | Reconcile, retry same token khi supported | Mark FAILED tức thì |
-| ACKNOWLEDGED | API accepted/resource IDs nhận được | Persist IDs, Describe/poll | Trả business READY nếu chưa xác minh |
-| RECONCILE_REQUIRED | Chưa hội đủ evidence | Scheduled query, review/case escalation | Tự tạo resource thay thế |
-| SUCCEEDED | Postconditions đạt | Trả kết quả, release lock/cleanup metadata | Re-run create mới |
-| FAILED | Permanent failure được chứng minh hoặc phê duyệt | Trả error, tạo operation mới nếu business yêu cầu | Xóa bằng suy đoán tài nguyên chưa tạo |
+| `REQUESTED` | Intent + token/spec persisted | Worker sends first attempt | Generating a new token for the same intent |
+| `IN_FLIGHT` | Worker holds lease and is dispatching | Track attempt, honor deadline | Another worker minting a new token |
+| `UNKNOWN` | No definitive response received | Reconcile, same-token retry if supported | Marking `FAILED` immediately |
+| `ACKNOWLEDGED` | API accepted / resource IDs returned | Persist IDs, `Describe`/poll | Returning business `READY` before verification |
+| `RECONCILE_REQUIRED` | Insufficient evidence so far | Scheduled query, review/escalation | Automatically creating a replacement resource |
+| `SUCCEEDED` | Postconditions verified | Return result, release lock/clean metadata | Re-running creation |
+| `FAILED` | Permanent failure proven or approved | Return error, start new operation if needed | Speculatively deleting unverified resources |
 
-**Retryable error là thuộc tính của attempt**, không nhất thiết là trạng thái terminal của logical operation.
+**A retryable error is a property of an attempt**, not necessarily a terminal state of the logical operation.
 
-### 10.3 MySQL schema trên RDS
+### 10.3 MySQL Schema on RDS
 
 ~~~sql
--- Chỉ chạy trên RDS MySQL lab.
+-- Run only on lab RDS MySQL.
 CREATE TABLE cloud_api_operations_demo (
   id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
   tenant_id VARCHAR(64) NOT NULL,
@@ -570,11 +570,11 @@ CREATE TABLE cloud_api_operations_demo (
 );
 ~~~
 
-Đây là **schema học tập**, chưa có phân vùng/bảng history/retention, partitioned multi-tenant security hoặc constraints kiểm tra enum. **account_id** lưu account đích bất biến; **utf8mb4_bin** giúp so sánh token phân biệt hoa thường như ECS ClientToken. **request_spec_json** không chứa secrets/passwords/user data nhạy cảm; lưu một **canonical request specification** đủ để retry cùng tham số đã ký. **client_token** là secret-like correlation identifier, cần access control và masking nếu đưa vào logs.
+This is a **learning schema**, omitting partitioning, history/retention archival tables, multi-tenant row-level security, or enum check constraints. **`account_id`** locks the immutable target account; **`utf8mb4_bin`** ensures case-sensitive token comparison matching ECS `ClientToken`. **`request_spec_json`** must exclude secrets, passwords, or sensitive user data—storing only a **canonical request specification** sufficient to replay identical signed parameters. **`client_token`** acts as a secret-like correlation identifier and requires access control and masking if logged.
 
-### 10.4 Vì sao cần request_spec_sha256?
+### 10.4 Why `request_spec_sha256` Is Needed
 
-Hai lần gọi cùng một operation ID nhưng tham số khác (imageId, instanceType, VSwitchId, region, amount, tags, billing mode) phải bị chặn **ở RDS trước khi đến Cloud API**.
+Two requests sharing an operation ID but carrying different parameters (`imageId`, `instanceType`, `VSwitchId`, region, amount, tags, billing mode) must be blocked **in RDS before ever reaching the Cloud API**.
 
 ~~~text
 Operation ID: deploy-stage-1001
@@ -591,9 +591,9 @@ Retry with same operation ID but image=img-v2:
   NO new OpenAPI attempt
 ~~~
 
-Tạo **canonical JSON** bằng serializer có version và sắp key ổn định; hash phải bao gồm **account, action, region và các tham số semantic** để ngăn đổi đích giữa lần thử. Không hash string JSON tùy thứ tự property. Nếu defaults phía server thay đổi, **explicitly materialize important defaults** ngay khi nhận intent để retry consistent. Hash **không thay việc lưu immutable spec** và không được dùng hash trực tiếp làm ClientToken nếu không xét length/encoding/collision/privacy.
+Build **canonical JSON** with a versioned serializer and deterministic key sorting; hash **account, action, region, and all semantic parameters** to prevent target drift across attempts. Never hash arbitrarily ordered JSON strings. If server-side defaults change over time, **explicitly materialize key defaults** upon receiving the intent so retries stay consistent. A hash **does not replace storing the immutable spec**, nor should a raw hash serve directly as `ClientToken` without verifying length, encoding, collision, and privacy constraints.
 
-### 10.5 Atomic first-create và duplicate request
+### 10.5 Atomic First-Create and Duplicate Requests
 
 ~~~text
 BEGIN TRANSACTION
@@ -610,11 +610,11 @@ COMMIT
 Only the worker with a valid lease can dispatch.
 ~~~
 
-MySQL không có **ON CONFLICT** SQL syntax như PostgreSQL; đoạn trên là **thuật toán/pseudocode**. Implement bằng INSERT bắt duplicate key, SELECT ... FOR UPDATE và compare, hoặc UPSERT được review. **Không update token/spec trên duplicate**. Hai threads đồng thời phải converge về **một row và một ClientToken**.
+MySQL lacks PostgreSQL's `ON CONFLICT` syntax; the block above is **algorithmic pseudocode**. Implement it using `INSERT` handling duplicate-key exceptions followed by `SELECT ... FOR UPDATE` comparison, or reviewed `UPSERT` semantics. **Never overwrite token/spec on duplicate.** Concurrent threads must converge on **one row and one `ClientToken`**.
 
-## 11. Lease, fencing và nhiều workers
+## 11. Leases, Fencing, and Multiple Workers
 
-### 11.1 Không giữ DB transaction trong suốt HTTP call
+### 11.1 Never Hold a DB Transaction Open Across an HTTP Call
 
 Anti-pattern:
 
@@ -626,17 +626,17 @@ BEGIN TRANSACTION
 COMMIT
 ~~~
 
-Điều này giữ row lock và DB connections rất lâu, gây lock contention và khi network chậm còn dễ tạo cascading failures.
+This holds row locks and DB connections across slow network calls, causing lock contention and cascading failures.
 
-**Thiết kế tốt hơn:**
+**Better design:**
 
-1. Trong transaction ngắn, **claim lease** bằng owner, lease_until và tăng fencing_version.
-2. Commit transaction, nhả DB lock trước khi gọi API.
-3. Gọi OpenAPI với **persisted token + frozen spec**, không phát sinh UUID khác.
-4. Khi lưu result, conditional update **WHERE fencing_version = claimedVersion** để worker cũ không ghi đè kết quả worker mới.
-5. Khi lease hết do crash, worker khác **lấy cùng operation/token** và bắt đầu recovery/reconciliation.
+1. In a brief transaction, **claim a lease** recording owner, `lease_until`, and an incremented `fencing_version`.
+2. Commit and release DB locks before invoking the API.
+3. Call OpenAPI with the **persisted token + frozen spec**—never mint another UUID.
+4. When recording the outcome, run a conditional update **`WHERE fencing_version = claimedVersion`** so a stalled worker cannot overwrite a newer worker's result.
+5. If a lease expires after a crash, another worker **claims the same operation/token** and executes recovery/reconciliation.
 
-### 11.2 Tình huống lease hết khi request vẫn ở network
+### 11.2 Lease Expiration While the Request Is Still on the Wire
 
 ~~~mermaid
 sequenceDiagram
@@ -656,11 +656,11 @@ sequenceDiagram
   Note over DB: Reject stale update
 ~~~
 
-**Fencing chỉ bảo vệ cập nhật ở RDS**, không huỷ một cloud API đã rời Worker A. Để không tạo duplicate cloud resource, cả A và B bắt buộc dùng **same ClientToken** và API có hỗ trợ idempotency. Nếu API không có token, **không cho lease takeover tự động phát thêm create** sau trạng thái UNKNOWN; takeover phải query/manual reconcile.
+**Fencing protects RDS state transitions**, not canceling an HTTP request that already left Worker A. To avoid duplicate cloud resources, both A and B must use the **same `ClientToken`** on an idempotent API. If the API lacks tokens, **do not let lease takeover fire another create** after `UNKNOWN`; takeover must query or trigger manual reconciliation.
 
-### 11.3 Parallel callers từ API Gateway
+### 11.3 Parallel Callers from API Gateway
 
-Giả sử client nhấn nút Create liên tục; 10 HTTP requests đến 10 Pods. Mỗi Pod không được tự cấp UUID:
+Suppose a client clicks Create repeatedly and 10 HTTP requests hit 10 Pods. No Pod may invent its own UUID:
 
 ~~~text
 POST /environments with Idempotency-Key: env-request-1001
@@ -670,27 +670,27 @@ POST /environments with Idempotency-Key: env-request-1001
   → exactly one active lease worker dispatches T1
 ~~~
 
-**Response** cho duplicate request nên chứa cùng **operationId**, không tạo 10 jobs; khi parameters khác với cùng idempotency key, trả **409 Conflict** ở API của ứng dụng, không để đến ECS mới phát hiện mismatch.
+**Responses** to duplicate requests should return the same **`operationId`** rather than queuing 10 jobs; if parameters differ for the same idempotency key, return **`409 Conflict`** at the application API rather than waiting for ECS to reject a mismatch.
 
-### 11.4 Không dùng TTL ngắn hơn thời gian thực hiện
+### 11.4 Never Use a TTL Shorter Than Execution Lifetime
 
-Nếu business operation/ledger record được xóa sau 10 phút nhưng ECS tạo chậm 30 phút, client retry vào phút 11 có thể tạo token mới. Retention của **business ledger** phải đủ cho **client retries, worker recovery, async provisioning, delayed callbacks, billing reconciliation và audit**; không dựa vào thời hạn token phía cloud để xóa row tự động.
+If business operation/ledger rows are purged after 10 minutes while ECS creation takes 30 minutes, a client retry at minute 11 could allocate a brand-new token. **Business ledger retention** must span **client retries, worker recovery, async provisioning, delayed callbacks, billing reconciliation, and audits**; never delete rows early based on assumed cloud token expiration.
 
-## 12. Reconciliation: khi biết ít hơn những gì Cloud đã làm
+## 12. Reconciliation: Knowing Less Than What the Cloud Already Did
 
-### 12.1 Thứ tự bằng chứng
+### 12.1 Order of Evidence
 
-1. **Durable operation ledger:** token/spec/action/region có còn nguyên vẹn không?
-2. **Response/resource IDs đã ghi ở bất kỳ nơi nào:** trace, RDS, approved logs?
-3. **Same-token same-spec retry**, nếu operation hỗ trợ và còn nằm trong phạm vi bảo đảm; có thể trả kết quả trước đó.
-4. **Describe/List resource** bằng ID hoặc tags/correlation nếu đã gắn từ đầu.
-5. **Cloud resource lifecycle/ActionTrail/OpenAPI Diagnostics** để tìm sự kiện tạo và RequestId nếu có.
-6. **Cloud Billing/resource inventory** để phát hiện resource billable bị bỏ sót.
-7. Nếu evidence không kết luận được, giữ **RECONCILE_REQUIRED**, escalations và manual review.
+1. **Durable operation ledger:** are token, spec, action, and region intact?
+2. **Saved responses or resource IDs anywhere:** traces, RDS, approved logs?
+3. **Same-token, same-spec retry**, if supported by the operation and within the guarantee window—may return the prior response.
+4. **Describe/List resources** by ID or initial correlation tags if attached at creation.
+5. **Cloud resource lifecycle / ActionTrail / OpenAPI Diagnostics** to inspect creation events and `RequestId` if present.
+6. **Cloud Billing / resource inventory** to uncover unattributed billable resources.
+7. If evidence remains inconclusive, keep **`RECONCILE_REQUIRED`**, escalate, and perform manual review.
 
-Không lấy **không tìm thấy trong một lần Describe** làm bằng chứng chắc chắn chưa tạo, vì **eventual consistency**, phân vùng vùng tài nguyên, quyền RAM thiếu, pagination, filter/tag hoặc resource chưa chuyển Ready có thể che giấu kết quả.
+Never treat **"not found in a single `Describe` call"** as proof that nothing was created—**eventual consistency**, resource zoning, missing RAM permissions, pagination, tag/filter mismatches, or pre-Ready states can hide existing resources.
 
-### 12.2 Poll async state với deadline
+### 12.2 Polling Asynchronous State With a Deadline
 
 ~~~text
 After RunInstances accepted:
@@ -709,11 +709,11 @@ After deadline:
   RECONCILE_REQUIRED, not "definitely not created".
 ~~~
 
-**Instance Running** chưa chắc đủ để gọi business operation hoàn tất: có thể cần **cloud-init, security group/ENI, OS agent, application health và owner tags**. Postconditions phải được nêu trong contract.
+**Instance `Running`** is not always sufficient to mark a business operation finished: you may also require **cloud-init, security group/ENI attachment, OS agent registration, application health, and owner tags**. Document postconditions explicitly in the contract.
 
-### 12.3 VPC CreateVpc: trạng thái Creating/Created
+### 12.3 VPC `CreateVpc`: `Creating` / `Created` States
 
-Theo [VPC CreateVpc API](https://www.alibabacloud.com/help/en/vpc/developer-reference/api-vpc-2016-04-28-createvpc) (17/07/2026), CreateVpc trả **VpcId** khi cloud task đang diễn ra. Đọc **DescribeVpcAttribute**:
+Per [VPC CreateVpc API](https://www.alibabacloud.com/help/en/vpc/developer-reference/api-vpc-2016-04-28-createvpc) (17/07/2026), `CreateVpc` returns **`VpcId`** while the cloud task runs asynchronously. Check **`DescribeVpcAttribute`**:
 
 ~~~text
 CreateVpc(T1)
@@ -727,30 +727,30 @@ CreateVpc(T1)
        or reconcile by approved resource inventory
 ~~~
 
-Với CreateVpc, **nếu không truyền ClientToken**, tài liệu cho biết server có thể lấy **RequestId của từng API call** làm token; RequestId thay đổi giữa attempts nên **không tạo dedup ổn định xuyên retries**. Vì vậy client phải chủ động truyền token cố định. Trong bảng lỗi CreateVpc có **TOKEN_PROCESSING**, khi nhận lỗi này nên đợi theo hướng dẫn, **không tạo token mới** để vượt lỗi.
+For `CreateVpc`, **if `ClientToken` is omitted**, documentation notes the server may use **each API call's `RequestId`** as the token; since `RequestId` changes across attempts, it **provides no stable deduplication across retries**. Clients should always supply an explicit stable token. The `CreateVpc` error table also includes **`TOKEN_PROCESSING`**; on that error, wait per guidance rather than generating a new token to bypass it.
 
-### 12.4 Trường hợp không có resource ID cũng không có token
+### 12.4 When Neither Resource ID Nor Token Is Available
 
-Nếu ứng dụng đã gửi một write API **không có ClientToken**, mất response và không có identifier:
+If the application invoked a write API **without `ClientToken`**, lost the response, and lacks an identifier:
 
-- Dừng automated create retries.
-- Query inventory với time window, tag/owner, name và parameter signature.
-- So với resource inventory trước sự kiện, và kiểm tra API diagnostics/ActionTrail.
-- Nếu có nhiều resources tương tự, **không tự chọn một cái làm “resource của operation”** khi chưa có evidence.
-- Escalate để operator review và kiểm tra billing, gắn correlation ID/metadata nếu có thể.
-- Thiết kế lại workflow dùng một bước **reserve unique application-level ID** trước khi gửi ở lần sau.
+- Halt automated create retries.
+- Query inventory using the time window, owner tags, name, and parameter signature.
+- Compare against pre-incident resource inventory, API diagnostics, and ActionTrail.
+- If multiple matching resources exist, **never guess which one belongs to the operation** without solid evidence.
+- Escalate to an operator to review billing and tag ownership metadata where possible.
+- Redesign the workflow to **reserve a unique application-level ID** prior to dispatch next time.
 
-**Không được ghi FAILED chỉ vì service không tìm ra resource ngay lập tức.** Đặc biệt với thao tác **tạo security group rule, thay đổi quota, renew hoặc thanh toán**, duplicate side effects không luôn có hình thức “hai resource với tên giống nhau” dễ tìm.
+**Never mark `FAILED` merely because an immediate lookup found no resource.** Especially for **security group rules, quota updates, renewals, or payments**, duplicate side effects do not always look like "two resources with matching names."
 
-## 13. API response success khác postcondition
+## 13. API Response Success Differs from Postconditions
 
-### 13.1 HTTP status và operation state
+### 13.1 HTTP Status and Operation State
 
 ~~~mermaid
 flowchart TD
-  A["Submit API request token T1"] --> B{"Có nhận response?"}
-  B -->|Không| U["UNKNOWN: retry same token / reconcile"]
-  B -->|Có lỗi definitive| ERR["Classify product error"]
+  A["Submit API request token T1"] --> B{"Response received?"}
+  B -->|No| U["UNKNOWN: retry same token / reconcile"]
+  B -->|Definitive error| ERR["Classify product error"]
   B -->|2xx accepted| C["ACKNOWLEDGED + persist IDs"]
   C --> D{"Describe desired resource state"}
   D -->|Pending/Creating| W["Wait with bounded backoff"]
@@ -761,27 +761,27 @@ flowchart TD
   U --> D
 ~~~
 
-### 13.2 Vì sao nhìn thấy resource vẫn chưa đủ?
+### 13.2 Why Seeing Resources Is Still Not Enough
 
-Trường hợp ECS RunInstances **Amount=3, MinAmount=2**: API có thể tạo số instances ít hơn Amount tùy inventory nếu MinAmount cho phép, theo reference. Không được mark operation **đã tạo đủ 3** chỉ vì API trả HTTP 200; phải so **instance IDs count, expected count, status và business contract**.
+Consider ECS `RunInstances` with **`Amount=3, MinAmount=2`**: depending on inventory, the API may provision fewer than `Amount` instances when `MinAmount` allows it, per the API reference. Never mark an operation as **having created all 3** just because the API returned HTTP 200; compare **returned instance ID count, desired count, statuses, and business contract**.
 
-### 13.3 Quy tắc của create, update, delete
+### 13.3 Rules Across Create, Update, and Delete
 
-| Action | Postcondition | Khi HTTP outcome UNKNOWN |
+| Action | Postcondition | When HTTP outcome is `UNKNOWN` |
 | --- | --- | --- |
-| Create ECS | Đúng số lượng/types/zone và Running | Query IDs/tags/instance inventory |
-| Create VPC | VpcId tồn tại và Created | DescribeVpcAttribute |
-| Modify security group | Rule đạt desired state đúng port/source | DescribeSecurityGroupAttribute, kiểm tra effective rules |
-| Delete ECS | Instance bị release, không còn phục vụ/tính phí theo trạng thái | DescribeInstances/history + billing |
-| Renew ECS | Order/billing entitlement đã cập nhật | Query instance subscription/renewal order |
-| CreateSnapshot | Snapshot tồn tại và usable | DescribeSnapshots/progress |
-| Custom application webhook | Downstream ghi nhận operationId | Backend status/audit và idempotency ledger |
+| Create ECS | Expected count/type/zone and `Running` | Query IDs, tags, and instance inventory |
+| Create VPC | `VpcId` exists and `Created` | `DescribeVpcAttribute` |
+| Modify security group | Rule reaches desired state on port/source | `DescribeSecurityGroupAttribute`, verify effective rules |
+| Delete ECS | Instance released, no longer running/billed per state | `DescribeInstances`/history + billing |
+| Renew ECS | Order/billing entitlement updated | Query instance subscription/renewal orders |
+| `CreateSnapshot` | Snapshot exists and is usable | `DescribeSnapshots`/progress |
+| Custom application webhook | Downstream recorded `operationId` | Backend status/audit and idempotency ledger |
 
-**Request acceptance phải có postconditions rõ**. Nếu tất cả API calls được coi là “Completed khi 200”, một workflow provisioning có thể trả success trước khi VPC/vSwitch/ENI sẵn sàng, làm các bước tiếp theo thất bại.
+**Request acceptance must declare clear postconditions.** Treating every `200` as "Completed" can let provisioning workflows declare success before a VPC/vSwitch/ENI is ready, breaking downstream steps.
 
-## 14. Một bài toán nhất quán: retry + polling + concurrency
+## 14. Putting It Together: Retry + Polling + Concurrency
 
-### 14.1 Thuật toán worker
+### 14.1 Worker Algorithm
 
 ~~~text
 process(operationId):
@@ -817,28 +817,28 @@ process(operationId):
           mark FAILED with evidence
 ~~~
 
-### 14.2 Hai quy tắc để không mất dấu resource
+### 14.2 Two Rules to Never Lose Track of Resources
 
-**Trước khi gọi OpenAPI:** commit operation row, token và immutable specification. **Ngay khi nhận response:** persist resource IDs và RequestId trong một transaction ngắn, rồi mới ACK job message/HTTP worker. Nếu crash sau API success nhưng trước persist IDs, same-token retry/reconciliation có thể khôi phục.
+**Before calling OpenAPI:** commit the operation row, token, and immutable specification. **As soon as a response arrives:** persist resource IDs and `RequestId` in a short transaction before ACKing the queue message or HTTP worker. If a crash occurs after API success but before IDs are persisted, a same-token retry or reconciliation recovers them.
 
-### 14.3 Vì sao phải giới hạn đồng thời?
+### 14.3 Why Concurrency Must Be Bounded
 
-Nếu 1.000 workers cùng nhận UNKNOWN rồi retry mỗi giây, hệ thống gây **throttling 429, retry storm, tăng tail latency**. Đặt:
+If 1,000 workers simultaneously transition to `UNKNOWN` and retry every second, the system triggers **429 throttling, retry storms, and elevated tail latency**. Enforce:
 
-- Worker concurrency cap theo region/action/account quota.
-- Exponential backoff + jitter và **đếm mọi attempt**.
-- Retry budget/token dedup theo logical operation.
-- Scheduled polling có jitter và maximum observation window.
-- Một **circuit/open gate** khi Alibaba Cloud API gặp sự cố, không gửi create mới trong outage.
-- Resource/billing inventory reconciliation độc lập.
+- Worker concurrency caps aligned with region/action/account quotas.
+- Exponential backoff + jitter while **counting every attempt**.
+- Retry budgets and token deduplication per logical operation.
+- Jittered scheduled polling with a maximum observation window.
+- A **circuit/open gate** during Alibaba Cloud API outages so new creates are paused.
+- Independent resource/billing inventory reconciliation.
 
-Không dùng **một lease cho tất cả operations** gây tắc toàn region; chia theo account/region/action rate-limit nhưng giữ một logical operation được serialize.
+Never share **one global lock across all operations**, which bottlenecks an entire region; partition rate limits by account/region/action while serializing each individual logical operation.
 
-## 15. Spring Boot API cho thao tác provisioning bất đồng bộ
+## 15. Spring Boot API for Asynchronous Provisioning
 
-### 15.1 Không giữ HTTP client chờ cloud resource tạo xong
+### 15.1 Never Hold HTTP Clients Waiting for Cloud Provisioning
 
-Một ứng dụng quản lý environment thường có contract:
+An environment management API typically exposes a contract like:
 
 ~~~http
 POST /api/v1/environments HTTP/1.1
@@ -854,7 +854,7 @@ Authorization: Bearer <CLIENT_ACCESS_TOKEN>
 }
 ~~~
 
-**Ứng dụng phải xác thực tenant/user, quota, ngân sách và chính sách tạo resource trước khi nhận request.** Không trao raw quyền ecs:RunInstances của operator cho browser. Response nên **202 Accepted** với status URL:
+**The application must verify tenant/user auth, quotas, budgets, and creation policies before accepting the request.** Never hand raw operator `ecs:RunInstances` permissions directly to browsers. Return **`202 Accepted`** with a status URL:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -868,7 +868,7 @@ Location: /api/v1/operations/op-demo-1001
 }
 ~~~
 
-Đây là **API do Spring Boot tự định nghĩa**, không phải response của Alibaba ECS OpenAPI. **202** nghĩa hệ nhận và chịu trách nhiệm xử lý request, không hứa ECS đang Running. Client gọi GET status:
+This is a **Spring Boot-defined API**, not an Alibaba ECS OpenAPI response. **`202`** means the platform durably accepted responsibility for processing—it does not promise the ECS instance is `Running`. Clients poll status via `GET`:
 
 ~~~http
 GET /api/v1/operations/op-demo-1001 HTTP/1.1
@@ -886,13 +886,13 @@ Authorization: Bearer <CLIENT_ACCESS_TOKEN>
 }
 ~~~
 
-Không trả ClientToken, RAM credentials, full cloud error stack hoặc serialized request secret cho client cuối; hệ thống có thể trả error category/an toàn để user biết request **chưa xác định**, và hướng dẫn chờ thay vì nhấn tạo lại.
+Never return `ClientToken`, RAM credentials, full cloud error stacks, or serialized secrets to end users; expose a safe status/category telling the caller the request is **still undetermined**, instructing them to wait instead of clicking Create again.
 
-### 15.2 Controller minh họa với một service abstraction
+### 15.2 Illustrative Controller With a Service Abstraction
 
 ~~~java
-// Skeleton Spring Boot minh họa API contract; business service/repository
-// phải được triển khai thật và test transaction/concurrency.
+// Spring Boot skeleton illustrating API contract; real business service/repository
+// must be implemented and tested for transactions and concurrency.
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import java.net.URI;
@@ -943,9 +943,9 @@ public class ProvisionController {
 }
 ~~~
 
-**Quan trọng:** Spring Security authentication, request validation, permissions, quota, spec canonicalization, RDS transaction và worker dispatch **chưa có trong skeleton**; người học phải implement các lớp đó. Khi same Idempotency-Key nhưng spec khác, service nên trả **409 Conflict** và **không gửi request mới**.
+**Important:** Spring Security auth, request validation, permissions, quotas, spec canonicalization, RDS transactions, and worker dispatch **are omitted from this skeleton** and must be implemented. When the same `Idempotency-Key` is reused with a different spec, the service should return **`409 Conflict`** and **never fire a new request**.
 
-### 15.3 Ranh giới transaction + message
+### 15.3 Transaction + Message Boundary
 
 ~~~mermaid
 sequenceDiagram
@@ -972,38 +972,38 @@ sequenceDiagram
   W->>DB: SUCCEEDED after verified postconditions
 ~~~
 
-**Transactional outbox** hữu ích khi API lưu operation rồi cần đánh thức worker qua ApsaraMQ/RocketMQ. RDS transaction lưu operation và outbox event cùng lúc; relay publish sau commit. Broker có thể redeliver event, nhưng mỗi worker lấy cùng operationId/token và lease/fencing nên không phát tác vụ logic thứ hai.
+A **transactional outbox** helps when the API persists an operation and wakes workers via ApsaraMQ/RocketMQ. The RDS transaction stores both the operation row and the outbox event atomically, and a relay publishes after commit. Brokers may redeliver messages, but every worker loads the same `operationId`/token and acquires lease/fencing so no second logical dispatch occurs.
 
-### 15.4 Từ UNKNOWN đến trạng thái user-facing
+### 15.4 Mapping `UNKNOWN` to User-Facing Responses
 
-| Internal operation | HTTP status contract gợi ý | Client action |
+| Internal operation | Suggested HTTP status contract | Client action |
 | --- | --- | --- |
-| REQUESTED/IN_FLIGHT | 202 Accepted | Poll với backoff |
-| UNKNOWN/RECONCILE_REQUIRED | 202 hoặc 200 theo status endpoint contract | Không tạo lại yêu cầu mới |
-| ACKNOWLEDGED | 202 | Chờ resource readiness |
-| SUCCEEDED | 200 OK | Xem resource IDs được phép |
-| FAILED definitive | 4xx/5xx cho status response tùy contract | Sửa nguyên nhân, tạo operation mới khi được phép |
-| PARAMETER_CONFLICT | 409 Conflict | Giữ original intent hoặc dùng key mới cho nhu cầu mới |
+| `REQUESTED`/`IN_FLIGHT` | `202 Accepted` | Poll with backoff |
+| `UNKNOWN`/`RECONCILE_REQUIRED` | `202` or `200` per status endpoint contract | Do not submit a new create request |
+| `ACKNOWLEDGED` | `202` | Wait for resource readiness |
+| `SUCCEEDED` | `200 OK` | Inspect authorized resource IDs |
+| Definitive `FAILED` | `4xx`/`5xx` or status payload per contract | Fix root cause, start a new operation if permitted |
+| `PARAMETER_CONFLICT` | `409 Conflict` | Keep original intent or issue a new key for a distinct request |
 
-**Mỗi hệ có thể trả HTTP 200 cho GET status dù internal status=FAILED**, vì GET trạng thái thành công về mặt transport. Điều quan trọng là **JSON business status rõ**, không đánh đồng status endpoint 200 với operation SUCCEEDED.
+**A status endpoint may return HTTP 200 on `GET` even when the internal status is `FAILED`**, because the status fetch itself succeeded at the transport level. What matters is a **clear JSON business status**—never confuse HTTP 200 on a status poll with operation `SUCCEEDED`.
 
-## 16. Xử lý API không có ClientToken và thao tác không đảo ngược
+## 16. Handling APIs Without `ClientToken` and Irreversible Operations
 
-### 16.1 Một nhóm rủi ro cao
+### 16.1 High-Risk Operation Group
 
-- API gửi SMS/email có thể phát một thông điệp thật, không có API query chính xác trạng thái phía người nhận.
-- API tạo payment/order gia hạn có thể ghi sổ thanh toán dù HTTP timeout.
-- API chỉnh policy/security group có thể áp dụng thay đổi mà client chưa nhận xác nhận.
-- API tạo resource với **name không unique** có thể nhận lặp thành hai tài nguyên.
-- API xóa resource có hậu quả không đảo ngược, nhất là dữ liệu lưu trữ/disk.
+- SMS/email APIs may deliver a real message with no reliable way to query recipient-side outcome.
+- Payment or renewal order APIs may post a financial charge even when the HTTP call times out.
+- Policy or security group APIs may apply changes without returning confirmation to the caller.
+- Resource creation APIs with **non-unique names** can duplicate resources on retry.
+- Deletion APIs carry irreversible data loss, particularly for disks/storage.
 
-**Không cho SDK auto retry write một cách mặc định** khi không xác minh được operation hỗ trợ dedup. Một số SDK built-in retries nhằm cải thiện reliability ở tầng transport; ứng dụng vẫn chịu trách nhiệm kiểm tra business safety trước khi bật.
+**Never leave SDK auto-retry enabled on writes by default** without verifying deduplication support. Built-in SDK retries improve transport resilience, yet the application remains responsible for evaluating business safety first.
 
-### 16.2 Dùng natural key chỉ khi server bảo đảm
+### 16.2 Rely on Natural Keys Only When Enforced Server-Side
 
-Nếu một API tạo resource theo **ResourceName** nhưng cho phép trùng tên, truy vấn bằng name sau timeout không cho biết chắc đâu là resource của request. Nếu API hỗ trợ **caller-provided external ID có unique constraint phía server**, đó mới là một idempotency mechanism mạnh. **Tag/Name chỉ là dấu vết correlation**, không tự tạo atomic uniqueness.
+If an API accepts a `ResourceName` while allowing duplicate names, querying by name after a timeout cannot prove which resource came from which request. Only when an API accepts a **caller-provided external ID guarded by a server-side unique constraint** does that act as a reliable idempotency key. **Tags and Names are correlation clues**, not atomic uniqueness guarantees.
 
-### 16.3 Quá hạn và manual review
+### 16.3 Aging Operations and Manual Review
 
 ~~~text
 State UNKNOWN, 30 minutes after request:
@@ -1020,52 +1020,52 @@ Decision:
   - trace request logs / billing / ActionTrail
 ~~~
 
-Manual review có chi phí vận hành nhưng ít rủi ro hơn việc tạo/xóa nhầm các resource đang phục vụ sản xuất.
+Manual review costs operator time, yet it is far safer than accidentally creating or deleting live production resources.
 
-### 16.4 Biến một API non-idempotent thành workflow có kiểm soát
+### 16.4 Wrapping Non-Idempotent APIs in a Controlled Workflow
 
-Nếu buộc phải gọi API không có ClientToken:
+When forced to invoke an API lacking `ClientToken`:
 
-1. **Preflight:** check resource state, permissions, budget.
-2. **Persist intent:** operation ledger và immutable parameters.
-3. **Single dispatch:** một worker độc quyền, ghi attempt metadata.
-4. **Postflight:** read-only Describe/List/audit để xác nhận postconditions.
-5. **Unknown handling:** không phát lại create nếu outcome chưa thể chứng minh.
-6. **Compensate:** chỉ xóa/thu hồi khi chắc chắn đối tượng và có approval.
-7. **Long-term design:** cân nhắc API khác có idempotency, hoặc domain-level unique identifier nếu sản phẩm hỗ trợ.
+1. **Preflight:** verify resource state, permissions, and budget.
+2. **Persist intent:** store the operation ledger row and immutable parameters.
+3. **Single dispatch:** acquire an exclusive worker lease and record attempt metadata.
+4. **Postflight:** run read-only `Describe`/`List`/audit checks to confirm postconditions.
+5. **Unknown handling:** never replay the write if the outcome cannot be proven.
+6. **Compensate:** delete or roll back only once ownership is confirmed and approved.
+7. **Long-term design:** switch to an API supporting idempotency or a server-enforced domain unique key if the product offers one.
 
-## 17. Bảo mật: token không thay RAM và request signing
+## 17. Security: Tokens Do Not Replace RAM or Request Signing
 
-### 17.1 Phân biệt hai mục đích
+### 17.1 Separating Two Distinct Concerns
 
-**ClientToken** dùng để nhận diện request lặp; nó **không cấp quyền** tạo ECS, không xác thực caller và không phải signature. **RAM role/STS/credentials** xác thực và ủy quyền. **TLS + request signing** bảo vệ giao tiếp với OpenAPI. Một caller không có **ecs:RunInstances** vẫn bị chặn dù token hợp lệ.
+**`ClientToken`** detects duplicate requests; it **grants no permission** to launch ECS instances, proves nothing about caller identity, and is not a signature. **RAM roles/STS/credentials** handle authentication and authorization, while **TLS + request signing** protect OpenAPI communication. A caller lacking **`ecs:RunInstances`** is still rejected even with a valid token.
 
-### 17.2 RAM least privilege
+### 17.2 RAM Least Privilege
 
-| Actor | Permissions cần | Không nên cấp |
+| Actor | Required permissions | Permissions to withhold |
 | --- | --- | --- |
-| Spring API frontend | RDS access/queue publish đúng schema | RAM cloud mutation từ browser |
-| Provision worker | ECS RunInstances/Describe và resource dependencies theo API | FullAccess mọi cloud service |
-| Reconciliation worker | Describe/List/Diagnostics theo tài nguyên account/region | Create/Delete nếu chỉ đọc |
-| Human approver | Xem intent/status, approve resource cost | AccessKey secret hoặc broad RAM admin |
-| Auditor | Read-only operation ledger, ActionTrail, billing inventory | Modify token/spec hoặc delete resource |
-| Cleanup operator | Delete cụ thể theo runbook/ticket | Delete * trong mọi region |
+| Spring API frontend | RDS access / queue publish matching schema | Direct browser-triggered cloud RAM mutations |
+| Provision worker | `ecs:RunInstances`/`Describe` and API-documented dependencies | Broad `*FullAccess` across cloud services |
+| Reconciliation worker | `Describe`/`List`/Diagnostics for scoped account/region | `Create`/`Delete` when read-only suffices |
+| Human approver | Read intent/status, approve resource spend | Raw AccessKey secrets or broad RAM admin |
+| Auditor | Read-only operation ledger, ActionTrail, billing inventory | Mutating tokens/specs or deleting resources |
+| Cleanup operator | Specific approved deletes per runbook/ticket | `Delete *` across all regions |
 
-Một số **create actions yêu cầu wildcard resource scope hoặc dependent actions**, vì tài nguyên chưa tồn tại trước khi tạo; không tự viết một ARN hạn chế sai khiến API bị Forbidden. Dùng **RAM policy simulator, supported condition keys, resource groups, tags, approval gates** và kiểm tra authorization reference của từng operation. [ECS RunInstances RAM authorization](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-runinstances).
+Some **create actions require wildcard resource scope or dependent permissions** because the target resource does not exist before creation; avoid inventing overly restrictive invalid ARNs that cause `Forbidden` failures. Validate policies with the **RAM policy simulator, condition keys, resource groups, tags, approval gates**, and each operation's authorization reference. See [ECS RunInstances RAM authorization](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-runinstances).
 
-### 17.3 Credentials trên ECS/ACK/FC
+### 17.3 Credentials on ECS, ACK, and FC
 
-- **ECS:** ưu tiên **instance RAM role** với STS credentials, không để AccessKey dài hạn trong environment hoặc image.
-- **ACK:** dùng workload identity/RAM Roles for Service Accounts nếu hỗ trợ trong cluster/region, không gán tất cả Pods cùng admin role.
-- **Function Compute:** dùng function execution role cấp quyền đúng cloud API.
-- **Local dev:** dùng credentials provider chain, STS/profile theo công ty; không commit local profile.
-- **CI/CD:** dùng short-lived federation/STS theo khả năng, audit ai trigger provisioning.
+- **ECS:** prefer **instance RAM roles** with short-lived STS credentials; keep long-lived AccessKeys out of environment variables and images.
+- **ACK:** use workload identity / RAM Roles for Service Accounts where supported in your cluster/region rather than giving every Pod an admin role.
+- **Function Compute:** bind a dedicated function execution role scoped to the required cloud APIs.
+- **Local dev:** use the credential provider chain and org-approved STS/profiles; never commit local profiles.
+- **CI/CD:** use short-lived federation/STS where possible and audit who triggers provisioning.
 
-**Không log full Authorization headers, AccessKey ID/Secret, SecurityToken, request signatures hoặc STS credentials.** Token nghiệp vụ có thể được log dưới dạng **hash/fingerprint** nếu cần đối soát; khi gửi ticket nên ưu tiên **RequestId và sanitized metadata**.
+**Never log raw `Authorization` headers, AccessKey ID/Secrets, `SecurityToken` values, request signatures, or STS credentials.** Business tokens can be logged as **hashes/fingerprints** for correlation; when filing support tickets, share **`RequestId` and sanitized metadata**.
 
-### 17.4 Token format và đoán được
+### 17.4 Token Formatting and Predictability
 
-UUID v4 sinh bằng **SecureRandom** trong JDK là lựa chọn phổ biến cho token unique của ECS (36 ASCII ký tự). **Không cần biến ClientToken thành secret authentication**, nhưng cũng không dùng tên đơn hàng có PII/username làm token. Tránh timestamp đơn thuần vì collision khi nhiều Pods cùng tạo request.
+UUID v4 generated via **`SecureRandom`** in the JDK is a common choice for ECS unique tokens (36 ASCII characters). **`ClientToken` need not serve as an auth secret**, yet you should still avoid putting order names containing PII or usernames inside the token. Avoid bare timestamps, which collide across concurrent Pods.
 
 ~~~java
 import java.util.UUID;
@@ -1075,15 +1075,15 @@ String clientToken = UUID.randomUUID().toString();
 // Persist before first call, never regenerate on retry.
 ~~~
 
-Với token phải dùng lại sau sự cố, **durable DB transaction quan trọng hơn thuật toán UUID**; token bảo mật tốt nhưng nằm chỉ trong memory vẫn mất khi Pod chết.
+For tokens reused after crashes, **durable DB transactions matter far more than the UUID generator**; an unpersisted token vanishes on Pod restart.
 
-### 17.5 Không gửi RequestId/ClientToken tự tin qua public client
+### 17.5 Never Leak `RequestId` or `ClientToken` Unchecked to Public Clients
 
-Không phải mọi ClientToken được thiết kế là thông tin bí mật, nhưng một số identifiers có thể cho phép kẻ tấn công correlate hệ thống. Tách **user-facing operationId** khỏi **provider token**, có authorization trên GET status và TTL/retention controls cho API. Tenant A không được tra cứu operation của tenant B chỉ bằng đoán operationId.
+Even when `ClientToken` is not an auth secret, internal identifiers can leak topology or allow enumeration. Separate **user-facing `operationId`** from **provider tokens**, enforce tenant authorization on `GET status`, and enforce TTL/retention controls. Tenant A must never inspect Tenant B's operations by guessing an `operationId`.
 
-## 18. Logs, tracing và metrics cho request outcome UNKNOWN
+## 18. Logs, Tracing, and Metrics for `UNKNOWN` Request Outcomes
 
-### 18.1 Một structured event
+### 18.1 Structured Log Event Example
 
 ~~~json
 {
@@ -1104,27 +1104,27 @@ Không phải mọi ClientToken được thiết kế là thông tin bí mật, 
 }
 ~~~
 
-**Không ghi full credentials/request body** vào logs. Nếu cần copy RequestId cho support, lưu exact RequestId khi có, cùng **account ID đã mask, action, region, time, error code**. Traces lỗi network có thể có những attempts không phát được spans ở server; cần application-level operationId để nối.
+**Never write full credentials or request bodies** into logs. Keep exact `RequestId` values when available for support alongside **masked account ID, action, region, UTC timestamp, and error code**. Network failures may produce attempts lacking server-side spans; an application-level `operationId` ties them together.
 
-### 18.2 Các metric tối thiểu
+### 18.2 Minimum Metrics
 
-| Metric | Ý nghĩa | Alert gợi ý |
+| Metric | Meaning | Suggested alert |
 | --- | --- | --- |
-| **cloud_api_requests_total** | API attempts theo action/status/class | Throttling/error tăng bất thường |
-| **cloud_api_unknown_total** | Kết quả UNKNOWN | Tăng đột biến khi mạng chập chờn |
-| **cloud_api_unknown_age_seconds** | Tuổi operation UNKNOWN lâu nhất | Vượt reconciliation SLO |
-| **cloud_api_retries_total** | Số retries thực sự đã phát | Retry amplification |
-| **cloud_api_idempotency_mismatch_total** | Parameter drift với token cũ | **Alert ngay**, nguy cơ bug nghiêm trọng |
-| **cloud_api_token_reuse_conflict_total** | Hai business ops trùng token | **Alert ngay**, unique invariant |
-| **cloud_api_operations_by_state** | COUNT theo REQUESTED/IN_FLIGHT/... | Stuck operation, lease expiry |
-| **cloud_api_provision_seconds** | API submit → desired resource Ready | p95/p99 SLO |
-| **cloud_api_orphan_resources** | Inventory match không có owner ledger | Resource leak/billing |
-| **cloud_api_reconciliation_actions_total** | Query/replay/manual recovery | Mức phục hồi và chi phí |
-| **cloud_api_billing_unattributed** | Phí resource không map business operation | Escalate |
+| **`cloud_api_requests_total`** | API attempts by action/status/error class | Unexpected spike in throttling/errors |
+| **`cloud_api_unknown_total`** | Outcomes transitioning to `UNKNOWN` | Surge during network instability |
+| **`cloud_api_unknown_age_seconds`** | Age of oldest `UNKNOWN` operation | Exceeds reconciliation SLO |
+| **`cloud_api_retries_total`** | Actual retries emitted | Retry amplification |
+| **`cloud_api_idempotency_mismatch_total`** | Parameter drift with existing token | **Immediate alert**—severe bug risk |
+| **`cloud_api_token_reuse_conflict_total`** | Two business ops colliding on one token | **Immediate alert**—uniqueness violation |
+| **`cloud_api_operations_by_state`** | Count grouped by `REQUESTED`/`IN_FLIGHT`/... | Stuck operations, lease expirations |
+| **`cloud_api_provision_seconds`** | API submit → desired resource `Ready` | p95/p99 SLO |
+| **`cloud_api_orphan_resources`** | Inventory items with no ledger owner | Resource leak / unbilled drift |
+| **`cloud_api_reconciliation_actions_total`** | Query/replay/manual recovery actions | Recovery volume and cost |
+| **`cloud_api_billing_unattributed`** | Billable resources unmapped to operations | Escalate |
 
-Những tên này là **application custom metrics** (Micrometer/OpenTelemetry), **không phải built-in ARMS/CloudMonitor metrics**. Không gắn raw ClientToken, resource ID hay business operation ID làm Prometheus label; **high cardinality** tăng storage/cost và áp lực query.
+These names are **application custom metrics** (Micrometer/OpenTelemetry), **not built-in ARMS/CloudMonitor metrics**. Never attach raw `ClientToken`, resource ID, or business operation ID as Prometheus labels; **high cardinality** inflates storage cost and query pressure.
 
-### 18.3 Timeline điều tra
+### 18.3 Investigation Timeline
 
 ~~~text
 10:00:00.000 RDS operation row created, token T1/spec S1
@@ -1138,41 +1138,41 @@ Những tên này là **application custom metrics** (Micrometer/OpenTelemetry),
 10:00:55.000 App-level postconditions PASS → SUCCEEDED
 ~~~
 
-**Đây là sự kiện minh họa**, không phải thời gian SLA ECS. Không lấy một inventory query rỗng lúc 10:00:10 làm bằng chứng operation failed.
+**Illustrative timeline only**, not ECS SLA guarantees. Never take an empty inventory lookup at 10:00:10 as proof that the operation failed.
 
-### 18.4 Liên hệ ARMS/SLS/ActionTrail
+### 18.4 Connecting ARMS, SLS, and ActionTrail
 
-- **ARMS/OTel:** client spans cho ECS API call, duration, exception class, per-attempt trace links.
-- **Simple Log Service:** structured logs theo operationId, region, action, token fingerprint.
-- **ActionTrail:** audit API events được ghi cho service/region theo hỗ trợ; có độ trễ log cần xét.
-- **CloudMonitor:** quota/instance health và billing-related resource metrics khi có.
-- **Billing Center:** đối soát resource đã tạo vs chi phí của ECS/VPC/EIP/OSS/RDS.
+- **ARMS/OTel:** client spans per ECS API call, duration, exception class, and per-attempt trace links.
+- **Simple Log Service (SLS):** structured logs keyed by `operationId`, region, action, and token fingerprint.
+- **ActionTrail:** audits API events recorded for supported services/regions; account for ingestion delay.
+- **CloudMonitor:** quota, instance health, and billing-related metrics where available.
+- **Billing Center:** reconciles provisioned resources against actual charges across ECS, VPC, EIP, OSS, and RDS.
 
-Không đồng nhất **ActionTrail missing event** với chắc chắn không có side effect; retention, delay, action coverage và quyền đọc có thể giới hạn bằng chứng.
+Never equate **a missing ActionTrail event** with zero side effects; ingestion lag, retention, action coverage, and read permissions can limit audit visibility.
 
-## 19. Chi phí của retry và tài nguyên mồ côi
+## 19. Cost of Retries and Orphan Resources
 
-### 19.1 Duplicate create là lỗi tài chính, không chỉ logic
+### 19.1 Duplicate Provisioning Is a Financial Bug, Not Just Logic
 
-Giả sử một request tạo **3 ECS**; SDK read timeout, worker tạo token mới và phát một request khác cũng Amount=3. Nếu hai request đều được nhận, có thể có **6 ECS** cùng hoạt động, vượt ngân sách dự kiến. **Idempotency token giúp giảm nguy cơ nhưng không xóa nhu cầu kiểm soát quota và billing**.
+Suppose a request spawns **3 ECS instances**; the SDK hits a read timeout, and the worker generates a new token and issues another `Amount=3` call. If both execute, **6 ECS instances** run simultaneously, doubling spend. **`ClientToken` reduces this risk without eliminating the need for quota and billing controls.**
 
 ~~~text
-Ví dụ minh họa, không phải báo giá:
-  3 ECS × 0,20 USD/giờ × 24 giờ = 14,40 USD/ngày
+Illustrative example, not a price quote:
+  3 ECS × $0.20 USD/hour × 24 hours = $14.40 USD/day
 
-Duplicate request tạo thêm 3 ECS:
-  3 ECS × 0,20 USD/giờ × 24 giờ = 14,40 USD/ngày thêm
+Duplicate request adds 3 more ECS:
+  3 ECS × $0.20 USD/hour × 24 hours = $14.40 USD/day extra
 
-Trong 30 ngày với giả định chạy liên tục:
-  14,40 × 30 = 432 USD tiền ECS thừa
+Over 30 days assuming continuous runtime:
+  $14.40 × 30 = $432 USD in wasted ECS compute
 
-Chưa tính disks, EIP, outbound traffic, snapshots,
-images, monitoring và phí dịch vụ liên quan.
+Excluding disks, EIPs, outbound traffic, snapshots,
+images, monitoring, and associated services.
 ~~~
 
-Đơn giá **0,20 USD/giờ là giả định để minh họa tính toán**, không phải giá một loại ECS thực tế. Cần dùng Alibaba Cloud Pricing Calculator theo **region, instance family, charge type, spot/subscription, disk, EIP và usage**.
+The **$0.20/hour unit price is an illustrative assumption**, not a real ECS SKU rate. Consult the Alibaba Cloud Pricing Calculator by **region, instance family, charge type, spot/subscription, disks, EIP, and usage**.
 
-### 19.2 TCO của một logical operation
+### 19.2 TCO of a Logical Operation
 
 ~~~text
 Operation TCO =
@@ -1185,56 +1185,56 @@ Operation TCO =
   + Human incident response and remediation
 ~~~
 
-Nhiều OpenAPI **không có phí riêng cho từng request**, nhưng tài nguyên được tạo **có thể bị tính tiền ngay**. Không khẳng định tất cả Alibaba APIs tính phí per request; xét từng sản phẩm. Một retry tạo duplicate **có thể tốn nhiều tiền hơn hàng nghìn calls read-only**.
+Many OpenAPIs **do not charge per request**, yet created resources **begin accruing charges immediately**. Never claim all Alibaba Cloud APIs bill per request—verify each product. A single retry creating duplicate resources **can cost far more than thousands of read-only calls**.
 
-### 19.3 Governance trước RunInstances
+### 19.3 Governance Before Calling `RunInstances`
 
-- **Budget gate:** định mức số ECS/vCPU/EIP/disks theo tenant/environment.
-- **Preflight quota/capacity:** kiểm tra quotas và availability, nhưng không coi preflight là reservation.
-- **Approval workflow:** charge type/prepaid/long-running instances cần owner phê duyệt.
-- **Tags:** operationId, environment, costCenter, expiry để inventory/reconcile, không dùng PII.
-- **Auto-release/lifecycle:** dùng AutoReleaseTime cho tài nguyên lab khi API và billing mode hỗ trợ.
-- **Orphan scan:** lập lịch đối chiếu resource inventory với operation ledger.
-- **Clean-up approval:** không tự delete theo tag nếu chưa kiểm tra ownership/dependencies.
+- **Budget gates:** cap ECS/vCPU/EIP/disk counts per tenant/environment.
+- **Preflight quota/capacity:** inspect quotas and availability without treating preflight checks as reservations.
+- **Approval workflows:** require owner approval for prepaid/long-lived instances and charge modes.
+- **Tags:** attach `operationId`, environment, `costCenter`, and expiry for reconciliation—never PII.
+- **Auto-release/lifecycle:** configure `AutoReleaseTime` for lab resources when supported by the API and billing mode.
+- **Orphan scans:** periodically cross-check live cloud inventory against the operation ledger.
+- **Cleanup approval:** never delete by tag automatically without verifying ownership and dependencies.
 
-### 19.4 KPI về idempotency
+### 19.4 Idempotency KPIs
 
-| KPI | Mục đích |
+| KPI | Purpose |
 | --- | --- |
-| Logical operations succeeded / attempted | Đánh giá reliability |
-| Unknown operations aging | Phát hiện kết quả mơ hồ kéo dài |
-| Duplicate creates detected | Mục tiêu **0** |
-| Unattributed billable resources | Mục tiêu **0** |
-| Median/p99 time to verified Ready | Theo dõi provisioning SLO |
-| Error budget consumed by OpenAPI call failures | Phân biệt lỗi cloud vs lỗi ứng dụng |
-| Manual reconciliation hours/month | Giá trị cải thiện tự động hóa |
-| Resource cost per verified environment | Unit economics thực |
+| Logical operations succeeded / attempted | Track overall reliability |
+| Aging `UNKNOWN` operations | Detect prolonged ambiguity |
+| Duplicate creates detected | Target **0** |
+| Unattributed billable resources | Target **0** |
+| Median/p99 time to verified `Ready` | Track provisioning SLO |
+| Error budget consumed by OpenAPI call failures | Separate cloud faults from app bugs |
+| Manual reconciliation hours/month | Quantify automation ROI |
+| Resource cost per verified environment | Track true unit economics |
 
-## 20. Lab A — DryRun ECS có và không có ClientToken
+## 20. Lab A — ECS `DryRun` With and Without `ClientToken`
 
-**Mục tiêu:** học request fields, error classification và cách SDK xử lý DryRun **không tạo tài nguyên tính phí**.
+**Goal:** learn request fields, error classification, and how the SDK handles `DryRun` **without provisioning billable resources**.
 
-### 20.1 Chuẩn bị
+### 20.1 Preparation
 
-1. Tài khoản lab, region có ECS, RAM role có quyền đọc ECS và quyền RunInstances để DryRun; API DryRun vẫn có thể cần quyền create thực.
-2. VPC, vSwitch, security group và image IDs **thật trong lab**; không dùng placeholders khi gửi request.
-3. Cài JDK và SDK V2 theo [ECS Java SDK sample](https://www.alibabacloud.com/help/en/ecs/developer-reference/use-sdk-for-java).
-4. Dùng default credential provider chain với role/STS, không dùng root AccessKey.
-5. Bật DryRun=true và **chưa gửi RunInstances với DryRun=false** trong bài này.
+1. Lab account, ECS-enabled region, and a RAM role granted ECS read permissions plus `RunInstances` for `DryRun` (note `DryRun` checks may still require create permissions).
+2. Valid **real lab** VPC, vSwitch, security group, and image IDs; do not send raw placeholders.
+3. Install JDK and SDK V2 per [ECS Java SDK sample](https://www.alibabacloud.com/help/en/ecs/developer-reference/use-sdk-for-java).
+4. Use the default credential provider chain with a role/STS—never a root AccessKey.
+5. Set `DryRun=true` and **do not execute `RunInstances` with `DryRun=false`** in this lab.
 
-### 20.2 Kịch bản kiểm tra
+### 20.2 Test Scenarios
 
-| Case | Request | Kết quả mong đợi |
+| Case | Request | Expected result |
 | --- | --- | --- |
-| A1 | Hợp lệ, DryRun=true, ClientToken=T1 | **DryRunOperation** nghĩa precheck pass; không tạo ECS |
-| A2 | Invalid vSwitch ID, DryRun=true | Error của parameter/resource phù hợp |
-| A3 | Role không có quyền RunInstances | Authorization error, không tạo ECS |
-| A4 | Retry sau network timeout | Giữ token T1; DryRun không đánh giá create success |
-| A5 | Same token nhưng thay image/instance type | Ghi nhận parameter drift ở app; không thực hiện write |
+| A1 | Valid, `DryRun=true`, `ClientToken=T1` | **`DryRunOperation`** confirms precheck passed; no ECS created |
+| A2 | Invalid vSwitch ID, `DryRun=true` | Appropriate parameter/resource error |
+| A3 | Role lacking `RunInstances` permission | Authorization error, no ECS created |
+| A4 | Retry after simulated network timeout | Keep token `T1`; `DryRun` never signals actual create completion |
+| A5 | Same token with altered image/instance type | App detects parameter drift; never executes write |
 
-**Không khẳng định idempotent mismatch sẽ xuất hiện cho các DryRun requests**; chế độ preflight có thể xử lý khác create thật. Phần mạnh của A5 là **operation ledger tự phát hiện spec mismatch** trước khi gọi API.
+**Do not assume `IdempotentParameterMismatch` will trigger on `DryRun` calls**; preflight validation can handle tokens differently than real creates. The key check in A5 is that the **application ledger catches spec mismatch** before calling the API.
 
-### 20.3 Bằng chứng cần nộp
+### 20.3 Evidence to Submit
 
 ~~~yaml
 lab: ecs-openapi-dryrun
@@ -1252,13 +1252,13 @@ evidence:
   - resource-inventory-before-after
 ~~~
 
-Đây là **phiếu báo cáo lab**, không phải Alibaba Cloud OpenAPI JSON. Xác minh cuối cùng trong ECS Console/resource inventory và billing.
+This is a **lab submission template**, not an Alibaba Cloud OpenAPI JSON payload. Verify final counts in ECS Console, resource inventory, and Billing.
 
-## 21. Lab B — Mô phỏng ACK lost nhưng server đã xử lý
+## 21. Lab B — Simulating Lost ACKs After Server Processing
 
-**Mục tiêu:** không cần tạo tài nguyên Cloud thật; xây một **fake OpenAPI server/adapter** trong unit/integration test, xử lý request ở server nhưng làm rớt response.
+**Goal:** without launching real cloud resources, build a **fake OpenAPI server/adapter** in unit/integration tests that processes requests server-side yet drops the HTTP response.
 
-### 21.1 Tình huống
+### 21.1 Scenario
 
 ~~~mermaid
 sequenceDiagram
@@ -1277,9 +1277,9 @@ sequenceDiagram
   W->>DB: SUCCEEDED
 ~~~
 
-### 21.2 Fake server behavior
+### 21.2 Fake Server Behavior
 
-Implement một stub có in-memory/durable fake store theo token:
+Implement a stub with an in-memory/durable fake store keyed by token:
 
 ~~~text
 POST /fake/create
@@ -1298,45 +1298,45 @@ GET /fake/resources/R1
   after programmed delay: Running
 ~~~
 
-**Đây là mock semantics do lab tự thiết kế**, không phải đặc tả toàn Alibaba Cloud. Mục tiêu chứng minh client state machine không create duplicate khi lỗi transport.
+**These are lab-designed mock semantics**, not an official spec for all Alibaba Cloud services. They demonstrate that the client state machine avoids duplicates under transport failures.
 
-### 21.3 Thử nghiệm kỳ vọng
+### 21.3 Expected Checks
 
-| Input | Điều mong đợi |
+| Input | Expected behavior |
 | --- | --- |
-| First call dropped response | Operation → UNKNOWN; fake resource R1 vẫn tồn tại |
-| Same token/same spec retry | Trả lại R1, không tạo R2 |
-| Same token/different spec | Client 409 hoặc fake server mismatch, không tạo R2 |
-| Worker crash sau send | Worker mới đọc T1/S1 từ DB rồi hồi phục |
-| Worker crash sau response trước persist | Same-token retry khôi phục R1 |
-| Two workers race for lease | Cùng operation row/token; fencing cũ không ghi đè |
-| GET ban đầu NotFound | Bounded observe; không khẳng định FAILED |
-| Postcondition Ready delayed | Không trả SUCCEEDED trước khi R1 Ready |
-| Unknown deadline expired | RECONCILE_REQUIRED và alert, không new token |
+| First call dropped response | Operation → `UNKNOWN`; fake resource `R1` exists on fake server |
+| Same token / same spec retry | Returns `R1`; never creates `R2` |
+| Same token / different spec | Client rejects with `409` or fake server returns mismatch; never creates `R2` |
+| Worker crashes after dispatch | Restarted worker loads `T1`/`S1` from DB and recovers |
+| Worker crashes after response before persist | Same-token retry recovers `R1` |
+| Two workers race for lease | Share the same operation row/token; stale fence fails update |
+| Initial `GET` returns `NotFound` | Bounded observation window; does not prematurely mark `FAILED` |
+| `Ready` postcondition delayed | Never returns `SUCCEEDED` before `R1` reaches `Ready` |
+| `UNKNOWN` deadline expires | Transitions to `RECONCILE_REQUIRED` + alerts; never mints a new token |
 
-### 21.4 Fault injection ở đâu?
+### 21.4 Where to Inject Faults?
 
-- Ở **test proxy/mock adapter**, không dùng production NAT/VPC fault injection.
-- Có thể dùng HTTP client test double để throw SocketTimeoutException sau khi fake server đã commit.
-- Dùng JUnit/Mockito/WireMock/Testcontainers hoặc framework test đã có; không cài hay chạy tooling trong worker STEP 4.
-- Inject crash trước/sau DB commit và API call, xác minh unique constraints.
-- Kiểm thử retry jitter bằng fake clock thay vì Thread.sleep dài.
+- Inside the **test proxy or mock adapter**, never by injecting faults into production NAT/VPC paths.
+- Use an HTTP client test double that throws `SocketTimeoutException` right after the fake server commits.
+- Use JUnit/Mockito/WireMock/Testcontainers or your existing test framework.
+- Inject crashes before and after DB commits and API calls to verify unique constraints.
+- Test retry jitter using a fake clock rather than long `Thread.sleep` pauses.
 
-**Không coi unit test mock là chứng minh Alibaba Cloud cụ thể hỗ trợ token vô thời hạn**. Còn phải kiểm tra API reference/SDK behavior trong staging.
+**Never treat mock tests as proof that a specific Alibaba Cloud service honors tokens forever.** Always verify official API documentation and staging behavior.
 
-## 22. Lab C — Tạo VPC nhỏ và đối soát trạng thái, có phê duyệt
+## 22. Lab C — Provisioning a Small VPC and Reconciling State (With Approval)
 
-**Mục tiêu:** trong tài khoản lab được phê duyệt, gọi **CreateVpc(ClientToken=T1)**, rồi xem **DescribeVpcAttribute** để phân biệt API accepted với VPC Created. Có thể thay bằng DryRun nếu không được phép tạo tài nguyên.
+**Goal:** in an approved lab account, invoke **`CreateVpc(ClientToken=T1)`**, then poll **`DescribeVpcAttribute`** to distinguish API acceptance from VPC `Created`. Substitute `DryRun` if resource creation is not permitted.
 
-### 22.1 Điều kiện trước khi chạy
+### 22.1 Prerequisites
 
-- Region, namespace/tags và CIDR được team network duyệt, không overlap VPC hiện có hoặc kế hoạch kết nối hybrid.
-- RAM role được cấp **vpc:CreateVpc**, **vpc:DescribeVpcAttribute** cùng dependent permissions.
-- Người dùng đã xem **quota/cost của VPC, NAT/EIP/vSwitch/route**; không tự sinh NAT/EIP trong lab.
-- OperationId/T1 và immutable CidrBlock/VpcName đã lưu RDS trước request.
-- Có **cleanup plan** cho resources phát sinh, kiểm tra dependencies trước khi delete.
+- Region, namespace/tags, and CIDR approved by networking team without overlapping existing VPCs or hybrid links.
+- RAM role granted **`vpc:CreateVpc`**, **`vpc:DescribeVpcAttribute`**, and required dependent permissions.
+- Reviewers have checked **quotas/costs for VPC, NAT, EIP, vSwitch, and routes**; do not spin up NAT/EIPs unnecessarily.
+- `OperationId`/`T1` and immutable `CidrBlock`/`VpcName` persisted in RDS before the call.
+- Defined **cleanup plan** verifying dependencies before deletion.
 
-### 22.2 Java request object minh họa
+### 22.2 Illustrative Java Request Object
 
 ~~~java
 import com.aliyun.vpc20160428.models.CreateVpcRequest;
@@ -1347,41 +1347,41 @@ CreateVpcRequest req = new CreateVpcRequest()
     .setVpcName("vpc-idempotency-lab")
     .setClientToken(persistedClientToken);
 
-// Tạo VPC thật có thể phát sinh chi phí/liên quan quota.
-// Client VPC phải được cấu hình đúng region/endpoint/RAM role.
+// Creating a real VPC may incur quota/cost impact.
+// Configure VPC client with proper region/endpoint/RAM role.
 // vpcClient.createVpcWithOptions(req, runtime);
-// Persist VpcId từ response trước khi poll DescribeVpcAttribute.
+// Persist VpcId from response before polling DescribeVpcAttribute.
 ~~~
 
-**Đây là đoạn minh họa cần SDK module VPC và code tạo client**, không có credentials đầy đủ. Khi nhận VpcId, status operation thành ACKNOWLEDGED; chỉ khi DescribeVpcAttribute báo **Created**, xét postconditions mới SUCCEEDED. Nếu timeout trước response, **giữ token**; không đặt VpcName giống nhau rồi dùng name làm bằng chứng unique.
+**This snippet requires the VPC SDK module and client setup**, omitting full credentials wiring. Once `VpcId` arrives, set operation status to `ACKNOWLEDGED`; only transition to `SUCCEEDED` after `DescribeVpcAttribute` reports **`Created`** and postconditions pass. On timeout before response, **preserve the token**; never rely on identical `VpcName` strings as proof of uniqueness.
 
-### 22.3 Case đặc thù
+### 22.3 Specific Edge Cases
 
-- **Không truyền ClientToken:** docs VPC cho biết mỗi request có RequestId riêng làm token mặc định; retry có nguy cơ tạo VPC khác.
-- **TOKEN_PROCESSING:** cùng token đang được xử lý, chờ với backoff.
-- **Same token + spec changed:** điều tra mismatch; đừng đổi token để trốn lỗi.
-- **VPC Creating lâu:** không tạo một VPC thay thế khi chỉ chưa đạt Ready.
-- **VPC Created nhưng backend DB write fail:** same-token retry/Describe phục hồi VpcId và ledger.
-- **Quota denied:** sửa quota/capacity trước, quyết định thao tác mới chỉ khi đã xác minh kết quả trước.
+- **Omitting `ClientToken`:** VPC docs note each request defaults to using its own `RequestId` as token; retries risk provisioning a second VPC.
+- **`TOKEN_PROCESSING`:** the prior request with that token is still in progress—back off and wait.
+- **Same token + altered spec:** investigate mismatch; never swap tokens to work around it.
+- **VPC stays `Creating` for a while:** never create an alternate VPC merely because it is not `Created` yet.
+- **VPC created yet backend DB write fails:** same-token retry or `Describe` recovers `VpcId` into the ledger.
+- **Quota denied:** fix quotas/capacity first, then start a new logical operation only after confirming prior state.
 
 ### 22.4 Cleanup
 
-Chỉ xóa VPC do lab tạo **sau khi kiểm tra vSwitch/ENI/NAT/EIP/routes/dependencies** và có approval. Ghi VpcId, operationId, owner, thời gian tạo/xóa và xác minh billing/inventory. **Không chạy mass-delete** theo prefix một mình.
+Delete the lab VPC **only after verifying no vSwitches, ENIs, NAT gateways, EIPs, routes, or dependent resources remain** and obtaining approval. Log `VpcId`, `operationId`, owner, creation/deletion timestamps, and reconcile billing/inventory. **Never run blind mass deletes** solely by name prefix.
 
-## 23. SDK V1, SDK V2 và SDK bất đồng bộ: đừng trộn retry semantics
+## 23. SDK V1, SDK V2, and Async SDK: Never Mix Retry Semantics
 
-Alibaba Cloud có nhiều thế hệ SDK Java. **V2 Darabonba/Tea** trong bài này không giống **SDK V1** dùng các kiểu DefaultAcsClient/IAcsClient, cũng không mặc định có cùng retry policy với **Java asynchronous SDK**.
+Alibaba Cloud maintains multiple Java SDK generations. **V2 Darabonba/Tea** used in this lesson differs from **SDK V1** (`DefaultAcsClient`/`IAcsClient`), and also differs in default retry policy from the **Java asynchronous SDK**.
 
-| SDK | Định dạng gọi điển hình | Retry/timeout policy | Chú ý |
+| SDK | Typical call style | Retry/timeout policy | Key note |
 | --- | --- | --- | --- |
-| **SDK V1 (legacy)** | DefaultAcsClient + product request models | RetryPolicy core V4.6.x hoặc request overrides | Không dùng RuntimeOptions của V2 |
-| **Java SDK V2 (Tea/Darabonba)** | Product Client + operationWithOptions | RuntimeOptions/autoretry/maxAttempts | Ví dụ chính của bài |
-| **Java Async SDK (Darabonba core)** | AsyncClient + overrideConfiguration | RetryPolicy/RequestConfiguration | Default retry/timeout có thể khác V2 |
-| **Handwritten HTTP/OpenAPI** | Raw HTTP request + signature algorithm | Do team tự định nghĩa | Phải ký request chính xác, bảo vệ nonce/clock/auth |
+| **SDK V1 (legacy)** | `DefaultAcsClient` + product request models | `RetryPolicy` in core V4.6.x or request overrides | Does not use V2 `RuntimeOptions` |
+| **Java SDK V2 (Tea/Darabonba)** | Product `Client` + `*WithOptions` | `RuntimeOptions`/`autoretry`/`maxAttempts` | Primary focus of this lesson |
+| **Java Async SDK (Darabonba core)** | `AsyncClient` + `overrideConfiguration` | `RetryPolicy`/`RequestConfiguration` | Default retries/timeouts can differ from V2 sync |
+| **Handwritten HTTP/OpenAPI** | Raw HTTP requests + manual signing | Team-defined | Must sign accurately and guard nonce/clock/auth |
 
-Theo [V1 Java retry configuration](https://www.alibabacloud.com/help/en/sdk/developer-reference/configuration-for-retries-1), V1 hỗ trợ chính sách dựa trên exceptions, status codes và response headers ở SDK core phù hợp. Theo [Java Async SDK retry](https://www.alibabacloud.com/help/en/sdk/developer-reference/configure-retry-policy) (06/2026), AsyncClient dùng **RetryPolicy** riêng. Không chuyển cấu hình RuntimeOptions.autoretry sang AsyncClient mà không đọc API của SDK đó.
+Per [V1 Java retry configuration](https://www.alibabacloud.com/help/en/sdk/developer-reference/configuration-for-retries-1), V1 supports policies driven by exceptions, status codes, and response headers in compatible core versions. Per [Java Async SDK retry](https://www.alibabacloud.com/help/en/sdk/developer-reference/configure-retry-policy) (06/2026), `AsyncClient` uses its own **`RetryPolicy`**. Never port `RuntimeOptions.autoretry` assumptions blindly to `AsyncClient` without inspecting that SDK's API.
 
-### 23.1 Bất đồng bộ ở client khác bất đồng bộ ở cloud resource
+### 23.1 Client Asynchrony Differs From Cloud Resource Asynchrony
 
 ~~~text
 Java async client:
@@ -1395,22 +1395,22 @@ ECS control plane:
 These are TWO different async boundaries.
 ~~~
 
-**CompletableFuture completed không đồng nghĩa ECS Running**, cũng như CompletableFuture timed out không chứng minh cloud operation bị huỷ. Nếu app cancel future, request đã rời process có thể tiếp tục chạy phía server.
+**`CompletableFuture` completion does not mean ECS is `Running`**, just as a `CompletableFuture` timeout does not prove the cloud operation canceled. Canceling the future leaves any outbound request free to complete server-side.
 
-### 23.2 Khi nâng version SDK
+### 23.2 When Upgrading SDK Versions
 
-1. Pin product SDK artifact và Tea runtime/credential dependencies cùng BOM/versions được hỗ trợ.
-2. Kiểm tra **request models** còn ClientToken, field default/serialization và naming có thay đổi không.
-3. Kiểm tra **RetryPolicy defaults**: maxAttempts, retry conditions, backoff, error mapping.
-4. Kiểm tra connect/read timeout precedence, proxy/TLS và credential chain.
-5. Chạy các test **timeout after server commit, duplicate request, parameter drift**.
-6. Canary trên staging, quan sát actual attempt count, error classification và billing.
+1. Pin product SDK artifacts alongside Tea runtime and credential dependencies using compatible BOMs/versions.
+2. Check **request models** for changes to `ClientToken`, field defaults, serialization, or naming.
+3. Check **`RetryPolicy` defaults**: `maxAttempts`, retry conditions, backoff formulas, and error mapping.
+4. Verify connect/read timeout precedence, proxy/TLS settings, and the credential chain.
+5. Re-run tests for **timeout after server commit, duplicate requests, and parameter drift**.
+6. Canary in staging while monitoring actual attempt counts, error classification, and billing.
 
-## 24. Multi-region, cross-account và token lifecycle
+## 24. Multi-Region, Cross-Account, and Token Lifecycle
 
-### 24.1 Một business operation có thể gọi nhiều API
+### 24.1 One Business Operation Calling Multiple APIs
 
-Provision environment gồm:
+Provisioning an environment may involve:
 
 ~~~text
 O1: CreateVpc in region A
@@ -1420,45 +1420,45 @@ O4: RunInstances in region A
 O5: Attach security rules and tag resources
 ~~~
 
-**Không dùng một ClientToken duy nhất cho cả năm independent OpenAPI actions như thể chúng là một atomic transaction.** Mỗi step/action cần **một logical operation record và token riêng** nếu API hỗ trợ, lưu resource IDs/parent dependencies. Orchestrator (CloudFlow hoặc custom Spring Boot workflow) quản lý bước kế tiếp, retry/rollback/compensation phù hợp.
+**Never reuse a single `ClientToken` across all five independent OpenAPI calls as though they formed one atomic transaction.** Each step/action needs **its own logical operation record and token** where supported, tracking resource IDs and parent dependencies. An orchestrator (CloudFlow or custom Spring Boot workflow) coordinates subsequent steps, retries, rollbacks, and compensation.
 
-### 24.2 Chuyển region là đổi logical operation
+### 24.2 Switching Regions Changes the Logical Operation
 
-Nếu cấu hình ban đầu region A nhưng retry được gửi sang region B vì default Config đổi, đây **không phải retry same parameters**. Application ledger phải khóa **region, account, action, spec**; tạo vùng B chỉ khi có failover/provisioning plan được chấp thuận, không vì DNS/router fallback tự chuyển. Hai regions có inventory/billing và token scopes riêng.
+If initial configuration targeted region A and a retry routes to region B because a default `Config` shifted, that is **not retrying the same parameters**. Lock **region, account, action, and spec** in the application ledger; deploy to region B only via an approved failover plan, never silently through DNS/router fallbacks. Separate regions maintain independent inventories, billing, and token scopes.
 
-### 24.3 Cross-account role và authorization
+### 24.3 Cross-Account Roles and Authorization
 
-**Token giống nhau không chuyển quyền giữa các accounts.** Dùng AssumeRole/STS theo đúng account owner, action và region; caller phải kiểm tra destination account/role trước khi gọi. Nếu request tạo ECS đã thành công trong Account A nhưng retry với token tương tự ở Account B, hậu quả có thể là hai environments độc lập. **Account ID phải là field bất biến** của operation record.
+**Reusing a token never transfers authorization across accounts.** Use `AssumeRole`/STS matched to the right account owner, action, and region, verifying destination account and role before dispatching. Replaying a token that succeeded in Account A against Account B can spin up a duplicate environment. **`Account ID` must be an immutable field** on the operation record.
 
-### 24.4 Retention không được suy đoán
+### 24.4 Never Guess Token Retention Windows
 
-Một số sản phẩm có idempotency retention window, nhưng **không áp một số giờ/ngày chung** cho ECS/VPC/RDS và mọi API. Nếu worker ngủ lâu hơn thời hạn server dedup, **same ClientToken có thể không còn đủ để ngăn tạo lại**. Khi operation UNKNOWN vượt window được sản phẩm công bố, ưu tiên **resource/audit/billing reconciliation** và manual review thay vì gửi lại create. App ledger giữ record tới khi đủ hậu kiểm, dù cloud token đã hết tác dụng.
+Some products define an idempotency retention window, yet **no single hour/day rule applies universally** across ECS, VPC, RDS, and all APIs. If a worker pauses longer than the server deduplication window, **reusing `ClientToken` may no longer stop duplicates**. Once an `UNKNOWN` operation exceeds the product's published window, prioritize **resource/audit/billing reconciliation** and manual review rather than replaying create calls. Retain ledger records until verification finishes, even after cloud tokens expire.
 
-### 24.5 Giữ nguyên signed request hay signed fields?
+### 24.5 Reusing Signed Requests vs. Preserving Business Parameters
 
-Trên RPC, **ClientToken và business parameters giữ nguyên**, còn signature nonce/timestamp/signature phải được tái tạo cho attempt mới. Không lưu một raw signed URL từ attempt đầu rồi gửi lại nguyên xi sau hàng giờ; nó có thể thất bại vì timestamp/replay protection. **Java SDK V2 nên nhận immutable request model/spec và tự tạo signature hợp lệ**.
+On RPC calls, keep **`ClientToken` and business parameters fixed**, while regenerating `SignatureNonce`, `Timestamp`, and `Signature` on every retry. Never cache a raw signed URL from attempt 1 and replay it hours later—it will fail timestamp and replay checks. **Pass an immutable request model/spec to Java SDK V2 and let it generate fresh signatures.**
 
-## 25. Runbook xử lý request outcome UNKNOWN
+## 25. Runbook for Handling `UNKNOWN` Request Outcomes
 
-### 25.1 Ma trận triệu chứng – bằng chứng – hành động
+### 25.1 Symptom – Evidence – Action Matrix
 
-| Triệu chứng | Bằng chứng cần | Hành động |
+| Symptom | Evidence needed | Action |
 | --- | --- | --- |
-| **TeaUnretryableException timeout** sau RunInstances | operationId, token/spec, timestamp, attempts | Mark UNKNOWN; reconcile/same-token retry |
-| **IdempotentParameterMismatch** | Original spec hash và current requested fields | Dừng, tìm parameter drift hoặc token collision |
-| **IdempotentProcessing** / **TOKEN_PROCESSING** | API/action/region/token, time window | Backoff + observe; không đổi token |
-| HTTP 200 nhưng instance chưa Running | Instance IDs + Describe status | ACKNOWLEDGED, poll/alert |
-| ECS capacity insufficient | API error, quotas, selected instance family | Đánh giá terminal failure, inventory và new operation plan |
-| VPC CreateVpc response lost | ClientToken, region, CIDR, create timeline | Same-token recovery hoặc inventory |
-| SDK 403 khi retry | RAM role, endpoint/region, STS expiry | Sửa auth, giữ logical operation |
-| Duplicate resource IDs xuất hiện | Tags/owners/billing/ledger | Quarantine, ngừng dispatch, review cleanup |
-| Worker lease expired | Lease/fence, SDK attempts, token | Reclaim same op, không new token |
-| Operation ACKNOWLEDGED mãi | Describe, system history events, quotas | Reconcile lifecycle, check async failure |
-| Request ID không có sau timeout | TraceId, account, time, token fingerprint | RequestId có thể mất; không kết luận chưa gửi |
-| Inventory query không thấy resource | Pagination/permissions/eventual consistency | Query lại có bounds; manual review khi hết window |
-| Billing tăng nhưng app báo FAILED | Resource inventory vs op ledger | Incident orphan scan, stop unnecessary resource với approval |
+| **`TeaUnretryableException` timeout** after `RunInstances` | `operationId`, token/spec, timestamp, attempts | Mark `UNKNOWN`; reconcile or same-token retry |
+| **`IdempotentParameterMismatch`** | Original spec hash vs. current requested fields | Halt, locate parameter drift or token collision |
+| **`IdempotentProcessing`** / **`TOKEN_PROCESSING`** | API/action/region/token, time window | Backoff + observe; never alter token |
+| HTTP 200 yet instance not `Running` | Instance IDs + `Describe` status | Mark `ACKNOWLEDGED`, poll/alert |
+| Insufficient ECS capacity | API error, quotas, chosen instance family | Evaluate terminal failure, inventory, and new plan |
+| VPC `CreateVpc` response lost | `ClientToken`, region, CIDR, create timeline | Same-token recovery or inventory check |
+| SDK 403 on retry | RAM role, endpoint/region, STS expiry | Fix auth while preserving logical operation |
+| Duplicate resource IDs detected | Tags/owners/billing/ledger | Quarantine, pause dispatch, review cleanup |
+| Worker lease expired | Lease/fence, SDK attempts, token | Reclaim same operation, never mint new token |
+| Operation stuck `ACKNOWLEDGED` indefinitely | `Describe`, system history events, quotas | Reconcile lifecycle, check async failures |
+| Missing `RequestId` after timeout | `TraceId`, account, time, token fingerprint | `RequestId` can be missing; never assume request never sent |
+| Inventory query finds no resource | Pagination/permissions/eventual consistency | Retry query with bounds; manual review past window |
+| Billing increases while app shows `FAILED` | Cloud inventory vs. op ledger | Run orphan scan incident, stop unneeded resources with approval |
 
-### 25.2 Runbook theo bước
+### 25.2 Step-by-Step Runbook
 
 ~~~text
 Step 1  Find tenant/operationId, immutable action/region/account/spec/token.
@@ -1473,248 +1473,248 @@ Step 9  Update SUCCEEDED / definitive FAILED / RECONCILE_REQUIRED.
 Step 10 Close ticket after reconciliation and controlled cleanup.
 ~~~
 
-**Không thực hiện DeleteInstances hoặc DeleteVpc chỉ vì một request create bị timeout.** Xóa resource cần xác định ownership/dependency và có phê duyệt. Tài nguyên có thể đã được người khác sử dụng hoặc phục vụ một environment thực.
+**Never execute `DeleteInstances` or `DeleteVpc` merely because a create call timed out.** Deletion requires verifying ownership, dependencies, and obtaining approval—the resource might already serve a real environment.
 
-### 25.3 Khi nào cần escalations?
+### 25.3 When to Escalate
 
-- IdempotentParameterMismatch xuất hiện thường xuyên dù app ledger có hash bất biến.
-- Có hai resource IDs khác nhau sau cùng một token/spec trong cùng scope bảo đảm.
-- SDK retry condition không khớp tài liệu sản phẩm/phiên bản.
-- OpenAPI không trả RequestId, cloud inventory/audit không có bằng chứng đủ và phí đang phát sinh.
-- Resource xuất hiện nhưng owner/account/region không đúng intent.
-- Same-token retry quá thời hạn, không biết dedup window còn hiệu lực.
-- Có nhiều business operations đụng nhau (concurrent create/delete/modify) trên cùng resource.
+- `IdempotentParameterMismatch` occurs repeatedly despite an immutable spec hash in the ledger.
+- Two distinct resource IDs appear from the same token/spec within the documented guarantee window.
+- SDK retry behavior contradicts product/version documentation.
+- OpenAPI returns no `RequestId`, inventory/audit lack evidence, and charges are accruing.
+- A resource exists whose owner/account/region mismatches intent.
+- Same-token retry exceeded the documented window and deduplication validity is uncertain.
+- Multiple business operations collide (concurrent create/delete/modify) on one resource.
 
-Gửi Alibaba Cloud Support **sanitized**: account/region/action, approximate time UTC, request IDs nếu có, error codes, SDK version, caller RAM role ARN đã mask, resource IDs liên quan và token fingerprint. Không gửi raw AccessKey/STS/session token, full signed request, private key hay payload nhạy cảm.
+Send Alibaba Cloud Support **sanitized diagnostics**: account/region/action, approximate UTC timestamp, `RequestId` values if present, error codes, SDK version, masked caller RAM role ARN, affected resource IDs, and token fingerprint. Never transmit raw AccessKeys, STS session tokens, full signed requests, private keys, or sensitive payloads.
 
-### 25.4 Dừng vận hành khi thấy rủi ro trùng tiền
+### 25.4 Halt Operations Upon Duplicate Spend Risk
 
-Nếu client tạo 2 ECS hoặc renew 2 lần:
+If a client creates 2 ECS instances or renews twice:
 
-1. Tạm dừng **new create/renew dispatch** của workflow bị lỗi.
-2. Bảo toàn operation ledger/logs và cloud resource inventory.
-3. Xác định tài nguyên nào thuộc logical operation nào bằng IDs, timeline, tags, RequestIds, billing.
-4. Kiểm tra workloads có đang chạy trên resource mới không.
-5. Đề xuất cleanup/credit/refund hoặc reconciliation có owner phê duyệt.
-6. Sửa root cause: token regenerated, lost row, retries nhiều tầng, spec drift hoặc concurrent workers.
-7. Chạy lại fault-injection regression suite trước mở lại dispatch.
+1. Pause **new create/renew dispatching** for the affected workflow.
+2. Preserve the operation ledger, logs, and cloud resource inventory.
+3. Map each resource to its logical operation via IDs, timeline, tags, `RequestId` values, and billing.
+4. Check whether live workloads are already running on the extra resource.
+5. Propose cleanup, credit/refund requests, or reconciliation with owner approval.
+6. Fix the root cause: regenerated token, lost row, stacked retries, spec drift, or racing workers.
+7. Re-run the fault-injection regression suite before re-enabling dispatch.
 
-## 26. Bài tập tình huống và lời giải định hướng
+## 26. Case Exercises and Guided Solutions
 
-### Tình huống A — Timeout khi tạo ECS
+### Case A — Timeout Creating an ECS Instance
 
-Java SDK gọi RunInstances với **ClientToken=T1** và Amount=1, bị read timeout. Một phút sau DescribeInstances chưa thấy resource.
+The Java SDK calls `RunInstances` with **`ClientToken=T1`** and `Amount=1`, hitting a read timeout. One minute later, `DescribeInstances` does not return the instance yet.
 
-1. Trạng thái operation nên là FAILED hay UNKNOWN?
-2. Có nên tạo T2 để thử nhanh hơn không?
-3. Nếu same-token retry trả InstanceId=i-1, bước tiếp theo là gì?
-4. Khi i-1 vẫn Pending, API status cho client thế nào?
-5. Nếu Describe không thấy i-1 trong 5 giây, điều đó có chứng minh ECS chưa tạo không?
+1. Should operation state be `FAILED` or `UNKNOWN`?
+2. Should you mint `T2` to try faster?
+3. If a same-token retry returns `InstanceId=i-1`, what is the next step?
+4. While `i-1` stays `Pending`, what status should the API return to callers?
+5. If `Describe` fails to show `i-1` within 5 seconds, does that prove no ECS was launched?
 
-**Gợi ý:** UNKNOWN, không tạo token mới; same-token/same-spec retry, persist resource ID, poll DescribeInstanceStatus tới Running và kiểm tra postconditions.
+**Guidance:** Mark `UNKNOWN`, never mint a new token; run a same-token/same-spec retry, persist the resource ID, poll `DescribeInstanceStatus` until `Running`, and verify postconditions.
 
-### Tình huống B — IdempotentParameterMismatch sau rollout
+### Case B — `IdempotentParameterMismatch` After a Rollout
 
-Worker A lưu token T1 với instanceType g6.large. Worker B sau deployment tự đổi default instanceType thành g7.large nhưng dùng lại token T1.
+Worker A saved token `T1` with `instanceType=g6.large`. After deployment, Worker B defaults `instanceType` to `g7.large` while reusing token `T1`.
 
-1. Cloud trả lỗi nào theo ECS idempotency docs?
-2. Vì sao không nên đổi token để request đi qua?
-3. Thiết kế immutable request spec/hash thế nào?
-4. Default fields nên materialize lúc nào?
-5. Nếu doanh nghiệp thực sự muốn g7.large, tạo operation nào?
+1. Which error does Alibaba Cloud return per ECS idempotency docs?
+2. Why shouldn't you swap the token to push the request through?
+3. How should the immutable request spec/hash be structured?
+4. When should default fields be materialized?
+5. If the business genuinely wants `g7.large`, what operation should be created?
 
-**Gợi ý:** stop và báo **parameter drift**, giữ original S1. Tạo operation mới chỉ theo approved change sau khi xác minh trạng thái resource của T1.
+**Guidance:** halt and report **parameter drift**, keeping original spec `S1`. Launch a brand-new approved operation only after verifying the resource state tied to `T1`.
 
-### Tình huống C — SignatureNonce và ClientToken
+### Case C — `SignatureNonce` vs. `ClientToken`
 
-Một developer lưu raw signed URL của RunInstances rồi gửi lại đúng URL khi read timeout, không đổi nonce/timestamp.
+A developer saves the raw signed URL of `RunInstances` and replays the exact URL on read timeout without changing nonce or timestamp.
 
-1. ClientToken nào phải giữ?
-2. Những tham số ký RPC nào phải thay?
-3. Replay prevention có khác business idempotency không?
-4. SDK V2 giúp phần nào?
-5. Nếu URL bị log ra SLS public, rủi ro gì?
+1. Which `ClientToken` must stay identical?
+2. Which RPC signing parameters must change?
+3. How does replay prevention differ from business idempotency?
+4. Which part does SDK V2 automate?
+5. What is the risk if that raw URL is printed to public SLS logs?
 
-**Gợi ý:** giữ token và business params, ký lại request với nonce/timestamp/signature mới. Không lưu nguyên signed URL vào logs.
+**Guidance:** preserve the token and business params while re-signing with a fresh nonce, timestamp, and signature. Never log raw signed URLs.
 
-### Tình huống D — CreateVpc không truyền token
+### Case D — `CreateVpc` Without Passing a Token
 
-App gọi CreateVpc nhưng không chỉ định ClientToken, HTTP response bị mất. App gọi lại giống hệt.
+An app invokes `CreateVpc` without specifying `ClientToken`, loses the HTTP response, and replays the identical call.
 
-1. Theo docs VPC 2026, server dùng gì làm token mặc định?
-2. Vì sao request thứ hai có thể được xem là một thao tác khác?
-3. Nếu VPC tên giống nhau, có chắc đó là một VPC không?
-4. Cần kiểm tra trạng thái Creating/Created thế nào?
-5. Ledger cần thêm field nào?
+1. Per 2026 VPC docs, what does the server default the token to?
+2. Why can the second request be treated as a separate operation?
+3. If both VPCs share the same name, are they guaranteed to be the same VPC?
+4. How should `Creating`/`Created` states be checked?
+5. Which fields should the ledger store?
 
-**Gợi ý:** RequestId per attempt có thể khác; chủ động chỉ định T1, lưu VpcId và DescribeVpcAttribute; name không là atomic unique key.
+**Guidance:** `RequestId` differs per attempt; explicitly supply `T1`, persist `VpcId`, and poll `DescribeVpcAttribute`; names are not atomic unique keys.
 
-### Tình huống E — Hai Pods cùng xử lý một message
+### Case E — Two Pods Processing the Same Message
 
-Worker A đang gọi ECS thì process bị pause (GC). Lease hết, Worker B claim lại và gọi create.
+While Worker A calls ECS, its JVM pauses for GC. The lease expires, Worker B claims the job, and invokes create.
 
-1. Nếu cả hai dùng cùng T1/S1, tại sao an toàn hơn?
-2. Nếu Worker B sinh T2, hậu quả gì?
-3. Fencing_version ngăn được lỗi ở đâu?
-4. Fencing có huỷ request A trên cloud không?
-5. Khi A nhận response muộn, database xử lý thế nào?
+1. If both send `T1`/`S1`, why is that safer?
+2. If Worker B generates `T2`, what happens?
+3. Where does `fencing_version` prevent bugs?
+4. Does fencing cancel Worker A's cloud request?
+5. How should the database handle Worker A's late response?
 
-**Gợi ý:** stable token bảo vệ cloud operation, fencing bảo vệ RDS stale writes; cả hai cần thiết. Không tạo token mới trong takeover.
+**Guidance:** a stable token protects the cloud operation while fencing protects RDS from stale writes; both are required. Never mint a new token during lease takeover.
 
-### Tình huống F — Retry của SDK và retry của job queue
+### Case F — SDK Retries Combined With Job Queue Retries
 
-SDK V2 có autoretry=true, maxAttempts=3; worker loop 4 lần và MQ job redeliver 3 lần.
+SDK V2 sets `autoretry=true, maxAttempts=3`; the worker loops 4 times, and the MQ job redelivers 3 times.
 
-1. Worst-case attempt multiplication là bao nhiêu?
-2. Vì sao có thể gây throttling/chi phí?
-3. Nếu ClientToken đúng, vấn đề còn gì?
-4. Nên giới hạn retry owner thế nào?
-5. Metrics nào cho thấy retry storm?
+1. What is the worst-case attempt multiplication?
+2. Why does that drive throttling and cost?
+3. Even if `ClientToken` prevents duplicate resources, what problems remain?
+4. How should the retry owner be bounded?
+5. Which metrics reveal retry storms?
 
-**Gợi ý:** khoảng 36 attempts nếu mỗi lớp lặp hết số lần theo giả định; dù dedup server có thể tránh duplicate resource, traffic/latency/quotas vẫn bị tăng. Một owner của retry và backoff rõ.
+**Guidance:** roughly 36 attempts under those assumptions; even if server deduplication prevents duplicate resources, traffic, latency, and quota consumption soar. Enforce a single retry owner and clear backoff.
 
-### Tình huống G — RunInstances Amount=3, MinAmount=2
+### Case G — `RunInstances` With `Amount=3, MinAmount=2`
 
-App gửi request tạo 3 ECS, MinAmount=2. Cloud trả success và chỉ cấp 2 instances do inventory.
+The app requests 3 ECS instances with `MinAmount=2`. Cloud returns success with only 2 instances provisioned due to inventory.
 
-1. Operation successful theo transport hay theo business?
-2. Có nên gọi thêm một RunInstances với cùng token nhưng đổi Amount=1?
-3. Nếu cần đúng 3 instances, xử lý sao?
-4. Billing/ownership của hai instance đã tạo ra sao?
-5. API status nên báo tình trạng gì?
+1. Did the operation succeed at transport level or business level?
+2. Should you replay `RunInstances` with the same token and `Amount=1`?
+3. If exactly 3 instances are mandatory, how should you handle it?
+4. How are billing and ownership tracked for the 2 created instances?
+5. What status should the application API surface?
 
-**Gợi ý:** API đã accepted tạo hai instances theo contract, business chưa đủ desired count. Không đổi params với cùng token; lưu hai IDs, verify và tạo một operation được phê duyệt riêng cho thiếu một instance nếu policy cho phép.
+**Guidance:** the API accepted creation of 2 instances per contract, while business demand remains 1 short. Never alter parameters under the same token; save the 2 IDs, verify them, and issue a separate approved operation for the remaining 1 instance if allowed by policy.
 
-### Tình huống H — OpenAPI không hỗ trợ ClientToken
+### Case H — OpenAPI Lacking `ClientToken`
 
-Một API đối tác tạo voucher không có idempotency key và không hỗ trợ lookup đáng tin. Request timeout sau khi gửi.
+A partner API issues vouchers without an idempotency key and without reliable lookup. The request times out after sending.
 
-1. Có được tự động gửi request lần hai không?
-2. Natural name hoặc cùng payload có đủ chống duplicate không?
-3. Nên lưu evidence gì?
-4. Khi nào manual review là hợp lý?
-5. Thiết kế lại API adapter thế nào?
+1. Can you safely auto-send a second request?
+2. Are natural names or identical payloads enough to block duplicates?
+3. Which evidence should be preserved?
+4. When is manual review warranted?
+5. How would you redesign the API adapter?
 
-**Gợi ý:** UNKNOWN + review, không blind retry; tìm external ID/audit/lookup nếu có và thiết kế domain-level unique operation ở hệ sở hữu dữ liệu.
+**Guidance:** mark `UNKNOWN` and require manual review—never blindly retry; search external IDs/audits/lookups if available and enforce domain-level unique operations on the owning side.
 
-### Tình huống I — API thành công, resource bị xóa vì lỗi tạo
+### Case I — API Succeeded Yet Resource Deleted Due to Provisioning Fault
 
-RunInstances trả InstanceId, nhưng hệ thống gửi **SystemFailure.Delete** sau đó do lỗi trong quá trình tạo.
+`RunInstances` returns an `InstanceId`, yet **`SystemFailure.Delete`** later cleans up the instance because backend provisioning failed.
 
-1. Vì sao ACKNOWLEDGED không tương đương SUCCEEDED?
-2. API nào xem instance system events?
-3. Có nên tạo mới ngay khi chưa ghi record cũ?
-4. Làm sao xác định failed/terminal state?
-5. Cần thông báo gì về resource/billing?
+1. Why does `ACKNOWLEDGED` not imply `SUCCEEDED`?
+2. Which API inspects instance system events?
+3. Should you immediately launch a replacement before recording the prior outcome?
+4. How do you confirm the terminal failure state?
+5. What must be communicated regarding resources and billing?
 
-**Gợi ý:** dùng DescribeInstanceHistoryEvents để kiểm tra SystemFailure.Delete theo tài liệu [RunInstances](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-runinstances); lưu kết quả và business-approved retry/new operation plan.
+**Guidance:** call `DescribeInstanceHistoryEvents` to inspect `SystemFailure.Delete` per [RunInstances](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-runinstances); record the outcome and trigger an approved retry or new operation plan.
 
-### Tình huống J — Orphan resource sau rolling deployment
+### Case J — Orphan Resources After a Rolling Deployment
 
-Sau khi nâng cấp Spring Boot app, billing xuất hiện 20 ECS mới nhưng DB báo 10 operations FAILED do timeout.
+Following a Spring Boot rollout, billing reveals 20 new ECS instances while the DB logs 10 operations as `FAILED` due to timeouts.
 
-1. Thông tin nào cho thấy lỗi có thể nằm ở result classification?
-2. Cần tạm dừng tính năng gì trước?
-3. Làm sao đối chiếu tags, resource IDs, ledger và API records?
-4. Xóa các ECS trùng bằng prefix name có an toàn không?
-5. Regression tests nào phải thêm?
+1. What suggests the root cause lies in result classification?
+2. Which feature should be paused first?
+3. How do you reconcile tags, resource IDs, ledger entries, and API records?
+4. Is deleting extra ECS instances by name prefix safe?
+5. Which regression tests must be added?
 
-**Gợi ý:** khoanh vùng token regeneration/retry amplification, dừng tạo mới; reconcile từng resource với owner/workload/billing rồi cleanup có approval; test lost response và crash-before-persist.
+**Guidance:** isolate token regeneration or retry amplification and freeze creates; reconcile every instance with owners, workloads, and billing before approved cleanup; add tests for lost responses and crash-before-persist.
 
-## 27. Những ngộ nhận dẫn đến duplicate hoặc mất tài nguyên
+## 27. Misconceptions That Cause Duplicate or Lost Resources
 
-| Ngộ nhận | Điều đúng hơn |
+| Misconception | Reality |
 | --- | --- |
-| “Timeout nghĩa server không nhận request.” | Có thể request đã xử lý nhưng response mất |
-| “HTTP 500 nghĩa chắc chắn không có side effect.” | Lỗi có thể xảy ra sau khi side effect đã commit |
-| “TeaUnretryableException nghĩa không được retry.” | Exception mô tả SDK/transport; cần xem idempotency contract |
-| “ClientToken giống authentication token.” | Chỉ dùng dedup trong API hỗ trợ; không thay RAM/STS |
-| “RequestId có thể dùng làm ClientToken khi retry.” | RequestId khác giữa attempts, thường không có khi response lost |
-| “SignatureNonce phải giữ giống nhau nếu ClientToken giống.” | RPC signature nonce/timestamp phải làm mới từng request |
-| “UUID mới mỗi lần retry an toàn hơn.” | Tạo logical operation mới, có thể duplicate resource |
-| “Đổi tham số cùng token rồi gửi lại.” | ECS báo IdempotentParameterMismatch |
-| “Gặp mismatch cứ đổi token cho qua.” | Có thể tạo tài nguyên/đơn hàng thứ hai |
-| “ClientToken bảo đảm exactly-once cho mọi OpenAPI.” | Chỉ API có hỗ trợ, theo scope/time window cụ thể |
-| “Một token dùng cho tất cả actions/regions/accounts.” | Không có atomic transaction xuyên APIs; phải lưu context |
-| “Resource Name hoặc Tag có unique guarantee.” | Thường chỉ metadata; không là idempotency key phía server |
-| “Java SDK V2 tự retry mặc định.” | Theo docs V2 auto retry mặc định tắt |
-| “Bật auto retry luôn vô hại.” | Non-idempotent writes có thể tạo duplicate |
-| “Auto retry của SDK và worker không cộng dồn.” | Có thể nhân số attempts/traffic |
-| “Cloud API trả 200 tức resource Running.” | Create/modify thường bất đồng bộ, cần Describe |
-| “Một Describe NotFound chứng minh create failed.” | Có thể chưa đồng bộ, query sai region, thiếu RAM |
-| “Việc tạo ECS đã hoàn tất khi có một InstanceId.” | Phải kiểm tra số lượng, status, postconditions |
-| “ClientToken tự giải quyết two Pods race.” | App vẫn cần durable intent, lease và fencing |
-| “RDS fencing tự huỷ request đã gửi ra mạng.” | Chỉ ngăn stale DB writes, không thu hồi cloud side effect |
-| “Lưu token vào Java static map đủ vì broker durable.” | Pod restart/multi-replica mất state |
-| “Không cần giữ request spec, chỉ token.” | Param drift gây mismatch hoặc sai thao tác |
-| “Token hết hạn mà retry vẫn chắc chắn không tạo trùng.” | Retention tùy API, cần reconcile |
-| “OpenAPI không có ClientToken cứ tự thêm field.” | Generated SDK/server không có hợp đồng dedup đó |
-| “DryRunOperation nghĩa instance đã tạo thành công.” | DryRun không tạo tài nguyên |
-| “Client async future completed là resource Ready.” | Client future và cloud provisioning async khác nhau |
-| “Stop workflow hoặc cancel future huỷ cloud creation.” | Request rời process có thể tiếp tục phía server |
-| “Operation UNKNOWN nên trả 500 rồi xóa job.” | Phải giữ state để reconcile/billing |
-| “Hết hạn retry có nghĩa FAILED.” | Có thể vẫn có side effects; dùng RECONCILE_REQUIRED |
-| “Có thể auto-delete resource tên trùng ngay.” | Ownership/dependencies/production có thể khác |
-| “Lưu full SDK request vào SLS giúp debug an toàn.” | Có thể rò rỉ signatures/credentials/PII |
-| “Tăng 1.000 workers luôn giúp tạo nhanh.” | Có thể làm throttling/quotas và retry storms |
+| "Timeout means the server never received the request." | Request may have succeeded while the response was lost |
+| "HTTP 500 proves zero side effects occurred." | Failures can happen after committing side effects |
+| "`TeaUnretryableException` means never retry." | Describes SDK transport state; check the idempotency contract |
+| "`ClientToken` works like an auth token." | Used purely for dedup on supported APIs; never replaces RAM/STS |
+| "`RequestId` works as a retry `ClientToken`." | `RequestId` changes per attempt and disappears on lost responses |
+| "`SignatureNonce` must stay constant with `ClientToken`." | RPC `SignatureNonce` and timestamp must refresh per attempt |
+| "Generating a fresh UUID each retry is safer." | Creates distinct logical operations and duplicate resources |
+| "Tweak parameters slightly under the same token and retry." | ECS rejects with `IdempotentParameterMismatch` |
+| "On mismatch, just swap the token." | Risks creating a second resource or order |
+| "`ClientToken` guarantees global exactly-once across all OpenAPIs." | Applies only to supporting APIs within their scope/window |
+| "One token spans all actions, regions, and accounts." | No cross-API atomic transaction exists; isolate context |
+| "Resource Names or Tags guarantee uniqueness." | Usually plain metadata, not server-side idempotency keys |
+| "Java SDK V2 auto-retries by default." | Per V2 docs, auto-retry defaults to off |
+| "Enabling auto-retry is always harmless." | Non-idempotent writes can spawn duplicates |
+| "SDK and worker retries don't add up." | Retries across layers multiply attempt counts |
+| "Cloud API returning 200 means the resource is `Running`." | Creation/modification is often async; poll `Describe` |
+| "One `Describe NotFound` proves creation failed." | Eventual consistency, wrong region, or RAM issues can hide resources |
+| "Having an `InstanceId` means ECS provisioning is done." | Verify count, status, and postconditions |
+| "`ClientToken` solves races between two Pods alone." | App still needs durable intent, leases, and fencing |
+| "RDS fencing cancels an in-flight network request." | Only stops stale DB writes—never undoes cloud side effects |
+| "A Java static map suffices since the broker is durable." | Pod restarts and multi-replica scaling lose local memory state |
+| "Persist only the token, not the request spec." | Parameter drift triggers mismatches or wrong operations |
+| "Retrying after token expiration still blocks duplicates." | Retention depends on the API; reconcile instead |
+| "For APIs without `ClientToken`, just add the field manually." | Generated SDK/server enforces no dedup contract for it |
+| "`DryRunOperation` means an instance launched successfully." | `DryRun` provisions zero resources |
+| "Async future completion means the resource is `Ready`." | Client I/O futures and cloud provisioning follow separate boundaries |
+| "Canceling a workflow/future aborts cloud provisioning." | Requests already on the wire keep running on the server |
+| "On `UNKNOWN`, return 500 and delete the job." | Persist state for reconciliation and billing tracking |
+| "Exhausting retries means `FAILED`." | Side effects may still exist; use `RECONCILE_REQUIRED` |
+| "Auto-delete duplicate resources matching a name prefix." | Ownership, dependencies, or live traffic may differ |
+| "Dumping full SDK requests to SLS is safe for debugging." | Leaks signatures, credentials, and PII |
+| "Adding 1,000 workers always speeds up provisioning." | Triggers throttling, quota hits, and retry storms |
 
-## 28. Checklist thiết kế trước production
+## 28. Pre-Production Design Checklist
 
-**API contract và idempotency**
+**API contract and idempotency**
 
-- [ ] Đã xác định một **logical business operation** và stable operationId/idempotency key.
-- [ ] Đã đọc docs đúng product/API version về **ClientToken support, length, scope, errors, retention**.
-- [ ] ClientToken được cấp **trước lần gửi đầu** và lưu trong RDS durable.
-- [ ] Same operation retries luôn dùng **same token, action, account, region và frozen spec**.
-- [ ] Một operation mới độc lập mới được cấp **token mới**.
-- [ ] App tự từ chối **same key + different spec** trước khi gọi Cloud API.
-- [ ] Canonicalization/hash của params ổn định qua SDK updates, defaults và worker replicas.
-- [ ] Đã phân biệt ClientToken, RequestId, resource ID, SignatureNonce và traceId.
-- [ ] Với API không có token, đã thiết kế **read-only reconciliation/manual review** cho response lost.
-- [ ] Không mặc định name/tags là atomic uniqueness.
+- [ ] Defined clear **logical business operations** with stable `operationId`/idempotency keys.
+- [ ] Reviewed exact product/API version docs for **`ClientToken` support, length, scope, errors, and retention**.
+- [ ] `ClientToken` allocated **before the first dispatch** and persisted durably in RDS.
+- [ ] Retries for the same operation reuse the **same token, action, account, region, and frozen spec**.
+- [ ] Only genuinely new independent operations receive a **new token**.
+- [ ] App rejects **same key + altered spec** before touching Cloud APIs.
+- [ ] Parameter canonicalization/hashing remains deterministic across SDK upgrades, defaults, and replicas.
+- [ ] Roles of `ClientToken`, `RequestId`, resource ID, `SignatureNonce`, and `traceId` clearly separated.
+- [ ] APIs lacking tokens have **read-only reconciliation / manual review** for lost responses.
+- [ ] Names and tags are never treated as atomic uniqueness keys.
 
-**SDK Java và lỗi**
+**Java SDK and errors**
 
-- [ ] SDK V2 product artifact và Tea/credentials versions được pin/kiểm tra compatibility.
-- [ ] Credentials provider chain dùng RAM role/STS/OIDC theo môi trường, không hardcode AccessKeys.
-- [ ] Client reuse/thread safety/HTTP pools và endpoint/region đúng, dùng HTTPS/TLS verification.
-- [ ] RuntimeOptions connectTimeout/readTimeout và total business deadline có budget.
-- [ ] Auto retry bật/tắt **có chủ đích** theo API idempotency, không nhân với worker/MQ retry.
-- [ ] TeaException code được phân loại **per API**, TeaUnretryableException được coi UNKNOWN nếu side effect có thể xảy ra.
-- [ ] Không retry blind 401/403/InvalidParameter/mismatch errors.
-- [ ] Backoff/jitter, maxAttempts và throttling/concurrency được kiểm soát.
-- [ ] Khi retry RPC, SDK tự ký lại nonce/timestamp/signature; không replay raw signed URL.
+- [ ] Product SDK V2 artifacts and Tea/credentials dependencies are pinned and compatibility-tested.
+- [ ] Credential provider chain resolves environment-appropriate RAM roles/STS/OIDC—no hardcoded AccessKeys.
+- [ ] Client reuse, thread safety, HTTP pools, endpoints/regions, and HTTPS/TLS verification are verified.
+- [ ] `RuntimeOptions` `connectTimeout`/`readTimeout` and overall business deadlines are budgeted.
+- [ ] Auto-retry is **deliberately** toggled per API idempotency without multiplying across worker/MQ layers.
+- [ ] `TeaException` codes are classified **per API**; `TeaUnretryableException` transitions to `UNKNOWN` when side effects are possible.
+- [ ] Never blindly retry 401/403/`InvalidParameter`/mismatch errors.
+- [ ] Backoff/jitter, `maxAttempts`, throttling, and concurrency limits are enforced.
+- [ ] On RPC retries, SDK generates fresh nonce/timestamp/signature—never replays raw signed URLs.
 
-**Trạng thái, database và worker**
+**State, database, and workers**
 
-- [ ] RDS operation ledger có unique (tenant, operationId), unique token, immutable spec hash.
-- [ ] Worker claim lease ngắn, có fencing_version và không giữ DB row lock xuyên HTTP call.
-- [ ] Worker crash/multi-Pod takeover không cấp token mới.
-- [ ] UNKNOWN và RECONCILE_REQUIRED là trạng thái riêng, được alert/đối soát.
-- [ ] Resource IDs/RequestIds được persist ngay khi nhận response, trước khi ACK queue job.
-- [ ] Lệnh Describe/List có pagination, retries có bounds và xem eventual consistency.
-- [ ] ACKNOWLEDGED khác SUCCEEDED: đã kiểm tra resource Ready và app-specific postconditions.
-- [ ] Khi Amount/MinAmount tạo ít instances hơn yêu cầu, business workflow có xử lý partial.
-- [ ] Có scheduled reconciliation cho records hết lease, UNKNOWN lâu và orphan resources.
-- [ ] Retention ledger đủ cho server dedup window, delayed completion, billing/audit.
-- [ ] Có operation outbox nếu API endpoint cần đánh thức background worker qua MQ.
+- [ ] RDS operation ledger enforces unique `(tenant, operationId)`, unique token, and immutable spec hash.
+- [ ] Workers claim short leases with `fencing_version` and never hold DB row locks across HTTP calls.
+- [ ] Worker crashes or multi-Pod takeovers never allocate new tokens.
+- [ ] `UNKNOWN` and `RECONCILE_REQUIRED` exist as distinct alerted/reconciled states.
+- [ ] Resource IDs and `RequestId` values persist immediately upon response, prior to queue ACK.
+- [ ] `Describe`/`List` calls implement pagination, bounded retries, and eventual consistency handling.
+- [ ] `ACKNOWLEDGED` stays distinct from `SUCCEEDED` until readiness and business postconditions pass.
+- [ ] Partial fulfillment when `Amount`/`MinAmount` yields fewer instances is handled cleanly.
+- [ ] Periodic reconciler sweeps expired leases, aged `UNKNOWN` rows, and orphan resources.
+- [ ] Ledger retention spans server dedup windows, delayed completions, billing, and audits.
+- [ ] Operation outbox coordinates durable MQ wakeups from API endpoints.
 
-**Security, tài chính và vận hành**
+**Security, FinOps, and operations**
 
-- [ ] RAM role chỉ có permissions đúng operations/dependencies; admin/root secrets không lộ.
-- [ ] Frontend/user chỉ thấy operationId/status đã được tenant authorization.
-- [ ] Logging không chứa raw AK, STS token, signed URL, full body chứa sensitive data.
-- [ ] Metrics: unknown age, retries, mismatch, token collision, provision duration, orphan resources.
-- [ ] Cost controls: budget/quota/tags/expiry/inventory và approved cleanup.
-- [ ] Alert ngay khi có token collision, duplicate create, unmapped billable resources.
-- [ ] Đã test read timeout sau server commit, lost response, two-worker race, lease expiry và crash-after-ACK.
-- [ ] Đã test idempotent parameter mismatch, token omitted và API async status delay.
-- [ ] Đã test failure mode **no ClientToken**: không tự động blind retry.
-- [ ] Có runbook hỗ trợ OpenAPI Diagnostics/ActionTrail/Support cùng evidence được redact.
-- [ ] Staging/DryRun/mock đã PASS trước khi bật real create/delete/renew APIs.
-- [ ] Mọi cleanup xóa ECS/VPC/OSS phải xác minh ownership/dependency và có approval.
+- [ ] RAM roles enforce minimal operation/dependency permissions; root/admin secrets stay isolated.
+- [ ] Frontends/users only see `operationId`/status authorized for their tenant.
+- [ ] Logs exclude raw AKs, STS tokens, signed URLs, and sensitive request bodies.
+- [ ] Metrics track unknown age, retries, mismatches, token collisions, provision duration, and orphan counts.
+- [ ] Cost governance enforces budgets, quotas, tags, expiry, inventory scans, and approved cleanups.
+- [ ] Immediate alerts trigger on token collisions, duplicate creates, and unmapped billable resources.
+- [ ] Tested read timeouts post-commit, lost responses, two-worker races, lease expirations, and crashes post-ACK.
+- [ ] Tested parameter mismatches, omitted tokens, and async cloud delays.
+- [ ] Tested failure modes for **APIs lacking `ClientToken`**: zero blind retries.
+- [ ] Runbooks exist for OpenAPI Diagnostics, ActionTrail, and Support with redacted evidence.
+- [ ] Staging/`DryRun`/mock suites passed before enabling live create/delete/renew calls.
+- [ ] Every ECS/VPC/OSS cleanup checks ownership/dependencies and secures approval.
 
-## 29. Cây quyết định trong lúc ứng dụng gặp lỗi OpenAPI
+## 29. Decision Tree for OpenAPI Failures
 
 ~~~mermaid
 flowchart TD
@@ -1736,9 +1736,9 @@ flowchart TD
   GOOD -->|No| ASYNC["Observe async job, terminal errors, or manual review"]
 ~~~
 
-**Những bước observe/retry phải có deadline** để không lặp vô hạn. Từ nhánh UNKNOWN/manual chỉ được kết luận **definitive failure** khi đủ bằng chứng từ API/resource lifecycle; thiếu bằng chứng thì giữ RECONCILE_REQUIRED. Nếu action là Delete/Refund/Renew, phải thêm **postcondition và approval** riêng thay vì dùng suy luận create resource.
+**All observe/retry loops must enforce deadlines** to prevent infinite polling. From the `UNKNOWN`/manual branch, transition to **definitive failure** only with clear API/lifecycle evidence; otherwise hold `RECONCILE_REQUIRED`. For Delete, Refund, or Renew actions, enforce tailored **postconditions and approvals** rather than reusing creation logic.
 
-### 29.1 Một công thức ghi nhớ
+### 29.1 Formula to Remember
 
 ~~~text
 Safe write retries require:
@@ -1754,50 +1754,50 @@ Safe write retries require:
   But NOT a global distributed exactly-once transaction.
 ~~~
 
-Một logical operation có **ClientToken hợp lệ** nhưng thiếu **R** vẫn có thể mãi ở trạng thái UNKNOWN; có read-back nhưng thiếu **D/T** lại dễ tạo tài nguyên trùng trong lúc retry. **Bài toán là end-to-end design**, không phải một setter trong Java SDK.
+A logical operation with a **valid `ClientToken`** yet missing **R** can stay stuck in `UNKNOWN`; read-back without **D/T** risks duplicating resources on retry. **This is an end-to-end systems problem**, not a single Java SDK setter.
 
-## 30. Tài liệu Alibaba Cloud chính thức
+## 30. Official Alibaba Cloud Documentation
 
-Các liên kết được đối chiếu đến **29/11/2026**. Khi triển khai thật phải kiểm tra lại **đúng operation, API version, endpoint/region, generated Java SDK artifact, RAM authorization, quotas, billing và chính sách idempotency** của tài khoản. Không lấy ví dụ ECS để suy ra semantics của dịch vụ khác.
+Links verified as of **29/11/2026**. In real deployments, verify the **exact operation, API version, endpoint/region, generated Java SDK artifact, RAM authorization, quotas, billing, and account idempotency policies**. Never extrapolate ECS behavior onto unrelated services.
 
-### Idempotency và ECS API
+### Idempotency and ECS APIs
 
-- [ECS – How to ensure idempotence](https://www.alibabacloud.com/help/en/ecs/developer-reference/how-to-ensure-idempotence) — ClientToken 64 ASCII/case-sensitive, same token + same params, IdempotentParameterMismatch, signature nonce/timestamp/signature (04/2026).
-- [ECS – RunInstances](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-runinstances) — batch create, ClientToken, DryRun, Amount/MinAmount, asynchronous creation, status/quotas (10/2026).
-- [ECS – CreateDisk](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-createdisk) — ClientToken và postconditions cho disk.
-- [ECS – CreateSnapshot](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-createsnapshot) — snapshot operation và ClientToken.
-- [ECS – CreateSecurityGroup](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-createsecuritygroup) — idempotent create và group ownership.
-- [ECS – DeleteInstances](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-deleteinstances) — ClientToken cho delete, lifecycle/charge type (2026).
-- [ECS – RenewInstance](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-renewinstance) — renewal order ID và ClientToken.
-- [ECS – DescribeInstances](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-describeinstances) — list/query, pagination và tags (09/2026).
-- [ECS – DescribeInstanceStatus](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-describeinstancestatus) — xem trạng thái ECS bất đồng bộ.
-- [ECS – DescribeInstanceHistoryEvents](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-describeinstancehistoryevents) — SystemFailure.Delete và lịch sử system events (06/2026).
-- [ECS – ecctl manage ECS instances](https://www.alibabacloud.com/help/en/ecs/developer-reference/ecctl-manage-ecs-instance) — tooling tự cấp ClientToken, dry run và polling trạng thái (10/2026).
+- [ECS – How to ensure idempotence](https://www.alibabacloud.com/help/en/ecs/developer-reference/how-to-ensure-idempotence) — `ClientToken` 64 ASCII/case-sensitive, same token + same params, `IdempotentParameterMismatch`, signature nonce/timestamp/signature (04/2026).
+- [ECS – RunInstances](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-runinstances) — batch creation, `ClientToken`, `DryRun`, `Amount`/`MinAmount`, asynchronous creation, status/quotas (10/2026).
+- [ECS – CreateDisk](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-createdisk) — `ClientToken` and disk postconditions.
+- [ECS – CreateSnapshot](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-createsnapshot) — snapshot operations and `ClientToken`.
+- [ECS – CreateSecurityGroup](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-createsecuritygroup) — idempotent creation and group ownership.
+- [ECS – DeleteInstances](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-deleteinstances) — `ClientToken` for deletion, lifecycle/charge types (2026).
+- [ECS – RenewInstance](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-renewinstance) — renewal order ID and `ClientToken`.
+- [ECS – DescribeInstances](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-describeinstances) — listing/querying, pagination, and tags (09/2026).
+- [ECS – DescribeInstanceStatus](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-describeinstancestatus) — checking asynchronous ECS status.
+- [ECS – DescribeInstanceHistoryEvents](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-describeinstancehistoryevents) — `SystemFailure.Delete` and system event history (06/2026).
+- [ECS – ecctl manage ECS instances](https://www.alibabacloud.com/help/en/ecs/developer-reference/ecctl-manage-ecs-instance) — CLI handling `ClientToken`, dry runs, and status polling (10/2026).
 
-### VPC ClientToken và asynchronous state
+### VPC `ClientToken` and Asynchronous State
 
-- [VPC – CreateVpc](https://www.alibabacloud.com/help/en/vpc/developer-reference/api-vpc-2016-04-28-createvpc) — ClientToken, RequestId default khi omit, TOKEN_PROCESSING, VpcId, Creating/Created và DryRun (07/2026).
-- [VPC – DescribeVpcAttribute](https://www.alibabacloud.com/help/en/vpc/developer-reference/api-vpc-2016-04-28-describevpcattribute) — xem VPC status và metadata.
-- [VPC – API error codes](https://www.alibabacloud.com/help/en/vpc/developer-reference/api-vpc-2016-04-28-errorcodes) — Duplicated.ClientToken và các mã product-specific (10/2026).
+- [VPC – CreateVpc](https://www.alibabacloud.com/help/en/vpc/developer-reference/api-vpc-2016-04-28-createvpc) — `ClientToken`, default `RequestId` fallback when omitted, `TOKEN_PROCESSING`, `VpcId`, `Creating`/`Created`, and `DryRun` (07/2026).
+- [VPC – DescribeVpcAttribute](https://www.alibabacloud.com/help/en/vpc/developer-reference/api-vpc-2016-04-28-describevpcattribute) — inspecting VPC status and metadata.
+- [VPC – API error codes](https://www.alibabacloud.com/help/en/vpc/developer-reference/api-vpc-2016-04-28-errorcodes) — `Duplicated.ClientToken` and product-specific codes (10/2026).
 
-### Java SDK V2, exceptions, timeout và retry
+### Java SDK V2, Exceptions, Timeouts, and Retries
 
-- [Alibaba Cloud SDK – Integrate an SDK (Java V2)](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-integrated-sdk) — product SDK, client reuse, request/response/WithOptions, exception handling (09/2026).
-- [ECS – Java SDK V2 example](https://www.alibabacloud.com/help/en/ecs/developer-reference/use-sdk-for-java) — dependency ecs20140526, client, RuntimeOptions, DescribeInstances (04/2026).
-- [Java SDK V2 common dependencies/configuration](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-sdk/) — Config/RuntimeOptions, connection pools, TLS.
-- [Java SDK V2 retry mechanism](https://www.alibabacloud.com/help/en/sdk/developer-reference/configuration-for-retries) — autoretry disabled by default, maxAttempts, RuntimeOptions (10/2025).
-- [Java SDK V2 timeout mechanism](https://www.alibabacloud.com/help/en/sdk/developer-reference/timeout-configuration) — precedence RuntimeOptions > Config > default, 5s connect/10s read (10/2025).
-- [Java SDK V2 exception handling](https://www.alibabacloud.com/help/en/sdk/developer-reference/exception-handling) — TeaException, TeaUnretryableException, RequestId, OpenAPI Diagnostics (06/2026).
-- [Java SDK FAQ](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-faq) — default credentials, connectivity/timeout, authorization, Maven problems (10/2026).
+- [Alibaba Cloud SDK – Integrate an SDK (Java V2)](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-integrated-sdk) — product SDK, client reuse, request/response/`WithOptions`, exception handling (09/2026).
+- [ECS – Java SDK V2 example](https://www.alibabacloud.com/help/en/ecs/developer-reference/use-sdk-for-java) — `ecs20140526` dependency, client, `RuntimeOptions`, `DescribeInstances` (04/2026).
+- [Java SDK V2 common dependencies/configuration](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-sdk/) — `Config`/`RuntimeOptions`, connection pools, TLS.
+- [Java SDK V2 retry mechanism](https://www.alibabacloud.com/help/en/sdk/developer-reference/configuration-for-retries) — `autoretry` disabled by default, `maxAttempts`, `RuntimeOptions` (10/2025).
+- [Java SDK V2 timeout mechanism](https://www.alibabacloud.com/help/en/sdk/developer-reference/timeout-configuration) — `RuntimeOptions` > `Config` > default precedence, 5s connect / 10s read (10/2025).
+- [Java SDK V2 exception handling](https://www.alibabacloud.com/help/en/sdk/developer-reference/exception-handling) — `TeaException`, `TeaUnretryableException`, `RequestId`, OpenAPI Diagnostics (06/2026).
+- [Java SDK FAQ](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-faq) — default credentials, connectivity/timeouts, authorization, Maven issues (10/2026).
 - [Java SDK V2 credential management](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-manage-access-credentials) — RAM roles/STS/OIDC, provider chain, IMDSv2 (2026).
-- [Java SDK V1 retry mechanism](https://www.alibabacloud.com/help/en/sdk/developer-reference/configuration-for-retries-1) — legacy RetryPolicy, not RuntimeOptions (06/2026).
-- [Java asynchronous SDK retry policy](https://www.alibabacloud.com/help/en/sdk/developer-reference/configure-retry-policy) — AsyncClient RetryPolicy và backoff (06/2026).
-- [Java asynchronous SDK timeout configuration](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-async-sdk-timeout-configuration) — RequestConfiguration/response timeout riêng (06/2026).
-- [Alibaba Cloud SDK overview](https://www.alibabacloud.com/help/en/openapi/alibaba-cloud-sdks) — OpenAPI Explorer và SDK Center.
+- [Java SDK V1 retry mechanism](https://www.alibabacloud.com/help/en/sdk/developer-reference/configuration-for-retries-1) — legacy `RetryPolicy`, not `RuntimeOptions` (06/2026).
+- [Java asynchronous SDK retry policy](https://www.alibabacloud.com/help/en/sdk/developer-reference/configure-retry-policy) — `AsyncClient` `RetryPolicy` and backoff (06/2026).
+- [Java asynchronous SDK timeout configuration](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-async-sdk-timeout-configuration) — separate `RequestConfiguration`/response timeouts (06/2026).
+- [Alibaba Cloud SDK overview](https://www.alibabacloud.com/help/en/openapi/alibaba-cloud-sdks) — OpenAPI Explorer and SDK Center.
 
-### Quan sát và bảo mật
+### Observability and Security
 
-- [OpenAPI Explorer](https://api.alibabacloud.com/) — tra operation-specific API docs, SDK samples và Diagnostics.
-- [ActionTrail documentation](https://www.alibabacloud.com/help/en/actiontrail/) — audit cloud API events phục vụ reconciliation.
-- [Resource Access Management](https://www.alibabacloud.com/help/en/ram/) — least-privilege policies, STS, role trust và resource access.
-- [Alibaba Cloud Pricing Calculator](https://www.alibabacloud.com/pricing-calculator) — dự toán ECS/VPC-related resources theo region/billing mode.
+- [OpenAPI Explorer](https://api.alibabacloud.com/) — look up operation-specific API docs, SDK samples, and Diagnostics.
+- [ActionTrail documentation](https://www.alibabacloud.com/help/en/actiontrail/) — audit cloud API events for reconciliation.
+- [Resource Access Management](https://www.alibabacloud.com/help/en/ram/) — least-privilege policies, STS, role trust, and resource access.
+- [Alibaba Cloud Pricing Calculator](https://www.alibabacloud.com/pricing-calculator) — estimate ECS/VPC-related resource costs by region and billing mode.

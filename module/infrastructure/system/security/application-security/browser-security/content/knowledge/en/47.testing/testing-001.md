@@ -1,109 +1,109 @@
 # Browser security test
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Xây dựng chiến lược kiểm thử bảo mật cho ứng dụng chạy trong browser dựa trên threat model và ranh giới tin cậy.
-- Phân biệt kiểm thử unit, integration, browser automation và kiểm thử thủ công trên browser thật.
-- Thiết kế test case cho Same-Origin Policy, CORS, cookie, CSRF, XSS, CSP, Trusted Types và clickjacking.
-- Kiểm tra storage partitioning, service worker, cache, Referrer-Policy, MIME type, download và các security headers.
-- Dùng Playwright để xác minh hành vi thực tế của browser thay vì chỉ kiểm tra cấu hình server.
-- Tạo test fixture nhiều origin, HTTPS và tài khoản riêng biệt để kiểm thử cross-site có thể lặp lại.
-- Đưa browser security test vào CI, xử lý khác biệt giữa browser engine và báo cáo kết quả có bằng chứng.
+- Build a security testing strategy for applications running in a browser based on a threat model and trust boundaries.
+- Distinguish unit tests, integration tests, browser automation, and manual testing on a real browser.
+- Design test cases for Same-Origin Policy, CORS, cookies, CSRF, XSS, CSP, Trusted Types, and clickjacking.
+- Test storage partitioning, service workers, cache, `Referrer-Policy`, MIME types, downloads, and security headers.
+- Use Playwright to verify actual browser behavior rather than only checking server configuration.
+- Create multi-origin, HTTPS, and isolated-account test fixtures for repeatable cross-site testing.
+- Integrate browser security tests into CI, handle differences across browser engines, and report results with evidence.
 
-## 1. Vì sao cần browser security test?
+## 1. Why do we need browser security tests?
 
-Một ứng dụng có thể vượt qua unit test và API test nhưng vẫn có lỗ hổng khi chạy trong browser. Browser thực thi nhiều chính sách ở phía client: Same-Origin Policy (SOP), CORS, cookie SameSite, CSP, mixed content, MIME handling, storage partitioning, sandbox iframe, navigation và download policy. Hành vi cuối cùng còn phụ thuộc browser engine, phiên bản, cấu hình privacy và ngữ cảnh top-level site.
+An application can pass unit tests and API tests yet still have vulnerabilities when running in a browser. Browsers enforce many client-side policies: Same-Origin Policy (SOP), CORS, cookie `SameSite`, CSP, mixed content, MIME handling, storage partitioning, iframe sandboxing, navigation, and download policy. Final behavior also depends on the browser engine, version, privacy configuration, and top-level site context.
 
-Ví dụ, backend có thể trả response đúng nhưng browser không cho JavaScript đọc vì CORS. Cookie có thể tồn tại ở server nhưng browser không gửi vì `SameSite`, `Secure`, third-party cookie restriction hoặc partition key. Một response có `Content-Type` sai có thể bị browser xử lý khác với dự kiến. Một trang có `frame-ancestors` đúng có thể bị cấu hình CDN ghi đè. Chỉ kiểm tra header trong source code không chứng minh browser nhận và thực thi policy đó.
+For example, the backend may return a valid response, yet the browser prevents JavaScript from reading it due to CORS. A cookie may exist on the server side, yet the browser does not send it due to `SameSite`, `Secure`, third-party cookie restrictions, or the partition key. A response with an incorrect `Content-Type` may be handled differently by the browser than expected. A page with a correct `frame-ancestors` directive may be overridden by CDN configuration. Simply checking headers in source code does not prove the browser receives and enforces that policy.
 
-Browser security test xác minh các thuộc tính bảo mật tại đúng điểm người dùng tương tác: document, frame, request, response, cookie, storage, navigation và script execution. Test cần trả lời được câu hỏi: “Một trang hoặc script không đáng tin có thể đọc, thay đổi hoặc kích hoạt hành động nào trong ngữ cảnh browser này?”.
+Browser security tests verify security properties at the exact points where users interact: documents, frames, requests, responses, cookies, storage, navigation, and script execution. Tests should answer the question: "What can an untrusted page or script read, modify, or trigger in this browser context?".
 
-Mục tiêu không phải tạo thật nhiều test case rời rạc. Hãy xác định các tài sản cần bảo vệ, các origin và frame tham gia, dữ liệu có thể đi qua ranh giới nào, sau đó viết test chứng minh ranh giới đó được browser thực thi.
+The goal is not to create lots of disconnected test cases. Identify the assets to protect, the participating origins and frames, and which boundaries data can cross, then write tests proving those boundaries are enforced by the browser.
 
-## 2. Bắt đầu từ threat model và security invariant
+## 2. Start from a threat model and security invariants
 
-Trước khi viết test, mô tả tài sản, attacker capability và điều kiện cần đúng.
+Before writing tests, describe the assets, attacker capabilities, and conditions that must hold true.
 
-| Tài sản | Ranh giới cần kiểm tra | Security invariant mẫu |
+| Asset | Boundary to verify | Sample security invariant |
 | --- | --- | --- |
-| Session cookie | Browser ↔ application origin | Cookie xác thực có `Secure`, `HttpOnly`, `SameSite` phù hợp và chỉ được gửi trong ngữ cảnh dự kiến. |
-| Dữ liệu API cá nhân | Origin A ↔ origin B | Origin không được phép không đọc được response qua browser. |
-| Thao tác thay đổi dữ liệu | Cross-site form/navigation ↔ application | Request không có CSRF proof hợp lệ không làm thay đổi trạng thái. |
-| Nội dung người dùng | Data ↔ HTML/JavaScript parser | Payload không tin cậy hiển thị như dữ liệu và không thực thi script. |
-| Trang tài khoản | Document ↔ iframe không tin cậy | Trang không được nhúng trong frame ngoài allowlist. |
-| Access token và URL | Document ↔ navigation/referrer/telemetry | Credential không xuất hiện trong referrer, log hoặc telemetry. |
-| Response riêng tư | Browser cache/CDN/service worker | Dữ liệu của user A không được phục vụ lại cho user B. |
-| File upload/download | Client ↔ parser/browser | MIME type và nội dung được kiểm tra; file không tin cậy không chạy trong origin ứng dụng. |
-| Extension bridge | Page ↔ content script/service worker | Page không thể dùng message giả để gọi API extension đặc quyền. |
+| Session cookie | Browser ↔ application origin | Authentication cookies have appropriate `Secure`, `HttpOnly`, `SameSite` and are only sent in the expected context. |
+| Private API data | Origin A ↔ origin B | Disallowed origins cannot read the response through the browser. |
+| State-changing actions | Cross-site form/navigation ↔ application | Requests without valid CSRF proof do not modify state. |
+| User content | Data ↔ HTML/JavaScript parser | Untrusted payloads render as data and do not execute scripts. |
+| Account pages | Document ↔ untrusted iframe | Pages cannot be embedded in frames outside the allowlist. |
+| Access tokens and URLs | Document ↔ navigation/referrer/telemetry | Credentials do not appear in referrers, logs, or telemetry. |
+| Private responses | Browser cache/CDN/service worker | User A's data is never served again to User B. |
+| File upload/download | Client ↔ parser/browser | MIME types and contents are validated; untrusted files do not run in the application origin. |
+| Extension bridge | Page ↔ content script/service worker | Pages cannot use forged messages to call privileged extension APIs. |
 
-Một security invariant nên mô tả hành vi có thể quan sát và kết quả mong đợi. Ví dụ “CORS an toàn” quá chung. Một invariant tốt hơn là “JavaScript tại `https://attacker.test` không đọc được body của `/api/private` trên `https://api.example.test` khi server không cấp CORS cho attacker origin”.
+A security invariant should describe observable behavior and the expected outcome. For example, "CORS is secure" is too vague. A better invariant is "JavaScript at `https://attacker.test` cannot read the body of `/api/private` on `https://api.example.test` when the server does not grant CORS to the attacker origin".
 
-### 2.1. Phân loại attacker
+### 2.1. Classifying attacker capabilities
 
-Browser test nên nêu rõ attacker đang có khả năng nào:
+Browser tests should state clearly which capability the attacker has:
 
-- Người dùng truy cập một website độc hại trong tab khác.
-- Trang bên thứ ba được nhúng trong iframe.
-- Script cùng origin bị XSS hoặc dependency bị xâm nhập.
-- Người dùng upload file có nội dung không tin cậy.
-- Extension có quyền đọc trang hoặc tương tác với tab.
-- Một client gửi HTTP request trực tiếp, không chịu các giới hạn của browser.
+- The user visits a malicious website in another tab.
+- A third-party page is embedded in an iframe.
+- Same-origin script suffers from XSS or a compromised dependency.
+- A user uploads a file with untrusted content.
+- An extension has permission to read pages or interact with tabs.
+- A client sends HTTP requests directly without being subject to browser restrictions.
 
-Không trộn các mô hình này. CORS bảo vệ khả năng JavaScript đọc response cross-origin, nhưng không ngăn client ngoài browser gọi endpoint. CSRF kiểm tra request được gửi bằng credential của browser, nhưng không thay authorization. Isolated world của extension không làm DOM trở nên đáng tin.
+Do not mix these models. CORS protects whether JavaScript can read a cross-origin response, but it does not prevent non-browser clients from calling the endpoint. CSRF validates requests sent with browser credentials, but does not replace authorization. An extension's isolated world does not make the DOM trustworthy.
 
-## 3. Các tầng kiểm thử
+## 3. Testing layers
 
-Nên phối hợp nhiều tầng vì mỗi tầng bắt được một nhóm lỗi khác nhau.
+Multiple layers should be combined because each layer catches a different class of bugs.
 
-| Tầng | Kiểm tra gì | Ví dụ |
+| Layer | What it checks | Examples |
 | --- | --- | --- |
-| Unit test | Hàm tạo policy, parser, URL allowlist và schema validation. | Hàm từ chối `javascript:` URL hoặc cấu hình cookie thiếu `Secure`. |
-| Server integration test | Middleware, response header, CSRF validation, authorization và cache policy. | API trả `Cache-Control: no-store` và từ chối request thiếu CSRF token. |
-| Browser automation | Browser thực thi SOP/CORS, cookie, CSP, iframe, navigation, storage và download. | Page từ origin khác không đọc được response; iframe bị chặn bởi `frame-ancestors`. |
-| Cross-browser test | Khác biệt giữa Chromium, Firefox và WebKit/Safari. | SameSite, third-party storage, partitioning và permission behavior. |
-| Manual security test | Luồng phức tạp, cấu hình privacy, extension, permission prompt và UI thực tế. | Kiểm tra Storage Access API prompt hoặc extension content script trên browser mục tiêu. |
-| Production monitoring | Policy drift và lỗi sau deploy. | CSP reports, CORS failure rate, cookie blocked metrics và browser error telemetry. |
+| Unit tests | Policy builders, parsers, URL allowlists, and schema validation. | A function rejects `javascript:` URLs or a cookie config missing `Secure`. |
+| Server integration tests | Middleware, response headers, CSRF validation, authorization, and cache policy. | An API returns `Cache-Control: no-store` and rejects requests missing a CSRF token. |
+| Browser automation | Browser enforcement of SOP/CORS, cookies, CSP, iframes, navigation, storage, and downloads. | A page from another origin cannot read a response; an iframe is blocked by `frame-ancestors`. |
+| Cross-browser tests | Differences across Chromium, Firefox, and WebKit/Safari. | `SameSite`, third-party storage, partitioning, and permission behavior. |
+| Manual security tests | Complex flows, privacy configurations, extensions, permission prompts, and real UI. | Testing the Storage Access API prompt or an extension content script on target browsers. |
+| Production monitoring | Policy drift and post-deploy errors. | CSP reports, CORS failure rates, blocked-cookie metrics, and browser error telemetry. |
 
-Unit test có thể chứng minh hàm tạo header trả chuỗi đúng, nhưng không chứng minh CDN không ghi đè header hoặc browser thực sự chặn iframe. Browser automation cần xác minh hành vi từ trang đã tải qua HTTP/HTTPS thật trong môi trường test.
+Unit tests can prove a header-building function returns the right string, but they cannot prove a CDN does not overwrite the header or that the browser actually blocks an iframe. Browser automation must verify behavior from pages loaded over real HTTP/HTTPS in a test environment.
 
-## 4. Dựng môi trường test nhiều origin
+## 4. Setting up a multi-origin test environment
 
-Các test cross-origin cần ít nhất hai origin khác nhau. Để kiểm tra SameSite, third-party cookie và storage partitioning, cần phân biệt thêm same-site với cross-site.
+Cross-origin tests require at least two different origins. To test `SameSite`, third-party cookies, and storage partitioning, you also need to distinguish same-site from cross-site.
 
-Ví dụ sơ đồ hostname dành cho môi trường local/staging:
+Example hostname layout for local/staging environments:
 
 ```text
-https://app.example.test       Ứng dụng chính
-https://api.example.test       API: khác origin nhưng cùng site với app
-https://attacker.test          Trang không tin cậy: khác site
-https://widget.vendor.test     Iframe/widget bên thứ ba
-https://cdn.example.test       Tài nguyên tĩnh/CDN giả lập
+https://app.example.test       Main application
+https://api.example.test       API: different origin but same site as app
+https://attacker.test          Untrusted page: different site
+https://widget.vendor.test     Third-party iframe/widget
+https://cdn.example.test       Simulated static resources/CDN
 ```
 
-`app.example.test` và `api.example.test` khác origin vì host khác nhau, nhưng thường cùng schemeful site vì cùng scheme và registrable domain `example.test`. `attacker.test` là site khác. Cần dùng HTTPS với certificate test hợp lệ để kiểm tra `Secure` cookie, `SameSite=None`, mixed content và các API yêu cầu secure context.
+`app.example.test` and `api.example.test` are different origins because their hosts differ, but they are typically same schemeful site because they share the scheme and registrable domain `example.test`. `attacker.test` is a different site. Use HTTPS with valid test certificates to test `Secure` cookies, `SameSite=None`, mixed content, and APIs requiring a secure context.
 
-Không dựa vào `localhost` cho mọi bài test cross-site. `localhost` có quy tắc secure-context đặc biệt và không đại diện đầy đủ cho cookie/site behavior trên domain production. Dùng DNS/hosts entry dành riêng cho test, certificate có SAN phù hợp và không trỏ hostname thử nghiệm đến production.
+Do not rely on `localhost` for all cross-site tests. `localhost` has special secure-context rules and does not fully represent cookie/site behavior on production domains. Use dedicated test DNS/hosts entries and certificates with appropriate SANs, and never point test hostnames at production.
 
-### 4.1. Cô lập trạng thái giữa test
+### 4.1. Isolating state between tests
 
-Mỗi test nên có browser context riêng hoặc storage state được tạo có chủ đích. Không dùng chung session giữa các test không liên quan. Khi test đổi tài khoản, cần chứng minh dữ liệu A không còn xuất hiện trong session B.
+Each test should have its own browser context or intentionally created storage state. Do not share sessions between unrelated tests. When a test switches accounts, prove that User A's data no longer appears in User B's session.
 
-Các nguyên tắc:
+Principles:
 
-- Tạo context mới cho test độc lập.
-- Tạo user/tenant fixture riêng và xóa dữ liệu test sau khi hoàn tất.
-- Không dùng cookie, token hoặc dữ liệu cá nhân production.
-- Đặt thời gian hết hạn và cleanup cho signed URL, file và job test.
-- Tắt hoặc kiểm soát service worker khi test không liên quan; bật rõ ràng khi test service worker.
-- Cố định browser version trong CI, đồng thời có lịch chạy trên browser stable mới.
+- Create a new context for independent tests.
+- Create dedicated user/tenant fixtures and clean up test data after completion.
+- Do not use production cookies, tokens, or personal data.
+- Set expiration times and cleanup for signed URLs, files, and test jobs.
+- Disable or control service workers when tests are unrelated; enable them explicitly when testing service workers.
+- Pin browser versions in CI while also scheduling runs on the latest stable browser.
 
-## 5. Thiết lập Playwright cho browser security test
+## 5. Configuring Playwright for browser security tests
 
-Playwright cho phép chạy test trên Chromium, Firefox và WebKit. Mỗi project có thể dùng browser engine và cấu hình riêng. Tên engine không đồng nghĩa với mọi browser branding/version; cần kiểm thử trên browser mà sản phẩm hỗ trợ khi có khác biệt về privacy hoặc policy.
+Playwright lets you run tests on Chromium, Firefox, and WebKit. Each project can use its own browser engine and configuration. An engine name does not cover every browser brand/version; test on the exact browsers your product supports whenever privacy or policy behavior differs.
 
-Ví dụ `playwright.config.ts`:
+Example `playwright.config.ts`:
 
 ```ts
 import { defineConfig, devices } from "@playwright/test";
@@ -129,23 +129,23 @@ export default defineConfig({
 });
 ```
 
-Trong CI, cài browser dependencies và tin cậy certificate của test CA theo cách quản trị của môi trường. Không bật `ignoreHTTPSErrors: true` cho toàn bộ security suite vì thao tác đó che lỗi certificate. Nếu một test cần certificate lỗi để kiểm tra cảnh báo, hãy cô lập cấu hình đó trong test riêng.
+In CI, install browser dependencies and trust the test CA certificate according to your environment's administration standards. Do not enable `ignoreHTTPSErrors: true` for the entire security suite because that masks certificate errors. If a test needs an invalid certificate to check warnings, isolate that setting in that specific test.
 
-Trace, screenshot và video có thể chứa URL, cookie, form value và nội dung cá nhân. Chỉ bật artifact cần thiết, dùng tài khoản test, giới hạn quyền truy cập và retention; không đính kèm artifact thô vào ticket công khai.
+Traces, screenshots, and videos can contain URLs, cookies, form values, and personal content. Only enable necessary artifacts, use test accounts, restrict access and retention, and never attach raw artifacts to public tickets.
 
-### 5.1. Browser context và API request
+### 5.1. Browser context and API requests
 
-Playwright `browser.newContext()` tạo môi trường browser cô lập về cookie/storage. `page.request` hoặc `context.request` có thể chia sẻ cookie jar với context theo cách Playwright quy định, nhưng APIRequestContext không mô phỏng đầy đủ chính sách bảo mật của JavaScript trong browser. Khi kiểm tra SOP/CORS, phải thực hiện `fetch()` từ `page.evaluate()` trong trang có origin phù hợp.
+Playwright's `browser.newContext()` creates an isolated browser environment for cookies and storage. `page.request` or `context.request` can share a cookie jar with the context as defined by Playwright, but `APIRequestContext` does not fully simulate JavaScript security policies in the browser. When testing SOP/CORS, call `fetch()` from `page.evaluate()` inside a page with the appropriate origin.
 
-Không dùng `request.get()` để kết luận CORS đã được browser thực thi. API request trực tiếp không bị giới hạn bởi CORS theo cùng cách JavaScript trong document.
+Do not use `request.get()` to conclude that CORS is enforced by the browser. Direct API requests are not restricted by CORS in the same way JavaScript inside a document is.
 
-## 6. Kiểm thử Same-Origin Policy và CORS
+## 6. Testing Same-Origin Policy and CORS
 
-### 6.1. Kiểm thử SOP
+### 6.1. Testing SOP
 
-SOP giới hạn việc một document đọc dữ liệu từ document/origin khác. Một test nên chứng minh trang attacker không thể đọc nội dung của cửa sổ app cross-origin.
+SOP restricts one document from reading data from another document/origin. A test should prove that an attacker page cannot read the contents of a cross-origin app window.
 
-Ví dụ Playwright:
+Playwright example:
 
 ```ts
 import { test, expect } from "@playwright/test";
@@ -170,11 +170,11 @@ test("cross-origin page cannot read the app document", async ({ page }) => {
 });
 ```
 
-Test dùng iframe để tránh phụ thuộc popup blocker. Fixture app phải tải được trong frame; nếu app chủ động chặn framing bằng CSP, hãy kiểm tra SOP bằng fixture document riêng không có `frame-ancestors` để tách hai policy. Kết quả cần thể hiện attacker không đọc được DOM cross-origin; việc điều hướng đến trang khác hoặc gửi request không đồng nghĩa được phép đọc response.
+The test uses an iframe to avoid popup-blocker dependencies. The app fixture must be loadable inside a frame; if the app intentionally blocks framing with CSP, test SOP using a separate fixture document without `frame-ancestors` to separate the two policies. The result must demonstrate the attacker cannot read cross-origin DOM; navigating to another page or sending a request does not mean permission to read the response.
 
 ### 6.2. CORS deny test
 
-Khi server không cấp CORS cho origin attacker, JavaScript fetch mặc định ở mode `cors` phải bị reject khi cố đọc response. Request vẫn có thể đến server; CORS không phải firewall.
+When the server does not grant CORS to the attacker origin, JavaScript `fetch` in default `cors` mode must be rejected when attempting to read the response. The request may still reach the server; CORS is not a firewall.
 
 ```ts
 test("untrusted origin cannot read private API response", async ({ page }) => {
@@ -194,11 +194,11 @@ test("untrusted origin cannot read private API response", async ({ page }) => {
 });
 ```
 
-Đảm bảo endpoint test không trả `Access-Control-Allow-Origin: https://attacker.test`. Không dùng `mode: "no-cors"` trong test này vì response opaque không kiểm tra được body và sẽ kiểm tra một hành vi khác.
+Ensure the test endpoint does not return `Access-Control-Allow-Origin: https://attacker.test`. Do not use `mode: "no-cors"` in this test because opaque responses cannot have their body inspected and test a different behavior.
 
-### 6.3. CORS allow test và credentialed CORS
+### 6.3. CORS allow test and credentialed CORS
 
-Khi origin được allowlist, browser có thể cho JavaScript đọc response. Với credentialed CORS, server phải trả origin cụ thể, `Access-Control-Allow-Credentials: true` và header/method cần thiết; wildcard origin không dùng được.
+When an origin is allowlisted, the browser can let JavaScript read the response. For credentialed CORS, the server must return the specific origin, `Access-Control-Allow-Credentials: true`, and the required headers/methods; a wildcard origin cannot be used.
 
 ```ts
 test("approved origin can read credentialed API response", async ({ page, context }) => {
@@ -228,11 +228,11 @@ test("approved origin can read credentialed API response", async ({ page, contex
 });
 ```
 
-Fixture server cho API phải trả `Access-Control-Allow-Origin: https://app.example.test`, `Access-Control-Allow-Credentials: true` và `Vary: Origin`. Hai host `app.example.test` và `api.example.test` khác origin nhưng cùng site, nên ví dụ này giảm phụ thuộc vào third-party cookie blocking. Test phải dùng dữ liệu giả.
+The API fixture server must return `Access-Control-Allow-Origin: https://app.example.test`, `Access-Control-Allow-Credentials: true`, and `Vary: Origin`. `app.example.test` and `api.example.test` are different origins on the same site, so this example reduces dependency on third-party cookie blocking. Tests must use synthetic data.
 
 ### 6.4. Preflight
 
-Kiểm tra cả `OPTIONS` preflight và request thực tế. Một test có thể theo dõi request:
+Verify both the `OPTIONS` preflight and the actual request. A test can monitor requests:
 
 ```ts
 test("preflight permits only the expected method and headers", async ({ page }) => {
@@ -258,15 +258,15 @@ test("preflight permits only the expected method and headers", async ({ page }) 
 });
 ```
 
-Test này giả định API cho phép `POST` và header `X-Report-Mode` từ app origin. Thêm test âm tính cho method/header không được phép; xác nhận browser không gửi actual request sau khi preflight thất bại. Cấu hình server phải giới hạn origin, method và header, không phản chiếu mọi giá trị request.
+This test assumes the API allows `POST` and the `X-Report-Mode` header from the app origin. Add negative tests for disallowed methods/headers; confirm the browser does not send the actual request after preflight fails. Server configuration must restrict origins, methods, and headers rather than reflecting every requested value.
 
-## 7. Kiểm thử cookie và session
+## 7. Testing cookies and sessions
 
-Cookie test cần xác minh cả thuộc tính do server phát hành lẫn hành vi browser gửi cookie trong từng ngữ cảnh.
+Cookie tests must verify both the attributes issued by the server and the browser's cookie-sending behavior in each context.
 
-### 7.1. Thuộc tính cookie
+### 7.1. Cookie attributes
 
-Ví dụ sau đăng nhập vào fixture và kiểm tra cookie session:
+Example logging into a fixture and inspecting the session cookie:
 
 ```ts
 test("session cookie has required security attributes", async ({ page, context }) => {
@@ -288,40 +288,40 @@ test("session cookie has required security attributes", async ({ page, context }
 });
 ```
 
-`context.cookies()` dùng để kiểm tra metadata cookie trong test; không log giá trị cookie ra report. Giá trị `SameSite` cần khớp thiết kế của luồng login/SSO. Nếu dùng `SameSite=None`, cookie phải `Secure`, nhưng browser vẫn có thể hạn chế third-party cookie theo policy.
+`context.cookies()` is used to inspect cookie metadata in tests; do not log cookie values to reports. The `SameSite` value must match the login/SSO flow design. If `SameSite=None` is used, the cookie must be `Secure`, though browsers may still restrict third-party cookies according to policy.
 
-### 7.2. SameSite và cross-site navigation
+### 7.2. SameSite and cross-site navigation
 
-Kiểm tra cookie trong các ngữ cảnh:
+Test cookies across contexts:
 
-- Request same-origin từ app đến API.
-- Request cross-origin nhưng same-site giữa hai subdomain HTTPS.
-- Form POST hoặc Fetch cross-site từ `attacker.test`.
-- Top-level GET navigation từ site khác.
-- Iframe third-party.
+- Same-origin requests from the app to the API.
+- Cross-origin but same-site requests between two HTTPS subdomains.
+- Cross-site form POST or Fetch from `attacker.test`.
+- Top-level GET navigation from another site.
+- Third-party iframes.
 
-Không kết luận chỉ từ `document.cookie`: cookie `HttpOnly` không xuất hiện ở đây nhưng browser vẫn có thể gửi cookie. Dùng Network panel hoặc endpoint test chỉ ghi nhận boolean “cookie received” thay vì log giá trị.
+Do not conclude solely from `document.cookie`: `HttpOnly` cookies do not appear there, yet the browser may still send them. Use the Network panel or a test endpoint that logs only a boolean "cookie received" rather than logging the value.
 
-### 7.3. Session rotation và logout
+### 7.3. Session rotation and logout
 
-Test đăng nhập cần xác minh session ID được rotate sau authentication hoặc privilege change theo thiết kế. Logout phải thu hồi session phía server, hết hạn cookie và khiến request tiếp theo bị từ chối. Kiểm tra cả tab khác và Back/Forward restore.
+Login tests must verify that the session ID rotates after authentication or privilege changes as designed. Logout must revoke the session server-side, expire the cookie, and cause subsequent requests to be rejected. Test other tabs and Back/Forward restore as well.
 
-Không chỉ assert rằng cookie bị xóa ở browser. Một cookie cũ có thể được sao chép hoặc request đã có thể được gửi; server phải từ chối session đã revoke.
+Do not assert only that the cookie was deleted in the browser. An old cookie could have been copied or a request already sent; the server must reject revoked sessions.
 
-## 8. Kiểm thử CSRF
+## 8. Testing CSRF
 
-CSRF test cần mô phỏng một site khác khiến browser gửi request có credential đến ứng dụng. Chọn endpoint test có side effect giả, ví dụ thay đổi một preference của test user.
+CSRF tests must simulate another site causing the browser to send a credentialed request to the application. Choose a test endpoint with a synthetic side effect, such as changing a test user's preference.
 
-Các lớp cần kiểm tra:
+Layers to verify:
 
-- Token CSRF khó đoán, ràng buộc với session và được xác minh server-side.
-- `Origin`/`Referer` validation cho các request thay đổi trạng thái khi phù hợp.
-- Fetch Metadata như `Sec-Fetch-Site` có thể bổ sung tín hiệu phòng vệ.
-- Cookie `SameSite` giảm một số request cross-site nhưng không thay thế token và authorization.
-- GET không thực hiện thao tác thay đổi trạng thái.
-- CORS không phải CSRF protection; form cross-site vẫn có thể gửi một số request dù attacker không đọc được response.
+- Unpredictable CSRF token bound to the session and verified server-side.
+- `Origin`/`Referer` validation for state-changing requests where appropriate.
+- Fetch Metadata such as `Sec-Fetch-Site` as an additional defensive signal.
+- `SameSite` cookies reduce some cross-site requests but do not replace tokens and authorization.
+- GET does not perform state-changing operations.
+- CORS is not CSRF protection; cross-site forms can still send certain requests even if the attacker cannot read the response.
 
-Ví dụ test khái quát: đăng nhập một test user với cookie `SameSite=None; Secure` để bảo đảm browser có thể gửi cookie trong lab cross-site, mở trang `attacker.test` có form POST đến endpoint đổi preference, rồi xác nhận server từ chối do thiếu CSRF proof và trạng thái không đổi. Việc cố ý dùng `SameSite=None` trong fixture giúp kiểm tra lớp token/Origin độc lập; production cookie có thể dùng policy chặt hơn.
+Overview test example: log in a test user with a `SameSite=None; Secure` cookie to ensure the browser can send the cookie in a cross-site lab, open a page on `attacker.test` with a POST form targeting the preference-change endpoint, then confirm the server rejects it for lacking CSRF proof and the state remains unchanged. Intentionally using `SameSite=None` in the fixture lets you test the token/Origin layer independently; production cookies can use a stricter policy.
 
 ```ts
 test("cross-site form cannot change account preference", async ({ page, context }) => {
@@ -342,13 +342,13 @@ test("cross-site form cannot change account preference", async ({ page, context 
 });
 ```
 
-Fixture `csrf-form` gửi form POST đến app endpoint. Server phải trả trang từ chối và không thay đổi state. Kiểm tra trạng thái bằng một request test có authorization hoặc bằng database assertion ở integration test. Không dùng thao tác thanh toán, xóa dữ liệu hay thay đổi tài khoản thật làm CSRF fixture.
+The `csrf-form` fixture submits a POST form to the app endpoint. The server must return a rejection page and not change state. Verify state via an authorized test request or a database assertion in an integration test. Do not use real payments, data deletion, or real account modifications as CSRF fixtures.
 
-## 9. Kiểm thử XSS và DOM injection
+## 9. Testing XSS and DOM injection
 
-Browser test nên kiểm tra kết quả render, không chỉ kiểm tra sanitizer function. Payload test dùng sentinel vô hại để phát hiện script có thực thi hay không.
+Browser tests should check the rendered output, not just sanitizer functions. Test payloads use benign sentinels to detect whether script executes.
 
-Ví dụ:
+Example:
 
 ```ts
 test("user content is rendered as text, not executable HTML", async ({ page }) => {
@@ -369,22 +369,22 @@ test("user content is rendered as text, not executable HTML", async ({ page }) =
 });
 ```
 
-Test này giả định ứng dụng hiển thị comment dưới dạng text. Nếu nghiệp vụ hỗ trợ rich text, hãy định nghĩa allowlist HTML rõ ràng và kiểm tra các element/attribute được phép; không chỉ assert rằng mọi HTML đều bị loại bỏ.
+This test assumes the application displays comments as text. If the business logic supports rich text, define an explicit HTML allowlist and verify allowed elements/attributes; do not merely assert that all HTML is stripped.
 
-Các sink cần rà soát:
+Sinks to review:
 
 - `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`.
-- `eval`, `new Function`, string-based timer và dynamic script URL.
-- URL trong `href`, `src`, `action`, CSS và navigation.
-- Template render, Markdown renderer, SVG và nội dung từ third-party API.
+- `eval`, `new Function`, string-based timers, and dynamic script URLs.
+- URLs in `href`, `src`, `action`, CSS, and navigation.
+- Template rendering, Markdown renderers, SVG, and content from third-party APIs.
 
-Test cần bao gồm cả reflected, stored và DOM-based XSS theo luồng dữ liệu thực tế. Browser automation không chứng minh không có XSS ở mọi input; kết hợp static analysis, code review, sanitizer tests và security regression tests.
+Tests must cover reflected, stored, and DOM-based XSS along real data flows. Browser automation does not prove the absence of XSS across all inputs; combine static analysis, code review, sanitizer tests, and security regression tests.
 
-## 10. Kiểm thử CSP và Trusted Types
+## 10. Testing CSP and Trusted Types
 
 ### 10.1. CSP enforcement
 
-Tạo endpoint test trả HTML có inline script không có nonce, trong khi response có CSP không cho inline script. Dùng `addInitScript` để đặt sentinel và lắng nghe `securitypolicyviolation` trước khi trang chạy.
+Create a test endpoint returning HTML with an inline script lacking a nonce, while the response includes a CSP disallowing inline scripts. Use `addInitScript` to set a sentinel and listen for `securitypolicyviolation` before the page runs.
 
 ```ts
 test("CSP blocks an inline script without an approved nonce", async ({ page }) => {
@@ -403,17 +403,17 @@ test("CSP blocks an inline script without an approved nonce", async ({ page }) =
 });
 ```
 
-Fixture cần có inline script đặt `window.__inlineRan = true` và header CSP không cho phép script đó. Không dùng `unsafe-inline` trong fixture. Nếu kiểm thử nonce, xác minh nonce được tạo mới cho response và chỉ script được cấp nonce mới chạy.
+The fixture must contain an inline script setting `window.__inlineRan = true` and a CSP header disallowing that script. Do not use `unsafe-inline` in the fixture. If testing nonces, verify the nonce is freshly generated per response and only scripts granted the nonce run.
 
-### 10.2. Report-Only và enforcing policy
+### 10.2. Report-Only and enforcing policies
 
-`Content-Security-Policy-Report-Only` dùng để quan sát violation mà chưa chặn nội dung. Test cần phân biệt report-only với policy enforcing. Khi rollout, xác minh report đến đúng endpoint, không chứa dữ liệu nhạy cảm ngoài mức cần thiết và không bị spam bởi tài nguyên không liên quan.
+`Content-Security-Policy-Report-Only` is used to observe violations without blocking content yet. Tests must distinguish report-only from enforcing policies. During rollout, verify reports reach the right endpoint, do not contain sensitive data beyond what is necessary, and are not spammed by unrelated resources.
 
 ### 10.3. Trusted Types
 
-Trusted Types giúp bảo vệ một số DOM injection sink trong browser hỗ trợ. Với policy `require-trusted-types-for 'script'`, các sink như `innerHTML` yêu cầu TrustedHTML thay vì chuỗi tùy ý. Đây là lớp giảm rủi ro DOM XSS, không thay thế sanitizer và safe DOM APIs.
+Trusted Types help protect certain DOM injection sinks in supporting browsers. With `require-trusted-types-for 'script'`, sinks such as `innerHTML` require a `TrustedHTML` value rather than an arbitrary string. This is a DOM XSS risk-reduction layer and does not replace sanitizers and safe DOM APIs.
 
-Ví dụ test chỉ chạy trên engine có hỗ trợ Trusted Types:
+Example test running only on engines supporting Trusted Types:
 
 ```ts
 test("Trusted Types rejects a raw string at an HTML injection sink", async ({ page, browserName }) => {
@@ -433,13 +433,13 @@ test("Trusted Types rejects a raw string at an HTML injection sink", async ({ pa
 });
 ```
 
-Không đánh dấu test Trusted Types là pass trên browser không hỗ trợ chỉ vì test được skip. Báo cáo riêng “unsupported/skipped” và duy trì test tương đương cho safe DOM handling ở mọi browser mục tiêu.
+Do not mark Trusted Types tests as passed on unsupported browsers simply because the test was skipped. Report "unsupported/skipped" separately and maintain equivalent safe DOM handling tests across all target browsers.
 
-## 11. Kiểm thử clickjacking và iframe policy
+## 11. Testing clickjacking and iframe policies
 
-Trang nhạy cảm có thể đặt `Content-Security-Policy: frame-ancestors 'none'` hoặc allowlist ancestor cụ thể. Test cần thử nhúng trang từ origin không được phép và xác nhận nội dung nhạy cảm không hiển thị trong frame.
+Sensitive pages can set `Content-Security-Policy: frame-ancestors 'none'` or an allowlist of specific ancestors. Tests should attempt to embed the page from a disallowed origin and verify sensitive content is not displayed in the frame.
 
-Ví dụ test:
+Example test:
 
 ```ts
 test("account page cannot be framed by an untrusted site", async ({ page }) => {
@@ -450,36 +450,36 @@ test("account page cannot be framed by an untrusted site", async ({ page }) => {
 });
 ```
 
-Fixture `frame-lab` nhúng `https://app.example.test/account` trong iframe. Response app cần trả CSP `frame-ancestors 'none'` hoặc policy không cho phép attacker origin. Nếu app chủ động render trang lỗi trong iframe, test phải xác nhận dữ liệu tài khoản không có trong document đó.
+The `frame-lab` fixture embeds `https://app.example.test/account` in an iframe. The app response must return CSP `frame-ancestors 'none'` or a policy disallowing the attacker origin. If the app intentionally renders an error page in the iframe, the test must confirm no account data is present in that document.
 
-Test bổ sung:
+Additional tests:
 
-- Origin được allowlist có thể nhúng nếu sản phẩm yêu cầu.
-- Origin ngoài allowlist bị chặn.
-- Redirect đến trang nhạy cảm không làm mất frame policy.
-- `X-Frame-Options` legacy không mâu thuẫn ngoài dự kiến với CSP `frame-ancestors`.
-- Nút hành động nhạy cảm không bị overlay hoặc UI giả trong luồng app.
+- Allowlisted origins can embed if the product requires it.
+- Non-allowlisted origins are blocked.
+- Redirects to sensitive pages do not drop the frame policy.
+- Legacy `X-Frame-Options` does not conflict unexpectedly with CSP `frame-ancestors`.
+- Sensitive action buttons are not overlaid or spoofed by fake UI in app flows.
 
-Không chỉ kiểm tra header string. Hãy xác nhận browser thực sự không render protected content trong frame không được phép.
+Do not check only the header string. Confirm the browser actually does not render protected content inside a disallowed frame.
 
-## 12. Kiểm thử postMessage và opener isolation
+## 12. Testing postMessage and opener isolation
 
-`postMessage` là API hợp lệ để giao tiếp giữa các browsing context, nhưng message có thể bị giả mạo hoặc gửi đến sai origin nếu code dùng wildcard.
+`postMessage` is a legitimate API for communicating between browsing contexts, but messages can be forged or sent to the wrong origin if code uses a wildcard.
 
-Test nên xác minh:
+Tests should verify:
 
-- Receiver kiểm tra `event.origin` và `event.source`.
-- Payload được validate theo schema, kiểu, độ dài và message type allowlist.
-- Message từ origin không được phép không kích hoạt thao tác.
-- Không gửi token hoặc dữ liệu bí mật đến `targetOrigin: "*"`.
-- Popup/opener behavior phù hợp với COOP và `noopener`.
-- Khi opener bị tách, ứng dụng có fallback an toàn thay vì dựa vào `window.opener` luôn tồn tại.
+- The receiver checks `event.origin` and `event.source`.
+- Payloads are validated by schema, type, length, and message-type allowlist.
+- Messages from disallowed origins do not trigger actions.
+- Tokens or secrets are never sent with `targetOrigin: "*"`.
+- Popup/opener behavior aligns with COOP and `noopener`.
+- When the opener is severed, the application falls back safely instead of assuming `window.opener` always exists.
 
-Ví dụ test bridge: mở app và một popup test, gửi message hợp lệ từ origin được phép rồi gửi message cùng schema từ `attacker.test`; chỉ message từ origin/source đúng mới được xử lý. Đừng dùng string field như `source: "trusted-app"` làm bằng chứng xác thực vì attacker có thể tự tạo cùng giá trị.
+Bridge test example: open the app and a test popup, send a valid message from an allowed origin, and send a message with the same schema from `attacker.test`; only messages from the valid origin/source are processed. Do not use a string field such as `source: "trusted-app"` as proof of authenticity because an attacker can supply the same value.
 
-## 13. Kiểm thử storage partitioning và third-party state
+## 13. Testing storage partitioning and third-party state
 
-Storage partitioning làm cùng một third-party origin có thể nhận storage khác nhau tùy top-level site. Test cần dùng một browser context và hai top-level site khác nhau, sau đó nhúng cùng widget origin.
+Storage partitioning means the same third-party origin can receive separate storage depending on the top-level site. Tests should use one browser context and two different top-level sites, each embedding the same widget origin.
 
 ```text
 Top-level site A: https://shop.example.test
@@ -489,33 +489,33 @@ Top-level site B: https://news.other.test
   └── iframe https://widget.vendor.test
 ```
 
-Test ghi marker không nhạy cảm vào storage của iframe khi ở site A rồi mở site B và kiểm tra marker có xuất hiện hay không. Kết quả mong đợi phụ thuộc API, browser engine/version và privacy settings: browser có thể partition storage hoặc chặn API trong third-party context. Không áp một kỳ vọng giống nhau cho mọi browser nếu tiêu chuẩn hỗ trợ không quy định như vậy.
+The test writes a non-sensitive marker into the iframe's storage on site A, then opens site B and checks whether the marker appears. Expected results depend on the API, browser engine/version, and privacy settings: the browser may partition storage or block the API in a third-party context. Do not enforce one identical expectation across every browser if specification support does not mandate it.
 
-Ghi nhận:
+Record:
 
-- Browser/version và privacy setting.
-- Top-level site, iframe origin và storage API được thử.
-- API có sẵn, bị chặn hay được partition.
-- Cookie thường và cookie CHIPS (`Partitioned`) có hành vi ra sao.
-- `document.hasStorageAccess()`/`requestStorageAccess()` có được hỗ trợ và yêu cầu user activation/prompt thế nào.
+- Browser/version and privacy settings.
+- Top-level site, iframe origin, and storage API tested.
+- Whether the API is available, blocked, or partitioned.
+- Behavior of standard cookies and CHIPS (`Partitioned`) cookies.
+- Whether `document.hasStorageAccess()`/`requestStorageAccess()` is supported and requires user activation/prompts.
 
-Không dùng dữ liệu tài khoản thật. Với test partitioning, một marker ngẫu nhiên vô hại là đủ. Không tự động cấp quyền Storage Access API để làm test pass; cần kiểm tra cả trường hợp user từ chối.
+Do not use real account data. For partitioning tests, a harmless random marker is enough. Do not auto-grant Storage Access API permissions just to make a test pass; also test the case where the user denies access.
 
-## 14. Kiểm thử cache, service worker và logout
+## 14. Testing cache, service workers, and logout
 
-Response nhạy cảm cần policy HTTP phù hợp và không được service worker tự ghi vào Cache Storage nếu ứng dụng không cho phép.
+Sensitive responses need appropriate HTTP policies and must not be written into Cache Storage by a service worker unless permitted by the application.
 
-Test case quan trọng:
+Key test cases:
 
-1. API cá nhân trả `Cache-Control: no-store`.
-2. CDN test không cache endpoint có session.
-3. Service worker không gọi `cache.put()` cho `/api/private/*`.
-4. User A logout, user B đăng nhập cùng browser profile, dữ liệu A không xuất hiện.
-5. Back/Forward restore không hiển thị dữ liệu cũ sau khi session đã revoke.
-6. Response `304` chỉ được trả sau khi server xác thực session và quyền hiện tại.
-7. Offline mode không phục vụ dữ liệu cá nhân ngoài policy đã phê duyệt.
+1. Private APIs return `Cache-Control: no-store`.
+2. Test CDNs do not cache session-authenticated endpoints.
+3. Service workers do not call `cache.put()` for `/api/private/*`.
+4. User A logs out and User B logs into the same browser profile; User A's data does not appear.
+5. Back/Forward restore does not display stale data after the session has been revoked.
+6. `304` responses are returned only after the server validates the current session and permissions.
+7. Offline mode does not serve private data outside approved policies.
 
-Ví dụ kiểm tra response header:
+Example checking response headers:
 
 ```ts
 test("private API response is not stored by HTTP caches", async ({ page }) => {
@@ -529,175 +529,175 @@ test("private API response is not stored by HTTP caches", async ({ page }) => {
 });
 ```
 
-Test này chỉ xác minh header từ response mà page nhận. Cần test riêng CDN cache status và Cache Storage của service worker. Browser cache và BFCache là hai cơ chế khác nhau; kiểm tra logout/back navigation bằng hành vi hiển thị và session revalidation, không chỉ dựa vào `Cache-Control`.
+This test only verifies the header on the response the page received. Test CDN cache status and service worker Cache Storage separately. Browser HTTP cache and BFCache are different mechanisms; test logout/back navigation via rendered UI behavior and session revalidation, not only via `Cache-Control`.
 
-## 15. Kiểm thử Referrer-Policy và URL leak
+## 15. Testing Referrer-Policy and URL leaks
 
-Tạo URL callback giả có marker trong query và fragment. Không dùng token thật.
+Create a synthetic callback URL containing markers in the query and fragment. Do not use real tokens.
 
-Với `Referrer-Policy: no-referrer`, request từ trang nguồn không nên có `Referer`. Với `strict-origin-when-cross-origin`, cross-origin request cùng mức bảo mật chỉ nhận origin, không nhận path/query. Fragment vốn không được đưa vào `Referer`, nhưng JavaScript vẫn có thể đọc `location.hash`.
+With `Referrer-Policy: no-referrer`, requests from the source page must have no `Referer`. With `strict-origin-when-cross-origin`, cross-origin requests at the same security level receive only the origin, without path/query. Fragments are already omitted from `Referer`, yet JavaScript can still read `location.hash`.
 
-Test nên xác minh:
+Tests should verify:
 
-- Response header policy đúng ở document thực tế.
-- Cross-origin navigation/subresource request gửi đúng lượng referrer.
-- `document.referrer` ở trang đích phù hợp với policy.
-- Analytics/error tracking không thu thập `location.href`, query hoặc fragment nhạy cảm.
-- Callback làm sạch URL sau khi xử lý và không ghi token vào console.
+- The document's actual response header policy is correct.
+- Cross-origin navigation/subresource requests send the right amount of referrer information.
+- `document.referrer` on the destination page matches the policy.
+- Analytics/error tracking does not collect sensitive `location.href`, query, or fragment values.
+- Callbacks clean up the URL after processing and do not log tokens to the console.
 
-Không kết luận URL an toàn chỉ vì `Referer` không chứa fragment. Browser history, script cùng origin, telemetry và server log của request URL vẫn có thể chứa dữ liệu.
+Do not conclude a URL is safe just because `Referer` omits fragments. Browser history, same-origin scripts, telemetry, and server logs of request URLs can still retain data.
 
-## 16. Kiểm thử MIME type, upload và download
+## 16. Testing MIME types, uploads, and downloads
 
-MIME test cần kiểm tra header và byte nội dung. Header `Content-Type` do client gửi khi upload không phải bằng chứng định dạng file.
+MIME tests must check both headers and content bytes. A `Content-Type` header sent by the client during upload is not proof of the file's format.
 
-Các case nên có:
+Cases to include:
 
-- JSON API trả `application/json` và `X-Content-Type-Options: nosniff`.
-- Script/style có MIME type phù hợp; response sai type bị browser chặn trong ngữ cảnh có `nosniff`.
-- Upload file giả MIME type bị server từ chối sau khi kiểm tra signature/parser.
-- HTML/SVG do người dùng upload không chạy trong origin ứng dụng.
-- Download nhạy cảm dùng `Content-Disposition: attachment` và cache policy phù hợp.
-- Tên file không gây header injection hoặc path traversal.
-- Archive upload có giới hạn byte giải nén, số entry, độ sâu và thời gian.
+- JSON APIs return `application/json` and `X-Content-Type-Options: nosniff`.
+- Scripts/styles have appropriate MIME types; mismatched types are blocked by the browser when `nosniff` is present.
+- Uploaded files with spoofed MIME types are rejected by the server after checking signatures/parsers.
+- User-uploaded HTML/SVG does not execute in the application origin.
+- Sensitive downloads use `Content-Disposition: attachment` and appropriate cache policies.
+- Filenames do not cause header injection or path traversal.
+- Archive uploads enforce limits on decompressed bytes, entry count, depth, and processing time.
 
-Browser automation có thể xác nhận response headers, download event và kết quả render. Kiểm tra archive bomb, parser crash và malware scan cần integration test riêng trong worker/container cô lập với fixture giới hạn; không tạo file có thể làm cạn tài nguyên trong CI thông thường.
+Browser automation can confirm response headers, download events, and rendered outcomes. Testing archive bombs, parser crashes, and malware scanning requires separate integration tests inside isolated workers/containers with bounded fixtures; do not generate resource-exhausting files in standard CI.
 
-## 17. Kiểm thử WebSocket và browser extension
+## 17. Testing WebSockets and browser extensions
 
-### 17.1. WebSocket
+### 17.1. WebSockets
 
-Test WebSocket nên xác minh:
+WebSocket tests should verify:
 
-- Handshake chỉ dùng `wss://` trong production.
-- Server kiểm tra `Origin` theo allowlist.
-- Session được xác thực khi handshake và quyền được kiểm tra cho từng channel/action.
-- Message schema, kích thước, tần suất và close code được xử lý đúng.
-- Reconnect/backoff không tạo vòng lặp request hoặc gửi lặp hành động.
-- Token không bị ghi vào URL, console hoặc log.
+- Handshakes use only `wss://` in production.
+- The server checks `Origin` against an allowlist.
+- Sessions are authenticated at handshake time and permissions are checked per channel/action.
+- Message schema, size, rate, and close codes are handled properly.
+- Reconnect/backoff does not create request loops or replay duplicate actions.
+- Tokens are not written into URLs, console output, or logs.
 
-Handshake thành công không chứng minh message tiếp theo hợp lệ. Dùng fixture server và message test không chứa dữ liệu thật.
+A successful handshake does not prove subsequent messages are valid. Use a fixture server and test messages containing no real data.
 
-### 17.2. Browser extension
+### 17.2. Browser extensions
 
-Nếu sản phẩm có extension, kiểm thử riêng:
+If the product includes an extension, test separately:
 
-- Content script chỉ chạy trên match pattern được cấp.
-- Isolated world tách global nhưng DOM vẫn được coi là input không tin cậy.
-- `postMessage`/CustomEvent giả không gọi privileged API.
-- Service worker xác minh `sender.id`, URL, tab và frame.
-- Message schema hẹp, không có action tùy ý.
-- Host permissions và optional permissions theo least privilege.
-- Extension không đưa secret vào DOM, bundle hoặc web-accessible resource.
+- Content scripts run only on granted match patterns.
+- Isolated worlds separate globals, yet the DOM is still treated as untrusted input.
+- Forged `postMessage`/CustomEvents cannot invoke privileged APIs.
+- Service workers verify `sender.id`, URL, tab, and frame.
+- Message schemas are narrow, with no arbitrary actions.
+- Host permissions and optional permissions follow least privilege.
+- The extension does not expose secrets into the DOM, bundle, or web-accessible resources.
 
-Extension test thường cần persistent browser context và cách nạp extension riêng theo browser; không giả định cùng một cấu hình Playwright chạy được trên Chromium, Firefox và WebKit. Bổ sung kiểm thử thủ công trên browser phân phối extension.
+Extension tests often require a persistent browser context and browser-specific extension loading; do not assume one Playwright configuration works across Chromium, Firefox, and WebKit. Add manual testing on the browsers where the extension is distributed.
 
-## 18. Ma trận browser và môi trường
+## 18. Browser and environment matrix
 
-Không phải mọi browser đều triển khai privacy feature cùng thời điểm hoặc cùng cách. Hãy xác định ma trận hỗ trợ của sản phẩm và ghi rõ test nào bắt buộc, test nào phụ thuộc feature.
+Not all browsers ship privacy features at the same time or in the same way. Define your product's support matrix and document which tests are mandatory and which are feature-dependent.
 
-| Nhóm | Chromium | Firefox | WebKit/Safari | Ghi chú |
+| Category | Chromium | Firefox | WebKit/Safari | Notes |
 | --- | --- | --- | --- | --- |
-| SOP/CORS | Bắt buộc | Bắt buộc | Bắt buộc | Test các origin thực, không dùng API request trực tiếp để thay browser fetch. |
-| Cookie Secure/HttpOnly/SameSite | Bắt buộc | Bắt buộc | Bắt buộc | Có thể khác về privacy/tracking protection và third-party context. |
-| CSP | Bắt buộc | Bắt buộc | Bắt buộc | Kiểm tra enforcement và report-only. |
-| Trusted Types | Feature-specific | Feature-specific | Feature-specific | Chỉ assert trên engine/version có hỗ trợ; theo dõi support matrix. |
-| Storage partitioning | Theo browser policy/version | Theo browser policy/version | Theo browser policy/version | Ghi nhận API bị partition hay block. |
-| CHIPS | Feature-specific | Feature-specific | Feature-specific | Kiểm tra support thực tế; không coi là cookie third-party toàn cục. |
-| BFCache | Bắt buộc | Bắt buộc | Bắt buộc | Test pageshow/restore và trạng thái sau logout. |
-| Download behavior | Bắt buộc | Bắt buộc | Bắt buộc | Tên file, prompt và auto-download policy có thể khác. |
-| Extension | Chromium-based theo sản phẩm | Theo sản phẩm | Theo sản phẩm | Cần test theo manifest/API và kênh phân phối cụ thể. |
+| SOP/CORS | Mandatory | Mandatory | Mandatory | Test real origins; do not substitute direct API requests for browser fetch. |
+| Cookie Secure/HttpOnly/SameSite | Mandatory | Mandatory | Mandatory | May differ regarding privacy/tracking protection and third-party contexts. |
+| CSP | Mandatory | Mandatory | Mandatory | Verify both enforcement and report-only. |
+| Trusted Types | Feature-specific | Feature-specific | Feature-specific | Assert only on supporting engines/versions; track support matrix. |
+| Storage partitioning | Per browser policy/version | Per browser policy/version | Per browser policy/version | Record whether APIs are partitioned or blocked. |
+| CHIPS | Feature-specific | Feature-specific | Feature-specific | Verify actual support; do not assume global third-party cookies. |
+| BFCache | Mandatory | Mandatory | Mandatory | Test `pageshow`/restore and post-logout state. |
+| Download behavior | Mandatory | Mandatory | Mandatory | Filenames, prompts, and auto-download policies may differ. |
+| Extension | Chromium-based per product | Per product | Per product | Test per specific manifest/API and distribution channel. |
 
-Trong CI, dùng browser version cố định để giảm flaky test. Ngoài CI, chạy smoke suite trên phiên bản stable mới trước release. Với feature privacy thay đổi theo browser, lưu kết quả theo browser/version và cập nhật expected behavior dựa trên tài liệu chính thức cùng yêu cầu sản phẩm.
+In CI, use pinned browser versions to reduce flaky tests. Outside CI, run a smoke suite against the latest stable releases before release. For privacy features that evolve across browser releases, record results by browser/version and update expected behavior based on official documentation and product requirements.
 
-## 19. Tổ chức test suite và CI
+## 19. Organizing test suites and CI
 
-Chia suite theo thời gian chạy và mức độ phụ thuộc môi trường:
+Split suites by runtime and environmental dependencies:
 
-| Suite | Nội dung | Khi chạy |
+| Suite | Contents | When to run |
 | --- | --- | --- |
-| Fast security smoke | Security headers, CORS deny/allow, cookie flags, CSP basic, XSS render. | Mỗi pull request. |
-| Browser integration | CSRF form, frame policy, referrer, cache/logout, MIME/download. | Pull request quan trọng hoặc nightly. |
-| Cross-browser | Chromium, Firefox, WebKit với test cốt lõi. | Nightly và trước release. |
-| Privacy/partition | Third-party cookie, CHIPS, Storage Access API, partitioned storage. | Nightly hoặc browser compatibility cycle. |
-| Manual/controlled | Permission prompt, extension, privacy setting, certificate và UX. | Trước release hoặc khi thay đổi policy. |
+| Fast security smoke | Security headers, CORS deny/allow, cookie flags, basic CSP, XSS rendering. | Every pull request. |
+| Browser integration | CSRF forms, frame policy, referrer, cache/logout, MIME/downloads. | Significant pull requests or nightly. |
+| Cross-browser | Chromium, Firefox, WebKit on core tests. | Nightly and pre-release. |
+| Privacy/partition | Third-party cookies, CHIPS, Storage Access API, partitioned storage. | Nightly or browser compatibility cycle. |
+| Manual/controlled | Permission prompts, extensions, privacy settings, certificates, and UX. | Pre-release or on policy changes. |
 
-Nguyên tắc CI:
+CI principles:
 
-- Dùng test domain riêng và HTTPS certificate tin cậy.
-- Không gọi production API hoặc dùng production credentials.
-- Mỗi test tạo state độc lập; cleanup user, cookie, file và job.
-- Không chạy test song song nếu chúng chia sẻ cùng tài khoản hoặc resource mutable.
-- Retry chỉ để xử lý flaky infrastructure, không dùng retry để che security failure.
-- Giữ trace/screenshot có giới hạn; sanitize trước khi lưu hoặc chia sẻ.
-- Lưu browser/version, commit, build ID và test fixture version trong report.
-- Phân biệt `passed`, `failed`, `skipped` và `unsupported`; không coi skipped là passed.
-- Test failure do browser policy phải có log giải thích và link đến expected behavior.
+- Use dedicated test domains and trusted HTTPS certificates.
+- Never call production APIs or use production credentials.
+- Each test creates independent state; clean up users, cookies, files, and jobs.
+- Do not run tests in parallel if they share the same account or mutable resources.
+- Use retries only for flaky infrastructure, never to mask security failures.
+- Keep traces/screenshots bounded; sanitize before storing or sharing.
+- Record browser/version, commit, build ID, and test fixture version in reports.
+- Distinguish `passed`, `failed`, `skipped`, and `unsupported`; do not treat skipped as passed.
+- Test failures caused by browser policy must include explanatory logs and links to expected behavior.
 
-## 20. Tránh false positive và flaky security test
+## 20. Avoiding false positives and flaky security tests
 
-Security test dễ flaky nếu phụ thuộc thời gian, prompt, mạng hoặc trạng thái profile. Một số cách giảm nhiễu:
+Security tests easily flake if they depend on timing, prompts, networking, or profile state. Ways to reduce noise:
 
-- Chờ điều kiện cụ thể bằng locator/response/event thay vì `waitForTimeout()` cố định.
-- Dùng fixture server điều khiển được response header và latency.
-- Dùng test account riêng cho từng worker.
-- Xác định chính xác cookie domain, path, SameSite và Secure.
-- Không dựa vào một thông báo Console có nội dung thay đổi giữa browser version nếu có thể kiểm tra hành vi thực tế.
-- Với CORS, assert cả promise result và server request log để phân biệt browser block với network failure.
-- Với CSP, kiểm tra script sentinel không chạy và violation event/report có xuất hiện.
-- Với iframe, assert protected content không hiển thị; đừng chỉ assert header có mặt.
-- Với storage partitioning, xác định trước feature support và chấp nhận kết quả “blocked” khác “partitioned”.
-- Với download, chờ download event và kiểm tra filename/status; không giả định file đã được lưu chỉ vì click handler chạy.
+- Wait on specific conditions using locators/responses/events instead of fixed `waitForTimeout()`.
+- Use a fixture server with controllable response headers and latency.
+- Use separate test accounts per worker.
+- Specify cookie domain, path, `SameSite`, and `Secure` accurately.
+- Do not rely on a Console message whose wording varies across browser versions when you can test actual behavior.
+- For CORS, assert both the promise outcome and server request logs to distinguish browser blocks from network failures.
+- For CSP, check that the script sentinel did not run and the violation event/report occurred.
+- For iframes, assert protected content is not displayed; do not merely assert the header exists.
+- For storage partitioning, determine feature support beforehand and accept that "blocked" differs from "partitioned".
+- For downloads, wait for the download event and inspect filename/status; do not assume a file was saved just because the click handler ran.
 
-Một test fail vì fixture server không hoạt động không phải bằng chứng ứng dụng có lỗ hổng. Report cần phân biệt product failure, environment failure và unsupported feature.
+A test failing because the fixture server is down is not proof of an application vulnerability. Reports must distinguish product failures, environment failures, and unsupported features.
 
-## 21. Báo cáo kết quả kiểm thử
+## 21. Reporting test results
 
-Mỗi finding nên có:
+Each finding should include:
 
-- Tên security invariant.
-- Browser engine/version, OS và cấu hình liên quan.
-- Build/commit và môi trường.
-- Preconditions và test account/tenant fixture.
-- Bước tái hiện tối thiểu.
-- Kết quả mong đợi và thực tế.
-- Bằng chứng đã làm sạch: status/header, console category, request ID, assertion output.
-- Severity/impact và phạm vi ảnh hưởng.
-- Browser/version khác đã thử và kết quả.
-- Hướng khắc phục cùng regression test cần thêm.
+- Security invariant name.
+- Browser engine/version, OS, and relevant configuration.
+- Build/commit and environment.
+- Preconditions and test account/tenant fixture.
+- Minimal reproduction steps.
+- Expected and actual results.
+- Sanitized evidence: status/headers, console category, request ID, assertion output.
+- Severity/impact and scope.
+- Other browsers/versions tested and their results.
+- Remediation guidance along with regression tests to add.
 
-Không đưa cookie, Authorization header, token, password, signed URL, dữ liệu cá nhân hoặc response body nhạy cảm vào report. Trace, HAR, screenshot và video cần được xử lý như artifact có thể chứa credential. Dùng marker test và request ID thay vì giá trị thật.
+Do not include cookies, `Authorization` headers, tokens, passwords, signed URLs, personal data, or sensitive response bodies in reports. Traces, HARs, screenshots, and videos must be handled as artifacts that may contain credentials. Use test markers and request IDs instead of real values.
 
-## 22. Những lỗi thường gặp
+## 22. Common mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ kiểm tra header bằng unit test | Không biết browser/CDN có thực thi policy đúng không. | Thêm browser test qua HTTPS và xác nhận hành vi thực tế. |
-| Dùng APIRequestContext để kết luận CORS | Bỏ qua enforcement của JavaScript trong browser. | Dùng `fetch()` từ page có origin cụ thể. |
-| Chỉ test một browser | Bỏ sót khác biệt cookie, privacy, storage và navigation. | Chạy matrix browser engine/version theo mức hỗ trợ. |
-| Dùng `localhost` cho mọi cross-site test | Không mô phỏng đầy đủ site và cookie behavior. | Dùng test domains riêng, HTTPS và certificate tin cậy. |
-| Test CSRF với cookie Lax rồi nghĩ token đã được kiểm tra | Browser có thể không gửi cookie nên request thất bại vì auth, không phải CSRF defense. | Dùng fixture có thể gửi cookie cross-site để kiểm tra token/Origin độc lập. |
-| Chỉ kiểm tra CSP header string | Header có thể bị ghi đè hoặc browser không thực thi như kỳ vọng. | Assert script bị chặn và violation được ghi nhận. |
-| Coi test skipped là pass | Không biết feature chưa được kiểm tra trên engine đó. | Báo skipped/unsupported riêng và duy trì fallback test. |
-| Chạy chung session giữa các test | Test có thể phụ thuộc thứ tự và che lỗi cross-account. | Context độc lập và fixture account riêng. |
-| Lưu trace/HAR không kiểm soát | Lộ cookie, token hoặc dữ liệu cá nhân trong CI artifact. | Dùng dữ liệu giả, hạn chế artifact, sanitize và retention ngắn. |
-| Retry mọi security test | Lỗ hổng/flaky behavior bị che bởi lần chạy sau. | Điều tra nguyên nhân; retry chỉ cho lỗi hạ tầng đã phân loại. |
+| Checking headers only with unit tests | Unknown whether browsers/CDNs enforce the policy properly. | Add browser tests over HTTPS and verify actual behavior. |
+| Using `APIRequestContext` to conclude on CORS | Bypasses browser JavaScript enforcement. | Use `fetch()` from a page with a specific origin. |
+| Testing only one browser | Misses differences in cookies, privacy, storage, and navigation. | Run a browser engine/version matrix matching support levels. |
+| Using `localhost` for all cross-site tests | Does not fully model site and cookie behavior. | Use dedicated test domains, HTTPS, and trusted certificates. |
+| Testing CSRF with `Lax` cookies and assuming tokens were checked | The browser may withhold cookies so the request fails auth, not CSRF defense. | Use a fixture that sends cross-site cookies to test token/Origin checks independently. |
+| Checking only the CSP header string | The header may be overwritten or the browser may not enforce as expected. | Assert the script is blocked and the violation is recorded. |
+| Treating skipped tests as passed | Unknown whether the feature went untested on that engine. | Report skipped/unsupported separately and maintain fallback tests. |
+| Sharing sessions across tests | Tests become order-dependent and mask cross-account bugs. | Use isolated contexts and separate account fixtures. |
+| Storing traces/HARs without controls | Leaks cookies, tokens, or personal data in CI artifacts. | Use synthetic data, limit artifacts, sanitize, and keep retention short. |
+| Retrying all security tests | Vulnerabilities/flaky behavior get masked by subsequent runs. | Investigate root causes; retry only for classified infrastructure faults. |
 
-## 23. Bài thực hành
+## 23. Hands-on lab
 
-Tạo một staging lab với các host `app.example.test`, `api.example.test`, `attacker.test` và `widget.vendor.test`. Dùng HTTPS, hai test account và dữ liệu giả.
+Create a staging lab with hosts `app.example.test`, `api.example.test`, `attacker.test`, and `widget.vendor.test`. Use HTTPS, two test accounts, and synthetic data.
 
-1. Cấu hình Playwright chạy Chromium, Firefox và WebKit với browser version cố định.
-2. Viết test chứng minh trang attacker không đọc được document cross-origin và API response không có CORS allowlist.
-3. Viết test credentialed CORS cho app/API khác origin nhưng cùng site; kiểm tra preflight method/header.
-4. Đăng nhập test user, xác minh session cookie có thuộc tính bảo mật và không đọc được qua `document.cookie`.
-5. Gửi cross-site form POST từ attacker origin và xác nhận CSRF token/Origin validation từ chối, state không đổi.
-6. Gửi payload XSS vô hại vào comment; xác nhận nội dung hiển thị như text và sentinel không chạy.
-7. Kiểm tra CSP chặn inline script không có nonce; kiểm tra Trusted Types trên engine hỗ trợ.
-8. Nhúng trang tài khoản trong iframe attacker và xác nhận browser không hiển thị protected content.
-9. Kiểm tra referrer policy, response `no-store`, logout/account switching và Back/Forward restore.
-10. Kiểm tra storage partitioning/CHIPS trong third-party iframe; ghi nhận rõ browser block hay partition state.
-11. Kiểm tra MIME `nosniff`, upload giả MIME, download attachment và file không tin cậy.
-12. Xuất report/trace đã làm sạch, ghi browser/version, bằng chứng, skipped test và các khác biệt cần xử lý.
+1. Configure Playwright to run Chromium, Firefox, and WebKit with pinned browser versions.
+2. Write tests proving the attacker page cannot read cross-origin documents or API responses without a CORS allowlist.
+3. Write credentialed CORS tests for different-origin same-site app/API; verify preflight methods/headers.
+4. Log in a test user, verify session cookie security attributes, and ensure it cannot be read via `document.cookie`.
+5. Send a cross-site form POST from the attacker origin and confirm CSRF token/Origin validation rejects it and state does not change.
+6. Submit a benign XSS payload into a comment; confirm it renders as text and the sentinel does not run.
+7. Test CSP blocking inline scripts without a nonce; test Trusted Types on supporting engines.
+8. Embed the account page inside an attacker iframe and confirm the browser does not display protected content.
+9. Verify `Referrer-Policy`, `no-store` responses, logout/account switching, and Back/Forward restore.
+10. Test storage partitioning/CHIPS inside a third-party iframe; record clearly whether the browser blocks or partitions state.
+11. Test MIME `nosniff`, MIME-spoofed uploads, attachment downloads, and untrusted files.
+12. Export sanitized reports/traces, recording browser/version, evidence, skipped tests, and differences requiring handling.
 
-Hoàn thành bài thực hành khi mỗi security invariant có ít nhất một test browser hoặc một test có giải thích rõ vì sao phải kiểm tra thủ công; các test chạy độc lập, có thể lặp lại, không dùng dữ liệu production và chứng minh được browser thực thi đúng ranh giới bảo mật.
+The lab is complete when every security invariant has at least one browser test or a clear explanation of why manual testing is required; tests run independently, are repeatable, use no production data, and prove the browser enforces the intended security boundaries.

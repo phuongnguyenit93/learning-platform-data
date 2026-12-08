@@ -1,29 +1,29 @@
-# Xử lý exceptionCaught và quyết định giữ hay đóng kết nối
+# Handling exceptionCaught and Deciding Whether to Keep or Close the Connection
 
-Trong chương **Thiết kế Handler** của mô-đun **RUNTIME_NETWORK_ENGINE_NETTY**, `exceptionCaught(ChannelHandlerContext ctx, Throwable cause)` là điểm xử lý **ngoại lệ được chuyển qua `ChannelPipeline`**. Viết handler nhận callback này không chỉ để ghi log: ứng dụng còn phải quyết định có thể **giữ kết nối**, trả lỗi có kiểm soát và tiếp tục phục vụ request tiếp theo, hay phải **đóng kết nối** để bảo vệ tính toàn vẹn giao thức, tài nguyên và an toàn hệ thống.
+In the **Handler Design** chapter of module **RUNTIME_NETWORK_ENGINE_NETTY**, `exceptionCaught(ChannelHandlerContext ctx, Throwable cause)` is the handler hook for **exceptions propagating through a `ChannelPipeline`**. Implementing this callback is not just for logging: the application must also decide whether it can safely **keep the connection**, send a controlled error reply and continue serving subsequent requests, or whether it must **close the connection** to protect protocol integrity, resources, and system safety.
 
-Một quy tắc quan trọng:
+A vital rule:
 
-> **Chỉ giữ kết nối khi chắc chắn ranh giới thông điệp vẫn nguyên vẹn, trạng thái phiên còn nhất quán, lỗi được cô lập và tài nguyên đã được xử lý đúng.** Khi không thể chứng minh những điều đó, ưu tiên đóng Channel thay vì cố đọc tiếp trên một luồng dữ liệu có thể đã mất đồng bộ.
+> **Keep a connection open only when you are certain message boundaries remain intact, session state is still consistent, the fault is isolated, and resources have been properly handled.** Whenever those conditions cannot be proven, prefer closing the Channel rather than reading further from a potentially desynchronized stream.
 
-Netty xây dựng client/server bất đồng bộ trên `EventLoop`, `Channel`, `ChannelPipeline`, codec và transport TCP/UDP. Trong thiết kế này, ngoại lệ có thể đến từ việc giải mã frame, xử lý nghiệp vụ, thao tác outbound, TLS hoặc tình trạng mạng. Các loại lỗi **không có chung chính sách xử lý**. Đặc biệt, ngoại lệ trong một callback `channelRead()` khác với kết quả `ChannelFuture` thất bại và cũng khác một `CompletableFuture` hoàn tất lỗi trên thread nghiệp vụ.
+Netty builds asynchronous clients and servers atop `EventLoop`, `Channel`, `ChannelPipeline`, codecs, and TCP/UDP transports. Exceptions in this model can originate from frame decoding, business processing, outbound operations, TLS, or network conditions. Different error categories **do not share a single policy**. In particular, an exception thrown inside `channelRead()` differs from a failed `ChannelFuture` and also differs from a failed `CompletableFuture` on a business worker thread.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `exceptionCaught(...)` thuộc đường truyền sự kiện nào và cách nó lan qua pipeline.
-2. Phân biệt `ctx.fireExceptionCaught(cause)` với xử lý tiêu thụ ngoại lệ tại handler hiện tại.
-3. Xác định các điều kiện để **trả lỗi rồi giữ Channel** so với **đóng Channel**.
-4. Phân loại lỗi đầu vào không hợp lệ, frame quá dài, decoder mất đồng bộ, lỗi I/O, timeout, TLS handshake và lỗi lập trình.
-5. Theo dõi các lỗi ghi bằng `ChannelFuture.addListener(...)`, không chờ đồng bộ trên EventLoop.
-6. Giải phóng `ByteBuf` và tài nguyên phiên theo ownership, kể cả khi callback ném ngoại lệ.
-7. Xây một server TCP minh họa lỗi recoverable và lỗi fatal, rồi kiểm thử bằng `EmbeddedChannel`.
-8. Tổ chức logging/metrics đủ chẩn đoán nhưng không lộ dữ liệu nhạy cảm hoặc lặp log tràn ngập.
+1. Explain which event path `exceptionCaught(...)` belongs to and how it propagates through a pipeline.
+2. Distinguish `ctx.fireExceptionCaught(cause)` from consuming the exception in the current handler.
+3. Identify the criteria for **returning an error and keeping the Channel** vs. **closing the Channel**.
+4. Classify invalid inputs, oversized frames, desynchronized decoders, I/O errors, timeouts, TLS handshake failures, and programming bugs.
+5. Observe write failures via `ChannelFuture.addListener(...)` without blocking on the EventLoop.
+6. Release `ByteBuf`s and session resources strictly per ownership, even when callbacks throw.
+7. Build a TCP server demonstrating recoverable vs. fatal errors, and test it with `EmbeddedChannel`.
+8. Structure logging and metrics with enough diagnostic context without leaking secrets or flooding logs.
 
-## 2. `exceptionCaught` nằm ở đâu trong ChannelPipeline?
+## 2. Where Does `exceptionCaught` Sit in a ChannelPipeline?
 
-Một `ChannelPipeline` gồm nhiều handler theo thứ tự. Dữ liệu inbound đi theo hướng từ **head đến tail** qua những handler xử lý inbound. Khi một handler phát sinh hoặc chuyển tiếp ngoại lệ, Netty thông báo qua `exceptionCaught(...)` cho context phù hợp; handler có thể xử lý và **dừng lan truyền**, hoặc gọi `ctx.fireExceptionCaught(cause)` để cho handler phía sau tiếp tục quan sát.
+A `ChannelPipeline` consists of an ordered sequence of handlers. Inbound events flow from **head to tail** through inbound-capable handlers. When a handler raises or forwards an exception, Netty notifies `exceptionCaught(...)` on the appropriate context; a handler can handle and **stop propagation**, or call `ctx.fireExceptionCaught(cause)` so downstream handlers can observe it.
 
 ```mermaid
 flowchart LR
@@ -34,115 +34,115 @@ flowchart LR
     E --> T["TAIL"]
     F -. "Decode exception" .-> E
     B -. "ctx.fireExceptionCaught(error)" .-> E
-    E -->|"Recoverable"| K["Trả ERR, giữ Channel"]
-    E -->|"Fatal"| C["Đóng Channel"]
+    E -->|"Recoverable"| K["Reply ERR, keep Channel"]
+    E -->|"Fatal"| C["Close Channel"]
 ```
 
-Sơ đồ minh họa mục đích của **handler chính sách lỗi ở cuối pipeline**. Trong triển khai, exception được chuyển qua các context phía sau, và những handler trung gian có thể nhận/forward nó. Không phải mọi lỗi đều tự chạy thẳng đến handler cuối; một handler trước đó hoàn toàn có thể tiêu thụ ngoại lệ.
+The diagram illustrates the intent of an **end-of-pipeline error-policy handler**. In practice, exceptions traverse intermediate contexts sequentially, and intermediate handlers can intercept or forward them. Not every error jumps straight to the last handler; an earlier handler may intentionally consume it.
 
-Ví dụ handler ghi nhận lỗi rồi chuyển tiếp:
+Example handler recording metadata and forwarding:
 
 ```java
 @Override
 public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
-    // Chỉ bổ sung metadata; không log nhiều lần cùng một lỗi.
+    // Attach metadata only; avoid logging the same error multiple times.
     observeFailure(ctx.channel().id().asShortText(), cause);
     ctx.fireExceptionCaught(cause);
 }
 ```
 
-Đoạn trích này giả định `observeFailure(...)` là phương thức quan sát do ứng dụng định nghĩa. Nếu không có handler nào xử lý có chủ đích, ngoại lệ có thể tới tail và bị framework ghi nhận như một event không được xử lý, tùy implementation/logging. **Không nên dựa vào tail như chính sách lỗi cuối cùng của ứng dụng.**
+This snippet assumes `observeFailure(...)` is an application-defined observability method. If no handler explicitly handles the exception, it reaches tail and Netty logs it as an unhandled exception depending on implementation/logging configuration. **Never rely on pipeline tail as your application's error policy.**
 
-### 2.1. `ctx.fireExceptionCaught` khác với `pipeline.fireExceptionCaught`
+### 2.1. `ctx.fireExceptionCaught` vs. `pipeline.fireExceptionCaught`
 
-| API | Điểm bắt đầu lan truyền | Dùng khi nào? |
+| API | Propagation start point | When to use |
 | --- | --- | --- |
-| `ctx.fireExceptionCaught(cause)` | Từ **context sau handler hiện tại** | Handler đã quan sát lỗi và muốn chuyển tiếp cho handler phía sau |
-| `ctx.pipeline().fireExceptionCaught(cause)` | Từ **đầu pipeline** | Một thành phần bên ngoài cần đưa sự kiện lỗi vào pipeline từ head |
-| `ctx.close()` | Bắt đầu đóng Channel bất đồng bộ | Chính sách quyết định không tiếp tục kết nối |
-| `ctx.writeAndFlush(message)` | Tạo thao tác ghi outbound | Trả thông điệp lỗi theo giao thức khi việc ghi vẫn hợp lệ |
-| `future.addListener(...)` | Theo dõi completion của thao tác I/O | Quyết định phản ứng khi write/connect/close thất bại |
+| `ctx.fireExceptionCaught(cause)` | At the **context after the current handler** | Handler observed the error and wants downstream handlers to handle it |
+| `ctx.pipeline().fireExceptionCaught(cause)` | At the **head of the pipeline** | An external component needs to inject an error event from head |
+| `ctx.close()` | Starts asynchronous Channel close | Policy decides the connection must not continue |
+| `ctx.writeAndFlush(message)` | Initiates an outbound write | Sending a protocol-valid error response while writes remain valid |
+| `future.addListener(...)` | Observes I/O operation completion | Reacting when write/connect/close fails |
 
-**Đừng dùng `pipeline.fireExceptionCaught(cause)` để “forward” từ giữa pipeline.** Nếu lỗi được phát lại từ head, các handler trước đó có thể nhận lỗi lần nữa; trường hợp code tự phát lại theo chu trình có thể dẫn đến lặp không mong muốn. Trong một handler, dùng `ctx.fireExceptionCaught(cause)` để tiếp tục **sau context hiện tại**.
+**Never use `pipeline.fireExceptionCaught(cause)` to "forward" from mid-pipeline.** Re-emitting from head causes upstream handlers to receive the exception again; cyclic forwarding can even cause infinite recursion. Inside a handler, always use `ctx.fireExceptionCaught(cause)` to continue **after the current context**.
 
-Với `ChannelInboundHandlerAdapter`, phương thức mặc định `exceptionCaught` chuyển tiếp ngoại lệ. Khi bạn override nó để ghi log, đừng quên forward **nếu handler chưa chịu trách nhiệm xử lý cuối cùng**. Ngược lại, nếu đã quyết định trả một lỗi hợp lệ và giữ Channel hoặc đóng Channel, bạn có thể **tiêu thụ event có chủ ý**, tránh phát cùng lỗi nhiều lần.
+In `ChannelInboundHandlerAdapter`, the default `exceptionCaught` forwards the exception. When overriding it to log, remember to forward **if the handler is not the final policy owner**. Conversely, once you intentionally reply with a valid error and keep or close the Channel, you can **consume the event deliberately** to avoid duplicate handling.
 
-### 2.2. Ngoại lệ và dữ liệu là hai luồng xử lý khác nhau
+### 2.2. Exceptions and Data Are Separate Processing Paths
 
-`exceptionCaught` không tương đương `channelRead`: một `Throwable` không phải là message của giao thức. Tương tự, `ctx.fireExceptionCaught(cause)` không gửi stack trace cho client. Nếu muốn peer nhận thông báo lỗi, ứng dụng phải **mã hóa một response hợp lệ** bằng pipeline outbound:
+`exceptionCaught` is not equivalent to `channelRead`: a `Throwable` is not a protocol message. Likewise, `ctx.fireExceptionCaught(cause)` does not send a stack trace to the client. To notify the peer of an error, the application must **encode a valid protocol response** through the outbound pipeline:
 
 ```java
 ctx.writeAndFlush("ERR invalid command\n");
 ```
 
-Lệnh trên chỉ phù hợp khi pipeline có encoder xử lý `String`, giao thức là line-based text và Channel còn ở trạng thái cho phép phản hồi. Ở giao thức binary, phải tạo response binary đúng framing. **Không bao giờ gửi nguyên `cause.toString()` hoặc stack trace ra mạng** khi chưa có chính sách bảo vệ thông tin.
+This works only when the pipeline has a `String` outbound encoder, the protocol is line-based text, and the Channel is still in a valid writable state. For binary protocols, construct a properly framed binary error message. **Never send raw `cause.toString()` or stack traces over the network** without explicit sanitization policies.
 
-## 3. Những nguồn lỗi thường gặp
+## 3. Common Sources of Errors
 
-| Nguồn | Ví dụ | Đường quan sát thường gặp |
+| Source | Examples | Typical observation path |
 | --- | --- | --- |
-| **Framing/decoder** | Frame vượt giới hạn, header độ dài sai, dữ liệu UTF-8 không hợp lệ theo policy | `DecoderException`, `TooLongFrameException` hoặc ngoại lệ decoder được chuyển qua pipeline |
-| **Business handler** | Lệnh không hỗ trợ, parse nội dung một frame, bất biến nghiệp vụ không thỏa | Xử lý ngay trong `channelRead` hoặc chuyển lỗi tới `exceptionCaught` theo thiết kế |
-| **Transport/I/O** | Connection reset, socket lỗi, thao tác I/O thất bại | `exceptionCaught`, `channelInactive` và/hoặc Future của thao tác |
-| **Outbound** | `writeAndFlush` thất bại, Channel đóng trong lúc ghi | `ChannelFuture.addListener(...)`; một số lỗi cũng có thể xuất hiện qua pipeline |
-| **TLS** | Handshake thất bại, dữ liệu bảo mật lỗi, peer đóng sai quy trình TLS | `SslHandshakeCompletionEvent`, Future và/hoặc ngoại lệ trong pipeline |
-| **Timeout/idle** | Không đọc trong khoảng thời gian đã cấu hình | `IdleStateEvent` hoặc ngoại lệ timeout từ handler tương ứng |
-| **Thread/executor** | Pool nghiệp vụ đầy, task bị từ chối, callback ngoài Netty lỗi | `RejectedExecutionException` hoặc completion của executor/`CompletableFuture` |
-| **Lập trình/bộ nhớ** | `NullPointerException`, dùng `ByteBuf` sau release, race trên state | Ngoại lệ tại handler, lỗi async hoặc process failure tùy vị trí |
+| **Framing/decoder** | Frame exceeds limit, invalid length header, invalid UTF-8 per policy | `DecoderException`, `TooLongFrameException`, or decoder exception propagated down pipeline |
+| **Business handler** | Unsupported command, frame payload parse error, domain invariant failure | Handled directly in `channelRead` or forwarded to `exceptionCaught` by design |
+| **Transport/I/O** | Connection reset, broken socket, failed I/O operation | `exceptionCaught`, `channelInactive`, and/or operation Future |
+| **Outbound** | `writeAndFlush` fails, Channel closes mid-write | `ChannelFuture.addListener(...)`; some errors may also surface in pipeline |
+| **TLS** | Handshake failure, corrupted TLS record, peer violates TLS teardown | `SslHandshakeCompletionEvent`, Future, and/or pipeline exception |
+| **Timeout/idle** | No reads within configured interval | `IdleStateEvent` or timeout exception from timeout handler |
+| **Thread/executor** | Business pool full, rejected task, error in non-Netty callback | `RejectedExecutionException` or executor/`CompletableFuture` completion |
+| **Programming/memory** | `NullPointerException`, `ByteBuf` use-after-release, state race | Handler exception, async error, or process failure depending on site |
 
-**Không mặc định mọi lỗi đều gọi `exceptionCaught`.** Một Future hoàn tất thất bại có thể chỉ được báo tại listener; `IdleStateHandler` thường phát user event chứ không nhất thiết ném exception; một `CompletableFuture` ở thread ngoài EventLoop có thể chứa lỗi mà không tự thông báo cho pipeline.
+**Never assume every error triggers `exceptionCaught`.** A failed Future may notify only its listener; `IdleStateHandler` normally emits a user event rather than throwing; a `CompletableFuture` running off the EventLoop captures exceptions without automatically notifying the pipeline.
 
-## 4. Tiêu chí quyết định: giữ hay đóng kết nối?
+## 4. Decision Criteria: Keep or Close the Connection?
 
-Quyết định đúng không chỉ dựa vào tên exception. Cùng một `IllegalArgumentException` có thể là input sai đã được cô lập trong một frame, hoặc dấu hiệu bug làm trạng thái phiên không đáng tin cậy. Chính sách phải xét **nguồn lỗi và trạng thái giao thức**.
+The right decision does not depend solely on exception class name. The exact same `IllegalArgumentException` could be isolated bad input inside one frame, or a bug leaving session state corrupt. Policy must evaluate **error origin and protocol state**.
 
 ```mermaid
 flowchart TD
-    A["Nhận lỗi"] --> B{"Channel còn có thể phục vụ<br/>và lỗi đã được cô lập?"}
-    B -->|Không| CLOSE["Đóng Channel, dọn tài nguyên"]
-    B -->|Có| C{"Frame boundary và decoder state<br/>còn nhất quán?"}
-    C -->|Không| CLOSE
-    C -->|Có| D{"Phiên nghiệp vụ còn hợp lệ,<br/>đã xác thực đúng?"}
-    D -->|Không| CLOSE
-    D -->|Có| E{"Có response lỗi hợp lệ<br/>và tải đã được giới hạn?"}
-    E -->|Không| CLOSE
-    E -->|Có| KEEP["Trả lỗi có kiểm soát,<br/>giữ Channel và tiếp tục"]
+    A["Error received"] --> B{"Is Channel still serviceable<br/>and fault isolated?"}
+    B -->|No| CLOSE["Close Channel, clean up resources"]
+    B -->|Yes| C{"Are frame boundaries and decoder state<br/>still consistent?"}
+    C -->|No| CLOSE
+    C -->|Yes| D{"Is business session valid<br/>and properly authenticated?"}
+    D -->|No| CLOSE
+    D -->|Yes| E{"Is a valid error reply possible<br/>and load bounded?"}
+    E -->|No| CLOSE
+    E -->|Yes| KEEP["Reply controlled error,<br/>keep Channel and continue"]
 ```
 
-Để **giữ Channel**, hãy trả lời “có” cho các câu hỏi:
+To **keep the Channel**, answer "yes" to every question:
 
-1. **Biết chính xác request nào lỗi?** Decoder vẫn xác định được ranh giới của request tiếp theo, không lẫn byte từ request lỗi sang request mới.
-2. **State còn nhất quán?** Một thao tác cập nhật dở dang không làm phá session state hoặc thứ tự message.
-3. **Lỗi được cô lập?** Không phải reset socket, TLS handshake thất bại, lỗi bảo mật nghiêm trọng hoặc vi phạm giới hạn tài nguyên.
-4. **Có thể trả error frame đúng giao thức?** Client có cơ chế hiểu và tiếp tục sau lỗi, thay vì giao thức yêu cầu ngắt phiên.
-5. **Có kiểm soát tần suất và tài nguyên?** Không giữ kết nối cho client gửi vô hạn lỗi, không xếp hàng response vô hạn.
-6. **Dọn đúng ownership?** Message/`ByteBuf` liên quan request lỗi được giải phóng hoặc chuyển quyền sở hữu rõ ràng.
+1. **Do we know exactly which request failed?** The decoder still identifies the boundary of the next request cleanly, without bleeding bytes from the failed request into subsequent ones.
+2. **Is state still consistent?** No partial mutation corrupted session state or message ordering.
+3. **Is the error isolated?** Not a socket reset, TLS handshake failure, severe security violation, or resource limit breach.
+4. **Can we send a protocol-valid error frame?** The client understands how to recover after an error instead of the protocol requiring disconnect.
+5. **Are error rates and resources bounded?** We will not hold connections open for clients spamming errors or queuing infinite replies.
+6. **Is ownership cleaned up?** Messages/`ByteBuf`s tied to the failed request are released or transferred cleanly.
 
-Nếu thiếu bằng chứng, **đóng là lựa chọn an toàn hơn**. “Thử đọc tiếp” trên decoder mất đồng bộ có thể khiến các byte sau lỗi bị hiểu sai thành request mới và dẫn đến response sai hoặc lỗi bảo mật.
+Whenever proof is lacking, **closing is the safer choice**. Continuing to read on a desynchronized decoder can misinterpret trailing bytes as valid commands, producing wrong responses or security bugs.
 
-### 4.1. Ma trận chính sách gợi ý
+### 4.1. Suggested Policy Matrix
 
-| Tình huống | Giữ hay đóng? | Điều kiện và hành động |
+| Situation | Keep or close? | Conditions and action |
 | --- | --- | --- |
-| Lệnh không được hỗ trợ, đã đọc **đủ một frame** | **Có thể giữ** | Trả `ERR unknown command` đúng framing; giới hạn số lỗi |
-| Một field nghiệp vụ sai nhưng frame đầy đủ | **Có thể giữ** | Không làm thay đổi state, trả lỗi có mã ổn định |
-| Business rule từ chối request độc lập | **Có thể giữ** | Rollback/không commit partial state, response rõ ràng |
-| Frame vượt giới hạn hoặc header độ dài không đáng tin | **Nên đóng** | Decoder có thể cần discard hoặc đã mất đồng bộ; dừng nguồn gây áp lực |
-| Payload bị cắt cụt giữa frame khi EOF | **Thường đóng** | Không xử lý như request hợp lệ; dọn state/buffer |
-| `IOException` cho kết nối bị reset | **Đóng/dọn** | Socket không còn đáng tin để phục vụ tiếp |
-| TLS handshake thất bại | **Đóng** | Không cho xử lý dữ liệu bảo mật khi kênh chưa thiết lập |
-| Lỗi xác thực nghiêm trọng, vi phạm giao thức bảo mật | **Thường đóng** | Tuân theo chính sách xác thực/giao thức, tránh lộ chi tiết |
-| Read idle nhưng giao thức cho phép client im lặng | **Tùy policy** | `IdleStateEvent` có thể gửi heartbeat thay vì đóng |
-| Deadline request vượt ngưỡng nhưng kết nối vẫn hợp lệ | **Tùy protocol** | Hủy request, trả timeout có kiểm soát nếu vẫn đồng bộ frame |
-| Downstream service quá tải | **Tùy quota/backpressure** | Trả `BUSY`, tạm dừng đọc hoặc đóng có kiểm soát |
-| `IllegalReferenceCountException` do handler sai ownership | **Đóng phiên + sửa bug** | Không che lỗi lập trình bằng tiếp tục phục vụ |
-| Vi phạm bất biến session, state không xác định | **Đóng** | Ghi log/metric, dọn mọi request còn chờ |
+| Unsupported command inside **one complete frame** | **Can keep** | Reply `ERR unknown command` properly framed; enforce error budget |
+| Invalid business field inside a complete frame | **Can keep** | Leave state unchanged, reply with stable error code |
+| Business rule rejects an independent request | **Can keep** | Roll back / avoid partial commits, send clear error reply |
+| Frame exceeds limit or untrusted length header | **Should close** | Decoder may need to discard or is desynchronized; stop abusive source |
+| Truncated payload mid-frame at EOF | **Usually close** | Never process as valid request; clean up state/buffers |
+| `IOException` for connection reset | **Close/clean up** | Socket is no longer reliable for further traffic |
+| TLS handshake failure | **Close** | Never serve protected traffic on an unestablished TLS channel |
+| Serious authentication failure or security protocol violation | **Usually close** | Enforce auth/security policy without leaking internal details |
+| Read idle when protocol allows silent clients | **Policy-dependent** | `IdleStateEvent` may trigger a heartbeat instead of closing |
+| Request deadline exceeded while connection stays healthy | **Protocol-dependent** | Cancel request and reply timeout if framing stays synchronized |
+| Downstream service overloaded | **Quota/backpressure-dependent** | Reply `BUSY`, pause reads, or close cleanly |
+| `IllegalReferenceCountException` from handler ownership bug | **Close session + fix bug** | Never mask programming bugs by continuing to serve |
+| Session invariant violated, indeterminate state | **Close** | Log/emit metrics, clean up all pending requests |
 
-Đây là **gợi ý thiết kế**, không phải bảng ánh xạ exception → hành động cứng cho tất cả phiên bản Netty và giao thức. Ví dụ `TooLongFrameException` với một decoder có thể đã có chiến lược discard đến ranh giới frame và về mặt kỹ thuật đồng bộ lại được; nhưng với nguồn không đáng tin, **đóng sau vi phạm kích thước** thường đơn giản và giảm rủi ro hơn. Chỉ giữ nếu có thiết kế giao thức, decoder và test chứng minh an toàn.
+These are **design guidelines**, not a rigid exception-to-action lookup table for all Netty versions and protocols. For instance, `TooLongFrameException` in some decoders can discard bytes until the next delimiter and technically resynchronize; against untrusted peers, however, **closing upon size violations** is simpler and safer. Keep open only with proven protocol, decoder, and test support.
 
-### 4.2. Lỗi dữ liệu dự kiến không nhất thiết phải ném exception
+### 4.2. Expected Bad Data Should Not Necessarily Throw Exceptions
 
-Nếu một request sai là **trường hợp nghiệp vụ bình thường**, nên xử lý nó như kết quả hợp lệ của protocol:
+If a malformed request is a **normal expected business case**, handle it as a normal protocol outcome:
 
 ```java
 if (!isSupported(command)) {
@@ -151,13 +151,13 @@ if (!isSupported(command)) {
 }
 ```
 
-Cách này giúp tránh dùng exception như control flow cho mọi request lỗi và giảm lượng stack trace. `exceptionCaught` thích hợp hơn làm **hàng rào lỗi** khi một thành phần thực sự phát sinh ngoại lệ hoặc khi muốn thống nhất chính sách xử lý tình huống bất thường.
+This avoids using exceptions for routine control flow and reduces stack-trace overhead. `exceptionCaught` works better as an **error boundary** when components genuinely throw exceptions or to centralize abnormal failure policies.
 
-Ở ví dụ sau, ta chủ động chuyển một lỗi lệnh thành exception event **để minh họa cơ chế chính sách tại handler cuối**; không khuyến nghị mọi lỗi validation đều phải làm như vậy trong production.
+In the full example below, we deliberately convert a bad command into an exception event **to demonstrate end-of-pipeline policy enforcement**; we do not recommend routing every routine validation failure through exceptions in production.
 
-## 5. Tổ chức pipeline: business handler và error-policy handler
+## 5. Pipeline Organization: Business Handler and Error-Policy Handler
 
-Một pipeline TCP line protocol có thể gồm:
+A TCP line-protocol pipeline can be structured as:
 
 ```text
 Inbound:
@@ -170,39 +170,39 @@ LineBasedFrameDecoder(maxLength=4096)
 StringDecoder(UTF-8)
   │
   ▼
-CommandHandler (PING / ECHO / lỗi cú pháp)
+CommandHandler (PING / ECHO / syntax error)
   │
   ▼
-ErrorPolicyHandler (phân loại/giữ/đóng)
+ErrorPolicyHandler (classify / keep / close)
   │
   ▼
 TAIL
 
 Outbound:
-CommandHandler hoặc ErrorPolicyHandler
+CommandHandler or ErrorPolicyHandler
   │  ctx.writeAndFlush(String)
   ▼
-StringEncoder(UTF-8) — nằm trước hai handler
+StringEncoder(UTF-8) — placed before both handlers
   │
   ▼
-Socket TCP
+TCP Socket
 ```
 
-Với mỗi Channel, nên có instance riêng của handler có **mutable state** như bộ đếm số lỗi, cờ đang đóng hoặc danh sách request đang xử lý. Không thêm một handler có state dùng chung vào nhiều pipeline nếu chưa thiết kế thread-safe và đánh dấu đúng `@ChannelHandler.Sharable`.
+For each Channel, instantiate dedicated handlers when they hold **mutable state** such as error counters, closing flags, or in-flight request lists. Never add a stateful handler instance to multiple pipelines without thread-safe design and `@ChannelHandler.Sharable`.
 
-**Handler lỗi cuối không nên chỉ gọi `cause.printStackTrace()` rồi bỏ mặc Channel.** Nó cần chính sách cụ thể theo loại lỗi, kết quả giao thức, cleanup và giới hạn khả năng tiếp tục.
+**The trailing error handler must not simply call `cause.printStackTrace()` and ignore the Channel.** It needs explicit per-error-category policies, protocol replies, cleanup, and continuation limits.
 
-## 6. Ví dụ đầy đủ: server TCP giữ kết nối khi lệnh sai, đóng khi lỗi nghiêm trọng
+## 6. Complete Example: TCP Server Keeping Connection on Bad Commands, Closing on Fatal Errors
 
-Ví dụ Java/Netty 4.x sau mở TCP server trên `127.0.0.1:9096`. Protocol thử nghiệm:
+This Java/Netty 4.x example listens on `127.0.0.1:9096`. Test protocol:
 
 - `PING\n` → `PONG\n`.
 - `ECHO <text>\n` → `ECHO <text>\n`.
-- Lệnh khác → event `BadCommandException`; `ErrorPolicyHandler` gửi `ERR unknown command\n` và **giữ kết nối**.
-- Frame quá dài vượt 4096 byte hoặc lỗi nghiêm trọng khác → **đóng kết nối**.
-- Lỗi ghi bất đồng bộ được quan sát bằng listener; khi ghi thất bại thì chuyển đến error policy và đóng.
+- Any other command → emits `BadCommandException`; `ErrorPolicyHandler` replies `ERR unknown command\n` and **keeps the connection**.
+- Frame exceeding 4096 bytes or other serious error → **closes the connection**.
+- Asynchronous write failures are observed via listener, forwarded to error policy, and closed.
 
-Mã dùng hai nhóm `NioEventLoopGroup`. Không đặt `sync()`/`await()` trong callback EventLoop; chỉ chờ ở main thread.
+The code uses two `NioEventLoopGroup`s. Never place `sync()`/`await()` inside EventLoop callbacks; wait only on the main thread.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -248,7 +248,7 @@ public final class ExceptionPolicyServer {
                     }
                 })
                 .bind("127.0.0.1", 9096)
-                .sync() // Chỉ đợi trên main thread.
+                .sync() // Wait only on main thread.
                 .channel();
 
             System.out.println("Listening on 127.0.0.1:9096");
@@ -259,7 +259,7 @@ public final class ExceptionPolicyServer {
         }
     }
 
-    // Dùng để phân biệt lỗi lệnh có thể phục hồi.
+    // Distinguishes recoverable command errors.
     static final class BadCommandException extends RuntimeException {
         private static final long serialVersionUID = 1L;
         BadCommandException() {
@@ -267,7 +267,7 @@ public final class ExceptionPolicyServer {
         }
     }
 
-    // Handler được tạo mới cho mỗi child TCP Channel.
+    // Instantiated fresh per child TCP Channel.
     static final class CommandHandler
             extends SimpleChannelInboundHandler<String> {
 
@@ -279,8 +279,8 @@ public final class ExceptionPolicyServer {
             } else if (command.startsWith("ECHO ")) {
                 send(ctx, "ECHO " + command.substring(5) + "\n");
             } else {
-                // Chỉ để minh họa propagation qua exceptionCaught.
-                // Với lỗi validation thông thường, có thể trả ERR trực tiếp.
+                // Only to demonstrate propagation via exceptionCaught.
+                // For routine validation errors, replying ERR directly is fine.
                 ctx.fireExceptionCaught(new BadCommandException());
             }
         }
@@ -289,8 +289,8 @@ public final class ExceptionPolicyServer {
                 ChannelHandlerContext ctx, String response) {
             ctx.writeAndFlush(response).addListener(future -> {
                 if (!future.isSuccess()) {
-                    // Lỗi write Future không nhất thiết tự đi tới
-                    // ErrorPolicyHandler: chuyển tiếp có chủ đích.
+                    // Failed write Future may not automatically invoke
+                    // ErrorPolicyHandler: forward explicitly.
                     ctx.fireExceptionCaught(future.cause());
                 }
             });
@@ -306,8 +306,8 @@ public final class ExceptionPolicyServer {
                 ChannelHandlerContext ctx, Throwable cause) {
             if (cause instanceof BadCommandException
                     && !closing && ctx.channel().isActive()) {
-                // Frame đã đầy đủ, không làm mất đồng bộ TCP stream.
-                // Không gửi chi tiết exception nội bộ cho peer.
+                // Frame was complete; TCP stream stays synchronized.
+                // Never send internal exception details to the peer.
                 ctx.writeAndFlush("ERR unknown command\n")
                     .addListener(future -> {
                         if (!future.isSuccess()) {
@@ -315,11 +315,11 @@ public final class ExceptionPolicyServer {
                             ctx.close();
                         }
                     });
-                return; // Tiêu thụ exception có chủ đích.
+                return; // Intentionally consume the exception.
             }
 
-            // Decode error, transport error, lỗi lập trình,
-            // write failure hoặc trạng thái không thể tin cậy.
+            // Decode errors, transport errors, programming bugs,
+            // write failures, or untrusted state.
             if (!closing) {
                 closing = true;
 
@@ -332,13 +332,13 @@ public final class ExceptionPolicyServer {
                     category = "unexpected-or-io-failure";
                 }
 
-                // Metadata tối thiểu; không log request payload/secret.
+                // Minimal metadata; never log request payloads/secrets.
                 System.err.printf(
                     "Closing channel=%s category=%s type=%s%n",
                     ctx.channel().id().asShortText(),
                     category, cause.getClass().getSimpleName());
 
-                ctx.close(); // Bất đồng bộ, không chờ bằng sync().
+                ctx.close(); // Asynchronous, never wait with sync().
             }
         }
 
@@ -358,19 +358,19 @@ public final class ExceptionPolicyServer {
 }
 ```
 
-### 6.1. Vì sao đoạn code này xử lý đúng hai nhánh?
+### 6.1. Why Does This Code Handle Both Branches Correctly?
 
-- `LineBasedFrameDecoder(4096)` xác định frame theo newline và áp giới hạn cho một frame. Nếu có frame quá dài, decoder có thể phát ngoại lệ theo cơ chế Netty. Error policy **đóng kết nối**, không cố “đọc phần còn lại rồi đoán”.
-- `CommandHandler` chỉ nhận `String` đã decode, nên thông báo `BadCommandException` của nó tương ứng **một frame hoàn chỉnh**. Lỗi lệnh không làm decoder mất đồng bộ; error policy có thể giữ Channel, trả thông báo thống nhất rồi chờ frame tiếp theo.
-- `ctx.fireExceptionCaught(new BadCommandException())` bắt đầu propagation **sau CommandHandler**; `ErrorPolicyHandler` nằm ngay sau đó và có thể xử lý.
-- `ErrorPolicyHandler` có state `closing` theo **mỗi Channel**, tránh lặp log và lặp thao tác đóng khi nhiều lỗi tới gần nhau.
-- Với lỗi fatal, ứng dụng không gửi stack trace hoặc thông báo dài ra mạng. Tùy giao thức, có thể gửi một mã lỗi ngắn rồi đóng **sau khi write future hoàn tất**, nhưng với trạng thái socket/decoder không đáng tin cậy, đóng ngay là lựa chọn an toàn.
-- Listener của `writeAndFlush` xử lý failure của outbound Future. Không giả định write failure sẽ luôn đến `exceptionCaught` của handler mong muốn nếu không kiểm tra cách Netty truyền lỗi trong pipeline cụ thể.
-- Handler có khả năng xử lý recoverable **tiêu thụ event** bằng `return`, còn các lỗi fatal được xử lý bằng đóng Channel. Với pipeline phức tạp có thể bổ sung metrics/logging/cleanup tại một điểm sở hữu rõ ràng.
+- `LineBasedFrameDecoder(4096)` delimits frames by newline and enforces a single-frame cap. On oversized frames, the decoder raises a Netty exception. The error policy **closes the connection** instead of trying to "read the rest and guess."
+- `CommandHandler` receives only decoded `String`s, so `BadCommandException` corresponds to **one complete frame**. A bad command never desynchronizes the decoder; the error policy keeps the Channel, sends a uniform error reply, and awaits the next frame.
+- `ctx.fireExceptionCaught(new BadCommandException())` propagates **after CommandHandler**; `ErrorPolicyHandler` sits right behind it and handles it.
+- `ErrorPolicyHandler` keeps per-Channel `closing` state, preventing duplicate log lines and repeated closes when multiple failures arrive closely together.
+- On fatal errors, the application never sends stack traces or verbose messages over the wire. Depending on protocol, you might send a short error code and close **after write completion**, though with untrusted sockets/decoders closing immediately is safer.
+- `writeAndFlush` listeners handle outbound Future failures. Never assume write failures automatically reach your desired `exceptionCaught` handler without verifying how Netty routes errors in your pipeline.
+- The recoverable branch **consumes the event** via `return`, while fatal errors trigger Channel close. Complex pipelines can layer centralized metrics/logging/cleanup with clear ownership.
 
-### 6.2. Cách chạy và thử hai nhánh
+### 6.2. Running and Testing Both Branches
 
-Sau khi khai báo dependency Netty tương ứng cho project và chạy server, dùng TCP text client như `nc` nếu có:
+After configuring Netty dependencies and running the server, test with a TCP text client such as `nc` if available:
 
 ```bash
 nc 127.0.0.1 9096
@@ -380,7 +380,7 @@ ECHO xin chao
 PING
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 PONG
@@ -389,30 +389,30 @@ ECHO xin chao
 PONG
 ```
 
-Sau `UNKNOWN`, kết nối vẫn còn sử dụng được vì frame hợp lệ và chỉ **lệnh** không được hỗ trợ. Hãy tiếp tục gửi `PING` trên **cùng kết nối** để kiểm tra thật sự được giữ, không phải client đã tự kết nối lại.
+After `UNKNOWN`, the connection stays usable because framing remained valid and only the **command** was unsupported. Sending `PING` on **the same connection** verifies it genuinely stayed open rather than the client reconnecting.
 
-Để thử lỗi fatal, gửi một dòng vượt 4096 byte rồi newline trên môi trường thử nghiệm. Decoder có thể phát `TooLongFrameException`; error policy đóng Channel. Kết quả chính xác và thời điểm thông báo phụ thuộc tình trạng socket/codec và client. **Không** suy luận rằng lúc đóng lúc nào cũng trả một dòng `ERR`: chính sách của ví dụ đóng ngay ở nhánh fatal.
+To test the fatal branch, send a line longer than 4096 bytes followed by newline in a test harness. The decoder raises `TooLongFrameException`, and error policy closes the Channel. Exact timing and behavior depend on socket/codec state and client implementation. **Do not** assume closing always sends an `ERR` line first: this example closes immediately on fatal paths.
 
-**Giới hạn của demo:** Chỉ lắng nghe loopback, chưa có TLS, xác thực, giới hạn tổng số lệnh sai, quota kết nối, read/write timeout, memory budgeting và graceful draining. Việc giữ kết nối sau `UNKNOWN` là lựa chọn được thiết kế cho giao thức đồ chơi, **không phải chính sách nên áp dụng cho mọi input không hợp lệ**.
+**Demo limitations:** listens on loopback only, with no TLS, authentication, total bad-command caps, connection quotas, read/write timeouts, memory budgets, or graceful draining. Keeping connections open after `UNKNOWN` is a choice for this toy protocol, **not a universal policy for arbitrary invalid inputs**.
 
-## 7. Những trường hợp cần đặc biệt cân nhắc đóng kết nối
+## 7. Scenarios Requiring Special Consideration for Closing
 
-### 7.1. Decoder mất đồng bộ hoặc frame quá dài
+### 7.1. Desynchronized Decoders or Oversized Frames
 
-TCP là **dòng byte**; một lỗi ở tầng framing có thể khiến decoder không còn biết byte nào thuộc request hiện tại và byte nào thuộc request tiếp theo. Ví dụ protocol dùng 4 byte chiều dài nhưng header nói `length=2_000_000_000`, trong khi server chỉ cho phép 64 KiB. Không thể an toàn “bỏ qua cho có” nếu không biết bao nhiêu byte còn lại hoặc nguồn gửi đã gửi đủ hay chưa.
+TCP is a **byte stream**; a framing failure can leave the decoder unable to tell which bytes belong to the current request vs. the next request. For example, a 4-byte length protocol reads `length=2_000_000_000` while the server allows only 64 KiB. You cannot safely "skip ahead" if you do not know how many bytes remain or whether the peer actually sent them.
 
-Quy trình an toàn thường là:
+The safe workflow is typically:
 
-1. Giới hạn `maxFrameLength` hoặc tổng byte có thể nhận.
-2. Khi phát hiện kích thước vượt ngưỡng, không cấp phát buffer theo giá trị do client không tin cậy cung cấp.
-3. Đánh dấu kết nối vi phạm policy, ghi metrics và đóng, hoặc nếu giao thức thực sự cho phép resynchronization thì chỉ tiếp tục khi có thuật toán và test chứng minh.
-4. Giải phóng mọi fragment, buffer hoặc task ứng dụng còn giữ.
+1. Cap `maxFrameLength` or total receivable bytes.
+2. When exceeding the threshold, never allocate buffers sized from untrusted client headers.
+3. Mark the policy-violating connection, record metrics, and close—or if the protocol truly supports resynchronization, continue only with a proven algorithm and tests.
+4. Release all retained fragments, buffers, and pending application tasks.
 
-Với `LineBasedFrameDecoder`, có thể có chiến lược discard nội bộ cho dòng quá dài. Nhưng server không buộc phải tiếp tục sau lỗi: **đóng** còn tránh client lặp gửi những dòng khổng lồ để tiêu tốn CPU và băng thông.
+`LineBasedFrameDecoder` can internally discard overly long lines if configured. Still, servers are not obligated to continue after errors: **closing** prevents clients from flooding giant lines to waste CPU and bandwidth.
 
-### 7.2. TLS handshake và lỗi bảo mật
+### 7.2. TLS Handshakes and Security Errors
 
-`SslHandler` quản lý TLS cho từng Channel. Handshake failure thường được thông báo bằng `SslHandshakeCompletionEvent`, và có thể kèm ngoại lệ TLS ở pipeline hoặc failure của handshake Future. **Một Channel TCP active không có nghĩa TLS đã hoàn tất.**
+`SslHandler` manages TLS per Channel. Handshake failures normally emit `SslHandshakeCompletionEvent`, optionally accompanied by TLS exceptions in the pipeline or handshake Future failures. **An active TCP Channel does not mean TLS succeeded.**
 
 ```java
 @Override
@@ -422,7 +422,7 @@ public void userEventTriggered(
         SslHandshakeCompletionEvent tls =
             (SslHandshakeCompletionEvent) evt;
         if (!tls.isSuccess()) {
-            // Không chấp nhận request như kết nối TLS an toàn.
+            // Never accept requests as a secure TLS connection.
             ctx.close();
         }
     }
@@ -430,19 +430,19 @@ public void userEventTriggered(
 }
 ```
 
-Tùy yêu cầu bảo mật, hãy đóng kết nối khi certificate/trust/hostname/handshake không hợp lệ; không tự động chuyển sang plaintext. Cần phân biệt lỗi transport security với lỗi authentication/authorization cấp ứng dụng, vốn có chính sách riêng.
+Per security policy, close connections on invalid certificates, untrusted peers, hostname mismatches, or failed handshakes; never downgrade silently to plaintext. Distinguish transport security failures from application-level authentication/authorization errors, which carry separate policies.
 
-**Không trả mô tả lỗi TLS chi tiết cho client.** Log/tracing phía server phải có giới hạn và lọc dữ liệu nhạy cảm.
+**Never send detailed TLS error descriptions to clients.** Server-side logs/traces must be bounded and scrubbed of sensitive data.
 
-### 7.3. Lỗi I/O và remote reset
+### 7.3. I/O Errors and Remote Resets
 
-`IOException` có thể do peer reset, socket bị đóng hoặc vấn đề network. Khi transport không còn hoạt động, **đóng/dọn kết nối** là phản ứng hợp lý. Ngay cả khi `channel.isActive()` chưa đổi tại lúc callback, không được xem nó là bằng chứng rằng tiếp tục ghi chắc chắn thành công.
+`IOException` can arise from peer resets, closed sockets, or network failures. Once transport is broken, **closing and cleaning up** is the right response. Even if `channel.isActive()` has not flipped yet at callback time, never treat it as proof that further writes will succeed.
 
-Thường nên tránh in full stack trace hàng nghìn lần khi nhiều client chủ động disconnect; phân loại và giới hạn log nhưng **không bỏ qua metric lỗi thật**. Quyết định có retry hay không thuộc **kết nối mới/operation mới**, không phải “đọc tiếp” trên socket cũ không đáng tin cậy.
+Avoid printing thousands of full stack traces when clients disconnect normally or reset; classify and rate-limit logs while **never dropping real error metrics**. Retry decisions belong to **new connections or new operations**, never "keep reading" from an unreliable old socket.
 
-### 7.4. Timeout/idle và lỗi nghiệp vụ
+### 7.4. Timeouts/Idle and Business Errors
 
-`IdleStateHandler` thường phát `IdleStateEvent` qua `userEventTriggered`:
+`IdleStateHandler` normally fires `IdleStateEvent` via `userEventTriggered`:
 
 ```java
 @Override
@@ -451,94 +451,94 @@ public void userEventTriggered(
     if (evt instanceof IdleStateEvent
             && ((IdleStateEvent) evt).state()
                  == IdleState.READER_IDLE) {
-        // Đây là chính sách của ứng dụng; có thể heartbeat, đóng,
-        // hoặc cảnh báo, không phải tự thân một DecoderException.
+        // Application policy: may send heartbeat, close,
+        // or warn—not inherently a DecoderException.
         ctx.close();
     }
     ctx.fireUserEventTriggered(evt);
 }
 ```
 
-Ngược lại, `ReadTimeoutHandler`/`WriteTimeoutHandler` có thể phát ngoại lệ timeout, nên phải hiểu **handler nào đang được dùng**. “Không có byte đọc trong 30 giây” khác với “một request đã vượt deadline tổng 5 giây”, bởi client có thể gửi từng byte để né reader-idle timeout.
+By contrast, `ReadTimeoutHandler`/`WriteTimeoutHandler` can throw timeout exceptions, so verify **which handler is installed**. "No bytes read for 30 seconds" differs from "one request exceeded a 5-second total deadline", since a slow client can trickle 1 byte periodically to evade reader-idle timeouts.
 
-Một lỗi request deadline có thể **không** đòi đóng toàn bộ kết nối nếu giao thức hỗ trợ multiplexing/hủy request và giữ trạng thái decoder nhất quán. Nếu một protocol tuần tự không có cách khôi phục trạng thái, đóng có thể an toàn hơn.
+A request deadline error might **not** require closing the whole connection if the protocol supports multiplexing/cancellation and keeps decoder state intact. For sequential protocols with no state-recovery mechanism, closing can be safer.
 
-## 8. Outbound Future thất bại không được bỏ qua
+## 8. Never Ignore Outbound Future Failures
 
-Gọi `ctx.writeAndFlush(response)` trả về `ChannelFuture`, không đồng nghĩa việc ghi đã hoàn tất ngay. Một mẫu tốt là thêm listener:
+Calling `ctx.writeAndFlush(response)` returns a `ChannelFuture`, which does not mean writing finished synchronously. A solid pattern attaches a listener:
 
 ```java
 ctx.writeAndFlush(response).addListener(future -> {
     if (!future.isSuccess()) {
         Throwable writeFailure = future.cause();
-        // Với response quan trọng, không âm thầm nuốt lỗi.
+        // For important responses, never silently swallow failures.
         ctx.fireExceptionCaught(writeFailure);
     }
 });
 ```
 
-Đoạn code giả định `response` đúng kiểu mà outbound pipeline chấp nhận. Listener được thông báo trong bối cảnh của Netty Future; với callback từ thư viện ngoài, phải kiểm tra executor thực tế trước khi đụng state của Channel.
+This assumes `response` matches a type accepted by the outbound pipeline. Listeners execute in the Netty Future's execution context; with callbacks from external libraries, verify the actual executor before touching Channel state.
 
-Một lựa chọn gọn khi **luôn đóng nếu ghi thất bại**:
+A concise option when you **always close on write failure**:
 
 ```java
 ctx.writeAndFlush(response)
    .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
 ```
 
-Khác với việc chuyển ngoại lệ vào error handler, `CLOSE_ON_FAILURE` thực hiện hành vi đóng khi Future thất bại. Chọn **một chính sách có chủ đích** để tránh vừa xử lý recovery, vừa đóng bởi listener khác trong cùng đường lỗi.
+Unlike forwarding the exception to an error handler, `CLOSE_ON_FAILURE` closes directly when the Future fails. Choose **one deliberate policy** so you do not run recovery in one place while another listener simultaneously closes on the same failure.
 
-### 8.1. Khi muốn gửi thông báo lỗi rồi đóng
+### 8.1. Sending an Error Reply Before Closing
 
-Nếu protocol cho phép và Channel còn có thể gửi dữ liệu, có thể trả error frame cuối rồi đóng:
+If the protocol allows and the Channel can still send data, you can emit a final error frame and close:
 
 ```java
 ctx.writeAndFlush("ERR fatal\n")
    .addListener(ChannelFutureListener.CLOSE);
 ```
 
-`ChannelFutureListener.CLOSE` yêu cầu đóng Channel sau khi Future hoàn tất, dù thành công hay thất bại. Cách này hữu ích khi việc thông báo cho peer vẫn có giá trị. Nhưng khi transport đã reset, TLS handshake thất bại hoặc dữ liệu bị sai nghiêm trọng, đừng cố gửi error frame bằng một decoder/encoder không còn ở trạng thái đáng tin cậy.
+`ChannelFutureListener.CLOSE` closes the Channel once the Future completes, whether succeeded or failed. This helps when notifying the peer is valuable. However, when transport has reset, TLS handshake failed, or data is severely corrupt, do not attempt to push error frames through untrusted encoders/decoders.
 
-**Không chặn EventLoop bằng `future.sync()`/`await()`.** Nó có thể tạo deadlock hoặc kích hoạt cơ chế phát hiện blocking của Netty. Dùng listener và state machine thay vì chờ đồng bộ.
+**Never block the EventLoop with `future.sync()`/`await()`.** That risks deadlocks or triggering Netty's blocking-detection checks. Use listeners and state machines instead of synchronous waits.
 
-### 8.2. Peer đã nhận và xử lý response chưa?
+### 8.2. Did the Peer Receive and Process the Response?
 
-Future ghi thành công báo kết quả ở tầng Netty I/O, **không phải ACK của ứng dụng bên kia**. Nếu cần chắc chắn client đã nhận và chấp nhận một kết quả quan trọng, thiết kế acknowledgment theo giao thức, idempotency và cơ chế retry có kiểm soát.
+A successful write Future signals completion at Netty's I/O layer, **not a remote application ACK**. If you need certainty that the client received and committed an important result, implement protocol-level acknowledgments, idempotency, and controlled retries.
 
-## 9. Ngoại lệ ở executor ngoài EventLoop
+## 9. Exceptions on Executors Outside the EventLoop
 
-Trong thực tế, handler có thể chuyển nghiệp vụ chậm sang executor có giới hạn để không chặn worker EventLoop:
+In real applications, handlers offload slow business work to a bounded executor to avoid stalling worker EventLoops:
 
 ```text
 TCP bytes
    ↓
 Frame/decoder (EventLoop)
    ↓
-Business request (EventLoop, ngắn)
+Business request (EventLoop, brief)
    ↓
 Bounded executor
    ↓
-Kết quả hoặc Throwable ở thread nghiệp vụ
+Result or Throwable on worker thread
    ↓
-Đưa về executor sở hữu Channel/session state
+Dispatch back to Channel/session state owner executor
    ↓
-Trả response hoặc quyết định close
+Send response or decide to close
 ```
 
-Ngoại lệ ném trong một task `CompletableFuture`/pool **không tự động gọi** `exceptionCaught` của một Channel bất kỳ. Ứng dụng cần nối completion về đúng Channel/context và xử lý lỗi có chủ đích:
+Exceptions thrown inside a `CompletableFuture` or pool task **do not automatically call** any Channel's `exceptionCaught`. The application must route completions back to the right Channel/context and handle errors deliberately:
 
 ```java
-// Mẫu trích: giả định businessPool là bounded Executor,
-// request là dữ liệu bất biến và service là API blocking.
+// Snippet: assumes businessPool is a bounded Executor,
+// request is immutable data, and service is a blocking API.
 try {
     CompletableFuture
         .supplyAsync(() -> service.handle(request), businessPool)
         .whenComplete((result, error) -> {
-            // Completion có thể chạy trên thread của pool.
+            // Completion may run on a pool thread.
             ctx.executor().execute(() -> {
                 if (!ctx.channel().isActive()) {
-                    // Không viết response lên kết nối đã đóng.
-                    // Nếu result giữ ByteBuf, phải release tại đây.
+                    // Never write responses onto a closed connection.
+                    // If result holds a ByteBuf, release it here.
                     return;
                 }
 
@@ -550,21 +550,21 @@ try {
             });
         });
 } catch (RejectedExecutionException rejected) {
-    // Áp dụng quota/backpressure; có thể trả BUSY hoặc đóng.
+    // Apply quota/backpressure; e.g., reply BUSY or close.
 }
 ```
 
-Đây là **mẫu thiết kế chưa đầy đủ để chạy độc lập**. Cần xử lý timeout, cancellation, xử lý exception bao bọc bởi `CompletionException`, thứ tự response giữa nhiều request đồng thời, `RejectedExecutionException` khi EventLoop đang dừng và ownership dữ liệu. Nếu handler chạy trên `DefaultEventExecutorGroup` riêng thì `ctx.executor()` có thể khác `channel.eventLoop()`; chọn executor sở hữu state nhất quán.
+This is an **incomplete design pattern, not standalone runnable code**. Production code must handle timeouts, cancellation, unwrapping `CompletionException`, response ordering across concurrent requests, `RejectedExecutionException` during EventLoop shutdown, and data ownership. If the handler runs on a custom `DefaultEventExecutorGroup`, `ctx.executor()` can differ from `channel.eventLoop()`; pick a consistent state-owning executor.
 
-**Đừng biến mọi exception async thành lệnh đóng ngay.** Một request có thể bị từ chối bởi downstream trong khi Channel còn khỏe, frame và state nguyên vẹn. Tuy nhiên, nếu lỗi làm cho transaction hoặc thứ tự kết quả không thể phục hồi, đóng có thể cần thiết. Quyết định vẫn dựa trên điều kiện ở phần 4.
+**Do not turn every async exception into an immediate close.** A downstream service may reject one request while the Channel remains healthy with intact framing and state. However, if the failure leaves transactions or ordering unrecoverable, closing may be necessary. Base the decision on section 4's criteria.
 
-## 10. ByteBuf, reference counting và dọn dẹp khi có ngoại lệ
+## 10. ByteBuf, Reference Counting, and Cleanup on Exceptions
 
-Việc đóng Channel **không tự dọn mọi `ByteBuf` mà ứng dụng giữ ngoài pipeline**. Một handler có thể đã gọi `retain()` để dùng buffer sau callback; khi lỗi, buffer đó vẫn cần được `release()` tương ứng.
+Closing a Channel **does not automatically release `ByteBuf`s held by the application outside the pipeline**. A handler that called `retain()` to use a buffer past a callback must still call `release()` on error paths.
 
-### 10.1. SimpleChannelInboundHandler và auto-release
+### 10.1. SimpleChannelInboundHandler and Auto-Release
 
-`SimpleChannelInboundHandler<ByteBuf>` mặc định giải phóng inbound reference sau `channelRead0` với thông điệp mà nó nhận đúng kiểu, kể cả khi logic trong callback gặp exception theo vòng đời xử lý thông thường.
+`SimpleChannelInboundHandler<ByteBuf>` releases the inbound reference after `channelRead0` for messages matching its accepted type by default, even when callback logic throws an exception during normal processing.
 
 ```java
 @Override
@@ -575,13 +575,13 @@ protected void channelRead0(
         throw new IllegalArgumentException("Unsupported type");
     }
 
-    // Không release input thủ công nếu handler sở hữu auto-release.
+    // Do not manually release input when auto-release owns it.
 }
 ```
 
-Đoạn minh họa cần đảm bảo còn ít nhất một byte trước `readUnsignedByte()`; production phải validate frame size. Nếu trước khi ném lỗi đã giữ thêm reference hoặc tạo output buffer, những reference bổ sung ấy **không tự được giải phóng** chỉ nhờ auto-release của inbound gốc.
+This snippet must ensure at least one readable byte exists before `readUnsignedByte()`; production code must validate frame sizes. If additional references were retained or output buffers allocated before throwing, those extra references **are not automatically freed** by inbound auto-release.
 
-### 10.2. Khi tự sở hữu ByteBuf: finally để release
+### 10.2. When Owning a ByteBuf Yourself: Release in finally
 
 ```java
 ByteBuf retained = input.retainedDuplicate();
@@ -593,39 +593,39 @@ try {
 }
 ```
 
-Đoạn này giả định `processRetained(...)` chỉ **mượn** buffer, không chuyển ownership sang thành phần khác và không tự release. `retainedDuplicate()` giữ thêm reference trên cùng vùng nhớ, **không copy dữ liệu**, nên không được truy cập đồng thời tùy ý ở nhiều thread.
+This assumes `processRetained(...)` only **borrows** the buffer without transferring ownership or releasing it itself. `retainedDuplicate()` adds a reference to the same backing memory **without copying bytes**, so concurrent uncoordinated access across threads is unsafe.
 
-Nếu xử lý bất đồng bộ, try/finally phải nằm trong **task thật sự sử dụng retained buffer**, đồng thời có đường release khi task bị từ chối hoặc bị hủy trước khi chạy. Nếu chuyển `ByteBuf` vào outbound pipeline, phải xác định thời điểm chuyển ownership và không release buffer hai lần.
+For async execution, `try/finally` must wrap **the task actually consuming the retained buffer**, alongside release logic if the task is rejected or canceled before execution. When passing a `ByteBuf` into the outbound pipeline, clearly define the ownership handoff point and never release twice.
 
-### 10.3. Những nhánh cleanup thường bị quên
+### 10.3. Commonly Forgotten Cleanup Paths
 
-| Tình huống | Tài nguyên có nguy cơ bị giữ | Hành động cần thiết |
+| Situation | Resource at risk of leaking | Required action |
 | --- | --- | --- |
-| Handler ném exception khi đang decode | Fragment `ByteBuf`, state aggregation | Decoder/handler cleanup theo ownership |
-| Request lỗi sau khi `retain()` | Reference giữ thêm | `release()` ở đường lỗi |
-| Future write thất bại | Request context, timer, pending response | Listener hoàn tất policy và dọn state |
-| Channel inactive trong lúc business đang chạy | Task, result, buffer, reservation | Hủy/bỏ kết quả muộn, giảm inflight, release |
-| Timer retry còn sống khi Channel đóng | Closure và Channel reference | `ScheduledFuture.cancel(false)` |
-| Pool executor từ chối task | Payload mới tạo để gửi vào task | Release ngay nếu ownership chưa chuyển |
-| Đóng vì quá tải | Queue outbound/inflight | Chặn thêm producer, hoàn tất cleanup có giới hạn |
+| Handler throws mid-decode | `ByteBuf` fragments, aggregation state | Decoder/handler cleanup per ownership |
+| Request fails after `retain()` | Extra retained reference | `release()` on error path |
+| Write Future fails | Request context, timers, pending responses | Listener enforces policy and cleans up state |
+| Channel goes inactive while business task runs | Tasks, results, buffers, reservations | Cancel/discard late results, decrement in-flight, release |
+| Retry timer still active on Channel close | Closures and Channel references | `ScheduledFuture.cancel(false)` |
+| Executor pool rejects task | Newly created payload meant for task | Release immediately since ownership never transferred |
+| Closing due to overload | Outbound/in-flight queues | Stop producers, run bounded cleanup |
 
-Không dùng exception như cách “nhảy qua cleanup”. Quy tắc quan trọng là **đúng một owner cho mỗi reference** hoặc một hợp đồng chuyển quyền rõ ràng, và mọi đường success/error/cancel đều kết thúc được ownership.
+Never use exceptions to "skip past cleanup." The key rule is **exactly one owner per reference** or an explicit ownership-transfer contract, ensuring every success, error, and cancel path settles ownership.
 
-## 11. Giữ kết nối không có nghĩa chấp nhận lỗi vô hạn
+## 11. Keeping a Connection Does Not Mean Accepting Infinite Errors
 
-Ngay cả khi decoder có thể phục hồi, một client liên tục gửi lệnh sai có thể gây tốn CPU, log, băng thông và memory. Vì vậy cần bổ sung **error budget** theo phiên:
+Even when a decoder recovers cleanly, a client spamming malformed commands wastes CPU, logs, bandwidth, and memory. Add a per-session **error budget**:
 
-- Đếm số lần validation error trong một khoảng thời gian hoặc trong toàn bộ session.
-- Trả lỗi ngắn, không phản chiếu input không đáng tin cậy hoặc stack trace.
-- Giới hạn tốc độ lỗi; sau ngưỡng có thể đóng Channel hoặc áp chính sách rate limit.
-- Không biến lỗi user dự kiến thành stack trace WARN/ERROR cho từng request trong môi trường tải lớn.
-- Với request đúng nhưng downstream quá tải, cân nhắc **load shedding** hoặc tạm ngừng đọc `autoRead` có điều phối, thay vì xếp hàng vô hạn.
+- Count validation errors within a time window or across the session.
+- Reply with concise errors; never reflect untrusted inputs or stack traces.
+- Limit error rate; close the Channel or apply rate limits past a threshold.
+- Never log expected client input errors as WARN/ERROR stack traces per request under heavy load.
+- For valid requests when downstream is overloaded, prefer **load shedding** or coordinated `autoRead` pausing over unbounded queuing.
 
-Ví dụ logic policy cấp session:
+Example session-level policy logic:
 
 ```java
-// Mẫu rút gọn, giả định mọi cập nhật count chạy trên một executor
-// và handler được tạo riêng cho mỗi Channel.
+// Condensed snippet: assumes all count updates run on one executor
+// and the handler is instantiated per Channel.
 private int badCommands;
 
 private void handleBadCommand(ChannelHandlerContext ctx) {
@@ -639,13 +639,13 @@ private void handleBadCommand(ChannelHandlerContext ctx) {
 }
 ```
 
-Đoạn trên là một phần handler minh họa, không thể đặt trực tiếp ở top level Java. Trong hệ thống thực tế nên có chính sách phù hợp theo số lượng, khoảng thời gian và rủi ro ứng dụng. Với nhiều executor hoặc shared handler, biến đếm cần thread confinement/đồng bộ hóa.
+This is a fragment inside an illustrative handler, not valid at Java top level. Production policies should account for counts, time windows, and application risk. With multiple executors or shared handlers, apply thread confinement or synchronization to the counter.
 
-## 12. Đóng kết nối đúng cách và tránh vòng lặp exception
+## 12. Closing Connections Properly and Avoiding Exception Loops
 
-### 12.1. Không viết response vô hạn khi error writer cũng lỗi
+### 12.1. Never Write Errors Infinitely When Error Writes Fail
 
-Một anti-pattern là:
+An anti-pattern:
 
 ```java
 @Override
@@ -656,28 +656,28 @@ public void exceptionCaught(
 }
 ```
 
-Nếu outbound đã hỏng, listener phát thêm exception; error handler lại ghi `ERR` và có thể tạo **vòng lặp ghi thất bại → exception → ghi thất bại**. Vì vậy nhánh fatal phải có cờ `closing` hoặc state machine; nhánh recoverable chỉ trả lỗi khi Channel còn có thể phục vụ và response write failure phải **đóng**, không lặp recovery.
+If outbound is broken, the listener fires another exception; the error handler writes `ERR` again, creating an **infinite write-failure → exception → write-failure loop**. Therefore fatal paths need a `closing` flag or state machine; recoverable branches reply only while the Channel stays serviceable, and failed error-reply writes must **close** instead of looping recovery.
 
-### 12.2. Đóng Channel, không dừng EventLoopGroup của server
+### 12.2. Close the Channel, Do Not Shut Down the Server's EventLoopGroup
 
-`ctx.close()` hoặc `ctx.channel().close()` đóng **một Channel**. Nó không đồng nghĩa `workerGroup.shutdownGracefully()`. Khi một client gửi frame sai, ta thường muốn đóng client đó nhưng **server vẫn chấp nhận các client khác**.
+`ctx.close()` or `ctx.channel().close()` closes **one Channel**. It does not mean `workerGroup.shutdownGracefully()`. When one client sends malformed frames, close that client while **the server continues serving other clients**.
 
-Ngược lại, khi shutdown cả ứng dụng, cần điều phối parent ServerChannel, active child Channels, bounded business executors và boss/worker EventLoopGroup. Không đặt `shutdownGracefully().sync()` vào `exceptionCaught` của một child Channel.
+Conversely, when shutting down the entire application, coordinate the parent `ServerChannel`, active child Channels, bounded business executors, and boss/worker `EventLoopGroup`s. Never put `shutdownGracefully().sync()` inside a child Channel's `exceptionCaught`.
 
-### 12.3. Bẫy `isActive()` và trạng thái chuyển tiếp
+### 12.3. The `isActive()` Trap and Transitional States
 
-`channel.isActive()` là **ảnh chụp** của trạng thái Channel tại một thời điểm. Nó không bảo đảm Future write sẽ thành công, cũng không nói chắc request còn hợp lệ. Nếu response quan trọng, vẫn gắn listener. Nếu connection đóng trước completion của business pool, không viết reply và dọn kết quả.
+`channel.isActive()` is a **point-in-time snapshot** of Channel state. It does not guarantee a write Future will succeed, nor that a request is still valid. Attach listeners for critical writes. If the connection closes before a business pool task completes, do not write the reply and clean up the result.
 
-Đối với TCP half-close, input có thể đã kết thúc mà output còn dùng được nếu `ALLOW_HALF_CLOSURE` bật. Vì thế không gom mọi event `ChannelInputShutdownEvent` thành lỗi fatal: việc giữ hay đóng tùy giao thức ứng dụng, có cần trả response sau FIN hay không và trạng thái decoder có hợp lệ không.
+For TCP half-close, input can close while output remains usable if `ALLOW_HALF_CLOSURE` is enabled. Do not blindly treat every `ChannelInputShutdownEvent` as fatal: keeping or closing depends on the application protocol, whether responses are still owed after FIN, and whether decoder state remains valid.
 
-## 13. Kiểm thử handler lỗi bằng EmbeddedChannel
+## 13. Testing Error Handlers with EmbeddedChannel
 
-`EmbeddedChannel` cho phép dựng pipeline và kiểm tra chính sách giữ/đóng mà không mở TCP socket. Ta có thể thử hai đường:
+`EmbeddedChannel` lets you assemble a pipeline and test keep/close policies without opening TCP sockets. Test both paths:
 
-1. **Recoverable:** gửi một message `UNKNOWN` đã decode; handler gửi lỗi và Channel vẫn active; tiếp tục gửi `PING` trên cùng Channel.
-2. **Fatal:** phát một ngoại lệ I/O vào pipeline; policy đóng Channel.
+1. **Recoverable:** send a decoded `UNKNOWN` message; handler replies with an error and Channel stays active; subsequent `PING` succeeds on the same Channel.
+2. **Fatal:** fire an I/O exception into the pipeline; policy closes the Channel.
 
-Mã test đơn giản dùng các inner classes trong ví dụ server phần 6. Khi đặt trong cùng top-level class/test phù hợp, có thể dùng tên như dưới đây:
+Simple test using the inner classes from section 6's server example. When placed in a matching package/test class, structure as below:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -696,7 +696,7 @@ public final class ExceptionPolicyEmbeddedTest {
         );
 
         try {
-            // Đây là message đã decode: test trực tiếp business + policy.
+            // Already-decoded message: tests business + policy directly.
             ch.writeInbound("UNKNOWN");
             ch.runPendingTasks();
             expectOutbound(ch, "ERR unknown command\n");
@@ -709,7 +709,7 @@ public final class ExceptionPolicyEmbeddedTest {
             ch.runPendingTasks();
             expectOutbound(ch, "PONG\n");
 
-            // Fatal event xuất hiện: policy phải đóng Channel.
+            // Fatal event occurs: policy must close the Channel.
             ch.pipeline().fireExceptionCaught(
                 new IOException("simulated transport failure"));
             ch.runPendingTasks();
@@ -740,109 +740,109 @@ public final class ExceptionPolicyEmbeddedTest {
 }
 ```
 
-Vì `StringEncoder` biến outbound `String` thành `ByteBuf`, test phải `release()` buffer sau khi đọc, kể cả khi assertion thất bại. `EmbeddedChannel.finishAndReleaseAll()` giải phóng các message còn lại trong Channel; nó không tự giải phóng object đã được test lấy ra và giữ bên ngoài.
+Because `StringEncoder` converts outbound `String`s to `ByteBuf`, the test must `release()` each read buffer even if assertions fail. `EmbeddedChannel.finishAndReleaseAll()` frees remaining queued messages in the Channel; it does not free objects already read out and held by the test.
 
-**Giới hạn của test này:** Nó kiểm tra logic policy khi exception event đã được phát, **không chứng minh** socket sẽ thật sự trả `IOException` nào, decoder tạo exception theo thứ tự nào hoặc peer nhận được error frame. Những thứ đó cần integration test riêng.
+**Test limitations:** It verifies policy logic once an exception event is fired; it **does not prove** which real socket `IOException`s occur, in what order decoders emit exceptions, or whether peers receive error frames. Those require separate integration tests.
 
-### 13.1. Test decoder và write failure
+### 13.1. Decoder and Write-Failure Tests
 
-Các test nên bổ sung:
+Additional tests to include:
 
-| Test | Setup | Điều cần assert |
+| Test | Setup | What to assert |
 | --- | --- | --- |
-| Invalid command giữ kết nối | `EmbeddedChannel` với business + policy | Trả `ERR`, sau đó `PING` vẫn thành công |
-| Decoder quá dài | Pipeline có `LineBasedFrameDecoder(maxLength)`, inbound bytes vượt ngưỡng | Policy nhận lỗi/đóng; buffer được giải phóng |
-| Handler ném exception | Handler test cố ý throw | Lỗi được forward/đóng theo policy, không bị nuốt |
-| Outbound Future thất bại | Fake/outbound handler báo failure hoặc Channel đã đóng | Listener thực thi đường lỗi, không tạo loop ghi `ERR` |
-| Lỗi đến hai lần | Phát hai fatal events liên tiếp | Không log/close lặp ngoài ý muốn |
-| Buffer retained khi exception | Handler test giữ reference rồi ném lỗi | Không use-after-release/leak/double-release |
-| Channel inactive lúc async completion | Hủy/đóng Channel trước kết quả business | Không write reply, tài nguyên kết quả được dọn |
-| TLS handshake thất bại | Tạo sự kiện `SslHandshakeCompletionEvent` phù hợp hoặc integration test TLS | Không cấp quyền xử lý request trước khi TLS hoàn tất |
+| Invalid command keeps connection | `EmbeddedChannel` with business + policy | Replies `ERR`, then `PING` still succeeds |
+| Oversized decoder frame | Pipeline with `LineBasedFrameDecoder(maxLength)`, inbound exceeds cap | Policy catches error/closes; buffers freed |
+| Handler throws exception | Test handler intentionally throws | Error forwarded/closed per policy, never swallowed |
+| Outbound Future fails | Fake/outbound handler fails write or Channel already closed | Listener runs failure path, no `ERR` write loop |
+| Duplicate error arrival | Fire two fatal events back-to-back | No unintended duplicate logs/closes |
+| Retained buffer on exception | Test handler retains reference then throws | No use-after-release/leak/double-release |
+| Channel inactive before async completion | Close Channel before business result arrives | No reply written, result resources freed |
+| TLS handshake failure | Emit `SslHandshakeCompletionEvent` or run TLS integration test | Never authorizes requests before TLS succeeds |
 
-Đối với integration test, khởi động server trên loopback, có thể bind port `0` để OS cấp cổng tự do, gửi input thực qua socket, kiểm tra timeout và đóng đúng cách. Nếu muốn khẳng định policy với frame quá dài thật sự hoạt động, cần test **đường từ bytes → codec → exceptionCaught → close**, không chỉ tự phát ngoại lệ vào pipeline.
+For integration tests, start a loopback server bound to port `0` so the OS picks a free port, send real socket payloads, and verify timeouts and proper closes. To verify oversized-frame policy end-to-end, test **the full path bytes → codec → `exceptionCaught` → close**, not just firing synthetic exceptions directly into the pipeline.
 
-## 14. Logging, metrics và xử lý nhiều lỗi cùng lúc
+## 14. Logging, Metrics, and Handling Concurrent Errors
 
-### 14.1. Log có ngữ cảnh, không tràn hoặc rò thông tin
+### 14.1. Contextual Logs Without Flooding or Data Leaks
 
-Những trường có thể hữu ích:
+Useful fields:
 
-- Channel ID, endpoint/transport liên quan khi được phép.
+- Channel ID and endpoint/transport metadata where permitted.
 - Error category: `validation`, `frame-too-long`, `tls-handshake`, `io-reset`, `timeout`, `internal-bug`.
-- Trạng thái phase: `HANDSHAKE`, `READY`, `DRAINING`, `CLOSING`.
-- Tên handler và thao tác đang xử lý, correlation/request ID nếu có.
-- Quyết định cuối: `KEEP`, `REPLY_AND_CLOSE` hoặc `CLOSE`; thời gian xử lý và số lỗi trong phiên.
+- Phase state: `HANDSHAKE`, `READY`, `DRAINING`, `CLOSING`.
+- Handler name and active operation, plus correlation/request ID if available.
+- Final decision: `KEEP`, `REPLY_AND_CLOSE`, or `CLOSE`; handling latency and session error count.
 
-Tránh đưa password, access token, session secret, dữ liệu cá nhân, toàn bộ binary payload, TLS key material hay stack trace chi tiết ra client. Log server cần giới hạn khối lượng, sampling và policy lưu trữ phù hợp. Một kết nối bị reset thường xuyên không nên biến thành hàng chục dòng stack trace từ nhiều handler cho cùng sự kiện.
+Never expose passwords, access tokens, session secrets, personal data, full binary payloads, TLS key material, or detailed stack traces to clients. Server logs need volume caps, sampling, and appropriate retention policies. A frequently resetting connection must not emit dozens of stack traces across multiple handlers for one event.
 
-### 14.2. Metric nên theo dõi
+### 14.2. Metrics to Track
 
-| Metric/điểm đo | Ý nghĩa |
+| Metric / measurement | Meaning |
 | --- | --- |
-| `errors_total{category,action}` | Tần suất lỗi và quyết định giữ/đóng |
-| `connections_closed_due_to_error` | Mức độ lỗi nghiêm trọng ảnh hưởng kết nối |
-| `decoder_rejections_total` | Lỗi framing/kích thước; phát hiện abusive clients |
-| `tls_handshake_failures_total` | Lỗi thiết lập bảo mật |
-| `write_failures_total` | Outbound completion thất bại |
-| `active_connections` | Quan sát tác động của policy đến capacity |
-| `event_loop_lag` | Phát hiện handler lỗi hoặc logging đang chặn EventLoop |
-| `pending_outbound_bytes` / trạng thái writability | Phát hiện peer chậm và nguy cơ buffer tăng |
-| `error_response_latency` | Độ trễ phản hồi lỗi dự kiến có thể phục hồi |
+| `errors_total{category,action}` | Error frequency and keep/close decision |
+| `connections_closed_due_to_error` | Impact of severe errors on connections |
+| `decoder_rejections_total` | Framing/size failures; detects abusive clients |
+| `tls_handshake_failures_total` | Security establishment failures |
+| `write_failures_total` | Failed outbound completions |
+| `active_connections` | Observes policy impact on capacity |
+| `event_loop_lag` | Detects buggy handlers or logging stalling the EventLoop |
+| `pending_outbound_bytes` / writability status | Detects slow peers and buffer growth risks |
+| `error_response_latency` | Response latency for expected recoverable errors |
 
-Giữ cardinality thấp: **không** gắn nguyên chuỗi exception message, request body hay Channel ID vào label metrics, vì mỗi lỗi/Channel có thể tạo một chuỗi label mới dẫn đến bùng nổ bộ nhớ metrics. Channel ID nên có trong log/tracing khi phù hợp hơn.
+Keep label cardinality low: **never** attach raw exception messages, request bodies, or Channel IDs as metric labels, since unique labels per error/Channel cause metric memory explosions. Channel IDs belong in logs and traces instead.
 
-## 15. Các ngộ nhận cần tránh
+## 15. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Có `exceptionCaught` thì Netty tự đóng Channel” | Handler phải quyết định xử lý/forward/close; không có một chính sách ứng dụng mặc định chung |
-| “Bất kỳ exception nào cũng phải đóng ngay” | Lỗi request độc lập đã có framing hợp lệ có thể trả lỗi và giữ Channel |
-| “Bất kỳ lỗi nào cũng có thể trả `ERR` rồi giữ” | Decode mất đồng bộ, I/O reset, TLS failure hoặc state hỏng thường phải đóng |
-| “Một decoder error và một business validation error giống nhau” | Khả năng phục hồi phụ thuộc framing, state và giao thức |
-| “Log exception ở tất cả handler giúp chẩn đoán hơn” | Có thể log trùng, tràn log và làm chậm EventLoop |
-| “`ctx.fireExceptionCaught` trả stack trace cho client” | Nó chỉ lan truyền một event lỗi trong pipeline |
-| “`pipeline.fireExceptionCaught` dùng để forward từ giữa pipeline” | Nó bắt đầu ở head, có thể gây xử lý lặp |
-| “`writeAndFlush` thất bại chắc chắn vào `exceptionCaught` của handler cuối” | Phải kiểm tra/quan sát ChannelFuture và đường lỗi cụ thể |
-| “Đóng Channel cũng shutdown toàn server” | `ctx.close()` đóng một Channel; EventLoopGroup của server vẫn phục vụ Channel khác |
-| “`isActive()` true thì mọi future ghi chắc chắn thành công” | Trạng thái có thể thay đổi; Future vẫn có thể thất bại |
-| “Channel đóng thì mọi ByteBuf của ứng dụng được tự dọn” | Reference đã giữ ngoài pipeline phải release theo ownership |
-| “Dùng `future.sync()` trong handler để chắc chắn lỗi được xử lý” | Có thể deadlock/chặn EventLoop; dùng listener |
-| “Lỗi task bất đồng bộ tự đi vào `exceptionCaught`” | Phải nối completion về đúng context/executor và quyết định policy |
-| “Lỗi nhập sai dự kiến luôn phải ném exception” | Nên ưu tiên response validation thông thường cho đường dữ liệu dự kiến |
+| "Having `exceptionCaught` means Netty auto-closes the Channel" | Handlers must decide to handle/forward/close; there is no single universal application policy |
+| "Every exception requires immediate close" | Isolated request errors with intact framing can reply with an error and keep the Channel |
+| "Any error can return `ERR` and keep the connection" | Desynchronized decoding, I/O resets, TLS failures, or corrupt state normally require closing |
+| "Decoder errors and business validation errors are equivalent" | Recoverability depends on framing, state, and protocol |
+| "Logging exceptions in every handler helps diagnostics" | Causes duplicate logs, log flooding, and EventLoop stalls |
+| "`ctx.fireExceptionCaught` sends stack traces to the client" | It only propagates an error event inside the pipeline |
+| "`pipeline.fireExceptionCaught` forwards from mid-pipeline" | Starts at head and can cause duplicate processing |
+| "Failed `writeAndFlush` always invokes the last handler's `exceptionCaught`" | Must check/observe `ChannelFuture` and the specific failure path |
+| "Closing a Channel shuts down the entire server" | `ctx.close()` closes one Channel; the server's `EventLoopGroup` keeps serving others |
+| "If `isActive()` is true, every write future will succeed" | State can change concurrently; Futures can still fail |
+| "Closing a Channel frees every application `ByteBuf`" | References held outside the pipeline must still be released per ownership |
+| "Calling `future.sync()` in a handler guarantees error handling" | Can deadlock/block the EventLoop; use listeners |
+| "Async task errors automatically enter `exceptionCaught`" | Completions must be routed back to the context/executor and policy enforced |
+| "Expected bad input must always throw exceptions" | Prefer normal validation responses on expected data paths |
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-1. **Hai nhánh trên cùng TCP connection.** Chạy `ExceptionPolicyServer`. Gửi `PING`, `UNKNOWN`, `ECHO abc`. Giải thích vì sao sau lệnh sai server vẫn đáp ứng lệnh kế tiếp. Kiểm tra bằng Channel ID, không dựa trên việc client có thể tự reconnect.
-2. **Lỗi vượt kích thước frame.** Gửi một dòng dài hơn 4096 byte. Theo dõi callback lỗi, loại exception/chuỗi cause, trạng thái Channel và sự kiện `channelInactive`. Vì sao policy đóng thay vì cố tiếp tục?
-3. **Error budget.** Sửa `ErrorPolicyHandler` để đếm lệnh sai: giữ kết nối với ba lỗi đầu, trả `ERR too many` rồi đóng từ lần thứ tư. Bảo đảm không log stack trace đầy đủ cho lỗi dự kiến.
-4. **Tránh vòng lặp khi ghi lỗi.** Tạo một outbound handler test cố ý làm failure của việc ghi error response. Chứng minh policy không gọi `writeAndFlush("ERR")` vô hạn.
-5. **Decoder state.** Thiết kế giao thức length-prefix; mô phỏng header length quá lớn hoặc body thiếu byte khi EOF. Ghi rõ trường hợp nào decoder có thể resynchronize, khi nào buộc đóng.
-6. **Future và deadline.** Gắn listener vào `writeAndFlush`, thực hiện read timeout và total request deadline. So sánh việc handler nhận `IdleStateEvent` với `ReadTimeoutException`.
-7. **Tác vụ blocking.** Chuyển một thao tác DB mô phỏng sang bounded executor. Khi completion thất bại, đưa lỗi về đúng handler context mà không chặn EventLoop và không giữ buffer đã release.
-8. **ByteBuf ownership.** Viết handler nhận `ByteBuf`, có nhánh throw sau khi `retain()` và nhánh reject task. Vẽ ai sở hữu reference ở mỗi bước; dùng `EmbeddedChannel` để kiểm tra không leak/double-release.
-9. **TLS failure.** Tạo môi trường thử nghiệm TLS có certificate không được tin cậy. Xác minh server/client không tiếp tục xử lý giao thức được bảo vệ sau handshake failure; tránh log bí mật.
-10. **Observability.** Thêm metrics `errors_total` phân loại recoverable/fatal; đo event-loop lag khi phát nhiều request không hợp lệ. Điều chỉnh logging để không nghẽn EventLoop.
+1. **Two branches on one TCP connection.** Run `ExceptionPolicyServer`. Send `PING`, `UNKNOWN`, `ECHO abc`. Explain why the server continues handling the next command after a bad one. Verify by Channel ID rather than assuming the client did not reconnect.
+2. **Oversized frame error.** Send a line exceeding 4096 bytes. Trace the error callback, exception type/cause chain, Channel status, and `channelInactive`. Why does the policy close instead of continuing?
+3. **Error budget.** Modify `ErrorPolicyHandler` to count bad commands: keep open for the first three errors, reply `ERR too many` and close on the fourth. Ensure full stack traces are not logged for expected client errors.
+4. **Preventing error-write loops.** Create a test outbound handler that deliberately fails error-response writes. Prove the policy does not call `writeAndFlush("ERR")` indefinitely.
+5. **Decoder state.** Design a length-prefixed protocol; simulate an oversized length header or truncated body at EOF. Document when a decoder can resynchronize vs. when closing is mandatory.
+6. **Futures and deadlines.** Attach listeners to `writeAndFlush`, and implement a read timeout plus total request deadline. Compare a handler receiving `IdleStateEvent` vs. `ReadTimeoutException`.
+7. **Blocking tasks.** Offload a simulated DB call to a bounded executor. When completion fails, route the error back to the right handler context without blocking the EventLoop or touching released buffers.
+8. **ByteBuf ownership.** Write a handler accepting `ByteBuf` with a branch throwing after `retain()` and a task-rejection branch. Diagram who owns the reference at each step; use `EmbeddedChannel` to prove zero leaks or double-releases.
+9. **TLS failure.** Set up a TLS test environment with an untrusted certificate. Verify server/client never continue serving protected protocol traffic after handshake failure, without logging secrets.
+10. **Observability.** Add `errors_total` metrics split by recoverable/fatal; measure event-loop lag under a burst of invalid requests. Tune logging so the EventLoop never stalls.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `exceptionCaught` khác `channelRead` và `userEventTriggered` thế nào?
-2. Gọi `ctx.fireExceptionCaught(cause)` sẽ chuyển lỗi tới đâu trong pipeline?
-3. Vì sao không nên dùng `pipeline.fireExceptionCaught(cause)` để forward từ giữa pipeline?
-4. Một unknown command trong frame hợp lệ có thể giữ Channel không? Cần điều kiện nào?
-5. Vì sao frame quá dài hoặc decoder mất đồng bộ thường dẫn đến đóng kết nối?
-6. `channel.isActive()` có bảo đảm thao tác write sẽ thành công không?
-7. Làm sao phát hiện lỗi từ `writeAndFlush` một cách bất đồng bộ?
-8. Một `CompletableFuture` thất bại trên business pool có tự gọi `exceptionCaught` không?
-9. Khi Channel bị đóng do exception, `ByteBuf` mà ứng dụng đã `retain()` có tự được giải phóng không?
-10. Có nên log request payload và stack trace ra client khi có lỗi không?
-11. Lỗi TLS handshake và lỗi validation của một command khác nhau ở điểm nào?
-12. Vì sao một handler lỗi cần tránh tự gửi error response vô hạn khi socket đã hỏng?
-13. Dùng `EmbeddedChannel` có kiểm chứng được socket reset trên OS thật không?
-14. Giữ Channel sau lỗi có những giới hạn nào để tránh bị lạm dụng?
+1. How does `exceptionCaught` differ from `channelRead` and `userEventTriggered`?
+2. Where in the pipeline does `ctx.fireExceptionCaught(cause)` route the error?
+3. Why should `pipeline.fireExceptionCaught(cause)` not be used to forward from mid-pipeline?
+4. Can an unknown command inside a valid frame keep the Channel open? Under what conditions?
+5. Why do oversized frames or desynchronized decoders usually lead to closing the connection?
+6. Does `channel.isActive()` guarantee a write operation will succeed?
+7. How do you detect `writeAndFlush` failures asynchronously?
+8. Does a `CompletableFuture` failing on a business pool automatically invoke `exceptionCaught`?
+9. When a Channel closes due to an exception, are application-retained `ByteBuf`s freed automatically?
+10. Should request payloads and stack traces be logged or sent to clients on errors?
+11. How do TLS handshake failures differ from single-command validation errors?
+12. Why must an error handler avoid infinitely replying with error responses when a socket breaks?
+13. Can `EmbeddedChannel` prove OS-level socket resets?
+14. What limits must accompany keeping a Channel open after errors to prevent abuse?
 
-**Kết luận:** `exceptionCaught` là **điểm đưa ra và phối hợp quyết định xử lý ngoại lệ trong ChannelPipeline**, nhưng không thay thế việc theo dõi Future, user event và completion ở executor ngoài Netty. Lỗi đã được cô lập trong một frame hợp lệ có thể cho phép trả response lỗi rồi **giữ kết nối**; lỗi làm mất đồng bộ decoder, hỏng trạng thái bảo mật/kết nối, hoặc vi phạm tài nguyên thường cần **đóng Channel**. Luôn xử lý bất đồng bộ, giới hạn tải, cleanup `ByteBuf` và quan sát được quyết định cuối cùng.
+**Conclusion:** `exceptionCaught` is **the coordination point for exception decisions inside `ChannelPipeline`**, yet does not replace observing Futures, user events, and non-Netty executor completions. Isolated errors within valid frames can permit returning an error reply and **keeping the connection**; errors that desynchronize decoders, corrupt security/connection state, or breach resource limits generally require **closing the Channel**. Always process asynchronously, bound load, clean up `ByteBuf`s, and monitor final decisions.
 
-## Tài liệu tham khảo
+## References
 
 - [Netty 4.x — User Guide](https://netty.io/wiki/user-guide-for-4.x.html)
 - [Netty 4.1 API — ChannelHandler](https://netty.io/4.1/api/io/netty/channel/ChannelHandler.html)

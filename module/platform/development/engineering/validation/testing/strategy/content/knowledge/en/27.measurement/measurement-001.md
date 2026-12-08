@@ -1,774 +1,774 @@
-# Chọn chỉ số từ mục tiêu và câu hỏi cần trả lời
+# Selecting Metrics from Goals and Questions to Answer
 
-**Chương:** Đo lường  
-**Phạm vi module:** `VALIDATION_TESTING_STRATEGY`
+**Chapter:** Measurement  
+**Module scope:** `VALIDATION_TESTING_STRATEGY`
 
-Đo lường kiểm thử chỉ có giá trị khi giúp nhóm đưa ra quyết định tốt hơn. Một dashboard có thể hiển thị hàng chục con số như số test đã chạy, tỷ lệ pass, code coverage, số lỗi được tìm thấy hoặc thời gian pipeline. Tuy nhiên, nếu không biết những con số đó trả lời câu hỏi nào, nhóm dễ tối ưu hoạt động đo được thay vì cải thiện chất lượng sản phẩm.
+Testing measurement is only valuable when it helps the team make better decisions. A dashboard can display dozens of numbers such as the number of tests executed, pass rate, code coverage, defects found, or pipeline duration. However, without knowing which questions those numbers answer, the team easily optimizes the measured activity instead of improving product quality.
 
-Chọn chỉ số cần bắt đầu từ mục tiêu, câu hỏi và quyết định mà người sử dụng thông tin phải đưa ra. Nếu mục tiêu là giảm rủi ro phát hành, nhóm cần biết những rủi ro quan trọng nào đã được kiểm tra và còn khoảng trống nào. Nếu mục tiêu là rút ngắn phản hồi, cần đo thời gian từ thay đổi đến kết quả đáng tin cậy, đồng thời hiểu phần thời gian chờ và điều tra. Nếu mục tiêu là cải thiện độ tin cậy của bộ tự động hóa, tỷ lệ pass đơn thuần không đủ; cần xem flaky test, retry, thời gian bảo trì và khả năng phát hiện lỗi.
+Selecting metrics must start from the goals, questions, and decisions that consumers of the information must make. If the goal is to reduce release risk, the team needs to know which critical risks have been tested and what gaps remain. If the goal is to shorten feedback, it is necessary to measure the time from change to reliable results while understanding wait time and investigation time. If the goal is to improve the reliability of the automation suite, a simple pass rate is not enough; flaky tests, retries, maintenance time, and defect detection capability must be examined.
 
-Bài học này trình bày cách chuyển mục tiêu thành câu hỏi đo lường, lựa chọn chỉ số phù hợp, định nghĩa cách tính và nguồn dữ liệu, phân biệt chỉ số kết quả với chỉ số dẫn dắt, thiết kế dashboard có thể hành động và tránh các cách đo gây hiểu lầm. Trọng tâm là xây dựng một hệ thống đo lường phục vụ quyết định kiểm thử và cải tiến liên tục.
+This lesson presents how to translate goals into measurement questions, select appropriate metrics, define calculation methods and data sources, distinguish lagging indicators from leading indicators, design actionable dashboards, and avoid misleading measurements. The focus is on building a measurement system that serves testing decisions and continuous improvement.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Chuyển mục tiêu chất lượng hoặc vận hành thành câu hỏi cần trả lời.
-- Phân biệt mục tiêu, câu hỏi, chỉ số, ngưỡng và hành động.
-- Chọn một tập chỉ số cân bằng theo rủi ro và bối cảnh.
-- Viết định nghĩa đo lường rõ ràng, có công thức, phạm vi và nguồn dữ liệu.
-- Phân biệt chỉ số dẫn dắt, chỉ số kết quả và chỉ số cân bằng.
-- Đánh giá giới hạn, độ tin cậy và khả năng bị diễn giải sai của chỉ số.
-- Thiết kế dashboard và nhịp rà soát gắn với quyết định cụ thể.
-- Dùng kết quả đo để điều chỉnh chiến lược kiểm thử mà không tạo động lực tối ưu sai lệch.
+- Translate quality or operational goals into questions that need to be answered.
+- Distinguish between goals, questions, metrics, thresholds, and actions.
+- Select a balanced set of metrics based on risk and context.
+- Write clear measurement definitions with formulas, scope, and data sources.
+- Distinguish between leading indicators, lagging indicators, and balancing measures.
+- Assess the limitations, reliability, and potential misinterpretation of metrics.
+- Design dashboards and review cadences tied to specific decisions.
+- Use measurement results to adjust testing strategy without creating perverse optimization incentives.
 
-## 1. Bắt đầu từ mục tiêu, không bắt đầu từ dữ liệu sẵn có
+## 1. Start from goals, not from available data
 
-Nhiều nhóm bắt đầu đo lường bằng cách xem công cụ hiện có cung cấp những biểu đồ nào. Cách làm này dễ tạo dashboard nhiều số nhưng thiếu liên hệ với quyết định. Một cách tốt hơn là xác định mục tiêu trước, sau đó mới tìm dữ liệu cần thu thập.
+Many teams start measurement by looking at what charts existing tools provide. This approach easily produces dashboards with many numbers but little connection to decisions. A better approach is to define the goal first, and only then find the data that needs to be collected.
 
-### 1.1. Phân biệt mục tiêu và chỉ số
+### 1.1. Distinguish between goals and metrics
 
-- **Mục tiêu (goal):** trạng thái hoặc kết quả mà nhóm muốn đạt, ví dụ giảm rủi ro lỗi nghiêm trọng lọt đến người dùng.
-- **Câu hỏi đo lường (measurement question):** điều cần biết để đánh giá tiến độ hoặc chọn hành động, ví dụ các luồng rủi ro cao đã được kiểm tra trên build phát hành chưa?
-- **Chỉ số (metric):** đại lượng được định nghĩa để trả lời câu hỏi, ví dụ tỷ lệ luồng rủi ro cao có bằng chứng kiểm thử hợp lệ.
-- **Ngưỡng hoặc mục tiêu định lượng (target/threshold):** mức tham chiếu để nhận diện tình trạng cần chú ý, ví dụ 100% kiểm tra bắt buộc phải hoàn tất trước khi phát hành.
-- **Hành động (action):** quyết định được thực hiện khi đọc kết quả, ví dụ bổ sung kiểm thử, trì hoãn phát hành hoặc chấp nhận rủi ro theo thẩm quyền.
+- **Goal:** the state or outcome the team wants to achieve, e.g., reducing the risk of severe defects escaping to users.
+- **Measurement question:** what needs to be known to assess progress or choose an action, e.g., have high-risk flows been tested on the release build?
+- **Metric:** a quantity defined to answer the question, e.g., the percentage of high-risk flows with valid test evidence.
+- **Target/threshold:** a reference level to identify situations requiring attention, e.g., 100% of mandatory checks must be completed before release.
+- **Action:** the decision taken when reading the result, e.g., adding tests, delaying the release, or accepting the risk under proper authority.
 
-Một chỉ số không tự tạo ra cải tiến. Giá trị của nó nằm ở việc giúp trả lời câu hỏi và kích hoạt hành động phù hợp.
+A metric does not create improvement by itself. Its value lies in helping answer a question and triggering an appropriate action.
 
-### 1.2. Ví dụ chuyển mục tiêu thành câu hỏi
+### 1.2. Examples of translating goals into questions
 
-| Mục tiêu | Câu hỏi cần trả lời | Chỉ số có thể dùng |
+| Goal | Question to answer | Metrics that can be used |
 |---|---|---|
-| Giảm lỗi nghiêm trọng lọt đến production | Những rủi ro nghiêm trọng nào vẫn chưa được kiểm tra hoặc phát hiện quá muộn? | Lỗi nghiêm trọng lọt sau phát hành; tỷ lệ rủi ro cao có bằng chứng kiểm tra |
-| Rút ngắn phản hồi cho lập trình viên | Từ lúc gửi thay đổi đến khi có kết quả kiểm thử đáng tin cậy mất bao lâu? | Thời gian phản hồi CI; thời gian chờ build; thời gian phân loại thất bại |
-| Tăng độ tin cậy của tự động hóa | Kết quả test có nhất quán và có thể giải thích không? | Tỷ lệ flaky; tỷ lệ retry; thời gian điều tra; tỷ lệ test có chủ sở hữu |
-| Cải thiện hiệu quả hồi quy | Tập hồi quy có phát hiện lỗi quan trọng trong thời gian cho phép không? | Thời gian suite; lỗi phát hiện trước phát hành; phạm vi rủi ro được kiểm tra |
-| Cải thiện quy trình sửa lỗi | Bản sửa có được xác minh đầy đủ và ít bị mở lại không? | Tỷ lệ retest đạt lần đầu; tỷ lệ mở lại; thời gian từ bàn giao đến đóng |
-| Dùng nguồn lực hợp lý | Năng lực có được dành cho các rủi ro và công việc quan trọng không? | Tải theo loại công việc; thời gian chờ; tỷ lệ buffer sử dụng |
+| Reduce severe defects escaping to production | Which severe risks are still untested or detected too late? | Severe defects escaped post-release; percentage of high risks with test evidence |
+| Shorten feedback for developers | How long does it take from submitting a change to getting reliable test results? | CI feedback time; build queue time; failure triage time |
+| Increase automation reliability | Are test results consistent and explainable? | Flaky rate; retry rate; investigation time; percentage of tests with an owner |
+| Improve regression effectiveness | Does the regression suite detect critical defects within the allowed time? | Suite duration; pre-release defects detected; risk scope tested |
+| Improve defect fixing workflow | Are fixes verified thoroughly and rarely reopened? | First-pass retest rate; reopen rate; time from handoff to closure |
+| Use resources effectively | Is capacity allocated to critical risks and work? | Workload by work type; wait time; buffer utilization rate |
 
-### 1.3. Viết câu hỏi có thể dẫn đến hành động
+### 1.3. Write questions that lead to action
 
-Câu hỏi tốt cần cụ thể và gắn với một quyết định. Ví dụ:
+A good question must be specific and tied to a decision. For example:
 
-- “Chất lượng có tốt không?” quá rộng và không chỉ ra hành động.
-- “Có bao nhiêu lỗi nghiêm trọng được phát hiện sau phát hành trong ba bản phát hành gần nhất, và nguyên nhân nào lặp lại?” giúp nhóm xem xét khoảng trống kiểm thử.
-- “Bao nhiêu phần trăm pull request nhận được kết quả kiểm thử đáng tin cậy trong 15 phút?” giúp nhóm xem xét thời gian pipeline và phạm vi kiểm tra nhanh.
-- “Những test nào retry nhiều lần nhưng không có nguyên nhân được xác định?” giúp nhóm ưu tiên xử lý flaky test.
+- “Is quality good?” is too broad and does not point to an action.
+- “How many severe defects were detected post-release in the last three releases, and which root causes recurred?” helps the team examine testing gaps.
+- “What percentage of pull requests receive reliable test results within 15 minutes?” helps the team examine pipeline duration and fast-check scope.
+- “Which tests retry frequently without an identified root cause?” helps the team prioritize handling flaky tests.
 
-Một câu hỏi có thể cần nhiều chỉ số. Ngược lại, một chỉ số có thể hỗ trợ nhiều câu hỏi nhưng cần diễn giải theo từng bối cảnh.
+One question may require multiple metrics. Conversely, one metric may support multiple questions, though it must be interpreted according to each context.
 
-## 2. Xây dựng chuỗi mục tiêu → câu hỏi → chỉ số → hành động
+## 2. Build the goal → question → metric → action chain
 
-Chuỗi này giúp bảo đảm mỗi số liệu có mục đích rõ ràng và không tồn tại chỉ để lấp đầy dashboard.
+This chain ensures every metric has a clear purpose and does not exist merely to fill a dashboard.
 
-### 2.1. Bốn bước thiết kế
+### 2.1. Four design steps
 
-1. **Nêu mục tiêu:** mô tả kết quả cần cải thiện, đối tượng hưởng lợi và phạm vi.
-2. **Đặt câu hỏi:** xác định điều chưa biết khiến nhóm chưa thể quyết định.
-3. **Chọn chỉ số:** định nghĩa đại lượng có thể thu thập để trả lời câu hỏi.
-4. **Quy định hành động:** nêu điều gì sẽ được xem xét khi chỉ số thay đổi hoặc vượt ngưỡng.
+1. **State the goal:** describe the outcome to improve, the beneficiaries, and the scope.
+2. **Formulate the question:** identify the unknown that prevents the team from deciding.
+3. **Select the metric:** define a collectible quantity to answer the question.
+4. **Specify the action:** state what will be reviewed when a metric changes or crosses a threshold.
 
-Ví dụ:
+Example:
 
-| Thành phần | Nội dung |
+| Component | Content |
 |---|---|
-| Mục tiêu | Giảm thời gian phát hiện lỗi do thay đổi code |
-| Câu hỏi | Từ commit đến khi có tín hiệu đáng tin cậy mất bao lâu? |
-| Chỉ số chính | Median và percentile 90 của thời gian phản hồi CI |
-| Chỉ số bổ sung | Thời gian xếp hàng, thời gian chạy, thời gian phân loại thất bại |
-| Hành động | Tách suite nhanh, giảm hàng đợi, cải thiện runner hoặc loại flaky test khỏi cổng chặn theo chính sách |
+| Goal | Reduce time to detect defects introduced by code changes |
+| Question | How long does it take from commit to a reliable signal? |
+| Primary metric | Median and 90th percentile of CI feedback time |
+| Supporting metrics | Queue time, execution time, failure triage time |
+| Action | Split fast suite, reduce queue, improve runners, or remove flaky tests from blocking gates per policy |
 
-### 2.2. Chọn người sử dụng và nhịp quyết định
+### 2.2. Select consumers and decision cadence
 
-Chỉ số có thể phục vụ nhiều cấp:
+Metrics can serve multiple levels:
 
-- **Developer:** cần phản hồi nhanh về thay đổi hiện tại và lỗi cụ thể.
-- **Test engineer/QA:** cần biết phạm vi, độ ổn định, chất lượng dữ liệu và khoảng trống test.
-- **Test lead:** cần điều phối nguồn lực, ưu tiên và rủi ro theo chu kỳ.
-- **Engineering/release manager:** cần quyết định về phát hành, năng lực và đầu tư cải thiện.
-- **Product owner/business owner:** cần hiểu rủi ro đối với người dùng và nghiệp vụ.
+- **Developer:** needs fast feedback on current changes and specific failures.
+- **Test engineer/QA:** needs to know scope, stability, data quality, and test gaps.
+- **Test lead:** needs to coordinate resources, priorities, and risk across cycles.
+- **Engineering/release manager:** needs to make decisions on releases, capacity, and improvement investments.
+- **Product owner/business owner:** needs to understand risks to users and business operations.
 
-Một dashboard không nhất thiết phải phục vụ mọi đối tượng. Người dùng khác nhau cần mức chi tiết và tần suất khác nhau. Ví dụ, developer xem kết quả theo từng commit; lãnh đạo xem xu hướng theo tháng hoặc bản phát hành.
+One dashboard does not have to serve every audience. Different users need different levels of detail and frequency. For example, developers view results per commit; leadership views trends by month or release.
 
-### 2.3. Kiểm tra xem chỉ số có thực sự cần thiết
+### 2.3. Check whether a metric is truly needed
 
-Trước khi thêm chỉ số, hãy hỏi:
+Before adding a metric, ask:
 
-- Chỉ số này trả lời câu hỏi nào?
-- Ai sẽ dùng nó?
-- Quyết định nào có thể thay đổi nhờ thông tin này?
-- Có dữ liệu đáng tin để tính không?
-- Có chỉ số khác đã trả lời cùng câu hỏi không?
-- Chi phí thu thập và duy trì có tương xứng không?
-- Chỉ số có thể bị tối ưu sai hoặc gây hành vi không mong muốn không?
+- What question does this metric answer?
+- Who will use it?
+- What decision could change thanks to this information?
+- Is there reliable data to compute it?
+- Does another metric already answer the same question?
+- Are the collection and maintenance costs proportional?
+- Can the metric be gamed or induce undesirable behavior?
 
-Nếu không xác định được người sử dụng hoặc hành động, nên cân nhắc chưa đưa chỉ số vào dashboard.
+If no user or action can be identified, consider not putting the metric on the dashboard yet.
 
-## 3. Phân biệt các loại chỉ số
+## 3. Distinguish types of metrics
 
-Không phải mọi chỉ số đều phản ánh cùng một khía cạnh. Kết hợp các loại chỉ số giúp nhóm hiểu cả kết quả lẫn yếu tố dẫn đến kết quả.
+Not all metrics reflect the same aspect. Combining different types of metrics helps the team understand both outcomes and the factors leading to them.
 
-### 3.1. Chỉ số dẫn dắt (leading indicators)
+### 3.1. Leading indicators
 
-Chỉ số dẫn dắt phản ánh hoạt động hoặc điều kiện có thể ảnh hưởng đến kết quả tương lai. Ví dụ:
+Leading indicators reflect activities or conditions that can influence future outcomes. Examples:
 
-- Tỷ lệ thay đổi có phân tích rủi ro trước khi merge.
-- Tỷ lệ test quan trọng có chủ sở hữu.
-- Tỷ lệ migration được kiểm tra trên database sạch.
-- Tỷ lệ test flaky được xử lý trong thời hạn.
-- Tỷ lệ thay đổi có test ở tầng phù hợp.
+- Percentage of changes with risk analysis before merge.
+- Percentage of critical tests with an owner.
+- Percentage of migrations tested on a clean database.
+- Percentage of flaky tests resolved within the target timeframe.
+- Percentage of changes with tests at the appropriate layer.
 
-Chỉ số dẫn dắt giúp nhóm can thiệp sớm, nhưng không bảo đảm kết quả cuối cùng. Tỷ lệ review rủi ro cao không chứng minh mọi rủi ro đã được nhận diện đúng.
+Leading indicators help the team intervene early, but they do not guarantee the final outcome. A high rate of risk reviews does not prove all risks were correctly identified.
 
-### 3.2. Chỉ số kết quả (lagging indicators)
+### 3.2. Lagging indicators
 
-Chỉ số kết quả phản ánh điều đã xảy ra:
+Lagging indicators reflect what has already happened:
 
-- Số hoặc tỷ lệ lỗi lọt đến production.
-- Số incident liên quan đến thay đổi.
-- Tỷ lệ rollback hoặc hotfix sau phát hành.
-- Thời gian khắc phục sự cố.
-- Tỷ lệ lỗi được mở lại sau retest.
+- Number or rate of defects escaping to production.
+- Number of incidents related to changes.
+- Post-release rollback or hotfix rate.
+- Incident recovery time.
+- Defect reopen rate after retest.
 
-Các chỉ số này quan trọng nhưng thường đến muộn và có thể chịu ảnh hưởng của nhiều yếu tố ngoài kiểm thử.
+These metrics are important, but they often arrive late and can be influenced by many factors outside testing.
 
-### 3.3. Chỉ số cân bằng (balancing measures)
+### 3.3. Balancing measures
 
-Chỉ số cân bằng giúp phát hiện tác dụng phụ khi tối ưu một mục tiêu. Ví dụ:
+Balancing measures help detect side effects when optimizing a goal. Examples:
 
-- Giảm thời gian pipeline nhưng theo dõi lỗi lọt và phạm vi test bị bỏ qua.
-- Tăng tỷ lệ tự động hóa nhưng theo dõi giờ bảo trì và tỷ lệ flaky.
-- Tăng số test chạy nhưng theo dõi thời gian phản hồi và giá trị phát hiện lỗi.
-- Tăng tỷ lệ đóng lỗi nhanh nhưng theo dõi tỷ lệ mở lại và lỗi tái diễn.
+- Reducing pipeline duration while tracking escaped defects and skipped test scope.
+- Increasing automation rate while tracking maintenance hours and flaky rate.
+- Increasing executed test count while tracking feedback time and defect detection value.
+- Increasing rapid defect closure rate while tracking reopen rate and recurring defects.
 
-Nếu chỉ đo tốc độ, nhóm có thể bỏ kiểm tra quan trọng. Nếu chỉ đo số lượng test, nhóm có thể tạo nhiều test trùng lặp. Chỉ số cân bằng giúp nhìn thấy cái giá phải trả của một cải tiến.
+If only speed is measured, the team may drop critical checks. If only test count is measured, the team may create redundant tests. Balancing measures help reveal the cost of an improvement.
 
-### 3.4. Chỉ số hoạt động, chất lượng và hiệu quả
+### 3.4. Activity, quality, and flow metrics
 
-Có thể phân nhóm theo câu hỏi:
+Metrics can be grouped by question:
 
-| Nhóm | Câu hỏi | Ví dụ |
+| Group | Question | Examples |
 |---|---|---|
-| Hoạt động | Nhóm đã làm bao nhiêu? | Số test chạy, số build, số lỗi được retest |
-| Chất lượng kết quả | Hệ thống hoặc test có đáng tin? | Lỗi lọt, flaky rate, tỷ lệ mở lại |
-| Hiệu quả luồng | Công việc được hoàn thành nhanh và ổn định thế nào? | Lead time, cycle time, thời gian CI |
-| Mức bảo vệ | Rủi ro quan trọng nào đã được kiểm tra? | Rủi ro có test, phạm vi yêu cầu có bằng chứng |
-| Nguồn lực | Năng lực được sử dụng ra sao? | Giờ retest, giờ bảo trì, buffer, runner utilization |
+| Activity | How much work did the team do? | Tests executed, builds run, defects retested |
+| Result quality | Is the system or test reliable? | Escaped defects, flaky rate, reopen rate |
+| Flow efficiency | How fast and steadily is work completed? | Lead time, cycle time, CI duration |
+| Protection level | Which critical risks have been checked? | Risks with tests, requirement scope with evidence |
+| Resources | How is capacity being used? | Retest hours, maintenance hours, buffer, runner utilization |
 
-Số lượng hoạt động không nên được dùng như đại diện duy nhất cho chất lượng hoặc hiệu quả.
+Activity volume should not be used as the sole proxy for quality or effectiveness.
 
-## 4. Chọn chỉ số theo mục tiêu kiểm thử
+## 4. Select metrics by testing goal
 
-Mỗi mục tiêu cần một tập chỉ số nhỏ, cân bằng và có định nghĩa rõ. Dưới đây là các ví dụ thường gặp trong chiến lược kiểm thử.
+Each goal needs a small, balanced set of metrics with clear definitions. Below are common examples in testing strategy.
 
-### 4.1. Mục tiêu: giảm rủi ro lỗi lọt
+### 4.1. Goal: reduce escaped defect risk
 
-Câu hỏi:
+Questions:
 
-- Lỗi nghiêm trọng nào xuất hiện sau phát hành?
-- Những rủi ro quan trọng nào chưa có bằng chứng kiểm thử?
-- Lỗi được phát hiện ở tầng nào và muộn đến đâu?
+- Which severe defects appeared after release?
+- Which critical risks still lack test evidence?
+- At which layer and how late are defects detected?
 
-Chỉ số có thể dùng:
+Metrics that can be used:
 
-- Số lỗi production theo mức nghiêm trọng và nhóm nguyên nhân.
-- Tỷ lệ lỗi nghiêm trọng được phát hiện trước phát hành.
-- Tỷ lệ rủi ro cao có test và kết quả gần nhất còn hợp lệ.
-- Tỷ lệ lỗi tái diễn có nguyên nhân tương tự.
-- Số incident liên quan đến thay đổi chưa được kiểm tra ở tầng phù hợp.
+- Production defects by severity and root-cause group.
+- Percentage of severe defects detected pre-release.
+- Percentage of high risks with tests and valid recent results.
+- Rate of recurring defects with similar root causes.
+- Number of incidents related to changes not tested at the appropriate layer.
 
-Không nên chỉ đếm tổng số lỗi. Cần phân tích severity, mức phơi nhiễm, loại sản phẩm, số thay đổi và thời gian quan sát.
+Do not simply count total defects. Analyze severity, exposure level, product type, number of changes, and observation window.
 
-### 4.2. Mục tiêu: rút ngắn phản hồi CI
+### 4.2. Goal: shorten CI feedback
 
-Câu hỏi:
+Questions:
 
-- Mất bao lâu từ khi gửi thay đổi đến khi có kết quả đáng tin cậy?
-- Thời gian bị tiêu tốn ở hàng đợi, build, test hay điều tra?
-- Tập test nhanh có phát hiện lỗi quan trọng đủ sớm không?
+- How long does it take from submitting a change to getting reliable results?
+- Is time spent in queueing, building, testing, or investigating?
+- Does the fast test suite detect critical defects early enough?
 
-Chỉ số:
+Metrics:
 
-- Median và percentile 90 của thời gian phản hồi.
-- Thời gian chờ runner và thời gian thực thi.
-- Tỷ lệ job bị retry hoặc bị hủy.
-- Tỷ lệ lỗi quan trọng được phát hiện trong pipeline sớm.
-- Tỷ lệ test flaky trong suite chặn merge.
+- Median and 90th percentile of feedback time.
+- Runner wait time and execution time.
+- Percentage of jobs retried or canceled.
+- Percentage of critical defects detected in early pipelines.
+- Flaky test rate in merge-blocking suites.
 
-Không chỉ đo thời gian trung bình vì một số job rất chậm có thể bị che khuất. Percentile giúp hiểu trải nghiệm của phần lớn lần chạy và các trường hợp chậm.
+Do not measure only the average time, because a few very slow jobs can be masked. Percentiles help understand the experience of most runs as well as slow cases.
 
-### 4.3. Mục tiêu: tăng độ tin cậy của tự động hóa
+### 4.3. Goal: increase automation reliability
 
-Câu hỏi:
+Questions:
 
-- Kết quả có ổn định khi điều kiện tương đương không?
-- Bao nhiêu thời gian dành cho điều tra thất bại giả?
-- Test có chủ sở hữu và được cập nhật khi sản phẩm thay đổi không?
+- Are results stable under equivalent conditions?
+- How much time is spent investigating false failures?
+- Do tests have owners and stay updated when the product changes?
 
-Chỉ số:
+Metrics:
 
-- Tỷ lệ lần chạy flaky được xác nhận.
-- Số lần retry trên mỗi pipeline.
-- Thời gian xử lý flaky test.
-- Tỷ lệ test quarantine quá hạn.
-- Tỷ lệ test có chủ sở hữu và metadata cần thiết.
-- Tỷ lệ test quan trọng có kết quả ổn định qua các lần chạy đại diện.
+- Confirmed flaky run rate.
+- Number of retries per pipeline.
+- Time to resolve flaky tests.
+- Overdue quarantined test rate.
+- Percentage of tests with an owner and required metadata.
+- Percentage of critical tests with stable results across representative runs.
 
-Tỷ lệ pass đơn thuần không đủ vì một test có thể đạt sau nhiều lần retry hoặc không được chạy do bị bỏ qua.
+A simple pass rate is insufficient because a test may pass after multiple retries or not run at all due to being skipped.
 
-### 4.4. Mục tiêu: cải thiện quy trình xử lý lỗi
+### 4.4. Goal: improve defect handling workflow
 
-Câu hỏi:
+Questions:
 
-- Bản sửa có được retest đúng điều kiện không?
-- Bao nhiêu lỗi phải mở lại?
-- Thời gian chờ từ bàn giao đến retest là bao lâu?
-- Hồ sơ đóng lỗi có đủ bằng chứng không?
+- Are fixes retested under the right conditions?
+- How many defects have to be reopened?
+- What is the wait time from handoff to retest?
+- Do closed defect records have sufficient evidence?
 
-Chỉ số:
+Metrics:
 
-- Tỷ lệ retest đạt lần đầu.
-- Tỷ lệ mở lại theo severity và nhóm nguyên nhân.
-- Thời gian từ `Ready for retest` đến kết quả.
-- Tỷ lệ lỗi đóng có liên kết build và test run.
-- Tỷ lệ lỗi được đóng theo resolution phù hợp.
+- First-pass retest rate.
+- Reopen rate by severity and root-cause group.
+- Time from `Ready for retest` to result.
+- Percentage of closed defects linked to a build and test run.
+- Percentage of defects closed with an appropriate resolution.
 
-Không dùng số lỗi đóng trong ngày làm thước đo hiệu suất duy nhất. Điều đó có thể khuyến khích đóng lỗi trước khi có đủ bằng chứng.
+Do not use defects closed per day as the sole performance measure. That can encourage closing defects before sufficient evidence exists.
 
-### 4.5. Mục tiêu: cải thiện độ bao phủ rủi ro
+### 4.5. Goal: improve risk coverage
 
-Câu hỏi:
+Questions:
 
-- Các rủi ro nghiêm trọng đã được liên kết với test chưa?
-- Các thay đổi có phân tích tác động và chọn hồi quy không?
-- Những yêu cầu quan trọng nào chưa có bằng chứng?
+- Are severe risks linked to tests?
+- Do changes have impact analysis and regression selection?
+- Which critical requirements still lack evidence?
 
-Chỉ số:
+Metrics:
 
-- Tỷ lệ rủi ro quan trọng có test được duy trì.
-- Tỷ lệ thay đổi có phân tích tác động và test liên quan.
-- Số rủi ro cao chưa có kiểm tra hoặc có kiểm tra không còn hiệu lực.
-- Tỷ lệ kiểm tra bắt buộc hoàn tất trước release.
+- Percentage of critical risks with maintained tests.
+- Percentage of changes with impact analysis and related tests.
+- Number of high risks lacking checks or having checks that are no longer valid.
+- Percentage of mandatory checks completed before release.
 
-Code coverage có thể bổ sung thông tin về mã đã được thực thi, nhưng không thay thế việc liên kết yêu cầu và rủi ro với test.
+Code coverage can supplement information about executed code, but it does not replace linking requirements and risks to tests.
 
-### 4.6. Mục tiêu: sử dụng nguồn lực hiệu quả
+### 4.6. Goal: use resources effectively
 
-Câu hỏi:
+Questions:
 
-- Nhóm dành bao nhiêu năng lực cho retest, regression và công việc đột xuất?
-- Nguồn lực nào thường xuyên trở thành điểm nghẽn?
-- Công sức bảo trì tự động hóa có tương xứng với lợi ích không?
+- How much capacity does the team spend on retesting, regression, and ad-hoc work?
+- Which resource frequently becomes a bottleneck?
+- Is automation maintenance effort proportional to its benefits?
 
-Chỉ số:
+Metrics:
 
-- Giờ công theo loại công việc.
-- Tỷ lệ buffer được sử dụng và số lần vượt buffer.
-- Thời gian chờ môi trường, build hoặc chuyên gia.
-- Chi phí mỗi lần chạy hoặc mỗi chu kỳ hồi quy.
-- Giờ bảo trì trên mỗi nhóm test hoặc mỗi kỳ.
+- Hours worked by work category.
+- Buffer utilization rate and number of buffer overruns.
+- Wait time for environments, builds, or specialists.
+- Cost per run or per regression cycle.
+- Maintenance hours per test group or per period.
 
-Không nên tối ưu utilization của từng người lên 100%. Một nhóm không có năng lực linh hoạt sẽ khó phản ứng với lỗi nghiêm trọng hoặc thay đổi bất ngờ.
+Do not optimize every individual's utilization to 100%. A team without flexible capacity struggles to respond to severe defects or unexpected changes.
 
-## 5. Định nghĩa chỉ số một cách chính xác
+## 5. Define metrics precisely
 
-Tên chỉ số giống nhau có thể được tính khác nhau giữa các nhóm. Nếu không có định nghĩa chung, dashboard dễ dẫn đến kết luận sai.
+The same metric name can be calculated differently across teams. Without a shared definition, dashboards easily lead to wrong conclusions.
 
-### 5.1. Mẫu định nghĩa chỉ số
+### 5.1. Metric definition template
 
-Mỗi chỉ số nên có:
+Each metric should have:
 
-- **Tên:** ngắn, rõ và không gây hiểu nhầm.
-- **Mục đích:** câu hỏi mà chỉ số trả lời.
-- **Định nghĩa:** đại lượng được đo và đối tượng tính.
-- **Công thức:** tử số, mẫu số, đơn vị và quy tắc lọc.
-- **Phạm vi:** sản phẩm, môi trường, suite, nhóm hoặc khoảng thời gian.
-- **Nguồn dữ liệu:** CI, test management, defect tracker, incident system hoặc time tracking.
-- **Tần suất:** theo commit, ngày, sprint, release hoặc tháng.
-- **Chủ sở hữu:** người chịu trách nhiệm về định nghĩa và chất lượng dữ liệu.
-- **Ngưỡng/target:** mức tham chiếu cùng lý do.
-- **Hành động:** điều cần xem xét khi chỉ số thay đổi.
-- **Giới hạn:** những điều chỉ số không chứng minh.
+- **Name:** short, clear, and unambiguous.
+- **Purpose:** the question the metric answers.
+- **Definition:** the quantity measured and the subject being counted.
+- **Formula:** numerator, denominator, unit, and filtering rules.
+- **Scope:** product, environment, suite, team, or time period.
+- **Data source:** CI, test management, defect tracker, incident system, or time tracking.
+- **Frequency:** per commit, daily, sprint, release, or monthly.
+- **Owner:** the person responsible for the definition and data quality.
+- **Threshold/target:** reference level along with rationale.
+- **Action:** what to review when the metric changes.
+- **Limitations:** what the metric does not prove.
 
-### 5.2. Xác định tử số và mẫu số
+### 5.2. Define numerator and denominator
 
-Ví dụ “tỷ lệ test pass” cần làm rõ:
+For example, “test pass rate” needs clarification:
 
-- Mẫu số là số test được lên lịch, số test thực sự bắt đầu hay số test có kết quả cuối?
-- Test bị skip, blocked, timeout hoặc quarantine được tính thế nào?
-- Retry được tính thành một test hay nhiều attempt?
-- Test bị hủy do pipeline bị dừng có được đưa vào không?
-- Tỷ lệ tính theo từng job, suite, commit hay khoảng thời gian?
+- Is the denominator the number of scheduled tests, tests actually started, or tests with a final result?
+- How are skipped, blocked, timed-out, or quarantined tests counted?
+- Are retries counted as one test or multiple attempts?
+- Are tests canceled because a pipeline was stopped included?
+- Is the rate calculated per job, suite, commit, or time period?
 
-Một định nghĩa có thể là:
+One possible definition is:
 
 \[
-\text{Pass rate} = \frac{\text{Số test có kết quả PASS ở attempt đầu}}{\text{Số test đã bắt đầu và có kết quả phân loại}} \times 100\%
+\text{Pass rate} = \frac{\text{Number of tests with PASS result on first attempt}}{\text{Number of tests started with a classified result}} \times 100\%
 \]
 
-Đây chỉ là một lựa chọn. Nếu nhóm muốn đo kết quả cuối sau retry, cần đặt tên riêng như `final pass rate` và vẫn báo cáo attempt đầu. Không gộp hai ý nghĩa vào cùng một biểu đồ.
+This is just one choice. If a team wants to measure the final result after retries, it should give it a separate name like `final pass rate` and still report the first attempt. Do not merge two meanings into the same chart.
 
-### 5.3. Định nghĩa thời gian
+### 5.3. Define time intervals
 
-Khi đo thời gian, xác định rõ điểm bắt đầu và kết thúc. Ví dụ:
+When measuring time, define start and end points clearly. Examples:
 
-- **CI queue time:** từ lúc job được xếp hàng đến lúc runner bắt đầu.
-- **Execution time:** từ lúc test bắt đầu đến khi có kết quả.
-- **Feedback time:** từ lúc thay đổi được gửi đến lúc người phát triển nhận được kết quả cần thiết.
-- **Defect retest lead time:** từ lúc lỗi được chuyển sang sẵn sàng retest đến lúc có kết quả retest.
+- **CI queue time:** from when a job is queued until a runner starts it.
+- **Execution time:** from when tests start until results are produced.
+- **Feedback time:** from when a change is submitted until the developer receives the needed result.
+- **Defect retest lead time:** from when a defect moves to ready for retest until the retest result is available.
 
-Không dùng từ “thời gian kiểm thử” nếu chỉ số thực tế đo cả thời gian chờ hoặc thời gian build. Tách thành phần giúp tìm đúng điểm nghẽn.
+Do not call it “testing time” if the metric actually measures wait time or build time as well. Separating components helps locate the real bottleneck.
 
-### 5.4. Định nghĩa đơn vị và phạm vi
+### 5.4. Define units and scope
 
-Chỉ số có thể tính theo test, attempt, pipeline, build, lỗi, thay đổi, người dùng hoặc bản phát hành. Đơn vị phải nhất quán. Ví dụ, số lỗi trên mỗi release không thể so sánh trực tiếp với số lỗi trên mỗi tháng nếu tần suất phát hành thay đổi.
+Metrics can be calculated per test, attempt, pipeline, build, defect, change, user, or release. Units must be consistent. For instance, defects per release cannot be directly compared to defects per month if release frequency changes.
 
-### 5.5. Quy định cách xử lý dữ liệu thiếu
+### 5.5. Specify how missing data is handled
 
-Nếu thiếu timestamp, test không có owner hoặc incident chưa phân loại, cần xác định cách thể hiện. Không tự động coi dữ liệu thiếu là 0 hoặc PASS. Có thể dùng trạng thái `unknown`, `not recorded` hoặc loại khỏi phép tính với ghi chú rõ ràng.
+If timestamps are missing, tests lack owners, or incidents are unclassified, define how they are represented. Do not automatically treat missing data as 0 or PASS. Statuses like `unknown` or `not recorded` can be used, or items can be excluded from calculation with a clear note.
 
-## 6. Một số chỉ số thường dùng và giới hạn
+## 6. Common metrics and their limitations
 
-Các chỉ số sau hữu ích khi được gắn với câu hỏi phù hợp. Không có chỉ số đơn lẻ nào đại diện cho toàn bộ chất lượng kiểm thử.
+The following metrics are useful when paired with the right questions. No single metric represents overall testing quality.
 
-### 6.1. Tỷ lệ pass và fail
+### 6.1. Pass and fail rates
 
-Cho biết kết quả các test đã chạy trong phạm vi xác định. Cần tách:
+Indicate the results of executed tests within a defined scope. Separate:
 
-- Kết quả attempt đầu.
-- Kết quả sau retry.
-- Test bị skip hoặc blocked.
-- Test bị quarantine.
-- Lỗi sản phẩm, lỗi test và lỗi hạ tầng.
+- First-attempt results.
+- Post-retry results.
+- Skipped or blocked tests.
+- Quarantined tests.
+- Product defects, test defects, and infrastructure failures.
 
-Tỷ lệ pass cao không đồng nghĩa chất lượng sản phẩm cao nếu bộ test ít giá trị, test quan trọng bị bỏ qua hoặc oracle yếu.
+A high pass rate does not equate to high product quality if the test suite has low value, critical tests are skipped, or oracles are weak.
 
-### 6.2. Tỷ lệ flaky
+### 6.2. Flaky rate
 
-Một định nghĩa có thể dùng:
+One usable definition:
 
 \[
-\text{Flaky run rate} = \frac{\text{Số attempt có kết quả không nhất quán được xác nhận}}{\text{Tổng attempt đủ điều kiện}} \times 100\%
+\text{Flaky run rate} = \frac{\text{Number of attempts with confirmed inconsistent results}}{\text{Total eligible attempts}} \times 100\%
 \]
 
-Định nghĩa “đủ điều kiện” và “được xác nhận” phải rõ. Một lần fail rồi pass có thể chỉ là dấu hiệu nghi ngờ; không nên kết luận flaky nếu chưa so sánh điều kiện và bằng chứng.
+Definitions of “eligible” and “confirmed” must be clear. A single fail-then-pass can only be a warning sign; do not conclude flakiness without comparing conditions and evidence.
 
-### 6.3. Tỷ lệ lỗi lọt
+### 6.3. Defect escape rate
 
-Có thể theo dõi số lỗi được phát hiện sau phát hành hoặc tỷ lệ lỗi được phát hiện ở production so với tổng lỗi trong một nhóm đã xác định. Tuy nhiên, mẫu số cần được định nghĩa cẩn thận vì lỗi phát hiện sau phát hành có thể được báo cáo ở nhiều thời điểm và mức độ khác nhau.
+You can track the number of defects detected post-release or the ratio of defects detected in production to total defects in a defined group. However, the denominator must be defined carefully because post-release defects can be reported at different times and severities.
 
-Nên phân tích theo severity, loại lỗi, phiên bản, mức phơi nhiễm và nguyên nhân. Không so sánh số thô giữa các giai đoạn có quy mô người dùng hoặc tần suất phát hành rất khác nhau.
+Analyze by severity, defect type, version, exposure level, and root cause. Do not compare raw numbers across periods with vastly different user scales or release frequencies.
 
 ### 6.4. Code coverage
 
-Code coverage đo phần mã được thực thi bởi test theo một tiêu chí như line, branch hoặc instruction coverage. Nó giúp tìm mã chưa được thực thi nhưng không chứng minh assertion có ý nghĩa hoặc hành vi đúng.
+Code coverage measures the portion of code executed by tests according to a criterion such as line, branch, or instruction coverage. It helps find unexecuted code, but it does not prove assertions are meaningful or behavior is correct.
 
-Coverage cao có thể đi cùng test yếu; coverage thấp ở mã không quan trọng có thể không phải ưu tiên. Hãy dùng nó như tín hiệu hỗ trợ phân tích, kết hợp với yêu cầu, rủi ro, mutation testing hoặc chất lượng lỗi được phát hiện khi phù hợp.
+High coverage can coexist with weak tests; low coverage in non-critical code may not be a priority. Use it as a signal to support analysis, combined with requirements, risks, mutation testing, or defects detected when appropriate.
 
-### 6.5. Thời gian phản hồi và thời gian pipeline
+### 6.5. Feedback time and pipeline duration
 
-Thời gian trung bình có thể bị ảnh hưởng bởi một số job rất chậm. Dùng median và percentile, phân tích theo loại job và xem queue time riêng. Rút ngắn pipeline cần được cân bằng với phạm vi test và lỗi lọt.
+Average duration can be skewed by a few very slow jobs. Use median and percentiles, analyze by job type, and examine queue time separately. Shortening pipelines must be balanced against test scope and escaped defects.
 
 ### 6.6. Defect density
 
-Số lỗi trên một đơn vị kích thước mã hoặc chức năng có thể hỗ trợ so sánh trong phạm vi tương đồng, nhưng cách đo kích thước và độ phức tạp có nhiều giới hạn. Không dùng defect density như thước đo chất lượng cá nhân hoặc để xếp hạng nhóm mà không xét bối cảnh.
+Defects per unit of code size or functionality can help compare within similar scopes, but measuring size and complexity has many limitations. Do not use defect density as an individual quality measure or to rank teams without considering context.
 
-### 6.7. Retest first-pass rate và reopen rate
+### 6.7. Retest first-pass rate and reopen rate
 
-Hai chỉ số này hỗ trợ đánh giá chất lượng bàn giao bản sửa và quy trình xác minh. Cần phân tích theo loại lỗi, độ phức tạp và mức nghiêm trọng. Tỷ lệ đạt lần đầu thấp có thể do bản sửa chưa tốt, nhưng cũng có thể do điều kiện retest thay đổi hoặc hồ sơ lỗi chưa đầy đủ.
+These two metrics support evaluating fix handoff quality and verification processes. Analyze by defect type, complexity, and severity. A low first-pass rate may be due to poor fixes, but it can also be due to changing retest conditions or incomplete defect records.
 
 ### 6.8. Test effectiveness
 
-Có thể xem xét số lỗi có ý nghĩa được phát hiện bởi một tập test trong một khoảng thời gian hoặc tỷ lệ lỗi đã biết được tái hiện bởi các ca kiểm tra. Cần tránh coi số lỗi tìm thấy càng nhiều luôn càng tốt: số lỗi có thể tăng do chất lượng giảm, phạm vi kiểm tra tăng hoặc cách phân loại thay đổi.
+You can examine the number of meaningful defects detected by a test set over a period or the percentage of known defects reproduced by test cases. Avoid assuming more defects found is always better: defect counts can rise due to declining quality, expanded test scope, or changed classification rules.
 
-## 7. Chọn tập chỉ số cân bằng
+## 7. Select a balanced set of metrics
 
-Một dashboard tốt không cần có nhiều chỉ số. Nó cần có đủ góc nhìn để tránh kết luận sai và hỗ trợ quyết định.
+A good dashboard does not need many metrics. It needs enough perspectives to avoid false conclusions and support decisions.
 
-### 7.1. Mô hình cân bằng tham khảo
+### 7.1. Reference balanced model
 
-Với mục tiêu giảm rủi ro phát hành, có thể dùng:
+For the goal of reducing release risk, you can use:
 
-| Góc nhìn | Chỉ số chính | Chỉ số cân bằng |
+| Perspective | Primary metric | Balancing measure |
 |---|---|---|
-| Kết quả chất lượng | Lỗi nghiêm trọng lọt sau release | Số incident và mức phơi nhiễm |
-| Mức bảo vệ | Rủi ro cao có test hợp lệ | Rủi ro chưa có oracle hoặc test đã lỗi thời |
-| Tốc độ phản hồi | Median/P90 CI feedback time | Tỷ lệ test quan trọng bị bỏ qua |
-| Độ tin cậy | Flaky run rate | Retry rate và giờ điều tra |
-| Hiệu quả nguồn lực | Giờ kiểm thử theo loại công việc | Giờ bảo trì và thời gian chờ |
+| Quality outcome | Severe defects escaped post-release | Number of incidents and exposure level |
+| Protection level | High risks with valid tests | Risks lacking oracles or with outdated tests |
+| Feedback speed | Median/P90 CI feedback time | Percentage of critical tests skipped |
+| Reliability | Flaky run rate | Retry rate and investigation hours |
+| Resource efficiency | Testing hours by work type | Maintenance hours and wait time |
 
-### 7.2. Tránh chỉ số trùng lặp
+### 7.2. Avoid redundant metrics
 
-Nếu hai chỉ số gần như trả lời cùng một câu hỏi và dẫn đến cùng hành động, có thể chỉ cần một chỉ số chính và một phân tích chi tiết. Ví dụ, số job fail và tỷ lệ job fail có thể cùng hữu ích nhưng cần phân biệt quy mô chạy. Không nên đưa cả hai lên vị trí nổi bật nếu không có quyết định riêng.
+If two metrics answer virtually the same question and lead to the same action, you may only need one primary metric and one detailed breakdown. For example, failed job count and failed job rate can both be useful, but run scale must be distinguished. Do not place both prominently unless they drive separate decisions.
 
-### 7.3. Chọn số lượng vừa đủ
+### 7.3. Choose a sufficient quantity
 
-Một nhóm có thể bắt đầu với một vài câu hỏi quan trọng và một tập chỉ số nhỏ. Khi có nhu cầu mới, bổ sung chỉ số dựa trên quyết định cần hỗ trợ. Dashboard có quá nhiều biểu đồ thường khiến tín hiệu quan trọng bị chìm.
+A team can start with a few critical questions and a small metric set. As new needs arise, add metrics based on the decisions requiring support. Dashboards with too many charts often drown out critical signals.
 
-### 7.4. Phân tích theo lát cắt phù hợp
+### 7.4. Slice data appropriately
 
-Chỉ số tổng hợp có thể che giấu vấn đề. Hãy xem theo:
+Aggregate metrics can hide problems. Slice by:
 
-- Severity và loại rủi ro.
-- Module, service hoặc luồng nghiệp vụ.
-- Tầng kiểm thử.
-- Môi trường và phiên bản.
-- Nhóm thay đổi hoặc loại release.
-- Test tự động và thủ công.
-- Nhóm nguyên nhân: sản phẩm, test, dữ liệu, hạ tầng hoặc phụ thuộc.
+- Severity and risk category.
+- Module, service, or business flow.
+- Testing layer.
+- Environment and version.
+- Change group or release type.
+- Automated vs. manual tests.
+- Root-cause group: product, test, data, infrastructure, or dependency.
 
-Không phân đoạn quá nhỏ đến mức mẫu dữ liệu không đủ để kết luận. Cần nêu số lượng quan sát khi hiển thị tỷ lệ.
+Do not segment so finely that sample sizes become insufficient to draw conclusions. State observation counts when displaying percentages.
 
-## 8. Đặt ngưỡng và mục tiêu có căn cứ
+## 8. Set evidence-based thresholds and targets
 
-Ngưỡng giúp xác định khi nào cần xem xét, nhưng một con số không có bối cảnh có thể gây hành vi sai.
+Thresholds help identify when review is needed, but a number without context can cause wrong behavior.
 
-### 8.1. Phân biệt baseline, target và threshold
+### 8.1. Distinguish baseline, target, and threshold
 
-- **Baseline:** mức hiện tại được đo trong điều kiện và kỳ quan sát xác định.
-- **Target:** mức mong muốn trong một khoảng thời gian.
-- **Threshold:** ngưỡng kích hoạt điều tra hoặc hành động.
-- **SLO/commitment:** mức dịch vụ hoặc chất lượng được cam kết với đối tượng liên quan, nếu tổ chức có áp dụng.
+- **Baseline:** the current level measured under defined conditions and an observation period.
+- **Target:** the desired level within a timeframe.
+- **Threshold:** the trigger level for investigation or action.
+- **SLO/commitment:** the service or quality level committed to stakeholders, if the organization applies them.
 
-Ví dụ, baseline P90 CI feedback time hiện tại là 28 phút; mục tiêu là giảm xuống 20 phút trong quý; ngưỡng cảnh báo là P90 vượt 30 phút trong ba ngày liên tiếp. Các giá trị cần dựa trên dữ liệu và nhu cầu thực tế, không sao chép máy móc từ tổ chức khác.
+For example, the current baseline P90 CI feedback time is 28 minutes; the target is to reduce it to 20 minutes within the quarter; the alert threshold is P90 exceeding 30 minutes for three consecutive days. Values must be based on real data and needs, not mechanically copied from another organization.
 
-### 8.2. Đặt ngưỡng theo rủi ro
+### 8.2. Set thresholds by risk
 
-Không phải mọi chỉ số cần cùng một ngưỡng. Với kiểm tra bắt buộc về phân quyền, mục tiêu có thể là 100% ca bắt buộc phải được thực thi và đạt trước release. Với thời gian pipeline, có thể dùng percentile và xu hướng thay vì một ngưỡng tuyệt đối.
+Not all metrics need the same threshold. For mandatory authorization checks, the target might be 100% of mandatory cases executed and passed before release. For pipeline duration, percentiles and trends can be used instead of a rigid threshold.
 
-### 8.3. Dùng xu hướng và biến động
+### 8.3. Use trends and variance
 
-Một ngày có tỷ lệ fail tăng chưa chắc là xu hướng. Cần xem khoảng thời gian, số lượng mẫu, mùa vụ, thay đổi sản phẩm và các sự kiện liên quan. Dùng biểu đồ theo thời gian, moving average hoặc percentile khi phù hợp.
+A single day with an increased fail rate is not necessarily a trend. Consider the time window, sample count, seasonality, product changes, and related events. Use time-series charts, moving averages, or percentiles when appropriate.
 
-### 8.4. Không tạo mục tiêu không thể kiểm soát
+### 8.4. Do not create uncontrollable targets
 
-Ví dụ, đặt mục tiêu “không có lỗi production” có thể không thực tế vì chất lượng chịu ảnh hưởng của nhiều nhóm và yếu tố. Nhóm kiểm thử có thể cam kết những hoạt động trong phạm vi kiểm soát như kiểm tra rủi ro bắt buộc, duy trì test và cung cấp bằng chứng rõ ràng; kết quả production cần được theo dõi như mục tiêu chung của sản phẩm.
+For example, setting a target of “zero production defects” can be unrealistic because quality is influenced by many teams and factors. The testing team can commit to activities within its control, such as testing mandatory risks, maintaining tests, and providing clear evidence; production outcomes should be tracked as a shared product goal.
 
-## 9. Chất lượng dữ liệu đo lường
+## 9. Measurement data quality
 
-Một chỉ số chỉ đáng tin khi dữ liệu nguồn đầy đủ, chính xác và nhất quán.
+A metric is only trustworthy when source data is complete, accurate, and consistent.
 
-### 9.1. Nguồn dữ liệu phổ biến
+### 9.1. Common data sources
 
-- CI/CD: trạng thái job, thời gian queue/run, retry, commit và artifact.
-- Test management: test case, requirement link, owner, trạng thái và lần thực thi.
-- Defect tracker: severity, trạng thái, resolution, nguyên nhân và thời gian.
-- Incident management: sự cố production, tác động, thời điểm phát hiện và khắc phục.
-- Repository: diff, commit, review và lịch sử thay đổi.
-- Monitoring/observability: latency, error rate, availability và trace.
-- Resource planning/time tracking: giờ công, WIP, năng lực và thời gian chờ.
+- CI/CD: job status, queue/run duration, retries, commits, and artifacts.
+- Test management: test cases, requirement links, owners, status, and executions.
+- Defect tracker: severity, status, resolution, root cause, and timestamps.
+- Incident management: production incidents, impact, detection time, and resolution time.
+- Repository: diffs, commits, reviews, and change history.
+- Monitoring/observability: latency, error rate, availability, and traces.
+- Resource planning/time tracking: labor hours, WIP, capacity, and wait times.
 
-Không nhất thiết phải tích hợp mọi nguồn ngay từ đầu. Bắt đầu với dữ liệu cần thiết cho câu hỏi ưu tiên, sau đó mở rộng có kiểm soát.
+You do not have to integrate every source from the start. Begin with the data required for priority questions, then expand under control.
 
-### 9.2. Chuẩn hóa định danh
+### 9.2. Standardize identifiers
 
-Để liên kết dữ liệu, cần có định danh nhất quán cho:
+To link data, consistent identifiers are needed for:
 
-- Commit, build và pipeline run.
-- Test case và test execution.
-- Defect và incident.
-- Requirement, risk và module.
-- Release, môi trường và phiên bản.
+- Commits, builds, and pipeline runs.
+- Test cases and test executions.
+- Defects and incidents.
+- Requirements, risks, and modules.
+- Releases, environments, and versions.
 
-Nếu mỗi hệ thống dùng mã khác nhau mà không có liên kết, phân tích nguyên nhân và truy vết sẽ khó khăn.
+If each system uses different codes without linkage, root-cause analysis and traceability will be difficult.
 
-### 9.3. Xử lý dữ liệu trùng và thiếu
+### 9.3. Handle duplicate and missing data
 
-Một lỗi có thể xuất hiện trong nhiều báo cáo hoặc được mở ở nhiều hệ thống. Cần quy tắc hợp nhất và giữ lịch sử. Dữ liệu thiếu phải được đánh dấu rõ; không tự coi là không có lỗi hoặc test đã đạt.
+One defect may appear in multiple reports or be opened across multiple systems. Merging rules and history preservation are needed. Missing data must be clearly marked; do not assume no defects or passed tests by default.
 
-### 9.4. Đồng bộ thời gian
+### 9.4. Synchronize time
 
-Khi tính lead time hoặc thời gian phản hồi, các hệ thống cần dùng timestamp có múi giờ rõ, tốt nhất chuẩn hóa về UTC ở tầng lưu trữ và hiển thị theo nhu cầu. Đồng hồ hệ thống sai lệch có thể tạo thời lượng âm hoặc thứ tự sự kiện sai.
+When calculating lead time or feedback time, systems must use timestamps with explicit time zones, ideally normalized to UTC at the storage layer and displayed as needed. Skewed system clocks can produce negative durations or incorrect event ordering.
 
-### 9.5. Bảo vệ dữ liệu và quyền truy cập
+### 9.5. Protect data and access permissions
 
-Dashboard có thể chứa thông tin về lỗ hổng, sự cố, dữ liệu khách hàng hoặc năng lực cá nhân. Áp dụng quyền truy cập theo vai trò, ẩn dữ liệu nhạy cảm và giới hạn thời gian lưu. Không dùng dữ liệu cá nhân để xếp hạng hiệu suất cá nhân nếu mục tiêu và quy định không cho phép.
+Dashboards may contain information about vulnerabilities, incidents, customer data, or individual capacity. Apply role-based access control, mask sensitive data, and limit retention periods. Do not use individual data to rank personal performance unless permitted by goals and policies.
 
-## 10. Thiết kế dashboard phục vụ quyết định
+## 10. Design dashboards for decision-making
 
-Dashboard nên giúp người xem hiểu tình trạng, nguyên nhân có thể và hành động tiếp theo trong thời gian ngắn.
+Dashboards should help viewers understand the current status, possible causes, and next actions quickly.
 
-### 10.1. Cấu trúc dashboard
+### 10.1. Dashboard structure
 
-Một dashboard kiểm thử có thể chia thành:
+A testing dashboard can be divided into:
 
-1. **Tình trạng hiện tại:** các kiểm tra bắt buộc, release gate và rủi ro chưa giải quyết.
-2. **Xu hướng chất lượng:** lỗi lọt, incident, lỗi tái diễn và severity.
-3. **Tốc độ phản hồi:** thời gian CI, queue time, thời gian retest và regression.
-4. **Độ tin cậy:** flaky, retry, quarantine và test thiếu owner.
-5. **Mức bảo vệ:** rủi ro/requirment có test, thay đổi có phân tích tác động.
-6. **Nguồn lực:** tải theo danh mục, thời gian chờ và buffer.
+1. **Current status:** mandatory checks, release gates, and unresolved risks.
+2. **Quality trends:** escaped defects, incidents, recurring defects, and severity.
+3. **Feedback speed:** CI duration, queue time, retest time, and regression duration.
+4. **Reliability:** flakiness, retries, quarantine, and tests missing owners.
+5. **Protection level:** risks/requirements with tests, changes with impact analysis.
+6. **Resources:** load by category, wait times, and buffer.
 
-Không nhất thiết đưa mọi nhóm lên cùng một màn hình. Có thể tạo dashboard riêng cho developer, QA lead và release manager.
+Not all groups need to be placed on the same screen. Separate dashboards can be built for developers, QA leads, and release managers.
 
-### 10.2. Hiển thị phạm vi và mẫu số
+### 10.2. Display scope and denominators
 
-Khi hiển thị tỷ lệ, luôn cho biết số lượng quan sát. Ví dụ `95% pass (190/200 tests)` có ý nghĩa hơn `95%` đứng riêng. Nêu rõ suite, môi trường, kỳ thời gian và cách tính.
+When displaying percentages, always state observation counts. For example, `95% pass (190/200 tests)` is more meaningful than `95%` alone. State the suite, environment, time period, and calculation method clearly.
 
-### 10.3. Hiển thị xu hướng thay vì một ảnh chụp
+### 10.3. Show trends instead of a single snapshot
 
-Một điểm dữ liệu chỉ phản ánh một thời điểm. Xu hướng theo ngày, sprint hoặc release giúp nhận diện thay đổi bền vững. Khi có sự kiện lớn như đổi runner hoặc thay cách phân loại, đánh dấu trên biểu đồ để người xem không diễn giải nhầm.
+A single data point only reflects one moment in time. Trends by day, sprint, or release help identify sustained changes. When major events occur, such as changing runners or changing classification rules, annotate the chart so viewers do not misinterpret it.
 
-### 10.4. Cho phép đi từ tổng quan đến chi tiết
+### 10.4. Enable drill-down from overview to detail
 
-Người xem cần có khả năng mở từ một chỉ số đến các đối tượng liên quan: job, test, lỗi, incident hoặc thay đổi. Nếu dashboard chỉ hiển thị con số tổng mà không thể truy về nguồn, nó khó hỗ trợ điều tra.
+Viewers need the ability to drill down from a metric to related items: jobs, tests, defects, incidents, or changes. If a dashboard only shows aggregate numbers without tracing back to the source, it hardly supports investigation.
 
-### 10.5. Nêu hành động hoặc chủ sở hữu
+### 10.5. State actions or owners
 
-Khi chỉ số vượt ngưỡng, dashboard hoặc báo cáo nên chỉ ra:
+When a metric crosses a threshold, the dashboard or report should indicate:
 
-- Điều gì thay đổi?
-- Phạm vi và mức độ ảnh hưởng?
-- Có giả thuyết nguyên nhân nào?
-- Ai chịu trách nhiệm điều tra?
-- Khi nào xem xét lại?
+- What changed?
+- What is the scope and level of impact?
+- What are the hypothesized causes?
+- Who is responsible for investigating?
+- When will it be reviewed again?
 
-Không nên tạo cảnh báo cho mọi dao động nhỏ. Cảnh báo quá nhiều khiến người dùng bỏ qua tín hiệu quan trọng.
+Do not create alerts for every small fluctuation. Too many alerts cause users to ignore important signals.
 
-## 11. Đọc chỉ số trong bối cảnh
+## 11. Interpret metrics in context
 
-Chỉ số không tự giải thích nguyên nhân. Cần kết hợp dữ liệu định lượng với bối cảnh thay đổi, điều tra định tính và hiểu biết miền nghiệp vụ.
+Metrics do not explain root causes by themselves. Combine quantitative data with change context, qualitative investigation, and domain knowledge.
 
-### 11.1. Tương quan không chứng minh nguyên nhân
+### 11.1. Correlation does not prove causation
 
-Nếu tỷ lệ test pass giảm sau khi cập nhật JDK, điều đó chưa chứng minh JDK gây lỗi. Cùng thời điểm có thể có thay đổi dependency, runner hoặc test data. Cần so sánh có kiểm soát và tìm bằng chứng.
+If test pass rate drops after updating the JDK, that alone does not prove the JDK caused the failures. Dependency, runner, or test data changes may have occurred at the same time. Controlled comparisons and evidence are needed.
 
-### 11.2. Số lỗi tăng có thể là tín hiệu tích cực
+### 11.2. Rising defect counts can be a positive signal
 
-Số lỗi được phát hiện có thể tăng vì:
+Detected defect counts can rise because:
 
-- Chất lượng sản phẩm giảm.
-- Phạm vi test mở rộng.
-- Test mới có oracle tốt hơn.
-- Nhóm cải thiện khả năng quan sát.
-- Người dùng báo lỗi dễ dàng hơn.
+- Product quality declined.
+- Test scope expanded.
+- New tests have better oracles.
+- The team improved observability.
+- Users can report defects more easily.
 
-Do đó, không nên kết luận chất lượng giảm chỉ từ số lỗi tăng. Phân tích severity, nơi phát hiện, phạm vi sử dụng và xu hướng theo thời gian.
+Therefore, do not conclude quality declined solely from rising defect counts. Analyze severity, detection location, usage scope, and trends over time.
 
-### 11.3. Tỷ lệ pass tăng có thể che khoảng trống
+### 11.3. Rising pass rates can mask gaps
 
-Tỷ lệ pass có thể tăng nếu test fail bị quarantine, bị skip hoặc không được chạy. Cần theo dõi số test được lên lịch, bắt đầu, hoàn tất, bị bỏ qua và bị quarantine.
+Pass rates can rise if failing tests are quarantined, skipped, or not executed. Track scheduled, started, completed, skipped, and quarantined test counts.
 
-### 11.4. Coverage tăng không đồng nghĩa kiểm thử tốt hơn
+### 11.4. Rising coverage does not equal better testing
 
-Coverage có thể tăng do chạy thêm mã nhưng không có assertion có giá trị. Kết hợp với chất lượng test, mutation score nếu phù hợp, traceability và lỗi được phát hiện.
+Coverage can rise by executing more code without meaningful assertions. Combine with test quality, mutation score if appropriate, traceability, and defects detected.
 
-### 11.5. So sánh phải cùng cơ sở
+### 11.5. Comparisons must share the same baseline
 
-Trước khi so sánh hai nhóm hoặc hai giai đoạn, kiểm tra:
+Before comparing two teams or two periods, check:
 
-- Cùng định nghĩa và công thức không?
-- Cùng phạm vi và loại sản phẩm không?
-- Số lượng quan sát có tương đương không?
-- Mức độ thay đổi và tần suất phát hành có khác không?
-- Có thay đổi công cụ hoặc cách thu thập dữ liệu không?
+- Are the definitions and formulas the same?
+- Are the scope and product type the same?
+- Are observation counts comparable?
+- Do change rates and release frequencies differ?
+- Did tools or data collection methods change?
 
-Nếu cơ sở khác nhau, cần điều chỉnh, phân đoạn hoặc giải thích giới hạn thay vì xếp hạng trực tiếp.
+If the baseline differs, adjust, segment, or explain limitations instead of ranking directly.
 
-## 12. Tránh hành vi tối ưu sai lệch do chỉ số
+## 12. Avoid perverse optimization driven by metrics
 
-Khi một chỉ số trở thành mục tiêu, người thực hiện có thể thay đổi hành vi để cải thiện con số mà không cải thiện kết quả thực. Đây là rủi ro cần xem xét khi thiết kế hệ thống đo lường.
+When a metric becomes a target, practitioners may alter behavior to improve the number without improving actual outcomes. This is a risk to consider when designing a measurement system.
 
-### 12.1. Đếm số test để đo năng suất
+### 12.1. Counting tests to measure productivity
 
-Nếu đánh giá nhóm bằng số test được viết, có thể xuất hiện nhiều test trùng lặp, assertion yếu hoặc test ít giá trị. Hãy đo mức bảo vệ rủi ro, chất lượng bằng chứng, độ ổn định và lỗi được phát hiện.
+If a team is evaluated by the number of tests written, duplicate tests, weak assertions, or low-value tests may emerge. Measure risk protection, evidence quality, stability, and defects detected.
 
-### 12.2. Đếm số lỗi đóng
+### 12.2. Counting closed defects
 
-Nếu mục tiêu là đóng càng nhiều lỗi càng tốt, nhóm có thể đóng sớm, dùng resolution không phù hợp hoặc tránh nhận lỗi phức tạp. Cân bằng với tỷ lệ mở lại, chất lượng bằng chứng, lỗi tái diễn và severity.
+If the goal is to close as many defects as possible, the team may close them prematurely, use inappropriate resolutions, or avoid picking up complex defects. Balance with reopen rate, evidence quality, recurring defects, and severity.
 
-### 12.3. Tối ưu tỷ lệ pass
+### 12.3. Optimizing pass rate
 
-Nếu chỉ nhìn tỷ lệ pass, nhóm có thể skip test khó, quarantine test thất bại hoặc retry cho đến khi đạt. Báo cáo cần giữ kết quả lần đầu, số lần chạy lại, test bị bỏ qua và phạm vi chưa kiểm tra.
+If only pass rate is watched, the team may skip difficult tests, quarantine failing tests, or retry until passing. Reports must preserve first-attempt results, retry counts, skipped tests, and untested scope.
 
-### 12.4. Tối ưu thời gian pipeline bằng cách giảm kiểm tra
+### 12.4. Optimizing pipeline duration by reducing checks
 
-Giảm thời gian bằng cách bỏ test quan trọng có thể làm tăng lỗi lọt. Theo dõi đồng thời phạm vi rủi ro được kiểm tra, lỗi phát hiện muộn và thời gian phản hồi.
+Reducing time by dropping critical tests can increase escaped defects. Monitor tested risk scope, late-detected defects, and feedback time concurrently.
 
-### 12.5. Dùng chỉ số để xếp hạng cá nhân
+### 12.5. Using metrics to rank individuals
 
-Chỉ số kiểm thử thường chịu ảnh hưởng của độ phức tạp, phân công, phụ thuộc và chất lượng đầu vào. Dùng chúng để đánh giá cá nhân một cách máy móc có thể làm giảm hợp tác và khuyến khích che giấu vấn đề. Ưu tiên dùng số liệu để cải thiện quy trình và năng lực hệ thống.
+Testing metrics are often influenced by complexity, assignments, dependencies, and input quality. Using them to mechanically evaluate individuals can reduce collaboration and encourage hiding issues. Prioritize using numbers to improve processes and system capacity.
 
-### 12.6. Đặt target mà không có baseline
+### 12.6. Setting targets without a baseline
 
-Mục tiêu tùy ý có thể khiến nhóm tập trung vào con số không thực tế. Hãy đo baseline, hiểu biến động và đặt mục tiêu theo khả năng kiểm soát.
+Arbitrary targets can make the team focus on unrealistic numbers. Measure the baseline, understand variance, and set targets aligned with what can be controlled.
 
-## 13. Ví dụ thiết kế bộ chỉ số cho một mục tiêu
+## 13. Example: designing a metric suite for a goal
 
-Giả sử mục tiêu của nhóm là **giảm thời gian phát hiện lỗi quan trọng mà không làm giảm mức bảo vệ trước phát hành**.
+Suppose the team's goal is **to reduce detection time for critical defects without reducing pre-release protection**.
 
-### 13.1. Câu hỏi đo lường
+### 13.1. Measurement questions
 
-- Thay đổi có nhận được phản hồi kiểm thử nhanh không?
-- Các lỗi nghiêm trọng có được phát hiện trong tập chạy sớm không?
-- Việc rút ngắn pipeline có làm giảm phạm vi kiểm tra không?
-- Test trong tập chạy sớm có đáng tin cậy không?
+- Do changes receive fast test feedback?
+- Are severe defects detected in early test runs?
+- Does shortening the pipeline reduce testing scope?
+- Are tests in the early run reliable?
 
-### 13.2. Chọn chỉ số
+### 13.2. Metric selection
 
-| Loại | Chỉ số | Vai trò |
+| Type | Metric | Role |
 |---|---|---|
-| Chính | Median và P90 thời gian từ commit đến kết quả CI đầu tiên | Đo tốc độ phản hồi |
-| Kết quả | Số lỗi nghiêm trọng được phát hiện trước release và sau release | Theo dõi tác động chất lượng |
-| Bảo vệ | Tỷ lệ rủi ro cao có test trong tập chạy sớm hoặc có kiểm tra bổ sung trước release | Ngăn tối ưu tốc độ bằng cách bỏ rủi ro |
-| Tin cậy | Flaky run rate và retry rate của suite sớm | Đánh giá độ tin cậy tín hiệu |
-| Cân bằng | Tỷ lệ test quan trọng bị skip/blocked và số lỗi mở lại | Phát hiện suy giảm chất lượng |
+| Primary | Median and P90 time from commit to first CI result | Measure feedback speed |
+| Outcome | Severe defects detected pre-release and post-release | Track quality impact |
+| Protection | Percentage of high risks with tests in early runs or supplemental pre-release checks | Prevent optimizing speed by dropping risks |
+| Reliability | Flaky run rate and retry rate of the early suite | Assess signal trustworthiness |
+| Balancing | Percentage of critical tests skipped/blocked and reopened defect count | Detect quality degradation |
 
-### 13.3. Định nghĩa chỉ số chính
+### 13.3. Primary metric definition
 
-**P90 CI feedback time** có thể được định nghĩa là percentile 90 của thời gian từ timestamp commit được nhận vào pipeline đến thời điểm có kết quả đầu tiên của tập kiểm tra bắt buộc.
+**P90 CI feedback time** can be defined as the 90th percentile of time from the commit receipt timestamp in the pipeline to the first result of the mandatory check suite.
 
-Quy tắc cần nêu:
+Rules to state:
 
-- Chỉ tính pipeline cho các thay đổi thuộc phạm vi đã chọn.
-- Dùng timestamp nhất quán và cùng múi giờ lưu trữ.
-- Kết quả đầu tiên không bao gồm thời gian retry.
-- Job bị hủy hoặc bị chặn được báo cáo riêng, không âm thầm loại khỏi dữ liệu.
-- Phân tích theo loại runner hoặc suite nếu khác biệt đáng kể.
+- Count only pipelines for changes within the selected scope.
+- Use consistent timestamps and the same storage time zone.
+- First result excludes retry duration.
+- Canceled or blocked jobs are reported separately, not silently excluded from data.
+- Segment by runner type or suite if differences are significant.
 
-### 13.4. Đặt baseline và target
+### 13.4. Setting baseline and target
 
-Giả sử baseline trong bốn tuần là median 12 phút và P90 27 phút. Nhóm đặt mục tiêu giảm P90 xuống 20 phút trong tám tuần, đồng thời giữ tỷ lệ rủi ro cao có bằng chứng kiểm tra ở mức đã thống nhất và không làm tăng lỗi nghiêm trọng lọt sau release.
+Suppose the four-week baseline is a median of 12 minutes and P90 of 27 minutes. The team sets a target to reduce P90 to 20 minutes within eight weeks while maintaining the agreed percentage of high risks with test evidence and not increasing severe defects escaping post-release.
 
-Các con số này chỉ là ví dụ. Nhóm cần kiểm tra khối lượng pipeline, số lượng thay đổi và tính mùa vụ trước khi so sánh.
+These numbers are only examples. The team must check pipeline volume, change counts, and seasonality before comparing.
 
-### 13.5. Quyết định dựa trên kết quả
+### 13.5. Decisions based on results
 
-- Nếu P90 tăng do queue time, xem xét runner và lịch job.
-- Nếu P90 tăng do test chậm, phân tích suite và mức song song.
-- Nếu thời gian giảm nhưng test quan trọng bị skip tăng, xem lại chiến lược chọn test.
-- Nếu flaky rate tăng, xử lý độ ổn định trước khi dựa vào kết quả để chặn merge.
-- Nếu lỗi nghiêm trọng vẫn lọt, phân tích khoảng trống rủi ro thay vì chỉ tiếp tục tối ưu thời gian.
+- If P90 increases due to queue time, review runners and job scheduling.
+- If P90 increases due to slow tests, analyze the suite and parallelism level.
+- If duration drops but skipped critical tests rise, review the test selection strategy.
+- If flaky rate rises, address stability before relying on results to block merges.
+- If severe defects still escape, analyze risk gaps rather than only continuing to optimize duration.
 
-Ví dụ cho thấy một mục tiêu cần nhiều chỉ số bổ trợ để quyết định đúng.
+This example shows that one goal requires multiple supporting metrics to make the right decision.
 
-## 14. Ví dụ định nghĩa một số chỉ số
+## 14. Examples of metric definitions
 
-### 14.1. Tỷ lệ rủi ro cao có bằng chứng kiểm thử
-
-\[
-\text{Risk evidence rate} = \frac{\text{Số rủi ro cao có test hợp lệ và kết quả còn hiệu lực}}{\text{Tổng số rủi ro cao trong phạm vi}} \times 100\%
-\]
-
-“Test hợp lệ” cần được định nghĩa, ví dụ test có oracle rõ, có chủ sở hữu, được chạy trên phiên bản phù hợp và có kết quả gần nhất đáp ứng chính sách. Một liên kết đến test chưa chạy không nên được tính là bằng chứng hoàn tất.
-
-### 14.2. Tỷ lệ mở lại lỗi
+### 14.1. Percentage of high risks with test evidence
 
 \[
-\text{Reopen rate} = \frac{\text{Số lỗi đã đóng rồi được mở lại trong kỳ}}{\text{Số lỗi được đóng trong kỳ}} \times 100\%
+\text{Risk evidence rate} = \frac{\text{Number of high risks with valid tests and valid results}}{\text{Total number of high risks in scope}} \times 100\%
 \]
 
-Nhóm cần quy định cách xử lý lỗi trùng, lỗi mở lại nhiều lần và lỗi được mở lại ở kỳ khác. Nên phân đoạn theo severity và resolution.
+“Valid test” must be defined, e.g., a test with a clear oracle, an owner, run on the appropriate version, and with a most recent result meeting policy. A link to an unexecuted test should not be counted as complete evidence.
 
-### 14.3. Tỷ lệ test quarantine quá hạn
+### 14.2. Defect reopen rate
 
 \[
-\text{Overdue quarantine rate} = \frac{\text{Số test quarantine đã quá ngày rà soát}}{\text{Tổng số test quarantine đang mở}} \times 100\%
+\text{Reopen rate} = \frac{\text{Number of closed defects reopened in period}}{\text{Number of defects closed in period}} \times 100\%
 \]
 
-Chỉ số này giúp nhận diện test bị cách ly mà không có hành động tiếp theo. Cần có owner và ngày rà soát cho mỗi test.
+The team must specify how to handle duplicate defects, defects reopened multiple times, and defects reopened in a different period. Segment by severity and resolution.
 
-### 14.4. Tỷ lệ sử dụng buffer
+### 14.3. Overdue quarantined test rate
 
 \[
-\text{Buffer utilization} = \frac{\text{Giờ công việc đột xuất đã sử dụng}}{\text{Giờ buffer đã dành}} \times 100\%
+\text{Overdue quarantine rate} = \frac{\text{Number of quarantined tests past review date}}{\text{Total open quarantined tests}} \times 100\%
 \]
 
-Nếu vượt 100%, nhóm đã sử dụng nhiều hơn năng lực dự phòng. Nếu liên tục rất thấp, có thể điều chỉnh cách phân bổ, nhưng cần xét biến động và sự cố hiếm có hậu quả lớn.
+This metric helps identify tests isolated without follow-up action. Each test needs an owner and a review date.
 
-### 14.5. Thời gian retest
+### 14.4. Buffer utilization rate
 
-Có thể đo thời gian từ lúc lỗi được chuyển sang `Ready for retest` đến lúc có kết quả retest đầu tiên. Nên tách thời gian chờ build/môi trường khỏi thời gian tester thực hiện và phân tích để tìm đúng điểm nghẽn.
+\[
+\text{Buffer utilization} = \frac{\text{Ad-hoc work hours used}}{\text{Buffer hours allocated}} \times 100\%
+\]
 
-## 15. Quy trình quản lý danh mục chỉ số
+If it exceeds 100%, the team used more than its reserve capacity. If it is consistently very low, allocation can be adjusted, though variance and rare high-consequence incidents must be considered.
 
-Chỉ số cần được duy trì như một phần của hệ thống kiểm thử. Khi mục tiêu, công cụ hoặc quy trình thay đổi, định nghĩa có thể cần cập nhật.
+### 14.5. Retest time
 
-1. **Đề xuất câu hỏi:** nêu quyết định cần hỗ trợ và người sử dụng.
-2. **Chọn chỉ số:** xác định đại lượng nhỏ nhất đủ trả lời câu hỏi.
-3. **Định nghĩa:** viết công thức, phạm vi, đơn vị, mẫu số và ngoại lệ.
-4. **Kiểm tra dữ liệu:** xác minh nguồn, độ đầy đủ, timestamp và định danh.
-5. **Đo baseline:** thu thập dữ liệu trong kỳ đủ đại diện.
-6. **Đặt ngưỡng hoặc target:** dựa trên baseline, rủi ro và khả năng kiểm soát.
-7. **Thiết kế hành động:** quy định ai điều tra và quyết định gì khi có tín hiệu.
-8. **Thử nghiệm dashboard:** kiểm tra người dùng có hiểu và dùng được thông tin không.
-9. **Rà soát định kỳ:** kiểm tra chỉ số còn liên quan, chính xác và không tạo hành vi sai lệch.
-10. **Ngừng chỉ số không còn giá trị:** giữ lịch sử cần thiết, thông báo thay đổi định nghĩa và tránh duy trì dashboard không ai sử dụng.
+You can measure time from when a defect moves to `Ready for retest` until the first retest result. Separate build/environment wait time from tester execution and analysis time to locate the true bottleneck.
 
-### 15.1. Thay đổi định nghĩa phải có phiên bản
+## 15. Process for managing the metric catalog
 
-Nếu đổi cách tính pass rate, severity hoặc thời gian phản hồi, cần ghi ngày hiệu lực và tác động đến so sánh lịch sử. Không nên nối dữ liệu được tính theo hai định nghĩa khác nhau mà không đánh dấu.
+Metrics must be maintained as part of the testing system. When goals, tools, or processes change, definitions may need updating.
 
-### 15.2. Có chủ sở hữu cho từng chỉ số
+1. **Propose the question:** state the decision to support and the consumer.
+2. **Select the metric:** identify the smallest quantity sufficient to answer the question.
+3. **Define:** write the formula, scope, unit, denominator, and exceptions.
+4. **Validate data:** verify sources, completeness, timestamps, and identifiers.
+5. **Measure baseline:** collect data over a sufficiently representative period.
+6. **Set threshold or target:** based on baseline, risk, and controllability.
+7. **Design action:** specify who investigates and what is decided upon a signal.
+8. **Pilot the dashboard:** verify users understand and can act on the information.
+9. **Review periodically:** check whether metrics remain relevant, accurate, and free of perverse incentives.
+10. **Retire metrics that no longer add value:** preserve necessary history, announce definition changes, and avoid maintaining unused dashboards.
 
-Chủ sở hữu chịu trách nhiệm:
+### 15.1. Definition changes must be versioned
 
-- Duy trì định nghĩa và công thức.
-- Xác minh nguồn dữ liệu.
-- Theo dõi dữ liệu thiếu hoặc bất thường.
-- Giải thích thay đổi và giới hạn.
-- Phối hợp với người dùng chỉ số để cập nhật hành động.
+If the calculation of pass rate, severity, or feedback time changes, record the effective date and the impact on historical comparisons. Do not join data calculated under two different definitions without marking it.
 
-Chủ sở hữu không nhất thiết là người tự thu thập mọi dữ liệu; họ bảo đảm chỉ số có ý nghĩa và đáng tin.
+### 15.2. Assign an owner for each metric
 
-## 16. Những sai lầm thường gặp
+The owner is responsible for:
 
-### 16.1. Chọn chỉ số vì công cụ có sẵn
+- Maintaining the definition and formula.
+- Verifying data sources.
+- Monitoring missing or anomalous data.
+- Explaining changes and limitations.
+- Coordinating with metric consumers to update actions.
 
-Một công cụ có thể cung cấp hàng chục biểu đồ nhưng không phải biểu đồ nào cũng hỗ trợ mục tiêu. Bắt đầu từ câu hỏi và chỉ dùng dữ liệu có liên quan.
+The owner does not necessarily collect all data manually; they ensure the metric is meaningful and trustworthy.
 
-### 16.2. Dùng một chỉ số đại diện cho chất lượng
+## 16. Common pitfalls
 
-Pass rate, coverage, số lỗi hoặc số test không đại diện cho toàn bộ chất lượng. Dùng tập chỉ số cân bằng và diễn giải theo bối cảnh.
+### 16.1. Choosing metrics because a tool provides them
 
-### 16.3. Không định nghĩa mẫu số và ngoại lệ
+A tool may provide dozens of charts, but not every chart supports the goal. Start from the question and use only relevant data.
 
-Hai dashboard có thể cùng ghi “90% pass” nhưng một dashboard loại test bị skip, dashboard kia tính chúng là thất bại. Công thức và quy tắc lọc phải được công bố.
+### 16.2. Using one metric as a proxy for quality
 
-### 16.4. So sánh số thô giữa các phạm vi khác nhau
+Pass rate, coverage, defect count, or test count does not represent overall quality. Use a balanced set of metrics and interpret them in context.
 
-So sánh số lỗi giữa sản phẩm có lượng người dùng, tần suất phát hành và mức kiểm thử khác nhau có thể gây hiểu lầm. Phân đoạn hoặc chuẩn hóa theo đơn vị phù hợp.
+### 16.3. Failing to define denominators and exceptions
 
-### 16.5. Chỉ đo kết quả sau khi sự cố xảy ra
+Two dashboards may both say “90% pass,” yet one excludes skipped tests while the other counts them as failures. Formulas and filtering rules must be published.
 
-Chỉ số lagging cho biết điều đã xảy ra nhưng có thể quá muộn để can thiệp. Bổ sung chỉ số dẫn dắt về rủi ro, test, độ ổn định và phản hồi.
+### 16.4. Comparing raw numbers across different scopes
 
-### 16.6. Không có chỉ số cân bằng
+Comparing defect counts across products with different user bases, release frequencies, and testing levels can be misleading. Segment or normalize by an appropriate unit.
 
-Tối ưu tốc độ mà không theo dõi phạm vi kiểm tra có thể làm tăng rủi ro. Tăng tự động hóa mà không theo dõi bảo trì có thể tạo gánh nặng. Mỗi mục tiêu chính nên có ít nhất một góc nhìn cân bằng phù hợp.
+### 16.5. Measuring only after incidents occur
 
-### 16.7. Đặt target tùy ý
+Lagging indicators show what happened, which may be too late to intervene. Supplement with leading indicators for risk, tests, stability, and feedback.
 
-Target không có baseline hoặc không thuộc khả năng kiểm soát có thể làm giảm niềm tin. Đo hiện trạng, hiểu biến động và thống nhất mục tiêu thực tế.
+### 16.6. Lacking balancing measures
 
-### 16.8. Biến chỉ số thành công cụ trừng phạt
+Optimizing speed without tracking test scope can increase risk. Increasing automation without tracking maintenance can create a burden. Each primary goal should have at least one suitable balancing perspective.
 
-Khi số liệu được dùng để xếp hạng hoặc phạt cá nhân, người thực hiện có thể che giấu lỗi, tránh công việc khó hoặc tối ưu con số. Dùng đo lường để cải thiện hệ thống và thảo luận minh bạch.
+### 16.7. Setting arbitrary targets
 
-### 16.9. Duy trì chỉ số không ai dùng
+Targets without baselines or outside control can erode trust. Measure the current state, understand variance, and agree on realistic targets.
 
-Dashboard lỗi thời tạo chi phí và nhiễu. Rà soát người dùng, quyết định được hỗ trợ và ngừng chỉ số không còn giá trị.
+### 16.8. Turning metrics into punitive tools
 
-## 17. Danh sách rà soát trước khi đưa chỉ số vào dashboard
+When numbers are used to rank or penalize individuals, practitioners may hide defects, avoid hard work, or game numbers. Use measurement to improve the system and foster transparent discussion.
 
-Trước khi công bố một chỉ số, hãy kiểm tra:
+### 16.9. Maintaining unused metrics
 
-- [ ] Chỉ số gắn với mục tiêu và câu hỏi cụ thể.
-- [ ] Người sử dụng và quyết định được xác định.
-- [ ] Tên, định nghĩa, công thức, tử số và mẫu số rõ ràng.
-- [ ] Đơn vị, phạm vi và khoảng thời gian được nêu.
-- [ ] Quy tắc xử lý retry, skip, blocked, quarantine và dữ liệu thiếu được xác định.
-- [ ] Nguồn dữ liệu và chất lượng dữ liệu đã được xác minh.
-- [ ] Có baseline trước khi đặt target nếu phù hợp.
-- [ ] Có chỉ số cân bằng để phát hiện tác dụng phụ.
-- [ ] Có phân đoạn phù hợp nhưng không tạo mẫu quá nhỏ.
-- [ ] Dashboard hiển thị số lượng quan sát và xu hướng.
-- [ ] Có owner, ngưỡng và hành động khi chỉ số thay đổi.
-- [ ] Giới hạn và nguy cơ diễn giải sai được ghi rõ.
-- [ ] Định nghĩa có phiên bản và ngày hiệu lực.
-- [ ] Chỉ số được rà soát hoặc ngừng khi không còn phục vụ quyết định.
+Outdated dashboards create cost and noise. Review consumers and supported decisions, and retire metrics that no longer add value.
 
-## 18. Kết luận
+## 17. Pre-dashboard review checklist
 
-Chọn chỉ số đo lường cần bắt đầu từ mục tiêu và câu hỏi mà nhóm phải trả lời. Một chuỗi rõ ràng từ mục tiêu đến câu hỏi, chỉ số và hành động giúp tránh dashboard nhiều số nhưng không hỗ trợ quyết định. Chỉ số nên có định nghĩa, công thức, phạm vi, nguồn dữ liệu, chủ sở hữu và giới hạn diễn giải thống nhất.
+Before publishing a metric, check:
 
-Một hệ thống đo lường hữu ích kết hợp chỉ số dẫn dắt, chỉ số kết quả và chỉ số cân bằng; xem xét cả rủi ro, tốc độ, độ tin cậy, nguồn lực và chất lượng bằng chứng. Không nên dùng pass rate, coverage, số test hoặc số lỗi như đại diện duy nhất cho chất lượng. Hãy đo baseline, đặt mục tiêu có căn cứ, xem xu hướng trong bối cảnh và gắn mỗi tín hiệu với hành động cụ thể. Khi mục tiêu thay đổi hoặc chỉ số không còn giúp ra quyết định, cần cập nhật hoặc loại bỏ nó. Đo lường tốt không phải thu thập được nhiều số nhất, mà là có đủ thông tin đáng tin để lựa chọn hành động đúng.
+- [ ] The metric is tied to a specific goal and question.
+- [ ] Consumers and decisions are identified.
+- [ ] Name, definition, formula, numerator, and denominator are clear.
+- [ ] Unit, scope, and time period are stated.
+- [ ] Rules for handling retries, skipped, blocked, quarantined, and missing data are defined.
+- [ ] Data sources and data quality are verified.
+- [ ] A baseline exists before setting targets, when appropriate.
+- [ ] Balancing measures exist to detect side effects.
+- [ ] Appropriate segmentation exists without creating overly small samples.
+- [ ] The dashboard displays observation counts and trends.
+- [ ] Owner, thresholds, and actions upon metric changes are defined.
+- [ ] Limitations and risks of misinterpretation are documented.
+- [ ] The definition is versioned with an effective date.
+- [ ] Metrics are reviewed or retired when they no longer serve decisions.
+
+## 18. Conclusion
+
+Selecting metrics must start from the goals and questions the team needs to answer. A clear chain from goal to question, metric, and action prevents dashboards full of numbers that do not support decisions. Metrics should have unified definitions, formulas, scopes, data sources, owners, and interpretation limits.
+
+A useful measurement system combines leading indicators, lagging indicators, and balancing measures, considering risk, speed, reliability, resources, and evidence quality. Do not use pass rate, coverage, test count, or defect count as the sole proxy for quality. Measure baselines, set evidence-based targets, view trends in context, and tie every signal to a concrete action. When goals change or a metric stops aiding decisions, update or remove it. Good measurement is not about collecting the most numbers, but having enough reliable information to choose the right action.

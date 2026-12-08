@@ -1,8 +1,8 @@
-# Tạo JAR từ lớp biên dịch và tài nguyên
+# Creating a JAR from Compiled Classes and Resources
 
-Trong Apache Ant, task `<jar>` đóng gói các tệp thành một Java Archive (JAR). Với một ứng dụng hoặc thư viện Java thông thường, đầu vào của JAR gồm các lớp đã biên dịch (`.class`), tài nguyên cần có trên classpath và metadata như manifest. Ant không biên dịch source trong lúc chạy task `<jar>`; target đóng gói phải nhận được các lớp đã được tạo bởi bước compile trước đó.
+In Apache Ant, the `<jar>` task packages files into a Java Archive (JAR). For a typical Java application or library, the inputs to a JAR include compiled classes (`.class`), resources required on the classpath, and metadata such as the manifest. Ant does not compile source files while running the `<jar>` task; the packaging target must receive classes already produced by an earlier compile step.
 
-Một luồng build phổ biến:
+A common build flow:
 
 ~~~text
 src/main/java              src/main/resources
@@ -20,18 +20,18 @@ src/main/java              src/main/resources
  dist/application.jar
 ~~~
 
-JAR giữ cấu trúc đường dẫn tương đối bên trong archive. Ví dụ lớp `com.example.Main` phải nằm tại `com/example/Main.class`; resource `config/app.properties` phải nằm tại `config/app.properties` nếu chương trình đọc nó bằng đường dẫn classpath tương ứng.
+A JAR preserves the relative path structure inside the archive. For example, the class `com.example.Main` must reside at `com/example/Main.class`; the resource `config/app.properties` must reside at `config/app.properties` if the program reads it using the corresponding classpath path.
 
-## 1. JAR là gì và chứa những gì?
+## 1. What Is a JAR and What Does It Contain?
 
-JAR là một tệp archive dựa trên định dạng ZIP, được dùng để phân phối lớp Java, tài nguyên và metadata. Một JAR thông thường có thể chứa:
+A JAR is an archive file based on the ZIP format, used to distribute Java classes, resources, and metadata. A typical JAR may contain:
 
-- Bytecode `.class` được tạo từ mã nguồn Java.
-- Resource như `.properties`, `.xml`, `.yml`, ảnh, template hoặc dữ liệu tĩnh.
-- Thư mục `META-INF/`, đặc biệt là file `META-INF/MANIFEST.MF`.
-- Metadata bổ sung như chữ ký, thông tin phiên bản hoặc service descriptor nếu dự án cần.
+- `.class` bytecode generated from Java source code.
+- Resources such as `.properties`, `.xml`, `.yml`, images, templates, or static data.
+- The `META-INF/` directory, especially the `META-INF/MANIFEST.MF` file.
+- Additional metadata such as signatures, version information, or service descriptors if required by the project.
 
-Ví dụ cấu trúc một JAR ứng dụng:
+Example structure of an application JAR:
 
 ~~~text
 application.jar
@@ -46,11 +46,11 @@ application.jar
     └── app.properties
 ~~~
 
-JAR không bắt buộc phải chứa mã nguồn `.java`. Thông thường, source được biên dịch thành `.class` trước; resource được copy hoặc thêm trực tiếp vào archive. Nếu muốn phân phối source code, dự án thường tạo thêm một source JAR riêng.
+A JAR is not required to contain `.java` source code. Normally, sources are compiled into `.class` first; resources are copied or added directly into the archive. If you want to distribute source code, projects typically create a separate source JAR.
 
-## 2. Task `<jar>` cơ bản
+## 2. Basic `<jar>` Task
 
-Task `<jar>` tạo archive từ một thư mục hoặc một tập file. Cách đơn giản nhất là chỉ định `destfile` và `basedir`:
+The `<jar>` task creates an archive from a directory or a set of files. The simplest way is to specify `destfile` and `basedir`:
 
 ~~~xml
 <target name="package">
@@ -60,18 +60,18 @@ Task `<jar>` tạo archive từ một thư mục hoặc một tập file. Cách 
 </target>
 ~~~
 
-- `destfile`: đường dẫn file JAR cần tạo.
-- `basedir`: thư mục gốc chứa các file sẽ được đóng gói.
+- `destfile`: the path of the JAR file to create.
+- `basedir`: the root directory containing the files to be packaged.
 
-Ant lấy nội dung bên dưới `build/classes` và lưu các đường dẫn tương đối của chúng vào archive. Ví dụ `build/classes/com/example/Main.class` trở thành `com/example/Main.class` trong JAR; tên thư mục `build/classes` không xuất hiện ở đầu đường dẫn bên trong archive.
+Ant takes the contents under `build/classes` and stores their relative paths inside the archive. For example, `build/classes/com/example/Main.class` becomes `com/example/Main.class` in the JAR; the `build/classes` directory name does not appear at the beginning of the path inside the archive.
 
-Thư mục đầu ra nên được tạo trước bằng `<mkdir>`. Nếu build cần đóng gói nhiều nhóm file hoặc loại trừ một số nội dung, có thể dùng các nested fileset thay cho `basedir`.
+The output directory should be created beforehand with `<mkdir>`. If the build needs to package multiple groups of files or exclude certain contents, nested filesets can be used instead of `basedir`.
 
-## 3. Biên dịch lớp trước khi đóng gói
+## 3. Compiling Classes Before Packaging
 
-Task `<jar>` chỉ đóng gói file hiện có. Vì vậy, target package phải phụ thuộc vào target compile để bảo đảm `.class` đã được tạo.
+The `<jar>` task only packages existing files. Therefore, the package target must depend on the compile target to ensure `.class` files have been generated.
 
-Ví dụ khai báo property và target compile:
+Example declaring properties and the compile target:
 
 ~~~xml
 <property name="src.main" location="src/main/java"/>
@@ -96,21 +96,21 @@ Ví dụ khai báo property và target compile:
 </target>
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~bash
 ant package
 ~~~
 
-Ant thực hiện `init`, sau đó `compile`, rồi mới thực hiện `package`. Nếu compile thất bại, dependency graph không cho target package tiếp tục như thể đã có bytecode hợp lệ.
+Ant executes `init`, then `compile`, and then `package`. If compilation fails, the dependency graph prevents the package target from proceeding as though valid bytecode were present.
 
-Quan hệ `depends` chỉ điều phối thứ tự target. Nó không bảo đảm thư mục classes không còn file cũ. Nếu source bị xóa hoặc đổi package, output cũ có thể vẫn tồn tại. Một build phát hành sạch thường có target `clean` xóa output do build tạo ra trước khi compile và package lại.
+The `depends` relationship only coordinates target execution order. It does not guarantee that the classes directory is free of stale files. If a source file is deleted or moved to a different package, old output may still remain. A clean release build typically includes a `clean` target that deletes build-generated outputs before recompiling and repackaging.
 
-## 4. Đưa resource vào JAR
+## 4. Including Resources in a JAR
 
-Ứng dụng thường cần tài nguyên ngoài bytecode, ví dụ file cấu hình, message bundle, template hoặc dữ liệu tĩnh. Những file này cần được đặt đúng vị trí để ứng dụng đọc được khi chạy.
+Applications often require resources in addition to bytecode, such as configuration files, message bundles, templates, or static data. These files must be placed in the proper locations so the application can read them at runtime.
 
-Cấu trúc dự án thường gặp:
+Common project structure:
 
 ~~~text
 project/
@@ -124,9 +124,9 @@ project/
 └── build/
 ~~~
 
-### 4.1. Copy resource vào thư mục classes
+### 4.1. Copying Resources into the Classes Directory
 
-Một cách thông dụng là copy resource vào cùng thư mục output của compiler:
+A common approach is to copy resources into the same compiler output directory:
 
 ~~~xml
 <property name="resources.dir" location="src/main/resources"/>
@@ -153,14 +153,14 @@ Một cách thông dụng là copy resource vào cùng thư mục output của c
 </target>
 ~~~
 
-`<copy todir>` giữ cấu trúc đường dẫn tương đối của resource dưới `src/main/resources`. Ví dụ:
+`<copy todir>` preserves the relative path structure of resources under `src/main/resources`. For example:
 
-- `src/main/resources/app.properties` được copy thành `build/classes/app.properties`.
-- `src/main/resources/config/logging.xml` được copy thành `build/classes/config/logging.xml`.
+- `src/main/resources/app.properties` is copied to `build/classes/app.properties`.
+- `src/main/resources/config/logging.xml` is copied to `build/classes/config/logging.xml`.
 
-Khi JAR được tạo từ `build/classes`, cả `.class` lẫn resource đều được đóng gói. Trong Java, có thể đọc resource từ classpath bằng `Class.getResourceAsStream` hoặc `ClassLoader.getResourceAsStream`, tùy cách đặt đường dẫn.
+When the JAR is created from `build/classes`, both `.class` files and resources are packaged. In Java, resources can be read from the classpath using `Class.getResourceAsStream` or `ClassLoader.getResourceAsStream`, depending on how the path is specified.
 
-Ví dụ:
+Example:
 
 ~~~java
 try (var input = Main.class.getResourceAsStream("/app.properties")) {
@@ -171,11 +171,11 @@ try (var input = Main.class.getResourceAsStream("/app.properties")) {
 }
 ~~~
 
-Dấu `/` ở đầu đường dẫn của `Class.getResourceAsStream` biểu thị đường dẫn từ gốc classpath. Vì resource được đóng gói ở gốc JAR, đường dẫn `/app.properties` sẽ tìm đúng file.
+The leading `/` in `Class.getResourceAsStream` indicates a path from the classpath root. Because the resource is packaged at the root of the JAR, the path `/app.properties` locates the file properly.
 
-### 4.2. Đóng gói resource trực tiếp bằng nested fileset
+### 4.2. Packaging Resources Directly with a Nested Fileset
 
-Không nhất thiết phải copy resource vào thư mục classes. Task `<jar>` có thể nhận nhiều FileSet:
+It is not strictly necessary to copy resources into the classes directory. The `<jar>` task can accept multiple FileSets:
 
 ~~~xml
 <target name="package" depends="compile">
@@ -191,15 +191,15 @@ Không nhất thiết phải copy resource vào thư mục classes. Task `<jar>`
 </target>
 ~~~
 
-Mỗi FileSet đóng góp các file với đường dẫn tương đối tính từ `dir` của nó. Cách này giữ thư mục resource riêng và tránh copy resource vào output classes. Tuy nhiên, nếu hai FileSet cùng chứa một đường dẫn tương đối giống nhau, chúng có thể tạo tên entry trùng trong JAR. Hãy thiết kế đường dẫn hoặc include/exclude để tránh xung đột.
+Each FileSet contributes files with paths relative to its `dir`. This approach keeps the resources directory separate and avoids copying resources into the compiled classes output. However, if two FileSets contain the same relative path, they may produce duplicate entry names in the JAR. Design paths or include/exclude rules to avoid conflicts.
 
-Chọn một trong hai cách theo cấu trúc build. Copy resource vào classes thuận tiện khi nhiều task cần cùng một thư mục output hoàn chỉnh; thêm trực tiếp FileSet phù hợp khi muốn phân biệt bytecode với resource trong quá trình build.
+Choose either approach based on your build structure. Copying resources into classes is convenient when multiple tasks need a single complete output directory; adding FileSets directly is suitable when you want to keep bytecode and resources separated during the build.
 
-## 5. Tạo manifest cho JAR
+## 5. Creating a Manifest for the JAR
 
-Mỗi JAR có thể chứa manifest tại `META-INF/MANIFEST.MF`. Manifest lưu các thuộc tính mô tả archive hoặc hướng dẫn Java runtime cách xử lý JAR.
+Every JAR can contain a manifest at `META-INF/MANIFEST.MF`. The manifest stores attributes describing the archive or instructing the Java runtime on how to handle the JAR.
 
-Task `<jar>` hỗ trợ nested element `<manifest>`:
+The `<jar>` task supports a nested `<manifest>` element:
 
 ~~~xml
 <target name="package" depends="compile">
@@ -215,26 +215,26 @@ Task `<jar>` hỗ trợ nested element `<manifest>`:
 </target>
 ~~~
 
-Một số thuộc tính thường gặp:
+Common attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `Manifest-Version` | Phiên bản định dạng manifest; thường là `1.0` |
-| `Implementation-Title` | Tên sản phẩm hoặc module được đóng gói |
-| `Implementation-Version` | Phiên bản implementation |
-| `Implementation-Vendor` | Nhà cung cấp hoặc tổ chức phát hành |
-| `Specification-Title` | Tên specification mà thư viện triển khai |
-| `Specification-Version` | Phiên bản specification |
-| `Main-Class` | Lớp có phương thức `public static void main(String[] args)` để chạy JAR như ứng dụng |
-| `Class-Path` | Danh sách vị trí dependency bên ngoài mà launcher có thể tìm theo quy tắc manifest |
+| `Manifest-Version` | Manifest format version; usually `1.0` |
+| `Implementation-Title` | Name of the packaged product or module |
+| `Implementation-Version` | Implementation version |
+| `Implementation-Vendor` | Vendor or publishing organization |
+| `Specification-Title` | Name of the specification implemented by the library |
+| `Specification-Version` | Specification version |
+| `Main-Class` | Class containing `public static void main(String[] args)` to run the JAR as an application |
+| `Class-Path` | List of external dependency locations that the launcher can locate according to manifest rules |
 
-Ant có thể tự tạo `Manifest-Version` nếu không khai báo. Khi cần metadata rõ ràng cho artifact, hãy khai báo các thuộc tính mà quy trình phát hành yêu cầu.
+Ant can automatically generate `Manifest-Version` if not declared. When explicit artifact metadata is needed, declare the attributes required by your release process.
 
-## 6. Tạo executable JAR bằng `Main-Class`
+## 6. Creating an Executable JAR with `Main-Class`
 
-Một JAR có thể được chạy bằng `java -jar` nếu manifest có thuộc tính `Main-Class` trỏ tới lớp chứa điểm vào ứng dụng.
+A JAR can be executed with `java -jar` if the manifest has a `Main-Class` attribute pointing to the application entry-point class.
 
-Ví dụ source:
+Example source:
 
 ~~~java
 package com.example;
@@ -246,7 +246,7 @@ public class Main {
 }
 ~~~
 
-Target đóng gói:
+Packaging target:
 
 ~~~xml
 <target name="package" depends="compile">
@@ -261,23 +261,23 @@ Target đóng gói:
 </target>
 ~~~
 
-Sau khi build, có thể chạy:
+After building, you can run:
 
 ~~~bash
 java -jar dist/application.jar
 ~~~
 
-Giá trị `Main-Class` là tên lớp đầy đủ (fully qualified class name), có package nếu lớp nằm trong package. Không thêm `.class` và không dùng đường dẫn file như `com/example/Main.class`.
+The `Main-Class` value is the fully qualified class name, including the package if the class is in a package. Do not append `.class` and do not use a file path such as `com/example/Main.class`.
 
-Ví dụ đúng là `com.example.Main`. Nếu khai báo sai tên lớp hoặc lớp không có phương thức `main` hợp lệ, Java launcher không thể khởi chạy ứng dụng.
+A valid example is `com.example.Main`. If the class name is declared incorrectly or the class lacks a valid `main` method, the Java launcher cannot start the application.
 
-Executable JAR chỉ có nghĩa manifest xác định điểm vào. Điều đó không tự động đưa tất cả thư viện phụ thuộc vào trong JAR.
+An executable JAR only means the manifest specifies the entry point. It does not automatically embed all dependent libraries into the JAR.
 
-## 7. Dependency bên ngoài và manifest `Class-Path`
+## 7. External Dependencies and Manifest `Class-Path`
 
-Task `<jar>` cơ bản đóng gói những file được chỉ định. Nếu ứng dụng phụ thuộc vào thư viện ngoài, các JAR đó không tự được nhúng vào archive chỉ vì chúng nằm trong compile classpath.
+The basic `<jar>` task packages only the specified files. If the application depends on external libraries, those JARs are not automatically embedded into the archive just because they are on the compile classpath.
 
-Có thể phân phối các dependency bên cạnh application JAR:
+Dependencies can be distributed alongside the application JAR:
 
 ~~~text
 dist/
@@ -287,7 +287,7 @@ dist/
     └── jackson-core-2.17.1.jar
 ~~~
 
-Manifest có thể khai báo `Class-Path`:
+The manifest can declare `Class-Path`:
 
 ~~~xml
 <manifest>
@@ -297,25 +297,25 @@ Manifest có thể khai báo `Class-Path`:
 </manifest>
 ~~~
 
-Đường dẫn trong `Class-Path` được hiểu tương đối với URL của JAR chứa manifest và tuân theo quy tắc manifest class path của Java. Với cấu trúc trên, các thư viện nằm trong thư mục `lib` cùng cấp với `application.jar`.
+Paths in `Class-Path` are interpreted relative to the URL of the JAR containing the manifest and follow Java's manifest class path rules. With the structure above, the libraries reside in the `lib` directory alongside `application.jar`.
 
-Khi chạy:
+When running:
 
 ~~~bash
 java -jar dist/application.jar
 ~~~
 
-Java launcher đọc `Main-Class` và `Class-Path` từ manifest. Các dependency phải thực sự tồn tại ở những vị trí được khai báo và phải tương thích với ứng dụng.
+The Java launcher reads `Main-Class` and `Class-Path` from the manifest. Dependencies must actually exist at the declared locations and be compatible with the application.
 
-Lưu ý:
+Notes:
 
-- `Class-Path` không phải đường dẫn classpath của Ant và không tự copy dependency vào thư mục `dist`.
-- Giá trị cần liệt kê các URL/đường dẫn tương đối phù hợp, cách nhau bằng dấu cách theo quy tắc manifest.
-- Đường dẫn có khoảng trắng hoặc ký tự đặc biệt cần tuân thủ cú pháp URL/manifest; nên ưu tiên tên thư mục đơn giản.
-- Nếu dependency bị thiếu, ứng dụng có thể khởi chạy rồi lỗi `ClassNotFoundException` hoặc `NoClassDefFoundError`.
-- `java -jar` sử dụng cấu hình classpath từ manifest; không nên kỳ vọng tham số `-cp` bên ngoài bổ sung classpath theo cách chạy lớp thông thường.
+- `Class-Path` is not an Ant classpath and does not automatically copy dependencies into `dist`.
+- The value must list appropriate relative URLs/paths separated by spaces according to manifest rules.
+- Paths containing spaces or special characters must follow URL/manifest syntax; simple directory names are preferable.
+- If a dependency is missing, the application may start and then fail with `ClassNotFoundException` or `NoClassDefFoundError`.
+- `java -jar` uses the classpath configured in the manifest; do not expect an external `-cp` argument to supplement the classpath as when running a class directly.
 
-Một target Ant có thể copy dependency sang `dist/lib` và tạo manifest tương ứng:
+An Ant target can copy dependencies to `dist/lib` and generate the corresponding manifest:
 
 ~~~xml
 <target name="copy-runtime-libs">
@@ -339,35 +339,35 @@ Một target Ant có thể copy dependency sang `dist/lib` và tạo manifest t�
 </target>
 ~~~
 
-Danh sách trong manifest phải khớp với những file thực tế được copy. Với dự án có nhiều dependency, không nên duy trì hai danh sách bằng tay nếu có thể tạo manifest class path từ cùng một nguồn cấu hình hoặc từ dependency resolver.
+The list in the manifest must match the files actually copied. For projects with many dependencies, avoid maintaining two lists by hand if you can generate the manifest class path from the same configuration source or from a dependency resolver.
 
-## 8. JAR thường, executable JAR và fat JAR
+## 8. Regular JAR, Executable JAR, and Fat JAR
 
-Các khái niệm này không đồng nghĩa:
+These concepts are not synonymous:
 
-| Loại | Nội dung | Cách sử dụng |
+| Type | Contents | How It Is Used |
 |---|---|---|
-| JAR thư viện | Class và resource của một module | Được thêm vào classpath của ứng dụng khác |
-| Executable JAR | JAR có manifest `Main-Class` | Có thể chạy bằng `java -jar` nếu runtime dependencies sẵn sàng |
-| JAR có manifest `Class-Path` | JAR tham chiếu các dependency bên ngoài | Chạy cùng các JAR ở vị trí được khai báo |
-| Fat JAR / uber JAR | Gộp class và resource của ứng dụng cùng dependency vào một archive | Thuận tiện phân phối một file, nhưng cần xử lý nội dung trùng và metadata đặc biệt |
+| Library JAR | Classes and resources of a module | Added to the classpath of another application |
+| Executable JAR | JAR with a `Main-Class` manifest attribute | Can be run with `java -jar` if runtime dependencies are available |
+| JAR with manifest `Class-Path` | JAR referencing external dependencies | Runs alongside the JARs at the declared locations |
+| Fat JAR / uber JAR | Merges application and dependency classes and resources into one archive | Convenient single-file distribution, but requires handling duplicate contents and special metadata |
 
-Task `<jar>` với `basedir` không tự tạo fat JAR. Nó chỉ đóng gói nội dung được chọn. Muốn gộp nội dung từ các dependency archive, phải cấu hình thêm cách giải nén/ghép archive, dùng task hoặc công cụ hỗ trợ, và xử lý các entry trùng tên.
+The `<jar>` task with `basedir` does not automatically create a fat JAR. It only packages the selected contents. To combine contents from dependency archives, you must configure archive unpacking/merging, use supporting tasks or tools, and handle duplicate entry names.
 
-Khi tạo fat JAR, cần chú ý:
+When building a fat JAR, pay attention to:
 
-- Nhiều JAR có thể chứa `META-INF/MANIFEST.MF`; không nên gộp tất cả manifest nguyên trạng.
-- Service provider descriptor trong `META-INF/services` có thể cần được hợp nhất, không phải chỉ ghi đè.
-- Chữ ký của JAR dependency không còn hợp lệ nếu nội dung archive đã bị thay đổi; các signature file cần được xử lý theo chính sách phù hợp.
-- License, notice và metadata của dependency có thể cần được giữ lại.
-- Các file có cùng đường dẫn có thể ghi đè lẫn nhau hoặc làm task báo duplicate.
-- Một số thư viện cần cấu trúc đặc biệt hoặc relocation package để tránh xung đột class.
+- Multiple JARs may contain `META-INF/MANIFEST.MF`; do not blindly merge all manifests as-is.
+- Service provider descriptors in `META-INF/services` may need to be concatenated rather than overwritten.
+- Signatures of dependency JARs become invalid once archive contents are altered; signature files must be handled according to an appropriate policy.
+- Dependency licenses, notices, and metadata may need to be preserved.
+- Files with the same path may overwrite each other or cause the task to report duplicates.
+- Some libraries require special structures or package relocation to avoid class conflicts.
 
-Nếu dự án cần fat JAR, nên dùng cơ chế đóng gói đã được thiết kế cho mục tiêu đó và kiểm thử artifact cuối cùng. Không coi việc đổi phần mở rộng hoặc thêm tất cả JAR vào một FileSet là đủ để tạo một executable archive đúng.
+If a project requires a fat JAR, use a packaging mechanism designed for that goal and test the final artifact. Do not assume that renaming an extension or adding all JARs to a FileSet is enough to produce a valid executable archive.
 
-## 9. Chọn nội dung bằng `fileset`, `include` và `exclude`
+## 9. Selecting Contents with `fileset`, `include`, and `exclude`
 
-Khi chỉ muốn đóng gói một phần nội dung, dùng nested FileSet:
+When you only want to package a subset of contents, use a nested FileSet:
 
 ~~~xml
 <target name="package" depends="compile">
@@ -386,16 +386,16 @@ Khi chỉ muốn đóng gói một phần nội dung, dùng nested FileSet:
 </target>
 ~~~
 
-- `**/*.class` chọn bytecode ở mọi package.
-- `**/*.properties` chọn resource properties ở mọi cấp.
-- `**/*Test.class` loại các class test.
-- `**/internal/debug/**` loại các nội dung debug nội bộ.
+- `**/*.class` selects bytecode across all packages.
+- `**/*.properties` selects properties resources at any depth.
+- `**/*Test.class` excludes test classes.
+- `**/internal/debug/**` excludes internal debug contents.
 
-Nếu thư mục classes chỉ chứa mã production, có thể đóng gói toàn bộ bằng `basedir`. Nếu dùng FileSet, hãy xác nhận mọi resource cần thiết đều được include và không loại nhầm class được ứng dụng sử dụng lúc chạy.
+If the classes directory contains only production code, you can package the entire directory with `basedir`. If using a FileSet, verify that all required resources are included and no classes used by the application at runtime are accidentally excluded.
 
-## 10. Manifest có thể được lấy từ file riêng
+## 10. Loading a Manifest from a Separate File
 
-Khi manifest có nhiều thuộc tính hoặc được quản lý riêng, có thể chuẩn bị file manifest và đưa vào task `<jar>`:
+When a manifest has many attributes or is managed separately, you can prepare a manifest file and pass it to the `<jar>` task:
 
 ~~~text
 project/
@@ -405,7 +405,7 @@ project/
 └── build/classes/
 ~~~
 
-Ví dụ file `config/MANIFEST.MF`:
+Example `config/MANIFEST.MF` file:
 
 ~~~text
 Manifest-Version: 1.0
@@ -422,13 +422,13 @@ Build file:
      manifest="config/MANIFEST.MF"/>
 ~~~
 
-Task `<jar>` dùng file được chỉ định làm manifest đầu vào. Nếu cần thêm hoặc ghi đè thuộc tính, có thể dùng nested `<manifest>` theo khả năng của task và cấu hình merge phù hợp. Không nên tạo nhiều manifest khác nhau ở nhiều vị trí mà không xác định rõ nguồn chính.
+The `<jar>` task uses the specified file as the input manifest. If you need to add or override attributes, you can use a nested `<manifest>` according to task capabilities and appropriate merge settings. Avoid creating multiple different manifests in multiple places without clearly defining the primary source.
 
-Manifest có quy tắc định dạng riêng: mỗi thuộc tính là một dòng `Name: Value`, dòng trống phân tách section và dòng dài có thể được wrap theo chuẩn manifest. Dùng task Ant để tạo manifest thường an toàn hơn tự ghép chuỗi khi cần giá trị động.
+Manifests have their own formatting rules: each attribute is a `Name: Value` line, blank lines separate sections, and long lines may be wrapped according to the manifest specification. Using Ant tasks to generate the manifest is generally safer than concatenating strings manually when dynamic values are needed.
 
-## 11. Ví dụ build hoàn chỉnh: compile, resources và JAR
+## 11. Complete Build Example: Compile, Resources, and JAR
 
-Ví dụ dưới đây gom các bước chính trong một `build.xml`:
+The example below combines the main steps in a single `build.xml`:
 
 ~~~xml
 <project name="sample-app" default="package" basedir=".">
@@ -481,35 +481,35 @@ Ví dụ dưới đây gom các bước chính trong một `build.xml`:
 </project>
 ~~~
 
-Có thể chạy:
+You can run:
 
 ~~~bash
 ant clean-package
 ~~~
 
-Target `clean-package` yêu cầu `clean` rồi `package`. `package` đi qua `compile`, `process-resources` và `init`. Vì vậy, artifact được tạo từ output sạch, bao gồm bytecode và resource đã copy.
+The `clean-package` target invokes `clean` and then `package`. `package` runs through `compile`, `process-resources`, and `init`. Thus, the artifact is built from clean output, containing both compiled bytecode and copied resources.
 
-Trong build thực tế, cần bảo đảm `src/main/resources` tồn tại hoặc điều chỉnh target nếu dự án không có thư mục resource. Cũng cần cấu hình classpath dependency cho `javac` nếu source sử dụng thư viện ngoài. Ví dụ trên tập trung vào cách ghép lớp và resource vào JAR.
+In a real build, ensure `src/main/resources` exists or adjust the target if the project has no resource directory. You also need to configure the dependency classpath for `javac` if the source uses external libraries. The example above focuses on combining classes and resources into a JAR.
 
-## 12. Kiểm tra nội dung JAR sau khi tạo
+## 12. Inspecting JAR Contents After Creation
 
-Sau khi đóng gói, nên xác nhận artifact có đúng entry và manifest.
+After packaging, verify that the artifact has the expected entries and manifest.
 
-Liệt kê nội dung:
+List contents:
 
 ~~~bash
 jar tf dist/application-1.0.0.jar
 ~~~
 
-Có thể kiểm tra riêng:
+Check specifically:
 
-- Có `com/example/Main.class`.
-- Có các class production cần thiết.
-- Có `app.properties` hoặc resource khác ở đúng đường dẫn.
-- Có `META-INF/MANIFEST.MF`.
-- Không có source/test class hoặc file tạm ngoài ý muốn.
+- `com/example/Main.class` is present.
+- Required production classes are present.
+- `app.properties` or other resources are at the expected paths.
+- `META-INF/MANIFEST.MF` is present.
+- No unintended source files, test classes, or temporary files are included.
 
-Để xem manifest, có thể giải nén archive vào thư mục tạm:
+To inspect the manifest, extract it into a temporary directory:
 
 ~~~bash
 mkdir jar-inspect
@@ -518,9 +518,9 @@ jar xf ../dist/application-1.0.0.jar META-INF/MANIFEST.MF
 cat META-INF/MANIFEST.MF
 ~~~
 
-Trên Windows PowerShell, có thể dùng `Get-Content` để đọc manifest sau khi giải nén. Nếu JAR có `Main-Class`, hãy thử chạy bằng `java -jar` trong môi trường tương thích. Một lần chạy thành công không thay thế việc kiểm tra nội dung archive, nhưng giúp xác nhận launcher và runtime dependency ở mức cơ bản.
+On Windows PowerShell, you can use `Get-Content` to read the manifest after extraction. If the JAR has `Main-Class`, try running it with `java -jar` in a compatible environment. A successful run does not replace inspecting archive contents, but it confirms the launcher and runtime dependencies at a basic level.
 
-Có thể dùng task Ant để kiểm tra file tồn tại trước khi chuyển sang bước phát hành:
+You can use an Ant task to verify the file exists before proceeding to release steps:
 
 ~~~xml
 <target name="check-package" depends="package">
@@ -532,39 +532,39 @@ Có thể dùng task Ant để kiểm tra file tồn tại trước khi chuyển
 </target>
 ~~~
 
-Đây chỉ là kiểm tra sự tồn tại. Việc xác minh entry, manifest, checksum và khả năng chạy cần các bước kiểm tra tương ứng.
+This only checks existence. Verifying entries, manifest, checksums, and runnability requires dedicated verification steps.
 
-## 13. Lỗi thường gặp khi tạo JAR
+## 13. Common Errors When Creating a JAR
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| JAR rỗng hoặc thiếu class | Compile chưa chạy, sai `basedir` hoặc output không đúng | Kiểm tra dependency target và thư mục classes |
-| JAR có class nhưng thiếu resource | Resource chưa được copy hoặc chưa thêm FileSet | Kiểm tra `process-resources`, `resources.dir` và entry trong JAR |
-| Resource không đọc được khi chạy | Đường dẫn trong JAR khác đường dẫn mà code yêu cầu | Kiểm tra package path và cách gọi `getResourceAsStream` |
-| `no main manifest attribute` | Manifest không có `Main-Class` | Thêm thuộc tính `Main-Class` với tên lớp đầy đủ |
-| `Could not find or load main class` | Sai package/class name hoặc class không có trong archive | So sánh `Main-Class` với đường dẫn `.class` trong JAR |
-| `NoClassDefFoundError` khi chạy | Dependency bên ngoài không được cung cấp | Copy dependency và cấu hình manifest `Class-Path`, hoặc tạo fat JAR đúng cách |
-| Có file cũ trong JAR | Thư mục classes còn output từ lần build trước | Chạy clean và tạo lại output |
-| Có entry trùng tên | Nhiều FileSet đóng góp cùng đường dẫn tương đối | Điều chỉnh include/exclude hoặc tổ chức lại cây resource |
-| Manifest không có giá trị mong đợi | Dùng sai property hoặc nguồn manifest khác | In property và kiểm tra cấu hình `manifest`/nested `<manifest>` |
-| JAR không chạy trên runtime đích | Bytecode/API hoặc dependency không tương thích | Kiểm tra Java release, runtime và dependency versions |
+| Empty JAR or missing classes | Compilation did not run, wrong `basedir`, or wrong output directory | Check target dependencies and the classes directory |
+| JAR has classes but missing resources | Resources were not copied or FileSet was not added | Check `process-resources`, `resources.dir`, and JAR entries |
+| Resource cannot be read at runtime | Path in JAR differs from the path requested in code | Check package path and `getResourceAsStream` calls |
+| `no main manifest attribute` | Manifest lacks `Main-Class` | Add `Main-Class` attribute with the fully qualified class name |
+| `Could not find or load main class` | Wrong package/class name or class missing from archive | Compare `Main-Class` with the `.class` path in the JAR |
+| `NoClassDefFoundError` at runtime | External dependencies are not provided | Copy dependencies and configure manifest `Class-Path`, or build a fat JAR properly |
+| Stale files in JAR | Classes directory retains outputs from a previous build | Run clean and regenerate outputs |
+| Duplicate entry names | Multiple FileSets contribute the same relative path | Adjust include/exclude rules or reorganize the resource tree |
+| Manifest lacks expected values | Wrong property used or another manifest source | Print properties and check `manifest`/nested `<manifest>` configuration |
+| JAR fails to run on target runtime | Incompatible bytecode/API or dependencies | Check Java release, runtime, and dependency versions |
 
-Khi debug, hãy kiểm tra theo thứ tự: output classes có đúng không, resource có đúng không, target package có nhận đúng thư mục không, manifest có đúng không và dependency runtime đã được phân phối chưa.
+When debugging, check in order: whether compiled classes output is correct, whether resources are correct, whether the package target receives the right directory, whether the manifest is correct, and whether runtime dependencies are distributed.
 
-## 14. Một số lưu ý về chất lượng artifact
+## 14. Notes on Artifact Quality
 
-Artifact phát hành nên được tạo từ đầu vào xác định và có thể kiểm tra lại. Một số nguyên tắc hữu ích:
+Release artifacts should be built from deterministic inputs and be verifiable. Useful principles:
 
-- Chạy clean build khi cần bảo đảm không dùng output cũ.
-- Gắn phiên bản vào tên JAR và manifest.
-- Chỉ đóng gói nội dung cần thiết; loại file test, log, cache và secret.
-- Kiểm tra resource được đặt đúng đường dẫn.
-- Phân phối dependency theo một chiến lược rõ ràng: JAR bên cạnh với manifest `Class-Path`, hoặc một dạng archive gộp đã được xử lý đúng.
-- Lưu checksum và metadata phát hành theo chính sách dự án.
-- Kiểm tra JAR thực tế sau khi tạo trước khi upload hoặc deploy.
+- Run a clean build when you need to guarantee no stale outputs are reused.
+- Include the version in both the JAR filename and the manifest.
+- Package only necessary contents; exclude test files, logs, caches, and secrets.
+- Verify that resources are placed at the right paths.
+- Distribute dependencies using a clear strategy: sibling JARs with manifest `Class-Path`, or a properly processed combined archive.
+- Store checksums and release metadata according to project policy.
+- Inspect the actual generated JAR before uploading or deploying.
 
-JAR là artifact được tạo từ bytecode và resource. Việc tạo được file không chứng minh ứng dụng có đầy đủ dependency hoặc chạy được trên môi trường đích. Vì vậy, bước kiểm tra archive và kiểm thử runtime là một phần hữu ích của quy trình đóng gói.
+A JAR is an artifact built from bytecode and resources. Successfully creating the file does not prove the application has all required dependencies or can run on the target environment. Therefore, archive inspection and runtime testing are essential parts of the packaging workflow.
 
-## Kết luận
+## Conclusion
 
-Trong Ant, task `<jar>` đóng gói các lớp đã biên dịch và tài nguyên thành một archive bằng `basedir` hoặc nested FileSet. Target package cần phụ thuộc vào compile và bước chuẩn bị resource để bảo đảm đầu vào đã sẵn sàng. Nested `<manifest>` có thể thêm metadata và `Main-Class` để tạo executable JAR; `Class-Path` chỉ tham chiếu các dependency bên ngoài, không tự nhúng chúng vào archive. Hãy phân biệt JAR thư viện, executable JAR và fat JAR, sau đó kiểm tra nội dung, manifest, resource và runtime dependency của artifact trước khi phát hành.
+In Ant, the `<jar>` task packages compiled classes and resources into an archive using `basedir` or nested FileSets. The packaging target should depend on compilation and resource preparation to ensure inputs are ready. A nested `<manifest>` can add metadata and `Main-Class` to produce an executable JAR; `Class-Path` only references external dependencies and does not embed them into the archive. Distinguish between library JARs, executable JARs, and fat JARs, and verify the artifact's contents, manifest, resources, and runtime dependencies before releasing.

@@ -1,76 +1,76 @@
-# Ngôn ngữ, thư viện chuẩn, môi trường thực thi và hệ sinh thái công cụ
+# Programming Language, Standard Library, Runtime Environment, and Tooling Ecosystem
 
-Khi một chương trình Python đọc tệp JSON, truy vấn cơ sở dữ liệu hoặc gửi một yêu cầu HTTP, người học có thể nói «Python làm tất cả». Cách nói này thuận tiện nhưng che giấu nhiều tầng: **ngôn ngữ** quy định cú pháp và ý nghĩa của câu lệnh; **thư viện chuẩn** cung cấp những chức năng đã được đóng gói; **môi trường thực thi** thực hiện chương trình; và **hệ sinh thái công cụ** giúp viết, kiểm thử, quản lý phụ thuộc, đóng gói và triển khai.
+When a Python program reads a JSON file, queries a database, or sends an HTTP request, learners often say "Python does it all". That phrasing is convenient yet blurs several distinct layers: the **language** specifies statement syntax and semantics; the **standard library** provides pre-packaged capabilities; the **runtime environment** executes the program; and the **tooling ecosystem** helps write, test, manage dependencies, package, and deploy it.
 
-Ví dụ, một đoạn Python dùng `json.loads` không phải đang tự cài đặt thuật toán phân tích cú pháp JSON từ đầu. Nó gọi chức năng thuộc thư viện chuẩn được hiện thực và phân phối cùng một bản cài đặt Python thích hợp. Lệnh `python` lại khởi động một hiện thực cụ thể của ngôn ngữ, như CPython, chịu ảnh hưởng của hệ điều hành và cấu hình máy. Nếu chương trình dùng một gói ngoài được tải từ kho phân phối, trách nhiệm về phiên bản, tính tương thích và an toàn phụ thuộc tiếp tục mở rộng.
+For example, Python code calling `json.loads` is not implementing a JSON parser from scratch in user code. It invokes a function from the standard library distributed alongside a suitable Python installation. Meanwhile, the `python` command launches a specific implementation such as CPython, shaped by the operating system and machine configuration. If the program imports a third-party package downloaded from a registry, responsibilities expand further to versioning, compatibility, and supply-chain safety.
 
-Hiểu rõ các tầng giúp trả lời chính xác hơn: **Vì sao cùng mã nguồn chạy được ở máy này nhưng không chạy ở máy khác? Vì sao có thư viện phải cài thêm? Vì sao lỗi có thể xuất hiện khi đóng gói chứ không xuất hiện khi viết mã? Khi nào lỗi thuộc thuật toán, runtime, quyền hệ điều hành, mạng hay cơ sở dữ liệu?**
+Separating these layers lets you answer precisely: **Why does the exact same source code run on one machine yet fail on another? Why must certain libraries be installed separately? Why can errors appear during packaging rather than coding? When does a failure belong to the algorithm, runtime, OS permissions, network, or database?**
 
-Bài học thuộc chương **Ngôn ngữ lập trình** của nền tảng khoa học máy tính. Trọng tâm là các nguyên lý chung, với ví dụ Python làm tuyến chính và đối chiếu Java, JavaScript trên Node.js, cùng C để nhìn rõ sự khác nhau giữa ngôn ngữ, hiện thực và công cụ.
+This lesson belongs to the **Programming Languages** chapter of Computer Science Fundamentals. Its focus is general principles, using Python as the primary thread alongside comparisons with Java, JavaScript on Node.js, and C to highlight differences among languages, implementations, and tools.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **đặc tả ngôn ngữ**, **thư viện chuẩn**, **runtime/hiện thực**, **gói bên thứ ba** và **công cụ phát triển**.
-2. Giải thích vai trò của **compiler**, **interpreter**, **bytecode**, **máy ảo** và **JIT** mà không gán nhãn cứng «ngôn ngữ biên dịch» hoặc «ngôn ngữ thông dịch» cho mọi hiện thực.
-3. Chọn đúng công cụ cho nhu cầu: định dạng mã, kiểm tra tĩnh, kiểm thử, gỡ lỗi, quản lý phụ thuộc, xây dựng và triển khai.
-4. Hiểu **module, package, library, framework, API** và các ranh giới phụ thuộc.
-5. Sử dụng các khả năng thư viện chuẩn Python cho dữ liệu, tệp, kiểm thử, mạng và SQLite trong những ví dụ cơ bản.
-6. Nhận ra giới hạn của **môi trường ảo**, **lockfile**, **container**, phiên bản runtime và nền tảng hệ điều hành.
-7. Phân tích các lỗi triển khai, tương thích, bảo mật và hiệu năng bằng cách xác định **tầng chịu trách nhiệm**.
-8. Thiết kế một quy trình nhỏ của nền tảng học tập từ logic thuần tới I/O, kiểm thử và triển khai.
+1. Distinguish **language specification**, **standard library**, **runtime/implementation**, **third-party packages**, and **development tools**.
+2. Explain the roles of **compiler**, **interpreter**, **bytecode**, **virtual machine**, and **JIT** without stamping rigid "compiled language" or "interpreted language" labels onto every implementation.
+3. Choose the right tool for each job: formatting, static checking, testing, debugging, dependency management, building, and deployment.
+4. Understand **modules, packages, libraries, frameworks, APIs**, and dependency boundaries.
+5. Use core Python standard-library capabilities for data, files, testing, networking, and SQLite in foundational examples.
+6. Recognize limits of **virtual environments**, **lockfiles**, **containers**, runtime versions, and operating-system platforms.
+7. Diagnose deployment, compatibility, security, and performance issues by identifying the **responsible layer**.
+8. Design a small learning-platform workflow progressing from pure logic to I/O, testing, and deployment.
 
-## 1. Bản đồ các tầng: đừng đánh đồng tên ngôn ngữ với toàn bộ nền tảng
+## 1. Layer Map: Never Equate a Language Name with the Entire Platform
 
-Một chương trình thường tồn tại trong một chuỗi tầng phụ thuộc:
+A running program sits atop a stack of dependent layers:
 
-| Tầng | Câu hỏi chính | Ví dụ |
+| Layer | Primary Question | Examples |
 | --- | --- | --- |
-| **Ngôn ngữ lập trình** | Viết mã theo cú pháp nào, câu lệnh có nghĩa gì? | Python, Java, JavaScript, C |
-| **Thư viện chuẩn** | Bản phân phối ngôn ngữ/hiện thực cung cấp sẵn API nào? | Python `json`, `pathlib`; Java `java.util` |
-| **Hiện thực và runtime** | Thành phần nào nạp và thực hiện chương trình? | CPython, JVM, Node.js, tệp thực thi native và runtime C |
-| **Thư viện/gói bên thứ ba** | Ta bổ sung chức năng nào từ nhà phát triển khác? | Gói HTTP, ORM, framework web |
-| **Công cụ phát triển và xây dựng** | Viết, kiểm tra, kết hợp, đóng gói chương trình thế nào? | Formatter, linter, compiler, test runner, package manager |
-| **Hệ điều hành/hạ tầng** | Chương trình dùng tài nguyên gì, được phép truy cập đâu? | Tệp, tiến trình, socket, bộ nhớ, CPU, mạng |
-| **Dịch vụ bên ngoài** | Chương trình trao đổi với hệ thống nào? | Máy chủ API, cơ sở dữ liệu, bộ lưu trữ đối tượng |
+| **Programming language** | What syntax is valid, and what do statements mean? | Python, Java, JavaScript, C |
+| **Standard library** | Which APIs ship with the language/implementation distribution? | Python `json`, `pathlib`; Java `java.util` |
+| **Implementation and runtime** | What loads and executes the program? | CPython, JVM, Node.js, native binary + C runtime |
+| **Third-party libraries/packages** | What capabilities are added from external authors? | HTTP clients, ORMs, web frameworks |
+| **Development and build tools** | How do we write, check, assemble, and package code? | Formatters, linters, compilers, test runners, package managers |
+| **OS / infrastructure** | Which resources and access rights does the process get? | Files, processes, sockets, memory, CPU, network |
+| **External services** | Which remote systems does the program talk to? | API servers, databases, object storage |
 
 ```mermaid
 flowchart TD
-    A["Mã nguồn theo quy tắc ngôn ngữ"] --> B["Trình biên dịch / bộ nạp / bộ thông dịch"]
-    B --> C["Hiện thực và môi trường thực thi"]
-    D["Thư viện chuẩn"] --> C
-    E["Gói và thư viện bên thứ ba"] --> C
-    C --> F["Hệ điều hành: bộ nhớ, tệp, tiến trình, socket"]
-    F --> G["Mạng / cơ sở dữ liệu / dịch vụ"]
-    H["Formatter, linter, kiểm thử, build, package manager"] -. "Hỗ trợ phát triển và phân phối" .-> A
+    A["Source code per language rules"] --> B["Compiler / loader / interpreter"]
+    B --> C["Implementation and runtime environment"]
+    D["Standard library"] --> C
+    E["Third-party packages and libraries"] --> C
+    C --> F["Operating system: memory, files, processes, sockets"]
+    F --> G["Network / databases / services"]
+    H["Formatter, linter, tests, build, package manager"] -. "Supports development and distribution" .-> A
     H -.-> B
 ```
 
-Sơ đồ mang tính **khái niệm**, không phải một thứ tự tải duy nhất của mọi ngôn ngữ. Một thư viện chuẩn có thể được biên dịch thành mã máy, gói bên thứ ba có thể chạy ở cùng tiến trình hoặc gọi một dịch vụ riêng; runtime có thể vừa thực thi bytecode vừa biên dịch JIT. Các lớp có **trách nhiệm khác nhau** dù trong thực tế chúng tương tác chặt chẽ.
+This diagram is **conceptual**, not a universal loading order across every language. Standard libraries may be compiled to native machine code, third-party packages may run in-process or talk to external services, and runtimes may both interpret bytecode and JIT-compile hot paths. Layers hold **distinct responsibilities** even when tightly coupled in practice.
 
-### 1.1. Cùng lỗi hiển thị, nguyên nhân có thể ở các tầng khác nhau
+### 1.1. Same Symptom, Different Underlying Layer
 
-Một chương trình «không đọc được dữ liệu» có thể do:
+A program failing to "read data" could fail because of:
 
-- **Ngôn ngữ/cú pháp:** sai dấu ngoặc hoặc tên biến.
-- **Thư viện:** gọi sai hàm hoặc truyền sai tham số.
-- **Môi trường thực thi:** thiếu module, phiên bản không hỗ trợ cú pháp.
-- **Hệ điều hành:** tệp không tồn tại hoặc không đủ quyền.
-- **Mạng:** timeout, mất kết nối, DNS hoặc chứng chỉ không hợp lệ.
-- **Cơ sở dữ liệu:** truy vấn sai lược đồ, quyền SQL không đủ hoặc giao dịch bị từ chối.
+- **Language/syntax:** mismatched brackets or typo in variable name.
+- **Library:** calling the wrong function or passing invalid arguments.
+- **Runtime environment:** missing module or runtime version lacking new syntax.
+- **Operating system:** file does not exist or insufficient permissions.
+- **Network:** timeout, dropped connection, DNS failure, or invalid TLS certificate.
+- **Database:** wrong table schema, missing SQL privileges, or rejected transaction.
 
-Biết tầng xảy ra lỗi giúp tránh «sửa thuật toán» khi nguyên nhân là một quyền truy cập bị thiếu.
+Knowing which layer failed stops you from "rewriting the algorithm" when the real cause is a missing file permission.
 
-## 2. Ngôn ngữ lập trình: cú pháp, ngữ nghĩa và đặc tả
+## 2. Programming Language: Syntax, Semantics, and Specification
 
-**Ngôn ngữ lập trình** quy định cách biểu diễn và diễn giải chương trình. Có ba khía cạnh cần tách:
+A **programming language** governs how programs are written and interpreted. Separate three aspects:
 
-1. **Cú pháp (*syntax*):** mã nguồn viết theo cấu trúc nào là hợp lệ?
-2. **Ngữ nghĩa (*semantics*):** những cấu trúc ấy có ý nghĩa tính toán gì?
-3. **Các quy tắc kiểu và thư viện liên quan:** giá trị nào được chấp nhận, thao tác nào có thể áp dụng và hợp đồng API được định nghĩa ra sao?
+1. **Syntax:** which source-code structures are grammatically valid?
+2. **Semantics:** what computational meaning do those constructs carry?
+3. **Associated type and library rules:** which values are accepted, which operations apply, and how API contracts are specified?
 
-Ví dụ Python:
+Python example:
 
 ```python
 def tong_ba_so(a: int, b: int, c: int) -> int:
@@ -80,55 +80,55 @@ def tong_ba_so(a: int, b: int, c: int) -> int:
 print(tong_ba_so(2, 3, 5))  # 10
 ```
 
-Ở đây, `def`, dấu hai chấm và thụt đầu dòng thuộc **cú pháp**; việc đánh giá biểu thức cộng và trả giá trị thuộc **ngữ nghĩa**. Chú thích `int` giúp công cụ và người đọc hiểu kỳ vọng nhưng **không tự buộc Python kiểm tra mọi kiểu đối số tại runtime**.
+Here, `def`, colon, and indentation belong to **syntax**; evaluating addition and returning the sum belong to **semantics**. Type hints like `int` document expectations for tools and readers, yet **do not force Python to validate every argument type at runtime**.
 
-### 2.1. Mã hợp lệ về cú pháp chưa chắc đúng về ý nghĩa
+### 2.1. Syntactically Valid Code Need Not Be Semantically Right
 
 ```python
 def tinh_ty_le(da_xong: int, tong: int) -> float:
     return da_xong / tong
 ```
 
-Hàm trên hợp lệ về cú pháp, nhưng với `tong=0` sẽ phát sinh lỗi; với `da_xong>tong` có thể trả tỷ lệ lớn hơn 1 dù trái quy tắc tiến độ. Ngôn ngữ không tự biết «tỷ lệ học tập phải trong khoảng 0 đến 1».
+This function is syntactically valid, yet fails when `tong=0` and returns values above 1 when `da_xong>tong` despite progress-rate rules. The language does not automatically know "learning progress must lie between 0 and 1".
 
-Do đó, **đặc tả nghiệp vụ và tính đúng thuật toán** là trách nhiệm riêng, không được bảo đảm chỉ bằng việc sử dụng một ngôn ngữ phổ biến.
+Hence, **business specifications and algorithmic correctness** remain separate responsibilities, never guaranteed merely by picking a popular language.
 
-### 2.2. Phân biệt ngôn ngữ với một hiện thực
+### 2.2. Distinguish a Language from an Implementation
 
-Một ngôn ngữ có thể có **nhiều hiện thực**. Ví dụ có CPython và PyPy cho Python, hay nhiều engine JavaScript khác nhau trong trình duyệt và phía máy chủ. Các hiện thực cùng hướng tới quy tắc của ngôn ngữ nhưng có thể khác:
+A single language can have **multiple implementations**—such as CPython and PyPy for Python, or diverse JavaScript engines in browsers and servers. Implementations target the same language rules while differing in:
 
-- Kiến trúc bộ nhớ và cơ chế thu gom rác.
-- Công cụ gỡ lỗi và chẩn đoán.
-- Hiệu năng và tối ưu hóa.
-- Các phần mở rộng không thuộc đặc tả chung.
-- Phạm vi hỗ trợ nền tảng hoặc thư viện tích hợp.
+- Memory layout and garbage-collection strategies.
+- Debugging and diagnostic tooling.
+- Performance and optimization techniques.
+- Extensions outside the shared language spec.
+- Platform coverage or bundled libraries.
 
-Vì thế, nói «Python chạy như thế này trên mọi hệ thống» đôi khi không chính xác nếu điều quan sát được chỉ là hành vi của **một phiên bản CPython**.
+Saying "Python works like this everywhere" is inaccurate if the observed behavior belongs only to **one CPython version**.
 
-## 3. Thư viện chuẩn: bộ chức năng đi kèm một nền tảng ngôn ngữ
+## 3. Standard Library: Built-In Capabilities Shipped with a Platform
 
-**Thư viện chuẩn** (*standard library*) là tập API được quy định hoặc phân phối cùng hệ ngôn ngữ/hiện thực theo thiết kế của hệ sinh thái. Nó giải quyết nhiều nhu cầu phổ biến mà người dùng không cần tự viết lại từ đầu.
+The **standard library** is the API suite specified or distributed with a language/implementation ecosystem. It solves common tasks so developers avoid reinventing basic machinery.
 
-Ví dụ trong Python:
+Python examples:
 
-| Nhu cầu | Module/API thư viện chuẩn | Ví dụ ứng dụng |
+| Need | Standard library module/API | Example use |
 | --- | --- | --- |
-| Cấu trúc đường dẫn | `pathlib` | Ghép đường dẫn tới tệp bài học |
-| Đọc/ghi JSON | `json` | Chuyển dữ liệu tiến độ thành JSON |
-| Đọc/ghi CSV | `csv` | Nhập danh sách điểm |
-| Ngày giờ | `datetime`, `zoneinfo` | Thời hạn bài nộp có múi giờ |
-| Cấu trúc dữ liệu | `collections`, `heapq` | Đếm tần suất, hàng đợi ưu tiên |
-| Toán học/thống kê | `math`, `statistics` | Hàm toán học, thống kê đơn giản |
-| Ghi log | `logging` | Theo dõi lỗi và sự kiện |
-| Kiểm thử | `unittest` | Kiểm thử tự động |
-| Làm việc với tiến trình | `subprocess` | Gọi chương trình con có kiểm soát |
-| Mạng cơ bản | `socket`, `urllib.request` | Kết nối mạng, HTTP cơ bản |
-| SQLite | `sqlite3` | Tương tác cơ sở dữ liệu SQLite |
-| Môi trường ảo | `venv` | Tạo môi trường cài gói riêng |
+| File paths | `pathlib` | Joining paths to lesson files |
+| Reading/writing JSON | `json` | Serializing progress data as JSON |
+| Reading/writing CSV | `csv` | Importing grade rosters |
+| Dates and times | `datetime`, `zoneinfo` | Timezone-aware assignment deadlines |
+| Data structures | `collections`, `heapq` | Frequency counting, priority queues |
+| Math/statistics | `math`, `statistics` | Mathematical functions, basic stats |
+| Logging | `logging` | Tracking errors and events |
+| Testing | `unittest` | Automated tests |
+| Subprocesses | `subprocess` | Spawning controlled child processes |
+| Basic networking | `socket`, `urllib.request` | Network sockets, basic HTTP |
+| SQLite | `sqlite3` | Interacting with SQLite databases |
+| Virtual environments | `venv` | Creating isolated package environments |
 
-Danh sách này **không có nghĩa** mọi khả năng đều hoạt động trong mọi bản cài đặt. Một số module hoặc thành phần gốc có thể phụ thuộc cách xây dựng runtime, hệ điều hành, thư viện hệ thống và gói bổ trợ của bản phân phối.
+This list **does not mean** every module works in every installation. Certain modules or native bindings depend on how the runtime was built, OS support, and system libraries.
 
-### 3.1. Ví dụ không cần gói bên thứ ba: xử lý JSON
+### 3.1. Example Without Third-Party Packages: Handling JSON
 
 ```python
 import json
@@ -146,9 +146,9 @@ payload = json.dumps(
 print(payload)
 ```
 
-`json.loads` chuyển văn bản JSON thành cấu trúc dữ liệu Python tương ứng; `json.dumps` chuyển đối tượng Python hợp lệ thành chuỗi JSON. Dữ liệu JSON bên ngoài vẫn phải được **xác thực lược đồ và ý nghĩa**, vì phân tích cú pháp thành công không đồng nghĩa đầu vào đáng tin cậy.
+`json.loads` parses JSON text into Python data structures; `json.dumps` serializes valid Python objects to a JSON string. External JSON still requires **schema and semantic validation**, since valid JSON syntax never guarantees trustworthy data.
 
-### 3.2. Ví dụ `pathlib`: biểu diễn đường dẫn thay vì nối chuỗi
+### 3.2. Example with `pathlib`: Path Objects Instead of String Concatenation
 
 ```python
 from pathlib import Path
@@ -160,87 +160,87 @@ print(lesson_path.name)    # lesson-001.json
 print(lesson_path.suffix)  # .json
 ```
 
-Đối tượng `Path` giúp biểu diễn và thao tác đường dẫn theo nền tảng, nhưng **không tự tạo tệp**, **không tự cấp quyền** và **không tự ngăn việc người dùng truyền đường dẫn ra ngoài thư mục được phép**.
+`Path` models and manipulates paths portably across platforms, yet **does not create files**, **grant permissions**, or **stop users from passing paths escaping allowed directories**.
 
-### 3.3. Thư viện chuẩn không phải tất cả những gì cài được
+### 3.3. Standard Library vs. Installed Packages
 
-`import json` dùng một module trong thư viện chuẩn Python. `import requests` trong môi trường có gói `requests` thường dùng **thư viện bên thứ ba**, có vòng đời phát hành và quản lý phiên bản riêng. Việc cả hai đều dùng cú pháp `import` **không nói lên nguồn gốc phân phối của module**.
+`import json` loads a Python standard-library module. `import requests` in an environment with `requests` installed loads a **third-party library** with its own release lifecycle and versioning. Using identical `import` syntax **does not tell you where the module came from**.
 
-**Phân biệt:** có sẵn trong thư viện chuẩn, được cài sẵn bởi một bản môi trường, và được khai báo là phụ thuộc trực tiếp của dự án là **ba tình huống khác nhau**.
+**Distinction:** included in the standard library, preinstalled in a particular environment image, and declared as a direct project dependency are **three different situations**.
 
-## 4. Môi trường thực thi: điều gì thực sự thực hiện chương trình?
+## 4. Runtime Environment: What Actually Executes the Program?
 
-**Môi trường thực thi** (*runtime environment*) gồm hiện thực, các thành phần hỗ trợ và điều kiện cần để chương trình chạy. Tùy hệ sinh thái, runtime có thể:
+The **runtime environment** comprises the implementation, supporting components, and execution conditions needed to run a program. Depending on the ecosystem, the runtime may:
 
-- Nạp mã nguồn, bytecode hoặc tệp nhị phân.
-- Quản lý đối tượng và bộ nhớ.
-- Thực thi hoặc kết hợp mã thành các phép toán máy.
-- Cung cấp cơ chế gọi hàm, ngoại lệ, luồng hoặc vòng lặp sự kiện.
-- Kết nối tới tài nguyên hệ điều hành.
+- Load source code, bytecode, or binaries.
+- Manage objects and heap memory.
+- Execute or compile code into machine operations.
+- Provide function calls, exceptions, threads, or event loops.
+- Interface with operating-system resources.
 
-Một số ví dụ minh họa:
+Illustrative examples:
 
-| Ngôn ngữ / trường hợp | Hiện thực hoặc môi trường chạy điển hình | Đầu vào chạy thường gặp |
+| Language / Scenario | Typical implementation or runtime | Typical runnable input |
 | --- | --- | --- |
-| Python | CPython | Tệp `.py`, module hoặc mã tương tác; có thể tạo bytecode nội bộ |
-| Java | JVM trong một bản phân phối Java phù hợp | Bytecode `.class` hoặc ứng dụng đóng gói |
-| JavaScript máy chủ | Node.js sử dụng một engine JavaScript | Mã JavaScript và các module được nạp |
-| JavaScript trình duyệt | Engine của trình duyệt và Web APIs | Script/module chạy trong môi trường trang web |
-| C | Chương trình native biên dịch cho nền tảng đích | Tệp thực thi và các thư viện runtime cần thiết |
+| Python | CPython | `.py` files, modules, or interactive code; emits internal bytecode |
+| Java | JVM in a suitable Java distribution | `.class` bytecode or packaged archives |
+| Server-side JavaScript | Node.js embedding a JS engine | JS files and loaded modules |
+| Browser JavaScript | Browser engine plus Web APIs | Scripts/modules inside web pages |
+| C | Native binary compiled for target platform | Executable plus required runtime libraries |
 
-Đây là **các cách thực hiện phổ biến**, không phải định nghĩa duy nhất của ngôn ngữ. Ví dụ JavaScript có thể chạy ngoài Node.js, và Python không chỉ có CPython.
+These are **common setups**, not the sole definitions of those languages. JavaScript runs outside Node.js, and Python has implementations beyond CPython.
 
-### 4.1. Môi trường thực thi không đồng nhất với hệ điều hành
+### 4.1. Runtime Environment Is Not the Operating System
 
-Một chương trình có thể dùng runtime Python nhưng vẫn bị hệ điều hành từ chối đọc tệp. Runtime thực hiện logic ngôn ngữ, trong khi OS kiểm soát những tài nguyên như tiến trình, tệp và kết nối.
+A program can run on a valid Python runtime and still be blocked by the OS from reading a file. The runtime implements language logic, while the OS arbitrates processes, files, and sockets.
 
-Tương tự, cài đặt một gói HTTP **không làm mạng luôn hoạt động**, vì mạng cần DNS, giao thức, định tuyến, chứng chỉ và một máy chủ đang sẵn sàng.
+Likewise, installing an HTTP library **does not guarantee network reachability**, which depends on DNS, protocols, routing, TLS certificates, and reachable servers.
 
-### 4.2. Thông tin phụ thuộc phiên bản
+### 4.2. Version Dependence
 
-Một chương trình sử dụng cú pháp hoặc API được thêm ở phiên bản mới có thể thất bại trên phiên bản cũ. Chẳng hạn, chú thích kiểu `list[int]` có yêu cầu phiên bản Python nhất định đối với cách dùng trực tiếp; toán tử chú thích kiểu `int | None` cũng là cú pháp có điều kiện về phiên bản.
+Code using syntax or APIs introduced in a newer release fails on older runtimes. Direct `list[int]` type annotations or `int | None` union syntax require sufficiently recent Python versions.
 
-Vì thế cần ghi rõ **phiên bản Python/Java/Node.js tối thiểu được hỗ trợ** nếu dự án sử dụng tính năng phụ thuộc phiên bản. Không nên suy ra tương thích chỉ vì tên ngôn ngữ giống nhau.
+Always declare the **minimum supported Python/Java/Node.js version** when relying on version-specific features. Never assume compatibility merely from the language name.
 
-## 5. Compiler, interpreter, bytecode và JIT
+## 5. Compilers, Interpreters, Bytecode, and JIT
 
-Một sự nhầm lẫn phổ biến là chia ngôn ngữ thành đúng hai nhóm «biên dịch» và «thông dịch» rồi coi đặc tính đó cố định. Thực tế **biên dịch** và **thông dịch** là các **cách hiện thực, xử lý hoặc thực hiện mã**; một hệ thống có thể kết hợp nhiều bước.
+A common mistake splits languages rigidly into "compiled" vs. "interpreted" and treats that label as permanent. In reality, **compilation** and **interpretation** are **techniques for translating or executing code**; one system often combines multiple stages.
 
-### 5.1. Các thuật ngữ
+### 5.1. Terminology
 
-- **Compiler (trình biên dịch):** chuyển mã từ một dạng biểu diễn sang dạng khác, thường để phân tích và tạo mã thực thi hoặc mã trung gian.
-- **Interpreter (bộ thông dịch):** thực hiện hành vi của chương trình bằng cách diễn giải một biểu diễn của chương trình.
-- **Bytecode/mã trung gian:** biểu diễn được thiết kế cho một máy ảo hoặc bộ thực thi, không nhất thiết là mã máy của CPU vật lý.
-- **JIT (Just-In-Time compilation):** biên dịch trong lúc hoặc gần lúc chương trình chạy, thường phục vụ tối ưu các đoạn mã được sử dụng.
-- **AOT (Ahead-Of-Time compilation):** biên dịch trước giai đoạn thực thi tương ứng.
-- **Linker (bộ liên kết):** kết hợp các thành phần đã biên dịch và tham chiếu tới thư viện thành một sản phẩm dùng được theo mô hình của nền tảng.
+- **Compiler:** translates code from one representation to another, often analyzing, optimizing, and emitting executable or intermediate code.
+- **Interpreter:** executes a program's behavior directly from some representation.
+- **Bytecode / intermediate code:** a representation targeting a virtual machine or execution engine rather than physical CPU hardware.
+- **JIT (Just-In-Time compilation):** compiling during or immediately before execution, typically to optimize hot paths.
+- **AOT (Ahead-Of-Time compilation):** compiling prior to the execution phase under consideration.
+- **Linker:** combines compiled units and library references into a runnable platform artifact.
 
-### 5.2. Sơ đồ hai đường thực thi minh họa
+### 5.2. Diagram of Two Illustrative Execution Paths
 
 ```mermaid
 flowchart TD
-    P["Mã nguồn Python"] --> PC["Biên dịch nội bộ thành bytecode"]
-    PC --> VM["Máy ảo/bộ thực thi CPython"]
-    VM --> OS["Hệ điều hành và CPU"]
-    J["Mã nguồn Java"] --> JC["Trình biên dịch javac"]
-    JC --> CB["Bytecode Java"]
-    CB --> JVM["JVM: nạp, kiểm tra và thực thi/JIT khi phù hợp"]
+    P["Python source code"] --> PC["Internal compile to bytecode"]
+    PC --> VM["CPython VM / executor"]
+    VM --> OS["Operating system and CPU"]
+    J["Java source code"] --> JC["javac compiler"]
+    JC --> CB["Java bytecode"]
+    CB --> JVM["JVM: load, verify, and execute/JIT when hot"]
     JVM --> OS
 ```
 
-Sơ đồ đã đơn giản hóa các bước kỹ thuật. CPython có biên dịch nội bộ từ mã nguồn sang bytecode, dù người dùng thường gọi nó là «trình thông dịch Python»; JVM có thể sử dụng nhiều cơ chế tối ưu trong runtime. Không phải mọi bản Java hoặc JavaScript đều bắt buộc có cùng chiến lược JIT.
+This diagram simplifies technical details. CPython internally compiles source to bytecode even though people call it "the Python interpreter"; the JVM combines multiple runtime optimization mechanisms. Not all Java or JS distributions share the exact same JIT strategy.
 
-### 5.3. JavaScript có thể được tối ưu động
+### 5.3. JavaScript Can Be Dynamically Optimized
 
-Engine JavaScript hiện đại có thể phân tích, biên dịch và tối ưu mã trong quá trình chạy. Nói «JavaScript chỉ thông dịch từng dòng, nên luôn chậm hơn mọi chương trình đã biên dịch» là khái quát không đúng. Hiệu năng còn phụ thuộc **thuật toán, loại dữ liệu, hành vi runtime, mô hình I/O và bài toán cụ thể**.
+Modern JS engines parse, compile, and optimize code while running. Claiming "JavaScript executes line-by-line from text, so it is always slower than any compiled program" is false. Real speed depends on **algorithms, data types, runtime behavior, I/O patterns, and workload**.
 
-### 5.4. Biên dịch không bảo đảm chương trình đúng
+### 5.4. Compilation Does Not Guarantee Program Correctness
 
-Một chương trình C có thể biên dịch thành công nhưng truy cập ngoài giới hạn mảng; một chương trình Java có thể qua bước biên dịch rồi vẫn ném ngoại lệ khi truy cập dữ liệu không tồn tại. Trình biên dịch kiểm tra được **một tập quy tắc**, không thay thế đặc tả nghiệp vụ, kiểm thử và phân tích tính đúng.
+A C program can compile cleanly yet index out of bounds; a Java program can compile cleanly yet throw exceptions on missing data. Compilers enforce **a specific set of rules**, never replacing business specifications, tests, and correctness proofs.
 
-## 6. Cùng một bài toán, các hệ sinh thái có đường đi khác nhau
+## 6. Same Problem, Different Ecosystems
 
-Xét yêu cầu đơn giản: cộng hai số rồi đưa kết quả ra đầu ra.
+Consider adding two numbers and printing the sum.
 
 ### 6.1. Python
 
@@ -252,7 +252,7 @@ def add(a: int, b: int) -> int:
 print(add(2, 3))  # 5
 ```
 
-Lệnh chạy thường gặp là `python main.py` hoặc `python -m ten_module` trong môi trường phù hợp. Lệnh `python` trỏ tới **một bản cài đặt cụ thể** theo cấu hình máy; trên một số hệ thống, tên lệnh và đường dẫn khác.
+Commonly run with `python main.py` or `python -m module_name` in an appropriate environment. `python` points to **a specific installation** configured on the machine; command names and paths vary across systems.
 
 ### 6.2. Java
 
@@ -268,9 +268,9 @@ public class Main {
 }
 ```
 
-Một quy trình truyền thống là biên dịch `javac Main.java` rồi thực thi `java Main` bằng một runtime Java tương thích. Các công cụ build có thể tổ chức nhiều nguồn, thư viện và đầu ra phức tạp hơn.
+A traditional flow runs `javac Main.java` then `java Main` on a compatible JVM. Build tools manage multi-file projects, dependencies, and packaging.
 
-### 6.3. JavaScript chạy trên Node.js
+### 6.3. JavaScript on Node.js
 
 ```javascript
 function add(a, b) {
@@ -280,7 +280,7 @@ function add(a, b) {
 console.log(add(2, 3)); // 5
 ```
 
-Trong một môi trường Node.js tương thích, có thể chạy `node main.js`. `console.log` có mặt trong nhiều môi trường JavaScript phổ biến, nhưng **các API máy chủ như hệ thống tệp, tiến trình không phải tất cả đều thuộc lõi ngôn ngữ JavaScript**.
+On a compatible Node.js runtime, run `node main.js`. `console.log` exists across common JS environments, yet **server-side APIs like filesystem or process control do not belong to core JavaScript syntax**.
 
 ### 6.4. C
 
@@ -297,37 +297,37 @@ int main(void) {
 }
 ```
 
-Chương trình C thường cần **trình biên dịch, liên kết và thư viện runtime** thích hợp. Tệp thực thi được tạo cho một kiến trúc/hệ điều hành/ABI cụ thể không tự động chạy trên mọi máy khác. Trong ví dụ này, `stdio.h` và `printf` thuộc thư viện chuẩn C; API socket của một hệ điều hành là một phạm vi khác.
+C programs require a **compiler, linker, and runtime libraries**. An executable built for one CPU/OS/ABI does not run everywhere automatically. Here, `stdio.h` and `printf` come from the C standard library; OS socket APIs belong to a separate layer.
 
-### 6.5. Không nên so sánh theo số dòng
+### 6.5. Never Compare Languages by Line Count
 
-Những ví dụ trên có cùng mục tiêu rất nhỏ nhưng không nói được:
+These toy snippets share a trivial goal yet reveal nothing about:
 
-- Ngôn ngữ nào phù hợp nhất cho dịch vụ web lớn.
-- Hệ thống nào có chi phí triển khai thấp nhất.
-- Chương trình nào nhanh hơn với bộ dữ liệu thật.
-- Nền tảng nào đáp ứng yêu cầu bảo mật và bảo trì.
+- Which language fits a large web service best.
+- Which has the lowest deployment cost.
+- Which runs faster on real production datasets.
+- Which meets security and maintainability goals.
 
-Các câu hỏi đó cần **đặc tả hệ thống, thư viện, runtime, công cụ, đội ngũ và phép đo** chứ không chỉ so cú pháp.
+Those questions demand **system specs, libraries, runtimes, tooling, team skills, and measurements** rather than syntax comparisons.
 
-## 7. Module, package, library, framework và API
+## 7. Module, Package, Library, Framework, and API
 
-Những thuật ngữ này thường xuất hiện cùng nhau nhưng không đồng nghĩa.
+These terms frequently appear together yet are not interchangeable.
 
-| Thuật ngữ | Ý nghĩa thực dụng | Ví dụ |
+| Term | Practical Meaning | Example |
 | --- | --- | --- |
-| **Module** | Một đơn vị mã có không gian tên hoặc khả năng nạp/import | Tệp `progress.py` trong Python |
-| **Package** | Cách nhóm và phân phối nhiều module hoặc tài nguyên theo quy ước hệ sinh thái | Gói Python có nhiều module |
-| **Library** | Tập chức năng mà chương trình gọi để dùng | API xử lý JSON, thư viện truy cập HTTP |
-| **Framework** | Khung tổ chức chương trình, thường gọi mã của ứng dụng theo vòng đời do nó quy định | Framework ứng dụng web |
-| **API** | Hợp đồng giao tiếp giữa những thành phần | Hàm `parse()`, HTTP endpoint, giao diện DB |
-| **SDK** | Bộ công cụ/phần mềm hỗ trợ lập trình cho nền tảng hoặc dịch vụ cụ thể | SDK của một dịch vụ bên ngoài |
+| **Module** | Code unit providing a namespace or importable boundary | `progress.py` in Python |
+| **Package** | Grouping and distributing multiple modules/resources per ecosystem rules | A Python distribution package with modules |
+| **Library** | Set of reusable functions/classes called by your application | JSON parser, HTTP client library |
+| **Framework** | Structural skeleton calling application code at defined lifecycle hooks | Web application framework |
+| **API** | Communication contract between components | `parse()` function, HTTP endpoint, DB interface |
+| **SDK** | Software development kit tailored to a specific platform or service | Cloud provider SDK |
 
-Những ranh giới không luôn tuyệt đối. Một package có thể chứa library, một framework có thể được phân phối qua package manager, và API có thể là **giao diện hàm trong cùng tiến trình** chứ không nhất thiết là REST qua mạng.
+Boundaries blur in practice: a package can distribute a library or framework, and an API can be **an in-process function interface**, not only REST over HTTP.
 
-### 7.1. Module giúp chia trách nhiệm
+### 7.1. Modules Separate Responsibilities
 
-Ví dụ một cấu trúc dự án Python:
+Example Python project layout:
 
 ```text
 learning_service/
@@ -342,14 +342,14 @@ learning_service/
         test_progress.py
 ```
 
-- `progress.py`: công thức và kiểm tra dữ liệu tiến độ.
-- `storage.py`: đọc/ghi từ nguồn dữ liệu.
-- `cli.py`: nhận lệnh, trình bày thông báo.
-- `tests/`: kiểm tra hợp đồng các hàm.
+- `progress.py`: formulas and validation for learning progress.
+- `storage.py`: reading/writing persistence layers.
+- `cli.py`: parsing CLI args and formatting output.
+- `tests/`: verifying function contracts.
 
-Đây là **một cách tổ chức minh họa**, không phải cấu trúc bắt buộc cho mọi dự án. Tên mô-đun và hướng import nên phản ánh trách nhiệm thực thay vì chia thành hàng chục file chỉ để làm ngắn file nguồn.
+This is an **illustrative layout**, not mandatory for all projects. Module boundaries and import direction should mirror real responsibilities rather than splitting files arbitrarily just to shorten line counts.
 
-### 7.2. Import là sử dụng tên và phụ thuộc
+### 7.2. Importing Means Using Names and Taking on Dependencies
 
 ```python
 from pathlib import Path
@@ -360,176 +360,176 @@ def read_json_file(path: Path) -> object:
     return json.loads(text)
 ```
 
-Hàm sử dụng `Path` và `json` từ thư viện chuẩn, nhận **đối tượng đường dẫn**, trả **giá trị JSON đã phân tích** và có thể phát sinh lỗi tệp hoặc lỗi JSON. Việc import không làm những lỗi I/O đó biến mất.
+This function uses `Path` and `json` from the standard library, taking a **path object**, returning **parsed JSON**, and potentially raising file or JSON errors. Importing does not eliminate I/O failure modes.
 
-Trong Python, import cũng có thể **thực thi mã khởi tạo cấp module** lần đầu được nạp trong tiến trình; vì vậy nên tránh để một module chỉ chứa hàm toán học tự động kết nối mạng hoặc gửi tác vụ khi import.
+In Python, importing a module also **executes module top-level initialization code** the first time it loads in a process; therefore, avoid having pure-logic modules open network connections or launch background jobs on import.
 
-### 7.3. Thư viện và framework khác cách điều khiển luồng
+### 7.3. Libraries vs. Frameworks: Who Controls Flow?
 
-Khi dùng thư viện, ứng dụng thường **gọi chức năng của thư viện**. Khi dùng framework, framework thường xác định **vòng đời và điểm móc (*hooks*)** để gọi mã ứng dụng.
+With a library, your application **calls library functions**. With a framework, the framework defines **the lifecycle and hooks**, calling your code at designated points.
 
-Đây là cách phân biệt mang tính thực hành, không phải quy tắc tuyệt đối: nhiều công cụ kết hợp cả hai kiểu. Điều quan trọng là biết **ai sở hữu luồng điều khiển**, ai quản lý tài nguyên và đâu là giao diện mở rộng chính thức.
+This distinction is practical rather than absolute—many tools blend both styles. What matters is knowing **who owns control flow**, who manages resources, and where extension contracts sit.
 
-## 8. Hệ sinh thái công cụ: từ mã nguồn tới phần mềm chạy được
+## 8. Tooling Ecosystem: From Source Code to Runnable Software
 
-**Hệ sinh thái công cụ** là tập các công cụ và quy trình hỗ trợ vòng đời phát triển, không phải một thành phần duy nhất.
+A **tooling ecosystem** spans tools supporting the entire software lifecycle, not a single compiler or editor.
 
-| Hoạt động | Nhóm công cụ | Vấn đề giải quyết |
+| Activity | Tool Category | Problem Solved |
 | --- | --- | --- |
-| Viết và khám phá mã | Editor/IDE, language server | Hoàn thành mã, tìm định nghĩa, tái cấu trúc |
-| Định dạng | Formatter | Quy ước khoảng trắng, thụt dòng và cấu trúc hiển thị |
-| Kiểm tra tĩnh | Linter, type checker | Phát hiện một số lỗi trước khi chạy |
-| Biên dịch/xây dựng | Compiler, build tool, linker | Tạo sản phẩm thực thi/phân phối |
-| Kiểm thử | Test framework, runner | Kiểm tra hành vi và hồi quy |
-| Gỡ lỗi | Debugger | Quan sát stack, biến và điểm dừng |
-| Đo hiệu năng | Profiler/benchmark | Tìm công việc tiêu tốn CPU, bộ nhớ hoặc I/O |
-| Quản lý phụ thuộc | Package manager/lockfile | Xác định và cài các gói cần thiết |
-| Tự động hóa | CI pipeline | Chạy kiểm tra và build theo quy tắc chung |
-| Phân phối và vận hành | Deployment, logging/metrics | Cài đặt, cập nhật và giám sát ứng dụng |
+| Writing and navigating code | Editor / IDE, language server | Autocomplete, go-to-definition, refactoring |
+| Formatting | Formatter | Consistent whitespace, indentation, and layout |
+| Static checking | Linter, type checker | Catching bug classes before running |
+| Compiling / building | Compiler, build tool, linker | Producing distributable/runnable artifacts |
+| Testing | Test framework, runner | Verifying behavior and preventing regressions |
+| Debugging | Debugger | Inspecting call stacks, variables, breakpoints |
+| Profiling | Profiler / benchmark | Finding CPU, memory, or I/O bottlenecks |
+| Dependency management | Package manager / lockfile | Resolving and installing required packages |
+| Automation | CI pipeline | Running checks and builds uniformly |
+| Deployment & ops | Deployment, logging/metrics | Shipping, updating, and monitoring apps |
 
-### 8.1. Mỗi công cụ bắt một nhóm lỗi khác nhau
+### 8.1. Each Tool Catches a Different Class of Bugs
 
-- **Formatter** không kiểm chứng thuật toán đúng.
-- **Type checker** không chứng minh mọi trường hợp nghiệp vụ.
-- **Test runner** kiểm tra các ca và tính chất được viết, không bao phủ tự động mọi đầu vào.
-- **Profiler** cho biết chi phí quan sát được trên dữ liệu/môi trường đo, không thay thế chứng minh Big-O.
-- **Package manager** giải quyết cài gói nhưng không bảo đảm gói đó an toàn hoặc phù hợp hợp đồng.
+- **Formatters** do not verify algorithmic correctness.
+- **Type checkers** do not prove all business rules.
+- **Test runners** check only written cases and properties, not all possible inputs.
+- **Profilers** measure observed costs on specific inputs/machines, without replacing Big-O analysis.
+- **Package managers** install packages without guaranteeing those packages are secure or fit your contract.
 
-Một quy trình chất lượng sử dụng các công cụ **bổ sung cho nhau**, không có một nút bấm «mọi thứ đều đúng».
+Quality workflows combine tools **to complement one another**; no single tool guarantees "everything is right".
 
-### 8.2. Hệ sinh thái phụ thuộc cộng đồng và tổ chức
+### 8.2. Ecosystems Depend on Communities and Governance
 
-Ngoài phần mềm, hệ sinh thái còn có tài liệu, tiêu chuẩn, lịch phát hành, chính sách hỗ trợ, cộng đồng, quy ước chất lượng và kênh báo lỗi bảo mật. Một ngôn ngữ có thư viện phong phú nhưng thiếu công cụ phù hợp cho nền tảng đích có thể không phải lựa chọn tốt cho dự án cụ thể.
+Beyond software, an ecosystem includes documentation, standards, release cadences, support lifecycles, community health, quality norms, and security advisories. A language with rich libraries yet weak target-platform support can still be the wrong fit for a given project.
 
-## 9. Quản lý gói: phụ thuộc trực tiếp, gián tiếp và tính tái lập
+## 9. Package Management: Direct, Transitive Dependencies, and Reproducibility
 
-Giả sử dự án khai báo một gói HTTP bên thứ ba. Gói đó có thể phụ thuộc thêm các gói khác:
+Suppose a project declares a third-party HTTP package. That package may depend on other packages:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng"] --> B["Thư viện HTTP"]
-    B --> C["Gói xử lý URL"]
-    B --> D["Gói xử lý chứng chỉ / giao thức"]
-    A --> E["Thư viện cơ sở dữ liệu"]
-    E --> F["Gói hỗ trợ tương thích"]
+    A["Application"] --> B["HTTP library"]
+    B --> C["URL parsing package"]
+    B --> D["TLS / protocol package"]
+    A --> E["Database library"]
+    E --> F["Compatibility helper package"]
 ```
 
-Đây là **sơ đồ giả định** để minh họa đồ thị phụ thuộc, không khẳng định những package cụ thể luôn có cấu trúc như vậy.
+This is a **hypothetical dependency graph**, not a claim about specific real packages.
 
-- **Phụ thuộc trực tiếp:** dự án tự khai báo cần gói đó.
-- **Phụ thuộc gián tiếp/transitive:** được đưa vào vì một phụ thuộc khác cần.
-- **Phiên bản ràng buộc:** quy tắc lựa chọn phiên bản được cho phép.
-- **Bản khóa phụ thuộc/lockfile:** bản ghi cụ thể các phiên bản được giải quyết theo quy trình công cụ hỗ trợ.
+- **Direct dependency:** explicitly declared by your project.
+- **Indirect / transitive dependency:** pulled in because another dependency needs it.
+- **Version constraints:** rules specifying permitted version ranges.
+- **Lockfile:** exact snapshot of resolved versions recorded by compatible tooling.
 
-### 9.1. Vì sao «cùng tên gói» chưa bảo đảm tái lập?
+### 9.1. Why "Same Package Name" Does Not Guarantee Reproducibility
 
-Giả sử dự án ghi:
+Suppose a project specifies:
 
 ```text
 some-library >= 2
 ```
 
-Hôm nay công cụ có thể chọn một phiên bản; tháng sau lại có phiên bản mới được phép. Hai môi trường có thể cài **tập phiên bản khác nhau**, dẫn đến hành vi hoặc lỗi khác nhau.
+Today the installer picks one release; next month a newer matching version ships. Two environments end up installing **different versions**, exhibiting different behaviors or bugs.
 
-Một quy trình tái lập thường cần:
+Reproducible builds usually require:
 
-1. Khai báo **các phụ thuộc thực sự dùng**.
-2. Có cách **khóa hoặc cố định phiên bản** cho môi trường cần tái lập.
-3. Xác định phiên bản **runtime và nền tảng**.
-4. Kiểm soát nguồn gói, tính toàn vẹn của tệp tải về và quá trình build.
-5. Kiểm thử kết quả cài đặt trên môi trường mục tiêu.
+1. Declaring **actually used dependencies** explicitly.
+2. **Pinning or locking versions** for reproducible environments.
+3. Recording **runtime and platform versions**.
+4. Verifying package sources, download integrity, and build steps.
+5. Testing installed artifacts on the target environment.
 
-Lockfile **không tự bảo đảm tái lập tuyệt đối** nếu còn phụ thuộc hệ điều hành, compiler, biến môi trường, gói native hoặc nguồn tải thay đổi. Cách lock và khả năng tái lập thực tế phụ thuộc hệ công cụ.
+Lockfiles alone **do not guarantee absolute reproducibility** if OS packages, compilers, environment variables, native extensions, or upstream registries change. Exact lock semantics depend on tooling.
 
-### 9.2. Direct dependency không nên bị che bởi transitive dependency
+### 9.2. Do Not Rely on Transitive Dependencies for Direct Imports
 
-Nếu mã dự án trực tiếp import một gói `B`, không nên chỉ dựa vào việc gói `A` vô tình kéo `B` vào môi trường. Khi `A` thay đổi phụ thuộc, `B` có thể biến mất.
+If your code directly imports package `B`, never rely on package `A` happening to pull `B` in transitively. When `A` drops `B`, your code breaks.
 
-**Nguyên tắc:** khai báo rõ những gói dự án trực tiếp sử dụng, và quản lý đồ thị giải quyết phụ thuộc theo quy trình phù hợp.
+**Rule:** declare every directly imported package explicitly, and manage the dependency graph systematically.
 
-### 9.3. Nên phân biệt yêu cầu thư viện và ứng dụng
+### 9.3. Separate Library Requirements from Application Requirements
 
-Một thư viện dùng trong nhiều dự án có thể công bố **khoảng phiên bản tương thích** để không khóa cứng môi trường của người sử dụng. Một ứng dụng cần triển khai tái lập lại thường muốn **tập phiên bản được giải quyết cụ thể**. Hai mục tiêu có thể cần hai cách quản lý khác nhau.
+A reusable library may publish **compatible version ranges** so it does not lock down downstream apps unnecessarily. A deployable application seeking reproducible builds wants **exact resolved versions**. Both roles justify different dependency policies.
 
-## 10. Môi trường ảo Python: cô lập gói, không cô lập cả hệ điều hành
+## 10. Python Virtual Environments: Isolating Packages, Not the OS
 
-**Môi trường ảo** (*virtual environment*) của Python tạo một khu vực dùng Python và gói cài đặt riêng cho một dự án. Điều này hạn chế việc hai dự án gây xung đột phiên bản gói với nhau.
+A Python **virtual environment** creates an isolated Python interpreter path and site-packages directory for one project, preventing package version conflicts across projects.
 
-Ví dụ lệnh minh họa, không yêu cầu thực hiện trong bài:
+Illustrative commands (not required to run inside this lesson):
 
 ```bash
-# Tạo môi trường ảo trong thư mục dự án:
+# Create a virtual environment inside the project directory:
 python -m venv .venv
 
-# Trên môi trường Unix-like:
+# On Unix-like environments:
 source .venv/bin/activate
 
-# Cài các phụ thuộc dự án nếu có file requirements.txt:
+# Install project dependencies if requirements.txt exists:
 python -m pip install -r requirements.txt
 
-# Chạy kiểm thử thư viện chuẩn:
+# Run standard-library tests:
 python -m unittest discover -s tests
 ```
 
-Trên Windows PowerShell, đường dẫn kích hoạt thông thường là:
+On Windows PowerShell, the typical activation script is:
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
 ```
 
-**Lưu ý:** tên lệnh Python, cách kích hoạt và sự sẵn có của `pip`/`venv` tùy hệ điều hành và bản phân phối. Trên một số hệ thống, cần dùng `python3` hoặc đường dẫn tuyệt đối tới interpreter. Có thể chạy trực tiếp chương trình bằng Python nằm trong môi trường ảo mà **không cần kích hoạt**.
+**Note:** Python command names, activation paths, and `pip`/`venv` availability depend on OS and distribution. Some systems require `python3` or a full path to the interpreter. You can also invoke the virtual environment's Python executable directly **without activating** it in the shell.
 
-### 10.1. Những gì môi trường ảo thường cô lập
+### 10.1. What Virtual Environments Normally Isolate
 
-- Vị trí cài **nhiều gói Python** của dự án.
-- Cách chọn executable và thư viện Python của môi trường.
-- Các script được cài cùng gói vào khu vực tương ứng.
+- Installation path for **project Python packages**.
+- Which Python executable and library path get resolved.
+- Console scripts installed alongside packages inside that environment.
 
-### 10.2. Những gì nó không tự cô lập
+### 10.2. What They Do NOT Isolate
 
-- **Kernel và quyền hệ điều hành**.
-- Cổng mạng và dịch vụ bên ngoài.
-- Bộ nhớ/CPU của máy.
-- Các thư viện native bên ngoài mà gói có thể cần.
-- Mọi biến môi trường, bí mật hoặc dữ liệu hệ thống.
+- **OS kernel and user privileges**.
+- Network ports and external services.
+- Host RAM and CPU resources.
+- System-level native shared libraries required by extensions.
+- Environment variables, secrets, or user filesystem data.
 
-Môi trường ảo **không phải container, máy ảo hay sandbox bảo mật**. Việc cài và chạy một package không đáng tin cậy trong `venv` vẫn có thể gây nguy hiểm cho dữ liệu và quyền của người đang chạy.
+A virtual environment **is not a container, virtual machine, or security sandbox**. Installing and running an untrusted package inside a `venv` can still compromise the user's data and privileges.
 
-### 10.3. `pip` và `venv` không phải cùng vai trò
+### 10.3. `pip` and `venv` Have Different Roles
 
-`venv` tạo môi trường; `pip` là công cụ cài đặt/quản lý phân phối Python trong môi trường. Trên những bản cài thông dụng, cả hai thường sẵn, nhưng cần phân biệt **khả năng của một bản phân phối** với **đặc tả của ngôn ngữ** và không giả định mọi môi trường đều đóng gói sẵn giống nhau.
+`venv` creates isolated environments; `pip` installs and manages Python distributions inside them. Both ship with standard distributions on common platforms, yet distinguish **distribution tooling** from the **core language specification**—not every minimal environment prebundles both.
 
-## 11. Build artifact và tính tương thích nền tảng
+## 11. Build Artifacts and Platform Compatibility
 
-**Mã nguồn** không nhất thiết là thứ cuối cùng được triển khai. Dự án có thể tạo **artifact** như file thực thi, gói phân phối, thư viện, image container hoặc bộ tệp phục vụ web.
+**Source code** is not always what gets deployed. Projects ship **artifacts**: executables, distribution wheels/packages, libraries, container images, or static web bundles.
 
-### 11.1. Những yếu tố có thể ảnh hưởng khả năng chạy
+### 11.1. Factors Affecting Whether an Artifact Runs
 
-| Yếu tố | Ví dụ khác biệt | Hệ quả có thể gặp |
+| Factor | Example differences | Potential failure |
 | --- | --- | --- |
-| Kiến trúc CPU | x86-64 so với ARM64 | Mã máy biên dịch riêng có thể không dùng chung |
-| Hệ điều hành | Windows, Linux, macOS | Đường dẫn, syscall, thư viện native khác |
-| ABI và thư viện hệ thống | Cách gọi hàm native, phiên bản runtime | Lỗi nạp thư viện hoặc liên kết |
-| Phiên bản runtime | Phiên bản Python/JVM/Node.js | Cú pháp hoặc API không tương thích |
-| Gói phụ thuộc | Phiên bản, bản build native | Lỗi import hoặc khác hành vi |
-| Cấu hình môi trường | Biến môi trường, locale, timezone | Kết quả hoặc định dạng khác nhau |
-| Tài nguyên/quyền | RAM, file permission, network | Chạy thất bại dù mã hợp lệ |
+| CPU architecture | x86-64 vs. ARM64 | Compiled machine code cannot run across ISAs directly |
+| Operating system | Windows, Linux, macOS | Paths, syscalls, native system libraries differ |
+| ABI and system libraries | Native calling conventions, libc/runtime versions | Library load or dynamic linking failures |
+| Runtime version | Python/JVM/Node.js releases | Unsupported syntax or missing APIs |
+| Dependency packages | Versions, native wheel builds | Import failures or behavioral drift |
+| Environment config | Env vars, locale, timezone | Formatting or logic differences |
+| Resources / permissions | RAM, file permissions, network rules | Runtime failures despite valid code |
 
-### 11.2. Cơ chế «viết một lần, chạy nhiều nơi» có điều kiện
+### 11.2. "Write Once, Run Anywhere" Has Conditions
 
-Bytecode Java có thể giúp chia sẻ artifact giữa nhiều nền tảng **khi có JVM tương thích và các thư viện cần thiết**. Python nguồn `.py` cũng thường di chuyển được giữa hệ điều hành nếu không phụ thuộc chi tiết nền tảng và có runtime/gói phù hợp.
+Java bytecode shares artifacts across platforms **only when a compatible JVM and required libraries are present**. Python `.py` sources are portable across OSes when they avoid platform-specific assumptions and have compatible runtimes and packages.
 
-Tuy nhiên, **khả chuyển (*portability*) không có nghĩa bỏ qua toàn bộ phụ thuộc môi trường**. Phần mở rộng native, tệp hệ thống, quyền, font, timezone hay giao thức bên ngoài vẫn có thể gây khác biệt.
+However, **portability never eliminates all environment dependencies**. Native extensions, filesystem layout, permissions, fonts, timezones, and external protocols still vary.
 
-### 11.3. Container không phải máy ảo nguyên vẹn
+### 11.3. Containers Are Not Full Virtual Machines
 
-Container ứng dụng thường gói filesystem, thư viện, runtime và cấu hình thành image, nhưng **container thông thường vẫn chia sẻ kernel với hệ điều hành chủ** theo cơ chế tương ứng. Một image dành cho môi trường Linux/kiến trúc đích không tự nhiên chạy như chương trình native trên mọi tổ hợp OS/CPU.
+Application containers bundle a filesystem, libraries, runtime, and config into an image, yet **standard containers share the host OS kernel** under their runtime model. An image built for Linux/x86-64 does not run natively everywhere without compatible kernels or emulation.
 
-Container giúp **đóng gói môi trường nhất quán hơn**, không mặc nhiên bảo đảm an toàn tuyệt đối, không xóa phụ thuộc vào kernel hoặc hạ tầng mạng, và không thay thế việc quản lý bí mật hay vá lỗi.
+Containers **standardize packaging and runtime environments**, without automatically providing complete security isolation, removing host kernel/network dependencies, or replacing secret management and patching.
 
-## 12. Thư viện chuẩn và ranh giới hệ điều hành: ví dụ đọc tệp
+## 12. Standard Library and OS Boundaries: File Reading Example
 
-Trong mô hình nền tảng học tập, một dịch vụ có thể đọc danh sách bài học từ tệp JSON trên đĩa. Thư viện chuẩn giúp xử lý đường dẫn và JSON, nhưng hệ điều hành vẫn quyết định việc mở tệp có thành công hay không.
+In a learning platform, a service might load lesson IDs from a JSON file on disk. The standard library handles paths and JSON parsing, while the operating system decides whether opening the file succeeds.
 
 ```python
 from pathlib import Path
@@ -541,40 +541,40 @@ def load_lesson_ids(path: Path) -> list[int]:
     data = json.loads(raw)
 
     if not isinstance(data, list):
-        raise ValueError("Dữ liệu phải là danh sách ID")
+        raise ValueError("Data must be a list of IDs")
     if any(type(item) is not int or item <= 0 for item in data):
-        raise ValueError("Mỗi ID phải là số nguyên dương")
+        raise ValueError("Every ID must be a positive integer")
 
     return data
 ```
 
-Hàm có các lớp trách nhiệm:
+Notice the layered responsibilities:
 
-1. `Path.read_text` yêu cầu hệ thống tệp đọc nội dung.
-2. `json.loads` phân tích cú pháp JSON.
-3. Kiểm tra kiểu và giá trị xác nhận **quy tắc nghiệp vụ**.
-4. `return` chuyển dữ liệu đã kiểm tra về nơi gọi.
+1. `Path.read_text` asks the OS filesystem to read bytes and decode UTF-8.
+2. `json.loads` parses JSON syntax.
+3. Type and range checks enforce **business rules**.
+4. `return` passes validated data back to callers.
 
-### 12.1. Loại lỗi khác nhau
+### 12.1. Distinct Failure Types
 
-- Tệp không tồn tại: có thể có `FileNotFoundError`.
-- Không đủ quyền: có thể có `PermissionError`.
-- Nội dung không phải JSON hợp lệ: `json.JSONDecodeError`.
-- JSON hợp lệ nhưng không phải list ID dương: `ValueError` từ validation.
+- File missing: raises `FileNotFoundError`.
+- Insufficient permissions: raises `PermissionError`.
+- Invalid JSON syntax: raises `json.JSONDecodeError`.
+- Valid JSON that is not a list of positive integers: raises `ValueError` from validation.
 
-Không nên bắt **mọi lỗi** rồi trả list rỗng, vì list rỗng là dữ liệu hợp lệ trong một số trường hợp; cách làm đó che mất lỗi hạ tầng và lỗi dữ liệu.
+Never catch **all exceptions** and return an empty list, because an empty list may be valid business data; catching blindly masks infrastructure and corruption errors.
 
-### 12.2. Đường dẫn từ nguồn không tin cậy
+### 12.2. Paths from Untrusted Sources
 
-Nếu API cho phép người dùng truyền tên tệp, **chỉ dùng `Path(base) / user_input` không tự bảo đảm đường dẫn nằm trong thư mục cho phép**. Cần quy tắc định danh, validation đường dẫn, quyền truy cập và kiểm soát liên kết tượng trưng (*symlink*) phù hợp với mô hình đe dọa.
+If an API accepts a filename from users, **merely computing `Path(base) / user_input` does not guarantee the resolved path stays inside `base`**. Enforce identifier allowlists, path canonicalization checks, permissions, and *symlink* protections matching your threat model.
 
-Trong các dịch vụ, người dùng thường nên truy cập tài nguyên bằng **ID nghiệp vụ**, còn tầng lưu trữ chịu trách nhiệm ánh xạ ID sang vị trí tệp, thay vì cho phép nhập đường dẫn hệ thống tùy ý.
+In services, users should normally refer to resources by **business ID**, letting the storage layer map IDs to safe file paths rather than accepting arbitrary OS paths.
 
-## 13. Thư viện mạng: có API HTTP không có nghĩa mạng luôn sẵn sàng
+## 13. Networking Libraries: Having an HTTP API Does Not Guarantee Network Availability
 
-Python có công cụ HTTP cơ bản trong thư viện chuẩn như `urllib.request`. Một yêu cầu HTTP thực vẫn phụ thuộc kết nối, tên miền, chứng chỉ TLS, thời gian chờ và máy chủ.
+Python's standard library includes basic HTTP tools like `urllib.request`. Real HTTP requests still depend on connectivity, DNS, TLS certificates, timeouts, and remote server availability.
 
-Ví dụ mô tả chức năng đọc JSON từ một URL tin cậy:
+Illustrative function reading JSON from a trusted URL:
 
 ```python
 import json
@@ -585,40 +585,40 @@ def fetch_json(url: str) -> object:
     with urlopen(url, timeout=5) as response:
         data = response.read(1_000_001)
         if len(data) > 1_000_000:
-            raise ValueError("Phản hồi lớn hơn giới hạn cho phép")
+            raise ValueError("Response exceeds allowed size limit")
     return json.loads(data.decode("utf-8"))
 ```
 
-Đây là **ví dụ minh họa**, không nên dùng trực tiếp như một HTTP client tổng quát trước khi xác định nguồn URL và chính sách truy cập.
+This is an **illustrative snippet**, not a production-ready general HTTP client until URL provenance and access policies are verified.
 
-### 13.1. Những điều chưa được tự giải quyết
+### 13.1. What Remains Unhandled Here
 
-Hàm trên chưa xử lý một cách đầy đủ:
+This snippet does not address:
 
-- **URL không tin cậy** và nguy cơ yêu cầu tới địa chỉ mạng nội bộ ngoài ý muốn (*SSRF*).
-- Chuyển hướng (*redirect*) tới đích không được phép.
-- Định dạng nội dung, kiểu MIME và bộ mã thực tế của phản hồi.
-- HTTP status, retry, backoff, circuit breaker.
-- Giới hạn tài nguyên, nén nội dung và phân trang.
-- Xác thực, quyền truy cập, vòng đời token và quản lý bí mật.
+- **Untrusted URLs** and Server-Side Request Forgery (*SSRF*) against internal networks.
+- Disallowed HTTP *redirects*.
+- Content-Type headers, MIME types, and actual character encodings.
+- HTTP status handling, retries, backoff, and circuit breakers.
+- Compression, streaming resource limits, and pagination.
+- Authentication, authorization, token lifetimes, and secret handling.
 
-`timeout=5` đặt thời gian chờ cho thao tác ở tầng thư viện theo cách runtime hỗ trợ; nó **không mặc nhiên là ngân sách tổng thời gian cứng của mọi bước mạng và phân tích dữ liệu**.
+`timeout=5` configures socket/operation timeouts as supported by the runtime; it **is not a hard end-to-end wall-clock budget** covering DNS, redirects, body reads, and parsing combined.
 
-### 13.2. Tầng mạng khác tầng thuật toán
+### 13.2. Network Layer vs. Algorithm Layer
 
-Một hàm lọc danh sách có thể `O(n)`, nhưng truy vấn qua mạng mất thời gian không chỉ phụ thuộc `n`. Độ trễ kết nối, tải máy chủ và kích thước phản hồi có thể chi phối thời gian thực tế.
+A list-filtering function may be `O(n)`, yet a network call's latency depends on round-trip time, server load, and payload size rather than just `n`.
 
-Nên đo **thời gian CPU**, **thời gian chờ I/O**, **số yêu cầu** và **tỷ lệ lỗi** riêng khi tối ưu hệ thống.
+Measure **CPU time**, **I/O wait time**, **request counts**, and **error rates** separately when optimizing systems.
 
-### 13.3. API thư viện chuẩn và thư viện bên thứ ba
+### 13.3. Standard Library vs. Third-Party Networking Clients
 
-Nếu dự án cần authentication phức tạp, connection pooling hoặc giao diện bất đồng bộ, có thể cân nhắc công cụ bổ sung phù hợp. Nhưng việc **cài thêm thư viện** nên dựa trên nhu cầu thật, chi phí phụ thuộc và khả năng bảo trì, không chỉ vì tên thư viện phổ biến.
+If a project needs connection pooling, complex auth, or async HTTP, adding a third-party client can make sense. Base **every added dependency** on concrete needs, maintenance burden, and security cost—not popularity alone.
 
-## 14. Cơ sở dữ liệu: thư viện gọi API, công cụ và engine thực hiện phần còn lại
+## 14. Databases: The Library Calls the API, the Engine Does the Work
 
-Trong Python, `sqlite3` cung cấp API truy cập SQLite trong những bản cài có hỗ trợ. Điều đó **không biến câu lệnh SQL thành cú pháp của Python**, và không có nghĩa Python tự cài đặt toàn bộ hệ cơ sở dữ liệu bằng vài dòng mã.
+In Python, `sqlite3` provides a standard-library API to SQLite where bundled. That **does not turn SQL into Python syntax**, nor does Python implement the database engine itself in a few lines of Python.
 
-### 14.1. Ví dụ SQLite trong bộ nhớ
+### 14.1. In-Memory SQLite Example
 
 ```python
 from contextlib import closing
@@ -653,24 +653,24 @@ print(demo_courses())
 # [(7, 'CS Fundamentals'), (8, 'Data Structures')]
 ```
 
-Giải thích:
+Explanation:
 
-- `sqlite3.connect(":memory:")` tạo một cơ sở dữ liệu SQLite tồn tại trong bộ nhớ cho kết nối đó.
-- `with conn:` quản lý commit/rollback giao dịch theo hành vi context manager của connection; **nó không tự đóng connection**.
-- `closing(...)` bảo đảm gọi `close()` khi rời khối.
-- `?` và tuple tham số cho phép truyền **giá trị** vào câu lệnh SQL một cách tham số hóa.
-- `ORDER BY id` xác định thứ tự kết quả; không nên dựa vào thứ tự lưu vật lý của bảng.
+- `sqlite3.connect(":memory:")` creates an in-memory SQLite database scoped to that connection.
+- `with conn:` commits or rolls back transactions via the connection context manager; **it does not close the connection**.
+- `closing(...)` ensures `close()` runs on block exit.
+- `?` and parameter tuples bind **values** safely into SQL statements.
+- `ORDER BY id` guarantees result ordering; never rely on physical row storage order.
 
-### 14.2. Vì sao không ghép chuỗi SQL từ đầu vào?
+### 14.2. Why Never Concatenate User Input into SQL?
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```python
-# KHÔNG dùng cách này với dữ liệu người dùng:
+# DO NOT do this with user-supplied data:
 unsafe_sql = "SELECT * FROM course WHERE title = '" + user_title + "'"
 ```
 
-Khi biến `user_title` chứa ký tự đặc biệt hoặc nội dung ác ý, chuỗi SQL bị thay đổi ngoài ý muốn. Cần dùng **tham số hóa giá trị** theo API của driver:
+If `user_title` contains quotes or malicious SQL fragments, query structure changes unexpectedly. Use **parameterized value binding** via the driver API:
 
 ```python
 rows = conn.execute(
@@ -679,31 +679,31 @@ rows = conn.execute(
 ).fetchall()
 ```
 
-Hai dòng `user_title` và `conn` ở ví dụ này giả định đã được xác định trong ngữ cảnh của một hàm đang xử lý truy vấn. **Dấu giữ chỗ tham số dành cho giá trị**, không tự cho phép người dùng đưa vào tên bảng/cột bất kỳ; các định danh SQL động cần lựa chọn từ **danh sách cho phép** theo thiết kế.
+Here `user_title` and `conn` are assumed defined in a query-handling context. **Parameter placeholders are for values**, not arbitrary table or column names; dynamic SQL identifiers must be drawn from an explicit **allowlist**.
 
-### 14.3. Thay engine có thể làm đổi khả năng và hợp đồng
+### 14.3. Swapping Engines Changes Capabilities and Contracts
 
-Một ứng dụng dùng SQLite cục bộ và một dịch vụ dùng hệ quản trị cơ sở dữ liệu mạng có thể cùng thực hiện câu lệnh SQL cơ bản, nhưng khác ở:
+An app using local SQLite and a service using a networked relational DBMS can both run basic SQL yet differ in:
 
-- Cơ chế kết nối và xác thực.
-- Mức cô lập giao dịch, xử lý cạnh tranh và khóa.
-- Kiểu dữ liệu, cú pháp đặc thù và tập tính năng.
-- Chi phí mỗi lần truy vấn và yêu cầu quản lý connection pool.
+- Connection, TLS, and authentication mechanics.
+- Transaction isolation levels, lock contention, and concurrency.
+- Data types, dialect extensions, and feature sets.
+- Per-query latency and connection-pooling needs.
 
-**Thư viện truy cập dữ liệu/ORM** có thể che một phần khác biệt, nhưng không biến mọi hệ quản trị thành một hệ thống giống hệt nhau.
+**Data-access libraries / ORMs** smooth over surface syntax, without making all database engines behave identically.
 
-## 15. Kiểm thử và kiểm tra tĩnh thuộc vòng đời công cụ
+## 15. Testing and Static Checking Belong to the Tooling Lifecycle
 
-Khi chương trình đã chia thành module, có thể kiểm tra từng trách nhiệm một cách độc lập.
+Once code is split into modules, each responsibility can be verified independently.
 
-### 15.1. Hàm thuần để kiểm thử
+### 15.1. Pure Functions Simplify Testing
 
 ```python
 def completion_rate(completed: int, total: int) -> float | None:
     if type(completed) is not int or type(total) is not int:
-        raise TypeError("Cần số nguyên")
+        raise TypeError("Integers required")
     if not (0 <= completed <= total):
-        raise ValueError("Số bài không hợp lệ")
+        raise ValueError("Invalid lesson counts")
     if total == 0:
         return None
     return completed / total
@@ -713,9 +713,9 @@ print(completion_rate(3, 4))  # 0.75
 print(completion_rate(0, 0))  # None
 ```
 
-Đây là **hợp đồng minh họa**: khi không có bài học nào, kết quả `None` nghĩa là «chưa tính được tỷ lệ». Một hệ thống khác có thể chọn 0.0 nhưng phải nhất quán ở API và giao diện.
+This is an **illustrative contract**: with zero lessons, `None` means "rate undefined". Another system might define `0.0`, as long as APIs and UIs agree consistently.
 
-### 15.2. Kiểm thử bằng `unittest` của thư viện chuẩn
+### 15.2. Testing with Standard Library `unittest`
 
 ```python
 import unittest
@@ -740,127 +740,127 @@ class CompletionRateTests(unittest.TestCase):
             completion_rate(True, 1)
 ```
 
-Các test minh họa có thể được đặt vào module kiểm thử và chạy bằng test runner phù hợp. Chúng kiểm tra **một số trường hợp**, không phải chứng minh tự động rằng chương trình đúng cho mọi đầu vào.
+These illustrative tests belong in a test module run by a test runner. They verify **chosen examples**, not a mathematical proof for all inputs.
 
-### 15.3. Linter, formatter và type checker làm công việc khác nhau
+### 15.3. Linters, Formatters, and Type Checkers Do Distinct Jobs
 
-Giả sử một hàm có chú thích `-> float` nhưng một nhánh trả `None`:
+Suppose a function is annotated `-> float` yet returns `None` on one path:
 
 ```python
-# Đây là vấn đề hợp đồng kiểu:
+# Type-contract mismatch:
 def wrong_rate(total: int) -> float:
     if total == 0:
         return None
     return 1.0
 ```
 
-Một type checker phù hợp có thể phát hiện mâu thuẫn giữa chú thích kiểu và nhánh `return None`. Nhưng Python khi chạy **không mặc nhiên cưỡng chế chú thích kiểu**, và một test chỉ gọi `wrong_rate(1)` sẽ không phát hiện nhánh lỗi.
+A static type checker flags the conflict between `-> float` and `return None`. Yet Python at runtime **does not enforce type hints**, and a test calling only `wrong_rate(1)` misses the faulty branch.
 
-Formatter lại chủ yếu thay đổi **hình thức trình bày**, không giải quyết sai hợp đồng kiểu. Các công cụ bổ sung cho nhau.
+Meanwhile, a formatter only adjusts **visual formatting**, catching zero contract bugs. All tools work best together.
 
-### 15.4. Kiểm thử tích hợp cần môi trường
+### 15.4. Integration Tests Require Representative Environments
 
-Kiểm thử hàm thuần không cần mạng hoặc cơ sở dữ liệu thật. Nhưng kiểm thử API, migration hoặc giao dịch có thể cần một engine và cấu hình đủ giống môi trường đích. Nếu test dùng SQLite trong bộ nhớ, không thể tự suy ra các đặc tính khóa/giao dịch sẽ giống một hệ quản trị khác.
+Testing pure math functions needs neither network nor real databases. Testing APIs, migrations, or concurrent transactions requires an engine and configuration close to production. Passing on in-memory SQLite does not prove locking or transaction behavior on a different production DBMS.
 
-## 16. Bảo mật chuỗi cung ứng phần mềm và quyền của công cụ
+## 16. Software Supply-Chain Security and Tool Privileges
 
-Mỗi phụ thuộc được thêm vào mang theo **mã nguồn, vòng đời phát hành và rủi ro**. Một gói đến từ kho công khai không tự trở thành đáng tin cậy chỉ vì cài được.
+Every added dependency brings **foreign code, a release lifecycle, and security exposure**. A package downloadable from a public registry is not trustworthy merely because it installs cleanly.
 
-### 16.1. Những rủi ro cần nhận diện
+### 16.1. Risks to Recognize
 
-- Gói có tên gần giống gói quen thuộc (*typosquatting*).
-- Gói hoặc tài khoản phát hành bị chiếm quyền.
-- Phụ thuộc gián tiếp có lỗ hổng.
-- Script xây dựng/cài đặt thực hiện lệnh với quyền của môi trường.
-- Gói ngừng được bảo trì.
-- Mã dùng thư viện theo cách không an toàn.
+- Packages with names mimicking popular libraries (*typosquatting*).
+- Compromised packages or hijacked maintainer accounts.
+- Vulnerabilities hidden inside transitive dependencies.
+- Build/install hooks executing arbitrary commands with environment privileges.
+- Unmaintained packages missing security fixes.
+- Insecure usage of valid libraries in application code.
 
-### 16.2. Các thực hành giảm rủi ro
+### 16.2. Practices That Reduce Risk
 
-1. Chọn gói từ **nguồn và nhà phát hành được đánh giá**.
-2. Giảm số phụ thuộc không cần thiết; ưu tiên thư viện chuẩn khi đáp ứng tốt nhu cầu.
-3. Quản lý phiên bản, theo dõi thông báo bảo mật và cập nhật có kiểm thử.
-4. Xác minh tính toàn vẹn artifact theo khả năng của công cụ; dùng quy trình khóa phụ thuộc phù hợp.
-5. Chạy build/test với **quyền tối thiểu cần thiết**.
-6. Không đưa token, mật khẩu và khóa bí mật vào mã nguồn hoặc file cấu hình công khai.
-7. Có quy trình kiểm tra thành phần phần mềm, nguồn gốc và giấy phép khi tổ chức yêu cầu.
+1. Select packages from **vetted sources and publishers**.
+2. Minimize unnecessary dependencies; prefer the standard library when sufficient.
+3. Track versions, monitor security advisories, and apply tested updates.
+4. Verify artifact integrity/hashes where tools support it; maintain proper lockfiles.
+5. Run builds and tests with **least required privileges**.
+6. Never commit tokens, passwords, or secrets into source code or public configs.
+7. Maintain SBOM/provenance and license-compliance processes as required.
 
-**Không có biện pháp đơn lẻ nào bảo đảm tuyệt đối.** Khóa phiên bản giúp biết đang dùng bản nào, nhưng nếu bản bị khóa có lỗ hổng, hệ thống vẫn cần cập nhật; môi trường ảo không bảo vệ trước mã độc chạy cùng quyền người dùng.
+**No single measure gives absolute protection.** Lockfiles identify exact pinned versions, yet if a pinned version has a vulnerability, you must upgrade; virtual environments do not stop malicious code executing under your OS user account.
 
-### 16.3. Cẩn thận khi chạy lệnh từ tài liệu không tin cậy
+### 16.3. Be Cautious Running Untrusted Setup Commands
 
-Lệnh cài đặt, script cấu hình hoặc đoạn mã được sao chép từ diễn đàn có thể tải và chạy phần mềm ngoài ý muốn. Trước khi chạy cần hiểu **nguồn**, **quyền**, **tác động**, **tệp được sửa** và **mạng được liên hệ**.
+Install commands, setup scripts, or snippets copied from forums can download and execute arbitrary software. Before running anything, verify **source**, **permissions**, **modified files**, and **network access**.
 
-Trong môi trường nhóm, nên có cơ chế review và CI thích hợp thay vì mỗi người tự chạy các lệnh lạ bằng quyền quản trị.
+In teams, rely on reviewed dependency files and CI pipelines rather than running ad-hoc scripts with admin rights.
 
-## 17. Hiệu năng: công cụ, runtime và thuật toán ảnh hưởng khác nhau
+## 17. Performance: Tools, Runtimes, and Algorithms Have Distinct Effects
 
-Một câu hỏi thường gặp là «ngôn ngữ nào chạy nhanh nhất?». Câu trả lời phụ thuộc **mô hình đo**.
+A common question is "which language runs fastest?". The answer depends on the **measurement model**.
 
-### 17.1. Big-O vẫn đến từ thuật toán
+### 17.1. Big-O Still Comes from Algorithms
 
-Ví dụ, nếu một chương trình tìm từng ID trong một list dài `n` bằng phép tìm tuyến tính và làm vậy với `m` truy vấn, chi phí có thể là:
+Searching an `n`-element list linearly across `m` queries costs:
 
 $$
 O(mn).
 $$
 
-Nếu xây một hash set rồi tra `m` lần, trong mô hình hash có chi phí trung bình phù hợp:
+Building a hash set and querying `m` times under standard hashing assumptions costs:
 
 $$
 O(n+m)
 $$
 
-với bộ nhớ phụ khoảng `O(n)`. Thay cấu trúc dữ liệu có thể đem lại cải thiện lớn hơn việc chuyển ngôn ngữ mà giữ nguyên thuật toán bất lợi.
+using `O(n)` auxiliary memory. Picking the right data structure often dwarfs switching languages while keeping an inefficient algorithm.
 
-### 17.2. Runtime và công cụ ảnh hưởng hằng số và cơ chế tối ưu
+### 17.2. Runtimes and Tools Affect Constants and Optimizations
 
-- Compiler có thể tối ưu biểu thức và bố trí bộ nhớ.
-- JIT có thể tối ưu những đoạn được thực thi nhiều.
-- Runtime có thể quản lý cấp phát và thu gom rác.
-- Thư viện chuẩn có thể dùng thuật toán tối ưu hoặc mã native bên dưới.
-- I/O mạng/đĩa có thể chi phối tổng thời gian.
+- Compilers optimize expressions and memory layout.
+- JITs specialize hot code paths.
+- Runtimes manage heap allocation and GC overhead.
+- Standard libraries often delegate heavy lifting to optimized native code.
+- Network and disk I/O frequently dominate total wall time.
 
-Không nên khẳng định «có JIT thì nhanh hơn» hoặc «native lúc nào cũng nhanh» khi chưa định nghĩa bài toán, cách đo và dữ liệu.
+Never declare "JIT is faster" or "native is always faster" without specifying the problem, measurement boundaries, and workload.
 
-### 17.3. Warm-up, tải thực và khả năng tái lập phép đo
+### 17.3. Warm-Up, Real Load, and Reproducibility
 
-Với một số runtime, hiệu năng ở những lần thực thi đầu có thể khác sau khi hệ thống đã tối ưu mã hoặc làm nóng cache. Khi benchmark:
+In some runtimes, initial calls run slower than steady-state warmed-up execution. When benchmarking:
 
-- Dùng dữ liệu và kích thước đủ đại diện.
-- Tách thời gian khởi động, nạp thư viện, biên dịch và thực thi nếu mục tiêu cần.
-- Đo nhiều lần và báo cách tổng hợp, không chỉ chọn lần nhanh nhất.
-- Ghi phiên bản runtime, máy, hệ điều hành và cấu hình.
-- Phân biệt throughput, thời gian phản hồi trung bình và độ trễ đuôi.
+- Use representative data shapes and sizes.
+- Separate startup, library load, compilation, and execution times where relevant.
+- Repeat runs and report distributions, not just the fastest sample.
+- Record runtime versions, hardware, OS, and configuration.
+- Distinguish throughput, average latency, and tail latency.
 
-Kết quả trên máy phát triển không mặc nhiên phản ánh môi trường triển khai với tải đồng thời và giới hạn tài nguyên khác.
+Laptop timings rarely match production behavior under concurrent traffic and resource limits.
 
-## 18. Một tình huống đầu-cuối: dịch vụ báo tiến độ học viên
+## 18. End-to-End Case Study: Learner Progress Reporting Service
 
-Xét API: nhận `learner_id`, tìm các bài bắt buộc và bài đã hoàn thành, tính tỷ lệ, rồi trả JSON.
+Consider an API: accept `learner_id`, fetch required and completed lesson IDs, compute completion rate, and return JSON.
 
-### 18.1. Chia trách nhiệm theo tầng
+### 18.1. Separating Responsibilities by Layer
 
 ```mermaid
 flowchart LR
-    A["HTTP request"] --> B["Xác thực, phân quyền, validation"]
-    B --> C["Repository: truy vấn ID bài học"]
-    C --> D["Domain: tính tỷ lệ hoàn thành"]
+    A["HTTP request"] --> B["AuthN, AuthZ, validation"]
+    B --> C["Repository: query lesson IDs"]
+    C --> D["Domain: compute completion rate"]
     D --> E["Serialize JSON"]
     E --> F["HTTP response"]
-    C -. "Driver / thư viện" .-> G["Cơ sở dữ liệu"]
-    A -. "Runtime + OS" .-> H["Socket / mạng"]
+    C -. "Driver / library" .-> G["Database"]
+    A -. "Runtime + OS" .-> H["Sockets / network"]
 ```
 
-Ở đây:
+Here:
 
-- **Ngôn ngữ** cho phép định nghĩa hàm, kiểu dữ liệu, vòng lặp và xử lý ngoại lệ.
-- **Thư viện chuẩn** có thể cung cấp xử lý JSON, logging và kiểm thử.
-- **Thư viện bổ sung/framework** có thể đảm nhiệm định tuyến HTTP, xác thực hay kết nối hệ quản trị cụ thể.
-- **Runtime** nạp chương trình, quản lý trạng thái và thực thi lời gọi.
-- **Hệ điều hành/mạng/DB** cung cấp tài nguyên và dịch vụ ngoài tiến trình.
+- The **language** provides functions, data structures, loops, and exceptions.
+- The **standard library** provides JSON serialization, logging, and unit tests.
+- **Third-party libraries/frameworks** handle HTTP routing, auth middleware, or DB drivers.
+- The **runtime** loads the app, manages state, and executes code.
+- The **OS/network/DB** supply external resources and storage.
 
-### 18.2. Hạt nhân logic chỉ dùng dữ liệu thuần
+### 18.2. Pure Domain Core Operating on Plain Data
 
 ```python
 def build_progress(
@@ -881,9 +881,9 @@ print(build_progress({71, 72, 73}, {71, 73, 99}))
 # {'completed': 2, 'total': 3, 'rate': 0.6666666666666666}
 ```
 
-Hàm không biết HTTP, SQL hay file. Nó có thể được kiểm thử riêng, nhưng **không tự xác thực học viên có quyền truy cập** vào các bài đó. Việc kiểm tra quyền và nguồn dữ liệu đúng thuộc tầng ứng dụng hoặc truy cập dữ liệu.
+This function knows nothing about HTTP, SQL, or files. It is trivial to unit-test, yet **does not verify whether the learner is authorized** to view those lessons. Authorization and scoped queries belong to the application and repository layers.
 
-### 18.3. Serialize phản hồi với thư viện chuẩn
+### 18.3. Serializing Responses with the Standard Library
 
 ```python
 import json
@@ -901,173 +901,173 @@ print(progress_json({71, 72}, {71}))
 # {"completed": 1, "total": 2, "rate": 0.5}
 ```
 
-Khi `total=0`, giá trị Python `None` được `json.dumps` chuyển thành `null` của JSON. Điều này cần có trong **hợp đồng API** để ứng dụng khách không nhầm `null` với `0.0`.
+When `total=0`, Python `None` serializes via `json.dumps` to JSON `null`. Document that explicitly in the **API contract** so clients do not confuse `null` with `0.0`.
 
-### 18.4. Những gì còn phải bổ sung trước khi vận hành
+### 18.4. What Else Production Needs
 
-Ví dụ trên mới là hạt nhân xử lý và tạo JSON. Một dịch vụ thực cần:
+The snippet above covers only domain calculation and JSON formatting. Production requires:
 
-- Xác thực người dùng và kiểm tra quyền xem tiến độ.
-- Truy vấn CSDL đúng phạm vi người dùng/tenant.
-- Quy định timeout, xử lý lỗi và retry hợp lý.
-- Giới hạn kích thước yêu cầu và phản hồi.
-- Quan sát log/metric, bảo vệ dữ liệu cá nhân.
-- Cấu hình và bí mật triển khai an toàn.
-- Test tích hợp với runtime/DB/hạ tầng mục tiêu.
+- Authenticating users and authorizing progress access.
+- Scoping DB queries to the authorized user/tenant.
+- Timeouts, error handling, and safe retries.
+- Request and response size bounds.
+- Structured logging/metrics protecting personal data.
+- Secure config and secret management.
+- Integration tests against target runtimes, DBs, and infrastructure.
 
-Đây là minh họa cho nguyên lý **không một tầng nào một mình giải quyết toàn bộ hệ thống**.
+This illustrates the principle: **no single layer makes an entire system work safely on its own**.
 
-## 19. Lựa chọn công nghệ: dựa trên hợp đồng, hệ sinh thái và đội ngũ
+## 19. Technology Choices: Grounded in Contracts, Ecosystems, and Teams
 
-Việc chọn ngôn ngữ hoặc runtime không nên dựa chỉ vào một bảng xếp hạng hoặc tốc độ của một ví dụ nhỏ. Có thể đánh giá:
+Choosing a language or runtime should never rest on a popularity chart or microbenchmark. Evaluate:
 
-| Tiêu chí | Câu hỏi cần hỏi |
+| Criterion | Question to ask |
 | --- | --- |
-| Bài toán | Xử lý dữ liệu, dịch vụ mạng, ứng dụng nhúng hay giao diện? |
-| Đặc tính ngôn ngữ | Kiểu dữ liệu, kiểm soát bộ nhớ, đồng thời, cách mô hình hóa lỗi có phù hợp? |
-| Thư viện chuẩn | Nhu cầu cốt lõi đã được đáp ứng tốt đến đâu? |
-| Gói bên thứ ba | Những thư viện cần có đã ổn định, phù hợp giấy phép và bảo mật chưa? |
-| Runtime | Có chạy trên hệ điều hành, kiến trúc và môi trường đích không? |
-| Quy trình build | Có tạo artifact và tái lập quá trình triển khai không? |
-| Kiểm thử/quan sát | Có công cụ kiểm thử, gỡ lỗi, profiling và logging thích hợp không? |
-| Nhân lực | Đội ngũ có thể duy trì và giải quyết sự cố không? |
-| Tương thích | Có phụ thuộc SDK/DB hoặc công nghệ tổ chức đang dùng không? |
-| Chi phí vận hành | Bộ nhớ, CPU, độ trễ, giấy phép và vòng đời hỗ trợ phù hợp không? |
+| Problem domain | Data processing, network service, embedded firmware, or UI? |
+| Language properties | Do types, memory control, concurrency, and error models fit? |
+| Standard library | How much of core needs is already covered? |
+| Third-party packages | Are needed libraries mature, permissively licensed, and maintained? |
+| Runtime | Does it run on the target OS, CPU, and environment? |
+| Build pipeline | Can it emit reproducible artifacts and deployments? |
+| Testing / observability | Are test, debugging, profiling, and logging tools solid? |
+| Team skills | Can the team build, maintain, and debug incidents? |
+| Integration | Must it interoperate with existing SDKs, DBs, or org stacks? |
+| Operational cost | Are RAM, CPU, latency, licensing, and support lifecycles viable? |
 
-### 19.1. Ví dụ lựa chọn không có đáp án duy nhất
+### 19.1. Real Choices Have Multiple Valid Answers
 
-Một chương trình phân tích CSV theo lô có thể làm tốt với Python và thư viện chuẩn. Một dịch vụ Java đang có hạ tầng JVM và công cụ quản lý phụ thuộc ổn định có thể phù hợp để bổ sung nghiệp vụ. Một thành phần C chạy trên thiết bị nhỏ có thể được lựa chọn do yêu cầu tương thích nền tảng và kiểm soát tài nguyên. JavaScript có thể hợp lý khi tổ chức cần dùng chung kiến thức hoặc một số mô hình dữ liệu giữa frontend và backend.
+Batch CSV analysis often works cleanly with Python and its standard library. A Java service fits smoothly into an organization with mature JVM infrastructure and dependency governance. A C component makes sense on tiny hardware needing tight footprint and platform SDKs. JavaScript/TypeScript makes sense when sharing UI/backend skills and schemas helps.
 
-Những ví dụ này không phải lời khuyên «ngôn ngữ X luôn tốt cho Y»; cần cân nhắc **yêu cầu thực, giới hạn và năng lực tổ chức**.
+These examples are not rules saying "language X is always best for Y"; weigh **real requirements, constraints, and organizational capabilities**.
 
-### 19.2. Cũng có thể chọn không thêm thư viện mới
+### 19.2. Sometimes the Best Choice Is Adding Zero New Dependencies
 
-Nếu thư viện chuẩn đã xử lý JSON, CSV, đường dẫn và các bài toán đơn giản đáp ứng yêu cầu, việc thêm package chỉ vì nó phổ biến có thể làm tăng rủi ro phụ thuộc mà không thêm nhiều giá trị. Ngược lại, nếu nhu cầu là một framework web sản xuất hoặc tương tác với hệ quản trị chuyên dụng, tự cài đặt toàn bộ chức năng từ đầu có thể kém an toàn và khó bảo trì.
+When the standard library handles JSON, CSV, paths, and straightforward logic cleanly, adding third-party packages merely because they are trendy increases supply-chain risk for little gain. Conversely, for production web servers or specialized DB drivers, rolling everything from scratch is error-prone and hard to maintain.
 
-## 20. Những nhầm lẫn cần tránh
+## 20. Common Misconceptions
 
-| Hiểu lầm | Vì sao không chính xác | Cách hiểu đúng |
+| Misconception | Why it is inaccurate | Accurate understanding |
 | --- | --- | --- |
-| «Ngôn ngữ = runtime» | Một ngôn ngữ có nhiều hiện thực | Tách cú pháp/ngữ nghĩa khỏi công cụ thực thi |
-| «`import` là gói thuộc thư viện chuẩn» | Import có thể nạp gói bên thứ ba hoặc module dự án | Xác định nguồn phân phối và phụ thuộc |
-| «Python không có bước biên dịch» | CPython dùng bytecode nội bộ | Biên dịch/thông dịch có thể cùng tồn tại |
-| «Java chỉ chạy mã máy trực tiếp» | Cách phổ biến dùng bytecode trên JVM | Phân biệt artifact và runtime |
-| «JavaScript có cùng API hệ điều hành ở mọi nơi» | Trình duyệt và Node.js cung cấp API môi trường khác | Kiểm tra runtime và quyền |
-| «Thư viện chuẩn hoạt động trên mọi bản cài» | Phụ thuộc nền tảng/cách đóng gói | Kiểm tra môi trường thực tế |
-| «Cài vào venv là sandbox an toàn» | Gói vẫn chạy với quyền người dùng | Venv chủ yếu cô lập môi trường gói |
-| «Khóa phiên bản là đủ để tái lập tuyệt đối» | Còn nền tảng, gói native, cấu hình và build | Quản lý toàn bộ môi trường và nguồn gói |
-| «Container chứa cả hệ điều hành và kernel riêng» | Container thường chia sẻ kernel host | Hiểu mô hình cô lập thực tế |
-| «Compiler đã kiểm tra thì không cần test» | Lỗi nghiệp vụ vẫn có thể tồn tại | Kết hợp kiểm tra tĩnh, test và đặc tả |
-| «Có HTTP library là không còn lỗi mạng» | Mạng và dịch vụ vẫn có thể lỗi | Xử lý timeout, retry và xác thực |
-| «Dùng ORM thì mọi DB đều giống nhau» | Khác giao dịch, kiểu dữ liệu, giới hạn và hiệu năng | Kiểm thử với engine mục tiêu |
-| «Hàm ngắn luôn `O(1)`» | Một lệnh có thể duyệt nhiều dữ liệu hoặc làm I/O | Phân tích toàn bộ công việc |
-| «Gói phổ biến luôn an toàn» | Có lỗ hổng và rủi ro nguồn phát hành | Xem xét provenance, phiên bản và quyền |
+| "Language = runtime" | One language has multiple implementations | Separate syntax/semantics from execution engine |
+| "`import` means standard library" | `import` loads stdlib, third-party packages, or local modules | Verify package origin and dependency config |
+| "Python has no compile step" | CPython compiles source to internal bytecode | Compilation and interpretation coexist |
+| "Java runs raw CPU machine code directly" | Standard Java runs bytecode on the JVM | Separate artifact format from runtime execution |
+| "JavaScript has identical OS APIs everywhere" | Browsers and Node.js expose different host APIs | Check runtime environment and permissions |
+| "Standard library works identically in all installs" | Build options and OSes affect available modules | Verify against the target runtime |
+| "Installing in a `venv` is a security sandbox" | Code still runs with the OS user's privileges | `venv` mainly isolates package paths |
+| "Lockfiles guarantee absolute reproducibility" | OS libs, compilers, native wheels, and env still vary | Manage full runtime environment and sources |
+| "Containers contain their own OS kernel" | Standard containers share the host kernel | Understand actual isolation boundaries |
+| "Compiler passed means no tests needed" | Business logic errors still slip through | Combine static checks, tests, and specs |
+| "Using an HTTP library prevents network bugs" | Networks and remote servers still fail | Handle timeouts, retries, and validation |
+| "ORMs make all databases identical" | Isolation levels, types, limits, and speed differ | Test against the target database engine |
+| "Short functions are always `O(1)`" | One call may scan huge data or block on I/O | Analyze full underlying work |
+| "Popular packages are always safe" | Vulnerabilities and account takeovers still occur | Check provenance, versions, and privileges |
 
-## 21. Bài tập tự luyện có gợi ý
+## 21. Practice Exercises with Hints
 
-### Bài 1 — Phân loại tầng
+### Exercise 1 — Classify the Layers
 
-Phân loại từng thành phần: `def`, `json.loads`, CPython, `pip`, `pathlib`, socket của OS, một gói ORM cài ngoài, `unittest`.
+Classify each item: `def`, `json.loads`, CPython, `pip`, `pathlib`, OS sockets, an installed third-party ORM, `unittest`.
 
-**Gợi ý:** `def` thuộc cú pháp Python; `json`, `pathlib` và `unittest` thuộc thư viện chuẩn; CPython là hiện thực/runtime; `pip` là công cụ cài đặt phân phối; socket ở tầng OS là tài nguyên/giao diện hệ thống, có thể được truy cập từ thư viện; ORM cài ngoài là phụ thuộc bên thứ ba.
+**Hint:** `def` is Python syntax; `json`, `pathlib`, and `unittest` belong to the standard library; CPython is an implementation/runtime; `pip` is a package installer; OS sockets are system resources/APIs accessed via libraries; the external ORM is a third-party dependency.
 
-### Bài 2 — Lỗi đến từ đâu?
+### Exercise 2 — Where Did the Error Come From?
 
-Một chương trình chạy được ở máy A nhưng máy B báo `ModuleNotFoundError` đối với một package bên thứ ba. Có chắc thuật toán sai không?
+A program runs on machine A yet fails on machine B with `ModuleNotFoundError` for a third-party package. Is the algorithm necessarily wrong?
 
-**Đáp án:** chưa. Cần kiểm tra môi trường chạy, phiên bản Python, interpreter được chọn, cấu hình `sys.path`/môi trường và việc cài gói. Đây thường là vấn đề phụ thuộc hoặc môi trường, không phải bằng chứng thuật toán sai.
+**Answer:** No. Check the active environment, Python version, selected interpreter, `sys.path`/venv setup, and installed packages. This is typically a dependency or environment issue, not an algorithmic bug.
 
-### Bài 3 — Ngôn ngữ và hiện thực
+### Exercise 3 — Language vs. Implementation
 
-Vì sao không nên nói «Python là ngôn ngữ thuần thông dịch, không có bước biên dịch»?
+Why shouldn't you say "Python is purely interpreted with no compilation step"?
 
-**Gợi ý:** CPython thường biên dịch mã nguồn sang bytecode rồi thực thi bằng máy ảo; ngôn ngữ và cách hiện thực là hai khía cạnh khác nhau.
+**Hint:** CPython normally compiles source code to bytecode before executing it on a VM; a language and its implementations are separate concepts.
 
-### Bài 4 — Thư viện chuẩn hay gói ngoài?
+### Exercise 4 — Standard Library or Third-Party?
 
-Một chương trình cần đọc JSON và xử lý đường dẫn đơn giản. Có nhất thiết cài hai thư viện bên thứ ba không?
+A program needs to read JSON and manipulate basic file paths. Must it install two third-party packages?
 
-**Đáp án:** không. Python có `json` và `pathlib` trong thư viện chuẩn. Chỉ thêm phụ thuộc nếu nhu cầu thực vượt phạm vi công cụ sẵn có hoặc có lý do kỹ thuật rõ.
+**Answer:** No. Python provides `json` and `pathlib` in the standard library. Add external dependencies only when requirements exceed built-in tools or for clear technical reasons.
 
-### Bài 5 — Phiên bản runtime
+### Exercise 5 — Runtime Version Compatibility
 
-Một dự án dùng cú pháp kiểu `int | None` nhưng máy triển khai dùng một bản Python không hỗ trợ cách viết đó. Là lỗi gì, và nên xử lý như thế nào?
+A project uses `int | None` type syntax, yet the deployment host runs an older Python version that rejects it. What kind of failure is this, and how should it be resolved?
 
-**Gợi ý:** đây là vấn đề tương thích phiên bản ngôn ngữ/runtime. Xác định phiên bản tối thiểu được hỗ trợ; nâng cấp runtime hoặc viết theo cú pháp tương thích được chấp nhận.
+**Hint:** This is a language/runtime version compatibility failure. Document the minimum supported Python version; either upgrade the target runtime or rewrite using compatible syntax.
 
-### Bài 6 — Khóa phụ thuộc
+### Exercise 6 — Pinning Dependencies
 
-Hai máy cùng cài một file cho phép `some-library >= 2` vào hai ngày khác nhau. Vì sao tập phiên bản có thể khác?
+Two machines install a dependency file specifying `some-library >= 2` on different days. Why might they end up with different package versions?
 
-**Đáp án:** có thể đã xuất hiện bản phát hành mới được phép. Cần quy trình lock/giải quyết phụ thuộc, kiểm soát nguồn và runtime để tăng khả năng tái lập.
+**Answer:** A newer compatible version may have been published between installs. Use lockfiles/pinned versions, controlled package sources, and fixed runtimes for reproducibility.
 
-### Bài 7 — Cơ sở dữ liệu và SQL injection
+### Exercise 7 — Databases and SQL Injection
 
-Vì sao câu lệnh ghép `"WHERE title = '" + user_title + "'"` có rủi ro? Hãy nêu cách dùng tham số với SQLite.
+Why is `"WHERE title = '" + user_title + "'"` dangerous? Show parameterized binding with SQLite.
 
-**Đáp án:** đầu vào làm thay đổi cấu trúc câu SQL. Dùng `conn.execute("SELECT ... WHERE title = ?", (user_title,))` để truyền **giá trị**, không nối trực tiếp chuỗi tùy ý.
+**Answer:** Malicious input alters SQL statement structure. Use `conn.execute("SELECT ... WHERE title = ?", (user_title,))` to pass **values**, never concatenating raw user strings.
 
-### Bài 8 — Kiểm thử thuần và tích hợp
+### Exercise 8 — Pure Unit Tests vs. Integration Tests
 
-Hàm `completion_rate` không truy cập mạng. API lấy dữ liệu qua CSDL rồi gọi hàm. Nên kiểm thử các phần ra sao?
+`completion_rate` touches no network. An API queries the database and then calls `completion_rate`. How should both be tested?
 
-**Gợi ý:** kiểm thử đơn vị với `completion_rate` trên nhiều đầu vào; kiểm thử tích hợp với lớp truy vấn, giao dịch và response trong môi trường phù hợp. Không cần CSDL thật cho mọi test của hàm toán học.
+**Hint:** Unit-test `completion_rate` directly across many inputs; integration-test the query layer, transactions, and HTTP responses in a realistic environment. Mathematical functions do not need live databases for every test.
 
-### Bài 9 — `venv` và container
+### Exercise 9 — `venv` and Containers
 
-Môi trường ảo Python có tự cô lập cổng mạng, quyền tệp và kernel của tiến trình khỏi hệ điều hành không?
+Does a Python virtual environment isolate network ports, file permissions, and the OS kernel from the host?
 
-**Đáp án:** không. `venv` chủ yếu quản lý phạm vi interpreter/gói Python; nó không phải cơ chế sandbox hay máy ảo.
+**Answer:** No. `venv` mainly scopes Python interpreters and installed packages; it is neither a security sandbox nor a virtual machine.
 
-### Bài 10 — Hiệu năng
+### Exercise 10 — Performance
 
-Một thuật toán dò từng ID trong list qua `m` yêu cầu, list có `n` phần tử. Việc đổi sang một ngôn ngữ khác có tự thay `O(mn)` thành `O(m+n)` không?
+An algorithm scans an `n`-element list linearly across `m` requests. Does rewriting it in another language turn `O(mn)` into `O(m+n)` automatically?
 
-**Đáp án:** không. Phải đổi cấu trúc dữ liệu hoặc thuật toán, ví dụ dựng set rồi tra cứu theo giả định hash phù hợp. Ngôn ngữ/runtime có thể làm thay đổi hằng số nhưng không tự sửa thuật toán.
+**Answer:** No. You must change the data structure or algorithm—for example, building a hash set under suitable hashing assumptions. A faster language/runtime changes constant factors, not asymptotic complexity.
 
-### Bài 11 — JavaScript và môi trường
+### Exercise 11 — JavaScript and Host Environments
 
-Vì sao một script dùng API hệ thống tệp của Node.js không mặc nhiên chạy trong một trang web theo cùng cách?
+Why doesn't a script using Node.js filesystem APIs run identically inside a web browser?
 
-**Gợi ý:** lõi ngôn ngữ JavaScript và API do **môi trường chủ** cung cấp khác nhau. Trình duyệt có mô hình quyền và API riêng; Node.js cung cấp các API phía máy chủ theo runtime của nó.
+**Hint:** Core JavaScript syntax differs from APIs supplied by the **host environment**. Browsers enforce web security models and expose Web APIs; Node.js exposes server-side OS APIs.
 
-### Bài 12 — Lựa chọn công cụ
+### Exercise 12 — Choosing the Right Tool
 
-Một chương trình kiểm thử đã qua nhưng phát sinh độ trễ cao khi có tải mạng. Nên chỉ chạy formatter thêm lần nữa hay cần cách phân tích khác?
+A program passes tests yet suffers high latency under network load. Should you re-run the code formatter or use a different tool?
 
-**Đáp án:** formatter không đo hiệu năng. Cần quan sát metric, log, số lượng request, profiling và đo phân biệt CPU/I/O trên môi trường đại diện.
+**Answer:** Formatters do not measure performance. Inspect metrics, logs, request counts, and profiles separating CPU time from I/O wait in a representative environment.
 
-### Bài 13 — Bảo mật phụ thuộc
+### Exercise 13 — Dependency Security
 
-Một gói bên thứ ba phổ biến đã lâu không được cập nhật và có cảnh báo bảo mật. Lockfile đã khóa phiên bản đó. Có thể coi hệ thống an toàn chỉ vì lockfile không thay đổi không?
+A popular third-party package has not been updated in years and has a known security advisory. Your lockfile pins that exact version. Is the system safe just because the lockfile did not change?
 
-**Đáp án:** không. Lockfile giúp xác định phiên bản nhưng không tự vá lỗ hổng. Cần đánh giá và cập nhật/thay gói với kiểm thử, xem xét rủi ro nguồn phát hành.
+**Answer:** No. A lockfile ensures consistent versions, not security patches. Evaluate, upgrade, or replace vulnerable packages with proper testing and provenance checks.
 
-### Bài 14 — Chọn nơi giải quyết vấn đề
+### Exercise 14 — Choosing the Right Layer for Fixes
 
-Một ứng dụng có hai tiến trình cùng kiểm tra học viên chưa đăng ký khóa rồi đồng thời chèn bản ghi trùng. Nên chỉ sửa code Python, thư viện JSON hay đặt ràng buộc tại nguồn dữ liệu?
+Two concurrent processes check whether a student is enrolled and both insert duplicate enrollment rows. Should you fix this only in Python code, the `json` library, or with database constraints?
 
-**Gợi ý:** cần ràng buộc duy nhất thích hợp ở **CSDL** để bảo đảm ngay cả khi có ghi đồng thời, kèm xử lý xung đột ở ứng dụng. Đây không phải vấn đề của `json`.
+**Hint:** Add an appropriate uniqueness constraint in the **database** to enforce integrity even under concurrent writes, plus conflict handling in application code. This has nothing to do with `json`.
 
-## 22. Bảng kiểm khi thiết kế, xây dựng và chạy một chương trình
+## 22. Checklist for Designing, Building, and Running a Program
 
-1. **Ngôn ngữ:** đã hiểu cú pháp, ngữ nghĩa và những tính năng phụ thuộc phiên bản chưa?
-2. **Hiện thực:** chương trình dùng CPython, JVM, Node.js hay môi trường nào?
-3. **Runtime:** phiên bản, kiến trúc và điều kiện chạy tối thiểu đã được công bố chưa?
-4. **Thư viện chuẩn:** nhu cầu có giải quyết được bằng API đã có hay cần gói ngoài?
-5. **Phụ thuộc:** các gói trực tiếp/gián tiếp và nguồn phân phối đã được quản lý chưa?
-6. **Tái lập:** có cách cố định phiên bản, cấu hình và artifact phù hợp với mục tiêu triển khai chưa?
-7. **Môi trường:** venv/container/host đã được phân biệt đúng về phạm vi cô lập chưa?
-8. **Build:** sản phẩm tạo ra có tương thích OS, CPU, ABI và runtime đích không?
-9. **Module/API:** ranh giới giữa logic thuần, truy cập dữ liệu, mạng và giao diện đã rõ chưa?
-10. **Kiểm thử:** có unit test, test tích hợp và trường hợp biên theo hợp đồng không?
-11. **Kiểm tra tĩnh:** formatter, linter, type checker hoặc compiler có được dùng đúng vai trò không?
-12. **Bảo mật:** có kiểm soát bí mật, quyền, nguồn gói, lỗ hổng và đầu vào không tin cậy không?
-13. **Cơ sở dữ liệu:** có tham số hóa câu SQL, giao dịch và ràng buộc toàn vẹn tại đúng tầng không?
-14. **Mạng:** có quy tắc timeout, xác thực, retry và xử lý lỗi phù hợp không?
-15. **Quan sát:** logging, metric, profiling và thông tin phiên bản có giúp tái hiện sự cố không?
-16. **Hiệu năng:** đã phân biệt độ phức tạp thuật toán với chi phí runtime và I/O chưa?
-17. **Tài liệu:** người khác có thể tạo môi trường và chạy chương trình bằng các bước rõ ràng không?
-18. **Bảo trì:** công cụ và phụ thuộc có thể được cập nhật an toàn theo vòng đời dự án không?
+1. **Language:** are syntax, semantics, and version-dependent features understood?
+2. **Implementation:** is the program running on CPython, JVM, Node.js, or native binary?
+3. **Runtime:** are minimum versions, CPU architecture, and OS requirements documented?
+4. **Standard library:** can built-in APIs handle the task cleanly before adding packages?
+5. **Dependencies:** are direct/transitive packages and their sources tracked?
+6. **Reproducibility:** are versions, configs, and artifacts locked appropriately for deployment?
+7. **Environment:** are isolation boundaries of `venv`, containers, and hosts clearly understood?
+8. **Build:** are generated artifacts compatible with target OS, CPU, ABI, and runtime?
+9. **Modules/APIs:** are boundaries between pure logic, storage, networking, and UI clean?
+10. **Testing:** do unit, integration, and edge-case tests cover contracts?
+11. **Static checking:** are formatters, linters, type checkers, or compilers applied appropriately?
+12. **Security:** are secrets, permissions, package provenance, vulnerabilities, and untrusted inputs controlled?
+13. **Database:** are queries parameterized, transactional, and protected by storage constraints?
+14. **Networking:** are timeouts, auth, retries, and error handling configured?
+15. **Observability:** do logs, metrics, profiling, and version info enable diagnosing incidents?
+16. **Performance:** are algorithmic complexity, runtime cost, and I/O bottlenecks separated?
+17. **Documentation:** can someone else set up the environment and run the project from clear instructions?
+18. **Maintenance:** can dependencies and tools be upgraded safely across the project lifecycle?
 
-**Ghi nhớ:** **ngôn ngữ** quy định cách viết và ý nghĩa chương trình; **thư viện chuẩn** cung cấp các API phổ biến; **runtime/hiện thực** nạp và thực thi mã; còn **hệ sinh thái công cụ và gói** hỗ trợ xây dựng, kiểm thử, phân phối và vận hành. Các tầng liên quan nhưng không thay thế nhau. Một chương trình đáng tin cậy cần đồng thời **thuật toán đúng, hợp đồng rõ, phụ thuộc và phiên bản được quản lý, tương thích môi trường đích, kiểm thử phù hợp và kiểm soát tài nguyên/bảo mật**. Khi gặp lỗi, hãy xác định nó thuộc **mã nguồn, thư viện, runtime, hệ điều hành, mạng hay cơ sở dữ liệu** trước khi sửa.
+**Key takeaway:** the **language** defines syntax and meaning; the **standard library** supplies built-in APIs; the **runtime/implementation** loads and executes code; and the **tooling and package ecosystem** supports building, testing, distributing, and operating software. These layers interact closely yet never replace one another. Reliable software demands **sound algorithms, clear contracts, managed dependencies and versions, target compatibility, thorough testing, and resource/security controls**. When debugging an error, identify whether it lives in **source code, libraries, runtime, operating system, network, or database** before jumping to fixes.

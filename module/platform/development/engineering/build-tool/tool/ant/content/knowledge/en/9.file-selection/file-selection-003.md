@@ -1,10 +1,10 @@
-# Kết hợp includes, excludes, includesfile và excludesfile
+# Combining includes, excludes, includesfile, and excludesfile
 
-## 1. PatternSet và FileSet trong Ant
+## 1. PatternSet and FileSet in Ant
 
-Khi một task Ant cần chọn một nhóm tệp để sao chép, đóng gói, xóa hoặc xử lý, nó thường nhận một `FileSet`. FileSet xác định thư mục gốc cần quét và tập quy tắc để quyết định tệp nào được chọn.
+When an Ant task needs to select a group of files for copying, packaging, deletion, or processing, it typically accepts a `FileSet`. A FileSet specifies the root directory to scan and a set of rules determining which files are selected.
 
-Ví dụ:
+For example:
 
 ```xml
 <copy todir="build/classes">
@@ -15,30 +15,30 @@ Ví dụ:
 </copy>
 ```
 
-Trong ví dụ này, Ant quét bên dưới thư mục `src`, chọn các tệp `.properties` rồi loại những tệp nằm trong thư mục có tên `test`. Các phần tử `include` và `exclude` là cách khai báo PatternSet ngay bên trong FileSet.
+In this example, Ant scans beneath the `src` directory, selects `.properties` files, and excludes files inside directories named `test`. The `include` and `exclude` elements are a way of declaring a PatternSet directly inside a FileSet.
 
-PatternSet là tập các mẫu đường dẫn. Ant cho phép khai báo mẫu theo bốn nguồn:
+A PatternSet is a collection of path patterns. Ant allows declaring patterns from four sources:
 
-- `includes`: danh sách mẫu cần bao gồm, viết trực tiếp trong thuộc tính.
-- `excludes`: danh sách mẫu cần loại trừ, viết trực tiếp trong thuộc tính.
-- `includesfile`: đường dẫn đến tệp chứa danh sách mẫu cần bao gồm.
-- `excludesfile`: đường dẫn đến tệp chứa danh sách mẫu cần loại trừ.
+- `includes`: list of patterns to include, written directly in the attribute.
+- `excludes`: list of patterns to exclude, written directly in the attribute.
+- `includesfile`: path to a file containing a list of patterns to include.
+- `excludesfile`: path to a file containing a list of patterns to exclude.
 
-Bốn nguồn này có thể kết hợp trong cùng một FileSet hoặc PatternSet. Việc kết hợp giúp giữ quy tắc đơn giản ngay trong `build.xml` và chuyển các danh sách dài, dùng chung hoặc thay đổi theo môi trường sang các tệp cấu hình riêng.
+These four sources can be combined within the same FileSet or PatternSet. Combining them keeps simple rules directly in `build.xml` while moving long, shared, or environment-specific lists into separate configuration files.
 
-## 2. Cú pháp pattern của Ant
+## 2. Ant Pattern Syntax
 
-Pattern được so khớp với đường dẫn tương đối từ thư mục gốc của FileSet. Trong pattern, nên dùng dấu gạch chéo xuôi `/` làm dấu phân cách thư mục, kể cả khi build chạy trên Windows.
+Patterns are matched against paths relative to the FileSet's root directory. In patterns, you should use forward slashes `/` as directory separators, even when the build runs on Windows.
 
-Các ký tự đại diện quan trọng:
+Key wildcards:
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 |---|---|
-| `*` | Khớp với không hoặc nhiều ký tự trong một thành phần đường dẫn, không đi qua dấu phân cách thư mục |
-| `?` | Khớp với đúng một ký tự trong một thành phần đường dẫn |
-| `**` | Khớp với nhiều cấp thư mục, có thể là không cấp nào |
+| `*` | Matches zero or more characters within a path component, without crossing directory separators |
+| `?` | Matches exactly one character within a path component |
+| `**` | Matches multiple directory levels, including zero levels |
 
-Ví dụ, giả sử FileSet có `dir="src"` và cấu trúc thư mục như sau:
+For example, suppose a FileSet has `dir="src"` and the following directory structure:
 
 ```text
 src/
@@ -52,42 +52,42 @@ src/
     └── ApiClient.java
 ```
 
-Một số pattern thường gặp:
+Some common patterns:
 
-| Pattern | Kết quả mong muốn |
+| Pattern | Expected Result |
 |---|---|
-| `*.java` | Tệp Java ngay trong thư mục gốc `src` |
-| `**/*.java` | Tệp Java ở thư mục gốc và mọi cấp thư mục con |
-| `service/*.java` | Tệp Java ngay trong thư mục `service` |
-| `**/generated/**` | Mọi tệp bên trong thư mục `generated` ở bất kỳ cấp nào |
-| `**/*Test.java` | Tệp Java có tên kết thúc bằng `Test.java` ở mọi cấp |
-| `config/?pp.xml` | Tệp như `config/app.xml`, với một ký tự bất kỳ ở vị trí dấu `?` |
+| `*.java` | Java files directly in the root `src` directory |
+| `**/*.java` | Java files in the root directory and all subdirectory levels |
+| `service/*.java` | Java files directly in the `service` directory |
+| `**/generated/**` | All files inside a `generated` directory at any level |
+| `**/*Test.java` | Java files ending with `Test.java` at all levels |
+| `config/?pp.xml` | Files such as `config/app.xml`, with any single character at the `?` position |
 
-Điểm dễ nhầm là `*` và `**` không giống nhau. `*` không đi xuyên qua dấu phân cách thư mục; `**` được dùng khi cần khớp qua nhiều cấp thư mục. Vì thế, `*.java` chỉ chọn tệp ở gốc FileSet, còn `**/*.java` bao phủ cả cây thư mục.
+A common point of confusion is that `*` and `**` are not the same. `*` does not cross directory separators; `**` is used when matching across multiple directory levels. Therefore, `*.java` only selects files at the FileSet root, whereas `**/*.java` covers the entire directory tree.
 
-Không nên viết tiền tố thư mục của FileSet lặp lại trong pattern. Với `dir="src"`, pattern `**/*.java` đã được tính từ `src`; viết `src/**/*.java` sẽ tìm một thư mục con tên `src` bên trong thư mục gốc đó.
+Do not repeat the FileSet directory prefix inside the pattern. With `dir="src"`, the pattern `**/*.java` is already evaluated from `src`; writing `src/**/*.java` would look for a subdirectory named `src` inside that root directory.
 
-## 3. Quy tắc kết hợp include và exclude
+## 3. Rules for Combining Includes and Excludes
 
-Ant tổng hợp các mẫu include từ các nguồn include, và tổng hợp các mẫu exclude từ các nguồn exclude. Các mẫu trong cùng một nhóm có quan hệ OR:
+Ant aggregates include patterns from all include sources and aggregates exclude patterns from all exclude sources. Patterns within the same group have an OR relationship:
 
-- Một tệp chỉ cần khớp với ít nhất một include pattern để vượt qua điều kiện include.
-- Một tệp khớp với bất kỳ exclude pattern nào sẽ bị loại.
-- Exclude có hiệu lực loại trừ dù tệp đã khớp include.
-- Nếu không có include pattern nào được khai báo, phía include mặc định chấp nhận tất cả tệp trong phạm vi quét; các exclude vẫn tiếp tục được áp dụng.
+- A file only needs to match at least one include pattern to pass the include condition.
+- A file matching any exclude pattern is rejected.
+- Exclude takes effect to remove a file even if it matched an include.
+- If no include patterns are declared, the include side accepts all files within the scan scope by default; excludes still apply.
 
-Có thể biểu diễn kết quả theo logic:
+The result can be expressed logically as:
 
 ```text
-ĐƯỢC CHỌN =
-    (không có include pattern HOẶC khớp ít nhất một include)
-    VÀ
-    (không khớp bất kỳ exclude pattern nào)
+SELECTED =
+    (no include patterns OR matches at least one include)
+    AND
+    (does not match any exclude pattern)
 ```
 
-Do đó, các pattern không hoạt động theo kiểu “include sau ghi đè exclude trước” hay ngược lại. Thứ tự khai báo không làm một exclude bị vô hiệu hóa bởi một include xuất hiện sau nó. Exclude luôn loại tệp đã khớp mẫu loại trừ.
+Therefore, patterns do not work in a "later include overrides earlier exclude" manner or vice versa. Declaration order does not allow an exclude to be negated by an include appearing after it. Excludes always remove files that match an exclusion pattern.
 
-Ví dụ:
+For example:
 
 ```xml
 <fileset dir="src"
@@ -95,20 +95,20 @@ Ví dụ:
          excludes="**/*Test.java"/>
 ```
 
-Tất cả tệp Java được chọn trước, sau đó tệp có tên kết thúc bằng `Test.java` bị loại. Kết quả vẫn loại test dù tệp đó khớp `**/*.java`.
+All Java files are eligible first, then files ending with `Test.java` are excluded. The result still excludes tests even though those files match `**/*.java`.
 
-Nếu chỉ khai báo:
+If only this is declared:
 
 ```xml
 <fileset dir="src"
          excludes="**/generated/**"/>
 ```
 
-Ant chọn tất cả tệp trong phạm vi FileSet, ngoại trừ các tệp khớp đường dẫn dưới thư mục `generated`.
+Ant selects all files within the FileSet's scope, except files matching paths beneath a `generated` directory.
 
-## 4. Dùng includes và excludes trực tiếp trong build.xml
+## 4. Using includes and excludes Directly in build.xml
 
-Hai thuộc tính `includes` và `excludes` nhận danh sách pattern phân tách bằng dấu phẩy hoặc khoảng trắng. Cách này phù hợp với một số ít quy tắc ngắn, ổn định và chỉ dùng tại một vị trí.
+The `includes` and `excludes` attributes accept comma- or space-separated lists of patterns. This is suitable for a small number of short, stable rules used in only one place.
 
 ```xml
 <copy todir="build/classes">
@@ -121,7 +121,7 @@ Hai thuộc tính `includes` và `excludes` nhận danh sách pattern phân tác
 </copy>
 ```
 
-Có thể viết các mẫu ngay trên thuộc tính:
+You can also write the patterns directly in the attributes:
 
 ```xml
 <copy todir="build/classes">
@@ -131,13 +131,13 @@ Có thể viết các mẫu ngay trên thuộc tính:
 </copy>
 ```
 
-Hai cách khai báo trên có ý nghĩa tương đương trong trường hợp đơn giản. Phần tử lồng nhau thường dễ đọc hơn khi có nhiều quy tắc hoặc khi cần gắn thêm thuộc tính cho từng phần tử. Thuộc tính danh sách gọn hơn khi chỉ có vài pattern.
+These two declarations are equivalent in simple cases. Nested elements are usually easier to read when there are many rules or when you need to attach additional attributes to individual elements. List attributes are more compact when there are only a few patterns.
 
-## 5. Lưu pattern trong includesfile và excludesfile
+## 5. Storing Patterns in includesfile and excludesfile
 
-Khi danh sách pattern dài hoặc được dùng ở nhiều nơi, có thể lưu chúng trong các tệp riêng. Mỗi dòng chứa một pattern.
+When pattern lists are long or used in multiple places, you can store them in separate files. Each line contains one pattern.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ```text
 project/
@@ -153,7 +153,7 @@ project/
         └── ApiClient.java
 ```
 
-Nội dung `config/source-includes.txt`:
+Contents of `config/source-includes.txt`:
 
 ```text
 **/*.java
@@ -161,7 +161,7 @@ Nội dung `config/source-includes.txt`:
 **/*.properties
 ```
 
-Nội dung `config/source-excludes.txt`:
+Contents of `config/source-excludes.txt`:
 
 ```text
 **/generated/**
@@ -169,7 +169,7 @@ Nội dung `config/source-excludes.txt`:
 **/testdata/**
 ```
 
-Có thể nạp hai danh sách bằng thuộc tính `includesfile` và `excludesfile`:
+You can load both lists using the `includesfile` and `excludesfile` attributes:
 
 ```xml
 <copy todir="build/classes">
@@ -179,20 +179,20 @@ Có thể nạp hai danh sách bằng thuộc tính `includesfile` và `excludes
 </copy>
 ```
 
-Ant đọc các dòng trong tệp danh sách như các pattern. Các pattern vẫn được so khớp tương đối với thư mục `dir` của FileSet, không phải tương đối với thư mục chứa tệp danh sách.
+Ant reads the lines in the list files as patterns. The patterns are still matched relative to the FileSet's `dir` directory, not relative to the directory containing the list files.
 
-Cần phân biệt hai loại đường dẫn:
+You should distinguish between two types of paths:
 
-- `includesfile` và `excludesfile` trỏ đến tệp văn bản chứa quy tắc.
-- Các pattern bên trong những tệp đó mô tả đường dẫn của tệp cần chọn hoặc loại trong FileSet.
+- `includesfile` and `excludesfile` point to the text files containing the rules.
+- The patterns inside those files describe the paths of files to select or exclude in the FileSet.
 
-Vì vậy, trong ví dụ trên, `config/source-includes.txt` là đường dẫn đến file cấu hình, còn `**/*.java` là pattern được áp dụng bên trong cây `src`.
+So in the example above, `config/source-includes.txt` is the path to the configuration file, while `**/*.java` is a pattern applied inside the `src` tree.
 
-Mỗi dòng nên chứa đúng một pattern. Tránh thêm dấu nháy quanh pattern; dấu nháy có thể bị coi là ký tự của tên mẫu thay vì cú pháp bao chuỗi như trong shell. Để dễ dùng trên nhiều hệ điều hành, dùng `/` trong pattern và giữ encoding của tệp danh sách thống nhất với môi trường build.
+Each line should contain exactly one pattern. Avoid adding quotes around patterns; quotes may be treated as literal characters in the pattern name rather than string quoting syntax as in a shell. For cross-OS compatibility, use `/` in patterns and keep the list file encoding consistent with the build environment.
 
-## 6. Kết hợp cả bốn nguồn trong một FileSet
+## 6. Combining All Four Sources in One FileSet
 
-Các nguồn inline và file-based có thể được dùng cùng nhau. Ví dụ, quy tắc chính có thể nằm trong `build.xml`, còn danh sách mở rộng và danh sách loại trừ dùng chung được đặt trong file.
+Inline and file-based sources can be used together. For instance, primary rules can reside in `build.xml`, while extended lists and shared exclusion lists are placed in files.
 
 ```xml
 <copy todir="build/classes">
@@ -219,20 +219,20 @@ Các nguồn inline và file-based có thể được dùng cùng nhau. Ví dụ
 **/fixtures/**
 ```
 
-Kết quả được xác định như sau:
+The result is determined as follows:
 
-1. Pattern `**/*.java` từ thuộc tính `includes` chọn các tệp Java.
-2. Pattern `**/*.xml` và `**/*.properties` từ `extra-includes.txt` bổ sung các loại tệp cần chọn.
-3. Pattern `**/generated/**` từ thuộc tính `excludes` loại thư mục generated.
-4. Các pattern trong `common-excludes.txt` loại thêm test, test data và fixtures.
+1. The `**/*.java` pattern from the `includes` attribute selects Java files.
+2. The `**/*.xml` and `**/*.properties` patterns from `extra-includes.txt` add more file types to select.
+3. The `**/generated/**` pattern from the `excludes` attribute excludes the `generated` directory.
+4. The patterns in `common-excludes.txt` further exclude tests, test data, and fixtures.
 
-Một tệp phải khớp ít nhất một trong ba include pattern và không được khớp bất kỳ exclude pattern nào mới được giữ lại. Như vậy, các pattern include từ thuộc tính và file được cộng gộp, còn các pattern exclude cũng được cộng gộp.
+A file must match at least one of the three include patterns and must not match any exclude pattern to be kept. Thus, include patterns from attributes and files are merged together, and exclude patterns are likewise merged together.
 
-Không có khái niệm một include trong file có quyền “mở lại” tệp đã bị loại bởi exclude. Nếu một pattern exclude quá rộng, cần sửa hoặc thu hẹp chính quy tắc exclude đó.
+There is no concept of an include in a file having permission to "re-open" a file already removed by an exclude. If an exclude pattern is too broad, you need to edit or narrow that exclude rule itself.
 
-## 7. Dùng phần tử lồng nhau và PatternSet tái sử dụng
+## 7. Using Nested Elements and Reusable PatternSets
 
-Ngoài các thuộc tính trên FileSet, Ant cho phép khai báo các mẫu bằng phần tử lồng nhau. Cách này thuận tiện khi muốn nhiều nhóm pattern hoặc muốn tái sử dụng một PatternSet.
+Beyond attributes on FileSet, Ant lets you declare patterns via nested elements. This is convenient when you want multiple pattern groups or want to reuse a PatternSet.
 
 ```xml
 <patternset id="java-source-patterns">
@@ -256,17 +256,17 @@ Ngoài các thuộc tính trên FileSet, Ant cho phép khai báo các mẫu bằ
 </jar>
 ```
 
-Ở đây, PatternSet có id `java-source-patterns` chứa cả phần tử `include`, `includesfile`, `exclude` và `excludesfile`. Hai FileSet tham chiếu cùng một PatternSet nên sử dụng chung quy tắc chọn tệp.
+Here, the PatternSet with id `java-source-patterns` contains `include`, `includesfile`, `exclude`, and `excludesfile` elements. Two FileSets reference the same PatternSet and therefore share the same file selection rules.
 
-Khai báo tái sử dụng giúp tránh sao chép các pattern giống nhau giữa nhiều task. Khi quy tắc chung thay đổi, chỉ cần cập nhật một PatternSet. Tuy nhiên, cần bảo đảm thư mục gốc của các FileSet có cùng ý nghĩa tương đối; cùng một pattern có thể cho kết quả khác nếu áp dụng lên hai cây thư mục khác nhau.
+Reusable declarations avoid duplicating identical patterns across multiple tasks. When a shared rule changes, you only update one PatternSet. However, ensure that the root directories of the FileSets share the same relative structure; the same pattern can produce different results if applied to two dissimilar directory trees.
 
-Với nhóm pattern chỉ dùng một lần, khai báo trực tiếp bên trong FileSet thường dễ theo dõi hơn. Với nhóm quy tắc được dùng nhiều lần, đặt id cho PatternSet giúp build file nhất quán và ngắn gọn.
+For a pattern group used only once, declaring it directly inside the FileSet is usually easier to follow. For rules used multiple times, giving a PatternSet an `id` keeps the buildfile consistent and concise.
 
-## 8. Kết hợp pattern với các thiết lập FileSet khác
+## 8. Combining Patterns with Other FileSet Settings
 
-PatternSet quyết định tên đường dẫn nào được chấp nhận, nhưng FileSet còn có các thiết lập ảnh hưởng đến kết quả quét.
+PatternSet determines which path names are accepted, but FileSet also has settings that affect scan results.
 
-Ví dụ:
+For example:
 
 ```xml
 <fileset dir="src"
@@ -277,52 +277,52 @@ Ví dụ:
          excludes="**/generated/**"/>
 ```
 
-Một số thuộc tính thường gặp:
+Common attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `dir` | Thư mục gốc để quét |
-| `casesensitive` | Điều khiển so khớp có phân biệt chữ hoa/chữ thường; mặc định là `yes` |
-| `defaultexcludes` | Bật hoặc tắt các mẫu loại trừ mặc định của Ant; mặc định là `yes` |
-| `followsymlinks` | Điều khiển việc theo liên kết symbolic link khi quét; mặc định là `yes` |
+| `dir` | Root directory to scan |
+| `casesensitive` | Controls whether matching is case-sensitive; defaults to `yes` |
+| `defaultexcludes` | Enables or disables Ant's default exclude patterns; defaults to `yes` |
+| `followsymlinks` | Controls following symbolic links during scanning; defaults to `yes` |
 
-Các default excludes là nhóm quy tắc loại trừ được Ant áp dụng ngoài những pattern do dự án khai báo, thường để bỏ qua metadata của hệ thống quản lý phiên bản và các tệp/thư mục không nên đóng gói. Nếu một tệp không xuất hiện dù không khớp exclude tự viết, hãy xem xét thiết lập này.
+Default excludes are a group of exclusion rules applied by Ant in addition to project-declared patterns, typically to skip version control metadata and files/directories that should not be packaged. If a file does not appear even though it matches no user-written exclude, check this setting.
 
-`casesensitive` ảnh hưởng đến cách so khớp pattern với tên đường dẫn. Nếu build phải chạy nhất quán trên nhiều hệ điều hành, không nên phụ thuộc vào khác biệt hoa thường giữa filesystem. Hãy viết pattern trùng chính xác với tên thư mục và tệp trong repository.
+`casesensitive` affects how patterns match path names. If a build must run consistently across multiple operating systems, do not rely on case-sensitivity differences between filesystems. Write patterns that match the exact directory and file names in the repository.
 
-`followsymlinks` có thể ảnh hưởng đến việc các tệp được truy cập thông qua symbolic link có xuất hiện trong tập kết quả hay không. Với dự án dùng symlink, cần quyết định rõ có muốn quét theo liên kết hay không và kiểm tra trên môi trường build thực tế.
+`followsymlinks` can affect whether files accessed through symbolic links appear in the result set. For projects using symlinks, explicitly decide whether to scan across links and test in the actual build environment.
 
-Pattern chỉ là một lớp lọc. Một task cụ thể còn có thể áp dụng selector hoặc điều kiện riêng, vì vậy một tệp khớp include chưa chắc đã được task cuối cùng xử lý nếu còn bộ lọc khác.
+Patterns are only one filtering layer. A specific task may also apply its own selectors or conditions, so a file matching an include is not guaranteed to be processed by the final task if other filters exist.
 
-## 9. Những lỗi thường gặp khi kết hợp bốn nguồn
+## 9. Common Mistakes When Combining the Four Sources
 
-### Một tệp đã include nhưng vẫn không được chọn
+### An Included File Is Still Not Selected
 
-Kiểm tra toàn bộ exclude pattern, bao gồm cả thuộc tính `excludes` và file `excludesfile`. Chỉ cần khớp một mẫu loại trừ là tệp bị loại. Cũng cần xem default excludes và các selector khác nếu task có dùng.
+Check all exclude patterns, including both the `excludes` attribute and `excludesfile`. Matching a single exclude pattern removes the file. Also check default excludes and any other selectors if the task uses them.
 
-### Include trong file không bổ sung tệp như mong đợi
+### Includes in a File Do Not Add Expected Files
 
-Nếu đã có include pattern, tệp phải khớp ít nhất một pattern trong toàn bộ nhóm include. Kiểm tra đường dẫn tương đối từ `dir`, cách viết `**`, tên phần mở rộng và chữ hoa/chữ thường. Đừng giả định pattern được tính từ vị trí file `includesfile`.
+If include patterns exist, a file must match at least one pattern across the entire include group. Check the relative path from `dir`, `**` usage, extension names, and casing. Do not assume patterns are evaluated relative to the location of `includesfile`.
 
-### Tệp trong thư mục gốc không được chọn
+### Files in Subdirectories Are Not Selected
 
-Pattern `*.java` chỉ nhắm đến tệp trong thư mục gốc của FileSet. Nếu muốn lấy cả thư mục con, dùng `**/*.java`.
+The pattern `*.java` only targets files in the FileSet's root directory. If you want subdirectories as well, use `**/*.java`.
 
-### Pattern loại trừ không tác động
+### Exclude Pattern Has No Effect
 
-Đảm bảo pattern được viết tương đối với thư mục gốc, ví dụ `**/generated/**` để loại thư mục generated ở mọi cấp. Nếu chỉ viết `generated/**`, mẫu sẽ nhắm đến thư mục `generated` ở ngay cấp gốc của FileSet.
+Ensure the pattern is written relative to the root directory, e.g., `**/generated/**` to exclude a `generated` directory at any level. Writing only `generated/**` targets a `generated` directory only at the root level of the FileSet.
 
-### Tệp danh sách không được tìm thấy
+### List File Not Found
 
-Kiểm tra đường dẫn thuộc tính `includesfile` hoặc `excludesfile`, quyền đọc và thư mục làm việc khi chạy Ant. Dùng `${basedir}` hoặc đường dẫn tuyệt đối đã xác định để tránh phụ thuộc vào nơi người dùng gọi lệnh.
+Check the `includesfile` or `excludesfile` attribute path, read permissions, and the working directory when running Ant. Use `${basedir}` or a well-defined absolute path to avoid depending on where the command is invoked from.
 
-### Thay đổi file danh sách nhưng kết quả không đổi
+### List File Changed but Results Did Not Change
 
-Đảm bảo task đang dùng đúng FileSet và đúng đường dẫn file danh sách. Nếu có nhiều file cấu hình cùng tên ở các thư mục khác nhau, log đường dẫn thực tế hoặc dùng đường dẫn rõ ràng để tránh đọc nhầm file. Chạy lại task và quan sát danh sách tệp mà task xử lý.
+Verify that the task uses the right FileSet and the right list file path. If multiple config files with the same name exist in different directories, log the actual path or use explicit paths to avoid reading the wrong file. Re-run the task and observe the list of files the task processes.
 
-## 10. Kiểm tra tập tệp được chọn
+## 10. Inspecting the Selected File Set
 
-Khi các quy tắc trở nên phức tạp, nên quan sát danh sách kết quả trước khi dùng FileSet để đóng gói hoặc xóa dữ liệu. Có thể dùng `pathconvert` để chuyển tập đường dẫn thành một property rồi in ra:
+When rules become complex, inspect the resulting list before using the FileSet to package or delete data. You can use `pathconvert` to turn the path set into a property and print it:
 
 ```xml
 <target name="show-selected-files">
@@ -338,26 +338,25 @@ Khi các quy tắc trở nên phức tạp, nên quan sát danh sách kết qu�
 </target>
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant show-selected-files
 ```
 
-Kết quả giúp xác nhận pattern thực tế đang chọn những đường dẫn nào. Nếu danh sách trống hoặc thiếu tệp, có thể kiểm tra lần lượt include, exclude, đường dẫn gốc, default excludes và tên file cấu hình.
+The output confirms which paths the patterns actually select. If the list is empty or missing files, you can check includes, excludes, the root path, default excludes, and configuration filenames one by one.
 
-Với task `copy`, cũng có thể bật thuộc tính `verbose="true"` để quan sát các tệp được sao chép. Nên kiểm tra tập tệp trên một thư mục thử nghiệm trước khi áp dụng pattern mới vào task có tác động lớn như xóa hoặc đóng gói phát hành.
+With the `copy` task, you can also enable `verbose="true"` to observe which files are copied. Test the file set against a test directory before applying new patterns to high-impact tasks like deletion or release packaging.
 
-## 11. Nguyên tắc tổ chức quy tắc chọn tệp
+## 11. Principles for Organizing File Selection Rules
 
-- Đặt các pattern ngắn và đặc thù của một task ngay trong `build.xml`.
-- Chuyển danh sách dài hoặc được nhiều task dùng chung sang `includesfile` và `excludesfile`.
-- Dùng include để xác định tập tệp cần xử lý, sau đó dùng exclude để loại các ngoại lệ; nhớ rằng chỉ cần khớp một exclude là tệp bị loại.
-- Giữ pattern tương đối với thư mục gốc FileSet và dùng `/` làm dấu phân cách.
-- Tách file include và exclude theo mục đích rõ ràng, ví dụ danh sách loại tệp nguồn, tài nguyên runtime, test và generated.
-- Tái sử dụng PatternSet có id khi nhiều task cần cùng một quy tắc và cùng ý nghĩa thư mục gốc.
-- Kiểm tra danh sách tệp kết quả trước khi đưa quy tắc mới vào quy trình đóng gói hoặc xóa.
-- Tránh đưa secret hoặc thông tin môi trường nhạy cảm vào file pattern; các file này chỉ nên chứa quy tắc chọn đường dẫn.
+- Put short, task-specific patterns directly in `build.xml`.
+- Move long lists or lists shared across multiple tasks into `includesfile` and `excludesfile`.
+- Use includes to define the target set of files, then excludes to remove exceptions; remember that matching just one exclude removes a file.
+- Keep patterns relative to the FileSet root directory and use `/` as the separator.
+- Separate include and exclude files by clear purpose, such as source file lists, runtime resources, tests, and generated files.
+- Reuse an identified PatternSet when multiple tasks need the same rules and the same root directory layout.
+- Inspect the resulting file list before putting new rules into packaging or deletion workflows.
+- Avoid putting secrets or sensitive environment information into pattern files; these files should only contain path selection rules.
 
-`includes` và `includesfile` hợp nhất các mẫu cần chọn; `excludes` và `excludesfile` hợp nhất các mẫu cần loại. Ant chọn tệp khớp ít nhất một include (hoặc tất cả tệp nếu không có include) rồi loại mọi tệp khớp bất kỳ exclude nào. Nắm rõ cách kết hợp này giúp quản lý danh sách tệp lớn, chia sẻ quy tắc giữa các task và tránh đóng gói nhầm tài nguyên.
-
+`includes` and `includesfile` merge the patterns to include; `excludes` and `excludesfile` merge the patterns to exclude. Ant selects files matching at least one include (or all files if no includes exist) and then removes any file matching any exclude. Understanding how these combine helps manage large file lists, share rules across tasks, and avoid accidentally packaging unwanted resources.

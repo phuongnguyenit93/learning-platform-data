@@ -1,12 +1,12 @@
-# Nested và Reverse Nested aggregation
+# Nested and Reverse Nested Aggregation
 
-Khi document chứa một mảng object có quan hệ giữa các thuộc tính trong cùng phần tử, aggregation thông thường có thể đếm sai vì Elasticsearch mặc định flatten object array. Mapping `nested` giữ từng phần tử như một nested document riêng, giúp query và aggregation bảo toàn quan hệ đó. **Nested aggregation** đi từ document cha vào phạm vi nested document; **reverse_nested aggregation** đi ngược từ nested document về document cha hoặc một nested ancestor để đếm và phân tích dữ liệu ở cấp cha.
+When a document contains an array of objects with relationships between attributes within the same element, regular aggregations can miscount because Elasticsearch flattens object arrays by default. A `nested` mapping stores each element as a separate nested document, allowing queries and aggregations to preserve that relationship. A **nested aggregation** steps from the parent document into the nested document scope; a **reverse_nested aggregation** steps back from nested documents to the parent document or a nested ancestor to count and analyze data at the parent level.
 
-Bài học thuộc chương **Aggregation nâng cao** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung sử dụng ví dụ sản phẩm có nhiều biến thể (màu, kích thước, giá, tình trạng hàng) để giải thích nested mapping, phạm vi dữ liệu của aggregation, cách kết hợp `nested`, `filter`, `terms`, metric aggregation và `reverse_nested`. Bài cũng chỉ ra lỗi đếm nhầm nested document thành sản phẩm, cách lọc lại nested children trong aggregation, giới hạn hiệu năng và cách tích hợp với Java API Client/Spring Data Elasticsearch.
+This lesson belongs to the **Advanced Aggregations** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. It uses an example of products with multiple variants (color, size, price, stock availability) to explain nested mappings, aggregation data scopes, and how to combine `nested`, `filter`, `terms`, metric aggregations, and `reverse_nested`. It also highlights common mistakes such as counting nested documents as products, how to re-filter nested children inside aggregations, performance limits, and integration with the Java API Client and Spring Data Elasticsearch.
 
-## 1. Vì sao cần nested?
+## 1. Why is nested needed?
 
-Giả sử một sản phẩm có hai biến thể:
+Suppose a product has two variants:
 
 ~~~json
 {
@@ -19,13 +19,13 @@ Giả sử một sản phẩm có hai biến thể:
 }
 ~~~
 
-Nghiệp vụ có thể hỏi: **có sản phẩm nào vừa có biến thể màu đen, vừa có size L không?** Với một mảng object được mapping kiểu `object` thông thường, Elasticsearch flatten các giá trị của từng field. Điều kiện màu đen có thể khớp phần tử thứ nhất, còn size L khớp phần tử thứ hai; query có thể trả sản phẩm dù không có biến thể nào đồng thời thỏa cả hai điều kiện.
+A business query might ask: **are there any products that have a variant that is both black and size L?** With an array of objects mapped as a regular `object` type, Elasticsearch flattens the values of each field. The black color condition can match the first element while size L matches the second element; the query can return the product even though no single variant satisfies both conditions simultaneously.
 
-Đây là vấn đề mất quan hệ giữa các thuộc tính thuộc cùng một object array.
+This is the problem of losing relationships between attributes belonging to the same object in an array.
 
-### 1.1. Object array thông thường bị flatten
+### 1.1. Regular object arrays get flattened
 
-Với mapping mặc định:
+With the default mapping:
 
 ~~~json
 {
@@ -40,18 +40,18 @@ Với mapping mặc định:
 }
 ~~~
 
-Elasticsearch có thể lập chỉ mục các giá trị như các tập độc lập:
+Elasticsearch indexes the values as independent sets:
 
 ~~~text
 variants.color = [black, red]
 variants.size  = [S, L]
 ~~~
 
-Quan hệ “black thuộc size S” và “red thuộc size L” không còn được bảo toàn trong cách query object thông thường. Một bool query kết hợp `color=black` và `size=L` có thể khớp parent document vì hai giá trị đều tồn tại, dù chúng đến từ hai object khác nhau.
+The relationships "black goes with size S" and "red goes with size L" are no longer preserved in regular object querying. A `bool` query combining `color=black` and `size=L` can match the parent document because both values exist, even though they come from different objects.
 
-### 1.2. Nested giữ quan hệ giữa các phần tử
+### 1.2. Nested preserves relationships between elements
 
-Khi khai báo `variants` là kiểu `nested`:
+When `variants` is declared with type `nested`:
 
 ~~~json
 {
@@ -68,7 +68,7 @@ Khi khai báo `variants` là kiểu `nested`:
 }
 ~~~
 
-Mỗi phần tử trong mảng được lập chỉ mục như một nested document riêng, có liên kết nội bộ với document cha. Lúc này, điều kiện màu và size được đánh giá trên cùng một nested document nếu đặt trong cùng một `nested` query.
+Each element in the array is indexed as a separate nested document with an internal link to its parent document. Now, the color and size conditions are evaluated on the same nested document when placed inside the same `nested` query.
 
 ~~~mermaid
 flowchart TB
@@ -79,13 +79,13 @@ flowchart TB
     V2 --> B["color=red, size=L"]
 ~~~
 
-Nested document là document nội bộ trong Lucene, không phải một Elasticsearch document độc lập có thể tìm trực tiếp bằng ID riêng. Search result thông thường vẫn trả parent document; nested query/aggregation làm việc với các nested document liên quan.
+A nested document is an internal Lucene document, not an independent Elasticsearch document that can be searched directly by its own ID. Regular search results still return the parent document; `nested` queries and aggregations operate on the associated nested documents.
 
-## 2. Nested query và nested aggregation giải quyết hai việc khác nhau
+## 2. Nested query and nested aggregation solve two different problems
 
-`nested` query chọn **parent document** dựa trên điều kiện trong nested object. `nested` aggregation chuyển phạm vi aggregation từ parent document sang các nested document thuộc những parent đã được chọn.
+A `nested` query selects **parent documents** based on conditions inside nested objects. A `nested` aggregation shifts the aggregation scope from the parent documents to the nested documents belonging to those selected parents.
 
-Ví dụ query tìm sản phẩm có ít nhất một variant màu đỏ:
+Example query to find products with at least one red variant:
 
 ~~~http
 GET /products/_search
@@ -105,9 +105,9 @@ Content-Type: application/json
 }
 ~~~
 
-Request trả về parent product nếu có ít nhất một nested variant thỏa `color=red`.
+The request returns parent products if they have at least one nested variant matching `color=red`.
 
-Aggregation đi vào nested path:
+An aggregation stepping into the nested path:
 
 ~~~http
 GET /products/_search
@@ -137,19 +137,19 @@ Content-Type: application/json
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-1. Query cấp root chọn các sản phẩm thuộc category `audio`.
-2. Nested aggregation đi vào `variants`.
-3. `terms` nhóm các nested document theo `variants.color`.
+1. The root-level query selects products in the `audio` category.
+2. The nested aggregation enters `variants`.
+3. `terms` groups the nested documents by `variants.color`.
 
-Điểm quan trọng: **nested aggregation nhìn thấy tất cả nested variant thuộc các parent đã qua query cấp root**. Nếu root query có nested query lọc variant màu đỏ, điều đó chỉ chọn parent product có ít nhất một variant màu đỏ; khi aggregation đi vào `variants`, nó vẫn có thể thấy cả các sibling variant màu đen, xanh hoặc màu khác của những parent đó.
+Key point: **a nested aggregation sees all nested variants belonging to the parents that passed the root-level query**. If the root query contains a nested query filtering for red variants, that only selects parent products that have at least one red variant; when the aggregation enters `variants`, it can still see the black, blue, or other color sibling variants of those parents.
 
-Nếu chỉ muốn aggregate các nested child đã thỏa điều kiện cụ thể, phải thêm một `filter` sub-aggregation bên trong nested aggregation. Phần 6 sẽ thực hành lỗi thường gặp này.
+If you only want to aggregate the nested children that match a specific condition, you must add a `filter` sub-aggregation inside the nested aggregation. Section 6 demonstrates this common mistake.
 
-## 3. Reverse nested aggregation: quay lại document cha
+## 3. Reverse nested aggregation: returning to the parent document
 
-Sau khi nhóm nested document, nhiều báo cáo cần biết số **sản phẩm cha duy nhất** có biến thể thuộc mỗi bucket. `reverse_nested` chuyển aggregation từ nested scope về parent scope.
+After grouping nested documents, many reports need the count of **unique parent products** that have a variant in each bucket. `reverse_nested` switches the aggregation from the nested scope back to the parent scope.
 
 ~~~http
 GET /products/_search
@@ -183,20 +183,20 @@ Content-Type: application/json
 flowchart TD
     A["Root scope: products"] -->|nested path=variants| B["Nested scope: variants"]
     B --> C["terms: by_color"]
-    C -->|reverse_nested| D["Quay lại parent product"]
-    D --> E["Đếm sản phẩm duy nhất theo màu"]
+    C -->|reverse_nested| D["Return to parent product"]
+    D --> E["Count unique products by color"]
 ~~~
 
-Ở mỗi bucket màu:
+In each color bucket:
 
-- `by_color.doc_count` đếm số nested variant có màu đó.
-- `products.doc_count` đếm số parent product duy nhất có ít nhất một variant trong bucket đó.
+- `by_color.doc_count` counts the number of nested variants with that color.
+- `products.doc_count` counts the number of unique parent products that have at least one variant in that bucket.
 
-Hai con số có thể khác nhau. Một sản phẩm có ba biến thể màu đen đóng góp ba nested document vào bucket `black`, nhưng chỉ đóng góp một parent product vào `products.doc_count`.
+The two numbers can differ. A product with three black variants contributes three nested documents to the `black` bucket, but contributes only one parent product to `products.doc_count`.
 
-### 3.1. Reverse nested mặc định về root
+### 3.1. Reverse nested defaults to the root
 
-Khi khai báo:
+When declared as:
 
 ~~~json
 {
@@ -204,13 +204,13 @@ Khi khai báo:
 }
 ~~~
 
-Elasticsearch quay về root document scope (document cha gốc của nested path hiện tại). Đây là trường hợp phổ biến khi nested object nằm trực tiếp dưới root, ví dụ `variants`.
+Elasticsearch returns to the root document scope (the root parent document of the current nested path). This is the common case when the nested object sits directly under the root, such as `variants`.
 
-### 3.2. Reverse nested về một nested ancestor
+### 3.2. Reverse nested to a nested ancestor
 
-Với nested mapping nhiều tầng, `reverse_nested` có thể chỉ định `path` để quay về một nested ancestor hợp lệ. Path phải là nested object cha của nested scope hiện tại; không thể nhảy sang nested sibling hoặc một nhánh không phải ancestor.
+With multi-level nested mappings, `reverse_nested` can specify a `path` to return to a valid nested ancestor. The path must be an ancestor nested object of the current nested scope; you cannot jump to a nested sibling or a non-ancestor branch.
 
-Ví dụ mapping:
+Example mapping:
 
 ~~~json
 {
@@ -233,7 +233,7 @@ Ví dụ mapping:
 }
 ~~~
 
-Nếu aggregation đang ở path `reviews.comments`, có thể dùng:
+If the aggregation is currently at path `reviews.comments`, you can use:
 
 ~~~json
 {
@@ -243,13 +243,13 @@ Nếu aggregation đang ở path `reviews.comments`, có thể dùng:
 }
 ~~~
 
-để quay về nested review tương ứng. Nếu bỏ `path`, aggregation quay về root document. Không thể chỉ định một path nested bất kỳ; nó phải nằm trên đường ancestor của nested scope hiện tại.
+to return to the corresponding nested review. If `path` is omitted, the aggregation returns to the root document. You cannot specify an arbitrary nested path; it must lie on the ancestor chain of the current nested scope.
 
-## 4. Hiểu đúng doc_count trong nested aggregation
+## 4. Reading doc_count correctly in nested aggregations
 
-`doc_count` luôn phải được đọc theo **scope của aggregation chứa bucket**.
+`doc_count` must always be read according to the **scope of the aggregation containing the bucket**.
 
-Giả sử dữ liệu:
+Suppose the data is:
 
 | Product | Variants |
 | --- | --- |
@@ -257,29 +257,29 @@ Giả sử dữ liệu:
 | P2 | black/S, blue/M |
 | P3 | red/S |
 
-Nested aggregation theo màu có thể trả:
+A nested aggregation by color returns:
 
-| Bucket | `doc_count` ở nested scope | `reverse_nested.doc_count` |
+| Bucket | `doc_count` at nested scope | `reverse_nested.doc_count` |
 | --- | ---: | ---: |
 | black | 3 variants | 2 products |
 | red | 2 variants | 2 products |
 | blue | 1 variant | 1 product |
 
-Không thể gọi `by_color.doc_count` là “số sản phẩm màu đen” vì nó đếm nested variant. Muốn đếm parent product, đọc `products.doc_count` sau `reverse_nested`.
+You cannot call `by_color.doc_count` "the number of black products" because it counts nested variants. To count parent products, read `products.doc_count` after `reverse_nested`.
 
-### 4.1. Reverse nested loại trùng parent trong bucket
+### 4.1. Reverse nested deduplicates parents within a bucket
 
-Một parent có thể có nhiều nested child cùng thỏa điều kiện. Khi reverse về parent scope, Elasticsearch chỉ tính parent document một lần trong scope đó. Vì vậy:
+A parent can have multiple nested children matching the condition. When reversing to the parent scope, Elasticsearch counts each parent document only once in that scope. Therefore:
 
-- Một sản phẩm có 5 variant màu đen: nested count tăng 5.
-- Parent product count trong bucket black tăng 1.
-- Nếu sản phẩm có cả variant black và red, nó có thể được tính một lần trong bucket black và một lần trong bucket red.
+- A product with 5 black variants increases the nested count by 5.
+- The parent product count in the `black` bucket increases by 1.
+- If a product has both black and red variants, it is counted once in the `black` bucket and once in the `red` bucket.
 
-Đây là số lượng parent duy nhất **trong từng bucket**, không phải số sản phẩm duy nhất trên toàn bộ mọi bucket cộng lại. Tổng `reverse_nested.doc_count` qua các bucket có thể lớn hơn số root product vì một product có thể xuất hiện ở nhiều bucket.
+This is the count of unique parents **within each bucket**, not the total number of unique products across all buckets combined. The sum of `reverse_nested.doc_count` across buckets can exceed the number of root products because a single product can appear in multiple buckets.
 
-### 4.2. Count theo nested và metric ở root scope
+### 4.2. Nested counts and metrics at the root scope
 
-Sau `reverse_nested`, các aggregation con hoạt động trên parent document. Ví dụ:
+After `reverse_nested`, child aggregations operate on the parent documents. For example:
 
 ~~~json
 {
@@ -301,9 +301,9 @@ Sau `reverse_nested`, các aggregation con hoạt động trên parent document.
 }
 ~~~
 
-Ở đây `brand` và `rating` là field của root product. Chúng có thể được aggregate vì scope đã quay về root.
+Here `brand` and `rating` are fields on the root product. They can be aggregated because the scope has returned to the root.
 
-Ngược lại, nếu muốn tính trung bình giá variant, hãy đặt `avg` trước `reverse_nested`, khi aggregation vẫn ở nested scope:
+Conversely, if you want to compute the average variant price, place `avg` before `reverse_nested`, while the aggregation is still in the nested scope:
 
 ~~~json
 {
@@ -315,16 +315,16 @@ Ngược lại, nếu muốn tính trung bình giá variant, hãy đặt `avg` t
 }
 ~~~
 
-Field phải thuộc đúng scope và có mapping numeric phù hợp.
+The field must belong to the right scope and have an appropriate numeric mapping.
 
-## 5. Nested aggregation với nhiều tầng sub-aggregation
+## 5. Nested aggregation with multiple sub-aggregation levels
 
-Một báo cáo thực tế có thể cần:
+A real-world report might need:
 
-- Số variant theo màu.
-- Giá trung bình của variant trong từng màu.
-- Số sản phẩm cha duy nhất có variant của màu đó.
-- Phân bố thương hiệu của các sản phẩm cha này.
+- The number of variants per color.
+- The average price of variants in each color.
+- The number of unique parent products with a variant of that color.
+- The brand distribution of those parent products.
 
 ~~~http
 GET /products/_search
@@ -373,21 +373,21 @@ Content-Type: application/json
 }
 ~~~
 
-Cách đọc:
+How to read it:
 
-1. `variants.doc_count`: tổng nested variant thuộc các parent đã được query chọn.
-2. `by_color.buckets[*].doc_count`: số variant trong từng màu.
-3. `avg_variant_price.value`: giá trung bình của variant trong bucket màu.
-4. `products.doc_count`: số parent product duy nhất có variant trong bucket màu.
-5. `products.by_brand.buckets`: phân bố thương hiệu trên các parent product đó.
+1. `variants.doc_count`: total nested variants belonging to the parents selected by the query.
+2. `by_color.buckets[*].doc_count`: number of variants in each color.
+3. `avg_variant_price.value`: average price of variants in the color bucket.
+4. `products.doc_count`: number of unique parent products that have a variant in the color bucket.
+5. `products.by_brand.buckets`: brand distribution across those parent products.
 
-Đây là ví dụ về **chuyển scope qua lại**: root → nested → bucket nested → root → bucket root.
+This is an example of **switching scopes back and forth**: root → nested → nested bucket → root → root bucket.
 
-## 6. Lọc nested child trong aggregation
+## 6. Filtering nested children inside an aggregation
 
-Đây là điểm dễ gây sai số nhất khi kết hợp nested query và nested aggregation.
+This is the most error-prone area when combining nested queries and nested aggregations.
 
-Giả sử top-level query tìm sản phẩm có ít nhất một variant màu đỏ:
+Suppose the top-level query finds products that have at least one red variant:
 
 ~~~json
 {
@@ -404,9 +404,9 @@ Giả sử top-level query tìm sản phẩm có ít nhất một variant màu �
 }
 ~~~
 
-Query này chọn parent product có ít nhất một nested child màu đỏ. Nhưng khi aggregation đi vào `variants`, nó có thể nhìn thấy **tất cả variant của parent đã chọn**, không chỉ variant màu đỏ.
+This query selects parent products that have at least one red nested child. However, when the aggregation enters `variants`, it sees **all variants of the selected parents**, not just the red ones.
 
-Nếu aggregation chỉ cần đếm variant màu đỏ, phải lọc trong nested scope:
+If the aggregation should only count red variants, you must filter inside the nested scope:
 
 ~~~http
 GET /products/_search
@@ -455,16 +455,16 @@ Content-Type: application/json
 }
 ~~~
 
-Hai bộ lọc có vai trò riêng:
+The two filters serve distinct roles:
 
-- Nested query ở top level chọn parent product cần xuất hiện trong kết quả.
-- Filter aggregation bên trong `variants` chọn đúng nested child dùng cho thống kê.
+- The top-level `nested` query selects which parent products appear in the results.
+- The `filter` aggregation inside `variants` selects the specific nested children to include in statistics.
 
-Nếu chỉ cần aggregation mà không cần hits, đôi khi có thể bỏ nested query ở top level và lọc toàn bộ điều kiện trong nested aggregation. Lựa chọn phụ thuộc API cần trả hits, total và aggregation trên cùng tập dữ liệu hay không.
+If you only need aggregations and not hits, you can sometimes omit the top-level nested query and filter all conditions inside the nested aggregation. The choice depends on whether the API needs to return hits, total, and aggregations over the same dataset.
 
-### 6.1. Lỗi lọc parent nhưng thống kê toàn bộ child
+### 6.1. Mistake: filtering parents while aggregating all children
 
-Ví dụ product P1 có:
+For example, product P1 has:
 
 ~~~json
 {
@@ -475,22 +475,22 @@ Ví dụ product P1 có:
 }
 ~~~
 
-Top-level nested query `color=red` chọn P1. Nếu nested aggregation sau đó nhóm màu mà không có filter sub-aggregation, cả `red` và `black` đều có thể xuất hiện vì aggregation thu thập tất cả nested variant của P1. Điều này đúng theo scope semantics, nhưng thường khác điều người viết query mong muốn.
+The top-level nested query `color=red` selects P1. If the subsequent nested aggregation groups by color without a `filter` sub-aggregation, both `red` and `black` appear because the aggregation collects all nested variants of P1. This is correct according to scope semantics, though often different from what the query author intended.
 
-### 6.2. Lọc parent và lọc child là hai điều kiện khác nhau
+### 6.2. Filtering parents and filtering children are two different conditions
 
-| Mục tiêu | Vị trí điều kiện |
+| Goal | Condition placement |
 | --- | --- |
-| Chỉ trả parent product có ít nhất một variant màu đỏ | Top-level `nested` query |
-| Chỉ đếm variant màu đỏ | `filter` sub-aggregation bên trong nested aggregation |
-| Vừa chỉ trả parent phù hợp, vừa chỉ thống kê child phù hợp | Dùng cả hai |
-| Chỉ thống kê variant đỏ trên toàn bộ index, không cần hits | Có thể chỉ dùng nested aggregation + filter |
+| Only return parent products with at least one red variant | Top-level `nested` query |
+| Only count red variants | `filter` sub-aggregation inside the nested aggregation |
+| Both return matching parents and aggregate only matching children | Use both |
+| Only aggregate red variants across the index without hits | Can use nested aggregation + filter alone |
 
-Không đưa filter nested lên top-level `bool.filter` dưới dạng field path trực tiếp. Điều kiện trên nested object cần dùng `nested` query ở root scope hoặc filter aggregation sau khi đã vào nested scope.
+Do not place nested filters into top-level `bool.filter` using direct field paths. Conditions on nested objects require a `nested` query in the root scope or a `filter` aggregation after entering the nested scope.
 
-## 7. Ví dụ hoàn chỉnh: sản phẩm và biến thể
+## 7. Complete example: products and variants
 
-Ta xây một index catalog có các trường root và nested:
+We build a catalog index with root and nested fields:
 
 ~~~http
 PUT /catalog-nested-lab
@@ -519,7 +519,7 @@ Content-Type: application/json
 }
 ~~~
 
-Lập chỉ mục ba sản phẩm:
+Index three products:
 
 ~~~http
 POST /catalog-nested-lab/_bulk?refresh=wait_for
@@ -533,7 +533,7 @@ Content-Type: application/x-ndjson
 {"product_id":"p-3","name":"Balo City","brand":"acme","category":"accessory","rating":4.8,"variants":[{"sku":"C-BLK-20","color":"black","size":"20L","price":450000,"available":true},{"sku":"C-GRN-20","color":"green","size":"20L","price":470000,"available":true}]}
 ~~~
 
-### 7.1. Đếm variant theo màu và số product duy nhất
+### 7.1. Count variants by color and unique products
 
 ~~~http
 GET /catalog-nested-lab/_search
@@ -564,17 +564,17 @@ Content-Type: application/json
 }
 ~~~
 
-Kết quả mong đợi theo dữ liệu lab:
+Expected results from the lab data:
 
-| Màu | Nested variant (`by_color.doc_count`) | Product duy nhất (`products.doc_count`) |
+| Color | Nested variants (`by_color.doc_count`) | Unique products (`products.doc_count`) |
 | --- | ---: | ---: |
 | black | 4 | 3 |
 | red | 2 | 2 |
 | green | 1 | 1 |
 
-P1 có hai variant black nhưng chỉ là một product trong bucket black. P2 có một variant black; P3 có một variant black. Vì vậy bucket black đếm 4 nested document nhưng 3 parent product.
+P1 has two black variants but counts as only one product in the `black` bucket. P2 has one black variant; P3 has one black variant. Thus the `black` bucket counts 4 nested documents and 3 parent products.
 
-### 7.2. Chỉ thống kê variant còn hàng
+### 7.2. Aggregate only in-stock variants
 
 ~~~http
 GET /catalog-nested-lab/_search
@@ -618,15 +618,15 @@ Content-Type: application/json
 }
 ~~~
 
-Kết quả:
+Results:
 
-- Black còn hàng: 4 nested variant, 3 product cha.
-- Red còn hàng: 1 nested variant, 1 product cha.
-- Green còn hàng: 1 nested variant, 1 product cha.
+- In-stock black: 4 nested variants, 3 parent products.
+- In-stock red: 1 nested variant, 1 parent product.
+- In-stock green: 1 nested variant, 1 parent product.
 
-Variant red của P1 không được tính vì `available=false`.
+P1's red variant is excluded because `available=false`.
 
-### 7.3. Chọn sản phẩm có variant đỏ còn hàng và chỉ thống kê variant phù hợp
+### 7.3. Select products with an in-stock red variant and aggregate only matching variants
 
 ~~~http
 GET /catalog-nested-lab/_search
@@ -699,11 +699,11 @@ Content-Type: application/json
 }
 ~~~
 
-Chỉ P2 được trả về vì P1 có variant red nhưng không còn hàng. Aggregation cũng lọc lại nested children để chỉ đếm variant red còn hàng. Bucket size `M` có một nested variant; reverse nested quay về P2; brand tương ứng là `nova`.
+Only P2 is returned because P1 has a red variant that is out of stock. The aggregation also filters nested children to count only in-stock red variants. The size `M` bucket has one nested variant; `reverse_nested` returns to P2; the corresponding brand is `nova`.
 
-## 8. Nested aggregation nhiều tầng
+## 8. Multi-level nested aggregations
 
-Một số mô hình có nested object nằm bên trong nested object, ví dụ review có nhiều comment:
+Some models have nested objects inside other nested objects, such as reviews containing multiple comments:
 
 ~~~json
 {
@@ -727,17 +727,17 @@ Một số mô hình có nested object nằm bên trong nested object, ví dụ 
 }
 ~~~
 
-Đường đi của scope:
+Scope traversal path:
 
 ~~~mermaid
 flowchart TD
     P["Root product"] --> R["Nested reviews"]
     R --> C["Nested reviews.comments"]
     C -->|reverse_nested path=reviews| R
-    C -->|reverse_nested không path| P
+    C -->|reverse_nested without path| P
 ~~~
 
-Ví dụ aggregation:
+Example aggregation:
 
 ~~~json
 {
@@ -782,30 +782,30 @@ Ví dụ aggregation:
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `comments` đi từ nested review vào nested comment.
-- `review_level` quay về nested `reviews` ancestor để aggregate `reviews.rating`.
-- `product_level` quay về root product.
+- `comments` steps from nested `reviews` into nested `reviews.comments`.
+- `review_level` returns to the nested `reviews` ancestor to aggregate `reviews.rating`.
+- `product_level` returns to the root product.
 
-Để dùng `reverse_nested.path`, path phải là nested ancestor của scope hiện tại. Không thể dùng `path: "reviews"` nếu aggregation hiện tại không nằm bên trong `reviews.comments`.
+To use `reverse_nested.path`, the path must be a nested ancestor of the current scope. You cannot use `path: "reviews"` if the current aggregation is not inside `reviews.comments`.
 
-Nested nhiều tầng làm tăng độ phức tạp mapping, query và aggregation. Chỉ sử dụng khi dữ liệu thực sự cần giữ quan hệ lồng nhau; nếu báo cáo thường xuyên phải đi qua nhiều tầng, cân nhắc thiết kế document phẳng hoặc materialized view phù hợp.
+Deeply nested structures increase the complexity of mappings, queries, and aggregations. Only use them when the data genuinely needs to preserve nested relationships; if reports frequently traverse multiple levels, consider a flat document design or an appropriate materialized view.
 
-## 9. Nested aggregation với metric aggregation
+## 9. Nested aggregations with metric aggregations
 
-Các metric aggregation có thể được đặt ở scope phù hợp:
+Metric aggregations can be placed in the appropriate scope:
 
-| Nhu cầu | Scope | Aggregation |
+| Requirement | Scope | Aggregation |
 | --- | --- | --- |
-| Giá trung bình của từng variant | Nested | `avg` trên `variants.price` |
-| Giá thấp nhất trong các variant | Nested | `min` trên `variants.price` |
-| Tổng tồn kho theo variant | Nested | `sum` trên `variants.stock` |
-| Điểm rating trung bình của product | Root | `avg` trên `rating` sau reverse_nested |
-| Số product duy nhất theo màu | Root sau reverse_nested | `reverse_nested.doc_count` |
-| Phân bố brand trong nhóm product | Root sau reverse_nested | `terms` trên `brand` |
+| Average price across variants | Nested | `avg` on `variants.price` |
+| Minimum price among variants | Nested | `min` on `variants.price` |
+| Total stock across variants | Nested | `sum` on `variants.stock` |
+| Average rating of products | Root | `avg` on `rating` after `reverse_nested` |
+| Unique products per color | Root after `reverse_nested` | `reverse_nested.doc_count` |
+| Brand distribution among those products | Root after `reverse_nested` | `terms` on `brand` |
 
-Ví dụ kết hợp min/max/avg giá variant và rating của product:
+Example combining min/max/avg variant price and product rating:
 
 ~~~json
 {
@@ -843,113 +843,113 @@ Ví dụ kết hợp min/max/avg giá variant và rating của product:
 }
 ~~~
 
-`price_stats` tính trên nested variant trong bucket màu; `avg_product_rating` tính trên parent product duy nhất sau reverse nested. Không đặt metric ở sai scope nếu muốn kết quả có ý nghĩa nghiệp vụ.
+`price_stats` is computed over the nested variants in the color bucket; `avg_product_rating` is computed over the unique parent products after `reverse_nested`. Do not place metrics in the wrong scope if you want business-meaningful results.
 
-## 10. Nested terms aggregation và độ chính xác bucket
+## 10. Nested terms aggregation and bucket accuracy
 
-`terms` aggregation trên nested field có cùng những vấn đề phân phối bucket như `terms` aggregation thông thường:
+A `terms` aggregation on a nested field has the same distributed bucket issues as a regular `terms` aggregation:
 
-- `size` quyết định số bucket tối đa được trả về.
-- `shard_size` ảnh hưởng số candidate bucket mỗi shard gửi về coordinating node.
-- `sum_other_doc_count` cho biết số document thuộc các bucket không được trả trong top buckets.
-- `doc_count_error_upper_bound` có thể giúp đánh giá sai số đếm trong một số cấu hình terms aggregation.
+- `size` determines the maximum number of buckets returned.
+- `shard_size` affects how many candidate buckets each shard sends to the coordinating node.
+- `sum_other_doc_count` indicates how many documents belong to buckets not returned in the top buckets.
+- `doc_count_error_upper_bound` helps assess count approximation error in certain terms aggregation configurations.
 
-Khi dữ liệu phân bố trên nhiều shard và cardinality cao, bucket top ở từng shard có thể không trùng với bucket top toàn cluster. Nếu số đếm cần độ chính xác cao, hãy xem xét tăng `shard_size` có kiểm soát, chọn chiến lược aggregation phù hợp hoặc dùng composite aggregation để duyệt tất cả bucket theo trang.
+When data is distributed across multiple shards with high cardinality, the top buckets on each shard may not match the global top buckets across the cluster. If high count accuracy is needed, consider increasing `shard_size` carefully, choosing an appropriate aggregation strategy, or using a `composite` aggregation to paginate through all buckets.
 
-`reverse_nested.doc_count` cũng nằm trong cây aggregation của bucket; hãy đọc đúng node và scope. Không cộng các parent count từ nhiều bucket rồi coi đó là số root document duy nhất toàn cục vì một parent có thể xuất hiện ở nhiều bucket.
+`reverse_nested.doc_count` also lives inside each bucket's aggregation tree; read the right node and scope. Do not sum parent counts across multiple buckets and treat that as the global unique root document count, because a single parent can appear in multiple buckets.
 
-## 11. Nested query kết hợp với aggregation và post_filter
+## 11. Combining nested queries with aggregations and post_filter
 
-Một trang catalog có thể cần:
+A catalog page might need:
 
-- Hits chỉ gồm sản phẩm có variant còn hàng.
-- Facet màu đếm các variant còn hàng của các sản phẩm đó.
-- Facet brand đếm product cha.
+- Hits containing only products with an in-stock variant.
+- A color facet counting in-stock variants of those products.
+- A brand facet counting parent products.
 
-Có thể đặt điều kiện root-level trong `query`, nested condition để chọn parent, và filter aggregation để giới hạn child. `post_filter` chỉ nên dùng khi muốn lọc hits sau khi aggregation đã được tính, ví dụ facet cần hiển thị lựa chọn màu độc lập với màu đang chọn.
+You can place root-level conditions in `query`, a nested condition to select parents, and a `filter` aggregation to restrict children. `post_filter` should only be used when you want to filter hits after aggregations have already been computed—for example, when facets need to show color choices independent of the currently selected color.
 
-Hãy phân biệt ba phạm vi:
+Distinguish the three scopes:
 
-1. `query`: chọn tập document đầu vào cho hits và aggregations.
-2. `nested` + `filter` aggregation: chuyển scope và giới hạn nested child được thống kê.
-3. `post_filter`: lọc hits sau aggregation, không thay đổi aggregation buckets.
+1. `query`: selects the input document set for both hits and aggregations.
+2. `nested` + `filter` aggregation: switches scope and restricts which nested children are aggregated.
+3. `post_filter`: filters hits after aggregations, without changing aggregation buckets.
 
-Nếu đưa một filter vào sai tầng, hits có thể đúng nhưng facet sai; hoặc facet đúng nhưng hits bị lọc ngoài ý muốn. Hãy viết rõ mỗi điều kiện áp dụng cho parent hay child.
+Putting a filter in the wrong layer can result in correct hits with wrong facets, or correct facets with unwanted hit filtering. Explicitly specify whether each condition applies to parents or children.
 
-## 12. Hiệu năng và giới hạn của nested
+## 12. Performance and limitations of nested
 
-Nested bảo toàn quan hệ nhưng có chi phí:
+Nested preserves relationships at a cost:
 
-- Mỗi nested object được lập chỉ mục như một Lucene document bổ sung gắn với parent.
-- Một parent chứa nhiều nested object có thể làm số Lucene document tăng mạnh.
-- Nested query/aggregation cần chuyển đổi giữa parent và child scope.
-- Aggregation lồng nhiều tầng có thể tạo nhiều bucket và tăng heap.
-- Cập nhật một parent có thể phải tái lập chỉ mục các nested document thuộc parent đó.
+- Each nested object is indexed as an additional Lucene document linked to its parent.
+- A parent containing many nested objects can greatly increase the total Lucene document count.
+- Nested queries and aggregations must switch between parent and child scopes.
+- Deeply nested aggregations can create many buckets and increase heap usage.
+- Updating a parent can require reindexing all nested documents belonging to that parent.
 
-### 12.1. Kiểm soát số nested field và nested object
+### 12.1. Controlling the number of nested fields and nested objects
 
-Elasticsearch có các index setting liên quan đến nested mapping, ví dụ:
+Elasticsearch has index settings related to nested mappings, such as:
 
-- `index.mapping.nested_fields.limit`: giới hạn số nested field mapping riêng biệt.
-- `index.mapping.nested_objects.limit`: giới hạn số nested object trong một document.
+- `index.mapping.nested_fields.limit`: limits the number of distinct nested field mappings.
+- `index.mapping.nested_objects.limit`: limits the number of nested objects in a single document.
 
-Giá trị mặc định và khả năng điều chỉnh phụ thuộc phiên bản. Kiểm tra settings của cluster/index trước khi thay đổi; không tăng limit để che giấu một mô hình dữ liệu có quá nhiều nested object.
+Default values and adjustability depend on the version. Check your cluster/index settings before changing them; do not raise limits to hide a data model with too many nested objects.
 
-### 12.2. Khi nào nên dùng nested?
+### 12.2. When should you use nested?
 
-Nên cân nhắc nested khi:
+Consider nested when:
 
-- Các thuộc tính trong mỗi object array phải được query cùng nhau.
-- Cần aggregate trên từng phần tử object mà vẫn giữ liên kết với parent.
-- Mảng có kích thước có kiểm soát và cập nhật không quá thường xuyên.
+- Attributes within each object array element must be queried together.
+- You need to aggregate over individual array elements while keeping the link to the parent.
+- Array sizes are bounded and updates are not overly frequent.
 
-Không nhất thiết dùng nested khi:
+Nested is not strictly necessary when:
 
-- Mỗi field chỉ cần tìm độc lập và không cần quan hệ giữa các phần tử.
-- Object array rất lớn hoặc thay đổi liên tục.
-- Có thể mô hình hóa mỗi phần tử thành document độc lập trong index riêng.
-- Một bảng/collection đã denormalize đáp ứng tốt query pattern.
+- Each field only needs to be searched independently without element-level correlation.
+- Object arrays are very large or change continuously.
+- Each element can be modeled as an independent document in a separate index.
+- A denormalized table/collection already serves the query patterns well.
 
-### 12.3. Tối ưu aggregation
+### 12.3. Optimizing aggregations
 
-- Đặt top-level query để giới hạn root documents trước khi aggregation.
-- Dùng filter aggregation để giới hạn nested children trong đúng scope.
-- Chỉ lấy số bucket cần cho giao diện; không đặt `size` quá lớn.
-- Dùng `size: 0` khi chỉ cần aggregation, không cần hits.
-- Tránh nested → terms → nested → terms nhiều tầng nếu có thể tổng hợp trước.
-- Kiểm tra `search.max_buckets` và cardinality của field.
-- Dùng Profile API có chọn lọc để đo; profile có overhead.
-- Benchmark với số nested object trên mỗi parent gần production.
+- Use a top-level query to limit root documents before aggregating.
+- Use a `filter` aggregation to limit nested children in the right scope.
+- Only request as many buckets as the UI needs; do not set `size` excessively high.
+- Use `size: 0` when you only need aggregations and not hits.
+- Avoid multi-level nested → terms → nested → terms chains when data can be pre-aggregated.
+- Monitor `search.max_buckets` and field cardinality.
+- Use the Profile API selectively for measurement; profiling has overhead.
+- Benchmark with production-like counts of nested objects per parent.
 
-## 13. Lỗi thường gặp
+## 13. Common mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `object` thay cho `nested` khi cần quan hệ trong array | Điều kiện có thể khớp chéo hai object khác nhau | Mapping `nested` và dùng nested query |
-| Dùng nested query nhưng aggregation không lọc lại child | Parent đúng nhưng sibling child không liên quan vẫn được thống kê | Thêm filter sub-aggregation trong nested scope |
-| Đọc `terms.doc_count` như số parent product | Đếm nested document, làm số sản phẩm bị phóng đại | Dùng `reverse_nested.doc_count` |
-| Dùng `reverse_nested` ngoài nested scope | Query không hợp lệ | Đặt reverse nested bên trong nested aggregation |
-| Dùng sai `path` | Không quay về nested ancestor hợp lệ | Chỉ định root mặc định hoặc nested ancestor đúng |
-| Aggregate field root khi vẫn ở nested scope | Không có giá trị đúng hoặc aggregation rỗng | Reverse về root trước |
-| Aggregate field nested sau khi đã reverse về root | Sai scope | Đặt metric trước reverse nested |
-| Cộng parent count giữa các bucket | Đếm trùng product xuất hiện ở nhiều bucket | Hiểu count là unique trong từng bucket |
-| Tăng `terms.size` vô hạn | Tăng bucket/heap và response size | Giới hạn size, shard_size hoặc composite |
-| Nested quá sâu/quá nhiều object | Tăng số Lucene document và chi phí query | Xem lại mô hình, giới hạn mapping |
-| Dùng nested cho mọi object array | Tăng chi phí không cần thiết | Chỉ dùng khi cần bảo toàn quan hệ |
+| Using `object` instead of `nested` when intra-array correlation is needed | Conditions can cross-match two different objects | Use `nested` mapping and a `nested` query |
+| Using a `nested` query without re-filtering children inside the aggregation | Parents match, but unrelated sibling children are still aggregated | Add a `filter` sub-aggregation inside the nested scope |
+| Reading `terms.doc_count` as the parent product count | Counts nested documents, inflating product counts | Use `reverse_nested.doc_count` |
+| Using `reverse_nested` outside a nested scope | Invalid query | Place `reverse_nested` inside a `nested` aggregation |
+| Specifying the wrong `path` | Does not return to a valid nested ancestor | Use the default root or a valid nested ancestor path |
+| Aggregating a root field while still in nested scope | Missing values or empty aggregation | Reverse to root first |
+| Aggregating a nested field after reversing to root | Wrong scope | Place the metric before `reverse_nested` |
+| Summing parent counts across buckets | Double-counts products appearing in multiple buckets | Treat counts as unique per bucket |
+| Increasing `terms.size` indefinitely | Increases bucket/heap usage and response size | Limit `size`, tune `shard_size`, or use `composite` |
+| Nesting too deeply or having too many nested objects | Increases Lucene document count and query cost | Review the data model and mapping limits |
+| Using `nested` for every object array | Unnecessary overhead | Only use when element-level correlation is required |
 
-## 14. Lab: thực hành Nested và Reverse Nested aggregation
+## 14. Lab: practicing Nested and Reverse Nested aggregations
 
-Thực hiện trên cluster lab có quyền tạo index. Lab dùng mapping và dữ liệu ở phần 7.
+Run this on a lab cluster where you have permission to create indices. The lab uses the mapping and data from Section 7.
 
-### Bước 1. Xác minh mapping
+### Step 1. Verify the mapping
 
 ~~~http
 GET /catalog-nested-lab/_mapping
 ~~~
 
-Kiểm tra `variants.type` phải là `nested`. Nếu field đã được tạo là `object`, không thể đổi trực tiếp type của field hiện hữu sang `nested`; hãy tạo index mới với mapping đúng rồi reindex dữ liệu.
+Verify that `variants.type` is `nested`. If the field was already created as `object`, you cannot directly change an existing field's type to `nested`; create a new index with the right mapping and reindex the data.
 
-### Bước 2. Xem số nested variant
+### Step 2. Check the number of nested variants
 
 ~~~http
 GET /catalog-nested-lab/_search
@@ -967,48 +967,48 @@ Content-Type: application/json
 }
 ~~~
 
-Với dữ liệu lab, `variants.doc_count` là 7 vì ba product có tổng cộng bảy variant. Đây là số nested document, không phải số sản phẩm.
+With the lab data, `variants.doc_count` is 7 because the three products have a total of seven variants. This is the nested document count, not the product count.
 
-### Bước 3. Nhóm theo màu và đếm product cha
+### Step 3. Group by color and count parent products
 
-Dùng query ở phần 7.1. Xác nhận bucket black có 4 variant nhưng 3 product; red có 2 variant và 2 product; green có 1 variant và 1 product.
+Run the query from Section 7.1. Verify that the `black` bucket has 4 variants and 3 products; `red` has 2 variants and 2 products; `green` has 1 variant and 1 product.
 
-### Bước 4. Lọc variant còn hàng
+### Step 4. Filter in-stock variants
 
-Dùng query ở phần 7.2. Xác nhận variant red không còn hàng của P1 bị loại khỏi thống kê, dù parent P1 vẫn tồn tại trong index.
+Run the query from Section 7.2. Verify that P1's out-of-stock red variant is excluded from the statistics, even though parent P1 still exists in the index.
 
-### Bước 5. Lọc parent và child đồng thời
+### Step 5. Filter both parent and child
 
-Dùng query ở phần 7.3. Xác nhận chỉ P2 được trả về và aggregation `by_size` chỉ đếm nested variant red còn hàng.
+Run the query from Section 7.3. Verify that only P2 is returned and the `by_size` aggregation counts only in-stock red nested variants.
 
-### Bước 6. Thử bỏ filter sub-aggregation
+### Step 6. Try removing the filter sub-aggregation
 
-Tạo một bản query lab bỏ `red_available` filter nhưng giữ top-level nested query. Quan sát các bucket có thể bao gồm sibling variants của parent được chọn. Giải thích vì sao query parent-level không tự giới hạn nested aggregation.
+Create a variant of the lab query without the `red_available` filter while keeping the top-level nested query. Observe how the buckets now include sibling variants of the selected parent. Explain why a parent-level query does not automatically restrict a nested aggregation.
 
-### Bước 7. Thử reverse_nested về root và đọc field root
+### Step 7. Test reverse_nested to root and reading a root field
 
-Thêm `by_brand` dưới `reverse_nested`. Xác nhận bucket brand lấy từ root product, không phải từ nested variant.
+Add `by_brand` under `reverse_nested`. Verify that the brand buckets come from the root products, not from nested variants.
 
-### Bước 8. Tự thay đổi dữ liệu
+### Step 8. Modify the data yourself
 
-Thêm một product có ba variant cùng màu black. So sánh:
+Add a product that has three black variants. Compare:
 
-- Nested bucket black tăng ba.
-- Reverse nested parent count chỉ tăng một.
+- The nested `black` bucket increases by three.
+- The `reverse_nested` parent count increases by only one.
 
-Sau đó thêm một variant red cho cùng product và quan sát parent đó xuất hiện trong cả bucket black lẫn red.
+Then add a red variant to the same product and observe that the parent appears in both the `black` and `red` buckets.
 
-## 15. Tích hợp Java API Client và Spring Data Elasticsearch
+## 15. Integration with Java API Client and Spring Data Elasticsearch
 
-Khi dùng Java API Client, hãy tạo aggregation tree theo cùng cấu trúc REST:
+When using the Java API Client, build the aggregation tree following the same structure as REST:
 
-1. Tạo `nested` aggregation với path `variants`.
-2. Thêm `filter` aggregation nếu cần giới hạn child.
-3. Thêm `terms` trên `variants.color`.
-4. Thêm `reverse_nested` bên trong bucket.
-5. Thêm aggregation trên field root như `brand` sau khi quay về root.
+1. Create a `nested` aggregation with path `variants`.
+2. Add a `filter` aggregation if children need to be restricted.
+3. Add `terms` on `variants.color`.
+4. Add `reverse_nested` inside the bucket.
+5. Add aggregations on root fields such as `brand` after returning to root.
 
-Ví dụ khung builder với Elasticsearch Java API Client:
+Example builder skeleton with the Elasticsearch Java API Client:
 
 ~~~java
 Aggregation productsByColor = Aggregation.of(a -> a
@@ -1045,50 +1045,50 @@ SearchRequest request = new SearchRequest.Builder()
 SearchResponse<Void> response = client.search(request, Void.class);
 ~~~
 
-Đây là ví dụ builder minh họa cho các bản Java API Client hiện đại; import và chi tiết overload có thể thay đổi theo phiên bản. Cần kiểm tra compiler với dependency đang dùng. Cấu trúc aggregation tree phải giữ đúng scope như JSON REST; việc đổi thứ tự builder không thay đổi ngữ nghĩa scope.
+This builder example illustrates modern Java API Client versions; imports and overload details may vary by version. Check compilation against your actual dependency. The aggregation tree must preserve the exact same scope as the JSON REST structure; reordering builder calls does not alter scope semantics.
 
-### 15.1. Đọc kết quả
+### 15.1. Reading results
 
-Response aggregation trong Java API Client được biểu diễn dưới dạng tagged union. Cần lấy đúng biến thể result theo loại aggregation đã khai báo:
+Aggregation responses in the Java API Client are represented as tagged unions. Extract the appropriate result variant matching the declared aggregation type:
 
-- `nested()` để đọc nested aggregation.
-- `filter()` để đọc filter aggregation.
-- `sterms()` để đọc terms aggregation trên keyword.
-- `reverseNested()` để đọc reverse nested result.
-- `avg()`/`stats()` để đọc metric result.
+- `nested()` to read a nested aggregation.
+- `filter()` to read a filter aggregation.
+- `sterms()` to read a keyword terms aggregation.
+- `reverseNested()` to read a reverse nested result.
+- `avg()`/`stats()` to read metric results.
 
-Tên accessor và kiểu kết quả cụ thể phụ thuộc version. Hãy kiểm tra generated client API và xử lý null/aggregation missing nếu query thay đổi theo nhánh.
+Exact accessor names and result types depend on the version. Inspect the generated client API and handle null or missing aggregations when queries branch conditionally.
 
 ### 15.2. Spring Data Elasticsearch
 
-Spring Data Elasticsearch hỗ trợ native Elasticsearch query/aggregation thông qua `NativeQuery` và `ElasticsearchOperations`. Với nested/reverse nested phức tạp, cách rõ ràng nhất là biểu diễn aggregation tree theo DSL của Elasticsearch rồi ánh xạ response tương ứng phiên bản Spring Data.
+Spring Data Elasticsearch supports native Elasticsearch queries and aggregations via `NativeQuery` and `ElasticsearchOperations`. For complex `nested`/`reverse_nested` trees, the clearest approach is to express the aggregation tree in Elasticsearch DSL and map the response according to your Spring Data version.
 
-Không nên giả định `CriteriaQuery` có thể biểu đạt mọi cấu trúc nested aggregation. Nếu abstraction không hỗ trợ đầy đủ reverse nested hoặc cần đọc metadata chuyên biệt, dùng `NativeQuery` hoặc Java API Client trực tiếp ở repository adapter.
+Do not assume `CriteriaQuery` can express every nested aggregation structure. If the abstraction does not fully support `reverse_nested` or requires specialized metadata extraction, use `NativeQuery` or the Java API Client directly in a repository adapter.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-check exercises
 
-1. Vì sao object array thông thường có thể khớp `color=black` và `size=L` dù hai giá trị nằm ở hai phần tử khác nhau?
-2. `nested` mapping khác `object` mapping ở cách lưu và query như thế nào?
-3. `nested` query chọn parent document hay trả từng nested child như hit độc lập?
-4. Nested aggregation hoạt động trên những nested child nào nếu top-level query có nested condition?
-5. Vì sao cần thêm filter sub-aggregation để chỉ đếm child phù hợp?
-6. Trong nested terms bucket, `doc_count` và `reverse_nested.doc_count` khác nhau thế nào?
-7. Một product có ba variant black. Nó đóng góp bao nhiêu vào nested count và parent count?
-8. `reverse_nested: {}` quay về scope nào? Khi nào dùng `reverse_nested.path`?
-9. Vì sao `reverse_nested.path` chỉ được trỏ tới nested ancestor?
-10. Muốn tính giá trung bình variant và rating trung bình product, metric nào nằm trước và metric nào nằm sau reverse nested?
-11. Vì sao không thể cộng parent count của tất cả bucket màu để suy ra số product duy nhất?
-12. Khi nào nên cân nhắc bỏ nested và dùng document riêng hoặc denormalize?
+1. Why can a regular object array match `color=black` and `size=L` even when the two values belong to different elements?
+2. How does `nested` mapping differ from `object` mapping in storage and querying?
+3. Does a `nested` query select parent documents or return individual nested children as standalone hits?
+4. Which nested children does a nested aggregation operate on if the top-level query has a nested condition?
+5. Why is a `filter` sub-aggregation needed to count only matching children?
+6. Inside a nested `terms` bucket, how do `doc_count` and `reverse_nested.doc_count` differ?
+7. A product has three black variants. How much does it contribute to the nested count and to the parent count?
+8. Which scope does `reverse_nested: {}` return to? When is `reverse_nested.path` used?
+9. Why can `reverse_nested.path` only point to a nested ancestor?
+10. To compute average variant price and average product rating, which metric goes before `reverse_nested` and which goes after?
+11. Why can't you sum the parent counts of all color buckets to deduce the number of unique products?
+12. When should you consider avoiding `nested` and using separate documents or denormalization instead?
 
-## 17. Tổng kết
+## 17. Summary
 
-**Nested mapping** bảo toàn quan hệ giữa các object trong một mảng bằng cách lập chỉ mục từng phần tử như nested document. **Nested aggregation** chuyển từ root scope vào nested scope để thống kê các phần tử đó. **Reverse nested aggregation** quay về parent hoặc nested ancestor, cho phép đếm parent document duy nhất và aggregate các field thuộc scope cha.
+**Nested mapping** preserves relationships between objects inside an array by indexing each element as a separate nested document. **Nested aggregation** steps from the root scope into the nested scope to aggregate those elements. **Reverse nested aggregation** returns to the parent or a nested ancestor, enabling unique parent document counts and aggregations over parent-scope fields.
 
-Khi đọc kết quả, luôn xác định scope của từng `doc_count`: terms bucket trong nested scope đếm nested document; `reverse_nested.doc_count` đếm parent document duy nhất trong bucket. Nếu top-level nested query chọn parent, nested aggregation vẫn có thể nhìn thấy sibling child; hãy dùng filter sub-aggregation để giới hạn đúng nested document cần thống kê.
+When reading results, always identify the scope of each `doc_count`: `terms` buckets in a nested scope count nested documents; `reverse_nested.doc_count` counts unique parent documents within each bucket. If a top-level `nested` query selects parents, a nested aggregation can still see sibling children; use a `filter` sub-aggregation to restrict which nested documents are aggregated.
 
-Nested/reverse nested rất hữu ích cho catalog, đơn hàng, review và các mô hình có object array cần giữ quan hệ. Đổi lại, chúng tăng số Lucene document và độ phức tạp truy vấn. Thiết kế mapping đúng từ đầu, giới hạn nested object, lọc sớm và benchmark aggregation với dữ liệu thực tế sẽ giúp báo cáo chính xác và vận hành ổn định.
+Nested and reverse nested aggregations are very useful for catalogs, orders, reviews, and models with object arrays that must preserve element correlation. In return, they increase Lucene document counts and query complexity. Designing mappings properly from the start, bounding nested objects, filtering early, and benchmarking aggregations against realistic data will keep reports accurate and stable in production.
 
-### Tài liệu tham khảo
+### References
 
 - [Elasticsearch – Nested field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/nested)
 - [Elasticsearch – Nested query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-nested-query)

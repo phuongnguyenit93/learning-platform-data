@@ -1,181 +1,181 @@
-# Fraud false positive handling — Xử lý cảnh báo gian lận nhầm
+# Fraud false positive handling — Handling false fraud alerts
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Một khách hàng hợp lệ có thể mua hàng giá trị cao trên thiết bị mới, dùng chung mạng với nhiều người hoặc đặt nhiều đơn trong một chiến dịch khuyến mại. Những hành vi này có thể giống dấu hiệu gian lận và bị hệ thống giữ lại để kiểm tra. Nếu mọi cảnh báo đều dẫn đến khóa tài khoản vĩnh viễn, hệ thống làm tổn hại người dùng hợp lệ và tạo áp lực để nhân viên hỗ trợ bỏ qua kiểm soát.
+A legitimate customer may make a high-value purchase on a new device, share a network with many others, or place multiple orders during a promotional campaign. These behaviors can resemble fraud signals and cause the system to hold the order for verification. If every alert resulted in permanent account suspension, the system would harm legitimate users and create pressure on support staff to bypass controls.
 
-**False positive** trong phát hiện gian lận là trường hợp hệ thống dự đoán hoặc cảnh báo gian lận đối với một hoạt động thực tế hợp lệ, theo định nghĩa và khoảng thời gian đánh giá đã chọn. Xử lý false positive cần vừa giảm tác động sai lên khách hàng, vừa ngăn kẻ tấn công lợi dụng luồng khiếu nại để được mở chặn.
+**False positive** in fraud detection refers to cases where the system predicts or flags fraud for an activity that is actually legitimate under the chosen definition and evaluation window. Handling false positives requires both reducing undue disruption to customers and preventing attackers from exploiting appeal flows to get blocks lifted.
 
-Bài học thuộc module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, trong chương **Fraud Detection**. Trọng tâm là business invariants, state machine, quyền theo đối tượng, transaction, idempotency và kiểm thử tình huống tấn công logic trong quy trình xử lý cảnh báo nhầm.
+This lesson belongs to module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, in the **Fraud Detection** chapter. The focus is on business invariants, state machines, object-level authorization, transactions, idempotency, and testing logic-abuse scenarios in false-alert handling flows.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt cảnh báo, quyết định xử lý, kết quả review và nhãn gian lận đã được xác nhận.
-- Đọc đúng false positive rate, precision và tác động lên khách hàng.
-- Thiết kế xác minh bổ sung, review, khiếu nại và giải phóng hạn chế có phạm vi.
-- Ngăn quyết định review bị dùng lại cho giao dịch đã thay đổi hoặc thực thi trùng do retry.
-- Thu thập phản hồi có chất lượng để điều chỉnh luật/model mà không học lại các quyết định sai.
+- Distinguish alerts, enforcement decisions, review outcomes, and confirmed fraud labels.
+- Properly interpret false positive rate, precision, and customer impact.
+- Design additional verification, review, appeal, and scoped hold-release flows.
+- Prevent review decisions from being reused for modified transactions or duplicated by retries.
+- Collect high-quality feedback to tune rules/models without re-learning faulty decisions.
 
-Ví dụ trong bài dùng đơn hàng bị giữ trước bước thực hiện nghiệp vụ tiếp theo. Các trạng thái, hạn mức và khoảng thời gian là thiết kế minh họa, cần được điều chỉnh theo hệ thống thực tế.
+Examples in this lesson use orders held before the next business execution step. States, limits, and durations are illustrative designs that must be adapted to real systems.
 
-## 2. Phân biệt tín hiệu, quyết định và sự thật quan sát được
+## 2. Distinguishing signals, decisions, and observed ground truth
 
-Một dấu hiệu như IP dùng chung hoặc thiết bị mới chỉ là tín hiệu. Nó không tự chứng minh một cá nhân có hành vi gian lận.
+An indicator such as a shared IP or a new device is merely a signal. It does not by itself prove an individual committed fraud.
 
-| Khái niệm | Ý nghĩa | Điều không thể suy ra tự động |
+| Concept | Meaning | What cannot be inferred automatically |
 | --- | --- | --- |
-| Risk signal | Dữ liệu có thể liên quan rủi ro | Chủ thể chắc chắn gian lận |
-| Risk score | Điểm xếp hạng hoặc ước lượng theo mô hình | Điểm 0,9 luôn đồng nghĩa xác suất gian lận 90% |
-| Alert | Trường hợp vượt điều kiện cần xem xét | Phải từ chối vĩnh viễn |
-| Enforcement decision | Hành động hệ thống chọn: cho tiếp tục, xác minh, giữ hoặc từ chối | Nhãn huấn luyện đã đúng |
-| Review outcome | Nhận định của reviewer dựa trên bằng chứng có lúc đó | Không thể xuất hiện thông tin mới về sau |
-| Observed outcome/label | Kết quả có nguồn, thời điểm và mức tin cậy | Mọi trường hợp chưa có báo cáo gian lận đều hợp lệ |
+| Risk signal | Data potentially related to risk | The subject is definitely fraudulent |
+| Risk score | Ranking score or model estimate | A score of 0.9 always equals 90% fraud probability |
+| Alert | Case meeting conditions requiring attention | Must be permanently rejected |
+| Enforcement decision | Action chosen by the system: allow, verify, hold, or deny | The training label is right |
+| Review outcome | Reviewer's judgment based on evidence available at that time | New information cannot emerge later |
+| Observed outcome/label | Outcome with provenance, timestamp, and confidence level | Every case without a fraud report is legitimate |
 
-Một điểm rủi ro chỉ có ý nghĩa xác suất nếu đã được hiệu chỉnh và kiểm chứng phù hợp. Không đưa lời khẳng định xác suất vào giao diện hoặc logic chi phí chỉ vì model trả về một số trong khoảng 0 đến 1.
+A risk score carries probabilistic meaning only if properly calibrated and validated. Never surface probabilistic claims in the UI or cost logic merely because a model outputs a number between 0 and 1.
 
-Cũng cần phân biệt quy tắc cứng với đánh giá rủi ro:
+Also distinguish hard rules from risk evaluation:
 
-- Đơn hàng không thuộc tài khoản đang đăng nhập là vấn đề quyền theo đối tượng.
-- Khoản hoàn tiền vượt số tiền còn được hoàn là vi phạm invariant nghiệp vụ.
-- Đơn hàng đến từ thiết bị mới là tín hiệu có thể dẫn đến xác minh bổ sung.
+- An order not belonging to the signed-in account is an object-level authorization issue.
+- A refund exceeding the remaining refundable amount violates a business invariant.
+- An order from a new device is a signal that may trigger additional verification.
 
-Việc xác nhận cảnh báo là nhầm không làm các điều kiện quyền, số tiền, trạng thái, phê duyệt hoặc chống gửi trùng trở nên tùy chọn. Một risk score thấp cũng không được dùng để bỏ qua những điều kiện đó.
+Confirming an alert as a false positive does not make authorization, amount, state, approval, or deduplication conditions optional. Nor may a low risk score be used to bypass those conditions.
 
-## 3. Đo false positive đúng mẫu số
+## 3. Measuring false positives with the right denominator
 
-### 3.1. Ma trận nhầm lẫn minh họa
+### 3.1. Illustrative confusion matrix
 
-Giả sử có 10.000 hoạt động và đã biết đầy đủ kết quả cuối cùng trong ví dụ giả định: 100 hoạt động gian lận, 9.900 hoạt động hợp lệ. Bộ phát hiện cảnh báo 90 hoạt động gian lận và 198 hoạt động hợp lệ.
+Suppose there are 10,000 activities with fully known final outcomes in a hypothetical example: 100 fraudulent activities and 9,900 legitimate activities. The detector alerts on 90 fraudulent activities and 198 legitimate activities.
 
-| Kết quả thực tế | Có cảnh báo | Không cảnh báo | Tổng |
+| Actual outcome | Alerted | Not alerted | Total |
 | --- | --- | --- | --- |
-| Gian lận | TP = 90 | FN = 10 | 100 |
-| Hợp lệ | FP = 198 | TN = 9.702 | 9.900 |
-| Tổng | 288 | 9.712 | 10.000 |
+| Fraud | TP = 90 | FN = 10 | 100 |
+| Legitimate | FP = 198 | TN = 9,702 | 9,900 |
+| Total | 288 | 9,712 | 10,000 |
 
-Các chỉ số:
+Metrics:
 
 ```text
 False positive rate = FP / (FP + TN)
-                    = 198 / 9.900 = 2%
+                    = 198 / 9,900 = 2%
 
 Precision           = TP / (TP + FP)
-                    = 90 / 288 = 31,25%
+                    = 90 / 288 = 31.25%
 
 Recall              = TP / (TP + FN)
                     = 90 / 100 = 90%
 
-Tỷ lệ cảnh báo nhầm trong tập có cảnh báo
+False alert rate within alerted set
                     = FP / (TP + FP)
-                    = 198 / 288 = 68,75%
+                    = 198 / 288 = 68.75%
 ```
 
-False positive rate 2% không có nghĩa chỉ 2% cảnh báo là nhầm. Khi gian lận hiếm, số hoạt động hợp lệ bị cảnh báo có thể lớn hơn số gian lận được phát hiện dù FPR có vẻ thấp.
+A 2% false positive rate does not mean only 2% of alerts are wrong. When fraud is rare, the number of legitimate activities alerted can exceed the detected fraud count even when FPR looks low.
 
-### 3.2. Chọn đơn vị đo và hành động được đo
+### 3.2. Choosing the unit of measurement and measured action
 
-Trong ví dụ trên, “positive” là **có cảnh báo**, chưa phải bị chặn. Một hệ thống có thể dùng cùng cảnh báo để yêu cầu xác minh ở nhóm này và giữ để review ở nhóm khác.
+In the example above, "positive" means **alerted**, not yet blocked. A system might use the same alert to require verification in one cohort and hold for review in another.
 
-Vì vậy cần ghi rõ:
+Therefore, explicitly document:
 
-- Đơn vị là operation nghiệp vụ, đơn hàng, tài khoản hay request HTTP.
-- Đang đo chất lượng phát hiện hay tác động của hành động cưỡng chế.
-- Kết quả được xác nhận sau bao lâu, từ nguồn nào và còn bao nhiêu trường hợp chưa rõ.
-- Cohort, phiên bản luật/model và chính sách xử lý nào được dùng.
+- Whether the unit is business operation, order, account, or HTTP request.
+- Whether detection quality or enforcement action impact is being measured.
+- How long until outcomes are confirmed, from which source, and how many cases remain unknown.
+- Which cohort, rule/model version, and handling policy applied.
 
-Retry cùng một operation không nên bị đếm thành nhiều hoạt động độc lập. Tương tự, một người gọi hỗ trợ ba lần về cùng đơn hàng không tạo ra ba false positive riêng cho chỉ số theo đơn hàng.
+Retries of the same operation should not be counted as multiple independent activities. Likewise, someone calling support three times about the same order does not create three separate false positives for order-level metrics.
 
-Trong thực tế, không phải mọi hoạt động đều có nhãn đáng tin cậy. Trường hợp chưa có khiếu nại hoặc chưa phát hiện tổn thất cần được quản lý như dữ liệu chưa đủ kết luận nếu chưa đáp ứng tiêu chí nhãn. Không ép tất cả chúng thành `LEGITIMATE` để làm đẹp chỉ số.
+In practice, not every activity has a reliable label. Cases without complaints or detected losses must be managed as inconclusive if they fail label criteria. Never force them all into `LEGITIMATE` just to make metrics look good.
 
-## 4. Chọn phản ứng theo rủi ro và mức độ gây gián đoạn
+## 4. Choosing responses by risk and disruption level
 
-Xử lý false positive hiệu quả cần nhiều lựa chọn thay vì chỉ cho phép hoặc khóa toàn bộ tài khoản.
+Effective false positive handling requires multiple options rather than only allowing or locking an entire account.
 
-| Phản ứng | Khi có thể phù hợp | Điều kiện cần chú ý |
+| Response | When potentially appropriate | Conditions to watch |
 | --- | --- | --- |
-| Cho tiếp tục và theo dõi | Rủi ro thấp, tác động có thể kiểm soát | Vẫn giữ invariant và audit tương ứng |
-| Xác minh bổ sung | Có yếu tố bất thường nhưng người dùng có cách xác minh đáng tin cậy | Gắn challenge với đúng chủ thể và operation |
-| Giữ hành động cụ thể để review | Cần xem xét trước một bước nhạy cảm | Có thời hạn, hàng đợi và trách nhiệm xử lý |
-| Giới hạn một phần | Chưa đủ tin cậy cho hành động rủi ro cao | Giới hạn rõ khả năng bị hạn chế và điều kiện phục hồi |
-| Từ chối hành động | Có căn cứ mạnh hoặc không đáp ứng điều kiện bắt buộc | Có lý do phù hợp và kênh xử lý nếu chính sách cho phép |
+| Allow and monitor | Low risk, controllable impact | Keep invariants and corresponding audits |
+| Additional verification | Anomalies exist, but user has a reliable verification method | Bind challenge to the right subject and operation |
+| Hold specific action for review | Judgment needed before a sensitive step | Enforce expiration, queue, and handling ownership |
+| Partial restriction | Insufficient trust for high-risk actions | Clearly scope restricted capabilities and recovery conditions |
+| Deny action | Strong evidence or mandatory conditions unmet | Provide appropriate reason and appeal path if policy allows |
 
-Phạm vi phản ứng cần tương xứng với tín hiệu. Một đơn hàng đáng ngờ không mặc nhiên làm mọi chức năng đọc lịch sử của tài khoản trở nên nguy hiểm. Ngược lại, nếu có bằng chứng tài khoản bị chiếm đoạt, chỉ mở lại đơn hàng mà bỏ qua an toàn tài khoản có thể không đủ.
+Response scope must match the signal. One suspicious order does not automatically make all read-history endpoints dangerous for the account. Conversely, if there is evidence of account takeover, merely releasing an order without securing the account may be insufficient.
 
-Xác minh thành công giúp tăng độ tin cậy của một yếu tố cụ thể, chẳng hạn quyền kiểm soát kênh đã đăng ký. Nó không tự chứng minh giao dịch không gian lận, khách hàng sở hữu mọi đối tượng liên quan hoặc mọi bước phê duyệt đã hoàn thành.
+Successful verification increases confidence in one specific factor, such as control of a registered channel. It does not prove the transaction is fraud-free, that the customer owns every linked object, or that all approvals are complete.
 
-Thời hạn giữ phải gắn với vòng đời nghiệp vụ: đơn có thể hết thời gian giữ hàng, thay đổi giá hoặc bị hủy trong khi chờ review. Không giữ vô hạn và cũng không mặc định hết thời gian chờ là cho phép thực hiện. Khi hết hạn, chuyển sang kết quả rõ ràng theo chính sách, thông báo phù hợp và giữ khả năng truy vết.
+Hold durations must tie into the business lifecycle: an order may lose inventory reservations, change price, or expire while awaiting review. Never hold indefinitely, and never default timeouts to allowing execution. Upon expiration, transition to an explicit outcome per policy, notify appropriately, and preserve traceability.
 
-## 5. Invariant của luồng xử lý cảnh báo nhầm
+## 5. Invariants of the false-alert handling flow
 
-| Mã | Invariant | Tình huống phải chặn |
+| Code | Invariant | Scenario that must be blocked |
 | --- | --- | --- |
-| F1 | Chỉ chủ thể được cấp quyền mới xem hoặc khiếu nại operation thuộc phạm vi của mình | Đổi `orderId` để yêu cầu mở chặn đơn của người khác |
-| F2 | Quyết định review gắn đúng tenant, operation và thông số đã kiểm tra | Dùng quyết định cho một đơn để mở nhiều đơn khác |
-| F3 | Mở chặn rủi ro không thay thế điều kiện nghiệp vụ bắt buộc | Cho xuất hàng khi thanh toán chưa xác nhận |
-| F4 | Reviewer đủ quyền, quyết định có căn cứ và tách nhiệm vụ theo chính sách | Nhân viên tự tạo ngoại lệ rồi tự xác nhận cho giao dịch liên quan |
-| F5 | Bằng chứng, phiên bản và thời hạn vẫn hợp lệ tại ranh giới giải phóng | Dùng quyết định cũ sau khi số tiền hoặc đích nhận đã đổi |
-| F6 | Giải phóng hạn chế chỉ có hiệu lực một lần cho đúng operation | Retry làm phát sinh hai lần thực hiện nghiệp vụ |
-| F7 | Quyết định, thay đổi và audit bắt buộc nhất quán khi commit | Đơn đã mở chặn nhưng không biết ai quyết định |
-| F8 | Ngoại lệ có phạm vi, thời hạn và điều kiện thu hồi | Một lần review biến thành miễn kiểm tra vĩnh viễn |
-| F9 | Nhãn phản hồi giữ nguồn và mức tin cậy | Quyết định hỗ trợ được coi ngay là sự thật để huấn luyện |
+| F1 | Only authorized subjects may view or appeal operations in their scope | Swapping `orderId` to request unblocking someone else's order |
+| F2 | Review decision binds to the exact tenant, operation, and checked parameters | Reusing one order's decision to release many other orders |
+| F3 | Clearing a risk hold never replaces mandatory business conditions | Shipping goods when payment is unconfirmed |
+| F4 | Reviewer is authorized, decision is justified, and policy separation of duties holds | Staff creates an exception and approves it for a related transaction |
+| F5 | Evidence, versions, and expiration remain valid at the release boundary | Using an old decision after amount or destination changed |
+| F6 | Hold release takes effect at most once for the exact operation | Retries trigger duplicate business executions |
+| F7 | Decision, state mutation, and mandatory audit commit atomically | Order released with no record of who decided |
+| F8 | Exceptions have scope, expiration, and revocation conditions | One review turns into permanent check exemption |
+| F9 | Feedback labels retain provenance and confidence level | Support decision treated immediately as ground truth for training |
 
-Không nên lưu một cờ tổng quát `isTrusted = true` rồi bỏ qua mọi kiểm tra cho tài khoản. Nếu cần cơ chế tin cậy, phải định nghĩa những tín hiệu nào được giảm trọng số, loại hành động nào được hưởng, thời hạn và các kiểm soát vẫn bắt buộc.
+Never store a blanket `isTrusted = true` flag that skips all checks for an account. If a trust mechanism is needed, define which signals get down-weighted, which action types qualify, the expiration, and which controls remain mandatory.
 
-## 6. Thiết kế luồng xác minh, review và khiếu nại
+## 6. Designing verification, review, and appeal flows
 
-### 6.1. Tiếp nhận an toàn
+### 6.1. Safe intake
 
-Thông báo cho người dùng nên nêu được hành động nào đang bị giữ, cách tiếp tục và kỳ vọng xử lý theo chính sách. Dùng mô tả đủ để họ khắc phục, chẳng hạn cần xác minh bổ sung hoặc cần nhân viên xem xét. Không đưa toàn bộ ngưỡng luật, đặc trưng nội bộ hoặc dữ liệu của người khác vào thông báo.
+User notifications should state which action is held, how to proceed, and processing expectations per policy. Give enough detail for remediation, such as needing additional verification or staff review. Never include full rule thresholds, internal features, or other users' data in notifications.
 
-Endpoint gửi khiếu nại phải xác thực chủ thể và kiểm tra quyền trên chính operation. Biết mã đơn hoặc sở hữu một link được chuyển tiếp không tự chứng minh quyền yêu cầu mở chặn. Tách quyền gửi thông tin bổ sung khỏi quyền ghi kết luận review.
+Appeal submission endpoints must authenticate the subject and check authorization on the exact operation. Knowing an order ID or possessing a forwarded link does not prove authority to request release. Separate permission to submit supplemental info from permission to record review verdicts.
 
-Nhiều lần gửi cùng khiếu nại cần được hợp nhất hoặc chống lặp theo operation/vòng review. Không tự cấp ngoại lệ vì số lần liên hệ cao, cũng không để việc chống spam tước mất mọi kênh phục hồi của khách hàng hợp lệ.
+Repeated submissions of the same appeal should be merged or deduplicated per operation/review round. Never grant exceptions merely because contact volume is high, nor let anti-spam controls strip legitimate customers of all recovery channels.
 
-Nếu có challenge, nó cần gắn với chủ thể, operation và thông số quan trọng; có nonce, thời hạn và cơ chế chống sử dụng lại. Kênh xác minh phải được chọn từ ngữ cảnh đáng tin cậy. Cho client nhập một số điện thoại mới rồi dùng ngay số đó để chứng minh quyền với giao dịch cũ tạo ra một vòng xác minh không có giá trị.
+Any challenge must bind to the subject, operation, and critical parameters, with a nonce, expiration, and replay protection. Verification channels must be selected from trusted context. Letting a client enter a new phone number and immediately use it to verify an old transaction creates a worthless verification loop.
 
-### 6.2. Thu thập bằng chứng vừa đủ
+### 6.2. Collecting just-enough evidence
 
-Reviewer nên có các thông tin liên quan và được phép truy cập:
+Reviewers should have access to relevant, authorized information:
 
-- Phiên bản đơn hàng, loại hành động, giá trị và thay đổi đáng chú ý gần đây.
-- Nhóm lý do cảnh báo, phiên bản luật/model và thời điểm đánh giá.
-- Kết quả xác minh bổ sung và nguồn bằng chứng, không phải bí mật của bước xác minh.
-- Lịch sử review/ngoại lệ liên quan, kể cả quyết định đã thu hồi hoặc hết hạn.
-- Các dấu hiệu phản bác và các dữ kiện còn chưa biết.
+- Order version, action type, value, and notable recent changes.
+- Alert reason categories, rule/model versions, and evaluation timestamp.
+- Additional verification results and evidence provenance, not verification secrets.
+- Related review/exception history, including revoked or expired decisions.
+- Exculpatory indicators and remaining unknown facts.
 
-Một IP dùng chung hoặc không có lịch sử mua hàng không nên được xem là kết luận tự đủ. Tương tự, lời giải trình thuyết phục không tự thay thế bằng chứng. Cần tiêu chí nhất quán cho việc chấp nhận, giữ hạn chế hoặc chuyển cấp.
+A shared IP or lack of purchase history should not be treated as self-sufficient proof. Likewise, a persuasive explanation does not replace evidence. Maintain consistent criteria for accepting, upholding restrictions, or escalating.
 
-Không mặc định thu thập giấy tờ hoặc dữ liệu cá nhân tối đa cho mọi cảnh báo. Chọn thông tin cần thiết theo loại rủi ro và bảo vệ tài liệu qua kênh phù hợp. Reviewer không cần xem toàn bộ dữ liệu thanh toán hoặc token để xác nhận một challenge đã thành công.
+Do not collect maximum identity documents or personal data by default for every alert. Choose required info based on risk type and protect documents via appropriate channels. Reviewers do not need full payment details or tokens to confirm a challenge succeeded.
 
-### 6.3. Vòng đời case review
+### 6.3. Review case lifecycle
 
-Một state machine minh họa:
+An illustrative state machine:
 
 ```mermaid
 stateDiagram-v2
     [*] --> OPEN
-    OPEN --> IN_REVIEW: Reviewer nhận xử lý
-    IN_REVIEW --> MORE_INFO_REQUIRED: Cần thêm bằng chứng
-    MORE_INFO_REQUIRED --> IN_REVIEW: Có thông tin mới hợp lệ
-    IN_REVIEW --> RELEASE_APPROVED: Chấp nhận giải phóng có điều kiện
-    IN_REVIEW --> RESTRICTION_UPHELD: Giữ quyết định hạn chế
-    IN_REVIEW --> UNRESOLVED: Chưa đủ căn cứ kết luận
-    IN_REVIEW --> EXPIRED: Hết thời hạn xử lý theo chính sách
-    MORE_INFO_REQUIRED --> EXPIRED: Hết thời hạn bổ sung
-    RELEASE_APPROVED --> RELEASED: Kiểm tra lại và commit mở hạn chế
-    RELEASE_APPROVED --> STALE: Đối tượng hoặc ngữ cảnh đã đổi
-    RELEASE_APPROVED --> EXPIRED: Quyết định hết hạn
+    OPEN --> IN_REVIEW: Reviewer claims case
+    IN_REVIEW --> MORE_INFO_REQUIRED: Additional evidence needed
+    MORE_INFO_REQUIRED --> IN_REVIEW: Valid new info received
+    IN_REVIEW --> RELEASE_APPROVED: Conditional release approved
+    IN_REVIEW --> RESTRICTION_UPHELD: Restriction upheld
+    IN_REVIEW --> UNRESOLVED: Insufficient basis to conclude
+    IN_REVIEW --> EXPIRED: Policy handling deadline expired
+    MORE_INFO_REQUIRED --> EXPIRED: Supplemental info deadline expired
+    RELEASE_APPROVED --> RELEASED: Re-verified and committed release
+    RELEASE_APPROVED --> STALE: Object or context changed
+    RELEASE_APPROVED --> EXPIRED: Decision expired
 ```
 
-`RELEASE_APPROVED` chỉ là quyết định cho phép giải phóng một hạn chế cụ thể nếu các điều kiện vẫn đúng. `RELEASED` xác nhận hạn chế đó đã được gỡ theo hợp đồng; nó không có nghĩa tiền đã được thu, đơn đã xuất hàng hoặc tài khoản được miễn kiểm tra về sau.
+`RELEASE_APPROVED` only approves lifting a specific restriction if preconditions still hold. `RELEASED` confirms that restriction was lifted per contract; it does not mean payment was captured, the order shipped, or the account is exempt from future checks.
 
-`UNRESOLVED` phản ánh chưa đủ bằng chứng, không phải nhãn gian lận hay nhãn hợp lệ. Quy trình cần xác định trách nhiệm chuyển cấp và cách xử lý thời hạn còn lại. `EXPIRED` cũng không tự chuyển thành cho phép hoặc mặc định gian lận.
+`UNRESOLVED` reflects insufficient evidence, not a fraud or legitimate label. Workflows must define escalation responsibility and remaining deadlines. `EXPIRED` likewise never defaults to allowance or fraud.
 
-Nếu có khiếu nại tiếp theo với bằng chứng mới, tạo vòng review hoặc revision có liên kết tới lịch sử cũ. Không ghi đè quyết định trước như thể nó chưa từng tồn tại. Cần giới hạn số review đang hoạt động cho cùng operation/vòng xử lý theo chính sách để tránh các nhóm đưa ra quyết định mâu thuẫn.
+If a subsequent appeal arrives with new evidence, create a new review round or revision linked to prior history. Never overwrite prior decisions as if they never existed. Limit concurrent active reviews per operation/round per policy to prevent teams from issuing conflicting outcomes.
 
-## 7. Gắn quyết định với đối tượng và bằng chứng đã review
+## 7. Binding decisions to the reviewed object and evidence
 
-Một quyết định giải phóng có thể chứa:
+A release decision may contain:
 
 ```text
 RiskReleaseDecision
@@ -198,21 +198,21 @@ RiskReleaseDecision
   expiresAt
 ```
 
-`reviewedRiskContextVersion` nhận diện bộ thông tin rủi ro đã biết và được dùng khi quyết định, chẳng hạn phiên bản dấu hiệu, quyết định trước hoặc sự kiện tài khoản liên quan. Cần định nghĩa sự kiện nào làm tăng phiên bản và yêu cầu đánh giá lại.
+`reviewedRiskContextVersion` identifies the set of known risk info used at decision time, such as signal versions, prior decisions, or relevant account events. Define which events increment this version and force re-evaluation.
 
-Nếu người dùng thay số tiền, mặt hàng, tài khoản nhận hoặc thông tin quan trọng khác sau review, quyết định cũ có thể không còn áp dụng. Mức độ ràng buộc phụ thuộc operation, nhưng phải được mô hình hóa; không chỉ kiểm tra một cờ “đã được hỗ trợ xác nhận”.
+If the user changes amount, items, destination account, or other critical fields post-review, the old decision may no longer apply. Binding granularity depends on the operation, yet must be modeled explicitly—never rely on a single "confirmed by support" flag.
 
-Ngữ cảnh rủi ro có thể nhận dữ liệu bất đồng bộ. Ghi rõ thời điểm đánh giá, độ mới và phạm vi dữ liệu đã có. Kiểm tra phiên bản của dữ liệu đã biết không chứng minh hệ thống đã nhận mọi tín hiệu có thể xuất hiện trong tương lai.
+Risk context may ingest data asynchronously. Record evaluation timestamp, freshness, and scope of available data. Checking the version of known data does not prove the system already received every signal that might appear in the future.
 
-Một quyết định chỉ giải phóng những hold cụ thể được phép. Đơn hàng có thể còn hạn chế khác về thanh toán, tồn kho hoặc yêu cầu xác minh khác. Không dùng thao tác `clearAllHolds()` để xử lý một cảnh báo nhầm đơn lẻ.
+A decision releases only the specific holds authorized. An order may still have payment, inventory, or other verification holds. Never call `clearAllHolds()` to resolve a single false alert.
 
-Reviewer cần đủ phạm vi trên tenant, loại hành động và độ nhạy cảm. Các ngoại lệ lớn có thể yêu cầu thêm người duyệt độc lập theo chính sách. Quyền làm hỗ trợ hoặc quyền xem case không tự cấp quyền override mọi quyết định rủi ro.
+Reviewers need sufficient scope over tenant, action type, and sensitivity. Major exceptions may require an independent second approver per policy. Support roles or case-read privileges do not automatically grant power to override every risk decision.
 
-## 8. Giải phóng hạn chế bằng transaction và idempotency
+## 8. Releasing holds with transactions and idempotency
 
-### 8.1. Giả mã xử lý
+### 8.1. Processing pseudocode
 
-Mã dưới đây là giả mã gần với Java để minh họa ranh giới kiểm soát, không phải mã có thể biên dịch trực tiếp:
+The code below is Java-like pseudocode illustrating control boundaries, not directly compilable code:
 
 ```java
 RiskReleaseReceipt releaseHold(Principal actor, ReleaseRiskHoldCommand cmd) {
@@ -220,7 +220,7 @@ RiskReleaseReceipt releaseHold(Principal actor, ReleaseRiskHoldCommand cmd) {
     validateRequest(cmd);
 
     return transaction.execute(() -> {
-        // Khóa theo giao thức/thứ tự nhất quán rồi đọc lại dữ liệu cần quyết định.
+        // Lock in consistent protocol/order then re-read decision-critical data.
         LockedRiskContext ctx = riskLocks.loadAndLock(
             tenant.id(), cmd.reviewCaseId(), cmd.decisionId()
         );
@@ -265,15 +265,15 @@ RiskReleaseReceipt releaseHold(Principal actor, ReleaseRiskHoldCommand cmd) {
 }
 ```
 
-Decision và đối tượng thực tế được đọc phía máy chủ, không nhận các cờ `falsePositive = true` hoặc `allow = true` từ người khiếu nại rồi lưu trực tiếp. `requireUsableDecision` phải kiểm tra phạm vi, chính sách, thời hạn, trạng thái thu hồi và yêu cầu về reviewer theo semantics đã chọn.
+Decisions and real objects are read server-side; never accept `falsePositive = true` or `allow = true` flags from the appellant and persist them directly. `requireUsableDecision` must verify scope, policy, expiration, revocation status, and reviewer requirements per chosen semantics.
 
-Khóa case không tự ngăn đơn hàng, hold hoặc ngữ cảnh rủi ro thay đổi. Các đường cập nhật liên quan phải phối hợp cùng giao thức khóa/phiên bản. Nếu tín hiệu mới đã được lưu trước ranh giới giải phóng, quyết định dựa trên phiên bản cũ phải bị kiểm tra lại thay vì ghi đè tình trạng mới.
+Locking the case does not automatically prevent orders, holds, or risk contexts from mutating. Related update paths must follow the same locking/versioning protocol. If a new signal persisted before the release boundary, decisions based on the stale version must be re-checked instead of overwriting the new state.
 
-Nếu tín hiệu chỉ đến sau khi giải phóng, xử lý bằng một đánh giá mới theo chính sách và trạng thái nghiệp vụ hiện tại. Không giả rằng transaction cục bộ có thể khóa thông tin chưa được nhận hoặc hoàn tác tác dụng bên ngoài đã xảy ra.
+If a signal arrives only after release, handle it via a fresh evaluation under current policy and business state. Never pretend a local transaction can lock unreceived info or undo external side effects that already occurred.
 
-### 8.2. Ví dụ cập nhật có điều kiện
+### 8.2. Conditional update example
 
-SQL sau minh họa một phần của transaction, sau khi đã giữ ngữ cảnh và kiểm tra các điều kiện liên quan:
+The SQL below illustrates part of the transaction after locking context and checking relevant preconditions:
 
 ```sql
 UPDATE order_risk_hold
@@ -289,25 +289,25 @@ WHERE tenant_id = :authorized_tenant_id
 RETURNING id, order_id, state, version;
 ```
 
-Không cập nhật được hàng nào là dấu hiệu cần xử lý xung đột hoặc trạng thái đã thay đổi; không tiếp tục ghi audit thành công. SQL này không thay thế kiểm tra order, decision và ngữ cảnh rủi ro trong cùng transaction.
+Updating zero rows indicates a conflict or state change needing handling; do not proceed to log a successful audit. This SQL does not replace checking the order, decision, and risk context within the same transaction.
 
-Các thao tác sửa hold, tăng phiên bản đơn, chuyển trạng thái case, audit, outbox và kết quả idempotency phải cùng commit hoặc cùng rollback. Nếu audit bắt buộc không ghi được, không để hạn chế được gỡ mà không có dấu vết tương ứng.
+Updating the hold, bumping the order version, transitioning the case, writing audit, outbox, and idempotency results must commit or roll back together. If mandatory audit fails to write, never let the restriction lift without its audit trail.
 
-### 8.3. Retry và bước nghiệp vụ tiếp theo
+### 8.3. Retries and subsequent business steps
 
-Cùng idempotency key và nội dung trong scope đã công bố trả lại biên nhận cũ nếu còn quyền xem; cùng key nhưng nội dung khác phải bị từ chối. Nếu hai key khác nhau cùng giải phóng một hold, trạng thái/phiên bản vẫn phải ngăn thực thi lặp.
+The same idempotency key and payload within published scope return the prior receipt if read permission still holds; the same key with a different payload must be rejected. If two different keys attempt to release the same hold, state/version checks must still prevent duplicate execution.
 
-Một event giải phóng có thể được outbox phát lại. Consumer cần chống lặp theo event ID hoặc khóa nghiệp vụ và không thực hiện tác dụng hai lần. Không suy ra bảo đảm thực thi đúng một lần trên mọi dịch vụ chỉ từ việc thêm outbox.
+A release event may be replayed by the outbox. Consumers must deduplicate by event ID or business key and never apply effects twice. Do not infer exactly-once execution across all services merely by adding an outbox.
 
-Bước nghiệp vụ tiếp theo phải kiểm tra các điều kiện của chính nó: quyền, trạng thái đơn, thanh toán, hạn mức, tồn kho hoặc phê duyệt cần thiết. Việc risk hold đã được gỡ chỉ thỏa một điều kiện trong số đó.
+The next business step must verify its own preconditions: authorization, order state, payment, limits, inventory, or required approvals. Lifting a risk hold satisfies only one of those conditions.
 
-Nếu phiên bản đã đổi, không tự lấy phiên bản mới rồi áp dụng lại quyết định cũ cho tiện. Người hoặc dịch vụ có thẩm quyền cần đánh giá thông tin mới và tạo quyết định phù hợp.
+If versions changed, never copy the new version and reuse the old decision for convenience. An authorized person or service must evaluate the new information and produce an appropriate decision.
 
-## 9. Ngoại lệ có phạm vi và chống lạm dụng kênh hỗ trợ
+## 9. Scoped exceptions and preventing support-channel abuse
 
-Một lần xác định cảnh báo nhầm có thể dẫn đến giải phóng một hold, điều chỉnh một tín hiệu sai hoặc cấp ngoại lệ tạm thời. Đây là các hành động khác nhau, cần quyền và audit riêng.
+Confirming a false alert may lead to releasing one hold, correcting a faulty signal, or granting a temporary exception. These are distinct actions requiring separate permissions and audits.
 
-Nếu cần ngoại lệ, mô hình hóa tối thiểu:
+If exceptions are needed, model minimally:
 
 ```text
 RiskException
@@ -325,136 +325,136 @@ RiskException
   reasonCode
 ```
 
-Một ngoại lệ cho một rule không tự vô hiệu hóa các rule khác, các tín hiệu mạnh mới hoặc kiểm soát quyền. Một ngoại lệ cho lần mua hàng hiện tại không tự mở quyền cho các giao dịch sau có giá trị cao hơn.
+An exception for one rule does not disable other rules, strong new signals, or authorization controls. An exception for the current purchase does not unlock future higher-value transactions.
 
-Những hành vi có thể lạm dụng luồng xử lý false positive gồm gửi lại nhiều lần cho đến khi gặp người dễ chấp thuận, đổi số tiền sau khi được duyệt, mượn quyết định cho operation khác hoặc dùng tài khoản mới để né lịch sử review. Kiểm soát bằng lịch sử quyết định chung, quyền trên đối tượng, giới hạn hợp lý, ràng buộc phiên bản và chuyển cấp nhất quán.
+Behaviors that can abuse false positive workflows include resubmitting repeatedly until reaching a lenient reviewer, changing amounts after approval, borrowing a decision for another operation, or creating new accounts to evade review history. Control these via shared decision history, object-level authorization, reasonable limits, version bindings, and consistent escalation.
 
-Không đánh giá tính hợp lệ theo mức độ gây áp lực, giá trị khách hàng hoặc chức danh người yêu cầu. Nếu sản phẩm có quy trình ưu tiên theo phân khúc, ưu tiên thời gian xử lý không mặc nhiên được hiểu là miễn invariant nghiệp vụ.
+Never judge legitimacy by customer pressure, customer value, or requester job title. If a product offers tiered processing speed, prioritizing handling time must never implicitly waive business invariants.
 
-Nếu kênh xác minh chính không sử dụng được, cần đường thay thế có mức bảo đảm được định nghĩa. Thất bại khi nhận mã hoặc không thể cung cấp ngay một loại bằng chứng có thể là vấn đề tiếp cận hoặc lỗi kỹ thuật; nó không tự trở thành nhãn gian lận.
+If a primary verification channel is unavailable, provide an alternative with defined assurance. Failing to receive a code or promptly supply one document type may be an accessibility or technical issue; it does not automatically become a fraud label.
 
-Ngoại lệ cần được xem xét lại khi có bằng chứng mới về chiếm đoạt tài khoản, thay đổi chủ thể hoặc hành vi vượt phạm vi. Không tự lan truyền mức tin cậy hay nghi ngờ sang mọi người dùng chung IP, thiết bị hoặc địa chỉ, vì quan hệ đó có thể không thể hiện cùng một chủ thể.
+Exceptions should be reviewed upon new evidence of account takeover, subject changes, or out-of-scope behavior. Never propagate trust or suspicion indiscriminately to everyone sharing an IP, device, or address, as those links may not represent the same actor.
 
-## 10. Phản hồi, nhãn và điều chỉnh luật/model
+## 10. Feedback, labels, and tuning rules/models
 
-### 10.1. Quyết định mở chặn chưa phải ground truth hoàn chỉnh
+### 10.1. Unblocking decisions are not complete ground truth
 
-Kết luận của reviewer phản ánh bằng chứng tại thời điểm review. Có thể ghi một nhãn như `REVIEWED_LEGITIMATE` kèm nguồn và mức tin cậy, nhưng không tự biến nó thành kết quả cuối cùng không thể sửa.
+A reviewer's conclusion reflects evidence at review time. A label like `REVIEWED_LEGITIMATE` may be recorded with provenance and confidence, without turning it into an immutable final truth.
 
-Nên tách:
+Separate:
 
-| Dữ liệu | Ví dụ | Công dụng |
+| Data | Example | Purpose |
 | --- | --- | --- |
-| Decision outcome | `RELEASED_AFTER_REVIEW` | Giải thích hệ thống đã hành động thế nào |
-| Reviewer judgment | `LIKELY_LEGITIMATE`, `INSUFFICIENT_EVIDENCE` | Lưu nhận định có nguồn tại thời điểm review |
-| Observed outcome | `CONFIRMED_FRAUD`, `CONFIRMED_LEGITIMATE`, `UNKNOWN` | Đánh giá theo tiêu chí xác nhận của nghiệp vụ |
-| Label metadata | Nguồn, thời điểm, phiên bản và độ tin cậy | Kiểm soát chất lượng dữ liệu phản hồi |
+| Decision outcome | `RELEASED_AFTER_REVIEW` | Explains how the system acted |
+| Reviewer judgment | `LIKELY_LEGITIMATE`, `INSUFFICIENT_EVIDENCE` | Preserves attributed judgment at review time |
+| Observed outcome | `CONFIRMED_FRAUD`, `CONFIRMED_LEGITIMATE`, `UNKNOWN` | Evaluates against business confirmation criteria |
+| Label metadata | Source, timestamp, version, and confidence | Controls feedback data quality |
 
-Những tên trên là quy ước minh họa. Hệ thống phải định nghĩa thế nào là đủ căn cứ xác nhận; không gán `CONFIRMED_LEGITIMATE` chỉ vì chưa thấy báo cáo gian lận trong thời gian ngắn.
+These names are illustrative conventions. Systems must define what constitutes sufficient confirmation; never assign `CONFIRMED_LEGITIMATE` simply because no fraud report arrived within a short window.
 
-Nếu thông tin mới làm thay đổi nhãn, giữ phiên bản và nguồn sửa. Không sửa âm thầm dữ liệu đánh giá để các báo cáo trước và sau không thể đối chiếu. Dữ liệu do khách hàng gửi có thể bổ sung bằng chứng, nhưng không được đi thẳng thành nhãn được tin cậy trong pipeline huấn luyện.
+When new info alters a label, preserve version and revision provenance. Never silently mutate evaluation data so before-and-after reports stop reconciling. Customer-submitted info can supplement evidence, but must not enter trusted training pipelines directly as ground truth.
 
-### 10.2. Tránh thiên lệch từ tập khiếu nại
+### 10.2. Avoiding bias from the appeal set
 
-Những người khiếu nại không đại diện đầy đủ cho mọi người bị chặn. Một số người bỏ cuộc, một số không hiểu cách liên hệ và một số hành vi gian lận chủ động sử dụng kênh khiếu nại.
+Appellants do not represent everyone blocked. Some give up, some do not know how to contact support, and some fraudsters actively exploit appeal channels.
 
-Vì vậy:
+Therefore:
 
-- Tỷ lệ mở chặn trong tập đã review không phải FPR trên toàn bộ hoạt động hợp lệ.
-- Không có khiếu nại không chứng minh quyết định chặn đúng.
-- Không có báo cáo gian lận ở giao dịch đã bị ngăn thực hiện không chứng minh giao dịch đó hợp lệ.
-- Chỉ đánh giá trên các ca dễ có nhãn có thể bỏ qua nhóm khó xác minh hoặc nhóm bị gián đoạn nhiều nhất.
+- The release rate in reviewed cases is not the FPR across all legitimate activity.
+- Lack of complaints does not prove a block decision was right.
+- Lack of fraud reports on blocked transactions does not prove those transactions were legitimate.
+- Evaluating only easily labeled cases can miss hard-to-verify groups or the most disrupted users.
 
-Có thể xây dựng tập kiểm tra độc lập, lấy mẫu phù hợp và đối chiếu kết quả về sau theo quyền được phép. Cần công bố độ bao phủ nhãn, phần chưa rõ và giới hạn suy luận. Nếu chỉ tính chỉ số trên tập có nhãn, ghi rõ đó là chỉ số của tập này và có thể bị thiên lệch lựa chọn.
+Build independent evaluation sets, sample appropriately, and reconcile delayed outcomes under permitted access scopes. Publish label coverage, unknown portions, and inference limits. If metrics cover only the labeled subset, explicitly note that and potential selection bias.
 
-### 10.3. Điều chỉnh theo nguyên nhân gốc
+### 10.3. Tuning by root cause
 
-Một đợt cảnh báo nhầm có thể đến từ luật không phù hợp, thay đổi hành vi hợp lệ, dữ liệu đầu vào lỗi, độ trễ sự kiện hoặc sai cấu hình. Ví dụ, ứng dụng gửi thiếu định danh thiết bị sau một bản phát hành có thể làm tỷ lệ “thiết bị mới” tăng mạnh mà không có thêm gian lận.
+A surge in false alerts can come from ill-suited rules, legitimate behavioral shifts, bad input data, event lag, or misconfiguration. For example, an app release dropping device IDs can spike "new device" rates without any rise in fraud.
 
-Trước khi hạ ngưỡng hoặc tắt rule, đối chiếu phiên bản luật/model, nguồn dữ liệu, thời điểm triển khai và phân bố tín hiệu. Sửa dữ liệu sai thường phù hợp hơn việc tạo ngoại lệ vĩnh viễn cho mọi tài khoản bị ảnh hưởng.
+Before lowering thresholds or disabling rules, cross-check rule/model versions, data sources, rollout timestamps, and signal distributions. Fixing corrupted data is usually better than issuing permanent exceptions to all affected accounts.
 
-Thay đổi luật/model cần có quản lý phiên bản, tiêu chí đánh giá và kế hoạch theo dõi. Có thể chạy shadow để quan sát quyết định dự kiến, hoặc rollout giới hạn với điều kiện dừng đã định nghĩa. Không nới các invariant bắt buộc để làm thử nghiệm giảm false positive.
+Rule/model changes need versioning, evaluation criteria, and monitoring plans. Run shadow evaluations to observe projected outcomes, or bounded rollouts with defined stop conditions. Never relax mandatory invariants as an experiment to cut false positives.
 
-Dữ liệu shadow chưa cho biết đầy đủ tác động nếu chính sách thực thi mới có thể thay đổi hành vi người dùng hoặc kẻ tấn công. Đối chiếu cả chất lượng phát hiện, tác động cưỡng chế và kết quả quan sát được theo thời gian.
+Shadow data does not reveal full impact when new enforcement policies alter user or attacker behavior. Compare detection quality, enforcement impact, and observed outcomes over time.
 
-## 11. Theo dõi tác động và audit quyết định
+## 11. Monitoring impact and auditing decisions
 
-### 11.1. Chỉ số cần theo dõi cùng nhau
+### 11.1. Metrics to track together
 
-| Chỉ số | Cách hiểu | Giới hạn cần nêu |
+| Metric | Interpretation | Limitation to note |
 | --- | --- | --- |
-| FPR của detector | FP trên tổng hoạt động hợp lệ theo định nghĩa đã chọn | Cần nhãn/ước lượng có phương pháp và độ bao phủ rõ |
-| Precision của cảnh báo | Gian lận thật trong tập có cảnh báo | Khác tỷ lệ khách hàng bị ảnh hưởng |
-| Tỷ lệ đảo quyết định sau review | Số ca được mở chặn trên số ca review đã kết luận trong tập đo | Không tự bằng tỷ lệ false positive toàn hệ thống |
-| Tỷ lệ giữ/chặn nhầm người hợp lệ | Hoạt động hợp lệ bị hành động đó tác động trên tổng hoạt động hợp lệ | Phải tách giữ, challenge và chặn |
-| Thời gian xử lý | Thời gian người dùng chịu hạn chế hoặc chờ review | Theo dõi cả ca còn mở, không chỉ ca hoàn tất |
-| Bỏ cuộc và liên hệ lại | Tác động lên trải nghiệm và công việc hỗ trợ | Nhiều nguyên nhân khác ngoài phát hiện gian lận |
-| Tổn thất hoặc gian lận xác nhận sau mở chặn | Kết quả quan sát sau khi xử lý cảnh báo | Có độ trễ và có thể chưa đủ nhãn |
-| Ngoại lệ quá hạn/phạm vi | Chất lượng quản trị ngoại lệ | Số lượng thấp không tự chứng minh ngoại lệ đúng |
+| Detector FPR | FP over total legitimate activity per chosen definition | Requires principled labels/estimates and clear coverage |
+| Alert precision | True fraud within alerted set | Differs from share of customers impacted |
+| Post-review overturn rate | Released cases over concluded reviewed cases in sample | Does not equal system-wide false positive rate |
+| Legitimate disruption rate | Legitimate activities impacted by that action over total legitimate | Separate holds, challenges, and blocks |
+| Handling time | Duration users face restrictions or wait for review | Track open cases too, not only completed ones |
+| Drop-off and repeat contact | Experience impact and support workload | Many causes exist beyond fraud detection |
+| Post-release confirmed loss/fraud | Observed outcomes after resolving alerts | Subject to lag and incomplete labels |
+| Expired/out-of-scope exceptions | Exception governance quality | Low counts do not prove exceptions were right |
 
-Không tối ưu riêng tỷ lệ đảo quyết định: số thấp có thể do review quá khắt khe, số cao có thể do detector nhiều lỗi hoặc do tập review đã được chọn lọc. Cần xem cùng nhãn đáng tin cậy, tổn thất và tác động lên khách hàng hợp lệ.
+Never optimize overturn rate in isolation: low rates may mean overly strict reviews, while high rates may mean noisy detectors or a selectively sampled review set. Examine alongside trusted labels, losses, and legitimate-user impact.
 
-Phân tích theo phiên bản luật, loại hành động, kênh, nhóm giá trị và các đặc điểm vận hành có cơ sở. Các nhóm ít dữ liệu có thể biến động mạnh; báo cáo số mẫu và tránh kết luận từ một tỷ lệ đơn lẻ. Việc phân nhóm cũng cần tôn trọng quyền truy cập và mục đích dùng dữ liệu.
+Break down by rule version, action type, channel, value tier, and valid operational traits. Low-volume segments fluctuate sharply; report sample sizes and avoid concluding from single ratios. Segmentation must also respect data access rights and defined purposes.
 
-Chi phí false positive không chỉ là số đơn mất đi: còn có thời gian bị giữ, công việc hỗ trợ, khả năng tiếp cận kênh xác minh và mất niềm tin. Chi phí false negative cũng không chỉ là một điểm số. Khi điều chỉnh chính sách, xác định giả định và bằng chứng cho từng loại chi phí thay vì chọn một ngưỡng chung cho mọi hành động.
+The cost of false positives goes beyond lost orders: it includes hold delays, support effort, verification accessibility, and lost trust. False negative cost is more than a score either. When tuning policy, document assumptions and evidence for each cost type instead of picking one universal threshold for all actions.
 
-### 11.2. Dấu vết cần đủ để tái dựng
+### 11.2. Audit trails must enable reconstruction
 
-Audit của một quyết định giải phóng cần liên kết được:
+An audit of a release decision should link:
 
-- Actor thực thi, reviewer thực và căn cứ quyền/ngoại lệ đã dùng.
-- Tenant, operation, đơn hàng, hold, decision và revision case.
-- Phiên bản đối tượng, ngữ cảnh rủi ro, luật/model và chính sách liên quan.
-- Mã lý do, tham chiếu bằng chứng, thời hạn và kết quả cụ thể.
-- Operation ID, event ID và quan hệ nhân quả với bước nghiệp vụ tiếp theo.
+- Executing actor, actual reviewer, and authorization/exception basis used.
+- Tenant, operation, order, hold, decision, and case revision.
+- Object version, risk context, and relevant rule/model and policy versions.
+- Reason code, evidence references, expiration, and concrete outcome.
+- Operation ID, event ID, and causal link to the next business step.
 
-Sự kiện giải phóng chỉ khẳng định risk hold đã được gỡ khi transaction commit. Xác nhận thanh toán, xuất hàng hoặc hoàn tiền là các sự kiện riêng có căn cứ của chúng. Không gom tất cả vào một trường `success = true`.
+A release event only asserts the risk hold was lifted upon transaction commit. Payment capture, shipment, or refund are separate events with their own evidence. Never collapse everything into `success = true`.
 
-Không ghi mã xác minh, token, dữ liệu thanh toán bí mật hoặc toàn bộ tài liệu khách hàng vào audit. Giữ tham chiếu được bảo vệ và metadata cần thiết. Quyền tìm kiếm, đọc chi tiết và xuất audit phải giữ cùng ranh giới tenant/phạm vi.
+Never log verification codes, tokens, secret payment credentials, or full customer documents in audits. Keep protected references and needed metadata. Search, detail views, and audit exports must enforce the same tenant/scope boundaries.
 
-Theo dõi cả lỗi của pipeline: hold đã đổi nhưng thiếu event bắt buộc, outbox tồn đọng, quyết định còn được dùng sau hết hạn và nhiều lần mở chặn tập trung ở một actor. Một event đầy đủ trường không tự chứng minh nội dung quyết định đúng; cần khả năng đối chiếu với nguồn bằng chứng và trạng thái nghiệp vụ.
+Also monitor pipeline failures: holds modified without required events, outbox backlogs, decisions used past expiration, and releases concentrated under one actor. A well-populated event does not prove the decision's substance was right; maintain reconciliation against evidence sources and business state.
 
-## 12. Kiểm thử tình huống lạm dụng và lỗi hệ thống
+## 12. Testing abuse and system failure scenarios
 
-Các tình huống sau là gợi ý cho hệ thống triển khai quy trình xử lý false positive. Chúng kiểm tra cả chất lượng quyết định lẫn khả năng giữ invariant.
+These scenarios guide testing for systems implementing false positive workflows. They verify both decision integrity and invariant preservation.
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | Result to verify |
 | --- | --- |
-| Người dùng đổi ID đơn/case sang của tài khoản hoặc tenant khác | Không xem, khiếu nại hoặc mở chặn được đối tượng ngoài quyền |
-| Client gửi `falsePositive = true`, reviewer ID hoặc cờ override | Không tạo được kết luận hoặc quyền mở chặn từ dữ liệu tự khai |
-| Đổi kênh liên hệ rồi dùng ngay kênh đó làm bằng chứng cho giao dịch cũ | Không chấp nhận một vòng xác minh không đáp ứng chính sách |
-| Challenge hết hạn, đã dùng hoặc dành cho operation khác | Không được dùng để giải phóng hạn chế |
-| Đơn thay số tiền, mặt hàng hoặc đích liên quan sau review | Quyết định cũ không áp dụng sai thông số; cần đánh giá lại |
-| Có thêm tín hiệu rủi ro đã lưu trước thời điểm giải phóng | Phiên bản/ngữ cảnh cũ bị phát hiện theo giao thức đồng thời |
-| Đơn bị hủy hoặc hết thời gian giữ trong lúc chờ review | Không tự đưa đơn trở lại bước thực hiện không còn hợp lệ |
-| Review kết luận cảnh báo nhầm nhưng còn hold khác | Chỉ gỡ hold được phép; các điều kiện còn lại vẫn giữ |
-| Hai nhân viên quyết định hoặc giải phóng đồng thời | Không ghi đè âm thầm; tối đa một chuyển tiếp có hiệu lực cho cùng phiên bản |
-| Timeout sau commit rồi retry cùng key | Phát lại biên nhận cũ nếu còn quyền xem, không thực thi lần hai |
-| Hai key khác nhau cố giải phóng cùng hold | State machine/phiên bản chặn tác dụng lặp |
-| Audit/outbox lỗi trước commit | Transaction rollback; không mở chặn thiếu dấu vết bắt buộc |
-| Consumer nhận event giải phóng hai lần | Không tạo hai lần thực hiện nghiệp vụ tiếp theo |
-| Ngoại lệ hết hạn hoặc bị dùng ngoài loại hành động/giới hạn | Không được áp dụng |
-| Gửi lại khiếu nại tới nhiều nhóm để tìm quyết định dễ hơn | Lịch sử và vòng review được liên kết; không tự sinh override độc lập trái chính sách |
-| Không có khiếu nại hoặc kết quả chưa đủ thời gian quan sát | Không tự gán nhãn hợp lệ hoặc gian lận chỉ từ sự thiếu dữ liệu |
-| Người dùng/nhân viên thay nhãn để tác động pipeline học | Quyền, nguồn và phiên bản nhãn được kiểm soát |
-| Dữ liệu thiết bị bị lỗi sau triển khai | Có thể phát hiện nguyên nhân dữ liệu, tách khỏi thay đổi hành vi gian lận |
-| Bulk API, worker hoặc endpoint hỗ trợ khác xử lý cùng operation | Cùng invariant, quyền và audit vẫn áp dụng |
+| User swaps order/case ID to another account or tenant | Cannot view, appeal, or unblock unauthorized objects |
+| Client sends `falsePositive = true`, reviewer ID, or override flag | Cannot fabricate review conclusions or release authority from claims |
+| User changes contact channel and uses it as proof for an old transaction | Self-referential verification loop rejected per policy |
+| Challenge expired, already consumed, or from another operation | Cannot be used to lift restrictions |
+| Order amount, items, or destination changed post-review | Old decision does not apply to altered specs; requires re-evaluation |
+| New risk signal persisted before release boundary | Stale version/context detected by concurrency protocol |
+| Order cancelled or hold expired while awaiting review | Order cannot transition back into an invalid execution step |
+| Review finds false alert while other holds remain | Only permitted hold is lifted; remaining conditions stay enforced |
+| Two staff members decide or release concurrently | No silent overwrite; at most one valid transition per version |
+| Timeout post-commit followed by retry with same key | Returns prior receipt if still authorized; no second execution |
+| Two different keys try releasing the same hold | State machine/versioning prevents duplicate side effects |
+| Audit/outbox fails before commit | Transaction rolls back; no release without mandatory trail |
+| Consumer receives release event twice | Does not trigger duplicate downstream business execution |
+| Exception expired or used outside action type/limits | Rejected and not applied |
+| Resubmitting appeals across teams for a softer decision | History and review rounds linked; no independent overrides violating policy |
+| No complaints or immature observation window | Never auto-labeled legitimate or fraud solely from missing data |
+| Users/staff alter labels to manipulate training pipeline | Label permissions, provenance, and versions controlled |
+| Device data corrupted after deployment | Root data cause identifiable, separated from fraud behavior shifts |
+| Bulk APIs, workers, or secondary support endpoints touch same operation | Same invariants, permissions, and audits still apply |
 
-Kiểm thử tranh chấp cần tạo các transaction thực sự chồng lấn, chẳng hạn dùng barrier để hai client bắt đầu từ cùng phiên bản. Chạy request nối tiếp hoặc chỉ mock repository không chứng minh được hành vi khóa, uniqueness và rollback.
+Concurrency tests must create genuinely overlapping transactions, e.g., using barriers so two clients start from the same version. Sequential requests or mocked repositories cannot prove locking, uniqueness, or rollback behavior.
 
-Sau mỗi tình huống, kiểm tra trạng thái đơn, hold, case, decision, phiên bản, số tác dụng nghiệp vụ, idempotency, audit và outbox. Với chỉ số, kiểm tra mẫu số, đơn vị đo, dữ liệu chưa có nhãn và việc chống đếm trùng retry.
+After each scenario, verify order state, hold, case, decision, versions, business effect counts, idempotency, audit, and outbox. For metrics, check denominators, units, unlabeled records, and retry deduplication.
 
-Đánh giá detector còn cần các ví dụ hợp lệ dễ bị nhầm như thiết bị mới, IP dùng chung hoặc lưu lượng tăng theo chiến dịch, cùng ví dụ gian lận có bằng chứng. Không chỉ kiểm thử rằng nút “mở chặn” gọi đúng API.
+Detector evaluation also needs easily confused legitimate examples—like new devices, shared IPs, or campaign traffic surges—alongside evidenced fraud examples. Do not test only that the "unblock" button hits the right API.
 
-## 13. Checklist thiết kế
+## 13. Design checklist
 
-1. Định nghĩa rõ positive là cảnh báo hay hành động chặn, và đo theo đơn vị nghiệp vụ nào.
-2. Tách tín hiệu, quyết định thực thi, kết luận review và nhãn có nguồn xác nhận.
-3. Có phản ứng nhiều mức, thời hạn xử lý và kênh phục hồi được bảo vệ bằng quyền theo đối tượng.
-4. Xác minh và quyết định review gắn với đúng operation, thông số, bằng chứng và phiên bản.
-5. Giải phóng hạn chế giữ nguyên các invariant khác, có transaction, idempotency và audit tương ứng.
-6. Ngoại lệ có phạm vi/thời hạn; quyết định một lần không biến thành miễn kiểm tra vĩnh viễn.
-7. Đo tác động lên khách hàng, chất lượng review và kết quả gian lận với độ trễ/độ bao phủ nhãn rõ ràng.
-8. Thay đổi luật/model và dữ liệu phản hồi có quản lý phiên bản, kiểm thử và quan sát sau triển khai.
+1. Clearly define whether "positive" means an alert or a block, and specify the business unit measured.
+2. Separate signals, enforcement decisions, review judgments, and verified labels.
+3. Provide tiered responses, handling deadlines, and recovery channels protected by object-level authorization.
+4. Bind verifications and review decisions to the exact operation, parameters, evidence, and versions.
+5. Lift holds while preserving other invariants, backed by transactions, idempotency, and audits.
+6. Scope and time-limit exceptions; one review never becomes permanent check exemption.
+7. Measure customer impact, review quality, and fraud outcomes with explicit label lag and coverage.
+8. Version, test, and monitor rule/model changes and feedback data post-deployment.
 
-Xử lý cảnh báo nhầm cần tạo ra con đường phục hồi đáng tin cậy cho hoạt động hợp lệ. Con đường đó phải được bảo vệ chặt chẽ như chính luồng phát hiện, vì quyết định mở chặn cũng là một quyết định nghiệp vụ có thể bị lạm dụng.
+False positive handling must provide a reliable recovery path for legitimate activity. That path must be guarded just as tightly as the detection flow itself, because an unblocking decision is also a business decision vulnerable to abuse.

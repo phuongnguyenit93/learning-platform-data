@@ -1,86 +1,86 @@
-# Thiết lập TCP, bắt tay ba bước và trạng thái kết nối
+# TCP Connection Setup, Three-Way Handshake, and Connection States
 
-Trong module **Computer Science System Foundations**, mạng máy tính giúp các tiến trình trao đổi dữ liệu qua nhiều máy và nhiều mạng trung gian. TCP (*Transmission Control Protocol*) cung cấp một luồng byte tin cậy, có thứ tự giữa hai đầu giao tiếp. Trước khi trao đổi dữ liệu thông thường, hai đầu cần thiết lập trạng thái kết nối và đồng bộ số thứ tự ban đầu. Quá trình này được gọi là **bắt tay ba bước** (*three-way handshake*).
+In the **Computer Science System Foundations** module, computer networking enables processes to exchange data across multiple machines and intermediate networks. TCP (*Transmission Control Protocol*) provides a reliable, ordered byte stream between two communicating endpoints. Before exchanging ordinary data, both endpoints need to establish connection state and synchronize initial sequence numbers. This process is called the **three-way handshake**.
 
-Bắt tay TCP không chỉ là ba gói tin theo một mẫu cố định. Nó là một phần của máy trạng thái giao thức: client chủ động mở kết nối, server lắng nghe và chấp nhận yêu cầu, hai bên trao đổi số thứ tự và xác nhận rằng cả hai chiều có thể giao tiếp. Hiểu các cờ SYN/ACK, số thứ tự, trạng thái `SYN-SENT`, `SYN-RECEIVED`, `ESTABLISHED`, cùng cách xử lý mất gói giúp đọc packet capture và chẩn đoán lỗi kết nối.
+The TCP handshake is not merely three packets following a fixed template. It is part of a protocol state machine: the client actively opens the connection, the server listens and accepts the request, and both sides exchange sequence numbers and confirm that both directions can communicate. Understanding SYN/ACK flags, sequence numbers, the `SYN-SENT`, `SYN-RECEIVED`, and `ESTABLISHED` states, and how packet loss is handled helps in reading packet captures and diagnosing connection failures.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao TCP cần thiết lập kết nối trước khi trao đổi dữ liệu thông thường.
-- Phân biệt active open ở client và passive open ở server.
-- Mô tả ba bước SYN, SYN-ACK và ACK cùng ý nghĩa của từng gói.
-- Tính số ACK dựa trên Initial Sequence Number (ISN) và giải thích vì sao SYN tiêu thụ một số thứ tự.
-- Đọc các trạng thái TCP cơ bản trong quá trình thiết lập kết nối.
-- Giải thích vai trò của MSS, window scaling, SACK và timestamp trong quá trình thương lượng tùy chọn.
-- Mô tả cách TCP xử lý SYN hoặc SYN-ACK bị mất và cách server hạn chế SYN flood.
-- Phân biệt TCP handshake với TLS handshake và với việc ứng dụng chấp nhận yêu cầu.
-- Dùng `ss` và `tcpdump` để quan sát trạng thái và gói tin thiết lập TCP.
+- Explain why TCP needs to establish a connection before exchanging ordinary data.
+- Distinguish active open on the client from passive open on the server.
+- Describe the three steps SYN, SYN-ACK, and ACK along with the meaning of each packet.
+- Calculate ACK numbers based on the Initial Sequence Number (ISN) and explain why SYN consumes one sequence number.
+- Read basic TCP states during connection establishment.
+- Explain the roles of MSS, window scaling, SACK, and timestamps during option negotiation.
+- Describe how TCP handles a lost SYN or SYN-ACK and how servers mitigate SYN floods.
+- Distinguish the TCP handshake from the TLS handshake and from the application accepting requests.
+- Use `ss` and `tcpdump` to observe TCP setup states and packets.
 
-## 1. TCP connection là gì?
+## 1. What Is a TCP Connection?
 
-TCP là giao thức tầng vận chuyển hướng kết nối (*connection-oriented*). Nó cung cấp cho ứng dụng một **luồng byte** (*byte stream*) hai chiều: dữ liệu gửi ở một đầu được chuyển đến đầu kia theo thứ tự, không để ứng dụng phải tự xử lý việc phân mảnh, sắp xếp lại và truyền lại từng đoạn như khi dùng UDP.
+TCP is a *connection-oriented* transport-layer protocol. It provides applications with a bidirectional **byte stream**: data sent at one end is delivered to the other end in order, without requiring the application to handle fragmentation, reassembly, and per-chunk retransmission as with UDP.
 
-TCP duy trì trạng thái ở cả hai đầu kết nối. Trạng thái đó bao gồm thông tin về số thứ tự, dữ liệu đã xác nhận, cửa sổ nhận, các bộ đếm thời gian, tùy chọn đã thương lượng và trạng thái đóng/mở. Vì vậy, trước khi gửi dữ liệu thông thường, hai bên phải tạo ra trạng thái tương thích.
+TCP maintains state at both ends of a connection. That state includes information about sequence numbers, acknowledged data, receive windows, timers, negotiated options, and open/close states. Therefore, before sending ordinary data, both sides must create compatible state.
 
-Một kết nối TCP thường được nhận diện bằng bộ bốn (*four-tuple*):
+A TCP connection is typically identified by a *four-tuple*:
 
-- Địa chỉ IP nguồn.
-- Cổng TCP nguồn.
-- Địa chỉ IP đích.
-- Cổng TCP đích.
+- Source IP address.
+- Source TCP port.
+- Destination IP address.
+- Destination TCP port.
 
-Ví dụ, một client `192.0.2.10:53000` kết nối đến server `198.51.100.20:443`. Một kết nối khác từ cùng client đến cùng server nhưng dùng cổng nguồn khác sẽ là kết nối TCP khác. NAT có thể thay đổi địa chỉ hoặc cổng được nhìn thấy trên từng đoạn đường truyền.
+For example, a client `192.0.2.10:53000` connects to server `198.51.100.20:443`. Another connection from the same client to the same server using a different source port is a separate TCP connection. NAT may alter the observed addresses or ports along each segment of the path.
 
-### Kết nối là hai chiều
+### The Connection Is Bidirectional
 
-TCP là full-duplex: sau khi thiết lập, hai đầu có thể gửi dữ liệu đồng thời theo hai chiều. Mỗi chiều có không gian số thứ tự và xác nhận riêng. Bắt tay ba bước giúp hai đầu đồng bộ số thứ tự ban đầu của cả hai chiều trước khi luồng dữ liệu tiếp tục.
+TCP is full-duplex: once established, both endpoints can send data simultaneously in both directions. Each direction has its own sequence and acknowledgment number space. The three-way handshake lets both sides synchronize initial sequence numbers for both directions before the data stream proceeds.
 
-TCP cung cấp luồng byte, không bảo toàn ranh giới thông điệp của ứng dụng. Nếu ứng dụng gửi hai lần `send()`, phía nhận có thể đọc dữ liệu thành một lần hoặc nhiều lần; framing vẫn là trách nhiệm của giao thức ứng dụng.
+TCP provides a byte stream and does not preserve application message boundaries. If an application calls `send()` twice, the receiving side may read the data in one call or multiple calls; framing remains the responsibility of the application protocol.
 
-## 2. Vai trò của client và server
+## 2. Roles of Client and Server
 
-Quá trình mở kết nối có hai vai trò:
+Connection opening involves two roles:
 
-- **Active open:** một đầu chủ động gửi yêu cầu kết nối. Trong mô hình client-server thông thường, client gọi `connect()` và bắt đầu bắt tay.
-- **Passive open:** một đầu ở trạng thái lắng nghe, chờ yêu cầu đến. Server tạo socket, gắn địa chỉ/cổng, gọi `listen()` rồi chờ kết nối.
+- **Active open:** one endpoint actively initiates a connection request. In the typical client-server model, the client calls `connect()` and begins the handshake.
+- **Passive open:** one endpoint waits in a listening state for incoming requests. The server creates a socket, binds an address/port, calls `listen()`, and waits for connections.
 
-Server thường có một socket lắng nghe (*listening socket*) gắn với cổng dịch vụ, ví dụ TCP port 443. Khi handshake hoàn tất, hệ điều hành tạo hoặc đưa một socket kết nối đã thiết lập vào hàng đợi để ứng dụng lấy bằng `accept()`. Socket lắng nghe tiếp tục phục vụ các kết nối mới; socket trả về từ `accept()` đại diện cho một kết nối cụ thể.
+The server usually has a *listening socket* bound to a service port, such as TCP port 443. When the handshake completes, the operating system creates or places an established connected socket into a queue for the application to retrieve via `accept()`. The listening socket continues serving new connections; the socket returned by `accept()` represents one specific connection.
 
-`listen()` không có nghĩa server đã thiết lập một kết nối TCP với một client cụ thể. Nó đưa socket vào trạng thái chờ kết nối đến. `accept()` cũng không tự gửi SYN; nó lấy một kết nối đã được kernel thiết lập và đang chờ ứng dụng xử lý.
+`listen()` does not mean the server has established a TCP connection with a specific client. It places the socket into a state waiting for incoming connections. Nor does `accept()` send a SYN itself; it retrieves a connection that the kernel has already established and queued for the application to process.
 
-## 3. Các trường header TCP liên quan đến handshake
+## 3. TCP Header Fields Related to the Handshake
 
-Header TCP chứa nhiều trường; các trường sau đặc biệt quan trọng khi thiết lập kết nối:
+The TCP header contains many fields; the following are especially important during connection establishment:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| Source Port | Cổng của tiến trình gửi ở đầu hiện tại |
-| Destination Port | Cổng dịch vụ hoặc ứng dụng đích |
-| Sequence Number | Số thứ tự của byte đầu tiên trong phần dữ liệu segment; khi có SYN, trường này mang ISN |
-| Acknowledgment Number | Số thứ tự byte tiếp theo mà bên gửi ACK mong nhận |
-| Data Offset | Độ dài header TCP, dùng để xác định vị trí payload |
-| Flags | Các cờ điều khiển như SYN, ACK, FIN, RST, PSH, URG, ECE và CWR |
-| Window | Cửa sổ nhận được quảng bá trong header |
-| Options | Các tùy chọn như MSS, window scale, SACK permitted và timestamp |
+| Source Port | Port of the sending process at the current endpoint |
+| Destination Port | Target service or application port |
+| Sequence Number | Sequence number of the first byte in the segment's data; when SYN is set, carries the ISN |
+| Acknowledgment Number | Next sequence number the ACK sender expects to receive |
+| Data Offset | Length of the TCP header, used to locate the start of the payload |
+| Flags | Control flags such as SYN, ACK, FIN, RST, PSH, URG, ECE, and CWR |
+| Window | Receive window advertised in the header |
+| Options | Options such as MSS, window scale, SACK permitted, and timestamp |
 
-### SYN và ACK
+### SYN and ACK
 
-- **SYN (Synchronize):** yêu cầu đồng bộ số thứ tự ban đầu; SYN thường xuất hiện trong segment đầu tiên của một lần mở kết nối.
-- **ACK (Acknowledgment):** cho biết trường Acknowledgment Number có hiệu lực và xác nhận dữ liệu hoặc số thứ tự đã nhận.
+- **SYN (Synchronize):** requests synchronization of initial sequence numbers; SYN typically appears in the first segments of connection establishment.
+- **ACK (Acknowledgment):** indicates that the Acknowledgment Number field is valid and acknowledges received data or sequence numbers.
 
-Một segment có thể đồng thời mang nhiều cờ. Segment thứ hai của handshake thường có cả SYN và ACK vì server vừa gửi ISN của mình vừa xác nhận SYN từ client.
+A single segment can carry multiple flags simultaneously. The second segment of the handshake normally carries both SYN and ACK because the server simultaneously sends its own ISN and acknowledges the client's SYN.
 
-### Sequence number đếm byte
+### Sequence Numbers Count Bytes
 
-TCP dùng số thứ tự theo byte trong luồng, không phải số thứ tự theo từng gói. Trường Sequence Number trong một segment thông thường chỉ vị trí byte đầu tiên của payload. SYN và FIN mỗi cờ tiêu thụ một vị trí trong không gian số thứ tự dù không mang byte dữ liệu ứng dụng.
+TCP uses byte-level sequence numbers in the stream, not packet-level sequence numbers. The Sequence Number field in a normal data segment indicates the position of the first payload byte. SYN and FIN each consume one position in the sequence number space even though they carry no application data bytes.
 
-Do SYN tiêu thụ một vị trí, nếu client gửi SYN với ISN là `x`, server xác nhận bằng `ACK = x + 1`. Nếu server gửi SYN với ISN là `y`, client xác nhận bằng `ACK = y + 1`. Số thứ tự là số nguyên 32 bit và quay vòng theo modulo \(2^{32}\); ví dụ dưới đây dùng số nhỏ để dễ theo dõi. ISN được chọn theo cơ chế có tính ngẫu nhiên để giảm khả năng một segment cũ hoặc giả mạo được chấp nhận như dữ liệu thuộc kết nối mới.
+Because SYN consumes one position, if the client sends a SYN with ISN `x`, the server acknowledges with `ACK = x + 1`. If the server sends a SYN with ISN `y`, the client acknowledges with `ACK = y + 1`. Sequence numbers are 32-bit integers that wrap modulo \(2^{32}\); the examples below use small numbers for readability. ISNs are chosen using a randomized mechanism to reduce the chance that an old or spoofed segment is accepted as data belonging to a new connection.
 
-## 4. Bắt tay TCP ba bước
+## 4. The TCP Three-Way Handshake
 
-Bắt tay tiêu chuẩn gồm ba segment. Giả sử client chọn ISN `1000` và server chọn ISN `7000`.
+The standard handshake consists of three segments. Suppose the client chooses ISN `1000` and the server chooses ISN `7000`.
 
 ```mermaid
 sequenceDiagram
@@ -96,23 +96,23 @@ sequenceDiagram
     Note over C,S: ESTABLISHED
 ```
 
-### Bước 1: client gửi SYN
+### Step 1: Client Sends SYN
 
-Client chọn một ISN, ví dụ `1000`, rồi gửi segment có:
+The client chooses an ISN, say `1000`, and sends a segment with:
 
 ```text
 Flags: SYN
 Sequence Number: 1000
-Acknowledgment Number: không có hiệu lực vì cờ ACK=0
+Acknowledgment Number: invalid because ACK=0
 ```
 
-Client chuyển từ `CLOSED` sang `SYN-SENT`. Segment SYN thông báo rằng client muốn mở kết nối và đề xuất số thứ tự ban đầu cho chiều client gửi sang server.
+The client transitions from `CLOSED` to `SYN-SENT`. The SYN segment announces that the client wants to open a connection and proposes the initial sequence number for the client-to-server direction.
 
-SYN cũng có thể mang các TCP options mà client muốn thương lượng, chẳng hạn MSS, window scaling, SACK permitted và timestamp.
+SYN may also carry TCP options the client wishes to negotiate, such as MSS, window scaling, SACK permitted, and timestamps.
 
-### Bước 2: server trả SYN-ACK
+### Step 2: Server Replies with SYN-ACK
 
-Nếu server đang lắng nghe trên cổng đích và chấp nhận yêu cầu ở tầng TCP, nó chọn ISN riêng, ví dụ `7000`, rồi gửi:
+If the server is listening on the destination port and accepts the request at the TCP layer, it chooses its own ISN, say `7000`, and sends:
 
 ```text
 Flags: SYN, ACK
@@ -120,13 +120,13 @@ Sequence Number: 7000
 Acknowledgment Number: 1001
 ```
 
-`ACK = 1001` xác nhận SYN của client có `Seq = 1000`; vì SYN chiếm một số thứ tự, byte/số thứ tự tiếp theo được mong đợi là `1001`. Đồng thời, `SYN = 1` và `Seq = 7000` khởi tạo số thứ tự cho chiều server gửi sang client.
+`ACK = 1001` acknowledges the client's SYN with `Seq = 1000`; because SYN occupies one sequence number, the next expected sequence number is `1001`. At the same time, `SYN = 1` and `Seq = 7000` initialize the sequence number for the server-to-client direction.
 
-Server chuyển từ `LISTEN` sang `SYN-RECEIVED` và chờ ACK cuối cùng. Segment SYN-ACK có thể mang các tùy chọn mà server chấp nhận hoặc quảng bá theo quy tắc thương lượng. Nếu không có socket lắng nghe trên cổng đích và gói không bị firewall loại bỏ, máy đích thường phản hồi bằng RST (thường là RST-ACK) thay vì SYN-ACK.
+The server transitions from `LISTEN` to `SYN-RECEIVED` and waits for the final ACK. The SYN-ACK segment may carry options that the server accepts or advertises according to negotiation rules. If there is no listening socket on the destination port and the packet is not dropped by a firewall, the destination machine normally responds with an RST (often RST-ACK) instead of SYN-ACK.
 
-### Bước 3: client gửi ACK
+### Step 3: Client Sends ACK
 
-Client nhận SYN-ACK, kiểm tra ACK của server và gửi segment cuối:
+The client receives SYN-ACK, verifies the server's ACK, and sends the final segment:
 
 ```text
 Flags: ACK
@@ -134,168 +134,168 @@ Sequence Number: 1001
 Acknowledgment Number: 7001
 ```
 
-`ACK = 7001` xác nhận SYN của server có `Seq = 7000`. Client chuyển sang `ESTABLISHED` sau khi gửi ACK cuối. Khi server nhận ACK hợp lệ, nó cũng chuyển từ `SYN-RECEIVED` sang `ESTABLISHED`.
+`ACK = 7001` acknowledges the server's SYN with `Seq = 7000`. The client transitions to `ESTABLISHED` after sending the final ACK. When the server receives a valid ACK, it also transitions from `SYN-RECEIVED` to `ESTABLISHED`.
 
-Sau bước này, TCP connection được thiết lập ở cả hai đầu. Ứng dụng có thể gửi dữ liệu trên luồng byte. Trong một số triển khai, ACK cuối có thể được gộp với dữ liệu ứng dụng đầu tiên, nhưng ý nghĩa xác nhận SYN của server vẫn được giữ.
+After this step, the TCP connection is established at both endpoints. Applications can send data over the byte stream. In some implementations, the final ACK can be combined with the first application data, while retaining its acknowledgment of the server's SYN.
 
-### Tóm tắt số thứ tự
+### Sequence Number Summary
 
-| Segment | Sequence Number | Acknowledgment Number | Ý nghĩa |
+| Segment | Sequence Number | Acknowledgment Number | Meaning |
 |---|---:|---:|---|
-| Client → Server: SYN | 1000 | — | Client đề xuất ISN 1000 |
-| Server → Client: SYN-ACK | 7000 | 1001 | Server đề xuất ISN 7000 và xác nhận SYN của client |
-| Client → Server: ACK | 1001 | 7001 | Client xác nhận SYN của server |
+| Client → Server: SYN | 1000 | — | Client proposes ISN 1000 |
+| Server → Client: SYN-ACK | 7000 | 1001 | Server proposes ISN 7000 and acknowledges client SYN |
+| Client → Server: ACK | 1001 | 7001 | Client acknowledges server SYN |
 
-Sau handshake, byte dữ liệu đầu tiên của client có thể mang sequence number `1001`; byte dữ liệu đầu tiên của server có thể mang sequence number `7001`, nếu chưa có dữ liệu nào khác tiêu thụ số thứ tự.
+After the handshake, the client's first data byte can carry sequence number `1001`; the server's first data byte can carry sequence number `7001`, assuming nothing else has consumed sequence numbers.
 
-## 5. Vì sao cần ba bước?
+## 5. Why Are Three Steps Needed?
 
-Hai bước chỉ cho phép client gửi SYN và server trả SYN-ACK. Sau hai bước, server biết client đã gửi SYN và client biết server đã nhận được SYN, nhưng server chưa biết chắc client đã nhận được SYN-ACK của nó.
+Two steps only allow the client to send SYN and the server to reply with SYN-ACK. After two steps, the server knows the client sent SYN and the client knows the server received SYN, but the server does not yet know for sure that the client received its SYN-ACK.
 
-ACK thứ ba hoàn tất xác nhận hai chiều:
+The third ACK completes bidirectional confirmation:
 
-- Client chứng minh nó nhận được SYN-ACK và xác nhận ISN của server.
-- Server nhận ACK cuối và biết client đã nhận được phản hồi của server.
-- Hai bên có cơ hội xác nhận số thứ tự ban đầu của chiều gửi và chiều nhận.
+- The client proves it received SYN-ACK and acknowledges the server's ISN.
+- The server receives the final ACK and knows the client received the server's response.
+- Both sides have the opportunity to confirm the initial sequence numbers for both sending and receiving directions.
 
-Việc xác nhận này giúp TCP tránh xem một SYN cũ hoặc bị trì hoãn như một kết nối mới hợp lệ trong những tình huống mạng phức tạp. Handshake không chứng minh ứng dụng ở phía server đã xử lý một yêu cầu nghiệp vụ; nó chỉ thiết lập trạng thái TCP tại kernel.
+This confirmation helps TCP avoid treating an old or delayed SYN as a valid new connection in complex network situations. The handshake does not prove that the server-side application has processed a business request; it only establishes TCP state in the kernel.
 
-## 6. Máy trạng thái TCP trong quá trình thiết lập
+## 6. TCP State Machine During Connection Setup
 
-TCP định nghĩa một máy trạng thái để quản lý kết nối. Các trạng thái quan trọng khi thiết lập gồm:
+TCP defines a state machine to manage connections. Key states during setup include:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `CLOSED` | Không có kết nối TCP đang hoạt động |
-| `LISTEN` | Server chờ yêu cầu kết nối đến trên socket lắng nghe |
-| `SYN-SENT` | Client đã gửi SYN và đang chờ phản hồi |
-| `SYN-RECEIVED` | Server đã nhận SYN, gửi SYN-ACK và đang chờ ACK cuối |
-| `ESTABLISHED` | Kết nối đã thiết lập; hai đầu có thể trao đổi luồng dữ liệu |
+| `CLOSED` | No active TCP connection |
+| `LISTEN` | Server waiting for incoming connection requests on a listening socket |
+| `SYN-SENT` | Client has sent SYN and is waiting for a response |
+| `SYN-RECEIVED` | Server has received SYN, sent SYN-ACK, and is waiting for the final ACK |
+| `ESTABLISHED` | Connection established; both endpoints can exchange data streams |
 
-Luồng trạng thái thông thường:
+Typical state flow:
 
 ```mermaid
 stateDiagram-v2
     [*] --> CLOSED
-    CLOSED --> SYN_SENT: Active open / gửi SYN
+    CLOSED --> SYN_SENT: Active open / send SYN
     CLOSED --> LISTEN: Passive open / listen()
-    LISTEN --> SYN_RECEIVED: Nhận SYN, gửi SYN-ACK
-    SYN_SENT --> ESTABLISHED: Nhận SYN-ACK, gửi ACK
-    SYN_RECEIVED --> ESTABLISHED: Nhận ACK hợp lệ
-    LISTEN --> CLOSED: Đóng socket lắng nghe
+    LISTEN --> SYN_RECEIVED: Receive SYN, send SYN-ACK
+    SYN_SENT --> ESTABLISHED: Receive SYN-ACK, send ACK
+    SYN_RECEIVED --> ESTABLISHED: Receive valid ACK
+    LISTEN --> CLOSED: Close listening socket
 ```
 
-Sơ đồ tập trung vào đường thiết lập thông thường. TCP còn có các trạng thái đóng kết nối như `FIN-WAIT-1`, `FIN-WAIT-2`, `CLOSE-WAIT`, `LAST-ACK`, `CLOSING` và `TIME-WAIT`. Các trạng thái đó thuộc quá trình kết thúc kết nối và được phân tích riêng khi cần.
+The diagram focuses on the normal setup path. TCP also has connection-closing states such as `FIN-WAIT-1`, `FIN-WAIT-2`, `CLOSE-WAIT`, `LAST-ACK`, `CLOSING`, and `TIME-WAIT`. Those states belong to connection termination and are analyzed separately when needed.
 
-### Client và server không chuyển trạng thái cùng thời điểm
+### Client and Server Do Not Transition at the Exact Same Time
 
-Sau khi client gửi ACK cuối, client có thể vào `ESTABLISHED` trước khi server nhận được ACK đó. Trong khoảng ngắn này, client nghĩ kết nối đã thiết lập, còn server có thể vẫn ở `SYN-RECEIVED`. Nếu ACK cuối bị mất, server có thể gửi lại SYN-ACK; client đã ở `ESTABLISHED` sẽ phản hồi lại ACK phù hợp.
+After sending the final ACK, the client may enter `ESTABLISHED` before the server receives that ACK. During this brief window, the client considers the connection established while the server may still be in `SYN-RECEIVED`. If the final ACK is lost, the server may retransmit SYN-ACK; the client, already in `ESTABLISHED`, will respond with an appropriate ACK.
 
-Vì vậy, trạng thái ở hai đầu không nhất thiết thay đổi đồng thời. Mạng có độ trễ, mất gói và truyền lại khiến các chuyển trạng thái diễn ra ở các thời điểm khác nhau.
+Thus, states at the two ends do not necessarily change simultaneously. Network latency, packet loss, and retransmission cause state transitions to occur at different moments.
 
-## 7. Các TCP options được thương lượng trong handshake
+## 7. TCP Options Negotiated During the Handshake
 
-SYN và SYN-ACK có thể mang TCP options để hai đầu thống nhất cách truyền dữ liệu. Các tùy chọn phổ biến gồm:
+SYN and SYN-ACK can carry TCP options so both endpoints agree on data transmission parameters. Common options include:
 
 ### Maximum Segment Size (MSS)
 
-MSS cho biết lượng dữ liệu TCP tối đa mà bên quảng bá sẵn sàng nhận trong một segment, không tính header TCP và IP. MSS thường được tính dựa trên MTU và kích thước header cơ bản. Ví dụ với Ethernet MTU 1500 byte, IPv4 header 20 byte và TCP header cơ bản 20 byte, MSS phổ biến là 1460 byte.
+MSS indicates the maximum amount of TCP data the advertising side is willing to receive in one segment, excluding TCP and IP headers. MSS is typically calculated from the MTU and base header sizes. For example, with an Ethernet MTU of 1500 bytes, a 20-byte IPv4 header, and a 20-byte base TCP header, a common MSS is 1460 bytes.
 
-MSS quảng bá không bao gồm header TCP/IP; khi một segment thực tế mang TCP options, phần dữ liệu trong segment đó có thể nhỏ hơn để tổng kích thước vẫn phù hợp với MTU.
+Advertised MSS excludes TCP/IP headers; when an actual segment carries TCP options, the data portion in that segment may be smaller so the total packet still fits within the MTU.
 
-MSS là thông tin theo chiều nhận: client quảng bá MSS cho dữ liệu server gửi đến client; server quảng bá MSS cho dữ liệu client gửi đến server. MSS không phải kích thước gói IP tối đa của mọi đường truyền; PMTU và các tunnel có thể yêu cầu giới hạn segment nhỏ hơn.
+MSS applies per receive direction: the client advertises the MSS for data the server sends to the client; the server advertises the MSS for data the client sends to the server. MSS is not the maximum IP packet size for every path; PMTU and tunnels may require smaller segment limits.
 
 ### Window Scale
 
-Trường Window cơ bản trong TCP header có 16 bit. **Window Scale** cho phép hai đầu mở rộng cửa sổ nhận hiệu dụng để hỗ trợ băng thông cao và độ trễ lớn. Hệ số scale được trao đổi trong SYN; mỗi đầu quảng bá hệ số áp dụng cho cửa sổ nhận của chính mình.
+The base Window field in the TCP header is 16 bits. **Window Scale** lets both sides expand the effective receive window to support high bandwidth and high latency. The scale factor is exchanged in SYN; each side advertises the factor applied to its own receive window.
 
-Tùy chọn này chỉ được thương lượng khi bắt tay. Nó giúp TCP quảng bá lượng dữ liệu có thể nhận lớn hơn 65.535 byte, nhưng không tự quyết định tốc độ gửi; congestion control và cửa sổ nhận cùng tham gia giới hạn dữ liệu đang bay.
+This option is only negotiated during the handshake. It allows TCP to advertise a receive window larger than 65,535 bytes, but it does not independently determine sending speed; congestion control and the receive window jointly constrain in-flight data.
 
 ### Selective Acknowledgment (SACK Permitted)
 
-SACK cho phép bên nhận báo các khối byte đã nhận ngoài phần liên tục đầu tiên. Trong handshake, hai đầu có thể quảng bá `SACK Permitted` để cho biết hỗ trợ tùy chọn này. Khi có mất gói, SACK giúp bên gửi truyền lại những đoạn còn thiếu mà không cần gửi lại toàn bộ dữ liệu sau điểm mất.
+SACK allows the receiver to report blocks of bytes received beyond the first contiguous region. During the handshake, both endpoints can advertise `SACK Permitted` to indicate support for this option. When packet loss occurs, SACK helps the sender retransmit missing segments without resending all data after the loss point.
 
 ### Timestamp
 
-TCP timestamp có thể hỗ trợ tính RTT và cơ chế chống nhầm lẫn segment cũ trong một số tình huống. Nếu được sử dụng, tùy chọn này được thương lượng trong handshake và xuất hiện trong các segment tiếp theo theo quy tắc TCP.
+TCP timestamps can help calculate RTT and support protection against mistaking old segments in certain cases. When used, this option is negotiated during the handshake and appears in subsequent segments according to TCP rules.
 
-### Các tùy chọn không được thương lượng luôn giống nhau
+### Negotiated Options Are Not Always Identical
 
-Mỗi chiều có thể quảng bá giá trị riêng. MSS, window scale và các tùy chọn khác có quy tắc trao đổi khác nhau; không nên giả định hai bên luôn chọn cùng một con số. Một số tùy chọn cũng có thể không được hỗ trợ hoặc bị thiết bị trung gian loại bỏ.
+Each direction can advertise its own values. MSS, window scale, and other options have different exchange rules; you should not assume both sides always choose the same numbers. Some options may also be unsupported or stripped by intermediate devices.
 
-## 8. Điều gì xảy ra nếu một gói handshake bị mất?
+## 8. What Happens If a Handshake Packet Is Lost?
 
-TCP dùng bộ đếm thời gian và truyền lại để xử lý segment thiết lập bị mất. Cách hoạt động chi tiết phụ thuộc trạng thái, bộ đếm thời gian, chính sách kernel và tình trạng mạng.
+TCP uses timers and retransmissions to handle lost setup segments. Detailed behavior depends on state, timers, kernel policies, and network conditions.
 
-### SYN đầu tiên bị mất
+### First SYN Lost
 
-Nếu SYN của client bị mất trên đường đến server, server không nhận được yêu cầu và không gửi SYN-ACK. Client vẫn ở `SYN-SENT`, chờ đến khi hết thời gian retransmission timeout (RTO), rồi gửi lại SYN. Nếu hết số lần thử hoặc vượt thời hạn kết nối, `connect()` có thể thất bại.
+If the client's SYN is lost on the way to the server, the server never receives the request and sends no SYN-ACK. The client remains in `SYN-SENT`, waits until the retransmission timeout (RTO) expires, and retransmits SYN. If retries are exhausted or the connection timeout is exceeded, `connect()` can fail.
 
-### SYN-ACK bị mất
+### SYN-ACK Lost
 
-Nếu server nhận SYN và gửi SYN-ACK nhưng segment này bị mất, client không nhận được phản hồi và tiếp tục ở `SYN-SENT`. Server ở `SYN-RECEIVED` có thể truyền lại SYN-ACK sau timeout. Khi client nhận được SYN-ACK, nó gửi ACK cuối và quá trình có thể hoàn tất.
+If the server receives SYN and sends SYN-ACK, but that segment is lost, the client receives no reply and remains in `SYN-SENT`. The server in `SYN-RECEIVED` can retransmit SYN-ACK after a timeout. Once the client receives SYN-ACK, it sends the final ACK and the setup can complete.
 
-### ACK cuối bị mất
+### Final ACK Lost
 
-Client đã gửi ACK cuối và có thể đã vào `ESTABLISHED`, nhưng server chưa nhận ACK nên vẫn ở `SYN-RECEIVED`. Server có thể truyền lại SYN-ACK. Client nhận SYN-ACK lặp sẽ gửi lại ACK, giúp server hoàn tất trạng thái.
+The client has sent the final ACK and may already be in `ESTABLISHED`, while the server has not received the ACK and remains in `SYN-RECEIVED`. The server can retransmit SYN-ACK. Upon receiving the repeated SYN-ACK, the client resends the ACK, allowing the server to complete its state transition.
 
-### Bảng tình huống
+### Scenario Table
 
-| Segment bị mất | Trạng thái thường thấy | Cơ chế phục hồi |
+| Lost Segment | Typical State | Recovery Mechanism |
 |---|---|---|
-| SYN | Client ở `SYN-SENT`; server chưa thấy yêu cầu | Client retransmit SYN |
-| SYN-ACK | Client chưa nhận phản hồi; server chờ ACK | Server retransmit SYN-ACK; client gửi ACK khi nhận được |
-| ACK cuối | Client có thể `ESTABLISHED`; server vẫn `SYN-RECEIVED` | Server retransmit SYN-ACK; client gửi lại ACK |
+| SYN | Client in `SYN-SENT`; server has not seen request | Client retransmits SYN |
+| SYN-ACK | Client has not received reply; server awaits ACK | Server retransmits SYN-ACK; client sends ACK upon receipt |
+| Final ACK | Client may be `ESTABLISHED`; server remains `SYN-RECEIVED` | Server retransmits SYN-ACK; client resends ACK |
 
-TCP không retransmit theo một khoảng thời gian cố định duy nhất trong mọi trường hợp. RTO được điều chỉnh theo quan sát RTT và thuật toán của hệ thống; retransmission thường dùng backoff để tránh tạo thêm tải khi mạng đang có vấn đề.
+TCP does not retransmit on a single fixed interval in every case. RTO adapts based on RTT observations and system algorithms; retransmissions typically use backoff to avoid adding load when the network is experiencing problems.
 
-## 9. SYN backlog, accept queue và SYN flood
+## 9. SYN Backlog, Accept Queue, and SYN Flood
 
-Server phải giữ trạng thái cho các yêu cầu kết nối đang được thiết lập. Ở mức khái niệm, cần phân biệt:
+A server must maintain state for connection requests being established. Conceptually, distinguish:
 
-- **Hàng đợi yêu cầu đang bắt tay:** giữ các kết nối đã nhận SYN nhưng chưa hoàn tất handshake.
-- **Hàng đợi kết nối đã hoàn tất:** giữ các kết nối đã thiết lập để ứng dụng lấy qua `accept()`.
+- **Half-open handshake queue:** holds connections that have received SYN but have not finished the handshake.
+- **Completed connection queue:** holds established connections waiting for the application to retrieve them via `accept()`.
 
-Tên gọi và chi tiết hàng đợi phụ thuộc hệ điều hành. Trên Linux, các khái niệm thường được liên hệ với SYN backlog và accept queue; cách giới hạn và xử lý chịu ảnh hưởng của `listen()` backlog, cấu hình kernel và runtime.
+Queue names and details depend on the operating system. On Linux, these concepts are commonly associated with the SYN backlog and accept queue; limits and handling are affected by the `listen()` backlog, kernel settings, and runtime behavior.
 
-### SYN flood
+### SYN Flood
 
-Trong tấn công **SYN flood**, kẻ tấn công gửi nhiều SYN nhưng không hoàn tất ACK cuối. Server phải giữ trạng thái cho nhiều yêu cầu `SYN-RECEIVED`, làm cạn tài nguyên hoặc hàng đợi và khiến client hợp lệ khó thiết lập kết nối.
+In a **SYN flood** attack, an attacker sends many SYNs without completing the final ACK. The server must hold state for numerous `SYN-RECEIVED` requests, exhausting resources or queues and making it difficult for legitimate clients to establish connections.
 
-Một số biện pháp phòng vệ:
+Several defenses include:
 
-- **SYN cookies:** server tạo thông tin xác thực trong giá trị sequence number của SYN-ACK, giảm nhu cầu lưu trạng thái cho từng SYN trước khi nhận ACK cuối hợp lệ.
-- Điều chỉnh backlog và giới hạn tài nguyên phù hợp với tải dự kiến.
-- Lọc, rate-limit hoặc hấp thụ lưu lượng bất thường ở firewall/load balancer.
-- Giám sát số kết nối `SYN-RECV`, tốc độ SYN đến và tỷ lệ handshake hoàn tất.
-- Dùng hạ tầng chống DDoS khi dịch vụ công khai cần khả năng hấp thụ lưu lượng lớn.
+- **SYN cookies:** the server encodes validation information in the SYN-ACK sequence number, reducing the need to store per-SYN state before receiving a valid final ACK.
+- Sizing backlogs and resource limits appropriately for expected load.
+- Filtering, rate-limiting, or absorbing abnormal traffic at firewalls/load balancers.
+- Monitoring `SYN-RECV` connection counts, incoming SYN rates, and handshake completion rates.
+- Using DDoS mitigation infrastructure when public services require large traffic absorption capacity.
 
-SYN cookies có đánh đổi và hành vi cụ thể tùy kernel. Chúng có thể hạn chế một số thông tin tùy chọn hoặc trạng thái được lưu trong quá trình bắt tay; triển khai hiện đại có thể hỗ trợ nhiều tùy chọn hơn so với thiết kế ban đầu. Đây là cơ chế giảm áp lực trạng thái, không thay thế toàn bộ biện pháp chống DDoS.
+SYN cookies involve trade-offs and kernel-specific behavior. They may limit certain options or state preserved during the handshake; modern implementations may support more options than the original design. This is a state-pressure mitigation mechanism, not a complete replacement for all DDoS protections.
 
-## 10. Simultaneous open
+## 10. Simultaneous Open
 
-Trong mô hình client-server thường gặp, một bên ở `LISTEN` và bên kia chủ động gửi SYN. TCP cũng cho phép **simultaneous open**: cả hai đầu chủ động gửi SYN gần như đồng thời thay vì một đầu chờ trong `LISTEN`.
+In the common client-server model, one side is in `LISTEN` and the other actively sends SYN. TCP also allows **simultaneous open**: both endpoints actively send SYN nearly at the same time instead of one waiting in `LISTEN`.
 
-Khi một đầu đang ở `SYN-SENT` nhận được SYN từ peer, nó có thể gửi SYN-ACK và chuyển sang `SYN-RECEIVED`. Hai đầu sau đó trao đổi ACK để hoàn tất. Trường hợp này ít phổ biến trong ứng dụng web thông thường nhưng cho thấy TCP handshake là máy trạng thái hai đầu, không chỉ là kịch bản client gọi server.
+When an endpoint in `SYN-SENT` receives a SYN from the peer, it can send SYN-ACK and transition to `SYN-RECEIVED`. Both sides then exchange ACKs to complete setup. This case is uncommon in typical web applications, but it demonstrates that the TCP handshake is a symmetric two-ended state machine rather than strictly a client-calls-server script.
 
-## 11. TCP handshake và các lớp giao thức khác
+## 11. The TCP Handshake and Other Protocol Layers
 
-TCP handshake chỉ thiết lập kết nối tầng vận chuyển. Nó không tự xác thực người dùng, không mã hóa dữ liệu ứng dụng và không thương lượng đầy đủ giao thức ứng dụng.
+The TCP handshake only establishes a transport-layer connection. It does not authenticate users, encrypt application data, or fully negotiate the application protocol.
 
-Ví dụ khi truy cập HTTPS:
+For example, when accessing HTTPS:
 
-1. DNS có thể phân giải tên miền thành địa chỉ IP.
-2. TCP thực hiện bắt tay ba bước để thiết lập kết nối đến cổng dịch vụ.
-3. TLS thực hiện handshake riêng để thương lượng phiên bản, thuật toán mã hóa và xác thực chứng chỉ theo cấu hình.
-4. Sau đó HTTP trao đổi yêu cầu và phản hồi trên kênh TLS/TCP.
+1. DNS may resolve the domain name to an IP address.
+2. TCP performs the three-way handshake to establish a connection to the service port.
+3. TLS performs its own handshake to negotiate version, cipher suites, and certificate authentication according to configuration.
+4. HTTP then exchanges requests and responses over the TLS/TCP channel.
 
-Trong HTTP/3, QUIC dùng UDP làm lớp vận chuyển bên dưới và thực hiện cơ chế thiết lập, mã hóa, stream và kiểm soát tắc nghẽn riêng. Vì vậy, không phải mọi kết nối web đều dùng TCP handshake.
+In HTTP/3, QUIC uses UDP as the underlying transport and implements its own setup, encryption, streams, and congestion control. Therefore, not all web connections use a TCP handshake.
 
-## 12. Ví dụ sử dụng socket TCP
+## 12. TCP Socket Usage Example
 
-API socket che giấu chi tiết segment và trạng thái giao thức. Khi ứng dụng gọi `connect()`, kernel thực hiện quá trình TCP handshake. Ở server, `listen()` đưa socket vào trạng thái chờ, còn `accept()` nhận một kết nối đã hoàn tất.
+Socket APIs hide segment details and protocol states. When an application calls `connect()`, the kernel executes the TCP handshake. On the server, `listen()` places the socket in waiting mode, and `accept()` retrieves a completed connection.
 
-Ví dụ server bằng Python:
+Python server example:
 
 ```python
 import socket
@@ -317,7 +317,7 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             conn.sendall(b"ACK: " + data)
 ```
 
-Ví dụ client:
+Client example:
 
 ```python
 import socket
@@ -331,13 +331,13 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as client:
     print(reply.decode("utf-8", errors="replace"))
 ```
 
-`SOCK_STREAM` chọn socket luồng. `connect()` thực hiện active open và thường chỉ trả về khi handshake hoàn tất hoặc kết nối thất bại. `accept()` thường chờ một kết nối hoàn tất được đưa vào hàng đợi. Một lần `recv()` có thể trả về ít byte hơn dữ liệu đã gửi; ví dụ này dùng thông điệp nhỏ để minh họa, còn giao thức thực tế cần định nghĩa framing và vòng lặp đọc/ghi.
+`SOCK_STREAM` selects a stream socket. `connect()` performs an active open and usually returns only after the handshake completes or the connection fails. `accept()` normally blocks until a completed connection is queued. A single `recv()` can return fewer bytes than sent; this example uses a small message for illustration, whereas real protocols need framing and read/write loops.
 
-## 13. Quan sát handshake bằng công cụ Linux
+## 13. Observing the Handshake with Linux Tools
 
-### Xem trạng thái socket
+### Inspecting Socket States
 
-`ss` hiển thị socket và trạng thái TCP:
+`ss` displays sockets and TCP states:
 
 ```bash
 ss -ltn
@@ -346,79 +346,79 @@ ss -tan state syn-recv
 ss -tan state established
 ```
 
-- `ss -ltn`: liệt kê socket TCP đang lắng nghe.
-- `SYN-SENT`: client đã gửi SYN và đang chờ phản hồi.
-- `SYN-RECV`: server đã nhận SYN và đang chờ ACK cuối.
-- `ESTABLISHED`: kết nối đã thiết lập.
+- `ss -ltn`: lists listening TCP sockets.
+- `SYN-SENT`: client has sent SYN and awaits a reply.
+- `SYN-RECV`: server has received SYN and awaits the final ACK.
+- `ESTABLISHED`: connection established.
 
-Tùy quyền và namespace mạng, kết quả có thể chỉ hiển thị socket trong phạm vi người dùng có thể quan sát. Container có network namespace riêng nên cần chạy công cụ trong đúng namespace hoặc dùng quyền phù hợp.
+Depending on permissions and network namespaces, output may only show sockets visible to the user. Containers have separate network namespaces, so tools must be run inside the appropriate namespace or with appropriate privileges.
 
-### Bắt gói handshake
+### Capturing Handshake Packets
 
-`tcpdump` có thể quan sát các segment SYN và ACK:
+`tcpdump` can observe SYN and ACK segments:
 
 ```bash
 sudo tcpdump -nn -i any 'tcp port 8080'
 ```
 
-Trong output, có thể thấy cờ `[S]` cho SYN, `[S.]` cho SYN-ACK và `[.]` cho ACK. Các con số như `seq`, `ack`, `win` và `options` giúp kiểm tra số thứ tự, xác nhận và tùy chọn được thương lượng. Thay `8080` bằng cổng dịch vụ đang điều tra; bộ lọc này giữ lại cả ba bước và các segment khác của kết nối đó.
+In the output, you can see flags `[S]` for SYN, `[S.]` for SYN-ACK, and `[.]` for ACK. Values such as `seq`, `ack`, `win`, and `options` help inspect sequence numbers, acknowledgments, and negotiated options. Replace `8080` with the service port under investigation; this filter captures all three handshake steps plus other segments of the connection.
 
-Packet capture ở một điểm trên đường truyền có thể không nhìn thấy đủ ba segment do NAT, firewall, offload phần cứng hoặc vị trí capture. Khi chẩn đoán, nên so sánh capture ở client và server nếu có thể.
+A packet capture at one point along the path may not show all three segments due to NAT, firewalls, hardware offloads, or capture placement. When diagnosing issues, compare captures at both client and server if possible.
 
-## 14. Chẩn đoán lỗi thiết lập kết nối
+## 14. Diagnosing Connection Establishment Failures
 
-Quan sát trạng thái và segment cuối cùng xuất hiện giúp thu hẹp nguyên nhân:
+Observing states and the last segment seen helps narrow down the cause:
 
-| Quan sát | Khả năng cần kiểm tra |
+| Observation | Possibilities to Check |
 |---|---|
-| Client không gửi SYN | Ứng dụng chưa gọi `connect()`, lỗi cấu hình socket hoặc DNS chưa phân giải |
-| Client gửi SYN nhưng không thấy SYN-ACK | Server không lắng nghe, route/firewall/NAT chặn, server quá tải hoặc gói phản hồi bị mất |
-| Server nhận SYN nhưng không gửi SYN-ACK | Chính sách firewall, backlog/tài nguyên, kernel hoặc cấu hình dịch vụ |
-| Client nhận SYN-ACK nhưng server không thấy ACK cuối | ACK bị mất, đường về bị chặn, NAT/firewall hoặc client đóng kết nối |
-| Handshake hoàn tất nhưng ứng dụng không phản hồi | Vấn đề có thể nằm ở accept loop, xử lý ứng dụng, TLS hoặc giao thức tầng trên |
-| Nhiều kết nối ở `SYN-RECV` | Có thể là tải kết nối cao, mất ACK hoặc dấu hiệu SYN flood; cần đối chiếu nguồn và tỷ lệ hoàn tất |
+| Client does not send SYN | Application never called `connect()`, socket config error, or DNS unresolved |
+| Client sends SYN but sees no SYN-ACK | Server not listening, route/firewall/NAT blocking, server overloaded, or reply lost |
+| Server receives SYN but does not send SYN-ACK | Firewall policy, backlog/resources, kernel settings, or service configuration |
+| Client receives SYN-ACK but server does not see final ACK | ACK lost, return path blocked, NAT/firewall, or client closed connection |
+| Handshake completes but application does not respond | Issue may be in accept loop, app processing, TLS, or upper-layer protocol |
+| Many connections in `SYN-RECV` | May be high connection load, lost ACKs, or signs of SYN flood; check sources and completion ratio |
 
-Không nên kết luận firewall là nguyên nhân chỉ từ việc client timeout. Hãy kiểm tra DNS, route, cổng đích, listener, packet capture hai phía và log server.
+Do not conclude a firewall is the cause solely from a client timeout. Check DNS, routing, destination port, listener, two-sided packet captures, and server logs.
 
-### Phân biệt handshake chậm với ứng dụng chậm
+### Distinguishing Slow Handshakes from Slow Applications
 
-Thời gian `connect()` bao gồm thời gian thiết lập TCP và các độ trễ liên quan trên đường truyền. Sau khi `connect()` thành công, ứng dụng còn có thể cần TLS handshake, xác thực, truy vấn cơ sở dữ liệu hoặc xử lý nghiệp vụ. Nếu chỉ đo thời gian từ lúc bắt đầu request đến khi nhận response, không thể biết độ trễ nằm ở bước TCP hay ở tầng ứng dụng.
+`connect()` duration covers TCP establishment time and path-related delays. After `connect()` succeeds, the application may still need a TLS handshake, authentication, database queries, or business logic processing. Measuring only from request start to response receipt cannot reveal whether latency lies in the TCP step or the application layer.
 
-Nên ghi riêng thời gian DNS, TCP connect, TLS handshake và thời gian chờ phản hồi đầu tiên khi cần tìm bottleneck.
+Record DNS time, TCP connect time, TLS handshake time, and time to first byte separately when locating bottlenecks.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-**Cho rằng SYN-ACK nghĩa là kết nối đã hoàn tất ở cả hai đầu.** Sau SYN-ACK, server vẫn chờ ACK cuối và thường ở `SYN-RECEIVED`.
+**Thinking SYN-ACK means the connection is complete at both ends.** After SYN-ACK, the server still waits for the final ACK and is typically in `SYN-RECEIVED`.
 
-**Cho rằng ACK xác nhận một gói tin thay vì một vị trí trong luồng byte.** Acknowledgment Number cho biết số thứ tự tiếp theo mà bên nhận mong đợi; nó xác nhận một dải số thứ tự liên tục.
+**Thinking ACK acknowledges a packet rather than a position in the byte stream.** The Acknowledgment Number indicates the next sequence number expected by the receiver; it confirms a contiguous range of sequence numbers.
 
-**Quên rằng SYN tiêu thụ một số thứ tự.** Nếu SYN có `Seq=x`, ACK tương ứng là `x+1` dù SYN không mang byte dữ liệu ứng dụng.
+**Forgetting that SYN consumes one sequence number.** If SYN has `Seq=x`, the corresponding ACK is `x+1` even though SYN carries no application data bytes.
 
-**Cho rằng TCP handshake xác thực ứng dụng hoặc mã hóa dữ liệu.** Handshake chỉ thiết lập TCP state; TLS hoặc giao thức tầng ứng dụng đảm nhiệm xác thực và mã hóa nếu cần.
+**Thinking the TCP handshake authenticates the application or encrypts data.** The handshake only establishes TCP state; TLS or an application-layer protocol handles authentication and encryption if needed.
 
-**Cho rằng `listen()` đã tạo một kết nối với client.** `listen()` đặt socket vào trạng thái chờ; mỗi kết nối cụ thể chỉ được tạo sau handshake.
+**Thinking `listen()` already creates a connection with a client.** `listen()` puts a socket into listening mode; each specific connection is only created after a handshake.
 
-**Cho rằng `accept()` thực hiện handshake.** Kernel xử lý handshake; `accept()` lấy một kết nối đã hoàn tất từ hàng đợi.
+**Thinking `accept()` performs the handshake.** The kernel performs the handshake; `accept()` retrieves an already-completed connection from the queue.
 
-**Cho rằng mọi kết nối TCP đều đi qua đúng kịch bản client-server.** TCP còn có simultaneous open và các tình huống xử lý đặc biệt khác.
+**Thinking every TCP connection follows the exact client-server script.** TCP also supports simultaneous open and other special handling scenarios.
 
-**Cho rằng TCP handshake luôn mất đúng một RTT.** Trong điều kiện không mất gói, quá trình thường cần một vòng trao đổi khứ hồi trước khi kết nối được thiết lập ở client; retransmission, đường truyền và xử lý kernel có thể làm thời gian dài hơn.
+**Thinking a TCP handshake always takes exactly one RTT.** Under no-loss conditions, the process typically takes one round-trip before the connection is established on the client; retransmissions, path conditions, and kernel processing can extend the time.
 
-## 16. Quy trình đọc một TCP handshake
+## 16. Procedure for Reading a TCP Handshake
 
-Khi xem packet capture hoặc điều tra kết nối, hãy lần theo các bước:
+When inspecting a packet capture or investigating a connection, trace these steps:
 
-1. **Xác định four-tuple:** địa chỉ IP và cổng của hai đầu để phân biệt kết nối.
-2. **Tìm SYN đầu tiên:** ghi lại ISN, cờ và các TCP options client quảng bá.
-3. **Tìm SYN-ACK:** kiểm tra ACK có bằng ISN client cộng một hay không; ghi ISN và options phía server.
-4. **Tìm ACK cuối:** kiểm tra ACK có xác nhận ISN server cộng một hay không.
-5. **Đối chiếu trạng thái:** client/server có chuyển sang `ESTABLISHED` hay còn ở `SYN-SENT`/`SYN-RECEIVED`?
-6. **Kiểm tra retransmission:** segment nào bị gửi lại, khoảng thời gian giữa các lần và có nhận được phản hồi không?
-7. **Đánh giá hàng đợi server:** nếu nhiều `SYN-RECV`, kiểm tra backlog, tài nguyên và dấu hiệu SYN flood.
-8. **Tách các tầng:** xác định TCP đã hoàn tất chưa trước khi điều tra TLS hoặc ứng dụng.
+1. **Identify the four-tuple:** IP addresses and ports of both endpoints to distinguish connections.
+2. **Find the first SYN:** record the ISN, flags, and TCP options advertised by the client.
+3. **Find SYN-ACK:** check whether ACK equals the client ISN plus one; record the server's ISN and options.
+4. **Find the final ACK:** verify that ACK acknowledges the server ISN plus one.
+5. **Cross-check states:** did client/server transition to `ESTABLISHED` or remain in `SYN-SENT`/`SYN-RECEIVED`?
+6. **Check retransmissions:** which segments were resent, at what intervals, and whether responses arrived?
+7. **Assess server queues:** if many `SYN-RECV` exist, inspect backlog, resources, and signs of SYN flood.
+8. **Separate layers:** confirm whether TCP completed before investigating TLS or the application.
 
-Một handshake bình thường chỉ là bước đầu của phiên giao tiếp. Sau khi kết nối được thiết lập, TCP còn tiếp tục quản lý sequence number, ACK, cửa sổ nhận, congestion control, retransmission và quá trình đóng kết nối trong suốt vòng đời luồng dữ liệu.
+A normal handshake is only the first step of a communication session. Once the connection is established, TCP continues managing sequence numbers, ACKs, receive windows, congestion control, retransmissions, and connection teardown throughout the data stream's lifecycle.
 
-## Ghi nhớ
+## Key Takeaways
 
-TCP thiết lập kết nối bằng bắt tay ba bước: client gửi SYN với ISN của mình; server trả SYN-ACK để xác nhận ISN client và quảng bá ISN server; client gửi ACK cuối để xác nhận ISN server. SYN tiêu thụ một vị trí trong không gian sequence number, vì vậy ACK thường bằng ISN cộng một. Client đi qua `SYN-SENT`, server đi qua `SYN-RECEIVED`, rồi cả hai vào `ESTABLISHED`. Handshake còn là nơi thương lượng các TCP options như MSS, window scale, SACK và timestamp. Mất SYN, SYN-ACK hoặc ACK cuối có thể kích hoạt retransmission; server có thể dùng SYN cookies và các biện pháp quản lý backlog để giảm tác động SYN flood. TCP handshake chỉ thiết lập trạng thái tầng vận chuyển; TLS và ứng dụng thực hiện các bước riêng sau đó.
+TCP establishes a connection via the three-way handshake: the client sends SYN with its ISN; the server replies with SYN-ACK acknowledging the client's ISN and advertising the server's ISN; the client sends the final ACK acknowledging the server's ISN. SYN consumes one position in the sequence number space, so ACK normally equals ISN plus one. The client passes through `SYN-SENT`, the server passes through `SYN-RECEIVED`, and both enter `ESTABLISHED`. The handshake is also where TCP options such as MSS, window scale, SACK, and timestamps are negotiated. Losing SYN, SYN-ACK, or the final ACK triggers retransmission; servers can use SYN cookies and backlog management to reduce SYN flood impact. The TCP handshake only establishes transport-layer state; TLS and the application perform their own steps afterward.

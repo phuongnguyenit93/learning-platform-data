@@ -1,47 +1,47 @@
 # Peer connection
 
-## Mục tiêu bài học
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `RTCPeerConnection` trong việc thiết lập kết nối media và data giữa các peer.
-- Mô tả offer/answer, SDP, ICE candidate, STUN và TURN trong quá trình thiết lập kết nối.
-- Nhận diện dữ liệu nhạy cảm có thể xuất hiện trong signaling và ICE candidate, đặc biệt là địa chỉ IP.
-- Hiểu cách DTLS-SRTP bảo vệ media và DTLS bảo vệ WebRTC data channel, cùng giới hạn của các cơ chế này.
-- Thiết kế signaling có xác thực, kiểm tra quyền theo room/peer và xác minh message trước khi chuyển tiếp.
-- Chọn cấu hình ICE phù hợp với yêu cầu riêng tư và kiểm thử trạng thái kết nối bằng DevTools.
+- Explain the role of `RTCPeerConnection` in establishing media and data connections between peers.
+- Describe offer/answer, SDP, ICE candidates, STUN, and TURN during connection setup.
+- Identify sensitive data that can appear in signaling and ICE candidates, especially IP addresses.
+- Understand how DTLS-SRTP protects media and DTLS protects WebRTC data channels, along with the limitations of these mechanisms.
+- Design authenticated signaling with room/peer authorization and message validation before forwarding.
+- Choose an ICE configuration aligned with privacy requirements and inspect connection states using DevTools.
 
-## 1. Peer connection là gì?
+## 1. What is a peer connection?
 
-WebRTC cho phép hai hoặc nhiều thiết bị trao đổi âm thanh, video và dữ liệu thời gian thực. Trong trình duyệt, `RTCPeerConnection` là đối tượng quản lý kết nối giữa một peer cục bộ và peer từ xa. Nó phối hợp thương lượng media, tìm đường truyền, thiết lập transport được mã hóa và theo dõi trạng thái kết nối.
+WebRTC enables two or more devices to exchange real-time audio, video, and data. In the browser, `RTCPeerConnection` is the object that manages the connection between a local peer and a remote peer. It coordinates media negotiation, path discovery, encrypted transport setup, and connection state tracking.
 
-Một peer connection có thể mang:
+A peer connection can carry:
 
-- Audio track từ microphone hoặc nguồn âm thanh khác.
-- Video track từ camera, màn hình hoặc nguồn video khác.
-- Data channel để gửi dữ liệu tùy ứng dụng như chat, trạng thái trò chơi hoặc file chunk.
+- Audio tracks from a microphone or other audio sources.
+- Video tracks from a camera, screen, or other video sources.
+- Data channels to send application-specific data such as chat, game state, or file chunks.
 
-Peer connection không tự cung cấp một hệ thống tài khoản, danh tính hoặc quyền truy cập phòng họp. Ứng dụng thường cần một signaling service để hai peer trao đổi thông tin thiết lập kết nối. Signaling service có trách nhiệm xác thực người dùng, kiểm tra họ có quyền tham gia room hay không và chuyển đúng message đến đúng peer.
+A peer connection does not provide user accounts, identity, or meeting room access control on its own. Applications typically need a signaling service so two peers can exchange connection setup metadata. The signaling service is responsible for authenticating users, verifying they are authorized to join the room, and delivering messages to the right peer.
 
-Một kết nối trực tiếp thường có đường truyền media giữa hai thiết bị. Nếu NAT hoặc firewall không cho phép kết nối trực tiếp, ICE có thể chọn đường relay qua TURN server. Nhiều ứng dụng còn dùng SFU hoặc media server để phân phối luồng đến nhiều người tham gia; khi đó mô hình mạng và ranh giới tin cậy khác với kết nối peer-to-peer thuần túy.
+A direct connection normally routes media directly between two devices. If NAT or firewalls prevent a direct connection, ICE can select a relay path via a TURN server. Many applications also use an SFU or media server to distribute streams to multiple participants; in those cases, the network model and trust boundaries differ from pure peer-to-peer connections.
 
-## 2. Các thành phần của quá trình kết nối
+## 2. Components of the connection process
 
 ### 2.1. Signaling
 
-WebRTC không quy định một giao thức signaling duy nhất. Ứng dụng có thể dùng WebSocket, HTTPS, WebTransport hoặc một cơ chế khác để chuyển offer, answer và ICE candidate giữa các peer. Signaling thường trao đổi:
+WebRTC does not mandate a single signaling protocol. Applications may use WebSocket, HTTPS, WebTransport, or another mechanism to transfer offers, answers, and ICE candidates between peers. Signaling typically exchanges:
 
-- SDP offer và SDP answer mô tả khả năng media, codec, transport và thông tin thiết lập.
-- ICE candidate mô tả địa chỉ/port và kiểu đường truyền mà peer có thể dùng.
-- Các message điều khiển như tham gia room, rời room, từ chối cuộc gọi hoặc khởi động lại ICE.
+- SDP offers and SDP answers describing media capabilities, codecs, transport, and setup details.
+- ICE candidates describing addresses/ports and path types a peer can use.
+- Control messages such as joining a room, leaving a room, rejecting a call, or restarting ICE.
 
-Signaling là một ranh giới bảo mật quan trọng. Nếu attacker có thể đọc hoặc sửa message signaling, họ có thể tìm cách thay peer đích, chèn candidate, phát lại offer hoặc thay đổi fingerprint trong SDP. Kênh signaling cần được bảo vệ bằng HTTPS/WSS, xác thực session và kiểm tra quyền ở server.
+Signaling is a critical security boundary. If an attacker can read or modify signaling messages, they can try to swap the target peer, inject candidates, replay offers, or tamper with the fingerprint in SDP. The signaling channel must be protected with HTTPS/WSS, session authentication, and server-side authorization checks.
 
-### 2.2. SDP offer và answer
+### 2.2. SDP offer and answer
 
-SDP (Session Description Protocol) là định dạng văn bản mô tả phiên. Offerer tạo offer, gửi qua signaling; peer còn lại đặt remote description, tạo answer và gửi answer về. Mỗi bên thiết lập local/remote description để thương lượng thông tin chung.
+SDP (Session Description Protocol) is a text format describing a session. The offerer creates an offer and sends it via signaling; the other peer sets the remote description, creates an answer, and sends the answer back. Both sides set local/remote descriptions to negotiate shared parameters.
 
-Ví dụ khởi tạo offer:
+Example creating an offer:
 
 ```js
 const peer = new RTCPeerConnection({
@@ -60,7 +60,7 @@ await signaling.send({
 });
 ```
 
-Peer nhận offer có thể xử lý như sau:
+The peer receiving the offer can handle it as follows:
 
 ```js
 await peer.setRemoteDescription(message.description);
@@ -75,23 +75,23 @@ await signaling.send({
 });
 ```
 
-Các đoạn code là phần minh họa của một signaling flow; `signaling`, `callId` và việc quản lý đối tượng `peer` phải được ứng dụng triển khai. Trong ứng dụng thực tế, cần xử lý offer đến đồng thời, trạng thái signaling không hợp lệ, cuộc gọi bị hủy và lỗi khi đặt description. Có thể dùng mô hình *perfect negotiation* để xử lý tình huống hai peer cùng tạo offer (glare) thay vì tự giả định chỉ có một bên luôn offer trước.
+These snippets illustrate part of a signaling flow; `signaling`, `callId`, and management of the `peer` object must be implemented by the application. In real applications, handle simultaneous offers, invalid signaling states, canceled calls, and errors when setting descriptions. The *perfect negotiation* pattern can handle situations where both peers create offers at the same time (glare) instead of assuming one side always offers first.
 
-SDP không phải dữ liệu vô hại. Nó có thể chứa ICE username fragment/password, fingerprint DTLS, codec, media direction, thông tin ứng dụng và các địa chỉ ứng viên. Không ghi toàn bộ SDP vào log công khai hoặc gửi nó đến analytics không cần thiết.
+SDP is not benign data. It can contain ICE username fragments/passwords, DTLS fingerprints, codecs, media directions, application metadata, and candidate addresses. Do not write full SDP into public logs or send it to unnecessary analytics.
 
-### 2.3. ICE, STUN và TURN
+### 2.3. ICE, STUN, and TURN
 
-ICE (Interactive Connectivity Establishment) tìm một cặp đường truyền khả thi giữa hai peer. Trình duyệt thu thập các ICE candidate, kiểm tra kết nối và chọn đường truyền hoạt động.
+ICE (Interactive Connectivity Establishment) finds a viable pair of network paths between two peers. The browser gathers ICE candidates, runs connectivity checks, and selects a working path.
 
-| Thành phần | Vai trò | Thông tin cần lưu ý |
+| Component | Role | Security and privacy notes |
 | --- | --- | --- |
-| Host candidate | Địa chỉ giao diện mạng cục bộ của thiết bị. | Có thể tiết lộ thông tin mạng nội bộ; trình duyệt hiện đại có thể dùng mDNS để che địa chỉ host trong một số trường hợp. |
-| Server-reflexive candidate (`srflx`) | Địa chỉ công khai được quan sát qua STUN. | Có thể tiết lộ địa chỉ IP công khai của người dùng cho peer hoặc thành phần nhận signaling. |
-| Relay candidate (`relay`) | Địa chỉ cấp bởi TURN server để chuyển tiếp traffic. | Peer nhìn thấy địa chỉ relay; TURN server vẫn có thể quan sát địa chỉ mạng của client kết nối đến nó. |
-| STUN | Hỗ trợ phát hiện địa chỉ ánh xạ và kiểm tra khả năng kết nối qua NAT. | STUN không xác thực người dùng ứng dụng và không mã hóa media. |
-| TURN | Chuyển tiếp traffic khi đường trực tiếp không khả thi hoặc khi policy yêu cầu relay. | Cần credential có thời hạn, giới hạn quota và bảo vệ khỏi bị dùng làm relay công cộng. |
+| Host candidate | Local network interface address of the device. | May reveal internal network info; modern browsers may use mDNS to mask host addresses in some cases. |
+| Server-reflexive candidate (`srflx`) | Public address observed via STUN. | May reveal the user's public IP address to the peer or signaling components. |
+| Relay candidate (`relay`) | Address allocated by a TURN server to forward traffic. | The peer sees the relay address; the TURN server can still observe the client's network address connecting to it. |
+| STUN | Assists with discovering mapped addresses and checking connectivity across NAT. | STUN does not authenticate application users and does not encrypt media. |
+| TURN | Relays traffic when direct paths fail or policy requires relaying. | Requires time-limited credentials, quota limits, and protection against becoming an open relay. |
 
-Ví dụ cấu hình STUN và TURN:
+Example STUN and TURN configuration:
 
 ```js
 const peer = new RTCPeerConnection({
@@ -109,11 +109,11 @@ const peer = new RTCPeerConnection({
 });
 ```
 
-Không nhúng secret TURN dài hạn vào JavaScript. Trình duyệt cần credential để dùng TURN nên người dùng có thể quan sát credential tạm thời trong runtime hoặc Network. Server nên cấp credential có thời hạn ngắn, giới hạn dung lượng/bandwidth và gắn với phiên hoặc người dùng theo thiết kế.
+Do not embed long-lived TURN secrets in JavaScript. The browser needs credentials to use TURN, so users can inspect temporary credentials in runtime or the Network tab. The server should issue short-lived credentials, cap bandwidth/data, and bind them to a session or user by design.
 
-## 3. Trickle ICE và trao đổi candidate
+## 3. Trickle ICE and candidate exchange
 
-ICE gathering có thể diễn ra sau khi ứng dụng đặt local description. Với Trickle ICE, mỗi candidate được gửi qua signaling ngay khi thu thập được thay vì đợi gom đủ toàn bộ candidate.
+ICE gathering can happen after the application sets the local description. With Trickle ICE, each candidate is sent via signaling as soon as it is gathered rather than waiting for all candidates to finish gathering.
 
 ```js
 peer.addEventListener("icecandidate", (event) => {
@@ -130,69 +130,69 @@ peer.addEventListener("icecandidate", (event) => {
 });
 ```
 
-Peer nhận candidate:
+Receiving peer handling a candidate:
 
 ```js
 await peer.addIceCandidate(message.candidate);
 ```
 
-Trong ứng dụng thật, cần xử lý candidate đến trước khi remote description được đặt. Có thể tạm xếp candidate vào hàng đợi, sau đó thêm vào peer connection sau khi `setRemoteDescription()` thành công. Candidate cũng phải được gắn với đúng call, đúng peer và đúng ICE generation; candidate cũ sau ICE restart không được trộn vào phiên mới.
+In real applications, handle candidates arriving before the remote description is set. You can buffer candidates in a queue and add them to the peer connection after `setRemoteDescription()` succeeds. Candidates must also be bound to the right call, peer, and ICE generation; stale candidates from before an ICE restart must not be mixed into the new session.
 
-Không chuyển tiếp candidate chỉ dựa trên `callId` do client gửi. Server phải xác minh socket thuộc về cuộc gọi đó và người gửi là thành viên được phép. Khi cuộc gọi kết thúc, loại bỏ trạng thái signaling và candidate queue liên quan.
+Do not forward candidates solely based on a client-sent `callId`. The server must verify that the socket belongs to that call and the sender is an authorized member. When a call ends, clear the associated signaling state and candidate queue.
 
-## 4. Tạo peer connection và quản lý trạng thái
+## 4. Creating peer connections and managing state
 
-`RTCPeerConnection` cung cấp các event/state giúp ứng dụng biết quá trình kết nối đang ở giai đoạn nào:
+`RTCPeerConnection` provides events/states so the application knows which stage the connection is in:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| `signalingState` | Trạng thái thương lượng offer/answer, ví dụ `stable`, `have-local-offer` hoặc `have-remote-offer`. |
-| `iceGatheringState` | Trạng thái thu thập candidate: `new`, `gathering` hoặc `complete`. |
-| `iceConnectionState` | Trạng thái ICE: `new`, `checking`, `connected`, `completed`, `failed`, `disconnected` hoặc `closed`. |
-| `connectionState` | Trạng thái tổng hợp của các transport trong peer connection, gồm `new`, `connecting`, `connected`, `disconnected`, `failed` và `closed`. |
+| `signalingState` | Offer/answer negotiation state, such as `stable`, `have-local-offer`, or `have-remote-offer`. |
+| `iceGatheringState` | Candidate gathering state: `new`, `gathering`, or `complete`. |
+| `iceConnectionState` | ICE state: `new`, `checking`, `connected`, `completed`, `failed`, `disconnected`, or `closed`. |
+| `connectionState` | Aggregate state of the transports in the peer connection, including `new`, `connecting`, `connected`, `disconnected`, `failed`, and `closed`. |
 
-Ví dụ theo dõi trạng thái:
+Example monitoring state:
 
 ```js
 peer.addEventListener("connectionstatechange", () => {
   switch (peer.connectionState) {
     case "connected":
-      showCallStatus("Đã kết nối");
+      showCallStatus("Connected");
       break;
     case "disconnected":
-      showCallStatus("Đang thử khôi phục kết nối");
+      showCallStatus("Attempting to restore connection");
       break;
     case "failed":
-      showCallStatus("Không thể thiết lập kết nối");
+      showCallStatus("Unable to establish connection");
       break;
     case "closed":
-      showCallStatus("Cuộc gọi đã kết thúc");
+      showCallStatus("Call ended");
       break;
   }
 });
 ```
 
-`disconnected` có thể chỉ là trạng thái tạm thời do mạng thay đổi. Ứng dụng nên có chiến lược retry/ICE restart hợp lý, tránh tạo vô hạn peer connection hoặc tự động reconnect mà không kiểm tra session và quyền cuộc gọi còn hiệu lực.
+`disconnected` can be a transient state caused by network changes. The application should have a reasonable retry/ICE restart strategy, avoiding infinite peer connection creation or automatic reconnects without verifying the session and call permissions remain valid.
 
-Khi kết thúc cuộc gọi, gọi `peer.close()`, dừng track do ứng dụng sở hữu khi không còn cần, xóa listener và xóa dữ liệu signaling. Đóng peer connection không tự thu hồi quyền microphone/camera nếu track hoặc stream vẫn được ứng dụng giữ và sử dụng ở nơi khác.
+When ending a call, call `peer.close()`, stop application-owned tracks when no longer needed, remove listeners, and clear signaling data. Closing the peer connection does not automatically revoke microphone/camera permissions if tracks or streams are still held and used elsewhere by the application.
 
-## 5. Bảo vệ media transport
+## 5. Protecting media transport
 
-WebRTC dùng các cơ chế mã hóa ở tầng transport:
+WebRTC uses transport-layer encryption mechanisms:
 
-- Media audio/video thường được bảo vệ bằng SRTP; khóa được thiết lập thông qua DTLS, tạo thành DTLS-SRTP.
-- Data channel dùng SCTP chạy trên DTLS, vì vậy dữ liệu data channel cũng được bảo vệ trên đường truyền.
-- DTLS certificate fingerprint được đưa vào SDP để peer kiểm tra danh tính khóa của transport trong quá trình thiết lập.
+- Audio/video media are typically protected by SRTP; keys are established via DTLS, forming DTLS-SRTP.
+- Data channels use SCTP running over DTLS, so data channel payloads are also protected in transit.
+- The DTLS certificate fingerprint is included in SDP so the peer can verify the transport key identity during setup.
 
-Các cơ chế này bảo vệ dữ liệu trên đường truyền giữa hai đầu DTLS. Chúng không tự xác thực tài khoản người dùng, không xác minh người tham gia có quyền vào room và không ngăn signaling server bị lạm dụng để chuyển SDP đến sai peer.
+These mechanisms protect data in transit between the two DTLS endpoints. They do not authenticate user accounts, verify room authorization, or prevent a compromised signaling server from routing SDP to the wrong peer.
 
-Nếu attacker có thể thay SDP hoặc fingerprint trong signaling mà không bị phát hiện, họ có thể tìm cách khiến hai phía thiết lập transport với endpoint không mong muốn. Vì vậy, signaling cần tính xác thực và toàn vẹn: dùng HTTPS/WSS, xác thực sender, kiểm tra room membership, gắn offer/answer với call ID và peer ID do server quản lý, đồng thời không cho client tự đổi người nhận.
+If an attacker can tamper with SDP or fingerprints in signaling undetected, they may induce both sides to establish transport with an unintended endpoint. Therefore, signaling needs authenticity and integrity: use HTTPS/WSS, authenticate senders, check room membership, bind offers/answers to server-managed call IDs and peer IDs, and never allow clients to alter recipients arbitrarily.
 
-Trong mô hình SFU, mỗi trình duyệt thường thiết lập kết nối DTLS-SRTP với SFU. SFU có thể giải mã media để định tuyến, chuyển mã hoặc xử lý luồng rồi mã hóa lại cho người nhận. Do đó, DTLS-SRTP hop-by-hop không đồng nghĩa media được mã hóa đầu cuối giữa hai người dùng. Nếu yêu cầu bảo mật cần SFU cũng không đọc được nội dung, phải thiết kế thêm E2EE ở tầng media (ví dụ dùng cơ chế frame encryption/insertable streams khi nền tảng hỗ trợ), quản lý khóa và xác minh peer riêng. Không nên tuyên bố E2EE chỉ vì ứng dụng dùng WebRTC.
+In an SFU model, each browser typically establishes a DTLS-SRTP connection with the SFU. The SFU can decrypt media to route, transcode, or process streams and then re-encrypt for recipients. Therefore, hop-by-hop DTLS-SRTP does not mean media is end-to-end encrypted between users. If security requirements dictate that the SFU must not read content, additional media-layer E2EE (such as frame encryption/insertable streams where platform-supported), key management, and separate peer verification must be designed. Never claim E2EE merely because the app uses WebRTC.
 
-## 6. Quyền truy cập microphone, camera và màn hình
+## 6. Permissions for microphone, camera, and screen
 
-Việc tạo `RTCPeerConnection` không tự cấp quyền truy cập thiết bị. Ứng dụng thường lấy media bằng `getUserMedia()` hoặc `getDisplayMedia()` rồi thêm track vào peer connection.
+Creating an `RTCPeerConnection` does not grant device permissions. Applications normally acquire media via `getUserMedia()` or `getDisplayMedia()` and then add tracks to the peer connection.
 
 ```js
 const localStream = await navigator.mediaDevices.getUserMedia({
@@ -208,23 +208,23 @@ for (const track of localStream.getTracks()) {
 }
 ```
 
-`getUserMedia()` cần secure context và sự cho phép của người dùng. Quyền có thể bị từ chối hoặc thu hồi; thiết bị có thể biến mất giữa cuộc gọi. Ứng dụng cần xử lý lỗi `NotAllowedError`, `NotFoundError`, `NotReadableError` và trạng thái track bị mute/ended mà không làm lộ thông tin thiết bị trong log.
+`getUserMedia()` requires a secure context and user consent. Permissions can be denied or revoked; devices can disconnect mid-call. The application must handle `NotAllowedError`, `NotFoundError`, `NotReadableError`, and muted/ended track states without leaking device details in logs.
 
-Với screen sharing, gọi `getDisplayMedia()` theo tương tác rõ ràng của người dùng. Trình duyệt hiển thị UI chọn màn hình/cửa sổ/tab; ứng dụng không được tự ý chọn và thu hình mọi nội dung mà người dùng không biết. Cần có chỉ báo chia sẻ, nút dừng và xử lý `track.onended` để dừng luồng khi người dùng kết thúc chia sẻ từ UI của trình duyệt.
+For screen sharing, call `getDisplayMedia()` upon explicit user interaction. The browser shows a screen/window/tab picker UI; the application must not silently capture arbitrary content without user awareness. Provide a sharing indicator, a stop button, and handle `track.onended` to stop the stream when the user ends sharing from browser UI.
 
-Nếu nhúng ứng dụng trong iframe, cần cấu hình Permissions Policy và thuộc tính `allow` phù hợp, ví dụ cho phép `camera` và `microphone` chỉ ở frame đáng tin cậy. Không cấp quyền rộng cho iframe bên thứ ba nếu không có nhu cầu.
+If embedding the app in an iframe, configure Permissions Policy and the `allow` attribute appropriately, such as allowing `camera` and `microphone` only for trusted frames. Do not grant broad permissions to third-party iframes unnecessarily.
 
-## 7. Riêng tư địa chỉ IP và lựa chọn ICE transport
+## 7. IP address privacy and ICE transport selection
 
-ICE candidate có thể tiết lộ thông tin mạng. Tùy trình duyệt, cấu hình và đường truyền, remote peer có thể nhìn thấy địa chỉ IP công khai hoặc thông tin host candidate. Điều này có thể làm lộ mạng đang dùng, vị trí mạng gần đúng hoặc mối liên hệ giữa các phiên truy cập.
+ICE candidates can expose network details. Depending on the browser, configuration, and path, the remote peer may see a public IP address or host candidate info. This can reveal the network in use, approximate network location, or correlations across sessions.
 
-Các lựa chọn thường gặp:
+Common options:
 
-- **Kết nối trực tiếp:** giảm độ trễ và chi phí relay, nhưng peer có thể quan sát địa chỉ mạng được dùng cho kết nối.
-- **Dùng TURN khi cần:** peer nhìn thấy địa chỉ relay thay vì địa chỉ IP trực tiếp của đối phương. TURN server vẫn nhìn thấy địa chỉ IP của client kết nối đến relay.
-- **Relay-only:** cấu hình `iceTransportPolicy: "relay"` để chỉ sử dụng relay candidate trong quá trình kết nối. Điều này tăng mức che địa chỉ peer nhưng có thể làm tăng độ trễ, băng thông và chi phí TURN; kết nối sẽ thất bại nếu không có relay khả dụng.
+- **Direct connection:** lowers latency and relay costs, but peers may observe the network address used for the connection.
+- **Using TURN when needed:** peers see the relay address instead of the other party's direct IP. The TURN server still sees the client's IP address connecting to the relay.
+- **Relay-only:** configure `iceTransportPolicy: "relay"` to use only relay candidates during connection setup. This increases peer address masking but can increase latency, bandwidth, and TURN costs; connections fail if no relay is available.
 
-Ví dụ relay-only:
+Relay-only example:
 
 ```js
 const peer = new RTCPeerConnection({
@@ -239,24 +239,24 @@ const peer = new RTCPeerConnection({
 });
 ```
 
-Relay-only là lựa chọn policy cho peer connection cụ thể; nó không làm ẩn IP khỏi TURN provider, signaling server, hệ điều hành hoặc mọi thành phần mạng. Hãy xác định rõ mục tiêu riêng tư trước khi chọn cấu hình. Không ghi candidate nguyên vẹn vào analytics; nếu cần telemetry, chỉ thu thập trường đã giảm nhạy cảm và có thời hạn lưu giữ.
+Relay-only is a policy choice for a specific peer connection; it does not hide the IP from the TURN provider, signaling server, operating system, or other network components. Define privacy goals clearly before selecting a configuration. Do not log full candidates to analytics; if telemetry is needed, collect only minimized fields with retention limits.
 
-Trình duyệt có thể dùng mDNS để thay địa chỉ host candidate bằng hostname cục bộ khó suy ra IP nội bộ. Đây là biện pháp bảo vệ quyền riêng tư do trình duyệt triển khai, không phải bảo đảm rằng mọi loại candidate hoặc mọi trình duyệt đều che được toàn bộ địa chỉ. Kiểm tra thực tế trên các browser/version được hỗ trợ.
+Browsers may use mDNS to replace host candidate addresses with local hostnames that are harder to map to internal IPs. This is a browser-implemented privacy mitigation, not a guarantee that every candidate type or browser masks all addresses. Test behavior across supported browsers/versions.
 
-## 8. Signaling security: xác thực peer và quyền tham gia
+## 8. Signaling security: peer authentication and participation rights
 
-Signaling server phải là nơi kiểm soát ai được tạo cuộc gọi, ai được tham gia và ai có thể gửi offer/candidate cho ai. Một thiết kế cơ bản nên thực hiện:
+The signaling server must be the control point deciding who can create calls, who can join, and who can send offers/candidates to whom. A baseline design should:
 
-1. Xác thực session người dùng qua HTTPS/WSS.
-2. Khi tạo hoặc tham gia room, kiểm tra quyền theo room, tenant và trạng thái cuộc gọi.
-3. Server cấp call ID và ánh xạ participant ID từ dữ liệu server-side.
-4. Chỉ chuyển offer/answer/candidate giữa các participant hiện đang được phép trong cùng cuộc gọi.
-5. Kiểm tra loại message, schema, kích thước, tốc độ gửi và trạng thái signaling.
-6. Khi participant rời room, bị kick hoặc mất quyền, từ chối message mới và thông báo đóng peer connection cho các bên liên quan.
+1. Authenticate user sessions over HTTPS/WSS.
+2. Check permissions by room, tenant, and call state when creating or joining a room.
+3. Generate call IDs and map participant IDs from server-side data.
+4. Relay offers/answers/candidates only between participants currently authorized in the same call.
+5. Validate message types, schemas, sizes, send rates, and signaling states.
+6. Reject new messages and notify relevant peers to close peer connections when a participant leaves, is kicked, or loses permissions.
 
-Không tin `to`, `from`, `roomId` hoặc `callId` do client gửi nếu chưa đối chiếu với session và trạng thái server. Nếu client gửi `from: "user-1"`, server phải xác định sender từ kết nối đã xác thực, không lấy giá trị đó làm danh tính. Một user không được tự chuyển offer đến participant ngoài room.
+Never trust client-sent `to`, `from`, `roomId`, or `callId` without verifying against session and server state. If a client sends `from: "user-1"`, the server must derive the sender from the authenticated connection, not accept that field as identity. A user must not be allowed to send offers to participants outside the room.
 
-Ví dụ message signaling:
+Example signaling message:
 
 ```json
 {
@@ -270,27 +270,27 @@ Ví dụ message signaling:
 }
 ```
 
-Server xác định sender từ session, kiểm tra sender và recipient cùng thuộc cuộc gọi, rồi mới chuyển message. Không cho client tự gán role hoặc quyền. Với offer/answer, server có thể giữ trạng thái signaling để từ chối message đến sai thứ tự hoặc replay từ một phiên đã đóng.
+The server resolves the sender from the session, verifies both sender and recipient belong to the call, and only then forwards the message. Do not allow clients to self-assign roles or permissions. For offers/answers, the server can track signaling state to reject out-of-order messages or replays from closed sessions.
 
-## 9. Kiểm tra và xử lý SDP/candidate không tin cậy
+## 9. Validating and handling untrusted SDP/candidates
 
-SDP và ICE candidate đến từ remote peer là input không tin cậy. Trình duyệt có parser và kiểm tra giao thức, nhưng ứng dụng vẫn cần giới hạn tài nguyên và xác thực ngữ cảnh trước khi gọi API tương ứng.
+SDP and ICE candidates coming from a remote peer are untrusted input. Browsers have parsers and protocol checks, but applications still need resource limits and context validation before calling the corresponding APIs.
 
-Áp dụng các biện pháp:
+Apply these measures:
 
-- Giới hạn kích thước SDP và candidate message trước khi parse hoặc chuyển tiếp.
-- Xác nhận `description.type` chỉ thuộc loại được chấp nhận ở trạng thái hiện tại (`offer`, `answer`, hoặc rollback khi luồng negotiation cho phép).
-- Kiểm tra candidate thuộc đúng `callId`, participant, `sdpMid`/`sdpMLineIndex` và ICE generation.
-- Không chấp nhận candidate sau khi cuộc gọi đóng hoặc từ sender đã bị loại khỏi room.
-- Rate limit offer, renegotiation và candidate để tránh tiêu thụ CPU/băng thông quá mức.
-- Không render SDP, candidate hoặc error text vào HTML; coi chúng là dữ liệu kỹ thuật không tin cậy.
-- Che thông tin IP, ICE credentials và fingerprint khỏi log thông thường; chỉ giữ khi cần chẩn đoán, có quyền truy cập và retention rõ ràng.
+- Cap SDP and candidate message sizes before parsing or forwarding.
+- Confirm `description.type` is only an accepted type in the current state (`offer`, `answer`, or rollback when permitted by negotiation flow).
+- Verify candidates belong to the right `callId`, participant, `sdpMid`/`sdpMLineIndex`, and ICE generation.
+- Reject candidates after a call closes or from senders removed from the room.
+- Rate-limit offers, renegotiations, and candidates to prevent excessive CPU/bandwidth consumption.
+- Never render SDP, candidates, or error text into HTML; treat them as untrusted technical data.
+- Redact IP info, ICE credentials, and fingerprints from routine logs; retain only when needed for diagnostics with strict access control and clear retention.
 
-Khi gọi `setRemoteDescription()` hoặc `addIceCandidate()`, bắt lỗi và đưa kết nối về trạng thái có thể phục hồi hoặc đóng sạch. Không tự động thử lại liên tục với cùng một SDP lỗi. Với ICE restart, tạo negotiation mới theo trạng thái peer connection và không trộn candidate của generation cũ.
+When calling `setRemoteDescription()` or `addIceCandidate()`, catch errors and bring the connection to a recoverable state or close it cleanly. Do not automatically retry indefinitely with the same malformed SDP. For ICE restarts, perform a fresh negotiation per peer connection state and do not mix candidates from old generations.
 
-## 10. Data channel và bảo vệ dữ liệu ứng dụng
+## 10. Data channels and protecting application data
 
-Data channel được tạo qua `createDataChannel()` và sự kiện `datachannel` ở phía nhận. Nó phù hợp cho dữ liệu realtime không phải audio/video, nhưng mọi message vẫn cần xác thực và authorization ở tầng ứng dụng.
+Data channels are created via `createDataChannel()` and the `datachannel` event on the receiving side. They suit real-time non-audio/video data, yet every message still requires application-level authentication and authorization.
 
 ```js
 const channel = peer.createDataChannel("app-events", {
@@ -311,84 +311,84 @@ channel.addEventListener("message", (event) => {
 });
 ```
 
-DTLS bảo vệ data channel trên đường truyền, nhưng không tự xác định người gửi được quyền gọi action nào. Ứng dụng cần kiểm tra schema, loại message, kích thước, rate limit và quyền theo resource. Nếu data channel được dùng để truyền file, cần giới hạn kích thước, số chunk, tổng dung lượng và thời gian giữ buffer; không ghi file nhận được ra hệ thống hoặc hiển thị trực tiếp nếu chưa xác minh loại dữ liệu.
+DTLS protects the data channel in transit, but does not determine which actions the sender is authorized to invoke. Applications must validate schemas, message types, sizes, rate limits, and resource-level permissions. If a data channel transfers files, cap file size, chunk counts, total volume, and buffer retention; do not write received files to disk or render them directly without verifying data types.
 
-Thuộc tính `ordered` điều khiển thứ tự giao nhận. Với dữ liệu có thể mất hoặc không cần thứ tự, ứng dụng có thể cân nhắc `maxRetransmits` hoặc `maxPacketLifeTime` theo yêu cầu. Những tùy chọn này ảnh hưởng độ tin cậy và độ trễ, không phải biện pháp authorization.
+The `ordered` property controls delivery order. For loss-tolerant or unordered data, applications can consider `maxRetransmits` or `maxPacketLifeTime` as needed. These options affect reliability and latency, not authorization.
 
-## 11. Cấu hình và chính sách triển khai
+## 11. Deployment configuration and policies
 
-Một số kiểm soát trình duyệt và máy chủ cần phối hợp:
+Several browser and server controls must align:
 
-| Thành phần | Kiểm soát nên xem xét |
+| Component | Controls to consider |
 | --- | --- |
-| Secure context | Phục vụ ứng dụng qua HTTPS; dùng `wss://` cho signaling WebSocket. `localhost` có thể được xem là secure context trong môi trường phát triển. |
-| CSP | Giới hạn `connect-src` cho signaling endpoint và các API cần thiết. Kiểm tra `media-src` nếu ứng dụng tải media từ URL. |
-| Permissions Policy | Giới hạn `camera`, `microphone`, `display-capture` và các capability không cần thiết, đặc biệt trong iframe. |
-| Signaling auth | Xác thực session, kiểm tra Origin cho WebSocket signaling và quyền room/participant. |
-| ICE servers | Chỉ dùng STUN/TURN tin cậy; cấp TURN credential ngắn hạn, giới hạn quota và theo dõi lạm dụng. |
-| Logging | Không ghi raw SDP, candidate, TURN secret, token hoặc dữ liệu media vào log phổ thông. |
-| SFU/TURN infrastructure | Cập nhật phần mềm, giới hạn cổng và nguồn truy cập, bảo vệ credential, theo dõi dung lượng và abuse. |
+| Secure context | Serve the app over HTTPS; use `wss://` for WebSocket signaling. `localhost` may count as a secure context in development. |
+| CSP | Restrict `connect-src` for signaling endpoints and required APIs. Check `media-src` if loading media from URLs. |
+| Permissions Policy | Restrict `camera`, `microphone`, `display-capture`, and unnecessary capabilities, especially in iframes. |
+| Signaling auth | Authenticate sessions, validate Origin for WebSocket signaling, and check room/participant permissions. |
+| ICE servers | Use only trusted STUN/TURN servers; issue short-lived TURN credentials, cap quotas, and monitor abuse. |
+| Logging | Do not write raw SDP, candidates, TURN secrets, tokens, or media data into general logs. |
+| SFU/TURN infrastructure | Keep software patched, restrict ports and access sources, protect credentials, and monitor capacity and abuse. |
 
-`connect-src` có thể cần cho endpoint signaling WebSocket và các endpoint HTTPS dùng để cấp TURN credential. Không thêm wildcard rộng nếu không cần. CSP không thay thế xác thực signaling hoặc authorization room.
+`connect-src` may be needed for WebSocket signaling endpoints and HTTPS endpoints issuing TURN credentials. Do not add broad wildcards unnecessarily. CSP does not replace signaling authentication or room authorization.
 
-## 12. Kiểm thử peer connection
+## 12. Testing peer connections
 
-Hãy kiểm thử trên các trình duyệt và mạng mà sản phẩm hỗ trợ. Dùng tài khoản thử và cuộc gọi thử, tránh đưa nội dung cá nhân vào log.
+Test across the browsers and networks supported by your product. Use test accounts and test calls, avoiding personal content in logs.
 
-| Kịch bản | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | How to test | Expected result |
 | --- | --- | --- |
-| Peer chưa đăng nhập | Mở signaling connection và thử tham gia room. | Server từ chối hoặc không cấp call membership. |
-| Người dùng ngoài room gửi offer | Gửi signaling message với `callId` của room khác. | Server từ chối và không chuyển SDP. |
-| Giả mạo sender/recipient | Sửa `from`, `to` hoặc participant ID trong payload. | Server lấy sender từ session và kiểm tra recipient theo membership. |
-| Candidate cũ sau ICE restart | Gửi candidate thuộc generation cũ sau khi ICE credentials thay đổi. | Server/client loại bỏ candidate không còn hợp lệ. |
-| SDP/candidate quá lớn | Gửi message vượt giới hạn hoặc lặp nhanh. | Server áp dụng giới hạn kích thước/rate và giữ tài nguyên ổn định. |
-| Mạng chặn UDP | Thử kết nối trong mạng chỉ cho TCP/TLS. | TURN/TCP hoặc TURN/TLS được dùng nếu đã cấu hình và được phép. |
-| Relay-only | Đặt `iceTransportPolicy: "relay"` và quan sát candidate/selected pair. | Chỉ dùng đường relay; kết nối thất bại có kiểm soát nếu relay không khả dụng. |
-| Quyền microphone bị từ chối | Từ chối prompt hoặc thu hồi quyền rồi bắt đầu cuộc gọi. | Ứng dụng hiển thị trạng thái phù hợp và không giả định track tồn tại. |
-| Dừng screen sharing | Dừng chia sẻ từ UI trình duyệt. | Ứng dụng nhận track ended và cập nhật trạng thái cuộc gọi. |
-| Data channel gửi message sai | Gửi JSON sai schema, payload lớn hoặc action ngoài quyền. | Ứng dụng từ chối message và không thực hiện side effect. |
-| Participant bị kick | Gỡ participant khỏi room trong lúc cuộc gọi đang hoạt động. | Signaling server từ chối message mới và các peer dọn kết nối/subscription tương ứng. |
+| Unauthenticated peer | Open signaling connection and try to join a room. | Server rejects or denies call membership. |
+| User outside room sends offer | Send signaling message with another room's `callId`. | Server rejects and does not forward SDP. |
+| Spoofed sender/recipient | Modify `from`, `to`, or participant ID in payload. | Server derives sender from session and validates recipient against membership. |
+| Stale candidate after ICE restart | Send candidate from old generation after ICE credentials change. | Server/client discards invalid candidate. |
+| Oversized SDP/candidate | Send messages exceeding limits or in rapid bursts. | Server enforces size/rate limits and keeps resources stable. |
+| Network blocks UDP | Test connection on a TCP/TLS-only network. | TURN/TCP or TURN/TLS is used if configured and allowed. |
+| Relay-only | Set `iceTransportPolicy: "relay"` and inspect candidates/selected pair. | Only relay path used; fails gracefully if relay is unavailable. |
+| Microphone permission denied | Deny prompt or revoke permission then start call. | App shows appropriate status and does not assume tracks exist. |
+| Stop screen sharing | Stop sharing from browser UI. | App receives track ended and updates call status. |
+| Malformed data channel message | Send schema-invalid JSON, huge payload, or unauthorized action. | App rejects message with no side effects. |
+| Kicked participant | Remove participant from room during active call. | Signaling server rejects new messages and peers clean up corresponding connections/subscriptions. |
 
-### 12.1. Quan sát bằng DevTools
+### 12.1. Inspecting with DevTools
 
-Trong Chrome/Edge, mở `chrome://webrtc-internals` hoặc công cụ tương đương của trình duyệt để quan sát peer connection, ICE candidate, selected candidate pair, codec, byte count và trạng thái transport. DevTools Network giúp theo dõi signaling request và WebSocket frame.
+In Chrome/Edge, open `chrome://webrtc-internals` or the browser's equivalent tool to inspect peer connections, ICE candidates, selected candidate pairs, codecs, byte counts, and transport states. DevTools Network helps monitor signaling requests and WebSocket frames.
 
-Khi chẩn đoán:
+When diagnosing:
 
-1. Ghi lại `signalingState`, `iceGatheringState`, `iceConnectionState` và `connectionState`.
-2. Xác định selected candidate pair là host, srflx hay relay.
-3. Kiểm tra liệu TURN có được sử dụng khi mạng yêu cầu relay không.
-4. So sánh offer/answer và thời điểm candidate được gửi để tìm lỗi signaling hoặc candidate đến sai thứ tự.
-5. Kiểm tra quyền camera/microphone và trạng thái track khi media không xuất hiện.
-6. Xóa hoặc bảo vệ log chẩn đoán sau khi xử lý vì SDP và candidate có thể chứa thông tin nhạy cảm.
+1. Record `signalingState`, `iceGatheringState`, `iceConnectionState`, and `connectionState`.
+2. Identify whether the selected candidate pair is host, srflx, or relay.
+3. Check if TURN is used when the network requires relaying.
+4. Compare offers/answers and candidate timing to spot signaling bugs or out-of-order candidates.
+5. Check camera/microphone permissions and track states when media does not appear.
+6. Delete or protect diagnostic logs after troubleshooting since SDP and candidates may contain sensitive data.
 
-Không gửi file dump WebRTC internals công khai nếu chưa loại bỏ địa chỉ IP, ICE credentials, fingerprint và thông tin phiên.
+Do not share WebRTC internals dumps publicly without stripping IP addresses, ICE credentials, fingerprints, and session details.
 
-## 13. Những lỗi thường gặp
+## 13. Common mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Cho rằng peer connection tự xác thực người dùng | Người chưa có quyền có thể tham gia signaling hoặc nhận dữ liệu nếu server không kiểm soát. | Xác thực session và authorize room/participant ở signaling server. |
-| Chuyển tiếp mọi SDP/candidate theo ID client gửi | Có thể chuyển offer đến peer ngoài cuộc gọi hoặc cho phép replay. | Gắn message với sender từ session, call membership và trạng thái negotiation server-side. |
-| Coi STUN là transport bảo mật | STUN chỉ hỗ trợ khám phá/kiểm tra đường truyền, không mã hóa media hay cấp quyền. | Dùng DTLS-SRTP/DTLS và xác thực signaling riêng. |
-| Cho rằng DTLS-SRTP luôn là E2EE | Trong mô hình SFU, media server có thể giải mã media ở đầu kết nối của nó. | Xác định rõ ranh giới tin cậy; triển khai E2EE tầng media nếu cần. |
-| Không xem xét IP trong ICE candidate | Có thể làm lộ địa chỉ mạng cho peer hoặc hạ tầng. | Đánh giá relay-only, mDNS và chính sách lưu log theo yêu cầu riêng tư. |
-| Dùng TURN credential dài hạn trong JavaScript | Credential có thể bị trích xuất và dùng để tiêu tốn tài nguyên relay. | Cấp credential tạm thời, quota và giám sát abuse. |
-| Không dọn peer connection khi kết thúc | Giữ track, socket, buffer và tài nguyên thiết bị không cần thiết. | Đóng peer, dừng track khi phù hợp, dọn listener và trạng thái signaling. |
-| Tin mọi data channel message vì transport đã mã hóa | Peer đã kết nối vẫn có thể gửi action hoặc payload trái quyền. | Validate schema, authorize action/resource và giới hạn message. |
+| Assuming peer connection authenticates users | Unauthorized users can join signaling or receive data if the server lacks controls. | Authenticate sessions and authorize rooms/participants on the signaling server. |
+| Forwarding any SDP/candidate using client-sent IDs | Can deliver offers to peers outside the call or allow replay. | Bind messages to session-derived sender, call membership, and server-side negotiation state. |
+| Treating STUN as a secure transport | STUN only assists path discovery/checks; it does not encrypt media or grant access. | Use DTLS-SRTP/DTLS and separate signaling authentication. |
+| Assuming DTLS-SRTP is always E2EE | In an SFU model, the media server can decrypt media at its termination leg. | Define trust boundaries clearly; implement media-layer E2EE if needed. |
+| Ignoring IPs in ICE candidates | Can expose network addresses to peers or infrastructure. | Evaluate relay-only, mDNS, and log retention policies based on privacy needs. |
+| Embedding long-lived TURN credentials in JavaScript | Credentials can be extracted and used to consume relay resources. | Issue temporary credentials, enforce quotas, and monitor abuse. |
+| Not cleaning up peer connections on hangup | Keeps tracks, sockets, buffers, and device resources unnecessarily active. | Close peer, stop tracks when appropriate, clean listeners and signaling state. |
+| Trusting all data channel messages because transport is encrypted | Connected peers can still send unauthorized actions or payloads. | Validate schemas, authorize actions/resources, and enforce message limits. |
 
-## 14. Bài thực hành
+## 14. Practice exercise
 
-Xây dựng một demo cuộc gọi giữa hai tab hoặc hai trình duyệt với signaling server trong môi trường local/staging.
+Build a call demo between two tabs or two browsers with a signaling server in a local/staging environment.
 
-1. Tạo signaling channel qua HTTPS/WSS và xác thực người dùng trước khi tham gia room.
-2. Tạo `RTCPeerConnection` với STUN và TURN credential tạm thời; thiết lập offer/answer.
-3. Bật Trickle ICE và chuyển candidate qua signaling; xử lý candidate đến trước remote description bằng hàng đợi.
-4. Thêm audio/video track sau khi người dùng cấp quyền. Kiểm tra trường hợp từ chối quyền và dừng track.
-5. Tạo data channel, gửi một message JSON và kiểm tra schema ở phía nhận.
-6. Thử giả mạo `callId`, `from`, `to` và candidate từ một user ngoài room; xác nhận signaling server từ chối.
-7. Thử `iceTransportPolicy: "relay"`, quan sát selected candidate pair và ghi lại đánh đổi về độ trễ/kết nối.
-8. Đóng cuộc gọi, thu hồi session hoặc kick participant; xác nhận peer connection, track và trạng thái signaling được dọn đúng.
-9. Dùng DevTools hoặc WebRTC internals ghi lại trạng thái kết nối và candidate type, đồng thời che thông tin IP/credential trước khi lưu bằng chứng.
+1. Create a signaling channel over HTTPS/WSS and authenticate users before joining a room.
+2. Create an `RTCPeerConnection` with STUN and temporary TURN credentials; complete offer/answer negotiation.
+3. Enable Trickle ICE and forward candidates via signaling; handle candidates arriving before remote description using a queue.
+4. Add audio/video tracks after user consent. Test permission denial and stopping tracks.
+5. Create a data channel, send a JSON message, and validate the schema on the receiving side.
+6. Attempt to spoof `callId`, `from`, `to`, and candidates from a user outside the room; confirm the signaling server rejects them.
+7. Test `iceTransportPolicy: "relay"`, inspect the selected candidate pair, and note latency/connectivity trade-offs.
+8. End the call, revoke the session, or kick a participant; confirm peer connections, tracks, and signaling state are cleaned up properly.
+9. Use DevTools or WebRTC internals to record connection states and candidate types while redacting IPs/credentials before saving evidence.
 
-Hoàn thành bài thực hành khi bạn giải thích được `RTCPeerConnection` phối hợp signaling và ICE ra sao, dữ liệu nào có thể lộ qua SDP/candidate, transport được mã hóa bảo vệ đến đâu, và vì sao xác thực cùng authorization vẫn phải được thực thi ở signaling server và tầng ứng dụng.
+You have completed the exercise when you can explain how `RTCPeerConnection` coordinates signaling and ICE, what data can leak through SDP/candidates, how far transport encryption protects data, and why authentication and authorization must still be enforced at the signaling server and application layer.

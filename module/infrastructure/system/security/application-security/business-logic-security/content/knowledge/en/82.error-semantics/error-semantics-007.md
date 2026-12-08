@@ -1,161 +1,161 @@
-# Error disclosure boundary: ranh giới tiết lộ thông tin qua lỗi
+# Error disclosure boundary
 
-## 1. Một lỗi cũng là dữ liệu trả về cho người gọi
+## 1. An error is also data returned to the caller
 
-Trong chương **Error Semantics**, *error disclosure boundary* là ranh giới xác định người gọi được biết điều gì khi một thao tác thất bại hoặc chưa xác định được kết quả. Ranh giới này bao gồm message, mã lỗi, HTTP status, header, thời gian phản hồi và mọi kênh trả kết quả liên quan.
+In the **Error Semantics** chapter, the *error disclosure boundary* defines what a caller is permitted to learn when an operation fails or its outcome is undetermined. This boundary covers messages, error codes, HTTP statuses, headers, response timing, and every related output channel.
 
-Một API có thể chặn đúng việc hoàn tiền trái phép nhưng vẫn trả:
+An API might properly block an unauthorized refund yet still return:
 
 ```json
 {
   "code": "REFUND_LIMIT_EXCEEDED",
-  "message": "Đơn hàng có thể hoàn thêm 850000 đồng",
+  "message": "Order can refund up to 850000 VND more",
   "ownerEmail": "owner@example.test",
   "approvalState": "APPROVED"
 }
 ```
 
-Nếu người gọi không được quyền biết đơn hàng đó, lỗi đã làm lộ sự tồn tại, chủ sở hữu, trạng thái phê duyệt và hạn mức. Việc không tạo khoản hoàn tiền chưa đủ để bảo vệ toàn bộ quy tắc nghiệp vụ.
+If the caller is not permitted to know about that order, the error leaked its existence, owner, approval state, and limit. Simply withholding the refund is not enough to protect the full business rule.
 
-Mục tiêu là cung cấp thông tin đủ để người có quyền xử lý tình huống của họ, đồng thời không biến API thành công cụ dò đối tượng, suy luận chính sách hoặc đọc dữ liệu vượt quyền.
+The goal is giving authorized users enough information to resolve their situation without turning the API into a tool for object enumeration, policy inference, or unauthorized data reads.
 
-Bất biến cần giữ:
+Invariant to uphold:
 
-> Mỗi chi tiết công khai trong phản hồi lỗi phải phù hợp với quyền biết thông tin của người nhận, không chỉ với quyền gọi endpoint.
+> Every public detail in an error response must match the recipient's permission to know that information—not merely their permission to call the endpoint.
 
-Không phải mọi lỗi đều cần giống hệt nhau. Người dùng đang thao tác trên đơn của mình có thể cần biết đơn chưa được phê duyệt. Một người đang dò ID của tenant khác không được nhận cùng chi tiết đó. Thiết kế phải nêu rõ hai trường hợp, thay vì chọn giữa “lộ tất cả” và “mọi lỗi đều là lỗi chung”.
+Not all errors need to look identical. A user acting on their own order may need to know it lacks approval. Someone probing IDs of another tenant must not receive that same detail. Designs must distinguish both cases explicitly rather than choosing between “expose everything” and “every error is generic.”
 
-## 2. Phân biệt quyền thực hiện và quyền biết
+## 2. Distinguishing permission to act from permission to know
 
-### 2.1. Được gọi một hành động không đồng nghĩa được biết mọi dữ kiện
+### 2.1. Being allowed to invoke an action does not grant access to every fact
 
-Một actor có thể được quyền đề nghị hoàn tiền nhưng không được xem công thức rủi ro, biên lợi nhuận hoặc hạn mức nội bộ của đối tác. Một nhân viên hỗ trợ có thể xem trạng thái xử lý nhưng không được xem thông tin tài khoản nhận tiền.
+An actor may have permission to request a refund without being allowed to view risk formulas, profit margins, or internal partner limits. A support agent may view processing status without seeing destination payout account details.
 
-Cần xem xét ít nhất ba câu hỏi:
+Evaluate at least three questions:
 
 ```text
 mayDiscover(actor, object)
-  Người gọi có được biết đối tượng này tồn tại không?
+  Is the caller allowed to know this object exists?
 
 mayPerform(actor, action, object)
-  Người gọi có được thực hiện hành động này không?
+  Is the caller allowed to perform this action?
 
 mayKnow(actor, detail, object, context)
-  Người gọi có được biết chi tiết lỗi cụ thể này không?
+  Is the caller allowed to know this specific error detail?
 ```
 
-Các quyết định này không tự thay thế nhau. Có consent cho một mục đích cũng không cấp quyền xem trạng thái consent của chủ thể khác. Biết một object ID hoặc idempotency key không chứng minh quyền đọc đối tượng hay kết quả cũ.
+These decisions do not substitute for one another. Consent for one purpose does not grant permission to inspect another subject's consent status. Knowing an object ID or idempotency key does not prove permission to read the object or historical outcomes.
 
-### 2.2. Phân loại thông tin có thể đi qua lỗi
+### 2.2. Classifying information that can flow through errors
 
-| Loại thông tin | Ví dụ | Điều cần xác định |
+| Information type | Example | What to determine |
 |---|---|---|
-| Cú pháp công khai | Trường bắt buộc bị thiếu, số tiền không đúng định dạng | Có thể giải thích mà không đọc trạng thái bí mật không? |
-| Sự tồn tại | Order ID hợp lệ, tài khoản đã đăng ký | Người gọi có quyền khám phá đối tượng không? |
-| Trạng thái nghiệp vụ | Đã phê duyệt, đã thanh toán, đã hoàn tiền | Có quyền đọc trạng thái đó trong ngữ cảnh hiện tại không? |
-| Giá trị nghiệp vụ | Hạn mức còn lại, giá đối tác, số dư | Có cần và được phép trả con số cụ thể không? |
-| Chính sách phòng vệ | Ngưỡng phát hiện lạm dụng, điểm rủi ro, quy tắc ngoại lệ | Chi tiết nào chỉ dành cho điều tra nội bộ? |
-| Chi tiết hệ thống | SQL, stack trace, service nội bộ, connection string | Không đưa ra API công khai theo mặc định |
-| Kết quả thực thi | Chưa thực hiện, đã commit, chưa rõ kết quả | Hệ thống có bằng chứng đủ để khẳng định không? |
+| Public syntax | Missing required field, invalid amount format | Can this be explained without reading secret state? |
+| Existence | Valid order ID, registered account | Does the caller have object-discovery permission? |
+| Business state | Approved, paid, refunded | Do they have permission to read that state in the current context? |
+| Business values | Remaining limit, partner price, balance | Is returning the exact figure necessary and permitted? |
+| Defensive policies | Abuse detection thresholds, risk score, exception rules | Which details belong strictly to internal investigation? |
+| System internals | SQL, stack trace, internal service, connection string | Never expose on public APIs by default |
+| Execution outcome | Not applied, committed, outcome unknown | Does the system have sufficient evidence to assert it? |
 
-Cùng một reason nội bộ có thể được ánh xạ thành nhiều cách diễn đạt công khai theo quyền người nhận. Ngược lại, nhiều reason nội bộ có thể cùng ánh xạ về một lỗi công khai khi việc phân biệt chúng làm lộ thông tin.
+The same internal reason can map to different public phrasings depending on recipient permissions. Conversely, multiple internal reasons can map to one public error when distinguishing them would leak information.
 
-## 3. Các kênh tiết lộ vượt ngoài message
+## 3. Disclosure channels beyond the message
 
-### 3.1. Mã lỗi và HTTP status
+### 3.1. Error codes and HTTP statuses
 
-Hai message cùng là “Không thể thực hiện yêu cầu” nhưng status lần lượt 404 và 409 vẫn cho biết hai nhánh khác nhau. Mã `ORDER_EXISTS_BUT_NOT_YOURS` làm lộ sự tồn tại ngay cả khi message không chứa tên đơn hàng.
+Two identical messages saying “Unable to perform request” paired with statuses 404 and 409 still reveal two distinct branches. A code like `ORDER_EXISTS_BUT_NOT_YOURS` leaks existence even when the message omits the order name.
 
-Nếu hợp đồng che sự tồn tại của đối tượng ngoài phạm vi, các trường hợp “không tồn tại” và “không được khám phá” cần có cùng dạng lỗi công khai, chẳng hạn `RESOURCE_UNAVAILABLE` với HTTP 404. Đây là một lựa chọn hợp đồng cho ranh giới đó, không có nghĩa mọi lỗi phân quyền trong hệ thống đều phải là 404.
+If the contract conceals out-of-scope objects, “non-existent” and “not discoverable” must share the same public error shape—such as `RESOURCE_UNAVAILABLE` with HTTP 404. This is a contract choice for that boundary, not a rule that all authorization errors across the system must use 404.
 
-Với đối tượng người gọi đã được phép biết, có thể trả lỗi từ chối hành động hoặc xung đột trạng thái cụ thể nếu nội dung đó cũng được phép biết. HTTP status không thay thế mã nghiệp vụ ổn định; mã nghiệp vụ cũng không được dùng để lách chính sách che thông tin.
+For objects the caller is permitted to know exist, you can return specific action-denial or state-conflict errors provided that content is also permitted. HTTP status does not replace stable business codes; business codes must not circumvent the disclosure policy either.
 
-### 3.2. Header và cấu trúc phản hồi
+### 3.2. Headers and response structure
 
-Các vị trí cần kiểm tra gồm:
+Places to inspect include:
 
-- Header `Location` trỏ tới một thao tác hoặc đối tượng người gọi chưa được xem.
-- ETag, phiên bản đối tượng hoặc timestamp cập nhật chỉ xuất hiện khi đối tượng tồn tại.
-- `Retry-After` hoặc thông tin cooldown quá chi tiết về một chủ thể khác.
-- Mảng `errors`, `details`, `extensions` hoặc nested `cause` chứa dữ liệu đã bỏ khỏi message chính.
-- Độ dài, số trường và cách phân trang khác nhau giữa đối tượng bí mật và đối tượng không tồn tại.
-- Mẫu lỗi khác nhau giữa JSON, HTML, endpoint phiên bản cũ và phương thức khác của cùng tài nguyên.
+- `Location` headers pointing to an operation or object the caller cannot view.
+- ETags, object versions, or update timestamps appearing only when the object exists.
+- `Retry-After` or overly detailed cooldown info tied to another subject.
+- `errors`, `details`, `extensions` arrays, or nested `cause` fields carrying data stripped from the main message.
+- Differences in length, field count, and pagination between hidden objects and non-existent objects.
+- Divergent error templates across JSON, HTML, legacy API versions, and alternative HTTP methods on the same resource.
 
-Nếu phản hồi phụ thuộc danh tính hoặc có dữ liệu riêng tư, phải thiết kế chính sách cache phù hợp. Một cache công khai chỉ khóa theo URL có thể phát lại lỗi chứa chi tiết của người có quyền cho người khác.
+If a response depends on identity or carries private data, design matching cache policies. A public cache keyed solely by URL can serve an authorized user's detailed error to someone else.
 
-### 3.3. Thời gian và hành vi phụ
+### 3.3. Timing and secondary behavior
 
-Một nhánh dừng ngay khi ID không tồn tại và một nhánh truy vấn nhiều lần khi đối tượng tồn tại có thể tạo tín hiệu thời gian. Lỗi đồng nhất về JSON không tự loại bỏ điều này.
+A branch returning immediately when an ID does not exist versus a branch running multiple queries when it does can create a timing signal. Uniform JSON errors alone do not eliminate this.
 
-Cần giảm khác biệt do thiết kế luồng: tra cứu trong phạm vi được phép, không đọc dữ liệu nhạy cảm chỉ để xây lỗi, không gọi dependency tùy theo trạng thái bí mật rồi trả cùng một câu chung. Với luồng nhạy cảm như khôi phục tài khoản, có thể dùng bước tiếp nhận bất đồng bộ và phản hồi chung theo hợp đồng.
+Reduce flow-induced differences: query within permitted scope, do not fetch sensitive data solely to build an error, and do not invoke dependencies conditional on secret state before returning a single generic phrase. For sensitive flows like account recovery, asynchronous intake and uniform contract responses can help.
 
-Không coi thêm delay ngẫu nhiên là bằng chứng đã khắc phục rò rỉ. Nhiễu có thể bị giảm bằng nhiều quan sát, đồng thời tạo chi phí vận hành. Đánh giá thời gian cần dựa vào đường thực thi, số lượng mẫu và threat model; không hứa mọi thao tác nghiệp vụ có thời gian hằng tuyệt đối.
+Do not treat adding random delays as proof that a leak is fixed. Noise can be averaged out across repeated samples while adding operational cost. Timing risk must be evaluated by execution paths, sample counts, and threat model; never promise strict constant time across arbitrary business operations.
 
-## 4. Chính sách tiết lộ theo ngữ cảnh
+## 4. Context-based disclosure policy
 
-Một ma trận quyết định giúp tránh việc từng exception tự chọn thông điệp:
+A decision matrix keeps individual exceptions from picking their own messages:
 
-| Ngữ cảnh đã xác minh | Kết quả nội bộ | Phản hồi công khai có thể dùng |
+| Verified context | Internal result | Usable public response |
 |---|---|---|
-| Chưa xác thực trong endpoint yêu cầu đăng nhập | Thiếu danh tính hợp lệ | Lỗi xác thực theo hợp đồng, không tra chi tiết đối tượng để giải thích |
-| Actor không được khám phá đối tượng | Không tồn tại hoặc ngoài phạm vi | Cùng lỗi `RESOURCE_UNAVAILABLE` |
-| Actor biết đối tượng nhưng không có quyền hành động | Không được phép thực hiện | Lỗi quyền hành động nếu không làm lộ trạng thái khác |
-| Actor có quyền và được đọc trạng thái phê duyệt | Thiếu phê duyệt | `APPROVAL_REQUIRED`, có hướng dẫn hợp lệ tiếp theo |
-| Actor được yêu cầu thao tác nhưng không được xem chi tiết rủi ro | Rule rủi ro từ chối | Lỗi điều kiện chung, không trả điểm và ngưỡng |
-| Không đọc được trạng thái có thẩm quyền | Dependency lỗi | Lỗi tạm thời; không giả vờ đã xác định đối tượng không tồn tại |
-| Mất phản hồi sau khi tác động có thể đã xảy ra | Chưa rõ kết quả | Lỗi hoặc trạng thái chưa xác định, kèm cách kiểm tra hợp lệ |
+| Unauthenticated on a login-required endpoint | Missing valid identity | Auth error per contract; do not look up object details to explain |
+| Actor cannot discover object | Missing or out of scope | Uniform `RESOURCE_UNAVAILABLE` error |
+| Actor knows object, lacks action permission | Action not allowed | Action-permission error if it leaks no other state |
+| Actor authorized and allowed to read approval state | Missing approval | `APPROVAL_REQUIRED` with valid next guidance |
+| Actor allowed to request operation, cannot view risk details | Risk rule rejected | Generic condition failure; do not return score or thresholds |
+| Authoritative state unreadable | Dependency failure | Transient error; do not pretend the object does not exist |
+| Lost response after effect may have occurred | Outcome unknown | Unknown-outcome error or status with valid check path |
 
-Những status hoặc tên mã trong bài là ví dụ hợp đồng API. Hệ thống cần chọn cách nhất quán và kiểm thử chúng, không suy luận rằng mọi `deny` phải thành cùng một status hoặc mọi exception đều là lỗi của người dùng.
+Status codes and code names in this lesson are illustrative API contract examples. Systems must choose consistent mappings and test them—never assuming every `deny` becomes one status or every exception is a user error.
 
-Ba lớp thông tin nên được tách:
+Separate three tiers of information:
 
 ```text
 Public error:
-  Mã ổn định, message an toàn, hướng dẫn phù hợp, correlation reference.
+  Stable code, safe message, appropriate guidance, correlation reference.
 
 Diagnostic event:
-  Reason nội bộ, rule, giai đoạn, thông tin kỹ thuật đã giảm dữ liệu.
+  Internal reason, rule, phase, data-minimized technical context.
 
 Audit/business record:
-  Quyết định và tác động cần lưu bền vững, với quyền đọc chuyên biệt.
+  Decisions and effects requiring durable retention with dedicated read controls.
 ```
 
-Chi tiết được giữ nội bộ vẫn cần bảo vệ dữ liệu nhạy cảm. Không chuyển nguyên stack trace chứa token vào log rồi coi việc giấu nó khỏi API là đã hoàn tất ranh giới bảo vệ.
+Internally retained details still need protection for sensitive data. Do not dump raw stack traces containing tokens into logs and assume hiding them from the API completes the security boundary.
 
-## 5. Thứ tự kiểm tra quyết định ranh giới lỗi
+## 5. Evaluation ordering dictates the error boundary
 
-### 5.1. Đừng đánh giá bí mật trước khi xác định quyền
+### 5.1. Do not evaluate secrets before establishing authorization
 
-Một thứ tự nguy hiểm:
+A dangerous ordering:
 
 ```text
-Đọc đơn theo orderId bất kỳ
-→ kiểm tra trạng thái thanh toán
-→ kiểm tra hạn mức còn lại
-→ nếu mọi thứ đúng mới kiểm tra người gọi có quyền
+Read order by arbitrary orderId
+→ check payment status
+→ check remaining limit
+→ only if all pass, check whether caller has permission
 ```
 
-Người ngoài phạm vi có thể lần lượt quan sát `NOT_PAID`, `LIMIT_EXCEEDED` hoặc `FORBIDDEN` để suy ra dữ kiện. Việc đổi toàn bộ message về câu chung ở cuối không đủ nếu status, reason hoặc thời gian vẫn khác.
+An out-of-scope caller can observe `NOT_PAID`, `LIMIT_EXCEEDED`, or `FORBIDDEN` in turn to infer facts. Rewriting every message to a generic sentence at the end is insufficient if status, reason, or timing still differs.
 
-Một thứ tự có kiểm soát hơn:
+A better controlled ordering:
 
 ```text
-Xác thực danh tính
-→ kiểm tra cú pháp công khai không phụ thuộc trạng thái bí mật
-→ xác định đối tượng trong phạm vi được phép khám phá
-→ xác minh quyền hành động hiện tại
-→ xác định các chi tiết được phép công khai
-→ đánh giá bất biến và thực hiện transaction
-→ ánh xạ lỗi theo chính sách tiết lộ
+Authenticate identity
+→ validate public syntax independent of secret state
+→ resolve object within discoverable scope
+→ verify current action permissions
+→ determine permitted disclosure level
+→ evaluate invariants and execute transaction
+→ map error per disclosure policy
 ```
 
-Kiểm tra cú pháp công khai có thể diễn ra sớm: thiếu field, sai định dạng hoặc số tiền không dương nếu đây là quy tắc đầu vào công khai. Kiểm tra phụ thuộc dữ liệu như hạn mức còn lại hoặc trạng thái phê duyệt cần đúng ngữ cảnh quyền trước khi công khai kết quả.
+Public syntax validation can run early: missing fields, malformed formats, or non-positive amounts when those are public input rules. Data-dependent checks such as remaining limits or approval states require proper authorization context before disclosing results.
 
-Query theo tenant là cần thiết trong nhiều mô hình nhưng chưa luôn đủ: hai người trong cùng tenant vẫn có thể có phạm vi đối tượng khác nhau. Nếu query không biểu diễn được toàn bộ chính sách, cần bước authorize thích hợp trước khi đọc thêm chi tiết hoặc tạo lỗi đặc thù đối tượng.
+Querying by tenant is necessary in many models yet often insufficient: two users in the same tenant may still have different object visibility. If the query cannot express the full policy, run proper authorization checks before reading extra details or crafting object-specific errors.
 
-### 5.2. Luồng Java minh họa
+### 5.2. Illustrative Java flow
 
-Mã giả dưới đây diễn đạt thứ tự và trách nhiệm, không phải một triển khai hoàn tiền có thể chép vào chạy ngay:
+The pseudocode below expresses ordering and responsibilities, not a drop-in production refund implementation:
 
 ```java
 @Transactional
@@ -165,7 +165,7 @@ public RefundReceipt requestRefund(
 
     publicInput.validateSyntax(command);
 
-    // Scope bắt nguồn từ danh tính đã xác minh, không từ tenantId của client.
+    // Scope comes from verified identity, never from client-supplied tenantId.
     RefundTarget target = orders.findDiscoverableRefundTargetForUpdate(
         actor.scope(), command.orderId());
 
@@ -174,7 +174,7 @@ public RefundReceipt requestRefund(
     }
 
     if (!permissions.mayRequestRefundNow(actor, target)) {
-        // Chỉ dùng lỗi quyền hành động ở đây vì quyền khám phá đã được giữ.
+        // Action-denied error used here only because discovery permission was respected.
         throw failures.actionForbidden();
     }
 
@@ -196,84 +196,84 @@ public RefundReceipt requestRefund(
 }
 ```
 
-Các hợp đồng cần đi kèm:
+Accompanying contracts:
 
-- `VerifiedActor` không được tạo bằng cách sao chép role, tenant hoặc user ID do client tự khai báo.
-- Repository chỉ trả đối tượng có thể khám phá theo chính sách; query không đọc được do lỗi hạ tầng phải phát lỗi hạ tầng, không trả `null` để giả thành không tồn tại.
-- Quyền hành động và trạng thái dùng để ghi phải có cơ chế nhất quán nếu có thể thay đổi đồng thời. Một lần kiểm tra trước transaction không tự bảo vệ mọi bất biến.
-- `DisclosureGrant` do máy chủ tạo cho đúng actor, đối tượng và hành động. Nó không phải field cho client gửi lên để bật lỗi chi tiết.
-- `NOT_APPLIED` chỉ đúng ở nhánh đã chứng minh chưa có tác động. Không tái dùng khẳng định đó cho timeout sau một lời gọi ra ngoài.
-- Handler chỉ tạo DTO lỗi công khai sau khi xác định kết quả transaction phù hợp; không serialize toàn bộ exception hoặc `DisclosureGrant` ra response.
+- `VerifiedActor` must never be built by copying client-declared role, tenant, or user ID.
+- The repository returns only discoverable objects per policy; infrastructure read failures must raise infrastructure errors rather than returning `null` and masquerading as non-existent.
+- Action permissions and state used for writes need consistency controls if they can change concurrently. A pre-transaction check alone does not protect all invariants.
+- `DisclosureGrant` is created server-side for the exact actor, object, and action—never a client flag turning on verbose errors.
+- `NOT_APPLIED` applies only to branches proven to have no side effect. Never reuse that claim for timeouts after external calls.
+- Handlers build the public error DTO only after observing the true transaction outcome; never serialize raw exceptions or `DisclosureGrant` into responses.
 
-Mapper không nên tự truy vấn lại đối tượng chỉ để “làm đẹp” thông báo. Việc đó có thể tạo cuộc đua mới, đọc vượt phạm vi hoặc phát sinh thêm tín hiệu thời gian. Nên mang theo ngữ cảnh tiết lộ tối thiểu đã được xác lập ở ranh giới nghiệp vụ, với mặc định hạn chế khi ngữ cảnh không đủ.
+Mappers should not re-query objects solely to “polish” messages. That can open new race conditions, read out of scope, or introduce timing signals. Carry the minimal disclosure context established at the business boundary, defaulting to restrictive when context is missing.
 
-## 6. Thiết kế DTO lỗi và ánh xạ có kiểm soát
+## 6. Designing error DTOs and controlled mapping
 
-### 6.1. DTO công khai có schema riêng
+### 6.1. Public DTOs have their own schema
 
-Ví dụ lỗi dành cho người có quyền đọc trạng thái phê duyệt:
+Example error for a caller allowed to read approval state:
 
 ```json
 {
   "code": "APPROVAL_REQUIRED",
-  "message": "Yêu cầu cần được phê duyệt trước khi tiếp tục.",
+  "message": "The request must be approved before proceeding.",
   "correlationRef": "corr-generated-by-server",
   "nextAction": "REVIEW_APPROVAL"
 }
 ```
 
-Ví dụ cho đối tượng không được khám phá:
+Example for an undiscoverable object:
 
 ```json
 {
   "code": "RESOURCE_UNAVAILABLE",
-  "message": "Không tìm thấy tài nguyên có thể truy cập.",
+  "message": "No accessible resource found.",
   "correlationRef": "corr-generated-by-server"
 }
 ```
 
-Correlation reference do máy chủ kiểm soát giúp hỗ trợ tìm sự kiện nội bộ. Nó không phải bằng chứng cấp quyền xem log hoặc trạng thái thao tác. Không trả một liên kết dashboard nội bộ hoặc token tra cứu đặc quyền như phần thưởng kèm lỗi.
+Server-controlled correlation references help locate internal events. They are not credentials granting permission to view logs or operation status. Never attach an internal dashboard link or privileged lookup token as a bonus inside an error.
 
-Nếu thêm `nextAction`, chỉ dẫn phải phù hợp với quyền người nhận. Không hướng người ngoài phạm vi tới `/approvals/{secretApprovalId}` hoặc cung cấp tên người phê duyệt của một hồ sơ bí mật.
+When adding `nextAction`, guidance must fit the recipient's permissions. Never point an out-of-scope user to `/approvals/{secretApprovalId}` or reveal the approver's name on a confidential record.
 
-### 6.2. Ánh xạ theo tập cho phép
+### 6.2. Mapping against an allowlist
 
-Một bảng ánh xạ cho rule hoàn tiền có thể là:
+A mapping table for refund rules might be:
 
-| Reason nội bộ | Điều kiện tiết lộ | Mã công khai |
+| Internal reason | Disclosure condition | Public code |
 |---|---|---|
-| `object_missing` | Mọi trường hợp ở ranh giới che sự tồn tại | `RESOURCE_UNAVAILABLE` |
-| `object_outside_discovery_scope` | Cùng ranh giới ở trên | `RESOURCE_UNAVAILABLE` |
-| `approval_missing` | Được biết đối tượng và trạng thái phê duyệt | `APPROVAL_REQUIRED` |
-| `approval_missing` | Biết đối tượng nhưng không được xem chi tiết trạng thái | `ACTION_NOT_AVAILABLE` |
-| `risk_rule_rejected` | Không có quyền biết chi tiết chính sách | `ACTION_NOT_AVAILABLE` |
-| `remaining_exceeded` | Được biết điều kiện hoàn tiền | `REFUND_AMOUNT_NOT_ALLOWED`, không mặc nhiên trả hạn mức chính xác |
-| `dependency_unavailable` | Không thể đánh giá đáng tin cậy | `TEMPORARILY_UNAVAILABLE` |
-| Lỗi không phân loại được | Không đủ ngữ cảnh an toàn | `INTERNAL_ERROR`, không lộ message gốc |
+| `object_missing` | Any case at the existence-concealment boundary | `RESOURCE_UNAVAILABLE` |
+| `object_outside_discovery_scope` | Same boundary as above | `RESOURCE_UNAVAILABLE` |
+| `approval_missing` | Permitted to know object and approval state | `APPROVAL_REQUIRED` |
+| `approval_missing` | Knows object, disallowed from viewing state details | `ACTION_NOT_AVAILABLE` |
+| `risk_rule_rejected` | Not permitted to know policy details | `ACTION_NOT_AVAILABLE` |
+| `remaining_exceeded` | Permitted to know refund conditions | `REFUND_AMOUNT_NOT_ALLOWED`, without exposing exact limit by default |
+| `dependency_unavailable` | Cannot evaluate reliably | `TEMPORARILY_UNAVAILABLE` |
+| Unclassified failure | Insufficient safe context | `INTERNAL_ERROR`, no raw message leaked |
 
-Các dòng `ACTION_NOT_AVAILABLE` chỉ áp dụng sau khi quyền khám phá và ngữ cảnh hành động đã được xác lập; không dùng chúng thay cho lỗi che sự tồn tại ở một nhánh khác rồi vô tình tạo dấu phân biệt.
+The `ACTION_NOT_AVAILABLE` rows apply only after discovery rights and action context are established; never use them in place of existence-concealing errors on another branch and accidentally create a distinguishing signal.
 
-Một mã lỗi cụ thể không bắt buộc chứa mọi dữ kiện tạo ra quyết định. Ví dụ người dùng có thể biết số tiền đề nghị không hợp lệ nhưng không cần biết công thức ngưỡng rủi ro hoặc ngoại lệ của đối tác.
+A specific error code need not expose every fact behind the decision. For example, a user may learn the requested amount is invalid without learning the secret risk-threshold formula or partner overrides.
 
-### 6.3. Những shortcut dễ phá ranh giới
+### 6.3. Shortcuts that break boundaries
 
 ```java
-// Không dùng thông điệp exception làm hợp đồng công khai.
+// Never use exception messages as the public contract.
 return error(exception.getMessage());
 
-// Không serialize nguyên đối tượng lỗi có cause, stack hoặc context nội bộ.
+// Never serialize raw error objects containing cause, stack, or internal context.
 return json(exception);
 ```
 
-Cũng cần kiểm soát lỗi validation của framework: nhiều bộ xử lý mặc định kèm `rejectedValue`, tên class hoặc thông báo chứa giá trị gốc. Chỉ trả đường dẫn field được phép và lời nhắc cố định; không echo token, số tài khoản hoặc nội dung nhạy cảm để nói chúng không hợp lệ.
+Also control framework validation errors: many default handlers include `rejectedValue`, class names, or messages echoing raw inputs. Return only allowed field paths and static prompts; never echo tokens, account numbers, or sensitive values just to say they are invalid.
 
-Message có thể được bản địa hóa, nhưng code và chính sách tiết lộ phải ổn định. Bản dịch không được vô tình thêm thông tin mà phiên bản ngôn ngữ khác đã giấu. Không để query `debug=true`, header tùy ý hoặc role chưa kiểm chứng bật stack trace công khai.
+Messages can be localized, while codes and disclosure policies stay constant. Translations must not accidentally add details that another language version hid. Never let `debug=true` query parameters, arbitrary headers, or unverified roles enable public stack traces.
 
-## 7. Transaction và cuộc đua làm giới hạn điều có thể khẳng định
+## 7. Transactions and races limit what can be asserted
 
-### 7.1. Một cập nhật thất bại không tự cho biết nguyên nhân duy nhất
+### 7.1. A failed update does not identify a single cause
 
-Giả sử một cập nhật hoàn tiền dùng điều kiện tổng hợp:
+Suppose a refund update uses a compound condition:
 
 ```sql
 UPDATE refund_budget
@@ -286,101 +286,101 @@ WHERE tenant_id = :tenant_id
   AND refunded_amount + :amount <= refundable_amount;
 ```
 
-Khi số hàng cập nhật bằng 0, có thể revision đã đổi, phê duyệt đã bị thu hồi, hạn mức không còn đủ hoặc không có đối tượng trong phạm vi query. Không tự suy luận “hạn mức còn lại là X” hoặc “đơn không tồn tại” từ kết quả đó.
+When zero rows are updated, the revision might have changed, approval might have been revoked, remaining budget might be insufficient, or no object exists in scope. Do not infer “remaining limit is X” or “order does not exist” from zero rows.
 
-Với người được phép biết đối tượng, có thể trả một xung đột an toàn và yêu cầu đọc lại trạng thái nếu hợp đồng cho phép. Muốn trả reason cụ thể phải có dữ kiện có thẩm quyền và giữ đúng ranh giới tiết lộ. Đọc lại ngoài transaction có thể thấy trạng thái mới khác nguyên nhân thất bại ban đầu; không trình bày nó như bằng chứng chắc chắn về quá khứ.
+For a caller allowed to know the object, return a safe conflict and ask them to re-read state if permitted by contract. Returning a more specific reason requires authoritative facts and honoring the disclosure boundary. Re-reading outside the transaction may observe newer state differing from the original cause of failure; do not present it as certain proof of the past.
 
-Nếu một lỗi ràng buộc cơ sở dữ liệu chứa tên constraint, giá trị khóa trùng hoặc dữ liệu hàng, chỉ chuyển nó thành mã công khai đã chọn. Không trả nguyên SQL exception để người gọi biết vì sao transaction rollback.
+If a database constraint error embeds constraint names, duplicate key values, or row data, translate it strictly to the chosen public code. Never return raw SQL exceptions to tell the caller why a transaction rolled back.
 
-### 7.2. Lỗi trước commit, sau commit và chưa rõ kết quả
+### 7.2. Pre-commit, post-commit, and undetermined failures
 
-| Tình huống | Điều hệ thống có thể biết | Cách diễn đạt cần tránh |
+| Situation | What the system can know | Phrasing to avoid |
 |---|---|---|
-| Bị chặn trước tác động, không có bước ngoài transaction | Chưa thực hiện thao tác được bảo vệ | Không cần bịa thêm nguyên nhân chi tiết không có quyền biết |
-| Transaction cục bộ rollback đã được xác nhận | Thay đổi trong transaction không có hiệu lực | Không suy rộng rằng mọi lời gọi ngoài hệ thống cũng đã hoàn tác |
-| Commit thành công nhưng serialize response lỗi | Tác động đã xảy ra | “Thao tác thất bại, hãy tạo yêu cầu mới” |
-| Timeout sau khi gửi yêu cầu cho đối tác | Có thể đã được tiếp nhận hoặc thực hiện | “Chắc chắn chưa có khoản hoàn tiền nào” |
-| Không nhận được xác nhận commit | Chưa đủ bằng chứng về trạng thái cuối | Trả một kết luận chắc chắn chỉ vì client thấy lỗi |
+| Blocked before side effects, no external steps | Protected action was not executed | Do not invent specific unauthorized causes |
+| Confirmed local transaction rollback | Changes inside transaction had no effect | Do not overgeneralize that external calls also rolled back |
+| Commit succeeded, response serialization failed | Effect already occurred | “Operation failed, please create a new request” |
+| Timed out after calling external partner | May have been accepted or executed | “Definitely no refund was issued” |
+| Commit confirmation not received | Insufficient evidence of final state | Returning a definitive conclusion merely because client saw an error |
 
-Phản hồi lỗi phải vừa bảo vệ thông tin, vừa trung thực về kết quả. Một câu chung “Không thể hoàn tất phản hồi” có thể phù hợp hơn lời khẳng định “Đã hủy thao tác” khi hệ thống chưa xác định được tác động.
+Error responses must both protect data and stay honest about outcomes. A general statement like “Unable to complete response” can be more accurate than asserting “Operation cancelled” when the system has not determined the effect.
 
-Nếu hợp đồng hỗ trợ trạng thái chưa xác định, có thể dùng mã như `OPERATION_STATUS_UNKNOWN` và hướng dẫn kiểm tra một thao tác mà người gọi có quyền xem. Không dùng một correlation reference chẩn đoán như mã cấp quyền truy vấn thao tác.
+If the contract supports unknown states, use a code like `OPERATION_STATUS_UNKNOWN` paired with instructions to check an operation the caller is allowed to view. Never use a diagnostic correlation reference as an access token to query operations.
 
-### 7.3. Chỉ dẫn retry cũng nằm trong ranh giới lỗi
+### 7.3. Retry instructions also sit inside the error boundary
 
-Thông báo “hãy thử lại” có thể dẫn đến tác động lặp nếu thao tác không được bảo vệ. Với yêu cầu có thể đã tạo hiệu lực, nên dùng lại cơ chế idempotency của cùng thao tác theo hợp đồng hoặc kiểm tra trạng thái trước, thay vì tự động tạo key mới.
+A “please retry” message can trigger duplicate effects if the operation is unprotected. For requests that may already have taken effect, reuse the operation's idempotency mechanism per contract or check status first rather than automatically minting a new key.
 
-Việc dùng lại key cũng không tự cấp quyền hoặc bảo đảm hệ thống bên ngoài không xử lý trùng. Hướng dẫn cần gắn với cơ chế đã triển khai và trạng thái có thể xác minh. Không trả `retryable=true` chỉ dựa vào việc status là 500 hoặc 503.
+Reusing a key also does not grant permission or guarantee external systems avoid duplicate processing. Guidance must match implemented controls and verifiable state. Never return `retryable=true` merely because the status is 500 or 503.
 
-Đường kiểm tra trạng thái phải xác thực actor, phạm vi tenant, quyền trên thao tác và mức chi tiết được xem. Biết mã thao tác hoặc receipt không tự được quyền đọc số tiền, người nhận hoặc kết quả của người khác.
+Status-checking paths must verify actor, tenant scope, operation permissions, and viewable detail level. Knowing an operation ID or receipt does not grant permission to read someone else's amounts, recipients, or outcomes.
 
-## 8. Idempotency có thể lưu lại lỗi vượt quyền
+## 8. Idempotency can persist over-privileged errors
 
-### 8.1. Cache phản hồi là một kho dữ liệu cần phân quyền
+### 8.1. Response caches are data stores requiring authorization
 
-Một triển khai idempotency có thể lưu cả status và body rồi trả nguyên trạng khi key trùng. Nếu body chứa hạn mức, trạng thái phê duyệt hoặc dữ kiện đối tượng, cache đã trở thành một đường đọc khác của dữ liệu đó.
+An idempotency implementation might store both status and body and replay them verbatim when a key repeats. If that body contains limits, approval state, or object facts, the cache becomes another read path for that data.
 
-Cần giữ các điều kiện:
+Maintain these conditions:
 
-- Key được phân phạm vi theo tenant, actor hoặc principal và thao tác theo hợp đồng; không dùng một namespace chung cho mọi người.
-- Request cùng key nhưng khác nội dung nghiệp vụ phải bị xử lý xung đột, không được diễn giải lại thành thao tác khác.
-- Quyền đọc kết quả và mức tiết lộ cần được kiểm tra theo trạng thái hiện tại khi phục vụ dữ liệu lưu trước đó, nhất là khi vai trò, chủ sở hữu hoặc consent đã đổi.
-- Receipt tối thiểu và dữ liệu chi tiết có thể cần chính sách đọc khác nhau.
-- Lỗi hoặc kết quả cũ không được phát sang actor khác chỉ vì họ biết key.
+- Scope keys by tenant, actor or principal, and operation per contract; never use one shared global namespace.
+- Requests with the same key but different business content must be handled as conflicts, never reinterpreted as another operation.
+- Check read permission and disclosure level against current state when serving stored data—especially if roles, ownership, or consent changed.
+- Minimal receipts and detailed payloads may require distinct read policies.
+- Never serve old errors or results to another actor simply because they know the key.
 
-Trả lỗi `IDEMPOTENCY_CONFLICT` không cần kèm payload trước đó, hash của dữ liệu nhạy cảm, người tạo thao tác hay số tiền cũ. Phân biệt key không tồn tại với key thuộc người khác cũng có thể làm lộ sự tồn tại nếu endpoint cho phép dò namespace chung.
+Returning `IDEMPOTENCY_CONFLICT` need not include the prior payload, hashes of sensitive data, creator, or prior amount. Distinguishing an absent key from another actor's key can also leak existence if an endpoint allows probing a shared namespace.
 
-### 8.2. Không đóng băng quyền cũ trong một response
+### 8.2. Do not freeze old permissions inside a cached response
 
-Giả sử một nhân viên từng được đọc hồ sơ và nhận lỗi kèm tên người phê duyệt. Sau đó nhân viên mất quyền. Gửi lại key không được trở thành cách đọc lại tên người phê duyệt từ response cache.
+Suppose a staff member previously had read access to a record and received an error naming the approver. Later, their permissions are revoked. Resending the key must not become a way to re-read the approver's name from the response cache.
 
-Có thể lưu kết quả nghiệp vụ chuẩn hóa và dựng lại phần hiển thị theo quyền hiện tại, hoặc kiểm tra quyền trước khi trả response đã lưu. Dù chọn cách nào, cần giữ nghĩa idempotency của tác động mà không coi nội dung cache là giấy phép tiết lộ vĩnh viễn.
+Either persist normalized business results and rebuild the projection under current permissions, or enforce authorization before returning stored responses. Either way, preserve effect idempotency without treating cached content as a perpetual disclosure grant.
 
-Nếu cùng thao tác đã commit nhưng actor hiện không còn quyền xem chi tiết, phản hồi cần bảo vệ dữ liệu và không nói sai rằng thao tác chưa từng tồn tại hay đã rollback. Một lỗi quyền đọc phù hợp với ranh giới công khai có thể đi cùng đường hỗ trợ có kiểm soát, thay vì lộ kết quả cũ.
+If the operation already committed yet the actor no longer has permission to view details, protect the data without falsely claiming the operation never existed or rolled back. A read-permission error aligned with the public boundary can pair with controlled support channels instead of leaking old outcomes.
 
-## 9. Các tình huống nghiệp vụ thường gặp
+## 9. Common business scenarios
 
-### 9.1. Dò đối tượng bằng thay đổi ID
+### 9.1. Enumerating objects by varying IDs
 
-Một người gọi lần lượt thử nhiều order ID. Nếu đơn không tồn tại trả 404, đơn của người khác trả 403 kèm `APPROVED`, còn đơn đã hoàn tiền trả 409, họ có thể phân loại đơn mà không được quyền đọc.
+A caller tries order IDs sequentially. If missing orders return 404, others' orders return 403 with `APPROVED`, and already-refunded orders return 409, they can classify orders without read permission.
 
-Giải pháp là xác lập ranh giới khám phá trước, trả cùng dạng lỗi cho “không có đối tượng có thể truy cập” ở phạm vi đó, và không đọc trạng thái bí mật để tạo lời giải thích cho người ngoài phạm vi. Rate limit và phát hiện hành vi dò giúp giảm lạm dụng nhưng không sửa việc phản hồi vốn đã tiết lộ.
+The solution is establishing discovery boundaries first, returning the same error shape for “no accessible object” at that boundary, and never reading secret state to craft explanations for out-of-scope callers. Rate limits and enumeration detection reduce abuse yet do not fix responses that already leak.
 
-### 9.2. Suy luận trạng thái phê duyệt
+### 9.2. Inferring approval state
 
-Endpoint `approve` hoặc `execute` có thể làm lộ người phê duyệt, số bước còn lại hoặc lý do bị treo. Người được gửi đề nghị không mặc nhiên được biết quy tắc duyệt nội bộ.
+`approve` or `execute` endpoints can expose approvers, remaining steps, or hold reasons. The requester is not automatically entitled to know internal approval rules.
 
-Có thể trả “Yêu cầu chưa đáp ứng điều kiện thực hiện” cho nhóm người chỉ được biết kết quả khả dụng, trong khi người có quyền xem quy trình nhận `APPROVAL_REQUIRED` với hướng dẫn phù hợp. Không trả đường dẫn tới một hồ sơ phê duyệt mà người nhận không được mở.
+You can return “Request does not meet execution requirements” to callers permitted only to learn availability, while users allowed to view the workflow receive `APPROVAL_REQUIRED` with appropriate guidance. Never return a link to an approval record the recipient cannot open.
 
-### 9.3. Sửa giá và dò ngưỡng chấp nhận
+### 9.3. Tampering with price and probing acceptance thresholds
 
-Nếu lỗi trả cả giá nhập, giá tối thiểu bí mật, chiết khấu tối đa và công thức điều chỉnh, người gọi có thể dùng nhiều lần thử để học điều kiện nội bộ.
+If an error returns the submitted price, secret floor price, maximum discount, and adjustment formula, a caller can probe repeatedly to learn internal rules.
 
-Máy chủ vẫn cần tự xác định giá hợp lệ và bảo vệ transaction. Phản hồi chỉ nên trả báo giá hoặc điều kiện mà actor có quyền xem, ví dụ yêu cầu làm mới quote của chính phiên giao dịch. Không nhầm “giấu ngưỡng” với việc không cần kiểm tra giá; bảo vệ thực sự vẫn nằm ở quy tắc được thực thi phía máy chủ.
+The server must still compute valid prices itself and protect transactions. Responses should only return quotes or terms the actor is permitted to see—such as prompting to refresh the session's own quote. Do not confuse “hiding thresholds” with skipping price verification; real protection stays in server-enforced rules.
 
-Một `quoteId` cũng cần gắn với đúng actor, phạm vi và nội dung theo thiết kế. Lỗi quote không được tiết lộ báo giá của người khác hoặc cho phép dùng quote cũ để vượt điều kiện mới.
+A `quoteId` must also bind to the right actor, scope, and content per design. Quote errors must not disclose someone else's quote or allow reusing old quotes to bypass new conditions.
 
-### 9.4. Khôi phục tài khoản và xác nhận thông tin liên hệ
+### 9.4. Account recovery and contact verification
 
-Một luồng có thể trả cùng thông báo tiếp nhận cho địa chỉ tồn tại và không tồn tại, chẳng hạn “Nếu thông tin phù hợp, hướng dẫn sẽ được gửi qua kênh đã đăng ký”. Không nói chắc chắn “đã gửi” nếu chỉ mới tiếp nhận hoặc không có tài khoản tương ứng.
+A flow can return the same acknowledgment for existing and non-existent addresses, such as “If the details match, instructions will be sent to the registered channel.” Do not definitively claim “sent” if merely queued or if no matching account exists.
 
-Cần xem cả status, header, thời gian, quota và lỗi của nhà cung cấp gửi. Phản hồi bất đồng bộ chỉ giảm một phần khác biệt; không tự loại bỏ mọi kênh suy luận. Bằng chứng xác thực, mã xác nhận và link khôi phục không được xuất hiện trong lỗi.
+Check status, headers, timing, quotas, and delivery-provider errors too. Asynchronous responses only reduce part of the difference; they do not automatically eliminate every inference channel. Authentication proofs, verification codes, and recovery links must never appear in errors.
 
-Sự cố hạ tầng không nên bị che thành một kết luận sai về tài khoản. Chính sách tiếp nhận, hàng đợi và tình huống không thể phục vụ cần được thống nhất mà không dùng trạng thái tồn tại tài khoản làm tín hiệu công khai ngoài ý muốn.
+Infrastructure outages must not be disguised as a false account conclusion. Intake policies, queues, and service-unavailability states must align without turning account existence into an unintended public signal.
 
-### 9.5. Batch, GraphQL, websocket và tác vụ nền
+### 9.5. Batches, GraphQL, WebSockets, and background jobs
 
-Ranh giới không kết thúc ở REST controller. Mảng kết quả batch, trường lỗi từng phần, message websocket, email trạng thái và webhook đều có thể chứa cùng chi tiết nhạy cảm.
+The boundary does not end at REST controllers. Batch result arrays, partial error fields, WebSocket messages, status emails, and webhooks can all carry the same sensitive details.
 
-Trong batch, không trả reason phân biệt “không tồn tại” và “tồn tại nhưng không phải của bạn” cho các ID ngoài phạm vi. Số lượng phân theo hai loại đó cũng có thể tiết lộ, dù không trả từng bản ghi. Chỉ trả tổng hoặc phân loại theo mức người nhận được phép biết.
+In batches, never return reasons distinguishing “does not exist” from “exists but not yours” for out-of-scope IDs. Separate counts for those two categories can also leak, even without returning individual records. Return only totals or categories at the level the recipient is permitted to know.
 
-Một job được tạo khi actor có quyền nhưng hoàn tất sau khi quyền thay đổi không tự được gửi chi tiết cũ ra kênh thông báo. Kiểm tra quyền và chính sách tiết lộ ở thời điểm cung cấp kết quả theo yêu cầu của hệ thống; không chỉ ở lúc enqueue.
+A job created while an actor had permission that finishes after permissions changed must not automatically push old details to notification channels. Enforce permissions and disclosure policies at result-delivery time as required by the system—not solely at enqueue time.
 
-## 10. Giữ chẩn đoán nội bộ mà không làm rò ra kênh khác
+## 10. Keeping internal diagnostics without leaking through other channels
 
-### 10.1. Lưu reason nội bộ riêng với public code
+### 10.1. Store internal reasons separately from public codes
 
-Một sự kiện chẩn đoán đã giảm dữ liệu có thể ghi:
+A data-minimized diagnostic event might record:
 
 ```json
 {
@@ -395,114 +395,114 @@ Một sự kiện chẩn đoán đã giảm dữ liệu có thể ghi:
 }
 ```
 
-Sự khác nhau giữa `internalReason` và `publicCode` là có chủ đích. Nội bộ cần phân biệt điều kiện nghiệp vụ với dependency lỗi; bên ngoài chỉ được biết phần hợp đồng cho phép. Không gộp mọi lỗi nội bộ vào một reason duy nhất để che thông tin rồi làm mất khả năng vận hành.
+The divergence between `internalReason` and `publicCode` is intentional. Internally, operators need to separate business conditions from dependency failures; externally, callers learn only what the contract permits. Do not collapse all internal errors into one reason just to hide info and blind operations.
 
-Các trường này thuộc tập đã định nghĩa, không nhận nguyên message hoặc giá trị request. Nếu cần tham chiếu đối tượng để điều tra, dùng hình thức, nơi lưu và quyền đọc phù hợp; không đặt email, object ID hoặc correlation reference vào nhãn metric.
+These fields come from defined enums rather than raw messages or request values. When object references are needed for investigation, use appropriate formats, storage locations, and read permissions; never put emails, object IDs, or correlation references into metric labels.
 
-`effectStatus` phải dựa vào dữ kiện thực thi. Nó không được tự động là `not_applied` cho mọi exception. Trường hợp chưa biết phải có trạng thái tương ứng thay vì một giá trị làm dashboard trông chắc chắn hơn thực tế.
+`effectStatus` must rest on execution evidence. It must not default to `not_applied` for every exception. Unknown cases need a matching state instead of a value that makes dashboards appear more certain than reality.
 
-### 10.2. Kênh hỗ trợ cũng có ranh giới
+### 10.2. Support channels also have boundaries
 
-Một nhân viên hỗ trợ biết correlation reference không tự được đọc toàn bộ dữ liệu của vụ việc. Công cụ tra cứu cần xác thực người vận hành, giới hạn phạm vi và ghi nhận truy cập thích hợp.
+A support agent holding a correlation reference does not automatically gain read access to every detail of the case. Lookup tools must authenticate operators, restrict scope, and audit access appropriately.
 
-Không dán lỗi nội bộ chứa token, query hoặc dữ liệu thanh toán vào ticket để bù cho message công khai ngắn. Nếu phải chuyển giao điều tra, dùng tham chiếu và dữ kiện đã lọc qua kênh có quyền phù hợp.
+Never paste internal errors containing tokens, queries, or payment data into tickets to compensate for brief public messages. When escalating investigations, pass references and filtered facts through properly authorized channels.
 
-Đường thông báo lỗi của proxy, servlet container hoặc handler cuối cùng cũng cần cùng chính sách. Một mapper an toàn ở controller không giúp ích khi exception ngoài controller được trang lỗi mặc định render stack trace và biến môi trường.
+Error paths in proxies, servlet containers, and fallback handlers must share the same policy. A safe controller mapper helps little if exceptions outside controllers trigger a default error page rendering stack traces and environment variables.
 
-## 11. Quản lý hợp đồng lỗi khi hệ thống thay đổi
+## 11. Managing the error contract as systems evolve
 
-### 11.1. Mặc định hạn chế cho lỗi mới
+### 11.1. Restrictive defaults for new errors
 
-Khi thêm một domain exception mới, không mặc định message của nó là nội dung công khai. Cần xác định:
+When introducing a new domain exception, do not make its message public by default. Determine:
 
-1. Nó phát sinh ở giai đoạn nào và dữ kiện nào đã được xác minh?
-2. Nó có tiết lộ sự tồn tại, trạng thái hoặc giá trị của đối tượng không?
-3. Nhóm người nhận nào được biết từng chi tiết?
-4. Tác động đã bị ngăn, đã commit hay chưa rõ kết quả?
-5. Mã công khai, status và hướng dẫn tiếp theo là gì?
-6. Reason nội bộ và dữ liệu audit cần giữ là gì?
+1. At which stage does it arise, and which facts have already been verified?
+2. Does it disclose object existence, state, or values?
+3. Which recipient groups are permitted to know each detail?
+4. Was the effect prevented, committed, or left undetermined?
+5. What are the public code, status, and next guidance?
+6. Which internal reason and audit data must be kept?
 
-Mapper nên dùng tập ánh xạ được quản lý và fallback an toàn cho trường hợp không biết. Không suy đoán chính sách bằng cách tìm từ `permission`, `amount` hoặc `approval` trong exception message.
+Mappers should rely on a managed allowlist of mappings with a safe fallback for unknown cases. Never guess policy by searching for `permission`, `amount`, or `approval` inside exception messages.
 
-### 11.2. Những thay đổi cần được xem cùng nhau
+### 11.2. Changes that must be reviewed together
 
-Thay message nhưng giữ code chi tiết cũ không khép được ranh giới. Đổi 403 thành 404 nhưng vẫn trả ETag thật cũng chưa đủ. Khi sửa chính sách, cần xem đồng thời body, status, header, cache, format và các đường đọc lại kết quả.
+Changing a message while keeping an overly specific code does not close the boundary. Switching 403 to 404 while still emitting a real ETag is also insufficient. When updating policy, inspect body, status, headers, caching, format, and result-readback paths together.
 
-Một client có thể dựa vào code để quyết định retry hoặc mở bước phê duyệt. Vì vậy, đổi code hoặc gộp reason cần quản lý như thay đổi hợp đồng. Đừng sửa rò rỉ bằng cách làm client tạo lại yêu cầu có khả năng tác động lặp.
+Clients may branch on codes to decide retries or open approval flows. Thus, renaming codes or merging reasons must be managed as contract changes. Do not patch a leak in a way that tricks clients into re-sending potentially duplicating requests.
 
-Chính sách chi tiết hơn chỉ nên bật theo quyền và ngữ cảnh đã kiểm chứng. Môi trường production không được nhận cấu hình debug từ request. Với công cụ quản trị thực sự cần nhiều thông tin, có thể có endpoint hoặc kênh riêng cùng quyền đọc chuyên biệt, thay vì bật một cờ để mọi người nhận raw exception.
+More verbose policies should only activate under verified privileges and contexts. Production must never accept debug settings from requests. Admin tools genuinely needing richer data can use dedicated endpoints or channels with specialized read permissions rather than a toggle that sends raw exceptions to everyone.
 
-### 11.3. Khi phát hiện lỗi đang tiết lộ dữ liệu
+### 11.3. When an error is found to be leaking data
 
-Có thể xử lý theo trình tự:
+Handle it in order:
 
-- Xác định chính xác trường hoặc tín hiệu đang vượt quyền, không chỉ câu message.
-- Sửa thứ tự kiểm tra hoặc phép ánh xạ tại ranh giới thích hợp; loại bỏ default serializer nguy hiểm.
-- Xem lại các response cache và kết quả idempotency có thể giữ body cũ.
-- Kiểm tra các kênh tương đương như batch, phiên bản API cũ, websocket và thông báo nền.
-- Nếu bí mật truy cập đã bị trả ra, đánh giá việc vô hiệu hóa hoặc thay mới; chỉ ngừng trả lỗi cũ không làm bí mật đã sao chép mất hiệu lực.
-- Bổ sung ca kiểm thử cho tín hiệu bị lộ và giữ khả năng chẩn đoán bằng kênh nội bộ đã bảo vệ.
+- Pinpoint the exact leaking field or signal, not just the prose message.
+- Fix the check ordering or mapping at the right boundary; remove dangerous default serializers.
+- Audit response caches and idempotency stores that may retain old bodies.
+- Inspect parallel channels such as batches, legacy API versions, WebSockets, and background notifications.
+- If access secrets were returned, evaluate revoking or rotating them; merely stopping future leaks does not invalidate already copied secrets.
+- Add test cases for the leaked signal while preserving diagnostics over protected internal channels.
 
-Không cần đưa dữ liệu bị lộ thật vào mã kiểm thử hoặc tài liệu tái hiện. Dùng dữ liệu tổng hợp có thể nhận diện và tham chiếu sự kiện theo quyền điều tra.
+Never put real leaked data into test suites or reproduction docs. Use recognizable synthetic data and authorized event references for investigation.
 
-## 12. Kiểm thử ranh giới tiết lộ và hành vi nghiệp vụ
+## 12. Testing disclosure boundaries and business behavior
 
-### 12.1. So sánh các trường hợp không được phép phân biệt
+### 12.1. Compare cases that must remain indistinguishable
 
-Với ranh giới che sự tồn tại, tạo ít nhất hai đối tượng thử nghiệm:
+For existence-concealment boundaries, prepare at least two test objects:
 
 ```text
-A: ID chắc chắn không tồn tại.
-B: ID tồn tại nhưng nằm ngoài phạm vi khám phá của actor.
+A: ID guaranteed not to exist.
+B: ID that exists but lies outside the actor's discovery scope.
 ```
 
-Gửi cùng loại yêu cầu và so sánh status, code, field, header, định dạng và đường cache. Nếu có correlation reference hoặc timestamp thay đổi hợp lệ, so sánh ý nghĩa sau khi chuẩn hóa các trường động, không yêu cầu toàn bộ byte response luôn giống nhau.
+Send identical requests and compare status, code, fields, headers, format, and cache behavior. If correlation references or timestamps legitimately vary, compare semantics after normalizing dynamic fields rather than demanding byte-for-byte equality.
 
-Thực hiện thêm biến thể payload sai cú pháp, payload đúng nhưng sai trạng thái và phương thức/định dạng được hỗ trợ. Một ranh giới chỉ đúng cho payload “đẹp” vẫn có thể bị phá bởi thứ tự validation ở nhánh lỗi khác.
+Run variations with malformed syntax, valid syntax but invalid state, and all supported methods/formats. A boundary holding on “clean” payloads can still break via validation ordering on another error branch.
 
-Kiểm tra thời gian bằng nhiều quan sát trong môi trường có kiểm soát và xem đường query/dependency. Một ca test đơn lẻ không chứng minh không có kênh thời gian; số liệu cũng không thay thế việc hiểu vì sao hai nhánh xử lý khác nhau.
+Check timing across repeated samples in a controlled environment while inspecting query/dependency paths. A single test run cannot disprove a timing channel; raw numbers also do not replace understanding why two code paths diverge.
 
-### 12.2. Ma trận ca kiểm thử
+### 12.2. Test case matrix
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Chưa xác thực gọi endpoint được bảo vệ | Không đọc hoặc tiết lộ trạng thái đối tượng để giải thích lỗi |
-| ID không tồn tại và ID ngoài phạm vi | Cùng hợp đồng công khai tại ranh giới che sự tồn tại |
-| Hai người cùng tenant nhưng khác quyền đối tượng | Không coi tenant đúng là đã đủ quyền đọc chi tiết |
-| Actor biết đối tượng nhưng không được làm hành động | Lỗi phản ánh quyền hành động mà không lộ trạng thái khác |
-| Chủ thể có quyền đọc phê duyệt | Có hướng dẫn đủ dùng, không chứa dữ liệu nội bộ không cần thiết |
-| Actor không được biết chi tiết rủi ro | Không có điểm, ngưỡng, rule expression hoặc ngoại lệ bí mật |
-| Validation thất bại với token hoặc số tài khoản trong input | Không có `rejectedValue`, echo input hoặc nested cause làm lộ giá trị |
-| Dependency kiểm tra lỗi | Nội bộ phân loại được error; không trả một kết luận sai rằng đối tượng không tồn tại |
-| Cập nhật có điều kiện ảnh hưởng 0 hàng | Không đoán một nguyên nhân cụ thể chưa được chứng minh |
-| Transaction rollback đã biết | Không ghi hoặc trả thành công; giới hạn khẳng định đúng với phạm vi transaction |
-| Commit thành công nhưng response lỗi | Không hướng client tạo yêu cầu mới như thể chắc chắn chưa có tác động |
-| Timeout ở dịch vụ ngoài | Có ngữ nghĩa chưa rõ kết quả và đường kiểm tra/retry phù hợp |
-| Replay sau khi actor mất quyền | Không phát lại dữ liệu đặc quyền từ body idempotency cũ |
-| Cùng idempotency key nhưng khác payload | Không trả payload, người tạo hoặc dữ kiện của thao tác trước |
-| Client gửi `debug=true` hoặc role giả | Không bật chi tiết và không đổi chính sách tiết lộ |
-| Batch gồm ID ngoài phạm vi và ID không tồn tại | Không lộ qua lỗi từng phần hoặc số lượng phân biệt hai nhóm |
-| Request qua proxy hoặc handler ngoài controller | Không có trang lỗi mặc định, stack trace hoặc header nội bộ |
-| Đổi ngôn ngữ hoặc format response | Vẫn cùng chính sách tiết lộ, không chỉ cùng message ở một ngôn ngữ |
-| Cache nhận response của actor có quyền | Không phục vụ body đó cho actor khác qua cùng URL |
+| Unauthenticated call to protected endpoint | Does not read or disclose object state to explain errors |
+| Non-existent ID vs. out-of-scope ID | Identical public contract at the existence-concealment boundary |
+| Two users in the same tenant with different object rights | Tenant match alone does not grant detail-reading permission |
+| Actor knows object but cannot perform action | Error reflects action permission without leaking other state |
+| Subject authorized to read approvals | Receives usable guidance without unnecessary internal data |
+| Actor disallowed from viewing risk details | No scores, thresholds, rule expressions, or secret exceptions |
+| Validation failure with token or account number in input | No `rejectedValue`, echoed input, or nested cause leaking the value |
+| Evaluation dependency fails | Internally classified as error; never returns false claim object does not exist |
+| Conditional update affects 0 rows | Does not guess an unproven specific cause |
+| Known transaction rollback | No success recorded or returned; assertions stay scoped to the transaction |
+| Commit succeeds, response serialization fails | Does not direct client to create a new request as if no effect occurred |
+| External service timeout | Unknown-outcome semantics and proper check/retry path |
+| Replay after actor loses permission | Does not replay privileged data from stale idempotency body |
+| Same idempotency key, different payload | Does not return prior request's payload, creator, or facts |
+| Client sends `debug=true` or spoofed role | Verbose details stay off; disclosure policy unchanged |
+| Batch mixing out-of-scope IDs and non-existent IDs | Neither per-item errors nor counts distinguish the two groups |
+| Request through proxy or non-controller handler | No default error page, stack trace, or internal headers |
+| Switching language or response format | Same disclosure policy, not merely identical phrasing in one language |
+| Cache holds authorized actor's response | Never served to another actor over the same URL |
 
-Mỗi ca lỗi cần kiểm tra cả tác động thực tế. Một response an toàn nhưng thao tác trái phép vẫn commit không phải thiết kế đạt yêu cầu. Ngược lại, transaction được bảo vệ nhưng response lộ dữ liệu cũng không đạt ranh giới đã định nghĩa.
+Every error test must also inspect real side effects. A safe response paired with an unauthorized commit is still a failure. Conversely, a protected transaction paired with a leaking response also violates the defined boundary.
 
-### 12.3. Bảo toàn giá trị sử dụng cho người có quyền
+### 12.3. Preserving usability for authorized callers
 
-Cần có ca dương tính cho chủ thể hợp lệ: họ vẫn biết nên bổ sung field nào, làm mới phiên bản nào hoặc mở quy trình phê duyệt nào mà họ được phép dùng. Nếu mọi lỗi đều thành `INTERNAL_ERROR`, hệ thống có thể che dữ liệu nhưng làm người dùng và client xử lý sai, tăng retry và tăng tải hỗ trợ.
+Include positive error-path cases for valid subjects: they should still learn which fields to supply, which version to refresh, or which approval flow they are permitted to start. If every error collapses to `INTERNAL_ERROR`, the system may hide data yet cause client mishandling, extra retries, and support load.
 
-Mục tiêu kiểm thử là chi tiết đúng người, đúng ngữ cảnh và đúng mức chắc chắn về tác động. Không phải tối đa hóa số trường bị xóa mà bỏ qua ngữ nghĩa nghiệp vụ.
+Testing aims for the right detail, for the right caller, in the right context, with honest certainty about effects—not blindly stripping every field regardless of business semantics.
 
-## 13. Tự đối chiếu thiết kế
+## 13. Design self-review
 
-1. Ai được biết đối tượng tồn tại, ai được thực hiện hành động và ai được biết reason chi tiết?
-2. Mọi lỗi phụ thuộc dữ liệu bí mật có được kiểm tra sau ranh giới quyền phù hợp không?
-3. Status, code, header, body, cache và thời gian có vô tình phân biệt điều phải được che không?
-4. Có raw exception, `rejectedValue`, SQL hoặc dữ liệu request nào lọt qua serializer mặc định không?
-5. Phản hồi có đang khẳng định chưa có tác động khi thực tế chỉ là chưa nhận được xác nhận không?
-6. Hướng dẫn retry có giữ nghĩa idempotency và quyền đọc kết quả hiện tại không?
-7. Batch, thông báo nền và API phiên bản cũ có cùng chính sách với đường chính không?
-8. Nội bộ còn đủ reason và bằng chứng điều tra mà không làm log trở thành kênh lộ dữ liệu mới không?
+1. Who is allowed to know the object exists, who may perform the action, and who may see specific reasons?
+2. Are all secret-data-dependent checks evaluated after the proper authorization boundary?
+3. Do statuses, codes, headers, bodies, caches, and timing inadvertently distinguish what must stay hidden?
+4. Can raw exceptions, `rejectedValue`, SQL, or request inputs leak through default serializers?
+5. Does any response claim no effect when the system merely lacks confirmation?
+6. Do retry instructions preserve idempotency semantics and current readback permissions?
+7. Do batches, background notifications, and legacy API versions enforce the same policy as the primary path?
+8. Does internal logging retain enough reasons and evidence for investigation without turning logs into a new data leak?
 
-Ranh giới tiết lộ lỗi được giữ khi mỗi phản hồi chỉ chứa những khẳng định mà hệ thống có thể chứng minh và người nhận được phép biết. Việc đó cần đi cùng quyền theo đối tượng, thứ tự kiểm tra, transaction và idempotency, thay vì chỉ thay đổi câu chữ cuối cùng trước khi trả response.
+The error disclosure boundary holds when every response contains only assertions the system can prove and the recipient is permitted to know. That requires object-level authorization, proper check ordering, transactions, and idempotency—not merely tweaking the final prose right before sending a response.

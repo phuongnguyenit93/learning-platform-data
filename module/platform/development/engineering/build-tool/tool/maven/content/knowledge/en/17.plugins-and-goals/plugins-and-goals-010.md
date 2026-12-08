@@ -1,121 +1,121 @@
-# Đọc cảnh báo plugin validation và kiểm tra tương thích Maven
+# Reading Plugin Validation Warnings and Checking Maven Compatibility
 
-## 1. Vì sao build vẫn thành công nhưng Maven báo cảnh báo?
+## 1. Why Does a Build Succeed Yet Maven Emits Warnings?
 
-Maven dựa trên **plugin** để biên dịch, kiểm thử, đóng gói và thực thi các bước mở rộng. Một plugin có thể vẫn chạy được hôm nay nhưng sử dụng Maven API cũ, khai báo dependency plugin không đúng scope, gọi một goal đã bị deprecate hoặc nhận tham số cấu hình không còn được khuyến nghị. Những vấn đề này có thể không làm build thất bại ngay, nhưng **tăng rủi ro khi nâng Maven, Java hoặc chính plugin**.
+Maven relies on **plugins** to compile, test, package, and execute extension steps. A plugin may still work today while using legacy Maven APIs, declaring plugin dependencies with improper scopes, invoking a deprecated goal, or receiving configuration parameters that are no longer recommended. These issues may not fail the build immediately, yet they **increase risk when upgrading Maven, Java, or the plugins themselves**.
 
-Từ dòng Maven **3.9.x**, Maven có cơ chế **Plugin Validation** để phát hiện một số vấn đề tiềm ẩn trong plugin và cách dự án cấu hình plugin. Maven 4 tiếp tục dùng cơ chế này trong quá trình nâng cấp hệ sinh thái.
+Starting with Maven **3.9.x**, Maven includes a **Plugin Validation** mechanism to detect potential problems in plugins and how a project configures them. Maven 4 continues using this mechanism during ecosystem upgrades.
 
-Trong log, có thể thấy dòng tổng quát:
+In the logs, you may see a summary line like:
 
 ~~~text
 [WARNING] Plugin validation issues were detected in ... plugin(s)
 ~~~
 
-Dấu `...` ở trên là **ký hiệu minh họa**, không phải số lượng plugin cố định. Cảnh báo có thể xuất hiện khi goal chạy hoặc ở cuối build, tùy bản Maven và chế độ báo cáo.
+The `...` above is an **illustrative placeholder**, not a fixed plugin count. Warnings can appear as goals execute or at the end of the build, depending on the Maven version and reporting mode.
 
-**Điểm mấu chốt:**
+**Key takeaways:**
 
-- **`BUILD SUCCESS` + plugin validation warning** có nghĩa build hiện tại hoàn tất nhưng Maven phát hiện rủi ro cần xem xét; nó **không chứng minh plugin hoàn toàn tương thích với các bản Maven tương lai**.
-- **`BUILD FAILURE`** cần đọc nguyên nhân lỗi đầu tiên: có thể là plugin không chạy được, phiên bản Maven/Java không đủ, POM sai hoặc lỗi dependency/network. Không mặc định mọi failure đều do Plugin Validation.
-- **Không thấy cảnh báo** cũng không bảo đảm mọi plugin đều tương thích; Maven chỉ kiểm tra những vấn đề mà cơ chế validation của bản hiện tại nhận diện, với mức hiển thị đang bật.
+- **`BUILD SUCCESS` + plugin validation warning** means the current build completed, yet Maven detected risks that warrant review; it **does not prove plugins are fully compatible with future Maven versions**.
+- **`BUILD FAILURE`** requires reading the first error root cause: the plugin may fail to run, Maven/Java versions may be insufficient, the POM may be invalid, or a dependency/network error occurred. Do not assume every failure stems from Plugin Validation.
+- **Seeing no warnings** also does not guarantee all plugins are compatible; Maven only checks issues recognized by the current version's validation rules at the active reporting level.
 
-Bài này tập trung vào việc **đọc đúng cảnh báo**, xác định **ai có thể sửa**, kiểm tra **plugin đang dùng thực tế**, so sánh **yêu cầu Maven/JDK**, và thiết lập quy trình kiểm chứng trước khi nâng Maven 3 sang Maven 4.
+This lesson focuses on **reading warnings accurately**, identifying **who can fix them**, inspecting **which plugins are actually running**, comparing **Maven/JDK requirements**, and establishing a verification workflow before upgrading from Maven 3 to Maven 4.
 
-## 2. Phân biệt goal, plugin, Maven Core và plugin validation
+## 2. Distinguishing Goal, Plugin, Maven Core, and Plugin Validation
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Maven Core** | Engine đọc POM, giải quyết project model, lifecycle, plugins và repository. | Maven 3.9.x, Maven 3.10.x hoặc Maven 4.x theo bản đang cài. |
-| **Maven Plugin** | Artifact cung cấp các goal thực hiện công việc build. | `maven-compiler-plugin`, `maven-surefire-plugin`. |
-| **Plugin goal (Mojo)** | Tác vụ cụ thể mà plugin cung cấp. | `compiler:compile`, `surefire:test`. |
-| **Plugin parameter** | Thuộc tính dùng để cấu hình goal. | `release` của Compiler Plugin. |
-| **Plugin descriptor** | Metadata của plugin về goal, tham số, yêu cầu runtime... | Thông thường trong `META-INF/maven/plugin.xml` của plugin JAR. |
-| **Plugin Validation** | Cơ chế kiểm tra một số vấn đề cấu hình và cách plugin sử dụng Maven APIs. | Cảnh báo plugin dùng API deprecated. |
-| **POM/model validation** | Kiểm tra tính hợp lệ của project model. | Khai báo trùng một plugin trong `build/plugins`. |
+| **Maven Core** | Engine that reads POMs, resolves project models, lifecycles, plugins, and repositories. | Maven 3.9.x, Maven 3.10.x, or Maven 4.x as installed. |
+| **Maven Plugin** | Artifact supplying goals to perform build work. | `maven-compiler-plugin`, `maven-surefire-plugin`. |
+| **Plugin goal (Mojo)** | Specific task provided by a plugin. | `compiler:compile`, `surefire:test`. |
+| **Plugin parameter** | Property used to configure a goal. | `release` on Compiler Plugin. |
+| **Plugin descriptor** | Plugin metadata regarding goals, parameters, runtime requirements... | Usually inside `META-INF/maven/plugin.xml` of the plugin JAR. |
+| **Plugin Validation** | Mechanism checking configuration issues and how plugins use Maven APIs. | Warning that a plugin uses deprecated APIs. |
+| **POM/model validation** | Checks validity of the project model. | Duplicate plugin declaration in `build/plugins`. |
 
-**Plugin Validation và POM/model validation không đồng nghĩa.** Một thông báo `build.plugins.plugin.(groupId:artifactId) must be unique` liên quan cấu trúc POM; một thông báo plugin dùng Maven API đã deprecated liên quan cách plugin được xây dựng. Các phiên bản Maven mới có thể tăng mức nghiêm ngặt của **model validation**, trong khi cấu hình `maven.plugin.validation` chủ yếu điều khiển **báo cáo Plugin Validation**.
+**Plugin Validation and POM/model validation are not synonymous.** A message like `build.plugins.plugin.(groupId:artifactId) must be unique` concerns POM structure; a message that a plugin uses deprecated Maven APIs concerns how the plugin was built. Newer Maven releases may tighten **model validation**, whereas `maven.plugin.validation` primarily controls **Plugin Validation reporting**.
 
-Cũng không nhầm **plugin dependencies** với **project dependencies**. Một plugin có classloader và tập dependency riêng. Việc thêm một thư viện vào `project/dependencyManagement` **không tự sửa dependency nội bộ bị khai báo sai của Maven plugin**.
+Also do not confuse **plugin dependencies** with **project dependencies**. A plugin has its own classloader and dependency set. Adding a library to `project/dependencyManagement` **does not automatically fix an incorrectly scoped internal dependency of a Maven plugin**.
 
-## 3. Hai nhóm cảnh báo Plugin Validation: Internal và External
+## 3. Two Groups of Plugin Validation Warnings: Internal and External
 
-Theo hướng dẫn chính thức của Apache Maven, Plugin Validation phân loại những vấn đề theo **nơi có thể xử lý**.
+Per official Apache Maven documentation, Plugin Validation classifies issues by **where they can be fixed**.
 
-### 3.1. Internal: cấu hình của dự án có thể sửa
+### 3.1. Internal: Fixable in Project Configuration
 
-**Internal issues (project-local)** liên quan đến cách **POM của dự án sử dụng plugin**, chẳng hạn:
+**Internal issues (project-local)** relate to how **the project's POM uses a plugin**, such as:
 
-- Gọi **goal đã được đánh dấu deprecated**.
-- Cấu hình **plugin parameter đã deprecated**.
-- Cố đặt giá trị cho **tham số read-only** của plugin.
-- Sử dụng một kiểu cấu hình không còn phù hợp với metadata/contract của goal.
+- Invoking a **goal marked deprecated**.
+- Configuring a **deprecated plugin parameter**.
+- Attempting to set a value for a **read-only plugin parameter**.
+- Using a configuration style incompatible with the goal's metadata/contract.
 
-Người duy trì dự án thường có thể xử lý bằng cách **sửa `pom.xml`**, đổi goal/parameter sang lựa chọn được tài liệu plugin khuyến nghị hoặc nâng plugin rồi cập nhật cấu hình tương ứng.
+Project maintainers can usually address these by **editing `pom.xml`**, switching the goal/parameter to the option recommended in plugin documentation, or upgrading the plugin and updating its configuration accordingly.
 
-Ví dụ một log **mang tính sơ đồ**:
+A **schematic** log example:
 
 ~~~text
 [WARNING] ... deprecated plugin goal/parameter ...
 [WARNING] ... read-only plugin parameter ...
 ~~~
 
-Không có goal hoặc tên parameter cụ thể ở trên để tránh gán nhãn deprecated nhầm cho một tham số thực tế; **cần đọc nguyên văn warning của chính plugin đang dùng**. Đối với warning về deprecated parameter, việc đầu tiên là xem **tài liệu goal của đúng phiên bản plugin**, không xóa tham số theo phỏng đoán.
+Specific goal or parameter names are omitted above to avoid wrongly labeling an actual parameter deprecated; **read the verbatim warning for the plugin you are using**. For deprecated parameter warnings, the first step is checking **goal documentation for the exact plugin version**, rather than deleting parameters by guesswork.
 
-### 3.2. External: lỗi nằm trong bản thân plugin
+### 3.2. External: Issues Inside the Plugin Itself
 
-**External issues** là những vấn đề Maven phát hiện **ở plugin implementation hoặc plugin metadata**, ví dụ:
+**External issues** are problems Maven detects **in the plugin implementation or plugin metadata**, for example:
 
-- Plugin sử dụng **Maven API cũ, đã deprecated**, không phù hợp hướng đi của Maven 4.
-- Plugin khai báo dependency vào một Maven Core artifact với scope không đúng; đối với plugin author, các Maven Core APIs phải dùng scope phù hợp, thông thường **`provided`**.
-- Plugin vẫn phụ thuộc vào cơ chế cũ mà Maven 4 có thể loại bỏ.
+- The plugin uses **older, deprecated Maven APIs** incompatible with Maven 4's direction.
+- The plugin declares a dependency on a Maven Core artifact with an improper scope; for plugin authors, Maven Core APIs must use the proper scope, typically **`provided`**.
+- The plugin relies on legacy mechanisms that Maven 4 may remove.
 
-Đây **không phải lỗi mà người dùng cuối sửa được chỉ bằng cách đổi một property của project**. Hướng xử lý thông thường:
+These are **not errors an end user can fix merely by changing a project property**. Typical resolution steps:
 
-1. Xác định **groupId:artifactId:version** của plugin bị cảnh báo.
-2. Kiểm tra bản plugin mới hơn tương thích với **Maven/JDK hiện tại**.
-3. Nâng bản plugin và chạy lại kiểm thử.
-4. Nếu bản mới nhất phù hợp vẫn có cảnh báo, báo lỗi có log tối thiểu, bản Maven/JDK và bước tái hiện cho **người duy trì plugin**.
-5. Khi tự phát triển plugin, sửa plugin code/descriptor/dependencies theo API và hướng dẫn phát triển plugin của Maven.
+1. Identify the **`groupId:artifactId:version`** of the warned plugin.
+2. Check for a newer plugin version compatible with your **current Maven/JDK**.
+3. Upgrade the plugin version and re-run tests.
+4. If the latest compatible version still triggers warnings, file an issue with minimal logs, Maven/JDK versions, and reproduction steps for **the plugin maintainers**.
+5. When developing internal plugins, fix the plugin code/descriptor/dependencies per Maven plugin development APIs and guides.
 
-**Đừng “sửa” external issue bằng cách thay scope của dependency ứng dụng hoặc xóa tùy tiện repository.** Đó là hai phạm vi khác nhau.
+**Never "fix" an external issue by changing application dependency scopes or randomly deleting the repository.** Those are two separate scopes.
 
-### Bảng trách nhiệm
+### Responsibility Table
 
-| Dấu hiệu | Nhóm chính | Ai thường sửa? | Hướng xử lý |
+| Signal | Primary group | Who usually fixes it? | Resolution direction |
 | --- | --- | --- | --- |
-| Goal/parameter deprecated được POM sử dụng | **Internal** | Nhóm dự án | Đổi cấu hình/goal theo tài liệu plugin. |
-| POM đặt tham số plugin chỉ-đọc | **Internal** | Nhóm dự án | Xóa cấu hình trái contract và dùng đầu vào được hỗ trợ. |
-| Plugin dùng Maven API deprecated | **External** | Tác giả plugin | Nâng plugin hoặc phát hành plugin đã sửa. |
-| Plugin dùng Maven Core dependencies sai scope | **External** | Tác giả plugin | Sửa POM của **plugin** và phát hành bản mới. |
-| POM khai báo plugin trùng `groupId:artifactId` | **POM/model validation** | Nhóm dự án | Gộp thành một khai báo plugin. |
-| Plugin yêu cầu Maven/JDK cao hơn bản đang chạy | **Compatibility/prerequisite** | Nhóm dự án hoặc quản trị build | Chọn bản tương thích hoặc nâng Maven/JDK có kiểm soát. |
-| Không tải được plugin từ repository | **Resolution/network** | Nhóm dự án/hạ tầng | Kiểm tra repository, mirror, credentials, artifact. |
+| Deprecated goal/parameter used by POM | **Internal** | Project team | Update configuration/goal per plugin docs. |
+| POM sets a read-only plugin parameter | **Internal** | Project team | Remove non-compliant config and use supported inputs. |
+| Plugin uses deprecated Maven APIs | **External** | Plugin author | Upgrade plugin or release a fixed plugin. |
+| Plugin scopes Maven Core dependencies wrongly | **External** | Plugin author | Fix the **plugin's** POM and release a new version. |
+| POM declares duplicate `groupId:artifactId` plugin | **POM/model validation** | Project team | Merge into a single plugin declaration. |
+| Plugin requires higher Maven/JDK than running | **Compatibility/prerequisite** | Project team or build admins | Choose compatible version or perform controlled Maven/JDK upgrade. |
+| Cannot download plugin from repository | **Resolution/network** | Project team/infra | Check repository, mirrors, credentials, artifact. |
 
-Không phải cảnh báo nào mang chữ `plugin` cũng là Plugin Validation. Hãy đọc **toàn bộ dòng thông báo**, loại issue và thời điểm xuất hiện.
+Not every warning containing the word `plugin` is Plugin Validation. Read **the full message line**, issue category, and when it occurs.
 
-## 4. Điều chỉnh độ chi tiết bằng `maven.plugin.validation`
+## 4. Adjusting Verbosity with `maven.plugin.validation`
 
-Apache Maven tài liệu hóa user property `maven.plugin.validation` với **năm chế độ**. Giá trị không phân biệt chữ hoa/chữ thường.
+Apache Maven documents the `maven.plugin.validation` user property with **five modes**. Values are case-insensitive.
 
-| Giá trị | Hiển thị |
+| Value | Display behavior |
 | --- | --- |
-| **`NONE`** | Không báo cáo Plugin Validation. Chỉ che thông báo, **không sửa vấn đề**. |
-| **`INLINE`** | **Mặc định trong hướng dẫn Maven hiện hành:** báo cáo Internal issues tại nơi chúng xảy ra; không mặc định liệt kê đầy đủ External issues. |
-| **`BRIEF`** | Báo cáo Internal issues tại chỗ và liệt kê các plugin có External issues ở cuối build. |
-| **`SUMMARY`** | Liệt kê các plugin có Internal/External issues ở cuối build. |
-| **`VERBOSE`** | Báo cáo chi tiết các vấn đề Internal và External ở cuối build. |
+| **`NONE`** | No Plugin Validation reporting. Only hides notices; **does not fix issues**. |
+| **`INLINE`** | **Default in current Maven guidance:** reports Internal issues where they happen; does not list full External issues by default. |
+| **`BRIEF`** | Reports Internal issues inline and lists plugins with External issues at the end of the build. |
+| **`SUMMARY`** | Lists plugins with Internal/External issues at the end of the build. |
+| **`VERBOSE`** | Reports detailed Internal and External issues at the end of the build. |
 
-Khi điều tra hoặc chuẩn bị nâng Maven, **`VERBOSE` thường hữu ích nhất** vì một bản Maven chỉ dùng INLINE có thể không cho thấy những rủi ro thuộc plugin code.
+When investigating or preparing a Maven upgrade, **`VERBOSE` is usually most useful** because a Maven release defaulting to `INLINE` may hide risks inside plugin code.
 
 ~~~bash
 mvn --version
 mvn -B -ntp -Dmaven.plugin.validation=VERBOSE clean verify
 ~~~
 
-Lệnh trên chạy build bình thường tới `verify`, nhưng yêu cầu Maven xuất báo cáo validation chi tiết. **Nó không tự làm tất cả warning thành error**. Không nên tự động đánh giá build thất bại chỉ vì log chứa chữ WARNING, trừ khi pipeline có chính sách riêng.
+The command runs a normal build up to `verify`, while asking Maven to output a detailed validation report. **It does not turn warnings into errors automatically.** Do not assume a build failed solely because the log contains `WARNING`, unless the pipeline enforces a dedicated policy.
 
-Một số cách sử dụng khác:
+Other usages:
 
 ~~~bash
 mvn -B -ntp -Dmaven.plugin.validation=BRIEF verify
@@ -123,146 +123,146 @@ mvn -B -ntp -Dmaven.plugin.validation=SUMMARY verify
 mvn -B -ntp -Dmaven.plugin.validation=INLINE verify
 ~~~
 
-**Không đặt property này trong `<properties>` của `pom.xml` rồi kỳ vọng Maven Core áp dụng.** Tài liệu Maven quy định đây là user/CLI-oriented property; có thể thêm tham số qua **`.mvn/maven.config`** để đồng nhất cách gọi của dự án.
+**Do not put this property inside `<properties>` of `pom.xml` expecting Maven Core to apply it.** Maven docs specify it as a user/CLI-oriented property; you can add arguments via **`.mvn/maven.config`** to standardize project invocations.
 
-Ví dụ nội dung file **`.mvn/maven.config`** độc lập:
+Example standalone **`.mvn/maven.config`** file contents:
 
 ~~~text
 -Dmaven.plugin.validation=VERBOSE
 ~~~
 
-Đối với Maven hiện đại, mỗi dòng `.mvn/maven.config` là một đối số. File này khiến lệnh Maven của dự án yêu cầu chế độ VERBOSE khi Maven dùng đúng root config. Vì có thể tạo log dài và khác biệt giữa các bản Maven, hãy cân nhắc chỉ dùng trong job kiểm chứng tương thích hoặc tạm thời khi debug.
+In modern Maven, each line of `.mvn/maven.config` is an argument. This file causes Maven commands for the project to request `VERBOSE` mode when using that root config. Because it can produce long logs that vary across Maven versions, consider using it only in compatibility-check jobs or temporarily while debugging.
 
-### Có nên dùng NONE để “làm sạch log”?
+### Should You Use `NONE` to "Clean Up Logs"?
 
 ~~~bash
 mvn -Dmaven.plugin.validation=NONE verify
 ~~~
 
-Cú pháp trên **chỉ ẩn báo cáo validation**. Nó không chuyển plugin cũ sang Maven API mới, không đổi JDK, không giải quyết lỗi build và **không xác nhận plugin tương thích Maven 4**. Dùng NONE chỉ khi có quyết định vận hành ngắn hạn và issue đã được ghi nhận; mặc định nên ưu tiên xử lý nguyên nhân.
+This syntax **only hides validation reports**. It does not migrate old plugins to new Maven APIs, change the JDK, fix build errors, or **verify Maven 4 compatibility**. Use `NONE` only as a short-term operational decision once issues are logged; by default, prioritize fixing the root cause.
 
-### Chỉ loại khỏi validation một plugin đã biết
+### Excluding Only a Known Plugin from Validation
 
-Maven có property `maven.plugin.validation.excludes` để loại một plugin được chỉ rõ, theo danh tính **groupId:artifactId:version**:
+Maven provides property `maven.plugin.validation.excludes` to exclude a specifically identified plugin by **`groupId:artifactId:version`**:
 
 ~~~bash
 mvn -B -ntp "-Dmaven.plugin.validation.excludes=vn.example:legacy-build-plugin:1.0.0" verify
 ~~~
 
-Tọa độ `vn.example:legacy-build-plugin:1.0.0` **chỉ để minh họa**, không khẳng định plugin này tồn tại. Cơ chế exclude là **ngoại lệ cho báo cáo validation**, không phải cách bỏ plugin khỏi lifecycle hoặc loại bỏ những cảnh báo khác. Nếu thực sự dùng, nên giới hạn đúng version, ghi lại lý do, ngày xem xét và kế hoạch xử lý; không dùng wildcard tùy tiện.
+The coordinates `vn.example:legacy-build-plugin:1.0.0` are **illustrative only**, not claiming this plugin exists. The exclude mechanism is an **exception for validation reporting**, not a way to skip the plugin in the lifecycle or suppress other warnings. If genuinely used, scope it to the exact version, document the reason, review date, and remediation plan; never use broad wildcards casually.
 
-## 5. Đọc log theo đúng trình tự
+## 5. Reading Logs in the Right Order
 
-Khi thấy cảnh báo, đừng lập tức đổi toàn bộ plugin versions. Đọc theo thứ tự sau:
+When seeing warnings, do not immediately swap all plugin versions. Read in this order:
 
-**Bước 1 — phiên bản công cụ thực sự chạy:**
+**Step 1 — actual tool versions running:**
 
 ~~~bash
 mvn --version
 java -version
 ~~~
 
-`mvn --version` cho biết bản Maven và Java runtime Maven dùng. **Java mà Maven đang chạy có thể khác Java được tìm thấy bởi một shell/IDE khác**, nhất là khi máy có nhiều JDK hoặc CI dùng toolchain.
+`mvn --version` reports the Maven version and the Java runtime Maven uses. **The Java running Maven may differ from the Java found in another shell/IDE**, especially when multiple JDKs are installed or CI uses toolchains.
 
-**Bước 2 — phân biệt cảnh báo và lỗi dừng build:**
+**Step 2 — distinguish warnings from build-stopping errors:**
 
 ~~~text
 [WARNING] ...
 [INFO] BUILD SUCCESS
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 [ERROR] ...
 [INFO] BUILD FAILURE
 ~~~
 
-Đây chỉ là **dạng log rút gọn**. Build success không xóa rủi ro; build failure không mặc nhiên do Plugin Validation. Nếu build thất bại, cần đọc **root cause** phía trước `BUILD FAILURE`, không chỉ dòng cuối.
+These are only **abbreviated log shapes**. Build success does not erase risks; build failure is not automatically caused by Plugin Validation. If a build fails, read the **root cause** preceding `BUILD FAILURE`, not just the final line.
 
-**Bước 3 — tìm đúng plugin bị nêu tên:** ghi lại **groupId, artifactId, version, goal và execution ID** nếu log cung cấp. Ví dụ dòng goal có thể ở dạng:
+**Step 3 — identify the exact plugin named:** record **groupId, artifactId, version, goal, and execution ID** if provided by the log. For example, a goal line may look like:
 
 ~~~text
 --- compiler:3.13.0:compile (default-compile) @ plugin-compat-demo ---
 ~~~
 
-Dòng trên minh họa cấu trúc nhận diện goal, không phải thông báo validation và không bảo đảm log bản Maven của bạn hiển thị y hệt.
+This line illustrates goal identification format, not a validation message, and does not guarantee your Maven version formats logs identically.
 
-**Bước 4 — xác định nhóm:** báo cáo liên quan goal/parameter ở POM là Internal; báo cáo deprecated Maven API trong plugin là External; duplicated plugins có thể là model validation.
+**Step 4 — classify the group:** warnings about POM goals/parameters are Internal; warnings about deprecated Maven APIs in the plugin are External; duplicate plugins are likely model validation.
 
-**Bước 5 — chọn sửa hợp lý:** chỉnh POM nếu Internal/model, nâng hoặc báo tác giả plugin nếu External; kiểm tra yêu cầu Maven/JDK nếu có dấu hiệu version incompatible.
+**Step 5 — pick the appropriate fix:** update POM for Internal/model issues, upgrade or report to plugin authors for External issues, and inspect Maven/JDK requirements for version incompatibility signs.
 
-**Bước 6 — chạy lại build và đối chiếu:** ghi lại warning nào biến mất, warning nào mới xuất hiện, plugin version đã thay đổi gì và test nào đã chạy thực sự.
+**Step 6 — re-run the build and compare:** note which warnings disappeared, whether new warnings appeared, what plugin versions changed, and which tests actually ran.
 
-### Một warning có thể đến từ plugin gián tiếp
+### A Warning Can Come from an Indirect Plugin
 
-Không phải plugin nào xuất hiện trong build đều được bạn ghi tường minh ở `build/plugins`. Packaging `jar`, `war`, parent POM, profile và lifecycle mapping có thể làm Maven dùng những plugin mặc định. Khi warning nêu plugin lạ, đừng kết luận thư viện ứng dụng đã “bí mật gọi nó”; xem **effective POM**, lifecycle/packaging và log goal.
+Not every plugin appearing in a build was explicitly written by you in `build/plugins`. `jar`/`war` packaging, parent POMs, profiles, and lifecycle mappings can cause Maven to invoke default plugins. When a warning mentions an unfamiliar plugin, do not claim an application library "secretly invoked it"; inspect the **effective POM**, lifecycle/packaging, and goal logs.
 
-## 6. Kiểm tra đúng plugin version đang được sử dụng
+## 6. Verifying the Exact Plugin Version Being Used
 
-Một dự án Maven có thể xác định plugin version tại nhiều nơi:
+A Maven project can determine plugin versions in multiple places:
 
-- `build/plugins/plugin/version` của chính module.
-- `build/pluginManagement/plugins` từ POM hiện tại hoặc parent.
-- Cấu hình do profile đang active đưa vào.
-- Binding và cơ chế quản lý phiên bản của Maven Super POM hoặc core theo phiên bản đang chạy.
-- Cách gọi goal trực tiếp bằng plugin prefix hoặc tọa độ đầy đủ.
+- `build/plugins/plugin/version` in the module itself.
+- `build/pluginManagement/plugins` from the current POM or parent.
+- Configurations introduced by active profiles.
+- Bindings and version management from Maven Super POM or core for the running version.
+- Direct goal invocation via plugin prefix or full coordinates.
 
-**Pin version của những plugin quan trọng** trong project/parent để không phụ thuộc ngầm vào việc Maven thay đổi default plugin version.
+**Pin versions of critical plugins** in the project/parent so you do not implicitly depend on Maven shifting default plugin versions.
 
-### Xem effective POM
+### Viewing the Effective POM
 
 ~~~bash
 mvn help:effective-pom -Doutput=effective-pom.xml
 mvn help:active-profiles
 ~~~
 
-Xem phần `build/plugins` và `build/pluginManagement`, cũng như những `executions`, `configuration` và `version` đã được hợp nhất. **Một plugin chỉ xuất hiện trong `pluginManagement` không tự chứng minh goal của nó đang chạy**; plugin management chủ yếu đặt version/configuration khi plugin được sử dụng qua binding/khai báo.
+Inspect `build/plugins` and `build/pluginManagement`, along with merged `executions`, `configuration`, and `version`. **A plugin appearing only in `pluginManagement` does not prove its goal ran**; plugin management primarily sets versions/configurations when the plugin is used via binding/declaration.
 
-Ở dự án nhiều module, phải kiểm tra **module thật sự chạy goal**. Một parent packaging `pom` có lifecycle binding khác module `jar`; log của parent không đại diện cho plugin trong từng child.
+In multi-module projects, check **the module actually running the goal**. A parent with `pom` packaging has different lifecycle bindings from a `jar` module; the parent's logs do not represent plugins inside every child.
 
-### Dùng Help Plugin để xem goal/parameter
+### Using Help Plugin to Inspect Goals/Parameters
 
 ~~~bash
 mvn help:describe -Dplugin=org.apache.maven.plugins:maven-compiler-plugin:3.13.0 -Dgoal=compile -Ddetail
 ~~~
 
-Help Plugin mô tả goal của **đúng plugin/version được chỉ định**: mục tiêu, parameter, default, read-only/deprecated metadata nếu plugin công bố. Đây là cách hữu ích để xác nhận POM có dùng đúng tên parameter và goal không.
+Help Plugin describes the goal of **the exact specified plugin/version**: its purpose, parameters, defaults, and read-only/deprecated metadata if published by the plugin. This helps confirm whether the POM uses valid parameter and goal names.
 
-**Giới hạn:** `help:describe` không thay thế toàn bộ báo cáo Plugin Validation, không tự kiểm thử code plugin với mọi bản Maven và có thể phải tải plugin từ repository. Tài liệu HTML của plugin, release notes và source code của plugin vẫn là nguồn cần đối chiếu khi warning phức tạp.
+**Limitations:** `help:describe` does not replace full Plugin Validation reports, does not test plugin code across Maven releases, and may need to download the plugin from a repository. Plugin HTML documentation, release notes, and plugin source code remain essential references for complex warnings.
 
-### Một lệnh gọi goal trực tiếp khác build lifecycle
+### Direct Goal Invocation Differs from the Build Lifecycle
 
 ~~~bash
 mvn compiler:compile
 ~~~
 
-không hoàn toàn tương đương:
+is not fully equivalent to:
 
 ~~~bash
 mvn compile
 ~~~
 
-Lệnh đầu gọi goal trực tiếp và cách plugin prefix/version được giải quyết có thể ảnh hưởng plugin nào chạy. Lệnh sau đi qua lifecycle tới phase compile và thực hiện các goal đã bind. Khi điều tra warning xuất hiện trong CI, **chạy lại đúng command line/phase/profile đã tạo cảnh báo**, không thay bằng một lệnh có vẻ tương đương.
+The first invokes a goal directly, and prefix/version resolution may influence which plugin runs. The second traverses the lifecycle up to `compile` and runs bound goals. When investigating a warning seen in CI, **re-run the exact command line, phase, and profiles that produced the warning**, rather than substituting a command that only looks similar.
 
-## 7. Kiểm tra tương thích trên nhiều trục
+## 7. Checking Compatibility Across Multiple Axes
 
-Một plugin chạy được chỉ khi **tập điều kiện của môi trường và API** phù hợp. Đừng chỉ so sánh một con số version.
+A plugin runs properly only when **the full set of environment and API conditions** aligns. Do not compare just a single version number.
 
-| Trục | Điều cần kiểm tra | Ví dụ lỗi |
+| Axis | What to verify | Example failure |
 | --- | --- | --- |
-| **Maven runtime** | Plugin yêu cầu tối thiểu Maven version nào? | Plugin mới cần Maven 4, CI vẫn dùng Maven 3. |
-| **Java chạy Maven** | Plugin yêu cầu JDK tối thiểu nào? | Plugin được biên dịch bằng Java 17 nhưng Maven chạy trên JDK 11. |
-| **Java target của dự án** | `maven.compiler.release` và toolchain nào? | JDK chạy Maven không hỗ trợ `--release 21`. |
-| **Maven API tương thích** | Plugin có dùng APIs deprecated/removed không? | Warning external trong Plugin Validation; Maven 4 bỏ API cũ. |
-| **Plugin descriptor** | Goal, parameter, required Maven/Java version có đúng không? | Không tìm thấy goal hoặc parameter bị deprecated/read-only. |
-| **Plugin dependencies** | Plugin có khai báo Maven Core dependencies đúng scope không? | External issue hoặc classloader conflict. |
-| **POM/model của dự án** | Duplicate plugins, cấu hình goal/parameter hợp lệ? | Maven mới nghiêm ngặt hơn và từ chối model. |
-| **Extensions và toolchains** | Build extension tương thích Maven mới; JDK toolchain tồn tại? | Extension tải được nhưng không khởi tạo; toolchain yêu cầu chưa có. |
+| **Maven runtime** | What minimum Maven version does the plugin require? | New plugin requires Maven 4, CI still runs Maven 3. |
+| **Java running Maven** | What minimum JDK does the plugin require? | Plugin compiled with Java 17 yet Maven runs on JDK 11. |
+| **Project Java target** | Which `maven.compiler.release` and toolchain? | JDK running Maven does not support `--release 21`. |
+| **Maven API compatibility** | Does the plugin use deprecated/removed APIs? | External warning in Plugin Validation; Maven 4 removes old APIs. |
+| **Plugin descriptor** | Are goals, parameters, and required Maven/Java versions valid? | Goal not found or parameter deprecated/read-only. |
+| **Plugin dependencies** | Does the plugin scope Maven Core dependencies properly? | External issue or classloader conflict. |
+| **Project POM/model** | Duplicate plugins, valid goal/parameter config? | Newer Maven is stricter and rejects the model. |
+| **Extensions and toolchains** | Build extensions compatible with new Maven; JDK toolchain exists? | Extension loads yet fails to initialize; required toolchain missing. |
 
-### Java runtime của Maven khác Java release của ứng dụng
+### Maven's Java Runtime vs. the Application's Java Release
 
-Trong POM:
+In the POM:
 
 ~~~xml
 <properties>
@@ -270,34 +270,34 @@ Trong POM:
 </properties>
 ~~~
 
-Đây là **đoạn cấu hình**, nghĩa là Maven Compiler Plugin biên dịch source theo mức Java 17 khi có compiler phù hợp. Nó **không** tự làm tiến trình Maven chạy trên JDK 17 hoặc bảo đảm tất cả plugin chạy được trên mọi JDK.
+This is a **configuration snippet**, meaning Maven Compiler Plugin compiles sources targeting Java 17 when a suitable compiler is available. It **does not** automatically make the Maven process run on JDK 17 or guarantee all plugins run on every JDK.
 
-Nếu `mvn --version` báo Maven đang chạy dưới Java 11 nhưng plugin mới yêu cầu Java 17, đặt `maven.compiler.release=17` **không sửa được yêu cầu Java để thực thi plugin**. Cần chọn JDK chạy Maven phù hợp hoặc phiên bản plugin hỗ trợ Java hiện tại. Maven Toolchains có thể cung cấp JDK khác cho một số plugin tác vụ, nhưng không biến JVM của Maven thành JVM khác và không tự sửa tất cả plugin prerequisites.
+If `mvn --version` shows Maven running on Java 11 while a new plugin requires Java 17, setting `maven.compiler.release=17` **will not satisfy the Java requirement to execute that plugin**. You must pick a suitable JDK to run Maven or a plugin version supporting the current Java. Maven Toolchains can supply another JDK to certain plugin tasks, yet it does not switch Maven's own JVM and cannot fix every plugin prerequisite.
 
-### Kiểm tra bảng System Requirements của đúng plugin version
+### Checking the System Requirements Table for the Exact Plugin Version
 
-Trang tài liệu chính thức của từng Apache Maven plugin thường có **Plugin Info → System Requirements**, ghi yêu cầu Maven/JDK tối thiểu và lịch sử yêu cầu theo từng phiên bản.
+Official documentation pages for Apache Maven plugins usually include **Plugin Info → System Requirements**, listing minimum Maven/JDK requirements and requirement history per release.
 
-Ví dụ tài liệu **Maven Compiler Plugin** ghi các phiên bản **3.13.0–3.16.0** yêu cầu tối thiểu Maven **3.6.3** và JDK **8** để chạy plugin; trong khi nhánh Compiler Plugin **4.x beta** có yêu cầu Maven 4 RC và Java 17. Đây là **yêu cầu của chính plugin**, không có nghĩa dự án Java 17 có thể biên dịch bằng JDK 8 hoặc mọi plugin 4.x đều dùng được trên Maven 3.
+For example, **Maven Compiler Plugin** documentation notes that versions **3.13.0–3.16.0** require at least Maven **3.6.3** and JDK **8** to run the plugin, whereas the **4.x beta** branch requires Maven 4 RC and Java 17. Those are **requirements of the plugin itself**, not implying a Java 17 project can compile with JDK 8 or that every 4.x plugin works on Maven 3.
 
-Do đó khi chọn version plugin:
+Thus, when choosing a plugin version:
 
-1. Xác định bản plugin đang được dùng trong log/effective POM.
-2. Mở **trang tài liệu đúng nhánh/version** của plugin.
-3. Đọc yêu cầu **Maven** và **JDK** tối thiểu.
-4. Đối chiếu với `mvn --version` ở local **và CI**.
-5. Xem release notes khi đổi major plugin version vì goal/parameter behavior có thể thay đổi.
-6. Build/test thật trên đúng môi trường đích.
+1. Identify the plugin version used in logs/effective POM.
+2. Open the **documentation page for that exact branch/version** of the plugin.
+3. Read minimum **Maven** and **JDK** requirements.
+4. Compare against `mvn --version` locally **and in CI**.
+5. Read release notes when changing major plugin versions, as goal/parameter behavior can change.
+6. Build/test on the real target environment.
 
-**Không tự động nâng plugin lên version mới nhất mà bỏ qua System Requirements.** Tên plugin giống nhau không có nghĩa mọi major version tương thích với Maven cũ.
+**Do not blindly upgrade a plugin to the latest version while ignoring System Requirements.** Having the same plugin name does not mean every major version is compatible with older Maven releases.
 
-## 8. Ví dụ Java 17 chạy được: dùng plugin đã chốt version và kiểm chứng
+## 8. Runnable Java 17 Example: Using Pinned Plugin Versions and Verifying
 
-Ví dụ này cố ý dùng **plugin version rõ ràng** và một lớp Java đơn giản. Nó cho phép thực hành các lệnh kiểm chứng mà **không cố tạo warning giả**: trên các bản Maven phù hợp và plugin không có vấn đề, có thể **không có Plugin Validation warning**, và đó là kết quả bình thường.
+This example intentionally uses **explicit plugin versions** and a simple Java class. It lets you practice verification commands **without fabricating fake warnings**: on compatible Maven versions with clean plugins, there may be **zero Plugin Validation warnings**, which is a normal result.
 
-Yêu cầu: JDK 17+, Maven 3.9.x hoặc phiên bản Maven phù hợp với các plugin được chọn, khả năng tải JUnit và Maven plugins từ repository đã cấu hình.
+Requirements: JDK 17+, Maven 3.9.x or a Maven release compatible with the chosen plugins, and ability to download JUnit and Maven plugins from configured repositories.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 plugin-compat-demo/
@@ -307,7 +307,7 @@ plugin-compat-demo/
     └── test/java/vn/example/plugincheck/MainTest.java
 ~~~
 
-### 8.1. pom.xml hoàn chỉnh
+### 8.1. Complete `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -380,15 +380,15 @@ plugin-compat-demo/
 </project>
 ~~~
 
-Giải thích:
+Explanation:
 
-- Compiler Plugin `3.13.0` dùng thuộc tính `maven.compiler.release=17`; Maven đang chạy vẫn cần JDK/Toolchain phù hợp để biên dịch Java 17.
-- Surefire `3.2.5` chạy JUnit Jupiter ở test; JAR Plugin `3.4.2` tạo JAR thường.
-- Enforcer `3.6.3` gắn goal `enforce` vào phase `validate`; hai rule **requireMavenVersion** và **requireJavaVersion** từ chối build nếu môi trường không đạt Maven 3.9+ hoặc Java 17+.
-- Hai rule Enforcer là **chính sách kiểm tra điều kiện môi trường do dự án khai báo**, **không phải Plugin Validation của Maven Core**. Chúng có thể tạo `BUILD FAILURE` có chủ đích, trong khi Plugin Validation có thể chỉ đưa ra WARNING.
-- Đây là những version minh họa có chốt cụ thể để tái lập, **không khẳng định mới nhất** tại thời điểm người đọc thực hành.
+- Compiler Plugin `3.13.0` uses `maven.compiler.release=17`; the running Maven still needs a suitable JDK/Toolchain to compile Java 17.
+- Surefire `3.2.5` runs JUnit Jupiter at `test`; JAR Plugin `3.4.2` builds a plain JAR.
+- Enforcer `3.6.3` binds the `enforce` goal to `validate`; **`requireMavenVersion`** and **`requireJavaVersion`** reject the build if the environment is below Maven 3.9+ or Java 17+.
+- Those two Enforcer rules are **project-declared environment policy checks**, **not Maven Core Plugin Validation**. They intentionally trigger `BUILD FAILURE`, whereas Plugin Validation may emit only WARNINGs.
+- These are pinned illustrative versions for reproducibility, **not claiming to be the latest** when the reader practices.
 
-### 8.2. src/main/java/vn/example/plugincheck/Main.java
+### 8.2. `src/main/java/vn/example/plugincheck/Main.java`
 
 ~~~java
 package vn.example.plugincheck;
@@ -407,7 +407,7 @@ public final class Main {
 }
 ~~~
 
-### 8.3. src/test/java/vn/example/plugincheck/MainTest.java
+### 8.3. `src/test/java/vn/example/plugincheck/MainTest.java`
 
 ~~~java
 package vn.example.plugincheck;
@@ -423,9 +423,9 @@ class MainTest {
 }
 ~~~
 
-### 8.4. Build, validation và stdout đáng tin
+### 8.4. Build, Validation, and Reliable stdout
 
-Từ thư mục `plugin-compat-demo`:
+From `plugin-compat-demo`:
 
 ~~~bash
 mvn --version
@@ -433,30 +433,30 @@ mvn -B -ntp -Dmaven.plugin.validation=VERBOSE clean verify
 java -cp target/classes vn.example.plugincheck.Main
 ~~~
 
-Khi Maven/JDK/plugin/repository đúng và test thành công, build tạo các class và báo cáo Surefire; dòng stdout **chính xác của riêng lệnh Java cuối cùng** là:
+When Maven/JDK/plugins/repositories match and tests pass, the build produces compiled classes and Surefire reports; the **exact stdout of the final Java command alone** is:
 
 ~~~text
 Plugin compatibility OK: 5
 ~~~
 
-Maven compile/test/build **không mặc nhiên gọi `Main.main`**; lệnh Java cuối cùng mới in chuỗi này. Chạy từ `target/classes` không cần thêm JUnit ở runtime vì mã Main chỉ dùng API JDK.
+Maven compile/test/build **does not invoke `Main.main` automatically**; the final Java command prints that line. Running from `target/classes` needs no JUnit at runtime since `Main` uses only JDK APIs.
 
-Nếu Plugin Validation không phát hiện lỗi trong các plugin được gọi, có thể không có báo cáo warning. **Không tạo ra một warning giả để “hoàn thành bài”**: mục tiêu là biết đọc những warning có thật khi môi trường/plugin cần được sửa.
+If Plugin Validation finds no issues across invoked plugins, no validation warning may appear. **Do not manufacture a fake warning to "finish the lesson"**: the goal is knowing how to read real warnings when environments/plugins need fixing.
 
-### 8.5. Kiểm tra goal đang dùng
+### 8.5. Verifying the Active Goal
 
 ~~~bash
 mvn help:effective-pom -Doutput=effective-pom.xml
 mvn help:describe -Dplugin=org.apache.maven.plugins:maven-compiler-plugin:3.13.0 -Dgoal=compile -Ddetail
 ~~~
 
-Đối chiếu plugin version trong effective POM với dòng goal thực tế của build. Nếu thay POM mẫu vào parent khác, version/config có thể bị hợp nhất theo quy tắc inheritance/management nên cần xem kết quả tại module đang chạy.
+Compare plugin versions in the effective POM with actual goal lines in the build. If placing the sample POM under another parent, versions/configurations may merge per inheritance/management rules, so inspect results at the running module.
 
-## 9. Ví dụ cấu hình lỗi: trùng plugin declaration
+## 9. Faulty Configuration Example: Duplicate Plugin Declarations
 
-Plugin Validation không phải loại warning duy nhất quan trọng khi nâng Maven. **POM model validation** cũng có thể báo duplicate plugin declarations.
+Plugin Validation is not the only warning category that matters when upgrading Maven. **POM model validation** can also report duplicate plugin declarations.
 
-Giả sử `build/plugins` của dự án có **hai khối cùng groupId/artifactId** như sau:
+Suppose a project's `build/plugins` has **two blocks with the same groupId/artifactId**:
 
 ~~~xml
 <plugins>
@@ -475,9 +475,9 @@ Giả sử `build/plugins` của dự án có **hai khối cùng groupId/artifac
 </plugins>
 ~~~
 
-Đây là **đoạn sai có chủ ý**, **không dùng nó để thay POM chạy được ở mục 8**. Maven 3.9.x có thể báo warning về plugin trùng; các phiên bản mới hơn có thể từ chối model hoặc xem đây là lỗi nghiêm trọng. Đặc biệt, tài liệu **Maven 3.10.0** mô tả việc nâng mức kiểm tra POM khiến một số warning trước đây trở thành failure.
+This is an **intentionally faulty snippet**; **do not use it to replace the working POM in Section 8**. Maven 3.9.x may warn about duplicate plugins; newer releases can reject the model or treat it as a fatal error. Notably, **Maven 3.10.0** release notes describe tightening POM validation so certain earlier warnings become failures.
 
-Sửa bằng cách **gộp**:
+Fix by **merging**:
 
 ~~~xml
 <plugins>
@@ -492,81 +492,81 @@ Sửa bằng cách **gộp**:
 </plugins>
 ~~~
 
-Điều cần học:
+Lessons to learn:
 
-- **Một plugin chỉ nên có một entry cho mỗi groupId:artifactId** trong cùng danh sách `build/plugins`.
-- Có thể có **nhiều execution** trong cùng entry plugin, với execution IDs rõ ràng, thay vì tạo plugin entry trùng.
-- Phải hiểu POM inheritance nếu parent/child đều cấu hình plugin; Maven có cơ chế merge hợp lệ giữa các POM. Nó **khác** với khai báo hai entry trùng trong cùng một danh sách.
-- Đừng dùng `maven.plugin.validation=NONE` để chữa duplicate POM: suppression plugin validation **không phải cách sửa POM model**.
+- **Each plugin should have only one entry per `groupId:artifactId`** within the same `build/plugins` list.
+- You can have **multiple executions** inside the same plugin entry with distinct execution IDs, instead of creating duplicate plugin entries.
+- Understand POM inheritance when both parent and child configure a plugin; Maven has valid cross-POM merging rules. That is **different** from declaring two duplicate entries in the same list.
+- Never use `maven.plugin.validation=NONE` to "fix" duplicate POM entries: suppressing plugin validation **does not fix the POM model**.
 
-## 10. Cách xử lý khi cảnh báo đến từ bản thân plugin
+## 10. How to Handle Warnings Coming from the Plugin Itself
 
-Giả sử báo cáo `VERBOSE` nêu một plugin sử dụng Maven API deprecated. Thứ tự xử lý hiệu quả:
+Suppose a `VERBOSE` report flags a plugin using deprecated Maven APIs. An effective sequence:
 
-1. **Xác định plugin**: tọa độ đầy đủ, bản Maven/JDK, goal đang thực thi, log cảnh báo.
-2. **Tìm bản plugin đã sửa** phù hợp với Maven hiện tại. Đọc release notes, changelog, compatibility table của **đúng bản**.
-3. **Nâng version có kiểm soát**: pin ở POM/parent và chạy lại kiểm thử. Chưa vội thay đồng thời toàn bộ Maven/JDK/plugin versions, vì sẽ khó biết thay đổi nào sửa lỗi.
-4. **Nếu vẫn có cảnh báo** ở bản plugin mới phù hợp, lập issue cho maintainer: cung cấp minimal reproducer, log đã loại thông tin nhạy cảm, Maven/JDK versions và expected behavior.
-5. **Nếu plugin không còn được duy trì**, cân nhắc thay bằng plugin được bảo trì, hoặc trì hoãn nâng Maven major nếu rủi ro không chấp nhận được.
-6. **Chỉ khi hiểu và chấp nhận rủi ro**, cân nhắc `maven.plugin.validation.excludes` như ngoại lệ báo cáo. Việc exclude không đảm bảo plugin vẫn chạy khi Maven xóa API cũ.
+1. **Identify the plugin**: full coordinates, Maven/JDK versions, executing goal, warning log.
+2. **Look for a fixed plugin version** compatible with current Maven. Read release notes, changelogs, and the compatibility table of **that exact version**.
+3. **Upgrade the version cleanly**: pin it in the POM/parent and re-run tests. Avoid changing Maven/JDK/all plugin versions simultaneously, which makes it hard to tell what fixed the issue.
+4. **If the warning persists** on the latest compatible release, file an issue with maintainers: provide a minimal reproducer, redacted logs, Maven/JDK versions, and expected behavior.
+5. **If the plugin is unmaintained**, consider replacing it with a maintained plugin, or deferring a major Maven upgrade if the risk is unacceptable.
+6. **Only when you understand and accept the risk**, consider `maven.plugin.validation.excludes` as a reporting exception. Excluding does not guarantee the plugin keeps working once Maven removes the old API.
 
-### Nếu bạn là tác giả Maven plugin
+### If You Are a Maven Plugin Author
 
-Với plugin do tổ chức tự phát triển, cần nhìn vấn đề từ **plugin project**, không phải POM ứng dụng sử dụng plugin:
+For internally developed plugins, address the issue from the **plugin project**, not the consuming application's POM:
 
-- Dùng Maven Plugin Tools/Maven Plugin Plugin để sinh descriptor đúng goal, parameter, default và metadata.
-- Không phụ thuộc vào APIs Maven Core đã bị deprecated nếu có public replacement được hỗ trợ.
-- Các Maven Core artifacts/API trong plugin POM cần scope phù hợp, thông thường `provided`, tránh mang các bản Maven Core xung đột vào plugin classloader.
-- Kiểm tra plugin source annotations, injection, thread safety và compatibility requirements.
-- Chạy integration tests với các bản Maven được tuyên bố hỗ trợ; kiểm tra đặc biệt khi Maven 4 bỏ cơ chế Maven 2 cũ, ví dụ dependency injection lỗi thời.
-- Công bố release notes và **System Requirements** rõ ràng để người dùng biết Maven/JDK tối thiểu.
+- Use Maven Plugin Tools / Maven Plugin Plugin to generate descriptors with valid goals, parameters, defaults, and metadata.
+- Do not rely on deprecated Maven Core APIs when a supported public replacement exists.
+- Maven Core artifacts/APIs in the plugin POM should use the appropriate scope, typically `provided`, avoiding pulling conflicting Maven Core copies into the plugin classloader.
+- Audit plugin source annotations, injection, thread safety, and compatibility requirements.
+- Run integration tests against all claimed Maven versions; check especially for legacy Maven 2 mechanisms removed in Maven 4, such as outdated dependency injection.
+- Publish clear release notes and **System Requirements** so users know minimum Maven/JDK versions.
 
-Tài liệu Maven 4 khuyến nghị dùng JSR-330 thay cho những cơ chế dependency injection cũ đã bị loại bỏ trong Maven 4. Việc plugin xây dựng trên API đã bị xóa có thể từ cảnh báo sớm biến thành lỗi runtime khi nâng cấp.
+Maven 4 docs recommend JSR-330 instead of older dependency injection mechanisms removed in Maven 4. Plugins built on removed APIs can escalate from early warnings into runtime errors upon upgrade.
 
-## 11. Maven 3.9.x, Maven 3.10.x và Maven 4: lưu ý khi nâng cấp
+## 11. Maven 3.9.x, Maven 3.10.x, and Maven 4: Upgrade Notes
 
-### Maven 3.9.x: quan sát và phân loại cảnh báo
+### Maven 3.9.x: Observing and Classifying Warnings
 
-Maven 3.9.x đã bổ sung nhiều kiểm tra plugin, với cách hiển thị mặc định được điều chỉnh giữa các phiên bản nhỏ. Theo Maven 3.9.3 release notes, chế độ mặc định trở lại báo cáo **inline**, tập trung vào những vấn đề cấu hình của dự án; External issues không được mặc định in đầy đủ.
+Maven 3.9.x added many plugin checks, with default display behavior tuned across minor releases. Per Maven 3.9.3 release notes, default mode reverted to **inline** reporting, focusing on project configuration issues; External issues are not printed in full by default.
 
-Vì vậy, muốn đánh giá rủi ro nâng cấp **không chỉ chạy `mvn verify` rồi thấy ít warning**. Nên chạy **`-Dmaven.plugin.validation=VERBOSE`** và đọc cả Internal lẫn External.
+Therefore, to assess upgrade risk, **do not simply run `mvn verify` and see few warnings**. Run **`-Dmaven.plugin.validation=VERBOSE`** and read both Internal and External sections.
 
-### Maven 3.10.x: POM validation nghiêm hơn
+### Maven 3.10.x: Stricter POM Validation
 
-Trong Maven 3.10.0 release notes, Maven mô tả việc nâng mức kiểm tra POM: một số POM có **duplicate plugin entries, duplicate dependency entries hoặc repository IDs không hợp lệ** có thể thất bại thay vì chỉ warning như một số bản 3.9.x.
+In Maven 3.10.0 release notes, Maven describes stricter POM checks: POMs containing **duplicate plugin entries, duplicate dependency entries, or invalid repository IDs** can fail instead of only emitting warnings as in some 3.9.x releases.
 
-**Đó là POM/model validation**, không nên nhầm với plugin implementation warnings. Khi cùng một dự án chạy trên Maven 3.9 nhưng fail trên 3.10, kiểm tra trước tiên lỗi model/duplicate/coordinate cụ thể, rồi mới xem tới Plugin Validation. Không sử dụng tùy chọn tắt validation như biện pháp lâu dài khi mô hình POM thực sự sai.
+**That is POM/model validation**, not to be confused with plugin implementation warnings. When a project passes on Maven 3.9 yet fails on 3.10, inspect model/duplicate/coordinate errors first before looking at Plugin Validation. Never disable validation long-term when the POM model is genuinely invalid.
 
-### Maven 4: chuẩn bị bằng một build có kiểm chứng
+### Maven 4: Preparing with a Verified Build
 
-Maven 4 có nhiều thay đổi API và lifecycle/model; một số plugin Maven 2 cũ hoặc plugin dùng cơ chế injection đã bị loại có thể không chạy. Hướng dẫn Maven khuyến nghị:
+Maven 4 introduces major API and lifecycle/model changes; older Maven 2-era plugins or plugins using removed injection mechanisms may fail to run. Maven guides recommend:
 
-1. **Chuẩn bị**: làm build ổn định trên Maven 3 đang được hỗ trợ; nâng plugin tới các bản cuối cùng tương thích Maven 3; xử lý warnings.
-2. **Thử song song**: build với Maven 4 RC và JDK yêu cầu (Maven 4 sử dụng Java 17 trở lên ở các bản hiện đại); ghi nhận vấn đề riêng của plugin.
-3. **Chỉ chuyển chính thức** khi CI, plugin executions, tests, packaging và deploy được xác nhận, sau đó mới dùng những khả năng mới của Maven 4.
+1. **Prepare**: stabilize the build on a supported Maven 3 release; upgrade plugins to the latest Maven 3-compatible versions; resolve warnings.
+2. **Test in parallel**: build with Maven 4 RC and required JDK (modern Maven 4 builds use Java 17+); track plugin-specific issues.
+3. **Cut over officially** only after CI, plugin executions, tests, packaging, and deployment are verified, then adopt new Maven 4 capabilities.
 
-**Đừng tự động nâng mọi plugin lên nhánh 4.x trước khi chuyển Maven Core**: nhiều plugin major 4.x yêu cầu Maven 4 RC và Java 17. Một dự án đang chạy Maven 3 cần version plugin tương thích Maven 3, ngay cả khi bản plugin 4.x có nhiều tính năng hơn.
+**Do not automatically upgrade plugins to 4.x branches before upgrading Maven Core**: many 4.x major plugin releases require Maven 4 RC and Java 17. A project running Maven 3 needs Maven 3-compatible plugin versions, even if 4.x plugins offer newer features.
 
-### Ma trận kiểm chứng đề xuất
+### Recommended Verification Matrix
 
-| Môi trường | Mục tiêu |
+| Environment | Objective |
 | --- | --- |
-| Maven 3.x được đội đang dùng + JDK 17 | Giữ baseline đang vận hành thành công. |
-| Maven 3.x mục tiêu nâng cấp + JDK 17 | Phát hiện POM/model validation nghiêm hơn và khác biệt plugin/runtime. |
-| Maven 4 RC được đội chọn + JDK 17+ | Tìm rủi ro API/plugin/goal/config trước quyết định migrate. |
-| JDK khác được hỗ trợ theo sản phẩm (nếu có) | Xác nhận yêu cầu runtime plugin và bytecode/test phù hợp. |
+| Team's current Maven 3.x + JDK 17 | Maintain working operational baseline. |
+| Target Maven 3.x upgrade + JDK 17 | Catch stricter POM/model validation and plugin/runtime differences. |
+| Team-selected Maven 4 RC + JDK 17+ | Surface API/plugin/goal/config risks before deciding to migrate. |
+| Other JDKs supported by product (if any) | Verify plugin runtime requirements and bytecode/tests match. |
 
-**Không giả định version Maven mới nhất hoặc plugin mới nhất từ trí nhớ.** Lấy bản cụ thể từ `mvn --version`, trang Apache Maven Releases và release notes tại thời điểm nâng cấp, rồi ghi vào kết quả CI.
+**Never assume the latest Maven or plugin version from memory.** Verify exact versions from `mvn --version`, Apache Maven Releases, and release notes at upgrade time, and record them in CI results.
 
-## 12. CI: kiểm tra tương thích mà không che giấu lỗi
+## 12. CI: Checking Compatibility Without Hiding Failures
 
-Một job CI kiểm chứng có thể chạy:
+A verification CI job can run:
 
 ~~~bash
 mvn -B -ntp -Dmaven.plugin.validation=VERBOSE clean verify
 ~~~
 
-Nếu repo có Maven Wrapper, dùng wrapper để cố định Maven Core:
+If the repo includes Maven Wrapper, use the wrapper to lock Maven Core:
 
 ~~~bash
 ./mvnw -B -ntp -Dmaven.plugin.validation=VERBOSE clean verify
@@ -578,56 +578,56 @@ Windows PowerShell:
 .\mvnw.cmd -B -ntp -Dmaven.plugin.validation=VERBOSE clean verify
 ~~~
 
-**Các nguyên tắc CI hữu ích:**
+**Helpful CI practices:**
 
-- Lưu log/build scan theo chính sách bảo mật; đánh dấu đúng vị trí Plugin Validation issues, không chỉ đếm chuỗi `[WARNING]`.
-- Dùng Maven Wrapper/Maven version policy để local và CI không vô tình chạy bản khác nhau.
-- Chốt plugin versions, nhưng **cập nhật định kỳ có kiểm thử** thay vì để plugin cũ vô thời hạn.
-- Chạy cả `mvn test`/`verify` và bước đóng gói nếu plugin bị cảnh báo có goal hoạt động trong phase khác.
-- Với multi-module, kiểm tra đủ các module/packaging (`jar`, `war`, `pom`) hoặc các profile được dùng trong CI; một build chỉ chạy phase `validate` có thể chưa gọi plugin cần kiểm chứng.
-- Một số cảnh báo chỉ xuất hiện khi plugin **được thực thi**; nên chạy đúng lifecycle, profile và goal của pipeline thật.
-- Xem xét **Maven 4 `--fail-on-severity`** trong môi trường hỗ trợ nếu đội muốn chặn build theo mức severity; đó là chính sách xử lý log, **không phải thay thế cho việc sửa nguyên nhân**.
-- Nếu một warning mới có rủi ro cao, dừng việc nâng Maven/plugin major cho tới khi đã xác định action owner và kế hoạch xử lý.
+- Store logs/build scans per security policy; pinpoint exact Plugin Validation issues rather than merely counting `[WARNING]` strings.
+- Use Maven Wrapper / Maven version policy so local and CI never silently run different Maven versions.
+- Pin plugin versions, yet **update periodically with testing** instead of leaving old plugins frozen indefinitely.
+- Run both `mvn test`/`verify` and packaging steps if warned plugins operate in later phases.
+- In multi-module projects, cover all modules/packagings (`jar`, `war`, `pom`) and profiles used in CI; a build running only `validate` may never invoke plugins needing verification.
+- Some warnings appear only when the plugin **executes**; run the real pipeline's lifecycles, profiles, and goals.
+- Evaluate **Maven 4 `--fail-on-severity`** in supported environments if the team wants to fail builds by severity level; that is a log-handling policy, **not a substitute for fixing root causes**.
+- If a new warning carries high risk, pause major Maven/plugin upgrades until an action owner and remediation plan are assigned.
 
-### Không biến mọi WARNING thành cùng một lỗi
+### Do Not Treat Every WARNING as the Same Failure
 
-Maven log có thể chứa thông báo từ compiler, test, resolver, checksum, POM model hoặc Plugin Validation. Một pipeline dùng regex thô tìm chữ `WARNING` dễ báo động giả hoặc bỏ sót vấn đề khác. Nên phân nhóm dựa trên **nguồn phát sinh, loại warning và severity**, rồi đưa vào quality policy của nhóm.
+Maven logs can contain warnings from the compiler, tests, resolver, checksums, POM model, or Plugin Validation. A pipeline grepping naively for `WARNING` invites false positives or misses other issues. Group warnings by **source, warning type, and severity**, and incorporate them into your team's quality policy.
 
-Nếu có cảnh báo Plugin Validation nhưng build success, có thể lưu một danh sách kỹ thuật cần xử lý; quyết định chặn release tùy rủi ro và policy, không suy diễn rằng Maven đã tự đánh fail.
+If Plugin Validation warnings appear alongside `BUILD SUCCESS`, track them on a technical remediation list; whether to block a release depends on risk and policy, rather than assuming Maven failed the build itself.
 
-## 13. Bảng lỗi thường gặp và cách đọc
+## 13. Common Error Table and How to Read Them
 
-| Triệu chứng | Loại vấn đề | Điều cần kiểm tra |
+| Symptom | Issue type | What to check |
 | --- | --- | --- |
-| `Plugin validation issues were detected` | Plugin Validation | Bật `VERBOSE`; xem plugin/issue thuộc Internal hay External. |
-| Deprecated plugin goal/parameter | Internal | Kiểm tra documentation và thay goal/parameter được hỗ trợ. |
-| Read-only plugin parameter | Internal | Bỏ cấu hình trái metadata; tìm cách đặt thuộc tính hợp lệ. |
-| Plugin uses deprecated Maven APIs | External | Cập nhật plugin phù hợp; nếu vẫn xảy ra thì báo maintainer. |
-| Plugin dependency on Maven Core with inappropriate scope | External | Tác giả plugin sửa plugin POM/dependencies; người dùng nâng plugin. |
-| Duplicate declaration of plugin | POM/model validation | Gộp các entry plugin trùng, không coi là warning plugin code. |
-| `requires Maven version ...` | Runtime prerequisites | Xem plugin System Requirements và Maven đang chạy; chọn version phù hợp. |
-| `UnsupportedClassVersionError` | Java runtime/bytecode | Xem JDK chạy Maven và bytecode của plugin; cập nhật JDK hoặc plugin. |
-| `release version 21 not supported` | Java compiler/toolchain | JDK thực sự dùng để compile phải hỗ trợ `--release 21`; kiểm tra toolchain. |
-| `No plugin found for prefix ...` | Plugin prefix resolution | Kiểm tra tên prefix, plugin groups, plugin repositories và metadata. |
-| `PluginResolutionException` | Repository/resolution | Kiểm tra plugin artifact/version, mirror, credentials, network. |
-| `MojoExecutionException`/`MojoFailureException` | Plugin goal runtime | Đọc root cause; không mặc định là lỗi Plugin Validation. |
-| Warning chỉ xảy ra trên CI | Khác biệt môi trường | So Maven/JDK, profiles, settings, plugin version, effective POM. |
-| Không thấy External warning ở mode mặc định | Độ chi tiết hiển thị | Dùng `-Dmaven.plugin.validation=VERBOSE`. |
-| Bật `NONE` mà build vẫn fail | Lỗi thực tế không do báo cáo | Đọc ERROR root cause, kiểm tra plugin/POM/prerequisites. |
+| `Plugin validation issues were detected` | Plugin Validation | Enable `VERBOSE`; see whether plugin/issue is Internal or External. |
+| Deprecated plugin goal/parameter | Internal | Check documentation and switch to supported goal/parameter. |
+| Read-only plugin parameter | Internal | Remove config violating metadata; find valid property placement. |
+| Plugin uses deprecated Maven APIs | External | Update to compatible plugin; if persistent, report to maintainer. |
+| Plugin dependency on Maven Core with inappropriate scope | External | Plugin author fixes plugin POM/dependencies; user upgrades plugin. |
+| Duplicate declaration of plugin | POM/model validation | Merge duplicate plugin entries; do not treat as plugin code warning. |
+| `requires Maven version ...` | Runtime prerequisites | Check plugin System Requirements and active Maven; pick compatible version. |
+| `UnsupportedClassVersionError` | Java runtime/bytecode | Check JDK running Maven and plugin bytecode; update JDK or plugin. |
+| `release version 21 not supported` | Java compiler/toolchain | Actual JDK compiling must support `--release 21`; check toolchain. |
+| `No plugin found for prefix ...` | Plugin prefix resolution | Check prefix spelling, plugin groups, plugin repositories, and metadata. |
+| `PluginResolutionException` | Repository/resolution | Check plugin artifact/version, mirrors, credentials, network. |
+| `MojoExecutionException`/`MojoFailureException` | Plugin goal runtime | Read root cause; do not assume Plugin Validation caused it. |
+| Warning occurs only on CI | Environment mismatch | Compare Maven/JDK, profiles, settings, plugin versions, effective POM. |
+| External warning absent in default mode | Display verbosity | Pass `-Dmaven.plugin.validation=VERBOSE`. |
+| Build still fails with `NONE` enabled | Real failure unrelated to reporting | Read ERROR root cause; inspect plugin/POM/prerequisites. |
 
-**Chẩn đoán theo bằng chứng:** ghi dòng log cụ thể, goal/execution, tọa độ plugin, Maven/JDK thực dùng; **không “sửa” lỗi bằng cách xóa toàn bộ cache hoặc loại dependency ngẫu nhiên**.
+**Diagnose by evidence:** record exact warning lines, goal/execution, plugin coordinates, and active Maven/JDK; **never "fix" issues by wiping the entire cache or deleting dependencies at random**.
 
-## 14. Khi cần log sâu hơn
+## 14. When Deeper Logs Are Needed
 
-Nếu đã bật VERBOSE nhưng vẫn chưa rõ dependency/API/goal nào gây lỗi:
+If `VERBOSE` still leaves unclear which dependency/API/goal failed:
 
 ~~~bash
 mvn -X -B -ntp clean verify
 ~~~
 
-`-X` bật debug logging, có thể giúp xác định plugin realm/classloader, parameters, repository và chi tiết lỗi. **Không chia sẻ nguyên log ra công khai**: đường dẫn nội bộ, URL repository, user configuration hoặc dữ liệu nhạy cảm có thể xuất hiện.
+`-X` enables debug logging, helping trace plugin realms/classloaders, parameters, repositories, and error details. **Never share raw logs publicly**: internal paths, repository URLs, user configurations, or sensitive data can appear.
 
-Kết hợp:
+Combine with:
 
 ~~~bash
 mvn help:effective-pom -Doutput=effective-pom.xml
@@ -635,75 +635,75 @@ mvn help:active-profiles
 mvn help:describe -Dplugin=org.apache.maven.plugins:maven-compiler-plugin:3.13.0 -Dgoal=compile -Ddetail
 ~~~
 
-Với Maven Wrapper, thay `mvn` bằng wrapper phù hợp. Khi nghi ngờ một plugin do parent mang vào, effective POM và log thực thi là hai nguồn chứng minh hữu ích. Với plugin do tổ chức tự viết, xem thêm plugin descriptor và thử plugin trong project tái hiện tối thiểu.
+With Maven Wrapper, substitute the appropriate wrapper script. When suspecting a plugin came from a parent, the effective POM and execution logs provide concrete evidence. For internal organization plugins, also inspect the plugin descriptor and test in a minimal reproducer project.
 
-**Không chỉnh `effective-pom.xml`**: đó là đầu ra của Help Plugin để quan sát model, không phải POM nguồn. Muốn sửa, tìm đúng `pom.xml` của module/parent/profile quản lý plugin.
+**Do not edit `effective-pom.xml`**: it is Help Plugin output for inspecting the model, not a source POM. To apply fixes, locate the right `pom.xml` of the module/parent/profile managing the plugin.
 
-## 15. Quy trình xử lý một cảnh báo tới khi đóng issue
+## 15. End-to-End Workflow from Warning to Resolution
 
-Một quy trình review có thể gồm:
+A review workflow can include:
 
-1. **Ghi nhận**: sao lại đúng warning (đã loại thông tin nhạy cảm), Maven version, JDK version, OS/CI, plugin coordinates, goal và phase.
-2. **Phân nhóm**: Internal, External, POM/model validation, prerequisite error hay unrelated warning.
-3. **Xác định owner**: nhóm ứng dụng sửa Internal/POM; plugin maintainer sửa External; nhóm build platform xử lý Maven/JDK hoặc CI policy.
-4. **Đối chiếu tài liệu plugin**: System Requirements đúng version, goal/parameter metadata và release notes.
-5. **Chọn thay đổi nhỏ nhất đủ sửa**: sửa POM, nâng đúng plugin hoặc điều chỉnh Maven/JDK; tránh nâng tất cả một lần.
-6. **Kiểm chứng**: chạy cùng command với `VERBOSE`, xem warning biến mất hoặc đã được giải thích; xác nhận tests/package/app vẫn đúng.
-7. **Chạy ma trận phiên bản** nếu mục tiêu là nâng Maven/JDK major.
-8. **Rà lại exclusions/suppression**: nếu đã dùng `NONE` hay `excludes`, xác định thời hạn và cách xóa ngoại lệ.
-9. **Ghi kết luận**: đã sửa ở version nào, kết quả CI, warning còn lại và rủi ro được chấp nhận nếu có.
+1. **Capture**: copy the exact warning (redacting sensitive data), Maven version, JDK version, OS/CI, plugin coordinates, goal, and phase.
+2. **Classify**: Internal, External, POM/model validation, prerequisite error, or unrelated warning.
+3. **Assign owner**: application team fixes Internal/POM; plugin maintainer fixes External; build platform team handles Maven/JDK or CI policy.
+4. **Cross-check plugin docs**: System Requirements for exact version, goal/parameter metadata, and release notes.
+5. **Apply smallest sufficient fix**: update POM, upgrade the specific plugin, or adjust Maven/JDK; avoid upgrading everything at once.
+6. **Verify**: run the same command with `VERBOSE`, confirm the warning vanished or is accounted for, and confirm tests/packaging/app remain valid.
+7. **Run version matrix** if targeting a major Maven/JDK upgrade.
+8. **Review exclusions/suppression**: if `NONE` or `excludes` were used, set an expiry and removal plan.
+9. **Record conclusion**: fixed version, CI results, remaining warnings, and accepted risks if any.
 
-Một warning có thể được xếp lịch sửa nếu plugin vẫn chạy tốt và team chưa chuyển Maven major. Nhưng **không nên xem warning là vĩnh viễn vô hại**: Plugin Validation tồn tại để báo trước các hành vi có thể gãy ở bản Maven tương lai.
+A warning can be scheduled for remediation if the plugin still runs properly and the team is not migrating Maven majors yet. However, **never treat warnings as permanently harmless**: Plugin Validation exists to warn early about behaviors that may break in future Maven versions.
 
-## 16. Những hiểu lầm cần tránh
+## 16. Misconceptions to Avoid
 
-**“`BUILD SUCCESS` nghĩa không có vấn đề tương thích.”** Sai: plugin validation có thể cảnh báo dù build hiện tại vẫn hoàn tất.
+**"`BUILD SUCCESS` means zero compatibility issues."** False: plugin validation can emit warnings even while the current build completes.
 
-**“Mọi `[WARNING]` trong Maven đều là Plugin Validation.”** Sai: có POM validation, compiler warning, metadata/repository warning và nhiều nguồn khác.
+**"Every `[WARNING]` in Maven is Plugin Validation."** False: there are POM validation, compiler warnings, metadata/repository warnings, and many other sources.
 
-**“Plugin validation warning nghĩa là plugin chắc chắn lỗi ở Maven 4.”** Sai: cảnh báo chỉ báo rủi ro do cơ chế kiểm tra phát hiện, không phải phép thử đầy đủ với mọi version.
+**"A plugin validation warning means the plugin will definitely crash in Maven 4."** False: warnings indicate risks detected by validation checks, not an exhaustive test across every version.
 
-**“Không có warning ở INLINE nghĩa là không có External issues.”** Sai: chế độ này mặc định không liệt kê đầy đủ External issues.
+**"No warnings in `INLINE` means no External issues."** False: default `INLINE` mode does not print full External issues.
 
-**“Bật VERBOSE sẽ fail build nếu có warning.”** Sai: VERBOSE là **độ chi tiết báo cáo**, không phải chính sách fail-on-warning.
+**"Enabling `VERBOSE` fails the build if warnings exist."** False: `VERBOSE` is **reporting verbosity**, not a fail-on-warning policy.
 
-**“Đặt `maven.plugin.validation=NONE` trong POM để sửa lỗi.”** Sai: property điều khiển validation không phải POM property được hỗ trợ và NONE chỉ che hiển thị.
+**"Setting `maven.plugin.validation=NONE` in the POM fixes the error."** False: validation control is not a supported POM property, and `NONE` only hides display.
 
-**“Thêm dependency vào `dependencyManagement` của ứng dụng sẽ sửa Maven plugin dùng Maven Core sai scope.”** Sai: đó là vấn đề plugin implementation.
+**"Adding a dependency to the app's `dependencyManagement` fixes a Maven plugin scoping Maven Core wrongly."** False: that is a plugin implementation issue.
 
-**“`maven.compiler.release=17` làm Maven chạy bằng JDK 17.”** Sai: cần kiểm tra `mvn --version` và toolchain.
+**"`maven.compiler.release=17` makes Maven run on JDK 17."** False: check `mvn --version` and toolchains.
 
-**“Nâng plugin lên bản lớn nhất luôn là cách tốt nhất.”** Sai: major plugin có thể yêu cầu Maven/JDK cao hơn.
+**"Upgrading a plugin to the highest number is always best."** False: major plugin releases may require newer Maven/JDK versions.
 
-**“Duplicate plugin declaration chỉ là warning không quan trọng.”** Sai: POM model validation mới có thể biến nó thành lỗi dừng build; nên gộp entry trùng.
+**"Duplicate plugin declaration is just a harmless warning."** False: newer POM model validation can turn it into a build-breaking error; merge duplicate entries.
 
-**“Nếu plugin không được khai báo trong POM thì Maven không dùng nó.”** Sai: packaging/lifecycle binding hoặc parent có thể đưa plugin vào build.
+**"If a plugin isn't declared in the POM, Maven doesn't use it."** False: packaging/lifecycle bindings or parents can bring plugins into the build.
 
-**“Một lần chạy `mvn validate` kiểm chứng mọi plugin.”** Sai: plugin chỉ dùng ở phase test/package/verify có thể chưa được thực thi.
+**"One `mvn validate` run tests every plugin."** False: plugins used only in `test`/`package`/`verify` may not execute yet.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-**Bài 1 — Baseline.** Dựng project mục 8, chạy `mvn -B -ntp -Dmaven.plugin.validation=VERBOSE clean verify` và `java -cp target/classes vn.example.plugincheck.Main`. Xác nhận stdout của chương trình là **Plugin compatibility OK: 5**.
+**Exercise 1 — Baseline.** Set up the Section 8 project, run `mvn -B -ntp -Dmaven.plugin.validation=VERBOSE clean verify` and `java -cp target/classes vn.example.plugincheck.Main`. Confirm program stdout is **Plugin compatibility OK: 5**.
 
-**Bài 2 — Đọc version plugin.** Chạy `help:effective-pom` và `help:describe` cho Compiler Plugin, xác nhận version `3.13.0` và đọc các parameter của goal `compile`.
+**Exercise 2 — Inspect plugin version.** Run `help:effective-pom` and `help:describe` for Compiler Plugin, confirm version `3.13.0`, and read parameters of the `compile` goal.
 
-**Bài 3 — Phân loại cảnh báo.** Với một log giả định có hai cảnh báo “deprecated goal” và “plugin uses deprecated Maven API”, chỉ ra cái nào nhóm dự án sửa bằng POM, cái nào phải do plugin maintainer sửa trước.
+**Exercise 3 — Classify warnings.** Given a hypothetical log with two warnings—"deprecated goal" and "plugin uses deprecated Maven API"—identify which the project team fixes via the POM and which the plugin maintainer must fix upstream.
 
-**Bài 4 — Mức log.** So sánh `INLINE`, `BRIEF`, `VERBOSE` trong dự án có plugin thực sự phát cảnh báo. Giải thích vì sao không thấy warning ở mode mặc định không chứng minh mọi plugin sạch.
+**Exercise 4 — Log levels.** Compare `INLINE`, `BRIEF`, and `VERBOSE` in a project whose plugins actually emit warnings. Explain why zero warnings in default mode does not prove all plugins are clean.
 
-**Bài 5 — Kiểm tra Java.** So `java -version`, `mvn --version` và `maven.compiler.release`. Nêu trường hợp Java target 17 không đồng nghĩa Maven chạy trên JDK 17.
+**Exercise 5 — Check Java.** Compare `java -version`, `mvn --version`, and `maven.compiler.release`. Explain a scenario where Java target 17 does not mean Maven runs on JDK 17.
 
-**Bài 6 — Duplicate plugin.** Trong project thử nghiệm **có backup**, cố ý khai báo trùng Compiler Plugin ở cùng `build/plugins`, quan sát warning/error tùy Maven version rồi gộp đúng một entry; không làm trên nhánh production.
+**Exercise 6 — Duplicate plugin.** In a **backed-up** test project, intentionally declare Compiler Plugin twice in the same `build/plugins`, observe the warning/error depending on Maven version, then merge back into a single entry; never do this on a production branch.
 
-**Bài 7 — Maven 4.** Dùng ma trận CI có Maven 3 ổn định và Maven 4 RC đã lựa chọn, pin plugin versions phù hợp từng nhánh; ghi lại mọi Internal/External issues trước khi quyết định nâng cấp chính thức.
+**Exercise 7 — Maven 4.** Use a CI matrix with stable Maven 3 and a chosen Maven 4 RC, pinning branch-appropriate plugin versions; log all Internal/External issues before deciding on an official upgrade.
 
-### Tóm tắt
+### Summary
 
-**Đọc plugin validation theo ba câu hỏi:** (1) Maven/Java/plugin version nào đang chạy? (2) vấn đề thuộc **cấu hình dự án (Internal)** hay **bản thân plugin (External)**? (3) sửa ở POM, cập nhật plugin hay thay đổi môi trường/runtime? Bật **`-Dmaven.plugin.validation=VERBOSE`** để thấy nhiều chi tiết hơn, nhưng nhớ rằng đó là **chế độ báo cáo**, không phải cách sửa lỗi.
+**Read plugin validation through three questions:** (1) Which Maven/Java/plugin versions are running? (2) Does the issue belong to **project configuration (Internal)** or **the plugin itself (External)**? (3) Should the fix go in the POM, a plugin upgrade, or the runtime/environment? Enable **`-Dmaven.plugin.validation=VERBOSE`** to surface more detail, keeping in mind it is a **reporting mode**, not a fix.
 
-Một quy trình tương thích đáng tin luôn có **plugin versions được kiểm soát, System Requirements đúng bản, test thực tế và ma trận Maven/JDK cho lần nâng cấp**. Cảnh báo cần được hiểu và xử lý theo đúng nơi gây ra, không nên chỉ che đi để build trông sạch.
+A trustworthy compatibility process always relies on **controlled plugin versions, version-matched System Requirements, real tests, and a Maven/JDK upgrade matrix**. Warnings should be understood and resolved at their source rather than hidden to make logs look clean.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Apache Maven — Plugin Validation](https://maven.apache.org/guides/plugins/validation/)
 - [Apache Maven — Starting with Maven 4](https://maven.apache.org/guides/mini/guide-migration-to-mvn4.html)

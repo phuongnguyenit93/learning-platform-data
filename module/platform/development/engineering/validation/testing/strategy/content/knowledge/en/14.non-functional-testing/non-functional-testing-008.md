@@ -1,650 +1,650 @@
-# Xác định yêu cầu và phạm vi kiểm tra khả năng truy cập
+# Defining Accessibility Testing Requirements and Scope
 
-Trong module `VALIDATION_TESTING_STRATEGY`, kiểm thử khả năng truy cập (accessibility testing, thường viết tắt là a11y testing) xác nhận rằng người dùng có thể nhận biết thông tin, điều hướng, hiểu và sử dụng sản phẩm trong những điều kiện và cách tương tác khác nhau, bao gồm cả khi họ sử dụng công nghệ hỗ trợ. Khả năng truy cập là một thuộc tính chất lượng của sản phẩm, đồng thời ảnh hưởng trực tiếp đến khả năng hoàn thành các công việc nghiệp vụ.
+Within the `VALIDATION_TESTING_STRATEGY` module, accessibility testing (often abbreviated as a11y testing) verifies that users can perceive information, navigate, understand, and use a product across diverse conditions and interaction modes, including when using assistive technology. Accessibility is a product quality attribute and directly affects whether users can complete business tasks.
 
-Không thể xác định phạm vi kiểm tra chỉ bằng cách chạy một công cụ quét trên trang web. Công cụ tự động có thể phát hiện một số lỗi về cấu trúc, nhãn, tương phản hoặc thuộc tính, nhưng khó đánh giá đầy đủ ý nghĩa nội dung, thứ tự đọc, khả năng thao tác bằng bàn phím, trải nghiệm với trình đọc màn hình và tính dễ hiểu của quy trình. Phạm vi kiểm tra cần được xây dựng từ yêu cầu, người dùng, hành trình quan trọng, nền tảng hỗ trợ, tiêu chuẩn áp dụng và mức rủi ro.
+Scope cannot be defined merely by running a scanning tool against a web page. Automated tools detect certain structural, label, contrast, or attribute errors, yet struggle to judge content meaning, reading order, keyboard operability, screen-reader experience, and workflow clarity. Testing scope must be built from requirements, users, critical journeys, supported platforms, applicable standards, and risk levels.
 
-Bài học này trình bày cách xác định yêu cầu khả năng truy cập, lựa chọn tiêu chuẩn và mức phù hợp, xác định hành trình và thành phần cần kiểm tra, phân bổ kiểm thử tự động và thủ công, chọn công nghệ hỗ trợ, xác định bằng chứng và ghi nhận rủi ro còn lại. Mục tiêu là chuyển kỳ vọng về khả năng truy cập thành các điều kiện có thể xác minh và một phạm vi kiểm thử phù hợp với sản phẩm.
+This lesson presents how to define accessibility requirements, select applicable standards and conformance levels, identify journeys and components to test, balance automated and manual testing, select assistive technologies, specify evidence, and document residual risks. The aim is turning accessibility expectations into verifiable conditions and a test scope matched to the product.
 
-## 1. Hiểu khả năng truy cập và mục tiêu kiểm thử
+## 1. Understanding Accessibility and Testing Goals
 
-### 1.1. Khả năng truy cập là gì?
+### 1.1. What Is Accessibility?
 
-Khả năng truy cập (accessibility) là mức độ một sản phẩm, dịch vụ hoặc nội dung có thể được nhận biết, hiểu và sử dụng bởi nhiều người, bao gồm người có khuyết tật hoặc có nhu cầu tiếp cận khác nhau. Nhu cầu đó có thể liên quan đến thị giác, thính giác, vận động, lời nói, nhận thức, học tập hoặc thần kinh; cũng có thể xuất hiện tạm thời hoặc theo bối cảnh.
+Accessibility is the extent to which a product, service, or content can be perceived, understood, and used by diverse people, including people with disabilities or varied access needs. Those needs may involve vision, hearing, motor control, speech, cognition, learning, or neurology; they may also be temporary or situational.
 
-Ví dụ:
+Examples:
 
-- Người mù có thể dùng trình đọc màn hình để nghe tên, vai trò, trạng thái và nội dung của điều khiển.
-- Người thị lực kém có thể phóng to văn bản hoặc tăng độ tương phản mà vẫn đọc và thao tác được.
-- Người hạn chế vận động có thể sử dụng bàn phím hoặc công tắc thay cho chuột và thao tác chạm phức tạp.
-- Người điếc hoặc nghe kém có thể tiếp cận nội dung video qua phụ đề và nội dung âm thanh qua bản chép lời phù hợp.
-- Người có khó khăn về nhận thức có thể cần ngôn ngữ rõ ràng, bố cục nhất quán, hướng dẫn dễ hiểu và thông báo lỗi cụ thể.
-- Người nhạy cảm với chuyển động có thể cần giảm hoạt ảnh hoặc tránh nội dung nhấp nháy gây khó chịu.
+- Blind users can use screen readers to hear control names, roles, states, and content.
+- Low-vision users can zoom text or raise contrast while still reading and interacting cleanly.
+- Motor-impaired users can use keyboards or switch devices instead of mice and complex touch gestures.
+- Deaf or hard-of-hearing users can access video content via captions and audio content via transcripts.
+- Users with cognitive challenges may need plain language, consistent layouts, clear instructions, and specific error messages.
+- Motion-sensitive users may need reduced animations or avoidance of distracting flashing content.
 
-Khả năng truy cập không chỉ phục vụ một nhóm nhỏ. Tính năng như phụ đề có ích trong môi trường ồn; điều hướng bằng bàn phím có ích khi thiết bị trỏ không hoạt động; nội dung rõ ràng có ích khi người dùng đang căng thẳng hoặc sử dụng màn hình nhỏ.
+Accessibility does not serve only a small niche. Features like captions help in noisy rooms; keyboard navigation helps when a pointing device breaks; clear copy helps users under stress or on tiny screens.
 
-### 1.2. Mục tiêu của kiểm thử khả năng truy cập
+### 1.2. Goals of Accessibility Testing
 
-Kiểm thử cần trả lời những câu hỏi thực tế:
+Testing must answer practical questions:
 
-- Người dùng có thể tìm và nhận biết thông tin quan trọng không?
-- Có thể điều hướng và hoàn thành tác vụ bằng phương thức tương tác được hỗ trợ không?
-- Công nghệ hỗ trợ có thể hiểu tên, vai trò, giá trị, trạng thái và thứ tự nội dung không?
-- Thông báo, lỗi và trạng thái thay đổi có được truyền đạt không?
-- Nội dung có thể được đọc và hiểu ở kích thước, độ tương phản và bố cục phù hợp không?
-- Người dùng có đủ thời gian và cách xử lý khi phiên hoặc nội dung tự thay đổi không?
-- Các hành trình quan trọng có thể hoàn thành mà không bị chặn bởi một lỗi truy cập không?
+- Can users find and perceive vital information?
+- Can they navigate and finish tasks with supported interaction methods?
+- Can assistive technologies interpret names, roles, values, states, and content order?
+- Are notifications, errors, and state changes communicated?
+- Can content be read and understood at required sizes, contrast, and layouts?
+- Do users have enough time and control when sessions expire or content auto-updates?
+- Can critical journeys complete without being blocked by an access barrier?
 
-Một trang có màu sắc đẹp hoặc vượt qua công cụ quét chưa chắc đã truy cập được. Cần kiểm tra khả năng hoàn thành công việc thực tế, ví dụ đăng ký, tìm kiếm, đặt hàng, thanh toán, gửi biểu mẫu hoặc xem báo cáo.
+An attractive page or a clean automated scan does not guarantee accessibility. Test actual task completion—such as registering, searching, ordering, paying, submitting forms, or viewing reports.
 
-### 1.3. Khả năng truy cập là yêu cầu sản phẩm, không chỉ là công việc giao diện
+### 1.3. Accessibility Is a Product Requirement, Not Just Frontend Work
 
-Lỗi truy cập có thể nằm ở nhiều lớp:
+Accessibility defects can stem from many layers:
 
-| Lớp | Ví dụ vấn đề | Hướng kiểm tra |
+| Layer | Example issue | Verification approach |
 |---|---|---|
-| Nội dung | Hướng dẫn khó hiểu, hình ảnh thiếu mô tả thay thế | Rà soát nội dung và ngữ cảnh |
-| Thiết kế | Tương phản thấp, thông tin chỉ dùng màu sắc | Kiểm tra thị giác và quy tắc thiết kế |
-| Giao diện | Điều khiển không có tên truy cập, focus bị mất | Kiểm thử DOM/accessibility tree và công nghệ hỗ trợ |
-| Tương tác | Không thể dùng bàn phím hoặc thao tác chạm | Kiểm thử bằng các phương thức nhập liệu |
-| Logic nghiệp vụ | CAPTCHA không có cách thay thế, timeout không thể gia hạn | Rà soát quy trình và chính sách |
-| Dữ liệu | Trạng thái hoặc lỗi không được thông báo cho công nghệ hỗ trợ | Kiểm tra cập nhật và thông báo trạng thái |
-| Nền tảng | Ứng dụng không tương thích với trình đọc màn hình trên thiết bị hỗ trợ | Kiểm thử trên tổ hợp thiết bị và công nghệ hỗ trợ |
+| Content | Confusing instructions, images missing alt text | Content and context review |
+| Design | Low contrast, information conveyed by color alone | Visual and design-rule inspection |
+| Interface | Controls missing accessible names, lost focus | DOM/accessibility tree and assistive-tech checks |
+| Interaction | Unusable by keyboard or touch | Input-method testing |
+| Business logic | CAPTCHA lacking accessible alternatives, unextendable timeouts | Workflow and policy review |
+| Data | Statuses or errors not announced to assistive tech | Dynamic update and status-announcement checks |
+| Platform | App incompatible with screen readers on supported devices | Testing across device and assistive-tech matrix |
 
-Vì vậy, yêu cầu khả năng truy cập cần được xem xét từ phân tích, thiết kế, nội dung, phát triển, kiểm thử và vận hành.
+Therefore, accessibility requirements belong across analysis, design, content, development, testing, and operations.
 
-## 2. Xác định tiêu chuẩn và mức yêu cầu áp dụng
+## 2. Selecting Applicable Standards and Conformance Levels
 
-### 2.1. WCAG và bốn nguyên tắc nền tảng
+### 2.1. WCAG and the Four Core Principles
 
-Web Content Accessibility Guidelines (WCAG) của W3C là bộ hướng dẫn phổ biến để đánh giá khả năng truy cập nội dung web. WCAG tổ chức tiêu chí theo bốn nguyên tắc, thường được gọi là POUR:
+The W3C Web Content Accessibility Guidelines (WCAG) are widely used for evaluating web content accessibility. WCAG organizes criteria around four principles, often called POUR:
 
-- **Perceivable – Có thể nhận biết:** thông tin và thành phần giao diện phải được trình bày theo cách người dùng có thể nhận biết.
-- **Operable – Có thể thao tác:** các thành phần và điều hướng phải có thể sử dụng được.
-- **Understandable – Có thể hiểu:** thông tin và cách vận hành giao diện phải dễ hiểu, có thể dự đoán.
-- **Robust – Tương thích bền vững:** nội dung phải được diễn giải đáng tin cậy bởi trình duyệt và công nghệ hỗ trợ hiện tại cũng như tương lai.
+- **Perceivable:** information and UI components must be presented in ways users can perceive.
+- **Operable:** UI components and navigation must be operable.
+- **Understandable:** information and UI operation must be clear and predictable.
+- **Robust:** content must be reliably interpreted by current and future browsers and assistive technologies.
 
-Bốn nguyên tắc này giúp nhóm phân loại yêu cầu và phát hiện khoảng trống. Chúng không thay thế việc đọc tiêu chí thành công cụ thể trong phiên bản WCAG được dự án lựa chọn.
+These four principles help teams categorize requirements and catch gaps. They do not replace reading specific success criteria in the WCAG version chosen by the project.
 
-### 2.2. Chọn phiên bản và mức phù hợp
+### 2.2. Choosing the Right Version and Conformance Level
 
-WCAG có các phiên bản và mức phù hợp. Các mức A, AA và AAA biểu thị mức yêu cầu tăng dần. Trong nhiều dự án web, WCAG 2.2 mức AA được dùng làm mục tiêu phổ biến, nhưng mục tiêu thực tế phải được xác định theo luật, hợp đồng, chính sách tổ chức, thị trường và phạm vi sản phẩm.
+WCAG defines versions and conformance levels. Levels A, AA, and AAA indicate rising strictness. Across many web projects, WCAG 2.2 Level AA serves as a common target, though actual targets must align with laws, contracts, organizational policies, markets, and product scope.
 
-- **Level A:** các tiêu chí nền tảng nhằm loại bỏ những rào cản nghiêm trọng.
-- **Level AA:** bổ sung các tiêu chí thường được dùng làm mục tiêu phù hợp thực tế cho nhiều sản phẩm.
-- **Level AAA:** mức cao hơn với yêu cầu chặt hơn; không phải lúc nào cũng khả thi hoặc áp dụng đồng đều cho toàn bộ nội dung.
+- **Level A:** baseline criteria removing severe barriers.
+- **Level AA:** adds criteria commonly used as practical targets for most products.
+- **Level AAA:** stricter criteria; not always feasible or uniformly applicable across all content.
 
-Không nên tự tuyên bố sản phẩm “đạt WCAG” nếu chưa xác định phiên bản, mức, phạm vi trang hoặc luồng, cách đánh giá và các ngoại lệ được chấp nhận. Nếu sản phẩm chịu điều chỉnh bởi một quy định cụ thể, cần xác nhận chính xác tiêu chuẩn và phiên bản được viện dẫn với bộ phận pháp lý hoặc người có thẩm quyền.
+Do not declare a product "WCAG compliant" without specifying the version, conformance level, page or flow scope, evaluation method, and accepted exceptions. If governed by specific regulations, confirm the exact referenced standard and version with legal or authorized decision makers.
 
-WCAG được thiết kế cho nội dung web. Ứng dụng native, tài liệu PDF, kiosk, thiết bị nhúng hoặc nội dung bên thứ ba có thể cần tiêu chuẩn, hướng dẫn nền tảng và phương pháp đánh giá bổ sung.
+WCAG targets web content. Native apps, PDFs, kiosks, embedded devices, or third-party content may require additional standards, platform guidelines, and evaluation methods.
 
-### 2.3. Chuyển tiêu chuẩn thành yêu cầu dự án
+### 2.3. Turning Standards into Project Requirements
 
-Không nên đưa toàn bộ danh sách tiêu chí vào mọi tính năng mà không xét ngữ cảnh. Hãy xác định:
+Do not apply every criterion blindly to every feature without context. Specify:
 
-1. Phiên bản hướng dẫn được áp dụng.
-2. Mức phù hợp mục tiêu.
-3. Loại sản phẩm và nền tảng trong phạm vi.
-4. Hành trình, trang, nội dung và thành phần được đánh giá.
-5. Tiêu chí nào áp dụng, không áp dụng hoặc cần đánh giá riêng.
-6. Bằng chứng cần có và người có thẩm quyền chấp nhận.
-7. Cách xử lý nội dung bên thứ ba hoặc ngoại lệ.
+1. Applicable guideline version.
+2. Target conformance level.
+3. In-scope product types and platforms.
+4. Journeys, pages, content, and components evaluated.
+5. Which criteria apply, do not apply, or need custom evaluation.
+6. Required evidence and approval authority.
+7. Handling of third-party content or exceptions.
 
-Ví dụ yêu cầu dự án:
+Example project requirements:
 
-| Thành phần yêu cầu | Nội dung minh họa |
+| Requirement item | Illustrative detail |
 |---|---|
-| Tiêu chuẩn | WCAG 2.2 |
-| Mục tiêu | Level AA cho phạm vi ứng dụng web đã xác định |
-| Nền tảng | Trình duyệt và thiết bị trong ma trận hỗ trợ |
-| Hành trình ưu tiên | Đăng nhập, tìm kiếm, đặt hàng, thanh toán, quản lý tài khoản |
-| Phương pháp | Quét tự động, rà soát thủ công, bàn phím, trình đọc màn hình và phóng to |
-| Bằng chứng | Danh sách tiêu chí, kết quả từng hành trình, lỗi và ảnh/chứng cứ phù hợp |
-| Ngoại lệ | Ghi rõ phạm vi, lý do, người phê duyệt và kế hoạch xử lý |
+| Standard | WCAG 2.2 |
+| Target | Level AA for defined web application scope |
+| Platforms | Browsers and devices in support matrix |
+| Priority journeys | Login, search, order placement, checkout, account management |
+| Methods | Automated scans, manual review, keyboard, screen readers, and zoom |
+| Evidence | Criteria checklist, per-journey results, defects, and supporting artifacts |
+| Exceptions | Document scope, rationale, approver, and remediation plan |
 
-Bảng này là ví dụ cách ghi yêu cầu, không phải tuyên bố rằng một cấu hình cụ thể phù hợp với mọi tổ chức.
+This table illustrates how to document requirements, not a claim that one configuration fits every organization.
 
-### 2.4. Phân biệt tuân thủ tiêu chuẩn và khả năng sử dụng thực tế
+### 2.4. Distinguishing Standards Conformance from Real Usability
 
-Đạt một tập tiêu chí kỹ thuật là cơ sở quan trọng nhưng không tự động bảo đảm trải nghiệm tốt cho mọi người. Một biểu mẫu có nhãn hợp lệ vẫn có thể dùng ngôn ngữ khó hiểu; một trang có thể điều hướng bằng bàn phím nhưng thứ tự focus gây nhầm lẫn; một biểu đồ có mô tả thay thế nhưng không cung cấp dữ liệu đủ ý nghĩa.
+Passing technical criteria is a vital baseline, yet does not automatically guarantee a good experience for everyone. A properly labeled form may still use baffling jargon; a keyboard-navigable page may still have a confusing focus order; a chart with alt text may omit meaningful data insights.
 
-Vì vậy, nên kết hợp:
+Therefore, combine:
 
-- Đánh giá theo tiêu chuẩn và tiêu chí thành công.
-- Kiểm thử hành trình và công việc thực tế.
-- Đánh giá bằng công nghệ hỗ trợ.
-- Phản hồi từ người dùng có nhu cầu truy cập khác nhau khi phù hợp.
+- Evaluation against standard success criteria.
+- Task and real-workflow testing.
+- Testing with assistive technologies.
+- Feedback from users with diverse access needs where feasible.
 
-## 3. Xác định người dùng, tác vụ và hành trình ưu tiên
+## 3. Identifying Users, Tasks, and Priority Journeys
 
-### 3.1. Bắt đầu từ công việc người dùng cần hoàn thành
+### 3.1. Starting from Jobs Users Need to Finish
 
-Xác định các tác nhân, mục tiêu và tác vụ quan trọng thay vì chỉ lập danh sách màn hình. Ví dụ với nền tảng thương mại điện tử:
+Identify key actors, goals, and tasks instead of merely listing screens. Example for an e-commerce platform:
 
-| Người dùng hoặc nhu cầu | Tác vụ | Rào cản cần tìm |
+| User or need | Task | Barriers to look for |
 |---|---|---|
-| Người dùng trình đọc màn hình | Tìm sản phẩm và đặt hàng | Thiếu tên điều khiển, thứ tự đọc sai, thông báo không được đọc |
-| Người dùng chỉ dùng bàn phím | Đăng nhập, chọn sản phẩm, thanh toán | Focus không nhìn thấy, điều khiển không nhận phím |
-| Người dùng phóng to nội dung | Đọc chi tiết và hoàn tất biểu mẫu | Nội dung tràn ngang, nút bị che hoặc chồng lấp |
-| Người dùng nghe kém | Xem video giới thiệu sản phẩm | Thiếu phụ đề hoặc thông tin chỉ truyền qua âm thanh |
-| Người dùng cần ngôn ngữ rõ ràng | Tạo tài khoản và xử lý lỗi | Hướng dẫn mơ hồ, thông báo không chỉ ra cách sửa |
-| Người dùng thiết bị di động | Duyệt và đặt hàng bằng thao tác chạm hoặc công nghệ hỗ trợ | Vùng chạm nhỏ, cử chỉ phức tạp, nhãn không phù hợp |
+| Screen-reader user | Find products and place orders | Missing control names, broken reading order, silent alerts |
+| Keyboard-only user | Log in, pick products, check out | Invisible focus, controls unreachable via keyboard |
+| Magnification user | Read details and finish forms | Horizontal overflow, obscured or overlapping buttons |
+| Hard-of-hearing user | Watch product intro videos | Missing captions or audio-only information |
+| Plain-language user | Create account and handle errors | Vague instructions, errors failing to explain fixes |
+| Mobile user | Browse and order via touch or assistive tech | Small tap targets, complex gestures, broken labels |
 
-Không nên giả định mọi người trong một nhóm có cùng cách sử dụng. Nhu cầu và công nghệ hỗ trợ rất đa dạng; ma trận kiểm thử cần tập trung vào các phương thức và rủi ro liên quan đến sản phẩm.
+Do not assume everyone in one group interacts identically. Needs and assistive tools vary widely; the test matrix should focus on interaction modes and risks relevant to the product.
 
-### 3.2. Chọn hành trình có hậu quả cao
+### 3.2. Selecting High-Consequence Journeys
 
-Ưu tiên các tác vụ mà người dùng cần hoàn thành để tiếp cận dịch vụ hoặc quyền lợi:
+Prioritize tasks users must finish to access services or benefits:
 
-- Đăng ký, đăng nhập và khôi phục tài khoản.
-- Tìm kiếm, lọc và đọc thông tin.
-- Đặt hàng, thanh toán và nhận xác nhận.
-- Gửi yêu cầu, tải tài liệu hoặc hoàn thành biểu mẫu.
-- Quản lý hồ sơ, quyền riêng tư và cài đặt.
-- Đặt lịch, hủy hoặc thay đổi dịch vụ.
-- Xem trạng thái, thông báo và báo cáo.
-- Liên hệ hỗ trợ hoặc xử lý sự cố.
+- Registration, login, and account recovery.
+- Searching, filtering, and reading information.
+- Ordering, paying, and receiving confirmation.
+- Submitting requests, uploading documents, or completing forms.
+- Managing profiles, privacy, and settings.
+- Scheduling, canceling, or changing services.
+- Viewing statuses, notifications, and reports.
+- Contacting support or resolving issues.
 
-Một lỗi trên trang đăng nhập hoặc thanh toán có thể chặn toàn bộ hành trình. Vì vậy, ưu tiên theo mức độ ảnh hưởng đến khả năng hoàn thành công việc, tần suất sử dụng, mức nhạy cảm của dữ liệu và khả năng có phương án thay thế.
+A defect on login or checkout can block the entire journey. Prioritize by impact on task completion, usage frequency, data sensitivity, and availability of alternatives.
 
-### 3.3. Xác định các trạng thái của mỗi hành trình
+### 3.3. Covering All States of Each Journey
 
-Với từng tác vụ, kiểm tra cả:
+For each task, inspect:
 
-- Trạng thái ban đầu và điều kiện truy cập.
-- Luồng thành công.
-- Dữ liệu không hợp lệ và lỗi xác thực.
-- Trạng thái tải, chờ hoặc xử lý bất đồng bộ.
-- Kết quả rỗng hoặc không có dữ liệu.
-- Cảnh báo, xác nhận và hộp thoại.
-- Trạng thái lỗi và cách khôi phục.
-- Phiên hết hạn hoặc nội dung tự cập nhật.
-- Kết quả hoàn tất và bằng chứng xác nhận.
+- Initial state and access conditions.
+- Happy path.
+- Invalid data and validation errors.
+- Loading, waiting, or async processing states.
+- Empty results or no-data states.
+- Alerts, confirmations, and dialogs.
+- Error states and recovery paths.
+- Session timeouts or auto-updating content.
+- Completion outcomes and confirmation evidence.
 
-Ví dụ, biểu mẫu đăng ký không chỉ cần kiểm tra trường nhập. Cần xác nhận người dùng có thể tìm lỗi, hiểu cách sửa, giữ lại dữ liệu hợp lệ và biết khi nào đăng ký hoàn tất.
+For example, a registration form requires more than testing empty inputs. Verify users can locate errors, understand fixes, retain valid entries, and tell when registration succeeded.
 
-### 3.4. Xác định nội dung ngoài giao diện chính
+### 3.4. Identifying Content Beyond Main Web UI
 
-Phạm vi khả năng truy cập có thể cần bao gồm:
+Accessibility scope may need to cover:
 
-- Email và thông báo giao dịch.
-- Tệp PDF, hóa đơn, báo cáo và tài liệu tải xuống.
-- Video, âm thanh, phụ đề và bản chép lời.
-- Biểu đồ, bản đồ, canvas hoặc nội dung trực quan.
-- CAPTCHA, widget và nội dung nhúng của bên thứ ba.
-- Nội dung trợ giúp, hướng dẫn và trang lỗi.
-- Thông báo hệ thống và nội dung được tạo động.
+- Transactional emails and notifications.
+- PDFs, invoices, reports, and downloadable documents.
+- Video, audio, captions, and transcripts.
+- Charts, maps, canvases, or visual content.
+- CAPTCHAs, widgets, and embedded third-party content.
+- Help docs, guides, and error pages.
+- System alerts and dynamically generated content.
 
-Không nên chỉ kiểm tra các trang HTML chính nếu người dùng cần tải và đọc tài liệu hoặc tương tác với thành phần nhúng để hoàn thành công việc.
+Do not test only primary HTML pages if users must download documents or interact with embedded widgets to finish work.
 
-## 4. Xác định các nhóm tiêu chí cần kiểm tra
+## 4. Identifying Criterion Groups to Test
 
-Các tiêu chí cụ thể phụ thuộc phiên bản và mức WCAG được chọn. Những nhóm dưới đây giúp lập phạm vi ban đầu; khi đánh giá tuân thủ, cần đối chiếu tiêu chí thành công chính thức và điều kiện áp dụng.
+Exact criteria depend on the selected WCAG version and level. The groups below guide initial scoping; for formal conformance, verify against official success criteria and applicability conditions.
 
-### 4.1. Khả năng nhận biết nội dung
+### 4.1. Perceivable Content
 
-Kiểm tra xem thông tin có thể được nhận biết qua nhiều cách hay không:
+Check whether information can be perceived through multiple senses:
 
-- Hình ảnh mang thông tin có văn bản thay thế phù hợp với mục đích.
-- Hình ảnh trang trí được công nghệ hỗ trợ bỏ qua khi thích hợp.
-- Video có phụ đề cho lời thoại và âm thanh quan trọng.
-- Nội dung âm thanh có bản chép lời phù hợp.
-- Thông tin không chỉ được truyền bằng màu sắc, hình dạng, vị trí hoặc âm thanh.
-- Màu chữ và nền đạt yêu cầu tương phản áp dụng.
-- Nội dung vẫn đọc được khi phóng to hoặc thay đổi khoảng cách văn bản trong điều kiện được yêu cầu.
-- Nội dung đa phương tiện có điều khiển phù hợp và không tự phát âm thanh gây cản trở.
-- Biểu đồ và nội dung trực quan có cách trình bày tương đương để hiểu dữ liệu.
+- Meaningful images carry purpose-appropriate alt text.
+- Decorative images are properly ignored by assistive technology.
+- Videos include captions for dialogue and key sounds.
+- Audio content includes accurate transcripts.
+- Information is not conveyed solely via color, shape, location, or sound.
+- Text and UI controls meet applicable contrast ratios.
+- Content remains readable when zoomed or with adjusted text spacing per criteria.
+- Media includes accessible controls and avoids disruptive auto-play audio.
+- Charts and visuals offer equivalent ways to grasp the data.
 
-Ví dụ: trường bắt buộc không chỉ được đánh dấu bằng viền đỏ; cần có nhãn hoặc thông báo thể hiện rõ trường đó bắt buộc.
+Example: required fields must not rely solely on a red border; add text labels or semantic indicators making the requirement explicit.
 
-### 4.2. Khả năng thao tác
+### 4.2. Operable Interactions
 
-Kiểm tra người dùng có thể điều khiển và điều hướng:
+Check whether users can control and navigate:
 
-- Mọi chức năng cần thiết có thể thực hiện bằng bàn phím nếu tiêu chuẩn yêu cầu.
-- Không có bẫy bàn phím khiến focus không thể thoát.
-- Thứ tự focus hợp lý và theo trình tự nội dung.
-- Focus nhìn thấy rõ khi điều hướng.
-- Thành phần không bị che khuất bởi header, dialog hoặc vùng cố định.
-- Có đủ thời gian thao tác hoặc cơ chế gia hạn khi cần.
-- Chuyển động, nhấp nháy hoặc cập nhật tự động có thể dừng, tạm dừng hoặc kiểm soát theo yêu cầu.
-- Vùng thao tác có kích thước và khoảng cách phù hợp theo tiêu chí áp dụng.
-- Cử chỉ phức tạp có phương thức thay thế khi cần.
+- All required functionality works via keyboard where standards apply.
+- No keyboard traps prevent focus from escaping.
+- Focus order makes sense and follows content sequence.
+- Focus indicator stays clearly visible while navigating.
+- Elements are not obscured by sticky headers, dialogs, or overlays.
+- Sufficient time or extension mechanisms exist where needed.
+- Motion, blinking, or auto-updates can be paused, stopped, or controlled per criteria.
+- Touch targets meet size and spacing criteria where applicable.
+- Complex gestures offer simple alternatives when required.
 
-Ví dụ: người dùng phải có thể mở menu, chọn sản phẩm, thay đổi số lượng, gửi biểu mẫu và đóng hộp thoại chỉ bằng bàn phím.
+Example: users must be able to open menus, pick products, change quantities, submit forms, and close dialogs using only a keyboard.
 
-### 4.3. Khả năng hiểu
+### 4.3. Understandable Content and Behavior
 
-Kiểm tra nội dung và cách vận hành có nhất quán:
+Check clarity and consistency of content and operation:
 
-- Ngôn ngữ chính của trang hoặc phần nội dung được khai báo phù hợp.
-- Ngôn ngữ của đoạn khác biệt được nhận biết khi cần.
-- Nhãn, hướng dẫn và tên điều khiển rõ ràng.
-- Điều hướng và cách đặt tên nhất quán.
-- Khi nhập sai, lỗi được xác định và mô tả bằng văn bản.
-- Có gợi ý sửa lỗi khi phù hợp.
-- Thao tác có hậu quả quan trọng có thể được xem lại, xác nhận hoặc đảo ngược theo tiêu chí áp dụng.
-- Thành phần có cách vận hành có thể dự đoán.
+- Primary page or content language is properly declared.
+- Inline language changes are marked where needed.
+- Labels, instructions, and control names are clear.
+- Navigation and naming stay consistent.
+- Invalid inputs are identified and described in text.
+- Error-fix suggestions are provided when appropriate.
+- High-consequence actions allow review, confirmation, or reversal per criteria.
+- Components behave predictably.
 
-Ví dụ: thông báo “Không hợp lệ” chưa đủ nếu không chỉ ra trường nào sai và cách khắc phục.
+Example: "Invalid input" is insufficient without identifying which field failed and how to fix it.
 
-### 4.4. Tương thích với công nghệ hỗ trợ
+### 4.4. Compatibility with Assistive Technology
 
-Kiểm tra cấu trúc và ngữ nghĩa mà trình duyệt hoặc nền tảng cung cấp cho công nghệ hỗ trợ:
+Check structure and semantics exposed by browsers or platforms to assistive tools:
 
-- Thành phần có tên truy cập (accessible name) phù hợp.
-- Vai trò (role) và trạng thái được công bố chính xác.
-- Quan hệ giữa nhãn, mô tả, nhóm trường và lỗi được thể hiện.
-- Thứ tự đọc có ý nghĩa.
-- Tiêu đề và landmark giúp điều hướng.
-- Thông báo trạng thái động được công bố khi cần.
-- Nội dung tùy chỉnh có semantics phù hợp.
-- Các thay đổi trong DOM hoặc accessibility tree không làm mất trạng thái focus hoặc thông tin quan trọng.
+- Controls expose proper accessible names.
+- Roles and states are announced accurately.
+- Relationships across labels, descriptions, field groups, and errors are exposed.
+- Reading order is meaningful.
+- Headings and landmarks aid navigation.
+- Dynamic status updates are announced when needed.
+- Custom components supply proper semantics.
+- DOM or accessibility-tree updates do not lose focus or vital context.
 
-Không nên thêm ARIA chỉ để làm cho một công cụ quét hết cảnh báo. Ưu tiên phần tử HTML ngữ nghĩa sẵn có; dùng ARIA khi cần và kiểm tra bằng công nghệ hỗ trợ thực tế.
+Do not sprinkle ARIA merely to silence automated scanner warnings. Prefer native semantic HTML; use ARIA only when necessary and test with real assistive technologies.
 
-## 5. Xác định phạm vi theo thành phần giao diện
+## 5. Scoping by UI Component
 
-Một số thành phần có rủi ro truy cập cao vì chứa nhiều tương tác hoặc trạng thái.
+Certain components carry high accessibility risk due to rich interactions or dynamic states.
 
-### 5.1. Điều hướng, menu và liên kết
+### 5.1. Navigation, Menus, and Links
 
-Kiểm tra:
+Verify:
 
-- Liên kết có tên mô tả mục tiêu.
-- Menu có thể mở, đóng và điều hướng bằng phương thức được hỗ trợ.
-- Trạng thái mở/đóng được công bố.
-- Focus đi vào và ra khỏi menu hợp lý.
-- Liên kết bỏ qua nội dung lặp (skip link) hoạt động khi cần.
-- Cấu trúc heading và landmark giúp điều hướng.
-- Liên kết không chỉ được phân biệt bằng màu nếu không đáp ứng tiêu chí.
+- Links carry descriptive destination names.
+- Menus open, close, and navigate via supported input methods.
+- Open/closed states are announced.
+- Focus enters and exits menus logically.
+- Skip links work where needed.
+- Heading and landmark hierarchy supports navigation.
+- Links are not distinguished by color alone unless meeting criteria.
 
-### 5.2. Biểu mẫu
+### 5.2. Forms
 
-Kiểm tra:
+Verify:
 
-- Mỗi trường có nhãn được liên kết đúng.
-- Hướng dẫn và định dạng kỳ vọng được công bố.
-- Trường bắt buộc được nhận biết bằng văn bản hoặc semantics.
-- Lỗi được gắn với trường và được công bố.
-- Khi submit thất bại, focus hoặc thông báo giúp người dùng tìm vị trí cần sửa.
-- Dữ liệu hợp lệ không bị mất không cần thiết.
-- Nhóm trường có tên và quan hệ rõ ràng.
-- Captcha hoặc xác minh có phương án tiếp cận phù hợp.
-- Không yêu cầu nhập lại thông tin đã cung cấp nếu tiêu chí áp dụng hạn chế điều đó.
+- Every field has a properly associated label.
+- Instructions and expected formats are announced.
+- Required fields are identified in text or semantics.
+- Errors associate with fields and announce cleanly.
+- On failed submission, focus or alerts guide users to errors.
+- Valid entered values are preserved rather than wiped unnecessarily.
+- Field groups have clear names and relationships.
+- CAPTCHAs or verification checks offer accessible alternatives.
+- Previously supplied data is not unnecessarily re-requested when restricted by criteria.
 
-### 5.3. Dialog, modal và popover
+### 5.3. Dialogs, Modals, and Popovers
 
-Kiểm tra:
+Verify:
 
-- Khi mở, tên và vai trò được công bố.
-- Focus được chuyển vào vùng tương tác phù hợp.
-- Người dùng có thể thao tác và đóng bằng phương thức được hỗ trợ.
-- Focus được trả về vị trí hợp lý khi đóng.
-- Nội dung nền được xử lý đúng khi dialog là modal.
-- Không có focus ẩn phía sau hoặc bị giữ ngoài ý muốn.
-- Nội dung không bị che khuất khi phóng to.
+- On open, title and role are announced.
+- Focus moves inside the interactive region appropriately.
+- Users can operate and dismiss via supported methods.
+- Focus returns to a logical trigger element on close.
+- Background content is inert/suppressed while modal is open.
+- Focus never leaks behind or stays trapped outside.
+- Content remains unclipped when zoomed.
 
-### 5.4. Bảng, danh sách và dữ liệu phức tạp
+### 5.4. Tables, Lists, and Complex Data
 
-Kiểm tra:
+Verify:
 
-- Heading và cấu trúc hàng/cột được công bố.
-- Quan hệ giữa tiêu đề và ô dữ liệu rõ ràng.
-- Bảng có thể điều hướng trên màn hình nhỏ.
-- Không dùng khoảng trắng hoặc ký tự trang trí để giả lập cấu trúc.
-- Có cách thay thế hoặc mô tả phù hợp cho dữ liệu phức tạp.
-- Kết quả sắp xếp và lọc được thông báo khi thay đổi.
+- Headers and row/column structures are exposed programmatically.
+- Header-to-cell associations are clear.
+- Tables remain navigable on small screens.
+- Spaces or decorative characters are not used to fake layout structure.
+- Equivalents or summaries exist for dense complex data.
+- Sort and filter outcomes are announced on update.
 
-### 5.5. Thành phần tùy chỉnh
+### 5.5. Custom Components
 
-Với combobox, date picker, tab, tree, slider hoặc widget tùy chỉnh, kiểm tra:
+For comboboxes, date pickers, tabs, trees, sliders, or custom widgets, check:
 
-- Role và tên truy cập.
-- Trạng thái mở, đóng, chọn, vô hiệu hóa.
-- Phím điều hướng theo mẫu tương tác phù hợp.
-- Focus và thứ tự thao tác.
-- Thông báo khi giá trị thay đổi.
-- Hành vi trên trình đọc màn hình và thiết bị mục tiêu.
+- Role and accessible name.
+- Open, closed, selected, and disabled states.
+- Arrow and shortcut keys matching expected interaction patterns.
+- Focus management and operation order.
+- Value-change announcements.
+- Behavior across target screen readers and devices.
 
-Thành phần tùy chỉnh thường có rủi ro cao hơn điều khiển HTML gốc vì nhóm phải tự triển khai nhiều hành vi mặc định của nền tảng. Khi có thể, ưu tiên thành phần native hoặc thư viện đã được kiểm chứng và vẫn cần kiểm thử trong ngữ cảnh sản phẩm.
+Custom components carry higher risk than native HTML controls because teams must re-implement default platform behaviors themselves. Prefer native controls or vetted libraries whenever possible, and still verify within product context.
 
-## 6. Chọn phương pháp kiểm thử tự động và thủ công
+## 6. Choosing Automated and Manual Testing Methods
 
-### 6.1. Kiểm tra tự động
+### 6.1. Automated Checks
 
-Công cụ tự động có thể hỗ trợ phát hiện:
+Automated tools help spot:
 
-- Thiếu thuộc tính hoặc tên truy cập trong một số trường hợp.
-- Cấu trúc heading hoặc landmark bất thường.
-- Một số lỗi tương phản có thể tính toán.
-- Giá trị ARIA hoặc thuộc tính không hợp lệ.
-- Một số vi phạm cấu trúc và semantics.
-- Một số lỗi có thể xác định từ DOM hoặc accessibility tree.
+- Missing attributes or accessible names in certain cases.
+- Broken heading or landmark hierarchies.
+- Computable color-contrast failures.
+- Invalid ARIA roles or attributes.
+- Certain structural and semantic violations.
+- Issues detectable directly from DOM or accessibility tree.
 
-Công cụ tự động phù hợp để chạy lặp lại trên pull request, CI hoặc các trang đại diện. Tuy nhiên, chúng không thể xác nhận đầy đủ:
+Automated checks fit repeated runs on pull requests, CI, or representative pages. However, they cannot reliably confirm:
 
-- Văn bản thay thế có mô tả đúng mục đích hình ảnh không.
-- Thứ tự đọc có hợp lý với ý nghĩa nghiệp vụ không.
-- Focus có dễ theo dõi và không bị che trong mọi trạng thái không.
-- Hành trình có thể hoàn thành bằng bàn phím không.
-- Trình đọc màn hình có đọc thông tin đúng và theo thứ tự dễ hiểu không.
-- Hướng dẫn, nội dung và thông báo có dễ hiểu không.
-- Người dùng thực tế có thể hoàn thành công việc không.
+- Whether alt text accurately conveys image purpose.
+- Whether reading order makes business sense.
+- Whether focus stays easy to track and unobstructed across all states.
+- Whether full journeys can finish via keyboard.
+- Whether screen readers announce info clearly in understandable order.
+- Whether instructions, copy, and error messages are easy to understand.
+- Whether real users can finish their work.
 
-Do đó, kết quả quét tự động không phải chứng nhận khả năng truy cập.
+Automated scan results never equal accessibility certification.
 
-### 6.2. Kiểm tra thủ công
+### 6.2. Manual Checks
 
-Các hoạt động thủ công thường bao gồm:
+Manual activities typically include:
 
-- Điều hướng toàn bộ hành trình bằng bàn phím.
-- Kiểm tra focus, thứ tự focus và khả năng thoát khỏi thành phần.
-- Dùng trình đọc màn hình để đọc cấu trúc, nhãn, trạng thái và thông báo.
-- Phóng to nội dung và kiểm tra reflow.
-- Kiểm tra tương phản và trạng thái focus.
-- Tắt CSS hoặc xem nội dung theo cách khác khi phù hợp.
-- Kiểm tra phụ đề, bản chép lời và điều khiển media.
-- Rà soát nội dung, ngôn ngữ và hướng dẫn.
-- Kiểm tra với người dùng có nhu cầu truy cập khác nhau khi có điều kiện.
+- Keyboard-only navigation across full journeys.
+- Checking focus visibility, focus order, and escape paths.
+- Using screen readers to inspect structure, labels, states, and alerts.
+- Zooming content and checking reflow.
+- Checking contrast and focus indicators visually.
+- Disabling CSS or viewing alternative layouts when relevant.
+- Checking captions, transcripts, and media controls.
+- Reviewing copy, language clarity, and instructions.
+- Testing with users having diverse access needs when feasible.
 
-Thủ công không có nghĩa là chỉ quan sát bằng mắt. Một số kiểm tra cần bàn phím, trình đọc màn hình, cài đặt hệ điều hành hoặc thiết bị thật.
+Manual does not mean visual inspection alone. Checks require keyboards, screen readers, OS accessibility settings, and real devices.
 
-### 6.3. Kết hợp theo tầng
+### 6.3. Layering Across Testing Tiers
 
-| Tầng | Kiểm tra phù hợp |
+| Tier | Suitable checks |
 |---|---|
-| Component | Tên truy cập, role, trạng thái, nhãn và hành vi bàn phím của thành phần |
-| Page / feature | Heading, landmark, focus order, lỗi biểu mẫu, thông báo động |
-| Journey / E2E | Hoàn thành tác vụ bằng bàn phím hoặc công nghệ hỗ trợ |
-| System / platform | Tương thích trình duyệt, thiết bị, hệ điều hành và công nghệ hỗ trợ |
-| Content review | Ngôn ngữ, văn bản thay thế, phụ đề, hướng dẫn và tài liệu |
+| Component | Accessible names, roles, states, labels, and component keyboard behavior |
+| Page / feature | Headings, landmarks, focus order, form errors, dynamic alerts |
+| Journey / E2E | End-to-end task completion via keyboard or assistive tech |
+| System / platform | Browser, device, OS, and assistive-tech compatibility |
+| Content review | Language, alt text, captions, instructions, and documents |
 
-Không nên chỉ chọn một tầng. Lỗi ở component có thể được phát hiện sớm; lỗi trong hành trình cần kiểm tra trong ngữ cảnh; lỗi về nội dung cần người hiểu nội dung đánh giá.
+Do not rely on a single tier. Component bugs surface early; journey bugs need end-to-end context; content issues need human judgment.
 
-## 7. Chọn công nghệ hỗ trợ và ma trận nền tảng
+## 7. Selecting Assistive Technologies and Platform Matrix
 
-### 7.1. Xác định tổ hợp hỗ trợ cần kiểm tra
+### 7.1. Defining Supported Combinations to Test
 
-Không thể kiểm tra mọi trình duyệt, hệ điều hành, thiết bị và công nghệ hỗ trợ. Hãy chọn ma trận dựa trên người dùng mục tiêu, nền tảng được hỗ trợ và rủi ro.
+You cannot test every browser, OS, device, and assistive tool. Build a matrix from target users, supported platforms, and risk.
 
-Ví dụ với web:
+Web example:
 
-| Nền tảng | Công nghệ hỗ trợ / phương thức | Mục tiêu |
+| Platform | Assistive tech / method | Objective |
 |---|---|---|
-| Windows + trình duyệt được hỗ trợ | NVDA hoặc JAWS theo ma trận sản phẩm | Kiểm tra đọc nội dung, điều hướng và biểu mẫu |
-| macOS + trình duyệt được hỗ trợ | VoiceOver | Kiểm tra accessibility tree và tương tác |
-| iOS | VoiceOver và điều khiển chạm | Kiểm tra ứng dụng hoặc web mobile |
-| Android | TalkBack | Kiểm tra tên, vai trò, trạng thái và thao tác |
-| Máy tính | Chỉ dùng bàn phím, không dùng chuột | Xác nhận điều hướng và thao tác |
-| Trình duyệt phóng to | Zoom và reflow | Xác nhận nội dung vẫn đọc và sử dụng được |
+| Windows + supported browsers | NVDA or JAWS per product matrix | Verify reading, navigation, and forms |
+| macOS + supported browsers | VoiceOver | Verify accessibility tree and interactions |
+| iOS | VoiceOver and touch controls | Verify native apps or mobile web |
+| Android | TalkBack | Verify names, roles, states, and gestures |
+| Desktop | Keyboard only, no mouse | Confirm navigation and controls |
+| Browser zoom | Zoom and reflow | Confirm content stays readable and usable |
 
-Ma trận thực tế cần dựa trên tổ hợp trình duyệt, hệ điều hành và công nghệ hỗ trợ mà tổ chức cam kết hỗ trợ. Các phiên bản phần mềm thay đổi có thể tạo khác biệt; hãy ghi phiên bản khi báo cáo.
+Real matrices must reflect the browser, OS, and assistive-tool combinations committed by organizational policy. Software updates shift behavior; always log versions when reporting.
 
-### 7.2. Kiểm tra bằng bàn phím
+### 7.2. Keyboard Testing
 
-Một vòng kiểm tra cơ bản:
+A basic walkthrough:
 
-1. Dùng Tab và Shift+Tab để di chuyển qua các điều khiển.
-2. Quan sát vị trí focus ở mỗi bước.
-3. Dùng Enter hoặc Space để kích hoạt thành phần phù hợp.
-4. Dùng phím mũi tên hoặc phím tắt theo mẫu tương tác của widget.
-5. Mở và đóng menu, dialog, dropdown và các thành phần tùy chỉnh.
-6. Xác nhận không có bẫy bàn phím.
-7. Kiểm tra focus không bị che bởi header, footer hoặc overlay.
-8. Hoàn thành một hành trình quan trọng mà không dùng chuột.
+1. Use Tab and Shift+Tab to step through interactive controls.
+2. Track focus position at every step.
+3. Press Enter or Space to activate controls appropriately.
+4. Use arrow keys or shortcuts matching widget interaction patterns.
+5. Open and close menus, dialogs, dropdowns, and custom widgets.
+6. Confirm zero keyboard traps.
+7. Verify focus is never hidden behind headers, footers, or overlays.
+8. Complete an entire critical journey without touching a mouse.
 
-Không nên chỉ thử Tab trên trang đầu. Cần kiểm tra các trạng thái động và nhánh lỗi vì focus thường bị mất sau khi cập nhật giao diện.
+Do not stop after tabbing through the landing page. Exercise dynamic states and error branches where focus often gets lost after DOM updates.
 
-### 7.3. Kiểm tra với trình đọc màn hình
+### 7.3. Screen-Reader Testing
 
-Tập trung vào:
+Focus on:
 
-- Tên, vai trò và trạng thái của điều khiển.
-- Heading, landmark và thứ tự đọc.
-- Nhãn và mô tả của trường biểu mẫu.
-- Thông báo lỗi và thông báo trạng thái.
-- Nội dung được tải động.
-- Dialog, menu và widget tùy chỉnh.
-- Thông tin không được truyền chỉ bằng hình ảnh hoặc màu sắc.
-- Khả năng hoàn thành tác vụ mà không nhìn màn hình.
+- Control names, roles, and states.
+- Headings, landmarks, and reading sequence.
+- Form field labels and descriptions.
+- Error and status announcements.
+- Dynamically loaded content.
+- Dialogs, menus, and custom widgets.
+- Avoiding image-only or color-only information.
+- Completing tasks without looking at the visual screen.
 
-Cần ghi rõ công nghệ hỗ trợ và phiên bản đã dùng. Một trang hoạt động với một trình đọc màn hình không tự động chứng minh tương thích với mọi tổ hợp khác.
+Log exact assistive-tech names and versions. Passing on one screen reader does not automatically guarantee compatibility across other combinations.
 
-### 7.4. Kiểm tra phóng to và reflow
+### 7.4. Zoom and Reflow Testing
 
-Kiểm tra ở các mức phóng to và cỡ chữ phù hợp với tiêu chuẩn hoặc yêu cầu dự án. Quan sát:
+Test at zoom levels and font scales required by standards or project rules. Inspect:
 
-- Văn bản không bị cắt hoặc chồng lấp.
-- Không mất nội dung hoặc chức năng.
-- Không cần cuộn ngang hai chiều cho nội dung thông thường ở điều kiện tiêu chí quy định, trừ nội dung cần bố cục hai chiều.
-- Menu và dialog vẫn sử dụng được.
-- Nút và trường nhập không bị che.
-- Người dùng có thể hoàn thành tác vụ mà không cần khôi phục kích thước mặc định.
+- No clipped or overlapping text.
+- No lost content or hidden functionality.
+- No two-dimensional horizontal scrolling on standard content under applicable criteria, except content requiring two-dimensional layout.
+- Menus and dialogs remain usable.
+- Buttons and inputs stay unobstructed.
+- Users can finish tasks without resetting zoom to default.
 
-Cần phân biệt phóng to toàn trang với tăng riêng cỡ chữ hoặc thay đổi khoảng cách văn bản; chúng có thể làm lộ những lỗi khác nhau.
+Distinguish full-page zoom from text-only resizing or spacing overrides; each surfaces different layout bugs.
 
-### 7.5. Kiểm tra trên thiết bị di động
+### 7.5. Mobile Testing
 
-Ngoài trình đọc màn hình, xem xét:
+Beyond screen readers, check:
 
-- Kích thước và khoảng cách vùng chạm.
-- Cử chỉ kéo, vuốt hoặc đa điểm có phương thức thay thế phù hợp.
-- Hướng màn hình và bố cục.
-- Bàn phím ảo có che trường hoặc nút hành động không.
-- Focus và vị trí cuộn khi mở dialog hoặc validation error.
-- Voice control hoặc switch access nếu nằm trong phạm vi hỗ trợ.
-- Thay đổi kích thước chữ và cài đặt trợ năng của hệ điều hành.
+- Touch target sizes and spacing.
+- Alternatives for drag, swipe, or multi-finger gestures.
+- Orientation support and responsive layout.
+- Whether virtual keyboards obscure inputs or action buttons.
+- Focus and scroll behavior when dialogs or validation errors appear.
+- Voice control or switch access if in scope.
+- OS font-scaling and accessibility settings.
 
-## 8. Chuyển yêu cầu khả năng truy cập thành tiêu chí kiểm thử
+## 8. Turning Accessibility Requirements into Test Criteria
 
-Một yêu cầu có thể kiểm thử cần mô tả điều kiện, hành động và kết quả quan sát được. Tránh chỉ ghi “giao diện phải thân thiện với người khuyết tật”.
+Testable requirements state condition, action, and observable outcome. Avoid vague lines like "UI must be disability-friendly."
 
-### 8.1. Ví dụ tiêu chí chấp nhận
+### 8.1. Acceptance Criteria Examples
 
-| Mục tiêu | Tiêu chí có thể xác minh | Bằng chứng |
+| Goal | Verifiable criterion | Evidence |
 |---|---|---|
-| Nhận biết tên điều khiển | Mỗi trường và nút có tên truy cập phù hợp với mục đích | Accessibility tree và trình đọc màn hình |
-| Dùng bàn phím | Người dùng hoàn thành luồng đăng ký chỉ bằng bàn phím | Video hoặc checklist thao tác, trạng thái cuối |
-| Focus rõ ràng | Focus luôn có dấu hiệu nhìn thấy và không bị che trong các bước | Ảnh chụp các trạng thái focus |
-| Lỗi biểu mẫu | Khi nhập sai, lỗi được xác định bằng văn bản và liên kết với trường | DOM, accessibility tree và thông báo đọc |
-| Nội dung video | Lời thoại và âm thanh quan trọng có phụ đề đồng bộ | Rà soát phụ đề và phát lại |
-| Phóng to | Nội dung và chức năng vẫn sử dụng được ở mức phóng to mục tiêu | Ảnh chụp và kết quả hành trình |
-| Tương phản | Văn bản và thành phần giao diện đáp ứng ngưỡng áp dụng | Kết quả đo và trạng thái thực tế |
-| Trạng thái động | Kết quả cập nhật được công nghệ hỗ trợ nhận biết khi cần | Quan sát bằng trình đọc màn hình |
+| Control name recognition | Every field and button has a purpose-fitting accessible name | Accessibility tree and screen reader |
+| Keyboard usage | Users finish registration using only a keyboard | Walkthrough video or checklist, final state |
+| Visible focus | Focus remains visibly marked and unobstructed at every step | Screenshots of focus states |
+| Form errors | On invalid input, errors appear in text and link to fields | DOM, accessibility tree, and spoken alert |
+| Video content | Dialogue and key sounds have synchronized captions | Caption review and playback |
+| Zoom | Content and features stay usable at target zoom level | Screenshots and journey outcomes |
+| Contrast | Text and UI elements meet applicable ratios | Contrast measurements and live states |
+| Dynamic updates | Status updates reach assistive tech when needed | Screen-reader verification |
 
-Các ngưỡng số và tiêu chí cụ thể cần đối chiếu với phiên bản WCAG hoặc tiêu chuẩn được dự án áp dụng. Bảng trên là mẫu chuyển yêu cầu thành bằng chứng, không thay thế danh mục tiêu chí chính thức.
+Specific numeric thresholds must match the chosen WCAG version or standard. This table shows how to link criteria to evidence, not a substitute for official criteria lists.
 
-### 8.2. Ví dụ Given–When–Then
+### 8.2. Given–When–Then Example
 
 ~~~gherkin
-Feature: Đăng ký tài khoản có thể truy cập
+Feature: Accessible account registration
 
-  Scenario: Người dùng hoàn thành đăng ký chỉ bằng bàn phím
-    Given trang đăng ký đã tải
-      And người dùng chưa nhập dữ liệu
-    When người dùng di chuyển bằng Tab và Shift+Tab
-      And điền các trường bắt buộc
-      And gửi biểu mẫu bằng bàn phím
-    Then mọi điều khiển cần thiết đều có thể nhận focus
-      And vị trí focus được nhìn thấy
-      And lỗi được mô tả bằng văn bản nếu dữ liệu không hợp lệ
-      And khi dữ liệu hợp lệ, tài khoản được tạo
-      And kết quả hoàn tất được thông báo
+  Scenario: User completes registration using only keyboard
+    Given the registration page has loaded
+      And the user has not entered data
+    When the user navigates using Tab and Shift+Tab
+      And fills required fields
+      And submits the form via keyboard
+    Then all required controls can receive focus
+      And focus location remains visible
+      And errors are described in text if data is invalid
+      And when data is valid, the account is created
+      And completion status is announced
 ~~~
 
-Kịch bản này có thể cần nhiều trường hợp riêng: một trường hợp xác nhận luồng thành công, một trường hợp lỗi biểu mẫu và một trường hợp dùng trình đọc màn hình để xác minh thông báo. Tách trường hợp giúp chẩn đoán lỗi và ghi bằng chứng chính xác hơn.
+This scenario may split into separate test cases: happy-path verification, form error checks, and screen-reader announcement checks. Splitting eases bug diagnosis and sharpens evidence.
 
-### 8.3. Ghi rõ điều kiện môi trường
+### 8.3. Recording Environment Conditions
 
-Với mỗi trường hợp, ghi:
+For each test case, log:
 
-- Phiên bản ứng dụng và trang.
-- Trình duyệt, hệ điều hành và thiết bị.
-- Công nghệ hỗ trợ và phiên bản.
-- Cài đặt phóng to, tương phản hoặc giảm chuyển động nếu liên quan.
-- Ngôn ngữ và dữ liệu.
-- Trạng thái ban đầu.
-- Các bước thao tác.
-- Hành vi mong đợi và thực tế.
-- Bằng chứng và giới hạn kiểm tra.
+- App and page version.
+- Browser, OS, and device.
+- Assistive technology and version.
+- Zoom, contrast, or reduced-motion settings if relevant.
+- Language and test data.
+- Initial state.
+- Execution steps.
+- Expected vs. actual behavior.
+- Evidence and test limitations.
 
-## 9. Phân tích rủi ro và ưu tiên phạm vi
+## 9. Risk Analysis and Scope Prioritization
 
-Không phải mọi trang đều có mức rủi ro như nhau. Ưu tiên theo khả năng người dùng bị chặn khỏi công việc quan trọng, mức độ hậu quả và số lượng người bị ảnh hưởng.
+Not every page carries equal risk. Prioritize by likelihood of blocking users from vital tasks, consequence severity, and number of people affected.
 
-### 9.1. Các yếu tố đánh giá
+### 9.1. Assessment Factors
 
-- **Mức quan trọng của tác vụ:** có liên quan đến đăng nhập, thanh toán, quyền lợi, dữ liệu cá nhân hoặc dịch vụ cốt lõi không?
-- **Mức độ chặn:** người dùng có thể tiếp tục bằng cách khác không?
-- **Phạm vi ảnh hưởng:** lỗi xuất hiện trên một trang, nhiều thành phần dùng chung hay toàn bộ hành trình?
-- **Tần suất:** tác vụ hoặc thành phần được sử dụng thường xuyên đến đâu?
-- **Khả năng phát hiện:** người dùng có nhận ra và tự khắc phục được không?
-- **Khả năng thay thế:** có phương thức tiếp cận tương đương, thực tế và không tạo thêm gánh nặng không?
-- **Yêu cầu tuân thủ:** có tiêu chí hoặc nghĩa vụ bắt buộc áp dụng không?
+- **Task criticality:** does it touch login, payment, benefits, personal data, or core services?
+- **Blocking severity:** can users finish via another path?
+- **Blast radius:** does the bug affect one page, shared components, or full journeys?
+- **Frequency:** how often is the task or component used?
+- **Discoverability:** can users recognize and work around the issue?
+- **Alternative access:** does a practical, equivalent alternative exist without imposing extra burden?
+- **Compliance mandates:** do mandatory standards or legal obligations apply?
 
-### 9.2. Ma trận ưu tiên gợi ý
+### 9.2. Suggested Priority Matrix
 
-| Mức | Ví dụ | Cách xử lý |
+| Level | Example | Handling |
 |---|---|---|
-| Rất cao | Không thể đăng nhập, thanh toán hoặc gửi yêu cầu bằng công nghệ hỗ trợ; nội dung quan trọng không thể nhận biết | Chặn chấp nhận hành trình cho đến khi có giải pháp hoặc quyết định hợp lệ |
-| Cao | Thành phần dùng chung làm nhiều trang không thể điều hướng hoặc đọc đúng | Ưu tiên sửa ở component dùng chung và hồi quy các trang phụ thuộc |
-| Trung bình | Một số nội dung hoặc thao tác có phương thức thay thế nhưng gây khó khăn đáng kể | Lập kế hoạch sửa, xác định phạm vi và người chịu trách nhiệm |
-| Thấp | Vấn đề ít ảnh hưởng đến tác vụ, dễ nhận biết và có cách sử dụng phù hợp | Xử lý theo kế hoạch cải tiến và theo dõi |
+| Critical | Unable to log in, pay, or submit requests with assistive tech; vital content unperceivable | Block journey acceptance until resolved or formally waived |
+| High | Shared component breaks navigation or reading across many pages | Prioritize fixing shared component and regress dependent pages |
+| Medium | Workaround exists for content or action, but creates heavy friction | Plan fix with defined scope and owner |
+| Low | Minor impact on tasks, easy to notice, usable workaround exists | Track in improvement backlog |
 
-Một phương thức thay thế chỉ được xem là phù hợp nếu người dùng thực sự có thể tiếp cận, hoàn thành công việc và không bị yêu cầu tiết lộ thông tin hoặc chịu thêm rào cản không hợp lý.
+An alternative method counts as equivalent only when users can genuinely access it, complete their task, and are not forced to disclose private info or endure unreasonable hurdles.
 
-### 9.3. Xác định phạm vi tối thiểu và phạm vi mở rộng
+### 9.3. Defining Minimum and Extended Scope
 
-Phạm vi tối thiểu nên bao gồm:
+Minimum scope should cover:
 
-- Hành trình cốt lõi và các trạng thái chính.
-- Thành phần dùng chung như điều hướng, biểu mẫu, dialog và thông báo.
-- Các phương thức nhập liệu được cam kết.
-- Một ma trận công nghệ hỗ trợ đại diện.
-- Các tiêu chí bắt buộc theo tiêu chuẩn và chính sách.
+- Core journeys and major states.
+- Shared components such as navigation, forms, dialogs, and notifications.
+- Committed input methods.
+- A representative assistive-technology matrix.
+- Mandatory criteria per standards and policy.
 
-Phạm vi mở rộng có thể bao gồm:
+Extended scope can cover:
 
-- Các hành trình ít phổ biến nhưng hậu quả cao.
-- Nhiều trình duyệt, thiết bị và công nghệ hỗ trợ.
-- Nội dung PDF, video, biểu đồ và widget bên thứ ba.
-- Kiểm thử với người dùng có nhu cầu truy cập khác nhau.
-- Các tình huống đặc biệt về thời gian, chuyển động, xác thực và dữ liệu động.
+- Less common yet high-consequence journeys.
+- Additional browsers, devices, and assistive tools.
+- PDFs, videos, charts, and third-party widgets.
+- Testing with users having diverse access needs.
+- Edge cases involving timing, motion, auth, and live-updating data.
 
-## 10. Báo cáo lỗi và đánh giá bằng chứng
+## 10. Defect Reporting and Evidence Evaluation
 
-### 10.1. Nội dung báo cáo lỗi
+### 10.1. Defect Report Contents
 
-Một báo cáo lỗi khả năng truy cập nên có:
+An accessibility defect report should include:
 
-- Mã lỗi và mức độ ưu tiên.
-- Trang, thành phần và hành trình bị ảnh hưởng.
-- Tiêu chí hoặc yêu cầu liên quan.
-- Người dùng hoặc phương thức tương tác bị ảnh hưởng.
-- Môi trường, trình duyệt, hệ điều hành và công nghệ hỗ trợ.
-- Tiền điều kiện và các bước tái hiện.
-- Kết quả mong đợi và kết quả thực tế.
-- Bằng chứng như ảnh, video, cây accessibility, log hoặc mô tả thao tác.
-- Tác động đến khả năng hoàn thành công việc.
-- Gợi ý hướng khắc phục nếu đã xác định được nguyên nhân.
+- Defect ID and priority.
+- Affected page, component, and journey.
+- Related criterion or requirement.
+- Affected user group or interaction mode.
+- Environment, browser, OS, and assistive technology.
+- Preconditions and reproduction steps.
+- Expected vs. actual result.
+- Evidence such as screenshots, videos, accessibility trees, logs, or interaction notes.
+- Impact on task completion.
+- Suggested fix direction if root cause is known.
 
-Tránh báo cáo chỉ bằng ảnh chụp nếu vấn đề liên quan đến trình đọc màn hình hoặc thứ tự focus. Cần mô tả chính xác điều công nghệ hỗ trợ công bố hoặc thao tác nào không thể thực hiện.
+Avoid filing screenshot-only bugs for screen-reader or focus-order issues. Describe precisely what the assistive tool announced or which action failed.
 
-### 10.2. Phân biệt lỗi công cụ và lỗi sản phẩm
+### 10.2. Separating Tool False Positives from Product Bugs
 
-Một công cụ tự động có thể báo cảnh báo không phù hợp với ngữ cảnh, hoặc bỏ sót vấn đề mà người dùng gặp phải. Khi triage:
+Automated tools can raise alerts irrelevant to context or miss real user barriers. During triage:
 
-1. Xác định rule và tiêu chí mà công cụ kiểm tra.
-2. Kiểm tra thành phần trong ngữ cảnh thực tế.
-3. Xác minh bằng phương pháp thủ công hoặc công nghệ hỗ trợ.
-4. Ghi kết luận: lỗi xác nhận, false positive có căn cứ, chưa đủ bằng chứng hoặc vấn đề ngoài phạm vi.
-5. Nếu rule tạo nhiễu, điều chỉnh cấu hình có kiểm soát và giữ lại lý do.
+1. Identify the rule and criterion flagged by the tool.
+2. Inspect the component in live context.
+3. Verify manually or with assistive technology.
+4. Record conclusion: confirmed bug, justified false positive, insufficient evidence, or out-of-scope issue.
+5. If a rule creates noise, tune configuration transparently and document why.
 
-Không được đóng một lỗi thực tế chỉ vì công cụ quét không phát hiện.
+Never close a confirmed user-impacting bug simply because an automated scanner stayed silent.
 
-### 10.3. Đánh giá kết quả theo hành trình
+### 10.3. Evaluating Results by Journey
 
-Một hành trình chỉ nên được xem là đã xác nhận khi người dùng có thể hoàn thành mục tiêu và các tiêu chí áp dụng đã được kiểm tra. Báo cáo nên nêu:
+A journey counts as validated only when users can complete the goal and applicable criteria have been verified. Reports should state:
 
-- Hành trình và nền tảng đã kiểm tra.
-- Công nghệ hỗ trợ và phương thức nhập liệu.
-- Tiêu chí đạt, không đạt, bị chặn hoặc chưa kiểm tra.
-- Các lỗi chặn người dùng hoàn thành công việc.
-- Các giới hạn của công cụ và ma trận kiểm thử.
-- Rủi ro còn lại và người có thẩm quyền chấp nhận.
+- Tested journeys and platforms.
+- Assistive technologies and input methods used.
+- Criteria passed, failed, blocked, or untested.
+- Blockers stopping users from completing tasks.
+- Limits of tooling and the test matrix.
+- Residual risks and authorized acceptors.
 
-Không nên dùng một tỷ lệ quét tự động làm kết luận duy nhất về khả năng truy cập của sản phẩm.
+Never use a single automated scan percentage as the sole conclusion on product accessibility.
 
-## 11. Tích hợp kiểm tra khả năng truy cập vào vòng đời phát triển
+## 11. Integrating Accessibility Testing into the SDLC
 
-### 11.1. Trong phân tích và thiết kế
+### 11.1. During Analysis and Design
 
-- Ghi yêu cầu khả năng truy cập cùng yêu cầu chức năng.
-- Chọn tiêu chuẩn và mức áp dụng.
-- Xem xét người dùng, tác vụ và phương thức tương tác.
-- Thiết kế semantics, focus, thông báo và nội dung ngay từ đầu.
-- Đánh giá component dùng chung và thư viện giao diện.
-- Xác định tiêu chí chấp nhận và nguồn bằng chứng.
+- Capture accessibility requirements alongside functional requirements.
+- Select applicable standard and conformance level.
+- Review users, tasks, and interaction modes.
+- Design semantics, focus, announcements, and copy upfront.
+- Audit shared components and UI libraries.
+- Define acceptance criteria and evidence sources.
 
-### 11.2. Trong phát triển
+### 11.2. During Development
 
-- Dùng HTML ngữ nghĩa và điều khiển native khi phù hợp.
-- Duy trì nhãn, trạng thái và quan hệ của thành phần.
-- Kiểm tra focus khi cập nhật nội dung động.
-- Tránh chỉ truyền thông tin bằng màu hoặc hình ảnh.
-- Chạy formatter, lint và accessibility checks phù hợp.
-- Review nội dung thay thế, phụ đề và thông báo.
+- Use semantic HTML and native controls where appropriate.
+- Maintain labels, states, and component relationships.
+- Manage focus properly on dynamic content updates.
+- Avoid conveying information by color or visuals alone.
+- Run formatters, linters, and appropriate accessibility checks.
+- Review alt text, captions, and error messages.
 
-### 11.3. Trong CI và kiểm thử
+### 11.3. During CI and Testing
 
-- Chạy công cụ tự động trên trang hoặc component thay đổi.
-- Dùng kiểm thử component để xác nhận semantics và trạng thái.
-- Kiểm tra thủ công các hành trình ưu tiên bằng bàn phím.
-- Dùng trình đọc màn hình trên ma trận được chọn.
-- Kiểm tra phóng to, reflow và các trạng thái lỗi.
-- Theo dõi lỗi mới và lỗi hồi quy ở component dùng chung.
+- Run automated checks on modified pages or components.
+- Use component tests to assert semantics and states.
+- Manually keyboard-test priority journeys.
+- Run screen-reader checks across the selected matrix.
+- Test zoom, reflow, and error states.
+- Track new and regression defects in shared components.
 
-### 11.4. Trước phát hành và sau phát hành
+### 11.4. Pre-Release and Post-Release
 
-- Rà soát hành trình có rủi ro cao trên bản dựng ứng viên.
-- Xác nhận các lỗi chặn đã được giải quyết hoặc có quyết định xử lý hợp lệ.
-- Kiểm tra nội dung và thành phần bên thứ ba.
-- Duy trì kênh nhận phản hồi và báo lỗi truy cập.
-- Theo dõi thay đổi nền tảng, trình duyệt và công nghệ hỗ trợ.
-- Đánh giá lại khi thêm hành trình, component hoặc nội dung mới.
+- Audit high-risk journeys on release candidate builds.
+- Confirm blocking bugs are resolved or formally dispositioned.
+- Check third-party content and widgets.
+- Maintain feedback and accessibility bug reporting channels.
+- Track platform, browser, and assistive-technology updates.
+- Re-evaluate when adding new journeys, components, or content.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-1. **Chỉ chạy công cụ quét tự động:** bỏ sót vấn đề về ý nghĩa nội dung, focus, bàn phím và trải nghiệm trình đọc màn hình.
-2. **Chỉ kiểm tra trang chủ:** không kiểm tra các hành trình thiết yếu như đăng nhập, thanh toán hoặc gửi biểu mẫu.
-3. **Chỉ tập trung vào thị giác:** bỏ qua vận động, thính giác, nhận thức và công nghệ hỗ trợ.
-4. **Coi ARIA là giải pháp mặc định:** thêm thuộc tính không đúng ngữ nghĩa hoặc làm sai hành vi điều khiển.
-5. **Chỉ kiểm tra trạng thái ban đầu:** bỏ qua dialog, lỗi, tải động, focus sau cập nhật và phiên hết hạn.
-6. **Dùng một tổ hợp công nghệ hỗ trợ cho mọi kết luận:** không xem xét ma trận nền tảng mà sản phẩm cam kết hỗ trợ.
-7. **Đồng nhất tuân thủ tiêu chí với trải nghiệm tốt:** bỏ qua khả năng hoàn thành công việc thực tế.
-8. **Không kiểm tra nội dung ngoài HTML:** bỏ sót PDF, video, email, biểu đồ hoặc widget bên thứ ba.
-9. **Không ghi phiên bản môi trường:** khiến lỗi khó tái hiện và kết quả không thể so sánh.
-10. **Chấp nhận phương thức thay thế không tương đương:** người dùng phải nhờ người khác hoặc thực hiện quy trình phức tạp hơn để hoàn thành cùng tác vụ.
-11. **Không ưu tiên lỗi chặn:** xử lý lỗi thẩm mỹ trước lỗi khiến người dùng không thể đăng nhập hoặc thanh toán.
-12. **Không duy trì kiểm tra sau phát hành:** thành phần hoặc nội dung mới đưa rào cản trở lại.
+1. **Running only automated scanners:** misses content meaning, focus, keyboard, and screen-reader experience issues.
+2. **Testing only the homepage:** overlooks critical journeys like login, checkout, or form submissions.
+3. **Focusing only on vision:** neglects motor, auditory, cognitive needs, and assistive technologies.
+4. **Treating ARIA as a default fix:** applies improper semantics or breaks native control behavior.
+5. **Testing only initial state:** ignores dialogs, errors, dynamic loading, post-update focus, and timeouts.
+6. **Generalizing from one assistive-tech pairing:** ignores the broader platform matrix committed by the product.
+7. **Equating checklist compliance with good experience:** misses whether users can actually finish real work.
+8. **Ignoring non-HTML content:** misses PDFs, videos, emails, charts, or third-party widgets.
+9. **Omitting environment versions:** makes bugs hard to reproduce and results non-comparable.
+10. **Accepting non-equivalent workarounds:** forces users to rely on others or endure complex extra steps for the same task.
+11. **Failing to prioritize blockers:** fixes cosmetic tweaks ahead of bugs preventing login or payment.
+12. **Dropping post-release checks:** new components or content quietly reintroduce barriers.
 
-## 13. Checklist xác định yêu cầu và phạm vi kiểm tra khả năng truy cập
+## 13. Accessibility Scoping Checklist
 
-- [ ] Đã xác định người dùng, nhu cầu truy cập và các tác vụ quan trọng.
-- [ ] Đã chọn phiên bản tiêu chuẩn, mức phù hợp và căn cứ áp dụng.
-- [ ] Đã xác định nền tảng, trình duyệt, thiết bị và công nghệ hỗ trợ trong phạm vi.
-- [ ] Đã liệt kê hành trình, trạng thái, nhánh lỗi và nội dung liên quan.
-- [ ] Đã xem xét bốn nguyên tắc có thể nhận biết, thao tác, hiểu và tương thích.
-- [ ] Đã xác định yêu cầu về bàn phím, focus, semantics, nhãn và thông báo.
-- [ ] Đã xem xét tương phản, phóng to, reflow, phụ đề và văn bản thay thế.
-- [ ] Đã chọn thành phần và hành trình cần kiểm tra tự động và thủ công.
-- [ ] Đã xác định các kiểm tra cần trình đọc màn hình hoặc công nghệ hỗ trợ thật.
-- [ ] Đã viết tiêu chí chấp nhận có thể quan sát và nguồn bằng chứng.
-- [ ] Đã ưu tiên lỗi theo mức độ chặn, hậu quả và phạm vi ảnh hưởng.
-- [ ] Đã ghi rõ nội dung hoặc thành phần bên thứ ba và giới hạn kiểm tra.
-- [ ] Đã xác định người phụ trách, trạng thái lỗi và cách chấp nhận rủi ro còn lại.
-- [ ] Đã đưa kiểm tra khả năng truy cập vào review, CI, hồi quy và phát hành.
-- [ ] Đã có cách tiếp nhận phản hồi và xem xét lại khi sản phẩm thay đổi.
+- [ ] Users, access needs, and critical tasks are identified.
+- [ ] Standard version, conformance level, and adoption basis are chosen.
+- [ ] In-scope platforms, browsers, devices, and assistive technologies are listed.
+- [ ] Journeys, states, error branches, and related content are cataloged.
+- [ ] Four principles—perceivable, operable, understandable, and robust—are considered.
+- [ ] Keyboard, focus, semantics, labels, and announcement requirements are defined.
+- [ ] Contrast, zoom, reflow, captions, and alt text are addressed.
+- [ ] Components and journeys for automated vs. manual checks are chosen.
+- [ ] Tests requiring real screen readers or assistive hardware are identified.
+- [ ] Observable acceptance criteria and evidence sources are documented.
+- [ ] Defects are prioritized by blocking severity, impact, and scope.
+- [ ] Third-party content/components and test limitations are clearly noted.
+- [ ] Owners, defect statuses, and residual-risk acceptance rules are defined.
+- [ ] Accessibility checks are embedded in reviews, CI, regression, and releases.
+- [ ] Feedback channels and change-triggered re-evaluations are in place.
 
-Xác định đúng yêu cầu và phạm vi kiểm tra khả năng truy cập giúp nhóm chứng minh người dùng có thể hoàn thành công việc bằng những phương thức tương tác được hỗ trợ. Khi kết hợp tiêu chuẩn phù hợp, kiểm tra tự động, kiểm tra thủ công, công nghệ hỗ trợ và đánh giá hành trình, kết luận về khả năng truy cập sẽ có căn cứ rõ ràng hơn và phản ánh tốt hơn trải nghiệm thực tế.
+Properly defining accessibility requirements and testing scope lets teams prove users can complete work via supported interaction modes. Combining applicable standards, automated checks, manual inspections, assistive technologies, and journey evaluation yields better-grounded accessibility conclusions and a truer reflection of real user experience.

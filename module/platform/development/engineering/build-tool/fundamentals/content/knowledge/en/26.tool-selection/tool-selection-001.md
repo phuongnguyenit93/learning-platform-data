@@ -1,39 +1,39 @@
-# Các tiêu chí lựa chọn: hệ sinh thái, quy ước và mức tùy biến
+# Selection Criteria: Ecosystem, Conventions, and Customizability
 
-Chọn build tool cho một dự án Java là quyết định ảnh hưởng lâu dài tới cách nhóm biên dịch mã nguồn, quản lý dependency, chạy test, đóng gói, xuất bản artifact và vận hành CI. Một công cụ có nhiều tính năng chưa chắc là lựa chọn phù hợp; một công cụ đơn giản cũng có thể trở thành giới hạn nếu dự án cần build nhiều module, nhiều nền tảng hoặc quy trình tạo artifact phức tạp.
+Choosing a build tool for a Java project is a decision with long-term impact on how the team compiles source code, manages dependencies, runs tests, packages, publishes artifacts, and operates CI. A tool with many features is not necessarily the right choice; a simple tool can also become a limitation if the project needs to build multiple modules, multiple platforms, or complex artifact generation workflows.
 
-Ba nhóm tiêu chí cần xem xét cùng nhau là:
+Three groups of criteria need to be considered together:
 
-- **Hệ sinh thái:** công cụ có hỗ trợ tốt ngôn ngữ, framework, plugin, IDE, repository và nền tảng CI mà dự án đang dùng không?
-- **Quy ước:** công cụ có cung cấp cấu trúc và lifecycle nhất quán để developer dễ hiểu, dễ onboarding và dễ tự động hóa không?
-- **Mức tùy biến:** công cụ có đáp ứng được yêu cầu riêng mà không buộc nhóm phải viết quá nhiều build logic khó bảo trì không?
+- **Ecosystem:** Does the tool provide strong support for the languages, frameworks, plugins, IDEs, repositories, and CI platforms the project uses?
+- **Conventions:** Does the tool provide a consistent structure and lifecycle so developers can easily understand, onboard, and automate?
+- **Customizability:** Can the tool meet specific requirements without forcing the team to write excessive build logic that is hard to maintain?
 
-Trong Java, Maven và Gradle là hai lựa chọn phổ biến cho phần lớn ứng dụng và thư viện hiện đại. Ant vẫn có chỗ đứng trong các dự án cũ hoặc quy trình build đặc thù. Với monorepo lớn, yêu cầu hermetic build hoặc nhiều ngôn ngữ, những hệ thống như Bazel cũng có thể đáng cân nhắc. Quyết định nên xuất phát từ đặc điểm dự án và năng lực vận hành của nhóm, không chỉ từ xu hướng hoặc sở thích cá nhân.
+In Java, Maven and Gradle are two popular choices for most modern applications and libraries. Ant still has a place in legacy projects or specialized build workflows. For large monorepos, hermetic build requirements, or multiple languages, systems like Bazel may also be worth considering. The decision should come from the project's characteristics and the team's operational capabilities, not merely from trends or personal preference.
 
-## 1. Bắt đầu từ nhu cầu của dự án
+## 1. Start from the project's needs
 
-Trước khi so sánh tính năng, hãy mô tả dự án cần build tool làm gì. Một thư viện Java nhỏ có thể chỉ cần compile, test và publish JAR. Một nền tảng nhiều module có thể cần build graph phức tạp, code generation, kiểm thử tích hợp, đóng gói nhiều loại artifact và hỗ trợ nhiều nền tảng.
+Before comparing features, describe what the project needs the build tool to do. A small Java library may only need to compile, test, and publish a JAR. A multi-module platform may require a complex build graph, code generation, integration testing, packaging of multiple artifact types, and multi-platform support.
 
-Các câu hỏi đầu tiên:
+Initial questions:
 
-1. Dự án là thư viện, ứng dụng server, ứng dụng desktop, Android, plugin hay monorepo nhiều thành phần?
-2. Có bao nhiêu module và dependency giữa các module phức tạp đến đâu?
-3. Cần build những loại artifact nào: JAR, WAR, distribution, native binary hay container image?
-4. Có dùng framework hoặc công nghệ yêu cầu plugin chuyên biệt không?
-5. Build cần chạy trên hệ điều hành và JDK nào?
-6. CI cần kiểm tra, ký, publish và deploy ra sao?
-7. Quy trình hiện tại có yêu cầu tùy biến đặc biệt không?
-8. Ai sẽ duy trì build logic trong vài năm tới?
+1. Is the project a library, server application, desktop application, Android app, plugin, or multi-component monorepo?
+2. How many modules are there, and how complex are the inter-module dependencies?
+3. What types of artifacts need to be built: JAR, WAR, distribution, native binary, or container image?
+4. Does it use frameworks or technologies that require specialized plugins?
+5. Which operating systems and JDKs does the build need to run on?
+6. How does CI need to verify, sign, publish, and deploy?
+7. Does the current workflow require special customizations?
+8. Who will maintain the build logic over the next few years?
 
-Không nên chọn công cụ chỉ vì một task cụ thể có thể làm được. Hãy đánh giá toàn bộ vòng đời từ checkout source tới artifact được phát hành.
+Do not choose a tool just because one specific task can be done. Evaluate the entire lifecycle from checking out source code to releasing the artifact.
 
-## 2. Ba build tool Java thường được cân nhắc
+## 2. Three Java build tools commonly considered
 
 ### 2.1. Maven
 
-<text>**Maven**</text> sử dụng mô hình project object model (POM), lifecycle và plugin. Cấu hình thường được đặt trong `pom.xml`. Maven ưu tiên quy ước có sẵn: thư mục source, resource, test, phase build và vị trí output có mặc định phổ biến.
+<text>**Maven**</text> uses a project object model (POM), lifecycle, and plugins. Configuration is typically placed in `pom.xml`. Maven favors built-in conventions: source directories, resources, tests, build phases, and output locations have widely used defaults.
 
-Ví dụ tối giản:
+Minimal example:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -60,15 +60,15 @@ Ví dụ tối giản:
 </project>
 ```
 
-Các phase như `compile`, `test`, `package`, `verify`, `install` và `deploy` tạo thành lifecycle. Plugin gắn goal vào các phase để thực hiện compile, test, đóng gói hoặc kiểm tra.
+Phases such as `compile`, `test`, `package`, `verify`, `install`, and `deploy` form the lifecycle. Plugins bind goals to phases to perform compilation, testing, packaging, or verification.
 
-Maven thường phù hợp khi nhóm muốn cấu trúc chuẩn, quy trình dễ dự đoán, dependency metadata theo Maven ecosystem và một mô hình tương đối thống nhất giữa các dự án.
+Maven is often suitable when the team wants a standard structure, a predictable workflow, dependency metadata following the Maven ecosystem, and a relatively uniform model across projects.
 
 ### 2.2. Gradle
 
-<text>**Gradle**</text> mô hình hóa build thành task graph. Build script thường dùng Groovy DSL hoặc Kotlin DSL. Gradle cung cấp plugin ecosystem rộng, task API, dependency management, incremental execution, build cache và configuration cache.
+<text>**Gradle**</text> models the build as a task graph. Build scripts typically use Groovy DSL or Kotlin DSL. Gradle provides a broad plugin ecosystem, task API, dependency management, incremental execution, build cache, and configuration cache.
 
-Ví dụ tối giản với Kotlin DSL:
+Minimal example with Kotlin DSL:
 
 ```kotlin
 plugins {
@@ -91,15 +91,15 @@ tasks.test {
 }
 ```
 
-Các task như `compileJava`, `test`, `jar`, `check` và `build` được tạo bởi Java plugin. Plugin hoặc build logic của dự án có thể thêm task và nối chúng vào graph.
+Tasks such as `compileJava`, `test`, `jar`, `check`, and `build` are created by the Java plugin. Plugins or project build logic can add tasks and wire them into the graph.
 
-Gradle phù hợp khi dự án cần mô hình task linh hoạt, build logic có thể tái sử dụng, tối ưu incremental/cache hoặc tích hợp nhiều bước tạo artifact.
+Gradle is suitable when a project needs a flexible task model, reusable build logic, incremental/cache optimizations, or integration of multiple artifact-creation steps.
 
 ### 2.3. Ant
 
-<text>**Apache Ant**</text> là công cụ build dựa trên target và task, thường được cấu hình trong `build.xml`. Ant có mô hình khá trực tiếp: target mô tả nhóm thao tác và có thể phụ thuộc target khác.
+<text>**Apache Ant**</text> is a build tool based on targets and tasks, typically configured in `build.xml`. Ant has a fairly direct model: targets describe groups of operations and can depend on other targets.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```xml
 <project name="sample-app" default="jar" basedir=".">
@@ -122,98 +122,98 @@ Ví dụ rút gọn:
 </project>
 ```
 
-Ant cung cấp các task để thao tác file, compile, archive và chạy lệnh. Dependency management, repository integration và các quy ước cấp cao thường được bổ sung bằng công cụ/plugin khác, ví dụ Apache Ivy hoặc build logic riêng.
+Ant provides tasks for file manipulation, compilation, archiving, and running commands. Dependency management, repository integration, and higher-level conventions are typically added through other tools/plugins, such as Apache Ivy or custom build logic.
 
-Ant có thể phù hợp với hệ thống cũ, quy trình rất đặc thù hoặc nơi đã có lượng lớn build script Ant ổn định. Với dự án Java mới, nhóm cần cân nhắc chi phí tự quản lý nhiều quy ước và dependency behavior mà Maven/Gradle cung cấp sẵn.
+Ant may suit legacy systems, very specialized workflows, or places that already have a large body of stable Ant build scripts. For new Java projects, the team should weigh the cost of self-managing many conventions and dependency behaviors that Maven/Gradle provide out of the box.
 
-## 3. So sánh tổng quan
+## 3. High-level comparison
 
-| Tiêu chí | Maven | Gradle | Ant |
+| Criterion | Maven | Gradle | Ant |
 |---|---|---|---|
-| Mô hình | POM, lifecycle, plugin goals | Task graph, plugin, build logic | Target và task |
-| Cấu hình | XML | Groovy DSL hoặc Kotlin DSL | XML |
-| Quy ước mặc định | Rõ và phổ biến | Có quy ước qua plugin, cấu hình linh hoạt hơn | Ít quy ước cấp cao hơn |
-| Dependency management | Tích hợp chặt với Maven repository và POM | Tích hợp dependency resolution và variant model | Thường cần thêm Ivy hoặc cơ chế riêng |
-| Tùy biến | Qua plugin, lifecycle và extension | Rất linh hoạt qua task/plugin/API | Trực tiếp, chi tiết và thủ công |
-| Incremental/cache | Có cơ chế incremental theo plugin; hệ sinh thái cache tùy công cụ bổ sung | Có task input/output, incremental execution, build cache | Phụ thuộc target/task và cấu hình; ít mô hình cache chuẩn hơn |
-| Multi-module | Reactor và parent POM | Multi-project build, composite build | Có thể tổ chức target/project nhưng cần tự thiết kế nhiều hơn |
-| Onboarding | Dễ theo convention nếu biết Maven | Cần hiểu DSL, task graph và plugin model | Dễ hiểu thao tác cơ bản, build lớn dễ thành script riêng |
-| Phù hợp thường gặp | Library/service Java theo convention | Build phức tạp, đa module, custom workflow | Legacy hoặc automation đặc thù |
+| Model | POM, lifecycle, plugin goals | Task graph, plugins, build logic | Targets and tasks |
+| Configuration | XML | Groovy DSL or Kotlin DSL | XML |
+| Default conventions | Clear and widespread | Conventions via plugins, more flexible configuration | Fewer high-level conventions |
+| Dependency management | Tightly integrated with Maven repositories and POM | Integrated dependency resolution and variant model | Usually requires adding Ivy or a custom mechanism |
+| Customizability | Via plugins, lifecycle, and extensions | Very flexible via tasks/plugins/API | Direct, granular, and manual |
+| Incremental/cache | Incremental mechanisms per plugin; cache ecosystem depends on add-on tools | Task inputs/outputs, incremental execution, build cache | Depends on targets/tasks and configuration; less standardized cache model |
+| Multi-module | Reactor and parent POM | Multi-project builds, composite builds | Can organize targets/projects but requires more manual design |
+| Onboarding | Easy to follow conventions if familiar with Maven | Requires understanding DSL, task graph, and plugin model | Basic operations easy to understand; large builds easily become custom scripts |
+| Common fit | Convention-driven Java libraries/services | Complex, multi-module builds, custom workflows | Legacy systems or specialized automation |
 
-Đây là so sánh về mô hình và đặc điểm phổ biến, không phải giới hạn tuyệt đối. Plugin, version, cấu trúc dự án và build logic thực tế có thể làm trải nghiệm khác đi đáng kể.
+This is a comparison of models and common characteristics, not absolute limits. Plugins, versions, project structure, and actual build logic can make the experience significantly different.
 
-## 4. Tiêu chí 1: Hệ sinh thái plugin và thư viện tích hợp
+## 4. Criterion 1: Plugin and integration library ecosystem
 
-Hệ sinh thái quyết định công cụ có thể tích hợp dễ dàng với công nghệ mà dự án sử dụng hay không. Một build tool tốt cần hỗ trợ những công việc thường ngày và các công nghệ đặc thù của dự án.
+The ecosystem determines whether the tool can integrate smoothly with the technologies the project uses. A good build tool needs to support everyday tasks as well as project-specific technologies.
 
-### 4.1. Framework và nền tảng
+### 4.1. Frameworks and platforms
 
-Hãy kiểm tra plugin hoặc hướng dẫn chính thức cho các công nghệ liên quan, ví dụ:
+Check official plugins or guides for relevant technologies, for example:
 
-- Spring Boot và các framework server Java.
-- Android Gradle Plugin nếu phát triển Android.
-- Kotlin/JVM, Scala hoặc ngôn ngữ JVM khác.
-- Quarkus, Micronaut hoặc framework native image.
-- Protobuf/gRPC và code generation.
-- Docker/container image và deployment tooling.
-- Annotation processor, compiler plugin và static analysis.
-- Test framework, coverage và mutation testing.
+- Spring Boot and Java server frameworks.
+- Android Gradle Plugin for Android development.
+- Kotlin/JVM, Scala, or other JVM languages.
+- Quarkus, Micronaut, or native image frameworks.
+- Protobuf/gRPC and code generation.
+- Docker/container images and deployment tooling.
+- Annotation processors, compiler plugins, and static analysis.
+- Test frameworks, coverage, and mutation testing.
 
-Không chỉ hỏi “có plugin không?”. Cần xem plugin có được duy trì, tương thích với build tool/JDK version đang dùng, có tài liệu và có được dùng rộng rãi trong hệ sinh thái đó không.
+Do not just ask "is there a plugin?". Look at whether the plugin is actively maintained, compatible with the build tool/JDK versions in use, documented, and widely adopted in that ecosystem.
 
-### 4.2. Chất lượng plugin
+### 4.2. Plugin quality
 
-Khi đánh giá plugin, kiểm tra:
+When evaluating a plugin, check:
 
-- Plugin có nguồn phát hành đáng tin cậy không?
-- Có tài liệu cấu hình và ví dụ không?
-- Release gần đây có tương thích với toolchain của dự án không?
-- Issue và pull request có được xử lý không?
-- Có test, changelog và chính sách version rõ không?
-- Plugin có hỗ trợ configuration cache/incremental build nếu dự án cần không?
-- Có yêu cầu quyền hoặc credential đặc biệt không?
-- Có thể thay thế bằng tính năng built-in nếu plugin ngừng duy trì không?
+- Does the plugin come from a trustworthy publisher?
+- Are configuration documentation and examples available?
+- Are recent releases compatible with the project's toolchain?
+- Are issues and pull requests being handled?
+- Are there tests, changelogs, and a clear versioning policy?
+- Does the plugin support configuration cache/incremental builds if the project requires them?
+- Does it require special permissions or credentials?
+- Can it be replaced by built-in features if the plugin stops being maintained?
 
-Một plugin ít người dùng nhưng được vendor hỗ trợ có thể phù hợp hơn plugin phổ biến nhưng không đáp ứng yêu cầu bảo mật hoặc tương thích. Hãy đánh giá nguồn gốc và mức hỗ trợ thay vì chỉ nhìn số lượt tải.
+A less popular plugin backed by a vendor may be a better fit than a popular plugin that does not meet security or compatibility requirements. Evaluate provenance and support level rather than looking only at download counts.
 
-### 4.3. IDE và developer tooling
+### 4.3. IDEs and developer tooling
 
-IDE cần hiểu build model để import project, đồng bộ dependency, chạy test và debug. IntelliJ IDEA, Eclipse, VS Code và các công cụ khác có mức hỗ trợ khác nhau theo build tool và plugin.
+IDEs need to understand the build model to import projects, sync dependencies, run tests, and debug. IntelliJ IDEA, Eclipse, VS Code, and other tools vary in support across build tools and plugins.
 
-Các câu hỏi nên thử trực tiếp:
+Questions to test directly:
 
-- IDE có import project từ build file mà không cần cấu hình thủ công không?
-- Thay đổi dependency có được đồng bộ đúng không?
-- Test source set và generated source có được nhận diện không?
-- Run configuration có dùng đúng JDK/toolchain không?
-- Debug test/task có thuận tiện không?
-- IDE có dùng wrapper của project hay version build tool cài trên máy?
+- Does the IDE import the project from build files without manual configuration?
+- Are dependency changes synced accurately?
+- Are test source sets and generated sources recognized?
+- Do run configurations use the right JDK/toolchain?
+- Is debugging tests/tasks convenient?
+- Does the IDE use the project's wrapper or a locally installed build tool version?
 
-Không nên chọn build tool chỉ theo trải nghiệm IDE của một developer. Hãy thử trên các IDE và hệ điều hành mà nhóm thực sự hỗ trợ.
+Do not pick a build tool based only on one developer's IDE experience. Test across the IDEs and operating systems the team actually supports.
 
-### 4.4. Repository và phân phối dependency
+### 4.4. Repositories and dependency distribution
 
-Java ecosystem sử dụng Maven repository protocol rộng rãi. Maven và Gradle đều có thể đọc Maven repository; Gradle cũng có thể publish publication Maven. Vì vậy, một dự án dùng Gradle không bị khóa vào một loại repository riêng.
+The Java ecosystem uses the Maven repository protocol widely. Both Maven and Gradle can read Maven repositories; Gradle can also publish Maven publications. Therefore, a project using Gradle is not locked into a single proprietary repository type.
 
-Khi đánh giá hệ sinh thái repository, hãy kiểm tra:
+When evaluating the repository ecosystem, check:
 
-- Maven Central và repository nội bộ.
-- Proxy/mirror, authentication và credential management.
-- Snapshot/release policy.
-- Dependency locking và verification.
-- POM, Gradle Module Metadata và variant support.
-- Artifact signing, SBOM và provenance.
-- Publish plugin, sources/Javadoc và classifier.
+- Maven Central and internal repositories.
+- Proxies/mirrors, authentication, and credential management.
+- Snapshot/release policies.
+- Dependency locking and verification.
+- POM, Gradle Module Metadata, and variant support.
+- Artifact signing, SBOM, and provenance.
+- Publishing plugins, sources/Javadoc, and classifiers.
 
-Với thư viện Java được consumer dùng qua Maven hoặc Gradle, metadata publication có thể quan trọng hơn build tool mà producer sử dụng.
+For Java libraries consumed via Maven or Gradle, publication metadata can matter more than which build tool the producer uses.
 
-## 5. Tiêu chí 2: Quy ước và khả năng dự đoán
+## 5. Criterion 2: Conventions and predictability
 
-Quy ước giúp nhiều developer làm việc theo một cách thống nhất. Khi cấu trúc project và lệnh build quen thuộc, người mới dễ tìm source, test, resource, dependency và output.
+Conventions help multiple developers work in a consistent way. When project layout and build commands are familiar, newcomers can easily locate sources, tests, resources, dependencies, and outputs.
 
-### 5.1. Maven convention
+### 5.1. Maven conventions
 
-Maven thường dùng cấu trúc:
+Maven typically uses the structure:
 
 ```text
 project/
@@ -227,9 +227,9 @@ project/
         └── resources/
 ```
 
-Các thư mục này có ý nghĩa chuẩn trong Maven. Nếu tuân theo convention, POM có thể ngắn hơn vì không cần khai báo mọi đường dẫn.
+These directories have standard meanings in Maven. Following conventions allows shorter POMs because every path does not need to be declared.
 
-Lifecycle tạo một bộ lệnh quen thuộc:
+The lifecycle establishes a familiar set of commands:
 
 ```bash
 mvn test
@@ -239,11 +239,11 @@ mvn install
 mvn deploy
 ```
 
-Developer có thể hiểu mục tiêu của phase mà không cần biết toàn bộ plugin execution bên trong.
+Developers can understand the goal of a phase without needing to know every underlying plugin execution.
 
-### 5.2. Gradle convention qua plugin
+### 5.2. Gradle conventions through plugins
 
-Gradle cũng có cấu trúc mặc định khi áp dụng Java plugin:
+Gradle also has a default structure when applying the Java plugin:
 
 ```text
 project/
@@ -256,7 +256,7 @@ project/
     └── test/resources/
 ```
 
-Java plugin tạo các source set và task quen thuộc. Người dùng thường chạy:
+The Java plugin creates familiar source sets and tasks. Users commonly run:
 
 ```bash
 ./gradlew test
@@ -264,53 +264,53 @@ Java plugin tạo các source set và task quen thuộc. Người dùng thườn
 ./gradlew build
 ```
 
-Gradle có convention, nhưng build script có thể thay đổi nhiều hơn. Nếu mỗi module tự đặt tên task, source directory và dependency policy, nhóm sẽ mất lợi ích của convention.
+Gradle has conventions, but build scripts can vary much more. If every module defines its own task names, source directories, and dependency policies, the team loses the benefits of conventions.
 
-### 5.3. Ant và quy ước do nhóm định nghĩa
+### 5.3. Ant and team-defined conventions
 
-Ant không áp đặt cùng một cấu trúc Java project cấp cao như Maven. Nhóm có thể tự đặt target, property, directory và luồng build. Sự tự do này có ích khi tích hợp hệ thống cũ hoặc quy trình đặc biệt, nhưng khiến các dự án khác nhau dễ có cách vận hành khác nhau.
+Ant does not enforce the same high-level Java project structure as Maven. The team can freely define targets, properties, directories, and build flows. This freedom is useful when integrating legacy systems or special workflows, but it makes different projects more likely to operate differently.
 
-Nếu chọn Ant, nên chuẩn hóa:
+If choosing Ant, standardize:
 
-- Tên target như `clean`, `compile`, `test`, `package`.
-- Cấu trúc source/resource/output.
-- Cách quản lý dependency và classpath.
-- Cách truyền property theo môi trường.
-- Cách chạy test và lưu report.
-- Cách tạo artifact và publish.
+- Target names such as `clean`, `compile`, `test`, `package`.
+- Source/resource/output layout.
+- How dependencies and classpaths are managed.
+- How environment-specific properties are passed.
+- How tests are run and reports are saved.
+- How artifacts are built and published.
 
-### 5.4. Convention giúp giảm chi phí phối hợp
+### 5.4. Conventions reduce coordination cost
 
-Một nhóm có nhiều repository sẽ được lợi khi mọi dự án dùng cùng cấu trúc và lệnh. Developer có thể chuyển giữa project mà không phải học lại từng build script.
+A team with multiple repositories benefits when all projects share the same structure and commands. Developers can switch between projects without relearning each build script.
 
-Quy ước nên được áp dụng ở mức vừa đủ:
+Conventions should be applied in the right measure:
 
-- Cấu trúc source/test thống nhất.
-- Version JDK và plugin được quản lý tập trung.
-- Lệnh build/verification chuẩn.
-- Quy tắc dependency và repository chung.
-- Quy ước versioning và publication.
-- Logging/reporting nhất quán.
+- Consistent source/test layout.
+- Centrally managed JDK and plugin versions.
+- Standard build/verification commands.
+- Shared dependency and repository rules.
+- Versioning and publication conventions.
+- Consistent logging/reporting.
 
-Không cần ép mọi dự án dùng cấu hình giống hệt nếu sản phẩm có yêu cầu khác. Hãy chuẩn hóa phần dùng chung và cho phép ngoại lệ có lý do.
+There is no need to force every project into an identical configuration if products have different requirements. Standardize the shared parts and allow justified exceptions.
 
-## 6. Tiêu chí 3: Mức tùy biến cần thiết
+## 6. Criterion 3: Required level of customizability
 
-Mức tùy biến là khả năng thay đổi quy trình build để đáp ứng yêu cầu riêng: sinh source, xử lý resource, chạy công cụ ngoài, tạo nhiều artifact, kiểm tra metadata, ký package hoặc tích hợp deployment.
+Customizability is the ability to alter the build workflow to satisfy specific needs: generating sources, processing resources, running external tools, producing multiple artifacts, validating metadata, signing packages, or integrating deployment.
 
-Tùy biến có lợi khi nó giải quyết yêu cầu thật. Quá nhiều build logic tự viết có thể làm build khó đọc, khó debug và phụ thuộc vào một vài người hiểu rõ nội bộ.
+Customization is valuable when it solves real requirements. Too much hand-written build logic can make builds hard to read, hard to debug, and dependent on a few individuals who understand its internals.
 
-### 6.1. Maven: tùy biến qua plugin và lifecycle
+### 6.1. Maven: customization through plugins and lifecycle
 
-Maven có thể tùy chỉnh bằng:
+Maven can be customized using:
 
-- Plugin và plugin execution.
-- Profile và property.
-- Parent POM và `pluginManagement`.
-- Extension và custom plugin.
-- Lifecycle mapping theo packaging/plugin.
+- Plugins and plugin executions.
+- Profiles and properties.
+- Parent POMs and `pluginManagement`.
+- Extensions and custom plugins.
+- Lifecycle mappings by packaging/plugin.
 
-Ví dụ gắn plugin vào phase:
+Example of configuring a plugin in a phase:
 
 ```xml
 <build>
@@ -327,13 +327,13 @@ Ví dụ gắn plugin vào phase:
 </build>
 ```
 
-Ưu điểm là cấu hình theo cấu trúc plugin/lifecycle khá rõ. Hạn chế xuất hiện khi một quy trình rất khác lifecycle mặc định hoặc cần logic điều kiện phức tạp; khi đó POM có thể trở nên dài, nhiều profile và plugin execution khó theo dõi.
+The advantage is a relatively clear plugin/lifecycle configuration structure. Limitations appear when a workflow diverges sharply from the default lifecycle or requires complex conditional logic; in that case, POMs can become long, with many profiles and plugin executions that are hard to follow.
 
-### 6.2. Gradle: task graph và build logic
+### 6.2. Gradle: task graph and build logic
 
-Gradle cho phép định nghĩa task, khai báo input/output, nối task dependency, viết plugin convention và build logic dùng chung.
+Gradle allows defining tasks, declaring inputs/outputs, wiring task dependencies, and writing convention plugins and shared build logic.
 
-Ví dụ task nhỏ:
+Small task example:
 
 ```kotlin
 tasks.register("verifyGeneratedFile") {
@@ -348,11 +348,11 @@ tasks.register("verifyGeneratedFile") {
 }
 ```
 
-Gradle phù hợp khi workflow cần nhiều task riêng hoặc cần tạo convention plugin cho nhiều module. Tuy nhiên, cần tuân thủ task configuration avoidance, khai báo input/output đầy đủ và tránh thực thi công việc nặng ngay trong configuration phase.
+Gradle fits workflows that require many custom tasks or convention plugins across modules. However, it requires following task configuration avoidance, declaring inputs/outputs completely, and avoiding heavy work during the configuration phase.
 
-### 6.3. Ant: điều khiển chi tiết target/task
+### 6.3. Ant: granular target/task control
 
-Ant cho phép định nghĩa target và phụ thuộc target trực tiếp:
+Ant allows defining targets and target dependencies directly:
 
 ```xml
 <target name="verify" depends="compile,test">
@@ -360,76 +360,76 @@ Ant cho phép định nghĩa target và phụ thuộc target trực tiếp:
 </target>
 ```
 
-Nhóm có thể phối hợp task built-in, macrodef, antlib và task custom. Khi build lớn, target có thể trở thành tập lệnh điều phối dài; cần tách file, đặt tên nhất quán và quản lý dependency rõ ràng.
+The team can combine built-in tasks, macrodefs, antlibs, and custom tasks. As builds grow, targets can turn into long orchestration scripts; files should be split, naming kept consistent, and dependencies managed clearly.
 
-## 7. Tùy biến không đồng nghĩa với khả năng bảo trì
+## 7. Customizability does not equal maintainability
 
-Một build script có thể làm được gần như mọi thứ nhưng không có nghĩa nó dễ duy trì. Hãy đánh giá chi phí vòng đời:
+A build script that can do almost anything is not necessarily easy to maintain. Evaluate lifecycle cost:
 
-- Người mới mất bao lâu để hiểu build?
-- Có thể tìm thấy task nào tạo artifact không?
-- Có thể biết input nào làm task chạy lại không?
-- Khi plugin lỗi, có log và cách tái hiện rõ không?
-- Có thể nâng JDK/build tool mà không sửa hàng chục module không?
-- Build logic có test và tài liệu không?
-- Có phụ thuộc API nội bộ hoặc hành vi undocumented không?
+- How long does it take a newcomer to understand the build?
+- Is it easy to find which task produces an artifact?
+- Is it clear which inputs cause a task to rerun?
+- When a plugin fails, are logs and reproduction steps clear?
+- Can the JDK/build tool be upgraded without editing dozens of modules?
+- Is the build logic tested and documented?
+- Does it rely on internal APIs or undocumented behavior?
 
-Một dấu hiệu build logic đã quá tùy biến là chỉ một người trong nhóm biết cách phát hành hoặc sửa task. Khi đó, công cụ đang tạo ra rủi ro vận hành dù vẫn đáp ứng tính năng.
+One sign that build logic has become over-customized is when only one person on the team knows how to release or fix a task. At that point, the tool is creating operational risk even while meeting feature requirements.
 
-## 8. Hệ sinh thái và mức hỗ trợ của cộng đồng/vendor
+## 8. Ecosystem and community/vendor support
 
-Không chỉ xem số lượng plugin. Cần đánh giá tính bền vững của hệ sinh thái:
+Do not look only at plugin count. Evaluate the sustainability of the ecosystem:
 
-| Tiêu chí | Câu hỏi đánh giá |
+| Criterion | Evaluation questions |
 |---|---|
-| Tài liệu | Có tài liệu chính thức, migration guide và ví dụ không? |
-| Cộng đồng | Có nhiều người dùng, câu hỏi và lời giải không? |
-| Release cadence | Có bản cập nhật và sửa lỗi đều đặn không? |
-| Compatibility | Plugin có hỗ trợ JDK và build tool version mục tiêu không? |
-| Security | Có quy trình xử lý lỗ hổng và phát hành bản vá không? |
-| Ownership | Có maintainer/vendor chịu trách nhiệm không? |
-| Migration | Có thể nâng version hoặc thay plugin khi cần không? |
-| Observability | Có log, report, build scan hoặc chẩn đoán hữu ích không? |
+| Documentation | Are official docs, migration guides, and examples available? |
+| Community | Is there an active user base, questions, and solutions? |
+| Release cadence | Are updates and bug fixes released regularly? |
+| Compatibility | Do plugins support the target JDK and build tool versions? |
+| Security | Is there a process for handling vulnerabilities and releasing patches? |
+| Ownership | Is there an accountable maintainer/vendor? |
+| Migration | Can versions be upgraded or plugins replaced when needed? |
+| Observability | Are useful logs, reports, build scans, or diagnostics available? |
 
-Một plugin quan trọng nhưng bị bỏ không có thể khóa dự án vào version cũ của build tool. Hãy tính rủi ro này khi chọn công nghệ phụ thuộc plugin.
+A critical plugin that gets abandoned can lock a project onto an old version of a build tool. Factor this risk into any plugin-dependent technology choice.
 
-## 9. Khả năng tích hợp CI/CD
+## 9. CI/CD integration capabilities
 
-Build tool cần hoạt động nhất quán trên máy developer và CI. Hãy kiểm tra:
+The build tool needs to work consistently on developer machines and CI. Check:
 
-- Wrapper có thể tải đúng build tool version không?
-- CI image có JDK/toolchain tương thích không?
-- Có thể cache dependency và task output an toàn không?
-- Test report có được xuất ra định dạng CI hiểu không?
-- Có thể chạy task riêng cho module hoặc test cụ thể không?
-- Artifact có thể được tạo, ký, publish và xác minh không?
-- Có hỗ trợ secret injection và repository authentication không?
-- Build có tái lập trong môi trường sạch không?
-- Có thể phân tích thời gian task và bottleneck không?
+- Can the wrapper download the exact build tool version?
+- Does the CI image have a compatible JDK/toolchain?
+- Can dependencies and task outputs be cached safely?
+- Are test reports emitted in formats CI understands?
+- Can individual tasks be run for specific modules or tests?
+- Can artifacts be built, signed, published, and verified?
+- Are secret injection and repository authentication supported?
+- Is the build reproducible in a clean environment?
+- Can task durations and bottlenecks be analyzed?
 
-### 9.1. Wrapper là tiêu chí quan trọng
+### 9.1. The wrapper is a key criterion
 
-Gradle Wrapper (`gradlew`, `gradlew.bat`, thư mục `gradle/wrapper/`) và Maven Wrapper (`mvnw`, `mvnw.cmd`, wrapper configuration) giúp repository xác định build tool version.
+Gradle Wrapper (`gradlew`, `gradlew.bat`, `gradle/wrapper/` directory) and Maven Wrapper (`mvnw`, `mvnw.cmd`, wrapper configuration) let the repository pin the build tool version.
 
-Wrapper giảm phụ thuộc vào phiên bản được cài toàn cục trên máy developer hoặc runner. Khi chọn build tool, nên đưa wrapper vào repository và hướng dẫn dùng wrapper thay vì lệnh global.
+Wrappers reduce reliance on globally installed versions on developer machines or runners. When selecting a build tool, commit the wrapper to the repository and instruct everyone to use the wrapper instead of global commands.
 
-### 9.2. Cache và incremental build
+### 9.2. Caching and incremental builds
 
-Gradle có mô hình task input/output và build cache tích hợp. Điều này có thể mang lại lợi ích cho dự án nhiều module hoặc build có nhiều task lặp lại, nếu task được thiết kế cacheable và relocatable.
+Gradle has a task input/output model and built-in build cache. This can benefit multi-module projects or builds with many repeated tasks, provided tasks are designed to be cacheable and relocatable.
 
-Maven có incremental behavior ở một số plugin và CI thường cache local repository dependency. Có thể bổ sung công cụ hoặc extension cho nhu cầu cache cụ thể. Không nên so sánh chỉ bằng một lần chạy có cache nóng; cần đo clean, warm và incremental build.
+Maven has incremental behavior in certain plugins, and CI commonly caches local repository dependencies. Tools or extensions can be added for specific caching needs. Do not compare tools using only a single warm-cache run; measure clean, warm, and incremental builds.
 
-### 9.3. CI không nên phụ thuộc máy developer
+### 9.3. CI should not depend on developer machines
 
-Tránh để CI cần artifact chỉ có trong `mavenLocal()` hoặc Gradle local cache của một người. Dependency nội bộ cần được publish vào repository dùng chung hoặc được build trong cùng reactor/multi-project build.
+Avoid having CI depend on artifacts that only exist in one person's `mavenLocal()` or local Gradle cache. Internal dependencies must be published to a shared repository or built within the same reactor/multi-project build.
 
-## 10. Multi-module và monorepo
+## 10. Multi-module and monorepo setups
 
-Quy mô và cấu trúc repository ảnh hưởng mạnh tới lựa chọn.
+Repository scale and structure strongly influence the choice.
 
 ### 10.1. Maven reactor
 
-Maven hỗ trợ multi-module qua parent POM và `<modules>`:
+Maven supports multi-module builds via a parent POM and `<modules>`:
 
 ```xml
 <packaging>pom</packaging>
@@ -441,51 +441,51 @@ Maven hỗ trợ multi-module qua parent POM và `<modules>`:
 </modules>
 ```
 
-Maven reactor sắp xếp module theo dependency relationship và có thể build các module liên quan trong cùng invocation. Cấu trúc parent/child POM và dependency management giúp quản lý version chung.
+The Maven reactor orders modules by dependency relationships and can build related modules in the same invocation. Parent/child POMs and dependency management help manage shared versions.
 
-### 10.2. Gradle multi-project và composite build
+### 10.2. Gradle multi-project and composite builds
 
-Gradle dùng `settings.gradle(.kts)` để khai báo project:
+Gradle uses `settings.gradle(.kts)` to declare projects:
 
 ```kotlin
 include(":domain", ":application", ":web")
 ```
 
-Multi-project build cho phép project phụ thuộc nhau trong cùng build. Composite build có thể kết hợp nhiều build độc lập, hữu ích khi phát triển plugin hoặc thư viện cùng ứng dụng consumer.
+Multi-project builds allow projects to depend on one another within the same build. Composite builds can combine multiple independent builds, which is useful when developing plugins or libraries alongside consumer applications.
 
-Gradle convention plugin và version catalog có thể giúp chuẩn hóa cấu hình nhiều module. Tuy nhiên, cần tránh tạo một build logic quá trừu tượng khiến module khó hiểu.
+Gradle convention plugins and version catalogs can standardize configuration across many modules. However, avoid creating overly abstract build logic that makes modules hard to understand.
 
-### 10.3. Ant trong dự án nhiều module
+### 10.3. Ant in multi-module projects
 
-Ant có thể gọi target giữa các build file hoặc tổ chức target theo project. Tuy nhiên, dependency graph, version alignment và metadata publication thường cần được nhóm thiết kế rõ ràng hơn. Với monorepo lớn, hãy tính chi phí tự xây các quy ước này.
+Ant can invoke targets across build files or organize targets by project. However, dependency graphs, version alignment, and metadata publication usually need to be designed more explicitly by the team. For large monorepos, factor in the cost of building these conventions yourself.
 
-### 10.4. Khi nào cân nhắc Bazel?
+### 10.4. When to consider Bazel?
 
-Với monorepo rất lớn, nhiều ngôn ngữ, yêu cầu hermetic build và remote execution, Bazel hoặc một hệ thống tương tự có thể phù hợp. Nó có mô hình rule, action graph, sandboxing và cache phân tán mạnh.
+For very large, multi-language monorepos requiring hermetic builds and remote execution, Bazel or a similar system may fit. It offers a strong rule model, action graph, sandboxing, and distributed caching.
 
-Tuy nhiên, việc áp dụng Bazel thường đòi hỏi thay đổi cách tổ chức build, rule/toolchain và quy trình developer. Hệ sinh thái Java/plugin và quy trình IDE của tổ chức cần được thử nghiệm trước. Không nên chọn Bazel chỉ vì monorepo lớn; cần có nhu cầu về tính xác định, quy mô và remote execution đủ rõ để bù chi phí chuyển đổi.
+However, adopting Bazel typically requires restructuring builds, rules/toolchains, and developer workflows. The organization's Java/plugin ecosystem and IDE workflows must be tested first. Do not adopt Bazel just because a monorepo is large; there must be clear requirements for determinism, scale, and remote execution sufficient to offset the switching cost.
 
-## 11. Dependency management và version alignment
+## 11. Dependency management and version alignment
 
-Build tool không chỉ compile source; nó còn quyết định dependency được tìm ở đâu và version nào được chọn.
+A build tool does not just compile sources; it also determines where dependencies are fetched from and which versions are selected.
 
-Các câu hỏi:
+Questions to ask:
 
-- Có hỗ trợ Maven repository và repository nội bộ không?
-- Có dependency constraints/platform/BOM không?
-- Có lock version để build tái lập không?
-- Có kiểm tra checksum/signature không?
-- Có xử lý variant/classifier/capability không?
-- Có giải thích được vì sao một version được chọn không?
-- Có thể kiểm soát repository order và content filter không?
+- Does it support Maven repositories and internal repositories?
+- Does it have dependency constraints/platforms/BOMs?
+- Does it support version locking for reproducible builds?
+- Does it verify checksums/signatures?
+- Does it handle variants/classifiers/capabilities?
+- Can it explain why a given version was selected?
+- Can repository order and content filters be controlled?
 
-Maven có dependency management, BOM và mediation theo mô hình Maven. Gradle có version constraints, platforms, rich version, variant-aware resolution và dependency locking. Ant thường cần Ivy hoặc công cụ ngoài để cung cấp quản lý dependency ở mức tương tự.
+Maven provides dependency management, BOMs, and mediation following the Maven model. Gradle provides version constraints, platforms, rich versions, variant-aware resolution, and dependency locking. Ant typically requires Ivy or external tools to provide comparable dependency management.
 
-### 11.1. BOM và dependency management
+### 11.1. BOMs and dependency management
 
-Một dự án nhiều module nên có cách quản lý version tập trung để tránh mỗi module chọn một version khác nhau. Maven có thể dùng `<dependencyManagement>` và import BOM; Gradle có thể dùng platform/BOM và version catalog.
+A multi-module project should have centralized version management to prevent different modules from picking different versions. Maven can use `<dependencyManagement>` and BOM imports; Gradle can use platforms/BOMs and version catalogs.
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
 <dependencyManagement>
@@ -501,7 +501,7 @@ Ví dụ Maven:
 </dependencyManagement>
 ```
 
-Ví dụ Gradle:
+Gradle example:
 
 ```kotlin
 dependencies {
@@ -510,337 +510,337 @@ dependencies {
 }
 ```
 
-Version minh họa cần được chọn theo compatibility matrix của dự án. Điều quan trọng là cơ chế quản lý version nhất quán và có thể kiểm tra.
+Illustrative versions should be chosen according to the project's compatibility matrix. What matters is a consistent and inspectable version management mechanism.
 
-## 12. Khả năng kiểm soát lifecycle và task graph
+## 12. Controlling the lifecycle and task graph
 
-Maven lifecycle giúp developer biết phase nào sẽ chạy. Điều này thuận lợi cho quy trình chuẩn, nhưng một task không nằm trong lifecycle cần được gắn vào phase hoặc gọi rõ ràng.
+Maven's lifecycle lets developers know which phases will run. This is convenient for standard workflows, though a task outside the lifecycle must be bound to a phase or invoked explicitly.
 
-Gradle task graph cho phép mô hình hóa quan hệ giữa task. Điều này hữu ích khi build có các bước tạo code, kiểm tra artifact, sinh tài liệu hoặc chạy nhiều loại test. Đổi lại, developer cần hiểu task dependency, task ordering, lazy configuration và input/output.
+Gradle's task graph allows modeling relationships between tasks. This is useful when a build includes code generation, artifact checks, documentation generation, or multiple types of tests. In return, developers need to understand task dependencies, task ordering, lazy configuration, and inputs/outputs.
 
-Ant target có thể mô tả thứ tự trực tiếp, nhưng nhóm phải tự định nghĩa cấu trúc và quy tắc nhất quán.
+Ant targets can describe ordering directly, but the team must define structure and consistency rules themselves.
 
-| Nhu cầu | Maven | Gradle | Ant |
+| Need | Maven | Gradle | Ant |
 |---|---|---|---|
-| Quy trình compile-test-package chuẩn | Lifecycle phase | Task lifecycle/plugin | Tự định nghĩa target |
-| Task custom có input/output rõ | Plugin goal/mojo hoặc plugin có sẵn | Task API và typed properties | Task và property/file set |
-| Điều phối task phức tạp | Plugin/lifecycle/profile | Task graph và dependency | Target dependency |
-| Tránh chạy task không cần thiết | Plugin incremental support | Up-to-date checking/build cache | Tùy task và target logic |
-| Build logic tái sử dụng | Parent POM/plugin | Convention plugin/build logic | Macrodef/antlib/script riêng |
+| Standard compile-test-package workflow | Lifecycle phases | Lifecycle tasks/plugins | Custom-defined targets |
+| Custom task with explicit inputs/outputs | Plugin goal/mojo or existing plugin | Task API and typed properties | Tasks and properties/file sets |
+| Complex task orchestration | Plugins/lifecycle/profiles | Task graph and dependencies | Target dependencies |
+| Avoiding unnecessary task execution | Plugin incremental support | Up-to-date checking/build cache | Depends on task and target logic |
+| Reusable build logic | Parent POM/plugins | Convention plugins/build logic | Macrodefs/antlibs/custom scripts |
 
-## 13. Khả năng kiểm thử và chất lượng build
+## 13. Testing and build quality capabilities
 
-Build tool cần kết nối test framework, static analysis, coverage, integration test và kiểm tra artifact.
+The build tool needs to connect test frameworks, static analysis, coverage, integration tests, and artifact verification.
 
-Hãy xem xét:
+Consider:
 
-- JUnit/TestNG và test discovery.
-- Unit test, integration test, test suite riêng.
-- Parallel execution và test isolation.
+- JUnit/TestNG and test discovery.
+- Unit tests, integration tests, and dedicated test suites.
+- Parallel execution and test isolation.
 - HTML/XML test reports.
-- JaCoCo hoặc công cụ coverage.
-- Checkstyle, PMD, SpotBugs hoặc static analysis khác.
-- Test artifact đã đóng gói.
-- Quality gate trong CI.
+- JaCoCo or coverage tools.
+- Checkstyle, PMD, SpotBugs, or other static analysis tools.
+- Testing packaged artifacts.
+- Quality gates in CI.
 
-Maven thường dùng Surefire cho unit test và Failsafe cho integration test. Gradle có Test task và source set; plugin khác có thể bổ sung test suite. Ant có thể gọi JUnit task/plugin nhưng cần nhóm cấu hình lifecycle và report rõ ràng.
+Maven typically uses Surefire for unit tests and Failsafe for integration tests. Gradle has the `Test` task and source sets; additional plugins can add test suites. Ant can invoke JUnit tasks/plugins, but the team needs to configure the lifecycle and reporting clearly.
 
-Không nên đánh giá công cụ chỉ dựa vào việc “chạy được JUnit”. Cần xem test report có tích hợp CI, test filtering có thuận tiện, parallel execution có ổn định và integration test có được đưa vào lệnh verification chuẩn không.
+Do not judge a tool merely by whether it "can run JUnit." Check whether test reports integrate with CI, test filtering is convenient, parallel execution is stable, and integration tests are included in standard verification commands.
 
-## 14. Hiệu năng và khả năng mở rộng
+## 14. Performance and scalability
 
-Build performance phụ thuộc cả công cụ lẫn cách dự án sử dụng nó.
+Build performance depends on both the tool and how the project uses it.
 
-Các yếu tố nên đo:
+Factors to measure:
 
-- Thời gian cấu hình project.
-- Clean build và incremental build.
-- Số task có thể chạy song song.
-- Cache hit/miss và thời gian khôi phục output.
-- Dependency download và repository latency.
-- Peak CPU/RAM và I/O.
-- Thời gian test.
-- Hiệu năng CI khi nhiều job chạy đồng thời.
+- Project configuration time.
+- Clean builds and incremental builds.
+- Number of tasks that can run in parallel.
+- Cache hit/miss rates and output restoration time.
+- Dependency downloads and repository latency.
+- Peak CPU/RAM and I/O.
+- Test duration.
+- CI performance when multiple jobs run concurrently.
 
-Gradle có các tính năng build cache, incremental execution và configuration cache. Maven có incremental behavior qua compiler/plugin và các cơ chế cache dependency; hiệu năng có thể cải thiện bằng cấu hình/plugin phù hợp. Ant có thể chạy nhanh cho workflow đơn giản, nhưng build lớn có thể cần nhóm tự tối ưu target và dependency.
+Gradle includes build cache, incremental execution, and configuration cache features. Maven has incremental behavior through compilers/plugins and dependency caching mechanisms; performance can be improved with appropriate configuration/plugins. Ant can run fast for simple workflows, but large builds may require the team to optimize targets and dependencies manually.
 
-Không nên kết luận Gradle luôn nhanh hơn Maven hoặc ngược lại. Hãy benchmark trên một phần đại diện của dự án, với clean/warm/incremental build và cùng điều kiện môi trường.
+Do not conclude that Gradle is always faster than Maven or vice versa. Benchmark on a representative subset of the project across clean/warm/incremental builds under identical environment conditions.
 
-## 15. Khả năng bảo trì và kỹ năng của nhóm
+## 15. Maintainability and team skills
 
-Build tool là mã hạ tầng mà nhóm phải duy trì. Lựa chọn phù hợp phụ thuộc kỹ năng hiện có và khả năng đào tạo.
+A build tool is infrastructure code the team must maintain. The right choice depends on existing skills and training capacity.
 
-Đánh giá:
+Evaluate:
 
-- Bao nhiêu thành viên đã sử dụng công cụ?
-- Có người chịu trách nhiệm build logic không?
-- Có thể review thay đổi build như code ứng dụng không?
-- Có quy trình nâng version và kiểm tra plugin không?
-- Có thể debug lỗi build mà không cần chuyên gia bên ngoài không?
-- Có tài liệu nội bộ và convention plugin/parent POM dùng chung không?
-- Có đủ người duy trì custom plugin hoặc task không?
+- How many team members have used the tool?
+- Is someone accountable for build logic?
+- Can build changes be reviewed like application code?
+- Is there a process for upgrading versions and testing plugins?
+- Can build failures be debugged without external specialists?
+- Are internal documentation and shared convention plugins/parent POMs available?
+- Are enough people able to maintain custom plugins or tasks?
 
-Một công cụ mạnh nhưng chỉ một người hiểu có thể tạo single point of failure. Một công cụ quen thuộc với nhóm có thể giúp onboarding nhanh và giảm rủi ro vận hành.
+A powerful tool understood by only one person can create a single point of failure. A tool familiar to the team can speed up onboarding and reduce operational risk.
 
-### 15.1. Tính dễ đọc
+### 15.1. Readability
 
-Build file nên trả lời nhanh:
+Build files should quickly answer:
 
-- Project dùng plugin nào?
-- Dependency được khai báo ở đâu?
-- Task chuẩn để build/test là gì?
-- Artifact nằm ở đâu?
-- Cấu hình nào thay đổi theo môi trường?
-- Task custom có input/output gì?
+- Which plugins does the project use?
+- Where are dependencies declared?
+- What are the standard commands to build/test?
+- Where are artifacts located?
+- Which settings vary by environment?
+- What are the inputs/outputs of custom tasks?
 
-Nếu câu trả lời bị phân tán qua nhiều script, plugin nội bộ và điều kiện phức tạp, hãy cải thiện tài liệu hoặc convention trước khi thêm tùy biến.
+If answers are scattered across many scripts, internal plugins, and complex conditions, improve documentation or conventions before adding further customization.
 
-## 16. Bảo mật và supply chain
+## 16. Security and supply chain
 
-Build tool có thể tải và thực thi plugin, annotation processor, code generator và dependency. Chọn công cụ cũng cần xét khả năng quản lý nguồn và xác minh các thành phần đó.
+Build tools can download and execute plugins, annotation processors, code generators, and dependencies. Selecting a tool also involves considering how well it manages sources and verifies those components.
 
-Các tiêu chí:
+Criteria:
 
-- Wrapper distribution có thể xác minh checksum không?
-- Plugin/dependency version có được pin hoặc lock không?
-- Repository có thể giới hạn theo namespace/group không?
-- Credential có thể được cấp từ secret manager mà không commit không?
-- Có dependency verification hoặc signature verification không?
-- Có thể tạo SBOM và provenance không?
-- Có thể tách quyền đọc dependency và quyền publish artifact không?
-- Có thể audit ai publish package không?
+- Can the wrapper distribution checksum be verified?
+- Can plugin/dependency versions be pinned or locked?
+- Can repositories be scoped by namespace/group?
+- Can credentials be supplied from a secret manager without committing them?
+- Is dependency verification or signature verification available?
+- Can SBOM and provenance be generated?
+- Can read access for dependencies be separated from publish permissions for artifacts?
+- Can who published a package be audited?
 
-Maven và Gradle đều có thể tích hợp repository authentication, locking/verification và công cụ supply-chain. Ant có thể sử dụng công cụ ngoài nhưng cần nhóm thiết kế và duy trì cách tích hợp.
+Both Maven and Gradle can integrate repository authentication, locking/verification, and supply-chain tools. Ant can use external tools, but the team must design and maintain the integration.
 
-Không nên cho rằng một build tool mặc định làm dự án an toàn. Cấu hình repository, quyền CI, nguồn plugin và quy trình release mới quyết định phần lớn mức bảo vệ thực tế.
+Do not assume any build tool makes a project secure by default. Repository configuration, CI permissions, plugin sources, and release workflows determine most of the actual protection.
 
-## 17. Tính tái lập và khả năng di chuyển
+## 17. Reproducibility and portability
 
-Một build tốt nên chạy nhất quán trên developer machine và CI, đồng thời tạo artifact có thể kiểm tra lại.
+A good build should run consistently on developer machines and CI while producing verifiable artifacts.
 
-Hãy đánh giá:
+Evaluate:
 
-- Có wrapper pin version không?
-- Có thể cố định JDK/toolchain không?
-- Dependency có version rõ và lock được không?
-- Archive có reproducible timestamp/order không?
-- Task có khai báo input/output đầy đủ không?
-- Build có phụ thuộc absolute path hoặc trạng thái máy không?
-- Có thể chạy offline sau khi dependency đã được tải không?
-- Có thể build trong container/agent sạch không?
+- Is there a version-pinned wrapper?
+- Can the JDK/toolchain be fixed?
+- Are dependency versions explicit and lockable?
+- Do archives have reproducible timestamps/ordering?
+- Do tasks declare complete inputs/outputs?
+- Does the build depend on absolute paths or machine state?
+- Can it run offline once dependencies are downloaded?
+- Can it build inside a clean container/agent?
 
-Gradle có hỗ trợ cacheable task và relocatable build output nếu task được mô hình hóa đúng. Maven có thể hỗ trợ reproducible archive qua plugin và `project.build.outputTimestamp` trong các plugin tương thích. Với Ant, tính tái lập thường phụ thuộc vào cách target và task được viết.
+Gradle supports cacheable tasks and relocatable build outputs when tasks are modeled properly. Maven can support reproducible archives via plugins and `project.build.outputTimestamp` in compatible plugins. With Ant, reproducibility largely depends on how targets and tasks are written.
 
-## 18. Chi phí chuyển đổi và khả năng tương thích ngược
+## 18. Switching costs and backward compatibility
 
-Chọn build tool mới có thể kéo theo chi phí:
+Adopting a new build tool can incur costs:
 
-- Viết lại build script và plugin configuration.
-- Chuyển dependency management và publication metadata.
-- Thay đổi CI pipeline và cache.
-- Cập nhật IDE, developer documentation và onboarding.
-- Thay thế custom task hoặc integration.
-- Kiểm tra artifact có tương đương về nội dung và behavior không.
-- Hỗ trợ các module chưa thể migrate ngay.
+- Rewriting build scripts and plugin configurations.
+- Migrating dependency management and publication metadata.
+- Updating CI pipelines and caches.
+- Updating IDEs, developer documentation, and onboarding.
+- Replacing custom tasks or integrations.
+- Verifying artifact equivalence in content and behavior.
+- Supporting modules that cannot migrate immediately.
 
-Không nên migration chỉ vì công cụ mới có một tính năng hấp dẫn. Hãy xác định vấn đề cụ thể của hệ thống hiện tại và tính lợi ích dài hạn so với chi phí chuyển đổi.
+Do not migrate just because a new tool has an appealing feature. Identify concrete problems in the current system and weigh long-term benefits against switching costs.
 
-### 18.1. Có thể dùng nhiều build tool không?
+### 18.1. Can multiple build tools coexist?
 
-Một repository có thể tồn tại build script Ant cũ cùng Maven/Gradle mới trong giai đoạn chuyển tiếp. Tuy nhiên, cần tránh để mỗi công cụ tự tạo artifact khác nhau hoặc quản lý dependency theo cách mâu thuẫn.
+A repository may retain legacy Ant build scripts alongside new Maven/Gradle builds during a transition period. However, avoid letting each tool produce different artifacts or manage dependencies in conflicting ways.
 
-Nếu duy trì nhiều build tool:
+If maintaining multiple build tools:
 
-- Xác định build tool nào là nguồn chuẩn cho release.
-- Đồng bộ version và dependency.
-- So sánh artifact output giữa hai quy trình.
-- Giữ CI entry point rõ ràng.
-- Đặt thời hạn hoặc tiêu chí kết thúc migration nếu có kế hoạch loại bỏ công cụ cũ.
+- Designate which build tool is the source of truth for releases.
+- Synchronize versions and dependencies.
+- Compare artifact outputs between the two workflows.
+- Keep CI entry points clear.
+- Set a deadline or completion criteria for the migration if planning to retire the old tool.
 
-## 19. Ma trận quyết định theo tình huống
+## 19. Situation-based decision matrix
 
-| Tình huống | Lựa chọn thường đáng cân nhắc | Lý do |
+| Situation | Options typically worth considering | Rationale |
 |---|---|---|
-| Thư viện Java phổ biến, lifecycle chuẩn, publication Maven | Maven hoặc Gradle | Cả hai có ecosystem Java và Maven repository tốt |
-| Ứng dụng Java nhiều module, nhiều task custom | Gradle hoặc Maven tùy độ phức tạp | Gradle task graph linh hoạt; Maven phù hợp nếu workflow vẫn theo lifecycle/plugin chuẩn |
-| Nhóm muốn convention mạnh, POM dễ đọc và lệnh lifecycle thống nhất | Maven | Mô hình POM/lifecycle có quy ước rõ |
-| Build cần custom workflow, code generation và cache/incremental tuning | Gradle | Task API và plugin model hỗ trợ tùy biến sâu |
-| Dự án cũ có Ant script ổn định, chi phí migration cao | Tiếp tục Ant có kiểm soát | Tránh migration không đem lại giá trị đủ lớn |
-| Quy trình automation file-centric hoặc build legacy rất đặc thù | Ant có thể phù hợp | Target/task trực tiếp và dễ tích hợp lệnh ngoài |
-| Monorepo rất lớn, đa ngôn ngữ, yêu cầu hermetic/remote execution | Đánh giá Bazel hoặc hệ thống tương tự | Mô hình action/rule/cache có thể phù hợp quy mô đặc thù |
-| Android app | Gradle với Android Gradle Plugin | Đây là hệ sinh thái build chuẩn của Android hiện đại |
+| Standard Java library, standard lifecycle, Maven publication | Maven or Gradle | Both have strong Java ecosystems and Maven repository support |
+| Multi-module Java application with many custom tasks | Gradle or Maven depending on complexity | Gradle's task graph is flexible; Maven fits if workflow still follows standard lifecycle/plugins |
+| Team wanting strong conventions, readable POMs, and unified lifecycle commands | Maven | The POM/lifecycle model has clear conventions |
+| Build needing custom workflows, code generation, and cache/incremental tuning | Gradle | Task API and plugin model support deep customization |
+| Legacy project with stable Ant scripts and high migration cost | Continue with Ant under control | Avoids a migration that does not deliver sufficient value |
+| File-centric automation workflow or highly specialized legacy build | Ant may fit | Direct targets/tasks and easy integration of external commands |
+| Very large, polyglot monorepo requiring hermetic/remote execution | Evaluate Bazel or similar systems | Action/rule/cache model can fit specialized scale |
+| Android app | Gradle with Android Gradle Plugin | Standard build ecosystem for modern Android |
 
-Ma trận chỉ là điểm khởi đầu. Cần xác minh plugin, version, IDE và quy trình CI thực tế của dự án.
+The matrix is only a starting point. Verify actual plugins, versions, IDEs, and CI workflows for the project.
 
-## 20. Một quy trình lựa chọn có thể áp dụng
+## 20. A practical selection process
 
-### Bước 1: Liệt kê yêu cầu bắt buộc
+### Step 1: List mandatory requirements
 
-Viết danh sách những điều công cụ phải hỗ trợ, ví dụ:
+Write down what the tool must support, for example:
 
-- JDK 21 và Java toolchain.
-- Multi-module build.
-- JUnit 5 và integration test.
-- Tạo executable JAR và distribution ZIP.
-- Publish Maven package vào repository nội bộ.
-- Chạy trên Linux CI và Windows developer machine.
-- Dependency locking và artifact verification.
+- JDK 21 and Java toolchains.
+- Multi-module builds.
+- JUnit 5 and integration tests.
+- Building executable JARs and ZIP distributions.
+- Publishing Maven packages to an internal repository.
+- Running on Linux CI and Windows developer machines.
+- Dependency locking and artifact verification.
 
-Phân biệt yêu cầu bắt buộc với tính năng “có thì tốt”.
+Distinguish mandatory requirements from "nice-to-have" features.
 
-### Bước 2: Kiểm tra hệ sinh thái
+### Step 2: Inspect the ecosystem
 
-Với mỗi công nghệ, xác định plugin/tool chính thức, mức duy trì, tài liệu, compatibility và support. Thử một project mẫu thay vì chỉ đọc danh sách tính năng.
+For each technology, identify official plugins/tools, maintenance status, documentation, compatibility, and support. Try a sample project instead of just reading feature lists.
 
-### Bước 3: Đánh giá quy ước
+### Step 3: Evaluate conventions
 
-Kiểm tra cấu trúc source, test, resource, task/lifecycle và cách quản lý dependency. Hãy xem một developer mới có thể build/test mà không phải đọc nhiều tài liệu riêng không.
+Inspect source, test, and resource layouts, tasks/lifecycle, and dependency management. See whether a new developer can build/test without reading extensive custom documentation.
 
-### Bước 4: Đánh giá phần cần tùy biến
+### Step 4: Evaluate what needs customization
 
-Liệt kê custom task/plugin cần có. Phân loại:
+List required custom tasks/plugins. Categorize them:
 
-- Có sẵn trong plugin chính thức.
-- Có plugin bên thứ ba được duy trì.
-- Cần build logic nhỏ.
-- Cần custom plugin/task lớn.
+- Available in official plugins.
+- Available via maintained third-party plugins.
+- Requires small build logic.
+- Requires major custom plugins/tasks.
 
-Nếu phần lớn yêu cầu phải viết lại bằng script riêng, hãy tính chi phí bảo trì.
+If most requirements must be rewritten as custom scripts, factor in maintenance cost.
 
-### Bước 5: Benchmark trên workload đại diện
+### Step 5: Benchmark on representative workloads
 
-Thử clean build, incremental build, test và CI workflow. Dùng cùng source, JDK, dependency và runner class. Đo nhiều lần và ghi p50/p95, peak memory, cache behavior.
+Test clean builds, incremental builds, tests, and CI workflows. Use the same source code, JDK, dependencies, and runner class. Measure multiple runs and record p50/p95, peak memory, and cache behavior.
 
-### Bước 6: Thử nghiệm với nhóm
+### Step 6: Trial with the team
 
-Cho một vài developer thuộc các mức kinh nghiệm khác nhau thực hiện checkout, build, test, debug và publish thử. Ghi lại nơi họ cần trợ giúp hoặc phải dùng workaround.
+Have a few developers of varying experience levels check out, build, test, debug, and test-publish. Note where they need help or workarounds.
 
-### Bước 7: Đánh giá rủi ro dài hạn
+### Step 7: Assess long-term risks
 
-Kiểm tra release cadence, plugin compatibility, security policy, wrapper upgrade và khả năng thay thế plugin. Tính chi phí migration và đào tạo.
+Check release cadence, plugin compatibility, security policies, wrapper upgrades, and plugin replaceability. Estimate migration and training costs.
 
-### Bước 8: Ghi quyết định và lý do
+### Step 8: Record the decision and rationale
 
-Ghi lại lựa chọn, các phương án đã cân nhắc, trade-off, yêu cầu không đáp ứng và điều kiện đánh giá lại trong tương lai.
+Document the choice, options considered, trade-offs, unmet requirements, and conditions for revisiting the decision in the future.
 
-## 21. Mẫu scorecard để so sánh build tool
+## 21. Sample scorecard for comparing build tools
 
-Có thể dùng scorecard có trọng số. Điểm số chỉ giúp tổ chức thảo luận; không thay thế thử nghiệm kỹ thuật.
+A weighted scorecard can be used. Scores only help structure discussion; they do not replace technical testing.
 
-Ví dụ trọng số:
+Example weights:
 
-| Tiêu chí | Trọng số gợi ý | Điều cần chứng minh |
+| Criterion | Suggested weight | Evidence to demonstrate |
 |---|---:|---|
-| Hệ sinh thái/plugin | 20% | Plugin cần thiết có hỗ trợ và được duy trì |
-| Quy ước/dễ onboarding | 15% | Developer mới có thể build/test nhanh |
-| Tùy biến | 15% | Đáp ứng workflow riêng mà build logic vẫn dễ bảo trì |
-| Dependency/repository | 10% | Resolution, locking, verification và publish phù hợp |
-| CI/performance | 15% | Build ổn định, incremental/cache phù hợp |
-| IDE/developer experience | 10% | Import, run, test và debug thuận tiện |
-| Bảo mật/reproducibility | 10% | Credential, wrapper, provenance và artifact được kiểm soát |
-| Chi phí migration/vận hành | 5% | Đào tạo, hỗ trợ và nâng cấp nằm trong khả năng nhóm |
+| Ecosystem/plugins | 20% | Required plugins are supported and maintained |
+| Conventions/onboarding ease | 15% | New developers can build/test quickly |
+| Customizability | 15% | Meets custom workflows while keeping build logic maintainable |
+| Dependencies/repositories | 10% | Resolution, locking, verification, and publishing fit |
+| CI/performance | 15% | Stable builds, suitable incremental/cache behavior |
+| IDE/developer experience | 10% | Convenient import, run, test, and debug |
+| Security/reproducibility | 10% | Credentials, wrapper, provenance, and artifacts are controlled |
+| Migration/operations cost | 5% | Training, support, and upgrades are within team capacity |
 
-Nhóm có thể thay trọng số theo bối cảnh. Ví dụ, dự án Android sẽ tăng trọng số hệ sinh thái Gradle; thư viện Java enterprise theo quy trình Maven hiện có có thể tăng trọng số tương thích và chi phí vận hành.
+Teams can adjust weights by context. For example, an Android project will increase weight on the Gradle ecosystem; an enterprise Java library following an existing Maven workflow may increase weight on compatibility and operational cost.
 
-### 21.1. Cách chấm điểm
+### 21.1. Scoring scale
 
-Có thể dùng thang 1–5:
+A 1–5 scale can be used:
 
-- 1: Không đáp ứng hoặc rủi ro lớn.
-- 2: Đáp ứng một phần, cần workaround đáng kể.
-- 3: Đáp ứng yêu cầu cơ bản.
-- 4: Đáp ứng tốt, có tài liệu và support.
-- 5: Rất phù hợp, đã được thử nghiệm trong bối cảnh dự án.
+- 1: Does not meet requirement or carries major risk.
+- 2: Partially meets requirement; needs significant workarounds.
+- 3: Meets basic requirements.
+- 4: Meets well, with documentation and support.
+- 5: Very well suited, verified in the project context.
 
-Không cho điểm 5 chỉ vì tính năng tồn tại trên trang tài liệu. Cần có bằng chứng từ project mẫu, plugin compatibility hoặc thử nghiệm CI.
+Do not assign a 5 simply because a feature exists on a documentation page. Require evidence from a sample project, plugin compatibility, or CI trials.
 
-## 22. Ví dụ lựa chọn cho ba loại dự án
+## 22. Selection examples for three project types
 
-### 22.1. Thư viện Java dùng chung
+### 22.1. Shared Java library
 
-Yêu cầu:
+Requirements:
 
-- Compile và test nhanh.
-- Tạo JAR, sources JAR và Javadoc JAR.
-- Publish POM/metadata vào Maven repository.
-- Consumer dùng được từ Maven và Gradle.
-- Versioning và release bất biến.
+- Fast compilation and testing.
+- Generate JAR, sources JAR, and Javadoc JAR.
+- Publish POM/metadata to a Maven repository.
+- Usable by consumers from both Maven and Gradle.
+- Immutable versioning and releases.
 
-Maven thường là lựa chọn tự nhiên nếu nhóm muốn POM/lifecycle chuẩn và publication đơn giản. Gradle cũng phù hợp nếu nhóm đã có convention plugin hoặc cần build logic phức tạp. Điểm quyết định là metadata publication, consumer compatibility và năng lực duy trì, không phải chỉ ngôn ngữ của build file.
+Maven is often a natural choice if the team wants standard POMs/lifecycle and straightforward publication. Gradle also works well if the team already has convention plugins or needs complex build logic. The deciding factors are publication metadata, consumer compatibility, and maintainability, not merely the build file language.
 
-### 22.2. Ứng dụng server nhiều module
+### 22.2. Multi-module server application
 
-Yêu cầu:
+Requirements:
 
-- Nhiều module domain/application/infrastructure.
-- Unit, integration và contract test.
-- Sinh source từ schema.
-- Tạo executable JAR hoặc distribution.
-- Build cache và incremental build để rút ngắn CI.
-- Nhiều task kiểm tra artifact.
+- Multiple domain/application/infrastructure modules.
+- Unit, integration, and contract tests.
+- Source generation from schemas.
+- Building an executable JAR or distribution.
+- Build cache and incremental builds to shorten CI.
+- Multiple artifact verification tasks.
 
-Gradle có thể phù hợp nhờ task graph và convention plugin, đặc biệt khi custom workflow nhiều. Maven vẫn phù hợp nếu các bước có plugin tốt và có thể mô hình hóa trong lifecycle. Hãy benchmark trên repository thực và tính chi phí build logic.
+Gradle can fit well thanks to its task graph and convention plugins, especially when there are many custom workflows. Maven remains suitable if the steps have solid plugins and can be modeled within the lifecycle. Benchmark on a real repository and account for build logic costs.
 
-### 22.3. Hệ thống legacy dùng Ant
+### 22.3. Legacy system using Ant
 
-Yêu cầu:
+Requirements:
 
-- Build hiện tại ổn định.
-- Nhiều target custom và công cụ nội bộ.
-- Không có yêu cầu mới buộc phải thay đổi.
-- Migration có thể ảnh hưởng quy trình phát hành lớn.
+- Current build is stable.
+- Many custom targets and internal tools.
+- No new requirements forcing a change.
+- Migration could affect major release workflows.
 
-Tiếp tục dùng Ant có thể hợp lý nếu nhóm kiểm soát được dependency, version, test, security và tài liệu. Không cần migration chỉ để dùng công cụ mới hơn. Nếu muốn hiện đại hóa, có thể bắt đầu bằng một module hoặc quy trình mới, đo lợi ích và lên kế hoạch chuyển dần.
+Continuing with Ant can make sense if the team keeps dependencies, versions, tests, security, and documentation under control. There is no need to migrate just to use a newer tool. To modernize, the team can start with a new module or workflow, measure benefits, and plan a gradual transition.
 
-## 23. Những dấu hiệu lựa chọn chưa phù hợp
+## 23. Signs of an unsuitable choice
 
-- Mỗi module phải có một cách build khác nhau mà không có lý do sản phẩm.
-- Build script chứa nhiều logic điều kiện theo máy developer.
-- Chỉ một người biết cách tạo release.
-- Plugin quan trọng không còn được duy trì hoặc không tương thích JDK mới.
-- CI cần dùng artifact trong local repository của một người.
-- Build không thể chạy bằng wrapper trong môi trường sạch.
-- Thêm một dependency nhỏ khiến phải sửa nhiều file cấu hình không liên quan.
-- Tùy biến quá nhiều đến mức không thể giải thích task graph/lifecycle.
-- Không có cách kiểm tra artifact hoặc truy vết dependency.
-- Thời gian build tăng nhưng nhóm không có số liệu để xác định bottleneck.
+- Every module must have a different way of building without a product reason.
+- Build scripts contain heavy conditional logic tied to developer machines.
+- Only one person knows how to create a release.
+- Critical plugins are unmaintained or incompatible with newer JDKs.
+- CI requires artifacts from one person's local repository.
+- The build cannot run via a wrapper in a clean environment.
+- Adding a small dependency requires editing multiple unrelated configuration files.
+- Customization is so heavy that the task graph/lifecycle cannot be explained.
+- There is no way to inspect artifacts or trace dependencies.
+- Build times increase, yet the team has no metrics to identify bottlenecks.
 
-Khi gặp các dấu hiệu này, có thể cần chuẩn hóa convention, nâng cấp plugin, tách build logic, bổ sung wrapper hoặc xem xét migration. Không nên mặc định phải đổi toàn bộ build tool; đôi khi sửa cách sử dụng hiện tại đem lại lợi ích lớn hơn.
+When these signs appear, it may be necessary to standardize conventions, upgrade plugins, extract build logic, add a wrapper, or consider migration. Do not assume switching the entire build tool is mandatory; sometimes fixing how the current tool is used yields greater benefits.
 
-## 24. Những lỗi thường gặp khi chọn build tool
+## 24. Common mistakes when choosing a build tool
 
-| Lựa chọn sai | Hệ quả | Cách đánh giá tốt hơn |
+| Poor choice | Consequence | Better evaluation approach |
 |---|---|---|
-| Chọn theo xu hướng | Công cụ mới nhưng nhóm thiếu kỹ năng và plugin phù hợp | Đánh giá yêu cầu, ecosystem và chi phí đào tạo |
-| Chỉ nhìn số plugin | Plugin quan trọng có thể cũ hoặc không tương thích | Kiểm tra maintainer, release, issue và compatibility |
-| Coi nhiều tùy biến là ưu điểm tuyệt đối | Build logic khó hiểu và khó nâng cấp | Đo chi phí bảo trì và khả năng tái sử dụng |
-| Chỉ so sánh clean build | Bỏ qua incremental developer workflow | Đo clean, warm, incremental, test và CI |
-| Bỏ qua IDE | Developer phải cấu hình thủ công và khó debug | Thử import/run/test trên IDE nhóm sử dụng |
-| Không kiểm tra repository publication | Consumer không phân giải dependency đúng | Tạo consumer project và kiểm tra POM/module metadata |
-| Dùng Ant cho build mới mà không có convention | Mỗi project tự định nghĩa lifecycle và dependency | Cân nhắc Maven/Gradle hoặc xây convention rõ ràng |
-| Migration toàn bộ chỉ vì một plugin | Chi phí chuyển đổi vượt lợi ích | Thử tích hợp plugin hoặc thay một phần trước |
-| Chỉ dựa vào local cache | CI/developer khác không tái hiện được | Kiểm tra wrapper, remote repository và môi trường sạch |
-| Không ghi quyết định | Nhóm lặp lại tranh luận khi thay đổi nhân sự | Lưu decision record và điều kiện đánh giá lại |
+| Choosing by trend | New tool, but team lacks skills and suitable plugins | Evaluate requirements, ecosystem, and training cost |
+| Looking only at plugin count | Key plugins may be outdated or incompatible | Check maintainers, releases, issues, and compatibility |
+| Treating high customizability as an absolute plus | Build logic becomes hard to understand and upgrade | Measure maintenance cost and reusability |
+| Comparing only clean builds | Ignores incremental developer workflows | Measure clean, warm, incremental, test, and CI runs |
+| Ignoring IDEs | Developers must configure manually and struggle to debug | Test import/run/test on the IDEs the team uses |
+| Skipping repository publication checks | Consumers fail to resolve dependencies properly | Create a consumer project and verify POM/module metadata |
+| Using Ant for new builds without conventions | Each project invents its own lifecycle and dependencies | Consider Maven/Gradle or establish clear conventions |
+| Full migration just for one plugin | Switching cost outweighs benefits | Try integrating the plugin or replacing a portion first |
+| Relying only on local caches | CI/other developers cannot reproduce builds | Verify wrapper, remote repositories, and clean environments |
+| Not recording the decision | Team repeats debates when personnel changes | Save a decision record and revisit criteria |
 
-## 25. Mẫu decision record
+## 25. Decision record template
 
-Một quyết định chọn build tool nên được ghi ngắn gọn nhưng có bằng chứng.
+A build tool decision should be recorded concisely with supporting evidence.
 
 ```text
 Decision:
-Chọn [Maven / Gradle / Ant / công cụ khác] cho [dự án].
+Select [Maven / Gradle / Ant / other tool] for [project].
 
 Context:
-- Loại sản phẩm:
-- Số module:
+- Product type:
+- Number of modules:
 - JDK/toolchain:
-- Framework/plugin chính:
-- CI và repository:
-- Yêu cầu build đặc thù:
+- Key frameworks/plugins:
+- CI and repositories:
+- Special build requirements:
 
 Requirements:
-- Bắt buộc:
-- Mong muốn:
+- Mandatory:
+- Desired:
 
 Options considered:
 - Option A:
@@ -857,9 +857,9 @@ Evaluation:
 - Migration/operations cost:
 
 Decision and trade-offs:
-- Lý do chọn:
-- Điều chấp nhận đánh đổi:
-- Rủi ro cần theo dõi:
+- Reasons for selection:
+- Accepted trade-offs:
+- Risks to monitor:
 
 Evidence:
 - Project sample:
@@ -868,22 +868,22 @@ Evidence:
 - Plugin compatibility:
 
 Revisit when:
-- Điều kiện khiến nhóm đánh giá lại quyết định.
+- Conditions that trigger re-evaluating the decision.
 ```
 
-Decision record giúp nhóm hiểu lựa chọn dựa trên bối cảnh nào. Khi JDK, framework, quy mô hoặc CI thay đổi, nhóm có thể đánh giá lại bằng cùng bộ tiêu chí.
+A decision record helps the team understand what context the choice was based on. When JDKs, frameworks, scale, or CI change, the team can re-evaluate using the same criteria.
 
-## 26. Nguyên tắc cần ghi nhớ
+## 26. Principles to remember
 
-- Bắt đầu từ nhu cầu của dự án, không bắt đầu từ danh sách tính năng của công cụ.
-- Hệ sinh thái gồm plugin, framework, IDE, repository, tài liệu và mức duy trì.
-- Quy ước giúp project nhất quán và giảm chi phí onboarding.
-- Maven nổi bật với POM/lifecycle và convention; Gradle nổi bật với task graph và khả năng tùy biến; Ant cho phép điều khiển target/task trực tiếp nhưng cần tự xây nhiều quy ước hơn.
-- Tùy biến phải đi cùng khả năng đọc, kiểm thử và bảo trì build logic.
-- Đánh giá multi-module, dependency management, test, publication, CI, cache và reproducibility trên workload thật.
-- Wrapper và toolchain giúp developer/CI dùng cùng phiên bản công cụ.
-- Plugin quan trọng cần được kiểm tra nguồn gốc, compatibility và tình trạng duy trì.
-- Không migration chỉ vì xu hướng; so sánh lợi ích dài hạn với chi phí chuyển đổi.
-- Ghi lại quyết định, trade-off và điều kiện đánh giá lại để nhóm có thể tiếp tục duy trì lựa chọn.
+- Start from the project's needs, not from a tool's feature list.
+- Ecosystem includes plugins, frameworks, IDEs, repositories, documentation, and maintenance status.
+- Conventions keep projects consistent and reduce onboarding cost.
+- Maven stands out for POM/lifecycle and conventions; Gradle stands out for its task graph and customizability; Ant offers direct target/task control but requires building more conventions yourself.
+- Customization must go hand in hand with readability, testability, and maintainability of build logic.
+- Evaluate multi-module setups, dependency management, testing, publication, CI, caching, and reproducibility on real workloads.
+- Wrappers and toolchains ensure developers and CI use the same tool versions.
+- Critical plugins must be checked for provenance, compatibility, and maintenance health.
+- Do not migrate merely for trends; weigh long-term benefits against switching costs.
+- Document the decision, trade-offs, and revisit conditions so the team can sustain the choice.
 
-Lựa chọn build tool tốt là lựa chọn phù hợp với hệ sinh thái dự án, tạo được quy ước đủ thống nhất và cung cấp mức tùy biến cần thiết mà nhóm vẫn có thể hiểu, kiểm thử và duy trì. Hãy xác minh bằng một project mẫu và workload thực tế, sau đó ghi lại lý do lựa chọn để quyết định tiếp tục có cơ sở khi dự án phát triển.
+A good build tool choice fits the project's ecosystem, establishes sufficiently consistent conventions, and provides the necessary customization while remaining understandable, testable, and maintainable by the team. Validate with a sample project and realistic workloads, then record the rationale so the decision remains well-grounded as the project evolves.

@@ -1,86 +1,86 @@
-# Network panel trong DevTools
+# Network Panel in DevTools
 
-Network panel là nơi quan sát các yêu cầu mà trình duyệt thực hiện khi tải trang và khi người dùng tương tác với ứng dụng. Với mỗi yêu cầu, công cụ cho biết tài nguyên nào được tải, thành phần nào khởi tạo yêu cầu, dữ liệu nào được gửi đi, máy chủ trả về gì và quá trình đó mất bao lâu.
+The Network panel is where you observe the requests the browser makes when loading a page and when users interact with an application. For each request, the tool shows which resource was loaded, which component initiated the request, what data was sent, what the server returned, and how long the process took.
 
-Trong bảo mật ứng dụng web, những thông tin này giúp kiểm chứng hành vi thực tế của trình duyệt: cookie có được gửi hay không, request có phát sinh preflight CORS không, response có chứa security header không, tài nguyên có bị chặn bởi chính sách trình duyệt không, và dữ liệu nhạy cảm có vô tình xuất hiện trong URL hoặc response không. Network panel là công cụ quan sát ở phía trình duyệt; kết quả cần được đối chiếu với cấu hình máy chủ, mã ứng dụng và thông báo trong Console khi cần.
+In web application security, this information helps verify actual browser behavior: whether cookies are sent, whether a request triggers a CORS preflight, whether responses include security headers, whether resources are blocked by browser policy, and whether sensitive data accidentally appears in URLs or responses. The Network panel is a browser-side observation tool; results should be cross-checked against server configuration, application code, and Console messages as needed.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Thu thập và lọc các request phát sinh trong một phiên tải trang.
-- Đọc URL, method, status, request headers, response headers, payload, cookies và timing.
-- Lần theo initiator để tìm đoạn mã hoặc tài nguyên khởi tạo request.
-- Nhận diện các dấu hiệu liên quan đến CORS, CSRF, XSS, CSP, clickjacking, cache và xác thực.
-- Lưu và chia sẻ dữ liệu chẩn đoán mà không làm lộ thông tin đăng nhập hoặc dữ liệu cá nhân.
+- Capture and filter requests generated during a page load session.
+- Read URLs, methods, statuses, request headers, response headers, payloads, cookies, and timings.
+- Trace the initiator to locate the code snippet or resource that triggered a request.
+- Recognize indicators related to CORS, CSRF, XSS, CSP, clickjacking, caching, and authentication.
+- Save and share diagnostic data without exposing login credentials or personal data.
 
-## 1. Network panel quan sát điều gì?
+## 1. What Does the Network Panel Observe?
 
-Khi trình duyệt tải một trang, nó có thể yêu cầu tài liệu HTML, stylesheet, script, hình ảnh, font, API, media và nhiều tài nguyên khác. Các thao tác trong trang cũng có thể tạo thêm request thông qua `fetch`, `XMLHttpRequest`, form submission, điều hướng hoặc kết nối WebSocket.
+When a browser loads a page, it may request HTML documents, stylesheets, scripts, images, fonts, APIs, media, and many other resources. Interactions within the page can also trigger additional requests via `fetch`, `XMLHttpRequest`, form submissions, navigations, or WebSocket connections.
 
-Network panel ghi lại hoạt động mạng mà trình duyệt quan sát được trong tab hiện tại. Một dòng thường tương ứng với một request hoặc một tài nguyên. Khi chọn dòng đó, bạn có thể xem chi tiết request và response.
+The Network panel records network activity observed by the browser in the current tab. Each row typically corresponds to a request or resource. Selecting a row lets you inspect request and response details.
 
-Hãy nhớ ba giới hạn khi diễn giải dữ liệu:
+Keep three limitations in mind when interpreting data:
 
-1. Network panel không phải công cụ bắt toàn bộ gói tin trên máy. Nó tập trung vào hoạt động tải tài nguyên của trình duyệt trong tab đang kiểm tra.
-2. Một tài nguyên có thể được phục vụ từ memory cache, disk cache hoặc Service Worker. Vì vậy, không thấy một kết nối mới tới máy chủ không có nghĩa là trang không sử dụng tài nguyên đó.
-3. Network panel cho thấy dữ liệu tại ranh giới trình duyệt xử lý request và response. Nó không tự chứng minh logic phân quyền, tính đúng đắn của truy vấn cơ sở dữ liệu hay trạng thái bên trong máy chủ.
+1. The Network panel is not a full-machine packet capture tool. It focuses on browser resource-loading activity in the inspected tab.
+2. A resource may be served from memory cache, disk cache, or a Service Worker. Therefore, not seeing a new connection to the server does not mean the page is not using that resource.
+3. The Network panel shows data at the boundary where the browser processes requests and responses. It does not by itself prove authorization logic, database query correctness, or internal server state.
 
-Network panel thường hiển thị nội dung HTTP sau khi trình duyệt xử lý lớp TLS. Đây là góc nhìn hữu ích để kiểm tra header và payload ứng dụng, nhưng không thay thế công cụ phân tích mạng chuyên dụng khi cần điều tra ở tầng kết nối.
+The Network panel usually displays HTTP content after the browser handles the TLS layer. This is a useful vantage point for inspecting application headers and payloads, but it does not replace dedicated network analysis tools when investigating at the connection layer.
 
-## 2. Chuẩn bị một phiên ghi nhận
+## 2. Preparing a Recording Session
 
-Mở DevTools trước khi thực hiện thao tác cần kiểm tra, sau đó chọn tab **Network**. Nếu mở Network panel sau khi trang đã tải xong, các request trước đó có thể không xuất hiện.
+Open DevTools before performing the action to inspect, then select the **Network** tab. If you open the Network panel after the page has finished loading, earlier requests may not appear.
 
-Một số tùy chọn thường dùng:
+Commonly used options:
 
-| Tùy chọn | Tác dụng | Khi nên dùng |
+| Option | Effect | When to Use |
 |---|---|---|
-| **Preserve log** | Giữ các dòng request qua những lần điều hướng hoặc tải lại trang | Kiểm tra redirect, luồng đăng nhập và chuyển trang |
-| **Disable cache** | Bỏ qua HTTP cache khi DevTools đang mở | So sánh response mới từ máy chủ với dữ liệu đã cache |
-| **Throttling** | Mô phỏng kết nối chậm hoặc giới hạn băng thông | Tìm lỗi timeout, tải tài nguyên chậm và race condition |
-| **Clear** | Xóa danh sách request đang ghi nhận | Bắt đầu một lần kiểm tra có phạm vi rõ ràng |
+| **Preserve log** | Keeps request rows across navigations or page reloads | Inspecting redirects, login flows, and page transitions |
+| **Disable cache** | Bypasses the HTTP cache while DevTools is open | Comparing fresh server responses against cached data |
+| **Throttling** | Simulates slow connections or bandwidth limits | Finding timeouts, slow resource loads, and race conditions |
+| **Clear** | Clears the recorded request list | Starting a clearly scoped test run |
 
-Quy trình ghi nhận cơ bản:
+Basic capture workflow:
 
-1. Mở trang cần kiểm tra và mở Network panel.
-2. Bật **Preserve log** nếu luồng kiểm tra có điều hướng hoặc redirect.
-3. Bật **Disable cache** khi cần loại trừ ảnh hưởng của HTTP cache. Tắt tùy chọn này sau khi hoàn tất phép đo bình thường.
-4. Xóa danh sách request cũ.
-5. Tải lại trang hoặc thực hiện đúng thao tác gây ra vấn đề.
-6. Lọc request liên quan và mở từng request để đọc chi tiết.
+1. Open the page to inspect and open the Network panel.
+2. Enable **Preserve log** if the test flow involves navigation or redirects.
+3. Enable **Disable cache** when you need to rule out HTTP cache effects. Turn this off after completing normal measurements.
+4. Clear the old request list.
+5. Reload the page or perform the exact action causing the issue.
+6. Filter relevant requests and open each request to read details.
 
-Chỉ dùng tài khoản thử nghiệm và dữ liệu giả khi có thể. Không tắt cơ chế bảo vệ của trình duyệt để làm cho request chạy thành công; việc đó có thể che khuất chính lỗi bảo mật đang cần tìm.
+Use test accounts and dummy data whenever possible. Do not disable browser protections just to make a request succeed; doing so can mask the very security bug you need to find.
 
-## 3. Đọc danh sách request
+## 3. Reading the Request List
 
-Danh sách request cung cấp cái nhìn tổng quan trước khi đi sâu vào từng dòng. Các cột phổ biến gồm:
+The request list provides an overview before drilling into individual rows. Common columns include:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
-| **Name** | Tên tài nguyên hoặc phần cuối của URL |
-| **Status** | Mã trạng thái HTTP hoặc thông tin lỗi do trình duyệt hiển thị |
-| **Type** | Loại tài nguyên, chẳng hạn `document`, `script`, `stylesheet`, `fetch` hoặc `xhr` |
-| **Initiator** | Thành phần hoặc chuỗi lời gọi khởi tạo request |
-| **Size** | Kích thước response và thông tin nguồn cache nếu có |
-| **Time** | Thời gian hoàn tất request theo cách DevTools đo |
-| **Waterfall** | Trình tự và thời lượng các giai đoạn tải request trên dòng thời gian |
+| **Name** | Resource name or the trailing part of the URL |
+| **Status** | HTTP status code or browser-displayed error info |
+| **Type** | Resource type, such as `document`, `script`, `stylesheet`, `fetch`, or `xhr` |
+| **Initiator** | Component or call chain that initiated the request |
+| **Size** | Response size and cache source info if applicable |
+| **Time** | Request completion duration as measured by DevTools |
+| **Waterfall** | Sequence and duration of request loading phases on a timeline |
 
-Bạn có thể chọn các bộ lọc như **All**, **Fetch/XHR**, **Doc**, **JS**, **CSS**, **Img**, **Media**, **Font** hoặc **WS**. Bộ lọc **Fetch/XHR** đặc biệt hữu ích khi điều tra API. Ô Filter cho phép lọc theo chuỗi URL, domain, method, status hoặc một số thuộc tính khác tùy phiên bản trình duyệt.
+You can choose filters such as **All**, **Fetch/XHR**, **Doc**, **JS**, **CSS**, **Img**, **Media**, **Font**, or **WS**. The **Fetch/XHR** filter is especially helpful when investigating APIs. The Filter box lets you filter by URL string, domain, method, status, or other properties depending on browser version.
 
-Khi cần tìm một request cụ thể, hãy bắt đầu bằng loại tài nguyên hoặc domain, sau đó thu hẹp bằng URL hay method. Đừng chỉ nhìn vào status: một request `200` vẫn có thể trả về dữ liệu sai, lộ thông tin hoặc chứa cấu hình bảo mật yếu.
+When searching for a specific request, start with resource type or domain, then narrow down by URL or method. Do not look only at status: a `200` request can still return wrong data, leak information, or contain weak security configurations.
 
-## 4. Đọc chi tiết một request
+## 4. Reading Details of a Request
 
-Chọn một dòng trong danh sách để mở bảng chi tiết. Tên và cách sắp xếp tab có thể khác đôi chút giữa các phiên bản Chromium, nhưng những nhóm thông tin chính thường giống nhau.
+Select a row in the list to open the details pane. Tab names and arrangement may vary slightly across Chromium versions, but the main information groups are usually similar.
 
 ### 4.1. Headers
 
-Tab **Headers** thường chia thành các nhóm:
+The **Headers** tab is usually divided into groups:
 
-- **General**: Request URL, Request Method, Status Code và thông tin kết nối liên quan.
-- **Response Headers**: header máy chủ hoặc lớp trung gian trả về.
-- **Request Headers**: header trình duyệt gửi lên máy chủ.
+- **General**: Request URL, Request Method, Status Code, and related connection info.
+- **Response Headers**: headers returned by the server or intermediate layers.
+- **Request Headers**: headers sent by the browser to the server.
 
-Ví dụ một request API:
+Example API request:
 
 ```http
 POST /api/profile HTTP/1.1
@@ -91,7 +91,7 @@ Origin: https://app.example.test
 Cookie: session=<redacted>
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -101,19 +101,19 @@ X-Content-Type-Options: nosniff
 Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'self'
 ```
 
-Các giá trị trên chỉ là ví dụ. Khi kiểm tra ứng dụng thật, hãy đối chiếu URL, method, origin và header với yêu cầu nghiệp vụ. Ví dụ, endpoint thay đổi trạng thái không nên bị biến thành thao tác GET chỉ vì cách gọi đó tiện cho việc kiểm tra.
+The values above are examples only. When inspecting real applications, cross-check the URL, method, origin, and headers against business requirements. For instance, state-changing endpoints must not be turned into GET operations simply because that is convenient for testing.
 
-### 4.2. Query String Parameters và Payload
+### 4.2. Query String Parameters and Payload
 
-**Query String Parameters** hiển thị các tham số trong URL, còn **Payload** hiển thị dữ liệu gửi trong request body khi có. Tùy loại request, payload có thể là form data, JSON, dữ liệu văn bản hoặc nội dung nhị phân.
+**Query String Parameters** displays parameters in the URL, while **Payload** displays data sent in the request body when present. Depending on request type, payloads may be form data, JSON, text data, or binary content.
 
-Ví dụ:
+Example:
 
 ```http
 GET /api/orders?status=pending&page=2
 ```
 
-Hoặc body JSON:
+Or a JSON body:
 
 ```json
 {
@@ -122,102 +122,102 @@ Hoặc body JSON:
 }
 ```
 
-URL có thể xuất hiện trong browser history, access log, hệ thống analytics, header `Referer` hoặc các báo cáo chẩn đoán. Vì vậy, không đưa mật khẩu, session ID, access token hay dữ liệu cá nhân nhạy cảm vào query string. Với dữ liệu cần gửi trong body, ứng dụng vẫn phải dùng HTTPS và kiểm soát quyền truy cập ở máy chủ.
+URLs can appear in browser history, access logs, analytics systems, `Referer` headers, or diagnostic reports. Therefore, do not put passwords, session IDs, access tokens, or sensitive personal data into query strings. For data sent in the body, applications must still use HTTPS and enforce server-side access control.
 
-### 4.3. Response và Preview
+### 4.3. Response and Preview
 
-Tab **Response** cho biết nội dung response mà DevTools nhận được; **Preview** cố gắng trình bày dữ liệu theo định dạng dễ đọc hơn, chẳng hạn JSON hoặc hình ảnh.
+The **Response** tab shows the response body received by DevTools; **Preview** attempts to render the data in a more readable format, such as JSON or images.
 
-Khi kiểm tra API, hãy xác nhận:
+When inspecting APIs, verify:
 
-- Response có đúng kiểu nội dung dự kiến không?
-- Dữ liệu trả về có vượt quá quyền của tài khoản thử nghiệm không?
-- Lỗi có vô tình chứa stack trace, câu truy vấn, đường dẫn nội bộ hoặc bí mật không?
-- Response có trả dữ liệu cá nhân hoặc thông tin xác thực không cần thiết không?
-- Header cache có phù hợp với độ nhạy của dữ liệu không?
+- Does the response have the expected content type?
+- Does the returned data exceed the test account's permissions?
+- Do errors accidentally contain stack traces, queries, internal paths, or secrets?
+- Does the response return unnecessary personal data or credentials?
+- Are cache headers appropriate for the data's sensitivity?
 
-Một status thành công không chứng minh response an toàn. Ví dụ, endpoint có thể trả `200 OK` nhưng vẫn để lộ hồ sơ của người dùng khác do lỗi kiểm tra quyền ở máy chủ.
+A success status does not prove a response is safe. For example, an endpoint might return `200 OK` yet still expose another user's profile due to a server-side authorization bug.
 
 ### 4.4. Cookies
 
-Cookie có thể được gửi trong request thông qua header `Cookie` và được máy chủ thiết lập bằng header `Set-Cookie`. Tab **Cookies** của request giúp xem cookie được gửi, cookie bị loại trừ và lý do trình duyệt chặn cookie trong những trường hợp được DevTools hỗ trợ hiển thị.
+Cookies can be sent in requests via the `Cookie` header and set by the server via the `Set-Cookie` header. A request's **Cookies** tab helps inspect sent cookies, excluded cookies, and why the browser blocked a cookie in cases where DevTools supports showing it.
 
-Ví dụ cookie phiên:
+Example session cookie:
 
 ```http
 Set-Cookie: session=<opaque-value>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Các thuộc tính quan trọng:
+Important attributes:
 
-| Thuộc tính | Vai trò bảo mật |
+| Attribute | Security Role |
 |---|---|
-| `Secure` | Chỉ gửi cookie qua kết nối an toàn HTTPS, ngoại trừ một số hành vi đặc biệt trên môi trường phát triển được trình duyệt quy định |
-| `HttpOnly` | Ngăn JavaScript đọc cookie qua API như `document.cookie`; trình duyệt vẫn có thể gửi cookie theo quy tắc phù hợp |
-| `SameSite` | Kiểm soát việc gửi cookie trong ngữ cảnh same-site và cross-site, hỗ trợ giảm nguy cơ CSRF |
-| `Domain` | Xác định phạm vi domain nhận cookie; bỏ thuộc tính này thường tạo host-only cookie |
-| `Path` | Giới hạn các đường dẫn mà cookie được gửi tới; không phải ranh giới bảo mật đủ mạnh để phân quyền |
-| `Max-Age` / `Expires` | Xác định thời hạn tồn tại của cookie |
-| `Partitioned` | Đánh dấu cookie phân vùng theo cơ chế partitioning được trình duyệt hỗ trợ |
+| `Secure` | Sends the cookie only over secure HTTPS connections, except certain browser-defined development behaviors |
+| `HttpOnly` | Prevents JavaScript from reading the cookie via APIs like `document.cookie`; the browser can still send it according to matching rules |
+| `SameSite` | Controls cookie sending in same-site and cross-site contexts, helping mitigate CSRF risks |
+| `Domain` | Defines the domain scope receiving the cookie; omitting it typically creates a host-only cookie |
+| `Path` | Restricts request paths the cookie is sent to; not a strong enough security boundary for authorization |
+| `Max-Age` / `Expires` | Defines the cookie lifetime |
+| `Partitioned` | Marks a partitioned cookie under browser-supported partitioning mechanisms |
 
-Nếu cookie không xuất hiện trong request, hãy kiểm tra domain, path, thời hạn, `Secure`, `SameSite`, ngữ cảnh điều hướng và việc request có bật credentials phù hợp không. Với cookie phiên, ưu tiên `Secure`, `HttpOnly` và chính sách `SameSite` phù hợp với luồng sản phẩm. `SameSite` không thay thế token chống CSRF trong mọi kiến trúc.
+If a cookie does not appear in a request, check domain, path, expiration, `Secure`, `SameSite`, navigation context, and whether the request enabled appropriate credentials. For session cookies, prefer `Secure`, `HttpOnly`, and a `SameSite` policy fitting the product flow. `SameSite` does not replace anti-CSRF tokens in all architectures.
 
-`HttpOnly` chỉ ngăn mã JavaScript của trang đọc cookie. Người có quyền mở DevTools vẫn có thể nhìn thấy thông tin cookie trong giao diện kiểm tra. Vì vậy, hãy che giá trị cookie khi chụp màn hình, sao chép request hoặc chia sẻ HAR.
+`HttpOnly` only prevents page JavaScript from reading cookies. Anyone authorized to open DevTools can still see cookie details in the inspection UI. Therefore, mask cookie values when taking screenshots, copying requests, or sharing HARs.
 
-### 4.5. Initiator và Timing
+### 4.5. Initiator and Timing
 
-**Initiator** giúp lần theo nguyên nhân tạo request. Tùy loại request, nguồn khởi tạo có thể là tài liệu HTML, một dòng trong script, chuỗi gọi hàm hoặc Service Worker. Mở ngăn xếp lời gọi nếu có để tìm vị trí trong mã ứng dụng.
+**Initiator** helps trace what caused a request. Depending on request type, the initiator may be an HTML document, a line in a script, a function call stack, or a Service Worker. Expand the call stack if available to locate the position in application code.
 
-**Timing** chia thời gian request thành các giai đoạn, chẳng hạn hàng đợi, kết nối, gửi request, chờ byte đầu tiên và nhận response. Tên giai đoạn có thể thay đổi theo giao thức và phiên bản trình duyệt.
+**Timing** breaks down request duration into phases such as queueing, connecting, sending request, waiting for first byte, and receiving response. Phase names may vary by protocol and browser version.
 
-Nếu request chậm, hãy xem nó bị chờ trước khi gửi, mất nhiều thời gian kết nối, hay máy chủ phản hồi chậm. Nếu request phát sinh ngoài dự kiến, hãy lần theo Initiator để tìm script, event handler hoặc Service Worker liên quan.
+If a request is slow, check whether it was queued before sending, spent long connecting, or waited on a slow server response. If an unexpected request occurs, trace the Initiator to find the relevant script, event handler, or Service Worker.
 
-## 5. Hiểu status, redirect, cache và preflight
+## 5. Understanding Statuses, Redirects, Caching, and Preflight
 
-### 5.1. Status code
+### 5.1. Status Codes
 
-Một số mã trạng thái thường gặp:
+Common status codes:
 
-| Nhóm / mã | Ý nghĩa thường gặp | Hướng kiểm tra |
+| Group / Code | Common Meaning | Direction to Check |
 |---|---|---|
-| `200`, `201`, `204` | Request thành công; `204` không có response body | Kiểm tra nội dung, quyền truy cập và side effect thực tế |
-| `301`, `302`, `307`, `308` | Redirect | Bật Preserve log và xem từng bước chuyển hướng, method cùng header có được giữ hay không |
-| `304` | Có thể dùng bản cache đã lưu theo điều kiện validator | Kiểm tra `ETag`, `Last-Modified`, `Cache-Control` và response được dùng |
-| `400`, `422` | Request không hợp lệ hoặc dữ liệu không qua kiểm tra | Đọc payload và response lỗi; không gửi dữ liệu nhạy cảm vào log |
-| `401` | Chưa xác thực hoặc thông tin xác thực không được chấp nhận | Kiểm tra cookie/token, thời hạn và luồng đăng nhập |
-| `403` | Máy chủ từ chối thao tác | Kiểm tra quyền và chính sách ở máy chủ; không suy ra rằng người dùng đã được xác thực chỉ từ mã này |
-| `404` | Không tìm thấy tài nguyên hoặc máy chủ chủ động che giấu tài nguyên | Kiểm tra URL, route và quyền truy cập |
-| `429` | Bị giới hạn tần suất | Kiểm tra `Retry-After` và chính sách rate limit |
-| `5xx` | Lỗi phía máy chủ hoặc gateway | Đối chiếu request ID, log máy chủ và thời điểm phát sinh |
+| `200`, `201`, `204` | Request succeeded; `204` has no response body | Check content, access permissions, and actual side effects |
+| `301`, `302`, `307`, `308` | Redirect | Enable Preserve log and inspect each redirect step, and whether method and headers are preserved |
+| `304` | Cached copy may be reused per conditional validator | Check `ETag`, `Last-Modified`, `Cache-Control`, and response used |
+| `400`, `422` | Invalid request or data failed validation | Read payload and error response; do not send sensitive data into logs |
+| `401` | Unauthenticated or credentials rejected | Check cookies/tokens, expiration, and login flow |
+| `403` | Server denied the operation | Check server permissions and policies; do not infer the user is authenticated solely from this code |
+| `404` | Resource not found or server actively hiding the resource | Check URL, route, and access permissions |
+| `429` | Rate limited | Check `Retry-After` and rate-limiting policy |
+| `5xx` | Server or gateway error | Cross-check request ID, server logs, and timestamp |
 
-Một số lỗi hiển thị dưới dạng `(failed)`, `blocked` hoặc thông báo do trình duyệt tạo ra thay vì status HTTP. Khi đó có thể request chưa tới máy chủ, bị chặn bởi chính sách trình duyệt, hoặc response không được phép cung cấp cho JavaScript. Hãy đọc chi tiết lỗi và Console để xác định nguyên nhân.
+Some failures display as `(failed)`, `blocked`, or browser-generated messages instead of an HTTP status. In such cases, the request may not have reached the server, was blocked by browser policy, or the response was disallowed from being exposed to JavaScript. Read the error details and Console to determine the cause.
 
-### 5.2. Redirect
+### 5.2. Redirects
 
-Một lần điều hướng có thể gồm nhiều response `3xx`. Khi kiểm tra luồng đăng nhập, hãy bật **Preserve log** rồi lần theo chuỗi URL, status và header `Location`.
+A single navigation can consist of multiple `3xx` responses. When inspecting login flows, enable **Preserve log** and trace the sequence of URLs, statuses, and `Location` headers.
 
-Quan sát xem:
+Observe:
 
-- Redirect có chuyển sang domain hoặc origin khác không?
-- Dữ liệu nhạy cảm có bị đưa vào URL đích không?
-- Cookie có được gửi ở bước tiếp theo theo đúng domain, path và SameSite không?
-- Method và body có thay đổi theo loại redirect không?
+- Does the redirect cross to a different domain or origin?
+- Is sensitive data placed into the target URL?
+- Are cookies sent at the next step matching domain, path, and `SameSite`?
+- Do method and body change according to redirect type?
 
-`301` và `302` có thể khiến client chuyển POST thành GET theo hành vi tương thích phổ biến; `307` và `308` giữ method và body. Ứng dụng cần chọn loại redirect phù hợp với thao tác đang thực hiện.
+`301` and `302` can cause clients to switch POST to GET under common compatibility behavior; `307` and `308` preserve method and body. Applications must choose redirect types suited to the operation performed.
 
-### 5.3. Cache và Service Worker
+### 5.3. Cache and Service Workers
 
-Các header như `Cache-Control`, `ETag`, `Last-Modified`, `Age` và `Vary` giúp giải thích cách response được cache và tái sử dụng. Ví dụ, `Cache-Control: no-store` yêu cầu cache không lưu response; `no-cache` cho phép lưu nhưng yêu cầu xác thực lại trước khi sử dụng theo ngữ nghĩa HTTP.
+Headers like `Cache-Control`, `ETag`, `Last-Modified`, `Age`, and `Vary` explain how responses are cached and reused. For instance, `Cache-Control: no-store` instructs caches not to store the response; `no-cache` allows storage but requires revalidation before use under HTTP semantics.
 
-Network panel có thể đánh dấu tài nguyên đến từ memory cache, disk cache hoặc Service Worker. Nếu bật **Disable cache**, bạn đang thay đổi điều kiện thử nghiệm; kết quả khi đó không đại diện cho hành vi cache bình thường của người dùng.
+The Network panel may mark resources as coming from memory cache, disk cache, or Service Worker. If **Disable cache** is enabled, you are changing test conditions; results then do not represent normal user caching behavior.
 
-Khi kiểm tra dữ liệu cá nhân hoặc response chứa thông tin tài khoản, xem xét chính sách cache tại cả trình duyệt và proxy/CDN. Không nên để response nhạy cảm có thể được chia sẻ giữa các người dùng qua cache công cộng.
+When inspecting personal data or responses containing account info, examine cache policies at both the browser and proxy/CDN. Sensitive responses should not be shareable across users via public caches.
 
-### 5.4. CORS preflight
+### 5.4. CORS Preflight
 
-Khi JavaScript gửi một số request cross-origin không thuộc nhóm CORS-safelisted, trình duyệt gửi request `OPTIONS` trước để hỏi máy chủ xem method và header dự kiến có được phép hay không. Đây là **preflight**.
+When JavaScript sends certain cross-origin requests outside the CORS-safelisted group, the browser first sends an `OPTIONS` request to ask the server whether the intended method and headers are allowed. This is **preflight**.
 
-Ví dụ, request JSON cross-origin:
+For example, a cross-origin JSON request:
 
 ```javascript
 await fetch("https://api.example.test/profile", {
@@ -230,7 +230,7 @@ await fetch("https://api.example.test/profile", {
 });
 ```
 
-Trong Network panel, bạn có thể thấy request `OPTIONS` với các header như:
+In the Network panel, you may see an `OPTIONS` request with headers like:
 
 ```http
 Origin: https://app.example.test
@@ -238,7 +238,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type
 ```
 
-Response preflight hợp lệ có thể chứa:
+A valid preflight response may contain:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -248,171 +248,171 @@ Access-Control-Allow-Headers: Content-Type
 Vary: Origin
 ```
 
-Với request có credentials, `Access-Control-Allow-Origin` phải chỉ rõ origin được phép; không thể dùng `*` cùng `Access-Control-Allow-Credentials: true`. Nếu máy chủ phản hồi preflight không phù hợp, trình duyệt có thể không gửi request thực tế. Nếu preflight thành công nhưng response của request thực tế thiếu header CORS phù hợp, JavaScript vẫn có thể không đọc được response.
+For credentialed requests, `Access-Control-Allow-Origin` must specify the allowed origin explicitly; `*` cannot be used with `Access-Control-Allow-Credentials: true`. If the server responds improperly to preflight, the browser may not send the actual request. If preflight succeeds but the actual request's response lacks proper CORS headers, JavaScript may still be unable to read the response.
 
-CORS là cơ chế trình duyệt kiểm soát việc JavaScript đọc response cross-origin. Nó không thay thế xác thực, phân quyền hoặc biện pháp chống CSRF ở máy chủ. Không kết luận endpoint an toàn chỉ vì một request bị CORS chặn trong trình duyệt.
+CORS is a browser mechanism controlling cross-origin response reading by JavaScript. It does not replace server-side authentication, authorization, or CSRF defenses. Do not conclude an endpoint is secure just because a request is blocked by CORS in the browser.
 
-## 6. Dùng Network panel để kiểm tra các cơ chế bảo mật
+## 6. Using the Network Panel to Inspect Security Mechanisms
 
-### 6.1. Kiểm tra CORS
+### 6.1. Inspecting CORS
 
-Khi ứng dụng báo lỗi CORS:
+When an application reports a CORS error:
 
-1. Lọc **Fetch/XHR** và tìm request lỗi.
-2. Xác định URL đích, method và header do ứng dụng gửi.
-3. Tìm request `OPTIONS` nếu có preflight.
-4. Đọc `Origin`, `Access-Control-Request-Method`, `Access-Control-Request-Headers` và các header `Access-Control-Allow-*` trong response.
-5. Kiểm tra response thực tế, vì preflight thành công không đảm bảo response cuối cùng có cấu hình CORS đúng.
+1. Filter **Fetch/XHR** and locate the failing request.
+2. Identify the target URL, method, and headers sent by the application.
+3. Look for an `OPTIONS` request if there is a preflight.
+4. Read `Origin`, `Access-Control-Request-Method`, `Access-Control-Request-Headers`, and `Access-Control-Allow-*` headers in the response.
+5. Check the actual response, as a successful preflight does not guarantee the final response has valid CORS configuration.
 
-Đối chiếu chính xác scheme, host và port của origin. Nếu máy chủ phản hồi origin theo danh sách cho phép động, kiểm tra `Vary: Origin` để cache không dùng nhầm response của origin khác.
+Match the exact scheme, host, and port of the origin. If the server reflects origins against a dynamic allowlist, verify `Vary: Origin` so caches do not reuse another origin's response by mistake.
 
-### 6.2. Kiểm tra CSRF và cookie phiên
+### 6.2. Inspecting CSRF and Session Cookies
 
-CSRF xảy ra khi trình duyệt của nạn nhân gửi một request có tác dụng thay đổi trạng thái tới ứng dụng mà người dùng đang đăng nhập, trong khi ứng dụng không xác minh đầy đủ ý định của người dùng.
+CSRF occurs when a victim's browser sends a state-changing request to an application where the user is logged in, while the application fails to adequately verify user intent.
 
-Khi kiểm tra một thao tác thay đổi trạng thái trong môi trường được phép, hãy quan sát:
+When inspecting a state-changing operation in an authorized environment, observe:
 
-- Request dùng method nào và có tạo thay đổi trạng thái không?
-- Cookie phiên có được trình duyệt gửi kèm không?
-- `SameSite` và ngữ cảnh điều hướng có ảnh hưởng đến việc gửi cookie không?
-- Ứng dụng có gửi token chống CSRF hoặc cơ chế xác minh tương đương không?
-- Máy chủ có kiểm tra `Origin` hoặc `Referer` phù hợp với kiến trúc không?
-- Response có cho biết request bị từ chối khi thiếu token hoặc sai origin không?
+- What method does the request use and does it change state?
+- Is the session cookie automatically sent by the browser?
+- Do `SameSite` and navigation context affect cookie sending?
+- Does the application send an anti-CSRF token or equivalent verification mechanism?
+- Does the server check `Origin` or `Referer` appropriately for the architecture?
+- Does the response indicate the request is rejected when tokens are missing or origins mismatch?
 
-Network panel giúp xác minh request thực tế nhưng không tự chứng minh khả năng khai thác CSRF. Cần kiểm tra cả logic máy chủ, token, chính sách cookie và các luồng nghiệp vụ. Chỉ thực hiện thử nghiệm trên tài khoản và hệ thống bạn được phép kiểm tra.
+The Network panel helps verify actual requests but does not by itself prove CSRF exploitability. Server logic, tokens, cookie policies, and business flows must also be examined. Only test against accounts and systems you are authorized to test.
 
-### 6.3. Kiểm tra XSS, CSP và Trusted Types
+### 6.3. Inspecting XSS, CSP, and Trusted Types
 
-Để xem chính sách bảo vệ nội dung, chọn request loại **document** và kiểm tra response headers:
+To inspect content security policies, select the **document** request and inspect response headers:
 
 ```http
 Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'self'; script-src 'self' 'nonce-<per-response-nonce>'
 X-Content-Type-Options: nosniff
 ```
 
-Nếu ứng dụng dùng Trusted Types, có thể thấy directive như:
+If the application uses Trusted Types, you may see directives like:
 
 ```http
 Content-Security-Policy: require-trusted-types-for 'script'; trusted-types app
 ```
 
-Hãy xác định policy có được gửi trên response HTML đúng không, có bị thay thế bởi redirect hoặc response khác không, và tài nguyên script được tải từ đâu. Nếu dùng `Content-Security-Policy-Report-Only`, trình duyệt chỉ báo cáo vi phạm mà không thực thi việc chặn theo policy đó.
+Verify whether the policy is sent on the right HTML response, whether it is overridden by redirects or other responses, and where script resources are loaded from. If `Content-Security-Policy-Report-Only` is used, the browser only reports violations without enforcing blocking under that policy.
 
-Khi một script hoặc tài nguyên bị chặn, xem dòng request, lý do blocked và thông báo tương ứng trong Console. Network panel giúp tìm nguồn script và response liên quan; nó không thể chứng minh ứng dụng không còn điểm XSS. Việc xác minh XSS vẫn cần xem cách dữ liệu đi vào DOM, cách mã hóa đầu ra và việc dùng API DOM an toàn.
+When a script or resource is blocked, inspect the request row, blocked reason, and corresponding message in Console. The Network panel helps locate script sources and related responses; it cannot prove the application is free of XSS. Verifying XSS still requires checking how data enters the DOM, output encoding, and use of safe DOM APIs.
 
-### 6.4. Kiểm tra clickjacking
+### 6.4. Inspecting Clickjacking
 
-Clickjacking thường lợi dụng việc nhúng trang mục tiêu trong một frame để đánh lừa người dùng tương tác với giao diện bị che phủ. Chọn request **document** và kiểm tra response headers như:
+Clickjacking typically exploits embedding a target page in a frame to trick users into interacting with an overlaid UI. Select the **document** request and check response headers such as:
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
 ```
 
-Hoặc chính sách tương thích cũ hơn:
+Or the older compatibility header:
 
 ```http
 X-Frame-Options: DENY
 ```
 
-`frame-ancestors` xác định những ancestor nào được phép nhúng trang và cần được gửi bằng HTTP response header; khai báo trong thẻ `meta` không thay thế được directive này. Hãy kiểm tra đúng response HTML được nhúng, bao gồm cả các route và trang đăng nhập liên quan.
+`frame-ancestors` defines which ancestors are allowed to embed the page and must be sent via an HTTP response header; declaring it in a `<meta>` tag does not replace this directive. Check the exact embedded HTML responses, including related routes and login pages.
 
-### 6.5. Kiểm tra xác thực và phân quyền
+### 6.5. Inspecting Authentication and Authorization
 
-Khi một API trả `401` hoặc `403`, kiểm tra request có gửi cookie hoặc `Authorization` header như dự kiến không, thông tin xác thực có bị hết hạn hoặc bị loại trừ không, và response có vô tình tiết lộ chi tiết nội bộ không.
+When an API returns `401` or `403`, check whether the request sent the expected cookie or `Authorization` header, whether credentials expired or were excluded, and whether the response accidentally leaks internal details.
 
-Để kiểm tra phân quyền, dùng hai tài khoản thử nghiệm có vai trò khác nhau và gọi cùng endpoint với dữ liệu thuộc từng tài khoản. So sánh response để xác nhận máy chủ chỉ trả dữ liệu mà từng tài khoản được phép xem. Network panel cung cấp bằng chứng về request và response; quyết định cho phép phải được thực hiện ở phía máy chủ.
+To test authorization, use two test accounts with different roles and call the same endpoint with data belonging to each account. Compare responses to confirm the server returns only data each account is permitted to view. The Network panel provides request and response evidence; authorization decisions must be enforced on the server side.
 
-### 6.6. Kiểm tra kiểu nội dung và mixed content
+### 6.6. Inspecting Content Types and Mixed Content
 
-Kiểm tra `Content-Type` của response để chắc chắn tài nguyên được phục vụ đúng loại. Với tài nguyên có nguy cơ bị diễn giải sai kiểu, xem xét `X-Content-Type-Options: nosniff` cùng cấu hình MIME chính xác.
+Check response `Content-Type` to ensure resources are served with the right type. For resources at risk of MIME sniffing misinterpretation, verify `X-Content-Type-Options: nosniff` alongside accurate MIME configuration.
 
-Nếu một trang HTTPS tải tài nguyên HTTP, trình duyệt có thể chặn hoặc nâng cấp một số loại mixed content. Network panel có thể hiển thị request bị blocked; đọc thêm thông báo trong Console để xác định URL và loại tài nguyên gây ra vấn đề. Sửa URL và cấu hình máy chủ để phục vụ tài nguyên qua HTTPS.
+If an HTTPS page loads HTTP resources, the browser may block or upgrade certain types of mixed content. The Network panel can show blocked requests; read Console messages to identify the exact URL and resource type causing the issue. Fix URLs and server configuration to serve resources over HTTPS.
 
-## 7. Quy trình điều tra một lỗi mạng
+## 7. Workflow for Investigating a Network Failure
 
-Khi một thao tác không hoạt động, làm theo trình tự sau để tránh bỏ sót nguyên nhân:
+When an action fails to work, follow this sequence to avoid missing the root cause:
 
-1. **Tái hiện có kiểm soát:** ghi lại trang, tài khoản thử nghiệm, thao tác và thời điểm lỗi.
-2. **Thu thập request:** mở Network trước khi thao tác, xóa log cũ và bật Preserve log nếu cần.
-3. **Thu hẹp phạm vi:** dùng Fetch/XHR, domain, URL hoặc status để tìm request liên quan.
-4. **Đọc request:** xác nhận method, URL, query, payload, credentials và request headers.
-5. **Đọc response:** xác nhận status, response body, response headers và redirect.
-6. **Lần theo nguồn gọi:** dùng Initiator để tìm script hoặc thao tác tạo request.
-7. **Đọc timing:** phân biệt request bị xếp hàng, kết nối chậm hay máy chủ phản hồi chậm.
-8. **Đối chiếu Console và máy chủ:** dùng request ID hoặc timestamp để ghép sự kiện với log phía máy chủ nếu có.
-9. **Thử lại một biến:** thay đổi một điều kiện mỗi lần để xác định nguyên nhân, chẳng hạn cache, tài khoản, payload hoặc trạng thái đăng nhập.
+1. **Controlled reproduction:** note the page, test account, action, and timestamp of failure.
+2. **Capture requests:** open Network before performing the action, clear old logs, and enable Preserve log if needed.
+3. **Narrow scope:** use Fetch/XHR, domain, URL, or status filters to locate the relevant request.
+4. **Read the request:** confirm method, URL, query, payload, credentials, and request headers.
+5. **Read the response:** confirm status, response body, response headers, and redirects.
+6. **Trace the initiator:** use Initiator to locate the script or action that triggered the request.
+7. **Read timing:** distinguish queued requests, slow connections, and slow server responses.
+8. **Cross-check Console and server:** use request IDs or timestamps to correlate events with server logs if available.
+9. **Change one variable at a time:** adjust one condition per attempt to isolate cause, such as cache, account, payload, or login state.
 
-Ví dụ, nếu nút “Lưu hồ sơ” không hoạt động, hãy tìm request API được tạo khi nhấn nút. Nếu không có request, lỗi có thể nằm ở event handler hoặc mã phía trình duyệt. Nếu có request nhưng trả `400`, kiểm tra payload và validation. Nếu trả `401`, kiểm tra phiên đăng nhập. Nếu trả `403`, xác minh quyền ở máy chủ. Nếu trả `200` nhưng giao diện không đổi, kiểm tra response body và logic cập nhật giao diện.
+For example, if the "Save Profile" button does nothing, look for the API request created when clicking the button. If there is no request, the bug may be in an event handler or browser-side code. If there is a request returning `400`, check payload and validation. If it returns `401`, check the login session. If it returns `403`, verify server permissions. If it returns `200` yet the UI does not update, inspect the response body and UI update logic.
 
-## 8. Sao chép request và xuất HAR an toàn
+## 8. Copying Requests and Exporting HARs Safely
 
-DevTools có thể cho phép **Copy as cURL** hoặc xuất toàn bộ phiên thành tệp HAR. Những chức năng này hữu ích để tái hiện lỗi và chia sẻ bằng chứng kỹ thuật, nhưng dữ liệu có thể chứa:
+DevTools may allow **Copy as cURL** or exporting an entire session as a HAR file. These features are useful for reproducing bugs and sharing technical evidence, but the data can contain:
 
-- Cookie phiên, bearer token và header `Authorization`.
-- Query string có mã truy cập, email hoặc dữ liệu cá nhân.
-- Payload form/JSON chứa thông tin tài khoản.
-- URL ký số, thông tin nội bộ hoặc dữ liệu phản hồi nhạy cảm.
+- Session cookies, bearer tokens, and `Authorization` headers.
+- Query strings with access tokens, emails, or personal data.
+- Form/JSON payloads containing account details.
+- Signed URLs, internal information, or sensitive response data.
 
-Trước khi gửi request đã sao chép cho người khác hoặc chia sẻ HAR:
+Before sending a copied request to others or sharing a HAR:
 
-1. Xóa hoặc thay thế cookie, token, API key và thông tin xác thực bằng placeholder.
-2. Ẩn dữ liệu cá nhân trong URL, payload và response body.
-3. Kiểm tra cả header request lẫn response, vì bí mật có thể nằm ở một trong hai phía.
-4. Chỉ giữ lại các request cần thiết cho vấn đề đang điều tra.
-5. Dùng kênh chia sẻ được tổ chức cho phép và tuân thủ thời hạn lưu trữ dữ liệu.
+1. Remove or replace cookies, tokens, API keys, and credentials with placeholders.
+2. Mask personal data in URLs, payloads, and response bodies.
+3. Check both request and response headers, as secrets may reside on either side.
+4. Keep only the requests necessary for the issue under investigation.
+5. Use organization-approved sharing channels and follow data retention limits.
 
-Một lệnh cURL được sao chép có thể tái sử dụng thông tin xác thực còn hiệu lực. Hãy xem nội dung lệnh trước khi chạy hoặc lưu nó vào ticket, tài liệu hay lịch sử shell.
+A copied cURL command can reuse credentials that are still valid. Review the command contents before running it or saving it into tickets, docs, or shell history.
 
-## 9. Thực hành có hướng dẫn
+## 9. Guided Practice
 
-Thực hiện trên ứng dụng thử nghiệm mà bạn kiểm soát, với tài khoản và dữ liệu giả.
+Perform this on a test application you control, with dummy accounts and data.
 
-### Bài tập A: Tìm request của một thao tác
+### Exercise A: Finding the Request for an Action
 
-1. Mở ứng dụng thử nghiệm và Network panel.
-2. Xóa log, chọn **Fetch/XHR** rồi thực hiện thao tác tải danh sách.
-3. Tìm request mới xuất hiện, ghi lại URL, method, status và Initiator.
-4. Mở Headers, Payload và Response để mô tả dữ liệu đi và về.
-5. Xác định request có gửi cookie phiên hay token không; không sao chép giá trị bí mật vào ghi chú.
+1. Open the test application and the Network panel.
+2. Clear logs, select **Fetch/XHR**, and perform a list-loading action.
+3. Find the newly appearing request and record its URL, method, status, and Initiator.
+4. Open Headers, Payload, and Response to describe outgoing and incoming data.
+5. Identify whether the request sends a session cookie or token; do not copy secret values into notes.
 
-Kết quả cần đạt: bạn có thể mô tả một thao tác giao diện tương ứng với request nào và response nào làm thay đổi trạng thái giao diện.
+Target outcome: you can describe which UI action corresponds to which request and which response updates UI state.
 
-### Bài tập B: Quan sát preflight CORS
+### Exercise B: Observing CORS Preflight
 
-Trong môi trường thử nghiệm có hai origin riêng, gọi API bằng request JSON cross-origin. Quan sát request `OPTIONS`, các header `Access-Control-Request-*` và response `Access-Control-Allow-*`. Sau đó thay đổi cấu hình cho phép một header thử nghiệm và quan sát sự khác nhau giữa preflight thành công và thất bại.
+In a test environment with two separate origins, call an API with a cross-origin JSON request. Observe the `OPTIONS` request, `Access-Control-Request-*` headers, and `Access-Control-Allow-*` response. Then change the configuration to allow a test header and observe the difference between a passing and failing preflight.
 
-Kết quả cần đạt: bạn giải thích được vì sao trình duyệt gửi preflight, khi nào request thực tế được gửi và vì sao JavaScript có thể không đọc được response.
+Target outcome: you can explain why the browser sends preflight, when the actual request is sent, and why JavaScript might be unable to read the response.
 
-### Bài tập C: Kiểm tra header bảo mật
+### Exercise C: Checking Security Headers
 
-Chọn response document của ứng dụng thử nghiệm. Ghi nhận các header hiện có: `Content-Security-Policy`, `X-Content-Type-Options`, `Strict-Transport-Security`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options` hoặc `frame-ancestors` trong CSP. Xác định header nào có mặt, header nào thiếu và chính sách đó áp dụng cho response nào.
+Select the document response of the test application. Record the present headers: `Content-Security-Policy`, `X-Content-Type-Options`, `Strict-Transport-Security`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options`, or `frame-ancestors` in CSP. Identify which headers are present, which are missing, and which response each policy applies to.
 
-Kết quả cần đạt: bạn phân biệt được header được gửi thật với cấu hình chỉ tồn tại trong mã nguồn hoặc trong một response khác.
+Target outcome: you distinguish headers actually sent from configurations that only exist in source code or on a different response.
 
-### Bài tập D: Kiểm tra cookie phiên
+### Exercise D: Checking Session Cookies
 
-Đăng nhập bằng tài khoản thử nghiệm, tìm response thiết lập cookie và request API tiếp theo. Đối chiếu `Set-Cookie` với cookie được gửi trong request. Thử một luồng điều hướng cùng site và một luồng cross-site được thiết kế an toàn trong môi trường thử nghiệm để quan sát tác động của `SameSite`.
+Log in with a test account, locate the response setting the cookie and the subsequent API request. Cross-check `Set-Cookie` against cookies sent in the request. Try a same-site navigation flow and a safely designed cross-site flow in the test environment to observe the impact of `SameSite`.
 
-Kết quả cần đạt: bạn giải thích được thuộc tính cookie nào ảnh hưởng đến việc lưu và gửi cookie, đồng thời biết cách che giá trị cookie khi lưu bằng chứng.
+Target outcome: you can explain which cookie attributes affect cookie storage and transmission, and know how to mask cookie values when saving evidence.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-- **Thấy `200` nghĩa là an toàn:** status chỉ cho biết kết quả giao thức ở mức nhất định; vẫn phải kiểm tra nội dung, quyền và dữ liệu bị lộ.
-- **Không thấy request nghĩa là mã không chạy:** tài nguyên có thể đến từ cache hoặc Service Worker; một thao tác cũng có thể lỗi trước khi tạo request.
-- **CORS là cơ chế xác thực:** CORS điều khiển việc trình duyệt cho JavaScript đọc response cross-origin; máy chủ vẫn phải xác thực và phân quyền.
-- **Cookie không xuất hiện là do server không thiết lập:** cookie có thể bị trình duyệt loại trừ do domain, path, thời hạn, Secure, SameSite hoặc credentials mode.
-- **Có CSP là không thể có XSS:** policy có thể quá rộng, không áp dụng cho response đang xem hoặc chỉ ở chế độ Report-Only; cần đánh giá cách ứng dụng xử lý dữ liệu.
-- **Copy as cURL chỉ chứa dữ liệu kỹ thuật:** lệnh có thể chứa cookie và token còn hiệu lực.
-- **Disable cache phản ánh hành vi người dùng bình thường:** tùy chọn này thay đổi điều kiện tải; cần kiểm tra lại với cache được bật.
+- **Seeing `200` means safe:** status only indicates protocol result at a certain level; you must still inspect content, permissions, and exposed data.
+- **No request visible means code did not run:** resources may come from cache or a Service Worker; an action can also fail before generating a request.
+- **CORS is an authentication mechanism:** CORS controls whether the browser lets JavaScript read cross-origin responses; the server must still authenticate and authorize.
+- **A missing cookie means the server did not set it:** cookies may be excluded by the browser due to domain, path, expiration, `Secure`, `SameSite`, or credentials mode.
+- **Having CSP means XSS is impossible:** the policy may be overly permissive, not apply to the inspected response, or be in Report-Only mode; you must evaluate how the app processes data.
+- **Copy as cURL contains only technical data:** the command can include valid cookies and tokens.
+- **Disable cache reflects normal user behavior:** this option alters loading conditions; retest with caching enabled.
 
-## 11. Checklist khi kết thúc kiểm tra
+## 11. End-of-Inspection Checklist
 
-- [ ] Đã ghi nhận đúng thao tác và thời điểm gây ra vấn đề.
-- [ ] Đã xác định request liên quan, method, URL, status và initiator.
-- [ ] Đã kiểm tra request headers, payload, cookies, response headers và response body.
-- [ ] Đã kiểm tra redirect, preflight, cache hoặc Service Worker khi có liên quan.
-- [ ] Đã đối chiếu các security header trên đúng response cần bảo vệ.
-- [ ] Đã kiểm tra quyền truy cập và dữ liệu trả về bằng tài khoản thử nghiệm phù hợp.
-- [ ] Đã che token, cookie, dữ liệu cá nhân và bí mật trước khi chia sẻ bằng chứng.
+- [ ] Recorded the exact action and timestamp triggering the issue.
+- [ ] Identified the relevant request, method, URL, status, and initiator.
+- [ ] Checked request headers, payload, cookies, response headers, and response body.
+- [ ] Checked redirects, preflight, cache, or Service Worker where relevant.
+- [ ] Verified security headers on the exact response needing protection.
+- [ ] Tested access control and returned data using appropriate test accounts.
+- [ ] Masked tokens, cookies, personal data, and secrets before sharing evidence.
 
-Network panel phát huy hiệu quả khi bạn đặt một câu hỏi cụ thể cho từng lần quan sát: trình duyệt đã gửi gì, gửi trong điều kiện nào, nhận lại gì và chính sách nào tác động đến kết quả. Cách kiểm tra có hệ thống này giúp biến lỗi giao diện hoặc thông báo bảo mật thành bằng chứng request/response có thể đối chiếu và xử lý.
+The Network panel is most effective when you ask a specific question for each observation: what did the browser send, under what conditions, what did it receive back, and which policies affected the outcome. This systematic inspection turns UI bugs or security alerts into verifiable request/response evidence ready for resolution.

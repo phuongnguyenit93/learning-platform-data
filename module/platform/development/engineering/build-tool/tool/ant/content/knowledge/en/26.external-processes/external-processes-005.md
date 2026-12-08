@@ -1,18 +1,18 @@
-# Kiểm soát timeout, `failonerror` và `failifexecutionfails`
+# Controlling `timeout`, `failonerror`, and `failifexecutionfails`
 
-Apache Ant có thể gọi chương trình bên ngoài bằng task `<exec>`, chẳng hạn compiler native, công cụ đóng gói, script triển khai hoặc một chương trình kiểm tra dữ liệu. Khi gọi một tiến trình ngoài, build cần kiểm soát ba tình huống khác nhau: chương trình chạy quá lâu, chương trình đã chạy nhưng trả về mã lỗi, và Ant không thể khởi chạy chương trình ngay từ đầu.
+Apache Ant can invoke external programs using the `<exec>` task, such as native compilers, packaging tools, deployment scripts, or data-checking programs. When calling an external process, the build must handle three distinct situations: the program runs too long, the program runs and returns an error code, and Ant cannot launch the program in the first place.
 
-Ba thuộc tính quan trọng của `<exec>` xử lý các tình huống đó:
+Three key attributes of `<exec>` handle these situations:
 
-- `timeout`: giới hạn thời gian tiến trình được phép chạy.
-- `failonerror`: quyết định build có dừng khi chương trình kết thúc với mã lỗi hay không.
-- `failifexecutionfails`: quyết định build có dừng khi Ant không thể khởi chạy executable hay không.
+- `timeout`: limits how long the process is allowed to run.
+- `failonerror`: determines whether the build stops when the program exits with an error code.
+- `failifexecutionfails`: determines whether the build stops when Ant cannot launch the executable.
 
-Hiểu rõ sự khác nhau giữa lỗi khởi chạy và lỗi trả về từ chương trình giúp build file phản ứng đúng: một công cụ bắt buộc không có mặt phải làm build thất bại, còn một công cụ tùy chọn có thể được bỏ qua theo chính sách của dự án.
+Understanding the difference between a launch error and an error returned by the program ensures the build file reacts properly: a missing mandatory tool must fail the build, while an optional tool can be skipped according to project policy.
 
-## 1. Gọi chương trình bên ngoài bằng `<exec>`
+## 1. Calling External Programs with `<exec>`
 
-Một lời gọi cơ bản chỉ định chương trình qua `executable` và truyền từng đối số bằng phần tử `<arg>`:
+A basic invocation specifies the program via `executable` and passes each argument using an `<arg>` element:
 
 ```xml
 <target name="generate-report">
@@ -27,11 +27,11 @@ Một lời gọi cơ bản chỉ định chương trình qua `executable` và t
 </target>
 ```
 
-`executable` chỉ chứa tên hoặc đường dẫn chương trình. Các đối số được khai báo riêng, theo đúng thứ tự mà chương trình yêu cầu. `dir` đặt working directory của tiến trình con; nếu không chỉ định, thư mục chạy phụ thuộc cơ chế launcher và project. Nên chỉ định rõ `dir` khi chương trình sử dụng đường dẫn tương đối.
+`executable` contains only the program's name or path. Arguments are declared separately in the exact order the program requires. `dir` sets the working directory of the child process; if omitted, the execution directory depends on the launcher and project mechanism. Explicitly specify `dir` when the program uses relative paths.
 
-Không gộp toàn bộ lệnh và các đối số vào một chuỗi có dấu cách. Task `<exec>` không mặc định chạy command qua shell, vì vậy các ký tự như `*`, `>`, `|`, `&&` hoặc biến môi trường không tự được shell diễn giải. Nếu cần chức năng shell, hãy gọi shell một cách tường minh và truyền script/đối số theo quy tắc của hệ điều hành.
+Do not combine the entire command and arguments into a single space-separated string. The `<exec>` task does not run commands through a shell by default, so characters like `*`, `>`, `|`, `&&`, or environment variables are not automatically interpreted by a shell. If shell features are required, invoke a shell explicitly and pass scripts/arguments according to operating system rules.
 
-Ví dụ chạy file batch trên Windows:
+Example running a batch file on Windows:
 
 ```xml
 <exec executable="cmd" dir="${basedir}" failonerror="true">
@@ -41,26 +41,26 @@ Ví dụ chạy file batch trên Windows:
 </exec>
 ```
 
-Trên Windows, file `.bat` hoặc `.cmd` thường cần được gọi thông qua `cmd /c`. Nếu executable không được tìm thấy, hãy kiểm tra `PATH` hoặc truyền đường dẫn tuyệt đối tới chương trình.
+On Windows, `.bat` or `.cmd` files usually need to be invoked through `cmd /c`. If the executable is not found, check `PATH` or pass an absolute path to the program.
 
-## 2. Phân biệt hai loại lỗi
+## 2. Distinguishing the Two Types of Errors
 
-Một tiến trình ngoài có thể thất bại ở hai giai đoạn khác nhau:
+An external process can fail at two different stages:
 
-| Tình huống | Ví dụ | Thuộc tính kiểm soát |
+| Situation | Example | Controlling Attribute |
 |---|---|---|
-| Không khởi chạy được chương trình | Không tìm thấy executable, thiếu quyền chạy, đường dẫn sai hoặc hệ điều hành từ chối tạo tiến trình | `failifexecutionfails` |
-| Chương trình đã chạy nhưng báo lỗi | Chương trình trả về mã thoát khác 0 theo quy ước của nó | `failonerror` |
+| Cannot launch the program | Executable not found, missing execute permission, wrong path, or OS refuses to create process | `failifexecutionfails` |
+| Program ran but reported an error | Program returns a non-zero exit code according to its convention | `failonerror` |
 
-`failifexecutionfails` mặc định là `true`. Khi Ant không thể tạo tiến trình, build dừng với `BuildException`. Đặt `false` nếu chương trình thực sự là tùy chọn và việc không thể khởi chạy nó không nên làm build thất bại.
+`failifexecutionfails` defaults to `true`. When Ant cannot create the process, the build stops with a `BuildException`. Set to `false` if the program is truly optional and failing to launch it should not fail the build.
 
-`failonerror` mặc định là `false`. Khi chương trình đã chạy và trả về mã lỗi, Ant mặc định không dừng build chỉ vì mã trả về đó. Đặt `true` để biến mã lỗi của chương trình thành lỗi của target hiện tại.
+`failonerror` defaults to `false`. When the program has run and returned an error code, Ant does not stop the build solely for that return code by default. Set to `true` to turn the program's error code into a failure of the current target.
 
-Hai thuộc tính này không thay thế nhau. Nếu executable không tồn tại, `failonerror` không giải quyết được vấn đề vì chương trình chưa chạy để trả mã thoát. Ngược lại, nếu chương trình chạy thành công về mặt khởi chạy nhưng trả mã `1`, `failifexecutionfails` không quyết định kết quả đó.
+These two attributes do not replace each other. If the executable does not exist, `failonerror` does not resolve the problem because the program never ran to return an exit code. Conversely, if the program launched successfully but returned code `1`, `failifexecutionfails` does not decide that outcome.
 
-## 3. Dừng build khi chương trình trả về mã lỗi: `failonerror`
+## 3. Stopping the Build When a Program Returns an Error Code: `failonerror`
 
-Khi một lệnh là bước bắt buộc của build, đặt `failonerror="true"`:
+When a command is a mandatory step of the build, set `failonerror="true"`:
 
 ```xml
 <target name="compile-native">
@@ -75,13 +75,13 @@ Khi một lệnh là bước bắt buộc của build, đặt `failonerror="true
 </target>
 ```
 
-Nếu compiler kết thúc với mã lỗi, task ném `BuildException` và target không tiếp tục các task sau nó. Đây là lựa chọn phù hợp khi artifact phía sau phụ thuộc vào kết quả của chương trình.
+If the compiler exits with an error code, the task throws a `BuildException` and the target does not proceed to tasks after it. This is the right choice when downstream artifacts depend on the program's result.
 
-Nếu để `failonerror="false"` (mặc định), Ant bỏ qua mã trả về lỗi và tiếp tục. Điều đó hữu ích khi build muốn thu thập kết quả trước rồi tự quyết định, nhưng rất nguy hiểm nếu không có bước kiểm tra sau đó: build có thể báo thành công dù công cụ đã thất bại.
+If left as `failonerror="false"` (the default), Ant ignores the error return code and continues. That is useful when the build wants to collect results first and decide afterward, but very dangerous without a subsequent check: the build could report success even though the tool failed.
 
-## 4. Lấy mã thoát bằng `resultproperty`
+## 4. Capturing the Exit Code with `resultproperty`
 
-Khi cần xử lý mã thoát theo logic riêng, dùng `resultproperty`. Thuộc tính này ghi mã trả về của tiến trình vào một Ant property. Nó hữu ích khi `failonerror="false"`, bởi nếu `failonerror="true"`, mọi mã lỗi đều khiến task dừng trước khi build có thể xử lý tiếp.
+When custom logic is needed to handle exit codes, use `resultproperty`. This attribute writes the process's return code into an Ant property. It is useful when `failonerror="false"`, because with `failonerror="true"`, any error code causes the task to stop before the build can process it further.
 
 ```xml
 <target name="run-check">
@@ -103,21 +103,21 @@ Khi cần xử lý mã thoát theo logic riêng, dùng `resultproperty`. Thuộc
 </target>
 ```
 
-Luồng xử lý:
+Processing flow:
 
-1. Ant khởi chạy `quality-checker`.
-2. Task không dừng ngay khi chương trình trả mã lỗi vì `failonerror="false"`.
-3. Ant lưu mã trả về vào `quality.exit`.
-4. Condition đặt `quality.succeeded` nếu mã trả về bằng `0`.
-5. Task `<fail>` dừng target nếu property thành công không được đặt.
+1. Ant launches `quality-checker`.
+2. The task does not stop immediately when the program returns an error code because `failonerror="false"`.
+3. Ant saves the return code into `quality.exit`.
+4. The condition sets `quality.succeeded` if the return code equals `0`.
+5. The `<fail>` task stops the target if the success property is not set.
 
-Cách này cho phép thực hiện thêm bước ghi log, lưu báo cáo hoặc phân loại mã lỗi trước khi quyết định build có thất bại hay không. Hãy nhớ Ant property là bất biến: không nên đặt trước `quality.exit` hoặc `quality.succeeded` nếu muốn task/condition gán giá trị trong lần chạy này.
+This approach allows extra steps for writing logs, saving reports, or classifying exit codes before deciding whether the build should fail. Remember that Ant properties are immutable: do not set `quality.exit` or `quality.succeeded` beforehand if you want the task/condition to assign values during this run.
 
-Nếu tiến trình bị timeout, Ant đặt kết quả thực thi là `-1`. Với `failonerror="false"`, mã này có thể được lưu vào `resultproperty`; condition kiểm tra bằng `0` sẽ không thành công và target vẫn bị fail ở bước `<fail>`.
+If the process times out, Ant sets the execution result to `-1`. With `failonerror="false"`, this code can be stored in `resultproperty`; the condition checking equality with `0` will not succeed, and the target still fails at the `<fail>` step.
 
-## 5. Giới hạn thời gian bằng `timeout`
+## 5. Limiting Time with `timeout`
 
-Thuộc tính `timeout` chỉ định thời gian tối đa tiến trình được phép chạy, tính bằng mili giây. Khi hết thời gian mà chương trình chưa kết thúc, Ant dừng tiến trình con và ghi thông báo vào log.
+The `timeout` attribute specifies the maximum time the process is allowed to run, in milliseconds. When time expires and the program has not finished, Ant terminates the child process and logs a message.
 
 ```xml
 <target name="run-integration-checks">
@@ -132,26 +132,26 @@ Thuộc tính `timeout` chỉ định thời gian tối đa tiến trình đư�
 </target>
 ```
 
-`timeout="120000"` tương đương hai phút. Nếu tiến trình không kết thúc trong thời gian đó, Ant dừng nó và nhận mã kết quả `-1`. Với `failonerror="true"`, build thất bại. Nếu `failonerror="false"`, mã lỗi có thể bị bỏ qua trừ khi được ghi bằng `resultproperty` và kiểm tra sau đó.
+`timeout="120000"` equals two minutes. If the process does not finish within that time, Ant stops it and receives result code `-1`. With `failonerror="true"`, the build fails. If `failonerror="false"`, the error code may be ignored unless recorded with `resultproperty` and checked afterward.
 
-Không khai báo `timeout` nghĩa là task không đặt giới hạn thời gian. Với lệnh có thể treo do kết nối mạng, chờ phản hồi hoặc deadlock, nên đặt timeout phù hợp để build không bị giữ vô thời hạn.
+Omitting `timeout` means the task sets no time limit. For commands that might hang due to network connections, waiting for a response, or deadlocks, set an appropriate timeout so the build is not held indefinitely.
 
-### Chọn timeout phù hợp
+### Choosing an Appropriate Timeout
 
-Timeout quá ngắn có thể dừng một bước hợp lệ khi CI đang tải dependency hoặc máy build bị tải cao. Timeout quá dài lại làm một lỗi treo chiếm worker trong thời gian không cần thiết. Có thể chọn giá trị dựa trên thời gian chạy bình thường và biên độ dao động:
+A timeout that is too short can stop a valid step when CI is downloading dependencies or the build machine is under heavy load. A timeout that is too long lets a hung error occupy a worker unnecessarily. Choose values based on normal runtime and variance margins:
 
-| Loại lệnh | Ví dụ giới hạn ban đầu |
+| Command Type | Example Initial Limit |
 |---|---:|
-| Kiểm tra nhanh hoặc định dạng file | 10–30 giây |
-| Biên dịch native nhỏ | 1–3 phút |
-| Kiểm thử tích hợp | 2–10 phút |
-| Tải hoặc xử lý dữ liệu lớn | Theo SLA và kích thước dữ liệu |
+| Quick check or file formatting | 10–30 seconds |
+| Small native compilation | 1–3 minutes |
+| Integration testing | 2–10 minutes |
+| Downloading or processing large data | Per SLA and data size |
 
-Các con số trên chỉ là điểm khởi đầu. Hãy đo thời gian thực tế của dự án và điều chỉnh theo môi trường CI. Nếu tiến trình cần thời gian biến thiên lớn, có thể tách thành nhiều bước nhỏ để giới hạn timeout chính xác hơn.
+The numbers above are only starting points. Measure actual project runtimes and adjust for the CI environment. If a process has high variance in duration, split it into smaller steps to set tighter timeouts.
 
-## 6. Kiểm soát việc không khởi chạy được: `failifexecutionfails`
+## 6. Controlling Launch Failures: `failifexecutionfails`
 
-Mặc định `failifexecutionfails="true"`. Nếu Ant không thể tạo tiến trình, ví dụ executable không tồn tại hoặc hệ điều hành từ chối chạy, build thất bại ngay:
+By default `failifexecutionfails="true"`. If Ant cannot create the process—for instance, the executable does not exist or the OS refuses execution—the build fails immediately:
 
 ```xml
 <exec executable="required-tool"
@@ -161,9 +161,9 @@ Mặc định `failifexecutionfails="true"`. Nếu Ant không thể tạo tiến
 </exec>
 ```
 
-Đây là cấu hình phù hợp cho công cụ bắt buộc. Nếu thiếu tool, build không thể hoàn thành đúng mục tiêu nên cần dừng sớm.
+This is the right configuration for mandatory tools. If the tool is missing, the build cannot fulfill its goal properly and should stop early.
 
-Với công cụ tùy chọn, có thể đặt `failifexecutionfails="false"`:
+For optional tools, you can set `failifexecutionfails="false"`:
 
 ```xml
 <exec executable="optional-linter"
@@ -173,13 +173,13 @@ Với công cụ tùy chọn, có thể đặt `failifexecutionfails="false"`:
 </exec>
 ```
 
-Nếu `optional-linter` không thể khởi chạy, Ant ghi cảnh báo và tiếp tục. Nếu chương trình chạy được nhưng trả mã lỗi, `failonerror="false"` cũng cho phép build tiếp tục. Cần phân biệt rõ đây là chính sách bỏ qua công cụ tùy chọn; không dùng cấu hình này cho compiler, test runner hoặc công cụ tạo artifact bắt buộc.
+If `optional-linter` cannot launch, Ant logs a warning and continues. If the program runs but returns an error code, `failonerror="false"` also allows the build to continue. Clearly distinguish this as a policy for skipping optional tools; do not use this configuration for compilers, test runners, or mandatory artifact-creating tools.
 
-Khi cần biết tool có sẵn trước khi gọi, có thể kiểm tra đường dẫn executable bằng condition hoặc cấu hình môi trường trước đó. `failifexecutionfails="false"` chỉ cho phép tiếp tục khi không thể chạy chương trình; nó không tự tạo một property mô tả chính xác vì sao executable vắng mặt.
+When you need to know whether a tool is available before invoking it, check the executable path with a condition or configure the environment beforehand. `failifexecutionfails="false"` only lets execution continue when the program cannot be run; it does not automatically populate a property explaining why the executable was absent.
 
-## 7. Kết hợp ba thuộc tính trong một lệnh
+## 7. Combining All Three Attributes in One Command
 
-Một lệnh bắt buộc thường cần cả timeout lẫn hai chính sách fail rõ ràng:
+A mandatory command often needs both a timeout and both explicit failure policies:
 
 ```xml
 <target name="generate-artifact">
@@ -198,20 +198,20 @@ Một lệnh bắt buộc thường cần cả timeout lẫn hai chính sách fa
 </target>
 ```
 
-Kết quả của cấu hình:
+Outcomes of this configuration:
 
-| Sự kiện | Kết quả |
+| Event | Result |
 |---|---|
-| Không tìm thấy `artifact-generator` hoặc không tạo được tiến trình | `failifexecutionfails=true` làm build thất bại |
-| Chương trình chạy quá 90 giây | Ant dừng tiến trình; kết quả là `-1`; `failonerror=true` làm build thất bại |
-| Chương trình kết thúc với mã lỗi | `failonerror=true` làm build thất bại |
-| Chương trình kết thúc thành công | Task hoàn tất và `<echo>` được thực thi |
+| `artifact-generator` not found or process cannot be created | `failifexecutionfails=true` fails the build |
+| Program runs longer than 90 seconds | Ant stops the process; result is `-1`; `failonerror=true` fails the build |
+| Program exits with an error code | `failonerror=true` fails the build |
+| Program finishes successfully | Task completes and `<echo>` executes |
 
-Đặt cả hai thuộc tính `failonerror` và `failifexecutionfails` thành `true` thường là lựa chọn an toàn cho lệnh bắt buộc. Timeout bổ sung giới hạn thời gian cho trường hợp chương trình không bao giờ kết thúc.
+Setting both `failonerror` and `failifexecutionfails` to `true` is usually the safe choice for mandatory commands. `timeout` adds a time limit in case the program never finishes.
 
-## 8. Ghi output và error để chẩn đoán
+## 8. Writing output and error for Diagnostics
 
-Khi tiến trình thất bại, log stdout và stderr thường giúp xác định nguyên nhân. `<exec>` có thể ghi hai luồng ra file riêng:
+When a process fails, stdout and stderr logs usually help identify the root cause. `<exec>` can write both streams to separate files:
 
 ```xml
 <target name="run-compiler">
@@ -229,13 +229,13 @@ Khi tiến trình thất bại, log stdout và stderr thường giúp xác đị
 </target>
 ```
 
-`output` chỉ định file nhận stdout; `error` chỉ định file nhận stderr. Có thể dùng `append="true"` nếu muốn nối thêm output vào file hiện có thay vì ghi đè. Nếu dùng `outputproperty` hoặc `errorproperty`, Ant lưu nội dung luồng vào property; các property này cũng bất biến nên không phù hợp để tích lũy output qua nhiều lần gọi.
+`output` specifies the file receiving stdout; `error` specifies the file receiving stderr. You can use `append="true"` if you want to append output to an existing file rather than overwriting it. If using `outputproperty` or `errorproperty`, Ant stores stream content in properties; these properties are also immutable, so they are unsuitable for accumulating output across multiple invocations.
 
-Nếu chỉ đặt `outputproperty` mà không chuyển stderr riêng, stderr có thể được gộp vào nội dung output property. Khi cần phân tích lỗi rõ ràng, hãy tách hai luồng bằng `error` hoặc `errorproperty`.
+If only `outputproperty` is set without redirecting stderr separately, stderr may be merged into the output property content. When clear error analysis is needed, separate both streams using `error` or `errorproperty`.
 
-## 9. `spawn` và các giới hạn của nó
+## 9. `spawn` and Its Limitations
 
-Thuộc tính `spawn="true"` yêu cầu Ant khởi chạy chương trình rồi trả quyền điều khiển ngay, không đợi tiến trình kết thúc. Cách này phù hợp với một chương trình nền mà build không cần chờ kết quả, ví dụ mở một dịch vụ cục bộ phục vụ thao tác thủ công sau đó.
+The `spawn="true"` attribute tells Ant to launch the program and immediately return control, without waiting for the process to finish. This fits a background program whose result the build does not need to wait for, such as opening a local service for later manual operations.
 
 ```xml
 <exec executable="local-preview-server" spawn="true">
@@ -244,13 +244,13 @@ Thuộc tính `spawn="true"` yêu cầu Ant khởi chạy chương trình rồi 
 </exec>
 ```
 
-Khi dùng `spawn`, Ant không ghi output của tiến trình vào log và các cấu hình `input`, `output`, `error`, `resultproperty` không hoạt động. Vì Ant không chờ tiến trình kết thúc, task cũng không thể dựa vào mã thoát cuối cùng để quyết định thành công hay thất bại. `spawn` không phù hợp khi cần kiểm soát `timeout`, `failonerror` hoặc kết quả thực thi.
+When using `spawn`, Ant does not log the process's output, and `input`, `output`, `error`, and `resultproperty` settings do not work. Because Ant does not wait for the process to finish, the task also cannot rely on the final exit code to decide success or failure. `spawn` is unsuitable when `timeout`, `failonerror`, or execution results must be controlled.
 
-Nếu build phải xác nhận server đã sẵn sàng, hãy dùng một cơ chế start/health-check riêng và chờ kiểm tra thành công trước khi tiếp tục. Không xem việc task `spawn` trả về là bằng chứng tiến trình nền đã khởi động đúng.
+If the build must verify that a server is ready, use a separate start/health-check mechanism and wait for the check to succeed before continuing. Do not treat a `spawn` task returning as proof that the background process started properly.
 
-## 10. Ví dụ xử lý một công cụ tùy chọn
+## 10. Example Handling an Optional Tool
 
-Giả sử dự án có một công cụ tối ưu ảnh tùy chọn. Khi tool không được cài, build vẫn tạo package; khi tool có mặt và chạy, build lưu mã thoát để có thể cảnh báo hoặc thất bại theo chính sách:
+Suppose a project has an optional image optimizer tool. When the tool is not installed, the build still creates the package; when the tool is present and runs, the build captures the exit code so it can warn or fail according to policy:
 
 ```xml
 <target name="optimize-images">
@@ -275,38 +275,38 @@ Giả sử dự án có một công cụ tối ưu ảnh tùy chọn. Khi tool k
 </target>
 ```
 
-Ví dụ này minh họa việc không làm build thất bại khi không thể khởi chạy công cụ hoặc khi công cụ trả mã lỗi. Nếu `resultproperty` không được gán do executable không thể khởi chạy, giá trị property có thể không tồn tại; không nên giả định rằng mọi lần gọi đều có mã thoát. Trong pipeline thực tế, nếu cần phân biệt rõ “không cài đặt” và “đã chạy nhưng thất bại”, hãy kiểm tra sự hiện diện của executable trước, hoặc tách target theo điều kiện có tool.
+This example demonstrates avoiding build failure when a tool cannot launch or when it returns an error code. If `resultproperty` is not set because the executable could not launch, the property may not exist; do not assume every call yields an exit code. In a production pipeline, if you need to clearly distinguish "not installed" from "ran but failed", check for the executable's presence beforehand or split targets conditionally based on tool availability.
 
-Nếu tối ưu ảnh là bắt buộc cho release, hãy đổi `failifexecutionfails` và `failonerror` thành `true` để không phát hành package khi bước tối ưu không hoàn tất.
+If image optimization is mandatory for a release, change `failifexecutionfails` and `failonerror` to `true` so packages are not released when the optimization step fails to complete.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Pitfalls and Troubleshooting
 
-1. **Build không dừng dù chương trình trả mã lỗi.** `failonerror` mặc định là `false`. Đặt `failonerror="true"` hoặc dùng `resultproperty` rồi kiểm tra mã thoát.
-2. **Build dừng vì không tìm thấy executable.** Kiểm tra `PATH`, quyền thực thi, đường dẫn và working directory. Với công cụ bắt buộc, giữ `failifexecutionfails="true"`; với công cụ tùy chọn, cân nhắc `false`.
-3. **Tiến trình chạy mãi không kết thúc.** Đặt `timeout` theo mili giây. Kiểm tra log và nguyên nhân chương trình bị treo trước khi tăng timeout.
-4. **Timeout xảy ra nhưng build vẫn tiếp tục.** Khi timeout, tiến trình bị dừng và kết quả là `-1`. Nếu `failonerror="false"`, task không tự fail; hãy bật `failonerror` hoặc kiểm tra `resultproperty`.
-5. **Dùng `resultproperty` nhưng không thấy property.** Thuộc tính chỉ có ích khi tiến trình thực sự chạy và có kết quả; nếu Ant không thể khởi chạy chương trình và `failifexecutionfails="false"`, không có mã thoát thông thường để lưu.
-6. **Đối số chứa khoảng trắng bị tách sai.** Dùng từng `<arg value="..."/>` hoặc `<arg file="..."/>` thay vì nối mọi đối số trong một chuỗi command.
-7. **Dùng dấu `|`, `>` hoặc `&&` nhưng không hoạt động.** `<exec>` không mặc định chạy qua shell. Gọi `cmd /c` trên Windows hoặc shell phù hợp trên Unix khi thực sự cần cú pháp shell.
-8. **Không đọc được output khi `spawn=true`.** Ant không ghi log output của tiến trình được spawn và không kích hoạt các cấu hình input/output/error/result. Bỏ `spawn` nếu cần quan sát kết quả.
-9. **Log bị ghi đè ở mỗi lần chạy.** Mặc định output file được ghi mới. Dùng `append="true"` nếu muốn nối log, hoặc tạo tên log riêng cho từng lần build.
-10. **Dùng `<exec>` để chạy Java class.** Nếu mục đích là chạy Java class hoặc JAR, cân nhắc task `<java>` vì nó hiểu classpath, JVM argument và các tùy chọn Java chuyên biệt.
+1. **Build does not stop even though the program returned an error code.** `failonerror` defaults to `false`. Set `failonerror="true"` or use `resultproperty` and inspect the exit code.
+2. **Build stops because executable was not found.** Check `PATH`, execute permission, path, and working directory. For mandatory tools, keep `failifexecutionfails="true"`; for optional tools, consider `false`.
+3. **Process runs forever without finishing.** Set `timeout` in milliseconds. Inspect logs and why the program hung before increasing `timeout`.
+4. **Timeout occurs yet the build continues.** On timeout, the process is stopped and the result is `-1`. If `failonerror="false"`, the task does not fail automatically; enable `failonerror` or inspect `resultproperty`.
+5. **Using `resultproperty` yet property is missing.** This attribute is only populated when the process actually runs and yields a result; if Ant cannot launch the program and `failifexecutionfails="false"`, there is no normal exit code to store.
+6. **Arguments containing spaces get split incorrectly.** Use separate `<arg value="..."/>` or `<arg file="..."/>` elements instead of joining all arguments into one command string.
+7. **Using `|`, `>`, or `&&` does not work.** `<exec>` does not run through a shell by default. Invoke `cmd /c` on Windows or an appropriate shell on Unix when shell syntax is genuinely needed.
+8. **Cannot read output when `spawn=true`.** Ant does not log output of spawned processes and does not activate `input`/`output`/`error`/`result` settings. Remove `spawn` if results must be observed.
+9. **Log gets overwritten on each run.** By default, output files are overwritten. Use `append="true"` if appending logs is desired, or generate separate log names per build.
+10. **Using `<exec>` to run a Java class.** If the goal is running a Java class or JAR, consider the `<java>` task because it understands classpaths, JVM arguments, and dedicated Java options.
 
-## 12. Quy trình chọn chính sách thực thi
+## 12. Workflow for Choosing an Execution Policy
 
-Khi thêm một lệnh ngoài vào build file, hãy quyết định theo thứ tự:
+When adding an external command to a build file, decide in order:
 
-1. Xác định executable có bắt buộc cho build hay chỉ là tiện ích tùy chọn.
-2. Nếu bắt buộc, giữ `failifexecutionfails="true"`; chỉ đặt `false` khi việc thiếu executable được chấp nhận.
-3. Xác định mã thoát khác 0 có đồng nghĩa bước build thất bại hay không. Nếu có, đặt `failonerror="true"`.
-4. Nếu cần xử lý mã thoát theo logic riêng, dùng `failonerror="false"` cùng `resultproperty` và kiểm tra property bằng condition.
-5. Đặt `timeout` cho lệnh có nguy cơ treo; nhớ đơn vị là mili giây.
-6. Ghi stdout và stderr vào log khi cần chẩn đoán lỗi.
-7. Chỉ dùng `spawn="true"` khi build không cần chờ kết quả, không cần output hoặc mã thoát.
-8. Kiểm tra lệnh trên đúng hệ điều hành, đúng working directory và đúng môi trường CI mà build sẽ chạy.
+1. Determine whether the executable is mandatory for the build or merely an optional utility.
+2. If mandatory, keep `failifexecutionfails="true"`; only set `false` when a missing executable is acceptable.
+3. Determine whether a non-zero exit code means the build step failed. If so, set `failonerror="true"`.
+4. If custom logic is needed to handle exit codes, use `failonerror="false"` with `resultproperty` and check the property via a condition.
+5. Set `timeout` for commands at risk of hanging; remember the unit is milliseconds.
+6. Write stdout and stderr to logs when error diagnostics are needed.
+7. Only use `spawn="true"` when the build does not need to wait for completion, output, or exit code.
+8. Test the command on the exact operating system, working directory, and CI environment where the build will run.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Ant Manual — Exec Task](https://ant.apache.org/manual/Tasks/exec.html): `timeout`, `failonerror`, `failifexecutionfails`, `resultproperty`, `spawn`, đối số và chuyển hướng output.
-- [Apache Ant API — ExecTask](https://ant.apache.org/manual/api/org/apache/tools/ant/taskdefs/ExecTask.html): mô tả các setter và cách task kiểm soát tiến trình.
-- [Apache Ant Manual — Java Task](https://ant.apache.org/manual/Tasks/java.html): lựa chọn phù hợp khi cần chạy Java class hoặc JAR thay vì executable tổng quát.
+- [Apache Ant Manual — Exec Task](https://ant.apache.org/manual/Tasks/exec.html): `timeout`, `failonerror`, `failifexecutionfails`, `resultproperty`, `spawn`, arguments, and output redirection.
+- [Apache Ant API — ExecTask](https://ant.apache.org/manual/api/org/apache/tools/ant/taskdefs/ExecTask.html): description of setters and how the task controls processes.
+- [Apache Ant Manual — Java Task](https://ant.apache.org/manual/Tasks/java.html): appropriate choice when running Java classes or JARs rather than a general executable.

@@ -1,83 +1,83 @@
-# Đưa công việc kéo dài ra ngoài thời gian xử lý giao diện
+# Moving Long-Running Work Outside UI Request Handling
 
-Trong module **MODEL_VIEW_CONTROLLER**, Controller tiếp nhận request, gọi tầng ứng dụng hoặc Model rồi trả response cho trình duyệt hay API client. Một số thao tác hoàn thành nhanh, nhưng có thao tác cần nhiều thời gian: xuất báo cáo lớn, nhập dữ liệu, xử lý ảnh/video, tổng hợp hàng nghìn bản ghi hoặc gọi nhiều dịch vụ bên ngoài. Nếu giữ toàn bộ công việc trong thời gian xử lý request, người dùng phải chờ lâu và kết nối HTTP có thể hết thời gian chờ trước khi công việc hoàn tất.
+In the **MODEL_VIEW_CONTROLLER** module, the Controller receives requests, invokes the application layer or Model, and returns a response to a browser or API client. Some operations finish quickly, while others take significant time: exporting large reports, importing datasets, processing images/video, aggregating thousands of records, or calling multiple external services. Keeping all of that work inside request-handling time forces users to wait and risks HTTP connections timing out before the job finishes.
 
-Với những tác vụ phù hợp, ứng dụng nên tiếp nhận yêu cầu nhanh, lưu một công việc (job) có thể theo dõi, sau đó giao phần xử lý kéo dài cho worker chạy bên ngoài luồng xử lý giao diện. Controller trả lời rằng yêu cầu đã được tiếp nhận; giao diện hiển thị trạng thái và cho phép người dùng xem kết quả khi hoàn thành. Cách tổ chức này giúp luồng MVC phản hồi nhanh hơn và tách vòng đời của công việc khỏi vòng đời của một request HTTP.
+For suitable tasks, the application should accept the request quickly, persist a trackable job, and hand long-running execution to a worker running outside the UI request flow. The Controller replies that the request has been accepted; the interface displays status and lets users view results once completed. This structure makes MVC flows respond faster and decouples job lifecycles from individual HTTP request lifecycles.
 
-## 1. Khi nào nên đưa công việc ra khỏi request?
+## 1. When Should Work Be Moved Out of the Request?
 
-Trong xử lý đồng bộ thông thường, request chỉ kết thúc sau khi toàn bộ thao tác hoàn thành. Luồng này phù hợp với công việc ngắn, có giới hạn rõ và cần kết quả ngay, chẳng hạn đọc một trang dữ liệu hoặc cập nhật một trường đơn giản.
+In standard synchronous handling, a request finishes only after the entire operation completes. That flow fits short, bounded tasks needing immediate results, such as reading a page of data or updating a simple field.
 
-Nên cân nhắc xử lý nền khi công việc:
+Consider background processing when a task:
 
-- Có thời gian thực thi dài hoặc không dự đoán được, chẳng hạn tạo báo cáo từ hàng triệu dòng dữ liệu.
-- Cần xử lý nhiều bản ghi, chuyển đổi tệp lớn hoặc tạo nhiều tài nguyên.
-- Gọi nhiều dịch vụ bên ngoài và có thể phải retry khi dịch vụ tạm thời không khả dụng.
-- Không cần trả kết quả cuối cùng ngay trong response của request khởi tạo.
-- Có thể tiếp tục sau khi người dùng đóng tab hoặc mất kết nối.
-- Cần theo dõi tiến độ, lịch sử, trạng thái thất bại hoặc khả năng chạy lại.
+- Has long or unpredictable execution time, such as generating reports from millions of rows.
+- Processes many records, converts large files, or provisions many resources.
+- Calls multiple external services and may need retries when services are temporarily unavailable.
+- Does not need to return the final outcome immediately in the initiating request's response.
+- Can continue after the user closes the tab or loses connectivity.
+- Needs progress tracking, history, failure states, or re-run capability.
 
-Không phải mọi thao tác chậm đều nên đưa vào queue. Nếu người dùng cần kết quả tức thời và công việc có giới hạn nhỏ, xử lý đồng bộ có thể đơn giản và dễ hiểu hơn. Trước khi tách nền, cần xác định chi phí vận hành của queue, worker, lưu trạng thái và xử lý lỗi có tương xứng với lợi ích hay không.
+Not every slow operation belongs in a queue. If the user needs an immediate result and the work has a small bound, synchronous processing can be simpler and easier to reason about. Before moving work to the background, weigh the operational cost of queues, workers, state persistence, and error handling against the benefits.
 
-## 2. Vì sao không nên giữ request mở quá lâu?
+## 2. Why Shouldn't Requests Stay Open Too Long?
 
-Một request HTTP thường đi qua trình duyệt, proxy, load balancer, web server và ứng dụng. Mỗi lớp có thể có timeout riêng. Khi công việc kéo dài, một số vấn đề có thể xuất hiện:
+An HTTP request often passes through browsers, proxies, load balancers, web servers, and the application. Each layer may enforce its own timeouts. When work drags on, several problems arise:
 
-- **Timeout:** client hoặc proxy đóng kết nối trước khi server hoàn thành.
-- **Giữ tài nguyên:** thread xử lý request, connection pool hoặc tài nguyên liên quan bị chiếm trong thời gian dài.
-- **Trải nghiệm kém:** người dùng không biết công việc còn chạy, đã thất bại hay có thể thử lại.
-- **Khó phục hồi:** khi tiến trình ứng dụng khởi động lại, công việc chỉ tồn tại trong bộ nhớ có thể bị mất.
-- **Khó kiểm soát retry:** người dùng bấm gửi lại vì không nhận được response, dẫn đến công việc bị chạy hai lần.
-- **Khó quan sát:** log của một request dài không đủ để theo dõi tiến trình và các lần thử của công việc.
+- **Timeouts:** clients or proxies close connections before the server finishes.
+- **Resource holding:** request-handling threads, connection pools, or related resources stay occupied for long durations.
+- **Poor user experience:** users cannot tell whether the job is still running, failed, or safe to retry.
+- **Hard recovery:** if the application process restarts, in-memory-only work is lost.
+- **Hard retry control:** users click submit again when no response arrives, causing duplicate runs.
+- **Poor observability:** logs from a single long request are insufficient to track job progress and attempts.
 
-Một response bị ngắt không chứng minh rằng công việc phía server đã dừng. Vì vậy, không nên dùng trạng thái kết nối HTTP làm nguồn sự thật về trạng thái nghiệp vụ của một tác vụ dài.
+A dropped response does not prove server-side work stopped. Therefore, never use HTTP connection state as the source of truth for the business status of a long-running task.
 
-## 3. Mô hình xử lý nền: tiếp nhận, xếp hàng và thực thi
+## 3. Background Processing Model: Accept, Enqueue, and Execute
 
-Một mô hình phổ biến tách công việc thành ba phần:
+A common pattern splits work into three parts:
 
-1. **Tiếp nhận yêu cầu:** Controller xác thực request, kiểm tra quyền và dữ liệu đầu vào, sau đó gọi use case tạo job.
-2. **Lưu và xếp hàng:** tầng ứng dụng lưu thông tin job cùng trạng thái ban đầu, rồi gửi thông điệp để worker biết có công việc cần xử lý.
-3. **Thực thi:** worker nhận job, tải dữ liệu cần thiết, thực hiện nghiệp vụ, lưu kết quả hoặc lỗi và cập nhật trạng thái.
+1. **Accept request:** the Controller authenticates the request, checks permissions and inputs, and calls a use case to create a job.
+2. **Persist and enqueue:** the application layer saves job metadata with its initial state, then dispatches a message notifying workers there is work to process.
+3. **Execute:** a worker picks up the job, loads needed data, performs business logic, saves results or errors, and updates status.
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng] --> C[Controller]
-    C --> A[Use case tiếp nhận job]
+    U[User] --> C[Controller]
+    C --> A[Job acceptance use case]
     A --> J[(Job store)]
     A --> Q[Queue]
     Q --> W[Background worker]
     W --> D[(Database / file storage)]
     W --> J
-    U --> S[Trang trạng thái job]
+    U --> S[Job status page]
     S --> C2[Job status Controller]
     C2 --> J
     C2 --> U
 ~~~
 
-Controller khởi tạo job và trả response sớm. Worker thực hiện công việc trong vòng đời riêng. Trang trạng thái đọc tiến độ từ kho lưu trữ để người dùng có thể rời trang rồi quay lại sau.
+The Controller initiates the job and returns early. The worker executes the work within its own lifecycle. The status page reads progress from storage so users can leave and return later.
 
-Queue và job store có vai trò khác nhau:
+Queues and job stores play distinct roles:
 
-- **Queue** thông báo rằng có công việc cần xử lý, thường hỗ trợ phân phối, retry và điều phối worker.
-- **Job store** lưu trạng thái có thể truy vấn như người yêu cầu, thời điểm tạo, trạng thái hiện tại, tiến độ và tham chiếu kết quả.
+- **Queue** signals that work awaits processing, often supporting distribution, retries, and worker coordination.
+- **Job store** stores queryable state such as requester, creation timestamp, current status, progress, and result reference.
 
-Một hệ thống nhỏ có thể dùng bảng database làm hàng đợi công việc; hệ thống lớn hơn có thể dùng message broker. Cần chọn theo yêu cầu độ bền, thông lượng, khả năng retry và độ phức tạp vận hành.
+A small system can use a database table as a job queue; a larger system can use a message broker. Choose based on durability, throughput, retry capabilities, and operational complexity.
 
-## 4. Vòng đời của một job
+## 4. Lifecycle of a Job
 
-Job cần có trạng thái được định nghĩa rõ để Controller, worker và View hiểu cùng một ý nghĩa. Một tập trạng thái cơ bản:
+Jobs need clearly defined states so Controllers, workers, and Views share the exact same semantics. A basic state set:
 
-| Trạng thái | Ý nghĩa | Hành động tiếp theo thường gặp |
+| Status | Meaning | Typical Next Action |
 | --- | --- | --- |
-| QUEUED | Đã tiếp nhận, đang chờ worker | Worker nhận việc |
-| RUNNING | Worker đang xử lý | Cập nhật tiến độ hoặc hoàn tất |
-| SUCCEEDED | Hoàn thành thành công | Cho phép xem hoặc tải kết quả |
-| FAILED | Xử lý thất bại | Hiển thị thông báo an toàn, cho phép yêu cầu chạy lại nếu phù hợp |
-| CANCEL_REQUESTED | Đã nhận yêu cầu hủy | Worker kiểm tra và dừng an toàn |
-| CANCELLED | Đã hủy | Kết thúc |
+| `QUEUED` | Accepted, waiting for a worker | Worker claims job |
+| `RUNNING` | Worker is processing | Update progress or finish |
+| `SUCCEEDED` | Completed successfully | Allow viewing or downloading result |
+| `FAILED` | Processing failed | Show safe message, allow re-run request if appropriate |
+| `CANCEL_REQUESTED` | Cancellation request received | Worker checks and stops safely |
+| `CANCELLED` | Cancelled | Terminated |
 
-Các chuyển trạng thái cần được kiểm soát. Ví dụ, job không nên chuyển từ FAILED sang SUCCEEDED chỉ vì một request status đến muộn. Nếu hỗ trợ retry, có thể tạo lần chạy mới hoặc chuyển về QUEUED theo quy tắc được ghi nhận.
+State transitions must be controlled. For example, a job must not transition from `FAILED` back to `SUCCEEDED` simply because a late status update arrives. If retries are supported, create a new run or transition back to `QUEUED` according to documented rules.
 
 ~~~mermaid
 stateDiagram-v2
@@ -89,16 +89,16 @@ stateDiagram-v2
     RUNNING --> CANCEL_REQUESTED
     CANCEL_REQUESTED --> CANCELLED
     CANCEL_REQUESTED --> SUCCEEDED
-    FAILED --> QUEUED: Retry được chấp nhận
+    FAILED --> QUEUED: Retry accepted
 ~~~
 
-Sơ đồ chỉ là ví dụ. Có hệ thống không cho hủy sau khi worker bắt đầu; hệ thống khác cho phép yêu cầu hủy nhưng chỉ dừng tại các điểm an toàn. Cần định nghĩa rõ những chuyển trạng thái nào hợp lệ và ai được phép yêu cầu chúng.
+This diagram is illustrative. Some systems forbid cancellation after a worker begins; others accept cancellation requests and stop only at safe checkpoints. Clearly define valid transitions and who is permitted to request them.
 
-## 5. Trả lời request bằng HTTP 202 Accepted
+## 5. Responding with HTTP 202 Accepted
 
-Với API, khi server đã nhận yêu cầu nhưng chưa hoàn tất công việc, mã **202 Accepted** thường phù hợp. Nó cho biết request đã được chấp nhận để xử lý; nó không khẳng định công việc đã thành công.
+For APIs, when the server has accepted a request without yet finishing the work, **202 Accepted** is usually appropriate. It indicates the request was accepted for processing; it does not assert the work has succeeded.
 
-Ví dụ Controller:
+Example Controller:
 
 ~~~java
 @RestController
@@ -133,7 +133,7 @@ public class ExportController {
 }
 ~~~
 
-Response DTO có thể được định nghĩa như sau:
+A Response DTO can be defined as:
 
 ~~~java
 public record JobAcceptedResponse(
@@ -143,28 +143,28 @@ public record JobAcceptedResponse(
 ) {}
 ~~~
 
-Client nhận ID và URL để kiểm tra trạng thái. Endpoint trạng thái có thể trả 200 OK cùng trạng thái hiện tại, còn endpoint tạo job đã trả 202 Accepted. Không nên trả 200 với thông điệp “hoàn thành” nếu worker vẫn chưa xử lý xong.
+The client receives the ID and URL to poll status. The status endpoint can return `200 OK` with current state, whereas the job creation endpoint returned `202 Accepted`. Never return `200` with a "completed" message while the worker has not finished.
 
-## 6. Lưu job và thông điệp công việc
+## 6. Storing Jobs and Job Messages
 
-Một job thường cần lưu các thông tin tối thiểu:
+A job typically needs to persist a minimal set of fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| id | Định danh duy nhất của job |
-| type | Loại công việc, ví dụ ORDER_EXPORT |
-| requested_by | Người dùng khởi tạo |
-| tenant_id | Phạm vi tổ chức nếu ứng dụng multi-tenant |
-| status | Trạng thái hiện tại |
-| created_at, started_at, finished_at | Mốc thời gian theo dõi |
-| progress | Tiến độ nếu có thể đo đáng tin cậy |
-| result_ref | Tham chiếu đến tệp hoặc kết quả đã lưu |
-| error_code | Mã lỗi an toàn để hiển thị hoặc hỗ trợ tra cứu |
-| attempt | Số lần worker đã thử |
+| `id` | Unique identifier of the job |
+| `type` | Job type, e.g., `ORDER_EXPORT` |
+| `requested_by` | Initiating user |
+| `tenant_id` | Organization scope if multi-tenant |
+| `status` | Current status |
+| `created_at`, `started_at`, `finished_at` | Tracking timestamps |
+| `progress` | Progress if reliably measurable |
+| `result_ref` | Reference to saved file or outcome |
+| `error_code` | Safe error code for display or support lookup |
+| `attempt` | Number of worker attempts |
 
-Thông điệp queue nên chứa định danh job hoặc command tối thiểu để worker tải dữ liệu cần thiết. Tránh đưa toàn bộ entity, HTTP request, session hay đối tượng principal vào message. Những đối tượng đó có thể lớn, không tuần tự hóa ổn định hoặc chứa dữ liệu nhạy cảm.
+Queue messages should contain the job ID or minimal command for the worker to load needed data. Avoid stuffing full entities, HTTP requests, sessions, or principal objects into messages. Those objects can be large, serialize poorly, or hold sensitive data.
 
-Ví dụ command:
+Example command:
 
 ~~~java
 public record ExportOrdersCommand(
@@ -175,19 +175,19 @@ public record ExportOrdersCommand(
 ) {}
 ~~~
 
-Worker dùng jobId để lấy cấu hình công việc đã được lưu, rồi truy vấn dữ liệu trong phạm vi requestedBy và tenantId. Dữ liệu đầu vào của job nên được lưu thành snapshot hoặc tham chiếu ổn định nếu kết quả cần phản ánh trạng thái tại thời điểm người dùng gửi yêu cầu.
+The worker uses `jobId` to fetch the persisted job configuration, then queries data scoped to `requestedBy` and `tenantId`. Job input parameters should be persisted as a snapshot or stable reference if results must reflect state at the time the user submitted the request.
 
-## 7. Tránh mất job giữa lúc lưu và gửi queue
+## 7. Preventing Lost Jobs Between Persistence and Queueing
 
-Một lỗi thường gặp là lưu job vào database rồi gửi message riêng rẽ:
+A common mistake is saving a job to the database and publishing a message separately:
 
-1. Database commit job thành công.
-2. Ứng dụng gặp lỗi trước khi gửi message.
-3. Job tồn tại ở trạng thái QUEUED nhưng worker không bao giờ nhận được thông báo.
+1. Database commits the job successfully.
+2. Application fails before publishing the message.
+3. The job remains `QUEUED` forever, yet no worker ever receives notification.
 
-Chiều ngược lại cũng có thể xảy ra: message đã được gửi nhưng transaction lưu job rollback. Worker nhận message nhưng không tìm thấy job hợp lệ.
+The reverse can happen too: a message is published, then the job-saving transaction rolls back. A worker receives the message and finds no valid job.
 
-Với hệ thống cần độ tin cậy cao, có thể dùng **Transactional Outbox**. Trong cùng transaction database, ứng dụng lưu job và một bản ghi outbox. Một publisher đọc outbox và gửi message đến queue; sau khi gửi thành công, nó đánh dấu bản ghi đã phát. Nhờ vậy, ý định gửi message được lưu bền vững cùng transaction tạo job.
+For high-reliability systems, use a **Transactional Outbox**. Within the same database transaction, the application persists the job and an outbox record. A publisher reads the outbox and sends messages to the queue; upon success, it marks the record published. Thus, the intent to enqueue is durably saved alongside job creation.
 
 ~~~mermaid
 sequenceDiagram
@@ -197,35 +197,35 @@ sequenceDiagram
     participant P as Outbox publisher
     participant Q as Queue
     participant W as Worker
-    C->>A: Yêu cầu tạo job
+    C->>A: Request job creation
     A->>DB: BEGIN
     A->>DB: INSERT job (QUEUED)
     A->>DB: INSERT outbox event
     A->>DB: COMMIT
-    P->>DB: Đọc outbox chưa phát
+    P->>DB: Read unpublished outbox
     P->>Q: Publish JobRequested
-    Q-->>W: Chuyển thông điệp
-    P->>DB: Đánh dấu outbox đã phát
-    W->>DB: Cập nhật trạng thái job
+    Q-->>W: Deliver message
+    P->>DB: Mark outbox published
+    W->>DB: Update job status
 ~~~
 
-Publisher có thể gửi trùng nếu tiến trình dừng sau khi publish nhưng trước khi đánh dấu outbox. Vì vậy, worker vẫn cần xử lý thông điệp lặp một cách an toàn. Outbox giúp tránh mất ý định gửi, nhưng không tự tạo ra bảo đảm exactly-once cho toàn bộ nghiệp vụ.
+The publisher can send duplicates if the process crashes after publishing and before marking the outbox. Therefore, workers still need to handle duplicate messages safely. Outbox avoids losing publish intent, though it does not automatically deliver strictly-once guarantees across the entire workflow.
 
-## 8. Worker thực hiện công việc như thế nào?
+## 8. How Workers Execute Jobs
 
-Worker là thành phần chạy công việc nền. Nó có thể chạy trong cùng ứng dụng nhưng trên executor riêng, hoặc chạy ở tiến trình/dịch vụ riêng. Với hệ thống cần độ bền và khả năng mở rộng, worker riêng thường dễ điều chỉnh tài nguyên và triển khai độc lập hơn.
+A worker is the component executing background tasks. It can run in the same application on a separate executor, or as an independent process/service. For durability and scalability, separate workers are usually easier to size and deploy independently.
 
-Một worker thường thực hiện:
+A worker typically performs:
 
-1. Nhận message hoặc lấy job đang chờ.
-2. Kiểm tra job còn hợp lệ và claim job để tránh nhiều worker cùng xử lý.
-3. Chuyển trạng thái sang RUNNING và ghi nhận thời điểm bắt đầu.
-4. Tải dữ liệu cần thiết, kiểm tra phạm vi truy cập và thực hiện nghiệp vụ.
-5. Cập nhật tiến độ ở những mốc có ý nghĩa.
-6. Lưu kết quả vào database hoặc object storage.
-7. Chuyển sang SUCCEEDED, hoặc ghi lỗi an toàn và chuyển sang FAILED.
+1. Receives a message or polls a pending job.
+2. Verifies the job is still eligible and claims it so multiple workers do not process the same job.
+3. Transitions status to `RUNNING` and records start time.
+4. Loads needed data, verifies access scope, and executes business logic.
+5. Updates progress at meaningful milestones.
+6. Stores results in a database or object storage.
+7. Transitions to `SUCCEEDED`, or records a safe error and transitions to `FAILED`.
 
-Ví dụ khung xử lý:
+Example processing skeleton:
 
 ~~~java
 public final class ExportOrdersWorker {
@@ -235,7 +235,7 @@ public final class ExportOrdersWorker {
     public void handle(JobId jobId) {
         Job job = jobs.claim(jobId).orElse(null);
         if (job == null) {
-            return; // Job không còn ở trạng thái có thể nhận
+            return; // Job is no longer in a claimable state
         }
 
         try {
@@ -246,42 +246,42 @@ public final class ExportOrdersWorker {
             );
             jobs.markSucceeded(jobId, result.reference());
         } catch (RetryableExportException exception) {
-            throw exception; // Để cơ chế queue retry theo chính sách
+            throw exception; // Let queue mechanism retry per policy
         } catch (Exception exception) {
             jobs.markFailed(jobId, "EXPORT_FAILED");
-            // Ghi chi tiết exception vào log có kiểm soát
+            // Log exception details in a controlled manner
         }
     }
 }
 ~~~
 
-Đây là khung minh họa. Cách claim, transaction, retry và ghi lỗi phải được thiết kế theo queue và database cụ thể. Không giữ transaction database mở trong toàn bộ thời gian tạo tệp lớn hoặc gọi dịch vụ ngoài; nên chia công việc thành các bước có transaction ngắn và điểm phục hồi rõ ràng.
+This is an illustrative skeleton. Exact claim mechanics, transactions, retries, and error logging must fit your specific queue and database. Never keep a database transaction open across the entire time spent generating large files or calling external services; split work into steps with short transactions and clear recovery checkpoints.
 
-## 9. Retry, idempotency và xử lý thông điệp lặp
+## 9. Retries, Idempotency, and Duplicate Messages
 
-Worker hoặc message broker có thể giao cùng một công việc nhiều lần. Tiến trình có thể chết sau khi hoàn thành một phần nhưng trước khi xác nhận message. Vì vậy, không nên giả định mỗi job chỉ chạy đúng một lần.
+Workers or message brokers can deliver the same job multiple times. A process may crash after completing part of the work and before acknowledging the message. Never assume every job executes strictly once.
 
-**Idempotency** nghĩa là thực hiện lại cùng một thao tác không tạo ra tác động phụ ngoài dự kiến. Một số cách áp dụng:
+**Idempotency** means re-executing the same operation does not create unintended side effects. Common techniques:
 
-- Lưu jobId hoặc idempotency key duy nhất và kiểm tra trước khi tạo công việc mới.
-- Dùng trạng thái job và thao tác claim có điều kiện để chỉ một worker nhận job ở một thời điểm.
-- Khi ghi kết quả, dùng khóa duy nhất hoặc thao tác upsert phù hợp để tránh tạo kết quả trùng.
-- Với dịch vụ bên ngoài, gửi idempotency key nếu nhà cung cấp hỗ trợ.
-- Thiết kế từng bước có thể tiếp tục hoặc xác định rõ bước nào đã hoàn thành.
+- Store a unique `jobId` or idempotency key and check before creating new work.
+- Use job status and conditional claim operations so only one worker claims a job at a time.
+- When writing results, use unique keys or appropriate upserts to avoid duplicate outputs.
+- For external services, forward idempotency keys when supported by the provider.
+- Design steps to be resumable or clearly track which steps already finished.
 
-Retry cần có chính sách:
+Retries need an explicit policy:
 
-- Chỉ retry lỗi tạm thời như timeout hoặc lỗi dịch vụ có thể phục hồi.
-- Dùng exponential backoff và giới hạn số lần thử.
-- Thêm jitter để nhiều worker không cùng retry vào một thời điểm.
-- Không retry vô hạn lỗi dữ liệu hoặc lỗi nghiệp vụ không thể khắc phục.
-- Sau số lần thử tối đa, chuyển job sang trạng thái thất bại cuối cùng hoặc hàng đợi xử lý riêng (dead-letter queue).
+- Retry only transient failures such as timeouts or recoverable service errors.
+- Use exponential backoff and bound retry attempts.
+- Add jitter so multiple workers do not retry simultaneously.
+- Never infinitely retry bad data or unrecoverable business errors.
+- After max attempts, move the job to a terminal failed state or a dead-letter queue for inspection.
 
-Không phải mọi thao tác đều có thể retry an toàn. Ví dụ gửi email hoặc trừ tiền có thể tạo tác động lặp nếu không có idempotency phù hợp. Cần xác định điểm commit và cách nhận biết một tác động đã xảy ra.
+Not every operation can be safely retried. Sending emails or charging funds can duplicate effects without proper idempotency. Identify commit points and how to detect whether an effect already occurred.
 
-## 10. Theo dõi tiến độ và hiển thị kết quả
+## 10. Tracking Progress and Displaying Results
 
-Khi job kéo dài, người dùng cần biết công việc đang ở trạng thái nào. Một endpoint trạng thái có thể trả:
+While a job runs, users need to know its current status. A status endpoint can return:
 
 ~~~java
 public record JobStatusResponse(
@@ -295,7 +295,7 @@ public record JobStatusResponse(
 ) {}
 ~~~
 
-Controller chỉ trả thông tin mà người dùng hiện tại có quyền xem:
+The Controller returns only information the current user is permitted to see:
 
 ~~~java
 @GetMapping("/api/jobs/{id}")
@@ -306,101 +306,101 @@ public JobStatusResponse status(
 }
 ~~~
 
-Giao diện có thể:
+The interface can:
 
-- Hiển thị “Đang chờ”, “Đang xử lý”, “Đã hoàn tất” hoặc “Không thể hoàn thành”.
-- Hiển thị phần trăm nếu worker có thể đo tiến độ thực tế.
-- Cung cấp nút tải kết quả khi job thành công.
-- Cho phép yêu cầu hủy nếu công việc hỗ trợ hủy.
-- Cho phép gửi lại hoặc tạo job mới theo chính sách khi job thất bại.
+- Show "Queued", "Processing", "Completed", or "Unable to complete".
+- Display percentage if the worker can measure actual progress.
+- Provide a download button once the job succeeds.
+- Allow requesting cancellation if the job supports cancellation.
+- Allow resubmitting or creating a new job per policy when a job fails.
 
-Không nên tạo phần trăm giả chỉ để giao diện trông sinh động. Nếu không thể đo tiến độ đáng tin cậy, hiển thị trạng thái và thông điệp ngắn sẽ trung thực hơn.
+Never fabricate fake percentages just to make the UI look lively. If reliable progress cannot be measured, showing status and a brief message is more honest.
 
-### Polling, Server-Sent Events và WebSocket
+### Polling, Server-Sent Events, and WebSockets
 
-Có nhiều cách cập nhật trạng thái cho trình duyệt:
+There are several ways to push status updates to browsers:
 
-| Cách | Đặc điểm | Phù hợp khi |
+| Approach | Characteristics | Suitable When |
 | --- | --- | --- |
-| Polling | Trình duyệt gọi GET theo khoảng thời gian | Cách đơn giản, số lượng job và người dùng vừa phải |
-| Server-Sent Events (SSE) | Server đẩy sự kiện một chiều đến trình duyệt | Cần cập nhật tiến độ liên tục theo chiều server → client |
-| WebSocket | Kết nối hai chiều lâu dài | Giao diện cần trao đổi sự kiện hai chiều thường xuyên |
+| Polling | Browser sends periodic `GET` requests | Simple approach, moderate job and user volume |
+| Server-Sent Events (SSE) | Server pushes one-way events to browser | Continuous server → client progress updates needed |
+| WebSocket | Long-lived bidirectional connection | UI requires frequent two-way event exchange |
 
-Polling nên có khoảng thời gian hợp lý, dừng khi job ở trạng thái cuối và tránh gửi request quá dày. SSE hoặc WebSocket cần quản lý kết nối, xác thực và phân phối sự kiện đúng người nhận. Dù dùng cách nào, database/job store vẫn là nguồn trạng thái có thể truy vấn sau khi trình duyệt tải lại.
+Polling should use reasonable intervals, stop when the job reaches a terminal state, and avoid flooding requests. SSE or WebSockets require connection management, authentication, and routing events to the right recipient. Regardless of mechanism, the database/job store remains the queryable source of truth after browser reloads.
 
-## 11. Hiển thị kết quả cho đúng người dùng
+## 11. Showing Results Only to Authorized Users
 
-Job thường chứa dữ liệu riêng của người yêu cầu. Biết jobId không đồng nghĩa có quyền xem trạng thái hoặc tải kết quả. Endpoint trạng thái và kết quả phải kiểm tra chủ sở hữu hoặc tenant giống như các tài nguyên khác.
+Jobs often contain data private to the requester. Knowing a `jobId` does not grant permission to inspect status or download results. Status and result endpoints must enforce owner or tenant authorization just like any other resource.
 
-Các nguyên tắc cần giữ:
+Principles to uphold:
 
-- Gắn job với user/tenant đã được xác thực tại thời điểm tạo.
-- Kiểm tra quyền trên job khi xem trạng thái, yêu cầu hủy hoặc tải kết quả.
-- Không dùng URL tệp công khai có thể đoán được; dùng endpoint được bảo vệ hoặc URL ký có thời hạn theo chính sách.
-- Không đưa token, dữ liệu nhạy cảm hoặc toàn bộ request vào message queue.
-- Xác định thời gian lưu kết quả và thời điểm xóa tệp tạm.
-- Ghi nhận người yêu cầu và phạm vi dữ liệu để hỗ trợ audit.
+- Bind jobs to the authenticated user/tenant at creation time.
+- Enforce permissions on the job when viewing status, requesting cancellation, or downloading results.
+- Never use predictable public file URLs; use protected endpoints or time-limited signed URLs per policy.
+- Never place tokens, sensitive data, or full requests into message queues.
+- Define result retention windows and cleanup schedules for temporary files.
+- Record requester and data scope for auditability.
 
-Nếu người dùng bị thu hồi quyền trong lúc job đang chạy, ứng dụng cần có chính sách rõ: quyền được kiểm tra tại thời điểm tạo job, trong lúc xử lý hay cả khi tải kết quả. Với dữ liệu nhạy cảm, kiểm tra lại quyền khi truy cập kết quả thường là cần thiết.
+If a user's permissions are revoked while a job is running, the application needs a clear policy on whether authorization is checked at job creation, during execution, or also upon downloading results. For sensitive data, re-checking permissions at download time is usually essential.
 
-## 12. Hủy công việc và giới hạn tài nguyên
+## 12. Cancelling Jobs and Resource Limits
 
-Hủy một job không phải lúc nào cũng có thể dừng ngay lập tức. Worker có thể đang xử lý một batch, ghi tệp hoặc gọi dịch vụ bên ngoài. Cơ chế hủy thường là yêu cầu hủy được lưu vào job; worker kiểm tra yêu cầu đó tại các điểm an toàn rồi dừng.
+Cancelling a job cannot always stop work instantaneously. A worker might be mid-batch, writing a file, or calling an external service. Cancellation usually persists a cancel request on the job; the worker polls that flag at safe checkpoints and halts.
 
-Một số giới hạn cần thiết:
+Essential safeguards include:
 
-- Giới hạn số job đang chờ và số worker chạy đồng thời.
-- Giới hạn kích thước tệp, số bản ghi, thời gian chạy và dung lượng kết quả.
-- Áp dụng timeout riêng cho từng lời gọi dịch vụ ngoài.
-- Giới hạn retry và thời gian sống của job.
-- Có cơ chế dọn job cũ, tệp tạm và kết quả hết hạn.
-- Ưu tiên hoặc phân bổ tài nguyên theo loại job nếu có nhiều nhóm công việc.
+- Capping queued jobs and concurrent running workers.
+- Bounding file sizes, record counts, runtimes, and output sizes.
+- Applying per-call timeouts to external services.
+- Limiting retries and job time-to-live.
+- Cleaning up stale jobs, temporary files, and expired results.
+- Prioritizing or partitioning resources across job types when workloads vary.
 
-Không nên cho phép một người dùng tạo số lượng job không giới hạn. Endpoint tạo job cần xác thực, phân quyền, validation và giới hạn tần suất phù hợp để tránh hàng đợi bị lấp đầy.
+Do not allow a single user to enqueue unbounded jobs. Job creation endpoints require authentication, authorization, validation, and rate limiting to prevent queue starvation.
 
-## 13. Tác vụ nền và giao dịch dữ liệu
+## 13. Background Tasks and Data Transactions
 
-Một tác vụ nền thường đọc nhiều dữ liệu, tạo kết quả và cập nhật trạng thái. Cần xác định ranh giới transaction:
+A background job often reads large datasets, builds outputs, and updates status. Define transaction boundaries carefully:
 
-- Transaction ngắn để tạo job và bản ghi outbox.
-- Transaction ngắn để claim job và đổi trạng thái.
-- Các transaction theo batch nếu công việc cập nhật nhiều bản ghi.
-- Transaction riêng để lưu tham chiếu kết quả và đánh dấu thành công.
+- Short transaction to create the job and outbox record.
+- Short transaction to claim the job and update status.
+- Batched transactions if the job updates many records.
+- Separate transaction to persist result references and mark success.
 
-Không giữ một transaction mở trong suốt một tác vụ kéo dài nhiều phút. Điều đó có thể giữ khóa, chiếm connection và làm tăng nguy cơ deadlock hoặc timeout.
+Never keep one transaction open across a multi-minute task. That holds locks, pins connections, and raises deadlock or timeout risks.
 
-Nếu job thực hiện nhiều bước không thể gộp trong một transaction, cần thiết kế tính nhất quán theo từng bước. Có thể lưu checkpoint, dùng saga/compensation khi có thao tác cần hoàn tác, hoặc tạo kết quả tạm rồi công bố khi hoàn tất. Cách chọn phụ thuộc vào nghiệp vụ và hậu quả nếu công việc dừng giữa chừng.
+If a job executes multiple steps that cannot fit in one transaction, design step-by-step consistency. Persist checkpoints, use Sagas/compensation when actions must be undone, or stage temporary outputs before publishing upon completion. The choice depends on business rules and the impact of partial interruption.
 
-## 14. Quan sát, log và xử lý lỗi
+## 14. Observability, Logging, and Error Handling
 
-Một request tạo job và một worker thực thi có thể chạy ở hai tiến trình và hai thời điểm khác nhau. Cần có định danh liên kết chúng:
+The request creating a job and the worker executing it may run in different processes and at different times. Correlate them with identifiers:
 
-- jobId duy nhất để tra cứu toàn bộ vòng đời công việc.
-- correlationId hoặc trace ID để liên kết request khởi tạo với log và message.
-- Thời điểm tạo, bắt đầu, kết thúc và thời lượng thực thi.
-- Số lần thử, worker nhận việc và loại lỗi.
-- Số lượng bản ghi xử lý, số lượng thành công/thất bại nếu có.
+- Unique `jobId` to trace the entire job lifecycle.
+- `correlationId` or trace ID linking the initiating request with logs and messages.
+- Creation, start, finish timestamps, and execution duration.
+- Attempt count, claiming worker, and error category.
+- Processed record counts, plus success/failure counts where applicable.
 
-Người dùng chỉ nên thấy mã lỗi và thông báo an toàn, ví dụ “Không thể tạo báo cáo. Vui lòng thử lại hoặc liên hệ hỗ trợ với mã job…”. Log phía server có thể chứa stack trace và chi tiết kỹ thuật theo chính sách bảo mật, nhưng không nên ghi token, mật khẩu hoặc toàn bộ dữ liệu cá nhân.
+Users should see only safe error codes and messages, such as "Unable to generate report. Please try again or contact support with job ID...". Server logs can contain stack traces and technical details per security policy, without logging tokens, passwords, or full personal data.
 
-Các chỉ số vận hành hữu ích gồm số job đang chờ, tuổi của job lâu nhất, số job thất bại, thời gian xử lý trung vị và tỷ lệ retry. Chúng giúp phát hiện worker bị dừng hoặc queue bị ùn tắc trước khi người dùng phản ánh.
+Useful operational metrics include queued job count, age of oldest queued job, failure counts, median processing time, and retry rates. These help detect stalled workers or backed-up queues before users report issues.
 
-## 15. Ví dụ luồng MVC hoàn chỉnh
+## 15. Complete MVC Flow Example
 
-Giả sử người dùng yêu cầu xuất báo cáo đơn hàng:
+Suppose a user requests an order report export:
 
-1. Người dùng chọn bộ lọc và nhấn “Xuất báo cáo”.
-2. Controller xác thực request, kiểm tra quyền và gọi RequestExportUseCase.
-3. Use case tạo job ở trạng thái QUEUED và lưu thông điệp outbox trong cùng transaction.
-4. Controller trả redirect đến trang trạng thái nếu là form HTML, hoặc 202 Accepted cùng status URL nếu là API.
-5. Outbox publisher gửi message đến queue.
-6. Worker nhận job, claim job, truy vấn dữ liệu theo user/tenant, tạo tệp và lưu vào vùng lưu trữ riêng.
-7. Worker cập nhật job thành SUCCEEDED cùng tham chiếu kết quả; nếu lỗi, cập nhật FAILED với mã lỗi an toàn.
-8. View truy vấn trạng thái và hiển thị liên kết tải khi người dùng được phép truy cập.
+1. The user picks filters and clicks "Export report".
+2. The Controller authenticates the request, checks permissions, and invokes `RequestExportUseCase`.
+3. The use case creates a `QUEUED` job and saves an outbox message in the same transaction.
+4. The Controller redirects to a status page for HTML forms, or returns `202 Accepted` with a status URL for APIs.
+5. The outbox publisher dispatches the message to the queue.
+6. The worker receives the message, claims the job, queries data scoped to user/tenant, builds the file, and stores it in private storage.
+7. The worker marks the job `SUCCEEDED` with a result reference; on error, marks `FAILED` with a safe error code.
+8. The View queries status and renders a download link once authorized.
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant C as ExportController
     participant A as RequestExportUseCase
     participant DB as Job store + Outbox
@@ -408,73 +408,73 @@ sequenceDiagram
     participant W as Worker
     participant FS as File storage
     User->>C: POST /exports
-    C->>A: Tạo yêu cầu export
-    A->>DB: Lưu job QUEUED và outbox
+    C->>A: Create export request
+    A->>DB: Save QUEUED job and outbox
     DB-->>A: Commit
     A-->>C: JobId
     C-->>User: 202 Accepted / redirect
-    DB->>Q: Publisher gửi JobRequested
-    Q->>W: Nhận job
-    W->>DB: Claim và đánh dấu RUNNING
-    W->>DB: Đọc dữ liệu theo phạm vi
-    W->>FS: Tạo và lưu tệp
+    DB->>Q: Publisher sends JobRequested
+    Q->>W: Receive job
+    W->>DB: Claim and mark RUNNING
+    W->>DB: Read scoped data
+    W->>FS: Generate and store file
     FS-->>W: Result reference
-    W->>DB: Đánh dấu SUCCEEDED
+    W->>DB: Mark SUCCEEDED
     User->>C: GET /jobs/{id}
-    C->>DB: Đọc trạng thái theo owner
+    C->>DB: Read status by owner
     DB-->>C: SUCCEEDED + result reference
-    C-->>User: Hiển thị liên kết tải an toàn
+    C-->>User: Show secure download link
 ~~~
 
-View không cần biết worker chạy ở máy nào hoặc queue dùng công nghệ gì. Nó chỉ cần hợp đồng trạng thái job và đường dẫn kết quả mà Controller cung cấp.
+The View does not need to know which host runs the worker or which technology powers the queue. It only needs the job status contract and result path provided by the Controller.
 
-## 16. Kiểm thử công việc chạy nền
+## 16. Testing Background Work
 
-Kiểm thử không nên chỉ xác nhận endpoint trả 202. Cần kiểm tra cả việc job được lưu, worker thực hiện đúng và trạng thái cuối được phản ánh.
+Tests should not stop at verifying the endpoint returns `202`. Verify job persistence, proper worker execution, and final reflected states.
 
-| Phạm vi | Điều cần xác minh |
+| Scope | What to Verify |
 | --- | --- |
-| Controller | Request hợp lệ tạo job và trả 202/redirect đúng; request sai bị từ chối |
-| Use case | Job được tạo với user/tenant và tham số đúng |
-| Outbox publisher | Bản ghi chưa phát được gửi; lỗi gửi có thể thử lại |
-| Worker | Job chuyển QUEUED → RUNNING → SUCCEEDED hoặc FAILED |
-| Idempotency | Message lặp không tạo kết quả hoặc tác động phụ trùng |
-| Retry | Lỗi tạm thời được thử lại theo giới hạn; lỗi vĩnh viễn không retry vô hạn |
-| Authorization | Người khác không xem trạng thái hoặc tải kết quả của job |
-| Hủy | Job dừng tại điểm an toàn và chuyển trạng thái đúng |
-| Phục hồi | Worker khởi động lại có thể tiếp tục hoặc nhận lại job bị bỏ dở |
+| Controller | Valid requests create jobs and return `202`/redirect; invalid requests are rejected |
+| Use case | Job is created with accurate user/tenant and parameters |
+| Outbox publisher | Unpublished records are dispatched; send failures can retry |
+| Worker | Job transitions `QUEUED` → `RUNNING` → `SUCCEEDED` or `FAILED` |
+| Idempotency | Duplicate messages do not produce duplicate outputs or side effects |
+| Retries | Transient failures retry within limits; permanent failures do not retry endlessly |
+| Authorization | Other users cannot view status or download job outputs |
+| Cancellation | Job halts at safe checkpoints and transitions state properly |
+| Recovery | Restarted workers resume or reclaim abandoned jobs |
 
-Với test tích hợp, có thể dùng queue giả hoặc adapter trong bộ nhớ để kiểm tra luồng mà không cần phụ thuộc vào broker thật. Tuy nhiên, vẫn nên có kiểm thử riêng cho cấu hình broker, transaction và cơ chế retry khi hệ thống phụ thuộc vào chúng.
+In integration tests, an in-memory fake queue or adapter can test the flow without external brokers. Still, maintain dedicated tests for real broker configuration, transactions, and retry policies when the system relies on them.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-| Lỗi | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Chạy tác vụ lớn ngay trong Controller | Request chậm, dễ timeout và giữ thread | Controller chỉ tiếp nhận job; worker thực thi |
-| Chỉ lưu job trong bộ nhớ | Mất công việc khi tiến trình khởi động lại | Lưu trạng thái bền vững và dùng queue phù hợp |
-| Trả 200 như thể đã hoàn thành | Client hiểu sai trạng thái | Trả 202 khi mới tiếp nhận và cung cấp status URL |
-| Không kiểm tra quyền trên job | Người khác có thể xem hoặc tải kết quả | Kiểm tra owner/tenant ở mọi endpoint job |
-| Giả định message chỉ giao một lần | Tác động phụ có thể lặp | Thiết kế idempotency và claim job |
-| Retry vô hạn | Queue bị chiếm bởi lỗi không thể phục hồi | Giới hạn retry, backoff và dead-letter |
-| Giữ transaction mở trong toàn bộ job | Giữ khóa và connection quá lâu | Chia công việc thành các bước/transaction ngắn |
-| Không lưu lỗi hoặc lịch sử chạy | Khó hỗ trợ và điều tra | Lưu mã lỗi, attempt và mốc thời gian |
-| Trả tiến độ giả | Người dùng mất niềm tin | Chỉ báo phần trăm khi đo được; nếu không hiển thị trạng thái |
+| Running large tasks inside Controllers | Slow requests, timeouts, and pinned threads | Controller only accepts jobs; workers execute |
+| Keeping jobs only in memory | Work lost on process restarts | Persist job state durably and use an appropriate queue |
+| Returning `200` as if completed | Client misinterprets status | Return `202` on acceptance and provide a status URL |
+| Missing authorization checks on jobs | Others can inspect or download results | Enforce owner/tenant checks on all job endpoints |
+| Assuming at-most-once message delivery | Side effects may duplicate | Design idempotency and job claiming |
+| Infinite retries | Queue clogged by unrecoverable errors | Bound retries, use backoff, and dead-letter queues |
+| Holding one transaction across the entire job | Holds locks and connections too long | Split work into short steps/transactions |
+| Failing to persist errors or run history | Difficult support and troubleshooting | Persist error codes, attempt counts, and timestamps |
+| Faking progress percentages | Erodes user trust | Report percentages only when measurable; otherwise show status |
 
-## 18. Quy trình quyết định và triển khai
+## 18. Decision and Implementation Workflow
 
-Khi có một thao tác chậm, hãy thực hiện theo trình tự:
+When facing a slow operation, follow this sequence:
 
-1. Đo hoặc ước lượng thời gian và tài nguyên thực tế; xác định có cần chạy nền hay không.
-2. Xác định dữ liệu đầu vào, người yêu cầu, tenant và quyền cần có.
-3. Định nghĩa trạng thái job, kết quả, lỗi, retry và quy tắc hủy.
-4. Chọn cơ chế thực thi: executor đơn giản, bảng job hoặc message queue bền vững.
-5. Thiết kế cách lưu job và bảo đảm không mất thông điệp giữa transaction và publish.
-6. Tạo Controller nhận yêu cầu nhanh và trả 202 hoặc redirect đến trang trạng thái.
-7. Xây dựng worker có claim, idempotency, giới hạn tài nguyên và transaction ngắn.
-8. Tạo endpoint/trang xem trạng thái và tải kết quả với kiểm tra quyền.
-9. Bổ sung log, metrics, cleanup và chính sách lưu trữ.
-10. Kiểm thử lỗi, retry, message lặp, restart worker và truy cập chéo người dùng.
+1. Measure or estimate actual runtime and resources; decide whether background execution is warranted.
+2. Identify input data, requester, tenant, and required permissions.
+3. Define job states, outputs, error codes, retry rules, and cancellation semantics.
+4. Choose an execution mechanism: simple executor, job table, or durable message queue.
+5. Design job persistence and ensure messages are never lost between transaction and publish.
+6. Build a Controller that accepts requests fast and returns `202` or redirects to a status page.
+7. Build workers with claiming, idempotency, resource limits, and short transactions.
+8. Build status and download endpoints/pages with authorization checks.
+9. Add logs, metrics, cleanup jobs, and retention policies.
+10. Test failures, retries, duplicate messages, worker restarts, and cross-user access.
 
-## Kết luận
+## Conclusion
 
-Đưa công việc kéo dài ra ngoài thời gian xử lý giao diện giúp request phản hồi nhanh và cho phép công việc tiếp tục dù người dùng rời trang. Trong MVC, Controller tiếp nhận yêu cầu và trả mã job; tầng ứng dụng lưu trạng thái và xếp hàng; worker thực thi, lưu kết quả và cập nhật tiến độ; View hiển thị trạng thái và kết quả theo quyền của người dùng. Thiết kế job bền vững, idempotency, retry có giới hạn, transaction phù hợp và kiểm tra quyền giúp quy trình nền đáng tin cậy hơn.
+Moving long-running work outside UI request handling keeps request responses fast and lets work continue even if users navigate away. In MVC, Controllers accept requests and return job IDs; the application layer persists state and enqueues work; workers execute tasks, store outputs, and update progress; Views render status and outputs according to user permissions. Durable job storage, idempotency, bounded retries, well-scoped transactions, and authorization checks make background workflows reliable.

@@ -1,60 +1,60 @@
-# Thiết lập `number_of_shards`, `number_of_replicas` và `refresh_interval` trong Elasticsearch
+# Configuring `number_of_shards`, `number_of_replicas`, and `refresh_interval` in Elasticsearch
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, chúng ta học cách lập chỉ mục, tìm kiếm toàn văn và phân tích document bằng Elasticsearch, bao gồm mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, hiệu năng, bảo mật, sao lưu và kết nối Java/Spring Data Elasticsearch. Một quyết định thiết kế index tưởng như nhỏ có thể tác động đến thời gian cập nhật kết quả tìm kiếm, số node cần thiết, lượng tài nguyên sử dụng và khả năng khôi phục khi có lỗi.
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, we learn how to index, perform full-text search, and analyze documents with Elasticsearch, including mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, performance, security, backups, and Java/Spring Data Elasticsearch integration. A seemingly minor index design decision can affect how quickly search results update, how many nodes are needed, resource consumption, and failure recovery capability.
 
-Bài thuộc chương **Index và alias** tập trung vào ba index settings:
+This lesson in the **Indexes and Aliases** chapter focuses on three index settings:
 
-- `index.number_of_shards`: số **primary shard** dùng để phân chia dữ liệu logic của một index.
-- `index.number_of_replicas`: số **replica của mỗi primary shard**.
-- `index.refresh_interval`: khoảng thời gian giữa các lần **refresh định kỳ** để những thay đổi đã lập chỉ mục có thể nhìn thấy trong tìm kiếm.
+- `index.number_of_shards`: the number of **primary shards** used to partition an index's logical data.
+- `index.number_of_replicas`: the number of **replicas per primary shard**.
+- `index.refresh_interval`: the interval between **periodic refreshes** so indexed changes become visible in search.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết lập ba giá trị khi tạo index bằng REST API và kiểm tra cấu hình thực tế.
-2. Phân biệt **static setting** với **dynamic setting**; biết trường hợp phải tạo index mới.
-3. Tính số shard copy, ước lượng dung lượng replica và hiểu lý do cluster `yellow`.
-4. Hiểu **near real-time search**, tác dụng của `refresh_interval` và chi phí khi ép refresh.
-5. Chọn thông số ban đầu theo tải dữ liệu, khả năng chịu lỗi và SLO; kiểm chứng bằng benchmark.
-6. Dùng **index alias** và **index template** để thay đổi thiết kế index có kiểm soát.
+1. Set these three values when creating an index via the REST API and inspect the effective configuration.
+2. Distinguish **static settings** from **dynamic settings**; know when a new index must be created.
+3. Calculate shard copies, estimate replica storage, and understand why a cluster can turn `yellow`.
+4. Understand **near real-time search**, the effect of `refresh_interval`, and the cost of forcing refreshes.
+5. Choose initial parameters based on data load, fault tolerance, and SLOs; validate with benchmarks.
+6. Use **index aliases** and **index templates** to evolve index designs safely.
 
-> **Nguyên tắc:** Ba setting giải quyết ba bài toán khác nhau: **chia dữ liệu**, **sao chép/khả dụng** và **độ tươi của kết quả tìm kiếm**. Không dùng một setting để thay thế chức năng của setting khác.
+> **Principle:** These three settings solve three different problems: **data partitioning**, **replication/availability**, and **search result freshness**. Never use one setting to substitute for the role of another.
 
-## 1. Cần hiểu index, primary shard, replica và refresh
+## 1. Understanding Indices, Primary Shards, Replicas, and Refresh
 
-Một index Elasticsearch chứa document và mapping. Dữ liệu được chia cho một số **primary shard**; mỗi shard là một Lucene index độc lập. Theo yêu cầu cấu hình, Elasticsearch duy trì các **replica shard** tương ứng với mỗi primary. Các shard copy được gán lên data node theo chính sách allocation.
+An Elasticsearch index contains documents and mappings. Data is split across a number of **primary shards**; each shard is an independent Lucene index. Based on configuration, Elasticsearch maintains corresponding **replica shards** for each primary. Shard copies are assigned to data nodes according to allocation policies.
 
 ```mermaid
 flowchart LR
-    API["Ứng dụng Java / Spring Boot"] --> I["Index catalog-products-v1"]
+    API["Java / Spring Boot Application"] --> I["Index catalog-products-v1"]
     I --> P0["Primary 0"]
     I --> P1["Primary 1"]
     I --> P2["Primary 2"]
     P0 --> R0["Replica 0"]
     P1 --> R1["Replica 1"]
     P2 --> R2["Replica 2"]
-    API -->|Search qua alias| A["Alias catalog-products-read"]
+    API -->|Search via alias| A["Alias catalog-products-read"]
     A --> I
 ```
 
-Sơ đồ biểu diễn quan hệ logic, **không mô tả vị trí vật lý**: primary và replica của cùng shard ID phải được phân bố trên các node khác nhau khi được gán. Cluster còn xét dung lượng đĩa, tier, awareness và các điều kiện khác trước khi đặt shard.
+The diagram shows logical relationships, **not physical placement**: a primary and replica of the same shard ID must be placed on different nodes when assigned. The cluster also evaluates disk space, tiers, awareness, and other constraints before placing shards.
 
-Khi ứng dụng gửi một yêu cầu ghi, Elasticsearch định tuyến document đến primary shard phù hợp rồi phối hợp sao chép tới replica đang tham gia. Thao tác ghi thành công **không nhất thiết đồng nghĩa** document có thể được tìm thấy ngay bằng `_search`: dữ liệu phải đi qua một lần **refresh** thích hợp để mở lại các cấu trúc phục vụ tìm kiếm. Refresh **khác** với transaction, flush và snapshot.
+When an application sends a write request, Elasticsearch routes the document to the appropriate primary shard and coordinates replication to participating replicas. A successful write **does not automatically mean** the document can be found immediately via `_search`: the data must go through an appropriate **refresh** to reopen search structures. Refresh is **different** from transactions, flush, and snapshots.
 
-| Thông số | Điều khiển gì? | Đơn vị | Có cập nhật trực tiếp trên index đang mở? |
+| Parameter | What It Controls | Unit | Can Be Updated Directly on an Open Index? |
 |---|---|---|---|
-| `index.number_of_shards` | Số primary shard của index | Số nguyên dương | **Không**; đặt khi tạo index, muốn đổi thường tạo index mới hoặc dùng split/shrink theo điều kiện |
-| `index.number_of_replicas` | Số replica **cho mỗi** primary | Số nguyên không âm | **Có**; cluster sẽ tạo hoặc bỏ các replica theo điều kiện phân bổ |
-| `index.refresh_interval` | Lịch refresh định kỳ của shard | Khoảng thời gian, ví dụ `1s`, `5s`, `30s`; `-1` tắt refresh định kỳ | **Có**; ảnh hưởng độ trễ nhìn thấy thay đổi qua search và chi phí indexing |
+| `index.number_of_shards` | Number of primary shards of the index | Positive integer | **No**; set at index creation; changing usually requires a new index or split/shrink under preconditions |
+| `index.number_of_replicas` | Number of replicas **per** primary | Non-negative integer | **Yes**; cluster creates or removes replicas according to allocation rules |
+| `index.refresh_interval` | Periodic shard refresh schedule | Time interval, e.g., `1s`, `5s`, `30s`; `-1` disables periodic refresh | **Yes**; affects visibility delay in search and indexing cost |
 
-Giá trị mặc định và hành vi tối ưu hóa có thể phụ thuộc phiên bản, môi trường triển khai và template. Vì vậy hãy **đọc effective settings** của index thực tế trước khi kết luận hệ thống dùng giá trị nào. Ví dụ trong bài dùng cấu hình tường minh để không phụ thuộc vào mặc định.
+Default values and optimization behaviors can depend on version, deployment environment, and templates. Therefore, **read the effective settings** of the actual index before concluding which values the system uses. Examples in this lesson use explicit configurations to avoid relying on defaults.
 
-## 2. `number_of_shards`: số primary shard
+## 2. `number_of_shards`: Number of Primary Shards
 
-### 2.1. Cơ chế
+### 2.1. Mechanism
 
-Nếu tạo index với:
+If you create an index with:
 
 ```json
 {
@@ -64,36 +64,36 @@ Nếu tạo index với:
 }
 ```
 
-Elasticsearch tạo **ba primary shard**, thường có shard ID `0`, `1`, `2`. Mỗi document được gán vào một primary shard theo cơ chế routing. Khi truy vấn toàn index, Elasticsearch thường phối hợp kết quả từ **một shard copy của mỗi primary shard group liên quan**.
+Elasticsearch creates **three primary shards**, typically with shard IDs `0`, `1`, `2`. Each document is assigned to one primary shard via the routing mechanism. When querying the whole index, Elasticsearch typically coordinates results from **one shard copy of each relevant primary shard group**.
 
-Có nhiều primary shard giúp phân bố công việc giữa nhiều data node, nhưng đồng thời tăng chi phí vận hành. **Không có công thức “càng nhiều shard càng nhanh”.**
+Having more primary shards helps distribute work across multiple data nodes, while also increasing operational overhead. **There is no "more shards always equals faster" formula.**
 
-| Thiết kế | Lợi ích có thể có | Rủi ro cần đo |
+| Design | Potential Benefits | Risks to Measure |
 |---|---|---|
-| Ít primary shard | Ít metadata, ít overhead và ít fan-out truy vấn | Mỗi shard lớn, khả năng phân tán ghi/tìm kiếm hạn chế, recovery dài |
-| Nhiều primary shard | Có thêm đơn vị song song để phân phối lên node | Shard quá nhỏ, nhiều Lucene index, tốn RAM/CPU và chi phí merge/recovery |
-| Primary shard kích thước hợp lý | Cân bằng khả năng phân tán và chi phí quản lý | Phải kiểm thử theo lượng dữ liệu và loại truy vấn thực tế |
-| Dữ liệu phân bố lệch giữa shard | Không có lợi ích riêng | Hot shard, đĩa/node lệch, P95/P99 tăng dù số shard nhìn có vẻ đủ |
+| Few primary shards | Less metadata, lower overhead, and less query fan-out | Larger shards, limited write/search distribution, longer recovery |
+| Many primary shards | More parallel units to distribute across nodes | Overly small shards, many Lucene indices, high RAM/CPU usage and merge/recovery cost |
+| Appropriately sized primary shards | Balances distribution capability and management cost | Must be tested against actual data volume and query patterns |
+| Skewed data distribution across shards | No inherent benefit | Hot shards, uneven disk/node load, rising P95/P99 even if shard count looks sufficient |
 
-Một index nhỏ với vài nghìn document có thể chạy tốt trên **một primary shard**. Một index lớn hơn, có lượng ghi hoặc truy vấn cao, có thể cần nhiều primary shard. Hãy quyết định theo **dung lượng Lucene trên primary**, tốc độ tăng trưởng, CPU, SSD, throughput, độ trễ search, thời gian recovery và các ràng buộc routing. Những con số tham khảo về kích thước shard chỉ là điểm khởi đầu để benchmark, không phải ngưỡng tuyệt đối.
+A small index with a few thousand documents can run well on **one primary shard**. A larger index with high write or query volume may need multiple primary shards. Decide based on **Lucene size per primary**, growth rate, CPU, SSD, throughput, search latency, recovery time, and routing constraints. Reference shard size figures are only starting points for benchmarking, not absolute thresholds.
 
-### 2.2. Có thể đổi `number_of_shards` sau khi tạo không?
+### 2.2. Can `number_of_shards` Be Changed After Creation?
 
-**Không thể cập nhật trực tiếp** `index.number_of_shards` cho một index đã tạo bằng `PUT /{index}/_settings`. Đây là **static index setting** được quyết định lúc tạo index; đóng rồi mở lại index cũng không tự biến nó thành dynamic setting.
+You **cannot directly update** `index.number_of_shards` on an existing index with `PUT /{index}/_settings`. This is a **static index setting** decided at index creation; closing and reopening the index does not turn it into a dynamic setting.
 
-Khi cần đổi số primary:
+When you need to change the primary shard count:
 
-- Tạo **index mới** với số shard và mapping mong muốn, **reindex/catch-up** dữ liệu, kiểm thử rồi chuyển alias.
-- Xem xét **split index** hoặc **shrink index** nếu phù hợp với các điều kiện kỹ thuật cụ thể (trạng thái index, số shard đích, routing, vị trí shard và quy trình thao tác).
-- Với **data stream** hoặc index theo vòng đời, chỉnh template áp dụng cho **backing index tạo sau**, kết hợp rollover theo quy trình phù hợp.
+- Create a **new index** with the desired shard count and mapping, **reindex/catch up** data, test, and then switch the alias.
+- Consider **split index** or **shrink index** if specific technical preconditions are met (index state, target shard count, routing, shard placement, and operational procedure).
+- For **data streams** or lifecycle-managed indices, update the template applied to **future backing indices**, combined with an appropriate rollover workflow.
 
-Không tự động “tăng gấp đôi shard” bằng cách thêm node: thêm node chỉ mở rộng tài nguyên cluster, không thay đổi số primary shard đã thiết kế của từng index.
+Adding nodes does not automatically "double your shards": adding nodes only expands cluster resources, not the designed primary shard count of existing indices.
 
-### 2.3. Khi routing làm shard nóng
+### 2.3. When Routing Creates Hot Shards
 
-Routing mặc định thường dựa vào ID document. Nếu ứng dụng cung cấp custom `routing` theo tenant, nhiều document của một tenant lớn có thể dồn về cùng một shard ID. Khi đó tăng số primary cho index mới cũng chưa chắc tách được toàn bộ dữ liệu của một routing key.
+Default routing is typically based on the document ID. If an application supplies custom `routing` by tenant, many documents from a large tenant can pile onto the same shard ID. In that case, increasing primary shards on a new index still may not split that single routing key's data.
 
-Ví dụ:
+Example:
 
 ```http
 PUT /tenant-events/_doc/event-001?routing=tenant-a
@@ -103,62 +103,62 @@ PUT /tenant-events/_doc/event-001?routing=tenant-a
 }
 ```
 
-Muốn nhận diện hot shard, cần xem dung lượng, tốc độ indexing và search theo shard/node; không chỉ nhìn số lượng shard trên mỗi node. Khi dùng routing tùy biến, các thao tác GET/UPDATE/DELETE liên quan cũng cần truyền routing đúng theo mô hình đã chọn.
+To identify hot shards, inspect storage size, indexing rate, and search rate per shard/node; do not look only at the number of shards per node. When using custom routing, related GET/UPDATE/DELETE operations must also pass routing consistently with the chosen model.
 
-## 3. `number_of_replicas`: số bản sao cho mỗi primary
+## 3. `number_of_replicas`: Number of Copies per Primary
 
-### 3.1. Cách tính số shard copy
+### 3.1. Calculating Shard Copies
 
-Nếu `P` là số primary shard và `R` là số replica trên mỗi primary, ta có:
+If `P` is the number of primary shards and `R` is the number of replicas per primary:
 
 ```text
 Primary shards = P
 Replica shards = P × R
-Tổng shard copies = P × (R + 1)
-Dung lượng shard copy ≈ D × (R + 1)
+Total shard copies = P × (R + 1)
+Total copy storage ≈ D × (R + 1)
 ```
 
-Trong đó `D` là dung lượng index trên **các primary shard**; công thức dung lượng là xấp xỉ và chưa bao gồm mọi thành phần vận hành, headroom cho segment merge, translog, recovery và disk watermarks.
+Where `D` is the index size across **primary shards**; the storage formula is approximate and excludes operational overhead, headroom for segment merges, translog, recovery, and disk watermarks.
 
-Ví dụ index có **3 primary**, dữ liệu primary tổng cộng **90 GiB**:
+Example of an index with **3 primaries** and **90 GiB** total primary data:
 
-| `number_of_replicas` | Primary | Replica | Tổng shard copy | Dung lượng copy ước tính |
+| `number_of_replicas` | Primary | Replica | Total Shard Copies | Estimated Copy Storage |
 |---:|---:|---:|---:|---:|
 | `0` | 3 | 0 | 3 | ~90 GiB |
 | `1` | 3 | 3 | 6 | ~180 GiB |
 | `2` | 3 | 6 | 9 | ~270 GiB |
 
-Mỗi document vẫn là **một document logic** trong index; thêm replica không làm `hits.total` của tìm kiếm tự nhân lên hai hoặc ba lần.
+Each document remains **one logical document** in the index; adding replicas does not multiply search `hits.total` by two or three.
 
-### 3.2. Replica giúp gì?
+### 3.2. What Do Replicas Help With?
 
-1. **Khả dụng và phục hồi:** Nếu node đang giữ primary hỏng, một replica đồng bộ phù hợp có thể được promote thành primary sau khi cluster điều phối.
-2. **Năng lực phục vụ đọc:** Nhiều shard copy ở các node có tài nguyên có thể giúp phân phối các **request tìm kiếm đồng thời**.
-3. **Khả năng chịu lỗi phần cứng:** Có thể tiếp tục phục vụ phần dữ liệu liên quan trong một số tình huống mất node khi còn copy phù hợp.
+1. **Availability and recovery:** If a node holding a primary fails, an eligible synchronized replica can be promoted to primary after cluster coordination.
+2. **Read capacity:** More shard copies on nodes with available resources can help distribute **concurrent search requests**.
+3. **Hardware fault tolerance:** Can continue serving relevant data during certain node loss scenarios as long as valid copies remain.
 
-Đổi lại, mỗi replica cần dung lượng lưu trữ, network, CPU và chi phí xử lý ghi/merge. **Replica không nhất thiết làm giảm latency của một request search đơn lẻ**, vì Elasticsearch thường chọn một copy của mỗi shard group cho request đó. Nó cũng **không thay thế snapshot**: thao tác xóa nhầm hoặc cập nhật nhầm có thể lan sang mọi bản sao.
+In return, each replica requires storage, network, CPU, and write/merge processing cost. **Replicas do not necessarily reduce the latency of a single isolated search request**, since Elasticsearch usually selects one copy from each shard group for that request. They also **do not replace snapshots**: accidental deletions or bad updates replicate to every copy.
 
-### 3.3. Cần bao nhiêu data node?
+### 3.3. How Many Data Nodes Are Needed?
 
-Elasticsearch không đặt primary và replica cùng shard ID lên **cùng một node**. Do đó để gán toàn bộ bản copy của một shard group, điều kiện số lượng tối thiểu thường là:
+Elasticsearch does not place a primary and a replica of the same shard ID on **the same node**. Therefore, to assign all copies of a shard group, the minimum count condition is typically:
 
 ```text
 number_of_data_nodes_eligible >= number_of_replicas + 1
 ```
 
-Đây là **điều kiện cần**. Data node còn phải đáp ứng disk watermarks, vai trò data tier, allocation filtering, awareness và dung lượng dự phòng.
+This is a **necessary condition**. Data nodes must also satisfy disk watermarks, data tier roles, allocation filtering, awareness, and spare capacity.
 
-Ví dụ:
+Examples:
 
-- **1 data node**, `number_of_replicas=1`: primary được gán nhưng replica thường `UNASSIGNED` → cluster/index có thể `yellow`.
-- **2 data node đủ điều kiện**, `number_of_replicas=1`: có thể đặt một primary và replica của nó trên hai node; trạng thái `green` còn phụ thuộc những ràng buộc khác.
-- **2 data node**, `number_of_replicas=2`: không thể gán đủ **3 shard copy** của cùng một primary vào ba node khác nhau; cần ít nhất node thứ ba đủ điều kiện.
+- **1 data node**, `number_of_replicas=1`: primaries are assigned, but replicas usually stay `UNASSIGNED` → cluster/index can be `yellow`.
+- **2 eligible data nodes**, `number_of_replicas=1`: each primary and its replica can be placed on two nodes; `green` status still depends on other constraints.
+- **2 data nodes**, `number_of_replicas=2`: cannot place all **3 shard copies** of the same primary onto three distinct nodes; at least a third eligible node is required.
 
-Nếu yêu cầu chịu lỗi cả **availability zone**, không chỉ đếm node: phải thiết kế topology và allocation awareness theo zone. Hai node ở cùng zone có thể cùng mất kết nối. Replica và quorum của các master-eligible node là hai yếu tố thiết kế khác nhau.
+If **availability zone** fault tolerance is required, counting nodes alone is insufficient: you must design zone topology and allocation awareness. Two nodes in the same zone can lose connectivity together. Replicas and master-eligible node quorum are two distinct design considerations.
 
-### 3.4. `number_of_replicas` là dynamic setting
+### 3.4. `number_of_replicas` Is a Dynamic Setting
 
-Có thể thay đổi sau khi tạo index:
+It can be changed after index creation:
 
 ```http
 PUT /catalog-products-v1/_settings
@@ -169,26 +169,26 @@ PUT /catalog-products-v1/_settings
 }
 ```
 
-Nếu thao tác cập nhật settings được chấp nhận, Elasticsearch sẽ tìm cách tạo các replica bổ sung. **Acknowledgement của request không bảo đảm tất cả replica đã hoàn thành phân bổ hoặc recovery**. Sau đó cần xem `/_cluster/health` và `/_cat/shards`.
+If the settings update is accepted, Elasticsearch will attempt to create the additional replicas. **Request acknowledgement does not guarantee all replicas have finished allocating or recovering.** Afterward, check `/_cluster/health` and `/_cat/shards`.
 
-Giảm replica từ 1 về 0 cũng có thể thực hiện động, nhưng đánh đổi khả năng chịu lỗi. Không nên giảm replica trên production chỉ để “đổi màu từ yellow sang green” mà chưa hiểu yêu cầu SLA.
+Reducing replicas from 1 to 0 can also be done dynamically, but it trades away fault tolerance. Never lower replicas in production just to "turn yellow into green" without understanding SLA requirements.
 
-Một setting liên quan là `index.auto_expand_replicas`; nếu hệ thống bật cơ chế này, số replica có thể được điều chỉnh theo số node phù hợp. Hãy kiểm tra cấu hình thực thay vì đồng thời suy đoán giá trị replica cố định và cơ chế tự động.
+A related setting is `index.auto_expand_replicas`; if enabled, replica counts can adjust dynamically based on the number of eligible nodes. Inspect the actual configuration rather than guessing both a fixed replica value and auto-expansion at once.
 
-## 4. `refresh_interval`: độ tươi của kết quả tìm kiếm
+## 4. `refresh_interval`: Search Result Freshness
 
-### 4.1. Refresh là gì?
+### 4.1. What Is Refresh?
 
-Elasticsearch có tính chất **near real-time search**. Sau khi một document được lập chỉ mục, dữ liệu đã được tiếp nhận cho thao tác ghi nhưng có thể **chưa xuất hiện trong kết quả `_search`** cho tới khi shard được refresh.
+Elasticsearch provides **near real-time search**. After a document is indexed, the data has been accepted for writing, but it may **not yet appear in `_search` results** until the shard refreshes.
 
-Refresh mở các segment/reader phục vụ search để nhìn thấy các thay đổi đã được lập chỉ mục. Refresh không đồng nghĩa:
+Refresh opens search segments/readers so indexed changes become visible. Refresh is not synonymous with:
 
-- **Flush**: quy trình liên quan commit Lucene và translog, phục vụ cơ chế lưu bền/phục hồi.
-- **Snapshot**: bản sao lưu có thể dùng để khôi phục index/cluster.
-- **Replication**: duy trì những shard copy phù hợp trên node khác.
-- **Transaction nghiệp vụ** giữa Elasticsearch và cơ sở dữ liệu quan hệ.
+- **Flush**: process related to Lucene commits and translog, serving durability/recovery.
+- **Snapshot**: backup copy used to restore an index/cluster.
+- **Replication**: maintaining eligible shard copies on other nodes.
+- **Business transactions** between Elasticsearch and a relational database.
 
-Ví dụ một thao tác `PUT /catalog-products-v1/_doc/P001` có thể nhận `201 Created`, nhưng ngay sau đó `GET /catalog-products-v1/_search` chưa tìm thấy P001 vì chưa refresh. Trong khi đó **Get API theo ID** có thể nhìn thấy phiên bản mới bằng cơ chế realtime GET theo ngữ nghĩa endpoint.
+For example, `PUT /catalog-products-v1/_doc/P001` may return `201 Created`, yet immediately afterward `GET /catalog-products-v1/_search` does not find P001 because refresh has not occurred yet. Meanwhile, the **Get API by ID** can see the new version via realtime GET semantics for that endpoint.
 
 ```mermaid
 sequenceDiagram
@@ -198,21 +198,21 @@ sequenceDiagram
     App->>ES: Index document P001
     ES-->>App: 201 Created
     App->>ES: _search
-    ES->>Search: Truy vấn reader hiện tại
-    Search-->>ES: Có thể chưa thấy P001
-    ES-->>App: HTTP 200, không có hit P001
-    Note over ES,Search: Refresh mở reader mới
+    ES->>Search: Query current reader
+    Search-->>ES: May not see P001 yet
+    ES-->>App: HTTP 200, no hit for P001
+    Note over ES,Search: Refresh opens a new reader
     App->>ES: _search
-    ES->>Search: Truy vấn reader đã refresh
-    Search-->>ES: Có thể thấy P001
-    ES-->>App: HTTP 200, có hit P001
+    ES->>Search: Query refreshed reader
+    Search-->>ES: Can see P001
+    ES-->>App: HTTP 200, hit for P001
 ```
 
-Đây là sơ đồ minh họa thứ tự; việc tìm thấy document còn phụ thuộc Query DSL, analyzer, routing, quyền truy cập và dữ liệu thực.
+This diagram illustrates ordering; whether a document is found also depends on Query DSL, analyzers, routing, permissions, and actual data.
 
-### 4.2. Đặt khoảng refresh định kỳ
+### 4.2. Setting the Periodic Refresh Interval
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -222,43 +222,43 @@ Ví dụ:
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Giá trị | Hành vi chính | Tình huống cân nhắc |
+| Value | Primary Behavior | Scenarios to Consider |
 |---|---|---|
-| `"1s"` | Refresh định kỳ với khoảng mục tiêu ngắn | Cần dữ liệu mới xuất hiện khá nhanh; đánh giá chi phí refresh |
-| `"5s"` hoặc `"10s"` | Giãn thời gian refresh | Chấp nhận dữ liệu tìm kiếm trễ hơn để giảm overhead |
-| `"30s"` | Giãn thêm refresh, có thể phù hợp giai đoạn ingest nặng | Kiểm tra lại trải nghiệm search và kỳ vọng độ tươi |
-| `"-1"` | Vô hiệu hóa **refresh định kỳ** | Bulk load hoặc xử lý đặc biệt; cần kế hoạch refresh lại |
+| `"1s"` | Periodic refresh with a short target interval | Need new data to appear fairly quickly; evaluate refresh cost |
+| `"5s"` or `"10s"` | Lengthens refresh interval | Tolerate slightly staler search data to reduce overhead |
+| `"30s"` | Further extends refresh; may fit heavy ingest phases | Re-check search UX and freshness expectations |
+| `"-1"` | Disables **periodic refresh** | Bulk loading or special processing; need a plan to refresh afterward |
 
-Một số phiên bản/cấu hình Elasticsearch có cơ chế tối ưu refresh cho những shard không được tìm kiếm trong một khoảng thời gian. Do đó, **không được đồng nhất setting với cam kết “sau đúng N giây là tìm thấy document”**. Trong quá trình vận hành còn có tải node, refresh scheduler, routing, sao chép và những cơ chế refresh tường minh.
+Some Elasticsearch versions/configurations optimize refreshes for shards that have not been searched for a period of time. Therefore, **never equate this setting with a guarantee that "after exactly N seconds the document will be found."** Runtime behavior also involves node load, the refresh scheduler, routing, replication, and explicit refresh calls.
 
-Tham số `refresh_interval` **không làm thao tác ghi kém bền vững chỉ vì đặt dài hơn**; nó chủ yếu ảnh hưởng lịch mở dữ liệu cho search. Chi tiết bảo đảm lưu bền còn phụ thuộc write acknowledgement, translog và cấu hình hệ thống.
+A longer `refresh_interval` **does not make writes less durable solely because the interval is larger**; it primarily affects the schedule for making data searchable. Durability guarantees still depend on write acknowledgement, translog, and system configuration.
 
-### 4.3. Độ tươi tìm kiếm và chi phí hiệu năng
+### 4.3. Search Freshness vs. Performance Cost
 
-Refresh thường xuyên có thể tăng số segment nhỏ, tốn công mở reader, quản lý cache và tạo thêm nhu cầu merge khi indexing liên tục. Giãn khoảng refresh có thể giúp tăng throughput ghi trong một số workload, nhưng đổi lại các kết quả tìm kiếm và aggregation có thể chưa chứa document mới.
+Frequent refreshes can increase small segments, cost reader reopenings, affect cache management, and create more merge pressure under continuous indexing. Lengthening the refresh interval can improve write throughput in some workloads, at the trade-off of search results and aggregations not yet containing new documents.
 
-**Câu hỏi để chọn khoảng thời gian:**
+**Questions to choose the interval:**
 
-- Người dùng có yêu cầu “vừa đăng bài là tìm thấy ngay” hay có thể chấp nhận chậm 5–10 giây?
-- Dữ liệu có được đọc qua search liên tục hay chủ yếu ghi theo batch?
-- Mục tiêu là indexing throughput hay search freshness?
-- Màn hình nghiệp vụ có đối chiếu giá, tồn kho hoặc quyền truy cập từ nguồn dữ liệu có thẩm quyền hay không?
+- Do users require "publish and immediately searchable" or can they accept a 5–10 second delay?
+- Is data queried continuously via search or primarily written in batches?
+- Is the priority indexing throughput or search freshness?
+- Do business screens reconcile price, inventory, or access rights against an authoritative source of truth?
 
-Ví dụ hệ thống nạp log theo batch có thể chấp nhận refresh thưa hơn; ứng dụng soạn thảo cần “lưu xong tìm thấy ngay” có thể dùng **`refresh=wait_for`** với từng thao tác cần hành vi đó, cùng đánh giá latency.
+For example, a batch log ingestion system can tolerate less frequent refreshes; an authoring application needing "save and find immediately" can use **`refresh=wait_for`** on specific operations requiring that behavior, while evaluating latency.
 
-### 4.4. `refresh_interval`, `refresh=true` và `refresh=wait_for`
+### 4.4. `refresh_interval`, `refresh=true`, and `refresh=wait_for`
 
-Đây là ba cơ chế dễ bị nhầm:
+These three mechanisms are frequently confused:
 
-| Cơ chế | Tác dụng | Chi phí và giới hạn |
+| Mechanism | Effect | Cost and Limits |
 |---|---|---|
-| `index.refresh_interval` | Đặt lịch refresh định kỳ | Không cam kết mỗi thao tác ghi có thể được search nhìn thấy ngay |
-| `refresh=true` trong API ghi có hỗ trợ | Yêu cầu refresh trực tiếp những shard liên quan khi thao tác hoàn tất | Có thể tạo nhiều segment nhỏ, tăng chi phí ghi/search khi dùng thường xuyên |
-| `refresh=wait_for` trong API ghi có hỗ trợ | Đợi một refresh phù hợp làm dữ liệu ghi mới hiển thị cho search | Tăng thời gian chờ response; không tự tạo refresh định kỳ khi đã tắt hoàn toàn |
+| `index.refresh_interval` | Schedules periodic refresh | Does not guarantee every write is immediately visible to search |
+| `refresh=true` on supported write APIs | Directly triggers a refresh on affected shards when the operation finishes | Can create many small segments and raise write/search cost if overused |
+| `refresh=wait_for` on supported write APIs | Waits for an appropriate refresh to make the new write visible to search | Increases response wait time; does not trigger periodic refresh by itself if completely disabled |
 
-Ví dụ index một document và đợi search visibility:
+Example of indexing a document and waiting for search visibility:
 
 ```http
 PUT /catalog-products-v1/_doc/P001?refresh=wait_for
@@ -269,19 +269,19 @@ PUT /catalog-products-v1/_doc/P001?refresh=wait_for
 }
 ```
 
-Khi dùng `refresh=wait_for` với `refresh_interval=-1`, **không có refresh định kỳ để đánh thức request đang chờ**. Trong nhiều tình huống phải chủ động refresh hoặc thay đổi setting trước khi chờ; không thiết kế request latency nhạy cảm phụ thuộc vào chờ không giới hạn. Một số hành vi khác có thể kích hoạt refresh trong những điều kiện nội bộ, nên không mô tả `-1` là “cấm mọi refresh”.
+When using `refresh=wait_for` with `refresh_interval=-1`, **there is no periodic refresh to wake up waiting requests**. In many situations you must explicitly refresh or adjust the setting before waiting; do not design latency-sensitive requests to depend on unbounded waits. Other behaviors may trigger refreshes under internal conditions, so do not describe `-1` as "forbidding all refreshes."
 
-Refresh tường minh của index:
+Explicitly refreshing an index:
 
 ```http
 POST /catalog-products-v1/_refresh
 ```
 
-Lệnh này thường nên dùng cho **kiểm thử hoặc nhu cầu điều khiển rõ ràng**, không gọi sau từng document trong pipeline ingest. Một response refresh cho biết trạng thái thao tác trên shard, **không thay cho bảo đảm consistency xuyên hệ thống**.
+This command should generally be used for **testing or explicit control needs**, not called after every document in an ingestion pipeline. A refresh response indicates the shard operation status and **does not substitute for cross-system consistency guarantees**.
 
-## 5. Thực hành: tạo index với đủ ba settings
+## 5. Hands-on: Creating an Index with All Three Settings
 
-Giả sử xây dựng search index cho sản phẩm, có 3 primary, 1 replica và refresh interval 5 giây:
+Suppose we build a product search index with 3 primaries, 1 replica, and a 5-second refresh interval:
 
 ```http
 PUT /catalog-products-v1
@@ -314,23 +314,23 @@ PUT /catalog-products-v1
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `number_of_shards=3` quyết định cấu trúc index lúc tạo.
-- `number_of_replicas=1` yêu cầu một replica cho mỗi primary, tổng **3 primary + 3 replica = 6 shard copy**.
-- `refresh_interval=5s` cho phép search chấp nhận độ trễ cập nhật tùy hoạt động refresh.
-- `name` dùng kiểu `text` cho full-text, `name.raw` dùng `keyword` để lọc/sắp xếp chính xác khi cần.
-- Hai alias để ứng dụng làm việc với tên logic `catalog-products-read` và `catalog-products-write`, tránh phụ thuộc tên index phiên bản.
+- `number_of_shards=3` fixes the index structure at creation.
+- `number_of_replicas=1` requests one replica per primary, totaling **3 primaries + 3 replicas = 6 shard copies**.
+- `refresh_interval=5s` lets search tolerate update delay depending on refresh activity.
+- `name` uses `text` for full-text search, and `name.raw` uses `keyword` for exact filtering/sorting when needed.
+- Two aliases allow the application to use logical names `catalog-products-read` and `catalog-products-write`, avoiding coupling to versioned index names.
 
-Ví dụ này giả định tên index/alias chưa tồn tại. Nếu index tồn tại hoặc alias xung đột với tên index khác, thao tác tạo có thể thất bại. Mọi request tạo hoặc sửa tài nguyên cần quyền phù hợp và nên chạy trong môi trường học tập.
+This example assumes the index/alias names do not yet exist. If the index exists or an alias conflicts with another index name, creation can fail. Every request creating or modifying resources requires appropriate permissions and should be run in a learning environment.
 
-### 5.1. Đọc lại index settings
+### 5.1. Reading Back Index Settings
 
 ```http
 GET /catalog-products-v1/_settings
 ```
 
-Response rút gọn, các metadata khác có thể xuất hiện:
+Condensed response (additional metadata may appear):
 
 ```json
 {
@@ -346,23 +346,23 @@ Response rút gọn, các metadata khác có thể xuất hiện:
 }
 ```
 
-Các giá trị setting dạng số **có thể được biểu diễn thành chuỗi JSON** trong response. Đừng phụ thuộc vào kiểu JSON number khi parse API settings.
+Numeric setting values **may be represented as JSON strings** in the response. Do not rely on JSON number types when parsing the settings API.
 
-Để đọc có tên field phẳng:
+To read with flattened field names:
 
 ```http
 GET /catalog-products-v1/_settings?flat_settings=true
 ```
 
-Nếu muốn kiểm tra cả các mặc định không khai báo tường minh:
+To inspect undeclared defaults as well:
 
 ```http
 GET /catalog-products-v1/_settings?include_defaults=true
 ```
 
-**Phân biệt:** setting do người dùng khai báo, default do Elasticsearch cung cấp và setting áp dụng thông qua index template. Khi debug “tại sao index mới có 1 hay 3 primary?”, hãy truy lại template được áp dụng tại thời điểm tạo, thay vì chỉ nhìn tên index.
+**Distinguish:** user-declared settings, defaults provided by Elasticsearch, and settings applied via index templates. When debugging "why does a new index have 1 or 3 primaries?", trace the templates applied at creation time rather than looking only at the index name.
 
-### 5.2. Ghi document qua write alias và tìm qua read alias
+### 5.2. Writing via the Write Alias and Searching via the Read Alias
 
 ```http
 PUT /catalog-products-write/_doc/P001?refresh=wait_for
@@ -393,14 +393,14 @@ GET /catalog-products-read/_search
 }
 ```
 
-Đọc phản hồi:
+Reading the response:
 
-- Ghi mới có thể trả `201 Created` cùng `result:"created"`; ghi đè có thể trả `200 OK` và `result:"updated"`, tùy API và trạng thái document.
-- Search thường trả HTTP `200` với `hits.hits[]`; không có hit vẫn là kết quả hợp lệ.
-- `refresh=wait_for` được dùng để minh họa việc đợi cho document mới có thể xuất hiện qua search; không dùng đại trà nếu hệ thống cần ingest lượng lớn.
-- Search query, analyzer và mapping vẫn quyết định document có khớp hay không. Có refresh không đồng nghĩa mọi query sẽ thấy document.
+- A new write may return `201 Created` with `result:"created"`; an overwrite may return `200 OK` with `result:"updated"`, depending on the API and document state.
+- Search typically returns HTTP `200` with `hits.hits[]`; zero hits is still a valid result.
+- `refresh=wait_for` is used to demonstrate waiting for a new document to appear in search; do not use it indiscriminately if the system needs high-volume ingestion.
+- The search query, analyzer, and mapping still determine whether a document matches. A refresh does not mean every query will match the document.
 
-### 5.3. Kiểm tra số shard và trạng thái cluster
+### 5.3. Checking Shard Count and Cluster Health
 
 ```http
 GET /_cat/shards/catalog-products-v1?v&h=index,shard,prirep,state,docs,store,node
@@ -410,28 +410,28 @@ GET /_cat/shards/catalog-products-v1?v&h=index,shard,prirep,state,docs,store,nod
 GET /_cluster/health/catalog-products-v1?level=shards
 ```
 
-Bảng `_cat/shards` cho biết shard ID, `p`/`r`, node và trạng thái như `STARTED` hoặc `UNASSIGNED`. Health API trả `green`, `yellow` hoặc `red` theo trạng thái allocation:
+The `_cat/shards` table reports shard ID, `p`/`r`, node, and state such as `STARTED` or `UNASSIGNED`. The Health API returns `green`, `yellow`, or `red` based on allocation state:
 
-| Trạng thái | Giải thích ngắn |
+| Status | Brief Explanation |
 |---|---|
-| `green` | Primary và replica shard dự kiến đều được gán |
-| `yellow` | Primary được gán nhưng thiếu ít nhất một replica |
-| `red` | Có primary shard chưa được gán |
+| `green` | All expected primary and replica shards are assigned |
+| `yellow` | Primaries are assigned, but at least one replica is missing |
+| `red` | At least one primary shard is unassigned |
 
-Nếu ví dụ chạy trên cluster **chỉ có một data node**, trạng thái có thể `yellow` vì không có node khác để đặt replica. Index vẫn có thể tìm kiếm và ghi khi primary phù hợp sẵn sàng; tình trạng này không đồng nghĩa mọi document đều mất.
+If the example runs on a cluster with **only one data node**, the status may be `yellow` because there is no other node to hold replicas. The index can still be searched and written while relevant primaries are available; this state does not mean all documents are lost.
 
-Để giải thích shard chưa được gán:
+To explain unassigned shards:
 
 ```http
 POST /_cluster/allocation/explain
 {}
 ```
 
-Phần `node_allocation_decisions` và `deciders` của response có thể chỉ ra thiếu node, giới hạn disk, tier hoặc awareness. Không nên sửa settings theo cảm tính trước khi đọc nguyên nhân.
+The `node_allocation_decisions` and `deciders` sections of the response can point to missing nodes, disk limits, tiers, or awareness. Never adjust settings by guesswork before reading the cause.
 
-## 6. Thay đổi dynamic settings và kiểm chứng tác động
+## 6. Changing Dynamic Settings and Verifying the Impact
 
-Có thể cập nhật cả replica lẫn refresh interval của index đang hoạt động:
+Both replica count and refresh interval can be updated on an active index:
 
 ```http
 PUT /catalog-products-v1/_settings
@@ -443,15 +443,15 @@ PUT /catalog-products-v1/_settings
 }
 ```
 
-Hệ quả dự kiến:
+Expected effects:
 
-1. Primary vẫn là **3**.
-2. Replica yêu cầu tăng thành **6**, tổng shard copy là **9**.
-3. Hệ thống cần đủ data node và điều kiện allocation để tạo hai replica của mỗi primary.
-4. Dung lượng lưu trữ và chi phí sao chép tăng; thời gian tạo/recovery các replica mới phụ thuộc tải và mạng.
-5. Khoảng refresh định kỳ được giãn từ `5s` thành `10s`, có thể giảm overhead nhưng làm dữ liệu mới được search nhìn thấy muộn hơn.
+1. Primaries remain **3**.
+2. Requested replicas increase to **6**, making **9** total shard copies.
+3. The system needs sufficient data nodes and allocation conditions to create two replicas for each primary.
+4. Storage footprint and replication overhead increase; creation/recovery time for the new replicas depends on load and network.
+5. The periodic refresh interval extends from `5s` to `10s`, which can reduce overhead while delaying search visibility of new data.
 
-Kiểm tra sau cập nhật:
+Verify after updating:
 
 ```http
 GET /catalog-products-v1/_settings?flat_settings=true
@@ -459,11 +459,11 @@ GET /_cat/shards/catalog-products-v1?v&h=shard,prirep,state,store,node
 GET /_cluster/health/catalog-products-v1
 ```
 
-**Lưu ý:** Elasticsearch có thể báo cập nhật settings thành công khi một số replica chưa được phân bổ. Nếu `yellow` kéo dài, phải xem allocation, capacity và số node.
+**Note:** Elasticsearch can report that the settings update succeeded even while some replicas remain unallocated. If `yellow` persists, inspect allocation, capacity, and node count.
 
-### 6.1. Tạm dừng refresh định kỳ khi nạp dữ liệu lớn
+### 6.1. Pausing Periodic Refresh During Large Bulk Loads
 
-Trong một pipeline nhập dữ liệu kiểm soát được, có thể cân nhắc:
+In a controlled data ingestion pipeline, you can consider:
 
 ```http
 PUT /catalog-products-v1/_settings
@@ -474,7 +474,7 @@ PUT /catalog-products-v1/_settings
 }
 ```
 
-Sau khi quá trình ingest kết thúc:
+After ingestion finishes:
 
 ```http
 PUT /catalog-products-v1/_settings
@@ -485,19 +485,19 @@ PUT /catalog-products-v1/_settings
 }
 ```
 
-Và nếu cần đưa dữ liệu hiện có vào search ngay trong bài thực hành:
+And if existing data must appear in search immediately during the exercise:
 
 ```http
 POST /catalog-products-v1/_refresh
 ```
 
-Dùng `-1` khi thực sự chấp nhận dữ liệu **không xuất hiện theo lịch định kỳ**. Nếu job dừng giữa chừng và không phục hồi setting, search có thể tiếp tục trả dữ liệu cũ cho tới khi refresh khác xảy ra. Do đó pipeline cần cơ chế **finally/rollback cấu hình**, observability và quy trình khôi phục sau lỗi.
+Use `-1` only when you truly accept that data **will not appear on a periodic schedule**. If the job fails midway without restoring the setting, search can keep returning stale data until another refresh occurs. Therefore, the pipeline needs **`finally`/config rollback** logic, observability, and an error recovery procedure.
 
-Tạm tăng `refresh_interval` không giải quyết được một hệ thống quá tải do mapping phức tạp, phân bố shard lệch, disk I/O hoặc số request Bulk quá lớn; hãy đo nguyên nhân thực tế.
+Temporarily raising `refresh_interval` will not fix a cluster overloaded by complex mappings, skewed shard distribution, disk I/O bottlenecks, or oversized Bulk requests; measure the actual bottleneck.
 
-### 6.2. Không dùng `PUT /_settings` để sửa primary shard
+### 6.2. Do Not Use `PUT /_settings` to Change Primary Shards
 
-Request sau là **ví dụ sai, không chạy**:
+The following request is an **invalid example—do not run**:
 
 ```http
 PUT /catalog-products-v1/_settings
@@ -508,13 +508,13 @@ PUT /catalog-products-v1/_settings
 }
 ```
 
-Elasticsearch không chấp nhận thay đổi static setting này sau khi index được tạo. Để từ 3 primary chuyển sang 6 primary, cần thiết kế **index mới + di chuyển dữ liệu + chuyển alias**, hoặc dùng split/shrink khi điều kiện kỹ thuật cho phép. Nên xác nhận mapping, shard count, routing và alias hiện tại trước khi lập kế hoạch.
+Elasticsearch rejects changing this static setting after the index is created. To move from 3 primaries to 6 primaries, design a **new index + data migration + alias switch**, or use split/shrink when technical preconditions permit. Confirm the current mapping, shard count, routing, and aliases before planning.
 
-## 7. Index template: áp dụng settings cho những index tạo sau
+## 7. Index Templates: Applying Settings to Future Indices
 
-Khi ứng dụng tạo các index mới theo phiên bản hoặc dùng rollover, thiết lập thủ công dễ dẫn đến các index có cấu hình không nhất quán. **Composable index template** cho phép khai báo settings/mappings dùng khi tạo index phù hợp với index pattern.
+When an application creates new versioned indices or uses rollover, manual configuration easily leads to inconsistent settings across indices. A **composable index template** lets you declare settings/mappings applied when creating indices matching an index pattern.
 
-Ví dụ:
+Example:
 
 ```http
 PUT /_index_template/catalog-products-template
@@ -540,41 +540,41 @@ PUT /_index_template/catalog-products-template
 }
 ```
 
-Kiểm thử template áp dụng cho tên index mới:
+Test which template applies to a new index name:
 
 ```http
 POST /_index_template/_simulate_index/catalog-products-v2
 ```
 
-Chú ý:
+Notes:
 
-- Template ảnh hưởng **index được tạo sau**, không tự đổi số primary shard của `catalog-products-v1`.
-- Khi tạo index với settings/mapping tường minh, cách hợp nhất và ưu tiên có thể làm cấu hình thực tế khác template; luôn đọc lại `_settings`/`_mapping`.
-- Các index pattern có thể chồng lấn; `priority` và thành phần template quyết định cấu hình kết quả. Tránh xung đột với template tích hợp sẵn bằng cách thiết kế pattern/priority có chủ đích.
-- Alias có thể được khai báo trong template khi phù hợp, nhưng khi xây dựng chu trình chuyển phiên bản cần kiểm soát alias nào được gán cho index cũ/mới, đặc biệt write alias. Ví dụ trên **không gán alias tự động** để tránh nhầm hai write targets.
+- Templates affect **subsequently created indices**; they do not automatically change the primary shard count of `catalog-products-v1`.
+- When creating an index with explicit settings/mappings, merge and precedence rules can make the effective configuration differ from the template; always read back `_settings`/`_mapping`.
+- Index patterns can overlap; `priority` and component templates determine the resulting configuration. Avoid conflicts with built-in templates by designing patterns and priorities intentionally.
+- Aliases can be declared in templates where appropriate, but when building a version-switching lifecycle, carefully control which aliases are assigned to old vs. new indices—especially the write alias. The example above **does not auto-assign aliases** to avoid accidentally creating two write targets.
 
-Nếu thay template từ `number_of_shards=3` thành `6`, chỉ các index **tạo sau khi thay đổi** mới có cơ hội nhận giá trị mới theo template hiệu lực.
+If you change a template from `number_of_shards=3` to `6`, only indices **created after the change** can receive the new value from the effective template.
 
-## 8. Dùng alias để đổi số primary shard an toàn hơn
+## 8. Using Aliases to Change Primary Shard Count More Safely
 
-**Alias** là tên logic trỏ đến một hoặc nhiều index; ứng dụng có thể truy cập qua alias để tách tên index vật lý khỏi API. Alias **không tự di chuyển document** và không làm thay đổi static settings của index cũ.
+An **alias** is a logical name pointing to one or more indices; applications can access data via an alias to decouple physical index names from the API. An alias **does not automatically move documents** and does not alter static settings of the old index.
 
-Giả sử hệ thống đang có:
+Suppose the system currently has:
 
 ```text
-catalog-products-read  -> catalog-products-v1 (3 primary)
-catalog-products-write -> catalog-products-v1 (3 primary)
+catalog-products-read  -> catalog-products-v1 (3 primaries)
+catalog-products-write -> catalog-products-v1 (3 primaries)
 ```
 
-Sau khi đo throughput, quyết định index phiên bản mới cần **6 primary shard**. Quy trình mẫu:
+After measuring throughput, you decide the new index version needs **6 primary shards**. Sample workflow:
 
-1. Tạo `catalog-products-v2` với mapping, analyzer, `number_of_shards=6` và replica/refresh theo thiết kế.
-2. Sao chép dữ liệu từ v1 sang v2 bằng `_reindex` hoặc pipeline dữ liệu phù hợp.
-3. Xử lý mọi cập nhật xảy ra khi reindex chạy, bằng **outbox/CDC, cơ chế catch-up hoặc khoảng đóng băng ghi có kiểm soát**.
-4. Kiểm tra document count, dữ liệu, analyzer, Query DSL, aggregation, truy vấn hiệu năng và khả năng phục hồi.
-5. Chuyển read/write aliases trong một thao tác `_aliases` có kiểm soát; theo dõi hậu triển khai và chuẩn bị kế hoạch rollback.
+1. Create `catalog-products-v2` with mappings, analyzers, `number_of_shards=6`, and replica/refresh per design.
+2. Copy data from v1 to v2 using `_reindex` or an appropriate data pipeline.
+3. Handle any updates occurring while reindex runs using **outbox/CDC, a catch-up mechanism, or a controlled write-freeze window**.
+4. Verify document counts, data, analyzers, Query DSL, aggregations, query performance, and recovery readiness.
+5. Switch read/write aliases in a controlled `_aliases` operation; monitor post-deployment and prepare a rollback plan.
 
-Tạo index mới:
+Create the new index:
 
 ```http
 PUT /catalog-products-v2
@@ -596,7 +596,7 @@ PUT /catalog-products-v2
 }
 ```
 
-Ví dụ reindex:
+Reindex example:
 
 ```http
 POST /_reindex
@@ -610,9 +610,9 @@ POST /_reindex
 }
 ```
 
-**Quan trọng:** `_reindex` ở đây là bước sao chép một lần. Nó **không tự đồng bộ những thay đổi đến sau**, không tự bảo đảm thứ tự update/delete, và không biến quá trình chuyển index thành một transaction giữa hệ thống nguồn, Elasticsearch v1 và Elasticsearch v2. Cần bảo đảm mapping tương thích, quyền truy cập và chiến lược nhất quán dữ liệu trước khi chuyển alias.
+**Important:** `_reindex` here is a one-time copy step. It **does not automatically sync subsequent changes**, does not guarantee update/delete ordering, and does not turn an index migration into a transaction across the source system, Elasticsearch v1, and Elasticsearch v2. Ensure mapping compatibility, permissions, and a data consistency strategy before switching aliases.
 
-Khi đã xác nhận v2 đầy đủ, chuyển cả hai alias bằng một request:
+Once v2 is verified complete, switch both aliases in a single request:
 
 ```http
 POST /_aliases
@@ -647,9 +647,9 @@ POST /_aliases
 }
 ```
 
-Các hành động alias được thực hiện như một cập nhật metadata cluster có tính nguyên tử của thao tác alias. Tuy vậy **atomic alias switch không đồng nghĩa đồng bộ dữ liệu xuyên index là nguyên tử**. Nếu ứng dụng vẫn ghi vào v1 trong khoảng giữa reindex và chuyển write alias, dữ liệu có thể thiếu ở v2. Thiết kế cutover phải giải quyết write race bằng tạm dừng ghi, sự kiện bù, versioning hoặc quy trình tương đương.
+Alias actions execute as an atomic cluster metadata update for the alias operation. However, an **atomic alias switch does not mean cross-index data synchronization is atomic**. If the application keeps writing to v1 between reindexing and switching the write alias, v2 can miss data. Cutover design must handle write races using write pauses, compensating events, versioning, or an equivalent process.
 
-Kiểm tra sau chuyển:
+Verify after switching:
 
 ```http
 GET /_alias/catalog-products-read
@@ -657,45 +657,45 @@ GET /_alias/catalog-products-write
 GET /catalog-products-v2/_settings?flat_settings=true
 ```
 
-Lưu ý nếu write alias trỏ nhiều index, phải xác định đúng `is_write_index`. Với một alias đọc trỏ nhiều index, search có thể tìm trên toàn bộ index được trỏ đến; với write request, Elasticsearch cần mục tiêu ghi rõ ràng theo quy tắc alias.
+Note that if a write alias points to multiple indices, `is_write_index` must be explicitly specified. For a read alias pointing to multiple indices, searches can query across all referenced indices; for write requests, Elasticsearch requires an unambiguous write target according to alias rules.
 
-Trong kiến trúc Java/Spring Data Elasticsearch, dùng read/write alias trong cấu hình repository/search service có thể giúp không phải triển khai lại code mỗi lần đổi tên index vật lý, nếu thư viện và cơ chế routing trong dự án được cấu hình phù hợp.
+In a Java/Spring Data Elasticsearch architecture, using read/write aliases in repository/search service configuration can avoid redeploying code whenever physical index names change, provided the project's libraries and routing mechanisms are configured properly.
 
-## 9. Quan sát, benchmark và chọn thông số có cơ sở
+## 9. Observing, Benchmarking, and Choosing Parameters with Evidence
 
-### 9.1. Chọn shard theo dữ liệu và độ trễ
+### 9.1. Choosing Shards by Data Volume and Latency
 
-Đặt câu hỏi:
+Ask:
 
-- Sau 3, 6, 12 tháng, index sẽ có bao nhiêu GiB dữ liệu **primary**?
-- Tốc độ nhập mới, cập nhật và xóa document là bao nhiêu?
-- Search dùng analyzer tiếng Việt, relevance scoring, aggregation, nested document hay vector kNN không?
-- P50/P95/P99 search, thông lượng ghi và thời gian phục hồi cần đạt mức nào?
-- Có bao nhiêu data node, CPU, SSD, băng thông và dung lượng dự phòng?
+- After 3, 6, 12 months, how many GiB of **primary** data will the index hold?
+- What are the document insert, update, and delete rates?
+- Does search use Vietnamese analyzers, relevance scoring, aggregations, nested documents, or vector kNN?
+- What P50/P95/P99 search latency, write throughput, and recovery times are required?
+- How many data nodes, CPUs, SSDs, network bandwidth, and disk headroom are available?
 
-Ví dụ hệ thống dự báo dữ liệu primary **120 GiB**:
+Example system forecasting **120 GiB** of primary data:
 
-| Phương án | Primary | Replica | Copy | Dung lượng primary/shard trung bình | Dung lượng copy ước tính |
+| Option | Primary | Replica | Copies | Avg Primary Size/Shard | Estimated Copy Storage |
 |---|---:|---:|---:|---:|---:|
 | A | 3 | 1 | 6 | 40 GiB | 240 GiB |
 | B | 6 | 1 | 12 | 20 GiB | 240 GiB |
 | C | 6 | 2 | 18 | 20 GiB | 360 GiB |
 
-Cả A và B đều lưu xấp xỉ cùng số byte copy vì cùng replica count; B có nhiều shard hơn, dễ phân tán theo nhiều đơn vị nhỏ nhưng overhead và fan-out search cũng tăng. C có thể hỗ trợ thêm bản sao khi đủ node nhưng tăng lưu trữ/replication. **Không kết luận phương án thắng chỉ từ bảng**.
+Both A and B store roughly the same copy bytes because they have the same replica count; B has more shards, making it easier to spread across smaller units, but overhead and search fan-out also increase. C can provide extra copies when enough nodes exist, at higher storage/replication cost. **Do not declare a winning option from the table alone.**
 
-### 9.2. Benchmark `refresh_interval`
+### 9.2. Benchmarking `refresh_interval`
 
-Trong một môi trường có dữ liệu và phần cứng tương đương production, thử cùng workload với các interval ví dụ `1s`, `5s`, `15s` rồi đo:
+In an environment with production-like data and hardware, run the same workload with intervals such as `1s`, `5s`, `15s` and measure:
 
-1. **Indexing throughput:** document/s hoặc MiB/s, latency Bulk, rejected operations và merge/refresh activity.
-2. **Search latency:** P50/P95/P99, QPS và độ phức tạp của Query DSL/aggregation.
-3. **Search freshness:** độ trễ từ khi API ghi được xác nhận đến khi truy vấn mục tiêu tìm thấy thay đổi.
-4. **Tài nguyên:** CPU, heap, disk I/O, số segment, network và thời gian recovery.
-5. **Nghiệp vụ:** tỷ lệ request cần đọc ngay sau ghi, mức độ chấp nhận dữ liệu có độ trễ và cách đồng bộ với hệ thống giao dịch.
+1. **Indexing throughput:** docs/s or MiB/s, Bulk latency, rejected operations, and merge/refresh activity.
+2. **Search latency:** P50/P95/P99, QPS, and Query DSL/aggregation complexity.
+3. **Search freshness:** delay from write API acknowledgement until target queries find the change.
+4. **Resources:** CPU, heap, disk I/O, segment count, network, and recovery time.
+5. **Business needs:** proportion of read-after-write requests, tolerance for stale data, and synchronization with transactional systems.
 
-Tối ưu `refresh_interval` có thể có lợi cho hệ thống ingest nặng, nhưng khoảng quá dài có thể khiến người dùng hiểu nhầm dữ liệu không được lưu. Thiết kế UX và SLO cần phù hợp.
+Tuning `refresh_interval` can benefit heavy-ingest systems, but an overly long interval can make users mistakenly think data was not saved. UX design and SLOs must align.
 
-### 9.3. API quan sát quan trọng
+### 9.3. Key Observability APIs
 
 ```http
 GET /catalog-products-v1/_settings?include_defaults=true
@@ -705,92 +705,92 @@ GET /_cluster/health/catalog-products-v1
 GET /_nodes/stats/indices/refresh
 ```
 
-| Dấu hiệu | Cần kiểm tra |
+| Signal | What to Check |
 |---|---|
-| `pri`/`rep` không đúng kỳ vọng | Settings hiệu lực, template, index đích và trạng thái tạo index |
-| Index `yellow` sau tăng replica | Số data node, disk threshold, allocation, tier, zone awareness |
-| Indexing chậm sau giảm refresh interval | CPU, merge/refresh time, segment count, tốc độ Bulk |
-| Search trả dữ liệu cũ | Refresh thực tế, write/read alias có trỏ cùng dữ liệu không, độ trễ ingestion |
-| Search P99 cao khi tăng shard count | Fan-out, cache, shard skew, điều phối và aggregation |
-| Dữ liệu sai sau chuyển alias | Reindex/catch-up, mapping/analyzer, write race, alias targets |
+| `pri`/`rep` does not match expectations | Effective settings, templates, target index, and index creation state |
+| Index `yellow` after increasing replicas | Data node count, disk thresholds, allocation, tiers, zone awareness |
+| Slow indexing after lowering refresh interval | CPU, merge/refresh time, segment count, Bulk throughput |
+| Search returns stale data | Actual refresh behavior, whether write/read aliases point to the same data, ingestion lag |
+| High search P99 after increasing shard count | Fan-out, caches, shard skew, coordination, and aggregations |
+| Incorrect data after switching aliases | Reindex/catch-up, mapping/analyzer, write race, alias targets |
 
-`_cat` tiện quan sát bằng mắt; với ứng dụng giám sát, nên dùng API JSON hoặc hệ thống monitoring phù hợp và không dựa vào việc parse cột văn bản không ổn định.
+`_cat` is handy for human inspection; for monitoring applications, prefer JSON APIs or proper monitoring systems rather than parsing unstable text columns.
 
-## 10. Các lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chọn quá nhiều primary vì nghĩ “nhiều shard chắc chắn nhanh” | Overhead Lucene/metadata, fan-out, P99 cao | Benchmark với quy mô index thật, theo dõi overhead |
-| Chọn quá ít primary cho dữ liệu tăng mạnh | Shard lớn, ít phân tán, recovery dài | Thiết kế dung lượng tương lai; chuẩn bị reindex/rollover |
-| Nghĩ `number_of_shards` có thể chỉnh như replica | Gọi API update settings thất bại | Tạo index mới hoặc split/shrink theo điều kiện |
-| Tăng replica nhưng không có data node đủ điều kiện | Replica `UNASSIGNED`, index `yellow` | Bổ sung capacity/điều chỉnh allocation đúng yêu cầu |
-| Coi replica là backup | Xóa nhầm hoặc lỗi logic lan sang replica | Snapshot/restore và nguồn dữ liệu gốc phù hợp |
-| Tưởng replica tăng tốc mọi search đơn lẻ | Không giảm latency như kỳ vọng, chi phí tăng | Đo thông lượng đọc đồng thời và tài nguyên |
-| Đặt `refresh_interval=-1` rồi quên bật lại | Search có thể không thấy thay đổi mới theo lịch | Khôi phục setting và refresh có kiểm soát khi job hoàn tất |
-| Gọi `refresh=true` sau từng document | Ghi chậm, nhiều segment nhỏ, chi phí merge cao | Ưu tiên Bulk, refresh interval hợp lý, `wait_for` khi cần |
-| Coi refresh giống fsync/commit/backup | Đánh giá sai tính bền vững dữ liệu | Phân biệt refresh, translog, flush, replica, snapshot |
-| Chuyển alias khi reindex chưa catch-up | Bỏ sót hoặc ghi đè thay đổi mới | CDC/outbox, versioning, kiểm tra dữ liệu và cutover có kế hoạch |
-| Đổi template rồi mong index cũ tự đổi shard | Index cũ giữ cấu trúc cũ | Tạo backing/index mới, chuyển dữ liệu/alias |
-| Chỉ kiểm tra HTTP 200 từ Search | Có thể bỏ qua timeout hoặc shard failure | Đọc `timed_out`, `_shards.failed` và SLO của ứng dụng |
+| Choosing too many primaries thinking "more shards is always faster" | Lucene/metadata overhead, fan-out, high P99 | Benchmark at realistic index scale, monitor overhead |
+| Choosing too few primaries for fast-growing data | Oversized shards, poor distribution, slow recovery | Plan for future capacity; prepare reindex/rollover |
+| Assuming `number_of_shards` can be edited like replicas | Update settings API call fails | Create a new index or use split/shrink under preconditions |
+| Increasing replicas without eligible data nodes | `UNASSIGNED` replicas, `yellow` index | Add capacity or adjust allocation properly |
+| Treating replicas as backups | Accidental deletes or logic bugs propagate to replicas | Snapshot/restore and an appropriate source of truth |
+| Thinking replicas speed up every single search | Latency does not drop as expected while cost increases | Measure concurrent read throughput and resources |
+| Setting `refresh_interval=-1` and forgetting to re-enable | Search may stop seeing new changes on schedule | Restore the setting and refresh in a controlled way when the job ends |
+| Calling `refresh=true` after every document | Slow writes, many small segments, high merge cost | Prefer Bulk, sensible refresh intervals, and `wait_for` when needed |
+| Treating refresh like fsync/commit/backup | Misjudging data durability | Distinguish refresh, translog, flush, replicas, and snapshots |
+| Switching aliases before reindex catches up | Missed or overwritten recent updates | CDC/outbox, versioning, data verification, and planned cutover |
+| Updating a template and expecting old indices to change shards | Old indices retain old structure | Create new indices/backing indices and migrate data/aliases |
+| Checking only HTTP 200 from Search | May miss timeouts or shard failures | Inspect `timed_out`, `_shards.failed`, and application SLOs |
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-### Bài 1 — Tạo và đọc settings
+### Exercise 1 — Create and Inspect Settings
 
-Tạo index `training-products-v1` với `number_of_shards=2`, `number_of_replicas=1`, `refresh_interval="3s"`, mapping gồm `name:text`, `category:keyword` và `price:long`. Dùng `GET /training-products-v1/_settings` và `_cat/shards` kiểm tra cấu hình. Nêu trạng thái dự kiến nếu cluster chỉ có một data node.
+Create index `training-products-v1` with `number_of_shards=2`, `number_of_replicas=1`, `refresh_interval="3s"`, and mappings including `name:text`, `category:keyword`, and `price:long`. Use `GET /training-products-v1/_settings` and `_cat/shards` to verify the configuration. State the expected health status if the cluster has only one data node.
 
-### Bài 2 — Tính shard copy và dung lượng
+### Exercise 2 — Calculate Shard Copies and Storage
 
-Một index có `P=4` primary shard, `R=2` replica, dung lượng primary là 160 GiB:
+An index has `P=4` primary shards, `R=2` replicas, and primary storage of 160 GiB:
 
-1. Có bao nhiêu replica shard?
-2. Tổng shard copy?
-3. Dung lượng copy ước tính?
-4. Cần tối thiểu bao nhiêu data node đủ điều kiện để bố trí các bản copy khác node?
-5. Vì sao vẫn cần thêm headroom ngoài dung lượng tính được?
+1. How many replica shards are there?
+2. Total shard copies?
+3. Estimated copy storage?
+4. Minimum number of eligible data nodes needed to place copies on distinct nodes?
+5. Why is additional headroom still needed beyond the calculated storage?
 
-**Gợi ý:** 8 replica, 12 shard copy, khoảng 480 GiB copy, tối thiểu 3 data node phù hợp khi không có ràng buộc bổ sung.
+**Hint:** 8 replicas, 12 shard copies, around 480 GiB copy storage, minimum 3 eligible data nodes when there are no extra constraints.
 
-### Bài 3 — Đo refresh visibility
+### Exercise 3 — Measure Refresh Visibility
 
-Tạo một document với API Index mà **không** truyền tham số `refresh`, gọi Search ngay sau đó và đo thời gian tới khi tìm thấy. Thử lại với `refresh=wait_for`. Trong môi trường thử nghiệm, đổi `refresh_interval` giữa `1s` và `10s` rồi so sánh phân bố độ trễ, không chỉ đo một lần.
+Index a document using the Index API **without** passing the `refresh` parameter, call Search immediately afterward, and measure the time until it is found. Retry with `refresh=wait_for`. In a test environment, switch `refresh_interval` between `1s` and `10s` and compare latency distributions rather than measuring just once.
 
-Giải thích vì sao việc search tìm thấy ngay ở một lần thử **không chứng minh** index luôn refresh ngay tại thời điểm ghi.
+Explain why finding the document immediately on one attempt **does not prove** the index always refreshes at write time.
 
-### Bài 4 — Thay replica khi thiếu node
+### Exercise 4 — Adjusting Replicas When Nodes Are Scarce
 
-Trên một cluster học tập một data node, tạo index có một replica. Quan sát `yellow`, dùng `_cluster/allocation/explain` để đọc lý do. Nêu cách đạt `green` trong môi trường thử nghiệm và phân tích vì sao việc giảm replica xuống 0 khác với bổ sung node.
+On a single-data-node learning cluster, create an index with one replica. Observe `yellow` and use `_cluster/allocation/explain` to read the reason. Explain how to reach `green` in a test environment and analyze why reducing replicas to 0 differs from adding a node.
 
-### Bài 5 — Tình huống đổi primary shard
+### Exercise 5 — Changing Primary Shard Count Scenario
 
-Index `training-products-v1` có hai primary, cần chuyển sang `training-products-v2` bốn primary. Viết quy trình tạo index, reindex, đồng bộ thay đổi mới, kiểm tra dữ liệu, chuyển read/write alias và rollback. Chỉ ra nơi xảy ra **write race** nếu người dùng tiếp tục cập nhật document trong khi reindex.
+Index `training-products-v1` has two primaries and must be migrated to `training-products-v2` with four primaries. Write the workflow for creating the index, reindexing, syncing new changes, verifying data, switching read/write aliases, and rolling back. Point out where a **write race** occurs if users keep updating documents during reindexing.
 
-### Bài 6 — Chọn thiết kế cho hệ thống thật
+### Exercise 6 — Choosing a Design for a Real System
 
-Một dịch vụ Spring Boot quản lý 1 triệu sản phẩm; dữ liệu tìm kiếm có tên, mô tả, danh mục, giá và embedding. Hệ thống có 3 data node, cập nhật giá liên tục và yêu cầu search P95 ổn định.
+A Spring Boot service manages 1 million products; searchable data includes name, description, category, price, and embeddings. The system has 3 data nodes, continuously updates prices, and requires stable P95 search latency.
 
-Đề xuất hai phương án `number_of_shards`, `number_of_replicas`, `refresh_interval`. Nêu giả định về dung lượng index và workload, thiết kế đo search latency/index throughput, và cách kiểm tra độ trễ đồng bộ. Không suy ra cấu hình tối ưu chỉ từ số lượng 1 triệu sản phẩm.
+Propose two options for `number_of_shards`, `number_of_replicas`, and `refresh_interval`. State assumptions about index size and workload, design measurements for search latency/index throughput, and describe how to verify sync lag. Do not deduce an optimal configuration solely from the count of 1 million products.
 
-### Bài 7 — Phân tích đúng/sai
+### Exercise 7 — True/False Analysis
 
-Giải thích và sửa những phát biểu sai:
+Explain and correct the false statements:
 
-- “Index có 3 primary và 2 replica tổng cộng 5 shard copy.”
-- “Có thể sửa `number_of_shards` bằng `PUT /_settings` bất kỳ lúc nào.”
-- “Tăng replica từ 1 lên 2 giúp throughput search đồng thời tăng gấp đôi trong mọi hệ thống.”
-- “`refresh_interval=-1` nghĩa là dữ liệu không thể được lưu vào index.”
-- “`refresh=wait_for` tạo transaction giữa Elasticsearch và PostgreSQL.”
-- “Đổi alias sang index mới cũng tự động chuyển toàn bộ document.”
-- “Cluster `yellow` luôn có nghĩa tất cả primary shard đều mất.”
+- "An index with 3 primaries and 2 replicas has 5 shard copies in total."
+- "`number_of_shards` can be modified with `PUT /_settings` at any time."
+- "Increasing replicas from 1 to 2 doubles concurrent search throughput in every system."
+- "`refresh_interval=-1` means data cannot be saved to the index."
+- "`refresh=wait_for` creates a transaction between Elasticsearch and PostgreSQL."
+- "Switching an alias to a new index also moves all documents automatically."
+- "A `yellow` cluster always means all primary shards are lost."
 
-**Gợi ý:** Các câu trên đều sai; hãy đối chiếu từng câu với cơ chế shard copy, static settings, refresh và alias migration đã học.
+**Hint:** All statements above are false; compare each against the shard copy, static settings, refresh, and alias migration mechanisms covered in this lesson.
 
-## 12. Kiến thức cần ghi nhớ
+## 12. Key Takeaways
 
-Ba cấu hình quan trọng có thể được nhớ bằng ba câu:
+The three key settings can be remembered with three questions:
 
-1. **`number_of_shards` = chia dữ liệu như thế nào?** Đây là static setting khi tạo index; ảnh hưởng phân phối, overhead và cách thay đổi kiến trúc về sau.
-2. **`number_of_replicas` = giữ bao nhiêu bản sao mỗi shard?** Đây là dynamic setting; ảnh hưởng chịu lỗi, throughput đọc đồng thời, dung lượng, chi phí ghi và allocation.
-3. **`refresh_interval` = bao lâu thì dữ liệu được mở cho search theo lịch?** Đây là dynamic setting; ảnh hưởng search freshness và hiệu suất indexing nhưng không thay cho flush, replication hoặc backup.
+1. **`number_of_shards` = how is data partitioned?** This is a static setting at index creation; it affects distribution, overhead, and how the architecture changes later.
+2. **`number_of_replicas` = how many copies of each shard are kept?** This is a dynamic setting; it affects fault tolerance, concurrent read throughput, storage, write cost, and allocation.
+3. **`refresh_interval` = how often is data made searchable on schedule?** This is a dynamic setting; it affects search freshness and indexing performance, but does not substitute for flush, replication, or backups.
 
-Với ứng dụng Java/Spring Data Elasticsearch, hãy lưu ý cả **API behavior**, **độ trễ tìm kiếm sau ghi**, **shard allocation** và **read/write alias**. Chọn các giá trị theo nhu cầu, đo trên workload thực tế và lập kế hoạch reindex/alias migration khi số primary shard cần thay đổi.
+For Java/Spring Data Elasticsearch applications, pay attention to **API behavior**, **post-write search delay**, **shard allocation**, and **read/write aliases**. Choose values based on requirements, measure under realistic workloads, and plan reindex/alias migrations whenever primary shard counts need to change.

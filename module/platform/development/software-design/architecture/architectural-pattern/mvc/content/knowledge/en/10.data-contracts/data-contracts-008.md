@@ -1,43 +1,43 @@
-# Truyền danh sách, phân trang và thông tin điều hướng
+# Transferring Lists, Pagination, and Navigation Metadata
 
-Trong ứng dụng MVC, nhiều màn hình cần hiển thị danh sách dài như đơn hàng, khóa học, người dùng hoặc lịch sử giao dịch. Nếu trả toàn bộ dữ liệu trong một lần, máy chủ có thể truy vấn quá nhiều bản ghi, phản hồi lớn và giao diện khó sử dụng. Nếu chỉ trả một mảng phần tử mà không có thông tin trang hoặc liên kết điều hướng, client cũng khó biết còn dữ liệu hay không và phải yêu cầu trang tiếp theo như thế nào.
+In an MVC application, many screens need to display long lists such as orders, courses, users, or transaction histories. Returning all data at once can force the server to query too many records, bloat responses, and make the UI unwieldy. Returning only an array of items without page info or navigation links makes it hard for clients to know whether more data exists or how to request the next page.
 
-Hợp đồng dữ liệu cho danh sách cần mô tả rõ đầu vào tìm kiếm, cách phân trang và sắp xếp, dữ liệu của trang hiện tại, metadata tổng hợp và những hướng điều hướng hợp lệ. Controller tiếp nhận tham số, Service áp dụng quy tắc truy vấn, Repository lấy dữ liệu, DTO hoặc ViewModel định nghĩa cấu trúc phản hồi, còn View trình bày danh sách và liên kết điều hướng.
+A list data contract must clearly describe search inputs, pagination and sorting behavior, current page items, summary metadata, and valid navigation paths. The Controller receives parameters, the Service enforces query rules, the Repository fetches data, the DTO or ViewModel defines the response structure, and the View renders the list and navigation links.
 
-## 1. Hợp đồng dữ liệu của một danh sách
+## 1. Data Contract of a List
 
-Hợp đồng dữ liệu (data contract) xác định cấu trúc, ý nghĩa và quy tắc của dữ liệu trao đổi giữa các thành phần. Với một danh sách, hợp đồng thường có hai phần: tiêu chí request và kết quả response.
+A data contract defines the structure, meaning, and rules of data exchanged between components. For a list, the contract usually has two parts: request criteria and response output.
 
-### 1.1. Tiêu chí request
+### 1.1. Request Criteria
 
-Một request danh sách thường có các nhóm tham số:
+A list request typically includes these parameter groups:
 
-- **Bộ lọc:** trạng thái, loại, người phụ trách, khoảng ngày hoặc từ khóa.
-- **Phân trang:** số trang và kích thước trang, hoặc cursor và giới hạn.
-- **Sắp xếp:** trường cần sắp xếp và chiều tăng/giảm.
-- **Ngữ cảnh:** Locale, tenant hoặc phạm vi dữ liệu được xác định từ danh tính đã xác thực.
+- **Filters:** status, type, assignee, date range, or keyword.
+- **Pagination:** page number and page size, or cursor and limit.
+- **Sorting:** target sort field and ascending/descending direction.
+- **Context:** Locale, tenant, or data scope derived from authenticated identity.
 
-Ví dụ:
+Example:
 
 ```http
 GET /orders?status=PAID&keyword=laptop&page=0&size=20&sort=CREATED_AT&direction=DESC
 Accept: application/json
 ```
 
-Trong hợp đồng này, `page=0` là trang đầu tiên theo quy ước zero-based; `size=20` yêu cầu tối đa 20 phần tử; `sort=CREATED_AT&direction=DESC` yêu cầu sắp xếp theo thời gian tạo giảm dần.
+In this contract, `page=0` is the first page under zero-based indexing; `size=20` requests up to 20 items; `sort=CREATED_AT&direction=DESC` requests sorting by creation time descending.
 
-### 1.2. Kết quả response
+### 1.2. Response Result
 
-Một response danh sách nên mô tả:
+A list response should describe:
 
-- Các phần tử của trang hiện tại.
-- Số trang hiện tại và kích thước trang.
-- Tổng số phần tử hoặc thông tin cho biết còn trang tiếp theo.
-- Trạng thái đầu/cuối trang.
-- Quy tắc sắp xếp đang áp dụng.
-- Liên kết hoặc thông tin để đi đến trang khác.
+- Items on the current page.
+- Current page number and page size.
+- Total element count or information indicating whether a next page exists.
+- First/last page indicators.
+- Active sorting rules.
+- Links or details to navigate to other pages.
 
-Ví dụ JSON:
+JSON example:
 
 ```json
 {
@@ -74,85 +74,85 @@ Ví dụ JSON:
 }
 ```
 
-Đây là hợp đồng minh họa. Tên trường và định dạng có thể khác, nhưng ý nghĩa cần nhất quán. Ví dụ, `number` phải được quy định là zero-based hay one-based; `totalElements` là tổng số phần tử phù hợp với bộ lọc hay chỉ là số phần tử của trang hiện tại.
+This is an illustrative contract. Field names and formats can vary, yet meanings must remain consistent. For example, `number` must be specified as zero-based or one-based; `totalElements` must specify whether it is the total matching elements across the filter or merely the count on the current page.
 
-### 1.3. Không trả Entity trực tiếp làm hợp đồng
+### 1.3. Do Not Return Entities Directly as the Contract
 
-Entity thường chứa quan hệ nội bộ, trạng thái persistence, dữ liệu nhạy cảm hoặc các trường không cần cho giao diện. Hãy ánh xạ sang DTO hoặc ViewModel chỉ chứa những trường cần thiết.
+Entities often hold internal relationships, persistence state, sensitive data, or fields unnecessary for the UI. Map them to a DTO or ViewModel containing only needed fields.
 
-Ví dụ, danh sách đơn hàng có thể cần mã đơn, tên khách hàng, trạng thái, ngày tạo và tổng tiền. Nó không cần đối tượng thanh toán đầy đủ, thông tin xác thực hoặc toàn bộ lịch sử thay đổi của đơn hàng.
+For example, an order list may need order number, customer name, status, creation date, and total amount. It does not need full payment objects, authentication details, or the complete change history of the order.
 
-## 2. Phân trang theo số trang (offset/page-based pagination)
+## 2. Page-Number Pagination (Offset / Page-Based Pagination)
 
-Phân trang theo số trang chia kết quả thành các đoạn có kích thước cố định. Client gửi số trang và số phần tử muốn nhận.
+Page-number pagination divides results into fixed-size slices. The client sends the page number and the desired number of elements.
 
-Với:
+Given:
 
-- (N): tổng số phần tử phù hợp.
-- (S): kích thước trang.
-- (P): số trang, bắt đầu từ 0.
+- (N): total matching elements.
+- (S): page size.
+- (P): page number, starting from 0.
 
-Vị trí bắt đầu của trang là:
+The starting position of the page is:
 
 ```text
 offset = P * S
 totalPages = ceil(N / S)
 ```
 
-Ví dụ có 53 đơn hàng và kích thước trang 20:
+Example with 53 orders and page size 20:
 
-| Trang (zero-based) | Offset | Số phần tử |
+| Page (zero-based) | Offset | Element Count |
 |---:|---:|---:|
 | 0 | 0 | 20 |
 | 1 | 20 | 20 |
 | 2 | 40 | 13 |
 
-Nếu danh sách rỗng, `totalElements=0` và `totalPages=0`. Hợp đồng nên quy định rõ cách biểu diễn `first`, `last`, `hasNext` và `hasPrevious` trong trường hợp này.
+If the list is empty, `totalElements=0` and `totalPages=0`. The contract should specify how `first`, `last`, `hasNext`, and `hasPrevious` are represented in this case.
 
-### 2.1. Ưu điểm và giới hạn
+### 2.1. Strengths and Limitations
 
-Page-based pagination dễ hiểu và phù hợp với danh sách có thể nhảy đến một trang cụ thể. Nó thường thuận tiện khi giao diện cần hiển thị “Trang 2 trên 5” hoặc cho phép người dùng chọn trang cuối.
+Page-based pagination is easy to understand and suits lists where users can jump to a specific page. It is convenient when the UI needs to show "Page 2 of 5" or let users select the last page.
 
-Tuy nhiên, truy vấn offset lớn có thể tốn kém vì cơ sở dữ liệu phải bỏ qua nhiều bản ghi trước khi lấy phần cần thiết. Ngoài ra, khi dữ liệu thay đổi giữa các request, phần tử có thể dịch chuyển giữa các trang, gây trùng hoặc bỏ sót trong quá trình duyệt.
+However, large offset queries can be expensive because the database must skip many records before fetching the needed slice. In addition, when data changes between requests, items can shift across pages, causing duplicates or skipped entries during browsing.
 
-### 2.2. Kích thước trang phải có giới hạn
+### 2.2. Page Size Must Be Bounded
 
-Không nên tin client có thể yêu cầu kích thước bất kỳ. Máy chủ cần đặt:
+Never trust clients to request arbitrary sizes. The server must enforce:
 
-- Giá trị mặc định nếu client không truyền.
-- Kích thước tối thiểu hợp lệ.
-- Kích thước tối đa để bảo vệ tài nguyên.
-- Quy tắc khi tham số sai định dạng hoặc vượt giới hạn.
+- A default value when omitted by the client.
+- A valid minimum size.
+- A maximum size to protect resources.
+- Rules for malformed or out-of-bounds parameters.
 
-Ví dụ, API có thể mặc định 20 phần tử và giới hạn tối đa 100. Con số cụ thể phụ thuộc dữ liệu và hiệu năng của hệ thống.
+For instance, an API might default to 20 items and cap maximum size at 100. Exact numbers depend on data weight and system performance.
 
-## 3. Page, Slice và Cursor: chọn đúng mô hình
+## 3. Page, Slice, and Cursor: Choosing the Right Model
 
-Không phải danh sách nào cũng cần tổng số phần tử hoặc số trang chính xác. Chọn mô hình theo nhu cầu giao diện và chi phí truy vấn.
+Not every list needs exact total element or page counts. Pick a model based on UI needs and query cost.
 
-| Mô hình | Dữ liệu metadata | Điểm mạnh | Hạn chế |
+| Model | Metadata | Strengths | Limitations |
 |---|---|---|---|
-| Page | Trang hiện tại, tổng phần tử, tổng số trang | Hiển thị số trang và trang cuối | Thường cần truy vấn đếm tổng |
-| Slice | Trang hiện tại, có trang tiếp theo hay không | Không cần tổng chính xác | Không thể hiển thị tổng số trang chính xác |
-| Cursor/keyset | Cursor tiếp theo/trước, giới hạn | Phù hợp dữ liệu lớn và cuộn liên tục | Khó nhảy đến trang tùy ý |
+| Page | Current page, total elements, total pages | Displays page numbers and last page | Usually requires a total count query |
+| Slice | Current page, whether a next page exists | Avoids exact total count | Cannot show exact total page count |
+| Cursor/keyset | Next/previous cursor, limit | Suits large datasets and infinite scroll | Hard to jump to arbitrary pages |
 
 ### 3.1. Page
 
-Dùng Page khi sản phẩm cần biết tổng số phần tử hoặc số trang, ví dụ màn hình quản trị có điều hướng đến trang cuối.
+Use Page when the product needs total element counts or page counts, such as admin screens supporting navigation to the last page.
 
-Trong Spring Data, `Page<T>` cung cấp nội dung, số trang, kích thước và tổng số phần tử. Để tính tổng, framework thường cần một truy vấn count riêng. Với truy vấn phức tạp hoặc dữ liệu lớn, chi phí count có thể đáng kể.
+In Spring Data, `Page<T>` provides content, page number, size, and total elements. To calculate totals, the framework usually runs a separate count query. For complex queries or large datasets, count costs can be significant.
 
 ### 3.2. Slice
 
-Dùng Slice khi chỉ cần biết còn dữ liệu hay không, ví dụ nút “Xem thêm”. Framework có thể lấy nhiều hơn một phần tử so với giới hạn để xác định có trang tiếp theo, mà không cần tính tổng toàn bộ.
+Use Slice when you only need to know whether more data exists, such as a "Load more" button. The framework can fetch one more element than the limit to detect a next page without computing the full total.
 
-Slice phù hợp khi tổng số bản ghi không quan trọng với trải nghiệm. Không nên tự tạo `totalPages` giả từ số trang đã tải.
+Slice fits when total record counts do not matter for the user experience. Do not fabricate a fake `totalPages` from pages loaded so far.
 
-### 3.3. Cursor hoặc keyset pagination
+### 3.3. Cursor or Keyset Pagination
 
-Cursor pagination xác định vị trí tiếp theo dựa trên giá trị sắp xếp của bản ghi cuối cùng đã nhận, thay vì số lượng bản ghi cần bỏ qua.
+Cursor pagination determines the next position based on the sort values of the last received record rather than the number of rows to skip.
 
-Ví dụ, nếu danh sách sắp xếp theo `createdAt DESC` và `id DESC`, cursor có thể chứa cặp giá trị của phần tử cuối:
+For example, if a list sorts by `createdAt DESC` and `id DESC`, the cursor can encode the value pair of the last element:
 
 ```json
 {
@@ -160,35 +160,35 @@ Ví dụ, nếu danh sách sắp xếp theo `createdAt DESC` và `id DESC`, curs
 }
 ```
 
-Client gửi cursor đó trong request tiếp theo:
+The client sends that cursor in the next request:
 
 ```http
 GET /orders?limit=20&after=eyJjcmVhdGVkQXQiOiIyMDI2LTExLTE5VDA4OjMwOjAwWiIsImlkIjoib3JkLTEwMjQifQ
 ```
 
-Cursor nên được xem là token điều hướng do máy chủ phát hành. Nếu cursor chứa dữ liệu có thể bị sửa, cần ký hoặc mã hóa và kiểm tra tính hợp lệ. Cursor cũng cần gắn với bộ lọc, thứ tự sắp xếp và phạm vi người dùng phù hợp để tránh dùng lại trong một truy vấn khác.
+Cursors should be treated as server-issued navigation tokens. If a cursor holds tamperable data, sign or encrypt it and verify validity. Cursors should also be bound to the relevant filters, sort order, and user scope to prevent reuse across different queries.
 
-Cursor pagination thường phù hợp với feed, nhật ký hoặc dữ liệu tăng liên tục. Nó không thuận tiện cho giao diện cần nhảy trực tiếp đến trang số 40.
+Cursor pagination suits feeds, logs, or continuously growing data. It is inconvenient for UIs needing direct jumps to page 40.
 
-## 4. Quy tắc sắp xếp phải ổn định và được kiểm soát
+## 4. Sorting Rules Must Be Deterministic and Controlled
 
-### 4.1. Luôn có thứ tự xác định
+### 4.1. Always Ensure Deterministic Ordering
 
-Nếu chỉ sắp xếp theo thời gian tạo, nhiều bản ghi có thể cùng timestamp. Khi đó thứ tự giữa chúng không được xác định đầy đủ và kết quả giữa các request có thể thay đổi.
+If sorting only by creation time, multiple records may share the exact same timestamp. Their relative order is then underspecified and results can shift across requests.
 
-Hãy thêm một trường phân biệt để tạo thứ tự ổn định, thường là ID:
+Add a tie-breaker field to create a stable sort order, typically ID:
 
 ```sql
 ORDER BY created_at DESC, id DESC
 ```
 
-Thứ tự ổn định đặc biệt quan trọng với cursor pagination, vì cursor cần xác định duy nhất vị trí tiếp theo.
+Deterministic ordering is especially vital for cursor pagination, since the cursor must uniquely identify the next position.
 
-### 4.2. Chỉ cho phép trường sắp xếp trong danh sách hợp lệ
+### 4.2. Allow Only Supported Sort Fields
 
-Không nối trực tiếp giá trị `sort` do client gửi vào SQL. Hãy ánh xạ tên trường API sang cột hoặc thuộc tính được hỗ trợ.
+Never concatenate client-supplied `sort` values directly into SQL. Map API field names to supported columns or properties.
 
-Ví dụ:
+Example:
 
 ```java
 public enum OrderSortField {
@@ -217,26 +217,26 @@ public final class OrderSorts {
 }
 ```
 
-Tên trường trong API không nhất thiết phải trùng với tên thuộc tính persistence. Bảng ánh xạ giúp hợp đồng bên ngoài ổn định ngay cả khi cấu trúc Entity thay đổi.
+API field names do not have to match persistence property names. A mapping table keeps the external contract stable even when the Entity structure changes.
 
-### 4.3. Sắp xếp nhiều trường
+### 4.3. Multi-Field Sorting
 
-Một số danh sách cần nhiều tiêu chí, ví dụ trạng thái tăng dần rồi ngày tạo giảm dần. Hợp đồng cần xác định cú pháp, thứ tự ưu tiên và các trường được phép.
+Some lists require multiple criteria, such as status ascending followed by creation date descending. The contract must specify syntax, precedence, and permitted fields.
 
-Không nên để client gửi biểu thức SQL hoặc tên cột tùy ý. Với từng trường, máy chủ cần xác thực chiều sắp xếp và áp dụng tie-breaker ổn định nếu cần.
+Do not let clients submit arbitrary SQL expressions or column names. For each field, the server must validate sort direction and apply a stable tie-breaker if needed.
 
-## 5. Bộ lọc và phân trang phải đi cùng nhau
+## 5. Filters and Pagination Must Travel Together
 
-Khi người dùng lọc danh sách rồi chuyển trang, request tiếp theo phải giữ nguyên các bộ lọc và thứ tự sắp xếp. Nếu chỉ truyền `page=1` mà mất `status=PAID`, người dùng sẽ chuyển sang một tập dữ liệu khác.
+When users filter a list and then navigate pages, subsequent requests must preserve active filters and sort order. Passing only `page=1` while dropping `status=PAID` switches the user onto a completely different dataset.
 
-Ví dụ:
+Example:
 
 ```text
 /orders?status=PAID&keyword=laptop&page=0&size=20&sort=CREATED_AT&direction=DESC
 /orders?status=PAID&keyword=laptop&page=1&size=20&sort=CREATED_AT&direction=DESC
 ```
 
-Một query criteria có kiểu có thể biểu diễn hợp đồng đầu vào:
+A typed query criteria can represent the input contract:
 
 ```java
 public record OrderSearchCriteria(
@@ -251,63 +251,63 @@ public record OrderSearchCriteria(
 ) {}
 ```
 
-Controller chuyển query parameter thành criteria; Service kiểm tra ngày bắt đầu/kết thúc, giới hạn page/size và xác thực trường sort. Repository nhận criteria đã được chuẩn hóa.
+The Controller converts query parameters into criteria; the Service checks start/end dates, clamps or validates page/size, and verifies sort fields. The Repository receives normalized criteria.
 
-Cần quy định cách xử lý từ khóa rỗng, khoảng ngày không hợp lệ, trạng thái không hỗ trợ và giá trị tham số bị lặp. Đừng để mỗi Controller tự áp dụng một cách hiểu khác nhau.
+Specify how empty keywords, invalid date ranges, unsupported statuses, and repeated parameters are handled. Never let different Controllers interpret them inconsistently.
 
-## 6. Metadata và liên kết điều hướng
+## 6. Metadata and Navigation Links
 
-Metadata cho biết vị trí của trang hiện tại trong tập kết quả. Liên kết điều hướng cho client biết nơi có thể đi tiếp.
+Metadata shows where the current page sits within the result set. Navigation links tell the client where to go next.
 
-### 6.1. Các trường metadata phổ biến
+### 6.1. Common Metadata Fields
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `number` | Số trang hiện tại |
-| `size` | Kích thước trang được áp dụng |
-| `numberOfElements` | Số phần tử thực tế trong trang hiện tại |
-| `totalElements` | Tổng số phần tử phù hợp với bộ lọc |
-| `totalPages` | Tổng số trang |
-| `first` | Có phải trang đầu không |
-| `last` | Có phải trang cuối không |
-| `hasNext` | Có trang tiếp theo không |
-| `hasPrevious` | Có trang trước không |
+| `number` | Current page number |
+| `size` | Applied page size |
+| `numberOfElements` | Actual number of items on the current page |
+| `totalElements` | Total matching elements across filters |
+| `totalPages` | Total number of pages |
+| `first` | Whether this is the first page |
+| `last` | Whether this is the last page |
+| `hasNext` | Whether a next page exists |
+| `hasPrevious` | Whether a previous page exists |
 
-Hợp đồng cần phân biệt `numberOfElements` và `totalElements`. Ví dụ trang cuối có thể chứa 13 phần tử trong khi tổng danh sách là 53.
+The contract must distinguish `numberOfElements` from `totalElements`. For example, the last page may hold 13 elements while the full list has 53.
 
-Nếu dùng Slice hoặc cursor, một số trường tổng hợp có thể không tồn tại. Hãy thiết kế response phản ánh đúng thông tin mà hệ thống thực sự biết, không điền số ước lượng vào trường có ý nghĩa chính xác.
+When using Slice or cursor, some aggregate fields may not exist. Design responses to reflect only facts the system actually knows, without filling estimates into exact-meaning fields.
 
-### 6.2. Liên kết theo quan hệ
+### 6.2. Relation-Based Links
 
-Một response có thể cung cấp các liên kết:
+A response can provide links:
 
-- `self`: request hiện tại.
-- `first`: trang đầu.
-- `prev`: trang trước.
-- `next`: trang tiếp.
-- `last`: trang cuối nếu biết tổng số trang.
+- `self`: current request.
+- `first`: first page.
+- `prev`: previous page.
+- `next`: next page.
+- `last`: last page if total pages are known.
 
-Liên kết giúp client không phải tự xây URL và tự đoán quy tắc query parameter. Nếu dùng định dạng hypermedia, có thể biểu diễn link theo quan hệ chuẩn; API cũng có thể đưa chúng trong trường `links` của JSON hoặc header `Link` khi phù hợp.
+Links relieve clients from building URLs manually and guessing query parameter rules. In hypermedia formats, links can follow standard relations; APIs can also place them in a JSON `links` field or `Link` headers where fitting.
 
-Không cung cấp `next` khi không còn trang tiếp theo. Với cursor, liên kết tiếp theo có thể mang cursor opaque thay vì số trang.
+Do not provide `next` when no next page exists. With cursors, the next link carries an opaque cursor instead of a page number.
 
-### 6.3. Giữ nguyên bộ lọc trong link
+### 6.3. Preserving Filters in Links
 
-Khi tạo link điều hướng, cần giữ lại các tham số ảnh hưởng tập kết quả như:
+When constructing navigation links, retain parameters that affect the result set such as:
 
-- Từ khóa.
-- Trạng thái.
-- Khoảng ngày.
-- Trường và chiều sắp xếp.
-- Kích thước trang nếu sản phẩm cho phép người dùng thay đổi.
+- Keyword.
+- Status.
+- Date range.
+- Sort field and direction.
+- Page size if the product lets users customize it.
 
-Không nhất thiết giữ các tham số chỉ phục vụ tracking hoặc trạng thái tạm thời không còn ý nghĩa ở trang tiếp theo.
+You do not necessarily need to keep parameters purely used for tracking or transient states no longer relevant on the next page.
 
-## 7. Ví dụ Spring MVC: xây dựng hợp đồng danh sách
+## 7. Spring MVC Example: Building a List Contract
 
-Ví dụ dưới đây dùng Spring Data để truy vấn danh sách đơn hàng và chuyển kết quả thành DTO riêng. Các lớp domain, repository và mapper được rút gọn để tập trung vào hợp đồng.
+The example below uses Spring Data to query an order list and map results to dedicated DTOs. Domain, repository, and mapper classes are abridged to focus on the contract.
 
-### 7.1. Request criteria và DTO
+### 7.1. Request Criteria and DTOs
 
 ```java
 public record OrderSearchRequest(
@@ -352,9 +352,9 @@ public record OrderListResponse(
 ) {}
 ```
 
-Request DTO phản ánh những tham số client được phép gửi. Response DTO mô tả rõ dữ liệu và metadata công khai. Việc tách hai loại giúp API không phụ thuộc trực tiếp vào cấu trúc `Page` nội bộ của Spring Data.
+The Request DTO reflects parameters clients may send. The Response DTO clearly describes public data and metadata. Separating the two keeps the API independent of Spring Data's internal `Page` structure.
 
-### 7.2. Controller tiếp nhận request
+### 7.2. Controller Receiving Requests
 
 ```java
 @RestController
@@ -380,9 +380,9 @@ public class OrderQueryController {
 }
 ```
 
-Controller bind query parameter vào request DTO và chuyển danh tính đã xác thực cho Service. Nếu API có yêu cầu validation chi tiết, có thể dùng Bean Validation và xử lý lỗi tham số tập trung.
+The Controller binds query parameters into the request DTO and passes the authenticated identity to the Service. If the API requires detailed validation, Bean Validation and centralized parameter error handling can be added.
 
-### 7.3. Service chuẩn hóa phân trang và truy vấn
+### 7.3. Service Normalizing Pagination and Querying
 
 ```java
 @Service
@@ -462,13 +462,13 @@ public class OrderQueryService {
 }
 ```
 
-Ví dụ minh họa việc chuẩn hóa page/size, kiểm tra phạm vi người xem, truy vấn và ánh xạ kết quả. Trong triển khai thật, cần xử lý giá trị sort không hợp lệ theo hợp đồng (trả lỗi hoặc dùng mặc định), xác thực bộ lọc và tạo link bằng cơ chế URL builder để encode tham số đúng cách.
+This example illustrates normalizing page/size, checking viewer scope, querying, and mapping results. In a real implementation, handle invalid sort values per contract (return an error or use a default), validate filters, and generate links using a URL builder so parameters are properly encoded.
 
-Không nên chỉ clamp mọi tham số sai mà không có quy tắc. Một API có thể chọn từ chối `size=0`, `page=-1` hoặc sort không hỗ trợ bằng lỗi 400; một giao diện nội bộ có thể chuẩn hóa một số giá trị. Điều quan trọng là hành vi được công bố và kiểm thử.
+Do not simply clamp every invalid parameter without a rule. An API may reject `size=0`, `page=-1`, or unsupported sorts with a 400 error; an internal UI might normalize certain values. What matters is that behavior is published and tested.
 
-### 7.4. Tạo liên kết trang
+### 7.4. Generating Page Links
 
-Một lớp tạo link có thể dùng URI builder để giữ bộ lọc và thay số trang:
+A link builder can use a URI builder to preserve filters and update the page number:
 
 ```java
 public final class OrderPageLinks {
@@ -518,71 +518,71 @@ public final class OrderPageLinks {
 }
 ```
 
-Đây là ví dụ rút gọn. Trong ứng dụng thực tế, cần dùng cùng một quy tắc mặc định cho page, size và sort ở cả truy vấn lẫn link; không để link phản ánh giá trị đầu vào chưa chuẩn hóa trong khi Service đã áp dụng giá trị khác. Có thể đưa criteria đã chuẩn hóa vào hàm tạo link để tránh sai lệch.
+This is an abridged example. In real applications, apply the exact same default rules for page, size, and sort in both queries and links; never let links reflect unnormalized input values while the Service applied different ones. Pass the normalized criteria into the link builder to avoid mismatches.
 
-### 7.5. View HTML hiển thị danh sách và điều hướng
+### 7.5. HTML View Displaying List and Navigation
 
-Với server-side rendering, Controller có thể đưa một ViewModel gồm danh sách, metadata và URL điều hướng vào Model. Thymeleaf có thể hiển thị:
+For server-side rendering, the Controller can put a ViewModel containing the list, metadata, and navigation URLs into the Model. Thymeleaf can render:
 
 ```html
-<nav aria-label="Điều hướng danh sách đơn hàng">
+<nav aria-label="Order list navigation">
   <a th:if="${page.hasPrevious}"
-     th:href="${links.prev}">Trang trước</a>
+     th:href="${links.prev}">Previous page</a>
 
-  <span th:text="|Trang ${page.number + 1}|"></span>
+  <span th:text="|Page ${page.number + 1}|"></span>
 
   <a th:if="${page.hasNext}"
-     th:href="${links.next}">Trang tiếp</a>
+     th:href="${links.next}">Next page</a>
 </nav>
 ```
 
-Với trang HTML, số trang hiển thị cho người dùng thường bắt đầu từ 1 dù API nội bộ dùng zero-based. Chuyển đổi chỉ nên thực hiện ở View; không thay đổi quy ước giữa các request.
+For HTML pages, page numbers displayed to users typically start at 1 even if the internal API uses zero-based indexing. Only perform this conversion in the View; do not switch conventions between requests.
 
-Nên dùng phần tử `nav` với nhãn dễ hiểu, thể hiện trạng thái trang hiện tại và không tạo liên kết đến trang không tồn tại. Với giao diện có nhiều trang, có thể hiển thị một cửa sổ các số trang quanh trang hiện tại, cùng liên kết đầu/cuối khi phù hợp.
+Use a `nav` element with a clear label, indicate the current page state, and avoid creating links to nonexistent pages. For UIs with many pages, display a window of page numbers around the current page alongside first/last links when appropriate.
 
-## 8. Hợp đồng phân trang cho API và giao diện HTML
+## 8. Pagination Contracts for APIs and HTML UIs
 
-API và SSR có thể dùng cùng kết quả truy vấn, nhưng cách thể hiện điều hướng khác nhau.
+APIs and SSR can share the same query results, yet express navigation differently.
 
-| Khía cạnh | API JSON | View HTML |
+| Aspect | JSON API | HTML View |
 |---|---|---|
-| Trang hiện tại | Metadata trong JSON | Nhãn trang và trạng thái giao diện |
-| Trang tiếp theo | URL trong `links.next` hoặc cursor | Thẻ liên kết `a` |
-| Bộ lọc | Query parameters | Form GET và query parameters |
-| Trạng thái rỗng | Mảng `items` rỗng | Thông báo và hướng dẫn |
-| Lỗi tham số | Cấu trúc lỗi API và status code | Thông báo cạnh bộ lọc hoặc trang lỗi |
-| Ngôn ngữ | Có thể trả mã ổn định hoặc nội dung theo Locale được công bố | Nhãn và thông báo được bản địa hóa |
+| Current page | Metadata in JSON | Page label and UI state |
+| Next page | URL in `links.next` or cursor | Anchor `a` link tag |
+| Filters | Query parameters | GET form and query parameters |
+| Empty state | Empty `items` array | Message and guidance |
+| Parameter errors | API error structure and status code | Inline message beside filters or error page |
+| Language | May return stable codes or content per published Locale | Localized labels and notices |
 
-Với giao diện HTML, form lọc thường dùng GET để người dùng có thể tải lại, đánh dấu hoặc chia sẻ URL. Khi submit bộ lọc mới, thường đặt lại page về 0 vì tập kết quả đã thay đổi.
+For HTML UIs, filter forms normally use GET so users can reload, bookmark, or share URLs. When submitting a new filter, reset page to 0 since the result set has changed.
 
-Ví dụ:
+Example:
 
 ```html
 <form method="get" action="/orders">
-  <label for="status">Trạng thái</label>
+  <label for="status">Status</label>
   <select id="status" name="status">
-    <option value="">Tất cả</option>
-    <option value="PAID">Đã thanh toán</option>
-    <option value="PENDING">Chờ thanh toán</option>
+    <option value="">All</option>
+    <option value="PAID">Paid</option>
+    <option value="PENDING">Pending payment</option>
   </select>
 
-  <label for="keyword">Từ khóa</label>
+  <label for="keyword">Keyword</label>
   <input id="keyword" name="keyword" />
 
   <input type="hidden" name="page" value="0" />
   <input type="hidden" name="size" value="20" />
 
-  <button type="submit">Lọc</button>
+  <button type="submit">Filter</button>
 </form>
 ```
 
-Nếu người dùng thay đổi bộ lọc khi đang ở trang 5, cần quay về trang đầu hoặc xác định lại trang hợp lệ. Không nên giữ page cũ một cách máy móc vì kết quả mới có thể ít trang hơn.
+If a user changes filters while on page 5, reset to the first page or re-determine a valid page. Do not mechanically keep the old page number because the new result set may have fewer pages.
 
-## 9. Trạng thái biên và tính nhất quán của danh sách
+## 9. Edge States and List Consistency
 
-### 9.1. Danh sách rỗng
+### 9.1. Empty List
 
-Danh sách rỗng là kết quả hợp lệ của truy vấn, không phải lỗi máy chủ. Response có thể là:
+An empty list is a valid query outcome, not a server error. The response might be:
 
 ```json
 {
@@ -604,167 +604,166 @@ Danh sách rỗng là kết quả hợp lệ của truy vấn, không phải l�
 }
 ```
 
-View có thể hiển thị “Không tìm thấy kết quả” và gợi ý xóa bớt bộ lọc. Không hiển thị nút “Trang tiếp” nếu không có dữ liệu tiếp theo.
+The View can show "No results found" and suggest clearing filters. Do not render a "Next page" button when no further data exists.
 
-### 9.2. Yêu cầu trang vượt quá trang cuối
+### 9.2. Requesting a Page Beyond the Last Page
 
-Nếu client yêu cầu `page=9` trong khi chỉ có 3 trang, cần quy định rõ hành vi:
+If a client requests `page=9` when only 3 pages exist, clearly specify the behavior:
 
-- Trả một trang rỗng cùng metadata cho số trang đã yêu cầu.
-- Chuẩn hóa về trang cuối và trả link hoặc redirect.
-- Trả lỗi tham số nếu hợp đồng quy định trang ngoài phạm vi là không hợp lệ.
+- Return an empty page with metadata for the requested page number.
+- Normalize to the last page and return a link or redirect.
+- Return a parameter error if the contract treats out-of-range pages as invalid.
 
-Với API danh sách, trả trang rỗng thường dễ dự đoán; với SSR, có thể redirect về trang cuối hoặc hiển thị trạng thái rỗng. Dù chọn cách nào, không nên âm thầm trả dữ liệu của trang khác mà vẫn giữ URL cũ.
+For list APIs, returning an empty page is usually predictable; for SSR, redirecting to the last page or showing an empty state works well. Whatever you choose, never silently return another page's data while keeping the old URL.
 
-### 9.3. Dữ liệu thay đổi giữa các lần đọc
+### 9.3. Data Changing Between Reads
 
-Giả sử người dùng đang xem trang 1. Trong lúc đó, một đơn hàng mới được thêm hoặc một bản ghi bị xóa. Với offset pagination, vị trí các bản ghi có thể thay đổi khiến người dùng nhìn thấy phần tử lặp hoặc bỏ sót khi đi tiếp.
+Suppose a user is viewing page 1. Meanwhile, a new order is inserted or a record is deleted. With offset pagination, record positions can shift, causing the user to see duplicate or skipped items when moving forward.
 
-Nếu cần duyệt một tập dữ liệu ổn định, có thể dùng snapshot, thời điểm chốt dữ liệu hoặc cursor/keyset pagination. Không phải danh sách nào cũng cần snapshot; hãy xác định yêu cầu nhất quán của nghiệp vụ.
+If browsing a stable dataset is required, use a snapshot, cutoff timestamp, or cursor/keyset pagination. Not every list needs snapshots; determine the business consistency requirement.
 
-### 9.4. Tổng số phần tử có thể thay đổi
+### 9.4. Total Count Can Shift
 
-Truy vấn lấy trang và truy vấn count có thể chạy ở những thời điểm khác nhau. Vì vậy, `totalElements` có thể không phản ánh chính xác cùng một snapshot với `items` nếu dữ liệu thay đổi đồng thời và transaction isolation không giữ snapshot.
+The page query and count query may execute at slightly different moments. Thus, `totalElements` may not reflect the exact same snapshot as `items` if concurrent writes occur and transaction isolation does not maintain a snapshot.
 
-Hợp đồng nên xem tổng số là metadata tại thời điểm truy vấn, trừ khi hệ thống có cơ chế snapshot rõ ràng. Với màn hình giám sát cập nhật liên tục, cần chấp nhận hoặc biểu diễn tính gần đúng theo yêu cầu.
+The contract should treat the total count as metadata at query time unless the system has an explicit snapshot mechanism. For continuously updating monitoring screens, accept or represent approximation per requirements.
 
-## 10. Hiệu năng và lựa chọn chiến lược truy vấn
+## 10. Performance and Query Strategy Selection
 
-### 10.1. Tránh truy vấn toàn bộ dữ liệu
+### 10.1. Avoid Querying the Entire Dataset
 
-Không tải toàn bộ bảng rồi mới cắt danh sách trong bộ nhớ. Hãy áp dụng giới hạn và offset/cursor ngay trong truy vấn cơ sở dữ liệu.
+Never load an entire table and slice the list in memory. Apply limits and offsets/cursors directly inside the database query.
 
-### 10.2. Chú ý truy vấn count
+### 10.2. Mind the Count Query
 
-Page-based pagination cần tổng số phần tử để tính số trang. Với truy vấn join hoặc bộ lọc phức tạp, count query có thể tốn kém. Kiểm tra execution plan và chỉ lấy tổng khi giao diện thực sự cần.
+Page-based pagination needs total element counts to compute total pages. For queries with joins or complex filters, count queries can be costly. Inspect execution plans and fetch totals only when the UI genuinely needs them.
 
-Nếu chỉ cần “còn dữ liệu hay không”, Slice có thể phù hợp hơn.
+If you only need "whether more data exists", Slice may fit better.
 
-### 10.3. Tạo chỉ mục theo bộ lọc và thứ tự phổ biến
+### 10.3. Index Common Filter and Sort Columns
 
-Các cột thường dùng để lọc và sắp xếp như tenant, trạng thái, thời gian tạo và ID có thể cần chỉ mục phù hợp. Thứ tự cột trong composite index cần dựa trên truy vấn thực tế, không áp dụng một mẫu chung cho mọi bảng.
+Columns frequently used for filtering and sorting—such as tenant, status, creation time, and ID—may require appropriate indexes. Column order in composite indexes must match actual queries rather than following one generic template for all tables.
 
-### 10.4. Chọn page size hợp lý
+### 10.4. Choose Reasonable Page Sizes
 
-Trang quá nhỏ làm tăng số lần request; trang quá lớn làm tăng truy vấn, bộ nhớ, thời gian serialize và kích thước response. Nên đo theo kích thước bản ghi và trải nghiệm người dùng.
+Pages that are too small increase request volume; pages that are too large increase query cost, memory usage, serialization time, and response size. Size them according to record weight and user experience.
 
-### 10.5. Dùng cursor cho dữ liệu lớn hoặc tăng liên tục
+### 10.5. Use Cursors for Large or Continuously Growing Data
 
-Với cursor/keyset, truy vấn có thể dùng điều kiện theo khóa sắp xếp thay vì bỏ qua nhiều bản ghi. Ví dụ sắp xếp giảm dần theo `createdAt` và `id`, truy vấn tiếp theo lấy những bản ghi có cặp khóa nhỏ hơn cặp cuối trang trước.
+With cursor/keyset pagination, queries filter by sort keys instead of skipping many rows. For instance, sorting descending by `createdAt` and `id`, the next query fetches records whose key pair is smaller than the previous page's final pair.
 
-Cần bảo đảm điều kiện so sánh tương ứng với thứ tự sắp xếp, xử lý giá trị null và dùng tie-breaker duy nhất. Cursor không nên được tạo từ một trường không ổn định hoặc không có quy tắc so sánh rõ.
+Ensure comparison conditions match sort directions, handle null values properly, and use a unique tie-breaker. Cursors must not be built from unstable fields or fields lacking clear comparison rules.
 
-## 11. Bảo mật trong hợp đồng danh sách
+## 11. Security in List Contracts
 
-Danh sách thường là nơi dễ lộ dữ liệu vì một request có thể trả về nhiều bản ghi.
+Lists are frequent data-leak targets because a single request can return many records.
 
-- **Phân quyền theo đối tượng:** chỉ trả bản ghi mà người dùng được phép xem.
-- **Cô lập tenant:** áp dụng tenant scope ở truy vấn phía máy chủ, không tin tenant ID do client gửi.
-- **Giới hạn kích thước:** đặt maximum page size hoặc maximum limit.
-- **Kiểm soát sort:** chỉ cho phép trường sắp xếp đã định nghĩa.
-- **Tham số truy vấn an toàn:** dùng parameter binding, không nối chuỗi SQL từ từ khóa.
-- **Giảm thiểu dữ liệu:** chỉ trả trường cần thiết trong DTO.
-- **Cursor integrity:** kiểm tra chữ ký, thời hạn và phạm vi của cursor nếu token có thể bị sửa.
-- **Cache:** tránh cache công khai response phụ thuộc quyền hoặc người dùng.
+- **Object-level authorization:** return only records the user is permitted to view.
+- **Tenant isolation:** apply tenant scope in server-side queries; never trust a client-supplied tenant ID.
+- **Size limits:** enforce maximum page size or maximum limit.
+- **Sort control:** permit only predefined sort fields.
+- **Safe query parameters:** use parameter binding; never concatenate SQL strings from keywords.
+- **Data minimization:** return only necessary fields in DTOs.
+- **Cursor integrity:** validate signatures, expiration, and scope of cursors if tokens could be tampered with.
+- **Caching:** avoid publicly caching responses that depend on user or permissions.
 
-Việc client thay đổi `page`, `size`, `sort` hoặc `filter` không được phép làm vượt qua quyền truy cập. Mỗi request trang tiếp theo vẫn phải áp dụng xác thực và phân quyền như request đầu.
+Changing `page`, `size`, `sort`, or `filter` on the client must never bypass access controls. Every subsequent page request must re-enforce authentication and authorization just like the first.
 
-## 12. Phiên bản hóa và khả năng tương thích của hợp đồng
+## 12. Contract Versioning and Compatibility
 
-Khi API được nhiều client sử dụng, thay đổi cấu trúc response có thể ảnh hưởng ứng dụng web, mobile hoặc đối tác tích hợp.
+When an API serves multiple clients, changing response structure can break web apps, mobile apps, or integration partners.
 
-Một số nguyên tắc:
+Guidelines:
 
-- Giữ tên và ý nghĩa trường ổn định.
-- Không đổi zero-based sang one-based mà không có kế hoạch tương thích.
-- Không đổi `totalElements` từ tổng số phù hợp sang số phần tử trang hiện tại.
-- Khi thêm trường tùy chọn, bảo đảm client cũ có thể bỏ qua.
-- Khi bỏ trường hoặc thay đổi ý nghĩa, dùng chiến lược phiên bản hóa phù hợp.
-- Công bố giới hạn page size, quy tắc sort, filter và lỗi tham số.
-- Nếu chuyển từ page sang cursor, cần định nghĩa hợp đồng mới thay vì giả vờ cursor là số trang.
+- Keep field names and meanings stable.
+- Do not switch from zero-based to one-based without a compatibility plan.
+- Do not change `totalElements` from total matching count to current page element count.
+- When adding optional fields, ensure old clients can ignore them.
+- When removing fields or changing semantics, use an appropriate versioning strategy.
+- Publish page size limits, sort rules, filters, and parameter error conventions.
+- If migrating from page-based to cursor-based pagination, define a new contract instead of pretending a cursor is a page number.
 
-Không nên đưa kiểu nội bộ như `PageImpl` trực tiếp ra API công khai nếu không muốn hợp đồng phụ thuộc chi tiết framework. DTO response riêng giúp kiểm soát phiên bản và cấu trúc.
+Do not expose internal types like `PageImpl` directly in public APIs unless you accept coupling the contract to framework internals. Dedicated response DTOs give control over versioning and structure.
 
-## 13. Kiểm thử hợp đồng danh sách và điều hướng
+## 13. Testing List and Navigation Contracts
 
-Cần kiểm thử cả dữ liệu và cách client đi đến trang kế tiếp.
+Test both the data and how clients reach subsequent pages.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 |---|---|
-| Không truyền page/size | Áp dụng giá trị mặc định được công bố |
-| Page âm hoặc size không hợp lệ | Từ chối hoặc chuẩn hóa theo hợp đồng |
-| Size vượt mức tối đa | Không trả vượt giới hạn |
-| Danh sách có nhiều trang | Metadata và link next/last chính xác |
-| Trang đầu | Không có link prev |
-| Trang cuối | Không có link next |
-| Danh sách rỗng | Items rỗng, metadata nhất quán |
-| Lọc rồi chuyển trang | Filter và sort được giữ lại |
-| Sort không hỗ trợ | Bị từ chối hoặc dùng mặc định đã công bố |
-| Hai bản ghi cùng timestamp | Tie-breaker giữ thứ tự ổn định |
-| Người dùng khác tenant | Không nhận dữ liệu ngoài phạm vi |
-| Cursor bị sửa hoặc hết hạn | Bị từ chối theo hợp đồng |
-| Dữ liệu thay đổi giữa các trang | Hành vi nhất quán với chiến lược đã chọn |
+| Omitted page/size | Published default values applied |
+| Negative page or invalid size | Rejected or normalized per contract |
+| Size exceeding maximum | Does not return beyond limit |
+| Multi-page list | Metadata and next/last links accurate |
+| First page | No prev link |
+| Last page | No next link |
+| Empty list | Empty items, consistent metadata |
+| Filter then paginate | Filters and sort preserved |
+| Unsupported sort | Rejected or published default applied |
+| Two records with same timestamp | Tie-breaker maintains stable order |
+| User from another tenant | Receives no out-of-scope data |
+| Tampered or expired cursor | Rejected per contract |
+| Data changes across pages | Behavior consistent with chosen strategy |
 
-Nên có:
+Recommended tests:
 
-- Unit test cho việc chuẩn hóa tham số và tạo metadata.
-- Repository integration test cho query, sort, filter và pagination.
-- Controller test cho binding, status code và cấu trúc response.
-- Contract test để xác nhận JSON không vô tình đổi tên hoặc ý nghĩa trường.
-- UI test để xác nhận form lọc, liên kết trang và trạng thái rỗng hoạt động đúng.
+- Unit tests for parameter normalization and metadata construction.
+- Repository integration tests for queries, sorting, filtering, and pagination.
+- Controller tests for binding, status codes, and response structure.
+- Contract tests verifying JSON does not accidentally change field names or meanings.
+- UI tests verifying filter forms, page links, and empty states work properly.
 
-Đặc biệt, hãy kiểm tra các trang biên: trang đầu, trang giữa, trang cuối, danh sách rỗng, trang vượt phạm vi và kích thước trang tối đa.
+Specifically, test boundary pages: first page, middle page, last page, empty list, out-of-range page, and maximum page size.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-### Chỉ trả mảng phần tử
+### Returning Only an Array of Items
 
-Client không biết còn dữ liệu hay không, tổng số phần tử là bao nhiêu hoặc phải lấy trang tiếp theo bằng cách nào. Bổ sung metadata hoặc cursor theo đúng nhu cầu.
+Clients cannot tell whether more data exists, what the total count is, or how to fetch the next page. Include metadata or cursors suited to actual needs.
 
-### Trả Page nội bộ trực tiếp ra API
+### Exposing Internal Page Directly via API
 
-Cấu trúc của framework có thể thay đổi và chứa nhiều trường không thuộc hợp đồng công khai. Dùng response DTO do ứng dụng kiểm soát.
+Framework structures can change and contain numerous fields outside the public contract. Use application-controlled response DTOs.
 
-### Không giới hạn page size
+### Unbounded Page Size
 
-Một request có thể yêu cầu quá nhiều bản ghi, gây tải lớn cho cơ sở dữ liệu và máy chủ. Đặt giới hạn ở phía server.
+A single request can demand too many records, overloading the database and server. Enforce limits on the server side.
 
-### Không giữ filter khi điều hướng
+### Losing Filters During Navigation
 
-Người dùng chuyển trang nhưng mất từ khóa hoặc trạng thái đang lọc. Tạo link từ criteria đã chuẩn hóa và giữ các tham số ảnh hưởng kết quả.
+Users switch pages and lose active keywords or status filters. Build links from normalized criteria and retain parameters affecting the result set.
 
-### Sort theo dữ liệu client tùy ý
+### Sorting by Arbitrary Client Input
 
-Nối tên trường vào SQL có thể gây lỗi hoặc injection. Dùng allowlist và ánh xạ sang thuộc tính truy vấn an toàn.
+Concatenating field names into SQL causes errors or injection vulnerabilities. Use an allowlist and map to safe query properties.
 
-### Không có tie-breaker
+### Missing Tie-Breaker
 
-Sắp xếp theo timestamp có thể không tạo thứ tự duy nhất. Thêm trường ổn định như ID để tránh bản ghi dịch chuyển giữa các trang.
+Sorting solely by timestamp may yield non-unique ordering. Add a stable field like ID to stop records from jumping between pages.
 
-### Dùng Page dù không cần tổng
+### Using Page When Totals Are Unneeded
 
-Truy vấn count có thể tốn kém. Nếu giao diện chỉ cần biết còn trang sau, cân nhắc Slice hoặc cursor.
+Count queries can be costly. If the UI only needs to know whether a next page exists, consider Slice or cursor.
 
-### Dùng cursor nhưng không ràng buộc với query
+### Using Unbound Cursors Without Query Context
 
-Cursor của một bộ lọc có thể bị dùng lại với bộ lọc khác hoặc bị sửa. Kiểm tra tính toàn vẹn và ngữ cảnh của cursor.
+A cursor from one filter could be reused with another filter or tampered with. Validate cursor integrity and query context.
 
-## 15. Checklist thiết kế hợp đồng danh sách
+## 15. List Contract Design Checklist
 
-1. Request định nghĩa rõ filter, page/limit hoặc cursor và sort.
-2. Quy ước page index zero-based hay one-based được công bố.
-3. Server có default và maximum page size.
-4. Response phân biệt items, numberOfElements và totalElements.
-5. Page, Slice hoặc cursor được chọn theo nhu cầu thực tế.
-6. Sort chỉ nhận trường được hỗ trợ và có thứ tự ổn định.
-7. Link điều hướng giữ bộ lọc, sort và kích thước trang.
-8. Không tạo link next/prev khi không tồn tại.
-9. Danh sách rỗng và page ngoài phạm vi có hành vi được định nghĩa.
-10. DTO response không làm lộ Entity hoặc dữ liệu nhạy cảm.
-11. Mọi request trang tiếp theo đều áp dụng lại quyền và tenant scope.
-12. Có kiểm thử cho trang biên, dữ liệu thay đổi và cursor không hợp lệ.
+1. Request clearly defines filters, page/limit or cursor, and sort.
+2. Page index convention (zero-based or one-based) is published.
+3. Server enforces default and maximum page sizes.
+4. Response distinguishes items, numberOfElements, and totalElements.
+5. Page, Slice, or cursor is chosen based on real needs.
+6. Sort accepts only supported fields and maintains deterministic order.
+7. Navigation links preserve filters, sort, and page size.
+8. Never generate next/prev links when they do not exist.
+9. Empty lists and out-of-range pages have defined behavior.
+10. Response DTOs do not leak Entities or sensitive data.
+11. Every subsequent page request re-applies permissions and tenant scope.
+12. Tests cover boundary pages, changing data, and invalid cursors.
 
-## Kết luận
+## Conclusion
 
-Hợp đồng truyền danh sách cần mô tả đầy đủ dữ liệu của trang hiện tại, quy tắc lọc/sắp xếp, metadata và hướng điều hướng. Page phù hợp khi cần tổng số trang; Slice phù hợp khi chỉ cần biết còn dữ liệu; cursor phù hợp với tập dữ liệu lớn hoặc tăng liên tục. Trong MVC, Controller tiếp nhận tiêu chí, Service áp dụng quy tắc, Repository truy vấn có giới hạn, DTO/ViewModel định nghĩa response và View tạo điều hướng dễ hiểu. Hợp đồng rõ ràng giúp client duyệt dữ liệu nhất quán, máy chủ kiểm soát tài nguyên và các tầng có thể thay đổi độc lập.
-
+A list transfer contract must thoroughly describe current page data, filtering/sorting rules, metadata, and navigation links. Page fits when total page counts are needed; Slice fits when knowing whether more data exists suffices; cursor fits large or continuously growing datasets. In MVC, the Controller receives criteria, the Service applies rules, the Repository executes bounded queries, DTOs/ViewModels define responses, and the View builds intuitive navigation. Clear contracts let clients browse data consistently, servers protect resources, and layers evolve independently.

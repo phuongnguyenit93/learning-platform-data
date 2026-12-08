@@ -1,43 +1,43 @@
-# Điều chỉnh bulk size, số luồng ghi và cơ chế backpressure
+# Tuning Bulk Size, Write Concurrency, and Backpressure Mechanisms
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, bạn học cách dùng Elasticsearch để lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search. Bài học này tập trung vào một phần quan trọng của đường ghi dữ liệu: điều chỉnh kích thước bulk, mức ghi đồng thời và cách kiểm soát tốc độ khi cụm Elasticsearch không theo kịp nguồn dữ liệu.
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, you learn how to use Elasticsearch for indexing, full-text search, and document analytics—from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search. This lesson focuses on a critical part of the write path: tuning bulk size, write concurrency, and rate control when an Elasticsearch cluster cannot keep up with the data source.
 
-Mục tiêu là tăng thông lượng ghi mà vẫn giữ độ trễ, bộ nhớ và tỷ lệ lỗi trong giới hạn có thể kiểm soát. Ba yếu tố này phải được điều chỉnh cùng nhau: bulk quá nhỏ làm tăng chi phí mỗi request; bulk quá lớn tiêu thụ nhiều bộ nhớ và làm request chậm; quá nhiều request đồng thời có thể làm hàng đợi phía Elasticsearch đầy. Backpressure giúp ứng dụng tự giảm tốc trước khi tình trạng quá tải lan rộng.
+The goal is to increase write throughput while keeping latency, memory usage, and error rates within manageable limits. These three factors must be tuned together: bulks that are too small increase per-request overhead; bulks that are too large consume excessive memory and slow down requests; too many concurrent requests can fill queues on the Elasticsearch side. Backpressure enables the application to slow down proactively before overload spreads.
 
-## 1. Ba yếu tố trong một luồng ghi
+## 1. Three Factors in a Write Pipeline
 
-Một luồng ingest thường có các bước sau:
+An ingest pipeline typically follows these steps:
 
-1. Nguồn dữ liệu tạo document.
-2. Ứng dụng đưa document vào một hàng đợi có giới hạn.
-3. Bộ gom batch thu thập document cho đến khi đạt ngưỡng số document, số byte hoặc thời gian chờ.
-4. Bộ điều phối chỉ gửi một số lượng bulk request giới hạn cùng lúc.
-5. Elasticsearch xử lý từng item trong bulk và trả kết quả riêng cho từng item.
-6. Ứng dụng xác nhận item thành công, thử lại lỗi tạm thời hoặc chuyển lỗi dữ liệu sang luồng xử lý riêng.
+1. The data source produces documents.
+2. The application places documents into a bounded queue.
+3. A batch collector gathers documents until a document count, byte size, or wait-time threshold is reached.
+4. A dispatcher sends only a limited number of concurrent bulk requests at a time.
+5. Elasticsearch processes each item in the bulk request and returns an individual result per item.
+6. The application acknowledges successful items, retries transient errors, or routes data errors to a separate handling path.
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn dữ liệu"] --> B["Hàng đợi có giới hạn"]
-    B --> C["Bộ gom batch<br/>số item / số byte / thời gian"]
-    C --> D["Giới hạn request đang bay"]
+    A["Data source"] --> B["Bounded queue"]
+    B --> C["Batch collector<br/>item count / byte size / timeout"]
+    C --> D["In-flight request limit"]
     D --> E["Elasticsearch _bulk"]
-    E --> F{"Kết quả từng item"}
-    F -->|Thành công| G["Xác nhận / tiếp tục"]
-    F -->|Lỗi tạm thời| H["Backoff và retry"]
-    F -->|Lỗi dữ liệu| I["Dead-letter queue"]
+    E --> F{"Per-item result"}
+    F -->|Success| G["Acknowledge / continue"]
+    F -->|Transient error| H["Backoff and retry"]
+    F -->|Data error| I["Dead-letter queue"]
     H --> D
     I --> G
 ~~~
 
-**Bulk size** quyết định lượng dữ liệu trong một request. **Concurrency** quyết định có bao nhiêu request đang được xử lý đồng thời. **Backpressure** điều tiết tốc độ giữa nguồn dữ liệu và cụm đích khi tốc độ sản xuất lớn hơn tốc độ tiêu thụ.
+**Bulk size** determines the amount of data in a single request. **Concurrency** determines how many requests are processed simultaneously. **Backpressure** regulates the rate between the data source and the target cluster when the production rate exceeds the consumption rate.
 
-Tối ưu một yếu tố riêng lẻ có thể làm yếu tố khác xấu đi. Ví dụ, tăng bulk size có thể giảm chi phí round-trip nhưng cũng làm tăng bộ nhớ cần cho mỗi request. Tăng concurrency có thể cải thiện thông lượng khi cụm còn dư tài nguyên, nhưng sẽ gây tranh chấp CPU, heap, I/O và shard khi cụm đã bão hòa.
+Optimizing one factor in isolation can degrade another. For example, increasing bulk size can reduce round-trip overhead but also increases the memory required per request. Increasing concurrency can improve throughput when the cluster has spare resources, but will cause contention on CPU, heap, I/O, and shards once the cluster is saturated.
 
-## 2. Hiểu đúng bulk request
+## 2. Understanding Bulk Requests Properly
 
-Bulk API cho phép gửi nhiều thao tác trong cùng một HTTP request. Nội dung request dùng định dạng NDJSON: mỗi thao tác có một dòng metadata, tiếp theo là dòng source hoặc body tương ứng. Thao tác delete chỉ cần dòng metadata.
+The Bulk API lets you send multiple operations in a single HTTP request. The request body uses NDJSON format: each operation has a metadata line followed by its corresponding source or body line. Delete operations require only the metadata line.
 
-Ví dụ file bulk.ndjson:
+Example `bulk.ndjson` file:
 
 ~~~json
 {"index":{"_index":"orders","_id":"order-1001"}}
@@ -47,7 +47,7 @@ Ví dụ file bulk.ndjson:
 {"delete":{"_index":"orders","_id":"order-0999"}}
 ~~~
 
-Gửi request:
+Sending the request:
 
 ~~~bash
 curl -X POST "$ES_URL/_bulk" \
@@ -55,168 +55,168 @@ curl -X POST "$ES_URL/_bulk" \
   --data-binary @bulk.ndjson
 ~~~
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- Dùng Content-Type: application/x-ndjson.
-- Mỗi dòng là một JSON object riêng; không bọc các thao tác trong một JSON array.
-- File phải kết thúc bằng ký tự xuống dòng. Dùng --data-binary để giữ nguyên nội dung NDJSON khi gửi bằng curl.
-- Kích thước cần đo là số byte của payload đã serialize, gồm cả dòng metadata và dấu xuống dòng, không chỉ là kích thước source document.
-- Bulk API trả trạng thái cho từng item. HTTP request có thể thành công nhưng một số item vẫn thất bại.
+- Use `Content-Type: application/x-ndjson`.
+- Each line is a separate JSON object; do not wrap operations in a JSON array.
+- The file must end with a newline character. Use `--data-binary` to preserve the exact NDJSON content when sending with curl.
+- The size to measure is the serialized payload byte count, including metadata lines and newline characters—not just the source document size.
+- The Bulk API returns a status for each item. The HTTP request may succeed even while some items fail.
 
-Phản hồi có trường errors ở cấp bulk và mảng items chứa kết quả theo thứ tự thao tác. Vì vậy, ứng dụng phải đọc kết quả từng item. Không được xem HTTP 200 là bằng chứng rằng mọi document đã được ghi thành công.
+The response contains a bulk-level `errors` field and an `items` array holding results in operation order. Therefore, the application must inspect each item's result. Never treat HTTP 200 as proof that every document was written successfully.
 
-## 3. Chọn kích thước bulk
+## 3. Choosing Bulk Size
 
-Không có một bulk size tối ưu cho mọi cụm. Kích thước phù hợp phụ thuộc vào kích thước document, số shard nhận dữ liệu, mapping, phần cứng, cấu hình replica, tốc độ mạng và mức tải đọc đang chạy đồng thời.
+There is no single optimal bulk size for every cluster. The right size depends on document size, the number of receiving shards, mappings, hardware, replica settings, network speed, and concurrent read load.
 
-Bulk nhỏ thường có các đặc điểm:
+Small bulks generally have these characteristics:
 
-- Tốn nhiều request hơn để gửi cùng một lượng dữ liệu.
-- Tăng chi phí kết nối, điều phối và xử lý request.
-- Có thể phù hợp khi document đến thưa hoặc yêu cầu độ trễ ghi thấp.
+- Require more requests to send the same volume of data.
+- Increase connection, coordination, and per-request processing overhead.
+- May fit when documents arrive sparsely or low write latency is required.
 
-Bulk lớn thường có các đặc điểm:
+Large bulks generally have these characteristics:
 
-- Giảm số request và chi phí cố định trên mỗi document.
-- Tăng lượng dữ liệu cần serialize, truyền và giữ trong bộ nhớ.
-- Làm một request mất nhiều thời gian hơn; nếu lỗi, ứng dụng phải phân tích nhiều item hơn.
-- Có thể làm tăng áp lực lên node điều phối và các shard nhận dữ liệu.
+- Reduce the number of requests and fixed overhead per document.
+- Increase the amount of data that must be serialized, transmitted, and held in memory.
+- Make individual requests take longer; if errors occur, the application must parse more items.
+- Can increase pressure on the coordinating node and receiving shards.
 
-### 3.1. Đo theo byte, giới hạn cả số item
+### 3.1. Measure by bytes, and also cap item count
 
-Không nên chỉ đặt giới hạn như “mỗi bulk có 1.000 document”. Một nghìn document vài trăm byte khác rất nhiều so với một nghìn document chứa payload lớn. Bộ gom batch nên hỗ trợ ít nhất ba ngưỡng:
+Avoid setting limits purely like "1,000 documents per bulk." A thousand documents of a few hundred bytes each are very different from a thousand documents with large payloads. A batch collector should support at least three thresholds:
 
-| Ngưỡng | Vai trò |
+| Threshold | Role |
 |---|---|
-| **maxOperations** | Giới hạn số thao tác để tránh batch có quá nhiều item nhỏ |
-| **maxBytes** | Giới hạn dung lượng payload đã serialize |
-| **flushInterval** | Gửi batch đang có khi đã chờ đủ lâu, kể cả khi chưa đạt hai ngưỡng trên |
+| **maxOperations** | Caps the number of operations to prevent batches with too many tiny items |
+| **maxBytes** | Caps the serialized payload size |
+| **flushInterval** | Sends the current batch once waited long enough, even if neither limit above is reached |
 
-Một điểm bắt đầu thực nghiệm có thể là bulk khoảng 5 MB, kèm giới hạn số item và thời gian flush khoảng 0,5–1 giây cho luồng dữ liệu liên tục. Đây chỉ là giá trị khởi đầu để benchmark, không phải cấu hình mặc định đúng cho mọi hệ thống. Với document lớn, số item trong batch phải thấp hơn; với document nhỏ, số item có thể cao hơn.
+A practical starting point can be around 5 MB per bulk, paired with an item limit and a flush interval of roughly 0.5–1 second for continuous data streams. This is only a baseline for benchmarking, not a universal default configuration for every system. For large documents, the item count per batch must be lower; for small documents, it can be higher.
 
-Không nên tăng bulk vô hạn. Request lớn đến hàng chục MB có thể gây áp lực bộ nhớ và độ trễ đáng kể; hãy tìm điểm mà tăng thêm dung lượng không còn cải thiện thông lượng. Đồng thời kiểm tra giới hạn request của proxy, load balancer và cấu hình HTTP ở môi trường triển khai.
+Do not increase bulk size indefinitely. Requests reaching tens of MB can cause substantial memory pressure and latency; find the point where increasing size no longer improves throughput. Also check request size limits on proxies, load balancers, and HTTP configurations in your deployment environment.
 
-### 3.2. Quy trình tìm điểm phù hợp
+### 3.2. Process for finding the sweet spot
 
-1. Tạo bộ dữ liệu thử có kích thước và phân bố gần với dữ liệu thật. Giữ mapping, số shard, replica và điều kiện tải tương tự môi trường dự kiến.
-2. Bắt đầu với bulk nhỏ, chẳng hạn 1 MB hoặc một số lượng document vừa phải.
-3. Ghi nhận document/giây, MB/giây, độ trễ request, tỷ lệ item lỗi và tài nguyên node.
-4. Tăng dần giới hạn byte, ví dụ 1 MB, 2 MB, 5 MB, 10 MB rồi so sánh kết quả.
-5. Dừng tăng khi thông lượng gần như không tăng, trong khi độ trễ, bộ nhớ hoặc tỷ lệ từ chối tăng lên.
-6. Chọn mức thấp hơn điểm bắt đầu bão hòa để dành khoảng an toàn cho biến động tải.
+1. Create a test dataset whose size and distribution resemble real data. Keep mappings, shard counts, replicas, and load conditions similar to the target environment.
+2. Start with a small bulk size, such as 1 MB or a moderate document count.
+3. Record documents/second, MB/second, request latency, item error rate, and node resources.
+4. Gradually increase the byte limit—for example, 1 MB, 2 MB, 5 MB, 10 MB—and compare results.
+5. Stop increasing when throughput barely improves while latency, memory usage, or rejection rate climbs.
+6. Choose a level below the saturation onset to leave headroom for load fluctuations.
 
-Thay đổi từng tham số một trong mỗi lượt thử. Nếu đồng thời tăng bulk size và concurrency, bạn sẽ khó xác định yếu tố nào tạo ra cải thiện hoặc gây ra lỗi.
+Change only one parameter per trial. If you increase bulk size and concurrency at the same time, it becomes difficult to tell which factor produced the improvement or caused errors.
 
-### 3.3. Cân đối bộ nhớ phía client
+### 3.3. Budgeting client-side memory
 
-Payload 5 MB không có nghĩa ứng dụng chỉ cần thêm đúng 5 MB bộ nhớ. Client có thể giữ document gốc, buffer serialize, buffer HTTP và đối tượng phản hồi. Nếu có nhiều request đang bay, lượng bộ nhớ đồng thời tăng theo số request.
+A 5 MB payload does not mean the application only needs 5 MB of extra memory. The client may hold original documents, serialization buffers, HTTP buffers, and response objects. When multiple requests are in flight, concurrent memory usage scales with the request count.
 
-Một ước lượng ban đầu để lập ngân sách là:
+An initial budgeting estimate is:
 
 \[
 M_{\text{payload}} \approx B_{\text{bulk}} \times C_{\text{in-flight}}
 \]
 
-Trong đó \(B_{\text{bulk}}\) là giới hạn byte mỗi request và \(C_{\text{in-flight}}\) là số request đồng thời. Bộ nhớ thực tế thường cao hơn ước lượng này do overhead serialize, object và buffer. Hàng đợi đầu vào cũng phải có giới hạn để tránh giữ vô hạn document khi Elasticsearch chậm.
+Where \(B_{\text{bulk}}\) is the byte limit per request and \(C_{\text{in-flight}}\) is the number of concurrent requests. Actual memory usage is usually higher than this estimate due to serialization, object, and buffer overhead. The input queue must also be bounded to avoid retaining an unlimited number of documents when Elasticsearch slows down.
 
-## 4. Điều chỉnh số luồng ghi đồng thời
+## 4. Tuning Write Concurrency
 
-Concurrency là số bulk request được gửi nhưng chưa hoàn tất tại cùng một thời điểm. Nếu chỉ gửi một request sau khi request trước hoàn tất, client có thể chưa tận dụng hết khả năng xử lý của cụm, đặc biệt khi mạng có độ trễ hoặc bulk nhỏ. Nếu gửi quá nhiều request, node và shard có thể bị quá tải.
+Concurrency is the number of bulk requests that have been sent and have not yet completed at the same time. Sending a request only after the previous one completes may underutilize cluster capacity, especially when network latency is present or bulks are small. Sending too many requests can overload nodes and shards.
 
-Khi tăng concurrency, thông lượng thường tăng trong giai đoạn đầu. Sau một điểm, tài nguyên trở thành nút thắt: CPU tăng, heap và indexing pressure tăng, hàng đợi thread pool dài hơn, thời gian chờ lớn hơn hoặc Elasticsearch bắt đầu từ chối request. Từ điểm đó, gửi thêm request thường chỉ làm hệ thống kém ổn định.
+As concurrency increases, throughput usually rises initially. Beyond a certain point, resources become the bottleneck: CPU rises, heap and indexing pressure grow, thread pool queues lengthen, wait times increase, or Elasticsearch begins rejecting requests. Past that point, sending more requests typically only destabilizes the system.
 
-### 4.1. Tăng concurrency có kiểm soát
+### 4.1. Increasing concurrency in a controlled way
 
-- Bắt đầu với một hoặc hai bulk request đang bay trên toàn client.
-- Tăng từng bước nhỏ, chẳng hạn 1 → 2 → 4 → 8, trong một bài benchmark có kiểm soát.
-- Ở mỗi mức, đo thông lượng, p95/p99 latency, số request bị từ chối và tài nguyên từng node.
-- Nếu thông lượng không tăng nhưng latency hoặc rejection tăng, quay lại mức concurrency thấp hơn.
-- Đặt giới hạn toàn cục cho client; tránh để mỗi producer tự tạo một nhóm request không giới hạn.
+- Start with one or two in-flight bulk requests across the entire client.
+- Increase in small steps—such as 1 → 2 → 4 → 8—during a controlled benchmark.
+- At each level, measure throughput, p95/p99 latency, rejected request count, and per-node resources.
+- If throughput stops rising while latency or rejections increase, step back down to the lower concurrency level.
+- Enforce a global limit on the client; avoid letting each producer spawn an unbounded pool of requests.
 
-Đây là quy trình thử nghiệm, không phải công thức suy ra concurrency từ số CPU. Số shard, phân bố routing, số data node, kích thước document và tải tìm kiếm đồng thời đều ảnh hưởng đến kết quả.
+This is an empirical process, not a formula deriving concurrency from CPU core count. Shard count, routing distribution, data node count, document size, and concurrent search load all affect the outcome.
 
-### 4.2. Chú ý phân bố shard
+### 4.2. Watch shard distribution
 
-Bulk request có thể chứa thao tác thuộc nhiều shard. Một node điều phối tiếp nhận request rồi chuyển từng thao tác đến shard liên quan. Nếu dữ liệu tập trung vào một shard hoặc một routing key, shard đó có thể bão hòa trong khi các node khác còn tài nguyên.
+A bulk request can contain operations targeting multiple shards. A coordinating node receives the request and forwards each operation to the relevant shard. If data concentrates on one shard or routing key, that shard can saturate while other nodes still have spare resources.
 
-Khi concurrency tăng mà chỉ một vài node có queue hoặc rejection cao, hãy kiểm tra phân bố shard, routing và kích thước shard. Tăng số luồng ghi ở client không giải quyết được một shard nóng. Cần xem lại cách phân phối document và thiết kế index nếu nút thắt nằm ở một shard cụ thể.
+When increasing concurrency leads to high queues or rejections on only a few nodes, check shard distribution, routing, and shard sizes. Increasing client write concurrency will not fix a hot shard. Review document distribution and index design if the bottleneck lies on a specific shard.
 
-### 4.3. Theo dõi thread pool và indexing pressure
+### 4.3. Monitoring thread pools and indexing pressure
 
-Có thể xem hàng đợi và số request bị từ chối của write thread pool:
+You can inspect the queue and rejected counts of the write thread pool:
 
 ~~~http
 GET /_cat/thread_pool/write?v&h=node_name,name,active,queue,rejected,completed
 ~~~
 
-Xem thêm thống kê node:
+Inspect additional node statistics:
 
 ~~~http
 GET /_nodes/stats/thread_pool,indices
 GET /_nodes/stats/indexing_pressure
 ~~~
 
-Tên metric và cấu trúc chi tiết có thể thay đổi theo phiên bản Elasticsearch. Hãy đọc số liệu theo từng node và theo thời gian; một ảnh chụp đơn lẻ không đủ để kết luận. queue tăng kéo dài hoặc rejected tăng là tín hiệu cần giảm tốc hoặc tìm nút thắt. active cao tự nó chưa chứng minh cụm bị quá tải.
+Metric names and detailed structures can vary across Elasticsearch versions. Read metrics per node and over time; a single snapshot is not enough to draw conclusions. A persistently growing `queue` or rising `rejected` count signals the need to slow down or locate a bottleneck. High `active` count alone does not prove the cluster is overloaded.
 
-## 5. Thiết kế backpressure
+## 5. Designing Backpressure
 
-Backpressure là cơ chế khiến phía phát dữ liệu điều chỉnh theo khả năng tiếp nhận của phía ghi. Nếu producer tạo 20.000 document/giây trong khi cụm chỉ xử lý ổn định 12.000 document/giây, phần chênh lệch sẽ tích lũy thành backlog. Nếu hàng đợi không có giới hạn, ứng dụng có thể hết heap hoặc gây ra độ trễ ngày càng lớn.
+Backpressure is the mechanism that causes the data producer to adapt to the ingestion capacity of the write side. If a producer emits 20,000 documents/second while the cluster can sustain only 12,000 documents/second, the difference accumulates as backlog. If the queue is unbounded, the application can run out of heap or suffer ever-increasing latency.
 
-Một thiết kế backpressure tốt cần có:
+A sound backpressure design needs:
 
-1. **Hàng đợi có giới hạn:** giới hạn theo số item hoặc tổng byte. Hàng đợi không được tăng vô hạn.
-2. **Giới hạn request đang bay:** dùng semaphore hoặc cơ chế tương đương để giới hạn số bulk request đồng thời.
-3. **Chính sách khi hàng đợi đầy:** tạm dừng đọc từ nguồn, giảm tốc producer, chặn có thời hạn hoặc ghi tạm vào hàng đợi bền vững.
-4. **Phản hồi theo tải:** giảm concurrency hoặc kéo dài thời gian chờ khi xuất hiện dấu hiệu bão hòa.
-5. **Retry có giới hạn:** chỉ retry lỗi tạm thời, có backoff và giới hạn số lần thử.
-6. **Đường xử lý lỗi dữ liệu:** chuyển item không thể sửa tự động sang dead-letter queue để điều tra.
+1. **A bounded queue:** capped by item count or total bytes. The queue must never grow without bound.
+2. **An in-flight request limit:** use a semaphore or equivalent mechanism to cap concurrent bulk requests.
+3. **A queue-full policy:** pause reading from the source, throttle the producer, block with a timeout, or spill temporarily to durable storage.
+4. **Load-responsive feedback:** reduce concurrency or extend wait intervals when saturation signals appear.
+5. **Bounded retries:** retry only transient errors, with backoff and a maximum retry count.
+6. **A data-error path:** route items that cannot be automatically fixed to a dead-letter queue for investigation.
 
-Với Kafka hoặc một message broker có khả năng lưu bền vững, ứng dụng có thể tạm dừng việc poll hoặc giảm số message lấy mỗi lần. Với nguồn dữ liệu không thể phát lại, cần xác định chính sách lưu tạm và xác nhận dữ liệu trước khi tiếp tục.
+With Kafka or a durable message broker, the application can pause polling or reduce the number of messages fetched per poll. With non-replayable data sources, define a temporary persistence and acknowledgment policy before proceeding.
 
-### 5.1. Xử lý lỗi theo loại
+### 5.1. Handling errors by type
 
-| Tình huống | Cách xử lý |
+| Scenario | Handling Approach |
 |---|---|
-| HTTP 429 hoặc lỗi từ chối do quá tải | Giảm concurrency, chờ theo exponential backoff có jitter rồi retry item bị từ chối |
-| HTTP 413 (payload quá lớn) | Giảm maxBytes, chia batch nhỏ hơn và gửi lại |
-| Lỗi mapping hoặc document không hợp lệ | Không retry vô hạn; ghi nhận nguyên nhân và chuyển item sang dead-letter queue |
-| Lỗi xác thực hoặc phân quyền | Dừng luồng ghi và sửa cấu hình quyền truy cập |
-| Timeout hoặc mất kết nối | Kết quả có thể chưa rõ; chỉ retry theo chính sách bảo đảm tính lặp an toàn |
-| Một số item lỗi trong bulk | Chỉ xử lý lại item lỗi; giữ lại kết quả thành công |
+| HTTP 429 or overload rejection error | Reduce concurrency, wait using exponential backoff with jitter, and retry rejected items |
+| HTTP 413 (payload too large) | Reduce maxBytes, split into smaller batches, and resend |
+| Mapping error or invalid document | Do not retry indefinitely; log the cause and route the item to a dead-letter queue |
+| Authentication or authorization error | Stop the write pipeline and fix access permissions |
+| Timeout or connection loss | Outcome may be unknown; retry only under a policy ensuring safe repeatability |
+| Partial item failures within a bulk | Reprocess only failed items; preserve successful results |
 
-Bulk API có thể trả về một phần thành công. Vì thế, retry toàn bộ batch khi chỉ một vài item bị từ chối sẽ gửi lại các item đã thành công, làm tăng tải và có thể tạo tác dụng phụ với thao tác không idempotent.
+The Bulk API can return partial success. Therefore, retrying the entire batch when only a few items were rejected resends already-succeeded items, increasing load and risking side effects for non-idempotent operations.
 
-Khi cần retry, hãy phân loại lỗi theo status và nội dung error của từng item. 429 thường là lỗi tạm thời có thể thử lại sau khi giảm tốc. Lỗi mapping như mapper_parsing_exception thường cần sửa dữ liệu hoặc mapping; gửi lại cùng payload sẽ tiếp tục thất bại.
+When retrying is needed, classify errors by each item's status and error body. 429 is usually a transient error that can be retried after throttling down. Mapping errors such as `mapper_parsing_exception` generally require fixing the data or mapping; resending the same payload will continue to fail.
 
-### 5.2. Exponential backoff và jitter
+### 5.2. Exponential backoff and jitter
 
-Không nên retry ngay lập tức trong một vòng lặp chặt. Nhiều client cùng retry tại một thời điểm có thể tạo ra đợt tải mới đúng lúc cụm đang phục hồi. Exponential backoff tăng thời gian chờ theo số lần thử; jitter thêm độ ngẫu nhiên để các client không đồng bộ.
+Do not retry immediately in a tight loop. Multiple clients retrying at the same instant can create a new spike of load right as the cluster is recovering. Exponential backoff increases the wait time with the retry attempt; jitter adds randomness so clients do not synchronize.
 
-Ví dụ chính sách:
+Example policy:
 
 \[
 t_n = \min(t_{\max}, t_0 \times 2^n) + \operatorname{jitter}
 \]
 
-Trong đó \(t_0\) là thời gian chờ ban đầu, \(n\) là số lần retry và \(t_{\max}\) là giới hạn thời gian chờ trước jitter. Giá trị cụ thể phải được chọn theo SLA và khả năng lưu backlog của hệ thống.
+Where \(t_0\) is the initial wait time, \(n\) is the retry attempt number, and \(t_{\max}\) is the maximum wait cap before jitter. Specific values should be chosen based on your SLA and the system's backlog capacity.
 
-Sau một đợt 429, có thể giảm một nửa concurrency, chờ backoff rồi tăng lại từ từ khi thông lượng ổn định. Đây là một dạng điều khiển thích nghi đơn giản. Cần giới hạn số lần retry và tổng thời gian retry; sau giới hạn đó, chuyển item sang luồng xử lý lỗi hoặc báo lỗi lên tầng gọi.
+After a wave of 429s, you can halve concurrency, wait through the backoff, and slowly ramp back up once throughput stabilizes. This is a simple form of adaptive control. Cap both the retry count and total retry duration; beyond that limit, route items to the error path or surface the error to the caller.
 
-### 5.3. Bảo đảm an toàn khi retry
+### 5.3. Ensuring safety on retries
 
-Timeout không luôn có nghĩa Elasticsearch chưa ghi document. Server có thể đã xử lý xong nhưng phản hồi bị mất trên đường truyền. Nếu client gửi lại, thao tác có thể được thực hiện lần thứ hai.
+A timeout does not always mean Elasticsearch failed to write the document. The server may have finished processing while the response was lost in transit. If the client resends, the operation may execute a second time.
 
-Với thao tác ghi có thể retry, nên dùng _id ổn định từ nguồn dữ liệu và chọn semantics phù hợp:
+For retryable write operations, use a stable `_id` from the data source and choose appropriate semantics:
 
-- index với _id xác định sẽ thay thế document cùng ID, phù hợp khi ghi trạng thái mới nhất của một thực thể.
-- create chỉ tạo document nếu ID chưa tồn tại; retry sau khi request trước đã thành công có thể trả lỗi xung đột 409.
-- update có script hoặc phép tăng giảm có thể không idempotent; phải thiết kế riêng để retry an toàn.
+- `index` with a specified `_id` replaces the document with the same ID, suitable when writing the latest state of an entity.
+- `create` only creates the document if the ID does not yet exist; retrying after a previous request already succeeded can return a 409 conflict error.
+- `update` with scripts or increments may not be idempotent; design it specifically to be retry-safe.
 
-Chỉ xác nhận offset hoặc message nguồn sau khi ứng dụng đã xử lý kết quả item theo chính sách đã chọn. Nếu cần bảo đảm không mất dữ liệu, hãy kết hợp retry, lưu bền vững và cơ chế xác nhận của nguồn.
+Commit source offsets or acknowledge source messages only after the application has handled item results according to the chosen policy. If zero data loss is required, combine retries, durable storage, and source acknowledgment mechanisms.
 
-## 6. Kết hợp batch, concurrency và backpressure
+## 6. Combining Batching, Concurrency, and Backpressure
 
-Một bộ điều phối bulk có thể được mô tả bằng logic sau:
+A bulk coordinator can be described with the following logic:
 
 ~~~text
 while service is running:
@@ -246,80 +246,80 @@ while service is running:
         cautiously increase concurrency
 ~~~
 
-Đây là mô tả thuật toán; khi triển khai thực tế, cần bảo đảm việc xử lý callback không làm mất permit, không xác nhận item trước khi có kết quả và không để nhiều luồng cùng retry một item.
+This is an algorithmic description; in a real implementation, ensure callback handling never leaks permits, never acknowledges items before results arrive, and never allows multiple threads to retry the same item concurrently.
 
-Có thể dùng các thư viện bulk helper của Elasticsearch Java API Client để gom thao tác, flush theo số item hoặc dung lượng và giới hạn request đồng thời. Dù dùng helper hay tự triển khai, ứng dụng vẫn cần đặt giới hạn hàng đợi, xử lý kết quả từng item, quản lý retry và xác định thời điểm xác nhận dữ liệu nguồn. Không nên giả định thư viện tự giải quyết đầy đủ chính sách backpressure của toàn bộ pipeline.
+You can use bulk helper libraries in the Elasticsearch Java API Client to group operations, flush by item count or size, and limit concurrent requests. Whether using a helper or building your own, the application still needs to enforce queue bounds, inspect per-item results, manage retries, and determine when to acknowledge source data. Do not assume a library handles the entire pipeline's backpressure policy on its own.
 
-## 7. Đọc số liệu để quyết định điều chỉnh
+## 7. Reading Metrics to Guide Tuning Decisions
 
-Theo dõi cả phía client và phía Elasticsearch. Một dashboard hữu ích nên có:
+Monitor both the client side and the Elasticsearch side. A useful dashboard should include:
 
-| Nhóm | Chỉ số nên quan sát | Ý nghĩa |
+| Group | Metrics to Watch | Meaning |
 |---|---|---|
-| Thông lượng | document/giây, MB/giây | Lượng dữ liệu thực sự được ghi |
-| Độ trễ | p50, p95, p99 của bulk request | Thời gian chờ và mức biến động |
-| Kết quả | item thành công, item lỗi theo status | Phân biệt lỗi dữ liệu với lỗi quá tải |
-| Client | queue depth, queue bytes, số request đang bay | Phát hiện backlog và mức sử dụng giới hạn |
-| Elasticsearch | write queue, rejected, indexing pressure | Phát hiện node không theo kịp |
-| Hạ tầng | CPU, heap, GC, disk I/O, network | Xác định tài nguyên đang bão hòa |
-| Index | refresh, merge, shard distribution | Phát hiện chi phí ghi và shard nóng |
+| Throughput | documents/second, MB/second | Actual volume of data written |
+| Latency | p50, p95, p99 of bulk requests | Wait time and variability |
+| Outcomes | successful items, failed items by status | Distinguishes data errors from overload errors |
+| Client | queue depth, queue bytes, in-flight requests | Detects backlog and limit utilization |
+| Elasticsearch | write queue, rejected, indexing pressure | Detects nodes falling behind |
+| Infrastructure | CPU, heap, GC, disk I/O, network | Identifies saturated resources |
+| Index | refresh, merge, shard distribution | Detects write cost and hot shards |
 
-Một vài cách đọc tình huống:
+Several ways to interpret common situations:
 
-- **Thông lượng tăng khi tăng bulk size, latency vẫn ổn định:** tiếp tục thử tăng từng bước cho đến khi thông lượng đạt plateau.
-- **Thông lượng đứng yên nhưng latency tăng:** bulk có thể đã quá lớn hoặc một tài nguyên khác đang là nút thắt.
-- **rejected hoặc HTTP 429 tăng:** giảm concurrency, kích hoạt backpressure và retry có backoff.
-- **Một node có queue cao hơn hẳn các node khác:** kiểm tra shard allocation, routing và shard nóng.
-- **Queue phía client tăng liên tục:** nguồn đang phát nhanh hơn tốc độ xử lý bền vững; cần giảm tốc producer hoặc tăng năng lực xử lý sau khi xác định đúng nút thắt.
-- **HTTP 413:** giảm dung lượng batch; tăng concurrency không giải quyết lỗi payload quá lớn.
-- **Item lỗi mapping:** sửa schema hoặc dữ liệu; không dùng retry để xử lý lỗi mang tính xác định.
+- **Throughput rises as bulk size increases while latency stays stable:** keep stepping up bulk size until throughput plateaus.
+- **Throughput stalls while latency rises:** bulk size may already be too large, or another resource is the bottleneck.
+- **`rejected` or HTTP 429 rises:** reduce concurrency, activate backpressure, and retry with backoff.
+- **One node has a much higher queue than others:** inspect shard allocation, routing, and hot shards.
+- **Client-side queue grows continuously:** the source is producing faster than sustainable processing capacity; throttle the producer or scale capacity after identifying the true bottleneck.
+- **HTTP 413:** reduce batch size; increasing concurrency will not fix payload-too-large errors.
+- **Mapping errors on items:** fix the schema or data; do not use retries to handle deterministic errors.
 
-Đừng chỉ nhìn CPU trung bình toàn cluster. Một shard hoặc một node có thể bão hòa trong khi số liệu trung bình vẫn có vẻ thấp. Cũng không nên chỉ tối ưu tốc độ ghi nếu hệ thống đồng thời phục vụ truy vấn tìm kiếm; tải đọc có thể cạnh tranh cùng tài nguyên.
+Do not look solely at cluster-wide average CPU. A single shard or node can saturate while averages still look low. Likewise, avoid optimizing write speed alone if the system concurrently serves search queries; read load competes for the same resources.
 
-## 8. Ví dụ một vòng benchmark
+## 8. Example Benchmark Cycle
 
-Giả sử một ứng dụng nhập dữ liệu đơn hàng liên tục. Bộ dữ liệu thử có document kích thước không đồng đều và được phân phối qua nhiều shard. Có thể chạy benchmark theo bảng sau:
+Suppose an application continuously ingests order data. The test dataset has variable-sized documents distributed across multiple shards. A benchmark can be run following this table:
 
-| Lượt | maxBytes | Request đồng thời | Mục đích |
+| Run | maxBytes | Concurrent Requests | Purpose |
 |---|---:|---:|---|
-| A | 1 MB | 1 | Lấy đường cơ sở |
-| B | 5 MB | 1 | Đo tác động của bulk size |
-| C | 10 MB | 1 | Kiểm tra lợi ích khi tăng batch |
-| D | 5 MB | 2 | Đo tác động của concurrency |
-| E | 5 MB | 4 | Tìm điểm bắt đầu bão hòa |
+| A | 1 MB | 1 | Establish baseline |
+| B | 5 MB | 1 | Measure effect of bulk size |
+| C | 10 MB | 1 | Check gains from larger batches |
+| D | 5 MB | 2 | Measure effect of concurrency |
+| E | 5 MB | 4 | Locate saturation onset |
 
-Các giá trị trong bảng là ví dụ cho một thử nghiệm, không phải kết quả hay cấu hình khuyến nghị cố định. Chạy mỗi lượt đủ lâu để hệ thống ổn định, dùng cùng dữ liệu và cùng điều kiện tải, đồng thời ghi lại thông lượng, p95/p99, rejection, queue, heap và disk I/O.
+The values in the table are examples for an experiment, not fixed recommendations or outcomes. Run each trial long enough for the system to stabilize, using the same data and load conditions, while recording throughput, p95/p99, rejections, queues, heap, and disk I/O.
 
-Giả sử lượt D đạt thông lượng cao hơn B và không có rejection; lượt E chỉ tăng rất ít thông lượng nhưng làm p95 tăng mạnh và rejected bắt đầu tăng. Khi đó, chọn concurrency gần mức D và tiếp tục tinh chỉnh bulk size quanh 5 MB. Nếu hàng đợi phía client vẫn tăng, cần giảm tốc producer hoặc tìm thêm nút thắt ở shard, mapping, merge hay I/O trước khi tăng concurrency tiếp.
+Suppose Run D achieves higher throughput than B with zero rejections, while Run E adds very little throughput yet spikes p95 and triggers rejections. In that case, choose concurrency near Run D and fine-tune bulk size around 5 MB. If the client queue still grows, throttle the producer or investigate bottlenecks in shards, mappings, merges, or I/O before pushing concurrency further.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-**Chỉ giới hạn số document mà không giới hạn byte.** Một batch có thể lớn bất thường khi gặp document chứa trường văn bản hoặc mảng lớn. Hãy đo payload đã serialize và đặt giới hạn byte.
+**Capping only document count without capping bytes.** A batch can grow unexpectedly large when encountering documents with large text fields or arrays. Measure the serialized payload and enforce a byte limit.
 
-**Tạo một request cho mỗi document.** Cách này dễ triển khai nhưng tạo nhiều round-trip và overhead. Gom batch phù hợp thường cải thiện hiệu quả ghi.
+**Sending one request per document.** Easy to implement, but creates excessive round-trips and overhead. Proper batching generally improves write efficiency.
 
-**Tạo vô hạn request bất đồng bộ.** Producer có thể đẩy request nhanh hơn tốc độ hoàn tất, làm tăng heap và backlog. Dùng giới hạn in-flight và hàng đợi có giới hạn.
+**Spawning unbounded asynchronous requests.** Producers can push requests faster than they complete, inflating heap and backlog. Enforce an in-flight cap and a bounded queue.
 
-**Retry toàn bộ bulk khi một item lỗi.** Việc này gửi lại item đã thành công, làm tăng tải và gây rủi ro với thao tác không idempotent. Hãy retry riêng item lỗi.
+**Retrying the entire bulk when one item fails.** This resends already-succeeded items, increases load, and poses risks for non-idempotent operations. Retry only the failed items.
 
-**Retry 429 ngay lập tức.** Nhiều client có thể tạo retry storm. Dùng exponential backoff có jitter và giảm concurrency trong thời gian cụm phục hồi.
+**Retrying 429s immediately.** Multiple clients can trigger a retry storm. Use exponential backoff with jitter and reduce concurrency while the cluster recovers.
 
-**Bỏ qua kết quả từng item.** HTTP status của request không phản ánh đầy đủ trạng thái từng thao tác. Luôn kiểm tra errors và nội dung items.
+**Ignoring per-item results.** The request HTTP status does not fully reflect each operation's outcome. Always check `errors` and the `items` array.
 
-**Dùng hàng đợi không giới hạn.** Khi Elasticsearch chậm, backlog tăng cho đến khi ứng dụng hết tài nguyên. Chọn giới hạn và chính sách rõ ràng khi hàng đợi đầy.
+**Using an unbounded queue.** When Elasticsearch slows down, the backlog grows until the application runs out of resources. Choose explicit bounds and a clear queue-full policy.
 
-**Tối ưu bằng dữ liệu thử không đại diện.** Document nhỏ, ít shard hoặc không có tải đọc có thể tạo kết quả khác xa production. Benchmark phải phản ánh kích thước, phân bố và tải thực tế.
+**Optimizing with unrepresentative test data.** Tiny documents, few shards, or missing search load can yield results far from production reality. Benchmarks must reflect real sizes, distributions, and load.
 
-## 10. Quy trình áp dụng
+## 10. Implementation Workflow
 
-1. Đo kích thước document và tốc độ phát dữ liệu thực tế.
-2. Thiết lập batch theo byte, số item và thời gian flush.
-3. Đặt concurrency thấp cùng hàng đợi đầu vào có giới hạn.
-4. Chạy benchmark, ghi thông lượng, độ trễ, rejection và tài nguyên.
-5. Tăng bulk size từng bước để tìm điểm plateau.
-6. Giữ bulk size ổn định rồi tăng concurrency từng bước.
-7. Bổ sung backpressure, retry theo item, backoff có jitter và dead-letter queue.
-8. Chạy thử khi có tải tìm kiếm đồng thời và xác minh hệ thống vẫn đáp ứng SLA.
-9. Đưa các ngưỡng, số liệu và cảnh báo vào cấu hình vận hành; tiếp tục điều chỉnh khi kích thước document hoặc tải thay đổi.
+1. Measure actual document sizes and data emission rates.
+2. Configure batching by byte size, item count, and flush interval.
+3. Set low initial concurrency alongside a bounded input queue.
+4. Run benchmarks and record throughput, latency, rejections, and resources.
+5. Increase bulk size in steps to locate the plateau.
+6. Keep bulk size steady and increase concurrency in steps.
+7. Add backpressure, per-item retries, backoff with jitter, and a dead-letter queue.
+8. Test with concurrent search load and verify the system still meets its SLA.
+9. Promote thresholds, metrics, and alerts into operational configuration; keep tuning as document sizes or traffic change.
 
-Một pipeline ghi ổn định cần duy trì ba giới hạn rõ ràng: dung lượng mỗi bulk, số bulk đang bay và lượng dữ liệu đang chờ ở client. Khi một giới hạn bị chạm, hệ thống phải giảm tốc có kiểm soát, ghi nhận nguyên nhân và tiếp tục từ trạng thái có thể phục hồi. Đó là nền tảng để tăng thông lượng mà không biến một đợt ingest lớn thành sự cố quá tải.
+A stable write pipeline maintains three clear boundaries: the size of each bulk, the number of in-flight bulks, and the volume of data waiting on the client. When any boundary is reached, the system must slow down in a controlled way, record the reason, and resume from a recoverable state. That is the foundation for scaling throughput without turning a heavy ingest burst into an overload incident.

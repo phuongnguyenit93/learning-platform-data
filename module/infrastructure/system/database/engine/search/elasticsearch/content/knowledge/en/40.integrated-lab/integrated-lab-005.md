@@ -1,95 +1,95 @@
-# Xây tìm kiếm lai từ khóa-vector và đánh giá bộ truy vấn có nhãn
+# Building Hybrid Keyword-Vector Search and Evaluating Labeled Query Sets
 
-Bài học thuộc chương **Bài thực hành tổng hợp** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn dùng Elasticsearch để lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search. Nội dung cũng thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java hoặc Spring Data Elasticsearch.
+This lesson belongs to the **Integrated Labs** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module teaches how to use Elasticsearch for indexing, full-text search, and document data analysis, from mapping, analyzers, Query DSL, and relevance scoring to aggregations and vector search. It also covers shard administration, query optimization, security, backups, and Java or Spring Data Elasticsearch integration.
 
-Trong bài lab này, bạn xây dựng một search endpoint kết hợp BM25 và approximate kNN, hợp nhất hai danh sách kết quả bằng Reciprocal Rank Fusion (RRF), rồi đánh giá chất lượng xếp hạng trên một bộ truy vấn có nhãn (query set + relevance judgments). Bài thực hành dùng catalog sản phẩm để thể hiện cả truy vấn cần khớp chính xác như mã/tên sản phẩm lẫn truy vấn diễn đạt ý định bằng ngôn ngữ tự nhiên.
+In this lab, you build a search endpoint combining BM25 and approximate kNN, fuse both ranked lists using Reciprocal Rank Fusion (RRF), and evaluate ranking quality against a labeled query set (query set + relevance judgments). The lab uses a product catalog to demonstrate both queries requiring exact matching such as product codes/names and natural-language intent queries.
 
-Mục tiêu không chỉ là làm cho hybrid query trả về kết quả. Bạn sẽ tạo một bộ dữ liệu đánh giá cố định, so sánh lexical-only, vector-only và hybrid, đọc các metric ở top K, điều chỉnh tham số dựa trên bằng chứng và lưu lại cấu hình đủ để tái lập.
+The goal is not merely getting a hybrid query to return results. You will build a fixed evaluation dataset, compare lexical-only, vector-only, and hybrid search, read metrics at top K, tune parameters based on evidence, and record a reproducible configuration.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò và giới hạn của lexical search, dense vector search và hybrid search.
-- Thiết kế mapping có text, keyword, filter fields và dense_vector.
-- Tạo document embeddings và query embeddings bằng cùng một model.
-- Chạy BM25, approximate kNN và RRF retriever.
-- Áp dụng cùng bộ lọc tenant/category/status cho cả nhánh lexical và vector.
-- Thiết kế query set đại diện và qrels có nhãn liên quan theo từng query.
-- Phân biệt binary relevance với graded relevance.
-- Đánh giá Precision@K, Recall@K, MRR và NDCG@K.
-- Dùng Elasticsearch Rank Evaluation API cho các truy vấn Query DSL được hỗ trợ.
-- Đánh giá kết quả RRF bằng cùng qrels trong test harness.
-- Tuning rank_window_size, rank_constant, k, num_candidates và query fields.
-- Tránh leakage giữa tập tuning và tập kiểm thử cuối.
-- Đưa hybrid search vào ứng dụng với logging, versioning, bảo mật và giám sát.
+- Explain the roles and limitations of lexical search, dense vector search, and hybrid search.
+- Design a mapping containing text, keyword, filter fields, and dense_vector.
+- Generate document embeddings and query embeddings using the same model.
+- Run BM25, approximate kNN, and the RRF retriever.
+- Apply identical tenant/category/status filters to both lexical and vector branches.
+- Design a representative query set and qrels with per-query relevance labels.
+- Distinguish binary relevance from graded relevance.
+- Evaluate Precision@K, Recall@K, MRR, and NDCG@K.
+- Use the Elasticsearch Rank Evaluation API for supported Query DSL queries.
+- Evaluate RRF results using the same qrels in a test harness.
+- Tune rank_window_size, rank_constant, k, num_candidates, and query fields.
+- Prevent leakage between the tuning set and the final test set.
+- Productionize hybrid search with logging, versioning, security, and monitoring.
 
-## 1. Bài toán và kiến trúc
+## 1. Problem Statement and Architecture
 
-### 1.1. Khi nào cần hybrid search?
+### 1.1. When Is Hybrid Search Needed?
 
-Lexical search dựa trên token, analyzer, term frequency và BM25. Nó phù hợp khi người dùng nhập tên, mã, model, SKU, thương hiệu hoặc thuật ngữ cần khớp rõ ràng. Ví dụ tìm đúng “MX Keys Mini” cần giữ được tín hiệu từ tên sản phẩm.
+Lexical search relies on tokens, analyzers, term frequency, and BM25. It works well when users type exact names, codes, models, SKUs, brands, or terms requiring precise matching. For example, searching "MX Keys Mini" needs strong signals from the product name.
 
-Vector search so sánh embedding của query với embedding document. Nó có thể tìm tài liệu cùng ý nghĩa dù cách diễn đạt khác nhau. Ví dụ “tai nghe dùng trên máy bay để giảm tiếng ồn” có thể tìm được sản phẩm mô tả “active noise cancellation for flights” dù query không lặp nguyên văn.
+Vector search compares the query embedding against document embeddings. It can find documents sharing the same meaning even when phrased differently. For example, "headphones used on airplanes to reduce noise" can find a product described as "active noise cancellation for flights" even without verbatim keyword overlap.
 
-Mỗi cách có điểm yếu:
+Each approach has weaknesses:
 
-| Cách tìm kiếm | Điểm mạnh | Rủi ro |
+| Search Method | Strengths | Risks |
 |---|---|---|
-| Lexical/BM25 | Khớp tên, mã, từ khóa và cụm từ cụ thể | Khó tìm khi query dùng từ đồng nghĩa hoặc diễn đạt khác |
-| Dense vector/kNN | Bắt được ý nghĩa gần nhau | Có thể bỏ sót mã chính xác, số model hoặc từ khóa hiếm |
-| Hybrid | Kết hợp exact lexical signal và semantic similarity | Cần đánh giá, kiểm soát filter và chi phí của hai nhánh |
+| Lexical/BM25 | Matches specific names, codes, keywords, and phrases | Struggles when queries use synonyms or different phrasing |
+| Dense vector/kNN | Captures semantic similarity | Can miss exact codes, model numbers, or rare keywords |
+| Hybrid | Combines exact lexical signals and semantic similarity | Requires evaluation, filter parity, and managing costs of two branches |
 
-Hybrid search chạy nhiều retriever rồi hợp nhất kết quả thành một ranking. Trong lab này, RRF kết hợp thứ hạng từ BM25 và kNN. RRF phù hợp vì hai nhánh có thang điểm khác nhau: BM25 score không cùng đơn vị với vector similarity score.
+Hybrid search executes multiple retrievers and fuses their results into a single ranking. In this lab, RRF combines rankings from BM25 and kNN. RRF works well because the two branches have incomparable score scales: BM25 scores and vector similarity scores do not share the same unit.
 
-### 1.2. Luồng xử lý
+### 1.2. Processing Flow
 
 ```mermaid
 flowchart LR
-    A["Query của người dùng"] --> B["Chuẩn hóa query và filter"]
+    A["User query"] --> B["Normalize query and filters"]
     B --> C["Embedding model"]
     B --> D["BM25 / standard retriever"]
     C --> E["kNN retriever"]
     D --> F["RRF fusion"]
     E --> F
-    F --> G["Top K kết quả"]
+    F --> G["Top K results"]
     G --> H["Search UI / API"]
     I["Query set + qrels"] --> J["Evaluation harness"]
     G --> J
     J --> K["P@K / MRR / NDCG@K"]
-    K --> L["Tuning và regression test"]
+    K --> L["Tuning and regression tests"]
 ```
 
-Hai nhánh retrieval cần dùng cùng index, cùng phạm vi tenant và cùng điều kiện nghiệp vụ. Nếu lexical chỉ tìm trong tenant hiện tại nhưng vector search tìm trên toàn bộ catalog, kết quả hợp nhất có thể làm lộ dữ liệu hoặc tạo ranking không nhất quán.
+Both retrieval branches must use the same index, same tenant scope, and same business constraints. If lexical search only scans the current tenant while vector search scans the entire catalog, fused results can leak data or yield inconsistent rankings.
 
-### 1.3. Phiên bản Elasticsearch
+### 1.3. Elasticsearch Version
 
-RRF retriever được đưa lên trạng thái generally available trong Elasticsearch 8.16. Bài lab dùng cú pháp retriever tree và dense_vector có approximate kNN. Nếu cluster đang chạy bản cũ hơn, kiểm tra feature/version compatibility; có thể chạy hai truy vấn riêng rồi hợp nhất thứ hạng ở application layer, hoặc nâng cấp cluster theo quy trình của hệ thống.
+The RRF retriever reached generally available status in Elasticsearch 8.16. This lab uses retriever tree syntax and dense_vector with approximate kNN. If your cluster runs an older version, check feature/version compatibility; you can execute two separate queries and fuse rankings in the application layer, or upgrade the cluster following system procedures.
 
-Các ví dụ mapping và REST API bên dưới dùng cú pháp phổ biến của Elasticsearch 8.16+ và tương thích với các phiên bản mới hơn có hỗ trợ retrievers. Một số chi tiết vector indexing/quantization thay đổi theo phiên bản; luôn đối chiếu đúng version đang triển khai.
+The mapping and REST API examples below use syntax common to Elasticsearch 8.16+ and remain compatible with newer versions supporting retrievers. Certain vector indexing/quantization details vary by version; always verify against the exact deployed version.
 
-## 2. Chuẩn bị corpus và embedding
+## 2. Preparing the Corpus and Embeddings
 
-### 2.1. Thiết kế document
+### 2.1. Document Design
 
-Catalog demo dùng các field:
+The demo catalog uses these fields:
 
-| Field | Mapping | Mục đích |
+| Field | Mapping | Purpose |
 |---|---|---|
-| productId | keyword | Mã sản phẩm và định danh |
-| title | text + keyword subfield | BM25 và exact sorting/filter nếu cần |
-| description | text | Nội dung full-text |
-| category | keyword | Filter nghiệp vụ |
+| productId | keyword | Product code and identifier |
+| title | text + keyword subfield | BM25 and exact sorting/filtering if needed |
+| description | text | Full-text content |
+| category | keyword | Business filter |
 | brand | keyword | Filter/facet |
-| status | keyword | Chỉ tìm sản phẩm active |
+| status | keyword | Search only active products |
 | price | scaled_float | Filter/range |
 | embedding | dense_vector | Approximate kNN |
 
-Dense vector là một mảng số có số chiều cố định. Giá trị dims phải khớp chính xác với model embedding. Không thể tạo document vector bằng model A rồi tạo query vector bằng model B, dù hai model có cùng số chiều; không gian vector của chúng không được bảo đảm tương thích.
+A dense vector is a numeric array with fixed dimensionality. The dims value must match the embedding model's output exactly. You cannot generate document vectors with model A and query vectors with model B, even if both models share the same dimensionality; their vector spaces are not guaranteed to be compatible.
 
-### 2.2. Tạo index
+### 2.2. Creating the Index
 
-Để bài lab dễ chạy trên cluster đơn node, ví dụ dùng một primary shard và không có replica. Cấu hình này chỉ dành cho môi trường thực hành; production cần shard/replica theo dung lượng, HA và workload.
+To make the lab easy to run on a single-node cluster, the example uses one primary shard and zero replicas. This configuration is only for hands-on practice; production requires shards/replicas sized for capacity, HA, and workload.
 
 ```http
 PUT /products-lab
@@ -131,13 +131,13 @@ PUT /products-lab
 }
 ```
 
-Lab cố ý dùng vector ba chiều để minh họa request nhỏ gọn. Các vector bên dưới là vector giả lập để kiểm tra wiring và hành vi truy vấn, không phải embedding ngôn ngữ có ý nghĩa. Khi dùng thật, thay chúng bằng embedding do một model duy nhất sinh ra; đặt dims theo output của model và dùng đúng cùng model/version cho document lẫn query.
+The lab intentionally uses three-dimensional vectors to keep requests compact. The vectors below are synthetic vectors to verify wiring and query behavior, not meaningful linguistic embeddings. In real deployments, replace them with embeddings produced by a single model; set dims to the model's output size and use the exact same model/version for both documents and queries.
 
-Với dữ liệu thật, cân nhắc field dense_vector với dimension thực tế (ví dụ 384, 768 hoặc 1.024 tùy model), similarity phù hợp và index options theo phiên bản. Approximate kNN cần cấu trúc vector index, làm tăng chi phí ingest và bộ nhớ/disk. Dense vector không dùng để sort hoặc aggregation như numeric field thông thường.
+With real data, configure the dense_vector field with realistic dimensions (e.g., 384, 768, or 1,024 depending on the model), appropriate similarity, and version-specific index options. Approximate kNN builds vector index structures, increasing ingest cost and memory/disk footprint. Dense vectors are not used for sorting or aggregations like regular numeric fields.
 
-### 2.3. Nạp dữ liệu demo
+### 2.3. Loading Demo Data
 
-Dữ liệu minh họa có tám sản phẩm thuộc ba nhóm ngữ nghĩa: audio, charging và computing. Vector giả lập được thiết kế để nhóm audio gần nhau, nhóm charging gần nhau và nhóm keyboard gần nhau.
+The demo dataset has eight products across three semantic groups: audio, charging, and computing. Synthetic vectors are designed so audio items cluster together, charging items cluster together, and keyboard items cluster together.
 
 ```http
 POST /products-lab/_bulk?refresh=true
@@ -159,7 +159,7 @@ POST /products-lab/_bulk?refresh=true
 {"productId":"P-008","title":"Wireless Ergonomic Keyboard","description":"Low-profile wireless keyboard designed for comfortable typing at a workstation.","category":"computing","brand":"KeyForge","status":"active","price":1790000,"embedding":[0.02,0.10,0.94]}
 ```
 
-Bulk response phải có errors=false. Nếu một item lỗi mapping, sửa mapping hoặc payload rồi nạp lại trước khi đánh giá. Kiểm tra số document và một số document mẫu:
+The bulk response must have errors=false. If an item fails mapping, fix the mapping or payload and reload before evaluating. Check document count and sample documents:
 
 ```http
 GET /products-lab/_count
@@ -181,28 +181,28 @@ GET /products-lab/_search
 }
 ```
 
-### 2.4. Quy trình embedding thực tế
+### 2.4. Production Embedding Pipeline
 
-Trong hệ thống thực, không tự điền vector thủ công:
+In a real system, never manually populate vectors:
 
-1. Chọn model embedding phù hợp ngôn ngữ và domain.
-2. Xác định văn bản đầu vào: title, description, category hoặc tổ hợp có quy tắc.
-3. Chuẩn hóa text giống nhau ở bước ingest và query.
-4. Sinh vector cho document bằng model đã chọn.
-5. Ghi vector vào field dense_vector.
-6. Khi người dùng tìm kiếm, sinh query vector bằng đúng model/version.
-7. Gửi query vector đến kNN retriever.
-8. Theo dõi model version và embedding version trong metadata của pipeline.
+1. Select an embedding model appropriate for the language and domain.
+2. Define the input text: title, description, category, or a structured combination.
+3. Apply identical text preprocessing at ingest and query time.
+4. Generate document vectors with the chosen model.
+5. Write vectors into the dense_vector field.
+6. When users search, generate query vectors using the exact same model/version.
+7. Pass the query vector to the kNN retriever.
+8. Track model version and embedding version in pipeline metadata.
 
-Nếu đổi model, dimensions hoặc preprocessing, cần tạo lại embedding và thường phải reindex vào index mới. Không trộn vector từ hai model trong cùng một field nếu chưa có một phép chuyển đổi không gian vector được kiểm chứng.
+If you change the model, dimensions, or preprocessing, regenerate embeddings and usually reindex into a new index. Never mix vectors from two models in the same field without a verified vector-space transformation.
 
-## 3. Chạy từng nhánh retrieval riêng
+## 3. Running Each Retrieval Branch Independently
 
-Trước khi hợp nhất, đo lexical và vector riêng để biết mỗi nhánh đóng góp gì. Nếu một nhánh chưa trả được ứng viên liên quan, RRF không thể tự tạo ra tài liệu bị bỏ sót.
+Before fusing, measure lexical and vector search independently to see what each branch contributes. If neither branch retrieves a relevant candidate, RRF cannot conjure the missing document on its own.
 
-### 3.1. Lexical search với BM25
+### 3.1. Lexical Search with BM25
 
-Ví dụ query người dùng: “headphones for quiet flights”. Truy vấn tìm title và description, ưu tiên title bằng boost, đồng thời lọc category và status:
+Example user query: "headphones for quiet flights". The query searches title and description, prioritizes title with a boost, and filters category and status:
 
 ```http
 POST /products-lab/_search
@@ -231,11 +231,11 @@ POST /products-lab/_search
 }
 ```
 
-BM25 dựa vào token được analyzer tạo ra. Boost title^3 làm match ở title có ảnh hưởng lớn hơn description. Filter không cộng relevance score và giúp loại kết quả sai phạm vi.
+BM25 relies on tokens produced by the analyzer. Boosting title^3 gives title matches greater impact than description matches. Filters add no relevance score and exclude out-of-scope results.
 
-### 3.2. Approximate kNN search
+### 3.2. Approximate kNN Search
 
-Query vector giả lập tương ứng với ý định tìm tai nghe cho chuyến bay. kNN lấy các document gần vector truy vấn nhất:
+The synthetic query vector corresponds to the intent of finding headphones for flights. kNN retrieves the documents closest to the query vector:
 
 ```http
 POST /products-lab/_search
@@ -258,38 +258,38 @@ POST /products-lab/_search
 }
 ```
 
-Ý nghĩa tham số:
+Parameter meanings:
 
-- field: field dense_vector cần tìm.
-- query_vector: embedding của query.
-- k: số kết quả vector cần trả về.
-- num_candidates: số ứng viên được xem xét trên mỗi shard trước khi chọn kết quả; giá trị lớn hơn có thể cải thiện recall nhưng tăng chi phí.
-- filter: điều kiện lọc áp dụng trong quá trình kNN retrieval.
+- field: the dense_vector field to search.
+- query_vector: the query embedding.
+- k: number of vector results to return.
+- num_candidates: number of candidates explored per shard before selecting results; higher values can improve recall at higher cost.
+- filter: filter conditions applied during kNN retrieval.
 
-Query vector phải có đúng ba chiều trong lab này và cùng similarity/model space với vector đã index. Trong production, số chiều thường lớn hơn và cần benchmark num_candidates theo recall, latency, shard count và tài nguyên.
+The query vector must have three dimensions in this lab and belong to the same similarity/model space as indexed vectors. In production, dimensionality is typically larger and num_candidates must be benchmarked against recall, latency, shard count, and resources.
 
-### 3.3. Vì sao phải lọc cả hai nhánh?
+### 3.3. Why Filter Both Branches?
 
-Filter category/status phải có trong lexical query và trong kNN filter. Nếu chỉ filter sau khi hợp nhất, các document ngoài phạm vi có thể chiếm chỗ trong candidate window, làm giảm số kết quả hợp lệ. Với multi-tenant, tenant filter là điều kiện bảo mật và phải được gắn ở server-side vào mọi nhánh retrieval.
+Category/status filters must appear in both the lexical query and the kNN filter. Filtering only after fusion allows out-of-scope documents to occupy slots inside the candidate window, reducing valid results. In multi-tenant environments, the tenant filter is a security boundary and must be enforced server-side in every retrieval branch.
 
-## 4. Hợp nhất BM25 và vector bằng RRF
+## 4. Fusing BM25 and Vector Results with RRF
 
-### 4.1. Vì sao không cộng trực tiếp score?
+### 4.1. Why Not Add Scores Directly?
 
-BM25 và vector similarity có phân bố score khác nhau. Cộng hai score thô với một hệ số tùy ý dễ làm một nhánh lấn át nhánh kia chỉ vì thang điểm lớn hơn.
+BM25 and vector similarity follow different score distributions. Adding raw scores with an arbitrary weight easily lets one branch dominate the other merely due to a larger numeric range.
 
-RRF chỉ dùng vị trí của document trong từng danh sách. Công thức:
+RRF uses only each document's rank position within each list. Formula:
 
 ```text
 RRF_score(document) =
   Σ 1 / (rank_constant + rank_in_retriever)
 ```
 
-Nếu document không xuất hiện trong một danh sách thì nhánh đó đóng góp 0. Document xuất hiện ở vị trí cao trong nhiều nhánh sẽ nhận tổng điểm lớn hơn.
+If a document does not appear in a list, that branch contributes 0. Documents appearing near the top across multiple branches receive a higher combined score.
 
-### 4.2. Hybrid query với RRF retriever
+### 4.2. Hybrid Query with the RRF Retriever
 
-Request dưới đây chạy standard retriever cho BM25 và kNN retriever cho vector search, sau đó hợp nhất hai danh sách:
+The request below runs a standard retriever for BM25 and a kNN retriever for vector search, then fuses both lists:
 
 ```http
 POST /products-lab/_search
@@ -345,58 +345,58 @@ POST /products-lab/_search
 }
 ```
 
-RRF cần ít nhất hai child retrievers. rank_window_size là số ứng viên lấy từ mỗi nhánh để hợp nhất và phải lớn hơn hoặc bằng size cuối. rank_constant ảnh hưởng mức đóng góp của các vị trí thấp hơn: giá trị lớn làm giảm khoảng cách điểm giữa các rank và cho kết quả ở vị trí thấp hơn ảnh hưởng tương đối nhiều hơn.
+RRF requires at least two child retrievers. rank_window_size is the number of candidates taken from each branch for fusion and must be greater than or equal to the final size. rank_constant controls how much lower-ranked positions contribute: larger values narrow score gaps between ranks and give lower-positioned results relatively greater influence.
 
-Với catalog lớn, rank_window_size lớn hơn có thể tăng khả năng tìm được tài liệu liên quan từ một nhánh, nhưng làm tăng chi phí search và merge. Không mặc định chọn 100 hoặc 1.000; hãy đo với query set.
+With large catalogs, a larger rank_window_size can improve the chance of surfacing relevant documents from one branch, but increases search and merge cost. Do not blindly default to 100 or 1,000; measure against your query set.
 
-### 4.3. Filter, sort và giới hạn của RRF
+### 4.3. Filters, Sorting, and RRF Limitations
 
-Đặt filter trong từng retriever để hai candidate sets cùng tuân theo phạm vi nghiệp vụ. RRF hiện hỗ trợ các tính năng như aggregation, highlighting, collapse và profiling; một số tùy chọn như top-level sort, scroll và rescore không được hỗ trợ trong RRF retriever. Nếu cần business ordering, hãy xác định rõ nó có phải yêu cầu relevance hay chỉ là sắp xếp sau retrieval.
+Place filters inside each retriever so both candidate sets respect the same business scope. RRF currently supports features such as aggregations, highlighting, collapse, and profiling; certain options such as top-level sort, scroll, and rescore are not supported within an RRF retriever. If business ordering is needed, determine clearly whether it is a relevance requirement or post-retrieval sorting.
 
-RRF tạo một danh sách kết quả hợp nhất, không phải phép bảo đảm mọi document tốt đều được tìm thấy. Nếu candidate generation của cả hai nhánh đều bỏ sót tài liệu đúng, cần cải thiện query, embedding, filter hoặc candidate window trước khi tuning rank_constant.
+RRF produces a unified ranked list, not a guarantee that every good document is found. If candidate generation in both branches misses the right document, improve queries, embeddings, filters, or candidate windows before tuning rank_constant.
 
-## 5. Xây bộ truy vấn có nhãn (query set và qrels)
+## 5. Building a Labeled Query Set (Query Set and Qrels)
 
-### 5.1. Bộ đánh giá cần có gì?
+### 5.1. What Does an Evaluation Set Need?
 
-Một evaluation set gồm ba phần:
+An evaluation set consists of three parts:
 
-1. **Corpus cố định:** index và phiên bản dữ liệu được dùng để chạy thử.
-2. **Query set:** các truy vấn đại diện cho nhu cầu tìm kiếm thực tế.
-3. **Qrels:** relevance judgments, tức nhãn mức độ liên quan của document đối với từng query.
+1. **Fixed corpus:** the index and data version used for experiments.
+2. **Query set:** queries representing real search needs.
+3. **Qrels:** relevance judgments, i.e., labels indicating how relevant documents are to each query.
 
-Một document có thể rất liên quan với query A nhưng không liên quan với query B. Vì vậy, nhãn phải gắn với cặp (query_id, document_id), không phải nhãn cố định trên document.
+A document can be highly relevant to query A yet irrelevant to query B. Therefore, labels must be attached to `(query_id, document_id)` pairs rather than fixed globally on documents.
 
-### 5.2. Thang nhãn graded relevance
+### 5.2. Graded Relevance Scale
 
-Lab dùng thang 0–3:
+The lab uses a 0–3 scale:
 
-| Rating | Ý nghĩa |
+| Rating | Meaning |
 |---:|---|
-| 0 | Không liên quan |
-| 1 | Có liên quan một phần hoặc là lựa chọn thay thế |
-| 2 | Phù hợp tốt với nhu cầu |
-| 3 | Rất phù hợp, đáp ứng trực tiếp |
+| 0 | Not relevant |
+| 1 | Partially relevant or an alternative option |
+| 2 | Good match for the intent |
+| 3 | Highly relevant, directly satisfies the intent |
 
-Cần viết guideline rõ cho người gán nhãn. Ví dụ với query “headphones for quiet flights”, tai nghe chống ồn chủ động có thể được gán 3; tai nghe nhét tai có chống ồn có thể 2; tai nghe studio có dây có thể 1 hoặc 2 tùy tiêu chí; loa Bluetooth là 0.
+Write clear guidelines for human labelers. For example, for "headphones for quiet flights", active noise-canceling over-ear headphones might get 3; noise-isolating earbuds might get 2; wired studio headphones might get 1 or 2 depending on criteria; a Bluetooth speaker gets 0.
 
-Không gán nhãn dựa trên thứ hạng hiện tại của search engine. Người đánh giá nên xem query và nội dung document trong điều kiện không biết document đang được BM25 hay vector trả về ở vị trí nào.
+Do not label based on the search engine's current ranking. Annotators should inspect the query and document content without knowing where BM25 or vector search currently ranks the document.
 
-### 5.3. Query set demo
+### 5.3. Demo Query Set
 
-Dùng các query sau để kiểm tra ba nhóm ý định:
+Use these queries to test three intent groups:
 
 | Query ID | Query text | Intent | Filter |
 |---|---|---|---|
-| q01 | headphones for quiet flights | Tìm tai nghe chống ồn khi đi máy bay | category=audio |
-| q02 | USB-C cable for fast charging | Tìm cáp sạc nhanh USB-C | category=charging |
-| q03 | keyboard for programming | Tìm bàn phím cho lập trình | category=computing |
+| q01 | headphones for quiet flights | Find noise-canceling headphones for flights | category=audio |
+| q02 | USB-C cable for fast charging | Find a USB-C fast charging cable | category=charging |
+| q03 | keyboard for programming | Find a keyboard for programming | category=computing |
 
-Bộ ba query này chỉ đủ cho lab cơ bản. Một evaluation set thực tế nên có hàng chục đến hàng trăm query, bao gồm exact SKU, tên thương hiệu, synonym, query ngắn/dài, typo, ngôn ngữ khác nhau, query mơ hồ, filter combinations, query không có kết quả và nhu cầu của các nhóm người dùng khác nhau.
+This trio is only enough for a basic lab. A real evaluation set should contain dozens to hundreds of queries covering exact SKUs, brand names, synonyms, short/long queries, typos, different languages, ambiguous queries, filter combinations, zero-result queries, and needs across user segments.
 
-### 5.4. Qrels demo
+### 5.4. Demo Qrels
 
-Bảng dưới đây gán rating cho các document. Trong lab, ta gán nhãn cả document không liên quan để minh họa rõ rating 0. Với tập lớn, có thể chỉ lưu các judgment đã được đánh giá; cần quyết định cách xử lý document chưa được gán nhãn trong metric.
+The table below assigns ratings to documents. In this lab, we explicitly label irrelevant documents too to illustrate rating 0. For large datasets, you can store only evaluated judgments; decide explicitly how unlabeled documents are treated in metrics.
 
 | Query | P-001 | P-002 | P-003 | P-004 | P-005 | P-006 | P-007 | P-008 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -404,32 +404,32 @@ Bảng dưới đây gán rating cho các document. Trong lab, ta gán nhãn c�
 | q02 | 0 | 0 | 0 | 0 | 3 | 2 | 0 | 0 |
 | q03 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 2 |
 
-Ví dụ q02 đánh giá cáp USB-C fast charge là 3, bộ sạc USB-C là 2 vì có liên quan đến fast charging nhưng không phải cáp; các sản phẩm audio và keyboard không liên quan đến intent này nên nhận 0. Với q01, tai nghe studio có dây chỉ nhận 1 vì đúng loại sản phẩm nhưng không có tín hiệu chống ồn/du lịch như nhu cầu chính.
+For example, q02 rates the USB-C fast charge cable as 3 and the USB-C charger as 2 because it relates to fast charging though it is not a cable; audio and keyboard products are unrelated to this intent and receive 0. For q01, wired studio headphones receive only 1 because they are the right product type but lack noise-cancellation/travel signals.
 
-### 5.5. Chất lượng và phạm vi của qrels
+### 5.5. Qrels Quality and Coverage
 
-- Dùng cùng guideline cho toàn bộ query.
-- Với query quan trọng, nên có ít nhất hai người gán nhãn độc lập và quy trình adjudication khi bất đồng.
-- Đo agreement giữa người đánh giá; điều tra các query có bất đồng cao.
-- Bảo đảm qrels có coverage ở top K của nhiều nhánh retrieval, không chỉ top kết quả hiện tại.
-- Đưa hard negatives vào tập đánh giá để kiểm tra hệ thống phân biệt các sản phẩm gần giống.
-- Version hóa query set, qrels, corpus và guideline.
-- Không thay nhãn sau khi xem kết quả của một cấu hình chỉ để làm cấu hình đó tốt hơn.
-- Giữ một test set riêng, không dùng để tune tham số.
+- Apply the same guidelines across all queries.
+- For critical queries, use at least two independent labelers and an adjudication process for disagreements.
+- Measure inter-annotator agreement; investigate queries with high disagreement.
+- Ensure qrels cover the top K of multiple retrieval branches, not just current production top results.
+- Include hard negatives in the evaluation set to verify the system distinguishes similar products.
+- Version the query set, qrels, corpus, and guidelines.
+- Never alter labels after inspecting a configuration's results just to make that configuration look better.
+- Keep a held-out test set never used for parameter tuning.
 
-## 6. Đánh giá chất lượng retrieval
+## 6. Evaluating Retrieval Quality
 
-### 6.1. Các metric quan trọng
+### 6.1. Key Metrics
 
-Không có một metric duy nhất mô tả đầy đủ chất lượng tìm kiếm. Chọn metric theo mục tiêu của sản phẩm:
+No single metric captures search quality completely. Choose metrics aligned with product goals:
 
-| Metric | Đo điều gì? | Khi hữu ích |
+| Metric | What It Measures | When Useful |
 |---|---|---|
-| Precision@K | Tỷ lệ kết quả liên quan trong top K | Người dùng muốn ít kết quả sai |
-| Recall@K | Tỷ lệ tài liệu liên quan được tìm thấy trong top K | Không muốn bỏ sót ứng viên tốt |
-| MRR@K | Vị trí của kết quả liên quan đầu tiên | Query có một đáp án chính hoặc người dùng thường chọn kết quả đầu |
-| NDCG@K | Chất lượng thứ hạng có xét mức độ liên quan | Có graded labels 0–3 và ưu tiên tài liệu rất liên quan ở đầu |
-| ERR@K | Mô hình người dùng xem lần lượt rồi dừng khi thỏa nhu cầu | Tìm một đáp án tốt, ví dụ hỏi đáp hoặc điều hướng |
+| Precision@K | Fraction of relevant results in top K | Users want few irrelevant results |
+| Recall@K | Fraction of all relevant documents found in top K | Do not want to miss good candidates |
+| MRR@K | Position of the first relevant result | Queries with one main answer or users usually pick the top result |
+| NDCG@K | Ranking quality accounting for relevance grades | Graded labels 0–3 exist and highly relevant items belong at the top |
+| ERR@K | User cascade model stopping once satisfied | Finding one good answer, such as Q&A or navigation |
 
 Precision@K:
 
@@ -443,45 +443,45 @@ Recall@K:
 R@K = relevant_documents_in_top_K / all_relevant_documents_in_qrels
 ```
 
-Reciprocal rank của một query là nghịch đảo vị trí kết quả liên quan đầu tiên. MRR là trung bình reciprocal rank của toàn bộ query:
+The reciprocal rank of a query is the inverse rank of the first relevant result. MRR is the mean reciprocal rank across all queries:
 
 ```text
 RR(q) = 1 / rank_of_first_relevant_result
 MRR = average(RR(q)) over all queries
 ```
 
-Với graded relevance, DCG tính cả rating và vị trí:
+With graded relevance, DCG accounts for both rating and position:
 
 ```text
 DCG@K = sum((2^rating_i - 1) / log2(i + 1))
 NDCG@K = DCG@K / IDCG@K
 ```
 
-IDCG là DCG lý tưởng nếu các document được sắp theo rating giảm dần. NDCG nằm trong khoảng 0–1 khi có ideal score khác 0. Một document rating 3 ở vị trí đầu đóng góp nhiều hơn rating 1; cùng document đó ở vị trí thấp sẽ bị giảm đóng góp.
+IDCG is the ideal DCG if documents were sorted by rating descending. NDCG ranges from 0 to 1 when the ideal score is nonzero. A rating-3 document at rank 1 contributes much more than a rating-1 document; placing the same document lower reduces its contribution.
 
-### 6.2. Chọn metric theo hành vi người dùng
+### 6.2. Choosing Metrics by User Behavior
 
-- Với query tìm đúng mã sản phẩm, ưu tiên MRR và Precision@1/3.
-- Với tìm kiếm khám phá danh mục, theo dõi Recall@10 và NDCG@10.
-- Với sản phẩm có mức độ phù hợp khác nhau, dùng NDCG thay cho chỉ đếm relevant/irrelevant.
-- Với query có nhiều kết quả tốt, không chỉ nhìn MRR vì metric này chỉ quan tâm kết quả liên quan đầu tiên.
-- Luôn xem metric theo từng intent, category, ngôn ngữ và nhóm tenant; điểm trung bình có thể che giấu một nhóm query bị giảm chất lượng.
+- For exact product code queries, prioritize MRR and Precision@1/3.
+- For exploratory category browsing, track Recall@10 and NDCG@10.
+- When products have varying degrees of suitability, use NDCG instead of binary relevant/irrelevant counts.
+- For queries with many good results, do not look solely at MRR because it cares only about the first relevant hit.
+- Always slice metrics by intent, category, language, and tenant group; an overall average can mask degradation in a specific query slice.
 
-### 6.3. Macro average và traffic-weighted average
+### 6.3. Macro Average vs. Traffic-Weighted Average
 
-Macro average cho mỗi query trọng số bằng nhau. Cách này giúp query hiếm nhưng quan trọng không bị chìm trong query phổ biến.
+Macro average gives every query equal weight. This prevents rare but important queries from being drowned out by popular ones.
 
-Traffic-weighted average dùng tỷ trọng truy vấn thực tế. Cách này phản ánh ảnh hưởng tổng thể đến người dùng nhưng có thể bỏ qua nhóm nhỏ có nhu cầu quan trọng.
+Traffic-weighted average weights queries by real search volume. This reflects overall user impact but can overlook smaller high-value query segments.
 
-Báo cáo nên có cả điểm tổng hợp và breakdown theo nhóm query. Không đổi cách tính trung bình giữa baseline và candidate.
+Reports should include both aggregate scores and per-query-group breakdowns. Never change the averaging method between baseline and candidate runs.
 
-## 7. Dùng Elasticsearch Rank Evaluation API
+## 7. Using the Elasticsearch Rank Evaluation API
 
-### 7.1. API cần query set và ratings
+### 7.1. The API Needs a Query Set and Ratings
 
-Rank Evaluation API nhận một danh sách search request, mỗi request có ID, query và danh sách document ratings. API có thể tính Precision, Recall, Mean Reciprocal Rank, DCG/NDCG và Expected Reciprocal Rank.
+The Rank Evaluation API accepts a list of search requests, each with an ID, query, and document ratings list. It can compute Precision, Recall, Mean Reciprocal Rank, DCG/NDCG, and Expected Reciprocal Rank.
 
-Ví dụ đánh giá BM25 cho query q01 bằng NDCG@5:
+Example evaluating BM25 for query q01 with NDCG@5:
 
 ```http
 POST /products-lab/_rank_eval
@@ -529,11 +529,11 @@ POST /products-lab/_rank_eval
 }
 ```
 
-Trong qrels thực tế, thêm một request cho mỗi query và ratings tương ứng. Có thể gọi API riêng cho Precision, Recall, MRR hoặc DCG normalized; giữ nguyên query set, ratings và K khi so sánh.
+In real qrels, add one request per query with its corresponding ratings. You can invoke the API separately for Precision, Recall, MRR, or normalized DCG; keep query set, ratings, and K identical across comparisons.
 
-### 7.2. Đánh giá vector-only bằng Query DSL
+### 7.2. Evaluating Vector-Only via Query DSL
 
-Nếu cần đo nhánh vector riêng, có thể dùng kNN query trong Query DSL nếu phiên bản đang triển khai hỗ trợ dạng query này. Ví dụ:
+To measure the vector branch alone, you can use a kNN query inside Query DSL if your deployed version supports that query form. Example:
 
 ```http
 POST /products-lab/_rank_eval
@@ -581,42 +581,42 @@ POST /products-lab/_rank_eval
 }
 ```
 
-Nếu phiên bản cụ thể không chấp nhận knn query trong request của Rank Evaluation API, chạy truy vấn vector qua _search rồi tính metric ở test harness. Luôn xác minh API với đúng Elasticsearch version trước khi đưa vào CI.
+If a specific version does not accept a knn query inside Rank Evaluation API requests, execute vector queries via _search and compute metrics in the test harness. Always verify the API against your exact Elasticsearch version before adding it to CI.
 
-### 7.3. Giới hạn khi đánh giá RRF
+### 7.3. Limitations When Evaluating RRF
 
-Rank Evaluation API hiện mô tả phần request bằng Query DSL query và size; schema request không cung cấp retriever tree để truyền trực tiếp RRF retriever. Vì vậy, không đặt nguyên object retriever.rrf vào request của _rank_eval rồi giả định API sẽ đánh giá nó.
+The Rank Evaluation API currently describes its request section with Query DSL query and size; the request schema does not expose a retriever tree to pass an RRF retriever directly. Therefore, do not paste a retriever.rrf object into a `_rank_eval` request and assume the API will evaluate it.
 
-Để đánh giá hybrid ranking, dùng cùng qrels nhưng:
+To evaluate hybrid ranking, use the same qrels but:
 
-1. Gửi từng query đến _search với RRF retriever.
-2. Lấy danh sách document ID theo thứ tự trả về.
-3. Ghép document ID với rating theo query ID.
-4. Tính P@K, Recall@K, MRR@K và NDCG@K trong test harness.
-5. Tổng hợp macro/traffic-weighted và breakdown theo intent.
-6. Lưu response ID, query version, qrels version, index version và tham số RRF.
+1. Send each query to `_search` with the RRF retriever.
+2. Collect the ordered list of returned document IDs.
+3. Join document IDs with ratings by query ID.
+4. Compute P@K, Recall@K, MRR@K, and NDCG@K in the test harness.
+5. Aggregate macro/traffic-weighted averages and slice by intent.
+6. Record response IDs, query version, qrels version, index version, and RRF parameters.
 
-Cách này đánh giá đúng thứ hạng RRF cuối cùng, thay vì chỉ đánh giá một nhánh con.
+This evaluates the true final RRF ranking rather than evaluating only a sub-branch.
 
-### 7.4. Đọc response của Rank Evaluation
+### 7.4. Reading the Rank Evaluation Response
 
-Response gồm metric_score tổng, details theo từng query, thời gian thực thi, hits kèm rating, unrated_docs và failures.
+The response includes overall metric_score, per-query details, execution timing, hits with ratings, unrated_docs, and failures.
 
-- metric_score: điểm tổng của metric đang chạy.
-- details: breakdown theo request ID.
-- hits: document đã trả về và rating tương ứng.
-- unrated_docs: document xuất hiện trong kết quả nhưng chưa có judgment.
-- failures: lỗi khi chạy một request cụ thể.
+- metric_score: overall score of the metric being run.
+- details: breakdown per request ID.
+- hits: returned documents and their corresponding ratings.
+- unrated_docs: documents appearing in results without a judgment yet.
+- failures: errors encountered while running a specific request.
 
-Nếu unrated_docs nhiều, qrels chưa bao phủ đủ candidate pool. Đừng vội kết luận hệ thống trả kết quả không liên quan; hãy bổ sung đánh giá cho các document chưa có nhãn.
+If unrated_docs is high, qrels do not sufficiently cover the candidate pool. Do not prematurely conclude the system returns irrelevant results; add judgments for unrated documents.
 
-Mặc định ignore_unlabeled=false khiến document chưa được gán nhãn được tính như không liên quan trong metric Precision. Nếu đặt true, document chưa có judgment sẽ bị bỏ qua khỏi phép tính. Chọn một policy và ghi vào report; không đổi policy giữa các lần chạy.
+By default, ignore_unlabeled=false counts unlabeled documents as irrelevant in Precision metrics. If set to true, unlabeled documents are excluded from the calculation. Pick one policy and document it in reports; do not switch policies between runs.
 
-## 8. Test harness cho kết quả RRF
+## 8. Test Harness for RRF Results
 
-### 8.1. Cấu trúc dữ liệu đánh giá
+### 8.1. Evaluation Data Structure
 
-Có thể lưu query set dạng JSON:
+You can store the query set as JSON:
 
 ```json
 {
@@ -675,11 +675,11 @@ Có thể lưu query set dạng JSON:
 }
 ```
 
-Không đưa queryVector vào file public nếu vector được tạo bởi inference endpoint có chi phí hoặc dữ liệu nhạy cảm; có thể lưu text query và tạo vector trong bước chạy test. Dù lưu cách nào, phải version hóa model và preprocessing.
+Do not commit queryVector to public files if vectors come from a costly inference endpoint or sensitive data; you can store query text and generate vectors during test execution. Either way, version the model and preprocessing.
 
-### 8.2. Tính metric từ ranking
+### 8.2. Computing Metrics from Rankings
 
-Test harness nhận rankedIds là danh sách document ID theo thứ tự từ hybrid _search và ratings là map document ID sang grade. Ví dụ JavaScript:
+The test harness takes rankedIds as the ordered list of document IDs from hybrid `_search` and ratings as a map from document ID to grade. JavaScript example:
 
 ```javascript
 function precisionAtK(rankedIds, ratings, k) {
@@ -723,19 +723,19 @@ function ndcgAtK(rankedIds, ratings, k) {
 }
 ```
 
-Đoạn code giả định qrels đã gán nhãn đầy đủ cho corpus được xét; rating vắng mặt được coi là 0. Nếu qrels không đầy đủ, hãy dùng một policy unjudged rõ ràng hoặc bổ sung labels trước khi so sánh.
+This snippet assumes qrels have fully labeled the evaluated corpus; missing ratings default to 0. If qrels are incomplete, adopt an explicit unjudged policy or add labels before comparing.
 
-### 8.3. Chạy cùng một query set cho ba phương án
+### 8.3. Running the Same Query Set Across Three Methods
 
-Với từng query, chạy:
+For each query, run:
 
-- Lexical-only: standard retriever hoặc BM25 query.
+- Lexical-only: standard retriever or BM25 query.
 - Vector-only: kNN retriever.
-- Hybrid: RRF gồm standard + kNN.
+- Hybrid: RRF combining standard + kNN.
 
-Giữ nguyên filters, query text, query vector, candidate size và index snapshot. Lưu top 10 ID và score của mỗi phương án. Sau đó tính cùng metric cho cả ba.
+Keep filters, query text, query vectors, candidate sizes, and index snapshot identical. Record top 10 IDs and scores for each method, then compute the same metrics for all three.
 
-Bảng report mẫu:
+Sample report table:
 
 | Query | Method | P@5 | Recall@5 | MRR@5 | NDCG@5 |
 |---|---|---:|---:|---:|---:|
@@ -746,159 +746,159 @@ Bảng report mẫu:
 | q02 | kNN | 0.60 | 1.00 | 1.00 | 0.90 |
 | q02 | RRF | 0.60 | 1.00 | 1.00 | 0.94 |
 
-Các số trên chỉ minh họa cách trình bày, không phải kết quả chạy trên cluster. Kết quả thật phụ thuộc corpus, model embedding, analyzer, query và qrels.
+The numbers above only illustrate presentation format, not actual cluster measurements. Actual results depend on corpus, embedding model, analyzer, queries, and qrels.
 
-## 9. Tuning hybrid search có kiểm soát
+## 9. Controlled Tuning of Hybrid Search
 
-### 9.1. Kiểm tra candidate recall trước
+### 9.1. Check Candidate Recall First
 
-RRF chỉ hợp nhất các document được ít nhất một nhánh đưa vào candidate list. Nếu tài liệu liên quan không xuất hiện trong top candidates của BM25 lẫn kNN, thay rank_constant sẽ không giúp.
+RRF only fuses documents brought into a candidate list by at least one branch. If relevant documents appear in neither BM25 nor kNN top candidates, changing rank_constant will not help.
 
-Trước khi tuning RRF:
+Before tuning RRF:
 
-1. Đo Recall@K của BM25.
-2. Đo Recall@K của kNN.
-3. Kiểm tra filter và tenant scope.
-4. Tăng num_candidates theo từng mức và đo recall/latency.
-5. Kiểm tra model embedding và text preprocessing.
-6. Chỉ sau đó mới tune RRF.
+1. Measure Recall@K for BM25.
+2. Measure Recall@K for kNN.
+3. Verify filters and tenant scoping.
+4. Increase num_candidates stepwise and measure recall/latency.
+5. Check the embedding model and text preprocessing.
+6. Only then tune RRF.
 
-### 9.2. Tham số cần thử
+### 9.2. Parameters to Experiment With
 
-| Tham số | Tác động | Cách thử |
+| Parameter | Effect | How to Test |
 |---|---|---|
-| BM25 fields/boost | Thay đổi lexical candidate/ranking | title^2, title^3, description, synonyms |
-| k | Số kết quả vector mục tiêu | 5, 10, 20 |
-| num_candidates | Candidate exploration trên mỗi shard | 20, 50, 100 |
-| rank_window_size | Số ứng viên mỗi nhánh đưa vào fusion | 10, 20, 50 |
-| rank_constant | Mức ảnh hưởng của vị trí thấp hơn | 20, 40, 60 |
-| embedding model | Không gian semantic | So sánh trên dev set có cùng qrels |
-| filter | Tập document được phép tìm | Xác minh cùng điều kiện ở cả hai nhánh |
+| BM25 fields/boost | Changes lexical candidates/ranking | title^2, title^3, description, synonyms |
+| k | Target vector result count | 5, 10, 20 |
+| num_candidates | Per-shard candidate exploration | 20, 50, 100 |
+| rank_window_size | Candidates per branch fed into fusion | 10, 20, 50 |
+| rank_constant | Weight given to lower ranks | 20, 40, 60 |
+| embedding model | Semantic space | Compare on dev set with fixed qrels |
+| filter | Permitted document set | Verify identical conditions on both branches |
 
-Không thay nhiều tham số cùng lúc. Chạy một ma trận thử nghiệm có kiểm soát, lưu config và so sánh với baseline.
+Do not change multiple parameters simultaneously. Run a controlled experiment matrix, save configs, and compare against baseline.
 
-### 9.3. Quy trình train/dev/test
+### 9.3. Train/Dev/Test Workflow
 
-Chia query set theo mục đích:
+Split the query set by purpose:
 
-- Dev/tuning set: dùng điều chỉnh field boost, k, num_candidates, rank_window_size và rank_constant.
-- Test set: chỉ chạy sau khi đã chốt cấu hình; không dùng để tune.
-- Regression set: tập query ổn định chạy mỗi lần thay đổi mapping, analyzer, model hoặc query template.
+- Dev/tuning set: used to adjust field boosts, k, num_candidates, rank_window_size, and rank_constant.
+- Test set: run only after finalizing configuration; never used for tuning.
+- Regression set: stable query suite run on every mapping, analyzer, model, or query template change.
 
-Nếu cùng một user intent hoặc các query paraphrase gần như nhau xuất hiện ở cả dev và test, kết quả test có thể lạc quan. Chia theo intent/session/topic khi cần để giảm leakage.
+If the same user intent or near-paraphrase queries appear in both dev and test, test results can become overly optimistic. Split by intent/session/topic when necessary to reduce leakage.
 
-### 9.4. Chấp nhận thay đổi dựa trên trade-off
+### 9.4. Accepting Changes Based on Trade-Offs
 
-Không chỉ chọn cấu hình có NDCG cao nhất. Xem thêm:
+Do not simply pick the configuration with the highest NDCG. Also inspect:
 
 - p50/p95/p99 latency.
-- CPU, heap, vector memory và disk.
+- CPU, heap, vector memory, and disk.
 - Query throughput.
 - Candidate recall.
-- Error rate và timeout.
-- Chất lượng theo nhóm query.
-- Ảnh hưởng đến tenant lớn/nhỏ và query hiếm.
+- Error rate and timeouts.
+- Quality across query slices.
+- Impact on large/small tenants and rare queries.
 
-Một cấu hình tăng NDCG@10 rất nhỏ nhưng tăng gấp đôi p99 có thể không phù hợp SLA. Đặt ngưỡng chấp nhận trước khi chạy.
+A configuration that nudges NDCG@10 slightly upward while doubling p99 latency may violate SLAs. Set acceptance thresholds before running experiments.
 
 ## 10. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| kNN trả lỗi dimension mismatch | Query vector khác dims mapping | Kiểm tra model output và mapping dims |
-| Vector branch trả kết quả khó hiểu | Model/preprocessing không nhất quán | Dùng cùng model/version cho document và query |
-| BM25 tốt nhưng hybrid giảm | Candidate window hoặc RRF parameter chưa phù hợp | Xem top candidates từng nhánh, tune window/constant |
-| Hybrid không tìm được tài liệu đúng | Cả hai nhánh đều bỏ sót candidate | Cải thiện lexical fields, model hoặc num_candidates |
-| Query có kết quả ngoài tenant | Filter chỉ áp dụng một nhánh | Gắn tenant filter server-side ở mọi retriever |
-| RRF query bị từ chối sort/scroll | Tùy chọn không được RRF hỗ trợ | Bỏ sort/scroll hoặc thiết kế bước xử lý khác |
-| NDCG thay đổi mạnh giữa lần chạy | Corpus/qrels/model/index thay đổi | Version hóa dữ liệu và đóng băng test snapshot |
-| Rank eval có unrated_docs nhiều | Qrels coverage thấp | Bổ sung judgment và mở rộng pool candidate |
-| Precision cao nhưng Recall thấp | Candidate set quá hẹp hoặc query quá chặt | Tăng candidate window, kiểm tra filter |
-| Latency vector tăng | num_candidates/k lớn hoặc vector index tốn tài nguyên | Đo trade-off và xem xét index options |
+| kNN returns dimension mismatch error | Query vector differs from mapping dims | Check model output and mapping dims |
+| Vector branch returns confusing results | Inconsistent model/preprocessing | Use identical model/version for docs and queries |
+| BM25 is good but hybrid drops | Candidate window or RRF parameter mismatch | Inspect top candidates per branch, tune window/constant |
+| Hybrid misses right document | Both branches missed the candidate | Improve lexical fields, model, or num_candidates |
+| Query returns cross-tenant results | Filter applied to only one branch | Enforce server-side tenant filter in every retriever |
+| RRF query rejects sort/scroll | Option unsupported by RRF | Remove sort/scroll or handle in another step |
+| NDCG fluctuates wildly across runs | Corpus/qrels/model/index changed | Version data and freeze test snapshots |
+| Rank eval reports many unrated_docs | Low qrels coverage | Add judgments and broaden candidate pools |
+| High Precision but low Recall | Candidate set too narrow or query too strict | Increase candidate window, check filters |
+| Vector latency spikes | Large num_candidates/k or heavy vector index | Measure trade-offs and review index options |
 
-## 11. Bảo mật và vận hành
+## 11. Security and Operations
 
-- Sinh tenant filter từ identity đã xác thực ở server; không tin tenant ID tùy ý từ request.
-- Không cho client gửi trực tiếp retriever tree hoặc raw Query DSL không giới hạn.
-- Allowlist field được search, filter và boost.
-- Giới hạn k, num_candidates, rank_window_size, size và timeout.
-- Bảo vệ embedding endpoint bằng credential riêng và quota.
-- Không log query hoặc embedding có thể chứa dữ liệu nhạy cảm nếu chưa có chính sách.
-- Ghi model ID, model version, index version, query template version và qrels version.
-- Có fallback lexical khi embedding service tạm thời không khả dụng.
-- Theo dõi latency theo từng nhánh, số candidate, empty result, timeout và lỗi inference.
-- Khi đổi model hoặc dimensions, tạo index mới và reindex; không trộn vector version trong cùng field.
-- Có regression suite để ngăn thay đổi analyzer hoặc mapping làm giảm search relevance.
+- Derive tenant filters from server-verified identity; never trust arbitrary tenant IDs from requests.
+- Do not allow clients to send retriever trees or unrestricted raw Query DSL directly.
+- Allowlist searchable, filterable, and boostable fields.
+- Bound k, num_candidates, rank_window_size, size, and timeouts.
+- Protect the embedding endpoint with dedicated credentials and quotas.
+- Do not log queries or embeddings containing sensitive data without an approved policy.
+- Record model ID, model version, index version, query template version, and qrels version.
+- Provide a lexical fallback when the embedding service is temporarily unavailable.
+- Monitor per-branch latency, candidate counts, empty results, timeouts, and inference errors.
+- When changing models or dimensions, create a new index and reindex; never mix vector versions in the same field.
+- Maintain a regression suite to catch analyzer or mapping changes that degrade search relevance.
 
-## 12. Bài lab end-to-end
+## 12. End-to-End Lab Execution
 
-Thực hiện theo trình tự:
+Follow this sequence:
 
-1. Tạo index products-lab với text, keyword, filter fields và dense_vector.
-2. Nạp tám document demo, xác nhận Bulk response không có item error.
-3. Chạy lexical-only cho q01, q02 và q03; lưu top 5 IDs.
-4. Chạy vector-only với query vector tương ứng; lưu top 5 IDs.
-5. Chạy RRF với hai retriever và cùng filter; lưu top 5 IDs.
-6. Tạo query set và qrels theo bảng ở mục 5.
-7. Chạy Rank Evaluation API cho lexical baseline bằng NDCG@5.
-8. Chạy Rank Evaluation API cho vector Query DSL nếu version hỗ trợ; nếu không, tính metric trong harness.
-9. Tính P@5, Recall@5, MRR@5 và NDCG@5 cho kết quả RRF.
-10. So sánh từng query và macro average của ba phương án.
-11. Thay rank_window_size và rank_constant theo ma trận thử nghiệm.
-12. Tăng num_candidates và đo candidate recall cùng latency.
-13. Chọn cấu hình trên dev set, sau đó đánh giá một lần trên test set.
-14. Lưu query set, qrels, model version, mapping, config và report.
-15. Viết kết luận nêu metric tăng/giảm, chi phí latency và các nhóm query bị ảnh hưởng.
+1. Create the `products-lab` index with text, keyword, filter fields, and `dense_vector`.
+2. Load the eight demo documents and confirm the Bulk response has zero item errors.
+3. Run lexical-only for q01, q02, and q03; save top 5 IDs.
+4. Run vector-only with matching query vectors; save top 5 IDs.
+5. Run RRF with both retrievers and identical filters; save top 5 IDs.
+6. Build the query set and qrels per the tables in Section 5.
+7. Run the Rank Evaluation API for the lexical baseline using NDCG@5.
+8. Run the Rank Evaluation API for vector Query DSL if supported by your version; otherwise compute metrics in the harness.
+9. Compute P@5, Recall@5, MRR@5, and NDCG@5 for RRF results.
+10. Compare per-query metrics and macro averages across all three methods.
+11. Vary `rank_window_size` and `rank_constant` across an experiment matrix.
+12. Increase `num_candidates` and measure candidate recall alongside latency.
+13. Select the configuration on the dev set, then evaluate once on the test set.
+14. Save the query set, qrels, model version, mapping, config, and report.
+15. Write a conclusion summarizing metric gains/losses, latency cost, and affected query slices.
 
-### Kết quả mong đợi
+### Expected Deliverables
 
-Một bài lab hoàn tất cần có:
+A completed lab should include:
 
-- Index mapping và dữ liệu có embedding.
-- Ba truy vấn có nhãn và qrels versioned.
-- Kết quả lexical-only, vector-only và hybrid cho cùng query set.
-- Report metric P@5, Recall@5, MRR@5, NDCG@5.
-- Cấu hình RRF đã chọn cùng lý do.
-- Danh sách query bị giảm relevance và hướng xử lý.
-- Mô tả giới hạn của vector demo và kế hoạch thay bằng embedding model thực tế.
+- Index mapping and dataset with embeddings.
+- Three labeled queries and versioned qrels.
+- Lexical-only, vector-only, and hybrid results for the same query set.
+- Metric report showing P@5, Recall@5, MRR@5, and NDCG@5.
+- Selected RRF configuration with rationale.
+- List of queries with degraded relevance and remediation plan.
+- Description of synthetic vector limitations and plan for substituting a real embedding model.
 
-## 13. Checklist production
+## 13. Production Checklist
 
-- [ ] Lexical fields, analyzer và boosts đã phản ánh ngôn ngữ/nghiệp vụ.
-- [ ] Document và query embedding dùng cùng model/version/preprocessing.
-- [ ] Dense vector dimensions và similarity được xác minh.
-- [ ] Vector index options được chọn theo version và workload.
-- [ ] Filter tenant/status/category được áp dụng cho mọi retriever.
-- [ ] BM25 và kNN đã được benchmark riêng.
-- [ ] RRF rank_window_size, rank_constant và size có căn cứ đo.
-- [ ] Query set đại diện và qrels có guideline rõ.
-- [ ] Có graded labels cho query cần đánh giá mức độ phù hợp.
-- [ ] Qrels coverage được theo dõi; unrated_docs không bị hiểu nhầm.
-- [ ] Dev/test split tránh leakage.
-- [ ] P@K, Recall@K, MRR và NDCG được chọn theo user intent.
-- [ ] Regression test chạy khi thay mapping, analyzer, model hoặc query template.
-- [ ] Có giới hạn request, timeout, fallback và authorization.
-- [ ] Có dashboard theo dõi latency từng nhánh, errors, candidate size và quality drift.
+- [ ] Lexical fields, analyzers, and boosts reflect language and business domain.
+- [ ] Document and query embeddings use the same model/version/preprocessing.
+- [ ] Dense vector dimensions and similarity are verified.
+- [ ] Vector index options are chosen for your version and workload.
+- [ ] Tenant/status/category filters are applied to every retriever.
+- [ ] BM25 and kNN have been benchmarked independently.
+- [ ] RRF rank_window_size, rank_constant, and size are backed by measurements.
+- [ ] Query set is representative and qrels have clear guidelines.
+- [ ] Graded labels exist where degrees of relevance matter.
+- [ ] Qrels coverage is tracked; unrated_docs are not misinterpreted.
+- [ ] Dev/test split prevents leakage.
+- [ ] P@K, Recall@K, MRR, and NDCG are selected per user intent.
+- [ ] Regression tests run on mapping, analyzer, model, or query template changes.
+- [ ] Request limits, timeouts, fallback, and authorization are enforced.
+- [ ] Dashboards monitor per-branch latency, errors, candidate sizes, and quality drift.
 
-## 14. Câu hỏi ôn tập
+## 14. Review Questions
 
-1. Lexical search và dense vector search khác nhau ở cách biểu diễn relevance nào?
-2. Vì sao BM25 score không nên cộng trực tiếp với cosine similarity score?
-3. RRF dùng rank position để hợp nhất kết quả ra sao?
-4. rank_window_size ảnh hưởng recall và latency thế nào?
-5. num_candidates khác k ở điểm nào?
-6. Vì sao query/document embedding phải cùng model và preprocessing?
-7. Qrels khác query set như thế nào?
-8. Khi nào dùng graded relevance thay cho binary relevance?
-9. Precision@K và Recall@K trả lời hai câu hỏi nào?
-10. MRR có hạn chế gì khi query có nhiều kết quả liên quan?
-11. NDCG tính vị trí và grade của document ra sao?
-12. Vì sao không đánh giá hybrid RRF chỉ bằng Rank Evaluation API query đơn?
-13. Unrated document được tính thế nào khi ignore_unlabeled=false?
-14. Vì sao cần tách dev set và test set theo intent/session?
-15. Khi nào nên fallback sang lexical-only?
+1. How do lexical search and dense vector search differ in representing relevance?
+2. Why should BM25 scores not be added directly to cosine similarity scores?
+3. How does RRF use rank positions to combine results?
+4. How does `rank_window_size` affect recall and latency?
+5. How does `num_candidates` differ from `k`?
+6. Why must query and document embeddings use the same model and preprocessing?
+7. How do qrels differ from a query set?
+8. When should graded relevance be used instead of binary relevance?
+9. Which two questions do Precision@K and Recall@K answer?
+10. What limitation does MRR have when a query has multiple relevant results?
+11. How does NDCG account for both position and document grade?
+12. Why can hybrid RRF not be evaluated directly using a single Query DSL Rank Evaluation API request?
+13. How are unrated documents treated when `ignore_unlabeled=false`?
+14. Why should dev and test sets be split by intent/session?
+15. When should the system fall back to lexical-only?
 
-## 15. Tài liệu tham khảo
+## 15. References
 
 - [Elastic — Hybrid search](https://www.elastic.co/docs/solutions/search/hybrid-search)
 - [Elastic — Reciprocal rank fusion](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/reciprocal-rank-fusion)
@@ -910,6 +910,4 @@ Một bài lab hoàn tất cần có:
 - [Elastic — Rank evaluation API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-rank-eval)
 - [Elastic — Retrievers](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/retrievers)
 
-Hybrid search tạo một ranking tốt hơn khi lexical và semantic retrieval bổ sung cho nhau. Query set có nhãn cho biết sự cải thiện đó có thực sự phục vụ nhu cầu người dùng hay chỉ làm đẹp một vài ví dụ. Khi giữ cố định corpus, qrels, model version và query profile, rồi so sánh BM25, kNN và RRF bằng metric top-K, nhóm phát triển có thể tune có căn cứ và phát hiện regression trước khi đưa thay đổi vào production.
-
-
+Hybrid search achieves a better ranking when lexical and semantic retrieval complement each other. Labeled query sets verify whether those improvements genuinely serve user needs rather than merely polishing a handful of examples. By holding the corpus, qrels, model version, and query profile fixed, then comparing BM25, kNN, and RRF using top-K metrics, engineering teams can tune with evidence and catch regressions before shipping changes to production.

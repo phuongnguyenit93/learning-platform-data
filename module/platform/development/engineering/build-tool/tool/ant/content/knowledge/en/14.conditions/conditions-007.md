@@ -1,120 +1,120 @@
-# Thu thập tham số bằng input và thiết kế chế độ không tương tác
+# Collecting Parameters with `input` and Designing Non-Interactive Mode
 
-Một build Ant đôi khi cần người chạy cung cấp thông tin trước khi thực hiện công việc: chọn môi trường triển khai, chọn biến thể đóng gói, xác nhận một thao tác hoặc nhập đường dẫn đầu vào. Với người chạy Ant trực tiếp trong terminal, task input có thể hiển thị câu hỏi và nhận câu trả lời. Nhưng khi build chạy trong CI, script theo lịch hoặc máy chủ không có người tương tác, việc chờ nhập liệu có thể khiến job bị treo hoặc thất bại.
+An Ant build sometimes needs the runner to supply information before performing work: choosing a deployment environment, choosing a packaging variant, confirming an operation, or entering an input path. For someone running Ant directly in a terminal, the `input` task can display a prompt and receive an answer. However, when the build runs in CI, scheduled scripts, or a headless server without an interactive user, waiting for input can cause the job to hang or fail.
 
-Thiết kế tốt cần phân biệt hai cách vận hành:
+Good design distinguishes two operating modes:
 
-- **Chế độ tương tác:** hỏi người dùng khi thật sự cần một quyết định hoặc giá trị.
-- **Chế độ không tương tác:** nhận tất cả tham số từ dòng lệnh, property file hoặc cấu hình môi trường; xác thực chúng trước khi chạy các bước quan trọng.
+- **Interactive mode:** prompt the user when a decision or value is genuinely needed.
+- **Non-interactive mode:** receive all parameters from the command line, property files, or environment configuration; validate them before running important steps.
 
-Ant hỗ trợ task input để thu thập dữ liệu và các cơ chế property, condition, fail, if/unless để kiểm tra và điều khiển luồng build. Khi kết hợp đúng, cùng một build file có thể phục vụ cả máy phát triển lẫn pipeline tự động.
+Ant supports the `input` task for collecting data and the `property`, `condition`, `fail`, and `if`/`unless` mechanisms for validating and controlling build flow. When combined properly, the same build file can serve both developer machines and automated pipelines.
 
-## 1. Thu thập dữ liệu từ terminal bằng task input
+## 1. Collecting Data from the Terminal with the `input` Task
 
-### 1.1. Cú pháp cơ bản
+### 1.1. Basic Syntax
 
-Task input hiển thị một thông điệp và lưu câu trả lời vào một property:
+The `input` task displays a message and stores the answer in a property:
 
 ~~~xml
 <target name="choose-environment">
-    <input message="Nhap moi truong (dev/staging/prod):"
+    <input message="Enter environment (dev/staging/prod):"
            addproperty="deploy.environment" />
     <echo message="Selected environment: ${deploy.environment}" />
 </target>
 ~~~
 
-Khi chạy target trong terminal tương tác:
+When running the target in an interactive terminal:
 
 ~~~text
 ant choose-environment
 ~~~
 
-Ant hiển thị câu hỏi, chờ người chạy nhập giá trị rồi gán giá trị đó cho property deploy.environment. Target tiếp theo có thể dùng property này để chọn cấu hình hoặc quyết định bước build.
+Ant displays the prompt, waits for the runner to enter a value, and assigns that value to the `deploy.environment` property. Subsequent targets can use this property to select configuration or decide build steps.
 
-Các thuộc tính chính của task input:
+Main attributes of the `input` task:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| message | Nội dung câu hỏi hiển thị cho người chạy |
-| addproperty | Tên property nhận câu trả lời |
-| validargs | Danh sách các giá trị được phép, phân tách bằng dấu phẩy |
+| `message` | Prompt text displayed to the runner |
+| `addproperty` | Name of the property that receives the answer |
+| `validargs` | Comma-separated list of allowed values |
 
-Tên property nên mô tả rõ dữ liệu cần nhận, chẳng hạn deploy.environment, package.variant hoặc test.profile. Tránh tên quá chung như answer hoặc value khi build có nhiều câu hỏi.
+Property names should clearly describe the data being collected, such as `deploy.environment`, `package.variant`, or `test.profile`. Avoid overly generic names like `answer` or `value` when the build has multiple prompts.
 
-### 1.2. Giới hạn câu trả lời bằng validargs
+### 1.2. Restricting Answers with `validargs`
 
-Nếu câu trả lời chỉ được phép nằm trong một tập giá trị, hãy khai báo validargs:
+If the answer is only allowed to be within a specific set of values, declare `validargs`:
 
 ~~~xml
 <target name="choose-environment">
-    <input message="Chon moi truong (dev/staging/prod):"
+    <input message="Choose environment (dev/staging/prod):"
            addproperty="deploy.environment"
            validargs="dev,staging,prod" />
 </target>
 ~~~
 
-Người chạy chỉ được nhập một trong ba giá trị dev, staging hoặc prod. Nếu nhập giá trị ngoài danh sách, input handler có thể yêu cầu nhập lại hoặc xử lý theo chính sách của handler đang dùng.
+The runner can only enter one of the three values `dev`, `staging`, or `prod`. If a value outside the list is entered, the input handler may prompt again or handle it according to the policy of the active handler.
 
-validargs hữu ích cho lựa chọn có phạm vi đóng như môi trường, loại gói hoặc chế độ kiểm thử. Với dữ liệu tự do như đường dẫn hoặc chuỗi phiên bản, cần kiểm tra thêm sau khi nhận được giá trị; không nên coi việc nhập được một chuỗi là bằng chứng chuỗi đó hợp lệ.
+`validargs` is useful for closed-set choices such as environment, package type, or test mode. For free-form data such as paths or version strings, perform additional validation after receiving the value; do not treat the mere fact that a string was entered as proof that the string is valid.
 
-### 1.3. Property đã có thì input không hỏi lại
+### 1.3. If the Property Already Exists, `input` Does Not Prompt Again
 
-Ant property có tính bất biến: sau khi một property đã được thiết lập, các lần thiết lập thông thường tiếp theo không ghi đè giá trị đó. Task input cũng kiểm tra property đích; nếu property đã có giá trị, task không cần hỏi lại người dùng.
+Ant properties are immutable: once a property has been set, subsequent standard assignments do not overwrite that value. The `input` task also checks the target property; if the property already has a value, the task does not need to prompt the user again.
 
-Ví dụ, build file có thể nhận giá trị từ dòng lệnh:
+For example, the build file can receive the value from the command line:
 
 ~~~text
 ant -Ddeploy.environment=staging choose-environment
 ~~~
 
-Khi target choose-environment chạy, property deploy.environment đã tồn tại, nên input không cần mở prompt. Cùng một target có thể dùng ở terminal và trong script nếu giá trị được cung cấp trước khi task input chạy.
+When the `choose-environment` target runs, the `deploy.environment` property already exists, so `input` does not need to open a prompt. The same target can be used in a terminal and in a script if the value is supplied before the `input` task runs.
 
-Đặc tính này rất hữu ích để tái sử dụng build file, nhưng cũng cần hiểu rõ: nếu đặt property mặc định trước task input, prompt sẽ bị bỏ qua.
+This behavior is very useful for reusing build files, but it must be clearly understood: if a default property is set before the `input` task, the prompt will be skipped.
 
 ~~~xml
 <property name="deploy.environment" value="dev" />
 
 <target name="choose-environment">
-    <input message="Chon moi truong:"
+    <input message="Choose environment:"
            addproperty="deploy.environment"
            validargs="dev,staging,prod" />
 </target>
 ~~~
 
-Trong ví dụ trên, property đã được đặt thành dev ở cấp project. Task input sẽ không hỏi người dùng. Nếu mục tiêu là luôn hỏi trong chế độ tương tác, đừng thiết lập property mặc định trước task input đó. Nếu mục tiêu là chạy tự động với giá trị mặc định an toàn, hãy thiết kế riêng quy tắc mặc định và xác thực.
+In the example above, the property is already set to `dev` at the project level. The `input` task will not prompt the user. If the goal is always to prompt in interactive mode, do not set a default property before that `input` task. If the goal is to run automatically with a safe default, design explicit default and validation rules separately.
 
-## 2. Tổ chức tham số thành property
+## 2. Organizing Parameters as Properties
 
-### 2.1. Truyền giá trị qua dòng lệnh với -D
+### 2.1. Passing Values via the Command Line with `-D`
 
-Tùy chọn -Dname=value truyền một property cho Ant ngay khi khởi chạy:
+The `-Dname=value` option passes a property to Ant immediately upon startup:
 
 ~~~text
 ant -Ddeploy.environment=staging deploy
 ~~~
 
-Trong build file, property có thể được sử dụng bằng cú pháp nội suy:
+Inside the build file, the property can be used via interpolation syntax:
 
 ~~~xml
 <target name="deploy">
     <echo message="Deploy environment: ${deploy.environment}" />
-    <!-- Các task triển khai dùng cấu hình đã chọn -->
+    <!-- Deployment tasks using the selected configuration -->
 </target>
 ~~~
 
-Có thể truyền nhiều property cùng lúc:
+Multiple properties can be passed at once:
 
 ~~~text
 ant -Ddeploy.environment=staging -Dpackage.variant=full -Dskip.tests=false package
 ~~~
 
-Cách này phù hợp với CI vì pipeline có thể cung cấp tham số rõ ràng mà không cần người vận hành nhập trực tiếp vào tiến trình Ant.
+This approach fits CI because the pipeline can supply parameters explicitly without requiring an operator to type directly into the Ant process.
 
-Nếu giá trị chứa dấu cách hoặc ký tự đặc biệt, cách quote phụ thuộc shell đang sử dụng. Hãy quote giá trị theo cú pháp của PowerShell, cmd.exe, Bash hoặc shell tương ứng. Không đưa mật khẩu hoặc token vào dòng lệnh vì chúng có thể xuất hiện trong lịch sử shell, danh sách tiến trình hoặc log của pipeline.
+If values contain spaces or special characters, quoting rules depend on the shell being used. Quote values according to the syntax of PowerShell, `cmd.exe`, Bash, or the corresponding shell. Do not put passwords or tokens on the command line because they can appear in shell history, process lists, or pipeline logs.
 
-### 2.2. Nạp cấu hình từ property file
+### 2.2. Loading Configuration from a Property File
 
-Khi có nhiều tham số, có thể lưu chúng trong tệp properties:
+When there are many parameters, they can be stored in a properties file:
 
 ~~~properties
 deploy.environment=staging
@@ -122,57 +122,57 @@ package.variant=full
 test.profile=integration
 ~~~
 
-Nạp tệp bằng tùy chọn dòng lệnh:
+Load the file using the command-line option:
 
 ~~~text
 ant -propertyfile config/ci.properties deploy
 ~~~
 
-Hoặc nạp từ bên trong build file:
+Or load it from inside the build file:
 
 ~~~xml
 <property file="config/build.properties" />
 ~~~
 
-Property file hữu ích khi một nhóm tham số thường được dùng cùng nhau, ví dụ cấu hình local, staging hoặc CI. Nên quản lý các file cấu hình mẫu trong repository và cung cấp giá trị thật từ hệ thống triển khai hoặc secret store.
+Property files are useful when a group of parameters is commonly used together, such as local, staging, or CI configurations. Maintain sample configuration files in the repository and provide real values from the deployment system or a secret store.
 
-Property file không nên chứa secret ở dạng văn bản thuần được commit vào repository. Với thông tin xác thực, dùng cơ chế quản lý bí mật của CI hoặc nền tảng triển khai; chỉ truyền giá trị vào tiến trình build theo cách đã được tổ chức kiểm soát.
+Property files should not contain plaintext secrets committed to the repository. For credentials, use the CI or deployment platform's secret management mechanism; only pass values into the build process in a controlled manner.
 
-### 2.3. Lấy dữ liệu từ biến môi trường
+### 2.3. Reading Data from Environment Variables
 
-Ant có thể đưa biến môi trường vào property bằng thuộc tính environment:
+Ant can expose environment variables as properties using the `environment` attribute:
 
 ~~~xml
 <property environment="env" />
 ~~~
 
-Sau đó, biến môi trường DEPLOY_ENV có thể được tham chiếu bằng:
+Then, the `DEPLOY_ENV` environment variable can be referenced with:
 
 ~~~xml
 <echo message="Environment from OS: ${env.DEPLOY_ENV}" />
 ~~~
 
-Ví dụ trong shell Linux/macOS:
+Example in a Linux/macOS shell:
 
 ~~~bash
 export DEPLOY_ENV=staging
 ant -noinput deploy
 ~~~
 
-Ví dụ trong PowerShell:
+Example in PowerShell:
 
 ~~~powershell
 $env:DEPLOY_ENV = "staging"
 ant -noinput deploy
 ~~~
 
-Việc nạp biến môi trường không tự động gán DEPLOY_ENV vào property deploy.environment. Nếu build cần một tên property thống nhất, hãy ánh xạ có chủ đích và kiểm tra trường hợp biến môi trường chưa được thiết lập. Không nên âm thầm dùng giá trị rỗng cho một thao tác quan trọng.
+Loading environment variables does not automatically assign `DEPLOY_ENV` to the `deploy.environment` property. If the build needs a consistent property name, map it intentionally and check the case where the environment variable is unset. Do not silently use an empty value for an important operation.
 
-## 3. Xác thực tham số trước khi thực hiện target
+## 3. Validating Parameters Before Executing Targets
 
-### 3.1. Kiểm tra property bắt buộc
+### 3.1. Checking Required Properties
 
-Một target triển khai cần biết môi trường đích. Nếu property không có, build nên dừng với thông báo cụ thể:
+A deployment target needs to know the target environment. If the property is missing, the build should stop with a specific message:
 
 ~~~xml
 <target name="validate-deploy-parameters">
@@ -182,17 +182,17 @@ Một target triển khai cần biết môi trường đích. Nếu property kh�
 
 <target name="deploy" depends="validate-deploy-parameters">
     <echo message="Deploying to ${deploy.environment}" />
-    <!-- Các task triển khai -->
+    <!-- Deployment tasks -->
 </target>
 ~~~
 
-Khi gọi deploy mà không cung cấp deploy.environment, target xác thực dừng build trước khi chạy thao tác triển khai.
+When invoking `deploy` without providing `deploy.environment`, the validation target stops the build before running the deployment operation.
 
-Đây là cách phù hợp với chế độ không tương tác: thay vì đợi người dùng trả lời, build yêu cầu tham số phải có sẵn và báo lỗi ngay nếu thiếu.
+This approach fits non-interactive mode: instead of waiting for user input, the build requires the parameters to already exist and fails immediately if any are missing.
 
-### 3.2. Kiểm tra giá trị thuộc danh sách cho phép
+### 3.2. Checking That Values Belong to an Allowed List
 
-Việc property tồn tại chưa bảo đảm giá trị đúng. Ví dụ, deploy.environment có thể là một chuỗi bất kỳ do người gọi truyền vào. Dùng condition để tạo property đánh dấu giá trị hợp lệ:
+Having a property exist does not guarantee a valid value. For example, `deploy.environment` could be an arbitrary string passed by the caller. Use `condition` to create a property marking valid values:
 
 ~~~xml
 <target name="validate-deploy-parameters">
@@ -209,13 +209,13 @@ Việc property tồn tại chưa bảo đảm giá trị đúng. Ví dụ, depl
 </target>
 ~~~
 
-Nếu giá trị không thuộc danh sách, property deploy.environment.valid không được tạo và task fail dừng build.
+If the value is not in the list, the `deploy.environment.valid` property is not created and the `fail` task stops the build.
 
-Khi so sánh chuỗi, cần thống nhất chữ hoa/chữ thường. Ví dụ staging và STAGING có thể không được coi là cùng một giá trị nếu không có bước chuẩn hóa. Hãy quy định cách viết được chấp nhận và áp dụng nhất quán trong property file, pipeline và build file.
+When comparing strings, standardize letter casing. For example, `staging` and `STAGING` may not be treated as the same value without a normalization step. Define accepted spelling and apply it consistently across property files, pipelines, and build files.
 
-### 3.3. Kết hợp kiểm tra bắt buộc và kiểm tra miền giá trị
+### 3.3. Combining Required Checks and Value-Domain Checks
 
-Có thể viết target xác thực theo thứ tự để thông báo lỗi dễ hiểu:
+You can write the validation target in order so error messages are easy to understand:
 
 ~~~xml
 <target name="validate-deploy-parameters">
@@ -235,13 +235,13 @@ Có thể viết target xác thực theo thứ tự để thông báo lỗi dễ
 </target>
 ~~~
 
-Ở đây, lỗi thiếu property được báo trước. Nếu property có nhưng giá trị không hợp lệ, thông báo thứ hai cho biết giá trị nhận được.
+Here, the missing-property error is reported first. If the property exists but its value is invalid, the second message reports the received value.
 
-Trong ví dụ thực tế, có thể thêm các điều kiện khác như package.variant, release.version hoặc đường dẫn thư mục đầu vào. Nên tách thông báo theo từng tham số để người gọi biết cần sửa cấu hình nào.
+In a real project, you can add checks for other parameters such as `package.variant`, `release.version`, or input directory paths. Separate messages per parameter so the caller knows which configuration needs fixing.
 
-## 4. Hiểu đúng điều kiện if và unless của target
+## 4. Properly Understanding Target `if` and `unless` Conditions
 
-Ant cho phép target chỉ chạy khi một property được thiết lập hoặc chưa được thiết lập:
+Ant allows a target to run only when a property is set or unset:
 
 ~~~xml
 <target name="production-only" if="is.production">
@@ -253,9 +253,9 @@ Ant cho phép target chỉ chạy khi một property được thiết lập ho�
 </target>
 ~~~
 
-Điểm dễ nhầm là if và unless của target kiểm tra sự tồn tại của property, không đánh giá nội dung chuỗi thành true/false theo cách thông thường.
+A common point of confusion is that target `if` and `unless` check property existence, rather than evaluating string contents as `true`/`false` in the usual sense.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <property name="is.production" value="false" />
@@ -265,9 +265,9 @@ Ví dụ:
 </target>
 ~~~
 
-Property is.production đã được thiết lập, dù giá trị chuỗi là false. Vì vậy target production-only vẫn chạy.
+The `is.production` property has been set, even though its string value is `false`. Therefore, the `production-only` target still runs.
 
-Muốn kiểm tra một giá trị cụ thể, hãy tạo property điều kiện bằng task condition. Nếu giá trị có thể được nhập bởi một target chạy trước đó, hãy đặt condition bên trong target xác thực để nó được đánh giá sau khi người dùng đã nhập:
+To check a specific value, create a conditional property using the `condition` task. If the value might be entered by an earlier target, place `condition` inside the validation target so it is evaluated after the user has entered the value:
 
 ~~~xml
 <target name="validate-deploy-environment">
@@ -277,17 +277,17 @@ Muốn kiểm tra một giá trị cụ thể, hãy tạo property điều kiệ
 </target>
 ~~~
 
-Property is.production chỉ được tạo khi điều kiện so sánh đúng. Sau đó, target if/unless có thể dựa vào sự tồn tại của property này.
+The `is.production` property is only created when the comparison condition is true. Afterward, `if`/`unless` targets can rely on the existence of this property.
 
-## 5. Thiết kế hai luồng tương tác và không tương tác
+## 5. Designing Dual Interactive and Non-Interactive Flows
 
-Một thiết kế dễ hiểu là tách target thu thập dữ liệu khỏi target xác thực và target thực hiện công việc.
+An easy-to-understand design separates the data-collection target from the validation target and the execution target.
 
 ~~~xml
 <project name="deployment" default="deploy" basedir=".">
 
     <target name="prompt-deploy-environment">
-        <input message="Chon moi truong (dev/staging/prod):"
+        <input message="Choose environment (dev/staging/prod):"
                addproperty="deploy.environment"
                validargs="dev,staging,prod" />
     </target>
@@ -310,104 +310,104 @@ Một thiết kế dễ hiểu là tách target thu thập dữ liệu khỏi ta
 
     <target name="deploy" depends="validate-deploy-environment">
         <echo message="Deploying to ${deploy.environment}" />
-        <!-- Các task triển khai -->
+        <!-- Deployment tasks -->
     </target>
 
 </project>
 ~~~
 
-Chạy tương tác:
+Interactive run:
 
 ~~~text
 ant prompt-deploy-environment deploy
 ~~~
 
-Ant chạy target prompt-deploy-environment trước, nhận giá trị từ terminal rồi tiếp tục target deploy. Vì cả hai target nằm trong cùng một lần chạy Ant, property đã nhập được dùng trong bước xác thực và triển khai.
+Ant runs the `prompt-deploy-environment` target first, receives the value from the terminal, and then proceeds to the `deploy` target. Because both targets execute in the same Ant run, the entered property is used in the validation and deployment steps.
 
-Chạy không tương tác:
+Non-interactive run:
 
 ~~~text
 ant -noinput -Ddeploy.environment=staging deploy
 ~~~
 
-Property đã được cung cấp trước khi build chạy. Target deploy không cần gọi prompt; target validate-deploy-environment kiểm tra giá trị trước khi thực hiện.
+The property is already provided before the build runs. The `deploy` target does not need to invoke the prompt; the `validate-deploy-environment` target checks the value before executing.
 
-Cấu trúc này có một ưu điểm quan trọng: target deploy luôn yêu cầu tham số hợp lệ, còn việc lấy tham số từ terminal hay pipeline được quyết định ở cách gọi. Nếu có một giá trị mặc định được khai báo ở cấp project, task input sẽ thấy property đã tồn tại và bỏ qua prompt; vì vậy hãy cân nhắc kỹ trước khi thêm default cho tham số triển khai.
+This structure has an important advantage: the `deploy` target always requires valid parameters, while whether parameters come from a terminal or a pipeline is decided at invocation time. If a default value is declared at the project level, the `input` task will see that the property already exists and skip the prompt; therefore, think carefully before adding defaults for deployment parameters.
 
-## 6. Thiết kế chế độ không tương tác cho CI
+## 6. Designing Non-Interactive Mode for CI
 
-### 6.1. Dùng -noinput khi chạy tự động
+### 6.1. Using `-noinput` in Automated Runs
 
-Tùy chọn dòng lệnh:
+The command-line option:
 
 ~~~text
 ant -noinput deploy
 ~~~
 
-yêu cầu Ant không chờ nhập liệu tương tác. Đây là lựa chọn phù hợp cho CI, cron job và script tự động.
+tells Ant not to wait for interactive input. This is the right option for CI, cron jobs, and automated scripts.
 
-Tuy nhiên, -noinput không tự tạo giá trị cho các property còn thiếu. Build vẫn cần nhận dữ liệu qua -D, property file, biến môi trường hoặc cấu hình mặc định đã được thiết kế. Nếu một task input vẫn cần câu trả lời mà không có nguồn dữ liệu phù hợp, build có thể không thực hiện được yêu cầu đó và phải dừng.
+However, `-noinput` does not automatically generate values for missing properties. The build still needs to receive data via `-D`, property files, environment variables, or designed defaults. If an `input` task still needs an answer without a suitable data source, the build cannot fulfill that request and must stop.
 
-Không nên dựa vào việc CI sẽ tự gửi phím Enter hoặc câu trả lời mặc định. Điều đó làm build phụ thuộc vào terminal và có thể chọn nhầm môi trường hoặc cấu hình.
+Do not rely on CI automatically sending an Enter keystroke or default answers. That makes the build dependent on terminal behavior and risks choosing the wrong environment or configuration.
 
-### 6.2. Cung cấp property trước khi gọi Ant
+### 6.2. Supplying Properties Before Invoking Ant
 
-Ví dụ dùng property file:
+Example using a property file:
 
 ~~~text
 ant -noinput -propertyfile config/ci.properties deploy
 ~~~
 
-Hoặc truyền trực tiếp các tham số không nhạy cảm:
+Or passing non-sensitive parameters directly:
 
 ~~~text
 ant -noinput -Ddeploy.environment=staging -Dpackage.variant=full deploy
 ~~~
 
-Trong pipeline, các giá trị có thể được lấy từ cấu hình job, biến môi trường hoặc bước phê duyệt trước đó. Build file chỉ nên xác thực rằng chúng đã có và nằm trong miền giá trị được phép.
+In a pipeline, values can come from job configuration, environment variables, or an earlier approval step. The build file should only verify that they are present and within the allowed domain of values.
 
-### 6.3. Dùng input handler khi thật sự cần cơ chế nhập riêng
+### 6.3. Using an Input Handler Only When a Custom Input Mechanism Is Truly Needed
 
-Ant hỗ trợ tùy chọn dòng lệnh -inputhandler để chỉ định lớp xử lý các yêu cầu nhập liệu. Cơ chế này dành cho trường hợp dự án cần một input handler tùy chỉnh, chẳng hạn đọc dữ liệu từ nguồn đã được kiểm soát hoặc tích hợp với hệ thống vận hành riêng.
+Ant supports the `-inputhandler` command-line option to specify a class that handles input requests. This mechanism is intended for cases where a project needs a custom input handler, such as reading data from a controlled source or integrating with a custom operations system.
 
-Đối với phần lớn pipeline, cách đơn giản và dễ kiểm soát hơn là truyền đủ property trước khi chạy Ant và bật -noinput. Chỉ triển khai input handler riêng khi có yêu cầu rõ ràng về cách thu thập và xác thực dữ liệu.
+For most pipelines, a simpler and more controllable approach is passing all properties before running Ant and enabling `-noinput`. Only implement a custom input handler when there is a clear requirement for how data is collected and validated.
 
-## 7. Chọn giá trị mặc định một cách có chủ đích
+## 7. Choosing Default Values Intentionally
 
-Không phải tham số nào cũng cần bắt buộc. Một số tùy chọn có thể có mặc định hợp lý, ví dụ package.variant=standard hoặc test.profile=unit.
+Not every parameter needs to be mandatory. Some options can have reasonable defaults, such as `package.variant=standard` or `test.profile=unit`.
 
-Có thể khai báo property mặc định:
+You can declare a default property:
 
 ~~~xml
 <property name="package.variant" value="standard" />
 ~~~
 
-Người gọi vẫn có thể truyền giá trị khác:
+Callers can still pass a different value:
 
 ~~~text
 ant -Dpackage.variant=full package
 ~~~
 
-Property được truyền từ dòng lệnh là user property và đã có trước khi build file khai báo default. Vì property của Ant không bị ghi đè bởi các lần khai báo thông thường sau đó, giá trị dòng lệnh sẽ được giữ.
+Properties passed from the command line are user properties and exist before the build file declares defaults. Because Ant properties are not overwritten by subsequent standard declarations, the command-line value is preserved.
 
-Với tham số có ảnh hưởng lớn như môi trường triển khai, tài khoản đích hoặc thao tác xóa dữ liệu, không nên chọn mặc định nguy hiểm. Có thể yêu cầu người gọi truyền rõ ràng và dùng fail nếu thiếu.
+For high-impact parameters such as deployment environment, target account, or data deletion operations, do not choose dangerous defaults. Require callers to pass them explicitly and use `fail` if missing.
 
-Một nguyên tắc thực tế:
+A practical guideline:
 
-| Loại tham số | Cách xử lý gợi ý |
+| Parameter Type | Suggested Handling |
 |---|---|
-| Tùy chọn build ít rủi ro | Có thể cung cấp default rõ ràng |
-| Môi trường chạy ứng dụng | Dùng default cho local nếu phù hợp; CI truyền rõ |
-| Môi trường triển khai | Yêu cầu truyền rõ và xác thực danh sách cho phép |
-| Đường dẫn đầu vào quan trọng | Kiểm tra tồn tại và loại đường dẫn trước khi chạy |
-| Xác nhận thao tác phá hủy | Yêu cầu xác nhận rõ trong chế độ tương tác; chế độ CI dùng điều kiện phê duyệt riêng |
-| Mật khẩu hoặc token | Lấy từ secret store/CI secret; không lưu trong build file hoặc log |
+| Low-risk build option | Can provide an explicit default |
+| Application runtime environment | Use a default for local if appropriate; CI passes explicitly |
+| Deployment environment | Require explicit input and validate against an allowed list |
+| Critical input paths | Check existence and path type before running |
+| Destructive operation confirmation | Require explicit confirmation in interactive mode; CI mode uses a separate approval condition |
+| Passwords or tokens | Retrieve from a secret store/CI secret; never store in build files or logs |
 
-## 8. Xác thực đường dẫn và tham số dạng chuỗi
+## 8. Validating Paths and String Parameters
 
-Không phải mọi tham số đều là một lựa chọn đơn giản. Build có thể cần nhận thư mục nguồn, đường dẫn artifact hoặc phiên bản phát hành.
+Not every parameter is a simple choice. A build may need to receive a source directory, artifact path, or release version.
 
-Ví dụ kiểm tra một thư mục đầu vào:
+Example checking an input directory:
 
 ~~~xml
 <target name="validate-input-directory">
@@ -423,15 +423,15 @@ Ví dụ kiểm tra một thư mục đầu vào:
 </target>
 ~~~
 
-Task available kiểm tra sự tồn tại và loại của đường dẫn, sau đó tạo property input.dir.exists nếu điều kiện đúng.
+The `available` task checks the existence and type of the path, then creates the `input.dir.exists` property if the condition is true.
 
-Nếu tham số là tệp, dùng type="file". Nếu đường dẫn phải nằm trong một thư mục gốc được phép, cần kiểm tra thêm đường dẫn đã chuẩn hóa và quan hệ của nó với thư mục gốc đó. Chỉ kiểm tra tệp có tồn tại không đủ để chứng minh đường dẫn thuộc phạm vi dự án.
+If the parameter is a file, use `type="file"`. If the path must stay within an allowed root directory, also check the normalized path and its relationship to that root directory. Merely checking that a file exists is not enough to prove the path belongs within the project's scope.
 
-Với chuỗi phiên bản, có thể kiểm tra theo quy ước đặt tên mà dự án chấp nhận. Không nên ghép chuỗi đầu vào trực tiếp vào đường dẫn hoặc lệnh hệ thống nếu chưa xác thực; ký tự đặc biệt có thể làm thay đổi cách shell hoặc task diễn giải tham số.
+For version strings, validate against naming conventions accepted by the project. Do not concatenate unvalidated user input directly into paths or system commands; special characters can alter how the shell or task interprets arguments.
 
-## 9. Xử lý xác nhận thao tác quan trọng
+## 9. Handling Confirmation for Critical Operations
 
-Một số target có tác động đáng kể như triển khai production, xóa dữ liệu hoặc ghi đè artifact. Trong chế độ tương tác, có thể yêu cầu người dùng xác nhận:
+Some targets have significant impact, such as production deployment, deleting data, or overwriting artifacts. In interactive mode, you can require user confirmation:
 
 ~~~xml
 <target name="confirm-production-deploy">
@@ -451,86 +451,85 @@ Một số target có tác động đáng kể như triển khai production, xó
 </target>
 ~~~
 
-Trong CI, không nên trông chờ prompt này. Pipeline nên có bước phê duyệt hoặc điều kiện bảo vệ môi trường trước khi gọi target triển khai. Sau khi được phê duyệt, job truyền một property xác nhận rõ ràng:
+In CI, do not wait on this prompt. The pipeline should have an approval step or environment protection condition before invoking the deployment target. Once approved, the job passes an explicit confirmation property:
 
 ~~~text
 ant -noinput -Dconfirm.production=yes -Ddeploy.environment=prod deploy-production
 ~~~
 
-Target triển khai phải kiểm tra cả xác nhận lẫn môi trường. Property xác nhận chỉ là dữ liệu đầu vào của build; nó không thay thế quyền phê duyệt và kiểm soát truy cập của hệ thống CI.
+The deployment target must validate both confirmation and environment. The confirmation property is only build input data; it does not replace CI system approval permissions and access control.
 
-Đặc biệt, không thiết kế để thiếu xác nhận tự động chuyển thành yes. Khi thiếu thông tin, hãy dừng build với thông báo rõ ràng.
+In particular, never design missing confirmation to automatically default to `yes`. When information is missing, stop the build with a clear message.
 
-## 10. Bảo vệ thông tin nhạy cảm khi thu thập tham số
+## 10. Protecting Sensitive Information When Collecting Parameters
 
-Task input thông thường không nên được xem là cơ chế nhập mật khẩu an toàn. Tùy input handler và terminal, nội dung người dùng nhập có thể hiển thị hoặc bị ghi lại. Tương tự, giá trị truyền qua -D có thể lộ trong lịch sử lệnh, danh sách tiến trình, log hoặc báo cáo lỗi.
+The standard `input` task should not be treated as a secure password input mechanism. Depending on the input handler and terminal, user-entered text may be echoed or logged. Similarly, values passed via `-D` may be exposed in command history, process lists, logs, or error reports.
 
-Với password, API key và access token:
+For passwords, API keys, and access tokens:
 
-- Lấy giá trị từ secret store hoặc cơ chế secret của CI.
-- Không commit secret vào property file.
-- Không echo giá trị bí mật trong build file.
-- Tránh truyền secret trực tiếp trên dòng lệnh nếu môi trường có thể ghi lại command line.
-- Không bật log chi tiết nếu nó có thể làm lộ giá trị.
-- Chỉ truyền secret tới task thực sự cần nó và giữ phạm vi sử dụng ngắn nhất có thể.
-- Nếu bắt buộc phải nhập tương tác, dùng input handler chuyên biệt có khả năng xử lý dữ liệu nhạy cảm theo chính sách của dự án.
+- Retrieve values from a secret store or the CI's secret mechanism.
+- Do not commit secrets into property files.
+- Do not `echo` secret values in build files.
+- Avoid passing secrets directly on the command line if the environment may record command lines.
+- Do not enable verbose logging if it could expose values.
+- Only pass secrets to tasks that actually need them and keep their usage scope as narrow as possible.
+- If interactive entry is unavoidable, use a specialized input handler capable of handling sensitive data according to project policy.
 
-Có thể log tên môi trường hoặc mã job để truy vết mà không in token hoặc mật khẩu. Ví dụ, log "Deploying to staging" hữu ích hơn việc in toàn bộ cấu hình xác thực.
+You can log environment names or job IDs for traceability without printing tokens or passwords. For example, logging "Deploying to staging" is more useful than printing the entire authentication configuration.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-| Biểu hiện | Nguyên nhân có thể xảy ra | Hướng xử lý |
+| Symptom | Possible Cause | How to Handle |
 |---|---|---|
-| Build chờ nhập liệu trong CI | Target vẫn gọi input nhưng property chưa được cung cấp | Truyền property trước khi chạy và dùng -noinput |
-| Task input không hiển thị prompt | Property addproperty đã tồn tại | Kiểm tra property được thiết lập ở dòng lệnh, property file hoặc cấp project |
-| Giá trị nhập bị từ chối | validargs không chứa giá trị hoặc khác chữ hoa/chữ thường | Chuẩn hóa tập giá trị và cách viết |
-| Build chạy với môi trường sai | Property mặc định hoặc giá trị pipeline không như mong đợi | In tên môi trường đã chọn và xác thực miền giá trị trước deploy |
-| if="flag" vẫn chạy khi flag=false | Target kiểm tra sự tồn tại của property, không kiểm tra chuỗi boolean | Tạo property điều kiện bằng condition |
-| Build không dừng khi thiếu property | Không có target xác thực hoặc target sử dụng không phụ thuộc vào target xác thực | Thêm fail và depends trước công việc chính |
-| Giá trị từ property file không được dùng | Property đã được thiết lập trước đó hoặc đường dẫn file cấu hình sai | Kiểm tra thứ tự nạp và nguồn thiết lập property |
-| Build tương tác hoạt động nhưng CI thất bại | Pipeline không có terminal hoặc thiếu tham số | Thiết kế luồng CI riêng, truyền đầy đủ property |
-| Secret xuất hiện trong log | Build echo tham số hoặc bật log có nội dung nhạy cảm | Loại secret khỏi log và dùng secret store |
-| Target triển khai production chạy ngoài ý muốn | Mặc định hoặc điều kiện xác nhận quá dễ dãi | Yêu cầu property rõ ràng, xác thực môi trường và dùng phê duyệt CI |
+| Build hangs waiting for input in CI | Target still calls `input` while the property has not been provided | Pass properties before running and use `-noinput` |
+| `input` task does not display a prompt | The `addproperty` property already exists | Check where the property is set on the command line, property file, or project level |
+| Entered value is rejected | `validargs` does not contain the value or letter case differs | Standardize the allowed value set and spelling |
+| Build runs against the wrong environment | Default property or pipeline value is not as expected | Print the selected environment name and validate the value domain before deploying |
+| `if="flag"` still runs when `flag=false` | Target checks property existence, not boolean strings | Create a conditional property using `condition` |
+| Build does not stop when a property is missing | No validation target exists or the consumer target does not depend on the validation target | Add `fail` and `depends` before main work |
+| Values from property file are not used | Property was already set earlier or config file path is wrong | Check loading order and property assignment sources |
+| Interactive build works but CI fails | Pipeline has no terminal or lacks parameters | Design a dedicated CI flow, passing all properties explicitly |
+| Secrets appear in logs | Build echoes parameters or enables logging with sensitive content | Remove secrets from logs and use a secret store |
+| Production deployment target runs unexpectedly | Defaults or confirmation conditions are overly permissive | Require explicit properties, validate environment, and use CI approvals |
 
-## 12. Quy trình mẫu cho một build có hai chế độ
+## 12. Sample Workflow for a Dual-Mode Build
 
-Một quy trình có thể tổ chức theo các bước sau:
+A workflow can be organized into the following steps:
 
-1. Nạp các cấu hình không nhạy cảm.
-2. Thu thập tham số bằng input nếu chạy trong terminal tương tác.
-3. Nhận tham số từ dòng lệnh hoặc property file nếu chạy tự động.
-4. Kiểm tra property bắt buộc và miền giá trị.
-5. Kiểm tra đường dẫn đầu vào và các điều kiện môi trường.
-6. Chạy compile, test, package hoặc deploy sau khi xác thực thành công.
-7. Ghi log các giá trị không nhạy cảm cần thiết để truy vết.
+1. Load non-sensitive configuration.
+2. Collect parameters using `input` when running in an interactive terminal.
+3. Receive parameters from the command line or property files when running automatically.
+4. Validate required properties and value domains.
+5. Validate input paths and environment conditions.
+6. Run `compile`, `test`, `package`, or `deploy` after validation succeeds.
+7. Log necessary non-sensitive values for traceability.
 
-Ví dụ lệnh:
+Example commands:
 
 ~~~text
-# Chế độ tương tác
+# Interactive mode
 ant prompt-deploy-environment deploy
 
-# Chế độ CI với property file
+# CI mode with property file
 ant -noinput -propertyfile config/ci.properties deploy
 
-# Chế độ CI truyền tham số trực tiếp
+# CI mode passing parameters directly
 ant -noinput -Ddeploy.environment=staging deploy
 ~~~
 
-Cả ba cách gọi đều dẫn tới target deploy có bước xác thực. Khác biệt chỉ nằm ở nguồn cung cấp property.
+All three invocations lead to the `deploy` target with a validation step. The only difference is the source providing the properties.
 
-## 13. Nguyên tắc thiết kế
+## 13. Design Principles
 
-- Dùng input cho lựa chọn cần người chạy trả lời trong terminal.
-- Dùng validargs khi câu trả lời thuộc một tập giá trị cố định.
-- Hiểu rằng property đã tồn tại thì task input không hỏi lại.
-- Dùng -D, property file hoặc biến môi trường cho chế độ tự động.
-- Bật -noinput trong CI để tránh phụ thuộc vào prompt.
-- Xác thực tham số bằng condition, available và fail trước thao tác chính.
-- Hiểu if/unless của target kiểm tra sự tồn tại property, không diễn giải chuỗi false.
-- Không dùng default nguy hiểm cho môi trường triển khai hoặc thao tác phá hủy.
-- Không lưu hoặc in secret trong build file, dòng lệnh và log.
-- Dùng cơ chế phê duyệt của CI cho thao tác production; property xác nhận chỉ là một đầu vào bổ sung.
+- Use `input` for choices that require the runner's answer in a terminal.
+- Use `validargs` when answers belong to a fixed set of values.
+- Remember that if a property already exists, the `input` task does not prompt again.
+- Use `-D`, property files, or environment variables for automated mode.
+- Enable `-noinput` in CI to avoid depending on prompts.
+- Validate parameters with `condition`, `available`, and `fail` before main operations.
+- Remember that target `if`/`unless` check property existence, not interpret the string `false`.
+- Do not use dangerous defaults for deployment environments or destructive operations.
+- Do not store or print secrets in build files, command lines, or logs.
+- Use CI approval mechanisms for production operations; a confirmation property is only an additional input.
 
-Một build Ant được thiết kế tốt luôn biết mình cần những tham số nào, lấy chúng từ đâu và phải dừng khi dữ liệu không hợp lệ. Khi tách rõ bước thu thập, xác thực và thực thi, build có thể chạy ổn định trong terminal tương tác cũng như trong môi trường tự động không có người nhập liệu.
-
+A well-designed Ant build always knows which parameters it needs, where to obtain them, and must stop when data is invalid. By separating collection, validation, and execution steps, the build can run reliably both in an interactive terminal and in an automated environment without human input.

@@ -1,140 +1,140 @@
-# Sao lưu manifest và dữ liệu bền vững của ứng dụng ACK trên Alibaba Cloud
+# Backing Up Manifests and Persistent Data of ACK Applications on Alibaba Cloud
 
-## 1. Bối cảnh: khôi phục ứng dụng Kubernetes phải khôi phục những gì?
+## 1. Context: What Must Be Restored to Recover a Kubernetes Application?
 
-Một hệ thống học tập trên **Alibaba Cloud Container Service for Kubernetes (ACK)** có thể gồm API **Spring Boot** chạy bằng Deployment, worker tạo báo cáo bằng Job, một StatefulSet sử dụng PersistentVolumeClaim (PVC), cơ sở dữ liệu **ApsaraDB RDS** và tài liệu học viên trong **Object Storage Service (OSS)**. Nếu cluster bị xóa nhầm hoặc một lần deploy làm hỏng dữ liệu, chỉ triển khai lại image Java sẽ không đưa hệ thống trở lại trạng thái trước sự cố.
+A learning platform on **Alibaba Cloud Container Service for Kubernetes (ACK)** may combine a **Spring Boot** API Deployment, a report-generation Job worker, a StatefulSet using a PersistentVolumeClaim (PVC), an **ApsaraDB RDS** database, and student files in **Object Storage Service (OSS)**. If the cluster is accidentally deleted or a bad release corrupts data, merely redeploying the Java container image will not restore the system to its pre-incident state.
 
-Cần trả lời **hai câu hỏi độc lập**:
+Two **independent questions** must be answered:
 
-1. **Khôi phục cấu hình ứng dụng ở Kubernetes:** Namespace, Deployment, StatefulSet, Service, Ingress, ConfigMap, ServiceAccount, RBAC, PVC, NetworkPolicy và các đối tượng liên quan được tạo lại từ đâu?
-2. **Khôi phục dữ liệu bền vững:** byte thực sự trong cloud disk/NAS/OSS/RDS nằm ở đâu, được backup bằng cơ chế nào và có thể phục hồi tới thời điểm nào?
+1. **Recovering Kubernetes application configuration:** Where are Namespaces, Deployments, StatefulSets, Services, Ingresses, ConfigMaps, ServiceAccounts, RBAC, PVCs, NetworkPolicies, and related objects recreated from?
+2. **Recovering persistent data:** Where do the actual bytes in cloud disks, NAS, OSS, and RDS reside, how are they backed up, and to what point in time can they be restored?
 
-Ngoài ra còn có câu hỏi thứ ba: **hệ thống phục hồi có hoạt động được trong môi trường đích không?** Phải có cluster, node, StorageClass, CNI, CSI, RAM permissions, KMS keys, image registry và mạng tới RDS/OSS. Backup thành công nhưng thiếu một điều kiện này vẫn có thể khiến ứng dụng không chạy.
+And a third question: **Will the restored system actually run in the target environment?** You also need clusters, nodes, StorageClasses, CNI, CSI, RAM permissions, KMS keys, image registries, and network paths to RDS/OSS. Even a valid backup fails to recover the service if any prerequisite is missing.
 
-Bài thuộc chương **Triển khai và vận hành Kubernetes** của module **CLOUD_PROVIDERS_ALIBABA**. Mục tiêu của module là giúp người học xây dựng ứng dụng an toàn trên Alibaba Cloud bằng ECS, VPC, RAM, OSS, database, container, serverless, giám sát và kiểm soát chi phí.
+This lesson belongs to the **Kubernetes Deployment and Operations** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, which teaches building secure applications on Alibaba Cloud across ECS, VPC, RAM, OSS, databases, containers, serverless, monitoring, and cost control.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân loại cấu hình Kubernetes, trạng thái ứng dụng và dữ liệu bên ngoài cluster.
-- Phân biệt **GitOps/IaC source of truth**, xuất YAML hiện trạng, **ACK Backup Center Application Backup** và **Data Protection**.
-- Giải thích cơ chế Backup Center dùng **Velero + OSS** cho resource YAML, **ECS disk snapshots** cho cloud disk và **Cloud Backup** cho các volume khác.
-- Xác định những gì **không được backup tự động**: volume chưa mount trong Application Backup, `emptyDir`, RDS như một dịch vụ độc lập, tài nguyên external không thuộc scope.
-- Đặt **RPO/RTO**, lịch backup, retention và mức độ nhất quán cho từng dữ liệu.
-- Thiết kế restore trong cluster khác, cùng region hoặc cross-region, biết các hạn chế về volume và StorageClass.
-- Thiết lập quyền RAM/Kubernetes RBAC, bảo mật secrets, KMS, audit và bảo vệ backup khỏi xóa nhầm.
-- Thực hiện bài lab Spring Boot + PVC, kiểm chứng snapshot/manifest restore, kiểm tra hash, readiness và rollback trong môi trường thử nghiệm.
+- Classify Kubernetes configuration, application state, and external out-of-cluster data.
+- Distinguish **GitOps/IaC source of truth**, runtime YAML exports, **ACK Backup Center Application Backup**, and **Data Protection**.
+- Explain how Backup Center uses **Velero + OSS** for resource YAML, **ECS disk snapshots** for cloud disks, and **Cloud Backup** for other volumes.
+- Identify what is **not backed up automatically**: unmounted volumes in Application Backup, `emptyDir`, RDS as an independent service, and out-of-scope external resources.
+- Define **RPO/RTO**, backup schedules, retention, and consistency guarantees per data tier.
+- Design restores into another cluster (same-region or cross-region), knowing volume and StorageClass limitations.
+- Configure RAM/Kubernetes RBAC permissions, secret security, KMS, auditing, and accidental-deletion protection for backups.
+- Execute a Spring Boot + PVC lab, validate snapshot/manifest restores, verify checksums, readiness, and rollback in a test environment.
 
-## 2. Phân loại tài sản cần sao lưu
+## 2. Classifying Assets That Need Backup
 
-### 2.1. Một ứng dụng ACK không chỉ có Pod
+### 2.1. An ACK Application Is More Than Pods
 
 ~~~mermaid
 flowchart TB
-    USER["Học viên / Giảng viên"] --> LB["ALB / Ingress"]
+    USER["Students / Instructors"] --> LB["ALB / Ingress"]
     LB --> API["Spring Boot Deployment / Pods"]
     API --> WORK["Worker / Job"]
-    API --> RDS[("RDS MySQL - dữ liệu nghiệp vụ")]
-    API --> OSS[("OSS - tài liệu, video")]
+    API --> RDS[("RDS MySQL - business data")]
+    API --> OSS[("OSS - documents, videos")]
     WORK --> PVC[("PVC / PV - cloud disk / NAS")]
     API --> CFG["ConfigMap, Secret references, ServiceAccount"]
     CFG -. "Kubernetes objects" .-> API
-    BACKUP["Chính sách backup"] --> MAN["Manifest + object metadata"]
-    BACKUP --> PVBACK["Volume snapshots / file backup"]
-    BACKUP --> DBBACK["RDS backup / PITR"]
-    BACKUP --> OBJBACK["OSS versioning / backup"]
-    MAN -. "Khôi phục" .-> API
-    PVBACK -. "Khôi phục" .-> PVC
-    DBBACK -. "Khôi phục" .-> RDS
-    OBJBACK -. "Khôi phục" .-> OSS
+    BACKUP["Backup policies"] --> MAN["Manifests + object metadata"]
+    BACKUP --> PVBACK["Volume snapshots / file backups"]
+    BACKUP --> DBBACK["RDS backups / PITR"]
+    BACKUP --> OBJBACK["OSS versioning / backups"]
+    MAN -. "Restores" .-> API
+    PVBACK -. "Restores" .-> PVC
+    DBBACK -. "Restores" .-> RDS
+    OBJBACK -. "Restores" .-> OSS
 ~~~
 
-Đây là sơ đồ **logic**. Một dịch vụ thực tế có thể không dùng PVC hoặc có nhiều database. Không có một nút “backup toàn bộ cluster và mọi cloud resource liên quan” bảo đảm sao lưu hết các thành phần trong sơ đồ.
+This is a **logical** diagram. A real service might omit PVCs or use multiple databases. There is no single "back up the entire cluster and every linked cloud resource" button covering every component in this diagram.
 
-### 2.2. Ma trận backup theo tài sản
+### 2.2. Asset-by-Asset Backup Matrix
 
-| Tài sản | Ví dụ | Cách bảo vệ chính | Điều dễ nhầm |
-| --- | --- | --- | --- |
-| Kubernetes manifests do nhóm sở hữu | Deployment, Service, HPA, RBAC, NetworkPolicy | Git + Helm/Kustomize/IaC, kiểm soát phiên bản | Git không lưu trạng thái runtime phát sinh |
-| Kubernetes resource state tại thời điểm backup | Deployment, StatefulSet, PVC/PV YAML, ConfigMap | ACK Backup Center Application Backup/Velero → OSS | YAML của PVC không chứa bytes trên disk |
-| Cloud disk gắn PVC | ESSD của StatefulSet | ECS snapshot qua CSI/Backup Center | Snapshot có thể chỉ crash-consistent |
-| NAS, CPFS, OSS-mounted hoặc local file volumes | PVC file storage | Cloud Backup theo loại volume hỗ trợ | Cross-region qua Backup Center có giới hạn |
-| RDS MySQL/PostgreSQL | Dữ liệu người học, giao dịch | Chính sách backup của RDS, log backup/PITR khi hỗ trợ | Backup Pod API không sao lưu RDS |
-| Object bên trong OSS bucket nghiệp vụ | PDF, video, hình ảnh | OSS Versioning, Cloud Backup, copy/replication đúng policy | CORS, PVC YAML và Velero không thay object backup |
-| Kubernetes Secrets | API token, DB credentials | External secret manager/KMS + restore có kiểm soát | Export Secret ra YAML plaintext/base64 rất rủi ro |
-| Container image | Spring Boot container | ACR repository + image digest, retention/replication | Một manifest trỏ image đã bị xóa sẽ không pull được |
-| Cluster-wide configuration | CRD, controllers, StorageClass, Admission, CNI | IaC/add-on inventory + quy trình tạo cluster | Không phải mọi system namespace được backup/restore |
-| Runtime cache, `emptyDir`, process memory | Cache tạm, file trong container | Thiết kế tái tạo hoặc checkpoint riêng | `emptyDir` và writable container layer không phải persistent storage |
+| Asset | Examples | Primary Protection | Common Misconception |
+|---|---|---|---|
+| Team-owned Kubernetes manifests | Deployment, Service, HPA, RBAC, NetworkPolicy | Git + Helm/Kustomize/IaC with version control | Git does not capture runtime state created later |
+| Point-in-time Kubernetes resource state | Deployment, StatefulSet, PVC/PV YAML, ConfigMap | ACK Backup Center Application Backup / Velero → OSS | PVC YAML contains no bytes from the underlying disk |
+| Cloud disk backing a PVC | StatefulSet ESSD | ECS snapshot via CSI / Backup Center | Snapshots may be only crash-consistent |
+| NAS, CPFS, OSS-mounted, or local file volumes | File-storage PVCs | Cloud Backup per supported volume type | Cross-region support via Backup Center has limits |
+| RDS MySQL/PostgreSQL | Learner records, transactions | RDS managed backups, log backup/PITR where supported | Backing up API Pods does not back up RDS |
+| Objects in business OSS buckets | PDFs, videos, images | OSS Versioning, Cloud Backup, policy-compliant replication | CORS, PVC YAML, and Velero do not back up bucket objects |
+| Kubernetes Secrets | API tokens, DB credentials | External secret manager/KMS + controlled restore | Exporting plaintext/Base64 Secret YAML is high-risk |
+| Container images | Spring Boot containers | ACR repository + image digests, retention/replication | Restoring a manifest whose image was deleted fails to pull |
+| Cluster-wide configuration | CRDs, controllers, StorageClasses, Admission, CNI | IaC/add-on inventory + cluster bootstrap automation | Not all system namespaces are backed up/restored |
+| Runtime caches, `emptyDir`, process memory | Temp caches, in-container files | Design to rebuild or checkpoint externally | `emptyDir` and writable layers are not persistent storage |
 
-### 2.3. Ba nhóm trạng thái
+### 2.3. Three State Categories
 
-**Nhóm A — có thể tái tạo từ mã nguồn và cấu hình.** Ví dụ Deployment, Service, ConfigMap không chứa secret, NetworkPolicy, HPA. Nguồn chính nên là GitOps/IaC, bổ sung runtime backup để hỗ trợ khôi phục nhanh và nhận diện drift.
+**Group A — Reproducible from source and config.** Deployments, Services, non-secret ConfigMaps, NetworkPolicies, HPAs. Primary source should be GitOps/IaC, supplemented by runtime backups for rapid recovery and drift visibility.
 
-**Nhóm B — có dữ liệu bền vững bên trong ACK.** PVC/PV gắn cloud disk, NAS hoặc file system; cần sao lưu **cả metadata Kubernetes lẫn nội dung storage**.
+**Group B — Persistent data inside ACK.** PVCs/PVs backed by cloud disks, NAS, or filesystems; back up **both Kubernetes metadata and underlying storage bytes**.
 
-**Nhóm C — dữ liệu bên ngoài cluster.** RDS, OSS bucket nghiệp vụ, message broker được quản lý, KMS keys. Khôi phục chúng bằng **dịch vụ sao lưu tương ứng**, phối hợp theo mốc thời gian logic với bản backup ứng dụng.
+**Group C — External out-of-cluster data.** RDS, business OSS buckets, managed message brokers, KMS keys. Restore via **each service's native backup mechanism**, logically aligned in time with app backups.
 
-## 3. RPO, RTO và sự nhất quán của dữ liệu
+## 3. RPO, RTO, and Data Consistency
 
-### 3.1. Hai mục tiêu định lượng
+### 3.1. Two Quantitative Targets
 
-- **Recovery Point Objective (RPO):** lượng dữ liệu có thể mất tối đa tính bằng thời gian. RPO 15 phút nghĩa là doanh nghiệp chấp nhận mất tối đa 15 phút thay đổi nếu sự cố xảy ra tại thời điểm bất lợi và chiến lược đáp ứng được mục tiêu.
-- **Recovery Time Objective (RTO):** thời gian tối đa được phép từ khi xác định sự cố đến khi dịch vụ hữu ích đã được khôi phục.
+- **Recovery Point Objective (RPO):** Maximum tolerable data loss measured in time. A 15-minute RPO means the business can lose at most 15 minutes of changes in a worst-case failure if the backup strategy executes reliably.
+- **Recovery Time Objective (RTO):** Maximum tolerable time from incident declaration until useful service is restored.
 
-Ví dụ **mục tiêu bài thực hành**:
+Illustrative **exercise targets**:
 
-| Thành phần | RPO giả định | RTO giả định | Chiến lược |
-| --- | --- | --- | --- |
-| Deployment/Service manifests | Một bản thay đổi đã được commit và triển khai | 1 giờ | GitOps + ACK Application Backup |
-| RDS giao dịch học viên | 15 phút | 2 giờ | RDS backup + PITR/log backup nếu hỗ trợ |
-| PVC báo cáo trung gian | 1 giờ | 2 giờ | Snapshot/Cloud Backup theo volume type |
-| OSS bài nộp của học viên | 1 giờ hoặc nhỏ hơn | 4 giờ | Versioning + backup/replication phù hợp |
-| Cache có thể tái tạo | Có thể mất toàn bộ cache | 30 phút | Rebuild từ nguồn dữ liệu chính |
+| Component | Assumed RPO | Assumed RTO | Strategy |
+|---|---|---|---|
+| Deployment/Service manifests | Last committed & deployed change | 1 hour | GitOps + ACK Application Backup |
+| Student transaction RDS | 15 minutes | 2 hours | RDS backup + PITR/log backup if supported |
+| Intermediate report PVC | 1 hour | 2 hours | Snapshots / Cloud Backup by volume type |
+| Student submission OSS | ≤ 1 hour | 4 hours | Versioning + appropriate backup/replication |
+| Rebuildable cache | Total cache loss acceptable | 30 minutes | Rebuild from authoritative data sources |
 
-Các con số là **giả định học tập**, không phải SLA Alibaba Cloud. Tần suất sao lưu mỗi giờ **không tự bảo đảm** RPO một giờ nếu job có thể lỗi hoặc kéo dài nhiều giờ.
+These numbers are **study assumptions**, not Alibaba Cloud SLAs. Scheduling hourly backups **does not guarantee** a 1-hour RPO if jobs silently fail or run for hours.
 
-### 3.2. RPO thực tế phụ thuộc backup thành công
+### 3.2. Real RPO Depends on Successful Backups
 
-Giả sử RPO của PVC là 60 phút:
+Suppose a PVC has a 60-minute RPO:
 
 ~~~text
-01:00 Snapshot thành công
-02:00 Snapshot được lịch chạy nhưng FAILED
-03:00 Snapshot bắt đầu, chưa hoàn thành
-03:20 Sự cố
+01:00 Snapshot succeeds
+02:00 Scheduled snapshot FAILS
+03:00 Snapshot starts, not yet finished
+03:20 Incident strikes
 
-Điểm phục hồi có thể dùng gần nhất: 01:00
-Mức mất dữ liệu tiềm năng: 2 giờ 20 phút
-=> Không đạt RPO 60 phút.
+Latest usable restore point: 01:00
+Potential data loss: 2 hours 20 minutes
+=> Violates the 60-minute RPO.
 ~~~
 
-Vì thế cần cảnh báo về **tuổi của bản backup thành công gần nhất** (`last_successful_backup_age`), không chỉ báo “đã tạo schedule”.
+Always alert on **age of the latest successful backup** (`last_successful_backup_age`), not merely whether a schedule exists.
 
-### 3.3. Crash-consistent và application-consistent
+### 3.3. Crash-Consistent vs. Application-Consistent
 
-**Crash-consistent snapshot** phản ánh dữ liệu block tại một thời điểm gần như máy mất điện. Filesystem có thể khôi phục được nhưng một giao dịch database hoặc chuỗi ghi nhiều file có thể chưa nhất quán.
+**Crash-consistent snapshots** capture block data at an instant roughly equivalent to a sudden power loss. Filesystems usually mount cleanly, yet multi-file writes or database transactions may be inconsistent.
 
-**Application-consistent backup** phối hợp với ứng dụng: tạm dừng ghi, flush dữ liệu, checkpoint hoặc quy trình backup riêng cho database. Với RDS, cơ chế managed backup/PITR thường thích hợp hơn tự snapshot PVC không hiểu transaction.
+**Application-consistent backups** coordinate with the app: pausing writes, flushing buffers, checkpointing, or using database-native backups. For RDS, managed backup/PITR is far better than snapshotting a PVC unaware of DB transactions.
 
-Nếu tài liệu upload lên OSS nhưng metadata nằm ở RDS, việc khôi phục RDS về 10:00 và OSS về 09:00 có thể khiến RDS tham chiếu tới object chưa có. Thiết kế cần **đối chiếu các mốc, idempotency và reconciliation** sau restore.
+If uploads go to OSS while metadata lands in RDS, restoring RDS to 10:00 and OSS to 09:00 leaves RDS rows pointing to missing OSS objects. Design **aligned timestamps, idempotency, and post-restore reconciliation**.
 
-### 3.4. Ứng dụng phải có khả năng khôi phục
+### 3.4. Applications Must Be Built to Recover
 
-Spring Boot cần:
+Spring Boot apps must:
 
-- Không phụ thuộc duy nhất vào IP Pod hoặc node.
-- Chạy migration database an toàn, có versioning và rollback thích hợp.
-- Có liveness/readiness probes, timeout và retry giới hạn.
-- Định nghĩa file nào là dữ liệu chính, file nào chỉ là cache có thể tạo lại.
-- Đọc secrets/credentials qua cơ chế an toàn ở môi trường restore.
-- Ghi manifest của phiên bản ứng dụng và image digest đã chạy tại thời điểm backup.
+- Avoid hard dependencies on single Pod or node IPs.
+- Run safe, versioned DB migrations with rollback compatibility.
+- Implement liveness/readiness probes, timeouts, and bounded retries.
+- Separate authoritative state files from rebuildable caches.
+- Read secrets/credentials cleanly in the restored target environment.
+- Record app manifest versions and image digests alongside backups.
 
-## 4. Sao lưu manifest: GitOps không thay runtime backup
+## 4. Backing Up Manifests: GitOps Does Not Replace Runtime Backups
 
-### 4.1. Git là nguồn cấu hình mong muốn
+### 4.1. Git as Desired-State Source of Truth
 
-Một repository GitOps có thể có cấu trúc:
+A GitOps repo layout might look like:
 
 ~~~text
 learning-platform/
@@ -156,67 +156,67 @@ learning-platform/
     rds-oss-references.tf
 ~~~
 
-Mô hình trên là **ví dụ thư mục trong bài giảng**, không phải file được tạo bởi worker. Nội dung lưu trong Git nên qua review, CI validation và kiểm soát secret.
+This tree is an **illustrative lecture example**, not generated files. Keep Git contents under peer review, CI validation, and secret scanning.
 
-**Ưu điểm:** tái tạo desired state có thể kiểm toán, so sánh diff, rollback version và dùng lại khi tạo cluster mới.
+**Pros:** Auditable desired state, diffs, versioned rollbacks, reusable across new clusters.
 
-**Giới hạn:** controller/add-on khác có thể tạo resource runtime không xuất hiện trong Git; các CRD/version cũ có thể thay đổi; PVC bytes, database data và OSS objects **không nằm trong manifest**.
+**Limits:** Controllers/add-ons generate runtime objects absent from Git; CRD/API versions evolve; and PVC bytes, DB rows, and OSS objects **never live in manifests**.
 
-### 4.2. Xuất YAML runtime để kiểm kê
+### 4.2. Exporting Runtime YAML for Inventory
 
-Khi vận hành trong cluster được cấp phép:
+In an authorized cluster:
 
 ~~~bash
-# Chỉ đọc những Kubernetes resource của ứng dụng.
+# Read-only inspection of application Kubernetes resources.
 kubectl config current-context
 kubectl get deploy,sts,ds,svc,ingress,hpa,configmap,pvc \
   -n learning-prod -o wide
 
-# Đọc spec của một deployment và PVC.
+# Inspect specs of a specific Deployment and PVC.
 kubectl get deployment learning-api -n learning-prod -o yaml
 kubectl get pvc reports-data -n learning-prod -o yaml
 
-# Kiểm tra StorageClass và CSI provisioner.
+# Inspect StorageClasses and CSI provisioners.
 kubectl get storageclass
 kubectl get pv
 ~~~
 
-**Không đưa output chứa secret, token hay cấu hình nhạy cảm vào Git công khai**. Ngay cả `ConfigMap` có thể chứa thông tin cần kiểm soát. Không sử dụng `kubectl get secret -A -o yaml` như một chiến lược backup mặc định.
+**Never commit outputs containing secrets, tokens, or sensitive endpoints to public Git.** Even `ConfigMap` exports can contain sensitive infrastructure details. Never treat `kubectl get secret -A -o yaml` as a default backup strategy.
 
-### 4.3. Vì sao `kubectl get -o yaml` không phải backup chuẩn?
+### 4.3. Why `kubectl get -o yaml` Is Not a Standard Backup
 
-YAML thực tế có thể chứa các trường được server tự sinh:
+Live YAML contains server-generated fields:
 
 - `metadata.uid`, `resourceVersion`, `managedFields`, `creationTimestamp`.
-- `status` và trạng thái controller.
-- `spec.nodeName`, scheduler bindings và volume bindings tùy loại resource.
-- Annotations/checksums của controllers và cluster-specific IDs.
+- `status` and controller conditions.
+- `spec.nodeName`, scheduler bindings, and volume bindings.
+- Controller annotations/checksums and cluster-specific IDs.
 
-Nếu áp dụng lại máy móc lên cluster khác, những trường này có thể gây lỗi, xung đột hoặc khôi phục sai. Hãy dùng **manifest đã chuẩn hóa từ GitOps** hoặc cơ chế restore của Backup Center biết cách xử lý Kubernetes object metadata; không coi output runtime là thay thế cho nó.
+Applying raw exports blindly to another cluster causes errors, conflicts, or broken bindings. Use **clean GitOps manifests** or Backup Center restore workflows designed to sanitize Kubernetes object metadata rather than raw `kubectl get` dumps.
 
-### 4.4. Helm/Kustomize và CRDs phải được giữ
+### 4.4. Preserve Helm/Kustomize and CRDs
 
-Ngoài manifest của ứng dụng, kiểm kê:
+Beyond app manifests, inventory:
 
-- **Helm chart version + values** hoặc **Kustomize overlays**.
-- **CustomResourceDefinitions (CRDs)** và controller tương ứng, chẳng hạn ALB Ingress, cert-manager, operator DB.
-- **StorageClass và CSI driver**.
-- **Namespace, quota, RBAC, NetworkPolicy**.
-- **Container registry** và quyền pull image.
-- **IAM/RAM roles, KMS keys, VPC/subnet/SG**.
-- **GitOps bootstrap** và quyền repo.
+- **Helm chart versions + values** or **Kustomize overlays**.
+- **CustomResourceDefinitions (CRDs)** and their controllers (e.g., ALB Ingress, cert-manager, DB operators).
+- **StorageClasses and CSI drivers**.
+- **Namespaces, quotas, RBAC, NetworkPolicies**.
+- **Container registries** and pull credentials.
+- **IAM/RAM roles, KMS keys, VPCs/subnets/SGs**.
+- **GitOps bootstrap** configs and repo access.
 
-Khôi phục một Custom Resource khi chưa cài CRD/controller ở cluster mới có thể không thành công, hoặc resource tồn tại mà không có controller thực thi.
+Restoring a Custom Resource before its CRD and controller exist in the target cluster either fails or creates inert objects.
 
-## 5. Dữ liệu bền vững: PVC, PV, StorageClass và nơi lưu thật
+## 5. Persistent Data: PVC, PV, StorageClass, and Where Bytes Live
 
-### 5.1. Các đối tượng cần phân biệt
+### 5.1. Objects to Distinguish
 
-- **PersistentVolumeClaim (PVC):** yêu cầu tài nguyên lưu trữ trong namespace, ví dụ 20Gi, ReadWriteOnce.
-- **PersistentVolume (PV):** đại diện tài nguyên volume gắn với storage backend.
-- **StorageClass:** quy định cách provision, zone topology, reclaim policy mặc định và driver phù hợp.
-- **CSI driver:** tích hợp Kubernetes với ECS cloud disks, NAS hoặc giải pháp storage.
-- **VolumeSnapshot:** đối tượng Kubernetes CSI snapshot (khi API và driver hỗ trợ).
+- **PersistentVolumeClaim (PVC):** Namespace-scoped storage request, e.g., 20Gi, `ReadWriteOnce`.
+- **PersistentVolume (PV):** Cluster-scoped volume representation bound to backend storage.
+- **StorageClass:** Defines provisioner, zone topology, default reclaim policy, and driver options.
+- **CSI driver:** Connects Kubernetes to ECS cloud disks, NAS, or storage backends.
+- **VolumeSnapshot:** Kubernetes CSI snapshot object (when API and driver support it).
 
 ~~~mermaid
 flowchart LR
@@ -229,56 +229,56 @@ flowchart LR
     POLICY --> SNAP
 ~~~
 
-**Điểm phân biệt:** bản sao YAML của PVC/PV ghi lại **tham chiếu và cấu hình**, còn snapshot/Cloud Backup mới bảo vệ **bytes**. Nếu chỉ backup PVC YAML, việc tạo lại PVC không nhất thiết khôi phục file trong filesystem.
+**Key distinction:** PVC/PV YAML copies capture **references and metadata**, whereas snapshots/Cloud Backup protect **actual bytes**. Restoring PVC YAML alone does not restore filesystem files.
 
-### 5.2. Ma trận theo loại volume
+### 5.2. Matrix by Volume Type
 
-| Storage trong workload | ACK Backup Center dùng gì? | Điều kiện / giới hạn |
-| --- | --- | --- |
-| Cloud disk (ECS ESSD) gắn PVC | ECS disk snapshot qua CSI trong cấu hình hỗ trợ | Cần snapshot service, CSI và quyền cloud API |
-| NAS/CNFS NAS | Cloud Backup file-level theo cấu hình hỗ trợ | Cần CNFS/CSI/Cloud Backup và mạng nội bộ phù hợp |
-| CPFS | Cloud Backup | Xác minh region và feature support |
-| OSS-backed volume | Cloud Backup đối với data volume được mount | **Không đồng nghĩa** backup tất cả object trong bucket OSS |
-| Local volume được Backup Center hỗ trợ | Cloud Backup theo driver và điều kiện | Khả năng khôi phục khác với disk di động, cần kiểm chứng |
-| Các off-tree drivers như NFS/Ceph | Cloud Backup theo loại có hỗ trợ | Phải có driver/endpoint tương thích |
-| `emptyDir`, memory volumes | Không bảo đảm backup dữ liệu bền vững | Thiết kế dữ liệu có thể tái tạo |
-| RDS managed database | **Không nằm trong backup PVC** | Dùng RDS backup/PITR hoặc cơ chế DB riêng |
-| OSS bucket nghiệp vụ không mount vào Pod | **Không nằm trong phạm vi volume backup** | Dùng OSS versioning/backup/replication độc lập |
+| Workload Storage | What ACK Backup Center Uses | Conditions / Limits |
+|---|---|---|
+| Cloud disk (ECS ESSD) PVC | ECS disk snapshots via CSI (supported configs) | Requires snapshot service, CSI, and cloud API permissions |
+| NAS / CNFS NAS | File-level Cloud Backup (supported configs) | Requires CNFS/CSI/Cloud Backup and internal network |
+| CPFS | Cloud Backup | Verify regional and feature support |
+| OSS-backed volume | Cloud Backup for mounted data volumes | **Does not** back up all objects in arbitrary OSS buckets |
+| Backup-Center-supported local volumes | Cloud Backup per driver and conditions | Differs from portable disks; verify restore behavior |
+| Off-tree drivers like NFS/Ceph | Cloud Backup for supported types | Requires compatible driver/endpoint |
+| `emptyDir`, memory volumes | No persistent backup guarantee | Design data to be rebuildable |
+| Managed RDS database | **Excluded from PVC backups** | Use RDS backup/PITR or dedicated DB backups |
+| Unmounted business OSS buckets | **Excluded from volume backups** | Use OSS versioning/backup/replication independently |
 
-Theo **ACK Backup Center overview cập nhật 09/09/2026**, đối với **migrations cross-region có kèm volume data**, tích hợp Backup Center **chỉ hỗ trợ cloud disk**. Việc backup NAS/OSS volumes trong cùng region không có nghĩa có thể dùng cùng workflow cross-region để khôi phục toàn bộ bytes.
+Per the **ACK Backup Center overview updated September 9, 2026**, for **cross-region migrations including volume data**, Backup Center integration **only supports cloud disks**. Backing up NAS/OSS volumes within one region does not mean the same cross-region workflow can migrate their bytes.
 
-### 5.3. Backup Center Application Backup chỉ xét mounted volumes
+### 5.3. Backup Center Application Backup Only Covers Mounted Volumes
 
-Đây là giới hạn dễ bị bỏ qua:
+An easily overlooked limitation:
 
-- **Application Backup:** sao lưu resource YAML thuộc ứng dụng và có thể chọn **Mounted Volumes** để backup dữ liệu gắn với các Pods thuộc phạm vi.
-- Nếu một PVC chưa được **mount vào Pod**, Application Backup có thể **không backup dữ liệu** của PVC đó.
-- **Data Protection:** tập trung vào **PVC/PV volume data**, có thể chọn **All Volumes**, loại storage hoặc PVC cụ thể theo khả năng.
+- **Application Backup:** Backs up application resource YAML and can optionally enable **Mounted Volumes** to back up data attached to in-scope Pods.
+- If a PVC is **not currently mounted to a Pod**, Application Backup may **skip backing up that PVC's data**.
+- **Data Protection:** Focuses directly on **PVC/PV volume data**, letting you select **All Volumes**, storage types, or specific PVCs.
 
-Để bảo vệ **PVC không gắn Pod**, không chỉ dựa Application Backup; dùng Data Protection hoặc cơ chế backup volume riêng và xác minh trạng thái bản backup.
+To protect **unmounted PVCs**, never rely solely on Application Backup; use Data Protection or dedicated volume backups and verify job records.
 
-### 5.4. Ràng buộc zone, RWO và topology
+### 5.4. Zone Constraints, RWO, and Topology
 
-Cloud disk thường có ràng buộc **availability zone**. Khôi phục disk data từ snapshot sang cluster cùng region có thể cần:
+Cloud disks are typically tied to an **availability zone**. Restoring disk data from snapshot into a same-region cluster may require:
 
-- Node pool/vSwitch ở **zone đích phù hợp**.
-- StorageClass hỗ trợ disk type và zone.
-- CSI provisioner và quyền snapshot/restore.
-- Không để hai Pods ở hai cluster cùng mount một disk ReadWriteOnce trái với điều kiện hỗ trợ.
-- Dùng tên PVC mới hoặc chiến lược detach/cutover để tránh tranh chấp tài nguyên.
+- Node pools/vSwitches in a **compatible target zone**.
+- A StorageClass supporting the disk type and zone.
+- CSI provisioner and snapshot/restore permissions.
+- Ensuring two Pods across two clusters never mount the same `ReadWriteOnce` disk improperly.
+- Using new PVC names or detach/cutover steps to avoid resource conflicts.
 
-Với **NAS** có nhiều mount clients, cần phối hợp ứng dụng về tính nhất quán khi nhiều Pods đồng thời ghi. Không giả định restore một bản copy NAS giữa các cluster đồng nghĩa hai bên có thể tiếp tục ghi độc lập an toàn.
+For **NAS** with multiple writers, coordinate application-level consistency across Pods. Never assume restoring a NAS copy across clusters lets both clusters write independently without conflict.
 
-## 6. ACK Backup Center: kiến trúc và thành phần
+## 6. ACK Backup Center: Architecture and Components
 
-### 6.1. Cơ chế theo loại tài nguyên
+### 6.1. Mechanisms by Resource Type
 
-Theo Alibaba Cloud Backup Center:
+Per Alibaba Cloud Backup Center architecture:
 
-1. **Velero** ghi lại Kubernetes resources thành các bản sao YAML lưu trong **OSS backup vault**.
-2. Đối với **ECS cloud disk PV**, Backup Center sử dụng **ECS snapshots** để bảo vệ dữ liệu tại thời điểm backup.
-3. Đối với **NAS, CPFS, OSS-mounted, local hoặc một số nguồn khác**, **Cloud Backup** đảm nhiệm sao lưu dữ liệu file khi hỗ trợ.
-4. Khi restore, các controllers/CSI tái tạo tài nguyên và khôi phục dữ liệu theo loại volume.
+1. **Velero** serializes Kubernetes resources as YAML into an **OSS backup vault**.
+2. For **ECS cloud disk PVs**, Backup Center triggers **ECS snapshots** for point-in-time data protection.
+3. For **NAS, CPFS, OSS-mounted, local, or other supported sources**, **Cloud Backup** handles file-level backups where supported.
+4. During restore, controllers and CSI recreate Kubernetes objects and hydrate volumes by type.
 
 ~~~mermaid
 flowchart TB
@@ -292,74 +292,74 @@ flowchart TB
     OSSB --> REST["ACK restore workflow"]
     ES --> REST
     HBV --> REST
-    REST --> NEWACK["Original hoặc target ACK cluster"]
+    REST --> NEWACK["Original or target ACK cluster"]
 ~~~
 
-**Backup Center là công cụ điều phối**, không phải một loại ổ lưu trữ sao lưu duy nhất. Điều này ảnh hưởng **phân quyền RAM, hóa đơn và lỗi khi khôi phục**.
+**Backup Center is an orchestrator**, not a single monolithic backup storage engine. This impacts **RAM permissions, billing, and restore failure modes**.
 
-### 6.2. Thành phần và namespace hệ thống
+### 6.2. Components and System Namespace
 
-Trong ACK managed cluster, cần cài **migrate-controller** qua **Operations → Application Backup** khi chưa có. Sau khi cài, hệ thống tạo namespace **`csdr`** để chạy các thành phần liên quan như controller, Velero và client khác.
+In an ACK managed cluster, install **`migrate-controller`** via **Operations → Application Backup** if not already present. Installation creates namespace **`csdr`** housing controllers, Velero, and helper clients.
 
-Không xóa `csdr`, sửa resource/finalizer hoặc sao lưu trực tiếp namespace này bằng cách tùy tiện. Theo tài liệu ACK, Backup Center có **cơ chế đồng bộ backup** riêng giữa cluster và vault.
+Never delete `csdr`, tamper with its finalizers, or back it up arbitrarily. Per ACK docs, Backup Center runs its own **sync mechanism** between the cluster and the vault.
 
-Các namespace hệ thống như `kube-system`, `kube-public`, `kube-node-lease` không nên được khôi phục từ cluster khác như ứng dụng thông thường; components hệ thống cần được chuẩn bị riêng trên cluster đích.
+Do not restore system namespaces like `kube-system`, `kube-public`, or `kube-node-lease` from another cluster as ordinary apps; provision system components cleanly on the target cluster.
 
-### 6.3. Điều kiện phiên bản và storage
+### 6.3. Version and Storage Prerequisites
 
-Tài liệu chức năng Backup Center mô tả Kubernetes tối thiểu 1.16 cho một số workflow, nhưng hướng dẫn **cài đặt thành phần cập nhật 29/09/2026** yêu cầu cluster phiên bản **Kubernetes 1.18+**. Các scenario dùng disk snapshots cũng cần **Kubernetes 1.18+, CSI** và phiên bản CSI phù hợp (ví dụ 1.1.0+ trong hướng dẫn backup).
+Some Backup Center feature pages mention Kubernetes 1.16+, while the **component installation guide updated September 29, 2026** requires **Kubernetes 1.18+**. Disk snapshot workflows also require **Kubernetes 1.18+, CSI**, and a compatible CSI version (e.g., 1.1.0+ per backup guides).
 
-**Thực hành an toàn:** dùng điều kiện trong hướng dẫn cài đặt tương ứng **loại cluster/phiên bản của người học**, không dựa vào một câu “1.16+” để khẳng định mọi tính năng đều dùng được. Cluster dùng **FlexVolume** không được hỗ trợ theo hướng dẫn cài đặt hiện hành; cần chuẩn bị lộ trình sang CSI.
+**Safe practice:** Check installation prerequisites for your **exact cluster type and version** rather than assuming "1.16+" enables every feature. Clusters using legacy **FlexVolume** are unsupported under current installation guides; plan a CSI migration first.
 
-Một số ACK Serverless/Edge editions có **giới hạn backup volume riêng**, vì vậy bài thực hành này đặt trong **ACK managed cluster hỗ trợ CSI**.
+ACK Serverless/Edge editions have **specific volume backup limits**, so this lab targets an **ACK managed cluster with CSI support**.
 
-### 6.4. Quyền RAM và Kubernetes RBAC
+### 6.4. RAM and Kubernetes RBAC Permissions
 
-Người vận hành Backup Center cần:
+Backup Center operators need:
 
-- Quyền thao tác backup/restore trên **Kubernetes API/CRDs** ở namespace `csdr` và các resources cần thiết.
-- Quyền cloud API/role của dịch vụ để đọc ghi **OSS backup vault**.
-- Quyền **ECS disk snapshot** khi backup cloud disk.
-- Quyền **Cloud Backup** khi backup file volumes.
-- Quyền tạo lại PVC/PV, StorageClass mapping, Ingress hoặc resource application theo scope.
+- Backup/restore rights on **Kubernetes APIs/CRDs** in `csdr` and target namespaces.
+- Cloud API/service-role permissions to read/write the **OSS backup vault**.
+- **ECS disk snapshot** permissions for cloud disks.
+- **Cloud Backup** permissions for file volumes.
+- Rights to recreate PVCs/PVs, StorageClass mappings, Ingresses, and app objects in target scopes.
 
-Với ACK managed cluster, công cụ có thể dùng **service roles/quyền được cấp thông qua console**; không tự tạo RAM AccessKey dài hạn hoặc cấp wildcard AdministratorAccess để “chữa lỗi”. Hướng dẫn chính thức ghi nhận khi dùng bucket tên bắt đầu bằng `cnfs-oss-` thì cấu hình quyền OSS thường được đơn giản hóa.
+In ACK managed clusters, prefer **service roles / console-managed authorization** rather than creating long-lived RAM AccessKeys or granting wildcard `AdministratorAccess` to silence errors. Official docs note that naming the bucket with prefix `cnfs-oss-` simplifies OSS permission setup.
 
-Quyền backup **có thể truy cập manifests chứa Secret**; vì vậy tài khoản backup operator và OSS backup bucket phải được bảo vệ như tài sản nhạy cảm.
+Backup access **can read manifests containing Secrets**; guard backup operator accounts and the OSS backup bucket as sensitive assets.
 
-## 7. Chuẩn bị kế hoạch backup trước khi bật lịch
+## 7. Preparing a Backup Plan Before Scheduling
 
-### 7.1. Kiểm kê theo service và namespace
+### 7.1. Inventory by Service and Namespace
 
-Mẫu inventory cho ứng dụng học tập:
+Sample inventory for a learning app:
 
-| Nhóm | Tài nguyên | Owner | Công cụ backup | Khôi phục ở đâu |
-| --- | --- | --- | --- | --- |
-| App Kubernetes | Deployment learning-api | Platform team | GitOps + Application Backup | ACK cluster đích |
-| App config | Service, Ingress, ConfigMap | Platform team | GitOps + Application Backup | ACK cluster đích |
-| Identity | ServiceAccount, RBAC | Security team | IaC + backup có kiểm soát | Sau khi xét RBAC cluster đích |
-| Persisted reports | PVC reports-data trên ESSD | App team | ECS snapshot/ACK Data Protection | PVC/disk mới |
-| DB | ApsaraDB RDS MySQL | DBA | RDS managed backup + PITR | RDS instance phục hồi |
-| Course files | OSS learning-files | Content team | Versioning/OSS backup/CRR thích hợp | Bucket/versions phục hồi |
-| Images | ACR image by digest | DevOps | ACR retention/replication | Registry vùng đích |
-| Secrets | KMS/Secrets Manager | Security team | Key/secret policy backup có kiểm soát | Identity và secret store đích |
+| Group | Resource | Owner | Backup Tool | Where Restored |
+|---|---|---|---|---|
+| App Kubernetes | Deployment `learning-api` | Platform team | GitOps + Application Backup | Target ACK cluster |
+| App config | Service, Ingress, ConfigMap | Platform team | GitOps + Application Backup | Target ACK cluster |
+| Identity | ServiceAccount, RBAC | Security team | IaC + controlled backup | After reviewing target RBAC |
+| Persisted reports | PVC `reports-data` on ESSD | App team | ECS snapshot / ACK Data Protection | New PVC/disk |
+| DB | ApsaraDB RDS MySQL | DBA | RDS managed backup + PITR | Restored RDS instance |
+| Course files | OSS `learning-files` | Content team | Versioning / OSS backup / CRR | Restored bucket/versions |
+| Images | ACR image by digest | DevOps | ACR retention/replication | Target region registry |
+| Secrets | KMS / Secrets Manager | Security team | Governed key/secret policies | Target identity and secret store |
 
-Cần ghi **resource IDs, account/region/zone, retention, encryption key, backup status, RPO/RTO, owner và bằng chứng restore**. Một spreadsheet inventory có thể hữu ích cho vận hành, nhưng bản thân nó không thay backup.
+Record **resource IDs, account/region/zone, retention, encryption keys, backup status, RPO/RTO, owners, and restore test evidence**. An inventory spreadsheet aids operations, though it never replaces actual backups.
 
-### 7.2. Quyết định các backup scopes
+### 7.2. Choosing Backup Scopes
 
-**Application Backup có volume:** khi cần khôi phục cả manifest và dữ liệu của mounted PVC cùng thời điểm gần nhau; dùng khi workload StatefulSet hoặc Deployment có state quan trọng.
+**Application Backup with volumes:** When manifests and mounted PVC data must recover together near the same point in time; useful for StatefulSets or stateful Deployments.
 
-**Application Backup không volume:** khi cần snapshot resource manifests/runtime, các volume đã có chiến lược độc lập hoặc application stateless.
+**Application Backup without volumes:** When snapshotting manifests/runtime objects while volumes are backed up independently or workloads are stateless.
 
-**Data Protection:** khi cần bảo vệ PVC/PV không gắn Pod hoặc muốn quản lý volume backup riêng với application manifest.
+**Data Protection:** When protecting unmounted PVCs/PVs or decoupling volume backups from application manifests.
 
-**RDS/OSS riêng:** luôn là workflow độc lập nếu dữ liệu nằm trong managed RDS hoặc bucket nghiệp vụ không được Backup Center chọn như một volume.
+**Separate RDS/OSS:** Always independent workflows when data lives in managed RDS or business OSS buckets not managed as Pod volumes.
 
-### 7.3. Chính sách backup minh họa
+### 7.3. Illustrative Backup Policy
 
 ~~~yaml
-# Tài liệu chiến lược, KHÔNG phải spec ACK Backup Center CRD.
+# Strategy specification document, NOT an ACK Backup Center CRD spec.
 backupPolicy:
   environment: production
   namespaces:
@@ -382,44 +382,44 @@ backupPolicy:
     regionDrillInterval: "quarterly"
 ~~~
 
-Đây là **policy giả định**. Không tự áp dụng lịch hourly nếu giới hạn sản phẩm, khối lượng dữ liệu hoặc ngân sách không cho phép. Các retention của RDS và Cloud Backup được cấu hình trong dịch vụ tương ứng.
+This is a **hypothetical policy**. Never blindly configure hourly snapshots without checking product limits, data volume, and budgets. RDS and Cloud Backup retentions are configured in their respective consoles.
 
-## 8. Tạo Backup Vault trên OSS
+## 8. Creating a Backup Vault on OSS
 
-### 8.1. Backup Vault là gì?
+### 8.1. What Is a Backup Vault?
 
-Backup Center liên kết một **backup vault/repository** với OSS bucket chứa bản sao **Kubernetes resource YAML**. Các volume data được bảo vệ theo cơ chế riêng của snapshot/Cloud Backup.
+Backup Center associates a **backup vault/repository** with an OSS bucket storing **Kubernetes resource YAML** backups. Volume bytes are protected via snapshot/Cloud Backup mechanisms.
 
-Theo tài liệu console cập nhật 2026:
+Per 2026 console docs:
 
-- Trong **ACK Console → Multi-cluster → Backup Center**, tạo **Backup Vault**.
-- Chọn region, tên vault, OSS bucket và subdirectory nếu cần.
-- Với **ACK managed cluster**, chuẩn bị bucket theo quy ước `cnfs-oss-...` trong region phù hợp để tích hợp quyền.
-- Vault trong cùng region có thể dùng chung giữa các ACK clusters theo mô hình Backup Center.
+- In **ACK Console → Multi-cluster → Backup Center**, create a **Backup Vault**.
+- Select region, vault name, OSS bucket, and optional subdirectory.
+- For **ACK managed clusters**, prepare a bucket prefixed `cnfs-oss-...` in the matching region for streamlined permissions.
+- A vault in the same region can be shared across ACK clusters per Backup Center rules.
 
-**Đặc biệt:** vault/repository theo tài liệu **không sửa được sau khi tạo**, chỉ có thể xóa; không xóa thử một vault đang có bản sao cần thiết. Việc tạo lại cùng tên sau khi xóa cũng có thể gặp ràng buộc, do đó phải có governance và owner.
+**Important:** Per documentation, a vault/repository **cannot be modified after creation**—only deleted; never test-delete a vault holding active backups. Recreating the same name after deletion can also hit constraints, so enforce strict governance and ownership.
 
-### 8.2. Bảo vệ bucket backup
+### 8.2. Protecting the Backup Bucket
 
-- **Private bucket**: không public-read hoặc public-write.
-- Phân quyền tối thiểu chỉ cho backup service và đội DR cần thiết.
-- Bật logging/audit, cảnh báo xóa, bucket policy và encryption theo yêu cầu.
-- Quản lý lifecycle/retention **theo hướng dẫn Backup Center**, không tự đặt OSS lifecycle xóa backup trước hạn.
-- Tránh cho tài khoản deploy thông thường quyền `oss:DeleteObject` trên bucket backup.
-- Nếu dùng CMK/KMS, lưu dependency key trong DR runbook; backup mã hóa không dùng được nếu không còn key phù hợp.
-- Xem xét bản sao/biện pháp chống ransomware **độc lập với quyền của production** để tránh mất cả dữ liệu và backup.
+- **Private bucket:** Never `public-read` or `public-write`.
+- Least-privilege access limited to the backup service and authorized DR personnel.
+- Enable access logging/auditing, deletion alerts, bucket policies, and encryption.
+- Manage lifecycle/retention **strictly via Backup Center policies**—never add raw OSS lifecycle rules that delete backups prematurely.
+- Deny `oss:DeleteObject` to routine deployment accounts on backup buckets.
+- If using CMK/KMS, document key dependencies in the DR runbook; encrypted backups are useless without keys.
+- Consider cross-account/WORM **ransomware-resistant copies** isolated from production credentials.
 
-Không đặt file backup YAML chứa Secrets vào một bucket dùng chung với tệp public của học viên.
+Never put YAML backups containing Secrets inside a bucket shared with public student uploads.
 
-## 9. Thực hiện Application Backup trong ACK Console
+## 9. Running Application Backup in the ACK Console
 
-### 9.1. Cài component và xác minh
+### 9.1. Installing Components and Verifying
 
-1. Vào **ACK Console → Clusters → cluster cần bảo vệ**.
-2. Mở **Operations → Application Backup**.
-3. Nếu chưa cài, chọn **Install** cho migrate-controller và hoàn tất bước authorization được yêu cầu.
-4. Kiểm tra vault đã được tạo và kết nối.
-5. Quan sát Pods thuộc namespace `csdr` có trạng thái phù hợp:
+1. Open **ACK Console → Clusters → target cluster**.
+2. Open **Operations → Application Backup**.
+3. If uninstalled, click **Install** for `migrate-controller` and complete authorization prompts.
+4. Confirm the vault is created and connected.
+5. Verify Pods in `csdr` are healthy:
 
 ~~~bash
 kubectl config current-context
@@ -428,97 +428,97 @@ kubectl get deployments -n csdr
 kubectl get backuplocation -n csdr
 ~~~
 
-**Nếu cluster chưa bật Backup Center**, các lệnh trên có thể báo `NotFound` hoặc namespace không tồn tại; đó chưa phải kết luận hệ thống Kubernetes bị lỗi.
+**If Backup Center is not installed**, these commands return `NotFound` or missing namespace—that does not indicate a broken Kubernetes cluster.
 
-### 9.2. Tạo một backup tức thời
+### 9.2. Creating an Instant Backup
 
-Trong **Operations → Application Backup → Instant Backup**:
+In **Operations → Application Backup → Instant Backup**:
 
-1. Chọn **Backup Vault** có thể truy cập.
-2. Chọn **Backup Type: Application Backup**.
-3. Chọn namespace `learning-prod` hoặc namespace thử nghiệm đã được cấp quyền.
-4. Chọn **Backup Volume: Mounted Volumes** nếu bài cần cả dữ liệu của PVC đang mount; nếu chọn Disable chỉ backup resource YAML.
-5. Giới hạn bằng label/resource selection khi có yêu cầu; kiểm tra những loại resource bị loại trừ.
-6. Đặt **Validity Period/retention** theo policy và tạo job.
-7. Xem **Backup Records** để kiểm tra kết quả.
+1. Select an accessible **Backup Vault**.
+2. Select **Backup Type: Application Backup**.
+3. Select `learning-prod` or your authorized test namespace.
+4. Set **Backup Volume: Mounted Volumes** if mounted PVC data is needed; choose `Disable` for YAML-only backups.
+5. Optionally filter by labels/resource types; review excluded types.
+6. Set **Validity Period/retention** per policy and submit the job.
+7. Monitor **Backup Records** for completion.
 
-Theo tài liệu, **resources đang bị xóa vào thời điểm backup có thể không được đưa vào bản sao**. Không dùng backup đúng lúc đang cleanup/reroute nhiều tài nguyên mà kỳ vọng snapshot cấu hình nhất quán tuyệt đối.
+Per documentation, **resources being deleted when a backup runs may be excluded**. Never run backups mid-cleanup expecting a pristine snapshot.
 
-### 9.3. Tạo backup plan theo lịch
+### 9.3. Creating a Scheduled Backup Plan
 
-Trong mục **Create Backup Plan**:
+Under **Create Backup Plan**:
 
-- Chọn kiểu **Application Backup** hoặc **Data Protection**.
-- Chọn include/exclude namespaces rõ ràng.
-- Chọn dữ liệu volume đúng nhu cầu.
-- Đặt lịch theo cú pháp hỗ trợ (ví dụ cron `0 2 * * *` để chạy mỗi ngày lúc 02:00 trong múi giờ scheduler sử dụng).
-- Đặt thời gian giữ backup.
-- Kiểm tra **backup thành công đầu tiên**, không chỉ có plan ở trạng thái Enabled.
+- Choose **Application Backup** or **Data Protection**.
+- Explicitly configure included/excluded namespaces.
+- Select volume backup scope accurately.
+- Set a supported cron schedule (e.g., `0 2 * * *` for 02:00 daily in the scheduler's timezone).
+- Set backup retention duration.
+- Verify the **first actual scheduled run succeeds**, not just that the plan is `Enabled`.
 
-**Múi giờ:** trước khi vận hành production, xác nhận múi giờ thực tế mà console/schedule giải thích; không mặc định “02:00” là 02:00 giờ Việt Nam.
+**Timezone check:** Before relying on production schedules, confirm the exact timezone used by the console/scheduler rather than assuming "02:00" is Vietnam time.
 
-### 9.4. Phân biệt trạng thái Completed và bản sao đầy đủ
+### 9.4. Distinguishing `Completed` from a Complete, Error-Free Backup
 
-FAQ Backup Center cảnh báo: **Completed không bảo đảm mọi resource đều được xử lý thành công**. Có thể có `Warnings`, `Errors` hoặc những loại resource không nằm trong selection.
+The Backup Center FAQ warns: **`Completed` does not guarantee every resource succeeded**. Jobs can finish with `Warnings`, `Errors`, or excluded resource types.
 
-Ví dụ:
+Inspect:
 
 ~~~bash
-# Đọc trạng thái job và lý do từ Kubernetes CRD khi có quyền.
+# Read job status and reasons from Kubernetes CRDs if authorized.
 kubectl get applicationbackup -n csdr
 kubectl describe applicationbackup <backup-name> -n csdr
 
-# Kiểm tra PVC đã có ở namespace nguồn hay chưa.
+# Verify PVCs exist in the source namespace.
 kubectl get pvc -n learning-prod
 kubectl get volumesnapshot -n learning-prod
 ~~~
 
-Khi kết thúc một backup, đánh giá: **status, warnings/errors, số resource, danh sách PVC được backup, ECS snapshots và khả năng khôi phục thử**. Không chỉ chụp màn hình “Completed”.
+Upon completion, verify **status, warnings/errors, resource counts, covered PVCs, ECS snapshots, and restore viability**—never rely on a screenshot saying `Completed`.
 
-## 10. Data Protection: sao lưu volume không phụ thuộc ứng dụng
+## 10. Data Protection: Backing Up Volumes Independently of Applications
 
-### 10.1. Khi nào cần Data Protection?
+### 10.1. When Is Data Protection Needed?
 
-Một PVC có thể tồn tại nhưng đang không được mount, ví dụ dữ liệu được giữ sau khi một StatefulSet tạm dừng hoặc một Deployment đã scale về 0.
+A PVC may exist while unmounted—for example, retained data after scaling a StatefulSet or Deployment down to 0.
 
-Nếu cấu hình **Application Backup → Mounted Volumes**, dữ liệu PVC đó có thể không được sao lưu. **Data Protection** cho phép lựa chọn:
+Under **Application Backup → Mounted Volumes**, such unmounted PVCs can be skipped. **Data Protection** lets you back up:
 
 - **All Volumes**.
-- **Specified Types of Volumes** theo storage type.
-- **Specified Volumes** theo PVC.
+- **Specified Types of Volumes** by storage tier.
+- **Specified Volumes** by individual PVC.
 
-Theo ACK, Data Protection hướng tới **PVC/PV data only**, không phải backup toàn bộ Deployments/Services. Để phục hồi cả ứng dụng, cần **Application Backup hoặc GitOps manifests**.
+Per ACK docs, Data Protection targets **PVC/PV data only**, not Deployments or Services. Recovering full apps still requires **Application Backup or GitOps manifests**.
 
-### 10.2. Quy trình
+### 10.2. Workflow
 
-1. Kiểm kê PVC/PV/StorageClass và Pod attachment.
-2. Chọn **Data Protection** trong Backup Center.
-3. Xác định danh sách PVC hoặc loại volume phải bảo vệ.
-4. Chọn lịch/retention và theo dõi job.
-5. Xác minh ECS snapshot hoặc Cloud Backup job tương ứng.
-6. Thử restore **vào PVC/disk mới**, không ghi đè dữ liệu production.
-7. Đối chiếu mount path, UID/GID, quyền và checksum dữ liệu.
+1. Inventory PVCs, PVs, StorageClasses, and Pod attachments.
+2. Open **Data Protection** in Backup Center.
+3. Select target PVCs or volume types.
+4. Set schedule/retention and monitor jobs.
+5. Confirm corresponding ECS snapshots or Cloud Backup jobs succeeded.
+6. Test restoring **into a new PVC/disk**, never overwriting live production data.
+7. Verify mount paths, UID/GID, file permissions, and data checksums.
 
-### 10.3. Nguy cơ khi chọn sai volume
+### 10.3. Risks When Misselecting Volumes
 
-- Backup chỉ metadata PVC nhưng bỏ qua bytes.
-- Backup nhầm dữ liệu cache không cần, gây phí cao.
-- Bỏ sót volume vì không còn Pod mount.
-- Hai Pods/ứng dụng đang ghi NAS cùng lúc, file-level backup thiếu nhất quán ứng dụng.
-- Khôi phục disk về zone không tương thích.
-- Dùng cùng PVC name và đè lên/va chạm với object đã tồn tại.
+- Backing up PVC metadata while omitting disk bytes.
+- Backing up disposable cache volumes unnecessarily, inflating bills.
+- Missing unmounted volumes.
+- File-level backups on multi-writer NAS lacking application consistency.
+- Restoring disks into an incompatible zone.
+- Clashing with existing PVC names and overwriting/failing restores.
 
-Để giảm rủi ro, tổ chức nên gắn labels và lập **inventory ứng dụng–volume–owner** ngay từ ngày đầu triển khai.
+Attach clear labels and maintain an **app–volume–owner inventory** from day one.
 
-## 11. Ví dụ StatefulSet Spring Boot có PVC
+## 11. Sample Spring Boot StatefulSet with PVC
 
-### 11.1. Tại sao dùng StatefulSet trong bài tập?
+### 11.1. Why Use StatefulSet in This Exercise?
 
-Spring Boot API lý tưởng nên stateless và đưa file cuối cùng lên OSS. Tuy nhiên để **thực hành PVC**, ta mô phỏng một service lưu **báo cáo tổng hợp** trên disk, cần giữ file sau khi Pod bị thay thế.
+Ideal Spring Boot APIs stay stateless and store final files in OSS. However, to **practice PVC backups**, we simulate a service storing **aggregated reports** on disk across Pod replacements.
 
-Ví dụ dưới đây dùng **một replica** và PVC riêng. Đây **không phải khuyến nghị** dùng StatefulSet thay database RDS; mục đích là minh họa backup một persisted filesystem trong ACK.
+The example uses **one replica** and a dedicated PVC. This is **not a recommendation** to replace RDS with a StatefulSet; it simply illustrates backing up a persistent filesystem in ACK.
 
-### 11.2. Manifest thực hành
+### 11.2. Practice Manifest
 
 ~~~yaml
 apiVersion: v1
@@ -590,36 +590,36 @@ spec:
             storage: 20Gi
 ~~~
 
-**Điều kiện trước khi chạy lab:**
+**Prerequisites before running the lab:**
 
-- Thay `registry.example.com/...` bằng image Spring Boot do nhóm sở hữu.
-- Thay `<CSI-CLOUD-DISK-STORAGECLASS>` bằng StorageClass có thật, hỗ trợ cloud disk ở zone/node dự kiến.
-- Image phải có endpoint readiness như khai báo hoặc manifest cần sửa cho tương thích.
-- Kiểm tra namespace/StorageClass quotas và chi phí snapshot/disk.
-- Dữ liệu bài tập dùng **tệp giả**, không dùng hồ sơ học viên thật.
+- Replace `registry.example.com/...` with a team-owned Spring Boot image.
+- Replace `<CSI-CLOUD-DISK-STORAGECLASS>` with an actual cloud-disk CSI StorageClass valid in your zone/nodes.
+- Ensure the image exposes the declared readiness path or update the probe.
+- Verify namespace/StorageClass quotas and disk/snapshot costs.
+- Use **synthetic files only**, never real student records.
 
-Kubernetes StatefulSet tạo PVC tên thường theo dạng `reports-report-worker-0`; không nên giả định PVC tên cố định `reports-data` cho ví dụ này.
+Kubernetes StatefulSets name the generated PVC `reports-report-worker-0`; do not assume a fixed name like `reports-data` here.
 
-### 11.3. Ghi dữ liệu thử nghiệm
+### 11.3. Writing Test Data
 
-Sau khi Pod Running/Ready, có thể tạo file giả trong lab:
+Once the Pod is Running/Ready, write a synthetic file:
 
 ~~~bash
 kubectl get pods,pvc -n learning-backup-lab
 kubectl describe pvc reports-report-worker-0 -n learning-backup-lab
 
-# Chỉ minh họa cho Pod lab và image có /bin/sh.
+# Illustrative for a lab Pod whose image includes /bin/sh.
 kubectl exec -n learning-backup-lab report-worker-0 -- \
   sh -c 'printf "report_id=demo-001\nstatus=ready\n" > /data/reports/demo.txt'
 
-# Đọc lại file và tính checksum bằng công cụ có trong container.
+# Read back and compute checksum inside the container.
 kubectl exec -n learning-backup-lab report-worker-0 -- \
   sh -c 'cat /data/reports/demo.txt; sha256sum /data/reports/demo.txt'
 ~~~
 
-Khi dùng image distroless hoặc container non-root không có shell/không có quyền ghi mount, cần cách tạo file bằng chức năng ứng dụng hoặc test Pod có quyền hợp lệ; không tự chạy container privileged để xử lý.
+For distroless or non-root images lacking a shell or write permissions, write files through the app API or an authorized test Pod—never run `privileged` containers as a workaround.
 
-### 11.4. Kiểm thử metadata trước backup
+### 11.4. Recording Pre-Backup Metadata
 
 ~~~bash
 kubectl get statefulset report-worker -n learning-backup-lab -o wide
@@ -629,344 +629,344 @@ kubectl get storageclass
 kubectl get pods -n learning-backup-lab -o wide
 ~~~
 
-Ghi nhận `StorageClass`, PVC name, zone, Pod readiness, file checksum và image digest. Đây là **bằng chứng nền** để so với môi trường restore.
+Record `StorageClass`, PVC name, zone, Pod readiness, file checksum, and image digest as the **baseline evidence** for verifying restores.
 
-## 12. Khôi phục manifests và volume bằng Backup Center
+## 12. Restoring Manifests and Volumes with Backup Center
 
-### 12.1. Chuẩn bị cluster đích
+### 12.1. Preparing the Target Cluster
 
-Trước khi restore:
+Before restoring:
 
-1. Xác nhận **region, Kubernetes version và ACK edition** hỗ trợ Backup Center.
-2. Tạo node pools/vSwitch, chuẩn bị **CNI, CSI, StorageClass** và IP/quota thích hợp.
-3. Cài **migrate-controller** ở cluster đích, cấp quyền truy cập OSS vault/snapshots/Cloud Backup theo scope.
-4. Cài CRDs/controllers của ứng dụng trước nếu backup có Custom Resources; ví dụ ACR credential helper và ALB Ingress/ALBConfig khi dùng.
-5. Xác định **namespace mapping**, image registry mapping và PVC naming strategy.
-6. Bảo đảm cloud disks/snapshots/keys có thể sử dụng tại region/zone đích.
-7. Chuẩn bị RDS, OSS, secrets và network policies riêng cho môi trường đích.
-8. Chỉ định người phê duyệt và điểm bắt đầu/rollback của quy trình.
+1. Confirm target **region, Kubernetes version, and ACK edition** support Backup Center.
+2. Provision node pools/vSwitches, **CNI, CSI, StorageClasses**, IPs, and quotas.
+3. Install **`migrate-controller`** in the target cluster and grant access to the OSS vault, snapshots, and Cloud Backup.
+4. Pre-install app CRDs/controllers if backups include Custom Resources (e.g., ACR credential helper, ALB Ingress/ALBConfig).
+5. Plan **namespace mapping**, image registry mapping, and PVC naming strategy.
+6. Ensure cloud disks/snapshots/KMS keys are accessible in the target region/zone.
+7. Prepare target RDS, OSS, secrets, and network policies.
+8. Assign an approver and define rollback/abort criteria.
 
-Một bản backup resource YAML không tự tái tạo VPC, RAM roles, KMS keys, RDS hoặc cả một cluster ACK hoàn chỉnh.
+A YAML resource backup does not recreate VPCs, RAM roles, KMS keys, RDS instances, or an entire ACK cluster.
 
-### 12.2. Chọn backup và restore qua console
+### 12.2. Selecting Backup and Restoring via Console
 
-Trong cluster đích:
+In the target cluster:
 
-1. Mở **Operations → Application Backup → Restore Instantly**.
-2. Chọn backup vault; nếu chưa thấy vault, chọn **Initialize Backup Vault** và kiểm tra nó sẵn sàng.
-3. Chọn backup record phù hợp (đủ data và đúng thời điểm).
-4. Xác định namespace đích: có thể **remap** tên, ví dụ `learning-prod:learning-recovery-test`.
-5. Nếu dùng image registry khác, cấu hình **Reset Image Repository**.
-6. Xem **StorageClass Conversion** nếu có; theo tài liệu, chỉ một số **FileSystem-type volumes không phải disk** được Cloud Backup bảo vệ mới hỗ trợ chuyển đổi, không phải mọi RWX/ROM đều chuyển được sang disk.
-7. Chạy restore và theo dõi **Restore Records**, `Warnings`/`Errors`.
-8. Đối chiếu application Pods, PVC/PV và Service endpoints; chưa chuyển production traffic.
+1. Open **Operations → Application Backup → Restore Instantly**.
+2. Pick the backup vault (if missing, click **Initialize Backup Vault** and verify readiness).
+3. Select the desired backup record with verified data and timestamp.
+4. Configure target namespace mapping, e.g., `learning-prod:learning-recovery-test`.
+5. If using a different registry, configure **Reset Image Repository**.
+6. Review **StorageClass Conversion** if applicable; per docs, only certain Cloud-Backup-protected **non-disk filesystem volumes** support conversion—not every RWX/ROM volume converts to disk.
+7. Trigger restore and inspect **Restore Records** for `Warnings`/`Errors`.
+8. Validate Pods, PVCs/PVs, and Service endpoints before routing production traffic.
 
-### 12.3. Quy tắc rất quan trọng: restore không overwrite object đang tồn tại
+### 12.3. Critical Rule: Restores Do Not Overwrite Existing Objects
 
-Theo tài liệu Backup Center: **restore chỉ tạo tài nguyên chưa tồn tại, không ghi đè resource trùng tên trong cluster đích**.
+Per Backup Center docs: **restore only creates resources that do not yet exist; it does not overwrite same-named objects in the target cluster**.
 
-Do vậy:
+Therefore:
 
-- Nếu `Deployment/learning-api` đã tồn tại, không nghĩ nó sẽ được “rollback” thành spec cũ bằng lệnh restore.
-- Nếu PVC cùng tên đã tồn tại, restore có thể **skip** để tránh mất dữ liệu, dẫn đến kết quả không khớp kỳ vọng.
-- Khi muốn thử backup, ưu tiên **namespace mới, PVC mới** hoặc cluster đích riêng.
-- Nếu cần phục hồi dữ liệu trên production, chuẩn bị runbook xác minh ownership, backup hiện tại, downtime, cutover và rollback; **không tự xóa PVC/PV/namespace production** để “tránh trùng tên” nếu chưa hiểu reclaim policy.
+- If `Deployment/learning-api` already exists, restore will not "roll it back" to the old spec.
+- If a PVC with the same name already exists, restore may **skip** it to avoid data loss, yielding unexpected state.
+- When testing backups, prefer a **brand-new namespace, new PVC**, or separate target cluster.
+- For production recovery, follow a vetted runbook verifying ownership, current backups, downtime, cutover, and rollback—**never blindly delete production PVCs/PVs/namespaces** to "clear name collisions" without understanding reclaim policies.
 
-Tài liệu cũng cảnh báo **disk volume không được mount đồng thời từ những nơi không hỗ trợ chia sẻ**; nếu restore manifest tham chiếu cùng disk ID, có thể gây tranh chấp. Cần chọn workflow tạo disk mới từ snapshot hoặc detach/cutover được hỗ trợ.
+Docs also warn that **disk volumes cannot be mounted concurrently where sharing is unsupported**; if restored manifests point to the exact same disk ID, conflicts occur. Use workflows that clone new disks from snapshots or follow supported detach/cutover steps.
 
-### 12.4. Khôi phục file không có nghĩa ứng dụng healthy
+### 12.4. Restored Files Do Not Mean a Healthy Application
 
-Sau restore, kiểm tra:
+After restore, verify:
 
 ~~~bash
 kubectl get deploy,sts,ds,svc,ingress,pvc -n learning-recovery-test
 kubectl get pods -n learning-recovery-test -o wide
 kubectl get events -n learning-recovery-test --sort-by=.lastTimestamp
 
-# Với backup/restore CRDs có sẵn:
+# With backup/restore CRDs present:
 kubectl get applicationrestore -n csdr
 kubectl describe applicationrestore <restore-name> -n csdr
 
-# Xem PVC thực tế đã Bound hay chưa.
+# Confirm the PVC is actually Bound.
 kubectl describe pvc <restored-pvc-name> -n learning-recovery-test
 ~~~
 
-**Running ≠ Ready ≠ application-correct.** Kiểm tra file/checksum, schema DB, API behavior, RBAC, TLS, Ingress/LB health checks, secret injection và network tới RDS/OSS.
+**`Running` ≠ `Ready` ≠ application-correct.** Verify file checksums, DB schemas, API responses, RBAC, TLS, Ingress/LB health checks, secret injection, and RDS/OSS connectivity.
 
-### 12.5. Không tự chuyển lưu lượng
+### 12.5. Traffic Does Not Shift Automatically
 
-FAQ Backup Center nêu **SLB listeners không tự được chuyển traffic** khi restore; tùy tình huống listener có thể bị vô hiệu hoặc một SLB mới được tạo. Phải xây dựng **cutover** riêng cho DNS/ALB/SLB/Ingress, health checks, traffic draining và rollback.
+The Backup Center FAQ notes **SLB listeners do not automatically switch traffic** during restores; depending on settings, listeners may be disabled or a new SLB created. Build a dedicated **cutover** workflow for DNS/ALB/SLB/Ingress, health checks, connection draining, and rollback.
 
-Để có DR an toàn, đưa traffic vào cluster đích **chỉ khi đã xác minh dữ liệu và SLO**.
+For safe DR, route user traffic to the target cluster **only after validating data integrity and SLOs**.
 
-## 13. Sao lưu RDS và OSS cùng ứng dụng ACK
+## 13. Backing Up RDS and OSS Alongside ACK Applications
 
-### 13.1. RDS là nguồn dữ liệu ngoài cluster
+### 13.1. RDS Lives Outside the Cluster
 
-Spring Boot kết nối ApsaraDB RDS MySQL thông qua private endpoint. Khi backup ACK namespace, RDS **không phải PVC của Pod**, do đó không được bảo vệ bởi `Mounted Volumes`.
+Spring Boot connects to ApsaraDB RDS MySQL over a private endpoint. Backing up an ACK namespace **does not back up RDS**, because RDS is not a Pod PVC covered by `Mounted Volumes`.
 
-Dùng các tính năng RDS phù hợp:
+Use native RDS features:
 
-- Full/data backup theo edition.
-- Log backup và **Point-in-Time Recovery (PITR)** nếu engine/edition/region hỗ trợ.
-- Chọn retention theo RPO và yêu cầu tuân thủ.
-- Kiểm tra backup chain, restore permissions và khả năng khởi tạo **RDS instance phục hồi**.
-- Có kế hoạch cấu hình lại connection string/secret của Spring Boot.
+- Full/data backups per edition.
+- Log backups and **Point-in-Time Recovery (PITR)** where supported by engine/edition/region.
+- Retention matching RPO and compliance needs.
+- Verified backup chains, restore permissions, and ability to launch a **restored RDS instance**.
+- Plans to update Spring Boot connection strings/secrets.
 
-Với **RDS MySQL**, tài liệu về PITR cập nhật 2026 mô tả chính sách giữ **full backup trước thời điểm window và log chain liên tục**, tạo khả năng phục hồi trong khoảng thời gian đã định khi backup còn đầy đủ.
+For **RDS MySQL**, 2026 PITR docs describe maintaining a **pre-window full backup plus continuous log chain**, enabling recovery across the configured window while intact.
 
-Không bật backup mỗi giờ cho PVC rồi cho rằng mọi giao dịch trong RDS được giữ theo cùng mốc.
+Never schedule hourly PVC backups assuming RDS transactions are captured at the same point.
 
-### 13.2. OSS objects được bảo vệ riêng
+### 13.2. Protecting OSS Objects Independently
 
-Bài nộp và video trong bucket OSS nghiệp vụ có vòng đời độc lập với Pod:
+Submissions and videos in business OSS buckets follow lifecycles independent of Pods:
 
-- **Versioning:** giữ các phiên bản trước khi object bị ghi đè hoặc xóa theo chính sách bucket, để có thể restore version phù hợp.
-- **Cloud Backup for OSS:** backup object theo lịch/cấu hình dịch vụ, kiểm chứng hỗ trợ và restore.
-- **Cross-region replication (CRR):** tạo bản sao sang region khác theo policy; cần hiểu rõ cách **replicate deletions và delete markers**.
-- **Retention/WORM:** sử dụng cho dữ liệu cần bảo vệ chống sửa/xóa trong thời hạn theo yêu cầu, khi sản phẩm và chính sách hỗ trợ.
-- **Lifecycle:** quản lý version cũ và chi phí, nhưng có thể xóa vĩnh viễn những bản phục hồi cần thiết nếu thiết kế sai.
+- **Versioning:** Retains prior object versions on overwrites/deletes per bucket rules so earlier versions can be restored.
+- **Cloud Backup for OSS:** Scheduled object backups per service config; verify support and restores.
+- **Cross-region replication (CRR):** Replicates objects to another region per policy; understand how **deletions and delete markers replicate**.
+- **Retention/WORM:** Protects against tampering/deletion for mandated periods where supported.
+- **Lifecycle rules:** Manage old version costs, yet misconfigured rules can permanently purge needed restore points.
 
-**Replication không mặc nhiên là backup chống ransomware.** Nếu chính sách sao chép cả thao tác xóa/ghi đè, dữ liệu xấu có thể được sao chép. Bảo vệ thêm bằng versioning, retention và quyền xóa tách biệt.
+**Replication alone is not ransomware-proof backup.** If a policy replicates deletes and overwrites, corruption replicates too. Layer versioning, retention locks, and separated deletion rights.
 
-### 13.3. Khi một transaction tham chiếu OSS object
+### 13.3. When a Database Transaction References an OSS Object
 
-Giả sử RDS lưu bảng `assignment_submission` với `object_key` trong OSS:
+Suppose RDS stores `assignment_submission` referencing an OSS `object_key`:
 
 ~~~text
-10:01:00 Browser hoàn tất upload OSS object A.
-10:01:03 Spring Boot ghi RDS row tham chiếu A.
-10:02:00 Backup RDS được tạo.
-10:02:30 OSS backup hoàn tất nhưng chỉ chứa dữ liệu đến 10:00.
-10:10:00 Sự cố và restore.
+10:01:00 Browser finishes uploading OSS object A.
+10:01:03 Spring Boot inserts RDS row referencing A.
+10:02:00 RDS backup completes.
+10:02:30 OSS backup finishes, capturing data only up to 10:00.
+10:10:00 Incident occurs; restore begins.
 ~~~
 
-Nếu khôi phục RDS về 10:02 và OSS về 10:00, row tham chiếu A sẽ còn nhưng object A chưa có trong bản sao. Cần **backup window phù hợp, reconciliation job, object retention/versioning và runbook khôi phục chéo**.
+Restoring RDS to 10:02 and OSS to 10:00 leaves a dangling DB reference to missing object A. Implement **aligned backup windows, reconciliation jobs, object versioning/retention, and cross-service recovery runbooks**.
 
-Với dữ liệu quan trọng, lựa chọn phục hồi phải xem **mốc nhất quán nghiệp vụ** chứ không chỉ chọn bản backup mới nhất của từng dịch vụ một cách độc lập.
+For critical data, restore to a **consistent business timestamp** rather than blindly picking the newest independent backup of each service.
 
-### 13.4. Secret/KMS dependency
+### 13.4. Secret and KMS Dependencies
 
-Ngay cả khi RDS/OSS đã khôi phục, ứng dụng có thể lỗi vì:
+Even after RDS and OSS restore cleanly, apps can fail because:
 
-- Workload RAM role/STS session không còn đúng.
-- Kubernetes Secret hoặc external secret bị thiếu.
-- KMS key cần để giải mã disk/OSS/backup không tồn tại hoặc bị disabled.
-- Security Group/NetworkPolicy không cho phép đường kết nối.
-- DNS hoặc endpoint đã đổi trong môi trường đích.
+- Workload RAM roles / STS sessions are invalid in the target cluster.
+- Kubernetes Secrets or external secrets are missing.
+- KMS keys needed to decrypt disks/OSS/backups are absent or disabled.
+- Security Groups or NetworkPolicies block connectivity.
+- DNS or endpoints changed in the target environment.
 
-Do đó, Backup Center chỉ là một phần trong **application recovery plan**.
+Backup Center is thus only one piece of an **end-to-end application recovery plan**.
 
-## 14. Cross-cluster, cross-zone và cross-region disaster recovery
+## 14. Cross-Cluster, Cross-Zone, and Cross-Region Disaster Recovery
 
-### 14.1. Ba tình huống có phạm vi khác nhau
+### 14.1. Three Scenarios with Distinct Scopes
 
-| Tình huống | Mục tiêu | Điều cần kiểm tra |
-| --- | --- | --- |
-| Restore trong cùng ACK cluster | Sửa xóa nhầm resource hoặc volume | Tên PVC/Pod trùng, dữ liệu mới và rollback |
-| Restore sang cluster khác **cùng region** | Nâng phiên bản cluster, chuyển CNI/CSI, xử lý lỗi cluster | StorageClass/zone, KMS, controllers, namespace mapping |
-| Restore sang cluster **khác region** | DR khi cả region gặp sự cố | Dữ liệu volume chỉ hỗ trợ loại disk theo Backup Center; cần thiết kế RDS/OSS riêng |
+| Scenario | Goal | Key Checks |
+|---|---|---|
+| Restore in same ACK cluster | Recover from accidental resource/volume deletion | PVC/Pod name collisions, newer data, rollbacks |
+| Restore to another cluster **same region** | Cluster version upgrade, CNI/CSI migration, cluster loss | StorageClass/zone, KMS, controllers, namespace mapping |
+| Restore to cluster **different region** | Full-region DR failover | Backup Center volume migration supports cloud disks only; handle RDS/OSS separately |
 
-### 14.2. Cross-region: giới hạn không được bỏ qua
+### 14.2. Cross-Region Limits You Cannot Ignore
 
-Theo tài liệu **Migrate applications across regions and clusters** ngày 23/06/2026:
+Per **Migrate applications across regions and clusters** (June 23, 2026):
 
-- Backup Center cross-region hỗ trợ **stateless applications** và **stateful applications chỉ dùng Alibaba Cloud disks** trong đường volume migration được mô tả.
-- Các storage khác như **NAS, OSS-mounted hoặc file volumes không phải cloud disk** không được khôi phục volume data qua cùng workflow cross-region.
-- Với stateful apps dùng storage khác, cần **bỏ chọn Backup Volume** để tránh job thất bại và **tự chuẩn bị dữ liệu đích** bằng công cụ tương ứng.
-- Target cluster cần **CSI** và phiên bản Kubernetes phù hợp (ví dụ Kubernetes 1.18+ trong workflow).
-- Cần cài phụ thuộc hệ thống như ACR credential helper, ALB Ingress/ALBConfig trước khi restore khi workload dùng chúng.
+- Cross-region Backup Center supports **stateless apps** and **stateful apps using Alibaba Cloud disks only** for volume migration.
+- **NAS, OSS-mounted, and non-disk file volumes** do not migrate volume bytes via this cross-region workflow.
+- For stateful apps on other storage types, **deselect Backup Volume** so the job doesn't fail, and **replicate/restore target data** via dedicated tools.
+- The target cluster needs **CSI** and a compatible Kubernetes version (e.g., 1.18+).
+- Pre-install system dependencies like ACR credential helper and ALB Ingress/ALBConfig before restoring apps that rely on them.
 
-**Đừng dùng bảng “NAS được Backup Center hỗ trợ” ở cùng-region để suy ra NAS được replicate bằng Backup Center cross-region.** Đây là hai phạm vi khác nhau.
+**Never extrapolate "NAS supported by same-region Backup Center" to mean NAS replicates cross-region via Backup Center.** Those are two different capabilities.
 
-### 14.3. Mạng và DNS của vault
+### 14.3. Backup Vault Networking and DNS
 
-Tài liệu backup cross-region ghi:
+Cross-region backup docs note:
 
-- OSS bucket và ACK cluster **cùng region** có đường kết nối được tích hợp cho backup vault.
-- Trong một số cross-region setup, truy cập backup vault cần **public network path**; phải kiểm tra kết nối, route/NAT và bảo mật.
-- Tránh tự giả định backup sẽ truyền toàn bộ dữ liệu qua private VPC ngay cả khi cluster đích ở region khác.
+- Same-region OSS buckets and ACK clusters connect over integrated paths for the backup vault.
+- In some cross-region setups, accessing the backup vault uses a **public network path**; verify routes, NAT, and security controls.
+- Never assume all cross-region backup transfers travel strictly over private VPC links.
 
-Kiểm tra `BackupLocation` của cluster đích và network config thay vì thay Security Group ngẫu nhiên.
+Verify `BackupLocation` on the target cluster and network configs rather than tweaking Security Groups blindly.
 
-### 14.4. Quy trình DR với RDS/OSS
+### 14.4. DR Workflow with RDS and OSS
 
-1. Dựng ACK cluster đích cùng IaC và phiên bản add-ons được duyệt.
-2. Restore manifest/volume cloud disk qua Backup Center nếu hỗ trợ.
-3. Restore **RDS** trong region đích bằng backup/cross-region DB strategy riêng.
-4. Restore **OSS** từ bucket backup/replica/version có dữ liệu đúng thời điểm.
-5. KMS key và quyền giải mã/STS phải có ở môi trường đích.
-6. Cập nhật ConfigMap/Secrets/URLs, RDS endpoint, bucket/region và registry.
-7. Kiểm thử application consistency, health, latency, data checks.
-8. Chuyển traffic theo DNS/LB có kiểm soát và theo dõi metrics.
+1. Provision the target ACK cluster using approved IaC and add-on versions.
+2. Restore manifests and cloud disk volumes via Backup Center where supported.
+3. Restore **RDS** in the target region using RDS cross-region backup/DR strategies.
+4. Restore **OSS** from cross-region replicas/backups matching the recovery timestamp.
+5. Ensure KMS keys and decryption/STS permissions exist in the target region.
+6. Update ConfigMaps/Secrets/URLs, RDS endpoints, bucket/region names, and image registries.
+7. Verify app consistency, health, latency, and data integrity.
+8. Cut over DNS/LB traffic in a controlled manner and monitor metrics.
 
-**RTO phải cộng thời gian tạo cluster và phục hồi dịch vụ data layer**, không chỉ thời gian `kubectl apply`.
+**RTO must include cluster provisioning and data-layer recovery time**, not just `kubectl apply`.
 
-## 15. Chiến lược bảo mật cho backup
+## 15. Security Strategy for Backups
 
-### 15.1. Phân quyền tối thiểu và tách trách nhiệm
+### 15.1. Least Privilege and Separation of Duties
 
-| Vai trò | Cần gì | Không nên có mặc định |
-| --- | --- | --- |
-| Backup scheduler/service | Ghi backup YAML tới vault, tạo snapshot/Cloud Backup theo job | Quyền xóa mọi bucket/RDS không liên quan |
-| Restore operator | Đọc vault, tạo tài nguyên đích, phục hồi dữ liệu trong môi trường được duyệt | Quyền ghi đè production ngoài change window |
-| Application deployer | Triển khai app qua GitOps | Quyền xóa backup vault/CMK |
-| KMS administrator | Quản lý key lifecycle/permissions | Truy cập rộng mọi nội dung backup khi không cần |
-| Auditor | Xem cấu hình, log và bằng chứng restore | Sửa/xóa backup hoặc dữ liệu nghiệp vụ |
+| Role | Needed Access | Should Not Have by Default |
+|---|---|---|
+| Backup scheduler/service | Write YAML backups to vault; trigger snapshots/Cloud Backup | Delete arbitrary buckets or RDS instances |
+| Restore operator | Read vault, create target objects, restore data in approved envs | Overwrite production outside change windows |
+| Application deployer | Deploy apps via GitOps | Delete backup vaults or CMKs |
+| KMS administrator | Manage key lifecycle and permissions | Broad access to read all backup contents unnecessarily |
+| Auditor | View configs, logs, and restore evidence | Edit/delete backups or business data |
 
-Sao lưu và restore có đặc quyền cao: restore một RoleBinding hoặc Secret sai có thể cấp quyền quá mức cho người dùng/Pod đích. Hãy kiểm tra **RBAC và namespace mappings** khi phục hồi sang cluster mới.
+Backup and restore carry high privilege: restoring a stale RoleBinding or Secret can grant excessive rights in the target cluster. Audit **RBAC and namespace mappings** when restoring into new clusters.
 
-### 15.2. Secrets trong bản sao manifest
+### 15.2. Secrets Inside Manifest Backups
 
-Kubernetes Secret lưu dữ liệu có thể được **base64-encoded**, không có nghĩa bản sao YAML là ciphertext an toàn. Nếu Application Backup chọn Secrets, bucket chứa backup phải được xem như **kho chứa thông tin nhạy cảm**.
+Kubernetes Secrets use **Base64 encoding**, not secure encryption. If Application Backup includes Secrets, treat the backup bucket as a **sensitive credential vault**.
 
-Có thể chọn loại trừ Secret khỏi backup và tái tạo từ **KMS/Secrets Manager** hoặc hệ thống external secrets, nhưng điều này chỉ an toàn nếu **runbook và quyền khôi phục secrets** đã được kiểm thử. Không loại trừ rồi phát hiện ứng dụng không thể boot.
+You can exclude Secrets from backups and rehydrate them from **KMS/Secrets Manager** or external secret controllers—provided your **secret recovery runbook and permissions** have been tested. Never exclude Secrets only to discover the restored app cannot boot.
 
-**Không ghi:** RAM AccessKey, STS SecurityToken, database password, OSS signed URL hoặc decrypted Secret vào log chẩn đoán hoặc tài liệu thực hành.
+**Never record:** RAM AccessKeys, STS SecurityTokens, DB passwords, OSS signed URLs, or decrypted Secrets in diagnostic logs or lab reports.
 
-### 15.3. Encryption và KMS
+### 15.3. Encryption and KMS
 
-Dữ liệu có thể được mã hóa ở nhiều lớp:
+Data may be encrypted at multiple layers:
 
-- OSS bucket backup: server-side encryption theo cấu hình.
-- ECS disk snapshots: mã hóa kế thừa từ disk và key theo khả năng sản phẩm.
-- Cloud Backup vault: mã hóa/retention theo dịch vụ.
-- RDS backups: bảo vệ theo engine và key phụ thuộc.
-- App secrets/field encryption: cơ chế riêng của ứng dụng.
+- Backup OSS bucket: server-side encryption per bucket config.
+- ECS disk snapshots: inherit encryption and keys from source disks per product rules.
+- Cloud Backup vaults: service-managed encryption/retention.
+- RDS backups: engine-level protection and dependent keys.
+- App-level / field encryption: application-managed logic.
 
-Nếu dùng **CMK do khách hàng quản lý**, cần duy trì key/authorization tới hết vòng đời của backup và qua restore. Xóa/disable key đang cần để đọc encrypted snapshot hoặc vault có thể khiến bản backup không phục hồi được.
+When using **customer-managed CMKs**, retain keys and permissions across the entire backup retention period and through restores. Disabling or deleting a CMK required by an encrypted snapshot or vault renders that backup unrecoverable.
 
-### 15.4. Chống backup bị xóa theo cùng một credential
+### 15.4. Protecting Backups Against Same-Credential Deletion
 
-Một ransomware/nhân viên bị compromise có quyền xóa production và backup sẽ phá mô hình DR. Cần cân nhắc:
+Ransomware or compromised credentials able to delete both production and backups break DR. Safeguards:
 
-- Tách backup operator và application deployer.
-- Tách account/bucket hoặc áp dụng retention/WORM khi phù hợp.
-- Có audit và cảnh báo delete/disable key/backup policy changes.
-- Giữ backup nhiều mốc thay vì chỉ bản mới nhất.
-- Kiểm tra cơ chế copy/snapshot có chống xóa nhầm ngoài phạm vi tài khoản chính không.
-- Diễn tập khôi phục với quyền của đội DR, không dùng root account thường ngày.
+- Separate backup operators from application deployers.
+- Separate accounts/buckets or enable retention locks / WORM where appropriate.
+- Alert on deletions or disabling of keys, backups, and policies.
+- Retain multiple historical checkpoints rather than just the latest copy.
+- Check whether cross-account snapshot copies resist deletion from the primary account.
+- Rehearse restores using DR-team credentials, never everyday root accounts.
 
-## 16. Quan sát backup, retention và chi phí
+## 16. Backup Observability, Retention, and Cost
 
-### 16.1. Các chỉ số nên giám sát
+### 16.1. Metrics to Monitor
 
-| Chỉ số | Mục tiêu |
-| --- | --- |
-| Tuổi bản backup **thành công** mới nhất | Cảnh báo khi vượt RPO thiết kế |
-| Job Completed / PartiallyFailed / Failed | Biết backup có thực sự bao phủ tài nguyên |
-| Số warnings/errors và objects skipped | Phát hiện bỏ sót PVC, ConfigMap, CRD |
-| ECS snapshot Ready/Available | Đảm bảo volume có điểm khôi phục hợp lệ |
-| Cloud Backup client/vault health | Phát hiện NAS/OSS/local backup lỗi |
-| Dung lượng dữ liệu backup và tốc độ tăng | Kiểm soát snapshot, OSS và Cloud Backup phí |
-| Dung lượng/tuổi PVC trong namespace | Phát hiện backup scope và nhu cầu lưu trữ |
-| Restore drill success rate | Chứng minh backup dùng được |
-| Restore elapsed time vs RTO | Đo khả năng DR thật, không chỉ dự kiến |
-| KMS key state và quyền service role | Ngăn bản mã không thể giải mã |
-| Backup retention expiry / deletion events | Tránh mất các restore points cần thiết |
-| DB PITR window và OSS version retention | Đảm bảo RDS/OSS có thời điểm phục hồi tương thích |
+| Metric | Goal |
+|---|---|
+| Age of latest **successful** backup | Alert before exceeding target RPO |
+| Job `Completed` / `PartiallyFailed` / `Failed` | Confirm backups actually cover all resources |
+| Warning/error counts and skipped objects | Catch skipped PVCs, ConfigMaps, or CRDs |
+| ECS snapshot `Ready`/`Available` | Ensure volumes have valid restore points |
+| Cloud Backup client/vault health | Catch NAS/OSS/local backup failures |
+| Backup storage size and growth rate | Control snapshot, OSS, and Cloud Backup spend |
+| PVC size and age per namespace | Track backup scope and storage needs |
+| Restore drill success rate | Prove backups actually restore |
+| Restore elapsed time vs. RTO | Measure real DR speed, not guesses |
+| KMS key state and service-role permissions | Prevent unreadable encrypted backups |
+| Retention expiry / deletion events | Prevent losing needed restore points |
+| DB PITR window and OSS version retention | Keep RDS/OSS restore windows aligned |
 
-### 16.2. Chi phí của Backup Center
+### 16.2. Backup Center Costs
 
-Theo tài liệu Alibaba Cloud năm 2026, **tính năng Backup Center không có phí tính riêng**, nhưng những dịch vụ nền vẫn được tính phí:
+Per 2026 Alibaba Cloud documentation, **the Backup Center feature itself has no separate fee**, yet underlying services still incur charges:
 
-- **OSS storage/requests** để giữ YAML và metadata bản backup.
-- **ECS disk snapshot storage**, snapshot copy và truyền dữ liệu liên vùng nếu áp dụng.
-- **Cloud Backup** cho NAS/OSS/CPFS/local volumes, theo vault/data/feature.
-- **RDS backup/PITR** ngoài phạm vi cluster.
-- **OSS versioning/replication/backup** cho bucket nghiệp vụ.
-- **KMS/CMK**, network, data transfer và bản sao ở vùng khác.
-- **ACK cluster/compute** trong các lần restore drill hoặc chạy đồng thời hai môi trường.
+- **OSS storage/requests** storing YAML and backup metadata.
+- **ECS disk snapshot storage**, snapshot copies, and cross-region transfer where used.
+- **Cloud Backup** for NAS/OSS/CPFS/local volumes, billed by vault/data/feature.
+- **RDS backups/PITR** outside the cluster.
+- **OSS versioning/replication/backup** on business buckets.
+- **KMS/CMKs**, networking, data transfer, and cross-region copies.
+- **ACK clusters/compute** spun up during restore drills or dual-cluster runs.
 
 ~~~text
 Monthly backup cost estimate =
   OSS YAML backups
   + ECS snapshots and copies
   + Cloud Backup volume repositories/operations
-  + RDS backup/PITR
+  + RDS backups/PITR
   + OSS business-data protection
   + DR test compute/cluster/network
   + logging/audit/KMS where charged
 ~~~
 
-**Không tự nhân số lần snapshot với toàn bộ kích thước disk để tính chính xác phí.** Snapshot incremental và cách tính billing của từng dịch vụ có thể khác. Cần lấy giá/usage thực tế ở region và gói của tài khoản.
+**Never estimate snapshot bills by multiplying snapshot count by full disk size.** Snapshots are incremental and service billing rules vary. Pull actual regional pricing and usage from your account's Billing Center.
 
-### 16.3. Retention theo nhu cầu khôi phục
+### 16.3. Retention Aligned with Recovery Needs
 
-Ví dụ một chiến lược giữ nhiều thế hệ:
+Example multi-tier retention policy:
 
 ~~~text
-Hourly backups:   giữ 24-48 giờ cho phục hồi gần.
-Daily backups:    giữ 14-30 ngày.
-Weekly backups:   giữ 8-12 tuần.
-Monthly archives: theo chính sách tuân thủ, nếu cần.
+Hourly backups:   retain 24-48 hours for rapid recovery.
+Daily backups:    retain 14-30 days.
+Weekly backups:   retain 8-12 weeks.
+Monthly archives: per compliance policy, if required.
 
-Drill cadence:    mỗi tháng với service quan trọng.
-DR region drill:  hàng quý hoặc theo risk appetite.
+Drill cadence:    monthly for critical services.
+DR region drill:  quarterly or per risk appetite.
 ~~~
 
-Đây là **mẫu chính sách để thảo luận**, không bảo đảm Backup Center hỗ trợ “grandfather-father-son” tự động với mọi loại backup. Nếu sản phẩm không hỗ trợ retention nhiều tầng trực tiếp, thiết kế thêm các backup plans/vaults độc lập hoặc công cụ phù hợp; không can thiệp xóa snapshot ngoài workflow đã kiểm soát.
+This is a **discussion template**, not a promise that Backup Center automates grandfather-father-son tiers natively for every backup type. Where multi-tier retention isn't built in, configure separate plans/vaults or compliant tools—never hand-delete snapshots outside governed workflows.
 
-Retention quá ngắn dễ mất restore point trước khi sự cố được phát hiện; retention quá dài có thể gây phí, rủi ro giữ dữ liệu cá nhân quá hạn và phụ thuộc key khó quản lý.
+Too-short retention loses restore points before silent corruption is noticed; too-long retention inflates bills, creates personal-data compliance risks, and complicates key management.
 
-## 17. Bài thực hành tổng hợp: backup và restore ứng dụng có PVC
+## 17. Comprehensive Lab: Backing Up and Restoring an App with a PVC
 
-### 17.1. Phạm vi lab an toàn
+### 17.1. Safe Lab Scope
 
-Thực hiện trong **ACK managed cluster thử nghiệm được cấp quyền**. Mục tiêu:
+Run in an **authorized test ACK managed cluster**. Objectives:
 
-- Backup một StatefulSet Spring Boot với PVC chứa file demo.
-- Bảo vệ **resource YAML + data disk volume** qua Backup Center.
-- Khôi phục vào **namespace test/cluster test riêng**, không ghi đè dữ liệu gốc.
-- So sánh checksum file, PVC Bound, application readiness và resource configuration.
-- Ghi kết quả để đánh giá RPO/RTO.
+- Back up a Spring Boot StatefulSet with a PVC holding a demo file.
+- Protect **resource YAML + data disk volume** via Backup Center.
+- Restore into a **separate test namespace/cluster**, never overwriting original data.
+- Verify file checksums, PVC Bound status, app readiness, and resource specs.
+- Measure actual RPO/RTO timings.
 
-Không làm trên production và không xóa namespace, PV, snapshot hoặc cloud disk chứa dữ liệu thật.
+Never run on production and never delete namespaces, PVs, snapshots, or cloud disks holding real data.
 
-### 17.2. Điều kiện kỹ thuật
+### 17.2. Technical Prerequisites
 
-- ACK managed cluster có Backup Center/migrate-controller hoạt động.
-- StorageClass cloud disk CSI phù hợp node zone và quota.
-- OSS backup vault đã thiết lập.
-- ECS snapshot service được bật và đủ permission.
-- Image Spring Boot demo đã có trong registry và pull được.
-- Namespace `learning-backup-lab` không có dữ liệu nhạy cảm.
-- Nhóm có quyền xem job, PVC/PV, snapshot và restore vào môi trường lab.
-- Có giới hạn ngân sách cloud disk, snapshot, thời gian hoạt động và cleanup.
+- ACK managed cluster with working Backup Center / `migrate-controller`.
+- Cloud-disk CSI StorageClass matching node zone and quotas.
+- Configured OSS backup vault.
+- ECS snapshot service enabled with valid permissions.
+- Demo Spring Boot image pullable from the registry.
+- Namespace `learning-backup-lab` containing zero sensitive data.
+- Permissions to view jobs, PVCs/PVs, snapshots, and restore into the lab scope.
+- Budget caps on cloud disks, snapshots, runtime, and cleanup.
 
-### 17.3. Bước A — Tạo dữ liệu và ghi nhận mốc
+### 17.3. Step A — Create Data and Record Baseline
 
-1. Deploy StatefulSet ở mục 11.2 với image và StorageClass thật.
-2. Chờ Pod Ready, PVC Bound.
-3. Tạo file `demo.txt` và ghi sha256sum.
-4. Ghi `image digest`, số replicas, annotations quan trọng, StorageClass và key encryption nếu có.
-5. Ghi thời điểm UTC và local của phép thử.
+1. Deploy the StatefulSet from Section 11.2 with a real image and StorageClass.
+2. Wait for Pod Ready and PVC Bound.
+3. Create `demo.txt` and record its `sha256sum`.
+4. Record `image digest`, replicas, key annotations, StorageClass, and encryption keys if any.
+5. Record UTC and local timestamps.
 
-Ví dụ bảng baseline:
+Example baseline table:
 
-| Trường | Giá trị minh họa |
-| --- | --- |
+| Field | Illustrative Value |
+|---|---|
 | namespace | `learning-backup-lab` |
-| StatefulSet | `report-worker`, replicas=1 |
+| StatefulSet | `report-worker`, `replicas=1` |
 | PVC | `reports-report-worker-0` |
-| Loại storage | ECS cloud disk qua CSI |
+| Storage type | ECS cloud disk via CSI |
 | File | `/data/reports/demo.txt` |
-| Hash | `sha256sum` thu tại thời điểm T0 |
+| Hash | `sha256sum` captured at T0 |
 | Recovery namespace | `learning-recovery-test` |
-| Database/OSS | Không chứa dữ liệu thật trong lab |
+| Database/OSS | Zero real data in lab |
 
-### 17.4. Bước B — Tạo bản backup
+### 17.4. Step B — Create a Backup
 
-1. Mở ACK Console và chọn cluster.
-2. Chọn **Operations → Application Backup → Instant Backup**.
-3. Chọn namespace `learning-backup-lab`.
-4. Chọn **Application Backup** và **Backup Volume: Mounted Volumes**.
-5. Chọn vault/retention cho lab, không dùng bucket production.
-6. Khởi chạy và xem Backup Records.
-7. Kiểm tra Completed **kèm** Warnings/Errors.
-8. Xác nhận volume snapshot từ đúng disk được tạo và sẵn sàng.
+1. Open ACK Console and select the cluster.
+2. Go to **Operations → Application Backup → Instant Backup**.
+3. Select namespace `learning-backup-lab`.
+4. Select **Application Backup** and **Backup Volume: Mounted Volumes**.
+5. Pick the lab vault/retention—never a production bucket.
+6. Launch and monitor **Backup Records**.
+7. Check `Completed` **alongside** Warnings/Errors.
+8. Confirm the volume snapshot for the right disk became Ready.
 
-Đối chiếu qua các lệnh read-only:
+Verify via read-only CLI:
 
 ~~~bash
 kubectl get applicationbackup -n csdr
@@ -976,22 +976,22 @@ kubectl get volumesnapshot -n learning-backup-lab
 kubectl get pods -n csdr
 ~~~
 
-Nếu không thấy VolumeSnapshot, đừng vội kết luận backup không chứa data; phụ thuộc cách controller đặt/giữ objects và backend. Kiểm tra **backup record + snapshot ECS/Cloud Backup job** theo tài liệu.
+If `VolumeSnapshot` isn't listed, don't immediately assume bytes weren't backed up—controller CR/backend behavior varies. Verify via the **backup record + ECS snapshot / Cloud Backup job** per docs.
 
-### 17.5. Bước C — Khôi phục vào namespace mới
+### 17.5. Step C — Restore into a New Namespace
 
-1. Tạo/chuẩn bị namespace đích `learning-recovery-test` với label rõ ràng.
-2. Chọn **Restore Instantly** và **backup vault**.
-3. Chọn backup `learning-backup-lab`.
-4. Dùng **Reset Namespace: `learning-backup-lab:learning-recovery-test`** theo workflow được hỗ trợ.
-5. Kiểm tra tên PVC, snapshot và đường data; **không mount lại disk production cùng lúc**.
-6. Nếu cần, cấu hình image registry mapping.
-7. Thực hiện restore, chờ hoàn tất và đọc warnings/errors.
-8. Nếu Kubernetes resource trùng tên hoặc PVC trỏ về disk cũ, **dừng** và đối chiếu restore mode; không xóa/finalizer patch tùy tiện.
+1. Prepare target namespace `learning-recovery-test` with clear labels.
+2. Open **Restore Instantly** and select the **backup vault**.
+3. Pick the `learning-backup-lab` backup.
+4. Set **Reset Namespace: `learning-backup-lab:learning-recovery-test`** per supported workflow.
+5. Verify PVC names, snapshots, and data paths; **never mount the production disk simultaneously**.
+6. Configure image registry mapping if needed.
+7. Run the restore, wait for completion, and read warnings/errors.
+8. If same-named objects exist or PVCs point to old disks, **stop** and check restore modes rather than patching finalizers or deleting objects recklessly.
 
-**Không có bước nào mặc định tự trỏ DNS public tới cluster/namespace mới.** Đó là phần cutover riêng nếu chuyển production.
+**No restore step automatically points public DNS to the new cluster/namespace.** Traffic cutover is a separate operational step in production.
 
-### 17.6. Bước D — Kiểm tra kết quả
+### 17.6. Step D — Verify Results
 
 ~~~bash
 kubectl get pods,sts,svc,pvc -n learning-recovery-test
@@ -999,36 +999,36 @@ kubectl get events -n learning-recovery-test --sort-by=.lastTimestamp
 kubectl get applicationrestore -n csdr
 kubectl describe applicationrestore <restore-name> -n csdr
 
-# Nếu Pod khôi phục đã Ready, image có shell và mount đúng:
+# Once the restored Pod is Ready, if image has shell and volume mounted:
 kubectl exec -n learning-recovery-test report-worker-0 -- \
   sh -c 'cat /data/reports/demo.txt; sha256sum /data/reports/demo.txt'
 ~~~
 
-So sánh hash với baseline; kiểm tra file size, permissions, readonly/writable state, metadata và application health. **Chỉ có Pod Running chưa đủ** chứng minh dữ liệu đã được phục hồi.
+Compare checksums against baseline; inspect file sizes, permissions, read/write behavior, metadata, and app health. **A Running Pod alone proves nothing about data recovery.**
 
-Với workload có database thật, bổ sung truy vấn read-only và đối chiếu số dòng/checkpoint logic sau khi restore RDS riêng.
+For real databases, run read-only queries comparing row counts and checkpoints after restoring RDS separately.
 
-### 17.7. Bước E — Thử các tình huống lỗi có kiểm soát
+### 17.7. Step E — Controlled Failure-Mode Tests
 
-| Tình huống thử | Kết quả cần quan sát |
-| --- | --- |
-| Chọn backup chỉ YAML, không Volume | Restore app có thể có PVC references nhưng file demo không được khôi phục |
-| PVC không được mounted lúc backup | Application Backup có thể bỏ qua bytes, Data Protection mới phù hợp |
-| Image registry không tồn tại ở cluster đích | ImagePullBackOff, cần repository mapping/credential |
-| StorageClass bị thiếu | PVC Pending, restore không đạt RTO |
-| Destination không có Pod IP/node capacity | Pod Pending dù restore job tạo resource thành công |
-| Backup vault chưa được Initialize | Không thấy hoặc không chọn được bản backup |
-| Key CMK không dùng được | Cloud disk/snapshot restore có thể lỗi |
-| Resource đã tồn tại ở đích | Backup Center không overwrite; có thể skip/xung đột |
-| RDS không restore tương ứng | API Ready giả nhưng nghiệp vụ hoặc DB calls thất bại |
-| Dữ liệu hash khác baseline | Restore không đáp ứng yêu cầu, điều tra snapshot/consistency |
+| Test Case | Expected Observation |
+|---|---|
+| YAML-only backup without Volumes | Restored app creates PVC refs, yet `demo.txt` bytes are missing |
+| PVC unmounted at backup time | Application Backup may skip bytes; Data Protection is needed |
+| Registry unreachable in target cluster | `ImagePullBackOff`; needs repository mapping/credentials |
+| Missing StorageClass | PVC Pending; restore misses RTO |
+| Target lacks Pod IPs or node capacity | Pods stay Pending despite restore job creating manifests |
+| Backup vault uninitialized | Backup records not visible/selectable |
+| CMK disabled/inaccessible | Encrypted disk/snapshot restore fails |
+| Same-named resource exists at target | Backup Center does not overwrite; skips or conflicts |
+| RDS not restored to matching point | API appears Ready yet business/DB queries fail |
+| Restored checksum differs from baseline | Restore invalid; investigate snapshot consistency |
 
-Các phép thử chỉ được thực hiện bằng **resource giả**, không dùng biện pháp phá hủy production để tạo lỗi.
+Run negative tests only with **synthetic resources**—never break production to simulate faults.
 
-### 17.8. Báo cáo thử nghiệm
+### 17.8. Drill Report Template
 
 ~~~yaml
-# Mẫu báo cáo, KHÔNG phải spec API ACK.
+# Report template, NOT an ACK API spec.
 restoreDrill:
   service: "learning-report-worker-lab"
   sourceNamespace: "learning-backup-lab"
@@ -1043,224 +1043,224 @@ restoreDrill:
     readinessHealthy: true
     networkAccessVerified: true
     rdsOssCheckedSeparately: true
-  measuredRpoMinutes: "<ghi-tu-thuc-te>"
-  measuredRtoMinutes: "<ghi-tu-thuc-te>"
-  approver: "<nguoi-duoc-uy-quyen>"
+  measuredRpoMinutes: "<record-from-actual>"
+  measuredRtoMinutes: "<record-from-actual>"
+  approver: "<authorized-owner>"
   cleanupConfirmed: false
 ~~~
 
-Nếu chưa thực sự chạy lab, các trường `true` ở mẫu chỉ là **expected report fields**, không được sử dụng để khẳng định đã thực hiện thành công. Điền kết quả đo và đánh giá độc lập.
+If the lab has not actually been executed, `true` fields above represent **expected report fields**, not proof of execution. Fill in measured values and verify independently.
 
-## 18. Xử lý sự cố Backup Center và khôi phục
+## 18. Troubleshooting Backup Center and Restores
 
-### 18.1. Bảng triệu chứng và nguyên nhân
+### 18.1. Symptom and Cause Matrix
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra |
-| --- | --- | --- |
-| Không cài được Backup Center | Cluster edition/version không hỗ trợ, FlexVolume, thiếu quyền | ACK version, CSI, service authorization |
-| `csdr` Pods Pending/CrashLoop | Node thiếu CPU/RAM/Pod IP, component lỗi | `kubectl get/describe pods -n csdr` |
-| `AddonRoleNotAuthorized` | Service role chưa được authorize | RAM quick authorization/ACK console |
-| `APISERVER.403` | Operator thiếu Kubernetes RBAC cho backup CRDs | Role/ClusterRole theo tài liệu |
-| `VaultError` | OSS bucket không có, sai quyền hoặc network | Bucket `cnfs-oss-`, BackupLocation, endpoint |
-| Backup `PartiallyFailed` | Một số resources/PVC lỗi | ApplicationBackup `Errors/Warnings` |
-| Completed nhưng thiếu data PVC | Chỉ chọn YAML hoặc PVC không mount | Backup Volume option, Data Protection |
-| Snapshot không Ready | CSI provisioner, snapshot service hoặc quyền ECS | VolumeSnapshot + ECS snapshot console |
-| Cloud Backup data file lỗi | Cloud Backup chưa bật, vault/client/permissions | HBR client trong `csdr`, Cloud Backup console |
-| Backup job kẹt InProgress | Controller/Velero/client lỗi, snapshot chờ | Pod logs, `describe applicationbackup` |
-| Restore không thấy backup ở cluster đích | Backup vault chưa Initialize hoặc không sẵn sàng | `backuplocation` Available |
-| PVC không Bound sau restore | StorageClass/zone/disk quota/CSI vấn đề | `kubectl describe pvc`, node topology |
-| Restore báo conflict | Resource/PVC trùng tên ở target | Backup Center không overwrite, đổi đích |
-| Ingress/LB không nhận traffic | Controller/ALBConfig thiếu, listener không tự switch | LB/Ingress setup và runbook cutover |
-| ImagePullBackOff | Thiếu registry access hoặc image đã bị xóa | ACR credential helper, image digest |
-| API trả 503 dù Pod Running | Readiness/dependency/RDS/OSS chưa sẵn sàng | Probes, Secret, network và DB restore |
-| Cross-region NAS data không phục hồi | Không hỗ trợ qua workflow Backup Center cross-region | Backup NAS/OSS riêng, không dùng mode volume |
-| CMK key bị disabled/missing | Không giải mã được disk/snapshot | Key state, RAM authorization, DR key plan |
+| Symptom | Likely Cause | Check |
+|---|---|---|
+| Cannot install Backup Center | Unsupported edition/version, FlexVolume, missing permissions | ACK version, CSI, service authorization |
+| `csdr` Pods Pending/CrashLoop | Nodes lack CPU/RAM/Pod IPs, component error | `kubectl get/describe pods -n csdr` |
+| `AddonRoleNotAuthorized` | Service role not authorized | RAM quick authorization / ACK console |
+| `APISERVER.403` | Operator lacks K8s RBAC for backup CRDs | Role/ClusterRole per docs |
+| `VaultError` | Missing OSS bucket, bad permissions, or network | `cnfs-oss-` bucket, `BackupLocation`, endpoints |
+| Backup `PartiallyFailed` | Selected resources/PVCs failed | `ApplicationBackup` `Errors/Warnings` |
+| `Completed` yet missing PVC data | YAML-only selected or PVC unmounted | `Backup Volume` setting, Data Protection |
+| Snapshot not Ready | CSI provisioner, snapshot service, or ECS permissions | `VolumeSnapshot` + ECS snapshot console |
+| Cloud Backup file backup fails | Cloud Backup disabled, vault/client/permissions error | HBR client in `csdr`, Cloud Backup console |
+| Backup job stuck `InProgress` | Controller/Velero/client error, snapshot waiting | Pod logs, `describe applicationbackup` |
+| Target cluster sees no backups | Backup vault not initialized or unavailable | `backuplocation` `Available` status |
+| Restored PVC stays unbound | StorageClass/zone/disk quota/CSI issue | `kubectl describe pvc`, node topology |
+| Restore reports conflict | Same-named resource/PVC exists at target | Backup Center does not overwrite; pick clean target |
+| Ingress/LB gets no traffic | Missing controller/ALBConfig, listener not switched | LB/Ingress setup and cutover runbook |
+| `ImagePullBackOff` | Missing registry access or deleted image | ACR credential helper, image digest |
+| API returns 503 while Pod Running | Readiness/dependencies/RDS/OSS not ready | Probes, Secrets, network, DB restore |
+| Cross-region NAS data not restored | Unsupported in cross-region Backup Center flow | Back up NAS/OSS separately; skip volume mode |
+| CMK disabled/missing | Cannot decrypt disk/snapshot | Key state, RAM permissions, DR key plan |
 
-### 18.2. Các lệnh chẩn đoán read-only
+### 18.2. Read-Only Diagnostic Commands
 
 ~~~bash
-# Kiểm tra component Backup Center.
+# Check Backup Center components.
 kubectl get pods -n csdr
 kubectl get deployments -n csdr
 kubectl get backuplocation -n csdr
 kubectl describe backuplocation <vault-name> -n csdr
 
-# Xem backup và restore records.
+# Inspect backup and restore records.
 kubectl get applicationbackup,applicationrestore -n csdr
 kubectl describe applicationbackup <backup-name> -n csdr
 kubectl describe applicationrestore <restore-name> -n csdr
 
-# Kiểm tra trạng thái workload phục hồi.
+# Check restored workload status.
 kubectl get pods,deployments,statefulsets,pvc -n learning-recovery-test
 kubectl get events -n learning-recovery-test --sort-by=.lastTimestamp
 ~~~
 
-Nếu namespace/CRDs `csdr` chưa được cài, lệnh tương ứng báo thiếu resource; không tạo CRD tùy tiện chỉ để lệnh hoạt động.
+If `csdr` namespace/CRDs are not installed, commands report missing resources; never invent CRDs manually just to make commands run.
 
-### 18.3. Điểm cần tránh khi chữa lỗi
+### 18.3. Pitfalls to Avoid While Troubleshooting
 
-- **Không xóa `csdr`** để làm sạch backup job nếu không theo quy trình nhà cung cấp.
-- **Không sửa/xóa finalizers tùy tiện** ở `ApplicationBackup`, `ApplicationRestore` hoặc PVC.
-- Khi muốn dọn backup data, tài liệu CLI ACK dùng **`DeleteRequest` CR**, không chỉ `kubectl delete` bản ghi; tránh bỏ lại dữ liệu hoặc xóa nhầm snapshot.
-- **Không chạy restore vào namespace production có tài nguyên trùng tên** rồi giả định sẽ ghi đè đúng version.
-- **Không detach disk đang được Pod production dùng** để giúp cluster khác mount.
-- **Không giải quyết lỗi KMS bằng cách cấp AdministratorAccess** rộng toàn tài khoản.
-- **Không đổi StorageClass/PV reclaim policy** mà chưa kiểm tra khả năng mất dữ liệu.
-- **Không coi warning là không quan trọng** chỉ vì trạng thái job là Completed.
+- **Never delete `csdr`** to clear a stuck backup job outside vendor guidance.
+- **Never strip finalizers blindly** from `ApplicationBackup`, `ApplicationRestore`, or PVCs.
+- To clean up backup data via CLI, ACK docs specify **`DeleteRequest` CRs** rather than raw `kubectl delete` on records alone, avoiding orphaned snapshots or accidental deletion.
+- **Never restore into a production namespace with existing objects** expecting an overwrite.
+- **Never detach a disk mounted by a live production Pod** so another cluster can mount it.
+- **Never fix KMS errors by granting `AdministratorAccess`** across the account.
+- **Never flip StorageClass/PV reclaim policies** without checking data-deletion consequences.
+- **Never ignore warnings** merely because job status says `Completed`.
 
-## 19. Runbook DR theo thứ tự phụ thuộc
+## 19. Dependency-Ordered DR Runbook
 
-### 19.1. Phục hồi theo tầng
+### 19.1. Layered Recovery
 
 ~~~mermaid
 flowchart TD
-    INCIDENT["Khai báo sự cố / đóng băng thay đổi"] --> POINT["Chọn thời điểm phục hồi RPO"]
-    POINT --> INFRA["Dựng VPC / ACK / node pools / CNI / CSI"]
+    INCIDENT["Declare incident / freeze changes"] --> POINT["Select RPO recovery timestamp"]
+    POINT --> INFRA["Provision VPC / ACK / node pools / CNI / CSI"]
     INFRA --> IAM["RAM, KMS, Registry, Secrets"]
     IAM --> DATA["RDS PITR + OSS restore + PV snapshots"]
-    DATA --> APP["Restore manifests / controllers / PVC"]
-    APP --> VALID["Kiểm thử readiness, dữ liệu, Security, SLO"]
+    DATA --> APP["Restore manifests / controllers / PVCs"]
+    APP --> VALID["Validate readiness, data, Security, SLOs"]
     VALID --> DEC{"Recovery accepted?"}
-    DEC -->|"Chưa"| FIX["Điều tra / chọn mốc khác / rollback"]
-    DEC -->|"Đạt"| TRAFFIC["DNS / ALB / SLB traffic cutover"]
-    TRAFFIC --> MON["Giám sát + audit + postmortem"]
+    DEC -->|"No"| FIX["Investigate / pick another point / rollback"]
+    DEC -->|"Yes"| TRAFFIC["DNS / ALB / SLB traffic cutover"]
+    TRAFFIC --> MON["Monitor + audit + postmortem"]
     FIX --> POINT
 ~~~
 
-Thứ tự có thể thay đổi theo workload; ví dụ một số manifest/PVC phải tồn tại trước khi Cloud Backup ghi dữ liệu, hoặc RDS được phục hồi song song với tạo cluster. Mục tiêu là **không đưa người dùng vào hệ thống chưa có dữ liệu đúng**.
+Exact sequencing can adapt to the workload—for instance, some PVC manifests must exist before Cloud Backup hydrates files, or RDS restores in parallel with cluster creation. The invariant is **never route live users to a cluster missing consistent data**.
 
-### 19.2. Checklist ứng cứu
+### 19.2. Incident Response Checklist
 
-1. Xác nhận loại sự cố: xóa nhầm manifest, lỗi storage, lỗi region, lỗi IAM/KMS hay sai nghiệp vụ.
-2. Đóng băng deploy và thay đổi backup policy nếu đang có sự cố nghiêm trọng.
-3. Ghi snapshot hiện tại hoặc evidence **trước** mọi thao tác có thể làm mất dữ liệu còn tốt.
-4. Xác nhận mục tiêu RPO/RTO và chọn backup records **đã được kiểm tra warnings/errors**.
-5. Chỉ định target cluster/namespace mới nếu cần tránh overwrite.
-6. Xác nhận phụ thuộc storage, RDS, OSS, secret và KMS key còn có thể sử dụng.
-7. Khôi phục và kiểm chứng checksum/database reconciliation/app behavior.
-8. Thử positive/negative network/security tests.
-9. Chuyển traffic có kiểm soát, giám sát 5xx/p95/p99 và queue lag.
-10. Theo dõi đồng bộ dữ liệu và thực hiện postmortem, cập nhật lịch backup/test.
+1. Classify the incident: accidental manifest delete, storage failure, region outage, IAM/KMS failure, or business corruption.
+2. Freeze deployments and backup-retention edits during active emergencies.
+3. Capture current snapshots or forensic evidence **before** any destructive recovery action.
+4. Confirm RPO/RTO targets and pick backup records **verified free of critical warnings/errors**.
+5. Target a clean cluster/namespace if needed to prevent collision skips.
+6. Verify storage, RDS, OSS, secrets, and KMS keys are ready.
+7. Restore and validate checksums, DB reconciliation, and app behavior.
+8. Run positive/negative network and security checks.
+9. Cut over traffic cleanly and monitor 5xx/p95/p99 and queue lag.
+10. Verify ongoing sync, run postmortem, and refine backup/drill schedules.
 
-### 19.3. Ma trận chấp nhận phục hồi
+### 19.3. Recovery Acceptance Matrix
 
-| Điều kiện | Tiêu chí chấp nhận |
-| --- | --- |
-| Resource manifests | Đúng version image, replicas, HPA, ConfigMap và quyền |
-| Storage | PVC Bound, dữ liệu đúng hash/checkpoint |
-| Database | RDS đúng recovery point, schema/row count và giao dịch hợp lệ |
-| OSS | Object theo key/version tồn tại, quyền đọc/ghi đúng |
-| Security | RAM, RBAC, KMS, Secrets, NetworkPolicy/SG đạt yêu cầu |
-| Application | Readiness healthy, API tests thành công, không mất dữ liệu mới |
-| SLO | p95/p99/error rate trong giới hạn sau cutover |
-| RPO | Độ cũ dữ liệu thực tế không vượt mục tiêu cho service |
-| RTO | Thời gian từ sự cố đến khôi phục hữu ích trong mục tiêu |
-| Audit | Người phê duyệt, restore record, thời gian và bằng chứng đầy đủ |
+| Area | Acceptance Criterion |
+|---|---|
+| Resource manifests | Correct image digests, replicas, HPA, ConfigMaps, and permissions |
+| Storage | PVCs Bound, data checksums/checkpoints verified |
+| Database | RDS at target recovery point; schema, row counts, transactions valid |
+| OSS | Expected object keys/versions present with valid read/write ACLs |
+| Security | RAM, RBAC, KMS, Secrets, NetworkPolicies/SGs verified |
+| Application | Readiness healthy, API tests passing, zero lost recent transactions |
+| SLO | p95/p99 and error rates within budget post-cutover |
+| RPO | Actual data age within service target |
+| RTO | Elapsed time from declaration to useful recovery within target |
+| Audit | Approver, restore record, timestamps, and evidence archived |
 
-## 20. Những hiểu nhầm thường gặp
+## 20. Common Misconceptions
 
-**“Có YAML Deployment trong Git tức là đã backup ứng dụng.”** Mới bảo vệ desired manifests; chưa có PVC bytes, RDS, OSS hay secret state.
+**"Having Deployment YAML in Git means the app is backed up."** That protects desired manifests only—not PVC bytes, RDS, OSS, or secret state.
 
-**“Sao lưu PVC YAML sẽ lưu nội dung cloud disk.”** Không. PVC/PV YAML là metadata, còn snapshot/Cloud Backup là dữ liệu thật.
+**"Backing up PVC YAML saves cloud disk data."** False. PVC/PV YAML is metadata; snapshots or Cloud Backup protect actual bytes.
 
-**“Application Backup bảo vệ mọi PVC dù không được mount.”** Không. Mounted Volumes có phạm vi theo Pods; dùng Data Protection cho PVC không được mount khi cần.
+**"Application Backup protects every PVC even if unmounted."** False. `Mounted Volumes` covers Pod-mounted PVCs; use Data Protection for unmounted PVCs.
 
-**“Backup Center hỗ trợ NAS trong cùng region nên cross-region NAS cũng khôi phục được như cloud disk.”** Không theo workflow Backup Center cross-region hiện hành; volume migration khác region chỉ cho disk.
+**"Backup Center supports NAS in the same region, so cross-region NAS restores just like cloud disks."** False under current cross-region Backup Center workflows; cross-region volume migration covers cloud disks only.
 
-**“Snapshot cloud disk là application-consistent backup cho mọi loại database.”** Không mặc định; cần phối hợp checkpoint/transaction hoặc dùng managed DB backup.
+**"A cloud disk snapshot is an application-consistent backup for any database."** Not by default; use app quiescing/checkpoints or managed DB backups.
 
-**“Kubernetes `emptyDir` là persistent vì Pod có PVC khác.”** Không. `emptyDir` là storage tạm gắn vòng đời Pod.
+**"Kubernetes `emptyDir` is persistent because the Pod also has a PVC."** False. `emptyDir` is ephemeral storage tied to Pod lifetime.
 
-**“Backup Completed nghĩa là toàn bộ tài nguyên được bảo vệ không lỗi.”** Không; kiểm tra warnings, errors, selection và thử restore.
+**"`Completed` backup means all resources were protected cleanly."** False; inspect warnings, errors, scope filters, and run restore drills.
 
-**“Restore sẽ ghi đè Deployment/PVC trùng tên.”** Không theo cơ chế Backup Center được mô tả; nó tạo tài nguyên chưa tồn tại.
+**"Restore overwrites same-named Deployments and PVCs."** False per Backup Center rules; it skips existing objects and creates missing ones.
 
-**“Khôi phục resource Service sẽ tự chuyển DNS/ALB traffic production.”** Không. Cutover là một workflow riêng.
+**"Restoring a Service automatically cuts over production DNS/ALB traffic."** False. Cutover is a separate workflow.
 
-**“RDS trong VPC sẽ được backup cùng Pod Spring Boot.”** Không. RDS là managed database độc lập.
+**"RDS inside the VPC gets backed up alongside Spring Boot Pods."** False. RDS is an independent managed database.
 
-**“OSS versioning luôn thay thế backup.”** Không. Versioning có thể bị hủy theo lifecycle, bị mất quyền hoặc phụ thuộc bucket; cần threat model và retention.
+**"OSS versioning always replaces backups."** False. Lifecycle rules, compromised permissions, or bucket deletion can defeat versioning; design threat models and retention locks.
 
-**“Replication luôn an toàn trước xóa nhầm.”** Không nếu policy replicate deletions và các thao tác phá hủy.
+**"Replication always protects against accidental deletion."** Not if the policy replicates deletions and destructive overwrites.
 
-**“Backup YAML không chứa thông tin nhạy cảm.”** Không đúng nếu bao gồm Secret hoặc ConfigMap có credential.
+**"YAML backups contain no sensitive data."** False if Secrets or ConfigMaps holding credentials are included.
 
-**“Xóa CMK không ảnh hưởng snapshot đã mã hóa.”** Sai; có thể khiến dữ liệu không phục hồi được.
+**"Deleting a CMK does not affect already-taken encrypted snapshots."** False; it can permanently block decryption.
 
-**“Chỉ cần backup trước giờ deploy là đủ.”** RPO giữa hai bản có thể dài và backup có thể lỗi; cần schedule, cảnh báo và restore drill.
+**"Backing up right before a deploy is enough."** RPO gaps between deploys grow huge and one-off backups can fail; maintain schedules, alerts, and restore drills.
 
-**“Backup Center miễn phí nghĩa là lưu trữ snapshot/NAS/OSS không tốn tiền.”** Sai; OSS, ECS snapshots và Cloud Backup có billing riêng.
+**"Backup Center being free means snapshots/NAS/OSS cost nothing."** False; OSS storage, ECS snapshots, and Cloud Backup carry separate bills.
 
-## 21. Checklist kiến trúc và câu hỏi ôn tập
+## 21. Architecture Checklist and Review Questions
 
-### 21.1. Checklist bắt buộc
+### 21.1. Mandatory Checklist
 
-- [ ] Có inventory đầy đủ manifests, PVC/PV, StorageClass, RDS, OSS, Secrets, images và key dependencies.
-- [ ] Đã xác định RPO/RTO riêng cho mỗi nguồn dữ liệu.
-- [ ] Có GitOps/IaC versioned, Helm values/Kustomize overlays và registry images có thể pull lại.
-- [ ] ACK Backup Center/migrate-controller, CSI và snapshot service tương thích với cluster.
-- [ ] Bucket backup `cnfs-oss-` private, có owner và quyền RAM tối thiểu.
-- [ ] Kubernetes RBAC giới hạn người tạo/xóa/restore backup jobs.
-- [ ] Application Backup bao gồm namespace/resources đúng phạm vi, không backup nhầm system namespaces.
-- [ ] Nếu cần PVC data, đã bật **Mounted Volumes** trong Application Backup.
-- [ ] Với PVC chưa mount, đã có **Data Protection** hoặc phương án volume backup phù hợp.
-- [ ] Đã phân biệt cloud disk snapshots với Cloud Backup cho NAS/OSS/CPFS/local.
-- [ ] RDS có chính sách backup/PITR phù hợp, có diễn tập phục hồi riêng.
-- [ ] OSS business bucket được bảo vệ bằng versioning/backup/replication đúng chính sách xóa.
-- [ ] Secrets và KMS keys có quy trình restore độc lập, không bị lộ trong backup bucket.
-- [ ] Snapshot của encrypted disk có thể giải mã bằng key tồn tại và được cấp quyền.
-- [ ] Đã tính zone/CSI/StorageClass/volume reclaim policy trước restore.
-- [ ] Cross-region DR không giả định Backup Center bảo vệ NAS/OSS volume data như disk.
-- [ ] Có runbook xử lý tài nguyên trùng tên; không xóa PVC/PV production tùy tiện.
-- [ ] Có kế hoạch reinstall system controllers (ACR, ALB, CSI, CNI, CRD) ở cluster đích.
-- [ ] Có restore drill thường kỳ, kiểm tra dữ liệu bằng checksum hoặc truy vấn nghiệp vụ.
-- [ ] Monitor last successful backup age, warnings/errors, backup capacity, DR cost và expiry.
-- [ ] Có bảng phối hợp thời điểm backup của RDS, OSS và volume.
-- [ ] Có phê duyệt DNS/LB traffic cutover và cách rollback.
-- [ ] Có kiểm soát chi phí OSS vault, ECS snapshots, Cloud Backup, RDS, cross-region transfer.
+- [ ] Complete inventory of manifests, PVCs/PVs, StorageClasses, RDS, OSS, Secrets, images, and key dependencies.
+- [ ] Distinct RPO/RTO targets defined per data store.
+- [ ] Versioned GitOps/IaC, Helm values/Kustomize overlays, and pullable registry images.
+- [ ] ACK Backup Center / `migrate-controller`, CSI, and snapshot services verified compatible.
+- [ ] Private `cnfs-oss-` backup bucket with clear owner and least-privilege RAM permissions.
+- [ ] Kubernetes RBAC restricts who creates/deletes/restores backup jobs.
+- [ ] Application Backup scoped to target namespaces without accidentally backing up system namespaces.
+- [ ] **Mounted Volumes** enabled in Application Backup when PVC bytes are needed.
+- [ ] **Data Protection** or equivalent volume backup configured for unmounted PVCs.
+- [ ] Cloud disk snapshots distinguished from Cloud Backup for NAS/OSS/CPFS/local volumes.
+- [ ] RDS backup/PITR configured with independent restore drills.
+- [ ] Business OSS buckets protected with versioning/backups/replication matching deletion policies.
+- [ ] Independent restore procedure for Secrets and KMS keys without exposing plaintext in backup buckets.
+- [ ] Decryption keys for encrypted disk snapshots verified intact and authorized.
+- [ ] Zone, CSI, StorageClass, and PV reclaim policies accounted for prior to restores.
+- [ ] Cross-region DR plans never assume Backup Center migrates NAS/OSS volumes like cloud disks.
+- [ ] Runbook handles name collisions without reckless deletion of production PVCs/PVs.
+- [ ] Plan exists to reinstall system controllers (ACR, ALB, CSI, CNI, CRDs) in target clusters.
+- [ ] Regular restore drills verify data using checksums or business queries.
+- [ ] Monitoring tracks `last_successful_backup_age`, warnings/errors, backup growth, DR cost, and expiry.
+- [ ] Alignment table synchronizes backup timestamps across RDS, OSS, and volumes.
+- [ ] Approved DNS/LB traffic cutover and rollback workflows ready.
+- [ ] Cost tracking covers OSS vault, ECS snapshots, Cloud Backup, RDS, and cross-region transfer.
 
-### 21.2. Câu hỏi tự đánh giá
+### 21.2. Self-Assessment Questions
 
-1. Vì sao `kubectl get pvc -o yaml` chưa đủ để sao lưu dữ liệu bền vững?
-2. GitOps và ACK Application Backup phục vụ hai mục tiêu khác nhau nào?
-3. Velero, ECS snapshots và Cloud Backup được Backup Center dùng cho các nhóm tài nguyên nào?
-4. Phân biệt Application Backup với Data Protection.
-5. Tại sao một PVC không được Pod mount có nguy cơ không được sao lưu dữ liệu khi chỉ dùng Application Backup?
-6. `emptyDir` có thể sử dụng làm kho lưu file người học cần giữ dài hạn không?
-7. Khi nào cần backup ứng dụng nhất quán thay vì crash-consistent disk snapshot?
-8. RPO 30 phút có được bảo đảm nếu backup 30 phút/lần nhưng job thường xuyên fail không?
-9. Vì sao Kubernetes Resource YAML backup có thể chứa Secrets và cần bảo vệ OSS vault?
-10. Tại sao RDS PITR vẫn cần dù đã backup ACK namespace?
-11. Vì sao OSS replication không luôn chống được xóa nhầm?
-12. Khi khôi phục PVC/cloud disk sang zone khác, cần kiểm tra điều gì?
-13. ACK Backup Center có overwrite Deployment/PVC đã tồn tại trong target cluster không?
-14. Muốn restore stateful app cross-region từ NAS qua Backup Center, giới hạn nào xuất hiện?
-15. Vì sao cần cài ALB Ingress controller và ACR credential helper trước restore?
-16. Completed nhưng có Warnings/Error có được coi là backup đã bảo vệ đủ tài nguyên không?
-17. Tại sao Secret/KMS key/RAM role cần xuất hiện trong runbook phục hồi?
-18. Khi nào nên chuyển traffic từ LB sang cluster restore?
-19. Phân biệt phí chức năng Backup Center và phí underlying OSS/snapshot/Cloud Backup.
-20. Bạn sẽ đo và báo cáo RTO thực tế của một restore drill như thế nào?
+1. Why is `kubectl get pvc -o yaml` insufficient to back up persistent data?
+2. What distinct goals do GitOps and ACK Application Backup serve?
+3. Which asset groups does Backup Center route to Velero, ECS snapshots, and Cloud Backup?
+4. Distinguish Application Backup from Data Protection.
+5. Why might an unmounted PVC miss data backup under Application Backup alone?
+6. Can `emptyDir` be used for long-term student file retention?
+7. When is an application-consistent backup required instead of a crash-consistent disk snapshot?
+8. Is a 30-minute RPO met if backups are scheduled every 30 minutes yet frequently fail?
+9. Why might Kubernetes Resource YAML backups contain Secrets and require locking down the OSS vault?
+10. Why is RDS PITR still mandatory even when backing up the ACK namespace?
+11. Why doesn't OSS replication always protect against accidental deletes?
+12. What must you verify when restoring a PVC/cloud disk into another zone?
+13. Does ACK Backup Center overwrite existing Deployments/PVCs in a target cluster?
+14. What limitation arises when restoring a NAS-backed stateful app cross-region via Backup Center?
+15. Why must ALB Ingress controller and ACR credential helper be installed before restoring workloads?
+16. If a job shows `Completed` with Warnings/Errors, did it fully protect everything?
+17. Why must Secrets, KMS keys, and RAM roles appear in recovery runbooks?
+18. When should LB traffic switch over to a restored cluster?
+19. Distinguish Backup Center feature fees from underlying OSS/snapshot/Cloud Backup charges.
+20. How do you measure and report real RTO from a restore drill?
 
-**Gợi ý trả lời:** (1) YAML là metadata; cần snapshot/Cloud Backup cho bytes. (2) GitOps giữ desired config có version; Application Backup ghi runtime resources và optional volume. (3) Velero → Kubernetes YAML/OSS, ECS snapshot → disk, Cloud Backup → NAS/OSS/CPFS/local volumes. (4) App backup gồm objects và có thể dữ liệu mounted PVC, Data Protection bảo vệ volume data độc lập. (5) Không nằm trong danh sách Mounted Volumes. (6) Không, `emptyDir` là dữ liệu tạm. (7) Có giao dịch cần quiesce/checkpoint hoặc DB logic. (8) Không, cần kiểm tra last successful. (9) Secret chứa dữ liệu nhạy cảm ở dạng base64. (10) RDS là managed DB ngoài cluster. (11) Policy có thể replicate deletions, versioning/retention mới là các lớp bổ sung. (12) Disk topology/zone, CSI, StorageClass, ENI, key. (13) Không, mặc định chỉ tạo tài nguyên thiếu. (14) Cross-region Backup Center volume data chỉ cho cloud disk. (15) Backup YAML không tự cài mọi cloud controller/system addon. (16) Không, phải xem warnings và thử restore. (17) Có backup nhưng không giải mã/không có credentials thì ứng dụng không chạy. (18) Sau khi dữ liệu/health/SLO và bảo mật đạt acceptance. (19) Backup Center feature free, storage/snapshot/Cloud Backup tính riêng. (20) Tính từ incident/drill start đến khi API/data validated và traffic có thể phục vụ, lưu timestamps và bằng chứng.
+**Answer guide:** (1) YAML is metadata; snapshots/Cloud Backup capture bytes. (2) GitOps versions desired config; Application Backup snapshots live runtime resources and optional mounted volumes. (3) Velero → K8s YAML/OSS, ECS snapshots → cloud disks, Cloud Backup → NAS/OSS/CPFS/local volumes. (4) App Backup covers objects plus optional mounted PVCs; Data Protection protects volume data independently. (5) Unmounted PVCs fall outside `Mounted Volumes`. (6) No, `emptyDir` is ephemeral. (7) Active transactions needing quiesce/checkpoint or DB consistency. (8) No; track last successful backup age. (9) Secrets hold Base64-encoded sensitive values. (10) RDS is an out-of-cluster managed database. (11) Replication policies may propagate deletions; versioning/WORM add protection. (12) Disk topology/zone, CSI, StorageClass, ENIs, keys. (13) No, it skips existing resources by default. (14) Cross-region Backup Center volume migration supports cloud disks only. (15) Backup YAML doesn't automatically provision cloud add-ons/controllers. (16) No; inspect warnings and test restores. (17) Restored apps fail to decrypt or authenticate without them. (18) Only after data, health, SLOs, and security pass acceptance. (19) Backup Center orchestration is free; underlying storage/snapshots/Cloud Backup are billed. (20) Measure from incident/drill start until API/data pass validation and traffic can be served, backed by timestamps and logs.
 
-## 22. Tài liệu chính thức Alibaba Cloud và Kubernetes
+## 22. Official Alibaba Cloud and Kubernetes References
 
-Tài liệu ACK thay đổi theo phiên bản Kubernetes, edition, CSI/CNI và region; hãy kiểm tra các điều kiện thực tế khi triển khai. Các nguồn chính thức liên quan, cập nhật trong năm 2026:
+ACK documentation evolves across Kubernetes versions, editions, CSI/CNI, and regions; verify live prerequisites before deploying. Relevant official 2026 sources:
 
-- [ACK Backup Center overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/backup-center-overview/) — kiến trúc Velero/OSS, ECS snapshots, Cloud Backup; phân biệt hỗ trợ volume theo region; cập nhật 09/09/2026.
-- [ACK: Back up and restore applications in a cluster](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/back-up-and-restore-applications-in-an-ack-cluster) — backup vault, plan/instant backup, mounted volumes, Data Protection và restore không overwrite; cập nhật 28/08/2026.
-- [ACK: Install migrate-controller and configure permissions](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/install-migrate-controller-and-grant-permissions) — điều kiện CSI, version, cloud permissions, namespace `csdr`; cập nhật 29/09/2026.
-- [ACK: FAQ about the backup center](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/faq-about-the-backup-center) — Mounted Volumes vs Data Protection, job status, vault error, data consistency, snapshot/restore; cập nhật 01/09/2026.
-- [ACK: Back up and restore with kubectl](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-kubectl-cli-to-backup-and-restore-data) — `BackupLocation`, `ApplicationBackup`, `BackupSchedule`, `ApplicationRestore`, `DeleteRequest`; cập nhật 10/10/2026.
-- [ACK: Cross-region application migration](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/migrate-applications-across-clusters-in-different-regions) — volume-data migration chỉ hỗ trợ cloud disk, CSI và image/controller prerequisites; cập nhật 23/06/2026.
-- [ACK: Same-region application migration](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/migrate-applications-across-clusters-in-the-same-region) — điều kiện restore cùng region và CSI.
-- [RDS MySQL: Configure point-in-time recovery policy](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/any-point-in-time-recovery-protection) — PITR, log/full backup chain và retention; cập nhật 08/06/2026.
-- [OSS: Versioning](https://www.alibabacloud.com/help/en/oss/user-guide/overview-78) — phục hồi object bị ghi đè/xóa và phí các versions; cập nhật 09/09/2026.
-- [OSS: Data protection](https://www.alibabacloud.com/help/en/oss/user-guide/data-protection-overview) — versioning, replication và các chế độ bảo vệ object.
-- [Cloud Backup: Cross-region data backup](https://www.alibabacloud.com/help/en/cloud-backup/use-cases/cross-region-data-backup) — chiến lược backup riêng cho RDS, OSS, ECS/EBS và ACK; cập nhật 2026.
-- [Kubernetes: Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) — PVC/PV, access modes, reclaim policy và binding.
-- [Kubernetes: Volume Snapshots](https://kubernetes.io/docs/concepts/storage/volume-snapshots/) — mô hình CSI snapshots và snapshot CRDs.
-- [Kubernetes: StatefulSet](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/) — persistent identities, volumeClaimTemplates và vòng đời volume.
+- [ACK Backup Center overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/backup-center-overview/) — Velero/OSS, ECS snapshots, Cloud Backup architecture, regional volume matrix; updated September 9, 2026.
+- [ACK: Back up and restore applications in a cluster](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/back-up-and-restore-applications-in-an-ack-cluster) — backup vaults, plans/instant backups, mounted volumes, Data Protection, non-overwrite restores; updated August 28, 2026.
+- [ACK: Install `migrate-controller` and configure permissions](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/install-migrate-controller-and-grant-permissions) — CSI, versions, cloud permissions, `csdr` namespace; updated September 29, 2026.
+- [ACK: FAQ about the backup center](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/faq-about-the-backup-center) — Mounted Volumes vs. Data Protection, job status, vault errors, consistency, snapshots/restores; updated September 1, 2026.
+- [ACK: Back up and restore with `kubectl`](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-kubectl-cli-to-backup-and-restore-data) — `BackupLocation`, `ApplicationBackup`, `BackupSchedule`, `ApplicationRestore`, `DeleteRequest`; updated October 10, 2026.
+- [ACK: Cross-region application migration](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/migrate-applications-across-clusters-in-different-regions) — cloud-disk-only volume migration, CSI, image/controller prerequisites; updated June 23, 2026.
+- [ACK: Same-region application migration](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/migrate-applications-across-clusters-in-the-same-region) — same-region restore and CSI prerequisites.
+- [RDS MySQL: Configure point-in-time recovery policy](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/any-point-in-time-recovery-protection) — PITR, log/full backup chains, retention; updated June 8, 2026.
+- [OSS: Versioning](https://www.alibabacloud.com/help/en/oss/user-guide/overview-78) — recovering overwritten/deleted objects and version costs; updated September 9, 2026.
+- [OSS: Data protection](https://www.alibabacloud.com/help/en/oss/user-guide/data-protection-overview) — versioning, replication, object protection modes.
+- [Cloud Backup: Cross-region data backup](https://www.alibabacloud.com/help/en/cloud-backup/use-cases/cross-region-data-backup) — separate backup strategies for RDS, OSS, ECS/EBS, and ACK; updated 2026.
+- [Kubernetes: Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) — PVC/PV, access modes, reclaim policies, binding.
+- [Kubernetes: Volume Snapshots](https://kubernetes.io/docs/concepts/storage/volume-snapshots/) — CSI snapshots and snapshot CRDs.
+- [Kubernetes: StatefulSet](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/) — persistent identities, `volumeClaimTemplates`, volume lifecycle.
 
-**Kết luận:** **Sao lưu manifest và dữ liệu bền vững của ứng dụng ACK** là phối hợp nhiều lớp: GitOps/IaC cho cấu hình mong muốn, ACK Backup Center/Velero cho resource YAML, ECS snapshots hoặc Cloud Backup cho PVC/PV, RDS backup/PITR cho database và cơ chế bảo vệ riêng cho OSS objects. Một bản backup chỉ có giá trị khi có quyền và khóa để giải mã, khôi phục đúng dữ liệu tới điểm thời gian đã chọn, ứng dụng Spring Boot hoạt động lành mạnh và đội vận hành đã thực hiện restore drill đo RPO/RTO thực tế trên Alibaba Cloud.
+**Conclusion:** **Backing up manifests and persistent data for ACK applications** requires layered coordination: GitOps/IaC for desired config, ACK Backup Center/Velero for runtime resource YAML, ECS snapshots or Cloud Backup for PVCs/PVs, RDS backup/PITR for databases, and dedicated OSS protection for object stores. A backup only has value when decryption keys and permissions remain intact, data restores cleanly to a consistent point in time, Spring Boot recovers healthy, and the team has proven real RPO/RTO through restore drills on Alibaba Cloud.

@@ -1,120 +1,120 @@
-# Giới hạn tuổi kết nối và luân chuyển kết nối
+# Connection Lifetime Limits and Connection Rotation
 
-## 1. Vì sao kết nối còn hoạt động vẫn có thể cần được thay mới?
+## 1. Why Might an Active Connection Still Need Replacement?
 
-Một server Netty có thể giữ hàng nghìn kết nối TCP trong nhiều giờ hoặc nhiều ngày. Việc `Channel.isActive()` trả về `true` chỉ cho biết Channel đang được xem là hoạt động ở tầng vận chuyển tại thời điểm kiểm tra; nó không bảo đảm phiên ứng dụng còn hợp lệ, cấu hình đã được cập nhật, hay kết nối đang phục vụ trên instance phù hợp sau một đợt triển khai.
+A Netty server can hold thousands of TCP connections open for hours or days. `Channel.isActive()` returning `true` only indicates that the Channel is considered active at the transport layer at the moment of inspection; it does not guarantee that the application session is still valid, configuration is up to date, or the connection is being served on the right instance after a deployment.
 
-Ví dụ: ứng dụng chat có 20.000 client WebSocket giữ kết nối lâu dài. Trong lúc triển khai phiên bản mới, load balancer bắt đầu chuyển kết nối mới sang cụm mới, nhưng các client cũ vẫn gắn với cụm trước. Nếu chỉ đợi chúng tự ngắt, cụm trước có thể không thoát được. Nếu đóng toàn bộ ngay lập tức, hàng loạt phiên bị ngắt giữa chừng và client cùng reconnect gây đột biến TLS handshake.
+For example: a chat application maintains 20,000 long-lived WebSocket clients. During a new version rollout, the load balancer starts sending new connections to the new cluster, yet existing clients remain pinned to the old cluster. Waiting for them to disconnect on their own may keep the old cluster from draining. Closing all of them immediately cuts active sessions mid-flight and causes clients to reconnect simultaneously, spiking TLS handshakes.
 
-**Giới hạn tuổi kết nối** (*maximum connection lifetime*) là chính sách chủ động đưa kết nối đến giai đoạn ngừng nhận công việc mới sau một khoảng thời gian. **Luân chuyển kết nối** (*connection rotation*) là quá trình chuyển lưu lượng sang kết nối hoặc instance thay thế, cho phép công việc đang chạy hoàn tất, rồi đóng kết nối cũ có kiểm soát.
+A **connection lifetime limit** (*maximum connection lifetime*) is a policy that proactively transitions connections into a phase where they stop accepting new work after a period of time. **Connection rotation** (*connection rotation*) is the process of shifting traffic onto replacement connections or instances, letting in-flight work finish, and then closing old connections in a controlled manner.
 
-Trong module **RUNTIME_NETWORK_ENGINE_NETTY**, nội dung này liên hệ trực tiếp đến EventLoop, Channel, pipeline, codec, backpressure, TLS và cơ chế phục hồi kết nối: các bước luân chuyển phải bất đồng bộ, không giữ EventLoop bằng các lệnh chờ, đồng thời bảo toàn ngữ nghĩa request/response của ứng dụng.
+In the **RUNTIME_NETWORK_ENGINE_NETTY** module, this connects directly to EventLoop, Channel, pipelines, codecs, backpressure, TLS, and connection recovery: rotation steps must be asynchronous, never stall the EventLoop with blocking waits, and preserve application request/response semantics.
 
-## 2. Phân biệt tuổi kết nối với các loại timeout
+## 2. Distinguishing Connection Lifetime from Other Timeout Types
 
-Các khái niệm dưới đây đo **những điều khác nhau**, dù thường cùng tồn tại trong một server:
+The concepts below measure **different things**, even though they often coexist in the same server:
 
-| Chính sách | Bắt đầu đo từ đâu? | Điều kiện kích hoạt | Mục đích |
+| Policy | Where Measurement Starts | Trigger Condition | Purpose |
 |---|---|---|---|
-| **Maximum connection age** | Từ lúc TCP Channel active, hoặc từ khi handshake/xác thực hoàn tất theo quy ước | Đến một tuổi đã cấu hình dù kết nối còn traffic | Định kỳ thay mới kết nối |
-| **Idle timeout** | Từ lần có hoạt động đọc/ghi hoặc hoạt động ứng dụng tương ứng | Không có hoạt động trong một khoảng thời gian | Giải phóng kết nối ít dùng |
-| **Read/write idle** | Từ hoạt động inbound/outbound được handler quan sát | Thiếu đọc hoặc ghi quá ngưỡng | Phát hiện rảnh, có thể kích hoạt heartbeat |
-| **Heartbeat timeout** | Từ khi gửi PING cần được phản hồi | Không có PONG hợp lệ trước deadline | Nghi ngờ mất liveness |
-| **Request deadline** | Từ khi bắt đầu/nhận một request | Request chưa hoàn thành đúng hạn | Giới hạn thời gian nghiệp vụ |
-| **Drain grace period** | Từ lúc bắt đầu ngừng nhận công việc mới | Đã hết thời gian chờ tác vụ cũ hoàn tất | Giới hạn thời gian nghỉ kết nối |
-| **Session/token expiry** | Theo quy tắc xác thực/session | Phiên hoặc credential không còn hợp lệ | Bảo vệ trạng thái đăng nhập |
+| **Maximum connection age** | From when TCP Channel becomes active, or when handshake/auth completes per convention | Reaching a configured age even while traffic continues | Periodically refresh connections |
+| **Idle timeout** | From the last read/write or matching application activity | No activity for a period of time | Reclaim underused connections |
+| **Read/write idle** | From inbound/outbound activity observed by the handler | Lack of reads or writes past threshold | Detect silence, optionally trigger heartbeats |
+| **Heartbeat timeout** | From sending a PING expecting a reply | No valid PONG before deadline | Suspect loss of liveness |
+| **Request deadline** | From starting/receiving a request | Request unfinished by cutoff | Bound business execution duration |
+| **Drain grace period** | From when the connection stops accepting new work | Wait time for old tasks to finish expires | Bound retirement hang time |
+| **Session/token expiry** | Per auth/session rules | Session or credential becomes invalid | Protect authenticated state |
 
-Ví dụ, một kết nối nhận dữ liệu mỗi giây sẽ không đạt điều kiện **read idle** trong 30 giây, nhưng vẫn có thể đạt **maximum age** sau 60 phút. Ngược lại, một kết nối mới tạo có thể bị đóng vì idle sau 5 phút dù chưa đạt tuổi tối đa.
+For example, a connection receiving data every second will not hit a 30-second **read idle**, yet will still reach its **maximum age** after 60 minutes. Conversely, a newly opened connection can close due to idle after 5 minutes long before reaching max age.
 
-Đừng nhầm `ChannelOption.SO_KEEPALIVE` của TCP với giới hạn tuổi: TCP keepalive là phép kiểm tra khả năng liên lạc của socket khi rảnh, không đặt tuổi tối đa cho Channel. `IdleStateHandler` cũng không tự đặt maximum age hay tự luân chuyển kết nối.
+Do not confuse TCP's `ChannelOption.SO_KEEPALIVE` with a lifetime limit: TCP keepalive checks socket reachability while idle, and does not impose a maximum age on a Channel. `IdleStateHandler` also does not set maximum age or rotate connections by itself.
 
-### Hai mốc soft/hard của vòng đời
+### Two Lifecycle Milestones: Soft vs. Hard
 
-Với hệ thống cần drain, tách rõ:
+For systems requiring draining, separate clearly:
 
-- **Soft retirement time:** bắt đầu ngừng nhận yêu cầu mới và thông báo cho các thành phần liên quan; kết nối cũ còn xử lý các yêu cầu được chấp nhận trước đó.
-- **Hard close deadline:** đóng kết nối dù còn yêu cầu chưa xong sau thời gian chờ hữu hạn. Các yêu cầu bị ảnh hưởng phải được xử lý theo cơ chế retry/idempotency của ứng dụng.
+- **Soft retirement time:** stop accepting new requests and notify relevant components; the old connection continues finishing previously accepted requests.
+- **Hard close deadline:** close the connection after a finite grace window even if unfinished requests remain. Affected requests must be handled via the application's retry/idempotency mechanisms.
 
-Giả sử kết nối được mở lúc 10:00, bắt đầu drain lúc 10:55, thời gian drain tối đa 30 giây. Mốc đóng cưỡng bức là 10:55:30, trừ khi đóng sớm do đã hết công việc. Nếu yêu cầu an toàn là **không có kết nối nào tồn tại quá 60 phút**, thời điểm bắt đầu drain phải đủ sớm để cả grace period nằm trong giới hạn ấy. Không nên ghi “max age 60 phút” rồi cho phép drain thêm vô hạn.
+Suppose a connection opens at 10:00, starts draining at 10:55, with a maximum drain window of 30 seconds. The forced close time is 10:55:30, unless it closes earlier once all work completes. If a safety requirement states **no connection may live longer than 60 minutes**, draining must start early enough that the grace period fits inside that bound. Never write "max age 60 minutes" and then allow an unbounded drain on top.
 
-## 3. Những lý do thực tế để giới hạn tuổi kết nối
+## 3. Practical Reasons to Limit Connection Age
 
-1. **Rolling deployment và cân bằng tải:** kết nối dài hạn có thể tiếp tục trỏ tới instance cũ, gây lệch tải hoặc cản trở shutdown có kiểm soát. Rotation giúp chúng chuyển dần sang hạ tầng hiện tại.
-2. **Đồng bộ cấu hình và vòng đời xác thực:** một phiên lâu đời có thể giữ trạng thái từ thời điểm mở kết nối. Nếu giao thức yêu cầu handshake lại để nhận thay đổi cấu hình/chính sách, kết nối mới giúp thực hiện điều đó. Đổi certificate trên server không tự động khiến mọi TLS connection đã bắt tay từ trước dùng certificate mới.
-3. **Giới hạn tài nguyên tích lũy trên một Channel:** buffer, subscription, state hoặc counter có thể phình theo tuổi phiên. Rotation có thể giảm thời gian giữ trạng thái đó, nhưng **không thay thế việc sửa memory leak hoặc lỗi reference counting**.
-4. **Hạn chế tác động của kết nối bất thường:** cho phép reset có kế hoạch những phiên khó phục hồi sau thay đổi topology. Tuy nhiên, lỗi logic làm Channel kẹt cần timeout và giám sát riêng.
-5. **Chính sách vận hành:** một số dịch vụ có giới hạn tuổi phiên, thời gian gắn với node hoặc nhu cầu điều phối bảo trì hạ tầng.
+1. **Rolling deployments and load balancing:** long-lived connections can stay pinned to old instances, causing load skew or blocking graceful shutdown. Rotation gradually shifts them onto current infrastructure.
+2. **Syncing configuration and auth lifecycles:** a long-lived session can hold state from when it opened. If the protocol requires re-handshaking to pick up config/policy changes, new connections enable that. Rotating a server certificate does not automatically switch already-established TLS connections to the new certificate.
+3. **Bounding per-Channel resource accumulation:** buffers, subscriptions, state, or counters may grow over session age. Rotation caps how long such state persists, though it **does not replace fixing memory leaks or reference-counting bugs**.
+4. **Limiting impact of anomalous connections:** enables planned resets of sessions stuck in awkward states after topology shifts. Still, logic bugs stalling Channels require dedicated timeouts and monitoring.
+5. **Operational policies:** some services enforce session age limits, node affinity durations, or scheduled infrastructure maintenance windows.
 
-Rotation cũng có **chi phí**: TCP connect, TLS handshake, xác thực, tải lại metadata, đăng ký subscription, tăng CPU và có thể tăng độ trễ. Do đó không nên chọn tuổi rất ngắn theo cảm tính; phải đo chi phí tạo kết nối mới và ảnh hưởng đến SLA.
+Rotation also carries **cost**: TCP connects, TLS handshakes, authentication, reloading metadata, re-registering subscriptions, higher CPU, and potential latency spikes. Never pick an overly short max age on intuition; measure connection-creation cost and SLA impact.
 
-## 4. Mô hình trạng thái cho một Channel
+## 4. State Model for a `Channel`
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> CONNECTING
-    CONNECTING --> READY: TCP / TLS / auth thành công
-    CONNECTING --> CLOSED: lỗi hoặc timeout
+    CONNECTING --> READY: TCP / TLS / auth succeeds
+    CONNECTING --> CLOSED: error or timeout
     READY --> DRAINING: max age / deploy / rebalance
-    READY --> CLOSED: lỗi hoặc peer đóng
-    DRAINING --> CLOSED: hết in-flight và flush xong
-    DRAINING --> CLOSED: tới hard deadline
+    READY --> CLOSED: error or peer closed
+    DRAINING --> CLOSED: in-flight empty and flushed
+    DRAINING --> CLOSED: hard deadline reached
     CLOSED --> [*]
 ~~~
 
-Trong trạng thái `READY`, Channel được phép nhận yêu cầu mới. Khi sang `DRAINING`, ứng dụng đánh dấu phiên sắp nghỉ, điều hướng yêu cầu mới sang nơi khác hoặc từ chối theo giao thức, nhưng vẫn cần **đọc và ghi các frame cần thiết để hoàn thành công việc cũ**. Kết thúc drain khi không còn in-flight và dữ liệu cuối đã được xử lý theo chính sách của protocol, hoặc đóng tại hard deadline.
+In the `READY` state, the Channel accepts new requests. Upon transitioning to `DRAINING`, the application marks the session as retiring and routes new requests elsewhere or rejects them per protocol, while still **reading and writing frames needed to finish existing work**. Draining ends once in-flight work reaches zero and final data is handled per protocol, or closes at the hard deadline.
 
-Một luồng hoạt động lý tưởng:
+An ideal lifecycle flow:
 
 ~~~text
-Tạo Channel --> TCP/TLS/auth --> READY -------> DRAINING -------> CLOSED
-                                 |                 |  ^
-                         nhận request A/B      trả A/B |
-                                 |                 |  |
-                           tới mốc soft       không nhận request C
-                                                      
-Client pool: tạo Channel thay thế --> READY --> chuyển request mới sang nó
+Create Channel --> TCP/TLS/auth --> READY -------> DRAINING -------> CLOSED
+                                     |                 |  ^
+                             receives req A/B      replies A/B
+                                     |                 |  |
+                               reaches soft mark   rejects req C
+                                                          
+Client pool: creates replacement Channel --> READY --> routes new requests to it
 ~~~
 
-**Nguyên tắc quan trọng:** đóng socket ngay khi tới max age có thể làm mất phản hồi đang đi trên mạng. Để đúng về nghiệp vụ, bên nhận phải biết request nào được chấp nhận, request nào đã hoàn thành và liệu retry có an toàn không. TCP không bảo đảm “exactly once” cho thao tác ở tầng ứng dụng.
+**Important principle:** closing a socket abruptly at max age can drop responses currently in transit. For business correctness, the receiver must know which requests were accepted, which completed, and whether retrying is safe. TCP does not provide "exactly once" semantics at the application layer.
 
-## 5. Đặt tuổi kết nối và phân tán thời điểm hết hạn bằng jitter
+## 5. Setting Connection Age and Spreading Expiration with Jitter
 
-Giả sử 10.000 kết nối được mở trong cùng một đợt khởi động và đều có tuổi tối đa đúng 1 giờ. Nếu tất cả đóng cùng lúc, server/client có thể tạo **reconnect storm**: số TLS handshake, xác thực và truy vấn khôi phục phiên tăng đột biến.
+Suppose 10,000 connections open during the same startup wave and all share an exact 1-hour lifetime. If they all close together, server/client can trigger a **reconnect storm**: TLS handshakes, authentication, and session-recovery queries spike abruptly.
 
-Hãy phân tán thời điểm bắt đầu drain bằng một khoảng **jitter** độc lập cho từng Channel:
+Spread out drain start times with an independent **jitter** window per Channel:
 
 ~~~text
 softRetireDelay = baseAge + random(0, jitterWindow)
 hardCloseDeadline = softRetireTime + maxDrainGrace
 
-Ví dụ minh họa:
-baseAge = 50 phút
-jitterWindow = 5 phút
-maxDrainGrace = 30 giây
+Illustrative example:
+baseAge = 50 minutes
+jitterWindow = 5 minutes
+maxDrainGrace = 30 seconds
 
-=> Bắt đầu drain rải từ phút 50 đến phút 55.
-=> Muộn nhất tới khoảng phút 55:30 thì buộc đóng.
+=> Draining starts spread across minute 50 to minute 55.
+=> Forced close occurs at latest around minute 55:30.
 ~~~
 
-Jitter cần được chọn cùng giới hạn cứng của chính sách. Nếu tuổi kết nối **tuyệt đối** không được vượt 60 phút, phải bảo đảm `baseAge + jitterWindow + maxDrainGrace <= 60 phút`. Trong hệ thống có nhiều node, client/server có thể cùng chạy chính sách rotation; nên xác định **phía điều phối chính** để không tạo hai đợt reconnect chồng lên nhau.
+Jitter must be chosen together with hard policy limits. If connection age must **strictly** never exceed 60 minutes, guarantee `baseAge + jitterWindow + maxDrainGrace <= 60 minutes`. In multi-node systems, both client and server may run rotation policies; designate **the primary coordinator** to avoid two overlapping reconnect waves.
 
-Một số yếu tố khi chọn tham số:
+Factors when choosing parameters:
 
-| Yếu tố | Ảnh hưởng đến lựa chọn |
+| Factor | Effect on Selection |
 |---|---|
-| Số kết nối cùng tồn tại | Càng đông càng cần rải các lần reconnect |
-| TCP/TLS handshake và chi phí authentication | Chi phí cao làm max age quá ngắn trở nên đắt |
-| Độ dài request/stream thường gặp | Grace phải đủ để request bình thường hoàn thành |
-| SLA về chuyển khỏi instance cũ | Max age/quãng drain quyết định tốc độ thu hồi |
-| Idle timeout của LB, NAT, proxy | Cần hiểu đường kết nối thực tế và timeout từng đoạn |
-| Mạng di động, thiết bị tiết kiệm pin | Rotation quá thường xuyên có thể làm tốn pin và tăng false failure |
-| Rate limit của downstream | Reconnect hàng loạt có thể gây quá tải khôi phục session |
+| Concurrent connection count | More connections demand wider reconnect spread |
+| TCP/TLS handshake and auth cost | High cost makes short max age expensive |
+| Typical request/stream duration | Grace must let normal requests finish |
+| SLA for vacating old instances | Max age + drain window govern evacuation speed |
+| LB, NAT, proxy idle timeouts | Understand the real network path and per-hop timeouts |
+| Mobile networks, battery-saving devices | Overly frequent rotation drains battery and increases false failures |
+| Downstream rate limits | Mass reconnects can overload session restoration |
 
-Không lấy thời gian hệ thống có thể bị chỉnh như `System.currentTimeMillis()` làm nguồn quyết định deadline chính. Netty `EventLoop.schedule(..., delay, ...)` dùng độ trễ tương đối, phù hợp để lập lịch; nếu tự đo tuổi thực tế, ưu tiên đồng hồ đơn điệu như `System.nanoTime()`.
+Never rely on adjustable wall-clock time such as `System.currentTimeMillis()` as the primary deadline source. Netty's `EventLoop.schedule(..., delay, ...)` uses relative delays suited for scheduling; when measuring elapsed age yourself, prefer a monotonic clock like `System.nanoTime()`.
 
-## 6. Triển khai giới hạn tuổi Channel trong Netty
+## 6. Implementing Channel Age Limits in Netty
 
-Ví dụ dưới đây là **handler quản lý tuổi TCP Channel**. Nó không phụ thuộc codec cụ thể và được tạo **một instance cho mỗi kết nối**. Handler chỉ thông báo sự kiện bắt đầu drain, đánh dấu trạng thái trên Channel, đặt hard deadline và dọn timer. Logic nghiệp vụ phía sau pipeline chịu trách nhiệm quyết định lúc nào từ chối yêu cầu mới và khi nào có thể đóng sớm.
+The example below is a **TCP Channel age-management handler**. It is codec-agnostic and instantiated **once per connection**. The handler only emits a drain-start event, marks state on the Channel, schedules the hard deadline, and cleans up timers. Downstream business logic decides when to reject new requests and when to close early.
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -125,7 +125,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
 final class ConnectionAgeHandler extends ChannelInboundHandlerAdapter {
-    // Các handler khác trên cùng Channel đọc được cờ này.
+    // Other handlers on the same Channel can read this flag.
     static final AttributeKey<Boolean> RETIRING =
         AttributeKey.valueOf("lesson.netty.connection.retiring");
 
@@ -170,11 +170,11 @@ final class ConnectionAgeHandler extends ChannelInboundHandlerAdapter {
         retiring = true;
         ctx.channel().attr(RETIRING).set(Boolean.TRUE);
 
-        // Tầng giao thức phía sau handler quyết định thông báo DRAINING,
-        // GOAWAY, từ chối yêu cầu mới và đóng sớm khi đã hết in-flight.
+        // Downstream protocol layer decides how to signal DRAINING,
+        // GOAWAY, reject new requests, and close early once in-flight hits 0.
         ctx.fireUserEventTriggered(RetireRequested.INSTANCE);
 
-        // Chặn trường hợp công việc cũ treo và Channel không chịu thoát.
+        // Guard against hung old work preventing the Channel from closing.
         if (ctx.channel().isActive()) {
             hardCloseTask = ctx.channel().eventLoop().schedule(
                 () -> ctx.close(), drainGraceSeconds, TimeUnit.SECONDS);
@@ -206,72 +206,72 @@ final class ConnectionAgeHandler extends ChannelInboundHandlerAdapter {
 }
 ~~~
 
-Cách gắn trong pipeline, ví dụ:
+Pipeline attachment example:
 
 ~~~java
 pipeline.addLast("age", new ConnectionAgeHandler(
-    50 * 60,  // bắt đầu xét nghỉ sau 50 phút
-    5 * 60,   // thêm jitter từ 0 đến 5 phút
-    30        // thời gian drain tối đa 30 giây
+    50 * 60,  // start considering retirement after 50 minutes
+    5 * 60,   // add jitter between 0 and 5 minutes
+    30        // max drain grace of 30 seconds
 ));
 pipeline.addLast("decoder", protocolDecoder);
 pipeline.addLast("encoder", protocolEncoder);
 pipeline.addLast("business", businessHandler);
 ~~~
 
-Các tên `protocolDecoder`, `protocolEncoder` và `businessHandler` đại diện cho các handler của ứng dụng; cần khởi tạo và chọn thứ tự phù hợp với protocol thật. Ví dụ trên bắt đầu đếm tuổi từ sự kiện **TCP `channelActive`**. Nếu chính sách chỉ tính từ lúc **TLS handshake và authentication thành công**, hãy chuyển thời điểm lập lịch sang sự kiện “session ready” do ứng dụng định nghĩa. `channelActive` không mặc nhiên có nghĩa TLS đã được thiết lập.
+`protocolDecoder`, `protocolEncoder`, and `businessHandler` stand for application handlers; instantiate and order them for your real protocol. The example starts counting age from **TCP `channelActive`**. If policy counts only from **TLS handshake and authentication success**, move scheduling to an application-defined "session ready" event. `channelActive` does not automatically imply TLS is established.
 
-### Phối hợp handler nghiệp vụ để drain đúng nghĩa
+### Coordinating Business Handlers for Genuine Draining
 
-Tại handler nghiệp vụ, hãy quản lý số yêu cầu đã được nhận và chưa xác nhận hoàn thành, ví dụ `inFlight` theo Channel. Mọi thay đổi state liên quan được thực hiện trên `Channel.eventLoop()`. Đường xử lý thường có logic tương đương:
+In the business handler, track accepted and unconfirmed requests, e.g., `inFlight` per Channel. Perform all related state updates on `Channel.eventLoop()`. Typical handling logic looks like:
 
 ~~~text
-Khi nhận request:
-    nếu RETIRING = true:
-        từ chối/điều hướng theo protocol (không nhận thêm công việc)
-    ngược lại:
+On receiving request:
+    if RETIRING = true:
+        reject/redirect per protocol (accept no more work)
+    else:
         inFlight++
-        bắt đầu xử lý bất đồng bộ
+        start async processing
 
-Khi kết quả xử lý hoàn tất:
-    chuyển callback về channel.eventLoop()
-    ghi phản hồi qua ctx.writeAndFlush(...)
-    khi ChannelFuture phản hồi hoàn tất:
+When processing finishes:
+    marshal callback to channel.eventLoop()
+    write response via ctx.writeAndFlush(...)
+    when response ChannelFuture completes:
         inFlight--
-        nếu RETIRING và inFlight == 0: đóng Channel theo protocol
+        if RETIRING and inFlight == 0: close Channel per protocol
 
-Khi nhận userEvent RetireRequested:
-    phát tín hiệu graceful drain của protocol nếu có
-    nếu inFlight == 0: đóng Channel sau khi tín hiệu đã được flush
+On receiving userEvent RetireRequested:
+    emit protocol graceful-drain signal if supported
+    if inFlight == 0: close Channel once signal has flushed
 
-Khi tới hard deadline:
-    đóng Channel dù inFlight vẫn > 0
-    tầng nghiệp vụ xử lý job còn dở và kết quả chưa xác nhận
+On reaching hard deadline:
+    close Channel even if inFlight > 0
+    business layer handles interrupted jobs and unconfirmed results
 ~~~
 
-Không nên coi `writeAndFlush` trả về là phản hồi đã tới peer. `ChannelFuture` thành công chỉ thể hiện ghi/flush ở phía Netty đã hoàn tất theo transport và pipeline, **không chứng minh ứng dụng đối diện đã xử lý hoặc commit nghiệp vụ**. Nếu giao thức cần xác nhận từ peer, `inFlight` phải giữ trạng thái cho đến ACK phù hợp.
+Do not treat `writeAndFlush` completion as meaning the response reached the peer. A successful `ChannelFuture` only confirms Netty write/flush completed at the transport and pipeline layers; **it does not prove the remote application processed or committed the operation**. If the protocol requires peer acknowledgement, `inFlight` must hold state until the proper ACK arrives.
 
-Trong ví dụ, handler tuổi không tự gọi `setAutoRead(false)`: tắt đọc bừa bãi có thể ngăn nhận ACK, PONG hoặc các frame cần thiết để kết thúc request cũ. Quyết định nhận/từ chối request mới phải nằm ở **tầng giao thức**, đồng thời áp dụng giới hạn queue và backpressure. Việc lưu `Boolean` vào `AttributeKey` chỉ là cách chia sẻ trạng thái minh họa, không phải giao thức luân chuyển hoàn chỉnh.
+In the example, the age handler does not call `setAutoRead(false)` itself: blindly disabling reads can block ACKs, PONGs, or frames needed to finish old requests. Accepting/rejecting new requests belongs at the **protocol layer**, alongside queue limits and backpressure. Storing a `Boolean` in `AttributeKey` is only an illustrative state-sharing mechanism, not a complete rotation protocol.
 
-**Giới hạn mẫu code:** không bao gồm timeout riêng cho request, bảo vệ trường hợp `baseAgeSeconds + jitterSeconds` tràn số do cấu hình bất hợp lý, ngữ nghĩa ACK của protocol và scheduler reconnect. Trước khi triển khai thực tế, cần validate cấu hình, chọn deadline theo SLA và thiết kế failure handling. Nếu kết nối bị đóng vì lỗi trước tuổi, handler hủy timer bằng `channelInactive`. Nếu bị gỡ khỏi pipeline khi kết nối còn hoạt động, `handlerRemoved` cũng hủy timer.
+**Sample code limitations:** omits per-request timeouts, overflow protection if unreasonable `baseAgeSeconds + jitterSeconds` values are configured, protocol ACK semantics, and a reconnect scheduler. Before production use, validate configs, align deadlines with SLAs, and design failure handling. If the connection closes early due to an error, the handler cancels timers in `channelInactive`. If removed from a still-active pipeline, `handlerRemoved` also cancels timers.
 
-## 7. Server-side draining và luân chuyển ở client pool
+## 7. Server-Side Draining and Client Pool Rotation
 
-### 7.1. Server chủ động nghỉ Channel
+### 7.1. Server Proactively Retiring a Channel
 
-Một server thường cần:
+A server typically needs to:
 
-1. Đánh dấu Channel **DRAINING** và phát tín hiệu sắp đóng nếu protocol hỗ trợ.
-2. Không nhận công việc mới trên Channel đang drain; yêu cầu đã nhận vẫn được xử lý.
-3. Cho phép các response, ACK hoặc control frame cần thiết đi qua pipeline.
-4. Khi hết in-flight và flush hoàn tất, đóng theo handshake của protocol.
-5. Đến hard deadline, đóng dứt điểm và ghi metric về các tác vụ bị cắt ngang.
+1. Mark the Channel **DRAINING** and emit a closing-soon signal if supported by the protocol.
+2. Refuse new work on the draining Channel; previously accepted requests keep running.
+3. Let required responses, ACKs, or control frames flow through the pipeline.
+4. Once `inFlight` reaches zero and flushing completes, close per the protocol's shutdown handshake.
+5. At the hard deadline, close forcefully and record metrics for interrupted tasks.
 
-Để hỗ trợ rolling deployment, instance cũng cần ngừng nhận **kết nối mới** tại listener hoặc ở load balancer, điều chỉnh readiness/endpoint routing, rồi drain những kết nối hiện có. Giới hạn tuổi từng Channel và **graceful shutdown toàn instance** có mục đích gần nhau nhưng không phải cùng một cơ chế.
+To support rolling deployments, an instance must also stop accepting **new connections** at its listener or load balancer, adjust readiness/endpoint routing, and drain existing connections. Per-Channel age limits and **instance-wide graceful shutdown** share similar goals, but are distinct mechanisms.
 
-### 7.2. Client duy trì pool kết nối
+### 7.2. Client Maintaining a Connection Pool
 
-Với client dùng pool, cách giảm gián đoạn là **tạo kết nối thay thế trước khi nghỉ kết nối cũ**, miễn là ngân sách kết nối cho phép:
+With a pooled client, the way to minimize disruption is **creating a replacement connection before retiring the old one**, provided connection budgets allow:
 
 ~~~mermaid
 sequenceDiagram
@@ -280,164 +280,164 @@ sequenceDiagram
     participant Old as Old Channel
     participant New as New Channel
     App->>Pool: Request A
-    Pool->>Old: Gửi A
-    Note over Pool,Old: Old đạt tuổi soft retirement
+    Pool->>Old: Send A
+    Note over Pool,Old: Old reaches soft retirement age
     Pool->>New: TCP connect + TLS + auth
     New-->>Pool: READY
     Pool->>Old: Mark DRAINING
     App->>Pool: Request B
-    Pool->>New: Gửi B
+    Pool->>New: Send B
     Old-->>Pool: Response A / ACK
-    Pool->>Old: Close sau khi drain
+    Pool->>Old: Close after drain
 ~~~
 
-Trong khoảng chuyển đổi, pool có thể có `N + 1` kết nối tạm thời, nên cần **giới hạn tổng số kết nối đang mở** và số handshake đồng thời. Nếu chỉ có một kết nối và không thể mở mới ngay, phải định nghĩa chính sách tạm ngừng nhận request, chờ tối đa bao lâu và phản hồi gì khi việc thay mới thất bại.
+During handoff, the pool may temporarily hold `N + 1` connections, so enforce **limits on total open connections** and concurrent handshakes. If only a single connection is allowed and a new one cannot open right away, define policies for pausing new requests, max wait time, and error responses if replacement fails.
 
-Các điểm cần đúng trong pool:
+Key points to get right in a pool:
 
-- Chỉ đưa kết nối mới vào trạng thái **READY** sau khi hoàn tất handshake và xác thực cần thiết. `connect()` thành công không có nghĩa service đã sẵn sàng xử lý.
-- Không phân phối request mới vào Channel đã đánh dấu DRAINING, kể cả `isActive()` vẫn là true.
-- Chỉ đóng Channel cũ sau khi in-flight an toàn, hoặc khi deadline buộc phải cắt. Không để request mới mắc kẹt trên Channel đã nghỉ.
-- Sau khi close, giải phóng cache trạng thái, timeout task, subscription, buffer và các tài nguyên gắn với Channel.
-- Backoff/jitter khi connect thất bại; tránh reconnect vòng lặp ngay lập tức gây quá tải.
+- Mark a new connection **READY** only after required handshakes and authentication finish. `connect()` succeeding does not mean the service is ready to process traffic.
+- Never dispatch new requests onto a Channel marked DRAINING, even while `isActive()` stays true.
+- Close the old Channel only after in-flight requests are safely done, or at the hard deadline. Never leave new requests stranded on a retiring Channel.
+- After closing, free state caches, timeout tasks, subscriptions, buffers, and Channel-bound resources.
+- Use backoff/jitter when connects fail; avoid tight reconnect loops causing overload.
 
-Nếu client vừa nhận tín hiệu server sắp nghỉ vừa có timer max age cục bộ, cả hai phải đi qua cùng một **connection manager** để tránh luân chuyển hai lần hoặc chạy nhiều reconnect đồng thời.
+If the client both receives a server-retiring signal and runs a local max-age timer, route both through the same **connection manager** to avoid double rotation or concurrent reconnects.
 
-## 8. Luân chuyển phụ thuộc giao thức
+## 8. Protocol-Dependent Rotation
 
-Không thể áp dụng một kiểu “gửi CLOSE rồi đóng TCP” cho mọi protocol. Mỗi giao thức có cơ chế nhận và hoàn tất công việc riêng:
+You cannot apply one uniform "send CLOSE and drop TCP" pattern across every protocol. Each protocol has its own way to accept and finish work:
 
-| Protocol | Cách drain thích hợp | Điều cần tránh |
+| Protocol | Appropriate Drain Method | What to Avoid |
 |---|---|---|
-| TCP request/response tự thiết kế | Định nghĩa thông điệp `DRAINING` / `GOAWAY`, request ID, ACK và mốc ngừng nhận yêu cầu mới | Đóng khi chưa biết request nào đã được server nhận |
-| HTTP/1.1 keep-alive | Chọn cách ngừng tái sử dụng kết nối; phía server có thể trả `Connection: close` cho response cuối rồi đóng sau khi gửi | Đóng giữa response đang truyền; ngắt request pipelined mà không có chính sách |
-| HTTP/2 hoặc gRPC trên HTTP/2 | Dùng `GOAWAY` và ngữ nghĩa stream ID để ngăn stream mới trong lúc cho stream đã chấp nhận hoàn thành | Coi `GOAWAY` là tương đương đóng TCP tức thì |
-| WebSocket | Thông báo ứng dụng nếu cần, gửi WebSocket Close frame và chờ handshake đóng trong thời hạn hợp lý | Đột ngột đóng socket khi chưa chuyển trạng thái phiên cần phục hồi |
-| TCP/TLS | Đóng thông qua pipeline TLS đúng vòng đời, có thể có `close_notify` theo cơ chế hỗ trợ | Bỏ qua thời gian flush, tưởng TCP close bảo đảm peer nhận mọi phản hồi |
-| UDP | UDP không có TCP connection; tuổi phiên logic do ứng dụng quản lý | Áp dụng trực tiếp `SO_KEEPALIVE` hoặc TCP Channel lifecycle |
+| Custom TCP request/response | Define `DRAINING` / `GOAWAY` messages, request IDs, ACKs, and cutoff for new requests | Closing without knowing which requests the server already accepted |
+| HTTP/1.1 keep-alive | Stop reusing the connection; server can send `Connection: close` on the final response and close after sending | Closing mid-response; cutting pipelined requests without a policy |
+| HTTP/2 or gRPC over HTTP/2 | Use `GOAWAY` and stream IDs to stop new streams while letting accepted streams complete | Treating `GOAWAY` as immediate TCP close |
+| WebSocket | Notify application if needed, send WebSocket Close frame, and await close handshake within reasonable timeout | Abruptly dropping socket before migrating recoverable session state |
+| TCP/TLS | Close cleanly through TLS pipeline, sending `close_notify` per supported mechanism | Skipping flush time, assuming TCP close guarantees the peer received all replies |
+| UDP | UDP has no TCP connection; logical session age is application-managed | Directly applying `SO_KEEPALIVE` or TCP Channel lifecycle |
 
-Với Netty, ứng dụng cần dùng handler/codec tương ứng: `HttpServerCodec`, các HTTP/2 frame handler, `WebSocketServerProtocolHandler`, `SslHandler` hoặc bộ codec riêng. Việc gửi dữ liệu điều khiển phải tuân thủ giao thức; một chuỗi chữ “GOAWAY” tùy ý không trở thành HTTP/2 GOAWAY frame hợp lệ.
+In Netty, use the matching handlers/codecs: `HttpServerCodec`, HTTP/2 frame handlers, `WebSocketServerProtocolHandler`, `SslHandler`, or custom codecs. Control frames must follow the protocol specification; an arbitrary `"GOAWAY"` string does not constitute a valid HTTP/2 GOAWAY frame.
 
-Đặc biệt, HTTP/2 multiplex nhiều stream trên một kết nối; có thể cho stream cũ hoàn thành dù không nhận stream mới. WebSocket cũng có thể có trạng thái ứng dụng tồn tại lâu hơn socket; sau khi reconnect, client phải khôi phục authentication, subscription và thứ tự sự kiện cần thiết.
+Specifically, HTTP/2 multiplexes multiple streams over one connection; older streams can finish while refusing new streams. WebSockets can also maintain application state outliving a socket; after reconnecting, clients must restore authentication, subscriptions, and event ordering.
 
-## 9. Rotation, TLS và tính đúng đắn của nghiệp vụ
+## 9. Rotation, TLS, and Business Correctness
 
-### Kết nối mới có thể có trạng thái bảo mật mới
+### New Connections May Carry New Security State
 
-Luân chuyển kết nối là cơ hội thực hiện TCP/TLS handshake và xác thực lại, qua đó áp dụng certificate/cấu hình mới theo đường đi triển khai. Tuy nhiên:
+Connection rotation provides an opportunity to re-run TCP/TLS handshakes and re-authenticate, picking up updated certificates/configs along the deployment path. However:
 
-- Rotation không đồng nghĩa tự động làm mới token nếu ứng dụng không kiểm tra hoặc cấp lại token.
-- TLS session resumption có thể có ngữ nghĩa và cấu hình khác handshake đầy đủ; phải hiểu yêu cầu chính sách bảo mật thực tế.
-- TLS 1.3 có cơ chế key update; việc quay vòng TCP connection không phải lựa chọn duy nhất để thay key.
-- Mở quá nhiều kết nối mới cùng lúc có thể tăng chi phí crypto và làm EventLoop hoặc worker xử lý TLS quá tải.
+- Rotation does not automatically refresh tokens unless the application checks or reissues them.
+- TLS session resumption can carry different semantics and settings from a full handshake; understand actual security policy requirements.
+- TLS 1.3 supports key updates; cycling the TCP connection is not the only way to rotate keys.
+- Opening too many new connections at once increases crypto cost and can overload EventLoops or TLS workers.
 
-### In-flight, retry và idempotency
+### In-Flight Work, Retries, and Idempotency
 
-Giả sử client gửi lệnh “chuyển tiền” ngay trước khi Channel cũ bị đóng. Server có thể đã ghi giao dịch thành công nhưng response chưa tới client. Sau reconnect, client **không được mặc định gửi lại lệnh như một tác vụ mới**, vì có thể tạo chuyển tiền trùng.
+Suppose a client sends a "transfer money" command right before the old Channel closes. The server may have committed the transaction while the response never reached the client. After reconnecting, the client **must not blindly resend the command as a new operation**, or it risks a duplicate transfer.
 
-Phải phân biệt:
+Distinguish clearly:
 
-| Trạng thái request | Có thể hành động thế nào? |
+| Request State | Action Allowed? |
 |---|---|
-| Chưa gửi và chưa được server nhận | Có thể điều phối lại, nếu chắc chắn chưa phát đi |
-| Đã gửi nhưng chưa có ACK nghiệp vụ | Trạng thái **không chắc chắn**; tra cứu kết quả hoặc retry bằng idempotency key nếu protocol hỗ trợ |
-| Đã có ACK nghiệp vụ cuối cùng | Ghi nhận kết quả; tránh thực hiện lại |
-| Streaming đang dở | Khôi phục theo offset/checkpoint/resume token do giao thức hỗ trợ |
+| Not yet sent and not received by server | Can re-dispatch if guaranteed unsent |
+| Sent without business ACK | **Uncertain** state; query outcome or retry with idempotency key if protocol supports it |
+| Final business ACK received | Record result; do not re-execute |
+| Mid-stream | Resume via protocol-supported offset/checkpoint/resume token |
 
-Nếu ứng dụng không hỗ trợ idempotency, sequence/ACK hoặc truy vấn trạng thái, **không có cách tổng quát** để rotation bảo đảm exactly-once trên mạng có lỗi. Cần thiết kế ngữ nghĩa nghiệp vụ trước khi tự động replay request.
+Without idempotency, sequence/ACKs, or status lookups, there is **no general way** for rotation to guarantee exactly-once over unreliable networks. Define business semantics before automatically replaying requests.
 
-## 10. Hạn chế tải khi nhiều kết nối đến tuổi nghỉ cùng lúc
+## 10. Limiting Load When Many Connections Hit Retirement Together
 
-Ngoài jitter, vận hành thực tế còn cần:
+Beyond jitter, real-world operations also need:
 
-1. **Giới hạn số Channel đồng thời ở DRAINING:** tránh hàng nghìn request còn dở phải dùng chung tài nguyên khi migration.
-2. **Giới hạn tốc độ connect/handshake:** một đợt rotation không được tiêu thụ hết CPU, connection pool của database hoặc quota upstream.
-3. **Backpressure khi kết nối mới chưa READY:** xếp hàng nhỏ có giới hạn, trả lỗi có thể retry hoặc tạm ngừng nhận yêu cầu. Không đẩy vô hạn vào RAM.
-4. **Hạn chế outbound buffer:** theo dõi `channel.isWritable()` và watermark, tránh tạo thêm phản hồi trên Channel đang nghẽn.
-5. **Quản lý TLS và ByteBuf:** không giữ `ByteBuf` cũ sau khi Channel đóng; `retain()/release()` rõ ràng khi xử lý bất đồng bộ. Đóng nhiều Channel mà buffer không được giải phóng sẽ làm rò bộ nhớ trực tiếp.
-6. **Một nguồn điều phối reconnect:** timeout heartbeat, age limit, peer close và lỗi I/O có thể xảy ra cùng lúc; dùng state machine để chỉ một đường xử lý thay mới.
+1. **Limit concurrent `DRAINING` Channels:** avoid thousands of unfinished requests competing for resources during migration.
+2. **Rate-limit connects/handshakes:** a rotation wave must not exhaust CPU, DB connection pools, or upstream quotas.
+3. **Backpressure while replacement connections are not READY:** use a small bounded queue, return retryable errors, or pause intake. Never queue unboundedly in RAM.
+4. **Bound outbound buffers:** watch `channel.isWritable()` and watermarks; avoid generating more replies on congested Channels.
+5. **Manage TLS and `ByteBuf`:** do not hold old `ByteBuf` instances after Channel close; use explicit `retain()/release()` during async processing. Closing many Channels with unreleased buffers leaks direct memory.
+6. **Single reconnect coordinator:** heartbeat timeouts, age limits, peer closes, and I/O errors can collide; use a state machine so only one replacement path executes.
 
-**Không được chặn EventLoop** bằng `Thread.sleep`, `Future.get`, `ChannelFuture.sync()` hay phép chờ cho đến khi `inFlight == 0`. Sử dụng scheduled task, listener và callback trên `Channel.eventLoop()` để tiến qua trạng thái. Nếu drain cần chờ database hoặc external API, offload phần blocking sang executor có giới hạn hoặc client bất đồng bộ; EventLoop chỉ điều phối và phát/nhận I/O.
+**Never block the EventLoop** with `Thread.sleep`, `Future.get`, `ChannelFuture.sync()`, or busy-waiting for `inFlight == 0`. Use scheduled tasks, listeners, and callbacks on `Channel.eventLoop()` to advance state. If draining waits on a database or external API, offload blocking work to a bounded executor or async client; keep the EventLoop strictly for coordination and I/O.
 
-## 11. Giám sát và xác định ngưỡng phù hợp
+## 11. Monitoring and Tuning Appropriate Thresholds
 
-Theo dõi riêng hiệu quả của rotation và mức độ ảnh hưởng đến client:
+Track rotation effectiveness and client impact separately:
 
-| Metric | Cách đọc |
+| Metric | How to Read |
 |---|---|
-| Phân phối tuổi kết nối tại thời điểm đóng | Xác minh chính sách tuổi và jitter thực tế |
-| Số READY / DRAINING / CONNECTING | Nhận ra kết nối cũ bị kẹt hoặc thiếu kết nối sẵn sàng |
-| Drain duration p50/p95/p99 và số hard close | Xác định grace quá ngắn hoặc tác vụ bị treo |
-| In-flight lúc bắt đầu và kết thúc drain | Đo nguy cơ cắt ngang request |
-| Reconnect rate, TLS handshake latency và lỗi auth | Phát hiện reconnect storm hoặc sai cấu hình |
-| Kết nối mới thất bại và thời gian chuyển pool | Đánh giá chất lượng replacement trước cutover |
-| Retry, duplicate rejection, request không rõ kết quả | Theo dõi rủi ro nghiệp vụ do mất phản hồi |
-| EventLoop lag, queue executor, direct memory, writability | Phát hiện nghẽn tài nguyên khi migration |
+| Connection age distribution at close | Verify age policy and actual jitter spread |
+| Counts of READY / DRAINING / CONNECTING | Spot stuck old connections or shortage of ready ones |
+| Drain duration p50/p95/p99 and hard closes | Identify too-short grace periods or hung tasks |
+| In-flight count at drain start and end | Measure risk of mid-flight request interruption |
+| Reconnect rate, TLS handshake latency, auth errors | Detect reconnect storms or misconfiguration |
+| Replacement failures and pool handoff time | Assess replacement quality prior to cutover |
+| Retries, duplicate rejections, unknown-outcome requests | Track business risk from lost responses |
+| EventLoop lag, executor queues, direct memory, writability | Spot resource bottlenecks during migration |
 
-Ví dụ cách phân tích: nếu `hard_close_count` cao, `in_flight_at_retire` lớn và response p99 gần vượt grace, cần điều chỉnh tuổi nghỉ sớm hơn, tăng grace hợp lý, giảm request dài hoặc hỗ trợ resume. Nếu hard close thấp nhưng TLS CPU tăng vọt theo chu kỳ, cần mở rộng jitter hoặc giới hạn handshake concurrency.
+Example diagnosis: if `hard_close_count` is high, `in_flight_at_retire` is large, and p99 response time approaches the grace limit, retire earlier, lengthen grace appropriately, shorten long requests, or support resume. If hard closes are low yet TLS CPU spikes periodically, widen jitter or cap handshake concurrency.
 
-Nên phân biệt lý do đóng: `AGE_LIMIT`, `IDLE_TIMEOUT`, `HEARTBEAT_TIMEOUT`, `PEER_CLOSE`, `SERVER_SHUTDOWN`, `IO_ERROR`. Nếu gom mọi trường hợp thành “connection closed”, rất khó biết rotation đang hoạt động tốt hay đang tạo lỗi.
+Distinguish close reasons: `AGE_LIMIT`, `IDLE_TIMEOUT`, `HEARTBEAT_TIMEOUT`, `PEER_CLOSE`, `SERVER_SHUTDOWN`, `IO_ERROR`. Lumping everything into "connection closed" hides whether rotation works cleanly or is causing errors.
 
-## 12. Chiến lược kiểm thử
+## 12. Testing Strategy
 
-### Unit test với EmbeddedChannel
+### Unit Tests with `EmbeddedChannel`
 
-`EmbeddedChannel` cho phép kiểm tra logic handler theo các mốc sự kiện mà không phải mở socket thật. Những tình huống quan trọng:
+`EmbeddedChannel` lets you test handler logic across event milestones without opening real sockets. Key cases:
 
-1. Tạo Channel, xác minh handler lập một age timer khi `channelActive`, ban đầu cờ `RETIRING` là false.
-2. Kích hoạt scheduled task của mốc soft bằng môi trường kiểm soát thời gian hoặc thời hạn test đủ ngắn; xác minh chỉ có một `RetireRequested`, cờ `RETIRING` chuyển true.
-3. Khi `inFlight == 0`, business handler đóng Channel sau khi hoàn tất frame điều khiển; timer hard close được hủy.
-4. Khi còn request đang xử lý, Channel không đóng ngay ở soft retirement nhưng sẽ đóng ở hard deadline.
-5. Gửi request mới sau khi DRAINING và xác minh protocol phản hồi đúng chính sách, không tăng số in-flight.
-6. Cho Channel đóng trước hạn hoặc remove handler; xác minh timer được hủy và callback không tác động Channel đã nghỉ.
-7. Kiểm tra nhiều Channel có jitter khác nhau và handler giữ state riêng, không bị rò trạng thái giữa kết nối.
+1. Create a Channel, verify the handler schedules one age timer on `channelActive`, with `RETIRING` initially false.
+2. Trigger the soft-retirement scheduled task via time control or a short test age; verify only one `RetireRequested` fires and `RETIRING` flips true.
+3. When `inFlight == 0`, the business handler closes the Channel after finishing control frames; the hard-close timer is cancelled.
+4. When requests remain in progress, the Channel does not close immediately at soft retirement, yet closes at the hard deadline.
+5. Send a new request after entering `DRAINING` and verify the protocol responds per policy without incrementing `inFlight`.
+6. Close the Channel early or remove the handler; verify timers cancel and callbacks do not affect retired Channels.
+7. Test multiple Channels with different jitter and verify handlers keep isolated state without cross-connection leaks.
 
-Với bộ lập lịch của `EmbeddedChannel`, chọn API chạy pending/scheduled task đúng với phiên bản Netty và cách kiểm soát thời gian của test. Không dùng `Thread.sleep` để chờ phút thật trong unit test. Ví dụ mẫu chưa được chạy như một chương trình hoàn chỉnh trong bài học này; phần test phải bổ sung codec, business handler và state machine giao thức thực tế.
+With `EmbeddedChannel`'s scheduler, choose the API to run pending/scheduled tasks matching your Netty version and test time-control setup. Never use `Thread.sleep` to wait real minutes in unit tests. The sample code is not shown as a standalone executable program here; tests must wire real codecs, business handlers, and protocol state machines.
 
-### Integration/load test
+### Integration / Load Tests
 
-Kiểm thử có socket thực khi:
+Test with real sockets when verifying:
 
-- Giả lập 1.000–10.000 client kết nối gần cùng lúc, xem jitter phân tán reconnect và mức handshake throughput.
-- Triển khai rolling restart với LB/draining, xác minh instance cũ giải phóng kết nối đúng hạn.
-- Để một request dài vượt `drainGrace`, quan sát hard close, retry và tính đúng đắn dữ liệu.
-- Đưa client qua TLS, proxy, NAT và packet loss; quan sát event thực tế từ `channelInactive` và thời gian khôi phục.
-- Tiêm lỗi kết nối mới không thể xác thực hoặc upstream hết quota, xác minh pool không đẩy traffic vào Channel chưa READY.
-- Thử peer đóng bất ngờ khi đang drain, kiểm tra giải phóng buffer, timer và subscription.
+- Simulating 1,000–10,000 clients connecting near-simultaneously to observe jitter spreading reconnects and handshake throughput.
+- Running a rolling restart with LB/draining, verifying old instances evacuate connections on schedule.
+- Running a long request past `drainGrace`, observing hard close, retries, and data correctness.
+- Routing clients through TLS, proxies, NAT, and packet loss; observing real `channelInactive` events and recovery times.
+- Injecting unauthenticatable new connections or exhausted upstream quotas, verifying the pool never routes traffic onto unready Channels.
+- Simulating abrupt peer closure mid-drain, checking buffer, timer, and subscription cleanup.
 
-Unit test có thể chứng minh logic state machine; chỉ integration test mới xác nhận đầy đủ timing TCP/TLS, hành vi LB và khả năng chịu tải trong môi trường thật.
+Unit tests prove state-machine logic; only integration tests confirm true TCP/TLS timing, LB behavior, and real-world load resilience.
 
-## 13. Lỗi thường gặp khi triển khai
+## 13. Common Implementation Mistakes
 
-| Sai lầm | Hệ quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đặt `IdleStateHandler(60m, ...)` rồi gọi đó là max age | Channel có traffic không bao giờ bị luân chuyển | Dùng timer tính từ lúc active/ready |
-| Mọi Channel hết hạn đúng một thời điểm | Reconnect và TLS spike | Thêm jitter, hạn chế handshake đồng thời |
-| Đến max age thì `ctx.close()` ngay | Có thể làm rơi response còn đang xử lý | Soft drain + hard deadline |
-| Đánh dấu DRAINING nhưng vẫn phân phối request mới | Old Channel không bao giờ cạn in-flight | Chặn request mới tại pool/protocol |
-| Tắt `autoRead` trên mọi Channel đang drain | Có thể không nhận được ACK/PONG cần thiết | Phân loại frame và ngừng admission ở tầng ứng dụng |
-| Chỉ kiểm tra `isActive()` để chọn pool connection | Chọn nhầm Channel già đang nghỉ | Kiểm tra state READY, health và capacity |
-| Không hủy `ScheduledFuture` khi Channel đóng | Task giữ reference và callback muộn | Hủy ở `channelInactive` và `handlerRemoved` |
-| Retry mọi request bị cắt | Lặp thao tác có side effect | Request ID, idempotency, truy vấn trạng thái |
-| Quay vòng liên tục để chữa leak | Che dấu lỗi ByteBuf/tài nguyên | Đo memory và sửa retain/release gốc |
-| Chờ drain bằng `Future.get()` trên EventLoop | EventLoop bị nghẽn, nhiều Channel cùng trễ | Dùng callback/listener và deadline bất đồng bộ |
+| Setting `IdleStateHandler(60m, ...)` and calling it max age | Active Channels with traffic never rotate | Use a timer measured from active/ready |
+| Expiring all Channels at the exact same time | Reconnect and TLS spikes | Add jitter, cap concurrent handshakes |
+| Calling `ctx.close()` immediately at max age | Drops responses still in flight | Soft drain + hard deadline |
+| Marking DRAINING while still dispatching new requests | Old Channel never drains in-flight to zero | Block new requests at pool/protocol level |
+| Disabling `autoRead` on all draining Channels | Can block needed ACKs/PONGs | Classify frames and stop admission at app layer |
+| Checking only `isActive()` when picking pool connections | Picks an aging retiring Channel | Check READY state, health, and capacity |
+| Failing to cancel `ScheduledFuture` on Channel close | Task retains references and runs late | Cancel in `channelInactive` and `handlerRemoved` |
+| Retrying every interrupted request | Duplicates side-effecting operations | Request IDs, idempotency, status queries |
+| Rotating rapidly to mask leaks | Hides `ByteBuf`/resource bugs | Profile memory and fix root retain/release |
+| Waiting for drain via `Future.get()` on EventLoop | EventLoop stalls, delaying many Channels | Use async callbacks/listeners and deadlines |
 
-## 14. Bài tập tình huống
+## 14. Scenario Exercise
 
-Một gateway Netty phục vụ 8.000 thiết bị qua TCP/TLS, mỗi thiết bị giữ một Channel 24 giờ, nhận yêu cầu điều khiển và gửi telemetry. Gateway phải rolling deploy trong 15 phút mà không cắt các thao tác điều khiển đã được chấp nhận. Một số thao tác điều khiển có thể hoàn thành sau 90 giây.
+A Netty gateway serves 8,000 devices over TCP/TLS, each holding a Channel for 24 hours, receiving control commands and sending telemetry. The gateway must perform a rolling deploy within 15 minutes without cutting already-accepted control commands. Some control commands can take up to 90 seconds to finish.
 
-Thiết kế chính sách rotation với các câu hỏi:
+Design the rotation policy addressing these questions:
 
-1. Bạn sẽ chọn tuổi soft, jitter và hard deadline thế nào để phân bố reconnect đủ đều nhưng vẫn hoàn tất việc chuyển khỏi instance cũ?
-2. Khi gateway bắt đầu drain, làm sao cho phép telemetry/ACK của lệnh cũ tiếp tục đi qua mà không tiếp nhận lệnh điều khiển mới?
-3. Nếu Channel mới đã TLS handshake nhưng chưa đăng ký lại subscription, có thể coi là READY và gửi request mới chưa?
-4. Nếu client không nhận ACK của lệnh cũ trước hard close, có thể replay lệnh sau reconnect trong điều kiện nào?
-5. Cần metric và bài kiểm thử nào để chứng minh kế hoạch không gây reconnect storm và không làm tăng duplicate command?
+1. How would you pick soft age, jitter, and hard deadline to spread reconnects evenly while finishing evacuation from the old instance?
+2. Once the gateway starts draining, how do telemetry/ACKs for in-flight commands continue flowing without accepting new control commands?
+3. If a new Channel completed TLS handshake but has not re-subscribed yet, is it READY for new requests?
+4. If a client missed the ACK of an old command before hard close, under what conditions may it replay the command after reconnecting?
+5. Which metrics and tests prove the plan avoids a reconnect storm and does not increase duplicate commands?
 
-**Gợi ý:** thiết kế theo state machine; ngừng phân phối request mới trước khi đóng; chọn grace dựa trên thời gian xử lý dài nhất cho phép hoặc chuyển tác vụ sang cơ chế có thể resume; phát tín hiệu drain theo protocol; đặt quota kết nối/handshake; bảo vệ các lệnh có tác dụng phụ bằng idempotency key; không coi TLS connect xong là khôi phục xong session nghiệp vụ. Riêng rolling shutdown 15 phút cần kết hợp điều phối LB/readiness với draining ở mức Channel, chứ chỉ đặt một max age dài hàng giờ là chưa đủ.
+**Hints:** design via state machine; stop dispatching new requests before closing; choose grace based on max allowed processing time or move work to resumable mechanisms; emit protocol drain signals; cap connects/handshakes; protect side-effecting commands with idempotency keys; never equate TLS connect completion with business session recovery. Specifically, a 15-minute rolling shutdown requires coordinating LB/readiness with Channel-level draining—setting a multi-hour max age alone is not enough.
 
-## 15. Tổng kết kiến thức
+## 15. Summary of Key Concepts
 
-Giới hạn tuổi kết nối giúp chủ động thay mới những Channel tồn tại lâu, còn luân chuyển kết nối giúp chuyển tải từ Channel cũ sang Channel mới theo thứ tự có kiểm soát. Trong Netty, cần lập lịch **soft retirement**, đánh dấu trạng thái **DRAINING**, ngừng nhận việc mới, theo dõi **in-flight**, đóng sớm khi đã hoàn tất hoặc đóng cưỡng bức tại **hard deadline**. Kết hợp jitter, backoff, backpressure, TLS/session recovery và các chỉ số quan sát để tránh reconnect storm.
+Connection lifetime limits proactively refresh long-lived Channels, while connection rotation shifts load from old Channels to new ones in a controlled order. In Netty, schedule **soft retirement**, mark **DRAINING**, stop accepting new work, track **in-flight** work, close early once finished, or enforce closure at a **hard deadline**. Combine jitter, backoff, backpressure, TLS/session recovery, and observability metrics to prevent reconnect storms.
 
-Điều quyết định thành công không chỉ là đóng được socket đúng giờ, mà là **không làm gián đoạn sai ngữ nghĩa request/response và không khuếch đại lỗi khi kết nối mới thay thế kết nối cũ**. Vì vậy mọi bước chờ đợi phải bất đồng bộ trên EventLoop, còn việc retry, xác nhận và khôi phục phiên phải được xác định rõ ở tầng giao thức và nghiệp vụ.
+Success depends not merely on closing sockets on schedule, but on **preserving request/response semantics and avoiding fault amplification as new connections replace old ones**. Therefore, all waits must be asynchronous on the EventLoop, while retries, acknowledgements, and session restoration must be explicitly defined at the protocol and business layers.

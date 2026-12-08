@@ -1,134 +1,134 @@
-# Lập kế hoạch VPC, địa chỉ Pod và địa chỉ Service
+# Planning VPC, Pod Addressing, and Service Addressing
 
-## 1. Vì sao phải quy hoạch địa chỉ trước khi tạo ACK cluster?
+## 1. Why Must Addressing Be Planned Before Creating an ACK Cluster?
 
-Một nền tảng thương mại điện tử trên **Alibaba Cloud** có thể chạy frontend, API Spring Boot, worker xử lý sự kiện và các tác vụ nền trên **Container Service for Kubernetes (ACK)**. Ban đầu, vài chục Pod chạy ổn định; sau sáu tháng, doanh nghiệp thêm Availability Zone (AZ), tăng node pool, tạo cluster staging và kết nối với RDS, OSS, hệ thống thanh toán tại trung tâm dữ liệu riêng. Khi đó, nếu **địa chỉ VPC, địa chỉ Pod hoặc địa chỉ Service** bị trùng hay quá nhỏ, Pod có thể không khởi tạo được, lưu lượng bị định tuyến nhầm hoặc việc mở rộng buộc phải tạo cluster mới.
+An e-commerce platform on **Alibaba Cloud** may run a frontend, Spring Boot APIs, event-processing workers, and background jobs on **Container Service for Kubernetes (ACK)**. Initially, a few dozen Pods run stably; six months later, the enterprise adds an Availability Zone (AZ), expands node pools, creates a staging cluster, and connects to RDS, OSS, and a payment system in its private data center. At that point, if **VPC addresses, Pod addresses, or Service addresses** overlap or are too small, Pods may fail to start, traffic may be misrouted, or scaling may force creating a brand-new cluster.
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng ứng dụng trên Alibaba Cloud từ tài khoản, RAM, VPC, ECS, OSS, database đến container, serverless, sự kiện, giám sát, bảo mật và tối ưu chi phí. Bài thuộc chương **Nền tảng container ACK**, tập trung vào **quy hoạch địa chỉ IP trước khi tạo cluster**, không đi sâu vào viết manifest ứng dụng phức tạp.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build applications on Alibaba Cloud spanning accounts, RAM, VPC, ECS, OSS, and databases through containers, serverless, events, monitoring, security, and cost optimization. This lesson belongs to the **ACK Container Platform** chapter and focuses on **IP address planning before cluster creation**, rather than writing complex application manifests.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **VPC CIDR**, **vSwitch/node IP**, **Pod IP** và **Service ClusterIP**.
-2. Hiểu khác biệt cấp phát Pod IP giữa **Terway (ENI/VPC-native)** và **Flannel (Container CIDR riêng, tuyến VPC)**.
-3. Chọn các dải CIDR **không chồng lấn**, đủ chỗ cho node, Pod, Service, rolling upgrade và AZ failover.
-4. Tính dung lượng địa chỉ, giới hạn **ENI/private IP per ENI** và giới hạn **route table**; không nhầm lượng IP lý thuyết với số Pod có thể chạy.
-5. Dự đoán đường đi Pod→Pod, Pod→ClusterIP, Pod→RDS/OSS và Pod→Internet.
-6. Quy hoạch SNAT/NAT Gateway, Service/Ingress, DNS, NetworkPolicy và security group theo CNI.
-7. Đánh giá ảnh hưởng của nhiều cluster, VPC peering/CEN/VPN, IPv6 dual-stack và VPC secondary CIDR.
-8. Thực hiện kiểm thử bằng console, `kubectl`, lệnh DNS/TCP và runbook lỗi thiếu IP.
+1. Distinguish **VPC CIDR**, **vSwitch/node IP**, **Pod IP**, and **Service ClusterIP**.
+2. Understand the difference in Pod IP allocation between **Terway (ENI/VPC-native)** and **Flannel (separate Container CIDR, VPC routes)**.
+3. Choose **non-overlapping** CIDRs with sufficient headroom for nodes, Pods, Services, rolling upgrades, and AZ failover.
+4. Calculate address capacity, **ENI/private IP per ENI** limits, and **route table** limits; avoid confusing theoretical IP counts with runnable Pod counts.
+5. Predict traffic paths for Pod→Pod, Pod→ClusterIP, Pod→RDS/OSS, and Pod→Internet.
+6. Plan SNAT/NAT Gateway, Service/Ingress, DNS, NetworkPolicy, and security groups by CNI.
+7. Evaluate the impact of multiple clusters, VPC peering/CEN/VPN, IPv6 dual-stack, and VPC secondary CIDRs.
+8. Execute tests using the console, `kubectl`, DNS/TCP commands, and an IP-exhaustion troubleshooting runbook.
 
-**Cảnh báo quan trọng:** việc chọn **CNI**, **Service CIDR** và **Flannel Container CIDR** là quyết định khó hoặc không thể thay trực tiếp sau khi tạo cluster; Terway có thể **mở rộng pool Pod IP bằng thêm pod vSwitch**, nhưng không vì thế mà đổi được CNI đang dùng. Cần kiểm tra giới hạn của **edition/Region/phiên bản ACK** hiện tại trước khi xác nhận thiết kế.
+**Important warning:** choosing the **CNI**, **Service CIDR**, and **Flannel Container CIDR** are decisions that are difficult or impossible to change directly after cluster creation; Terway can **expand the Pod IP pool by adding pod vSwitches**, but that still does not allow switching the active CNI. Check limits of the current **edition/Region/ACK version** before finalizing the design.
 
-## 2. Tư duy bốn lớp địa chỉ
+## 2. Four-Layer Addressing Mindset
 
 ~~~mermaid
 flowchart TB
-    CLIENT["Client / Internet / mạng doanh nghiệp"] --> IN["ALB / Ingress / Service LoadBalancer"]
-    subgraph VPC["VPC Region: 10.80.0.0/16 (ví dụ)"]
-      subgraph NODE["vSwitch node tại các AZ"]
+    CLIENT["Client / Internet / corporate network"] --> IN["ALB / Ingress / Service LoadBalancer"]
+    subgraph VPC["Region VPC: 10.80.0.0/16 (example)"]
+      subgraph NODE["Node vSwitches across AZs"]
         ECS1["Worker node ECS A: node IP"]
         ECS2["Worker node ECS B: node IP"]
       end
-      subgraph PODS["Pod networking: tùy Terway hoặc Flannel"]
+      subgraph PODS["Pod networking: Terway or Flannel"]
         PA["Pod API A: Pod IP"]
         PB["Pod API B: Pod IP"]
       end
-      ECS1 -. "chạy Pod" .-> PA
-      ECS2 -. "chạy Pod" .-> PB
+      ECS1 -. "runs Pod" .-> PA
+      ECS2 -. "runs Pod" .-> PB
     end
-    IN --> SVC["Kubernetes Service: ClusterIP ảo"]
+    IN --> SVC["Kubernetes Service: virtual ClusterIP"]
     SVC --> PA
     SVC --> PB
-    PA --> DB["RDS / Redis / OSS endpoint được phép"]
+    PA --> DB["Allowed RDS / Redis / OSS endpoint"]
 ~~~
 
-| Khái niệm | Nguồn cấp phát | Phạm vi và mục đích | Đặc điểm |
+| Concept | Allocation source | Scope and purpose | Characteristics |
 | --- | --- | --- | --- |
-| **VPC CIDR** | VPC của Alibaba Cloud, ví dụ `10.80.0.0/16` | Không gian IPv4 private cho các tài nguyên VPC | VPC thuộc một Region, CIDR phải có chiến lược tránh trùng với mạng kết nối |
-| **Node IP** | Node vSwitch thuộc VPC, ví dụ `10.80.0.17` | Địa chỉ của ECS worker node | Node thay mới có thể đổi IP |
-| **Pod IP – Terway** | **Pod vSwitch** thuộc VPC, qua ENI/private IP | IP của Pod trên mạng VPC | Tiêu thụ IP VPC thực, chịu giới hạn vSwitch + ENI/ECS |
-| **Pod IP – Flannel** | **Container/Pod CIDR** logic riêng, ví dụ `172.28.0.0/16` | IP của Pod do Flannel cấp phát theo node | Không phải IP cấp trực tiếp từ vSwitch; ACK quản lý tuyến qua VPC |
-| **Service ClusterIP** | **Service CIDR**, ví dụ `172.30.0.0/20` | VIP ổn định cho Service trong cluster | Không phải địa chỉ của một ECS/ENI; không mở trực tiếp ra Internet |
-| **Service DNS** | CoreDNS/Kubernetes Service discovery | `catalog.default.svc.cluster.local` | Phục vụ tìm Service, giúp tránh hardcode IP |
-| **External entrypoint** | ALB/NLB/CLB/EIP/Ingress theo cấu hình | Cho bên ngoài truy cập ứng dụng | Không đồng nghĩa Pod IP hay ClusterIP là public |
+| **VPC CIDR** | Alibaba Cloud VPC, e.g., `10.80.0.0/16` | Private IPv4 space for VPC resources | A VPC belongs to one Region; CIDR must strategically avoid colliding with connected networks |
+| **Node IP** | Node vSwitch within VPC, e.g., `10.80.0.17` | Address of the ECS worker node | Replacing a node may change its IP |
+| **Pod IP – Terway** | **Pod vSwitch** within VPC, via ENI/private IP | Pod IP on the VPC network | Consumes real VPC IPs; constrained by vSwitch + ENI/ECS limits |
+| **Pod IP – Flannel** | Separate logical **Container/Pod CIDR**, e.g., `172.28.0.0/16` | Pod IP allocated per node by Flannel | Not allocated directly from vSwitch; ACK manages routes via VPC |
+| **Service ClusterIP** | **Service CIDR**, e.g., `172.30.0.0/20` | Stable VIP for a Service inside the cluster | Not an ECS/ENI address; not exposed directly to the Internet |
+| **Service DNS** | CoreDNS/Kubernetes Service discovery | `catalog.default.svc.cluster.local` | Enables Service lookup, avoiding hardcoded IPs |
+| **External entrypoint** | ALB/NLB/CLB/EIP/Ingress per configuration | External entry for application access | Does not mean Pod IPs or ClusterIPs are public |
 
-**Hai nguyên tắc:** (1) IP **Pod** có thể thay đổi khi Pod được tạo lại; (2) **Service** là mức trừu tượng ổn định hơn để các ứng dụng gọi nhau. Ngay cả khi có tính năng cấp IP Pod cố định trong một chế độ Terway được hỗ trợ, không nên biến mọi Pod IP thành cấu hình phụ thuộc cứng của hệ thống.
+**Two principles:** (1) **Pod** IPs can change when Pods are recreated; (2) **Service** is the more stable abstraction for applications calling one another. Even when fixed Pod IP allocation is supported in a specific Terway mode, do not turn every Pod IP into a rigid dependency of the system.
 
-## 3. CIDR, subnet và kiểm tra chồng lấn
+## 3. CIDR, Subnets, and Overlap Checks
 
-CIDR viết dưới dạng `network/prefix`. Với IPv4 có 32 bit:
+CIDR is written as `network/prefix`. With 32-bit IPv4:
 
 \[
-\text{Số địa chỉ lý thuyết trong CIDR IPv4} = 2^{32-\text{prefix}}
+\text{Theoretical addresses in an IPv4 CIDR} = 2^{32-\text{prefix}}
 \]
 
-| CIDR | Số địa chỉ lý thuyết | Ghi chú |
+| CIDR | Theoretical addresses | Notes |
 | --- | ---: | --- |
-| `/24` | 256 | Thường chỉ đủ cho một nhóm tài nguyên nhỏ |
-| `/22` | 1.024 | Ví dụ subnet node trong lab |
-| `/21` | 2.048 | Cần trừ địa chỉ hệ thống/đã dùng |
-| `/20` | 4.096 | Ví dụ Service CIDR hoặc subnet lớn |
-| `/19` | 8.192 | Ví dụ Pod vSwitch có headroom |
-| `/16` | 65.536 | Ví dụ VPC hoặc Flannel Container CIDR |
+| `/24` | 256 | Usually sufficient only for a small group of resources |
+| `/22` | 1,024 | Example node subnet in a lab |
+| `/21` | 2,048 | Must subtract system/used addresses |
+| `/20` | 4,096 | Example Service CIDR or large subnet |
+| `/19` | 8,192 | Example Pod vSwitch with headroom |
+| `/16` | 65,536 | Example VPC or Flannel Container CIDR |
 
-Đây chỉ là **kích thước không gian IPv4**, **không phải số IP dùng được**. VPC vSwitch có địa chỉ dự trữ; ENI sử dụng private IP; Kubernetes có IP hệ thống; Pod tính theo khả năng ECS/ENI và quota, không đơn thuần theo số bit.
+This is only the **IPv4 address space size**, **not usable IP count**. VPC vSwitches reserve addresses; ENIs use private IPs; Kubernetes uses system IPs; runnable Pods depend on ECS/ENI capacity and quotas, not merely bit math.
 
-### 3.1. Khi nào hai CIDR chồng lấn?
+### 3.1. When Do Two CIDRs Overlap?
 
-Hai CIDR chồng lấn nếu có ít nhất một địa chỉ IPv4 thuộc **cả hai**:
+Two CIDRs overlap if at least one IPv4 address belongs to **both**:
 
-- `10.80.0.0/16` và `10.80.32.0/19`: **chồng lấn**, vì subnet `/19` nằm trong VPC `/16`; đây là quan hệ **mong muốn** giữa VPC và vSwitch.
-- `10.80.32.0/19` và `10.80.64.0/19`: **không chồng lấn**; dùng làm hai vSwitch khác nhau trong VPC.
-- `10.80.0.0/16` và `172.30.0.0/20`: **không chồng lấn**; có thể dùng VPC và Service CIDR.
-- `172.28.0.0/16` và `172.28.16.0/20`: **chồng lấn**; không được dùng làm Flannel Pod CIDR và Service CIDR của cùng cluster.
+- `10.80.0.0/16` and `10.80.32.0/19`: **overlap**, because the `/19` subnet lies inside the `/16` VPC; this is the **intended** relationship between a VPC and its vSwitch.
+- `10.80.32.0/19` and `10.80.64.0/19`: **non-overlapping**; can serve as two distinct vSwitches within the VPC.
+- `10.80.0.0/16` and `172.30.0.0/20`: **non-overlapping**; suitable for VPC and Service CIDR.
+- `172.28.0.0/16` and `172.28.16.0/20`: **overlap**; cannot be used as Flannel Pod CIDR and Service CIDR in the same cluster.
 
-Không đánh giá chồng lấn dựa trên việc chuỗi bắt đầu bằng `10.` hay `172.`. Ví dụ `172.16.0.0/12` bao trùm **172.16.0.0 đến 172.31.255.255**; một Pod CIDR `172.20.0.0/16` sẽ chồng lấn nếu VPC là `172.16.0.0/12`.
+Do not judge overlap based on whether strings start with `10.` or `172.`. For instance, `172.16.0.0/12` spans **172.16.0.0 through 172.31.255.255**; a Pod CIDR of `172.20.0.0/16` will overlap if the VPC is `172.16.0.0/12`.
 
-### 3.2. Dải private IPv4 và kế hoạch dài hạn
+### 3.2. Private IPv4 Ranges and Long-Term Planning
 
-Các không gian private phổ biến là `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`. Chọn **một phần đủ lớn, chưa trùng** trong kho địa chỉ doanh nghiệp (IPAM). Không nhất thiết sử dụng cả `/8`; một VPC `/16` hoặc vùng rộng hơn/nhiều secondary CIDR tùy nhu cầu thường dễ kiểm soát hơn.
+Common private spaces are `10.0.0.0/8`, `172.16.0.0/12`, and `192.168.0.0/16`. Pick **a sufficiently large, unused slice** from the enterprise IPAM registry. You do not need to consume an entire `/8`; a `/16` VPC or a wider/multi-secondary-CIDR block as needed is usually easier to govern.
 
-**Không lấy địa chỉ minh họa trong bài để triển khai thật** nếu mạng văn phòng, VPN, CEN, VPC khác hoặc cluster hiện hữu đã dùng. Cần một bảng cấp phát tập trung và người phê duyệt.
+**Do not copy illustrative addresses from this lesson for production** if office networks, VPNs, CEN, other VPCs, or existing clusters already use them. Maintain a centralized allocation table with an approver.
 
-## 4. Terway và Flannel: khác nhau từ nguồn cấp Pod IP
+## 4. Terway vs. Flannel: Differing from the Pod IP Allocation Source
 
-ACK Managed Cluster sử dụng **CNI plugin** để cấu hình mạng Pod. Hai lựa chọn chính được tài liệu Alibaba Cloud so sánh là **Terway** và **Flannel**.
+ACK Managed Clusters use a **CNI plugin** to configure Pod networking. The two primary choices compared in Alibaba Cloud documentation are **Terway** and **Flannel**.
 
-| Tiêu chí | **Terway** | **Flannel trong ACK** |
+| Criterion | **Terway** | **Flannel in ACK** |
 | --- | --- | --- |
-| Nguồn Pod IPv4 | VPC **pod vSwitch**, sử dụng ENI/private IP | **Container CIDR** logic riêng |
-| Quan hệ Pod CIDR/VPC | Pod vSwitch thuộc CIDR VPC, tiêu thụ IP VPC | Container CIDR **không** được chồng lấn VPC CIDR |
-| Định tuyến | Pod qua VPC/ENI theo datapath | ACK đặt route cho CIDR Pod mỗi node vào VPC route table |
-| Mức sử dụng IP | Dễ hết IP VPC/vSwitch nếu sizing nhỏ | Cần đủ subnet Pod theo node, cộng giới hạn route table |
-| Giới hạn Pod/node | Dựa trên số ENI/private IP và chế độ ENI của ECS | Do cấu hình **Number of Pods per Node** và subnet/route capacity |
-| NetworkPolicy | Hỗ trợ ở **các chế độ Terway phù hợp**, cần bật/cấu hình | Không hỗ trợ native Kubernetes NetworkPolicy trong ACK Flannel theo tài liệu |
-| IPv4/IPv6 dual-stack | Được hỗ trợ theo điều kiện | Không hỗ trợ |
-| Fixed Pod IP, Pod-bound EIP | Có cơ chế được hỗ trợ theo mode | Không có tương đương trực tiếp |
-| Multi-cluster routing | Có thể tiếp cận Pod IP qua VPC nếu route/SG/điều kiện đúng | Không mặc định hỗ trợ trực tiếp qua cluster khác |
-| Mở rộng dải Pod IP | Có thể thêm **pod vSwitch** phù hợp AZ/điều kiện | Container CIDR không đổi; thường phải dựng lại cluster để cấp lớn hơn |
-| Phù hợp | Microservices lớn, điều khiển network và cô lập tinh | Cluster đơn giản, quy mô nhỏ và ít yêu cầu điều khiển Pod network |
+| Pod IPv4 source | VPC **pod vSwitch**, via ENI/private IPs | Separate logical **Container CIDR** |
+| Pod CIDR/VPC relation | Pod vSwitch belongs to VPC CIDR, consumes VPC IPs | Container CIDR must **not** overlap VPC CIDR |
+| Routing | Pods via VPC/ENI per datapath | ACK adds routes for each node's Pod CIDR to the VPC route table |
+| IP consumption | Can exhaust VPC/vSwitch IPs if sized too small | Needs enough per-node Pod subnets, plus route table limits |
+| Pods/node limit | Based on ENI/private IP count and ECS ENI mode | Determined by **Number of Pods per Node** and subnet/route capacity |
+| NetworkPolicy | Supported in **applicable Terway modes**, requires enabling/configuring | Native Kubernetes NetworkPolicy not supported in ACK Flannel per docs |
+| IPv4/IPv6 dual-stack | Supported under conditions | Not supported |
+| Fixed Pod IP, Pod-bound EIP | Supported mechanisms depending on mode | No direct equivalent |
+| Multi-cluster routing | Pod IPs reachable across VPCs when routes/SGs/conditions align | Not directly supported across clusters by default |
+| Expanding Pod IP range | Can add **pod vSwitches** matching AZ/conditions | Container CIDR is fixed; usually requires rebuilding the cluster to enlarge |
+| Best suited for | Large microservices, fine-grained network control and isolation | Simple clusters, small scale, minimal Pod network control requirements |
 
-**Không gọi Flannel ACK là overlay VXLAN mặc định như mọi cài đặt upstream.** Alibaba Cloud dùng Flannel được sửa để tích hợp tuyến với VPC. Chi tiết mạng bên dưới khác với các tutorial cài Flannel tự quản trên máy vật lý.
+**Do not assume ACK Flannel uses VXLAN overlay by default like every upstream installation.** Alibaba Cloud uses a modified Flannel integrated with VPC routing. Underlying networking details differ from self-managed Flannel tutorials on bare-metal machines.
 
-### 4.1. Terway cũng có nhiều chế độ ENI
+### 4.1. Terway Also Has Multiple ENI Modes
 
-- **Shared ENI:** các Pod sử dụng những địa chỉ private IP của ENI trên worker node. Hiệu quả mật độ Pod, có thể dùng DataPath V2 tùy điều kiện OS/kernel/edition.
-- **Exclusive ENI:** Pod có ENI riêng, tăng khả năng cô lập và hiệu năng theo workload nhưng tiêu tốn nhiều quota ENI hơn; số Pod/node có thể thấp hơn nhiều.
-- **Trunk ENI/PodNetworking:** cơ chế gán đặc tính mạng riêng cho một số Pod, như vSwitch, SG và static IP khi mode/phiên bản hỗ trợ.
+- **Shared ENI:** Pods use private IP addresses of an ENI on the worker node. Efficient for Pod density and can use DataPath V2 depending on OS/kernel/edition conditions.
+- **Exclusive ENI:** Each Pod gets a dedicated ENI, improving isolation and workload performance at the cost of consuming far more ENI quota; Pods/node may be much lower.
+- **Trunk ENI/PodNetworking:** Assigns dedicated networking attributes to specific Pods, such as separate vSwitches, SGs, and static IPs when supported by mode/version.
 
-**Chú ý:** khả năng **NetworkPolicy** không đồng nhất giữa mọi chế độ Terway; tài liệu hiện hành nêu shared ENI hỗ trợ native NetworkPolicy, còn exclusive ENI có giới hạn. Khi thiết kế Zero Trust ở tầng Pod, phải xác nhận chế độ đã chọn.
+**Note:** **NetworkPolicy** support is not uniform across all Terway modes; current documentation states shared ENI supports native NetworkPolicy, whereas exclusive ENI has limitations. When designing Pod-tier Zero Trust, verify the selected mode.
 
-### 4.2. Việc chọn CNI là quyết định trước tạo cluster
+### 4.2. CNI Selection Is a Pre-Creation Decision
 
-Không có phép chuyển đổi nóng từ Flannel sang Terway chỉ bằng đổi YAML `CNI`. Cần thiết kế **cluster mới và di chuyển workload** nếu thay đổi mô hình mạng là bắt buộc. Vì vậy quyết định CNI phải xét cả 12–24 tháng tăng trưởng, tuân thủ và khả năng tích hợp mạng.
+There is no hot switch from Flannel to Terway merely by changing a `CNI` YAML field. You must design a **new cluster and migrate workloads** if changing the network model is mandatory. Therefore, the CNI decision must account for 12–24 months of growth, compliance, and network integration.
 
-## 5. Quy hoạch VPC, vSwitch và Availability Zone
+## 5. Planning VPC, vSwitches, and Availability Zones
 
-VPC là tài nguyên **theo Region**, còn vSwitch thuộc **một AZ**. ACK cluster nhiều AZ chọn các vSwitch của các AZ tương ứng; node pool cần đủ IP ở từng AZ. Với Terway, còn phải có **pod vSwitch ở cùng AZ với node**, để ENI cấp Pod IP đúng mạng.
+A VPC is a **Region-scoped** resource, while a vSwitch belongs to **one AZ**. Multi-AZ ACK clusters select vSwitches from the corresponding AZs; node pools need enough IPs in each AZ. With Terway, there must also be **pod vSwitches in the same AZ as the nodes** so ENIs assign Pod IPs on the right network.
 
 ~~~mermaid
 flowchart TB
-    VPC["VPC 10.80.0.0/16 - Region được chọn"]
+    VPC["VPC 10.80.0.0/16 - selected Region"]
     VPC --> NA["AZ-A: node vSwitch 10.80.0.0/22"]
     VPC --> PA["AZ-A: pod vSwitch 10.80.32.0/19"]
     VPC --> NB["AZ-B: node vSwitch 10.80.4.0/22"]
@@ -137,79 +137,79 @@ flowchart TB
     NB --> N2["ECS nodes AZ-B"]
     PA --> P1["Terway Pod IPs AZ-A"]
     PB --> P2["Terway Pod IPs AZ-B"]
-    N1 -. "Worker chạy Pod" .-> P1
-    N2 -. "Worker chạy Pod" .-> P2
-    P1 --> SVC["Service CIDR 172.30.0.0/20 (VIP logic)"]
+    N1 -. "Worker runs Pod" .-> P1
+    N2 -. "Worker runs Pod" .-> P2
+    P1 --> SVC["Service CIDR 172.30.0.0/20 (logical VIP)"]
     P2 --> SVC
 ~~~
 
-### 5.1. Thiết kế cho sự cố một AZ
+### 5.1. Designing for Single-AZ Failure
 
-- Trải node pool và Pod replicas trên ít nhất **hai AZ khi có thể**; dùng topology spread constraints/pod anti-affinity để tránh mọi replica nằm chung node/AZ.
-- Tính số IP **tại từng AZ**, không chỉ tổng IP cả VPC. AZ-A hết IP Pod thì AZ-B còn nhiều IP cũng không giải quyết được Pod được ràng buộc ở AZ-A.
-- Dự phòng IP cho **rolling node pool upgrade, autoscaler burst, failover**, ENI phụ, pod hệ thống và các tài nguyên khác có thể dùng vSwitch.
-- Có đủ IP không đồng nghĩa có sẵn **ECS instance stock**, vCPU quota hoặc khả năng phục vụ của database/Ingress.
-- Nếu yêu cầu phục hồi cả Region, tạo VPC/cluster tại Region khác; VPC không thể kéo xuyên Region.
+- Spread node pools and Pod replicas across at least **two AZs where possible**; use topology spread constraints/pod anti-affinity to avoid placing all replicas on one node/AZ.
+- Calculate IP counts **per AZ**, not just total VPC IPs. If AZ-A runs out of Pod IPs, abundant free IPs in AZ-B will not help Pods constrained to AZ-A.
+- Reserve IPs for **rolling node pool upgrades, autoscaler bursts, failover**, secondary ENIs, system pods, and other resources sharing the vSwitch.
+- Having enough IPs does not guarantee **ECS instance stock**, vCPU quota, or database/Ingress serving capacity.
+- If full-Region recovery is required, provision a VPC/cluster in another Region; a VPC cannot span Regions.
 
-## 6. Ví dụ A – kế hoạch Terway VPC-native cho hai AZ
+## 6. Example A – Terway VPC-Native Plan for Two AZs
 
-Giả sử xây một ACK cluster tên `ack-shop-terway` và các VPC khác không sử dụng những dải dưới đây.
+Assume an ACK cluster named `ack-shop-terway` is built and no other VPCs use the ranges below.
 
-| Loại | AZ | CIDR minh họa | Dùng để |
+| Type | AZ | Illustrative CIDR | Used for |
 | --- | --- | --- | --- |
-| VPC chính | Region | `10.80.0.0/16` | Bao toàn bộ subnet node và Pod |
-| Node vSwitch A | AZ-A | `10.80.0.0/22` | ECS worker node A |
-| Node vSwitch B | AZ-B | `10.80.4.0/22` | ECS worker node B |
-| Pod vSwitch A | AZ-A | `10.80.32.0/19` | ENI/private IP của Pod tại A |
-| Pod vSwitch B | AZ-B | `10.80.64.0/19` | ENI/private IP của Pod tại B |
-| Service CIDR | Toàn cluster | `172.30.0.0/20` | VIP của các ClusterIP Service |
-| IP của một node | AZ-A | `10.80.0.25` | Ví dụ ECS node |
-| IP của một Pod | AZ-A | `10.80.32.50` | Ví dụ Pod được cấp từ pod vSwitch |
-| IP của một Service | Logic | `172.30.0.11` | Ví dụ `catalog` Service |
+| Primary VPC | Region | `10.80.0.0/16` | Encompasses all node and Pod subnets |
+| Node vSwitch A | AZ-A | `10.80.0.0/22` | ECS worker nodes A |
+| Node vSwitch B | AZ-B | `10.80.4.0/22` | ECS worker nodes B |
+| Pod vSwitch A | AZ-A | `10.80.32.0/19` | Pod ENIs/private IPs in A |
+| Pod vSwitch B | AZ-B | `10.80.64.0/19` | Pod ENIs/private IPs in B |
+| Service CIDR | Cluster-wide | `172.30.0.0/20` | ClusterIP Service VIPs |
+| Sample node IP | AZ-A | `10.80.0.25` | Example ECS node |
+| Sample Pod IP | AZ-A | `10.80.32.50` | Example Pod allocated from pod vSwitch |
+| Sample Service IP | Logical | `172.30.0.11` | Example `catalog` Service |
 
-Các dải **vSwitch không chồng lấn nhau**, đều nằm trong VPC. Service CIDR nằm **ngoài** VPC, không trùng Pod vSwitch. `/19` có 8.192 địa chỉ lý thuyết cho từng pod subnet; số thực tế còn phụ thuộc IP đã dùng/dự trữ, vSwitch và giới hạn ENI/ECS.
+The **vSwitch ranges do not overlap each other** and all reside inside the VPC. Service CIDR sits **outside** the VPC and does not overlap pod vSwitches. A `/19` provides 8,192 theoretical addresses per pod subnet; actual capacity depends on used/reserved IPs, vSwitch, and ENI/ECS limits.
 
-### 6.1. Đường đi mạng với Terway
+### 6.1. Network Path with Terway
 
 ~~~text
 Client → ALB/Ingress → Service/Pod backend
                           ↓
-           Pod IP 10.80.32.50 thuộc VPC
+           Pod IP 10.80.32.50 inside VPC
                           ↓
-      ENI/private IP và security group phù hợp
+      Appropriate ENI/private IP and security group
                           ↓
                RDS private endpoint
 ~~~
 
-Terway giúp Pod có địa chỉ nằm trong không gian VPC; có thể thiết lập kết nối riêng tới ECS/RDS hoặc Pod ở mạng kết nối khi route và SG/ACL được cho phép. **Không** có nghĩa mọi Pod tự công khai Internet hoặc được phép truy cập mọi RDS. IAM, security group, NetworkPolicy và DB whitelist vẫn độc lập.
+Terway gives Pods addresses within the VPC space; private connectivity to ECS/RDS or Pods in connected networks can be established when routes and SGs/ACLs permit. This **does not** mean every Pod is automatically public on the Internet or permitted to access every RDS. IAM, security groups, NetworkPolicies, and DB whitelists remain independent.
 
-### 6.2. Vì sao cần vSwitch Pod riêng?
+### 6.2. Why Use Separate Pod vSwitches?
 
-Tách subnet node và Pod giúp dự toán sức chứa, áp dụng network controls và tránh một pool địa chỉ chung bị cạnh tranh quá mức. Theo cấu hình/edition, Pod có thể dùng vSwitch chuyên dụng; từng pod vSwitch vẫn phải **cùng AZ với node**. Trong production, chọn subnet có headroom đáng kể; hướng dẫn mở rộng pool Pod của ACK gợi ý subnet `/19` hoặc rộng hơn để tránh cạn IP khi tăng mật độ Pod.
+Separating node and Pod subnets simplifies capacity estimation, network control enforcement, and prevents excessive contention over a shared address pool. Depending on configuration/edition, Pods can use dedicated vSwitches; each pod vSwitch must still be in the **same AZ as the node**. In production, pick subnets with substantial headroom; ACK's Pod pool expansion guide suggests `/19` or larger subnets to avoid IP exhaustion as Pod density grows.
 
-### 6.3. Một tình huống khi scale
+### 6.3. A Scaling Scenario
 
-Node pool tăng từ 20 lên 100 worker, số Pod từ 500 lên 4.000. Nếu Pod vSwitch chỉ là `/24`, **256 địa chỉ lý thuyết** không thể đủ cho hàng nghìn Pod, dù VPC `/16` còn rất nhiều IP ở những subnet khác. Chỉ tăng `maxNodes` sẽ không giải quyết; cần thêm pod vSwitch theo hướng dẫn, điều chỉnh network config và xác nhận ENI mới thực sự dùng pool mở rộng.
+A node pool scales from 20 to 100 workers, and Pods grow from 500 to 4,000. If the Pod vSwitch is only `/24`, **256 theoretical addresses** cannot support thousands of Pods, even if the `/16` VPC has plenty of IPs in other subnets. Simply raising `maxNodes` will not fix it; you must add pod vSwitches per the guide, update network configuration, and verify new ENIs actually draw from the expanded pool.
 
-## 7. Ví dụ B – Flannel với Container CIDR tách khỏi VPC
+## 7. Example B – Flannel with Container CIDR Separate from VPC
 
-Với một cluster Flannel độc lập, sử dụng **một bộ CIDR khác hoàn toàn**:
+For an independent Flannel cluster, use **a completely separate set of CIDRs**:
 
-| Loại | CIDR minh họa | Ghi chú |
+| Type | Illustrative CIDR | Notes |
 | --- | --- | --- |
-| VPC | `10.90.0.0/16` | Worker node IP từ VPC |
+| VPC | `10.90.0.0/16` | Worker node IPs from VPC |
 | Node vSwitch AZ-A | `10.90.0.0/22` | ECS nodes AZ-A |
 | Node vSwitch AZ-B | `10.90.4.0/22` | ECS nodes AZ-B |
-| Container/Pod CIDR | `172.28.0.0/16` | Pod IP là địa chỉ logic, **không** thuộc VPC |
-| Service CIDR | `172.29.0.0/20` | VIP ClusterIP độc lập với hai dải trên |
+| Container/Pod CIDR | `172.28.0.0/16` | Pod IPs are logical addresses, **not** part of the VPC |
+| Service CIDR | `172.29.0.0/20` | ClusterIP VIPs independent of the two ranges above |
 
-Khi chọn **Flannel**, ACK chia **Container CIDR** thành các subnet theo node và thêm route của từng subnet Pod vào **VPC route table**. Trong mô hình lý thuyết `172.28.0.0/16` được chia thành subnet `/24`, có:
+When **Flannel** is chosen, ACK divides the **Container CIDR** into per-node subnets and adds routes for each Pod subnet into the **VPC route table**. Theoretically, dividing `172.28.0.0/16` into `/24` subnets yields:
 
 \[
-2^{24-16}=256 \text{ subnet /24 lý thuyết.}
+2^{24-16}=256 \text{ theoretical /24 subnets.}
 \]
 
-Mỗi subnet `/24` có 256 địa chỉ lý thuyết, nhưng **không phải** tự động cho phép 256 Pod có workload trên mọi node. Giới hạn **Number of Pods per Node**, quota ACK, hệ thống, IP dự trữ, CPU/memory và VPC route table đều có thể giới hạn thấp hơn. ACK hỗ trợ cấu hình Pod/node 16, 32, 64, 128 hoặc 256 theo tài liệu, và giá trị được chọn **không đổi trực tiếp sau khi tạo cluster**.
+Each `/24` subnet has 256 theoretical addresses, yet that **does not** automatically allow 256 workload Pods on every node. **Number of Pods per Node**, ACK quotas, system pods, reserved IPs, CPU/memory, and VPC route table limits can all cap it lower. ACK supports per-node Pod settings of 16, 32, 64, 128, or 256 per documentation, and the chosen value **cannot be directly changed after cluster creation**.
 
 ~~~mermaid
 flowchart TB
@@ -226,19 +226,19 @@ flowchart TB
     PB --> SVC
 ~~~
 
-**Sơ đồ chỉ minh họa ý tưởng route**, không phải dump route thật của ACK. Việc ánh xạ subnet `/24` vào node phụ thuộc cấu hình thực tế. Không tự thêm/xóa các route Flannel do ACK quản lý nếu chưa hiểu Cloud Controller Manager; những route thay đổi thủ công có thể bị controller ghi đè.
+**The diagram only illustrates the routing concept**, not an actual ACK route dump. Mapping `/24` subnets to nodes depends on actual configuration. Do not manually add/delete Flannel routes managed by ACK without understanding Cloud Controller Manager; manual route edits can be overwritten by the controller.
 
-### 7.1. Vì sao Flannel scale bị giới hạn bởi VPC route table?
+### 7.1. Why Is Flannel Scaling Limited by the VPC Route Table?
 
-Mỗi node cần route cho dải Pod của node đó. Khi tăng node, số route tăng theo. Do đó thiết kế Flannel cần kiểm tra **route table quotas** và số node tối đa theo edition. Tài liệu so sánh ACK nêu quota route mặc định và khả năng nâng hạn có thể thay đổi; không lấy số node tối đa từ phép chia `/16` mà bỏ qua quota.
+Each node needs a route for its Pod range. As nodes increase, route entries increase accordingly. Therefore, a Flannel design must check **route table quotas** and edition-specific max node limits. ACK comparison docs note that default route quotas and quota-increase eligibility vary; do not derive max node count from `/16` division while ignoring route quotas.
 
-### 7.2. Điều gì không đổi được?
+### 7.2. What Cannot Be Changed?
 
-Flannel **Container CIDR** không thể được nới trực tiếp sau tạo cluster. Nếu đã dùng hết IP/khả năng cấp subnet, cần thiết kế **cluster mới với CIDR phù hợp** và migrate workload; việc chỉ thêm VPC vSwitch mới không mở rộng Container CIDR logic.
+Flannel's **Container CIDR** cannot be expanded in-place after cluster creation. If IPs or subnet allocation slots run out, you must design a **new cluster with a suitable CIDR** and migrate workloads; merely adding a new VPC vSwitch does not expand the logical Container CIDR.
 
-## 8. Service CIDR không phải Pod CIDR
+## 8. Service CIDR Is Not Pod CIDR
 
-Kubernetes **Service** tạo một điểm đến ổn định trừu tượng hóa tập Pod. Với Service loại **ClusterIP**, Kubernetes cấp một địa chỉ IP ảo từ **Service CIDR**:
+A Kubernetes **Service** provides a stable endpoint abstracting a set of Pods. For a **ClusterIP** Service, Kubernetes allocates a virtual IP from the **Service CIDR**:
 
 ~~~yaml
 apiVersion: v1
@@ -256,210 +256,210 @@ spec:
       targetPort: 8080
 ~~~
 
-Sau khi tạo trong ACK cluster:
+Once created in an ACK cluster:
 
 ~~~text
-Pod gọi: http://catalog.default.svc.cluster.local:80
+Pod calls: http://catalog.default.svc.cluster.local:80
                   ↓ DNS/CoreDNS
-ClusterIP từ Service CIDR (ví dụ: 172.30.0.11)
+ClusterIP from Service CIDR (e.g., 172.30.0.11)
                   ↓ kube-proxy/datapath/service balancing
-Pod backend A (ví dụ: 10.80.32.50:8080)
-     hoặc Pod backend B (ví dụ: 10.80.64.70:8080)
+Pod backend A (e.g., 10.80.32.50:8080)
+     or Pod backend B (e.g., 10.80.64.70:8080)
 ~~~
 
-Service IP là **virtual IP trong cluster**; nó không tiêu thụ một địa chỉ ENI tại pod vSwitch và không phải IP của node. Pod A/B được tạo lại có thể đổi IP, nhưng tên Service và ClusterIP thường giữ nguyên đến khi Service bị xóa/tạo lại.
+A Service IP is a **cluster-internal virtual IP**; it does not consume an ENI address in the pod vSwitch and is not a node IP. Recreated Pods A/B may change IPs, while the Service name and ClusterIP generally persist until the Service is deleted/recreated.
 
-### 8.1. Các loại Service liên quan
+### 8.1. Related Service Types
 
-| Loại | Có Service ClusterIP? | Mục đích |
+| Type | Has Service ClusterIP? | Purpose |
 | --- | --- | --- |
-| **ClusterIP** | Có, theo mặc định | Giao tiếp nội bộ cluster |
-| **NodePort** | Thường có ClusterIP kèm port node | Truy cập thông qua node IP + NodePort |
-| **LoadBalancer** | Thường có ClusterIP kèm LB cloud | Đưa ứng dụng ra VPC/Internet theo loại LB và cấu hình |
-| **Headless** (`clusterIP: None`) | **Không** có VIP | DNS trả endpoint/Pod IP theo service discovery |
-| **ExternalName** | Không cấp VIP bình thường | DNS CNAME tới một tên miền khác |
+| **ClusterIP** | Yes, by default | Internal cluster communication |
+| **NodePort** | Usually has ClusterIP plus a node port | Access via node IP + NodePort |
+| **LoadBalancer** | Usually has ClusterIP plus cloud LB | Exposes application to VPC/Internet per LB type and config |
+| **Headless** (`clusterIP: None`) | **No** VIP | DNS returns endpoint/Pod IPs for direct service discovery |
+| **ExternalName** | Does not allocate normal VIP | DNS CNAME to another domain name |
 
-**Ingress** là tài nguyên định tuyến HTTP/HTTPS, thường dùng controller ALB/Nginx trong ACK; không phải một dải IP ngang hàng với Service CIDR. Dùng Ingress/LoadBalancer để cấp điểm vào được hỗ trợ, **không** đưa `172.30.0.11` cho client từ Internet và mong nó truy cập được.
+**Ingress** is an HTTP/HTTPS routing resource, commonly backed by the ALB/Nginx controller in ACK; it is not a peer IP range alongside Service CIDR. Use Ingress/LoadBalancer to expose supported entrypoints—**do not** give `172.30.0.11` to an Internet client expecting it to connect.
 
-### 8.2. Quy tắc chọn Service CIDR
+### 8.2. Rules for Choosing Service CIDR
 
-- Không chồng lấn với **VPC node/pod vSwitch** (Terway) hoặc với **VPC + Container CIDR** (Flannel).
-- Không chồng lấn với mạng công ty/VPN/CEN mà Pod phải gọi, tránh định tuyến sai tới một `ClusterIP` thay vì máy thật.
-- Đủ dung lượng cho **số Service tối đa**, kể cả Service hệ thống và các namespace mới.
-- **Không đổi Service CIDR trực tiếp sau khi tạo cluster**, do đó phải dự toán tăng trưởng.
-- Có thể chọn Service CIDR giống nhau ở **hai cluster tách biệt** vì ClusterIP mang tính cluster-local; nhưng để quản trị nhiều cluster/hybrid dễ dàng, nên cấp phát riêng nếu có dư địa. **Không** suy rằng ClusterIP của cluster A sẽ truy cập trực tiếp được từ cluster B vì hai cluster dùng cùng/khác CIDR.
+- Must not overlap with **VPC node/pod vSwitches** (Terway) or with **VPC + Container CIDR** (Flannel).
+- Must not overlap with corporate/VPN/CEN networks that Pods need to call, avoiding misrouting traffic to a `ClusterIP` instead of a real host.
+- Must have enough capacity for the **maximum number of Services**, including system Services and future namespaces.
+- **Service CIDR cannot be changed directly after cluster creation**, so project future growth.
+- Two **isolated clusters** can use the same Service CIDR because ClusterIPs are cluster-local; however, for multi-cluster/hybrid clarity, allocate distinct ranges if address space permits. **Do not** infer that ClusterIPs in cluster A are directly reachable from cluster B regardless of whether their CIDRs match or differ.
 
-Service CIDR `/20` có 4.096 địa chỉ **lý thuyết**. Số VIP cấp được thực tế thấp hơn vì có địa chỉ hệ thống/đã dùng và quy tắc cấp phát của Kubernetes. Với một ứng dụng 1.000 Deployment nhưng chỉ 200 Service, nhu cầu Service IP gần với 200 hơn là số Pod.
+A `/20` Service CIDR has 4,096 **theoretical** addresses. Actual allocatable VIPs are lower due to system/reserved addresses and Kubernetes allocation rules. An app with 1,000 Deployments but only 200 Services needs Service IPs closer to 200 than to Pod count.
 
-## 9. Chọn dải CIDR bằng bảng tránh xung đột
+## 9. Selecting CIDRs with a Conflict-Avoidance Table
 
-Trước khi bấm **Create ACK Cluster**, hãy lập một bảng có các cột:
+Before clicking **Create ACK Cluster**, build a table with these columns:
 
-| Mạng / mục đích | CIDR đang dùng | Region / chủ sở hữu | Có thể định tuyến tới ACK? | Được phép cấp lại? |
+| Network / purpose | CIDR in use | Region / owner | Routable to ACK? | Reusable? |
 | --- | --- | --- | --- | --- |
-| VPC production | `10.80.0.0/16` | Singapore, Platform | Có | Không |
-| VPC staging | `10.81.0.0/16` | Singapore, QA | Qua peering nếu cấu hình | Không |
-| IDC công ty | `10.200.0.0/16` | On-premises | Qua VPN/CEN | Không |
-| Pod vSwitch Terway | `10.80.32.0/19`, `10.80.64.0/19` | ACK production | Có trong VPC | Không |
-| Service VIP ACK production | `172.30.0.0/20` | ACK production | Chỉ nội bộ cluster | Không dùng làm mạng thật |
-| Container CIDR cluster Flannel khác | `172.28.0.0/16` | Một cluster thí nghiệm độc lập | Theo tuyến cluster | Không cấp trùng cho network kết nối |
+| Production VPC | `10.80.0.0/16` | Singapore, Platform | Yes | No |
+| Staging VPC | `10.81.0.0/16` | Singapore, QA | Via peering if configured | No |
+| Corporate IDC | `10.200.0.0/16` | On-premises | Via VPN/CEN | No |
+| Terway Pod vSwitch | `10.80.32.0/19`, `10.80.64.0/19` | ACK production | Within VPC | No |
+| ACK production Service VIP | `172.30.0.0/20` | ACK production | Cluster-internal only | Do not use as real network |
+| Another Flannel cluster Container CIDR | `172.28.0.0/16` | Independent lab cluster | Per cluster routes | Do not reuse on connected networks |
 
-Các giá trị trong bảng đều **giả định** để luyện thiết kế; một triển khai thật cần tính cả mạng của đối tác, remote developer VPN, mạng đã import từ Express Connect/CEN, RDS whitelist và các cluster cũ.
+All values in the table are **hypothetical** for design practice; a real deployment must account for partner networks, remote developer VPNs, networks imported via Express Connect/CEN, RDS whitelists, and legacy clusters.
 
-### 9.1. Phạm vi trùng lấn được chấp nhận khác nhau
+### 9.1. Acceptable vs. Unacceptable Overlap Rules
 
-- **VPC và vSwitch của chính VPC:** phải chồng lấn theo quan hệ **subset** (vSwitch nằm trong VPC).
-- **Hai vSwitch khác nhau trong cùng VPC:** không được chồng lấn.
-- **Terway Pod IP và VPC:** là quan hệ subset do Pod IP lấy từ VPC, **không phải lỗi**.
-- **Flannel Container CIDR và VPC:** **không** được chồng lấn.
-- **Service CIDR và node/Pod address:** **không** được chồng lấn.
-- **VPC/VPN/CEN/on-prem cần kết nối:** nên tránh chồng lấn trên mọi route thực; nếu buộc có, phải thiết kế dịch địa chỉ/tách dịch vụ, không mặc định peering/CEN giải quyết được.
+- **VPC and its own vSwitches:** must overlap in a **subset** relationship (vSwitch inside VPC).
+- **Two different vSwitches in the same VPC:** must not overlap.
+- **Terway Pod IP and VPC:** subset relationship because Pod IPs come from the VPC—**not an error**.
+- **Flannel Container CIDR and VPC:** must **not** overlap.
+- **Service CIDR and node/Pod addresses:** must **not** overlap.
+- **Connected VPC/VPN/CEN/on-prem networks:** avoid overlap across all routed paths; if unavoidable, design address translation/service separation rather than assuming peering/CEN resolves conflicts automatically.
 
-## 10. Tính dung lượng Pod IP trước khi chọn subnet
+## 10. Calculating Pod IP Capacity Before Choosing Subnets
 
-Quy hoạch địa chỉ nên dựa vào **số node cực đại**, **mật độ Pod thực tế**, **Pod hệ thống**, **rollout surge** và **rủi ro mất AZ**, không chỉ số replica hiện có.
+Address planning should be based on **maximum nodes**, **realistic Pod density**, **system Pods**, **rollout surge**, and **AZ loss risk**, rather than current replica count alone.
 
-Một công thức lập kế hoạch gần đúng:
+An approximate planning formula:
 
 \[
-\text{Pod IP cần dự phòng} \approx
+\text{Pod IPs to reserve} \approx
 \left\lceil
-N_{\text{nodes max}}\times P_{\text{pods/node (kể cả system)}}\times
+N_{\text{nodes max}}\times P_{\text{pods/node (including system)}}\times
 (1+h)
 \right\rceil
 \]
 
-Trong đó `h` là hệ số tăng trưởng/surge, ví dụ 0,30 cho 30%. **Đây là mô hình quy hoạch**, không phải công thức quota chính thức của OSS/ACK. Cần bổ sung sự phân bố AZ, ENI và IP dự trữ.
+Where `h` is the growth/surge factor, e.g., 0.30 for 30%. **This is a planning model**, not an official OSS/ACK quota formula. You must also account for AZ distribution, ENIs, and reserved IPs.
 
-**Ví dụ:** cluster có kế hoạch tối đa 120 node, bình quân 35 Pod/node tính cả workload và hệ thống, dự phòng 30%:
+**Example:** a cluster plans for at most 120 nodes, averaging 35 Pods/node including workloads and system pods, with 30% headroom:
 
 \[
-120\times 35\times 1{,}30=5.460\text{ địa chỉ Pod.}
+120\times 35\times 1{,}30=5.460\text{ Pod addresses.}
 \]
 
-Nếu chia đều sang hai AZ, nhu cầu bình quân là **2.730 Pod IP/AZ**. `/20` có 4.096 địa chỉ lý thuyết/AZ, nhưng `/19` có **8.192 địa chỉ lý thuyết/AZ** tạo thêm headroom cho tăng trưởng, failover và IP dự trữ. Nếu mong AZ còn lại gánh phần lớn Pod khi một AZ lỗi, còn phải tính lại **theo kịch bản AZ còn sống**, không lấy số bình quân làm bảo đảm HA.
+Split evenly across two AZs, the average demand is **2,730 Pod IPs/AZ**. A `/20` offers 4,096 theoretical addresses/AZ, whereas a `/19` provides **8,192 theoretical addresses/AZ**, adding headroom for growth, failover, and reserved IPs. If the surviving AZ is expected to absorb most Pods during an AZ outage, recalculate **for the surviving-AZ scenario** rather than treating the average as an HA guarantee.
 
-### 10.1. Tính cả node IP và capacity ECS
+### 10.1. Account for Node IPs and ECS Capacity Too
 
-Với Terway, tổng Pod IP không đủ để quyết định có chạy được 5.460 Pod hay không. Ví dụ một worker type có tối đa **8 ENI** và **30 private IP/ENI**:
+With Terway, total Pod IPs alone are not enough to determine whether 5,460 Pods can run. Suppose a worker type supports up to **8 ENIs** and **30 private IPs/ENI**:
 
 ~~~text
-Shared ENI mode (công thức tham khảo ACK):
-max container-network Pod/node = (EniQuantity - 1)
-                                × EniPrivateIpAddressQuantity
-                              = (8 - 1) × 30
-                              = 210 Pod/node lý thuyết theo loại ECS
+Shared ENI mode (ACK reference formula):
+max container-network Pods/node = (EniQuantity - 1)
+                                  × EniPrivateIpAddressQuantity
+                                = (8 - 1) × 30
+                                = 210 theoretical Pods/node per ECS type
 
 Exclusive ENI mode:
-max Pod/node = EniQuantity - 1 = 7 Pod/node
+max Pods/node = EniQuantity - 1 = 7 Pods/node
 ~~~
 
-Đây là **ví dụ sản phẩm từ tài liệu**, không thể áp dụng cho mọi instance family/mode. Kubelet, tài nguyên CPU/RAM, hostNetwork/system Pods, quota và các hạn chế khác có thể làm số **Pod chạy được thực tế thấp hơn**. Trước khi chọn instance family, xem **Terway Mode (Supported Pods)** trong ACK Console và giới hạn ENI của ECS.
+These are **product examples from documentation**, not applicable to every instance family/mode. Kubelet, CPU/RAM resources, hostNetwork/system Pods, quotas, and other limits can make **actual runnable Pods lower**. Before selecting an instance family, inspect **Terway Mode (Supported Pods)** in the ACK Console and ECS ENI limits.
 
-### 10.2. Tính Service IP
+### 10.2. Calculating Service IPs
 
-Nếu dự kiến tối đa 600 Service nghiệp vụ và 100 Service hệ thống/nhóm khác, tổng khoảng 700 Service VIP. Một CIDR `/22` có 1.024 IP lý thuyết, nhưng margin có thể thấp cho nhiều năm mở rộng. Một `/20` có 4.096 IP lý thuyết, hợp lý hơn nếu kho CIDR còn trống. Các số **chỉ làm bài tập kích thước**, không thay kiểm tra quota `services` của Kubernetes/ACK.
+If expecting up to 600 business Services and 100 system/other Services, that totals ~700 Service VIPs. A `/22` CIDR has 1,024 theoretical IPs, leaving tight margin for multi-year growth. A `/20` with 4,096 theoretical IPs is more reasonable if CIDR space is available. These numbers are **sizing exercises only** and do not replace checking Kubernetes/ACK `services` quotas.
 
-### 10.3. Bảng capacity không được thiếu
+### 10.3. Essential Capacity Checklist Table
 
-| Hạn mức | Terway | Flannel | Nơi xem |
+| Limit | Terway | Flannel | Where to inspect |
 | --- | --- | --- | --- |
-| Node IP vSwitch | Cần đủ | Cần đủ | VPC Console, available IPv4 addresses |
-| Pod IP pool | Pod vSwitch thuộc VPC | Container CIDR theo node | VPC Console / ACK cluster network |
-| Pod/node | ENI + secondary private IP limits, ENI mode | Number of Pods per Node | ACK node pool / ECS instance family |
-| Node/cluster | Cluster quotas/edition | Cluster quotas + VPC route quota | ACK Quota Center / VPC route table |
-| AZ failover | Đủ node + Pod IP **AZ còn lại** | Đủ node IP + Pod subnet/node quota | Node pool distribution và test |
-| Service VIP | Service CIDR và service quota | Service CIDR và service quota | `kubectl get svc -A` và ACK |
+| Node IP vSwitch | Must be sufficient | Must be sufficient | VPC Console, available IPv4 addresses |
+| Pod IP pool | Pod vSwitch in VPC | Container CIDR per node | VPC Console / ACK cluster network |
+| Pods/node | ENI + secondary private IP limits, ENI mode | Number of Pods per Node | ACK node pool / ECS instance family |
+| Nodes/cluster | Cluster quotas/edition | Cluster quotas + VPC route quota | ACK Quota Center / VPC route table |
+| AZ failover | Sufficient nodes + Pod IPs in **surviving AZ** | Sufficient node IPs + Pod subnet/node quota | Node pool distribution and testing |
+| Service VIP | Service CIDR and service quota | Service CIDR and service quota | `kubectl get svc -A` and ACK |
 
-## 11. Node autoscaling, rollout và những IP dễ quên
+## 11. Node Autoscaling, Rollouts, and Easily Forgotten IPs
 
-Khi một HPA tăng replica, scheduler có thể cần Pod IP mới. Khi Cluster Autoscaler mở node, hệ thống cần **node IP**, **ENI/private IP cho Pod (Terway)**, CPU/RAM, quota và AZ stock. Một node tạo thành công nhưng Pod vẫn Pending/ContainerCreating có thể là lỗi IP/ENI chứ không phải thiếu compute.
+When HPA increases replicas, the scheduler may need new Pod IPs. When Cluster Autoscaler provisions nodes, the system needs **node IPs**, **ENIs/private IPs for Pods (Terway)**, CPU/RAM, quotas, and AZ stock. A node that joins successfully while Pods stay Pending/ContainerCreating can indicate IP/ENI exhaustion rather than compute shortage.
 
-Các thành phần phải tính thêm:
+Components you must add to the count:
 
-- `kube-system` như CoreDNS, CNI, metrics/monitoring, controllers và DaemonSets.
-- **Deployment rolling update** có `maxSurge`, tạo Pod mới trước khi xóa Pod cũ.
-- Thêm node tạm để **node pool upgrade/drain**; Pod từ node cũ được phân phối lại.
-- Job/CronJob nhiều Pod đồng thời, StatefulSet theo topology, service mesh sidecars (sidecar **không có Pod IP riêng**).
-- Pod `hostNetwork: true` có cách dùng IP và quota khác, không suy mỗi Pod hostNetwork cấp một IP Pod riêng.
-- Dịch vụ cloud tiêu thụ IP chung vSwitch, chẳng hạn ENI của ECS/Load Balancer/NAT hoặc các tài nguyên được hỗ trợ.
+- `kube-system` such as CoreDNS, CNI, metrics/monitoring, controllers, and DaemonSets.
+- **Deployment rolling updates** with `maxSurge`, creating new Pods before terminating old ones.
+- Temporary extra nodes during **node pool upgrades/drains**, redistributing Pods from old nodes.
+- Concurrent Job/CronJob Pods, topology-bound StatefulSets, service mesh sidecars (sidecars **do not consume a separate Pod IP**).
+- `hostNetwork: true` Pods have different IP and quota usage; do not assume every hostNetwork Pod gets a separate Pod IP.
+- Cloud services sharing vSwitch IPs, such as ENIs for ECS/Load Balancers/NAT or other supported resources.
 
-**Capacity phải được kiểm chứng theo từng vSwitch/AZ** và mỗi đợt scale. Cảnh báo trước khi “available IPs” về 0.
+**Capacity must be verified per vSwitch/AZ** and on each scale event. Alert before "available IPs" hits 0.
 
-## 12. DNS và Service discovery: ứng dụng nên gọi bằng tên
+## 12. DNS and Service Discovery: Applications Should Call by Name
 
-CoreDNS phân giải tên Service thành ClusterIP hoặc endpoint theo loại Service:
+CoreDNS resolves Service names into ClusterIPs or endpoints depending on Service type:
 
 ~~~text
-catalog.default.svc.cluster.local → ClusterIP catalog
-catalog.default.svc                → cùng Service, tùy search domain
-catalog                            → trong cùng namespace nếu DNS search phù hợp
+catalog.default.svc.cluster.local → catalog ClusterIP
+catalog.default.svc                → same Service, depending on search domains
+catalog                            → within the same namespace if DNS search matches
 ~~~
 
-Tên miền `cluster.local` là **mặc định phổ biến**, có thể khác theo cấu hình cluster. Không hardcode suffix nếu đội platform đã chọn cluster domain riêng. Khi ứng dụng API gọi `catalog`, DNS và Service vẫn hoạt động khi các Pod backend liên tục được thay.
+The `cluster.local` domain is a **common default** and can differ based on cluster configuration. Do not hardcode the suffix if the platform team uses a custom cluster domain. When the API app calls `catalog`, DNS and Service continue working seamlessly as backend Pods are replaced.
 
-### 12.1. Đường đi bốn kiểu request
+### 12.1. Four Request Paths
 
-| Request | Đích | Cần kiểm tra |
+| Request | Target | What to check |
 | --- | --- | --- |
-| Pod A → Pod B bằng Pod IP | IP Pod cụ thể | CNI, route/ENI, NetworkPolicy/SG; Pod IP dễ đổi |
-| Pod A → ClusterIP Service | VIP từ Service CIDR | CoreDNS nếu dùng tên, endpoints, kube-proxy/datapath, backend readiness |
-| Pod A → RDS private endpoint | IP/hostname mạng VPC | Route, SG/DB whitelist, namespace policy, DNS |
-| Internet → ứng dụng trong ACK | ALB/Ingress/LoadBalancer | DNS public, TLS, listener, routing, Service endpoints; **không** trỏ vào ClusterIP |
+| Pod A → Pod B by Pod IP | Specific Pod IP | CNI, route/ENI, NetworkPolicy/SG; Pod IPs are ephemeral |
+| Pod A → ClusterIP Service | VIP from Service CIDR | CoreDNS if using name, endpoints, kube-proxy/datapath, backend readiness |
+| Pod A → RDS private endpoint | VPC IP/hostname | Routes, SG/DB whitelist, namespace policy, DNS |
+| Internet → app on ACK | ALB/Ingress/LoadBalancer | Public DNS, TLS, listener, routing, Service endpoints; **never** point to ClusterIP |
 
-**Không dùng `ping` tới ClusterIP làm phép thử Service chuẩn.** Ping dùng ICMP trong khi Service thường chuyển tiếp TCP/UDP. Hãy kiểm tra DNS, kết nối đến đúng **port/protocol** và endpoint có Ready.
+**Do not use `ping` to a ClusterIP as a standard Service test.** Ping uses ICMP whereas Services typically forward TCP/UDP. Test DNS resolution, connection to the exact **port/protocol**, and confirm endpoints are Ready.
 
-## 13. Ingress và egress: pod IP không đồng nghĩa public IP
+## 13. Ingress and Egress: Pod IP Does Not Equal Public IP
 
-### 13.1. Đường vào (north-south)
+### 13.1. Inbound Path (North–South)
 
-Một web service có thể công khai qua **ALB Ingress** hoặc `Service type: LoadBalancer` được ACK tích hợp với dịch vụ SLB phù hợp. ALB tiếp nhận HTTP/HTTPS từ client và định tuyến về backend theo các chế độ được hỗ trợ.
+A web service can be exposed via **ALB Ingress** or `Service type: LoadBalancer` integrated by ACK with the corresponding SLB service. ALB receives HTTP/HTTPS from clients and forwards to backends per supported modes.
 
 ~~~mermaid
 flowchart LR
-    U["Client Internet"] --> DNS["DNS api.example.com"]
+    U["Internet client"] --> DNS["DNS api.example.com"]
     DNS --> LB["ALB HTTPS + Ingress rules"]
     LB --> S["Kubernetes Service / backend endpoints"]
-    S --> P1["Pod backend A"]
-    S --> P2["Pod backend B"]
+    S --> P1["Backend Pod A"]
+    S --> P2["Backend Pod B"]
 ~~~
 
-**Không mặc định ALB Ingress hoạt động giống nhau với Terway và Flannel.** Tài liệu so sánh CNI cho biết ở Flannel, ALB Ingress chỉ có thể forward theo **NodePort/LoadBalancer Service** trong phạm vi hỗ trợ, không forward trực tiếp tới ClusterIP như một số chế độ Terway. Kiểm tra controller version và cách chọn backend trước khi thiết kế.
+**Do not assume ALB Ingress behaves identically with Terway and Flannel.** CNI comparison docs note that on Flannel, ALB Ingress can only forward to **NodePort/LoadBalancer Services** within supported scope, rather than forwarding directly to ClusterIP as in certain Terway modes. Check controller version and backend selection before designing.
 
-### 13.2. Đường ra (egress)
+### 13.2. Outbound Path (Egress)
 
-Để Pod private gọi image registry, API internet hoặc tải package, có thể cần **Internet NAT Gateway + EIP + SNAT**, hoặc các endpoint private nếu dịch vụ hỗ trợ.
+For private Pods to reach image registries, Internet APIs, or download packages, an **Internet NAT Gateway + EIP + SNAT** or supported private endpoints may be needed.
 
-| CNI | Dải cần đưa vào phạm vi SNAT phù hợp | Vì sao |
+| CNI | Ranges requiring SNAT coverage | Why |
 | --- | --- | --- |
-| **Terway** | **Node vSwitch và Pod vSwitch** | Pod ra mạng với địa chỉ private của Pod/ENI theo datapath hỗ trợ |
-| **Flannel** | **Node vSwitch** | Lưu lượng Pod ra ngoài thường được SNAT qua node IP |
+| **Terway** | **Node vSwitch and Pod vSwitch** | Pods egress using Pod/ENI private addresses per supported datapath |
+| **Flannel** | **Node vSwitch** | Outbound Pod traffic is typically SNATed via the node IP |
 
-Nếu thêm pod vSwitch mới mà quên SNAT, Pod có thể **chạy và gọi Service nội bộ được** nhưng không truy cập Internet. Đồng thời, RDS whitelist/SG có thể nhìn thấy **Pod IP** (Terway) hoặc **node IP** (Flannel); thay đổi datapath/secondary CIDR có thể ảnh hưởng source IP thực tế. Kiểm chứng qua flow/log/test thay vì luôn giả định một source IP.
+If you add a new pod vSwitch and forget SNAT, Pods can **start and call internal Services** yet fail to reach the Internet. Likewise, RDS whitelists/SGs may see **Pod IPs** (Terway) or **node IPs** (Flannel); changing datapath or secondary CIDRs can alter the actual source IP. Verify via flows/logs/tests rather than always assuming one source IP.
 
-### 13.3. Không dùng NAT thay route/hệ thống bảo mật
+### 13.3. Do Not Use NAT to Replace Routes or Security
 
-- NAT Gateway **egress** không làm Service ClusterIP có thể truy cập từ Internet.
-- Nếu RDS nằm trong VPC cùng Region, ưu tiên private endpoint; không ép traffic nội bộ đi ra EIP rồi quay lại.
-- Với image pull, sử dụng đường ACR/private endpoint được hỗ trợ khi phù hợp, giảm phụ thuộc Internet.
-- Theo dõi NAT SNAT connections/ports, public bandwidth và IP bảo vệ/allowlist phía đối tác.
+- An **egress** NAT Gateway does not make a ClusterIP Service reachable from the Internet.
+- If RDS resides in the same-Region VPC, prefer its private endpoint; do not hairpin internal traffic out an EIP and back.
+- For image pulls, use supported ACR/private endpoints where applicable to reduce Internet dependency.
+- Monitor NAT SNAT connections/ports, public bandwidth, and partner IP allowlists.
 
-## 14. NetworkPolicy, security group và RAM ở các lớp khác nhau
+## 14. NetworkPolicy, Security Groups, and RAM at Different Layers
 
-**Security group** kiểm soát lưu lượng trên tài nguyên VPC/ENI/node theo cơ chế Alibaba Cloud; **Kubernetes NetworkPolicy** kiểm soát lưu lượng giữa Pod/namespace khi CNI hỗ trợ; **RAM** quyết định quyền gọi API cloud/ACK; **RBAC** quyết định ai được thay Kubernetes objects.
+**Security groups** control traffic on Alibaba Cloud VPC/ENI/node resources; **Kubernetes NetworkPolicy** controls traffic between Pods/namespaces when supported by the CNI; **RAM** governs cloud/ACK API permissions; **RBAC** governs who can modify Kubernetes objects.
 
-| Lớp | Ví dụ | Không thay thế |
+| Layer | Example | Does not replace |
 | --- | --- | --- |
-| VPC CIDR/route | Pod CIDR không trùng với IDC, subnet đúng AZ | Không tự chặn ứng dụng độc hại |
-| SG / NACL | Chỉ cho Pod hoặc node gọi cổng RDS 3306 theo nguồn thật | Không biết user nào được xem đơn hàng |
-| NetworkPolicy | Frontend chỉ gọi backend TCP 8080 trong namespace | Không cấp quyền chỉnh sửa cluster |
-| Kubernetes RBAC | Dev chỉ được cập nhật Deployment của namespace mình | Không thay mã hóa/TLS |
-| RAM / STS | Node/Pod identity chỉ gọi API OSS đúng bucket/prefix | Không thay rule network hoặc quyền RDS |
-| TLS/application auth | Mã hóa, JWT, mTLS, user permission | Không sửa xung đột CIDR hay thiếu IP |
+| VPC CIDR/route | Pod CIDR does not collide with IDC, vSwitch matches AZ | Does not automatically block malicious apps |
+| SG / NACL | Only allows Pods or nodes to reach RDS port 3306 per real source | Does not know which user may view an order |
+| NetworkPolicy | Frontend only calls backend TCP 8080 inside namespace | Does not grant cluster modification permissions |
+| Kubernetes RBAC | Devs only update Deployments in their own namespace | Does not replace encryption/TLS |
+| RAM / STS | Node/Pod identity only calls OSS API on approved bucket/prefix | Does not replace network rules or RDS privileges |
+| TLS/application auth | Encryption, JWT, mTLS, user permissions | Does not fix CIDR conflicts or IP exhaustion |
 
-### 14.1. Ví dụ NetworkPolicy minh họa cho Terway phù hợp
+### 14.1. Illustrative NetworkPolicy for Eligible Terway Modes
 
-Tài nguyên sau chỉ cho ingress TCP 8080 tới các Pod `app: catalog` từ Pod gắn nhãn `role: frontend` trong **cùng namespace**:
+The resource below allows TCP 8080 ingress to Pods labeled `app: catalog` only from Pods labeled `role: frontend` in the **same namespace**:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -483,84 +483,84 @@ spec:
           port: 8080
 ~~~
 
-**Lưu ý:** chính sách mẫu có thể làm các nguồn khác, kể cả probe/controller, không truy cập được ứng dụng. Phải đánh giá path từ ALB/kubelet, metrics và các policy cùng áp dụng. Trước khi áp dụng production, xác nhận **Terway shared ENI/NetworkPolicy enabled** và thực hiện smoke test. **Không** chỉ apply NetworkPolicy lên cluster Flannel rồi tin rằng nó sẽ có hiệu lực.
+**Note:** this sample policy may block other sources, including probes/controllers, from reaching the application. Evaluate paths from ALB/kubelet, metrics, and co-existing policies. Before applying in production, verify **Terway shared ENI/NetworkPolicy enabled** and run smoke tests. **Do not** just apply a NetworkPolicy to a Flannel cluster and assume it takes effect.
 
-### 14.2. Quy hoạch quyền khi tăng số cluster
+### 14.2. Permission Planning as Cluster Count Grows
 
-Không mở rộng SG bằng `0.0.0.0/0` chỉ vì chưa chắc Pod source IP nào. Ghi rõ node vSwitch, pod vSwitch, NS, ứng dụng, owner và kết nối được chấp thuận. Với multi-tenant production, cân nhắc isolation bằng namespace + NetworkPolicy + RBAC, hoặc VPC/cluster tách riêng khi yêu cầu mạnh hơn.
+Never open an SG to `0.0.0.0/0` simply because you are unsure which Pod source IPs are used. Document node vSwitches, pod vSwitches, namespaces, applications, owners, and approved flows. For multi-tenant production, consider namespace + NetworkPolicy + RBAC isolation, or separate VPCs/clusters when stronger isolation is needed.
 
-## 15. Nhiều ACK cluster, kết nối VPC khác và mạng on-premises
+## 15. Multiple ACK Clusters, Cross-VPC Connectivity, and On-Premises Networks
 
-Một doanh nghiệp có thể có các cluster:
+An enterprise may run multiple clusters:
 
-- `ack-shop-prod`: xử lý đơn hàng ở VPC production.
-- `ack-shop-staging`: chạy kiểm thử, có thể ở VPC staging.
-- `ack-analytics`: tiêu thụ sự kiện và kết nối tới nguồn dữ liệu tại on-premises.
+- `ack-shop-prod`: processes orders in the production VPC.
+- `ack-shop-staging`: runs testing, possibly in a staging VPC.
+- `ack-analytics`: consumes events and connects to on-premises data sources.
 
-Khi **VPC peering, Cloud Enterprise Network (CEN), VPN Gateway hoặc Express Connect** nối các mạng, những **CIDR thực sự được định tuyến** phải được cấp phát tránh trùng. Với Flannel, ACK đưa **Pod subnets** vào VPC route table; với Terway, Pod IP là IP thuộc VPC. Route connectivity khác nhau nên phải vẽ đường đi cả hai chiều.
+When **VPC peering, Cloud Enterprise Network (CEN), VPN Gateway, or Express Connect** connects networks, **all actually routed CIDRs** must be allocated without overlap. With Flannel, ACK injects **Pod subnets** into the VPC route table; with Terway, Pod IPs are VPC IPs. Route connectivity differs, so map paths in both directions.
 
-### 15.1. Một ma trận kết nối mẫu
+### 15.1. Sample Connectivity Matrix
 
-| Nguồn | Đích | Kết nối nên dùng | Điều không được suy luận |
+| Source | Destination | Recommended connectivity | What must not be inferred |
 | --- | --- | --- | --- |
-| Pod Terway → RDS trong VPC | Private RDS endpoint | VPC route + SG/database whitelist | Không phải Pod nào cũng tự được DB cho phép |
-| Pod Flannel → ECS cùng VPC | IP ECS private | VPC route do ACK quản lý, SG | Không có nghĩa ECS nhìn thấy đúng Pod source IP |
-| Cluster A → Service ở Cluster B | Private LB/Ingress hoặc giải pháp service mesh/multicluster được hỗ trợ | Endpoint có định danh và route rõ | Không gọi trực tiếp **ClusterIP** của Cluster B từ A |
-| VPC production → IDC | CEN/VPN/Express Connect với route có chủ đích | CIDR không trùng, route hai chiều và policy | Tạo CEN không tự làm mọi Pod route thông suốt |
-| Internet → API trên ACK | ALB/Ingress/Service LoadBalancer | DNS/TLS/access policy | Không truy cập trực tiếp Service CIDR |
+| Terway Pod → RDS in VPC | Private RDS endpoint | VPC route + SG/database whitelist | Not every Pod is automatically permitted by the DB |
+| Flannel Pod → ECS in same VPC | ECS private IP | ACK-managed VPC route, SG | Does not mean ECS sees the exact Pod source IP |
+| Cluster A → Service in Cluster B | Private LB/Ingress or supported service mesh/multicluster solution | Identified endpoint and explicit routes | Do not directly call Cluster B's **ClusterIP** from A |
+| Production VPC → IDC | CEN/VPN/Express Connect with intentional routes | Non-overlapping CIDRs, bidirectional routes, and policies | Creating CEN does not automatically make all Pod routes work |
+| Internet → API on ACK | ALB/Ingress/Service LoadBalancer | DNS/TLS/access policy | Do not access Service CIDR directly |
 
-**Service CIDR ở hai cluster có thể trùng vì Service VIP là cluster-local**, nhưng nếu muốn vận hành qua nhiều vùng, DNS liên cluster hoặc dịch vụ lai, quy hoạch khác nhau giúp tránh nhầm. Dù Service CIDR không route như VPC, vẫn phải tránh nó trùng với những địa chỉ **mà Pod cần truy cập** (ví dụ RDS/IDC).
+**Service CIDRs in two clusters may overlap since Service VIPs are cluster-local**, but for multi-region operations, cross-cluster DNS, or hybrid services, distinct allocations avoid confusion. Even though Service CIDR is not routed like a VPC, still avoid colliding with addresses **that Pods must reach** (e.g., RDS/IDC).
 
-### 15.2. Static Pod IP có phải giải pháp cho đối tác whitelist?
+### 15.2. Are Static Pod IPs the Solution for Partner Whitelists?
 
-Trong Terway, chế độ Trunk ENI/PodNetworking được hỗ trợ có thể gán **static IP** cho một số Pod và subnet/SG riêng. Tuy nhiên một static IP liên quan đến scheduling, AZ, ENI quota và khả năng failover. Với nhiều đối tác chỉ chấp nhận một nguồn public IPv4, cách hợp lý hơn thường là **SNAT qua EIP của NAT Gateway** và kiểm soát ứng dụng, không cố đưa toàn bộ Pod thành một nhóm static IP public.
+In Terway, supported Trunk ENI/PodNetworking modes can assign **static IPs** and dedicated subnets/SGs to specific Pods. However, a static IP couples into scheduling, AZs, ENI quotas, and failover behavior. When external partners require a single public IPv4 allowlist source, **SNAT via a NAT Gateway EIP** combined with application controls is usually more practical than trying to turn all Pods into public static IPs.
 
-## 16. Khi mạng VPC thiếu địa chỉ: secondary CIDR và thêm pod vSwitch
+## 16. When a VPC Runs Short on Addresses: Secondary CIDRs and Adding Pod vSwitches
 
-**VPC primary CIDR** được chọn khi tạo VPC. Khi còn không đủ không gian, Alibaba Cloud hỗ trợ cấu hình **secondary IPv4 CIDR** trong các điều kiện sản phẩm. Có thể tạo **vSwitch mới từ secondary CIDR**, chọn vào node pool hoặc Terway pod pool theo hướng dẫn.
+A **VPC primary CIDR** is chosen at VPC creation. When space runs low, Alibaba Cloud supports configuring **secondary IPv4 CIDRs** under product conditions. You can create **new vSwitches from the secondary CIDR** and add them to node pools or Terway pod pools per documentation.
 
 ~~~mermaid
 flowchart LR
-    FULL["Pod vSwitch AZ-A còn rất ít IP"] --> CHECK{"VPC còn CIDR trống?"}
-    CHECK -->|Có| VSW["Tạo pod vSwitch mới cùng AZ"]
-    CHECK -->|Không| SEC["Đánh giá VPC secondary CIDR"]
+    FULL["AZ-A Pod vSwitch low on IPs"] --> CHECK{"Free CIDR space in VPC?"}
+    CHECK -->|Yes| VSW["Create new pod vSwitch in same AZ"]
+    CHECK -->|No| SEC["Evaluate VPC secondary CIDR"]
     SEC --> VSW
-    VSW --> CNI["Cập nhật Terway network config"]
-    CNI --> NEW["ENI/node mới nhận IP từ vSwitch mới"]
-    NEW --> TEST["Kiểm Pod IP, route, SNAT và SG"]
+    VSW --> CNI["Update Terway network config"]
+    CNI --> NEW["New ENIs/nodes receive IPs from new vSwitch"]
+    NEW --> TEST["Verify Pod IPs, routes, SNAT, and SGs"]
 ~~~
 
-**Điểm dễ sai:** với Terway, thay cấu hình vSwitch **không chuyển địa chỉ của các ENI đang tồn tại**. Pod/ENI mới tạo mới có thể dùng cấu hình mới; một số node cũ có thể cần kế hoạch rolling restart/recreate ENI dưới kiểm soát để nhận pool mới. **Không** xóa ENI hoặc Pod mạng tùy tiện trên production.
+**Common pitfall:** with Terway, updating vSwitch settings **does not migrate addresses of existing ENIs**. Newly created Pods/ENIs can use the new configuration; some older nodes may require planned rolling restarts/controlled ENI recreation to pick up the new pool. **Do not** arbitrarily delete ENIs or network Pods in production.
 
-Khi thêm subnet thuộc secondary CIDR, phải kiểm tra:
+When adding subnets from a secondary CIDR, verify:
 
-1. VPC routes và tuyến CEN/VPN/peering cho CIDR mới (cả chiều đi và chiều về).
-2. Node pool đã chọn vSwitch mới; Pod vSwitch cùng AZ.
-3. SNAT trên NAT Gateway cho subnet mới; với Terway thường gồm **node lẫn pod vSwitch**.
-4. SG/NACL/DB whitelist bao phủ nguồn mới, không vô tình mở quá rộng.
-5. Quota/IPv4 available count, ENI limits, ECS stock và DNS/endpoint.
-6. Những cluster tạo trên phiên bản cũ có thể cần **hỗ trợ sản phẩm** trước khi thêm node từ secondary CIDR; kiểm tra tài liệu hiện hành.
+1. VPC routes and CEN/VPN/peering routes for the new CIDR (both outbound and return paths).
+2. Node pools include new node vSwitches; Pod vSwitches match the node AZs.
+3. NAT Gateway SNAT covers the new subnets; for Terway, typically both **node and pod vSwitches**.
+4. SG/NACL/DB whitelists cover the new sources without accidentally over-exposing access.
+5. Quota/IPv4 available count, ENI limits, ECS stock, and DNS/endpoints.
+6. Clusters created on older versions may require **product support** before adding nodes from a secondary CIDR; check current docs.
 
-**Nếu đang dùng Flannel**, thêm vSwitch thuộc secondary CIDR có thể giúp tăng **node IP**, nhưng **không** tăng Container CIDR Pod vốn cố định. Phải tính hai giới hạn tách biệt.
+**If using Flannel**, adding vSwitches from a secondary CIDR can expand **node IPs**, yet **does not** expand the fixed Pod Container CIDR. Track these two limits separately.
 
-## 17. IPv6 dual-stack có giải quyết thiếu IPv4 không?
+## 17. Does IPv6 Dual-Stack Solve IPv4 Exhaustion?
 
-ACK hỗ trợ **IPv4/IPv6 dual-stack trong Terway** ở các phiên bản/Region/OS đáp ứng điều kiện, không áp dụng như vậy cho ACK Flannel. Khi bật dual-stack:
+ACK supports **IPv4/IPv6 dual-stack in Terway** under qualifying versions/Regions/OSes, which does not apply identically to ACK Flannel. When dual-stack is enabled:
 
-- VPC/vSwitch cần hỗ trợ IPv6; node/Pod nhận địa chỉ IPv6 theo mô hình Terway tương ứng.
-- Có **IPv6 Service CIDR** để Service có virtual IPv6 address.
-- Theo hướng dẫn network planning, Service IPv6 CIDR có thể dùng **ULA thuộc `fc00::/7`** với prefix phù hợp (tài liệu ACK nêu **`/112` đến `/120`**), và số địa chỉ phải phù hợp với Service IPv4 pool.
-- Phải kiểm tra `ipFamilies`, `ipFamilyPolicy`, CoreDNS, SDK, health checks, security group, routes và ứng dụng lắng nghe IPv6.
-- IPv6 không tự cấp Internet bandwidth/public reachability: cần cấu hình quyền, tuyến và public bandwidth khi có yêu cầu.
+- VPC/vSwitches must support IPv6; nodes/Pods receive IPv6 addresses per the applicable Terway model.
+- An **IPv6 Service CIDR** provides virtual IPv6 addresses for Services.
+- Per network planning guidance, the IPv6 Service CIDR can use **ULA from `fc00::/7`** with an appropriate prefix (ACK docs cite **`/112` to `/120`**), sized consistently with the IPv4 Service pool.
+- Verify `ipFamilies`, `ipFamilyPolicy`, CoreDNS, SDKs, health checks, security groups, routes, and whether applications listen on IPv6.
+- IPv6 does not automatically grant Internet bandwidth/public reachability: configure permissions, routes, and public bandwidth when required.
 
-**Không bật dual-stack chỉ để chữa một lỗi subnet IPv4 đã thiết kế sai** mà chưa đánh giá ảnh hưởng backend: RDS/OSS endpoint, service dependencies và ứng dụng có thể vẫn chỉ hỗ trợ IPv4. Nhu cầu khả năng kết nối IPv6 nên được xác định trước khi tạo cluster.
+**Do not enable dual-stack merely to patch a mis-sized IPv4 subnet** without evaluating backend impact: RDS/OSS endpoints, service dependencies, and applications may remain IPv4-only. IPv6 connectivity requirements should be decided before cluster creation.
 
-## 18. Tài liệu quy hoạch nên có trước Create Cluster
+## 18. Planning Document to Prepare Before Create Cluster
 
-Một bản thiết kế network ACK có thể được duyệt dưới dạng bảng:
+An ACK network design can be reviewed in structured form:
 
 ~~~yaml
-# Tài liệu IPAM minh họa, KHÔNG phải manifest gửi thẳng cho ACK OpenAPI.
+# Illustrative IPAM document, NOT a manifest sent directly to ACK OpenAPI.
 cluster:
   name: ack-shop-prod
   region: ap-southeast-1
@@ -590,55 +590,55 @@ cluster:
   owner: platform-team
 ~~~
 
-Hai tên AZ trong YAML là **biến logic**; khi triển khai phải lấy mã AZ/vSwitch **thật** được Region hỗ trợ. Cả `plannedMaxNodes`, `plannedPeakPods` và ngưỡng alert đều là giả định cần kiểm tra qua load test/IP usage.
+The two AZ names in the YAML are **logical variables**; during deployment, obtain **actual** AZ/vSwitch IDs supported by the Region. `plannedMaxNodes`, `plannedPeakPods`, and alert thresholds are assumptions to validate through load tests and IP usage tracking.
 
-### 18.1. Checklist thiết kế trước khi tạo
+### 18.1. Pre-Creation Design Checklist
 
-- [ ] Đã chọn **Region** theo dịch vụ, độ trễ, quy định dữ liệu và ngân sách.
-- [ ] Đã chọn **VPC** và kiểm tra tất cả mạng đang/định kết nối qua CEN/VPN/peering.
-- [ ] Đã chọn **Terway hay Flannel** theo chức năng NetworkPolicy, EIP, IPv6 và khả năng scale.
-- [ ] Các vSwitch node nằm **đúng AZ**, CIDR không chồng lấn nhau và còn IP.
-- [ ] Nếu Terway, có **pod vSwitch phù hợp tại mỗi AZ**, dung lượng đủ cả thời điểm failover.
-- [ ] Nếu Flannel, **Container CIDR** không trùng VPC và không trùng Service CIDR.
-- [ ] Service CIDR không trùng dải VPC/Pod/mạng mà Pod cần gọi.
-- [ ] Đã tính **max nodes, max pods/node, surge/headroom, quota ENI và quota route**.
-- [ ] Đã tính Service count (bao gồm Service hệ thống) và quota namespace/workload.
-- [ ] Có thiết kế **NAT/SNAT**, private endpoint, DNS và Ingress đúng CNI.
-- [ ] Có SG, NetworkPolicy phù hợp, RBAC và RAM least privilege.
-- [ ] Đã kiểm tra cách mở rộng IP và điều gì phải **migrate cluster** mới sửa được.
-- [ ] Có owner, change record, test plan, budget và lịch kiểm tra capacity.
+- [ ] Chosen **Region** based on services, latency, data regulations, and budget.
+- [ ] Chosen **VPC** and checked all networks currently/planned to connect via CEN/VPN/peering.
+- [ ] Chosen **Terway or Flannel** based on NetworkPolicy, EIP, IPv6, and scaling requirements.
+- [ ] Node vSwitches reside in **correct AZs**, have non-overlapping CIDRs, and have available IPs.
+- [ ] If Terway, provisioned **matching pod vSwitches in each AZ**, sized even for failover scenarios.
+- [ ] If Flannel, **Container CIDR** does not overlap VPC or Service CIDR.
+- [ ] Service CIDR does not overlap VPC/Pod/reachable external networks.
+- [ ] Calculated **max nodes, max pods/node, surge/headroom, ENI quotas, and route quotas**.
+- [ ] Estimated Service count (including system Services) and namespace/workload quotas.
+- [ ] Designed **NAT/SNAT**, private endpoints, DNS, and Ingress matching the CNI.
+- [ ] Configured SGs, appropriate NetworkPolicies, RBAC, and least-privilege RAM.
+- [ ] Reviewed how IPs can be expanded and which parameters require **cluster migration** to change.
+- [ ] Assigned owner, change record, test plan, budget, and capacity review schedule.
 
-## 19. Các bước cấu hình trong ACK Console
+## 19. Configuration Steps in the ACK Console
 
-Đây là hướng dẫn **mô tả**, không tạo tài nguyên thật. Tên màn hình và tùy chọn có thể khác nhau theo phiên bản console:
+This is a **descriptive** guide, not creating real resources. Screen names and options vary by console version:
 
-1. Vào **Virtual Private Cloud (VPC)**, tạo/chọn VPC và vSwitch node theo các AZ đã duyệt.
-2. Nếu chọn **Terway**, tạo các **pod vSwitch** cùng AZ và có khoảng địa chỉ đủ; kiểm tra chúng không chồng lấn node vSwitch hoặc Service CIDR.
-3. Mở **Container Service for Kubernetes (ACK) → Clusters → Create**, chọn **ACK Managed Cluster** (và edition phù hợp mục tiêu).
-4. Chọn Region/VPC, các vSwitch, security group/node pool ban đầu và kiểm tra IP trống.
-5. Tại phần Network, chọn **Terway** hoặc **Flannel**; với Terway chọn pod vSwitch theo AZ, với Flannel nhập **Container CIDR** và **Number of Pods per Node**.
-6. Nhập **Service CIDR** đã cấp phát. Nếu bật IPv6 dual-stack, kiểm tra thêm IPv6 pools và hỗ trợ của Terway.
-7. Chọn cách tạo/điều khiển **NAT Gateway** hoặc tích hợp mạng Internet phù hợp. Nếu dùng NAT hiện hữu, kiểm tra node/pod vSwitch trong SNAT policy.
-8. Xem chi tiết trước khi xác nhận: **VPC CIDR, CNI, Container CIDR, Service CIDR, AZ, quota và chi phí**.
-9. Tạo cluster, node pools; đợi các thành phần hệ thống, CNI và DNS Running/Ready.
-10. Xác minh địa chỉ thực tế và traffic theo checklist ở mục 20–21. **Không** coi cluster trạng thái Running là bằng chứng mọi Pod đã có IP/Internet.
+1. Go to **Virtual Private Cloud (VPC)**, create/select the VPC and node vSwitches across approved AZs.
+2. If choosing **Terway**, create **pod vSwitches** in the same AZs with sufficient address space; confirm they do not overlap node vSwitches or Service CIDR.
+3. Open **Container Service for Kubernetes (ACK) → Clusters → Create**, choose **ACK Managed Cluster** (and the target edition).
+4. Select Region/VPC, vSwitches, security group/initial node pool, and verify available IPs.
+5. Under Network, select **Terway** or **Flannel**; for Terway select pod vSwitches per AZ, for Flannel enter **Container CIDR** and **Number of Pods per Node**.
+6. Enter the allocated **Service CIDR**. If enabling IPv6 dual-stack, check IPv6 pools and Terway support as well.
+7. Choose how to create/configure **NAT Gateway** or Internet access integration. If reusing an existing NAT, ensure node/pod vSwitches are included in SNAT policies.
+8. Review details before confirmation: **VPC CIDR, CNI, Container CIDR, Service CIDR, AZs, quotas, and cost**.
+9. Create the cluster and node pools; wait for system components, CNI, and DNS to reach Running/Ready.
+10. Verify actual addresses and traffic per Sections 20–21. **Do not** treat cluster Running status as proof that all Pods have IPs or Internet access.
 
-### 19.1. Điểm không nên sửa sau khi cluster đang chạy
+### 19.1. Settings Not to Change After the Cluster Is Running
 
-- **CNI network plugin** không chuyển đổi trực tiếp.
-- **Flannel Container CIDR** và số Pod/node do người quản trị chọn khi tạo bị giới hạn thay đổi.
-- **Service CIDR** không thể sửa trực tiếp sau tạo.
-- **Terway pod vSwitch pool** có thể mở rộng có điều kiện; những ENI cũ không tự chuyển subnet.
+- **CNI network plugin** cannot be switched directly.
+- **Flannel Container CIDR** and per-node Pod limit chosen at creation have strict modification restrictions.
+- **Service CIDR** cannot be edited directly after creation.
+- **Terway pod vSwitch pool** can be expanded conditionally; existing ENIs do not automatically switch subnets.
 
-Nếu làm sai các thông số bất biến, lập **kế hoạch tạo cluster mới + di chuyển ứng dụng + kiểm thử cutover** thay vì chỉnh tay các bảng mạng hệ thống.
+If immutable parameters were misconfigured, build a **plan to create a new cluster + migrate apps + test cutover** rather than hand-editing system networking tables.
 
-## 20. Bài thực hành: kiểm tra địa chỉ Pod và Service bằng kubectl
+## 20. Lab Exercise: Inspecting Pod and Service Addresses with kubectl
 
-**Mục tiêu:** tạo một Deployment và Service trong **namespace lab** của cluster đã được cấp quyền, xác nhận ClusterIP thuộc Service CIDR, Pod IP thuộc pool của Terway/Flannel và ứng dụng có thể gọi nhau qua DNS.
+**Objective:** create a Deployment and Service in a **lab namespace** of an authorized cluster, confirm the ClusterIP belongs to Service CIDR, Pod IPs belong to the Terway/Flannel pool, and apps communicate via DNS.
 
-**Điều kiện:** ACK cluster sandbox hoạt động, `kubectl` có kubeconfig và RBAC namespace, có đường tải image phù hợp, không cài đặt hệ thống mới vào production.
+**Prerequisites:** working sandbox ACK cluster, `kubectl` with kubeconfig and namespace RBAC, valid image pull path, do not install test workloads into production.
 
-### 20.1. Quan sát mạng trước khi triển khai
+### 20.1. Observe Networking Before Deployment
 
 ~~~bash
 kubectl cluster-info
@@ -647,16 +647,16 @@ kubectl get pods -A -o wide
 kubectl get svc -A -o wide
 kubectl get endpointslices -A
 
-# Đối chiếu tổng Pod theo node và xem sự kiện khi có lỗi scheduling.
+# Cross-check total Pods per node and inspect events if scheduling fails.
 kubectl describe node <node-name>
 kubectl get events -A --sort-by=.lastTimestamp
 ~~~
 
-Giá trị `<node-name>` phải thay bằng tên node thật. Không gửi kubeconfig, token hoặc private key vào ticket công khai.
+Replace `<node-name>` with a real node name. Do not post kubeconfigs, tokens, or private keys in public tickets.
 
-### 20.2. Deployment và ClusterIP Service mẫu
+### 20.2. Sample Deployment and ClusterIP Service
 
-Lưu đoạn sau vào tệp manifest của **môi trường lab riêng do người học quản lý**; worker của bài không tạo thêm bất kỳ file nào:
+Save the following into a manifest file in your **own managed lab environment**; this lesson creates no extra files in the workspace:
 
 ~~~yaml
 apiVersion: v1
@@ -706,9 +706,9 @@ spec:
       targetPort: 80
 ~~~
 
-**Lưu ý lab:** image Nginx công khai có thể không được kéo nếu cluster thiếu egress hoặc chính sách registry; trong production nên dùng image có digest được phê duyệt và registry ACR/private mirror đúng vùng. Đây chỉ là ứng dụng HTTP thử nghiệm.
+**Lab note:** public Nginx images may fail to pull if the cluster lacks egress or registry policies; in production use digest-pinned approved images from a same-region ACR/private mirror. This is just an HTTP test app.
 
-### 20.3. Kiểm tra kết quả
+### 20.3. Verify Results
 
 ~~~bash
 kubectl apply -f ack-net-lab.yaml
@@ -717,122 +717,122 @@ kubectl -n ack-net-lab get deployments,pods,svc -o wide
 kubectl -n ack-net-lab get endpointslices
 kubectl -n ack-net-lab rollout status deployment/catalog
 
-# Chạy pod thử nghiệm tạm trong sandbox, cần image pull và RBAC cho phép.
+# Run a temporary test pod in sandbox; requires image pull and RBAC permission.
 kubectl -n ack-net-lab run netcheck \
   --rm -it --restart=Never --image=busybox:1.36 -- sh
 
-# Bên trong shell pod netcheck:
+# Inside the netcheck pod shell:
 nslookup catalog.ack-net-lab.svc.cluster.local
 wget -qO- http://catalog.ack-net-lab.svc.cluster.local/
 ~~~
 
-**Kỳ vọng:**
+**Expected results:**
 
-- Deployment có **3 replicas Ready**, mỗi Pod có Pod IP.
-- Service `catalog` có **ClusterIP** thuộc Service CIDR của cluster; không phải một Pod IP.
-- Với **Terway**, Pod IP thuộc một **pod vSwitch** trong VPC và đúng AZ của node.
-- Với **Flannel**, Pod IP thuộc **Container CIDR logic** chứ không thuộc VPC vSwitch.
-- DNS Service phân giải và request HTTP trả response từ một backend Ready.
+- Deployment reaches **3 Ready replicas**, each with a Pod IP.
+- Service `catalog` gets a **ClusterIP** within the cluster's Service CIDR, distinct from any Pod IP.
+- With **Terway**, Pod IPs belong to a **pod vSwitch** in the VPC matching each node's AZ.
+- With **Flannel**, Pod IPs belong to the **logical Container CIDR**, not a VPC vSwitch.
+- Service DNS resolves and HTTP requests return a response from a Ready backend.
 
-Nếu Nginx chưa Ready, EndpointSlice có thể thiếu backend và request tới Service lỗi; lỗi đó **không đủ** để kết luận CIDR bị chồng lấn.
+If Nginx is not Ready, EndpointSlice may lack backends and Service requests will fail; that failure alone is **insufficient** to conclude CIDR overlap.
 
-### 20.4. Dọn lab
+### 20.4. Clean Up the Lab
 
-Sau khi ghi kết quả, nếu namespace **chỉ** chứa tài nguyên sandbox của bài, xóa bằng cơ chế đã được phê duyệt:
+After recording outputs, if the namespace contains **only** the lesson's sandbox resources, delete it via approved procedures:
 
 ~~~bash
-# Chỉ trong cluster lab, không áp dụng cho namespace có workload của người khác.
+# Only in a lab cluster; never run on namespaces with other teams' workloads.
 kubectl delete namespace ack-net-lab
 ~~~
 
-Lưu lại bảng cấp phát/số IP sử dụng trước và sau; kiểm tra không còn Pod demo hoặc Service LoadBalancer/EIP phát sinh ngoài dự tính.
+Record IP allocation tables/counts before and after; confirm no leftover demo Pods or unintended LoadBalancer/EIP charges remain.
 
-## 21. Bài thực hành thiết kế: Terway và Flannel cho cùng workload
+## 21. Design Exercise: Terway and Flannel for the Same Workload
 
-Giả sử hệ thống cần:
+Suppose a system needs:
 
-- 80 node ở trạng thái bình thường; có thể tăng đến **120 node**.
-- Mỗi node tối đa **35 Pod** tính cả Pod hệ thống/DaemonSet.
-- Khi nâng cấp cần thêm **30%** Pod capacity.
-- Hai AZ (mục tiêu thêm AZ thứ ba trong tương lai).
-- Khoảng **500 Kubernetes Service**, dự tính tăng đến 900.
-- Kết nối tới RDS private, OSS/ACR và mạng IDC `10.200.0.0/16`.
+- 80 nodes at normal load, scaling up to **120 nodes**.
+- Up to **35 Pods** per node including system/DaemonSet Pods.
+- **30%** additional Pod capacity for upgrades.
+- Two AZs (planning to add a third AZ in the future).
+- Roughly **500 Kubernetes Services**, projected to reach 900.
+- Connectivity to private RDS, OSS/ACR, and on-prem IDC `10.200.0.0/16`.
 
-**Bài toán Terway:**
+**Terway design:**
 
-1. Dùng VPC `10.80.0.0/16`; cấp node vSwitch và pod vSwitch không trùng nhau theo từng AZ.
-2. Tính **5.460 Pod IP** ở mức tổng từ mục 10; khi mất một AZ, tính lại nhu cầu một AZ nếu ứng dụng phải phục hồi tại đó.
-3. Chọn **Pod vSwitch `/19` cho mỗi AZ** trong ví dụ; xác nhận mức tiêu thụ IP thực và không gian để mở AZ thứ ba.
-4. Chọn ECS instance type có ENI/private IP quota đủ để chạy 35 Pod/node; đừng chỉ kiểm `CPU/RAM`.
-5. Chọn Service CIDR `172.30.0.0/20` không trùng IDC/VPC/Pod.
-6. Kiểm NAT SNAT cho **node và pod vSwitch**, SG/DB whitelist dựa trên nguồn IP thực.
+1. Use VPC `10.80.0.0/16`; assign non-overlapping node vSwitches and pod vSwitches per AZ.
+2. Compute **5,460 Pod IPs** total from Section 10; for single-AZ loss, recalculate single-AZ demand if the app must recover there.
+3. Choose **`/19` Pod vSwitches per AZ** in the example; verify actual IP usage and room for the third AZ.
+4. Choose ECS instance types with enough ENI/private IP quota for 35 Pods/node; do not check only `CPU/RAM`.
+5. Choose Service CIDR `172.30.0.0/20` non-overlapping with IDC/VPC/Pods.
+6. Check NAT SNAT for both **node and pod vSwitches**, plus SGs/DB whitelists based on real source IPs.
 
-**Bài toán Flannel:**
+**Flannel design:**
 
-1. Dùng VPC `10.90.0.0/16` và Container CIDR `172.28.0.0/16`.
-2. Xác định Number of Pods per Node phù hợp: **64** là một ứng viên khi dự tính tối đa 35 Pod/node và cần margin, nhưng không phải mức tối ưu tự động.
-3. Tính số **node subnet** từ Container CIDR, số route VPC cần và giới hạn cluster.
-4. Chọn Service CIDR `172.29.0.0/20`.
-5. Kiểm NAT SNAT cho **node vSwitch**, không nhầm với pod vSwitch Terway.
-6. Ghi rõ: nếu muốn tăng Container CIDR hoặc đổi CNI, phải lên kế hoạch migrate cluster.
+1. Use VPC `10.90.0.0/16` and Container CIDR `172.28.0.0/16`.
+2. Choose an appropriate Number of Pods per Node: **64** is a candidate for max 35 Pods/node with margin, though not automatically optimal.
+3. Calculate **node subnet** count from Container CIDR, required VPC routes, and cluster limits.
+4. Choose Service CIDR `172.29.0.0/20`.
+5. Check NAT SNAT for **node vSwitches**—do not confuse with Terway pod vSwitches.
+6. Document explicitly: increasing Container CIDR or switching CNI requires planning a cluster migration.
 
-**Kết luận thực hành:** cả hai lựa chọn có thể đáp ứng demo 120 node **nếu đủ quota thật**, nhưng khác nhau về Pod IP nguồn, NetworkPolicy, IPv6, đường đi egress, cách mở rộng và vận hành.
+**Exercise conclusion:** both choices can handle the 120-node demo **if real quotas suffice**, yet differ in Pod source IPs, NetworkPolicy, IPv6, egress path, expansion mechanics, and operations.
 
-## 22. Ma trận kiểm thử mạng ACK
+## 22. ACK Network Acceptance Test Matrix
 
-| ID | Kiểm thử | Kỳ vọng |
+| ID | Test | Expected result |
 | --- | --- | --- |
-| N01 | `kubectl get nodes -o wide` | Node IP thuộc vSwitch node đúng AZ |
-| N02 | `kubectl get pods -A -o wide` trong Terway | Pod IP thuộc pod vSwitch VPC phù hợp AZ |
-| N03 | Pod IP trong Flannel | Pod IP nằm trong Container CIDR, node có tuyến phù hợp |
-| N04 | `kubectl get svc -A` | ClusterIP nằm trong Service CIDR, không chồng lấn Pod/node |
-| N05 | Pod A gọi Service DNS | CoreDNS resolve và traffic tới endpoint Ready |
-| N06 | Pod gọi RDS private endpoint | Route/SG/DB whitelist đúng; TLS/auth hoạt động |
-| N07 | Pod gọi dịch vụ Internet được cho phép | SNAT qua dải node/pod phù hợp CNI; không timeout |
-| N08 | Scale Deployment tăng Pod | Pod mới được cấp IP, Pod Ready, không bị IP exhaustion |
-| N09 | Scale node pool/thêm AZ | Node và Pod nhận IP từ các pool của AZ mới |
-| N10 | Mất một node trong sandbox | Replica chuyển sang node khác, vẫn còn đủ Pod IP |
-| N11 | NetworkPolicy cho phép/chặn trong Terway | Tác dụng đúng theo label/port, không chặn DNS ngoài dự kiến |
-| N12 | Client Internet gọi ClusterIP trực tiếp | **Không** được thiết kế để truy cập; dùng ALB/Ingress |
-| N13 | Pod bị image pull error | Kiểm DNS/NAT/ACR trước khi quy kết CNI/IP |
-| N14 | Thêm pod vSwitch Terway | **ENI/Pod mới** được cấp IP từ pool mở rộng; ENI cũ không đổi |
-| N15 | Kiểm subnet CIDR xung đột với IDC | Không có route chồng lấn, kết nối hai chiều theo chính sách |
+| N01 | `kubectl get nodes -o wide` | Node IPs belong to node vSwitches in the right AZs |
+| N02 | `kubectl get pods -A -o wide` on Terway | Pod IPs belong to VPC pod vSwitches matching AZs |
+| N03 | Pod IPs on Flannel | Pod IPs fall within Container CIDR, nodes have matching routes |
+| N04 | `kubectl get svc -A` | ClusterIPs fall within Service CIDR, no overlap with Pods/nodes |
+| N05 | Pod A calls Service DNS | CoreDNS resolves and traffic reaches Ready endpoints |
+| N06 | Pod calls RDS private endpoint | Routes/SG/DB whitelist valid; TLS/auth work |
+| N07 | Pod calls allowed Internet service | SNAT via CNI-appropriate node/pod ranges; no timeout |
+| N08 | Scale Deployment to add Pods | New Pods receive IPs, become Ready, no IP exhaustion |
+| N09 | Scale node pool/add AZ | Nodes and Pods receive IPs from new AZ pools |
+| N10 | Lose one node in sandbox | Replicas reschedule to another node, sufficient Pod IPs remain |
+| N11 | Allow/deny NetworkPolicy in Terway | Enforced accurately by labels/ports without unintentionally blocking DNS |
+| N12 | Internet client calls ClusterIP directly | **Not** reachable by design; use ALB/Ingress |
+| N13 | Pod hits image pull error | Check DNS/NAT/ACR before blaming CNI/IPs |
+| N14 | Add Terway pod vSwitch | **New ENIs/Pods** receive IPs from expanded pool; old ENIs unchanged |
+| N15 | Check CIDR conflicts with IDC | No overlapping routes, bidirectional connectivity per policy |
 
-**Ghi chú:** đây là tiêu chí nghiệm thu, không phải kết quả đã đo trên cloud thật. Chỉ thử những thay đổi phá hủy, failover hoặc NetworkPolicy nghiêm ngặt trong sandbox/staging được phê duyệt.
+**Note:** these are acceptance criteria, not measurements taken on a live cloud. Only run destructive, failover, or strict NetworkPolicy tests in approved sandbox/staging environments.
 
-## 23. Xử lý sự cố: Pod Pending, ContainerCreating và Service unreachable
+## 23. Troubleshooting: Pod Pending, ContainerCreating, and Unreachable Services
 
-### 23.1. Bảng triệu chứng và nguyên nhân
+### 23.1. Symptom and Cause Table
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng điều tra |
+| Symptom | Causes to check | Investigation direction |
 | --- | --- | --- |
-| Pod **Pending** | Thiếu CPU/RAM, node không phù hợp affinity/taint, pod quota | `kubectl describe pod`, `kubectl get events`; chưa đủ bằng chứng là lỗi IP |
-| Pod **ContainerCreating** lâu với Terway | Pod vSwitch thiếu available IP, ENI private IP quota hoặc API lỗi | `kubectl describe pod`, Terway logs, VPC available IP |
-| `InvalidVSwitchId.IpNotEnough` | VSwitch thiếu địa chỉ trống | Tăng IP pool bằng pod vSwitch/secondary CIDR đúng AZ |
-| Một AZ không cấp được Pod IP | Quên pod vSwitch cùng AZ hoặc subnet AZ đó cạn | So node AZ và Terway vSwitch mapping |
-| Đã thêm pod vSwitch nhưng Pod vẫn dùng subnet cũ | ENI cũ vẫn giữ subnet trước đó | Kiểm ENI mới, rollout/rolling thay node theo hướng dẫn |
-| Flannel Pod không liên lạc khác node | VPC route thiếu/xung đột hoặc giới hạn route | Xem Flannel/CCM, VPC route table, không sửa route tùy ý |
-| Pod gọi ClusterIP bị timeout | Service không có Ready endpoint, kube-proxy/datapath, policy chặn | `get svc,endpointslices,pods`, network policy |
-| Service DNS không phân giải | CoreDNS lỗi, policy chặn UDP/TCP 53 hoặc search domain | Kiểm CoreDNS, `nslookup`, DNS config |
-| Pod gọi RDS 403/timeout | SG/DB whitelist thiếu pod/node CIDR hoặc route | Xác định source IP thực, route và policy |
-| Pod gọi Internet không được | NAT SNAT chưa bao phủ pod vSwitch mới (Terway) hoặc node vSwitch (Flannel) | NAT Console, EIP, route, DNS, policy |
-| ALB Ingress không route đúng tới backend | CNI/mode của ALB controller, Service type hoặc EndpointSlice sai | So Terway/Flannel, Service target, listener logs |
-| Cùng CIDR với VPN/IDC | Route bị xung đột, traffic đi sai nơi | Kiểm IPAM và route hai chiều, kế hoạch renumber |
+| Pod **Pending** | Insufficient CPU/RAM, affinity/taint mismatch, pod quota | `kubectl describe pod`, `kubectl get events`; not yet proof of an IP error |
+| Pod stuck **ContainerCreating** on Terway | Pod vSwitch out of available IPs, ENI private IP quota, or API error | `kubectl describe pod`, Terway logs, VPC available IPs |
+| `InvalidVSwitchId.IpNotEnough` | vSwitch lacks free addresses | Expand IP pool via pod vSwitch/secondary CIDR in same AZ |
+| One AZ cannot assign Pod IPs | Missing pod vSwitch in that AZ or subnet exhausted | Compare node AZ and Terway vSwitch mapping |
+| Added pod vSwitch but Pods still use old subnet | Existing ENIs retain prior subnet | Check new ENIs, controlled node rollout/replacement per guide |
+| Flannel Pods cannot talk across nodes | Missing/conflicting VPC route or route limit | Check Flannel/CCM, VPC route table; do not edit routes arbitrarily |
+| Pod calling ClusterIP times out | Service lacks Ready endpoints, kube-proxy/datapath, blocking policy | `get svc,endpointslices,pods`, network policies |
+| Service DNS fails to resolve | CoreDNS failure, egress policy blocking UDP/TCP 53, or search domain | Check CoreDNS, `nslookup`, DNS config |
+| Pod calling RDS gets 403/timeout | SG/DB whitelist missing pod/node CIDR or route | Identify actual source IP, routes, and policies |
+| Pod cannot reach Internet | NAT SNAT omits new pod vSwitch (Terway) or node vSwitch (Flannel) | NAT Console, EIP, routes, DNS, policies |
+| ALB Ingress fails to route to backend | ALB controller CNI/mode, wrong Service type, or EndpointSlice | Compare Terway/Flannel, Service target, listener logs |
+| CIDR overlaps with VPN/IDC | Conflicting routes, traffic misrouted | Audit IPAM and bidirectional routes; plan renumbering |
 
-### 23.2. Runbook chẩn đoán theo lớp
+### 23.2. Layered Diagnostic Runbook
 
-1. **Chốt phạm vi**: Pod, namespace, node, AZ, cluster ID, thời điểm UTC và request lỗi; phân biệt tạo Pod mới hay Pod đang Running mất kết nối.
-2. **Kiểm scheduler**: `kubectl describe pod -n <ns> <pod>`; nếu Pending do insufficient CPU/memory/taint, sửa đúng nguyên nhân trước.
-3. **Kiểm CNI**: Terway hay Flannel, version add-on và DaemonSet Pods; phân tích sự kiện `FailedCreatePodSandBox`/IP allocation nếu có.
-4. **Kiểm subnet/IP**: VPC Console → vSwitches → available IP, phân theo AZ và node/pod pool. Với Terway xem ENI quota/secondary IP.
-5. **Kiểm route**: VPC route table và các tuyến CEN/VPN/peering; với Flannel kiểm routes do CCM quản lý, không tự sửa trong incident khi chưa có change plan.
-6. **Kiểm Service**: `kubectl get svc/endpointslices`, labels/selectors, readiness, targetPort, policy.
-7. **Kiểm DNS**: CoreDNS Ready, `nslookup` đúng namespace/domain, DNS packet 53 không bị chặn.
-8. **Kiểm security**: SG, NACL, NetworkPolicy, whitelist RDS, source IP thực, source NAT.
-9. **Kiểm egress**: NAT SNAT đúng CNI và vSwitch mới, EIP/bandwidth, image registry/ACR và private endpoint.
-10. **Khôi phục có kiểm soát**: sửa nhỏ nhất (pool, rule, route, DNS, workload), đo lại Pod startup/HTTP/TCP, ghi nguyên nhân, tránh xóa cluster khi chưa có phương án.
+1. **Pinpoint scope**: Pod, namespace, node, AZ, cluster ID, UTC timestamp, and failing request; distinguish new Pod creation from an already-Running Pod losing connectivity.
+2. **Check scheduler**: `kubectl describe pod -n <ns> <pod>`; if Pending due to insufficient CPU/memory/taints, fix that root cause first.
+3. **Check CNI**: Terway or Flannel, add-on version, and DaemonSet Pods; inspect `FailedCreatePodSandBox`/IP allocation events if present.
+4. **Check subnets/IPs**: VPC Console → vSwitches → available IPs, broken down by AZ and node/pod pool. For Terway, inspect ENI quota/secondary IPs.
+5. **Check routes**: VPC route table and CEN/VPN/peering routes; for Flannel check CCM-managed routes without ad-hoc edits during incidents lacking a change plan.
+6. **Check Service**: `kubectl get svc/endpointslices`, labels/selectors, readiness, targetPort, policies.
+7. **Check DNS**: CoreDNS Ready, `nslookup` with right namespace/domain, DNS port 53 not blocked.
+8. **Check security**: SG, NACL, NetworkPolicy, RDS whitelist, actual source IP, source NAT.
+9. **Check egress**: NAT SNAT covering right CNI and new vSwitches, EIP/bandwidth, ACR/image registry, and private endpoints.
+10. **Controlled recovery**: apply the smallest fix (pool, rule, route, DNS, workload), re-measure Pod startup/HTTP/TCP, record root cause, and avoid deleting clusters without a plan.
 
-### 23.3. Lệnh thu thập thông tin an toàn
+### 23.3. Safe Information-Gathering Commands
 
 ~~~bash
 kubectl -n ack-net-lab describe pod <pod-name>
@@ -841,164 +841,164 @@ kubectl -n ack-net-lab get svc catalog -o yaml
 kubectl -n ack-net-lab get endpointslices -o wide
 kubectl get nodes -L topology.kubernetes.io/zone -o wide
 
-# Thông tin về thành phần mạng; tên Deployment/DaemonSet tùy ACK version.
+# Networking components; Deployment/DaemonSet names depend on ACK version.
 kubectl -n kube-system get pods -o wide
 kubectl -n kube-system get daemonsets
 ~~~
 
-Với Terway, xem logs của Pod Terway trên node bị lỗi và error code cấp IP. Không tự chạy lệnh xóa toàn bộ Terway DaemonSet hoặc sửa ConfigMap hệ thống vì có thể gây gián đoạn mạng diện rộng.
+For Terway, inspect logs of the Terway Pod on the affected node and IP allocation error codes. Never delete the entire Terway DaemonSet or edit system ConfigMaps impulsively, as doing so can cause cluster-wide network outages.
 
-## 24. Quan sát sức chứa IP, hiệu năng và chi phí
+## 24. Observing IP Capacity, Performance, and Cost
 
-### 24.1. Cần đo những gì?
+### 24.1. What Should Be Measured?
 
-| Đối tượng | Chỉ số | Khi nào cần cảnh báo |
+| Subject | Metric | When to alert |
 | --- | --- | --- |
-| VPC node vSwitch | Available IP addresses/node IP usage | Thấp dưới headroom cho autoscaling và upgrade |
-| Terway pod vSwitch | Available Pod IP pool, số ENI và private IP đã cấp | Có xu hướng hết trước thời điểm scale peak |
-| ECS worker | ENI quota, max Pods, CPU, memory | Pod chạm quota dù VPC còn IP |
-| Flannel | Container CIDR cấp phát, route entries/VPC quota | Sắp hết subnet/node slots hoặc route quota |
-| Service CIDR | Số ClusterIP Services, Service quota | Gần capacity, không tạo được Service |
-| Kubernetes | Pending/ContainerCreating Pods, FailedCreatePodSandBox | Tăng đột biến, kéo dài hơn SLO |
-| DNS/CoreDNS | Error rate, latency, request load | Service discovery chậm hoặc thất bại |
-| NAT/EIP | SNAT coverage, connections, bandwidth, cost | Pod tạo được nhưng không egress |
-| Security/route | Thay đổi SG, route, vSwitch, CNI config | Có thay đổi chưa được duyệt hoặc lỗi liên vùng |
+| VPC node vSwitch | Available IP addresses/node IP usage | Drops below headroom needed for autoscaling and upgrades |
+| Terway pod vSwitch | Available Pod IP pool, allocated ENIs and private IPs | Trending toward exhaustion before peak scaling |
+| ECS worker | ENI quota, max Pods, CPU, memory | Pods hit quota even while VPC still has IPs |
+| Flannel | Allocated Container CIDR, route entries/VPC quota | Nearing subnet/node slot limits or route quota |
+| Service CIDR | ClusterIP Service count, Service quota | Approaching capacity, unable to create Services |
+| Kubernetes | Pending/ContainerCreating Pods, FailedCreatePodSandBox | Sudden spike lasting beyond SLO |
+| DNS/CoreDNS | Error rate, latency, request load | Service discovery slow or failing |
+| NAT/EIP | SNAT coverage, connections, bandwidth, cost | Pods start but cannot egress |
+| Security/routes | Changes to SGs, routes, vSwitches, CNI config | Unapproved change or cross-region routing fault |
 
-Ngưỡng ví dụ: cảnh báo khi Pod vSwitch còn **dưới 20% địa chỉ trống**, nhưng còn phải so **số IP cần cho đợt autoscaling lớn nhất**. Với một subnet 8.192 IP, 20% có thể là nhiều; với subnet nhỏ vài trăm IP, 20% có thể không đủ cho một đợt rollout. Tốt hơn dùng **time to exhaustion** dựa trên tốc độ tăng Pod IP và dự báo giờ cao điểm.
+Example threshold: alert when a Pod vSwitch has **under 20% free addresses**, while also comparing against **IPs needed for the largest autoscaling wave**. On an 8,192-IP subnet, 20% is plenty; on a small subnet of a few hundred IPs, 20% might not cover one rollout. Better yet, track **time to exhaustion** based on Pod IP growth rate and peak-hour forecasts.
 
-### 24.2. Liên hệ tới chi phí
+### 24.2. Cost Implications
 
-- VPC/vSwitch và các CIDR là tài nguyên mạng logic; phần chi phí lớn thường nằm ở **ECS node, EIP, NAT Gateway, ALB/NLB, cross-zone/cross-region data transfer, logs** và addon được tính phí.
-- Terway có thể làm tăng nhu cầu **địa chỉ VPC và ENI**, nhưng không nên hiểu mỗi private IP đều có một khoản phí độc lập giống EIP.
-- Flannel có thể giảm nhu cầu VPC IP cho từng Pod, nhưng giới hạn routing/quota và khả năng điều khiển network có thể ảnh hưởng chi phí vận hành.
-- Mở rộng pod vSwitch không tự động tăng hóa đơn theo số IP chưa dùng; **tăng số Pod/ECS, NAT traffic và cloud LBs** mới là các tác nhân chi phí cần dự báo.
-- Khi dùng nhiều AZ, phải tính data transfer giữa AZ theo quy tắc từng sản phẩm, cùng khả năng tái phục vụ nếu một AZ lỗi.
+- VPCs, vSwitches, and CIDRs are logical network resources; major costs come from **ECS nodes, EIPs, NAT Gateways, ALB/NLB, cross-zone/cross-region data transfer, logs**, and paid add-ons.
+- Terway can increase demand for **VPC addresses and ENIs**, though private IPs are not individually billed like EIPs.
+- Flannel reduces VPC IP usage per Pod, yet routing/quota limits and reduced network control can raise operational overhead.
+- Expanding pod vSwitches does not automatically raise your bill for unused IPs; **additional Pods/ECSs, NAT traffic, and cloud LBs** are the cost drivers to forecast.
+- When running across multiple AZs, factor in inter-AZ data transfer per product rules alongside single-AZ recovery capacity.
 
-Gắn tag `environment`, `cluster`, `owner`, `cost-center`; theo dõi bill của ECS/EIP/NAT/LB/CloudMonitor/SLS và lưu network design cùng budget. Đừng chọn CIDR quá nhỏ chỉ để “tiết kiệm” khi nó không đem lại tiết kiệm tương xứng.
+Tag resources with `environment`, `cluster`, `owner`, `cost-center`; monitor ECS/EIP/NAT/LB/CloudMonitor/SLS bills and store network blueprints alongside budgets. Do not pick overly tiny CIDRs just to "save" when it yields no real savings.
 
-## 25. Case study: cửa hàng trực tuyến với ba AZ và IDC
+## 25. Case Study: Online Store with Three AZs and IDC
 
-**Bối cảnh giả định:** doanh nghiệp bán lẻ tại Việt Nam vận hành API Spring Boot và frontend trong ACK Managed Cluster. Tài nguyên đặt tại một Region Alibaba Cloud đáp ứng yêu cầu dữ liệu, có ba AZ được hỗ trợ. Doanh nghiệp có RDS private, Redis, OSS/ACR và IDC tại `10.200.0.0/16` qua CEN/VPN. Dự kiến hàng trăm worker node trong ba năm, cần NetworkPolicy và có thể mở rộng IPv6.
+**Hypothetical scenario:** a retail company in Vietnam runs Spring Boot APIs and a frontend in an ACK Managed Cluster. Resources reside in an Alibaba Cloud Region meeting data residency requirements with three supported AZs. The company has private RDS, Redis, OSS/ACR, and an IDC at `10.200.0.0/16` connected via CEN/VPN. Expecting hundreds of worker nodes over three years, needing NetworkPolicy and possible IPv6 expansion.
 
-**Lựa chọn:** dùng **Terway** thay vì Flannel, vì cần Pod IP VPC, NetworkPolicy ở mode hỗ trợ, khả năng tăng Pod vSwitch và yêu cầu tích hợp mạng.
+**Choice:** choose **Terway** over Flannel because of VPC Pod IPs, NetworkPolicy in supported mode, pod vSwitch expansion capability, and network integration needs.
 
-### 25.1. IPAM minh họa
+### 25.1. Illustrative IPAM
 
-| Thành phần | AZ | CIDR | Giải thích |
+| Component | AZ | CIDR | Explanation |
 | --- | --- | --- | --- |
-| VPC production | Region | `10.100.0.0/16` | Không trùng IDC `10.200.0.0/16` |
+| Production VPC | Region | `10.100.0.0/16` | Non-overlapping with IDC `10.200.0.0/16` |
 | Node vSwitch A | A | `10.100.0.0/22` | Node IP pool A |
 | Node vSwitch B | B | `10.100.4.0/22` | Node IP pool B |
 | Node vSwitch C | C | `10.100.8.0/22` | Node IP pool C |
 | Pod vSwitch A | A | `10.100.32.0/19` | Terway Pod IP pool A |
 | Pod vSwitch B | B | `10.100.64.0/19` | Terway Pod IP pool B |
 | Pod vSwitch C | C | `10.100.96.0/19` | Terway Pod IP pool C |
-| Service CIDR | Cluster | `172.27.0.0/20` | Virtual IP, không phải VPC subnet |
-| IDC | On-prem | `10.200.0.0/16` | Có route qua CEN/VPN khi cần |
+| Service CIDR | Cluster | `172.27.0.0/20` | Virtual IPs, not a VPC subnet |
+| IDC | On-prem | `10.200.0.0/16` | Routed via CEN/VPN as needed |
 
-Các subnet trong một VPC không chồng lấn nhau. Dù VPC `/16` có IP còn lại, cần xác định những khoảng trống dự phòng cho các bộ phận/sản phẩm khác và tránh phân mảnh.
+Subnets within one VPC do not overlap. Even with remaining space in the `/16` VPC, reserve contiguous blocks for other departments/products and avoid fragmentation.
 
-### 25.2. Đường đi ứng dụng
+### 25.2. Application Traffic Path
 
 ~~~mermaid
 flowchart TB
-    USER["Người mua hàng"] --> ALB["ALB HTTPS / ACK Ingress"]
+    USER["Shoppers"] --> ALB["ALB HTTPS / ACK Ingress"]
     ALB --> SVC["shop-api Service ClusterIP"]
     SVC --> PA["Pod shop-api AZ-A"]
     SVC --> PB["Pod shop-api AZ-B"]
     SVC --> PC["Pod shop-api AZ-C"]
-    PA --> DB["RDS private / Redis"]
+    PA --> DB["Private RDS / Redis"]
     PB --> DB
     PC --> DB
-    PA --> NAT["NAT Gateway (nếu cần Internet)"]
+    PA --> NAT["NAT Gateway (if Internet needed)"]
     PB --> NAT
     PC --> NAT
-    PA --> IDC["IDC qua CEN/VPN (đường riêng)"]
+    PA --> IDC["IDC via CEN/VPN (private path)"]
     PB --> IDC
     PC --> IDC
 ~~~
 
-Đường tới RDS/IDC đi **private routing có kiểm soát**; NAT chỉ cho egress Internet khi cần. Bản thiết kế thực tế phải kiểm tra route ngược từ IDC về Pod IP/VPC, SG/NACL và whitelist của dịch vụ đích. Tách **NetworkPolicy** theo namespace và ứng dụng nhưng không xem nó thay thế RBAC hay TLS.
+Traffic to RDS/IDC travels over **controlled private routing**; NAT is used only for Internet egress when required. The real blueprint must verify return routes from IDC back to Pod IPs/VPC, SGs/NACLs, and target service whitelists. Isolate **NetworkPolicies** by namespace and app, without treating them as replacements for RBAC or TLS.
 
-### 25.3. Các quyết định cần nghiệm thu
+### 25.3. Decisions Requiring Acceptance Sign-Off
 
-1. Xác nhận VPC/IDC CIDR không trùng, route CEN/VPN đúng phạm vi và không quảng bá Service CIDR như mạng VPC thật.
-2. Chọn shared ENI mode nếu cần NetworkPolicy và kiểm chứng điều kiện phiên bản.
-3. Có node vSwitch và pod vSwitch **cùng AZ** tại mỗi AZ; theo dõi IP used/free độc lập.
-4. Chọn ECS instance family có ENI quota đủ, rồi chạy load test xác định pods/node và autoscaling headroom.
-5. NAT SNAT bao phủ toàn bộ node+pod pools; image pull qua ACR/private endpoint khi hỗ trợ.
-6. Dùng Service DNS/Ingress, không hardcode Pod IP; kiểm tra replicas vẫn Ready khi thay node.
-7. Chạy rehearsal scale-out và lỗi một AZ **trong staging hoặc diễn tập được duyệt**, đo RTO/SLO.
-8. Lưu network blueprint, thiết lập alert IP exhaustion, review capacity trước mỗi chiến dịch tăng trưởng.
+1. Confirm VPC/IDC CIDRs do not overlap, CEN/VPN routes are scoped properly, and Service CIDR is never advertised as a real VPC network.
+2. Select shared ENI mode if NetworkPolicy is required and verify version eligibility.
+3. Place node vSwitches and pod vSwitches in the **same AZ** at every AZ; track used/free IPs independently.
+4. Pick ECS instance families with sufficient ENI quotas, then load-test to validate pods/node and autoscaling headroom.
+5. Ensure NAT SNAT covers all node+pod pools; pull images via ACR/private endpoints where supported.
+6. Use Service DNS/Ingress, never hardcode Pod IPs; verify replicas stay Ready across node replacements.
+7. Rehearse scale-out and single-AZ failure **in staging or an approved drill**, measuring RTO/SLO.
+8. Save the network blueprint, configure IP exhaustion alerts, and review capacity ahead of each growth campaign.
 
-**Đánh đổi:** Terway tiêu thụ nhiều VPC IP/ENI hơn, nhưng cung cấp tính năng network granular cần thiết. Chọn subnet đủ rộng và không lấy số address theoretical thay cho khả năng ECS instance thật.
+**Trade-off:** Terway consumes more VPC IPs/ENIs, yet delivers the granular network controls required. Size subnets generously and do not mistake theoretical address counts for actual ECS instance capacity.
 
-## 26. Những sai lầm thường gặp
+## 26. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| “Pod IP luôn nằm trong VPC CIDR” | Sai với Flannel | Xác định CNI: Terway dùng VPC, Flannel dùng Container CIDR |
-| “Service IP là IP của ENI” | Dự toán sai pool địa chỉ | ClusterIP là VIP từ Service CIDR |
-| “VPC đủ IP thì Pod sẽ tạo được” | Pod vSwitch/ENI quota một AZ có thể đã hết | Kiểm từng vSwitch/AZ và ECS limits |
-| Chọn CIDR chỉ đủ tải hiện tại | Rollout/scale-out làm cạn IP | Đưa surge, growth và AZ failover vào sizing |
-| Terway pod vSwitch khác AZ node | ENI/Pod không tạo được | Pod vSwitch đúng AZ |
-| Flannel Pod CIDR trùng VPC | Lỗi route/không thể tạo cluster đúng | Cấp Container CIDR độc lập |
-| Service CIDR trùng IDC cần gọi | ClusterIP route xung đột với mạng ngoài | Chọn Service CIDR không trùng reachable networks |
-| Đoán Flannel dùng VXLAN mặc định | Sai đường đi và lỗi route | Đọc ACK Flannel VPC route mode |
-| Tưởng thêm pod vSwitch đổi IP ENI cũ | Pod tiếp tục ở subnet cũ | Đợi ENI mới/rollout có kiểm soát |
-| Bật NAT chỉ cho node vSwitch Terway | Pod không egress được | Thêm Pod vSwitch vào SNAT phù hợp |
-| Tăng kubelet maxPods vượt ENI quota | Pod fail IP allocation | Chọn instance type/ENI capacity thật |
-| Dùng ClusterIP cho client Internet | Không truy cập được | ALB/Ingress/LoadBalancer |
-| Dùng NetworkPolicy Flannel và tưởng đã chặn | Có thể không có tác dụng | Chọn CNI có NetworkPolicy và test |
-| Không phân biệt Pending và ContainerCreating | Chẩn đoán sai thiếu CPU là thiếu IP | Đọc scheduler/events/CNI logs theo lớp |
-| Không tính Service hệ thống | Cạn Service CIDR về sau | Quy hoạch max Service và quota |
-| Chỉ chọn hai AZ trên sơ đồ, không trải Pod thực | Một AZ lỗi làm ngừng dịch vụ | topology spread/replicas/capacity và rehearsal |
+| "Pod IPs always lie inside the VPC CIDR." | False for Flannel | Check CNI: Terway uses VPC, Flannel uses Container CIDR |
+| "Service IP is an ENI IP." | Wrong address pool sizing | ClusterIP is a VIP from Service CIDR |
+| "If the VPC has free IPs, Pods will always start." | One AZ's pod vSwitch/ENI quota may be exhausted | Check each vSwitch/AZ and ECS limits |
+| Sizing CIDRs only for current load | Rollouts/scale-out exhaust IPs | Include surge, growth, and AZ failover in sizing |
+| Terway pod vSwitch in a different AZ than nodes | ENIs/Pods fail to provision | Match pod vSwitch AZ to node AZ |
+| Flannel Pod CIDR overlaps VPC | Routing failure/cluster creation error | Allocate an independent Container CIDR |
+| Service CIDR overlaps reachable IDC | ClusterIP routes conflict with external network | Pick Service CIDR non-overlapping with reachable networks |
+| Assuming Flannel uses VXLAN by default | Wrong path assumptions and route errors | Learn ACK Flannel VPC route mode |
+| Assuming adding a pod vSwitch moves old ENI IPs | Pods stay on the old subnet | Wait for new ENIs/controlled node rollout |
+| Enabling NAT only for Terway node vSwitch | Pods fail to egress | Add Pod vSwitch to appropriate SNAT |
+| Raising kubelet maxPods above ENI quota | Pods fail IP allocation | Match instance type/real ENI capacity |
+| Giving ClusterIP to Internet clients | Unreachable | Use ALB/Ingress/LoadBalancer |
+| Applying NetworkPolicy on Flannel thinking traffic is blocked | May have zero effect | Choose a CNI supporting NetworkPolicy and test |
+| Not distinguishing Pending vs. ContainerCreating | Misdiagnosing CPU shortage as IP exhaustion | Inspect scheduler/events/CNI logs by layer |
+| Forgetting system Services | Service CIDR exhaustion later | Plan max Services and quotas |
+| Drawing two AZs on diagrams without spreading Pods | Single-AZ outage stops the service | Use topology spread/replicas/capacity and drills |
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-**1. VPC CIDR, Pod CIDR và Service CIDR có luôn là ba dải độc lập không?** Không. Với **Terway**, Pod IP nằm trong các pod vSwitch thuộc VPC; **Service CIDR** độc lập. Với **Flannel**, Container/Pod CIDR độc lập với VPC và Service CIDR.
+**1. Are VPC CIDR, Pod CIDR, and Service CIDR always three independent ranges?** No. With **Terway**, Pod IPs come from pod vSwitches inside the VPC; **Service CIDR** is independent. With **Flannel**, Container/Pod CIDR is independent from both VPC and Service CIDR.
 
-**2. Khi tạo Terway cluster hai AZ cần bao nhiêu nhóm vSwitch?** Cần vSwitch cho node và pod vSwitch **đúng các AZ được chọn**, có dung lượng đủ; chi tiết số vSwitch mỗi AZ phụ thuộc topology/edition.
+**2. How many vSwitch groups are needed for a two-AZ Terway cluster?** You need node vSwitches and pod vSwitches in **the exact selected AZs** with sufficient capacity; exact vSwitch count per AZ depends on topology/edition.
 
-**3. Vì sao `/19` lớn hơn `/24`?** Prefix nhỏ hơn đại diện không gian lớn hơn: `/19` có 8.192 địa chỉ lý thuyết, `/24` có 256.
+**3. Why is `/19` larger than `/24`?** A smaller prefix represents a larger address space: `/19` holds 8,192 theoretical addresses, `/24` holds 256.
 
-**4. Một Pod mới không có IP, nhưng VPC còn IP ở AZ khác, sao vẫn lỗi?** Vì Pod/ENI được tạo theo AZ/vSwitch cụ thể và ECS instance limits; pool AZ khác không tự chuyển IP sang.
+**4. A new Pod gets no IP while the VPC still has IPs in another AZ—why does it fail?** Because Pods/ENIs are allocated within a specific AZ/vSwitch and ECS instance limits; another AZ's pool cannot automatically supply IPs across zones.
 
-**5. Có thể dùng ClusterIP để frontend Internet gọi trực tiếp không?** Không. ClusterIP là địa chỉ service nội bộ; dùng ALB/Ingress hoặc LoadBalancer theo cấu hình.
+**5. Can ClusterIP be used directly by Internet frontends?** No. ClusterIP is a cluster-internal service address; use ALB/Ingress or LoadBalancer per configuration.
 
-**6. Vì sao Terway scale còn phụ thuộc ENI?** Pod dùng IP từ ENI/private IPv4 pool; ECS instance family giới hạn ENI và số IP mỗi ENI.
+**6. Why does Terway scaling also depend on ENIs?** Pods consume IPs from ENI/private IPv4 pools; each ECS instance family limits ENI count and IPs per ENI.
 
-**7. Flannel Container CIDR quá nhỏ thì có thể thêm vSwitch để tăng ngay không?** Không. Thêm node vSwitch không nới Container CIDR logic đã cố định; có thể cần cluster mới.
+**7. If Flannel Container CIDR is too small, can adding a vSwitch immediately expand it?** No. Adding node vSwitches does not enlarge the fixed logical Container CIDR; a new cluster may be needed.
 
-**8. Tại sao Service CIDR không nhất thiết phải khác giữa hai cluster độc lập?** Vì ClusterIP là mạng ảo **chỉ nội bộ từng cluster**. Tuy nhiên nên lập IPAM cho multi-cluster để tránh nhầm và xung đột với các mạng thực cần liên lạc.
+**8. Why don't Service CIDRs have to differ between two isolated clusters?** Because ClusterIPs are virtual networks **local to each cluster**. Still, maintain multi-cluster IPAM to avoid confusion and conflicts with real reachable networks.
 
-**9. Vì sao Pod Terway không có Internet dù có IP VPC?** Pod chỉ có private IP; cần tuyến/egress SNAT hoặc endpoint phù hợp và quyền truy cập.
+**9. Why might a Terway Pod lack Internet access despite having a VPC IP?** The Pod only has a private IP; it needs egress SNAT/routes or appropriate endpoints and permissions.
 
-**10. Thêm Pod vSwitch mới có tự đưa Pod cũ sang IP mới không?** Không. ENI cũ thường giữ vSwitch cũ; config mới áp dụng khi tạo ENI mới.
+**10. Does adding a new Pod vSwitch automatically move existing Pods to new IPs?** No. Existing ENIs typically keep their old vSwitch; new settings take effect when new ENIs are created.
 
-**11. HPA tăng replica nhưng nhiều Pod Pending nghĩa là thiếu IP?** Chưa chắc. Có thể thiếu CPU/RAM, affinity, taint hay quota; phải đọc Events.
+**11. If HPA scales replicas and many Pods stay Pending, does that mean IP exhaustion?** Not necessarily. It could be insufficient CPU/RAM, affinity, taints, or quotas; read Events.
 
-**12. Có thể thay Terway bằng Flannel sau khi cluster đã chạy không?** Không chuyển đổi trực tiếp như một setting thường; thiết kế cluster mới và migrate khi cần đổi CNI.
+**12. Can Terway replace Flannel after a cluster is already running?** Not via a direct setting toggle; design a new cluster and migrate when switching CNIs.
 
-## 28. Tài liệu chính thức Alibaba Cloud và Kubernetes
+## 28. Official Alibaba Cloud and Kubernetes Documentation
 
-Đọc tài liệu hiện hành theo edition/Region/phiên bản ACK trước khi tạo cluster production. Một số tính năng như pod static IP, IPv6 và NetworkPolicy thay đổi theo Terway mode, node pool và phiên bản:
+Review current documentation for your edition/Region/ACK version before creating production clusters. Features such as static Pod IPs, IPv6, and NetworkPolicy vary by Terway mode, node pool, and version:
 
-1. [Alibaba Cloud – Plan your ACK managed cluster network](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/kubernetes-cluster-network-planning): VPC, node/pod vSwitch, Container CIDR, Service CIDR, Terway/Flannel và multi-VPC.
-2. [ACK – Terway vs. Flannel CNI plugins](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/comparison-between-terway-and-flannel): Pod IP source, quota node, networking feature/NetworkPolicy.
-3. [ACK Managed Cluster – Parameters](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/description-of-configuration-items-for-ack-managed-clusters): thông số network khi tạo cluster, những trường không sửa được.
-4. [ACK – Work with Terway](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/work-with-terway): các mode ENI, pod vSwitch, DataPath và network security.
-5. [ACK – Work with Flannel](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/work-with-flannel): route Pod subnet qua VPC route table và giới hạn.
-6. [ACK – Adjust available pods per node](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/adjusting-the-number-of-node-pods): công thức ENI và Number of Pods per Node.
-7. [ACK – Add a pod vSwitch for Terway](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/increase-pod-vswitches-in-a-terway-cluster): tăng pool Pod IP, điều kiện cùng AZ, ENI cũ.
-8. [ACK – Expand with a VPC secondary CIDR](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/add-a-vswitch-to-a-cluster-based-on-a-secondary-cidr-block): mở subnet và điều kiện tương thích cluster cũ.
-9. [ACK – Enable Internet access for an existing cluster](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/enable-an-existing-ack-cluster-to-access-the-internet): SNAT node và Pod vSwitch theo CNI.
-10. [ACK – Configure a Pod to access an external network](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/configure-a-pod-to-access-an-external-network): lưu lượng egress và EIP.
-11. [ACK – Use NetworkPolicy](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-network-policies): kiểm soát Pod networking theo mode được hỗ trợ.
-12. [ACK – Configure PodNetworking](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/configure-a-static-ip-address-a-separate-vswitch-and-a-separate-security-group-for-each-pod): static Pod IP và pod-level vSwitch/SG.
-13. [ACK – Configure per-node Terway network settings](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/configure-network-settings-for-individual-nodes-in-a-terway-cluster): tùy chỉnh vSwitch/SG theo node.
-14. [ACK – Container networking FAQs](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/faq-about-container-networks): IP exhaustion, route và DNS troubleshooting.
-15. [Kubernetes – Services, Load Balancing, and Networking](https://kubernetes.io/docs/concepts/services-networking/service/): ClusterIP/NodePort/LoadBalancer/ExternalName và discovery.
-16. [Kubernetes – DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/): service DNS, Pod DNS, namespace và cluster domain.
+1. [Alibaba Cloud – Plan your ACK managed cluster network](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/kubernetes-cluster-network-planning): VPC, node/pod vSwitch, Container CIDR, Service CIDR, Terway/Flannel, and multi-VPC.
+2. [ACK – Terway vs. Flannel CNI plugins](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/comparison-between-terway-and-flannel): Pod IP source, node quotas, networking features/NetworkPolicy.
+3. [ACK Managed Cluster – Parameters](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/description-of-configuration-items-for-ack-managed-clusters): network parameters at creation, immutable fields.
+4. [ACK – Work with Terway](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/work-with-terway): ENI modes, pod vSwitches, DataPath, and network security.
+5. [ACK – Work with Flannel](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/work-with-flannel): Pod subnet routing via VPC route table and limits.
+6. [ACK – Adjust available pods per node](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/adjusting-the-number-of-node-pods): ENI formula and Number of Pods per Node.
+7. [ACK – Add a pod vSwitch for Terway](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/increase-pod-vswitches-in-a-terway-cluster): expanding Pod IP pools, same-AZ rule, existing ENIs.
+8. [ACK – Expand with a VPC secondary CIDR](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/add-a-vswitch-to-a-cluster-based-on-a-secondary-cidr-block): adding subnets and legacy cluster compatibility.
+9. [ACK – Enable Internet access for an existing cluster](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/enable-an-existing-ack-cluster-to-access-the-internet): SNAT for node and Pod vSwitches by CNI.
+10. [ACK – Configure a Pod to access an external network](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/configure-a-pod-to-access-an-external-network): egress traffic and EIPs.
+11. [ACK – Use NetworkPolicy](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-network-policies): Pod networking controls in supported modes.
+12. [ACK – Configure PodNetworking](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/configure-a-static-ip-address-a-separate-vswitch-and-a-separate-security-group-for-each-pod): static Pod IPs and pod-level vSwitches/SGs.
+13. [ACK – Configure per-node Terway network settings](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/configure-network-settings-for-individual-nodes-in-a-terway-cluster): per-node vSwitch/SG customization.
+14. [ACK – Container networking FAQs](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/faq-about-container-networks): IP exhaustion, routing, and DNS troubleshooting.
+15. [Kubernetes – Services, Load Balancing, and Networking](https://kubernetes.io/docs/concepts/services-networking/service/): ClusterIP/NodePort/LoadBalancer/ExternalName and discovery.
+16. [Kubernetes – DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/): service DNS, Pod DNS, namespaces, and cluster domain.
 
-**Tổng kết:** quy hoạch ACK không chỉ là chọn ba CIDR “khác nhau”. **Terway dùng Pod IP thật thuộc VPC và vSwitch/ENI; Flannel dùng Container CIDR riêng với route theo node; Service ClusterIP là VIP nội bộ cluster**. Một thiết kế dùng được lâu dài phải tính đủ **node/Pod/Service capacity, AZ, route và ENI quotas, NAT/SNAT, an ninh, khả năng kết nối hybrid, giới hạn thay đổi sau tạo và phương án kiểm thử phục hồi** trước khi tạo cluster.
+**Summary:** ACK network planning is more than picking three "different" CIDRs. **Terway uses real VPC Pod IPs via vSwitches/ENIs; Flannel uses a separate Container CIDR with per-node routes; Service ClusterIP is a cluster-internal VIP**. A durable design must account for **node/Pod/Service capacity, AZs, route and ENI quotas, NAT/SNAT, security, hybrid connectivity, post-creation change limits, and recovery testing** before creating the cluster.

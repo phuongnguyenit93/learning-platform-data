@@ -1,16 +1,16 @@
-# XINFO và quan sát Stream, nhóm, máy khách tiêu thụ trong Redis
+# XINFO and Inspecting Streams, Groups, and Consumers in Redis
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Một Redis Stream có thể nhận hàng nghìn sự kiện mỗi giây, trong khi nhiều ứng dụng Java hoặc worker cùng tiêu thụ dữ liệu. Khi hệ thống vận hành, câu hỏi không chỉ là “làm sao thêm và đọc sự kiện?”, mà còn là:
+A Redis Stream can receive thousands of events per second while multiple Java applications or workers consume the data. In production operations, the question is not just "how do we add and read events?", but also:
 
-- Stream hiện có bao nhiêu entry và ID đầu/cuối đang là gì?
-- Có bao nhiêu **consumer group** đang theo dõi Stream?
-- Group nào đang tụt lại phía sau dữ liệu được ghi?
-- Bao nhiêu thông điệp đã được giao nhưng **chưa được xác nhận**?
-- Consumer nào không còn hoạt động, và cần kiểm tra gì trước khi chuyển quyền xử lý?
+- How many entries are currently in the Stream, and what are its first and last IDs?
+- How many **consumer groups** are tracking the Stream?
+- Which group is falling behind incoming writes?
+- How many messages were delivered yet **not yet acknowledged**?
+- Which consumer appears inactive, and what must be checked before reassigning processing?
 
-Redis cung cấp họ lệnh **`XINFO`** để quan sát metadata của Stream, consumer group và consumer. Các lệnh trọng tâm:
+Redis provides the **`XINFO`** command family to inspect metadata for Streams, consumer groups, and consumers. Core commands:
 
 ```redis
 XINFO STREAM key
@@ -20,22 +20,22 @@ XINFO CONSUMERS key group
 XINFO HELP
 ```
 
-Bài thuộc chương **Streams** của module Redis, hướng đến vận hành pipeline sự kiện và tích hợp Java. Trọng tâm là **đọc đúng ý nghĩa các chỉ số**, đối chiếu với `XLEN`, `XPENDING`, `XREADGROUP`, `XACK`, tránh đánh đồng “đã giao”, “đã xử lý xong”, “đã xóa khỏi log” và “đang kết nối mạng”.
+This lesson belongs to the **Streams** chapter of the Redis module, focusing on event pipeline operations and Java integration. The core emphasis is **interpreting metrics accurately**, cross-referencing with `XLEN`, `XPENDING`, `XREADGROUP`, and `XACK`, and avoiding equating "delivered", "finished processing", "deleted from log", and "connected over the network".
 
-**Sau bài học**, người đọc có thể:
+**After this lesson**, readers will be able to:
 
-1. Phân biệt Stream key, entry, group, consumer và Pending Entries List (PEL).
-2. Sử dụng đúng các biến thể `XINFO`; đọc các trường metadata quan trọng.
-3. Giải thích `lag`, `pending`, `last-delivered-id`, `idle`, `inactive` và giới hạn của từng chỉ số.
-4. Xây dựng quy trình quan sát, phát hiện backlog và kiểm tra consumer nghi bị treo.
-5. Đọc metadata bằng Java, xử lý khác biệt giữa Redis và client mà không phụ thuộc vào thứ tự kết quả may rủi.
-6. Lựa chọn bước xử lý an toàn khi có dữ liệu pending, Stream đã trim hoặc worker ngừng phản hồi.
+1. Distinguish Stream key, entry, group, consumer, and Pending Entries List (PEL).
+2. Use the right `XINFO` subcommands and interpret key metadata fields.
+3. Explain `lag`, `pending`, `last-delivered-id`, `idle`, `inactive`, and each metric's limitations.
+4. Build an inspection workflow to spot backlogs and check suspected stalled consumers.
+5. Read metadata from Java, handling version/client differences without relying on brittle field ordering.
+6. Choose safe remediation steps when pending entries accumulate, Streams get trimmed, or workers stop responding.
 
-> **Phạm vi:** `XINFO` là lệnh **quan sát**, không phải lệnh xác nhận xử lý, nhận lại pending hay tự khôi phục sự cố. Những thao tác khắc phục như `XACK`, `XCLAIM`, `XAUTOCLAIM`, `XTRIM` phải được quyết định riêng.
+> **Scope:** `XINFO` is an **observation** command—not an acknowledgement, pending-reclaim, or auto-recovery command. Corrective actions such as `XACK`, `XCLAIM`, `XAUTOCLAIM`, and `XTRIM` must be decided separately.
 
-## 2. Mô hình vận hành: Stream, group và consumer
+## 2. Operational Model: Stream, Group, and Consumer
 
-Một Stream là một key Redis chứa các entry được định danh bằng **Stream ID**. Consumer có thể đọc độc lập bằng `XREAD`, hoặc thuộc một **consumer group** và đọc bằng `XREADGROUP`.
+A Stream is a Redis key holding entries identified by **Stream IDs**. Consumers can read independently via `XREAD`, or belong to a **consumer group** and read via `XREADGROUP`.
 
 ```text
                            Redis Stream
@@ -50,56 +50,56 @@ Một Stream là một key Redis chứa các entry được định danh bằng 
              |                                            |
        Group: billing                               Group: analytics
        last-delivered-id                            last-delivered-id
-       PEL (đã giao/chưa ACK)                       PEL độc lập
+       PEL (delivered/un-ACKed)                     Independent PEL
              |                                            |
        +-----+------+                               +-----+-----+
        |            |                               |           |
     worker-a     worker-b                        worker-c    worker-d
     consumer     consumer                        consumer    consumer
 
-   XINFO STREAM       -> metadata của toàn Stream
-   XINFO GROUPS       -> metadata mỗi group trên Stream
-   XINFO CONSUMERS    -> metadata consumer trong một group
+   XINFO STREAM       -> metadata for the entire Stream
+   XINFO GROUPS       -> metadata for each group on the Stream
+   XINFO CONSUMERS    -> consumer metadata within one group
 ```
 
-Ba phạm vi quan sát khác nhau:
+Three distinct observation scopes:
 
-| Phạm vi | Đối tượng | Câu hỏi tiêu biểu |
+| Scope | Subject | Typical Questions |
 | --- | --- | --- |
-| **Stream** | Key và entry trong log | Có bao nhiêu entry còn được giữ, ID nào là đầu và cuối? |
-| **Group** | Tiến độ giao và pending của từng group | Group đã được giao tới ID nào; còn bao nhiêu entry chưa giao/chưa ACK? |
-| **Consumer** | Thành viên được ghi nhận trong một group | Consumer đó đang giữ bao nhiêu pending; gần đây có tương tác nào? |
+| **Stream** | Key and log entries | How many entries remain retained, and what are the first and last IDs? |
+| **Group** | Delivery progress and pending state per group | Up to what ID has the group delivered; how many entries are undelivered or un-ACKed? |
+| **Consumer** | Members registered in a group | How many pending entries does that consumer hold; when did it last interact? |
 
-Một **consumer** ở đây là **tên logic trong consumer group** như `worker-a`. Nó **không đồng nghĩa** với một TCP connection Redis, container Kubernetes còn sống hay process đã sẵn sàng. Redis giữ metadata consumer theo hoạt động của group; sự hiện diện của tên không chứng minh worker còn chạy.
+A **consumer** here is a **logical name inside a consumer group** such as `worker-a`. It is **not synonymous** with a Redis TCP connection, a live Kubernetes container, or a ready process. Redis retains consumer metadata based on group activity; seeing a name listed does not prove the worker is still running.
 
-### 2.1. Các trạng thái của một entry cần tách biệt
+### 2.1. Entry States That Must Be Kept Separate
 
 ```text
-XADD thành công
+XADD succeeds
      |
      v
-Entry còn trong Stream log
+Entry sits in the Stream log
      |
      v
-XREADGROUP giao entry cho một consumer
+XREADGROUP delivers entry to a consumer
      |
      v
-Entry nằm trong PEL (pending, chưa ACK)
+Entry sits in PEL (pending, un-ACKed)
      |
-     +---- xử lý thất bại / worker chết ---> vẫn pending
+     +---- processing fails / worker dies ---> stays pending
      |
-     +---- XACK thành công ----------------> không còn pending
+     +---- XACK succeeds --------------------> leaves pending
                                                    |
                                                    v
-                                       Entry vẫn có thể còn trong log
-                                       cho tới XDEL/XTRIM/DEL/expiration
+                                       Entry can still remain in log
+                                       until XDEL/XTRIM/DEL/expiration
 ```
 
-**`XACK` không xóa entry khỏi Stream** trong quy trình thông thường; nó xác nhận entry đối với một group. Vì thế số entry `XLEN` và số pending `XINFO GROUPS` đo **hai điều khác nhau**.
+**`XACK` does not delete entries from the Stream** in normal workflows; it acknowledges the entry for a single group. Thus `XLEN` and `XINFO GROUPS` `pending` measure **two different things**.
 
-## 3. Chuẩn bị một Stream mẫu để thực hành
+## 3. Preparing a Sample Stream for Practice
 
-Thực hiện trên Redis phục vụ học tập. Các ví dụ chỉ dùng prefix `demo:stream:xinfo:`; lệnh `DEL` bên dưới chỉ dọn đúng key demo.
+Run on a learning Redis instance. Examples use only the prefix `demo:stream:xinfo:`; the `DEL` below cleans only that exact demo key.
 
 ```redis
 DEL demo:stream:xinfo:orders
@@ -114,26 +114,26 @@ XLEN demo:stream:xinfo:orders
 XRANGE demo:stream:xinfo:orders - + COUNT 4
 ```
 
-Mỗi `XADD` trả về một ID dạng `milliseconds-sequence`, chẳng hạn `1795900000000-0`. **Đó chỉ là ví dụ định dạng**, không phải ID phải xuất hiện trên hệ thống của bạn; Redis cấp ID theo trạng thái Stream và thời điểm thực thi.
+Each `XADD` returns a `milliseconds-sequence` ID, such as `1795900000000-0`. **That is strictly a format example**, not the exact ID your server will generate; Redis assigns IDs based on Stream state and execution time.
 
-Nếu không có client khác thay đổi key, `TYPE` trả `stream`, `XLEN` trả **4**, còn `XRANGE` hiển thị bốn entry theo ID tăng dần.
+If no other client modifies the key, `TYPE` returns `stream`, `XLEN` returns **4**, and `XRANGE` lists four entries in ascending ID order.
 
-Tạo consumer group bắt đầu ở đầu log:
+Create consumer groups starting from the beginning of the log:
 
 ```redis
 XGROUP CREATE demo:stream:xinfo:orders billing 0
 XGROUP CREATE demo:stream:xinfo:orders analytics 0
 ```
 
-Cách dùng `0` cho phép các group tiếp nhận backlog cũ khi đọc bằng `XREADGROUP ... >`. Nếu tạo group tại `$`, group bắt đầu ở cuối hiện tại, thường chỉ giao các entry mới đến sau khi tạo. Cùng tên group không thể tạo lặp lại trên một Stream; lệnh tạo lại sẽ báo `BUSYGROUP`.
+Using `0` lets the groups ingest existing backlog when reading with `XREADGROUP ... >`. Creating a group at `$` starts at the current end, normally delivering only entries arriving afterward. The same group name cannot be created twice on one Stream; re-creating it returns `BUSYGROUP`.
 
-### 3.1. Giao một phần dữ liệu cho consumer
+### 3.1. Delivering Some Data to a Consumer
 
 ```redis
 XREADGROUP GROUP billing worker-a COUNT 2 STREAMS demo:stream:xinfo:orders >
 ```
 
-Với group vừa tạo tại `0` và Stream mẫu bốn entry, lệnh trên giao tối đa **hai entry đầu** cho `worker-a`. Chúng trở thành **pending trong group billing** cho tới khi được ACK.
+With the group created at `0` and the four-entry sample Stream, this delivers at most the **first two entries** to `worker-a`. They become **pending in group `billing`** until ACKed.
 
 ```redis
 XINFO STREAM demo:stream:xinfo:orders
@@ -141,138 +141,138 @@ XINFO GROUPS demo:stream:xinfo:orders
 XINFO CONSUMERS demo:stream:xinfo:orders billing
 ```
 
-Ba lời gọi cuối tạo ra ba **góc nhìn metadata** trên cùng dữ liệu. Các giá trị thời gian, ID cụ thể và một số trường có thể khác theo phiên bản Redis.
+These three calls provide three **metadata views** over the same data. Specific timestamps, IDs, and some fields vary by Redis version.
 
-## 4. XINFO STREAM: quan sát metadata của toàn Stream
+## 4. XINFO STREAM: Inspecting Stream-Wide Metadata
 
-### 4.1. Cú pháp
+### 4.1. Syntax
 
 ```redis
 XINFO STREAM key
 ```
 
-Ví dụ:
+Example:
 
 ```redis
 XINFO STREAM demo:stream:xinfo:orders
 ```
 
-Kết quả là một tập field–value metadata. Trong giao thức RESP2/Redis CLI, nó thường được hiển thị thành các cặp tên thuộc tính và giá trị; với RESP3 hoặc thư viện client, có thể được biểu diễn dưới dạng map hoặc cấu trúc đã chuyển đổi.
+The output is a set of metadata field–value pairs. Under RESP2 / Redis CLI, it usually displays as alternating property names and values; under RESP3 or client libraries, it can be mapped to a dictionary or typed struct.
 
-### 4.2. Các trường phổ biến
+### 4.2. Common Fields
 
-| Trường | Ý nghĩa | Đọc thế nào cho đúng |
+| Field | Meaning | How to Read It Correctly |
 | --- | --- | --- |
-| `length` | Số entry **hiện còn** trong Stream | Tương ứng `XLEN` tại cùng thời điểm |
-| `radix-tree-keys` | Số key/node lá liên quan biểu diễn radix tree nội bộ | Chỉ số cấu trúc nội bộ, **không phải số sự kiện** |
-| `radix-tree-nodes` | Số node trong radix tree nội bộ | Dùng chẩn đoán, không suy thành số byte RAM |
-| `last-generated-id` | ID cuối được Redis ghi nhận trong quá trình tạo entry | Có thể khác ID của entry cuối hiện còn sau xóa/trim |
-| `groups` | Số consumer group gắn với Stream | Không phải số consumer/worker |
-| `first-entry` | Entry đầu tiên **hiện còn**, gồm ID và payload | Có thể không có entry để hiển thị |
-| `last-entry` | Entry cuối cùng **hiện còn**, gồm ID và payload | Không nhất thiết cùng `last-generated-id` sau xóa |
-| `entries-added` | Tổng số entry được thêm vào Stream được theo dõi trong metadata | Không phải cardinality hiện tại; khả dụng ở phiên bản hỗ trợ |
-| `recorded-first-entry-id` | Metadata về ID đầu đã được Redis ghi nhận | Không tự đồng nhất với payload đầu hiện còn |
-| `max-deleted-entry-id` | ID xóa lớn nhất mà Stream ghi nhận | Hữu ích khi phân tích khoảng trống/retention; trường phụ thuộc phiên bản |
+| `length` | Entries **currently retained** in the Stream | Matches `XLEN` at the same instant |
+| `radix-tree-keys` | Key/leaf nodes in the internal radix tree representation | Internal structure metric, **not event count** |
+| `radix-tree-nodes` | Nodes in the internal radix tree | Diagnostic only; do not translate into RAM bytes |
+| `last-generated-id` | Last ID recorded by Redis during entry creation | Can differ from the current last entry's ID after deletes/trims |
+| `groups` | Number of consumer groups attached to the Stream | Not the number of consumers/workers |
+| `first-entry` | Earliest **currently retained** entry (ID and payload) | May be null if no entry exists |
+| `last-entry` | Latest **currently retained** entry (ID and payload) | Not necessarily equal to `last-generated-id` after deletes |
+| `entries-added` | Total entries ever added tracked in metadata | Not current cardinality; available on supported versions |
+| `recorded-first-entry-id` | Metadata of the first ID recorded by Redis | Does not always match the earliest retained payload |
+| `max-deleted-entry-id` | Highest deleted ID recorded by the Stream | Helpful for analyzing gaps/retention; version-dependent |
 
-Các trường mở rộng như `entries-added`, `recorded-first-entry-id`, `max-deleted-entry-id` xuất hiện trong Redis đời mới (đặc biệt từ Redis 7.0). Không nên viết parser dựa trên **một danh sách thuộc tính cố định** mà không xét phiên bản server.
+Extended fields such as `entries-added`, `recorded-first-entry-id`, and `max-deleted-entry-id` appear in newer Redis releases (especially Redis 7.0+). Never write parsers assuming a **fixed positional list of attributes** without checking server version.
 
-### 4.3. Length, entries-added và last-generated-id không giống nhau
+### 4.3. Length, entries-added, and last-generated-id Are Not the Same
 
-Giả sử một Stream từng nhận 100 entry, sau đó 70 entry đã bị xóa/trim.
+Suppose a Stream received 100 entries, and 70 were later deleted or trimmed.
 
 ```text
-entries-added      ≈ 100   (tổng số đã thêm được ghi nhận)
-length             = 30    (entry còn trong log)
-last-generated-id  = ID cuối đã từng được cấp
-last-entry         = entry cuối hiện còn, nếu có
+entries-added      ≈ 100   (total ever added recorded)
+length             = 30    (entries remaining in log)
+last-generated-id  = highest ID ever issued
+last-entry         = latest entry still retained, if any
 ```
 
-Đây là minh họa khái niệm, không phải snapshot thực tế của một phiên bản Redis cụ thể. **Không tính số sự kiện chưa xử lý** bằng cách lấy `entries-added - length`; khoảng chênh này liên quan dữ liệu đã bị xóa/trim, hoàn toàn khác PEL hoặc consumer lag.
+This is a conceptual illustration, not an exact snapshot of a specific Redis version. **Never compute unprocessed events** as `entries-added - length`; that difference reflects deleted/trimmed history, completely unrelated to the PEL or consumer lag.
 
-Với một Stream chưa từng bị xóa và không có client khác can thiệp, ID cuối được cấp thường cũng là ID của entry cuối. Khi có `XDEL` hoặc `XTRIM`, hai trường này có thể tách nhau.
+On a Stream with no deletions and no external tampering, the last generated ID is normally also the last entry's ID. Once `XDEL` or `XTRIM` runs, those two values can diverge.
 
-### 4.4. first-entry/last-entry chứa payload
+### 4.4. `first-entry` and `last-entry` Contain Payloads
 
-`first-entry` và `last-entry` có thể trả cả field–value của bản ghi. Nếu payload chứa token, thông tin người dùng hoặc nội dung nghiệp vụ nhạy cảm, việc thu thập toàn bộ `XINFO STREAM` vào log giám sát cũng có thể làm lộ dữ liệu.
+`first-entry` and `last-entry` can return the full field–value payload of those records. If payloads hold tokens, user data, or sensitive business fields, dumping raw `XINFO STREAM` output into monitoring logs can leak sensitive data.
 
-Trên dashboard, nên chỉ giữ những metric cần thiết như `length`, số group và ID/timestamp sau khi đã kiểm tra phạm vi dữ liệu cho phép.
+On dashboards, keep only needed metrics like `length`, group count, and IDs/timestamps after verifying data sensitivity policies.
 
-### 4.5. XINFO không phải câu lệnh đếm pending
+### 4.5. XINFO STREAM Is Not a Pending-Count Command
 
-`XINFO STREAM` cho biết **Stream có bao nhiêu group**; nó không thay thế `XINFO GROUPS` và `XPENDING` khi cần trạng thái đã giao/chưa ACK. Một Stream có `length = 4` có thể có group với `pending = 0`, `2` hoặc `4` tùy tiến độ của group.
+`XINFO STREAM` reports **how many groups the Stream has**; it does not replace `XINFO GROUPS` and `XPENDING` for delivered/un-ACKed state. A Stream with `length = 4` can have groups with `pending = 0`, `2`, or `4` depending on each group's progress.
 
-## 5. XINFO STREAM FULL: quan sát sâu entry và consumer group
+## 5. XINFO STREAM FULL: Deep Inspection of Entries and Consumer Groups
 
-### 5.1. Cú pháp và COUNT
+### 5.1. Syntax and COUNT
 
 ```redis
 XINFO STREAM key FULL [COUNT count]
 ```
 
-Ví dụ:
+Example:
 
 ```redis
 XINFO STREAM demo:stream:xinfo:orders FULL COUNT 3
 ```
 
-Chế độ `FULL` mở rộng phần quan sát, có thể gồm:
+`FULL` mode expands inspection to include:
 
-- Metadata của Stream.
-- Danh sách entry (ID cùng payload) thuộc phạm vi kết quả.
-- Các group và metadata tiến độ của chúng.
-- Thông tin pending ở cấp group và consumer, kèm ID và dữ liệu theo cấu trúc kết quả của Redis.
+- Stream metadata.
+- Entries (IDs and payloads) within the count limit.
+- Groups and their progress metadata.
+- Group-level and consumer-level pending entries, including IDs and metadata per Redis's output structure.
 
-Tham số `COUNT` giới hạn **số entry chi tiết** và **số phần tử pending chi tiết** được trả về trong những danh sách liên quan. Mặc định ở chế độ `FULL`, Redis sử dụng giới hạn **10** nếu không chỉ định COUNT. `COUNT 0` yêu cầu **không giới hạn** số entry chi tiết: chỉ nên dùng trên dữ liệu rất nhỏ khi có chủ đích.
+`COUNT` limits both the **detailed entries** and **detailed pending items** returned in those lists. By default in `FULL` mode, Redis uses a limit of **10** if `COUNT` is omitted. `COUNT 0` requests **unlimited** detailed entries: use intentionally only on very small Streams.
 
-### 5.2. Khi nào dùng FULL?
+### 5.2. When Should You Use FULL?
 
-Chế độ này hữu ích khi điều tra một Stream nhỏ có lỗi, ví dụ:
+`FULL` is useful when debugging a small broken Stream, for example:
 
-- Entry nào đang xuất hiện trong pending?
-- Một group có consumer nào đang giữ entry?
-- ID cụ thể có còn payload hay đã bị trim?
-- Trạng thái PEL có khớp kỳ vọng sau khi ACK/claim không?
+- Which entries are currently pending?
+- Which consumer in a group holds an entry?
+- Does a specific ID still have a payload or was it trimmed?
+- Does PEL state match expectations after an ACK or claim?
 
-**Không dùng `FULL COUNT 0` như truy vấn health-check định kỳ trên Stream lớn.** Kết quả có thể rất lớn, tiêu tốn CPU, bộ nhớ truyền và băng thông, đồng thời phát tán payload nhạy cảm. Trong hệ thống lớn, ưu tiên `XINFO STREAM`, `XINFO GROUPS`, `XINFO CONSUMERS` và `XPENDING` với giới hạn phù hợp.
+**Never run `FULL COUNT 0` as a periodic health-check query on large Streams.** The reply can be massive, burning CPU, memory, and bandwidth while exposing sensitive payloads. In large systems, prefer bounded `XINFO STREAM`, `XINFO GROUPS`, `XINFO CONSUMERS`, and `XPENDING` queries.
 
-### 5.3. FULL không phải snapshot tất cả dịch vụ
+### 5.3. FULL Is Not a Cross-Service Snapshot
 
-Một lệnh `XINFO STREAM ... FULL` quan sát trạng thái của **một Stream key** tại thời điểm Redis xử lý lệnh. Nó không làm đông cứng database, mạng, trạng thái ứng dụng bên ngoài hoặc các Stream key khác.
+An `XINFO STREAM ... FULL` command inspects **one Stream key** at the instant Redis executes it. It does not freeze databases, networks, external application state, or other Stream keys.
 
-Khi so sánh kết quả `XINFO` của hai key ở hai thời điểm, cần nhớ producer/consumer có thể tiếp tục chạy giữa các phép đo.
+When comparing `XINFO` results across two keys at two moments, remember producers and consumers may have kept executing between measurements.
 
-## 6. XINFO GROUPS: tình trạng từng consumer group
+## 6. XINFO GROUPS: Health of Each Consumer Group
 
-### 6.1. Cú pháp
+### 6.1. Syntax
 
 ```redis
 XINFO GROUPS key
 ```
 
-Ví dụ:
+Example:
 
 ```redis
 XINFO GROUPS demo:stream:xinfo:orders
 ```
 
-Lệnh trả danh sách thông tin cho **mỗi consumer group gắn với key**. Với bài lab, kỳ vọng có group `billing` và `analytics`.
+This returns info entries for **each consumer group attached to the key**. In our lab, expect `billing` and `analytics`.
 
-### 6.2. Hiểu từng trường nhóm
+### 6.2. Understanding Each Group Field
 
-| Trường | Ý nghĩa | Điểm cần chú ý |
+| Field | Meaning | Watch Out For |
 | --- | --- | --- |
-| `name` | Tên consumer group | Duy nhất trong phạm vi một Stream |
-| `consumers` | Số consumer được Redis ghi nhận trong group | **Không phải số process/connection đang sống** |
-| `pending` | Số entry trong PEL của group | Đã giao nhưng chưa ACK; không đồng nghĩa chưa từng xử lý |
-| `last-delivered-id` | ID cuối cùng được group ghi nhận đã giao theo tiến độ group | **Không có nghĩa đã ACK** hoặc đã xử lý thành công |
-| `entries-read` | Bộ đếm logic của số entry đã đọc/giao trong tiến độ group | Trường trên các phiên bản Redis hỗ trợ; có thể không xác định |
-| `lag` | Số entry hiện còn chưa được group giao theo tiến độ, khi Redis có thể xác định | Không gồm những entry pending đã giao; có thể là giá trị null |
+| `name` | Consumer group name | Unique within one Stream |
+| `consumers` | Number of consumers recorded in the group | **Not the count of live processes or connections** |
+| `pending` | Entries in the group's PEL | Delivered yet un-ACKed; does not mean never attempted |
+| `last-delivered-id` | Last ID recorded as delivered by group progress | **Does not mean ACKed** or succeeded |
+| `entries-read` | Logical counter of entries read/delivered in group progress | Available on supported Redis versions; can be undetermined |
+| `lag` | Undelivered entries remaining for the group, when Redis can determine it | Excludes already-delivered pending items; can be null |
 
-Các trường `entries-read` và `lag` được bổ sung trong **Redis 7.0**; nếu server cũ không có chúng, không nên cố suy ra lag chính xác từ hai ID bằng phép trừ số học đơn giản.
+`entries-read` and `lag` were added in **Redis 7.0**; if an older server omits them, never try to compute exact lag via naive numeric subtraction of two IDs.
 
-### 6.3. Phân biệt lag và pending bằng ví dụ
+### 6.3. Distinguishing Lag and Pending by Example
 
-Giả sử Stream có **4 entry**, group `billing` được tạo từ đầu và consumer đọc hai entry nhưng chưa ACK.
+Suppose a Stream holds **4 entries**, group `billing` was created at the beginning, and a consumer read two entries without ACKing yet.
 
 ```text
 Stream entries:       E1      E2      E3      E4
@@ -281,282 +281,282 @@ billing delivered:    YES     YES      NO      NO
 billing ACK:           NO      NO       -       -
 
 pending = 2
-lag     = 2   (nếu Redis xác định được lag)
+lag     = 2   (if Redis can determine lag)
 ```
 
-Tiếp đó, client ACK `E1`:
+Next, the client ACKs `E1`:
 
 ```text
 pending = 1
 lag     = 2
 ```
 
-ACK làm giảm số entry chưa xác nhận, nhưng **không làm lùi hoặc tiến thêm** vùng đã giao của group. Ngược lại, nếu consumer nhận hai entry `E3` và `E4` rồi chưa ACK, lag có thể về 0 trong khi pending tăng lên 3.
+ACKing reduces unacknowledged items, **without moving the group's delivered boundary forward or backward**. Conversely, if a consumer receives `E3` and `E4` without ACKing, `lag` drops to `0` while `pending` climbs to `3`.
 
-Đây là điểm rất dễ nhầm trong giám sát:
+This is a very common monitoring trap:
 
-- **`lag > 0`**: có entry chưa được giao cho group theo tiến độ đang theo dõi.
-- **`pending > 0`**: có entry đã giao nhưng chưa được ACK.
-- **`lag = 0` không có nghĩa tất cả công việc đã hoàn tất**; cần nhìn cả PEL và trạng thái nghiệp vụ.
+- **`lag > 0`**: entries exist that have not yet been delivered to the group.
+- **`pending > 0`**: entries were delivered yet not ACKed.
+- **`lag = 0` does not mean all work is finished**; inspect the PEL and business state too.
 
-### 6.4. Vì sao lag có thể là null?
+### 6.4. Why Can `lag` Be Null?
 
-Redis tính lag dựa vào thông tin tiến độ logic của group và lịch sử các entry. Có những tình huống Redis **không thể xác định chính xác** bộ đếm logic, chẳng hạn:
+Redis computes `lag` from the group's logical read progress and entry history. In several situations Redis **cannot reliably determine** the logical counter, such as:
 
-- Group được tạo hoặc đặt lại về một ID bất kỳ không đủ dữ liệu để suy ra vị trí logic.
-- Các entry liên quan tới vùng tiến độ đã bị `XDEL` hoặc `XTRIM`, tạo khoảng trống khiến phép ước lượng không đáng tin.
-- Phiên bản server không cung cấp trường này.
+- The group was created or reset to an arbitrary ID lacking enough history to infer its logical offset.
+- Entries around the progress frontier were deleted via `XDEL` or `XTRIM`, leaving gaps that break reliable estimation.
+- The server version does not expose this field.
 
-Trong các trường hợp được Redis trả về **null**, dashboard không nên tự chuyển thành `0` hay gắn nhãn “đã bắt kịp”. Hãy hiển thị **unknown / chưa xác định**, kết hợp `XPENDING`, tốc độ ghi/đọc và kiểm tra lịch sử trim.
+Whenever Redis returns **null**, dashboards must not coerce it to `0` or label it "caught up". Display **unknown / undetermined**, and combine with `XPENDING`, read/write rates, and trim history.
 
-### 6.5. Group tạo tại 0 hay $ khác nhau
+### 6.5. Groups Created at `0` vs. `$` Differ
 
 ```redis
 XGROUP CREATE demo:stream:xinfo:orders new-group 0
 ```
 
-Group mới có mục tiêu đọc backlog cũ. Ngược lại:
+The new group aims to read old backlog. Conversely:
 
 ```redis
 XGROUP CREATE demo:stream:xinfo:orders live-group $
 ```
 
-Group bắt đầu ở cuối hiện tại và không coi các entry cũ là backlog cần giao trong luồng `XREADGROUP ... >` thông thường.
+starts at the current end and ignores older entries in normal `XREADGROUP ... >` reads.
 
-Hai group có thể cùng `pending = 0` lúc vừa tạo, nhưng ý nghĩa “chưa đọc” khác nhau. Khi vận hành, cần biết **điểm bắt đầu của group**, không chỉ nhìn các metric tức thời.
+Both groups can show `pending = 0` right after creation, yet their "unread" meaning differs completely. In operations, know **each group's starting boundary**, not just instantaneous counters.
 
-### 6.6. Group không tồn tại hoặc Stream không có group
+### 6.6. Missing Groups vs. Streams with Zero Groups
 
-Nếu Stream tồn tại nhưng chưa có consumer group, `XINFO GROUPS key` có thể trả danh sách rỗng. Đây không phải là lỗi. Nếu key hoàn toàn không tồn tại hoặc sai kiểu, kết quả là lỗi Redis phù hợp; cần phân biệt với Stream rỗng nhưng đã được tạo.
+If a Stream exists with no consumer groups, `XINFO GROUPS key` returns an empty list. That is not an error. If the key does not exist at all or has the wrong type, Redis returns an error; distinguish that from an existing Stream with no groups yet.
 
-## 7. XINFO CONSUMERS: quan sát từng consumer trong một group
+## 7. XINFO CONSUMERS: Inspecting Individual Consumers in a Group
 
-### 7.1. Cú pháp
+### 7.1. Syntax
 
 ```redis
 XINFO CONSUMERS key group
 ```
 
-Ví dụ:
+Example:
 
 ```redis
 XINFO CONSUMERS demo:stream:xinfo:orders billing
 ```
 
-Lệnh quan sát các **consumer được ghi nhận** trong group `billing`. Một consumer thường xuất hiện trong metadata khi được tạo/tương tác qua các lệnh consumer-group liên quan.
+Inspects **registered consumers** inside group `billing`. A consumer appears in metadata when explicitly created or when it interacts via consumer-group commands.
 
-### 7.2. Ý nghĩa các trường consumer
+### 7.2. Meaning of Consumer Fields
 
-| Trường | Ý nghĩa | Cách diễn giải |
+| Field | Meaning | Interpretation |
 | --- | --- | --- |
-| `name` | Tên consumer trong group | Tên logic, không nhất thiết là process ID hay connection ID |
-| `pending` | Số entry PEL thuộc consumer đó | Số message chưa ACK đang được gắn với consumer |
-| `idle` | Số mili giây từ tương tác được Redis theo dõi gần đây với consumer | Không phải thời gian job đã xử lý và không phải health-check máy |
-| `inactive` | Số mili giây từ tương tác **thành công** gần đây, theo ngữ nghĩa Redis mới | Chỉ có trên phiên bản hỗ trợ; cần phân biệt với idle |
+| `name` | Consumer name in the group | Logical name, not necessarily a process ID or connection ID |
+| `pending` | PEL entries owned by that consumer | Un-ACKed messages assigned to this consumer |
+| `idle` | Milliseconds since last Redis-tracked interaction for this consumer | Not job runtime and not a machine health check |
+| `inactive` | Milliseconds since last **successful** interaction, per newer Redis semantics | Present only on supporting versions; distinguish from `idle` |
 
-**Thay đổi theo phiên bản Redis 7.2:** `idle` được xác định theo lần **tương tác gần nhất được thử thực hiện**, còn `inactive` phản ánh lần **tương tác thành công** gần nhất. Trước Redis 7.2, `idle` dùng ý nghĩa gần với thời gian từ lần tương tác thành công cuối. Vì thế, một ngưỡng cảnh báo `idle > 60000` có thể mang ý nghĩa khác khi nâng cấp phiên bản server.
+**Redis 7.2 version change:** `idle` reflects the time since the last **attempted interaction**, whereas `inactive` reflects the time since the last **successful interaction** (reading entries). Prior to Redis 7.2, `idle` acted more like time since the last successful interaction. Consequently, an alert like `idle > 60000` can behave differently after a server upgrade.
 
-Các giá trị này thường là **mili giây**, không phải giây. Không hiển thị `60000` như “60.000 giây”.
+These values are normally in **milliseconds**, not seconds. Never display `60000` as "60,000 seconds".
 
-### 7.3. Idle thấp không chắc worker đang xử lý được việc
+### 7.3. Low Idle Does Not Prove a Worker Is Making Progress
 
-Một worker có thể gọi lệnh consumer-group theo vòng lặp nhưng liên tục không nhận được message:
+A worker can poll in a loop without receiving any messages:
 
 ```text
 worker-a:
-  request XREADGROUP đều đặn
-  -> idle có thể thấp
-  -> nhưng không có công việc mới được nhận
+  calls XREADGROUP steadily
+  -> idle stays low
+  -> yet receives no new work
 ```
 
-Trong khi đó worker-b có thể đang xử lý một tác vụ rất lâu mà chưa gửi tương tác mới tới Redis:
+Meanwhile, `worker-b` may be running a long job without sending new Redis commands:
 
 ```text
 worker-b:
-  đang xử lý một job mất nhiều phút
-  -> idle tăng
-  -> nhưng process chưa chắc bị treo
+  processing a multi-minute job
+  -> idle grows
+  -> yet the process is not necessarily hung
 ```
 
-Vì vậy **không kết luận worker chết chỉ vì idle cao**. Cần đối chiếu heartbeat ứng dụng, telemetry của process, pending job, thời gian xử lý dự kiến và `XPENDING` trước khi chuyển giao message.
+Therefore **never conclude a worker died solely from high `idle`**. Cross-check application heartbeats, process telemetry, pending jobs, expected processing durations, and `XPENDING` before reassigning messages.
 
-### 7.4. Pending của consumer không đồng nghĩa lỗi
+### 7.4. Positive Consumer Pending Is Not Always an Error
 
-Một worker vừa nhận hai entry bằng `XREADGROUP` sẽ có `pending = 2` cho tới khi ACK. Nếu xử lý bình thường mất 3 giây, việc nhìn thấy pending dương trong thời gian ngắn là **bình thường**.
+A worker that just fetched two entries with `XREADGROUP` has `pending = 2` until it ACKs. If normal processing takes 3 seconds, briefly seeing positive pending counts is **completely normal**.
 
-Ngược lại, nếu pending không đổi trong hàng giờ, `idle`/`inactive` tăng và telemetry cho thấy worker không hoạt động, đó là dấu hiệu cần điều tra. Không tự động `XACK` để “dọn dashboard xanh” vì thao tác đó có thể làm mất khả năng retry của entry chưa xử lý.
+Conversely, if pending stays unchanged for hours while `idle`/`inactive` climb and app telemetry shows no activity, investigate. Never automatically run `XACK` just to "make dashboards green", as that strips retry tracking from unprocessed entries.
 
-### 7.5. Consumer name không phải máy khách TCP
+### 7.5. Consumer Names Are Not TCP Clients
 
-Hai khái niệm:
+Two distinct concepts:
 
-| Redis consumer-group consumer | Redis network client |
+| Redis Consumer-Group Consumer | Redis Network Client |
 | --- | --- |
-| Xem bằng `XINFO CONSUMERS key group` | Xem bằng `CLIENT LIST` hoặc công cụ giám sát kết nối |
-| Được đặt tên bởi ứng dụng, ví dụ `worker-a` | Một kết nối TCP/RESP với client ID, địa chỉ mạng... |
-| Có metadata PEL, idle, inactive | Có metadata kết nối, lệnh đang chạy, buffer... |
-| Có thể tồn tại trong group dù worker đã dừng | Kết nối có thể đóng khi process dừng |
-| Một process có thể tạo nhiều kết nối/consumer | Một tên consumer có thể được nhiều process sử dụng không đúng quy ước |
+| Inspected via `XINFO CONSUMERS key group` | Inspected via `CLIENT LIST` or connection monitoring |
+| Named by the application, e.g., `worker-a` | A TCP/RESP connection with client ID, IP address, etc. |
+| Holds PEL, `idle`, `inactive` metadata | Holds socket, active command, buffer metadata |
+| Can persist in the group after the worker stops | Connection closes when the process exits |
+| One process can use multiple connections/consumers | One consumer name could be misused by multiple processes |
 
-Không dùng `XINFO CONSUMERS` để đếm chính xác “bao nhiêu pod Kubernetes đang Ready”. Việc xác định liveness/readiness thuộc tầng orchestration và giám sát ứng dụng.
+Never use `XINFO CONSUMERS` to count "how many Kubernetes pods are Ready". Liveness and readiness belong to orchestration and application monitoring.
 
-## 8. Phân biệt các chỉ số quan trọng trong vận hành
+## 8. Distinguishing Key Operational Metrics
 
-| Chỉ số | Đơn vị | Phạm vi | Không nên hiểu là |
+| Metric | Unit | Scope | Must Not Be Mistaken For |
 | --- | --- | --- | --- |
-| `length` | Entry | Stream | Số việc chưa xử lý |
-| `groups` | Group | Stream | Số consumer sống |
-| `consumers` | Tên consumer | Group | Số kết nối TCP |
-| `pending` | Entry chưa ACK | Group/consumer | Số entry chưa từng được giao |
-| `lag` | Entry chưa giao (khi xác định được) | Group | Số pending; số sự kiện chưa xử lý thành công |
-| `last-delivered-id` | Stream ID | Group | ID cuối đã ACK |
-| `entries-read` | Bộ đếm logic | Group | Bảo đảm số lần xử lý nghiệp vụ thành công |
-| `idle` | Mili giây | Consumer | Thời gian CPU idle, hay chứng cứ worker đã chết |
-| `inactive` | Mili giây | Consumer | Health check tuyệt đối |
+| `length` | Entries | Stream | Unprocessed job count |
+| `groups` | Groups | Stream | Live consumer count |
+| `consumers` | Consumer names | Group | TCP connection count |
+| `pending` | Un-ACKed entries | Group / consumer | Entries never delivered |
+| `lag` | Undelivered entries (when known) | Group | Pending count; unfinished business events |
+| `last-delivered-id` | Stream ID | Group | Last ACKed ID |
+| `entries-read` | Logical counter | Group | Guarantee of successful business processing |
+| `idle` | Milliseconds | Consumer | CPU idle time, or proof worker died |
+| `inactive` | Milliseconds | Consumer | Absolute health check |
 
-### 8.1. Ví dụ ba trạng thái group
+### 8.1. Example of Three Group States
 
-Giả sử Stream giữ 100 entry; không có trim hoặc xóa làm lag không xác định.
+Suppose a Stream retains 100 entries with no trimming/deletion making lag undetermined:
 
-| Trạng thái | `lag` | `pending` | Diễn giải |
+| State | `lag` | `pending` | Interpretation |
 | --- | ---: | ---: | --- |
-| Consumer chưa nhận nhiều sự kiện | 80 | 0 | Nhiều entry chưa được giao |
-| Đã giao hết nhưng chưa ACK | 0 | 20 | Cần kiểm tra xử lý/ACK, không phải backlog chưa giao |
-| Đã giao và ACK hết | 0 | 0 | Group đã bắt kịp ở thời điểm quan sát, nhưng không chứng minh hệ thống bên ngoài nhất quán |
+| Consumers haven't pulled many events yet | 80 | 0 | Many undelivered entries |
+| All delivered yet un-ACKed | 0 | 20 | Check processing/ACKs, not undelivered backlog |
+| All delivered and ACKed | 0 | 0 | Group is caught up at observation time, though external consistency isn't proven |
 
-Các con số là **ví dụ lý thuyết**. Thực tế `lag` có thể không xác định và metrics thay đổi liên tục.
+These numbers are **theoretical illustrations**. In reality, `lag` can be null and metrics change continuously.
 
-### 8.2. Lag không phải chênh lệch hai Stream ID
+### 8.2. Lag Is Not the Numeric Difference of Two Stream IDs
 
-Đừng tính:
+Never compute:
 
 ```text
 lag = numeric(last-generated-id) - numeric(last-delivered-id)
 ```
 
-ID dạng `milliseconds-sequence` không biểu diễn số entry liên tiếp; mỗi phần tử có sequence/time khác nhau, còn deletion/trim tạo khoảng trống. Ví dụ giữa `1000-0` và `2000-0` có thể chỉ có **một** entry hoặc hàng nghìn entry.
+`milliseconds-sequence` IDs are not contiguous entry counters; time and sequences vary, and deletions/trims leave gaps. Between `1000-0` and `2000-0` there could be **one** entry or thousands.
 
-Nếu Redis báo `lag = null`, không thể thay bằng phép trừ ID đơn giản để có số liệu đúng.
+If Redis returns `lag = null`, simple ID subtraction cannot yield an accurate count.
 
-## 9. XPENDING: công cụ bổ sung khi XINFO phát hiện tồn đọng
+## 9. XPENDING: Complementary Tool When XINFO Reveals Backlog
 
-`XINFO GROUPS` trả **tổng pending**, `XINFO CONSUMERS` cho số pending từng consumer. Khi muốn biết **entry ID cụ thể** và thời gian chờ của chúng, dùng `XPENDING`.
+`XINFO GROUPS` reports **total pending**, and `XINFO CONSUMERS` gives per-consumer pending counts. To see **specific entry IDs** and how long they have waited, use `XPENDING`.
 
-### 9.1. Quan sát tổng quan PEL
+### 9.1. Summary PEL Inspection
 
 ```redis
 XPENDING demo:stream:xinfo:orders billing
 ```
 
-Đây là dạng tổng quan: số entry pending, ID nhỏ nhất/lớn nhất trong PEL và số pending theo consumer tùy phản hồi Redis.
+Summary output reports pending count, min/max IDs in the PEL, and pending counts per consumer depending on Redis formatting.
 
-### 9.2. Xem chi tiết có giới hạn
+### 9.2. Bounded Detailed Inspection
 
 ```redis
 XPENDING demo:stream:xinfo:orders billing - + 10
 ```
 
-Lệnh trả tối đa 10 entry pending, thường gồm:
+Returns up to 10 pending entries, typically showing:
 
 - Entry ID.
-- Consumer đang sở hữu pending entry.
-- Khoảng thời gian đã idle kể từ lần giao gần nhất (đơn vị mili giây).
-- Số lần entry được giao.
+- Consumer currently owning the pending entry.
+- Idle duration since last delivery (in milliseconds).
+- Delivery count.
 
-**Phân biệt hai kiểu idle:**
+**Distinguish the two idle types:**
 
-- `XINFO CONSUMERS idle` nói về **consumer**.
-- `XPENDING ... idle` nói về **một pending entry**.
+- `XINFO CONSUMERS` `idle` describes a **consumer**.
+- `XPENDING ...` `idle` describes **a single pending entry**.
 
-Một consumer có thể có `idle` thấp nhưng một message pending rất cũ nếu nó vẫn đọc/hoạt động nhưng chưa ACK được message đó.
+A consumer can have low `idle` while still holding one very old pending message if it keeps reading new entries while failing to ACK that one message.
 
-### 9.3. XCLAIM, XAUTOCLAIM và XACK dùng để xử lý, không phải đo lường
+### 9.3. XCLAIM, XAUTOCLAIM, and XACK Mutate State, Not Just Measure
 
-Khi đã xác minh một worker ngừng xử lý, ứng dụng có thể thiết kế quy trình chuyển quyền xử lý entry pending:
+Once a worker is confirmed dead or stuck, applications can transfer pending ownership:
 
-- `XCLAIM`: nhận lại những pending entry theo ID và điều kiện thời gian idle.
-- `XAUTOCLAIM` (Redis 6.2+): quét/claim pending theo cursor với giới hạn.
-- `XACK`: xác nhận entry hoàn tất theo group, đưa ID ra khỏi PEL.
+- `XCLAIM`: claim specific pending IDs past an idle threshold.
+- `XAUTOCLAIM` (Redis 6.2+): cursor-scan and claim pending entries with a limit.
+- `XACK`: acknowledge completion for a group, removing IDs from the PEL.
 
-Các lệnh này **thay đổi trạng thái**. Không nên gọi chỉ để “kiểm tra” nếu không có kế hoạch xử lý idempotent, retry, số lần thử tối đa và cơ chế chống hai worker cùng thực hiện side effect.
+These commands **mutate state**. Never invoke them merely to "inspect" without idempotent processing, retry limits, and protection against concurrent duplicate execution.
 
-## 10. Kịch bản chẩn đoán: group đang chậm
+## 10. Diagnostic Scenario: A Group Is Falling Behind
 
-Giả sử dịch vụ `shop` có Stream `prod:shop:orders:events`, group `billing` và hai consumer `billing-a`, `billing-b`.
+Suppose service `shop` runs Stream `prod:shop:orders:events`, group `billing`, and consumers `billing-a`, `billing-b`.
 
-### Bước 1. Kiểm tra Stream còn dữ liệu không
+### Step 1. Check Whether the Stream Still Has Data
 
 ```redis
 TYPE prod:shop:orders:events
 XINFO STREAM prod:shop:orders:events
 ```
 
-Xác định `length`, `first-entry`, `last-entry`, các ID và số group. Nếu key không tồn tại, cần điều tra producer, TTL, eviction hoặc thao tác xóa/trim thay vì suy rằng consumer đã xử lý hết.
+Check `length`, `first-entry`, `last-entry`, IDs, and group count. If the key is missing, investigate producers, TTL, eviction, or delete/trim jobs rather than assuming consumers finished everything.
 
-### Bước 2. Xem trạng thái group
+### Step 2. Inspect Group State
 
 ```redis
 XINFO GROUPS prod:shop:orders:events
 ```
 
-Quan sát `billing`:
+Examine `billing`:
 
-- `lag` tăng liên tục → có thể tốc độ producer lớn hơn tốc độ giao cho group, hoặc consumer không đang đọc.
-- `pending` tăng liên tục → entry được giao nhưng ACK không theo kịp.
-- `lag = null` → không đưa ra kết luận “không lag”; điều tra metadata tiến độ và retention.
-- `last-delivered-id` đứng yên → group có thể không nhận mới, nhưng kiểm tra xem có đang xử lý PEL cũ hay chủ động dừng.
+- `lag` climbing steadily → producer rate exceeds group delivery rate, or consumers stopped reading.
+- `pending` climbing steadily → entries delivered, yet ACKs are not keeping up.
+- `lag = null` → do not conclude "zero lag"; inspect progress metadata and retention.
+- `last-delivered-id` frozen → group isn't reading new items; verify if it's draining old PEL items or stopped intentionally.
 
-### Bước 3. Xem phân bố pending theo consumer
+### Step 3. Check Pending Distribution Across Consumers
 
 ```redis
 XINFO CONSUMERS prod:shop:orders:events billing
 ```
 
-Nếu một consumer có pending rất cao và `inactive` lớn, hãy kiểm tra log ứng dụng, tình trạng pod/VM, deadlock, timeout dịch vụ phụ thuộc và thời gian xử lý dự kiến.
+If one consumer has huge `pending` and rising `inactive`, inspect application logs, pod/VM health, deadlocks, downstream timeouts, and expected job durations.
 
-### Bước 4. Kiểm tra những message cụ thể
+### Step 4. Inspect Specific Messages
 
 ```redis
 XPENDING prod:shop:orders:events billing - + 10
 ```
 
-So sánh ID pending, thời gian idle, số lần giao. Sau đó có thể kiểm tra payload bằng `XRANGE` với khoảng ID **có giới hạn**, nếu việc truy cập nội dung được cho phép và entry chưa bị trim.
+Compare pending IDs, idle durations, and delivery counts. Then inspect payloads with **bounded** `XRANGE` if payload access is permitted and entries have not been trimmed.
 
-### Bước 5. Quyết định hướng xử lý
+### Step 5. Decide Remediation
 
-| Triệu chứng | Giả thuyết cần kiểm chứng | Hướng phản ứng |
+| Symptom | Hypothesis to Test | Action |
 | --- | --- | --- |
-| Lag lớn, pending gần 0 | Group đọc chậm/không có consumer, hoặc group vừa được tạo ở đầu log | Kiểm tra tiến trình đọc, blocking read, consumer allocation |
-| Lag gần 0, pending lớn | Đã giao nhưng chưa ACK; nghiệp vụ hoặc ACK lỗi | Kiểm tra worker, side effect, retry và lỗi XACK |
-| Một consumer pending cao và inactive tăng | Worker có thể dừng hoặc xử lý bị kẹt | Đối chiếu heartbeat rồi thiết kế claim có kiểm soát |
-| Lag không xác định | Cursor/trim/deletion làm Redis không tính được | Quan sát PEL, tốc độ, lịch sử thao tác group |
-| Length giảm mạnh sau trim | Retention đã loại nhiều entry | Kiểm tra consumer chậm và nguy cơ mất replay |
-| Group không xuất hiện | Chưa tạo group, sai key hoặc bị xóa | Kiểm tra cấu hình triển khai, không tự tạo group tại `$` nếu cần backlog |
+| High lag, near-zero pending | Group reading slowly/no consumers, or newly created at start of log | Check reader loops, blocking reads, consumer scaling |
+| Near-zero lag, high pending | Delivered yet un-ACKed; business or ACK failures | Check workers, side effects, retries, and `XACK` errors |
+| One consumer has high pending and rising `inactive` | Worker may have stopped or hung | Check heartbeats, then execute controlled claiming |
+| Undetermined lag | Cursor reset/trim/delete prevented Redis tracking | Watch PEL, rates, and group admin history |
+| Length dropped sharply after trim | Retention evicted many entries | Check slow consumers and replay loss risks |
+| Group missing | Not created yet, wrong key, or deleted | Check deployment config; do not recreate at `$` if backlog is needed |
 
-**Không thực hiện claim/ACK mù quáng.** Redis không thể tự biết công việc ngoài Redis đã hoàn tất hay chưa; ứng dụng phải quyết định dựa trên idempotency, giao dịch nghiệp vụ và chính sách retry.
+**Never claim or ACK blindly.** Redis cannot tell whether work outside Redis finished; the application must decide using idempotency, business transactions, and retry policies.
 
-## 11. Kết hợp XINFO với các lệnh quan sát khác
+## 11. Combining XINFO with Other Inspection Commands
 
-| Lệnh | Dùng khi | Độ sâu quan sát |
+| Command | When to Use | Inspection Depth |
 | --- | --- | --- |
-| `TYPE key` | Xác nhận key là Stream | Loại dữ liệu |
-| `XLEN key` | Cần số entry đang còn | Cardinality log |
-| `XINFO STREAM key` | Cần metadata đầu/cuối, ID, group, cấu trúc nội bộ | Stream |
-| `XINFO STREAM key FULL COUNT n` | Điều tra chi tiết entry/group/PEL giới hạn | Stream và nhóm |
-| `XINFO GROUPS key` | Đánh giá group lag/pending/tiến độ | Consumer group |
-| `XINFO CONSUMERS key group` | Xem tên consumer, pending, idle/inactive | Consumer |
-| `XPENDING key group` | Xem tổng số pending/biên ID, consumer | PEL |
-| `XPENDING key group - + n` | Xem pending entry cụ thể và tuổi | PEL chi tiết |
-| `XRANGE key start end COUNT n` | Xem payload theo dải ID | Entry |
-| `XREVRANGE key + - COUNT n` | Xem n entry mới nhất còn lưu | Entry |
-| `CLIENT LIST` | Xem kết nối Redis (khác consumer logic) | Network/client connection |
-| `INFO replication`, `INFO memory` | Kiểm tra ngữ cảnh server khi có lỗi dữ liệu/độ trễ | Server |
+| `TYPE key` | Confirm key is a Stream | Data type |
+| `XLEN key` | Need retained entry count | Log cardinality |
+| `XINFO STREAM key` | Need head/tail metadata, IDs, groups, internal structure | Stream |
+| `XINFO STREAM key FULL COUNT n` | Debug bounded entries/groups/PEL together | Stream and groups |
+| `XINFO GROUPS key` | Assess group lag/pending/progress | Consumer groups |
+| `XINFO CONSUMERS key group` | Inspect consumer names, pending, idle/inactive | Consumers |
+| `XPENDING key group` | View summary pending count/ID bounds, per consumer | PEL |
+| `XPENDING key group - + n` | View specific pending entries and ages | Detailed PEL |
+| `XRANGE key start end COUNT n` | Inspect payloads across an ID range | Entries |
+| `XREVRANGE key + - COUNT n` | Inspect newest n retained entries | Entries |
+| `CLIENT LIST` | Inspect Redis TCP clients (not logical consumers) | Network/client connections |
+| `INFO replication`, `INFO memory` | Check server context for data/latency issues | Server |
 
-Mỗi lệnh có giá thành khác nhau. `XINFO STREAM ... FULL COUNT 0` và `XRANGE key - +` trên Stream lớn có nguy cơ trả lượng dữ liệu khổng lồ; không dùng làm metric scrape theo chu kỳ.
+Each command has a different cost. `XINFO STREAM ... FULL COUNT 0` and `XRANGE key - +` on large Streams risk massive replies; never run them as frequent metric scrapes.
 
-## 12. XINFO và sự khác biệt phiên bản/giao thức
+## 12. XINFO and Version / Protocol Differences
 
-### 12.1. Cú pháp lệnh nên thuộc phần hợp đồng ổn định
+### 12.1. Commands Belonging to the Stable Contract
 
 ```redis
 XINFO HELP
@@ -565,17 +565,17 @@ XINFO GROUPS demo:stream:xinfo:orders
 XINFO CONSUMERS demo:stream:xinfo:orders billing
 ```
 
-`XINFO HELP` có thể dùng để xem các nhánh cú pháp server hỗ trợ. Không nên dùng một trường vừa được bổ sung ở Redis mới như thể có sẵn trên mọi deployment.
+Use `XINFO HELP` to see subcommands supported by a server. Never assume a newly introduced field in a recent Redis release exists across all deployments.
 
-### 12.2. Metadata qua RESP2 và RESP3
+### 12.2. Metadata Over RESP2 and RESP3
 
-Một phản hồi metadata có thể được hiển thị như:
+A metadata reply can look like:
 
 ```text
-RESP2 (mô hình minh họa):
+RESP2 (illustrative model):
 ["length", 4, "groups", 2, "last-generated-id", "179...-0", ...]
 
-RESP3 / client đã chuyển đổi (mô hình minh họa):
+RESP3 / converted client (illustrative model):
 {
   "length": 4,
   "groups": 2,
@@ -583,35 +583,35 @@ RESP3 / client đã chuyển đổi (mô hình minh họa):
 }
 ```
 
-Đây là **biểu diễn minh họa về cấu trúc**, không phải output chính xác cố định từ mọi client. Thư viện có thể tự chuyển danh sách cặp thành map, giữ mảng thô hoặc trả một object chuyên dụng.
+These are **structural illustrations**, not fixed literal output across every client. Libraries may convert key–value arrays into maps, leave raw lists, or return typed DTOs.
 
-Khi viết parser:
+When writing parsers:
 
-- Truy cập trường **theo tên**, không suy ra “giá trị thứ 5 luôn là lag”.
-- Chấp nhận field **không xuất hiện** trên server cũ.
-- Phân biệt số nguyên, chuỗi Stream ID, null và danh sách lồng nhau.
-- Không tự gán `0` khi `lag`/`entries-read` là null.
-- Test tích hợp với **phiên bản Redis và driver thực tế** của dịch vụ.
+- Look up fields **by name**, never assuming "the 5th element is always `lag`".
+- Tolerate fields **absent** on older servers.
+- Handle integers, Stream ID strings, nulls, and nested lists cleanly.
+- Never coerce null `lag`/`entries-read` to `0`.
+- Run integration tests against the service's **actual Redis version and driver**.
 
-### 12.3. Error cases
+### 12.3. Error Cases
 
-`XINFO STREAM key` thường báo lỗi nếu key không tồn tại; khác với `XLEN key` vốn trả `0` cho key không tồn tại. Với key có kiểu không phải Stream, lệnh có thể báo `WRONGTYPE` hoặc lỗi lệnh tương ứng.
+`XINFO STREAM key` normally returns an error if the key does not exist—unlike `XLEN key`, which returns `0` for nonexistent keys. For non-Stream keys, it returns `WRONGTYPE` or a matching command error.
 
-`XINFO CONSUMERS key group` yêu cầu group tồn tại; nếu group không có, Redis báo lỗi. Do đó, một hệ thống giám sát cần phân biệt:
+`XINFO CONSUMERS key group` requires the group to exist; if missing, Redis returns an error. Monitoring systems must distinguish:
 
-1. Key không tồn tại.
-2. Key có kiểu khác Stream.
-3. Stream tồn tại nhưng group chưa được tạo.
-4. Group tồn tại nhưng chưa ghi nhận consumer.
-5. Group có consumer nhưng các chỉ số tiến độ cần điều tra.
+1. Key does not exist.
+2. Key has a non-Stream type.
+3. Stream exists, yet the group has not been created.
+4. Group exists, yet no consumer is registered.
+5. Group has consumers whose progress metrics need investigation.
 
-Không gộp tất cả những trường hợp trên thành thông điệp “không có sự kiện”.
+Never collapse all five conditions into a generic "no events" message.
 
-## 13. Java: đọc XINFO qua Spring Data Redis
+## 13. Java: Reading XINFO via Spring Data Redis
 
-Trong dự án Java, có thể dùng client như Jedis hoặc Lettuce thông qua Spring Data Redis. Các phiên bản thư viện có API chuyên dụng để lấy thông tin Stream, nhưng tên class/kiểu trả về khác nhau. Ví dụ dưới đây dùng **lệnh Redis trực tiếp ở mức connection**, nhằm minh họa một cách gọi chung khi driver hỗ trợ `execute`.
+In Java projects, you can use Jedis or Lettuce via Spring Data Redis. Library versions provide specialized Stream info APIs, though class names and return types differ. The example below invokes **raw Redis commands at the connection level** to illustrate a portable pattern when the driver supports `execute`.
 
-Giả định dự án đã cấu hình `StringRedisTemplate`, Redis hỗ trợ `XINFO` và người dùng Redis có ACL đọc các key liên quan.
+Assumes Spring's `StringRedisTemplate` is configured, Redis supports `XINFO`, and the Redis ACL user has read access to relevant keys.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -663,7 +663,7 @@ public final class RedisStreamInspector {
 }
 ```
 
-Sử dụng trong môi trường thử nghiệm:
+Usage in a test environment:
 
 ```java
 RedisStreamInspector inspector = new RedisStreamInspector(stringRedisTemplate);
@@ -674,13 +674,13 @@ Object consumerInfo = inspector.consumers("demo:stream:xinfo:orders", "billing")
 Object details = inspector.streamFull("demo:stream:xinfo:orders", 3);
 ```
 
-`stringRedisTemplate` ở đây là bean hoặc biến do ứng dụng Spring cấp, không phải một chương trình `main` độc lập.
+Here `stringRedisTemplate` is a Spring-managed bean or variable, not a standalone `main` program.
 
-**Quan trọng:** `Object` được dùng có chủ đích. Phản hồi `XINFO` có thể là cấu trúc lồng nhau (danh sách, map, byte array, số nguyên) tùy phiên bản Redis, chế độ RESP và cách driver giải mã. Trong ứng dụng thật, cần chuyển phản hồi về **DTO có tên trường** sau khi kiểm thử loại dữ liệu thực tế, thay vì ép trực tiếp thành `Map<String, Long>`.
+**Important:** `Object` is intentional. `XINFO` replies can be nested structures (lists, maps, byte arrays, integers) depending on Redis version, RESP mode, and driver decoding. In production code, map replies into **named-field DTOs** after testing actual driver types rather than blindly casting to `Map<String, Long>`.
 
-### 13.1. DTO cho metrics nên phản ánh tính không xác định
+### 13.1. Metric DTOs Should Represent Unknown State
 
-Ví dụ một DTO quản lý trạng thái group:
+Example DTO for group status:
 
 ```java
 public record StreamGroupStatus(
@@ -689,15 +689,15 @@ public record StreamGroupStatus(
     long consumers,
     long pending,
     String lastDeliveredId,
-    Long lag,           // null khi Redis không xác định được
-    Long entriesRead,   // null khi không có hoặc không xác định được
+    Long lag,           // null when Redis cannot determine lag
+    Long entriesRead,   // null when absent or undetermined
     long observedAtEpochMillis
 ) {}
 ```
 
-Hai trường `lag` và `entriesRead` dùng `Long` (nullable), thay vì `long`, để biểu thị rõ trường hợp không có dữ liệu. Nếu parser nhận giá trị null, phải giữ nguyên **unknown**; không biến nó thành “đã xử lý hết”.
+Both `lag` and `entriesRead` use nullable `Long` instead of primitive `long` to represent missing data explicitly. When parsers receive null, keep it **unknown**; never report it as "all processed".
 
-Khi trả kết quả cho API, có thể kèm trạng thái:
+API responses can attach status:
 
 ```text
 group = billing
@@ -706,84 +706,84 @@ lag = unknown
 status = needs-investigation
 ```
 
-Trạng thái `needs-investigation` là **kết luận của hệ thống giám sát**, không phải giá trị Redis tự trả về.
+Status `needs-investigation` is a **monitoring-system conclusion**, not a value returned by Redis itself.
 
-### 13.2. Không dùng XINFO thay cho health check ứng dụng
+### 13.2. Do Not Replace Application Health Checks with XINFO
 
-Trên Java service, hãy đo thêm:
+On the Java service side, also measure:
 
-- Thời gian xử lý message và tỷ lệ ACK thành công/thất bại.
-- Số lỗi gọi downstream và số lần retry.
-- Thời điểm heartbeat gần nhất của worker.
-- Độ trễ nhận entry mới so với thời điểm phát event.
-- Số message xử lý trùng và số lỗi idempotency.
+- Message processing latency and `ACK` success/failure rates.
+- Downstream call errors and retry counts.
+- Last worker heartbeat timestamp.
+- End-to-end lag from event creation to read time.
+- Duplicate message counts and idempotency hits.
 
-Những dữ liệu này bổ sung cho `XINFO CONSUMERS` vì Redis không biết side effect trong database hoặc dịch vụ ngoài đã hoàn tất hay chưa.
+These complement `XINFO CONSUMERS`, because Redis has no visibility into whether external database or API side effects succeeded.
 
-## 14. Thiết kế dashboard và cảnh báo
+## 14. Designing Dashboards and Alerts
 
-### 14.1. Tần suất quan sát
+### 14.1. Polling Frequency
 
-`XINFO` có thể được gọi theo chu kỳ, nhưng phải cân nhắc số Stream, số group/consumer và tải Redis. Không đặt truy vấn `FULL` lớn vào đường xử lý HTTP nóng. Với hệ thống có hàng nghìn Stream/consumer, nên có collector có giới hạn concurrency, timeout và backoff khi Redis chậm.
+`XINFO` can be polled periodically, sized to Stream count, group/consumer count, and Redis load. Never put large `FULL` queries on hot HTTP paths. With thousands of Streams/consumers, run a collector with bounded concurrency, timeouts, and backoff if Redis slows down.
 
-Các metric gợi ý:
+Suggested metrics:
 
-| Metric | Nguồn | Hình thức theo dõi |
+| Metric | Source | How to Track |
 | --- | --- | --- |
-| Stream length | `XINFO STREAM length` hoặc `XLEN` | Đường biểu diễn entry còn giữ |
-| Số group | `XINFO STREAM groups` | Thay đổi cấu hình group |
-| Group pending | `XINFO GROUPS pending` | Backlog đã giao/chưa ACK |
-| Group lag | `XINFO GROUPS lag` | Backlog chưa giao; giữ trạng thái unknown nếu null |
-| Số consumer group | `XINFO GROUPS consumers` | Biến động tên consumer |
-| Pending theo consumer | `XINFO CONSUMERS pending` | Phân bố công việc |
-| Idle/inactive | `XINFO CONSUMERS` | Dấu hiệu hoạt động, kèm điều kiện ngữ cảnh |
-| Độ tuổi pending lớn nhất | `XPENDING` chi tiết | Nguy cơ xử lý treo |
-| Tốc độ ghi/ACK và tỷ lệ lỗi | Metrics ứng dụng | Đánh giá khả năng bắt kịp và hoàn tất |
+| Stream length | `XINFO STREAM length` or `XLEN` | Trend of retained entries |
+| Group count | `XINFO STREAM groups` | Group configuration changes |
+| Group pending | `XINFO GROUPS pending` | Delivered yet un-ACKed backlog |
+| Group lag | `XINFO GROUPS lag` | Undelivered backlog; preserve unknown state if null |
+| Group consumer count | `XINFO GROUPS consumers` | Consumer-name churn |
+| Pending per consumer | `XINFO CONSUMERS pending` | Work distribution |
+| Idle / inactive | `XINFO CONSUMERS` | Activity signal, evaluated with context |
+| Oldest pending age | Detailed `XPENDING` | Risk of stalled processing |
+| Write/ACK rates and error rate | Application metrics | Catch-up and completion health |
 
-### 14.2. Cảnh báo nên xét nhiều tín hiệu
+### 14.2. Alerts Should Correlate Multiple Signals
 
-Một cảnh báo có ích không nên chỉ dựa vào `pending > 0` hoặc `idle > 60000`. Ví dụ:
+Useful alerts should not fire solely on `pending > 0` or `idle > 60000`. For example:
 
 ```text
-Group "billing" cần điều tra khi:
-  pending tăng liên tục trong một khoảng thời gian đáng kể
-  AND nhiều entry có idle vượt ngưỡng xử lý dự kiến
-  AND telemetry ứng dụng cho thấy ACK hoặc throughput giảm
+Group "billing" needs investigation when:
+  pending grows steadily over a sustained window
+  AND multiple entries have idle exceeding expected processing time
+  AND app telemetry shows ACK or throughput dropping
 ```
 
-Ngưỡng cảnh báo phải được hiệu chỉnh theo workload, SLO và độ dài tác vụ. Một job hợp lệ chạy 20 phút không thể dùng cùng ngưỡng với job bình thường xử lý trong 50 mili giây.
+Alert thresholds must be calibrated per workload, SLO, and job duration. A valid 20-minute batch job cannot share the same threshold as a 50-millisecond handler.
 
-Nếu lag là null, collector nên ghi nhận `lag_known = false` (hoặc biểu diễn tương đương) thay vì xuất metric lag bằng 0. Điều này tránh dashboard báo “xanh” giả.
+When `lag` is null, collectors should record `lag_known = false` (or an equivalent indicator) instead of emitting `lag = 0`, preventing false "green" dashboards.
 
-### 14.3. Tránh cardinality quá cao trong hệ thống metrics
+### 14.3. Avoid High-Cardinality Labels in Metrics Systems
 
-Nếu xuất mỗi Stream ID hoặc mỗi message ID làm label metric, hệ thống quan sát có thể tạo hàng triệu time series. Nên giới hạn label theo service, tên group và partition được quản lý; khi cần điều tra ID cụ thể, dùng log/trace có kiểm soát thay vì đẩy tất cả ID vào nhãn metric.
+Exporting every Stream ID or message ID as a metric label creates millions of time series. Keep labels bounded to service, group name, and managed partitions; inspect individual IDs via controlled logs/traces rather than metric labels.
 
-## 15. Lỗi phổ biến khi diễn giải XINFO
+## 15. Common Mistakes When Interpreting XINFO
 
-| Nhầm lẫn | Hậu quả | Cách hiểu đúng |
+| Misconception | Consequence | Accurate Understanding |
 | --- | --- | --- |
-| `length` là số message chưa xử lý | Dashboard backlog sai | Length là entry còn lưu; xem thêm lag/pending |
-| `pending = 0` nghĩa group đã nhận hết | Có thể còn lag chưa giao | Quan sát `lag` và last-delivered-id |
-| `lag = 0` nghĩa mọi side effect hoàn tất | Có thể vẫn pending | Xem `pending` và ACK nghiệp vụ |
-| `lag = null` bị biến thành `0` | Bỏ qua tình trạng không xác định | Giữ unknown, điều tra trim/cursor |
-| `last-delivered-id` là last-ACK ID | Sai tiến độ xử lý | ID giao khác trạng thái ACK |
-| `consumers` là số worker đang sống | Báo nhầm capacity | Consumer là metadata logic |
-| `idle` là thời gian CPU idle | Kết luận worker bị treo sai | Đây là khoảng thời gian theo tương tác Redis |
-| `idle` không đổi ngữ nghĩa khi nâng Redis | Cảnh báo thay đổi bất ngờ | Redis 7.2 đổi ngữ nghĩa; có `inactive` |
-| Pending entry idle = consumer idle | Nhầm tuổi job với hoạt động worker | Dùng `XPENDING` cho tuổi entry |
-| `XACK` xóa entry log | Tưởng storage tự giải phóng | ACK gỡ PEL, retention xử lý riêng |
-| `XINFO STREAM FULL` an toàn ở mọi kích thước | Response lớn, độ trễ và lộ payload | Dùng COUNT nhỏ, không dùng COUNT 0 thường xuyên |
-| `XINFO CONSUMERS` trả rỗng là Stream rỗng | Nhầm consumer chưa khởi tạo với không có entry | Kiểm tra `XLEN`, group tồn tại và hoạt động đọc |
-| Dùng chênh lệch numeric Stream ID để tính lag | Kết quả sai do ID không liên tục | Dùng trường lag khi Redis xác định được |
-| Dùng dữ liệu XINFO replica coi như trạng thái mới nhất | Có thể trễ replication | Chọn nguồn đọc theo yêu cầu nhất quán |
-| Tin rằng XINFO có thể xác nhận đã giao dịch DB thành công | Sai trách nhiệm | Kết hợp idempotency và telemetry nghiệp vụ |
+| "`length` is unprocessed message count." | Wrong backlog dashboard | `length` is retained entries; inspect lag and pending too |
+| "`pending = 0` means the group received everything." | Undelivered lag may still be huge | Inspect `lag` and `last-delivered-id` |
+| "`lag = 0` means all side effects finished." | Pending work may remain | Inspect `pending` and business ACKs |
+| "`lag = null` coerced to `0`." | Masks unknown state | Preserve unknown; check trims/cursors |
+| "`last-delivered-id` is the last-ACKed ID." | Misreads completion progress | Delivery ID differs from ACK status |
+| "`consumers` is live worker count." | Misstates capacity | Consumer is logical metadata |
+| "`idle` is CPU idle time." | Falsely flags hung workers | It is time since tracked Redis interaction |
+| "`idle` semantics never change across Redis versions." | Alerts break unexpectedly | Redis 7.2 changed `idle` and added `inactive` |
+| "Pending entry idle = consumer idle." | Confuses job age with worker activity | Use `XPENDING` for entry age |
+| "`XACK` deletes log entries." | Assumes storage frees automatically | ACK clears PEL; retention handles cleanup separately |
+| "`XINFO STREAM FULL` is safe at any size." | Huge responses, latency, payload leaks | Use small `COUNT`; avoid routine `COUNT 0` |
+| "Empty `XINFO CONSUMERS` means Stream is empty." | Confuses uninitialized consumers with empty Stream | Check `XLEN`, group existence, and readers |
+| "Numeric difference of Stream IDs equals lag." | Wrong due to non-contiguous IDs | Use Redis's `lag` field when available |
+| "Replica `XINFO` always reflects latest state." | Replication lag | Read from primary when consistency matters |
+| "`XINFO` confirms DB transactions committed." | Wrong layer of responsibility | Combine idempotency and app telemetry |
 
-## 16. Thực hành Redis CLI có kết quả kỳ vọng
+## 16. Redis CLI Lab with Expected Results
 
-Chỉ thao tác trên key demo. Các ID `XADD` tự sinh **khác nhau giữa các lần chạy**; vì vậy hãy kiểm tra các chỉ số bất biến thay vì so sánh ID cứng.
+Operate only on demo keys. Auto-generated `XADD` IDs **differ on every run**; verify invariant metrics rather than exact hardcoded IDs.
 
-### Bài 1. XINFO STREAM trước và sau ghi
+### Exercise 1. XINFO STREAM Before and After Writes
 
 ```redis
 DEL demo:stream:xinfo:lab:basic
@@ -793,9 +793,9 @@ XINFO STREAM demo:stream:xinfo:lab:basic
 XLEN demo:stream:xinfo:lab:basic
 ```
 
-**Kỳ vọng:** `length = 2`, `XLEN = 2`; có `first-entry` và `last-entry` với ID tăng dần. Không dự đoán ID theo thời gian hiện tại.
+**Expected:** `length = 2`, `XLEN = 2`; `first-entry` and `last-entry` exist with ascending IDs. Do not predict exact wall-clock IDs.
 
-### Bài 2. Quan sát group chưa đọc
+### Exercise 2. Inspecting an Unread Group
 
 ```redis
 DEL demo:stream:xinfo:lab:group
@@ -806,9 +806,9 @@ XGROUP CREATE demo:stream:xinfo:lab:group lab-group 0
 XINFO GROUPS demo:stream:xinfo:lab:group
 ```
 
-**Kỳ vọng:** group `lab-group` có `pending = 0` và chưa được giao ba entry. Trên Redis hỗ trợ tính lag ở tình huống này, `lag` thường bằng **3**; trên phiên bản không hỗ trợ, trường có thể không xuất hiện.
+**Expected:** `lab-group` has `pending = 0` and three undelivered entries. On Redis versions computing lag here, `lag` is **3**; on older versions, the field is absent.
 
-### Bài 3. Giao hai entry và quan sát pending
+### Exercise 3. Deliver Two Entries and Inspect Pending
 
 ```redis
 XREADGROUP GROUP lab-group worker-a COUNT 2 STREAMS demo:stream:xinfo:lab:group >
@@ -817,17 +817,17 @@ XINFO CONSUMERS demo:stream:xinfo:lab:group lab-group
 XPENDING demo:stream:xinfo:lab:group lab-group
 ```
 
-**Kỳ vọng:** hai entry đã giao, group có `pending = 2`, consumer `worker-a` có `pending = 2`. Nếu lag được Redis xác định, còn khoảng **1** entry chưa giao. Lưu lại ID thực tế của entry đầu tiên.
+**Expected:** two entries delivered, group has `pending = 2`, consumer `worker-a` has `pending = 2`. If Redis determines `lag`, roughly **1** entry remains undelivered. Save the actual ID of the first entry.
 
-### Bài 4. ACK một entry và đối chiếu metric
+### Exercise 4. ACK One Entry and Reconcile Metrics
 
-Thay `<id-entry-dau>` bằng ID thực tế do `XREADGROUP` ở Bài 3 trả về:
+Replace `<first-entry-id>` with the real ID returned by `XREADGROUP` in Exercise 3:
 
 ```text
-XACK demo:stream:xinfo:lab:group lab-group <id-entry-dau>
+XACK demo:stream:xinfo:lab:group lab-group <first-entry-id>
 ```
 
-Sau khi chạy lệnh đã thay ID:
+After running with the substituted ID:
 
 ```redis
 XINFO GROUPS demo:stream:xinfo:lab:group
@@ -835,9 +835,9 @@ XINFO CONSUMERS demo:stream:xinfo:lab:group lab-group
 XLEN demo:stream:xinfo:lab:group
 ```
 
-**Kỳ vọng:** `pending` từ 2 giảm xuống **1**; `XLEN` vẫn **3** vì ACK không xóa entry. Lag chưa giao không thay đổi chỉ vì ACK.
+**Expected:** `pending` drops from 2 to **1**; `XLEN` stays **3** because ACK does not delete entries. Undelivered `lag` does not change from ACKing alone.
 
-### Bài 5. Tạo consumer thứ hai
+### Exercise 5. Create a Second Consumer
 
 ```redis
 XREADGROUP GROUP lab-group worker-b COUNT 1 STREAMS demo:stream:xinfo:lab:group >
@@ -845,37 +845,37 @@ XINFO GROUPS demo:stream:xinfo:lab:group
 XINFO CONSUMERS demo:stream:xinfo:lab:group lab-group
 ```
 
-**Kỳ vọng:** group ghi nhận **hai tên consumer** là `worker-a` và `worker-b`. Nếu chưa ACK thêm, group pending là **2**: một entry còn lại ở `worker-a` và một entry mới ở `worker-b`. Lag có thể về 0 nếu ba entry đã được giao hết.
+**Expected:** group records **two consumer names**, `worker-a` and `worker-b`. Without further ACKs, group pending is **2**: one left on `worker-a` and the newly delivered one on `worker-b`. `lag` drops to `0` once all three entries are delivered.
 
-### Bài 6. FULL có giới hạn
+### Exercise 6. Bounded FULL
 
 ```redis
 XINFO STREAM demo:stream:xinfo:lab:group FULL COUNT 2
 ```
 
-**Kỳ vọng:** dữ liệu mở rộng bao gồm metadata Stream/group và một phần entry/pending theo COUNT; cấu trúc chi tiết phụ thuộc phiên bản Redis và RESP. Tránh đổi thành `COUNT 0` trên Stream có dữ liệu thật lớn.
+**Expected:** expanded output shows Stream/group metadata and partial entries/pending capped by `COUNT`; exact layout depends on Redis version and RESP. Avoid changing to `COUNT 0` on truly large Streams.
 
-### Bài 7. Group tạo ở cuối
+### Exercise 7. Group Created at the End
 
 ```redis
 XGROUP CREATE demo:stream:xinfo:lab:group future-only $
 XINFO GROUPS demo:stream:xinfo:lab:group
 ```
 
-**Kỳ vọng:** group `future-only` bắt đầu ở cuối Stream đang có, không tự nhận backlog cũ qua `XREADGROUP ... >`. Số pending ban đầu bằng 0. Phân tích vì sao cùng có pending 0 nhưng không thể kết luận group `future-only` tương đương `lab-group`.
+**Expected:** `future-only` starts at the end of the existing Stream and does not pull old backlog via `XREADGROUP ... >`. Initial `pending` is 0. Analyze why having `pending = 0` on both `future-only` and a caught-up `lab-group` does not mean they are in equivalent states.
 
-### Bài 8. Xử lý group/key không tồn tại
+### Exercise 8. Handling Nonexistent Groups or Keys
 
 ```redis
 XINFO STREAM demo:stream:xinfo:lab:not-exist
 XINFO CONSUMERS demo:stream:xinfo:lab:group missing-group
 ```
 
-**Kỳ vọng:** Redis báo lỗi thích hợp cho key hoặc group không tồn tại. Không diễn giải lỗi thành `pending = 0`.
+**Expected:** Redis returns appropriate errors for missing keys or groups. Never interpret errors as `pending = 0`.
 
-### Bài 9. So sánh metadata với entry còn lưu
+### Exercise 9. Comparing Metadata with Retained Entries
 
-Tạo Stream riêng để tránh ảnh hưởng bài lab group:
+Create a separate Stream to avoid disturbing the group lab:
 
 ```redis
 DEL demo:stream:xinfo:lab:trim
@@ -887,11 +887,11 @@ XINFO STREAM demo:stream:xinfo:lab:trim
 XRANGE demo:stream:xinfo:lab:trim - +
 ```
 
-**Kỳ vọng:** Stream chỉ còn một entry sau trim chính xác. `length` là **1**; trên phiên bản hỗ trợ, `entries-added` có thể vẫn phản ánh tổng số entry từng được thêm vào Stream. `last-generated-id` không phải phép đếm entry còn lại.
+**Expected:** only one entry remains after exact trimming. `length` is **1**; on supported versions, `entries-added` still reflects total entries ever added. `last-generated-id` is not a count of remaining entries.
 
-## 17. Bài tập tình huống: vận hành nhóm xử lý thanh toán
+## 17. Case Study: Operating a Payment Processing Group
 
-Một nền tảng thương mại điện tử có:
+An e-commerce platform has:
 
 ```text
 Stream key: prod:shop:orders:events
@@ -899,51 +899,51 @@ Group:      payment-workers
 Consumers:  pay-01, pay-02, pay-03
 ```
 
-Dashboard thu được một snapshot minh họa:
+The dashboard shows an illustrative snapshot:
 
-| Thước đo | Giá trị |
+| Metric | Value |
 | --- | ---: |
-| Stream length | 50.000 |
+| Stream length | 50,000 |
 | Group consumers | 3 |
-| Group pending | 2.500 |
+| Group pending | 2,500 |
 | Group lag | 0 |
-| `pay-01 pending` | 2.300 |
+| `pay-01 pending` | 2,300 |
 | `pay-02 pending` | 100 |
 | `pay-03 pending` | 100 |
 
-**Phân tích:** Group đã được giao các entry mới nhất theo trạng thái mà Redis tính được (`lag = 0`), nhưng vẫn còn **2.500 entry đã giao chưa ACK**. Pending dồn vào `pay-01` cho thấy cần điều tra phân phối công việc và khả năng xử lý của consumer này. Không thể kết luận chỉ từ các con số rằng `pay-01` đã chết hay toàn bộ 2.300 message đã thất bại.
+**Analysis:** the group has delivered all latest entries according to Redis (`lag = 0`), yet **2,500 delivered entries remain un-ACKed**. Heavy skew on `pay-01` points to investigating that consumer's work distribution and processing health. From these numbers alone, you cannot conclude `pay-01` is dead or that all 2,300 messages failed.
 
-Quy trình chẩn đoán đề xuất:
+Recommended diagnostic steps:
 
-1. Gọi `XINFO CONSUMERS prod:shop:orders:events payment-workers` để xem `pending`, `idle`, `inactive` theo consumer.
-2. Gọi `XPENDING prod:shop:orders:events payment-workers - + 10` và có thể lọc theo consumer để xem tuổi pending.
-3. Đối chiếu heartbeat/process health của `pay-01` và tỷ lệ ACK trong ứng dụng.
-4. Nếu xác định worker đã ngừng và job có thể xử lý lại, áp dụng cơ chế claim/retry đã được thiết kế, không tự ACK hàng loạt.
-5. Xem xét retention: payload của pending entry có còn trong log không? Nếu Stream trim quá mạnh, việc retry có thể gặp entry không còn payload.
+1. Call `XINFO CONSUMERS prod:shop:orders:events payment-workers` to check `pending`, `idle`, and `inactive` per consumer.
+2. Call `XPENDING prod:shop:orders:events payment-workers - + 10` (optionally filtering by consumer) to inspect pending ages.
+3. Cross-reference `pay-01`'s heartbeats/process health and application ACK rate.
+4. If confirmed dead and jobs are safe to retry, apply your designed claim/retry workflow rather than bulk ACKing.
+5. Check retention: do payloads for those pending entries still exist in the log? If trimmed too aggressively, retries can hit missing payloads.
 
-### Câu hỏi mở rộng
+### Follow-Up Questions
 
-- Nếu ngày hôm sau `lag = null`, có nên hiển thị `0` không? Vì sao?
-- Nếu `pending = 0` nhưng `lag = 8.000`, vấn đề khác gì snapshot trên?
-- Nếu một consumer có `idle` thấp nhưng `pending` rất lớn, những kịch bản nào có thể giải thích?
-- Khi nâng Redis từ bản cũ lên 7.2+, cách giải thích trường `idle` thay đổi thế nào?
-- Nếu group đã ACK hết nhưng `length` vẫn 50.000, Redis có tự xóa các entry đó không?
+- If `lag = null` the next day, should the dashboard show `0`? Why or why not?
+- If `pending = 0` yet `lag = 8,000`, how does the problem differ from the snapshot above?
+- If a consumer shows low `idle` yet huge `pending`, what scenarios could explain it?
+- When upgrading Redis from an older version to 7.2+, how does the interpretation of `idle` change?
+- If the group ACKed everything while `length` stays 50,000, does Redis delete those entries automatically?
 
-## 18. Checklist trước khi đưa XINFO vào vận hành
+## 18. Checklist Before Using XINFO in Production
 
-1. **Xác định đúng phạm vi:** Stream metadata, group metadata hay consumer metadata?
-2. **Không đánh đồng chỉ số:** `length`, `lag`, `pending` và `last-delivered-id` mô tả những trạng thái khác nhau.
-3. **Xử lý unknown:** `lag` hoặc `entries-read` có thể vắng mặt/null; không biến thành 0.
-4. **Kiểm tra phiên bản:** Redis 7.0 bổ sung lag/entries-read; Redis 7.2 thay đổi ý nghĩa idle và có inactive.
-5. **Phân biệt consumer logic và network client:** `XINFO CONSUMERS` không thay `CLIENT LIST` hoặc health check.
-6. **Đọc có giới hạn:** tránh `FULL COUNT 0` và `XRANGE - +` trên Stream lớn.
-7. **Bảo vệ payload:** `first-entry`, `last-entry` và chế độ FULL có thể đưa thông tin nhạy cảm ra log.
-8. **Quan sát PEL chi tiết khi cần:** `XPENDING` giúp tìm ID/tuổi pending, không chỉ số tổng.
-9. **Không tự ACK/claim khi chỉ điều tra:** thao tác khắc phục cần idempotency và chính sách retry rõ.
-10. **Nhớ retention:** ACK không xóa log; trim có thể làm pending mất payload.
-11. **Đối chiếu telemetry ứng dụng:** Redis không biết kết quả side effect ở database/API bên ngoài.
-12. **Thiết kế dashboard đúng:** có trạng thái unknown, ngưỡng theo SLO, không tạo label theo từng Stream ID.
-13. **Kiểm soát quyền:** dùng Redis ACL, namespace và phân quyền theo môi trường; không cho phép đọc metadata/payload nhạy cảm tùy tiện.
-14. **Xác thực readback từ Java:** parser cần hỗ trợ RESP2/RESP3, field mới và dữ liệu null theo driver cụ thể.
+1. **Identify the right scope:** Stream metadata, group metadata, or consumer metadata?
+2. **Never conflate metrics:** `length`, `lag`, `pending`, and `last-delivered-id` describe distinct states.
+3. **Handle unknown values:** `lag` and `entries-read` can be absent/null; never turn them into `0`.
+4. **Verify version behavior:** Redis 7.0 added `lag`/`entries-read`; Redis 7.2 changed `idle` semantics and added `inactive`.
+5. **Separate logical consumers from network clients:** `XINFO CONSUMERS` does not replace `CLIENT LIST` or health checks.
+6. **Keep reads bounded:** avoid `FULL COUNT 0` and `XRANGE - +` on large Streams.
+7. **Protect payloads:** `first-entry`, `last-entry`, and `FULL` can leak sensitive contents into logs.
+8. **Use `XPENDING` for details:** inspect specific IDs and ages rather than only totals.
+9. **Never ACK/claim just while investigating:** mutations need idempotency and clear retry rules.
+10. **Remember retention:** ACKs do not delete logs; trimming can strip payloads from pending entries.
+11. **Correlate application telemetry:** Redis cannot see database/API outcomes outside Redis.
+12. **Design dashboards properly:** preserve unknown state, tune alerts to SLOs, avoid per-Stream-ID metric labels.
+13. **Restrict access:** use Redis ACLs, namespaces, and per-environment privileges; disallow arbitrary reads of sensitive metadata/payloads.
+14. **Validate Java parsing:** ensure parsers handle RESP2/RESP3, new fields, and nulls for your exact driver.
 
-**Kết luận:** `XINFO STREAM` giúp nhìn **log**, `XINFO GROUPS` giúp nhìn **tiến độ giao và pending của group**, còn `XINFO CONSUMERS` giúp nhìn **metadata của từng consumer logic**. Kết hợp chúng với `XPENDING`, trạng thái ứng dụng và chính sách retention cho phép chẩn đoán Redis Streams đúng trọng tâm, tránh những kết luận sai như “lag bằng 0 là đã xử lý xong” hoặc “idle cao nghĩa là worker chết”. Đây là nền tảng quan sát cần thiết trước khi tối ưu và vận hành pipeline sự kiện Redis trong hệ thống Java.
+**Conclusion:** `XINFO STREAM` inspects **the log**, `XINFO GROUPS` inspects **group delivery progress and pending counts**, and `XINFO CONSUMERS` inspects **per-consumer metadata**. Combining them with `XPENDING`, application telemetry, and retention policies enables accurate Redis Streams diagnostics while avoiding false assumptions like "lag 0 means all done" or "high idle means worker crashed". This observational foundation is essential before tuning and operating Redis event pipelines in Java systems.

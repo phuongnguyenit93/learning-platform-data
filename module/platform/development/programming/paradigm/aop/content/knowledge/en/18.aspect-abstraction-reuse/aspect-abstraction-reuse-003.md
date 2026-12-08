@@ -1,70 +1,70 @@
-# Kế thừa aspect khi mô hình ngôn ngữ cho phép trong Aspect/AOP
+# Aspect Inheritance When Supported by the Language Model in Aspect/AOP
 
-Trong lập trình hướng khía cạnh (**Aspect-Oriented Programming — AOP**), aspect đóng gói những mối quan tâm cắt ngang (*cross-cutting concerns*) bằng **pointcut**, **advice** và đôi khi có trạng thái hoặc thành phần hỗ trợ. Khi nhiều aspect làm những việc gần giống nhau — cùng ghi trace, cùng đo thời gian, cùng áp một quy tắc kiểm tra nhưng lên các nhóm join point khác nhau — việc sao chép toàn bộ pointcut và advice vào từng aspect dễ tạo lỗi bảo trì.
+In **Aspect-Oriented Programming (AOP)**, aspects encapsulate *cross-cutting concerns* using **pointcuts**, **advice**, and sometimes state or supporting members. When multiple aspects perform nearly identical tasks — recording the same traces, measuring timing the same way, enforcing the same check across different groups of join points — copying the full pointcut and advice into every aspect easily introduces maintenance bugs.
 
-Một số **ngôn ngữ và mô hình AOP** cho phép **kế thừa aspect** (*aspect inheritance*), nhất là thông qua **abstract aspect** làm lớp cơ sở và những concrete aspect chuyên biệt hóa. Trong mô hình như vậy, phần cha có thể định nghĩa các hành vi dùng chung và những điểm mở rộng; phần con cung cấp pointcut hoặc phương thức hỗ trợ cụ thể.
+Some **AOP languages and models** allow **aspect inheritance**, particularly through an **abstract aspect** as a base and concrete aspects as specializations. In such models, the parent can define shared behaviors and extension points, while children supply concrete pointcuts or supporting methods.
 
-Tuy nhiên, **không phải hệ AOP nào cũng cho phép kế thừa aspect**. Có công nghệ chỉ hỗ trợ interceptor qua proxy, có công nghệ dùng cấu hình hoặc annotation, có công nghệ hỗ trợ mã khai báo aspect riêng, và có những ràng buộc đặc biệt: class nào được phép làm cha, aspect nào được phép bị kế thừa, kiểu pointcut nào là abstract, cách advice được truyền xuống, cách instance được tạo và các quy tắc precedence.
+However, **not every AOP system allows aspect inheritance**. Some technologies support only proxy-based interceptors, some use configuration or annotations, and some support dedicated aspect source declarations with specific constraints: which classes may serve as parents, which aspects may be inherited from, which pointcuts can be abstract, how advice is passed down, how instances are created, and precedence rules.
 
-Điểm then chốt của bài: **kế thừa dùng để tái sử dụng và chuyên biệt hóa một hợp đồng AOP rõ ràng, không phải cách tự động hoán đổi advice hoặc kết hợp mọi aspect thành một cây kế thừa**. Cần phân biệt **thừa kế hành vi**, **chọn join point**, **vòng đời instance** và **thứ tự nhiều aspect chạy tại cùng điểm**.
+The key takeaway of this article: **inheritance is for reusing and specializing an explicit AOP contract, not a way to automatically swap advice or merge every aspect into one inheritance hierarchy**. You must distinguish **behavior inheritance**, **join-point selection**, **instance lifecycle**, and **the order of multiple aspects running at the same point**.
 
-Bài tập trung vào **Aspect/AOP cơ bản và nâng cao nói chung**. Phần cú pháp AspectJ được chú thích như một ví dụ riêng cho ngôn ngữ có hỗ trợ; phần Java 17 chạy được bằng JDK thuần mô phỏng ý tưởng **abstract base policy + concrete specializations** qua chuỗi interceptor, không tuyên bố JDK proxy là một bộ aspect weaver đầy đủ.
+This article focuses on **general basic and advanced Aspect/AOP**. AspectJ syntax sections are noted as a specific example of a supporting language; the runnable plain-JDK Java 17 demo simulates the idea of **abstract base policy + concrete specializations** via an interceptor chain, without claiming that JDK proxies are a complete aspect weaver.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài, bạn có thể:
+After this article, you will be able to:
 
-1. Giải thích vì sao người ta trừu tượng hóa những hành vi cắt ngang giống nhau thay vì sao chép nhiều aspect.
-2. Phân biệt **abstract aspect**, **concrete aspect**, **abstract pointcut**, advice được định nghĩa ở cha và method hỗ trợ có thể override.
-3. Hiểu kế thừa aspect **phụ thuộc khả năng của mô hình ngôn ngữ**; không coi mọi bộ AOP là một hệ kế thừa giống Java class.
-4. Xác định những phần nên cố định ở cha và những phần nên để con chuyên biệt hóa: tập join point, định dạng nhãn, chính sách lỗi, lựa chọn trạng thái.
-5. Phân biệt **kế thừa declaration** với **advice precedence** và quan hệ lồng nhau của around advice.
-6. Đánh giá **kế thừa và chính sách tạo aspect instance** theo singleton/per-target/per-flow khi công nghệ hỗ trợ.
-7. Nhận diện những giới hạn của `private`/`protected`, module/package, abstract contract, constructor và trạng thái mutable.
-8. So sánh inheritance với **composition, delegation, helper service, named pointcut và reusable interceptor**.
-9. Biên dịch, chạy và giải thích ví dụ Java 17 với một abstract interceptor cùng hai concrete specializations, giá trị trả về và ngoại lệ được bảo toàn.
-10. Thiết kế kiểm thử tránh duplicate advice, pointcut chọn sai, proxy bypass, precedence không rõ và coupling giữa aspect cha–con.
+1. Explain why similar cross-cutting behaviors are abstracted rather than copied across multiple aspects.
+2. Distinguish **abstract aspect**, **concrete aspect**, **abstract pointcut**, parent-defined advice, and overridable supporting methods.
+3. Understand that aspect inheritance **depends on language-model capabilities**; do not treat every AOP system as a Java-class-like inheritance hierarchy.
+4. Identify what should stay fixed in the parent vs. specialized in children: join-point sets, label formatting, error policies, state choices.
+5. Distinguish **declaration inheritance** from **advice precedence** and around advice nesting.
+6. Evaluate **inheritance and aspect instance creation policies** such as singleton/per-target/per-flow when supported.
+7. Recognize limitations around `private`/`protected`, modules/packages, abstract contracts, constructors, and mutable state.
+8. Compare inheritance with **composition, delegation, helper services, named pointcuts, and reusable interceptors**.
+9. Compile, run, and explain a Java 17 example with an abstract interceptor and two concrete specializations where return values and exceptions are preserved.
+10. Design tests avoiding duplicate advice, mis-selected pointcuts, proxy bypasses, unclear precedence, and parent–child aspect coupling.
 
-## 2. Những khái niệm phải tách riêng
+## 2. Concepts to keep separate
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Aspect definition** | Khai báo mối quan tâm cắt ngang | `TracingAspect` |
-| **Abstract aspect** | Bản thiết kế chưa cụ thể hóa hoàn toàn, không dùng trực tiếp như concrete instance theo mô hình hỗ trợ | `BaseTracing` |
-| **Concrete aspect** | Một aspect có đủ thông tin để được áp dụng/khởi tạo theo chính sách của công nghệ | `OrderTracing` |
-| **Abstract pointcut** | Hợp đồng chọn join point còn chờ phần con cung cấp điều kiện | “Nhóm operation nào phải trace?” |
-| **Concrete pointcut** | Điều kiện chọn join point thực tế | “Execution của `OrderService.place(..)`” |
-| **Advice** | Hành vi before/after/around gắn với điểm phù hợp | Ghi start, ghi result, giữ exception |
-| **Support method/field** | Phần code và state hỗ trợ advice | Formatter, counter |
-| **Instantiation policy** | Quy định số aspect instance và phạm vi mỗi instance | Shared hoặc per-flow nếu hỗ trợ |
-| **Advice precedence** | Thứ tự tương đối của nhiều advice/aspect tại một join point | Auth bao ngoài Trace |
-| **Structural introduction** | Bổ sung member/quan hệ type nếu công nghệ hỗ trợ | Inter-type method |
-| **Composition/delegation** | Dùng một đối tượng/cơ chế khác để chia sẻ hành vi | `AuditSink` hoặc `Policy` |
+| **Aspect definition** | Declares a cross-cutting concern | `TracingAspect` |
+| **Abstract aspect** | Partially specified blueprint, not used directly as a concrete instance in supporting models | `BaseTracing` |
+| **Concrete aspect** | An aspect with sufficient detail to be applied/instantiated per technology policy | `OrderTracing` |
+| **Abstract pointcut** | Join-point selection contract awaiting a condition from a child | “Which operations must be traced?” |
+| **Concrete pointcut** | Actual join-point selection condition | “Execution of `OrderService.place(..)`” |
+| **Advice** | Before/after/around behavior attached to matched points | Log start, log result, preserve exception |
+| **Support method/field** | Code and state supporting advice | Formatter, counter |
+| **Instantiation policy** | Specifies aspect instance count and scope per instance | Shared or per-flow if supported |
+| **Advice precedence** | Relative ordering of multiple advice/aspects at one join point | Auth wrapping outside Trace |
+| **Structural introduction** | Adding members/type relationships if supported | Inter-type method |
+| **Composition/delegation** | Using another object/mechanism to share behavior | `AuditSink` or `Policy` |
 
-**Kế thừa aspect không đồng nghĩa việc target class được kế thừa**. Ví dụ `OrderTracing extends BaseTracing` mô tả quan hệ giữa **hai định nghĩa aspect**, chứ không làm `OrderService` kế thừa `BaseTracing`.
+**Aspect inheritance does not mean target class inheritance.** For example, `OrderTracing extends BaseTracing` describes a relationship between **two aspect definitions**, not making `OrderService` extend `BaseTracing`.
 
-Và **kế thừa aspect không phải kế thừa giao diện API của đối tượng đích**. Một aspect áp dụng advice ở execution của `order.place()` không tự làm `Order` có thêm method hay field; khả năng sửa cấu trúc là một cơ chế khác.
+Nor is **aspect inheritance equivalent to inheriting the target object's API**. An aspect applying advice on `order.place()` execution does not give `Order` new methods or fields; structural modification is a separate mechanism.
 
-## 3. Vì sao cần trừu tượng hóa aspect?
+## 3. Why abstract an aspect?
 
-Giả sử có ba nghiệp vụ:
+Suppose there are three business operations:
 
 ```text
-OrderService.place()    -> cần tracing
-InvoiceService.create() -> cần tracing
-ShippingService.send()  -> cần tracing
+OrderService.place()    -> needs tracing
+InvoiceService.create() -> needs tracing
+ShippingService.send()  -> needs tracing
 ```
 
-Nếu mỗi aspect viết lại phần ghi trước/sau và xử lý lỗi, chúng dễ khác nhau vô ý:
+If each aspect rewrites before/after logging and error handling, they can easily diverge accidentally:
 
-- Nhóm A log thời gian cả nhánh throw, nhóm B chỉ log sau return.
-- Nhóm C bắt `Exception` rồi trả fallback, gây thay đổi hợp đồng nghiệp vụ.
-- Nhãn log của từng nhóm không nhất quán.
-- Một aspect giữ đối số trong field singleton còn những aspect khác dùng biến cục bộ.
-- Khi đổi phương thức đặt correlation ID hoặc che dữ liệu nhạy cảm, phải sửa nhiều nơi.
-- Một nhóm retry nhầm khi logging thất bại.
+- Group A logs duration on throw paths too; Group B logs only after return.
+- Group C catches `Exception` and returns a fallback, altering the business contract.
+- Log labels across groups are inconsistent.
+- One aspect stores arguments in a singleton field while others use local variables.
+- When changing how correlation IDs are set or sensitive data is masked, many places need edits.
+- One group retries by mistake when logging fails.
 
-Một **base abstraction** có thể chịu trách nhiệm cho bất biến chung:
+A **base abstraction** can own the shared invariants:
 
 ```text
 on selected join point:
@@ -80,17 +80,17 @@ on selected join point:
         release local observation state
 ```
 
-Các concrete aspects chỉ xác định **những join point nào thuộc phạm vi** hoặc **nhãn/policy nào phù hợp**. Như vậy tránh nhân bản khung điều khiển vốn khó bảo trì.
+Concrete aspects specify only **which join points are in scope** or **which labels/policies apply**. This avoids duplicating fragile control skeletons.
 
-### 3.1. Trừu tượng hóa không phải gom mọi chính sách vào một cha
+### 3.1. Abstraction does not mean cramming every policy into one parent
 
-Một base aspect làm cả xác thực, cache, retry, transaction và audit có thể trở thành một “siêu aspect” với nhiều flag tùy chỉnh. Khi đó các concrete aspects bị kéo vào những phụ thuộc và thứ tự phức tạp, thậm chí một subclass vô tình vô hiệu kiểm tra bắt buộc.
+A base aspect handling auth, caching, retry, transactions, and audit can turn into a “super aspect” full of toggle flags. Concrete aspects then get dragged into complex dependencies and orderings, or a subclass accidentally disables a mandatory check.
 
-Chỉ gom các phần thực sự có **bất biến và lifecycle chung**. Những mối quan tâm khác nhau nên được **kết hợp qua composition/precedence/coordinator** khi cần, thay vì cố ép vào cùng một cây kế thừa.
+Consolidate only parts that truly share **invariants and lifecycle**. Distinct concerns should be **combined via composition, precedence, or coordinators** when needed, rather than forced into one inheritance tree.
 
-## 4. Mô hình abstract aspect và concrete aspect
+## 4. Abstract aspect and concrete aspect model
 
-Trong mô hình ngôn ngữ hỗ trợ kiểu này:
+In a supporting language model:
 
 ```text
 AbstractObservationAspect
@@ -106,37 +106,37 @@ AbstractObservationAspect
           +-- observedOperations = InvoiceService.create(..)
 ```
 
-Phần cha định nghĩa “**quan sát hoạt động đã được chọn như thế nào**”. Phần con định nghĩa “**hoạt động nào được chọn**”. Phải kiểm tra ngữ nghĩa của công cụ để biết advice được kế thừa/buộc vào concrete pointcut theo cách nào.
+The parent defines “**how selected operations are observed**”. The child defines “**which operations are selected**”. Check the tool's semantics to see how advice is inherited/bound to concrete pointcuts.
 
-### 4.1. Vì sao abstract aspect không nên áp dụng độc lập?
+### 4.1. Why shouldn't an abstract aspect apply standalone?
 
-Abstract aspect có thể còn **abstract pointcut chưa được định nghĩa** hoặc contract chưa được đáp ứng. Nếu runtime tự xem nó là một concrete aspect bên cạnh mọi subclass, lời gọi có thể bị ghi lặp. Trong mô hình abstract-aspect inheritance phù hợp, chỉ các định nghĩa **concrete hợp lệ** mới được áp dụng như những aspect hoàn chỉnh theo instantiation policy.
+An abstract aspect may still have **undefined abstract pointcuts** or unfulfilled contracts. If the runtime treated it as a concrete aspect alongside every subclass, invocations could be recorded twice. In a proper abstract-aspect inheritance model, only **valid concrete** definitions are applied as complete aspects under the instantiation policy.
 
-Không suy rằng một abstract aspect không thể chứa advice: nó có thể có advice **đã viết sẵn** nhưng phải có concrete context để áp dụng.
+Do not infer that an abstract aspect cannot contain advice: it can contain **ready-written** advice, while needing a concrete context to apply.
 
-### 4.2. Pointcut là hợp đồng chuyên biệt hóa
+### 4.2. Pointcuts as specialization contracts
 
-Một abstract pointcut tương tự một “hook” để concrete aspect cung cấp phạm vi join point. Điều khác với abstract Java method là **pointcut mô tả một tập sự kiện trong chương trình**, không chỉ trả một giá trị bằng một lời gọi hàm thông thường.
+An abstract pointcut works like a “hook” for a concrete aspect to supply join-point scope. Unlike an abstract Java method, **a pointcut describes a set of program events**, rather than returning a value from a normal function call.
 
-Nếu con định nghĩa một pointcut **quá rộng**, advice chung ở cha có thể chạy tại hàng nghìn điểm và gây đệ quy khi nó ghi log qua một method cũng được chọn. Nếu định nghĩa **quá hẹp**, những điểm cần bảo vệ có thể không khớp.
+If a child defines an **overly broad** pointcut, shared parent advice may run at thousands of points and cause recursion when it logs via a method that also gets matched. If defined **too narrowly**, points needing protection may be missed.
 
-### 4.3. Concrete aspect phải đáp ứng những gì?
+### 4.3. What must a concrete aspect fulfill?
 
-Tùy mô hình, phần con có thể phải:
+Depending on the model, a child may have to:
 
-- Cung cấp tất cả abstract pointcuts còn thiếu;
-- Cài những abstract helper methods được cha yêu cầu;
-- Đáp ứng quy tắc truy cập `public`/`protected`/package/private;
-- Tuân thủ hạn chế về superclass và instantiation policy;
-- Không tạo member signatures xung đột;
-- Cung cấp một pointcut hợp lệ trong những join point được weaver hỗ trợ;
-- Được đưa vào phạm vi biên dịch/weaving và đóng gói đúng.
+- Provide all missing abstract pointcuts;
+- Implement abstract helper methods required by the parent;
+- Satisfy `public`/`protected`/package/private visibility rules;
+- Comply with superclass and instantiation policy constraints;
+- Avoid creating conflicting member signatures;
+- Supply a valid pointcut within join points supported by the weaver;
+- Be included in compilation/weaving scope and packaged properly.
 
-Không được coi một khai báo aspect “extends” thành công ở source là bằng chứng mọi advice đã được áp dụng đúng trong artifact runtime.
+Do not treat an aspect declaration compiling with `extends` as proof that all advice is properly applied in the runtime artifact.
 
-## 5. Ví dụ cú pháp AspectJ: abstract pointcut và inherited advice
+## 5. AspectJ syntax example: abstract pointcut and inherited advice
 
-Dưới đây là **minh họa thuộc ngôn ngữ AspectJ**; đây không phải code `javac` thường biên dịch được. Giả định dự án có lớp `demo.OrderService` chứa phương thức `place(..)`, lớp `demo.InvoiceService` chứa `create(..)` và dùng compiler/weaver phù hợp.
+Below is an **illustration in the AspectJ language**; this is not code compilable by ordinary `javac`. Assume the project has `demo.OrderService` with `place(..)`, `demo.InvoiceService` with `create(..)`, and uses a compatible compiler/weaver.
 
 ```java
 // File: BaseObservation.aj
@@ -160,7 +160,7 @@ public abstract aspect BaseObservation {
 }
 ```
 
-Hai concrete specializations:
+Two concrete specializations:
 
 ```java
 // File: OrderObservation.aj
@@ -182,96 +182,96 @@ public aspect InvoiceObservation extends BaseObservation {
 }
 ```
 
-**Ý nghĩa:**
+**Meaning:**
 
-1. `BaseObservation` là **abstract aspect** chứa advice và khai báo `selected()` chưa được giải nghĩa cụ thể.
-2. `OrderObservation` và `InvoiceObservation` cung cấp pointcut ở các join point khác nhau.
-3. Khung trước/sau/nhánh lỗi được định nghĩa **một lần**.
-4. Vì pointcut của hai con chọn nhóm phương thức khác nhau, một lời gọi `OrderService.place(..)` thường chỉ khớp phần specialization tương ứng; nếu các pointcut **chồng lên nhau**, có thể có nhiều advice từ nhiều concrete aspects cùng chạy.
-5. `after returning` chỉ biểu thị **method returned normally**; không được suy “nghiệp vụ đã commit” chỉ từ việc không có exception.
+1. `BaseObservation` is an **abstract aspect** containing advice and an unimplemented `selected()` declaration.
+2. `OrderObservation` and `InvoiceObservation` provide pointcuts for different join points.
+3. The before/after/error skeleton is defined **once**.
+4. Because the two children select distinct method groups, a call to `OrderService.place(..)` normally matches only its corresponding specialization; if pointcuts **overlap**, multiple advice from multiple concrete aspects can run together.
+5. `after returning` only indicates **the method returned normally**; do not infer “business committed” solely from the absence of an exception.
 
-**Lưu ý ngữ pháp:** Đây là các tệp `.aj`; `pointcut`, `before`, `after`, `returning` và `execution(* ...)` thuộc cú pháp AspectJ, không phải từ khóa AOP chung hoặc code Java tiêu chuẩn. Cần kiểm tra chính xác quy tắc visibility và override abstract pointcut theo phiên bản toolchain dùng thật.
+**Syntax note:** These are `.aj` files; `pointcut`, `before`, `after`, `returning`, and `execution(* ...)` belong to AspectJ syntax, not general AOP keywords or standard Java code. Check exact visibility and abstract pointcut override rules for your actual toolchain version.
 
-### 5.1. Một root có thể được chọn bởi hai concrete aspects
+### 5.1. One root can be selected by two concrete aspects
 
-Nếu `OrderObservation` chọn `execution(* OrderService.*(..))` còn `InvoiceObservation` lại chọn một pattern chung bao gồm `OrderService.place(..)`, cùng join point có thể có hai bộ advice cùng chạy.
+If `OrderObservation` selects `execution(* OrderService.*(..))` while `InvoiceObservation` selects a broad pattern including `OrderService.place(..)`, the same join point can trigger two sets of advice.
 
-Kế thừa từ cùng abstract base **không tự loại các điểm giao nhau**. Công cụ có thể tạo instance cho từng concrete aspect và áp từng advice; phải xem **phạm vi pointcut và precedence**, không nghĩ rằng “chỉ chạy lớp con gần nhất”.
+Inheriting from the same abstract base **does not automatically eliminate intersections**. The tool can instantiate each concrete aspect and apply each advice; you must check **pointcut scopes and precedence**, rather than assuming “only the closest child runs”.
 
-### 5.2. Advice inheritance không phải Java method overriding
+### 5.2. Advice inheritance is not Java method overriding
 
-Một khai báo `before(): selected() { ... }` không phải một Java method tên `before` để subclass dùng `@Override` rồi thay thân tùy ý. Ngôn ngữ AOP có quy tắc riêng về advice declaration, inheritance và precedence.
+A declaration `before(): selected() { ... }` is not a Java method named `before` that subclasses override with `@Override` to replace the body freely. AOP languages have dedicated rules for advice declaration, inheritance, and precedence.
 
-Nếu muốn phần con thay đổi hành vi có kiểm soát, thiết kế **method hook rõ ràng** hoặc inject một policy/delegate, thay vì giả định có thể override trực tiếp bất kỳ advice nào như overriding method.
+If you want children to customize behavior safely, design **explicit method hooks** or inject a policy/delegate, rather than assuming any advice can be directly overridden like a method.
 
-## 6. Kế thừa và giới hạn của ngôn ngữ
+## 6. Inheritance and language limitations
 
-Không có một luật kế thừa aspect áp dụng cho mọi công nghệ AOP:
+No single aspect inheritance rule applies to all AOP technologies:
 
-| Câu hỏi | Cần xác minh |
+| Question | Must verify |
 | --- | --- |
-| Có hỗ trợ `abstract aspect` không? | Một số ngôn ngữ có, nhiều proxy frameworks không có khai báo này |
-| Aspect con được extends loại nào? | Abstract aspect, class thông thường hoặc interface tùy quy tắc |
-| Concrete aspect có cho subclass tiếp không? | Có mô hình hạn chế việc mở rộng concrete aspect |
-| Advice từ cha có kế thừa không? | Ngữ nghĩa khai báo và phạm vi concrete aspect |
-| Pointcut abstract phải được con định nghĩa thế nào? | Tên, signature, modifier, tham số binding |
-| Abstract helper Java methods có được dùng không? | Nếu ngôn ngữ hỗ trợ thành phần Java trong aspect |
-| State/instantiation policy có được kế thừa không? | Theo mô hình và các ràng buộc riêng |
-| Có nhiều base aspects không? | Java-class-like inheritance có thể chỉ có một superclass |
-| Private method/field của cha truy cập được không? | Visibility và đặc quyền riêng của ngôn ngữ |
-| Có xung đột tên giữa cha/con không? | Overload, overriding, hiding, ITD collision |
-| Có cần weave subclass và target riêng? | Toolchain và giới hạn join point |
-| Abstract aspect có được đóng gói thành library không? | Binary compatibility và weaver support |
+| Is `abstract aspect` supported? | Some languages have it; many proxy frameworks lack this declaration |
+| What may a child aspect extend? | Abstract aspect, ordinary class, or interface depending on rules |
+| Can a concrete aspect be subclassed further? | Some models restrict extending concrete aspects |
+| Is parent advice inherited? | Declaration semantics and concrete aspect scope |
+| How must abstract pointcuts be defined by children? | Name, signature, modifiers, binding parameters |
+| Can abstract Java helper methods be used? | If the language supports Java members inside aspects |
+| Are state/instantiation policies inherited? | Per model and specific constraints |
+| Are multiple base aspects allowed? | Java-class-like inheritance may permit only one superclass |
+| Are parent private methods/fields accessible? | Visibility and language-specific privileges |
+| Can name collisions occur between parent/child? | Overloading, overriding, hiding, ITD collisions |
+| Must subclasses and targets be woven separately? | Toolchain and join-point boundaries |
+| Can an abstract aspect be packaged as a library? | Binary compatibility and weaver support |
 
-Trong một mô hình như AspectJ, nên đọc **các hạn chế riêng của aspect inheritance** thay vì áp đặt hoàn toàn quy tắc subclass của class Java thường. Ví dụ, không được mặc định mọi concrete aspect được phép có concrete aspect subclass; tính hợp lệ phải xem chính sách ngôn ngữ.
+In a model like AspectJ, read **the specific restrictions of aspect inheritance** rather than applying ordinary Java class subclassing rules wholesale. For example, do not assume every concrete aspect can have a concrete aspect subclass; check language policy for validity.
 
-### 6.1. Không nhầm nhiều interface với nhiều superclass
+### 6.1. Do not confuse multiple interfaces with multiple superclasses
 
-Java hỗ trợ một lớp kế thừa một superclass trực tiếp nhưng có thể triển khai nhiều interfaces. Điều này **không có nghĩa** một aspect có thể extends nhiều base aspects để “nhận mọi advice”. Nhiều mối quan tâm dùng chung nên có thể được **ghép các aspect riêng**, dùng helper/delegate hoặc chiến lược composition.
+Java allows a class to extend one direct superclass while implementing multiple interfaces. This **does not mean** an aspect can extend multiple base aspects to “inherit all advice”. Multiple shared concerns can be handled by **composing separate aspects**, helpers/delegates, or strategy composition.
 
-### 6.2. Kế thừa class thông thường không đồng nghĩa aspect hợp lệ
+### 6.2. Extending a regular class does not make a valid aspect
 
-Một AOP language có thể cho phép aspect kế thừa những lớp hỗ trợ nhất định, nhưng không tự biến mọi `class BaseLogger` thành base aspect mang pointcut/advice. Cần biết **metadata/cú pháp** nào đưa một type vào mô hình aspect.
+An AOP language may allow an aspect to extend certain supporting classes, yet that does not turn an arbitrary `class BaseLogger` into a base aspect carrying pointcuts/advice. Know which **metadata/syntax** registers a type in the aspect model.
 
-Tương tự, việc một Java class `extends` một helper không bảo đảm pointcut của helper tồn tại hoặc được kích hoạt.
+Similarly, a Java class `extends`-ing a helper does not guarantee the helper's pointcuts exist or activate.
 
-## 7. Template method và các điểm mở rộng an toàn
+## 7. Template method and safe extension points
 
-Mẫu thiết kế **Template Method** là một cách tư duy hiệu quả:
+The **Template Method** pattern is an effective mental model:
 
 ```text
 Base aspect:
-    chọn pointcut theo contract
-    bắt đầu quan sát
+    select pointcut per contract
+    begin observation
     invoke business exactly once
-    ghi kết quả hoặc lỗi
-    dọn state trong finally
+    record result or error
+    clean up state in finally
 
 Concrete aspect:
-    cung cấp tập join point
-    cung cấp nhãn/context hợp lệ
-    có thể định nghĩa chính sách trình bày
+    provide join-point set
+    provide valid label/context
+    optionally define presentation policy
 ```
 
-**Bất biến nên khóa ở base:** advice quan sát không nuốt lỗi của target, không gọi `proceed` lặp nếu không có chủ đích, không rò state ra ngoài scope và không tự ghi dữ liệu nhạy cảm.
+**Invariants to lock in the base:** observation advice does not swallow target errors, does not call `proceed` repeatedly unintentionally, does not leak state out of scope, and does not log sensitive data automatically.
 
-**Điểm mở rộng nên đủ nhỏ:** lựa chọn pointcut, nhãn, cách lấy metadata không nhạy cảm, định dạng kết quả quan sát. Nếu một subclass cần thay đổi hoàn toàn semantics retry hoặc transaction, đó có thể là **một aspect khác**, không nên gắn vào cùng base chỉ vì tên “logging”.
+**Extension points should stay small:** pointcut selection, labels, extracting non-sensitive metadata, formatting observation results. If a subclass needs to completely alter retry or transaction semantics, it should likely be **a different aspect**, not forced under the same base just because it is named “logging”.
 
-### 7.1. Hook được gọi từ advice phải có hợp đồng lỗi
+### 7.1. Hooks called from advice must have an error contract
 
-Giả sử base advice gọi một method `formatLabel()` do con override. Nếu con ném lỗi, lỗi này xảy ra **trong advice**, có thể khiến target không chạy hoặc che kết quả target.
+Suppose base advice calls a `formatLabel()` method overridden by a child. If the child throws, that error occurs **inside advice**, potentially preventing the target from running or masking the target's result.
 
-Một base class có thể cung cấp vùng bảo vệ với chính sách cụ thể cho **lỗi quan sát tùy chọn**, nhưng không nên bắt mọi `Throwable` quanh toàn bộ `proceed` rồi biến cả lỗi nghiệp vụ thành “logger offline”.
+A base class can provide a guarded region with an explicit policy for **optional observation errors**, yet should not catch every `Throwable` around the entire `proceed` and turn business failures into “logger offline”.
 
-### 7.2. Không lấy state per-request làm field singleton
+### 7.2. Do not make per-request state a singleton field
 
-Nếu base aspect có field mutable `currentRequestId` và concrete aspect được dùng chung nhiều thread, người gọi A/B có thể ghi đè nhau. Dù field được kế thừa đúng cú pháp, **vòng đời và thread safety** vẫn phải đúng.
+If a base aspect has a mutable field `currentRequestId` and a concrete aspect is shared across threads, callers A and B can overwrite each other. Even if a field is syntactically inherited correctly, **lifecycle and thread safety** must still hold.
 
-Với dữ liệu chỉ thuộc một invocation, dùng biến cục bộ. Nếu phải chia sẻ nhiều join points trong dynamic flow, dùng mô hình state/scope phù hợp (per-flow nếu công nghệ hỗ trợ, hoặc context rõ ràng). Kế thừa không tự cấp state độc lập cho mỗi request.
+For data scoped to one invocation, use local variables. If shared across multiple join points in a dynamic flow, use an appropriate state/scope model (per-flow if supported, or explicit context). Inheritance does not grant per-request isolated state automatically.
 
-## 8. Đặt tên pointcut, member và khả năng tương thích
+## 8. Naming pointcuts, members, and compatibility
 
-Trong một hệ có nhiều lớp aspect:
+In a hierarchy with multiple aspect classes:
 
 ```text
 BaseObservation
@@ -281,20 +281,20 @@ BaseObservation
   +-- UserObservation
 ```
 
-Tên `selected()`, `onSuccess()`, `counter` có thể được kế thừa hoặc che/override theo semantics của ngôn ngữ. Nếu một subclass khai báo lại một thành phần cùng tên nhưng sai signature, kết quả có thể là **một declaration mới** chứ không phải override như dự tính.
+Names like `selected()`, `onSuccess()`, and `counter` may be inherited or hidden/overridden per language semantics. If a subclass redeclares a member with the same name but wrong signature, the result may be **a new declaration** instead of the intended override.
 
-### 8.1. Tách namespace và ownership
+### 8.1. Separating namespaces and ownership
 
-- Định nghĩa một contract rõ cho abstract pointcut và các tham số binding.
-- Đặt tên helper method nêu rõ ý nghĩa thay vì `handle`, `run` quá chung.
-- Dùng `protected` cho hook thật sự dành cho subclass nếu ngôn ngữ hỗ trợ; giữ helper nội bộ là private khi thích hợp.
-- Cố định các API không muốn con đổi theo khả năng của ngôn ngữ, tránh vô tình phá invariants.
-- Không để nhiều concrete aspects cùng giới thiệu method/field cùng signature vào một target nếu công cụ không có quy tắc an toàn rõ.
-- Kiểm tra tên method của target sau khi thư viện nâng cấp: một pointcut wildcard hoặc introduction có thể chọn/xung đột thành phần mới.
+- Define a clear contract for abstract pointcuts and binding parameters.
+- Name helper methods descriptively rather than overly generic `handle` or `run`.
+- Use `protected` for hooks truly meant for subclasses when supported; keep internal helpers private when appropriate.
+- Fix APIs that children should not alter using language capabilities, avoiding accidental invariant breakage.
+- Do not let multiple concrete aspects introduce identically signatured methods/fields into the same target unless the tool defines clear safety rules.
+- Check target method names after library upgrades: a wildcard pointcut or introduction may match/collide with new members.
 
-### 8.2. Overload và pointcut binding
+### 8.2. Overloading and pointcut binding
 
-Một abstract pointcut có thể cần binding đối số, ví dụ một `orderId`, nhưng concrete pointcut chọn những phương thức có signature khác nhau. Khi đó contract binding có thể không phù hợp:
+An abstract pointcut might need to bind an argument, such as an `orderId`, while concrete pointcuts select methods with different signatures. Binding contracts can then become incompatible:
 
 ```text
 Base requires: selected(String id)
@@ -302,79 +302,79 @@ Child A chooses: work(String)
 Child B chooses: work(int)
 ```
 
-Nếu `Child B` không thể cung cấp một `String` theo semantics của pointcut language, không thể chỉ đổi tên tham số rồi coi là đúng. Cần **hợp đồng type rõ** hoặc dùng một abstraction trung gian cho metadata quan sát.
+If `Child B` cannot supply a `String` under the pointcut language's semantics, simply renaming a parameter does not make it valid. You need an **explicit type contract** or an intermediate abstraction for observation metadata.
 
-### 8.3. Generics và erasure
+### 8.3. Generics and erasure
 
-Một helper Java method trong aspect có thể chịu những luật Java về erasure: `process(List<String>)` và `process(List<Integer>)` không phải hai overload hợp lệ trong cùng class sau erasure. Khi mở rộng base helper, phải tính cả bridge methods, covariant return và visibility.
+A Java helper method inside an aspect obeys Java erasure rules: `process(List<String>)` and `process(List<Integer>)` are not two valid overloads in the same class after erasure. When extending base helpers, account for bridge methods, covariant returns, and visibility.
 
-Đừng biến một xung đột Java type system thành “thứ tự aspect” — advice precedence không giải quyết duplicate method declarations.
+Do not mistake a Java type-system conflict for “aspect ordering” — advice precedence does not resolve duplicate method declarations.
 
-## 9. Vòng đời instance không tự được suy từ cây kế thừa
+## 9. Instance lifecycle cannot be inferred solely from the inheritance tree
 
-Một điểm dễ sai: thấy `OrderObservation extends BaseObservation` rồi nghĩ runtime tạo:
+A common mistake: seeing `OrderObservation extends BaseObservation` and assuming the runtime creates:
 
 ```text
 one BaseObservation instance + one OrderObservation instance
 ```
 
-Không thể suy vậy. Trong mô hình kế thừa OO, instance subclass thường **chứa phần state được kế thừa từ base**, không nhất thiết có một object base riêng như sibling aspect. Abstract aspect thường không được áp dụng như một concrete aspect độc lập.
+You cannot assume that. In an OO inheritance model, a subclass instance typically **contains the state inherited from the base**, without necessarily having a separate base object like a sibling aspect. An abstract aspect is normally not applied as an independent concrete aspect.
 
-Với **hai concrete subclasses** `OrderObservation` và `InvoiceObservation`, chúng có thể có **những aspect instances riêng** theo instantiation policy của từng concrete aspect. Tuy nhiên phạm vi và số lượng object còn phụ thuộc công nghệ AOP.
+For **two concrete subclasses** `OrderObservation` and `InvoiceObservation`, they can have **distinct aspect instances** according to each concrete aspect's instantiation policy. However, object scope and count still depend on the AOP technology.
 
-### 9.1. Shared state trong field của base
+### 9.1. Shared state in base fields
 
-Nếu base định nghĩa `protected long counter`, mỗi concrete aspect instance có một field state thuộc instance đó theo semantics OO phù hợp. Nhưng nếu base dùng `static long counter`, dữ liệu static có thể được chia sẻ trong phạm vi class/loader, không trở thành per-subclass counter tự động.
+If the base defines `protected long counter`, each concrete aspect instance owns a state field under standard OO semantics. However, if the base uses `static long counter`, static data can be shared at the class/loader level rather than becoming a per-subclass counter automatically.
 
-Với nhiều thread, counter mutable không đồng bộ có thể mất cập nhật. Dùng cấu trúc concurrency đúng khi dữ liệu là aggregate toàn cục; dùng biến invocation-local khi đó là dữ liệu một lời gọi.
+Under multithreading, unsynchronized mutable counters can lose updates. Use proper concurrency constructs for global aggregates, and invocation-local variables for single-call data.
 
-### 9.2. Per-control-flow và nested roots
+### 9.2. Per-control-flow and nested roots
 
-Một số mô hình AOP hỗ trợ instantiation theo dynamic control flow (những khái niệm như `percflow`). Khi abstract/concrete aspects có điều kiện flow, phải xác minh:
+Some AOP models support instantiation per dynamic control flow (concepts such as `percflow`). When abstract/concrete aspects have flow conditions, verify:
 
-- Chính sách instantiation được khai báo trên type nào;
-- Có được con kế thừa/đổi chính sách ấy không;
-- Mỗi root tạo những activation/instances nào;
-- Nếu root lồng nhau, state dùng instance của root nào;
-- Khi root ném lỗi, binding được dỡ lúc nào;
-- Có async task khác thread tham gia flow không hay cần propagation riêng.
+- On which type the instantiation policy is declared;
+- Whether children inherit or can change that policy;
+- Which activations/instances each root creates;
+- If roots nest, which root's instance state is used;
+- When a root throws, when the binding is torn down;
+- Whether async tasks on other threads share the flow or require explicit propagation.
 
-Không tự đồng nhất “inherit aspect” với “inherit dynamic call stack”. Kế thừa là **quan hệ type**, còn cflow là **quan hệ lời gọi runtime**.
+Do not equate “inherit aspect” with “inherit dynamic call stack”. Inheritance is a **type relationship**, whereas cflow is a **runtime call relationship**.
 
-### 9.3. Khởi tạo và cleanup
+### 9.3. Initialization and cleanup
 
-Một constructor hoặc field initializer trên base có thể chạy khi tạo concrete aspect instance theo những quy tắc cụ thể, nhưng không dùng điều đó làm chứng cứ rằng mọi target invocation có một instance mới.
+A constructor or field initializer on the base may run when creating a concrete aspect instance under specific rules, but do not take that as evidence that every target invocation gets a new instance.
 
-Tài nguyên được base tạo ra như file, socket, listener hoặc cache cần **owner, cleanup và lifecycle**. Một concrete aspect bị tắt/weaver không áp dụng không nhất thiết kích hoạt destructor hay hoàn nguyên những đăng ký đã tạo.
+Resources created by the base such as files, sockets, listeners, or caches need **ownership, cleanup, and lifecycle management**. Disabling a concrete aspect or skipping weaving does not necessarily trigger a destructor or undo created registrations.
 
-## 10. Kế thừa advice khác precedence giữa nhiều aspect
+## 10. Advice inheritance differs from precedence across multiple aspects
 
-Giả sử có hai concrete aspects:
+Suppose there are two concrete aspects:
 
 ```text
 SecurityAspect     -> guards execution of transfer
 TracingAspect      -> observes execution of transfer
 ```
 
-Quan hệ `TracingAspect extends BaseObservation` **không quyết định** Security sẽ bao ngoài hay nằm trong Trace. Khi cùng một join point có nhiều advice, precedence/order là hợp đồng riêng.
+The relationship `TracingAspect extends BaseObservation` **does not decide** whether Security wraps outside or inside Trace. When one join point has multiple advice, precedence/order is a separate contract.
 
-Trong mô hình quanh:
+In a wrapping model:
 
 ```text
 Security(Trace(Target))
 ```
 
-Security có thể từ chối trước khi Trace chạy. Còn:
+Security can reject before Trace runs. Whereas:
 
 ```text
 Trace(Security(Target))
 ```
 
-Trace có thể quan sát cả lần bị từ chối. Hai cấu trúc có mục tiêu khác nhau, và kế thừa abstract tracing base **không thay đổi** mục tiêu ấy.
+Trace can observe rejected attempts as well. The two structures have different goals, and inheriting an abstract tracing base **does not change** those goals.
 
-### 10.1. Before/after đảo chiều theo around nesting
+### 10.1. Before/after reverse under around nesting
 
-Nếu A bao ngoài B:
+If A wraps outside B:
 
 ```text
 A.before
@@ -384,28 +384,28 @@ A.before
 A.after
 ```
 
-Muốn “A chạy trước B” phải làm rõ là **before** hay **after**. Đừng dùng sự tồn tại của `extends` như một phép topological sort cho toàn bộ advice.
+Wanting “A to run before B” requires clarifying whether you mean **before** or **after**. Do not use the presence of `extends` as a topological sort across all advice.
 
-### 10.2. Advice ở cha và con chồng điểm
+### 10.2. Overlapping parent and child advice
 
-Một concrete subclass có thể bổ sung **advice riêng**, bên cạnh advice được thừa kế theo công nghệ. Nếu cả hai chọn cùng join point, có thể xảy ra nhiều đoạn xử lý. Không suy rằng advice của subclass **override** advice trong base chỉ vì dùng pointcut giống nhau.
+A concrete subclass may add **its own advice**, alongside advice inherited per the technology. If both select the same join point, multiple processing blocks can run. Do not assume subclass advice **overrides** base advice just because they use similar pointcuts.
 
-Muốn hành vi chắc chắn, test số lần advice/target được gọi và thứ tự, hoặc gộp bất biến trong một **template/hook có hợp đồng**.
+For predictable behavior, test the number of advice/target calls and their order, or consolidate invariants inside a **contracted template/hook**.
 
-## 11. Ví dụ Java 17 chạy được: abstract policy và hai concrete subclasses
+## 11. Runnable Java 17 example: abstract policy and two concrete subclasses
 
-Chương trình sau mô phỏng **tái sử dụng một khung interception qua kế thừa**:
+The following program simulates **reusing an interception skeleton through inheritance**:
 
-- `AbstractTraceAspect` định nghĩa **template** cho before, return, throw và finally, đồng thời **bảo toàn đúng một lần gọi `proceed`**.
-- Hai subclass `AllOperationsAspect` và `PriorityOperationsAspect` chuyên biệt hóa **điều kiện chọn** và **nhãn**.
-- `ServicePort` là giao diện nghiệp vụ; `WorkService` là target thật.
-- `Proxy` và chain chỉ chặn lời gọi đi **qua proxy**, không bổ sung một aspect language riêng hoặc bytecode weaving.
-- Những lần gọi bắt đầu bằng `vip-` được cả hai aspects chọn, do đó **hai lớp observation chạy lồng nhau**, không phải “subclass ghi đè advice cha”.
-- Khi target ném `IllegalArgumentException`, cả advice quan sát thích hợp đều truyền lại ngoại lệ gốc.
+- `AbstractTraceAspect` defines the **template** for before, return, throw, and finally while **preserving exactly one `proceed` call**.
+- Two subclasses `AllOperationsAspect` and `PriorityOperationsAspect` specialize **selection condition** and **label**.
+- `ServicePort` is the business interface; `WorkService` is the real target.
+- `Proxy` and the chain intercept only calls passing **through the proxy**, without adding a separate aspect language or bytecode weaving.
+- Calls starting with `vip-` are selected by both aspects, so **two observation layers run nested**, rather than “the subclass overriding parent advice”.
+- When the target throws `IllegalArgumentException`, all applicable observation advice rethrow the original exception.
 
-Đây là **mô hình áp dụng template-method reuse**, không tuyên bố một abstract Java class chính là abstract aspect của mọi ngôn ngữ AOP.
+This is a **template-method reuse model**, not a claim that an abstract Java class is an abstract aspect across all AOP languages.
 
-Tạo file `AspectInheritanceDemo.java`:
+Create file `AspectInheritanceDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -542,14 +542,14 @@ public class AspectInheritanceDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac -encoding UTF-8 AspectInheritanceDemo.java
 java AspectInheritanceDemo
 ```
 
-**Stdout dự kiến chính xác:**
+**Exact expected stdout:**
 
 ```text
 ALL before ordinary
@@ -572,104 +572,104 @@ ALL finally
 CALLER invalid
 ```
 
-### 11.1. Vì sao `ordinary` chỉ chạy ALL?
+### 11.1. Why does `ordinary` run only ALL?
 
-`AllOperationsAspect.select` chọn mọi lời gọi `process` đúng dạng, còn `PriorityOperationsAspect.select` chỉ chọn tên bắt đầu `"vip-"`. Vì `ordinary` không phải `vip-`, VIP bỏ qua việc ghi log và gọi tiếp đúng một lần. Target chạy và trả `done:ordinary`; ALL ghi return rồi finally.
+`AllOperationsAspect.select` matches every properly shaped `process` call, whereas `PriorityOperationsAspect.select` matches only names starting with `"vip-"`. Because `ordinary` is not `vip-`, VIP skips logging and delegates forward exactly once. The target runs and returns `done:ordinary`; ALL logs return and then finally.
 
-### 11.2. Vì sao `vip-1` có hai lớp observation?
+### 11.2. Why does `vip-1` have two observation layers?
 
-Cả ALL và VIP đều chọn cùng join point. Chúng **không phải** quan hệ “ALL là instance cha của VIP”; chúng là **hai concrete interceptor instances** cùng kế thừa template `AbstractTraceAspect`.
+Both ALL and VIP select the same join point. They are **not** in a relationship where “ALL is the parent instance of VIP”; they are **two concrete interceptor instances** both inheriting the `AbstractTraceAspect` template.
 
-Chuỗi đặt ALL ngoài VIP: `ALL(VIP(Target))`. Thứ tự vì vậy là ALL before, VIP before, target, VIP return/finally, ALL return/finally. Nếu đảo danh sách, thứ tự log khác nhưng hai chính sách vẫn có thể độc lập về code.
+The chain places ALL outside VIP: `ALL(VIP(Target))`. Thus the order is ALL before, VIP before, target, VIP return/finally, ALL return/finally. Reversing the list changes log order, while the two policies remain code-independent.
 
-### 11.3. Vì sao ngoại lệ gốc được bảo toàn?
+### 11.3. Why is the original exception preserved?
 
-`WorkService.process("bad")` ném `IllegalArgumentException("invalid")`. Phần `callTarget` bóc `InvocationTargetException` của reflection, rồi `AbstractTraceAspect` ghi loại lỗi và **ném lại chính lỗi đó**. Vì VIP không chọn `bad`, chỉ ALL ghi lỗi, và caller bắt đúng `IllegalArgumentException`.
+`WorkService.process("bad")` throws `IllegalArgumentException("invalid")`. `callTarget` unwraps reflection's `InvocationTargetException`, and `AbstractTraceAspect` logs the error type and **rethrows that exact error**. Because VIP does not select `bad`, only ALL logs the error, and the caller catches the exact `IllegalArgumentException`.
 
-Trong ví dụ, `label()` và `System.out.println` không ném lỗi ở những đường đã xét. Với observer thực tế, lỗi từ formatter/exporter cần được xử lý riêng theo hợp đồng, không catch rộng quanh `next.proceed()` rồi bỏ luôn lỗi của nghiệp vụ.
+In the example, `label()` and `System.out.println` do not throw on the tested paths. For real observers, formatter/exporter errors must be handled separately per contract, rather than catching broadly around `next.proceed()` and discarding business errors.
 
-### 11.4. Vì sao template `final` có ích?
+### 11.4. Why is the `final` template useful?
 
-`around` được đánh dấu `final`, nên hai subclass không thể âm thầm viết một bản điều khiển riêng làm mất `finally`, nuốt lỗi target hoặc gọi tiếp nhiều lần. Phần chúng thay đổi chỉ là **`select` và `label`**.
+`around` is marked `final`, so subclasses cannot silently write a custom control block that drops `finally`, swallows target errors, or invokes `proceed` multiple times. What they vary is strictly **`select` and `label`**.
 
-Đây là một **quy tắc thiết kế cho ví dụ Java**. Không suy từ nó rằng mọi ngôn ngữ AOP hỗ trợ `final advice` với cú pháp tương tự.
+This is a **design rule for the Java example**. Do not infer from it that every AOP language supports `final advice` with similar syntax.
 
-### 11.5. Giới hạn cần hiểu rõ
+### 11.5. Limitations to keep clear
 
-- Đây là Java thuần với **JDK dynamic proxy và chain tự viết**, không phải native aspect inheritance/weaving.
-- JDK proxy chỉ áp trên lời gọi đi qua giao diện; gọi trực tiếp `new WorkService().process(...)` bypass toàn bộ logic.
-- `select` của ALL đơn giản và không kiểm tra sâu kiểu tham số; với API nhiều overload cần đối chiếu đầy đủ signature/declaring type.
-- Ví dụ không có field state mutable per-call; do đó tránh vấn đề ghi đè state khi proxy dùng đồng thời.
-- Trong mô hình thực, có thể có nhiều loại advice, join point và instantiation policy khác mà ví dụ này không mô phỏng.
-- `@Override` ở subclass override **Java helper hooks**, không override advice declaration của một AOP language.
-- Nếu handler áp chung cho `Object` methods như `equals`/`hashCode`, cần hợp đồng riêng; demo chỉ gọi `process`.
-- Nếu `select` hoặc `label` của subclass lỗi, target có thể không được gọi hoặc bị đổi kết quả; cần review contract.
+- This is plain Java with **JDK dynamic proxy and a custom chain**, not native aspect inheritance/weaving.
+- JDK proxies apply only to calls through the interface; calling `new WorkService().process(...)` directly bypasses all logic.
+- ALL's `select` is simplistic and does not inspect parameter types deeply; APIs with multiple overloads require full signature/declaring-type matching.
+- The example has no mutable per-call fields, avoiding state overwrites under concurrent proxy usage.
+- Real models may involve more advice types, join-point kinds, and instantiation policies not simulated here.
+- `@Override` in subclasses overrides **Java helper hooks**, not an AOP language's advice declarations.
+- If a handler applies globally to `Object` methods like `equals`/`hashCode`, an explicit contract is needed; the demo only calls `process`.
+- If a subclass's `select` or `label` throws, the target might not run or outcomes might change; review the contract carefully.
 
-## 12. So sánh inheritance, composition và delegation
+## 12. Comparing inheritance, composition, and delegation
 
-Kế thừa hữu ích khi cần một contract **“là một phiên bản chuyên biệt của cùng hành vi chung”**. Composition phù hợp khi nhiều chính sách **khác bản chất** cần hoạt động cùng nhau.
+Inheritance is useful when you need a contract meaning **“is a specialized version of the same shared behavior”**. Composition fits when multiple policies of **different natures** must operate together.
 
-| Cách tái sử dụng | Điểm mạnh | Cạm bẫy |
+| Reuse approach | Strengths | Pitfalls |
 | --- | --- | --- |
-| **Abstract aspect + concrete aspects** | Chia sẻ advice/hook, specialization pointcut | Phụ thuộc mạnh vào base và quy tắc inheritance của tool |
-| **Named pointcut definitions** | Tái sử dụng tập join point | Không tự chia sẻ body advice hoặc lifecycle |
-| **Helper service** | Dùng chung formatter/metric sink/validation logic | Vẫn phải quản lý lỗi và DI/ownership |
-| **Composition of aspects** | Mối quan tâm độc lập, precedence minh bạch | Nhiều advice có thể chồng nhau |
-| **Delegation to policy object** | Thay thuật toán qua interface, ít coupling với type hierarchy | Cần chọn và truyền đúng policy |
-| **Interceptor/decorator chain** | Hành vi và thứ tự thấy rõ trong code/config | Phụ thuộc phạm vi interception (ví dụ proxy) |
-| **Copy/paste nhiều aspects** | Ban đầu đơn giản | Dễ phân kỳ semantics khi sửa |
-| **Structural introduction** | Bổ sung API/type khi được hỗ trợ | Có thể gây xung đột member, binary/API compatibility |
+| **Abstract aspect + concrete aspects** | Shares advice/hooks, specializes pointcuts | Strong coupling to base and tool inheritance rules |
+| **Named pointcut definitions** | Reuses join-point sets | Does not automatically share advice bodies or lifecycles |
+| **Helper service** | Shares formatters/metric sinks/validation logic | Still must manage errors and DI/ownership |
+| **Composition of aspects** | Independent concerns, transparent precedence | Multiple advice can overlap |
+| **Delegation to policy object** | Swaps algorithms via interfaces, low hierarchy coupling | Must choose and pass the right policy |
+| **Interceptor/decorator chain** | Behavior and ordering visible in code/config | Depends on interception scope (e.g., proxy) |
+| **Copy/paste multiple aspects** | Simple initially | Semantics easily diverge when modified |
+| **Structural introduction** | Adds API/types where supported | Can cause member collisions, binary/API compatibility issues |
 
-### 12.1. Khi nên ưu tiên abstract aspect
+### 12.1. When to favor an abstract aspect
 
-- Nhiều use cases chia sẻ **một khung advice với cùng luật return/throw/cleanup**.
-- Khác biệt chính là **pointcut, nhãn hoặc phương thức hỗ trợ nhỏ**.
-- Ngôn ngữ AOP và toolchain có **hợp đồng kế thừa rõ, được kiểm thử**.
-- Bản base có thể ổn định lâu dài mà không buộc con cập nhật liên tục.
-- Concrete aspects có thể được kiểm thử riêng và không tự tạo chồng pointcut nguy hiểm.
+- Multiple use cases share **one advice skeleton with identical return/throw/cleanup rules**.
+- Differences are primarily **pointcuts, labels, or small helper methods**.
+- The AOP language and toolchain have a **clear, tested inheritance contract**.
+- The base can remain stable long-term without forcing constant child updates.
+- Concrete aspects can be tested individually without creating dangerous pointcut overlaps.
 
-### 12.2. Khi nên ưu tiên composition
+### 12.2. When to favor composition
 
-- Một aspect cần audit, một aspect cần retry, một aspect cần transaction, khác nhau về semantics.
-- Hai chính sách phải bật/tắt và phiên bản hóa độc lập.
-- Cần làm rõ precedence hơn là quan hệ type.
-- Cần hỗ trợ công nghệ AOP không có native abstract aspect inheritance.
-- Có nhiều biến thể tổ hợp; một cây subclass sẽ phát triển thành vô số lớp.
-- Một phần logic nên có thể dùng trong nghiệp vụ không có AOP, qua interface/helper.
+- One aspect handles audit, one handles retry, and one handles transactions with differing semantics.
+- Two policies must be toggled and versioned independently.
+- Precedence matters more than type relationships.
+- You need to support AOP technologies lacking native abstract aspect inheritance.
+- Combinatorial variants exist; a subclass tree would explode into countless classes.
+- Some logic should be usable directly in non-AOP code via interfaces/helpers.
 
-Kế thừa không phải mục tiêu; **bảo toàn hợp đồng và giảm trùng lặp có ý nghĩa** mới là mục tiêu.
+Inheritance is not the goal; **preserving contracts and reducing meaningful duplication** is the goal.
 
-## 13. Thiết kế abstract pointcut tốt
+## 13. Designing good abstract pointcuts
 
-Một abstract pointcut nên có tên phản ánh **hợp đồng ngữ nghĩa**, ví dụ `businessOperations()` thay vì `anyMethod()`.
+An abstract pointcut should have a name reflecting its **semantic contract**, such as `businessOperations()` instead of `anyMethod()`.
 
-### 13.1. Định nghĩa tập chọn và tập loại trừ
+### 13.1. Defining selection and exclusion sets
 
-Nếu base có advice ghi telemetry, nên xác định:
+If the base contains telemetry advice, clarify:
 
-- Những execution/call join points nào được phép chọn?
-- Code của logger/exporter có bị pointcut chọn ngược làm advice tái nhập không?
-- Có chọn getter/setter vô hại hoặc hot path không?
-- Có chọn overload/implementation mới không?
-- Có cần thêm điều kiện type/annotation/argument binding không?
-- Có đang chọn constructor, field access, internal call mà công nghệ không hỗ trợ không?
+- Which execution/call join points are allowed to be selected?
+- Could logger/exporter code match the pointcut back and make advice reentrant?
+- Are harmless getters/setters or hot paths selected?
+- Are new overloads/implementations selected?
+- Are type/annotation/argument-binding conditions required?
+- Are unsupported constructors, field accesses, or internal calls being selected?
 
-Một concrete aspect định nghĩa `selected(): execution(* *(..))` theo wildcard quá rộng có thể vô tình áp advice lên cả logger, tăng overhead hoặc stack overflow vì recursive tracing.
+A concrete aspect defining an overly broad wildcard `selected(): execution(* *(..))` can accidentally advise the logger itself, increasing overhead or causing stack overflow from recursive tracing.
 
-### 13.2. Sử dụng điều kiện phủ định có chủ đích
+### 13.2. Using intentional negative conditions
 
-Một số pointcut languages cho phép `&&`, `||`, `!` hoặc named pointcuts. Có thể mô tả ý tưởng:
+Some pointcut languages support `&&`, `||`, `!`, or named pointcuts. Conceptually:
 
 ```text
 selectedBusinessOperations()
   AND NOT insideTelemetryInfrastructure()
 ```
 
-Đây là **giả mã**, không phải Java chuẩn. Đừng dùng bộ lọc phủ định mơ hồ dựa vào tên lớp tình cờ; cần test khi package refactor hoặc thêm lớp mới.
+This is **pseudocode**, not standard Java. Avoid fragile negative filters based on accidental class names; test whenever packages are refactored or new classes added.
 
-### 13.3. Kiểm tra điểm giao nhau giữa các concrete subclasses
+### 13.3. Checking intersections across concrete subclasses
 
-Nếu một base có ba concrete subclasses, kiểm thử cả các **giao nhau của pointcut sets**:
+If a base has three concrete subclasses, also test **intersections of pointcut sets**:
 
 ```text
 ObservedByOrder ∩ ObservedByInvoice
@@ -677,208 +677,208 @@ ObservedByOrder ∩ ObservedByGeneral
 ObservedByInvoice ∩ ObservedByGeneral
 ```
 
-Một điểm nằm trong hai tập có thể nhận advice hai lần từ hai concrete aspects theo mô hình công cụ. Nếu điều đó có chủ đích, cần tài liệu về thứ tự và dữ liệu. Nếu không, thu hẹp pointcuts hoặc chuyển thành một aspect với policy rõ.
+A point falling into two sets can receive advice twice from two concrete aspects per tool model. If intentional, document ordering and data. If unintentional, narrow pointcuts or consolidate into one aspect with explicit policy.
 
-## 14. Thư viện aspect dùng chung và module hóa
+## 14. Shared aspect libraries and module boundaries
 
-Một nhóm có thể phát hành **abstract aspect base** như thư viện, còn ứng dụng cung cấp concrete specializations. Điều này tạo khả năng tái sử dụng giữa nhiều module, nhưng thêm trách nhiệm về **phiên bản hóa**:
+A team may publish an **abstract base aspect** as a library while applications supply concrete specializations. This enables cross-module reuse, but adds **versioning** responsibilities:
 
-- Nếu base thêm một abstract pointcut mới, các concrete aspects cũ có thể trở nên không hợp lệ khi biên dịch lại.
-- Nếu base đổi visibility/signature của hook, subclass cũ có thể không còn override hợp lệ.
-- Nếu base đổi advice type từ before sang around, semantics return/exception/timing có thể thay đổi.
-- Nếu base đổi phạm vi pointcut từ hẹp sang rộng, những điểm mới có thể bị instrument ngoài ý định.
-- Nếu base đổi state từ local sang field singleton, concurrency/retention có thể xuất hiện.
-- Nếu base đưa một declaration mới cùng tên member ở subclass, có thể xuất hiện conflict.
-- Nếu artifact chỉ chứa base hoặc chỉ chứa concrete declaration thiếu dependency, weaving có thể thất bại hoặc advice không được áp.
+- If the base adds a new abstract pointcut, existing concrete aspects may become invalid upon recompilation.
+- If the base changes hook visibility/signatures, old subclasses may no longer validly override.
+- If the base switches advice type from before to around, return/exception/timing semantics can change.
+- If the base widens a pointcut scope from narrow to broad, new points can be instrumented unintentionally.
+- If the base changes state from local to a singleton field, concurrency or retention issues can arise.
+- If the base introduces a new member colliding with a subclass member name, conflicts can appear.
+- If an artifact includes only the base or only concrete declarations missing dependencies, weaving can fail or advice may not apply.
 
-Cần **compatibility matrix** giữa base version, concrete specializations và AOP compiler/weaver version; không xem “cùng major Java version” là đủ.
+Maintain a **compatibility matrix** across base versions, concrete specializations, and AOP compiler/weaver versions; do not assume “same major Java version” suffices.
 
-### 14.1. JPMS và class loader
+### 14.1. JPMS and class loaders
 
-Khi base aspect/concrete aspect/target nằm ở module hoặc class loader khác nhau, phải đánh giá ranh giới truy cập, exports/opens, reflection và khả năng weaving ở môi trường thật.
+When base aspects, concrete aspects, and targets reside in different modules or class loaders, evaluate access boundaries, exports/opens, reflection, and real-environment weaving capabilities.
 
-Một class có tên giống nhau trong hai loaders không tự là cùng runtime type. Một concrete aspect được biên dịch với một bản interface nhưng target runtime dùng bản khác có thể gặp `ClassCastException`, `NoSuchMethodError` hoặc lỗi liên kết tùy tình huống.
+A class with the same name in two loaders is not automatically the same runtime type. A concrete aspect compiled against one interface version while runtime targets use another can hit `ClassCastException`, `NoSuchMethodError`, or linkage errors depending on the scenario.
 
-### 14.2. Không biến base thành kho giữ request
+### 14.2. Do not turn the base into a request storage bin
 
-Một base aspect chia sẻ field mutable để giữ `lastArgs`, `currentUser`, `target` hoặc payload lớn có thể vô tình giữ object sau invocation. Nếu concrete aspects dùng các instance sống dài, vấn đề tồn tại ở **mọi subclass**.
+A base aspect sharing mutable fields to hold `lastArgs`, `currentUser`, `target`, or large payloads can retain objects past an invocation. If concrete aspects use long-lived instances, the bug exists across **every subclass**.
 
-Thiết kế tốt đặt dữ liệu theo invocation trong local variables, chỉ giữ aggregate state ở mức instance khi thật sự cần và có thread safety.
+Good design keeps per-invocation data in local variables, holding instance-level aggregate state only when genuinely needed and thread-safe.
 
-## 15. Xung đột override, visibility và pointcut contract
+## 15. Override conflicts, visibility, and pointcut contracts
 
-Một lớp con chỉ thật sự override một Java method nếu signature và luật Java phù hợp. Tương tự, một concrete aspect chỉ thật sự đáp ứng abstract pointcut nếu **tên, tham số/binding, modifier và loại declaration** đúng luật của ngôn ngữ AOP đó.
+A subclass truly overrides a Java method only when signatures and Java rules align. Likewise, a concrete aspect truly fulfills an abstract pointcut only when **name, parameters/bindings, modifiers, and declaration kind** obey the AOP language's rules.
 
-Sai lầm thường gặp:
+Common mistakes:
 
-- Con khai báo `selected(String)` khi cha đòi `selected()`: đây có thể là declaration khác, không đáp ứng hook.
-- Con làm hẹp visibility của hook mà contract yêu cầu `protected` hoặc `public`.
-- Một helper method `static` được tưởng là override instance method.
-- Dùng return type không tương thích ở overridden helper method.
-- Thay tên tham số/kiểu binding không khớp pointcut thực tế.
-- Mong một advice do con khai báo “thay thế” inherited advice mà không kiểm tra semantics.
-- Trộn member introduction vào cùng target làm collision.
-- Tưởng `private` field của base tự có thể bị con truy cập trực tiếp.
+- Child declares `selected(String)` when parent requires `selected()`: this may be a separate declaration that fails to fulfill the hook.
+- Child narrows hook visibility when the contract requires `protected` or `public`.
+- A `static` helper method is mistaken for overriding an instance method.
+- Using an incompatible return type on an overridden helper method.
+- Changing parameter names/binding types incompatible with actual pointcuts.
+- Expecting child-declared advice to “replace” inherited advice without checking semantics.
+- Mixing member introductions onto the same target, causing collisions.
+- Assuming `private` fields on the base are directly accessible to children.
 
-**Mẹo thiết kế:** đặt `@Override` trên Java helper hooks nơi ngôn ngữ hỗ trợ và dùng compile-time validation cho abstract pointcut contracts. Đối với pointcut/advice language, dùng cú pháp của công cụ và test đúng artifact.
+**Design tip:** put `@Override` on Java helper hooks where supported and use compile-time validation for abstract pointcut contracts. For the pointcut/advice language, follow tool syntax and test the actual built artifact.
 
-## 16. Kế thừa không tự giải quyết lỗi luồng điều khiển
+## 16. Inheritance does not automatically solve control-flow errors
 
-Một around advice ở base có thể gọi `proceed`; các concrete aspects có thể kế thừa bản đó. Điều không nên làm là nghĩ chỉ cần “base chạy trước con” để bảo đảm an toàn.
+Around advice in the base can call `proceed`; concrete aspects can inherit that version. What you must not do is think “base runs before child” guarantees safety.
 
-### 16.1. Short-circuit
+### 16.1. Short-circuiting
 
-Nếu một aspect bên ngoài không gọi `proceed` mà trả cache hit, phần advice ở các aspect bên trong có thể không chạy. Kế thừa từ cùng base không ngăn điều đó.
+If an outer aspect skips `proceed` and returns a cache hit, inner aspect advice may not run. Inheriting from the same base does not prevent that.
 
-Nếu bắt buộc có authorization trước mọi truy cập, cần đặt chính sách ở **ranh giới đáng tin**; không dựa vào việc các aspect cùng kế thừa `BasePolicy`.
+If authorization is mandatory before any access, place that policy at a **trusted boundary**; do not rely on aspects sharing `BasePolicy` inheritance.
 
-### 16.2. Retry và số lần chạy
+### 16.2. Retries and execution counts
 
-Nếu một around advice của subclass retry bằng cách gọi `proceed` nhiều lần, target có thể chạy nhiều lần. Một base trace dùng `before`/after có thể đếm **attempt** hoặc **logical request** tùy thứ tự nesting. Kế thừa không tự chuẩn hóa đơn vị đo.
+If a subclass's around advice retries by calling `proceed` multiple times, the target can run multiple times. A base trace using `before`/after may count **attempts** or **logical requests** depending on nesting order. Inheritance does not automatically standardize measurement units.
 
-### 16.3. Lỗi observer so với lỗi target
+### 16.3. Observer errors vs. target errors
 
-Nếu base phục vụ observer tùy chọn, nó nên cô lập **lỗi do chính observer** theo hợp đồng; không nuốt các ngoại lệ gốc từ target. Nếu concrete subclass thay formatter và formatter throw, base phải quyết định có chặn invocation không.
+If the base serves an optional observer, it should isolate **errors caused by the observer itself** per contract without swallowing original target exceptions. If a concrete subclass replaces a formatter and the formatter throws, the base must decide whether to abort the invocation.
 
-Nếu base phục vụ policy bắt buộc như authorization, fail-open mặc định sẽ nguy hiểm. Vì vậy một base “universal around” cho cả telemetry và guard là trừu tượng quá rộng.
+If the base serves a mandatory policy like authorization, defaulting to fail-open is dangerous. Hence a “universal around” base for both telemetry and guards is overly broad.
 
-## 17. Ma trận kiểm thử kế thừa aspect
+## 17. Aspect inheritance test matrix
 
-| Kịch bản | Cần chứng minh |
+| Scenario | Must prove |
 | --- | --- |
-| Một concrete subclass định nghĩa pointcut hợp lệ | Advice kế thừa chạy tại các join point mong đợi |
-| Join point ngoài pointcut subclass | Không chạy inherited advice của subclass đó |
-| Abstract aspect chưa được cụ thể hóa | Không được áp dụng như concrete policy độc lập sai ý định |
-| Hai subclasses có pointcuts tách biệt | Không có sự kiện thừa hoặc trùng |
-| Hai subclasses có pointcuts giao nhau | Số advice/instance và order rõ |
-| Concrete subclass thiếu abstract pointcut | Build phát hiện contract chưa được đáp ứng |
-| Helper hook override hợp lệ | Gọi đúng implementation của con |
-| Hook signature/visibility sai | Compile/build phát hiện thay vì âm thầm tạo hàm khác |
-| Target return bình thường | Advice giữ đúng result |
-| Target throw | Advice giữ nguyên exception/cause theo hợp đồng |
-| Observer helper throw | Chính sách xử lý lỗi riêng, không nuốt target |
-| Pointcut chọn overload khác | Không match ngoài ý định |
-| Recursive/self-invocation | Không tạo advice loop/bypass trái thiết kế |
-| Aspect state dùng đa luồng | Không lẫn dữ liệu invocation |
-| Per-target/per-flow instantiation nếu hỗ trợ | Số instance và scope được xác minh |
-| Precedence với aspect khác | Before/after/around order đúng |
-| Proxy target gốc được gọi trực tiếp | Phát hiện đường bypass |
-| Module/class loader khác | Access/linking theo hợp đồng |
-| Build woven và deployment artifact | Chính artifact cuối có advice cần thiết |
-| Thư viện base nâng phiên bản | Concrete specializations còn tương thích |
-| Thêm một concrete aspect mới | Không làm thay semantics các subclass cũ |
+| One concrete subclass defines a valid pointcut | Inherited advice runs at expected join points |
+| Join point outside subclass pointcut | Does not run that subclass's inherited advice |
+| Unspecialized abstract aspect | Not unintentionally applied as a standalone concrete policy |
+| Two subclasses with disjoint pointcuts | No extra or duplicate events |
+| Two subclasses with overlapping pointcuts | Advice/instance count and order are explicit |
+| Concrete subclass missing abstract pointcut | Build catches the unfulfilled contract |
+| Valid helper hook override | Invokes the child's implementation |
+| Wrong hook signature/visibility | Compile/build catches it instead of silently creating another function |
+| Target returns normally | Advice preserves exact result |
+| Target throws | Advice preserves original exception/cause per contract |
+| Observer helper throws | Dedicated error policy applies, never swallows target error |
+| Pointcut targets different overload | Does not match unintentionally |
+| Recursive/self-invocation | Does not cause unintended advice loops/bypasses |
+| Multi-threaded aspect state | Invocation data does not mix |
+| Per-target/per-flow instantiation if supported | Instance counts and scopes are verified |
+| Precedence with other aspects | Before/after/around ordering is accurate |
+| Raw proxy target called directly | Bypass path is detected |
+| Different modules/class loaders | Access/linkage follows contract |
+| Woven build and deployment artifact | Final artifact contains required advice |
+| Base library version upgrade | Concrete specializations remain compatible |
+| Adding a new concrete aspect | Does not alter semantics of older subclasses |
 
-### 17.1. Property tests hữu ích
+### 17.1. Useful property tests
 
-Với aspect thuần quan sát, những bất biến nên kiểm tra:
+For purely observational aspects, invariants to check:
 
-- Mỗi invocation target chạy **đúng số lần** mà hợp đồng định nghĩa.
-- Return/exception của target không bị thay chỉ vì logging.
-- Các join point không chọn **không** sinh log.
-- Không có context/ThreadLocal/registration bị giữ sau return/throw.
-- Khi hai concrete aspects cùng áp, mỗi aspect được ghi theo ý định và thứ tự đã công bố.
-- Dữ liệu người dùng không bị giữ trong singleton base.
+- Each invocation runs the target **the exact number of times** defined by the contract.
+- Target returns/exceptions are not altered merely due to logging.
+- Unselected join points produce **no** logs.
+- No context/ThreadLocal/registration leaks after return or throw.
+- When two concrete aspects apply together, each records per intended semantics and published order.
+- User data is not retained in a singleton base.
 
-### 17.2. Không chỉ test output của phần con
+### 17.2. Do not test only the child's output
 
-Một concrete aspect có thể “hoạt động” trong unit test nhưng inherited advice không thực sự được woven trong ứng dụng do build/runtime nạp lớp khác. Phải kiểm tra **độ phủ của weaver và artifact triển khai**, không chỉ đối tượng Java được khởi tạo trong unit test.
+A concrete aspect may “work” in a unit test while inherited advice fails to weave in the application because the build/runtime loads different classes. Verify **weaver coverage and the deployed artifact**, not only Java objects instantiated in unit tests.
 
-## 18. Những sai lầm thường gặp
+## 18. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi mọi AOP có aspect inheritance | API/cú pháp không tồn tại | Xác minh capability của công nghệ |
-| Coi abstract aspect là một concrete singleton tự chạy | Advice chạy thừa hoặc dự đoán sai instance | Hiểu instantiation policy thực tế |
-| Nhầm abstract pointcut với abstract Java method | Contract binding không hợp lệ | Áp đúng cú pháp/ngữ nghĩa AOP |
-| Nghĩ con override advice bằng cách khai báo advice mới | Advice chồng nhau và số lượt chạy sai | Dùng hook được hỗ trợ, test precedence |
-| Dùng `extends` để giải quyết order của nhiều aspects | Bảo mật/timing/audit sai | Quy định precedence riêng |
-| Base chọn mọi phương thức rồi con không lọc | Đệ quy và overhead lớn | Abstract pointcut hẹp, test phạm vi |
-| Kế thừa field `currentRequest` trong shared aspect | Race và giữ request lâu | Local/context scope phù hợp |
-| Static counter được coi là per-subclass | Dữ liệu bị dùng chung ngoài ý muốn | Instance state rõ hoặc key riêng |
-| Đổi signature hook không kiểm tra con | Compile/build break | Semantic versioning, contract tests |
-| Để nhiều concrete subclasses chọn cùng effect | Logging/audit trùng | Kiểm tra pointcut intersections |
-| Coi kế thừa abstract base là mixin vào target | Caller không có API mới | Tách structural introduction khỏi inheritance |
-| Dùng proxy rồi nghĩ target đã được weave | Lời gọi trực tiếp bypass | Kiểm tra đúng đối tượng và artifact |
-| Chia sẻ một base giữa guard và observer | Chính sách lỗi xung đột | Tách mối quan tâm theo bất biến |
-| Không test phần throw/cleanup | Rò scope hoặc che lỗi gốc | Test return, throw, timeout/cancel khi phù hợp |
-| Không tính version của AOP compiler | Nguồn chạy khác nhau giữa môi trường | Chốt toolchain và test end-to-end |
+| Assuming every AOP tool has aspect inheritance | Nonexistent APIs/syntax | Verify technology capabilities |
+| Treating an abstract aspect as a self-running concrete singleton | Extra advice runs or wrong instance expectations | Understand actual instantiation policy |
+| Confusing abstract pointcuts with abstract Java methods | Invalid binding contracts | Apply proper AOP syntax/semantics |
+| Thinking a child overrides advice by declaring new advice | Advice stacks and run counts break | Use supported hooks, test precedence |
+| Using `extends` to resolve ordering across multiple aspects | Broken security/timing/audit semantics | Declare precedence explicitly |
+| Base matches all methods and child fails to filter | Recursion and heavy overhead | Narrow abstract pointcuts, test scope |
+| Inheriting a `currentRequest` field in a shared aspect | Races and prolonged request retention | Appropriate local/context scope |
+| Treating a static counter as per-subclass | Data shared across subclasses unintentionally | Explicit instance state or keyed storage |
+| Changing hook signatures without checking children | Compile/build breakage | Semantic versioning, contract tests |
+| Letting multiple concrete subclasses match the same effect | Duplicate logging/auditing | Check pointcut intersections |
+| Treating abstract base inheritance as a target mixin | Callers see no new API | Separate structural introduction from inheritance |
+| Using a proxy and thinking the target is woven | Direct calls bypass | Verify exact objects and artifacts |
+| Sharing one base between guards and observers | Conflicting error policies | Separate concerns by invariant |
+| Not testing throw/cleanup paths | Leaked scopes or masked original errors | Test return, throw, timeout/cancel as applicable |
+| Ignoring AOP compiler version | Behavior differs across environments | Pin toolchain and test end-to-end |
 
-## 19. Bài tập vận dụng có đáp án
+## 19. Applied exercises with answers
 
-### Bài 1 — Abstract pointcut để làm gì?
+### Exercise 1 — What is an abstract pointcut for?
 
-Bạn có năm concrete tracing aspects có cùng logic ghi trước/sau nhưng chọn năm nhóm method execution khác nhau. Nên lặp lại advice ở cả năm?
+You have five concrete tracing aspects with identical before/after logging logic selecting five different groups of method executions. Should you duplicate advice in all five?
 
-**Đáp án:** Nếu ngôn ngữ cho phép, có thể đặt **advice chung** trong abstract aspect và để mỗi concrete aspect cung cấp abstract pointcut tương ứng. Nếu công nghệ không hỗ trợ, tái sử dụng helper/interceptor qua composition hoặc delegation.
+**Answer:** If the language allows, place **shared advice** in an abstract aspect and let each concrete aspect supply its corresponding abstract pointcut. If the technology lacks support, reuse helpers/interceptors via composition or delegation.
 
-### Bài 2 — Abstract aspect có tự áp toàn ứng dụng?
+### Exercise 2 — Does an abstract aspect apply application-wide automatically?
 
-Một abstract base chỉ khai báo `selected()` chưa định nghĩa. Có nên coi nó là một aspect độc lập chạy advice với mọi điểm?
+An abstract base declares an undefined `selected()`. Should it be treated as a standalone aspect running advice everywhere?
 
-**Đáp án:** Không. Đó là một hợp đồng còn thiếu concrete specialization. Cách instantiation tùy công cụ nhưng không nên giả định runtime tạo một concrete instance từ abstract definition.
+**Answer:** No. That is an incomplete contract missing concrete specialization. Instantiation varies by tool, but do not assume the runtime creates a concrete instance from an abstract definition.
 
-### Bài 3 — Hai con chọn cùng method
+### Exercise 3 — Two children selecting the same method
 
-Hai concrete aspects cùng kế thừa `BaseObservation` và cả hai chọn `OrderService.place(..)`. Advice sẽ chỉ chạy một lần vì chung base?
+Two concrete aspects inherit `BaseObservation` and both select `OrderService.place(..)`. Will advice run only once because they share the base?
 
-**Đáp án:** Không thể kết luận vậy. Có thể có hai concrete aspects cùng áp lên join point. Cần kiểm tra số instance, số advice và precedence; nếu trùng không có chủ đích, sửa pointcut hoặc hợp nhất chính sách.
+**Answer:** You cannot conclude that. Both concrete aspects can apply to the join point. Check instance counts, advice counts, and precedence; if overlap is unintended, narrow pointcuts or merge policies.
 
-### Bài 4 — Advice override
+### Exercise 4 — Advice overriding
 
-Một con định nghĩa `before()` mới trong khai báo aspect để “đè” `before()` của cha. Có phải Java overriding không?
+A child defines a new `before()` inside its aspect declaration to “override” the parent's `before()`. Is this Java overriding?
 
-**Đáp án:** Không. Advice declarations có cú pháp/ngữ nghĩa riêng, không phải Java method cùng tên được override bằng `@Override`. Muốn một điểm thay đổi, dùng abstract pointcut hoặc method hook/strategy được ngôn ngữ cho phép.
+**Answer:** No. Advice declarations have their own syntax and semantics, unlike Java methods of the same name overridden with `@Override`. For customizable points, use abstract pointcuts or language-supported method hooks/strategies.
 
-### Bài 5 — Shared field
+### Exercise 5 — Shared fields
 
-Base aspect có `String currentUser`; hai concrete aspects dùng cùng logic trong các thread. Có an toàn cho dữ liệu theo từng lời gọi không?
+A base aspect has `String currentUser`; two concrete aspects run the same logic across threads. Is this safe for per-call data?
 
-**Đáp án:** Không mặc định. Field thuộc aspect instances với lifetime cụ thể, không phải per-invocation. Có thể race/retention, đặc biệt với shared instances; dùng context ngắn hạn hoặc biến local.
+**Answer:** Not by default. Fields belong to aspect instances with specific lifetimes, not per-invocation. Races and retention can occur, especially with shared instances; use short-lived contexts or local variables.
 
-### Bài 6 — Sự khác nhau với precedence
+### Exercise 6 — Difference from precedence
 
-`TraceAspect extends AbstractTrace`, còn `AuthAspect` là aspect riêng. Kế thừa có bảo đảm Trace chạy sau Auth?
+`TraceAspect extends AbstractTrace`, while `AuthAspect` is a separate aspect. Does inheritance guarantee Trace runs after Auth?
 
-**Đáp án:** Không. Order giữa Trace và Auth là vấn đề **precedence/chain nesting** riêng, phải được cấu hình và kiểm thử.
+**Answer:** No. Ordering between Trace and Auth is a separate **precedence/chain nesting** concern that must be configured and tested.
 
-### Bài 7 — Pointcut quá rộng
+### Exercise 7 — Overly broad pointcut
 
-Con định nghĩa `selected()` để chọn cả logger được advice gọi. Nguy cơ gì?
+A child defines `selected()` to match even the logger called by advice. What is the risk?
 
-**Đáp án:** Advice có thể tự kích hoạt lại qua logger, tạo recursion, log storm hoặc quá tải. Thu hẹp join point và loại phần hạ tầng quan sát một cách có chủ đích.
+**Answer:** Advice can re-trigger itself via the logger, creating recursion, log storms, or overload. Narrow join points and intentionally exclude observation infrastructure.
 
-### Bài 8 — Java 17 demo
+### Exercise 8 — Java 17 demo
 
-Vì sao `vip-1` in hai cặp before/return/finally, còn `ordinary` chỉ in một?
+Why does `vip-1` print two pairs of before/return/finally while `ordinary` prints only one?
 
-**Đáp án:** Cả `AllOperationsAspect` và `PriorityOperationsAspect` chọn `vip-1`, nhưng chỉ ALL chọn `ordinary`. Hai concrete objects chia sẻ template qua kế thừa chứ không “override advice”.
+**Answer:** Both `AllOperationsAspect` and `PriorityOperationsAspect` select `vip-1`, while only ALL selects `ordinary`. Two concrete objects share the template via inheritance rather than “overriding advice”.
 
-### Bài 9 — Proxy bypass
+### Exercise 9 — Proxy bypass
 
-Khi gọi trực tiếp `new WorkService().process("vip-1")` thay vì qua proxy trong demo, có được hai lớp logging không?
+When calling `new WorkService().process("vip-1")` directly instead of through the proxy in the demo, do two logging layers run?
 
-**Đáp án:** Không. Trong demo, chain nằm trong JDK proxy. Target gốc không được weave; caller đi ngoài proxy không kích hoạt logic interceptor.
+**Answer:** No. In the demo, the chain lives inside the JDK proxy. The raw target is not woven; callers outside the proxy do not trigger interceptor logic.
 
-### Bài 10 — Abstract hook được sửa ở base
+### Exercise 10 — Modifying an abstract hook in the base
 
-Phiên bản mới của base thêm một abstract method/hook bắt buộc. Điều gì cần làm với các concrete aspects cũ?
+A new base version adds a mandatory abstract method/hook. What must happen for old concrete aspects?
 
-**Đáp án:** Kiểm tra compatibility và bổ sung implementation theo contract. Đây có thể là thay đổi làm hỏng source/binary compatibility và cần kiểm thử build/weaving ở tất cả module sử dụng.
+**Answer:** Check compatibility and add implementations per contract. This can break source/binary compatibility and requires build/weaving tests across all consuming modules.
 
-### Bài 11 — Khi nào bỏ inheritance?
+### Exercise 11 — When to drop inheritance?
 
-Một abstract aspect chứa nhiều nhánh cấu hình `isAudit`, `isSecurity`, `isCache` và các subclasses liên tục phải override cleanup lẫn retry semantics. Nên tiếp tục thêm hooks?
+An abstract aspect has many `isAudit`, `isSecurity`, and `isCache` configuration branches, and subclasses constantly override both cleanup and retry semantics. Should you keep adding hooks?
 
-**Đáp án:** Nên xem lại trừu tượng. Các chính sách có bất biến/lifecycle khác nhau nên tách thành các aspects độc lập và phối hợp qua precedence/coordinator hoặc dùng composition, thay vì cố giữ một base quá rộng.
+**Answer:** Revisit the abstraction. Policies with different invariants and lifecycles should be split into independent aspects coordinated via precedence/coordinators or composition, rather than maintaining an overly broad base.
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-- **Kế thừa aspect chỉ áp dụng khi mô hình ngôn ngữ/công cụ hỗ trợ.** Không mặc định mọi AOP có `abstract aspect`, `extends` hay inherited advice.
-- **Abstract aspect** giúp chia sẻ logic; **concrete aspect** cung cấp pointcut/hook cụ thể theo contract.
-- **Abstract pointcut là hợp đồng lựa chọn join point**, không phải một Java abstract method thông thường.
-- **Advice inheritance không có nghĩa Java method overriding**; lớp con có advice mới có thể làm phát sinh thêm hành vi, cần test.
-- **Kế thừa không quyết định precedence**, không tự tạo per-request instance và không thay thế pointcut coverage.
-- Giữ phần bất biến về **return/throw/cleanup** ở base; để subclasses chuyên biệt hóa những gì thực sự cần thay đổi.
-- State mutable của base vẫn chịu **lifetime và concurrency** của concrete instance; không lưu request trong shared field.
-- Khi việc tái sử dụng không phù hợp type hierarchy, dùng **composition, delegation, helper service hoặc reusable interceptor chain**.
-- Kiểm thử trên **công cụ và artifact thực**, gồm pointcuts chồng nhau, ngoại lệ, instance scope, module access, proxy bypass và nâng phiên bản thư viện.
+- **Aspect inheritance applies only when supported by the language/tool model.** Never assume every AOP framework has `abstract aspect`, `extends`, or inherited advice.
+- **Abstract aspects** share logic; **concrete aspects** supply concrete pointcuts/hooks per contract.
+- **An abstract pointcut is a join-point selection contract**, not an ordinary Java abstract method.
+- **Advice inheritance is not Java method overriding**; child aspects adding new advice can introduce extra executions that must be tested.
+- **Inheritance does not determine precedence**, does not automatically create per-request instances, and does not substitute for pointcut coverage.
+- Keep **return/throw/cleanup** invariants in the base; let subclasses specialize only what genuinely varies.
+- Mutable base state still obeys **concrete instance lifetime and concurrency**; never store requests in shared fields.
+- When reuse does not fit a type hierarchy, use **composition, delegation, helper services, or reusable interceptor chains**.
+- Test against **real tools and artifacts**, covering overlapping pointcuts, exceptions, instance scopes, module access, proxy bypasses, and library upgrades.

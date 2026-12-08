@@ -1,16 +1,16 @@
-# FT.AGGREGATE và tổng hợp dữ liệu trong Redis
+# FT.AGGREGATE and Data Aggregation in Redis
 
-Trong một nền tảng học trực tuyến, việc tìm một khóa học theo tên là một bài toán **search**; nhưng những câu hỏi như “mỗi danh mục có bao nhiêu đơn hàng đã thanh toán?”, “doanh thu từng danh mục là bao nhiêu?”, “học viên nào chi nhiều nhất?” lại là bài toán **aggregation (tổng hợp)**. Redis cung cấp `FT.AGGREGATE` trong **Redis Search / Redis Query Engine** để lọc những tài liệu đã lập chỉ mục rồi xử lý chúng qua một *pipeline* gồm đọc thuộc tính, tính toán, nhóm, tổng hợp, sắp xếp và giới hạn kết quả.
+In an online learning platform, finding a course by name is a **search** problem; however, questions such as "how many paid orders are in each category?", "what is the revenue per category?", or "which student spent the most?" are **aggregation** problems. Redis provides `FT.AGGREGATE` inside **Redis Search / Redis Query Engine** to filter indexed documents and process them through a *pipeline* of loading attributes, computing expressions, grouping, reducing, sorting, and limiting results.
 
-`FT.AGGREGATE` hữu ích cho các thống kê trực tiếp trên dữ liệu Redis Hash hoặc RedisJSON, ví dụ dashboard học tập, đơn hàng, báo cáo sản phẩm, chỉ số hoạt động và phân tích metadata gắn với tài liệu được tìm kiếm. Tuy nhiên, nó **không tự tạo chỉ mục, không thay thế database giao dịch, không tự join mọi key và không biến Redis thành hệ thống phân tích dữ liệu không giới hạn**.
+`FT.AGGREGATE` is useful for live analytics directly over Redis Hash or RedisJSON data—such as learning dashboards, orders, product reports, operational metrics, and metadata analysis alongside searched documents. However, it **does not create indexes automatically, replace transactional databases, arbitrarily join keys, or turn Redis into an unbounded analytical data warehouse**.
 
-Bài học thuộc chương **Tìm kiếm và vector** của mô-đun `DATABASE_ENGINE_KEY_VALUE_REDIS`. Chúng ta sẽ tập trung vào `FT.AGGREGATE`, từ cú pháp và dữ liệu thử nghiệm tới `GROUPBY`/`REDUCE`, `LOAD`/`APPLY`/`FILTER`, `SORTBY`/`LIMIT`, cursor, Java client, chi phí vận hành và tương quan với tìm kiếm/vector. Mục tiêu là có thể **viết, giải thích, dự đoán và kiểm tra** kết quả của một truy vấn tổng hợp thay vì chỉ sao chép lệnh.
+This lesson belongs to the **Search and Vector** chapter of module `DATABASE_ENGINE_KEY_VALUE_REDIS`. We focus on `FT.AGGREGATE`, from syntax and test fixtures to `GROUPBY`/`REDUCE`, `LOAD`/`APPLY`/`FILTER`, `SORTBY`/`LIMIT`, cursors, Java clients, operational cost, and its relationship with search/vectors. The goal is to be able to **write, explain, predict, and verify** the output of an aggregation query rather than merely copying commands.
 
-## 1. Điều kiện tiên quyết: FT.AGGREGATE không có trong mọi Redis
+## 1. Prerequisites: FT.AGGREGATE Is Not in Every Redis
 
-`FT.AGGREGATE` là lệnh thuộc **khả năng Search/Query Engine**. Trong các phiên bản/kiểu phân phối Redis khác nhau, khả năng này có thể đến từ Redis Stack/RediSearch hoặc được tích hợp trong bản Redis mới. Một Redis chỉ có các lệnh lõi `GET`, `HGETALL`, `SCAN` không mặc nhiên hiểu `FT.AGGREGATE`.
+`FT.AGGREGATE` belongs to **Search/Query Engine capabilities**. Across different Redis versions/distributions, this capability may come from Redis Stack/RediSearch or be integrated in newer Redis releases. A Redis server providing only core commands `GET`, `HGETALL`, and `SCAN` does not inherently recognize `FT.AGGREGATE`.
 
-Kiểm tra trên **đúng Redis server** ứng dụng sẽ kết nối:
+Verify on the **exact Redis server** your application connects to:
 
 ```redis
 PING
@@ -20,32 +20,32 @@ COMMAND INFO FT.AGGREGATE
 COMMAND INFO FT.CURSOR
 ```
 
-| Kiểm tra | Điều cần xác minh |
+| Check | What to Verify |
 | --- | --- |
-| `INFO server` | Phiên bản của **server**, không chỉ phiên bản `redis-cli` |
-| `COMMAND INFO FT.AGGREGATE` | Lệnh có được server công bố không |
-| `FT.CREATE` | Có thể tạo index trước khi aggregate không |
-| Redis ACL | Tài khoản có quyền tạo index, tìm kiếm và đọc dữ liệu phù hợp không |
-| Java client | Thư viện Jedis/Lettuce/Spring Data Redis có API tương ứng hay cần phương thức gửi lệnh chung |
+| `INFO server` | **Server** version, not just `redis-cli` version |
+| `COMMAND INFO FT.AGGREGATE` | Whether the command is exposed by the server |
+| `FT.CREATE` | Whether indexes can be created before aggregating |
+| Redis ACL | Whether the account has permissions to create indexes, search, and read data |
+| Java client | Whether Jedis/Lettuce/Spring Data Redis exposes matching APIs or generic command execution |
 
-Nếu gặp `ERR unknown command 'FT.AGGREGATE'`, trước hết kiểm tra khả năng Search của Redis đang chạy, không chỉ nâng cấp code Java. Nếu lệnh tồn tại nhưng bị từ chối quyền, cần xử lý ACL theo đúng quy trình vận hành; **không tự mở quyền quản trị trên production**.
+If encountering `ERR unknown command 'FT.AGGREGATE'`, first check Search capabilities on the running Redis instance rather than only upgrading Java code. If the command exists but is permission-denied, resolve ACLs through proper operational channels; **never grant admin privileges in production casually**.
 
-Để thực hành nhất quán, bài này dùng một container **Redis Stack Server** độc lập, có tính năng Search và đủ quyền trong lab. Không thực thi lệnh tạo index hoặc xóa dữ liệu thử nghiệm trên Redis dùng chung.
+For consistent hands-on practice, this lesson uses a standalone **Redis Stack Server** container with Search capabilities and full lab permissions. Never create test indexes or delete test data on a shared Redis instance.
 
-## 2. FT.SEARCH khác FT.AGGREGATE thế nào?
+## 2. How Does FT.SEARCH Differ from FT.AGGREGATE?
 
-Giả sử có tám đơn hàng được lưu thành Redis Hash. `FT.SEARCH` chủ yếu trả tài liệu thỏa điều kiện, còn `FT.AGGREGATE` biến các tài liệu thỏa điều kiện thành **các dòng số liệu tổng hợp**.
+Suppose eight orders are stored as Redis Hashes. `FT.SEARCH` primarily returns matching documents, whereas `FT.AGGREGATE` transforms matching documents into **aggregated summary rows**.
 
-| Nhu cầu | Lựa chọn phù hợp | Kết quả thường cần |
+| Need | Suitable Option | Typical Output |
 | --- | --- | --- |
-| Tìm từng đơn hàng đã thanh toán | `FT.SEARCH` | ID tài liệu và thuộc tính |
-| Đếm số đơn theo danh mục | `FT.AGGREGATE ... GROUPBY ... COUNT` | Một dòng cho mỗi danh mục |
-| Tính tổng tiền của từng danh mục | `FT.AGGREGATE ... SUM` | Tổng số tiền theo nhóm |
-| Tính giá trị đơn hàng từ hai field | `FT.AGGREGATE ... APPLY` | Thuộc tính dẫn xuất |
-| Lọc nhóm có tổng tiền vượt ngưỡng | `FT.AGGREGATE ... FILTER` **sau GROUPBY** | Những nhóm đã qua điều kiện |
-| Tìm nhiều tài liệu theo ngữ nghĩa vector | Query trên index VECTOR phù hợp | Các match và độ tương tự |
+| Find individual paid orders | `FT.SEARCH` | Document IDs and attributes |
+| Count orders per category | `FT.AGGREGATE ... GROUPBY ... COUNT` | One row per category |
+| Sum order amounts per category | `FT.AGGREGATE ... SUM` | Summed amount per group |
+| Compute order value from two fields | `FT.AGGREGATE ... APPLY` | Derived attribute |
+| Filter groups exceeding a total threshold | `FT.AGGREGATE ... FILTER` **after GROUPBY** | Groups passing condition |
+| Find documents semantically via vectors | Query on appropriate VECTOR index | Matches and similarity/distance |
 
-Một truy vấn `FT.AGGREGATE` bắt đầu bằng **tìm tài liệu theo query của Search**, sau đó chạy các bước tổng hợp. Nó **không tự làm GROUP BY trên mọi key trong Redis** nếu chưa tạo index phù hợp.
+An `FT.AGGREGATE` query begins by **matching documents via a Search query**, then executes aggregation stages. It **cannot perform GROUP BY across arbitrary Redis keys** without a suitable Search index.
 
 ```mermaid
 flowchart LR
@@ -53,15 +53,15 @@ flowchart LR
     I --> Q["Base query: tenant, status, category..."]
     Q --> L["LOAD / APPLY / FILTER"]
     L --> G["GROUPBY + REDUCE"]
-    G --> S["SORTBY / LIMIT hoặc WITHCURSOR"]
-    S --> R["Kết quả tổng hợp cho Java API"]
+    G --> S["SORTBY / LIMIT or WITHCURSOR"]
+    S --> R["Aggregated results for Java API"]
 ```
 
-**Từ vựng:** *document* là một key Hash/JSON đã được index; *row* là dòng dữ liệu đi qua pipeline; *group* là tập các row có chung giá trị thuộc tính; *reducer* là phép tổng hợp như đếm, cộng hoặc trung bình.
+**Terminology:** a *document* is an indexed Hash/JSON key; a *row* is a record flowing through the pipeline; a *group* is a set of rows sharing grouping attribute values; a *reducer* is an aggregation function such as count, sum, or average.
 
-## 3. Cú pháp và những bước trong pipeline
+## 3. Syntax and Pipeline Stages
 
-Cấu trúc thường gặp:
+Common structure:
 
 ```text
 FT.AGGREGATE index query
@@ -78,29 +78,29 @@ FT.AGGREGATE index query
   [DIALECT version]
 ```
 
-Đây là **mẫu trình bày để đọc**, không phải một câu lệnh nhiều dòng cho `redis-cli`. Phần thực hành sẽ dùng **mỗi câu lệnh trên một dòng** để có thể sao chép vào CLI.
+This is a **readable reference format**, not a multiline command for `redis-cli`. Hands-on sections place **each command on a single line** for easy copying into the CLI.
 
-| Thành phần | Ý nghĩa | Bẫy thường gặp |
+| Component | Meaning | Common Pitfall |
 | --- | --- | --- |
-| `index` | Tên Search index đã tạo | Không phải tên một Hash/JSON key |
-| `query` | Lọc tài liệu ban đầu bằng cú pháp Search | `*` lấy tất cả tài liệu của index, dễ quá rộng |
-| `LOAD` | Tải thuộc tính tài liệu vào pipeline | Quá nhiều field/row làm tăng tải |
-| `APPLY` | Tính một thuộc tính mới cho mỗi row | Phải chọn alias và kiểu dữ liệu phù hợp |
-| `FILTER` | Giữ row thỏa biểu thức tại vị trí hiện tại của pipeline | Không phải filter có index như base query |
-| `GROUPBY` | Nhóm theo một hoặc nhiều thuộc tính | `GROUPBY 0` có nghĩa gom toàn bộ thành một nhóm |
-| `REDUCE` | Tính COUNT, SUM, AVG, MIN, MAX... | Sai `nargs` hoặc alias làm lệnh lỗi |
-| `SORTBY` | Sắp thứ tự các row/group kết quả | Sắp xếp lớn có thể tốn bộ nhớ |
-| `LIMIT` | Chỉ lấy một đoạn output | Không làm mọi bước GROUPBY trước nó trở thành O(1) |
-| `WITHCURSOR` | Đọc kết quả theo các lô có cursor phía server | Cần đọc tiếp và giải phóng cursor |
-| `DIALECT` | Chọn cú pháp/khả năng query của phiên bản tương ứng | Không nên mặc định mọi server có cùng dialect |
+| `index` | Created Search index name | Not a Hash/JSON key name |
+| `query` | Initial document filter in Search syntax | `*` selects all documents in index, easily too broad |
+| `LOAD` | Loads document attributes into pipeline | Too many fields/rows increase load |
+| `APPLY` | Computes a new attribute per row | Must specify alias and valid expression/types |
+| `FILTER` | Keeps rows satisfying expression at that pipeline stage | Not an indexed filter like the base query |
+| `GROUPBY` | Groups by one or more attributes | `GROUPBY 0` merges everything into one group |
+| `REDUCE` | Computes COUNT, SUM, AVG, MIN, MAX... | Wrong `nargs` or missing alias causes syntax error |
+| `SORTBY` | Sorts resulting rows/groups | Sorting large result sets consumes memory |
+| `LIMIT` | Returns a slice of output | Does not reduce preceding GROUPBY work to O(1) |
+| `WITHCURSOR` | Reads results in batches via server-side cursor | Must iterate to completion or release cursor |
+| `DIALECT` | Selects query syntax/features per version | Do not assume all servers share the same default dialect |
 
-**Quan trọng:** pipeline là một chuỗi có thứ tự. `APPLY` có thể tạo `@line_total` để `GROUPBY`/`REDUCE` ở bước sau sử dụng; `FILTER` trước GROUPBY khác `FILTER` sau GROUPBY. `LOAD` lấy thuộc tính nguồn trước những bước cần chúng, không tùy ý đặt `LOAD` sau nhóm/tổng hợp. `DIALECT` thường nằm ở cuối lệnh.
+**Important:** the pipeline is an ordered sequence. `APPLY` can compute `@line_total` for downstream `GROUPBY`/`REDUCE`; `FILTER` before GROUPBY differs from `FILTER` after GROUPBY. `LOAD` brings source attributes in before stages that reference them—do not arbitrarily place `LOAD` after grouping/reduction. `DIALECT` typically appears at the end of the command.
 
-## 4. Tạo index và dữ liệu lab có kết quả tính tay
+## 4. Creating an Index and Lab Dataset with Hand-Verified Totals
 
-Để kiểm chứng một truy vấn tổng hợp, cần tập dữ liệu nhỏ có kết quả tính trước. Ta sẽ dùng **8 đơn hàng** thuộc hai tenant; một đơn chưa thanh toán để phân biệt bộ lọc.
+To verify an aggregation query, use a small dataset with precomputed totals. We will use **8 orders** across two tenants, including one unpaid order to test filtering.
 
-| Đơn | Tenant | Danh mục | Trạng thái | Học viên | Đơn giá (`amount`) | Số lượng (`quantity`) | Rating |
+| Order | Tenant | Category | Status | Student | Unit Price (`amount`) | Quantity (`quantity`) | Rating |
 | --- | --- | --- | --- | --- | ---: | ---: | ---: |
 | 1 | acme | redis | paid | s7 | 100 | 2 | 5 |
 | 2 | acme | redis | paid | s8 | 150 | 1 | 4 |
@@ -111,33 +111,33 @@ FT.AGGREGATE index query
 | 7 | beta | redis | paid | s11 | 999 | 1 | 1 |
 | 8 | acme | java | paid | s8 | 60 | 2 | 5 |
 
-Với dữ liệu này:
+From this data:
 
-- Tenant `acme` có **7** đơn, trong đó **6 paid** và **1 pending**.
-- Sáu đơn `acme + paid` chia đều **3 redis, 3 java**.
-- Tổng cột `amount` theo danh mục: `redis = 370`, `java = 340`.
-- Nếu mỗi đơn có giá trị `line_total = amount × quantity`: `redis = 710`, `java = 600`, tổng **1.310**.
-- Hai danh mục đều có 3 học viên khác nhau; toàn bộ 6 đơn paid có **4 học viên khác nhau** (`s7, s8, s9, s10`).
+- Tenant `acme` has **7** orders: **6 paid** and **1 pending**.
+- The six `acme + paid` orders split evenly: **3 redis, 3 java**.
+- Sum of `amount` column by category: `redis = 370`, `java = 340`.
+- When each order computes `line_total = amount × quantity`: `redis = 710`, `java = 600`, total **1,310**.
+- Each category has 3 distinct students; all 6 paid orders span **4 distinct students** (`s7, s8, s9, s10`).
 
-### 4.1. Tạo index Search cho các Hash
+### 4.1. Creating the Search Index over Hashes
 
-Chạy lệnh dưới đây trong Redis CLI có Search capability:
+Run the command below in a Search-capable Redis CLI:
 
 ```redis
 FT.CREATE idx:lab:orders ON HASH PREFIX 1 lab:aggr:order: SCHEMA tenant TAG SORTABLE status TAG SORTABLE category TAG SORTABLE student TAG SORTABLE amount NUMERIC SORTABLE quantity NUMERIC SORTABLE rating NUMERIC SORTABLE
 ```
 
-Giải thích:
+Explanation:
 
-- `idx:lab:orders` là **tên index**, không phải Redis Hash có cùng tên.
-- `ON HASH` chọn index tài liệu Hash. Search cũng có thể index JSON với `ON JSON` và schema JSONPath.
-- `PREFIX 1 lab:aggr:order:` chỉ lấy các key bắt đầu bằng tiền tố lab này.
-- `TAG` cho các field định danh/trạng thái có thể lọc chính xác như `@tenant:{acme}`; `NUMERIC` dùng cho số.
-- `SORTABLE` cho các thuộc tính dự định được sử dụng thường xuyên trong sort/group/reducer để chúng sẵn trong pipeline với chi phí đọc thấp hơn; đổi lại **tăng bộ nhớ index**.
+- `idx:lab:orders` is the **index name**, not a Redis Hash of the same name.
+- `ON HASH` indexes Hash documents. Search can also index JSON via `ON JSON` and JSONPath schemas.
+- `PREFIX 1 lab:aggr:order:` matches only keys starting with this lab prefix.
+- `TAG` serves exact-match identity/status fields like `@tenant:{acme}`; `NUMERIC` serves numbers.
+- `SORTABLE` keeps attributes readily available in the pipeline for sorting/grouping/reducing with lower read cost, at the trade-off of **higher index memory**.
 
-Một index không cần `SORTABLE` ở tất cả field trong mọi ứng dụng: chỉ bật theo nhu cầu truy vấn thực. Bài lab dùng `SORTABLE` rộng hơn để các bước tổng hợp dễ quan sát và tránh lỗi thiếu thuộc tính.
+Production indexes do not need `SORTABLE` on every field in every application: enable it only for real query needs. The lab enables `SORTABLE` broadly so aggregation steps remain easy to observe without missing-property errors.
 
-### 4.2. Nạp đúng tám Hash
+### 4.2. Loading the Eight Hashes
 
 ```redis
 HSET lab:aggr:order:1 tenant acme status paid category redis student s7 amount 100 quantity 2 rating 5
@@ -150,54 +150,54 @@ HSET lab:aggr:order:7 tenant beta status paid category redis student s11 amount 
 HSET lab:aggr:order:8 tenant acme status paid category java student s8 amount 60 quantity 2 rating 5
 ```
 
-Sau khi dữ liệu được index, kiểm tra:
+Once data is indexed, verify:
 
 ```redis
 FT.INFO idx:lab:orders
 FT.SEARCH idx:lab:orders '@tenant:{acme} @status:{paid}' LIMIT 0 10 DIALECT 2
 ```
 
-Truy vấn Search sẽ có **6 tài liệu** thỏa điều kiện tenant `acme` và trạng thái `paid`. Nó **không** gồm đơn 4 (`pending`) hay đơn 7 (tenant `beta`). `FT.INFO` cho số liệu index; khi mới nạp, cần phân biệt việc index chưa cập nhật xong trong cấu hình cụ thể với lỗi dữ liệu.
+The Search query matches **6 documents** for tenant `acme` and status `paid`. It **excludes** order 4 (`pending`) and order 7 (tenant `beta`). `FT.INFO` shows index stats; right after ingestion, distinguish environment-specific indexing lag from data errors.
 
-**Lưu ý an toàn:** mọi câu lệnh tạo/xóa ở đây dành cho Redis thực hành riêng. Trên production, chỉ dùng index name và prefix đã được review, không tạo một index bao phủ toàn bộ keyspace ngoài ý muốn.
+**Safety note:** all create/delete commands here are for a private lab Redis instance. In production, use only reviewed index names and prefixes, never accidentally indexing the entire keyspace.
 
-## 5. GROUPBY và REDUCE COUNT: đếm theo nhóm
+## 5. GROUPBY and REDUCE COUNT: Counting by Group
 
-Bắt đầu từ câu hỏi đơn giản nhất: có bao nhiêu đơn đã thanh toán theo danh mục?
+Start with the simplest question: how many paid orders exist per category?
 
 ```redis
 FT.AGGREGATE idx:lab:orders '@tenant:{acme} @status:{paid}' GROUPBY 1 @category REDUCE COUNT 0 AS orders SORTBY 2 @orders DESC LIMIT 0 10 DIALECT 2
 ```
 
-Cách đọc lệnh:
+How to read the command:
 
-1. `idx:lab:orders`: chọn index đã tạo.
-2. `'@tenant:{acme} @status:{paid}'`: lấy đúng **6** tài liệu.
-3. `GROUPBY 1 @category`: chia theo **một** thuộc tính là `category`.
-4. `REDUCE COUNT 0 AS orders`: đếm số row mỗi nhóm; `COUNT` **không cần tham số field**, nên `nargs = 0`.
-5. `SORTBY 2 @orders DESC`: sắp theo cột `orders` giảm dần. Con số **2** là số token của tiêu chí sort (`@orders` và `DESC`), không phải số nhóm.
-6. `LIMIT 0 10`: trả tối đa 10 dòng bắt đầu ở offset 0.
+1. `idx:lab:orders`: selects the created index.
+2. `'@tenant:{acme} @status:{paid}'`: selects the exact **6** matching documents.
+3. `GROUPBY 1 @category`: groups by **one** attribute, `category`.
+4. `REDUCE COUNT 0 AS orders`: counts rows per group; `COUNT` **takes no field argument**, hence `nargs = 0`.
+5. `SORTBY 2 @orders DESC`: sorts descending by column `orders`. The **2** counts the sort specification tokens (`@orders` and `DESC`), not the number of groups.
+6. `LIMIT 0 10`: returns up to 10 rows starting at offset 0.
 
-Kết quả nghiệp vụ:
+Business result:
 
 | category | orders |
 | --- | ---: |
 | redis | 3 |
 | java | 3 |
 
-Vì cùng số lượng, **thứ tự giữa hai nhóm không được đảm bảo** nếu chỉ sort theo `orders`. Nếu UI phải ổn định, thêm tiêu chí thứ hai:
+Because both counts tie, **order between the two groups is not guaranteed** when sorting solely by `orders`. If UI stability is required, add a tie-break criterion:
 
 ```redis
 FT.AGGREGATE idx:lab:orders '@tenant:{acme} @status:{paid}' GROUPBY 1 @category REDUCE COUNT 0 AS orders SORTBY 4 @orders DESC @category ASC LIMIT 0 10 DIALECT 2
 ```
 
-Khi đó, trong tình huống cùng count, thứ tự theo danh mục tăng dần là `java` trước `redis`. Đừng dựa vào thứ tự mặc định của kết quả GROUPBY để tạo phân trang ổn định.
+With tied counts, ascending category order places `java` before `redis`. Never rely on default GROUPBY ordering for stable pagination.
 
-### Một kết quả tổng hợp có hình dạng khác FT.SEARCH
+### An Aggregation Result Has a Different Shape from FT.SEARCH
 
-`FT.AGGREGATE` thường trả **số dòng kết quả** ở phần đầu phản hồi và sau đó là những row thuộc tính–giá trị. Sau GROUPBY, mỗi row đại diện **một nhóm**, không còn là một đơn hàng riêng.
+`FT.AGGREGATE` typically returns a **result row count** at the start of the reply followed by attribute-value rows. After GROUPBY, each row represents **one group**, no longer an individual order.
 
-Ví dụ minh họa về mặt ý nghĩa:
+Conceptual illustration:
 
 ```text
 2 rows:
@@ -205,11 +205,11 @@ Ví dụ minh họa về mặt ý nghĩa:
   {category: "redis", orders: "3"}
 ```
 
-Giá trị số có thể được thư viện client hiển thị dưới dạng chuỗi trong các row. Hãy parse và kiểm tra kiểu dữ liệu thay vì giả định mọi reducer trả Java `long` trực tiếp.
+Numeric values may be surfaced by client libraries as strings inside rows. Parse and check data types rather than assuming every reducer returns a Java `long` directly.
 
-## 6. SUM, AVG, MIN, MAX và COUNT_DISTINCT
+## 6. SUM, AVG, MIN, MAX, and COUNT_DISTINCT
 
-Với một GROUPBY, có thể đặt **nhiều REDUCE** để tạo nhiều chỉ số:
+With one GROUPBY, you can chain **multiple REDUCE** clauses to compute multiple metrics:
 
 ```redis
 FT.AGGREGATE idx:lab:orders '@tenant:{acme} @status:{paid}' GROUPBY 1 @category REDUCE COUNT 0 AS orders REDUCE SUM 1 @amount AS sum_amount REDUCE AVG 1 @rating AS avg_rating REDUCE MIN 1 @amount AS min_amount REDUCE MAX 1 @amount AS max_amount SORTBY 2 @sum_amount DESC LIMIT 0 10 DIALECT 2
@@ -217,60 +217,60 @@ FT.AGGREGATE idx:lab:orders '@tenant:{acme} @status:{paid}' GROUPBY 1 @category 
 
 | category | orders | sum_amount | avg_rating | min_amount | max_amount |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| redis | 3 | 370 | ≈ 4,3333 | 100 | 150 |
-| java | 3 | 340 | ≈ 4,6667 | 60 | 200 |
+| redis | 3 | 370 | ≈ 4.3333 | 100 | 150 |
+| java | 3 | 340 | ≈ 4.6667 | 60 | 200 |
 
-Phân biệt:
+Distinctions:
 
-- `COUNT` đếm **row trong nhóm**.
-- `SUM` cộng giá trị số của một field.
-- `AVG` tính trung bình các giá trị số có mặt và hợp lệ.
-- `MIN`/`MAX` lấy nhỏ nhất/lớn nhất của field.
-- `COUNT_DISTINCT` đếm số giá trị **phân biệt** của một thuộc tính, khác số row.
+- `COUNT` counts **rows in the group**.
+- `SUM` sums numeric values of a field.
+- `AVG` averages present and valid numeric values.
+- `MIN`/`MAX` retrieves the minimum/maximum value of a field.
+- `COUNT_DISTINCT` counts **distinct** values of an attribute, differing from row count.
 
-Ví dụ đếm số học viên khác nhau theo danh mục:
+Example counting distinct students per category:
 
 ```redis
 FT.AGGREGATE idx:lab:orders '@tenant:{acme} @status:{paid}' GROUPBY 1 @category REDUCE COUNT 0 AS orders REDUCE COUNT_DISTINCT 1 @student AS unique_students SORTBY 2 @category ASC DIALECT 2
 ```
 
-Kết quả: cả `java` và `redis` đều có **3 đơn** và **3 học viên khác nhau**. Nhưng tổng số học viên khác nhau của **toàn bộ** 6 đơn không phải 6, vì một học viên có thể xuất hiện trong nhiều danh mục.
+Result: both `java` and `redis` have **3 orders** and **3 distinct students**. Yet the total distinct students across **all** 6 orders is not 6, because a student can appear in multiple categories.
 
-### GROUPBY 0: tính thống kê toàn bộ tập match
+### GROUPBY 0: Computing Statistics Across the Entire Match Set
 
-`GROUPBY 0` gom tất cả row thành **một nhóm duy nhất**:
+`GROUPBY 0` collapses all rows into **a single group**:
 
 ```redis
 FT.AGGREGATE idx:lab:orders '@tenant:{acme} @status:{paid}' GROUPBY 0 REDUCE COUNT 0 AS orders REDUCE SUM 1 @amount AS total_amount REDUCE COUNT_DISTINCT 1 @student AS unique_students DIALECT 2
 ```
 
-Kết quả: `orders = 6`, `total_amount = 710` và `unique_students = 4`. Tổng `total_amount` ở đây chỉ là **tổng cột amount**, **chưa nhân số lượng**. Muốn doanh thu theo dòng đơn hàng, phần tiếp theo sẽ dùng `APPLY`.
+Result: `orders = 6`, `total_amount = 710`, and `unique_students = 4`. Here `total_amount` is merely the **sum of column amount**, **not yet multiplied by quantity**. To compute line-item revenue, the next section uses `APPLY`.
 
-**Dữ liệu bẩn ảnh hưởng số liệu:** nếu `amount` bị thiếu, sai kiểu hoặc không được index, reducer có thể cho kết quả hoặc lỗi không như dự đoán. Với production, cần validate schema, xác định quy tắc xử lý field null/missing và kiểm thử sai lệch giữa nguồn dữ liệu và index.
+**Dirty data skews metrics:** if `amount` is missing, mistyped, or unindexed, reducers can yield unexpected figures or errors. In production, validate schemas, establish null/missing field policies, and reconcile source data against index outputs.
 
-## 7. LOAD và APPLY: tính thuộc tính mới trước khi GROUPBY
+## 7. LOAD and APPLY: Computing Derived Fields Before GROUPBY
 
-Giả sử cột `amount` là **đơn giá** còn `quantity` là **số lượng**. Doanh thu của mỗi dòng đơn hàng:
+Suppose `amount` is **unit price** and `quantity` is **item count**. Revenue for each order line is:
 
 \[
 \text{line\_total} = \text{amount} \times \text{quantity}
 \]
 
-Sử dụng `APPLY` để tính thuộc tính dẫn xuất trên từng row:
+Use `APPLY` to calculate derived attributes per row:
 
 ```redis
 FT.AGGREGATE idx:lab:orders '@tenant:{acme} @status:{paid}' LOAD 3 @category @amount @quantity APPLY '@amount * @quantity' AS line_total SORTBY 2 @line_total DESC LIMIT 0 10 DIALECT 2
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `LOAD 3 @category @amount @quantity` đưa ba thuộc tính của document vào pipeline.
-- `APPLY '@amount * @quantity' AS line_total` tạo cột `line_total`.
-- `SORTBY 2 @line_total DESC` sắp theo giá trị cột vừa tính.
+- `LOAD 3 @category @amount @quantity` loads three document attributes into the pipeline.
+- `APPLY '@amount * @quantity' AS line_total` creates column `line_total`.
+- `SORTBY 2 @line_total DESC` sorts by the newly computed column.
 
-Với dữ liệu `acme + paid`, sáu `line_total` là **200, 150, 80, 360, 400, 120**. Giá trị lớn nhất là **400** (đơn 6), tiếp theo **360** (đơn 5). Cần phân biệt `line_total` là giá trị mỗi dòng, còn `revenue` ở phần dưới là tổng của nhiều dòng trong nhóm.
+For `acme + paid`, the six `line_total` values are **200, 150, 80, 360, 400, 120**. The largest is **400** (order 6), followed by **360** (order 5). Distinguish `line_total` as each row's value from `revenue` below as the sum across rows in a group.
 
-### Tổng doanh thu theo danh mục
+### Total Revenue by Category
 
 ```redis
 FT.AGGREGATE idx:lab:orders '@tenant:{acme} @status:{paid}' LOAD 3 @category @amount @quantity APPLY '@amount * @quantity' AS line_total GROUPBY 1 @category REDUCE SUM 1 @line_total AS revenue REDUCE COUNT 0 AS orders SORTBY 2 @revenue DESC LIMIT 0 10 DIALECT 2
@@ -281,71 +281,71 @@ FT.AGGREGATE idx:lab:orders '@tenant:{acme} @status:{paid}' LOAD 3 @category @am
 | redis | 3 | 710 |
 | java | 3 | 600 |
 
-Kiểm chứng bằng phép tính tay:
+Hand calculation check:
 
 ```text
 redis = 100×2 + 150×1 + 120×3 = 200 + 150 + 360 = 710
 java  =  80×1 + 200×2 +  60×2 =  80 + 400 + 120 = 600
-tổng  = 710 + 600 = 1310
+total = 710 + 600 = 1310
 ```
 
-### LOAD có luôn bắt buộc không?
+### Is LOAD Always Mandatory?
 
-Không. Thuộc tính khai báo `SORTABLE` có thể sẵn trong pipeline cho GROUPBY, SORTBY và các phép giảm mà không phải tải lại document. `LOAD` hữu ích khi cần giá trị nguồn chưa sẵn hoặc muốn chủ động đem một số field vào phép biến đổi. Nhưng **LOAD toàn bộ field trên hàng triệu document có thể tốn nhiều chi phí**, vì Redis phải đọc nội dung gốc cho từng row.
+No. Attributes declared `SORTABLE` can already be available in the pipeline for GROUPBY, SORTBY, and reductions without re-loading the document. `LOAD` is useful when needing non-sortable source fields or deliberately bringing fields into transformations. However, **LOADing all fields across millions of documents can be expensive**, because Redis must read raw document content for every row.
 
-Trong bài lab, dùng `LOAD` có chủ đích để làm rõ dữ liệu đầu vào của `APPLY`. Trong production, nên đo hai phương án và chỉ bật `SORTABLE`/`LOAD` cho các thuộc tính thực sự cần thiết.
+In this lab, `LOAD` is used deliberately to clarify `APPLY` inputs. In production, benchmark both approaches and enable `SORTABLE`/`LOAD` only for genuinely needed attributes.
 
-## 8. FILTER: lọc trước và sau tổng hợp cho kết quả khác nhau
+## 8. FILTER: Filtering Before vs. After Aggregation Gives Different Results
 
-`FILTER` đánh giá một biểu thức dựa trên **row hiện có tại vị trí của pipeline**. Nó khác **base query** chạy qua search index ở đầu câu lệnh.
+`FILTER` evaluates an expression over **rows currently in the pipeline at that stage**. It differs from the **base query** executed against the search index at the beginning of the command.
 
-### 8.1. FILTER trước GROUPBY: loại từng đơn hàng
+### 8.1. FILTER Before GROUPBY: Excludes Individual Orders
 
-Ví dụ chỉ tính những đơn paid, thuộc acme, có `amount >= 100`:
+Example counting only paid `acme` orders with `amount >= 100`:
 
 ```redis
 FT.AGGREGATE idx:lab:orders '@tenant:{acme} @status:{paid}' LOAD 1 @amount FILTER '@amount >= 100' GROUPBY 1 @category REDUCE COUNT 0 AS orders SORTBY 2 @category ASC DIALECT 2
 ```
 
-Trong sáu đơn paid của acme, những đơn đủ ngưỡng là **1, 2, 5, 6**. Kết quả nhóm: `redis = 3`, `java = 1`. Hai đơn paid có amount 80 và 60 đã bị loại **trước khi đếm**.
+Among acme's six paid orders, qualifying ones are **1, 2, 5, 6**. Group counts: `redis = 3`, `java = 1`. The two paid orders with amount 80 and 60 were excluded **before counting**.
 
-Điều kiện này cũng có thể diễn đạt ở base query bằng **numeric range được index**:
+This condition can also be written in the base query using an **indexed numeric range**:
 
 ```redis
 FT.AGGREGATE idx:lab:orders '@tenant:{acme} @status:{paid} @amount:[100 +inf]' GROUPBY 1 @category REDUCE COUNT 0 AS orders SORTBY 2 @category ASC DIALECT 2
 ```
 
-Hai lệnh có cùng **kết quả nghiệp vụ** trên fixture này, nhưng cách thực thi khác: numeric range trong base query có thể tận dụng index để giảm tài liệu cần xử lý, trong khi `FILTER` là bước **hậu truy vấn**. Với dữ liệu lớn, **đẩy những điều kiện đã index lên query** thường hiệu quả hơn.
+Both commands yield identical **business results** on this fixture, yet execute differently: a numeric range in the base query leverages the index to shrink candidate rows early, whereas `FILTER` runs **post-query**. On large datasets, **pushing indexed predicates into the base query** is generally more efficient.
 
-### 8.2. FILTER sau GROUPBY: loại nhóm theo chỉ số tổng
+### 8.2. FILTER After GROUPBY: Excludes Groups by Aggregated Metrics
 
-Nếu mục tiêu là “chỉ hiển thị danh mục có **doanh thu ít nhất 650**”, lọc phải diễn ra **sau khi đã tính revenue**:
+If the goal is "show only categories with **revenue at least 650**", filtering must happen **after revenue is computed**:
 
 ```redis
 FT.AGGREGATE idx:lab:orders '@tenant:{acme} @status:{paid}' LOAD 3 @category @amount @quantity APPLY '@amount * @quantity' AS line_total GROUPBY 1 @category REDUCE SUM 1 @line_total AS revenue FILTER '@revenue >= 650' SORTBY 2 @revenue DESC DIALECT 2
 ```
 
-Kết quả chỉ còn nhóm `redis` với doanh thu **710**; nhóm `java` có doanh thu 600 nên bị loại.
+Only the `redis` group remains with revenue **710**; the `java` group has revenue 600 and is excluded.
 
-**Bẫy logic:** nếu đưa điều kiện `@line_total >= 650` trước GROUPBY, tất cả sáu đơn đều nhỏ hơn 650 và không còn row nào để tổng hợp. Một điều kiện trên **từng dòng** khác với một điều kiện trên **tổng của nhóm**.
+**Logic trap:** placing `@line_total >= 650` before GROUPBY filters out all six orders since each is under 650, leaving zero rows to aggregate. A **row-level** condition differs from a **group-sum** condition.
 
-Có thể diễn đạt sự khác biệt như:
+This distinction can be summarized as:
 
 ```text
-Base query / FILTER trước GROUPBY  -> điều kiện trên đơn hàng
-GROUPBY + REDUCE                   -> tính số liệu theo danh mục
-FILTER sau GROUPBY                 -> điều kiện trên số liệu danh mục
+Base query / FILTER before GROUPBY -> condition on individual orders
+GROUPBY + REDUCE                   -> compute metrics per category
+FILTER after GROUPBY               -> condition on category metrics
 ```
 
-## 9. Nhiều thuộc tính GROUPBY và nhóm toàn cục
+## 9. Multiple GROUPBY Attributes and Global Grouping
 
-Khi báo cáo cần xem doanh thu theo **danh mục và trạng thái**, dùng nhiều thuộc tính:
+When reports break down revenue by **category and status**, group by multiple attributes:
 
 ```redis
 FT.AGGREGATE idx:lab:orders '@tenant:{acme}' GROUPBY 2 @category @status REDUCE COUNT 0 AS orders REDUCE SUM 1 @amount AS total_amount SORTBY 4 @category ASC @status ASC DIALECT 2
 ```
 
-Kết quả:
+Result:
 
 | category | status | orders | total_amount |
 | --- | --- | ---: | ---: |
@@ -353,120 +353,120 @@ Kết quả:
 | java | pending | 1 | 120 |
 | redis | paid | 3 | 370 |
 
-`GROUPBY 2 @category @status` có **hai thuộc tính nhóm**. Redis không tự thêm dòng tổng cộng `ALL` kiểu SQL `ROLLUP` cho mỗi danh mục; nếu muốn tổng toàn cục, có thể chạy `GROUPBY 0` hoặc xây các bước tổng hợp tiếp theo.
+`GROUPBY 2 @category @status` specifies **two grouping attributes**. Redis does not automatically add SQL `ROLLUP`-style `ALL` summary rows for each category; for global totals, run `GROUPBY 0` or chain subsequent aggregation stages.
 
-### Pipeline có thể có nhiều GROUPBY
+### Pipelines Can Chain Multiple GROUPBY Stages
 
-Ví dụ trước tiên tính revenue theo category, rồi cộng tất cả revenue nhóm:
+Example computing revenue by category first, then summing all category revenues:
 
 ```redis
 FT.AGGREGATE idx:lab:orders '@tenant:{acme} @status:{paid}' LOAD 3 @category @amount @quantity APPLY '@amount * @quantity' AS line_total GROUPBY 1 @category REDUCE SUM 1 @line_total AS revenue GROUPBY 0 REDUCE SUM 1 @revenue AS total_revenue DIALECT 2
 ```
 
-Kết quả có **một dòng** với `total_revenue = 1310`. Phép `SUM` cuối làm việc trên **hai row đã nhóm** (710 và 600), không phải trực tiếp trên tám Hash ban đầu.
+Output has **one row** with `total_revenue = 1310`. The final `SUM` operates on **the two grouped rows** (710 and 600), not directly on the eight initial Hashes.
 
-Chaining nhiều `GROUPBY`/`APPLY` có thể rất mạnh, nhưng pipeline càng dài càng cần tài liệu hóa rõ từng loại row ở từng bước. Đặt alias theo ý nghĩa nghiệp vụ (`line_total`, `revenue`, `total_revenue`), tránh dùng tên `sum1`, `tmp2` khó kiểm chứng.
+Chaining multiple `GROUPBY`/`APPLY` stages is powerful, yet longer pipelines require clear documentation of row granularity at each stage. Choose business-meaningful aliases (`line_total`, `revenue`, `total_revenue`), avoiding hard-to-verify names like `sum1` or `tmp2`.
 
-## 10. SORTBY, LIMIT và phân trang kết quả tổng hợp
+## 10. SORTBY, LIMIT, and Paginating Aggregated Results
 
-### SORTBY đếm số token, không phải số field
+### SORTBY Counts Tokens, Not Fields
 
-`SORTBY` có phần `nargs` là **số token mô tả tiêu chí sort**, bao gồm cả `ASC`/`DESC`:
+`SORTBY`'s `nargs` counts **the tokens describing the sort criteria**, including `ASC`/`DESC`:
 
-| Ví dụ | Ý nghĩa |
+| Example | Meaning |
 | --- | --- |
-| `SORTBY 1 @revenue` | Sắp tăng dần theo revenue mặc định |
-| `SORTBY 2 @revenue DESC` | Sắp giảm dần theo revenue |
-| `SORTBY 4 @orders DESC @category ASC` | Sắp theo count, rồi tên nhóm |
+| `SORTBY 1 @revenue` | Sort ascending by revenue (default) |
+| `SORTBY 2 @revenue DESC` | Sort descending by revenue |
+| `SORTBY 4 @orders DESC @category ASC` | Sort by count, then group name |
 
-Nếu ghi `SORTBY 1 @revenue DESC`, bạn đã khai báo sai số token, có thể nhận lỗi cú pháp hoặc Redis hiểu phần còn lại sai.
+Writing `SORTBY 1 @revenue DESC` supplies the wrong token count, causing a syntax error or misparsed remaining tokens.
 
-### LIMIT trả một phần output, không giảm mọi chi phí trung gian
+### LIMIT Slices Output, Not All Intermediate Work
 
-`LIMIT 0 10` trả tối đa 10 row; `LIMIT 10 10` bỏ qua 10 row đầu. Nếu chỉ có hai nhóm, `LIMIT 0 1` trả một nhóm, nhưng `GROUPBY` vẫn có thể phải xử lý toàn bộ tài liệu thỏa điều kiện để tính số liệu đúng.
+`LIMIT 0 10` returns at most 10 rows; `LIMIT 10 10` skips the first 10 rows. Even if only two groups exist, `LIMIT 0 1` returns one group, yet `GROUPBY` may still process all matching documents to compute accurate metrics.
 
 ```redis
 FT.AGGREGATE idx:lab:orders '@tenant:{acme} @status:{paid}' GROUPBY 1 @category REDUCE SUM 1 @amount AS total_amount SORTBY 2 @total_amount DESC LIMIT 0 1 DIALECT 2
 ```
 
-Kết quả là nhóm `redis` (370). Việc chỉ trả một dòng **không có nghĩa** Redis chỉ cần đọc một đơn hàng.
+Result is the `redis` group (370). Returning a single row **does not mean** Redis only read one order.
 
-### SORTBY MAX giúp tối ưu những truy vấn Top N
+### SORTBY MAX Optimizes Top-N Queries
 
-Với các truy vấn chỉ cần N nhóm lớn nhất, có thể dùng `MAX`:
+For queries needing only the top N groups, use `MAX`:
 
 ```redis
 FT.AGGREGATE idx:lab:orders '@tenant:{acme} @status:{paid}' GROUPBY 1 @category REDUCE SUM 1 @amount AS total_amount SORTBY 2 @total_amount DESC MAX 2 LIMIT 0 2 DIALECT 2
 ```
 
-`MAX 2` cho phép tối ưu giữ tập phần tử đứng đầu trong quá trình sort, không phải giới hạn số document được xét trước GROUPBY. Với tập dữ liệu lớn, chọn `MAX` theo số kết quả Top N thật sự cần, đo RAM/CPU và tránh offset cực lớn.
+`MAX 2` allows optimizing top-N retention during sorting; it does not cap how many documents are scanned before GROUPBY. On large datasets, set `MAX` to the actual Top-N count required, measure RAM/CPU, and avoid huge offsets.
 
-**Phân trang ổn định:** nếu dữ liệu nguồn thay đổi giữa hai lần chạy, thứ tự nhóm/doanh thu có thể đổi. `LIMIT 0 10` rồi `LIMIT 10 10` qua hai request không tạo snapshot; nếu cần báo cáo nhất quán tại một thời điểm, thiết kế snapshot/phiên bản hoặc dùng cursor với giới hạn phù hợp.
+**Pagination stability:** if source data mutates between runs, group order and revenues can shift. Issuing `LIMIT 0 10` then `LIMIT 10 10` across two requests does not create a snapshot; if point-in-time consistency is required, use snapshots/versioning or bounded cursors.
 
-## 11. WITHCURSOR và FT.CURSOR: đọc kết quả theo lô
+## 11. WITHCURSOR and FT.CURSOR: Reading Results in Batches
 
-Khi kết quả aggregate có nhiều nhóm, dùng `WITHCURSOR` để lấy từng phần thay vì trả hết trong một response:
+When aggregation yields many groups, use `WITHCURSOR` to fetch chunks rather than returning everything in one response:
 
 ```redis
 FT.AGGREGATE idx:lab:orders '@tenant:{acme}' GROUPBY 2 @category @status REDUCE COUNT 0 AS orders SORTBY 4 @category ASC @status ASC WITHCURSOR COUNT 2 MAXIDLE 30000 DIALECT 2
 ```
 
-Phản hồi có **phần dữ liệu của lô đầu** và một **cursor ID** do server cấp. Sao chép chính cursor ID được trả về (không phải số tự đặt trong ví dụ) để đọc phần tiếp theo:
+The reply contains **the first batch of rows** and a server-issued **cursor ID**. Copy the actual returned cursor ID (not a guessed number from an example) to read subsequent batches:
 
 ```text
-FT.CURSOR READ idx:lab:orders <cursor-id-thật> COUNT 2
-FT.CURSOR READ idx:lab:orders <cursor-id-trả-về-tiếp> COUNT 2
+FT.CURSOR READ idx:lab:orders <real-cursor-id> COUNT 2
+FT.CURSOR READ idx:lab:orders <next-returned-cursor-id> COUNT 2
 ```
 
-Các dòng trong khối trên là **mẫu cần thay placeholder**, không thể chạy nguyên xi. Lặp lại `FT.CURSOR READ` tới khi cursor ID trả về bằng **0** (đã đọc hết). Nếu không cần cursor nữa, xóa nó:
+Lines in the block above are **templates requiring placeholder substitution**, not runnable verbatim. Repeat `FT.CURSOR READ` until the returned cursor ID equals **0** (all rows read). If stopping early, delete the cursor:
 
 ```text
-FT.CURSOR DEL idx:lab:orders <cursor-id-thật>
+FT.CURSOR DEL idx:lab:orders <real-cursor-id>
 ```
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| `WITHCURSOR` | Yêu cầu chế độ trả kết quả theo cursor |
-| `COUNT 2` | Gợi ý kích thước đọc mỗi lần, không phải tổng số nhóm |
-| `MAXIDLE 30000` | Thời gian cursor được phép idle theo mili giây, tùy giới hạn phiên bản |
-| `FT.CURSOR READ` | Đọc những row tiếp theo |
-| `FT.CURSOR DEL` | Giải phóng tài nguyên của cursor còn tồn tại |
+| `WITHCURSOR` | Requests cursor-based result streaming |
+| `COUNT 2` | Batch read size hint, not total group count |
+| `MAXIDLE 30000` | Allowed cursor idle timeout in milliseconds, subject to version limits |
+| `FT.CURSOR READ` | Reads next batch of rows |
+| `FT.CURSOR DEL` | Frees resources of an active cursor |
 
-Cursor giữ trạng thái trên server và chiếm tài nguyên; nó có timeout và **không nên giữ lâu**. Khi key/index đổi, rebalance hoặc dữ liệu cập nhật, không mặc định cursor là ảnh chụp giao dịch hoàn toàn bất biến trong mọi mô hình triển khai. Chọn `LIMIT` cho kết quả nhỏ/Top N và cursor khi thật sự cần tuần tự tiêu thụ nhiều row.
+Cursors hold state on the server and consume resources; they expire and **should not be kept open long**. When keys/indexes change, rebalance, or receive updates, do not assume cursors provide a completely immutable transactional snapshot in every deployment model. Use `LIMIT` for small/Top-N results and cursors only when sequentially consuming many rows.
 
-## 12. Thống kê theo tenant, phân quyền và độ mới dữ liệu
+## 12. Tenant-Scoped Analytics, Authorization, and Data Freshness
 
-Khi một index chứa nhiều tenant, **`*` rất nguy hiểm** nếu API không tự giới hạn phạm vi truy cập:
+In a multi-tenant index, **`*` is dangerous** if the API fails to restrict access scope:
 
 ```redis
 FT.AGGREGATE idx:lab:orders '*' GROUPBY 1 @category REDUCE SUM 1 @amount AS total_amount DIALECT 2
 ```
 
-Lệnh minh họa này tính tổng trên cả `acme` và `beta`. Vì đơn 7 của `beta` có amount **999**, số liệu không còn là báo cáo riêng của `acme`. Nếu endpoint của khách hàng acme gửi truy vấn đó, có thể gây **rò rỉ dữ liệu tổng hợp giữa tenant**.
+This illustrative command sums across both `acme` and `beta`. Because `beta`'s order 7 has amount **999**, figures are no longer `acme`-specific. If an endpoint for acme runs this query, it causes **cross-tenant aggregate data leakage**.
 
-Thay vì vậy, dùng điều kiện tenant ở **base query** được xây dựng từ danh tính đã xác thực:
+Instead, enforce tenant conditions in the **base query** derived from authenticated identity:
 
 ```redis
 FT.AGGREGATE idx:lab:orders '@tenant:{acme} @status:{paid}' GROUPBY 1 @category REDUCE SUM 1 @amount AS total_amount DIALECT 2
 ```
 
-**Tên index, PREFIX và Redis ACL không tự thay thế kiểm soát phân quyền theo tenant ở ứng dụng.** Nếu các tenant có yêu cầu cách ly mạnh, cân nhắc tách namespace/index và quyền truy cập ở tầng dữ liệu. Không cho client HTTP truyền trực tiếp tên index hoặc biểu thức Search tùy ý với quyền Redis rộng.
+**Index names, PREFIX, and Redis ACLs do not automatically replace application-level tenant authorization.** If tenants demand strict isolation, consider separating namespaces/indexes and data-layer permissions. Never let HTTP clients pass arbitrary index names or Search expressions with broad Redis permissions.
 
-Một số điều kiện về độ tin cậy của số liệu:
+Reliability considerations for aggregated metrics:
 
-- **Thời điểm cập nhật:** Hash/JSON nguồn thay đổi sẽ ảnh hưởng đến index theo cơ chế Search; cần kiểm tra độ trễ cập nhật và cách đọc trong môi trường thực tế, nhất là khi có replica/failover.
-- **TTL/eviction:** key nguồn hết hạn hoặc bị loại do memory policy sẽ làm tập tài liệu thay đổi, khiến tổng số liệu giảm không phải vì đơn hàng bị hủy.
-- **Độ bền:** Redis persistence/replication không tự bảo đảm số liệu kế toán đúng yêu cầu pháp lý. Database giao dịch, event log hoặc kho phân tích có thể là nguồn có thẩm quyền.
-- **Giao dịch chéo hệ thống:** `FT.AGGREGATE` không tạo một giao dịch nhất quán với PostgreSQL/MySQL khi nguồn đang ghi.
-- **Schema:** một field thiếu, sai kiểu hoặc ngoài index có thể làm thống kê bị thiếu hoặc reducer tính sai.
+- **Update timing:** source Hash/JSON changes propagate to the index per Search's mechanism; verify update lag and read paths in your real environment, especially across replicas/failovers.
+- **TTL/eviction:** expired or memory-evicted source keys drop out of the document set, causing totals to shrink even though no order was canceled.
+- **Durability:** Redis persistence/replication does not guarantee legally auditable accounting accuracy. A transactional database, event log, or analytical warehouse may serve as the authoritative source.
+- **Cross-system transactions:** `FT.AGGREGATE` does not form an atomic transaction with PostgreSQL/MySQL during concurrent writes.
+- **Schema:** missing, mistyped, or unindexed fields can omit figures or cause reducers to miscalculate.
 
-Đối với doanh thu, nên định nghĩa rõ “đã thanh toán”, đơn bị hoàn tiền, đơn nhiều dòng, tiền tệ, thuế và thời điểm ghi nhận doanh thu. Fixture này chỉ tính `amount × quantity` để minh họa **cú pháp aggregate**, không phải mô hình kế toán sản xuất.
+For revenue, clearly define "paid", refunds, multi-line orders, currency, taxes, and revenue recognition timing. This fixture computes `amount × quantity` solely to illustrate **aggregation syntax**, not a production accounting model.
 
-## 13. Dữ liệu JSON, vector và vị trí của FT.AGGREGATE
+## 13. JSON Data, Vectors, and the Role of FT.AGGREGATE
 
-### Index dữ liệu JSON
+### Indexing JSON Data
 
-Redis Query Engine cũng có thể index các field từ RedisJSON nếu server hỗ trợ:
+Redis Query Engine can also index RedisJSON fields if supported by the server:
 
 ```text
 FT.CREATE idx:course:json ON JSON PREFIX 1 course:json:
@@ -475,35 +475,35 @@ FT.CREATE idx:course:json ON JSON PREFIX 1 course:json:
          $.status AS status TAG
 ```
 
-Đoạn trên chỉ là **minh họa dạng nhiều dòng**; khi chạy trên `redis-cli` tương tác, đặt toàn bộ thành một lệnh và bảo đảm server có khả năng JSON. Sau khi tạo index, có thể `FT.AGGREGATE idx:course:json ... GROUPBY 1 @category REDUCE AVG 1 @price AS avg_price` tương tự Hash.
+The snippet above is a **multiline illustration**; in interactive `redis-cli`, put the full command on one line and verify JSON support on the server. After index creation, you can run `FT.AGGREGATE idx:course:json ... GROUPBY 1 @category REDUCE AVG 1 @price AS avg_price` similarly to Hashes.
 
-Khác biệt chính nằm ở **schema index và nguồn field**: với JSON, `FT.CREATE` dùng JSONPath và alias `AS`; nếu `LOAD` giá trị từ JSON, biểu thức path/alias phải tuân theo quy tắc của phiên bản Search đang chạy. Không mặc định mọi JSONPath phức tạp đều có thể đưa vào GROUPBY trực tiếp mà không chuẩn hóa schema.
+The main difference lies in **index schema and field sources**: for JSON, `FT.CREATE` uses JSONPaths and `AS` aliases; if `LOAD`ing values from JSON, path/alias expressions must obey the running Search version's rules. Do not assume arbitrary complex JSONPaths can enter GROUPBY directly without schema normalization.
 
-### Kết hợp với tìm kiếm vector
+### Combining with Vector Search
 
-Trong chương **Tìm kiếm và vector**, vector index phục vụ bài toán tìm các tài liệu tương tự theo embedding (KNN). `FT.AGGREGATE` lại phục vụ **biến đổi và tổng hợp các row** dựa trên tập match của query và những thuộc tính đã index/LOAD. Chúng giải quyết những khía cạnh khác nhau:
+In the **Search and Vector** chapter, vector indexes solve semantic nearest-neighbor retrieval (KNN). `FT.AGGREGATE`, on the other hand, **transforms and summarizes rows** over a query's match set using indexed/`LOAD`ed attributes. They address different aspects:
 
-| Câu hỏi | Thành phần chính |
+| Question | Primary Tool |
 | --- | --- |
-| Tìm khóa học gần một embedding truy vấn | Search với field VECTOR / KNN |
-| Tìm tất cả khóa học thuộc danh mục `redis` | TAG/TEXT query trên index |
-| Đếm khóa học theo danh mục trong tập match | `FT.AGGREGATE GROUPBY ... COUNT` |
-| Tính điểm trung bình metadata của nhóm match | `FT.AGGREGATE ... AVG` |
-| Cộng trực tiếp hàng nghìn vector thành một centroid chính xác | Không mặc định dùng reducer số thông thường cho dữ liệu vector nhị phân |
+| Find courses close to a query embedding | Search with VECTOR field / KNN |
+| Find all courses in category `redis` | TAG/TEXT query on index |
+| Count courses by category inside match set | `FT.AGGREGATE GROUPBY ... COUNT` |
+| Compute average metadata score of matched groups | `FT.AGGREGATE ... AVG` |
+| Directly sum thousands of vectors into an exact centroid | Do not assume standard numeric reducers work on binary vector data |
 
-Việc kết hợp một query vector với pipeline tổng hợp phụ thuộc **cú pháp KNN, DIALECT, field VECTOR và tính năng Query Engine** đang dùng. Khi làm vector search, phải chú ý số candidate K, filter metadata và ý nghĩa thống kê chỉ trên **tập match**; không suy rằng tổng hợp Top K vector đại diện cho toàn bộ tập dữ liệu.
+Combining a vector query with an aggregation pipeline depends on **KNN syntax, DIALECT, VECTOR fields, and Query Engine capabilities** in use. With vector search, note candidate count K, metadata filters, and that statistics apply only to the **match set**; never treat aggregates over Top-K vectors as representative of the entire dataset.
 
-## 14. Tích hợp Java và kiểm chứng kết quả
+## 14. Java Integration and Result Verification
 
-Trong Java có thể dùng Jedis, Lettuce hoặc Spring Data Redis; tên API cho `FT.AGGREGATE` khác nhau theo phiên bản. Thay vì phụ thuộc một chữ ký chưa xác minh, ví dụ sau là **pseudocode** về quy trình tích hợp:
+In Java, you can use Jedis, Lettuce, or Spring Data Redis; API names for `FT.AGGREGATE` vary by version. Rather than depending on an unverified signature, the snippet below is **pseudocode** illustrating the integration flow:
 
 ```java
-// Pseudocode: không phải chương trình biên dịch nguyên xi.
+// Pseudocode: not directly compilable verbatim.
 String index = "idx:lab:orders";
-String tenant = authenticatedPrincipal.tenantId(); // không lấy mù từ HTTP body
+String tenant = authenticatedPrincipal.tenantId(); // never blindly read from HTTP body
 String status = "paid";
 
-// Validate/escape TAG values hoặc dùng parameterized query khi client hỗ trợ.
+// Validate/escape TAG values or use parameterized queries when client supports.
 String query = searchQueryBuilder.andTag("tenant", tenant)
                                  .andTag("status", status);
 
@@ -525,35 +525,35 @@ for (var row : rows) {
 }
 ```
 
-Trong một triển khai thực tế:
+In a real implementation:
 
-1. **Xác minh server:** chạy đúng index, đúng Search capability, phiên bản dialect và ACL.
-2. **Xác minh client:** API aggregator có đủ reducers, alias, filter, cursor; nếu thiếu, xem giao diện gửi lệnh tương ứng của SDK.
-3. **Validate input:** tenant, status, category, giới hạn số nhóm, số trang; không nối biểu thức Search từ input không tin cậy mà không escape/parameterize.
-4. **Parse output:** kiểm tra row thuộc tính–giá trị, kiểu số, trường thiếu; phân biệt số dòng nhóm với số tài liệu đầu vào.
-5. **Giới hạn tài nguyên:** timeout, batch, cursor lifetime, số nhóm tối đa, payload, retry có kiểm soát và metric.
-6. **Đối soát dữ liệu:** dùng fixture tính tay và một tập nguồn có thẩm quyền để kiểm tra tổng tiền, nhất là khi có cập nhật đồng thời.
+1. **Verify server:** check exact index, Search capability, dialect version, and ACLs.
+2. **Verify client:** confirm aggregator API supports reducers, aliases, filters, and cursors; otherwise check the SDK's generic command execution interface.
+3. **Validate inputs:** tenant, status, category, group limits, page bounds; never interpolate untrusted input into Search expressions without escaping/parameterizing.
+4. **Parse outputs:** inspect attribute-value rows, numeric types, missing fields; distinguish group row count from input document count.
+5. **Resource limits:** timeouts, batches, cursor lifetimes, max groups, payload caps, controlled retries, and metrics.
+6. **Reconcile data:** use hand-calculated fixtures and an authoritative source to check financial sums, especially under concurrent updates.
 
-### Vì sao không dùng DOUBLE cho tiền tệ production?
+### Why Avoid DOUBLE for Production Currency?
 
-Redis aggregate có thể xử lý các trường numeric dưới dạng số thực. Nhưng tiền tệ cần quy tắc **làm tròn, đơn vị nhỏ nhất, thuế và độ chính xác** phù hợp. Ví dụ học thuật dùng số nguyên `amount` để tránh nhiễu. Với ứng dụng thực, có thể lưu tiền theo đơn vị nhỏ nhất (ví dụ đồng hoặc cent tùy tiền tệ) trong giới hạn an toàn và tính toán/đối soát bằng kiểu decimal chính xác ở tầng có thẩm quyền.
+Redis aggregations may evaluate numeric fields as floating-point numbers. Yet currency requires proper **rounding rules, smallest currency units, taxes, and exact precision**. Academic examples use integer `amount` to avoid noise. In production applications, store currency in minor units (e.g. VND or cents depending on currency) within safe bounds and compute/reconcile with exact decimal types at the authoritative layer.
 
-## 15. Tối ưu hiệu năng và quan sát vận hành
+## 15. Performance Optimization and Operational Observability
 
-Lệnh aggregate có thể phải xét nhiều document, tải field và duy trì state của group. `LIMIT` nhỏ **không** bảo đảm CPU/RAM luôn nhỏ, vì phép tổng hợp có thể xảy ra trước khi output bị giới hạn.
+Aggregate commands may evaluate many documents, load fields, and maintain group state. A small `LIMIT` **does not** guarantee low CPU/RAM, because aggregation occurs before output truncation.
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách điều tra/giảm rủi ro |
+| Symptom | Common Cause | Investigation / Mitigation |
 | --- | --- | --- |
-| Truy vấn chậm dù trả 10 nhóm | Base query quét nhiều match; GROUPBY xử lý nhiều row | Thu hẹp filter dùng index; benchmark số match |
-| RAM tăng khi GROUPBY | Quá nhiều nhóm khác nhau hoặc reducer tốn bộ nhớ | Giới hạn cardinality, tránh GROUPBY ID tùy ý |
-| `LOAD *` làm query chậm | Phải tải nhiều field từ mỗi Hash/JSON | Chỉ LOAD field cần, cân nhắc SORTABLE |
-| Sort chậm ở hàng nghìn nhóm | Sắp xếp nhiều row trước LIMIT | `SORTBY ... MAX N` nếu chỉ cần Top N |
-| Cursor tồn tại quá lâu | Client không đọc hết và không DEL | Theo dõi cursor timeout, xóa khi không dùng |
-| Tổng số liệu bất thường | Sai tenant, status, data type, TTL hoặc index | Đối soát fixture, kiểm tra query và `FT.INFO` |
-| Dashboard lệch database | Redis đóng vai trò cache/index chưa đồng bộ hoặc dữ liệu bị eviction | Xác định độ mới, cơ chế rebuild và nguồn sự thật |
-| Truy vấn lúc cao điểm làm tăng p99 | Aggregate dài chiếm tài nguyên server | Rate limit, timeout, tách workload/phân vùng phù hợp |
+| Query slow despite returning 10 groups | Base query matches too many docs; GROUPBY processes many rows | Narrow indexed filters; benchmark match counts |
+| RAM spikes during GROUPBY | Too many distinct groups or memory-heavy reducers | Bound cardinality, avoid grouping by arbitrary IDs |
+| `LOAD *` slows queries | Loading all fields from every Hash/JSON | LOAD only needed fields, consider SORTABLE |
+| Sorting slow across thousands of groups | Sorting all rows before LIMIT | Use `SORTBY ... MAX N` when only Top N is needed |
+| Cursors linger too long | Client stops reading early without DEL | Monitor cursor timeouts, explicitly delete unused cursors |
+| Unexpected totals | Wrong tenant, status, data type, TTL, or index state | Check against fixtures, inspect query and `FT.INFO` |
+| Dashboard diverges from database | Cache/index lag or evicted keys | Define freshness SLAs, rebuild workflow, and source of truth |
+| Peak-hour queries hurt p99 | Long-running aggregates monopolize server | Rate limit, timeouts, isolate workloads/partitions |
 
-Các lệnh kiểm tra trong lab:
+Diagnostic commands in the lab:
 
 ```redis
 FT.INFO idx:lab:orders
@@ -562,21 +562,21 @@ INFO stats
 MEMORY USAGE lab:aggr:order:1
 ```
 
-`FT.INFO` giúp xem trạng thái, quy mô và đặc điểm index; `MEMORY USAGE` chỉ ước tính bộ nhớ **một Hash**, không bao gồm toàn bộ chi phí index Search. Cần đo cả RAM index, p95/p99 của API, latency, timeout, số match/group và tính đúng của kết quả.
+`FT.INFO` shows index status, size, and properties; `MEMORY USAGE` estimates memory for **a single Hash**, excluding full Search index overhead. Measure index RAM, API p95/p99 latency, timeouts, match/group counts, and result correctness together.
 
-### Quy tắc thiết kế trước khi đưa vào production
+### Production Design Rules
 
-- **Lọc càng sớm càng tốt:** điều kiện index trong base query, điều kiện hậu tính toán trong `FILTER` đúng vị trí.
-- **Cân nhắc SORTABLE:** tăng memory nhưng giúp nhiều thao tác group/sort tránh tải lại field.
-- **Đặt alias rõ nghĩa:** `orders`, `revenue`, `avg_rating`; không dựa vào tên mặc định của reducer.
-- **Kiểm soát nhóm:** GROUPBY trên ID gần như duy nhất có thể tạo số nhóm rất lớn; chỉ nhóm theo chiều thật sự hữu ích.
-- **Giới hạn phản hồi:** `LIMIT` hoặc cursor, timeout và kích thước batch phù hợp.
-- **Không dùng một aggregate cache như nguồn kế toán duy nhất:** xây cơ chế đối soát, snapshot hoặc kết xuất chính thức khi cần.
-- **Tôn trọng Redis Cluster:** chỉ mục, phân mảnh, client và triển khai Query Engine cần được kiểm thử theo sản phẩm/thực tế, không tự suy từ một node local.
+- **Filter as early as possible:** indexed predicates in the base query, post-computation predicates in `FILTER` at the right stage.
+- **Evaluate SORTABLE:** costs RAM yet saves loading fields repeatedly for grouping/sorting.
+- **Use clear aliases:** `orders`, `revenue`, `avg_rating`; never rely on default reducer names.
+- **Control group cardinality:** grouping by near-unique IDs creates massive group tables; group only on meaningful dimensions.
+- **Bound responses:** `LIMIT` or cursors, timeouts, and appropriate batch sizes.
+- **Do not use an aggregate cache as the sole accounting record:** build reconciliation, snapshots, or official exports where needed.
+- **Respect Redis Cluster:** indexes, sharding, clients, and Query Engine execution must be tested on the real product/deployment, not extrapolated from a single local node.
 
-## 16. Bài lab từ đầu đến cuối
+## 16. End-to-End Lab
 
-Thực hiện trên **Redis thử nghiệm riêng**, không phải production. Với Docker, một cách khởi tạo server có Search capability:
+Run on a **private test Redis instance**, never production. With Docker, one way to launch a Search-capable server:
 
 ```bash
 docker pull redis/redis-stack-server:latest
@@ -585,106 +585,106 @@ docker exec redis-aggregate-lab redis-cli PING
 docker exec -it redis-aggregate-lab redis-cli
 ```
 
-Container ví dụ không publish cổng Redis ra host. Tag `latest` chỉ thích hợp cho lab; khi cần tái hiện kết quả hoặc triển khai, phải **pin phiên bản/image digest** và kiểm tra tập lệnh hỗ trợ. Sau dòng `docker exec -it ... redis-cli`, nhập các lệnh `redis` dưới đây trong phiên CLI tương tác.
+This example container does not publish the Redis port to the host. The `latest` tag is only appropriate for labs; for reproducible tests or deployments, **pin version/image digest** and verify supported commands. After `docker exec -it ... redis-cli`, enter the `redis` commands below inside the interactive CLI session.
 
-### Bước A — Tạo index và nạp fixture
+### Step A — Create Index and Load Fixture
 
-Chạy đúng lệnh `FT.CREATE` và tám lệnh `HSET` ở mục 4. Nếu đã tạo index ở một lần chạy trước, `FT.CREATE` sẽ báo index tồn tại; không tự động xóa index không rõ quyền sở hữu. Với container lab mới, tên index ban đầu chưa có.
+Run the exact `FT.CREATE` and eight `HSET` commands from Section 4. If the index already exists from an earlier run, `FT.CREATE` reports it exists; do not blindly drop indexes whose ownership is unclear. In a fresh lab container, the index does not yet exist.
 
 ```redis
 FT.SEARCH idx:lab:orders '@tenant:{acme} @status:{paid}' LIMIT 0 10 DIALECT 2
 ```
 
-Mục tiêu của bước này là xác nhận tập đầu vào có **6** tài liệu. Nếu con số khác, kiểm tra `FT.INFO`, key prefix, status/tenant và việc index đã xử lý dữ liệu hay chưa, trước khi kiểm tra phép cộng.
+This step confirms the input set has **6** documents. If the count differs, check `FT.INFO`, key prefix, status/tenant values, and whether indexing completed before testing sums.
 
-### Bước B — Đếm và tổng amount theo danh mục
+### Step B — Count and Sum Amount by Category
 
 ```redis
 FT.AGGREGATE idx:lab:orders '@tenant:{acme} @status:{paid}' GROUPBY 1 @category REDUCE COUNT 0 AS orders REDUCE SUM 1 @amount AS sum_amount SORTBY 2 @sum_amount DESC DIALECT 2
 ```
 
-Dự kiến **redis: 3 đơn, sum_amount 370**; **java: 3 đơn, sum_amount 340**.
+Expect **redis: 3 orders, sum_amount 370**; **java: 3 orders, sum_amount 340**.
 
-### Bước C — Tính doanh thu từng dòng rồi tổng hợp
+### Step C — Compute Per-Line Revenue Then Aggregate
 
 ```redis
 FT.AGGREGATE idx:lab:orders '@tenant:{acme} @status:{paid}' LOAD 3 @category @amount @quantity APPLY '@amount * @quantity' AS line_total GROUPBY 1 @category REDUCE SUM 1 @line_total AS revenue SORTBY 2 @revenue DESC DIALECT 2
 ```
 
-Dự kiến **redis = 710, java = 600**. Nếu kết quả khác, đọc lại bảng fixture và kiểm tra có lẫn đơn 4 chưa thanh toán hay đơn 7 của tenant beta không.
+Expect **redis = 710, java = 600**. If results differ, inspect the fixture table to check whether unpaid order 4 or beta's order 7 slipped in.
 
-### Bước D — So sánh FILTER trước và sau GROUPBY
+### Step D — Compare FILTER Before and After GROUPBY
 
 ```redis
 FT.AGGREGATE idx:lab:orders '@tenant:{acme} @status:{paid}' LOAD 1 @amount FILTER '@amount >= 100' GROUPBY 1 @category REDUCE COUNT 0 AS orders SORTBY 2 @category ASC DIALECT 2
 FT.AGGREGATE idx:lab:orders '@tenant:{acme} @status:{paid}' LOAD 3 @category @amount @quantity APPLY '@amount * @quantity' AS line_total GROUPBY 1 @category REDUCE SUM 1 @line_total AS revenue FILTER '@revenue >= 650' SORTBY 2 @revenue DESC DIALECT 2
 ```
 
-Truy vấn đầu còn **4 đơn** (redis 3, java 1). Truy vấn sau chỉ còn **1 nhóm** (redis 710). Hai kết quả khác nhau vì **vị trí FILTER** trong pipeline.
+The first query retains **4 orders** (redis 3, java 1). The second retains only **1 group** (redis 710). The two differ because of **FILTER position** in the pipeline.
 
-### Bước E — Tổng toàn cục và học viên distinct
+### Step E — Global Totals and Distinct Students
 
 ```redis
 FT.AGGREGATE idx:lab:orders '@tenant:{acme} @status:{paid}' GROUPBY 0 REDUCE COUNT 0 AS orders REDUCE COUNT_DISTINCT 1 @student AS unique_students REDUCE SUM 1 @amount AS total_amount DIALECT 2
 ```
 
-Dự kiến: **orders 6**, **unique_students 4**, **total_amount 710**. Lưu ý `total_amount 710` **trùng tình cờ** với revenue của riêng danh mục redis (710) trong fixture này; hai con số có nguồn gốc khác nhau. Đừng đánh đồng `SUM(amount)` với `SUM(amount × quantity)`.
+Expect: **orders 6**, **unique_students 4**, **total_amount 710**. Note `total_amount 710` **coincidentally matches** redis-category-only revenue (710) in this fixture; the two numbers have completely different origins. Never equate `SUM(amount)` with `SUM(amount × quantity)`.
 
-### Bước F — Dọn đúng index và key của lab
+### Step F — Clean Up Only Lab Index and Keys
 
-Trên container thực hành do bạn tạo, xóa index **không kèm `DD`** rồi gỡ chính xác tám Hash:
+In your own test container, drop the index **without `DD`** and remove exactly the eight Hashes:
 
 ```redis
 FT.DROPINDEX idx:lab:orders
 UNLINK lab:aggr:order:1 lab:aggr:order:2 lab:aggr:order:3 lab:aggr:order:4 lab:aggr:order:5 lab:aggr:order:6 lab:aggr:order:7 lab:aggr:order:8
 ```
 
-`FT.DROPINDEX` không có `DD` chỉ gỡ **index**, không mặc định xóa Hash nguồn; `UNLINK` mới gỡ những key đã chỉ định. Không chạy `FT.DROPINDEX` đối với index đang phục vụ người khác, không dùng `FLUSHALL`/`FLUSHDB` trên Redis chia sẻ.
+`FT.DROPINDEX` without `DD` removes only the **index**, keeping source Hashes intact by default; `UNLINK` removes the specified keys. Never run `FT.DROPINDEX` on indexes serving others, and never run `FLUSHALL`/`FLUSHDB` on shared Redis instances.
 
-Thoát `redis-cli` bằng `exit` rồi dừng container lab (nếu chính bạn tạo nó) trên terminal host:
+Exit `redis-cli` with `exit`, then stop the lab container (if created by you) on the host terminal:
 
 ```bash
 docker stop redis-aggregate-lab
 ```
 
-## 17. Lỗi thường gặp và câu hỏi vận dụng
+## 17. Common Errors and Applied Questions
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `ERR unknown command 'FT.AGGREGATE'` | Server thiếu Search/Query Engine | Xác minh loại Redis và `COMMAND INFO` |
-| `Unknown Index name` | Chưa `FT.CREATE`, sai index hoặc index bị xóa | `FT.INFO idx:lab:orders`, kiểm tra tên và quyền |
-| Không có kết quả dù Hash đang tồn tại | Sai PREFIX/schema, filter không khớp, index chưa sẵn sàng | Kiểm tra `FT.SEARCH` rồi mới aggregate |
-| `GROUPBY` hoặc `REDUCE` thiếu thuộc tính | Field không có trong pipeline, tên alias sai | Xem `SORTABLE`, `LOAD` và thứ tự các bước |
-| `SORTBY` báo lỗi | Đếm sai `nargs` (quên ASC/DESC) | `SORTBY 2 @revenue DESC` hoặc `SORTBY 4 ...` |
-| Tổng doanh thu ra 710 thay vì 1310 | Chỉ `SUM(amount)`, chưa nhân quantity | `APPLY '@amount * @quantity' AS line_total` rồi SUM |
-| Số nhóm đúng nhưng thứ tự khác | Không sort hoặc hòa giá trị sort | Thêm trường sort phụ để ổn định |
-| FILTER không làm truy vấn nhanh | FILTER được thực thi sau base query | Đưa điều kiện đã index vào base query nếu có thể |
-| Khác biệt giữa `COUNT` và `COUNT_DISTINCT` | Một học viên có nhiều đơn | Phân biệt số row với số giá trị khác nhau |
-| Truy vấn trả 2 dòng nhưng có 6 đơn | Sau GROUPBY là số **nhóm**, không phải số document | Xem pipeline và kết quả từ FT.SEARCH |
-| Kết quả rò dữ liệu tenant khác | Quên giới hạn tenant trong base query | Bắt buộc filter tenant từ danh tính xác thực |
-| Cursor không còn dùng được | Đã đọc hết, hết idle timeout hoặc xóa | Quản lý vòng đời cursor và retry có giới hạn |
-| RAM/latency tăng khi LOAD hoặc GROUPBY | Quá nhiều row/nhóm, đọc nhiều field | Thu hẹp query, field, batch, giới hạn tài nguyên |
+| `ERR unknown command 'FT.AGGREGATE'` | Server lacks Search/Query Engine | Check Redis type and `COMMAND INFO` |
+| `Unknown Index name` | Missing `FT.CREATE`, wrong index, or dropped | `FT.INFO idx:lab:orders`, verify name and ACLs |
+| No results despite existing Hashes | Wrong PREFIX/schema, filter mismatch, index not ready | Verify with `FT.SEARCH` before aggregating |
+| `GROUPBY` or `REDUCE` missing attribute | Field unavailable in pipeline, wrong alias | Check `SORTABLE`, `LOAD`, and stage order |
+| `SORTBY` error | Wrong `nargs` count (forgot ASC/DESC) | `SORTBY 2 @revenue DESC` or `SORTBY 4 ...` |
+| Total revenue is 710 instead of 1310 | Only `SUM(amount)`, forgot quantity multiplication | `APPLY '@amount * @quantity' AS line_total` then SUM |
+| Group counts right but order differs | Unsorted or tied sort keys | Add secondary sort key for stability |
+| FILTER did not speed up query | FILTER executes after base query | Move indexed predicates into base query if possible |
+| `COUNT` differs from `COUNT_DISTINCT` | One student placed multiple orders | Distinguish row count from distinct value count |
+| Query returns 2 rows despite 6 orders | Post-GROUPBY rows are **groups**, not documents | Inspect pipeline and base `FT.SEARCH` results |
+| Results leak another tenant's data | Forgot tenant restriction in base query | Enforce tenant filter from authenticated identity |
+| Cursor stops working | Exhausted, idle timeout expired, or deleted | Manage cursor lifecycle and bounded retries |
+| RAM/latency spikes on LOAD or GROUPBY | Too many rows/groups, reading too many fields | Narrow query, fields, batches, resource limits |
 
-Tự trả lời:
+Self-test:
 
-1. `FT.AGGREGATE` cần gì trước khi chạy được trên Redis? Vì sao `HSET` có dữ liệu không đồng nghĩa Search index đã tồn tại?
-2. `FT.SEARCH` và `FT.AGGREGATE` khác nhau như thế nào về mục tiêu và hình dạng phản hồi?
-3. Trong `GROUPBY 1 @category REDUCE COUNT 0 AS orders`, các số `1` và `0` biểu thị điều gì?
-4. Vì sao `SORTBY 2 @revenue DESC` có `nargs = 2`, còn sort hai tiêu chí mỗi tiêu chí có một hướng cần `SORTBY 4`?
-5. Trên fixture, sáu đơn paid của acme có `SUM(amount)` bằng bao nhiêu? Nếu nhân quantity, tổng revenue bằng bao nhiêu?
-6. Vì sao `FILTER '@amount >= 100'` trước GROUPBY khác `FILTER '@revenue >= 650'` sau GROUPBY?
-7. `GROUPBY 0` dùng để làm gì? Khi nào `COUNT_DISTINCT` khác `COUNT`?
-8. `LOAD` và `SORTABLE` có liên hệ gì tới CPU/RAM của một pipeline?
-9. `LIMIT 0 1` có đảm bảo Redis chỉ xử lý một tài liệu không? `SORTBY ... MAX N` giúp việc gì?
-10. Khi nào nên dùng `WITHCURSOR`? Vì sao client cần đọc đến cursor ID 0 hoặc xóa cursor khi bỏ dở?
-11. Nếu index chứa cả tenant acme và beta, tại sao query `*` có thể gây sai số liệu hoặc rò rỉ thông tin?
-12. Khi tổng hợp metadata của các tài liệu tìm kiếm theo vector, tại sao thống kê trên Top K không đương nhiên đại diện cho toàn bộ kho dữ liệu?
+1. What does `FT.AGGREGATE` require before running on Redis? Why does `HSET` data alone not mean a Search index exists?
+2. How do `FT.SEARCH` and `FT.AGGREGATE` differ in purpose and response shape?
+3. In `GROUPBY 1 @category REDUCE COUNT 0 AS orders`, what do `1` and `0` signify?
+4. Why does `SORTBY 2 @revenue DESC` have `nargs = 2`, whereas sorting two criteria each with a direction needs `SORTBY 4`?
+5. In the fixture, what is `SUM(amount)` for acme's six paid orders? When multiplying by quantity, what is total revenue?
+6. Why does `FILTER '@amount >= 100'` before GROUPBY differ from `FILTER '@revenue >= 650'` after GROUPBY?
+7. What is `GROUPBY 0` used for? When does `COUNT_DISTINCT` differ from `COUNT`?
+8. How do `LOAD` and `SORTABLE` relate to a pipeline's CPU/RAM?
+9. Does `LIMIT 0 1` guarantee Redis only processes one document? What does `SORTBY ... MAX N` do?
+10. When should `WITHCURSOR` be used? Why must clients read until cursor ID 0 or delete the cursor if aborting early?
+11. If an index contains both acme and beta tenants, why can query `*` cause wrong figures or data leaks?
+12. When aggregating metadata over vector-searched documents, why don't Top-K statistics automatically represent the whole corpus?
 
-**Ghi nhớ:** `FT.AGGREGATE` thực hiện **query trên Search index** rồi chạy một pipeline tổng hợp. `LOAD` đưa dữ liệu nguồn vào, `APPLY` tạo field dẫn xuất, `FILTER` lọc row ở vị trí hiện tại, `GROUPBY` nhóm, `REDUCE` tính COUNT/SUM/AVG và các hàm khác, `SORTBY` sắp xếp, `LIMIT` hoặc `WITHCURSOR` giới hạn/duyệt kết quả. Đúng thứ tự pipeline, đúng ý nghĩa field, đúng phạm vi tenant và đúng chiến lược index là nền tảng để tạo báo cáo Redis nhanh và đáng tin.
+**Takeaway:** `FT.AGGREGATE` runs a **Search index query** followed by an aggregation pipeline. `LOAD` brings in source fields, `APPLY` computes derived fields, `FILTER` filters rows at the current position, `GROUPBY` groups rows, `REDUCE` computes COUNT/SUM/AVG and other functions, `SORTBY` sorts, and `LIMIT` or `WITHCURSOR` slices/streams output. Proper pipeline ordering, clear field semantics, strict tenant scoping, and sound indexing strategies are the foundation for fast, reliable Redis analytics.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [FT.AGGREGATE — cú pháp, reducers và ví dụ](https://redis.io/docs/latest/commands/ft.aggregate/).
-- [FT.CREATE — cách tạo index và schema HASH/JSON](https://redis.io/docs/latest/commands/ft.create/).
-- [Aggregations — pipeline, FILTER và cursor](https://redis.io/docs/latest/develop/ai/search-and-query/advanced-concepts/aggregations/).
-- [FT.AGGREGATE order of operations — thứ tự và ràng buộc cú pháp](https://redis.io/docs/latest/develop/ai/search-and-query/advanced-concepts/aggregations-syntax/).
+- [FT.AGGREGATE — syntax, reducers, and examples](https://redis.io/docs/latest/commands/ft.aggregate/).
+- [FT.CREATE — creating indexes and HASH/JSON schemas](https://redis.io/docs/latest/commands/ft.create/).
+- [Aggregations — pipelines, FILTER, and cursors](https://redis.io/docs/latest/develop/ai/search-and-query/advanced-concepts/aggregations/).
+- [FT.AGGREGATE order of operations — stage ordering and syntax rules](https://redis.io/docs/latest/develop/ai/search-and-query/advanced-concepts/aggregations-syntax/).

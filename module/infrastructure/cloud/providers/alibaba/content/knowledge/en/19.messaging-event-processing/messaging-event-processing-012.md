@@ -1,106 +1,106 @@
-# Retention, replay và khôi phục luồng xử lý trên Alibaba Cloud
+# Retention, Replay, and Pipeline Recovery on Alibaba Cloud
 
-## 1. Bối cảnh: consumer ngừng 36 giờ, backlog tăng và dữ liệu dần hết hạn
+## 1. Context: Consumer Offline for 36 Hours, Backlog Rising, and Data Expiring
 
-Ứng dụng Orders chạy trên Spring Boot và ACK, lưu đơn hàng/thanh toán trong RDS/PolarDB, phát `OrderPaid` tới hạ tầng message để cập nhật loyalty, gửi email và đồng bộ báo cáo. Một lỗi deploy khiến consumer loyalty ngừng nhận message từ tối thứ Sáu đến sáng Chủ nhật. Producer vẫn ghi vào broker. Khi dịch vụ khôi phục, có hai câu hỏi:
+An Orders service running on Spring Boot and ACK stores orders and payments in RDS/PolarDB and publishes `OrderPaid` events to update loyalty points, send emails, and sync reports. A buggy deployment stops the loyalty consumer from Friday night through Sunday morning while producers keep writing to the broker. Once fixed, two questions emerge:
 
-1. **Message còn trong broker không?** Nếu thời gian lưu là 24 giờ, một phần dữ liệu của 36 giờ trước có thể đã bị dọn; đổi consumer offset không thể phục hồi bytes đã hết hạn.
-2. **Nếu đọc lại, business effect có bị chạy hai lần không?** Những message đã xử lý nhưng chưa ACK/commit có thể xuất hiện lại; gọi API cộng điểm/thanh toán/gửi email mà không có idempotency có thể gây hậu quả thật.
+1. **Are the messages still in the broker?** If retention is 24 hours, events from 36 hours ago may already be purged; moving consumer offsets cannot resurrect expired bytes.
+2. **If re-read, will business side effects run twice?** Messages processed earlier without ACKs/commits can redeliver; re-invoking loyalty awards, payments, or emails without idempotency causes real damage.
 
-Một runbook chỉ nói “restart Pod rồi reset offset về đầu” vì vậy **không đủ an toàn**. Cần xác định **retention window, vị trí xử lý, điểm dữ liệu bị thiếu, khả năng replay, đích đã ghi gì, thứ tự events và tốc độ xử lý bù**.
+A runbook saying merely "restart Pods and reset offsets to earliest" is **unsafe**. You must evaluate **retention windows, current progress, missing intervals, replayability, destination state, event order, and catch-up drain speed**.
 
-Trong chương **Nhắn tin và xử lý sự kiện** của module **CLOUD_PROVIDERS_ALIBABA**, bài này tập trung vào **ApsaraMQ for RocketMQ 5.x**, đối chiếu với **ApsaraMQ for Kafka**, **Simple Message Queue (SMQ, formerly MNS)** và **EventBridge**. Kiến thức liên hệ kiến trúc VPC, ECS/ACK/Function Compute, RDS/PolarDB, OSS, RAM, monitoring và kiểm soát chi phí. Ví dụ được dựng bằng dữ liệu giả lập, không thay thế hướng dẫn tương ứng với edition/Region của tài khoản thật.
+Within the **Messaging and Event Processing** chapter of **CLOUD_PROVIDERS_ALIBABA**, this lesson centers on **ApsaraMQ for RocketMQ 5.x**, contrasting **ApsaraMQ for Kafka**, **Simple Message Queue (SMQ, formerly MNS)**, and **EventBridge**. Concepts connect to VPC, ECS/ACK/Function Compute, RDS/PolarDB, OSS, RAM, monitoring, and cost controls. Examples use synthetic data and never replace edition- or Region-specific documentation for live accounts.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài học, học viên có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **message retention, offset retention, visibility timeout, ACK/commit, retry, DLQ, replay, re-drive, backfill và disaster recovery**.
-2. Xác định **điểm sớm nhất còn có thể đọc**, mức backlog, tuổi message cũ nhất và nguy cơ mất dữ liệu trước khi quyết định replay.
-3. Thực hiện runbook **RocketMQ 5.x reset consumer progress theo thời điểm hoặc latest** có kiểm soát; biết giới hạn message đang delay/retry.
-4. Giải thích Kafka **log offsets**, consumer-group committed offsets, reset theo timestamp/partition và sự khác nhau giữa hai chế độ retention.
-5. Hiểu tại sao **SMQ queue sau DeleteMessage không thể tua lại**, phải thiết kế business ledger/OSS/outbox để phát lại.
-6. Phân biệt **EventBridge event bus routing**, event streams có khả năng đọc lại tùy nguồn, event tracking và cơ chế lỗi tại target.
-7. Thiết kế **idempotent consumer**, aggregate version, durable inbox/outbox, checkpoint sau commit, ledger và hoạt động re-drive an toàn.
-8. Tính capacity backlog/catch-up, chọn **retention ≥ thời gian phát hiện + gián đoạn + phục hồi + biên an toàn** có cân nhắc chi phí.
-9. Viết cảnh báo, escalation, quyền thao tác reset, runbook khôi phục có audit và một lab kiểm chứng đầy đủ.
+1. Distinguish **message retention, offset retention, visibility timeouts, ACKs/commits, retries, DLQs, replays, redrives, backfills, and disaster recovery**.
+2. Determine the **earliest readable point**, backlog depth, oldest message age, and data-loss exposure prior to triggering replays.
+3. Execute controlled **RocketMQ 5.x timestamp or latest progress resets**, accounting for delayed and waiting-retry limitations.
+4. Explain Kafka **log offsets**, group committed offsets, timestamp/partition resets, and dual retention lifecycles.
+5. Understand why **SMQ queues cannot rewind past `DeleteMessage`**, requiring external ledgers, OSS archives, or outboxes for replays.
+6. Differentiate **EventBridge event bus routing**, source-backed replayable event streams, Event Tracking, and target error handling.
+7. Design **idempotent consumers**, aggregate versioning, durable inboxes/outboxes, post-commit checkpoints, ledgers, and safe redrives.
+8. Size backlog catch-up capacity and choose **retention ≥ detection + outage + recovery + safety margin** balanced against cost.
+9. Write alerts, escalation paths, reset permissions, audited recovery runbooks, and full verification labs.
 
-**Thông điệp cốt lõi:** *Retention là cửa sổ có thể đọc được; replay là hành vi đọc lại; recovery là quá trình khôi phục kết quả nghiệp vụ.* Ba khái niệm này không tương đương nhau.
+**Core principle:** *Retention is the readable window; replay is the act of re-reading; recovery is restoring accurate business state.* These three are never synonymous.
 
-## 2. Từ điển: 10 khái niệm thường bị dùng lẫn
+## 2. Glossary: 10 Frequently Conflated Concepts
 
-| Thuật ngữ | Định nghĩa ngắn | Ví dụ và giới hạn |
-| --- | --- | --- |
-| **Message retention** | Broker giữ bản ghi message trong bao lâu | Sau hạn, message có thể bị xóa dù consumer chưa ACK |
-| **Consumer offset/progress** | Điểm mà một group tiếp tục đọc trong stream/log | Kafka commit offset theo partition; RocketMQ group progress |
-| **Offset retention** | Broker giữ metadata tiến độ của group bao lâu | **Khác** thời gian giữ message payload |
-| **Visibility/invisible duration** | Khoảng thời gian một message đã được nhận không hiện cho worker khác | SMQ queue/RocketMQ SimpleConsumer theo protocol |
-| **Retry** | Broker/consumer thử lại xử lý message thất bại | Bị giới hạn retry count/interval và DLQ policy |
-| **Dead-letter topic/queue (DLQ)** | Nơi lưu message lỗi cuối đường retry | Có retention và quyền xử lý riêng |
-| **Replay / rewind** | Cho consumer đọc lại message vẫn còn lưu, thường bằng reset progress | Có thể tạo business effect trùng |
-| **Re-drive** | Đưa message lỗi/đã lưu sang luồng xử lý trở lại | Có thể phát một **message mới** với broker MessageId mới |
-| **Backfill** | Dựng lại sự kiện/state từ nguồn bền vững ngoài broker | RDS outbox, OSS event archive, CDC/transaction log |
-| **Recovery / reconciliation** | Xác minh và sửa **business state** sau lỗi | So order/payment/points với authoritative ledger |
+| Term | Short definition | Example and limit |
+|---|---|---|
+| **Message retention** | How long a broker keeps stored message bytes | Past expiry, messages purge even if unACKed |
+| **Consumer offset / progress** | Checkpoint where a group resumes reading | Kafka partition offsets; RocketMQ group progress |
+| **Offset retention** | How long broker keeps a group's progress metadata | **Distinct** from message payload retention |
+| **Visibility / invisible duration** | How long a checked-out message hides from other workers | SMQ queues and RocketMQ `SimpleConsumer` per protocol |
+| **Retry** | Broker/consumer re-attempts a failed delivery | Bounded by retry counts, intervals, and DLQ rules |
+| **Dead-letter topic/queue (DLQ)** | Destination for messages exhausting retries | Carries separate retention and access policies |
+| **Replay / rewind** | Re-reading still-retained broker messages via progress reset | Risks duplicate business side effects |
+| **Re-drive** | Republishing failed/archived records back into processing | Often assigns a **new message** with a new broker `MessageId` |
+| **Backfill** | Reconstructing events/state from non-broker durable stores | RDS outboxes, OSS archives, CDC/transaction logs |
+| **Recovery / reconciliation** | Verifying and repairing **business state** post-incident | Comparing orders/payments/points against authoritative ledgers |
 
-### 2.1. Bốn đồng hồ khác nhau
-
-```text
-eventOccurredAt       = lúc nghiệp vụ thực sự phát sinh tại nguồn
-brokerStoredAt        = lúc broker nhận/lưu message, tính retention theo sản phẩm
-consumerProcessedAt   = lúc consumer hoàn tất business transaction
-consumerCommittedAt   = lúc ACK/offset được ghi nhận
-```
-
-Một producer có thể publish lại sự kiện của hôm qua **vào hôm nay**; khi đó `eventOccurredAt` cũ nhưng `brokerStoredAt` mới. Với RocketMQ, tài liệu phân biệt client send time và **broker message retention timestamp**. Khi đo data freshness, dùng event/business time; khi tính broker retention, kiểm tra mốc do broker định nghĩa. **Không lấy máy client làm đồng hồ duy nhất** cho điều tra retention.
-
-### 2.2. Message còn nhưng dữ liệu ứng dụng vẫn sai
-
-Một message `OrderPaid` có thể vẫn nằm trong broker, nhưng consumer đã ACK nhầm khi lỗi database. Replay giúp chạy lại, **nếu còn retained**. Nhưng nếu consumer nhận hai lần và cộng điểm hai lần, việc “nhận đủ mọi message” còn làm hỏng trạng thái. Sự đúng đắn cần ba lớp:
+### 2.1. Four Separate Clocks
 
 ```text
-Broker:     event bytes còn và được phân phối đúng.
-Consumer:   offset/ACK phản ánh transaction đã xử lý.
-Business:   side effect có đúng một kết quả logic, được đối soát.
+eventOccurredAt       = when the business fact occurred at the source
+brokerStoredAt        = when the broker stored the message (governs retention per product)
+consumerProcessedAt   = when the consumer committed its business transaction
+consumerCommittedAt   = when ACK/offset commit was recorded
 ```
 
-## 3. Khác biệt retention/replay giữa các dịch vụ Alibaba Cloud
+A producer can republish yesterday's event **today**—making `eventOccurredAt` old while `brokerStoredAt` is brand new. RocketMQ distinguishes client send timestamps from **broker message retention timestamps**. Track freshness via event/business time, yet measure retention using broker-defined clocks—**never trust a single client clock** in retention investigations.
 
-| Dịch vụ | Đối tượng giữ dữ liệu | Đường replay thông thường | Sau khi dữ liệu đã hết hạn/xóa |
-| --- | --- | --- | --- |
-| **ApsaraMQ for RocketMQ 5.x** | Message theo storage duration của instance; group có consumption progress | Reset progress theo thời điểm hoặc latest cho group/topic; DLQ có đường xử lý riêng | Không lấy lại từ broker; backfill từ source/outbox/archive |
-| **ApsaraMQ for Kafka** | Append log theo topic/partition retention; offsets của group giữ riêng | Stop group, reset consumer offsets theo timestamp/partition hoặc latest | Không thể đọc log segment đã xóa; lấy từ archive/source |
-| **SMQ queue** | Message trong queue tới khi `DeleteMessage` hoặc hết retention | Redelivery nếu chưa delete và visibility timeout hết; re-drive từ DLQ/nguồn riêng | `DeleteMessage` là kết thúc trong queue; không có reset offset như Kafka |
-| **SMQ topic** | Định tuyến/fan-out tới subscriptions, giữ message theo policy topic | Phát lại từ source/journal hoặc từng target queue nếu còn | Không coi topic như durable event log tự tua lịch sử |
-| **EventBridge event bus** | Nhận/lọc/route events tới targets | Retry/target DLQ; phát lại nguồn nếu đã có durable archive | Event tracking không tự trở thành kho message replay |
-| **EventBridge event stream** | Luồng từ một nguồn có offset/retention riêng, theo connector | Chọn start offset/time hoặc khôi phục checkpoint **nếu nguồn cho phép** | Bị giới hạn bởi retention thực tế của nguồn |
+### 2.2. Bytes Intact, Business State Still Broken
 
-**Lưu ý version:** Thời gian lưu, phương thức reset và tính năng replay phụ thuộc product edition, broker/SDK, instance và Region. Ví dụ **RocketMQ 5.x** không thể dùng trực tiếp một quy trình offset của **RocketMQ 4.x**; **Kafka consumer group offsets** không phải SMQ ReceiptHandle.
-
-### 3.1. Không có “exactly-once end-to-end” chỉ bằng retention dài
-
-Retain message 30 ngày không tự bảo đảm một email chỉ được gửi một lần. Replay có thể làm tăng số lần delivery. Nếu business effect cần tính đúng, consumer phải có **idempotency key, transaction/inbox, dedup và reconciliation**; các dịch vụ ngoài RDS như email/payment gateway cũng phải có idempotency hoặc phương án đối chiếu riêng.
-
-### 3.2. Phân biệt storage cleanup với group tiến độ
-
-- **RocketMQ:** thời gian giữ message chạy kể từ thời điểm broker lưu/hiển thị theo message type; trạng thái tiêu thụ của group không giữ message mãi mãi.
-- **Kafka:** topic log và group offset metadata có hai lifecycle; message còn nhưng group offset hết hạn vẫn có thể khôi phục theo offset/time còn được broker giữ.
-- **SMQ:** delete message sau xử lý khác commit vị trí; một queue không thiết kế để hai consumer groups độc lập đọc lại toàn bộ lịch sử.
-- **EventBridge:** rule matching/target delivery và event tracking không tương đương Kafka log replay.
-
-## 4. Retention budget và RPO/RTO của messaging
-
-Chọn retention theo **một chuỗi thời gian lỗi thực tế**, không dựa duy nhất vào mặc định dịch vụ:
+An `OrderPaid` record may remain in the broker while a buggy consumer ACKed it during a DB failure. Replaying recovers it **only if still retained**—yet if a consumer processes it twice and double-awards points, reading 100% of messages still corrupts state. Correctness needs three layers:
 
 ```text
-T0     message đầu tiên mà group chưa xử lý
-T1     hệ thống phát hiện lỗi
-T2     on-call phân loại và sửa lỗi
-T3     consumer được bật lại
-T4     backlog được xử lý bù xong
-T5     business reconciliation hoàn tất
+Broker:     event bytes retained and delivered cleanly.
+Consumer:   offset/ACK reflects committed transactions.
+Business:   side effect applied logically once and reconciled.
 ```
 
-**Cửa sổ lưu broker** cần bao đủ `T4 - T0` nếu muốn giữ mọi message chưa tiêu thụ. Với dữ liệu bị lệch đã xử lý trước đó, đôi khi phải **replay lại cả một khoảng xa hơn**; vì vậy thêm retrospective investigation window.
+## 3. Retention and Replay Differences Across Alibaba Cloud Services
+
+| Service | What retains data | Typical replay path | After expiry / deletion |
+|---|---|---|---|
+| **ApsaraMQ for RocketMQ 5.x** | Messages held for instance storage duration; groups track consumption progress | Reset group/topic progress by timestamp or latest; triage DLQs separately | Gone from broker; backfill from source/outbox/archive |
+| **ApsaraMQ for Kafka** | Append logs per topic/partition retention; group offsets tracked separately | Stop group, reset offsets by timestamp, partition, or latest | Purged log segments unreadable; recover from source/archive |
+| **SMQ queue** | Messages stay until `DeleteMessage` or retention expiry | Redelivers on visibility timeout if undeleted; redrive from DLQ/external store | `DeleteMessage` ends queue copy; no Kafka-style offset rewind |
+| **SMQ topic** | Routes/fans out to subscriptions under topic policy | Replay from source journal or surviving target queues | Topics are not rewindable durable event logs |
+| **EventBridge event bus** | Receives, filters, and routes events to targets | Delivery retries / target DLQs; replay from external archive | Event Tracking is not a replayable message archive |
+| **EventBridge event stream** | Streams from sources carrying source-specific offsets/retention | Pick start offset/time or resume checkpoint **where source permits** | Bounded strictly by source retention |
+
+**Version note:** retention spans, reset APIs, and replay mechanics depend on edition, broker/SDK version, instance, and Region. **RocketMQ 5.x** cannot blindly reuse **RocketMQ 4.x** offset procedures, and **Kafka group offsets** bear no relation to SMQ `ReceiptHandle`s.
+
+### 3.1. Long Retention Alone Never Grants "End-to-End Exactly Once"
+
+30-day retention does not prevent duplicate emails during replays. Enforcing exact business outcomes requires **idempotency keys, DB transactions/inboxes, dedupe, and reconciliation**, plus provider-side idempotency/reconciliation on email and payment APIs.
+
+### 3.2. Separate Storage Cleanup from Group Progress
+
+- **RocketMQ:** message age starts at broker storage/visibility depending on message type; consumer group positions never pause TTL cleanup.
+- **Kafka:** topic logs and consumer group offsets follow separate lifecycles; expired group metadata still leaves retained segments seekable via reset/start policy.
+- **SMQ:** deleting a message differs from advancing a cursor; single queues are not designed for independent multi-group log rewinds.
+- **EventBridge:** rule matching and Event Tracking do not equate to Kafka log replay.
+
+## 4. Retention Budgets and Messaging RPO/RTO
+
+Size retention from an **actual end-to-end outage timeline**, not product defaults alone:
+
+```text
+T0     earliest unconsumed message in the group
+T1     monitoring detects incident
+T2     on-call triages and ships fix
+T3     consumer restarts
+T4     backlog finishes draining
+T5     business reconciliation completes
+```
+
+**Broker retention** must span at least `T4 - T0` to protect unconsumed events. If silent corruption affected earlier already-ACKed records, add a retrospective investigation window too:
 
 ```text
 Required retention window > detection delay
@@ -110,112 +110,112 @@ Required retention window > detection delay
                           + safety margin
 ```
 
-Đây là phương pháp lập kế hoạch capacity, **không phải điều kiện kỹ thuật bắt buộc của API**. Nếu nhu cầu phục hồi vượt max broker retention, cần **kho event bền vững khác** như outbox ledger/OSS/MaxCompute hoặc cơ chế CDC có retention dài hơn.
+This is capacity planning, **not an API constraint**. Whenever recovery horizons exceed broker maximums, pair brokers with **durable event journals** (outboxes, OSS, MaxCompute, or long-retention CDC).
 
-### 4.1. RPO, RTO và Data Freshness khác nhau
+### 4.1. RPO, RTO, and Data Freshness Differ
 
-| SLO | Câu hỏi | Cách đánh giá |
-| --- | --- | --- |
-| **Recovery Point Objective (RPO)** | Tối đa có thể mất bao nhiêu dữ liệu nghiệp vụ sau sự cố? | So source event journal với processed ledger |
-| **Recovery Time Objective (RTO)** | Bao lâu để luồng phục vụ trở lại? | Đo downtime, không gộp với lúc xử lý hết backlog |
-| **Consumer lag SLO** | Consumer chậm hơn producer bao nhiêu? | Lag count + oldest pending age |
-| **End-to-end freshness** | Event nguồn đã phản ánh ở BI/API sau bao lâu? | `businessEffectCommittedAt - eventOccurredAt` |
-| **Reconciliation SLA** | Khi nào đối soát và sửa sai hoàn tất? | Report count/amount/state theo cutoff |
+| SLO | Question answered | How to verify |
+|---|---|---|
+| **Recovery Point Objective (RPO)** | Max acceptable lost business data? | Compare source event journal vs. processed ledger |
+| **Recovery Time Objective (RTO)** | How fast does processing resume? | Measure downtime separately from backlog drain duration |
+| **Consumer lag SLO** | How far behind producers are consumers? | Lag count + oldest pending message age |
+| **End-to-end freshness** | How long until source facts hit BI/APIs? | `businessEffectCommittedAt - eventOccurredAt` |
+| **Reconciliation SLA** | When are counts/amounts reconciled and healed? | Cutoff count/amount/state reports |
 
-**Không nhầm RTO đã đạt với backlog đã hết**: hệ thống có thể hoạt động trở lại sau 10 phút nhưng vẫn còn 3 giờ backlog. Với payment/stock cần chỉ rõ “service restored” khác “all business effects reconciled”.
+**Never equate achieving RTO with draining the backlog:** pods can turn healthy in 10 minutes while taking 3 hours to drain. Distinguish "service restored" from "all business effects reconciled."
 
-### 4.2. Tính backlog và thời gian bắt kịp
+### 4.2. Backlog Accumulation and Catch-Up Drain Math
 
-Giả sử producer phát `5.000 events/s`, consumer chỉ xử lý `3.000/s` trong 20 phút:
+Suppose producers emit `5,000 events/s` while a degraded consumer processes `3,000/s` for 20 minutes:
 
 ```text
 Backlog increase = (5000 - 3000) × 20 × 60
                  = 2,400,000 events
 
-Sau khi sửa, consumer đạt 8.000/s, producer vẫn 5.000/s:
+Post-fix consumer achieves 8,000/s while producers stay at 5,000/s:
 Net drain rate = 8,000 - 5,000 = 3,000 events/s
-Estimated drain time = 2,400,000 / 3,000 = 800s ≈ 13 phút 20 giây
+Estimated drain time = 2,400,000 / 3,000 = 800s ≈ 13 min 20 s
 ```
 
-Số liệu chỉ để luyện capacity. Retry, FIFO hot group, network, broker throttling và downstream RDS/OSS có thể khiến throughput thực thấp hơn. **Nếu tốc độ xử lý ≤ tốc độ sinh mới, backlog không thể tự hết**; tăng retention chỉ trì hoãn nguy cơ data expiry.
+Real rates drop under retries, FIFO hot keys, network saturation, broker throttling, and RDS/OSS bottlenecks. **While processing rate <= ingest rate, backlogs never clear**—raising retention only postpones eventual expiry.
 
-## 5. RocketMQ 5.x: lưu message theo thời gian, không theo trạng thái ACK
+## 5. RocketMQ 5.x: Time-Based Retention Independent of ACK State
 
-Theo **ApsaraMQ for RocketMQ 5.x — Message storage and cleanup** cập nhật **11/03/2026**, broker lưu message trong một **storage duration**; khi hết khoảng này, message được dọn dù đã tiêu thụ hay chưa. Thời điểm bắt đầu lưu do **broker** ghi nhận; với scheduled/transaction messages, cần xem thời điểm message có hiệu lực theo metadata sản phẩm, không tự cộng từ client send timestamp.
+Per **ApsaraMQ for RocketMQ 5.x — Message storage and cleanup** (updated **2026-03-11**), brokers retain messages for a configured **storage duration** and clean them up upon expiration **regardless of whether consumers ACKed them**. Storage clocks track broker timestamps (with message-type-specific validity rules for scheduled/transactional messages)—never compute expiry solely from client send clocks.
 
-### 5.1. Giới hạn và chính sách lưu
+### 5.1. Limits and Retention Policies
 
-Tài liệu **RocketMQ 5.x instance specifications/usage limits năm 2026** nêu storage duration:
+2026 **RocketMQ 5.x instance specifications / usage limits** describe:
 
-| Tham số | Giá trị tham khảo RocketMQ 5.x managed | Ý nghĩa |
-| --- | --- | --- |
-| Thời gian lưu nhỏ nhất | **24 giờ** | Ngắn hơn không phải lựa chọn hợp lệ theo bảng limit |
-| Thời gian lưu lớn nhất | **720 giờ = 30 ngày** | Nhu cầu replay vài tháng phải có archive riêng |
-| Mặc định nhiều instance types | **3 ngày** | Phải kiểm tra cấu hình thật, không coi là bất biến |
-| Cơ chế dọn | Theo thời gian lưu, không chờ group ACK | Consumer offline lâu có thể mất khả năng replay |
-| Cấp cấu hình | Theo instance/edition và control plane | Không nhầm với retry interval/group policy |
+| Parameter | RocketMQ 5.x managed reference | Meaning |
+|---|---|---|
+| Minimum retention | **24 hours** | Shorter retention is unsupported in limit tables |
+| Maximum retention | **720 hours = 30 days** | Multi-month replay demands an external archive |
+| Common default | **3 days** | Always verify actual instance setting; never assume immutable |
+| Cleanup trigger | Elapsed storage duration, ignoring group ACKs | Extended consumer downtime risks data expiry |
+| Config scope | Instance/edition and control plane | Distinct from group retry backoff settings |
 
-Hệ RocketMQ managed cloud-native của Alibaba Cloud có **bảo đảm retention trong khoảng đã cấu hình** theo tài liệu, không ép dọn trước hạn chỉ vì local broker disk thiếu như một số self-managed OSS configurations. Tuy nhiên **outage, sai cấu hình, xóa resource, human error và lỗi dữ liệu nguồn** vẫn cần runbook/backup. Không diễn giải retention guarantee là bảo đảm business exactly-once hay DR vô điều kiện.
+Alibaba Cloud's cloud-native RocketMQ 5.x commits to **honoring the configured retention window**, unlike open-source local-disk deployments that purge early under disk pressure. Yet **human error, misconfiguration, resource deletion, outages, and source bugs** still require runbooks and backups—retention guarantees never imply zero-effort DR or exactly-once semantics.
 
-### 5.2. Ví dụ nguy cơ backlog
+### 5.2. Backlog Expiry Scenario
 
-| Thời điểm (UTC) | Diễn biến |
-| --- | --- |
-| 2026-11-27 00:00 | Message `OrderPaid` được broker lưu |
-| 2026-11-27 06:00 | Consumer loyalty lỗi, ngừng ACK |
-| 2026-11-28 06:00 | Nếu retention 24h, message đầu của cửa sổ có thể hết hạn |
-| 2026-11-29 00:00 | Khôi phục consumer; message 27/11 đã ngoài cửa sổ |
+| UTC timestamp | Event |
+|---|---|
+| `2026-11-27 00:00` | `OrderPaid` stored on broker |
+| `2026-11-27 06:00` | Loyalty consumer breaks, stops ACKing |
+| `2026-11-28 06:00` | Under 24h retention, earliest messages start expiring |
+| `2026-11-29 00:00` | Consumer fixed; 2026-11-27 events already purged |
 
-**Không thể đặt offset về 27/11 để đọc message đã bị cleanup.** Nếu nguồn OLTP còn `orders/payments` hoặc outbox event ledger, phải phục hồi bằng **backfill có idempotency** và kiểm tra số lượng/đúng version, không tự tạo lại event theo trạng thái hiện tại mà làm sai lịch sử.
+**Rewinding offsets to Nov 27 cannot recover purged messages.** When OLTP `orders/payments` or an outbox ledger survives, recover via **idempotent backfill** preserving historical versions—never synthesize events carelessly from mutable current states.
 
-### 5.3. Retention không bị kéo dài khi retry
+### 5.3. Retries Do Not Extend Retention
 
-Message đang chờ retry hoặc bị xử lý chậm vẫn chịu vòng đời lưu trữ/broker state theo sản phẩm. Đừng giả định một message “đang được consumer xử lý” sẽ được giữ vĩnh viễn; kiểm tra **Ready, Inflight/Processing, WaitingRetry, Commit, DLQ, Discard**. **DLQ retained** có vòng đời bắt đầu khi được chuyển thành **message mới trong DLQ topic**, không phải tiếp tục giữ bản gốc vô hạn.
+Messages retrying or stuck inflight remain subject to storage lifecycle limits per product docs. Never assume an actively retrying message stays immune forever; track **`Ready`, `Inflight`, `WaitingRetry`, `Commit`, `DLQ`, and `Discard`**. When **`Retain Dead-letter Messages`** moves an event into a DLQ, it creates a **new DLQ message whose retention starts at DLQ entry**, independent of the source message.
 
-### 5.4. Lựa chọn độ dài retention
+### 5.4. Picking Retention Length
 
-- **Email notification đơn giản:** thời gian gián đoạn dự kiến ngắn; retention có thể vài ngày kết hợp outbox và DLQ.
-- **Analytics T+1:** nếu hệ downstream thường nghỉ/upgrade 3 ngày, retention phải đủ để bắt kịp và đối soát; nếu cần backfill lịch sử tháng, dùng event archive.
-- **Thanh toán/inventory:** broker retention ngắn có thể chấp nhận **chỉ khi** authoritative transaction ledger/outbox cho phép khôi phục đầy đủ.
-- **Vận hành nhiều Region/DR:** lập kế hoạch mỗi Region, replicated data path và failover semantics; storage duration không đồng nghĩa cross-Region recovery.
+- **Simple email alerts:** brief expected outages; a few days paired with outboxes/DLQs works.
+- **T+1 analytics:** if downstream freezes 3 days for upgrades/holidays, retention must cover catch-up plus reconciliation; multi-month backfills belong in event archives.
+- **Payments / inventory:** shorter broker retention is acceptable **only when** authoritative DB ledgers/outboxes permit full reconstruction.
+- **Multi-Region / DR:** plan per Region, replication latency, and failover cutoffs—storage duration never guarantees cross-Region DR.
 
-## 6. RocketMQ 5.x: replay bằng reset ConsumerGroup progress
+## 6. RocketMQ 5.x: Replaying via `ConsumerGroup` Progress Reset
 
-**Consumer progress** là vị trí để một **group** tiếp tục tiêu thụ một topic. Trong RocketMQ 5.x, các nhóm độc lập: reset `cg_loyalty` **không** tự tua `cg_email` khi cả hai subscribe cùng topic.
+**Consumer progress** marks where a **group** reads next in a topic. In RocketMQ 5.x, groups are isolated: resetting `cg_loyalty` **leaves `cg_email` untouched** on the same topic.
 
-### 6.1. Các kiểu reset có hỗ trợ
+### 6.1. Supported Reset Operations
 
-| Thao tác | Tác động | Mức rủi ro |
-| --- | --- | --- |
-| **Start from time** (`SPECIFIED_TIME`) | Nhóm đọc lại các message gần timestamp được chọn **còn hiển thị/còn lưu** | Business side effects trùng, tăng cold reads |
-| **Start from latest** (`LATEST_OFFSET`) | Nhóm bỏ qua backlog và bắt đầu ở đầu log mới nhất | **Có thể bỏ qua công việc chưa hoàn thành** |
-| **Không reset, restart consumer** | Tiếp tục theo progress hiện tại với retry/reconnect | Có thể giữ lỗi poison/lag, nhưng ít thay đổi phạm vi |
-| **Tạo group mới** | Tiến độ ban đầu riêng theo chính sách/version | Không đảm bảo đọc toàn bộ lịch sử; dễ fan-out trùng |
+| Operation | Effect | Risk profile |
+|---|---|---|
+| **Start from time (`SPECIFIED_TIME`)** | Group rereads **retained/visible** messages near the chosen timestamp | Duplicate business side effects; cold-read load |
+| **Start from latest (`LATEST_OFFSET`)** | Skips pending backlog to start at log tail | **Silently skips unfinished work** |
+| **No reset; restart consumers** | Resumes from saved checkpoint using retries | Preserves existing poison/lag issues, minimal blast radius |
+| **Provision a new group** | Starts from policy initial position (often `latest` in 5.x) | May miss older events or duplicate fan-out side effects |
 
-Tài liệu **Consumer progress management** nêu broker chọn offset **gần timestamp yêu cầu** chứ không hứa đúng tuyệt đối ranh giới transaction. Với 5.x, initial consumer offset có thể được định nghĩa là **maximum offset tại thời điểm consumer bắt đầu nhận**; vì thế tạo group mới **không phải cách replay toàn bộ event cũ đáng tin cậy**.
+Per **Consumer progress management**, brokers locate offsets **near the requested timestamp** rather than promising transaction-exact cutoffs. Because new 5.x groups typically initialize at the **maximum offset when consumption starts**, creating a new consumer group is **not a reliable way to replay older retained events**.
 
-### 6.2. Phạm vi reset và ngoại lệ
+### 6.2. Reset Scope and Exclusions
 
-**ResetConsumerOffset** theo OpenAPI áp dụng cho **instance, ConsumerGroup và topic**, với các giá trị `SPECIFIED_TIME` và `LATEST_OFFSET`. Tài liệu nhấn mạnh **chỉ reset được consumption progress đối với messages ở trạng thái hiển thị**, không reset trực tiếp các message vẫn đang **scheduled/delayed hoặc WaitingRetry**.
+The **`ResetConsumeOffset`** OpenAPI targets **instance, `ConsumerGroup`, and topic** using `SPECIFIED_TIME` or `LATEST_OFFSET`. Documentation emphasizes it resets **progress only for messages currently in visible state**, never directly resetting messages still **`scheduled/delayed` or `WaitingRetry`**.
 
-Reset có thể làm hệ thống đọc lượng lớn **cold historical data**, gây áp lực broker, RDS, OSS, Function Compute và quota. Đây là một **hành động vận hành ảnh hưởng nghiệp vụ**, cần least privilege và approval.
+Large rewinds drive heavy **cold historical reads** into brokers, RDS, OSS, Function Compute, and quotas. Treat resets as **data-impacting operational changes** requiring least privilege and approvals.
 
-### 6.3. Quy trình trên Console
+### 6.3. Console Reset Runbook
 
-**Đừng áp các bước bên dưới cho Production nếu chưa được phê duyệt.**
+**Never run these steps on Production without explicit approval.**
 
-1. Ghi nhận **Region, instance ID, topic, group ID, message type, broker/SDK version**, lag, oldest age và mục đích replay.
-2. Khảo sát bằng **Message Trace** và đối chiếu event IDs trong business ledger để xác định cửa sổ bị lỗi.
-3. Kiểm tra timestamp mong muốn nằm **trong storage duration**; nếu message đã hết hạn, không reset vì thao tác này không giúp phục hồi.
-4. Tạm điều tiết/pause consumer deployment theo quy trình; xử lý in-flight commits/ACK trước khi đổi progress để tránh đọc không nhất quán. Với phiên bản cụ thể, tuân thủ yêu cầu client state trong Console.
-5. Vào **ApsaraMQ for RocketMQ Console → Instances → Groups → Group Details → Reset Consumer Offset**, chọn topic và **Start from time** cho replay, hoặc latest **chỉ khi có quyết định chấp nhận bỏ backlog**.
-6. Xác nhận time zone và khoảng thời gian; dùng timestamp có **safety overlap** để không bỏ event gần ranh giới, dựa vào inbox để deduplicate.
-7. Bật consumer **có throttle** và audit. Theo dõi oldest message age, consumer lag, retries, DLQ, throughput và business uniqueness.
-8. Đối soát nguồn với đích theo `eventId`/aggregate version, lưu biên bản, kết thúc chế độ replay khi lag về mức chấp nhận.
+1. Record **Region, instance ID, topic, group ID, message type, broker/SDK versions**, lag, oldest age, and replay reason.
+2. Inspect **Message Traces** and cross-reference `eventId`s against business ledgers to pinpoint the broken window.
+3. Confirm target timestamps fall **inside storage duration**; expired periods cannot be reset.
+4. Throttle/pause consumer deployments per procedure and let inflight ACKs/commits settle cleanly. Follow Console prompts regarding active client state for your version.
+5. Open **ApsaraMQ for RocketMQ Console → Instances → Groups → Group Details → Reset Consumer Offset**, choosing the exact topic and **Start from time** for replay (or `latest` **solely under signed backlog-skip acceptance**).
+6. Verify time zones and add a **safety overlap margin** ahead of boundary jitter, trusting inboxes to drop overlaps.
+7. Start consumers **throttled** with auditing; monitor oldest age, lag, retries, DLQs, throughput, and business uniqueness.
+8. Reconcile source vs. sink by `eventId`/aggregate version, archive the report, and exit replay throttling once lag normalizes.
 
-Tài liệu **Manage groups** 2026 cho biết `Start from latest` có thể mất **2–3 phút để áp dụng**, trong thời gian đó tất cả consumers trong group bị tạm dừng; không bấm lại liên tục. Đây **không** phải nút “khắc phục mọi backlog”. Nó là lựa chọn **skip** và có thể làm mất business effects.
+2026 **Manage groups** docs note `Start from latest` can take **2–3 minutes to apply** while pausing all group consumers—never spam-click it, and never treat `latest` as a "lag fixer," since skipping loses business work.
 
-### 6.4. Ví dụ OpenAPI (mang tính minh họa)
+### 6.4. Illustrative OpenAPI Request
 
 ```http
 PATCH /instances/{instanceId}/consumerGroups/{consumerGroupId}/consumeOffsets/{topicName}
@@ -227,67 +227,67 @@ Content-Type: application/json
 }
 ```
 
-API thực cần endpoint, authentication/signature, Region, version và quyền RAM `rocketmq:ResetConsumeOffset`; không copy request này để chạy trực tiếp. `resetTime` cần kiểm tra múi giờ/định dạng theo OpenAPI. **Không hardcode AccessKey** vào hướng dẫn vận hành.
+Live API calls require full endpoint hostnames, signatures, Region, API version, and RAM permission `rocketmq:ResetConsumeOffset`; verify exact `resetTime` timezone/format in docs and **never hard-code AccessKeys** in runbooks.
 
-### 6.5. Trường hợp không nên reset
+### 6.5. When Not to Reset
 
-- Consumer lỗi vì schema code mới không parse được event cũ: **fix compatibility trước**, nếu không replay chỉ tạo lại lỗi.
-- Hàng triệu `OrderPaid` đã xử lý thành công nhưng ACK không lưu: cần inbox/reconciliation trước để tránh cộng điểm/gửi email trùng.
-- Message nằm ngoài retention: phải backfill từ nguồn bền vững.
-- FIFO một MessageGroup có poison message: cần phân tích retry/DLQ và ordering; reset toàn topic có thể làm tăng head-of-line blocking.
-- Nhóm có nhiều topics, chỉ một topic cần sửa: không đụng tiến độ topics khác nếu API/UI cho phép chọn scope hẹp.
+- Consumers crash because new code fails parsing legacy schemas: **fix compatibility first**, otherwise replays just regenerate failures.
+- Millions of `OrderPaid` events already succeeded while ACKs dropped: reconcile ledgers/inboxes before replaying so points and emails never double.
+- Events aged out past retention: backfill from authoritative DB/archives instead.
+- A single FIFO `MessageGroup` has a poison event: isolate via retry/DLQ/version guards rather than rewinding the whole topic and worsening head-of-line blocking.
+- A group subscribes to multiple topics and only one needs recovery: scope resets strictly to the impacted topic where supported.
 
-## 7. RocketMQ 5.x retry và dead-letter: một đường phục hồi khác với replay
+## 7. RocketMQ 5.x Retries and DLQs vs. Replays
 
-### 7.1. Retry là xử lý một message lỗi, replay là đọc lại cả khoảng
+### 7.1. Retries Target Single Failed Messages; Replays Rewind Windows
 
-**Retry:** consumer trả FAILURE/timeout, broker thử giao lại theo policy, thông thường với cùng business event. **Replay:** operator reset progress khiến group đọc lại **hàng loạt events đã từng nhận hoặc xử lý**. Không dùng replay toàn bộ một ngày để xử lý **một poison message** nếu DLQ/tracing giải quyết được.
+**Retry:** consumer returns `FAILURE`/times out; broker redelivers that event per policy. **Replay:** operator rewinds group progress to re-read **batches of events**. Never rewind an entire day just to fix **one poison message** solvable via DLQ triage.
 
-Theo **Consumption retries** tháng 06/2026, RocketMQ 5.x gRPC **PushConsumer** có retry step interval cho non-ordered, fixed interval cho ordered; **SimpleConsumer** dùng `InvisibleDuration` và có thể điều chỉnh trước khi timeout/commit. Retry policy do broker group cấu hình cho gRPC, còn một số Remoting SDK dùng client-side setting. Không áp mặc định của một SDK lên SDK khác.
+Per June 2026 **Consumption retries**, RocketMQ 5.x gRPC **`PushConsumer`** uses step backoffs for unordered groups and fixed intervals for ordered groups, while **`SimpleConsumer`** relies on `InvisibleDuration` and explicit renewals. gRPC groups read server-side policies whereas some Remoting SDKs use client settings—never mix defaults across SDK generations.
 
-### 7.2. DLQ có thể không lưu message nếu không bật
+### 7.2. DLQs Discard Messages Unless Retention Is Turned On
 
-Theo **Dead-letter messages** (2026):
+Per **Dead-letter messages** (2026):
 
-- **Mặc định không retain dead-letter messages** trong một số cấu hình RocketMQ 5.x.
-- Khi vượt maximum retries, nếu **Retain Dead-letter Messages** bật, broker gửi message tới **DLQ topic chỉ định**; nếu tắt, message có thể bị **discard**.
-- DLQ topic phải là **NORMAL hoặc FIFO** theo giới hạn; không dùng original topic làm DLQ của chính nó.
-- Khi chuyển vào DLQ, broker tạo **MessageId mới**, trong khi user properties/body được giữ theo tài liệu.
-- **Retention DLQ tính từ lúc được ghi vào DLQ**. Xác định cả hạn lưu của original và DLQ riêng.
-- DLQ tồn tại độc lập: xóa consumer group không tự xóa DLQ topic; quyền DLQ/re-drive cũng cần quản trị.
+- **Dead-letter retention is OFF by default** in several RocketMQ 5.x configurations.
+- When retries exhaust with **Retain Dead-letter Messages** ON, messages move to the **configured DLQ topic**; when OFF, messages **discard**.
+- DLQ topics must be **NORMAL or FIFO**—never assign the original topic as its own DLQ.
+- Moving to a DLQ mints a **new broker `MessageId`** while keeping user properties and payload body.
+- **DLQ retention starts upon arrival in the DLQ topic**, requiring independent retention sizing from the source topic.
+- DLQs persist independently: deleting a consumer group does not delete its DLQ topic; manage DLQ ACLs and redrive controls cleanly.
 
-### 7.3. Ví dụ đường phục hồi
+### 7.3. Recovery Flow Diagram
 
 ```mermaid
 flowchart TD
     EVENT["OrderPaid e1001"] --> READY["RocketMQ topic ready"]
     READY --> CONS["cg_loyalty consumer"]
     CONS --> VALID{"Business commit OK?"}
-    VALID -->|Có| ACK["ACK / Commit"]
-    VALID -->|Lỗi tạm| RET["Retry policy"]
+    VALID -->|Yes| ACK["ACK / Commit"]
+    VALID -->|Transient error| RET["Retry policy"]
     RET --> CONS
-    VALID -->|Hết số retry| POLICY{"Retain DLQ enabled?"}
-    POLICY -->|Có| DLQ["Separate dead-letter topic"]
-    POLICY -->|Không| LOST["Discard; needs source reconciliation"]
+    VALID -->|Retries exhausted| POLICY{"Retain DLQ enabled?"}
+    POLICY -->|Yes| DLQ["Separate dead-letter topic"]
+    POLICY -->|No| LOST["Discard; needs source reconciliation"]
     DLQ --> TRIAGE["Classify + patch + controlled re-drive"]
 ```
 
-**Cấm re-drive tự động DLQ → original topic → DLQ không giới hạn**: dễ gây loop, duplicate business effects và phí cao. DLQ processing phải có owner, rate limit, kiểm chứng business state và audit.
+**Forbid infinite automated `DLQ → source topic → DLQ` loops**—they multiply duplicate effects and bills. Assign DLQ owners, rate limits, state checks, and audit logs.
 
-### 7.4. Bảng quyết định retry, DLQ hay replay
+### 7.4. Decision Table: Retry vs. DLQ vs. Replay
 
-| Triệu chứng | Lựa chọn | Vì sao |
-| --- | --- | --- |
-| OSS trả 503 vài giây | Retry có backoff và giới hạn | Lỗi transient, chưa cần reset toàn group |
-| SchemaVersion 7 chưa được consumer hỗ trợ | Quarantine/DLQ, sửa code | Retry cùng payload vô hạn vô ích |
-| 2.000 events đã ACK trước DB commit vì bug | Replay window + inbox/reconciliation | Cần khôi phục các side effects bị thiếu |
-| Event bị discard sau max retries | Backfill từ source/outbox nếu còn | Không thể lấy từ DLQ nếu chưa bật retention |
-| Topic còn 7 ngày nhưng group mất 1 giờ | Reset đúng topic/time sau khi fix | Retained bytes còn, có thể reprocess |
-| Message đã hết hạn 10 ngày | Reconstruct/source replay | Offset reset không thể tạo lại bytes đã xóa |
+| Symptom | Choice | Why |
+|---|---|---|
+| OSS returns 503 for a few seconds | Bounded backoff retry | Transient hiccup; no group rewind needed |
+| `schemaVersion=7` rejected by v6 consumers | Quarantine/DLQ, deploy parser fix | Retrying identical payload infinitely fails |
+| 2,000 events ACKed prematurely before DB commit | Window replay + inbox/reconciliation | Restores dropped side effects |
+| Events discarded after max retries | Backfill from source/outbox if intact | DLQ has nothing when retention was OFF |
+| Topic holds 7 days; group lost last 1 hour | Targeted time reset after bug fix | Bytes remain in broker; safe to reprocess |
+| Messages expired 10 days ago | Reconstruct / source replay | Offset reset cannot revive purged segments |
 
-## 8. Kafka: retention của log khác retention của consumer offset
+## 8. Kafka: Log Retention Differs from Consumer Offset Retention
 
-Kafka lưu messages theo **topic/partition log** và giữ **committed offsets** của từng consumer group ở metadata riêng. Hai vòng đời này độc lập:
+Kafka persists partition append logs separately from group committed offset metadata, running two independent lifecycles:
 
 ```text
 Kafka topic orders-events, partition 0:
@@ -295,109 +295,108 @@ Kafka topic orders-events, partition 0:
   log end offset            = 8000
 
 Group cg-analytics committed offset = 4500
-  -> có thể đọc lại 4500..7999 (nếu log vẫn còn)
+  -> can re-read 4500..7999 (still inside log retention)
 
 Group cg-loyalty committed offset = 250
-  -> offset 250 đã ngoài retention, không còn nguyên dữ liệu
-  -> phải xử lý out-of-range và đối soát phần bị thiếu
+  -> offset 250 fell behind earliest available; bytes purged
+  -> handle out-of-range error and backfill missing range
 ```
 
-**Offset không phải timestamp và không tự quay về 0 sau khi xóa log.** Khi retention dọn segments, `logStartOffset` tăng. Reset tới một số offset cũ hơn log start **không** mang message về.
+**Offsets are neither timestamps nor reset to 0 on segment cleanup.** Pruning advances `logStartOffset`; resetting earlier than `logStartOffset` cannot recover deleted bytes.
 
-### 8.1. Các kiểu retention trong ApsaraMQ for Kafka
+### 8.1. Retention Layers in ApsaraMQ for Kafka
 
-| Retention | Áp dụng cho | Khi hết hạn | Không suy ra |
-| --- | --- | --- | --- |
-| **Message retention** | Bytes trong partition segments | Segments đủ điều kiện được dọn | Offset group cũng bị xóa ngay |
-| **Consumer offset retention** | Metadata của group/topic/partition | Offset hết hạn khi group inactive theo engine behavior | Message payload cũng bị xóa |
-| **Application dedup retention** | Inbox/outbox hoặc processed IDs | Không còn nhận diện retry cũ nếu xóa | Broker bảo đảm exactly-once cho external DB |
-| **DLQ/archived log retention** | Separate topic/OSS audit stream | Hết window phục hồi error events | Tương đương retention của topic nguồn |
+| Retention | Applies to | On expiry | Never assume |
+|---|---|---|---|
+| **Message retention** | Partition log segment bytes | Eligible segments deleted | Group offsets deleted simultaneously |
+| **Consumer offset retention** | Group/topic/partition metadata | Inactive group offsets expire per engine rules | Topic message payloads also deleted |
+| **App dedup retention** | Inboxes / outboxes / processed IDs | Consumer forgets older IDs | Broker grants external DB exactly-once |
+| **DLQ / archived logs** | Separate DLTs / OSS archives | Error/audit recovery horizon ends | Equal retention with source topics |
 
-Theo **Kafka instance specification** và **Modify message configurations** tháng 09/2026, console cho phép điều chỉnh message retention/offset retention tùy edition và Region. Một số trang tài liệu ghi **message retention mặc định 7 ngày, dải 24 giờ–365 ngày**, trong khi trang **Reset consumer offsets** ví dụ default **3 ngày**. **Điểm cần ghi trong runbook là giá trị cấu hình thực tế của instance/topic**, không tuyên bố một con số mặc định chung cho mọi sản phẩm/edition. Consumer offset retention mặc định được trang instance config mô tả **7 ngày, dải 24 giờ–30 ngày** tùy khả năng.
+Per Sept 2026 **Kafka instance specification** and **Modify message configurations**, retention depends on edition and Region: some specs list **7 days default (24h–365d)** while **Reset consumer offsets** examples mention **3 days**. Always record the **live instance/topic values** in runbooks instead of assuming one universal default. Consumer offset retention is commonly **7 days default (24h–30d)** where configurable.
 
-### 8.2. Kafka dọn theo segment, không theo từng message
+### 8.2. Kafka Cleans Up by Log Segment, Not Per Message
 
-Theo tài liệu **Why is an expired message retained?** (03/2026), Kafka dọn message theo **log segment**. Một message đã quá TTL vẫn có thể xuất hiện tạm thời nếu segment chứa nó chưa đủ điều kiện xóa hoặc cleanup chạy theo lịch. **Không coi việc còn đọc được message đã hết TTL là một SLA hay backup**; hệ thống có quyền xóa khi điều kiện dọn thoả mãn.
+Per **Why is an expired message retained?** (2026-03), Kafka deletes entire **log segments** rather than individual records. Expired messages may briefly remain readable until their segment closes and cleanup sweeps run—**never rely on unread expired segments as an SLA or backup**.
 
-### 8.3. Offset retention và active groups
+### 8.3. Offset Retention and Active Groups
 
-Kafka consumer group được coi là **active** khi còn consumers sử dụng subscription method phù hợp; theo tài liệu 2026, offsets của **active group** có thể vẫn được giữ ngay cả khi vượt thời hạn offset retention cấu hình. Khi group inactive đủ lâu, offsets có thể bị xóa. Mất offset **không có nghĩa mất dữ liệu nếu topic log còn**, nhưng consumer mới phải chọn start policy đúng (`earliest`, `latest` hoặc explicit seek/reset).
+Groups remain **active** while valid consumers stay subscribed; 2026 docs note offsets for **active groups** can persist beyond nominal offset-retention intervals, whereas long-idle groups lose committed offsets. Losing offsets **never deletes retained topic logs**—though restarting consumers depend on `auto.offset.reset` (`earliest`/`latest`) or explicit resets.
 
-### 8.4. Thay đổi retention có thể gây restart
+### 8.4. Modifying Retention Can Trigger Rolling Restarts
 
-**ApsaraMQ for Kafka — Modify message configurations** lưu ý thay đổi cấu hình message retention/maximum size/offset retention có thể làm **rolling restart**, ngắt kết nối tạm thời và đòi client reconnect. Đừng thay retention trong incident mà bỏ qua kế hoạch maintenance và throughput/lag; phải tính tác động tới các groups khác dùng chung instance.
+**ApsaraMQ for Kafka — Modify message configurations** warns that changing retention, max message size, or offset retention can initiate **rolling broker restarts**, briefly breaking client connections. Schedule changes during maintenance windows and consider peer groups sharing the cluster.
 
-## 9. Kafka replay: reset theo timestamp/partition, không reset group đang online
+## 9. Kafka Replays: Reset by Time or Partition—Never While Online
 
-### 9.1. Các lựa chọn reset ApsaraMQ for Kafka
+### 9.1. ApsaraMQ for Kafka Reset Modes
 
-| Lựa chọn | Kết quả | Khi dùng |
-| --- | --- | --- |
-| **Latest** | Bỏ toàn bộ backlog chưa tiêu thụ của group/topic | Chỉ khi có business acceptance bỏ dữ liệu |
-| **Specified point in time** | Bắt đầu tại records gần thời gian đã chọn còn retained | Replay khoảng lỗi đã xác định |
-| **Specific partition offset** | Reset đúng các partitions chọn, giữ partitions khác | Sửa một partition bị consumer lỗi/mismatch |
-| **Reprocess bằng new group** | Group mới có starting position theo policy | Test độc lập nếu kiểm soát retention/dedup/side effects |
+| Option | Effect | When appropriate |
+|---|---|---|
+| **Latest** | Skips entire unread backlog for group/topic | Strictly with signed business acceptance to drop/reconstruct |
+| **Specified point in time** | Moves to records nearest timestamp still in log | Scoped failure-window replay |
+| **Specific partition offset** | Rewinds chosen partitions only | Isolating single-partition consumer failures |
+| **New recovery group** | Starts from explicit offset/time independently | Parallel testing or writing isolated quarantine sinks |
 
-Theo trang **Reset consumer offsets**, **ApsaraMQ for Kafka không hỗ trợ reset offsets của active consumers**. Phải **dừng tất cả clients trong group**, đợi tối thiểu thời gian broker nhận diện consumer offline theo `session.timeout.ms` (mặc định ví dụ 10.000 ms), rồi mới thao tác. Nếu một Pod còn chạy và tự commit, giá trị reset có thể bị ghi đè.
+Per **Reset consumer offsets**, **ApsaraMQ for Kafka blocks resetting offsets while consumers remain active**. **Stop all consumers in the group**, wait at least `session.timeout.ms` (e.g., 10,000 ms default) for broker group eviction, and then execute—otherwise live consumers overwrite your reset.
 
-### 9.2. Runbook reset nhóm Kafka
+### 9.2. Kafka Group Reset Runbook
 
-1. **Inventory:** ghi instance/Region, group, topics, partitions, broker version, max retention, log start/end, committed offsets, consumer client version và quota.
-2. **Diagnose:** phân biệt code lỗi/business bug, rebalance liên tục, timeout, partition assignment sai; offset reset không tự sửa nguyên nhân.
-3. **Target:** chọn UTC/timestamp và convert sang offset theo per-partition tool; xác định earliest available để không reset ngoài window.
-4. **Freeze:** scale consumer Deployment về 0, stop job/FC connector cùng group; chờ hết `session.timeout.ms` và xác nhận group offline.
-5. **Review scope:** reset **topic và partitions bị ảnh hưởng**, không tick Reset All Topics mặc định nếu không cần.
-6. **Apply:** vào **ApsaraMQ for Kafka Console → Instances → Groups → Group Details → Reset Consumer Offset**, chọn latest/time/partition đúng quyết định có phê duyệt.
-7. **Resume:** khởi động consumer với **manual commit sau business commit** hoặc cơ chế idempotent an toàn; giới hạn max.poll/inflight và rate.
-8. **Measure:** xem offsets mới, lag, oldest age, business processed IDs, duplicate suppressed, DLQ và downstream health.
-9. **Validate:** so ledger nguồn với sink theo ngày/currency/aggregate; lưu before/after offsets và thời điểm operator thực hiện.
+1. **Inventory:** instance/Region, group, topics, partitions, broker/client versions, retention, `logStart`/`logEnd`, committed offsets, and quotas.
+2. **Diagnose:** separate bugs, rebalance storms, timeouts, and partition skew—offset resets never fix root causes.
+3. **Target:** pick UTC timestamps and convert to per-partition offsets, confirming values >= `logStartOffset`.
+4. **Freeze:** scale Deployments to 0, pause cron/FC jobs sharing `group.id`, wait out `session.timeout.ms`, verify group inactive.
+5. **Scope:** target solely impacted **topics and partitions** rather than hitting Reset All Topics blindly.
+6. **Apply:** **ApsaraMQ for Kafka Console → Instances → Groups → Group Details → Reset Consumer Offset** matching approved time/partition/latest scope.
+7. **Resume:** start consumers with **manual post-DB commits** and safe idempotency, capping `max.poll.records`/concurrency.
+8. **Measure:** monitor offsets, lag, oldest age, processed IDs, duplicate skips, DLQs, and downstream health.
+9. **Validate:** reconcile source vs. sink totals per day/currency/aggregate; archive before/after offsets and operator metadata.
 
-### 9.3. Vì sao commit trước khi xử lý là nguy hiểm?
+### 9.3. Why Pre-Commit Is Hazardous
 
 ```text
 BAD:
   poll batch [100..199] -> commit offset 200 -> process
-  worker crash after processing 100..120
-  broker thinks next is 200 -> messages 121..199 can be skipped
+  worker crashes after processing 100..120
+  broker assumes next is 200 -> messages 121..199 skipped
 
 BETTER:
   poll message 100 -> durable business effect / idempotent inbox commit
   -> commit offset 101
-  on crash before offset commit: message 100 may replay, inbox suppresses duplicate
+  on crash before offset commit: message 100 replays, inbox suppresses duplicate
 ```
 
-**Kafka offset commit semantics:** committed offset thường là **vị trí message kế tiếp cần đọc**, không phải index của record cuối đã xử lý. Khi xử lý song song một partition, không commit offset 200 trong lúc message 150 chưa xong; phải track contiguous completion/watermarks.
+**Kafka offset semantics:** committed offsets point to **the next record to fetch**, not the last processed offset. When parallelizing within one partition, track contiguous completion watermarks rather than committing offset 200 while 150 lags.
 
-### 9.4. Ví dụ Kafka Consumer pseudocode có kiểm soát
+### 9.4. Controlled Kafka Consumer Pseudocode
 
 ```java
-// Pseudocode, không phải class hoàn chỉnh hoặc production-ready.
+// Pseudocode, NOT a production-ready class.
 props.put("enable.auto.commit", "false");
 props.put("group.id", "cg-orders-recovery-lab");
-props.put("auto.offset.reset", "earliest"); // chỉ cho group mới, nếu offset chưa có
+props.put("auto.offset.reset", "earliest"); // applies only to brand-new groups without commits
 
 while (running) {
     ConsumerRecords<String, String> records = consumer.poll(Duration.ofSeconds(1));
     for (ConsumerRecord<String, String> record : records) {
-        // Dedup + business write trong durable transaction;
-        // record.key() KHÔNG mặc định là eventId thật.
+        // Dedupe + business mutation inside one durable TX;
+        // record.key() does NOT substitute for a business eventId.
         processExactlyOneBusinessEffect(record);
-        // Chỉ cập nhật offset sau khi đã xử lý đủ records đứng trước
-        // của cùng partition; với parallel workers cần watermark.
+        // Advance partition watermark strictly across contiguous completed records.
     }
-    consumer.commitSync(); // minh họa tuần tự, theo committed records
+    consumer.commitSync(); // sequential illustration over completed batch
 }
 ```
 
-Trong code thật phải quản lý **rebalance listener, shutdown, in-flight processing, offset commit failures, poison messages** và dữ liệu phân vùng. `auto.offset.reset=earliest` **không tự ghi đè committed offset đã tồn tại** của group. Muốn tua group đang có progress, sử dụng reset procedure với group đã offline.
+Production code needs rebalance listeners, graceful shutdown, in-flight draining, commit-failure handling, and poison-record isolation. Setting `auto.offset.reset=earliest` **never overrides existing committed offsets**—rewinding an active group requires the offline reset workflow.
 
-### 9.5. Khi nào tạo group mới tốt hơn reset?
+### 9.5. When a New Group Beats In-Place Reset
 
-Một **recovery group** mới có thể đọc bản sao lịch sử còn retained rồi ghi vào **staging/quarantine sink**, giúp tránh ảnh hưởng group Production. Tuy nhiên group mới có thể bắt đầu ở latest tùy default; phải **set explicit starting offset/timestamp** và kiểm chứng trước. Không cho recovery group gọi cùng email/payment side effects nếu chưa có dedup hoặc sandbox guard.
+Launching an isolated **recovery group** lets you read retained history into a **staging/quarantine sink** without disturbing Production—always setting explicit starting offsets/timestamps so `latest` defaults never skip data, and disabling real email/payment side effects unless guarded cleanly.
 
-## 10. SMQ queue: visibility, retention và DeleteMessage
+## 10. SMQ Queues: Visibility, Retention, and `DeleteMessage`
 
-**Simple Message Queue (formerly MNS)** có **queue model**: producer gửi message, consumer `ReceiveMessage`, nhận **ReceiptHandle**, xử lý và `DeleteMessage` để hoàn thành. Message chưa xóa có thể xuất hiện lại khi **visibility timeout** kết thúc.
+**Simple Message Queue (formerly MNS)** follows a **queue model**: producers call `SendMessage`, consumers call `ReceiveMessage` (receiving a `ReceiptHandle`), process work, and call `DeleteMessage`. Un-deleted messages become visible again once **`VisibilityTimeout`** lapses.
 
 ```mermaid
 sequenceDiagram
@@ -418,64 +417,63 @@ sequenceDiagram
     end
 ```
 
-### 10.1. Retention của SMQ
+### 10.1. SMQ Retention
 
-Tài liệu **SMQ Limits 14/05/2026** nêu **queue model tối đa 7 ngày** và **topic model 1 ngày** đối với chính sách được mô tả; một trang FAQ tháng 06/2026 nêu **queue default 345.600 giây = 4 ngày**, cấu hình `MessageRetentionPeriod` từ **60–604.800 giây** (1 phút–7 ngày). Phải đọc **QueueAttributes/TopicAttributes thật** trước incident. Đặc tính edition/Region có thể khác.
+**SMQ Limits (2026-05-14)** caps **queues at 7 days max** and **topics at 1 day** under documented policies; a June 2026 FAQ notes a **4-day queue default (345,600 s)** with `MessageRetentionPeriod` configurable from **60–604,800 seconds** (1 min–7 days). Always inspect live **`QueueAttributes`/`TopicAttributes`** before incidents, as editions/Regions differ.
 
-**Message retention chạy kể từ lúc message được enqueue**, không reset lại khi worker ReceiveMessage nhiều lần. **Visibility timeout không kéo dài retention**. Queue có thể xóa message do TTL hết ngay cả khi chưa được consumer xử lý thành công.
+**Retention runs from enqueue timestamp** and never resets on repeated `ReceiveMessage` pulls, nor do visibility timeouts extend retention—expired messages drop even if never processed cleanly.
 
-### 10.2. DeleteMessage không thể undo bằng offset
+### 10.2. `DeleteMessage` Cannot Be Undone via Offset Reset
 
-Sau **DeleteMessage thành công**, message không còn thuộc queue để receive lại. SMQ không hỗ trợ reset committed consumer offset kiểu Kafka. Nếu email-worker đã delete dù gửi email thất bại, phương án là tra **source event journal/outbox/OSS archive** rồi **publish một message mới** với cùng application `eventId` (và re-drive ID riêng) để xử lý bù có kiểm soát.
+Once **`DeleteMessage` succeeds**, the queue discards that message permanently—SMQ has no Kafka-style cursor rewind. If `email-worker` deleted a message despite a failed send, recover by querying **source event journals / outboxes / OSS archives** and **publishing a fresh message** carrying the original `eventId` (plus distinct `redriveId`) under rate control.
 
-### 10.3. Visibility timeout phù hợp p99 xử lý
+### 10.3. Sizing Visibility Timeout Above Processing p99
 
-| Thời gian xử lý job | Visibility chọn thử | Kiểm tra |
-| --- | --- | --- |
-| 1–3 giây | 30 giây mặc định tham khảo | Retry sớm sau crash có chấp nhận? |
-| 30–60 giây | Lớn hơn p99 có margin hoặc extend | Worker restart/scale-down có xử lý lease? |
-| 5–10 phút | Có `ChangeMessageVisibility` và heartbeat | Nếu crash, bao lâu được giao lại? |
-| Lâu hơn max allowable | Chia job/checkpoint hoặc dùng workflow engine | Không tăng timeout vô hạn |
+| Job duration | Candidate visibility | Verify |
+|---|---|---|
+| 1–3 s | Default ~30 s | Is a 30 s crash-recovery wait acceptable? |
+| 30–60 s | Above p99 + margin (or renew) | Do shutdowns/scale-ins release leases cleanly? |
+| 5–10 min | `ChangeMessageVisibility` + heartbeats | How fast do crashed jobs redeliver? |
+| Longer than max | Split into checkpointed steps / workflows | Never set near-infinite timeouts |
 
-`ReceiptHandle` **thay đổi theo lần nhận**. Sau redelivery, dùng handle mới; không lưu handle đầu tiên rồi delete sau nhiều giờ. Consumer phải có idempotency vì hai workers có thể làm business effect trùng quanh timeout/network partition.
+**`ReceiptHandle` changes on every delivery**—always delete with the latest handle, and enforce DB idempotency because slow handlers racing timeouts can double-run across workers.
 
-### 10.4. SMQ topic fan-out và subscription
+### 10.4. SMQ Topics and Fan-Out Subscriptions
 
-SMQ topic có **subscriptions** tới các queues/HTTP endpoints. Với fan-out tới `email_queue` và `analytics_queue`, mỗi queue xử lý/retention riêng. **Retry đưa event từ topic đến queue** khác **retry worker xử lý message trong queue**. Nếu một subscription push thất bại, phải kiểm tra chính sách delivery/retry của topic; nếu queue worker lỗi, xem Receive/Delete/DLQ và retention của queue.
+SMQ topics push to subscribed queues or HTTP endpoints, each maintaining independent queues and retention. Distinguish **topic-to-queue push retries** from **downstream queue-worker receive/delete/DLQ cycles**.
 
-### 10.5. Khôi phục một message SMQ lỗi
+### 10.5. Recovering Failed SMQ Messages
 
-1. Kiểm tra message đã **delete**, đang invisible, ở DLQ hay đã hết retention.
-2. Nếu **invisible**, đợi visibility timeout hoặc thay đổi visibility có kiểm soát, không tự tạo bản sao trước khi xác định worker cũ có còn xử lý.
-3. Nếu **DLQ**, validate payload/schema, xác nhận side effect chưa có, re-drive sang queue đích với **business eventId giữ nguyên**.
-4. Nếu **đã delete/expired**, chỉ còn cách **reconstruct** từ nguồn durable; đừng “reset queue offset”.
-5. Khi phát lại, rate limit và reconcile, tránh cộng điểm/gửi email lặp.
+1. Determine whether the message was **deleted**, sits **invisible**, moved to **DLQ**, or **expired**.
+2. If **invisible**, wait out visibility or adjust cautiously—never inject duplicates while worker A might still commit.
+3. If in **DLQ**, fix validation/code, confirm DB lacks the effect, and redrive keeping **original `eventId`**.
+4. If **deleted/expired**, **reconstruct** strictly from durable sources—never try resetting queue offsets.
+5. Throttle redrives and reconcile side effects.
 
-## 11. EventBridge: event bus, event stream và Event Tracking không giống nhau
+## 11. EventBridge: Event Buses, Event Streams, and Event Tracking Differ
 
-**EventBridge event bus** chủ yếu nhận events, match **event rules** và phân phối tới targets; **event streams** là tuyến vận chuyển liên tục từ nguồn đến đích, một số nguồn có khả năng chọn **starting offset** và đọc lại theo retention của nguồn; **Event Tracking** là hệ quan sát trace/routing. Không đồng nhất cả ba thành “event archive tự replay vô hạn”.
+**EventBridge Event Bus** receives, filters, and routes events to targets; **Event Streams** continuously move data from supported sources to sinks with source-dependent **starting offsets**; **Event Tracking** inspects routing traces. Never confuse all three with an infinite replay archive.
 
-### 11.1. Vai trò từng thành phần
+### 11.1. Component Roles
 
-| Thành phần | Điểm mạnh | Phục hồi thường gặp | Giới hạn |
-| --- | --- | --- | --- |
-| **Event bus** | N:M routing, filter, transform tới nhiều targets | Retry delivery / DLQ target theo policy, phát lại từ nguồn nếu có | Không mặc định là append log có committed offsets |
-| **Event stream** | 1:1 transfer, event-source/sink connectivity | Chọn earliest/latest/starting position theo nguồn, resume/restart stream | Chỉ replay được bytes nguồn còn retained |
-| **Event Tracking** | Xem event receive/filter/deliver traces | Điều tra nơi event bị bỏ/lỗi | Trace **không phải** business event archive đảm bảo replay |
-| **EventHouse** (khi sử dụng) | Lưu trữ, quản trị, query historical event data | Có thể làm durable event store theo product/feature thật | Không suy mọi event bus đã tự lưu ở EventHouse |
+| Component | Strengths | Typical recovery | Limits |
+|---|---|---|---|
+| **Event bus** | N:M filtering, transforms, fan-out | Target retries / DLQ; backfill from external archives | Not an append log with rewindable offsets |
+| **Event stream** | 1:1 source-to-sink streaming | Seek `earliest`/`latest`/position per source capabilities | Bounded by source retention |
+| **Event Tracking** | Traces receive/filter/deliver steps | Debugs dropped or failing targets | Traces are **not** replayable archives |
+| **EventHouse** (where available) | Stores and queries event history | Can act as durable store per product specs | Not every bus auto-persists there |
 
-Tài liệu **EventBridge — What is EventBridge?** cập nhật năm 2026 nêu event streams có **consumption replay** tùy nguồn; nhưng mô hình bus tập trung routing. **Tính năng “replay” trên trang sản phẩm marketing có thể còn được đánh dấu đang phát triển**, vì vậy không dùng để hứa replay đầy đủ từ bus khi chưa kiểm tra SDK/Console/Region và archive path thật.
+Per 2026 **What is EventBridge?**, event streams support **consumption replay** per source, whereas buses focus on routing. **Check Console/SDK/Region support rather than relying on roadmap replay labels** without an explicit durable archive path.
 
-### 11.2. Event stream lấy SLS làm nguồn: earliest vs latest
+### 11.2. Event Streams Reading from SLS: `Earliest` vs. `Latest`
 
-Theo tài liệu **Create an event stream from Simple Log Service** (03/2026), lựa chọn:
+Per **Create an event stream from Simple Log Service** (2026-03):
+- **`Earliest Offset`:** begins from earliest retained logs in the source SLS Logstore.
+- **`Latest Offset`:** skips historical logs written prior to stream startup.
 
-- **Earliest Offset:** bắt đầu từ logs còn tồn tại ở vị trí sớm nhất của SLS nguồn.
-- **Latest Offset:** bỏ qua logs đã viết trước khi stream bắt đầu.
+Applies strictly inside **SLS Logstore retention** and supported connectors—never generalize `Earliest Offset` to arbitrary connectors lacking offset support.
 
-Điều này chỉ có ý nghĩa trong **retention của SLS Logstore** và các checkpoints/event stream được hỗ trợ. Không tự áp `Earliest Offset` cho mọi EventBridge connector nếu Connector đó không expose thao tác này.
-
-### 11.3. EventBridge retry và DLQ thuộc tuyến delivery
+### 11.3. EventBridge Retries and DLQs Cover Routing Delivery
 
 ```mermaid
 flowchart LR
@@ -486,49 +484,49 @@ flowchart LR
     DEST --> APP["Downstream app processing / ACK"]
 ```
 
-**EventBridge delivery success** chứng minh event đến target tương ứng, không chứng minh target app đã commit payment/analytics job. Nếu target là SMQ queue, còn một vòng **SMQ visibility/delete/DLQ** ở downstream. Nếu target là Function Compute, còn errors/retries của invocation hoặc business transaction. Phải có correlation ID và quan sát từng hop.
+**EventBridge delivery success** confirms arrival at the target endpoint, not target business completion. Downstream SMQ queues and FC functions carry their own visibility, retry, and transaction boundaries—correlate every hop by ID.
 
-### 11.4. Event Tracking không thay event archive
+### 11.4. Event Tracking Never Replaces Event Archives
 
-Trong **EventBridge → Event Tracking**, có thể query theo Event ID hoặc time range tùy custom/system event bus, xem các pha **Receive → Filter → Deliver**, response/error của target. Tính năng quan sát có retention/quota riêng; **không nên thiết kế RPO=0 dựa trên khả năng mở trang trace**. Nếu cần phục hồi nhiều tháng, ghi các events cần thiết vào **OSS/SLS/EventHouse hoặc journal được quản trị** với versioning/immutability/retention.
+**EventBridge → Event Tracking** queries `Receive → Filter → Deliver` traces within trace retention/quota bounds. **Never build zero-RPO recovery around trace UIs**; persist vital events in **OSS, SLS, EventHouse, or DB journals** with explicit versioning and retention.
 
-## 12. Chọn phương án phục hồi theo trạng thái dữ liệu
+## 12. Matching Recovery Plans to Data State
 
-Trước khi thao tác, phân loại **message bytes** và **business effect**:
+Classify both **broker bytes** and **business state** upfront:
 
-| Broker còn message? | Business effect đã commit? | Chiến lược phù hợp |
-| --- | --- | --- |
-| Có | Chưa | Retry hoặc replay **đúng event/window** rồi commit và ACK |
-| Có | Đã đúng | Replay có thể được nhưng **inbox/idempotency** phải suppress duplicate |
-| Có | Đã sai | Correction/compensation theo business ledger trước khi re-drive |
-| Không | Chưa | Backfill từ RDS outbox/OSS durable journal/CDC có metadata nguồn |
-| Không | Đã đúng | Không nhất thiết phải publish lại; ghi nhận reconciliation và khoảng thiếu trong broker |
-| Không | Không biết | Điều tra ledger/destination state, **không** phát lại side effects bừa |
+| Broker still has bytes? | Business effect committed? | Right recovery plan |
+|---|---|---|
+| Yes | No | Retry or replay **exact event/window**, then commit + ACK |
+| Yes | Already accurate | Replay safe once **inbox/idempotency** suppresses duplicates |
+| Yes | Applied wrongly | Run ledger **correction/compensation** prior to redriving |
+| No | No | **Backfill** from RDS outbox, OSS journal, or CDC with source metadata |
+| No | Already accurate | No republish needed; log broker gap reconciliation |
+| No | Unknown | Inspect ledgers/destinations first—**never** emit blind replays |
 
-### 12.1. Có thể chỉ cần xử lý DLQ
+### 12.1. Sometimes DLQ Triage Alone Suffices
 
-Nếu nhóm lỗi chỉ có 20 messages schema version 3 bị consumer v2 reject, **không reset cả topic 3 ngày**. Nên fix schema parser, validate 20 messages trong DLQ, re-drive từng batch nhỏ và kiểm tra business idempotency.
+If 20 v3-schema events hit the DLQ due to a v2 parser, **never rewind the entire 3-day topic**—patch the parser, inspect those 20 entries, redrive in small batches, and check idempotency.
 
-### 12.2. Có thể chỉ cần reset một partition
+### 12.2. Sometimes Single-Partition Reset Suffices
 
-Nếu Kafka partition 7 có đoạn consumer commit sai từ offsets 100000–100250 còn partitions khác đúng, dừng toàn group rồi **reset đúng partition 7** theo procedure được hỗ trợ. Không reset tất cả partitions khi không cần; việc này làm tăng tải và duplicate suppression.
+If only Kafka Partition 7 mis-committed offsets `100000..100250`, freeze the group and **reset Partition 7 alone** where supported instead of re-reading healthy partitions.
 
-### 12.3. Có thể cần rebuild toàn projection
+### 12.3. Sometimes Full Projection Rebuild Is Needed
 
-Nếu một lỗi schema/aggregate logic trong consumer ảnh hưởng nhiều tuần và messages gốc đã hết retention, không có “offset thần kỳ”. Phải **rebuild projection** từ nguồn authoritative: RDS/PolarDB snapshot + outbox/journal events + changelog hoặc analytics source có lịch sử. Đọc snapshot và events phải có **điểm nhất quán** để không hở/nhân thay đổi khi chuyển từ snapshot sang delta.
+When multi-week logic corruption spans past broker retention, no offset rewind helps. **Rebuild projections** from authoritative RDS/PolarDB snapshots at logical checkpoint `L0` + delta outbox/archive events post-`L0`, guarding against gaps or double-counted boundary writes.
 
-### 12.4. Reset latest là bỏ dữ liệu, không phải fix
+### 12.4. Resetting to `Latest` Discards Work—It Never Repairs Data
 
-Đối với group business-critical, `LATEST_OFFSET` chỉ được phép nếu có **business acceptance** rằng backlog bỏ qua có thể tái tạo bằng phương án khác hoặc không còn giá trị. Audit danh sách phạm vi bỏ, số messages ước lượng, người phê duyệt và các bước reconciliation. Không dùng latest để “xóa cảnh báo lag” cho đẹp dashboard.
+For business-critical groups, `LATEST_OFFSET` is valid strictly with signed **business acceptance** that skipped items will be rebuilt externally or safely ignored—document scope, estimated skipped count, approvers, and reconciliation owners. Never skip data merely to clear red dashboards.
 
-## 13. Durable event journal: thiết kế nền tảng để backfill sau expiry
+## 13. Durable Event Journals: Building Backfill Safety Beyond Broker Expiry
 
-### 13.1. Transactional outbox trong RDS/PolarDB
+### 13.1. Transactional Outbox in RDS/PolarDB
 
-Giả sử Orders DB thực hiện hai tác vụ trong **cùng transaction**:
+Orders DB performs both writes in **one transaction**:
 
 ```sql
--- MySQL mẫu trong môi trường lab, không chạy vào Production.
+-- Sample MySQL for lab environments; NEVER run directly in Production.
 CREATE TABLE outbox_events (
   event_id VARCHAR(80) PRIMARY KEY,
   aggregate_id VARCHAR(80) NOT NULL,
@@ -545,7 +543,7 @@ CREATE TABLE outbox_events (
 START TRANSACTION;
 UPDATE orders SET status='PAID', version=version+1
 WHERE order_id=1001 AND status='CREATED';
--- Ứng dụng phải kiểm tra affectedRows=1 trước khi tạo event:
+-- Application MUST check affectedRows=1 before inserting the event:
 INSERT INTO outbox_events (
   event_id, aggregate_id, aggregate_version, event_type,
   schema_version, payload_json, created_at
@@ -556,21 +554,20 @@ INSERT INTO outbox_events (
 COMMIT;
 ```
 
-Mẫu SQL cần cột `version` trên bảng `orders` và logic kiểm tra transition trong application; không phải một transaction hoàn chỉnh có thể copy chạy ngay. Nếu update thất bại hoặc duplicate event ID, toàn transaction phải rollback. Dispatcher đọc outbox, publish stable `eventId`, rồi đánh dấu `SENT` có kiểm soát. Broker ACK **không** thay thế inbox ở consumer vì dispatcher có thể publish lại sau crash.
+Requires a `version` column on `orders` and transition validation in code. Roll back everything if the update fails; publish deterministic `event_id`s and mark `SENT` post-ACK while keeping consumer inboxes against relay crash duplicates.
 
-### 13.2. Outbox retention phải độc lập broker retention
+### 13.2. Decouple Outbox/Archive Retention from Broker Retention
 
-Nếu broker giữ 3 ngày nhưng business cần replay 90 ngày, không xóa payload/journal ngay sau publish. Có thể:
+When brokers retain 3 days while business demands 90-day replays, never delete events upon publish:
+1. Archive **immutable compact event journals** to OSS partitioned by date with manifests and checksums.
+2. Keep metadata pointers in RDS tracking hot-to-cold handoffs.
+3. Preserve `schemaVersion`, `aggregateVersion`, `eventOccurredAt`, and source TX positions.
+4. Tie purges to privacy/retention rules and drill restores regularly.
+5. Keep claim-check external objects alive across the full replay horizon.
 
-1. Giữ **immutable compact event journal** trong OSS với manifest, partition theo ngày, checksum.
-2. Giữ **metadata outbox** trong RDS để truy nguồn, bàn giao từ hot → cold retention đúng policy.
-3. Ghi nhãn **schemaVersion, source aggregateVersion, eventOccurredAt**, source DB transaction/offset khi có.
-4. Chỉ xóa/archival theo chính sách PII/retention và kiểm tra khả năng restore bằng diễn tập.
-5. Thiết kế claim-check cho payload lớn, bảo đảm object có mặt trong toàn bộ replay window.
+**Raw OSS objects lack intrinsic ordering**: maintain manifests, ordering keys, `eventId`s, and checkpoints for ordered backfills.
 
-**OSS object không tự là event log được sắp thứ tự**: cần manifest/index, ordering key, event ID và checkpoint để khi backfill vẫn tái dựng được luồng hợp lý.
-
-### 13.3. Khi replay từ journal thành message mới
+### 13.3. Re-Driving Journal Records as Fresh Broker Messages
 
 ```text
 Source event E:
@@ -580,32 +577,32 @@ Source event E:
     replayRunId      = null
 
 Re-drive copy:
-    eventId          = evt-order-1001-v7          # GIỮ NGUYÊN
+    eventId          = evt-order-1001-v7          # PRESERVED
     sourceVersion    = 7
     occurredAt       = original time
-    replayRunId      = recovery-20261129-001       # METADATA MỚI
-    brokerMessageId  = NEW ID (broker sinh)
+    replayRunId      = recovery-20261129-001       # NEW METADATA
+    brokerMessageId  = NEW ID (assigned by broker)
 ```
 
-Giữ `eventId` để consumer có thể nhận diện sự kiện cũ và không tính business effect lần hai. `replayRunId` phục vụ audit; nếu cần **tính lại projection từ đầu**, có thể dùng **recovery sink hoặc consumerName/version riêng** và business approval thay vì tắt idempotency của group đang phục vụ.
+Keeping `eventId` stops duplicates cleanly in consumer inboxes while `replayRunId` traces audits. For full **projection recalculations**, write into an **isolated recovery sink or distinct `consumerName`/version** under owner approval rather than disabling live production idempotency.
 
-### 13.4. Event snapshot + delta đúng ranh giới
+### 13.4. Consistent Snapshot + Delta Checkpoints
 
-Đối với rebuild projection lớn:
+For major projection rebuilds:
 
 ```text
-1. Snapshot authoritative source tại logical point L0.
-2. Lưu snapshot + source watermark/CDC offset L0.
-3. Apply delta events SAU L0 với dedup/transaction ordering.
-4. Verify counts, aggregate versions, sums and checksums.
-5. Switch readers sang projection mới sau quality gates.
+1. Snapshot authoritative source at logical point L0.
+2. Persist snapshot + source watermark/CDC offset L0.
+3. Apply delta events AFTER L0 with dedup and ordering checks.
+4. Verify row counts, aggregate versions, monetary sums, and checksums.
+5. Cut readers over to the verified projection behind quality gates.
 ```
 
-Nếu chỉ lấy snapshot 01:00 rồi bắt đầu đọc events từ 03:00, **lỗ hổng 2 giờ** có thể làm mất dữ liệu. Nếu lấy delta sớm hơn L0, có thể có overlap và phải deduplicate. Đây là cùng nguyên tắc snapshot + CDC trong migration, nhưng áp dụng cho phục hồi event-driven projection.
+Snapshotting at 01:00 and replaying deltas from 03:00 opens a **2-hour data hole**; starting earlier overlaps safely only with strict idempotent deduplication.
 
-## 14. Idempotent inbox: an toàn khi replay nhiều lần
+## 14. Idempotent Inboxes: Surviving Repeated Replays Safely
 
-### 14.1. Inbox dùng unique constraint
+### 14.1. Unique-Constraint Inbox Table
 
 ```sql
 CREATE TABLE processed_events (
@@ -618,9 +615,9 @@ CREATE TABLE processed_events (
 ) ENGINE=InnoDB;
 ```
 
-Trong **cùng transaction RDS**, consumer thử `INSERT processed_events` và ghi side effect (ví dụ cộng loyalty points). Nếu unique key trùng, kiểm tra stored result/hash rồi **không cộng lần nữa**, ACK nếu đã được xử lý đúng. **Không làm `SELECT EXISTS` rồi update side effect không khóa**; hai workers có thể race.
+Inside **one RDS transaction**, insert `(consumer_name, event_id)` and mutate business state. On duplicate key conflicts, cross-check stored hash/result, skip side effects, and ACK—never rely on unlocked `SELECT EXISTS` checks before updates.
 
-### 14.2. Commit trước ACK/offset
+### 14.2. Commit Strictly Before ACKing / Committing Offsets
 
 ```mermaid
 sequenceDiagram
@@ -634,13 +631,13 @@ sequenceDiagram
     Note over C,M: Crash before ACK -> redelivery; DB dedup suppresses duplicate
 ```
 
-Trường hợp **ACK trước DB commit** tạo khả năng mất side effect vĩnh viễn. Trường hợp **DB commit trước ACK** có thể gây redelivery, nhưng xử lý được bằng durable inbox. Với external payment/email providers, DB inbox **không** kéo theo external API trong cùng transaction; cần provider idempotency key hoặc trạng thái `PENDING/CONFIRMED` để reconcile outcome mơ hồ.
+**ACK before commit** loses data; **commit before ACK** safely redelivers into the durable inbox. Because external payments/emails stay outside the local DB transaction, back them with provider idempotency keys and `PENDING`/`CONFIRMED` reconciliation states.
 
-### 14.3. Vấn đề đặc biệt với Kafka parallel processing
+### 14.3. Parallel Processing in Kafka Consumers
 
-Committed offset là **vị trí kế tiếp để đọc**, cần đảm bảo mọi records trước offset đó của **cùng partition** đã hoàn tất. Nếu batch `[100, 101, 102]` xử lý bất đồng bộ, record 102 xong trước 101, không được commit offset 103 ngay. Phải track contiguous completed offsets, xử lý rebalance/assignment và tránh commit trên partition đã mất quyền sở hữu.
+Because Kafka commits the **next offset to read**, async worker pools completing offset 102 before 101 must never commit offset 103 yet. Commit solely **contiguous completed offsets per partition**, releasing partition ownership cleanly during rebalances.
 
-### 14.4. Retention của inbox đủ dài
+### 14.4. Size Inbox Retention Generously
 
 ```text
 Inbox dedup retention >= broker retention
@@ -649,15 +646,15 @@ Inbox dedup retention >= broker retention
                       + margin
 ```
 
-Nếu inbox xóa event IDs sau 3 ngày nhưng DLQ được re-drive sau 30 ngày, event cũ có thể được tính lần hai. Với side effect tiền bạc, giữ idempotency ledger theo chính sách kế toán/audit phù hợp; tránh giữ PII raw quá mức.
+Pruning inboxes after 3 days when DLQs or archives redrive after 30 days triggers double execution—protect monetary flows with durable business constraints compliant with accounting horizons while minimizing stored PII.
 
-### 14.5. Idempotency không tự sửa thứ tự nghiệp vụ
+### 14.5. Idempotency Does Not Fix Out-of-Order Business Transitions
 
-Consumer nhận `OrderShipped(version=9)` trước `OrderPaid(version=7)` dù cả hai unique. Inbox giúp xử lý đúng một lần mỗi event, nhưng không sửa **causal ordering**. Dùng `aggregateVersion` và state machine `CREATED → PAID → SHIPPED`, có thể chờ/reconcile missing version. **FIFO per MessageGroup** giúp giữ thứ tự broker nhận, không tự sửa producer gửi sai business sequence.
+Receiving `OrderShipped(v9)` ahead of `OrderPaid(v7)` passes unique `eventId` checks yet breaks **causal order**. Enforce `aggregateVersion` checks and state machines (`CREATED → PAID → SHIPPED`) alongside per-group FIFO ordering.
 
-## 15. Thiết kế một recovery lane riêng thay vì tua Production bừa bãi
+## 15. Use an Isolated Recovery Lane Instead of Rewinding Production Blindly
 
-Một nguyên tắc thực tiễn là **tách phần khôi phục khỏi traffic đang phục vụ** khi có thể, đặc biệt nếu replay một khối lịch sử lớn.
+Isolate big historical replays from live customer traffic whenever possible:
 
 ```mermaid
 flowchart LR
@@ -672,20 +669,20 @@ flowchart LR
     VERIFY --> SWITCH["Controlled publish/switch"]
 ```
 
-**Lợi ích:** có thể thử schema/parser mới, tính toán lại state, theo dõi lag riêng và không vô tình làm gián đoạn group Production. Tuy nhiên tạo recovery topic/group, staging DB và publisher có phí; cần **permitted resource** và tắt/cleanup sau khi nghiệm thu.
+This lets teams test new parsers, recalculate projections safely, track isolated lag, and protect live traffic—while remembering temporary recovery topics/groups/DBs incur cost and need scheduled teardown.
 
-### 15.1. Ba chiến lược
+### 15.1. Comparing Three Recovery Strategies
 
-| Chiến lược | Ưu điểm | Rủi ro | Chọn khi |
-| --- | --- | --- | --- |
-| **In-place offset reset** | Nhanh, không cần topic mới | Ảnh hưởng toàn group, đọc lại dữ liệu/side effects | Cửa sổ nhỏ, inbox an toàn, có maintenance |
-| **Isolated replay group/sink** | Giảm rủi ro Production, so sánh song song | Tài nguyên thêm, cần starting offset rõ | Cần test code/schema mới và quality gates |
-| **Rebuild từ snapshot + outbox/OSS journal** | Có thể phục hồi sau retention expiry | Phức tạp logical cutoff, throughput, schema evolution | Message bytes gốc đã mất hoặc cần lịch sử dài |
+| Strategy | Pros | Cons | Best when |
+|---|---|---|---|
+| **In-place offset reset** | Fast, zero new topics | Touches entire live group; reloads cold data / side effects | Narrow window, proven inbox, maintenance window |
+| **Isolated replay group / sink** | Shields live production; allows side-by-side diffs | Extra cost; needs explicit start offsets | Testing code/schema fixes or quality gates |
+| **Rebuild from snapshot + outbox / OSS journal** | Recovers past broker expiry | Complex `L0` cutoff, load, and schema evolution | Original broker bytes purged or long backfills |
 
-### 15.2. Manifest của một lần replay
+### 15.2. Replay Manifest Template
 
 ```yaml
-# Tài liệu operator, KHÔNG phải YAML API của Alibaba Cloud.
+# Operator specification, NOT an Alibaba Cloud API YAML.
 replayRunId: replay-orders-20261129-001
 environment: staging
 source:
@@ -711,13 +708,13 @@ cleanup:
   manifestAndAudit: retain-by-policy
 ```
 
-Số lượng trong biểu mẫu hoàn toàn giả lập. Một manifest tốt chứa **time zone, topics/groups/partitions, nguồn events, snapshot/offset, schema version, replay run ID, sink, throttling, allowed side effects, cost cap, owner và rollback**. Không lưu secret/access token trong manifest.
+All quantities above are synthetic placeholders. Capture timezones, topics/groups/partitions, source journals, snapshot checkpoints, schema versions, `replayRunId`, throttling caps, permitted side effects, cost caps, owners, and rollback plans—never storing credentials.
 
-### 15.3. Tải bù: điều tiết và thứ tự
+### 15.3. Throttling and Ordering Under Backfill Load
 
-Đọc lại 10 triệu messages và gọi `UPDATE RDS` 10 triệu lần có thể làm chết hệ thống đích. Dùng `maxInflight`, bounded worker pool, rate limiter, batching có điều kiện, backoff và quota. Nếu thứ tự theo `orderId` là business invariant, giữ **per-aggregate ordering** hoặc version checks; không xáo trộn chỉ để đạt maximum throughput.
+Slamming RDS with 10 million unthrottled `UPDATE`s causes cascading failures. Enforce `maxInflight`, bounded pools, rate caps, safe batching, and quotas—maintaining **per-aggregate ordering** or version checks wherever `orderId` sequence matters.
 
-### 15.4. Điều kiện publish/merge
+### 15.4. Promotion / Cutover Quality Gates
 
 ```text
 Recovered event count vs source journal: PASS
@@ -729,117 +726,117 @@ Consumer lag and oldest age acceptable: PASS
 Approval from data/business owner: PASS
 ```
 
-Chỉ sau khi đạt quality gates mới chuyển reader sang projection mới hoặc áp correction có kiểm soát. Nếu side effect không thể đảo (đã gửi email/charge), phải áp dụng reconciliation/compensation thay vì “replay cho chạy lại lần nữa”.
+Only cut over readers once gates pass; compensate irreversible external actions (emails/charges) instead of blind re-execution.
 
-## 16. Phân loại lỗi trước khi quyết định phục hồi
+## 16. Classify Incidents Before Picking Recovery Steps
 
-| Lỗi | Dữ liệu còn khả năng phục hồi? | Bước ưu tiên |
-| --- | --- | --- |
-| Consumer Pod OOM/restart nhưng broker còn data | Có, trong retention | Sửa OOM, resume progress, đo catch-up |
-| Schema mismatch khiến 50 events vào DLQ | Có nếu retain DLQ | Sửa parser, canary re-drive DLQ |
-| Consumer ACK trước DB commit | Có thể nếu message retained hoặc journal còn | Reconcile DB, replay thiếu effects, sửa code |
-| Producer gửi message trước DB commit | Event có thể không có business transaction | Validate source state; không áp event vô điều kiện |
-| Kafka offset reset nhầm latest | Backlog bị bỏ qua; bytes có thể vẫn còn log | Stop group, chọn retained timestamp/partition, reset lại |
-| RocketMQ latest reset làm skip một ngày | Bytes còn trong storage duration thì có thể replay | Time reset với approval, inbox dedup |
-| Source message hết retention | Không còn trong broker | RDS/outbox/OSS/CDC backfill, ghi nhận RPO nếu thiếu source |
-| SMQ queue message đã DeleteMessage | Không còn qua queue receive | Durable source journal/re-publish |
-| DLQ không bật retention, poison bị discard | Không còn trong DLQ | Reconstruct từ ledger hoặc incident record |
-| FIFO một hot group bị poison | Message sau có thể bị chặn | Triage retry/DLQ, giữ aggregate order |
-| EventBridge target HTTP bị lỗi | Có thể còn trong retry/DLQ theo rule policy | Kiểm tra Event Tracking, target retry và side effects |
-| Region outage | Tùy multi-AZ/multi-region architecture | DR plan, đổi nguồn routing sau xác minh authoritative writer |
-| Replay tạo trùng loyalty/payment | Business effect sai dù broker healthy | Dedup/reconcile/compensate; tạm dừng re-drive |
-| Consumer lag bằng 0 nhưng dashboard thiếu data | Offset ACK nhưng sink chưa commit hoặc ETL chậm | Trace end-to-end source → sink, kiểm tra transactional effects |
+| Incident | Data still recoverable? | Priority first step |
+|---|---|---|
+| Consumer Pod OOM/restart; broker intact | Yes, within retention | Fix OOM, resume progress, track drain |
+| Schema mismatch puts 50 events in DLQ | Yes if DLQ retention ON | Patch parser, canary-redrive DLQ |
+| Consumer ACKed ahead of DB commit | Yes if retained or journaled | Reconcile DB, backfill gaps, patch code |
+| Producer published ahead of DB commit | Phantom event possible | Validate authoritative source before applying |
+| Kafka offset accidentally reset to `latest` | Bytes still in log if retained | Stop group, reset to retained time/partition |
+| RocketMQ `latest` skipped a day | Replayable if still inside retention | Approved time reset + inbox dedupe |
+| Source messages aged out of retention | Gone from broker | Backfill from RDS/outbox/OSS/CDC; log RPO if missing |
+| SMQ queue deleted already | Gone from queue receive | Backfill from durable source journal |
+| DLQ retention OFF; poison dropped | Gone from DLQ | Reconstruct from source ledger + log incident |
+| FIFO hot group blocked by poison event | Subsequent events queued | Triage retry/DLQ preserving aggregate sequence |
+| EventBridge HTTP target errored | In retry/DLQ per rule settings | Inspect Event Tracking, retries, and target state |
+| Regional outage | Dependent on multi-AZ/DR design | Execute DR plan after verifying authoritative writer |
+| Replay caused double loyalty/payments | Corrupted despite healthy broker | Pause redrive, deduplicate, reconcile, compensate |
+| Consumer lag=0 yet BI lacks data | Early ACK or stalled sink ETL | Trace source-to-sink end-to-end |
 
-### 16.1. Không xóa DLQ/offset trước khi thu thập bằng chứng
+### 16.1. Capture Evidence Before Touching Offsets or DLQs
 
-Giữ message ID, original event ID, topic, group, attempt, broker stored timestamp, schemaVersion, source aggregateVersion, error code, DLQ transfer time và relevant business row state. Nếu phải che PII, lưu **hash/IDs đã masking** thay vì dump raw body vào ticket. Một offset reset không nên là thao tác đầu tiên khi chưa biết lỗi xảy ra ở tầng nào.
+Preserve `messageId`, original `eventId`, topic, group, attempt count, broker store time, `schemaVersion`, `aggregateVersion`, error codes, DLQ entry time, and affected DB state—**masking PII via hashes/IDs** rather than dumping raw bodies into tickets. Never start troubleshooting by blindly resetting offsets.
 
-### 16.2. Reset latest có thể giảm chi phí nhưng làm hỏng nghiệp vụ
+### 16.2. `Latest` Cuts Tech Lag While Breaking Business Integrity
 
-Khi consumer chậm, chọn latest có thể làm dashboard báo lag = 0 ngay. Nhưng business bỏ qua 100.000 `OrderPaid` cũ là sai trừ khi đã có plan để rebuild analytics/loyalty từ nguồn. **Không cho điều kiện báo động kỹ thuật ép operator bỏ dữ liệu nghiệp vụ**. Nếu thật sự được duyệt skip, ghi rõ `acceptedDataLossWindow`, `reconciliationOwner` và ticket.
+Jumping to `latest` drops lag counters to 0 instantly, silently discarding 100,000 unpaid/paid events unless rebuilt externally. **Never let noisy technical alarms pressure operators into discarding business state.** Any approved skip requires documented `acceptedDataLossWindow`, `reconciliationOwner`, and change approval.
 
-## 17. Giám sát retention headroom, lag và end-to-end recovery
+## 17. Monitoring Retention Headroom, Lag, and End-to-End Recovery
 
-### 17.1. Bộ chỉ số tối thiểu
+### 17.1. Minimal Telemetry
 
-| Metric | Dùng để làm gì? | Ví dụ cảnh báo |
-| --- | --- | --- |
-| **Consumer lag count** | Group còn bao nhiêu messages | Tăng liên tục so producer rate |
-| **Consumer lag latency / oldest age** | Message lâu nhất chưa xử lý đã chờ bao lâu | Vượt 25% retention window |
-| **Retention headroom** | `configuredRetention - oldestPendingAge` | Sắp bằng 0 hoặc dưới recovery SLA |
-| **Incoming publish rate** | TPS/message size vào topic | Burst vượt downstream capacity |
-| **Successful processing rate** | Thực tế business commits/s | Thấp hơn publish rate kéo dài |
-| **Retry rate/count** | Consumer failure đang lặp | Tăng nhanh sau deploy |
-| **DLQ ingress/count** | Poison/failed messages cần triage | >0 cho business-critical group |
-| **Offset commit progress** | Group có đang tiến lên không? | Stalled offsets dù consumer Running |
-| **Consumer online/concurrency** | Pod/SDK/connection health | Group offline hoặc HPA thiếu replicas |
-| **Source outbox pending age** | Producer chưa publish thành công | Broker lag tốt nhưng outbox trễ |
-| **Sink business validation** | Business correctness/completeness | Source 1000 events nhưng sink 995 effects |
-| **Application p95/p99 latency** | Sức khỏe endpoint đích khi replay | RDS/OSS/FC nghẽn sau tăng concurrency |
-| **Cost and storage** | Retained bytes, DLQ, archive, request traffic | Vượt budget khi mở rộng retention |
+| Metric | Purpose | Example alert |
+|---|---|---|
+| **Consumer lag count** | Unprocessed message depth | Climbing steadily above producer rate |
+| **Consumer lag latency / oldest age** | Wait duration of oldest unread event | Exceeds 25% of broker retention |
+| **Retention headroom** | `configuredRetention - oldestPendingAge` | Approaching 0 or trailing recovery SLA |
+| **Incoming publish rate** | Ingest TPS / byte rate | Bursts exceed downstream caps |
+| **Successful commit rate** | True business commits/s | Trails publish rate persistently |
+| **Retry rate/count** | Repeated processing faults | Spikes post-deploy |
+| **DLQ ingress/count** | Poison/exhausted failures needing triage | > 0 on business-critical groups |
+| **Offset commit progress** | Confirms cursor advances | Stalled offsets despite `Running` pods |
+| **Consumer online / concurrency** | Pod/SDK connectivity | Offline group or HPA under-scaled |
+| **Source outbox pending age** | Unsent producer rows | Broker lag low while outbox stalls |
+| **Sink business completeness** | Reconciled source vs. sink totals | 1,000 emitted vs. 995 applied |
+| **Target p95/p99 latency** | Downstream DB/API pressure during replays | RDS/OSS/FC bottlenecked under scaling |
+| **Cost & storage** | Retained bytes, DLQs, archives, traffic | Spend spikes from extended retention |
 
-### 17.2. Metric headroom và quyết định hành động
+### 17.2. Calculating Headroom to Guide Action
 
 ```text
 retention_headroom = broker_retention_window - oldest_pending_message_age
 
-Ví dụ:
-  broker retention = 72 giờ
-  oldest pending age = 60 giờ
-  headroom = 12 giờ
+Example:
+  broker retention = 72 hours
+  oldest pending age = 60 hours
+  headroom = 12 hours
 
-Nếu dự kiến sửa code 8h + drain backlog 10h:
-  cần 18h > headroom 12h
-  => hiện tại KHÔNG có đủ thời gian bảo đảm bắt kịp.
+If code fix needs 8h + backlog drain needs 10h:
+  needed 18h > headroom 12h
+  => insufficient margin to catch up safely via broker alone.
 ```
 
-Đây là cách tính gần đúng; broker có thể có giới hạn retention theo message type và nguồn timestamp khác nhau. Khi thiếu headroom: bảo toàn nguồn events khác, tăng retention **nếu trong giới hạn sản phẩm và được phê duyệt**, giảm thời gian sửa, tăng target throughput **khi downstream chịu được**, hoặc lập kế hoạch backfill từ journal.
+When headroom runs tight: archive source events immediately, extend broker retention **if SKU limits allow and approved**, accelerate fixes, scale consumer capacity safely within downstream limits, or prepare journal backfills.
 
-### 17.3. Metrics Alibaba Cloud theo sản phẩm
+### 17.3. Product-Specific Alibaba Cloud Signals
 
-**RocketMQ 5.x:** xem Dashboard/CloudMonitor các metrics **ConsumerLagPerGidTopic**, **ConsumerLagLatencyPerGidTopic**, producer send/receive throttling, DLQ event count và message trace. Với FIFO cần kiểm tra retry/head-of-line blocking theo message group.
+**RocketMQ 5.x:** monitor **`ConsumerLagPerGidTopic`**, **`ConsumerLagLatencyPerGidTopic`**, throttling metrics, DLQ counts, and Message Traces (watching FIFO head-of-line blocks).
 
-**Kafka:** xem per-partition committed offset, log start/end, accumulated messages, rebalance frequency, consumer online status và offset commit errors. **Nếu committed offset không tồn tại**, lag hiển thị có thể là 0/blank hoặc cách tính khác tùy Console; không kết luận backlog đã hết chỉ từ màn hình một số.
+**Kafka:** track per-partition committed offsets, `logStart`/`logEnd`, accumulated lag, rebalances, online consumers, and commit errors. Note that **missing/expired committed offsets can display `0` or blank lag** in some console views—never read blank lag as zero backlog!
 
-**SMQ:** xem visible/invisible/delayed message counts, receive/delete rates, message age, topic push errors, queue DLQ. Invisible count có thể tăng do worker crash hoặc processing dài; chưa chắc do queue không phát được.
+**SMQ:** watch visible/invisible/delayed counts, receive/delete rates, message age, push errors, and queue DLQs; rising invisible counts may signal worker crashes or slow handlers.
 
-**EventBridge:** xem event receive/filter/delivery trace, target errors, retry/DLQ, event stream source lag/starting offset, Function Compute invocation status và downstream queue health. Không gộp `event delivered to SMQ` với `order processed`.
+**EventBridge:** monitor Event Tracking traces, target errors, retries/DLQs, stream source offsets, FC invocations, and downstream queues—never equate `delivered to SMQ` with `order processed`.
 
-### 17.4. Alert ít nhưng có hành động rõ
+### 17.4. Few, Actionable Alerts
 
-- **Warning:** oldest age > 20–30% retention hoặc tốc độ backlog tăng 10 phút, on-call chuẩn bị capacity.
-- **Critical:** headroom nhỏ hơn thời gian khôi phục dự kiến cộng biên; ưu tiên data preservation và escalation.
-- **Correctness:** inbox duplicate hash conflict, payment/loyalty count mismatch; **chặn replay** tới khi có owner điều tra.
-- **DLQ:** số messages vào DLQ > 0 hoặc tăng đột biến; bảo đảm retention toggle/topic tồn tại.
-- **Security:** thay retention, offset reset hoặc quyền replay khi không có change request.
+- **Warning:** oldest age > 20–30% retention or backlog climbing for 10 min → prepare capacity.
+- **Critical:** `headroom < estimated_recovery_time + margin` → prioritize preservation and escalate.
+- **Correctness:** inbox hash conflict or payment/loyalty mismatch → **halt replays** pending owner review.
+- **DLQ:** DLQ count > 0 or spiking → verify DLQ retention toggle and target exist.
+- **Security:** unauthorized retention edits, offset resets, or replay runs without change tickets.
 
-Đây là **ngưỡng minh họa**. Cần hiệu chỉnh theo SLO thực, volume, message size, retention và lịch on-call. Với broker 24h, “alert sau 23h” gần như không đủ thời gian để khôi phục.
+Adjust thresholds for real SLAs, volumes, and on-call response times—alerting at hour 23 of a 24h retention window leaves no time to recover.
 
-## 18. Runbook chung: Before → Execute → Verify → Close
+## 18. Unified Runbook: Before → Execute → Verify → Close
 
-### 18.1. Before: xác định có thể replay không
+### 18.1. Before: Confirm Replay Feasibility
 
-1. **Phân loại sự cố:** lost consumption, wrong business effect, poison message, source publication gap hay stream routing error?
-2. **Chốt scope:** environment/Region, service, instance, topics, groups, time window UTC, partition/message groups và schema versions.
-3. **Xác nhận dữ liệu:** retention configured, earliest readable timestamp/offset, oldest pending age, last good business checkpoint, DLQ policy, outbox archive có sẵn?
-4. **Chốt single-writer:** trong giai đoạn phục hồi, không để cả original và recovery consumers cùng ghi một projection với rules xung đột nếu chưa có idempotency/locking.
-5. **Thẩm định side effect:** consumer có payment/email/loyalty/stock changes? Đã có durable inbox/provider idempotency chưa?
-6. **Chọn phương án:** retry/DLQ, in-place reset, isolated replay hoặc source backfill theo bảng ở mục 12.
-7. **Ước tính nguồn lực:** số events, size, retry %, broker quota, downstream writes/s, total cost và window.
-8. **Approval/audit:** owner business/data, SRE, security, runbook ID và rollback plan.
+1. **Classify fault:** lost consumption, corrupted effect, poison message, source gap, or stream routing bug.
+2. **Lock scope:** environment/Region, service, instance, topics, groups, UTC time range, partitions/`MessageGroup`s, and schema versions.
+3. **Check data:** configured retention, earliest readable offset/timestamp, oldest pending age, last clean checkpoint, DLQ rules, and outbox archives.
+4. **Enforce single-writer isolation:** stop competing live and recovery writers from colliding without locks/idempotency.
+5. **Audit side effects:** identify payments/emails/points/inventory touched and verify durable inbox/provider idempotency.
+6. **Pick strategy:** retry/DLQ, in-place reset, isolated replay, or source backfill per Section 12.
+7. **Size resources:** event count, GB, retry %, broker quotas, downstream writes/s, cost, and window.
+8. **Secure approvals:** business/data owners, SRE, security, runbook ID, and rollback plan.
 
-### 18.2. Execute: canary, throttle và trace
+### 18.2. Execute: Canary, Throttle, and Trace
 
-1. Backup/export **manifest/offsets/group status** theo quyền và chính sách, không sao chép raw PII.
-2. Fix root cause (code/schema/network/credentials), deploy canary trước.
-3. Pause/stop affected consumers đúng yêu cầu reset của sản phẩm; với Kafka bắt buộc stop mọi members.
-4. Chọn correct starting point với overlap an toàn; không chọn latest mặc định.
-5. Mở recovery ở **rate limit thấp**, xử lý canary 10–100 events; verify duplicate suppression và business output.
-6. Tăng gradual throughput nhưng luôn theo dõi sink CPU/locks/IO và broker throttling.
-7. Với long-running replay, checkpoint progress độc lập theo `replayRunId`, không ack trước sink commit.
-8. Ghi sự kiện lỗi và tạm dừng nếu phát hiện data mismatch, unexpected side effects hoặc retry loop.
+1. Export/backup **manifests, offsets, and group metadata** without copying raw PII.
+2. Deploy root-cause fixes via canary first.
+3. Pause/stop affected consumers per broker rules (mandatory full group stop in Kafka).
+4. Set starting position with safe overlap—never `latest` by reflex.
+5. Open recovery **heavily rate-limited** across a 10–100 event canary verifying dedupe and output.
+6. Ramp throughput gradually while watching sink CPU/locks/IO and broker throttles.
+7. For long replays, checkpoint independently per `replayRunId` and always ACK after sink commits.
+8. Halt immediately on data mismatches, unintended side effects, or retry loops.
 
-### 18.3. Verify: không chỉ đếm message
+### 18.3. Verify: Beyond Message Counts
 
 ```text
 Producer/source event journal:
@@ -858,33 +855,33 @@ Monitoring:
   lag count, oldest age, DLQ, end-to-end freshness, latency SLO
 ```
 
-Business correctness có thể đòi so **sum(points)**, count(OrderPaid) và payment ledger theo cùng cutoff; một group lag 0 nhưng 100 events ACK sai thì vẫn fail. Nếu có eventual consistency, chốt window quan sát và reconciliation SLA rõ.
+Verify **`sum(points)`, `count(OrderPaid)`, and payment ledgers** at matching cutoffs—`lag = 0` with 100 mis-ACKed events still fails acceptance. Explicitly track eventual consistency windows and reconciliation SLAs.
 
-### 18.4. Close: sửa quy trình và cleanup
+### 18.4. Close: Harden Processes and Clean Up
 
-1. Lưu manifest, time window, before/after offsets, event counts, skipped/failed IDs, cost estimate và approval.
-2. Xác nhận **recovery group/topic** không còn producer/consumer phụ thuộc trước khi xóa.
-3. Đặt lại HPA/concurrency/quota từ incident mode về vận hành thường.
-4. Bổ sung tests cho schema evolution, ack-before-commit, DLQ disabled, retention expiry và consumer restart.
-5. Chốt ngày review retention & recovery drill tiếp theo; nếu đã phải chạm gần hết retention, cần nâng buffer hoặc archive design.
+1. Archive manifest, UTC bounds, before/after offsets, event counts, skipped/failed IDs, costs, and approvals.
+2. Confirm no active publishers/consumers depend on temporary **recovery groups/topics** before deleting.
+3. Restore HPA/concurrency/quotas from recovery settings back to steady state.
+4. Add regression tests for schema evolution, ACK-before-commit, disabled DLQs, retention expiry, and restarts.
+5. Schedule the next retention/DR drill; enlarge retention or build OSS archives if you came dangerously close to expiry.
 
-## 19. Bảo mật replay: reset offset là quyền có thể gây hại
+## 19. Replay Security: Offset Resets Can Harm Data
 
-### 19.1. Tách quyền đọc, xử lý và điều phối
+### 19.1. Separate Read, Processing, and Control Roles
 
-| Vai trò | Quyền cần | Không nên cấp |
-| --- | --- | --- |
-| Orders producer | Publish vào topics được phép | Reset offset của mọi group, xóa topic |
-| Loyalty consumer runtime | Subscribe/ACK group loyalty; đọc DB projection đúng schema | Full topic management/Replay production |
-| Analytics consumer | Subscribe group analytics, ghi data mart | Gọi payment provider hoặc xem raw secrets |
-| Incident operator | Xem metrics, traces, DLQ, status | Tự reset latest hoặc purge DLQ khi chưa có approval |
-| Recovery lead/SRE | Reset offset/re-drive theo scope, approval và ghi audit | Unrestricted admin across regions/accounts |
-| Security/auditor | Audit reset actions, policy changes, data access | Thay đổi source transactions |
-| Data/business owner | Phê duyệt scope, loss acceptance, publish corrected state | Truy cập production credentials không cần thiết |
+| Role | Needed permissions | Never grant |
+|---|---|---|
+| Orders producer | Publish to approved topics | Reset arbitrary group offsets or delete topics |
+| Loyalty consumer runtime | Subscribe/ACK `loyalty` group; read/write scoped DB | Full topic admin or production replays |
+| Analytics consumer | Subscribe `analytics` group; write data mart | Invoke PSPs or read raw secrets |
+| Incident operator | View metrics, traces, DLQs, statuses | Unapproved `latest` resets or DLQ purges |
+| Recovery lead / SRE | Scoped offset resets / redrives with approval & audit | Unrestricted cross-region/account admin |
+| Security / auditor | Audit resets, policy edits, access logs | Modify source transactions |
+| Data / business owner | Approve scopes, loss acceptance, corrected writes | Unnecessary raw production credentials |
 
-**RAM** là lớp quyền control plane Alibaba Cloud. API RocketMQ `ResetConsumeOffset` có action `rocketmq:ResetConsumeOffset` theo OpenAPI 2026. Giới hạn resource scope tới instance/group phù hợp và theo JIT approval nếu nền tảng hỗ trợ; không cho ứng dụng runtime quyền tự tua group. Với Kafka/SMQ/EventBridge, quyền tương đương có tên policy khác: xác nhận theo tài liệu từng service, **không copy nguyên policy RocketMQ**.
+**RAM** governs Alibaba Cloud's control plane. Per 2026 OpenAPI docs, RocketMQ `ResetConsumeOffset` maps to action `rocketmq:ResetConsumeOffset`—scope strictly to approved instances/groups under JIT approvals and never give runtime apps group-rewind rights. Kafka, SMQ, and EventBridge use their own RAM action names; never copy RocketMQ policies verbatim across services.
 
-### 19.2. Network và dữ liệu nhạy cảm
+### 19.2. Network Paths and Sensitive Data
 
 ```text
 VPC/application ACK/ECS
@@ -898,101 +895,100 @@ Recovery environment:
   -> approved publish/correction path
 ```
 
-- Không mở broker/RDS public endpoint để “fix nhanh” việc replay; kiểm tra Region, VPC, SG/CIDR, TLS/CA và client protocol.
-- **OSS event archive** có thể chứa lịch sử PII nhiều năm: áp bucket policy, KMS encryption, object versioning/retention khi phù hợp, least-privilege access và audit.
-- DLQ/traces thường chứa payload lỗi: **mask email, số điện thoại, token, PAN/payment details**, chỉ xuất `eventId`, hash hoặc metadata cần thiết vào ticket.
-- Không ghi AccessKey/secret/SAS/signed OSS URLs trong manifest, console screenshots hoặc sample scripts.
-- Khi phát lại events lâu năm, kiểm tra **privacy deletion/consent/legal retention**: một user từng yêu cầu xóa dữ liệu không nên bị replay làm tái xuất thông tin đã phải xóa.
+- Never open public broker/RDS endpoints "for fast replay troubleshooting"—debug Region, VPC, SGs/CIDRs, TLS/CAs, and protocols cleanly.
+- **OSS event archives** hold multi-year PII: enforce bucket policies, KMS encryption, object versioning/retention, least privilege, and audits.
+- Mask **emails, phone numbers, tokens, and payment PANs** in DLQs/traces/tickets, logging redacted `eventId`s/hashes only.
+- Keep AccessKeys, secrets, and signed OSS URLs out of manifests, screenshots, and scripts.
+- Honor **privacy deletion/consent rules** across multi-year replays so deleted users never resurrect via old backups.
 
-### 19.3. Quyền replay, overwrite và retention phải có audit
+### 19.3. Audit Retention, Overwrite, and Replay Actions
 
-Những thay đổi cần ghi nhận:
+Log every change to:
+1. RocketMQ/Kafka/SMQ **message retention policies**.
+2. Kafka offset resets or RocketMQ progress resets.
+3. Group creation/deletion, starting position, and subscription edits.
+4. DLQ retain toggles, max retries, and DLQ target assignments.
+5. DLQ redrives, archive rebuilds, and recovery publishers.
+6. Topic/queue/archive/inbox/outbox purges or deletions.
+7. Staging-to-production projection cutovers.
 
-1. Thay **message retention policy** của RocketMQ/Kafka/SMQ.
-2. Reset Kafka consumer offsets hoặc RocketMQ consumption progress.
-3. Tạo/dừng/recreate consumer group, đổi starting position và subscriptions.
-4. Tắt/bật DLQ retain policy, thay max retries hoặc DLQ target.
-5. Re-drive DLQ, rebuild từ archive hoặc bật recovery publisher.
-6. Xóa topic, queue, archive objects hoặc làm sạch inbox/outbox.
-7. Chuyển business projection từ staging sang Production.
+Every audit record captures **who, why, scope, UTC timestamps, before/after state, approver, affected event counts, and reconciliation results**.
 
-Mỗi change record nên có **ai, tại sao, phạm vi, thời gian UTC, trước/sau, người duyệt, số events ảnh hưởng và kết quả đối soát**.
+## 20. FinOps: Hidden Costs of Long Retention and Replays
 
-## 20. FinOps: retention dài và replay có chi phí ẩn
+### 20.1. Approximate Storage Footprint
 
-### 20.1. Dung lượng lưu trữ xấp xỉ
-
-Nếu producer gửi **2.000 messages/s**, trung bình mỗi payload **2 KiB**, retention **7 ngày**:
+At **2,000 messages/s**, **2 KiB** average payload, and **7-day** retention:
 
 ```text
 Messages per day = 2,000 × 86,400 = 172,800,000
 Payload bytes per day ≈ 172,800,000 × 2 KiB ≈ 329.6 GiB
-Payload bytes for 7 days ≈ 2.25 TiB (chưa gồm overhead)
+Payload bytes for 7 days ≈ 2.25 TiB (excluding overhead)
 ```
 
-Đây là **ước lượng payload thô**, không phải storage bill thực. Broker có metadata, replication, compression, control-plane policies, disk/network accounting và edition-specific billing. Kafka topic log có segment/retention overhead; RocketMQ managed có model riêng. Không dựa vào một hệ số replication tự đoán để xuất báo giá.
+This reflects **raw payload bytes only**, excluding broker metadata, replication, compression, disk/network accounting, and edition billing models. Never fabricate quotes using guessed replication multipliers.
 
-### 20.2. Những nguồn chi phí khi replay
+### 20.2. Replay Cost Drivers
 
-| Hạng mục | Phát sinh từ | Kiểm soát |
-| --- | --- | --- |
-| Broker storage | Retention dài, message size, replay archive/DLQ | Giữ thời hạn phù hợp SLO và legal policy |
-| Broker read/write requests | Reset/replay gây đọc lại; re-drive tạo writes mới | Throttle, khoanh đúng topic/partition/window |
-| Kafka log partitions | Replication/segment storage và broker throughput | Tránh tăng partitions vô điều kiện |
-| DLQ/quarantine | Payload lỗi giữ lâu và retry có thể nhân lưu lượng | Owner + cleanup sau khi verify, giữ audit metadata |
-| OSS event archive | Objects, requests, versioning, KMS và archive retrieval | Nén phù hợp, partition/manifest, lifecycle hợp lý |
-| Recovery group/topic | Thêm tài nguyên broker và consumer | Dùng staging có quota, xóa sau approval |
-| ECS/ACK/FC/ECI | Worker CPU/memory/replicas/invocations | Capacity guard, HPA max, avoid retry storm |
-| RDS/PolarDB/OSS sink | Thêm reads/writes/locks/IO/network | Bounded concurrency, batch và dedup |
-| Monitoring/audit | Log payloads/traces/SLS/CloudMonitor | Sampling, redact, retention controls |
-| Network | Cross-AZ/Region egress và endpoint transfers | Chọn Region và path phù hợp data residency |
-| Incident labor | Khôi phục/đối soát/backfill nhiều lần | Test drill và runbook có automation review |
+| Item | Driver | Mitigation |
+|---|---|---|
+| Broker storage | Long retention, payload size, DLQs | Align retention with SLOs and legal minimums |
+| Broker read/write requests | Rewinds trigger re-reads; redrives trigger writes | Throttle and scope tightly by topic/partition/window |
+| Kafka log partitions | Segment replication storage and broker capacity | Avoid over-partitioning indiscriminately |
+| DLQ / quarantine | Long-lived bad payloads and retry traffic | Assign owners + prune post-verification while keeping audit metadata |
+| OSS event archives | Object counts, API calls, versioning, KMS, retrievals | Compress, partition manifests, apply lifecycle tiers |
+| Recovery groups / topics | Temporary broker and consumer compute | Quota staging resources and clean up post-approval |
+| ECS / ACK / FC / ECI | Worker CPU/RAM, replicas, invocations | Enforce HPA `maxReplicas` and prevent retry storms |
+| RDS / PolarDB / OSS sinks | Extra reads, writes, locks, IOPS, egress | Bound concurrency, batch cleanly, deduplicate |
+| Monitoring / auditing | High-volume logs, traces, SLS, CloudMonitor | Sample traces, redact fields, cap log retention |
+| Networking | Cross-AZ/Region egress and endpoints | Co-locate Regions matching data residency |
+| Incident labor | Repeated manual recovery and reconciliation | Drill runbooks and automate safely |
 
-### 20.3. Khi nào tăng retention, khi nào archive?
+### 20.3. Increase Retention vs. Archive?
 
-| Mục tiêu | Lựa chọn có thể hợp lý | Trade-off |
-| --- | --- | --- |
-| Consumer outage thường 2–6 giờ | Broker retention vài ngày + inbox | Đơn giản, có safety margin |
-| Consumer outage có thể 2 tuần | Broker retention nếu edition hỗ trợ và chi phí hợp lý | RocketMQ 5.x giới hạn 30 ngày; tăng metering |
-| Replay lại 6 tháng lịch sử | OSS/warehouse event journal | Cần index/manifest/replay pipeline và audit |
-| Truy vết đúng một payment event | RDS immutable ledger + Message Trace | Trace broker không phải source of truth |
-| Báo cáo T+1 dựa trên events | Event archive + MaxCompute batch/CDC | Thêm độ trễ và chi phí ETL |
-| Khôi phục sau Region outage | Multi-region replicated journal/DR | RPO/RTO phụ thuộc topology, xung đột và phí |
+| Scenario | Reasonable option | Trade-off |
+|---|---|---|
+| Typical 2–6 hour consumer outage | Multi-day broker retention + inbox | Simple with comfortable safety buffer |
+| Occasional 2-week outages | Extended broker retention if edition/budget fit | RocketMQ 5.x caps at 30 days; raises storage metering |
+| 6-month historical replays | OSS / warehouse event journal | Requires indexing, manifests, replay pipeline, audits |
+| Tracing one payment event | Immutable RDS ledger + Message Trace | Broker traces are not permanent sources of truth |
+| T+1 event reporting | Event archive + MaxCompute batch/CDC | Higher latency and ETL cost |
+| Regional disaster recovery | Multi-Region replicated journal / DR | RPO/RTO bound by topology, conflicts, and spend |
 
-**Không tối ưu bằng giảm retention dưới thời gian khôi phục thực tế** chỉ để giảm storage bill. Một sự cố mất một ngày sự kiện thanh toán có thể tốn nhiều hơn phí broker của cả năm. Ngược lại, giữ mọi payload nhạy cảm 365 ngày trong broker khi chỉ cần metadata audit cũng tạo rủi ro bảo mật/chi phí.
+**Never slash retention below real recovery lead times** just to trim storage bills—losing one day of payment events costs far more than annual broker storage. Conversely, holding raw sensitive payloads in brokers for 365 days when audit metadata suffices wastes money and widens risk.
 
-### 20.4. Cảnh báo thay đổi config có thể tác động dịch vụ
+### 20.4. Config Changes Can Disrupt Live Traffic
 
-Một số thao tác đổi Kafka message configuration kích hoạt **rolling restart**, client reconnection; phải có maintenance window. Retention RocketMQ 5.x và DLQ policy thay đổi cần kiểm tra edition/feature restrictions và ảnh hưởng hiện hành. **Không xem thay retention là cách phục hồi message đã bị cleanup**: tăng TTL hôm nay không hồi sinh segments đã xóa hôm qua.
+Changing certain Kafka topic configs initiates **rolling restarts**, forcing reconnects during maintenance windows. Tweaking RocketMQ 5.x retention/DLQ rules likewise carries edition bounds. **Raising TTL today never resurrects segments purged yesterday.**
 
-## 21. Bài thực hành: consumer offline, replay đúng cửa sổ và đối soát
+## 21. Lab Exercise: Offline Consumer, Scoped Replay, and Reconciliation
 
-### 21.1. Môi trường và giả định
+### 21.1. Environment and Assumptions
 
-Sử dụng **Alibaba Cloud lab account** đã cấp quyền và budget, không dùng Production:
+Run strictly inside an approved, budgeted **Alibaba Cloud lab account**—never Production:
 
 ```text
-Region:                  Region lab được duyệt
+Region:                  Approved lab Region
 Primary broker:          ApsaraMQ for RocketMQ 5.x (NORMAL topic)
 Topic:                   orders_replay_lab
 ConsumerGroup:           cg_loyalty_replay_lab
 Consumer mode:           concurrent delivery
 Dead-letter topic:       orders_replay_dlq_lab
-DB:                      RDS MySQL lab (orders, outbox, processed_events)
-SDK:                     RocketMQ 5.x gRPC hoặc client được instance hỗ trợ
-Retention:               Giá trị cấu hình lab >= 24h, xác minh thực tế
-Producer events:         20 OrderPaid giả lập với distinct event IDs
+DB:                      Lab RDS MySQL (orders, outbox, processed_events)
+SDK:                     RocketMQ 5.x gRPC or instance-supported client
+Retention:               Verified lab setting >= 24h
+Producer events:         20 synthetic OrderPaid events with unique eventIds
 Optional Kafka:          1 topic, 2 partitions, group cg_kafka_replay_lab
-Optional SMQ:            1 queue, 2 workers, TTL/visibility hợp lệ
-Optional EventBridge:    event stream từ source cho phép earliest/latest
-Rate limit:              nhỏ, theo quota lab; không test overload Production
+Optional SMQ:            1 queue, 2 workers, valid TTL/visibility
+Optional EventBridge:    event stream over earliest/latest-capable source
+Rate limit:              Low within lab quotas; never stress-test Production
 ```
 
-Nếu không có quyền tạo broker/cơ sở dữ liệu, nộp **manifest thiết kế, truy vấn/kịch bản giả lập và kết quả dự kiến**, không khẳng định đã thao tác trên Alibaba Cloud. Ghi rõ edition, Region, SDK và resource IDs nếu thực chạy (che thông tin nhạy cảm).
+If live cloud provisioning rights are unavailable, submit **design manifests, SQL queries, simulated timelines, and expected results** clearly labeled without claiming live execution. Where executed live, document edition, Region, SDK, and redacted resource IDs.
 
-### 21.2. Chuẩn bị event journal và inbox
+### 21.2. Prepare Event Journal and Inbox
 
-Tạo `outbox_events` và `processed_events` từ các ví dụ mục 13–14 trong **RDS lab**. Các bảng cần business keys độc nhất và indexes phù hợp. Một producer thử nghiệm phát events:
+Create `outbox_events` and `processed_events` from Sections 13–14 inside **lab RDS** with unique keys and indexes. Emit synthetic events matching:
 
 ```json
 {
@@ -1009,116 +1005,116 @@ Tạo `outbox_events` và `processed_events` từ các ví dụ mục 13–14 tr
 }
 ```
 
-Tạo 20 messages với `eventId` khác nhau, content hoàn toàn giả lập; lưu source journal/manifest `expectedDistinctEventIds=20`. Consumer loyalty dùng `(consumer_name,event_id)` làm inbox unique key và **cộng điểm trong cùng DB transaction**; chỉ ACK sau commit. Ghi `processed_count`, `duplicate_suppressed`, points theo user/order.
+Prepare 20 unique `eventId`s carrying `expectedDistinctEventIds=20` in your journal manifest. Consumers claim `(consumer_name, event_id)` and **award points in one DB transaction**, ACKing strictly post-commit. Track `processed_count`, `duplicate_suppressed`, and per-user/order totals.
 
-### 21.3. Thử 1 — baseline delivery
+### 21.3. Experiment 1 — Baseline Delivery
 
-1. Tạo RocketMQ NORMAL topic và consumer group trên Console; không dựa auto-create.
-2. Cấu hình subscribe filter nhất quán giữa các consumers cùng group.
-3. Publish 10 events đầu, đợi handler xử lý, xác nhận **10 unique inbox rows** và đúng số điểm.
-4. Ghi producer send receipts, broker MessageIds, business eventIds và group progress.
-5. Không dùng số lần callback consumer làm bằng chứng duy nhất, vì có thể redeliver; dùng **business durable ledger**.
+1. Provision a RocketMQ `NORMAL` topic and consumer group in the Console (avoid implicit auto-creation).
+2. Keep subscription filters identical across group instances.
+3. Publish the first 10 events, wait for completion, and verify **10 unique inbox rows** plus matching points.
+4. Record send receipts, broker `MessageId`s, business `eventId`s, and group progress.
+5. Verify against the **durable business ledger**, never solely consumer callback counts.
 
-### 21.4. Thử 2 — tạm dừng consumer, quan sát backlog
+### 21.4. Experiment 2 — Pause Consumer and Watch Backlog
 
-1. Dừng/scaledown consumer lab, không xóa group hoặc topic.
-2. Publish 10 events còn lại, xem `ConsumerLagPerGidTopic` và `ConsumerLagLatencyPerGidTopic` tăng.
-3. Tính `retention_headroom` từ cấu hình và age của message chờ lâu nhất.
-4. Khôi phục consumer, đợi xử lý nốt 10 messages, verify inbox count **20**, duplicate effects = 0.
-5. So thời gian drain thực với công thức `backlog / net drain rate`; giải thích khác biệt do retries, start delay, processing time.
+1. Stop/scale down the lab consumer without deleting the group or topic.
+2. Publish the remaining 10 events and watch `ConsumerLagPerGidTopic` and `ConsumerLagLatencyPerGidTopic` rise.
+3. Compute `retention_headroom` from configured retention and oldest pending message age.
+4. Resume the consumer, let the remaining 10 process, and confirm **20 total inbox rows** with 0 duplicate effects.
+5. Compare actual drain duration against `backlog / net drain rate`, explaining discrepancies from retries, startup delay, and processing latency.
 
-### 21.5. Thử 3 — replay cùng window đã xử lý
+### 21.5. Experiment 3 — Replay an Already-Processed Window
 
-1. Lấy time window UTC tương ứng 10 events đầu, xác nhận còn trong retention.
-2. **Cô lập business effects** nếu chưa hoàn thiện inbox, không cho chạy một external email/payment provider thật.
-3. Thực hiện **Reset Consumer Offset → Start from specified time** trên group/topic lab theo Console.
-4. Chạy consumer có rate limit; message callbacks có thể tăng, nhưng **inbox unique rows vẫn đúng 20** và tổng loyalty points không đổi.
-5. Ghi event IDs duplicate suppressed, broker MessageIds và before/after group progress.
-6. Nếu reset chọn thời điểm gần ranh giới, dùng overlap và dedup; không kết luận broker đảm bảo timestamp chính xác từng microsecond.
+1. Identify the UTC window spanning the first 10 events and confirm it lies within retention.
+2. **Isolate external effects** if any unguarded email/payment calls exist.
+3. Execute **Reset Consumer Offset → Start from specified time** on the lab group/topic in the Console.
+4. Restart the consumer rate-limited; callbacks increase while **inbox rows remain strictly 20** and loyalty points stay unchanged.
+5. Log duplicate-suppressed `eventId`s, broker `MessageId`s, and before/after group progress.
+6. Apply safety overlap near boundaries rather than assuming microsecond timestamp precision.
 
-### 21.6. Thử 4 — poison message và DLQ
+### 21.6. Experiment 4 — Poison Messages and DLQs
 
-1. Trong lab bật **Retain Dead-letter Messages** và tạo DLQ topic phù hợp (NORMAL/FIFO theo policy).
-2. Publish một event có `schemaVersion=999` hoặc validation error được kiểm soát.
-3. Set retries nhỏ trong môi trường lab nếu được phép, xác nhận chuyển vào DLQ sau giới hạn.
-4. Ghi original `eventId`, broker MessageId trước/sau DLQ transfer, DLQ arrival time và retention riêng.
-5. Sửa consumer/transform, **canary re-drive một event**; business ledger không được ghi đúp.
-6. Khẳng định DLQ chỉ hữu ích vì retain policy đã bật; nếu tắt thì event có thể bị discard.
+1. Enable **Retain Dead-letter Messages** on the lab group pointing to a valid DLQ topic (`NORMAL`/`FIFO`).
+2. Emit an event carrying `schemaVersion=999` or a controlled validation failure.
+3. Set a low lab retry count (if allowed) and watch it land in the DLQ upon exhaustion.
+4. Record original `eventId`, pre/post-DLQ broker `MessageId`s, arrival time, and DLQ retention.
+5. Patch the consumer/transform and **canary-redrive one event**, confirming the ledger prevents double entries.
+6. Verify DLQ visibility depended on enabling retention upfront (OFF risks silent discard).
 
-### 21.7. Thử 5 — Kafka reset có kiểm soát (tùy quyền)
+### 21.7. Experiment 5 — Controlled Kafka Reset (Optional per Access)
 
-1. Tạo Kafka topic lab có 2 partitions, group với `enable.auto.commit=false` và handler commit sau DB transaction.
-2. Publish các records với keys ổn định, ghi per-partition offsets và timestamps.
-3. Cho group xử lý, ghi committed offset và log start/end.
-4. **Stop toàn bộ consumers**, đợi group offline theo session timeout.
-5. Console **Reset Consumer Offset → Selected topic → Specified time hoặc partition offset**.
-6. Resume; verify replayed records có inbox suppress duplicates, và không ghi over-offset khi còn in-flight records.
-7. **Không thực hiện Latest reset trên dữ liệu quan trọng**. Nếu muốn minh họa, dùng topic riêng không có business effects và ghi rõ skip semantics.
+1. Provision a 2-partition lab Kafka topic and a group with `enable.auto.commit=false` committing strictly post-DB TX.
+2. Publish keyed records, recording per-partition offsets and timestamps.
+3. Consume them and log committed offsets alongside `logStart`/`logEnd`.
+4. **Stop all consumers**, waiting past `session.timeout.ms` until inactive.
+5. Use Console **Reset Consumer Offset → Selected topic → Specified time or partition offset**.
+6. Resume and confirm replayed records hit inbox deduplication cleanly without committing ahead of inflight work.
+7. **Never run `Latest` resets on important data**—if demonstrating `Latest`, use a disposable no-effect topic documenting skipped records.
 
-### 21.8. Thử 6 — SMQ visibility và no-offset replay (tùy quyền)
+### 21.8. Experiment 6 — SMQ Visibility and No-Offset Replay (Optional per Access)
 
-1. Tạo SMQ queue lab, xác nhận **MessageRetentionPeriod** và visibility timeout.
-2. Send một message với `eventId` cố định, `ReceiveMessage` nhưng **không DeleteMessage**.
-3. Đợi visibility timeout rồi nhận lại từ worker khác; kiểm tra **ReceiptHandle mới** và inbox dedup.
-4. Delete bằng handle hiện hành, thử receive lại: message đã delete không còn trong queue.
-5. Từ outbox journal, **publish một message mới** cùng application event ID; consumer phải suppress duplicate effect.
-6. Giải thích vì sao Kafka/RocketMQ offset reset không phải thao tác có sẵn trong SMQ.
+1. Provision a lab SMQ queue checking **`MessageRetentionPeriod`** and `VisibilityTimeout`.
+2. Send one event with fixed `eventId`, call `ReceiveMessage`, and intentionally **skip `DeleteMessage`**.
+3. Wait past visibility expiry, receive from worker 2, observe the **fresh `ReceiptHandle`**, and verify inbox dedupe.
+4. Delete using worker 2's active handle, then confirm `ReceiveMessage` returns empty.
+5. From your outbox journal, **publish a fresh message** carrying the same application `eventId` and verify consumer deduplication blocks double effects.
+6. Document why Kafka/RocketMQ offset resets do not exist in SMQ.
 
-### 21.9. Thử 7 — EventBridge/SLS (tùy quyền)
+### 21.9. Experiment 7 — EventBridge / SLS (Optional per Access)
 
-Tạo event stream lab dùng SLS làm nguồn nếu connector được phép, chọn earliest/latest trong source settings và xác nhận events mà sink nhận. Thử target delivery failure có DLQ theo policy, dùng **Event Tracking** tìm Receive/Filter/Deliver. Không kết luận trace có thể replay như event archive. Nếu không có SLS, nộp sơ đồ flow và runbook.
+Where permitted, configure an SLS-backed EventBridge stream choosing `earliest`/`latest`, confirm sink arrivals, trigger target failures into a DLQ, and trace `Receive`/`Filter`/`Deliver` inside **Event Tracking** (noting traces cannot substitute for archives). If SLS access is unavailable, submit architecture diagrams and runbooks.
 
-### 21.10. Thử 8 — expiry và source backfill bằng mô phỏng
+### 21.10. Experiment 8 — Simulated Retention Expiry and Source Backfill
 
-**Không cần đợi nhiều ngày** để message thật expire. Dựng một manifest giả định: broker chỉ retain 24h, consumer outage 36h, một ngày messages đã bị cleanup. Thiết kế lại:
+**No need to wait days** for live expiry. Model a 24h broker retention vs. 36h consumer outage losing one day of events, and walk through reconstruction:
 
 ```text
 Source orders/outbox journal
-  -> query eventIds trong thời gian thiếu
+  -> query eventIds in missing time range
   -> generate recovery manifest + checksums
   -> publish to staging topic with replayRunId
   -> validated consumer inbox/aggregateVersion
   -> reconcile business sink and publish if PASS
 ```
 
-Xác nhận **retained events được replay qua broker** và **expired events chỉ phục hồi được từ durable source**, không coi hết hạn là lỗi broker. Với journal bị xóa theo retention/privacy, lập biên bản data gap/RPO thay vì tự bịa message đã biến mất.
+Distinguish **broker-retained replays** from **journal backfills for expired periods**. Where privacy deletions purged source logs too, document an explicit RPO gap rather than inventing vanished bytes.
 
-## 22. Ma trận nghiệm thu và mẫu báo cáo khôi phục
+## 22. Acceptance Matrix and Recovery Report Template
 
-| Mã | Kiểm thử | Điều kiện đạt |
-| --- | --- | --- |
-| T01 | Phân loại product | Không áp offset reset Kafka cho SMQ/EventBridge bus |
-| T02 | Retention inventory | Có thông số thật của RocketMQ/Kafka/SMQ/nguồn EventBridge |
-| T03 | Time semantics | Phân biệt occurredAt/brokerStoredAt/processedAt/committedAt |
-| T04 | Group isolation | Replay group loyalty không làm group email đổi progress |
-| T05 | RocketMQ pause/restart | Consumer tiếp tục theo group progress khi còn retention |
-| T06 | RocketMQ reset time | Đọc lại retained events đúng window gần timestamp yêu cầu |
-| T07 | RocketMQ reset latest | Có mô tả **skip backlog** và approval trước thao tác |
-| T08 | RocketMQ delayed/retry | Biết reset không xử lý trực tiếp scheduled/waiting-retry |
-| T09 | RocketMQ DLQ | Retain bật, topic khác original, eventId giữ nguyên |
-| T10 | DLQ MessageId | Biết DLQ broker MessageId có thể đổi, application eventId ổn định |
-| T11 | Kafka dual retention | Phân biệt message payload retention với group offset retention |
-| T12 | Kafka stop group | Không reset khi consumer còn active |
-| T13 | Kafka partition reset | Chỉ affected partitions/topics được tua nếu có thể |
-| T14 | Kafka manual commit | Chỉ commit offsets sau business commit và contiguous completion |
-| T15 | Kafka expired log | Không tuyên bố reset có thể lấy log segment đã xóa |
-| T16 | SMQ visibility | No delete → redelivery, receipt handle hiện hành |
-| T17 | SMQ DeleteMessage | Không có reset offset sau xóa; backfill từ durable source |
-| T18 | EventBridge tracing | Phân biệt receive/filter/deliver trace với lưu event bền vững |
-| T19 | Event stream source | Starting earliest/latest chỉ khi connector/retention nguồn hỗ trợ |
-| T20 | Durable outbox | Business transaction và event record cùng commit |
-| T21 | Idempotent inbox | Replayed event không tạo duplicate business effect |
-| T22 | Aggregate ordering | Replay giữ/kiểm tra version hợp lệ, không phá state machine |
-| T23 | Retention headroom | Tính được cửa sổ còn đủ so với recovery/drain estimate |
-| T24 | Business reconciliation | Source journal count và sink effects khớp theo cutoff |
-| T25 | Rate limit | Replay không làm RDS/OSS/FC quá tải hoặc vi phạm SLO |
-| T26 | Security & audit | Offset reset/re-drive có owner, approval, least privilege |
-| T27 | FinOps | Có ước lượng broker retention, DLQ, OSS, group, processing và egress |
-| T28 | Source expiry backfill | Biết rebuild từ journal/snapshot + delta, không invent missing bytes |
-| T29 | Incidents | Có các runbook ACK-before-commit, poison, topic expired, wrong reset |
-| T30 | Cleanup | Tài nguyên replay không tiếp tục tiêu thụ phí ngoài kế hoạch |
+| ID | Verification | Passing criteria |
+|---|---|---|
+| T01 | Product differentiation | Never tries Kafka offset resets on SMQ queues or EventBridge buses |
+| T02 | Retention inventory | Records exact live settings across RocketMQ, Kafka, SMQ, and EventBridge sources |
+| T03 | Time semantics | Distinguishes `occurredAt`, `brokerStoredAt`, `processedAt`, `committedAt` |
+| T04 | Group isolation | Rewinding `loyalty` leaves `email` group progress untouched |
+| T05 | RocketMQ pause/resume | Resumes from saved group progress within retention |
+| T06 | RocketMQ time reset | Re-reads retained events near requested timestamp cleanly |
+| T07 | RocketMQ latest reset | Explains **backlog skip** and requires approval upfront |
+| T08 | RocketMQ delayed/retry | Knows resets skip direct `scheduled`/`waiting-retry` states |
+| T09 | RocketMQ DLQ | Retention ON, distinct DLQ topic, original `eventId` preserved |
+| T10 | DLQ `MessageId` | Recognizes broker `MessageId` changes while app `eventId` stays constant |
+| T11 | Kafka dual retention | Separates payload retention from group offset metadata retention |
+| T12 | Kafka group stop | Verifies all consumers stopped ahead of reset |
+| T13 | Kafka partition reset | Scopes resets strictly to impacted topics/partitions |
+| T14 | Kafka manual commits | Commits offsets strictly post-DB TX over contiguous completions |
+| T15 | Kafka expired logs | Never claims resets recover deleted segments |
+| T16 | SMQ visibility | Missing `DeleteMessage` triggers redelivery with fresh `ReceiptHandle` |
+| T17 | SMQ `DeleteMessage` | No post-delete rewind; backfills from durable sources |
+| T18 | EventBridge tracking | Separates delivery traces from durable event archives |
+| T19 | Event stream sources | Applies `earliest`/`latest` strictly per connector and source retention |
+| T20 | Durable outbox | Business TX and outbox record commit atomically |
+| T21 | Idempotent inbox | Replays yield zero duplicate business effects |
+| T22 | Aggregate ordering | Enforces version checks preserving state machine validity |
+| T23 | Retention headroom | Calculates margin accurately against repair + drain times |
+| T24 | Business reconciliation | Source journal counts match sink totals at cutoffs |
+| T25 | Rate limits | Throttled replay protects RDS, OSS, FC, and SLOs |
+| T26 | Security & audit | Resets and redrives enforce ownership, approvals, least privilege |
+| T27 | FinOps | Models broker retention, DLQs, OSS, groups, compute, egress |
+| T28 | Expired-data backfill | Reconstructs cleanly via snapshots + delta journals without fabrication |
+| T29 | Incident runbooks | Covers ACK-before-commit, poison pills, expired logs, wrong resets |
+| T30 | Cleanup | Removes temporary recovery infra so lingering spend stops |
 
-### 22.1. Biểu mẫu evidence
+### 22.1. Evidence Form
 
 ```text
 Environment / Region / Broker product / edition / SDK:
@@ -1142,103 +1138,97 @@ Costs by broker, archive, workers, DB, network and monitoring:
 Remaining blockers and cleanup action/date:
 ```
 
-### 22.2. Những điểm cần báo cáo khi chưa chạy thực nghiệm
+### 22.2. Reporting Without Live Lab Access
 
-Nếu chỉ có quyền đọc tài liệu mà không có tài nguyên lab, nộp sơ đồ, thông số mẫu, phép tính và expected outcomes; các trường về metrics/IDs của hệ thật phải ghi **Not executed / Hypothetical**. Không tự tạo ảnh chụp giả mạo từ Console hoặc khai báo PASS khi chưa thực hiện.
+When restricted to documentation review without cloud accounts, submit diagrams, sample parameters, calculations, and expected outcomes clearly marking live metrics/IDs **`Not executed / Hypothetical`**. Never fabricate Console screenshots or report untested `PASS` verdicts.
 
-## 23. Checklist Production: có thể phục hồi khi consumer lỗi và message hết hạn
+## 23. Production Checklist: Recovering Safely Across Consumer Failures and Expirations
 
-### 23.1. Thiết kế trước sự cố
+### 23.1. Pre-Incident Design
 
-- [ ] Mỗi event có **stable application eventId**, eventType, schemaVersion, aggregateId/version và occurredAt.
-- [ ] Producer quan trọng có transactional outbox hoặc cơ chế bảo đảm publication tương đương với business contract.
-- [ ] Consumer có durable inbox/idempotency; ACK/commit sau business transaction.
-- [ ] External payment/email APIs có provider idempotency key và plan reconcile ambiguous timeout.
-- [ ] Có chính sách **broker retention riêng** và không nhầm với offset retention/visibility.
-- [ ] Broker retention đủ phát hiện + sửa lỗi + drain backlog + safety margin.
-- [ ] Với nhu cầu replay dài hơn giới hạn broker, có OSS/journal/snapshot+CDC archive và restore drills.
-- [ ] Có data retention/legal hold/privacy deletion policy cho archive, DLQ, log và inbox.
-- [ ] Có **FIFO/per-aggregate order** hoặc state version checks khi business yêu cầu.
-- [ ] Group subscriptions/filters/version được kiểm soát; thay group không làm bỏ events không kiểm soát.
-- [ ] RocketMQ 5.x DLQ retention được bật cho group quan trọng và dead-letter topic đã tạo đúng type.
-- [ ] Kafka consumer manual/auto commit strategy được review, handler rebalance/inflight rõ.
-- [ ] SMQ visibility timeout và ReceiptHandle lifecycle được kiểm thử với worker crash.
-- [ ] EventBridge retry/DLQ/stream source offset được mô hình hóa theo connector, không gọi mọi event bus là archive.
+- [ ] Every event carries a **stable app `eventId`**, `eventType`, `schemaVersion`, `aggregateId`/`version`, and `occurredAt`.
+- [ ] Critical producers use transactional outboxes or equivalent atomic publication guarantees.
+- [ ] Consumers enforce durable inboxes/idempotency and ACK/commit strictly post-DB commit.
+- [ ] External payment/email APIs use provider idempotency keys and timeout reconciliation.
+- [ ] Explicit **broker retention policies** exist, never conflated with offset retention or visibility timeouts.
+- [ ] Retention spans detection + repair + drain + safety margin.
+- [ ] Multi-month replay needs are backed by OSS/journal/snapshot+CDC archives with tested restores.
+- [ ] Privacy deletion, legal holds, and retention rules govern archives, DLQs, logs, and inboxes.
+- [ ] **FIFO/per-aggregate ordering** or version checks protect stateful workflows.
+- [ ] Group subscriptions, filters, and versions are controlled so group swaps never silently skip events.
+- [ ] RocketMQ 5.x DLQ retention enabled on critical groups targeting valid dead-letter topics.
+- [ ] Kafka manual/auto-commit, rebalance draining, and contiguous watermark tracking verified.
+- [ ] SMQ visibility timeouts and `ReceiptHandle` lifecycles tested across worker crashes.
+- [ ] EventBridge retries, DLQs, and stream source offsets documented per connector without calling buses archives.
 
-### 23.2. Quan sát và ứng phó
+### 23.2. Detection and Response
 
-- [ ] Có producer send errors, outbox pending age và broker/group delivery metrics.
-- [ ] Theo dõi **lag count + oldest pending age + retention headroom**, không chỉ một dashboard tổng.
-- [ ] Có alert consumer failures, retry count, DLQ ingress, source business completeness.
-- [ ] Có approved escalation khi headroom nhỏ hơn recovery estimate.
-- [ ] Có runbook inventory topic/group/partition/offset, time zone, SDK/version/Region.
-- [ ] Recovery scopes khoanh đúng group/topic/partition/window, không reset tất cả mặc định.
-- [ ] Kafka reset chỉ được chạy khi toàn bộ group members offline theo requirement.
-- [ ] RocketMQ reset được thực hiện trong retention window, không coi latest là “fix data”.
-- [ ] Không cố reset messages trong delayed/retry pending states hoặc logs đã bị cleanup.
-- [ ] Có canary replay với application side effects disabled hoặc dedup được chứng minh.
-- [ ] Có rate limiting, bounded inflight và bảo vệ RDS/OSS/FC khi catch up.
-- [ ] Có audit operator, approval, before/after progress, data gap và correction outcome.
-- [ ] Có quality gates business totals, aggregate version và duplicate suppression.
+- [ ] Track producer publish errors, outbox age, and broker/group delivery telemetry.
+- [ ] Monitor **lag count + oldest age + retention headroom**, never lag counts alone.
+- [ ] Alert on consumer errors, retries, DLQ ingress, and business completeness gaps.
+- [ ] Escalate immediately whenever headroom dips below estimated recovery time.
+- [ ] Runbooks capture exact topic/group/partition/offset inventories, timezones, SDKs, and Regions.
+- [ ] Recovery scopes tightly to affected groups/topics/partitions/windows—never global defaults.
+- [ ] Kafka resets confirm all consumers stopped beforehand.
+- [ ] RocketMQ resets verify targets sit within retention and never treat `latest` as a fix.
+- [ ] Never try resetting `delayed`/`waiting-retry` items or purged log history via offsets.
+- [ ] Canary replays run with external side effects disabled or dedupe verified.
+- [ ] Rate limits, bounded inflight, and RDS/OSS/FC protections remain active while draining.
+- [ ] Audits log operator, approvals, before/after progress, RPO gaps, and reconciliation results.
+- [ ] Quality gates validate business sums, aggregate versions, and duplicate suppression.
 
-### 23.3. Quyền hạn và chi phí
+### 23.3. Permissions and Cost
 
-- [ ] RAM/API quyền reset/retention/DLQ chỉ cấp theo least privilege và approval.
-- [ ] Broker/private endpoints, TLS, credentials và OSS archive policies phù hợp security.
-- [ ] Không chứa raw PII/secrets trong message keys, logs, DLQ triage hoặc replay manifest.
-- [ ] Có ước lượng retained bytes, re-drive operations, retry amplification và downstream load.
-- [ ] Có budget/cost alert cho recovery topics, groups, EventBridge streams, OSS journal và temporary workers.
-- [ ] Tài nguyên recover/test được cleanup có kiểm soát, audit và data retention vẫn được bảo vệ.
-- [ ] Có diễn tập định kỳ **consumer offline > TTL, DLQ poison, offset reset nhầm, source/archive backfill**.
+- [ ] RAM/API privileges for resets, retention edits, and DLQs follow least privilege and approvals.
+- [ ] Private VPC endpoints, TLS, secrets, and OSS archive buckets harden access properly.
+- [ ] Zero raw PII/secrets appear in routing keys, logs, DLQ triage tickets, or manifests.
+- [ ] Estimated costs include retained bytes, redrives, retry amplification, and sink compute.
+- [ ] Budget/cost alerts monitor recovery topics, groups, EventBridge streams, OSS archives, and temp workers.
+- [ ] Temp recovery resources terminate cleanly post-incident without harming audit/archive data.
+- [ ] Periodic drills exercise **offline > TTL, poison DLQ, mistaken offset resets, and source/archive backfills**.
 
-## 24. Tài liệu Alibaba Cloud chính thức tham khảo
+## 24. Official Alibaba Cloud Reference Documentation
 
-Các nguồn chính thức dưới đây được đối chiếu với sản phẩm năm **2026**. Thông số retention, API, message type, mode reset và chi phí thay đổi theo Region, instance edition, source connector và phiên bản. Khi thao tác thật phải xác minh console hiện tại, điều kiện SDK, hành động RAM và maintenance impact.
+References below match **2026** Alibaba Cloud documentation; retention bounds, APIs, message types, reset modes, and pricing vary across Regions, editions, connectors, and releases—always verify live Console settings and RAM permissions beforehand.
 
 ### 24.1. ApsaraMQ for RocketMQ 5.x
 
-- [Message storage and cleanup](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/message-storage-and-cleanup) — broker retention theo thời gian, không phụ thuộc consumption state (03/2026).
-- [Usage limits](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/product-overview/usage-limits) — retention 24–720 giờ, quotas (2026).
-- [Instance specifications](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/product-overview/instance-specifications) — default retention, edition/instance capabilities (2026).
-- [Consumer progress management](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumer-progress-management) — reset latest/time và hạn chế scheduled/retry states.
-- [Manage consumer groups](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/manage-groups) — reset Console, latest skipping, client pause 2–3 phút (07/2026).
-- [ResetConsumeOffset OpenAPI](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/api-rocketmq-2022-08-01-resetconsumeoffset) — group/topic time-based reset và RAM action (08/2026).
-- [Consumption retries](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumption-retries) — Push/Simple retry policy và retry state machine (06/2026).
-- [Dead-letter messages](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/dead-letter-messages) — retain policy, DLQ topic, new broker MessageId (2026).
-- [Messages and timestamps](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/messages) — broker storage timestamp và retry metadata (2026).
+- [Message storage and cleanup](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/message-storage-and-cleanup) — time-based retention independent of consumption state (2026-03).
+- [Usage limits](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/product-overview/usage-limits) — 24–720h retention, quotas (2026).
+- [Instance specifications](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/product-overview/instance-specifications) — default retention and edition specs (2026).
+- [Consumer progress management](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumer-progress-management) — latest/time resets and scheduled/retry limitations.
+- [Manage consumer groups](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/manage-groups) — Console resets, skipping via `latest`, 2–3 min pause note (2026-07).
+- [ResetConsumeOffset OpenAPI](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/api-rocketmq-2022-08-01-resetconsumeoffset) — group/topic time-based resets and RAM actions (2026-08).
+- [Consumption retries](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumption-retries) — Push/SimpleConsumer retry rules and state machine (2026-06).
+- [Dead-letter messages](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/dead-letter-messages) — retention toggle, DLQ topics, new broker `MessageId` (2026).
+- [Messages and timestamps](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/messages) — broker storage clocks and retry metadata (2026).
 
 ### 24.2. ApsaraMQ for Kafka
 
-- [Reset consumer offsets](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/user-guide/reset-consumer-offsets) — stop group, timestamp/partition/latest reset (09/2026).
-- [Manage consumer offsets](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/support/how-can-i-manage-consumer-offsets-in-the-console) — manual/auto offset commit và phục hồi (03/2026).
-- [Modify message configurations](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/user-guide/modify-message-configurations) — retention và rolling restart impact (09/2026).
-- [Instance specifications and retention](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/user-guide/instance-specification-configuration-and-management) — message và offset retention theo edition (2026).
-- [Why expired messages are retained](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/support/why-is-an-expired-message-retained) — segment cleanup (03/2026).
-- [Why expired consumer offsets remain](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/support/why-are-expired-consumer-offsets-retained) — active group và offset metadata lifecycle (08/2026).
-- [Consumer lag display may be blank](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/support/why-is-the-accumulated-messages-value-of-a-group-0-or-empty) — offset chưa commit hoặc expired (03/2026).
+- [Reset consumer offsets](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/user-guide/reset-consumer-offsets) — group stop, timestamp/partition/latest resets (2026-09).
+- [Manage consumer offsets](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/support/how-can-i-manage-consumer-offsets-in-the-console) — manual/auto commits and recovery (2026-03).
+- [Modify message configurations](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/user-guide/modify-message-configurations) — retention changes and rolling restarts (2026-09).
+- [Instance specifications and retention](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/user-guide/instance-specification-configuration-and-management) — message and offset retention by edition (2026).
+- [Why expired messages are retained](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/support/why-is-an-expired-message-retained) — segment-based cleanup (2026-03).
+- [Why expired consumer offsets remain](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/support/why-are-expired-consumer-offsets-retained) — active groups vs. offset metadata lifecycle (2026-08).
+- [Consumer lag display may be blank](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/support/why-is-the-accumulated-messages-value-of-a-group-0-or-empty) — uncommitted or expired offsets (2026-03).
 
-### 24.3. Simple Message Queue (formerly MNS)
+### 24.3. Simple Message Queue (Formerly MNS)
 
-- [SMQ product limits](https://www.alibabacloud.com/help/en/mns/product-overview/limits) — retention của queue/topic, message size và quota (05/2026).
-- [Extend SMQ message retention](https://www.alibabacloud.com/help/en/mns/support/how-do-i-extend-the-retention-period-of-a-message-in-mns) — default 4 ngày, queue MessageRetentionPeriod 60–604800 giây (06/2026).
-- [Message visibility](https://www.alibabacloud.com/help/en/mns/developer-reference/visible-messages) — visible/invisible, receive/delete và redelivery (03/2026).
-- [ChangeMessageVisibility](https://www.alibabacloud.com/help/en/mns/developer-reference/changemessagevisibility) — điều chỉnh processing lease.
-- [Get started with queues](https://www.alibabacloud.com/help/en/mns/getting-started/get-started-with-queues) — send, receive, delete.
-- [Get started with topics](https://www.alibabacloud.com/help/en/mns/getting-started/get-started-with-topics) — fan-out subscriptions, destinations.
+- [SMQ product limits](https://www.alibabacloud.com/help/en/mns/product-overview/limits) — queue/topic retention, sizes, and quotas (2026-05).
+- [Extend SMQ message retention](https://www.alibabacloud.com/help/en/mns/support/how-do-i-extend-the-retention-period-of-a-message-in-mns) — 4-day default, queue `MessageRetentionPeriod` 60–604,800 s (2026-06).
+- [Message visibility](https://www.alibabacloud.com/help/en/mns/developer-reference/visible-messages) — visible/invisible states, receive/delete, and redeliveries (2026-03).
+- [ChangeMessageVisibility](https://www.alibabacloud.com/help/en/mns/developer-reference/changemessagevisibility) — adjusting processing leases.
+- [Get started with queues](https://www.alibabacloud.com/help/en/mns/getting-started/get-started-with-queues) — send, receive, delete lifecycle.
+- [Get started with topics](https://www.alibabacloud.com/help/en/mns/getting-started/get-started-with-topics) — fan-out subscriptions and destinations.
 
 ### 24.4. EventBridge
 
 - [What is EventBridge?](https://www.alibabacloud.com/help/en/eventbridge/product-overview/what-is-eventbridge) — bus, stream, EventHouse, replay concepts (2026).
-- [Manage event streams](https://www.alibabacloud.com/help/en/eventbridge/user-guide/manage-event-streams) — source/filter/transform/sink, retry/DLQ (03/2026).
-- [Use Simple Log Service as event source](https://www.alibabacloud.com/help/en/eventbridge/user-guide/log-service) — earliest/latest offset từ SLS (03/2026).
-- [Event Tracking overview](https://www.alibabacloud.com/help/en/eventbridge/user-guide/event-query-overview) — query Receive/Filter/Deliver traces (08/2026).
-- [Query events by ID/time](https://www.alibabacloud.com/help/en/eventbridge/user-guide/query-events) — event details và traces (2026).
-- [EventBridge feature updates 2026](https://www.alibabacloud.com/help/en/eventbridge/product-overview/2026) — EventHouse và commercial availability.
+- [Manage event streams](https://www.alibabacloud.com/help/en/eventbridge/user-guide/manage-event-streams) — source/filter/transform/sink, retries/DLQs (2026-03).
+- [Use Simple Log Service as event source](https://www.alibabacloud.com/help/en/eventbridge/user-guide/log-service) — earliest/latest offsets from SLS (2026-03).
+- [Event Tracking overview](https://www.alibabacloud.com/help/en/eventbridge/user-guide/event-query-overview) — querying Receive/Filter/Deliver traces (2026-08).
+- [Query events by ID/time](https://www.alibabacloud.com/help/en/eventbridge/user-guide/query-events) — event inspection and traces (2026).
+- [EventBridge feature updates 2026](https://www.alibabacloud.com/help/en/eventbridge/product-overview/2026) — EventHouse and commercial availability.
 
-**Kết luận:** Một hệ thống có khả năng khôi phục không chỉ “giữ message lâu hơn”. Nó cần biết **dữ liệu còn ở đâu, consumer đã commit gì, business side effects có thật sự đúng không**, và có cách điều tiết đọc lại từ broker hoặc nguồn bền vững mà không tạo trùng hay phá thứ tự. Chọn retention đủ cửa sổ phản ứng; bật và quản lý DLQ; chỉ reset offsets theo scope có phê duyệt; dùng outbox/inbox, archive, metrics và business reconciliation để biến **replay** thành **recovery có thể kiểm chứng**.
-
-
-
-
-
-
+**Conclusion:** Recoverability means far more than "keep broker messages longer." Teams must know **where bytes still live, what consumers actually committed, whether business side effects remain valid**, and how to throttle re-reads from brokers or durable archives without spawning duplicates or breaking order. Size retention to span real response windows, enable and govern DLQs, scope offset resets strictly under approval, and combine outboxes, inboxes, archives, headroom telemetry, and business reconciliation so **replays** deliver **verifiable recovery**.

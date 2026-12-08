@@ -1,854 +1,854 @@
-# Liên kết yêu cầu với tiêu chí chấp nhận và bằng chứng kiểm chứng
+# Linking Requirements to Acceptance Criteria and Verification Evidence
 
-Một nhóm phát triển nhận user story: “Là học viên, tôi muốn lưu khóa học yêu thích để xem lại khi cần”. Nhà phát triển tạo nút hình trái tim và chuyển ticket sang **Done**. Người kiểm thử mở trang, bấm nút, thấy trái tim đổi màu và xác nhận “đạt”. Nhưng khi học viên đăng nhập lại, danh sách yêu thích trống; một người khác thậm chí nhìn thấy khóa học của tài khoản trước đó do dữ liệu bị lưu sai phạm vi.
+A development team receives a user story: “As a learner, I want to save favorite courses so I can revisit them when needed.” A developer adds a heart button and moves the ticket to **Done**. A tester opens the page, clicks the button, sees the heart change color, and marks it “passed.” Yet when the learner logs back in, their favorites list is empty; another person even sees the previous account’s saved courses because data was scoped improperly.
 
-Vấn đề không chỉ là thiếu một bài kiểm thử. Nhóm chưa nối rõ **nhu cầu của người dùng**, **hành vi phần mềm cần đáp ứng**, **điều kiện nào được xem là chấp nhận được** và **bằng chứng nào đủ để kết luận các điều kiện đó đã được thỏa mãn**.
+The problem is not merely a missing test case. The team failed to connect **user need**, **required software behavior**, **conditions defining acceptance**, and **evidence sufficient to conclude those conditions are met**.
 
-Trong Agile, yêu cầu có thể được làm rõ và điều chỉnh qua phản hồi, nhưng không có nghĩa tiêu chuẩn hoàn thành được phép mơ hồ. Khi liên kết yêu cầu với tiêu chí chấp nhận và bằng chứng kiểm chứng, nhóm có thể giao những phần nhỏ của sản phẩm, kiểm tra sớm, trao đổi trên cùng một cách hiểu và điều chỉnh giải pháp có cơ sở.
+In Agile, requirements can be clarified and adjusted through feedback, yet completion standards must never stay vague. Linking requirements to acceptance criteria and verification evidence lets teams ship small product slices, test early, align on one understanding, and adapt solutions on solid footing.
 
-Bài thuộc chương **Yêu cầu thích ứng** của module **AGILE_DEVELOPMENT**. Nội dung giúp vận dụng user story, Product Backlog, Scrum, Kanban, các thực hành kỹ thuật của XP và phép đo dòng công việc để kiểm chứng rằng phần mềm hoạt động đúng yêu cầu, đồng thời tiếp tục học xem nó có tạo giá trị cho người dùng hay không.
+This lesson belongs to the **Adaptive Requirements** chapter of **AGILE_DEVELOPMENT**. It applies user stories, the Product Backlog, Scrum, Kanban, XP engineering practices, and flow metrics to verify software behaves as required while continuing to learn whether it creates real user value.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **nhu cầu/yêu cầu**, **tiêu chí chấp nhận**, **kịch bản kiểm tra**, **kết quả kiểm tra**, **Definition of Done** và **kết quả sử dụng thực tế**.
-2. Chuyển một yêu cầu mơ hồ thành user story hoặc backlog item có ngữ cảnh, phạm vi, ràng buộc và tiêu chí chấp nhận quan sát được.
-3. Thiết kế đường liên kết từ mục tiêu người dùng đến yêu cầu, tiêu chí, cách kiểm chứng, bằng chứng và quyết định tiếp theo.
-4. Chọn bằng chứng kiểm chứng phù hợp với rủi ro: kiểm thử tự động, kiểm tra thủ công, dữ liệu tích hợp, quan sát khả năng truy cập, hiệu năng và phản hồi từ người dùng.
-5. Phân tích trường hợp một bài test “xanh” nhưng bằng chứng vẫn chưa đủ; biết cách ghi nhận môi trường, phiên bản, dữ liệu và giới hạn kiểm tra.
-6. Duy trì tính truy vết vừa đủ khi backlog thay đổi, không để tiêu chí chấp nhận hoặc bộ kiểm thử trở thành tài liệu lỗi thời.
+1. Distinguish **need/requirement**, **acceptance criteria**, **test scenarios**, **test results**, **Definition of Done**, and **real-world usage outcomes**.
+2. Turn an ambiguous request into a user story or backlog item with context, scope, constraints, and observable acceptance criteria.
+3. Design a chain linking user goals to requirements, criteria, verification methods, evidence, and next decisions.
+4. Select risk-appropriate verification evidence: automated tests, manual checks, integration data, accessibility reviews, performance checks, and user feedback.
+5. Diagnose why a “green” test still lacks sufficient evidence; record environment, build version, data, and test limitations cleanly.
+6. Keep lightweight traceability current as the backlog evolves, preventing acceptance criteria and test suites from becoming stale artifacts.
 
-## 1. Sáu khái niệm không nên đánh đồng
+## 1. Six Concepts Never to Conflate
 
-| Khái niệm | Câu hỏi chính | Ví dụ với chức năng lưu khóa học yêu thích |
+| Concept | Core Question | Favorite Courses Example |
 |---|---|---|
-| **Nhu cầu/vấn đề người dùng** | Người dùng đang cần làm gì và vì sao? | Học viên muốn tìm lại nhanh khóa học quan tâm, không phải tìm kiếm từ đầu |
-| **Yêu cầu/backlog item** | Sản phẩm cần hỗ trợ năng lực hoặc hành vi nào? | Cho phép học viên lưu và mở lại danh sách khóa học yêu thích |
-| **Tiêu chí chấp nhận (acceptance criteria, AC)** | Điều kiện quan sát được nào phải đúng để yêu cầu được chấp nhận? | Khóa đã lưu vẫn xuất hiện sau khi đăng nhập lại; dữ liệu các tài khoản được tách biệt |
-| **Kịch bản kiểm chứng (test/check)** | Sẽ làm gì, với dữ liệu và môi trường nào, để kiểm tra điều kiện? | Đăng nhập tài khoản A, lưu khóa X, đăng xuất, đăng nhập lại và kiểm tra danh sách |
-| **Bằng chứng kiểm chứng (verification evidence)** | Kết quả thực tế cho thấy điều gì đã đạt, chưa đạt và trong điều kiện nào? | Kết quả chạy test trên build cụ thể, trạng thái thực tế, log đã che dữ liệu nhạy cảm, ghi nhận lỗi nếu có |
-| **Kết quả người dùng (outcome)** | Sau khi dùng sản phẩm, người dùng thực sự làm tốt hơn điều gì? | Học viên tìm lại khóa học đã lưu nhanh hơn, ít phải tìm kiếm lại |
+| **User need / problem** | What is the user trying to do and why? | Learner wants to quickly relocate interesting courses without re-searching from scratch |
+| **Requirement / backlog item** | What capability or behavior must the product provide? | Allow learners to save and reopen a favorite courses list |
+| **Acceptance criteria (AC)** | Which observable conditions must hold true to accept the requirement? | Saved courses remain visible after re-login; account data stays isolated |
+| **Test / verification check** | What actions, data, and environment test those conditions? | Log in as account A, save course X, log out, log back in, inspect list |
+| **Verification evidence** | What actual results show what passed, failed, and under what conditions? | Test execution output on a specific build, actual state, sanitized logs, defect links if any |
+| **User outcome** | After using the product, what can users actually do better? | Learners find saved courses faster with fewer repeat searches |
 
-Một **tiêu chí chấp nhận** là phát biểu về hành vi mong đợi; **test** là cách kiểm tra; **test result** là kết quả của một lần kiểm tra. Việc viết ra test case chưa chứng minh test đã chạy. Test chạy thành công chưa tự chứng minh mọi rủi ro đã được bao phủ. Một tính năng đạt tất cả tiêu chí chấp nhận vẫn có thể không giúp người dùng như dự đoán.
+An **acceptance criterion** states expected behavior; a **test** is how we check it; a **test result** is the output of one check. Writing a test case does not prove it ran. Passing a test does not automatically prove every risk is covered. Passing every acceptance criterion still does not guarantee users gain expected value.
 
-### 1.1. “Verification” và “validation” liên quan nhưng khác nhau
+### 1.1. “Verification” and “Validation” Relate Yet Differ
 
-Trong bài, có thể dùng hai câu hỏi:
+Throughout this lesson, two questions help separate them:
 
-- **Kiểm chứng yêu cầu (verification):** *Chúng ta có xây đúng theo những yêu cầu và tiêu chí đã thống nhất không?* Bằng chứng đến từ kiểm thử, kiểm tra, đánh giá hiện vật hoặc môi trường tích hợp.
-- **Xác nhận giá trị/nhu cầu (validation):** *Những gì đã xây có thực sự giải quyết vấn đề đúng người dùng không?* Bằng chứng có thể là thử nghiệm sử dụng, quan sát hành vi, phỏng vấn, dữ liệu sản phẩm và phản hồi thực tế.
+- **Verification:** *Did we build it right against agreed requirements and criteria?* Evidence comes from tests, inspections, artifact checks, or integrated environments.
+- **Validation:** *Did what we built actually solve the right user problem?* Evidence comes from usability trials, behavioral observation, interviews, product analytics, and live feedback.
 
-Các tổ chức hoặc chuẩn chuyên môn có thể dùng thuật ngữ và ranh giới khác nhau; điều quan trọng là xác định rõ câu hỏi đang kiểm tra. Đừng gọi kết quả test API là bằng chứng người dùng đã tìm lại khóa học nhanh hơn.
+Different organizations and standards draw slightly different lines; what matters is knowing which question you are testing. Never cite API test results as proof that learners find courses faster.
 
-### 1.2. Tiêu chí chấp nhận khác Definition of Done
+### 1.2. Acceptance Criteria Differ from Definition of Done
 
-**Tiêu chí chấp nhận** thường cụ thể cho một backlog item: chức năng này phải đáp ứng những điều kiện nghiệp vụ nào? **Definition of Done (DoD)** là mô tả chính thức về trạng thái của Increment khi đạt các tiêu chuẩn chất lượng áp dụng cho sản phẩm trong Scrum.
+**Acceptance criteria** are specific to one backlog item: which business conditions must this feature meet? **Definition of Done (DoD)** is the formal description of the state of the Increment when it meets quality measures required for the product in Scrum.
 
-| Ví dụ | Tiêu chí chấp nhận của câu chuyện cụ thể | Definition of Done chung |
+| Example | Story-Specific Acceptance Criterion | Shared Definition of Done |
 |---|---|---|
-| Lưu khóa yêu thích | Khóa đã lưu hiển thị sau khi đăng nhập lại | Mã được tích hợp, kiểm thử liên quan đạt, đáp ứng chính sách chất lượng |
-| Đổi mật khẩu | Liên kết hết hạn không thể đổi mật khẩu | Các kiểm tra bảo mật phù hợp được thực hiện, không còn lỗi trái với mức chất lượng đã thống nhất |
-| Lọc khóa học | Bộ lọc chỉ hiển thị khóa phù hợp điều kiện | Yêu cầu khả năng truy cập và chất lượng liên quan được đáp ứng |
+| Save favorite courses | Saved courses persist after re-login | Code integrated, relevant tests pass, quality policies met |
+| Reset password | Expired reset links cannot change passwords | Appropriate security checks run, zero open bugs violating agreed quality bar |
+| Course filtering | Filter displays only matching courses | Accessibility and relevant quality requirements met |
 
-Không nên biến một tiêu chí chấp nhận của một user story thành chuẩn toàn sản phẩm nếu nó không phù hợp cho mọi Increment. Ngược lại, việc tất cả AC “đạt” **chưa đủ để công nhận Increment Done** nếu vẫn vi phạm DoD, ví dụ chưa tích hợp hoặc còn rủi ro bảo mật bắt buộc phải xử lý.
+Never turn a single story’s acceptance criterion into a product-wide mandate unless it fits every Increment. Conversely, all AC “passing” **is not enough to call an Increment Done** if DoD is violated—such as unintegrated code or unresolved mandatory security risks.
 
-**Lưu ý trong Scrum:** Chỉ công việc đáp ứng DoD mới được tính vào Increment. Sprint Review giúp Scrum Team và stakeholders kiểm tra kết quả, tiếp tục thích ứng Product Backlog; nó không phải cổng phê duyệt bắt buộc để phát hành.
+**Note in Scrum:** Only work meeting DoD counts toward an Increment. Sprint Review helps the Scrum Team and stakeholders inspect outcomes and adapt the Product Backlog; it is not a mandatory release-approval gate.
 
-## 2. Đường liên kết từ nhu cầu đến quyết định
+## 2. The Chain from Need to Decision
 
-Một đường liên kết thực dụng:
+A pragmatic traceability path:
 
 ~~~mermaid
 flowchart TD
-    A["Nhu cầu / mục tiêu người dùng"] --> B["Yêu cầu hoặc Product Backlog Item"]
-    B --> C["Tiêu chí chấp nhận"]
-    C --> D["Kịch bản / phép kiểm tra"]
-    D --> E["Bằng chứng: kết quả thực tế"]
-    E --> F{"Đủ căn cứ chấp nhận?"}
-    F -->|Chưa| G["Sửa lỗi, làm rõ AC hoặc bổ sung kiểm chứng"]
+    A["User need / goal"] --> B["Requirement or Product Backlog Item"]
+    B --> C["Acceptance criteria"]
+    C --> D["Test scenarios / checks"]
+    D --> E["Evidence: actual observed results"]
+    E --> F{"Enough grounds to accept?"}
+    F -->|No| G["Fix bugs, clarify AC, or expand verification"]
     G --> C
-    F -->|Đủ theo phạm vi và DoD| H["Increment có thể kiểm tra / sử dụng"]
-    H --> I["Phản hồi và kết quả người dùng"]
-    I --> J["Giữ, điều chỉnh hoặc ưu tiên lại backlog"]
+    F -->|Sufficient per scope & DoD| H["Inspectable / usable Increment"]
+    H --> I["Feedback and user outcomes"]
+    I --> J["Keep, adjust, or reprioritize backlog"]
     J -.-> B
 ~~~
 
-Mỗi mắt xích trả lời một câu hỏi khác nhau:
+Each link answers a different question:
 
-1. **Tại sao?** Yêu cầu phục vụ nhu cầu và mục tiêu nào?
-2. **Cái gì?** Phần mềm cần cung cấp khả năng hoặc hành vi nào?
-3. **Thế nào là chấp nhận được?** Ranh giới, trường hợp thành công và thất bại cần được thống nhất ra sao?
-4. **Kiểm tra bằng cách nào?** Phải chuẩn bị tình huống, dữ liệu và môi trường nào?
-5. **Đã quan sát điều gì?** Kết quả thực tế có khớp mong đợi không và có giới hạn gì?
-6. **Quyết định tiếp theo là gì?** Chấp nhận, sửa, tìm hiểu thêm, mở rộng thử nghiệm hay đổi giải pháp?
+1. **Why?** Which user need and goal does this serve?
+2. **What?** Which capability or behavior must the software provide?
+3. **What counts as acceptable?** What boundaries, success cases, and failure cases are agreed?
+4. **How do we verify?** What scenarios, data, and environments are needed?
+5. **What did we observe?** Did actual results match expectations, and with what limitations?
+6. **What is the next decision?** Accept, fix, explore further, expand rollout, or change solution?
 
-Không cần tạo một hệ thống quản lý yêu cầu nặng nề cho mọi câu chuyện. Trong nhóm nhỏ, liên kết có thể nằm ngay trong backlog item: mô tả, AC, đường dẫn tới bài kiểm thử và kết quả pipeline. Với phần mềm có yêu cầu truy vết cao, cần cấu trúc và phê duyệt chi tiết hơn. **Mức độ truy vết nên tương xứng với độ phức tạp, rủi ro và nghĩa vụ của sản phẩm.**
+Avoid building a heavy requirements-management system for every story. In small teams, links sit right inside the backlog item: description, AC, test links, and pipeline results. Products with strict compliance need finer structure and approvals. **Traceability depth should match product complexity, risk, and obligations.**
 
-## 3. Từ yêu cầu mơ hồ đến backlog item có thể thảo luận
+## 3. From Ambiguous Request to Discussable Backlog Item
 
-### 3.1. Bắt đầu với vấn đề, không chốt giải pháp quá sớm
+### 3.1. Start with the Problem, Not Premature Solutions
 
-Một stakeholder nói “Thêm nút hình trái tim vào tất cả thẻ khóa học”. Nếu nhóm tiếp nhận nguyên văn, có thể làm đúng giao diện nhưng bỏ qua nhu cầu lưu trữ hoặc xem lại danh sách.
+A stakeholder says “Put a heart button on every course card.” Taking that literally may nail the icon while missing persistence or list viewing.
 
-Hãy hỏi:
+Ask:
 
-- Ai đang muốn sử dụng khả năng này? Người chưa đăng nhập hay học viên đã đăng ký?
-- Họ cần làm việc gì? Lưu để so sánh, tìm lại, mua sau hay chia sẻ?
-- Hiện tại họ gặp khó khăn ở bước nào? Có bằng chứng ban đầu không?
-- Phần mềm phải ghi nhớ dữ liệu trong một phiên hay giữa nhiều lần đăng nhập?
-- Dữ liệu đó có riêng tư với từng tài khoản không?
-- Có ràng buộc về thiết bị, khả năng truy cập, hiệu năng hoặc phạm vi phát hành không?
+- Who wants this capability? Unauthenticated visitors or enrolled learners?
+- What task are they trying to finish? Save to compare, revisit, buy later, or share?
+- Where do they struggle today? What initial evidence exists?
+- Must data persist across one session or multiple logins?
+- Is this data private per account?
+- Are there device, accessibility, performance, or release-scope constraints?
 
-Một yêu cầu dễ trao đổi hơn:
+A more discussable requirement:
 
-> **Là** học viên đã đăng nhập, **tôi muốn** lưu khóa học vào danh sách yêu thích và mở lại danh sách này sau, **để** tìm lại những khóa tôi quan tâm mà không cần tìm kiếm từ đầu.
+> **As a** logged-in learner, **I want** to save courses to a favorites list and reopen it later, **so that** I can revisit courses I care about without searching from scratch.
 
-User story giúp diễn đạt người dùng và mục đích; nó **không phải bản đặc tả đầy đủ**. Nội dung còn cần được làm rõ trong thảo luận với người có hiểu biết về nghiệp vụ, kỹ thuật, kiểm thử, vận hành và người dùng khi phù hợp.
+A user story states user and purpose; it **is not a full specification**. Details still need clarification with people knowledgeable in business, engineering, testing, operations, and users where relevant.
 
-### 3.2. Làm rõ phạm vi và giả định
+### 3.2. Clarifying Scope and Assumptions
 
-Trước khi viết AC, nhóm có thể thống nhất:
+Before writing AC, align on:
 
-| Vấn đề cần làm rõ | Quyết định minh họa |
+| Item to Clarify | Illustrative Decision |
 |---|---|
-| Đối tượng | Học viên đã xác thực |
-| Phạm vi đầu tiên | Lưu, xem lại và bỏ lưu khóa học; chưa hỗ trợ chia sẻ danh sách |
-| Ngữ cảnh sử dụng | Trang danh sách và chi tiết khóa học trên web được hỗ trợ |
-| Dữ liệu | Lựa chọn được lưu theo tài khoản và còn sau khi đăng nhập lại |
-| Chính sách khi khóa học bị ẩn/xóa | Cần thống nhất cách hiển thị hoặc loại khỏi danh sách |
-| Ràng buộc | Không để tài khoản khác xem danh sách; khả năng điều khiển bằng bàn phím |
-| Điều chưa quyết | Có cần đồng bộ thời gian thực giữa nhiều thiết bị ở bản đầu không? |
+| Target users | Authenticated learners |
+| First slice scope | Save, revisit, and unsave courses; list sharing excluded for now |
+| Usage context | Supported web course listing and detail pages |
+| Persistence | Saved per account and retained across logins |
+| Hidden/deleted course policy | Must align how removed courses display or clear from list |
+| Constraints | Never expose across accounts; keyboard-accessible controls |
+| Open decision | Is real-time multi-device sync required in v1? |
 
-Mục “điều chưa quyết” rất quan trọng: nếu một quyết định ảnh hưởng đáng kể đến triển khai hoặc kiểm thử, nhóm cần làm rõ trước khi khẳng định yêu cầu đã sẵn sàng. Các chi tiết ít rủi ro có thể được làm rõ trong quá trình phát triển.
+The “open decision” row matters: if an unresolved choice strongly impacts design or testing, settle it before declaring the requirement ready. Low-risk details can continue refining during build.
 
-### 3.3. Ghi nhận cả yêu cầu phi chức năng và ràng buộc
+### 3.3. Capturing Non-Functional Requirements and Constraints
 
-Yêu cầu không chỉ là nút, API hoặc trang. Chúng có thể bao gồm:
+Requirements cover more than buttons, APIs, and pages. They can include:
 
-- **Bảo mật và riêng tư:** dữ liệu yêu thích chỉ thuộc về tài khoản hợp lệ.
-- **Khả năng truy cập:** trạng thái “đã lưu/chưa lưu” có thể nhận biết và thao tác bằng bàn phím, trình đọc màn hình phù hợp.
-- **Hiệu năng:** thao tác phản hồi trong giới hạn đã thỏa thuận ở điều kiện tải, thiết bị và mạng được xác định.
-- **Khả dụng và độ tin cậy:** khi dịch vụ lưu dữ liệu lỗi, giao diện không được báo thành công giả.
-- **Tính tương thích:** hỗ trợ các thiết bị/trình duyệt đã công bố.
-- **Đúng đắn dữ liệu:** lưu lặp không tạo bản ghi trùng gây lỗi; bỏ lưu không tác động tài khoản khác.
+- **Security and privacy:** favorites belong strictly to the valid account.
+- **Accessibility:** “saved/unsaved” state is perceivable and operable via keyboard and assistive tech.
+- **Performance:** actions respond within agreed limits under defined load, devices, and networks.
+- **Availability and reliability:** when persistence fails, UI never shows fake success.
+- **Compatibility:** supports published target browsers and devices.
+- **Data integrity:** repeated saves create no broken duplicates; unsaving affects no other accounts.
 
-Những yêu cầu này có thể được thể hiện trong AC của item, trong DoD hoặc chính sách chung, tùy phạm vi. Điều cần tránh là **để yêu cầu quan trọng không được chủ động kiểm chứng ở đâu cả**.
+These can live in item AC, DoD, or shared policies depending on scope. What must be avoided is **leaving critical requirements unverified anywhere at all**.
 
-## 4. Viết tiêu chí chấp nhận có thể quan sát
+## 4. Writing Observable Acceptance Criteria
 
-Một tiêu chí chấp nhận tốt phải giúp các bên hiểu thế nào là “đúng” khi nhìn vào hành vi sản phẩm. Nó không cần mô tả mọi dòng mã hay ép buộc thiết kế kỹ thuật nội bộ.
+Good acceptance criteria tell everyone what “right” looks like in product behavior. They need not prescribe code lines or internal technical designs.
 
-### 4.1. Các đặc tính cần có
+### 4.1. Essential Characteristics
 
-| Đặc tính | Câu hỏi kiểm tra | Ví dụ |
+| Trait | Check Question | Example |
 |---|---|---|
-| **Rõ ràng** | Có từ mơ hồ như “nhanh”, “đẹp”, “ổn định” mà chưa định nghĩa không? | “Danh sách tải nhanh” cần điều kiện đo và ngưỡng phù hợp |
-| **Quan sát/kiểm tra được** | Có thể tạo tình huống và so sánh kết quả với mong đợi không? | Sau đăng nhập lại, khóa X đã lưu vẫn hiển thị |
-| **Gắn với nhu cầu** | Đạt tiêu chí có đóng góp vào năng lực người dùng cần không? | Lưu được khóa để mở lại |
-| **Có ranh giới** | Đã nêu đối tượng, trạng thái, dữ liệu và điều kiện quan trọng chưa? | Người dùng A không xem được danh sách của B |
-| **Bao gồm ngoại lệ có ý nghĩa** | Khi lỗi mạng, dữ liệu không hợp lệ hoặc trạng thái đặc biệt thì sao? | Lưu thất bại phải hiển thị trạng thái không thành công |
-| **Không áp đặt giải pháp không cần thiết** | Tiêu chí có đang bắt buộc framework, cấu trúc bảng hay vị trí pixel vô cớ? | Nêu hành vi lưu thay vì tên bảng database |
-| **Có khả năng bảo trì** | Khi nghiệp vụ đổi, có thể xác định tiêu chí và test nào bị ảnh hưởng không? | AC có ID ngắn, test/đường dẫn liên quan |
+| **Clear** | Are vague terms like “fast,” “clean,” “stable” left undefined? | “List loads fast” needs measurement setup and target |
+| **Observable / testable** | Can we set up a scenario and compare actual vs. expected? | After re-login, saved course X still appears |
+| **Tied to need** | Does passing advance the user capability? | Saving lets users reopen later |
+| **Bounded** | Are actors, states, data, and key preconditions specified? | User A cannot view User B’s list |
+| **Covers meaningful exceptions** | What happens on network errors, bad inputs, special states? | Save failure displays clear error status |
+| **Avoids needless solution lock-in** | Does it force arbitrary frameworks, DB schemas, or pixel offsets? | State save behavior rather than DB table names |
+| **Maintainable** | When rules shift, can affected criteria and tests be located? | Short AC IDs with linked tests |
 
-Một AC có thể chứa nhiều điều kiện liên quan, nhưng nếu một tiêu chí vừa nói về lưu dữ liệu, hiệu năng, thông báo lỗi và phân quyền thì khó xác định phần nào chưa đạt. Hãy tách những hành vi độc lập quan trọng mà vẫn giữ số lượng tiêu chí ở mức có thể hiểu.
+One AC can cover closely related conditions, yet bundling persistence, latency, error copy, and authorization into a single criterion makes pinpointing failures hard. Split distinct core behaviors while keeping total criteria manageable.
 
-### 4.2. Ví dụ AC cho một user story
+### 4.2. Example AC for a User Story
 
-**User story US-FAV-01:** Là học viên đã đăng nhập, tôi muốn lưu khóa học yêu thích để tìm lại khi cần.
+**User story US-FAV-01:** As a logged-in learner, I want to save favorite courses so I can revisit them when needed.
 
-| ID | Tiêu chí chấp nhận minh họa |
+| ID | Illustrative Acceptance Criterion |
 |---|---|
-| **AC-01** | Khi học viên lưu một khóa hợp lệ, trạng thái lưu hiển thị rõ và khóa xuất hiện trong danh sách yêu thích của chính tài khoản đó. |
-| **AC-02** | Sau khi đăng xuất và đăng nhập lại, những khóa đã lưu vẫn xuất hiện đúng trong danh sách của học viên. |
-| **AC-03** | Thao tác lưu lặp lại không tạo nhiều mục trùng cho cùng một khóa và tài khoản. |
-| **AC-04** | Khi bỏ lưu, khóa được loại khỏi danh sách yêu thích của tài khoản đó; khóa học gốc không bị xóa. |
-| **AC-05** | Tài khoản A không thể truy vấn hoặc sửa danh sách yêu thích của tài khoản B qua giao diện hay API liên quan. |
-| **AC-06** | Nếu lưu thất bại, giao diện không duy trì trạng thái “đã lưu” sai; người dùng nhận thông báo phù hợp và có thể thử lại an toàn. |
-| **AC-07** | Thao tác lưu/bỏ lưu và trạng thái tương ứng có thể sử dụng, nhận biết bằng bàn phím và công nghệ hỗ trợ theo tiêu chuẩn sản phẩm. |
+| **AC-01** | When a learner saves a valid course, saved status is clearly shown and the course appears in that account’s favorites list. |
+| **AC-02** | After logging out and back in, saved courses remain accurately listed for that learner. |
+| **AC-03** | Repeatedly saving the same course creates no duplicate entries for that course and account. |
+| **AC-04** | Unsaving removes the course from that account’s list without deleting the underlying course. |
+| **AC-05** | Account A cannot view or modify Account B’s favorites via UI or related APIs. |
+| **AC-06** | If saving fails, UI does not keep a false “saved” state; user gets an understandable notice and safe retry path. |
+| **AC-07** | Save/unsave actions and states are operable and perceivable by keyboard and assistive tech per product standards. |
 
-Các tiêu chí trên là **giả định để minh họa cách viết**. Một sản phẩm thực tế còn phải thống nhất chuyện khóa học bị xóa, danh sách không giới hạn hay có giới hạn, xử lý nhiều thiết bị, yêu cầu riêng tư và mức hỗ trợ trình duyệt.
+These criteria are **hypothetical writing examples**. Real products must also confirm deleted-course rules, list size limits, multi-device behavior, privacy rules, and browser support.
 
-### 4.3. Viết tình huống Given–When–Then
+### 4.3. Writing Given–When–Then Scenarios
 
-Với cách tiếp cận **Specification by Example/Behavior-Driven Development (BDD)**, người có hiểu biết về nghiệp vụ, lập trình viên và người kiểm thử có thể dùng ví dụ để thống nhất hành vi trước khi triển khai.
+With **Specification by Example / Behavior-Driven Development (BDD)**, domain experts, developers, and testers align on behavior using concrete examples before or during build.
 
 ~~~gherkin
-Feature: Luu khoa hoc yeu thich
+Feature: Save favorite courses
 
-  Scenario: Luu va xem lai sau khi dang nhap
-    Given hoc vien A da dang nhap
-    And khoa hoc X ton tai va duoc phep hien thi
-    When hoc vien A luu khoa hoc X
-    And hoc vien A dang xuat va dang nhap lai
-    Then khoa hoc X xuat hien trong danh sach yeu thich cua A
+  Scenario: Save and revisit after re-login
+    Given learner A is logged in
+    And course X exists and is visible
+    When learner A saves course X
+    And learner A logs out and logs back in
+    Then course X appears in A's favorites list
 
-  Scenario: Luu lap lai khong tao ban ghi trung
-    Given hoc vien A da luu khoa hoc X
-    When hoc vien A yeu cau luu khoa hoc X mot lan nua
-    Then danh sach yeu thich cua A chi co mot muc cho X
+  Scenario: Repeated save creates no duplicates
+    Given learner A has already saved course X
+    When learner A requests to save course X again
+    Then A's favorites list contains only one entry for X
 
-  Scenario: Hai tai khoan co du lieu rieng
-    Given hoc vien A da luu khoa hoc X
-    And hoc vien B la mot tai khoan khac
-    When hoc vien B xem danh sach yeu thich cua minh
-    Then khoa hoc X khong tu dong xuat hien do A da luu
-    And hoc vien B khong the thay doi ban ghi cua A
+  Scenario: Two accounts keep separate data
+    Given learner A has saved course X
+    And learner B is a different account
+    When learner B views their own favorites list
+    Then course X does not appear merely because A saved it
+    And learner B cannot alter A's saved records
 
-  Scenario: Luu that bai
-    Given hoc vien A dang xem khoa hoc X
-    And dich vu luu yeu thich tam thoi khong kha dung
-    When hoc vien A yeu cau luu khoa hoc X
-    Then giao dien khong xac nhan da luu thanh cong
-    And hoc vien A duoc thong bao phu hop
+  Scenario: Save fails
+    Given learner A is viewing course X
+    And the favorites storage service is temporarily unavailable
+    When learner A attempts to save course X
+    Then the UI does not confirm save success
+    And learner A receives an appropriate error message
 ~~~
 
-Ví dụ dùng nội dung không dấu cho dễ dùng ở môi trường có cấu hình mã hóa khác nhau; trong tài liệu nghiệp vụ vẫn có thể viết tiếng Việt có dấu. Các từ khóa Given/When/Then là cấu trúc để diễn đạt; **chỉ khi có mã hỗ trợ và thực sự chạy**, kịch bản mới trở thành bằng chứng kiểm thử tự động. Một đoạn Gherkin được viết đẹp chưa chứng minh sản phẩm hoạt động.
+Plain phrasing keeps scenarios readable across environments; teams can write in whatever language matches their domain docs. Given/When/Then keywords structure communication; **only when backed by executable test code and actually run** do scenarios become automated verification evidence. Clean Gherkin prose alone never proves working software.
 
-### 4.4. Đừng dùng AC để cố định mọi chi tiết giao diện
+### 4.4. Do Not Use AC to Freeze Every UI Detail
 
-Tiêu chí “nút trái tim màu đỏ, cách mép phải 12 pixel” có thể cần thiết nếu đó là yêu cầu thiết kế/nhận diện đã thống nhất; nhưng với mục tiêu “lưu để tìm lại”, các chi tiết ấy dễ bị thay đổi qua thử nghiệm khả năng sử dụng.
+A criterion like “red heart button 12px from the right edge” may fit if mandated by a locked brand spec; yet for “save to revisit,” visual layout often evolves during usability trials.
 
-Hãy phân biệt:
+Separate:
 
-- **Hành vi bắt buộc:** người dùng nhận biết được trạng thái lưu, lưu có hiệu lực sau đăng nhập lại.
-- **Quy tắc nghiệp vụ:** tài khoản không được xem dữ liệu của nhau.
-- **Quyết định thiết kế có thể thay đổi:** dùng trái tim, dấu trang hay nút “Lưu”.
+- **Mandatory behavior:** user sees save state clearly, saved items survive re-login.
+- **Business rules:** accounts cannot access each other’s data.
+- **Adjustable design choices:** heart icon, bookmark icon, or “Save” button.
 
-Việc tách này giúp đội thích ứng với phản hồi giao diện mà không gây hiểu nhầm là “thay đổi yêu cầu nghiệp vụ” mỗi khi đổi icon.
+Separating these lets teams adapt UI copy or icons on feedback without triggering false “business requirement changes.”
 
-## 5. Chuyển từ AC sang kế hoạch kiểm chứng và bằng chứng
+## 5. Moving from AC to Verification Plan and Evidence
 
-Nhóm cần trả lời hai câu hỏi riêng: **“Kiểm tra bằng cách nào?”** và **“Kết quả thực tế đã chứng minh điều gì?”**
+Teams must answer two separate questions: **“How will we verify it?”** and **“What did actual execution prove?”**
 
-### 5.1. Bảng nối yêu cầu, AC, phép kiểm tra, bằng chứng
+### 5.1. Linking Requirements, AC, Checks, and Evidence
 
-| Liên kết | Rủi ro/hành vi cần kiểm tra | Phép kiểm tra minh họa | Bằng chứng cần lưu |
+| Link | Behavior / Risk to Check | Illustrative Check | Evidence to Retain |
 |---|---|---|---|
-| **US-FAV-01 → AC-01** | Lưu thành công và nhìn thấy trạng thái | Kiểm tra luồng UI–API–data với tài khoản A và khóa X | Kết quả integration/E2E của build, trạng thái dữ liệu sau thao tác |
-| **US-FAV-01 → AC-02** | Dữ liệu tồn tại qua phiên đăng nhập | Đăng xuất, đăng nhập lại trên phiên mới, mở danh sách | Kết quả lần chạy, phiên bản và môi trường |
-| **US-FAV-01 → AC-03** | Lưu trùng | Gửi yêu cầu lặp lại hoặc bấm lưu nhiều lần theo điều kiện đã xác định | Kiểm tra số mục duy nhất, kết quả API và dữ liệu |
-| **US-FAV-01 → AC-04** | Bỏ lưu không xóa khóa gốc | Bỏ lưu, mở lại danh sách và kiểm tra khóa học gốc | Kết quả kiểm thử và trạng thái hệ thống |
-| **US-FAV-01 → AC-05** | Truy cập trái quyền | Dùng tài khoản B yêu cầu dữ liệu/điều chỉnh bản ghi của A | Kiểm thử phân quyền âm tính và phản hồi bị từ chối theo chính sách |
-| **US-FAV-01 → AC-06** | Lỗi dịch vụ dẫn tới xác nhận sai | Mô phỏng thất bại có kiểm soát ở dịch vụ lưu | Dấu vết tình huống, trạng thái UI, kết quả lỗi và khả năng thử lại |
-| **US-FAV-01 → AC-07** | Không thao tác/nhận biết được bằng công nghệ hỗ trợ | Kiểm tra bàn phím, tên/trạng thái điều khiển, công nghệ hỗ trợ được hỗ trợ | Báo cáo kiểm tra accessibility, trường hợp chưa đạt và môi trường |
+| **US-FAV-01 → AC-01** | Saves and updates UI state | Check UI–API–data flow with account A and course X | Integration/E2E run output for build, post-action data state |
+| **US-FAV-01 → AC-02** | Persists across login sessions | Log out, log in on fresh session, open list | Run output, build version, environment |
+| **US-FAV-01 → AC-03** | Duplicate saves | Resubmit or click save repeatedly under defined conditions | Unique record count check, API and DB state |
+| **US-FAV-01 → AC-04** | Unsave preserves catalog course | Unsave, reopen list, verify underlying course stays intact | Test output and system state |
+| **US-FAV-01 → AC-05** | Unauthorized access | Use account B to query/alter A’s records | Negative authorization tests and policy-aligned denial responses |
+| **US-FAV-01 → AC-06** | Service error causes fake success | Controlled fault injection on storage service | Scenario trace, UI state, error output, retry check |
+| **US-FAV-01 → AC-07** | Keyboard/assistive-tech barrier | Check focus order, accessible names/states, supported screen readers | Accessibility audit notes, unresolved failures, test environment |
 
-Bảng không quy định phải viết **một test cho đúng một AC**. Một kiểm thử đầu-cuối có thể cung cấp bằng chứng cho nhiều AC; một AC rủi ro cao có thể cần nhiều phép kiểm tra ở những lớp khác nhau. Việc gắn ID chỉ giúp tra ngược yêu cầu; không cần tạo hàng trăm ID nếu bảng đơn giản hơn vẫn đủ rõ.
+This table does not dictate a **one-test-per-AC** rule. One E2E check can yield evidence for multiple ACs; one high-risk AC may demand multiple checks across layers. Short IDs aid traceability; avoid minting hundreds of IDs when a simpler table stays clear.
 
-### 5.2. Dùng bằng chứng đúng mức rủi ro
+### 5.2. Matching Evidence Depth to Risk
 
-| Hình thức kiểm chứng | Mạnh ở loại câu hỏi nào? | Giới hạn thường gặp |
+| Verification Form | Strongest For What Questions? | Common Limitations |
 |---|---|---|
-| **Unit test** | Quy tắc xử lý, tính toán, trường hợp biên trong phạm vi nhỏ | Không chứng minh luồng tích hợp hoặc trải nghiệm người dùng |
-| **Contract/API test** | Định dạng request/response, quyền truy cập, lỗi được trả đúng ở giao diện dịch vụ | Có thể không kiểm tra được hành vi trong UI hoặc phụ thuộc chạy thực |
-| **Integration test** | Thành phần kết nối với dữ liệu, dịch vụ khác theo tình huống cụ thể | Môi trường thử có thể khác điều kiện vận hành |
-| **End-to-end test** | Luồng sử dụng đi qua nhiều thành phần, từ đầu vào đến kết quả | Thường tốn bảo trì và dễ nhiễu nếu dựng môi trường kém ổn định |
-| **Kiểm tra khám phá/thủ công** | Tương tác chưa dự đoán, thông báo khó hiểu, vấn đề trải nghiệm và lỗi giao diện | Phụ thuộc cách thực hiện, nên ghi lại bước và kết quả khi rủi ro cao |
-| **Accessibility review** | Khả năng điều khiển, nhận biết trạng thái, trải nghiệm với công nghệ hỗ trợ | Công cụ tự động không bao phủ mọi vấn đề sử dụng |
-| **Performance/security checks** | Giới hạn tải, truy cập sai quyền, các yêu cầu an toàn quan trọng | Cần mô hình rủi ro và điều kiện thử có ý nghĩa |
-| **Quan sát sử dụng thực tế** | Người dùng có hoàn thành việc cần làm và gặp trở ngại nào? | Xác nhận giá trị sử dụng, không thay thế tất cả kiểm thử kỹ thuật |
+| **Unit tests** | Business logic, calculations, local edge cases | Does not prove integration flows or UX |
+| **Contract / API tests** | Request/response shapes, auth checks, proper error codes | Misses UI behavior and live downstream quirks |
+| **Integration tests** | Components wired to real DB or partner services in specific scenarios | Test environments can diverge from production conditions |
+| **End-to-end tests** | Multi-component user journeys from input to outcome | Costly to maintain and prone to flakiness on unstable envs |
+| **Exploratory / manual checks** | Unanticipated interactions, confusing copy, UX/visual bugs | Execution-dependent; log steps and results when risk is high |
+| **Accessibility reviews** | Keyboard control, state announcements, assistive-tech flow | Automated scanners miss many real usability barriers |
+| **Performance / security checks** | Load limits, authorization bypasses, critical safety rules | Needs realistic threat models and meaningful test loads |
+| **Live usage observation** | Do users finish tasks smoothly and where do they snag? | Validates user value; never replaces technical verification |
 
-Không nhất thiết chạy mọi loại test cho mọi story. Chọn **chiến lược dựa trên rủi ro**: điều gì nếu sai sẽ ảnh hưởng lớn, ở lớp nào có thể phát hiện sớm và bằng chứng nào đủ đáng tin cho quyết định.
+Not every story needs every test type. Pick a **risk-based strategy**: what breaks worst if wrong, which layer catches it earliest, and what evidence gives enough confidence to decide.
 
-### 5.3. Một kết quả kiểm chứng đáng tin gồm gì?
+### 5.3. What Makes Verification Evidence Trustworthy?
 
-Khi cần truy vết sau phát hành, chỉ có dòng “PASS” trong bảng tính thường chưa đủ. Một bản ghi kiểm chứng nên cho biết:
+When auditability matters post-release, a bare “PASS” cell in a spreadsheet falls short. A solid verification record states:
 
-1. **Tiêu chí hoặc rủi ro được kiểm tra:** ID AC, mô tả hoặc đường dẫn liên quan.
-2. **Phiên bản được kiểm tra:** commit, build, gói triển khai hoặc phiên bản API; không cần mọi mục đều hiện trong báo cáo tổng hợp nếu có đường dẫn truy ngược.
-3. **Môi trường và điều kiện:** local, staging, production có kiểm soát; cấu hình, loại thiết bị hoặc phụ thuộc giả lập/được dùng thật.
-4. **Dữ liệu và các bước trọng yếu:** đủ để tái hiện, nhưng tránh lưu thông tin nhạy cảm của người dùng.
-5. **Mong đợi so với quan sát:** kết quả thực tế, số đo nếu phù hợp, pass/fail/skipped và lý do.
-6. **Thời điểm và người/hệ thống thực hiện:** khi nào chạy, pipeline nào hoặc ai kiểm tra.
-7. **Giới hạn và vấn đề còn mở:** trường hợp chưa kiểm tra, test không ổn định, lỗi được ghi nhận hoặc ngoại lệ được phê duyệt đúng thẩm quyền.
+1. **Criterion or risk checked:** AC ID, description, or link.
+2. **Build/version tested:** commit hash, build number, artifact, or API version; summary reports can link back rather than repeating everything.
+3. **Environment and setup:** local, staging, controlled production; config, device type, mocked vs. live dependencies.
+4. **Key data and steps:** enough to reproduce, without storing real sensitive user data.
+5. **Expected vs. observed:** actual result, measurements where relevant, pass/fail/skipped with reason.
+6. **Timestamp and executor:** when it ran, which CI job or person checked it.
+7. **Limitations and open issues:** uncovered cases, flaky tests, logged bugs, or duly approved exceptions.
 
-Ví dụ ghi nhận ngắn (dữ liệu minh họa):
+Short illustrative record (hypothetical data):
 
 ~~~text
 Backlog item: US-FAV-01
-Acceptance criterion: AC-02 (giu danh sach sau dang nhap lai)
+Acceptance criterion: AC-02 (persist list across re-login)
 Test case: E2E-FAV-RELOGIN
-Build: 4f9c2a1 (vi du)
-Environment: staging, database duoc khoi tao test rieng
-Data: learner-test-A, course-X, khong dung du lieu nguoi dung that
-Expected: X van xuat hien trong danh sach sau khi dang nhap lai
-Observed: X xuat hien dung mot lan, thuoc tai khoan A
+Build: 4f9c2a1 (example)
+Environment: staging, isolated seeded test DB
+Data: learner-test-A, course-X, no real user data
+Expected: X still appears in list after re-login
+Observed: X appears once under account A
 Result: PASS
-Executed by: CI job / run minh hoa 1842
-Limitations: chua kiem tra dong bo thoi gian thuc hai thiet bi
-Evidence: duong dan den ket qua run, log da an du lieu nhay cam
+Executed by: CI job / illustrative run 1842
+Limitations: real-time two-device sync not yet tested
+Evidence: link to run artifact, logs with sensitive fields masked
 ~~~
 
-Đây là **mẫu minh họa**, không phải log của một hệ thống đã chạy thật. Khi áp dụng, dùng đường dẫn đến bằng chứng thực tế, không điền “PASS” dựa trên dự đoán.
+This is an **illustrative template**, not a log from a live run. Always point to actual verifiable evidence—never type “PASS” on assumption.
 
-### 5.4. Test “xanh” nhưng vẫn chưa đủ bằng chứng
+### 5.4. When a “Green” Test Still Lacks Sufficient Evidence
 
-Một số tình huống điển hình:
+Classic failure modes:
 
-- **Mock quá nhiều:** test xác nhận gọi hàm lưu thành công, nhưng chưa chạy qua database thật của môi trường tích hợp.
-- **Không kiểm tra kết quả quan sát được:** API trả HTTP 200 nhưng dữ liệu không tồn tại khi đăng nhập lại.
-- **Chỉ kiểm tra happy path:** chưa xét lưu lặp, lỗi mạng, quyền truy cập và dữ liệu xấu.
-- **Môi trường không đại diện:** bản demo dùng tài khoản có quyền đặc biệt hoặc dữ liệu dựng sẵn không giống hành vi thực.
-- **Test bị bỏ qua hoặc không ổn định:** pipeline báo tổng thể “green” trong khi phép kiểm chứng quan trọng bị skip, quarantine hoặc thất bại ngẫu nhiên.
-- **Bằng chứng cũ:** test pass ở commit trước nhưng chức năng hoặc phụ thuộc đã đổi.
-- **Thiếu kết quả sử dụng:** mọi AC đều pass nhưng người dùng không biết tìm danh sách yêu thích ở đâu.
+- **Over-mocking:** tests verify a save function was called, never touching a real database in an integration environment.
+- **Not checking observable outcome:** API returns HTTP 200 while data vanishes upon re-login.
+- **Happy-path-only coverage:** skips duplicate saves, network failures, authorization, and bad data.
+- **Unrepresentative environment:** demo ran on a superuser account or pre-baked data unlike real usage.
+- **Skipped or flaky checks:** pipeline reports overall “green” while critical checks are skipped, quarantined, or flapping.
+- **Stale evidence:** tests passed on an older commit before code or dependencies changed.
+- **Missing usage outcome:** all ACs pass yet learners cannot locate the favorites list in the menu.
 
-Vì vậy, thay vì hỏi đơn giản “bao nhiêu test pass?”, hãy hỏi **“Các AC và rủi ro quan trọng có được kiểm tra bằng chứng phù hợp ở đúng phiên bản và điều kiện chưa?”**
+Instead of merely asking “how many tests passed?”, ask **“Are key ACs and risks backed by appropriate evidence on the target version and conditions?”**
 
-## 6. Ba góc nhìn giúp làm rõ yêu cầu trước khi viết code
+## 6. Three Perspectives Clarify Requirements Before Coding
 
-Một cuộc thảo luận ngắn giữa người hiểu nghiệp vụ, người xây dựng và người kiểm chứng thường phát hiện nhiều hiểu nhầm trước khi chúng trở thành lỗi.
+A quick discussion among people representing business, development, and testing routinely catches misunderstandings before they become defects.
 
-Trong cộng đồng Agile, cách làm này thường được gọi là **Three Amigos** (ba góc nhìn), nhưng không bắt buộc đúng ba người hoặc ba chức danh:
+Often called **Three Amigos**, it emphasizes three perspectives rather than forcing strictly three people or titles:
 
-| Góc nhìn | Câu hỏi đóng góp |
+| Perspective | Contributing Questions |
 |---|---|
-| **Nghiệp vụ/sản phẩm** | Người dùng cần gì, vì sao, quy tắc và ngoại lệ nào quan trọng, mức nào là đủ để có giá trị? |
-| **Phát triển/kỹ thuật** | Hành vi có khả thi, phụ thuộc nào ảnh hưởng, dữ liệu và rủi ro kỹ thuật nào cần làm rõ? |
-| **Kiểm thử/chất lượng** | Làm thế nào biết đúng/sai, tình huống biên nào dễ bỏ sót, bằng chứng nào có thể lặp lại? |
+| **Business / Product** | What do users need, why, which rules and exceptions matter, and what minimum creates value? |
+| **Development / Engineering** | Is it feasible, which dependencies apply, and which data or technical risks need clarity? |
+| **Testing / Quality** | How do we tell right from wrong, which edge cases get missed, and what repeatable evidence works? |
 
-Với yêu cầu có rủi ro cao, nên mời thêm chuyên gia bảo mật, accessibility, vận hành, pháp lý hoặc người dùng phù hợp. Họ giúp phát hiện các điều kiện mà nhóm chức năng có thể không nhìn thấy.
+For high-risk requirements, invite security, accessibility, operations, legal, or user specialists. They spot conditions core feature teams might overlook.
 
-### 6.1. Một cuộc trao đổi minh họa
+### 6.1. Sample Conversation
 
-> **Sản phẩm:** “Người dùng đã lưu khóa thì phải tìm lại được sau vài ngày.”
+> **Product:** “Once a user saves a course, they must find it again days later.”
 >
-> **Phát triển:** “Chúng ta lưu ở tài khoản hay trình duyệt? Người dùng đăng nhập nhiều thiết bị thì sao?”
+> **Engineering:** “Do we save per account or browser? What if they log in across devices?”
 >
-> **Kiểm thử:** “Nếu lưu thất bại mà giao diện đổi màu thì sao? Tài khoản B có thể xem khóa của A không?”
+> **Testing:** “What if saving fails after the icon changes color? Can Account B read Account A’s favorites?”
 >
-> **Sản phẩm:** “Lưu theo tài khoản là bắt buộc. Phiên bản đầu chưa cần đồng bộ tức thời, nhưng sau đăng nhập mới phải có dữ liệu đã lưu.”
+> **Product:** “Per-account storage is mandatory. Real-time cross-device sync can wait for later, but re-logging in must retain saved data.”
 >
-> **Cả nhóm:** “Viết AC cho lưu qua phiên, lỗi, trùng và phân quyền. Kiểm chứng lớp tích hợp và luồng đầu-cuối trước khi gọi Done.”
+> **All:** “Let’s write AC for session persistence, failures, duplicates, and authorization. Verify integration and end-to-end flows before calling Done.”
 
-Sau cuộc họp, nhóm có **ít bất định hơn** và một cách hiểu chung. Thời gian trao đổi ngắn có thể giúp tiết kiệm nhiều vòng sửa lỗi do mỗi người tự giả định khác nhau.
+Afterward, the team carries **far less ambiguity** and shared clarity. A brief chat avoids multiple bug-fix loops caused by silent conflicting assumptions.
 
-### 6.2. Ví dụ giúp phát hiện quy tắc còn thiếu
+### 6.2. Examples Expose Missing Rules
 
-Nói “người dùng có thể bỏ lưu” chưa trả lời:
+Saying “users can unsave” leaves open:
 
-- Bỏ lưu hai lần liên tiếp thì trạng thái nào được trả về?
-- Có được bỏ lưu một khóa đã bị xóa khỏi danh mục?
-- Nếu nhiều tab cùng thay đổi danh sách, sản phẩm xử lý trạng thái khác nhau thế nào?
-- Nếu đang mất mạng, giao diện hiển thị rõ điều gì?
-- Có bao nhiêu khóa tối đa? Nếu chưa có giới hạn, hệ thống có cần cân nhắc hiệu năng không?
+- If unsaved twice in a row, what status returns?
+- Can users unsave a course deleted from the catalog?
+- If two tabs edit the list simultaneously, how are state conflicts resolved?
+- When offline, what does the UI display?
+- Is there a cap on saved courses? If uncapped, are performance implications handled?
 
-Không phải câu hỏi nào cũng cần trở thành AC của lát cắt đầu tiên. Hãy **ưu tiên các quy tắc ảnh hưởng đến hành vi, an toàn và khả năng kiểm chứng**, rồi ghi các quyết định còn mở để được xem xét ở đúng thời điểm.
+Not every question belongs in slice one’s AC. **Prioritize rules affecting behavior, safety, and verifiability**, and record open questions to revisit at the right time.
 
-## 7. Kiểm chứng yêu cầu phi chức năng bằng bằng chứng đo được
+## 7. Verifying Non-Functional Requirements with Measurable Evidence
 
-Các yêu cầu “dễ dùng”, “nhanh”, “an toàn” thường tạo cảm giác mọi người hiểu giống nhau, nhưng khó xác nhận nếu không có điều kiện rõ.
+Phrases like “easy to use,” “fast,” and “secure” create an illusion of alignment yet resist confirmation without clear test conditions.
 
-### 7.1. Hiệu năng: phải có ngữ cảnh đo
+### 7.1. Performance: Must Have Measurement Context
 
-Yêu cầu mơ hồ: “Danh sách yêu thích phải tải rất nhanh”.
+Vague requirement: “The favorites list must load very fast.”
 
-Một phát biểu có thể kiểm tra hơn:
+More testable phrasing:
 
-> Ở cấu hình và bộ dữ liệu thử nghiệm đã thống nhất, trong điều kiện tải mô phỏng mức sử dụng mục tiêu, thời gian phản hồi API danh sách yêu thích ở phân vị thứ 95 (p95) không vượt quá ngưỡng được đội và stakeholders chấp thuận.
+> Under agreed test configuration, dataset, and load simulating target usage, 95th-percentile (p95) response time for the favorites list API stays within the threshold approved by the team and stakeholders.
 
-Để biến thành AC/bằng chứng thực tế, còn cần **con số ngưỡng**, **cách đo**, **điểm bắt đầu/kết thúc**, **tải đồng thời**, **bộ dữ liệu** và **hệ thống thử**. Không tự chọn một ngưỡng chung cho mọi sản phẩm rồi coi là chuẩn ngành.
+To turn this into runnable AC/evidence, specify **numeric target**, **measurement method**, **start/stop boundaries**, **concurrency**, **dataset**, and **test system**. Never copy a generic number across products and call it an industry rule.
 
-### 7.2. Bảo mật: phải thử hành vi trái quyền
+### 7.2. Security: Must Test Unauthorized Paths
 
-Yêu cầu mơ hồ: “Dữ liệu của người dùng phải an toàn”.
+Vague requirement: “User data must be secure.”
 
-Ví dụ tiêu chí và phép kiểm chứng:
+Illustrative criteria and checks:
 
-- Người dùng không được đọc/sửa mục yêu thích của tài khoản khác thông qua API.
-- Kiểm thử đăng nhập dưới hai tài khoản với dữ liệu khác nhau; thử truy cập tài nguyên không thuộc quyền theo chính sách.
-- Ghi rõ phản hồi, trạng thái lưu và dấu vết thích hợp, tránh chứa token, mật khẩu hoặc dữ liệu cá nhân không cần thiết trong báo cáo.
+- Users cannot read or alter another account’s favorites via API.
+- Test using two logged-in accounts with distinct data; attempt unauthorized resource access per policy.
+- Record responses, stored state, and audit logs cleanly without exposing tokens, passwords, or unneeded personal details in reports.
 
-Một vài phép thử phân quyền đạt **không đồng nghĩa toàn bộ sản phẩm đã an toàn**. Mức kiểm chứng cần xuất phát từ mô hình đe dọa và chính sách bảo mật thực tế.
+Passing a few authorization checks **does not prove full system security**. Verification depth must reflect actual threat models and security policies.
 
-### 7.3. Khả năng truy cập: cần quan sát được
+### 7.3. Accessibility: Must Be Observable
 
-Yêu cầu mơ hồ: “Hỗ trợ người khuyết tật”.
+Vague requirement: “Support users with disabilities.”
 
-Có thể làm rõ:
+Clarified:
 
-- Người dùng bàn phím có thể di chuyển tới nút lưu, kích hoạt và bỏ lưu mà không bị mắc kẹt.
-- Thành phần điều khiển có tên và trạng thái đủ để công nghệ hỗ trợ nhận biết, ví dụ “Đã lưu vào yêu thích” và “Chưa lưu”.
-- Có thông báo có thể nhận biết khi lưu thất bại.
-- Nhóm kiểm chứng với tiêu chuẩn khả năng truy cập mà sản phẩm cam kết, trong thiết bị/trình duyệt/công nghệ hỗ trợ phù hợp.
+- Keyboard users can tab to the save control, trigger save, and unsave without focus traps.
+- Controls expose accessible names and states for assistive tech, e.g., “Saved to favorites” vs. “Not saved.”
+- Perceivable announcements trigger when saving fails.
+- Verify against the product’s committed accessibility standard on supported browsers, devices, and assistive tech.
 
-Một công cụ quét accessibility tự động có thể phát hiện một phần lỗi, nhưng **không thay thế** toàn bộ kiểm tra thao tác thực tế.
+Automated accessibility scanners catch a subset of issues, yet **never replace** real keyboard and assistive-tech testing.
 
-### 7.4. Chất lượng dữ liệu và vận hành
+### 7.4. Data Quality and Operability
 
-Với hệ thống có thao tác lưu, sao chép hoặc đồng bộ, cần xem:
+For save, copy, or sync actions, inspect:
 
-- Có ghi trùng hay mất dữ liệu khi người dùng thử lại không?
-- Tính nhất quán giữa những lần đọc/ghi có phù hợp chính sách không?
-- Khi dịch vụ phụ thuộc lỗi, hệ thống hiển thị trạng thái trung thực hay xác nhận thành công giả?
-- Có khả năng quan sát lỗi và hỗ trợ xử lý sự cố mà không làm lộ dữ liệu nhạy cảm không?
+- Do retries cause duplicates or data loss?
+- Does read/write consistency match policy?
+- When dependent services fail, does the UI report truth rather than fake success?
+- Can errors be observed and triaged without leaking sensitive data?
 
-Những tiêu chí này phục vụ một kết quả người dùng đơn giản: họ **tin được vào những gì sản phẩm hiển thị**.
+These criteria serve one straightforward user outcome: users **can trust what the product shows them**.
 
-## 8. Bằng chứng từ TDD, BDD và kiểm thử liên tục
+## 8. Evidence from TDD, BDD, and Continuous Testing
 
-Những thực hành gắn với **Extreme Programming (XP)** giúp kiểm tra yêu cầu sớm, nhưng cần hiểu đúng vai trò từng kỹ thuật.
+Practices linked to **Extreme Programming (XP)** verify requirements early, provided each technique’s role stays clear.
 
-### 8.1. TDD kiểm tra logic theo vòng ngắn
+### 8.1. TDD Tests Logic in Tight Loops
 
-Trong Test-Driven Development (TDD), nhà phát triển thường đi theo nhịp **Red → Green → Refactor**: viết kiểm thử cho một hành vi nhỏ chưa có, làm cho test đạt, rồi cải thiện cấu trúc mà vẫn giữ hành vi.
+In Test-Driven Development (TDD), developers follow **Red → Green → Refactor**: write a failing test for a small unbuilt behavior, make it pass, then improve structure while preserving behavior.
 
-Ví dụ logic “không thêm trùng cùng khóa cho một tài khoản” có thể được kiểm tra trước khi viết đầy đủ chức năng. Kiểm thử hỗ trợ phát hiện hồi quy khi code thay đổi.
+For example, “never add duplicate entries for the same course and account” can be verified before building the full UI. Tests guard against regressions during later edits.
 
-Tuy nhiên, unit test đạt không chứng minh:
+However, passing unit tests do not prove:
 
-- Dữ liệu được lưu đúng qua database hoặc session thực.
-- API có kiểm soát quyền truy cập đúng.
-- Người dùng nhìn thấy trạng thái đúng trên UI.
-- Tính năng giải quyết được nhu cầu tìm lại khóa học.
+- Persistence works across real databases or sessions.
+- API enforces authorization properly.
+- UI renders accurate state to users.
+- The feature solves users’ course-discovery needs.
 
-Do đó, TDD là một cách tạo **bằng chứng kỹ thuật ở phạm vi phù hợp**, cần kết hợp kiểm tra tích hợp và người dùng khi rủi ro yêu cầu.
+TDD supplies **technical evidence at an appropriate layer**, complementing integration and user testing where risk warrants.
 
-### 8.2. BDD giúp cùng hiểu hành vi nghiệp vụ
+### 8.2. BDD Aligns Understanding of Business Behavior
 
-BDD/Specification by Example tập trung trao đổi các ví dụ cụ thể của hành vi mong đợi trước hoặc trong quá trình phát triển. Những ví dụ này có thể trở thành các kiểm thử tự động khi có công cụ và mã thực thi, nhưng giá trị cốt lõi là **thu hẹp khoảng cách hiểu giữa các vai trò**.
+BDD / Specification by Example centers on discussing concrete behavioral examples before or during development. Those examples can become automated checks when wired with test code, though core value lies in **closing understanding gaps across roles**.
 
-Một công cụ có thể thực thi Gherkin sai với ý định nghiệp vụ nếu các bước được mã hóa không đúng. Vì vậy phải kiểm tra cả **đặc tả**, **bước chạy** và **kết quả sản phẩm**; không tin vào tên kịch bản như “should be secure” mà thiếu phép kiểm tra liên quan.
+Automated Gherkin can still misrepresent business intent if step implementations are flawed. Inspect **specifications**, **step code**, and **product outcomes** together—never trust a scenario named “should be secure” without checking what the underlying code actually tests.
 
-### 8.3. Tích hợp liên tục và bằng chứng mới theo từng phiên bản
+### 8.3. Continuous Integration and Fresh Build Evidence
 
-Khi mã được tích hợp thường xuyên, pipeline có thể chạy các kiểm thử liên quan ở từng thay đổi, giúp nhận phản hồi sớm hơn việc đợi cuối Sprint. Một báo cáo CI có thể cho thấy:
+When code integrates frequently, CI pipelines run relevant checks on every change, giving far faster feedback than waiting until Sprint end. A CI report can show:
 
-- Build/commit nào được kiểm tra.
-- Các bài test liên quan AC nào đã chạy và kết quả.
-- Những test nào bị bỏ qua hoặc không ổn định.
-- Những kiểm tra chất lượng, phân tích tĩnh hay bảo mật phù hợp đã được thực hiện.
+- Which build/commit ran.
+- Which AC-linked tests executed and their outcomes.
+- Which tests were skipped or flaky.
+- Which quality, static analysis, or security checks ran.
 
-Các thông tin này mạnh hơn lời khẳng định “đã test rồi”. Nhưng kiểm thử tự động vẫn cần được cập nhật theo yêu cầu và đánh giá mức bao phủ thực chất. **Một đường pipeline xanh không miễn trừ trách nhiệm kiểm tra hành vi và rủi ro ngoài phạm vi pipeline**.
+This beats claiming “we tested it.” Still, automated suites must stay updated with requirement shifts and reviewed for meaningful coverage. **A green pipeline never absolves teams from verifying behaviors and risks outside the pipeline.**
 
-## 9. Tình huống xuyên suốt: từ yêu cầu đến bằng chứng kiểm chứng
+## 9. End-to-End Scenario: From Requirement to Verification Evidence
 
-> **Tình huống và mọi số liệu bên dưới đều là giả định phục vụ học tập**, không phải kết quả đo của một sản phẩm thực tế hoặc chuẩn dùng chung.
+> **The scenario and all numbers below are hypothetical for learning**, not measurements from a real product or universal benchmarks.
 
-Một nền tảng học trực tuyến nhận phản hồi: học viên phải tìm lại khóa học đang quan tâm mỗi khi quay lại. Stakeholder đề nghị bổ sung nút “Lưu”.
+An online learning platform receives feedback: learners keep re-searching for courses they want each time they return. A stakeholder proposes adding a “Save” button.
 
-### 9.1. Bước 1 — Làm rõ kết quả muốn tạo
+### 9.1. Step 1 — Clarify Desired Outcomes
 
-Đội thống nhất vấn đề: học viên đã đăng nhập muốn đánh dấu và quay lại các khóa học quan tâm, tránh tìm lại qua danh sách lớn.
+The team aligns on the problem: logged-in learners want to bookmark and revisit courses of interest without scrolling large catalogs repeatedly.
 
-- **Outcome mong muốn:** người học tìm lại khóa đã đánh dấu thuận lợi hơn.
-- **Đầu ra dự kiến:** khả năng lưu, xem và bỏ lưu yêu thích.
-- **Giới hạn:** bản đầu hỗ trợ web và tài khoản đăng nhập; chưa bao gồm chia sẻ danh sách.
-- **Ràng buộc:** không lộ dữ liệu giữa tài khoản; trạng thái phải trung thực khi hệ thống lỗi.
-- **Điều cần kiểm chứng sau phát hành:** thời gian tìm lại khóa và phản hồi người học, không chỉ số lần bấm lưu.
+- **Desired outcome:** learners relocate bookmarked courses more smoothly.
+- **Expected output:** save, view, and unsave favorites.
+- **Boundaries:** v1 supports web and logged-in accounts; sharing lists excluded.
+- **Constraints:** strict account isolation; honest status on failures.
+- **Post-release check:** time to reopen saved courses and learner feedback, not just save-button clicks.
 
-### 9.2. Bước 2 — Chia nhỏ để có một lát cắt chạy xuyên suốt
+### 9.2. Step 2 — Slice Thinly for End-to-End Execution
 
-Thay vì tạo ba ticket lớn “frontend”, “backend”, “database” rồi kết luận từng bộ phận xong, nhóm ưu tiên một lát cắt nhỏ:
+Instead of opening three siloed tickets (“frontend,” “backend,” “database”) and declaring parts done separately, the team picks a thin slice:
 
-> Học viên A có thể lưu một khóa hợp lệ, thấy nó trong danh sách cá nhân và xem lại sau khi đăng nhập lần khác.
+> Learner A saves a valid course, sees it in their personal list, and finds it again after logging back in later.
 
-Lát cắt này có thể cần thay đổi UI, API, lưu trữ và kiểm thử nhưng tạo ra một **hành vi sử dụng được**. Các trường hợp nâng cao như gợi ý khóa tương tự hoặc đồng bộ tức thời đa thiết bị có thể nằm trong backlog để được ưu tiên sau.
+This slice touches UI, API, storage, and tests while delivering **usable behavior**. Advanced enhancements like course recommendations or instant multi-device sync wait in the backlog for prioritization.
 
-### 9.3. Bước 3 — Thống nhất AC và phương án kiểm chứng
+### 9.3. Step 3 — Align AC and Verification Plan
 
-Ba góc nhìn thảo luận và quyết định những tiêu chí quan trọng trước tiên: lưu thành công, tồn tại qua phiên, không trùng, không lộ dữ liệu, hiển thị lỗi. Các yếu tố còn tranh luận được ghi lại rõ.
+Three perspectives discuss and prioritize essential criteria: save success, cross-session persistence, no duplicates, strict isolation, error display. Open debates get logged clearly.
 
-Nhóm chọn lớp kiểm chứng:
+The team chooses verification layers:
 
-| AC | Kiểm tra trước và trong phát triển | Kiểm tra tích hợp/trước phát hành | Kiểm tra sau khi đưa vào sử dụng |
+| AC | Pre- & Mid-Development Checks | Integration / Pre-Release Checks | Post-Release Usage Checks |
 |---|---|---|---|
-| AC-01 | Logic ghi nhận, phản hồi API | UI–API–database với tài khoản thử | Người dùng có nhận biết trạng thái lưu không? |
-| AC-02 | Quy tắc truy xuất theo tài khoản | Đăng xuất/đăng nhập lại trên phiên mới | Tỷ lệ quay lại danh sách, vấn đề phát sinh |
-| AC-03 | Logic không tạo trùng | Yêu cầu lặp liên tiếp qua API và trạng thái dữ liệu | Theo dõi lỗi trùng có phát sinh không |
-| AC-05 | Luật phân quyền | Thử truy cập và sửa dữ liệu của tài khoản khác | Theo dõi cảnh báo liên quan theo chính sách |
-| AC-06 | Logic lỗi và thử lại | Mô phỏng dịch vụ lưu không khả dụng | Phản hồi người dùng khi lưu thất bại |
+| AC-01 | Persistence logic, API response | UI–API–DB flow with test account | Do users notice saved state? |
+| AC-02 | Account-scoped lookup rules | Log out/in across fresh session | List revisit rate, reported issues |
+| AC-03 | Deduplication logic | Rapid repeat API calls & DB count | Monitor duplicate errors |
+| AC-05 | Authorization rules | Cross-account read/write attempts | Policy-aligned security alerts |
+| AC-06 | Error & retry logic | Simulated storage service outage | User feedback on save errors |
 
-Đội không cần đợi mọi tính năng mở rộng hoàn thành mới kiểm chứng được những hành vi cơ bản. Nhưng nếu AC trọng yếu của lát cắt đầu chưa đạt, không nên gọi nó là hoàn tất.
+The team does not need to wait for every future enhancement before verifying basics. Yet if core ACs of slice one fail, never call it complete.
 
-### 9.4. Bước 4 — Thu bằng chứng và phát hiện lỗi thật
+### 9.4. Step 4 — Collect Evidence and Catch Real Defects
 
-Giả sử ở lần chạy đầu, các phép kiểm tra cho kết quả minh họa:
+Suppose the first test pass yields illustrative findings:
 
-| AC | Kết quả quan sát | Kết luận | Hành động |
+| AC | Observed Outcome | Conclusion | Action |
 |---|---|---|---|
-| AC-01 | Lưu và hiển thị ngay thành công | PASS trong điều kiện kiểm tra | Giữ bằng chứng của build |
-| AC-02 | Đăng nhập lại thì danh sách trống | FAIL | Kiểm tra lưu theo session hay theo tài khoản |
-| AC-03 | Lưu lặp tạo hai bản ghi | FAIL | Sửa xử lý trùng, bổ sung kiểm thử hồi quy |
-| AC-05 | B không xem được dữ liệu A | PASS với kịch bản đã thử | Xem còn đường truy cập trái quyền nào rủi ro cao |
-| AC-06 | Dịch vụ lỗi nhưng nút vẫn hiển thị “đã lưu” | FAIL | Sửa trạng thái giao diện và thông báo lỗi |
+| AC-01 | Saves and displays immediately | PASS under test conditions | Store build evidence |
+| AC-02 | Empty list after re-login | FAIL | Inspect session vs. account storage |
+| AC-03 | Repeat save creates two records | FAIL | Fix deduplication, add regression test |
+| AC-05 | B cannot read A’s data | PASS for tested paths | Check for other high-risk access paths |
+| AC-06 | Service errors yet heart stays “saved” | FAIL | Fix UI state rollback and error notice |
 
-Dù frontend đã “xong”, nhóm không thể tuyên bố backlog item đạt AC hoặc Increment đạt DoD. Việc phát hiện sớm ba lỗi là một **kết quả có ích của kiểm chứng**, giúp giảm rủi ro phát hành.
+Even though frontend looked “done,” the team cannot declare the backlog item meets AC or Increment meets DoD. Catching three bugs early is a **valuable verification win**, preventing live risk.
 
-Sau khi sửa, đội chạy lại kiểm tra các AC chịu ảnh hưởng và các phép kiểm tra hồi quy liên quan. Chỉ ghi PASS dựa trên kết quả thực tế của lần chạy mới; không đổi trạng thái theo dự báo rằng “chắc đã ổn”.
+After fixes, re-run affected AC checks and relevant regression tests. Record PASS only from actual results on the new build—never mark status from hopeful guesses.
 
-### 9.5. Bước 5 — Xác nhận DoD và trình bày bằng chứng
+### 9.5. Step 5 — Confirm DoD and Present Evidence
 
-Khi các AC đã đạt, đội vẫn kiểm tra DoD chung: tích hợp, kiểm thử phù hợp, bảo mật, chất lượng, khả năng phát hành và việc cập nhật cần thiết. Báo cáo có thể tóm tắt:
+Once ACs pass, verify shared DoD: integration, appropriate tests, security, quality, deployability, and needed doc updates. A summary might state:
 
-> **Backlog item:** US-FAV-01 — Lưu khóa yêu thích.  
-> **Yêu cầu đã được kiểm chứng:** lưu, xem lại, bỏ lưu, phân quyền, lỗi dịch vụ và khả năng truy cập theo phạm vi đã thống nhất.  
-> **Bằng chứng:** kết quả kiểm thử gắn build và môi trường tích hợp, các lỗi đã sửa và chạy lại, trạng thái các kiểm tra DoD.  
-> **Giới hạn:** chưa kiểm tra đồng bộ tức thời nhiều thiết bị vì không thuộc phạm vi lát cắt đầu.  
-> **Bước tiếp theo:** phát hành có kiểm soát và thu phản hồi về khả năng tìm lại khóa đã lưu.
+> **Backlog item:** US-FAV-01 — Save favorite courses.  
+> **Verified behaviors:** save, revisit, unsave, authorization, service failures, accessibility within agreed scope.  
+> **Evidence:** test results tied to build and integration env, fixed and re-verified bugs, DoD check status.  
+> **Limitations:** instant multi-device sync not tested as outside slice-one scope.  
+> **Next step:** controlled rollout and gather feedback on finding saved courses.
 
-Đây là cấu trúc minh họa, không phải báo cáo một sản phẩm thật. Trong thực tế, các đường dẫn bằng chứng phải trỏ đến kết quả kiểm tra có thể xem lại.
+This format is illustrative, not a live product report. In practice, evidence links must resolve to auditable test runs.
 
-### 9.6. Bước 6 — Phân biệt kiểm chứng thành công với đạt outcome
+### 9.6. Step 6 — Separate Verification Success from Outcome Attainment
 
-Giả sử sau khi phát hành, phần mềm lưu đúng theo các AC và DoD. Tuy nhiên, người học ít mở lại danh sách yêu thích vì nó nằm trong menu khó tìm.
+Suppose post-release, the software persists favorites cleanly per AC and DoD. Yet learners rarely reopen their favorites list because the entry sits inside a buried menu.
 
-- **Verification:** những hành vi lưu, đọc và phân quyền đã đạt trong phạm vi được kiểm chứng.
-- **Validation:** giả thuyết “tính năng này giúp người học tìm lại khóa nhanh hơn” chưa được xác nhận đầy đủ.
-- **Quyết định sản phẩm:** quan sát hành trình thực tế, thử làm lối vào danh sách dễ thấy hơn, hoặc xem lại liệu lưu yêu thích có phải nhu cầu chính.
+- **Verification:** save, read, and authorization behaviors passed within verified scope.
+- **Validation:** the hypothesis “this feature helps learners relocate courses faster” is not yet fully confirmed.
+- **Product decision:** observe real journeys, test making the favorites link more prominent, or re-examine whether saving courses is the core need.
 
-**Không sửa kết quả test đã pass thành fail chỉ vì outcome chưa cải thiện.** Hãy tách chất lượng đầu ra khỏi hiệu quả sử dụng, sau đó tạo yêu cầu hoặc giả thuyết mới khi bằng chứng cho thấy cần thay đổi.
+**Never flip passing test results to fail just because outcomes lag.** Keep output quality distinct from usage effectiveness, then form new hypotheses or requirements when evidence calls for change.
 
-## 10. Cách điều chỉnh yêu cầu mà vẫn giữ tính truy vết
+## 10. Adapting Requirements While Preserving Traceability
 
-Yêu cầu thích ứng không có nghĩa liên tục thay đổi “điều kiện đạt” để mọi việc luôn xanh. Khi học được điều mới, nhóm cần cập nhật tiêu chí và bằng chứng theo cách minh bạch.
+Adaptive requirements do not mean bending “passing criteria” constantly so everything stays green. When new insights arrive, update criteria and evidence transparently.
 
-### 10.1. Khi AC thay đổi, những gì phải được xem lại?
+### 10.1. When AC Change, What Must Be Reviewed?
 
-Ví dụ, phản hồi thực tế cho thấy học viên cần xem danh sách yêu thích trên thiết bị thứ hai ngay sau khi lưu. Trước đây AC chỉ yêu cầu dữ liệu tồn tại qua đăng nhập lại. Đội cần:
+Suppose live feedback shows learners need their favorites list synced immediately onto a second device after saving. Earlier AC only required surviving re-login. The team must:
 
-1. Xác định đây là yêu cầu mới, làm rõ nhu cầu và mức độ ưu tiên.
-2. Thảo luận các tình huống: độ trễ đồng bộ chấp nhận được, xung đột cập nhật, thiết bị mất mạng, quyền truy cập.
-3. Quyết định cập nhật AC của item đang làm hay tạo backlog item mới, phù hợp thời điểm và phạm vi.
-4. Bổ sung hoặc điều chỉnh test cho hành vi đồng bộ; tránh giữ test cũ không còn phản ánh điều mong đợi.
-5. Xác định lại những bằng chứng hiện có còn hợp lệ cho AC nào, bằng chứng nào cần chạy lại.
-6. Làm rõ ảnh hưởng tới kế hoạch, DoD, rủi ro và mục tiêu đang theo đuổi.
+1. Identify this as a new requirement, clarifying need and priority.
+2. Discuss scenarios: acceptable sync lag, edit conflicts, offline devices, permissions.
+3. Decide whether to update active item AC or open a new backlog item based on timing and scope.
+4. Add or revise tests for sync behavior; prune stale tests that no longer match expectations.
+5. Re-evaluate which existing evidence still covers which AC, and what must re-run.
+6. Clarify impact on plans, DoD, risks, and current goals.
 
-Không xóa lịch sử lỗi hoặc bằng chứng cũ chỉ để tạo báo cáo đẹp. Một bản ghi thay đổi ngắn giúp người khác hiểu **tại sao** tiêu chí mới xuất hiện.
+Never erase past bug history or old evidence just to polish reports. A brief change note lets peers understand **why** new criteria appeared.
 
-### 10.2. Quản lý thay đổi trong Scrum
+### 10.2. Managing Change in Scrum
 
-Product Backlog được điều chỉnh khi có thông tin mới; Product Owner chịu trách nhiệm quản lý và sắp xếp ưu tiên hiệu quả. Trong Sprint, Developers cập nhật kế hoạch thực hiện hướng tới Sprint Goal; phạm vi có thể được làm rõ hoặc thương lượng lại với Product Owner khi học thêm, nhưng không nên làm mất Sprint Goal hoặc âm thầm giảm DoD.
+The Product Backlog updates as new information arrives; the Product Owner is accountable for managing and ordering it effectively. During a Sprint, Developers adapt execution plans toward the Sprint Goal; scope can be clarified or renegotiated with the Product Owner as learning grows, without threatening the Sprint Goal or silently lowering DoD.
 
-Ví dụ:
+Examples:
 
-- **Làm rõ một AC còn mơ hồ** trước khi triển khai: thường là hoạt động tinh chỉnh bình thường.
-- **Phát hiện lỗi khiến mục tiêu Sprint có rủi ro:** Developers minh bạch và phối hợp xử lý, điều chỉnh kế hoạch; trao đổi với Product Owner khi ảnh hưởng phạm vi.
-- **Xuất hiện nhu cầu mới không cần cho Sprint Goal hiện tại:** cân nhắc đưa vào Product Backlog và ưu tiên theo giá trị thay vì chen ngang mặc định.
-- **Yêu cầu bảo mật bắt buộc:** xử lý theo mức độ rủi ro và thẩm quyền phù hợp, không chờ nghi thức họp nếu cần hành động khẩn.
+- **Clarifying an ambiguous AC** pre-implementation: normal refinement.
+- **Finding a bug threatening the Sprint Goal:** Developers surface it transparently, adapt plans, and align with Product Owner if scope shifts.
+- **New request unneeded for current Sprint Goal:** evaluate adding to Product Backlog by value rather than forcing it mid-Sprint.
+- **Mandatory security requirement:** handle per risk severity and authority without waiting on meeting rituals if urgent action is required.
 
-Scrum không bắt buộc dùng một “Definition of Ready” cố định. Nhóm có thể thống nhất điều kiện cần để backlog item đủ hiểu trước khi chọn làm, nhưng không nên biến danh sách kiểm tra nội bộ thành quy tắc chính thức của Scrum hoặc thành cổng trì hoãn phản hồi.
+Scrum mandates no rigid “Definition of Ready.” Teams may align on what makes a backlog item clear enough to pull, without turning internal checklists into official Scrum rules or bureaucratic delay gates.
 
-### 10.3. Quản lý yêu cầu trong Kanban
+### 10.3. Managing Requirements in Kanban
 
-Nhóm dùng Kanban có thể thể hiện những trạng thái như:
+Kanban teams can visualize workflow states such as:
 
 ~~~text
-Yeu cau moi
+New requirement
     |
     v
-Can lam ro AC --> San sang --> Dang thuc hien --> Dang kiem chung --> Dat chinh sach hoan tat
-                       |             |                   |
-                       |             +-- Bi chan --------+
-                       +-- Quy tac uu tien / gioi han WIP
+Needs AC clarity --> Ready --> In Progress --> Verifying --> Meets Completion Policy
+                       |            |              |
+                       |            +-- Blocked ---+
+                       +-- Pull rules / WIP limits
 ~~~
 
-Đây là một workflow minh họa, không phải một bảng Kanban bắt buộc. Nhóm cần chính sách rõ:
+This is an illustrative workflow, not a mandatory Kanban board design. Teams need explicit policies:
 
-- Khi nào một mục có đủ thông tin để kéo vào thực hiện?
-- Khi nào kết quả kiểm chứng cho phép chuyển sang hoàn tất?
-- Trường hợp AC chưa rõ hoặc bằng chứng chưa đủ được đánh dấu thế nào?
-- Ai tham gia giải quyết và khi nào cần ưu tiên tháo chặn?
+- When does an item have enough detail to pull into work?
+- When does verification evidence permit moving to complete?
+- How are items with unclear AC or missing evidence flagged?
+- Who helps resolve blockers and when does unblocking take priority?
 
-Giới hạn WIP, work item age và cycle time giúp phát hiện công việc bị dừng lâu ở bước làm rõ hoặc kiểm chứng. **Đếm số ticket Done** mà không có chính sách hoàn tất đáng tin sẽ tạo cảm giác tiến độ ảo.
+WIP limits, work item age, and cycle time expose items stalling in clarification or verification. **Counting Done tickets** without trustworthy completion policies creates an illusion of progress.
 
-### 10.4. Ma trận truy vết đủ dùng
+### 10.4. Just-Enough Traceability Matrix
 
-Với yêu cầu thông thường, một bảng nhỏ có thể là đủ:
+For typical requirements, a compact table suffices:
 
-| ID yêu cầu | Giá trị/nguồn | AC liên quan | Bằng chứng kiểm chứng | Trạng thái | Việc tiếp theo |
+| Req ID | Value / Source | Related AC | Verification Evidence | Status | Next Action |
 |---|---|---|---|---|---|
-| US-FAV-01 | Học viên cần tìm lại khóa quan tâm | AC-01…AC-07 | Kết quả test theo build và môi trường | Minh họa: đạt sau khi sửa lỗi | Theo dõi phản hồi khi sử dụng |
-| US-FAV-02 | Người dùng cần đồng bộ giữa thiết bị | Chưa làm rõ | Chưa có | Đang khám phá | Phỏng vấn và xác định kỳ vọng đồng bộ |
+| US-FAV-01 | Learners need to revisit courses | AC-01…AC-07 | Test outputs by build and env | Illustrative: passed after bug fixes | Monitor live usage feedback |
+| US-FAV-02 | Users need cross-device sync | Unclarified | None yet | Discovering | Interview and define sync expectations |
 
-Điều quan trọng hơn số cột là **có thể đi từ một thay đổi yêu cầu đến những tiêu chí và kiểm chứng chịu ảnh hưởng**. Không sao chép thủ công những thông tin mà công cụ đã liên kết đáng tin nếu điều đó tạo thêm hai nguồn dễ lệch nhau.
+More important than column count is **being able to trace from a requirement change to affected criteria and checks**. Never manually copy data that existing tools already link reliably, as dual sources quickly drift.
 
-## 11. Khi nào bằng chứng là “đủ” để ra quyết định?
+## 11. When Is Evidence “Enough” to Decide?
 
-Không có số lượng test hay tỷ lệ coverage chung bảo đảm mọi sản phẩm đều đúng. **Độ đầy đủ của bằng chứng phụ thuộc rủi ro và quyết định cần đưa ra.**
+No universal test count or coverage percentage guarantees correctness. **Sufficiency of evidence depends on risk and the decision at hand.**
 
-Đối với thay đổi giao diện nhỏ, thử nghiệm trên các tình huống chính cùng kiểm tra accessibility phù hợp có thể là đủ cho bước phát hành giới hạn. Đối với thanh toán, phân quyền, di chuyển dữ liệu hoặc xử lý thông tin nhạy cảm, cần kiểm chứng sâu hơn, kiểm soát phê duyệt theo quy định và khả năng quay lui khi phù hợp.
+For minor UI tweaks, checking core scenarios plus accessibility may suffice for a limited rollout. For payments, authorization, data migrations, or sensitive data, deeper verification, policy-compliant approvals, and rollback readiness are required.
 
-### 11.1. Câu hỏi đánh giá chất lượng bằng chứng
+### 11.1. Questions to Judge Evidence Quality
 
-| Câu hỏi | Dấu hiệu tốt | Dấu hiệu cần xem lại |
+| Question | Good Sign | Sign to Re-examine |
 |---|---|---|
-| **Liên quan?** | Bằng chứng kiểm tra đúng AC và rủi ro | Chỉ kiểm tra chi tiết kỹ thuật không chứng minh hành vi mong đợi |
-| **Mới và đúng phiên bản?** | Kết quả từ build/phiên bản định phát hành | Test pass ở nhánh hoặc phiên bản cũ |
-| **Có thể tái hiện?** | Biết dữ liệu, điều kiện và kết quả mong đợi | “Tôi từng bấm thấy chạy” nhưng không có ngữ cảnh |
-| **Đủ đại diện?** | Môi trường và tình huống gần rủi ro thực | Chỉ thử trên local với mock, trong khi lỗi có thể nằm ở tích hợp |
-| **Bao phủ tình huống quan trọng?** | Có happy path, lỗi và trường hợp trái quyền quan trọng | Chỉ có một luồng thành công |
-| **Độc lập với kết luận mong muốn?** | Test kiểm tra hành vi thực, không mã hóa kết quả giả | Test luôn pass vì stub trả đúng dữ liệu định sẵn |
-| **Minh bạch giới hạn?** | Có danh sách điều chưa kiểm chứng và rủi ro còn lại | Báo “đã kiểm thử đầy đủ” mà không biết đã thử gì |
-| **Đúng thẩm quyền?** | Người có trách nhiệm được cung cấp thông tin cần thiết để quyết định | Người không có quyền tự bỏ qua kiểm soát bắt buộc |
+| **Relevant?** | Evidence directly tests AC and risks | Tests only technical trivia failing to prove expected behavior |
+| **Fresh & right version?** | Results from target build/release | Tests passed only on an older branch or build |
+| **Reproducible?** | Data, setup, and expected outcome recorded | “I clicked it once and it worked” without context |
+| **Representative?** | Env and scenarios reflect real risks | Tested only locally with mocks while integration risks exist |
+| **Covers key cases?** | Happy path, failures, and unauthorized cases | Single happy-path check only |
+| **Independent of desired answer?** | Tests inspect real behavior, not hardcoded stubs | Tests always pass because stubs return preset values |
+| **Transparent limits?** | Unchecked areas and residual risks listed | Claims “fully tested” without detailing what ran |
+| **Proper authority?** | Accountable owners receive facts needed to decide | Unauthorized skipping of mandatory controls |
 
-### 11.2. Các loại bằng chứng không nên thay thế cho nhau
+### 11.2. Evidence Types That Cannot Substitute for One Another
 
-- **Unit tests pass** không thay thế kiểm tra truy cập trái quyền ở giao diện hệ thống thực.
-- **Ảnh chụp màn hình** không chứng minh dữ liệu còn sau phiên đăng nhập mới.
-- **Tỷ lệ test coverage cao** không đồng nghĩa các trường hợp quan trọng đã được kiểm tra.
-- **Người dùng thích bản prototype** không chứng minh hệ thống tích hợp đã hoạt động.
-- **Increment đạt DoD** không tự chứng minh tỷ lệ người dùng hoàn thành tác vụ tăng.
-- **Một biểu đồ outcome tăng** không tự chứng minh thay đổi cụ thể gây ra mức tăng nếu còn yếu tố nhiễu.
+- **Passing unit tests** never replace cross-account authorization checks at the real system boundary.
+- **Screenshots** never prove data persists across a fresh login session.
+- **High test coverage percentages** never guarantee critical scenarios were tested.
+- **Users liking a prototype** never proves the integrated system works.
+- **An Increment meeting DoD** never automatically proves task completion rates rose.
+- **An upward outcome chart** never proves a specific change caused it when confounders exist.
 
-Hãy giữ rõ ranh giới giữa **chứng minh hành vi đúng**, **chứng minh chất lượng**, **nhận phản hồi**, và **đánh giá giá trị thực tế**.
+Keep sharp lines between **proving behavior**, **proving quality**, **gathering feedback**, and **evaluating real-world value**.
 
-### 11.3. Chấp nhận có điều kiện và vấn đề còn mở
+### 11.3. Conditional Acceptance and Open Issues
 
-Trong một số sản phẩm, tổ chức có cơ chế chấp nhận rủi ro có điều kiện. Nếu một phép kiểm tra chưa thể hoàn tất do môi trường thử thiếu dữ liệu, không nên ghi PASS. Cần ghi rõ **NOT RUN/BLOCKED**, lý do, tác động và người có quyền quyết định xử lý.
+Some organizations support conditional risk acceptance. If a check could not run due to missing test data, never mark it PASS. Mark **NOT RUN / BLOCKED** with reason, impact, and authorized decision owner.
 
-Nếu điều kiện đó là một phần bắt buộc của DoD trong Scrum, Increment **chưa được xem là Done** cho tới khi đáp ứng DoD. Việc có ai đó “đồng ý tạm thời” không tự động làm thay đổi sự thật kiểm chứng hoặc quy tắc chất lượng. Khi cần thay đổi chuẩn áp dụng, phải tuân theo cơ chế trách nhiệm của nhóm/tổ chức, không lặng lẽ sửa báo cáo.
+If that condition is mandatory in Scrum’s DoD, the Increment **is not Done** until DoD is met. Someone giving “temporary verbal okay” does not alter verification facts or quality standards. Adjusting standards requires following team/org accountability rules—never quietly editing reports.
 
-## 12. Quy trình thực hành 10 bước cho một backlog item
+## 12. Ten-Step Practical Process for a Backlog Item
 
-Một quy trình ngắn, có thể điều chỉnh theo độ phức tạp:
+A short flow adaptable to complexity:
 
-1. **Xác định nhu cầu:** ghi ai gặp vấn đề gì, tại sao công việc có giá trị.
-2. **Nêu đầu ra dự kiến:** chọn một hành vi phần mềm đủ nhỏ để giao và kiểm tra.
-3. **Làm rõ phạm vi:** đối tượng, điều kiện, phụ thuộc và giả định còn mở.
-4. **Viết AC:** mô tả hành vi thành công, thất bại và ràng buộc quan trọng bằng ngôn ngữ quan sát được.
-5. **Trao đổi liên vai trò:** mời nghiệp vụ, phát triển, kiểm thử và chuyên gia liên quan nêu ví dụ, phản ví dụ.
-6. **Lập đường kiểm chứng:** xác định AC nào cần unit/API/integration/E2E/manual/accessibility/performance/security check.
-7. **Xây và kiểm tra theo lát cắt:** kiểm chứng sớm, không đợi tất cả thành phần hoàn thành mới tích hợp.
-8. **Ghi bằng chứng:** kết quả thực tế, build, môi trường, dữ liệu, giới hạn, lỗi và trạng thái sửa/chạy lại.
-9. **Xem AC và DoD:** phân biệt AC đã đạt với điều kiện chất lượng chung còn thiếu; chỉ báo Done khi đạt chuẩn áp dụng.
-10. **Học từ sử dụng:** thu phản hồi của người dùng, đánh giá outcome, cập nhật backlog/AC/test khi có giả thuyết hoặc yêu cầu mới.
+1. **Define need:** record who faces what problem and why work matters.
+2. **State expected output:** pick a software behavior small enough to ship and verify.
+3. **Clarify scope:** users, conditions, dependencies, open assumptions.
+4. **Write AC:** describe success, failures, and key constraints in observable language.
+5. **Cross-role discussion:** invite business, dev, testing, and relevant experts for examples and counterexamples.
+6. **Plan verification path:** map which ACs need unit/API/integration/E2E/manual/accessibility/performance/security checks.
+7. **Build and check slice-by-slice:** verify early rather than waiting for all layers to finish before integrating.
+8. **Log evidence:** actual results, build, env, data, limits, bugs, and re-run status.
+9. **Review AC and DoD:** distinguish passed ACs from missing quality standards; mark Done only when applicable bars pass.
+10. **Learn from usage:** collect user feedback, inspect outcomes, update backlog/AC/tests on new hypotheses or needs.
 
-### 12.1. Mẫu ngắn dùng ngay trong backlog item
+### 12.1. Compact In-Ticket Template
 
 ~~~text
-ID / TEN:
-NGUOI DUNG VA VAN DE:
-GIA TRI MONG MUON:
+ID / NAME:
+USER & PROBLEM:
+DESIRED VALUE:
 
-PHAM VI:
-  Co trong lat cat nay:
-  Chua co / can xem lai:
+SCOPE:
+  In this slice:
+  Excluded / revisit later:
 
 AC:
   AC-01:
   AC-02:
   AC-03:
 
-RUI RO / RANG BUOC:
-  Bao mat, du lieu, accessibility, hieu nang, phu thuoc...
+RISKS / CONSTRAINTS:
+  Security, data, accessibility, performance, dependencies...
 
-KE HOACH KIEM CHUNG:
-  AC-01 -> test / phuong phap / moi truong
-  AC-02 -> test / phuong phap / moi truong
-  AC-03 -> test / phuong phap / moi truong
+VERIFICATION PLAN:
+  AC-01 -> test / method / environment
+  AC-02 -> test / method / environment
+  AC-03 -> test / method / environment
 
-BANG CHUNG SAU KHI CHAY:
+POST-RUN EVIDENCE:
   Build / version:
-  Ket qua thuc te:
+  Actual outcome:
   PASS / FAIL / NOT RUN:
-  Duong dan bao cao / loi:
-  Gioi han kiem chung:
+  Report / defect links:
+  Verification limits:
 
 DEFINITION OF DONE:
-  Da dat / Chua dat va ly do:
+  Met / Not met and reason:
 
-PHAN HOI / OUTCOME:
-  Du lieu quan sat:
-  Dieu chua the ket luan:
+FEEDBACK / OUTCOME:
+  Observed data:
+  What cannot yet be concluded:
 
-QUYET DINH TIEP THEO:
-  Giu / sua / mo rong / dung / thu them:
+NEXT DECISION:
+  Keep / fix / expand / stop / test further:
 ~~~
 
-Không cần điền đủ mọi dòng cho một thay đổi nhỏ. Nội dung có thể nằm trong ticket, bảng kiểm thử hoặc kết quả CI miễn liên kết dễ tra ngược. Với rủi ro cao, các trường cần chi tiết và được phê duyệt theo quy trình thích hợp.
+Not every line needs filling for small changes. Notes can live across tickets, test tables, or CI outputs as long as links trace cleanly. High-risk items need fuller fields and proper approvals.
 
-## 13. Những lỗi thường gặp và cách sửa
+## 13. Common Mistakes and Fixes
 
-### Lỗi 1: AC chỉ lặp lại câu user story
+### Mistake 1: AC Merely Repeat the User Story
 
-“Là học viên, tôi muốn lưu yêu thích” và AC “Học viên có thể lưu yêu thích” không làm rõ kết quả kiểm tra.
+“As a learner, I want to save favorites” with AC “Learner can save favorites” clarifies nothing testable.
 
-**Sửa:** Nêu sau khi lưu điều gì xảy ra, dữ liệu tồn tại qua phiên ra sao, xử lý lỗi và quyền truy cập thế nào.
+**Fix:** state what happens after saving, cross-session persistence, error handling, and access rules.
 
-### Lỗi 2: Tiêu chí dùng từ không đo được
+### Mistake 2: Criteria Use Unmeasurable Words
 
-“Trang tải nhanh, hoạt động ổn định, giao diện thân thiện” không có điều kiện đo.
+“Page loads fast, runs stably, friendly UI” offers zero test conditions.
 
-**Sửa:** Làm rõ bối cảnh, ngưỡng và cách đánh giá phù hợp; không nhất thiết phải biến mọi nhận định định tính thành một con số duy nhất.
+**Fix:** specify context, targets, and evaluation approaches; qualitative judgments do not all need a single arbitrary number, yet still need clear evaluation criteria.
 
-### Lỗi 3: Viết AC sau khi hoàn tất code để hợp thức hóa
+### Mistake 3: Writing AC Post-Coding to Rubber-Stamp Work
 
-Nếu tiêu chí được viết theo đúng những gì code tình cờ làm, nhóm có thể bỏ qua nhu cầu ban đầu.
+If criteria simply mirror whatever code happened to do, original user needs get missed.
 
-**Sửa:** Thảo luận các ví dụ nghiệp vụ trước hoặc sớm trong khi phát triển; khi thay đổi AC, ghi lý do và kiểm tra lại với người chịu trách nhiệm.
+**Fix:** discuss business examples before or early during build; when AC shift, log rationale and reconfirm with owners.
 
-### Lỗi 4: Đếm test case như bằng chứng chất lượng
+### Mistake 4: Counting Test Cases as Quality Proof
 
-Một trăm test case chưa chạy không hơn một nhóm kiểm tra phù hợp thực sự có kết quả khi ra quyết định.
+A hundred unexecuted test cases mean less than a handful of targeted checks with real run results when deciding.
 
-**Sửa:** Theo dõi trạng thái chạy, phiên bản, điều kiện và các rủi ro được bao phủ.
+**Fix:** track run status, build versions, conditions, and covered risks.
 
-### Lỗi 5: Một bài test E2E khổng lồ cho mọi hành vi
+### Mistake 5: One Giant E2E Test Covering Everything
 
-Một kịch bản quá dài dễ khó chẩn đoán khi thất bại, chậm và khó bảo trì.
+Overlong scripts are slow, brittle, and hard to diagnose when broken.
 
-**Sửa:** Phân lớp kiểm thử theo hành vi và rủi ro; chỉ dùng E2E cho các luồng cần chứng minh toàn hệ thống phối hợp.
+**Fix:** layer checks by behavior and risk; reserve E2E for flows proving whole-system integration.
 
-### Lỗi 6: Chỉ kiểm tra trường hợp thành công
+### Mistake 6: Testing Only Happy Paths
 
-Hệ thống chạy đẹp khi dữ liệu hợp lệ nhưng có thể lỗi nghiêm trọng khi người dùng thử lại, mất mạng hoặc truy cập trái quyền.
+Software shines on clean data yet breaks badly on retries, network drops, or unauthorized access.
 
-**Sửa:** Dùng phản ví dụ và tình huống biên có ý nghĩa; ưu tiên lỗi có tác động lớn hoặc khả năng xảy ra cao.
+**Fix:** add meaningful counterexamples and boundary cases; prioritize high-impact or likely failures.
 
-### Lỗi 7: AC thay đổi nhưng test không thay đổi
+### Mistake 7: AC Change While Tests Stay Frozen
 
-Tiêu chí đã yêu cầu dữ liệu sau đăng nhập mới, test vẫn chỉ kiểm tra nút đổi màu.
+Criteria now require cross-login persistence, yet tests still only check the heart icon color.
 
-**Sửa:** Khi yêu cầu/AC đổi, xem lại liên kết tới test, dữ liệu, môi trường và bằng chứng cần chạy lại.
+**Fix:** whenever requirements/AC change, audit linked tests, data, envs, and evidence needing re-runs.
 
-### Lỗi 8: Đã pass AC thì tự động đóng Done
+### Mistake 8: Passing AC Auto-Marks Done
 
-Một chức năng có thể đạt hành vi nghiệp vụ nhưng chưa đạt tiêu chuẩn bảo mật, kiểm thử hồi quy hoặc tích hợp theo DoD.
+A feature can meet business behavior yet fail DoD security, regression, or integration bars.
 
-**Sửa:** Kiểm tra AC và DoD như hai lớp bổ sung; chỉ công nhận Increment Done khi điều kiện áp dụng được đáp ứng.
+**Fix:** inspect AC and DoD as complementary layers; mark Increment Done only when applicable standards hold.
 
-### Lỗi 9: Nhầm nghiệm thu kỹ thuật với thành công sản phẩm
+### Mistake 9: Confusing Technical Acceptance with Product Success
 
-Người dùng có thể lưu khóa đúng nhưng không tìm thấy danh sách lưu. Test đạt, outcome vẫn chưa đạt.
+Users can save courses cleanly yet never notice the list entry. Tests pass; outcomes fail.
 
-**Sửa:** Tiếp tục quan sát người dùng và phản hồi thực tế sau kiểm chứng; điều chỉnh giải pháp theo vấn đề.
+**Fix:** observe real users and feedback post-verification; adjust the solution to fix the problem.
 
-### Lỗi 10: Đòi hỏi ma trận truy vết quá nặng cho mọi ticket
+### Mistake 10: Demanding Heavy Traceability Matrices on Every Ticket
 
-Một nhóm mất nhiều giờ chép thông tin qua nhiều biểu mẫu, dữ liệu dễ lệch và phản hồi chậm.
+Teams burn hours copying info across spreadsheets, drifting out of sync and slowing feedback.
 
-**Sửa:** Giữ liên kết có ích cho quyết định, tái sử dụng đường dẫn trong công cụ hiện có, tăng chi tiết khi rủi ro/tuân thủ đòi hỏi.
+**Fix:** keep decision-useful links, reuse native tool links, and scale detail only where risk or compliance demands.
 
-## 14. Bài tập vận dụng
+## 14. Applied Exercises
 
-### Bài tập A — Viết lại tiêu chí chấp nhận
+### Exercise A — Rewriting Acceptance Criteria
 
-Yêu cầu: “**Là người dùng, tôi muốn nhận thông báo khi thanh toán xong.**”
+Requirement: “**As a user, I want to receive a notification once payment completes.**”
 
-Đội hiện có AC duy nhất: “Hệ thống gửi thông báo nhanh và chính xác.”
+The team’s sole AC today: “System sends notifications fast and accurately.”
 
-**Yêu cầu bài tập:** Viết lại ít nhất bốn AC có thể kiểm tra, trong đó có đường thành công, trường hợp giao dịch thất bại hoặc chưa xác định, hành vi gửi lặp và bảo vệ thông tin. Nêu phương pháp kiểm chứng phù hợp cho mỗi AC.
+**Prompt:** Rewrite at least four testable ACs covering happy path, failed/pending transactions, duplicate events, and data protection. State fitting verification methods for each.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Có thể viết: khi giao dịch được xác nhận thành công bởi nguồn trạng thái tin cậy, người mua nhìn thấy trạng thái đúng; khi giao dịch thất bại hoặc chờ xử lý, không gửi thông báo “đã thanh toán” giả; sự kiện gửi lặp không làm hệ thống tạo nhiều đơn hoặc trạng thái sai; thông báo không để lộ dữ liệu thanh toán nhạy cảm; khi dịch vụ gửi thông báo tạm thời lỗi, trạng thái thanh toán vẫn được lưu đúng và có cơ chế xử lý phù hợp. Kiểm chứng bằng integration/contract tests, kiểm tra lỗi và thao tác lặp, đánh giá bảo mật theo chính sách, kiểm tra trạng thái UI. Ngưỡng “nhanh” phải được định nghĩa theo bối cảnh thực tế trước khi kiểm chứng.
+Example criteria: when a trusted status source confirms transaction success, the buyer sees accurate confirmation; when failed or pending, never send a false “paid” notice; duplicate events do not create extra orders or corrupt status; notifications omit sensitive payment data; if the notification service temporarily fails, payment state stays accurate with proper recovery handling. Verify via integration/contract tests, fault and idempotency checks, policy-aligned security review, and UI state inspection. “Fast” thresholds must be defined for real context before verification.
 
 </details>
 
-### Bài tập B — Tìm lỗ hổng trong bằng chứng
+### Exercise B — Spotting Gaps in Evidence
 
-Một nhóm trình bằng chứng cho AC “danh sách yêu thích vẫn còn khi đăng nhập lại”: ảnh chụp màn hình có trái tim màu đỏ và một unit test kiểm tra hàm đổi màu nút. Cả hai đều thành công.
+A team submits evidence for AC “favorites list persists upon re-login”: a screenshot of a red heart and a unit test checking button color toggle. Both succeeded.
 
-**Yêu cầu bài tập:** Giải thích vì sao chưa đủ. Đề xuất hai phép kiểm tra bổ sung và những thông tin cần lưu trong bằng chứng.
+**Prompt:** Explain why this falls short. Propose two additional checks and what evidence fields must be stored.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Ảnh và unit test chỉ chứng minh trạng thái UI hoặc logic cục bộ; chưa chứng minh dữ liệu được lưu theo tài khoản và có thể đọc sau phiên mới. Cần kiểm tra UI–API–database với tài khoản thử, sau đó đăng xuất/đăng nhập lại và kiểm tra danh sách. Có thể bổ sung trường hợp dùng tài khoản khác để kiểm tra dữ liệu riêng. Bằng chứng cần có AC, build, môi trường, dữ liệu thử, expected/actual, trạng thái pass/fail và giới hạn đã kiểm chứng.
+The screenshot and unit test only verify UI state or local logic; they fail to verify per-account persistence across login sessions. Test UI–API–database with a test account, then log out/in and inspect the list. Add a second-account check to verify data isolation. Evidence must record AC, build, env, test data, expected/actual, pass/fail status, and verified limits.
 
 </details>
 
-### Bài tập C — Nhận diện AC và DoD
+### Exercise C — Identifying AC vs. DoD
 
-Cho các phát biểu:
+Given these statements:
 
-1. “Liên kết đặt lại mật khẩu đã hết hạn không còn dùng được.”
-2. “Mã được tích hợp vào nhánh chính và các kiểm thử phù hợp đã chạy đạt.”
-3. “Sau khi đổi mật khẩu, người dùng có thể đăng nhập bằng mật khẩu mới.”
-4. “Các yêu cầu bảo mật áp dụng cho sản phẩm đã được kiểm tra theo quy trình chung.”
+1. “Expired password-reset links no longer work.”
+2. “Code is merged to main and relevant tests pass.”
+3. “After resetting password, the user can log in with the new password.”
+4. “Applicable product security requirements passed per shared process.”
 
-**Yêu cầu bài tập:** Chỉ ra phát biểu nào phù hợp làm AC của user story đặt lại mật khẩu, phát biểu nào phù hợp làm tiêu chuẩn DoD chung, và giải thích vì sao hai loại đều cần thiết.
+**Prompt:** Identify which belong as AC of the password-reset user story, which fit shared DoD, and why both matter.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-1 và 3 là AC về hành vi cụ thể của chức năng đặt lại mật khẩu. 2 và 4 có thể thuộc DoD chung nếu đó là tiêu chuẩn chất lượng của sản phẩm. Đội cần AC để biết chức năng giải quyết đúng hành vi nào, và cần DoD để bảo đảm Increment đạt tiêu chuẩn chất lượng chung. Một tình huống bảo mật cụ thể cũng có thể được nêu đồng thời ở AC và được kiểm tra trong khung DoD khi phù hợp.
+1 and 3 are AC describing specific password-reset behavior. 2 and 4 fit shared DoD if defined as product quality standards. Teams need AC to know what specific behavior works, and DoD to ensure the Increment satisfies overarching quality bars. A specific security scenario can appear in AC while also falling under DoD verification as appropriate.
 
 </details>
 
-### Bài tập D — Phân loại PASS, FAIL, NOT RUN
+### Exercise D — Classifying PASS, FAIL, NOT RUN
 
-Một CI report có ba mục:
+A CI report shows three lines:
 
-- Test đăng nhập lại: **PASS** trên build A.
-- Test phân quyền: **SKIPPED** vì thiếu tài khoản kiểm thử.
-- Test lỗi dịch vụ lưu: **FAIL** trên build A.
+- Re-login test: **PASS** on build A.
+- Authorization test: **SKIPPED** due to missing test accounts.
+- Storage error test: **FAIL** on build A.
 
-Ngày hôm sau đội sửa lỗi và chuẩn bị phát hành build B nhưng chưa chạy pipeline mới.
+Next day the team fixes the bug and prepares build B without running the new pipeline yet.
 
-**Yêu cầu bài tập:** Có thể báo “tất cả AC đạt” không? Đội cần làm gì trước khi kết luận, và phải nêu giới hạn nào?
+**Prompt:** Can they report “all ACs passed”? What must they do before concluding, and which limits must be noted?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Không. Trên build A còn một kiểm tra thất bại và một kiểm tra chưa chạy; kết quả của build A cũng không tự xác nhận build B. Đội cần sửa điều kiện chạy test phân quyền, kiểm chứng lại lỗi dịch vụ, chạy các test liên quan và hồi quy phù hợp trên build B, kiểm tra các tiêu chí DoD áp dụng. Báo cáo phải giữ phân biệt PASS/FAIL/NOT RUN và ghi rõ những giới hạn chưa được kiểm chứng.
+No. Build A still has one failed and one skipped check; build A results also never validate build B. The team must unblock the authorization test, re-verify the storage error fix, run relevant and regression checks on build B, and verify applicable DoD criteria. Reports must preserve PASS/FAIL/NOT RUN distinctions and note unverified limits.
 
 </details>
 
-### Bài tập E — Yêu cầu thay đổi giữa Sprint
+### Exercise E — Mid-Sprint Requirement Change
 
-Trong Sprint, người dùng phản hồi muốn đồng bộ danh sách yêu thích tức thời giữa hai thiết bị. Sprint Goal hiện tại là “học viên có thể lưu và tìm lại khóa sau khi đăng nhập lại”. Một stakeholder đề nghị lập tức thêm đồng bộ nhiều thiết bị vào AC hiện tại.
+During a Sprint, users ask for instant favorites sync across two devices. Current Sprint Goal is “learners can save and find courses after logging back in.” A stakeholder asks to add multi-device sync to active AC right away.
 
-**Yêu cầu bài tập:** Nhóm cần làm rõ những điều gì? Ai tham gia quyết định? Khi nào nên đổi AC hiện tại, khi nào nên tạo backlog item mới?
+**Prompt:** What must the team clarify? Who decides? When should active AC change vs. opening a new backlog item?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Làm rõ giá trị, mức độ cần thiết để đạt Sprint Goal, rủi ro dữ liệu, độ trễ đồng bộ và phụ thuộc. Developers đánh giá ảnh hưởng kỹ thuật, kế hoạch và DoD; Product Owner cân nhắc giá trị/ưu tiên và trao đổi phạm vi khi cần. Nếu yêu cầu mới là phần không thể thiếu của mục tiêu đang theo đuổi và còn khả thi, nhóm có thể thảo luận điều chỉnh tiêu chí và kế hoạch. Nếu đó là khả năng mở rộng không thiết yếu, nên ghi thành Product Backlog Item để ưu tiên sau. Không tự ý tăng phạm vi rồi hạ DoD hoặc làm mất Sprint Goal.
+Clarify value, necessity for the Sprint Goal, data risks, sync latency, and dependencies. Developers assess technical, schedule, and DoD impacts; Product Owner weighs value/priority and negotiates scope as needed. If indispensable to the active goal and feasible, discuss updating criteria and plans. If an optional expansion, log as a Product Backlog Item for later ordering. Never silently expand scope while cutting DoD or jeopardizing the Sprint Goal.
 
 </details>
 
-### Bài tập F — Test đạt nhưng outcome chưa đạt
+### Exercise F — Tests Pass Yet Outcome Fails
 
-Nhóm có đầy đủ bằng chứng lưu và xem lại danh sách yêu thích đúng yêu cầu. Tuy nhiên, quan sát người dùng cho thấy họ vẫn mất nhiều thời gian tìm lại khóa vì lối vào danh sách khó thấy.
+The team has complete evidence that saving and revisiting favorites matches requirements. However, user observation shows learners still spend excessive time relocating courses because the list entry is hidden.
 
-**Yêu cầu bài tập:** Kết luận nào thuộc verification, kết luận nào thuộc validation? Đề xuất một giả thuyết điều chỉnh và cách kiểm chứng.
+**Prompt:** Which conclusion is verification, and which is validation? Propose an adjustment hypothesis and verification plan.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Verification đã có thể xác nhận các hành vi lưu và xem lại đúng theo AC trong phạm vi được thử. Validation cho thấy giải pháp chưa giúp người dùng tìm lại khóa thuận tiện như mong muốn. Có thể giả thuyết rằng việc hiển thị mục “Đã lưu” rõ hơn sẽ giảm thời gian tìm lại. Kiểm chứng bằng quan sát tác vụ với nhóm người dùng phù hợp và theo dõi tỷ lệ hoàn tất/thời gian tìm lại sau khi triển khai có kiểm soát; đồng thời kiểm tra guardrail về khả năng truy cập và phân quyền.
+Verification confirmed save and revisit behaviors match AC within tested scope. Validation showed the solution fails to help users relocate courses conveniently. Hypothesis: making a “Saved” entry more prominent will reduce course-finding time. Verify via task observation with target users and track completion/search time post controlled rollout, while keeping accessibility and authorization guardrails checked.
 
 </details>
 
-## 15. Checklist tự đánh giá trước khi kết luận một yêu cầu đã hoàn tất
+## 15. Self-Check Before Concluding a Requirement Is Complete
 
-Với mỗi câu, hãy tìm bằng chứng hoặc nêu rõ điều chưa được kiểm tra:
+For each item, gather evidence or state clearly what remains unchecked:
 
-1. Yêu cầu có mô tả **người dùng, nhu cầu và phạm vi** đủ rõ không?
-2. Mỗi AC quan trọng có thể tạo tình huống và xác định kết quả đúng/sai không?
-3. Các trường hợp lỗi, dữ liệu xấu, truy cập trái quyền hoặc thao tác lặp phù hợp đã được thảo luận chưa?
-4. Các yêu cầu phi chức năng và nghĩa vụ bắt buộc có được đưa vào AC/DoD/chính sách có thể kiểm chứng không?
-5. Những người hiểu nghiệp vụ, phát triển và kiểm thử có cùng hiểu ví dụ về hành vi mong đợi không?
-6. Có cách truy ngược từ AC đến phép kiểm tra và kết quả thực tế không?
-7. Kết quả kiểm tra có gắn **đúng phiên bản, môi trường và điều kiện** dự kiến không?
-8. Test bị skip, không ổn định, thất bại hoặc còn điều kiện chưa kiểm tra có được thể hiện trung thực không?
-9. Bằng chứng có chứa dữ liệu nhạy cảm hoặc thông tin cá nhân không cần thiết không?
-10. Có phân biệt rõ AC đã đạt và DoD chung đã đạt hay chưa?
-11. Khi yêu cầu đổi, test và bằng chứng liên quan có được xem lại không?
-12. Khi phần mềm đạt tiêu chí kỹ thuật, nhóm có cách nhận phản hồi để xem người dùng thực sự có đạt mục tiêu không?
-13. Có quyết định tiếp theo rõ ràng dựa trên bằng chứng, thay vì chỉ đổi trạng thái ticket không?
+1. Does the requirement clearly state **user, need, and scope**?
+2. Can every key AC be tested in a scenario with clear pass/fail outcomes?
+3. Have relevant error cases, bad inputs, unauthorized access, and duplicates been discussed?
+4. Are non-functional needs and mandatory duties captured in verifiable AC/DoD/policies?
+5. Do business, engineering, and testing share the same concrete behavioral examples?
+6. Can you trace from AC to checks and actual run outputs?
+7. Are test results tied to the **target build, environment, and setup**?
+8. Are skipped, flaky, failed checks, or unverified conditions reported honestly?
+9. Is evidence free of unnecessary sensitive data or PII?
+10. Are passed AC and passed shared DoD clearly separated?
+11. When requirements changed, were linked tests and evidence reviewed?
+12. Once technical bars pass, is there a feedback loop to check real user outcomes?
+13. Does evidence drive a clear next decision rather than just flipping ticket status?
 
-Một nhóm trả lời được những câu này bằng ví dụ cụ thể sẽ giảm nguy cơ tiến độ ảo và trao đổi thiếu căn cứ. Không nhất thiết mọi câu được thể hiện thành một biểu mẫu mới; điều cốt lõi là **thông tin cần thiết thật sự có sẵn để kiểm tra và quyết định**.
+Teams answering these with concrete examples cut phantom progress and baseless debates. Not every question demands a new form; what matters is **having the facts on hand to verify and decide**.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-- **Yêu cầu nói điều cần đạt; tiêu chí chấp nhận mô tả điều kiện để biết hành vi đó đã đúng; bằng chứng kiểm chứng cho thấy kết quả thực tế sau khi kiểm tra.** Ba lớp phải nối với nhau.
-- **User story là điểm bắt đầu của trao đổi**, không phải bản mô tả đầy đủ. Cần làm rõ phạm vi, quy tắc nghiệp vụ, tình huống lỗi và ràng buộc quan trọng.
-- **Tiêu chí chấp nhận và Definition of Done bổ sung cho nhau.** Một Increment trong Scrum chỉ được công nhận Done khi đạt chuẩn DoD áp dụng, dù các AC riêng lẻ đã pass.
-- **Không coi test case, dấu tích xanh hoặc ảnh demo là bằng chứng vô điều kiện.** Phải biết test kiểm tra gì, chạy trên phiên bản nào, môi trường nào và còn giới hạn gì.
-- **Kiểm chứng đúng yêu cầu vẫn khác xác nhận giá trị người dùng.** Tính năng có thể hoạt động chuẩn nhưng không giải quyết vấn đề; phản hồi thực tế giúp điều chỉnh giải pháp.
-- **Yêu cầu có thể thích ứng nhưng không được tùy tiện sửa tiêu chuẩn hoàn thành.** Khi thay đổi, hãy cập nhật tiêu chí, phép kiểm chứng, bằng chứng liên quan và quyết định backlog minh bạch.
-- **Scrum, Kanban và XP đều hỗ trợ vòng phản hồi:** làm rõ giá trị, tập trung Increment, quản lý dòng công việc và tạo bằng chứng kỹ thuật sớm, đáng tin.
+- **Requirements state what to achieve; acceptance criteria define conditions proving behavior is right; verification evidence shows actual observed results.** All three must connect.
+- **User stories start conversation**, not full specifications. Clarify scope, business rules, failure paths, and key constraints.
+- **Acceptance criteria and Definition of Done complement each other.** A Scrum Increment is Done only when applicable DoD standards hold, even if individual ACs pass.
+- **Never treat test cases, green checkmarks, or demo screenshots as unconditional proof.** Know what ran, on which version, in what environment, and what gaps remain.
+- **Verifying requirements differs from validating user value.** A feature can work as built without solving the problem; real feedback guides adaptation.
+- **Requirements adapt, yet completion standards must never bend arbitrarily.** When changing, update criteria, checks, evidence, and backlog decisions transparently.
+- **Scrum, Kanban, and XP all power feedback loops:** clarifying value, focusing Increments, managing flow, and generating fast, reliable technical evidence.
 
-Khi chuẩn bị đánh dấu một hạng mục là hoàn tất, hãy hỏi: **“Yêu cầu này giúp ai làm được điều gì? Những điều kiện nào phải đúng? Chúng ta đã quan sát bằng chứng gì trên phiên bản nào? Và phản hồi tiếp theo có thể thay đổi quyết định nào?”** Câu trả lời rõ ràng giúp đội giao sản phẩm tăng dần, thích ứng nhanh và duy trì chất lượng.
+Before marking an item complete, ask: **“Who can do what thanks to this requirement? Which conditions must hold? What evidence did we observe on which version? And what next feedback could shift our decision?”** Clear answers help teams deliver incrementally, adapt fast, and sustain quality.
 
-## Tài liệu tham khảo định hướng
+## Orientation References
 
-- [Manifesto for Agile Software Development — Principles](https://agilemanifesto.org/principles.html): giao phần mềm hoạt động được, hợp tác và chấp nhận thay đổi.
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html): Product Backlog, Sprint Goal, Increment, Definition of Done và kiểm tra/thích ứng trong Scrum.
-- [Cucumber — Gherkin Reference](https://cucumber.io/docs/gherkin/reference/): biểu diễn các ví dụ hành vi bằng Given/When/Then.
-- [Agile Alliance — Acceptance Criteria](https://agilealliance.org/glossary/acceptance-criteria/): khái niệm tiêu chí chấp nhận và cách sử dụng trong phát triển Agile.
-- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/): chính sách dòng công việc, quản lý WIP và phép đo dòng công việc.
+- [Manifesto for Agile Software Development — Principles](https://agilemanifesto.org/principles.html): delivering working software, collaboration, and welcoming change.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html): Product Backlog, Sprint Goal, Increment, Definition of Done, and empiricism in Scrum.
+- [Cucumber — Gherkin Reference](https://cucumber.io/docs/gherkin/reference/): expressing behavioral examples with Given/When/Then.
+- [Agile Alliance — Acceptance Criteria](https://agilealliance.org/glossary/acceptance-criteria/): concept and usage of acceptance criteria in Agile development.
+- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/): workflow policies, WIP management, and flow metrics.

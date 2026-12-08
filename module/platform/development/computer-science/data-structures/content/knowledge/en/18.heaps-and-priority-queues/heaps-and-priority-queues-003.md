@@ -1,36 +1,36 @@
-# Heap nhị phân bằng mảng và quan hệ cha–con theo chỉ số
+# Array-Backed Binary Heaps and Index-Based Parent–Child Relationships
 
-**Heap nhị phân** (*binary heap*) là cây nhị phân có hai đặc điểm: cây luôn **hoàn chỉnh** (*complete binary tree*) và các khóa tuân theo **bất biến thứ tự heap** (*heap-order property*). Nhờ hình dạng hoàn chỉnh, ta không cần lưu con trỏ trái/phải cho từng nút. Chỉ cần đặt các nút vào một mảng theo thứ tự từng mức (*level order*), quan hệ cha–con được tính trực tiếp từ chỉ số.
+A **binary heap** is a binary tree with two defining properties: the tree is always **complete** (*complete binary tree*), and its keys obey the **heap-order property**. Because of its complete shape, we do not need to store left/right pointers for each node. By placing nodes into an array in *level order*, parent–child relationships are computed directly from array indices.
 
-Heap thường được dùng để cài đặt **hàng đợi ưu tiên** (*priority queue*): lấy phần tử có độ ưu tiên cao nhất hoặc thấp nhất nhanh chóng. Với min-heap, phần tử nhỏ nhất ở gốc; với max-heap, phần tử lớn nhất ở gốc. Heap không sắp xếp toàn bộ mảng — nó chỉ bảo đảm quan hệ thứ tự giữa cha và con.
+Heaps are commonly used to implement a **priority queue**: retrieving the highest- or lowest-priority element quickly. In a min-heap, the smallest element is at the root; in a max-heap, the largest element is at the root. A heap does not sort the entire array — it only guarantees ordering between parents and children.
 
-Bài thuộc chương **Heap và hàng đợi ưu tiên** của học phần cấu trúc dữ liệu. Ta sẽ xây dựng công thức chỉ số cho cả mảng 0-based và 1-based, hiểu vì sao chúng đúng, cài đặt push/pop/heapify và phân tích thời gian, bộ nhớ.
+This lesson belongs to the **Heaps and Priority Queues** chapter of the data structures module. We will derive the index formulas for both 0-based and 1-based arrays, understand why they work, implement push/pop/heapify, and analyze time and space complexity.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao heap nhị phân có thể lưu trong mảng mà không cần con trỏ trái/phải.
-- Phân biệt **tính hoàn chỉnh của cây** với **bất biến thứ tự heap**.
-- Tính chỉ số cha, con trái, con phải theo công thức 0-based và 1-based.
-- Xác định nút nào là nút trong, nút lá và khi nào một con không tồn tại.
-- Theo dấu thao tác chèn bằng **sift-up** và lấy gốc bằng **sift-down**.
-- Giải thích vì sao heapify bottom-up xây heap từ mảng bất kỳ trong O(n).
-- Phân tích chi phí O(1), O(log n), O(n) và phân biệt heap với BST, mảng đã sắp xếp.
+- Explain why a binary heap can be stored in an array without left/right pointers.
+- Distinguish **tree completeness** from the **heap-order invariant**.
+- Compute parent, left-child, and right-child indices using 0-based and 1-based formulas.
+- Identify which nodes are internal nodes, which are leaves, and when a child does not exist.
+- Trace insertion via **sift-up** and root extraction via **sift-down**.
+- Explain why bottom-up heapify builds a heap from an arbitrary array in O(n).
+- Analyze O(1), O(log n), and O(n) costs and distinguish heaps from BSTs and sorted arrays.
 
-## 1. Hai bất biến tạo nên heap nhị phân
+## 1. Two Invariants That Define a Binary Heap
 
-Heap nhị phân phải đồng thời giữ hai điều kiện độc lập.
+A binary heap must simultaneously maintain two independent conditions.
 
-### Bất biến hình dạng: cây nhị phân hoàn chỉnh
+### Shape Invariant: Complete Binary Tree
 
-Một cây nhị phân hoàn chỉnh thỏa:
+A complete binary tree satisfies:
 
-- Mọi mức trước mức cuối đều đầy đủ.
-- Mức cuối có thể chưa đầy, nhưng các nút được điền **từ trái sang phải**.
-- Không có nút ở mức cuối nằm bên phải một vị trí trống ở cùng mức.
+- Every level before the last level is completely full.
+- The last level may be incomplete, but nodes are filled **from left to right**.
+- No node on the last level sits to the right of an empty position on the same level.
 
-Ví dụ hoàn chỉnh:
+Complete example:
 
 ~~~text
           2
@@ -40,7 +40,7 @@ Ví dụ hoàn chỉnh:
      9   7 5
 ~~~
 
-Ví dụ không hoàn chỉnh:
+Incomplete example:
 
 ~~~text
           2
@@ -50,23 +50,23 @@ Ví dụ không hoàn chỉnh:
          7 5
 ~~~
 
-Cây thứ hai có khoảng trống ở vị trí con trái của 4 nhưng lại có con phải của 4 và con trái của 3; mức cuối không được lấp liên tục từ trái sang phải.
+The second tree has a gap at the left child of 4 while having a right child of 4 and a left child of 3; the last level is not filled contiguously from left to right.
 
-### Bất biến thứ tự: min-heap hoặc max-heap
+### Order Invariant: Min-Heap or Max-Heap
 
-Với **min-heap**, khóa ở cha không lớn hơn khóa ở bất kỳ con nào:
+For a **min-heap**, the key at a parent is no greater than the key at any child:
 
 \[
 key(parent)\le key(child).
 \]
 
-Với **max-heap**, khóa ở cha không nhỏ hơn khóa ở con:
+For a **max-heap**, the key at a parent is no less than the key at a child:
 
 \[
 key(parent)\ge key(child).
 \]
 
-Ví dụ min-heap:
+Min-heap example:
 
 ~~~text
           2
@@ -76,7 +76,7 @@ Ví dụ min-heap:
      9   7 5
 ~~~
 
-Ví dụ max-heap:
+Max-heap example:
 
 ~~~text
           9
@@ -86,17 +86,17 @@ Ví dụ max-heap:
      2   4 3
 ~~~
 
-**Cây hoàn chỉnh chưa chắc là heap.** Nếu cha nhỏ hơn con nhưng một nút con khác lại vi phạm thứ tự, cấu trúc vẫn có thể hoàn chỉnh nhưng không phải min-heap. Ngược lại, một cây thỏa thứ tự cha–con nhưng có khoảng trống giữa các vị trí ở mức cuối cũng không phải heap nhị phân theo định nghĩa.
+**A complete tree is not necessarily a heap.** If a parent is smaller than a child yet another child violates the ordering, the structure may still be complete without being a min-heap. Conversely, a tree satisfying parent–child ordering with gaps between positions on the last level is not a binary heap by definition.
 
-## 2. Vì sao có thể lưu cây hoàn chỉnh trong mảng?
+## 2. Why Can a Complete Tree Be Stored in an Array?
 
-Khi cây hoàn chỉnh được duyệt theo thứ tự từng mức, từ trái sang phải, các nút xuất hiện liên tục và không có vị trí bị bỏ trống. Ta có thể lưu:
+When a complete tree is traversed in level order from left to right, nodes appear contiguously with no skipped positions. We can store:
 
-- Gốc ở phần tử đầu tiên.
-- Hai con của một nút ở các vị trí được xác định bằng chỉ số.
-- Cha của một nút ở vị trí tính ngược từ chỉ số con.
+- The root at the first element.
+- Both children of a node at positions determined by index arithmetic.
+- The parent of a node at a position computed inversely from the child's index.
 
-Ví dụ cây:
+Example tree:
 
 ~~~text
           2
@@ -106,14 +106,14 @@ Ví dụ cây:
      9   7 5
 ~~~
 
-Mảng level-order:
+Level-order array:
 
 ~~~text
 Index:  0  1  2  3  4  5
 Value: [2, 4, 3, 9, 7, 5]
 ~~~
 
-Sơ đồ ánh xạ:
+Mapping diagram:
 
 ~~~mermaid
 flowchart TD
@@ -124,13 +124,13 @@ flowchart TD
     C --> F["index 5: 5"]
 ~~~
 
-Không cần lưu các liên kết trong sơ đồ. Chúng được suy ra từ vị trí trong mảng. Nếu cây không hoàn chỉnh và ta vẫn cố lưu bằng cách bỏ qua vị trí trống mà không có quy ước khác, công thức chỉ số đơn giản sẽ không còn mô tả đúng cấu trúc.
+There is no need to store the links shown in the diagram. They are inferred from array positions. If a tree is incomplete and we try to store it while skipping empty slots without another convention, simple index formulas no longer describe the structure accurately.
 
-## 3. Công thức chỉ số với mảng 0-based
+## 3. Index Formulas for 0-Based Arrays
 
-Python và nhiều ngôn ngữ dùng mảng bắt đầu từ chỉ số 0. Gốc ở index 0.
+Python and many languages use arrays starting at index 0. The root is at index 0.
 
-Với một nút ở chỉ số i:
+For a node at index i:
 
 \[
 parent(i)=\left\lfloor\frac{i-1}{2}\right\rfloor,\quad i>0
@@ -144,36 +144,36 @@ left(i)=2i+1
 right(i)=2i+2.
 \]
 
-Cha không tồn tại khi i=0. Con trái tồn tại khi `2i+1<n`; con phải tồn tại khi `2i+2<n`, với n là số phần tử trong heap.
+No parent exists when i=0. The left child exists when `2i+1<n`; the right child exists when `2i+2<n`, where n is the number of elements in the heap.
 
-### Ví dụ tính chỉ số
+### Index Calculation Example
 
-Với mảng [2, 4, 3, 9, 7, 5]:
+For array [2, 4, 3, 9, 7, 5]:
 
-| i | Giá trị | Parent index | Left index | Right index |
+| i | Value | Parent index | Left index | Right index |
 |---:|---:|---:|---:|---:|
 | 0 | 2 | — | 1 | 2 |
 | 1 | 4 | 0 | 3 | 4 |
-| 2 | 3 | 0 | 5 | 6 (không tồn tại) |
-| 3 | 9 | 1 | 7 (không tồn tại) | 8 (không tồn tại) |
-| 4 | 7 | 1 | 9 (không tồn tại) | 10 (không tồn tại) |
-| 5 | 5 | 2 | 11 (không tồn tại) | 12 (không tồn tại) |
+| 2 | 3 | 0 | 5 | 6 (does not exist) |
+| 3 | 9 | 1 | 7 (does not exist) | 8 (does not exist) |
+| 4 | 7 | 1 | 9 (does not exist) | 10 (does not exist) |
+| 5 | 5 | 2 | 11 (does not exist) | 12 (does not exist) |
 
-Chỉ số có thể tính ra lớn hơn n−1; điều đó không có nghĩa con tồn tại. Luôn kiểm tra giới hạn trước khi truy cập mảng.
+Computed indices can exceed n−1; that does not mean the child exists. Always check bounds before accessing the array.
 
-### Vì sao công thức đúng?
+### Why Do the Formulas Work?
 
-Trong cây nhị phân hoàn chỉnh, gốc có hai con ở vị trí tiếp theo nếu cả hai con tồn tại. Mỗi nút ở mức trước đó có tối đa hai con. Khi liệt kê theo từng mức từ trái sang phải, hai vị trí con của nút i nằm ngay sau các cặp con của những nút đứng trước nó. Vì vậy vị trí của chúng là `2*i+1` và `2*i+2`.
+In a complete binary tree, the root has its two children in the next two positions if both exist. Every node on preceding levels has at most two children. When listed level by level from left to right, the two child positions of node i sit immediately after the child pairs of all nodes preceding it. Therefore their positions are `2*i+1` and `2*i+2`.
 
-Công thức cha là phép đảo của công thức con. Với i>0, nếu i là con trái thì i=2p+1; nếu là con phải thì i=2p+2. Cả hai trường hợp cho:
+The parent formula is the inverse of the child formulas. For i>0, if i is a left child then i=2p+1; if a right child then i=2p+2. Both cases yield:
 
 \[
 p=\left\lfloor\frac{i-1}{2}\right\rfloor.
 \]
 
-## 4. Công thức chỉ số với mảng 1-based
+## 4. Index Formulas for 1-Based Arrays
 
-Một số sách và implementation dành index 0 làm ô không sử dụng, đặt gốc ở index 1. Khi đó:
+Some textbooks and implementations reserve index 0 as an unused slot and place the root at index 1. Then:
 
 \[
 parent(i)=\left\lfloor\frac{i}{2}\right\rfloor,\quad i>1
@@ -183,95 +183,95 @@ parent(i)=\left\lfloor\frac{i}{2}\right\rfloor,\quad i>1
 left(i)=2i,\qquad right(i)=2i+1.
 \]
 
-Ví dụ cùng cây:
+Same tree example:
 
 ~~~text
 Index:  1  2  3  4  5  6
 Value: [2, 4, 3, 9, 7, 5]
 ~~~
 
-| i | Giá trị | Parent | Left | Right |
+| i | Value | Parent | Left | Right |
 |---:|---:|---:|---:|---:|
 | 1 | 2 | — | 2 | 3 |
 | 2 | 4 | 1 | 4 | 5 |
-| 3 | 3 | 1 | 6 | 7 (không tồn tại) |
-| 4 | 9 | 2 | 8 (không tồn tại) | 9 (không tồn tại) |
-| 5 | 7 | 2 | 10 (không tồn tại) | 11 (không tồn tại) |
-| 6 | 5 | 3 | 12 (không tồn tại) | 13 (không tồn tại) |
+| 3 | 3 | 1 | 6 | 7 (does not exist) |
+| 4 | 9 | 2 | 8 (does not exist) | 9 (does not exist) |
+| 5 | 7 | 2 | 10 (does not exist) | 11 (does not exist) |
+| 6 | 5 | 3 | 12 (does not exist) | 13 (does not exist) |
 
-**Không trộn hai hệ chỉ số.** Nếu code dùng 0-based nhưng áp dụng công thức 1-based, quan hệ cha–con sẽ sai ngay từ gốc.
+**Do not mix the two indexing schemes.** If code uses 0-based storage but applies 1-based formulas, parent–child relationships break immediately at the root.
 
-### Bảng đối chiếu
+### Comparison Table
 
-| Quan hệ | 0-based | 1-based |
+| Relationship | 0-based | 1-based |
 |---|---|---|
-| Gốc | 0 | 1 |
-| Cha của i | (i−1)//2, i>0 | i//2, i>1 |
-| Con trái | 2i+1 | 2i |
-| Con phải | 2i+2 | 2i+1 |
-| Nút đầu tiên không phải lá | 0 nếu n>1 | 1 nếu n>1 |
-| Nút lá đầu tiên | n//2 | n//2 + 1 |
+| Root | 0 | 1 |
+| Parent of i | (i−1)//2, i>0 | i//2, i>1 |
+| Left child | 2i+1 | 2i |
+| Right child | 2i+2 | 2i+1 |
+| First non-leaf node | 0 if n>1 | 1 if n>1 |
+| First leaf node | n//2 | n//2 + 1 |
 
-Trong bảng dòng cuối, “nút lá đầu tiên” dùng cách đếm số nút thật n, không tính ô 0 bỏ trống ở 1-based. Với 0-based, các nút lá có index từ `n//2` tới `n-1`; với 1-based, các nút lá có index từ `n//2+1` tới n.
+In the last row of the table, "first leaf node" counts the actual number of nodes n, excluding the unused index 0 in 1-based indexing. With 0-based indexing, leaves have indices from `n//2` to `n-1`; with 1-based indexing, leaves have indices from `n//2+1` to n.
 
-## 5. Nhận diện nút trong và nút lá bằng chỉ số
+## 5. Identifying Internal Nodes and Leaves by Index
 
-Với heap 0-based có n phần tử:
+In a 0-based heap with n elements:
 
-- Nút có ít nhất một con khi `2*i+1<n`.
-- Nút là lá khi `2*i+1>=n`.
-- Nút trong nằm trong khoảng index 0 tới `n//2 - 1` khi n>1.
-- Nút lá nằm trong khoảng `n//2` tới n−1.
+- A node has at least one child when `2*i+1<n`.
+- A node is a leaf when `2*i+1>=n`.
+- Internal nodes lie in index range 0 to `n//2 - 1` when n>1.
+- Leaves lie in index range `n//2` to n−1.
 
-Ví dụ n=6:
+Example with n=6:
 
 ~~~text
 Index:       0  1  2 | 3  4  5
-Vai trò:     I  I  I | L  L  L
+Role:        I  I  I | L  L  L
 ~~~
 
-Các nút index 0, 1, 2 là nút trong; index 3, 4, 5 là lá. Một nút có thể chỉ có con trái mà không có con phải — ví dụ index 2 trong mảng 6 phần tử có con trái ở index 5, còn con phải index 6 không tồn tại. Đây là trạng thái hợp lệ vì mức cuối được lấp từ trái sang phải.
+Nodes at indices 0, 1, and 2 are internal nodes; indices 3, 4, and 5 are leaves. A node may have only a left child without a right child — for example, index 2 in a 6-element array has its left child at index 5 while right child index 6 does not exist. This is valid because the last level is filled from left to right.
 
-### Độ sâu của nút từ chỉ số
+### Node Depth from Index
 
-Với 0-based, nút ở index i có độ sâu:
+With 0-based indexing, the node at index i has depth:
 
 \[
 depth(i)=\lfloor\log_2(i+1)\rfloor.
 \]
 
-Ví dụ:
+Examples:
 
-| Index | i+1 | Độ sâu |
+| Index | i+1 | Depth |
 |---:|---:|---:|
 | 0 | 1 | 0 |
 | 1, 2 | 2, 3 | 1 |
 | 3, 4, 5, 6 | 4, 5, 6, 7 | 2 |
 | 7–14 | 8–15 | 3 |
 
-Đây là một lý do mảng level-order biểu diễn heap rất gọn: độ sâu và quan hệ họ hàng đều suy ra từ index.
+This is another reason a level-order array represents a heap so cleanly: both depth and family relationships follow directly from the index.
 
-## 6. Min-heap và max-heap
+## 6. Min-Heap and Max-Heap
 
-**Min-heap** bảo đảm:
-
-\[
-A[parent(i)]\le A[i]\quad\text{với mọi }i>0.
-\]
-
-Vì cha luôn nhỏ hơn hoặc bằng con, phần tử nhỏ nhất luôn nằm ở gốc `A[0]`.
-
-**Max-heap** bảo đảm:
+A **min-heap** guarantees:
 
 \[
-A[parent(i)]\ge A[i]\quad\text{với mọi }i>0.
+A[parent(i)]\le A[i]\quad\text{for all }i>0.
 \]
 
-Phần tử lớn nhất nằm ở gốc.
+Because every parent is less than or equal to its children, the smallest element is always at root `A[0]`.
 
-Heap chỉ bảo đảm thứ tự giữa một nút và các con trực tiếp; theo tính bắc cầu, cha cũng không lớn hơn mọi hậu duệ trong min-heap, nhưng hai nhánh không có thứ tự tương đối. Vì vậy mảng heap **không được sắp tăng dần**.
+A **max-heap** guarantees:
 
-Ví dụ min-heap hợp lệ:
+\[
+A[parent(i)]\ge A[i]\quad\text{for all }i>0.
+\]
+
+The largest element is at the root.
+
+A heap only guarantees order between a node and its direct children; by transitivity, a parent is also no larger than any of its descendants in a min-heap, but two sibling subtrees have no relative order. Hence a heap array **is not sorted in ascending order**.
+
+Valid min-heap example:
 
 ~~~text
           1
@@ -281,55 +281,55 @@ Ví dụ min-heap hợp lệ:
      9   7 5
 ~~~
 
-Mảng [1, 4, 2, 9, 7, 5] là min-heap, dù phần tử 4 đứng trước 2 và 9 đứng trước 5.
+The array [1, 4, 2, 9, 7, 5] is a min-heap even though 4 precedes 2 and 9 precedes 5.
 
-### Heap không phải BST
+### A Heap Is Not a BST
 
-| Đặc điểm | Binary heap | BST |
+| Property | Binary heap | BST |
 |---|---|---|
-| Hình dạng | Hoàn chỉnh | Không bắt buộc hoàn chỉnh |
-| Thứ tự | Cha ≤ con (min) hoặc cha ≥ con (max) | Mọi khóa trái < nút < mọi khóa phải |
-| Phần tử ưu tiên | Ở gốc | Min/max thường ở một đường biên |
-| Tìm khóa tùy ý | O(n) | O(h), O(log n) nếu cân bằng |
-| Lấy min/max | O(1) ở gốc theo loại heap | O(h) nếu đi tới nút trái/phải nhất |
-| Lấy phần tử kế tiếp theo thứ tự | Không tự nhiên | Có thể hỗ trợ bằng inorder/successor |
+| Shape | Complete | Not required to be complete |
+| Ordering | Parent ≤ child (min) or parent ≥ child (max) | Every left key < node < every right key |
+| Priority element | At the root | Min/max typically on an outer path |
+| Arbitrary key search | O(n) | O(h), O(log n) if balanced |
+| Get min/max | O(1) at root depending on heap type | O(h) by traversing to leftmost/rightmost node |
+| Next element in order | Not natural | Can be supported via inorder/successor |
 
-Không được dùng công thức tìm kiếm BST để tìm một khóa trong heap: hai cây con không được sắp theo miền khóa trái/phải.
+Do not use BST search logic to look up a key in a heap: the two subtrees are not partitioned by left/right key ranges.
 
-## 7. Thêm phần tử: sift-up
+## 7. Inserting an Element: Sift-Up
 
-Trong min-heap, thêm phần tử mới vào **cuối mảng** để giữ hình dạng cây hoàn chỉnh. Sau đó, nếu phần tử nhỏ hơn cha, đổi chỗ với cha. Tiếp tục cho tới khi:
+In a min-heap, add the new element at the **end of the array** to preserve the complete tree shape. Then, if the element is smaller than its parent, swap it with its parent. Repeat until:
 
-- Đã lên tới gốc, hoặc
-- Cha nhỏ hơn hoặc bằng phần tử hiện tại.
+- It reaches the root, or
+- Its parent is less than or equal to the current element.
 
-Quá trình này gọi là **sift-up**, **bubble-up** hoặc **percolate-up**.
+This process is called **sift-up**, **bubble-up**, or **percolate-up**.
 
-Ví dụ thêm 1 vào heap:
+Example of inserting 1 into a heap:
 
 ~~~text
-Trước:
+Before:
           2
         /   \
        4     3
       / \
      9   7
 
-Bước 1: thêm 1 vào cuối (index 5)
+Step 1: append 1 at the end (index 5)
           2
         /   \
        4     3
       / \   /
      9   7 1
 
-Bước 2: so với cha index 2 (giá trị 3), đổi chỗ
+Step 2: compare with parent at index 2 (value 3), swap
           2
         /   \
        4     1
       / \   /
      9   7 3
 
-Bước 3: so với cha index 0 (giá trị 2), đổi chỗ
+Step 3: compare with parent at index 0 (value 2), swap
           1
         /   \
        4     2
@@ -337,9 +337,9 @@ Bước 3: so với cha index 0 (giá trị 2), đổi chỗ
      9   7 3
 ~~~
 
-Đường đi của phần tử mới chỉ đi qua các tổ tiên. Vì heap hoàn chỉnh có chiều cao O(log n), số lần đổi chỗ tối đa là O(log n).
+The new element travels only along its ancestors. Since a complete heap has height O(log n), the maximum number of swaps is O(log n).
 
-### Pseudocode 0-based
+### 0-Based Pseudocode
 
 ~~~python
 def push(heap, value):
@@ -354,37 +354,37 @@ def push(heap, value):
         i = parent
 ~~~
 
-Với max-heap, đổi điều kiện so sánh: dừng khi cha ≥ phần tử mới; nếu không, đổi chỗ.
+For a max-heap, invert the comparison condition: stop when parent ≥ new element; otherwise swap.
 
-## 8. Lấy phần tử gốc: sift-down
+## 8. Extracting the Root: Sift-Down
 
-Trong min-heap, phần tử nhỏ nhất nằm ở index 0. Khi lấy nó ra:
+In a min-heap, the smallest element sits at index 0. When extracting it:
 
-1. Lưu giá trị gốc để trả về.
-2. Lấy phần tử cuối mảng đặt vào index 0.
-3. Bỏ phần tử cuối khỏi mảng.
-4. So sánh nút hiện tại với các con đang tồn tại.
-5. Đổi với **con nhỏ hơn** nếu con đó nhỏ hơn cha.
-6. Lặp xuống cho tới khi bất biến heap được khôi phục.
+1. Save the root value to return.
+2. Take the last element in the array and place it at index 0.
+3. Remove the last slot from the array.
+4. Compare the current node with its existing children.
+5. Swap with the **smaller child** if that child is smaller than the parent.
+6. Repeat downward until the heap invariant is restored.
 
-Quá trình này gọi là **sift-down**, **bubble-down** hoặc **heapify-down**.
+This process is called **sift-down**, **bubble-down**, or **heapify-down**.
 
 ~~~text
-Heap ban đầu:
+Initial heap:
           1
         /   \
        4     2
       / \   /
      9   7 5
 
-Lấy 1, đưa phần tử cuối 5 lên gốc:
+Extract 1, move last element 5 to root:
           5
         /   \
        4     2
       / \
      9   7
 
-Đổi với con nhỏ hơn là 2:
+Swap with smaller child 2:
           2
         /   \
        4     5
@@ -392,9 +392,9 @@ Lấy 1, đưa phần tử cuối 5 lên gốc:
      9   7
 ~~~
 
-**Phải chọn con nhỏ hơn trong min-heap.** Nếu đổi với con lớn hơn, có thể vẫn vi phạm heap-order với con còn lại.
+**You must choose the smaller child in a min-heap.** Swapping with the larger child can leave the heap-order violated with the other child.
 
-### Pseudocode 0-based
+### 0-Based Pseudocode
 
 ~~~python
 def pop_min(heap):
@@ -428,11 +428,11 @@ def pop_min(heap):
     return minimum
 ~~~
 
-Nếu heap chỉ có một phần tử, last chính là gốc vừa lấy; mảng trở thành rỗng và không cần sift-down. Nếu nút chỉ có con trái, vòng lặp vẫn xử lý đúng vì điều kiện kiểm tra left < n và right < n độc lập.
+If the heap has only one element, `last` is the root just extracted; the array becomes empty and no sift-down is needed. If a node has only a left child, the loop still works properly because `left < n` and `right < n` are checked independently.
 
-## 9. Cài đặt MinHeap bằng Python
+## 9. Python Implementation of MinHeap
 
-Ví dụ lớp sau dùng mảng 0-based và cung cấp các thao tác phổ biến:
+The following class uses a 0-based array and provides common operations:
 
 ~~~python
 from __future__ import annotations
@@ -505,7 +505,7 @@ class MinHeap:
             i = smallest
 
     def _heapify(self) -> None:
-        # Lá không cần sift-down; bắt đầu từ nút trong cuối cùng.
+        # Leaves do not need sift-down; start from the last internal node.
         for i in range(len(self.data) // 2 - 1, -1, -1):
             self._sift_down(i)
 
@@ -519,42 +519,42 @@ assert heap.peek() == 1
 assert [heap.pop() for _ in range(len(heap))] == [1, 2, 3, 4, 7, 9]
 ~~~
 
-Lớp này minh họa min-heap số nguyên. Trong thư viện tổng quát, ta có thể nhận một comparator hoặc key function để xác định độ ưu tiên của đối tượng; khi đó phải bảo đảm phép so sánh nhất quán và xử lý trường hợp hai độ ưu tiên bằng nhau.
+This class illustrates an integer min-heap. In a general-purpose library, we can accept a comparator or key function to determine object priority; in that case, we must ensure consistent comparisons and handle equal-priority ties.
 
-## 10. Heapify bottom-up: xây heap trong O(n)
+## 10. Bottom-Up Heapify: Building a Heap in O(n)
 
-Nếu có sẵn một mảng bất kỳ, cách trực tiếp là lần lượt push từng phần tử. Mỗi push O(log n), nên tổng O(n log n). Nhưng có cách tốt hơn: **heapify bottom-up** (thuật toán Floyd).
+Given an arbitrary array, the straightforward way is to push each element one by one. Each push takes O(log n), totaling O(n log n). But there is a better method: **bottom-up heapify** (Floyd's algorithm).
 
-Ý tưởng:
+Idea:
 
-1. Các nút lá tự thỏa heap-order vì không có con.
-2. Bắt đầu từ nút trong cuối cùng, index `n//2 - 1`.
-3. Sift-down từng nút theo thứ tự ngược về gốc.
-4. Khi xử lý một nút, các cây con của nó đã là heap; chỉ cần đẩy nút đó xuống vị trí phù hợp.
+1. Leaves automatically satisfy heap-order because they have no children.
+2. Start at the last internal node, index `n//2 - 1`.
+3. Sift-down each node in reverse order back to the root.
+4. When processing a node, its subtrees are already heaps; we only need to push that node down to its proper place.
 
 ~~~text
-Mảng ban đầu:
+Initial array:
 [9, 4, 7, 1, 0, 3, 2]
 
-Các nút trong theo thứ tự xử lý: 2, 1, 0
+Internal nodes in processing order: 2, 1, 0
 - Sift-down index 2
 - Sift-down index 1
 - Sift-down index 0
 
-Một kết quả min-heap hợp lệ:
+One valid min-heap result:
 [0, 1, 2, 9, 4, 3, 7]
 ~~~
 
-### Vì sao không phải O(n log n)?
+### Why Not O(n log n)?
 
-Không phải mọi nút đều phải đi xuống chiều cao log n:
+Not every node has to travel down height log n:
 
-- Khoảng một nửa số nút là lá, không cần sift.
-- Khoảng một phần tư số nút có thể đi xuống tối đa một mức.
-- Khoảng một phần tám có thể đi xuống tối đa hai mức.
-- Số nút có thể đi xuống t mức giảm theo cấp số nhân.
+- About half of the nodes are leaves and need no sifting.
+- About a quarter of the nodes can move down at most one level.
+- About an eighth can move down at most two levels.
+- The number of nodes able to move down t levels decreases exponentially.
 
-Tổng số bước bị chặn bởi một tổng dạng:
+The total number of steps is bounded by a sum of the form:
 
 \[
 n\left(\frac{1}{2}\cdot 0+
@@ -562,36 +562,36 @@ n\left(\frac{1}{2}\cdot 0+
 \frac{1}{8}\cdot 2+\cdots\right)=O(n).
 \]
 
-Vì vậy heapify bottom-up chạy **O(n)**, nhanh hơn việc push n phần tử độc lập O(n log n).
+Therefore bottom-up heapify runs in **O(n)**, faster than pushing n elements individually in O(n log n).
 
-## 11. Độ phức tạp thời gian và bộ nhớ
+## 11. Time and Space Complexity
 
-Với heap có n phần tử, chiều cao là O(log n) vì hình dạng cây hoàn chỉnh.
+For a heap with n elements, the height is O(log n) because of the complete tree shape.
 
-| Thao tác | Độ phức tạp | Giải thích |
+| Operation | Complexity | Explanation |
 |---|---:|---|
-| peek | O(1) | Đọc gốc ở index 0 |
-| push | O(log n) | Thêm cuối rồi sift-up |
-| pop | O(log n) | Thay gốc bằng phần tử cuối rồi sift-down |
-| heapify bottom-up | O(n) | Xử lý các nút trong từ dưới lên |
-| Tìm khóa bất kỳ | O(n) | Heap không có thứ tự giữa hai nhánh |
-| Duyệt tất cả phần tử | Θ(n) | Phải thăm mọi phần tử |
-| Lưu trữ | O(n) | Một mảng chứa n phần tử |
-| Đổi chỗ trong sift | O(1) mỗi lần | Số lần đổi chỗ tối đa O(log n) |
+| peek | O(1) | Read root at index 0 |
+| push | O(log n) | Append to end then sift-up |
+| pop | O(log n) | Replace root with last element then sift-down |
+| bottom-up heapify | O(n) | Process internal nodes from bottom to top |
+| Arbitrary key search | O(n) | Heap lacks ordering between two branches |
+| Traverse all elements | Θ(n) | Must visit every element |
+| Storage | O(n) | One array holding n elements |
+| Swap during sift | O(1) each | At most O(log n) swaps |
 
-### Bộ nhớ phụ trợ
+### Auxiliary Space
 
-Heap lưu trực tiếp n phần tử trong mảng, nên phần lưu trữ là O(n). Các thao tác sift-up/sift-down lặp dùng O(1) bộ nhớ phụ trợ. Nếu cài đặt đệ quy, call stack có thể O(log n), nhưng phiên bản lặp tránh phần chi phí này.
+The heap stores n elements directly in an array, so storage is O(n). Iterative sift-up/sift-down operations use O(1) auxiliary space. If implemented recursively, the call stack can take O(log n), whereas an iterative version avoids this overhead.
 
-### Vì sao peek nhanh hơn pop?
+### Why Is peek Faster Than pop?
 
-peek chỉ đọc gốc và không thay đổi cấu trúc. pop phải đưa phần tử cuối lên gốc rồi sửa lại thứ tự trên một đường đi xuống, nên O(log n).
+`peek` only reads the root without altering the structure. `pop` must move the last element to the root and restore order along a downward path, so it is O(log n).
 
-## 12. Heap không giữ mảng được sắp xếp
+## 12. A Heap Does Not Keep the Array Sorted
 
-Min-heap chỉ bảo đảm mỗi cha không lớn hơn con. Nó không bảo đảm phần tử ở cây con trái nhỏ hơn mọi phần tử ở cây con phải.
+A min-heap only guarantees that each parent is no larger than its children. It does not guarantee that elements in the left subtree are smaller than every element in the right subtree.
 
-Ví dụ:
+Example:
 
 ~~~text
           1
@@ -601,35 +601,35 @@ Ví dụ:
      9   7 5
 ~~~
 
-Mảng level-order là [1, 4, 2, 9, 7, 5]. Mảng này không tăng dần, nhưng vẫn là min-heap.
+The level-order array is [1, 4, 2, 9, 7, 5]. This array is not sorted ascending, yet it is still a min-heap.
 
-Nếu cần tất cả phần tử theo thứ tự tăng dần, có thể lặp pop n lần với tổng O(n log n), hoặc dùng heapsort. Không nên đọc tuần tự mảng heap rồi cho rằng đã có thứ tự.
+If all elements are needed in ascending order, you can pop n times for a total of O(n log n), or use heapsort. Never read a heap array sequentially and assume it is ordered.
 
-### Tìm một giá trị cụ thể
+### Searching for a Specific Value
 
-Nếu tìm 7 trong heap trên, không thể so với 1 rồi chọn duy nhất trái/phải như BST. Sau gốc, cả hai cây con đều có thể chứa 7. Trong trường hợp xấu nhất phải duyệt O(n) phần tử.
+To search for 7 in the heap above, you cannot compare with 1 and choose solely left or right as in a BST. After the root, both subtrees could contain 7. In the worst case, O(n) elements must be inspected.
 
-Heap được tối ưu cho **truy cập phần tử ưu tiên ở gốc**, không phải tra cứu khóa tùy ý.
+Heaps are optimized for **accessing the priority element at the root**, not arbitrary key lookup.
 
-## 13. Dùng heap làm hàng đợi ưu tiên
+## 13. Using a Heap as a Priority Queue
 
-Hàng đợi thông thường thường xử lý theo FIFO; hàng đợi ưu tiên xử lý phần tử có mức ưu tiên cao nhất/thấp nhất trước.
+Ordinary queues usually process in FIFO order; priority queues process the highest/lowest-priority element first.
 
-Ví dụ hệ thống lập lịch:
+Scheduler examples:
 
-- Task có deadline gần nhất được xử lý trước.
-- Sự kiện mô phỏng có timestamp nhỏ nhất được lấy trước.
-- Công việc có chi phí nhỏ nhất được chọn trước trong một thuật toán tối ưu.
+- The task with the earliest deadline is processed first.
+- The simulation event with the smallest timestamp is extracted first.
+- The job with the lowest cost is picked first in an optimization algorithm.
 
-Min-heap phù hợp khi độ ưu tiên nhỏ hơn nghĩa là quan trọng hơn. Max-heap phù hợp khi độ ưu tiên lớn hơn cần được lấy trước.
+A min-heap fits when smaller priority means more urgent. A max-heap fits when larger priority should be extracted first.
 
-Nếu hai phần tử có cùng độ ưu tiên, heap không tự bảo đảm thứ tự FIFO. Muốn ổn định, có thể dùng khóa ghép (priority, sequence_number) để phá hòa theo thứ tự thêm vào.
+If two elements have the same priority, a basic heap does not guarantee FIFO ordering between them. Add a tie-breaking rule if business logic requires it.
 
-Trong Python, thư viện `heapq` cung cấp các thao tác heap min-heap trên list; nó dùng cùng quy ước 0-based và không bọc list thành một lớp cây có con trỏ.
+In Python, the `heapq` library provides min-heap operations on a list; it uses the same 0-based convention without wrapping the list in a pointer-based tree class.
 
-## 14. Kiểm tra heap invariant và các trường hợp biên
+## 14. Checking the Heap Invariant and Edge Cases
 
-Một validator min-heap có thể kiểm tra mọi phần tử con không nhỏ hơn cha:
+A min-heap validator can verify that no child element is smaller than its parent:
 
 ~~~python
 def is_min_heap(values: list[int]) -> bool:
@@ -649,88 +649,88 @@ assert is_min_heap([1, 4, 2, 9, 7, 5])
 assert not is_min_heap([1, 4, 0])
 ~~~
 
-Nếu heap được biểu diễn bằng mảng 0-based, chỉ cần kiểm tra từng index từ 1 tới n−1; không cần dựng lại cây. Validator chạy O(n) thời gian và O(1) bộ nhớ phụ trợ.
+When the heap is represented as a 0-based array, checking every index from 1 to n−1 suffices; there is no need to reconstruct a tree. The validator runs in O(n) time and O(1) auxiliary space.
 
-### Các trường hợp biên cần chú ý
+### Edge Cases to Watch
 
-- **Heap rỗng:** peek và pop cần báo lỗi hoặc trả kết quả vắng mặt theo hợp đồng API.
-- **Một phần tử:** pop làm mảng rỗng; không sift-down.
-- **Hai phần tử:** gốc chỉ có con trái; không truy cập con phải ngoài phạm vi.
-- **Số phần tử lẻ/chẵn:** không giả định mọi nút trong đều có hai con.
-- **Khóa trùng:** min-heap cho phép cha bằng con nếu invariant dùng <=; không cần loại bỏ duplicate.
-- **Ưu tiên bằng nhau:** nếu cần thứ tự ổn định, thêm sequence number.
-- **So sánh tùy chỉnh:** comparator phải nhất quán; giá trị NaN hoặc thứ tự không toàn phần có thể phá giả định.
+- **Empty heap:** `peek` and `pop` must raise an error or return an absent result per API contract.
+- **Single element:** `pop` empties the array; no sift-down.
+- **Two elements:** root has only a left child; do not access the out-of-bounds right child.
+- **Odd/even element counts:** do not assume every internal node has two children.
+- **Duplicate keys:** min-heap permits parent equal to child when the invariant uses `<=`; no need to eliminate duplicates.
+- **Equal priorities:** if stable order is required, add a sequence number.
+- **Custom comparison:** comparator must be consistent; `NaN` values or non-total orders can break assumptions.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-1. **Trộn công thức 0-based và 1-based.** Phải chọn một quy ước và dùng xuyên suốt.
-2. **Quên kiểm tra biên con.** Chỉ số tính được không đồng nghĩa phần tử tồn tại.
-3. **Nhầm cây hoàn chỉnh với cây đầy đủ/perfect.** Heap có thể thiếu các nút ở mức cuối nhưng phải lấp từ trái sang phải.
-4. **Chỉ giữ heap-order mà bỏ qua shape invariant.** Khi đó công thức chỉ số không còn mô tả đúng cây hoàn chỉnh.
-5. **Cho rằng mảng heap đã sắp xếp.** Nó chỉ có quan hệ cha–con.
-6. **Dùng heap để tìm khóa tùy ý.** Tìm kiếm worst-case O(n), không phải O(log n).
-7. **Trong sift-down chọn con lớn hơn ở min-heap.** Phải đổi với con nhỏ hơn để giữ cả hai cạnh.
-8. **Sau pop quên giảm kích thước trước khi sift.** Phần tử cuối đã lấy ra không còn thuộc heap.
-9. **Trong sift-up không cập nhật index sau swap.** Cần tiếp tục từ vị trí cha vừa nhận phần tử.
-10. **Heapify từ lá lên nhưng bắt đầu sai index.** Nút trong cuối cùng của 0-based là n//2 - 1.
-11. **Nghĩ heapify bottom-up là O(n log n).** Tổng công việc là O(n) vì phần lớn nút ở gần lá.
-12. **Giả định mỗi nút trong luôn có hai con.** Nút cuối cùng có thể chỉ có con trái.
-13. **Dùng comparator không nhất quán.** Quan hệ ưu tiên phải có thứ tự đủ ổn định.
-14. **Mong heap ổn định khi priority bằng nhau.** Cần sequence number nếu muốn FIFO khi hòa.
-15. **Dùng max-heap/min-heap ngược ý nghĩa ưu tiên.** Xác định rõ giá trị nhỏ hơn hay lớn hơn được lấy trước.
+1. **Mixing 0-based and 1-based formulas.** Pick one convention and use it consistently.
+2. **Forgetting child bounds checks.** A computed index existing arithmetically does not mean the element exists.
+3. **Confusing a complete tree with a full/perfect tree.** A heap may miss nodes on the last level as long as it fills from left to right.
+4. **Keeping heap-order while ignoring the shape invariant.** Index formulas then no longer describe a complete tree accurately.
+5. **Assuming a heap array is sorted.** It only has parent–child ordering.
+6. **Using a heap for arbitrary key lookup.** Worst-case search is O(n), not O(log n).
+7. **Picking the larger child during min-heap sift-down.** You must swap with the smaller child to keep both edges valid.
+8. **Forgetting to shrink size before sifting after pop.** The removed last element no longer belongs to the heap.
+9. **Not updating the index after swapping in sift-up.** Continue from the parent position that just received the element.
+10. **Heapifying bottom-up starting at the wrong index.** The last internal node in 0-based indexing is `n//2 - 1`.
+11. **Thinking bottom-up heapify is O(n log n).** Total work is O(n) because most nodes are near the leaves.
+12. **Assuming every internal node always has two children.** The last internal node may have only a left child.
+13. **Using an inconsistent comparator.** Priority relationships must form a sufficiently stable ordering.
+14. **Expecting a heap to be stable on equal priorities.** Add a sequence number if FIFO on ties is needed.
+15. **Reversing max-heap/min-heap meaning.** Clarify whether smaller or larger values are extracted first.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-Dùng min-heap 0-based sau cho các câu 1–6:
+Use the following 0-based min-heap for questions 1–6:
 
 ~~~text
 Index:  0  1  2  3  4  5
 Value: [2, 4, 3, 9, 7, 5]
 ~~~
 
-**Câu 1.** Tính parent, left child và right child của nút index 2. Con nào thực sự tồn tại?
+**Question 1.** Compute the parent, left child, and right child of the node at index 2. Which children actually exist?
 
-**Câu 2.** Nút index 4 có cha ở index nào? Hãy kiểm tra bằng công thức 0-based.
+**Question 2.** Which index is the parent of the node at index 4? Verify with the 0-based formula.
 
-**Câu 3.** Với n=6, liệt kê các index của nút trong và nút lá.
+**Question 3.** For n=6, list the indices of internal nodes and leaf nodes.
 
-**Câu 4.** Nếu thêm giá trị 1, phần tử mới được thêm ở index nào? Mô tả các lần sift-up và mảng kết quả.
+**Question 4.** If value 1 is inserted, at which index is the new element added? Describe the sift-up swaps and resulting array.
 
-**Câu 5.** Nếu pop min khỏi heap ban đầu, phần tử nào được đưa lên gốc tạm thời? Sau sift-down, mảng heap hợp lệ là gì?
+**Question 5.** If the minimum is popped from the initial heap, which element moves to the root temporarily? After sift-down, what is the valid heap array?
 
-**Câu 6.** Tại sao khi sift-down min-heap phải chọn con nhỏ hơn trong hai con?
+**Question 6.** Why must sift-down in a min-heap pick the smaller of the two children?
 
-**Câu 7.** Viết công thức parent/left/right cho mảng 1-based và nêu vị trí gốc.
+**Question 7.** Write the parent/left/right formulas for a 1-based array and state the root position.
 
-**Câu 8.** Một cây có thứ tự cha–con hợp lệ nhưng mức cuối có một khoảng trống bên trái và có nút ở bên phải. Nó có phải heap nhị phân lưu bằng mảng theo công thức chuẩn không? Vì sao?
+**Question 8.** A tree has valid parent–child ordering, but the last level has a gap on the left and a node on the right. Is it a binary heap stored in an array using standard formulas? Why?
 
-**Câu 9.** Tại sao peek O(1) còn pop O(log n)?
+**Question 9.** Why is `peek` O(1) while `pop` is O(log n)?
 
-**Câu 10.** Vì sao heapify bottom-up O(n), trong khi push từng phần tử có thể O(n log n)?
+**Question 10.** Why is bottom-up heapify O(n), whereas pushing each element individually can be O(n log n)?
 
-**Câu 11.** Một ứng dụng cần lấy task có deadline sớm nhất. Nên dùng min-heap hay max-heap nếu deadline nhỏ hơn nghĩa là sớm hơn? Nếu hai task cùng deadline và cần FIFO thì bổ sung gì?
+**Question 11.** An application needs to take the task with the earliest deadline. Should it use a min-heap or max-heap if smaller deadlines mean earlier? If two tasks have the same deadline and FIFO order is required, what should be added?
 
-**Câu 12.** So sánh heap và BST cân bằng khi cần lấy phần tử nhỏ nhất, tìm khóa bất kỳ và duyệt tất cả khóa tăng dần.
+**Question 12.** Compare a heap and a balanced BST when needing to extract the smallest element, search for an arbitrary key, and traverse all keys in ascending order.
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. Với i=2: parent=(2−1)//2=0; left=5; right=6. Index 5 tồn tại, index 6 không tồn tại.
+1. For i=2: parent=(2−1)//2=0; left=5; right=6. Index 5 exists, index 6 does not.
 2. parent(4)=(4−1)//2=1.
-3. Nút trong: 0, 1, 2. Nút lá: 3, 4, 5.
-4. Thêm 1 ở index 6; cha index 2 có giá trị 3 nên đổi chỗ, sau đó cha index 0 có giá trị 2 nên đổi tiếp. Mảng: **[1, 4, 2, 9, 7, 5, 3]**.
-5. Đưa phần tử cuối 5 lên gốc tạm thời: [5, 4, 3, 9, 7]. Sift với con nhỏ hơn 3: [3, 4, 5, 9, 7].
-6. Nếu đổi với con lớn hơn, con nhỏ hơn còn lại vẫn nhỏ hơn cha mới và vi phạm min-heap.
-7. Gốc index 1; parent=i//2; left=2i; right=2i+1.
-8. Không. Vi phạm shape invariant của complete binary tree; các công thức index chuẩn giả định mức cuối lấp liên tục từ trái sang phải.
-9. Peek chỉ đọc index 0. Pop thay gốc bằng phần tử cuối rồi đi xuống tối đa chiều cao O(log n).
-10. Phần lớn nút ở gần lá nên sift-down rất ngắn; tổng công việc theo các tầng là O(n). Push riêng lẻ có thể đi lên O(log n) mỗi lần, lặp n lần thành O(n log n).
-11. **Min-heap**. Thêm sequence_number vào khóa ghép (deadline, sequence_number) để task cùng deadline theo FIFO.
-12. Heap lấy min O(1) và pop min O(log n), nhưng tìm khóa tùy ý O(n), duyệt tăng dần cần pop nhiều lần. BST cân bằng tìm khóa O(log n), lấy min O(log n) hoặc O(1) nếu giữ con trỏ min, và inorder Θ(n) cho toàn bộ thứ tự.
+3. Internal nodes: 0, 1, 2. Leaves: 3, 4, 5.
+4. Append 1 at index 6; parent at index 2 has value 3 so swap, then parent at index 0 has value 2 so swap again. Array: **[1, 4, 2, 9, 7, 5, 3]**.
+5. Move last element 5 to root temporarily: [5, 4, 3, 9, 7]. Sift with smaller child 3: [3, 4, 5, 9, 7].
+6. If swapped with the larger child, the remaining smaller child would still be smaller than the new parent, violating min-heap order.
+7. Root at index 1; parent=i//2; left=2i; right=2i+1.
+8. No. It violates the shape invariant of a complete binary tree; standard index formulas assume the last level fills contiguously from left to right.
+9. `peek` only reads index 0. `pop` replaces the root with the last element and travels down at most height O(log n).
+10. Most nodes sit near leaves so sift-down is very short; total work across levels sums to O(n). Individual pushes can travel up O(log n) each time, summing over n pushes to O(n log n).
+11. **Min-heap**. Add `sequence_number` to a composite key `(deadline, sequence_number)` so tasks with equal deadlines follow FIFO.
+12. A heap gets min in O(1) and pops min in O(log n), yet searches arbitrary keys in O(n) and ascending traversal requires repeated pops. A balanced BST searches keys in O(log n), gets min in O(log n) or O(1) if a min pointer is cached, and inorder traverses the full order in Θ(n).
 
-## Ghi nhớ
+## Key Takeaways
 
-Heap nhị phân lưu bằng mảng vì nó luôn là **cây nhị phân hoàn chỉnh**, các nút được đặt liên tục theo level-order. Với mảng 0-based, parent(i)=(i−1)//2, left(i)=2i+1, right(i)=2i+2; với 1-based, parent(i)=i//2, left(i)=2i, right(i)=2i+1. Luôn kiểm tra index con có nhỏ hơn n trước khi truy cập.
+A binary heap is stored in an array because it is always a **complete binary tree**, with nodes placed contiguously in level order. With 0-based arrays, parent(i)=(i−1)//2, left(i)=2i+1, right(i)=2i+2; with 1-based arrays, parent(i)=i//2, left(i)=2i, right(i)=2i+1. Always verify child indices are less than n before accessing them.
 
-**Shape invariant** bảo đảm ánh xạ mảng–cây; **heap-order invariant** bảo đảm cha có độ ưu tiên ít nhất bằng con trong min-heap (hoặc lớn nhất trong max-heap). Hai điều kiện này khác nhau và đều cần thiết. Thêm phần tử dùng **sift-up**, lấy gốc dùng **sift-down**, còn xây heap từ mảng bất kỳ bằng Floyd bottom-up tốn O(n).
+The **shape invariant** guarantees the array–tree mapping; the **heap-order invariant** guarantees parents have priority at least as high as children in a min-heap (or largest in a max-heap). These two conditions are distinct and both are required. Inserting uses **sift-up**, extracting the root uses **sift-down**, and building a heap from an arbitrary array via Floyd's bottom-up algorithm takes O(n).
 
-Heap cho peek O(1), push/pop O(log n), heapify O(n), nhưng tìm khóa bất kỳ O(n). Nó phù hợp cho hàng đợi ưu tiên khi cần lấy min/max liên tục; nếu cần tra cứu theo khóa và duyệt toàn bộ theo thứ tự, hãy cân nhắc BST cân bằng hoặc cấu trúc khác.
+A heap gives O(1) peek, O(log n) push/pop, O(n) heapify, yet O(n) arbitrary key lookup. It suits priority queues needing repeated min/max extraction; if key lookup and full ordered traversal are required, consider a balanced BST or another structure.

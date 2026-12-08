@@ -1,189 +1,189 @@
-# CPU, RAM, thiết bị lưu trữ và thiết bị vào ra
+# CPU, RAM, Storage Devices, and I/O Devices
 
-Khi người dùng mở một ứng dụng, hệ điều hành chuẩn bị tiến trình; **CPU** thực thi những lệnh cần thiết; **RAM** giữ mã và dữ liệu đang làm việc; **SSD/HDD** lưu tệp qua các lần khởi động; còn **thiết bị vào ra (I/O)** cho phép chương trình nhận yêu cầu, hiển thị kết quả, đọc đĩa và giao tiếp qua mạng. Các bộ phận phối hợp nhưng có vai trò và tính chất rất khác nhau.
+When a user opens an application, the operating system prepares a process; the **CPU** executes the required instructions; **RAM** holds working code and data; **SSD/HDD** stores files across reboots; and **input/output (I/O) devices** allow the program to receive requests, display results, read disks, and communicate over a network. These parts coordinate closely, yet they have very different roles and properties.
 
-Hiểu đúng các vai trò này giúp giải thích vì sao máy có CPU nhanh vẫn mở tệp chậm, vì sao nâng RAM đôi khi giảm tình trạng giật hơn nâng CPU, vì sao ổ SSD có lợi thế với nhiều lượt đọc nhỏ và vì sao thao tác ghi tệp trả thành công chưa chắc đồng nghĩa dữ liệu đã an toàn trước mọi sự cố.
+Understanding these roles properly helps explain why a machine with a fast CPU can still open files slowly, why upgrading RAM sometimes reduces stuttering more than upgrading the CPU, why an SSD has an advantage for many small reads, and why a file write returning success does not necessarily mean data is safe against every failure.
 
-Bài thuộc chương **Máy tính và thực thi** của **COMPUTER_SCIENCE_FUNDAMENTALS**, nhằm xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp. Nội dung kết nối các khái niệm này với hoạt động của hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế.
+This lesson belongs to the **Computers and Execution** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, aiming to build computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity. The content connects these concepts to how operating systems, networks, databases, and real-world problems operate.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Trình bày chức năng của **CPU, thanh ghi, cache, RAM, SSD/HDD và thiết bị I/O**.
-2. Mô tả ở mức khái niệm chu trình **fetch – decode – execute** của một lệnh máy.
-3. Phân biệt **ISA**, vi kiến trúc CPU, mã nguồn, mã máy, runtime và hệ điều hành.
-4. Hiểu vì sao **xung nhịp, số lõi và số luồng phần cứng** không tự quyết định tốc độ ứng dụng.
-5. Giải thích **phân cấp bộ nhớ**, cache hit/miss và tính cục bộ truy cập.
-6. Phân biệt **RAM vật lý, không gian địa chỉ ảo, trang nhớ, TLB và page fault**.
-7. Giải thích vì sao RAM thông dụng khác với thiết bị lưu trữ bền vững.
-8. Mô tả vai trò của **filesystem, driver, bộ điều khiển, interrupt, DMA và bus**.
-9. Vẽ đường đi dữ liệu trong trường hợp mở ứng dụng, đọc/ghi tệp và xử lý một yêu cầu web.
-10. Phân biệt **latency, bandwidth, throughput, IOPS** và các đơn vị đo liên quan.
-11. Xác định nút thắt **CPU-bound, memory-bound, I/O-bound** dựa trên dữ liệu đo.
-12. Hiểu giới hạn của song song hóa, hàng đợi, bộ đệm và áp lực tài nguyên.
-13. Viết ví dụ Python đọc tệp theo khối và đo thời lượng mà không đưa toàn bộ dữ liệu vào RAM.
-14. Nhận biết các rủi ro về độ bền ghi, mất điện, sao lưu và an toàn truy cập tài nguyên.
+1. Explain the functions of the **CPU, registers, cache, RAM, SSD/HDD, and I/O devices**.
+2. Describe conceptually the **fetch – decode – execute** cycle of a machine instruction.
+3. Distinguish **ISA**, CPU microarchitecture, source code, machine code, runtime, and operating system.
+4. Understand why **clock speed, core count, and hardware thread count** do not solely determine application speed.
+5. Explain the **memory hierarchy**, cache hits/misses, and access locality.
+6. Distinguish **physical RAM, virtual address space, memory pages, TLB, and page faults**.
+7. Explain why general-purpose RAM differs from persistent storage devices.
+8. Describe the roles of **filesystems, drivers, controllers, interrupts, DMA, and buses**.
+9. Trace data paths when opening an application, reading/writing a file, and handling a web request.
+10. Distinguish **latency, bandwidth, throughput, IOPS**, and related measurement units.
+11. Identify **CPU-bound, memory-bound, and I/O-bound** bottlenecks based on measured data.
+12. Understand limits of parallelization, queues, buffers, and resource pressure.
+13. Write a Python example that reads a file in chunks and measures elapsed time without loading the entire dataset into RAM.
+14. Recognize risks related to write durability, power loss, backups, and resource access safety.
 
-## 2. Sơ đồ tổng thể máy tính
+## 2. Overall computer diagram
 
 ~~~mermaid
 flowchart TD
-    APP["Ứng dụng và người dùng"] --> OS["Hệ điều hành / runtime"]
-    OS --> CPU["CPU: thực thi lệnh"]
-    CPU <--> CACHE["Cache CPU"]
-    CACHE <--> RAM["RAM: dữ liệu đang làm việc"]
-    OS <--> DRIVER["Driver và hệ thống I/O"]
-    DRIVER <--> DISK["SSD / HDD: lưu trữ"]
-    DRIVER <--> NET["Mạng / bàn phím / màn hình"]
+    APP["Application and user"] --> OS["Operating system / runtime"]
+    OS --> CPU["CPU: executes instructions"]
+    CPU <--> CACHE["CPU Cache"]
+    CACHE <--> RAM["RAM: working data"]
+    OS <--> DRIVER["Drivers and I/O subsystem"]
+    DRIVER <--> DISK["SSD / HDD: storage"]
+    DRIVER <--> NET["Network / keyboard / display"]
 ~~~
 
-Sơ đồ mang tính **chức năng**, không phải bản vẽ chi tiết dây dẫn: dữ liệu từ SSD có thể được truyền bằng DMA vào RAM mà không cần CPU chép từng byte, và các thiết bị có bộ điều khiển riêng.
+This diagram is **functional**, not a detailed wiring blueprint: data from an SSD can be transferred via DMA into RAM without the CPU copying each byte, and devices have their own controllers.
 
-| Thành phần | Công việc chủ yếu | Ví dụ |
+| Component | Primary job | Example |
 | --- | --- | --- |
-| **CPU** | Thực hiện lệnh và tính toán | Cộng số, so sánh, rẽ nhánh |
-| **Register** | Giữ một lượng nhỏ trạng thái/toán hạng gần đơn vị thực thi | Toán hạng của một lệnh |
-| **Cache CPU** | Giữ dữ liệu/lệnh có tính cục bộ gần CPU | Cache line của một mảng |
-| **RAM** | Giữ mã, trang nhớ và dữ liệu đang hoạt động | Bộ nhớ tiến trình |
-| **Lưu trữ** | Giữ tệp lâu dài | File bài học trên SSD |
-| **Thiết bị I/O** | Trao đổi dữ liệu với bên ngoài | NIC, ổ đĩa, màn hình |
-| **Hệ điều hành** | Điều phối tài nguyên, bảo vệ tiến trình, cung cấp API | Scheduler, virtual memory, filesystem |
+| **CPU** | Executes instructions and computes | Adding numbers, comparing, branching |
+| **Register** | Holds a small amount of state/operands near execution units | Operands of an instruction |
+| **CPU Cache** | Holds data/instructions with locality near the CPU | Cache line of an array |
+| **RAM** | Holds code, memory pages, and active working data | Process memory |
+| **Storage** | Stores files persistently | Lesson file on an SSD |
+| **I/O Devices** | Exchange data with the outside | NIC, disk drive, display |
+| **Operating System** | Coordinates resources, protects processes, provides APIs | Scheduler, virtual memory, filesystem |
 
-**CPU không phải RAM; RAM không phải ổ đĩa.** Chọn sai khái niệm dẫn đến chọn sai cách tối ưu.
+**The CPU is not RAM; RAM is not a disk drive.** Confusing the concepts leads to choosing the wrong optimizations.
 
-## 3. Bit, byte và cách thông tin được biểu diễn
+## 3. Bits, bytes, and how information is represented
 
-Máy tính điện tử số biểu diễn dữ liệu thông qua những trạng thái nhị phân:
+Digital electronic computers represent data through binary states:
 
-- **Bit:** giá trị 0 hoặc 1.
-- **Byte:** thường là 8 bit trong máy tính hiện đại.
-- **Số nguyên:** dãy bit được diễn giải theo quy tắc có dấu hoặc không dấu.
-- **Văn bản:** dãy byte theo bảng mã như UTF-8.
-- **Hình ảnh/âm thanh:** giá trị số theo định dạng và quy tắc mã hóa.
-- **Lệnh máy:** dãy bit có ý nghĩa theo một tập lệnh cụ thể.
+- **Bit:** value 0 or 1.
+- **Byte:** typically 8 bits in modern computers.
+- **Integers:** bit sequences interpreted under signed or unsigned rules.
+- **Text:** byte sequences under encodings such as UTF-8.
+- **Images/audio:** numeric values following specific formats and encoding rules.
+- **Machine instructions:** bit sequences having meaning under a specific instruction set.
 
-Cùng một byte có giá trị 65 có thể được hiểu là số nguyên 65, ký tự A trong ASCII hoặc một phần của định dạng dữ liệu khác. **Bit tự nó không mang ý nghĩa đầy đủ nếu thiếu quy tắc giải mã**.
+The same byte value 65 can be interpreted as the integer 65, the character `A` in ASCII, or part of another data format. **Bits by themselves do not carry complete meaning without decoding rules**.
 
-### 3.1. Mã nguồn và mã máy
+### 3.1. Source code and machine code
 
-Ví dụ:
+Example:
 
 ~~~python
 total = a + b
 ~~~
 
-CPU không thực thi cú pháp Python này như một lệnh phần cứng nguyên thủy. Runtime Python và mã máy tương ứng thực hiện các thao tác cần thiết để thỏa ngữ nghĩa câu lệnh.
+The CPU does not execute this Python syntax as a primitive hardware instruction. The Python runtime and corresponding machine code perform the operations required to satisfy the statement's semantics.
 
-Trong C, mã nguồn thường được biên dịch thành mã máy cho một kiến trúc mục tiêu. Trong Java, mã có thể đi qua bytecode và JVM. Một dòng mã nguồn **không nhất thiết tương ứng đúng một lệnh máy**.
+In C, source code is typically compiled into machine code for a target architecture. In Java, code may go through bytecode and the JVM. One line of source code **does not necessarily correspond to exactly one machine instruction**.
 
-### 3.2. Lưu trữ tệp khác bộ nhớ trong thời gian chạy
+### 3.2. File storage vs. runtime memory
 
-Một tệp mã nguồn nằm trên ổ lưu trữ có thể được đọc, phân tích hoặc biên dịch. Khi thực thi, các trang mã và dữ liệu mà tiến trình cần có thể được ánh xạ vào bộ nhớ; hệ điều hành có thể **nạp theo nhu cầu**, không bắt buộc đọc toàn bộ tệp ngay.
+A source file sitting on a storage drive can be read, parsed, or compiled. When executing, the code and data pages needed by the process can be mapped into memory; the OS can **load on demand**, rather than being forced to read the entire file immediately.
 
-## 4. CPU có những khối chức năng nào?
+## 4. What functional blocks does a CPU have?
 
-**Central Processing Unit (CPU)** thực thi các lệnh kiến trúc máy như:
+The **Central Processing Unit (CPU)** executes machine architecture instructions such as:
 
-- Phép toán số học và logic.
-- Nạp/lưu dữ liệu.
-- So sánh và rẽ nhánh.
-- Điều khiển luồng lệnh.
-- Các thao tác chuyên biệt tùy ISA.
+- Arithmetic and logic operations.
+- Loading/storing data.
+- Comparing and branching.
+- Controlling instruction flow.
+- Specialized operations depending on the ISA.
 
-Những thành phần thường được giới thiệu:
+Commonly introduced components:
 
-| Khối | Vai trò |
+| Block | Role |
 | --- | --- |
-| **ALU** | Thực hiện số học và logic; CPU thực tế có thể có nhiều đơn vị chuyên dụng |
-| **Thanh ghi** | Toán hạng và trạng thái gần bộ thực thi |
-| **Program counter / instruction pointer** | Thông tin về luồng lệnh đang được thực hiện |
-| **Control logic** | Giải mã và phối hợp thực thi |
-| **Cache** | Lưu bản sao dữ liệu/lệnh để giảm truy cập RAM |
-| **MMU/TLB** | Hỗ trợ dịch và kiểm soát địa chỉ bộ nhớ |
+| **ALU** | Performs arithmetic and logic; real CPUs may have multiple specialized units |
+| **Registers** | Operands and state close to execution units |
+| **Program counter / instruction pointer** | Tracks the current instruction stream |
+| **Control logic** | Decodes and coordinates execution |
+| **Cache** | Stores copies of data/instructions to reduce RAM accesses |
+| **MMU/TLB** | Assists with translating and checking memory addresses |
 
-Một CPU hiện đại có thể có pipeline, dự đoán nhánh, xử lý ngoài thứ tự, vector unit và nhiều cấp cache. Mô hình nhập môn không nhằm liệt kê toàn bộ vi kiến trúc.
+A modern CPU may feature pipelining, branch prediction, out-of-order execution, vector units, and multiple cache levels. An introductory model does not aim to list the entire microarchitecture.
 
-### 4.1. CPU không tự quản lý mọi thiết bị
+### 4.1. The CPU does not manage every device directly by itself
 
-CPU chạy mã hệ điều hành và driver để thiết lập I/O, nhưng **bộ điều khiển thiết bị** có thể thực hiện công việc riêng. Hệ điều hành có thể cho CPU chạy một tác vụ khác trong khi tệp đang được đọc.
+The CPU runs OS and driver code to set up I/O, yet **device controllers** can carry out their own work. The OS can schedule another task on the CPU while a file is being read.
 
-## 5. Chu trình fetch – decode – execute
+## 5. The fetch – decode – execute cycle
 
-Một cách mô tả lệnh máy ở mức cơ bản:
+A basic way to describe machine instructions:
 
-1. **Fetch:** lấy lệnh từ hệ thống nhớ/cache.
-2. **Decode:** giải mã loại lệnh và toán hạng.
-3. **Execute:** thực hiện thao tác và cập nhật trạng thái/kết quả.
+1. **Fetch:** retrieve an instruction from the memory/cache system.
+2. **Decode:** decode the instruction type and operands.
+3. **Execute:** perform the operation and update state/results.
 
 ~~~mermaid
 flowchart LR
-    PC["Vị trí lệnh"] --> F["Fetch"]
+    PC["Instruction location"] --> F["Fetch"]
     F --> D["Decode"]
     D --> E["Execute"]
-    E --> S["Kết quả / cập nhật trạng thái"]
+    E --> S["Result / state update"]
     S --> PC
 ~~~
 
-Ví dụ một vòng lặp cộng mảng có những hành động:
+For example, a loop summing an array involves these actions:
 
 ~~~text
-Lấy phần tử
-Cộng vào tổng
-Tăng chỉ số
-So sánh điều kiện dừng
-Lặp hoặc thoát
+Fetch element
+Add to sum
+Increment index
+Compare stopping condition
+Loop or exit
 ~~~
 
-Đây là **mô tả thuật toán**, không khẳng định mỗi hành động luôn ứng với một lệnh máy.
+This is an **algorithmic description**, not an assertion that each action always maps to a single machine instruction.
 
-### 5.1. Vì sao CPU thực tế phức tạp hơn?
+### 5.1. Why are real CPUs more complex?
 
-CPU có thể thực hiện nhiều giai đoạn chồng lấn, giải mã nhiều lệnh, dự đoán nhánh hoặc thực thi ngoài thứ tự khi phụ thuộc dữ liệu cho phép. Vì vậy mô hình ba bước là **công cụ suy luận ban đầu**, không phải sơ đồ thời gian chính xác của mọi CPU.
+CPUs can overlap multiple stages, decode multiple instructions, predict branches, or execute out of order when data dependencies permit. Thus, the three-step model is an **initial reasoning tool**, not an exact timing diagram for every CPU.
 
-## 6. ISA khác với vi kiến trúc và hệ điều hành
+## 6. ISA differs from microarchitecture and operating system
 
-**Instruction Set Architecture (ISA)** mô tả giao diện lệnh máy mà phần mềm cấp thấp có thể dựa vào: lệnh, thanh ghi kiến trúc và những quy tắc liên quan.
+An **Instruction Set Architecture (ISA)** describes the machine-instruction interface that low-level software can rely on: instructions, architectural registers, and related rules.
 
-Ví dụ các họ ISA gồm **x86-64** và **AArch64**. Hai CPU có cùng ISA vẫn có thể khác nhau về:
+Examples of ISA families include **x86-64** and **AArch64**. Two CPUs sharing the same ISA can still differ in:
 
-- Bộ nhớ đệm và đường truyền tới RAM.
-- Độ sâu pipeline và dự đoán nhánh.
-- Số lượng đơn vị thực thi.
-- Mức tiêu thụ điện và nhiệt.
-- Hiệu năng của từng workload.
+- Caches and paths to RAM.
+- Pipeline depth and branch prediction.
+- Number of execution units.
+- Power consumption and heat output.
+- Performance across different workloads.
 
-### 6.1. Chương trình chạy được trên máy nào?
+### 6.1. Which machine can a program run on?
 
-Mã máy x86-64 không tự động được CPU chỉ hỗ trợ AArch64 hiểu trực tiếp. Có thể cần biên dịch lại, giả lập hoặc một lớp dịch thực thi phù hợp, đồng thời bảo đảm tương thích với hệ điều hành và thư viện.
+x86-64 machine code is not automatically understood directly by a CPU supporting only AArch64. It may require recompilation, emulation, or an appropriate translation layer, while also ensuring compatibility with the OS and libraries.
 
-### 6.2. Hệ điều hành là tầng khác
+### 6.2. The operating system is another layer
 
-**OS** cung cấp tiến trình, luồng, hệ thống tệp, socket, quyền và quản lý bộ nhớ. Hai máy có cùng ISA có thể dùng hai hệ điều hành khác nhau với giao diện lập trình khác nhau.
+The **OS** provides processes, threads, filesystems, sockets, permissions, and memory management. Two machines with the same ISA can run two different operating systems with different programming interfaces.
 
-## 7. Thanh ghi và dữ liệu trung gian
+## 7. Registers and intermediate data
 
-**Register** giữ một lượng nhỏ dữ liệu/trạng thái mà CPU sử dụng để thực thi lệnh. Trong một số ISA, chương trình nạp dữ liệu từ RAM/cache vào thanh ghi trước khi tính toán.
+**Registers** hold a small amount of data/state that the CPU uses to execute instructions. In some ISAs, a program loads data from RAM/cache into registers before computing.
 
 ~~~text
-Đọc toán hạng
- -> thực hiện phép tính trên đơn vị thực thi
- -> dùng hoặc ghi kết quả
+Read operands
+ -> perform operation on execution unit
+ -> use or write back result
 ~~~
 
-Thanh ghi có số lượng hữu hạn và không thể thay thế RAM cho các tập dữ liệu lớn.
+Registers are finite in number and cannot replace RAM for large datasets.
 
-### 7.1. Tên biến không bằng vị trí thanh ghi
+### 7.1. A variable name is not a register location
 
-Một biến **total** trong mã C được tối ưu có thể ở thanh ghi, vùng stack hoặc thậm chí không có một ô nhớ riêng nếu trình biên dịch loại bỏ trung gian. Trong Python, tên cục bộ thường là binding tới đối tượng do runtime quản lý.
+An optimized variable **total** in C code might live in a register, a stack slot, or not even have a dedicated memory cell if the compiler eliminates intermediates. In Python, a local name is usually a binding to an object managed by the runtime.
 
-**Tên trong ngôn ngữ lập trình là khái niệm logic; bố trí byte phụ thuộc cách thực thi.**
+**Names in programming languages are logical concepts; byte placement depends on the implementation.**
 
-## 8. GHz, IPC và chi phí CPU
+## 8. GHz, IPC, and CPU cost
 
-**Xung nhịp** đo chu kỳ trên giây, thường được công bố bằng GHz. Nhưng số lệnh và lượng công việc hoàn thành mỗi chu kỳ phụ thuộc thiết kế và workload.
+**Clock frequency** measures cycles per second, commonly advertised in GHz. However, the number of instructions and the amount of work completed per cycle depend on design and workload.
 
-Một mô hình gần đúng:
+An approximate model:
 
 \[
 T_{\text{CPU}}\approx
@@ -191,81 +191,81 @@ T_{\text{CPU}}\approx
 =\frac{N_{\text{instructions}}}{IPC\times f},
 \]
 
-với CPI là chu kỳ trung bình trên mỗi lệnh, IPC là lệnh trung bình mỗi chu kỳ và f là tần số.
+where CPI is average cycles per instruction, IPC is average instructions per cycle, and f is frequency.
 
-### 8.1. Ví dụ lý tưởng
+### 8.1. Idealized example
 
-Giả sử cần \(2\times10^9\) lệnh, IPC trung bình 2 và tần số 2 GHz:
+Suppose \(2\times10^9\) instructions are needed, average IPC is 2, and frequency is 2 GHz:
 
 \[
-T\approx\frac{2\times10^9}{2\times2\times10^9}=0.5\text{ giây}.
+T\approx\frac{2\times10^9}{2\times2\times10^9}=0.5\text{ seconds}.
 \]
 
-Đây là **bài toán công thức**, không phải một phép benchmark CPU. Trong thực tế, cache miss, nhánh, runtime, lập lịch và tần số thay đổi theo nhiệt/điện đều ảnh hưởng.
+This is a **formula exercise**, not a CPU benchmark. In reality, cache misses, branches, runtimes, scheduling, and frequency variations due to thermal/power limits all have an impact.
 
-### 8.2. Vì sao GHz cao hơn chưa chắc nhanh hơn?
+### 8.2. Why might higher GHz not be faster?
 
-CPU có thể khác IPC, số lệnh thực thi, cache, đơn vị vector, khả năng song song và giới hạn năng lượng. Ngoài ra, nếu chương trình chủ yếu **chờ mạng**, tăng xung CPU có thể chỉ làm phần nhỏ của tổng thời gian nhanh hơn.
+CPUs can differ in IPC, executed instruction count, caches, vector units, parallelism, and power limits. Additionally, if a program is mostly **waiting on the network**, boosting CPU clock speed may only accelerate a small fraction of total time.
 
-## 9. Lõi CPU và các loại luồng
+## 9. CPU cores and types of threads
 
-**Core:** một đơn vị thực thi trong CPU, có thể xử lý một hoặc nhiều ngữ cảnh phần cứng tùy thiết kế.
+**Core:** an execution unit inside a CPU that can handle one or more hardware contexts depending on design.
 
-**Hardware thread/logical processor:** một ngữ cảnh thực thi được CPU trình bày cho hệ điều hành; nhiều luồng logic có thể **chia sẻ tài nguyên của cùng lõi**.
+**Hardware thread / logical processor:** an execution context presented by the CPU to the operating system; multiple logical threads can **share resources of the same core**.
 
-**Software thread:** đơn vị thực thi/lập lịch của chương trình theo OS hoặc runtime.
+**Software thread:** a unit of execution/scheduling of a program managed by the OS or runtime.
 
-Không nên đồng nhất:
+Do not equate:
 
-- 16 logical processors với 16 lõi độc lập.
-- 8 lõi với mọi chương trình nhanh gấp 8 lần.
-- Nhiều thread với tất cả thread luôn chạy bằng CPU cùng lúc.
+- 16 logical processors with 16 independent cores.
+- 8 cores with every program running 8× faster.
+- Many threads with all threads always running simultaneously on the CPU.
 
-### 9.1. Ví dụ đa nhiệm
+### 9.1. Multitasking example
 
 ~~~text
-Thread A: tính điểm trên CPU
-Thread B: chờ đọc tệp
-Thread C: chờ phản hồi mạng
+Thread A: computing scores on CPU
+Thread B: waiting on file read
+Thread C: waiting on network response
 ~~~
 
-Khi B hoặc C đang chờ, hệ điều hành có thể cho CPU chạy A hay tác vụ khác. Đây là một lý do sự đồng thời có thể cải thiện **mức sử dụng tài nguyên**, không chỉ tăng số phép toán CPU.
+While B or C is waiting, the OS can let the CPU run A or another task. This is one reason concurrency can improve **resource utilization**, not just increase CPU arithmetic count.
 
-### 9.2. Giới hạn tăng tốc
+### 9.2. Limits to speedup
 
-Phần công việc bắt buộc tuần tự, tranh chấp cache/RAM và chi phí khóa làm tốc độ không tăng tuyến tính với số luồng.
+Inherently sequential work, cache/RAM contention, and locking overhead prevent speed from scaling linearly with thread count.
 
-## 10. RAM: bộ nhớ làm việc
+## 10. RAM: working memory
 
-**Random Access Memory (RAM)** chứa nhiều dữ liệu chương trình đang dùng, mã và trạng thái của tiến trình cũng như cache của hệ điều hành.
+**Random Access Memory (RAM)** holds active program data, process code and state, as well as OS caches.
 
-Đặc điểm điển hình của DRAM:
+Typical properties of DRAM:
 
-- Có thể truy cập theo địa chỉ một cách linh hoạt.
-- Thường nhanh hơn I/O lưu trữ thứ cấp.
-- Dung lượng lớn hơn nhiều so với thanh ghi/cache, nhưng vẫn hữu hạn.
-- **Volatile:** mất nội dung khi mất nguồn bình thường.
+- Flexibly addressable.
+- Usually much faster than secondary storage I/O.
+- Much larger capacity than registers/caches, yet still finite.
+- **Volatile:** loses contents under normal power loss.
 
-RAM **không thực thi phép tính thay CPU**; nó là nơi lưu dữ liệu mà CPU và các thiết bị có thể sử dụng theo kiến trúc.
+RAM **does not execute computations in place of the CPU**; it is where data is stored for use by the CPU and devices per the architecture.
 
-### 10.1. Vì sao tăng RAM có thể giúp?
+### 10.1. Why can adding RAM help?
 
-Nếu các ứng dụng cần nhiều dữ liệu hơn RAM vật lý có thể cấp, OS có thể thu hồi trang, phải đọc lại hoặc dùng swap. Tăng RAM hoặc giảm tập dữ liệu đang hoạt động giúp tránh nhiều thao tác đắt.
+If applications need more data than physical RAM can provide, the OS may reclaim pages, re-read from storage, or use swap. Adding RAM or reducing the active dataset helps avoid expensive operations.
 
-Nếu máy đã đủ RAM và thuật toán CPU-bound, tăng RAM không tự biến chương trình thành nhanh gấp đôi.
+If the machine already has enough RAM and the algorithm is CPU-bound, adding RAM will not automatically make the program twice as fast.
 
-## 11. Phân cấp bộ nhớ
+## 11. The memory hierarchy
 
 ~~~text
-          Thường gần CPU, nhỏ và nhanh hơn
+         Typically closer to CPU, smaller and faster
                     +-----------+
                     | Register  |
                     +-----------+
                    +-------------+
-                   | Cache L1    |
+                   | L1 Cache    |
                    +-------------+
                   +---------------+
-                  | Cache L2/L3   |
+                  | L2/L3 Cache   |
                   +---------------+
                 +-------------------+
                 | RAM               |
@@ -273,56 +273,56 @@ Nếu máy đã đủ RAM và thuật toán CPU-bound, tăng RAM không tự bi�
               +-----------------------+
               | SSD / HDD             |
               +-----------------------+
-          Thường dung lượng lớn hơn, trễ cao hơn
+         Typically larger capacity, higher latency
 ~~~
 
-Đây là mô hình định tính, không phải thời gian truy cập cố định cho mọi CPU và mọi ổ đĩa.
+This is a qualitative model, not fixed access times for every CPU and every drive.
 
-| Tầng | Lợi thế | Hạn chế |
+| Tier | Advantage | Limitation |
 | --- | --- | --- |
-| Register | Sát nơi thực thi lệnh | Rất ít |
-| L1 | Độ trễ rất thấp theo thiết kế | Dung lượng nhỏ |
-| L2/L3 | Giảm truy cập RAM | Trễ hơn L1 trong nhiều hệ thống |
-| RAM | Chứa nhiều dữ liệu đang hoạt động | Dung lượng hữu hạn và volatile |
-| SSD | Lưu tệp bền vững, truy cập ngẫu nhiên tốt trong nhiều workload | Chậm hơn RAM, có giới hạn flash |
-| HDD | Dung lượng lớn và chi phí/byte thường có lợi | Truy cập ngẫu nhiên bị hạn chế bởi cơ học |
+| Register | Right next to instruction execution | Very few |
+| L1 | Very low latency by design | Small capacity |
+| L2/L3 | Reduces RAM accesses | Higher latency than L1 in many systems |
+| RAM | Holds large active datasets | Finite capacity and volatile |
+| SSD | Persistent file storage, good random access in many workloads | Slower than RAM, flash wear limits |
+| HDD | Large capacity and favorable cost/byte | Random access constrained by mechanics |
 
-**Sở dĩ cần nhiều tầng** vì công nghệ nhanh, lớn, rẻ và ít tiêu thụ năng lượng không thể đồng thời tối ưu mọi đặc tính. Phần mềm thường tận dụng việc dữ liệu được truy cập **không đồng đều**.
+**Multiple tiers are needed** because no technology can simultaneously optimize speed, size, low cost, and low power. Software often takes advantage of the fact that data is accessed **non-uniformly**.
 
-## 12. Cache CPU, cache hit và cache miss
+## 12. CPU cache, cache hits, and cache misses
 
-**Cache CPU** giữ bản sao của một phần dữ liệu hoặc lệnh được sử dụng gần đây hay có tính cục bộ.
+**CPU cache** holds copies of recently used or spatially local data or instructions.
 
-- **Hit:** dữ liệu cần đã có ở cấp cache đang xét.
-- **Miss:** phải tra cấp nhớ khác hoặc thực hiện cơ chế bổ sung.
+- **Hit:** the needed data is already present at the cache level being checked.
+- **Miss:** another memory tier must be queried or additional mechanisms invoked.
 
-Một miss quan trọng có thể làm CPU chờ dữ liệu; nhưng CPU hiện đại có thể che một phần độ trễ nhờ thực thi ngoài thứ tự, prefetch và nhiều yêu cầu bộ nhớ đồng thời.
+A critical miss can stall the CPU waiting for data; however, modern CPUs can hide part of this latency via out-of-order execution, prefetching, and multiple concurrent memory requests.
 
 ### 12.1. Cache line
 
-Cache thường trao đổi dữ liệu theo **khối (cache line)** thay vì từng byte riêng. Khi truy cập một phần tử, các byte lân cận có thể được mang vào cùng khối.
+Caches usually transfer data in **blocks (cache lines)** rather than individual bytes. When an element is accessed, neighboring bytes may be brought into the same block.
 
-Kích thước cache line phụ thuộc kiến trúc. Không nên dùng một kích thước cụ thể như quy luật cho mọi CPU.
+Cache line size depends on the architecture. Do not treat a specific size as a universal rule across all CPUs.
 
 ### 12.2. Cache coherence
 
-CPU đa lõi có cơ chế quản lý bản sao dữ liệu giữa các cache theo mô hình bộ nhớ và phần cứng. Nhưng **cache coherence không thay thế đồng bộ ứng dụng** như lock, atomic operation hoặc hợp đồng về thứ tự truy cập giữa các thread.
+Multi-core CPUs have hardware mechanisms to manage copies of data across caches according to the memory model. However, **cache coherence does not replace application synchronization** such as locks, atomic operations, or access-ordering contracts between threads.
 
-## 13. Tính cục bộ và thứ tự truy cập dữ liệu
+## 13. Locality and data access order
 
-- **Temporal locality:** dữ liệu vừa dùng có khả năng sớm được dùng lại.
-- **Spatial locality:** dữ liệu gần vị trí vừa truy cập có khả năng được dùng tiếp.
+- **Temporal locality:** recently used data is likely to be reused soon.
+- **Spatial locality:** data near recently accessed locations is likely to be used next.
 
-Ví dụ một ma trận được lưu **row-major**:
+Example of a matrix stored **row-major**:
 
 ~~~python
-# Lược đồ truy cập của một array hai chiều.
+# Access pattern of a two-dimensional array.
 for row in range(rows):
     for col in range(cols):
         use(matrix[row, col])
 ~~~
 
-Thường tận dụng cục bộ không gian tốt hơn cách duyệt từng cột:
+This usually exploits spatial locality better than column-by-column traversal:
 
 ~~~python
 for col in range(cols):
@@ -330,88 +330,88 @@ for col in range(cols):
         use(matrix[row, col])
 ~~~
 
-Hai cách đều truy cập R×C phần tử: Θ(RC) số lượt trong mô hình đó. Nhưng độ trễ thực tế có thể khác do cache và bố cục dữ liệu.
+Both approaches visit R×C elements: Θ(RC) steps in that model. Yet actual latency can differ due to caches and data layout.
 
-**Lưu ý:** list of lists trong Python và mảng NumPy/C có bố cục vật lý khác nhau, nên ví dụ chỉ minh họa nguyên lý **bố cục row-major liên tục**.
+**Note:** a Python list of lists and a NumPy/C array have different physical layouts, so this example only illustrates the principle of **contiguous row-major layout**.
 
-### 13.1. Từ Big-O đến hệ thống
+### 13.1. From Big-O to systems
 
-Độ phức tạp số phép toán không nói hết số cache miss và lượng dữ liệu truyền. Một thuật toán có Big-O tốt vẫn có thể chậm nếu truy cập bộ nhớ phân tán hoặc tạo quá nhiều đối tượng.
+Operation-count complexity does not capture cache misses and data transfer volume. An algorithm with good Big-O can still be slow if it accesses memory scatteredly or creates too many objects.
 
-## 14. RAM vật lý và không gian địa chỉ ảo
+## 14. Physical RAM and virtual address space
 
-Một tiến trình thường hoạt động trong **virtual address space** do OS và phần cứng hỗ trợ. Địa chỉ mà chương trình sử dụng không nhất thiết là địa chỉ vật lý trực tiếp trong DRAM.
+A process usually operates inside a **virtual address space** supported by the OS and hardware. Addresses used by a program are not necessarily direct physical addresses in DRAM.
 
 ~~~mermaid
 flowchart LR
-    APP["Tiến trình: địa chỉ ảo"] --> CPU["CPU / MMU"]
-    CPU --> TLB["TLB / dịch địa chỉ"]
-    TLB --> PAGE["Bảng trang khi cần"]
-    PAGE --> RAM["Trang RAM vật lý"]
+    APP["Process: virtual address"] --> CPU["CPU / MMU"]
+    CPU --> TLB["TLB / address translation"]
+    TLB --> PAGE["Page tables when needed"]
+    PAGE --> RAM["Physical RAM page"]
 ~~~
 
-Trong thực tế, **TLB hit** có thể tránh việc tra bảng trang; TLB miss dẫn tới cơ chế dịch địa chỉ tùy thiết kế.
+In practice, a **TLB hit** avoids walking page tables; a TLB miss triggers address translation according to the design.
 
-### 14.1. Tại sao bộ nhớ ảo quan trọng?
+### 14.1. Why is virtual memory important?
 
-- Cách ly các tiến trình.
-- Bảo vệ quyền đọc/ghi/thực thi.
-- Cấp phát và ánh xạ bộ nhớ linh hoạt.
-- Hỗ trợ file-backed mapping và nạp theo nhu cầu.
-- Giảm phụ thuộc của chương trình vào địa chỉ RAM vật lý cố định.
+- Isolates processes.
+- Protects read/write/execute permissions.
+- Enables flexible memory allocation and mapping.
+- Supports file-backed mapping and demand paging.
+- Reduces program dependence on fixed physical RAM addresses.
 
-### 14.2. Địa chỉ ảo lớn không đồng nghĩa dùng lượng RAM tương ứng
+### 14.2. Large virtual address space does not mean equivalent RAM usage
 
-Một tiến trình có thể dự trữ không gian địa chỉ chưa được gán trang vật lý. **Virtual size, resident memory và lượng bộ nhớ đã commit** là những thước đo khác nhau.
+A process can reserve address space not yet backed by physical pages. **Virtual size, resident memory, and committed memory** are distinct metrics.
 
-## 15. Trang nhớ, TLB, page fault và swap
+## 15. Memory pages, TLB, page faults, and swap
 
-Bộ nhớ ảo thường được tổ chức theo **trang (page)**. Kích thước 4 KiB thường gặp nhưng không phải quy tắc duy nhất.
+Virtual memory is typically organized in **pages**. A 4 KiB page size is common, though not the only rule.
 
-**TLB** cache thông tin dịch địa chỉ. TLB miss không có nghĩa máy phải truy cập SSD; phần cứng có thể tra bảng trang trong RAM.
+The **TLB** caches address translations. A TLB miss does not mean the machine must access the SSD; hardware may walk page tables in RAM.
 
-**Page fault** có thể xuất hiện khi:
+A **page fault** can occur when:
 
-1. Cần cấp phát trang mới và điền dữ liệu ban đầu.
-2. Một trang từ tệp cần được nạp theo nhu cầu.
-3. Ghi lên trang dùng **copy-on-write**.
-4. Truy cập vi phạm quyền bảo vệ.
-5. Trang cần đọc lại từ swap hoặc cơ chế tương đương.
+1. A new page must be allocated and initialized.
+2. A page from a file needs to be loaded on demand.
+3. Writing to a page using **copy-on-write**.
+4. An access violates protection permissions.
+5. A page must be read back from swap or an equivalent mechanism.
 
-**Không phải mọi page fault đều đọc đĩa, và không phải mọi page fault là lỗi của chương trình.**
+**Not every page fault reads from disk, and not every page fault is a program bug.**
 
-### 15.1. Áp lực bộ nhớ
+### 15.1. Memory pressure
 
-Khi tập dữ liệu đang hoạt động quá lớn, OS có thể thu hồi cache, dùng swap hoặc áp dụng các chính sách khác. Nếu phần lớn thời gian dành để đổi trang thay vì làm việc hữu ích, hệ thống có thể rơi vào tình trạng **thrashing**.
+When the active working set becomes too large, the OS may reclaim caches, use swap, or apply other policies. If most time is spent swapping pages instead of doing useful work, the system can fall into **thrashing**.
 
-Đó là lý do cần đo **áp lực bộ nhớ, page faults và swap activity**, không chỉ nhìn phần trăm RAM đang dùng.
+That is why we must measure **memory pressure, page faults, and swap activity**, rather than just looking at RAM usage percentage.
 
-## 16. Các vùng nhớ trong một tiến trình
+## 16. Memory regions inside a process
 
-Mô hình đơn giản:
+Simplified model:
 
 ~~~text
-Không gian địa chỉ tiến trình (khái niệm)
+Process address space (conceptual)
 +------------------------------------+
-| Mã và thư viện được ánh xạ         |
+| Mapped code and libraries          |
 +------------------------------------+
-| Dữ liệu tĩnh, dữ liệu runtime       |
+| Static data, runtime data          |
 +------------------------------------+
-| Cấp phát động / đối tượng          |
+| Dynamic allocations / objects      |
 +------------------------------------+
-| Các vùng ánh xạ khác               |
+| Other mapped regions               |
 +------------------------------------+
-| Stack thực thi của một thread      |
+| Execution stack of a thread        |
 +------------------------------------+
 ~~~
 
-Sơ đồ không mô tả thứ tự địa chỉ cố định; một tiến trình có thể có nhiều thread và vùng stack khác nhau.
+The diagram does not depict a fixed address ordering; a process can have multiple threads and separate stack regions.
 
-### 16.1. Stack lời gọi và heap bộ nhớ động
+### 16.1. Call stack and dynamic memory heap
 
-**Call stack** giữ hoặc đại diện ngữ cảnh những lời gọi đang hoạt động. **Memory heap** liên quan tới cấp phát động và lifetime đối tượng; nó không phải cấu trúc heap dùng cho priority queue.
+The **call stack** holds or represents the context of active calls. The **memory heap** relates to dynamic allocation and object lifetimes; it is not the heap data structure used for priority queues.
 
-### 16.2. Dữ liệu local có thể sống lâu hơn lời gọi
+### 16.2. Local data can outlive the call
 
 ~~~python
 def create_scores():
@@ -422,57 +422,57 @@ saved_scores = create_scores()
 print(saved_scores)
 ~~~
 
-Tên local hết phạm vi khi lần gọi kết thúc, nhưng đối tượng list có thể vẫn tồn tại vì caller giữ tham chiếu. Không nên nói **mọi dữ liệu tạo trong hàm đều bị xóa khi hàm trả**.
+The local name goes out of scope when the call ends, yet the list object can continue existing because the caller holds a reference. One must not claim **all data created inside a function is deleted when the function returns**.
 
-## 17. SSD và HDD: lưu trữ thứ cấp
+## 17. SSD and HDD: secondary storage
 
-**SSD/HDD** chủ yếu được dùng để lưu tệp và dữ liệu có khả năng tồn tại qua việc tắt ứng dụng/mất nguồn bình thường, khác với DRAM làm bộ nhớ làm việc.
+**SSD/HDD** are primarily used to store files and data meant to survive application shutdown / normal power-off, unlike DRAM serving as working memory.
 
 ### 17.1. HDD
 
-HDD sử dụng **đĩa từ quay** và đầu đọc/ghi cơ học. Nó thường phù hợp nhu cầu dung lượng lớn nhưng truy cập ngẫu nhiên bị giới hạn bởi việc di chuyển đầu đọc/chờ quay.
+HDDs use **spinning magnetic platters** and mechanical read/write heads. They are often suitable for large capacity needs, yet random access is constrained by head movement / rotational latency.
 
 ### 17.2. SSD
 
-SSD sử dụng **flash và bộ điều khiển**, không cần đầu đọc quay. Nó thường có độ trễ truy cập ngẫu nhiên thấp hơn HDD, nhưng đặc điểm hiệu năng còn phụ thuộc:
+SSDs use **flash memory and a controller**, with no spinning platters. They usually have lower random-access latency than HDDs, yet performance characteristics also depend on:
 
-- Loại flash và bộ điều khiển.
-- Giao diện truyền.
-- Kích thước, kiểu đọc/ghi và độ sâu hàng đợi.
-- Nhiệt độ, bộ nhớ đệm và dung lượng trống.
-- Giới hạn độ bền ghi và quản lý hao mòn flash.
+- Flash type and controller.
+- Transfer interface.
+- Size, read/write pattern, and queue depth.
+- Temperature, internal cache, and free capacity.
+- Flash write endurance limits and wear leveling.
 
-### 17.3. Bảng so sánh
+### 17.3. Comparison table
 
-| Yếu tố | HDD | SSD |
+| Factor | HDD | SSD |
 | --- | --- | --- |
-| Cơ chế | Từ tính và cơ học | Flash/bộ điều khiển |
-| Truy cập ngẫu nhiên | Thường chậm hơn | Thường tốt hơn đáng kể |
-| I/O tuần tự | Có thể phù hợp lưu trữ lớn | Có thể có băng thông cao |
-| Rung và tiếng ồn từ đĩa quay | Có | Không có đĩa quay |
-| Độ bền | Có rủi ro cơ học/điện tử | Có hao mòn flash/lỗi điện tử |
-| Chi phí/dung lượng | Thường có lợi cho kho lớn | Phụ thuộc loại và giá thị trường |
+| Mechanism | Magnetic and mechanical | Flash / controller |
+| Random access | Typically slower | Typically significantly better |
+| Sequential I/O | Can suit large storage | Can achieve high bandwidth |
+| Vibration and spinning noise | Yes | No spinning platters |
+| Durability | Mechanical/electronic risks | Flash wear / electronic failure |
+| Cost/capacity | Often advantageous for huge archives | Depends on type and market price |
 
-Không thể khẳng định **mọi SSD nhanh hơn mọi HDD ở mọi phép thử** khi không biết cấu hình.
+One cannot claim **every SSD is faster than every HDD in every test** without knowing the configuration.
 
-## 18. SATA, PCIe, NVMe và M.2
+## 18. SATA, PCIe, NVMe, and M.2
 
-Những thuật ngữ này nói về các khía cạnh khác nhau:
+These terms refer to different aspects:
 
-- **SATA:** giao diện kết nối lưu trữ phổ biến.
-- **PCIe:** đường kết nối thiết bị tốc độ cao.
-- **NVMe:** giao thức truy cập thiết bị lưu trữ không bay hơi, thường chạy trên PCIe.
-- **M.2:** dạng/khe cắm vật lý; một số ổ M.2 có thể dùng SATA, một số dùng NVMe/PCIe.
+- **SATA:** a common storage connection interface.
+- **PCIe:** a high-speed device interconnect bus.
+- **NVMe:** a protocol for accessing non-volatile storage devices, typically running over PCIe.
+- **M.2:** a physical form factor/slot; some M.2 drives use SATA, while others use NVMe/PCIe.
 
-Vì vậy **ổ M.2 không tự động nghĩa là ổ NVMe tốc độ cao**. Cần kiểm tra giao thức và khả năng của cả máy lẫn ổ.
+Therefore, **an M.2 drive does not automatically mean a high-speed NVMe drive**. One must check the protocol and capabilities of both the host and the drive.
 
-### 18.1. Băng thông ổ không quyết định toàn bộ ứng dụng
+### 18.1. Drive bandwidth does not determine the entire application
 
-Nếu CPU đang giải nén chậm, mạng là nút thắt hoặc dữ liệu đã nằm trong page cache, nâng ổ SSD có thông số băng thông lớn hơn có thể chỉ cải thiện rất ít.
+If the CPU is decompressing slowly, the network is the bottleneck, or data is already in the page cache, upgrading to an SSD with a higher bandwidth rating may improve performance very little.
 
-## 19. Hệ thống tệp: từ tên tệp tới dữ liệu lưu trữ
+## 19. Filesystems: from file names to stored data
 
-**Filesystem** quản lý tệp, thư mục, metadata, quyền truy cập và cách dữ liệu được lưu trên thiết bị.
+A **filesystem** manages files, directories, metadata, access permissions, and how data is stored on devices.
 
 ~~~python
 from pathlib import Path
@@ -481,217 +481,217 @@ path = Path("scores.txt")
 text = path.read_text(encoding="utf-8")
 ~~~
 
-Ứng dụng dùng tên tệp và API, không tự điều khiển vị trí từng byte trên flash hoặc đĩa từ. OS, filesystem, driver và bộ điều khiển phối hợp thực hiện.
+Applications use file names and APIs rather than manually controlling byte placement on flash or magnetic platters. The OS, filesystem, drivers, and controllers cooperate to carry it out.
 
-### 19.1. File không nhất thiết nằm liên tục vật lý
+### 19.1. Files are not necessarily physically contiguous
 
-Hệ thống tệp có thể phân bố nội dung của một file trên nhiều khối/vùng, lưu metadata và ánh xạ vị trí logic sang vị trí thiết bị.
+A filesystem can distribute a file's contents across multiple blocks/extents, store metadata, and map logical offsets to device locations.
 
-### 19.2. Đọc file không phải lúc nào cũng đụng SSD
+### 19.2. Reading a file does not always hit the SSD
 
-Khi dữ liệu đã nằm trong **page cache**, một lời gọi đọc có thể được phục vụ từ RAM.
+When data is already in the **page cache**, a read call can be served from RAM.
 
-Vì vậy hai lần đọc cùng tệp có thể có thời gian khác nhau, dù không có thay đổi nào trong hiệu năng vật lý của SSD.
+Thus, two reads of the same file can take different amounts of time, even with no change in the SSD's physical performance.
 
-## 20. Cache CPU khác page cache OS
+## 20. CPU cache vs. OS page cache
 
-| Thuộc tính | Cache CPU | Page cache của OS |
+| Property | CPU Cache | OS Page Cache |
 | --- | --- | --- |
-| Tầng | Phần cứng gần CPU | Hệ điều hành dùng RAM |
-| Lưu gì? | Cache line chứa lệnh/dữ liệu | Trang nội dung tệp và dữ liệu liên quan |
-| Giảm truy cập tới | RAM | Thiết bị lưu trữ |
-| Quản lý chủ yếu bởi | Phần cứng, coherence | Kernel |
-| Phép đo | Cache hits/misses | File cache và I/O thực |
+| Layer | Hardware close to CPU | Operating system using RAM |
+| What is stored? | Cache lines holding instructions/data | File content pages and related data |
+| Reduces access to | RAM | Storage devices |
+| Primarily managed by | Hardware, coherence | Kernel |
+| Metrics | Cache hits/misses | File cache and actual I/O |
 
-### 20.1. Ví dụ cache nóng/lạnh
+### 20.1. Warm/cold cache example
 
 ~~~text
-Lần đầu:
-Ứng dụng -> OS -> cache miss -> ổ lưu trữ -> RAM -> ứng dụng
+First time:
+Application -> OS -> cache miss -> storage drive -> RAM -> application
 
-Lần sau:
-Ứng dụng -> OS -> page cache hit -> RAM -> ứng dụng
+Later:
+Application -> OS -> page cache hit -> RAM -> application
 ~~~
 
-OS còn có read-ahead, mmap và những đường I/O khác, nên đây chỉ là **sơ đồ khái niệm**.
+The OS also has read-ahead, mmap, and other I/O paths, so this is only a **conceptual diagram**.
 
-**Page cache và cache CPU là hai tầng khác nhau**, dù đều nhằm tiết kiệm truy cập tới tài nguyên chậm hơn.
+**Page cache and CPU cache are two different layers**, even though both aim to avoid accesses to slower resources.
 
-## 21. Thiết bị vào ra gồm những gì?
+## 21. What do input/output devices include?
 
-**Input/Output (I/O)** là việc trao đổi dữ liệu giữa chương trình/hệ thống với các thành phần ngoài phần tính toán đang chạy.
+**Input/Output (I/O)** is the exchange of data between a program/system and components outside the active computation core.
 
-Một số ví dụ:
+Examples:
 
-- **Bàn phím, chuột:** gửi sự kiện nhập.
-- **Màn hình, máy in:** tạo đầu ra.
-- **Card mạng (NIC):** nhận và gửi khung/gói dữ liệu qua kết nối.
-- **SSD/HDD:** đọc và ghi dữ liệu lưu trữ.
-- **Camera/micro:** đưa ảnh và âm thanh vào hệ thống.
-- **USB, cảm biến, thiết bị nhúng:** giao tiếp với môi trường ngoài.
+- **Keyboard, mouse:** send input events.
+- **Display, printer:** produce output.
+- **Network Interface Card (NIC):** receives and sends frames/packets over a link.
+- **SSD/HDD:** reads and writes stored data.
+- **Camera/microphone:** bring images and audio into the system.
+- **USB, sensors, embedded devices:** communicate with the external environment.
 
-### 21.1. Lưu trữ cũng là một dạng I/O
+### 21.1. Storage is also a form of I/O
 
-SSD là **thiết bị lưu trữ**, còn hành động đọc và ghi SSD là **I/O lưu trữ**. Hai khái niệm không loại trừ nhau.
+An SSD is a **storage device**, while reading from and writing to an SSD is **storage I/O**. The two concepts are not mutually exclusive.
 
-### 21.2. Vì sao I/O cần một giao diện?
+### 21.2. Why does I/O need an interface?
 
-Phần mềm không nên phụ thuộc vào từng tín hiệu điện và chi tiết phần cứng của mọi ổ đĩa hoặc card mạng. Hệ điều hành và driver cung cấp các giao diện có **quy tắc truy cập, xử lý lỗi và quyền** phù hợp.
+Software should not depend on every electrical signal and hardware detail of every disk drive or network card. Operating systems and drivers provide interfaces with appropriate **access rules, error handling, and permissions**.
 
-## 22. Driver, bộ điều khiển, interrupt và DMA
+## 22. Drivers, controllers, interrupts, and DMA
 
-Đường tương tác thiết bị ở mức đơn giản:
+Simplified device interaction path:
 
 ~~~mermaid
 flowchart LR
-    APP["Ứng dụng"] --> SYS["API / system call"]
+    APP["Application"] --> SYS["API / system call"]
     SYS --> DRV["Kernel / driver"]
-    DRV --> CTRL["Bộ điều khiển"]
-    CTRL --> DEV["Thiết bị"]
+    DRV --> CTRL["Controller"]
+    CTRL --> DEV["Device"]
     DEV --> CTRL
     CTRL --> DRV
 ~~~
 
 ### 22.1. Driver
 
-**Driver** là thành phần phần mềm giúp OS làm việc với một loại thiết bị. Nó có thể cấu hình bộ điều khiển, gửi yêu cầu, nhận thông báo và xử lý lỗi.
+A **driver** is a software component that helps the OS work with a type of device. It can configure controllers, send requests, receive notifications, and handle errors.
 
 ### 22.2. Interrupt
 
-**Interrupt (ngắt)** cho phép thiết bị hoặc thành phần hệ thống báo sự kiện cần CPU xử lý, ví dụ một yêu cầu I/O đã hoàn tất.
+An **interrupt** lets a device or system component signal an event needing CPU handling, such as an I/O request completing.
 
-Không phải mỗi byte hay mỗi yêu cầu I/O luôn gây một ngắt riêng. Một thiết bị có thể dùng **polling**, gộp ngắt hoặc những cơ chế tối ưu khác.
+Not every byte or every I/O request always triggers a separate interrupt. A device may use **polling**, interrupt coalescing, or other optimization mechanisms.
 
 ### 22.3. DMA
 
-**Direct Memory Access (DMA)** hỗ trợ chuyển dữ liệu giữa thiết bị/bộ điều khiển và RAM mà không buộc CPU tự thực hiện lệnh sao chép cho từng byte.
+**Direct Memory Access (DMA)** enables transferring data between a device/controller and RAM without forcing the CPU to execute copy instructions for each individual byte.
 
-CPU và OS vẫn có trách nhiệm **thiết lập yêu cầu, quản lý địa chỉ/bộ đệm, quyền truy cập, đồng bộ và xử lý hoàn tất**. DMA không có nghĩa CPU hoàn toàn không tham gia.
+The CPU and OS remain responsible for **setting up the request, managing addresses/buffers, access permissions, synchronization, and completion handling**. DMA does not mean the CPU has zero involvement.
 
-### 22.4. Tại sao DMA hữu ích?
+### 22.4. Why is DMA useful?
 
-Một thiết bị đọc dữ liệu tốc độ cao có thể chuyển nhiều byte mà không phải đánh thức CPU để tự xử lý từng byte theo mã ứng dụng. Tuy nhiên, đường I/O vẫn có thể có các thao tác **sao chép dữ liệu giữa vùng kernel và user** tùy API.
+A high-speed reading device can transfer many bytes without waking the CPU to process every single byte via application code. However, the I/O path may still involve **data copies between kernel and user space** depending on the API.
 
-## 23. Bus, PCIe và kết nối thiết bị
+## 23. Buses, PCIe, and device interconnects
 
-Các linh kiện giao tiếp bằng các **bus/interconnect và bộ điều khiển** có khả năng khác nhau:
+Components communicate over **buses/interconnects and controllers** with varying capabilities:
 
-- CPU với bộ nhớ DRAM.
-- PCIe cho nhiều thiết bị tốc độ cao.
-- SATA hoặc NVMe cho những hệ thống lưu trữ phù hợp.
-- USB cho thiết bị ngoại vi.
-- Ethernet/Wi-Fi để giao tiếp qua mạng.
+- CPU with DRAM memory.
+- PCIe for many high-speed devices.
+- SATA or NVMe for corresponding storage systems.
+- USB for peripherals.
+- Ethernet/Wi-Fi for network communication.
 
-### 23.1. Latency và bandwidth khác nhau
+### 23.1. Latency and bandwidth differ
 
-Một đường truyền có **băng thông tối đa lớn** không nhất thiết có độ trễ phản hồi thấp. Chuyển một gói tin nhỏ có thể bị chi phối bởi khởi tạo yêu cầu và round-trip; chuyển một tệp lớn thường nhạy hơn với tốc độ truyền duy trì.
+A link with **high peak bandwidth** does not necessarily have low response latency. Transferring a small packet may be dominated by request initialization and round-trip time; transferring a large file is usually more sensitive to sustained transfer rate.
 
-### 23.2. Không tối ưu một bộ phận trong cô lập
+### 23.2. Do not optimize one component in isolation
 
-Một pipeline:
+A pipeline:
 
 ~~~text
-Đọc SSD -> giải nén -> phân tích JSON -> gửi mạng
+Read SSD -> decompress -> parse JSON -> send over network
 ~~~
 
-có thể bị giới hạn bởi **CPU giải nén**, ngay cả khi SSD có khả năng đọc nhanh hơn nhiều.
+can be bottlenecked by **CPU decompression**, even if the SSD is capable of reading much faster.
 
-Cần nhìn vào **đường đi toàn bộ công việc**.
+Look at the **end-to-end path of the entire task**.
 
-## 24. Ví dụ: khởi chạy một ứng dụng
+## 24. Example: launching an application
 
-Khi người dùng mở ứng dụng, một chuỗi điển hình có thể gồm:
+When a user opens an application, a typical sequence might include:
 
-1. OS nhận yêu cầu khởi chạy và kiểm tra quyền.
-2. Tạo tiến trình hoặc ngữ cảnh thực thi thích hợp.
-3. Thiết lập không gian địa chỉ, stack và các cấu trúc quản lý.
-4. Ánh xạ mã và dữ liệu cần dùng vào không gian địa chỉ.
-5. Một số trang được phục vụ từ RAM/page cache, số khác có thể cần đọc từ lưu trữ.
-6. CPU chạy mã khởi tạo và runtime cần thiết.
-7. Ứng dụng khởi tạo giao diện, thư viện và các tài nguyên khác.
+1. The OS receives the launch request and checks permissions.
+2. Creates an appropriate process or execution context.
+3. Sets up the address space, stack, and management structures.
+4. Maps required code and data into the address space.
+5. Some pages are served from RAM/page cache; others may need to be read from storage.
+6. The CPU executes initialization code and required runtime setup.
+7. The application initializes its UI, libraries, and other resources.
 
 ~~~mermaid
 flowchart TD
-    USER["Người dùng mở ứng dụng"] --> OS["OS tạo / chuẩn bị tiến trình"]
-    OS --> MAP["Ánh xạ mã và dữ liệu"]
-    MAP --> CACHE{"Trang đã ở RAM?"}
-    CACHE -->|Có| READY["Có thể dùng"]
-    CACHE -->|Chưa| DISK["Đọc phần cần từ lưu trữ"]
+    USER["User opens application"] --> OS["OS creates / prepares process"]
+    OS --> MAP["Map code and data"]
+    MAP --> CACHE{"Pages already in RAM?"}
+    CACHE -->|Yes| READY["Ready to use"]
+    CACHE -->|No| DISK["Read needed parts from storage"]
     DISK --> READY
-    READY --> EXEC["CPU thực thi mã khởi tạo"]
-    EXEC --> UI["Ứng dụng sẵn sàng nhận sự kiện"]
+    READY --> EXEC["CPU executes startup code"]
+    EXEC --> UI["App ready for events"]
 ~~~
 
-Đây là mô hình khái niệm: không phải mọi OS hay mọi ứng dụng thực hiện đúng từng bước theo một thứ tự cứng. Có thể có nhiều thread, dynamic loader, JIT và I/O bất đồng bộ.
+This is a conceptual model: not every OS or application follows each exact step in a rigid order. There may be multiple threads, a dynamic loader, JIT compilation, and asynchronous I/O.
 
-### 24.1. Tại sao mở ứng dụng chậm dù CPU không đầy tải?
+### 24.1. Why can launching an app be slow even when CPU usage is not 100%?
 
-Nguyên nhân có thể là đọc nhiều tệp nhỏ, thiếu RAM, nạp thư viện, chờ mạng, truy vấn tài nguyên ngoài hoặc tranh chấp thiết bị. Cần đo **thời gian khởi động theo giai đoạn**, không đoán chỉ từ %CPU.
+Causes can include reading many small files, insufficient RAM, loading libraries, waiting on the network, querying external resources, or device contention. Measure **startup time by phase**, rather than guessing solely from %CPU.
 
-## 25. Ví dụ: chương trình đọc tệp
+## 25. Example: a program reading a file
 
 ~~~python
 with open("scores.txt", "r", encoding="utf-8") as stream:
     content = stream.read()
 ~~~
 
-Luồng khái niệm:
+Conceptual flow:
 
 ~~~text
-Ứng dụng gọi read
+App calls read
   -> Runtime / kernel
-     -> Page cache có dữ liệu? 
-        -> Có: phục vụ từ RAM
-        -> Không: yêu cầu thiết bị đọc
-           -> Driver / bộ điều khiển
-           -> Dữ liệu được đưa tới RAM/buffer phù hợp
-  -> Ứng dụng nhận dữ liệu
-  -> CPU giải mã văn bản và thực hiện logic
+     -> Data in page cache?
+        -> Yes: serve from RAM
+        -> No: request device read
+           -> Driver / controller
+           -> Data placed into RAM/appropriate buffer
+  -> App receives data
+  -> CPU decodes text and runs logic
 ~~~
 
-### 25.1. Đọc tệp không đồng nghĩa chỉ đọc thiết bị
+### 25.1. Reading a file is not only reading the device
 
-Sau khi lấy bytes, chương trình còn có thể:
+After obtaining bytes, the program may also:
 
-- Giải mã UTF-8.
-- Tách dòng và trường.
-- Chuyển chuỗi thành số.
-- Kiểm tra tính hợp lệ.
-- Tính toán và tạo đối tượng trong RAM.
+- Decode UTF-8.
+- Split lines and fields.
+- Convert strings to numbers.
+- Validate values.
+- Compute and create objects in RAM.
 
-Nếu xử lý văn bản là phần chậm nhất, nâng SSD chưa chắc giúp nhiều.
+If text processing is the slowest part, upgrading the SSD might help very little.
 
-### 25.2. Đọc hết vào RAM có rủi ro
+### 25.2. Reading everything into RAM carries risk
 
-**stream.read()** không đặt giới hạn có thể cấp phát một đối tượng lớn theo kích thước tệp. Với tệp hàng chục GB và RAM hữu hạn, thường nên xử lý theo **dòng hoặc chunk**.
+Unbounded **stream.read()** can allocate a single object as large as the file. For files tens of GB in size with limited RAM, processing **line by line or in chunks** is usually preferable.
 
-## 26. Ví dụ: ghi tệp và độ bền dữ liệu
+## 26. Example: writing a file and data durability
 
 ~~~python
 with open("report.txt", "w", encoding="utf-8") as stream:
     stream.write("Bao cao da tao\n")
 ~~~
 
-Đằng sau lời gọi ghi có thể có nhiều tầng:
+Behind a write call, there can be multiple layers:
 
 ~~~text
-Ứng dụng
-   -> Bộ đệm runtime
+Application
+   -> Runtime buffer
    -> Kernel/page cache
-   -> Hàng đợi và driver
-   -> Bộ điều khiển lưu trữ
-   -> Flash/đĩa
+   -> Queues and driver
+   -> Storage controller
+   -> Flash/disk
 ~~~
 
-**write trả thành công không tự bảo đảm dữ liệu đã tồn tại bền vững trên phương tiện**. OS và thiết bị có thể trì hoãn hoặc gom ghi để tăng hiệu năng.
+**`write` returning success does not by itself guarantee data persists safely on the medium.** The OS and devices may delay or coalesce writes to improve performance.
 
-### 26.1. flush và fsync khác nhau
+### 26.1. `flush` and `fsync` differ
 
-- **flush():** thường đẩy dữ liệu từ bộ đệm của file object xuống tầng hệ điều hành.
-- **os.fsync(fd):** yêu cầu hệ điều hành đồng bộ dữ liệu tệp và các metadata liên quan theo giao diện/nền tảng.
-- **Backup:** giữ bản sao phục hồi trước các lỗi mà một lần đồng bộ tệp không xử lý.
+- **flush():** typically pushes data from the file object's buffer down to the OS layer.
+- **os.fsync(fd):** requests the OS to synchronize file data and relevant metadata according to the interface/platform.
+- **Backup:** preserves recovery copies against failures that a single file sync cannot protect against.
 
-Ví dụ Python minh họa:
+Illustrative Python example:
 
 ~~~python
 import os
@@ -703,44 +703,44 @@ def write_and_request_sync(path, text):
         os.fsync(stream.fileno())
 ~~~
 
-### 26.2. Giới hạn bảo đảm
+### 26.2. Guarantee limits
 
-Ngay cả fsync thành công cũng không phải lời hứa chống lại **mọi lỗi phần cứng, firmware, filesystem hoặc mất dữ liệu ở tầng ứng dụng**. Khi thay thế tệp bằng rename và yêu cầu bền vững khi mất điện, có thể cần đồng bộ metadata thư mục theo hệ điều hành.
+Even a successful `fsync` is not a promise against **all hardware, firmware, filesystem failures, or application-level data loss**. When replacing a file via rename and requiring durability across power loss, directory metadata synchronization may also be needed depending on the OS.
 
-### 26.3. Ghi database
+### 26.3. Database writes
 
-Cơ sở dữ liệu thường dùng **transaction, nhật ký, checkpoint và đồng bộ lưu trữ**. Hợp đồng bền vững của COMMIT phụ thuộc DBMS và cấu hình; không thể coi một lời gọi ghi tệp bất kỳ là tương đương transaction.
+Databases typically use **transactions, write-ahead logs, checkpoints, and storage synchronization**. The durability contract of a `COMMIT` depends on the DBMS and configuration; an arbitrary file write cannot be treated as equivalent to a transaction.
 
-## 27. Ví dụ: một yêu cầu mạng tới server
+## 27. Example: a network request to a server
 
-Một dịch vụ trả số bài học đã hoàn thành:
+A service returning the count of completed lessons:
 
 ~~~text
 Client
-   -> Gói tin tới card mạng
-   -> Kernel/network stack quản lý socket
-   -> Web server nhận request
-   -> CPU chạy xác thực và mã ứng dụng
-   -> Database/cache cung cấp dữ liệu
-   -> CPU tạo JSON response
-   -> Kernel/card mạng gửi dữ liệu đi
+   -> Packet arrives at NIC
+   -> Kernel/network stack manages socket
+   -> Web server receives request
+   -> CPU runs authentication and app code
+   -> Database/cache supplies data
+   -> CPU builds JSON response
+   -> Kernel/NIC sends data out
 ~~~
 
-Ở đây:
+Here:
 
-- **NIC** nhận/gửi dữ liệu mạng.
-- **RAM** giữ các buffer, đối tượng request/response và cache.
-- **CPU** thực thi ứng dụng và mã cần thiết của hệ thống.
-- **SSD** có thể tham gia nếu database cần truy cập dữ liệu chưa nằm trong RAM hoặc thực hiện ghi log.
-- **OS** quản lý socket, quyền và lịch chạy.
+- **NIC** receives/transmits network data.
+- **RAM** holds buffers, request/response objects, and caches.
+- **CPU** executes application and necessary system code.
+- **SSD** may participate if the database needs data not yet in RAM or writes logs.
+- **OS** manages sockets, permissions, and scheduling.
 
-### 27.1. Không phải mọi request đều đọc đĩa
+### 27.1. Not every request hits disk
 
-Một truy vấn có thể được phục vụ từ buffer cache của DB hoặc RAM. Đường đi thật phụ thuộc thiết kế dữ liệu và trạng thái cache.
+A query can be served from the DB buffer cache or RAM. The actual path depends on data design and cache state.
 
-### 27.2. Tổng thời gian có nhiều thành phần
+### 27.2. Total time has many components
 
-Một cách phân tích gần đúng:
+An approximate breakdown:
 
 \[
 T_{\text{request}}\approx
@@ -748,21 +748,21 @@ T_{\text{network}}+T_{\text{queue}}+T_{\text{app}}+
 T_{\text{db}}+T_{\text{response}}.
 \]
 
-Các phần có thể chồng lấn trong hệ thống bất đồng bộ hoặc nhiều luồng, nên cần xem đây là **phân rã các chặng của đường đi tới hạn**, không phải phương trình luôn cộng đúng.
+Stages can overlap in asynchronous or multi-threaded systems, so treat this as a **decomposition of critical-path segments**, not an equation that always adds up strictly.
 
-## 28. Latency, bandwidth, throughput và IOPS
+## 28. Latency, bandwidth, throughput, and IOPS
 
-| Đại lượng | Định nghĩa | Đơn vị ví dụ |
+| Quantity | Definition | Example units |
 | --- | --- | --- |
-| **Latency** | Thời gian từ bắt đầu một yêu cầu đến mốc hoàn tất đã xác định | ms |
-| **Bandwidth** | Khả năng truyền một lượng dữ liệu mỗi đơn vị thời gian | MB/s, Gb/s |
-| **Throughput** | Số lượng công việc hoàn thành mỗi đơn vị thời gian | requests/s |
-| **IOPS** | Số thao tác I/O hoàn thành trong một giây | operations/s |
-| **Utilization** | Tỷ lệ thời gian hoặc tài nguyên được sử dụng theo định nghĩa phép đo | % |
+| **Latency** | Time from request start to a defined completion milestone | ms |
+| **Bandwidth** | Capacity to transfer an amount of data per unit time | MB/s, Gb/s |
+| **Throughput** | Amount of work completed per unit time | requests/s |
+| **IOPS** | Number of I/O operations completed per second | operations/s |
+| **Utilization** | Fraction of time or resource used per measurement definition | % |
 
-### 28.1. IOPS và lượng dữ liệu không giống nhau
+### 28.1. IOPS and data volume are not the same
 
-Nếu ổ hoàn thành 50.000 lượt I/O/giây, mỗi lượt chuyển 4 KiB:
+If a drive completes 50,000 I/O ops/second, each transferring 4 KiB:
 
 \[
 50{,}000\times4=200{,}000\;\text{KiB/s}
@@ -772,157 +772,157 @@ Nếu ổ hoàn thành 50.000 lượt I/O/giây, mỗi lượt chuyển 4 KiB:
 =195.3125\;\text{MiB/s}.
 \]
 
-Nếu mỗi lần chuyển 1 MiB, throughput byte khác hẳn. IOPS cũng phụ thuộc đọc/ghi, tuần tự/ngẫu nhiên, độ sâu hàng đợi và thiết bị.
+If each transfer is 1 MiB, byte throughput is completely different. IOPS also depends on read/write mix, sequential/random access, queue depth, and the device.
 
-### 28.2. Latency thấp quan trọng với yêu cầu nhỏ
+### 28.2. Low latency matters for small requests
 
-Một kết nối có băng thông lớn vẫn có thể mất nhiều thời gian round-trip. Một API gửi hàng trăm yêu cầu nối tiếp có thể chậm hơn API gom yêu cầu, ngay cả khi tổng byte giống nhau.
+A high-bandwidth connection can still suffer high round-trip times. An API making hundreds of sequential requests can be slower than one batching requests, even when total bytes transferred are identical.
 
-### 28.3. Đo benchmark có ngữ cảnh
+### 28.3. Contextualize benchmarks
 
-Khi báo hiệu năng cần ghi:
+When reporting performance, record:
 
-- Kích thước dữ liệu và request.
-- Số tác vụ đồng thời.
-- Đọc hay ghi; ngẫu nhiên hay tuần tự.
-- Cache nóng hay lạnh.
-- Môi trường và cấu hình.
-- Cách tính trung bình và phân phối độ trễ.
+- Data and request sizes.
+- Concurrency level.
+- Read vs. write; random vs. sequential.
+- Warm vs. cold cache.
+- Environment and configuration.
+- Mean calculation method and latency distribution.
 
-## 29. Đơn vị bit/byte, MB/MiB
+## 29. Bit/byte units, MB/MiB
 
-Các đơn vị thường gặp:
+Common units:
 
-| Đơn vị | Giá trị |
+| Unit | Value |
 | --- | --- |
-| 1 byte | 8 bit |
-| 1 kB | 1.000 byte |
-| 1 MB | 1.000.000 byte |
-| 1 GB | 1.000.000.000 byte |
-| 1 KiB | 1.024 byte |
-| 1 MiB | 1.048.576 byte |
-| 1 GiB | 1.073.741.824 byte |
+| 1 byte | 8 bits |
+| 1 kB | 1,000 bytes |
+| 1 MB | 1,000,000 bytes |
+| 1 GB | 1,000,000,000 bytes |
+| 1 KiB | 1,024 bytes |
+| 1 MiB | 1,048,576 bytes |
+| 1 GiB | 1,073,741,824 bytes |
 
-Tiền tố **MB/GB** theo hệ thập phân, **MiB/GiB** theo hệ nhị phân. Giao diện của một số hệ thống có lịch sử sử dụng nhãn không thống nhất, nên cần kiểm tra quy ước cụ thể.
+Prefixes **MB/GB** are decimal, while **MiB/GiB** are binary. Some system interfaces historically used inconsistent labels, so always verify the specific convention.
 
-### 29.1. Ví dụ tốc độ mạng
+### 29.1. Network speed example
 
-100 Mb/s (megabit/s) tương đương tốc độ byte danh nghĩa:
+100 Mb/s (megabits/s) corresponds to a nominal byte rate of:
 
 \[
-100{,}000{,}000/8=12{,}500{,}000\;\text{byte/s}
+100{,}000{,}000/8=12{,}500{,}000\;\text{bytes/s}
 =12.5\;\text{MB/s}.
 \]
 
-Thời gian truyền thực còn có overhead giao thức, round-trip, giới hạn thiết bị và mạng.
+Actual transfer time also includes protocol overhead, round-trips, device limits, and network conditions.
 
-### 29.2. Ví dụ dung lượng ổ
+### 29.2. Drive capacity example
 
-1 TB theo cách ghi thập phân là \(10^{12}\) byte, xấp xỉ **931.3 GiB**. Chênh lệch số hiển thị là do cách dùng đơn vị, ngoài ra còn có phân vùng, metadata và dung lượng hệ thống dành riêng.
+1 TB in decimal notation is \(10^{12}\) bytes, approximately **931.3 GiB**. Displayed differences come from unit conventions, in addition to partitioning, metadata, and reserved system space.
 
-## 30. CPU-bound, memory-bound và I/O-bound
+## 30. CPU-bound, memory-bound, and I/O-bound
 
 ### 30.1. CPU-bound
 
-Chương trình dành phần lớn thời gian cho tính toán CPU, chẳng hạn xử lý số học nặng hoặc mã hóa/nén dữ liệu.
+A program spends most of its time on CPU computation, such as heavy numerical processing or encryption/compression.
 
-Hướng cải thiện có thể là thuật toán tốt hơn, thư viện tối ưu, vector hóa, song song hóa hoặc phần cứng phù hợp.
+Improvements may come from better algorithms, optimized libraries, vectorization, parallelization, or suitable hardware.
 
 ### 30.2. Memory-bound
 
-Chương trình bị hạn chế bởi **độ trễ/băng thông của hệ thống bộ nhớ**. Một phép toán rất đơn giản trên lượng dữ liệu khổng lồ có thể phải chờ đọc/ghi nhiều byte hơn là chờ tính toán.
+A program is limited by the **latency/bandwidth of the memory system**. A very simple operation over massive amounts of data may spend more time waiting to read/write bytes than computing.
 
-Cần quan tâm locality, bố cục dữ liệu, số lượt truy cập RAM và cache miss.
+Pay attention to locality, data layout, RAM access count, and cache misses.
 
 ### 30.3. I/O-bound
 
-Chương trình dành nhiều thời gian chờ thiết bị lưu trữ, mạng hoặc dịch vụ bên ngoài.
+A program spends significant time waiting on storage devices, networks, or external services.
 
-Có thể cải thiện bằng:
+Improvements can come from:
 
-- Giảm round-trip.
-- Batching hoặc streaming.
-- Cache đúng chỗ.
-- Truy vấn và chỉ mục database hiệu quả.
-- Bất đồng bộ/concurrency có giới hạn.
-- Thiết bị hoặc mạng phù hợp với workload.
+- Reducing round-trips.
+- Batching or streaming.
+- Caching in the right places.
+- Efficient database queries and indexes.
+- Bounded asynchrony/concurrency.
+- Devices or networks suited to the workload.
 
-### 30.4. Nút thắt có thể thay đổi
+### 30.4. Bottlenecks can shift
 
-Khi một bước được tối ưu, bước khác có thể trở thành nút thắt mới. Vì vậy **không gán nhãn cố định CPU-bound cho mọi giai đoạn** mà cần đo lại sau thay đổi.
+When one step is optimized, another step may become the new bottleneck. Therefore, **do not permanently label a workload CPU-bound across all stages**; re-measure after changes.
 
-## 31. Song song hóa và định luật Amdahl
+## 31. Parallelization and Amdahl's Law
 
-Giả sử phần không thể song song hóa chiếm tỷ lệ \(s\) tổng thời gian; phần còn lại được chia lý tưởng cho p bộ xử lý. Tăng tốc tối đa trong mô hình:
+Suppose the non-parallelizable part takes fraction \(s\) of total time, while the remainder divides ideally across p processors. Maximum speedup in the model:
 
 \[
 S(p)=\frac{1}{s+(1-s)/p}.
 \]
 
-Với \(s=0.2\), \(p=4\):
+With \(s=0.2\), \(p=4\):
 
 \[
 S(4)=\frac{1}{0.2+0.8/4}=2.5.
 \]
 
-Với số lõi tăng không giới hạn:
+As core count grows without bound:
 
 \[
 \lim_{p\to\infty}S(p)=\frac{1}{s}=5.
 \]
 
-### 31.1. Vì sao thực tế thấp hơn?
+### 31.1. Why is real speedup lower?
 
-Mô hình trên bỏ qua:
+The model above ignores:
 
-- Chi phí tạo và đồng bộ luồng.
-- Tranh chấp cache và RAM.
-- Chờ I/O.
-- Khối lượng công việc không cân bằng.
-- Chi phí quản lý hàng đợi, lock và truyền dữ liệu.
+- Thread creation and synchronization costs.
+- Cache and RAM contention.
+- I/O waits.
+- Imbalanced workloads.
+- Queue, lock, and data-transfer overhead.
 
-**Tăng lõi không tự sửa một bước tuần tự hoặc một dịch vụ mạng chậm.**
+**Adding cores will not fix a sequential step or a slow network service.**
 
-## 32. Buffering, hàng đợi và backpressure
+## 32. Buffering, queues, and backpressure
 
 ~~~text
-Producer tạo tác vụ
+Producer creates tasks
         |
         v
-     Queue/buffer
+   Queue/buffer
         |
         v
- Consumer / thiết bị
+ Consumer / device
         |
         v
-      Hoàn tất
+     Complete
 ~~~
 
-**Buffering** gom hoặc tạm giữ dữ liệu để phù hợp tốc độ giữa các thành phần. Nó có thể giảm số thao tác nhỏ nhưng cũng tiêu tốn RAM.
+**Buffering** batches or temporarily holds data to smooth rate mismatches between components. It can reduce small operations, yet consumes RAM.
 
-**Backpressure** là cách làm producer giảm tốc/tạm dừng khi consumer không theo kịp.
+**Backpressure** is the mechanism that slows or pauses the producer when the consumer cannot keep up.
 
-### 32.1. Khi tốc độ đến cao hơn tốc độ xử lý
+### 32.1. When arrival rate exceeds processing rate
 
-Nếu producer đưa vào trung bình 130 task/s còn worker chỉ xử lý ổn định 100 task/s, hàng đợi có xu hướng tăng, trừ khi hệ thống có giới hạn, từ chối, lưu tạm hoặc thêm năng lực xử lý.
+If a producer submits an average of 130 tasks/s while a worker stably processes 100 tasks/s, the queue tends to grow unboundedly unless the system enforces limits, rejects requests, buffers temporarily, or adds processing capacity.
 
 ### 32.2. Little's Law
 
-Trong trạng thái ổn định với giả định thích hợp:
+In steady state under appropriate assumptions:
 
 \[
 L=\lambda W,
 \]
 
-trong đó L là số tác vụ trung bình trong hệ thống, \(\lambda\) là throughput trung bình, W là thời gian một tác vụ nằm trong hệ thống.
+where L is the average number of tasks in the system, \(\lambda\) is average throughput, and W is the average time a task spends in the system.
 
-Ví dụ throughput 100 request/s và thời gian trung bình 0.2 s tương ứng khoảng **20 request** trong hệ thống trung bình.
+For example, a throughput of 100 requests/s and an average residence time of 0.2 s corresponds to roughly **20 requests** in the system on average.
 
-Đây là quan hệ trung bình, không có nghĩa mọi request mất đúng 0.2 giây.
+This is an average relationship; it does not mean every request takes exactly 0.2 seconds.
 
-## 33. Python: đọc tệp theo khối thay vì nạp hết RAM
+## 33. Python: reading a file in chunks instead of loading all into RAM
 
-Một ví dụ thực tế là tính **SHA-256** của tệp lớn:
+A practical example is computing the **SHA-256** of a large file:
 
 ~~~python
 import hashlib
@@ -944,32 +944,32 @@ def sha256_file(path: str | Path, chunk_bytes: int = 1024 * 1024) -> str:
     return digest.hexdigest()
 ~~~
 
-Cú pháp type **str | Path** cần phiên bản Python hỗ trợ union syntax (ví dụ Python 3.10+).
+The type syntax **str | Path** requires a Python version supporting union syntax (e.g., Python 3.10+).
 
-### 33.1. Phân tích đường đi
+### 33.1. Analyzing the path
 
-1. Runtime mở file và thiết lập file object.
-2. Mỗi lần read yêu cầu một chunk.
-3. OS có thể lấy từ page cache hoặc đọc thiết bị.
-4. Dữ liệu tới một đối tượng bytes trong tiến trình.
-5. CPU/thư viện tính toán cập nhật digest.
-6. with đóng file khi hoàn tất hoặc có ngoại lệ.
+1. Runtime opens the file and creates a file object.
+2. Each `read` requests one chunk.
+3. The OS may serve from the page cache or read the device.
+4. Data arrives in a `bytes` object inside the process.
+5. CPU/library computes and updates the digest.
+6. `with` closes the file upon completion or exception.
 
-### 33.2. Chi phí
+### 33.2. Cost
 
-Với tệp N byte và chunk tối đa C byte:
+For an N-byte file and maximum chunk size C bytes:
 
-- Không phải giữ toàn bộ N byte trong một đối tượng Python.
-- Bộ nhớ trực tiếp cho chunk có bậc O(C), ngoài trạng thái băm và những bộ đệm khác.
-- Tổng dữ liệu cần đọc và xử lý là N byte, nên mô hình chi phí mỗi byte chặn trên cho thời gian O(N).
+- We do not have to hold all N bytes in a single Python object.
+- Direct memory for a chunk is O(C), aside from hash state and other buffers.
+- Total data to read and process is N bytes, giving an O(N) time cost bound at constant cost per byte.
 
-Không thể kết luận toàn bộ OS chỉ dùng O(C) RAM vì **page cache có thể giữ nhiều trang hơn**.
+One cannot conclude the whole OS uses only O(C) RAM because the **page cache may retain many more pages**.
 
-### 33.3. File thay đổi trong lúc đọc
+### 33.3. File changing while being read
 
-Nếu một tiến trình khác sửa file khi đang đọc, hash phản ánh những byte thực sự nhận được chứ không tự bảo đảm đây là snapshot nguyên tử của một phiên bản cố định.
+If another process modifies the file during reading, the hash reflects the bytes actually read rather than automatically guaranteeing an atomic snapshot of a fixed version.
 
-## 34. Đo thời gian: elapsed khác CPU time
+## 34. Measuring time: elapsed vs. CPU time
 
 ~~~python
 from time import perf_counter
@@ -982,303 +982,302 @@ print("Ket qua:", result)
 print("Thoi gian (giay):", elapsed)
 ~~~
 
-**perf_counter** giúp đo khoảng thời gian trôi qua với độ phân giải thích hợp.
+**perf_counter** measures elapsed time with appropriate resolution.
 
-### 34.1. Đo nhiều lần
+### 34.1. Measure multiple times
 
-Kết quả một lần có thể bị tác động bởi scheduler, cache, tác vụ nền, CPU turbo và nhiệt độ. Khi so sánh hai cách, cần dùng cùng dữ liệu, cùng điều kiện và thực hiện nhiều lần theo phương pháp có kiểm soát.
+A single run can be affected by the scheduler, caches, background tasks, CPU turbo, and temperature. When comparing two approaches, use the same data, same conditions, and perform multiple controlled runs.
 
-### 34.2. Wall time và CPU time
+### 34.2. Wall time and CPU time
 
-- **Elapsed/wall-clock time:** thời gian thực trôi qua.
-- **CPU time:** thời gian sử dụng CPU được công cụ đo tính cho tiến trình/luồng theo cách định nghĩa của nó.
+- **Elapsed / wall-clock time:** actual real-world time elapsed.
+- **CPU time:** CPU time charged by the measurement tool to the process/threads per its definition.
 
-Chờ mạng trong hai giây có thể làm wall time tăng hai giây trong khi CPU time tăng ít hơn nhiều.
+Waiting two seconds on a network call increases wall time by two seconds while increasing CPU time by much less.
 
-### 34.3. Đừng suy hiệu năng SSD từ benchmark tính tổng số
+### 34.3. Do not infer SSD performance from a sum-of-integers benchmark
 
-Ví dụ Python ở trên không được thiết kế để đo tốc độ SSD hay I/O. Cần chọn benchmark phản ánh **workload mục tiêu**.
+The Python example above is not designed to measure SSD or I/O speed. Choose benchmarks that reflect the **target workload**.
 
-## 35. Chẩn đoán tài nguyên bằng nhiều chỉ số
+## 35. Diagnosing resources with multiple metrics
 
-| Triệu chứng | Chỉ số nên xem |
+| Symptom | Metrics to inspect |
 | --- | --- |
-| CPU bận liên tục | Theo lõi, user/kernel time, khối lượng công việc |
-| Máy giật khi chuyển ứng dụng | RAM khả dụng, swap, page faults, áp lực bộ nhớ |
-| Đọc tệp chậm | Cache, latency thiết bị, queue depth, kích thước request |
-| API chậm | Network RTT, thời gian xếp hàng, DB latency, app processing |
-| Nhiều thread nhưng không nhanh | Amdahl, lock contention, cache/memory bandwidth |
-| Ổ nhanh ban đầu nhưng giảm | Nhiệt, cache thiết bị, đặc điểm ghi duy trì |
-| Database chậm | Query plan, index, round-trips, transaction, I/O |
+| CPU continuously busy | Per-core usage, user/kernel time, workload |
+| Machine stutters when switching apps | Available RAM, swap, page faults, memory pressure |
+| Slow file reads | Cache, device latency, queue depth, request size |
+| Slow API | Network RTT, queue time, DB latency, app processing |
+| Many threads without speedup | Amdahl, lock contention, cache/memory bandwidth |
+| Drive starts fast then slows | Thermal state, device cache, sustained write behavior |
+| Slow database | Query plan, indexes, round-trips, transactions, I/O |
 
-### 35.1. Chỉ số cần diễn giải đúng
+### 35.1. Metrics require proper interpretation
 
-RAM đang dùng cao có thể do **page cache có thể thu hồi**. CPU utilization 100% có thể là dấu hiệu CPU đang xử lý tốt công việc, không tự là lỗi. Ngược lại, CPU thấp nhưng latency cao có thể do chờ mạng/đĩa.
+High RAM usage may be due to **reclaimable page cache**. 100% CPU utilization may indicate the CPU is working productively, not necessarily a bug. Conversely, low CPU usage with high latency may indicate waiting on network/disk.
 
-### 35.2. Đo chặng chậm nhất
+### 35.2. Measure the slowest stage
 
-Nếu một request gồm 180 ms truy vấn DB và 2 ms xử lý Python, tối ưu Python từ 2 ms xuống 1 ms chỉ giảm tổng một phần nhỏ. Cần ưu tiên **đường đi tới hạn** và nguyên nhân chậm đã được đo.
+If a request consists of 180 ms of DB queries and 2 ms of Python processing, optimizing Python from 2 ms to 1 ms reduces the total only slightly. Prioritize the **critical path** and measured slow causes.
 
-## 36. Lưu trữ bền vững, mất điện và sao lưu
+## 36. Persistent storage, power loss, and backups
 
-**Persistent storage** giúp giữ dữ liệu qua tắt máy bình thường, nhưng **không phải bảo đảm dữ liệu không bao giờ mất**.
+**Persistent storage** preserves data across normal shutdowns, yet **does not guarantee data can never be lost**.
 
-Các rủi ro:
+Risks include:
 
-- Lỗi ổ đĩa, bộ điều khiển hoặc nguồn điện.
-- Xóa nhầm, lỗi logic hoặc phần mềm độc hại.
-- Ghi chưa được đồng bộ.
-- Hỏng đồng thời nhiều thiết bị.
-- Thiên tai hoặc sai sót vận hành.
+- Drive, controller, or power failure.
+- Accidental deletion, logic bugs, or malware.
+- Unsynchronized writes.
+- Simultaneous failure of multiple devices.
+- Disasters or operational mistakes.
 
-### 36.1. RAM không phải backup
+### 36.1. RAM is not a backup
 
-Tăng RAM không tạo bản sao dữ liệu tồn tại qua mất điện.
+Increasing RAM does not create data copies that survive power loss.
 
-### 36.2. RAID không thay thế backup
+### 36.2. RAID does not replace backups
 
-RAID có thể giúp tăng tính sẵn sàng hoặc khả năng chịu lỗi phần cứng tùy cấu hình; nó không tự cứu dữ liệu khỏi xóa nhầm, lỗi logic hoặc mã độc.
+RAID can improve availability or hardware fault tolerance depending on configuration; it does not save data from accidental deletion, logic errors, or ransomware.
 
-### 36.3. Thiết kế cho dữ liệu quan trọng
+### 36.3. Designing for critical data
 
-Cần xét:
+Consider:
 
-- Transaction và đồng bộ phù hợp.
-- Sao lưu và **kiểm tra khôi phục**.
-- Phân quyền, nhật ký và giám sát.
-- Mục tiêu RPO/RTO nếu nghiệp vụ yêu cầu.
+- Appropriate transactions and synchronization.
+- Backups and **restore testing**.
+- Permissions, logging, and monitoring.
+- RPO/RTO targets if required by business needs.
 
-## 37. Bảo vệ bộ nhớ và thiết bị
+## 37. Memory and device protection
 
-Hệ điều hành phối hợp phần cứng để kiểm soát tài nguyên:
+The operating system cooperates with hardware to control resources:
 
-- **Chế độ đặc quyền:** phân biệt thực thi kernel và ứng dụng.
-- **Quyền trang nhớ:** giới hạn đọc/ghi/thực thi.
-- **Không gian địa chỉ tiến trình:** cách ly bộ nhớ giữa các ứng dụng.
-- **Driver và IOMMU (nếu có):** hỗ trợ quản lý truy cập bộ nhớ từ thiết bị DMA.
-- **Quyền filesystem:** kiểm soát người dùng/tiến trình được đọc hoặc ghi tệp.
+- **Privilege modes:** separate kernel and application execution.
+- **Page permissions:** restrict read/write/execute.
+- **Process address spaces:** isolate memory between applications.
+- **Drivers and IOMMU (if present):** help manage memory access from DMA devices.
+- **Filesystem permissions:** control which users/processes may read or write files.
 
-Những cơ chế này không tự sửa lỗi phân quyền trong nghiệp vụ, lỗi SQL injection, race condition hoặc truy cập dữ liệu không đúng chính sách. **Phần mềm vẫn phải kiểm tra quyền tại những điểm quyết định và điểm ghi có thẩm quyền**.
+These mechanisms do not fix business-level authorization bugs, SQL injection, race conditions, or improper data access policies. **Software must still enforce authorization at decision points and authoritative write points.**
 
-## 38. Ca nghiên cứu: dịch vụ chấm bài bị chậm
+## 38. Case study: a slow grading service
 
-Một dịch vụ chấm bài:
+A grading service:
 
 ~~~mermaid
 flowchart LR
-    A["Nhận bài qua mạng"] --> B["Truy vấn metadata DB"]
-    B --> C["Đọc bài từ storage"]
-    C --> D["CPU chạy bộ chấm"]
-    D --> E["Ghi kết quả DB"]
-    E --> F["Thông báo"]
+    A["Receive submission via network"] --> B["Query DB metadata"]
+    B --> C["Read submission from storage"]
+    C --> D["CPU runs grader"]
+    D --> E["Write result to DB"]
+    E --> F["Notify"]
 ~~~
 
-| Giai đoạn | Tài nguyên nổi bật có thể có | Cần kiểm tra |
+| Stage | Prominent potential resources | What to inspect |
 | --- | --- | --- |
-| Nhận bài | NIC, queue server | Thời gian nhận và chờ worker |
-| Metadata | DB, RAM/cache | Query plan, số round-trip |
-| Đọc bài | SSD, object storage, cache | I/O ngẫu nhiên, kích thước |
-| Chạy bộ chấm | CPU, RAM, sandbox | CPU time, memory limits |
-| Ghi kết quả | DB, log, SSD | Transaction/commit latency |
-| Thông báo | Broker, mạng | Retry, timeout, idempotency |
+| Receive submission | NIC, queue server | Receive time and worker wait |
+| Metadata | DB, RAM/cache | Query plan, round-trip count |
+| Read submission | SSD, object storage, cache | Random I/O, size |
+| Run grader | CPU, RAM, sandbox | CPU time, memory limits |
+| Write result | DB, log, SSD | Transaction/commit latency |
+| Notify | Broker, network | Retries, timeouts, idempotency |
 
-### 38.1. Phương án tối ưu phải theo nút thắt
+### 38.1. Optimization choices must follow the bottleneck
 
-- Bộ chấm dùng CPU gần tối đa, có nhiều job độc lập → xem song song hóa/nâng CPU.
-- Swap mạnh → tăng RAM hoặc giảm footprint.
-- Đọc nhiều tệp nhỏ → cải thiện cách gom I/O, cache hoặc SSD.
-- Query DB chậm → index, query plan, batch hoặc cấu trúc dữ liệu.
-- Mạng chiếm thời gian → giảm round-trip hoặc thay đổi kiến trúc.
+- Grader maxing out CPU with many independent jobs → consider parallelization / CPU upgrade.
+- Heavy swapping → increase RAM or reduce footprint.
+- Reading many small files → improve I/O batching, caching, or SSD.
+- Slow DB queries → indexes, query plans, batching, or data structures.
+- Network dominates time → reduce round-trips or change architecture.
 
-**Không có linh kiện nào giải quyết mọi chặng của hệ thống.**
+**No single component fixes every stage of a system.**
 
-## 39. Các hiểu nhầm thường gặp
+## 39. Common misconceptions
 
-| Hiểu nhầm | Vì sao sai | Cách hiểu đúng |
+| Misconception | Why it is wrong | Accurate understanding |
 | --- | --- | --- |
-| CPU lưu mọi dữ liệu | Cần RAM và lưu trữ cho tập dữ liệu lớn | CPU dùng register/cache và hệ thống nhớ |
-| RAM là ổ đĩa nhanh | Khả năng lưu qua mất điện khác nhau | RAM volatile, SSD/HDD persistent |
-| GHz cao luôn chạy nhanh | IPC, cache, workload, thuật toán khác | Đo kết quả thực |
-| Nhiều lõi tăng tốc đúng số lõi | Phần tuần tự và overhead | Amdahl và đo song song |
-| Cache CPU là page cache | Tầng quản lý khác nhau | Hardware cache và OS file cache |
-| Page fault luôn đọc SSD | Có demand-zero, COW, protection | Xác định loại fault |
-| RAM dùng nhiều là thiếu RAM | Có bộ đệm có thể thu hồi | Xem memory pressure |
-| SSD nhanh làm API nhanh | Có thể chờ mạng/DB/CPU | Đo từng chặng |
-| M.2 luôn là NVMe | Dạng/khe cắm khác giao thức | Kiểm tra đặc tả |
-| write hoàn tất nghĩa an toàn tuyệt đối | Còn nhiều tầng đệm và rủi ro | Đồng bộ và backup theo hợp đồng |
-| Bandwidth cao là latency thấp | Hai đại lượng khác | Đo cả hai |
-| Đọc tệp luôn đọc ổ vật lý | Có page cache | Phân biệt cache nóng/lạnh |
-| DMA nghĩa CPU không làm gì | CPU/OS quản lý yêu cầu | DMA giảm sao chép từng byte |
-| Một I/O luôn một interrupt | Có polling và gộp ngắt | Phụ thuộc driver |
-| Thread local luôn an toàn | Có thể tham chiếu dữ liệu chung | Cần đồng bộ |
-| Nâng RAM nghĩa có backup | RAM mất dữ liệu khi tắt nguồn | Sao lưu bền vững |
+| CPU stores all data | RAM and storage are needed for large datasets | CPU uses registers/caches and memory hierarchy |
+| RAM is a fast disk | Persistence across power loss differs | RAM is volatile, SSD/HDD is persistent |
+| High GHz always runs fast | IPC, caches, workloads, algorithms differ | Measure real results |
+| More cores speed up linearly by core count | Sequential portions and overhead | Amdahl and measure parallelism |
+| CPU cache is the page cache | Management layers differ | Hardware cache vs. OS file cache |
+| Page faults always read SSD | Demand-zero, COW, protection exist | Identify the fault type |
+| High RAM usage means out of RAM | Reclaimable buffers exist | Inspect memory pressure |
+| Fast SSD makes APIs fast | May be waiting on network/DB/CPU | Measure each stage |
+| M.2 is always NVMe | Form factor/slot differs from protocol | Check specifications |
+| `write` complete means absolute durability | Buffer layers and failure risks remain | Sync and backup per contract |
+| High bandwidth means low latency | Two distinct quantities | Measure both |
+| Reading a file always reads physical disk | Page cache exists | Distinguish warm/cold cache |
+| DMA means CPU does nothing | CPU/OS manage requests | DMA avoids per-byte copying |
+| One I/O always equals one interrupt | Polling and coalescing exist | Depends on driver |
+| Thread locals are always safe | May reference shared data | Synchronization needed |
+| Upgrading RAM gives backups | RAM loses data on power off | Durable backups needed |
 
-## 40. Bài tập vận dụng
+## 40. Applied exercises
 
-### Bài 1 — Vai trò bộ phận
+### Exercise 1 — Component roles
 
-Một chương trình đọc tệp điểm trên SSD, tính tổng rồi hiển thị. CPU, RAM, SSD và màn hình làm gì?
+A program reads a score file on an SSD, sums the scores, and displays the result. What do the CPU, RAM, SSD, and display do?
 
-### Bài 2 — Lệnh máy
+### Exercise 2 — Machine instructions
 
-Mô tả fetch–decode–execute và giải thích vì sao một dòng Python không bằng một lệnh CPU.
+Describe fetch–decode–execute and explain why one line of Python is not equal to one CPU instruction.
 
-### Bài 3 — Xung nhịp và IPC
+### Exercise 3 — Clock speed and IPC
 
-Một khối xử lý 1,2 tỷ lệnh, IPC trung bình 1,5 và xung 2 GHz. Tính thời gian lý tưởng và nêu hai lý do thời gian thật khác.
+A workload executes 1.2 billion instructions, average IPC is 1.5, and clock is 2 GHz. Compute the ideal time and state two reasons real time differs.
 
-### Bài 4 — ISA
+### Exercise 4 — ISA
 
-Vì sao chương trình mã máy x86-64 không chạy trực tiếp trên CPU chỉ hỗ trợ AArch64? Nêu hai cách tiếp cận.
+Why does an x86-64 machine-code program not run directly on a CPU supporting only AArch64? Name two approaches.
 
-### Bài 5 — Cache locality
+### Exercise 5 — Cache locality
 
-So sánh duyệt theo hàng và theo cột với mảng row-major. Có cùng Big-O không?
+Compare row-wise and column-wise traversal of a row-major array. Do they have the same Big-O?
 
-### Bài 6 — Áp lực RAM
+### Exercise 6 — RAM pressure
 
-Một laptop nhiều ứng dụng, swap liên tục. Khi nào tăng RAM có ích hơn thay CPU?
+A laptop runs many apps and swaps continuously. When is upgrading RAM more helpful than replacing the CPU?
 
-### Bài 7 — Page fault
+### Exercise 7 — Page fault
 
-Nêu ba tình huống page fault không nhất thiết đọc SSD/HDD.
+Name three page fault scenarios that do not necessarily read from SSD/HDD.
 
-### Bài 8 — Hai lần đọc file
+### Exercise 8 — Two file reads
 
-Vì sao lần đọc thứ hai có thể nhanh hơn lần đầu mà không có thay đổi phần cứng?
+Why might a second read of a file be faster than the first with no hardware changes?
 
-### Bài 9 — SSD và HDD
+### Exercise 9 — SSD and HDD
 
-Thiết bị nào thường phù hợp hơn cho nhiều truy cập ngẫu nhiên nhỏ, và thiết bị nào có thể phù hợp lưu archive rất lớn ít truy cập?
+Which device is usually better suited for many small random accesses, and which can suit storing very large, infrequently accessed archives?
 
-### Bài 10 — Đường đi I/O
+### Exercise 10 — I/O path
 
-Mô tả đường đi từ tệp lưu trữ qua RAM/CPU tới kết quả gửi trên mạng.
+Describe the path from a stored file through RAM/CPU to a result sent over the network.
 
-### Bài 11 — DMA
+### Exercise 11 — DMA
 
-DMA làm gì? Vì sao CPU và OS vẫn cần tham gia?
+What does DMA do? Why must the CPU and OS still participate?
 
-### Bài 12 — Đơn vị tốc độ
+### Exercise 12 — Speed units
 
-80 Mb/s bằng bao nhiêu MB/s theo giới hạn số học? Tải 100 MB cần tối thiểu bao nhiêu giây trong mô hình đó?
+How many MB/s is 80 Mb/s under the arithmetic bound? In that model, what is the minimum time to download 100 MB?
 
-### Bài 13 — IOPS
+### Exercise 13 — IOPS
 
-25.000 IOPS, mỗi request chuyển 8 KiB. Tính KiB/s và MiB/s.
+25,000 IOPS, each request transferring 8 KiB. Compute KiB/s and MiB/s.
 
-### Bài 14 — Amdahl
+### Exercise 14 — Amdahl
 
-Phần tuần tự s=0.25, có 4 lõi lý tưởng. Tính speedup và giới hạn khi có vô hạn lõi.
+Sequential fraction s=0.25, 4 ideal cores. Compute speedup and the limit with infinite cores.
 
-### Bài 15 — Ghi file
+### Exercise 15 — Writing files
 
-Phân biệt write, flush, fsync và backup. Tại sao một lần write không đủ bảo đảm bền vững tuyệt đối?
+Distinguish `write`, `flush`, `fsync`, and backup. Why is a single `write` insufficient to guarantee absolute durability?
 
-### Bài 16 — Streaming
+### Exercise 16 — Streaming
 
-Một tệp 15 GB cần tính SHA-256 nhưng RAM ứng dụng hạn chế. Vì sao đọc theo chunk giúp ích và RAM nào khác vẫn có thể được dùng?
+A 15 GB file needs its SHA-256 computed while application RAM is limited. Why does reading in chunks help, and what other RAM might still be used?
 
-### Bài 17 — CPU-bound hay I/O-bound
+### Exercise 17 — CPU-bound or I/O-bound
 
-Một request dùng 5 ms CPU và chờ 200 ms dịch vụ mạng. Giai đoạn nào nổi bật và hai hướng cải thiện?
+A request uses 5 ms of CPU and waits 200 ms on a network service. Which phase dominates, and what are two ways to improve it?
 
-### Bài 18 — Hàng đợi
+### Exercise 18 — Queues
 
-Worker xử lý 100 task/s, producer đưa 130 task/s liên tục. Hàng đợi diễn biến thế nào, nên làm gì?
+A worker processes 100 tasks/s, while a producer continuously submits 130 tasks/s. How does the queue behave, and what should be done?
 
-### Bài 19 — Little's Law
+### Exercise 19 — Little's Law
 
-Một hệ thống ổn định xử lý 250 request/s, thời gian trung bình trong hệ thống 0.12 s. Tính số request trung bình đang tồn tại.
+A steady-state system processes 250 requests/s with an average time in the system of 0.12 s. Compute the average number of requests present.
 
-### Bài 20 — Tính nhất quán
+### Exercise 20 — Consistency
 
-DB commit xong nhưng gửi email thất bại. Nâng CPU/SSD có đảm bảo sửa lỗi này không? Cần thiết kế gì?
+A DB commit finishes, yet sending the notification email fails. Will upgrading CPU/SSD guarantee fixing this bug? What design is needed?
 
-## 41. Gợi ý lời giải
+## 41. Solution hints
 
-**Bài 1.** SSD chứa tệp; OS/driver đưa dữ liệu tới vùng nhớ phù hợp; RAM giữ dữ liệu đang xử lý; CPU thực hiện phép cộng; màn hình nhận dữ liệu hiển thị qua hệ thống đồ họa/driver.
+**Exercise 1.** SSD holds the file; OS/driver brings data into an appropriate memory region; RAM holds active data being processed; CPU performs the additions; display receives visual output via graphics subsystem/driver.
 
-**Bài 2.** Fetch lấy lệnh, decode giải mã, execute thực thi. Một dòng Python đi qua runtime và có thể cần nhiều lệnh máy/call thư viện.
+**Exercise 2.** Fetch retrieves the instruction, decode interprets it, execute carries it out. A line of Python passes through the runtime and may require many machine instructions / library calls.
 
-**Bài 3.** \(T=1.2\times10^9/(1.5\times2\times10^9)=0.4\) giây. Cache miss, xung nhịp thay đổi, scheduler và IPC thực khác giả định.
+**Exercise 3.** \(T=1.2\times10^9/(1.5\times2\times10^9)=0.4\) seconds. Cache misses, varying clock speeds, the scheduler, and real IPC differ from the assumptions.
 
-**Bài 4.** Hai ISA có cách giải mã lệnh khác nhau. Có thể biên dịch lại cho AArch64 hoặc dùng môi trường giả lập/dịch nhị phân phù hợp.
+**Exercise 4.** Two ISAs have different instruction encodings. One can recompile for AArch64 or use an appropriate emulation / binary translation environment.
 
-**Bài 5.** Với row-major liên tục, duyệt theo hàng thường có cục bộ không gian tốt hơn. Cả hai duyệt R×C phần tử nên có cùng Θ(RC) số lượt.
+**Exercise 5.** With contiguous row-major layout, row-wise traversal usually has better spatial locality. Both visit R×C elements, giving the same Θ(RC) steps.
 
-**Bài 6.** Khi thiếu RAM khiến swap/đọc lại trang liên tục, tăng RAM hoặc giảm tập dữ liệu đang hoạt động có thể hiệu quả. Nếu CPU-bound thì nâng CPU phù hợp hơn; phải đo.
+**Exercise 6.** When insufficient RAM causes constant swapping/re-reading of pages, adding RAM or shrinking the active dataset can be effective. If CPU-bound, upgrading the CPU fits better; measure first.
 
-**Bài 7.** Demand-zero, copy-on-write và protection fault không nhất thiết đọc ổ. TLB miss cũng không đồng nghĩa phải đọc SSD.
+**Exercise 7.** Demand-zero, copy-on-write, and protection faults do not necessarily read from disk. A TLB miss also does not mean reading the SSD.
 
-**Bài 8.** OS có thể phục vụ lần hai từ page cache trong RAM. Cần thử có kiểm soát vì tác vụ nền và trạng thái hệ thống cũng ảnh hưởng.
+**Exercise 8.** The OS may serve the second read from the page cache in RAM. Controlled testing is needed because background tasks and system state also affect timing.
 
-**Bài 9.** SSD thường có lợi với nhiều I/O ngẫu nhiên nhỏ; HDD có thể có lợi về chi phí/dung lượng với archive lớn. Cần cân nhắc độ bền, phục hồi và workload.
+**Exercise 9.** SSDs usually have an advantage for many small random I/Os; HDDs can have a cost/capacity advantage for large archives. Consider durability, recovery, and workload.
 
-**Bài 10.** Ứng dụng gọi đọc, OS/cache/driver cung cấp dữ liệu vào RAM, CPU xử lý/giải mã, rồi stack mạng và NIC chuyển phản hồi ra ngoài. Không nhất thiết CPU chép mọi byte qua mỗi thành phần.
+**Exercise 10.** Application calls read, OS/cache/driver supplies data into RAM, CPU processes/decodes, and then the network stack and NIC send the response out. The CPU does not necessarily copy every byte across each component.
 
-**Bài 11.** DMA chuyển dữ liệu giữa thiết bị và RAM mà không cần lệnh CPU sao chép từng byte. CPU/OS vẫn thiết lập buffer, quyền, yêu cầu và xử lý hoàn tất.
+**Exercise 11.** DMA transfers data between a device and RAM without CPU instructions copying every byte. The CPU/OS still configure buffers, permissions, requests, and handle completion.
 
-**Bài 12.** 80 Mb/s = **10 MB/s**; 100 MB / 10 MB/s = **10 giây** lý tưởng, chưa trừ overhead.
+**Exercise 12.** 80 Mb/s = **10 MB/s**; 100 MB / 10 MB/s = **10 seconds** ideally, excluding overhead.
 
-**Bài 13.** 25.000×8=**200.000 KiB/s**, tương đương **195.3125 MiB/s**.
+**Exercise 13.** 25,000×8 = **200,000 KiB/s**, equivalent to **195.3125 MiB/s**.
 
-**Bài 14.** \(S(4)=1/(0.25+0.75/4)=1/0.4375\approx2.286\). Giới hạn là \(1/0.25=4\) lần.
+**Exercise 14.** \(S(4)=1/(0.25+0.75/4)=1/0.4375\approx2.286\). Limit is \(1/0.25=4\times\).
 
-**Bài 15.** write gửi dữ liệu tới cơ chế ghi; flush đẩy bộ đệm file object; fsync yêu cầu đồng bộ tệp theo OS; backup bảo vệ trước các loại mất dữ liệu khác. Các tầng cache và lỗi phần cứng khiến write không phải bảo đảm bền vững tuyệt đối.
+**Exercise 15.** `write` sends data to the write mechanism; `flush` pushes the file object's buffer; `fsync` requests OS file sync; backup protects against other data loss types. Cache layers and hardware faults prevent `write` from guaranteeing absolute durability.
 
-**Bài 16.** Đọc chunk tránh cấp phát một đối tượng bytes 15 GB; RAM ứng dụng trực tiếp theo chunk O(C), nhưng runtime buffer và OS page cache còn dùng bộ nhớ.
+**Exercise 16.** Chunked reading avoids allocating a 15 GB `bytes` object; direct application RAM stays O(C) per chunk, though runtime buffers and the OS page cache still use memory.
 
-**Bài 17.** Thời gian chờ mạng vượt trội. Có thể giảm round-trip/batching hoặc tối ưu dịch vụ đích và cách thực thi bất đồng bộ có giới hạn; tăng GHz chỉ ảnh hưởng phần CPU nhỏ.
+**Exercise 17.** Network waiting dominates. One can reduce round-trips/batching or optimize the target service and bounded async execution; raising GHz only affects the small CPU part.
 
-**Bài 18.** Tốc độ đến cao hơn tốc độ xử lý nên queue tăng, cùng độ trễ và lượng RAM nếu không giới hạn. Cần thêm năng lực, backpressure, giới hạn hoặc chính sách điều phối.
+**Exercise 18.** Arrival rate exceeds processing rate, so the queue grows along with latency and RAM if unbounded. Add capacity, backpressure, bounds, or scheduling policies.
 
-**Bài 19.** \(L=\lambda W=250\times0.12=30\) request trung bình.
+**Exercise 19.** \(L=\lambda W=250\times0.12=30\) requests on average.
 
-**Bài 20.** Không. Đây là tính nhất quán giữa tác dụng phụ; cần transaction, retry/idempotency và có thể dùng transactional outbox với worker gửi thông báo.
+**Exercise 20.** No. This is consistency across side effects; it requires transactions, retries/idempotency, and potentially a transactional outbox with a notification worker.
 
-## 42. Checklist tự đánh giá
+## 42. Self-assessment checklist
 
-### Phần cứng
+### Hardware
 
-- [ ] Phân biệt CPU, thanh ghi, cache, RAM và ổ lưu trữ?
-- [ ] Hiểu fetch–decode–execute và ISA?
-- [ ] Không đồng nhất GHz với tốc độ ứng dụng?
-- [ ] Phân biệt core, logical processor và software thread?
-- [ ] Hiểu nguyên lý phân cấp bộ nhớ và locality?
+- [ ] Distinguish CPU, registers, caches, RAM, and storage drives?
+- [ ] Understand fetch–decode–execute and ISA?
+- [ ] Avoid equating GHz with application speed?
+- [ ] Distinguish core, logical processor, and software thread?
+- [ ] Understand the memory hierarchy and locality?
 
-### Bộ nhớ và lưu trữ
+### Memory and storage
 
-- [ ] Phân biệt địa chỉ ảo/vật lý, TLB/page fault?
-- [ ] Phân biệt RAM volatile với SSD/HDD?
-- [ ] Biết page cache khác cache CPU?
-- [ ] Biết vì sao thiếu RAM có thể gây thrashing?
-- [ ] Không đồng nhất write thành công với dữ liệu an toàn tuyệt đối?
+- [ ] Distinguish virtual/physical addresses and TLB/page faults?
+- [ ] Distinguish volatile RAM from SSD/HDD?
+- [ ] Know page cache differs from CPU cache?
+- [ ] Understand why insufficient RAM can cause thrashing?
+- [ ] Avoid equating `write` success with absolute data safety?
 
-### I/O và hiệu năng
+### I/O and performance
 
-- [ ] Mô tả được luồng đọc/ghi file và truyền mạng?
-- [ ] Hiểu driver, interrupt, DMA và bus?
-- [ ] Phân biệt latency, bandwidth, throughput và IOPS?
-- [ ] Sử dụng đúng bit/byte, MB/MiB?
-- [ ] Nhận diện CPU-bound, memory-bound và I/O-bound?
-- [ ] Đo hiệu năng theo workload, cache và concurrency?
-- [ ] Có giới hạn buffer, bộ nhớ và độ dài hàng đợi?
+- [ ] Describe file read/write and network transmission flows?
+- [ ] Understand drivers, interrupts, DMA, and buses?
+- [ ] Distinguish latency, bandwidth, throughput, and IOPS?
+- [ ] Correctly use bit/byte and MB/MiB units?
+- [ ] Identify CPU-bound, memory-bound, and I/O-bound workloads?
+- [ ] Measure performance with attention to workload, caches, and concurrency?
+- [ ] Bound buffers, memory, and queue depths?
 
-### Hệ thống thực tế
+### Real systems
 
-- [ ] Phân biệt tối ưu phần cứng với sửa lỗi nghiệp vụ?
-- [ ] Biết transaction và backup xử lý vấn đề khác nhau?
-- [ ] Hiểu quyền truy cập tiến trình và thiết bị?
-- [ ] Có thể đề xuất phép đo xác nhận nút thắt trước khi nâng cấp?
+- [ ] Distinguish hardware optimization from fixing business bugs?
+- [ ] Know transactions and backups solve different problems?
+- [ ] Understand process and device access permissions?
+- [ ] Propose measurements to verify bottlenecks before upgrading?
 
-## 43. Tổng kết
+## 43. Summary
 
-**CPU** thực thi lệnh và tính toán; **thanh ghi cùng cache** giữ dữ liệu/lệnh gần nơi thực thi; **RAM** lưu dữ liệu làm việc; **SSD/HDD** giữ tệp qua nhiều lần chạy; **driver, bộ điều khiển, thiết bị I/O và hệ điều hành** phối hợp trao đổi dữ liệu.
+The **CPU** executes instructions and computes; **registers and caches** hold data/instructions near execution; **RAM** stores working data; **SSD/HDD** preserves files across runs; and **drivers, controllers, I/O devices, and the operating system** coordinate data exchange.
 
-Hoạt động thật của máy tính không đơn giản là một đường **CPU → RAM → đĩa**. Có nhiều tầng cache, địa chỉ ảo, page cache, DMA, interrupt, buffer và hàng đợi. Vì thế khi một chương trình chậm, cần tách **chi phí tính toán CPU**, **truy cập bộ nhớ**, **I/O tới ổ đĩa** và **thời gian chờ mạng hoặc dịch vụ**.
+Real computer operation is not simply a **CPU → RAM → disk** line. There are multiple cache layers, virtual addresses, page caches, DMA, interrupts, buffers, and queues. Therefore, when a program is slow, separate **CPU compute cost**, **memory access**, **disk I/O**, and **network or service wait time**.
 
-Thuật toán, cấu trúc dữ liệu, sự song song, tính cục bộ và hợp đồng của hệ thống tệp ảnh hưởng mạnh tới kết quả. **Ổ SSD nhanh không tự sửa truy vấn SQL kém; nhiều lõi không xóa phần tuần tự; tăng RAM không tạo sao lưu.**
+Algorithms, data structures, parallelism, locality, and filesystem contracts strongly affect outcomes. **A fast SSD will not fix a poor SQL query; many cores do not erase sequential steps; adding RAM does not create backups.**
 
-Câu hỏi cốt lõi là: **“Lệnh được thực thi ở đâu, dữ liệu đang nằm ở tầng nhớ nào, bước nào đang chờ I/O và tài nguyên nào thực sự giới hạn kết quả?”** Trả lời có bằng chứng giúp chọn giải pháp đúng cho chương trình và hệ thống thực tế.
-
+The core question is: **"Where are instructions executing, which memory tier holds the data, which step is waiting on I/O, and which resource truly limits the result?"** Answering with evidence helps choose the right solution for real programs and systems.

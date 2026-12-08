@@ -1,54 +1,54 @@
-# Thuật toán Dinic với đồ thị mức và luồng chặn
+# Dinic's Algorithm with Level Graphs and Blocking Flows
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong nhóm **Luồng mạng**, **Dinic** (còn được viết Dinitz) là thuật toán tìm **luồng cực đại** (*maximum flow*) từ nguồn `s` đến đích `t` trên **đồ thị có hướng, có dung lượng cạnh không âm**. Điểm đặc trưng của Dinic là thay vì chỉ tăng luồng trên **một** đường bất kỳ mỗi lượt, thuật toán lặp theo **pha** (*phase*):
+In the **Network Flows** topic, **Dinic** (also spelled Dinitz) is an algorithm for finding **maximum flow** from source `s` to sink `t` on a **directed graph with nonnegative edge capacities**. Dinic's hallmark is that instead of augmenting along just **one** arbitrary path per step, it iterates in **phases**:
 
-1. Dùng **BFS trên đồ thị dư** để xây **đồ thị mức** (*level graph*) gồm các cạnh tiến đúng một mức.
-2. Trong đồ thị mức ấy, dùng **DFS và con trỏ cạnh hiện hành** (*current-arc optimization*) để đẩy một **luồng chặn** (*blocking flow*).
-3. Khi không thể đẩy thêm trong đồ thị mức của pha hiện tại, làm BFS mới; nếu không còn đường dư từ s tới t thì **luồng hiện có là cực đại**.
+1. Use **BFS on the residual graph** to build a **level graph** consisting of edges that advance by exactly one level.
+2. Within that level graph, use **DFS with current-arc optimization** to push a **blocking flow**.
+3. When no more flow can be pushed in the current phase's level graph, run a fresh BFS; if no residual path from s to t remains, **the current flow is maximum**.
 
-Bài học giải thích đầy đủ mô hình luồng, tính đúng của cập nhật cạnh dư và reverse edge, các bất biến của Dinic, tại sao BFS phải làm mới theo pha, vì sao **luồng chặn chưa chắc là luồng cực đại toàn mạng**, chứng minh max-flow/min-cut, độ phức tạp tổng quát và mã **Java 17+ chạy độc lập**.
+This lesson thoroughly explains the flow model, correctness of residual and reverse-edge updates, Dinic's invariants, why BFS must be rebuilt per phase, why **a blocking flow is not necessarily a global maximum flow**, the max-flow/min-cut proof, general complexity, and a **standalone Java 17+ program**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phát biểu ràng buộc **dung lượng**, **bảo toàn luồng**, **giá trị luồng** và bài toán cực đại.
-- Tạo **đồ thị dư** với cạnh thuận và cạnh ngược, hiểu ý nghĩa **hủy/đổi đường luồng**.
-- Tính mảng `level[]` bằng BFS chỉ qua cạnh có dung lượng dư dương.
-- Phân biệt **đường tăng luồng**, **đồ thị mức** và **luồng chặn**.
-- Triển khai DFS `sendFlow` với `ptr[]` và biết tại sao con trỏ chỉ reset **mỗi pha**.
-- Giải thích vì sao Dinic dừng và có tổng thời gian **`O(V^2E)`** trong trường hợp tổng quát.
-- Trích xuất **min-cut** từ đồ thị dư sau khi chạy; xác nhận `maxFlow=minCutCapacity`.
-- Xử lý đúng **cạnh song song**, **cạnh ngược chiều độc lập**, **self-loop**, **cạnh dung lượng 0**, **mạng không nối tới t** và số `long` lớn.
-- Tránh những lỗi thường gặp với reverse edge, BFS trên graph gốc, DFS không kiểm tra mức, luồng âm, overflow và tràn ngăn xếp đệ quy.
+- State the **capacity**, **flow conservation**, **flow value** constraints, and the maximization problem.
+- Build a **residual graph** with forward and reverse edges, understanding **canceling/rerouting flow**.
+- Compute the `level[]` array via BFS over positive-residual edges only.
+- Distinguish **augmenting path**, **level graph**, and **blocking flow**.
+- Implement DFS `sendFlow` with `ptr[]` and understand why pointers reset **only once per phase**.
+- Explain why Dinic terminates and has **`O(V^2E)`** total time in the general case.
+- Extract a **min-cut** from the post-run residual graph; verify `maxFlow=minCutCapacity`.
+- Properly handle **parallel edges**, **independent opposing edges**, **self-loops**, **zero-capacity edges**, **networks disconnected from t**, and large `long` values.
+- Avoid common bugs involving reverse edges, BFS on the original graph, DFS ignoring levels, negative flows, integer overflow, and recursive stack overflow.
 
 ---
 
-## 1. Bài toán luồng cực đại là gì?
+## 1. What Is the Maximum Flow Problem?
 
-Cho mạng có hướng:
+Given a directed network:
 
 \[
 G=(V,E),\quad s,t\in V,\quad s\ne t,
 \]
 
-với mỗi cạnh e=(u,v) có **dung lượng** `c(u,v)\ge0`. Dung lượng là giới hạn tối đa cho lượng hàng, dữ liệu, nước, đơn vị công việc hoặc tài nguyên đi qua cạnh trong một đơn vị thời gian.
+where each edge e=(u,v) has **capacity** `c(u,v)\ge0`. Capacity is the upper limit on the amount of goods, data, water, work units, or resource passing through the edge per unit time.
 
-Ta muốn đưa càng nhiều luồng càng tốt từ **nguồn s** tới **đích t**, miễn không vi phạm dung lượng và các đỉnh trung gian không tự sinh hay tiêu hao luồng.
+We want to send as much flow as possible from **source s** to **sink t**, without violating capacities and without intermediate vertices creating or consuming flow.
 
-### 1.1. Ràng buộc dung lượng
+### 1.1. Capacity Constraint
 
-Đặt `f(u,v)` là luồng trên cạnh gốc `u→v`:
+Let `f(u,v)` be the flow on original edge `u→v`:
 
 \[
 0\le f(u,v)\le c(u,v).
 \]
 
-Với cạnh có dung lượng 10, luồng gửi qua cạnh ấy có thể là 0, 3, 10 nhưng không thể 11. Với cạnh dung lượng 0, cạnh vẫn có thể tồn tại trong dữ liệu nhưng không cho phép chảy theo chiều thuận ở trạng thái ban đầu.
+For an edge of capacity 10, flow sent along it can be 0, 3, or 10, never 11. An edge of capacity 0 can still exist in the data, though it initially permits no flow in the forward direction.
 
-### 1.2. Bảo toàn luồng tại đỉnh trung gian
+### 1.2. Flow Conservation at Intermediate Vertices
 
-Với mọi đỉnh `v\ne s,t`:
+For every vertex `v\ne s,t`:
 
 \[
 \sum_{(u,v)\in E} f(u,v)
@@ -56,49 +56,49 @@ Với mọi đỉnh `v\ne s,t`:
 \sum_{(v,w)\in E} f(v,w).
 \]
 
-Lượng luồng đi **vào** đỉnh trung gian bằng lượng đi **ra**. Đỉnh trung gian có thể nằm trên nhiều đường và chia/gộp lượng luồng, nhưng không được tạo thêm luồng.
+Flow **entering** an intermediate vertex equals flow **leaving** it. An intermediate vertex may sit on multiple paths and split/merge streams, yet cannot generate extra flow.
 
-### 1.3. Giá trị của một luồng
+### 1.3. Value of a Flow
 
-Giá trị luồng là lượng ròng đi ra nguồn:
+The flow value is the net amount leaving the source:
 
 \[
 |f|=\sum_{(s,v)\in E}f(s,v)
 -\sum_{(u,s)\in E}f(u,s).
 \]
 
-Theo bảo toàn tại các đỉnh trung gian, nó cũng bằng lượng ròng đi vào đích. Bài toán là:
+By conservation at intermediate vertices, it also equals the net amount entering the sink. The problem is:
 
 \[
 \max |f|
 \]
 
-trên tất cả các phép gán f thỏa các ràng buộc trên.
+over all assignments f satisfying the constraints above.
 
-### 1.4. Không nên nhầm với bài đường đi ngắn nhất
+### 1.4. Do Not Confuse with Shortest-Path Problems
 
-Một đường ngắn nhất tìm tổng trọng số **nhỏ nhất** từ s tới t. Max flow tìm **tổng lượng vận chuyển lớn nhất** qua **nhiều đường đồng thời**, có thể dùng nhiều đường đi, và phải tôn trọng các cạnh có dung lượng chung.
+A shortest path seeks the **minimum** total weight from s to t. Max flow seeks the **maximum total throughput** across **multiple paths simultaneously**, potentially using many routes while respecting shared edge capacities.
 
-Nếu một đường s→a→t chứa cạnh nghẽn dung lượng 3, không thể gửi 10 trên đường ấy chỉ vì cạnh đầu có dung lượng 10. Luồng gửi trên một đường bị giới hạn bởi **dung lượng dư nhỏ nhất** dọc đường (*bottleneck*).
+If a path s→a→t contains a bottleneck edge of capacity 3, you cannot send 10 along that path merely because the first edge has capacity 10. Flow pushed along a path is limited by the **minimum residual capacity** along the path (*bottleneck*).
 
-### 1.5. Mô hình dung lượng và đồ thị có hướng
+### 1.5. Capacity Model and Directed Graphs
 
-Trong mạng luồng, cạnh `u→v` và `v→u` là **hai cạnh gốc độc lập** nếu input nêu cả hai. Chúng có thể có dung lượng khác nhau. Ngoài các cạnh gốc, thuật toán còn tạo **cạnh dư ngược** phục vụ thao tác hoàn tác luồng; cạnh ngược dư **không được tự động nhầm** với cạnh gốc đi chiều ngược.
+In a flow network, edges `u→v` and `v→u` are **two independent original edges** if both appear in the input. They can have different capacities. Beyond original edges, the algorithm creates **reverse residual edges** to support undoing flow; a reverse residual edge **must not be confused** with an opposing original edge.
 
 ---
 
-## 2. Đồ thị dư (residual network): điều kiện để đổi quyết định
+## 2. Residual Network: The Mechanism to Revise Decisions
 
-Nếu trên cạnh gốc u→v có dung lượng c và hiện gửi luồng f, ta có:
+If original edge u→v has capacity c and currently carries flow f, we have:
 
-- **Dung lượng dư chiều thuận**: `c-f` — còn gửi thêm được bao nhiêu.
-- **Dung lượng dư chiều ngược**: `f` — có thể **hủy** bao nhiêu luồng trước đó trên cạnh gốc.
+- **Forward residual capacity**: `c-f` — how much more can be sent.
+- **Reverse residual capacity**: `f` — how much earlier flow on the original edge can be **canceled**.
 
-Đó là ý nghĩa của **residual edge**.
+That is the meaning of a **residual edge**.
 
-### 2.1. Ví dụ cạnh dung lượng 8
+### 2.1. Example of a Capacity-8 Edge
 
-Ban đầu:
+Initially:
 
 ```text
 u --(8)--> v
@@ -107,29 +107,29 @@ residual u -> v = 8
 residual v -> u = 0
 ```
 
-Nếu gửi 5 đơn vị theo u→v:
+If 5 units are sent along u→v:
 
 ```text
-luồng trên cạnh gốc u -> v = 5
+flow on original edge u -> v = 5
 
 residual u -> v = 3
 residual v -> u = 5
 ```
 
-Nếu về sau một đường tăng luồng sử dụng cạnh dư `v→u` để hủy 2 đơn vị, thì:
+If later an augmenting path uses residual edge `v→u` to cancel 2 units, then:
 
 ```text
 residual u -> v = 5
 residual v -> u = 3
 
-luồng ròng trên cạnh gốc u -> v = 3
+net flow on original edge u -> v = 3
 ```
 
-**Reverse edge là khả năng sửa phân bổ trước đó**, không phải chỉ là một cạnh “tự mọc ra” làm tăng công suất vật lý.
+**A reverse edge is the ability to revise earlier allocations**, not merely an edge that “sprouts on its own” to increase physical capacity.
 
-### 2.2. Quy tắc cập nhật hai chiều
+### 2.2. Bidirectional Update Rule
 
-Nếu đẩy `pushed` đơn vị qua cạnh dư e:
+If `pushed` units are pushed through residual edge e:
 
 \[
 residual(e)\leftarrow residual(e)-pushed,
@@ -140,214 +140,214 @@ residual(reverse(e))\leftarrow
 residual(reverse(e))+pushed.
 \]
 
-Hai thay đổi phải xảy ra **cùng nhau**. Nếu chỉ trừ dung lượng dư chiều thuận mà không cộng cạnh ngược, thuật toán không thể sửa những quyết định tăng luồng trước đó và có thể trả kết quả thấp hơn tối ưu.
+Both updates must happen **together**. Subtracting from the forward residual without adding to the reverse edge prevents the algorithm from revising prior augmentation decisions and can make it return a suboptimal result.
 
-### 2.3. Đường tăng luồng (augmenting path)
+### 2.3. Augmenting Paths
 
-Một **đường tăng luồng** là đường từ s tới t trong đồ thị dư mà **mọi cạnh có dung lượng dư dương**.
+An **augmenting path** is a path from s to t in the residual graph where **every edge has positive residual capacity**.
 
-Dung lượng tăng thêm tối đa qua đường P:
+Maximum additional flow through path P:
 
 \[
 b(P)=\min_{e\in P} residual(e).
 \]
 
-Ta có thể tăng giá trị luồng lên `b(P)>0` bằng cập nhật tất cả cạnh thuận/ngược dư trên đường ấy.
+We can increase the flow value by `b(P)>0` by updating all forward/reverse residual edges along that path.
 
-Ví dụ đường:
+Example path:
 
 ```text
 s --(7)--> a --(4)--> b --(9)--> t
 ```
 
-có bottleneck 4. Đẩy 4 sẽ làm cạnh a→b **bão hòa**, tức dung lượng dư về 0.
+has bottleneck 4. Pushing 4 **saturates** edge a→b, reducing its residual capacity to 0.
 
-### 2.4. Vì sao đường dư có thể dùng cạnh ngược?
+### 2.4. Why Can Residual Paths Use Reverse Edges?
 
-Giả sử đã gửi hàng theo s→a→b→t. Về sau tìm được cách tốt hơn là để a gửi qua c, còn b nhận hàng từ một nhánh khác. Cạnh dư b→a cho phép **rút lại** phần gửi a→b rồi phân bổ lại, không vi phạm bảo toàn luồng.
+Suppose goods were sent along s→a→b→t. Later a better routing is found where a sends via c while b receives from another branch. Residual edge b→a allows **retracting** the a→b allocation and redistributing without violating flow conservation.
 
-Nếu không có reverse edge, thuật toán “tham lam đường đi trước” có thể bị khóa bởi một cách gán sai mặc dù mạng còn khả năng vận chuyển lớn hơn.
+Without reverse edges, a greedy “first-path” approach can get locked into a bad assignment even though the network has higher transport capacity.
 
-### 2.5. Cạnh song song và cạnh đối hướng
+### 2.5. Parallel and Opposing Edges
 
-Nếu input có hai cạnh độc lập:
+If the input has two independent edges:
 
 ```text
 u -> v (capacity 3)
 u -> v (capacity 5)
 ```
 
-chúng có thể cùng đóng góp 8 đơn vị trong trường hợp các phía còn lại đủ dung lượng. Có thể gộp thành một cạnh dung lượng 8 nếu chỉ cần tổng flow và không cần theo dõi luồng của từng cạnh gốc.
+they can jointly contribute 8 units if downstream capacity allows. They can be merged into one edge of capacity 8 if only total flow is needed and per-original-edge flow tracking is not required.
 
-Nếu input còn có cạnh gốc v→u dung lượng 4, **đừng** dùng reverse edge của một cạnh u→v thay cho cạnh gốc ấy. Cách an toàn là **mỗi cạnh gốc có một cặp cạnh dư thuận/ngược riêng**.
+If the input also has an original edge v→u of capacity 4, **do not** use the reverse edge of an u→v edge in place of that original edge. The safe way is **each original edge gets its own forward/reverse residual pair**.
 
 ---
 
-## 3. Từ Ford–Fulkerson đến Dinic
+## 3. From Ford–Fulkerson to Dinic
 
-### 3.1. Ford–Fulkerson cơ bản
+### 3.1. Basic Ford–Fulkerson
 
-Khung lặp:
+Loop skeleton:
 
 ```text
 flow = 0
 
-while tìm được đường tăng luồng P trong đồ thị dư:
-    delta = min residual trên P
-    cập nhật mọi cạnh dư và cạnh ngược của P
+while an augmenting path P is found in the residual graph:
+    delta = min residual on P
+    update all residual and reverse edges of P
     flow += delta
 
 return flow
 ```
 
-Ý tưởng đúng về mặt cấu trúc, nhưng số vòng lặp và cách chọn đường ảnh hưởng nhiều đến hiệu năng. Nếu dung lượng là số nguyên và mỗi lượt tăng ít nhất 1, ta có một cận phụ thuộc giá trị luồng cực đại; với các dung lượng thực và chọn đường tùy ý, các vấn đề hội tụ cần được phân tích cẩn thận.
+The idea is structurally sound, but iteration count and path choice strongly affect performance. If capacities are integers and each step augments by at least 1, we get a bound depending on the maximum flow value; with real capacities and arbitrary path selection, convergence issues require careful analysis.
 
 ### 3.2. Edmonds–Karp
 
-Edmonds–Karp chọn **đường tăng ngắn nhất theo số cạnh** bằng BFS trên đồ thị dư. Cận tổng quát:
+Edmonds–Karp picks a **shortest augmenting path by edge count** via BFS on the residual graph. General bound:
 
 \[
 O(VE^2).
 \]
 
-Đây là một phương pháp có thời gian đa thức không phụ thuộc trực tiếp vào tổng giá trị dung lượng trong mô hình thao tác số học phù hợp.
+This is a polynomial-time method independent of capacity magnitudes under an appropriate arithmetic model.
 
-### 3.3. Động cơ của Dinic
+### 3.3. Motivation Behind Dinic
 
-Edmonds–Karp mỗi lần dùng BFS để lấy **một đường**. Dinic tận dụng nhiều hơn kết quả BFS: xây **toàn bộ phân lớp mức**, rồi gửi luồng dọc **nhiều đường ngắn nhất còn hợp lệ** cho tới khi tạo **luồng chặn** trên lớp đó.
+Edmonds–Karp runs BFS to extract **one path** each time. Dinic exploits BFS results much further: it builds **the entire level layering**, then pushes flow along **multiple shortest paths still valid** until forming a **blocking flow** on that layering.
 
-Thay vì tính lại BFS sau mỗi đường tăng, Dinic chỉ tính BFS sau khi **không còn đường đi s→t trong đồ thị mức hiện tại**.
+Instead of recomputing BFS after every single augmenting path, Dinic recomputes BFS only when **no s→t path remains in the current level graph**.
 
-### 3.4. Hai tầng tham lam của Dinic
+### 3.4. Dinic's Two-Level Strategy
 
-- BFS xác định **độ dài ít cạnh nhất** của đường tăng từ s tới mỗi đỉnh trong đồ thị dư.
-- DFS chỉ đi trên các cạnh dư tiến **đúng một mức**, vì vậy mọi đường s→t đang dùng trong pha đều có độ dài ít cạnh nhất của pha đó.
+- BFS determines the **fewest-edge distance** from s to every vertex in the residual graph.
+- DFS traverses only residual edges advancing **by exactly one level**, so every s→t path used in the phase has the phase's minimum edge length.
 
-Điểm mạnh không đến từ việc “chọn một đường có bottleneck lớn nhất”, mà từ việc **chặn toàn bộ các đường s→t của đồ thị mức** rồi mới làm lại BFS.
+Its strength comes not from “picking a single largest-bottleneck path,” but from **blocking all s→t paths of the current level graph** before rebuilding BFS.
 
 ---
 
-## 4. Đồ thị mức (level graph) bằng BFS
+## 4. Level Graph via BFS
 
-Ở đầu mỗi pha, ta chạy BFS từ nguồn s, chỉ đi qua **cạnh dư có residual > 0**.
+At the start of each phase, run BFS from source s, traversing only **residual edges with residual > 0**.
 
-Đặt:
+Set:
 
 \[
 level[s]=0.
 \]
 
-Với các đỉnh khác, ban đầu `level[v]=-1` (chưa reachable). Nếu BFS đang ở u và thấy cạnh dư u→v dung lượng dương, với v chưa được thăm:
+For other vertices, initially `level[v]=-1` (unreachable). When BFS is at u and sees a positive-residual edge u→v with v unvisited:
 
 \[
 level[v]=level[u]+1.
 \]
 
-Vì BFS duyệt theo từng lớp, `level[v]` đúng là số cạnh **ít nhất** của một đường dư từ s tới v.
+Because BFS explores layer by layer, `level[v]` equals the **minimum** edge count of a residual path from s to v.
 
-### 4.1. Những cạnh nào thuộc đồ thị mức?
+### 4.1. Which Edges Belong to the Level Graph?
 
-Một cạnh dư `u→v` được cho phép trong pha khi **cả hai điều kiện** đúng:
+A residual edge `u→v` is allowed in the phase when **both conditions** hold:
 
 \[
 \boxed{residual(u,v)>0}
 \]
 
-và:
+and:
 
 \[
 \boxed{level[v]=level[u]+1.}
 \]
 
-Đó là một **admissible edge** — cạnh hợp lệ để đẩy luồng trong đồ thị mức.
+That is an **admissible edge** — a valid edge for pushing flow in the level graph.
 
-### 4.2. Không dùng mọi cạnh nối hai đỉnh reachable
+### 4.2. Do Not Use Arbitrary Edges Between Reachable Vertices
 
-Một cạnh từ level 3 về level 2 có thể có dung lượng dư dương, nhưng không được đi theo nó trong DFS pha hiện tại. Tương tự, cạnh nối **hai đỉnh cùng mức** không hợp lệ.
+An edge from level 3 back to level 2 may have positive residual capacity, yet must not be traversed in the current phase's DFS. Likewise, an edge connecting **two vertices at the same level** is not admissible.
 
-Bởi mọi bước đều tăng level lên 1, đồ thị mức **không có chu trình có hướng theo các cạnh được phép**. Điều này làm việc tìm các đường ngắn nhất và luồng chặn thuận tiện hơn.
+Because every step increases `level` by 1, the level graph **has no directed cycles along admissible edges**. This makes finding shortest paths and blocking flows much cleaner.
 
-### 4.3. Nếu level[t] = -1
+### 4.3. What If level[t] = -1?
 
-Khi BFS không thể tới đích t qua bất kỳ cạnh dư dương nào, nghĩa là **không có đường tăng luồng**. Theo định lý luồng cực đại — lát cắt nhỏ nhất, luồng hiện tại là **cực đại** và thuật toán dừng.
+When BFS cannot reach sink t via any positive residual edge, **no augmenting path exists**. By the max-flow min-cut theorem, the current flow is **maximum** and the algorithm stops.
 
-Không được dùng BFS trên **graph gốc** sau khi đã có luồng: một cạnh gốc bão hòa có thể không còn dung lượng dư, còn cạnh ngược dư có thể trở nên quan trọng.
+Never run BFS on the **original graph** after flow is present: a saturated original edge may have zero residual, while a reverse residual edge may become crucial.
 
-### 4.4. Có nên dừng BFS ngay khi thấy t?
+### 4.4. Should BFS Stop as Soon as t Is Seen?
 
-Để triển khai rõ ràng và bảo đảm xây đủ mảng mức hữu ích cho pha, chương trình mẫu **duyệt BFS tới khi hàng đợi rỗng** rồi mới xem `level[t]`.
+For clarity and to guarantee building all useful level assignments for the phase, the sample program **runs BFS until the queue empties** before checking `level[t]`.
 
-Một cách tối ưu BFS dừng sớm có thể đúng nếu được thiết kế cẩn thận, nhưng dừng ngay khi phát hiện t mà bỏ xây các nhánh còn lại của lớp thích hợp có thể khiến DFS không khai thác đủ đường trong cùng pha, dẫn đến sai lập luận về **luồng chặn** hoặc làm giảm hiệu năng. Bản đầy đủ đơn giản, dễ chứng minh hơn.
-
----
-
-## 5. Luồng chặn (blocking flow) là gì?
-
-Cho một **đồ thị mức cố định** của pha hiện tại. Một luồng trên các cạnh hợp lệ gọi là **blocking flow** khi **mọi đường s→t trong đồ thị mức ban đầu đều có ít nhất một cạnh trở nên bão hòa trong phần dư của pha**, hay nói tương đương:
-
-> Sau khi đẩy xong, **không còn đường tăng luồng s→t chỉ dùng các cạnh tiến đúng một mức** của lớp hiện tại.
-
-### 5.1. Phân biệt ba khái niệm
-
-- **Một đường tăng:** một đường s→t có bottleneck dương, giúp tăng luồng.
-- **Một luồng chặn:** kết quả nhiều lần tăng dọc cạnh hợp lệ trong **cùng một level graph**, đến khi level graph không còn đường s→t.
-- **Luồng cực đại:** không còn đường tăng s→t trong **toàn bộ đồ thị dư**, kể cả đường dài hơn hoặc dùng những cạnh không hợp lệ trong lớp cũ.
-
-**Luồng chặn của một pha chưa chắc là max flow**. Nó chỉ đóng các đường tăng có độ dài BFS hiện tại. Pha sau có thể tìm đường dài hơn.
-
-### 5.2. Không bắt buộc bão hòa mọi cạnh
-
-Tên “luồng chặn” **không** có nghĩa làm bão hòa toàn bộ cạnh ra khỏi s hoặc tất cả cạnh của graph. Chỉ cần mọi đường s→t hợp lệ trong đồ thị mức hiện tại **bị chặn** bởi ít nhất một cạnh bão hòa.
-
-Có thể còn nhiều cạnh dư dương nhưng không tạo thành đường s→t tiến mức trong pha.
-
-### 5.3. Vì sao đẩy được nhiều đường mà không gọi BFS lại?
-
-BFS xác định một cấu trúc phân lớp. Sau mỗi phép tăng, ta chỉ thay dung lượng dư, còn **mảng level[] của pha vẫn giữ nguyên**.
-
-DFS lại thử các đường chỉ tăng level từ s tới t. Khi không thể đẩy thêm, ta mới làm BFS khác để khai thác những đường ngắn nhất mới, thường dài hơn.
-
-Không sửa level[] tùy tiện giữa lúc đang tìm blocking flow.
+An early-stop BFS optimization can be correct if designed carefully, yet stopping the instant t is discovered without finishing the relevant layer could prevent DFS from exploiting all paths in the same phase, breaking the **blocking flow** argument or degrading performance. The full BFS is simpler and easier to prove.
 
 ---
 
-## 6. Current-arc optimization: con trỏ cạnh hiện hành
+## 5. What Is a Blocking Flow?
 
-Nếu một đỉnh u có danh sách kề rất dài, mỗi lần DFS không nên bắt đầu thử lại từ cạnh đầu tiên khi những cạnh đó đã biết **không thể dẫn tới t trong pha hiện tại**.
+Given a **fixed level graph** of the current phase, a flow on admissible edges is called a **blocking flow** when **every s→t path in the initial level graph has at least one edge that becomes saturated during the phase**, or equivalently:
 
-Dinic thường lưu:
+> After pushing finishes, **no augmenting path s→t remains using only edges that advance by one level** in the current layering.
+
+### 5.1. Distinguishing Three Concepts
+
+- **An augmenting path:** a single s→t path with positive bottleneck that increases flow.
+- **A blocking flow:** the result of multiple augmentations along admissible edges in **the same level graph**, until the level graph has no s→t path left.
+- **Maximum flow:** no s→t augmenting path remains in the **entire residual graph**, including longer paths or edges inadmissible in the old layering.
+
+**A blocking flow in one phase is not necessarily max flow**. It only blocks augmenting paths of the current BFS length. Subsequent phases may find longer paths.
+
+### 5.2. Not Every Edge Must Be Saturated
+
+The name “blocking flow” does **not** mean saturating every edge leaving s or every edge in the graph. It only requires every valid s→t path in the current level graph to be **blocked** by at least one saturated edge.
+
+Many edges with positive residual may remain if they do not form a level-advancing s→t path in the phase.
+
+### 5.3. Why Can Multiple Paths Be Pushed Without Rerunning BFS?
+
+BFS defines a layered structure. After each augmentation, only residual capacities change, while the phase's **`level[]` array stays intact**.
+
+DFS tries further level-advancing paths from s to t. Only when no more can be pushed do we run another BFS to discover new shortest paths, which are strictly longer.
+
+Do not arbitrarily modify `level[]` while finding a blocking flow.
+
+---
+
+## 6. Current-Arc Optimization
+
+If a vertex u has a very long adjacency list, each DFS call should not restart from the first edge when earlier edges are already known **unable to reach t in the current phase**.
+
+Dinic typically maintains:
 
 ```text
-ptr[u] = chỉ số cạnh đầu tiên chưa loại bỏ
-         trong danh sách kề của u ở pha hiện tại
+ptr[u] = index of the first non-discarded edge
+         in u's adjacency list for the current phase
 ```
 
-Khi DFS xét một cạnh e của u:
+When DFS inspects an edge e of u:
 
-- Nếu `residual(e)=0` hoặc `level[to]!=level[u]+1`, bỏ cạnh, tăng `ptr[u]`.
-- Nếu cạnh hợp lệ nhưng DFS xuống đỉnh kế tiếp **không đẩy được gì**, bỏ cạnh này trong pha, tăng `ptr[u]`.
-- Nếu DFS **đẩy được** một lượng dương, cập nhật phần dư rồi **trả ngay**, chưa cần tăng `ptr[u]`: cạnh ấy có thể còn dư và tiếp tục đẩy ở lần DFS sau.
-- Nếu một cạnh vừa bị bão hòa, ở lần thử tiếp theo nó sẽ bị bỏ do residual=0.
+- If `residual(e)=0` or `level[to]!=level[u]+1`, skip the edge and advance `ptr[u]`.
+- If the edge is admissible, yet recursing from the next vertex **pushes nothing**, discard this edge for the phase and advance `ptr[u]`.
+- If DFS **pushes** a positive amount, update residuals and **return immediately** without advancing `ptr[u]`: that edge may still have residual capacity and push more in the next DFS call.
+- If an edge just became saturated, the next attempt will skip it due to `residual=0`.
 
-### 6.1. Tại sao chỉ reset ptr[] sau BFS mới?
+### 6.1. Why Reset ptr[] Only After a New BFS?
 
-Trong một pha, mảng level[] cố định và các cạnh được DFS dùng chỉ đi **tiến mức**. Khi một cạnh bị loại vì không còn giúp tạo đường đến t trên đồ thị mức hiện tại, các lần tăng tiếp theo không khiến cạnh ấy trở nên hữu ích trở lại theo thứ tự lớp hiện tại.
+Within one phase, `level[]` is fixed and edges traversed by DFS only **advance levels**. Once an edge is discarded because it can no longer contribute to a path to t in the current level graph, subsequent pushes cannot make that edge useful again within the current layering.
 
-Tại pha mới, phần dư và mức có thể thay đổi, nên **phải reset `ptr[u]=0`** cho mọi u; một cạnh từng không admissible có thể trở nên admissible trong đồ thị mức mới.
+In a new phase, residuals and levels can change, so **`ptr[u]=0` must be reset** for all u; a previously inadmissible edge may become admissible in the new level graph.
 
-### 6.2. DFS đẩy bao nhiêu?
+### 6.2. How Much Does DFS Push?
 
-Hàm đệ quy đi từ u tới t nhận một giới hạn `limit`:
+A recursive function from u to t takes an upper bound `limit`:
 
 ```text
 sendFlow(u,limit):
     if u == t:
         return limit
 
-    for cạnh e bắt đầu từ ptr[u]:
-        nếu e không admissible: bỏ
+    for edge e starting from ptr[u]:
+        if e not admissible: skip
         pushed = sendFlow(e.to, min(limit, e.residual))
-        nếu pushed > 0:
+        if pushed > 0:
             e.residual -= pushed
             reverse(e).residual += pushed
             return pushed
@@ -355,11 +355,11 @@ sendFlow(u,limit):
     return 0
 ```
 
-Lần gọi đầu ở nguồn có thể dùng `Long.MAX_VALUE` làm giới hạn, rồi phép `min` dọc đường sẽ lấy bottleneck thật.
+The initial call at the source can pass `Long.MAX_VALUE` as the limit, and `min` along the path automatically captures the true bottleneck.
 
-### 6.3. Vì sao cần một vòng gọi DFS nhiều lần?
+### 6.3. Why Loop Over DFS Multiple Times?
 
-Một lần gọi `sendFlow(s,∞)` trong bản mẫu chỉ đẩy trên **một đường** rồi trả về. Muốn tạo blocking flow, ta cần:
+A single call `sendFlow(s,∞)` in this pattern pushes along **one path** and returns. To build a blocking flow, we need:
 
 ```text
 while true:
@@ -369,27 +369,27 @@ while true:
     flow += pushed
 ```
 
-Điều quan trọng là **không đặt lại ptr[] giữa các lượt này**, vì đó vẫn là **cùng pha**.
+Crucially, **do not reset `ptr[]` between these iterations**, because they belong to the **same phase**.
 
-### 6.4. Cạm bẫy với đệ quy
+### 6.4. Recursion Pitfall
 
-Độ sâu DFS trong Dinic có thể tới `O(V)`. Mạng có đường tăng dài hàng trăm nghìn đỉnh có thể khiến Java ném `StackOverflowError` nếu dùng DFS đệ quy.
+DFS depth in Dinic can reach `O(V)`. Networks with augmenting paths hundreds of thousands of vertices long can cause Java to throw `StackOverflowError` with recursive DFS.
 
-Chương trình dưới đây ưu tiên mã dễ đọc và chứng minh. Với V rất lớn và mạng có đường dài, nên dùng **DFS stack tường minh** hoặc triển khai blocking flow **lặp** thay vì tăng cỡ ngăn xếp mà không đánh giá độ ổn định.
+The program below prioritizes readability and proof clarity. For very large V and long-path networks, use an **explicit-stack iterative DFS** or an **iterative** blocking-flow implementation rather than bumping stack size without assessing stability.
 
 ---
 
-## 7. Toàn bộ quy trình Dinic
+## 7. Complete Dinic Procedure
 
-Giả mã:
+Pseudocode:
 
 ```text
 DINIC(G, source, sink):
-    dựng đồ thị dư với forward/reverse edge
+    build residual graph with forward/reverse edges
     flow = 0
 
-    while BFS_LEVEL_GRAPH(source, sink) tìm thấy sink:
-        for u trong V: ptr[u] = 0
+    while BFS_LEVEL_GRAPH(source, sink) reaches sink:
+        for u in V: ptr[u] = 0
 
         while true:
             pushed = DFS_BLOCKING_FLOW(
@@ -408,9 +408,9 @@ level[all] = -1
 level[source] = 0
 queue.push(source)
 
-while queue không rỗng:
+while queue not empty:
     u = queue.pop()
-    for cạnh dư e từ u:
+    for residual edge e from u:
         if e.residual > 0
            and level[e.to] == -1:
             level[e.to] = level[u] + 1
@@ -419,40 +419,40 @@ while queue không rỗng:
 return level[sink] != -1
 ```
 
-**DFS_BLOCKING_FLOW** chỉ đi qua cạnh thỏa:
+**DFS_BLOCKING_FLOW** traverses only edges satisfying:
 
 ```text
 e.residual > 0
 level[e.to] == level[u] + 1
 ```
 
-### 7.1. Những bất biến quan trọng
+### 7.1. Key Invariants
 
-1. Dung lượng dư của mọi cạnh không âm.
-2. Với một cặp cạnh dư thuận/ngược của cạnh gốc dung lượng c:
+1. Residual capacity of every edge is nonnegative.
+2. For a forward/reverse residual pair of an original edge of capacity c:
 
 \[
 residualForward+residualReverse=c.
 \]
 
-3. Mỗi phép augment duy trì bảo toàn luồng ở các đỉnh trung gian và tăng luồng ròng từ s tới t một lượng `pushed`.
-4. DFS chỉ dùng cạnh tiến mức, nên mỗi đường tăng trong pha là **đường ngắn nhất theo số cạnh** trong đồ thị dư tại thời điểm BFS của pha.
-5. Khi một pha kết thúc, không còn đường s→t trong **level graph cũ**.
-6. Khi BFS không còn tới t trên **toàn bộ đồ thị dư**, luồng là cực đại.
+3. Every augmentation preserves flow conservation at intermediate vertices and increases net flow from s to t by `pushed`.
+4. DFS uses only level-advancing edges, so every augmenting path in a phase is a **shortest path by edge count** in the residual graph at the time of that phase's BFS.
+5. When a phase finishes, no s→t path remains in the **old level graph**.
+6. When BFS can no longer reach t in the **entire residual graph**, the flow is maximum.
 
-### 7.2. Luồng có thể đi ngược trên một cạnh gốc không?
+### 7.2. Can Flow Go Backward on an Original Edge?
 
-Biến lưu residual của cạnh ngược có thể tăng, thể hiện khả năng **hủy** luồng trên cạnh gốc. Điều này không có nghĩa vi phạm ràng buộc `0≤f≤c`: tổng giá trị thuận/ngược dư cho cạnh gốc giữ nguyên c, và luồng thực tế trên cạnh gốc là `f=residualReverse` nếu cặp cạnh được tạo từ trạng thái gốc f=0.
+The residual variable of a reverse edge can grow, representing the ability to **cancel** flow on the original edge. This does not mean violating `0≤f≤c`: the sum of forward and reverse residuals for an original edge stays c, and the actual flow on the original edge is `f=residualReverse` when the pair starts from f=0.
 
-Nếu trong input còn một cạnh gốc thật sự đi ngược chiều, nó có **cặp residual khác**; không được cộng lẫn thông tin hai cặp đó.
+If the input also has a real opposing edge, it gets a **different residual pair**; never mix information across those two pairs.
 
 ---
 
-## 8. Ví dụ kinh điển: max flow bằng 23
+## 8. Classic Example: Max Flow Equals 23
 
-Dùng mạng 6 đỉnh (s=0, t=5):
+Using the 6-vertex network (s=0, t=5):
 
-| Cạnh có hướng | Dung lượng |
+| Directed edge | Capacity |
 | --- | ---: |
 | `0→1` | 16 |
 | `0→2` | 13 |
@@ -465,33 +465,33 @@ Dùng mạng 6 đỉnh (s=0, t=5):
 | `3→5` | 20 |
 | `4→5` | 4 |
 
-Đây là một mạng nhỏ nhưng có **cả hai cạnh gốc 1→2 và 2→1**, các đường cùng chia cạnh, và cần nhiều hơn một pha Dinic để đạt tối ưu.
+This is a small network yet includes **both original edges 1→2 and 2→1**, paths sharing edges, and requires more than one Dinic phase to reach optimality.
 
-### 8.1. Pha 1: BFS trên đồ thị dư ban đầu
+### 8.1. Phase 1: BFS on Initial Residual Graph
 
-Ban đầu mọi cạnh thuận có dung lượng dư bằng dung lượng gốc; các cạnh ngược dư bằng 0.
+Initially all forward edges have residual equal to original capacity; reverse edges have residual 0.
 
-BFS từ s=0 cho:
+BFS from s=0 gives:
 
 ```text
 vertex: 0  1  2  3  4  5
 level:  0  1  1  2  2  3
 ```
 
-Các đường từ 0 tới 5 **tiến đúng một mức** có độ dài 3 cạnh:
+Paths from 0 to 5 **advancing by exactly one level** have length 3 edges:
 
 ```text
 0 -> 1 -> 3 -> 5
 0 -> 2 -> 4 -> 5
 ```
 
-Cạnh 1→2 và 2→1 đều nối **hai đỉnh ở level 1**, nên không admissible trong pha này, dù hai cạnh có dung lượng dương.
+Edges 1→2 and 2→1 both connect **two vertices at level 1**, so they are inadmissible in this phase, even though both have positive capacity.
 
-### 8.2. Đẩy blocking flow pha 1
+### 8.2. Pushing Phase 1 Blocking Flow
 
-Theo thứ tự cạnh trong ví dụ Java ở mục 12, DFS tìm:
+Following the edge order in the Java example in Section 12, DFS finds:
 
-**Đường thứ nhất:**
+**First path:**
 
 ```text
 0 -> 1 -> 3 -> 5
@@ -499,9 +499,9 @@ capacity: 16, 12, 20
 bottleneck = min(16,12,20) = 12
 ```
 
-Đẩy **12**. Cạnh 1→3 bị bão hòa.
+Push **12**. Edge 1→3 becomes saturated.
 
-**Đường thứ hai:**
+**Second path:**
 
 ```text
 0 -> 2 -> 4 -> 5
@@ -509,191 +509,191 @@ capacity: 13, 14, 4
 bottleneck = 4
 ```
 
-Đẩy **4**. Cạnh 4→5 bị bão hòa.
+Push **4**. Edge 4→5 becomes saturated.
 
-Sau hai đường, không còn đường s→t trong **đồ thị mức pha 1**. Tổng của pha:
+After two paths, no s→t path remains in **Phase 1's level graph**. Phase total:
 
 \[
 12+4=\boxed{16}.
 \]
 
-**Đây chưa phải max flow.** Mạng dư vẫn cho phép đi theo một đường dài hơn.
+**This is not yet max flow.** The residual graph still allows taking a longer path.
 
-### 8.3. Pha 2: BFS sau khi cập nhật residual
+### 8.3. Phase 2: BFS After Residual Updates
 
-BFS mới từ 0 (với phần dư sau pha 1) cho:
+A fresh BFS from 0 (on residuals after Phase 1) gives:
 
 ```text
 vertex: 0  1  2  3  4  5
 level:  0  1  1  3  2  4
 ```
 
-Vì 1→3 đã bão hòa, đường đi ngắn nhất còn khả dụng tới đích dài **4 cạnh**:
+Because 1→3 is saturated, the shortest available path to sink has length **4 edges**:
 
 ```text
 0 -> 2 -> 4 -> 3 -> 5
 ```
 
-Bottleneck của đường ấy:
+Bottleneck of that path:
 
-- 0→2 còn 9.
-- 2→4 còn 10.
-- 4→3 còn 7.
-- 3→5 còn 8 (đã dùng 12 ở pha 1).
+- 0→2 has 9 left.
+- 2→4 has 10 left.
+- 4→3 has 7 left.
+- 3→5 has 8 left (12 used in Phase 1).
 
-Vì vậy đẩy thêm:
+Hence push:
 
 \[
 \min(9,10,7,8)=7.
 \]
 
-Tổng sau pha 2:
+Total after Phase 2:
 
 \[
 16+7=\boxed{23}.
 \]
 
-Đường qua 4→3 là một cạnh **tiến mức** trong pha 2, dù nó không tạo đường s→t ngắn nhất trong pha 1.
+Traversing 4→3 is a **level-advancing** edge in Phase 2, even though it did not lie on a shortest s→t path in Phase 1.
 
-### 8.4. Kết thúc: không còn đường tăng trong đồ thị dư
+### 8.4. Termination: No Augmenting Path Remains in the Residual Graph
 
-BFS sau pha 2 **không tới được đích 5**, nên dừng. Các đỉnh vẫn reachable từ nguồn qua cạnh dư dương là:
+BFS after Phase 2 **does not reach sink 5**, so the algorithm terminates. Vertices still reachable from source via positive residual edges are:
 
 \[
 S=\{0,1,2,4\},
 \]
 
-còn phía bên kia:
+and on the other side:
 
 \[
 T=\{3,5\}.
 \]
 
-Các **cạnh gốc** đi từ S sang T:
+**Original edges** crossing from S to T:
 
-| Cạnh cắt | Dung lượng gốc |
+| Cut edge | Original capacity |
 | --- | ---: |
 | `1→3` | 12 |
 | `4→3` | 7 |
 | `4→5` | 4 |
 
-Tổng dung lượng của lát cắt:
+Total cut capacity:
 
 \[
 12+7+4=\boxed{23}.
 \]
 
-Ta đã tìm được một luồng giá trị 23 và một lát cắt dung lượng 23. Vì luồng không thể vượt qua dung lượng của bất kỳ lát cắt s–t nào, hai chứng chỉ khớp nhau:
+We found a flow of value 23 and a cut of capacity 23. Because no flow can exceed the capacity of any s–t cut, both certificates match:
 
 \[
 \boxed{\text{max flow}=23=\text{min cut capacity}}.
 \]
 
-### 8.5. Vì sao kết quả có thể khác thứ tự đường?
+### 8.5. Why Might Path Orders Differ?
 
-Một phiên bản Dinic có thể xét cạnh kề theo thứ tự khác, hoặc chọn các đường tăng khác nhau trong từng pha. Khi có nhiều cách phân bổ luồng, **giá trị luồng cực đại vẫn giống nhau** và luôn bằng dung lượng min-cut.
+Another Dinic implementation may inspect adjacent edges in a different order, or choose different augmenting paths within each phase. When multiple flow allocations exist, the **maximum flow value stays the same** and always equals the min-cut capacity.
 
-Đường tăng từng lượt và cấu trúc f(e) không nhất thiết duy nhất. Kiểm thử chỉ nên ép đúng **giá trị max flow**, tính hợp lệ của residual/cut và những chi tiết thứ tự đã được cố định trong ví dụ, chứ không áp đặt một thứ tự đường cho mọi triển khai.
+Per-step augmenting paths and individual `f(e)` values are not necessarily unique. Tests should enforce **the max flow value**, residual/cut validity, and ordering details only when fixed by the example, rather than forcing one path sequence on every implementation.
 
 ---
 
-## 9. Vì sao Dinic đúng?
+## 9. Why Is Dinic Correct?
 
-### 9.1. Bất biến tính khả thi
+### 9.1. Feasibility Invariant
 
-Bắt đầu luồng bằng 0; nó thỏa mọi điều kiện dung lượng và bảo toàn.
+Starting at 0 flow satisfies all capacity and conservation constraints.
 
-Mỗi DFS chỉ đi trên cạnh dư có `residual>0`, và lượng đẩy không quá bottleneck. Giảm residual thuận và tăng residual ngược tương ứng với tăng hoặc hủy một phần luồng trên những cạnh gốc, nên:
+Every DFS traverses only residual edges with `residual>0`, and the pushed amount never exceeds the bottleneck. Decreasing forward residual and increasing reverse residual corresponds to increasing or canceling part of the flow on original edges, so:
 
-- Không vi phạm các giới hạn dung lượng cạnh gốc.
-- Mỗi đỉnh trung gian trên một đường tăng nhận thêm một lượng bằng lượng gửi đi tiếp.
-- Giá trị luồng nguồn→đích tăng đúng `pushed`.
+- Original edge capacity bounds are never violated.
+- Every intermediate vertex on an augmenting path receives an extra amount equal to what it sends onward.
+- Source→sink flow value increases by exact `pushed`.
 
-Do đó luồng luôn khả thi qua mọi pha.
+Hence the flow stays feasible across all phases.
 
-### 9.2. Bất biến đồ thị mức
+### 9.2. Level Graph Invariant
 
-BFS tìm độ dài đường ngắn nhất theo số cạnh trong đồ thị dư hiện tại:
+BFS computes shortest-path length by edge count in the current residual graph:
 
 \[
 level[v]=dist_{\text{edges,residual}}(s,v)
 \]
 
-cho mỗi v reachable. DFS chỉ qua `level[to]=level[from]+1`, nên đồ thị mức không chứa chu trình có hướng và mỗi đường s→t được DFS dùng có đúng `level[t]` cạnh của pha.
+for every reachable v. DFS traverses only `level[to]=level[from]+1`, so the level graph contains no directed cycles and every s→t path used by DFS has exact length `level[t]` edges for that phase.
 
-### 9.3. Tính chất của blocking flow
+### 9.3. Blocking Flow Property
 
-Với con trỏ cạnh hiện hành `ptr[]`, DFS thử các cạnh admissible cho tới khi không thể đẩy thêm. Khi `sendFlow(s,∞)` trả 0 sau những lần tăng thành công, không còn đường tăng s→t **trong đồ thị mức cố định**.
+With current-arc pointers `ptr[]`, DFS tries admissible edges until no further push is possible. When `sendFlow(s,∞)` returns 0 after successful augmentations, no s→t augmenting path remains **in the fixed level graph**.
 
-Nếu còn một đường admissible có residual dương, DFS theo quy tắc xét hết cạnh và con trỏ không thể kết luận thất bại ở nguồn; điều này mâu thuẫn. Vì vậy lượng đẩy của pha là một **blocking flow**.
+If an admissible path with positive residual still existed, DFS obeying exhaustive inspection and pointer rules could not return failure at the source; a contradiction. Therefore the phase's total push forms a **blocking flow**.
 
-### 9.4. Khoảng cách tới t tăng sau mỗi pha thành công
+### 9.4. Distance to t Strictly Increases After Each Successful Phase
 
-Một kết quả then chốt của Dinic: sau khi đã tạo blocking flow của một level graph, nếu t vẫn reachable trong đồ thị dư mới, khoảng cách theo số cạnh từ s tới t **phải tăng** so với pha trước.
+A key Dinic result: after constructing a blocking flow on a level graph, if t remains reachable in the new residual graph, the edge-count distance from s to t **must strictly increase** compared to the previous phase.
 
-Trực giác:
+Intuition:
 
-- Những cạnh dư có chiều tăng luồng trong pha là cạnh **tiến đúng một mức**.
-- Nếu còn một đường s→t ngắn bằng trước, nó phải đi qua toàn những cạnh tiến mức của pha trước; nhưng blocking flow đã chặn tất cả đường ấy.
-- Cạnh dư ngược mới có thể xuất hiện nhưng đi **lùi một mức** so với lớp của cạnh thuận vừa dùng, không tạo một đường mới ngắn bằng trước.
+- Residual edges along which flow increased during the phase were **advancing by exactly one level**.
+- Any remaining s→t path of the old length or shorter could only use level-advancing edges from the previous phase; yet the blocking flow already blocked all such paths.
+- Newly created reverse residual edges go **backward by one level** relative to the forward edges just used, so they cannot form a new path of the old length or shorter.
 
-Vì độ dài đường đơn s→t nhiều nhất V−1, số pha BFS thành công là **O(V)**.
+Since a simple s→t path has length at most V−1, the number of successful BFS phases is **O(V)**.
 
-### 9.5. Điều kiện dừng bảo đảm tối ưu
+### 9.5. Stopping Condition Guarantees Optimality
 
-Khi BFS không còn đường dư s→t, lấy S là tập đỉnh reachable từ s và T là phần còn lại. Khi ấy:
+When BFS finds no residual s→t path, let S be the set of vertices reachable from s and T be the complement. Then:
 
-- Mọi cạnh gốc từ S sang T có residual thuận **0**, vì nếu còn dương thì đầu đích cũng reachable.
-- Mọi cạnh gốc từ T sang S có luồng **0**: nếu nó có luồng dương, cạnh dư ngược từ S sang T sẽ dương, làm đầu đích reachable, mâu thuẫn.
+- Every original edge from S to T has forward residual **0**, because if positive, its head would also be reachable.
+- Every original edge from T to S has flow **0**: if it had positive flow, its reverse residual edge from S to T would be positive, making its tail reachable, a contradiction.
 
-Vì vậy luồng ròng qua lát cắt bằng đúng tổng dung lượng các cạnh gốc S→T:
+Thus net flow across the cut equals the exact sum of capacities of original S→T edges:
 
 \[
 |f|
 =\sum_{u\in S,v\in T}c(u,v).
 \]
 
-Mặt khác với **mọi** luồng khả thi và mọi lát cắt s–t, `|f|≤capacity(S,T)`. Do ta có một luồng và một lát cắt cùng giá trị, luồng là **cực đại**, lát cắt là **nhỏ nhất**.
+On the other hand, for **every** feasible flow and every s–t cut, `|f|≤capacity(S,T)`. Since we have a flow and a cut of equal value, the flow is **maximum** and the cut is **minimum**.
 
-Đây là cách kiểm chứng bằng **định lý max-flow/min-cut**, không phải chỉ dựa vào việc “chạy DFS hết đường”.
+This verifies optimality via the **max-flow/min-cut theorem**, rather than merely relying on “DFS ran out of paths.”
 
 ---
 
-## 10. Độ phức tạp
+## 10. Complexity
 
-Đặt V là số đỉnh, E là số **cạnh gốc có hướng**. Trong residual graph, mỗi cạnh gốc sinh đúng hai cạnh dư, nên số mục cạnh dư là `2E`; hệ số 2 không đổi bậc tiệm cận.
+Let V be the number of vertices and E the number of **directed original edges**. In the residual graph, each original edge spawns two residual edges, so the residual edge count is `2E`; the factor of 2 does not change asymptotic order.
 
-### 10.1. Chi phí BFS mỗi pha
+### 10.1. BFS Cost per Phase
 
-BFS xét mỗi đỉnh tối đa một lần và duyệt các cạnh dư từ những đỉnh reachable:
+BFS visits each vertex at most once and scans residual edges out of reachable vertices:
 
 \[
 O(V+E).
 \]
 
-### 10.2. Chi phí tìm một blocking flow
+### 10.2. Cost of Finding One Blocking Flow
 
-Với **current-arc optimization**, trong một pha mỗi chỉ số `ptr[u]` chỉ tăng, nên tổng số lần một cạnh bị bỏ qua là `O(E)`.
+With **current-arc optimization**, within a single phase each `ptr[u]` only increments, so total edge-skip work is `O(E)`.
 
-Mỗi DFS tăng thành công thường **bão hòa ít nhất một cạnh** trên đường tìm thấy. Một pha có tối đa O(E) lần tăng hữu ích; một đường có tối đa O(V) cạnh, nên cận tổng quát cho blocking flow có thể lấy là:
+Each successful augmenting DFS typically **saturates at least one edge** on the found path. A phase has at most O(E) useful augmentations; a path has at most O(V) edges, yielding a general blocking-flow bound of:
 
 \[
 O(VE).
 \]
 
-Cận này là cận trên bảo thủ, nhưng đủ để suy ra thời gian tổng quát của Dinic.
+This is a conservative upper bound, yet suffices to derive Dinic's general runtime.
 
-### 10.3. Số pha
+### 10.3. Number of Phases
 
-Sau mỗi blocking flow thành công, khoảng cách BFS từ s tới t **tăng nghiêm ngặt**, nếu t còn reachable. Khoảng cách đó không vượt V−1, nên số pha thành công:
+After each successful blocking flow, BFS distance from s to t **strictly increases**, if t remains reachable. That distance cannot exceed V−1, so the number of successful phases is:
 
 \[
 O(V).
 \]
 
-### 10.4. Tổng thời gian tổng quát
+### 10.4. Total General Time
 
-Gộp:
+Combining:
 
 \[
 \boxed{
@@ -701,39 +701,39 @@ T_{\text{Dinic}}=O(V^2E)
 }
 \]
 
-trong trường hợp xấu nhất của đồ thị có hướng tổng quát, dưới mô hình thao tác số học hằng số.
+in the worst case for general directed graphs, under the constant-time arithmetic model.
 
-Đây là cận **không phụ thuộc vào giá trị max flow hoặc độ lớn dung lượng** theo số vòng tăng kiểu Ford–Fulkerson đơn giản. Trong thực tế Dinic thường nhanh hơn cận xấu nhất trên nhiều mạng vừa/thưa.
+This bound is **independent of max-flow value or capacity magnitudes**, unlike basic Ford–Fulkerson augmentation counts. In practice, Dinic is often much faster than its worst-case bound on sparse/medium networks.
 
-### 10.5. Bộ nhớ
+### 10.5. Memory
 
-- Danh sách kề residual: `O(V+E)`.
-- Mảng `level[]`: `O(V)`.
-- Mảng `ptr[]`: `O(V)`.
-- Queue BFS: `O(V)`.
-- Ngăn xếp DFS đệ quy ở triển khai mẫu: tối đa `O(V)` độ sâu.
+- Residual adjacency lists: `O(V+E)`.
+- `level[]` array: `O(V)`.
+- `ptr[]` array: `O(V)`.
+- BFS queue: `O(V)`.
+- Recursive DFS call stack in the sample implementation: up to `O(V)` depth.
 
-Tổng:
+Total:
 
 \[
 \boxed{O(V+E)}
 \]
 
-bộ nhớ của lõi thuật toán, chưa kể danh sách cạnh gốc nếu người gọi giữ lại để in chứng chỉ cut.
+for core algorithm memory, excluding the original edge list if the caller retains it to print a cut certificate.
 
-### 10.6. Các mạng đặc biệt
+### 10.6. Special Networks
 
-Trên một số cấu trúc như **unit network** dùng trong ghép cặp hai phía, Dinic có cận tốt hơn, điển hình `O(E\sqrt V)` dưới những giả thiết chuyên biệt của mạng đơn vị. Không được áp dụng máy móc cận ấy cho **mọi** đồ thị chỉ vì dung lượng của các cạnh đều bằng 1.
+On certain structures such as **unit networks** used in bipartite matching, Dinic has tighter bounds, notably `O(E\sqrt V)` under specialized unit-network assumptions. Do not blindly apply that bound to **every** graph just because all edge capacities happen to be 1.
 
-Đối với bài ghép cặp hai phía, thuật toán **Hopcroft–Karp** có cách tư duy phân lớp và tăng luồng theo pha tương tự, nhưng được thiết kế chuyên biệt cho mạng ghép cặp.
+For bipartite matching specifically, the **Hopcroft–Karp** algorithm shares a similar layering and phased augmentation mindset, tailored to matching networks.
 
 ---
 
-## 11. Chi tiết triển khai đúng trên Java
+## 11. Implementation Details for Correct Java Code
 
-### 11.1. Lưu cạnh dư dưới dạng cặp đối tượng
+### 11.1. Storing Residual Edges as Paired Objects
 
-Một lựa chọn thường gặp là lưu:
+A common option is storing:
 
 ```java
 class Edge {
@@ -743,9 +743,9 @@ class Edge {
 }
 ```
 
-và dùng `revIndex` trỏ sang cạnh ngược trong danh sách kề của đỉnh bên kia. Cách này nhanh, nhưng phải tính chỉ số rất cẩn thận, đặc biệt với **self-loop `u==v`**.
+and using `revIndex` to index the reverse edge inside the opposite vertex's adjacency list. This is fast, but indices must be computed very carefully, especially for **self-loops `u==v`**.
 
-Bản minh họa dưới đây dùng một cách khác, dễ kiểm chứng hơn:
+The demo below uses another, easier-to-verify approach:
 
 ```java
 class Edge {
@@ -755,7 +755,7 @@ class Edge {
 }
 ```
 
-Khi thêm một cạnh gốc, tạo **hai đối tượng** và nối tham chiếu ngược lẫn nhau:
+When adding an original edge, create **two objects** and wire mutual reverse references:
 
 ```java
 Edge f = new Edge(to, capacity);
@@ -766,45 +766,45 @@ graph.get(from).add(f);
 graph.get(to).add(r);
 ```
 
-Nhờ tham chiếu trực tiếp, **cạnh song song**, **self-loop** và **cạnh gốc đối hướng** đều có cặp reverse đúng mà không cần cộng/trừ chỉ số mảng kề bằng tay.
+With direct references, **parallel edges**, **self-loops**, and **opposing original edges** all get accurate reverse pairs without manual adjacency-index arithmetic.
 
-### 11.2. Long và overflow
+### 11.2. `long` and Overflow
 
-Dung lượng cạnh, bottleneck và tổng luồng trong chương trình dùng `long`. Tuy nhiên tổng nhiều nguồn cấp có thể vượt `Long.MAX_VALUE` dù từng dung lượng cạnh vừa một `long`.
+Edge capacities, bottlenecks, and total flow in the program use `long`. However, summing multiple supply paths can exceed `Long.MAX_VALUE` even when each edge capacity fits in `long`.
 
-Mã dùng:
+The code uses:
 
 ```java
 totalFlow = Math.addExact(totalFlow, pushed);
 ```
 
-để ném lỗi khi tổng không biểu diễn được, thay vì âm thầm tràn số. Cập nhật residual ngược cũng dùng `Math.addExact`.
+to throw an error when the sum is unrepresentable, instead of silently overflowing. Reverse residual updates also use `Math.addExact`.
 
-Nếu bài toán thực sự cho tổng luồng lớn hơn 64 bit, phải cân nhắc `BigInteger` hoặc giới hạn dữ liệu rõ ràng. Bất kỳ cách nào dùng sentinel “INF” cũng phải tương thích với miền số; ở đây `Long.MAX_VALUE` chỉ là **giới hạn ban đầu cho DFS**, không phải một dung lượng cạnh giả được cộng vào tổng.
+If a problem truly allows total flow larger than 64 bits, consider `BigInteger` or explicit data limits. Any “INF” sentinel must also fit the numeric domain; here `Long.MAX_VALUE` is only an **initial DFS upper limit**, not a fake edge capacity added into sums.
 
-### 11.3. Nguồn bằng đích
+### 11.3. Source Equals Sink
 
-Phần lớn phát biểu max flow giả định `s≠t`. Nếu một hàm DFS trả ngay `limit` khi `u==t` và main liên tục gọi DFS với s==t, có thể tăng giả vô hạn.
+Most max-flow specifications assume `s≠t`. If DFS immediately returns `limit` when `u==t` and `main` keeps calling DFS with `s==t`, it could loop infinitely adding bogus flow.
 
-Vì vậy API mẫu **từ chối source==sink** bằng `IllegalArgumentException` thay vì cho phép một vòng lặp không hợp lệ. Nếu muốn quy ước kết quả 0 cho trường hợp này, cần xử lý sớm trước khi chạy thuật toán.
+Hence the sample API **rejects `source==sink`** with `IllegalArgumentException` rather than allowing an invalid loop. If a convention returning 0 is desired for this case, handle it early before running the algorithm.
 
-### 11.4. Gọi một lần trên cùng residual network
+### 11.4. Single Call on the Same Residual Network
 
-Một lần `maxFlow(s,t)` sẽ **thay đổi residual graph**. Hàm không phải pure function. Bản mẫu đánh dấu đối tượng đã giải để:
+One call to `maxFlow(s,t)` **mutates the residual graph**. It is not a pure function. The sample marks the object as solved to prevent:
 
-- Không vô tình gọi lại `maxFlow` trên residual đã thay đổi như thể graph gốc.
-- Không thêm cạnh sau khi đã giải rồi tiếp tục dùng chứng chỉ cut cũ.
-- Chỉ cho truy xuất **min-cut của đúng nguồn đã giải**.
+- Accidentally calling `maxFlow` again on an already-mutated residual graph as if it were original.
+- Adding edges after solving and still using an old cut certificate.
+- Querying **min-cut for a different source than the one solved**.
 
-Muốn giải bài toán khác, hãy tạo một đối tượng Dinic mới và nạp lại các cạnh gốc.
+To solve another instance, create a new `Dinic` object and reload the original edges.
 
 ---
 
-## 12. Java 17+ hoàn chỉnh: Dinic, blocking flow và min-cut
+## 12. Complete Java 17+: Dinic, Blocking Flow, and Min-Cut
 
-Tệp chạy độc lập: **`DinicLevelBlockingFlowDemo.java`**.
+Standalone runnable file: **`DinicLevelBlockingFlowDemo.java`**.
 
-Chương trình sử dụng `ArrayList` cho residual adjacency, `ArrayDeque` cho BFS, `int[] level` và `int[] ptr`, DFS chỉ theo cạnh tăng đúng một mức, lưu tổng luồng mỗi pha để đối chiếu **[16, 7]** trong ví dụ 6 đỉnh, rồi in **tập reachable từ s** và các cạnh gốc băng qua min-cut.
+The program uses `ArrayList` for residual adjacency, `ArrayDeque` for BFS, `int[] level` and `int[] ptr`, DFS traversing only single-level-advancing edges, records total flow per phase to verify **[16, 7]** on the 6-vertex example, and prints the **reachable set from s** and original edges crossing the min-cut.
 
 ```java
 import java.util.ArrayDeque;
@@ -1166,14 +1166,14 @@ public class DinicLevelBlockingFlowDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 17+**:
+Compile and run with **JDK 17+**:
 
 ```bash
 javac DinicLevelBlockingFlowDemo.java
 java DinicLevelBlockingFlowDemo
 ```
 
-**Đầu ra chuẩn chính xác** theo thứ tự cạnh đã khai báo và mã ở trên:
+**Exact expected output** for the declared edge order and code above:
 
 ```text
 Max flow: 23
@@ -1191,9 +1191,9 @@ Same source/sink rejected: true
 Empty graph query rejected: true
 ```
 
-### 12.1. Giải thích mã
+### 12.1. Code Walkthrough
 
-**Cặp Edge có liên kết hai chiều:** Một cạnh input u→v tạo hai đối tượng Edge; mỗi Edge giữ tham chiếu `reverse` tới đối tượng kia. Khi augment, cập nhật đồng thời:
+**Bidirectionally linked Edge pairs:** One input edge u→v creates two Edge objects; each holds a `reverse` reference to the other. During augmentation, update both simultaneously:
 
 ```java
 e.residual -= pushed;
@@ -1201,141 +1201,141 @@ e.reverse.residual =
         Math.addExact(e.reverse.residual, pushed);
 ```
 
-Cấu trúc này giữ đúng reverse cả khi `u==v`, khi có hai cạnh song song và khi có cạnh gốc hai hướng.
+This structure keeps reverse links accurate even when `u==v`, with parallel edges, and with bidirectional original edges.
 
-**BFS:** Duyệt chỉ cạnh `e.residual>0`, xây `level[]`. Nếu t không reachable, kết thúc toàn bộ.
+**BFS:** Traverses only edges with `e.residual>0`, building `level[]`. If t is unreachable, the entire algorithm ends.
 
-**DFS:** Chỉ đi qua cạnh `level[e.to]==level[u]+1` và residual dương. `ptr[]` nhớ vị trí cạnh đang thử; reset một lần trước blocking flow của pha.
+**DFS:** Traverses only edges with `level[e.to]==level[u]+1` and positive residual. `ptr[]` remembers the current candidate edge index; reset once before each phase's blocking flow.
 
-**Mỗi pha:** Lặp DFS cho tới khi trả 0. `phaseFlows` ghi tổng gửi trong pha ấy, phục vụ học thuật và đối chiếu với kết quả 16 rồi 7.
+**Per phase:** Loops DFS until it returns 0. `phaseFlows` records total sent in that phase for pedagogical verification against 16 then 7.
 
-**Min-cut:** Sau khi maxFlow kết thúc, chạy BFS trên residual từ **đúng nguồn s**. Những đỉnh còn reachable thuộc phía S; tính tổng dung lượng các **cạnh gốc từ S sang T** để được chứng chỉ min-cut. Không tính dung lượng hiện tại của các cạnh dư và không cộng những cạnh gốc hướng T→S.
+**Min-cut:** After `maxFlow` completes, runs BFS on the residual graph from the **exact solved source s**. Reachable vertices belong to S; sum original capacities of **original edges from S to T** to obtain the min-cut certificate. Do not sum current capacities of residual edges and do not add original edges oriented T→S.
 
-### 12.2. Vì sao không lưu current flow riêng cho từng cạnh?
+### 12.2. Why Not Store Current Flow Separately per Edge?
 
-Cặp residual thuận/ngược đã đủ để tiến hành augment và undo. Nếu muốn in luồng trên **từng cạnh gốc**, hãy lưu tham chiếu tới forward Edge của nó. Với cạnh gốc dung lượng c:
+The forward/reverse residual pair suffices for augmentation and undoing. To print flow on **each original edge**, keep a reference to its forward `Edge`. For an original edge of capacity c:
 
 \[
 f(e)=c-residualForward(e)
 =residualReverse(e).
 \]
 
-Các cạnh gốc song song cần tham chiếu riêng để không nhầm luồng của chúng. Trong bài mẫu, ta chỉ cần giá trị tổng và min-cut, nên không cần một mảng flow[] gốc riêng.
+Parallel original edges need separate references so their flows are not confused. In this sample, we only need total flow and min-cut, so a separate original `flow[]` array is unnecessary.
 
-### 12.3. Tại sao dùng long?
+### 12.3. Why Use `long`?
 
-Từng capacity có thể lớn hơn `Integer.MAX_VALUE`. Mã dùng `long` cho residual, bottleneck và total; `Math.addExact` báo lỗi khi tổng vượt miền. Không dùng giá trị âm để biểu thị “vô hạn” hay “cạnh không tồn tại” vì dung lượng yêu cầu không âm.
+Individual capacities can exceed `Integer.MAX_VALUE`. The code uses `long` for residuals, bottlenecks, and totals; `Math.addExact` throws on out-of-range totals. Do not use negative values to denote “infinity” or “nonexistent edge” because capacities are required to be nonnegative.
 
-### 12.4. Không thể sửa input sau khi giải rồi coi kết quả còn đúng
+### 12.4. Cannot Edit Input After Solving and Expect Valid Results
 
-Dinic thay đổi trạng thái residual. Bản mẫu chặn gọi lại `maxFlow` và chặn `addEdge` sau khi đã giải. Nếu cần giải một bài mới hoặc đổi dung lượng, tạo **đối tượng mới** từ dữ liệu cạnh gốc.
+Dinic mutates residual state. The sample blocks calling `maxFlow` again and blocks `addEdge` after solving. To solve a new problem or change capacities, construct a **new object** from the original edge data.
 
-### 12.5. Hạn chế với đường rất sâu
+### 12.5. Limitation on Very Deep Paths
 
-`sendFlow` dùng đệ quy. Độ sâu đệ quy là chiều dài một đường s→t trong đồ thị mức, có thể tới V−1. Với một đường dây rất lớn, JVM có thể ném `StackOverflowError`. Khi yêu cầu xử lý V cực lớn, thay bằng **DFS lặp với stack tường minh** và giữ cơ chế ptr, level, bottleneck, rollback đúng.
+`sendFlow` uses recursion. Recursion depth equals the length of an s→t path in the level graph, which can reach V−1. For a very long chain, the JVM can throw `StackOverflowError`. When very large V is required, switch to **iterative DFS with an explicit stack** while keeping `ptr`, `level`, bottleneck, and rollback intact.
 
 ---
 
-## 13. Từ max flow đến min cut
+## 13. From Max Flow to Min Cut
 
-Một **lát cắt s–t** là phân hoạch V thành S và T sao cho:
+An **s–t cut** partitions V into S and T such that:
 
 \[
 s\in S,\quad t\in T.
 \]
 
-**Dung lượng lát cắt** là tổng dung lượng gốc của những cạnh có hướng **từ S sang T**:
+**Cut capacity** is the sum of original capacities of edges directed **from S to T**:
 
 \[
 c(S,T)=\sum_{u\in S,v\in T}c(u,v).
 \]
 
-Cạnh có hướng **T→S không được cộng** vào capacity của lát cắt S→T, dù nó có thể ảnh hưởng đến các ràng buộc luồng bên trong mạng.
+Edges directed **T→S are not added** into the capacity of cut S→T, even though they affect internal flow constraints in the network.
 
-### 13.1. Bất đẳng thức flow ≤ cut
+### 13.1. Inequality flow ≤ cut
 
-Mọi đơn vị luồng ròng từ s sang t đều phải vượt qua lát cắt S→T. Do các cạnh đi xuôi cut có tổng khả năng tối đa là `c(S,T)`, với một luồng khả thi bất kỳ:
+Every unit of net flow from s to t must cross the S→T cut. Since edges crossing forward have total capacity at most `c(S,T)`, for any feasible flow:
 
 \[
 |f|\le c(S,T).
 \]
 
-Đây là **cận trên** đối với giá trị luồng cực đại.
+This is an **upper bound** on the maximum flow value.
 
-### 13.2. Chứng chỉ sau khi thuật toán kết thúc
+### 13.2. Post-Termination Certificate
 
-Khi không còn đường tăng, S là tập đỉnh reachable trong residual từ s. Mọi cạnh gốc S→T đều **bão hòa** (residual thuận 0), còn mọi cạnh gốc T→S không có luồng (vì nếu có sẽ xuất hiện residual ngược từ S sang T). Vì thế:
+When no augmenting path remains, S is the reachable set in the residual graph from s. All original S→T edges are **saturated** (forward residual 0), and all original T→S edges carry zero flow (otherwise a reverse residual from S to T would exist). Hence:
 
 \[
 |f|=c(S,T).
 \]
 
-Ta có đồng thời:
+We simultaneously have:
 
-- Một luồng **khả thi** giá trị F.
-- Một lát cắt có **dung lượng F**.
+- A **feasible** flow of value F.
+- A cut of **capacity F**.
 
-Hai đối tượng này xác nhận ngay tính tối ưu: không luồng nào lớn hơn F, vì sẽ vượt cận trên của cut.
+These two objects immediately certify optimality: no flow can exceed F, as it would surpass the cut's upper bound.
 
-### 13.3. Không phải mọi cut đều là min cut
+### 13.3. Not Every Cut Is a Min Cut
 
-Nếu chọn S bất kỳ chứa nguồn và không chứa đích, nó chỉ cho một **cận trên**; có thể lớn hơn max flow. Chọn **tập đỉnh reachable từ s trên residual cuối cùng** là cách đáng tin để trích xuất **một min-cut**.
+Picking an arbitrary S containing source and excluding sink gives only an **upper bound**, which may exceed max flow. Choosing the **set reachable from s in the final residual graph** is the reliable way to extract **a min-cut**.
 
-Khi có nhiều min-cut cùng dung lượng, tập S tìm được không nhất thiết là min-cut duy nhất. Giá trị **min-cut capacity** luôn bằng max flow, nhưng cách phân hoạch S/T có thể không duy nhất.
+When multiple min-cuts share the same capacity, the S found is not necessarily the unique min-cut. The **min-cut capacity** value always equals max flow, though the S/T partition need not be unique.
 
-### 13.4. Cut với cạnh dung lượng 0
+### 13.4. Cuts with Zero-Capacity Edges
 
-Một cạnh có dung lượng gốc 0 băng qua cut được tính với đóng góp 0. Việc nó có tồn tại trong input hay không không thay đổi capacity của cut, nhưng API vẫn có thể giữ cạnh 0 để bảo toàn cấu trúc input.
-
----
-
-## 14. Những trường hợp biên quan trọng
-
-### 14.1. Không có đường từ s tới t
-
-BFS đầu tiên trả `level[t]=-1`. Luồng cực đại là 0. Tập S reachable từ s (qua cạnh dư dương) có thể chứa nhiều đỉnh khác ngoài s, nhưng t không nằm trong S. Min-cut với capacity 0 là chứng chỉ đúng.
-
-### 14.2. Cạnh dung lượng 0
-
-Cạnh gốc có dung lượng 0 được chấp nhận trong input nhưng residual thuận ban đầu 0, vì vậy BFS/DFS không dùng nó. Không được nhầm “cạnh 0” với cạnh có **luồng 0 nhưng dung lượng dương**: trường hợp thứ hai vẫn có thể đẩy.
-
-### 14.3. Cạnh song song
-
-Mỗi cạnh có thể tạo một cặp residual riêng. Ví dụ `0→1` dung lượng 3 và 5, `1→2` dung lượng 7, max flow từ 0 tới 2 là **7**; không phải 8 vì cạnh 1→2 là bottleneck.
-
-### 14.4. Self-loop
-
-Cạnh `u→u` không giúp tạo đường s→t có tiến mức, bởi level[u] không thể bằng level[u]+1. Nó có thể nằm trong input nhưng không góp vào luồng cực đại. Cặp Edge tham chiếu nhau vẫn đúng khi self-loop xuất hiện.
-
-### 14.5. Cạnh gốc đối hướng
-
-Có `u→v` và `v→u` trong input không có nghĩa chúng là một cặp forward/reverse duy nhất. **Mỗi cạnh gốc phải có reverse riêng**, bởi hai dung lượng gốc độc lập và việc hủy luồng phải gắn đúng với cạnh đã được sử dụng trước đó.
-
-### 14.6. Source==sink
-
-Bài max flow chuẩn yêu cầu nguồn và đích khác nhau. Nếu không, hàm DFS có thể trả bottleneck “vô hạn” ngay lập tức dù không đi qua cạnh. Chọn quy ước báo lỗi hoặc giá trị 0, nhưng phải xử lý **trước** vòng lặp. Code mẫu báo lỗi.
-
-### 14.7. Mạng có nhiều thành phần
-
-Đồ thị không cần liên thông theo nghĩa vô hướng. Chỉ những đường dư từ s đến t mới liên quan đến augment. Các đỉnh cô lập hoặc thành phần tách biệt không ảnh hưởng max flow; chúng có thể nằm ở phía T của cut do không reachable từ s.
-
-### 14.8. Dung lượng âm
-
-Dung lượng `c<0` không phù hợp định nghĩa của bài toán chuẩn. Cần từ chối thay vì cố đưa vào BFS hoặc diễn giải nó như một chiều cạnh. Nếu bài có **chi phí âm** trên cạnh nhưng **dung lượng không âm**, đó là bài **min-cost flow**, không phải max-flow dung lượng âm.
-
-### 14.9. Dung lượng rất lớn
-
-Không dùng `int` cho tổng khi nhiều cạnh có dung lượng tới hàng tỷ. `long` an toàn hơn, nhưng vẫn có giới hạn. Tránh dùng phép trừ trong comparator hoặc cộng vào sentinel có thể tràn; mã mẫu dùng phép cộng kiểm tra tràn.
-
-### 14.10. Đồ thị thay đổi trong khi tính
-
-Nếu thêm/xóa cạnh hay đổi dung lượng khi Dinic đang chạy, các bất biến residual, level và blocking flow có thể không còn đúng. Đây là thuật toán cho **một mạng tĩnh tại thời điểm chạy**; muốn giải một mạng đã đổi, thường phải tạo lại hoặc áp dụng thuật toán incremental có chứng minh riêng.
+An edge with original capacity 0 crossing a cut counts with contribution 0. Whether it exists in the input or not does not change the cut capacity, though an API may keep 0-capacity edges to preserve input structure.
 
 ---
 
-## 15. Vì sao không thể bỏ reverse edge?
+## 14. Important Edge Cases
 
-Giả sử ban đầu có thể dùng hai nhánh:
+### 14.1. No Path from s to t
+
+The very first BFS returns `level[t]=-1`. Max flow is 0. Set S reachable from s (via positive residual edges) may contain several vertices besides s, yet t is not in S. A min-cut of capacity 0 is a valid certificate.
+
+### 14.2. Zero-Capacity Edges
+
+An original edge of capacity 0 is accepted in input, yet its initial forward residual is 0, so BFS/DFS never use it. Do not confuse a “0-capacity edge” with an edge having **0 flow yet positive capacity**: the latter can still carry push flow.
+
+### 14.3. Parallel Edges
+
+Each edge gets its own residual pair. For instance, `0→1` capacities 3 and 5, and `1→2` capacity 7 give max flow from 0 to 2 equal to **7**, not 8, because 1→2 is the bottleneck.
+
+### 14.4. Self-Loops
+
+An edge `u→u` cannot help form a level-advancing s→t path, since `level[u]` can never equal `level[u]+1`. It may appear in the input yet contributes nothing to max flow. Paired mutual Edge references still remain valid when self-loops appear.
+
+### 14.5. Opposing Original Edges
+
+Having both `u→v` and `v→u` in the input does not make them a single forward/reverse pair. **Each original edge must get its own reverse**, since the two original capacities are independent and undoing flow must affect only the edge actually used earlier.
+
+### 14.6. Source==Sink
+
+Standard max flow requires source and sink to be distinct. Otherwise, DFS could return an “infinite” bottleneck immediately without traversing any edge. Choose an error or 0 convention, but handle it **before** the loop. The sample code throws an error.
+
+### 14.7. Disconnected Components
+
+The graph need not be connected in an undirected sense. Only residual paths from s to t matter for augmentation. Isolated vertices or disconnected components do not affect max flow; they simply land on the T side of the cut as unreachable from s.
+
+### 14.8. Negative Capacities
+
+Capacity `c<0` does not fit the standard problem definition. Reject it rather than trying to pass it into BFS or reinterpreting edge direction. If a problem has **negative costs** on edges with **nonnegative capacities**, that is **min-cost flow**, not negative-capacity max-flow.
+
+### 14.9. Very Large Capacities
+
+Do not use `int` for totals when multiple edges have capacities in the billions. `long` is safer, yet still bounded. Avoid subtraction in comparators or adding into sentinels that can overflow; the sample code uses overflow-checked addition.
+
+### 14.10. Graph Mutated During Execution
+
+Adding/removing edges or editing capacities mid-Dinic breaks residual, level, and blocking-flow invariants. This algorithm targets **a static network at runtime**; to solve a modified network, typically reconstruct it or use an incremental algorithm with its own proof.
+
+---
+
+## 15. Why Can't Reverse Edges Be Omitted?
+
+Suppose two branches are initially available:
 
 ```text
 s -> a -> b -> t
@@ -1343,20 +1343,20 @@ s -> b
 a -> t
 ```
 
-Các cạnh thích hợp đều có dung lượng 1. Nếu trước đó đã gửi 1 đơn vị theo `s→a→b→t`, ta có thể muốn sửa thành hai đường:
+All relevant edges have capacity 1. If we first sent 1 unit along `s→a→b→t`, we might want to revise it into two paths:
 
 ```text
 s -> a -> t
 s -> b -> t
 ```
 
-Nhưng cạnh b→t trong đường thứ hai đã bị chiếm bởi đường cũ. Để sửa, dùng một đường tăng trong residual gồm bước **b→a** — cạnh ngược của a→b — để **hủy** lượng cũ trên a→b, sau đó tái phân bổ.
+However, edge b→t in the second path was already occupied by the old path. To fix it, use a residual augmenting path containing step **b→a** — the reverse of a→b — to **cancel** the old flow on a→b, then redistribute.
 
-Một graph dư chỉ giữ các cạnh thuận sẽ không thực hiện được thao tác hủy, dễ mắc kẹt ở luồng 1 dù tồn tại luồng 2.
+A residual graph keeping only forward edges cannot perform cancellation and easily gets stuck at flow 1 even though flow 2 exists.
 
-### 15.1. Điều gì làm ví dụ này hợp lệ?
+### 15.1. What Makes This Example Valid?
 
-Các cạnh gốc:
+Original edges:
 
 ```text
 s -> a (1)
@@ -1366,300 +1366,300 @@ a -> t (1)
 b -> t (1)
 ```
 
-Đường đầu `s→a→b→t` gửi 1, làm bão hòa s→a, a→b, b→t. Trong residual, có đường:
+The first path `s→a→b→t` sends 1, saturating s→a, a→b, b→t. In the residual graph, there is a path:
 
 ```text
 s -> b -> a -> t
 ```
 
-với cạnh b→a là **reverse** của a→b. Đẩy 1 qua đường này:
+where edge b→a is the **reverse** of a→b. Pushing 1 along this path:
 
-- Tăng luồng trên s→b và a→t.
-- Hủy luồng trên a→b.
-- Hai đường cuối cùng tương đương s→a→t và s→b→t, tổng luồng 2.
+- Increases flow on s→b and a→t.
+- Cancels flow on a→b.
+- The final two paths correspond to s→a→t and s→b→t, totaling 2.
 
-Cách gán mới vẫn thỏa bảo toàn và dung lượng.
+The new assignment still satisfies conservation and capacities.
 
-### 15.2. Vì sao Dinic không cần dùng ngay reverse trong pha đầu?
+### 15.2. Why Doesn't Dinic Immediately Use Reverse Edges in Phase 1?
 
-Trong Dinic, DFS chỉ đi cạnh tiến đúng mức. Reverse edge mới xuất hiện sau khi augment thường đi **lùi một mức** so với lớp hiện tại; nó không được dùng ngay trong cùng pha nếu không admissible. Pha sau BFS có thể phát hiện một đường khác mà reverse edge trở thành cạnh tiến mức mới.
+In Dinic, DFS only traverses edges advancing exactly one level. A new reverse edge appearing after an augmentation typically goes **backward one level** in the current layering; it cannot be used immediately in the same phase if inadmissible. In a later phase, BFS can uncover another path where that reverse edge becomes a newly level-advancing edge.
 
-Đừng xem reverse edge là “không dùng trong Dinic”; chúng là phần không thể thiếu của **đồ thị dư** và tính tối ưu.
+Do not view reverse edges as “unused in Dinic”; they are an indispensable part of the **residual graph** and optimality.
 
 ---
 
-## 16. So sánh Dinic với các thuật toán liên quan
+## 16. Comparing Dinic with Related Algorithms
 
-| Thuật toán | Cách chọn đường hoặc cải thiện | Cận tổng quát thường dùng |
+| Algorithm | Path Selection or Improvement | Common General Bound |
 | --- | --- | --- |
-| Ford–Fulkerson cơ bản | Bất kỳ đường tăng có dư | Phụ thuộc dữ liệu/lựa chọn đường; với dung lượng nguyên có cận theo giá trị flow |
-| Edmonds–Karp | BFS lấy **một** đường ngắn nhất mỗi lượt | `O(VE²)` |
-| **Dinic** | BFS mức, DFS đẩy **blocking flow** mỗi pha | **`O(V²E)`** |
-| Push–relabel | Đẩy luồng dư cục bộ và thay nhãn độ cao | Nhiều biến thể/cận khác nhau |
-| Hopcroft–Karp | Phân lớp và tăng theo pha trên ghép cặp hai phía | `O(E√V)` cho bài matching hai phía |
+| Basic Ford–Fulkerson | Any augmenting path with residual | Depends on data/path choice; flow-value bound for integer capacities |
+| Edmonds–Karp | BFS picks **one** shortest path per step | `O(VE²)` |
+| **Dinic** | Level BFS, DFS pushes **blocking flow** per phase | **`O(V²E)`** |
+| Push–relabel | Local residual pushes and height relabeling | Various variants/bounds |
+| Hopcroft–Karp | Leveling and phased augmentation on bipartite matching | `O(E√V)` for bipartite matching |
 
-### 16.1. Khi nào Dinic thường là lựa chọn tốt?
+### 16.1. When Is Dinic Typically a Good Choice?
 
-- Nhiều bài max flow trên graph vừa đến lớn với dung lượng nguyên `long`.
-- Mạng có cấu trúc phân lớp hoặc cần giải nhiều đường tăng cùng một pha.
-- Bài toán quy về max flow: ghép cặp, phân công công việc, chọn dự án có phụ thuộc, cắt mạng, phân chia tài nguyên.
-- Khi cần cả **max flow** lẫn một **min-cut** làm chứng chỉ.
+- Most max-flow problems on medium to large graphs with integer `long` capacities.
+- Networks with layered structure or needing many augmenting paths per phase.
+- Problems reducible to max flow: matching, task assignment, project selection with dependencies, network cuts, resource allocation.
+- When both **max flow** and a certifying **min-cut** are needed.
 
-### 16.2. Khi nào cần cân nhắc giải pháp khác?
+### 16.2. When to Consider Alternatives?
 
-- **Ghép cặp hai phía đơn thuần:** Hopcroft–Karp có cài đặt chuyên biệt và cận rất tốt.
-- **Luồng cực tiểu chi phí:** Dinic tối đa hóa lượng, không tối ưu hóa **chi phí** cho một giá trị luồng.
-- **Đồ thị cực lớn với đường sâu:** cần bản DFS lặp hoặc thư viện tối ưu để tránh StackOverflowError.
-- **Nhiều lần thay đổi dung lượng và truy vấn lại:** một cấu trúc incremental hoặc tái xây mạng có thể phù hợp hơn.
-- **Dung lượng thực hoặc tổng vượt 64 bit:** cần kiểu số và chứng minh ổn định phù hợp.
+- **Pure bipartite matching:** Hopcroft–Karp has a specialized implementation and very strong bound.
+- **Minimum-cost flow:** Dinic maximizes quantity, not optimizes **cost** for a given flow value.
+- **Huge graphs with deep paths:** need iterative DFS or an optimized library to avoid `StackOverflowError`.
+- **Frequent capacity updates and re-queries:** an incremental structure or rebuilding may be more suitable.
+- **Real-valued capacities or >64-bit totals:** require appropriate numeric types and stability proofs.
 
 ---
 
-## 17. Quy trình kiểm thử đáng tin
+## 17. Reliable Testing Process
 
-### 17.1. Kiểm thử mẫu bằng định lý min-cut
+### 17.1. Testing the Sample with the Min-Cut Theorem
 
-Với mạng sáu đỉnh:
+On the 6-vertex network:
 
-1. Chạy Dinic, thu `F=23`.
-2. Từ s trên residual cuối cùng, tìm S = `\{0,1,2,4\}`.
-3. Tính dung lượng các cạnh **gốc** từ S sang T: `12+7+4=23`.
-4. Kiểm tra `F==cutCapacity`.
-5. Kiểm tra sink không nằm trong S.
-6. Nếu lưu luồng từng cạnh, kiểm tra ràng buộc 0≤f≤c và bảo toàn tại đỉnh trung gian.
+1. Run Dinic, obtaining `F=23`.
+2. From s on the final residual graph, find S = `\{0,1,2,4\}`.
+3. Sum capacities of **original** edges from S to T: `12+7+4=23`.
+4. Verify `F==cutCapacity`.
+5. Verify sink is not in S.
+6. If per-edge flows are tracked, check 0≤f≤c and conservation at intermediate vertices.
 
-**Flow==cut** là một chứng chỉ mạnh khi flow khả thi và cut đúng hướng.
+**Flow==cut** is a strong certificate when the flow is feasible and the cut direction is right.
 
-### 17.2. Trường hợp cần thử
+### 17.2. Cases to Test
 
-| Mạng | Kỳ vọng |
+| Network | Expectation |
 | --- | --- |
-| Không có cạnh từ s tới t | Max flow 0 |
-| Chỉ một cạnh s→t dung lượng 5 | Max flow 5 |
-| Hai cạnh song song 3,5 từ s→t | Max flow 8 |
+| No path from s to t | Max flow 0 |
+| Single edge s→t capacity 5 | Max flow 5 |
+| Two parallel edges 3,5 from s→t | Max flow 8 |
 | `s→a(3),a→t(2)` | Max flow 2 |
 | `s→a(0),a→t(5)` | Max flow 0 |
-| Cạnh self-loop lớn cùng đường s→t nhỏ | Self-loop không làm tăng kết quả |
-| Cạnh gốc cả hai hướng u↔v | Không nhầm cặp reverse residual |
-| Mạng ví dụ 6 đỉnh | Max flow 23, min cut 23 |
-| Hai thành phần không có đường s→t | Max flow 0 |
-| Dung lượng rất lớn | Kết quả long chính xác hoặc lỗi overflow tường minh |
-| Nguồn bằng đích | Báo lỗi theo hợp đồng code |
-| Đỉnh ngoài `[0,V)` | Báo lỗi |
-| Dung lượng âm | Báo lỗi |
-| Đồ thị rỗng V=0 | Không có truy vấn nguồn/đích hợp lệ |
+| Large self-loop alongside small s→t path | Self-loop does not increase result |
+| Bidirectional original edges u↔v | Never conflate reverse residual pairs |
+| 6-vertex sample network | Max flow 23, min cut 23 |
+| Two components with no s→t path | Max flow 0 |
+| Very large capacities | Accurate `long` result or explicit overflow error |
+| Source equals sink | Error per code contract |
+| Vertex outside `[0,V)` | Error |
+| Negative capacity | Error |
+| Empty graph V=0 | No valid source/sink query |
 
-### 17.3. Oracle độc lập cho mạng nhỏ
+### 17.3. Independent Oracle for Small Networks
 
-Đối với graph nhỏ (V≤10), có thể tính **min-cut bằng vét cạn**:
+For small graphs (V≤10), compute **min-cut via brute force**:
 
-1. Giữ s trong S và t ngoài S.
-2. Duyệt mọi cách gán V−2 đỉnh còn lại vào S hoặc T (có `2^{V-2}` lựa chọn).
-3. Với mỗi lát cắt, cộng dung lượng **các cạnh gốc có hướng S→T**.
-4. Lấy capacity nhỏ nhất.
-5. Đối chiếu với giá trị max flow của Dinic.
+1. Keep s in S and t outside S.
+2. Iterate over all ways to assign the remaining V−2 vertices to S or T (`2^{V-2}` choices).
+3. For each cut, sum capacities of **original directed S→T edges**.
+4. Take the minimum capacity.
+5. Compare against Dinic's max flow value.
 
-Vì định lý max-flow/min-cut, oracle vét cạn trên các cut cho ra đúng max flow. Phương pháp này **khác cách tính của Dinic** và hữu ích để tìm lỗi BFS, DFS, reverse edge, xét hướng hoặc overflow trên nhiều mạng ngẫu nhiên nhỏ.
+By the max-flow/min-cut theorem, the brute-force cut oracle gives the exact max flow. This method **differs completely from Dinic's computation** and helps catch bugs in BFS, DFS, reverse edges, orientation, or overflow across many small random networks.
 
-### 17.4. Oracle theo luồng khả thi
+### 17.4. Feasible-Flow Oracle
 
-Với mạng rất nhỏ có dung lượng nguyên bé, có thể liệt kê phân bổ f(e) trên từng cạnh gốc trong `0..c(e)`, chỉ giữ những phân bổ bảo toàn tại mọi đỉnh trung gian và lấy giá trị lớn nhất. Cách này rất tốn, nhưng độc lập về mặt tư duy và giúp kiểm tra từng cập nhật residual.
+For very small networks with tiny integer capacities, you can enumerate allocations f(e) on each original edge in `0..c(e)`, retain only those conserving flow at all intermediate vertices, and take the maximum value. This is expensive, yet conceptually independent and checks every residual update.
 
-### 17.5. Kiểm thử ngẫu nhiên
+### 17.5. Random Testing
 
-Sinh mạng có:
+Generate networks with:
 
-- V từ 2 tới 8.
-- Dung lượng từ 0 tới 10.
-- Nhiều cạnh song song.
-- Một số self-loop.
-- Cạnh gốc hai hướng.
-- Cạnh tới/from nguồn/đích theo nhiều cấu trúc.
-- Đỉnh cô lập.
+- V from 2 to 8.
+- Capacities from 0 to 10.
+- Multiple parallel edges.
+- Some self-loops.
+- Bidirectional original edges.
+- Edges to/from source/sink in various patterns.
+- Isolated vertices.
 
-So `Dinic.maxFlow` với min-cut vét cạn và kiểm tra minCutSourceSide. Chỉ dùng số vừa phải để không khiến oracle tràn hoặc quá chậm.
-
----
-
-## 18. Các lỗi thường gặp
-
-1. **Chạy BFS trên cạnh gốc có c>0** thay vì cạnh có **residual hiện tại >0**.
-2. **Không tạo reverse edge** nên không thể hủy luồng đã phân bổ sai.
-3. **Tạo reverse edge nhưng cập nhật sai đối tượng**, làm residual cặp không nhất quán.
-4. **Nhầm một cạnh gốc đối hướng với reverse của cạnh khác**, nhất là khi input đã có cả u→v và v→u.
-5. **Không xử lý self-loop khi lưu revIndex**; dùng tham chiếu reverse trực tiếp có thể tránh lỗi này.
-6. **Dùng DFS qua cạnh bất kỳ còn dư**, không yêu cầu `level[to]=level[u]+1`.
-7. **Đi cạnh về mức thấp hơn** trong DFS pha, có thể phá cấu trúc blocking flow và phân tích độ phức tạp.
-8. **Không đặt lại ptr[] sau BFS mới**, khiến bỏ sót cạnh admissible của pha sau.
-9. **Đặt lại ptr[] sau mỗi đường tăng** trong cùng pha, gây quét cạnh lặp nhiều lần và mất tối ưu.
-10. **Chỉ gọi DFS một lần cho mỗi BFS**, chưa tạo blocking flow nhưng vẫn tuyên bố đã chặn mọi đường.
-11. **Tuyên bố blocking flow là max flow**, dù có thể còn đường dài hơn.
-12. **Nhầm bão hòa một cạnh ra khỏi nguồn với hoàn thành blocking flow**, trong khi vẫn còn nhiều đường.
-13. **Không kiểm tra residual>0**, dùng cả cạnh đã bão hòa trong BFS/DFS.
-14. **Cập nhật residual thuận mà quên cộng reverse**, làm mất khả năng hoàn tác.
-15. **Đẩy quá bottleneck** trên một đường, khiến residual âm.
-16. **Không loại source==sink**, khiến DFS trả limit ngay lập tức mà không đi qua cạnh.
-17. **Dùng int cho tổng flow lớn**, làm overflow.
-18. **Cộng vào long mà không kiểm soát miền số** khi tổng có thể vượt 64 bit.
-19. **Đếm cạnh gốc T→S vào min-cut capacity**, sai định nghĩa cut có hướng.
-20. **Tính min-cut từ BFS ở đầu pha trước** thay vì BFS trên residual **cuối cùng** sau khi dừng.
-21. **Coi mọi đỉnh không reachable là cạnh bị bão hòa**, dù đó là tính chất của cạnh **băng qua cut S→T**, không phải mọi cạnh trong T.
-22. **Giữ graph gốc nhưng quên update residual sau augment**, làm lặp đi lặp lại một đường.
-23. **Nhầm đường ngắn nhất theo số cạnh với đường có bottleneck lớn nhất**, hai mục tiêu khác nhau.
-24. **Quên đỉnh t không reachable**, cố DFS dù BFS đã báo không có đường.
-25. **Không phân biệt dung lượng 0 với không có cạnh**, dẫn tới xử lý sai input.
-26. **Đặt reverse cap bằng dung lượng gốc ngay từ đầu**, khiến tạo ra khả năng hủy luồng chưa tồn tại.
-27. **Tự biến graph có hướng thành vô hướng**, thay đổi lượng luồng có thể vận chuyển.
-28. **Không chứng minh bảo toàn luồng** khi triển khai nhiều augmentation.
-29. **Dùng DFS đệ quy trên mạng đường cực dài** mà không tính nguy cơ StackOverflowError.
-30. **Sử dụng min-cut không kiểm tra đúng nguồn đã giải**, dễ lấy sai phía S.
-31. **Gọi maxFlow nhiều lần trên cùng residual** rồi coi lần thứ hai là flow tổng từ đầu.
-32. **Áp cận O(E√V) của một mạng đơn vị cho mọi graph Dinic**, sai điều kiện.
-33. **Chỉ test mạng tuyến tính** nên không phát hiện lỗi cạnh ngược, nhiều đường song song, self-loop hoặc pha thứ hai.
-34. **Kết luận tối ưu chỉ vì không còn đường trong level graph của một pha**; phải BFS lại trên toàn residual.
-35. **Không kiểm tra luồng ròng vào/ra nguồn** nếu muốn audit dòng chảy trên từng cạnh gốc.
-36. **Tin một thứ tự đường tăng duy nhất là đặc tả thuật toán**, trong khi kết quả có thể khác thứ tự dù cùng maxflow.
+Compare `Dinic.maxFlow` against brute-force min-cut and verify `minCutSourceSide`. Use moderate numbers so the oracle neither overflows nor runs too slowly.
 
 ---
 
-## 19. Bài tập tự kiểm tra
+## 18. Common Mistakes
 
-### Bài 1 — Dung lượng và bảo toàn
-
-Một đỉnh trung gian v nhận 3 và 5 đơn vị từ hai cạnh vào. Nó có thể gửi tổng 9 đơn vị ra ngoài không? Vì sao?
-
-### Bài 2 — Bottleneck
-
-Đường `s→a→b→t` có dung lượng dư lần lượt `[7,4,9]`. Đẩy tối đa được bao nhiêu? Cạnh nào sẽ bão hòa sau khi đẩy mức tối đa?
-
-### Bài 3 — Reverse edge
-
-Cạnh gốc u→v dung lượng 8 đã gửi 5. Dung lượng dư thuận và ngược bằng bao nhiêu? Nếu hủy 2 đơn vị, chúng thay đổi ra sao?
-
-### Bài 4 — Level graph
-
-BFS từ s cho `level[u]=2`, `level[v]=3`. Cạnh dư u→v dung lượng 4 có admissible không? Nếu `level[v]=2` thì sao?
-
-### Bài 5 — Cạnh ngược trong level graph
-
-Vì sao cạnh dư mới được tạo theo chiều ngược của một cạnh từng dùng trong pha thường không admissible **ngay trong pha đó**?
-
-### Bài 6 — Blocking flow
-
-Một pha đã đẩy 10 đơn vị và làm mọi đường s→t trong level graph bị chặn. Có đủ cơ sở kết luận maxflow=10 chưa? Cần làm gì tiếp?
-
-### Bài 7 — Mạng mẫu sáu đỉnh
-
-Ở pha 1 của mạng mục 8, BFS cho dãy level nào? Hai đường tăng chính và giá trị đẩy là gì?
-
-### Bài 8 — Pha tiếp theo
-
-Trên mạng mẫu, vì sao pha 2 có đường `0→2→4→3→5`? Bottleneck bằng bao nhiêu và tổng flow cuối là bao nhiêu?
-
-### Bài 9 — Min-cut
-
-Sau khi Dinic dừng trên mạng mẫu, tập S reachable từ 0 là gì? Những cạnh gốc nào đi từ S sang T và tổng capacity là bao nhiêu?
-
-### Bài 10 — Định lý max-flow/min-cut
-
-Nếu có luồng khả thi giá trị 23 và một lát cắt capacity 23, giải thích tại sao luồng ấy cực đại và lát cắt ấy cực tiểu.
-
-### Bài 11 — Current arc
-
-Tại sao `ptr[u]` có thể được giữ giữa nhiều DFS trong cùng pha? Khi nào phải reset ptr và vì sao?
-
-### Bài 12 — Hai cạnh song song
-
-Có hai cạnh gốc s→a dung lượng 3 và 5, cùng cạnh a→t dung lượng 7. Max flow là bao nhiêu?
-
-### Bài 13 — Cạnh đối hướng
-
-Nếu input có cạnh gốc u→v dung lượng 4 và v→u dung lượng 6, chúng có được dùng chung một cặp Edge/reverse không? Giải thích.
-
-### Bài 14 — Dung lượng 0
-
-Mạng chỉ có một cạnh s→t dung lượng 0. BFS có tới t không? Max flow bằng bao nhiêu?
-
-### Bài 15 — Self-loop
-
-Một cạnh u→u dung lượng 100 có giúp tăng giá trị flow từ s tới t không? Trong level graph nó có thể thỏa `level[to]=level[u]+1` không?
-
-### Bài 16 — Thời gian
-
-Nêu cận tổng quát O(V²E) của Dinic từ số pha, chi phí blocking flow và BFS. Vì sao không lấy O(VE) làm cận tổng một cách máy móc?
-
-### Bài 17 — Đếm dung lượng cut
-
-Cho cut S,T. Có một cạnh gốc S→T dung lượng 5 và một cạnh gốc T→S dung lượng 8. Capacity của cut này tính hai cạnh như thế nào?
-
-### Bài 18 — Không có đường
-
-Nếu BFS ban đầu không thể tới sink dù có vài cạnh gần nguồn, kết quả max flow và min-cut capacity là gì?
-
-### Bài 19 — Kiểm thử độc lập
-
-Với V=6, mô tả thuật toán vét cạn tất cả cut s–t có thể kiểm tra giá trị Dinic. Có bao nhiêu lựa chọn gán các đỉnh khác s và t vào S/T?
-
-### Bài 20 — Khác với đường ngắn nhất
-
-Dinic tìm đường ngắn nhất theo số cạnh trong residual. Điều đó có nghĩa nó tối thiểu hóa tổng **trọng số chi phí** vận chuyển không? Nếu bài cần vừa lượng tối đa vừa chi phí thấp nhất thì cần gì?
-
-### Bài 21 — Java long
-
-Tại sao `Math.addExact` được dùng khi cộng totalFlow? Nó bảo đảm điều gì, và khi tổng vượt long thì API có thể xử lý ra sao?
-
-### Bài 22 — Mạng cần reverse
-
-Trên mạng có các cạnh `s→a`, `s→b`, `a→b`, `a→t`, `b→t` đều dung lượng 1, nếu đã đẩy trước `s→a→b→t` thì còn cách đạt flow 2 không? Chỉ ra đường dư dùng reverse.
-
-### Bài 23 — Đồ thị có hướng
-
-Tại sao không được tự thêm cạnh ngược với cùng dung lượng rồi gọi đó là residual reverse của cạnh gốc? Cách đúng để tạo reverse là gì?
-
-### Bài 24 — Phân biệt BFS các pha
-
-Điều gì chứng minh độ dài đường ngắn nhất s→t trong residual **tăng** khi chuyển từ pha Dinic đã blocking sang pha tiếp theo?
-
-### Bài 25 — Nguồn bằng đích
-
-Nếu s==t, vì sao một DFS có nhánh `if(u==t) return limit` không được đưa vào vòng lặp maxFlow thông thường mà không xử lý biên?
-
-### Đáp án gợi ý
-
-1. Không. Theo bảo toàn luồng, tổng ra bằng tổng vào =8, nếu v không phải nguồn hay đích.
-2. Bottleneck 4; cạnh a→b dung lượng dư 4 bị bão hòa.
-3. Sau gửi 5: dư thuận 3, dư ngược 5. Hủy 2: dư thuận 5, dư ngược 3.
-4. Admissible khi dư dương và v ở mức 3. Nếu v ở mức 2, cạnh không tăng đúng một mức, nên không admissible.
-5. Cạnh ngược của một cạnh tiến mức j→j+1 thường đi từ j+1 về j, không tăng mức của pha cũ.
-6. Chưa. Phải BFS lại trên toàn residual; có thể còn đường s→t dài hơn.
-7. Levels `[0,1,1,2,2,3]`. Đẩy 12 trên 0→1→3→5 và 4 trên 0→2→4→5; tổng pha 16.
-8. Sau pha 1, các cạnh dư trên đường 0→2→4→3→5 có bottleneck 7. Đẩy thêm 7, tổng 23.
-9. `S={0,1,2,4}`. Cạnh S→T: 1→3(12), 4→3(7), 4→5(4), capacity 23.
-10. Bất kỳ luồng nào đều ≤capacity của mọi cut. Luồng 23 và cut 23 khớp cận trên, nên cả hai tối ưu.
-11. Trong pha, cạnh không còn giúp đẩy theo level cố định có thể bỏ qua về sau; reset ptr sau BFS mới vì level và residual đã đổi.
-12. Max flow 7, bị giới hạn bởi a→t.
-13. Không. Mỗi cạnh gốc là một tài nguyên dung lượng riêng và phải tạo cặp residual thuận/ngược riêng; nếu gộp hai hướng sẽ nhầm luồng đã gửi với luồng được phép hủy.
-14. BFS không tới sink qua cạnh dư 0; max flow 0.
-15. Không. Self-loop luôn có cùng đỉnh đầu/cuối nên không thể có `level[u]=level[u]+1`.
-16. O(V) pha do độ dài đường tăng tăng; mỗi pha blocking flow O(VE), BFS O(V+E), tổng O(V²E).
-17. Chỉ cộng cạnh S→T dung lượng 5; cạnh T→S dung lượng 8 không thuộc capacity của cut S→T.
-18. Max flow 0; tập reachable tạo cut có capacity 0 vì không có cạnh dư dương S→T.
-19. Có `2^{V-2}=2^4=16` cut: giữ s∈S, t∈T, tự chọn phía cho bốn đỉnh còn lại; lấy capacity nhỏ nhất.
-20. Không. Độ dài BFS chỉ đếm số cạnh của đường tăng. Muốn tối ưu chi phí với luồng tối đa, dùng thuật toán **min-cost max-flow** phù hợp, không phải Dinic thuần.
-21. `Math.addExact` phát hiện tổng long overflow và ném `ArithmeticException`, tránh trả con số sai do tràn. Nếu yêu cầu tổng vượt 64 bit, cân nhắc BigInteger hoặc ràng buộc đầu vào.
-22. Có. Đường dư tiếp theo `s→b→a→t` dùng b→a là reverse của a→b; cuối cùng có thể phân bổ s→a→t và s→b→t, tổng 2.
-23. Cạnh gốc u→v dung lượng c sinh **forward residual c** và **reverse residual 0** ở chiều v→u, tăng reverse chỉ khi đã gửi luồng. Không tự thêm cạnh vật lý v→u dung lượng c.
-24. Blocking flow đã chặn mọi đường ngắn nhất trong level graph cũ; cạnh ngược mới xuất hiện đi lùi lớp, nên đường còn lại nếu có phải dài hơn.
-25. Nếu s==t, DFS trả limit mà không đi cạnh, khiến vòng tăng luồng có thể cộng “vô hạn” và lặp. API nên từ chối hoặc trả 0 trước khi chạy.
+1. **Running BFS on original edges with c>0** instead of edges with **current residual >0**.
+2. **Omitting reverse edges**, making it impossible to undo misallocated flow.
+3. **Creating reverse edges yet updating the wrong object**, leaving residual pairs inconsistent.
+4. **Confusing an opposing original edge with another edge's reverse**, especially when input contains both u→v and v→u.
+5. **Mishandling self-loops when storing `revIndex`**; direct reverse references help avoid this bug.
+6. **Running DFS over any edge with remaining capacity**, omitting `level[to]=level[u]+1`.
+7. **Traversing edges going down levels** during phase DFS, breaking blocking-flow structure and complexity analysis.
+8. **Failing to reset `ptr[]` after a new BFS**, missing admissible edges in the next phase.
+9. **Resetting `ptr[]` after every augmenting path** inside the same phase, causing repeated edge scans and losing the optimization.
+10. **Calling DFS only once per BFS**, failing to form a blocking flow while claiming all paths are blocked.
+11. **Claiming a blocking flow is max flow**, even though longer paths may still exist.
+12. **Confusing saturating one outgoing source edge with completing a blocking flow**, when other paths remain.
+13. **Failing to check `residual>0`**, using already-saturated edges in BFS/DFS.
+14. **Updating forward residual while forgetting to add to reverse**, losing undo capability.
+15. **Pushing beyond the bottleneck** on a path, turning residuals negative.
+16. **Failing to reject `source==sink`**, causing DFS to return `limit` immediately without traversing an edge.
+17. **Using `int` for large total flow**, causing overflow.
+18. **Adding into `long` without range control** when totals may exceed 64 bits.
+19. **Counting original T→S edges in min-cut capacity**, violating the directed cut definition.
+20. **Computing min-cut from an earlier phase's BFS** instead of BFS on the **final** residual graph after termination.
+21. **Assuming every unreachable edge is saturated**, when that property applies to **S→T cut-crossing** edges, not every edge inside T.
+22. **Keeping the original graph while forgetting to update residuals after augmentation**, looping on the same path repeatedly.
+23. **Confusing shortest path by edge count with largest-bottleneck path**, two distinct objectives.
+24. **Forgetting t is unreachable**, attempting DFS even after BFS reports no path.
+25. **Failing to distinguish capacity 0 from a missing edge**, misprocessing input.
+26. **Setting initial reverse capacity equal to original capacity**, fabricating ability to undo flow that does not exist yet.
+27. **Silently converting a directed graph to undirected**, altering transportable flow.
+28. **Failing to verify flow conservation** across multiple augmentations.
+29. **Using recursive DFS on graphs with extremely long paths** without accounting for `StackOverflowError`.
+30. **Querying min-cut without verifying it matches the solved source**, risking the wrong side S.
+31. **Calling `maxFlow` multiple times on the same residual graph** and treating the second call as total flow from scratch.
+32. **Applying the unit-network O(E√V) bound to all Dinic graphs**, violating assumptions.
+33. **Testing only linear/chain graphs**, missing bugs with reverse edges, parallel paths, self-loops, or second phases.
+34. **Concluding optimality merely because no path remains in one phase's level graph**; must rerun BFS on the full residual graph.
+35. **Not checking net flow entering/leaving the source** when auditing per-edge flows.
+36. **Treating one specific augmenting-path order as the algorithm spec**, whereas valid implementations may take different orders with the same max flow.
 
 ---
 
-## Ghi nhớ
+## 19. Self-Check Exercises
 
-**Dinic = BFS xây đồ thị mức + DFS đẩy luồng chặn + lặp các pha.** BFS chỉ qua cạnh dư **dương**, gán `level[s]=0`. DFS chỉ qua cạnh dư có `level[to]=level[from]+1`, dùng `ptr[]` để không quét lại vô ích trong cùng pha. Một pha kết thúc khi **không còn đường tăng trong đồ thị mức cố định**, nhưng phải **BFS lại** vì có thể còn đường dài hơn. Mọi lần đẩy đều cập nhật **cặp residual thuận/ngược**, cho phép thay đổi những phân bổ trước đó. Khi BFS cuối không tới t, tập đỉnh còn reachable từ s cho **min-cut**, và:
+### Exercise 1 — Capacity and Conservation
+
+An intermediate vertex v receives 3 and 5 units from two incoming edges. Can it send out a total of 9 units? Why?
+
+### Exercise 2 — Bottleneck
+
+Path `s→a→b→t` has residual capacities `[7,4,9]`. What is the maximum push? Which edge becomes saturated after pushing the maximum?
+
+### Exercise 3 — Reverse Edge
+
+Original edge u→v capacity 8 has sent 5. What are the forward and reverse residual capacities? If 2 units are canceled, how do they change?
+
+### Exercise 4 — Level Graph
+
+BFS from s gives `level[u]=2`, `level[v]=3`. Is residual edge u→v of capacity 4 admissible? What if `level[v]=2`?
+
+### Exercise 5 — Reverse Edge in Level Graph
+
+Why is a newly created reverse residual edge opposite to an edge used in the current phase usually inadmissible **within that same phase**?
+
+### Exercise 6 — Blocking Flow
+
+A phase pushed 10 units and blocked every s→t path in the level graph. Is there enough basis to conclude maxflow=10? What must be done next?
+
+### Exercise 7 — Six-Vertex Sample Network
+
+In Phase 1 of the network in Section 8, what `level` array does BFS produce? What are the two main augmenting paths and push values?
+
+### Exercise 8 — Next Phase
+
+On the sample network, why does Phase 2 have path `0→2→4→3→5`? What is its bottleneck and the final total flow?
+
+### Exercise 9 — Min-Cut
+
+After Dinic stops on the sample network, what is set S reachable from 0? Which original edges go from S to T and what is total capacity?
+
+### Exercise 10 — Max-Flow/Min-Cut Theorem
+
+Given a feasible flow of value 23 and a cut of capacity 23, explain why that flow is maximum and that cut is minimum.
+
+### Exercise 11 — Current Arc
+
+Why can `ptr[u]` be preserved across multiple DFS calls within the same phase? When must `ptr` be reset and why?
+
+### Exercise 12 — Two Parallel Edges
+
+There are two original edges s→a of capacities 3 and 5, plus edge a→t of capacity 7. What is max flow?
+
+### Exercise 13 — Opposing Edges
+
+If input has original edge u→v capacity 4 and v→u capacity 6, can they share a single Edge/reverse pair? Explain.
+
+### Exercise 14 — Zero Capacity
+
+A network has only one edge s→t of capacity 0. Does BFS reach t? What is max flow?
+
+### Exercise 15 — Self-Loop
+
+Does an edge u→u of capacity 100 help increase the flow value from s to t? Can it satisfy `level[to]=level[u]+1` in the level graph?
+
+### Exercise 16 — Time Complexity
+
+Derive Dinic's general `O(V²E)` bound from the number of phases, blocking-flow cost, and BFS. Why shouldn't O(VE) be assumed blindly as the general bound?
+
+### Exercise 17 — Counting Cut Capacity
+
+Given cut S,T. There is an original S→T edge of capacity 5 and an original T→S edge of capacity 8. How do these two edges enter the cut capacity?
+
+### Exercise 18 — No Path
+
+If the initial BFS cannot reach the sink despite a few edges near the source, what are the max flow and min-cut capacity?
+
+### Exercise 19 — Independent Testing
+
+For V=6, describe a brute-force algorithm over all s–t cuts that can verify Dinic's value. How many choices exist to assign vertices other than s and t to S/T?
+
+### Exercise 20 — Difference from Shortest Path
+
+Dinic finds shortest paths by edge count in the residual graph. Does that mean it minimizes total **transport cost**? If a problem requires both maximum flow and minimum cost, what is needed?
+
+### Exercise 21 — Java `long`
+
+Why is `Math.addExact` used when adding `totalFlow`? What does it guarantee, and how can an API handle totals exceeding `long`?
+
+### Exercise 22 — Network Needing Reverse
+
+On a network with edges `s→a`, `s→b`, `a→b`, `a→t`, `b→t` all capacity 1, if `s→a→b→t` was pushed first, can flow 2 still be reached? Show the residual path using a reverse edge.
+
+### Exercise 23 — Directed Graph
+
+Why must you not automatically add an opposite edge with the same capacity and call it the original edge's reverse residual? What is the right way to create reverse edges?
+
+### Exercise 24 — Distinguishing Phase BFS Runs
+
+What proves that the shortest s→t residual path length **increases** when moving from a Dinic phase that reached blocking flow to the next phase?
+
+### Exercise 25 — Source Equals Sink
+
+If s==t, why cannot a DFS with `if(u==t) return limit` be placed into the standard `maxFlow` loop without boundary handling?
+
+### Suggested Answers
+
+1. No. By flow conservation, total outflow must equal total inflow =8, if v is neither source nor sink.
+2. Bottleneck 4; edge a→b with residual capacity 4 becomes saturated.
+3. After sending 5: forward residual 3, reverse residual 5. After canceling 2: forward residual 5, reverse residual 3.
+4. Admissible when residual is positive and v is at level 3. If v is at level 2, the edge does not advance by one level, so it is not admissible.
+5. The reverse edge of an edge advancing from level j→j+1 typically goes from j+1 back to j, not advancing levels in the old phase.
+6. Not yet. Must rerun BFS on the full residual graph; longer s→t paths may still exist.
+7. Levels `[0,1,1,2,2,3]`. Push 12 on 0→1→3→5 and 4 on 0→2→4→5; phase total 16.
+8. After Phase 1, residual edges along 0→2→4→3→5 have bottleneck 7. Push 7 more, totaling 23.
+9. `S={0,1,2,4}`. S→T edges: 1→3(12), 4→3(7), 4→5(4), capacity 23.
+10. Any flow is ≤capacity of every cut. Flow 23 and cut 23 match the upper bound, so both are optimal.
+11. Within a phase, an edge that can no longer push under fixed levels can be skipped thereafter; reset `ptr` after a new BFS because levels and residuals changed.
+12. Max flow 7, limited by a→t.
+13. No. Each original edge is its own capacity resource and must get its own forward/reverse residual pair; merging both directions confuses sent flow with cancelable flow.
+14. BFS does not reach sink across a 0-residual edge; max flow 0.
+15. No. A self-loop always has equal tail and head, so `level[u]=level[u]+1` is impossible.
+16. O(V) phases since augmenting path length increases; each blocking-flow phase O(VE), BFS O(V+E), total O(V²E).
+17. Add only the S→T edge of capacity 5; the T→S edge of capacity 8 does not belong to cut S→T capacity.
+18. Max flow 0; reachable set yields a cut of capacity 0 since no positive residual edge crosses S→T.
+19. There are `2^{V-2}=2^4=16` cuts: keep s∈S, t∈T, freely choose sides for the four remaining vertices; take minimum capacity.
+20. No. BFS length counts only edges on the augmenting path. To optimize cost alongside maximum flow, use a proper **min-cost max-flow** algorithm, not pure Dinic.
+21. `Math.addExact` detects `long` sum overflow and throws `ArithmeticException`, avoiding silent wraparound. If totals exceed 64 bits, consider `BigInteger` or input bounds.
+22. Yes. Next residual path `s→b→a→t` uses b→a, the reverse of a→b; ultimately yields s→a→t and s→b→t, totaling 2.
+23. Original edge u→v of capacity c creates **forward residual c** and **reverse residual 0** in direction v→u, increasing reverse only as flow is sent. Never add a physical edge v→u of capacity c.
+24. Blocking flow saturated all shortest paths in the old level graph; newly created reverse edges step backward in levels, so any remaining path must be strictly longer.
+25. If s==t, DFS returns `limit` without traversing any edge, causing the augmentation loop to add “infinity” repeatedly. The API should reject or return 0 beforehand.
+
+---
+
+## Key Takeaways
+
+**Dinic = BFS building level graph + DFS pushing blocking flow + repeating phases.** BFS traverses only **positive** residual edges, setting `level[s]=0`. DFS traverses only residual edges with `level[to]=level[from]+1`, using `ptr[]` to avoid uselessly rescanning within the same phase. A phase ends when **no augmenting path remains in the fixed level graph**, yet **BFS must rerun** because longer paths may remain. Every push updates a **forward/reverse residual pair**, allowing earlier allocations to be revised. When the final BFS fails to reach t, the vertices still reachable from s give a **min-cut**, and:
 
 \[
-\boxed{\text{giá trị luồng cực đại}=\text{dung lượng lát cắt nhỏ nhất}.}
+\boxed{\text{maximum flow value}=\text{minimum cut capacity}.}
 \]
 
-Với graph tổng quát, cận thời gian quen thuộc là **`O(V^2E)`**, bộ nhớ lõi **`O(V+E)`**. Chương trình Java 17 minh họa dùng `long`, `ArrayDeque`, `ArrayList` và current-edge pointer để tìm max flow **23** cùng min-cut **23** trên mạng 6 đỉnh, đồng thời xử lý cạnh song song, self-loop, dung lượng 0, không có đường s→t và dữ liệu không hợp lệ.
+For general graphs, the standard time bound is **`O(V^2E)`**, with **`O(V+E)`** core memory. The illustrative Java 17 program uses `long`, `ArrayDeque`, `ArrayList`, and current-edge pointers to find max flow **23** and min-cut **23** on a 6-vertex network, while handling parallel edges, self-loops, zero capacities, disconnected s–t graphs, and invalid inputs.

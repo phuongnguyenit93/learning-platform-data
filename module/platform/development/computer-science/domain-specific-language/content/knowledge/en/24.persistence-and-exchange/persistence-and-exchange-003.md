@@ -1,12 +1,12 @@
-# Giải tuần tự hóa
+# Deserialization
 
-## Giải tuần tự hóa trong DSL là gì?
+## What is deserialization in a DSL?
 
-Trong một hệ thống sử dụng ngôn ngữ chuyên miền (domain-specific language, DSL), dữ liệu và mô hình thường được lưu thành tệp hoặc trao đổi giữa các thành phần. Khi dữ liệu được ghi ra JSON, XML, YAML, binary format hoặc một định dạng riêng, hệ thống cần một cơ chế để đọc biểu diễn đó và dựng lại cấu trúc dữ liệu có thể sử dụng trong chương trình.
+In a system using a domain-specific language (DSL), data and models are often saved as files or exchanged between components. When data is written to JSON, XML, YAML, a binary format, or a custom format, the system needs a mechanism to read that representation and rebuild a usable data structure in the program.
 
-Quá trình này được gọi là **giải tuần tự hóa (deserialization)**. Nó chuyển dữ liệu đã được tuần tự hóa thành object, model, AST, cấu trúc cấu hình hoặc một biểu diễn miền có kiểu.
+This process is called **deserialization**. It transforms serialized data into an object, model, AST, configuration structure, or typed domain representation.
 
-Ví dụ, một rule có thể được lưu dưới dạng JSON:
+For example, a rule can be stored as JSON:
 
 ~~~json
 {
@@ -24,9 +24,9 @@ Ví dụ, một rule có thể được lưu dưới dạng JSON:
 }
 ~~~
 
-Khi nạp tệp, hệ thống đọc JSON, xác định cấu trúc, kiểm tra schema, dựng các đối tượng Rule, Condition, PropertyReference và Action, rồi xác thực các tham chiếu và quy tắc miền. Kết quả có thể được đưa vào compiler, rule engine hoặc giao diện chỉnh sửa.
+When loading the file, the system reads the JSON, identifies the structure, checks the schema, constructs the `Rule`, `Condition`, `PropertyReference`, and `Action` objects, and then validates references and domain rules. The result can be fed into a compiler, rule engine, or editing interface.
 
-Giải tuần tự hóa thường được xem là chiều ngược của tuần tự hóa (serialization):
+Deserialization is commonly viewed as the inverse of serialization:
 
 ~~~text
 In-memory model
@@ -40,25 +40,25 @@ Stored / exchanged representation
 Reconstructed model
 ~~~
 
-Hai chiều này có liên quan nhưng không nhất thiết là phép đảo hoàn hảo. Định dạng lưu trữ có thể bỏ comment, thông tin runtime hoặc chi tiết nội bộ. Ngược lại, quá trình nạp có thể bổ sung giá trị mặc định, resolve reference, migrate schema hoặc chuẩn hóa dữ liệu.
+These two directions are related, yet not necessarily perfect inverses. A storage format may drop comments, runtime info, or internal details. Conversely, loading may supply default values, resolve references, migrate schemas, or normalize data.
 
-Trong phạm vi lưu trữ và trao đổi của DSL, giải tuần tự hóa có vai trò quan trọng vì nó quyết định dữ liệu bên ngoài được đưa vào mô hình nội bộ như thế nào, được kiểm tra ra sao và có thể được sử dụng an toàn đến mức nào.
+Within DSL persistence and exchange, deserialization plays a critical role because it governs how external data is brought into the internal model, how it is checked, and how safely it can be used.
 
-## Phân biệt giải tuần tự hóa, parsing và khôi phục mô hình
+## Distinguishing deserialization, parsing, and model loading
 
-Các thuật ngữ parsing, deserialization và model loading đôi khi được dùng thay thế nhau, nhưng chúng mô tả các công việc khác nhau.
+The terms parsing, deserialization, and model loading are sometimes used interchangeably, yet they describe different tasks.
 
-| Khái niệm | Đầu vào | Kết quả chính |
+| Concept | Input | Main output |
 |---|---|---|
-| Decoding | Byte sequence | Ký tự hoặc giá trị primitive |
-| Parsing | Văn bản hoặc token | Cấu trúc cú pháp theo grammar |
-| Deserialization | Biểu diễn đã lưu | Object hoặc model có kiểu |
-| Validation | Model hoặc dữ liệu | Kết luận hợp lệ và diagnostics |
-| Name/reference resolution | Model có tham chiếu | Liên kết đến phần tử được định danh |
-| Migration | Model phiên bản cũ | Model theo schema mới |
-| Runtime initialization | Model đã chuẩn bị | Trạng thái có thể thực thi |
+| Decoding | Byte sequence | Characters or primitive values |
+| Parsing | Text or tokens | Syntactic structure per grammar |
+| Deserialization | Stored representation | Typed object or model |
+| Validation | Model or data | Validity conclusion and diagnostics |
+| Name/reference resolution | Model with references | Links to identified elements |
+| Migration | Old-version model | Model conforming to new schema |
+| Runtime initialization | Prepared model | Executable state |
 
-Ví dụ, parser của DSL có thể nhận văn bản:
+For example, a DSL parser can accept text:
 
 ~~~text
 RULE "Free shipping"
@@ -66,9 +66,9 @@ WHEN order.total >= 500000
 THEN shipment.fee = 0
 ~~~
 
-và tạo AST. Trong khi đó, deserializer JSON có thể nhận object đã lưu và tạo một RuleModel trực tiếp. Hai đường đi có thể cùng tạo ra một mô hình miền chuẩn, nhưng cách xử lý cú pháp và metadata khác nhau.
+and build an AST. Meanwhile, a JSON deserializer can receive a stored object and construct a `RuleModel` directly. Both paths can yield a canonical domain model, yet how syntax and metadata are handled differs.
 
-Một pipeline nạp dữ liệu có thể gồm nhiều bước:
+A data loading pipeline can consist of multiple steps:
 
 ~~~text
 Bytes
@@ -98,55 +98,55 @@ Domain validation
 Loaded DSL model
 ~~~
 
-Trong một số framework, parsing và deserialization được thực hiện trong một API duy nhất. Dù vậy, về mặt thiết kế vẫn nên hiểu các trách nhiệm riêng để phân loại lỗi và kiểm soát dữ liệu.
+In some frameworks, parsing and deserialization are performed in a single API. Even so, from a design standpoint it is wise to understand their separate responsibilities in order to classify errors and control data.
 
-### Deserialization không đồng nghĩa với validation
+### Deserialization does not equal validation
 
-Một JSON document có thể parse thành công nhưng không hợp lệ theo schema. Ví dụ, trường name có thể bị thiếu hoặc trường condition có thể chứa một kiểu dữ liệu không được hỗ trợ.
+A JSON document can parse successfully yet be invalid according to the schema. For instance, the `name` field may be missing or the `condition` field may contain an unsupported data type.
 
-Một model có thể conform với schema cấu trúc nhưng vẫn vi phạm quy tắc miền. Ví dụ, một rule có đầy đủ trường nhưng tham chiếu đến thuộc tính không tồn tại trong domain schema.
+A model can conform to the structural schema yet still violate domain rules. For example, a rule may have all fields present yet reference a property that does not exist in the domain schema.
 
-Vì vậy, nên phân biệt ít nhất ba kết quả:
+Therefore, at least three outcomes should be distinguished:
 
-- Dữ liệu có cú pháp hợp lệ theo định dạng lưu trữ.
-- Dữ liệu có cấu trúc và kiểu phù hợp với schema.
-- Mô hình có ý nghĩa hợp lệ trong miền DSL.
+- Data is syntactically valid per the storage format.
+- Data conforms in structure and types to the schema.
+- The model is semantically valid in the DSL domain.
 
-Một hệ thống có thể kết hợp các bước này, nhưng không nên xem việc parse thành công là bằng chứng dữ liệu đã sẵn sàng để thực thi.
+A system may combine these steps, but should not treat successful parsing as proof that data is ready for execution.
 
-## Các giai đoạn của pipeline giải tuần tự hóa
+## Stages of a deserialization pipeline
 
-Một pipeline rõ ràng giúp kiểm soát dữ liệu từ nguồn ngoài đến mô hình nội bộ.
+A clear pipeline helps control data from external sources to internal models.
 
-### 1. Tiếp nhận dữ liệu
+### 1. Receiving data
 
-Nguồn có thể là tệp cục bộ, HTTP response, message queue, database column, cache, object storage hoặc một API plugin.
+The source may be a local file, HTTP response, message queue, database column, cache, object storage, or a plugin API.
 
-Ở bước này cần xác định:
+At this step, determine:
 
-- Nguồn dữ liệu và định danh tài nguyên.
-- Kích thước và giới hạn đọc.
-- Encoding hoặc content type.
-- Định dạng dự kiến.
-- Phiên bản schema nếu có.
-- Ngữ cảnh tenant, module hoặc project.
-- Quyền truy cập đối với tài nguyên.
+- Data source and resource identifier.
+- Size and read limits.
+- Encoding or content type.
+- Expected format.
+- Schema version if available.
+- Tenant, module, or project context.
+- Access permissions for the resource.
 
-Không nên giả định phần mở rộng tệp luôn xác định đúng định dạng. Một tệp có tên rules.json vẫn có thể chứa XML hoặc nội dung không hợp lệ. Content type, magic bytes hoặc cấu hình hợp đồng có thể được dùng để xác định format.
+Never assume a file extension always determines the format accurately. A file named `rules.json` may still contain XML or invalid content. Content type, magic bytes, or contract configuration can be used to determine the format.
 
-### 2. Giải mã byte thành ký tự
+### 2. Decoding bytes into characters
 
-Nếu dữ liệu là văn bản, byte sequence cần được giải mã theo encoding. UTF-8 thường được dùng cho dữ liệu trao đổi, nhưng hệ thống cần xử lý rõ trường hợp BOM, encoding không hợp lệ và ký tự không thể biểu diễn.
+If the data is text, the byte sequence must be decoded according to the encoding. UTF-8 is commonly used for interchange data, yet the system must explicitly handle BOMs, invalid encodings, and unrepresentable characters.
 
-Lỗi decoding khác với lỗi cú pháp JSON hoặc DSL. Ví dụ, byte sequence không hợp lệ theo UTF-8 phải được báo là lỗi encoding thay vì lỗi thiếu dấu ngoặc JSON.
+Decoding errors differ from JSON or DSL syntax errors. For instance, an invalid UTF-8 byte sequence must be reported as an encoding error rather than a missing JSON bracket error.
 
-Nếu dữ liệu là binary format, bước này có thể được thay bằng việc đọc header, version và primitive value theo định dạng tương ứng.
+If the data is in a binary format, this step can be replaced by reading headers, versions, and primitive values according to the corresponding format.
 
-### 3. Parse định dạng lưu trữ
+### 3. Parsing the storage format
 
-Parser của JSON, XML, YAML, CBOR hoặc định dạng riêng tạo ra cấu trúc dữ liệu thô. Ở bước này, hệ thống kiểm tra cú pháp định dạng: dấu ngoặc, dấu phân cách, escape, tag, length field hoặc cấu trúc binary.
+A parser for JSON, XML, YAML, CBOR, or a custom format produces a raw data structure. At this step, the system checks format syntax: brackets, delimiters, escapes, tags, length fields, or binary structure.
 
-Ví dụ JSON hợp lệ:
+Valid JSON example:
 
 ~~~json
 {
@@ -155,7 +155,7 @@ Ví dụ JSON hợp lệ:
 }
 ~~~
 
-Ví dụ JSON sai:
+Invalid JSON example:
 
 ~~~json
 {
@@ -164,27 +164,27 @@ Ví dụ JSON sai:
 }
 ~~~
 
-Nếu định dạng không cho phép trailing comma, document thứ hai phải bị từ chối ở bước parse. Nó chưa đến bước kiểm tra kiểu của Rule.
+If the format forbids trailing commas, the second document must be rejected at the parsing step. It never reaches type checking for `Rule`.
 
-### 4. Kiểm tra schema và version
+### 4. Schema and version checking
 
-Sau khi có cấu trúc thô, hệ thống xác định document tuân theo schema nào. Schema quy định trường bắt buộc, kiểu dữ liệu, giá trị enum, cấu trúc lồng, bội số và các giới hạn.
+After obtaining the raw structure, the system determines which schema the document follows. The schema specifies required fields, data types, enum values, nested structures, multiplicities, and bounds.
 
-Ví dụ schema có thể yêu cầu:
+For example, a schema may require:
 
-- name là chuỗi không rỗng.
-- enabled là boolean.
-- condition là một expression object.
-- actions là danh sách action.
-- version là phiên bản schema được hỗ trợ.
+- `name` is a non-empty string.
+- `enabled` is a Boolean.
+- `condition` is an expression object.
+- `actions` is a list of actions.
+- `version` is a supported schema version.
 
-Version quyết định cách diễn giải trường và quy tắc tương thích. Không nên deserialize document của một phiên bản chưa được hỗ trợ bằng cách đoán cấu trúc.
+The version dictates how fields are interpreted and compatibility rules. Do not deserialize a document of an unsupported version by guessing its structure.
 
-### 5. Chuyển thành kiểu dữ liệu nội bộ
+### 5. Converting to internal data types
 
-Deserializer ánh xạ dữ liệu thô sang class, record, struct hoặc model element có kiểu.
+The deserializer maps raw data to typed classes, records, structs, or model elements.
 
-Ví dụ:
+Example:
 
 ~~~text
 Raw object
@@ -202,50 +202,50 @@ Rule
   actions: List<Action>
 ~~~
 
-Ở bước này, cần quy định cách xử lý trường thiếu, null, giá trị mặc định, enum, số và kiểu con.
+At this step, specify how missing fields, nulls, default values, enums, numbers, and subtypes are handled.
 
-### 6. Dựng quan hệ và resolve reference
+### 6. Building relationships and resolving references
 
-Một số model chứa ID tham chiếu đến phần tử khác. Deserializer có thể tạo object trước, sau đó resolve reference khi toàn bộ phần tử đã được nạp.
+Some models contain IDs referencing other elements. The deserializer can create objects first and then resolve references once all elements have been loaded.
 
-Ví dụ một rule tham chiếu đến function có ID function-42. Deserializer cần tìm function tương ứng trong registry hoặc module context. Nếu không tồn tại, model có thể được đánh dấu unresolved hoặc phát lỗi theo chính sách.
+For example, a rule references a function with ID `function-42`. The deserializer must locate the corresponding function in a registry or module context. If it does not exist, the model can be marked unresolved or emit an error per policy.
 
-### 7. Validation miền và khởi tạo
+### 7. Domain validation and initialization
 
-Sau khi object graph được dựng, hệ thống kiểm tra invariant miền: kiểu tương thích, giới hạn giá trị, quan hệ hợp lệ, quyền và các điều kiện nghiệp vụ. Nếu cần, runtime có thể khởi tạo cache, index hoặc liên kết đến service.
+Once the object graph is constructed, the system checks domain invariants: type compatibility, value bounds, valid relationships, permissions, and business conditions. If needed, the runtime can initialize caches, indexes, or service bindings.
 
-Chỉ sau những bước bắt buộc này, model mới nên được đưa vào execution engine hoặc được công bố như một cấu hình đã nạp.
+Only after these mandatory steps should the model be passed to the execution engine or published as a loaded configuration.
 
-## Các dạng dữ liệu và định dạng trao đổi
+## Data forms and interchange formats
 
-DSL có thể dùng nhiều định dạng tùy nhu cầu đọc, hiệu năng, khả năng tương thích và kích thước dữ liệu.
+A DSL can use multiple formats depending on readability, performance, compatibility, and data size needs.
 
 ### JSON
 
-JSON phổ biến trong REST API, cấu hình, artifact và trao đổi giữa các ngôn ngữ lập trình. Nó có object, array, string, number, boolean và null.
+JSON is common in REST APIs, configuration, artifacts, and cross-language interchange. It has objects, arrays, strings, numbers, Booleans, and null.
 
-Ưu điểm:
+Advantages:
 
-- Dễ đọc và dễ debug.
-- Được hỗ trợ rộng rãi.
-- Tích hợp tốt với web API.
-- Có nhiều công cụ schema và validation.
+- Easy to read and debug.
+- Broadly supported.
+- Integrates well with web APIs.
+- Rich schema and validation tooling.
 
-Hạn chế:
+Limitations:
 
-- Không có kiểu date, decimal, binary hoặc reference riêng trong lõi định dạng.
-- Number có thể mất precision khi được đọc bằng kiểu floating-point.
-- Comment không thuộc JSON chuẩn.
-- Object không cam kết thứ tự key có ý nghĩa.
-- Kiểu polymorphic cần được mô tả bằng discriminator hoặc schema.
+- No built-in date, decimal, binary, or reference types in the core format.
+- Numbers can lose precision when read as floating-point types.
+- Comments are not part of standard JSON.
+- Objects do not guarantee meaningful key order.
+- Polymorphic types must be described via discriminators or schemas.
 
-Với DSL, JSON phù hợp cho cấu hình và API nhưng cần quy ước rõ cho Decimal, timestamp, enum, unit và ID.
+For a DSL, JSON works well for configuration and APIs, yet requires clear conventions for `Decimal`, timestamps, enums, units, and IDs.
 
 ### YAML
 
-YAML thường được dùng cho cấu hình vì hỗ trợ cấu trúc phân cấp và cú pháp tương đối dễ đọc.
+YAML is commonly used for configuration because it supports hierarchical structures and a relatively readable syntax.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 name: Free shipping
@@ -259,15 +259,15 @@ condition:
     unit: VND
 ~~~
 
-YAML có nhiều quy tắc về scalar, implicit typing, anchor, alias và tag. Một số chuỗi như ngày tháng hoặc giá trị có hình dạng đặc biệt có thể được parser diễn giải theo kiểu không như mong đợi.
+YAML has many rules regarding scalars, implicit typing, anchors, aliases, and tags. Certain strings such as dates or specially shaped values can be interpreted by parsers as unexpected types.
 
-Nếu DSL dùng YAML làm định dạng lưu trữ, nên quy định schema và parser profile được hỗ trợ, tránh phụ thuộc vào các extension khác nhau giữa thư viện.
+If a DSL uses YAML as a storage format, specify the supported schema and parser profile, avoiding reliance on extensions that differ across libraries.
 
 ### XML
 
-XML có cấu trúc element, attribute, namespace và text node. Nó hữu ích khi cần schema mạnh, namespace hoặc tích hợp với hệ thống enterprise.
+XML features elements, attributes, namespaces, and text nodes. It is useful when strong schemas, namespaces, or enterprise system integration are required.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <rule name="Free shipping">
@@ -278,54 +278,54 @@ Ví dụ:
 </rule>
 ~~~
 
-XML có thể dùng XSD để kiểm tra cấu trúc. Tuy nhiên, cần cấu hình parser an toàn, đặc biệt với external entity, DTD và resource resolution.
+XML can use XSD to check structure. However, the parser must be configured securely, especially regarding external entities, DTDs, and resource resolution.
 
-### Binary format
+### Binary formats
 
-Các định dạng như Protocol Buffers, Avro, MessagePack hoặc CBOR có thể giảm kích thước và tăng hiệu quả trao đổi. Một số định dạng có schema hoặc hỗ trợ versioning tốt.
+Formats such as Protocol Buffers, Avro, MessagePack, or CBOR can reduce size and increase exchange efficiency. Some formats include schemas or strong versioning support.
 
-Ưu điểm thường gặp:
+Common advantages:
 
-- Kích thước nhỏ hơn văn bản.
-- Parse hiệu quả.
-- Có thể hỗ trợ schema evolution.
-- Phù hợp message throughput cao.
+- Smaller size than text.
+- Efficient parsing.
+- Can support schema evolution.
+- Suited for high-throughput messages.
 
-Hạn chế:
+Limitations:
 
-- Khó đọc trực tiếp.
-- Cần công cụ debug hoặc dạng text representation.
-- Tương thích phụ thuộc schema và quy tắc field number.
-- Một số định dạng không tự mang đầy đủ schema.
+- Hard to inspect directly.
+- Needs debugging tools or a text representation.
+- Compatibility depends on schemas and field numbering rules.
+- Some formats do not self-carry full schemas.
 
-Lựa chọn binary format không loại bỏ nhu cầu validation. Dữ liệu binary vẫn có thể chứa enum không hợp lệ, field thiếu, length sai hoặc reference không tồn tại.
+Choosing a binary format does not eliminate the need for validation. Binary data can still contain invalid enums, missing fields, wrong lengths, or nonexistent references.
 
-### Định dạng DSL riêng
+### Custom DSL formats
 
-Một DSL có thể lưu AST hoặc model bằng định dạng riêng. Ví dụ, artifact biên dịch có thể chứa magic header, version, symbol table, instruction data và source map.
+A DSL can store ASTs or models using a custom format. For instance, a compiled artifact may contain a magic header, version, symbol table, instruction data, and source map.
 
-Khi thiết kế format riêng, cần đặc tả:
+When designing a custom format, specify:
 
-- Header và magic bytes.
-- Version và flags.
-- Encoding và byte order.
-- Cấu trúc section.
-- Length và offset.
-- Checksum hoặc integrity metadata nếu cần.
-- Quy tắc tương thích.
-- Xử lý field hoặc section chưa biết.
+- Header and magic bytes.
+- Version and flags.
+- Encoding and byte order.
+- Section layout.
+- Lengths and offsets.
+- Checksums or integrity metadata if needed.
+- Compatibility rules.
+- Handling of unknown fields or sections.
 
-Format riêng cho phép kiểm soát hiệu năng và semantics, nhưng tạo trách nhiệm bảo trì parser, migration và công cụ inspect.
+A custom format grants control over performance and semantics, yet creates the responsibility of maintaining parsers, migrations, and inspection tools.
 
-## Ánh xạ dữ liệu lưu trữ sang kiểu của DSL
+## Mapping stored data to DSL types
 
-Một phần quan trọng của deserialization là chuyển primitive value trong format sang kiểu dữ liệu có ý nghĩa của DSL.
+A crucial part of deserialization is converting primitive values in the format into meaningful DSL data types.
 
-### String và identifier
+### Strings and identifiers
 
-Một chuỗi trong JSON có thể là tên hiển thị, identifier, qualified name, path, symbol ID hoặc literal văn bản. Không nên coi mọi chuỗi là cùng một kiểu.
+A string in JSON may be a display name, identifier, qualified name, path, symbol ID, or text literal. Not every string should be treated as the same type.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -335,35 +335,35 @@ Ví dụ:
 }
 ~~~
 
-Ba trường đều là string ở JSON nhưng có thể được ánh xạ thành RuleName, SymbolId và PropertyPath riêng. Kiểu miền giúp tránh truyền nhầm giá trị.
+All three fields are strings in JSON, yet can be mapped to distinct `RuleName`, `SymbolId`, and `PropertyPath` types. Domain types prevent passing the wrong value accidentally.
 
-### Number và precision
+### Numbers and precision
 
-JSON number không phân biệt integer, decimal hay floating-point theo một kiểu máy cụ thể. Deserializer cần biết trường đích yêu cầu kiểu nào.
+JSON numbers do not distinguish integers, decimals, or floating-point values of a specific machine type. The deserializer must know which type the target field requires.
 
-Các lựa chọn:
+Options:
 
-- Integer với phạm vi xác định.
-- Int64 hoặc BigInteger.
-- Decimal với precision và scale.
-- Rational khi cần phân số chính xác.
-- Floating-point khi semantics chấp nhận sai số.
+- Integer with a defined range.
+- `Int64` or `BigInteger`.
+- `Decimal` with precision and scale.
+- `Rational` when exact fractions are needed.
+- Floating-point when semantics tolerate rounding errors.
 
-Ví dụ số tiền 123456789012345.67 không nên đi qua một kiểu binary floating-point nếu yêu cầu tài chính cần giữ chính xác từng chữ số. Deserializer nên đọc trực tiếp từ biểu diễn số sang Decimal hoặc dạng số nguyên theo đơn vị nhỏ nhất.
+For example, a monetary amount like `123456789012345.67` should not pass through a binary floating-point type if financial requirements demand preserving every digit accurately. The deserializer should read directly from the numeric representation into `Decimal` or an integer in the smallest currency unit.
 
-Cũng cần xử lý overflow, exponent, số âm, giá trị không hữu hạn và scale vượt giới hạn. JSON chuẩn không biểu diễn NaN và Infinity; một số thư viện có extension riêng, vì vậy cần thống nhất policy.
+Overflow, exponents, negative numbers, non-finite values, and out-of-bounds scale must also be handled. Standard JSON does not represent `NaN` and `Infinity`; some libraries have custom extensions, so a consistent policy is needed.
 
-### Boolean
+### Booleans
 
-Boolean nên được đọc đúng kiểu. Không nên tự động coi chuỗi "true", số 1 hoặc chuỗi "yes" là boolean trừ khi schema hoặc format quy định chuyển đổi đó.
+Booleans should be read with proper types. Do not automatically treat the string `"true"`, the number `1`, or the string `"yes"` as a Boolean unless the schema or format specifies such conversion.
 
-Implicit coercion làm dữ liệu dễ nhập nhưng có thể che lỗi từ producer. Với API hoặc artifact cần ổn định, strict typing thường dễ dự đoán hơn.
+Implicit coercion makes data easier to input, yet can mask errors from the producer. For APIs or artifacts requiring stability, strict typing is usually more predictable.
 
-### Enum
+### Enums
 
-Enum có thể được lưu bằng tên, code hoặc số ordinal.
+Enums can be stored by name, code, or ordinal number.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -371,22 +371,22 @@ Ví dụ:
 }
 ~~~
 
-Nếu lưu ordinal, việc đổi thứ tự khai báo enum có thể làm dữ liệu cũ đổi nghĩa. Dùng tên ổn định hoặc mã được quản lý thường an toàn hơn. Deserializer cần có hành vi rõ với giá trị enum chưa biết: từ chối, giữ dạng unknown enum hoặc chuyển sang giá trị fallback đã được đặc tả.
+If storing ordinals, changing the enum declaration order can alter the meaning of old data. Using stable names or managed codes is usually safer. The deserializer needs clear behavior for unknown enum values: reject, retain as an unknown enum, or convert to a documented fallback value.
 
-### Date, time và duration
+### Dates, times, and durations
 
-Định dạng lưu trữ cần phân biệt:
+The storage format must distinguish:
 
-- Instant: một thời điểm tuyệt đối.
-- Local date-time: ngày giờ địa phương.
-- Date: ngày lịch.
-- Time: giờ trong ngày.
-- Duration: khoảng thời gian.
-- Period: khoảng theo lịch như một tháng.
+- `Instant`: an absolute point in time.
+- `LocalDateTime`: local date and time.
+- `Date`: calendar date.
+- `Time`: time of day.
+- `Duration`: elapsed time span.
+- `Period`: calendar span such as one month.
 
-Không nên deserialize mọi chuỗi ngày giờ thành timestamp theo timezone mặc định của máy. Cần lưu offset hoặc timezone khi semantics yêu cầu.
+Do not deserialize every date-time string into a timestamp using the machine's default timezone. Store offsets or timezones when semantics require them.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -396,11 +396,11 @@ Ví dụ:
 }
 ~~~
 
-createdAt có thể là Instant; timeoutSeconds là Duration; billingPeriod là Period. Một tháng lịch không tương đương một số giây cố định.
+`createdAt` can be an `Instant`; `timeoutSeconds` is a `Duration`; `billingPeriod` is a `Period`. One calendar month is not equivalent to a fixed number of seconds.
 
-### Quantity và đơn vị đo
+### Quantities and units of measure
 
-Nếu DSL hỗ trợ quantity, dữ liệu cần giữ cả giá trị và đơn vị:
+If a DSL supports quantities, data must preserve both value and unit:
 
 ~~~json
 {
@@ -409,22 +409,22 @@ Nếu DSL hỗ trợ quantity, dữ liệu cần giữ cả giá trị và đơn
 }
 ~~~
 
-Deserializer cần:
+The deserializer must:
 
-1. Đọc giá trị theo kiểu số phù hợp.
-2. Resolve ký hiệu unit trong catalog.
-3. Xác định dimension.
-4. Kiểm tra kiểu đích có tương thích.
-5. Áp dụng chuẩn hóa nếu model yêu cầu.
-6. Giữ precision và nguồn gốc nếu cần.
+1. Read the value using an appropriate numeric type.
+2. Resolve the unit symbol in a catalog.
+3. Determine the dimension.
+4. Check whether the target type is compatible.
+5. Apply normalization if required by the model.
+6. Preserve precision and original unit if needed.
 
-Không nên chỉ lưu 12.5 rồi suy ra đơn vị từ tên trường. Nếu đơn vị không được nhận diện hoặc dimension không tương thích, cần diagnostic cụ thể.
+Do not store only `12.5` and infer the unit from the field name. If a unit is unrecognized or its dimension is incompatible, emit specific diagnostics.
 
-### Null và missing value
+### Null and missing values
 
-Trong dữ liệu có cấu trúc, trường bị thiếu và trường có giá trị null có thể mang ý nghĩa khác nhau.
+In structured data, a missing field and a field with a `null` value can carry different meanings.
 
-Ví dụ:
+Example:
 
 ~~~json
 {}
@@ -434,20 +434,20 @@ Ví dụ:
 { "description": null }
 ~~~
 
-Document thứ nhất không cung cấp description. Document thứ hai cung cấp trường description với giá trị null. Tùy schema, hai trường hợp có thể có ý nghĩa:
+The first document does not supply `description`. The second supplies `description` with value `null`. Depending on the schema, the two cases can mean:
 
-- Dùng default khi trường bị thiếu.
-- Giữ null để biểu thị không có giá trị.
-- Từ chối null nếu trường bắt buộc.
-- Dùng missing để biểu thị không cập nhật trường trong patch request.
+- Use default when the field is missing.
+- Keep `null` to indicate no value.
+- Reject `null` if the field is required.
+- Use missing to mean do not update the field in a patch request.
 
-Với API cập nhật một phần, phân biệt missing và null đặc biệt quan trọng: missing có thể có nghĩa giữ nguyên giá trị cũ, còn null có thể yêu cầu xóa giá trị.
+For partial-update APIs, distinguishing missing and `null` is especially critical: missing can mean keep the old value, while `null` can request clearing the value.
 
-## Dựng object graph và xử lý reference
+## Building object graphs and handling references
 
-Mô hình DSL thường không chỉ là cây lồng nhau. Nhiều phần tử có thể được chia sẻ hoặc tham chiếu lẫn nhau.
+DSL models are often not just nested trees. Multiple elements may share or reference one another.
 
-Ví dụ:
+Example:
 
 ~~~text
 Module
@@ -456,24 +456,24 @@ Module
   Function F ---- references ----> Type T
 ~~~
 
-Nếu deserializer tạo một bản sao Function F cho mỗi rule, identity và trạng thái dùng chung có thể bị sai. Cần phân biệt containment với reference.
+If the deserializer creates a separate copy of `Function F` for each rule, identity and shared state can break. Containment must be distinguished from reference.
 
 ### Containment
 
-Containment thể hiện phần tử con thuộc quyền sở hữu cấu trúc của phần tử cha. Khi parent bị xóa, child có thể bị xóa cùng. Ví dụ Rule chứa condition và danh sách action.
+Containment indicates that a child element belongs structurally to a parent element. When the parent is deleted, the child can be deleted with it. For instance, `Rule` contains a `condition` and a list of `actions`.
 
 ### Reference
 
-Reference trỏ đến một phần tử tồn tại độc lập. Ví dụ Rule gọi một Function được khai báo ở module khác. Reference thường được lưu bằng ID hoặc qualified name.
+A reference points to an independently existing element. For example, a `Rule` calls a `Function` declared in another module. References are typically stored by ID or qualified name.
 
-### Hai pha nạp mô hình
+### Two-phase model loading
 
-Một cách phổ biến để xử lý reference là nạp hai pha:
+A common way to handle references is two-phase loading:
 
-1. Tạo các phần tử và đăng ký ID vào object registry.
-2. Resolve các reference sau khi các phần tử mục tiêu đã được đăng ký.
+1. Create elements and register IDs in an object registry.
+2. Resolve references after target elements have been registered.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 Read document
@@ -491,30 +491,30 @@ Resolve references
 Validate graph
 ~~~
 
-Cách này hỗ trợ forward reference, tức một phần tử có thể tham chiếu đến phần tử được khai báo phía sau trong tài liệu.
+This approach supports forward references, meaning an element can reference another element declared later in the document.
 
-### Reference không tồn tại
+### Nonexistent references
 
-Nếu reference trỏ đến ID không có trong registry, hệ thống cần xác định:
+If a reference points to an ID missing from the registry, the system must determine:
 
-- Đây là lỗi bắt buộc hay reference tùy chọn?
-- Có được phép lazy-load module khác không?
-- Có thể giữ unresolved reference để IDE tiếp tục làm việc không?
-- Có cần báo cả vị trí khai báo và vị trí tham chiếu không?
+- Is this a mandatory error or an optional reference?
+- Is lazy-loading another module allowed?
+- Can an unresolved reference be retained so the IDE can keep working?
+- Should both the declaration site and reference site be reported?
 
-Không nên tự tạo một object rỗng để thay thế reference thiếu nếu điều đó có thể khiến model được xem là hợp lệ giả tạo.
+Do not fabricate an empty object to substitute for a missing reference if doing so could cause the model to be falsely considered valid.
 
-### Chu trình và object identity
+### Cycles and object identity
 
-Object graph có thể có chu trình, chẳng hạn hai module tham chiếu lẫn nhau hoặc entity có quan hệ parent-child hai chiều. Deserializer cần hỗ trợ hoặc từ chối chu trình theo schema.
+An object graph can have cycles, such as two modules referencing each other or an entity with a bidirectional parent-child relationship. The deserializer must support or reject cycles according to the schema.
 
-Nếu format là JSON thuần, reference thường được biểu diễn bằng ID thay vì lồng object trực tiếp để tránh vòng lặp. Với object graph trong bộ nhớ, registry giúp giữ một instance cho mỗi ID.
+If the format is plain JSON, references are typically represented by IDs rather than nesting objects directly to avoid infinite loops. For in-memory object graphs, a registry keeps one instance per ID.
 
-## Polymorphism và discriminators
+## Polymorphism and discriminators
 
-Một trường có thể chứa nhiều subtype. Ví dụ Expression có thể là Constant, PropertyReference, BinaryExpression hoặc FunctionCall.
+A field can hold multiple subtypes. For instance, `Expression` can be `Constant`, `PropertyReference`, `BinaryExpression`, or `FunctionCall`.
 
-Dữ liệu nên có discriminator xác định subtype:
+Data should have a discriminator identifying the subtype:
 
 ~~~json
 {
@@ -532,39 +532,39 @@ Dữ liệu nên có discriminator xác định subtype:
 }
 ~~~
 
-Deserializer đọc kind rồi chọn class hoặc factory tương ứng. Cần quy định:
+The deserializer reads `kind` and selects the corresponding class or factory. Specify:
 
-- Danh sách discriminator hợp lệ.
-- Phiên bản nào hỗ trợ subtype nào.
-- Hành vi với kind chưa biết.
-- Các trường bắt buộc của từng subtype.
-- Có cho phép extension subtype không.
-- Làm thế nào để ngăn producer tạo class tùy ý.
+- The list of valid discriminators.
+- Which versions support which subtypes.
+- Behavior for an unknown `kind`.
+- Required fields for each subtype.
+- Whether extension subtypes are allowed.
+- How to prevent producers from instantiating arbitrary classes.
 
-Không nên cho dữ liệu bên ngoài chỉ định tên class tùy ý rồi phản chiếu (reflection) để khởi tạo. Discriminator nên được ánh xạ qua registry hoặc allowlist các kiểu đã được phép.
+Do not allow external data to specify arbitrary class names and instantiate them via reflection. Discriminators should be mapped through a registry or allowlist of permitted types.
 
-## Default value, constructor và invariant
+## Default values, constructors, and invariants
 
-Một object miền có thể cần giá trị mặc định hoặc điều kiện khởi tạo. Deserializer cần biết khi nào được phép dùng default và khi nào thiếu trường là lỗi.
+A domain object may require default values or initialization conditions. The deserializer must know when using defaults is permitted and when a missing field is an error.
 
-Ví dụ, Rule có thể có enabled mặc định là true nếu trường không xuất hiện. Nhưng nếu name là bắt buộc, không nên tự đặt tên rỗng để tiếp tục.
+For example, `Rule` can default `enabled` to `true` if absent. However, if `name` is required, do not automatically assign an empty name just to proceed.
 
-Có thể phân loại:
+Fields can be classified as:
 
-| Loại trường | Khi bị thiếu |
+| Field category | When missing |
 |---|---|
-| Required | Báo lỗi |
-| Optional | Dùng absent hoặc null theo schema |
-| Defaulted | Gán giá trị mặc định đã công bố |
-| Derived | Tính từ trường khác |
-| Runtime-only | Khởi tạo trong runtime, không đọc từ file |
-| Deprecated | Bỏ qua, cảnh báo hoặc migrate theo version |
+| Required | Report error |
+| Optional | Use absent or null per schema |
+| Defaulted | Assign published default value |
+| Derived | Compute from other fields |
+| Runtime-only | Initialize at runtime, not read from file |
+| Deprecated | Ignore, warn, or migrate per version |
 
-### Constructor và factory
+### Constructors and factories
 
-Một số model có constructor yêu cầu invariant ngay khi tạo. Có thể dùng factory để đảm bảo object chỉ được tạo sau khi dữ liệu cơ bản hợp lệ.
+Some models have constructors that enforce invariants at creation time. A factory can be used to ensure the object is only created after basic data is valid.
 
-Ví dụ:
+Example:
 
 ~~~text
 RuleFactory.create(
@@ -575,82 +575,82 @@ RuleFactory.create(
 )
 ~~~
 
-Factory có thể kiểm tra name không rỗng, condition có kiểu Expression và danh sách action thỏa bội số. Nếu model phức tạp có reference vòng, có thể cần builder hoặc hai pha khởi tạo thay vì constructor trực tiếp.
+The factory can check that `name` is non-empty, `condition` has type `Expression`, and the action list satisfies multiplicity. If a complex model has circular references, a builder or two-phase initialization may be needed instead of a direct constructor.
 
-### Trường được tính toán
+### Computed fields
 
-Một số giá trị không nên được deserialize trực tiếp vì chúng được suy ra từ dữ liệu khác. Ví dụ compiledCondition, cacheKey hoặc runtimeIndex có thể được tính lại sau khi nạp.
+Some values should not be deserialized directly because they are derived from other data. For instance, `compiledCondition`, `cacheKey`, or `runtimeIndex` can be recomputed after loading.
 
-Nếu lưu cả giá trị nguồn và giá trị dẫn xuất, cần quy định giá trị nào là authoritative. Một giá trị dẫn xuất cũ có thể không còn đúng sau migration hoặc khi schema thay đổi.
+If both source values and derived values are stored, specify which is authoritative. A stale derived value may no longer be accurate after migration or when the schema changes.
 
-## Schema validation và contract dữ liệu
+## Schema validation and data contracts
 
-Schema là hợp đồng giữa producer và consumer. Producer serialize dữ liệu theo schema; consumer deserialize theo schema tương thích.
+A schema is the contract between producer and consumer. The producer serializes data according to the schema; the consumer deserializes according to a compatible schema.
 
-Schema có thể quy định:
+A schema can specify:
 
-- Tên và kiểu field.
-- Field bắt buộc hoặc tùy chọn.
-- Default.
+- Field names and types.
+- Required or optional fields.
+- Defaults.
 - Enum values.
-- Cấu trúc object và array.
-- Giới hạn độ dài và phạm vi số.
-- Pattern cho identifier.
-- Quan hệ giữa các trường.
-- Version và extension.
+- Object and array structures.
+- Length bounds and numeric ranges.
+- Patterns for identifiers.
+- Cross-field relationships.
+- Version and extensions.
 
-JSON Schema, XSD, Protocol Buffers schema hoặc schema riêng đều có thể được dùng. Lựa chọn phụ thuộc format và yêu cầu toolchain.
+JSON Schema, XSD, Protocol Buffers schemas, or custom schemas can all be used. The choice depends on the format and toolchain requirements.
 
-### Structural validation và semantic validation
+### Structural validation and semantic validation
 
-Structural validation kiểm tra document có hình dạng đúng. Ví dụ actions là array và mỗi phần tử có field kind.
+Structural validation checks that the document has the right shape. For instance, `actions` is an array and each element has a `kind` field.
 
-Semantic validation kiểm tra ý nghĩa giữa các trường. Ví dụ, action SetProperty có target kiểu Money thì value phải có đơn vị tiền tệ tương thích.
+Semantic validation checks meaning across fields. For instance, if a `SetProperty` action has a target of type `Money`, the value must have a compatible currency unit.
 
-Hai lớp validation nên tạo diagnostics khác nhau để người dùng biết lỗi nằm ở schema hay logic miền.
+The two validation layers should emit distinct diagnostics so users know whether the error lies in the schema or domain logic.
 
-### Strict mode và permissive mode
+### Strict mode and permissive mode
 
-Strict mode từ chối field không biết, enum không nhận diện hoặc kiểu không đúng. Nó phù hợp với artifact cần tính xác định và dữ liệu có kiểm soát.
+Strict mode rejects unknown fields, unrecognized enums, or wrong types. It suits artifacts requiring determinism and controlled data.
 
-Permissive mode có thể giữ extension, bỏ qua field không quan trọng hoặc cho phép model một phần. Nó hữu ích cho công cụ IDE, dữ liệu forward-compatible hoặc hệ thống plugin.
+Permissive mode can retain extensions, ignore non-critical fields, or allow partial models. It is useful for IDE tools, forward-compatible data, or plugin systems.
 
-Cần xác định rõ từng trường hợp. Bỏ qua unknown field có thể hỗ trợ tương thích, nhưng nếu field đó ảnh hưởng semantics thì consumer cũ có thể chạy sai mà không biết. Một policy tốt có thể cho phép unknown metadata nhưng từ chối unknown instruction hoặc action.
+Each case must be clearly defined. Ignoring unknown fields can aid compatibility, yet if that field affects semantics, an old consumer may run incorrectly without realizing it. A good policy can allow unknown metadata while rejecting unknown instructions or actions.
 
-## Schema evolution và tương thích phiên bản
+## Schema evolution and version compatibility
 
-DSL và format lưu trữ thường phát triển theo thời gian. Phiên bản mới có thể thêm field, đổi kiểu, đổi tên, tách một trường thành nhiều trường hoặc thay đổi semantics.
+DSLs and storage formats typically evolve over time. New versions may add fields, change types, rename fields, split one field into multiple, or change semantics.
 
-Deserialization cần xử lý document được tạo bởi phiên bản cũ hoặc mới.
+Deserialization must handle documents created by older or newer versions.
 
 ### Backward compatibility
 
-Consumer mới đọc được dữ liệu được tạo bởi producer cũ. Điều này thường khả thi khi schema mới có thể cung cấp default cho field mới và vẫn hiểu cấu trúc cũ.
+New consumers can read data created by old producers. This is typically feasible when the new schema can provide defaults for new fields and still understand old structures.
 
-Ví dụ, version 1 không có enabled; version 2 thêm enabled với default true. Consumer version 2 có thể nạp document version 1 bằng cách áp dụng default.
+For example, version 1 lacks `enabled`; version 2 adds `enabled` defaulting to `true`. A version 2 consumer can load a version 1 document by applying the default.
 
 ### Forward compatibility
 
-Consumer cũ đọc được dữ liệu do producer mới tạo. Điều này khó hơn nếu producer mới dùng field hoặc semantics mà consumer cũ không hiểu.
+Old consumers can read data created by new producers. This is harder if the new producer uses fields or semantics that the old consumer does not understand.
 
-Một consumer có thể bỏ qua field metadata mới, nhưng không nên bỏ qua một action mới có thể thay đổi kết quả thực thi.
+A consumer can ignore a new metadata field, yet should not ignore a new action that could change execution results.
 
 ### Compatibility matrix
 
-| Thay đổi schema | Thường tương thích? | Điều kiện |
+| Schema change | Usually compatible? | Condition |
 |---|---|---|
-| Thêm field optional | Có thể | Consumer cũ bỏ qua an toàn hoặc giữ extension |
-| Thêm field required | Thường không | Cần default hoặc version mới |
-| Xóa field | Có rủi ro | Producer/consumer cần migration |
-| Đổi tên field | Có rủi ro | Alias hoặc migration |
-| Đổi kiểu field | Thường không | Cần converter rõ |
-| Thêm enum value | Có điều kiện | Consumer xử lý unknown enum |
-| Đổi semantics | Không tự động | Cần language/schema version |
-| Đổi ID hoặc reference rule | Có rủi ro | Cần migration graph |
+| Add optional field | Possibly | Old consumer ignores safely or preserves extension |
+| Add required field | Usually not | Needs default or new version |
+| Remove field | Risky | Producer/consumer need migration |
+| Rename field | Risky | Alias or migration |
+| Change field type | Usually not | Needs explicit converter |
+| Add enum value | Conditional | Consumer handles unknown enum |
+| Change semantics | Not automatic | Needs language/schema version |
+| Change ID or reference rule | Risky | Needs graph migration |
 
 ### Explicit versioning
 
-Document có thể chứa version rõ ràng:
+A document can contain an explicit version:
 
 ~~~json
 {
@@ -660,15 +660,15 @@ Document có thể chứa version rõ ràng:
 }
 ~~~
 
-schemaVersion xác định cấu trúc lưu trữ; languageVersion xác định semantics hoặc cú pháp DSL. Hai version này có thể khác nhau. Một thay đổi cách serialize không nhất thiết là thay đổi ngôn ngữ, và một thay đổi semantics có thể không làm JSON schema đổi hình dạng.
+`schemaVersion` specifies the storage structure; `languageVersion` specifies DSL semantics or syntax. These two versions can differ. A change in serialization layout is not necessarily a language change, and a semantic change may not alter the JSON schema shape.
 
-Nếu format có header binary, version có thể được lưu trong header thay vì payload.
+If the format has a binary header, the version can be stored in the header rather than the payload.
 
-## Migration trong quá trình deserialization
+## Migration during deserialization
 
-Migration chuyển dữ liệu cũ sang mô hình hoặc schema mới. Nó thường được thực hiện sau khi parse cấu trúc cũ và trước khi tạo model nội bộ mới, hoặc bằng một chuỗi chuyển đổi giữa các phiên bản.
+Migration transforms old data into a new model or schema. It is typically performed after parsing the old structure and before creating the new internal model, or through a chain of transformations across versions.
 
-Ví dụ:
+Example:
 
 ~~~text
 Stored document v1
@@ -686,46 +686,46 @@ Migration v2 -> v3
 Current model
 ~~~
 
-Một migration có thể:
+A migration can:
 
-- Đổi tên field.
-- Chuyển scalar thành object.
-- Thêm default.
-- Tách hoặc gộp phần tử.
-- Chuyển enum cũ sang enum mới.
-- Chuyển đơn vị hoặc kiểu số.
-- Tạo stable ID cho phần tử cũ.
-- Chuyển reference sang cơ chế mới.
+- Rename fields.
+- Convert a scalar into a structured object.
+- Add defaults.
+- Split or merge elements.
+- Convert old enums into new enums.
+- Convert units or numeric types.
+- Generate stable IDs for legacy elements.
+- Migrate references to a new mechanism.
 
-### Migration có tính xác định
+### Deterministic migration
 
-Với cùng document và cùng migration version, kết quả nên giống nhau. Migration không nên âm thầm gọi dịch vụ bên ngoài hoặc dùng thời gian hệ thống nếu không được đưa vào context.
+Given the same document and the same migration version, the result should be identical. Migrations should not silently call external services or use system time unless explicitly passed into the context.
 
-### Migration có mất dữ liệu hay không
+### Lossy vs. lossless migration
 
-Một số migration có thể không đảo ngược được. Ví dụ, schema cũ lưu một chuỗi không phân biệt display name và identifier, còn schema mới tách hai trường. Nếu không có đủ thông tin, migration cần chọn policy rõ và có thể phát warning.
+Some migrations may be irreversible. For instance, an old schema stored a single string without distinguishing display name and identifier, whereas the new schema separates the two fields. Without sufficient information, the migration must pick a clear policy and may emit a warning.
 
-Nếu dữ liệu quan trọng, nên giữ bản gốc hoặc tạo bản sao trước migration. Không nên ghi đè dữ liệu lưu trữ trước khi migration và validation thành công.
+For critical data, preserve the original or create a backup before migrating. Do not overwrite stored data before migration and validation succeed.
 
-### Migration chain và version support
+### Migration chains and version support
 
-Có thể hỗ trợ migration trực tiếp từ mọi phiên bản cũ đến mới, hoặc dùng chuỗi migration từng bước. Chuỗi từng bước giảm số lượng mapping riêng nhưng cần đảm bảo mọi bước còn được hỗ trợ và có test.
+One can support direct migration from every old version to the latest, or use a step-by-step migration chain. A step-by-step chain reduces the number of distinct mappings, yet requires ensuring every step remains supported and tested.
 
-Một hệ thống lớn có thể giới hạn các version cũ nhất được hỗ trợ. Khi gặp version quá cũ, deserializer nên báo lỗi và hướng dẫn nâng cấp qua công cụ tương thích thay vì đoán.
+A large system may limit the oldest supported versions. Upon encountering a version that is too old, the deserializer should report an error and instruct upgrading via a compatible tool instead of guessing.
 
-## Unknown field, unknown enum và extension data
+## Unknown fields, unknown enums, and extension data
 
-Khi schema thay đổi, document có thể chứa field hoặc giá trị mà consumer chưa biết.
+When a schema changes, a document may contain fields or values unknown to the consumer.
 
-Có ba policy phổ biến:
+There are three common policies:
 
-1. Từ chối ngay.
-2. Bỏ qua dữ liệu không biết.
-3. Giữ lại dữ liệu không biết để serialize lại hoặc chuyển tiếp.
+1. Reject immediately.
+2. Ignore unknown data.
+3. Retain unknown data for re-serialization or forwarding.
 
-Policy thứ ba thường được gọi là extension data hoặc unknown-field preservation. Nó hữu ích với proxy, editor hoặc công cụ chỉ sửa một phần document mà cần bảo toàn phần chưa hiểu.
+The third policy is often called extension data or unknown-field preservation. It is useful for proxies, editors, or tools that edit only part of a document while needing to preserve parts they do not understand.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -737,20 +737,20 @@ Ví dụ:
 }
 ~~~
 
-Một consumer cũ có thể không hiểu vendorExtension nhưng vẫn giữ nguyên object này khi lưu lại. Tuy nhiên, nếu field lạ là một loại action có semantics, giữ dữ liệu mà không thực thi không đồng nghĩa hỗ trợ tính năng đó.
+An older consumer may not understand `vendorExtension`, yet still preserve this object when saving. However, if an unknown field is a type of action with semantics, retaining the data without executing it does not equate to supporting that feature.
 
-Cần phân biệt:
+Distinguish:
 
-- Unknown metadata có thể an toàn để giữ.
-- Unknown semantic construct cần cảnh báo hoặc từ chối.
-- Unknown enum value có thể được giữ dưới dạng unknown value nếu API cho phép.
-- Unknown binary field có thể được giữ theo khả năng của format.
+- Unknown metadata, which may be safe to retain.
+- Unknown semantic constructs, which require warning or rejection.
+- Unknown enum values, which can be kept as an unknown value if the API allows.
+- Unknown binary fields, which can be retained according to format capabilities.
 
-## Định danh, tham chiếu ngoài và liên kết tài nguyên
+## Identifiers, external references, and resource linking
 
-Một model có thể tham chiếu đến resource nằm ngoài document: module, schema, file, secret, service hoặc function registry.
+A model can reference resources outside the document: modules, schemas, files, secrets, services, or function registries.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -760,92 +760,92 @@ Ví dụ:
 }
 ~~~
 
-Deserializer cần phân biệt việc đọc reference string với việc thực sự tải resource. Việc resolve có thể cần quyền, mạng hoặc cache; vì vậy không nên để parser định dạng tự động tải mọi URI xuất hiện trong dữ liệu.
+The deserializer must distinguish reading a reference string from actually loading the resource. Resolution may require permissions, networking, or caching; therefore, a format parser should not automatically fetch every URI appearing in data.
 
-Một resource resolver nên có hợp đồng:
+A resource resolver should have a contract covering:
 
-- Scheme hoặc namespace được phép.
-- Cách xác thực và phân quyền.
-- Timeout và retry.
-- Version hoặc content hash.
-- Cache và invalidation.
-- Hành vi khi resource không tồn tại.
-- Chính sách với reference vòng.
+- Allowed schemes or namespaces.
+- Authentication and authorization.
+- Timeouts and retries.
+- Version or content hash.
+- Caching and invalidation.
+- Behavior when a resource does not exist.
+- Policy for circular references.
 
-Với dữ liệu không tin cậy, chỉ cho phép resolve các scheme và vị trí đã được cấu hình. Một URI tùy ý trong document không nên tự động trở thành yêu cầu truy cập mạng hoặc file system.
+For untrusted data, allow resolving only configured schemes and locations. An arbitrary URI in a document should not automatically become a network or filesystem access request.
 
-## Deserialization an toàn
+## Secure deserialization
 
-Dữ liệu lưu trữ và trao đổi có thể đến từ người dùng, dịch vụ khác hoặc hệ thống cũ. Deserializer là ranh giới đầu vào và cần được thiết kế để chống lỗi, lạm dụng tài nguyên và thực thi ngoài ý muốn.
+Stored and exchanged data may come from users, other services, or legacy systems. The deserializer is an input boundary and must be designed to resist errors, resource abuse, and unintended execution.
 
-### Không khởi tạo kiểu tùy ý
+### Do not instantiate arbitrary types
 
-Một số cơ chế deserialization dựa trên tên class và reflection. Nếu dữ liệu bên ngoài có thể chỉ định class bất kỳ, việc khởi tạo có thể gọi constructor hoặc hook không an toàn.
+Some deserialization mechanisms rely on class names and reflection. If external data can specify any class, instantiation can invoke unsafe constructors or hooks.
 
-Nên dùng registry các subtype được phép, discriminator đã kiểm soát và factory có hợp đồng rõ. Không cho document quyết định tùy ý class runtime.
+Use a registry of permitted subtypes, controlled discriminators, and factories with clear contracts. Do not let documents arbitrarily dictate runtime classes.
 
-### Giới hạn kích thước và độ sâu
+### Size and depth limits
 
-Một document nhỏ có thể tạo object graph rất lớn nếu có alias, reference hoặc expansion. Cần giới hạn:
+A small document can create a massive object graph if aliases, references, or expansions exist. Limit:
 
-- Kích thước payload.
-- Độ dài chuỗi.
-- Số phần tử trong array.
-- Số node model.
-- Độ sâu lồng nhau.
-- Số reference và chu trình.
-- Số extension field.
-- Thời gian parse và resolve.
-- Bộ nhớ dành cho object graph.
+- Payload size.
+- String length.
+- Array element count.
+- Model node count.
+- Nesting depth.
+- Number of references and cycles.
+- Number of extension fields.
+- Parse and resolution time.
+- Memory allocated for the object graph.
 
-Giới hạn cần dựa trên use case và có diagnostics rõ. Khi vượt ngưỡng, deserializer nên dừng có kiểm soát.
+Limits must be based on use cases and provide clear diagnostics. When thresholds are exceeded, the deserializer should stop cleanly.
 
-### XML và external entity
+### XML and external entities
 
-XML parser cần được cấu hình để không tự tải external entity hoặc DTD nếu use case không yêu cầu. Việc resolve entity có thể dẫn đến đọc tài nguyên cục bộ hoặc truy cập mạng ngoài dự kiến.
+XML parsers must be configured not to automatically load external entities or DTDs unless required by the use case. Entity resolution can lead to reading local files or making unexpected network calls.
 
-Nếu cần DTD hoặc schema ngoài, nên dùng catalog tin cậy và resolver có allowlist thay vì bật truy cập tự do.
+If external DTDs or schemas are needed, use a trusted catalog and an allowlisted resolver instead of enabling unrestricted access.
 
-### YAML tags và object construction
+### YAML tags and object construction
 
-YAML có thể hỗ trợ tag và cơ chế chuyển đổi sang kiểu cụ thể tùy thư viện. Cần giới hạn tag được chấp nhận và tránh cấu hình cho phép tạo object tùy ý từ dữ liệu.
+YAML can support tags and type-conversion mechanisms depending on the library. Restrict accepted tags and avoid configurations that allow constructing arbitrary objects from data.
 
-Với cấu hình DSL, một tập scalar và collection chuẩn thường dễ kiểm soát hơn việc cho phép mọi custom tag.
+For DSL configuration, a standard set of scalars and collections is usually easier to control than permitting arbitrary custom tags.
 
-### Billion laughs và expansion
+### Billion laughs and expansion
 
-Một số định dạng hoặc parser hỗ trợ entity, alias hay reference có thể tạo ra lượng dữ liệu sau mở rộng lớn hơn payload ban đầu. Cần giới hạn số lần mở rộng, phát hiện chu trình và đặt ngân sách bộ nhớ.
+Some formats or parsers supporting entities, aliases, or references can produce expanded data far larger than the original payload. Limit expansion counts, detect cycles, and set memory budgets.
 
-### Kiểm tra đường dẫn và tài nguyên
+### Checking paths and resources
 
-Nếu document chứa đường dẫn file, tên module hoặc URI, cần kiểm tra chúng theo policy. Tránh path traversal, tải file ngoài thư mục được phép hoặc truy cập resource của tenant khác.
+If a document contains file paths, module names, or URIs, validate them against policy. Prevent path traversal, loading files outside allowed directories, or accessing another tenant's resources.
 
-### Không thực thi trong lúc nạp
+### Do not execute during loading
 
-Deserialization nên tái tạo dữ liệu và model. Việc gọi function nghiệp vụ, chạy script hoặc thực thi action chỉ vì document chứa một node tương ứng cần nằm trong một bước runtime có kiểm soát riêng.
+Deserialization should reconstruct data and models. Invoking business functions, running scripts, or executing actions simply because a document contains a corresponding node must belong to a separate controlled runtime step.
 
-## Xử lý lỗi và diagnostics
+## Error handling and diagnostics
 
-Một pipeline deserialization có thể phát hiện lỗi ở nhiều lớp. Diagnostics nên chỉ ra lỗi nào xảy ra, tại đâu và có thể sửa thế nào.
+A deserialization pipeline can detect errors at multiple layers. Diagnostics should indicate which error occurred, where, and how it might be fixed.
 
-Các nhóm lỗi:
+Error categories:
 
-| Giai đoạn | Ví dụ |
+| Stage | Example |
 |---|---|
-| I/O | Tệp không đọc được, network timeout |
-| Decoding | Encoding sai hoặc byte sequence không hợp lệ |
-| Parsing | JSON/XML/YAML sai cú pháp |
-| Schema | Thiếu field bắt buộc, sai kiểu |
-| Type mapping | Giá trị không thể chuyển thành Decimal hoặc enum |
-| Reference | ID không tồn tại hoặc sai loại |
-| Migration | Không hỗ trợ version hoặc chuyển đổi thất bại |
-| Domain validation | Model vi phạm invariant |
-| Resource resolution | Module hoặc schema bên ngoài không tải được |
-| Initialization | Không thể tạo runtime state |
+| I/O | File unreadable, network timeout |
+| Decoding | Wrong encoding or invalid byte sequence |
+| Parsing | Malformed JSON/XML/YAML syntax |
+| Schema | Missing required field, wrong type |
+| Type mapping | Value cannot convert to `Decimal` or enum |
+| Reference | Nonexistent ID or wrong kind |
+| Migration | Unsupported version or conversion failure |
+| Domain validation | Model violates invariants |
+| Resource resolution | External module or schema failed to load |
+| Initialization | Unable to create runtime state |
 
-### Diagnostic có cấu trúc
+### Structured diagnostics
 
-Một diagnostic có thể chứa:
+A diagnostic can contain:
 
 ~~~text
 Diagnostic
@@ -862,27 +862,27 @@ Diagnostic
   suggestedFix
 ~~~
 
-Với JSON, path có thể là $.rules[2].condition.right.unit. Với XML, path có thể là XPath hoặc vị trí element. Với binary format, byte offset và field number có thể hữu ích hơn line/column.
+For JSON, `path` might be `$.rules[2].condition.right.unit`. For XML, `path` might be an XPath or element position. For binary formats, byte offset and field number may be more helpful than line/column.
 
-### Tách lỗi fatal và recoverable
+### Separating fatal and recoverable errors
 
-Một lỗi có thể làm document không thể dùng, ví dụ sai magic header hoặc thiếu field bắt buộc. Một lỗi khác có thể cho phép nạp phần còn lại, ví dụ unknown metadata hoặc một rule bị lỗi trong editor mode.
+An error may make the document unusable, such as a wrong magic header or missing required field. Another error may allow loading the rest, such as unknown metadata or one broken rule in editor mode.
 
-Cần định nghĩa policy theo mục tiêu:
+Define policies by goal:
 
-- Import chính thức: thường yêu cầu toàn bộ document hợp lệ.
-- IDE: có thể giữ model một phần và diagnostics.
-- Preview: có thể bỏ qua một số phần không hỗ trợ.
-- Runtime production: thường không thực thi model có lỗi nghiêm trọng.
-- Migration: có thể thu thập nhiều lỗi độc lập để người dùng sửa dữ liệu.
+- Formal import: usually requires the entire document to be valid.
+- IDE: can retain a partial model and diagnostics.
+- Preview: can skip some unsupported parts.
+- Production runtime: generally does not execute a model with severe errors.
+- Migration: can collect multiple independent errors so users can fix the data.
 
-Không nên bỏ qua lỗi rồi trả object mặc định mà không thông báo. Điều đó khiến consumer khó phân biệt dữ liệu gốc với dữ liệu đã được thay thế.
+Do not ignore errors and return a default object silently. That makes it difficult for consumers to distinguish original data from substituted data.
 
-## Streaming và giải tuần tự hóa dữ liệu lớn
+## Streaming and deserializing large data
 
-Nếu document rất lớn, đọc toàn bộ payload vào bộ nhớ rồi parse thành object graph có thể tốn kém. Streaming deserialization xử lý dữ liệu theo từng token, record hoặc message.
+If a document is very large, reading the entire payload into memory and parsing it into an object graph can be costly. Streaming deserialization processes data token by token, record by record, or message by message.
 
-Ví dụ:
+Example:
 
 ~~~text
 Input stream
@@ -900,55 +900,55 @@ Validate record
 Consume / persist / emit
 ~~~
 
-Streaming hữu ích khi:
+Streaming is useful when:
 
-- Import hàng triệu rule hoặc record.
-- Đọc event log.
-- Xử lý message queue.
-- Nạp dữ liệu theo batch.
-- Cần giới hạn memory footprint.
-- Consumer không cần giữ toàn bộ model cùng lúc.
+- Importing millions of rules or records.
+- Reading event logs.
+- Processing message queues.
+- Loading data in batches.
+- Memory footprint must be bounded.
+- The consumer does not need to hold the entire model at once.
 
-### Trade-off của streaming
+### Streaming trade-offs
 
-Streaming giảm bộ nhớ nhưng làm một số thao tác khó hơn:
+Streaming reduces memory usage yet makes some operations harder:
 
-- Forward reference có thể chưa được khai báo khi gặp.
-- Validation toàn document cần trạng thái tích lũy.
-- Một lỗi ở cuối file có thể xuất hiện sau khi các record trước đã được xử lý.
-- Rollback hoặc atomicity cần được thiết kế.
-- Một số migration cần biết toàn bộ model.
+- Forward references may not have been declared yet when encountered.
+- Document-wide validation requires accumulated state.
+- An error near the end of the file can appear after earlier records have already been processed.
+- Rollback or atomicity must be designed.
+- Some migrations require knowing the entire model.
 
-Có thể dùng hai pha: streaming đọc và lưu record tạm cùng ID; sau khi đọc xong, resolve reference và validate toàn cục. Hoặc xử lý theo batch có transaction để không công bố dữ liệu chưa hoàn chỉnh.
+Two-phase processing can be used: stream-read and store temporary records with IDs; once finished reading, resolve references and validate globally. Or process in transactional batches to avoid publishing incomplete data.
 
-### Backpressure và cancellation
+### Backpressure and cancellation
 
-Trong pipeline bất đồng bộ, producer có thể tạo dữ liệu nhanh hơn consumer. Backpressure giới hạn tốc độ đọc để tránh tích lũy hàng đợi lớn. Cancellation cho phép dừng khi người dùng hủy, vượt thời gian hoặc có lỗi fatal.
+In an asynchronous pipeline, the producer may emit data faster than the consumer processes it. Backpressure bounds the reading rate to avoid building large queues. Cancellation enables stopping when the user cancels, a timeout expires, or a fatal error occurs.
 
-Deserializer streaming nên xác định rõ resource ownership, đóng stream đúng lúc và không giữ reference đến buffer đã được tái sử dụng.
+Streaming deserializers should clearly define resource ownership, close streams promptly, and avoid retaining references to reused buffers.
 
-## Partial deserialization và phục hồi trong IDE
+## Partial deserialization and recovery in IDEs
 
-Một editor DSL thường cần hiển thị tài liệu ngay cả khi người dùng đang nhập dở. Document có thể thiếu dấu ngoặc, field hoặc giá trị. Deserializer strict có thể từ chối toàn bộ; editor có thể cần một mô hình một phần.
+A DSL editor often needs to display a document even while the user is mid-typing. The document may be missing brackets, fields, or values. A strict deserializer may reject the whole file; an editor may need a partial model.
 
-Một partial model có thể chứa:
+A partial model can contain:
 
-- Phần tử đã đọc hợp lệ.
-- Placeholder cho field thiếu.
-- Unknown node giữ nguyên payload.
-- Reference chưa resolve.
-- Diagnostics gắn với vùng lỗi.
-- Trạng thái incomplete.
+- Validly parsed elements.
+- Placeholders for missing fields.
+- Unknown nodes preserving payloads.
+- Unresolved references.
+- Diagnostics attached to error regions.
+- An `incomplete` status.
 
-Ví dụ, khi document có ba rule và rule thứ hai sai cấu trúc, IDE có thể hiển thị Rule A và Rule C cùng diagnostic tại Rule B nếu parser hỗ trợ recovery theo record. Nhưng import production có thể từ chối toàn bộ để tránh lưu một trạng thái không nhất quán.
+For example, when a document has three rules and the second rule is structurally invalid, the IDE can show Rule A and Rule C along with a diagnostic on Rule B if the parser supports record-level recovery. Production imports, however, may reject the entire file to avoid persisting an inconsistent state.
 
-Partial model cần có trạng thái rõ ràng để không bị đưa nhầm vào execution engine. Một API có thể trả LoadedModel cùng trạng thái Complete, Partial hoặc Invalid.
+A partial model must carry an explicit status so it is not mistakenly passed to the execution engine. An API can return `LoadedModel` with status `Complete`, `Partial`, or `Invalid`.
 
-## Deserialization và cập nhật một phần
+## Deserialization and partial updates
 
-Một số API không gửi toàn bộ model mà chỉ gửi các trường thay đổi. Patch format cần quy định ý nghĩa của missing, null và giá trị cụ thể.
+Some APIs do not send the entire model, sending only changed fields instead. A patch format must specify the meaning of missing, `null`, and concrete values.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -956,7 +956,7 @@ Ví dụ:
 }
 ~~~
 
-Có thể có nghĩa chỉ cập nhật name, giữ nguyên các trường khác. Trong khi:
+May mean updating only `name` while keeping other fields unchanged. Whereas:
 
 ~~~json
 {
@@ -964,27 +964,27 @@ Có thể có nghĩa chỉ cập nhật name, giữ nguyên các trường khác
 }
 ~~~
 
-có thể có nghĩa xóa description.
+may mean clearing `description`.
 
-Các chiến lược thường gặp:
+Common strategies:
 
-- Full replacement: document mới thay thế toàn bộ model.
-- Merge patch: chỉ các trường được gửi mới được cập nhật.
-- JSON Patch: danh sách thao tác add, remove, replace, move hoặc test.
-- Domain command: biểu diễn ý định như RenameRule hoặc DisableRule.
+- Full replacement: new document replaces the entire model.
+- Merge patch: only sent fields are updated.
+- JSON Patch: list of `add`, `remove`, `replace`, `move`, or `test` operations.
+- Domain command: expresses intent such as `RenameRule` or `DisableRule`.
 
-Không nên dùng cùng một deserializer cho full replacement và patch nếu semantics của field thiếu khác nhau. Cần biết trạng thái hiện tại của model và policy merge trước khi áp dụng.
+Do not use the same deserializer for full replacement and patch if the semantics of missing fields differ. Knowing the current model state and merge policy is necessary before applying updates.
 
-## Round-trip với serialization
+## Round-trip with serialization
 
-Một hệ thống lưu trữ thường cần đọc rồi ghi lại model. Round-trip testing kiểm tra quan hệ giữa serialize và deserialize.
+A storage system often needs to read and then re-write a model. Round-trip testing checks the relationship between serialize and deserialize.
 
-Một quy trình cơ bản:
+A basic flow:
 
-1. Tạo model nội bộ.
-2. Serialize thành document.
-3. Deserialize document thành model mới.
-4. So sánh hai model theo semantics cần bảo toàn.
+1. Construct an internal model.
+2. Serialize into a document.
+3. Deserialize the document into a new model.
+4. Compare both models according to the semantics to be preserved.
 
 ~~~text
 Model A
@@ -1004,77 +1004,77 @@ Model B
 Assert: Model A ≈ Model B
 ~~~
 
-Ký hiệu tương đương không nhất thiết có nghĩa object identity hoặc mọi metadata giống hệt. Hai model có thể khác cache, runtime state hoặc thứ tự field nhưng tương đương về dữ liệu miền.
+The equivalence symbol does not necessarily mean object identity or identical metadata. Two models can differ in caches, runtime state, or field order while remaining equivalent in domain data.
 
 ### Structural round-trip
 
-Kiểm tra cấu trúc: field, collection, kiểu, reference và giá trị được bảo toàn theo schema.
+Checks structure: fields, collections, types, references, and values are preserved per the schema.
 
 ### Semantic round-trip
 
-Kiểm tra hành vi: model sau khi nạp tạo kết quả tương đương khi được đánh giá hoặc thực thi trên cùng context.
+Checks behavior: the loaded model produces equivalent results when evaluated or executed under the same context.
 
 ### Textual round-trip
 
-Kiểm tra văn bản được bảo toàn nguyên vẹn. Điều này chỉ khả thi khi serializer/deserializer giữ comment, whitespace, thứ tự và chi tiết cú pháp cần thiết, thường cần CST hoặc trivia.
+Checks that text is preserved verbatim. This is only possible when the serializer/deserializer retains comments, whitespace, ordering, and necessary syntactic details, typically requiring a CST or trivia.
 
 ### Canonical serialization
 
-Một serializer canonical tạo biểu diễn chuẩn: thứ tự field hoặc collection theo quy tắc, số được định dạng ổn định, enum dùng tên chuẩn và whitespace nhất quán. Canonical form hữu ích cho diff, hash, cache và chữ ký số.
+A canonical serializer generates a standard representation: fields or collections ordered by rule, numbers formatted deterministically, enums using canonical names, and consistent whitespace. Canonical form is useful for diffs, hashes, caches, and digital signatures.
 
-Tuy nhiên, canonicalization không được làm thay đổi semantics. Không được sắp xếp collection nếu thứ tự phần tử có ý nghĩa.
+However, canonicalization must not alter semantics. Collections must not be sorted if element order is meaningful.
 
-## Tính xác định và canonicalization
+## Determinism and canonicalization
 
-Cùng một model nên được deserialize thành kết quả tương đương khi dùng cùng schema, version và context. Các yếu tố có thể làm kết quả khác nhau:
+The same model should deserialize to equivalent results when using the same schema, version, and context. Factors that can cause differing results:
 
-- Default phụ thuộc môi trường.
-- Locale hoặc timezone mặc định.
-- Catalog enum hoặc unit thay đổi.
-- Reference resolver trả version khác.
-- Thứ tự iteration không ổn định.
-- Migration phụ thuộc thời gian.
-- Coercion khác nhau giữa thư viện.
+- Environment-dependent defaults.
+- Default locale or timezone.
+- Changing enum or unit catalogs.
+- Reference resolvers returning different versions.
+- Unstable iteration order.
+- Time-dependent migrations.
+- Differing coercion across libraries.
 
-Để tăng tính xác định:
+To increase determinism:
 
-- Đưa locale và timezone vào context rõ ràng.
-- Khóa version schema và catalog.
-- Dùng default được định nghĩa trong schema.
-- Quy định cách xử lý unknown value.
-- Resolve reference theo version hoặc content hash.
-- Dùng Decimal hoặc kiểu số có semantics xác định khi cần.
-- Tránh side effect trong deserialization.
+- Pass locale and timezone explicitly in the context.
+- Pin schema and catalog versions.
+- Use defaults defined in the schema.
+- Specify how unknown values are handled.
+- Resolve references by version or content hash.
+- Use `Decimal` or numeric types with deterministic semantics when needed.
+- Avoid side effects during deserialization.
 
-Canonicalization có thể chuẩn hóa document sau khi nạp, nhưng cần phân biệt normalized model với source text gốc. Nếu cần round-trip nguyên văn, hãy giữ văn bản hoặc token/trivia riêng.
+Canonicalization can normalize a document after loading, yet the normalized model must be distinguished from the original source text. If verbatim round-trip is needed, keep original text or tokens/trivia separately.
 
-## Lưu trữ, API và message contract
+## Storage, API, and message contracts
 
-Deserialization thường nằm ở ranh giới giữa các thành phần. Mỗi ranh giới cần một contract rõ.
+Deserialization often sits at boundaries between components. Each boundary needs a clear contract.
 
 ### File storage
 
-File có thể lưu DSL source, model document hoặc compiled artifact. Cần xác định encoding, schema version, atomic write và cách xử lý file hỏng.
+Files can store DSL source, model documents, or compiled artifacts. Specify encoding, schema version, atomic writes, and handling of corrupted files.
 
 ### REST API
 
-API thường dùng JSON hoặc binary payload. Consumer cần kiểm tra content type, version header, authentication context và schema trước khi tạo model.
+APIs commonly use JSON or binary payloads. Consumers must check content type, version headers, authentication context, and schema before creating models.
 
 ### Message queue
 
-Message cần có envelope chứa message ID, schema version, producer, timestamp và payload. Consumer cần xử lý duplicate, ordering, retry và poison message.
+Messages need an envelope containing message ID, schema version, producer, timestamp, and payload. Consumers must handle duplicates, ordering, retries, and poison messages.
 
 ### Database
 
-Database có thể lưu model thành JSON column, relational tables hoặc binary blob. Deserializer cần biết schema version và cách nạp quan hệ giữa các bảng. Lazy loading có thể ảnh hưởng object graph và transaction.
+Databases can store models as JSON columns, relational tables, or binary blobs. Deserializers must know the schema version and how to load relationships between tables. Lazy loading can affect object graphs and transactions.
 
-### Compiled artifact
+### Compiled artifacts
 
-Artifact có thể chứa IR hoặc bytecode. Khi nạp, runtime cần xác minh magic header, version, target, checksum và runtime ABI trước khi giải mã instruction. Artifact không tương thích không nên được thực thi.
+Artifacts can contain IR or bytecode. Upon loading, the runtime must verify the magic header, version, target, checksum, and runtime ABI before decoding instructions. Incompatible artifacts should not be executed.
 
-## Tích hợp deserializer vào kiến trúc DSL
+## Integrating deserializers into a DSL architecture
 
-Một kiến trúc có thể tách các lớp:
+An architecture can separate layers:
 
 ~~~text
 Storage / API adapter
@@ -1106,27 +1106,27 @@ Canonical DSL model
         +----> Runtime
 ~~~
 
-Tách adapter khỏi model giúp DSL không bị phụ thuộc vào JSON hoặc YAML. Nếu đổi định dạng lưu trữ, chỉ adapter và mapping liên quan cần thay đổi, trong khi compiler có thể tiếp tục nhận cùng canonical model.
+Decoupling adapters from the model keeps the DSL independent of JSON or YAML. If the storage format changes, only the adapter and relevant mappings need to change, while the compiler can continue receiving the same canonical model.
 
-### DTO và domain model
+### DTOs and domain models
 
-Một số hệ thống dùng Data Transfer Object (DTO) làm kiểu gần với schema bên ngoài, rồi chuyển DTO thành domain model.
+Some systems use a Data Transfer Object (DTO) as a type close to the external schema, then convert the DTO into a domain model.
 
-DTO có thể chứa field tùy chọn và cấu trúc phù hợp JSON. Domain model có thể dùng kiểu mạnh hơn, constructor có invariant và reference đã resolve.
+DTOs can contain optional fields and structures matching JSON. Domain models can use stronger types, invariant-enforcing constructors, and resolved references.
 
-Cách tách này hữu ích khi:
+This separation is useful when:
 
-- API schema khác domain model.
-- Cần hỗ trợ nhiều phiên bản document.
-- Cần migration trước khi tạo model.
-- Cần kiểm tra dữ liệu không tin cậy.
-- Domain object không nên được khởi tạo trực tiếp từ payload.
+- The API schema differs from the domain model.
+- Multiple document versions must be supported.
+- Migration is needed before creating the model.
+- Untrusted data must be checked.
+- Domain objects should not be instantiated directly from payloads.
 
-Không phải mọi dự án đều cần hai lớp. Với schema đơn giản và ít thay đổi, có thể deserialize trực tiếp nếu vẫn kiểm soát validation và constructor.
+Not every project needs two layers. With simple, rarely changing schemas, direct deserialization is viable if validation and constructors remain controlled.
 
-## Ví dụ triển khai khái quát
+## Conceptual implementation example
 
-Giả sử một DSL có model:
+Suppose a DSL has a model:
 
 ~~~text
 Rule
@@ -1137,7 +1137,7 @@ Rule
   actions: List<Action>
 ~~~
 
-Dữ liệu lưu trữ:
+Stored data:
 
 ~~~json
 {
@@ -1172,7 +1172,7 @@ Dữ liệu lưu trữ:
 }
 ~~~
 
-Một deserializer có thể thực hiện logic theo thứ tự:
+A deserializer can execute logic in order:
 
 ~~~text
 document = parseJson(bytes)
@@ -1197,131 +1197,131 @@ validateDomain(rule, domainSchema)
 return rule
 ~~~
 
-Các hàm trên là pseudocode. Điểm quan trọng là từng bước có trách nhiệm riêng: đọc định dạng, xác định version, chuyển kiểu, dựng object, resolve reference và kiểm tra miền.
+The functions above are pseudocode. The key point is that each step has a distinct responsibility: reading the format, determining version, converting types, building objects, resolving references, and checking domain rules.
 
-Nếu schema version 1 dùng trường targetProperty thay cho target, migration có thể chuẩn hóa dữ liệu trước khi gọi deserializeAction của model hiện tại. Nhờ vậy, domain model không cần chứa mọi biến thể lịch sử của schema.
+If schema version 1 used `targetProperty` instead of `target`, migration can normalize the data before calling `deserializeAction` of the current model. Thus, the domain model does not need to carry every historical schema variant.
 
-## Kiểm thử deserialization
+## Testing deserialization
 
-Một bộ test nên kiểm tra cả dữ liệu hợp lệ, dữ liệu lỗi, tương thích version và các trường hợp an toàn.
+A test suite should verify valid data, malformed data, version compatibility, and security cases.
 
-### Test dữ liệu hợp lệ
+### Valid data tests
 
-- Document tối thiểu có đủ trường bắt buộc.
-- Document đầy đủ optional field.
-- Collection rỗng và collection có nhiều phần tử.
-- Mỗi subtype polymorphic.
-- Enum và default value.
-- Decimal, timestamp, duration và quantity.
-- Reference nội bộ và reference liên module.
-- Extension metadata được giữ nếu policy yêu cầu.
+- Minimal document containing required fields.
+- Full document with optional fields.
+- Empty collections and multi-element collections.
+- Each polymorphic subtype.
+- Enums and default values.
+- Decimals, timestamps, durations, and quantities.
+- Internal references and cross-module references.
+- Extension metadata retained if policy requires.
 
-### Test dữ liệu không hợp lệ
+### Invalid data tests
 
-- JSON/XML/YAML sai cú pháp.
-- Encoding không hợp lệ.
-- Field bắt buộc bị thiếu.
-- Field có kiểu sai.
-- Enum không nhận diện.
-- Number overflow hoặc precision không phù hợp.
-- Null ở trường không cho phép.
-- Reference không tồn tại.
-- Chu trình không được hỗ trợ.
-- Schema version không được hỗ trợ.
-- Model vi phạm invariant miền.
+- Syntactically invalid JSON/XML/YAML.
+- Invalid encoding.
+- Missing required field.
+- Field with wrong type.
+- Unrecognized enum.
+- Number overflow or unsuitable precision.
+- Null in a disallowed field.
+- Nonexistent reference.
+- Unsupported cycle.
+- Unsupported schema version.
+- Model violating domain invariants.
 
-### Test compatibility và migration
+### Compatibility and migration tests
 
-- Nạp document từ mỗi version còn hỗ trợ.
-- Field mới có default đúng.
-- Field deprecated được xử lý theo policy.
-- Unknown field được reject, ignore hoặc preserve đúng.
-- Migration giữ semantics.
-- Document sau migration serialize theo schema hiện tại.
-- Version không được hỗ trợ tạo diagnostic rõ.
+- Loading documents from every still-supported version.
+- New fields receive proper defaults.
+- Deprecated fields handled per policy.
+- Unknown fields rejected, ignored, or preserved properly.
+- Migration preserves semantics.
+- Migrated document serializes to the current schema.
+- Unsupported versions produce clear diagnostics.
 
-### Test security và resource limit
+### Security and resource limit tests
 
-- Payload vượt kích thước tối đa.
-- Object lồng quá sâu.
-- Array quá lớn.
-- Alias hoặc entity expansion vượt giới hạn.
-- Discriminator trỏ đến subtype không được phép.
-- URI hoặc path không được phép.
-- Binary length field sai.
-- Parser bị hủy giữa chừng.
-- Timeout khi resolve reference.
+- Payload exceeding maximum size.
+- Deeply nested objects.
+- Oversized arrays.
+- Alias or entity expansion exceeding limits.
+- Discriminator pointing to disallowed subtype.
+- Disallowed URI or path.
+- Incorrect binary length field.
+- Parser cancelled mid-way.
+- Timeout when resolving references.
 
-### Test round-trip và differential
+### Round-trip and differential tests
 
-Tạo model, serialize, deserialize rồi so sánh theo semantics. Nếu có nhiều format như JSON và binary, có thể deserialize cùng model từ cả hai format rồi so sánh kết quả. Nếu có hai implementation deserializer, differential test có thể tìm khác biệt trong cách xử lý field, default và reference.
+Create a model, serialize, deserialize, and compare by semantics. If multiple formats such as JSON and binary exist, deserialize the same model from both formats and compare results. If two deserializer implementations exist, differential tests can uncover discrepancies in handling fields, defaults, and references.
 
-## Những lỗi thiết kế thường gặp
+## Common design mistakes
 
-### Coi parse thành công là dữ liệu hợp lệ
+### Treating successful parsing as valid data
 
-Parser chỉ xác nhận cú pháp định dạng. Cần schema validation, type mapping, reference resolution và domain validation.
+A parser only validates format syntax. Schema validation, type mapping, reference resolution, and domain validation are needed.
 
-### Dùng một kiểu dữ liệu cho mọi giá trị
+### Using a single data type for all values
 
-Chuỗi và số primitive không thể giữ đầy đủ ý nghĩa của identifier, money, quantity, timestamp hoặc symbol reference. Dùng kiểu miền khi semantics yêu cầu.
+Primitive strings and numbers cannot preserve the full meaning of identifiers, money, quantities, timestamps, or symbol references. Use domain types when semantics demand it.
 
-### Không phân biệt missing và null
+### Failing to distinguish missing and null
 
-Điều này có thể làm API patch xóa dữ liệu ngoài ý muốn hoặc áp dụng default sai. Cần quy định riêng trạng thái absent, null và value.
+This can cause patch APIs to delete data unintentionally or misapply defaults. Specify absent, null, and value states separately.
 
-### Dựa vào tên class từ dữ liệu ngoài
+### Relying on class names from external data
 
-Khởi tạo class tùy ý qua reflection có thể mở ra hành vi không an toàn. Dùng discriminator và registry subtype được phép.
+Instantiating arbitrary classes via reflection can expose unsafe behavior. Use discriminators and an allowlisted subtype registry.
 
-### Không quản lý version
+### Not managing versions
 
-Document cũ có thể được diễn giải theo schema mới một cách sai lệch. Cần explicit version và migration có kiểm soát.
+Old documents can be misinterpreted under a new schema. Explicit versions and controlled migrations are needed.
 
-### Resolve reference ngay khi đọc từng field
+### Resolving references eagerly while reading fields
 
-Forward reference hoặc chu trình có thể không resolve được theo thứ tự đọc. Dùng registry và pha resolve riêng khi cần.
+Forward references or cycles may not be resolvable in reading order. Use a registry and a separate resolution phase when needed.
 
-### Âm thầm bỏ qua field không biết
+### Silently ignoring unknown fields
 
-Consumer có thể bỏ mất semantics quan trọng. Phân biệt unknown metadata với unknown construct có ý nghĩa thực thi.
+Consumers may drop important semantics. Distinguish unknown metadata from unknown constructs with execution significance.
 
-### Để deserialization tạo side effect
+### Letting deserialization trigger side effects
 
-Việc nạp model không nên tự gửi email, cập nhật database hoặc gọi action nghiệp vụ. Thực thi cần là bước riêng với quyền và resource budget rõ.
+Loading a model should not automatically send emails, update databases, or call business actions. Execution must be a separate step with clear permissions and resource budgets.
 
-### Không giới hạn tài nguyên
+### Not bounding resources
 
-Document lồng sâu hoặc payload lớn có thể gây memory exhaustion hoặc CPU exhaustion. Cần giới hạn và cancellation.
+Deeply nested documents or large payloads can cause memory or CPU exhaustion. Set limits and cancellation.
 
-### Không giữ diagnostics và source location
+### Not preserving diagnostics and source locations
 
-Lỗi chỉ được báo là invalid document khiến người dùng khó tìm field sai. Giữ path, line/column hoặc byte offset từ parser và mapper.
+Reporting only "invalid document" makes it hard for users to find the bad field. Preserve path, line/column, or byte offset from parsers and mappers.
 
-## Quy trình thiết kế giải tuần tự hóa cho DSL
+## Process for designing DSL deserialization
 
-Một quy trình có thể thực hiện theo các bước:
+A process can follow these steps:
 
-1. **Xác định nguồn dữ liệu:** file, API, database, message queue hay artifact.
-2. **Chọn format và encoding:** JSON, YAML, XML, binary hoặc format riêng; quy định charset và header.
-3. **Thiết kế schema:** field, kiểu, bội số, default, enum, version và extension.
-4. **Xác định model đích:** DTO, domain model, AST hoặc canonical model.
-5. **Thiết kế mapping:** quy định primitive-to-domain type, subtype, reference và null semantics.
-6. **Tách pipeline:** decoding, parsing, schema validation, deserialization, migration, reference resolution và domain validation.
-7. **Quản lý compatibility:** xác định backward/forward policy và các version được hỗ trợ.
-8. **Thiết kế diagnostics:** mã lỗi, path, source location, stage và cách phục hồi.
-9. **Kiểm soát an toàn:** subtype allowlist, resource limits, URI policy và parser configuration.
-10. **Xác định streaming:** chọn full-document hay streaming theo kích thước và dependency.
-11. **Thiết kế round-trip:** xác định mức structural, semantic hay textual cần bảo toàn.
-12. **Kiểm thử:** valid/invalid fixtures, migration, security, limits, round-trip và integration.
-13. **Theo dõi vận hành:** metrics về lỗi, kích thước payload, thời gian parse và version producer.
+1. **Identify data sources:** files, APIs, databases, message queues, or artifacts.
+2. **Choose formats and encodings:** JSON, YAML, XML, binary, or custom formats; specify charsets and headers.
+3. **Design the schema:** fields, types, multiplicities, defaults, enums, versions, and extensions.
+4. **Define the target model:** DTO, domain model, AST, or canonical model.
+5. **Design mappings:** specify primitive-to-domain types, subtypes, references, and null semantics.
+6. **Separate the pipeline:** decoding, parsing, schema validation, deserialization, migration, reference resolution, and domain validation.
+7. **Manage compatibility:** define backward/forward policies and supported versions.
+8. **Design diagnostics:** error codes, paths, source locations, stages, and recovery options.
+9. **Enforce safety:** subtype allowlists, resource limits, URI policies, and parser configuration.
+10. **Determine streaming:** choose full-document or streaming based on size and dependencies.
+11. **Design round-trip:** specify whether structural, semantic, or textual fidelity must be preserved.
+12. **Test:** valid/invalid fixtures, migrations, security, limits, round-trips, and integration.
+13. **Monitor operations:** metrics on errors, payload sizes, parse times, and producer versions.
 
-Hợp đồng cần được công bố cho cả producer và consumer. Khi schema thay đổi, cần cập nhật tài liệu, migration và test cùng lúc. Không nên để quy tắc deserialize chỉ tồn tại ngầm trong implementation.
+The contract must be published for both producers and consumers. When the schema changes, update documentation, migrations, and tests together. Deserialization rules should not exist only implicitly in the implementation.
 
-## Kết luận
+## Conclusion
 
-Giải tuần tự hóa chuyển dữ liệu đã lưu hoặc trao đổi thành object và mô hình có kiểu mà DSL có thể sử dụng. Một pipeline đầy đủ thường bao gồm tiếp nhận dữ liệu, decoding, parsing định dạng, kiểm tra schema và version, dựng kiểu nội bộ, resolve reference, migration và validation miền.
+Deserialization transforms stored or exchanged data into typed objects and models that a DSL can use. A complete pipeline typically includes receiving data, decoding, format parsing, schema and version checking, building internal types, resolving references, migration, and domain validation.
 
-Thiết kế tốt cần phân biệt parsing với validation, missing với null, containment với reference và dữ liệu cấu trúc với semantics miền. Nó cũng cần xử lý polymorphism có kiểm soát, precision, unit, timestamp, unknown field, schema evolution, streaming, diagnostics và giới hạn tài nguyên. Khi dữ liệu đến từ nguồn không tin cậy, deserializer phải kiểm soát subtype, external resource và side effect.
+Good design distinguishes parsing from validation, missing from null, containment from reference, and structural data from domain semantics. It also handles controlled polymorphism, precision, units, timestamps, unknown fields, schema evolution, streaming, diagnostics, and resource limits. When data originates from untrusted sources, the deserializer must control subtypes, external resources, and side effects.
 
-Serialization và deserialization cần có hợp đồng tương thích, nhưng không nhất thiết tạo lại nguyên văn cùng một document. Điều cần bảo toàn phải được xác định rõ: cấu trúc, semantics, metadata hay văn bản. Với schema versioning, migration, validation và round-trip tests được thiết kế có chủ đích, DSL có thể lưu trữ và trao đổi model ổn định qua nhiều phiên bản và nhiều thành phần hệ thống.
+Serialization and deserialization need compatible contracts, yet do not necessarily reproduce the exact same document verbatim. What must be preserved should be stated clearly: structure, semantics, metadata, or text. With intentionally designed schema versioning, migrations, validation, and round-trip tests, a DSL can persist and exchange models reliably across versions and system components.

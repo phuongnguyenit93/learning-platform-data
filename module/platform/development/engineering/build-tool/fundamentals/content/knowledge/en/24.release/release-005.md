@@ -1,38 +1,38 @@
-# Chính sách phiên bản phát hành và tránh thay thế artifact đã công bố
+# Release Versioning Policy and Avoiding Overwriting Published Artifacts
 
-Khi một thư viện hoặc ứng dụng Java được publish lên artifact repository, các module khác có thể tải và sử dụng nó bằng tọa độ như groupId:artifactId:version trong Maven hoặc dependency notation tương ứng trong Gradle. Từ thời điểm đó, version trở thành một phần của hợp đồng giữa producer và consumer. Nếu cùng một tọa độ được publish lại với nội dung khác, consumer có thể nhận những byte khác nhau dù dependency declaration không đổi. Một máy có cache có thể vẫn dùng file cũ, trong khi CI mới tải file vừa bị thay thế. Điều này làm build khó tái lập, gây lỗi khó giải thích và làm mất khả năng truy vết artifact.
+When a Java library or application is published to an artifact repository, other modules can download and use it via coordinates such as `groupId:artifactId:version` in Maven or the equivalent dependency notation in Gradle. From that moment on, the version becomes part of the contract between producer and consumer. If the same coordinates are republished with different contents, consumers may receive different bytes even though their dependency declarations never changed. One machine with a cache may continue using the old file, while a fresh CI run downloads the overwritten file. This breaks build reproducibility, causes hard-to-explain errors, and destroys artifact traceability.
 
-Vì vậy, chính sách phát hành cần quy định cách đặt version, khi nào được dùng version snapshot/development, khi nào một version trở thành release bất biến và repository phải ngăn việc ghi đè artifact đã công bố như thế nào. Mỗi release cần gắn với một source revision, một build process và một tập artifact xác định. Khi phát hiện lỗi sau publish, nhóm nên phát hành version mới hoặc áp dụng quy trình thu hồi/ẩn version theo chính sách repository; không âm thầm thay nội dung dưới version cũ.
+Therefore, a release policy must define how versions are named, when snapshot/development versions may be used, when a version becomes an immutable release, and how the repository must prevent overwriting published artifacts. Each release must tie to a specific source revision, build process, and defined set of artifacts. When bugs are discovered after publishing, teams should release a new version or apply a yank/quarantine process per repository policy; never silently swap contents under an old version.
 
-## 1. Artifact coordinates định danh một bản phát hành
+## 1. Artifact Coordinates Identify a Release
 
-Một artifact Java thường được định danh bằng các thành phần:
+A Java artifact is commonly identified by these components:
 
-- groupId: nhóm hoặc namespace sở hữu artifact.
-- artifactId: tên artifact/module.
-- version: phiên bản của artifact.
-- packaging hoặc extension: loại file, ví dụ JAR, WAR, POM.
-- classifier: biến thể bổ sung, ví dụ sources, javadoc, tests hoặc một biến thể platform.
+- `groupId`: group or namespace owning the artifact.
+- `artifactId`: artifact/module name.
+- `version`: artifact version.
+- `packaging` or `extension`: file type, e.g., JAR, WAR, POM.
+- `classifier`: supplementary variant, e.g., sources, javadoc, tests, or a platform variant.
 
-Ví dụ tọa độ Maven:
+Example Maven coordinates:
 
     com.example.platform:customer-client:2.4.1
 
-Với JAR thông thường, file có thể có tên:
+For a regular JAR, the filename might be:
 
     customer-client-2.4.1.jar
 
-POM tương ứng:
+Corresponding POM:
 
     customer-client-2.4.1.pom
 
-Trong Gradle, consumer có thể khai báo:
+In Gradle, consumers can declare:
 
     dependencies {
         implementation 'com.example.platform:customer-client:2.4.1'
     }
 
-Trong Maven:
+In Maven:
 
     <dependency>
         <groupId>com.example.platform</groupId>
@@ -40,116 +40,116 @@ Trong Maven:
         <version>2.4.1</version>
     </dependency>
 
-Khi cùng tọa độ được sử dụng, consumer kỳ vọng nhận cùng một nội dung artifact. Vì vậy, một release version nên đại diện cho đúng một nội dung đã được công bố. Nếu build lại từ source khác rồi publish đè lên tọa độ đó, tên dependency vẫn không đổi nhưng bytecode, resource hoặc metadata có thể thay đổi.
+Whenever the same coordinates are used, consumers expect to receive the exact same artifact contents. Therefore, a release version should represent exactly one published set of contents. Rebuilding from different source and overwriting those coordinates leaves dependency declarations unchanged while bytecode, resources, or metadata change underneath.
 
-### 1.1. Tên file giống nhau không đủ để xác định artifact
+### 1.1. Identical Filenames Are Not Enough to Identify an Artifact
 
-Hai file cùng tên customer-client-2.4.1.jar có thể có nội dung khác nhau. Để xác định chính xác một artifact, cần kết hợp tọa độ với checksum, nguồn repository và metadata build. Trong quy trình phát hành, nên ghi nhận:
+Two files both named `customer-client-2.4.1.jar` can have different contents. To uniquely identify an artifact, combine coordinates with checksums, repository origin, and build metadata. In a release workflow, record:
 
-- Tọa độ đầy đủ và classifier/extension.
-- Source commit hoặc tag đã tạo artifact.
-- Build run ID và toolchain.
-- SHA-256 của từng file được publish.
-- Repository đích và thời điểm publish.
-- Chữ ký/provenance nếu tổ chức sử dụng.
+- Full coordinates and classifier/extension.
+- Source commit or tag that built the artifact.
+- Build run ID and toolchain.
+- SHA-256 of each published file.
+- Target repository and publish timestamp.
+- Signatures/provenance if used by the organization.
 
-### 1.2. Các file của một release phải nhất quán
+### 1.2. All Files in a Release Must Be Consistent
 
-Một release thường gồm nhiều file liên quan: binary JAR, POM/module metadata, sources JAR, Javadoc JAR, checksum và signature. Không nên thay một file trong nhóm mà không kiểm soát các file còn lại. Ví dụ, thay JAR nhưng giữ POM cũ có thể khiến dependency graph hoặc metadata không khớp với binary mới.
+A release usually comprises multiple related files: binary JAR, POM/module metadata, sources JAR, Javadoc JAR, checksums, and signatures. Do not swap one file in the set without controlling the others. For instance, replacing the JAR while leaving the old POM can cause the dependency graph or metadata to mismatch the new binary.
 
-Với Gradle Module Metadata, variant và dependency information có thể được công bố thêm bên cạnh POM. Chính sách bất biến phải áp dụng cho toàn bộ nội dung tại tọa độ/version đó, không chỉ file JAR chính.
+With Gradle Module Metadata, additional variant and dependency information may be published alongside the POM. Immutability policy must apply to the entire set of contents at those coordinates/version, not just the main JAR file.
 
-## 2. Vì sao không được thay nội dung của release đã công bố?
+## 2. Why Must Published Release Contents Never Be Replaced?
 
-Giả sử hai CI job cùng publish com.example:payments:3.1.0. Job đầu tạo file có SHA-256 là aaa...; job thứ hai chạy trên một commit khác và ghi đè bằng file có SHA-256 là bbb....
+Suppose two CI jobs both publish `com.example:payments:3.1.0`. The first job produces a file with SHA-256 `aaa...`; the second job runs on a different commit and overwrites it with a file having SHA-256 `bbb...`.
 
 ~~~mermaid
 flowchart TD
-    A["Consumer A resolve payments:3.1.0"] --> B["Nhận JAR nội dung X"]
-    C["Producer publish lại payments:3.1.0"] --> D["Repository thay bằng nội dung Y"]
-    E["Consumer B resolve payments:3.1.0"] --> F["Nhận JAR nội dung Y"]
-    B --> G["Cùng tọa độ, khác byte"]
+    A["Consumer A resolves payments:3.1.0"] --> B["Receives JAR content X"]
+    C["Producer republishes payments:3.1.0"] --> D["Repository overwrites with content Y"]
+    E["Consumer B resolves payments:3.1.0"] --> F["Receives JAR content Y"]
+    B --> G["Same coordinates, different bytes"]
     F --> G
 ~~~
 
-Những hệ quả thường gặp:
+Common consequences:
 
-- **Build không tái lập:** cùng source và dependency declaration có thể cho kết quả khác tùy thời điểm resolve.
-- **Cache không nhất quán:** máy có cache giữ artifact cũ; máy cache trống tải artifact mới.
-- **Khó điều tra sự cố:** log chỉ ghi version, không đủ xác định binary thực tế đã chạy.
-- **Sai lệch checksum/signature:** checksum hoặc chữ ký đã lưu có thể không còn khớp file mới.
-- **Rủi ro supply chain:** kẻ có quyền ghi repository có thể thay nội dung của một release đã được tin cậy.
-- **Ảnh hưởng dây chuyền:** nhiều ứng dụng đang dùng cùng version có thể nhận hành vi khác nhau mà không thay dependency declaration.
-- **Khó rollback:** nhóm không còn một tọa độ ổn định để tham chiếu lại nội dung cũ.
+- **Non-reproducible builds:** the same source and dependency declarations yield different results depending on resolution time.
+- **Inconsistent caches:** machines with caches retain old artifacts; fresh-cache machines download new artifacts.
+- **Hard incident investigation:** logs record only the version, which is insufficient to identify the actual binary that ran.
+- **Checksum/signature mismatches:** previously recorded checksums or signatures may no longer match the new file.
+- **Supply chain risk:** someone with repository write access could swap contents of an already-trusted release.
+- **Cascading impact:** multiple applications using the same version may exhibit different behaviors without any change to dependency declarations.
+- **Difficult rollbacks:** the team no longer has stable coordinates to reference the old contents.
 
-Release bất biến giúp version có ý nghĩa lâu dài: khi consumer khai báo 3.1.0, họ luôn nhận cùng artifact đã được phê duyệt.
+Immutable releases give versions lasting meaning: whenever consumers declare `3.1.0`, they always receive the exact same approved artifact.
 
-## 3. Chính sách versioning
+## 3. Versioning Policies
 
-Versioning là quy tắc đặt tên cho các bản phát hành và truyền đạt mức độ thay đổi. Chính sách cần phù hợp với loại sản phẩm, public API, cách consumer nâng cấp và quy trình release.
+Versioning is the naming rule for releases that communicates the degree of change. Policy must match product type, public API, how consumers upgrade, and release workflow.
 
 ### 3.1. Semantic Versioning
 
-Semantic Versioning (SemVer) sử dụng dạng:
+Semantic Versioning (SemVer) uses the form:
 
     MAJOR.MINOR.PATCH
 
-Ví dụ: 2.4.1.
+Example: `2.4.1`.
 
-- **MAJOR:** thay đổi không tương thích ngược trong public API hoặc contract đã công bố.
-- **MINOR:** thêm chức năng tương thích ngược.
-- **PATCH:** sửa lỗi tương thích ngược, không cố ý phá vỡ contract.
+- **MAJOR:** backward-incompatible changes in public API or published contract.
+- **MINOR:** backward-compatible feature additions.
+- **PATCH:** backward-compatible bug fixes without intentionally breaking the contract.
 
-Với thư viện Java, các thay đổi cần cân nhắc gồm public class/method, constructor, visibility, kiểu tham số/trả về, exception behavior, serialization format, annotation contract và dependency được lộ qua public API.
+For Java libraries, changes to evaluate include public classes/methods, constructors, visibility, parameter/return types, exception behavior, serialization formats, annotation contracts, and dependencies exposed through public APIs.
 
-SemVer hữu ích khi nhóm có thể xác định rõ public API và cam kết compatibility. Nếu artifact là ứng dụng triển khai nội bộ, schema/data migration hoặc deployment contract có thể quan trọng hơn chữ ký Java; nhóm cần ghi rõ quy tắc version tương ứng.
+SemVer works well when teams clearly define public APIs and commit to compatibility. If the artifact is an internal deployed application, schema/data migrations or deployment contracts may matter more than Java signatures; teams must document matching versioning rules.
 
-### 3.2. Pre-release versions
+### 3.2. Pre-release Versions
 
-SemVer cho phép nhãn prerelease sau dấu gạch nối:
+SemVer permits pre-release labels after a hyphen:
 
     2.5.0-alpha.1
     2.5.0-beta.2
     2.5.0-rc.1
 
-Các bản alpha/beta/rc thể hiện trạng thái chưa phải release ổn định. Chúng có thể được dùng để thử nghiệm với consumer trước khi phát hành version chính thức.
+Alpha/beta/rc builds indicate non-final, pre-release status. They can be used to test with consumers prior to issuing an official version.
 
-Theo quy tắc SemVer, prerelease có precedence thấp hơn version release tương ứng. Ví dụ 2.5.0-rc.1 đứng trước 2.5.0. Cách so sánh version thực tế còn phụ thuộc quy tắc của package manager/repository, do đó không nên giả định mọi công cụ xử lý mọi chuỗi version giống hệt SemVer.
+Under SemVer rules, pre-releases have lower precedence than the corresponding release version. For example, `2.5.0-rc.1` precedes `2.5.0`. Actual version comparison depends on package manager/repository rules, so do not assume every tool treats all version strings identically to SemVer.
 
-### 3.3. Build metadata
+### 3.3. Build Metadata
 
-SemVer cho phép build metadata sau dấu cộng, ví dụ 2.5.0+build.184. Metadata này không làm thay đổi precedence theo SemVer. Tuy nhiên, Maven version comparison và cách repository chuẩn hóa version có quy tắc riêng. Trước khi đưa chuỗi chứa dấu cộng vào artifact coordinates, cần xác nhận tương thích với Maven, Gradle và repository manager. Với CI build cần version duy nhất, một prerelease identifier như 2.5.0-dev.184 hoặc một version nội bộ theo quy ước của tổ chức thường dễ kiểm soát hơn.
+SemVer permits build metadata after a plus sign, e.g., `2.5.0+build.184`. This metadata does not affect precedence under SemVer. However, Maven version comparison and repository version normalization have their own rules. Before putting strings with `+` into artifact coordinates, confirm compatibility with Maven, Gradle, and your repository manager. For CI builds needing unique versions, a pre-release identifier like `2.5.0-dev.184` or an internal version following organizational convention is often easier to control.
 
-### 3.4. Version theo lịch hoặc build number
+### 3.4. Calendar or Build-Number Versions
 
-Một số sản phẩm dùng Calendar Versioning (CalVer), ví dụ 2026.11.0, hoặc version nội bộ kết hợp build number/commit. Cách này có thể phù hợp với ứng dụng phát hành thường xuyên hoặc sản phẩm không cam kết SemVer.
+Some products use Calendar Versioning (CalVer), such as `2026.11.0`, or internal versions combining build numbers/commits. This fits frequently released applications or products not committing to SemVer.
 
-Điều quan trọng là phải công bố quy tắc:
+What matters is publishing clear rules:
 
-- Thành phần nào biểu thị năm/tháng hoặc release train?
-- Version nào được xem là tương thích?
-- Bản hotfix được đặt tên ra sao?
-- Build thử nghiệm và release ổn định khác nhau thế nào?
-- Version có tăng đơn điệu không?
+- Which components represent year/month or release train?
+- Which versions are considered compatible?
+- How are hotfixes named?
+- How do experimental builds differ from stable releases?
+- Do versions increase monotonically?
 
-Không nên đổi hệ versioning tùy tiện giữa các release vì consumer và công cụ quản lý dependency cần hiểu thứ tự nâng cấp.
+Do not arbitrarily switch versioning schemes between releases because consumers and dependency tools must understand upgrade ordering.
 
-## 4. Release version và snapshot/development version
+## 4. Release Versions and Snapshot/Development Versions
 
-Một chính sách phổ biến là phân biệt version phát triển có thể thay đổi với release version bất biến.
+A common policy separates mutable development versions from immutable release versions.
 
-| Loại version | Ví dụ | Tính chất thường dùng |
+| Version type | Example | Typical characteristics |
 |---|---|---|
-| Development/Snapshot | 2.5.0-SNAPSHOT | Có thể được cập nhật trong repository snapshot |
-| Alpha/Beta/RC | 2.5.0-rc.1 | Bản prerelease riêng, nên có tọa độ duy nhất |
-| Release | 2.5.0 | Bất biến sau khi công bố |
-| Hotfix | 2.5.1 | Release mới sửa lỗi từ bản trước |
+| Development/Snapshot | `2.5.0-SNAPSHOT` | Can be updated inside the snapshot repository |
+| Alpha/Beta/RC | `2.5.0-rc.1` | Distinct pre-release build; should have unique coordinates |
+| Release | `2.5.0` | Immutable once published |
+| Hotfix | `2.5.1` | New release fixing bugs from a prior version |
 
 ### 4.1. Maven SNAPSHOT
 
-Trong Maven, version kết thúc bằng -SNAPSHOT biểu thị phiên bản phát triển. Repository Maven có thể lưu snapshot bằng tên timestamped/build number và metadata cho biết snapshot mới nhất.
+In Maven, a version ending with `-SNAPSHOT` indicates a development version. Maven repositories can store snapshots using timestamped/build-number filenames and metadata indicating the latest snapshot.
 
-Consumer khai báo:
+Consumer declares:
 
     <dependency>
         <groupId>com.example.platform</groupId>
@@ -157,86 +157,86 @@ Consumer khai báo:
         <version>2.5.0-SNAPSHOT</version>
     </dependency>
 
-Maven có thể resolve snapshot mới hơn theo metadata repository và update policy. Do snapshot có thể thay đổi, hai lần build ở thời điểm khác nhau có thể nhận binary khác nhau dù POM consumer không đổi.
+Maven can resolve newer snapshots according to repository metadata and update policies. Because snapshots can change, two builds at different times may receive different binaries even when the consumer POM has not changed.
 
-Snapshot phù hợp cho tích hợp phát triển giữa các module chưa phát hành. Không nên dùng snapshot mutable làm dependency nền tảng cho một release production cần tái lập.
+Snapshots suit active integration across unreleased modules. Do not use mutable snapshots as foundational dependencies for reproducible production releases.
 
-### 4.2. Gradle development version
+### 4.2. Gradle Development Versions
 
-Gradle không bắt buộc phải dùng hậu tố -SNAPSHOT, nhưng nhiều repository và nhóm dùng quy ước tương tự. Có thể dùng version prerelease hoặc version riêng cho build thử nghiệm. Với dependency được đánh dấu changing module hoặc version động, Gradle có thể cần kiểm tra lại metadata theo cache policy.
+Gradle does not mandate the `-SNAPSHOT` suffix, though many repositories and teams adopt the same convention. Pre-release versions or dedicated versions can be used for experimental builds. With dependencies marked as changing modules or dynamic versions, Gradle may need to re-check metadata per cache policies.
 
-Ví dụ:
+Example:
 
     dependencies {
         implementation 'com.example.platform:customer-client:2.5.0-SNAPSHOT'
     }
 
-Khi dùng version có thể thay đổi, hãy hiểu changing semantics, cache TTL và repository metadata policy. Đừng nhầm việc đặt hậu tố SNAPSHOT với một cơ chế đảm bảo mọi lần resolve tự động nhận nội dung mới ngay lập tức.
+When using mutable versions, understand changing semantics, cache TTL, and repository metadata policies. Do not mistake appending `SNAPSHOT` for a guarantee that every resolution immediately fetches fresh content.
 
-### 4.3. Snapshot repository và release repository
+### 4.3. Snapshot Repositories and Release Repositories
 
-Nên tách repository hoặc ít nhất tách policy cho snapshot và release:
+Separate repositories—or at least separate policies—for snapshots and releases:
 
-- Snapshot repository cho phép cập nhật version phát triển theo quy tắc.
-- Release repository từ chối redeploy cùng tọa độ/version.
-- Consumer production chỉ resolve release repository theo policy.
-- Consumer development có thể thêm snapshot repository khi cần.
+- Snapshot repositories allow updating development versions per policy.
+- Release repositories reject redeployment of existing coordinates/versions.
+- Production consumers resolve only release repositories by policy.
+- Development consumers can add snapshot repositories when needed.
 
-Tách repository giúp tránh publish nhầm snapshot vào nơi chứa release ổn định và giúp áp dụng retention khác nhau.
+Separating repositories prevents accidentally publishing snapshots into stable release storage and allows applying different retention rules.
 
-### 4.4. Không dùng một version release cho nhiều commit
+### 4.4. Do Not Reuse One Release Version Across Multiple Commits
 
-Nếu 2.5.0 đã được publish từ commit A, commit B không được publish đè lên 2.5.0. Nếu commit B chứa sửa lỗi cần phát hành, hãy tạo 2.5.1 (hoặc version mới theo chính sách). Điều này giữ lịch sử release rõ ràng.
+If `2.5.0` was published from commit A, commit B must not overwrite `2.5.0`. If commit B contains a bug fix that needs releasing, create `2.5.1` (or a new version per policy). This keeps release history unambiguous.
 
-## 5. Quy tắc bất biến trong artifact repository
+## 5. Immutability Rules in Artifact Repositories
 
-Chính sách version chỉ hiệu quả khi repository manager thực thi được quy tắc ghi. Build script có thể kiểm tra version, nhưng nơi lưu artifact cần từ chối thao tác redeploy release.
+Versioning policies work effectively only when the repository manager enforces write rules. Build scripts can check versions, but artifact storage must reject release redeployment operations.
 
-### 5.1. Disable redeploy cho release repository
+### 5.1. Disable Redeploy for Release Repositories
 
-Repository manager thường có thiết lập tương đương:
+Repository managers typically offer equivalent settings:
 
-- Release repository: không cho phép redeploy/redeployment.
-- Snapshot repository: cho phép cập nhật snapshot theo policy.
-- Staging repository: nhận candidate release trước khi promote.
+- Release repository: disallow redeploy/redeployment.
+- Snapshot repository: allow snapshot updates per policy.
+- Staging repository: accept release candidates prior to promotion.
 
-Tên tùy chọn khác nhau theo sản phẩm, nhưng mục tiêu giống nhau: một release coordinate đã được publish không thể bị ghi đè bằng file khác.
+Exact option names vary by product, yet the goal is the same: once release coordinates are published, they cannot be overwritten with another file.
 
-### 5.2. Không xóa rồi publish lại cùng version để sửa lỗi
+### 5.2. Do Not Delete and Republish the Same Version to Fix a Bug
 
-Xóa artifact cũ rồi upload lại cùng version vẫn phá vỡ tính bất biến. Consumer có thể đã cache file cũ, mirror có thể giữ metadata cũ và checksum/signature trước đó có thể còn được lưu ở nơi khác.
+Deleting an old artifact and re-uploading the same version still breaks immutability. Consumers may already have cached the old file, mirrors may retain stale metadata, and prior checksums/signatures may still exist elsewhere.
 
-Khi release có lỗi, hãy:
+When a release has a bug:
 
-1. Giữ nguyên artifact đã công bố để phục vụ điều tra và truy vết.
-2. Xác định source/commit gây lỗi.
-3. Sửa code hoặc build configuration.
-4. Tăng version theo chính sách.
-5. Chạy lại release pipeline.
-6. Công bố release mới và thông báo migration/upgrade.
+1. Preserve the published artifact for investigation and traceability.
+2. Identify the buggy source/commit.
+3. Fix the code or build configuration.
+4. Bump the version per policy.
+5. Re-run the release pipeline.
+6. Publish the new release and announce migration/upgrade guidance.
 
-Nếu cần ngăn consumer mới tải version lỗi, repository có thể hỗ trợ quarantine, yanking hoặc block download theo chính sách. Thao tác đó khác với thay binary dưới cùng tọa độ.
+If you need to prevent new consumers from downloading a flawed version, repositories may support quarantine, yanking, or download blocking per policy. That differs from swapping binaries under the same coordinates.
 
-### 5.3. Tài khoản publish phải có quyền tối thiểu
+### 5.3. Publish Accounts Must Have Least Privilege
 
-Developer thông thường không cần quyền ghi release repository. Có thể phân quyền:
+Regular developers do not need write access to release repositories. Permissions can be partitioned:
 
-- Developer: đọc release và snapshot; ghi snapshot nếu được phép.
-- CI branch tin cậy: ghi snapshot hoặc prerelease.
-- Release pipeline: publish/promote release sau khi đạt gate.
-- Repository administrator: quản lý policy, retention và quyền.
+- Developer: read releases and snapshots; write snapshots if allowed.
+- Trusted CI branches: write snapshots or pre-releases.
+- Release pipeline: publish/promote releases after passing gates.
+- Repository administrator: manage policies, retention, and permissions.
 
-Credential publish không nên được cấp cho mọi pull request hoặc job chạy code không tin cậy.
+Publish credentials must never be granted to arbitrary pull requests or jobs executing untrusted code.
 
-### 5.4. Audit log và retention
+### 5.4. Audit Logs and Retention
 
-Repository manager nên lưu ai publish, khi nào, từ pipeline nào và vào repository nào. Audit log giúp điều tra khi artifact có checksum bất thường hoặc có thao tác publish ngoài quy trình.
+Repository managers should record who published, when, from which pipeline, and to which repository. Audit logs help investigate anomalous checksums or unauthorized publish operations.
 
-Không xóa release artifact đã phát hành chỉ vì đã có version mới hơn. Consumer có thể vẫn phụ thuộc version cũ, cần rollback hoặc cần tái tạo một build lịch sử. Retention cần phù hợp với chính sách lưu trữ và pháp lý của tổ chức.
+Do not delete older released artifacts merely because newer versions exist. Consumers may still depend on older versions, need to roll back, or need to reproduce historical builds. Retention must align with organizational archival and legal policies.
 
-## 6. Cấu hình Maven để tách snapshot và release
+## 6. Configuring Maven to Separate Snapshots and Releases
 
-Maven POM có thể khai báo repository đích cho release và snapshot trong distributionManagement.
+A Maven POM can declare target repositories for releases and snapshots in `distributionManagement`.
 
 ~~~xml
 <distributionManagement>
@@ -251,7 +251,7 @@ Maven POM có thể khai báo repository đích cho release và snapshot trong d
 </distributionManagement>
 ~~~
 
-id phải khớp với server entry trong Maven settings của môi trường publish:
+Each `id` must match a server entry in Maven settings of the publishing environment:
 
 ~~~xml
 <settings>
@@ -270,17 +270,17 @@ id phải khớp với server entry trong Maven settings của môi trường pu
 </settings>
 ~~~
 
-Các giá trị username/password trong ví dụ là placeholder; CI nên tạo/cung cấp settings file từ secret store hoặc dùng cơ chế credentials của nền tảng. Không commit file có token thật vào repository.
+The username/password values in this example are placeholders; CI should generate/supply the settings file from a secret store or use platform credential mechanisms. Never commit files containing real tokens to repositories.
 
-### 6.1. Maven chọn repository theo version
+### 6.1. Maven Selects Repository Based on Version
 
-Với 2.5.0-SNAPSHOT, Maven deploy vào snapshotRepository. Với release version như 2.5.0, Maven deploy vào repository. Repository manager vẫn phải cấu hình chính sách redeploy riêng; distributionManagement chỉ chỉ ra đích publish, không tự bảo đảm artifact bất biến.
+For `2.5.0-SNAPSHOT`, Maven deploys to `snapshotRepository`. For a release version like `2.5.0`, Maven deploys to `repository`. The repository manager must still enforce its own redeploy policy; `distributionManagement` only selects the target, and does not itself enforce artifact immutability.
 
-### 6.2. Pin Maven plugin versions
+### 6.2. Pin Maven Plugin Versions
 
-Release process nên pin version của Maven Deploy Plugin, Compiler Plugin, Release Plugin và các plugin tạo metadata/package. Nếu plugin version thay đổi ngầm, cùng source có thể được publish với cách đóng gói hoặc metadata khác.
+Release processes should pin versions of Maven Deploy Plugin, Compiler Plugin, Release Plugin, and plugins generating metadata/packages. If plugin versions drift silently, identical source may be published with different packaging or metadata.
 
-Ví dụ khai báo plugin version:
+Example plugin version declaration:
 
 ~~~xml
 <build>
@@ -294,17 +294,17 @@ Ví dụ khai báo plugin version:
 </build>
 ~~~
 
-Version ở đây là ví dụ. Dự án nên dùng version đã được kiểm thử với Maven/JDK của mình và quản lý tập trung trong parent POM hoặc pluginManagement.
+The version here is an example. Projects should use versions tested with their Maven/JDK and manage them centrally in a parent POM or `pluginManagement`.
 
-### 6.3. Không deploy release từ mọi pull request
+### 6.3. Do Not Deploy Releases from Every Pull Request
 
-Pull request thường nên chạy verify/test và có thể publish snapshot hoặc artifact tạm trong một repository riêng. Release repository chỉ nên được ghi bởi pipeline phát hành có điều kiện rõ ràng, ví dụ tag hợp lệ, branch được bảo vệ, required checks pass và quyền publish được cấp.
+Pull requests should normally run verify/test checks and optionally publish snapshots or temporary artifacts to a separate repository. Release repositories should be written to only by release pipelines under explicit conditions, such as a valid tag, protected branch, passing required checks, and granted publish permissions.
 
-## 7. Cấu hình Gradle để publish version có kiểm soát
+## 7. Configuring Gradle for Controlled Version Publishing
 
-Gradle maven-publish tạo publication từ component Java và gửi artifact đến Maven repository. Version của project là một phần của tọa độ.
+Gradle `maven-publish` builds a publication from the Java component and sends artifacts to a Maven repository. Project `version` forms part of the coordinates.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 plugins {
@@ -340,138 +340,138 @@ publishing {
 }
 ~~~
 
-Đây là ví dụ cấu hình theo quy ước version. Với build thực tế, nên lấy releaseVersion từ pipeline/tag đã xác minh, tách URL release/snapshot rõ ràng và không đưa credentials vào source. Repository manager phải từ chối redeploy release version ngay cả khi build script chọn nhầm hoặc bị thay đổi.
+This is an example configuring URL selection by version convention. In real builds, obtain `releaseVersion` from a verified pipeline/tag, keep release/snapshot URLs clearly separated, and never place credentials in source. The repository manager must reject release version redeployment even if a build script accidentally picks or alters the version.
 
 Publish:
 
 ~~~bash
-# Publish snapshot theo version mặc định trong ví dụ
+# Publish snapshot using the default version in the example
 ./gradlew publish
 
-# Publish version được pipeline truyền vào
+# Publish version passed in by pipeline
 ./gradlew publish -PreleaseVersion=2.5.0
 ~~~
 
-Lệnh publish có side effect lên repository. Chỉ chạy trong job có quyền và điều kiện phù hợp. Trước khi publish, pipeline cần xác nhận version chưa tồn tại hoặc repository sẽ từ chối nếu đã có.
+The `publish` command has side effects on the repository. Run it only in authorized jobs under proper conditions. Before publishing, the pipeline should confirm the version does not yet exist, or rely on the repository rejecting duplicates.
 
-### 7.1. Tách version của project khỏi version của build thử nghiệm
+### 7.1. Separate Project Version from Experimental Build Versions
 
-Không nên để mọi local build tự động dùng version release chính thức. Có thể dùng SNAPSHOT, prerelease identifier hoặc build number riêng cho artifact thử nghiệm. Pipeline release sẽ lấy version từ tag đã được xác minh và kiểm tra rằng tọa độ đó chưa được sử dụng.
+Do not let every local build automatically default to an official release version. Use `SNAPSHOT`, pre-release identifiers, or distinct build numbers for experimental artifacts. Release pipelines derive the version from a verified tag and check that those coordinates have not already been used.
 
-### 7.2. Multi-module versioning
+### 7.2. Multi-Module Versioning
 
-Trong multi-project build, các module có thể dùng cùng version hoặc version độc lập. Nếu phát hành cùng một sản phẩm/BOM, dùng version alignment thường giúp consumer hiểu một release bao gồm những module nào. Nếu module có vòng đời độc lập, có thể version riêng nhưng cần quản lý dependency compatibility rõ ràng.
+In multi-project builds, modules can share a single version or have independent versions. When releasing a unified product/BOM, version alignment helps consumers know which modules belong to a release. If modules have independent lifecycles, they may be versioned separately while managing dependency compatibility clearly.
 
-Không publish hai binary khác nhau dưới cùng tọa độ module/version chỉ vì chúng được build từ hai nhánh khác nhau.
+Never publish two different binaries under the same module/version coordinates simply because they were built from two different branches.
 
-## 8. Quy trình release từ source revision đến repository
+## 8. Release Workflow from Source Revision to Repository
 
-Một release đáng tin cậy nên có chuỗi bước có thể truy vết:
+A trustworthy release should follow a traceable sequence of steps:
 
 ~~~mermaid
 flowchart TD
-    A["Chọn commit và tạo release tag"] --> B["Xác minh version và working tree"]
-    B --> C["Build sạch bằng Wrapper/toolchain đã pin"]
-    C --> D["Compile, test và quality gates"]
-    D --> E["Tạo candidate artifacts"]
-    E --> F["Kiểm tra tọa độ chưa được phát hành"]
-    F --> G["Publish vào staging"]
-    G --> H["Kiểm tra POM, metadata, checksum và signature"]
-    H --> I{"Được duyệt?"}
-    I -->|Không| J["Hủy staging candidate và sửa version/source"]
-    I -->|Có| K["Promote sang release repository"]
-    K --> L["Lưu provenance và thông báo release"]
+    A["Select commit and create release tag"] --> B["Verify version and working tree"]
+    B --> C["Clean build with pinned Wrapper/toolchain"]
+    C --> D["Compile, test, and quality gates"]
+    D --> E["Create candidate artifacts"]
+    E --> F["Verify coordinates are unreleased"]
+    F --> G["Publish to staging"]
+    G --> H["Inspect POM, metadata, checksums, and signatures"]
+    H --> I{"Approved?"}
+    I -->|No| J["Drop staging candidate and fix version/source"]
+    I -->|Yes| K["Promote to release repository"]
+    K --> L["Record provenance and announce release"]
 ~~~
 
-### 8.1. Chọn source revision
+### 8.1. Selecting the Source Revision
 
-Release cần gắn với một commit/tag xác định. Nên dùng tag được bảo vệ hoặc quy trình release branch rõ ràng. Tránh publish từ working tree có thay đổi chưa commit.
+Releases must be tied to a specific commit/tag. Use protected tags or explicit release-branch workflows. Avoid publishing from a working tree containing uncommitted changes.
 
-### 8.2. Xác minh version
+### 8.2. Verifying the Version
 
-Pipeline cần kiểm tra version tuân theo quy tắc của sản phẩm, version khớp với release tag hoặc metadata release, không phải version snapshot nếu đang publish vào release repository, tọa độ/version chưa được sử dụng và các module/BOM liên quan có version alignment phù hợp.
+The pipeline must verify that the version obeys product policy, matches the release tag or release metadata, is not a snapshot version when publishing to a release repository, has unused coordinates/version, and maintains proper version alignment across related modules/BOMs.
 
-### 8.3. Build và kiểm chứng
+### 8.3. Building and Verifying
 
-Chạy clean verification với Wrapper/JDK/plugin đã pin. Bao gồm compile, unit/integration tests cần thiết, static analysis, coverage và security checks theo release policy.
+Run clean verification with pinned Wrapper/JDK/plugins. This includes compilation, required unit/integration tests, static analysis, coverage, and security checks per release policy.
 
-### 8.4. Staging repository
+### 8.4. Staging Repositories
 
-Staging cho phép publish candidate trước khi công bố rộng rãi. Nhóm có thể kiểm tra nội dung, metadata, dependency graph và chữ ký. Sau khi đạt yêu cầu, staging repository được promote hoặc release theo cơ chế repository manager.
+Staging lets you publish candidates before broad release. Teams can inspect contents, metadata, dependency graphs, and signatures. Once requirements pass, the staging repository is promoted or released per repository manager mechanics.
 
-Staging giúp tránh để consumer nhìn thấy một release chưa hoàn chỉnh trong lúc nhiều file đang được upload. Nếu publish thất bại giữa chừng, có thể đóng/hủy staging candidate và tạo lại theo quy trình mà không thay đổi release đã công bố.
+Staging prevents consumers from seeing a half-published release while multiple files are being uploaded. If publishing fails midway, close/drop the staging candidate and recreate it properly without touching published releases.
 
-### 8.5. Publish/promote một lần
+### 8.5. Publish/Promote Once
 
-Sau khi candidate được phê duyệt, promote vào release repository. Release repository nên từ chối redeploy. Nếu pipeline bị retry sau khi publish thành công nhưng response bị timeout, bước retry cần kiểm tra tọa độ và checksum trước khi thực hiện lại; không giả định upload lần hai là an toàn.
+Once a candidate is approved, promote it to the release repository. The release repository should reject redeployment. If a pipeline retries after a successful publish whose response timed out, the retry step must check coordinates and checksums before retrying; do not assume a second upload is safe.
 
-## 9. Release tag, version và artifact phải khớp nhau
+## 9. Release Tag, Version, and Artifact Must Match
 
-Một quy ước phổ biến là tag Git v2.5.0 tương ứng với artifact version 2.5.0. Prefix v là quy ước của Git tag, không nhất thiết xuất hiện trong Maven/Gradle coordinates.
+A common convention is Git tag `v2.5.0` corresponding to artifact version `2.5.0`. The `v` prefix is a Git tag convention and does not necessarily appear in Maven/Gradle coordinates.
 
-Ví dụ:
+Example:
 
     Git tag: v2.5.0
     Maven version: 2.5.0
     Artifact: com.example.platform:customer-client:2.5.0
 
-Pipeline có thể lấy version từ tag, bỏ prefix đã quy định, rồi truyền vào build. Cần xác minh tag là tag hợp lệ và trỏ tới commit được phép phát hành.
+The pipeline can derive the version from the tag, strip the configured prefix, and pass it into the build. Verify that the tag is valid and points to a commit authorized for release.
 
-### 9.1. Không để version được nhập độc lập ở nhiều nơi
+### 9.1. Do Not Maintain Versions Independently in Multiple Places
 
-Nếu version nằm trong gradle.properties, pom.xml, release tag, Docker tag và manifest nhưng mỗi nơi được cập nhật thủ công, chúng có thể lệch nhau. Hãy chọn một nguồn version chính và sinh/kiểm tra các giá trị còn lại từ nguồn đó.
+If the version lives in `gradle.properties`, `pom.xml`, release tags, Docker tags, and manifests and each is updated manually, they can drift out of sync. Choose a single authoritative version source and derive or validate the remaining values from it.
 
-### 9.2. Tag bất biến
+### 9.2. Immutable Tags
 
-Tag release nên được bảo vệ và không di chuyển sang commit khác. Nếu tag v2.5.0 đã được dùng để publish, không force-update tag để trỏ sang commit khác. Nếu cần sửa release, tạo tag/version mới theo chính sách.
+Release tags should be protected and never moved to another commit. If tag `v2.5.0` has already been used to publish, do not force-update the tag to point elsewhere. If a release fix is needed, create a new tag/version per policy.
 
-### 9.3. Version của container image
+### 9.3. Container Image Versions
 
-Container image thường được gắn tag version và digest. Tag có thể bị cập nhật nếu registry cho phép; digest định danh nội dung image. Release process nên lưu digest và dùng digest khi cần triển khai chính xác cùng image đã kiểm chứng.
+Container images typically carry version tags and digests. Tags can be updated if the registry allows; digests uniquely identify image contents. Release workflows should record digests and deploy by digest when exact verified images are required.
 
-## 10. Checksum, signature và provenance
+## 10. Checksums, Signatures, and Provenance
 
-Tính bất biến của repository giúp tọa độ ổn định. Checksum, chữ ký và provenance bổ sung khả năng xác minh nội dung và nguồn gốc.
+Repository immutability keeps coordinates stable. Checksums, signatures, and provenance add content and origin verification.
 
-### 10.1. Checksum
+### 10.1. Checksums
 
-SHA-256 có thể xác nhận file tải về có cùng nội dung với file đã ghi nhận:
+SHA-256 confirms a downloaded file matches recorded contents:
 
 ~~~bash
 sha256sum customer-client-2.5.0.jar
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath 'customer-client-2.5.0.jar'
 ~~~
 
-Checksum phát hiện khác biệt byte, nhưng nếu checksum được tải từ cùng một nguồn đã bị xâm nhập thì nó không tự chứng minh nguồn gốc đáng tin cậy.
+Checksums detect byte-level differences, though if a checksum is fetched from the same compromised source, it does not independently prove trusted origin.
 
-### 10.2. Chữ ký số
+### 10.2. Digital Signatures
 
-Chữ ký số cho phép consumer xác minh artifact được ký bởi identity sở hữu khóa tương ứng và nội dung không bị thay đổi sau khi ký. Quy trình cần bảo vệ private key, quản lý key rotation và công bố public key/fingerprint qua kênh đáng tin cậy.
+Digital signatures allow consumers to verify that an artifact was signed by the identity holding the corresponding key and that contents were not altered after signing. Processes must protect private keys, manage key rotation, and publish public keys/fingerprints over trusted channels.
 
-Không lưu private signing key trong repository hoặc log CI. Có thể dùng signing service hoặc secret manager/HSM theo chính sách tổ chức.
+Do not store private signing keys in repositories or CI logs. Use a signing service or secret manager/HSM per organizational policy.
 
 ### 10.3. Provenance
 
-Provenance mô tả artifact được tạo từ source revision nào, bởi build definition/tool nào, trong môi trường và identity nào. Với release, nên liên kết artifact digest với repository và commit SHA, release tag/version, CI workflow và run ID, JDK/build tool/plugin quan trọng, dependency/SBOM nếu có và identity của pipeline tạo artifact.
+Provenance describes which source revision, build definition/tool, environment, and identity produced the artifact. For releases, link the artifact digest with repository and commit SHA, release tag/version, CI workflow and run ID, key JDK/build tool/plugin versions, dependencies/SBOM if available, and the identity of the building pipeline.
 
-Provenance giúp điều tra và xác minh chuỗi tạo artifact. Nó không thay thế repository immutability hoặc chữ ký.
+Provenance assists investigation and build-chain verification. It does not replace repository immutability or signatures.
 
 ### 10.4. SBOM
 
-Software Bill of Materials liệt kê dependency/thành phần trong sản phẩm. SBOM giúp nhóm biết release chứa thư viện nào để đánh giá lỗ hổng hoặc license. SBOM nên được gắn với đúng artifact digest/version; một SBOM của commit khác không thể đại diện cho binary đã publish.
+A Software Bill of Materials lists dependencies/components inside a product. SBOMs help teams know which libraries a release includes for vulnerability or license evaluation. An SBOM must tie to the exact artifact digest/version; an SBOM from another commit cannot represent the published binary.
 
-## 11. Version conflict và dependency resolution
+## 11. Version Conflicts and Dependency Resolution
 
-Khi nhiều module yêu cầu các version khác nhau của cùng dependency, Gradle/Maven có thể chọn version theo quy tắc resolution. Điều này không nên được dùng để che giấu việc release artifact bị ghi đè.
+When multiple modules require different versions of the same dependency, Gradle/Maven may pick a version via resolution rules. This should never be relied upon to mask overwritten release artifacts.
 
-### 11.1. Gradle dependency constraints và platforms
+### 11.1. Gradle Dependency Constraints and Platforms
 
-Gradle có thể dùng platform/BOM hoặc constraints để căn chỉnh version:
+Gradle can use platforms/BOMs or constraints to align versions:
 
 ~~~groovy
 dependencies {
@@ -480,11 +480,11 @@ dependencies {
 }
 ~~~
 
-BOM giúp quản lý một tập version tương thích. Version của BOM cũng cần bất biến. Khi phát hành BOM mới, tăng version của BOM thay vì thay nội dung dưới version đã công bố.
+A BOM manages a compatible set of versions. BOM versions must also be immutable. When releasing a new BOM, bump the BOM version instead of altering contents under a published version.
 
-### 11.2. Maven dependencyManagement
+### 11.2. Maven `dependencyManagement`
 
-Maven có thể quản lý version tập trung:
+Maven can manage versions centrally:
 
 ~~~xml
 <dependencyManagement>
@@ -498,98 +498,98 @@ Maven có thể quản lý version tập trung:
 </dependencyManagement>
 ~~~
 
-Consumer có thể khai báo dependency mà không lặp lại version. Tuy nhiên, dependencyManagement chỉ quản lý version mặc định; module vẫn phải khai báo dependency thực sự cần dùng.
+Consumers can declare dependencies without repeating versions. However, `dependencyManagement` only supplies default managed versions; modules still must declare the dependencies they actually use.
 
-### 11.3. Tránh dynamic versions trong release
+### 11.3. Avoid Dynamic Versions in Releases
 
-Các khai báo như 1.+, latest.release, version range hoặc changing modules có thể resolve sang version khác theo thời gian. Chúng có thể tiện trong development nhưng làm giảm khả năng tái lập của release build.
+Declarations such as `1.+`, `latest.release`, version ranges, or changing modules can resolve to different versions over time. They may be convenient during development, yet undermine release build reproducibility.
 
-Release pipeline nên resolve dependency theo version đã pin hoặc lock, lưu dependency tree/SBOM và xác minh checksum. Không dựa vào việc repository tình cờ trả về cùng một version trong mọi lần chạy.
+Release pipelines should resolve dependencies using pinned or locked versions, save dependency trees/SBOMs, and verify checksums. Do not rely on repositories happening to return the same version on every run.
 
-## 12. Sửa lỗi sau khi release
+## 12. Fixing Bugs After Release
 
-Nếu phát hiện bug sau khi publish, cách xử lý phụ thuộc mức độ nghiêm trọng và khả năng tương thích.
+If a bug is discovered after publishing, handling depends on severity and compatibility.
 
-### 12.1. Phát hành patch version
+### 12.1. Releasing a Patch Version
 
-Nếu sửa lỗi tương thích ngược, phát hành patch version mới. Ví dụ:
+For a backward-compatible fix, release a new patch version. Example:
 
     2.5.0  ->  2.5.1
 
-Consumer nâng dependency có chủ đích. Release 2.5.0 vẫn giữ nguyên nội dung để những hệ thống đã dùng nó có thể tái tạo build.
+Consumers intentionally upgrade their dependency. Release `2.5.0` keeps its original contents so systems already using it can reproduce builds.
 
-### 12.2. Phát hành minor/major version
+### 12.2. Releasing a Minor/Major Version
 
-Nếu cần thêm API tương thích ngược, có thể tăng MINOR. Nếu thay đổi contract không tương thích, tăng MAJOR. Nhóm cần ghi migration notes và hướng dẫn nâng cấp cho consumer.
+If a backward-compatible API addition is needed, bump MINOR. If breaking the contract, bump MAJOR. Teams must provide migration notes and upgrade instructions for consumers.
 
-### 12.3. Yanking, quarantine hoặc block download
+### 12.3. Yanking, Quarantine, or Blocking Downloads
 
-Repository manager hoặc registry có thể hỗ trợ đánh dấu version lỗi, ẩn khỏi kết quả mới hoặc chặn tải. Việc này giúp giảm khả năng consumer mới chọn version đó, nhưng không làm biến mất artifact khỏi các máy đã cache và không sửa dependency declaration đã pin.
+Repository managers or registries may support flagging faulty versions, hiding them from new resolution results, or blocking downloads. This reduces the chance of new consumers picking that version, though it does not remove artifacts from machines with existing caches or fix pinned dependency declarations.
 
-Không nên xóa lịch sử release một cách tùy tiện. Hãy ghi nhận lý do, phạm vi ảnh hưởng và version thay thế.
+Do not arbitrarily erase release history. Document the reason, impact scope, and replacement version.
 
 ### 12.4. Rollback
 
-Rollback thường có nghĩa triển khai lại một artifact version trước đó đã biết là ổn định, hoặc revert source change rồi phát hành version mới theo quy trình. Với thư viện, consumer có thể pin về version trước nếu tương thích. Với database schema hoặc stateful application, rollback còn cần migration strategy riêng.
+Rollback typically means redeploying a prior artifact version known to be stable, or reverting source changes and releasing a new version through the workflow. For libraries, consumers can pin back to an earlier version if compatible. For database schemas or stateful applications, rollbacks also require dedicated migration strategies.
 
-## 13. Các tình huống dễ làm ghi đè artifact ngoài ý muốn
+## 13. Scenarios That Risk Unintended Artifact Overwrites
 
-| Tình huống | Rủi ro | Kiểm soát |
+| Scenario | Risk | Control |
 |---|---|---|
-| CI retry publish sau timeout | Không biết lần đầu đã ghi thành công chưa | Kiểm tra tọa độ/checksum trước khi retry |
-| Hai pipeline cùng release một version | Race condition và file bị thay thế | Single release job/lock và repository redeploy policy |
-| Developer publish từ local | Artifact thiếu provenance hoặc sai commit | Giới hạn quyền publish release cho CI |
-| Version lấy từ biến môi trường tùy ý | Nhiều commit dùng cùng version | Lấy version từ tag/release metadata đã xác minh |
-| Snapshot bị consumer dùng như release | Dependency thay đổi theo thời gian | Tách snapshot/release repository và policy |
-| Xóa release rồi upload lại | Cache/mirror/checksum không nhất quán | Tăng version mới, giữ lịch sử |
-| Publish JAR và POM không đồng bộ | Metadata mô tả sai binary | Staging, kiểm tra publication hoàn chỉnh trước promote |
-| Tag release bị di chuyển | Source tag không còn khớp artifact | Bảo vệ tag và lưu commit SHA |
-| Repository cho redeploy | Cùng tọa độ có nhiều nội dung | Disable redeploy cho release repository |
+| CI retries publish after timeout | Unknown whether first attempt succeeded | Check coordinates/checksum before retrying |
+| Two pipelines release the same version concurrently | Race condition and overwritten files | Single release job/lock and repository redeploy policy |
+| Developer publishes from local machine | Artifact lacks provenance or comes from wrong commit | Restrict release publish permissions to CI |
+| Version read from arbitrary environment variable | Multiple commits reuse the same version | Derive version from verified tag/release metadata |
+| Snapshot consumed as a release | Dependency mutates over time | Separate snapshot/release repositories and policies |
+| Delete release and re-upload | Inconsistent caches, mirrors, and checksums | Increment to a new version, preserve history |
+| JAR and POM published out of sync | Metadata misdescribes binary | Staging, verify complete publication before promotion |
+| Release tag moved | Source tag no longer matches artifact | Protect tags and record commit SHA |
+| Repository allows redeploy | Same coordinates hold multiple payloads | Disable redeploy on release repositories |
 
-## 14. Thiết kế CI release pipeline có tính bất biến
+## 14. Designing an Immutable CI Release Pipeline
 
-Một pipeline phát hành nên tách rõ verify và publish:
+A release pipeline should clearly separate verification and publishing:
 
-1. Pull request: compile/test/quality checks; không ghi release repository.
-2. Main branch: kiểm chứng tích hợp, có thể publish snapshot/prerelease.
-3. Release tag: xác minh tag, version và commit; chạy clean verification.
-4. Candidate: tạo publication vào staging repository.
-5. Validation: kiểm tra artifact coordinates, POM/metadata, checksum, signature và SBOM.
-6. Promotion: promote candidate đã được duyệt vào release repository.
-7. Record: lưu release manifest, provenance và checksum.
-8. Notify: cung cấp release notes và version mới cho consumer.
+1. Pull request: compile/test/quality checks; do not write to release repositories.
+2. Main branch: integration verification, optionally publish snapshots/pre-releases.
+3. Release tag: verify tag, version, and commit; run clean verification.
+4. Candidate: create publication into staging repository.
+5. Validation: verify artifact coordinates, POM/metadata, checksums, signatures, and SBOM.
+6. Promotion: promote approved candidate to release repository.
+7. Record: store release manifest, provenance, and checksums.
+8. Notify: deliver release notes and new version to consumers.
 
-### 14.1. Kiểm tra version tồn tại trước publish
+### 14.1. Check Version Existence Before Publishing
 
-Pipeline có thể truy vấn repository manager hoặc dùng API của nó để kiểm tra tọa độ/version. Đây là bước hỗ trợ phát hiện sớm. Repository manager vẫn cần chặn redeploy vì hai pipeline có thể kiểm tra đồng thời và cùng thấy version chưa tồn tại.
+Pipelines can query the repository manager or use its API to check coordinates/version. This serves as early detection. The repository manager must still block redeploy because two pipelines could check concurrently and both see the version absent.
 
-### 14.2. Xử lý publish không hoàn chỉnh
+### 14.2. Handling Incomplete Publishes
 
-Nếu upload nhiều file và một file thất bại, không nên để consumer thấy một publication nửa vời. Staging repository hoặc transaction/promotion mechanism giúp giữ candidate chưa công bố cho đến khi tất cả file cần thiết đã có và được kiểm tra.
+If uploading multiple files and one fails, consumers must not see a half-published release. Staging repositories or transaction/promotion mechanisms keep candidates hidden until every required file is present and verified.
 
-Nếu backend không có staging, cần có quy trình publish tuần tự, kiểm tra đầy đủ file và quyền hạn chế truy cập cho đến khi publication hoàn chỉnh.
+If the backend lacks staging, implement sequential publishing, full-file verification, and restricted access until the publication is complete.
 
-### 14.3. Retry phải idempotent theo nội dung
+### 14.3. Retries Must Be Content-Idempotent
 
-Publish step có thể bị timeout sau khi server đã nhận file. Khi retry, pipeline cần xác định tọa độ đã tồn tại chưa, checksum trên repository có trùng artifact vừa build không, publication đã hoàn tất hay chỉ có một phần file và repository có policy từ chối redeploy không.
+A publish step can time out after the server already received the file. On retry, the pipeline must determine whether the coordinates already exist, whether the repository checksum matches the freshly built artifact, whether the publication is complete or partial, and whether the repository policy rejects redeploy.
 
-Nếu cùng version đã tồn tại với checksum giống hệt, pipeline có thể ghi nhận lần publish trước đã thành công theo policy. Nếu checksum khác, dừng và điều tra; không cố ghi đè.
+If the same version already exists with an identical checksum, the pipeline may treat the prior publish as succeeded per policy. If checksums differ, stop and investigate; do not force an overwrite.
 
-## 15. Ví dụ quy tắc version cho thư viện Java
+## 15. Example Versioning Rules for a Java Library
 
-Giả sử thư viện customer-client có public API và phát hành theo SemVer:
+Suppose the `customer-client` library has a public API and follows SemVer:
 
-| Thay đổi | Version trước | Version sau |
+| Change | Previous Version | New Version |
 |---|---:|---:|
-| Sửa lỗi xử lý null, không đổi API | 2.5.0 | 2.5.1 |
-| Thêm method mới tương thích ngược | 2.5.1 | 2.6.0 |
-| Xóa method public đã công bố | 2.6.0 | 3.0.0 |
-| Thay đổi type của tham số public | 2.6.0 | 3.0.0 |
-| Bản thử nghiệm trước release | 2.7.0 | 2.7.0-rc.1 |
+| Fix null-handling bug, no API change | 2.5.0 | 2.5.1 |
+| Add backward-compatible new method | 2.5.1 | 2.6.0 |
+| Remove published public method | 2.6.0 | 3.0.0 |
+| Change public parameter type | 2.6.0 | 3.0.0 |
+| Pre-release candidate before release | 2.7.0 | 2.7.0-rc.1 |
 
-Đây là ví dụ áp dụng SemVer. Với thay đổi hành vi, serialization, transitive dependency hoặc runtime requirement, cần đánh giá compatibility thực tế thay vì chỉ nhìn chữ ký Java.
+These illustrate applying SemVer. For behavioral changes, serialization changes, transitive dependencies, or runtime requirements, evaluate actual compatibility rather than looking solely at Java signatures.
 
-Một release process có thể tuân theo:
+A release lifecycle may follow:
 
     main branch:
       2.7.0-SNAPSHOT
@@ -601,49 +601,49 @@ Một release process có thể tuân theo:
     stable release:
       2.7.0
 
-    bug fix sau phát hành:
+    post-release bug fix:
       2.7.1
 
-Mỗi prerelease có tọa độ riêng và không được thay nội dung tùy tiện sau khi đã công bố. Nếu cần một candidate mới, tăng identifier như rc.2.
+Each pre-release has distinct coordinates and must not have its contents arbitrarily changed once published. If a new candidate is needed, increment the identifier such as `rc.2`.
 
-## 16. Checklist trước và sau khi publish
+## 16. Pre- and Post-Publish Checklists
 
-Trước publish:
+Before publishing:
 
-- Version tuân theo chính sách của artifact.
-- Release tag trỏ tới commit chính xác và không bị di chuyển.
-- Working tree/build input được kiểm soát.
-- Wrapper, JDK, plugin và dependency được pin theo policy.
-- Clean verification và required quality gates đều pass.
-- Release coordinates chưa được dùng.
-- Candidate artifacts được tạo một lần từ source đã xác định.
-- POM/Gradle metadata, classifier và file bổ sung đầy đủ.
-- Repository đích là snapshot, staging hay release đúng mục đích.
-- Job có quyền publish tối thiểu; secret không bị lộ.
+- Version complies with the artifact's versioning policy.
+- Release tag points to the exact commit and has not moved.
+- Working tree/build inputs are controlled.
+- Wrapper, JDK, plugins, and dependencies are pinned per policy.
+- Clean verification and required quality gates pass.
+- Release coordinates are unused.
+- Candidate artifacts are built once from verified source.
+- POM/Gradle metadata, classifiers, and supplementary files are complete.
+- Target repository is snapshot, staging, or release as intended.
+- Job holds least-privilege publish permissions; secrets are never exposed.
 
-Sau publish:
+After publishing:
 
-- Artifact có thể được resolve từ repository bằng tọa độ dự kiến.
-- Checksum trên repository khớp file candidate.
-- Signature/provenance/SBOM được lưu nếu policy yêu cầu.
-- Release manifest liên kết version với commit và CI run.
-- Release repository từ chối redeploy cùng version.
-- Release notes nêu thay đổi, compatibility và hướng nâng cấp.
-- Consumer được cung cấp version mới và hướng dẫn migration khi cần.
+- Artifact resolves from the repository at expected coordinates.
+- Checksums in the repository match candidate files.
+- Signatures/provenance/SBOM are stored if required by policy.
+- Release manifest links the version to commit and CI run.
+- Release repository rejects redeployment of the same version.
+- Release notes cover changes, compatibility, and upgrade paths.
+- Consumers receive the new version and migration instructions when needed.
 
-## 17. Những hiểu nhầm thường gặp
+## 17. Common Misconceptions
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| Có thể publish lại cùng version nếu chỉ sửa một lỗi nhỏ | Cùng tọa độ/version phải đại diện cho cùng nội dung; sửa lỗi cần version mới |
-| Snapshot và release chỉ khác tên | Snapshot có thể thay đổi theo metadata/update policy; release cần bất biến |
-| distributionManagement tự ngăn redeploy | Nó chọn repository đích; repository manager phải thực thi redeploy policy |
-| Xóa version cũ rồi upload lại là an toàn | Cache, mirror, checksum và consumer hiện hữu có thể giữ nội dung cũ |
-| Cùng tên JAR nghĩa là cùng artifact | Cần checksum và metadata để xác nhận nội dung |
-| Chỉ cần SemVer cho mọi loại sản phẩm | Version scheme phải phản ánh contract và vòng đời của sản phẩm |
-| Checksum tự chứng minh nguồn gốc | Checksum xác nhận nội dung; chữ ký/provenance giúp xác minh identity và quy trình |
-| CI retry publish luôn an toàn | Cần kiểm tra tọa độ và checksum vì lần đầu có thể đã thành công |
-| Release tag có thể di chuyển nếu cần hotfix | Tag đã dùng để phát hành nên bất biến; hotfix dùng tag/version mới |
-| Publish thành công nghĩa là mọi file publication hoàn chỉnh | Cần kiểm tra POM, metadata, classifier, signature và staging/promotion |
+| You can republish the same version for a minor bug fix | Same coordinates/version must represent identical contents; fixes need a new version |
+| Snapshots and releases differ only by name | Snapshots can mutate per metadata/update policies; releases must be immutable |
+| `distributionManagement` prevents redeployment | It chooses the target repository; the repository manager enforces redeploy policies |
+| Deleting the old version and re-uploading is safe | Caches, mirrors, checksums, and existing consumers may hold old contents |
+| Same JAR filename means same artifact | Checksums and metadata are required to confirm contents |
+| SemVer fits every product | Versioning schemes must reflect the product's contract and lifecycle |
+| Checksums alone prove origin | Checksums verify content; signatures/provenance verify identity and process |
+| CI publish retries are always safe | Check coordinates and checksums first because the initial attempt may have succeeded |
+| Release tags can be moved for hotfixes | Published release tags should be immutable; hotfixes use new tags/versions |
+| Publish success means all publication files are complete | Inspect POM, metadata, classifiers, signatures, and staging/promotion |
 
-Chính sách phiên bản phát hành xác định ý nghĩa của từng version và cách consumer nâng cấp. Release artifact phải bất biến: cùng tọa độ/version luôn đại diện cho cùng nội dung. Snapshot hoặc development version có thể thay đổi trong repository riêng theo update policy; release version phải được bảo vệ bằng quy tắc từ chối redeploy ở repository manager. CI nên phát hành từ commit/tag xác định, chạy đầy đủ verification, publish candidate vào staging, kiểm tra checksum/metadata/signature rồi mới promote. Khi phát hiện lỗi, phát hành version mới hoặc áp dụng cơ chế quarantine/yank theo policy, giữ lịch sử artifact cũ để có thể truy vết và rollback. Điều đó giúp build tái lập, dependency resolution đáng tin cậy và mỗi release có nguồn gốc rõ ràng.
+A release versioning policy defines what each version means and how consumers upgrade. Release artifacts must be immutable: identical coordinates/versions must always represent identical contents. Snapshot or development versions can mutate inside dedicated repositories per update policies; release versions must be protected by disallowing redeployment in the repository manager. CI should release from verified commits/tags, run full verification, publish candidates to staging, verify checksums/metadata/signatures, and then promote. When bugs arise, publish a new version or apply quarantine/yanking per policy while retaining historical artifacts for traceability and rollback. That keeps builds reproducible, dependency resolution reliable, and every release clearly traceable to its source.

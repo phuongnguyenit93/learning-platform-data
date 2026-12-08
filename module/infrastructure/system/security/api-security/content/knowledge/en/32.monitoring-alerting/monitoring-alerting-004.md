@@ -1,56 +1,56 @@
-# Theo dõi client vượt quota hoặc gọi endpoint đắt
+# Tracking Clients Exceeding Quotas or Calling Expensive Endpoints
 
-Một API có thể hoạt động bình thường ở mức trung bình nhưng vẫn bị một client, tenant hoặc integration tiêu thụ phần lớn tài nguyên. Một API key gọi liên tục endpoint export, một tenant gửi batch lớn, một worker lặp truy vấn tìm kiếm tốn kém hoặc một nhóm request làm phát sinh nhiều lời gọi downstream có thể đẩy CPU, database connection, queue và chi phí vận hành lên cao. Nếu chỉ nhìn tổng request mỗi giây, hệ thống khó xác định ai đang tạo tải, endpoint nào gây tốn kém và hành động nào cần được thực hiện.
+An API may look healthy on average while a single client, tenant, or integration consumes the majority of its resources. One API key repeatedly calling an export endpoint, one tenant submitting massive batches, one worker looping expensive search queries, or a handful of requests triggering heavy downstream fan-out can spike CPU, database connections, queues, and operational costs. Looking only at total requests per second makes it hard to identify who is generating the load, which endpoint is expensive, and what action to take.
 
-Theo dõi client vượt quota hoặc gọi endpoint đắt là việc kết hợp **usage metering, resource-cost telemetry, rate-limit decision và cảnh báo theo actor/endpoint**. Mục tiêu là phát hiện hành vi bất thường đủ sớm, bảo vệ tính sẵn sàng và công bằng giữa các client, đồng thời tránh khóa nhầm người dùng hợp lệ dùng chung IP hoặc có đợt tải tăng theo mùa vụ.
+Tracking clients exceeding quotas or calling expensive endpoints combines **usage metering, resource-cost telemetry, rate-limit decisions, and per-actor/per-endpoint alerting**. The goal is to catch abnormal consumption early, protect availability and fairness across clients, and avoid blocking legitimate users sharing an IP or experiencing seasonal traffic spikes.
 
-Trong phạm vi `SECURITY_API_SECURITY`, giám sát phải gắn với endpoint, object và luồng nghiệp vụ. Một request `GET` đơn giản và một request tạo báo cáo lớn không có cùng chi phí; một tenant có quota riêng; một API key đại diện cho integration; và một user có thể tạo tải qua nhiều endpoint. Cần đo đúng đơn vị sử dụng và liên kết metric với danh tính đã xác thực, thay vì coi mọi request có trọng số như nhau.
+Within `SECURITY_API_SECURITY`, monitoring must be tied to endpoints, objects, and business workflows. A simple `GET` request and a heavy report-generation request do not share the same cost; tenants carry distinct quotas; API keys represent integrations; and individual users can generate load across multiple endpoints. Measure usage in appropriate units and bind metrics to authenticated identities rather than treating all requests equally.
 
-## 1. Vì sao cần theo dõi quota và endpoint đắt?
+## 1. Why Monitor Quotas and Expensive Endpoints?
 
-Monitoring trả lời các câu hỏi:
+Monitoring answers key questions:
 
-- Client hoặc tenant nào đang dùng phần lớn request budget?
-- Endpoint nào có chi phí CPU, database, storage hoặc downstream cao?
-- Client đang vượt quota do traffic hợp lệ tăng, retry loop hay hành vi abuse?
-- Request bị từ chối bởi giới hạn nào: user, API key, tenant, endpoint, IP hay global capacity?
-- Một client đang gọi endpoint đắt nhiều hơn baseline của chính nó hay không?
-- Hệ thống có còn đủ worker, connection, queue và ngân sách để phục vụ client khác?
-- Khi quota bị vượt, response có đúng contract và có hướng dẫn retry phù hợp không?
+- Which client or tenant is consuming the largest share of the request budget?
+- Which endpoints carry high CPU, database, storage, or downstream costs?
+- Is a client exceeding its quota due to legitimate traffic growth, a retry loop, or abuse?
+- Which limit rejected the request: user, API key, tenant, endpoint, IP, or global capacity?
+- Is a client calling expensive endpoints significantly more than its own baseline?
+- Does the system still have enough workers, connections, queue space, and budget to serve other clients?
+- When a quota is exceeded, do responses match the contract and include proper retry guidance?
 
-Không phải mọi lần vượt quota đều là tấn công. Quota có thể được thiết kế để từ chối request bình thường khi client đã dùng hết ngân sách. Điều cần cảnh báo là pattern có nguy cơ gây hại: vượt lặp lại, chi phí tăng bất thường, phân bố tải mất cân bằng, retry storm, nhiều key được tạo để né giới hạn hoặc một endpoint đang làm suy giảm dịch vụ.
+Not every quota breach is an attack. Quotas are designed to reject excess requests once a client exhausts its budget. What warrants alerting are harmful patterns: repeated breaches, abnormal cost spikes, skewed load distribution, retry storms, multiple keys created to evade limits, or a single endpoint degrading the service.
 
-### 1.1. Phân biệt quota enforcement và incident
+### 1.1. Distinguishing Quota Enforcement from Incidents
 
-| Tình huống | Ý nghĩa | Phản ứng giám sát |
+| Situation | Meaning | Monitoring response |
 |---|---|---|
-| Một client chạm quota theo hợp đồng | Hạn mức hoạt động đúng | Ghi usage và trả `429` theo contract; thường không cần page on-call |
-| Nhiều client cùng chạm quota do traffic tăng | Có thể là đỉnh tải hợp lệ hoặc capacity không đủ | Kiểm tra baseline, capacity và tỷ lệ lỗi |
-| Một client liên tục vượt quota sau khi đã nhận `429` | Có thể là retry loop hoặc cố tình gây tải | Cảnh báo theo client, kiểm tra retry behavior và áp policy phù hợp |
-| Một endpoint đắt tăng mạnh cost/request | Có thể do query plan, payload hoặc abuse | Điều tra endpoint, request pattern và downstream |
-| Một tenant chiếm phần lớn worker/queue | Có nguy cơ noisy neighbor | Kiểm tra tenant budget, concurrency và fairness |
-| Rate limiter hoặc metering store lỗi | Hệ thống mất khả năng đo/enforce đáng tin | Cảnh báo hạ tầng; áp emergency cap hoặc fail-safe theo policy |
+| One client hits its contractual quota | Limits are functioning properly | Record usage and return `429` per contract; typically no on-call page needed |
+| Multiple clients hit quotas due to traffic growth | Could be a legitimate peak or insufficient capacity | Inspect baselines, capacity, and error rates |
+| One client repeatedly hits quota after receiving `429` | Possible retry loop or intentional load generation | Alert per client, inspect retry behavior, apply appropriate policy |
+| An expensive endpoint's cost/request jumps sharply | Possible bad query plan, large payloads, or abuse | Investigate endpoint, request patterns, and downstream services |
+| One tenant dominates workers/queues | Noisy-neighbor risk | Check tenant budgets, concurrency, and fairness |
+| Rate limiter or metering store fails | System loses reliable measurement/enforcement | Infrastructure alert; apply emergency caps or fail-safe per policy |
 
-## 2. Xác định client và phạm vi quota đáng tin cậy
+## 2. Identifying Clients and Quota Scopes Reliably
 
-Muốn biết ai đang tiêu thụ tài nguyên, cần phân biệt các loại identity. Không dùng một trường `clientId` do request tự gửi làm căn cứ duy nhất.
+To know who is consuming resources, distinguish identity types. Never rely solely on a self-reported `clientId` sent in the request.
 
-| Identity/signal | Đại diện cho | Vai trò trong metering |
+| Identity/signal | Represents | Role in metering |
 |---|---|---|
-| API key ID | Một credential/integration đã xác thực | Theo dõi usage và quota của key |
-| OAuth client ID | Ứng dụng hoặc workload được cấp quyền | Theo dõi traffic service/application |
-| User/principal ID | Người dùng đã xác thực | Hạn mức theo tài khoản và hành vi cá nhân |
-| Tenant/account ID | Khách hàng hoặc tổ chức | Quota tổng, fairness và chi phí ở cấp khách hàng |
-| Service account/workload ID | Một service nội bộ | Quota và budget service-to-service |
-| Session ID | Phiên hoạt động | Phát hiện burst và retry trong phiên |
-| IP address | Điểm ra mạng quan sát được | Tín hiệu phụ cho anonymous traffic và burst |
-| Endpoint/action | Chức năng được gọi | Phân bổ cost theo loại nghiệp vụ |
+| API key ID | An authenticated credential or integration | Tracks key-level usage and quota |
+| OAuth client ID | Authorized application or workload | Tracks service/application traffic |
+| User/principal ID | Authenticated individual user | Account-level limits and behavior tracking |
+| Tenant/account ID | Customer or organization | Aggregate quotas, fairness, and customer-level cost |
+| Service account / workload ID | Internal service | Service-to-service quotas and budgets |
+| Session ID | Active session | Detects intra-session bursts and retries |
+| IP address | Observed network egress point | Secondary signal for anonymous traffic and bursts |
+| Endpoint/action | Invoked functionality | Allocates cost by business operation |
 
-Sau authentication, lấy API key ID, client ID, principal và tenant từ security context hoặc mapping server-side đã xác minh. Không tin `X-Client-Id`, `X-Tenant-Id`, `userId` hoặc `plan` trong body/header nếu caller có thể tự đặt chúng.
+After authentication, obtain API key ID, client ID, principal, and tenant from the verified security context or server-side mapping. Never trust `X-Client-Id`, `X-Tenant-Id`, `userId`, or `plan` supplied in headers or bodies if callers can forge them.
 
-### 2.1. Kết hợp nhiều chiều
+### 2.1. Combining Multiple Dimensions
 
-Một request có thể được đo ở nhiều phạm vi:
+A single request can be measured at multiple scopes:
 
 ```text
 tenant:T15
@@ -61,115 +61,115 @@ tenant:T15
           action:export-large-report
 ```
 
-Mỗi tầng bảo vệ một mục tiêu khác nhau:
+Each layer protects a different objective:
 
-- Per-user giúp phát hiện một user tạo burst.
-- Per-key/per-client giúp giới hạn integration có hành vi bất thường.
-- Per-tenant ngăn chia nhỏ key hoặc user để vượt quota tổng.
-- Per-endpoint phản ánh chi phí khác nhau giữa các chức năng.
-- Global capacity bảo vệ toàn bộ service khi hạ tầng gần bão hòa.
-- IP là tín hiệu tổng hợp, hữu ích trước authentication nhưng có thể đại diện cho nhiều người dùng qua NAT/CGNAT/VPN.
+- Per-user catches a single user generating bursts.
+- Per-key/per-client bounds misbehaving integrations.
+- Per-tenant prevents splitting traffic across keys or users to bypass total quotas.
+- Per-endpoint reflects different costs across operations.
+- Global capacity protects the entire service as infrastructure nears saturation.
+- IP acts as an aggregate signal useful pre-authentication, though multiple users may share one IP via NAT/CGNAT/VPN.
 
-Không tự động block mọi người trên một IP chỉ vì tổng traffic cao. Với mạng chia sẻ, hãy ưu tiên quota theo principal/client/tenant và dùng IP để phát hiện burst, không coi IP là một người dùng.
+Never auto-block everyone behind an IP solely because aggregate traffic is high. On shared networks, prioritize principal/client/tenant quotas and use IP as a burst signal rather than treating an IP as a single user.
 
-### 2.2. Key rotation và identity continuity
+### 2.2. Key Rotation and Identity Continuity
 
-Khi API key được rotate, hệ thống có thể nhìn thấy key ID cũ và mới. Cần quyết định quota thuộc về credential hay integration. Nếu quota thuộc integration, map cả key cũ/mới về cùng client identity trong giai đoạn overlap để rotation không tạo thêm ngân sách. Nếu quota thật sự theo từng key, phải tài liệu hóa rõ và tránh cho phép tạo key mới để né hạn mức tenant.
+During API key rotation, both old and new key IDs will appear. Decide whether quotas belong to the credential or the integration. If quotas belong to the integration, map both old and new keys to the same client identity during the overlap window so rotation does not double the budget. If quotas are strictly per-key, document that clearly and prevent creating new keys to evade tenant limits.
 
-Không ghi API key secret vào log hoặc metric. Chỉ dùng key ID/credential ID không bí mật và có quyền truy cập phù hợp.
+Never write API key secrets to logs or metrics. Use only non-secret key IDs or credential IDs with appropriate access controls.
 
-## 3. Phân biệt quota, rate limit, concurrency và budget
+## 3. Distinguishing Quota, Rate Limit, Concurrency, and Budget
 
-Các giới hạn thường được gọi chung là quota nhưng đo những thứ khác nhau.
+Limits commonly grouped under “quota” actually measure different things:
 
-| Cơ chế | Đo lường | Ví dụ |
+| Mechanism | Measures | Example |
 |---|---|---|
-| Rate limit | Số request trong một khoảng thời gian | 120 request/phút/client |
-| Quota | Tổng lượng sử dụng trong chu kỳ | 50.000 cost unit/tháng/tenant |
-| Concurrency limit | Số operation đang chạy cùng lúc | Tối đa 3 export job đồng thời/client |
-| Resource budget | Chi phí hoặc tài nguyên được phép tiêu thụ | 10.000 CPU-ms hoặc 2 GB dữ liệu export/ngày |
-| Payload/query limit | Kích thước hoặc độ phức tạp đầu vào | Body tối đa 1 MB, query depth tối đa 8 |
-| Queue budget | Số job/message chờ xử lý | Tối đa 100 job pending/tenant |
+| Rate limit | Requests per time interval | 120 requests/minute/client |
+| Quota | Total usage over a billing/time cycle | 50,000 cost units/month/tenant |
+| Concurrency limit | Operations executing simultaneously | Max 3 concurrent export jobs/client |
+| Resource budget | Permitted cost or resource consumption | 10,000 CPU-ms or 2 GB exported data/day |
+| Payload/query limit | Input size or complexity | Max 1 MB body, max query depth 8 |
+| Queue budget | Pending jobs/messages | Max 100 pending jobs/tenant |
 
-Rate limit không thay quota dài hạn. Một client có thể gửi request thấp hơn giới hạn mỗi phút nhưng tiêu thụ hàng triệu cost unit trong tháng. Ngược lại, một burst ngắn có thể vượt rate limit nhưng tổng quota vẫn còn. Concurrency limit bảo vệ worker và connection pool khi operation kéo dài; quota không tự ngăn nhiều job chạy đồng thời.
+Rate limits do not replace long-term quotas. A client can stay below its per-minute rate limit while consuming millions of cost units over a month. Conversely, a brief burst may trip a rate limit while monthly quota remains. Concurrency limits protect workers and connection pools during long-running operations; quotas alone do not prevent many heavy jobs from running simultaneously.
 
-## 4. Xác định endpoint đắt bằng cost model
+## 4. Identifying Expensive Endpoints with a Cost Model
 
-Không nên giả định mỗi HTTP request có cùng chi phí. Một endpoint có thể rất đắt dù request rate thấp.
+Never assume every HTTP request costs the same. An endpoint can be very expensive even at low request rates.
 
-### 4.1. Các yếu tố tạo chi phí
+### 4.1. Cost Drivers
 
-- CPU và thời gian xử lý ứng dụng.
-- Số query database, số row đọc/ghi và thời gian lock.
-- Số lời gọi downstream, fan-out và retry.
-- Số object hoặc record phải serialize.
-- Kích thước response và dữ liệu truyền qua mạng.
-- Dung lượng file upload/download, decompression và parser work.
-- Số trang, độ sâu hoặc độ phức tạp của GraphQL query.
-- Số report/export job và thời gian worker chiếm dụng.
-- Chi phí provider bên ngoài như SMS, email, OCR, AI hoặc payment lookup.
-- Storage, queue retention và chi phí xử lý bất đồng bộ.
+- Application CPU and processing time.
+- Database query count, rows scanned/written, and lock duration.
+- Downstream calls, fan-out, and retries.
+- Number of objects or records serialized.
+- Response payload size and network egress.
+- File upload/download volume, decompression, and parsing work.
+- GraphQL query pagination, depth, or complexity.
+- Report/export jobs and worker occupancy time.
+- External provider fees such as SMS, email, OCR, AI, or payment lookups.
+- Storage, queue retention, and asynchronous processing overhead.
 
-Ví dụ:
+Examples:
 
-| Endpoint | Chi phí tương đối | Vì sao |
+| Endpoint | Relative cost | Why |
 |---|---|---|
-| `GET /v1/profile` | Thấp | Đọc một record nhỏ, response ngắn |
-| `GET /v1/orders?pageSize=20` | Trung bình | Query có pagination và mapping |
-| `POST /v1/reports/export` | Cao | Đọc nhiều record, tổng hợp và tạo file |
-| `POST /v1/search/advanced` | Biến động | Query phức tạp, filter và join tùy input |
-| `POST /v1/documents/ocr` | Cao | Upload, parse, OCR và provider cost |
-| `POST /v1/ai/summarize` | Rất biến động | Token/input length và model cost thay đổi |
+| `GET /v1/profile` | Low | Reads a single small record, short response |
+| `GET /v1/orders?pageSize=20` | Medium | Paginated query with mapping |
+| `POST /v1/reports/export` | High | Reads many records, aggregates, generates file |
+| `POST /v1/search/advanced` | Variable | Complex queries, filters, and joins vary by input |
+| `POST /v1/documents/ocr` | High | Upload, parsing, OCR, and provider charges |
+| `POST /v1/ai/summarize` | Highly variable | Token/input lengths and model pricing vary |
 
-### 4.2. Gán cost unit theo endpoint/action
+### 4.2. Assigning Cost Units per Endpoint/Action
 
-Có thể tạo một đơn vị cost nội bộ để đo ngân sách tương đối. Ví dụ minh họa:
+You can define an internal cost unit to measure relative budget consumption. Illustrative example:
 
-| Action | Cost unit tham khảo |
+| Action | Reference cost units |
 |---|---:|
-| Đọc profile | 1 |
-| Đọc trang danh sách nhỏ | 2 |
-| Tìm kiếm nâng cao | 5–20 |
-| Export báo cáo lớn | 50–500 |
-| OCR một tài liệu | 100–1.000 |
+| Read profile | 1 |
+| Read small list page | 2 |
+| Advanced search | 5–20 |
+| Export large report | 50–500 |
+| OCR a document | 100–1,000 |
 
-Các con số chỉ minh họa, không phải định mức chung. Cost unit nên được hiệu chỉnh bằng profiling, load test, query plan và chi phí provider thực tế. Nếu chi phí phụ thuộc input, dùng cost estimate theo số row, page, token, file size hoặc query complexity thay vì một trọng số cố định.
+These figures are illustrative, not universal standards. Calibrate cost units using profiling, load testing, query plans, and real provider bills. Where cost depends on inputs, estimate cost dynamically from rows, pages, tokens, file sizes, or query complexity instead of using a static weight.
 
-### 4.3. Ước tính trước và đối soát sau
+### 4.3. Estimate Upfront and Reconcile Afterward
 
-Với operation đắt, có thể ước tính cost trước khi chạy để quyết định có đủ budget không. Sau khi hoàn tất, đo actual cost và đối soát:
+For expensive operations, estimate cost before execution to verify budget availability, then measure and reconcile actual cost upon completion:
 
-1. Validate request và giới hạn input.
-2. Ước tính cost dựa trên kích thước/độ phức tạp đã kiểm tra.
-3. Reserve cost unit atomically trong quota store.
-4. Thực hiện operation với CPU/time/row/byte limit.
-5. Ghi actual cost và settle reservation.
-6. Hoàn lại phần reservation chưa dùng nếu policy cho phép.
-7. Nếu operation fail, áp quy tắc hoàn quota rõ ràng và audit.
+1. Validate the request and enforce input bounds.
+2. Estimate cost from validated size/complexity.
+3. Atomically reserve cost units in the quota store.
+4. Execute the operation under CPU/time/row/byte limits.
+5. Record actual cost and settle the reservation.
+6. Refund unused reservation units if policy permits.
+7. If the operation fails, apply explicit quota-refund rules and audit.
 
-Không reserve sau khi bắt đầu xử lý vì nhiều request đồng thời có thể cùng nhìn thấy quota còn trống rồi vượt tổng budget. Reservation cần idempotent theo operation ID để retry không tính hai lần.
+Never reserve quota after starting execution, as concurrent requests could all observe remaining quota and exceed the total budget. Reservations must be idempotent by operation ID so retries do not double-charge.
 
-### 4.4. Cost estimate không thay hard limit
+### 4.4. Cost Estimates Do Not Replace Hard Limits
 
-Một query estimate có thể sai hoặc dữ liệu thay đổi trong lúc chạy. Vẫn cần giới hạn thực tế: timeout, max rows, max bytes, max tokens, max pages, concurrency và cancellation. Nếu actual cost vượt budget, dừng operation an toàn hoặc chuyển sang job có quota riêng; không để một estimate thấp biến thành đường chạy vô hạn.
+An estimate can be wrong, or underlying data can change during execution. Still enforce runtime hard limits: timeouts, max rows, max bytes, max tokens, max pages, concurrency caps, and cancellation. If actual cost exceeds the budget, terminate safely or offload to a separately quotaed job; never let an underestimate turn into unbounded execution.
 
-## 5. Thiết kế telemetry cho usage và resource cost
+## 5. Designing Telemetry for Usage and Resource Cost
 
-Monitoring cần kết hợp metric, structured log, trace và usage ledger. Mỗi loại phục vụ câu hỏi khác nhau.
+Monitoring should combine metrics, structured logs, traces, and a usage ledger, each answering different questions:
 
-| Telemetry | Dùng để trả lời | Ví dụ |
+| Telemetry | Answers | Examples |
 |---|---|---|
-| Metrics | Xu hướng, tỷ lệ, saturation và alert | Request rate, cost unit/sec, p95 latency, quota rejection |
-| Structured logs | Ai đã gọi, operation nào và vì sao bị từ chối | Client ID, tenant ID, route, decision reason, operation ID |
-| Distributed traces | Request tiêu tốn thời gian/chi phí ở dependency nào | DB span, downstream call, export worker span |
-| Usage ledger | Tổng usage tính quota/billing và đối soát | Operation ID, meter type, units, period, adjustment |
-| Audit events | Thay đổi policy/credential và thao tác quản trị | Quota update, key rotation, manual override |
+| Metrics | Trends, ratios, saturation, alerts | Request rate, cost units/sec, p95 latency, quota rejections |
+| Structured logs | Who called, which operation, why rejected | Client ID, tenant ID, route, decision reason, operation ID |
+| Distributed traces | Which dependency consumed time/cost | DB span, downstream call, export worker span |
+| Usage ledger | Total usage for quota/billing reconciliation | Operation ID, meter type, units, period, adjustments |
+| Audit events | Policy/credential changes and admin actions | Quota updates, key rotations, manual overrides |
 
-Không cố nhét mọi định danh vào metric label. Metrics cần cardinality thấp và ổn định; logs/usage ledger phù hợp hơn để truy vấn một client hoặc operation cụ thể.
+Do not cram every identifier into metric labels. Metrics require low, stable cardinality; logs and usage ledgers are far better suited for querying individual clients or operations.
 
-## 6. Metric nên thu thập
+## 6. Metrics to Collect
 
-### 6.1. Request volume và outcome
+### 6.1. Request Volume and Outcome
 
 ```text
 api_requests_total{route, method, status_class, client_tier}
@@ -178,11 +178,11 @@ api_request_body_bytes_bucket{route}
 api_response_body_bytes_bucket{route}
 ```
 
-`route` nên là route template như `/v1/orders/{orderId}`, không phải path thực chứa ID. `status_class` có thể là `2xx`, `4xx`, `5xx`; `client_tier` là nhóm ổn định như `free`, `standard`, `enterprise`, không phải client ID tùy ý.
+`route` should be the route template like `/v1/orders/{orderId}`, never a raw path containing IDs. `status_class` can be `2xx`, `4xx`, `5xx`; `client_tier` is a stable group like `free`, `standard`, `enterprise`, not an arbitrary client ID.
 
-Theo dõi request rate, error rate, p50/p95/p99 latency, request/response size và concurrency theo endpoint. Tổng request cao chưa chắc là vấn đề; cần xem tỷ lệ lỗi, cost và saturation.
+Track request rate, error rate, p50/p95/p99 latency, request/response sizes, and concurrency by endpoint. High request count alone is not necessarily a problem; inspect error rates, costs, and saturation.
 
-### 6.2. Quota decision và usage
+### 6.2. Quota Decisions and Usage
 
 ```text
 api_quota_decisions_total{scope_type, decision, reason, route}
@@ -192,46 +192,46 @@ api_quota_reservation_units_total{route, outcome}
 api_inflight_operations{route, client_tier}
 ```
 
-`scope_type` có thể là `user`, `api_key`, `tenant`, `endpoint` hoặc `global`; `decision` là `allow`, `throttle`, `reject`; `reason` là mã ổn định như `rate_limit`, `monthly_quota`, `concurrency`, `cost_budget`. Không thêm raw user/tenant/key ID vào label nếu số lượng có thể lớn hoặc thay đổi liên tục.
+`scope_type` can be `user`, `api_key`, `tenant`, `endpoint`, or `global`; `decision` can be `allow`, `throttle`, `reject`; `reason` should be a stable code such as `rate_limit`, `monthly_quota`, `concurrency`, or `cost_budget`. Do not add raw user/tenant/key IDs as labels when cardinality is large or dynamic.
 
-### 6.3. Resource saturation
+### 6.3. Resource Saturation
 
-Với endpoint đắt, đo thêm:
+For expensive endpoints, also measure:
 
-- CPU time hoặc worker processing time.
-- Database query count, duration và rows scanned/returned khi có thể đo an toàn.
-- Downstream request count, duration, retry và error.
-- Queue depth, oldest job age và worker utilization.
-- Connection pool usage, lock wait và timeout.
-- Bytes read/written, file size và decompressed size.
-- AI/OCR token usage hoặc provider billing units nếu được phép.
+- CPU time or worker processing time.
+- Database query count, duration, and rows scanned/returned where safe to measure.
+- Downstream request count, duration, retries, and errors.
+- Queue depth, oldest job age, and worker utilization.
+- Connection pool usage, lock waits, and timeouts.
+- Bytes read/written, file size, and decompressed size.
+- AI/OCR token usage or provider billing units where permitted.
 
-Không cần instrument mọi chi tiết ở mọi request nếu overhead lớn. Chọn các chỉ số phản ánh bottleneck và có thể liên hệ với route/operation.
+Do not instrument every micro-detail on every request if overhead is high. Focus on indicators reflecting bottlenecks tied to routes and operations.
 
-## 7. Tránh cardinality và rò rỉ dữ liệu trong metrics
+## 7. Avoiding High Cardinality and Data Leaks in Metrics
 
-Một lỗi phổ biến là tạo metric label như:
+A common mistake is emitting metric labels like:
 
 ```text
 api_requests_total{user_id="...", tenant_id="...", api_key="...", url="..."}
 ```
 
-Nếu mỗi user, tenant, key hoặc URL tạo một time series riêng, cardinality tăng rất nhanh, làm tốn RAM/storage và khiến monitoring system khó hoạt động. URL còn có thể chứa ID, email, query token hoặc dữ liệu cá nhân.
+When every user, tenant, key, or URL creates a separate time series, cardinality explodes, exhausting RAM/storage and degrading the monitoring backend. URLs can also leak IDs, emails, query tokens, or personal data.
 
-Nguyên tắc:
+Principles:
 
-- Label chỉ dùng nhóm có số lượng nhỏ và ổn định: route template, method, status class, client tier, region, service.
-- Không dùng API key secret, access token, email, raw IP, object ID hoặc raw URL làm label.
-- Client/tenant ID chi tiết dùng trong structured logs, usage ledger hoặc hệ thống analytics có kiểm soát quyền.
-- Nếu cần truy vấn top client, dùng log analytics hoặc aggregation store, không tạo label không giới hạn.
-- Pseudonymize ID khi cần giảm lộ danh tính; lưu ý pseudonymized ID vẫn có cardinality cao.
-- Giới hạn độ dài và chuẩn hóa mọi field do client cung cấp trước khi log.
+- Restrict labels to small, stable sets: route template, method, status class, client tier, region, service.
+- Never use API key secrets, access tokens, emails, raw IPs, object IDs, or raw URLs as labels.
+- Keep detailed client/tenant IDs in structured logs, usage ledgers, or access-controlled analytics systems.
+- To find top clients, query log analytics or an aggregation store rather than creating unbounded labels.
+- Pseudonymize IDs when needed to reduce identity exposure; note that pseudonymized IDs still carry high cardinality.
+- Enforce length limits and normalize any client-supplied fields before logging.
 
-Không dùng hash của user ID để giả định metric cardinality đã thấp. Hash che nội dung nhưng vẫn tạo một time series cho mỗi user.
+Never hash a user ID assuming it lowers metric cardinality. Hashing obscures the value but still creates one time series per user.
 
-## 8. Structured logging để điều tra client vượt quota
+## 8. Structured Logging to Investigate Quota Breaches
 
-Log cần đủ context để trả lời ai gọi, endpoint nào, cost bao nhiêu và decision nào được đưa ra. Một event log có thể gồm:
+Logs need sufficient context to identify who called, which endpoint, what it cost, and what decision was made. An event log might look like:
 
 ```json
 {
@@ -254,19 +254,19 @@ Log cần đủ context để trả lời ai gọi, endpoint nào, cost bao nhi�
 }
 ```
 
-Đây là ví dụ dữ liệu log nội bộ. Các ID phải lấy từ security context đã xác minh; không ghi secret hoặc token. Cần đánh giá liệu tenant/user ID có phải dữ liệu cá nhân hoặc dữ liệu nhạy cảm trong môi trường cụ thể, áp dụng pseudonymization, access control và retention phù hợp.
+This is an example internal log structure. IDs must come from the verified security context; never log secrets or tokens. Assess whether tenant/user IDs constitute personal or sensitive data in your environment and apply appropriate pseudonymization, access control, and retention.
 
-### 8.1. Không log raw request để tìm nguyên nhân
+### 8.1. Do Not Log Raw Requests to Debug Cost
 
-Không ghi toàn bộ request body, Authorization header, Cookie, API key, signed URL hoặc nội dung file chỉ để điều tra cost. Thay vào đó, ghi các đặc trưng đã chuẩn hóa như page size, filter count, query complexity score, file size bucket, token count hoặc operation type.
+Never log entire request bodies, Authorization headers, Cookies, API keys, signed URLs, or file contents just to investigate cost. Instead, log normalized attributes such as page size, filter count, query complexity score, file size bucket, token count, or operation type.
 
-### 8.2. Gắn correlation và operation ID
+### 8.2. Attach Correlation and Operation IDs
 
-Một request có thể tạo async job, worker gọi downstream rồi phát event. Dùng `requestId`, `operationId`, `traceId` và `causationId` phù hợp để liên kết chuỗi xử lý. Correlation ID không phải credential và không được dùng làm bằng chứng authorization.
+A request may spawn an async job whose worker calls downstream services and emits events. Use `requestId`, `operationId`, `traceId`, and `causationId` appropriately to link the execution chain. Correlation IDs are not credentials and must never be used as proof of authorization.
 
-## 9. Distributed tracing cho endpoint đắt
+## 9. Distributed Tracing for Expensive Endpoints
 
-Metrics cho biết endpoint chậm hoặc tốn cost; trace giúp xác định phần nào tạo ra chi phí. Một trace của export job có thể gồm:
+Metrics show an endpoint is slow or costly; traces pinpoint which stage drives the cost. A trace for an export job might look like:
 
 ```text
 HTTP POST /v1/reports/export
@@ -278,23 +278,23 @@ HTTP POST /v1/reports/export
   └─ usage settlement + audit
 ```
 
-Instrument span cho các bước quan trọng, ghi duration, outcome và kích thước/đơn vị ở dạng an toàn. Không đưa token, raw query, PII hoặc nội dung file vào span attribute. Trace sampling cần đủ để giữ các request lỗi/đắt hoặc tail-based sampling theo latency/cost; không chỉ sample ngẫu nhiên khiến operation hiếm nhưng rất đắt luôn bị bỏ qua.
+Instrument spans for major steps, recording duration, outcome, and safe size/unit counts. Never put tokens, raw queries, PII, or file contents into span attributes. Sampling must retain enough failed/expensive traces—using tail-based sampling on latency or cost—so rare, very expensive operations are not dropped by random head sampling.
 
-Với async job, truyền trace context qua queue theo chuẩn đã chọn và tạo span mới cho worker. Không tin trace context như identity hoặc permission. Tracing giúp điều tra, còn authorization phải dựa trên credential/context đã xác minh.
+For async jobs, propagate trace context through the queue per your chosen standard and create a new span in the worker. Never treat trace context as identity or permission. Tracing aids debugging, while authorization must rely on verified credentials and context.
 
-## 10. Theo dõi quota utilization và mức vượt
+## 10. Monitoring Quota Utilization and Overages
 
-Một quota có thể có nhiều chu kỳ và scope. Cần đo:
+Quotas can span multiple cycles and scopes. Measure:
 
-- Usage hiện tại và limit.
-- Tỷ lệ utilization: `used / limit`.
+- Current usage and limit.
+- Utilization ratio: `used / limit`.
 - Remaining units.
-- Tốc độ tiêu thụ gần đây.
-- Dự báo thời điểm hết quota nếu tốc độ tiếp tục.
-- Số lần reservation/settlement/adjustment.
-- Số request bị từ chối theo scope và reason.
+- Recent consumption burn rate.
+- Forecasted exhaustion time at the current rate.
+- Reservation, settlement, and adjustment counts.
+- Rejected requests by scope and reason.
 
-Ví dụ:
+Example:
 
 ```text
 tenant T15 monthly budget: 80,000 units
@@ -304,95 +304,95 @@ recent burn rate:             4,000 units/hour
 estimated remaining time:       2 hours
 ```
 
-Đây là ví dụ minh họa. Forecast chỉ hữu ích khi chu kỳ còn đủ dữ liệu và usage không có biến động lớn. Không cảnh báo chỉ vì một tenant sắp hết quota nếu đây là hành vi bình thường theo hợp đồng; có thể gửi usage notification hoặc cảnh báo cho owner thay vì page on-call.
+This is an illustrative example. Forecasting is only meaningful when sufficient data exists in the cycle and usage is not erratic. Do not alert on-call solely because a tenant is approaching its contractual limit if usage is normal; send usage notifications or warn the owner instead.
 
-### 10.1. Đếm usage đúng khi có retry
+### 10.1. Counting Usage Accurately Under Retries
 
-Nếu request bị timeout sau khi operation đã commit, client có thể retry. Metering phải liên kết với operation ID/idempotency key để tránh tính hai lần cùng một logical action nếu contract yêu cầu. Nếu mỗi attempt thực sự tiêu tốn tài nguyên, có thể đo cả attempt cost và billable operation cost thành hai meter khác nhau.
+If a request times out after the operation commits, the client may retry. Link metering to an operation ID or idempotency key to avoid double-charging the same logical action when the contract dictates single billing. If each attempt genuinely consumes infrastructure resources, track attempt cost and billable operation cost as two separate meters.
 
-Tách rõ:
+Keep these distinct:
 
-- Request attempts: mọi lần gọi HTTP/RPC.
-- Accepted operations: operation được chấp nhận để xử lý.
-- Completed operations: operation hoàn tất.
-- Resource cost: CPU/DB/bytes/provider usage thực tế.
-- Billable units: đơn vị tính quota hoặc thương mại theo hợp đồng.
+- Request attempts: every HTTP/RPC invocation.
+- Accepted operations: operations accepted for processing.
+- Completed operations: operations finished.
+- Resource cost: actual CPU/DB/bytes/provider consumption.
+- Billable units: contractual quota or billing units.
 
-Không dùng một counter duy nhất cho tất cả các khái niệm. Một request bị từ chối trước khi xử lý vẫn có thể tiêu thụ một ít gateway CPU, nhưng không nhất thiết tiêu thụ cùng quota nghiệp vụ như một export thành công.
+Do not overload one counter for all concepts. A request rejected early still consumes minor gateway CPU, but does not consume the same business quota as a completed export.
 
-## 11. Phát hiện endpoint đắt và hành vi bất thường
+## 11. Detecting Expensive Endpoints and Abnormal Behavior
 
-Kết hợp baseline, cost model và tín hiệu bảo mật.
+Combine baselines, cost models, and security signals.
 
-### 11.1. Request rate bất thường
+### 11.1. Abnormal Request Rates
 
-So sánh request rate theo client/tenant với baseline lịch sử và quota. Một client tăng từ 10 lên 500 request/phút có thể đáng chú ý ngay cả khi chưa vượt giới hạn cứng. Ngược lại, client lớn có thể thường xuyên xử lý hàng nghìn request/phút một cách hợp lệ.
+Compare per-client/per-tenant request rates against historical baselines and quotas. A client jumping from 10 to 500 requests/minute warrants attention even before hitting hard caps. Conversely, a large client may legitimately sustain thousands of requests/minute.
 
-### 11.2. Cost/request tăng
+### 11.2. Increasing Cost per Request
 
-Theo dõi average và percentile cost theo route/client tier. Nếu cùng endpoint nhưng cost/request tăng mạnh, có thể do:
+Track average and percentile cost per route and client tier. If cost/request jumps on the same endpoint, check for:
 
-- Query plan xấu hoặc thiếu index.
-- Page size, filter hoặc query complexity lớn.
-- Nhiều downstream call hơn bình thường.
-- Retry trong service mesh/client.
-- Payload lớn hoặc decompression.
-- Một tenant tạo report trên tập dữ liệu bất thường.
+- Degraded query plans or missing indexes.
+- Large page sizes, filters, or complex queries.
+- Increased downstream fan-out.
+- Retries inside the service mesh or client.
+- Large payloads or decompression overhead.
+- A tenant running reports over an unusually large dataset.
 
-### 11.3. Denied ratio và retry loop
+### 11.3. High Denial Ratios and Retry Loops
 
-Một client liên tục nhận `429` nhưng vẫn tiếp tục gửi có thể đang retry sai hoặc cố ý gây tải. Theo dõi tỷ lệ request bị reject trên tổng request, số lần retry sau `Retry-After` và số request cùng operation ID. Một vài `429` không nhất thiết là incident; tỷ lệ cao kéo dài hoặc retry tăng nhanh mới đáng cảnh báo.
+A client repeatedly receiving `429` yet continuing to send requests may have broken retry logic or be intentionally generating load. Track the rejection ratio over total requests, retries ignoring `Retry-After`, and repeated calls with the same operation ID. Occasional `429`s are not incidents; sustained high ratios or escalating retries merit alerting.
 
-### 11.4. Noisy neighbor
+### 11.4. Noisy Neighbors
 
-Theo dõi tỷ trọng cost/worker/queue của từng tenant. Nếu một tenant chiếm phần lớn worker hoặc DB connection, tenant khác có thể bị chậm dù mỗi tenant chưa vượt quota riêng. Dùng per-tenant concurrency, queue partition/fair scheduling và budget để hạn chế noisy neighbor.
+Monitor each tenant's share of total cost, workers, and queue depth. If one tenant monopolizes workers or DB connections, other tenants suffer slowdowns even if no individual tenant exceeds its quota. Enforce per-tenant concurrency, queue partitioning/fair scheduling, and budgets to contain noisy neighbors.
 
-### 11.5. Abuse phân tán
+### 11.5. Distributed Abuse
 
-Attacker có thể dùng nhiều API key hoặc account để né per-key quota. Cần theo dõi tổng theo tenant, integration owner, destination/resource và operation pattern. Không chỉ dựa vào IP; nhiều người dùng hợp lệ có thể cùng NAT/CGNAT.
+Attackers may rotate through multiple API keys or accounts to evade per-key quotas. Track totals across the tenant, integration owner, target resources, and operation patterns. Do not rely solely on IP, since many legitimate users share NATs/CGNATs.
 
-## 12. Alert design: cảnh báo đúng mức và đúng owner
+## 12. Alert Design: Right Level and Right Owner
 
-Không page on-call cho mọi request bị từ chối bởi quota. Alert cần phản ánh rủi ro cho hệ thống hoặc khách hàng.
+Do not page on-call for every quota rejection. Alerts must reflect system or customer impact.
 
-### 12.1. Nhóm cảnh báo
+### 12.1. Alert Categories
 
-| Nhóm | Ví dụ điều kiện | Đối tượng nhận |
+| Category | Example conditions | Target recipient |
 |---|---|---|
-| Usage warning | Tenant tiến gần budget theo burn rate | Customer success/owner hoặc usage automation |
-| Client abuse suspicion | Một client có denied ratio cao, retry liên tục hoặc cost tăng bất thường | API security/on-call theo mức độ |
-| Endpoint saturation | p95/p99 latency, queue depth hoặc DB pool vượt baseline | Service owner/on-call |
-| Global capacity risk | Nhiều route cùng timeout/5xx, worker/connection gần cạn | Incident/on-call |
-| Metering/limiter failure | Không ghi được usage hoặc limiter store unavailable | Platform/SRE và security |
-| Policy drift | Quota bị thay đổi bất thường hoặc enforcement bị disable | Security/platform owner |
+| Usage warning | Tenant approaching budget based on burn rate | Customer success/owner or automated usage alert |
+| Client abuse suspicion | High denial ratio, relentless retries, or abnormal cost surge from a client | API security / on-call per severity |
+| Endpoint saturation | p95/p99 latency, queue depth, or DB pool above baseline | Service owner / on-call |
+| Global capacity risk | Widespread timeouts/5xx across routes, worker/connection exhaustion | Incident / on-call |
+| Metering/limiter failure | Unable to record usage or limiter store unavailable | Platform/SRE and security |
+| Policy drift | Quotas altered unexpectedly or enforcement disabled | Security / platform owner |
 
-### 12.2. Threshold và baseline
+### 12.2. Thresholds and Baselines
 
-Threshold cần được hiệu chỉnh theo:
+Calibrate thresholds to:
 
-- Quota hợp đồng và plan của client.
-- Baseline theo giờ/ngày/mùa vụ.
-- Cost unit của endpoint.
-- Số client/tenant bị ảnh hưởng.
-- Thời gian duy trì vượt ngưỡng.
-- Mức độ bão hòa tài nguyên.
-- Tỷ lệ request bị từ chối và hành vi retry.
+- Client contractual quotas and plans.
+- Hourly, daily, and seasonal baselines.
+- Endpoint cost units.
+- Number of affected clients or tenants.
+- Duration the threshold is breached.
+- Resource saturation levels.
+- Rejection ratios and retry behavior.
 
-Có thể dùng nhiều mức: warning khi utilization gần limit; critical khi hệ thống bị bão hòa hoặc có pattern abuse rõ. Không có một tỷ lệ phần trăm hoặc số request/phút đúng cho mọi service. Chọn threshold bằng dữ liệu production, load test và error budget.
+Use tiered thresholds: warnings as utilization nears limits; critical alerts when the system saturates or clear abuse occurs. No single percentage or requests/minute fits every service. Derive thresholds from production data, load tests, and error budgets.
 
-### 12.3. Tránh alert fatigue
+### 12.3. Avoiding Alert Fatigue
 
-- Gộp alert theo client/tenant/endpoint trong một cửa sổ thời gian.
-- Dùng `for` duration để bỏ qua spike rất ngắn nếu không nguy hiểm.
-- Suppress alert con khi đã có incident global cùng nguyên nhân.
-- Deduplicate theo operation/actor/reason.
-- Định tuyến cảnh báo usage đến owner phù hợp thay vì tất cả on-call.
-- Tự động đóng hoặc resolve khi usage trở lại bình thường.
-- Đưa runbook và dashboard link vào alert.
+- Group alerts by client, tenant, or endpoint within a time window.
+- Use `for` durations to filter harmless micro-spikes.
+- Suppress child alerts when a global root-cause incident is already active.
+- Deduplicate by operation, actor, and reason.
+- Route usage warnings to business owners instead of paging engineering on-call.
+- Auto-close or resolve once usage normalizes.
+- Include runbook and dashboard links in every alert.
 
-## 13. Ví dụ Prometheus và PromQL
+## 13. Prometheus and PromQL Examples
 
-Metric cần dùng label có cardinality kiểm soát. Ví dụ:
+Ensure metrics use bounded-cardinality labels. Examples:
 
 ```text
 api_requests_total{
@@ -415,7 +415,7 @@ api_quota_decisions_total{
 }
 ```
 
-Request rate theo route:
+Request rate by route:
 
 ```promql
 sum by (route) (
@@ -423,7 +423,7 @@ sum by (route) (
 )
 ```
 
-Cost unit rate theo route:
+Cost unit rate by route:
 
 ```promql
 sum by (route) (
@@ -431,7 +431,7 @@ sum by (route) (
 )
 ```
 
-Tỷ lệ quota rejection theo route:
+Quota rejection ratio by route:
 
 ```promql
 sum by (route) (
@@ -444,7 +444,7 @@ clamp_min(
 )
 ```
 
-Ví dụ alert cho cost rate cao hơn baseline được cấu hình:
+Example alert for cost rate exceeding a configured baseline:
 
 ```yaml
 groups:
@@ -460,57 +460,57 @@ groups:
           description: Review route cost, request mix and downstream usage.
 ```
 
-Con số `100` và thời gian `10m` chỉ là giá trị minh họa. Alert production cần baseline/threshold theo route, plan và capacity; không sao chép một ngưỡng chung cho mọi endpoint. Nếu metric `api_quota_decisions_total` không tăng cho request được allow, cần một metric denominator riêng hoặc dùng request counter cùng semantics rõ ràng.
+The `100` threshold and `10m` window are illustrative only. Production alerts need per-route baselines/thresholds aligned with plans and capacity; never copy a generic number across endpoints. If `api_quota_decisions_total` does not increment on allowed requests, use a separate denominator metric or a request counter with clear semantics.
 
-Không tạo label `client_id` cho hàng triệu client chỉ để viết alert per-client. Dùng usage ledger/log analytics để tìm top client, sau đó tạo alert event hoặc metric tổng hợp cho các client được chọn theo cơ chế có giới hạn.
+Do not create a `client_id` label across millions of clients just to write per-client alerts. Query your usage ledger or log analytics to identify top clients, then generate bounded alert events or aggregated metrics for flagged clients.
 
-## 14. Dashboard cho API security và cost
+## 14. Dashboards for API Security and Cost
 
-Một dashboard hữu ích nên có nhiều lớp:
+An effective dashboard uses multiple layers:
 
-### 14.1. Tổng quan service
+### 14.1. Service Overview
 
-- Request rate, error rate và latency p50/p95/p99.
-- CPU, memory, connection pool, worker utilization.
-- Queue depth, oldest job age và downstream health.
-- Cost unit rate toàn service và theo route.
-- Số request bị throttle/reject và lý do.
+- Request rate, error rate, and p50/p95/p99 latency.
+- CPU, memory, connection pool, and worker utilization.
+- Queue depth, oldest job age, and downstream health.
+- Total and per-route cost unit rates.
+- Throttled/rejected request counts and reasons.
 
-### 14.2. Theo endpoint
+### 14.2. By Endpoint
 
-- Route template, method và client tier.
-- Request volume, success/deny/error rate.
-- Cost unit/request và total cost.
-- DB query duration/rows, downstream calls và response bytes.
-- Concurrency, queue wait và worker time.
-- Endpoint nào đang tăng cost so với baseline.
+- Route template, method, and client tier.
+- Request volume and success/denial/error rates.
+- Cost units/request and total cost.
+- DB query duration/rows, downstream calls, and response bytes.
+- Concurrency, queue wait, and worker time.
+- Endpoints rising in cost relative to baseline.
 
-### 14.3. Theo client/tenant
+### 14.3. By Client/Tenant
 
-- Top client/tenant theo request volume.
-- Top client/tenant theo cost units.
-- Quota utilization và burn rate.
-- Số lần vượt quota, retry sau `429` và denied ratio.
-- Phân bố usage theo endpoint.
-- Key rotation, credential status và client tier.
+- Top clients/tenants by request volume.
+- Top clients/tenants by cost units.
+- Quota utilization and burn rates.
+- Quota breaches, retries after `429`, and denial ratios.
+- Usage breakdown by endpoint.
+- Key rotation, credential status, and client tier.
 
-Chi tiết client/tenant nên lấy từ log/usage analytics có kiểm soát quyền. Dashboard không nên hiển thị secret hoặc dữ liệu cá nhân không cần thiết. Nếu dùng pseudonymous ID, cần có chức năng drill-down chỉ cho role được phép.
+Pull client/tenant details from access-controlled log/usage analytics. Dashboards must not expose secrets or unnecessary personal data. Where pseudonymous IDs are used, restrict drill-downs to authorized roles.
 
-### 14.4. Theo dõi fairness và noisy neighbor
+### 14.4. Fairness and Noisy Neighbor Tracking
 
-- Tỷ trọng CPU/worker/queue của top tenant.
-- Queue wait theo tenant tier.
-- Số job đang chạy và pending theo tenant.
-- Tỷ lệ timeout/429 của tenant khác khi một tenant tăng tải.
-- Sự chênh lệch giữa usage thực tế và budget được cấp.
+- Top tenants' share of CPU, workers, and queues.
+- Queue wait times by tenant tier.
+- Running and pending jobs by tenant.
+- Timeout/429 rates experienced by other tenants when one tenant surges.
+- Gap between actual consumption and allocated budgets.
 
-## 15. Tích hợp monitoring với rate limiter và quota enforcement
+## 15. Integrating Monitoring with Rate Limiting and Quota Enforcement
 
-Monitoring quan sát; rate limiter/quota engine thực thi. Hai thành phần cần chia sẻ cùng semantics nhưng không nên phụ thuộc vào dashboard để bảo vệ hệ thống.
+Monitoring observes; the rate limiter and quota engine enforce. Both components must share semantics, though enforcement must never depend on dashboards to protect the system.
 
-### 15.1. Decision event
+### 15.1. Decision Events
 
-Mỗi quyết định quota có thể tạo một event nội bộ gồm:
+Each quota decision can emit an internal event containing:
 
 ```text
 request_id
@@ -527,11 +527,11 @@ window_start / window_end
 policy_version
 ```
 
-Event này có thể dùng để audit và analytics. Cần tránh log token/secret và hạn chế quyền truy cập dữ liệu định danh. Nếu decision event được ghi bất đồng bộ, không để việc ghi telemetry làm chậm request quá mức; nhưng usage ledger phục vụ quota/billing cần durability và semantics riêng.
+This event supports auditing and analytics. Avoid logging tokens/secrets and restrict access to identifying fields. If decision events are emitted asynchronously, ensure telemetry does not stall requests; however, usage ledgers for quotas and billing require dedicated durability and consistency semantics.
 
-### 15.2. Atomic quota accounting
+### 15.2. Atomic Quota Accounting
 
-Khi nhiều request đồng thời cùng tiêu thụ một quota, thao tác check-then-increment không atomic có thể cho phép vượt hạn mức:
+Under concurrent requests sharing a quota, non-atomic check-then-increment logic allows limit bypasses:
 
 ```text
 if used + cost <= limit:
@@ -539,17 +539,17 @@ if used + cost <= limit:
     allow
 ```
 
-Hai worker có thể cùng đọc `used=90`, `limit=100`, `cost=8` rồi đều allow. Cần atomic reservation qua transaction, compare-and-set, Redis Lua script hoặc cơ chế tương đương. Phải xử lý timeout/retry sao cho cùng operation ID không reserve hai lần.
+Two workers can simultaneously read `used=90`, `limit=100`, `cost=8` and both allow the request. Use atomic reservations via database transactions, compare-and-set, Redis Lua scripts, or equivalent primitives. Ensure timeouts/retries with the same operation ID never reserve twice.
 
-### 15.3. Metering và quota store lỗi
+### 15.3. Handling Metering and Quota Store Failures
 
-Nếu quota store unavailable, quyết định fail-open có thể làm một endpoint đắt tiêu thụ tài nguyên không giới hạn. Có thể dùng local emergency cap, cached budget có TTL ngắn hoặc từ chối action tốn kém cho đến khi phục hồi. Policy phụ thuộc rủi ro và consistency; phải được thiết kế, test và giám sát trước.
+If the quota store becomes unavailable, failing open could let expensive endpoints consume unbounded resources. Consider local emergency caps, short-TTL cached budgets, or rejecting high-cost actions until recovery. Fail-open vs. fail-closed policies depend on risk and availability needs and must be designed, tested, and monitored upfront.
 
-Không dùng metrics store làm nguồn sự thật cho quota nếu metrics có sampling, eventual aggregation hoặc retention ngắn. Quota enforcement cần storage có atomicity và durability phù hợp; monitoring metrics có thể được tổng hợp sau.
+Never use a metrics store as the source of truth for quotas if metrics rely on sampling, eventual aggregation, or short retention. Enforcement requires storage with suitable atomicity and durability; monitoring metrics can be aggregated downstream.
 
-## 16. Response khi client vượt quota
+## 16. Responses When Clients Exceed Quotas
 
-Với rate limit hoặc quota tạm thời, HTTP `429 Too Many Requests` thường phù hợp. Có thể trả `Retry-After` nếu biết khi nào client nên thử lại:
+For rate limits or temporary quotas, HTTP `429 Too Many Requests` is standard. Include `Retry-After` when you know when the client should retry:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -569,108 +569,108 @@ Cache-Control: no-store
 }
 ```
 
-Không nhất thiết trả usage chi tiết, limit nội bộ hoặc thông tin về quota của tenant khác. Nếu contract công bố quota, có thể trả header/field như remaining/reset theo chuẩn và policy đã tài liệu hóa. Không tiết lộ threshold phát hiện abuse hoặc risk score.
+Avoid returning granular usage internals, internal limits, or another tenant's quota information. If your contract publishes quota headers (such as remaining/reset), follow documented standards and policies. Never expose abuse-detection thresholds or risk scores.
 
-### 16.1. Phân biệt quota với service overload
+### 16.1. Separating Quotas from Service Overload
 
-- `429` thường chỉ ra caller vượt rate/quota policy.
-- `503 Service Unavailable` phù hợp khi service không thể phục vụ do capacity hoặc dependency tạm thời.
-- `413 Content Too Large` dùng khi request body vượt giới hạn kích thước.
-- `408` hoặc timeout ở tầng gateway/client có semantics riêng; không dùng để che quota decision.
+- `429` indicates the caller exceeded a rate or quota policy.
+- `503 Service Unavailable` applies when the service is temporarily unable to handle requests due to capacity or dependency failures.
+- `413 Content Too Large` applies when a request body exceeds size limits.
+- `408` or gateway/client timeouts carry distinct semantics; do not use them to mask quota decisions.
 
-Không trả `429` cho mọi lỗi server vì client có thể retry theo cách không phù hợp. Cũng không trả `503` cho một client bị giới hạn theo hợp đồng nếu hệ thống vẫn phục vụ các client khác bình thường.
+Never return `429` for generic server errors, as clients will alter retry behavior inappropriately. Likewise, never return `503` for a contractually rate-limited client if the system is serving other clients normally.
 
-## 17. Runbook khi phát hiện client vượt quota hoặc endpoint đắt
+## 17. Runbook for Quota Breaches or Expensive Endpoints
 
-Một cảnh báo cần dẫn đến quy trình điều tra cụ thể.
+Every alert should map to a concrete investigation workflow:
 
-1. **Xác định phạm vi:** service, route, method, client, tenant, thời điểm và policy version.
-2. **Kiểm tra impact:** latency, 5xx, queue, DB pool, CPU, downstream cost và số tenant bị ảnh hưởng.
-3. **Xác minh identity:** client/key/tenant lấy từ security context hay metadata do caller tự khai.
-4. **Phân loại pattern:** traffic hợp lệ, retry loop, client bug, query đắt, abuse có chủ đích hay capacity issue.
-5. **Kiểm tra quota decision:** scope nào bị chạm, request nào được allow/reject, reservation có bị tính trùng không.
-6. **Giảm blast radius:** áp per-client/tenant/action throttle, concurrency cap hoặc pause job đắt theo policy.
-7. **Bảo vệ khách hàng khác:** xác minh fairness, queue isolation và global capacity.
-8. **Liên hệ owner:** cung cấp request/operation ID và hướng dẫn sửa retry/query nếu là integration hợp lệ.
-9. **Khôi phục và đối soát:** kiểm tra reservation, actual cost, job state và billing/usage ledger.
-10. **Phòng ngừa tái diễn:** điều chỉnh cost model, query limit, alert threshold, SDK retry hoặc quota policy.
+1. **Identify scope:** service, route, method, client, tenant, timeframe, and policy version.
+2. **Assess impact:** latency, 5xx rates, queues, DB pool, CPU, downstream costs, and number of affected tenants.
+3. **Verify identity:** confirm whether client/key/tenant came from verified security context or caller-supplied metadata.
+4. **Classify pattern:** legitimate peak, retry loop, client bug, expensive query, intentional abuse, or capacity bottleneck.
+5. **Inspect quota decisions:** which scope tripped, which requests were allowed/rejected, and whether reservations double-counted.
+6. **Limit blast radius:** apply targeted per-client/per-tenant/per-action throttling, concurrency caps, or pause heavy jobs per policy.
+7. **Protect other customers:** verify fairness, queue isolation, and global capacity.
+8. **Contact owner:** share request/operation IDs and guidance to fix retries or queries for legitimate integrations.
+9. **Recover and reconcile:** verify reservations, actual costs, job states, and billing/usage ledgers.
+10. **Prevent recurrence:** refine cost models, query limits, alert thresholds, SDK retry defaults, or quota policies.
 
-Không block toàn bộ IP ngay khi một client vượt quota, nhất là khi IP có thể là NAT/CGNAT/VPN dùng chung. Ưu tiên actor/action xác định được. Nếu có volumetric attack hoặc hạ tầng đang bị đe dọa, edge protection có thể áp giới hạn rộng hơn theo incident policy, có TTL và theo dõi collateral impact.
+Never immediately block an entire IP when a single client exceeds quota, especially if the IP may belong to a shared NAT/CGNAT/VPN. Target the verified actor or action first. During volumetric attacks threatening infrastructure, edge protections may enforce broader limits under incident policy with explicit TTLs and collateral-impact monitoring.
 
-## 18. Kiểm thử monitoring, metering và quota
+## 18. Testing Monitoring, Metering, and Quotas
 
-Không chỉ test rằng rate limiter trả `429`. Cần xác minh usage được ghi đúng, alert phát đúng và một client không thể làm cạn ngân sách của client khác.
+Do not only test that the rate limiter returns `429`. Verify accurate usage recording, timely alerting, and tenant budget isolation.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Client dùng quota bình thường | Usage counter/ledger tăng đúng scope |
-| Client vượt per-key quota | Chỉ key/integration bị giới hạn theo policy |
-| Nhiều key cùng tenant | Tenant aggregate quota vẫn ngăn chia nhỏ key để né limit |
-| Nhiều user chung IP/NAT | Quota theo principal/tenant vẫn tách biệt; không block cả nhóm chỉ vì tổng IP |
-| Endpoint đắt có input nhỏ/lớn | Cost estimate và actual metering phản ánh khác biệt |
-| Request bị retry cùng operation ID | Reservation/usage không bị tính trùng ngoài semantics đã định |
-| Hai request đồng thời chạm quota | Atomic reservation không cho vượt do race condition |
-| Quota store timeout | Emergency policy được áp dụng; không mở budget vô hạn |
-| Export job vượt concurrency | Job mới bị từ chối/queue theo contract; worker hiện tại được bảo vệ |
-| Query quá phức tạp | Complexity/row/time limit dừng request an toàn |
-| Một tenant tạo noisy neighbor | Fair scheduling/concurrency cap bảo vệ tenant khác |
-| Cost tăng bất thường nhưng request rate thấp | Cost alert phát hiện được endpoint đắt |
-| Client retry liên tục sau `429` | Denied ratio/retry alert phát hiện pattern |
-| Label có client ID rất lớn | Metrics cardinality không tăng không kiểm soát |
-| Log chứa API key/token giả | Secret sentinel không xuất hiện trong log |
-| Usage ledger và metrics lệch | Reconciliation phát hiện và phân loại sai khác |
-| Client bị rotate API key | Usage continuity theo integration/tenant đúng policy |
-| Alert threshold chạm ngắn | Không tạo page noise nếu chưa đủ điều kiện duy trì |
+| Normal quota usage | Usage counter/ledger increments under the right scope |
+| Per-key quota exceeded | Only that key/integration is limited per policy |
+| Multiple keys under one tenant | Tenant aggregate quota still prevents key-splitting evasion |
+| Multiple users sharing an IP/NAT | Principal/tenant quotas remain isolated without blocking the whole group |
+| Expensive endpoint with small/large inputs | Cost estimates and actual metering reflect the difference |
+| Retried request with same operation ID | Reservations/usage are not double-counted beyond defined semantics |
+| Concurrent requests hitting quota | Atomic reservation prevents race-condition overages |
+| Quota store timeout | Emergency policy engages; no unbounded budget opens |
+| Export job exceeds concurrency | New jobs are rejected/queued per contract; active workers remain protected |
+| Overly complex query | Complexity/row/time limits safely terminate the request |
+| Noisy neighbor tenant | Fair scheduling / concurrency caps protect other tenants |
+| Cost spikes despite low request rate | Cost alert catches the expensive endpoint |
+| Client retries relentlessly after `429` | Denial ratio / retry alert catches the pattern |
+| High-cardinality client IDs | Metrics cardinality remains bounded |
+| Logs contain synthetic API key/token | Secret sentinels never appear in logs |
+| Usage ledger diverges from metrics | Reconciliation detects and classifies the discrepancy |
+| Client rotates API key | Usage continuity follows integration/tenant policy |
+| Brief threshold spike | Does not page noisily without meeting persistence criteria |
 
-### 18.1. Load test theo cost, không chỉ request rate
+### 18.1. Load Testing by Cost, Not Just Request Rate
 
-Tạo workload có request count tương tự nhưng cost khác nhau: nhiều GET nhỏ so với một export lớn; query đơn giản so với query phức tạp; file nhỏ so với file lớn; một request AI ngắn so với input dài. Xác minh cost unit, concurrency và alert phản ánh mức tiêu thụ thực tế.
+Generate workloads with similar request counts but vastly different costs: many small GETs vs. one large export; simple queries vs. complex queries; small files vs. large files; short AI inputs vs. long inputs. Verify cost units, concurrency limits, and alerts accurately reflect actual resource draw.
 
-### 18.2. Test fairness giữa tenant
+### 18.2. Testing Tenant Fairness
 
-Cho một tenant tạo tải cao trong khi tenant khác gửi request bình thường. Xác minh tenant tải cao bị giới hạn theo budget của nó và tenant còn lại vẫn có latency/availability trong mục tiêu dịch vụ. Kiểm tra cả queue, connection pool và worker, không chỉ HTTP response.
+Have one tenant generate heavy load while another sends normal traffic. Confirm the heavy tenant is throttled within its budget while the other tenant maintains latency and availability within SLOs. Inspect queues, connection pools, and workers—not just HTTP status codes.
 
-### 18.3. Test alert end-to-end
+### 18.3. End-to-End Alert Testing
 
-Tạo synthetic usage vượt threshold trong môi trường test, xác minh alert có route, severity, context và runbook đúng. Kiểm tra deduplication, resolve, suppression và không đưa secret/PII vào nội dung alert.
+Inject synthetic usage breaching thresholds in a test environment and confirm alerts fire with the right routing, severity, context, and runbooks. Verify deduplication, auto-resolution, suppression, and that no secrets or PII appear in alert payloads.
 
-## 19. Những lỗi triển khai thường gặp
+## 19. Common Implementation Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Đếm mọi request như nhau | Endpoint đắt bị đánh giá thấp | Cost unit theo route/action và input |
-| Chỉ theo dõi tổng RPS | Không biết client/tenant nào gây tải | Metering đa chiều và usage ledger |
-| Dùng client ID do caller gửi | Có thể giả mạo attribution/quota | Identity từ authenticated context |
-| Chỉ quota theo API key | Tạo nhiều key để né quota tổng | Tenant aggregate budget |
-| Chỉ quota theo IP | NAT/CGNAT làm ảnh hưởng nhiều user | Principal/client/tenant limits; IP là signal |
-| Check rồi increment không atomic | Request đồng thời vượt quota | Atomic reservation/idempotency |
-| Tính quota sau khi chạy | Tài nguyên đã bị tiêu thụ trước khi từ chối | Reserve trước, settle sau |
-| Dùng metrics làm nguồn quota | Sampling/eventual aggregation gây sai usage | Dedicated quota store/ledger |
-| Đưa raw client ID vào metric label | Cardinality và storage tăng mạnh | Low-cardinality labels, log analytics |
-| Alert mỗi lần có `429` | Alert fatigue | Alert theo sustained pattern/impact |
-| Chỉ theo dõi request count | Bỏ sót request ít nhưng rất đắt | Cost, concurrency, rows, bytes và downstream metrics |
-| Retry không idempotent | Double charge hoặc duplicate job | Stable operation ID và idempotency |
-| Không có runbook | Alert không dẫn đến hành động nhất quán | Owner, scope, action và rollback rõ |
+| Counting all requests equally | Expensive endpoints are underestimated | Assign cost units by route/action and input |
+| Monitoring only total RPS | Cannot identify which client/tenant drives load | Multi-dimensional metering and usage ledger |
+| Trusting caller-supplied client ID | Attribution and quotas can be spoofed | Derive identity from authenticated context |
+| Enforcing quotas only per API key | Attackers create multiple keys to evade total limits | Enforce tenant-wide aggregate budgets |
+| Enforcing quotas only per IP | NAT/CGNAT penalizes unrelated users | Limit by principal/client/tenant; use IP as a signal |
+| Non-atomic check-then-increment | Concurrent requests exceed quotas | Atomic reservations and idempotency |
+| Accounting usage only after execution | Resources are already consumed before rejection | Reserve upfront, settle afterward |
+| Using metrics as the quota source | Sampling/eventual aggregation causes drift | Dedicated quota store / ledger |
+| Putting raw client IDs in metric labels | Cardinality and storage explode | Low-cardinality labels plus log analytics |
+| Alerting on every `429` | Alert fatigue | Alert on sustained patterns and impact |
+| Monitoring only request counts | Low-volume expensive requests slip by | Track cost, concurrency, rows, bytes, downstream metrics |
+| Non-idempotent retries | Double charging or duplicate jobs | Stable operation IDs and idempotency |
+| Missing runbooks | Alerts fail to drive consistent remediation | Define owner, scope, actions, and rollback clearly |
 
-## 20. Checklist review monitoring quota và endpoint đắt
+## 20. Quota and Expensive Endpoint Monitoring Checklist
 
-- [ ] Identity client/key/user/tenant được lấy từ context đã xác minh.
-- [ ] Quota được phân biệt với rate limit, concurrency và resource budget.
-- [ ] Có cost model cho endpoint đắt và các input làm chi phí biến động.
-- [ ] Request được estimate/reserve trước operation đắt; actual cost được settle sau.
-- [ ] Reservation và metering có atomicity/idempotency phù hợp.
-- [ ] Metrics bao gồm request rate, latency, error, cost unit, quota decision và saturation.
-- [ ] Route label dùng route template; metric labels có cardinality thấp.
-- [ ] Không log token, API key secret, raw body, signed URL hoặc PII không cần thiết.
-- [ ] Structured logs, traces, usage ledger và audit có vai trò riêng.
-- [ ] Dashboard hiển thị service, endpoint, client/tenant usage và fairness.
-- [ ] Alert phân biệt usage warning, client abuse, endpoint saturation, global capacity và limiter failure.
-- [ ] Threshold dựa trên quota, baseline, cost và impact; không alert mọi `429`.
-- [ ] Response `429`, `503`, `413` có semantics đúng và `Retry-After` khi phù hợp.
-- [ ] Có runbook điều tra client, tenant, endpoint, retry và cost.
-- [ ] Có test NAT/shared IP, multi-key tenant, concurrency race, endpoint cost và alert end-to-end.
-- [ ] Có reconciliation giữa usage ledger, reservation, actual cost và metrics.
-- [ ] Có policy emergency khi quota store/metering unavailable.
-- [ ] Có cơ chế fairness để một tenant không chiếm hết worker/queue/connection.
+- [ ] Client, key, user, and tenant identities are extracted from verified security contexts.
+- [ ] Quotas are separated from rate limits, concurrency caps, and resource budgets.
+- [ ] Cost models cover expensive endpoints and input-driven cost variance.
+- [ ] Cost is estimated/reserved before expensive operations and settled afterward.
+- [ ] Reservations and metering enforce proper atomicity and idempotency.
+- [ ] Metrics cover request rates, latency, errors, cost units, quota decisions, and saturation.
+- [ ] Route labels use route templates; all metric labels remain low-cardinality.
+- [ ] Tokens, API key secrets, raw bodies, signed URLs, and unnecessary PII are excluded from logs.
+- [ ] Structured logs, traces, usage ledgers, and audits serve distinct, clear roles.
+- [ ] Dashboards display service, endpoint, client/tenant usage, and fairness views.
+- [ ] Alerts distinguish usage warnings, client abuse, endpoint saturation, global capacity, and limiter failures.
+- [ ] Thresholds reflect quotas, baselines, costs, and impact; never alert on every `429`.
+- [ ] `429`, `503`, and `413` responses follow proper HTTP semantics and include `Retry-After` when applicable.
+- [ ] Runbooks cover investigating clients, tenants, endpoints, retries, and costs.
+- [ ] Tests cover NAT/shared IPs, multi-key tenants, concurrency races, endpoint cost, and end-to-end alerts.
+- [ ] Reconciliation runs between usage ledgers, reservations, actual costs, and metrics.
+- [ ] Emergency policies exist for quota store or metering outages.
+- [ ] Fairness mechanisms prevent any single tenant from monopolizing workers, queues, or connections.
 
-Theo dõi quota hiệu quả cần trả lời đồng thời “ai đang gọi”, “đang gọi chức năng nào” và “mỗi thao tác tiêu tốn bao nhiêu tài nguyên”. Khi identity được xác minh, cost được đo theo endpoint/action, quota được reserve atomically và telemetry được phân tầng giữa metrics, logs, traces và usage ledger, đội vận hành có thể phát hiện client vượt hạn mức hoặc endpoint đắt trước khi nó làm suy giảm toàn hệ thống. Cảnh báo nên tập trung vào pattern và tác động thực tế, còn enforcement phải nhắm vào principal, tenant hoặc action phù hợp để bảo vệ capacity mà không gây ảnh hưởng dây chuyền cho người dùng hợp lệ.
+Effective quota monitoring simultaneously answers “who is calling,” “what operation are they invoking,” and “how many resources does each operation consume.” When identities are verified, costs are modeled per endpoint/action, quotas are reserved atomically, and telemetry is cleanly layered across metrics, logs, traces, and usage ledgers, operations teams can spot quota overages or expensive endpoints before they degrade the entire platform. Alerts should focus on sustained patterns and real impact, while enforcement targets the appropriate principal, tenant, or action to protect capacity without causing collateral disruption to legitimate users.

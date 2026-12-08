@@ -1,200 +1,200 @@
-# Feature abuse threshold — Ngưỡng chống lạm dụng tính năng
+# Feature abuse threshold
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Abuse Controls**, feature abuse threshold là ngưỡng dùng để nhận biết và kiểm soát việc khai thác một tính năng vượt quá mức sử dụng chấp nhận được. Trọng tâm là tác động nghiệp vụ: một người có thể gửi những yêu cầu hoàn toàn hợp lệ về cú pháp, có phiên đăng nhập hợp lệ, nhưng vẫn dùng tính năng để tiêu hao ngân sách, quấy rối người nhận hoặc chiếm tài nguyên của người khác.
+In the **Abuse Controls** chapter, a feature abuse threshold is a threshold used to detect and control the exploitation of a feature beyond an acceptable level of usage. The focus is on business impact: a user can send syntactically valid requests with a valid login session and still use the feature to drain budget, harass recipients, or consume another user's resources.
 
-Bài học thuộc phạm vi bảo mật logic nghiệp vụ: ngưỡng phải phối hợp với business invariants, state machine, quyền theo đối tượng, transaction và idempotency. Một ngưỡng được cấu hình tốt vẫn không bảo vệ được hệ thống nếu người dùng có thể đổi mã đối tượng để vượt quyền, bỏ qua bước duyệt hoặc gửi nhiều yêu cầu đồng thời trước khi bộ đếm được cập nhật.
+This lesson falls within business logic security: thresholds must work together with business invariants, state machines, object-level authorization, transactions, and idempotency. A well-configured threshold still fails to protect the system if a user can change an object ID to bypass authorization, skip an approval step, or send multiple concurrent requests before the counter is updated.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định một tính năng cần đo điều gì, trên chủ thể nào và trong khoảng thời gian nào.
-- Phân biệt ngưỡng chống lạm dụng với hạn mức sản phẩm, quy tắc nghiệp vụ bắt buộc và giới hạn lưu lượng HTTP.
-- Thiết kế việc kiểm tra và tiêu thụ hạn mức an toàn khi có retry, xử lý bất đồng bộ và yêu cầu đồng thời.
-- Chọn phản ứng phù hợp, đo tác động lên người dùng hợp lệ và kiểm thử các cách lách ngưỡng.
+- Identify what a feature needs to measure, on which subject, and over what time window.
+- Distinguish feature abuse thresholds from product quotas, mandatory business rules, and HTTP rate limits.
+- Design quota checking and consumption safely in the presence of retries, asynchronous processing, and concurrent requests.
+- Choose appropriate responses, measure impact on legitimate users, and test threshold bypass techniques.
 
-## 1. Khi yêu cầu hợp lệ vẫn gây thiệt hại
+## 1. When valid requests still cause damage
 
-Giả sử một nền tảng cho phép nhân viên được phân quyền phát hành mã ưu đãi cho khách hàng. Mỗi lần phát hành đều có thể thỏa mãn các kiểm tra thông thường:
+Suppose a platform allows authorized employees to issue promotional codes to customers. Each issuance can pass all standard checks:
 
-- Nhân viên đã đăng nhập và thuộc đúng tổ chức.
-- Chiến dịch đang hoạt động.
-- Mệnh giá nằm trong danh sách cho phép.
-- Ngân sách chiến dịch còn đủ.
+- The employee is logged in and belongs to the correct organization.
+- The campaign is active.
+- The denomination is in the allowed list.
+- The campaign budget is sufficient.
 
-Một tài khoản bị chiếm quyền có thể liên tục phát hành các mã nhỏ cho nhiều tài khoản do kẻ tấn công kiểm soát. Từng yêu cầu đều hợp lệ, nhưng tổng hành vi làm cạn ngân sách và cản trở hoạt động bình thường.
+A compromised account can repeatedly issue small codes to many attacker-controlled accounts. Each individual request is valid, yet the aggregate behavior drains the budget and disrupts normal operations.
 
-Ở đây có hai lớp bảo vệ khác nhau:
+There are two distinct layers of defense here:
 
-1. **Quy tắc bắt buộc:** không phát hành ngoài quyền, ngoài trạng thái cho phép hoặc vượt ngân sách đã duyệt.
-2. **Kiểm soát lạm dụng:** chặn, trì hoãn hoặc yêu cầu xác minh khi tốc độ, số lượng, tổng giá trị hay cách phân phối mã trở nên bất thường.
+1. **Mandatory rules:** do not issue outside authorized permissions, outside allowed states, or beyond the approved budget.
+2. **Abuse controls:** block, delay, or require verification when the rate, count, total value, or distribution pattern of codes becomes abnormal.
 
-Lớp thứ hai không được phép nới lỏng lớp thứ nhất. Hoàn thành CAPTCHA hoặc xác minh bổ sung không tạo ra quyền phát hành và không cho phép vượt ngân sách.
+The second layer must never relax the first layer. Completing a CAPTCHA or additional verification does not grant issuance permission and does not allow exceeding the budget.
 
-Một yêu cầu mỗi giây có thể là lưu lượng thấp đối với API, nhưng là tốc độ rất cao đối với một thao tác có giá trị lớn. Vì vậy, chỉ đếm request trên IP hoặc endpoint thường không phản ánh đủ rủi ro nghiệp vụ.
+One request per second may be low traffic for an API, yet it is a very high rate for a high-value operation. Therefore, merely counting requests per IP or per endpoint often fails to reflect the actual business risk.
 
-## 2. Phân biệt các loại kiểm soát
+## 2. Distinguishing types of controls
 
-| Kiểm soát | Câu hỏi cần trả lời | Ví dụ |
+| Control | Question to answer | Example |
 |---|---|---|
-| Quyền theo đối tượng | Chủ thể này có được thao tác trên đúng đối tượng này không? | Nhân viên tổ chức A không được phát hành mã từ chiến dịch của tổ chức B. |
-| Business invariant | Điều gì luôn phải đúng sau mọi giao dịch? | Tổng giá trị đã phát hành cộng giá trị đang giữ chỗ không vượt ngân sách đã duyệt. |
-| State machine | Từ trạng thái hiện tại có được thực hiện chuyển đổi này không? | Chiến dịch đang chờ duyệt không được phát hành mã. |
-| Hạn mức sản phẩm | Quyền lợi hoặc giới hạn hợp đồng của khách hàng là gì? | Gói dịch vụ cho phép tối đa một số lượng chiến dịch nhất định. |
-| Feature abuse threshold | Mức sử dụng nào cần can thiệp để hạn chế lạm dụng? | Một nhân viên tạo quá nhiều mã cho người nhận mới trong một khoảng ngắn. |
-| Rate limit hạ tầng | Có cần bảo vệ khả năng phục vụ khỏi lưu lượng quá lớn không? | Giới hạn số request đến API trong một giây. |
-| Giới hạn đồng thời | Có bao nhiêu công việc được phép đang chạy? | Một tổ chức chỉ có một số lượng tác vụ xuất dữ liệu đang xử lý. |
-| Idempotency | Retry cùng một thao tác có tạo thêm tác động nghiệp vụ không? | Gửi lại cùng khóa idempotency không phát hành thêm mã. |
+| Object-level authorization | Is this subject allowed to act on this exact object? | An employee of organization A must not issue codes from organization B's campaign. |
+| Business invariant | What must always hold true after every transaction? | Total issued value plus reserved value does not exceed the approved budget. |
+| State machine | Is this transition allowed from the current state? | A campaign pending approval must not issue codes. |
+| Product quota | What are the customer's entitlements or contractual limits? | A service plan allows up to a certain number of campaigns. |
+| Feature abuse threshold | At what usage level should intervention occur to curb abuse? | An employee creates too many codes for new recipients within a short period. |
+| Infrastructure rate limit | Does serving capacity need protection from excessive traffic? | Limit the number of requests to an API per second. |
+| Concurrency limit | How many jobs are allowed to run at the same time? | An organization only has a limited number of data export jobs processing simultaneously. |
+| Idempotency | Does retrying the same operation create additional business impact? | Resending with the same idempotency key does not issue another code. |
 
-Cùng một cơ chế đếm có thể phục vụ nhiều mục đích, nhưng ý nghĩa và cách vận hành khác nhau. Nếu giới hạn là cam kết sản phẩm hoặc quy tắc bắt buộc, không được âm thầm thay đổi nó theo điểm rủi ro. Nếu là ngưỡng chống lạm dụng, cần có cách điều chỉnh, giải thích và theo dõi chặn nhầm.
+The same counting mechanism can serve multiple purposes, but its semantics and operational behavior differ. If a limit is a product commitment or a mandatory rule, it must not be silently altered based on a risk score. If it is an abuse threshold, there must be a way to tune it, explain it, and monitor false positives.
 
-## 3. Xác định đơn vị nghiệp vụ trước khi đặt số
+## 3. Define the business unit before setting numbers
 
-### 3.1. Đặt tên cho hành động được bảo vệ
+### 3.1. Name the protected action
 
-Không bắt đầu bằng câu hỏi “mỗi API cho phép bao nhiêu request?”. Trước hết hãy mô tả hành động có ý nghĩa với sản phẩm, chẳng hạn:
+Do not start with the question "how many requests per API should be allowed?". First describe the action that is meaningful to the product, such as:
 
-- Phát hành một mã ưu đãi cho một người nhận.
-- Thử áp dụng mã khuyến mãi cho một đơn hàng.
-- Gửi một lời mời đến một người nhận mới.
-- Tạo một yêu cầu hoàn tiền.
-- Khởi chạy một tác vụ xuất dữ liệu.
+- Issuing a promotional code to a recipient.
+- Attempting to apply a promo code to an order.
+- Sending an invitation to a new recipient.
+- Creating a refund request.
+- Launching a data export job.
 
-Một hành động có thể được gọi qua REST, GraphQL, giao diện quản trị hoặc công việc nền. Tất cả đường gọi cùng thực hiện một quyền năng nghiệp vụ cần đi qua điểm kiểm soát chung ở tầng dịch vụ. Chặn một endpoint nhưng để đường gọi khác tiêu thụ cùng tài nguyên mà không kiểm soát sẽ tạo đường vòng.
+An action may be invoked via REST, GraphQL, an admin UI, or a background job. All call paths that execute the same business capability must go through a common control point at the service layer. Blocking one endpoint while letting another call path consume the same resource unchecked creates a bypass.
 
-### 3.2. Chọn chủ thể và phạm vi đếm
+### 3.2. Choose the counting subject and scope
 
-Một khóa đếm thường có dạng logic:
+A counting key typically has the logical form:
 
 ```text
 (tenant, feature, scope_type, scope_id, metric, window, policy_version)
 ```
 
-Ví dụ: đếm số lần phát hành của một nhân viên, tổng giá trị phát hành của một tổ chức, hoặc số mã dành cho cùng người nhận trong một chiến dịch.
+For example: counting the number of issuances by an employee, the total issued value of an organization, or the number of codes destined for the same recipient within a campaign.
 
-| Phạm vi | Phát hiện được | Giới hạn cần nhớ |
+| Scope | What it detects | Limitation to keep in mind |
 |---|---|---|
-| Tài khoản thực hiện | Một tài khoản tăng tốc hoặc bị chiếm quyền | Kẻ tấn công có thể chia hoạt động qua nhiều tài khoản. |
-| Người nhận hoặc đối tượng đích | Nhiều tài khoản cùng nhắm vào một mục tiêu | Khóa đích cần được xác định và chuẩn hóa đúng nghiệp vụ. |
-| Chiến dịch hoặc tài nguyên | Rút cạn một nguồn giá trị cụ thể | Có thể ảnh hưởng nhiều người hợp lệ cùng dùng tài nguyên. |
-| Tổ chức | Lạm dụng phân tán trong cùng tổ chức | Cần kiểm soát công bằng giữa các thành viên. |
-| IP hoặc thiết bị | Tín hiệu bổ sung về nguồn truy cập | IP dùng chung, proxy và thay thiết bị làm giảm độ tin cậy. |
+| Acting account | An account accelerating or compromised | An attacker can split activity across multiple accounts. |
+| Recipient or target object | Multiple accounts targeting the same destination | The target key must be identified and normalized correctly for the business domain. |
+| Campaign or resource | Draining a specific source of value | May affect multiple legitimate users sharing the resource. |
+| Organization | Distributed abuse within the same organization | Requires fairness controls across members. |
+| IP or device | Additional signal about traffic origin | Shared IPs, proxies, and device rotation reduce reliability. |
 
-Không lấy `tenantId`, vai trò hoặc danh tính thực hiện do client gửi lên làm nguồn sự thật. Backend xác định chúng từ ngữ cảnh xác thực và kiểm tra quan hệ với tài nguyên. IP từ header chuyển tiếp chỉ có ý nghĩa nếu header đó được xử lý qua chuỗi proxy tin cậy.
+Do not treat client-supplied `tenantId`, role, or actor identity as the source of truth. The backend resolves them from the authentication context and checks relationships with the resource. IPs from forwarded headers are only meaningful if those headers are processed through a trusted proxy chain.
 
-Người nhận cũng cần có định danh ổn định. Ưu tiên ID nội bộ nếu đã xác thực được người nhận. Nếu dùng địa chỉ liên hệ, áp dụng quy tắc chuẩn hóa do sản phẩm xác định; không tùy tiện gộp các địa chỉ khác nhau chỉ vì một nhà cung cấp có quy tắc riêng.
+Recipients also need a stable identifier. Prefer internal IDs if the recipient is authenticated. When using contact addresses, apply product-defined normalization rules; do not arbitrarily collapse distinct addresses merely because one provider has specific rules.
 
-### 3.3. Chọn sự kiện được tính
+### 3.3. Choose the counted event
 
-Ba loại số liệu sau phục vụ ba câu hỏi khác nhau:
+The following three metrics answer three different questions:
 
-- **Lần thử:** có bao nhiêu nỗ lực gọi tính năng, kể cả thất bại? Hữu ích để phát hiện dò mã hoặc quấy rối.
-- **Thao tác đã được tiếp nhận:** có bao nhiêu công việc đã được cấp quyền thực hiện, kể cả đang chờ xử lý? Hữu ích để ngăn xếp hàng vượt hạn mức.
-- **Tác động đã hoàn tất:** có bao nhiêu mã thực sự được phát hành, thông báo thực sự được gửi hoặc giá trị thực sự được chuyển? Hữu ích để đo thiệt hại và kết quả.
+- **Attempts:** how many attempts were made to invoke the feature, including failures? Useful for detecting code guessing or harassment.
+- **Accepted operations:** how many jobs have been authorized for execution, including pending ones? Useful for preventing queue overload beyond quota.
+- **Completed impact:** how many codes were actually issued, notifications actually sent, or value actually transferred? Useful for measuring actual damage and outcomes.
 
-Nếu chỉ đếm khi công việc hoàn tất, hàng nghìn công việc đang chờ có thể cùng vượt cổng trước khi bộ đếm thay đổi. Với giới hạn trên thao tác được tiếp nhận, phải tính cả phần đang giữ chỗ.
+If you only count upon job completion, thousands of pending jobs can slip past the gate before the counter changes. For limits on accepted operations, active reservations must be included in the count.
 
-Retry cùng một thao tác không được tiêu thụ thêm hạn mức tác động nghiệp vụ. Tuy nhiên, từng request retry vẫn có thể được tính vào bộ đếm lưu lượng hoặc lần thử để bảo vệ hệ thống. Hai bộ đếm cần tên và chính sách riêng.
+Retrying the same operation must not consume additional business-impact quota. However, each retry request can still be counted toward a traffic or attempt counter to protect the system. The two counters require separate names and policies.
 
-## 4. Mô hình hóa ngưỡng rõ ràng
+## 4. Model thresholds explicitly
 
-Với một phạm vi `s`, thời điểm `t` và cửa sổ dài `W`, gọi:
+For a scope `s`, point in time `t`, and window length `W`, define:
 
 ```text
-U(s, t, W) = tổng chi phí của các thao tác thuộc cửa sổ đang có hiệu lực
-             bao gồm phần đã hoàn tất và phần đang giữ chỗ còn hợp lệ
+U(s, t, W) = total cost of operations within the active window
+             including completed impact and valid active reservations
 
-Cho phép tiếp nhận nếu: U(s, t, W) + cost(request) <= limit(s, W)
+Allow acceptance if: U(s, t, W) + cost(request) <= limit(s, W)
 ```
 
-Trong ví dụ cửa sổ trượt, có thể quy ước các sự kiện được tiếp nhận tại thời điểm `t_e` thỏa `t - W < t_e <= t`. Phải thống nhất quy ước biên này giữa lưu trữ, tính toán và kiểm thử; `U` chưa bao gồm yêu cầu đang được xét.
+In a sliding-window example, events accepted at time `t_e` can be defined as satisfying `t - W < t_e <= t`. This boundary convention must be consistent across storage, computation, and testing; `U` does not yet include the request under evaluation.
 
-`cost(request)` không nhất thiết bằng 1:
+`cost(request)` does not have to equal 1:
 
-- Đếm thao tác: một lần phát hành có chi phí 1.
-- Đếm số người nhận: một lô phát hành có chi phí bằng số người nhận hợp lệ được chấp nhận.
-- Đếm giá trị: chi phí bằng tổng giá trị do server tính từ mệnh giá và số lượng được phép.
-- Đếm tài nguyên: một tác vụ có chi phí ước lượng theo số dòng hoặc dung lượng được xử lý.
+- Operation count: one issuance has cost 1.
+- Recipient count: a batch issuance has a cost equal to the number of valid accepted recipients.
+- Value count: cost equals the total value calculated by the server from allowed denominations and quantities.
+- Resource count: a job has an estimated cost based on row count or data size to be processed.
 
-Không tin `totalAmount`, `recipientCount` hoặc `riskCost` do client tự khai. Với một lô 100 người nhận, giới hạn request bằng 1 mà không tính kích thước lô sẽ bỏ sót tác động thực tế. Nếu cho phép chấp nhận một phần lô, phản hồi phải nêu rõ phần nào được tiếp nhận và lưu kết quả theo từng mục để retry không tạo thêm tác động.
+Do not trust client-declared `totalAmount`, `recipientCount`, or `riskCost`. For a batch of 100 recipients, limiting requests by 1 without accounting for batch size misses the actual impact. If partial batch acceptance is allowed, the response must specify which items were accepted and store per-item outcomes so retries do not create duplicate impact.
 
-Với giá trị tiền tệ, dùng đơn vị nguyên phù hợp hoặc kiểu thập phân chính xác theo miền nghiệp vụ. Không cộng nhiều loại tiền thành một số không có đơn vị. Nếu có quy đổi, phải xác định nguồn tỷ giá, thời điểm và cách làm tròn. Cần kiểm tra tràn số khi cộng hoặc nhân chi phí.
+For monetary values, use appropriate integer minor units or exact decimal types suited to the business domain. Do not sum multiple currencies into a unitless number. If currency conversion is involved, define the exchange-rate source, timestamp, and rounding rules. Check for integer overflow when adding or multiplying costs.
 
-### Ví dụ chính sách minh họa
+### Illustrative policy example
 
-Các giá trị sau chỉ để phân tích thiết kế, không phải khuyến nghị áp dụng cho mọi hệ thống:
+The following values are for design analysis only, not recommendations for every system:
 
-| Phạm vi | Chỉ số | Ngưỡng minh họa | Cửa sổ và phản ứng |
+| Scope | Metric | Illustrative threshold | Window and response |
 |---|---|---|---|
-| Nhân viên | Số thao tác phát hành được tiếp nhận | 5 | 10 phút trượt; từ chối tạm thời khi vượt. |
-| Nhân viên | Số thao tác phát hành được tiếp nhận | 30 | 24 giờ trượt; xử lý hành vi kéo dài. |
-| Chiến dịch + người nhận | Số mã được tiếp nhận phát hành | 1 | 7 ngày trượt; tránh nhiều người cùng cấp mã cho một đích. |
-| Tổ chức | Tổng giá trị được tiếp nhận phát hành | Một trần vận hành cấu hình riêng | Ngày UTC; chuyển sang xét duyệt khi vượt. |
-| Chiến dịch | Ngân sách còn lại sau giữ chỗ | Không được âm | Quy tắc nghiệp vụ bắt buộc; không có ngoại lệ do xác minh rủi ro. |
+| Employee | Accepted issuance operations | 5 | Sliding 10 minutes; temporarily reject when exceeded. |
+| Employee | Accepted issuance operations | 30 | Sliding 24 hours; handle sustained behavior. |
+| Campaign + recipient | Accepted issued codes | 1 | Sliding 7 days; prevent multiple issuers from granting codes to one target. |
+| Organization | Total accepted issued value | A separately configured operational cap | UTC day; route to review when exceeded. |
+| Campaign | Remaining budget after reservations | Must not be negative | Mandatory business rule; no exceptions from risk verification. |
 
-Các điều kiện áp dụng đồng thời. Còn hạn mức nhân viên không có nghĩa là được bỏ qua ngưỡng người nhận hoặc ngân sách chiến dịch.
+These conditions apply concurrently. Having remaining employee quota does not mean recipient thresholds or campaign budget can be bypassed.
 
-Đúng tại ngưỡng vẫn được phép nếu chính sách dùng `<=`: đã dùng 4, chi phí mới 1, giới hạn 5 thì được tiếp nhận; đã dùng 5 thì yêu cầu tiếp theo bị từ chối. Đừng để mô tả sản phẩm dùng một quy tắc còn code dùng quy tắc khác.
+Exactly at the threshold is still allowed if the policy uses `<=`: 4 used, new cost 1, limit 5 is accepted; 5 used means the next request is rejected. Do not let the product specification use one rule while the code implements another.
 
-## 5. Chọn cửa sổ và cách đếm phù hợp
+## 5. Choose the right window and counting method
 
-| Cơ chế | Đặc điểm | Lưu ý với lạm dụng nghiệp vụ |
+| Mechanism | Characteristics | Considerations for business abuse |
 |---|---|---|
-| Cửa sổ cố định | Dễ giải thích, reset theo mốc thời gian | Có thể nhận gần hai lần hạn mức trong khoảng ngắn sát ranh giới hai cửa sổ. |
-| Nhật ký cửa sổ trượt | Xét chính xác các sự kiện trong khoảng gần nhất | Chi phí lưu trữ và truy vấn tăng theo số sự kiện; cần xử lý biên và dọn dữ liệu đúng. |
-| Bộ đếm trượt xấp xỉ | Giảm chi phí so với nhật ký đầy đủ | Có sai số; cần đánh giá sai số có làm lọt tác động không thể chấp nhận hay không. |
-| Token bucket | Cho phép burst có kiểm soát và tốc độ bổ sung ổn định | Tham số là dung lượng và tốc độ nạp; không tự mang nghĩa giới hạn chính xác trong mọi cửa sổ trượt. |
-| Giới hạn đang xử lý | Giữ số công việc đồng thời dưới một mức | Không thay thế giới hạn số lượng hoặc giá trị theo thời gian. |
+| Fixed window | Easy to explain, resets on time boundaries | Can accept nearly twice the quota in a short span across a window boundary. |
+| Sliding window log | Evaluates exact events in the recent interval | Storage and query cost grow with event count; requires proper boundary handling and cleanup. |
+| Approximate sliding counter | Lower cost than a full log | Has approximation error; must evaluate whether error allows unacceptable impact to slip through. |
+| Token bucket | Allows controlled bursts and steady refill rate | Parameterized by capacity and refill rate; does not inherently enforce an exact limit over every sliding window. |
+| In-flight limit | Keeps concurrent jobs below a cap | Does not replace count or value limits over time. |
 
-Ví dụ cửa sổ cố định 5 lần mỗi 10 phút có thể nhận 5 lần ngay trước mốc reset và 5 lần ngay sau đó. Nếu mười lần trong vài giây là thiệt hại không thể chấp nhận, cách đếm này không đáp ứng yêu cầu, dù cấu hình ghi “5/10 phút”.
+For example, a fixed window of 5 per 10 minutes can accept 5 right before the reset boundary and 5 right after. If ten times within a few seconds is unacceptable damage, this counting method does not meet the requirement, even if the config says "5/10 minutes".
 
-Có thể phối hợp cửa sổ ngắn để kiểm soát burst và cửa sổ dài để kiểm soát hành vi chậm, kéo dài. Với chi phí nhạy cảm, thêm giới hạn tổng giá trị và số người nhận duy nhất; giới hạn số thao tác đơn thuần có thể bị lách bằng cách tăng giá trị mỗi thao tác.
+Short windows can be combined to control bursts with long windows to control slow, sustained behavior. For cost-sensitive actions, add limits on total value and unique recipients; a plain operation-count limit can be bypassed by increasing the value per operation.
 
-Hệ thống nhiều máy không nên dựa vào đồng hồ của client. Cần một cách xác định thời gian đáng tin cậy và nhất quán cho việc xét cửa sổ. Đồng hồ lệch giữa các máy, ngày UTC khác ngày kinh doanh và thời điểm xóa bộ đếm đều có thể làm thay đổi hành vi thực tế.
+Distributed systems must not rely on the client's clock. A reliable and consistent way to determine time for window evaluation is required. Clock skew across hosts, UTC days differing from business days, and counter eviction timing can all alter actual behavior.
 
-Việc hết cửa sổ đếm và việc hết hiệu lực của công việc giữ chỗ là hai vấn đề riêng. Một công việc hết hạn xử lý không tự chứng minh tác động bên ngoài chưa xảy ra.
+Window expiration and reservation expiration are two separate concerns. An expired processing job does not by itself prove that the external side effect did not occur.
 
-## 6. Chọn ngưỡng từ tác động và dữ liệu
+## 6. Choose thresholds from impact and data
 
-Một quy trình thực dụng:
+A practical process:
 
-1. **Xác định tổn thất cần hạn chế:** cạn ngân sách, gửi tin quấy rối, chiếm suất xử lý hay thu thập dữ liệu hàng loạt.
-2. **Xác định mức sử dụng hợp lệ:** tách người dùng thông thường, khách hàng lớn, tích hợp được phê duyệt và tác vụ vận hành.
-3. **Quan sát phân bố:** xem số lượng, giá trị, độ tập trung vào đối tượng đích và thời điểm hoạt động; tránh chỉ dùng trung bình.
-4. **Chọn phản ứng theo chi phí sai lầm:** thao tác giá trị cao có thể cần duyệt; thao tác ít rủi ro có thể trì hoãn hoặc yêu cầu xác minh.
-5. **Thử bằng chế độ quan sát:** ghi nhận quyết định giả định trên lưu lượng thực, đối chiếu các trường hợp hợp lệ và bất thường trước khi cưỡng chế.
-6. **Triển khai có giới hạn:** theo dõi nhóm áp dụng, chặn nhầm và cách khôi phục khi chính sách có vấn đề.
+1. **Identify the loss to curb:** budget exhaustion, harassing messages, slot exhaustion, or bulk data scraping.
+2. **Identify legitimate usage levels:** separate typical users, large customers, approved integrations, and operational tasks.
+3. **Inspect the distribution:** examine counts, values, concentration on target objects, and active times; avoid relying only on averages.
+4. **Choose responses by error cost:** high-value operations may require approval; lower-risk operations may be delayed or require verification.
+5. **Test in observation mode:** log hypothetical decisions on live traffic, comparing legitimate and anomalous cases before enforcing.
+6. **Roll out with limits:** monitor the affected cohort, false positives, and recovery procedures when a policy has issues.
 
-Không lấy một phân vị cao rồi kết luận tự động rằng mọi hành vi phía trên đều là tấn công. Phân bố có thể chứa sẵn lạm dụng; khách hàng lớn hợp lệ cũng có thể nằm ở phần đuôi. Ngưỡng cần gắn với tổn thất có thể chấp nhận và khả năng hỗ trợ người dùng.
+Do not pick a high percentile and automatically conclude everything above it is an attack. The distribution may already contain abuse; large legitimate customers may also sit in the tail. Thresholds must be tied to acceptable loss and user support capacity.
 
-Ví dụ, giả sử 100.000 thao tác/ngày có 200 thao tác lạm dụng. Chính sách phát hiện 80% trong số đó sẽ chặn 160 thao tác xấu. Nếu đồng thời chặn nhầm 0,5% trong 99.800 thao tác hợp lệ, nó tạo khoảng 499 lượt chặn nhầm. Khi ấy, nhiều lượt bị chặn là hợp lệ dù tỷ lệ phát hiện 80% nghe có vẻ tốt.
+For example, suppose 100,000 operations/day include 200 abusive operations. A policy catching 80% of them blocks 160 bad operations. If it simultaneously falsely blocks 0.5% of the 99,800 legitimate operations, it creates about 499 false blocks. In that case, most blocked attempts are legitimate even though an 80% detection rate sounds good.
 
-Ví dụ này nhấn mạnh sự cần thiết của dữ liệu có nhãn, xem xét thủ công và cơ chế khắc phục. Trong thực tế, tỷ lệ phát hiện không thể suy ra chỉ từ số lượt bị chặn nếu chưa biết các trường hợp lọt qua.
+This example highlights the need for labeled data, manual review, and remediation mechanisms. In practice, detection rate cannot be inferred solely from block counts without knowing the missed cases.
 
-## 7. Đặt quyết định tại nơi tạo tác động nghiệp vụ
+## 7. Place decisions where business impact is created
 
-Một luồng xử lý phù hợp có thể được tổ chức như sau:
+A suitable processing flow can be organized as follows:
 
 ```text
-Nhận yêu cầu
-  -> kiểm tra định dạng và giới hạn lưu lượng cơ bản
-  -> xác thực, xác định tenant và tài nguyên từ dữ liệu tin cậy
-  -> kiểm tra quyền theo đối tượng
-  -> nhận diện thao tác bằng idempotency key và nội dung chuẩn hóa
-  -> nếu thao tác đã tồn tại: trả kết quả/trạng thái được phép xem
-  -> với thao tác mới: kiểm tra trạng thái, invariant và mọi ngưỡng liên quan
-  -> giữ chỗ hạn mức và tạo thao tác theo cùng ranh giới nhất quán
-  -> thực hiện tác động hoặc ghi công việc bền vững để xử lý sau
-  -> hoàn tất hoặc đối soát kết quả
+Receive request
+  -> validate format and apply basic traffic rate limit
+  -> authenticate, resolve tenant and resource from trusted data
+  -> check object-level authorization
+  -> identify operation via idempotency key and normalized content
+  -> if operation already exists: return viewable result/status
+  -> for new operation: check state, invariants, and all relevant thresholds
+  -> reserve quota and create operation within the same consistency boundary
+  -> execute impact or record durable job for asynchronous processing
+  -> complete or reconcile outcome
 ```
 
-Kiểm tra sớm giúp tiết kiệm tài nguyên, nhưng trạng thái có thể thay đổi sau khi kiểm tra. Quyền phụ thuộc trạng thái, ngân sách và các điều kiện cạnh tranh phải được bảo vệ hoặc kiểm tra lại tại thời điểm ghi nhận thao tác. Không coi một kết quả đọc cũ là bằng chứng rằng giao dịch hiện tại vẫn hợp lệ.
+Early checks save resources, but state can change after an early check. State-dependent authorization, budgets, and race conditions must be protected or re-checked at the time the operation is recorded. Never treat a stale read as proof that the current transaction is still valid.
 
-Khi retry thao tác đã có, vẫn xác thực và kiểm tra quyền xem kết quả. Không trả dữ liệu đã lưu chỉ vì client đoán đúng idempotency key. Nếu chính sách quyền đã thay đổi, xử lý theo quy tắc truy cập hiện tại mà không tạo lại tác động nghiệp vụ.
+When retrying an existing operation, still authenticate and authorize access to view the result. Do not return stored data merely because the client guessed a valid idempotency key. If access policy has changed, enforce current access rules without re-creating the business impact.
 
-### Tính chi phí trong Java
+### Cost check in Java
 
-Đoạn Java sau chỉ minh họa phép so sánh cho một chỉ số nguyên; nó không thực hiện giữ chỗ hay giải quyết cạnh tranh:
+The following Java snippet only illustrates comparison for a single integer metric; it does not perform reservation or resolve concurrency:
 
 ```java
 static boolean fits(long used, long cost, long limit) {
@@ -202,238 +202,238 @@ static boolean fits(long used, long cost, long limit) {
         throw new IllegalArgumentException("Invalid usage or limit");
     }
 
-    // So sánh bằng phép trừ để tránh tràn số ở used + cost.
+    // Subtract to avoid integer overflow in used + cost.
     return cost <= limit && used <= limit - cost;
 }
 ```
 
-`fits(4, 1, 5)` trả về `true`; `fits(5, 1, 5)` trả về `false`. Đầu vào `cost` phải được tính từ dữ liệu nghiệp vụ đã xác minh. Với nhiều chỉ số, tất cả điều kiện phải thỏa và việc ghi nhận phải theo đúng ngữ nghĩa nguyên tử đã chọn.
+`fits(4, 1, 5)` returns `true`; `fits(5, 1, 5)` returns `false`. The `cost` input must be computed from verified business data. With multiple metrics, all conditions must hold and recording must follow the chosen atomic semantics.
 
-Sai lầm phổ biến là đọc `used`, gọi hàm này rồi tăng bộ đếm bằng một thao tác riêng. Hàm tính đúng nhưng toàn bộ cơ chế vẫn có thể sai.
+A common mistake is reading `used`, calling this function, and then incrementing the counter in a separate operation. The math is right, yet the overall mechanism can still fail.
 
-## 8. Chống vượt ngưỡng do xử lý đồng thời
+## 8. Prevent threshold bypass via concurrency
 
-Giả sử đã dùng 4/5 lượt. Hai request cùng đọc giá trị 4, cùng quyết định rằng `4 + 1 <= 5`, rồi cùng tạo mã. Kết quả là 6 mã dù không request nào thấy mình vượt ngưỡng.
+Suppose 4/5 uses have occurred. Two requests both read 4, both decide `4 + 1 <= 5`, and both generate codes. The result is 6 codes even though neither request saw itself exceed the threshold.
 
-Việc **kiểm tra và giữ chỗ** phải có một điểm quyết định nhất quán. Với một thiết kế dùng chung cơ sở dữ liệu cho trạng thái nghiệp vụ và hạn mức, luồng giả mã có thể là:
+**Checking and reserving** must have a single consistent decision point. In a design sharing a database for business state and quotas, the pseudocode flow could be:
 
 ```text
 BEGIN TRANSACTION
 
-  Phân xử quyền sở hữu idempotency key trong đúng tenant/actor/feature.
-  Nếu đã có thao tác cùng nội dung: trả trạng thái/kết quả hiện có.
-  Nếu cùng key nhưng khác nội dung: từ chối xung đột.
+  Arbitrate idempotency key ownership within the right tenant/actor/feature.
+  If operation exists with identical content: return existing status/result.
+  If same key but different content: reject with conflict.
 
-  Khóa/kiểm tra phiên bản các trạng thái nghiệp vụ cần bảo vệ.
-  Kiểm tra lại quyền, trạng thái chiến dịch và ngân sách khả dụng.
+  Lock/check versions of protected business states.
+  Re-check authorization, campaign state, and available budget.
 
-  Xác định và khóa các phạm vi hạn mức theo thứ tự nhất quán.
-  Đọc lượng sử dụng và phần giữ chỗ còn hiệu lực tại thời điểm xét.
-  Kiểm tra mọi ngưỡng, bao gồm chi phí của toàn bộ thao tác mới.
+  Resolve and lock quota scopes in a consistent order.
+  Read usage and valid active reservations as of evaluation time.
+  Check all thresholds, including the cost of the entire new operation.
 
-  Nếu không đạt: không tạo thao tác và không giữ chỗ hạn mức nghiệp vụ.
-  Nếu đạt:
-    Ghi nhận giữ chỗ cho mọi ngưỡng áp dụng.
-    Giữ chỗ ngân sách theo quy tắc nghiệp vụ.
-    Tạo operation duy nhất gắn với idempotency key.
-    Tạo bản ghi công việc bền vững/outbox nếu cần xử lý bất đồng bộ.
+  If any check fails: do not create operation and do not reserve business quota.
+  If all pass:
+    Record reservations for all applicable thresholds.
+    Reserve budget per business rules.
+    Create unique operation bound to the idempotency key.
+    Create durable job/outbox record if asynchronous processing is needed.
 
 COMMIT
 ```
 
-Đây là giả mã về hợp đồng xử lý, không phải SQL có thể chạy nguyên văn. Triển khai thực tế cần xử lý cả trường hợp chưa có bản ghi bộ đếm hoặc idempotency key. Khóa một dòng bằng truy vấn đọc không tự khóa được một dòng chưa tồn tại; cần cơ chế tạo duy nhất, ràng buộc duy nhất, khóa phù hợp hoặc retry giao dịch khi cạnh tranh.
+This is pseudocode describing a processing contract, not verbatim runnable SQL. Real implementations must handle the case where the counter or idempotency key row does not yet exist. Row-locking via a read query does not lock a non-existent row; you need unique creation, unique constraints, appropriate locking, or internal transaction retry on contention.
 
-Thứ tự khóa phải nhất quán giữa các luồng dùng chung tài nguyên, không chỉ trong một hàm. Khi có deadlock hoặc xung đột phiên bản, retry giao dịch nội bộ phải giữ nguyên danh tính thao tác và không lặp tác động bên ngoài.
+Lock ordering must be consistent across all flows sharing resources, not just within a single function. When deadlocks or version conflicts occur, internal transaction retries must preserve the operation identity and must not duplicate external side effects.
 
-Nếu một ngưỡng không đạt, không được để lại phần giữ chỗ ở các ngưỡng đã kiểm tra trước đó. Bộ đếm lần thử có thể vẫn tăng theo chính sách riêng, nhưng cần phân biệt với hạn mức của thao tác được tiếp nhận.
+If one threshold fails, no reservations may be left behind on previously checked thresholds. Attempt counters may still increment under a separate policy, but must be kept distinct from accepted-operation quotas.
 
-### Khi bộ đếm và dữ liệu nghiệp vụ ở hai hệ thống
+### When counters and business data live in separate systems
 
-Một thao tác nguyên tử trên bộ đếm phân tán chỉ bảo đảm tính nguyên tử trong phạm vi mà công cụ đó cung cấp. Nó không tự biến việc cập nhật cơ sở dữ liệu nghiệp vụ thành cùng một giao dịch. Tương tự, cập nhật nhiều khóa ở nhiều phân vùng không tự có tính nguyên tử chỉ vì từng khóa cập nhật nguyên tử.
+An atomic operation on a distributed counter only guarantees atomicity within the scope provided by that tool. It does not automatically make updating the business database part of the same transaction. Likewise, updating multiple keys across multiple partitions is not automatically atomic just because each key updates atomically.
 
-Các lựa chọn cần được đánh giá rõ:
+The options must be explicitly evaluated:
 
-- Đưa quyết định hạn mức bắt buộc về cùng ranh giới giao dịch với thao tác nghiệp vụ.
-- Dùng giữ chỗ bền vững và state machine để điều phối, phục hồi và đối soát giữa các hệ thống.
-- Chấp nhận độ vượt ngưỡng có giới hạn cho một kiểm soát mềm, sau khi định lượng tác động và vẫn giữ invariant bắt buộc ở nơi nhất quán.
+- Bring mandatory quota decisions into the same transaction boundary as the business operation.
+- Use durable reservations and a state machine to coordinate, recover, and reconcile across systems.
+- Accept bounded overshoot for a soft control after quantifying impact while keeping mandatory invariants in a consistent store.
 
-Không dùng bộ đếm đồng bộ trễ để bảo đảm ngân sách không âm. Một cổng bảo vệ lưu lượng có thể chấp nhận sai số; một quy tắc tài chính bắt buộc cần ranh giới bảo đảm phù hợp.
+Do not use an eventually consistent counter to guarantee a non-negative budget. A traffic gate may tolerate approximation error; a mandatory financial rule requires an appropriate consistency boundary.
 
-## 9. Idempotency, giữ chỗ và lỗi không xác định
+## 9. Idempotency, reservations, and unknown failures
 
-Một khóa idempotency cần được ràng buộc ít nhất với phạm vi tổ chức, chủ thể và tính năng theo thiết kế API. Lưu thêm dấu vân tay của nội dung nghiệp vụ đã chuẩn hóa, bao gồm tài nguyên, người nhận, mệnh giá và các trường ảnh hưởng tác động. Không chỉ băm toàn bộ JSON thô nếu khác thứ tự trường có thể làm thay đổi dấu vân tay dù ý nghĩa không đổi.
+An idempotency key must be bound at least to the organization, subject, and feature scope per the API design. Also store a fingerprint of the normalized business payload, including resource, recipient, denomination, and fields affecting impact. Do not hash raw JSON directly if field reordering changes the fingerprint without changing meaning.
 
-- Cùng khóa, cùng nội dung, đang xử lý: trả trạng thái hiện tại theo hợp đồng API.
-- Cùng khóa, cùng nội dung, đã hoàn tất: trả kết quả được phép xem; không giữ chỗ lần nữa.
-- Cùng khóa, khác nội dung: từ chối xung đột; không biến khóa cũ thành thao tác mới.
-- Khóa mới, cùng mục đích lạm dụng: vẫn chịu các ngưỡng theo chủ thể, đối tượng và giá trị.
+- Same key, same content, in progress: return current status per the API contract.
+- Same key, same content, completed: return authorized result; do not reserve again.
+- Same key, different content: reject as conflict; do not mutate the old key into a new operation.
+- New key, same abusive intent: still subject to subject, target, and value thresholds.
 
-Idempotency ngăn lặp một thao tác; nó không ngăn kẻ tấn công tạo nhiều thao tác mới.
+Idempotency prevents repeating a single operation; it does not prevent an attacker from creating many new operations.
 
-### Vòng đời giữ chỗ
+### Reservation lifecycle
 
 ```text
 RESERVED -> PROCESSING -> SUCCEEDED
                  |
                  +----> FAILED_CONFIRMED
                  |
-                 +----> UNKNOWN -> đối soát -> SUCCEEDED hoặc FAILED_CONFIRMED
+                 +----> UNKNOWN -> reconcile -> SUCCEEDED or FAILED_CONFIRMED
 ```
 
-| Tình huống | Cách xử lý hạn mức |
+| Scenario | Quota handling |
 |---|---|
-| Đã tiếp nhận, công việc còn đang chờ | Giữ phần đã đặt chỗ để công việc khác không vượt cổng. |
-| Tác động đã hoàn tất | Chuyển phần giữ chỗ sang phần đã sử dụng, không cộng thêm lần thứ hai. |
-| Đã xác nhận không có tác động | Có thể hoàn phần hạn mức tác động theo chính sách; số lần thử vẫn được giữ nếu cần. |
-| Mất kết nối hoặc timeout sau khi gửi yêu cầu ra ngoài | Giữ trạng thái chưa rõ và đối soát; không tự kết luận thất bại. |
-| Worker nhận lại cùng một công việc | Khử trùng lặp theo operation/event ID; không tạo thêm mã hoặc trừ hạn mức lần nữa. |
+| Accepted, job still pending | Hold the reserved amount so other jobs do not slip past the gate. |
+| Impact completed | Convert reservation to used; do not add a second time. |
+| Confirmed no impact occurred | May release impact quota per policy; attempt counts remain if needed. |
+| Connection lost or timeout after external request sent | Keep unknown state and reconcile; do not assume failure. |
+| Worker receives the same job again | Deduplicate by operation/event ID; do not issue another code or deduct quota again. |
 
-Quy tắc hoàn hạn mức phụ thuộc vào điều đang đo. Nếu ngưỡng giới hạn số lần tiếp nhận công việc gây tốn tài nguyên, một công việc thất bại vẫn có thể phải được tính. Nếu ngưỡng giới hạn tác động thành công, có thể giải phóng sau khi chứng minh tác động chưa xảy ra.
+Quota refund rules depend on what is being measured. If the threshold limits accepted resource-consuming jobs, a failed job may still have to count. If the threshold limits successful impact, it can be released once proven the impact never happened.
 
-Không tự động hoàn toàn bộ hạn mức chỉ vì hết timeout. Kẻ tấn công có thể cố tình làm timeout để lấy lại hạn mức trong khi tác động thực tế vẫn xảy ra. Lease hết hạn chỉ cho phép xem xét thu hồi quyền xử lý; cần ngăn worker cũ tiếp tục tạo tác động và đối soát trạng thái bên ngoài trước khi kết luận có thể hoàn.
+Do not automatically refund the entire quota solely on timeout. Attackers can deliberately trigger timeouts to reclaim quota while the actual side effect still succeeds. Lease expiration only allows considering reclaiming execution authority; old workers must be prevented from continuing to create impact and external state must be reconciled before concluding a refund is safe.
 
-Outbox giúp lưu bền vững công việc cùng giao dịch nghiệp vụ, nhưng bản thân nó không bảo đảm tác động bên ngoài chỉ xảy ra một lần. Bên nhận hoặc nhà cung cấp cần hỗ trợ khử trùng lặp/idempotency, hoặc hệ thống phải có cơ chế đối soát phù hợp.
+An outbox helps durably store work alongside the business transaction, but by itself does not guarantee an external side effect happens only once. The receiver or provider must support deduplication/idempotency, or the system must have proper reconciliation.
 
-Thời gian lưu bản ghi idempotency phải đủ cho vòng đời retry và công việc bất đồng bộ. Sau khi bản ghi hết hạn, các ràng buộc nghiệp vụ bền vững vẫn cần ngăn tác động trùng mà sản phẩm không cho phép.
+Idempotency record retention must cover the retry and asynchronous job lifecycle. After the record expires, durable business constraints must still prevent duplicate effects disallowed by the product.
 
-## 10. Chọn phản ứng khi chạm ngưỡng
+## 10. Choose the response when a threshold is hit
 
-Không phải mọi ngưỡng đều nên dẫn tới khóa tài khoản:
+Not every threshold should lead to account locking:
 
-| Phản ứng | Khi có thể phù hợp | Điều kiện cần giữ |
+| Response | When it may be appropriate | Conditions to preserve |
 |---|---|---|
-| Ghi nhận để quan sát | Chính sách mới, chưa đủ bằng chứng | Phân biệt rõ chưa cưỡng chế với đang được bảo vệ. |
-| Làm chậm hoặc xếp hàng | Tài nguyên có thể điều tiết theo thời gian | Hàng đợi phải có giới hạn và công việc được tiếp nhận phải được tính. |
-| Từ chối tạm thời | Vượt số lượng/tốc độ có cửa sổ rõ ràng | Hướng dẫn retry phù hợp; retry không làm phát sinh tác động trùng. |
-| Xác minh bổ sung | Rủi ro tăng nhưng chưa đủ kết luận lạm dụng | Xác minh phải gắn đúng thao tác và không thay thế quyền hoặc invariant. |
-| Chuyển sang phê duyệt | Thao tác giá trị cao, cần người đánh giá | Chờ duyệt không tạo tác động trước; bản duyệt không cho phép sửa payload tùy ý. |
-| Đình chỉ tính năng có mục tiêu | Có bằng chứng mạnh hoặc đang gây thiệt hại | Phạm vi đình chỉ và cơ chế khôi phục phải rõ ràng. |
+| Log for observation | New policy, insufficient evidence | Clearly distinguish un-enforced monitoring from active protection. |
+| Throttle or queue | Resource can be paced over time | Queues must be bounded and accepted jobs must be counted. |
+| Temporary rejection | Count/rate exceeded over a clear window | Provide appropriate retry guidance; retries must not create duplicate impact. |
+| Step-up verification | Elevated risk but insufficient evidence of abuse | Verification must bind to the exact operation and never replace authorization or invariants. |
+| Route to approval | High-value operation needing human judgment | Pending approval creates no prior impact; approval must not allow arbitrary payload edits. |
+| Targeted feature suspension | Strong evidence or active damage | Suspension scope and recovery mechanism must be clear. |
 
-Một thử thách xác minh cần gắn với chủ thể, tính năng, tài nguyên, nội dung thao tác, thời hạn và cách tiêu thụ kết quả. Nếu chỉ cấp một cờ “đã xác minh” có thể dùng lại vô hạn, kẻ tấn công sẽ xác minh một lần rồi tiếp tục lạm dụng.
+A verification challenge must be bound to the subject, feature, resource, operation content, expiration, and proof consumption. If a reusable "verified" flag is granted indefinitely, an attacker will verify once and resume abusing.
 
-Với API HTTP, `429 Too Many Requests` phù hợp với từ chối do tần suất hoặc số lượng yêu cầu theo thời gian. Không gán mọi quyết định rủi ro thành 429; yêu cầu phê duyệt, thiếu quyền và xung đột trạng thái cần hợp đồng phản hồi riêng. `Retry-After`, nếu cung cấp, nên phản ánh thời điểm có thể thử lại theo chính sách và không hứa chắc thành công khi nhiều điều kiện vẫn còn áp dụng.
+For HTTP APIs, `429 Too Many Requests` fits rejections based on request rate or count over time. Do not map every risk decision to 429; approval requirements, missing permissions, and state conflicts need their own response contracts. `Retry-After`, if provided, should reflect when a retry is allowed by policy and must not promise success when multiple conditions still apply.
 
-Không trả chi tiết điểm rủi ro hoặc toàn bộ ngưỡng nội bộ cho client. Người dùng vẫn cần thông báo có ích như thời gian có thể thử lại hoặc cách yêu cầu xét duyệt. Nội bộ cần mã lý do ổn định để vận hành và hỗ trợ.
+Do not return internal risk score details or full internal thresholds to the client. Users still need helpful messages such as when they can retry or how to request review. Internally, stable reason codes are needed for operations and support.
 
-Với yêu cầu bị từ chối trước khi tiếp nhận, phải quy định rõ có lưu kết quả từ chối theo idempotency key hay không. Nếu không lưu lâu dài, client có thể dùng lại khóa cho cùng nội dung sau khi được phép thử lại. Nếu có lưu kết quả từ chối, tài liệu API phải nêu cách bắt đầu lần thử mới; tránh để client lặp mãi một kết quả đã được ghi nhớ.
+For requests rejected prior to acceptance, specify clearly whether the rejection result is stored against the idempotency key. If not persisted long-term, the client can reuse the key with the same content once retries are allowed. If rejections are stored, API documentation must explain how to start a new attempt to avoid trapping clients in a cached rejection.
 
-## 11. Những cách lách ngưỡng cần dự liệu
+## 11. Threshold bypass vectors to anticipate
 
-| Cách lạm dụng | Vì sao ngưỡng đơn giản bỏ sót | Hướng kiểm soát |
+| Abuse technique | Why simple thresholds miss it | Control direction |
 |---|---|---|
-| Chia qua nhiều tài khoản | Mỗi tài khoản đều dưới giới hạn | Kết hợp theo người nhận, tài nguyên và tổ chức; dùng tín hiệu liên quan khi có căn cứ. |
-| Đổi IP hoặc đi qua proxy | Bộ đếm chỉ gắn với nguồn mạng | Dựa thêm vào danh tính nghiệp vụ; không coi IP là danh tính duy nhất. |
-| Nhắm vào cùng một nạn nhân | Nhiều người gửi hợp lệ về mặt quyền | Đặt ngưỡng nhận theo đối tượng đích và phát hiện tập trung bất thường. |
-| Chia một khoản lớn thành nhiều khoản nhỏ | Mỗi thao tác dưới trần giá trị | Giới hạn cả tổng giá trị, số lượng và khoảng thời gian. |
-| Gộp nhiều phần tử trong một lô | Một request gây nhiều tác động | Tính chi phí theo nội dung lô và giới hạn kích thước lô. |
-| Gửi đồng thời | Nhiều lần đọc thấy cùng lượng còn lại | Kiểm tra và giữ chỗ nguyên tử trên mọi phạm vi liên quan. |
-| Gửi sát thời điểm reset | Hai cửa sổ độc lập vẫn nhận burst lớn | Dùng cửa sổ phù hợp hoặc phối hợp nhiều khoảng thời gian. |
-| Retry sau timeout | Tạo thao tác mới trong khi thao tác cũ đã xảy ra | Idempotency, trạng thái chưa rõ và đối soát. |
-| Chuyển API hoặc đường quản trị | Chính sách chỉ nằm ở một controller | Thực thi tại dịch vụ nghiệp vụ chung; ngoại lệ phải có quyền và lưu vết. |
-| Giả định danh tenant/đối tượng | Khóa đếm do client chọn sai phạm vi | Xác định chủ thể từ server và kiểm tra quyền theo đối tượng. |
-| Cố tình gây lỗi để được hoàn hạn mức | Mọi lỗi đều được coi là chưa có tác động | Chỉ hoàn khi đáp ứng điều kiện đã xác định cho loại hạn mức đó. |
-| Hoạt động chậm trong thời gian dài | Không bao giờ vượt cửa sổ ngắn | Bổ sung cửa sổ dài, chỉ số tổng giá trị và độ tập trung vào đích. |
+| Splitting across multiple accounts | Each account stays under the limit | Combine per-recipient, per-resource, and per-organization limits; use correlation signals when justified. |
+| Rotating IPs or using proxies | Counters bound only to network origin | Rely additionally on business identities; never treat IP as sole identity. |
+| Targeting a single victim | Multiple senders have valid permissions | Set recipient-side limits on target objects and detect abnormal concentration. |
+| Splitting one large amount into many small ones | Each operation stays below value cap | Limit total value, count, and time window together. |
+| Packing many items into one batch | One request causes multiple impacts | Compute cost from batch contents and cap batch size. |
+| Sending concurrently | Multiple reads see the same remaining allowance | Atomic check-and-reserve across all relevant scopes. |
+| Sending around reset boundaries | Two independent windows still allow a large burst | Use sliding windows or combine multiple time intervals. |
+| Retrying after timeout | Creates new operation while old one succeeded | Idempotency, unknown state, and reconciliation. |
+| Switching APIs or admin paths | Policy lives only in one controller | Enforce at shared business service; exceptions require authorization and audit trails. |
+| Spoofing tenant/object identity | Client-chosen counting key uses wrong scope | Derive subject server-side and enforce object-level authorization. |
+| Deliberately causing errors for quota refunds | All errors treated as having no impact | Only refund when defined conditions for that quota type are met. |
+| Low-and-slow activity over long periods | Never trips short windows | Add long windows, total value metrics, and target concentration checks. |
 
-Không có một ngưỡng đơn lẻ bao phủ mọi kiểu lạm dụng. Phối hợp nhiều phạm vi phải đi kèm đánh giá chặn nhầm; không tự động coi mọi người dùng chung IP, thiết bị hoặc tổ chức là cùng một kẻ tấn công.
+No single threshold covers every abuse pattern. Combining multiple scopes must be paired with false-positive evaluation; do not automatically treat all users sharing an IP, device, or organization as the same attacker.
 
-## 12. Vận hành an toàn khi có sự cố hoặc thay đổi chính sách
+## 12. Safe operation during outages or policy changes
 
-### 12.1. Khi thành phần đánh giá ngưỡng không hoạt động
+### 12.1. When the threshold evaluation component is down
 
-Chọn hành vi theo từng tính năng và hậu quả:
+Choose behavior per feature and consequence:
 
-- Với thao tác có thể gây mất giá trị không thể thu hồi, có thể tạm ngừng tiếp nhận hoặc đưa vào trạng thái chờ xét duyệt.
-- Với tính năng ít tác động hơn, có thể dùng cơ chế dự phòng với giới hạn cục bộ chặt hơn và ghi nhận để đối soát.
-- Không coi “không đọc được bộ đếm” là “đã dùng bằng 0”.
+- For operations that can cause irreversible value loss, pause acceptance or route to pending review.
+- For lower-impact features, use a fallback mechanism with tighter local limits and log for reconciliation.
+- Never treat "unable to read counter" as "usage equals 0".
 
-Giới hạn cục bộ trên mỗi máy không bằng giới hạn toàn hệ thống. Nếu có N máy và mỗi máy cho phép L thao tác độc lập, tổng có thể lên tới N × L. Việc chấp nhận cơ chế dự phòng cần tính đến tác động cộng dồn này.
+Per-host local limits do not equal a system-wide limit. If there are N hosts and each independently allows L operations, the total can reach N × L. Accepting a fallback must account for this cumulative impact.
 
-Dù chọn cách nào, lỗi dịch vụ ngưỡng không được vô hiệu hóa kiểm tra quyền, trạng thái hoặc ngân sách bắt buộc. Thao tác đang xử lý cũng cần được phân biệt với thao tác mới chưa tiếp nhận.
+Whichever option is chosen, threshold service failures must never disable authorization, state, or mandatory budget checks. In-flight operations must also be distinguished from new unaccepted operations.
 
-### 12.2. Khi sửa ngưỡng
+### 12.2. When modifying thresholds
 
-Chính sách cần có phiên bản, phạm vi áp dụng, người phê duyệt và thời điểm có hiệu lực. Lưu phiên bản đã dùng để giải thích vì sao một quyết định xảy ra, đồng thời xác định thao tác đang chờ có cần đánh giá lại khi thực thi hay không.
+Policies require a version, scope, approver, and effective timestamp. Record the version used to explain why a decision happened, and determine whether pending operations require re-evaluation at execution time.
 
-Không đưa `policy_version` vào khóa rồi vô tình reset mọi lượng đã dùng mỗi lần đổi cấu hình. Nếu thay ngưỡng trong cùng kỳ đếm, cần đọc được lượng sử dụng liên quan trước đó hoặc có kế hoạch chuyển đổi rõ ràng. Giảm giới hạn xuống dưới lượng đã dùng thường có nghĩa là ngừng tiếp nhận thêm, không tự hủy tác động đã hoàn tất.
+Do not put `policy_version` in the counter key and accidentally reset all usage on every configuration change. If changing a threshold mid-window, read relevant prior usage or define an explicit migration plan. Lowering a limit below current usage generally means stopping further acceptance, not automatically voiding completed impacts.
 
-Ngoại lệ cho khách hàng lớn hoặc vận hành phải được giới hạn phạm vi, có thời hạn và có lưu vết. Không dùng một header do client tự đặt hoặc một cờ không hết hạn để bỏ qua toàn bộ kiểm soát.
+Exceptions for large customers or operations must be scoped, time-bound, and audited. Never use a client-set header or a non-expiring flag to bypass all controls.
 
-## 13. Quan sát để biết ngưỡng có tác dụng
+## 13. Observe whether thresholds are working
 
-Một quyết định nên có dữ liệu đủ để giải thích và đối soát:
+A decision should carry enough data for explanation and reconciliation:
 
-- Mã thao tác hoặc correlation ID.
-- Tính năng, tenant và phạm vi kiểm soát.
-- Phiên bản chính sách, loại cửa sổ và thời điểm đánh giá.
-- Quyết định: cho phép, từ chối, trì hoãn, xác minh hoặc chờ duyệt.
-- Mã lý do và chỉ số quyết định liên quan.
-- Trạng thái giữ chỗ, hoàn tất, hoàn hạn mức hoặc chưa rõ kết quả.
+- Operation ID or correlation ID.
+- Feature, tenant, and control scope.
+- Policy version, window type, and evaluation timestamp.
+- Decision: allow, reject, delay, verify, or pending approval.
+- Reason code and relevant decision metrics.
+- Reservation, completion, quota refund, or unknown outcome status.
 
-Hạn chế ghi thông tin cá nhân; không ghi token, OTP hoặc toàn bộ nội dung nhạy cảm. Định danh giả hoặc giá trị băm vẫn có thể là dữ liệu nhạy cảm. Với không gian đầu vào lớn, tránh tạo nhãn metrics theo từng email, IP hoặc người nhận; dùng log có kiểm soát truy cập cho điều tra chi tiết, metrics tổng hợp cho giám sát.
+Minimize logging of personal data; never log tokens, OTPs, or full sensitive payloads. Pseudonymous identifiers or hashes can still be sensitive data. For high-cardinality inputs, avoid creating metric labels per email, IP, or recipient; use access-controlled logs for detailed investigation and aggregated metrics for monitoring.
 
-Các chỉ số hữu ích gồm tỷ lệ bị can thiệp theo nhóm người dùng, số trường hợp hỗ trợ xác nhận chặn nhầm, giá trị lạm dụng đã xác minh, thời gian chờ duyệt và số thao tác `UNKNOWN` tồn đọng. Theo dõi cả mức vượt ngưỡng thực tế khi có cạnh tranh, số giữ chỗ không được giải quyết và tuổi của công việc đang treo.
+Useful metrics include intervention rate by user cohort, support-confirmed false positives, confirmed abuse value, approval wait time, and backlog of `UNKNOWN` operations. Also monitor actual overshoot under contention, unresolved reservations, and age of stuck jobs.
 
-Tỷ lệ từ chối tăng không tự chứng minh kiểm soát tốt hơn. Nó có thể do tấn công tăng, do cấu hình quá chặt hoặc do một nhóm khách hàng hợp lệ bắt đầu chiến dịch lớn. Cần đối chiếu với kết quả nghiệp vụ và mẫu trường hợp có đánh giá đáng tin cậy.
+An increased rejection rate does not by itself prove better control. It may reflect increased attacks, overly tight configuration, or a legitimate customer cohort launching a major campaign. Correlate with business outcomes and reliably reviewed sample cases.
 
-## 14. Kiểm thử theo tình huống tấn công logic
+## 14. Testing based on logic attack scenarios
 
-### 14.1. Kiểm thử biên và chi phí
+### 14.1. Boundary and cost tests
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Expected outcome to verify |
 |---|---|
-| Đã dùng 4/5, thêm chi phí 1 | Được tiếp nhận và lượng sử dụng trở thành 5. |
-| Đã dùng 5/5, thêm chi phí 1 | Bị từ chối, không có mã mới hoặc giữ chỗ nghiệp vụ mới. |
-| Đã dùng 3/5, gửi lô chi phí 3 | Không nhận toàn bộ lô nếu vượt; nếu hỗ trợ nhận một phần thì phải kiểm tra đúng hợp đồng từng mục. |
-| Chi phí âm, bằng 0 hoặc phép nhân số lượng gây tràn | Bị xử lý theo xác thực đầu vào; không làm giảm bộ đếm. |
-| Sự kiện đúng tại biên cửa sổ | Được tính hoặc loại đúng theo quy ước đã công bố. |
-| Đổi ngưỡng giữa kỳ | Không reset lượng đã dùng ngoài chủ đích; quyết định có thể truy được phiên bản. |
+| 4/5 used, add cost 1 | Accepted and usage becomes 5. |
+| 5/5 used, add cost 1 | Rejected, no new code or new business reservation. |
+| 3/5 used, submit batch of cost 3 | Entire batch rejected if exceeding; if partial acceptance is supported, verify exact per-item contract. |
+| Negative cost, zero cost, or quantity multiplication overflow | Handled by input validation; does not decrement counters. |
+| Event exactly at window boundary | Included or excluded strictly per published convention. |
+| Mid-window threshold change | Does not unintentionally reset usage; decision traces to policy version. |
 
-### 14.2. Kiểm thử đồng thời
+### 14.2. Concurrency tests
 
-Cho hạn mức 5, lượng dùng ban đầu 0 và 20 thao tác khác nhau cùng cạnh tranh trong một phạm vi. Đồng bộ thời điểm bắt đầu để tăng khả năng các yêu cầu thực sự chạy đồng thời. Trong điều kiện mọi kiểm tra khác đều đạt, không có lỗi hạ tầng và chính sách từ chối ngay khi đầy:
+Given limit 5, initial usage 0, and 20 distinct operations competing within one scope. Synchronize start timing to maximize the likelihood that requests genuinely run concurrently. When all other checks pass, no infrastructure errors occur, and policy rejects immediately when full:
 
-- Đúng 5 thao tác được tiếp nhận.
-- 15 thao tác còn lại không tạo tác động hoặc giữ chỗ nghiệp vụ.
-- Tổng phần đã dùng và phần giữ chỗ không vượt 5.
-- Nếu mỗi thao tác tạo một outbox event, chỉ có 5 event nghiệp vụ tương ứng.
+- Exactly 5 operations are accepted.
+- The remaining 15 operations create no business impact or reservation.
+- Total used plus reserved does not exceed 5.
+- If each operation emits one outbox event, there are only 5 corresponding business events.
 
-Không chỉ kiểm tra mã HTTP; cần kiểm tra trạng thái bền vững và tác động cuối cùng. Kiểm thử trên cơ chế lưu trữ thực tế cần bảo vệ, vì mock một bộ đếm thường không bộc lộ lỗi cạnh tranh.
+Do not check only HTTP status codes; verify persistent state and final impact. Test against the real storage mechanism being protected, because mocking a counter rarely exposes race conditions.
 
-Lặp lại với hai phạm vi: nhân viên còn hạn mức nhưng người nhận đã đầy. Sau từ chối, không được mất hạn mức nghiệp vụ ở nhân viên. Khi kiểm thử deadlock hoặc retry giao dịch, kiểm tra rằng thao tác cuối cùng vẫn chỉ được ghi nhận một lần.
+Repeat with two scopes: employee still has quota while recipient is already full. After rejection, no business quota should be lost on the employee. When testing deadlocks or transaction retries, verify the final operation is still recorded only once.
 
-### 14.3. Kiểm thử idempotency và phục hồi
+### 14.3. Idempotency and recovery tests
 
-1. Gửi đồng thời 20 request cùng khóa và cùng nội dung: tối đa một operation và một tác động; các phản hồi còn lại tuân theo hợp đồng đang xử lý hoặc kết quả đã có.
-2. Dùng lại khóa nhưng sửa người nhận hoặc mệnh giá: xung đột, không tạo thêm mã.
-3. Mất phản hồi sau commit rồi retry: trả trạng thái/kết quả cũ, không tiêu thụ thêm hạn mức tác động.
-4. Worker dừng sau khi tác động bên ngoài xảy ra nhưng trước khi lưu kết quả: công việc không được tự hoàn hạn mức hoặc phát hành lại; khử trùng lặp hoặc đối soát giải quyết kết quả.
-5. Worker nhận lại event đã hoàn tất: không tạo thêm tác động và không chuyển giữ chỗ sang đã dùng lần thứ hai.
-6. Hết lease khi worker cũ còn chạy: xác minh cơ chế ngăn xử lý trùng và quy tắc đối soát trước khi hoàn.
+1. Send 20 concurrent requests with the same key and same content: at most one operation and one impact; remaining responses follow the in-progress or completed-result contract.
+2. Reuse the key but alter the recipient or denomination: conflict, no extra code created.
+3. Lose response after commit then retry: returns prior status/result without consuming extra impact quota.
+4. Worker crashes after external side effect occurs but before saving result: job must not auto-refund quota or re-issue; deduplication or reconciliation resolves the outcome.
+5. Worker receives an already-completed event again: no extra impact and no second conversion from reserved to used.
+6. Lease expires while old worker is still running: verify duplicate-processing prevention and reconciliation rules before refunding.
 
-### 14.4. Kiểm thử quyền và đường vòng
+### 14.4. Authorization and bypass tests
 
-- Đổi `tenantId`, `campaignId` hoặc người nhận sang đối tượng ngoài quyền: bị từ chối trước khi tạo tác động.
-- Gọi cùng tính năng qua API khác, tác vụ nền và giao diện quản trị: cùng chính sách, trừ ngoại lệ được cấp rõ ràng.
-- Phân tán qua nhiều tài khoản đến cùng người nhận: ngưỡng theo người nhận vẫn có hiệu lực.
-- Gửi trước và sau mốc reset: kết quả phù hợp với thuật toán cửa sổ đã chọn.
-- Dùng hàng loạt khóa idempotency mới: vẫn chịu ngưỡng tổng theo chủ thể và đối tượng.
-- Dừng thành phần đánh giá ngưỡng: hành vi dự phòng đúng chính sách, không bỏ qua invariant.
+- Change `tenantId`, `campaignId`, or recipient to an unauthorized object: rejected before creating impact.
+- Call the same feature via another API, background job, and admin UI: same policy, unless an explicitly authorized exception exists.
+- Distribute across multiple accounts to the same recipient: recipient threshold still holds.
+- Send before and after reset boundary: outcomes match the chosen window algorithm.
+- Use a flood of new idempotency keys: still subject to aggregate subject and target thresholds.
+- Stop the threshold evaluation component: fallback behavior matches policy and never bypasses invariants.
 
-Các kiểm thử nên mô tả điều không được phép xảy ra trong trạng thái nghiệp vụ, ví dụ “không có mã thứ sáu được tiếp nhận” hoặc “không có hai tác động cho một operation”, thay vì chỉ xác nhận một nhánh code đã chạy.
+Tests should assert what must not occur in business state, such as "no sixth code is accepted" or "no two impacts for one operation", rather than merely asserting that a code branch executed.
 
-## 15. Bảng tự kiểm khi thiết kế
+## 15. Design self-check checklist
 
-Trước khi đưa một ngưỡng vào sử dụng, cần trả lời được:
+Before deploying a threshold into production, you should be able to answer:
 
-1. Tính năng nào được bảo vệ, tổn thất cụ thể là gì và mọi đường gọi đã được bao phủ chưa?
-2. Đang đếm lần thử, lần tiếp nhận, tác động hoàn tất, tổng giá trị hay số công việc đồng thời?
-3. Danh tính và phạm vi được xác định từ nguồn tin cậy nào?
-4. Cửa sổ, múi giờ, biên thời gian và đơn vị chi phí đã rõ chưa?
-5. Mọi ngưỡng liên quan có được kiểm tra và giữ chỗ theo ranh giới nhất quán không?
-6. Retry, xử lý lô và giao việc lại có gây tiêu thụ hoặc tác động trùng không?
-7. Timeout, lỗi chưa rõ kết quả và việc hoàn hạn mức được giải quyết thế nào?
-8. Phản ứng khi chạm ngưỡng có phù hợp với mức rủi ro và người dùng hợp lệ không?
-9. Thay chính sách, ngoại lệ và sự cố thành phần có làm reset hoặc vô hiệu hóa bảo vệ không?
-10. Có dữ liệu để đo chặn nhầm, lạm dụng lọt qua và trạng thái giữ chỗ tồn đọng không?
+1. Which feature is protected, what specific loss is addressed, and are all call paths covered?
+2. Is it counting attempts, accepted operations, completed impact, total value, or concurrent jobs?
+3. From which trusted source are identity and scope derived?
+4. Are the window, time zone, time boundaries, and cost units clearly defined?
+5. Are all relevant thresholds checked and reserved within a consistent boundary?
+6. Do retries, batch processing, and job redelivery cause duplicate consumption or impact?
+7. How are timeouts, unknown errors, and quota refunds resolved?
+8. Is the response when hitting the threshold proportionate to the risk and legitimate users?
+9. Do policy changes, exceptions, and component outages reset or disable protections?
+10. Is there data to measure false positives, missed abuse, and lingering reservations?
 
-Một feature abuse threshold có hiệu quả khi vừa giới hạn được tác động lạm dụng, vừa giữ đúng quyền, trạng thái và tính nhất quán của thao tác nghiệp vụ. Con số giới hạn chỉ là một phần của thiết kế; ý nghĩa sự kiện, ranh giới giao dịch và vòng đời thao tác quyết định con số đó có thực sự được thực thi hay không.
+A feature abuse threshold is effective when it both limits abusive impact and preserves proper authorization, state, and consistency of business operations. The numeric limit is only part of the design; event semantics, transaction boundaries, and operation lifecycle determine whether that number is actually enforced.

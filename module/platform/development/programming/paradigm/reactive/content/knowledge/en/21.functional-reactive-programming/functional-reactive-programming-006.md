@@ -1,75 +1,75 @@
-# Phản ứng hàm
+# Functional Reactive Programming
 
-## Tính nhất quán khi một thay đổi kéo theo nhiều cập nhật
+## Consistency When One Change Triggers Multiple Updates
 
-Trong mô-đun **REACTIVE_PROGRAMMING**, ta học cách tổ chức ứng dụng quanh các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Ta thực hành `Mono`, `Flux`, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Trong ứng dụng thực tế, một thay đổi nghiệp vụ thường ảnh hưởng đến nhiều phần của hệ thống: cập nhật trạng thái đơn hàng, tính lại tổng tiền, thay đổi lượng tồn cần giữ, làm mới màn hình quản trị và phát thông báo. Thách thức là bảo đảm những cập nhật đó cùng phản ánh một thay đổi nguồn và không tạo ra các trạng thái mâu thuẫn.
+In the **REACTIVE_PROGRAMMING** module, we learn how to organize applications around asynchronous event streams, the Publisher–Subscriber contract, and the backpressure mechanism of Reactive Streams. We practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. In real-world applications, a single business change often affects multiple parts of the system: updating order status, recalculating totals, adjusting inventory reservations, refreshing an admin dashboard, and emitting notifications. The challenge is ensuring that those updates all reflect a single source change and do not produce contradictory states.
 
-Tư duy phản ứng hàm giúp giải quyết vấn đề bằng cách biểu diễn thay đổi thành sự kiện, áp dụng sự kiện lên trạng thái bất biến qua một hàm chuyển trạng thái thuần, rồi tạo các bản chiếu (projection) từ cùng một phiên bản trạng thái. Trong Reactor, `scan` có thể phát trạng thái sau mỗi sự kiện; các toán tử ghép luồng giúp điều phối cập nhật tiếp theo. Tuy nhiên, việc nhiều toán tử chạy trong một pipeline không tự tạo ra giao dịch phân tán. Ta vẫn phải xác định ranh giới transaction, thứ tự, xử lý lỗi, chống trùng và cách phục hồi khi một hệ thống phụ thuộc thất bại.
+Functional reactive thinking addresses this by representing changes as events, applying events to immutable state via a pure state-transition function, and generating projections from that same state version. In Reactor, `scan` can emit state after each event; stream-combining operators help coordinate subsequent updates. However, running multiple operators in a single pipeline does not automatically create a distributed transaction. We still must define transaction boundaries, ordering, error handling, deduplication, and recovery strategies when a dependent system fails.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao một thay đổi nghiệp vụ cần tạo nhiều cập nhật nhất quán.
-- Phân biệt trạng thái nguồn, trạng thái dẫn xuất và tác dụng phụ bên ngoài.
-- Thiết kế reducer thuần để tạo một phiên bản trạng thái mới từ một sự kiện.
-- Dùng `scan` để phát trạng thái mới và tạo nhiều projection từ cùng một snapshot.
-- Giữ thứ tự cập nhật bằng `concatMap`, version và quy tắc chống sự kiện trùng.
-- Nhận diện nguy cơ lệch phiên bản khi ghép nhiều luồng bằng `combineLatest`.
-- Phân biệt tính nhất quán trong một transaction với nhất quán cuối cùng giữa các dịch vụ.
-- Dùng transaction và transactional outbox để phối hợp cập nhật dữ liệu cùng sự kiện phát ra.
-- Kiểm thử các invariant và tình huống lỗi bằng `StepVerifier`.
+- Explain why one business change needs to produce multiple consistent updates.
+- Distinguish canonical state, derived state, and external side effects.
+- Design a pure reducer to produce a new state version from an event.
+- Use `scan` to emit new state and generate multiple projections from the same snapshot.
+- Preserve update ordering with `concatMap`, versioning, and duplicate-event prevention rules.
+- Identify version-skew risks when combining multiple streams with `combineLatest`.
+- Distinguish consistency within a transaction from eventual consistency across services.
+- Use transactions and a transactional outbox to coordinate data updates alongside emitted events.
+- Test invariants and failure scenarios using `StepVerifier`.
 
-## 1. Một thay đổi có thể kéo theo nhiều cập nhật
+## 1. One Change Can Trigger Multiple Updates
 
-Xét một đơn hàng có số lượng sản phẩm thay đổi. Thay đổi này có thể ảnh hưởng tới:
+Consider an order whose item quantity changes. This change can affect:
 
-- Số lượng mặt hàng trong đơn.
-- Tạm tính, thuế và tổng tiền.
-- Yêu cầu tồn kho cần giữ.
-- Điều kiện miễn phí vận chuyển.
-- Thông tin hiển thị trong trang chi tiết.
-- Số liệu tổng hợp trên dashboard.
-- Sự kiện thông báo cho các hệ thống khác.
+- The item quantity in the order.
+- Subtotal, tax, and total amount.
+- Required inventory reservation.
+- Free shipping eligibility.
+- Information displayed on the order detail page.
+- Aggregated metrics on the dashboard.
+- Notification events for other systems.
 
-Nếu mỗi phần tự nhận một lệnh riêng và cập nhật độc lập, hệ thống có thể rơi vào trạng thái một phần đã mới, phần khác vẫn cũ. Ví dụ, màn hình hiển thị tổng tiền mới nhưng hệ thống kho vẫn giữ số lượng cũ; hoặc thông báo đã phát trong khi transaction lưu đơn hàng bị rollback.
+If each part receives a separate command and updates independently, the system can fall into a state where one part is updated while another remains stale. For example, the UI displays the new total while the inventory system still reserves the old quantity; or a notification has already been sent while the transaction saving the order rolled back.
 
-Ta cần một khái niệm rõ ràng về **một thay đổi nghiệp vụ**. Thay đổi đó nên có một định danh, một phiên bản và một điểm chuyển trạng thái có thể xác định. Từ cùng kết quả chuyển trạng thái, các dữ liệu dẫn xuất được tính lại theo cùng một phiên bản.
+We need a clear concept of **a single business change**. That change should have an identifier, a version, and a deterministic state-transition point. From the same transition result, derived data is recomputed against the same version.
 
 ~~~mermaid
 flowchart TD
-    E[Sự kiện: QuantityChanged] --> R[Reducer thuần]
-    S[OrderState phiên bản N] --> R
-    R --> N[OrderState phiên bản N+1]
-    N --> P1[Projection thanh toán]
-    N --> P2[Projection tồn kho]
-    N --> P3[Projection dashboard]
+    E[Event: QuantityChanged] --> R[Pure reducer]
+    S[OrderState version N] --> R
+    R --> N[OrderState version N+1]
+    N --> P1[Billing projection]
+    N --> P2[Inventory projection]
+    N --> P3[Dashboard projection]
     N --> O[Outbox event]
 ~~~
 
-Sơ đồ thể hiện một thay đổi đầu vào được áp dụng một lần lên trạng thái nguồn. Tất cả projection được tạo từ cùng snapshot mới. Nhờ đó, các phép tính dẫn xuất có cùng version và cùng dữ liệu nền.
+The diagram illustrates a single input change applied once to the canonical state. All projections are produced from the same new snapshot. Consequently, derived calculations share the same version and underlying data.
 
-## 2. Phân biệt trạng thái nguồn, projection và tác dụng phụ
+## 2. Distinguishing Canonical State, Projections, and Side Effects
 
-Ba khái niệm này cần được tách rõ.
+These three concepts must be clearly separated.
 
-**Trạng thái nguồn (canonical state)** là trạng thái nghiệp vụ có thẩm quyền của aggregate, ví dụ đơn hàng có số lượng, giá, thuế suất và version hiện tại. Đây là nơi reducer áp dụng sự kiện theo quy tắc miền.
+**Canonical state** is the authoritative business state of the aggregate—for example, an order with its quantity, price, tax rate, and current version. This is where the reducer applies events according to domain rules.
 
-**Projection hoặc read model** là dữ liệu được tính từ trạng thái nguồn để phục vụ một mục đích đọc cụ thể. Ví dụ, projection thanh toán chứa subtotal và total; projection kho chứa số lượng cần giữ; projection dashboard chứa số liệu tổng hợp. Projection có thể được tính lại từ trạng thái nguồn.
+**Projection or read model** is data computed from canonical state to serve a specific read purpose. For instance, a billing projection contains subtotal and total; an inventory projection holds the quantity to reserve; a dashboard projection contains aggregated metrics. Projections can be recomputed from canonical state.
 
-**Tác dụng phụ bên ngoài** là hành động như gửi HTTP request, phát message, gửi email hoặc gọi dịch vụ kho. Các hành động này có vòng đời, lỗi và tính nhất quán riêng. Chúng không phải là phép biến đổi thuần của reducer.
+**External side effects** are actions such as sending HTTP requests, publishing messages, sending emails, or calling an inventory service. These actions have their own lifecycles, errors, and consistency properties. They are not pure reducer transformations.
 
-| Loại | Ví dụ | Cách quản lý |
+| Category | Examples | Management Approach |
 |---|---|---|
-| Trạng thái nguồn | Số lượng và version của đơn hàng | Reducer, event log hoặc kho trạng thái có kiểm soát |
-| Projection | Tổng tiền, số lượng cần giữ, dữ liệu dashboard | Tính từ cùng snapshot; có version để đối chiếu |
-| Tác dụng phụ | Gửi yêu cầu giữ hàng, phát thông báo | Publisher bất đồng bộ, retry có giới hạn, idempotency và theo dõi kết quả |
+| Canonical state | Order quantity and version | Reducer, event log, or controlled state store |
+| Projection | Total amount, reserved quantity, dashboard data | Derived from the same snapshot; carries a version for reconciliation |
+| Side effect | Sending a stock reservation request, publishing notifications | Asynchronous publisher, bounded retry, idempotency, and outcome tracking |
 
-Không nên gọi dịch vụ bên ngoài bên trong reducer. Reducer cần thuần để cùng trạng thái và sự kiện luôn tạo cùng kết quả. Nếu reducer vừa tính tổng tiền vừa gọi kho để giữ hàng, kết quả của nó sẽ phụ thuộc mạng, thời điểm và trạng thái dịch vụ ngoài; việc phát lại sự kiện cũng có thể thực hiện tác dụng phụ lặp lại.
+Do not call external services inside a reducer. A reducer must be pure so that the same state and event always yield the same result. If a reducer both computes the total and calls the inventory service to reserve stock, its outcome depends on the network, timing, and external service state; replaying events may also execute side effects repeatedly.
 
-## 3. Dùng một sự kiện và một reducer để tạo snapshot nhất quán
+## 3. Using One Event and One Reducer to Create a Consistent Snapshot
 
-Giả sử đơn hàng chỉ cần minh họa thay đổi số lượng. Sự kiện có version để phát hiện thứ tự sai hoặc sự kiện trùng:
+Suppose an order only needs to illustrate a quantity change. The event carries a version to detect out-of-order delivery or duplicates:
 
 ~~~java
 sealed interface OrderEvent {
@@ -84,7 +84,7 @@ record QuantityChanged(
 ) implements OrderEvent {}
 ~~~
 
-Trạng thái đơn hàng được biểu diễn bằng record bất biến:
+Order state is represented by an immutable record:
 
 ~~~java
 record OrderState(
@@ -164,15 +164,15 @@ record OrderState(
 }
 ~~~
 
-Ví dụ dùng `BigDecimal` cho tiền tệ để tránh sai số nhị phân của `double`. Reducer kiểm tra aggregate ID, version và số lượng trước khi tạo record mới. Các trường subtotal, tax và total được tính trong cùng một hàm từ cùng quantity và unit price.
+The example uses `BigDecimal` for currency to avoid binary floating-point precision errors from `double`. The reducer validates aggregate ID, version, and quantity before creating a new record. Subtotal, tax, and total are computed in the same function from the same quantity and unit price.
 
-Nếu quantity đổi từ 2 thành 3, một snapshot mới có version tăng một và tất cả giá trị dẫn xuất được tính lại cùng lúc. Không có thời điểm nào trong phép tính thuần mà subtotal đã mới nhưng total vẫn còn giá trị từ version cũ.
+If quantity changes from 2 to 3, a new snapshot with an incremented version is created and all derived values are recomputed simultaneously. There is no point during the pure computation where subtotal is updated while total still holds a value from the old version.
 
-Trong ứng dụng thực tế, cần bổ sung các quy tắc như làm tròn theo tiền tệ, giảm giá, phí vận chuyển, thuế theo địa chỉ và chính sách giá. Mục đích của ví dụ là thể hiện một nguyên tắc: **một transition tạo ra một snapshot hoàn chỉnh**.
+In a real application, rules such as currency-specific rounding, discounts, shipping fees, address-based tax, and pricing policies must be added. The goal of the example is to demonstrate one principle: **one transition produces one complete snapshot**.
 
-## 4. Phát trạng thái sau mỗi sự kiện bằng scan
+## 4. Emitting State After Each Event with scan
 
-Giả sử event store trả về các sự kiện của một đơn theo đúng thứ tự version:
+Suppose the event store returns an order's events in exact version order:
 
 ~~~java
 Flux<OrderEvent> events =
@@ -192,17 +192,17 @@ Flux<OrderState> states =
         .skip(1);
 ~~~
 
-`scan` phát seed ban đầu rồi phát trạng thái mới sau mỗi sự kiện. `skip(1)` bỏ seed nếu downstream chỉ cần các thay đổi phát sinh. Nếu giao diện cần hiển thị ngay trạng thái ban đầu, không bỏ seed hoặc phát snapshot ban đầu riêng theo hợp đồng API.
+`scan` emits the initial seed and then emits the new state after each event. `skip(1)` drops the seed if downstream only needs subsequent changes. If the UI needs to display the initial state immediately, do not skip the seed or emit the initial snapshot separately per the API contract.
 
-Giả sử event log có hai sự kiện:
+Suppose the event log has two events:
 
-| Version | Sự kiện | Quantity | Subtotal | Tax (8%) | Total |
+| Version | Event | Quantity | Subtotal | Tax (8%) | Total |
 |---:|---|---:|---:|---:|---:|
-| 0 | Snapshot ban đầu | 1 | 25.00 | 2.00 | 27.00 |
+| 0 | Initial snapshot | 1 | 25.00 | 2.00 | 27.00 |
 | 1 | QuantityChanged(2) | 2 | 50.00 | 4.00 | 54.00 |
 | 2 | QuantityChanged(3) | 3 | 75.00 | 6.00 | 81.00 |
 
-Các projection được tạo từ cùng `OrderState`:
+Projections are generated from the same `OrderState`:
 
 ~~~java
 record BillingView(
@@ -234,7 +234,7 @@ record OrderUpdate(
 ) {}
 ~~~
 
-Một hàm projection tổng hợp có thể tạo tất cả view trong một lần:
+A composite projection function can create all views at once:
 
 ~~~java
 OrderUpdate project(OrderState state) {
@@ -265,11 +265,11 @@ Flux<OrderUpdate> updates =
     states.map(this::project);
 ~~~
 
-Mỗi `OrderUpdate` mang cùng version ở tất cả projection. Downstream có thể lưu hoặc phát gói cập nhật này như một đơn vị logic. Nếu một projection có version khác, ta có thể phát hiện dữ liệu chưa đồng bộ thay vì âm thầm ghép các giá trị khác thời điểm.
+Every `OrderUpdate` carries the same version across all projections. Downstream can persist or emit this update bundle as a single logical unit. If any projection has a different version, out-of-sync data can be detected instead of silently mixing values from different points in time.
 
-## 5. Tránh tạo nhiều subscription ngoài ý muốn
+## 5. Avoiding Unintended Multiple Subscriptions
 
-Một nguồn cold thường thực thi lại cho mỗi subscription. Nếu ta tạo các luồng dẫn xuất riêng và subscribe độc lập:
+A cold source typically re-executes for each subscription. If we create separate derived streams and subscribe independently:
 
 ~~~java
 Flux<OrderState> states =
@@ -283,31 +283,31 @@ states.map(this::toStockRequirement)
     .subscribe(stockRepository::update);
 ~~~
 
-Hai subscription có thể khiến event store được đọc hai lần và reducer chạy hai lần. Nếu nguồn thực hiện I/O hoặc có tác dụng phụ, công việc có thể bị lặp. Hai nhánh cũng có thể tiến triển khác nhau do scheduler, lỗi hoặc cancellation, khiến projection không còn được cập nhật cùng nhịp.
+Two subscriptions can cause the event store to be read twice and the reducer to run twice. If the source performs I/O or has side effects, work may be duplicated. The two branches can also progress differently due to schedulers, errors, or cancellation, causing projections to fall out of step.
 
-Nếu nhiều nhánh thực sự cần dùng chung một lần thực thi, có thể dùng một cấu trúc chia sẻ rõ ràng hoặc tạo một envelope duy nhất như `OrderUpdate` ở trên rồi chuyển nó tới một thành phần điều phối. `share()` có thể chia sẻ subscription upstream giữa các Subscriber đang tham gia, nhưng nó không lưu bền vững dữ liệu, không bảo đảm Subscriber đến muộn nhận lại lịch sử và không tạo giao dịch giữa các nhánh.
+If multiple branches genuinely need to share a single execution, use an explicit sharing construct or create a single envelope like `OrderUpdate` above and pass it to a coordinator component. `share()` can share an upstream subscription among active Subscribers, but it does not durably persist data, does not guarantee late Subscribers receive history, and does not create a transaction across branches.
 
-Một thiết kế thường dễ kiểm soát hơn là:
+A design that is usually easier to control is:
 
-1. Subscribe vào event source một lần tại thành phần sở hữu aggregate.
-2. Áp dụng reducer một lần để tạo snapshot mới.
-3. Tạo một envelope versioned chứa các projection cần thiết.
-4. Lưu các projection liên quan trong cùng transaction nếu chúng cùng nằm trong một transactional store.
-5. Phát sự kiện outbox sau khi transaction được commit.
+1. Subscribe to the event source once at the component owning the aggregate.
+2. Apply the reducer once to produce the new snapshot.
+3. Construct a single versioned envelope containing the required projections.
+4. Persist related projections in the same transaction if they reside in the same transactional store.
+5. Publish outbox events after the transaction commits.
 
-Cách này làm rõ ai sở hữu subscription, ai sở hữu trạng thái và điểm nào xác nhận thay đổi đã được lưu.
+This clarifies who owns the subscription, who owns the state, and what point confirms that changes have been persisted.
 
-## 6. Giữ các projection cùng version
+## 6. Keeping Projections at the Same Version
 
-Mỗi projection nên mang version của trạng thái nguồn đã tạo ra nó. Version cho phép consumer phát hiện:
+Each projection should carry the version of the canonical state that produced it. Versioning enables consumers to detect:
 
-- Projection đang xử lý bản cập nhật cũ hơn bản đã lưu.
-- Một version bị thiếu.
-- Một sự kiện được giao lại.
-- Hai worker cùng cố ghi một aggregate.
-- Các nhánh cập nhật đang không đồng bộ.
+- A projection processing an older update than the one already stored.
+- A missing version.
+- A redelivered event.
+- Two workers attempting to write the same aggregate concurrently.
+- Update branches falling out of sync.
 
-Ví dụ, khi lưu projection, có thể chỉ chấp nhận version mới hơn:
+For example, when saving a projection, only accept newer versions:
 
 ~~~sql
 UPDATE order_billing_view
@@ -319,15 +319,15 @@ WHERE order_id = :orderId
   AND version < :version;
 ~~~
 
-Đây là minh họa cho cập nhật có điều kiện. Cần kiểm tra số dòng được cập nhật và xử lý xung đột theo chính sách. Nếu version mới không phải version kế tiếp, có thể cần từ chối và phát lại các sự kiện bị thiếu thay vì bỏ qua khoảng trống.
+This illustrates a conditional update. Check the affected row count and handle conflicts according to policy. If the new version is not the next expected version, it may be necessary to reject it and replay missing events rather than skipping gaps.
 
-Một projection có thể được cập nhật lại nhiều lần từ cùng một version nếu thao tác là idempotent. Tuy nhiên, nếu consumer áp dụng delta như "tăng quantity thêm 1", giao lại cùng message có thể làm số lượng tăng hai lần. Ưu tiên cập nhật bằng snapshot/version hoặc lưu event ID đã xử lý để chống trùng.
+A projection can be updated multiple times from the same version if the operation is idempotent. However, if a consumer applies a delta such as "increase quantity by 1", redelivering the same message can increase quantity twice. Prefer snapshot/version-based updates or store processed event IDs for deduplication.
 
-## 7. Tuần tự hóa cập nhật cho cùng aggregate
+## 7. Serializing Updates for the Same Aggregate
 
-Khi sự kiện của cùng một đơn hàng đến liên tiếp, việc xử lý đồng thời có thể gây ghi đè hoặc đảo thứ tự. Ví dụ, event version 2 hoàn tất trước version 1 và projection lưu version 2, sau đó version 1 lại ghi đè dữ liệu mới hơn nếu không có kiểm tra version.
+When events for the same order arrive consecutively, concurrent processing can cause overwrites or out-of-order application. For instance, event version 2 finishes before version 1 and the projection stores version 2, after which version 1 overwrites the newer data if there is no version check.
 
-Dùng `concatMap` để tuần tự hóa cập nhật trong một subscription:
+Use `concatMap` to serialize updates within a subscription:
 
 ~~~java
 Mono<Void> processOrderEvents(String orderId) {
@@ -340,9 +340,9 @@ Mono<Void> processOrderEvents(String orderId) {
 }
 ~~~
 
-`concatMap` chờ Publisher lưu một update hoàn tất trước khi xử lý update tiếp theo. Đây là lựa chọn phù hợp khi thứ tự cập nhật của cùng aggregate là bắt buộc.
+`concatMap` waits for the Publisher persisting one update to complete before processing the next update. This is the right choice when update ordering for the same aggregate is mandatory.
 
-Nếu nhiều aggregate độc lập cần xử lý song song, có thể chia theo aggregate ID và tuần tự hóa bên trong từng nhóm:
+If multiple independent aggregates need to be processed in parallel, partition by aggregate ID and serialize within each group:
 
 ~~~java
 Flux<Void> processing =
@@ -354,15 +354,15 @@ Flux<Void> processing =
         );
 ~~~
 
-Ví dụ này chỉ minh họa nguyên tắc: các sự kiện cùng order đi qua một group tuần tự, trong khi tối đa một số nhóm có thể được xử lý đồng thời. Với `groupBy`, cần quản lý số group, tốc độ tiêu thụ và vòng đời nguồn; không nên dùng tùy tiện cho cardinality không giới hạn.
+This example only illustrates the principle: events for the same order flow sequentially through a single group, while up to a bounded number of groups can be processed concurrently. With `groupBy`, manage group count, consumption rate, and source lifecycle; do not use it indiscriminately for unbounded cardinality.
 
-`flatMapSequential` có thể phát kết quả theo thứ tự nguồn trong khi inner chạy đồng thời. Nhưng nếu các inner cùng ghi vào một projection, thứ tự phát kết quả sau đó không đảo ngược được các tác dụng phụ đã xảy ra song song. Khi chính thao tác ghi phải tuần tự, dùng `concatMap` hoặc một cơ chế khóa/version ở kho lưu trữ.
+`flatMapSequential` can emit results in source order while inner Publishers run concurrently. However, if inner Publishers write to the same projection, reordering emitted results afterward does not undo side effects that already executed in parallel. When the write operation itself must be sequential, use `concatMap` or a lock/version mechanism at the store.
 
-## 8. combineLatest có thể tạo snapshot pha trộn
+## 8. combineLatest Can Produce Mixed Snapshots
 
-Khi các giá trị dẫn xuất được phát từ nhiều luồng riêng, `combineLatest` tạo kết quả mỗi khi một nguồn phát, dùng giá trị mới nhất của các nguồn còn lại. Điều này hữu ích khi các nguồn độc lập và ta muốn kết hợp trạng thái mới nhất của chúng. Tuy nhiên, nếu các luồng đại diện cho nhiều projection của cùng một thay đổi, chúng có thể cập nhật lệch thời điểm.
+When derived values are emitted from multiple separate streams, `combineLatest` produces a result whenever any source emits, using the latest values from the remaining sources. This is useful when sources are independent and we want to combine their latest states. However, if the streams represent multiple projections of the same change, they may update at slightly different times.
 
-Ví dụ:
+Example:
 
 ~~~java
 Flux.combineLatest(
@@ -374,9 +374,9 @@ Flux.combineLatest(
 );
 ~~~
 
-Giả sử billing đã phát version 8, stock vẫn ở version 7 và dashboard ở version 8. `combineLatest` có thể tạo một `CombinedView` chứa dữ liệu của nhiều version. Đây không phải lỗi của toán tử; đó là ngữ nghĩa của nó. Toán tử không biết các nguồn thuộc cùng một transaction nghiệp vụ.
+Suppose billing has emitted version 8, stock is still at version 7, and dashboard is at version 8. `combineLatest` can produce a `CombinedView` containing data from multiple versions. This is not an operator bug; it is its semantics. The operator does not know that the sources belong to the same business transaction.
 
-Nếu cần một snapshot nhất quán, hãy phát một envelope được tạo từ cùng `OrderState`, hoặc kiểm tra version trước khi chấp nhận kết quả:
+If a consistent snapshot is needed, emit a single envelope created from the same `OrderState`, or verify versions before accepting the result:
 
 ~~~java
 Mono<CombinedView> combineSameVersion(
@@ -396,13 +396,13 @@ Mono<CombinedView> combineSameVersion(
 }
 ~~~
 
-Một phương án khác là giữ các projection trong một bảng snapshot hoặc đọc chúng theo một transaction isolation phù hợp. Không nên dùng `zip` thay cho versioning rồi mặc định rằng các phần tử thứ n của mỗi luồng thuộc cùng một thay đổi; tốc độ phát và số lượng phần tử có thể khác nhau.
+Another option is to keep projections in one snapshot table or read them under an appropriate transaction isolation level. Do not use `zip` as a substitute for versioning and assume that the n-th element of each stream belongs to the same change; emission rates and element counts may differ.
 
-## 9. Transaction bảo đảm tính nhất quán trong cùng kho dữ liệu
+## 9. Transactions Guarantee Consistency Within the Same Data Store
 
-Nếu các projection và outbox cùng nằm trong một cơ sở dữ liệu hỗ trợ transaction, ta có thể lưu chúng trong cùng một transaction. Khi một bước ghi thất bại, toàn bộ transaction rollback; khi commit thành công, tất cả dữ liệu liên quan cùng có hiệu lực.
+If projections and the outbox reside in the same database supporting transactions, they can be saved within the same transaction. When one write step fails, the entire transaction rolls back; when it commits successfully, all related data takes effect together.
 
-Ví dụ với `TransactionalOperator` của Spring:
+Example with Spring's `TransactionalOperator`:
 
 ~~~java
 Mono<Void> persistUpdate(OrderUpdate update) {
@@ -417,15 +417,15 @@ Mono<Void> persistUpdate(OrderUpdate update) {
 }
 ~~~
 
-Các lệnh được nối bằng `then`, nên thực hiện theo thứ tự trong cùng Publisher transaction. Ví dụ giả định các repository cùng tham gia một transaction manager và cùng transactional resource. Nếu các repository dùng database hoặc transaction manager khác nhau, đoạn mã này không tạo một transaction phân tán tự động.
+Operations are chained with `then`, so they execute sequentially within the same transactional Publisher. The example assumes the repositories participate in the same transaction manager and transactional resource. If the repositories use different databases or transaction managers, this snippet does not automatically create a distributed transaction.
 
-Transaction bảo đảm các bản ghi trong cùng ranh giới commit/rollback. Nó không làm cho một HTTP request tới dịch vụ kho hoặc một email bên ngoài trở thành một phần của transaction database. Không gọi dịch vụ ngoài rồi kỳ vọng rollback database sẽ hoàn tác tác dụng phụ từ xa.
+A transaction guarantees commit/rollback for records within the same boundary. It does not make an HTTP request to an inventory service or an external email part of the database transaction. Do not invoke an external service and expect a database rollback to undo remote side effects.
 
-## 10. Transactional outbox cho cập nhật cần phát ra ngoài
+## 10. Transactional Outbox for Updates That Must Be Published Externally
 
-Một tình huống phổ biến là lưu trạng thái đơn hàng và sau đó phát `OrderUpdated` tới broker. Nếu ứng dụng ghi database thành công rồi chết trước khi gửi message, consumer không bao giờ biết thay đổi đã xảy ra. Nếu gửi message trước rồi database rollback, consumer có thể xử lý một thay đổi chưa được commit.
+A common scenario is saving order state and then publishing `OrderUpdated` to a broker. If the application writes to the database successfully and crashes before sending the message, consumers never learn that the change occurred. If it sends the message first and the database rolls back, consumers may process an uncommitted change.
 
-Transactional outbox giải quyết khoảng trống này bằng cách ghi bản ghi outbox trong cùng transaction với trạng thái nguồn và các projection liên quan:
+The transactional outbox bridges this gap by writing an outbox record in the same transaction as the canonical state and related projections:
 
 ~~~mermaid
 sequenceDiagram
@@ -434,66 +434,66 @@ sequenceDiagram
     participant O as Outbox worker
     participant B as Message broker
     participant C as Consumer
-    A->>DB: Lưu state + projections + outbox
+    A->>DB: Save state + projections + outbox
     DB-->>A: Commit
-    O->>DB: Đọc outbox chưa gửi
+    O->>DB: Read unsent outbox records
     O->>B: Publish OrderUpdated
     B-->>O: Acknowledge
-    O->>DB: Đánh dấu outbox đã gửi
-    B->>C: Giao message
-    C->>DB: Cập nhật projection idempotent
+    O->>DB: Mark outbox as sent
+    B->>C: Deliver message
+    C->>DB: Idempotently update projection
 ~~~
 
-Worker đọc outbox và gửi message sau khi transaction commit. Nếu worker gửi thành công nhưng chết trước khi đánh dấu đã gửi, message có thể được gửi lại. Vì vậy consumer cần idempotency bằng event ID hoặc version. Outbox thường cung cấp giao nhận ít nhất một lần (at-least-once), không tự bảo đảm exactly-once trên mọi hệ thống.
+The worker reads the outbox and sends messages after the transaction commits. If the worker sends successfully but crashes before marking the record sent, the message may be sent again. Therefore, consumers need idempotency via event ID or version. An outbox typically provides at-least-once delivery; it does not automatically guarantee exactly-once across all systems.
 
-Điểm quan trọng là thay đổi trạng thái và ý định phát sự kiện được commit cùng nhau. Việc gửi ra broker là bước bất đồng bộ có thể retry và quan sát riêng.
+The key point is that the state change and the intent to publish the event are committed together. Publishing to the broker is an asynchronous step that can be retried and observed separately.
 
-## 11. Nhất quán cuối cùng giữa nhiều dịch vụ
+## 11. Eventual Consistency Across Multiple Services
 
-Nếu các cập nhật kéo theo nhiều dịch vụ độc lập, ví dụ order, inventory, payment và notification, thường không thể đặt tất cả vào một transaction ACID duy nhất. Khi đó, hệ thống cần mô hình nhất quán cuối cùng (eventual consistency) và một workflow điều phối như saga.
+If updates span multiple independent services—such as order, inventory, payment, and notification—it is generally not possible to place everything into a single ACID transaction. In such cases, the system requires an eventual consistency model and a coordinating workflow such as a saga.
 
-Ví dụ, thay đổi số lượng đơn hàng có thể tạo yêu cầu điều chỉnh tồn kho. Hệ thống đơn hàng lưu thay đổi và outbox; consumer kho nhận message, kiểm tra version, cập nhật giữ hàng và phát kết quả. Nếu kho từ chối do hết hàng, workflow có thể phát sự kiện thất bại và chuyển đơn về trạng thái cần xử lý.
+For example, changing an order's quantity may require adjusting inventory. The order system persists the change and an outbox record; the inventory consumer receives the message, checks the version, updates the reservation, and emits the outcome. If inventory rejects due to insufficient stock, the workflow can emit a failure event and transition the order to an attention-needed state.
 
-Một saga cần xác định:
+A saga must define:
 
-- Các bước và trạng thái trung gian.
-- Sự kiện thành công/thất bại của từng bước.
-- Timeout và retry có giới hạn.
-- Idempotency key cho message và lệnh.
-- Hành động bù trừ (compensation) nếu nghiệp vụ yêu cầu.
-- Cách đối soát khi không biết hệ thống ngoài đã thực hiện hay chưa.
+- Steps and intermediate states.
+- Success/failure events for each step.
+- Timeouts and bounded retries.
+- Idempotency keys for messages and commands.
+- Compensating actions if business rules require them.
+- Reconciliation when it is unknown whether an external system executed an action.
 
-Hành động bù trừ không phải rollback kỹ thuật. Ví dụ, nếu đã giữ hàng thì bước bù có thể phát lệnh giải phóng giữ hàng. Nó là một thao tác nghiệp vụ mới và cũng có thể thất bại.
+A compensating action is not a technical rollback. For example, if inventory was reserved, the compensating step may issue a release-reservation command. It is a new business operation and can also fail.
 
-Trong Reactor, mỗi bước bất đồng bộ có thể được ghép bằng `flatMap` hoặc `concatMap`; lỗi có thể được phân loại bằng `onErrorResume`, timeout và retry. Tuy nhiên, tính nhất quán cuối cùng đến từ state machine, lưu trữ bền vững, message ID, version và chính sách phục hồi, không chỉ từ các toán tử.
+In Reactor, each asynchronous step can be chained with `flatMap` or `concatMap`; errors can be classified using `onErrorResume`, timeouts, and retries. However, eventual consistency comes from state machines, durable storage, message IDs, versions, and recovery policies—not from operators alone.
 
-## 12. Backpressure và cập nhật dồn dập
+## 12. Backpressure and Burst Updates
 
-Nếu một aggregate nhận sự kiện nhanh hơn tốc độ tính projection hoặc ghi database, hàng đợi cập nhật có thể tăng. Backpressure giúp điều tiết nguồn Reactive Streams khi nguồn hỗ trợ demand, còn nguồn nóng hoặc broker adapter cần chính sách buffer/ack riêng.
+If an aggregate receives events faster than projections can be computed or written to the database, update queues can grow. Backpressure regulates Reactive Streams sources when the source supports demand, while hot sources or broker adapters need dedicated buffer/ack policies.
 
-Một số lựa chọn:
+Several options:
 
-- Giới hạn số update đang được ghi bằng `concatMap` hoặc concurrency hữu hạn.
-- Chỉ gộp các thay đổi nếu nghiệp vụ cho phép và kết quả cuối tương đương.
-- Lưu sự kiện bền vững để worker đọc tiếp khi phục hồi.
-- Đặt giới hạn hàng đợi và hành vi khi đầy.
-- Theo dõi độ sâu queue, tuổi sự kiện cũ nhất, độ trễ projection và số lần retry.
+- Limit concurrent writes using `concatMap` or bounded concurrency.
+- Coalesce changes only if business rules allow it and the final outcome is equivalent.
+- Persist events durably so workers can resume reading upon recovery.
+- Set queue bounds and overflow behavior.
+- Monitor queue depth, oldest event age, projection lag, and retry counts.
 
-Không nên bỏ các sự kiện trung gian một cách tùy tiện. Nếu mỗi event là một giao dịch cần kiểm toán, chỉ giữ trạng thái cuối có thể làm mất lịch sử. Nếu event chỉ là cập nhật trạng thái hiển thị, có thể gộp thành snapshot mới nhất. Quyết định phụ thuộc ngữ nghĩa dữ liệu.
+Do not drop intermediate events arbitrarily. If every event is an auditable transaction, keeping only the final state loses history. If events are merely display state updates, they can be coalesced into the latest snapshot. The decision depends on data semantics.
 
-## 13. Xử lý lỗi mà không phát trạng thái nửa chừng
+## 13. Handling Errors Without Emitting Half-Baked State
 
-Một transition nên được tính hoàn chỉnh trước khi phát snapshot mới. Nếu reducer phát exception vì version sai hoặc dữ liệu không hợp lệ, không nên cập nhật một vài projection rồi bỏ phần còn lại.
+A transition should be computed completely before emitting a new snapshot. If a reducer throws an exception due to a wrong version or invalid data, do not update a few projections and skip the rest.
 
-Đối với ghi nhiều projection trong cùng database, transaction giúp rollback khi một lệnh ghi thất bại. Với nhiều dịch vụ, cần ghi nhận trạng thái workflow và để saga tiếp tục hoặc bù trừ.
+For writing multiple projections in the same database, transactions roll back if any write fails. Across multiple services, record workflow state and let the saga continue or compensate.
 
-Không nên đặt `onErrorResume(error -> Mono.empty())` ở cuối pipeline chỉ để job tiếp tục. Cách này có thể làm mất một cập nhật mà không có dấu vết. Nếu một event bị từ chối, hãy chuyển nó thành kết quả nghiệp vụ có mã lỗi, ghi vào vùng cách ly hoặc DLQ và giữ thông tin version để có thể điều tra.
+Do not place `onErrorResume(error -> Mono.empty())` at the end of a pipeline just to keep a job running. Doing so can silently lose an update without a trace. If an event is rejected, convert it into a business result with an error code, route it to quarantine or a DLQ, and preserve version metadata for investigation.
 
-Retry chỉ phù hợp khi lỗi có khả năng tạm thời và thao tác an toàn khi lặp. Với cập nhật projection, dùng version hoặc event ID để chống ghi trùng. Với tác dụng phụ bên ngoài, dùng idempotency key ổn định qua các lần retry.
+Retry is only appropriate when errors are likely transient and the operation is safe to repeat. For projection updates, use version or event ID to prevent duplicate writes. For external side effects, use a stable idempotency key across retry attempts.
 
-## 14. Kiểm thử tính nhất quán bằng StepVerifier
+## 14. Testing Consistency with StepVerifier
 
-Kiểm thử reducer thuần trước để xác minh một sự kiện tạo snapshot đầy đủ:
+Test the pure reducer first to verify that one event produces a complete snapshot:
 
 ~~~java
 @Test
@@ -517,7 +517,7 @@ void quantityChangeUpdatesAllDerivedAmountsTogether() {
 }
 ~~~
 
-Sau đó kiểm thử pipeline phát snapshot theo từng event:
+Then test the pipeline emitting snapshots event by event:
 
 ~~~java
 Flux<OrderState> states =
@@ -542,7 +542,7 @@ StepVerifier.create(states)
     .verifyComplete();
 ~~~
 
-Có thể kiểm thử envelope projection để xác nhận mọi view có cùng version:
+The projection envelope can be tested to verify that every view shares the same version:
 
 ~~~java
 StepVerifier.create(states.map(this::project))
@@ -558,48 +558,48 @@ StepVerifier.create(states.map(this::project))
     .verifyComplete();
 ~~~
 
-Các kiểm thử tích hợp nên bao gồm:
+Integration tests should cover:
 
-- Ghi một projection thất bại; xác minh transaction rollback các projection và outbox cùng transaction.
-- Cùng một event ID được giao hai lần; xác minh consumer không áp dụng hai lần.
-- Version bị thiếu hoặc đến sai thứ tự; xác minh event bị từ chối hoặc đưa vào retry/replay.
-- Outbox worker gửi lại message; xác minh consumer idempotent.
-- Một dịch vụ phụ thuộc timeout; xác minh trạng thái workflow chuyển sang nhánh phù hợp.
-- Một Subscriber hủy; xác minh nguồn được dừng hoặc vòng đời được giải phóng theo hợp đồng.
-- Hai thay đổi liên tiếp của cùng aggregate; xác minh update không bị đảo thứ tự.
+- Writing one projection fails; verify the transaction rolls back all projections and the outbox within the same transaction.
+- The same event ID is delivered twice; verify the consumer does not apply it twice.
+- A version is missing or arrives out of order; verify the event is rejected or routed to retry/replay.
+- The outbox worker resends a message; verify the consumer is idempotent.
+- A dependent service times out; verify workflow state transitions to the appropriate branch.
+- A Subscriber cancels; verify the source is stopped or lifecycle resources are released per contract.
+- Two consecutive changes to the same aggregate; verify updates are not applied out of order.
 
-Test dùng `StepVerifier` xác minh tín hiệu reactive; transaction rollback, tính nguyên tử của database và giao nhận outbox cần thêm kiểm thử tích hợp với transaction manager và kho lưu trữ thật hoặc môi trường kiểm thử tương đương.
+Tests using `StepVerifier` verify reactive signals; transaction rollbacks, database atomicity, and outbox delivery additionally require integration tests with a real transaction manager and store or equivalent test environment.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-- **Một pipeline có nhiều nhánh thì các cập nhật tự động nguyên tử:** Reactor điều phối tín hiệu; tính nguyên tử của dữ liệu cần transaction ở kho lưu trữ hoặc giao thức phân tán phù hợp.
-- **Reducer có thể cập nhật database và gọi HTTP:** reducer nên thuần; I/O và tác dụng phụ được ghép ở bước riêng.
-- **Mọi projection đều có thể tính độc lập:** nếu chúng cần cùng phản ánh một thay đổi, hãy tạo chúng từ cùng snapshot và mang cùng version.
-- **`combineLatest` bảo đảm các nguồn cùng version:** nó kết hợp giá trị mới nhất, có thể tạo snapshot pha trộn khi các nhánh cập nhật lệch nhau.
-- **`share()` bảo đảm mọi consumer nhận đủ sự kiện:** share chỉ chia sẻ subscription trong phạm vi Publisher; nó không cung cấp retention, replay bền vững hay exactly-once.
-- **`flatMapSequential` bảo đảm tác dụng phụ xảy ra tuần tự:** nó sắp xếp kết quả phát ra, trong khi inner vẫn có thể chạy đồng thời và ghi dữ liệu theo thứ tự khác.
-- **Một lần publish thành công nghĩa là consumer đã cập nhật:** broker acknowledgement và việc consumer commit projection là các mốc khác nhau.
-- **Outbox bảo đảm exactly-once:** outbox thường hỗ trợ giao ít nhất một lần; consumer vẫn cần idempotency.
-- **Retry giải quyết được mọi lỗi cập nhật:** retry dữ liệu sai hoặc lệnh không idempotent có thể làm trạng thái tệ hơn.
-- **Snapshot thay thế event log:** snapshot tăng tốc khôi phục; event log vẫn cần thiết nếu nghiệp vụ yêu cầu lịch sử và kiểm toán.
+- **A pipeline with multiple branches automatically makes updates atomic:** Reactor coordinates signals; data atomicity requires store transactions or an appropriate distributed protocol.
+- **A reducer can update a database and call HTTP:** reducers should be pure; I/O and side effects belong in a separate step.
+- **Every projection can be computed independently:** if they must reflect the same change together, generate them from the same snapshot with the same version.
+- **`combineLatest` guarantees sources share the same version:** it combines the latest values, which can produce mixed snapshots when branches update at different times.
+- **`share()` guarantees every consumer receives all events:** share only shares a subscription within the Publisher's scope; it does not provide retention, durable replay, or exactly-once delivery.
+- **`flatMapSequential` guarantees side effects occur sequentially:** it orders emitted outputs while inner Publishers can still run concurrently and write data in a different order.
+- **One successful publish means the consumer has updated:** broker acknowledgement and consumer projection commit are distinct milestones.
+- **Outbox guarantees exactly-once:** outbox typically supports at-least-once delivery; consumers still require idempotency.
+- **Retries solve every update error:** retrying invalid data or non-idempotent commands can worsen state.
+- **Snapshots replace the event log:** snapshots speed up recovery; an event log is still required if business rules demand history and auditing.
 
-## 16. Bài tập vận dụng
+## 16. Practice Exercise
 
-Một đơn hàng có số lượng thay đổi từ 2 lên 4. Thay đổi này cần cập nhật tổng tiền, yêu cầu tồn kho và dashboard; đồng thời phát `OrderQuantityChanged` tới dịch vụ kho.
+An order changes its quantity from 2 to 4. This change needs to update the total amount, inventory reservation requirement, and dashboard, while also publishing `OrderQuantityChanged` to the inventory service.
 
-Hãy thiết kế workflow:
+Design the workflow:
 
-1. Sự kiện đầu vào cần mang những thông tin nào để phát hiện trùng và sai thứ tự?
-2. Reducer cần tạo snapshot mới gồm những trường nào?
-3. Các projection nên được tạo từ những dữ liệu nào để bảo đảm cùng version?
-4. Nếu ba projection nằm trong cùng database, bạn sẽ lưu chúng và outbox trong ranh giới nào?
-5. Nếu dịch vụ kho nhận message hai lần, làm thế nào để tránh giữ hàng hai lần?
-6. Nếu dashboard cập nhật chậm hơn billing, có thể dùng `combineLatest` trực tiếp không? Cần kiểm tra điều gì?
-7. Nếu kho từ chối vì không đủ hàng sau khi đơn đã được cập nhật, saga cần trạng thái hoặc hành động bù nào?
-8. Hãy đề xuất các kiểm thử cho rollback, retry, outbox giao lại và version không liên tục.
+1. Which fields must the input event carry to detect duplicates and out-of-order delivery?
+2. Which fields should the reducer include in the new snapshot?
+3. From what data should the projections be built to ensure matching versions?
+4. If the three projections reside in the same database, within what boundary will you save them and the outbox?
+5. If the inventory service receives the message twice, how do you prevent reserving stock twice?
+6. If the dashboard updates slower than billing, can `combineLatest` be used directly? What must be checked?
+7. If inventory rejects due to insufficient stock after the order has been updated, what state or compensating action does the saga need?
+8. Propose tests for rollback, retry, outbox redelivery, and non-contiguous versions.
 
-**Gợi ý:** dùng aggregate ID, event ID và version trên sự kiện. Tạo một snapshot bất biến bằng reducer, sau đó tạo envelope chứa billing, stock requirement và dashboard projection cùng version. Lưu các projection cùng outbox trong một transaction nếu chúng dùng chung transactional resource. Worker phát outbox với event ID ổn định; consumer kho xử lý idempotent. Nếu kho từ chối, ghi nhận kết quả và điều phối trạng thái đơn hàng theo saga thay vì giả định database transaction ban đầu có thể rollback một dịch vụ từ xa.
+**Hint:** include aggregate ID, event ID, and version on the event. Produce an immutable snapshot with a pure reducer, then construct an envelope containing the billing, stock requirement, and dashboard projections with the same version. Save the projections together with the outbox in one transaction if they share a transactional resource. The worker publishes the outbox with a stable event ID; the inventory consumer handles it idempotently. If inventory rejects, record the outcome and coordinate order state via a saga instead of assuming the initial database transaction can roll back a remote service.
 
-## Kết luận
+## Conclusion
 
-Khi một thay đổi kéo theo nhiều cập nhật, tính nhất quán bắt đầu từ một sự kiện có định danh và version, một reducer thuần tạo snapshot bất biến, rồi các projection được tính từ cùng snapshot đó. Reactor `scan` giúp phát trạng thái theo từng sự kiện; `concatMap` giúp tuần tự hóa các cập nhật phụ thuộc; version và idempotency giúp phát hiện sự kiện trùng hoặc sai thứ tự. Transaction bảo vệ các bản ghi cùng một transactional store, còn transactional outbox và saga điều phối thay đổi giữa nhiều dịch vụ với nhất quán cuối cùng. Hãy kiểm thử cả giá trị, version, lỗi, rollback, cancellation và giao lại message để các cập nhật liên quan cùng phản ánh một thay đổi nghiệp vụ một cách có thể kiểm chứng.
+When a single change triggers multiple updates, consistency starts with an identified, versioned event, a pure reducer creating an immutable snapshot, and projections derived from that same snapshot. Reactor `scan` emits state event by event; `concatMap` serializes dependent updates; versioning and idempotency detect duplicate or out-of-order events. Transactions protect records within the same transactional store, while the transactional outbox and sagas coordinate changes across multiple services with eventual consistency. Test values, versions, errors, rollbacks, cancellations, and message redeliveries so that related updates verifiably reflect a single business change.

@@ -1,20 +1,20 @@
-# Phân biệt Abstract Factory với Singleton và tránh mặc định chia sẻ mọi sản phẩm
+# Distinguishing Abstract Factory from Singleton and Avoiding Sharing Every Product by Default
 
-## 1. Hai mẫu thiết kế giải quyết hai câu hỏi khác nhau
+## 1. Two Patterns Solve Two Different Questions
 
-**Abstract Factory** và **Singleton** đều thuộc nhóm mẫu thiết kế khởi tạo (creational design patterns), nhưng chúng không giải quyết cùng một vấn đề.
+**Abstract Factory** and **Singleton** both belong to the creational design patterns group, yet they do not solve the same problem.
 
-- **Abstract Factory** trả lời: *Làm thế nào để tạo các loại sản phẩm có liên quan thuộc cùng một họ, trong khi client chỉ biết các interface trừu tượng?*
-- **Singleton** trả lời: *Làm thế nào để kiểm soát việc chỉ có một instance của một lớp trong một phạm vi xác định, đồng thời cung cấp điểm truy cập tới instance ấy?*
+- **Abstract Factory** answers: *How do we create related products belonging to the same family while the client knows only abstract interfaces?*
+- **Singleton** answers: *How do we restrict a class to a single instance within a defined scope while providing an access point to that instance?*
 
-Ví dụ, một hệ thống giao diện có hai họ sản phẩm:
+For example, a UI system has two product families:
 
-| Vai trò sản phẩm | Họ Classic | Họ Touch |
+| Product role | Classic family | Touch family |
 | --- | --- | --- |
 | `Button` | `ClassicButton` | `TouchButton` |
 | `TextField` | `ClassicTextField` | `TouchTextField` |
 
-Một `UIFactory` có thể công bố:
+A `UIFactory` can declare:
 
 ```java
 interface UIFactory {
@@ -23,35 +23,35 @@ interface UIFactory {
 }
 ```
 
-`ClassicFactory` tạo các sản phẩm Classic; `TouchFactory` tạo các sản phẩm Touch. Đó là **trách nhiệm chọn họ** của Abstract Factory.
+`ClassicFactory` creates Classic products; `TouchFactory` creates Touch products. That is Abstract Factory's **family-selection responsibility**.
 
-Nhưng khi gọi `classicFactory.createTextField()` hai lần, có nên nhận **cùng một đối tượng** hay **hai đối tượng độc lập**? Đây là câu hỏi về **vòng đời, quyền sở hữu và khả năng chia sẻ**, không thể trả lời chỉ từ tên pattern Abstract Factory.
+Yet when calling `classicFactory.createTextField()` twice, should we receive **the same object** or **two independent objects**? That is a question about **lifecycle, ownership, and shareability**, which cannot be answered from the Abstract Factory pattern name alone.
 
-> **Điểm mấu chốt:** Một concrete factory có thể được dùng chung như Singleton trong khi **mỗi lần gọi phương thức tạo vẫn trả về sản phẩm mới**. Dùng chung factory không đồng nghĩa dùng chung mọi sản phẩm mà factory tạo ra.
+> **Key point:** A concrete factory can be shared as a Singleton while **each call to a creation method still returns a fresh product**. Sharing the factory does not imply sharing every product the factory creates.
 
-## 2. Tách bốn khái niệm thường bị gộp làm một
+## 2. Separating Four Concepts Often Conflated
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 | --- | --- | --- |
-| **Họ sản phẩm** (*family*) | Những sản phẩm nào phải được lựa chọn nhất quán? | ClassicButton đi cùng ClassicTextField |
-| **Số instance factory** | Có bao nhiêu đối tượng chịu trách nhiệm tạo sản phẩm? | Một `ClassicFactory` bất biến được chia sẻ |
-| **Số instance sản phẩm** | Mỗi lần gọi `create...()` tạo mới hay trả lại đối tượng cũ? | Mỗi màn hình nhận một `ClassicTextField` mới |
-| **Phạm vi sở hữu** (*scope/ownership*) | Ai dùng, ai thay đổi trạng thái và ai giải phóng sản phẩm? | Màn hình sở hữu widget; application sở hữu factory |
+| **Product family** (*family*) | Which products must be selected consistently? | ClassicButton paired with ClassicTextField |
+| **Number of factory instances** | How many objects are responsible for creating products? | One immutable `ClassicFactory` shared |
+| **Number of product instances** | Does each `create...()` call create a new object or return an existing one? | Each screen receives a fresh `ClassicTextField` |
+| **Ownership scope** (*scope/ownership*) | Who uses, mutates state on, and releases the product? | Screen owns widgets; application owns factory |
 
-Những quyết định này có thể độc lập. Một factory dùng chung có thể tạo ra các sản phẩm riêng theo request, trả về một cấu hình bất biến được cache, hoặc cấp phát một *lease* từ pool. Một factory cũng có thể được tạo riêng cho từng tenant nếu nó chứa cấu hình đặc thù tenant.
+These decisions can be independent. A shared factory can create per-request products, return a cached immutable configuration, or issue a *lease* from a pool. A factory can also be instantiated per tenant if it carries tenant-specific configuration.
 
-### Singleton không mặc nhiên là “một đối tượng duy nhất toàn hệ thống”
+### Singleton Does Not Automatically Mean “One Unique Object System-Wide”
 
-Trong Java, tính duy nhất của một Singleton phụ thuộc vào **phạm vi triển khai**. Ví dụ, một instance tĩnh thường được chia sẻ trong một class loader; nhiều tiến trình JVM, nhiều class loader hoặc nhiều DI container có thể có các instance riêng. `@Singleton` hoặc scope singleton của framework cũng thường có ý nghĩa trong phạm vi container quản lý.
+In Java, a Singleton's uniqueness depends on the **deployment scope**. For instance, a static instance is typically shared within one class loader; multiple JVM processes, multiple class loaders, or multiple DI containers can hold distinct instances. `@Singleton` or framework singleton scopes likewise usually apply within the managing container's scope.
 
-Vì vậy, khi nói một factory “là Singleton”, cần nêu **một instance trong phạm vi nào**, thay vì suy luận nó là instance duy nhất trên mọi server hoặc mọi tenant.
+Therefore, when calling a factory “a Singleton”, specify **one instance within which scope**, rather than assuming it is the sole instance across all servers or all tenants.
 
-## 3. Sai lầm: factory là Singleton nên sản phẩm cũng phải Singleton
+## 3. Pitfall: Factory Is Singleton, So Products Must Also Be Singletons
 
-Một cách làm có vấn đề là lưu luôn những widget có trạng thái vào trường của factory:
+One problematic approach is storing stateful widgets directly in fields of the factory:
 
 ```java
-// Phác thảo anti-pattern: shared mutable product.
+// Anti-pattern sketch: shared mutable product.
 final class BadClassicFactory implements UIFactory {
     static final BadClassicFactory INSTANCE = new BadClassicFactory();
 
@@ -70,16 +70,16 @@ final class BadClassicFactory implements UIFactory {
 }
 ```
 
-Nếu `TextField` lưu nội dung người dùng đã nhập và `Button` lưu trạng thái nhấn, hai màn hình nhận sản phẩm từ factory này có thể cùng giữ **một đối tượng có thể thay đổi**. Hệ quả có thể là:
+If `TextField` stores user-entered text and `Button` tracks click state, two screens receiving products from this factory can end up holding **the same mutable object**. Consequences can include:
 
-1. Màn hình A gõ `"An"`; màn hình B thấy cùng giá trị, dù cần trạng thái riêng.
-2. Màn hình A vô hiệu hóa nút; màn hình B cũng bị ảnh hưởng ngoài ý muốn.
-3. Hai luồng cập nhật cùng một widget có thể tạo ra race condition nếu widget không được thiết kế để dùng đồng thời.
-4. Nếu một màn hình gọi `close()` trên sản phẩm dùng chung, những màn hình khác có thể tiếp tục dùng tài nguyên đã đóng.
+1. Screen A types `"An"`; screen B sees the same value, even though separate state was needed.
+2. Screen A disables the button; screen B is unintentionally affected too.
+3. Two threads updating the same widget can cause race conditions if the widget was not designed for concurrent use.
+4. If one screen calls `close()` on a shared product, other screens may keep using an already-closed resource.
 
-Lỗi không nằm ở việc factory có một instance. Lỗi là **chính sách chia sẻ sản phẩm** không phù hợp với trạng thái, quyền sở hữu và vòng đời của client.
+The mistake is not that the factory has one instance. The mistake is a **product-sharing policy** incompatible with client state, ownership, and lifecycle.
 
-Trong ví dụ này, nếu hai màn hình cần trạng thái nhập liệu độc lập, cách phù hợp hơn là:
+In this example, if two screens need independent input state, a better approach is:
 
 ```java
 final class ClassicFactory implements UIFactory {
@@ -97,32 +97,32 @@ final class ClassicFactory implements UIFactory {
 }
 ```
 
-**Một factory được chia sẻ, nhiều sản phẩm độc lập:** các phương thức tạo mới bảo vệ sự tách biệt trạng thái giữa các màn hình, dù chúng vẫn thuộc cùng họ Classic.
+**One shared factory, many independent products:** fresh-creation methods preserve state isolation between screens, even though they still belong to the same Classic family.
 
-## 4. Khi nào nên chia sẻ factory, khi nào nên chia sẻ sản phẩm?
+## 4. When Should You Share the Factory vs. Share Products?
 
-| Đối tượng | Có thể dùng chung khi | Không nên mặc định dùng chung khi |
+| Object | Safe to share when | Do not share by default when |
 | --- | --- | --- |
-| **ConcreteFactory** | Bất biến hoặc không có trạng thái; an toàn khi nhiều client gọi đồng thời; không giữ dữ liệu riêng của từng request | Factory có cấu hình thay đổi theo người dùng, tenant, phiên hoặc chứa trạng thái khởi tạo không an toàn đồng thời |
-| **Sản phẩm bất biến** | Không có trạng thái riêng của client; dữ liệu đã xây dựng xong và an toàn để chia sẻ | Sản phẩm có danh tính/ngữ cảnh truy cập riêng hoặc tài nguyên vòng đời ngắn |
-| **Sản phẩm có trạng thái thay đổi** | Có chủ đích chia sẻ một trạng thái chung và thiết kế đồng bộ/ownership phù hợp | Text field, giỏ hàng, transaction, editor hoặc session độc lập theo client |
-| **Sản phẩm giữ tài nguyên** | Có owner và giao thức thuê/trả hoặc chia sẻ rõ ràng | Nhiều client cùng đóng socket, file, connection hay handle không có hợp đồng sở hữu |
-| **Tài nguyên trong pool** | Pool quản lý đối tượng vật lý và cấp phát các lease theo quy tắc | Client tự giữ và tái sử dụng tùy tiện một handle đã trả về pool |
+| **ConcreteFactory** | Immutable or stateless; safe when called concurrently by multiple clients; holds no per-request data | Factory holds configuration varying by user, tenant, or session, or holds non-thread-safe initialization state |
+| **Immutable product** | Has no client-specific state; data is fully built and safe to share | Product carries distinct identity/access context or short-lived resources |
+| **Stateful/mutable product** | Intentionally sharing common state with proper synchronization/ownership design | Text fields, shopping carts, transactions, editors, or per-client sessions |
+| **Resource-holding product** | Clear owner and borrow/return or sharing protocol exists | Multiple clients close sockets, files, connections, or handles without an ownership contract |
+| **Pooled resource** | Pool manages physical objects and issues leases according to rules | Clients arbitrarily retain and reuse a handle already returned to the pool |
 
-**Không có quy tắc “Abstract Factory luôn tạo mới” hay “Abstract Factory luôn cache”.** Hợp đồng `create...` chỉ rõ *loại sản phẩm được trả về*; chính sách mới/cũ, trạng thái và cách giải phóng cần được mô tả riêng nếu ảnh hưởng đến client.
+**There is no rule that “Abstract Factory always creates fresh” or “Abstract Factory always caches”.** The `create...` contract specifies *what product type is returned*; freshness/reuse policy, state, and release semantics must be documented separately whenever they affect clients.
 
-### Factory có thể là Singleton nhưng vẫn cần bất biến
+### A Factory Can Be a Singleton Yet Still Needs Immutability
 
-Một factory dùng chung có thể giữ các phụ thuộc bất biến như bộ quy tắc tạo widget, cấu hình đã chốt hoặc template không thay đổi. Nếu nó chứa `currentTheme` rồi tự đổi từ Classic sang Touch khi các luồng đang dựng màn hình, ngay cả việc giữ một tham chiếu factory cũng không bảo đảm các sản phẩm được tạo thuộc cùng họ.
+A shared factory can hold immutable dependencies such as widget-creation rules, finalized configuration, or fixed templates. If it holds `currentTheme` and switches from Classic to Touch while threads are building screens, even holding a single factory reference will not guarantee created products belong to the same family.
 
-Thay vì đặt “họ hiện tại” dạng mutable global state trong một Singleton, thường nên **chọn một concrete factory tương ứng với họ** ở ranh giới khởi động rồi cấp factory đó cho client trong suốt lần dựng bộ sản phẩm.
+Rather than putting “current family” as mutable global state in a Singleton, usually you should **select a concrete factory matching the family** at the startup boundary and pass that factory to clients for the duration of building the product set.
 
-## 5. Ví dụ Java hoàn chỉnh: dùng chung ConcreteFactory, tách trạng thái sản phẩm
+## 5. Complete Java Example: Sharing ConcreteFactory, Isolating Product State
 
-Chương trình sau mô phỏng hai họ `Classic` và `Touch`. `ClassicFactory.INSTANCE` và `TouchFactory.INSTANCE` đều là factory dùng chung theo cách triển khai bằng `enum`. Mỗi lần `createButton()` hoặc `createTextField()` vẫn tạo một đối tượng mới. Mỗi màn hình có trạng thái nhấn nút và nội dung nhập riêng.
+The program below models two families, `Classic` and `Touch`. `ClassicFactory.INSTANCE` and `TouchFactory.INSTANCE` are both shared factories implemented via `enum`. Each call to `createButton()` or `createTextField()` still creates a fresh object. Each screen maintains its own button click count and input text.
 
 ```java
-// Lưu thành FactoryVsSingletonDemo.java
+// Save as FactoryVsSingletonDemo.java
 public class FactoryVsSingletonDemo {
 
     interface Button {
@@ -142,7 +142,7 @@ public class FactoryVsSingletonDemo {
         TextField createTextField();
     }
 
-    // Các sản phẩm Classic lưu trạng thái RIÊNG từng instance.
+    // Classic products store state SEPARATELY per instance.
     static final class ClassicButton implements Button {
         private int count;
 
@@ -159,7 +159,7 @@ public class FactoryVsSingletonDemo {
         public String text() { return value; }
     }
 
-    // Các sản phẩm Touch tương tự nhưng thuộc họ khác.
+    // Touch products are similar yet belong to another family.
     static final class TouchButton implements Button {
         private int count;
 
@@ -176,8 +176,8 @@ public class FactoryVsSingletonDemo {
         public String text() { return value; }
     }
 
-    // Enum được dùng để có một factory instance cho mỗi họ
-    // trong phạm vi nạp lớp; factory không giữ trạng thái client.
+    // Enum is used to provide one factory instance per family
+    // within the class-loading scope; the factory holds no client state.
     enum ClassicFactory implements UIFactory {
         INSTANCE;
 
@@ -254,14 +254,14 @@ public class FactoryVsSingletonDemo {
 }
 ```
 
-Biên dịch và chạy với JDK:
+Compile and run with the JDK:
 
 ```bash
 javac FactoryVsSingletonDemo.java
 java FactoryVsSingletonDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Factory shared: true
@@ -271,45 +271,45 @@ B: Classic button clicks=0, Classic field text=Binh
 Touch: Touch button clicks=0, Touch field text=Chi
 ```
 
-**Điều cần quan sát:** `screenA` và `screenB` cùng dùng `ClassicFactory.INSTANCE`, nhưng không cùng dùng một `ClassicTextField`. Mỗi màn hình có dữ liệu và bộ đếm nút riêng. `TouchFactory.INSTANCE` cung cấp họ khác mà `ProfileScreen` không phải đổi thuật toán sử dụng.
+**What to observe:** `screenA` and `screenB` both use `ClassicFactory.INSTANCE`, yet do not share a single `ClassicTextField`. Each screen has its own input data and button counter. `TouchFactory.INSTANCE` supplies another family without `ProfileScreen` changing its usage algorithm.
 
-Trong ví dụ, `ClassicFactory` và `TouchFactory` không giữ trạng thái mutable nên có thể được dùng lại. **Các concrete product có trạng thái mutable**, vì vậy không nên dùng chung chúng giữa những màn hình độc lập. Chương trình không thực hiện truy cập đồng thời; nếu widget có thể được dùng từ nhiều luồng, cần thêm quy tắc đồng bộ hoặc giới hạn sử dụng theo luồng.
+In the example, `ClassicFactory` and `TouchFactory` hold no mutable state and can thus be reused. **The concrete products hold mutable state**, so they should not be shared across independent screens. The program does not perform concurrent access; if widgets can be used from multiple threads, synchronization rules or thread confinement must be added.
 
-## 6. Sơ đồ vòng đời: factory sống lâu hơn những sản phẩm nó tạo
+## 6. Lifecycle Diagram: Factory Outlives the Products It Creates
 
 ```mermaid
 flowchart TD
     Root["Application / Composition root"] --> F["ClassicFactory.INSTANCE"]
-    F -->|"createButton()"| BA["Button cho màn hình A"]
-    F -->|"createTextField()"| FA["TextField cho màn hình A"]
-    F -->|"createButton()"| BB["Button cho màn hình B"]
-    F -->|"createTextField()"| FB["TextField cho màn hình B"]
-    BA --> SA["Màn hình A"]
+    F -->|"createButton()"| BA["Button for screen A"]
+    F -->|"createTextField()"| FA["TextField for screen A"]
+    F -->|"createButton()"| BB["Button for screen B"]
+    F -->|"createTextField()"| FB["TextField for screen B"]
+    BA --> SA["Screen A"]
     FA --> SA
-    BB --> SB["Màn hình B"]
+    BB --> SB["Screen B"]
     FB --> SB
-    SA -->|"kết thúc vòng đời"| CA["Giải phóng tài nguyên của A nếu có"]
-    SB -->|"kết thúc vòng đời"| CB["Giải phóng tài nguyên của B nếu có"]
+    SA -->|"end of lifecycle"| CA["Release A's resources if any"]
+    SB -->|"end of lifecycle"| CB["Release B's resources if any"]
 ```
 
-Factory có thể tồn tại trong toàn bộ thời gian chạy ứng dụng; màn hình A và B có thể xuất hiện, biến mất ở những thời điểm khác nhau. **Vòng đời của factory không quy định vòng đời của sản phẩm.** Nếu các widget giữ tài nguyên, từng màn hình hoặc một owner được xác định phải giải phóng tài nguyên của chính mình.
+A factory may exist for the entire runtime of the application; screens A and B may appear and disappear at different times. **The factory's lifecycle does not dictate the products' lifecycles.** If widgets hold resources, each screen or a designated owner must release its own resources.
 
-Ngược lại, nếu factory cũng sở hữu resource pool dùng chung, vòng đời của pool thường gắn với factory hoặc application manager. Khi đó, đóng một widget chỉ nên **trả lease về pool** theo hợp đồng, không tự đóng cả pool.
+Conversely, if a factory also owns a shared resource pool, the pool's lifecycle is typically tied to the factory or application manager. In that case, closing a widget should only **return its lease to the pool** per contract, not close the whole pool.
 
-## 7. Các chính sách tạo sản phẩm có thể nằm sau cùng một AbstractFactory
+## 7. Product-Creation Policies That Can Sit Behind the Same AbstractFactory
 
-| Chính sách | Ví dụ | Yêu cầu từ hợp đồng |
+| Policy | Example | Contract requirements |
 | --- | --- | --- |
-| **New instance mỗi lần gọi** | `createTextField()` tạo ô nhập có trạng thái riêng | Client được quyền giữ/truy cập trạng thái riêng; nếu `AutoCloseable` thì biết ai đóng |
-| **Shared immutable** | `createThemeSpec()` trả về thông số màu bất biến được dùng chung | Đảm bảo bất biến và an toàn khi nhiều client đọc |
-| **Scoped instance** | `createSessionContext()` trong một phiên người dùng | Xác định scope và không để lộ dữ liệu sang phiên khác |
-| **Pooled/leased resource** | `createConnection()` cấp kết nối từ pool | Phân biệt đối tượng mượn và tài nguyên vật lý; quy tắc trả lease rõ ràng |
-| **Lazy initialization** | Tạo renderer lớn khi lần đầu có yêu cầu | Khởi tạo an toàn khi nhiều luồng truy cập, xử lý lỗi khi tạo |
-| **Cached product** | Một codec không trạng thái và bất biến | Khóa cache đúng biến thể; không cache nhầm sản phẩm mang state của client |
+| **New instance per call** | `createTextField()` creates an input field with isolated state | Client is allowed to retain/access isolated state; if `AutoCloseable`, know who closes it |
+| **Shared immutable** | `createThemeSpec()` returns shared immutable color tokens | Guarantee immutability and safety when multiple clients read |
+| **Scoped instance** | `createSessionContext()` within a user session | Define scope and prevent leaking data into another session |
+| **Pooled/leased resource** | `createConnection()` issues a connection from a pool | Distinguish borrowed objects from physical resources; clear lease-return rules |
+| **Lazy initialization** | Creates a heavy renderer on first request | Thread-safe initialization on concurrent access, handle creation errors |
+| **Cached product** | A stateless, immutable codec | Cache key matches variants; never accidentally cache client-stateful products |
 
-Một `ConcreteFactory` có thể **kết hợp nhiều chính sách**. Chẳng hạn, `createCodec()` trả về một codec bất biến dùng chung, còn `createTransaction()` trả về một transaction mới cho mỗi lần gọi. Quy tắc này hoàn toàn phù hợp nếu các sản phẩm đáp ứng đúng hợp đồng và bảo đảm tương thích của cùng họ.
+A `ConcreteFactory` can **combine multiple policies**. For instance, `createCodec()` returns a shared immutable codec, while `createTransaction()` returns a fresh transaction on every call. This is completely sound as long as the products fulfill the contract and preserve family compatibility.
 
-### Ví dụ chia sẻ có chủ đích đối tượng bất biến
+### Example of Intentional Sharing of an Immutable Object
 
 ```java
 final class ThemeSpec {
@@ -327,16 +327,16 @@ final class ClassicThemeSpecs {
 }
 ```
 
-Trong ví dụ này, `ThemeSpec` có trường `final` kiểu `String` bất biến và không công bố setter; các client có thể dùng chung thông tin `accent` an toàn theo mục đích sử dụng. Điều đó **không kéo theo** việc phải chia sẻ widget `TextField` có dữ liệu đầu vào mutable.
+In this example, `ThemeSpec` has a `final` field of immutable `String` type and exposes no setters; clients can safely share the `accent` info as intended. That **does not imply** sharing a `TextField` widget holding mutable input data.
 
-Nếu một đối tượng có trường `final` nhưng tham chiếu tới `List` có thể thay đổi, `final` **không tự biến toàn bộ đối tượng thành bất biến sâu**. Trước khi cache/chia sẻ, phải xét trạng thái có thể thay đổi của các đối tượng mà nó tham chiếu.
+If an object has a `final` field referencing a mutable `List`, `final` **does not make the entire object deeply immutable**. Before caching or sharing, inspect the mutable state of any referenced objects.
 
-## 8. Hai lỗi vòng đời đặc biệt nguy hiểm
+## 8. Two Especially Dangerous Lifecycle Mistakes
 
-### 8.1. Singleton factory giữ sản phẩm theo người dùng trong trường dùng chung
+### 8.1. Singleton Factory Holding Per-User Products in a Shared Field
 
 ```java
-// Anti-pattern: cache sản phẩm stateful theo một khóa chung.
+// Anti-pattern: caching a stateful product under a single shared slot.
 class UnsafeFactory implements UIFactory {
     private TextField cachedField;
 
@@ -353,34 +353,34 @@ class UnsafeFactory implements UIFactory {
 }
 ```
 
-Với `UnsafeFactory` dùng chung, nội dung ô nhập của người dùng A có thể xuất hiện ở màn hình của B. Đồng thời, code khởi tạo lười như trên chưa được đồng bộ; hai luồng có thể cùng đi vào nhánh `cachedField == null`, tạo nhiều đối tượng bất ngờ và gây race condition.
+With a shared `UnsafeFactory`, user A's input field contents can appear on user B's screen. At the same time, lazy initialization like this is unsynchronized; two threads can simultaneously enter `cachedField == null`, creating unexpected extra instances and causing race conditions.
 
-Cách xử lý là **không cache sản phẩm chứa trạng thái riêng**, hoặc cache theo scope/owner chính xác nếu bài toán thực sự yêu cầu. Với sản phẩm bất biến và được phép dùng chung, phải thiết kế cơ chế công bố an toàn và chiến lược cache phù hợp.
+The fix is **never caching products that carry isolated state**, or caching by exact scope/owner if the domain genuinely requires it. For immutable products permitted to be shared, design safe publication and an appropriate caching strategy.
 
-### 8.2. Nhiều client cùng `close()` một tài nguyên chia sẻ
+### 8.2. Multiple Clients Calling `close()` on One Shared Resource
 
-Giả sử factory trả về cùng một `SocketClient` và hai màn hình đều cho rằng mình sở hữu nó. Khi màn hình A đóng, B có thể gặp lỗi dù chưa kết thúc. Ngược lại, nếu không ai đóng vì nghĩ “Singleton sẽ tự tồn tại”, tài nguyên có thể bị rò rỉ.
+Suppose a factory returns the exact same `SocketClient` and two screens both believe they own it. When screen A closes it, screen B can fail before finishing. Conversely, if nobody closes it thinking “the Singleton will just stay alive”, the resource may leak.
 
-Quy tắc tốt là **chỉ rõ một owner** hoặc sử dụng một **lease** có chính sách thuê/trả:
+A sound rule is **specifying a single owner** or using a **lease** with borrow/return rules:
 
 ```text
-Ứng dụng quản lý ResourcePool
+Application manages ResourcePool
     |
-    +-- Màn hình A mượn Lease A -- trả Lease A khi kết thúc
+    +-- Screen A borrows Lease A -- returns Lease A when finished
     |
-    +-- Màn hình B mượn Lease B -- trả Lease B khi kết thúc
+    +-- Screen B borrows Lease B -- returns Lease B when finished
     |
-    +-- Ứng dụng đóng Pool khi shutdown
+    +-- Application closes Pool at shutdown
 ```
 
-Một lease riêng không nhất thiết tương đương một kết nối vật lý riêng; pool quyết định cơ chế sử dụng. Client cần thực hiện đúng quy tắc trả tài nguyên trong hợp đồng và không đóng đối tượng chủ sở hữu chung của người khác.
+A separate lease does not necessarily correspond to a dedicated physical connection; the pool decides the underlying usage mechanism. Clients must follow the resource-return rules in the contract and avoid closing another party's shared owner object.
 
-## 9. Phân biệt một singleton factory với singleton *product*
+## 9. Distinguishing a Singleton Factory from a Singleton *Product*
 
-Có thể tách hai cách triển khai:
+The two designs can be kept separate:
 
 ```java
-// Singleton FACTORY, nhưng trả về product mới.
+// Singleton FACTORY, yet returns fresh products.
 class PerUseFactory implements UIFactory {
     static final PerUseFactory INSTANCE = new PerUseFactory();
 
@@ -395,8 +395,8 @@ class PerUseFactory implements UIFactory {
 ```
 
 ```java
-// Factory trả về PRODUCT dùng chung theo hợp đồng.
-// Chỉ thích hợp nếu product an toàn để chia sẻ.
+// Factory returning a shared PRODUCT per contract.
+// Appropriate only if the product is safe to share.
 class SharedCodecFactory {
     private static final StatelessCodec CODEC = new StatelessCodec();
 
@@ -406,45 +406,45 @@ class SharedCodecFactory {
 }
 ```
 
-`StatelessCodec` ở ví dụ thứ hai là **tên lớp minh họa**, giả định codec bất biến, không giữ trạng thái theo request và được thiết kế thread-safe. Khối mã này không tự đứng độc lập; khác với chương trình Java hoàn chỉnh ở phần 5.
+`StatelessCodec` in the second example is an **illustrative class name**, assuming an immutable codec holding no per-request state and designed to be thread-safe. This block does not stand alone, unlike the complete Java program in section 5.
 
-Những gì cần kiểm tra không phải “có dùng Singleton hay không”, mà là:
+What needs checking is not “whether Singleton is used”, but rather:
 
-- **Factory có thể chia sẻ an toàn không?** Có chứa cấu hình mutable, trạng thái request, tenant hoặc tài nguyên bị nhiều luồng truy cập không?
-- **Product có thể chia sẻ an toàn không?** Có mang trạng thái người dùng, buffer, transaction, phiên hoặc dữ liệu nhạy cảm không?
-- **Product sống bao lâu?** Ai giữ tham chiếu, ai dọn dẹp, và nó có được tái sử dụng sau khi đã đóng không?
-- **Hai lần gọi `create...` có hứa hai instance khác nhau không?** Nếu client dựa vào điều này, hợp đồng API phải nói rõ.
+- **Can the factory be shared safely?** Does it hold mutable configuration, request/tenant state, or resources accessed by multiple threads?
+- **Can the product be shared safely?** Does it carry user state, buffers, transactions, sessions, or sensitive data?
+- **How long does the product live?** Who holds references, who cleans up, and can it be reused after being closed?
+- **Do two `create...` calls promise two distinct instances?** If clients rely on this, the API contract must say so explicitly.
 
-## 10. Chọn scope đúng khi dùng dependency injection
+## 10. Choosing the Right Scope When Using Dependency Injection
 
-Nhiều hệ thống dùng DI container thay vì tự viết `INSTANCE`. Cần phân biệt **scope của factory** với **scope của từng sản phẩm**:
+Many systems use a DI container instead of hand-writing `INSTANCE`. Distinguish the **factory's scope** from **each product's scope**:
 
-| Scope | Dùng khi | Nguy cơ cần kiểm soát |
+| Scope | Use when | Risks to control |
 | --- | --- | --- |
-| **Application singleton** | Factory bất biến, stateless hoặc quản lý dịch vụ chung an toàn | Không giữ biến `currentUser`, `currentTheme` hay session mutable toàn cục |
-| **Request/session scoped** | Factory hoặc product chứa dữ liệu đặc thù request/phiên | Không truyền sản phẩm đã hết vòng đời sang request khác |
-| **Prototype/per invocation** | Widget, transaction, builder hoặc command có state riêng | Phải có owner quản lý cleanup nếu đối tượng giữ tài nguyên |
-| **Pool/lease** | Kết nối có chi phí tạo cao nhưng cho phép tái sử dụng có kiểm soát | Chỉ trả về pool theo hợp đồng; không dùng sau release |
+| **Application singleton** | Factory is immutable, stateless, or manages safe shared services | Do not store global mutable `currentUser`, `currentTheme`, or session fields |
+| **Request/session scoped** | Factory or product contains request- or session-specific data | Do not pass expired-scope products into another request |
+| **Prototype/per invocation** | Widgets, transactions, builders, or commands with isolated state | Must have an owner managing cleanup if the object holds resources |
+| **Pool/lease** | Connections costly to create yet safely reusable under control | Return to pool only per contract; do not use after release |
 
-Với nhiều DI framework, inject một object kiểu prototype trực tiếp vào singleton **không tự bảo đảm** mỗi lần gọi trên singleton sẽ nhận prototype mới; cần provider/factory hoặc cơ chế tra cứu theo request mà framework hỗ trợ.
+In many DI frameworks, injecting a prototype-scoped object directly into a singleton **does not automatically ensure** each call on the singleton gets a fresh prototype; use a provider/factory or framework-supported request-lookup mechanism.
 
-Nếu có nhiều tenant, một `ConcreteFactory` dùng chung toàn cục và tự đọc `currentTenant` mutable có thể tạo sản phẩm bằng nhầm cấu hình. Hãy chốt **họ và cấu hình tenant trong đúng phạm vi**, chẳng hạn tạo factory bất biến theo tenant hoặc chuyển tenant context qua cơ chế rõ ràng, tránh dựa vào biến global thay đổi giữa các lời gọi.
+In multi-tenant systems, a globally shared `ConcreteFactory` reading a mutable `currentTenant` can create products with the wrong configuration. Pin **the family and tenant configuration in the right scope**, such as creating an immutable factory per tenant or passing tenant context explicitly, avoiding reliance on global variables changing between calls.
 
-## 11. Chiến lược kiểm thử
+## 11. Testing Strategy
 
-Các kiểm thử cần kiểm tra **họ**, **identity**, **trạng thái** và **vòng đời**. Những khẳng định này kiểm tra các thuộc tính khác nhau:
+Tests must verify **family**, **identity**, **state**, and **lifecycle**. These assertions check distinct properties:
 
-| Kiểm thử | Điều cần chứng minh |
+| Test | What to prove |
 | --- | --- |
-| Gọi factory Classic tạo `Button` và `TextField` | Hai sản phẩm thuộc cùng họ và thực hiện đúng hợp đồng |
-| Gọi `createTextField()` hai lần | Nếu hợp đồng yêu cầu state riêng, hai kết quả phải là **hai instance độc lập** |
-| Cập nhật nội dung ô nhập A | Nội dung ô B không thay đổi ngoài ý muốn |
-| Dùng một factory từ nhiều luồng | Không làm sai họ, không rò rỉ dữ liệu, không xuất hiện race condition ở state factory |
-| Đóng một product có tài nguyên | Không làm sản phẩm khác đang hoạt động bị đóng theo ngoài hợp đồng |
-| Đổi cấu hình giữa những request | Không tái sử dụng product được tạo cho tenant/họ trước nếu không tương thích |
-| Trả tài nguyên vào pool | Lease không còn được sử dụng sau khi trả, pool vẫn quản lý tài nguyên chung |
+| Call Classic factory to create `Button` and `TextField` | Both products belong to the same family and fulfill the contract |
+| Call `createTextField()` twice | If the contract requires isolated state, both results must be **two independent instances** |
+| Update text in input field A | Input field B's content does not change unexpectedly |
+| Use one factory from multiple threads | Does not corrupt family, leak data, or cause race conditions in factory state |
+| Close a resource-holding product | Does not inadvertently close another active product outside the contract |
+| Switch configuration between requests | Does not reuse products created for an incompatible previous tenant/family |
+| Return resource to pool | Lease is no longer used after return; pool continues managing shared resources |
 
-Ví dụ một kiểm thử ý tưởng (các lớp thuộc chương trình `FactoryVsSingletonDemo` ở phần 5):
+Conceptual test example (classes belong to the `FactoryVsSingletonDemo` program in section 5):
 
 ```java
 FactoryVsSingletonDemo.UIFactory factory =
@@ -452,26 +452,26 @@ FactoryVsSingletonDemo.UIFactory factory =
 
 FactoryVsSingletonDemo.TextField a = factory.createTextField();
 FactoryVsSingletonDemo.TextField b = factory.createTextField();
-assert a != b; // Chỉ đúng khi hợp đồng yêu cầu instance riêng.
+assert a != b; // Valid only when the contract requires separate instances.
 
 a.setText("A");
 assert b.text().equals("");
 ```
 
-Nếu chạy Java assertions, cần bật `-ea`; trong dự án thực, dùng assertion của framework kiểm thử sẽ rõ ràng hơn. Việc `a != b` **không luôn là yêu cầu bắt buộc** cho mọi Abstract Factory: với codec bất biến được chia sẻ, kiểm thử phải tập trung vào hành vi đúng và không có trạng thái liên request.
+If running Java assertions, `-ea` must be enabled; in real projects, using testing-framework assertions is clearer. Checking `a != b` **is not always mandatory** for every Abstract Factory: for a shared immutable codec, tests should focus on correct behavior and absence of cross-request state.
 
-## 12. Checklist trước khi quyết định chia sẻ
+## 12. Checklist Before Deciding to Share
 
-1. Factory đang quyết định **họ sản phẩm** nào? Những phương thức `create...` có cùng trả về họ đó không?
-2. Factory được dùng chung trong phạm vi **nào**: JVM/class loader, DI container, ứng dụng, tenant hay request?
-3. Factory có **mutable state** cần đồng bộ hoặc chứa dữ liệu theo người dùng/phiên không?
-4. Mỗi sản phẩm có **trạng thái riêng** hay bất biến, không trạng thái?
-5. Client có quyền kỳ vọng **một instance mới mỗi lần gọi** không? Hợp đồng đã ghi rõ chưa?
-6. Sản phẩm có giữ **tài nguyên cần giải phóng** không? Ai là owner và ai thực hiện release?
-7. Khi chia sẻ, việc gọi phương thức đồng thời hoặc `close()` từ một client có ảnh hưởng client khác không?
-8. Cache/pool có phân biệt **họ, tenant, phiên bản và scope** cần thiết không?
-9. Các kiểm thử có bao phủ cả **dùng chung factory** lẫn **tách biệt trạng thái sản phẩm** không?
+1. Which **product family** is the factory selecting? Do all `create...` methods consistently return that family?
+2. Within **which scope** is the factory shared: JVM/class loader, DI container, application, tenant, or request?
+3. Does the factory have **mutable state** needing synchronization or holding per-user/per-session data?
+4. Does each product have **isolated state**, or is it immutable and stateless?
+5. Are clients entitled to expect **a fresh instance per call**? Is that stated clearly in the contract?
+6. Do products hold **releasable resources**? Who is the owner and who performs release?
+7. When shared, can concurrent method calls or `close()` from one client affect another client?
+8. Do caches/pools distinguish **family, tenant, version, and scope** as required?
+9. Do tests cover both **factory sharing** and **product state isolation**?
 
-## Ghi nhớ
+## Key Takeaways
 
-**Abstract Factory giải quyết việc chọn và tạo các sản phẩm thuộc cùng họ; Singleton giải quyết số lượng instance của một lớp trong một phạm vi.** Hai pattern có thể phối hợp: một `ConcreteFactory` bất biến được dùng chung nhưng vẫn tạo **sản phẩm mới theo mỗi lần sử dụng**. Chỉ chia sẻ sản phẩm khi trạng thái, mức an toàn đồng thời, quyền sở hữu và vòng đời của chúng thực sự cho phép. Đừng suy diễn rằng factory là Singleton thì mọi sản phẩm nó tạo ra cũng phải là Singleton.
+**Abstract Factory addresses selecting and creating products belonging to the same family; Singleton addresses instance count of a class within a scope.** Both patterns can work together: a shared immutable `ConcreteFactory` still creating **fresh products per usage**. Share products only when their state, concurrency safety, ownership, and lifecycle genuinely permit it. Never infer that just because a factory is a Singleton, every product it creates must also be a Singleton.

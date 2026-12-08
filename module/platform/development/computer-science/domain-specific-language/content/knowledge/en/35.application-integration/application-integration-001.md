@@ -1,10 +1,10 @@
-# Nhúng DSL vào ứng dụng
+# Embedding a DSL in an Application
 
-Một DSL (*Domain-Specific Language*) thường được xây dựng để mô tả một nhóm tác vụ trong một miền cụ thể: biểu thức tính toán, quy tắc nghiệp vụ, workflow, truy vấn, cấu hình hoặc chính sách. Khi DSL đã có parser và runtime, bước tiếp theo thường là đưa khả năng đó vào một ứng dụng lớn hơn để người dùng có thể viết, lưu, kiểm tra và thực thi các chương trình DSL ngay trong sản phẩm.
+A DSL (*Domain-Specific Language*) is typically built to describe a set of tasks within a specific domain: calculation expressions, business rules, workflows, queries, configurations, or policies. Once the DSL has a parser and a runtime, the next step is usually to bring that capability into a larger application so users can write, save, validate, and execute DSL programs directly within the product.
 
-**Nhúng DSL vào ứng dụng** (*embedding a DSL*) là việc tích hợp parser, compiler hoặc interpreter của DSL vào một ứng dụng chủ (*host application*), đồng thời cung cấp giao diện lập trình để ứng dụng kiểm soát quá trình phân tích và thực thi. Ứng dụng chủ chịu trách nhiệm về danh tính người dùng, dữ liệu, vòng đời request, quyền truy cập và giao diện sản phẩm. DSL runtime chịu trách nhiệm hiểu và thực hiện các cấu trúc ngôn ngữ đã được định nghĩa.
+**Embedding a DSL** in an application is the act of integrating the DSL's parser, compiler, or interpreter into a *host application*, while providing a programming interface for the application to control the analysis and execution process. The host application is responsible for user identity, data, request lifecycle, access permissions, and the product interface. The DSL runtime is responsible for understanding and executing the defined language constructs.
 
-Ví dụ, một nền tảng quản lý đơn hàng có thể cho phép quản trị viên viết quy tắc:
+For example, an order management platform may allow administrators to write a rule:
 
 ```text
 rule "free-shipping" {
@@ -14,160 +14,160 @@ rule "free-shipping" {
 }
 ```
 
-Ứng dụng chủ tải quy tắc, kiểm tra cú pháp và kiểu, cung cấp dữ liệu order/customer, rồi yêu cầu runtime đánh giá. Kết quả được trả về dưới dạng dữ liệu có cấu trúc để phần nghiệp vụ quyết định bước tiếp theo.
+The host application loads the rule, checks syntax and types, provides the order/customer data, and then asks the runtime to evaluate it. The result is returned as structured data so the business logic can decide the next step.
 
-Nhúng DSL không chỉ là gọi parser từ code. Cần thiết kế ranh giới giữa ngôn ngữ và ứng dụng: dữ liệu nào được đưa vào runtime, hàm host nào được phép gọi, lỗi được ánh xạ ra sao, chương trình tồn tại trong bao lâu và cách giới hạn tác động của một lần thực thi.
+Embedding a DSL is not just calling a parser from code. You need to design the boundary between the language and the application: what data is passed into the runtime, which host functions are allowed to be called, how errors are mapped, how long a program lives, and how to limit the impact of a single execution.
 
-## 1. Vì sao nhúng DSL vào ứng dụng?
+## 1. Why Embed a DSL in an Application?
 
-Nếu người dùng nghiệp vụ cần thay đổi quy tắc thường xuyên, việc yêu cầu developer sửa source code và phát hành lại ứng dụng cho mỗi thay đổi có thể làm quy trình chậm. Một DSL cho phép biểu diễn phần logic có thể cấu hình thành dữ liệu được quản lý độc lập với bản build ứng dụng.
+If business users need to change rules frequently, requiring developers to modify source code and re-release the application for every change can slow down the process. A DSL allows configurable logic to be represented as data managed independently of application builds.
 
-Các trường hợp sử dụng phổ biến:
+Common use cases:
 
-- Công cụ tính giá cho phép người dùng định nghĩa công thức và điều kiện chiết khấu.
-- Nền tảng workflow cho phép cấu hình các bước và nhánh xử lý.
-- Ứng dụng phân tích cho phép viết truy vấn theo mô hình dữ liệu của sản phẩm.
-- Hệ thống policy cho phép quản trị viên khai báo điều kiện truy cập.
-- Công cụ báo cáo cho phép tạo phép tính và bộ lọc riêng.
-- Nền tảng tích hợp cho phép mô tả mapping và transformation.
-- Ứng dụng cấu hình cho phép khai báo resource, dependency và deployment rules.
+- Pricing engines that allow users to define formulas and discount conditions.
+- Workflow platforms that allow configuring processing steps and branches.
+- Analytics applications that allow writing queries against the product's data model.
+- Policy systems that allow administrators to declare access conditions.
+- Reporting tools that allow creating custom calculations and filters.
+- Integration platforms that allow describing mappings and transformations.
+- Configuration applications that allow declaring resources, dependencies, and deployment rules.
 
-Nhúng DSL có thể mang lại:
+Embedding a DSL can provide:
 
-1. **Khả năng mở rộng:** thêm hoặc sửa quy tắc mà không phải sửa toàn bộ ứng dụng.
-2. **Tính biểu đạt theo miền:** người dùng làm việc với thuật ngữ như Order, Customer, Region hoặc Approval.
-3. **Kiểm soát:** ứng dụng quyết định DSL được phép truy cập dữ liệu và thao tác nào.
-4. **Tái sử dụng:** cùng một runtime phục vụ nhiều workflow hoặc tenant.
-5. **Tích hợp giao diện:** editor, validation và diagnostics có thể nằm ngay trong sản phẩm.
-6. **Quản trị:** chương trình DSL có thể được version hóa, review, audit và rollback.
+1. **Extensibility:** add or modify rules without modifying the entire application.
+2. **Domain expressiveness:** users work with terms such as Order, Customer, Region, or Approval.
+3. **Control:** the application decides which data and operations the DSL is allowed to access.
+4. **Reusability:** the same runtime serves multiple workflows or tenants.
+5. **UI integration:** editors, validation, and diagnostics can live directly inside the product.
+6. **Governance:** DSL programs can be versioned, reviewed, audited, and rolled back.
 
-DSL không nên được thêm chỉ vì một nhóm muốn tránh viết code. Nếu logic ổn định, phức tạp hoặc đòi hỏi quyền truy cập quá rộng, API nội bộ hoặc code thông thường có thể phù hợp hơn. DSL hữu ích khi có một tập hành vi đủ rõ để mô hình hóa, giới hạn và hỗ trợ người dùng.
+A DSL should not be added just because a team wants to avoid writing code. If the logic is stable, complex, or requires overly broad access permissions, internal APIs or regular code may be more suitable. A DSL is useful when there is a sufficiently clear set of behaviors to model, constrain, and support for users.
 
-## 2. Host application và DSL runtime
+## 2. Host Application and DSL Runtime
 
-Ứng dụng chủ và DSL runtime có trách nhiệm khác nhau.
+The host application and the DSL runtime have different responsibilities.
 
-**Host application** thường quản lý:
+The **host application** typically manages:
 
-- Người dùng, tenant và session.
-- Xác thực và authorization.
-- Lưu trữ source DSL và phiên bản.
-- Cung cấp dữ liệu nghiệp vụ.
-- Giao diện chỉnh sửa và thực thi.
-- Transaction và workflow bên ngoài.
-- Logging, audit và observability.
-- Hạn mức sử dụng và billing nếu có.
+- Users, tenants, and sessions.
+- Authentication and authorization.
+- Storing DSL source and versions.
+- Providing business data.
+- Editing and execution interfaces.
+- External transactions and workflows.
+- Logging, auditing, and observability.
+- Usage quotas and billing, if applicable.
 
-**DSL runtime** thường quản lý:
+The **DSL runtime** typically manages:
 
-- Lexer và parser.
-- AST hoặc IR.
-- Name resolution và type checking.
-- Validation ngữ nghĩa.
-- Evaluation hoặc compilation.
-- Diagnostic và source location.
+- Lexer and parser.
+- AST or IR.
+- Name resolution and type checking.
+- Semantic validation.
+- Evaluation or compilation.
+- Diagnostics and source locations.
 - Runtime context.
-- Giới hạn thực thi được hỗ trợ.
-- Kết quả và thông tin giải thích.
+- Supported execution limits.
+- Results and explanatory information.
 
-Một nguyên tắc quan trọng là host không nên để DSL tự truy cập toàn bộ object nội bộ của ứng dụng. Thay vào đó, host công bố một API nhỏ, có kiểu và có quyền rõ ràng.
+An important principle is that the host should not let the DSL directly access all internal objects of the application. Instead, the host exposes a small, typed API with explicit permissions.
 
 ```mermaid
 flowchart TD
-    U["Người dùng / API caller"] --> H["Host application"]
-    H --> A["Authentication và authorization"]
+    U["User / API caller"] --> H["Host application"]
+    H --> A["Authentication and authorization"]
     A --> S["DSL source repository"]
     A --> C["Execution context"]
-    S --> P["Parser và semantic analyzer"]
+    S --> P["Parser and semantic analyzer"]
     C --> R["DSL runtime"]
     P --> R
     R --> F["Host function gateway"]
     F --> D["Domain services"]
-    R --> O["Result và diagnostics"]
+    R --> O["Result and diagnostics"]
     O --> H
     H --> U
 ```
 
-Host điều phối lần thực thi. Runtime nhận source đã được chọn, context đã được giới hạn và các capability được cấp. Khi DSL cần dữ liệu hoặc thao tác nghiệp vụ, runtime gọi qua gateway do host quản lý.
+The host orchestrates the execution. The runtime receives the selected source, a constrained context, and granted capabilities. When the DSL needs business data or operations, the runtime calls through a gateway managed by the host.
 
-## 3. Các mô hình tích hợp
+## 3. Integration Models
 
-Có nhiều cách nhúng DSL. Việc chọn mô hình phụ thuộc vào độ tin cậy của chương trình, yêu cầu hiệu năng, khả năng cô lập và công nghệ runtime.
+There are several ways to embed a DSL. Choosing a model depends on program trustworthiness, performance requirements, isolation capabilities, and runtime technology.
 
-### Thư viện chạy trong cùng process
+### In-Process Library
 
-Parser và interpreter được nhúng trực tiếp dưới dạng library trong ứng dụng.
+The parser and interpreter are embedded directly as a library inside the application.
 
-Ưu điểm:
+Advantages:
 
-- Gọi hàm nhanh, không cần IPC.
-- Chia sẻ kiểu dữ liệu và object model có kiểm soát.
-- Dễ tích hợp transaction context và tracing.
-- Đơn giản khi triển khai một service.
+- Fast function calls without IPC.
+- Controlled sharing of data types and object models.
+- Easy integration with transaction contexts and tracing.
+- Simple when deploying a single service.
 
-Hạn chế:
+Limitations:
 
-- Lỗi runtime hoặc memory leak có thể ảnh hưởng process host.
-- Cô lập tài nguyên khó hơn.
-- Chương trình DSL không được phép có khả năng truy cập trực tiếp vào host internals.
-- Cần quản lý thread safety và trạng thái dùng chung.
+- Runtime errors or memory leaks can affect the host process.
+- Resource isolation is harder.
+- DSL programs must not be allowed direct access to host internals.
+- Thread safety and shared state must be managed.
 
-Mô hình này phù hợp khi DSL bị giới hạn chặt, runtime đáng tin cậy và các host function được thiết kế an toàn.
+This model is suitable when the DSL is tightly constrained, the runtime is trusted, and host functions are designed safely.
 
-### Process worker riêng
+### Separate Worker Process
 
-Ứng dụng chủ gửi source hoặc IR tới một process worker qua IPC, sau đó nhận kết quả.
+The host application sends source or IR to a worker process via IPC, and then receives the result.
 
-Ưu điểm:
+Advantages:
 
-- Crash trong worker ít ảnh hưởng process host.
-- Có thể đặt timeout và kết thúc worker.
-- Dùng user hệ điều hành hoặc filesystem policy riêng.
-- Có thể scale worker độc lập.
+- Crashes in the worker have less impact on the host process.
+- Timeouts can be enforced and the worker can be terminated.
+- Separate OS user or filesystem policies can be used.
+- Workers can scale independently.
 
-Hạn chế:
+Limitations:
 
-- Cần serialize input và output.
-- Có overhead IPC.
-- Cần quản lý worker pool và phiên bản protocol.
-- Cần xử lý worker crash và kết quả không rõ trạng thái.
+- Input and output must be serialized.
+- IPC overhead.
+- Worker pools and protocol versions must be managed.
+- Worker crashes and ambiguous result states must be handled.
 
-### Runtime service riêng
+### Dedicated Runtime Service
 
-DSL được thực thi bởi một service chuyên dụng. Host gửi request qua HTTP, gRPC hoặc message broker.
+The DSL is executed by a dedicated service. The host sends requests over HTTP, gRPC, or a message broker.
 
-Mô hình này phù hợp khi nhiều ứng dụng cùng sử dụng DSL, cần scale độc lập hoặc muốn tách vòng đời runtime khỏi host. Cần thiết kế authentication giữa service, tenant isolation, timeout, retry và version compatibility.
+This model is suitable when multiple applications share the DSL, need independent scaling, or want to decouple the runtime lifecycle from the host. Service-to-service authentication, tenant isolation, timeouts, retries, and version compatibility must be designed.
 
-### WebAssembly hoặc sandbox runtime
+### WebAssembly or Sandbox Runtime
 
-Nếu DSL được biên dịch sang một dạng module sandbox, host có thể cung cấp các import function giới hạn. Module chỉ có khả năng mà host cho phép.
+If the DSL is compiled to a sandboxed module format, the host can provide restricted import functions. The module only has the capabilities the host allows.
 
-Cách này hữu ích cho plugin hoặc logic ít tin cậy, nhưng host function vẫn phải kiểm tra quyền và tài nguyên.
+This approach is useful for plugins or less-trusted logic, though host functions must still check permissions and resources.
 
-### Compile ahead of time
+### Compile Ahead of Time
 
-Host có thể biên dịch DSL thành bytecode, IR đã chuẩn hóa hoặc artifact executable trước khi thực thi. Việc này giảm chi phí parse và semantic analysis lặp lại, nhưng cần gắn artifact với compiler version, schema version và policy version.
+The host can compile the DSL into bytecode, normalized IR, or an executable artifact before execution. This reduces repeated parsing and semantic analysis costs, but the artifact must be tied to the compiler version, schema version, and policy version.
 
-## 4. Chọn mô hình tích hợp theo yêu cầu
+## 4. Choosing an Integration Model by Requirements
 
-| Tiêu chí | In-process library | Process worker | Runtime service | Sandbox module |
+| Criterion | In-process library | Process worker | Runtime service | Sandbox module |
 |---|---|---|---|---|
-| Độ trễ gọi | Thấp | Có IPC | Có network | Thấp đến vừa |
-| Cô lập process | Thấp | Có | Có | Tùy runtime |
-| Chia sẻ object host | Có kiểm soát | Qua serialization | Qua protocol | Qua imports |
-| Scale độc lập | Hạn chế | Có | Có | Theo host |
-| Vận hành | Đơn giản hơn | Cần worker lifecycle | Cần service operations | Cần runtime policy |
-| Phù hợp | DSL nội bộ có giới hạn | Workload cần process boundary | Nhiều host/client | Plugin hoặc code ít tin cậy |
+| Call latency | Low | Has IPC | Has network | Low to medium |
+| Process isolation | Low | Yes | Yes | Depends on runtime |
+| Sharing host objects | Controlled | Via serialization | Via protocol | Via imports |
+| Independent scaling | Limited | Yes | Yes | Follows host |
+| Operations | Simpler | Needs worker lifecycle | Needs service operations | Needs runtime policy |
+| Suitable for | Restricted internal DSL | Workloads needing process boundary | Multiple hosts/clients | Plugins or untrusted code |
 
-Không có lựa chọn duy nhất đúng. Một ứng dụng có thể dùng in-process parser và validator nhưng chuyển execution sang worker riêng. Hoặc dùng service riêng cho execution nhưng nhúng editor và diagnostics vào host.
+There is no single right choice. An application can use an in-process parser and validator while offloading execution to a separate worker. Or it can use a dedicated service for execution while embedding the editor and diagnostics into the host.
 
-Cần xác định rõ ranh giới chịu trách nhiệm cho từng bước thay vì chỉ chọn một công nghệ đóng gói.
+Responsibility boundaries should be clearly defined for each step rather than just picking a packaging technology.
 
-## 5. Thiết kế API nhúng
+## 5. Designing the Embedding API
 
-Host thường cần một API ổn định để sử dụng DSL runtime. API này nên phản ánh các giai đoạn riêng biệt.
+The host typically needs a stable API to use the DSL runtime. This API should reflect distinct phases.
 
-Một interface khái niệm có thể gồm:
+A conceptual interface might include:
 
 ```java
 public interface DslEngine {
@@ -186,89 +186,89 @@ public interface DslEngine {
 }
 ```
 
-Đây là ví dụ thiết kế, không phải API của một thư viện cụ thể.
+This is a design example, not the API of a specific library.
 
-Tách parse, validate và execute có một số lợi ích:
+Separating parse, validate, and execute has several benefits:
 
-- Có thể hiển thị lỗi cú pháp trước khi chạy.
-- Có thể validate khi người dùng lưu source.
-- Có thể cache artifact đã phân tích.
-- Có thể kiểm tra quyền trước khi execute.
-- Có thể dùng cùng AST cho editor và runtime.
-- Có thể kiểm tra trạng thái chương trình mà không gây side effect.
+- Syntax errors can be displayed before running.
+- Source can be validated when the user saves it.
+- Analyzed artifacts can be cached.
+- Permissions can be checked before execution.
+- The same AST can be used by both the editor and the runtime.
+- Program state can be inspected without causing side effects.
 
-Nếu API chỉ cung cấp một hàm execute(source), host khó kiểm soát chi tiết lỗi, thời gian từng giai đoạn và việc tái sử dụng kết quả parse.
+If the API only provides a single `execute(source)` function, it is difficult for the host to control error details, per-phase timing, and reuse of parse results.
 
-## 6. Xây dựng facade và giữ ranh giới nội bộ
+## 6. Building a Facade and Keeping Internal Boundaries
 
-Host nên cung cấp một facade thay vì để mọi module gọi parser, interpreter hoặc evaluator trực tiếp.
+The host should provide a facade rather than letting every module call the parser, interpreter, or evaluator directly.
 
-Facade có thể chịu trách nhiệm:
+The facade can be responsible for:
 
-1. Xác thực caller.
-2. Tìm đúng DSL artifact và version.
-3. Kiểm tra quyền đọc và execute.
-4. Tạo execution context.
-5. Chọn runtime version.
-6. Parse hoặc lấy parsed artifact từ cache.
-7. Validate theo schema và policy hiện hành.
-8. Thực thi với resource limits.
-9. Thu thập result, diagnostics và trace.
-10. Ghi audit và trả response.
+1. Authenticating the caller.
+2. Finding the right DSL artifact and version.
+3. Checking read and execute permissions.
+4. Creating the execution context.
+5. Selecting the runtime version.
+6. Parsing or retrieving the parsed artifact from cache.
+7. Validating against the current schema and policy.
+8. Executing with resource limits.
+9. Collecting results, diagnostics, and traces.
+10. Recording audit logs and returning the response.
 
-Facade cũng giúp thay đổi implementation runtime mà không buộc mọi module của host thay đổi theo.
+A facade also allows changing the runtime implementation without forcing every host module to change.
 
-Không nên để business service tự tạo ExecutionContext với quyền tùy ý. Context nên được tạo bởi một thành phần trung tâm có thể xác thực principal và cấp capability.
+Business services should not construct an `ExecutionContext` with arbitrary permissions on their own. The context should be created by a central component capable of authenticating the principal and granting capabilities.
 
-## 7. Quản lý source DSL và vòng đời chương trình
+## 7. Managing DSL Source and Program Lifecycle
 
-Host cần quyết định DSL source được lưu ở đâu và gắn với đối tượng nghiệp vụ nào.
+The host needs to decide where DSL source is stored and which business objects it is attached to.
 
-Một record chương trình có thể chứa:
+A program record may contain:
 
 - Program ID.
-- Tenant hoặc workspace ID.
-- Tên và mô tả.
+- Tenant or workspace ID.
+- Name and description.
 - DSL source.
 - Language version.
 - Compiler/runtime compatibility.
-- Schema version hoặc dependency references.
-- Người tạo và người sửa.
-- Thời điểm cập nhật.
-- Trạng thái draft, validated, published hoặc disabled.
-- Version number hoặc immutable revision.
+- Schema version or dependency references.
+- Creator and last editor.
+- Update timestamp.
+- Status: draft, validated, published, or disabled.
+- Version number or immutable revision.
 
-Không nên chỉ lưu một bản source bị ghi đè liên tục nếu cần audit hoặc rollback. Một mô hình version bất biến giúp xác định chính xác chương trình nào đã được thực thi.
+You should not store only a single source record that is continuously overwritten if auditing or rollback is needed. An immutable versioning model makes it possible to determine the exact program that was executed.
 
-### Draft và published version
+### Draft and Published Versions
 
-Người dùng có thể chỉnh sửa draft trong khi production tiếp tục dùng published version. Khi publish, host có thể:
+Users can edit a draft while production continues using the published version. Upon publishing, the host can:
 
-1. Parse và validate.
-2. Chạy test hoặc simulation.
-3. Kiểm tra policy.
-4. Yêu cầu approval nếu cần.
-5. Tạo revision immutable.
-6. Chuyển active pointer sang revision mới.
+1. Parse and validate.
+2. Run tests or simulations.
+3. Check policies.
+4. Require approval if needed.
+5. Create an immutable revision.
+6. Switch the active pointer to the new revision.
 
-Execution đang chạy nên tiếp tục dùng version đã resolve lúc bắt đầu, không tự đổi sang source mới giữa chừng.
+In-flight executions should continue using the version resolved when they started, without switching to new source mid-execution.
 
-## 8. Parse và validate trong host application
+## 8. Parsing and Validation in the Host Application
 
-Host có thể gọi parser ngay khi người dùng nhập, khi lưu, khi publish hoặc trước khi thực thi.
+The host can invoke the parser as the user types, upon saving, upon publishing, or before execution.
 
-Các thời điểm này phục vụ mục tiêu khác nhau:
+These points serve different purposes:
 
-- **Editor feedback:** parse nhanh để hiển thị lỗi cú pháp.
-- **Save validation:** xác nhận source có thể lưu và tham chiếu hợp lệ.
-- **Publish validation:** kiểm tra đầy đủ schema, quyền và dependency.
-- **Execution validation:** xác nhận context và policy hiện tại vẫn hợp lệ.
+- **Editor feedback:** fast parsing to display syntax errors.
+- **Save validation:** confirming that the source can be saved and references are valid.
+- **Publish validation:** full checking of schema, permissions, and dependencies.
+- **Execution validation:** confirming that the current context and policy are still valid.
 
-Validation khi publish không thay thế validation khi execute. Schema, quyền hoặc dữ liệu có thể thay đổi sau lúc publish.
+Validation at publish time does not replace validation at execution time. Schemas, permissions, or data may change after publishing.
 
-### Diagnostic contract
+### Diagnostic Contract
 
-Runtime nên trả diagnostic có cấu trúc thay vì chỉ trả một chuỗi message:
+The runtime should return structured diagnostics instead of just a message string:
 
 ```json
 {
@@ -285,26 +285,26 @@ Runtime nên trả diagnostic có cấu trúc thay vì chỉ trả một chuỗi
 }
 ```
 
-Host có thể dùng cùng diagnostic để hiển thị trong editor, API response, log hoặc review workflow. Source range cần tuân theo quy ước encoding mà parser và editor thống nhất.
+The host can use the same diagnostics to display in the editor, API responses, logs, or review workflows. Source ranges must follow the encoding conventions agreed upon by the parser and editor.
 
-## 9. Execution context – dữ liệu và danh tính khi chạy
+## 9. Execution Context – Runtime Data and Identity
 
-Execution context là tập thông tin mà DSL được phép sử dụng trong một lần thực thi.
+The execution context is the set of information the DSL is permitted to use during a single execution.
 
-Nó có thể chứa:
+It may contain:
 
-- Principal hoặc service identity.
+- Principal or service identity.
 - Tenant ID.
-- Program ID và revision.
-- Input data đã được kiểm tra.
-- Environment và locale.
-- Clock hoặc timestamp.
+- Program ID and revision.
+- Validated input data.
+- Environment and locale.
+- Clock or timestamp.
 - Correlation ID.
-- Capability được cấp.
-- Deadline và resource budget.
-- Schema và policy versions.
+- Granted capabilities.
+- Deadline and resource budget.
+- Schema and policy versions.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 ExecutionContext context = ExecutionContext.builder()
@@ -318,51 +318,51 @@ ExecutionContext context = ExecutionContext.builder()
     .build();
 ```
 
-Context nên được tạo cho từng execution và coi là immutable sau khi bắt đầu. Điều này giúp tránh một request thay đổi quyền hoặc dữ liệu của request khác.
+The context should be created per execution and treated as immutable once started. This prevents one request from altering the permissions or data of another request.
 
-Không nên truyền toàn bộ HTTP request, session object hoặc dependency container của ứng dụng vào DSL. Chỉ truyền những giá trị mà chương trình cần.
+You should not pass the entire HTTP request, session object, or application dependency container into the DSL. Only pass the values the program needs.
 
-## 10. Truyền dữ liệu giữa host và DSL
+## 10. Passing Data Between Host and DSL
 
-Có nhiều cách trao đổi dữ liệu:
+There are several ways to exchange data:
 
-- Map hoặc object có schema.
+- Schema-backed maps or objects.
 - Typed input/output models.
-- JSON hoặc một wire format.
-- Host function nhận argument.
-- Capability handle tới domain service.
-- Event hoặc message.
+- JSON or a wire format.
+- Host functions accepting arguments.
+- Capability handles to domain services.
+- Events or messages.
 
-### Typed data transfer
+### Typed Data Transfer
 
-Với dữ liệu có cấu trúc ổn định, typed model giúp kiểm tra kiểu ở compile time hoặc khi validate.
+For data with a stable structure, typed models enable type checking at compile time or validation time.
 
-Ví dụ, host chuyển OrderSnapshot vào context. DSL chỉ đọc các field được công bố như id, total và customerTier.
+For example, the host passes an `OrderSnapshot` into the context. The DSL only reads exposed fields such as `id`, `total`, and `customerTier`.
 
-### Serialization boundary
+### Serialization Boundary
 
-Nếu runtime nằm trong process khác hoặc service riêng, dữ liệu cần serialize. Contract phải định nghĩa:
+If the runtime resides in another process or a separate service, data must be serialized. The contract must define:
 
-- Field names và types.
-- Optional và nullable semantics.
+- Field names and types.
+- Optional and nullable semantics.
 - Decimal precision.
-- Date/time timezone.
-- Enum representation.
+- Date/time timezones.
+- Enum representations.
 - Binary encoding.
 - Version compatibility.
-- Giới hạn payload size.
+- Payload size limits.
 
-Không nên serialize tùy ý toàn bộ object graph của host. Nó có thể chứa cycle, lazy proxy, database connection hoặc dữ liệu nội bộ không nên xuất hiện trong runtime.
+You should not arbitrarily serialize the entire host object graph. It may contain cycles, lazy proxies, database connections, or internal data that should not appear in the runtime.
 
-### Snapshot dữ liệu
+### Data Snapshots
 
-Nếu chương trình đọc nhiều field, host có thể tạo snapshot nhất quán trước khi execute. Điều này tránh các predicate đọc các phiên bản dữ liệu khác nhau trong cùng một lần chạy.
+If the program reads multiple fields, the host can create a consistent snapshot before execution. This prevents predicates from reading different versions of data during the same run.
 
-## 11. Host functions và extension API
+## 11. Host Functions and Extension APIs
 
-DSL thường cần gọi một số hàm do ứng dụng chủ cung cấp. Ví dụ, lấy thông tin vùng, kiểm tra hạn mức hoặc tính thuế.
+DSLs often need to call functions provided by the host application. For example, looking up region information, checking quotas, or calculating tax.
 
-Host function là API được đăng ký với runtime:
+Host functions are APIs registered with the runtime:
 
 ```text
 function taxFor(region: Region, amount: Decimal): Decimal
@@ -370,33 +370,33 @@ function isPreferredCustomer(customerId: UUID): Boolean
 function lookupShippingZone(postalCode: String): ShippingZone
 ```
 
-Một function registry có thể chứa:
+A function registry may contain:
 
-- Tên và signature.
-- Kiểu argument và return.
-- Mô tả.
-- Quyền cần thiết.
-- Chi phí hoặc budget.
-- Có được phép gọi trong context nào.
-- Hành vi lỗi.
-- Có thuần hay có side effect.
-- Có thể cache hay không.
+- Name and signature.
+- Argument and return types.
+- Description.
+- Required permissions.
+- Cost or budget.
+- Contexts in which it is allowed to be called.
+- Error behavior.
+- Whether it is pure or has side effects.
+- Whether it is cacheable.
 
-### Pure function
+### Pure Functions
 
-Pure function không thay đổi trạng thái bên ngoài và cùng input cho cùng output. Chúng dễ test, cache và replay.
+Pure functions do not modify external state and produce the same output for the same input. They are easy to test, cache, and replay.
 
-Ví dụ, tính phần trăm chiết khấu từ tier và total có thể là pure function.
+For example, calculating a discount percentage from tier and total can be a pure function.
 
-### Function có tác dụng phụ
+### Functions with Side Effects
 
-Gửi email, tạo payment hoặc ghi database là side effect. Nên cân nhắc tách thành command hoặc action được host thực thi sau khi DSL trả quyết định. Nếu DSL được phép gọi trực tiếp, cần idempotency, authorization, audit và retry semantics rõ ràng.
+Sending emails, creating payments, or writing to a database are side effects. Consider separating them into commands or actions executed by the host after the DSL returns a decision. If the DSL is allowed to call them directly, clear idempotency, authorization, audit, and retry semantics are needed.
 
-## 12. Capability-based integration
+## 12. Capability-Based Integration
 
-Thay vì cung cấp cho DSL một service object có quyền rộng, host có thể cấp capability đại diện cho quyền cụ thể.
+Instead of giving the DSL a service object with broad permissions, the host can grant capabilities representing specific permissions.
 
-Ví dụ:
+For example:
 
 ```text
 capabilities = [
@@ -406,155 +406,155 @@ capabilities = [
 ]
 ```
 
-DSL chỉ có thể sử dụng những capability được cấp cho execution hiện tại.
+The DSL can only use the capabilities granted to the current execution.
 
-Capability có thể giới hạn:
+Capabilities can restrict:
 
-- Resource cụ thể.
-- Operation được phép.
+- Specific resources.
+- Allowed operations.
 - Tenant.
-- Thời hạn.
-- Số lần gọi.
-- Kích thước dữ liệu.
-- Phạm vi field.
+- Expiration time.
+- Call count.
+- Data size.
+- Field scope.
 
-Cách thiết kế này giảm nguy cơ confused deputy: host service có quyền cao nhưng vẫn phải xác minh caller và resource scope trước khi thực hiện hành động.
+This design reduces the confused deputy risk: the host service has high privileges, yet it must still verify the caller and resource scope before performing an action.
 
-## 13. Error handling và exception boundary
+## 13. Error Handling and Exception Boundaries
 
-Lỗi từ DSL có thể xuất hiện ở nhiều giai đoạn:
+Errors from a DSL can appear at multiple stages:
 
-| Loại lỗi | Ví dụ | Cách host xử lý |
+| Error type | Example | How the host handles it |
 |---|---|---|
-| Parse error | Thiếu dấu đóng block | Trả diagnostic về editor |
-| Semantic error | Không tìm thấy symbol | Không cho publish hoặc execute |
-| Type error | String được dùng như Decimal | Báo vị trí và kiểu mong đợi |
-| Runtime error | Chia cho zero | Kết thúc execution với diagnostic |
-| Host function error | Domain service từ chối request | Ánh xạ thành lỗi có mã |
-| Authorization error | Thiếu capability | Từ chối thao tác và audit |
-| Resource limit | Hết deadline hoặc memory | Hủy execution |
-| Infrastructure error | Worker mất kết nối | Phân loại retry hoặc failed |
+| Parse error | Missing block closing brace | Return diagnostic to editor |
+| Semantic error | Symbol not found | Disallow publish or execution |
+| Type error | String used as Decimal | Report location and expected type |
+| Runtime error | Division by zero | Terminate execution with diagnostic |
+| Host function error | Domain service rejects request | Map to an error with code |
+| Authorization error | Missing capability | Deny operation and audit |
+| Resource limit | Deadline or memory exceeded | Cancel execution |
+| Infrastructure error | Worker lost connection | Classify as retry or failed |
 
-Không nên để exception nội bộ, SQL message hoặc stack trace chứa secret đi thẳng tới người dùng. Host cần ánh xạ lỗi thành mã ổn định, message phù hợp và correlation ID.
+Internal exceptions, SQL messages, or stack traces containing secrets should never be exposed directly to users. The host must map errors to stable codes, appropriate messages, and correlation IDs.
 
-### Không nuốt lỗi
+### Do Not Swallow Errors
 
-Nếu host function gặp lỗi nhưng runtime chuyển thành giá trị mặc định mà không có quy tắc rõ, chương trình có thể đưa ra quyết định sai. Lỗi cần được truyền theo semantics đã định nghĩa: fail execution, trả Result type hoặc dùng nhánh lỗi tường minh.
+If a host function encounters an error but the runtime converts it into a default value without an explicit rule, the program may make wrong decisions. Errors must be propagated according to defined semantics: failing execution, returning a `Result` type, or using an explicit error branch.
 
-## 14. Timeout, cancellation và resource limits
+## 14. Timeouts, Cancellation, and Resource Limits
 
-DSL do người dùng cung cấp có thể có vòng lặp dài, biểu thức đệ quy hoặc truy vấn quá lớn. Host cần đặt giới hạn cho mỗi lần chạy.
+User-provided DSLs may contain long loops, recursive expressions, or oversized queries. The host must enforce limits per run.
 
-Các giới hạn thường gặp:
+Common limits include:
 
 - Wall-clock deadline.
-- CPU time hoặc instruction budget.
-- Memory và heap.
-- Số lần gọi host function.
-- Số record đọc hoặc xử lý.
-- Kích thước input và output.
-- Số task hoặc recursion depth.
-- Network request count và timeout.
+- CPU time or instruction budget.
+- Memory and heap.
+- Number of host function calls.
+- Number of records read or processed.
+- Input and output size.
+- Number of tasks or recursion depth.
+- Network request count and timeout.
 
 ### Cancellation
 
-Khi người dùng hủy request hoặc HTTP client ngắt kết nối, host có thể truyền cancellation token tới runtime. Runtime cần kiểm tra token ở các điểm an toàn.
+When a user cancels a request or an HTTP client disconnects, the host can pass a cancellation token to the runtime. The runtime needs to check the token at safe points.
 
-Nếu interpreter không thể dừng giữa một vòng lặp, cần có cơ chế instruction budget hoặc thực thi trong process có thể terminate.
+If the interpreter cannot stop in the middle of a loop, an instruction budget mechanism or execution in a terminable process is needed.
 
 ### Cleanup
 
-Sau khi execution kết thúc hoặc bị hủy, host cần giải phóng context, temporary files, handles và quota. Với worker pool, cần reset state trước khi tái sử dụng worker.
+After execution finishes or is cancelled, the host must release contexts, temporary files, handles, and quotas. With worker pools, state must be reset before reusing the worker.
 
-## 15. Security và sandboxing
+## 15. Security and Sandboxing
 
-Nhúng interpreter trong host process không tự động tạo sandbox. Nếu DSL có thể gọi Java reflection, đọc filesystem hoặc mở socket tùy ý, nó có thể truy cập tài nguyên ngoài phạm vi dự kiến.
+Embedding an interpreter in the host process does not automatically create a sandbox. If the DSL can invoke Java reflection, read the filesystem, or open arbitrary sockets, it can access resources outside the intended scope.
 
-Một thiết kế an toàn thường kết hợp:
+A secure design typically combines:
 
-- DSL chỉ cung cấp các construct cần thiết.
-- Không expose reflection hoặc arbitrary class loading cho chương trình không tin cậy.
-- Host function theo allowlist.
-- Capability giới hạn resource và operation.
-- Execution context gắn principal và tenant.
-- Filesystem/network policy nếu runtime có I/O.
-- Process/container/VM boundary khi cần.
-- Resource quota và deadline.
-- Audit cho thao tác nhạy cảm.
+- The DSL only provides the necessary constructs.
+- Do not expose reflection or arbitrary class loading to untrusted programs.
+- Allowlisted host functions.
+- Capabilities restricting resources and operations.
+- Execution context bound to principal and tenant.
+- Filesystem/network policies if the runtime performs I/O.
+- Process/container/VM boundaries when needed.
+- Resource quotas and deadlines.
+- Auditing for sensitive operations.
 
-### Trust levels
+### Trust Levels
 
-Không phải mọi chương trình DSL có cùng mức tin cậy. Một số được viết bởi developer nội bộ; một số được tạo bởi quản trị viên tenant; một số đến từ người dùng bên ngoài.
+Not all DSL programs have the same trust level. Some are written by internal developers; some are created by tenant administrators; some come from external users.
 
-Có thể phân loại theo nguồn và cấp quyền khác nhau. Tuy nhiên, không nên chỉ dựa vào tên người tạo để bỏ qua runtime controls. Mọi execution cần có policy được xác định rõ.
+They can be classified by source and granted different permissions. However, you should not rely solely on the creator's name to bypass runtime controls. Every execution needs a clearly defined policy.
 
-### Defense in depth
+### Defense in Depth
 
-Nếu một lớp bị cấu hình sai, các lớp khác vẫn có thể hạn chế tác động. Ví dụ, allowlist host function kết hợp với worker process riêng và network default-deny sẽ tạo nhiều ranh giới độc lập.
+If one layer is misconfigured, other layers can still limit the impact. For example, combining a host function allowlist with a separate worker process and default-deny networking creates multiple independent boundaries.
 
-## 16. Multi-tenancy và cô lập dữ liệu
+## 16. Multi-Tenancy and Data Isolation
 
-Nếu một host application phục vụ nhiều tenant, mọi execution cần gắn tenant identity.
+If a host application serves multiple tenants, every execution must be bound to a tenant identity.
 
-Các điểm cần kiểm soát:
+Points to control:
 
-- Program revision thuộc tenant nào.
-- Người dùng có quyền execute chương trình không.
-- Input data thuộc tenant nào.
-- Capability chỉ truy cập resource tenant được phép.
-- Cache key không dùng chung dữ liệu riêng tư ngoài ý muốn.
-- Execution result chỉ trả về đúng caller.
-- Log và trace không làm lộ dữ liệu giữa tenant.
+- Which tenant owns the program revision.
+- Whether the user has permission to execute the program.
+- Which tenant owns the input data.
+- Capabilities only access authorized tenant resources.
+- Cache keys do not unintentionally share private data.
+- Execution results are only returned to the right caller.
+- Logs and traces do not leak data across tenants.
 
-Không nên tin tenant ID do DSL source hoặc client tự khai báo. Host lấy tenant từ security context đã xác thực và truyền vào execution context.
+Do not trust a tenant ID declared inside the DSL source or by the client. The host obtains the tenant from the authenticated security context and passes it into the execution context.
 
-Nếu dùng shared runtime hoặc worker pool, state của tenant trước phải được xóa trước khi worker phục vụ tenant khác. Cache chứa dữ liệu nhạy cảm cần key theo tenant hoặc không được chia sẻ.
+If using a shared runtime or worker pool, the previous tenant's state must be cleared before the worker serves another tenant. Caches containing sensitive data must be keyed by tenant or not shared.
 
-## 17. Thread safety và concurrency
+## 17. Thread Safety and Concurrency
 
-Một ứng dụng có thể thực thi nhiều chương trình DSL cùng lúc. Cần phân biệt trạng thái dùng chung và trạng thái riêng cho mỗi execution.
+An application may execute multiple DSL programs concurrently. Shared state and per-execution state must be separated.
 
-Thông thường có thể chia:
+Typically, they can be divided as follows:
 
-- Engine configuration: immutable và dùng chung.
-- Compiled program: immutable nếu runtime hỗ trợ.
-- Execution context: riêng từng lần chạy.
-- Variable environment: riêng từng lần chạy.
-- Host service: thread-safe hoặc được truy cập qua gateway.
-- Diagnostics/result builder: riêng từng lần chạy.
+- Engine configuration: immutable and shared.
+- Compiled program: immutable if supported by the runtime.
+- Execution context: per run.
+- Variable environment: per run.
+- Host services: thread-safe or accessed through a gateway.
+- Diagnostics/result builder: per run.
 
-Không nên lưu biến chương trình hoặc current user trong singleton mutable của runtime. Hai request đồng thời có thể ghi đè context của nhau.
+Do not store program variables or the current user in a mutable singleton of the runtime. Two concurrent requests could overwrite each other's context.
 
-### Compile cache và execution cache
+### Compile Cache and Execution Cache
 
-Compiled artifact có thể dùng chung nếu key chứa source, compiler version, schema và options. Execution result chỉ nên cache khi semantics cho phép, input đầy đủ và không có side effect.
+Compiled artifacts can be shared if the key contains the source, compiler version, schema, and options. Execution results should only be cached when semantics allow, inputs are complete, and there are no side effects.
 
 ### Backpressure
 
-Nếu số execution vượt khả năng worker, host cần queue, giới hạn concurrency hoặc từ chối sớm. Không nên tạo số lượng thread không giới hạn cho mỗi request.
+If the number of executions exceeds worker capacity, the host needs queuing, concurrency limits, or early rejection. Do not spawn an unlimited number of threads per request.
 
-## 18. Transaction và side effects
+## 18. Transactions and Side Effects
 
-DSL có thể yêu cầu cập nhật dữ liệu nghiệp vụ. Cần xác định transaction boundary giữa host và runtime.
+A DSL may request updates to business data. The transaction boundary between host and runtime must be defined.
 
-Một cách an toàn là:
+A safe approach is:
 
-1. Host đọc dữ liệu và tạo input snapshot.
-2. Runtime đánh giá DSL mà không ghi dữ liệu trực tiếp.
-3. Runtime trả decision hoặc command có cấu trúc.
-4. Host kiểm tra lại authorization và trạng thái dữ liệu.
-5. Host thực hiện command trong transaction thích hợp.
-6. Host ghi audit và trả kết quả.
+1. The host reads data and creates an input snapshot.
+2. The runtime evaluates the DSL without writing data directly.
+3. The runtime returns a structured decision or command.
+4. The host re-verifies authorization and data state.
+5. The host executes the command within an appropriate transaction.
+6. The host records an audit log and returns the result.
 
-Cách này tách phần quyết định khỏi phần thay đổi trạng thái. Nó giúp dry run, replay và kiểm thử dễ hơn.
+This approach separates decision-making from state mutation. It makes dry runs, replays, and testing easier.
 
-Nếu DSL cần nhiều thao tác có side effect, có thể dùng command plan hoặc saga. Cần xác định idempotency key, thứ tự thực hiện, retry và compensation. Không nên giữ một database transaction mở trong suốt thời gian interpreter chạy lâu hoặc chờ external service.
+If the DSL needs multiple operations with side effects, a command plan or saga can be used. Idempotency keys, execution order, retries, and compensation must be defined. Do not hold a database transaction open for the duration of a long-running interpreter or while waiting for external services.
 
-## 19. Configuration và dependency injection
+## 19. Configuration and Dependency Injection
 
-Runtime cần cấu hình như grammar version, builtin functions, type registry, limits và logging. Host có thể tạo engine qua dependency injection.
+The runtime needs configuration such as grammar version, built-in functions, type registry, limits, and logging. The host can construct the engine via dependency injection.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 DslEngine engine = DslEngine.builder()
@@ -566,13 +566,13 @@ DslEngine engine = DslEngine.builder()
     .build();
 ```
 
-Engine có thể được khởi tạo một lần nếu cấu hình immutable và thread-safe. Các dependency theo request như principal, tenant, input data và deadline phải được truyền qua execution context, không lưu trong engine singleton.
+The engine can be initialized once if its configuration is immutable and thread-safe. Request-scoped dependencies such as principal, tenant, input data, and deadline must be passed via the execution context, not stored in the engine singleton.
 
-Cần phân biệt cấu hình của engine với cấu hình của một execution. Engine config xác định khả năng chung; execution config xác định giới hạn và quyền của lần chạy cụ thể.
+Engine configuration must be distinguished from per-execution configuration. Engine config defines general capabilities; execution config defines the limits and permissions for a specific run.
 
-## 20. Tích hợp với editor và giao diện ứng dụng
+## 20. Integrating with Editors and Application UI
 
-Một ứng dụng có thể cung cấp editor DSL ngay trong sản phẩm. Editor có thể sử dụng language service để:
+An application can provide a DSL editor directly inside the product. The editor can use a language service for:
 
 - Syntax highlighting.
 - Completion.
@@ -580,30 +580,30 @@ Một ứng dụng có thể cung cấp editor DSL ngay trong sản phẩm. Edit
 - Diagnostics.
 - Go to definition.
 - Formatting.
-- Validation khi lưu.
-- Preview kết quả.
+- Validation on save.
+- Result preview.
 
-Host có thể gọi language server riêng hoặc dùng cùng parser library để tạo diagnostics. Nếu editor và runtime dùng hai phiên bản grammar khác nhau, người dùng có thể thấy code được editor chấp nhận nhưng runtime từ chối.
+The host can call a separate language server or use the same parser library to produce diagnostics. If the editor and runtime use two different grammar versions, users may see code accepted by the editor but rejected by the runtime.
 
-Nên chia sẻ language version và contract giữa editor service và execution service. Diagnostics nên có source range, severity và code ổn định để UI có thể hiển thị nhất quán.
+The language version and contract should be shared between the editor service and the execution service. Diagnostics should have stable source ranges, severities, and codes so the UI can display them consistently.
 
-### Preview và dry run
+### Preview and Dry Run
 
-Trước khi publish, người dùng có thể chạy thử trên dữ liệu mẫu hoặc snapshot được phép. Preview nên phân biệt rõ kết quả mô phỏng với tác dụng phụ thực tế. Các host function gây side effect cần bị disable hoặc thay bằng mock trong dry run.
+Before publishing, users can test against sample data or permitted snapshots. Previews should clearly distinguish simulated results from actual side effects. Host functions that cause side effects must be disabled or replaced with mocks during a dry run.
 
-## 21. API đồng bộ và bất đồng bộ
+## 21. Synchronous and Asynchronous APIs
 
-Một execution ngắn có thể chạy đồng bộ và trả kết quả ngay. Một chương trình dài hoặc cần nhiều tài nguyên nên chạy bất đồng bộ.
+A short execution can run synchronously and return results immediately. A long or resource-intensive program should run asynchronously.
 
-### Synchronous execution
+### Synchronous Execution
 
-Client gọi API, host thực thi DSL và trả result trong cùng request. Cách này đơn giản nhưng cần deadline phù hợp và giới hạn payload.
+The client calls the API, the host executes the DSL, and returns the result in the same request. This approach is simple but requires an appropriate deadline and payload limits.
 
-### Asynchronous execution
+### Asynchronous Execution
 
-Host tạo execution ID, đưa công việc vào queue và trả trạng thái accepted. Client truy vấn status hoặc nhận event khi hoàn tất.
+The host creates an execution ID, enqueues the job, and returns an accepted status. The client polls for status or receives an event upon completion.
 
-Một vòng đời có thể là:
+A lifecycle might look like:
 
 ```text
 SUBMITTED -> QUEUED -> RUNNING -> COMPLETED
@@ -612,144 +612,144 @@ SUBMITTED -> QUEUED -> RUNNING -> COMPLETED
                               -> TIMED_OUT
 ```
 
-Execution record cần lưu program revision, input reference, context metadata, trạng thái, thời điểm và kết quả. Không nên giữ toàn bộ input nhạy cảm trong log hoặc status API nếu chỉ cần reference an toàn.
+The execution record needs to store the program revision, input reference, context metadata, status, timestamps, and result. Do not retain all sensitive input in logs or status APIs when only a safe reference is needed.
 
-### Retry và duplicate requests
+### Retries and Duplicate Requests
 
-Nếu client không nhận được response và gửi lại request, host cần biết đây là execution mới hay retry của cùng một yêu cầu. Idempotency key hoặc request ID giúp tránh tạo hai execution và thực hiện side effect lặp.
+If the client does not receive a response and resends the request, the host needs to know whether this is a new execution or a retry of the same request. An idempotency key or request ID helps avoid creating two executions and repeating side effects.
 
-## 22. Observability và audit
+## 22. Observability and Auditing
 
-Khi DSL được nhúng vào ứng dụng, cần theo dõi cả host request và từng giai đoạn runtime.
+When a DSL is embedded in an application, both host requests and individual runtime phases need to be monitored.
 
-Thông tin hữu ích:
+Useful information:
 
-- Execution ID và correlation ID.
-- Tenant và principal theo chính sách masking.
-- Program ID và revision.
+- Execution ID and correlation ID.
+- Tenant and principal according to masking policy.
+- Program ID and revision.
 - Language/compiler/runtime version.
-- Parse, validation và execution duration.
-- CPU, memory và instruction usage.
+- Parse, validation, and execution durations.
+- CPU, memory, and instruction usage.
 - Host function calls.
-- Số record hoặc output bytes.
-- Trạng thái cuối và error code.
-- Cache hit/miss nếu có.
+- Record count or output bytes.
+- Final status and error code.
+- Cache hit/miss, if applicable.
 
-### Structured logs
+### Structured Logs
 
-Log nên có field ổn định để lọc và liên kết. Tránh ghi toàn bộ DSL source hoặc input data nhạy cảm nếu không cần.
+Logs should have stable fields for filtering and correlation. Avoid logging full DSL source or sensitive input data unnecessarily.
 
 ### Tracing
 
-Nếu host gọi runtime service hoặc worker, trace context nên được truyền qua IPC hoặc network. Các span có thể đại diện cho parse, validate, execute và host function invocation.
+If the host calls a runtime service or worker, trace context should be propagated across IPC or network boundaries. Spans can represent parsing, validation, execution, and host function invocations.
 
-### Decision trace
+### Decision Trace
 
-Với DSL luật hoặc quyết định, có thể ghi lại predicate nào được đánh giá và nhánh nào được chọn. Cần giới hạn dữ liệu ghi và quyền xem trace.
+For rule or decision DSLs, you can record which predicates were evaluated and which branches were taken. Logged data and access to traces must be restricted.
 
-## 23. Versioning và tương thích
+## 23. Versioning and Compatibility
 
-Host và DSL runtime có thể được phát hành độc lập. Cần xác định tương thích giữa:
+The host and the DSL runtime may be released independently. Compatibility must be defined between:
 
 - DSL language version.
 - Parser/compiler version.
 - Runtime version.
 - Host API version.
-- Builtin function registry version.
+- Built-in function registry version.
 - Schema version.
 - Program revision.
 
-Một chương trình được tạo theo language version cũ có thể không chạy giống nhau trên runtime mới nếu semantics thay đổi. Program metadata nên lưu language version và host API contract mà nó phụ thuộc.
+A program created under an older language version may not behave identically on a new runtime if semantics change. Program metadata should store the language version and host API contract it depends on.
 
 ### Migration
 
-Khi nâng runtime:
+When upgrading the runtime:
 
-1. Liệt kê các program revision đang được sử dụng.
-2. Kiểm tra syntax và semantic compatibility.
-3. Chạy test hoặc replay trên input đại diện.
-4. Ghi nhận diagnostic mới.
-5. Có thể migrate source bằng tool có review.
-6. Giữ khả năng rollback về runtime/version cũ nếu cần.
+1. List the program revisions currently in use.
+2. Check syntax and semantic compatibility.
+3. Run tests or replays on representative inputs.
+4. Record new diagnostics.
+5. Optionally migrate source using tools with review.
+6. Keep the ability to roll back to the previous runtime/version if needed.
 
-Không nên âm thầm thay semantics của một chương trình đang chạy mà không có kế hoạch versioning.
+Never silently change the semantics of a running program without a versioning plan.
 
-## 24. Caching và tối ưu hiệu năng
+## 24. Caching and Performance Optimization
 
-Parsing và compilation có thể tốn chi phí nếu cùng một chương trình được thực thi nhiều lần. Host có thể cache AST, validated program hoặc compiled artifact.
+Parsing and compilation can be costly if the same program is executed many times. The host can cache the AST, validated program, or compiled artifact.
 
-Cache key thường cần bao gồm:
+The cache key typically needs to include:
 
-- Source content hoặc immutable program revision.
+- Source content or immutable program revision.
 - Language/compiler version.
 - Schema version.
-- Builtin function registry version.
+- Built-in function registry version.
 - Compilation options.
 - Target runtime.
-- Policy metadata ảnh hưởng compile.
+- Policy metadata affecting compilation.
 
-Không nên cache execution result nếu chương trình phụ thuộc dữ liệu thay đổi, thời gian, randomness hoặc side effect.
+Do not cache execution results if the program depends on changing data, time, randomness, or side effects.
 
 ### Pooling
 
-Nếu dùng worker process, có thể dùng pool để giảm chi phí khởi động. Worker cần reset state và được thay thế định kỳ hoặc khi có lỗi. Nếu không thể chứng minh reset an toàn, hủy worker sau mỗi execution hoặc sau số lần chạy được giới hạn.
+If using worker processes, a pool can be used to reduce startup overhead. Workers need to reset state and be replaced periodically or upon error. If safe reset cannot be proven, destroy the worker after each execution or after a limited number of runs.
 
-### Đo trước khi tối ưu
+### Measure Before Optimizing
 
-Đo riêng thời gian parse, validation, compilation, execution và host function calls. Nút thắt có thể nằm ở database hoặc network chứ không phải interpreter.
+Measure parse, validation, compilation, execution, and host function call times separately. The bottleneck may lie in the database or network rather than the interpreter.
 
-## 25. Quản lý dữ liệu và schema evolution
+## 25. Data Management and Schema Evolution
 
-DSL thường truy cập domain model của host. Khi schema thay đổi, chương trình DSL cũ có thể không còn hợp lệ.
+DSLs often access the host's domain model. When the schema changes, older DSL programs may become invalid.
 
-Cần quản lý:
+You need to manage:
 
-- Field được thêm, đổi tên hoặc xóa.
-- Type và nullability thay đổi.
-- Enum values mới.
-- Quy tắc quyền thay đổi.
-- Builtin function signature thay đổi.
-- Mapping từ DSL type sang host type.
+- Added, renamed, or removed fields.
+- Changed types and nullability.
+- New enum values.
+- Changed permission rules.
+- Changed built-in function signatures.
+- Mapping from DSL types to host types.
 
-Có thể dùng versioned schema hoặc compatibility adapter để giữ chương trình cũ hoạt động trong thời gian migration.
+Versioned schemas or compatibility adapters can be used to keep old programs working during migration.
 
-Không nên cho DSL truy cập trực tiếp entity persistence của ORM. Entity có thể chứa lazy loading, proxy, internal fields hoặc quan hệ vòng. Dùng DTO/snapshot có schema công khai sẽ ổn định và an toàn hơn.
+Do not allow the DSL to directly access ORM persistence entities. Entities may contain lazy loading, proxies, internal fields, or circular relationships. Using DTOs/snapshots with a public schema is more stable and secure.
 
-## 26. Testing khi nhúng DSL
+## 26. Testing When Embedding a DSL
 
-Test cần bao phủ cả language runtime và tích hợp với host.
+Tests must cover both the language runtime and its integration with the host.
 
-### Unit tests cho DSL
+### Unit Tests for the DSL
 
-Kiểm tra parser, type checker, evaluator, builtin functions và diagnostics bằng input nhỏ có expected result.
+Verify the parser, type checker, evaluator, built-in functions, and diagnostics using small inputs with expected results.
 
-### Host integration tests
+### Host Integration Tests
 
-Kiểm tra host tạo context, cấp capability, gọi runtime và xử lý result đúng.
+Verify that the host creates the context, grants capabilities, invokes the runtime, and handles results properly.
 
-### Contract tests
+### Contract Tests
 
-Xác nhận host function registry, input schema và output schema tương thích với chương trình DSL.
+Confirm that the host function registry, input schema, and output schema are compatible with DSL programs.
 
-### Security tests
+### Security Tests
 
-Kiểm tra chương trình không thể đọc field ngoài quyền, gọi function chưa đăng ký, truy cập tenant khác hoặc vượt filesystem/network boundary.
+Verify that programs cannot read unauthorized fields, call unregistered functions, access other tenants, or cross filesystem/network boundaries.
 
-### Concurrency tests
+### Concurrency Tests
 
-Chạy nhiều execution đồng thời với principal và tenant khác nhau để phát hiện state leakage.
+Run multiple concurrent executions with different principals and tenants to detect state leakage.
 
-### Cancellation and recovery tests
+### Cancellation and Recovery Tests
 
-Hủy execution, làm worker crash, restart service và xác nhận trạng thái được lưu hoặc phục hồi đúng.
+Cancel executions, crash workers, restart services, and confirm that state is persisted or recovered properly.
 
-### Deterministic tests
+### Deterministic Tests
 
-Cùng source, context snapshot và runtime version phải cho kết quả xác định nếu DSL và host functions được thiết kế thuần.
+The same source, context snapshot, and runtime version must produce deterministic results if the DSL and host functions are designed to be pure.
 
-## 27. Ví dụ end-to-end: nhúng DSL trong ứng dụng Java
+## 27. End-to-End Example: Embedding a DSL in a Java Application
 
-Giả sử ứng dụng Java có một dịch vụ tính phí giao hàng. Quản trị viên lưu một chương trình DSL xác định mức phí theo khu vực và hạng thành viên.
+Suppose a Java application has a shipping fee calculation service. Administrators save a DSL program defining fee rates by region and membership tier.
 
 DSL:
 
@@ -769,7 +769,7 @@ decision "shipping-fee" {
 }
 ```
 
-Host service có thể thực hiện:
+The host service might implement:
 
 ```java
 public final class ShippingQuoteService {
@@ -816,105 +816,104 @@ public final class ShippingQuoteService {
 }
 ```
 
-Ví dụ này minh họa cách host tìm program revision, tạo context có tenant và input, validate rồi execute. Một triển khai production còn cần kiểm tra quyền execute, deadline, resource limits, error mapping, audit, cache và transaction boundary.
+This example illustrates how the host locates the program revision, creates a context with tenant and inputs, validates, and then executes. A production implementation also needs execute permission checks, deadlines, resource limits, error mapping, auditing, caching, and transaction boundaries.
 
-Điểm quan trọng là ShippingQuoteService không đưa repository hoặc toàn bộ application context vào DSL. Nó chỉ cung cấp dữ liệu cần thiết và nhận một kết quả có kiểu.
+The key point is that `ShippingQuoteService` does not pass the repository or the entire application context into the DSL. It only provides the necessary data and receives a typed result.
 
-## 28. Triển khai và vận hành
+## 28. Deployment and Operations
 
-Nhúng DSL ảnh hưởng tới build, deploy và runtime operations.
+Embedding a DSL affects build, deployment, and runtime operations.
 
-Các thành phần cần đóng gói:
+Components to package:
 
-- Parser/compiler/runtime library hoặc worker image.
-- Grammar và language version.
-- Builtin function registry.
+- Parser/compiler/runtime library or worker image.
+- Grammar and language version.
+- Built-in function registry.
 - Schema metadata.
-- Program storage migration.
+- Program storage migrations.
 - Host API contract.
-- Configuration và resource limits.
-- Monitoring và audit integration.
+- Configuration and resource limits.
+- Monitoring and audit integration.
 
-Nếu runtime chạy trong process, nâng version thường gắn với deploy host application. Nếu runtime là service riêng, cần quản lý protocol compatibility và rollout độc lập.
+If the runtime runs in-process, version upgrades are usually tied to host application deployments. If the runtime is a separate service, protocol compatibility and independent rollouts must be managed.
 
 ### Rollout
 
-Có thể triển khai runtime mới cho một nhóm execution trước, so sánh latency và kết quả trên test hoặc shadow traffic, sau đó mở rộng dần. Với quyết định nghiệp vụ quan trọng, không nên tự động chuyển mọi program sang runtime mới mà chưa kiểm tra compatibility.
+You can deploy the new runtime to a subset of executions first, compare latency and results on tests or shadow traffic, and then gradually expand. For critical business decisions, do not automatically switch all programs to a new runtime without compatibility testing.
 
 ### Rollback
 
-Cần biết có thể quay lại runtime version trước hay không và program revision nào tương thích. Rollback runtime không nhất thiết đảo ngược side effect đã xảy ra; các action nghiệp vụ cần cơ chế compensation riêng.
+You need to know whether rolling back to a previous runtime version is possible and which program revisions are compatible. Rolling back the runtime does not automatically reverse side effects that have already occurred; business actions need separate compensation mechanisms.
 
-## 29. Những lỗi tích hợp thường gặp
+## 29. Common Integration Pitfalls
 
-**Expose toàn bộ host object cho DSL.** Chương trình có thể truy cập dữ liệu hoặc method không dự kiến. Dùng DTO và host API hẹp.
+**Exposing entire host objects to the DSL.** Programs can access unintended data or methods. Use DTOs and narrow host APIs.
 
-**Trộn engine configuration với execution context.** Dữ liệu hoặc quyền của request trước có thể rò sang request sau. Tạo context riêng cho từng execution.
+**Mixing engine configuration with execution context.** Data or permissions from a previous request can leak into the next request. Create a separate context for each execution.
 
-**Chỉ parse khi execute.** Người dùng phát hiện lỗi quá muộn và host khó phân biệt lỗi publish với lỗi runtime. Tách parse/validate và execute.
+**Parsing only at execution time.** Users discover errors too late, and the host struggles to distinguish publish errors from runtime errors. Separate parse/validate and execute.
 
-**Tin validation cũ.** Schema hoặc policy có thể thay đổi sau publish. Kiểm tra lại những điều kiện phụ thuộc context khi execute.
+**Trusting stale validation.** Schemas or policies may change after publishing. Re-check context-dependent conditions at execution time.
 
-**Cho host function quyền quá rộng.** Sandbox không bảo vệ được nếu host API cho phép truy cập mọi resource. Dùng capability và authorization theo từng call.
+**Giving host functions overly broad permissions.** A sandbox cannot protect the system if the host API allows access to any resource. Use capabilities and per-call authorization.
 
-**Không giới hạn tài nguyên.** Vòng lặp hoặc truy vấn lớn có thể làm cạn host. Đặt deadline, instruction budget và quota.
+**Not limiting resources.** Loops or large queries can exhaust the host. Set deadlines, instruction budgets, and quotas.
 
-**Chia sẻ mutable state giữa execution.** Nhiều request có thể đọc/ghi lẫn biến. Giữ execution environment riêng và engine config immutable.
+**Sharing mutable state across executions.** Multiple requests can read/write each other's variables. Keep execution environments separate and engine configuration immutable.
 
-**Để DSL thực hiện side effect tùy ý.** Retry hoặc replay có thể gửi lặp hành động. Tách decision khỏi command hoặc dùng idempotency.
+**Letting the DSL perform arbitrary side effects.** Retries or replays can send duplicate actions. Separate decisions from commands or use idempotency.
 
-**Không xử lý cancellation.** Client ngắt kết nối nhưng worker vẫn chạy và tiêu thụ tài nguyên. Truyền cancellation và có cơ chế terminate.
+**Not handling cancellation.** The client disconnects, yet the worker keeps running and consuming resources. Propagate cancellation and have a termination mechanism.
 
-**Không version hóa program và runtime.** Kết quả cũ khó tái hiện sau khi nâng cấp. Ghi language/runtime/schema version.
+**Not versioning programs and runtime.** Old results are hard to reproduce after upgrades. Record language/runtime/schema versions.
 
-**Cache thiếu dependency.** AST hoặc compiled artifact có thể stale sau khi schema/function registry đổi. Đưa các version liên quan vào cache key.
+**Caches missing dependencies.** ASTs or compiled artifacts can become stale after schema/function registry changes. Include relevant versions in the cache key.
 
-**Log toàn bộ source và input.** Có thể làm lộ dữ liệu nhạy cảm. Dùng structured metadata, masking và retention policy.
+**Logging entire sources and inputs.** Can expose sensitive data. Use structured metadata, masking, and retention policies.
 
-## 30. Quy trình thiết kế nhúng DSL vào ứng dụng
+## 30. Process for Designing DSL Embedding in an Application
 
-Có thể triển khai theo trình tự:
+Implementation can follow this sequence:
 
-1. Xác định bài toán nghiệp vụ và phần logic phù hợp để biểu diễn bằng DSL.
-2. Xác định người viết chương trình và mức độ tin cậy của họ.
-3. Chọn mô hình tích hợp: library, process worker, service hoặc sandbox.
-4. Định nghĩa host API facade và lifecycle parse/validate/execute.
-5. Thiết kế program storage, immutable revisions và language version.
-6. Xây dựng execution context chứa principal, tenant, input và deadline.
-7. Chuyển dữ liệu qua typed DTO hoặc schema rõ ràng.
-8. Đăng ký host functions theo allowlist và capability.
-9. Thiết lập error mapping, diagnostics và cancellation.
-10. Đặt resource limits và isolation phù hợp threat model.
-11. Xác định transaction boundary và cách xử lý side effects.
-12. Thiết kế concurrency, worker pool và cache.
-13. Tích hợp editor, preview và dry run nếu sản phẩm cần.
-14. Bổ sung logging, tracing, audit và metrics.
-15. Kiểm thử security, tenant isolation, concurrency và recovery.
-16. Quản lý version, migration, rollout và rollback.
-17. Theo dõi hiệu năng và cập nhật host API theo compatibility policy.
+1. Identify the business problem and the logic suitable for representation in a DSL.
+2. Identify program authors and their level of trust.
+3. Choose an integration model: library, process worker, service, or sandbox.
+4. Define the host API facade and the parse/validate/execute lifecycle.
+5. Design program storage, immutable revisions, and language versioning.
+6. Build an execution context containing principal, tenant, input, and deadline.
+7. Transfer data through typed DTOs or explicit schemas.
+8. Register host functions via allowlists and capabilities.
+9. Establish error mapping, diagnostics, and cancellation.
+10. Set resource limits and isolation appropriate to the threat model.
+11. Define transaction boundaries and how side effects are handled.
+12. Design concurrency, worker pools, and caching.
+13. Integrate an editor, preview, and dry run if needed by the product.
+14. Add logging, tracing, auditing, and metrics.
+15. Test security, tenant isolation, concurrency, and recovery.
+16. Manage versions, migrations, rollouts, and rollbacks.
+17. Monitor performance and update the host API according to a compatibility policy.
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-Check Questions
 
-1. Nhúng DSL vào ứng dụng là gì và giải quyết vấn đề nào?
-2. Host application và DSL runtime có trách nhiệm khác nhau như thế nào?
-3. So sánh in-process library, process worker, runtime service và sandbox module.
-4. Vì sao host nên cung cấp facade thay vì để mọi module gọi interpreter trực tiếp?
-5. Parse, validate và execute nên được tách như thế nào?
-6. Program definition, immutable revision và execution instance khác nhau ra sao?
-7. Execution context nên chứa thông tin gì và vì sao cần immutable?
-8. Typed DTO và serialization boundary giúp tránh rủi ro nào?
-9. Host function registry cần mô tả những metadata gì?
-10. Capability-based integration giới hạn quyền truy cập ra sao?
-11. Làm thế nào để phân biệt lỗi parse, semantic, runtime và host function?
-12. Timeout, cancellation và resource limits bảo vệ host như thế nào?
-13. Vì sao in-process interpreter không tự động là sandbox?
-14. Multi-tenancy cần được kiểm soát ở program, input, capability, cache và output ra sao?
-15. Làm thế nào để tránh mutable state leakage giữa các execution đồng thời?
-16. Vì sao nên tách decision result khỏi side effect?
-17. API đồng bộ và bất đồng bộ phù hợp với loại workload nào?
-18. Cần ghi metadata nào để quan sát và tái hiện một execution?
-19. Khi schema hoặc runtime version thay đổi, cần migration và compatibility checks nào?
-20. Hãy thiết kế kiến trúc nhúng một DSL tính giá vào ứng dụng thương mại điện tử, nêu API host, context, capability, error handling và giới hạn thực thi.
+1. What is embedding a DSL in an application, and what problem does it solve?
+2. How do the responsibilities of a host application and a DSL runtime differ?
+3. Compare in-process libraries, process workers, runtime services, and sandbox modules.
+4. Why should a host provide a facade instead of letting every module call the interpreter directly?
+5. How should parse, validate, and execute be separated?
+6. How do a program definition, an immutable revision, and an execution instance differ?
+7. What information should an execution context contain, and why should it be immutable?
+8. What risks do typed DTOs and serialization boundaries help prevent?
+9. What metadata should a host function registry describe?
+10. How does capability-based integration restrict access permissions?
+11. How do you distinguish parse errors, semantic errors, runtime errors, and host function errors?
+12. How do timeouts, cancellation, and resource limits protect the host?
+13. Why is an in-process interpreter not automatically a sandbox?
+14. How must multi-tenancy be controlled across programs, inputs, capabilities, caches, and outputs?
+15. How do you prevent mutable state leakage between concurrent executions?
+16. Why should decision results be separated from side effects?
+17. Which types of workloads are synchronous and asynchronous APIs suited for?
+18. What metadata must be recorded to observe and reproduce an execution?
+19. When schema or runtime versions change, what migrations and compatibility checks are needed?
+20. Design an architecture for embedding a pricing DSL into an e-commerce application, specifying the host API, context, capabilities, error handling, and execution limits.
 
-Nhúng DSL đưa khả năng mô tả quy tắc và hành vi theo miền vào bên trong một ứng dụng mà vẫn giữ host kiểm soát dữ liệu, quyền và vòng đời. Khi ranh giới API rõ ràng, context được giới hạn, execution có thể hủy và mọi capability được kiểm tra, DSL trở thành một phần mở rộng có quản trị của sản phẩm thay vì một đường thực thi không kiểm soát.
-
+Embedding a DSL brings domain-specific rule and behavior expression inside an application while keeping data, permissions, and lifecycle under the host's control. When API boundaries are clear, contexts are constrained, executions are cancellable, and every capability is checked, the DSL becomes a governed extension of the product rather than an uncontrolled execution path.

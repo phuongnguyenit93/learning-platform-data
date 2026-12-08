@@ -1,94 +1,94 @@
-# Batch partial success — Thành công từng phần trong thao tác hàng loạt
+# Batch partial success
 
-## 1. Thành công từng phần là một hợp đồng, không phải một vòng lặp bắt lỗi
+## 1. Partial success is a contract, not an error-catching loop
 
-Một batch có thể chứa nhiều yêu cầu nghiệp vụ: duyệt hồ sơ, nhận lệnh chi, hoàn tiền hoặc cập nhật đơn hàng. Không phải mọi phần tử đều có cùng quyền truy cập, trạng thái hoặc mức hợp lệ.
+A batch can contain multiple business requests: file approvals, payout instructions, refunds, or order updates. Not every element has the same access permissions, state, or validity level.
 
-Ví dụ người dùng gửi ba yêu cầu thực thi thanh toán:
+For example, a user submits three payment execution requests:
 
-- Phần tử A đủ điều kiện và được nhận.
-- Phần tử B không thuộc phạm vi được phép xử lý.
-- Phần tử C đủ điều kiện và được nhận.
+- Element A is eligible and accepted.
+- Element B is outside the permitted processing scope.
+- Element C is eligible and accepted.
 
-Nếu API hỗ trợ **batch partial success**, A và C có thể tồn tại bền vững dù B bị từ chối. Hệ thống phải diễn đạt rõ điều đó và giúp client retry an toàn.
+If the API supports **batch partial success**, A and C can persist durably even if B is rejected. The system must express this clearly and help the client retry safely.
 
-Một triển khai chỉ `for` từng phần tử, `catch Exception` rồi trả `successCount` dễ gây các lỗi bảo mật logic:
+An implementation that merely loops with `for` over each element, runs `catch Exception`, and returns `successCount` easily causes business logic security flaws:
 
-- Báo một phần thành công nhưng transaction cuối cùng rollback toàn bộ.
-- Một phần tử bị trả lỗi trong khi đã tạo command hoặc hiệu ứng bên ngoài.
-- Retry batch làm thực hiện lại A và C.
-- Kiểm tra quyền phần tử đầu rồi dùng cho toàn danh sách.
-- Hai phần tử cùng vượt kiểm tra hạn mức còn lại và nhận tổng số tiền quá giới hạn.
-- Gộp timeout, thiếu quyền và chưa xử lý thành cùng một trạng thái thất bại.
+- Reporting partial success while the transaction ultimately rolls back everything.
+- Returning an error for an element after it has already created a command or external side effect.
+- Retrying the batch re-executes A and C.
+- Checking permissions on the first element and applying that decision to the entire list.
+- Two elements both passing the remaining-quota check and accepting a total amount beyond the limit.
+- Collapsing timeouts, missing permissions, and unprocessed items into the same failure status.
 
-Bài học dùng batch nhận yêu cầu thực thi lệnh chi để thiết kế ngữ nghĩa, transaction, idempotency và kiểm thử những tình huống đó.
+This lesson uses a payment-execution request batch to design the semantics, transactions, idempotency, and testing for those scenarios.
 
-## 2. Chọn đơn vị nguyên tử trước khi xử lý
+## 2. Choose the atomic unit before processing
 
-| Mô hình | Đơn vị được nhận hoặc rollback | Hệ quả |
+| Model | Unit accepted or rolled back | Consequence |
 | --- | --- | --- |
-| Toàn bộ hoặc không nhận | Cả batch trong phạm vi nguyên tử đã cam kết | Một lỗi làm phần được bảo vệ của cả batch không được nhận |
-| Thành công từng phần | Mỗi item hoặc nhóm item được định nghĩa | Item đã commit không tự bị hủy vì item khác lỗi |
-| Xử lý bất đồng bộ | Command hoặc item có vòng đời bền vững | Nhận batch không đồng nghĩa từng item đã thành công |
-| Quy trình nhiều dịch vụ có bù | Từng bước có giao thức và nghĩa vụ riêng | Compensation không phải rollback cục bộ toàn batch |
+| All or nothing | Entire batch within the promised atomic scope | One error causes the protected portion of the whole batch not to be accepted |
+| Partial success | Each item or defined item group | Committed items are not automatically undone when another item fails |
+| Asynchronous processing | Command or item with a durable lifecycle | Accepting the batch does not mean each item has succeeded |
+| Multi-service workflow with compensation | Individual steps with distinct protocols and obligations | Compensation is not a local rollback of the whole batch |
 
-Ví dụ của bài chọn mỗi item là một lần nhận command nguyên tử trong cơ sở dữ liệu cục bộ. Một item thành công nghĩa là command thực thi của nó đã được nhận, chưa có nghĩa tiền đã chuyển.
+This lesson's example chooses each item as one atomic command acceptance in the local database. An item succeeding means its execution command has been accepted, not that the money has been transferred.
 
-Không tự chuyển từ chế độ nguyên tử sang từng phần khi gặp lỗi. Nếu client kỳ vọng cả tập cùng được nhận, một fallback âm thầm tiếp tục từng item làm thay đổi ý nghĩa nghiệp vụ.
+Do not automatically switch from atomic mode to partial mode upon encountering an error. If the client expects the whole set to be accepted together, silently falling back to per-item continuation changes the business meaning.
 
-### 2.1. Có trường hợp không nên dùng partial success
+### 2.1. Cases where partial success should not be used
 
-Nếu các phần tử chỉ hợp lệ khi cùng tồn tại, cần đánh giá theo đơn vị lớn hơn. Ví dụ hai bước của một nghĩa vụ cân bằng không nên được chia thành hai giao dịch độc lập chỉ để tăng số phần tử báo thành công.
+If elements are only valid when they exist together, they must be evaluated as a larger unit. For example, two legs of a balanced accounting entry should not be split into two independent transactions just to increase the count of reported successes.
 
-Partial success phù hợp khi nghiệp vụ chấp nhận kết quả không đồng đều và có cách theo dõi, phục hồi từng ý định. Tốc độ hoặc sự thuận tiện của code không tự quyết định được điều này.
+Partial success is appropriate when the business accepts uneven outcomes and has ways to track and recover each intent. Code speed or convenience cannot decide this on its own.
 
-## 3. Phân biệt nhận batch, nhận item và hoàn tất hiệu ứng
+## 3. Distinguish batch acceptance, item acceptance, and effect completion
 
-Trong ví dụ có ba lớp kết quả:
+In the example, there are three result layers:
 
 ```text
-Batch được đăng ký
-  → từng item được nhận hoặc từ chối
-    → execution command tiếp tục thực thi và đối soát
+Batch is registered
+  → each item is accepted or rejected
+    → execution command continues execution and reconciliation
 ```
 
-Các phát biểu cần giữ riêng:
+Keep these statements separate:
 
-| Phát biểu | Điều đã biết |
+| Statement | What is known |
 | --- | --- |
-| Đã nhận batch | Manifest hoặc công việc điều phối được lưu theo hợp đồng |
-| Item được chấp nhận | Command của item đã commit đủ điều kiện nhận |
-| Payment đã thành công | Có bằng chứng hiệu ứng thanh toán hoàn tất |
-| Batch xử lý item đã hoàn tất | Các item đều có kết quả ổn định theo hợp đồng điều phối |
+| Batch accepted | The manifest or orchestration job is persisted per contract |
+| Item accepted | The item's command committed having met acceptance conditions |
+| Payment succeeded | There is evidence that the payment effect completed |
+| Batch item processing completed | All items have stable outcomes per the orchestration contract |
 
-Nếu item là action yêu cầu thực thi, kết quả nên mang nghĩa `ACCEPTED`, không gọi là `PAID` chỉ vì đã ghi outbox.
+If an item is an action requesting execution, the outcome should mean `ACCEPTED`, not `PAID` merely because an outbox entry was written.
 
-### 3.1. Trạng thái item
+### 3.1. Item states
 
-Một mô hình có thể dùng:
+One possible model:
 
-| Trạng thái hoặc outcome | Ý nghĩa |
+| State or outcome | Meaning |
 | --- | --- |
-| `PENDING` | Chưa có lần nhận xử lý hoàn tất |
-| `PROCESSING` | Đang được worker hoặc tiến trình điều phối xử lý theo giao thức |
-| `ACCEPTED` | Command được nhận bền vững, có operation reference |
-| `REJECTED` | Có kết luận từ chối item và chưa nhận hiệu ứng tương ứng theo hợp đồng |
-| `UNKNOWN` | Chưa đủ bằng chứng về kết quả, cần đọc lại hoặc đối soát |
-| `SKIPPED` | Không xử lý theo một quyết định dừng hoặc hủy được định nghĩa rõ |
+| `PENDING` | No completed processing acceptance yet |
+| `PROCESSING` | Currently being handled by a worker or orchestrator per protocol |
+| `ACCEPTED` | Command durably accepted with an operation reference |
+| `REJECTED` | Concluded item rejection with no corresponding effect accepted per contract |
+| `UNKNOWN` | Insufficient evidence about outcome; requires re-read or reconciliation |
+| `SKIPPED` | Not processed due to a clearly defined stop or cancellation decision |
 
-Không phải hệ thống nào cũng cần lưu tất cả trạng thái trung gian. Điều bắt buộc là không gộp chúng thành một cờ thất bại khiến client chọn sai cách retry.
+Not every system needs to store all intermediate states. What is mandatory is not collapsing them into a single failure flag that leads the client to choose the wrong retry strategy.
 
-Nếu không kết nối được cơ sở dữ liệu để xác nhận commit, hệ thống có thể chỉ trả được quan sát `UNKNOWN` mà chưa lưu được nó. Không ghi đè một kết quả `ACCEPTED` đã có bằng một kết luận từ chối mới.
+If the database cannot be reached to confirm commit, the system may only be able to return an `UNKNOWN` observation without persisting it. Never overwrite an existing `ACCEPTED` outcome with a new rejection conclusion.
 
-### 3.2. Trạng thái batch
+### 3.2. Batch states
 
-Có thể có `REGISTERED`, `RUNNING`, `COMPLETED` và `NEEDS_RECONCILIATION`. Trong ví dụ, batch chỉ hoàn tất bước xử lý item khi mọi phần tử có kết quả ổn định như ACCEPTED, REJECTED hoặc SKIPPED theo hợp đồng.
+These can include `REGISTERED`, `RUNNING`, `COMPLETED`, and `NEEDS_RECONCILIATION`. In the example, a batch only completes the item-processing step when every element has a stable outcome such as ACCEPTED, REJECTED, or SKIPPED per contract.
 
-`COMPLETED` không có nghĩa mọi item được nhận, và không có nghĩa mọi payment đã trả xong. Nếu còn item chưa rõ kết quả, summary và trạng thái phải thể hiện nghĩa vụ đó.
+`COMPLETED` does not mean every item was accepted, nor does it mean every payment has been settled. If items remain with indeterminate outcomes, the summary and state must express that obligation.
 
-## 4. Request cần định danh cả batch và từng ý định
+## 4. Requests must identify both the batch and each intent
 
-Ví dụ:
+Example:
 
 ```http
 POST /payment-execution-batches
@@ -117,128 +117,128 @@ Content-Type: application/json
 }
 ```
 
-| Định danh | Vai trò |
+| Identifier | Role |
 | --- | --- |
-| Batch idempotency key | Nhận diện lần đăng ký cùng manifest |
-| `batchId` do server cấp | Tra cứu tiến độ và kết quả của batch đã đăng ký |
-| `clientItemId` | Đối chiếu dòng trong manifest và giao diện |
-| `itemIntentKey` | Nhận diện cùng ý định item qua retry, kể cả khi được gửi trong một batch khác theo hợp đồng |
-| Operation hoặc execution ID | Theo dõi command nghiệp vụ đã được nhận |
+| Batch idempotency key | Identifies registration attempts for the same manifest |
+| Server-issued `batchId` | Looks up progress and results of a registered batch |
+| `clientItemId` | Correlates rows in the manifest and UI |
+| `itemIntentKey` | Identifies the same item intent across retries, even when sent in a different batch per contract |
+| Operation or execution ID | Tracks the accepted business command |
 
-`clientItemId` không tự là quyền truy cập hoặc khóa chống mọi hiệu ứng trùng. Vị trí mảng cũng không phải định danh bền vững khi người dùng sắp xếp lại danh sách.
+`clientItemId` is not itself an access permission or a key preventing all duplicate effects. Array index is also not a durable identifier when the user reorders the list.
 
-### 4.1. Không nhận quyền hoặc kết quả tính toán từ payload batch
+### 4.1. Do not accept permissions or computed results from the batch payload
 
-Tenant, actor thực tế, trạng thái phê duyệt và số tiền có thẩm quyền phải lấy từ những nguồn phù hợp. Một cờ `allApproved`, `skipItemAuthorization` hoặc tổng tiền client gửi không được thay kiểm tra từng đối tượng.
+Tenant, effective actor, approval state, and authoritative amount must come from appropriate sources. An `allApproved` flag, `skipItemAuthorization`, or client-sent total amount cannot replace per-object verification.
 
-## 5. Kiểm tra ở cấp envelope và cấp item
+## 5. Validate at both the envelope level and the item level
 
-### 5.1. Envelope không hợp lệ thì chưa bắt đầu nhận các item
+### 5.1. If the envelope is invalid, do not begin accepting items
 
-Các lỗi có thể kiểm tra trước gồm:
+Checks that can run upfront include:
 
-- Mode không được hỗ trợ.
-- Schema hoặc kiểu dữ liệu nền không đọc được.
-- Số item vượt giới hạn được công bố.
-- `clientItemId` trùng trong cùng manifest.
-- `itemIntentKey` trùng trái hợp đồng trong cùng manifest.
-- Danh sách lặp cùng target và action mà policy của batch không cho phép.
+- Unsupported mode.
+- Unreadable schema or base data types.
+- Item count exceeding the published limit.
+- Duplicate `clientItemId` within the same manifest.
+- Duplicate `itemIntentKey` violating the contract within the same manifest.
+- List repeating the same target and action where batch policy forbids it.
 
-Ví dụ có thể từ chối toàn bộ envelope nếu nó không đủ rõ để định danh hoặc xử lý. Cần làm điều đó trước khi bắt đầu nhận item, thay vì xử lý vài dòng rồi mới phát hiện cấu trúc manifest mâu thuẫn.
+For example, the entire envelope can be rejected if it is not clear enough to identify or process. Do this before starting to accept items, rather than processing several rows before discovering a contradictory manifest structure.
 
-Kiểm tra ID trùng trong payload không cần tiết lộ đối tượng có tồn tại. Các kiểm tra phụ thuộc đối tượng và quyền đọc phải được thực hiện trong phạm vi được phép.
+Checking for duplicate IDs inside the payload must not reveal whether objects exist. Object-dependent checks and read permissions must be enforced within the permitted scope.
 
-### 5.2. Item không hợp lệ có kết quả riêng
+### 5.2. Invalid items receive individual outcomes
 
-Những vấn đề như sai scope, version cũ, thiếu approval hoặc trạng thái đã thay đổi được đánh giá tại gate của item theo policy.
+Issues such as wrong scope, stale version, missing approval, or changed state are evaluated at the item's gate according to policy.
 
-Chấp nhận đăng ký batch không chứng minh mọi item đã được cấp quyền. Nếu API nhận xử lý bất đồng bộ, điều này cần được thể hiện rõ trong response và tài liệu.
+Accepting batch registration does not prove every item is authorized. If the API accepts asynchronous processing, this must be clearly communicated in the response and documentation.
 
-### 5.3. Freeze manifest đã đăng ký
+### 5.3. Freeze the registered manifest
 
-Sau khi nhận batch, lưu biểu diễn canonical hoặc digest và dữ liệu bất biến cần xử lý. Không để client thay item list của một `batchId` đang chạy mà vẫn dùng cùng một biên nhận.
+After accepting the batch, store a canonical representation or digest along with the immutable data to be processed. Do not let the client alter the item list of a running `batchId` while reusing the same receipt.
 
-Fingerprint batch cần bao gồm mode, các item và ngữ nghĩa thứ tự nếu thứ tự có ý nghĩa. Không tự sort trước khi hash nếu policy cam kết xử lý theo thứ tự người dùng gửi.
+The batch fingerprint must include the mode, items, and ordering semantics if order is meaningful. Do not automatically sort before hashing if the policy commits to processing in the user-submitted order.
 
-## 6. Phân quyền phải áp dụng cho từng item
+## 6. Authorization must be applied to every item
 
-Một quyền `BATCH_EXECUTION_REQUEST` chỉ cho phép sử dụng cơ chế hàng loạt, không tự cấp quyền trên mọi payment request trong danh sách.
+A `BATCH_EXECUTION_REQUEST` permission only allows using the batch mechanism; it does not automatically grant permission over every payment request in the list.
 
-Với mỗi item cần kiểm tra:
-
-```text
-đúng_tenant
-AND đúng_đối_tượng_và_quan_hệ
-AND có_quyền_action
-AND thỏa_phân_tách_nhiệm_vụ
-AND đúng_version_và_vòng_duyệt
-AND đủ_bằng_chứng_tại_gate
-AND đủ_hạn_mức_hoặc_tài_nguyên_cần_thiết
-```
-
-Một batch có thể chứa ID khác tenant ở dòng cuối. Không chỉ kiểm tra phần tử đầu hoặc query một tập object rồi bỏ qua những ID không trả về mà vẫn báo toàn bộ thành công.
-
-### 6.1. Quyền có thể thay đổi trong khi batch chạy
-
-Ví dụ chọn hợp đồng đánh giá quyền hiện tại tại gate từng item. Nếu quyền bị thu hồi giữa chừng, các item đã được nhận vẫn là công việc có lịch sử riêng; những item mới cần bị xử lý theo quyền hiện tại và chính sách dừng hoặc từ chối tương ứng.
-
-Một hệ thống có thể dùng permit cấp cho cả manifest, nhưng permit phải ràng buộc phạm vi, nội dung, thời hạn và cơ chế thu hồi rõ ràng. Một lần kiểm tra role đầu vòng lặp không tự tạo ra bảo đảm đó.
-
-### 6.2. Quyền đọc kết quả là một quyết định khác
-
-Biết batch ID hoặc item key không thay thế quyền đọc. Summary, chi tiết và file export đều cần tuân chính sách truy cập hiện tại.
-
-Nếu một item đã ACCEPTED nhưng caller không còn được đọc chi tiết, hệ thống có thể che phần trả về theo policy; không được sửa kết quả nghiệp vụ đã lưu thành REJECTED rồi ngụ ý command chưa từng được nhận.
-
-## 7. Thiết kế transaction cho partial success
-
-Một kiến trúc dễ giải thích là:
+For each item, verify:
 
 ```text
-Transaction đăng ký batch:
-  lưu manifest và các item ban đầu
+correct_tenant
+AND valid_object_and_relationship
+AND has_action_permission
+AND satisfies_separation_of_duties
+AND correct_version_and_approval_round
+AND sufficient_evidence_at_gate
+AND sufficient_quota_or_required_resources
+```
+
+A batch may contain a cross-tenant ID on the last line. Do not check only the first element or query a set of objects and silently skip unreturned IDs while still reporting overall success.
+
+### 6.1. Permissions can change while the batch is running
+
+The example chooses the contract of evaluating current permissions at each item's gate. If permission is revoked mid-batch, already-accepted items remain work with their own history; new items must be handled according to current permissions and the corresponding stop or rejection policy.
+
+A system may use a permit issued for the entire manifest, but the permit must explicitly bind scope, content, expiration, and revocation mechanism. A single role check at the start of the loop does not automatically create that guarantee.
+
+### 6.2. Permission to read results is a separate decision
+
+Knowing a batch ID or item key does not replace read authorization. Summaries, details, and export files must all obey current access policy.
+
+If an item was `ACCEPTED` but the caller can no longer read its details, the system can redact the returned portion per policy; never alter the stored business outcome to `REJECTED` and imply the command was never accepted.
+
+## 7. Transaction design for partial success
+
+An easy-to-explain architecture is:
+
+```text
+Batch registration transaction:
+  save manifest and initial items
 COMMIT
 
-Transaction item A:
-  kiểm tra quyền và điều kiện
-  nhận command A + kết quả item A + audit + outbox
+Item A transaction:
+  check permissions and preconditions
+  accept command A + item A outcome + audit + outbox
 COMMIT
 
-Transaction item B:
-  kiểm tra và phát hiện không đủ điều kiện
-ROLLBACK phần nhận hiệu ứng của B
+Item B transaction:
+  check and detect ineligibility
+ROLLBACK B's effect acceptance
 
-Transaction ghi kết luận B nếu vẫn chưa được xử lý:
-  lưu REJECTED và lỗi an toàn
+Transaction to record B's conclusion if still unresolved:
+  save REJECTED and safe error
 COMMIT
 ```
 
-Nếu A đã commit, lỗi B không tự rollback A. Đây là ngữ nghĩa được chọn, không phải một tình trạng lỗi cần che đi bằng một response chung.
+If A has committed, B's failure does not automatically roll back A. This is the chosen semantics, not an error condition to hide behind a generic response.
 
-### 7.1. Vì sao bắt lỗi trong một transaction lớn dễ sai?
+### 7.1. Why is catching exceptions inside one large transaction error-prone?
 
-Nếu mọi item cùng tham gia một transaction vật lý, việc một scope đánh dấu rollback-only có thể khiến commit ngoài cùng thất bại dù code đã bắt lỗi và cộng số thành công. Trong Spring, đây là tình huống có thể dẫn đến `UnexpectedRollbackException` với propagation cùng tham gia transaction. [Spring: Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html)
+If all items participate in one physical transaction, one scope marking the transaction rollback-only can cause the outer commit to fail even though the code caught the error and incremented the success counter. In Spring, this scenario can lead to `UnexpectedRollbackException` when propagations share a transaction. [Spring: Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html)
 
-Mặt khác, nếu bắt một domain exception mà không làm rollback phần dữ liệu đã ghi, code có thể commit nửa item rồi trả REJECTED. Cả hai đều sai với hợp đồng nguyên tử từng item.
+On the other hand, catching a domain exception without rolling back already-written data can cause code to commit half an item and still return REJECTED. Both violate the per-item atomic contract.
 
-### 7.2. Transaction mới phải thực sự độc lập
+### 7.2. New transactions must be genuinely independent
 
-Trong mô hình minh họa, mỗi item chạy bằng một bean riêng với `REQUIRES_NEW`; các nghiệp vụ con phải tham gia transaction item, không tự commit một phần độc lập. [Spring: PROPAGATION_REQUIRES_NEW](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html#tx-propagation-requires-new)
+In the illustrative model, each item runs via a separate bean with `REQUIRES_NEW`; sub-operations must join the item transaction rather than independently committing partially. [Spring: PROPAGATION_REQUIRES_NEW](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html#tx-propagation-requires-new)
 
-Nếu dùng savepoint hoặc nested transaction, cần nhớ những item chưa trở thành các commit độc lập trước commit transaction ngoài cùng. Đừng mô tả kết quả tạm thời như đã bền vững theo mô hình từng item của bài.
+If using savepoints or nested transactions, remember that items do not become independent commits before the outer transaction commits. Never describe provisional results as durable under this lesson's per-item model.
 
-## 8. Ví dụ Java: điều phối ngoài transaction của item
+## 8. Java example: orchestrating outside the item transaction
 
-### 8.1. Giả định
+### 8.1. Assumptions
 
-Các đoạn mã sau là thiết kế minh họa, không phải một ứng dụng batch hoàn chỉnh:
+The following snippets are an illustrative design, not a complete batch application:
 
-- Batch đã được đăng ký và manifest đã commit.
-- Orchestrator không giữ một transaction bao ngoài toàn batch.
-- Actor được lấy từ ngữ cảnh hoặc bằng chứng khởi tạo được bảo vệ, không từ một field tùy ý trong item.
-- Command, kết quả item, reservation cục bộ, audit và outbox của lần nhận dùng chung cơ sở dữ liệu cùng transaction manager.
-- Không gọi nhà cung cấp chuyển tiền trong transaction item.
-- Action engine giữ đầy đủ quyền và bất biến như endpoint đơn.
+- The batch is already registered and the manifest is committed.
+- The orchestrator holds no outer transaction spanning the whole batch.
+- The actor comes from a protected context or initiation evidence, not an arbitrary field in an item.
+- Command, item outcome, local reservation, audit, and acceptance outbox share the same database and transaction manager.
+- Money-transfer providers are not called inside the item transaction.
+- The action engine enforces the full permissions and invariants of the single-item endpoint.
 
 ### 8.2. Orchestrator
 
@@ -252,8 +252,8 @@ public class PartialBatchOrchestrator {
     private final BatchProgressService progress;
     private final BatchResultReader results;
 
-    // Constructor injection được lược bỏ.
-    // Method này không giữ transaction bao ngoài toàn batch.
+    // Constructor injection omitted.
+    // This method does not hold an outer batch-wide transaction.
     public BatchResult process(VerifiedActor actor, UUID batchId) {
         BatchManifest manifest = manifests.loadAuthorizedImmutable(
                 actor, batchId);
@@ -262,11 +262,11 @@ public class PartialBatchOrchestrator {
             try {
                 executor.acceptOne(actor, item);
             } catch (DefinitiveItemRejection ex) {
-                // Lời gọi bean transactional đã kết thúc trước khi vào đây.
+                // The transactional bean call has already ended before entering here.
                 rejectionRecorder.recordUnlessAlreadyResolved(
                         actor, item, ex.safeError());
             } catch (Exception ex) {
-                // Không tự coi lỗi hạ tầng là item chắc chắn chưa được nhận.
+                // Do not assume infrastructure errors mean the item was definitely not accepted.
                 outcomeObserver.resolveOrMarkUnknown(actor, item, ex);
                 if (outcomeObserver.mustStopProcessing()) {
                     break;
@@ -280,13 +280,13 @@ public class PartialBatchOrchestrator {
 }
 ```
 
-Các dependency `final` cần constructor thực tế. Những helper về lỗi, dừng và quyền phải có hợp đồng cụ thể; không để `catch Exception` biến mọi sự cố thành một REJECTED rồi tiếp tục vô hạn.
+The `final` dependencies require a real constructor. Helpers for errors, halting, and authorization must have concrete contracts; never let `catch Exception` turn every incident into `REJECTED` and loop endlessly.
 
-Nếu nguồn dữ liệu đang lỗi hàng loạt, có thể cần dừng điều phối và giữ các item chưa chạy là PENDING. Không có bằng chứng đánh giá item thì không được bịa một lỗi validation cho item đó.
+If data sources are failing en masse, orchestration may need to stop and keep unrun items as `PENDING`. Without evidence evaluating an item, never fabricate a validation error for it.
 
-`DefinitiveItemRejection` chỉ nên dùng khi có cơ sở rằng lần nhận tương ứng chưa commit và không có hiệu ứng ngoài transaction chưa được giải quyết. Nếu rollback hoặc commit không xác định, phải đi vào quan sát hoặc đối soát.
+`DefinitiveItemRejection` should only be used when there is certainty that the corresponding acceptance did not commit and no unresolved out-of-transaction side effects exist. If rollback or commit is indeterminate, it must go to observation or reconciliation.
 
-### 8.3. Executor của một item
+### 8.3. Single-item executor
 
 ```java
 @Service
@@ -296,7 +296,7 @@ public class BatchItemExecutor {
     private final PaymentExecutionEngine executionEngine;
     private final BatchAuditRepository audits;
 
-    // Constructor injection được lược bỏ.
+    // Constructor injection omitted.
 
     @Transactional(
             propagation = Propagation.REQUIRES_NEW,
@@ -316,9 +316,9 @@ public class BatchItemExecutor {
         }
         item.requireProcessable();
 
-        // Phải tham gia chính transaction item này.
-        // Bên trong có authorization, version, approval, quota,
-        // idempotency và ràng buộc nghĩa vụ nghiệp vụ của action đơn.
+        // Must participate in this exact item transaction.
+        // Internally includes authorization, version, approval, quota,
+        // idempotency, and business obligation constraints of the single action.
         AcceptedExecution execution =
                 executionEngine.acceptInCurrentTransaction(
                         actor,
@@ -332,110 +332,110 @@ public class BatchItemExecutor {
 }
 ```
 
-`internalReceipt()` là kết quả nội bộ cho điều phối. Trước khi trả qua API, reader vẫn phải áp dụng quyền công bố hiện tại; không coi việc có outcome ổn định là quyền đọc mọi dữ liệu liên quan.
+`internalReceipt()` is an internal result for orchestration. Before returning over the API, the reader must still apply current disclosure permissions; do not treat having a stable outcome as permission to read all related data.
 
-Action engine cần cùng transaction và transaction manager. Có thể dùng một hợp đồng yêu cầu transaction hiện hữu ở lớp đó để phát hiện gọi sai. Nếu nó tự commit command bằng transaction khác rồi việc ghi item lỗi, bảo đảm nguyên tử giữa command và outcome item của ví dụ không còn đúng.
+The action engine needs the same transaction and transaction manager. A contract requiring an existing transaction at that layer can be used to detect misconfiguration. If it commits the command in a different transaction and then the item write fails, the example's atomicity guarantee between command and item outcome no longer holds.
 
-### 8.4. Bean riêng và ranh giới proxy
+### 8.4. Separate bean and proxy boundaries
 
-Với Spring proxy thông thường, lời gọi nội bộ trong cùng instance không tự kích hoạt transaction của method được gọi. Cần để lời gọi đi qua bean được quản lý như thiết kế minh họa hoặc dùng cơ chế transaction tường minh phù hợp. [Spring: Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html)
+With standard Spring proxies, an internal call within the same instance does not trigger the called method's transaction. Ensure calls go through a managed bean as in the illustrative design or use an appropriate explicit transaction mechanism. [Spring: Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html)
 
-Không chỉ thêm `REQUIRES_NEW` vào một private helper rồi giả định mỗi vòng lặp đã commit riêng.
+Do not merely add `REQUIRES_NEW` to a private helper and assume each loop iteration commits separately.
 
-## 9. Ghi kết quả từ chối không được ghi đè thành công cạnh tranh
+## 9. Recording rejections must not overwrite concurrent successes
 
-Sau khi transaction item B rollback, một transaction riêng có thể ghi REJECTED để batch reader thấy kết quả bền vững. Nhưng giữa hai bước, một worker khác có thể đã nhận lại cùng item.
+After item B's transaction rolls back, a separate transaction may record `REJECTED` so the batch reader sees a durable outcome. However, between those two steps, another worker may have already re-processed the same item.
 
-Một lịch nguy hiểm:
+A dangerous schedule:
 
 ```text
-T1 gặp lỗi domain, rollback item.
-T2 xử lý lại item và commit ACCEPTED.
-T1 mở transaction ghi lỗi, ghi đè item thành REJECTED.
+T1 hits a domain error, rolls back the item.
+T2 re-processes the item and commits ACCEPTED.
+T1 opens a transaction to record the error, overwriting the item as REJECTED.
 ```
 
-Recorder cần khóa hoặc cập nhật có điều kiện, đọc outcome hiện tại và không ghi đè một kết quả đã được giải quyết. Nếu đã ACCEPTED, giữ operation reference tương ứng.
+The recorder must lock or conditionally update, read the current outcome, and never overwrite an already-resolved result. If already `ACCEPTED`, preserve the corresponding operation reference.
 
-Với lỗi quanh commit, observer phải đọc lại item và ledger command bằng định danh ổn định. Nếu chưa xác nhận được, giữ nghĩa vụ đối soát hoặc trả UNKNOWN; không tạo một command mới để thử xem có thành công không.
+For errors around commit, the observer must re-read the item and command ledger using stable identifiers. If unconfirmed, keep the reconciliation obligation or return `UNKNOWN`; do not create a new command to probe whether it succeeded.
 
-### 9.1. Không suy từ exception thành kết quả vật lý
+### 9.1. Do not infer physical outcomes from exceptions
 
-Một lỗi kết nối có thể xảy ra trước commit, sau commit hoặc khi client chưa nhận được kết quả. Chỉ lớp có đủ bằng chứng mới được kết luận chưa nhận.
+A connection error can occur before commit, after commit, or when the client simply missed the response. Only a layer with sufficient evidence may conclude non-acceptance.
 
-Không bắt mọi exception rồi lưu `REJECTED: INVALID_INPUT`. Làm vậy vừa sai sự thật vừa khiến người dùng sửa payload và tạo ý định mới khi command cũ có thể đã tồn tại.
+Do not catch every exception and save `REJECTED: INVALID_INPUT`. Doing so is both untruthful and pushes users to tweak payloads and create new intents when the old command may already exist.
 
-### 9.2. Nếu observer cũng không ghi được
+### 9.2. If the observer also fails to write
 
-Khi cơ sở dữ liệu không sẵn sàng, không thể hứa đã lưu UNKNOWN hoặc REJECTED. Có thể cần phản hồi chưa xác định kèm batch ID, cơ chế retry hoặc vận hành đối soát.
+When the database is unavailable, you cannot promise that `UNKNOWN` or `REJECTED` was saved. An indeterminate response with the batch ID, retry mechanism, or operational reconciliation may be required.
 
-Dữ liệu ổn định phải được đọc lại khi hệ thống phục hồi. Một lỗi ghi trạng thái lỗi không được làm mất định danh batch hoặc item đã được nhận trước đó.
+Durable data must be re-read when the system recovers. A failure to write an error status must not lose previously accepted batch or item identifiers.
 
-## 10. Hai lớp idempotency và một lớp bất biến nghiệp vụ
+## 10. Two layers of idempotency and one layer of business invariants
 
-### 10.1. Idempotency batch
+### 10.1. Batch idempotency
 
-Một phạm vi có thể là:
+One possible scope:
 
 ```text
 UNIQUE(tenant_id, initiating_subject_id, batch_action, batch_key)
 ```
 
-Cùng key và cùng manifest trả lại batch đã đăng ký. Cùng key nhưng đổi mode, item, thứ tự có ý nghĩa hoặc dữ liệu quyết định ý định phải bị xử lý như xung đột theo hợp đồng.
+Same key and same manifest returns the already-registered batch. Same key with changed mode, items, meaningful order, or intent-determining data must be handled as a conflict per contract.
 
-### 10.2. Idempotency item
+### 10.2. Item idempotency
 
-Một phạm vi minh họa:
+An illustrative scope:
 
 ```text
 UNIQUE(tenant_id, initiating_subject_id, item_action, item_intent_key)
 ```
 
-Fingerprint item ràng buộc target, expected version, vòng duyệt và dữ liệu liên quan. Không có batch ID trong phạm vi này để cùng một intent có thể được nhận diện khi được retry ở batch khác.
+The item fingerprint binds target, expected version, approval round, and relevant data. Batch ID is excluded from this scope so the same intent can be recognized when retried in a different batch.
 
-Nếu chọn một phạm vi khác, cần nêu rõ. Chỉ dùng `batchId + rowIndex` có thể chống lặp trong một lần chạy nhưng không nhận ra cùng ý định khi client tạo batch mới hoặc sắp xếp lại mảng.
+If another scope is chosen, state it clearly. Using only `batchId + rowIndex` can prevent duplicates within one run but fails to recognize the same intent when the client creates a new batch or reorders the array.
 
-### 10.3. Bất biến theo nghĩa vụ
+### 10.3. Obligation-level invariants
 
-Người dùng có thể cố đổi cả batch key và item key. Vì vậy vẫn cần ràng buộc ở nghiệp vụ, chẳng hạn một payment intent chỉ có một lệnh thanh toán chính trong mô hình ví dụ.
+A user may try changing both the batch key and the item key. Business constraints are therefore still needed—for example, one payment intent has at most one primary payment command in the illustrative model.
 
-Idempotency theo actor không tự ngăn hai actor khác nhau nhận cùng nghĩa vụ nếu không có lớp ràng buộc này. Với thanh toán nhiều phần, mô hình phải bảo vệ số tiền còn được nhận xử lý thay vì áp dụng một điều kiện duy nhất không phù hợp.
+Actor-scoped idempotency alone does not stop two different actors from accepting the same obligation without this constraint layer. For partial payments, the model must protect the remaining acceptable amount rather than applying an inappropriate unique constraint.
 
-### 10.4. Replay không tạo thêm phần sử dụng
+### 10.4. Replays must not create additional consumption
 
-Một item trả lại execution ID cũ không được giữ chỗ quota lần nữa, tạo thêm outbox thanh toán hoặc tăng số command mới.
+An item returning an old execution ID must not reserve quota again, emit another payment outbox event, or increment new command counts.
 
-Summary có thể đếm một dòng có outcome ACCEPTED dù đó là kết quả replay. Nếu cần đo hiệu ứng mới, dùng một chỉ số được định nghĩa riêng; không suy số lệnh mới từ số dòng response thành công.
+A summary may count a row with outcome `ACCEPTED` even if it is a replay result. If you need to measure net-new effects, use a separately defined metric; do not infer new command counts from the number of successful response rows.
 
-## 11. Hạn mức dùng chung và thứ tự nhận item
+## 11. Shared quotas and item acceptance order
 
-Giả sử quota còn 100, hai item lần lượt cần 70 và 50. Cả hai có thể hợp lệ riêng lẻ nhưng không thể cùng giữ chỗ trong giới hạn đó.
+Suppose remaining quota is 100, and two items need 70 and 50 respectively. Both may be valid individually, but they cannot both reserve within that limit.
 
 ```text
-Nếu item 70 được nhận trước: còn 30, item 50 không đủ điều kiện.
-Nếu item 50 được nhận trước: còn 50, item 70 không đủ điều kiện.
+If the 70 item is accepted first: 30 remains, the 50 item is ineligible.
+If the 50 item is accepted first: 50 remains, the 70 item is ineligible.
 ```
 
-Partial success chấp nhận kết quả như vậy khi policy cho phép, nhưng phải xác định có cam kết thứ tự hoặc ưu tiên không. Chạy song song có thể làm phần được nhận khác với thứ tự mảng.
+Partial success accepts such outcomes when policy allows, but you must define whether order or priority is guaranteed. Parallel execution may cause the accepted subset to differ from array order.
 
-### 11.1. Không kiểm tra quota một lần rồi ghi nhiều lần
+### 11.1. Do not check quota once and write multiple times
 
-Phần sử dụng phải được giữ chỗ bằng transaction, khóa hoặc cập nhật có điều kiện phù hợp cho từng lần nhận. Mọi endpoint đơn và batch cùng dùng quota phải tuân thủ cùng bất biến.
+Usage must be reserved via an appropriate transaction, lock, or conditional update for each acceptance. Every single-item and batch endpoint sharing the quota must obey the same invariant.
 
-Nếu lấy tổng từ payload, bỏ qua những phần đang được nhận xử lý hoặc chỉ kiểm tra số đã hoàn tất, các batch cạnh tranh có thể cùng vượt qua.
+If totals are taken from the payload, in-flight acceptances are ignored, or only completed amounts are checked, concurrent batches can exceed the limit together.
 
-Số tiền cần từ nguồn có thẩm quyền và đúng tiền tệ. Không cộng các đồng tiền khác nhau thành một số tổng không có ngữ nghĩa, và phải kiểm soát giới hạn biểu diễn khi tính tổng.
+Amounts must come from an authoritative source in the correct currency. Do not sum different currencies into a meaningless total, and guard against representation overflow when summing.
 
-### 11.2. Thứ tự khóa và giới hạn song song
+### 11.2. Lock ordering and concurrency limits
 
-Quota, item và đối tượng nghiệp vụ có thể cần nhiều khóa. Thiết kế thứ tự khóa tương thích giữa các đường để giảm deadlock; xử lý lỗi cạnh tranh bằng retry hữu hạn đúng command.
+Quotas, items, and business objects may require multiple locks. Design compatible lock acquisition orders across paths to reduce deadlocks; handle contention errors with bounded retries on the exact command.
 
-Transaction độc lập không có nghĩa tài nguyên cơ sở dữ liệu vô hạn. Nếu giữ transaction ngoài rồi mở nhiều `REQUIRES_NEW`, connection và lock của scope ngoài có thể còn bị giữ; cần quản lý pool và mức song song phù hợp. [Spring: Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html)
+Independent transactions do not imply unlimited database resources. Holding an outer transaction while opening multiple `REQUIRES_NEW` transactions keeps outer connections and locks held; manage pool sizing and concurrency accordingly. [Spring: Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html)
 
-Mô hình orchestrator của bài tránh transaction bao ngoài, nhưng vẫn phải giới hạn số worker và thời gian giữ transaction item.
+This lesson's orchestrator model avoids an outer transaction, yet still must bound worker counts and item transaction duration.
 
-## 12. Response cần cho biết chính xác phần nào đã được nhận
+## 12. Responses must tell precisely what was accepted
 
-Ví dụ một batch đã giải quyết hết các item:
+Example of a batch whose items are all resolved:
 
 ```json
 {
@@ -472,198 +472,198 @@ Ví dụ một batch đã giải quyết hết các item:
 }
 ```
 
-Có thể trả một response thành công ở cấp envelope khi nó đang cung cấp đúng kết quả từng phần. Nếu mới đăng ký công việc bất đồng bộ, response nên diễn đạt đang chờ xử lý và cung cấp đường đọc trạng thái theo hợp đồng, không bịa kết quả cuối.
+An envelope-level success response can be returned when accurately delivering partial results. If only registering asynchronous work, the response should indicate pending processing and provide a status-lookup path per contract, never fabricating final outcomes.
 
-### 12.1. Lỗi item cần hướng phục hồi đúng
+### 12.1. Item errors need accurate recovery guidance
 
-| Nhóm lỗi | Hành động phù hợp |
+| Error group | Appropriate action |
 | --- | --- |
-| Thiếu quyền hoặc ngoài scope | Không tự retry để hy vọng được phép; cần quyền hoặc bỏ item |
-| Dữ liệu nghiệp vụ không đạt | Sửa dữ liệu và tạo ý định mới theo hợp đồng sau khi biết lần trước chưa nhận |
-| Version cũ | Tải lại đối tượng và xác nhận lại nội dung |
-| Lỗi tạm thời chưa tạo hiệu ứng, có bằng chứng rõ | Retry đúng command theo chính sách |
-| UNKNOWN | Tra cứu hoặc đối soát bằng cùng định danh, không tự đổi key |
-| PENDING | Tiếp tục hoặc chờ xử lý item hiện có, không suy là đã bị từ chối |
+| Missing permission or out of scope | Do not auto-retry hoping to gain access; obtain permission or remove item |
+| Invalid business data | Fix data and create a new intent per contract after confirming prior attempt was not accepted |
+| Stale version | Reload object and re-confirm contents |
+| Transient error with clear proof of no effect | Retry exact command per policy |
+| UNKNOWN | Look up or reconcile with the same identifier; do not change keys |
+| PENDING | Resume or wait for the existing item; do not assume rejection |
 
-Không để client chỉ nhìn một cờ `retryable` mà không biết phải dùng cùng nội dung, key nào hoặc có cần đọc operation trước không.
+Do not give the client only a `retryable` boolean without indicating whether to use the same content, which key to use, or whether to look up the operation first.
 
-### 12.2. Summary là kết quả dẫn xuất
+### 12.2. Summary is a derived result
 
-Tính summary từ các item bền vững hoặc một projection được cập nhật idempotent. `acceptedCount++` trên mỗi lần callback hoặc retry có thể đếm hai lần cùng item.
+Compute summaries from durable items or an idempotently updated projection. Incrementing `acceptedCount++` on every callback or retry can double-count the same item.
 
-Khi có pagination hoặc quyền đọc bị giới hạn, summary và dữ liệu trả về phải tuân chính sách công bố. Việc che dữ liệu không được thay đổi outcome nghiệp vụ đã ghi nhận.
+When pagination or read restrictions apply, summaries and returned data must follow disclosure policy. Redacting data must never alter the recorded business outcome.
 
-## 13. Retry chỉ phần chưa được giải quyết
+## 13. Retry only unresolved items
 
-Một chiến lược an toàn:
+A safe strategy:
 
-1. Đọc lại batch bằng batch ID và quyền hiện tại.
-2. Với ACCEPTED, theo dõi operation hiện có; không tạo lại ý định.
-3. Với UNKNOWN, đối soát hoặc retry đúng item intent theo giao thức hỗ trợ.
-4. Với PENDING, tiếp tục item đã đăng ký nếu hệ thống cho phép.
-5. Với REJECTED, phân biệt cần sửa dữ liệu, đọc lại version hay thay đổi quyền.
-6. Khi tạo một intent đã sửa, dùng key mới theo hợp đồng, không gắn payload khác vào intent đã được nhận.
+1. Re-read the batch using batch ID and current permissions.
+2. For `ACCEPTED`, track the existing operation; do not recreate the intent.
+3. For `UNKNOWN`, reconcile or retry the exact item intent per supported protocol.
+4. For `PENDING`, resume the already-registered item if the system permits.
+5. For `REJECTED`, distinguish whether data needs fixing, version needs refreshing, or permissions must change.
+6. When creating a corrected intent, use a new key per contract; never attach a different payload to an already-accepted intent.
 
-Không dựa vào response cuối cùng client đã nhìn thấy để quyết định dữ liệu server. Client có thể mất response sau khi một số item đã commit.
+Do not rely on the last response the client saw to determine server state. The client may lose the response after some items have committed.
 
-### 13.1. Retry trong batch mới
+### 13.1. Retrying in a new batch
 
-Nếu hệ thống cho phép, giữ item intent key cho cùng ý định để ledger nhận ra command cũ. Batch key mới chỉ định danh manifest mới, không xóa lịch sử item.
+If the system allows it, keep the item intent key for the same intent so the ledger recognizes the prior command. A new batch key only identifies the new manifest; it does not erase item history.
 
-Không gửi lại tất cả phần tử với tất cả key mới chỉ vì một dòng thất bại. Ràng buộc nghiệp vụ vẫn cần bảo vệ trước hành vi đó nhưng không nên để client mặc định tạo tình huống trùng.
+Do not resend all elements with all new keys just because one row failed. Business constraints must still guard against that behavior, but the client should not default to creating duplicate situations.
 
-### 13.2. Item đã bị từ chối có được đánh giá lại không?
+### 13.2. Can a rejected item be re-evaluated?
 
-Cần chọn rõ outcome REJECTED có được lưu cố định cho intent đó hay được phép thử lại trong một số trường hợp. Một lỗi tạm thời không nên bị lưu vĩnh viễn như lỗi nghiệp vụ nếu hợp đồng muốn retry.
+Explicitly decide whether a `REJECTED` outcome is permanently stored for that intent or allowed to be retried under certain conditions. A transient error should not be permanently stored as a business error if the contract expects retries.
 
-Khi sửa input, thay expected version hoặc tạo điều kiện nghiệp vụ mới, thường đã có một ý định cần ràng buộc nội dung mới. Chính sách key và result ledger phải phản ánh đúng lựa chọn đó.
+When fixing input, updating expected version, or creating new business conditions, there is usually a new intent that needs binding to the new content. Key policy and result ledger must reflect that choice accurately.
 
-## 14. Dừng, hủy và xử lý sự cố giữa batch
+## 14. Halting, canceling, and mid-batch incidents
 
-### 14.1. Client ngắt kết nối
+### 14.1. Client disconnect
 
-Một số item có thể đã commit trước khi kết nối bị mất. Không tự rollback chúng bằng cách đặt state về trước hoặc giải phóng tài nguyên không có bằng chứng.
+Some items may have committed before the connection dropped. Do not automatically roll them back by resetting state or releasing resources without evidence.
 
-Batch và manifest bền vững giúp client hoặc worker đọc lại và tiếp tục đúng những item chưa giải quyết. Không tạo một batch hoàn toàn mới ngoài ý muốn chỉ vì response không tới nơi.
+A durable batch and manifest allow the client or worker to re-read and resume precisely the unresolved items. Do not unintentionally create an entirely new batch just because the response did not arrive.
 
-### 14.2. Dừng do lỗi hạ tầng
+### 14.2. Halting due to infrastructure errors
 
-Nếu không thể lấy nguồn policy, dữ liệu hoặc kết nối cần thiết, có thể dừng và để phần chưa chạy ở trạng thái thể hiện đúng sự thật. Không đánh dấu toàn bộ phần còn lại là input sai.
+If policy sources, data, or required connections cannot be fetched, halt and leave unrun items in a state that truthfully reflects reality. Do not mark the entire remainder as invalid input.
 
-Nếu hệ thống không có khả năng tự phục hồi an toàn, chuyển trạng thái cần xử lý theo vận hành cùng định danh item và evidence cần thiết.
+If the system cannot recover safely on its own, transition to an operations-intervention state with item identifiers and needed evidence.
 
-### 14.3. Hủy batch
+### 14.3. Canceling a batch
 
-Hủy điều phối có thể chặn những item chưa được nhận, nhưng không đồng nghĩa hủy các command ACCEPTED. Những command đó cần quy trình hủy hoặc compensation riêng nếu nghiệp vụ hỗ trợ.
+Canceling orchestration can block items not yet accepted, but does not mean canceling `ACCEPTED` commands. Those commands require their own cancellation or compensation workflow if supported by the business.
 
-Có thể đánh dấu item chưa xử lý là SKIPPED với lý do hủy, nhưng không gọi nó là một lỗi validation. Những item đã ACCEPTED vẫn giữ operation reference và lịch sử trách nhiệm.
+Unprocessed items can be marked `SKIPPED` with a cancellation reason, not labeled as a validation error. `ACCEPTED` items retain their operation references and accountability history.
 
-### 14.4. Không tạo một saga ngầm
+### 14.4. Do not create an implicit saga
 
-Nếu người dùng muốn đảo những item đã thành công vì item khác lỗi, đó là một quy trình bù riêng với quyền, giới hạn, idempotency và khả năng thất bại. Nó không còn là lời hứa “partial success thì phần thành công tự biến mất”.
+If the user wants to reverse succeeded items because another item failed, that is a separate compensation workflow with its own permissions, limits, idempotency, and failure modes. It is no longer a "partial success where the succeeded parts vanish automatically" promise.
 
-## 15. Giới hạn tài nguyên, quan sát và audit
+## 15. Resource limits, observability, and audit
 
-### 15.1. Batch làm tăng tải không chỉ theo số request
+### 15.1. Batches multiply load beyond request counts
 
-Một request chứa hàng nghìn item có thể tạo hàng nghìn lần kiểm tra quyền, khóa, audit và command. Cần giới hạn kích thước, tổng chi phí và mức song song theo phạm vi phù hợp.
+One request with thousands of items can trigger thousands of authorization checks, locks, audits, and commands. Limit size, total cost, and concurrency within appropriate scopes.
 
-Rate limit chỉ đếm request có thể không phản ánh tác động. Những giới hạn theo số item hoặc nghiệp vụ cần được tính tại server và không thay thế quyền trên từng đối tượng.
+Rate limits counting only requests may fail to reflect impact. Per-item or business limits must be calculated server-side and do not replace per-object authorization.
 
-### 15.2. Audit cần cả batch và item
+### 15.2. Audits need both batch and item context
 
-Giữ được batch ID, client item ID, item intent key hoặc tham chiếu an toàn, actor gốc, tenant, action, target, policy revision, gate, outcome và operation ID.
+Retain batch ID, client item ID, item intent key or safe reference, original actor, tenant, action, target, policy revision, gate, outcome, and operation ID.
 
-Audit thành công của item phải phản ánh commit của chính item. Đừng ghi “batch thành công” trước khi biết các commit đã xảy ra thế nào.
+Item success audits must reflect the item's own commit. Never log "batch succeeded" before knowing how individual commits turned out.
 
-Những lần thử bị từ chối cần được phân biệt với command đã nhận. Không ghi token hoặc toàn bộ dữ liệu thanh toán nhạy cảm chỉ để hỗ trợ đối chiếu hàng loạt.
+Rejected attempts must be distinguished from accepted commands. Never log tokens or full sensitive payment data solely to aid bulk reconciliation.
 
-### 15.3. Các tín hiệu cần theo dõi
+### 15.3. Signals to monitor
 
-| Tín hiệu | Điều cần điều tra |
+| Signal | What to investigate |
 | --- | --- |
-| Summary không khớp số item bền vững | Projection bị đếm lặp hoặc cập nhật không nhất quán |
-| Item REJECTED nhưng có execution command được nhận | Có lỗi ranh giới transaction hoặc recorder ghi đè |
-| UNKNOWN tồn đọng | Cơ chế tra cứu, commit observation hoặc provider đang có vấn đề |
-| Batch mới tạo nhiều command cho cùng intent | Phạm vi idempotency hoặc ràng buộc nghiệp vụ thiếu |
-| Lỗi ngoài tenant tập trung ở vài dòng | Có thể trộn scope, client lỗi hoặc dò đối tượng |
-| Pool cạn khi tăng song song | Transaction và giới hạn worker cần được xem xét |
-| Nhiều item chưa xử lý bị báo validation fail | Có thể đang phân loại lỗi hạ tầng sai |
+| Summary mismatches durable item count | Projection is double-counting or updating inconsistently |
+| Item `REJECTED` yet an execution command was accepted | Transaction boundary flaw or overwriting recorder |
+| Lingering `UNKNOWN` items | Lookup mechanism, commit observation, or provider is failing |
+| New batches creating multiple commands for the same intent | Missing idempotency scope or business constraint |
+| Cross-tenant errors concentrated in a few rows | Scope mixing, buggy client, or object enumeration |
+| Pool exhaustion under higher concurrency | Transaction durations and worker caps need review |
+| Many unprocessed items marked validation-failed | Infrastructure errors may be misclassified |
 
-## 16. Kiểm thử partial success bằng lỗi có kiểm soát
+## 16. Testing partial success with controlled faults
 
-### 16.1. Kịch bản nền
+### 16.1. Baseline scenario
 
-Chuẩn bị ba item độc lập: A hợp lệ, B vi phạm một rule xác định, C hợp lệ. Với chế độ PARTIAL, chứng minh:
+Prepare three independent items: A valid, B violating a deterministic rule, C valid. In `PARTIAL` mode, prove:
 
-- A và C có command cùng outcome ACCEPTED đã commit.
-- B không có command hoặc reservation không hợp lệ còn lại.
-- Summary phản ánh hai ACCEPTED, một REJECTED.
-- Không có lời khẳng định mọi payment đã hoàn tất nếu mới nhận command.
+- A and C have committed commands and `ACCEPTED` outcomes.
+- B has no remaining command or invalid reservation.
+- Summary reflects two `ACCEPTED`, one `REJECTED`.
+- No claim that all payments have completed if only commands were accepted.
 
-Actor, payload và những tiền đề không thuộc mục tiêu test phải hợp lệ. Nếu mọi item đều bị authentication hoặc schema chặn, test chưa chạm vào partial success.
+Actor, payload, and preconditions outside the test target must be valid. If all items are blocked by authentication or schema checks, the test has not reached partial success.
 
-### 16.2. Tiêm lỗi tại từng ranh giới
+### 16.2. Fault injection at each boundary
 
-| Điểm lỗi | Kết quả cần chứng minh |
+| Fault point | Result to prove |
 | --- | --- |
-| Trước khi nhận B | A vẫn bền vững, B chưa được nhận |
-| B đã ghi một phần nhưng audit hoặc outbox bắt buộc lỗi | Toàn bộ phần nhận của B rollback, A không bị rollback theo |
-| B commit nhưng mất response | Tra cứu hoặc retry nhận ra operation cũ, không tạo command mới |
-| Process dừng trước C | C còn chưa xử lý, không bị bịa thành validation fail |
-| Ghi REJECTED cạnh tranh với một worker đã ACCEPTED | Recorder không ghi đè kết quả thành công |
-| Summary update thất bại | Các item đã commit không bị mất hoặc thực hiện lại; projection có thể dựng lại |
-| Cơ sở dữ liệu không sẵn sàng quanh commit | Không khẳng định NOT_ACCEPTED khi chưa có bằng chứng |
+| Before accepting B | A remains durable, B not accepted |
+| B partially written, then mandatory audit or outbox fails | B's entire acceptance rolls back; A is not rolled back |
+| B commits but response is lost | Lookup or retry recognizes old operation, creates no new command |
+| Process halts before C | C remains unprocessed, not fabricated as validation failure |
+| Writing `REJECTED` races with a worker that `ACCEPTED` | Recorder does not overwrite the succeeded outcome |
+| Summary update fails | Committed items are neither lost nor re-executed; projection can be rebuilt |
+| Database unavailable around commit | Never asserts `NOT_ACCEPTED` without evidence |
 
-Đọc lại dữ liệu bằng ranh giới transaction phù hợp. Test bao ngoài trong một transaction tự rollback có thể che việc các item có thật sự commit độc lập hay không.
+Re-read data using appropriate transaction boundaries. An outer test transaction that auto-rolls back can mask whether items truly committed independently.
 
-### 16.3. Idempotency và bản sao item
+### 16.3. Idempotency and item copies
 
-1. Retry cùng batch key và manifest trả batch cũ.
-2. Cùng batch key nhưng đổi nội dung bị xung đột.
-3. Cùng item intent trong batch mới không tạo command hoặc giữ quota thêm.
-4. Đổi key không vượt ràng buộc cùng payment intent bị giới hạn.
-5. Duplicate client item ID hoặc target trái hợp đồng bị phát hiện trước nhận item.
-6. Summary không tăng thêm khi giao lại outcome hoặc callback.
-7. Mất quyền đọc không làm ledger đổi ACCEPTED thành REJECTED.
+1. Retrying the same batch key and manifest returns the existing batch.
+2. Same batch key with modified content results in a conflict.
+3. Same item intent in a new batch creates no additional command or quota reservation.
+4. Changing keys does not bypass constraints limiting the same payment intent.
+5. Duplicate client item ID or contract-violating target is detected before item acceptance.
+6. Summary does not increment on redelivery of outcomes or callbacks.
+7. Losing read permission does not change `ACCEPTED` to `REJECTED` in the ledger.
 
-### 16.4. Quyền và concurrency
+### 16.4. Authorization and concurrency
 
-Dùng transaction hoặc worker độc lập với barrier hoặc latch để điều khiển lịch:
+Use independent transactions or workers with barriers or latches to control scheduling:
 
 ```text
-A. Hai item cạnh tranh phần quota còn lại không đủ cho cả hai.
-   Kết quả: tổng phần được nhận và giữ chỗ không vượt giới hạn.
+A. Two items contend for remaining quota insufficient for both.
+   Result: total accepted and reserved does not exceed the limit.
 
-B. Hai worker nhận cùng item hoặc cùng intent ở hai batch.
-   Kết quả: chỉ có hiệu ứng được phép và operation reference nhất quán.
+B. Two workers pick up the same item or same intent across two batches.
+   Result: only the permitted effect occurs and operation references remain consistent.
 
-C. Quyền hoặc approval bị thu hồi giữa các item.
-   Kết quả: mỗi gate tuân theo policy đã chọn;
-   không dùng role snapshot ban đầu như quyền vô thời hạn.
+C. Permission or approval is revoked between items.
+   Result: each gate obeys the chosen policy;
+   initial role snapshot is not treated as indefinite authority.
 
-D. Transaction item thất bại rồi recorder gặp một outcome mới hơn.
-   Kết quả: không ghi đè thành công đã commit.
+D. Item transaction fails, then recorder encounters a newer outcome.
+   Result: committed success is not overwritten.
 ```
 
-Không dùng `sleep` làm bằng chứng đã kiểm thử một cuộc đua. Kiểm tra command, quota, assignment scope, audit và outbox, không chỉ response.
+Do not use `sleep` as proof of having tested a race condition. Inspect commands, quotas, assignment scopes, audits, and outbox, not just the response.
 
-### 16.5. Kiểm thử transaction wiring
+### 16.5. Testing transaction wiring
 
-Chứng minh lời gọi thực sự đi qua bean transaction, từng item có commit độc lập và action engine tham gia đúng transaction item. Kiểm tra cấu hình rollback cho các exception được dùng.
+Prove that calls actually pass through the transaction bean, each item commits independently, and the action engine joins the right item transaction. Verify rollback configuration for the exceptions used.
 
-Mock action engine trả receipt không chứng minh atomicity giữa command và outcome item. Với những bảo đảm này cần integration test trên engine dữ liệu và transaction manager phù hợp.
+Mocking the action engine to return a receipt does not prove atomicity between the command and the item outcome. Those guarantees require integration tests against the real data engine and transaction manager.
 
-## 17. Các lỗi thiết kế cần tránh
+## 17. Design pitfalls to avoid
 
-| Cách làm | Vì sao sai với partial success | Hướng thay thế |
+| Approach | Why it fails for partial success | Alternative |
 | --- | --- | --- |
-| Một transaction lớn, catch rồi cộng successCount | Commit cuối có thể rollback cả những phần báo thành công | Đơn vị transaction phù hợp hợp đồng |
-| Item ghi command bằng transaction khác với outcome | Dễ có command đã nhận nhưng item báo chưa nhận | Command và outcome cùng commit hoặc giao thức đối soát rõ |
-| Mọi exception thành REJECTED | Có thể đã commit hoặc chưa đánh giá gì | Phân loại chắc chắn, pending và unknown |
-| Recorder lỗi ghi đè một outcome mới | Làm mất sự thật của command đã nhận | Khóa hoặc cập nhật có điều kiện và đọc lại |
-| Chỉ idempotency ở cấp batch | Batch mới thực hiện lại item cũ | Key theo item intent và ràng buộc nghĩa vụ |
-| Chỉ kiểm tra quyền item đầu | Bỏ lọt đối tượng khác scope | Guard cho từng item |
-| Quota check một lần rồi chạy song song | Các phần tử cùng tiêu một phần còn lại | Giữ chỗ nguyên tử theo lần nhận |
-| Chỉ đếm request để giới hạn tải | Một request có thể nhân khối lượng lớn | Giới hạn item, chi phí và mức song song |
-| Client ngắt là coi chưa có gì xảy ra | Một số item đã commit | Manifest và kết quả bền vững để đọc lại |
-| Hủy batch là xóa mọi hiệu ứng | Command đã nhận có vòng đời riêng | Hủy điều phối và compensation tách biệt |
-| Summary tăng trên mọi retry | Đếm trùng item hoặc command | Projection idempotent từ dữ liệu bền vững |
-| ACCEPTED được hiển thị là PAID | Nhầm nhận command với hoàn tất hiệu ứng | Trạng thái theo đúng giai đoạn nghiệp vụ |
+| One large transaction, catch and increment successCount | Final commit can roll back parts reported as succeeded | Transaction unit matching the contract |
+| Item writes command in a different transaction from outcome | Easy to have an accepted command while item reports not accepted | Command and outcome commit together or explicit reconciliation protocol |
+| Turning every exception into `REJECTED` | May have committed or never been evaluated | Classify definitive, pending, and unknown |
+| Error recorder overwrites a newer outcome | Destroys the truth of an accepted command | Lock or conditional update plus re-read |
+| Batch-level idempotency only | New batch re-executes old items | Item-intent key plus obligation constraint |
+| Checking permission on first item only | Lets out-of-scope objects slip through | Guard per item |
+| Checking quota once then running in parallel | Elements consume the same remaining quota together | Atomic reservation per acceptance |
+| Counting only requests for load limits | One request multiplies workload massively | Cap items, cost, and concurrency |
+| Treating client disconnect as nothing happened | Some items may have committed | Durable manifest and outcomes to re-read |
+| Canceling batch deletes all effects | Accepted commands have their own lifecycle | Separate orchestration cancel and compensation |
+| Incrementing summary on every retry | Double-counts items or commands | Idempotent projection from durable data |
+| Displaying `ACCEPTED` as `PAID` | Confuses command acceptance with effect completion | Status aligned with the exact business stage |
 
-## 18. Bài tập thiết kế
+## 18. Design exercise
 
-Thiết kế batch nhận thực thi các lệnh chi nhiều đơn vị trong cùng tenant. API hỗ trợ PARTIAL, mỗi item có version và vòng duyệt riêng, dùng quota chung và có thể được worker xử lý bất đồng bộ.
+Design a batch for accepting payout execution commands across multiple units within the same tenant. The API supports `PARTIAL`, each item has its own version and approval round, shares a common quota, and can be processed asynchronously by workers.
 
-Hãy mô tả:
+Describe:
 
-1. Đơn vị nguyên tử là item hay một nhóm item, và điều gì được gọi là ACCEPTED?
-2. Envelope nào bị từ chối trước mọi xử lý, lỗi nào trở thành kết quả từng item?
-3. Batch key, client item ID, item intent key và execution ID khác nhau ra sao?
-4. Command, outcome item, quota, audit và outbox được commit cùng nhau thế nào?
-5. Recorder xử lý ra sao nếu một worker khác đã commit trước lúc ghi kết luận từ chối?
-6. Khi mất response hoặc chưa rõ commit, client và worker tra cứu hoặc retry bằng định danh nào?
-7. Quyền thay đổi, quota cạnh tranh và thứ tự item ảnh hưởng kết quả thế nào?
-8. Những test nào chứng minh A và C thành công, B thất bại, rồi retry không tạo lại A hoặc C?
+1. Is the atomic unit an item or an item group, and what qualifies as `ACCEPTED`?
+2. Which envelope issues are rejected before any processing, and which errors become per-item outcomes?
+3. How do batch key, client item ID, item intent key, and execution ID differ?
+4. How are command, item outcome, quota, audit, and outbox committed together?
+5. How does the recorder behave if another worker committed before the rejection conclusion is written?
+6. When a response is lost or commit is unclear, which identifiers do clients and workers use to look up or retry?
+7. How do changing permissions, quota contention, and item ordering affect outcomes?
+8. Which tests prove A and C succeed, B fails, and retrying does not re-create A or C?
 
-Một thiết kế đạt yêu cầu phải giữ được sự thật của từng lần nhận nghiệp vụ: phần nào đã commit, phần nào chưa được nhận, phần nào chưa rõ và cách tiếp tục mà không nhân đôi hiệu ứng hoặc bỏ qua quyền trên từng đối tượng.
+A sound design preserves the truth of each business acceptance: which parts committed, which were not accepted, which are indeterminate, and how to resume without duplicating effects or bypassing per-object authorization.

@@ -1,488 +1,488 @@
-# Vị trí của E2E trong danh mục kiểm chứng hành trình
+# The Role of E2E in the Journey Verification Portfolio
 
-Trong module `VALIDATION_TESTING_STRATEGY`, kiểm thử đầu cuối (End-to-End Testing, viết tắt là E2E) xác nhận một hành trình nghiệp vụ có thể hoàn tất qua những thành phần và ranh giới hệ thống quan trọng. E2E giúp trả lời câu hỏi: khi người dùng hoặc một tác nhân nghiệp vụ thực hiện công việc từ điểm bắt đầu đến kết quả cuối cùng, sản phẩm có phối hợp đúng các thành phần để tạo ra kết quả mong đợi hay không?
+In the `VALIDATION_TESTING_STRATEGY` module, End-to-End Testing (abbreviated as E2E) confirms that a business journey can complete across critical system components and boundaries. E2E helps answer the question: when a user or business actor performs work from a starting point to a final outcome, does the product coordinate components properly to produce the expected result?
 
-E2E có vai trò quan trọng vì một chức năng riêng lẻ có thể hoạt động đúng trong khi toàn bộ hành trình vẫn thất bại. Ví dụ, màn hình thanh toán hiển thị thành công, dịch vụ thanh toán trả về kết quả hợp lệ, nhưng đơn hàng không được xác nhận hoặc tồn kho không được cập nhật. Chỉ kiểm thử riêng từng thành phần sẽ khó chứng minh kết quả nghiệp vụ xuyên suốt.
+E2E plays an important role because an individual function may work properly while the entire journey still fails. For example, the checkout screen shows success and the payment service returns a valid result, yet the order is not confirmed or inventory is not updated. Testing each component in isolation makes it difficult to prove end-to-end business outcomes.
 
-Tuy vậy, E2E có chi phí thực hiện và bảo trì cao hơn nhiều kiểm thử ở phạm vi hẹp. Một danh mục kiểm chứng hành trình tốt cần đặt E2E đúng vị trí: dùng để xác nhận những luồng quan trọng qua các ranh giới hệ thống, kết hợp với kiểm thử đơn vị, thành phần, hợp đồng và tích hợp để bao phủ chi tiết các quy tắc và tình huống. Bài học này giải thích vai trò của E2E, cách lựa chọn hành trình, cách phân bổ kiểm thử trong danh mục và cách duy trì bộ E2E đáng tin cậy.
+However, E2E has much higher execution and maintenance costs than narrow-scoped tests. A good journey verification portfolio places E2E in the right spot: using it to verify critical flows across system boundaries, combined with unit, component, contract, and integration testing to cover detailed rules and edge cases. This lesson explains the role of E2E, how to select journeys, how to allocate tests in the portfolio, and how to maintain a reliable E2E suite.
 
-## 1. E2E xác nhận điều gì?
+## 1. What Does E2E Confirm?
 
-### 1.1. Định nghĩa kiểm thử đầu cuối
+### 1.1. Definition of End-to-End Testing
 
-Kiểm thử E2E xác minh một luồng công việc hoàn chỉnh từ điểm khởi đầu đến kết quả có ý nghĩa đối với người dùng hoặc nghiệp vụ, đi qua những thành phần và tích hợp cần thiết của hệ thống.
+E2E testing verifies a complete workflow from its starting point to an outcome meaningful for the user or business, traversing the necessary system components and integrations.
 
-Một hành trình có thể đi qua:
+A journey may pass through:
 
-- Giao diện người dùng hoặc kênh tiếp nhận yêu cầu.
-- API và dịch vụ nghiệp vụ.
-- Cơ sở dữ liệu hoặc kho dữ liệu.
-- Hàng đợi, sự kiện và tác vụ xử lý bất đồng bộ.
-- Dịch vụ nội bộ và nhà cung cấp bên ngoài.
-- Hệ thống thông báo, đối soát, báo cáo hoặc vận hành.
-- Điểm cuối nơi người dùng nhận được kết quả.
+- User interfaces or request ingestion channels.
+- APIs and business services.
+- Databases or data stores.
+- Queues, events, and asynchronous processing jobs.
+- Internal services and external providers.
+- Notification, reconciliation, reporting, or operational systems.
+- Endpoints where users receive outcomes.
 
-Phạm vi E2E không nhất thiết bao gồm mọi hệ thống của tổ chức. Nó cần bao phủ các ranh giới quan trọng để chứng minh hành trình đã đạt mục tiêu. Ví dụ, nếu mục tiêu là xác nhận đơn hàng được tạo và thanh toán, hành trình có thể kết thúc khi đơn ở trạng thái đã xác nhận và giao dịch thanh toán có thể đối soát. Việc giao hàng vật lý có thể thuộc một hành trình E2E khác.
+E2E scope does not necessarily include every system in the organization. It needs to cover critical boundaries to prove the journey achieved its goal. For example, if the objective is confirming an order is created and paid, the journey can end once the order reaches confirmed status and the payment transaction is reconcilable. Physical parcel delivery may belong to another E2E journey.
 
-### 1.2. Phân biệt hành trình, kịch bản và trường hợp kiểm thử
+### 1.2. Distinguishing Journey, Scenario, and Test Case
 
-Ba khái niệm thường được dùng gần nhau:
+Three terms are often used closely together:
 
-- **Hành trình (journey):** chuỗi công việc hoặc trải nghiệm mà một tác nhân thực hiện để đạt mục tiêu.
-- **Kịch bản hành trình (journey scenario):** một biến thể cụ thể của hành trình với điều kiện và kết quả xác định.
-- **Trường hợp kiểm thử (test case):** các bước, dữ liệu, tiền điều kiện và kết quả mong đợi dùng để xác minh một hoặc nhiều điều kiện.
+- **Journey:** the sequence of tasks or experiences an actor performs to reach a goal.
+- **Journey scenario:** a specific variant of a journey with defined conditions and outcomes.
+- **Test case:** the steps, data, preconditions, and expected outcomes used to verify one or more conditions.
 
-Ví dụ với hành trình mua hàng:
+Example for a purchase journey:
 
-- Hành trình: khách chọn sản phẩm, đặt hàng, thanh toán và nhận xác nhận.
-- Kịch bản: khách đã đăng nhập, sản phẩm còn hàng, thanh toán thành công.
-- Trường hợp kiểm thử: tạo dữ liệu khách và sản phẩm, thêm vào giỏ, xác nhận đơn, thanh toán bằng phương thức thử nghiệm, sau đó kiểm tra đơn và giao dịch.
+- Journey: customer selects products, places order, pays, and receives confirmation.
+- Scenario: logged-in customer, product in stock, payment succeeds.
+- Test case: create customer and product data, add to cart, confirm order, pay with test method, then inspect order and transaction.
 
-Một hành trình có thể có nhiều kịch bản. Không nên tạo một bài E2E riêng cho mọi tổ hợp dữ liệu; hãy chọn những biến thể có ý nghĩa và có thể chứng minh một rủi ro cụ thể.
+A journey can have multiple scenarios. Do not create a separate E2E test for every data combination; choose meaningful variants that prove a specific risk.
 
-### 1.3. E2E khác với kiểm thử giao diện
+### 1.3. E2E Differs from UI Testing
 
-E2E thường được thực hiện qua giao diện người dùng vì cách đó mô phỏng hành vi người dùng. Tuy nhiên, không phải mọi kiểm thử giao diện đều là E2E và không phải mọi E2E đều cần thao tác qua trình duyệt.
+E2E is often executed through the user interface because that simulates user behavior. However, not every UI test is E2E, and not every E2E test needs browser interaction.
 
-- Kiểm thử giao diện có thể chỉ xác nhận một thành phần hiển thị, trạng thái nút hoặc thông báo.
-- E2E qua giao diện có thể thực hiện hành trình từ đăng nhập đến hoàn tất giao dịch, xác minh kết quả tại nhiều điểm.
-- E2E qua API có thể điều phối các API của nhiều dịch vụ để xác nhận một luồng nghiệp vụ mà không mô phỏng từng thao tác trên giao diện.
-- E2E hỗn hợp có thể bắt đầu qua giao diện, kiểm tra kết quả bằng API hoặc dữ liệu kiểm soát, và xác nhận sự kiện bất đồng bộ.
+- A UI test might only verify a display component, button state, or message.
+- UI-based E2E can execute a journey from login to transaction completion, verifying outcomes at multiple points.
+- API-based E2E can orchestrate APIs across multiple services to confirm a business flow without simulating every UI interaction.
+- Hybrid E2E can start via UI, check outcomes via API or controlled data, and confirm asynchronous events.
 
-Phương thức kiểm thử cần phù hợp với mục tiêu. Nếu cần xác nhận người dùng có thể hoàn tất hành trình bằng giao diện thực, cần có kiểm thử qua giao diện. Nếu cần kiểm tra quy trình xuyên dịch vụ với nhiều dữ liệu và nhánh lỗi, kiểm thử API hoặc tích hợp có thể hiệu quả hơn.
+The testing approach must match the objective. If confirming a user can complete a journey through a real interface is required, UI testing is needed. If checking cross-service workflows with diverse data and error branches, API or integration tests may be more efficient.
 
-### 1.4. Kết quả E2E phải gắn với nghiệp vụ
+### 1.4. E2E Outcomes Must Tie to Business Results
 
-Một kịch bản E2E không nên chỉ kết luận “không có lỗi trên màn hình”. Cần xác định kết quả nghiệp vụ cuối cùng, chẳng hạn:
+An E2E scenario should not merely conclude "no errors on screen." Final business outcomes must be defined, such as:
 
-- Đơn hàng được tạo đúng một lần.
-- Số tiền được ghi nhận khớp với đơn.
-- Tồn kho được giữ hoặc trừ theo chính sách.
-- Người dùng nhận được thông báo đúng.
-- Trạng thái giữa các hệ thống có thể đối soát.
-- Không xuất hiện tác dụng phụ không mong muốn.
+- Order is created exactly once.
+- Amount recorded matches the order.
+- Inventory is reserved or deducted according to policy.
+- User receives the correct notification.
+- States across systems are reconcilable.
+- No unintended side effects occur.
 
-Kết quả cần có nguồn bằng chứng phù hợp. Giao diện có thể cho biết người dùng đã nhận xác nhận, còn bản ghi đơn và giao dịch chứng minh trạng thái được lưu ở hệ thống tương ứng.
+Outcomes need appropriate evidence sources. The UI can show that the user received confirmation, while order and transaction records prove state is persisted in the corresponding systems.
 
-## 2. Vị trí của E2E trong danh mục kiểm chứng
+## 2. E2E's Place in the Verification Portfolio
 
-Danh mục kiểm chứng hành trình là tập hợp các kiểm thử được tổ chức theo hành trình nghiệp vụ, rủi ro, phạm vi và tầng kiểm thử. E2E là một phần của danh mục, thường nằm ở phạm vi rộng nhất trong số các kiểm thử tự động thường xuyên, nhưng cần được hỗ trợ bởi các tầng kiểm thử nhỏ hơn.
+The journey verification portfolio is a collection of tests organized by business journey, risk, scope, and test layer. E2E is part of the portfolio, typically sitting at the widest scope among regular automated tests, but it requires support from smaller test layers.
 
-### 2.1. Các tầng kiểm thử bổ trợ cho nhau
+### 2.1. Complementary Test Layers
 
-| Tầng kiểm thử | Phạm vi chính | Câu hỏi được trả lời | Đặc điểm |
+| Test layer | Primary scope | Question answered | Characteristics |
 |---|---|---|---|
-| Đơn vị (unit) | Hàm, lớp hoặc quy tắc nhỏ | Logic này có đúng với đầu vào đã cho không? | Nhanh, cô lập, dễ kiểm tra nhiều trường hợp |
-| Thành phần (component) | Một thành phần hoặc dịch vụ với phụ thuộc được kiểm soát | Thành phần xử lý hợp đồng và trạng thái đúng không? | Kiểm tra sâu một đơn vị triển khai |
-| Hợp đồng (contract) | Giao tiếp giữa bên cung cấp và bên tiêu thụ | Hai bên có thống nhất cấu trúc và ý nghĩa trao đổi không? | Phát hiện sai lệch giao diện sớm |
-| Tích hợp (integration) | Tương tác giữa một số thành phần hoặc dịch vụ | Các thành phần phối hợp đúng tại ranh giới không? | Tập trung vào dữ liệu, giao thức và tương tác |
-| Hệ thống (system) | Hành vi của hệ thống trong phạm vi đã xác định | Hệ thống có đáp ứng yêu cầu chức năng và phi chức năng không? | Có thể bao gồm nhiều luồng và điều kiện vận hành |
-| Đầu cuối (E2E) | Hành trình xuyên qua các thành phần cần thiết | Người dùng hoặc nghiệp vụ có đạt kết quả cuối cùng không? | Phạm vi rộng, chi phí và độ phụ thuộc môi trường cao hơn |
+| Unit | Function, class, or small rule | Is this logic right for given inputs? | Fast, isolated, easy to test many cases |
+| Component | One component or service with controlled dependencies | Does the component handle contracts and states properly? | Deeply tests one deployable unit |
+| Contract | Communication between provider and consumer | Do both sides agree on exchange structure and semantics? | Detects interface mismatches early |
+| Integration | Interaction among several components or services | Do components collaborate properly at boundaries? | Focuses on data, protocols, and interactions |
+| System | System behavior within a defined scope | Does the system meet functional and non-functional requirements? | May include multiple flows and operating conditions |
+| End-to-End (E2E) | Journey across necessary components | Does the user or business achieve the final outcome? | Broad scope, higher cost and environment dependency |
 
-Các tầng này không phải lúc nào cũng được phân biệt tuyệt đối. Một kiểm thử có thể đồng thời mang đặc điểm tích hợp và E2E tùy ranh giới được bao phủ. Điều quan trọng là mô tả rõ phạm vi thực tế, những phụ thuộc thật được sử dụng và điều gì được mô phỏng.
+These layers are not always strictly separated. A test can simultaneously exhibit integration and E2E traits depending on covered boundaries. What matters is clearly describing actual scope, which real dependencies are used, and what is simulated.
 
-### 2.2. Mô hình phân bổ theo chiều rộng và chiều sâu
+### 2.2. Allocation Model by Breadth and Depth
 
-Một danh mục hiệu quả thường có nhiều kiểm thử nhanh ở tầng dưới, ít kiểm thử hơn ở tầng tích hợp và một tập E2E nhỏ tập trung vào hành trình trọng yếu.
+An effective portfolio usually has many fast tests at lower layers, fewer tests at the integration layer, and a small E2E set focused on critical journeys.
 
 ```text
              E2E
-       Hành trình cốt lõi
+        Core journeys
       -------------------
-         Tích hợp
-      Ranh giới quan trọng
+         Integration
+      Critical boundaries
     -------------------------
-       Thành phần / Hợp đồng
+      Component / Contract
     -----------------------------
-              Đơn vị
-       Quy tắc và nhánh chi tiết
+             Unit
+     Detailed rules and branches
 ```
 
-Hình dạng này thường được gọi là kim tự tháp kiểm thử. Đây là định hướng phân bổ, không phải quy định rằng mọi dự án phải có một tỷ lệ cố định. Hệ thống có nhiều giao diện, dịch vụ và rủi ro liên kết có thể cần nhiều kiểm thử tích hợp hoặc E2E hơn. Hệ thống nhúng, sản phẩm phần cứng hoặc hệ thống có môi trường mô phỏng đặc thù có thể cần cách phân bổ khác.
+This shape is commonly called the test pyramid. It is an allocation guideline, not a mandate that every project must follow a fixed ratio. Systems with many interfaces, services, and interconnection risks may need more integration or E2E tests. Embedded systems, hardware products, or systems with specialized simulation environments may need a different allocation.
 
-Nguyên tắc quan trọng là kiểm tra chi tiết các quy tắc ở tầng có chi phí thấp và khả năng cô lập tốt; dùng E2E để xác nhận các kết quả xuyên suốt mà tầng dưới không thể chứng minh đầy đủ.
+The key principle is testing detailed rules at layers with low cost and strong isolation; using E2E to confirm cross-cutting outcomes that lower layers cannot fully prove.
 
-### 2.3. Vì sao không nên đẩy mọi trường hợp lên E2E?
+### 2.3. Why Not Push Every Case to E2E?
 
-Nếu kiểm tra mọi tổ hợp dữ liệu qua giao diện và toàn bộ hệ thống, bộ kiểm thử sẽ:
+If every data combination is tested through the UI and full system, the test suite will:
 
-- Chạy lâu và làm chậm phản hồi cho nhóm phát triển.
-- Phụ thuộc nhiều vào môi trường, mạng, dịch vụ bên ngoài và dữ liệu dùng chung.
-- Dễ thất bại do timing, trạng thái bất đồng bộ hoặc thay đổi giao diện nhỏ.
-- Khó xác định nguyên nhân khi một hành trình thất bại.
-- Tốn công chuẩn bị và dọn dữ liệu.
-- Khó mở rộng số lượng trường hợp khi yêu cầu thay đổi.
+- Run slowly and delay feedback for developers.
+- Depend heavily on environments, networks, external services, and shared data.
+- Fail easily due to timing, asynchronous states, or minor UI changes.
+- Be hard to diagnose when a journey fails.
+- Require heavy effort for data setup and cleanup.
+- Be difficult to scale in case count when requirements change.
 
-Ví dụ, quy tắc tính thuế có thể có hàng chục tổ hợp về khu vực, loại hàng và mức miễn giảm. Nên kiểm tra phần lớn tổ hợp ở tầng đơn vị hoặc thành phần với dữ liệu có kiểm soát. E2E chỉ cần một số hành trình đại diện để xác nhận tổng tiền được chuyển đúng từ giỏ hàng sang đơn, thanh toán và hóa đơn.
+For example, tax calculation rules may have dozens of combinations of region, product category, and exemptions. Most combinations should be tested at the unit or component layer with controlled data. E2E only needs a few representative journeys to confirm totals carry over properly from cart to order, payment, and invoice.
 
-### 2.4. E2E không thay thế kiểm thử hồi quy ở tầng dưới
+### 2.4. E2E Does Not Replace Lower-Layer Regression Testing
 
-Một hành trình E2E thành công không chứng minh mọi quy tắc bên trong đều đúng. Nó chỉ chứng minh những điều kiện được đi qua và quan sát trong kịch bản đó. Một số lỗi hiếm, dữ liệu biên hoặc nhánh ngoại lệ có thể không xuất hiện trong hành trình đại diện.
+A passing E2E journey does not prove every internal rule is right. It only proves the conditions traversed and observed in that scenario. Rare defects, boundary data, or exception branches might not appear in representative journeys.
 
-Do đó, khi một lỗi được sửa ở tầng đơn vị, vẫn cần kiểm thử đơn vị tương ứng. Khi thay đổi hợp đồng giữa hai dịch vụ, cần kiểm thử hợp đồng và tích hợp. E2E bổ sung sự bảo đảm ở cấp hành trình, không thay thế các bằng chứng chuyên biệt.
+Therefore, when a defect is fixed at the unit layer, a corresponding unit test is still needed. When a contract between two services changes, contract and integration tests are required. E2E provides journey-level assurance, not a substitute for specialized evidence.
 
-## 3. Khi nào nên dùng E2E?
+## 3. When Should E2E Be Used?
 
-E2E phù hợp khi mục tiêu kiểm chứng phụ thuộc vào sự phối hợp của nhiều thành phần hoặc khi hậu quả nghiệp vụ chỉ có thể đánh giá ở kết quả cuối cùng.
+E2E is appropriate when verification objectives depend on multi-component collaboration or when business consequences can only be judged by final outcomes.
 
-### 3.1. Những trường hợp có giá trị cao
+### 3.1. High-Value Cases
 
-Ưu tiên E2E cho:
+Prioritize E2E for:
 
-- Hành trình tạo ra giá trị cốt lõi của sản phẩm, như đăng ký, đặt hàng, thanh toán, đặt lịch hoặc xử lý yêu cầu.
-- Luồng đi qua nhiều dịch vụ hoặc ranh giới tổ chức.
-- Quy trình có trạng thái và dữ liệu cần nhất quán qua nhiều bước.
-- Các tích hợp có lịch sử lỗi hoặc có thể gây hậu quả lớn.
-- Hành trình có nhiều vai trò hoặc điểm chuyển giao giữa người dùng và nhân viên.
-- Quy trình quan trọng cần xác nhận trước khi phát hành.
-- Các đường đi phổ biến mà người dùng thực sự thực hiện.
+- Journeys generating core product value, such as signup, ordering, checkout, booking, or request processing.
+- Flows crossing multiple services or organizational boundaries.
+- Workflows with state and data needing consistency across multiple steps.
+- Integrations with a history of defects or high-impact consequences.
+- Journeys involving multiple roles or handoffs between users and staff.
+- Critical workflows needing confirmation before release.
+- Common paths users actually take.
 
-### 3.2. Những trường hợp nên kiểm tra ở tầng khác
+### 3.2. Cases Better Tested at Other Layers
 
-Ưu tiên tầng nhỏ hơn khi:
+Prefer smaller layers when:
 
-- Cần kiểm tra nhiều giá trị biên hoặc tổ hợp dữ liệu.
-- Cần xác minh quy tắc tính toán thuần túy.
-- Cần thử hàng loạt lỗi đầu vào hoặc điều kiện hiếm.
-- Cần xác nhận chi tiết một giao diện dịch vụ.
-- Cần mô phỏng lỗi của một phụ thuộc mà E2E thật khó tạo ra.
-- Cần kiểm tra một nhánh kỹ thuật không đại diện cho hành trình người dùng.
-- Hành vi chưa ổn định hoặc chưa có môi trường E2E đáng tin cậy.
+- Many boundary values or data combinations need testing.
+- Pure calculation rules need verification.
+- Numerous input errors or rare conditions need probing.
+- Detailed service interface specs need confirmation.
+- Simulating a dependency failure that real E2E struggles to reproduce.
+- Checking a technical branch unrepresentative of a user journey.
+- Behavior is unstable or lacks a reliable E2E environment.
 
-Có thể dùng kiểm thử thành phần hoặc tích hợp với mô phỏng để bao phủ các nhánh khó tái tạo ở E2E, sau đó giữ một số E2E cho kết quả chính của hành trình.
+Component or integration tests with simulation can cover branches hard to reproduce in E2E, while keeping a few E2E tests for main journey outcomes.
 
-### 3.3. Đánh giá giá trị so với chi phí
+### 3.3. Weighing Value Against Cost
 
-Trước khi đưa một trường hợp vào bộ E2E, hãy hỏi:
+Before adding a case to the E2E suite, ask:
 
-1. Hành trình này có quan trọng với mục tiêu sản phẩm hoặc người dùng không?
-2. Có rủi ro nào chỉ có thể phát hiện đáng tin cậy khi đi qua nhiều thành phần không?
-3. Kiểm thử ở tầng dưới đã bao phủ chi tiết các quy tắc chưa?
-4. E2E sẽ cung cấp bằng chứng bổ sung nào?
-5. Có thể tạo và dọn dữ liệu ổn định không?
-6. Các phụ thuộc có thể được kiểm soát hoặc quan sát không?
-7. Chi phí chạy và bảo trì có tương xứng với hậu quả nếu lỗi xảy ra không?
+1. Is this journey critical to product or user goals?
+2. Is there a risk that can only be reliably detected across multiple components?
+3. Have lower-layer tests already covered detailed rules?
+4. What additional evidence will E2E provide?
+5. Can data be created and cleaned up reliably?
+6. Can dependencies be controlled or observed?
+7. Are runtime and maintenance costs proportional to the consequences if a defect occurs?
 
-Nếu một trường hợp chỉ lặp lại logic đã được kiểm tra sâu ở tầng đơn vị mà không xác nhận thêm hành vi xuyên hệ thống, giá trị tăng thêm của E2E có thể thấp.
+If a case merely repeats logic already thoroughly tested at the unit layer without confirming additional cross-system behavior, E2E's incremental value may be low.
 
-## 4. Xây dựng danh mục hành trình E2E
+## 4. Building an E2E Journey Portfolio
 
-Một danh mục tốt bắt đầu từ mục tiêu và hành trình của người dùng, sau đó chọn những đường đi đại diện theo rủi ro.
+A good portfolio starts with user goals and journeys, then selects representative paths based on risk.
 
-### 4.1. Liệt kê hành trình theo tác nhân và mục tiêu
+### 4.1. Listing Journeys by Actor and Goal
 
-Xác định các tác nhân chính và công việc họ cần hoàn thành. Ví dụ với một nền tảng thương mại điện tử:
+Identify primary actors and tasks they must complete. Example for an e-commerce platform:
 
-| Tác nhân | Mục tiêu | Hành trình có thể cần kiểm chứng |
+| Actor | Goal | Journeys that may need verification |
 |---|---|---|
-| Khách chưa đăng nhập | Tìm và mua sản phẩm | Tìm kiếm, xem sản phẩm, mua với tư cách khách |
-| Khách đã đăng nhập | Quản lý đơn và thông tin cá nhân | Đăng nhập, đặt hàng, xem lịch sử, hủy đơn theo chính sách |
-| Nhân viên vận hành | Xử lý đơn và ngoại lệ | Xem đơn, xác nhận, xử lý trường hợp thanh toán bất thường |
-| Bộ phận tài chính | Đối soát giao dịch | Kiểm tra giao dịch, hoàn tiền, đối chiếu báo cáo |
-| Quản trị viên | Quản lý quyền và cấu hình | Cập nhật cấu hình, quản lý vai trò và kiểm tra quyền |
+| Guest shopper | Find and buy products | Search, view product, guest checkout |
+| Logged-in customer | Manage orders and profile | Login, place order, view history, cancel order per policy |
+| Operations staff | Process orders and exceptions | View order, confirm, handle abnormal payments |
+| Finance team | Reconcile transactions | Inspect transactions, issue refunds, reconcile reports |
+| Administrator | Manage permissions and settings | Update configs, manage roles, and verify permissions |
 
-Không phải mọi mục tiêu đều cần E2E riêng. Chọn hành trình có tác động cao, tần suất đáng kể hoặc nhiều ranh giới phối hợp.
+Not every goal needs a dedicated E2E test. Select journeys with high impact, notable frequency, or many collaborating boundaries.
 
-### 4.2. Xác định điểm bắt đầu, điểm kết thúc và ranh giới
+### 4.2. Defining Start Point, End Point, and Boundaries
 
-Mỗi hành trình cần mô tả:
+Each journey needs to specify:
 
-- Tác nhân và trạng thái ban đầu.
-- Sự kiện khởi đầu.
-- Các bước nghiệp vụ chính.
-- Thành phần và hệ thống cần đi qua.
-- Điểm ra quyết định và nhánh ngoại lệ.
-- Kết quả cuối cùng và bằng chứng xác nhận.
-- Những hệ thống hoặc bước được mô phỏng hay nằm ngoài phạm vi.
+- Actor and initial state.
+- Triggering event.
+- Core business steps.
+- Components and systems traversed.
+- Decision points and exception branches.
+- Final outcome and verification evidence.
+- Systems or steps that are simulated or out of scope.
 
-Ví dụ, hành trình “mua hàng thành công” có thể bắt đầu khi khách có giỏ hàng hợp lệ và kết thúc khi đơn được xác nhận, thanh toán được ghi nhận và khách nhận thông báo. Nếu dịch vụ giao hàng không thuộc mục tiêu, không cần giả định rằng E2E này phải xác nhận kiện hàng đã giao.
+For instance, the "successful purchase" journey can start when the customer has a valid cart and end when the order is confirmed, payment is recorded, and the customer receives a notification. If the delivery service is out of scope, there is no need to assume this E2E test must verify parcel delivery.
 
-### 4.3. Chọn kịch bản đại diện
+### 4.3. Selecting Representative Scenarios
 
-Với mỗi hành trình, chọn một số kịch bản dựa trên rủi ro:
+For each journey, select a few scenarios based on risk:
 
-- Luồng chính thành công.
-- Một hoặc hai nhánh thay thế có tần suất hoặc hậu quả đáng kể.
-- Một tình huống lỗi xuyên hệ thống cần kiểm soát.
-- Một tình huống phục hồi nếu trạng thái có thể bị lệch.
+- Happy path (main success flow).
+- One or two alternative branches with notable frequency or consequence.
+- One cross-system failure scenario needing control.
+- One recovery scenario if state can drift.
 
-Ví dụ:
+Example:
 
-| Hành trình | Kịch bản E2E đại diện | Bằng chứng cuối |
+| Journey | Representative E2E scenario | Final evidence |
 |---|---|---|
-| Đặt hàng | Sản phẩm còn hàng, thanh toán thành công | Đơn xác nhận, giao dịch khớp, thông báo được gửi |
-| Đặt hàng | Thanh toán bị từ chối | Đơn không ở trạng thái đã thanh toán; người dùng nhận thông báo phù hợp |
-| Hủy đơn | Hủy đơn trong trạng thái được phép | Đơn hủy, tồn kho và hoàn tiền theo chính sách |
-| Đăng ký | Người dùng đăng ký với thông tin hợp lệ | Tài khoản được tạo và trạng thái xác minh đúng |
-| Đặt lịch | Đặt khung giờ còn chỗ | Lịch được tạo, số chỗ cập nhật và xác nhận được gửi |
+| Place order | Product in stock, payment succeeds | Order confirmed, transaction matches, notification sent |
+| Place order | Payment declined | Order not marked paid; user receives appropriate notice |
+| Cancel order | Cancel order in permitted state | Order canceled, inventory and refund follow policy |
+| Register | User signs up with valid details | Account created and verification status correct |
+| Book appointment | Book an available time slot | Booking created, availability updated, confirmation sent |
 
-Không cần kiểm tra mọi trường hợp mã lỗi của cổng thanh toán qua E2E. Các mã và điều kiện chi tiết có thể được kiểm tra ở tầng tích hợp hoặc hợp đồng; E2E giữ các kịch bản đại diện chứng minh kết quả nghiệp vụ.
+There is no need to test every payment gateway error code via E2E. Detailed error codes and conditions can be tested at the integration or contract layer; E2E keeps representative scenarios proving business outcomes.
 
-### 4.4. Ưu tiên theo rủi ro và độ quan trọng của hành trình
+### 4.4. Prioritizing by Risk and Journey Criticality
 
-Có thể đánh giá hành trình theo:
+Journeys can be evaluated by:
 
-- Giá trị với người dùng và hoạt động kinh doanh.
-- Số lượng người dùng hoặc giao dịch bị ảnh hưởng.
-- Mức độ nghiêm trọng nếu hành trình thất bại.
-- Số lượng thành phần và hệ thống tham gia.
-- Tần suất sử dụng.
-- Lịch sử sự cố và độ ổn định hiện tại.
-- Khả năng phát hiện vấn đề qua giám sát vận hành.
+- Value to users and business operations.
+- Number of affected users or transactions.
+- Severity if the journey fails.
+- Number of participating components and systems.
+- Usage frequency.
+- Incident history and current stability.
+- Ability to detect issues via operational monitoring.
 
-Một ma trận đơn giản:
+A simple matrix:
 
-| Mức ưu tiên | Đặc điểm | Phân bổ E2E |
+| Priority | Characteristics | E2E allocation |
 |---|---|---|
-| Rất cao | Luồng cốt lõi, hậu quả nghiêm trọng hoặc nhiều phụ thuộc quan trọng | Có E2E cho luồng chính và nhánh rủi ro trọng yếu; chạy ở các mốc phát hành phù hợp |
-| Cao | Luồng thường dùng, ảnh hưởng đáng kể đến người dùng | Có E2E đại diện; chạy theo lịch hồi quy hoặc trước phát hành |
-| Trung bình | Luồng ít dùng hơn, tác động có thể kiểm soát | Cân nhắc E2E khi có rủi ro xuyên hệ thống; phần chi tiết ở tầng dưới |
-| Thấp | Hành vi ít ảnh hưởng, dễ phát hiện và phục hồi | Ưu tiên kiểm thử ở tầng nhỏ hơn; E2E chỉ khi có giá trị bổ sung |
+| Very high | Core flows, severe consequences, or critical dependencies | E2E for main flow and high-risk branches; run at appropriate release milestones |
+| High | Frequently used flows with significant user impact | Representative E2E; run on regression schedule or pre-release |
+| Medium | Less frequent flows with controllable impact | Consider E2E when cross-system risk exists; details at lower layers |
+| Low | Low-impact behavior, easy to detect and recover | Prioritize smaller-layer tests; E2E only when providing extra value |
 
-Mức ưu tiên không cố định. Một hành trình ít dùng vẫn có thể cần E2E nếu liên quan đến quyền riêng tư, tiền, an toàn hoặc nghĩa vụ quan trọng.
+Priority is not fixed. An infrequently used journey might still need E2E if it involves privacy, money, safety, or major obligations.
 
-## 5. Ví dụ: phân bổ kiểm chứng cho hành trình mua hàng
+## 5. Example: Allocating Verification for a Purchase Journey
 
-Giả sử hành trình mua hàng đi qua giao diện cửa hàng, dịch vụ giỏ hàng, dịch vụ đơn hàng, tồn kho, cổng thanh toán và hệ thống thông báo.
+Suppose a purchase journey passes through the storefront UI, cart service, order service, inventory, payment gateway, and notification system.
 
-### 5.1. Mục tiêu nghiệp vụ
+### 5.1. Business Objective
 
-Khách có thể mua sản phẩm còn hàng, thanh toán đúng số tiền và nhận xác nhận đơn. Hệ thống không tạo đơn hoặc giao dịch trùng khi người dùng gửi lại yêu cầu.
+Customers can purchase in-stock products, pay the accurate amount, and receive order confirmation. The system does not create duplicate orders or transactions when users resubmit requests.
 
-### 5.2. Phân bổ kiểm thử theo tầng
+### 5.2. Test Allocation Across Layers
 
-| Nội dung cần xác minh | Tầng phù hợp | Lý do |
+| Verification item | Suitable layer | Rationale |
 |---|---|---|
-| Công thức tính tổng giá, giảm giá và thuế với nhiều tổ hợp | Đơn vị | Có thể kiểm tra nhiều dữ liệu nhanh và cô lập |
-| Quy tắc giữ tồn kho và từ chối khi hết hàng | Thành phần / tích hợp | Cần xác nhận xử lý dữ liệu và tương tác với kho |
-| Cấu trúc và ý nghĩa yêu cầu gửi sang cổng thanh toán | Hợp đồng | Xác nhận hai bên thống nhất giao tiếp |
-| Xử lý timeout, thông báo lặp và thử lại | Tích hợp | Cần kiểm tra hành vi tại ranh giới dịch vụ |
-| Khách hoàn tất mua hàng qua giao diện và nhận xác nhận | E2E | Chứng minh hành trình cốt lõi qua các thành phần |
-| Trạng thái đơn, giao dịch và thông báo nhất quán | E2E kết hợp đối soát | Xác nhận kết quả cuối ở nhiều điểm có thẩm quyền |
+| Formulas for subtotal, discount, and tax across many combinations | Unit | Can test diverse data quickly and in isolation |
+| Inventory reservation rules and out-of-stock rejection | Component / integration | Needs data handling and inventory interaction check |
+| Structure and meaning of requests sent to payment gateway | Contract | Confirms both sides agree on communication |
+| Handling timeouts, duplicate messages, and retries | Integration | Must check behavior at service boundaries |
+| Customer completes purchase via UI and sees confirmation | E2E | Proves core journey across components |
+| Order, transaction, and notification states are consistent | E2E combined with reconciliation | Confirms final outcomes across authoritative sources |
 
-### 5.3. Một kịch bản E2E thành công
+### 5.3. A Successful E2E Scenario
 
 ```gherkin
-Feature: Mua hàng
+Feature: Purchase
 
-  Scenario: Khách mua sản phẩm còn hàng và thanh toán thành công
-    Given khách có một giỏ hàng hợp lệ
-      And sản phẩm còn đủ tồn kho
-      And cổng thanh toán thử nghiệm sẵn sàng
-    When khách xác nhận đặt hàng
-      And hoàn tất thanh toán
-    Then hệ thống tạo một đơn hàng đã xác nhận
-      And giao dịch thanh toán khớp với tổng tiền đơn hàng
-      And tồn kho được cập nhật theo chính sách
-      And khách nhận được thông báo xác nhận
+  Scenario: Customer buys an in-stock product and pays successfully
+    Given the customer has a valid cart
+      And the product has sufficient inventory
+      And the test payment gateway is ready
+    When the customer confirms the order
+      And completes payment
+    Then the system creates a confirmed order
+      And the payment transaction matches the order total
+      And inventory is updated according to policy
+      And the customer receives a confirmation notification
 ```
 
-Kịch bản cần có dữ liệu kiểm thử riêng và cơ chế dọn dữ liệu sau khi chạy. Khi kiểm tra giao dịch, dùng mã tương quan hoặc mã đơn để xác định đúng bản ghi thay vì chỉ tìm một giao dịch bất kỳ.
+The scenario needs isolated test data and a post-run cleanup mechanism. When inspecting transactions, use a correlation ID or order ID to identify the exact record rather than looking up an arbitrary transaction.
 
-### 5.4. Kịch bản lỗi và phạm vi phù hợp
+### 5.4. Failure Scenarios and Appropriate Scope
 
-Nếu cổng thanh toán từ chối, E2E có thể xác nhận khách nhìn thấy kết quả phù hợp và đơn không bị ghi nhận đã thanh toán. Các mã từ chối, trường hợp chữ ký sai hoặc cấu trúc phản hồi lỗi nên được kiểm tra sâu hơn ở tầng hợp đồng và tích hợp.
+If the payment gateway declines, E2E can verify the customer sees an appropriate result and the order is not marked paid. Specific decline codes, invalid signature cases, or error response structures should be tested more deeply at the contract and integration layers.
 
-Nếu phản hồi bị timeout sau khi cổng thanh toán đã xử lý giao dịch, đây là rủi ro xuyên hệ thống đáng cân nhắc cho một E2E đại diện. Kịch bản cần xác minh hệ thống không thu tiền lần hai khi thử lại và có thể đối soát trạng thái. Việc tạo tình huống này cần môi trường thử nghiệm hoặc mô phỏng được kiểm soát.
+If a timeout occurs after the payment gateway has processed the transaction, this is a cross-system risk worth considering for a representative E2E test. The scenario must verify the system does not charge twice on retry and can reconcile states. Reproducing this requires a controlled test environment or simulation.
 
-## 6. Thiết kế E2E đáng tin cậy
+## 6. Designing Reliable E2E Tests
 
-E2E đi qua nhiều thành phần nên dễ bị ảnh hưởng bởi dữ liệu, môi trường và thời gian xử lý. Thiết kế tốt giúp kết quả phản ánh lỗi sản phẩm thay vì nhiễu từ hạ tầng kiểm thử.
+Because E2E spans many components, it is susceptible to data, environment, and timing issues. Good design ensures results reflect product defects rather than test infrastructure noise.
 
-### 6.1. Quản lý dữ liệu kiểm thử
+### 6.1. Managing Test Data
 
-Dữ liệu E2E cần:
+E2E data needs to:
 
-- Có thể tạo và nhận diện riêng cho mỗi lần chạy.
-- Đại diện cho điều kiện nghiệp vụ cần kiểm chứng.
-- Không chứa dữ liệu cá nhân hoặc bí mật thật nếu chưa được cho phép.
-- Không xung đột giữa các lần chạy song song.
-- Có thể dọn hoặc đưa về trạng thái ban đầu an toàn.
-- Có mã tương quan để truy vết qua nhiều hệ thống.
+- Be creatable and uniquely identifiable per run.
+- Represent the business conditions under verification.
+- Contain no real personal or confidential data unless authorized.
+- Not conflict across parallel runs.
+- Be safely cleanable or resettable to initial state.
+- Carry correlation IDs to trace across multiple systems.
 
-Tránh dùng một tài khoản hoặc một đơn hàng cố định cho nhiều kiểm thử đồng thời. Hai kịch bản có thể thay đổi cùng một trạng thái và gây lỗi không ổn định. Có thể tạo dữ liệu theo mã chạy duy nhất hoặc cấp bộ dữ liệu độc lập.
+Avoid using a single fixed account or order for multiple concurrent tests. Two scenarios can mutate the same state and cause flaky failures. Generate data per unique run ID or provision independent datasets.
 
-### 6.2. Kiểm soát môi trường và phụ thuộc
+### 6.2. Controlling Environments and Dependencies
 
-Ghi rõ:
+Clearly document:
 
-- Phiên bản ứng dụng và cấu hình đang kiểm thử.
-- Dịch vụ thật, dịch vụ giả lập và điểm nào được thay thế.
-- Tài khoản, quyền truy cập và dữ liệu được cấp.
-- Trạng thái của hàng đợi, tác vụ nền và dịch vụ bên ngoài.
-- Điều kiện mạng, thời gian chờ và giới hạn tài nguyên.
-- Cách khởi tạo và dọn môi trường.
+- Application versions and configurations under test.
+- Real services, simulated services, and where substitutions occur.
+- Provisioned accounts, permissions, and data.
+- Status of queues, background jobs, and external services.
+- Network conditions, timeouts, and resource limits.
+- Environment setup and teardown procedures.
 
-Nếu một dịch vụ quan trọng được thay bằng mock, kiểm thử không còn xác nhận tích hợp thật qua ranh giới đó. Điều này có thể phù hợp để kiểm tra một hành trình với phụ thuộc được kiểm soát, nhưng phải ghi rõ giới hạn bằng chứng và có kiểm thử tích hợp riêng cho dịch vụ thật.
+If a critical service is replaced by a mock, the test no longer verifies real integration across that boundary. This may be fine for testing a journey with controlled dependencies, but evidence limitations must be documented alongside separate integration tests for the real service.
 
-### 6.3. Xử lý bất đồng bộ
+### 6.3. Handling Asynchrony
 
-Một số bước không hoàn tất ngay sau thao tác của người dùng, chẳng hạn gửi email, xử lý thanh toán hoặc cập nhật báo cáo. Không nên dùng thời gian chờ cố định quá dài hoặc giả định mọi bước hoàn tất tức thì.
+Some steps do not finish immediately after user actions, such as sending emails, processing payments, or updating reports. Avoid overly long fixed waits or assuming instant completion.
 
-Nên:
+Recommended practices:
 
-- Chờ theo điều kiện có thể quan sát, với thời hạn tối đa rõ ràng.
-- Dùng mã tương quan để theo dõi sự kiện và bản ghi liên quan.
-- Phân biệt trạng thái trung gian hợp lệ với trạng thái cuối.
-- Xác định thời hạn hoàn tất theo yêu cầu nghiệp vụ.
-- Thu thập log hoặc dấu vết khi quá thời hạn.
-- Tránh lặp thao tác gây tác dụng phụ chỉ vì chưa nhận được phản hồi.
+- Wait on observable conditions with a clear maximum timeout.
+- Use correlation IDs to track related events and records.
+- Distinguish valid intermediate states from final states.
+- Define completion deadlines based on business requirements.
+- Collect logs or traces upon timeout.
+- Avoid repeating side-effect-producing actions simply because a response has not arrived yet.
 
-### 6.4. Chọn điểm xác minh ổn định
+### 6.4. Choosing Stable Verification Points
 
-Khi kiểm thử giao diện, dùng định danh phần tử ổn định như thuộc tính truy cập hoặc test ID đã thống nhất. Tránh phụ thuộc vào vị trí, màu sắc hoặc cấu trúc DOM dễ thay đổi nếu những chi tiết đó không phải mục tiêu kiểm thử.
+When testing UI, use stable element identifiers such as accessibility attributes or agreed test IDs. Avoid relying on fragile positions, colors, or DOM structures if those details are not the test objective.
 
-Kết quả nên được kiểm tra ở nhiều điểm có ý nghĩa:
+Outcomes should be checked at multiple meaningful points:
 
-- Giao diện hiển thị điều người dùng cần biết.
-- API hoặc dịch vụ trả về trạng thái đúng.
-- Dữ liệu nghiệp vụ được lưu đúng.
-- Sự kiện hoặc thông báo được phát ra theo yêu cầu.
-- Không có bản ghi trùng hoặc tác dụng phụ sai.
+- UI displays what the user needs to know.
+- API or service returns the right status.
+- Business data is persisted accurately.
+- Events or notifications are emitted as required.
+- No duplicate records or wrong side effects exist.
 
-Không cần kiểm tra mọi tầng trong mọi kịch bản. Chọn điểm xác minh đủ để chứng minh mục tiêu và giúp chẩn đoán khi thất bại.
+Not every layer needs checking in every scenario. Pick verification points sufficient to prove the goal and aid diagnosis on failure.
 
-### 6.5. Giữ kịch bản độc lập và có thể lặp lại
+### 6.5. Keeping Scenarios Independent and Repeatable
 
-Mỗi E2E nên tự chuẩn bị dữ liệu, thực hiện hành trình và dọn trạng thái trong phạm vi được phép. Kịch bản không nên phụ thuộc vào việc một E2E khác chạy trước và để lại dữ liệu.
+Each E2E test should prepare its own data, execute the journey, and clean up state within permitted bounds. Scenarios should not depend on another E2E running beforehand and leaving data behind.
 
-Nếu cần kiểm tra chuỗi nhiều hành trình có quan hệ, hãy coi đó là một kịch bản tổng hợp có chủ đích và ghi rõ thứ tự. Nếu không, chia thành các kịch bản độc lập để có thể chạy riêng hoặc song song.
+If testing a sequence of related journeys is necessary, treat it as an intentional composite scenario and document ordering explicitly. Otherwise, split into independent scenarios so they can run individually or in parallel.
 
-### 6.6. Tránh flaky test
+### 6.6. Avoiding Flaky Tests
 
-Flaky test là kiểm thử có cùng mã và điều kiện nhưng lúc đạt lúc không do yếu tố không ổn định như timing, dữ liệu chia sẻ, mạng hoặc môi trường.
+A flaky test passes and fails inconsistently with the same code and conditions due to instability factors like timing, shared data, networks, or environments.
 
-Cách giảm:
+Mitigation steps:
 
-- Chờ điều kiện thay vì ngủ một khoảng thời gian tùy ý.
-- Cô lập dữ liệu và tài khoản giữa các lần chạy.
-- Dùng môi trường và phụ thuộc có trạng thái xác định.
-- Tránh phụ thuộc vào thứ tự chạy.
-- Xác định rõ thời hạn cho xử lý bất đồng bộ.
-- Ghi lại log, ảnh chụp và mã tương quan khi thất bại.
-- Phân loại lỗi sản phẩm, lỗi môi trường và lỗi kiểm thử.
-- Không tự động retry vô hạn để che giấu lỗi không ổn định.
+- Wait for conditions instead of sleeping arbitrary durations.
+- Isolate data and accounts between runs.
+- Use deterministic environments and dependencies.
+- Avoid run-order dependencies.
+- Set clear deadlines for asynchronous processing.
+- Capture logs, screenshots, and correlation IDs on failure.
+- Classify product bugs, environment issues, and test defects.
+- Do not infinitely auto-retry to mask instability.
 
-Khi một E2E flaky, cần tìm nguyên nhân và sửa. Retry có kiểm soát có thể hỗ trợ chẩn đoán trong thời gian ngắn, nhưng không nên biến một kiểm thử không đáng tin thành tín hiệu đạt.
+When an E2E test is flaky, find the root cause and fix it. Controlled retries can assist short-term diagnosis, but should never turn an unreliable test into a passing signal.
 
-## 7. Tổ chức chạy E2E trong vòng đời phát triển
+## 7. Scheduling E2E Execution in the Development Lifecycle
 
-Không phải tất cả E2E cần chạy ở mọi lần commit. Hãy phân bổ theo tốc độ phản hồi và mức độ rủi ro.
+Not all E2E tests need to run on every commit. Allocate execution based on feedback speed and risk level.
 
-### 7.1. Các mốc chạy phù hợp
+### 7.1. Appropriate Execution Milestones
 
-| Mốc | Phạm vi gợi ý | Mục tiêu |
+| Milestone | Suggested scope | Objective |
 |---|---|---|
-| Khi phát triển tính năng | E2E mục tiêu trên hành trình liên quan nếu môi trường đủ ổn định | Phản hồi sớm về luồng bị thay đổi |
-| Pull request / tích hợp liên tục | Smoke và một tập E2E cốt lõi nhanh | Phát hiện lỗi nghiêm trọng trước khi hợp nhất |
-| Build định kỳ | Bộ E2E rộng hơn với nhiều hành trình và biến thể | Phát hiện lỗi lan rộng |
-| Trước phát hành | E2E rủi ro cao trên môi trường gần sản xuất | Xác nhận hành trình trọng yếu trong cấu hình phát hành |
-| Sau triển khai | Smoke hoặc synthetic journey được kiểm soát | Xác nhận dịch vụ thực tế hoạt động sau phát hành |
+| During feature development | Targeted E2E on related journeys if environment is stable enough | Early feedback on changed flows |
+| Pull request / CI | Smoke and a fast core E2E subset | Catch critical defects before merge |
+| Scheduled build | Broader E2E suite covering more journeys and variants | Detect widespread regressions |
+| Pre-release | High-risk E2E in near-production environment | Confirm critical journeys in release configuration |
+| Post-deployment | Controlled smoke or synthetic journey | Confirm live service operates after release |
 
-Một số tổ chức chạy E2E trên mỗi pull request khi bộ kiểm thử nhỏ và ổn định. Tổ chức khác chạy tập cốt lõi trên pull request và tập rộng theo lịch. Quyết định phụ thuộc vào thời gian phản hồi, năng lực môi trường, mức rủi ro và chi phí bảo trì.
+Some organizations run E2E on every pull request when the suite is small and stable. Others run a core subset on pull requests and a wider suite on schedule. The choice depends on feedback time, environment capacity, risk level, and maintenance cost.
 
-### 7.2. Tách smoke test, hồi quy và giám sát hành trình
+### 7.2. Separating Smoke Tests, Regression, and Journey Monitoring
 
-Các hoạt động này có liên quan nhưng mục tiêu khác nhau:
+These activities are related but have different goals:
 
-- **Smoke test:** kiểm tra nhanh các chức năng cơ bản để xác định bản dựng hoặc môi trường có đủ điều kiện cho kiểm thử sâu hơn.
-- **E2E hồi quy:** chạy lại các hành trình đã chọn để phát hiện tác động ngoài dự kiến từ thay đổi.
-- **Synthetic monitoring:** định kỳ mô phỏng một số thao tác hoặc yêu cầu trên môi trường đang vận hành để phát hiện suy giảm dịch vụ.
+- **Smoke test:** quick check of basic functions to determine if a build or environment is fit for deeper testing.
+- **E2E regression:** re-running selected journeys to detect unintended side effects from changes.
+- **Synthetic monitoring:** periodically simulating actions or requests in a live operational environment to detect service degradation.
 
-Một synthetic journey có thể giống E2E về thao tác, nhưng phục vụ giám sát vận hành, cần quản lý tần suất, dữ liệu và tác dụng phụ cẩn thận. Một bộ E2E trong môi trường kiểm thử không thay thế giám sát trên hệ thống thật.
+A synthetic journey may resemble E2E in steps, but it serves operational monitoring and requires careful management of frequency, data, and side effects. An E2E suite in a test environment does not replace monitoring on the live system.
 
-### 7.3. Đánh giá kết quả chạy
+### 7.3. Evaluating Run Results
 
-Báo cáo E2E cần phân biệt:
+E2E reporting should distinguish:
 
-- Đạt: hành trình hoàn tất và các kết quả mong đợi được xác minh.
-- Không đạt: hành vi thực tế khác tiêu chí hoặc có tác dụng phụ sai.
-- Bị chặn: không thể thực hiện do môi trường, dữ liệu, quyền hoặc phụ thuộc.
-- Không ổn định: kết quả thay đổi giữa các lần chạy trong điều kiện tương đương.
-- Bỏ qua: không chạy theo quyết định phạm vi đã ghi nhận.
+- Passed: journey completed and expected outcomes verified.
+- Failed: actual behavior deviated from criteria or wrong side effects occurred.
+- Blocked: unable to execute due to environment, data, permissions, or dependencies.
+- Flaky: results varied across runs under equivalent conditions.
+- Skipped: not executed per a documented scope decision.
 
-Khi thất bại, cần có đủ bằng chứng để xác định bước nào lỗi, dữ liệu nào liên quan và các hệ thống nào đã nhận tác động. Không nên đánh dấu đạt nếu chỉ có thao tác đầu vào thành công nhưng chưa xác nhận kết quả cuối.
+On failure, gather enough evidence to pinpoint which step failed, what data was involved, and which systems were impacted. Do not mark a run as passed if only initial input actions succeeded without verifying final outcomes.
 
-## 8. Quản lý và cải tiến danh mục E2E
+## 8. Managing and Improving the E2E Portfolio
 
-Danh mục E2E cần được xem như một tài sản sống. Hành trình, sản phẩm, rủi ro và kiến trúc thay đổi; bộ kiểm thử cũng cần được cập nhật.
+The E2E portfolio must be treated as a living asset. As journeys, products, risks, and architectures evolve, the test suite must be updated as well.
 
-### 8.1. Thông tin cần quản lý cho mỗi hành trình
+### 8.1. Information to Track for Each Journey
 
-| Trường | Nội dung |
+| Field | Contents |
 |---|---|
-| Journey ID | Mã định danh hành trình |
-| Tên hành trình | Mục tiêu nghiệp vụ ngắn gọn |
-| Tác nhân | Người dùng, vai trò hoặc hệ thống khởi tạo |
-| Điểm bắt đầu và kết thúc | Điều kiện đầu và kết quả cuối |
-| Mức ưu tiên | Dựa trên giá trị, tần suất và rủi ro |
-| Phụ thuộc | Thành phần, dịch vụ và hệ thống ngoài |
-| Kịch bản E2E | Các biến thể được kiểm tra |
-| Tầng bổ trợ | Unit, component, contract hoặc integration liên quan |
-| Môi trường | Môi trường và cấu hình sử dụng |
-| Dữ liệu | Cách tạo, nhận diện và dọn dữ liệu |
-| Bằng chứng | Nguồn xác minh kết quả |
-| Tần suất chạy | Pull request, định kỳ, trước phát hành hoặc sau triển khai |
-| Chủ sở hữu | Người chịu trách nhiệm duy trì |
-| Giới hạn | Thành phần mô phỏng, rủi ro chưa bao phủ và điều kiện đặc biệt |
+| Journey ID | Journey identifier |
+| Journey name | Concise business objective |
+| Actor | Initiating user, role, or system |
+| Start and end points | Preconditions and final outcome |
+| Priority | Based on value, frequency, and risk |
+| Dependencies | Components, services, and external systems |
+| E2E scenarios | Variants being tested |
+| Supporting layers | Related unit, component, contract, or integration tests |
+| Environment | Environment and configuration used |
+| Data | How data is created, identified, and cleaned up |
+| Evidence | Verification sources for outcomes |
+| Execution cadence | Pull request, scheduled, pre-release, or post-deploy |
+| Owner | Party responsible for maintenance |
+| Limitations | Simulated components, uncovered risks, and special conditions |
 
-### 8.2. Đánh giá hiệu quả bộ E2E
+### 8.2. Evaluating E2E Suite Effectiveness
 
-Theo dõi các chỉ số có ý nghĩa:
+Track meaningful metrics:
 
-- Tỷ lệ hành trình quan trọng được bao phủ.
-- Tỷ lệ chạy đạt, không đạt, bị chặn và không ổn định.
-- Thời gian chạy của tập E2E cốt lõi và tập rộng.
-- Thời gian trung bình để xác định nguyên nhân lỗi.
-- Số lỗi thực tế được phát hiện trước phát hành.
-- Số lỗi hồi quy lọt qua bộ kiểm thử.
-- Chi phí bảo trì và số kịch bản lỗi thời.
-- Mức độ trùng lặp giữa E2E và kiểm thử tầng dưới.
+- Percentage of critical journeys covered.
+- Pass, fail, blocked, and flaky run rates.
+- Execution time of core and extended E2E subsets.
+- Mean time to diagnose failure root causes.
+- Real defects caught prior to release.
+- Escaped regressions missed by the suite.
+- Maintenance cost and count of obsolete scenarios.
+- Degree of overlap between E2E and lower-layer tests.
 
-Không nên tối ưu chỉ số tỷ lệ đạt bằng cách xóa các kịch bản khó hoặc nới lỏng tiêu chí. Hãy xem xét giá trị phát hiện lỗi, độ tin cậy và khả năng cung cấp bằng chứng của từng kịch bản.
+Do not optimize pass rates by deleting difficult scenarios or loosening criteria. Evaluate each scenario's defect-detection value, reliability, and evidence quality.
 
-### 8.3. Khi nào cần thêm, sửa hoặc loại bỏ E2E?
+### 8.3. When to Add, Modify, or Remove E2E Tests?
 
-**Thêm E2E** khi xuất hiện hành trình cốt lõi mới, một tích hợp quan trọng mới hoặc sự cố cho thấy cần xác nhận kết quả xuyên hệ thống.
+**Add E2E** when a new core journey, a critical integration, or an incident reveals the need to confirm cross-system outcomes.
 
-**Sửa E2E** khi quy trình, giao diện, dữ liệu, trạng thái hoặc hợp đồng thay đổi. Cập nhật tiền điều kiện, kết quả mong đợi và nguồn bằng chứng.
+**Modify E2E** when workflows, UI, data, states, or contracts change. Update preconditions, expected results, and evidence sources.
 
-**Loại bỏ E2E** khi hành trình không còn được hỗ trợ, kịch bản trùng lặp mà không cung cấp thêm bảo đảm, hoặc chi phí bảo trì vượt giá trị. Trước khi loại, xác nhận rủi ro được bao phủ ở đâu và cập nhật ma trận truy vết.
+**Remove E2E** when a journey is retired, a scenario duplicates coverage without adding assurance, or maintenance cost outweighs value. Before removing, confirm where the risk is covered and update the traceability matrix.
 
-### 8.4. Duy trì tính đại diện
+### 8.4. Maintaining Representativeness
 
-Một bộ E2E nhỏ không có nghĩa là chỉ kiểm tra một người dùng hoặc một cấu hình. Dữ liệu và biến thể cần đại diện cho các điều kiện quan trọng như vai trò, loại khách hàng, khu vực, phương thức thanh toán hoặc thiết bị được hỗ trợ.
+A small E2E suite does not mean testing only one user or one configuration. Data and variants must represent key conditions such as roles, customer types, regions, payment methods, or supported devices.
 
-Hãy dùng phân tích rủi ro để chọn tổ hợp đại diện, còn các tổ hợp chi tiết có thể được bao phủ ở tầng thấp hơn. Khi có sự cố thực tế, xem xét liệu danh mục có thiếu hành trình hoặc điều kiện quan trọng hay không.
+Use risk analysis to select representative combinations while covering detailed combinations at lower layers. When real incidents occur, inspect whether the portfolio missed an important journey or condition.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-1. **Đưa mọi trường hợp lên E2E:** làm bộ kiểm thử chậm, khó bảo trì và khó chẩn đoán.
-2. **Chỉ kiểm tra giao diện:** không xác minh kết quả nghiệp vụ và dữ liệu cuối cùng.
-3. **Không xác định ranh giới thật:** gọi một kịch bản là E2E dù các dịch vụ quan trọng đều bị mock.
-4. **Chỉ có luồng thành công:** bỏ qua từ chối, hủy, thử lại và phục hồi ở các hành trình rủi ro cao.
-5. **Dùng dữ liệu dùng chung:** khiến các lần chạy tranh chấp trạng thái và tạo kết quả không ổn định.
-6. **Chờ theo thời gian cố định:** làm kiểm thử chậm hoặc thất bại ngẫu nhiên khi hệ thống xử lý bất đồng bộ.
-7. **Không có bằng chứng ở điểm cuối:** chỉ xác nhận nút đã được nhấn hoặc trang đã chuyển.
-8. **Coi retry là giải pháp:** che giấu nguyên nhân flaky thay vì sửa dữ liệu, timing hoặc môi trường.
-9. **Chạy E2E quá muộn:** phát hiện lỗi tích hợp sau khi nhiều thay đổi đã tích lũy.
-10. **Không duy trì danh mục:** để kịch bản lỗi thời, trùng lặp hoặc không còn đại diện cho hành trình hiện tại.
+1. **Pushing every case to E2E:** makes the suite slow, hard to maintain, and difficult to diagnose.
+2. **Checking only the UI:** fails to verify business outcomes and final persisted data.
+3. **Not defining real boundaries:** calling a scenario E2E even when critical services are mocked.
+4. **Testing only happy paths:** omitting declines, cancellations, retries, and recovery in high-risk journeys.
+5. **Using shared data:** causes concurrent runs to contend over state and produce unstable results.
+6. **Waiting with fixed sleeps:** slows tests or causes random failures under asynchronous processing.
+7. **Missing endpoint evidence:** only asserting a button was clicked or a page navigated.
+8. **Treating retries as a fix:** masks flaky root causes instead of fixing data, timing, or environment issues.
+9. **Running E2E too late:** discovers integration defects after many changes have accumulated.
+10. **Neglecting portfolio maintenance:** leaves obsolete, duplicate scenarios that no longer represent current journeys.
 
-## 10. Checklist khi phân bổ E2E trong danh mục kiểm chứng hành trình
+## 10. Checklist for Allocating E2E in the Journey Verification Portfolio
 
-- [ ] Đã xác định các hành trình và mục tiêu nghiệp vụ quan trọng.
-- [ ] Mỗi hành trình có tác nhân, điểm bắt đầu, điểm kết thúc và kết quả mong đợi rõ ràng.
-- [ ] Đã xác định các thành phần và ranh giới hệ thống thực sự cần được xác nhận.
-- [ ] Đã chọn kịch bản E2E theo giá trị, tần suất và rủi ro.
-- [ ] Các quy tắc và tổ hợp dữ liệu chi tiết được phân bổ về tầng phù hợp.
-- [ ] Đã phân biệt E2E với kiểm thử giao diện, smoke test và synthetic monitoring.
-- [ ] Đã ghi rõ dịch vụ thật, dịch vụ mô phỏng và giới hạn bằng chứng.
-- [ ] Dữ liệu, tài khoản và môi trường có thể tạo, cô lập và dọn an toàn.
-- [ ] Các bước bất đồng bộ có điều kiện chờ và thời hạn xác định.
-- [ ] Kết quả cuối được xác minh bằng nguồn dữ liệu hoặc bằng chứng có thẩm quyền.
-- [ ] Bộ E2E có lịch chạy phù hợp với vòng đời phát triển và phát hành.
-- [ ] Có cơ chế phân loại lỗi sản phẩm, lỗi môi trường và lỗi kiểm thử.
-- [ ] Có người chịu trách nhiệm duy trì và xem xét danh mục định kỳ.
-- [ ] Rủi ro chưa được E2E bao phủ được ghi nhận và có tầng kiểm thử bổ trợ.
+- [ ] Critical journeys and business objectives have been identified.
+- [ ] Each journey has a clear actor, start point, end point, and expected outcome.
+- [ ] Components and system boundaries genuinely requiring verification have been identified.
+- [ ] E2E scenarios have been selected by value, frequency, and risk.
+- [ ] Detailed rules and data combinations are allocated to appropriate layers.
+- [ ] E2E is distinguished from UI testing, smoke tests, and synthetic monitoring.
+- [ ] Real services, simulated services, and evidence limitations are documented.
+- [ ] Data, accounts, and environments can be safely created, isolated, and cleaned up.
+- [ ] Asynchronous steps have defined wait conditions and deadlines.
+- [ ] Final outcomes are verified against authoritative data sources or evidence.
+- [ ] E2E suite has an execution schedule aligned with development and release lifecycles.
+- [ ] Mechanisms exist to classify product defects, environment issues, and test bugs.
+- [ ] An owner is accountable for maintaining and periodically reviewing the portfolio.
+- [ ] Risks uncovered by E2E are logged and paired with supporting test layers.
 
-E2E có giá trị cao nhất khi chứng minh được một hành trình nghiệp vụ quan trọng qua những ranh giới thực sự cần xác nhận. Khi đặt E2E bên cạnh các tầng kiểm thử nhỏ hơn, chọn kịch bản theo rủi ro và duy trì dữ liệu cùng môi trường ổn định, danh mục kiểm chứng sẽ cung cấp bằng chứng xuyên suốt mà vẫn giữ được tốc độ phản hồi và khả năng bảo trì.
+E2E delivers maximum value when proving a critical business journey across boundaries that genuinely require verification. Placing E2E alongside smaller test layers, selecting scenarios by risk, and maintaining stable data and environments allow the verification portfolio to provide end-to-end evidence while preserving feedback speed and maintainability.

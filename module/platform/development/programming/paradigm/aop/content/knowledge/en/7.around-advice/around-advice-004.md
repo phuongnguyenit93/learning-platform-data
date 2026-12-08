@@ -1,169 +1,169 @@
-# Thay đổi tham số hoặc kết quả khi công cụ cho phép trong Around Advice
+# Modifying Parameters or Results When Permitted by the Tool in Around Advice
 
-## 1. Bản chất của việc thay đổi dữ liệu tại điểm can thiệp
+## 1. Nature of modifying data at an interception point
 
-Trong **Aspect-Oriented Programming (AOP)**, một **around advice** có thể được đặt bao quanh một **join point** được pointcut chọn. Trong mô hình có khả năng điều phối tiếp tục thực thi, around advice nhận quyền quyết định **có tiếp tục vào hành vi gốc hay không**, **tiếp tục với dữ liệu nào** và **giá trị nào được trả về phía caller**. Điều này khác before advice, vốn thông thường chỉ chạy trước join point mà không trực tiếp sở hữu cơ chế tiếp tục hay giá trị cuối cùng.
+In **Aspect-Oriented Programming (AOP)**, an **around advice** can be placed around a **join point** selected by a pointcut. In models capable of orchestrating execution continuation, around advice receives the authority to decide **whether to continue into the original behavior**, **which data to continue with**, and **which value to return to the caller**. This differs from before advice, which typically runs before the join point without directly owning the continuation mechanism or final return value.
 
-Một số ngôn ngữ AOP hỗ trợ gọi một thao tác tương tự **proceed** với đối số mới. Một số cơ chế interceptor cho phép chỉnh sửa danh sách đối số trước khi gọi target hoặc thay giá trị trả về sau lời gọi. Nhưng **không có bảo đảm phổ quát rằng mọi công cụ AOP đều cho phép sửa tham số, đổi kết quả hoặc bỏ qua target**: quyền hạn phụ thuộc loại join point, weaving/interception, API tiếp tục và hợp đồng kiểu của công cụ.
+Some AOP languages support calling an operation like **proceed** with new arguments. Some interceptor mechanisms allow modifying the argument list before invoking the target or replacing the return value after the call. However, **there is no universal guarantee that every AOP tool permits modifying parameters, swapping results, or skipping the target**: permissions depend on join point kind, weaving/interception, continuation API, and the tool's type contract.
 
-Mô hình ý tưởng:
+Conceptual model:
 
 ~~~text
-Caller gửi đối số A
+Caller passes argument A
         │
         ▼
-Pointcut chọn join point
+Pointcut selects join point
         │
         ▼
-Around advice nhận ngữ cảnh ban đầu
+Around advice receives initial context
         │
-        ├─ Kiểm tra A, quyết định gọi tiếp hay dừng
+        ├─ Inspect A, decide to proceed or stop
         │
-        ├─ Nếu gọi tiếp: tạo đối số A' hợp lệ
+        ├─ If proceeding: construct valid argument A'
         │       │
         │       ▼
         │    proceed(A') / invoke(target, A')
         │       │
         │       ▼
-        │    Target thực thi và trả R
+        │    Target executes and returns R
         │       │
-        └─ Có thể đổi R thành R' hợp lệ
+        └─ May change R into valid R'
                 │
                 ▼
-         Caller nhận R'
+         Caller receives R'
 ~~~
 
-Có ba quyết định **khác nhau** cần học:
+There are three **distinct** decisions to learn:
 
-1. **Thay đổi đối số đi vào target:** caller truyền A, target có thể nhận A' nếu cơ chế cho phép.
-2. **Thay đổi kết quả đưa về caller:** target trả R, caller có thể nhận R' nếu advice thay kết quả hợp lệ.
-3. **Bỏ qua hoặc lặp target:** advice có thể không tiếp tục, hoặc tiếp tục nhiều lần trong một số mô hình; điều này không đồng nhất với việc chỉ thay đối số/kết quả.
+1. **Changing arguments going into the target:** the caller passes A, and the target may receive A' if the mechanism permits.
+2. **Changing the result returned to the caller:** the target returns R, and the caller may receive R' if the advice substitutes a valid result.
+3. **Skipping or repeating the target:** the advice may skip proceeding, or proceed multiple times in some models; this is not identical to merely altering arguments/results.
 
-Thay đổi tham số hoặc kết quả là **thay đổi hành vi quan sát được của chương trình**, không còn là logging thuần túy. Vì thế phải có yêu cầu thiết kế cụ thể và kiểm thử hợp đồng.
+Modifying parameters or results **changes the observable behavior of the program**; it is no longer pure logging. Therefore, explicit design requirements and contract tests are required.
 
-## 2. Phân biệt bốn kiểu thay đổi thường bị nhầm lẫn
+## 2. Distinguishing four commonly confused modification types
 
-| Kiểu thay đổi | Ví dụ | Có chắc target nhận thay đổi không? |
+| Modification type | Example | Guaranteed target receives the change? |
 |---|---|---|
-| **Gán lại biến local trong advice** | Đổi biến amount từ 10 thành 20 trong scope advice | Không; việc gán lại local không tự sửa tham số của lời gọi gốc |
-| **Sửa trạng thái object mutable được chia sẻ** | Thêm phần tử vào List được bind từ argument | Target có thể thấy thay đổi trên cùng object, nhưng đó là side effect, không nhất thiết là thay thế argument |
-| **Thay argument lúc tiếp tục** | Gọi cơ chế proceed với amount mới | Có nếu công cụ cho phép và dữ liệu mới được bind đúng vị trí/chữ ký |
-| **Thay return sau khi target chạy** | Target trả 50, advice trả 52 | Caller có thể nhận 52 nếu công cụ cho phép, return type tương thích và không có advice bao ngoài đổi thêm |
+| **Reassigning a local variable inside advice** | Changing variable `amount` from 10 to 20 inside advice scope | No; local reassignment does not automatically modify the original call's parameter |
+| **Mutating state of a shared mutable object** | Adding an element to a `List` bound from an argument | Target may see changes on the same object, but that is a side effect, not necessarily argument replacement |
+| **Replacing the argument upon proceeding** | Calling the proceed mechanism with a new `amount` | Yes, if the tool allows it and the new data is bound in the exact position/signature |
+| **Replacing the return value after target runs** | Target returns 50, advice returns 52 | Caller can receive 52 if the tool permits, return type matches, and no outer advice alters it further |
 
-Ví dụ Java về reference:
+Java example of references:
 
 ~~~java
 static void inspect(java.util.List<String> values) {
-    values.add("marker"); // Mutate object mà caller và target có thể cùng thấy.
-    values = new java.util.ArrayList<>(); // Chỉ đổi local reference.
+    values.add("marker"); // Mutates the object both caller and target may see.
+    values = new java.util.ArrayList<>(); // Changes only the local reference.
 }
 ~~~
 
-Đây là đoạn minh họa, không phải chương trình Java độc lập. Java truyền **giá trị của reference** cho parameter. Nếu advice chỉ gán lại một local parameter, target không tự nhận reference mới; muốn thay argument ở ranh giới tiếp tục, phải dùng chức năng do mô hình AOP cung cấp.
+This is an illustrative snippet, not a standalone Java program. Java passes **the value of a reference** to parameters. If advice merely reassigns a local parameter, the target does not automatically receive the new reference; to replace an argument at the continuation boundary, you must use the facility provided by the AOP model.
 
-Một lỗi nghiêm trọng là gọi việc mutate object là “thay tham số an toàn” rồi quên rằng caller vẫn giữ reference đến object gốc. Điều này có thể gây side effect lâu dài ngoài join point.
+A serious mistake is calling object mutation "safe parameter replacement" and forgetting that the caller still holds a reference to the original object. That can cause long-lived side effects outside the join point.
 
-## 3. Around advice khác before, after và after returning như thế nào?
+## 3. How does around advice differ from before, after, and after returning?
 
-| Loại advice | Khi nào chạy? | Có thể tự điều phối target không? | Có thể trực tiếp đổi return của target theo nghĩa thông thường không? |
+| Advice kind | When does it run? | Can it orchestrate target invocation itself? | Can it directly alter the target's return in the usual sense? |
 |---|---|---|---|
-| **Before** | Trước join point | Thông thường không có proceed | Không; có thể throw hoặc mutate dữ liệu dùng chung |
-| **After returning** | Sau khi hoàn tất bình thường | Không trực tiếp điều phối việc gọi target | Thông thường để quan sát kết quả; không tự thay return theo kiểu around |
-| **After throwing** | Khi join point kết thúc bằng ngoại lệ phù hợp | Không trực tiếp điều phối | Thường dùng để quan sát/ghi lỗi |
-| **After/finally** | Khi rời join point theo quy tắc của engine | Không trực tiếp điều phối | Không có bảo đảm thay kết quả |
-| **Around** | Bao quanh phần tiếp tục của join point | Có thể quyết định khi nào/bao nhiêu lần tiếp tục nếu engine hỗ trợ | Có thể trả kết quả khác nếu API và hợp đồng kiểu cho phép |
+| **Before** | Before the join point | Normally has no proceed | No; can throw or mutate shared data |
+| **After returning** | After normal completion | Does not directly orchestrate target invocation | Normally for observing the result; cannot directly replace return like around |
+| **After throwing** | When join point ends with matching exception | Does not directly orchestrate | Usually for observing/logging errors |
+| **After/finally** | Upon exiting join point per engine rules | Does not directly orchestrate | No guarantee of altering the result |
+| **Around** | Wraps the continuation of the join point | Can decide when/how many times to proceed if engine supports | Can return a different result if API and type contract allow |
 
-“Có thể” không nghĩa “nên”. Một around advice chỉ để đo thời gian thường nên **trả nguyên kết quả và lan truyền nguyên ngoại lệ**, dù về kỹ thuật nó có khả năng thay đổi chúng.
+"Can" does not mean "should." An around advice meant solely for timing should normally **return the original result and propagate the original exception**, even though technically it has the capability to alter them.
 
-Ngược lại, một around advice thực hiện **cache**, **chặn thao tác**, **retry**, **giới hạn giá trị**, **chuyển đổi kiểu dữ liệu** hoặc **fallback** có thể có lý do chính đáng để thay đối số hoặc return. Lý do cần thể hiện qua hợp đồng và test, không giấu trong tên gọi chung “advice”.
+Conversely, an around advice implementing **caching**, **blocking**, **retry**, **clamping values**, **data type conversion**, or **fallback** may have valid reasons to replace arguments or returns. The rationale must be reflected in contracts and tests, not hidden behind a generic name like "advice."
 
-## 4. Quyền tiếp tục là điều kiện để biến đổi dữ liệu
+## 4. Continuation authority is a prerequisite for transforming data
 
-`proceed` hoặc continuation tương đương chuyển điều khiển vào phần còn lại của chuỗi advice, có thể qua nhiều advice trước target. Vì vậy cần tách **khả năng đọc đối số**, **quyền thay đối số lúc tiếp tục**, **quyền thay result** và **quyền điều phối số lần gọi**.
+`proceed` or an equivalent continuation transfers control into the remainder of the advice chain, potentially through multiple advice before the target. Therefore, separate **ability to read arguments**, **authority to replace arguments on proceed**, **authority to replace the result**, and **authority to orchestrate call count**.
 
-| Quyết định quanh continuation | Điều phải kiểm tra |
+| Decision around continuation | What must be checked |
 |---|---|
-| **Gọi tiếp một lần** | Target/inner advice nhận đúng args; kết quả và lỗi được chuyển tiếp hoặc biến đổi có hợp đồng |
-| **Không gọi tiếp** | Nếu trả fallback, đó phải là kết quả hợp lệ; side effect bắt buộc của target không được bỏ sót |
-| **Gọi tiếp nhiều lần** | Công cụ có hỗ trợ và thao tác có an toàn khi lặp không? Retry phải xét idempotency và số effect |
-| **Thay args/result** | API và loại join point có cho phép không? Kiểu, thứ tự, nullability và ý nghĩa nghiệp vụ có còn đúng không? |
+| **Proceed once** | Target/inner advice receive exact args; results and errors are forwarded or transformed under contract |
+| **Do not proceed** | If returning a fallback, it must be a valid result; mandatory target side effects must not be omitted |
+| **Proceed multiple times** | Does the tool support it and is the operation safe to repeat? Retry must account for idempotency and effect count |
+| **Replace args/result** | Do the API and join point kind allow it? Do types, order, nullability, and business meaning remain valid? |
 
-Đặc biệt, **gán lại một biến local không tự thay argument mà target nhận**. Những điểm này là ranh giới trước khi đi sâu vào việc thay dữ liệu ở các phần tiếp theo, không phải lời hứa rằng mọi AOP đều cung cấp một lệnh `proceed(newArgs)` thống nhất.
+Specifically, **reassigning a local variable does not automatically replace the argument the target receives**. These boundaries come before diving into data replacement in the sections below—not a promise that every AOP tool provides a uniform `proceed(newArgs)` call.
 
-## 5. Thay đổi đối số đầu vào: có những bước nào?
+## 5. Modifying input arguments: what steps are involved?
 
-Xét một phương thức:
+Consider a method:
 
 ~~~java
 int charge(int units);
 ~~~
 
-Đây là khai báo minh họa. Một chính sách kỹ thuật có thể yêu cầu **giới hạn units tối đa 5** trước khi tiếp tục.
+This is an illustrative declaration. A technical policy might require **capping `units` at a maximum of 5** before proceeding.
 
-Trình tự:
+Sequence:
 
-1. Nhận giá trị caller truyền, ví dụ units = 9.
-2. Kiểm tra loại dữ liệu, phạm vi, hợp lệ/ngữ nghĩa của đơn vị.
-3. Tạo giá trị mới, ví dụ min(9, 5) = 5.
-4. Tiếp tục gọi target **với 5**, nếu engine cho phép đổi argument.
-5. Target thực thi trên giá trị 5, không phải 9.
-6. Advice có thể quan sát kết quả hoặc thay đổi kết quả sau đó.
+1. Receive the value passed by the caller, e.g., `units = 9`.
+2. Validate data type, range, validity/unit semantics.
+3. Compute the new value, e.g., `min(9, 5) = 5`.
+4. Proceed to call the target **with 5**, if the engine permits replacing arguments.
+5. Target executes on value 5, not 9.
+6. Advice can observe or subsequently transform the result.
 
-Điểm then chốt: bước 4 **phải thực sự chuyển 5 vào đường tiếp tục**. Việc chỉ in “normalized = 5” hoặc gán lại biến local không bảo đảm target nhận được 5.
+Key point: step 4 **must actually pass 5 along the continuation path**. Simply printing "normalized = 5" or reassigning a local variable does not guarantee the target receives 5.
 
-### 5.1. Đúng số lượng và đúng vị trí
+### 5.1. Correct count and correct position
 
-Với chữ ký:
+With the signature:
 
 ~~~java
 String build(String name, int count, boolean urgent);
 ~~~
 
-Nếu cơ chế dùng argument array, phần tử 0 phải tương ứng name, phần tử 1 tương ứng count, phần tử 2 tương ứng urgent. Một thay đổi vị trí sẽ làm sai ý nghĩa hoặc thất bại kiểm tra kiểu.
+If the mechanism uses an argument array, element 0 must correspond to `name`, element 1 to `count`, and element 2 to `urgent`. Misplacing positions corrupts meaning or fails type checks.
 
-Khi dùng overload, **tên phương thức không đủ** phân biệt chữ ký. Hai overload có thể cần quy tắc normalize hoàn toàn khác.
+When overloads exist, **method name alone is insufficient** to distinguish signatures. Two overloads may need completely different normalization rules.
 
-### 5.2. Primitive, wrapper và chuyển kiểu
+### 5.2. Primitives, wrappers, and type conversions
 
-Java phân biệt primitive như int, long, boolean và kiểu reference như Integer, Long, Boolean. Khi engine dùng reflection, primitive có thể được đại diện dưới wrapper trong Object array, nhưng giá trị được truyền cuối cùng vẫn phải tương thích với method signature.
+Java distinguishes primitives such as `int`, `long`, `boolean` from reference types such as `Integer`, `Long`, `Boolean`. When an engine uses reflection, primitives may be represented as wrappers inside an `Object` array, yet the final passed value must still be compatible with the method signature.
 
-Không nên giả định:
+Do not assume:
 
-- Có thể gửi null cho primitive int.
-- Có thể gửi String thay cho int mà Java tự parse.
-- Có thể thu hẹp long sang int không mất dữ liệu.
-- Mọi conversion hợp lệ ở source Java cũng được interceptor thực hiện ngầm theo cách giống compiler.
+- You can pass `null` for primitive `int`.
+- You can pass `String` instead of `int` and Java will auto-parse it.
+- You can narrow `long` to `int` without data loss.
+- Every conversion valid in Java source is implicitly performed by an interceptor the same way as the compiler.
 
-Nếu cần convert, hãy convert có kiểm tra, xác định chính sách overflow và validate lại theo hợp đồng method.
+If conversion is needed, convert with checks, define overflow policies, and re-validate against the method contract.
 
-### 5.3. Reference type và immutable object
+### 5.3. Reference types and immutable objects
 
-Nếu caller truyền một String, không thể mutate nội dung bên trong String; muốn target thấy String khác phải thay reference được dùng tại lời gọi tiếp tục. Với mutable List, có hai lựa chọn mang nghĩa khác nhau:
+If the caller passes a `String`, you cannot mutate the contents inside that `String`; for the target to see a different `String`, you must swap the reference used at the continuation call. For a mutable `List`, there are two choices with different meanings:
 
 ~~~text
-Option A: mutate list cũ rồi tiếp tục với chính list đó
-Option B: tạo bản sao đã chuẩn hóa rồi tiếp tục với list mới
+Option A: mutate the old list and proceed with that same list
+Option B: create a normalized copy and proceed with the new list
 ~~~
 
-Option A thay dữ liệu mà caller có thể đang giữ; Option B có thể cô lập một số side effect nếu sao chép đúng độ sâu và loại dữ liệu. Copy shallow chỉ sao chép container, không sao chép mọi object con.
+Option A modifies data the caller might still hold; Option B can isolate certain side effects if copied to the right depth and type. Shallow copying only copies the container, not every child object.
 
-### 5.4. Null và validation
+### 5.4. Null and validation
 
-Null có thể là giá trị hợp lệ theo API hoặc là dấu hiệu input bị lỗi. Một around advice tự đổi null thành giá trị mặc định có thể che mất lỗi hoặc biến một tham số mang ý nghĩa “không có” thành dữ liệu giả.
+`Null` may be a valid value per API or a sign of bad input. An around advice silently replacing `null` with a default can mask bugs or turn a parameter meaning "absent" into fabricated data.
 
-Chỉ normalize null khi **hợp đồng API** yêu cầu hoặc cho phép; ghi rõ sự khác nhau giữa “caller không cung cấp” và “caller cung cấp giá trị mặc định”.
+Normalize `null` only when **the API contract** requires or permits it; clearly distinguish "caller did not provide" from "caller provided a default value."
 
-## 6. Thay đổi giá trị trả về: phải bảo toàn những ràng buộc nào?
+## 6. Modifying the return value: which constraints must be preserved?
 
-Giả sử target trả về 50 nhưng advice thêm một khoản tính phí 2 và trả 52. Điều này hợp lệ về mặt kỹ thuật nếu:
+Suppose the target returns 50, yet advice adds a surcharge of 2 and returns 52. This is technically valid if:
 
-- Cả target và advice trả giá trị phù hợp với kiểu trả về khai báo.
-- Policy tính phí được phép áp dụng đúng tại điểm đó.
-- Không tạo tính phí kép khi có aspect hoặc wrapper khác.
-- Nếu target throw, không vô ý trả 52 như thể target thành công.
-- Nếu target được gọi nhiều lần, kết quả và side effect vẫn nhất quán.
+- Both target and advice return values matching the declared return type.
+- The surcharge policy is authorized to apply at that exact point.
+- No double-charging occurs when other aspects or wrappers exist.
+- If the target throws, you do not accidentally return 52 as if the target succeeded.
+- If the target is called multiple times, results and side effects remain consistent.
 
-Một giả mã:
+Pseudocode:
 
 ~~~text
 around selectedMethod:
@@ -172,30 +172,30 @@ around selectedMethod:
     return adjusted
 ~~~
 
-Không phải mọi ngôn ngữ AOP chấp nhận biểu thức trên đúng cú pháp. Ý tưởng là **advice lấy kết quả từ đường tiếp tục và chủ động chọn giá trị trả về**.
+Not every AOP language accepts the exact expression syntax above. The idea is that **advice captures the result from the continuation path and actively chooses the return value**.
 
-### 6.1. Kiểu trả về phải tương thích
+### 6.1. Return type must be compatible
 
-| Kiểu method gốc | Thay đổi phù hợp về mặt kiểu | Rủi ro thường gặp |
+| Original method type | Type-compatible modification | Common risks |
 |---|---|---|
-| **int / long / double** | Trả giá trị cùng kiểu tương thích theo engine | Overflow, precision, nhầm đơn vị tiền tệ |
-| **String** | Trả một String khác | Đổi ngữ nghĩa, encoding, nội dung bí mật |
-| **Object/interface** | Trả object triển khai interface được yêu cầu | ClassCastException hoặc thay behavior bất ngờ |
-| **Optional<T>** | Trả Optional phù hợp | Nhầm empty với lỗi/thất bại |
-| **void** | Không có return value nghiệp vụ | Không thể thay thành một số hoặc object như method có giá trị |
-| **Future/CompletionStage** | Trả một kết quả bất đồng bộ tương thích | Advice chỉ sửa wrapper, chưa chắc sửa payload khi future hoàn tất |
+| **int / long / double** | Return a compatible value of the same type per engine | Overflow, precision loss, currency unit mismatch |
+| **String** | Return another `String` | Semantic shift, encoding issues, sensitive contents |
+| **Object/interface** | Return an object implementing the required interface | `ClassCastException` or unexpected behavior change |
+| **Optional<T>** | Return an appropriate `Optional` | Confusing empty with error/failure |
+| **void** | No business return value | Cannot replace with a number or object as in value-returning methods |
+| **Future/CompletionStage** | Return a compatible asynchronous result | Advice only alters the wrapper, not necessarily the payload when future completes |
 
-Với method trả primitive, một interceptor trả null hoặc object không tương thích có thể gây lỗi runtime. Với generic, type erasure và bridge methods có thể khiến kiểm tra kiểu ở nhiều lớp khác nhau; phải xác minh với engine thực.
+For primitive-returning methods, an interceptor returning `null` or an incompatible object can cause runtime failures. For generics, type erasure and bridge methods can place type checks across different layers; verify against the real engine.
 
-### 6.2. Trả kết quả thay thế mà không gọi target
+### 6.2. Returning a replacement result without calling the target
 
-Nếu quanh một method có **cache hit**, advice có thể trả dữ liệu được lưu từ trước theo chính sách. Nhưng phải trả dữ liệu đúng tuổi, đúng key, đúng phân quyền và đúng type.
+If a method has a **cache hit**, advice can return previously stored data per policy. Yet it must return data with the right freshness, key, permissions, and type.
 
-Nếu target lẽ ra phải tăng bộ đếm nghiệp vụ, ghi transaction hoặc giữ invariant, bỏ qua target chỉ vì cache hit có thể làm sai hệ thống. Cache quanh **đọc dữ liệu thuần hoặc đọc được phép tái sử dụng** thường có hợp đồng dễ chứng minh hơn.
+If the target was supposed to increment a business counter, record a transaction, or maintain invariants, skipping the target solely for a cache hit can break the system. Caching around **pure reads or explicitly reusable reads** typically yields easier-to-prove contracts.
 
-### 6.3. Trả fallback sau ngoại lệ
+### 6.3. Returning a fallback after an exception
 
-Một around advice có thể bắt lỗi từ proceed và trả giá trị fallback, nếu công cụ hỗ trợ:
+An around advice can catch an error from proceed and return a fallback value, if supported by the tool:
 
 ~~~text
 around:
@@ -205,17 +205,17 @@ around:
         return approvedFallback
 ~~~
 
-Đây là quyết định thay đổi **exception contract**. Nếu caller cần biết rằng thao tác thất bại để rollback hoặc cảnh báo, nuốt lỗi rồi trả giá trị mặc định sẽ làm sai hành vi.
+This is a decision altering the **exception contract**. If the caller needs to know the operation failed in order to roll back or alert, swallowing the error and returning a default breaks behavior.
 
-Fallback cần giới hạn loại ngoại lệ được xử lý, khả năng chấp nhận dữ liệu cũ/mặc định và cách ghi nhận failure. Không nên catch mọi Throwable rồi trả một giá trị “cho hệ thống ổn định”.
+Fallbacks must restrict which exception types are handled, acceptability of stale/default data, and how failures are recorded. Never catch every `Throwable` and return a value "to keep the system stable."
 
-## 7. Ví dụ Java 17 chạy được: biến đổi đối số, thay kết quả, bỏ qua target
+## 7. Runnable Java 17 example: transforming arguments, replacing results, skipping the target
 
-Để quan sát điều khiển một cách rõ ràng mà không cần cài ngôn ngữ AOP riêng, ví dụ sau dùng **JDK dynamic proxy**. Invocation handler đóng vai trò **mô phỏng một around interceptor**: nhận tham số, quyết định gọi target, thay tham số trước khi invoke và đổi giá trị sau khi target trả về.
+To observe control clearly without installing a separate AOP language, the following example uses a **JDK dynamic proxy**. The invocation handler serves to **simulate an around interceptor**: receiving parameters, deciding whether to call the target, modifying parameters before invoking, and altering the value after the target returns.
 
-Đây **không phải bộ dệt bytecode** và **không phải một pointcut language hoàn chỉnh**. Nó là ví dụ Java độc lập để kiểm tra hành vi.
+This is **not a bytecode weaver** and **not a complete pointcut language**. It is a standalone Java example for verifying behavior.
 
-Tạo file **AroundTransformationDemo.java**:
+Create the file **AroundTransformationDemo.java**:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -292,14 +292,14 @@ public class AroundTransformationDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 AroundTransformationDemo.java
 java AroundTransformationDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 request=3
@@ -324,40 +324,40 @@ caught=units must be nonnegative
 core calls=2
 ~~~
 
-**Giải thích theo từng trường hợp:**
+**Case-by-case explanation:**
 
-- **charge(3):** advice nhận 3, chuyển tiếp 3 cho Core; Core tính 30; interceptor thêm 2; caller nhận 32.
-- **charge(9):** advice nhận 9, giới hạn đối số thành 5, target chỉ thấy 5; Core tính 50; interceptor trả 52. Đó là **thay input và output** trên cùng một lượt.
-- **charge(0):** advice không gọi method.invoke; target hoàn toàn không chạy ở lượt này, và interceptor trả 0.
-- **charge(-1):** advice ném IllegalArgumentException trước khi gọi target. Ngoại lệ đến caller, không có kết quả nghiệp vụ bình thường.
-- **core calls=2:** chỉ lượt charge(3) và charge(9) đi vào Core, minh chứng rõ việc skip/throw ảnh hưởng số lần target chạy.
+- **charge(3):** advice receives 3, forwards 3 to `Core`; `Core` computes 30; interceptor adds 2; caller receives 32.
+- **charge(9):** advice receives 9, caps argument to 5, target sees only 5; `Core` computes 50; interceptor returns 52. This demonstrates **modifying both input and output** on the same pass.
+- **charge(0):** advice does not call `method.invoke`; target never runs on this pass, and interceptor returns 0.
+- **charge(-1):** advice throws `IllegalArgumentException` before calling target. Exception reaches caller with no normal business result.
+- **core calls=2:** only `charge(3)` and `charge(9)` enter `Core`, clearly demonstrating how skip/throw affect target run counts.
 
-Nếu caller giữ reference trực tiếp tới **core** và gọi **core.charge(9)**, lời gọi ấy sẽ đi thẳng vào Core và trả 90, vì không đi qua interceptor. Do đó kỹ thuật proxy chỉ áp dụng chính sách lên đường đã được bao bằng proxy; không nên suy thành “mọi lần gọi charge ở toàn ứng dụng đều tự động được biến đổi”.
+If the caller holds a direct reference to **core** and calls **core.charge(9)**, that call goes straight into `Core` and returns 90 because it bypasses the interceptor. Hence, proxy technology applies policies only on paths wrapped by the proxy; never generalize this as "every `charge` call across the entire application is automatically transformed."
 
-Trong ví dụ thực tế về hóa đơn, việc giới hạn số lượng và cộng khoản phí **chỉ là giả định phục vụ giải thích cơ chế**. Không nên coi đây là chính sách tính phí đúng cho mọi ứng dụng; những biến đổi nghiệp vụ phải được chủ sở hữu API quy định.
+In a real billing example, capping quantities and adding surcharges **are solely assumptions to explain the mechanism**. Do not treat these as valid billing policies for real applications; business transformations must be specified by the API owner.
 
-### 7.1. Vì sao phải unwrap InvocationTargetException?
+### 7.1. Why must InvocationTargetException be unwrapped?
 
-Khi Java reflection gọi target bằng Method.invoke, một lỗi do target ném có thể được bọc trong InvocationTargetException. Handler dùng **getCause()** để chuyển lỗi gốc đúng hơn đến caller.
+When Java reflection invokes a target via `Method.invoke`, an error thrown by the target may be wrapped in `InvocationTargetException`. The handler uses **`getCause()`** to pass the more accurate original error to the caller.
 
-Nếu không tách lỗi, caller có thể thấy dạng exception khác với contract nghiệp vụ. Ngoài ra, một dynamic proxy có thể dùng UndeclaredThrowableException để bọc checked exception không hợp lệ theo interface. Đây là rủi ro cần quan sát khi thiết kế around interceptor dùng reflection.
+Without unwrapping, the caller may see a different exception type than the business contract. Additionally, a dynamic proxy may use `UndeclaredThrowableException` to wrap checked exceptions invalid per interface. This is a risk to watch when designing around interceptors with reflection.
 
-### 7.2. Vì sao cùng một ví dụ có thể biểu diễn nhiều lựa chọn quanh target?
+### 7.2. Why can one example demonstrate multiple choices around the target?
 
-Handler không chỉ chạy một lệnh before. Nó **quyết định cả phần trước, phần tiếp tục và phần sau**:
+The handler does not merely run a before command. It **decides the before portion, the continuation, and the after portion**:
 
 ~~~text
-Before: nhận và kiểm tra original
-Decision: throw / skip / proceed với rewritten
-Target: chạy hoặc không chạy
-After: đọc raw và trả adjusted
+Before: receive and inspect original
+Decision: throw / skip / proceed with rewritten
+Target: runs or does not run
+After: read raw and return adjusted
 ~~~
 
-Đó là những năng lực khiến around advice khác before/after thuần túy.
+Those capabilities distinguish around advice from pure before/after.
 
-## 8. Ví dụ pointcut tổng quát với proceed thay tham số
+## 8. General pointcut example with argument-replacing proceed
 
-Đoạn dưới là **giả mã AOP**, độc lập công cụ:
+Below is tool-independent **AOP pseudocode**:
 
 ~~~text
 aspect QuantityPolicy
@@ -378,101 +378,101 @@ aspect QuantityPolicy
 end
 ~~~
 
-Khi chuyển sang một ngôn ngữ AOP cụ thể, cần đổi đúng cú pháp và semantics của công cụ. Ví dụ một số hệ thống ràng buộc tham số qua **args(...)**, rồi cho truyền giá trị mới tương ứng qua **proceed**; một số API cung cấp phương thức tương đương **proceed(newArguments)**.
+When translating to a concrete AOP language, adapt to the tool's exact syntax and semantics. For instance, some systems bind parameters via **args(...)** and let you pass new corresponding values via **proceed**; some APIs provide an equivalent **proceed(newArguments)** method.
 
-Không phải cứ đổi nội dung một mảng args do metadata cung cấp là target chắc chắn nhận mảng mới. Một số metadata chỉ để **đọc**; một số request context không đồng nghĩa đối số của method. Hãy kiểm tra ví dụ và test với phiên bản công cụ đang dùng.
+Merely mutating the contents of a metadata-provided `args` array does not guarantee the target receives the new array. Some metadata is **read-only**; some request contexts are not method arguments. Verify with examples and tests on your tool version.
 
-## 9. Điều kiện tiên quyết để thay đối số đúng
+## 9. Prerequisites for modifying arguments properly
 
-### 9.1. Chọn đúng join point
+### 9.1. Choosing the right join point
 
-Nếu chọn method-call join point, thao tác thay argument gắn với **một vị trí gọi**. Nếu chọn method-execution join point, nó gắn với **phần thân được thực thi** theo cơ chế được hỗ trợ. Sự khác biệt quan trọng khi:
+If selecting a method-call join point, argument replacement attaches to **a call site**. If selecting a method-execution join point, it attaches to **the executed body** per supported mechanism. This distinction matters when:
 
-- Một method được gọi từ nhiều caller.
-- Một interface có nhiều implementation.
-- Lớp con override method.
-- Lời gọi nội bộ hoặc private method không đi qua proxy.
-- Một method có nhiều overload.
+- A method is invoked by multiple callers.
+- An interface has multiple implementations.
+- A subclass overrides the method.
+- Internal calls or private methods do not pass through a proxy.
+- A method has multiple overloads.
 
-Không nên viết một pattern theo tên method rồi giả định nó bao phủ mọi implementation và mọi caller.
+Never write a pattern by method name and assume it covers all implementations and all callers.
 
-### 9.2. Khớp signature sau khi thay
+### 9.2. Matching signature after replacement
 
-Nếu method là **charge(int)** mà proceed nhận argument kiểu khác không chuyển đổi được, quá trình tiếp tục có thể thất bại trước khi target chạy. Cần test đường thành công và đường sai kiểu.
+If the method is **`charge(int)`** and proceed receives an unconvertible argument type, continuation may fail before the target runs. Test both valid and mismatched-type paths.
 
-Nếu có varargs, array parameter, primitive boxing và generic, phải hiểu representation ở API interception. Một reflection API có thể biểu diễn varargs dưới dạng một array ở vị trí cuối; không được tùy tiện trải nó thành nhiều argument riêng.
+With varargs, array parameters, primitive boxing, and generics, understand the interception API's representation. A reflection API may represent varargs as an array in the final position; do not arbitrarily spread it into separate arguments.
 
-### 9.3. Hợp đồng nghiệp vụ không được tự tiện đổi
+### 9.3. Business contracts must not be altered arbitrarily
 
-Một method nhận **requestedUnits = 9** nhưng thực thi với **5** sẽ làm caller dễ hiểu sai nếu nó tưởng cả 9 đã được xử lý. Hãy quyết định xem API có cần:
+A method receiving **requestedUnits = 9** yet executing with **5** can easily mislead the caller if it assumes all 9 were processed. Decide whether the API must:
 
-- Trả về số lượng **đã thực xử lý**.
-- Báo rõ việc input bị giới hạn.
-- Từ chối thay vì âm thầm sửa input.
-- Ghi audit về original và effective value.
-- Bảo đảm downstream không tính phí 9 cho một thao tác chỉ xử lý 5.
+- Return the quantity **actually processed**.
+- Explicitly report that the input was capped.
+- Reject rather than silently altering input.
+- Audit both original and effective values.
+- Ensure downstream does not bill 9 for an operation that processed only 5.
 
-Với thay đổi chính sách nghiệp vụ, nên cân nhắc đặt normalization/validation vào API hoặc một component tường minh nếu tính minh bạch quan trọng. AOP thích hợp khi quy tắc thực sự là concern xuyên cắt và việc tự động áp dụng có lợi ích rõ.
+For business policy changes, consider placing normalization/validation in the API or an explicit component when transparency matters. AOP fits when a rule is genuinely a cross-cutting concern and automatic application offers clear benefits.
 
-### 9.4. Không làm hỏng invariant của đối tượng
+### 9.4. Do not break object invariants
 
-Thay argument reference bằng một object thuộc subtype hợp lệ về compile type chưa chắc đáp ứng mọi invariant mà target trông đợi, ví dụ object phải được tạo từ một factory có kiểm tra. AOP không làm biến mất những ràng buộc này.
+Replacing a reference argument with an object of a compile-time-valid subtype might still violate invariants expected by the target—for example, requiring objects built by a validating factory. AOP does not eliminate these constraints.
 
-## 10. Hợp đồng kết quả: caller thấy gì?
+## 10. Result contract: what does the caller see?
 
-Hình dung ba giá trị:
+Visualize three values:
 
 ~~~text
-Caller đưa input A
+Caller provides input A
      │
      ▼
-Advice đổi thành A'
+Advice transforms to A'
      │
      ▼
-Target tính R = f(A')
+Target computes R = f(A')
      │
      ▼
-Advice đổi thành R' = g(R)
+Advice transforms to R' = g(R)
      │
      ▼
-Caller nhận R'
+Caller receives R'
 ~~~
 
-Nếu không có các thay đổi bổ sung, caller quan sát hàm mới **g(f(transform(A)))**, khác với **f(A)** của code gốc. Đó là sự biến đổi có thể chứng minh bằng test.
+Without further changes, the caller observes the new composite function **g(f(transform(A)))**, differing from **f(A)** of original code. This transformation is testable.
 
-Một số tình huống cần làm rõ:
+Several situations need clarification:
 
-1. **Method void:** advice có thể chạy trước/sau và ngăn target trong mô hình hỗ trợ, nhưng không thể trả một “giá trị thành công” kiểu int thay cho method void theo contract thông thường.
-2. **Primitive result:** phải tương thích primitive, tránh null và sai boxing.
-3. **Reference result:** phải bảo đảm object phù hợp loại mà caller mong đợi và invariant của API.
-4. **Generic result:** compiler/bytecode có thể dùng erasure; kết quả giả có thể thất bại khi caller cast hoặc sử dụng.
-5. **Exception:** nếu target throw, không có R bình thường để biến đổi; muốn fallback phải chủ động bắt loại lỗi tương ứng.
-6. **Async result:** nếu method trả CompletionStage, giá trị ở biên hiện tại là một stage; kết quả nghiệp vụ sau này có thể chỉ xuất hiện khi stage hoàn tất. Phải quyết định biến đổi wrapper hay payload bất đồng bộ.
+1. **`void` methods:** advice can run before/after and block the target in supporting models, but cannot return an `int` "success value" in place of a `void` method under normal contracts.
+2. **Primitive results:** must match the primitive type, avoiding `null` and wrong boxing.
+3. **Reference results:** must guarantee objects conform to caller-expected types and API invariants.
+4. **Generic results:** compiler/bytecode may use erasure; fake results may fail when the caller casts or reads elements.
+5. **Exceptions:** if the target throws, there is no normal R to transform; fallback requires actively catching matching error types.
+6. **Async results:** if the method returns `CompletionStage`, the value at the current boundary is a stage; the business result may arrive only when the stage completes. Decide whether to transform the wrapper or the async payload.
 
-### 10.1. Bất đồng bộ: biến đổi kết quả ở đúng thời điểm
+### 10.1. Asynchronous code: transforming results at the right moment
 
-Ví dụ một API trả CompletionStage<Integer>. Around advice gọi target và nhận stage. Việc cộng 2 trực tiếp vào stage là không có nghĩa; nếu muốn biến đổi payload, có thể cần dùng một phép ánh xạ bất đồng bộ tương tự **thenApply**, hoặc một khả năng được API interception cung cấp.
+Consider an API returning `CompletionStage<Integer>`. Around advice calls target and receives the stage. Adding 2 directly to the stage makes no sense; to transform the payload, an asynchronous mapping like **`thenApply`** or an interception-API facility may be needed.
 
-Điều này thay đổi các cân nhắc khác: exception bất đồng bộ được truyền qua stage, cancellation có thể ảnh hưởng pipeline và context của request có thể không tự đi qua thread khác.
+This changes other considerations: async exceptions propagate through the stage, cancellation can affect the pipeline, and request context may not automatically cross threads.
 
-Nếu mục đích chỉ là logging, before/after ở thời điểm method trả stage có thể ghi “đã tạo tác vụ” chứ không phải “tác vụ đã hoàn tất”.
+If the goal is purely logging, before/after when the method returns a stage logs "task created," not "task completed."
 
-## 11. Khi nhiều around advice cùng bao lấy join point
+## 11. When multiple around advice wrap the same join point
 
-Giả sử có hai aspect:
+Suppose there are two aspects:
 
-- **Normalize:** đổi A thành A'.
-- **Fee:** cộng 2 vào kết quả target.
+- **Normalize:** changes A to A'.
+- **Fee:** adds 2 to the target's result.
 
-Nếu thứ tự lồng nhau là:
+If the nesting order is:
 
 ~~~text
 Fee(Normalize(Core))
 ~~~
 
-Thì fee nhận kết quả sau khi Normalize đã thực hiện lời gọi tiếp tục. Nếu thứ tự đảo ngược và các advice cùng can thiệp argument/return, kết quả có thể khác tùy cách triển khai.
+then `Fee` receives the result after `Normalize` performed the continuation call. If the order is reversed and multiple advice alter arguments/returns, results may differ depending on implementation.
 
-Ví dụ cụ thể với toán học:
+Concrete mathematical example:
 
 ~~~text
 Core(x) = x * 10
@@ -484,29 +484,29 @@ AddTwo(DoubleResult(Core(5))) = 102
 DoubleResult(AddTwo(Core(5))) = 104
 ~~~
 
-Thứ tự có thể làm thay đổi giá trị nghiệp vụ, nên phải xác định **precedence** khi nhiều aspect chọn cùng join point. Không được suy thứ tự từ tên file, thứ tự class được tải hoặc vị trí được liệt kê trừ khi công cụ chính thức định nghĩa như vậy.
+Ordering can change business values, so **precedence** must be defined whenever multiple aspects select the same join point. Never infer order from filenames, class loading order, or listing position unless the tool formally specifies it.
 
-Nếu around bên ngoài bỏ qua proceed, around bên trong cùng target có thể không chạy. Nếu around bên ngoài gọi proceed hai lần, around bên trong có thể chạy hai lần. Vì thế việc đếm invocation chỉ ở một advice có thể khác số lần caller gọi vào API.
+If an outer around skips proceed, inner around advice and the target may not run. If an outer around calls proceed twice, inner around advice may run twice. Thus invocation counts in a single advice can differ from API caller counts.
 
-## 12. Ngoại lệ và tính đúng đắn khi đổi kết quả
+## 12. Exceptions and correctness when changing results
 
-Một around advice có ba nguồn lỗi:
+An around advice has three error sources:
 
-1. **Lỗi do chính advice tạo ra**, ví dụ validate input âm và throw.
-2. **Lỗi do target/proceed tạo ra**, như timeout, lỗi dữ liệu hoặc exception nghiệp vụ.
-3. **Lỗi khi biến đổi output**, ví dụ overflow, cast sai hoặc ghi nhận dữ liệu sau xử lý thất bại.
+1. **Errors raised by the advice itself**, e.g., validating negative input and throwing.
+2. **Errors raised by target/proceed**, such as timeouts, data errors, or business exceptions.
+3. **Errors while transforming output**, e.g., overflow, invalid cast, or failed post-processing persistence.
 
-Khi một trong ba lỗi xảy ra, phải quyết định về hợp đồng:
+When any of the three occurs, clarify the contract:
 
-- Lỗi nào được truyền nguyên đến caller?
-- Lỗi nào được chuyển thành lỗi khác có chủ ý?
-- Có được trả fallback không?
-- Có cần ghi event “đã thử”, “đã hoàn tất” hay “thất bại”?
-- Khi retry, side effect đã xảy ra có thể lặp không?
+- Which errors pass unchanged to the caller?
+- Which errors are intentionally translated into another error?
+- Are fallbacks allowed?
+- Must "attempted," "completed," or "failed" events be recorded?
+- On retry, can already-committed side effects repeat?
 
-### 12.1. Không nuốt lỗi rộng
+### 12.1. Do not swallow errors broadly
 
-Giả mã nguy hiểm:
+Dangerous pseudocode:
 
 ~~~text
 try:
@@ -515,186 +515,185 @@ catch any error:
     return defaultValue
 ~~~
 
-Nếu lỗi phát sinh từ vi phạm invariant hoặc lỗi lập trình, trả default có thể biến sự cố nghiêm trọng thành dữ liệu tưởng như hợp lệ. Chỉ xử lý những lỗi được policy cho phép; giữ metadata lỗi khi cần và không vô ý xóa dấu vết thất bại.
+If an error stems from invariant violations or programming bugs, returning a default turns a severe failure into seemingly valid data. Handle only errors permitted by policy; retain error metadata when needed without accidentally erasing failure traces.
 
-### 12.2. Checked exceptions và reflection
+### 12.2. Checked exceptions and reflection
 
-Khi dùng API reflection/proxy, exception từ target có thể được bọc. Nếu xử lý không đúng, caller có thể nhận exception khác với chữ ký method đã khai báo. Một around advice có kiểu trả về đúng nhưng exception không đúng vẫn có thể phá hợp đồng API.
+When using reflection/proxy APIs, exceptions from the target may be wrapped. If handled improperly, the caller may receive an exception mismatching the declared method signature. An around advice with a valid return type but invalid exception can still break the API contract.
 
-### 12.3. Transaction và tính nguyên tử
+### 12.3. Transactions and atomicity
 
-Biến đổi tham số hoặc return có thể ảnh hưởng tính nhất quán khi target đã ghi dữ liệu xuống kho. Nếu advice đổi R sau khi target commit, caller có thể tưởng đã ghi một giá trị khác với thực tế. Nếu quanh một thao tác có transaction boundary, hãy xác định rõ advice thực thi **trước, trong hay sau** biên transaction theo thứ tự wrapping; không dựa vào hình thức tên advice.
+Modifying parameters or returns can impact consistency once the target writes to storage. If advice changes R after the target commits, the caller might assume a different value was persisted than what actually was. When a transaction boundary wraps an operation, clarify whether advice executes **before, inside, or after** the transaction boundary via wrapping order—do not rely on advice naming appearances.
 
-## 13. Trường hợp dùng hợp lý và trường hợp cần thận trọng
+## 13. Reasonable use cases and cases requiring caution
 
-| Nhu cầu | Khả năng around có thể dùng | Rủi ro phải quản lý |
+| Need | How around can be used | Risks to manage |
 |---|---|---|
-| **Chuẩn hóa đầu vào kỹ thuật** | Đổi A thành A' ở điểm chung | Caller có biết giá trị hiệu lực không; mutation ngoài ý định |
-| **Cache ở API đọc** | Trả cache hit mà không gọi target | Freshness, authorization, invalidation, side effects |
-| **Fallback được định nghĩa** | Bắt một loại lỗi đã cho và trả R' | Che mất lỗi nghiêm trọng hoặc báo thành công giả |
-| **Retry hữu hạn** | Gọi tiếp nhiều lần khi lỗi tạm thời | Idempotency, duplicate side effects, timeout |
-| **Thay đổi representation của output** | Chuyển một value object sang format yêu cầu | Kiểu dữ liệu, precision, invariant, compatibility |
-| **Redaction ở biên xuất dữ liệu** | Bỏ nội dung nhạy cảm khỏi output | Đủ coverage, không mất dữ liệu cần thiết |
-| **Trả kết quả giả lập trong test** | Không gọi target trên một đường kiểm thử | Test có đại diện production behavior không |
-| **Tính phí/quy tắc miền** | Về kỹ thuật có thể thay input/output | Phụ thuộc ẩn, double charge, sai trạng thái; thường cần contract rõ trong tầng miền |
+| **Technical input normalization** | Change A to A' at a shared boundary | Does caller know effective value; unintended mutation |
+| **Caching in read APIs** | Return cache hit without calling target | Freshness, authorization, invalidation, side effects |
+| **Defined fallback** | Catch a specific error type and return R' | Masking severe errors or reporting false success |
+| **Bounded retry** | Proceed multiple times on transient errors | Idempotency, duplicate side effects, timeouts |
+| **Changing output representation** | Convert a value object to a requested format | Data types, precision, invariants, compatibility |
+| **Redaction at data export boundaries** | Strip sensitive content from output | Sufficient coverage, not losing necessary fields |
+| **Returning mock results in tests** | Skip target on a test path | Does the test represent production behavior |
+| **Fee calculation/domain rules** | Technically can alter input/output | Hidden dependencies, double charging, wrong state; usually belongs in explicit domain contracts |
 
-Nên áp dụng around khi **khả năng điều phối thực sự cần thiết**. Nếu chỉ muốn log thời điểm bắt đầu thì before đã đủ về mặt ý nghĩa; nếu chỉ muốn ghi lỗi sau khi target throw thì after-throwing thường dễ hiểu hơn trong mô hình có nó.
+Apply around when **orchestration authority is genuinely needed**. If you merely want to log start time, before suffices semantically; if you merely want to record errors after the target throws, after-throwing is usually clearer in models supporting it.
 
-## 14. Cơ chế weaving quyết định giới hạn thay dữ liệu
+## 14. Weaving mechanism dictates data-modification limits
 
-### 14.1. Compile-time hoặc load-time weaving
+### 14.1. Compile-time or load-time weaving
 
-Một bộ dệt có thể sửa bytecode tại method call/execution hoặc loại join point khác mà nó hỗ trợ. Việc điều chỉnh dữ liệu phải tuân theo API và luật binding/proceed của ngôn ngữ AOP.
+A weaver can modify bytecode at method call/execution or other join point kinds it supports. Data modification must obey the AOP language's API and binding/proceed rules.
 
-Có trường hợp một lời gọi nội bộ trên cùng object vẫn được weave nếu bộ dệt instrument trực tiếp execution; điều đó không tự đúng ở tất cả cơ chế.
+In some cases, an internal call on the same object is still woven if the weaver instruments execution directly; that does not automatically hold across all mechanisms.
 
 ### 14.2. Runtime proxy/interception
 
-Một proxy chỉ áp dụng khi caller thực sự gọi qua proxy. Nếu code gọi target gốc, interceptor không hoạt động trên đường đó.
+A proxy applies only when the caller actually invokes through the proxy. If code calls the raw target, the interceptor does not run on that path.
 
-Một JDK dynamic proxy dựa vào interface, handler nhận đối số theo representation của reflective invocation. Vì thế có thể tạo đối số mới cho method.invoke, nhưng không được suy rằng nó chặn static/private/field access/constructor ở toàn ứng dụng.
+A JDK dynamic proxy relies on interfaces, and its handler receives arguments in reflective invocation representation. Hence it can build new arguments for `method.invoke`, but must not be assumed to intercept static/private/field-access/constructor operations application-wide.
 
-### 14.3. Loại join point và quan hệ đến proceed
+### 14.3. Join point kind and relation to proceed
 
-Method-call, method-execution, constructor, field-access có hợp đồng tiếp tục khác nhau. Ví dụ ghi giá trị field mới không có cùng return/argument contract như gọi method trả int. Nếu công cụ không hỗ trợ thay giá trị của một loại join point, không được dùng cú pháp của loại khác rồi mong nó có tác dụng.
+Method-call, method-execution, constructor, and field-access join points have different continuation contracts. For instance, writing a new field value does not share the same return/argument contract as calling an `int`-returning method. If a tool does not support modifying values on a particular join point kind, never use another kind's syntax expecting it to work.
 
-## 15. Những lỗi thường gặp
+## 15. Common mistakes
 
-**Lỗi 1 — Chỉ gán lại biến local rồi tưởng target nhận tham số mới.** Phải dùng cơ chế proceed/invoke nhận dữ liệu đã biến đổi, hoặc thừa nhận rằng chỉ có object mutable bị sửa side effect.
+**Mistake 1 — Only reassigning a local variable and thinking the target gets the new parameter.** You must use the proceed/invoke mechanism accepting transformed data, or recognize that only a mutable object underwent side-effect mutation.
 
-**Lỗi 2 — Thay đầu vào mà không kiểm tra signature.** Null cho primitive, sai thứ tự argument, nhầm overload hoặc kiểu không tương thích có thể gây exception runtime.
+**Mistake 2 — Replacing input without checking signature.** `Null` for primitive, wrong argument order, wrong overload, or incompatible type can trigger runtime exceptions.
 
-**Lỗi 3 — Đổi kết quả không tương thích return type.** Trả String cho method int hoặc null cho int làm hỏng hợp đồng.
+**Mistake 3 — Returning a result incompatible with the return type.** Returning `String` for an `int` method or `null` for `int` breaks the contract.
 
-**Lỗi 4 — Cộng phí hai lần vì nhiều advice trùng nhau.** Khi policy chạy ở nhiều biên, caller có thể nhận giá trị vượt kỳ vọng; phải chọn một chủ sở hữu concern và kiểm tra số lượt.
+**Mistake 4 — Applying surcharges twice due to overlapping advice.** When a policy runs at multiple boundaries, callers may receive unexpected totals; pick one concern owner and verify invocation count.
 
-**Lỗi 5 — Bỏ qua target khi target có side effect bắt buộc.** Cache/short-circuit chỉ an toàn khi contract cho phép.
+**Mistake 5 — Skipping a target that has mandatory side effects.** Caching/short-circuiting is safe only when the contract permits.
 
-**Lỗi 6 — Retry thao tác không idempotent.** Một lần caller gọi có thể khiến target chạy nhiều lần; cần cơ chế chống trùng, giới hạn số lần và nhận diện lỗi có thể thử lại.
+**Mistake 6 — Retrying non-idempotent operations.** One caller call can run the target multiple times; deduplication, bounded counts, and retryable-error classification are required.
 
-**Lỗi 7 — Nuốt mọi ngoại lệ rồi trả fallback.** Làm sai semantics thất bại và gây khó chẩn đoán.
+**Mistake 7 — Swallowing every exception and returning a fallback.** Distorts failure semantics and hinders diagnostics.
 
-**Lỗi 8 — Nhầm method trả Future với đã hoàn tất nghiệp vụ.** Giá trị tại return boundary có thể là một tác vụ còn chạy.
+**Mistake 8 — Mistaking a `Future`-returning method for completed business work.** The value at the return boundary may represent still-running work.
 
-**Lỗi 9 — Không kiểm tra lời gọi trực tiếp bỏ qua proxy.** Một pointcut hay interceptor đúng ở biên này không chứng minh đã bao phủ mọi đường gọi khác.
+**Mistake 9 — Failing to check direct calls bypassing the proxy.** A pointcut or interceptor working at one boundary does not prove all other call paths are covered.
 
-**Lỗi 10 — Lạm dụng around cho mọi concern.** Quyền điều phối tăng độ khó đọc/kiểm thử; trước hoặc sau đơn giản có thể phù hợp hơn.
+**Mistake 10 — Overusing around for every concern.** Orchestration power increases reading/testing difficulty; simpler before or after may fit better.
 
-**Lỗi 11 — Dựa vào thứ tự aspect không được định nghĩa.** Khi hai advice đều đổi return, kết quả có thể phụ thuộc thứ tự wrapping; cần quy định precedence và kiểm thử.
+**Mistake 11 — Relying on undefined aspect order.** When two advice both alter returns, the outcome can depend on wrapping order; define precedence and test it.
 
-**Lỗi 12 — Làm biến đổi dữ liệu nhạy cảm mà không kiểm soát.** Logging original input có thể làm lộ bí mật; biến đổi/redact phải có policy, coverage và audit rõ ràng.
+**Mistake 12 — Transforming sensitive data without control.** Logging original input can expose secrets; transformations/redactions require clear policies, coverage, and auditing.
 
-## 16. Quy trình thiết kế an toàn một around advice thay dữ liệu
+## 16. Safe design workflow for a data-modifying around advice
 
-**Bước 1 — Viết hợp đồng gốc.** Method nhận input nào, trả output gì, ngoại lệ nào được phép, có side effect nào không?
+**Step 1 — Write the original contract.** Which inputs does the method accept, what outputs does it return, which exceptions are permitted, and are there side effects?
 
-**Bước 2 — Định nghĩa phép biến đổi.** Ví dụ: input bị giới hạn tại 5; output cộng 2; phải nêu rõ dữ liệu thay đổi có ý nghĩa gì.
+**Step 2 — Define the transformation.** For example: input capped at 5; output plus 2; explain what the modified data means.
 
-**Bước 3 — Xác định loại join point.** Method call hay execution? Đối tượng nào thực thi? Phạm vi của policy gồm những caller và implementation nào?
+**Step 3 — Identify the join point kind.** Method call or execution? Which object executes? Which callers and implementations fall under the policy scope?
 
-**Bước 4 — Xác minh khả năng engine.** Có thể bind arguments không? Có thể gọi proceed với giá trị mới không? Return type và exception được kiểm tra ở đâu?
+**Step 4 — Verify engine capabilities.** Can arguments be bound? Can proceed be invoked with new values? Where are return types and exceptions checked?
 
-**Bước 5 — Định nghĩa số lần gọi tiếp tục.** Mặc định đúng một lần nếu chỉ transform. Nếu skip/retry, phải có điều kiện rõ.
+**Step 5 — Define continuation count.** Default to exactly once if only transforming. If skipping/retrying, specify clear conditions.
 
-**Bước 6 — Đảm bảo tương thích kiểu.** Primitive, reference, generic, varargs, null, overload và return type phải được kiểm thử.
+**Step 6 — Ensure type compatibility.** Primitives, references, generics, varargs, `null`, overloads, and return types must be tested.
 
-**Bước 7 — Xử lý lỗi cụ thể.** Phân biệt lỗi advice, lỗi target và lỗi transform output.
+**Step 7 — Handle errors specifically.** Distinguish advice errors, target errors, and output transformation errors.
 
-**Bước 8 — Kiểm tra thứ tự nhiều aspect.** Dùng precedence hợp lệ nếu kết quả phụ thuộc lớp bọc.
+**Step 8 — Check multi-aspect ordering.** Use valid precedence if results depend on wrapper order.
 
-**Bước 9 — Kiểm tra concurrency và dữ liệu.** Advice có trạng thái dùng chung không? Có mutate input object được caller giữ không? Có log bí mật không?
+**Step 9 — Check concurrency and data.** Does advice hold shared state? Does it mutate caller-held input objects? Does it log secrets?
 
-**Bước 10 — Kiểm chứng đường thật.** Test qua đúng proxy/weaving, cả ca khớp và không khớp pointcut, các đường bypass và self-invocation nếu có.
+**Step 10 — Verify real paths.** Test via the actual proxy/weaving, both matching and non-matching pointcuts, bypass paths, and self-invocation if applicable.
 
-## 17. Ma trận kiểm thử đề xuất
+## 17. Recommended test matrix
 
-| Kịch bản | Điều cần chứng minh |
+| Scenario | What to prove |
 |---|---|
-| Input bình thường | Target nhận argument đúng; caller nhận result đúng |
-| Input cần normalize | Target thật sự nhận giá trị mới, không chỉ log giá trị mới |
-| Input bị từ chối | Target không được gọi, exception truyền đúng |
-| Chính sách skip | Target không có side effect, return hợp lệ |
-| Target throw | Advice không vô tình đổi lỗi thành thành công |
-| Output transformation | Giá trị trả về kiểu đúng, không double transform |
-| Primitive/null/generic | Không có lỗi boxing/cast ngoài dự kiến |
-| Concurrent calls | Không rò dữ liệu giữa request, counter chính xác |
-| Around advice lồng nhau | Thứ tự rõ và phép biến đổi đúng |
-| Retry | Số lần target, tính idempotent và giới hạn retry đúng |
-| Caller giữ target gốc | Biết chính xác khi nào interceptor bị bỏ qua |
-| Lời gọi nội bộ | Xác minh giới hạn proxy hoặc mức bao phủ bytecode weaving |
-| Asynchronous return | Biến đổi payload tại đúng thời điểm và bảo toàn lỗi |
-| Pointcut không khớp | Không có biến đổi ngoài phạm vi |
+| Normal input | Target receives exact argument; caller receives exact result |
+| Input needing normalization | Target actually receives new value, not merely logged as new |
+| Rejected input | Target is not called, exception propagates properly |
+| Skip policy | Target causes no side effects, return is valid |
+| Target throws | Advice does not accidentally turn error into success |
+| Output transformation | Returned value has valid type, no double transformation |
+| Primitive/null/generic | No unexpected boxing/casting errors |
+| Concurrent calls | No cross-request data leaks, counters accurate |
+| Nested around advice | Order clear and composite transformation accurate |
+| Retry | Target count, idempotency, and retry limits accurate |
+| Caller holds raw target | Know exactly when interceptor is bypassed |
+| Internal calls | Verify proxy limits or bytecode weaving coverage |
+| Asynchronous return | Payload transformed at right moment and errors preserved |
+| Non-matching pointcut | No out-of-scope transformation |
 
-Một assertion chỉ kiểm tra result chưa đủ. Ví dụ result = 52 có thể xuất phát từ việc target nhận 5 và fee +2; cũng có thể xuất phát từ một đường tính hoàn toàn khác. Nên ghi nhận **argument target thực sự nhận**, **số lần target chạy**, **giá trị target trả**, **giá trị caller nhận** và **exception**.
+A single assertion checking only `result` is insufficient. For example, `result = 52` could come from target receiving 5 and fee +2, or from an entirely different calculation path. Record **the argument the target actually received**, **target execution count**, **target return value**, **caller received value**, and **exceptions**.
 
-## 18. Bài tập vận dụng
+## 18. Practice exercises
 
-**Bài 1.** Caller truyền 9. Advice tạo biến local effective = 5 nhưng gọi proceed không truyền giá trị mới trong mô hình yêu cầu proceed(args). Target nhận 9 hay 5?
+**Exercise 1.** Caller passes 9. Advice creates a local variable `effective = 5` but calls `proceed` without passing the new value in a model requiring `proceed(args)`. Does the target receive 9 or 5?
 
-**Đáp:** Target vẫn có thể nhận 9. Muốn target nhận 5 phải chuyển 5 đúng cách vào đường tiếp tục.
+**Answer:** Target can still receive 9. For the target to receive 5, you must pass 5 properly into the continuation path.
 
-**Bài 2.** Target trả 50, around advice cộng 2. Một around bên ngoài nhân đôi kết quả. Tại sao có thể có 104 thay vì 102?
+**Exercise 2.** Target returns 50, around advice adds 2. An outer around doubles the result. Why could the outcome be 104 instead of 102?
 
-**Đáp:** Thứ tự wrapping khác nhau: (50 + 2) × 2 = 104, còn (50 × 2) + 2 = 102.
+**Answer:** Different wrapping orders: `(50 + 2) × 2 = 104`, whereas `(50 × 2) + 2 = 102`.
 
-**Bài 3.** Advice không gọi proceed và trả cache value. Có chắc hành vi tương đương target không?
+**Exercise 3.** Advice skips calling proceed and returns a cached value. Is behavior guaranteed equivalent to the target?
 
-**Đáp:** Không. Nếu target có side effect, kiểm soát quyền hoặc dữ liệu đã đổi, short-circuit có thể phá hợp đồng.
+**Answer:** No. If the target has side effects, access checks, or underlying data changed, short-circuiting can break the contract.
 
-**Bài 4.** Advice bắt mọi exception và trả 0. Điều gì nguy hiểm?
+**Exercise 4.** Advice catches every exception and returns 0. What is dangerous?
 
-**Đáp:** Caller không biết thao tác thật đã thất bại; lỗi lập trình hoặc thất bại nghiêm trọng có thể bị che giấu như kết quả hợp lệ.
+**Answer:** The caller does not know the real operation failed; programming bugs or severe failures can be disguised as valid results.
 
-**Bài 5.** Method trả CompletionStage<Integer>. Around advice muốn cộng 2 vào giá trị trả thật. Có thể chỉ cast stage thành int rồi cộng không?
+**Exercise 5.** A method returns `CompletionStage<Integer>`. Around advice wants to add 2 to the real return value. Can it just cast the stage to `int` and add 2?
 
-**Đáp:** Không. Phải biến đổi kết quả của stage theo cơ chế bất đồng bộ phù hợp và bảo toàn exception/cancellation.
+**Answer:** No. You must transform the stage's result via an appropriate async mechanism while preserving exceptions and cancellation.
 
-**Bài 6.** Một aspect được triển khai bằng JDK dynamic proxy. Caller gọi target trực tiếp. Pointcut của proxy có đổi tham số trên đường đó không?
+**Exercise 6.** An aspect is implemented with a JDK dynamic proxy. Caller invokes the target directly. Does the proxy's pointcut change parameters on that path?
 
-**Đáp:** Không. Đường gọi trực tiếp không qua interceptor của proxy.
+**Answer:** No. Direct calls do not pass through the proxy interceptor.
 
-**Bài 7.** Một trước advice mutate List và một around advice thay argument bằng List mới. Hai hành động có tác dụng như nhau với caller không?
+**Exercise 7.** A before advice mutates a `List` and an around advice replaces the argument with a new `List`. Do both actions have the same effect on the caller?
 
-**Đáp:** Không nhất thiết. Mutate List cũ có thể ảnh hưởng object caller giữ; thay reference trong proceed có thể dùng một List khác và giữ bản cũ không đổi.
+**Answer:** Not necessarily. Mutating the old `List` can affect the object the caller holds; replacing the reference in `proceed` uses a different `List` and leaves the old one unchanged.
 
-**Bài 8.** Một around advice gọi proceed hai lần vì retry. Metric đếm target calls là 2 nhưng caller calls là 1. Có nhất thiết là bug?
+**Exercise 8.** An around advice calls `proceed` twice for retry. A metric counts 2 target calls while caller calls is 1. Is that necessarily a bug?
 
-**Đáp:** Không; đó có thể là kết quả đúng của retry, nhưng chỉ an toàn nếu policy cho phép và thao tác có biện pháp kiểm soát side effect/trùng lặp.
+**Answer:** No; that can be the expected result of retry, though safe only if policy permits and the operation controls side effects/duplication.
 
-## 19. Sơ đồ tổng kết cơ chế
+## 19. Mechanism summary diagram
 
 ~~~text
                     POINTCUT MATCH?
                   ┌─────────┴─────────┐
-                 Không                Có
+                 No                   Yes
                   │                   │
                   ▼                   ▼
-              Chạy gốc          AROUND ADVICE
-                                     │
-                             nhận args gốc A
-                                     │
-                    ┌────────────────┼────────────────┐
-                    ▼                ▼                ▼
-                  Throw             Skip          Transform A→A'
-                    │                │                │
-                    ▼                ▼                ▼
-                  Lỗi             Return R'       Proceed(A')
-                                                      │
-                                                      ▼
-                                               Target trả R
-                                                      │
-                                                      ▼
-                                               Transform R→R'
-                                                      │
-                                                      ▼
-                                                  Return R'
+             Run original       AROUND ADVICE
+                               receives orig args A
+                                      │
+                    ┌─────────────────┼─────────────────┐
+                    ▼                 ▼                 ▼
+                  Throw              Skip          Transform A→A'
+                    │                 │                 │
+                    ▼                 ▼                 ▼
+                  Error           Return R'        Proceed(A')
+                                                        │
+                                                        ▼
+                                                 Target returns R
+                                                        │
+                                                        ▼
+                                                  Transform R→R'
+                                                        │
+                                                        ▼
+                                                    Return R'
 ~~~
 
-**Nguyên tắc cốt lõi:** ability to transform data belongs to the **around interception contract**, not merely to the fact that a variable named argument or result exists. Muốn thay dữ liệu một cách đúng đắn, cần biết **pointcut khớp ở đâu, engine có hỗ trợ proceed với dữ liệu mới không, target chạy bao nhiêu lần, hợp đồng kiểu và nghiệp vụ có còn đúng không, và caller thực sự thấy kết quả nào**. Nếu không có yêu cầu thay đổi hành vi, hãy giữ dữ liệu và lỗi gốc.
+**Core principle:** the ability to transform data belongs to the **around interception contract**, not merely to the fact that a variable named argument or result exists. To transform data properly, you must know **where the pointcut matches, whether the engine supports proceed with new data, how many times the target runs, whether type and business contracts remain valid, and what result the caller actually sees**. When there is no requirement to change behavior, preserve original data and errors unchanged.
 
-## Tài liệu đối chiếu
+## Reference materials
 
-- [AspectJ Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): ngữ nghĩa join point, advice, around và proceed trong một ngôn ngữ AOP có weaving.
-- [Java Language Specification, Java SE 17 — Expressions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html): truyền đối số, method invocation, đánh giá biểu thức và kiểu kết quả.
-- [Java SE 17 — java.lang.reflect.Method](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Method.html): API phản xạ dùng để gọi target trong ví dụ Java.
-- [Java SE 17 — java.lang.reflect.InvocationHandler](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/InvocationHandler.html): cơ chế chặn lời gọi bằng JDK dynamic proxy.
+- [AspectJ Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): join point, advice, around, and proceed semantics in a woven AOP language.
+- [Java Language Specification, Java SE 17 — Expressions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html): argument passing, method invocation, expression evaluation, and result types.
+- [Java SE 17 — java.lang.reflect.Method](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Method.html): reflection API used to invoke targets in the Java examples.
+- [Java SE 17 — java.lang.reflect.InvocationHandler](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/InvocationHandler.html): call interception mechanism using JDK dynamic proxies.

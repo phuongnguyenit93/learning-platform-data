@@ -1,16 +1,16 @@
-# Cài đặt repository trong bộ nhớ cho kiểm thử và giới hạn của cách thay thế
+# Implementing In-Memory Repositories for Testing and Their Limitations
 
-Trong Domain-Driven Design (DDD), Repository cung cấp cách truy cập Aggregate như một tập hợp đối tượng nghiệp vụ. Application cần tải một Aggregate theo định danh hoặc lưu thay đổi của nó, nhưng không nên phải biết dữ liệu nằm trong PostgreSQL, MySQL, MongoDB hay hệ thống lưu trữ nào. Abstraction này cũng cho phép dùng một implementation nhẹ trong kiểm thử.
+In Domain-Driven Design (DDD), a Repository provides access to Aggregates as a collection of business objects. The application needs to load an Aggregate by identifier or save its changes, without needing to know whether data lives in PostgreSQL, MySQL, MongoDB, or another storage system. This abstraction also enables using a lightweight implementation during testing.
 
-**InMemory Repository** là implementation lưu Aggregate trong bộ nhớ, thường bằng `Map` hoặc collection. Nó triển khai cùng interface với repository thật nhưng không kết nối database. Nhờ vậy, kiểm thử Application Service có thể chạy nhanh, tập trung vào luồng use case và không cần khởi động hạ tầng.
+An **InMemory Repository** is an implementation storing Aggregates in memory, typically using a `Map` or collection. It implements the same interface as the real repository without connecting to a database. As a result, Application Service tests can run fast, focus on use case flow, and avoid booting infrastructure.
 
-Tuy nhiên, thay database bằng bộ nhớ chỉ thay đổi cách lưu dữ liệu. Nó không tái tạo đầy đủ hành vi của hệ quản trị cơ sở dữ liệu. InMemory Repository không tự kiểm chứng SQL, mapping ORM, transaction, ràng buộc, khóa đồng thời hoặc khác biệt của database sản xuất. Muốn có kiểm thử đáng tin cậy, cần hiểu điều gì được kiểm tra bằng fake trong bộ nhớ và điều gì vẫn phải kiểm tra với persistence adapter thật.
+However, replacing a database with memory only changes how data is stored. It does not reproduce the full behavior of a database management system. An InMemory Repository does not verify SQL, ORM mappings, transactions, constraints, concurrent locking, or production database differences. To achieve reliable tests, you must understand what can be verified with an in-memory fake and what still requires testing with a real persistence adapter.
 
-## 1. Repository trong DDD là ranh giới truy cập Aggregate
+## 1. Repositories in DDD Are Aggregate Access Boundaries
 
-Repository thường được định nghĩa cho Aggregate Root. Nó giúp Application nạp hoặc lưu một Aggregate mà không phụ thuộc cách lưu trữ cụ thể.
+Repositories are usually defined for Aggregate Roots. They allow the Application to load or save an Aggregate without depending on concrete storage details.
 
-Ví dụ, Ordering cần tải và lưu Order:
+For example, Ordering needs to load and save `Order`:
 
 ```java
 public interface OrderRepository {
@@ -19,9 +19,9 @@ public interface OrderRepository {
 }
 ```
 
-Interface này diễn đạt nhu cầu của mô hình Ordering. Nó dùng Order và OrderId, không để lộ bảng SQL, Entity JPA, session ORM hoặc connection database.
+This interface expresses the needs of the Ordering model. It uses `Order` and `OrderId` without exposing SQL tables, JPA entities, ORM sessions, or database connections.
 
-Application Service sử dụng hợp đồng đó:
+An Application Service uses that contract:
 
 ```java
 public class PlaceOrderUseCase {
@@ -41,83 +41,83 @@ public class PlaceOrderUseCase {
 }
 ```
 
-Use case chỉ quan tâm đến việc tìm Order, gọi hành vi domain và lưu kết quả. Implementation cụ thể được cung cấp ở composition root hoặc qua dependency injection.
+The use case cares only about finding `Order`, invoking domain behavior, and saving the result. The concrete implementation is supplied at the composition root or via dependency injection.
 
-### 1.1. Repository không phải bản sao tổng quát của database
+### 1.1. A Repository Is Not a Generic Mirror of the Database
 
-Một repository theo DDD không cần cung cấp toàn bộ khả năng CRUD của database. Nó nên biểu diễn các thao tác có ý nghĩa với Aggregate và use case.
+A DDD repository does not need to expose every CRUD capability of a database. It should express operations meaningful to the Aggregate and use cases.
 
-Ví dụ, các phương thức sau có thể phù hợp nếu nghiệp vụ thực sự cần:
+For example, the following methods may fit if business rules truly need them:
 
-- `findById(OrderId id)` để tải một Order.
-- `save(Order order)` để lưu trạng thái Aggregate.
-- `findOpenOrdersFor(CustomerId customerId)` nếu đây là truy vấn thuộc repository theo thiết kế của module.
+- `findById(OrderId id)` to load an `Order`.
+- `save(Order order)` to save Aggregate state.
+- `findOpenOrdersFor(CustomerId customerId)` if this query belongs to the repository per module design.
 
-Những phương thức như `executeSql`, `getConnection`, `saveAnyEntity` hoặc `findAllTables` làm lộ chi tiết persistence và khiến abstraction mất ngôn ngữ domain.
+Methods such as `executeSql`, `getConnection`, `saveAnyEntity`, or `findAllTables` leak persistence details and strip the abstraction of domain language.
 
-Không nhất thiết mọi truy vấn đọc đều phải đi qua Repository. Với màn hình tìm kiếm, báo cáo hoặc danh sách tổng hợp, Query Service hoặc Read Model có thể phù hợp hơn. Bài viết tập trung vào repository lưu/nạp Aggregate và implementation trong bộ nhớ cho kiểm thử.
+Not every read query must go through a Repository. For search screens, reports, or aggregated lists, a Query Service or Read Model may be more appropriate. This article focuses on repositories that load/save Aggregates and in-memory implementations for testing.
 
-### 1.2. Vì sao cần nhiều implementation?
+### 1.2. Why Support Multiple Implementations?
 
-| Implementation | Mục đích | Nơi sử dụng |
+| Implementation | Purpose | Where Used |
 |---|---|---|
-| JPA / JDBC Repository | Đọc và ghi dữ liệu qua database | Ứng dụng chạy thật và integration test |
-| InMemory Repository | Lưu Aggregate trong collection ở bộ nhớ | Unit test hoặc application test |
-| Remote / API Adapter | Truy cập dữ liệu qua một dịch vụ khác nếu kiến trúc yêu cầu | Môi trường tích hợp tương ứng |
+| JPA / JDBC Repository | Read and write data via a database | Production runtime and integration tests |
+| InMemory Repository | Store Aggregates in an in-memory collection | Unit tests or application tests |
+| Remote / API Adapter | Access data via another service if architecture requires | Corresponding integration environment |
 
-Khả năng thay implementation là kết quả của việc thiết kế hợp đồng ổn định. Nếu application phụ thuộc trực tiếp vào `JpaRepository`, không thể thay bằng InMemory Repository mà không sửa mã sử dụng.
+Swappability is the result of designing a stable contract. If the application depends directly on `JpaRepository`, it cannot switch to an InMemory Repository without changing calling code.
 
-## 2. InMemory Repository là gì?
+## 2. What Is an InMemory Repository?
 
-InMemory Repository là một lớp thực hiện repository abstraction bằng cấu trúc dữ liệu nằm trong RAM. Ví dụ, một `Map<OrderId, Order>` có thể lưu Aggregate theo định danh.
+An InMemory Repository is a class implementing the repository abstraction using data structures residing in RAM. For instance, a `Map<OrderId, Order>` can store Aggregates by identifier.
 
-Đặc điểm thường gặp:
+Common characteristics:
 
-- Không cần database server hoặc kết nối mạng.
-- Tạo dữ liệu trực tiếp trong test.
-- Tìm kiếm theo ID nhanh và đơn giản.
-- Có thể khởi tạo mới cho từng test để cô lập dữ liệu.
-- Dễ quan sát trạng thái sau khi use case chạy.
-- Không mô phỏng đầy đủ transaction, constraint, query planner hoặc concurrency của database thật.
+- Requires no database server or network connection.
+- Creates test data directly inside tests.
+- Looks up by ID quickly and simply.
+- Can be instantiated fresh per test for data isolation.
+- Makes state easy to inspect after a use case runs.
+- Does not fully simulate transactions, constraints, query planners, or real database concurrency.
 
-Một InMemory Repository thường là **Fake** trong nhóm test double: nó có hành vi làm việc thật ở mức đơn giản, thay vì trả về một kết quả cố định.
+An InMemory Repository is typically a **Fake** among test doubles: it has a working implementation at a simplified level rather than returning fixed canned outputs.
 
-### 2.1. Phân biệt Fake, Stub và Mock
+### 2.1. Distinguishing Fake, Stub, and Mock
 
-Các test double có thể thay thế dependency trong một bài kiểm thử, nhưng chúng phục vụ các mục đích khác nhau.
+Test doubles can stand in for dependencies in a test, yet serve different purposes.
 
-| Loại | Hành vi | Ví dụ |
+| Kind | Behavior | Example |
 |---|---|---|
-| Fake | Có implementation chạy được nhưng đơn giản hơn production | InMemoryOrderRepository lưu Order trong Map |
-| Stub | Trả dữ liệu đã định trước để kiểm tra một tình huống | Repository luôn trả về một Order cụ thể |
-| Mock | Ghi nhận hoặc xác minh tương tác được kỳ vọng | Xác minh `save(order)` được gọi đúng một lần |
+| Fake | Working implementation, simpler than production | `InMemoryOrderRepository` storing `Order` in a `Map` |
+| Stub | Returns pre-configured data to test a scenario | Repository always returning one specific `Order` |
+| Mock | Records or verifies expected interactions | Verifying `save(order)` was called once |
 
-InMemory Repository là Fake vì nó thực sự lưu và truy xuất dữ liệu trong phạm vi của nó. Stub có thể trả về Order có sẵn mà không cần mô phỏng việc lưu. Mock có thể xác minh Application Service gọi đúng dependency, nhưng thường gắn test với chi tiết tương tác.
+An InMemory Repository is a Fake because it genuinely stores and retrieves data within its scope. A Stub might return an existing `Order` without simulating saves. A Mock can verify that an Application Service called the right dependency, though it often couples tests to interaction details.
 
-Chọn loại test double theo mục tiêu:
+Choose test doubles by testing goal:
 
-- Kiểm tra invariant của Order: không cần repository.
-- Kiểm tra use case thay đổi và lưu Order: Fake thường phù hợp.
-- Kiểm tra xử lý khi không tìm thấy Order: Stub hoặc Fake đều có thể dùng.
-- Kiểm tra một tương tác quan trọng với cổng ngoài: Mock có thể hữu ích.
-- Kiểm tra SQL và mapping: cần persistence adapter thật.
+- Testing `Order` invariants: no repository needed.
+- Testing a use case mutating and saving `Order`: a Fake usually fits well.
+- Testing handling when `Order` is missing: either a Stub or a Fake works.
+- Testing a critical interaction with an external port: a Mock can help.
+- Testing SQL and mapping: a real persistence adapter is required.
 
-### 2.2. InMemory Repository không phải database in-memory
+### 2.2. An InMemory Repository Is Not an In-Memory Database
 
-Hai khái niệm này dễ bị gọi nhầm:
+These two concepts are easily confused:
 
-- **InMemory Repository** là implementation repository tự lưu đối tượng trong collection của chương trình.
-- **In-memory database** là hệ quản trị cơ sở dữ liệu chạy trong bộ nhớ, vẫn thực hiện SQL, constraint, transaction và các hành vi theo engine của nó.
+- **InMemory Repository** is a repository implementation storing objects in program collections.
+- **In-memory database** is a database management system running in memory that still executes SQL, constraints, transactions, and engine behaviors.
 
-Một `HashMap` không thực thi SQL. H2 chạy ở chế độ in-memory vẫn là database có parser SQL, schema, transaction và driver JDBC. Tuy nhiên, H2 vẫn có thể khác PostgreSQL hoặc MySQL về kiểu dữ liệu, cú pháp, locking và hành vi cụ thể.
+A `HashMap` does not execute SQL. H2 running in memory is still a database with a SQL parser, schema, transactions, and a JDBC driver. Even so, H2 can still differ from PostgreSQL or MySQL in data types, syntax, locking, and specific behaviors.
 
-Vì vậy, kiểm thử với InMemory Repository và kiểm thử với database in-memory là hai cấp kiểm thử khác nhau.
+Thus, testing with an InMemory Repository and testing with an in-memory database are two distinct test levels.
 
-## 3. Cài đặt InMemory Repository cơ bản bằng Java
+## 3. Implementing a Basic InMemory Repository in Java
 
-Giả sử domain có `OrderId` là Value Object và `Order` là Aggregate Root. Ta cần một implementation đơn giản cho interface `OrderRepository`.
+Suppose the domain has `OrderId` as a Value Object and `Order` as an Aggregate Root. We need a simple implementation of the `OrderRepository` interface.
 
-### 3.1. Định nghĩa định danh và repository contract
+### 3.1. Defining the Identifier and Repository Contract
 
 ```java
 public record OrderId(UUID value) {
@@ -132,18 +132,18 @@ public interface OrderRepository {
 }
 ```
 
-Hợp đồng cần được hiểu rõ:
+The contract must be clear:
 
-- `findById` trả về `Optional.empty()` khi không có Order.
-- `save` thêm Order mới hoặc lưu trạng thái mới của Order đã tồn tại, theo semantics mà module thống nhất.
-- Định danh của Order không thay đổi trong quá trình lưu.
-- Repository không tự thực hiện quy tắc đặt, hủy hoặc xác nhận đơn; những hành vi đó thuộc Aggregate.
+- `findById` returns `Optional.empty()` when no `Order` exists.
+- `save` inserts a new `Order` or saves new state of an existing `Order`, per module-agreed semantics.
+- The `Order`'s identifier does not change during saving.
+- The Repository does not itself enforce order placement, cancellation, or confirmation rules; those behaviors belong to the Aggregate.
 
-Nếu `save` trong hệ thống chỉ cập nhật bản ghi đã tồn tại, hoặc interface tách thành `add` và `update`, InMemory implementation phải tuân theo chính xác contract đó. Tên phương thức không đủ để suy ra semantics.
+If `save` in a system updates only existing records, or the interface separates `add` and `update`, the InMemory implementation must follow that exact contract. Method names alone are not enough to infer semantics.
 
-### 3.2. Cài đặt bằng Map
+### 3.2. Implementing with a Map
 
-Một phiên bản tối giản:
+A minimal version:
 
 ```java
 public final class InMemoryOrderRepository
@@ -163,13 +163,13 @@ public final class InMemoryOrderRepository
 }
 ```
 
-Cài đặt này phù hợp để minh họa ý tưởng: định danh là key, Aggregate là value. Nhưng nó có một giới hạn quan trọng: Map giữ cùng tham chiếu đối tượng được truyền vào.
+This implementation illustrates the core idea well: identifier as key, Aggregate as value. However, it has an important limitation: the `Map` holds the exact same object reference passed in.
 
-Nếu test gọi `save(order)`, sau đó thay đổi `order` mà không gọi `save` lần nữa, lần `findById` tiếp theo vẫn có thể thấy thay đổi vì repository và test đang dùng cùng một object trong bộ nhớ. Database thông thường không tự phản ánh mọi thay đổi của một object Java đã tách khỏi persistence context. Fake quá đơn giản vì thế có thể che giấu lỗi mà test với ORM sẽ phát hiện.
+If a test calls `save(order)` and later mutates `order` without calling `save` again, a subsequent `findById` will still see the mutation because the repository and test share the same object in memory. Real databases do not automatically reflect mutations made to a Java object detached from a persistence context. An overly naive fake can therefore hide bugs that ORM tests would catch.
 
-### 3.3. Tránh chia sẻ cùng tham chiếu mutable
+### 3.3. Avoiding Shared Mutable References
 
-Nếu muốn fake gần với semantics lưu/nạp hơn, hãy tạo bản sao khi lưu và khi đọc. Ví dụ dưới đây giả định Aggregate có phương thức `copy()` thực hiện sao chép sâu các thành phần mutable và giữ nguyên định danh:
+If you want the fake to mirror save/load semantics more closely, copy on save and on read. The example below assumes the Aggregate has a `copy()` method performing a deep copy of mutable members while preserving identity:
 
 ```java
 public final class InMemoryOrderRepository
@@ -190,13 +190,13 @@ public final class InMemoryOrderRepository
 }
 ```
 
-Cách này giúp thay đổi object bên ngoài sau khi lưu không tự động làm thay đổi dữ liệu fake; mỗi lần đọc cũng trả về một instance riêng. Nó gần hơn với tình huống Aggregate được nạp lại từ persistence.
+This prevents external mutations after saving from silently altering stored fake data; each read also returns a separate instance. It aligns much closer to reloading an Aggregate from persistence.
 
-Tuy nhiên, `copy()` phải sao chép sâu các thành phần có thể thay đổi. Nếu chỉ sao chép collection nhưng vẫn dùng chung mutable child object, vấn đề aliasing vẫn còn. Value Object bất biến có thể được chia sẻ an toàn.
+However, `copy()` must deep-copy mutable members. Copying only the collection while sharing mutable child objects leaves aliasing bugs behind. Immutable Value Objects can be shared safely.
 
-Một lựa chọn khác là lưu snapshot trung gian và tái tạo Aggregate khi đọc. Với Aggregate phức tạp, snapshot thường giúp kiểm soát rõ dữ liệu được giữ. Mapper phải tái tạo Aggregate ở trạng thái hợp lệ; không nên gọi constructor tạo mới nếu constructor đó phát sinh hành vi hoặc sự kiện dành cho một Aggregate mới.
+Another option is storing an intermediate snapshot and reconstituting the Aggregate on read. For complex Aggregates, snapshots provide explicit control over persisted data. Mappers must reconstitute the Aggregate in a valid state; avoid calling creation constructors if they trigger behaviors or events meant only for brand-new Aggregates.
 
-### 3.4. Ví dụ snapshot cho fake
+### 3.4. Snapshot Example for a Fake
 
 ```java
 public record StoredOrder(
@@ -212,7 +212,7 @@ public record StoredOrderLine(
 ) {}
 ```
 
-Repository chuyển đổi giữa Aggregate và snapshot:
+The repository converts between the Aggregate and the snapshot:
 
 ```java
 public final class InMemoryOrderRepository
@@ -233,15 +233,15 @@ public final class InMemoryOrderRepository
 }
 ```
 
-Snapshot ở đây là representation nội bộ của fake. Nếu production repository cũng dùng persistence model riêng, mapper tương ứng cần được kiểm thử bằng integration test với adapter thật.
+Here the snapshot is the fake's internal representation. If the production repository also uses a separate persistence model, its corresponding mapper must be tested via integration tests with the real adapter.
 
-## 4. Dùng InMemory Repository trong kiểm thử Application Service
+## 4. Using InMemory Repositories in Application Service Tests
 
-Mục tiêu phổ biến nhất là kiểm tra use case có phối hợp đúng Aggregate và repository hay không.
+The most common goal is verifying that a use case coordinates Aggregates and repositories properly.
 
-### 4.1. Tạo dữ liệu ban đầu
+### 4.1. Preparing Initial Data
 
-Dùng factory hoặc test data builder để tạo Order hợp lệ:
+Use a factory or test data builder to construct a valid `Order`:
 
 ```java
 Order order = Order.draft(
@@ -256,9 +256,9 @@ Order order = Order.draft(
 );
 ```
 
-Dữ liệu test nên được tạo qua factory hoặc builder có ý nghĩa, tránh gán trực tiếp hàng loạt field private. Điều này giúp fixture tuân theo invariant giống ứng dụng.
+Test fixtures should be created via meaningful factories or builders rather than directly setting private fields. This ensures fixtures respect invariants just like the application.
 
-### 4.2. Kiểm tra use case lưu trạng thái sau khi xử lý
+### 4.2. Verifying That the Use Case Persists State After Processing
 
 ```java
 class PlaceOrderUseCaseTest {
@@ -287,11 +287,11 @@ class PlaceOrderUseCaseTest {
 }
 ```
 
-Test này kiểm tra luồng Application: use case tìm Order, gọi hành vi đặt đơn và lưu Aggregate. Nó không cần database để kiểm tra trách nhiệm điều phối đó.
+This test verifies the Application flow: the use case looks up `Order`, invokes placement behavior, and saves the Aggregate. It needs no database to verify that orchestration responsibility.
 
-Nếu repository trả về cùng tham chiếu mutable, test có thể vẫn pass ngay cả khi use case quên gọi `save`. Đây là lý do cần cân nhắc copy/snapshot hoặc bổ sung test kiểm tra hành vi lưu. Fake nên tránh che lỗi quan trọng của contract.
+If the repository returned the same mutable reference, the test could still pass even if the use case forgot to call `save`. That is why copying/snapshotting or adding save-verification tests matters. Fakes should avoid masking important contract bugs.
 
-### 4.3. Kiểm tra trường hợp không tìm thấy Aggregate
+### 4.3. Verifying the Missing-Aggregate Case
 
 ```java
 @Test
@@ -305,11 +305,11 @@ void failsWhenOrderDoesNotExist() {
 }
 ```
 
-Trường hợp này kiểm tra cách use case phản ứng với `Optional.empty()`. Không cần mock toàn bộ repository nếu fake đã có hành vi tìm kiếm theo ID.
+This case tests how the use case reacts to `Optional.empty()`. Mocking the whole repository is unnecessary when the fake already supports ID lookup.
 
-### 4.4. Kiểm tra invariant trực tiếp trên Aggregate
+### 4.4. Verifying Invariants Directly on the Aggregate
 
-Một bài kiểm thử domain nên kiểm tra Order mà không thông qua repository:
+A domain test should test `Order` without going through a repository:
 
 ```java
 @Test
@@ -326,44 +326,44 @@ void cannotPlaceAnEmptyOrder() {
 }
 ```
 
-Kiểm thử này xác minh quy tắc thuộc Order. Việc dùng InMemory Repository ở đây không đem lại giá trị nếu mục tiêu chỉ là kiểm tra invariant.
+This test verifies rules belonging to `Order`. Using an InMemory Repository here adds no value when the goal is solely testing invariants.
 
-## 5. Giữ contract nhất quán giữa fake và repository thật
+## 5. Keeping Contracts Consistent Between Fake and Real Repositories
 
-Một InMemory Repository chỉ hữu ích khi nó tôn trọng contract mà application dựa vào. Nếu fake và production adapter có semantics khác nhau, test có thể pass trong khi ứng dụng thật thất bại.
+An InMemory Repository is only valuable when it honors the contract the application relies upon. If the fake and production adapter have differing semantics, tests can pass while the real application fails.
 
-### 5.1. Viết rõ semantics của từng phương thức
+### 5.1. Specify Semantics for Every Method
 
-Với mỗi phương thức repository, cần xác định:
+For each repository method, define:
 
-- Khi không tìm thấy dữ liệu thì trả `Optional.empty()`, null hay ném exception?
-- `save` là insert, update hay upsert?
-- Khi ID trùng, hành vi là ghi đè hay báo lỗi?
-- Thứ tự kết quả có được bảo đảm không?
-- Phân trang dùng chỉ số bắt đầu từ đâu và có giới hạn nào?
-- Có cho phép lưu Aggregate ở trạng thái không hợp lệ không?
-- Xóa là xóa vật lý, xóa mềm hay chỉ đánh dấu ngừng hoạt động?
-- Các lỗi persistence được chuyển thành loại lỗi nào ở ranh giới?
+- When data is absent, does it return `Optional.empty()`, null, or throw an exception?
+- Is `save` insert, update, or upsert?
+- When an ID collides, is the behavior overwrite or error?
+- Is result ordering guaranteed?
+- Which index base does pagination use and what limits apply?
+- Is saving an Aggregate in an invalid state allowed?
+- Is deletion physical, soft delete, or marking inactive?
+- Which error types are persistence failures translated to at the boundary?
 
-Fake không nên tự chọn hành vi thuận tiện nếu production contract đã quy định khác.
+The fake should not invent convenient shortcuts when the production contract specifies otherwise.
 
-### 5.2. Kiểm tra quy tắc uniqueness
+### 5.2. Checking Uniqueness Rules
 
-Nếu repository contract yêu cầu một mã đơn hàng duy nhất, fake có thể cần kiểm tra trùng. Nhưng cần xác định uniqueness thuộc domain hay persistence:
+If the repository contract requires a unique order number, the fake may need duplicate detection. Still, identify whether uniqueness belongs to domain or persistence:
 
-- Nếu mã đơn phải duy nhất vì quy tắc nghiệp vụ, domain có thể biểu diễn định danh và application có thể yêu cầu kiểm tra.
-- Nếu database có unique index để bảo vệ tính duy nhất dưới tải đồng thời, chỉ fake dùng Map chưa kiểm chứng race condition.
-- Nếu hai yêu cầu đồng thời cùng tạo một mã, database thật cần constraint hoặc cơ chế đồng bộ để chỉ một thao tác thành công.
+- If order numbers must be unique by business rule, the domain can model the identifier and the application can check it.
+- If the database has a unique index protecting uniqueness under concurrent load, a `Map`-based fake alone does not test race conditions.
+- If two concurrent requests create the same code, the real database needs constraints or synchronization so only one succeeds.
 
-Một đoạn kiểm tra trong Map có thể mô phỏng hành vi từ chối trùng ở luồng tuần tự, nhưng không chứng minh tính duy nhất an toàn khi nhiều transaction chạy đồng thời.
+A check inside a `Map` can simulate duplicate rejection sequentially, but cannot prove safe uniqueness across concurrent transactions.
 
-### 5.3. Kiểm tra semantics truy vấn
+### 5.3. Checking Query Semantics
 
-Nếu repository cung cấp truy vấn theo trạng thái hoặc thời gian, fake cần thực hiện cùng điều kiện và thứ tự mà contract yêu cầu.
+If a repository provides queries by status or timestamp, the fake must apply the same predicates and ordering required by the contract.
 
-Ví dụ, contract có thể yêu cầu danh sách đơn mới nhất theo `createdAt` giảm dần. Một `HashMap.values()` không bảo đảm thứ tự. Nếu fake trả về thứ tự không xác định, test có thể chập chờn hoặc không phát hiện lỗi sắp xếp.
+For example, the contract might require recent orders sorted by `createdAt` descending. `HashMap.values()` guarantees no order. If the fake returns nondeterministic ordering, tests can become flaky or miss sorting bugs.
 
-Hãy sắp xếp rõ trong fake nếu thứ tự là một phần của contract:
+Sort explicitly inside the fake when ordering is part of the contract:
 
 ```java
 return store.values().stream()
@@ -374,21 +374,21 @@ return store.values().stream()
     .toList();
 ```
 
-Nếu contract không cam kết thứ tự, test không nên phụ thuộc vào thứ tự ngẫu nhiên của collection.
+If the contract does not promise ordering, tests should not depend on accidental collection order.
 
-### 5.4. Tách lỗi domain khỏi lỗi persistence
+### 5.4. Separating Domain Errors from Persistence Errors
 
-Một Aggregate từ chối hành vi vì invariant không hợp lệ là lỗi domain. Một database từ chối ghi vì mất kết nối, timeout hoặc vi phạm constraint là lỗi persistence hoặc infrastructure.
+An Aggregate rejecting behavior due to an invalid invariant is a domain error. A database rejecting a write due to connection loss, timeout, or constraint violation is a persistence or infrastructure error.
 
-InMemory Repository có thể mô phỏng một số lỗi đã định trước để kiểm tra phản ứng của Application Service. Nhưng không nên biến mọi lỗi thành `IllegalStateException` chung hoặc giả định database exception luôn giống lỗi domain.
+An InMemory Repository can simulate predefined errors to test how Application Services react. However, do not collapse every error into a generic `IllegalStateException` or assume database exceptions mirror domain errors.
 
-Application cần xử lý kết quả theo contract; adapter thật chịu trách nhiệm chuyển đổi lỗi công nghệ ở ranh giới.
+The application handles outcomes per the contract; the real adapter is responsible for translating technical errors at the boundary.
 
-## 6. Contract test cho nhiều implementation
+## 6. Contract Tests Across Multiple Implementations
 
-Một cách giảm sai lệch là viết cùng một bộ contract test và chạy nó với từng implementation của repository.
+One way to reduce drift is writing a single contract test suite and running it against each repository implementation.
 
-Ví dụ, lớp kiểm thử trừu tượng định nghĩa các hành vi bắt buộc:
+For example, an abstract test class defines mandatory behaviors:
 
 ```java
 abstract class OrderRepositoryContractTest {
@@ -424,7 +424,7 @@ abstract class OrderRepositoryContractTest {
 }
 ```
 
-Implementation InMemory có thể kế thừa bộ contract test:
+The InMemory implementation can extend the contract test suite:
 
 ```java
 class InMemoryOrderRepositoryTest
@@ -437,134 +437,134 @@ class InMemoryOrderRepositoryTest
 }
 ```
 
-Production adapter cũng có thể chạy cùng contract test, nhưng cần chuẩn bị database và dọn dữ liệu giữa các test. Với JPA/JDBC, test đó thường là integration test.
+The production adapter can also run the same contract tests, though it needs database setup and cleanup between tests. With JPA/JDBC, those tests are usually integration tests.
 
-Contract test giúp phát hiện khác biệt về semantics cơ bản giữa các implementation. Nó không thay thế test riêng cho SQL, transaction, mapping hoặc hành vi đặc thù của từng adapter.
+Contract tests help catch basic semantic divergence across implementations. They do not replace dedicated tests for SQL, transactions, mapping, or adapter-specific behavior.
 
-### 6.1. Contract test nên kiểm tra điều gì?
+### 6.1. What Should Contract Tests Verify?
 
-Tùy repository contract, có thể kiểm tra:
+Depending on the repository contract, tests can verify:
 
-- Tìm ID tồn tại và ID không tồn tại.
-- Lưu Aggregate mới và tải lại.
-- Cập nhật Aggregate đã tồn tại.
-- Hành vi khi ID hoặc business key bị trùng.
-- Thứ tự và phân trang nếu contract cam kết.
-- Không làm lộ cùng mutable reference giữa các lần đọc.
-- Xử lý trạng thái hoặc dữ liệu bị vô hiệu hóa theo quy tắc đã thống nhất.
+- Finding existing IDs and missing IDs.
+- Saving a new Aggregate and reloading it.
+- Updating an existing Aggregate.
+- Behavior when IDs or business keys collide.
+- Ordering and pagination when promised by the contract.
+- Not exposing the same mutable reference across reads.
+- Handling deactivated states or records per agreed rules.
 
-Những kiểm tra về lock, isolation, SQL dialect, schema và index thuộc integration test của adapter thật.
+Checks for locking, isolation, SQL dialects, schemas, and indexes belong in integration tests of the real adapter.
 
-## 7. Giới hạn của InMemory Repository
+## 7. Limitations of InMemory Repositories
 
-InMemory Repository làm kiểm thử nhanh, nhưng môi trường của nó khác database thực tế.
+InMemory Repositories speed up tests, yet their environment differs from real databases.
 
-### 7.1. Không kiểm tra SQL và mapping ORM
+### 7.1. Does Not Verify SQL and ORM Mappings
 
-Fake không chạy câu SQL và không dùng ORM. Nó không thể phát hiện:
+A fake executes no SQL and uses no ORM. It cannot catch:
 
-- JPQL hoặc SQL sai.
-- Mapping sai tên cột hoặc quan hệ.
-- Kiểu dữ liệu không tương thích.
-- Constructor hoặc converter của ORM hoạt động sai.
-- Lazy loading gây lỗi ngoài transaction.
-- Native query sai theo database dialect.
-- Schema migration thiếu cột hoặc index.
+- Broken JPQL or SQL.
+- Misspelled column names or wrong relationship mappings.
+- Incompatible column types.
+- Broken ORM constructors or converters.
+- Lazy loading failures outside transactions.
+- Native queries failing on a specific database dialect.
+- Schema migrations missing columns or indexes.
 
-Các vấn đề này cần test adapter với database tương ứng.
+These issues require testing the adapter against the target database.
 
-### 7.2. Không kiểm tra transaction và rollback thực
+### 7.2. Does Not Verify Real Transactions and Rollbacks
 
-Một Map không có transaction theo nghĩa database. Nếu use case lưu nhiều Aggregate rồi một thao tác sau thất bại, các thay đổi trước đó có thể đã nằm trong Map.
+A `Map` has no transactions in the database sense. If a use case saves multiple Aggregates and a later operation fails, earlier writes may remain in the `Map`.
 
-Fake có thể tự xây dựng cơ chế snapshot/rollback đơn giản, nhưng điều đó chỉ kiểm tra implementation giả do nhóm viết. Nó không chứng minh transaction manager, propagation, isolation hoặc rollback của database hoạt động đúng.
+A fake can build simple snapshot/rollback logic, yet that tests only the team's fake implementation. It does not prove that the real transaction manager, propagation, isolation, or database rollback works.
 
-Muốn kiểm tra atomicity, hãy chạy integration test với persistence adapter thật và xác minh trạng thái sau khi lỗi xảy ra.
+To verify atomicity, run integration tests with the real persistence adapter and inspect state after a failure occurs.
 
-### 7.3. Không kiểm tra khóa và xử lý đồng thời
+### 7.3. Does Not Verify Locking and Concurrency Handling
 
-Database thật có thể dùng optimistic locking, pessimistic locking, version column hoặc cơ chế concurrency khác. Một `HashMap` đơn giản không mô phỏng những bảo đảm đó.
+Real databases can use optimistic locking, pessimistic locking, version columns, or other concurrency mechanisms. A plain `HashMap` does not simulate those guarantees.
 
-Ngay cả `ConcurrentHashMap` cũng không tương đương transaction database. Nó chỉ cung cấp một số thao tác collection an toàn luồng, không bảo vệ invariant trên nhiều bản ghi hoặc nhiều thao tác liên quan.
+Even `ConcurrentHashMap` is not equivalent to database transactions. It provides only thread-safe individual collection operations, not invariant protection across multiple records or multi-step operations.
 
-Các tình huống như hai người cùng đặt số lượng hàng cuối cùng, hai transaction cập nhật cùng Order hoặc hai request tạo cùng business key cần được kiểm tra với database và cơ chế đồng thời thực tế.
+Scenarios such as two users claiming the last stock item, two transactions updating the same `Order`, or two requests creating the same business key must be tested with a real database and real concurrency.
 
-### 7.4. Không tự áp dụng constraint và quan hệ tham chiếu
+### 7.4. Does Not Automatically Enforce Constraints and Referential Integrity
 
-Database có thể bảo vệ:
+Databases can enforce:
 
-- NOT NULL.
-- UNIQUE.
-- FOREIGN KEY.
-- CHECK constraint.
+- `NOT NULL`.
+- `UNIQUE`.
+- `FOREIGN KEY`.
+- `CHECK` constraints.
 - Referential integrity.
-- Cascade theo schema.
+- Schema-level cascades.
 
-Fake chỉ kiểm tra những gì code của nó chủ động thực hiện. Nếu không viết kiểm tra, dữ liệu thiếu hoặc tham chiếu mồ côi có thể được lưu mà database thật sẽ từ chối.
+A fake enforces only what its code explicitly checks. Unless written manually, missing fields or orphaned references can be saved when a real database would reject them.
 
-Đừng nhầm việc domain có invariant với việc database constraint không cần thiết. Một số quy tắc nên được bảo vệ ở domain; một số ràng buộc dữ liệu cần được database bảo vệ thêm, đặc biệt khi có nhiều tiến trình ghi.
+Do not confuse domain invariants with eliminating database constraints. Some rules belong in the domain; some data constraints need extra protection in the database, especially with concurrent writers.
 
-### 7.5. Khác biệt về kiểu dữ liệu và so sánh
+### 7.5. Differences in Data Types and Comparisons
 
-Database có thể xử lý collation, chữ hoa/chữ thường, dấu tiếng Việt, null, decimal precision, timestamp và timezone theo quy tắc riêng. Java collection thường so sánh theo `equals()` hoặc comparator được viết trong code.
+Databases handle collation, case sensitivity, diacritics, nulls, decimal precision, timestamps, and timezones according to their own rules. Java collections compare using `equals()` or written comparators.
 
-Ví dụ, tìm kiếm không phân biệt hoa thường có thể hoạt động trong một database với collation cụ thể nhưng không hoạt động trong fake dùng `String.equals`. Ngược lại, fake có thể chấp nhận hai giá trị mà unique index của database coi là trùng.
+For example, case-insensitive search might work in a database with a particular collation yet fail in a fake using `String.equals`. Conversely, a fake might accept two values that a database unique index treats as duplicates.
 
-Giá trị tiền tệ, độ chính xác thập phân, thời gian và quy tắc chuẩn hóa cần được kiểm tra ở adapter thật.
+Monetary values, decimal precision, timestamps, and normalization rules must be verified on the real adapter.
 
-### 7.6. Không kiểm tra phân trang và hiệu năng truy vấn thật
+### 7.6. Does Not Verify Real Pagination and Query Performance
 
-Một Map có thể lọc toàn bộ dữ liệu trong bộ nhớ. Database có index, query planner, giới hạn tài nguyên và chi phí I/O. Fake không phát hiện:
+A `Map` filters all data in memory. Databases have indexes, query planners, resource limits, and I/O costs. Fakes do not detect:
 
-- Query N+1.
-- Thiếu index.
-- Full table scan.
-- Join quá tốn kém.
-- Pagination không ổn định khi dữ liệu thay đổi.
-- Query hoạt động khác khi dữ liệu lớn.
+- N+1 queries.
+- Missing indexes.
+- Full table scans.
+- Excessively expensive joins.
+- Unstable pagination when data changes.
+- Queries behaving differently at large scale.
 
-Test với fake xác minh logic lọc ở mức đơn giản, không đo hiệu năng truy vấn persistence.
+Tests with fakes verify filtering logic at a simple level, not persistence query performance.
 
-### 7.7. Không kiểm tra schema migration và dữ liệu cũ
+### 7.7. Does Not Verify Schema Migrations and Legacy Data
 
-Fake thường tạo dữ liệu trực tiếp từ object hiện tại. Nó không chạy qua schema cũ, migration hoặc dữ liệu lịch sử có thể thiếu trường hay mang giá trị không còn hợp lệ.
+Fakes usually construct data directly from current objects. They do not run across old schemas, migrations, or historical data that may omit fields or hold values no longer valid.
 
-Các thay đổi schema cần được kiểm tra bằng migration test hoặc integration test trên database thực tế. Cũng cần có chiến lược xử lý dữ liệu cũ khi mô hình domain thay đổi.
+Schema changes must be verified by migration tests or integration tests against real databases. A strategy for handling historical data when domain models evolve is also needed.
 
-### 7.8. Tóm tắt phạm vi kiểm chứng
+### 7.8. Summary of Verification Scope
 
-| Nội dung | InMemory Repository | Repository thật với database |
+| Aspect | InMemory Repository | Real Database Repository |
 |---|---|---|
-| Điều phối use case | Phù hợp | Phù hợp |
-| Tương tác qua repository contract | Phù hợp | Phù hợp |
-| Invariant của Aggregate | Có thể kiểm tra riêng, không cần repository | Có thể kiểm tra qua luồng persistence |
-| SQL và ORM mapping | Không kiểm tra | Có |
-| Transaction và rollback | Không mô phỏng đầy đủ | Có |
-| Unique/FK/check constraint | Chỉ nếu fake tự viết | Có |
-| Lock và concurrency | Không tương đương | Có |
-| Collation, decimal, timezone | Không tương đương | Có |
-| Query plan và index | Không kiểm tra | Có |
-| Schema migration | Không kiểm tra | Có |
-| Tốc độ kiểm thử use case | Thường nhanh | Thường chậm hơn |
+| Use case orchestration | Suitable | Suitable |
+| Interaction via repository contract | Suitable | Suitable |
+| Aggregate invariants | Testable directly without repository | Testable through persistence flow |
+| SQL and ORM mapping | Not verified | Yes |
+| Transactions and rollbacks | Not fully simulated | Yes |
+| Unique/FK/check constraints | Only if fake manually implements | Yes |
+| Locking and concurrency | Not equivalent | Yes |
+| Collation, decimals, timezones | Not equivalent | Yes |
+| Query plans and indexes | Not verified | Yes |
+| Schema migrations | Not verified | Yes |
+| Use case test speed | Typically fast | Typically slower |
 
-## 8. Khi nào nên dùng InMemory Repository?
+## 8. When Should You Use an InMemory Repository?
 
-InMemory Repository phù hợp khi mục tiêu là kiểm tra logic application trong môi trường đơn giản, không cần phụ thuộc persistence engine.
+An InMemory Repository is suitable when the goal is testing application logic in a simple environment without depending on a persistence engine.
 
-Các trường hợp thường hữu ích:
+Commonly useful scenarios:
 
-- Kiểm thử Application Service gọi repository và domain behavior đúng.
-- Kiểm tra một use case qua nhiều Aggregate giả lập nhưng không cần SQL.
-- Tạo fixture nhanh cho test.
-- Chạy nhiều test nhỏ với dữ liệu cô lập.
-- Phát triển prototype hoặc ví dụ giảng dạy.
-- Kiểm tra contract cơ bản của repository.
+- Verifying Application Services call repositories and domain behaviors properly.
+- Testing a use case spanning multiple simulated Aggregates without SQL.
+- Building fast test fixtures.
+- Running many small tests with isolated data.
+- Prototyping or teaching examples.
+- Verifying basic repository contracts.
 
-Không nên dùng nó làm bằng chứng duy nhất cho việc persistence adapter đã hoạt động đúng. Nếu ứng dụng dùng database quan hệ, cần một tập integration test chạy trên engine tương ứng với môi trường sản xuất.
+Do not treat it as sole proof that the persistence adapter works. If the application uses a relational database, maintain an integration test suite running against the engine matching production.
 
-### 8.1. Không cần fake repository cho mọi bài kiểm thử
+### 8.1. Not Every Test Needs a Fake Repository
 
-Một số test có thể gọi trực tiếp Aggregate:
+Some tests can invoke Aggregates directly:
 
 ```java
 @Test
@@ -578,35 +578,35 @@ void orderRejectsInvalidTransition() {
 }
 ```
 
-Một số test cần kiểm tra application orchestration, khi đó fake repository hữu ích. Một số test cần xác minh SQL hoặc transaction, khi đó cần database thật. Chọn công cụ theo câu hỏi mà test cần trả lời.
+Some tests need to verify application orchestration, where a fake repository shines. Some tests need to verify SQL or transactions, where a real database is required. Pick the tool matching the question the test must answer.
 
-### 8.2. Tránh dùng InMemory Repository để kiểm thử toàn bộ ứng dụng
+### 8.2. Avoid Testing the Entire Application Only with InMemory Repositories
 
-Nếu mọi test đều dùng fake, lỗi tích hợp có thể chỉ xuất hiện khi triển khai. Ví dụ, code có thể giả định database trả về thứ tự ổn định, nhưng query thật không có ORDER BY. Hoặc fake cho phép lưu hai bản ghi trùng business key trong khi database từ chối.
+If every test uses fakes, integration bugs may surface only upon deployment. For example, code might assume the database returns a deterministic order when the real SQL query lacks `ORDER BY`. Or the fake might permit saving duplicate business keys while the database rejects them.
 
-Một bộ kiểm thử cân bằng thường có:
+A balanced test suite typically includes:
 
-- Nhiều unit test cho domain model.
-- Application test dùng fake hoặc stub ở các ranh giới cần thiết.
-- Contract test cho repository abstraction.
-- Integration test cho persistence adapter với database thật.
-- Một số end-to-end test cho luồng quan trọng.
+- Many unit tests for the domain model.
+- Application tests using fakes or stubs at appropriate boundaries.
+- Contract tests for repository abstractions.
+- Integration tests for persistence adapters with a real database.
+- A few end-to-end tests for critical flows.
 
-## 9. Thiết kế InMemory Repository để test ổn định
+## 9. Designing InMemory Repositories for Stable Tests
 
-Một fake tốt nên đơn giản nhưng có semantics rõ ràng. Không cần xây dựng một database thu nhỏ.
+A good fake should be simple yet have clear semantics. There is no need to build a miniature database.
 
-### 9.1. Mỗi test nên có repository riêng
+### 9.1. Give Each Test Its Own Repository
 
-Tạo instance mới trong `@BeforeEach` hoặc fixture riêng cho từng test. Tránh static Map hoặc singleton dùng chung dữ liệu giữa test.
+Create a fresh instance in `@BeforeEach` or a per-test fixture. Avoid static `Map`s or singletons sharing data across tests.
 
-Nếu dữ liệu còn lại từ test trước, kết quả sẽ phụ thuộc thứ tự chạy. Test chạy song song có thể ghi đè dữ liệu của nhau. Isolation của fixture là điều kiện cơ bản để kiểm thử đáng tin cậy.
+If leftover data remains from an earlier test, outcomes become order-dependent. Parallel tests may overwrite each other's data. Fixture isolation is a foundational requirement for reliable tests.
 
-### 9.2. Cung cấp helper test mà không mở rộng production contract
+### 9.2. Provide Test Helpers Without Expanding Production Contracts
 
-Có thể thêm phương thức như `clear()` hoặc `size()` trong chính class fake để hỗ trợ test. Không cần đưa chúng vào interface `OrderRepository` nếu application không có nhu cầu nghiệp vụ đó.
+You can add methods like `clear()` or `size()` on the fake class itself to assist tests. Do not add them to the `OrderRepository` interface unless the application has a business need for them.
 
-Ví dụ:
+For example:
 
 ```java
 public void clear() {
@@ -618,19 +618,19 @@ public int size() {
 }
 ```
 
-Các helper này là tiện ích test. Không để production code phụ thuộc vào chúng.
+These helpers are test utilities. Never let production code depend on them.
 
-### 9.3. Tránh cài đặt quá nhiều tính năng database
+### 9.3. Avoid Implementing Too Many Database Features
 
-Không cần xây dựng query language, transaction manager, index hoặc locking engine trong fake. Càng cố mô phỏng database, fake càng phức tạp và có thể sai khác với database thật theo cách khó nhận biết.
+Do not build a query language, transaction manager, indexes, or locking engine inside a fake. The more a fake tries to mimic a database, the more complex it gets and the more subtly it can diverge from the real database.
 
-Hãy chỉ triển khai contract mà Application cần. Các semantics quan trọng cần được kiểm tra bằng contract test và integration test tương ứng.
+Implement only what the Application contract requires. Important persistence semantics should be tested via corresponding contract tests and integration tests.
 
-### 9.4. Dùng test data builder để tạo Aggregate hợp lệ
+### 9.4. Use Test Data Builders to Create Valid Aggregates
 
-Builder giúp giảm lặp nhưng không nên cho phép tạo trạng thái bất hợp lệ mà production không thể tạo.
+Builders reduce boilerplate without allowing invalid states that production could never create.
 
-Ví dụ:
+For example:
 
 ```java
 public final class TestOrders {
@@ -659,82 +659,81 @@ public final class TestOrders {
 }
 ```
 
-Builder nên gọi factory và hành vi domain công khai. Nếu test phải sửa field private bằng reflection để tạo dữ liệu, đó có thể là dấu hiệu cần xem lại API tạo Aggregate hoặc cách chuẩn bị fixture.
+Builders should invoke public factories and domain behaviors. If tests must mutate private fields via reflection to assemble fixtures, that signals a need to revisit Aggregate creation APIs or fixture preparation.
 
-## 10. Quy trình đưa InMemory Repository vào dự án
+## 10. Process for Introducing InMemory Repositories into a Project
 
-Có thể áp dụng theo các bước sau:
+You can apply the following steps:
 
-1. **Xác định repository contract hiện có.** Tìm interface thuộc phía domain hoặc application và xác định nó quản lý Aggregate Root nào.
-2. **Viết rõ semantics.** Làm rõ cách xử lý ID không tồn tại, save, update, duplicate, sort, pagination và delete.
-3. **Tạo fake tối thiểu.** Dùng Map hoặc collection phù hợp với định danh Aggregate.
-4. **Quyết định cách xử lý object reference.** Nếu Aggregate mutable, cân nhắc deep copy hoặc snapshot để tránh test dùng chung trạng thái ngoài ý muốn.
-5. **Tạo fixture riêng cho mỗi test.** Không chia sẻ static data hoặc instance mutable giữa các test.
-6. **Viết application tests.** Kiểm tra use case qua repository abstraction và domain behavior.
-7. **Viết contract tests.** Chạy cùng bộ kiểm tra semantics cơ bản cho fake và adapter thật.
-8. **Giữ integration tests cho persistence.** Kiểm tra mapping, SQL, constraint, transaction, migration và concurrency với database tương ứng.
-9. **Không mở rộng fake thành database thu nhỏ.** Khi test cần kiểm chứng tính năng database, chuyển test đó sang integration test.
+1. **Identify existing repository contracts.** Locate the domain or application interface and confirm which Aggregate Root it manages.
+2. **Document explicit semantics.** Clarify handling for missing IDs, save, update, duplicates, sorting, pagination, and deletion.
+3. **Create a minimal fake.** Use a `Map` or collection keyed by Aggregate identity.
+4. **Decide object reference handling.** If the Aggregate is mutable, consider deep copies or snapshots to prevent unintended state sharing in tests.
+5. **Create isolated fixtures per test.** Never share static data or mutable instances across tests.
+6. **Write application tests.** Verify use cases through the repository abstraction and domain behaviors.
+7. **Write contract tests.** Run the same basic semantic suite against both fake and real adapters.
+8. **Maintain persistence integration tests.** Verify mappings, SQL, constraints, transactions, migrations, and concurrency against the target database.
+9. **Do not grow the fake into a miniature database.** Whenever a test needs to verify database capabilities, move that test into integration tests.
 
-Quy trình này giữ fake ở mức dễ hiểu và đảm bảo mỗi loại test có phạm vi rõ ràng.
+This workflow keeps fakes easy to understand and ensures each test category has clear boundaries.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-**Coi test pass với InMemory Repository là database đã đúng.** Fake không chạy SQL, không kiểm tra mapping và không chứng minh transaction hoạt động. Hãy chạy integration test cho adapter thật.
+**Assuming passing tests with an InMemory Repository proves the database works.** Fakes run no SQL, test no mappings, and prove no transactions. Run integration tests on real adapters.
 
-**Dùng cùng một object reference khi lưu và đọc mà không nhận ra.** Test có thể pass dù application quên gọi save. Hãy cân nhắc copy hoặc snapshot khi cần mô phỏng ranh giới lưu/nạp.
+**Sharing the same object reference on save and read unknowingly.** Tests can pass even if the application forgets to call `save`. Consider copying or snapshotting when simulating load/save boundaries.
 
-**Để fake có semantics khác production.** Nếu fake trả về thứ tự ổn định còn database không cam kết thứ tự, test có thể tạo kỳ vọng sai. Contract cần được định nghĩa và kiểm tra.
+**Letting the fake have different semantics from production.** If the fake returns deterministic ordering while the database does not guarantee ordering, tests set false expectations. Contracts must be defined and verified.
 
-**Viết fake quá phức tạp.** Cố mô phỏng transaction, SQL và locking khiến fake trở thành một database kém chính xác. Chỉ triển khai những gì contract cần.
+**Writing overly complex fakes.** Trying to emulate transactions, SQL, and locking turns a fake into an inaccurate database. Implement only what the contract needs.
 
-**Dùng mock cho mọi repository test.** Mock chỉ xác minh tương tác; nó không chứng minh dữ liệu được lưu và tải đúng. Fake thường phù hợp hơn cho kiểm thử use case cần trạng thái.
+**Using mocks for every repository test.** Mocks verify only interactions; they do not prove data is saved and loaded properly. Fakes are usually better for stateful use case tests.
 
-**Dùng InMemory Repository làm test tích hợp duy nhất.** Lỗi mapping, constraint, migration và dialect sẽ bị bỏ sót. Cần database thật ở một lớp kiểm thử riêng.
+**Using InMemory Repositories as the sole integration test.** Mapping, constraint, migration, and dialect bugs will be missed. A real database is needed in a separate test layer.
 
-**Chia sẻ dữ liệu test toàn cục.** Static Map và fixture dùng chung gây rò dữ liệu giữa test, lỗi phụ thuộc thứ tự và xung đột khi chạy song song. Tạo repository mới cho mỗi test.
+**Sharing global test data.** Static `Map`s and shared fixtures leak state between tests, introduce order dependency, and collide in parallel runs. Create a fresh repository per test.
 
-**Đưa helper test vào production interface.** `clear()` hoặc `size()` thường không phải năng lực nghiệp vụ. Giữ chúng trong fake hoặc fixture.
+**Putting test helpers into production interfaces.** `clear()` or `size()` are rarely business capabilities. Keep them in fakes or test fixtures.
 
-**Tạo repository cho mọi Entity con.** Repository thường quản lý Aggregate Root. Nếu OrderLine thuộc Aggregate Order, thao tác với nó qua Order để bảo vệ invariant.
+**Creating a repository for every child Entity.** Repositories usually manage Aggregate Roots. If `OrderLine` belongs to the `Order` Aggregate, manipulate it through `Order` to protect invariants.
 
-## 12. Checklist đánh giá InMemory Repository
+## 12. Checklist for Reviewing InMemory Repositories
 
-Trước khi sử dụng fake trong test, hãy kiểm tra:
+Before using a fake in tests, check:
 
 **Repository contract**
 
-- Interface thuộc đúng phía lõi và dùng ngôn ngữ domain chưa?
-- Contract có định nghĩa rõ `find`, `save`, duplicate và thứ tự kết quả không?
-- Repository có tập trung vào Aggregate Root không?
-- Các query đọc chuyên biệt có nên tách sang Query Service không?
+- Does the interface belong to the inner core and use domain language?
+- Does the contract clearly define `find`, `save`, duplicates, and result ordering?
+- Does the repository focus on the Aggregate Root?
+- Should specialized read queries be separated into a Query Service?
 
-**Implementation trong bộ nhớ**
+**In-memory implementation**
 
-- Key có dùng định danh ổn định của Aggregate không?
-- Fake có giữ cùng semantics với contract production không?
-- Có nguy cơ chia sẻ mutable reference giữa test và repository không?
-- Có cần deep copy hoặc snapshot không?
-- Mỗi test có dữ liệu và instance repository riêng không?
-- Có tránh static state và phụ thuộc thứ tự test không?
+- Does the key use the Aggregate's stable identifier?
+- Does the fake preserve the same semantics as the production contract?
+- Is there risk of sharing mutable references between tests and the repository?
+- Are deep copies or snapshots needed?
+- Does each test get its own data and repository instance?
+- Are static state and test-order dependencies avoided?
 
-**Phạm vi kiểm thử**
+**Testing scope**
 
-- Test đang kiểm tra domain behavior, application orchestration hay persistence?
-- InMemory Repository có phù hợp với câu hỏi của test không?
-- Contract test có chạy trên các implementation cần thiết không?
-- SQL, mapping, constraint và transaction đã được kiểm tra bằng integration test chưa?
-- Concurrency, lock, migration và hành vi database đặc thù có test phù hợp không?
+- Is the test verifying domain behavior, application orchestration, or persistence?
+- Does an InMemory Repository fit the question the test asks?
+- Do contract tests run across all required implementations?
+- Are SQL, mappings, constraints, and transactions tested with integration tests?
+- Do concurrency, locks, migrations, and database-specific behaviors have appropriate tests?
 
-**Khả năng bảo trì**
+**Maintainability**
 
-- Fake có đủ nhỏ để người đọc hiểu ngay không?
-- Có đang cố mô phỏng database quá mức không?
-- Helper test có bị đưa vào production interface không?
-- Khi contract thay đổi, fake và repository thật có được cập nhật cùng nhau không?
+- Is the fake small enough for readers to understand immediately?
+- Is it trying too hard to simulate a database?
+- Have test helpers crept into production interfaces?
+- When the contract changes, are fake and real repositories updated together?
 
-## 13. Kết luận
+## 13. Conclusion
 
-InMemory Repository là một Fake hữu ích để kiểm thử Application Service và các luồng sử dụng Repository mà không cần database. Nó triển khai cùng abstraction với repository thật, lưu Aggregate bằng collection và giúp test chạy nhanh, dễ cô lập dữ liệu. Muốn tránh kết quả sai lệch, cần định nghĩa rõ contract, chú ý việc chia sẻ mutable object và giữ semantics của fake nhất quán với production adapter.
+An InMemory Repository is a useful Fake for testing Application Services and workflows using Repositories without a database. It implements the same abstraction as the real repository, stores Aggregates in collections, and keeps tests fast and isolated. To avoid misleading outcomes, define clear contracts, watch out for shared mutable objects, and keep fake semantics consistent with production adapters.
 
-Giới hạn của nó cũng cần được nhìn nhận rõ. InMemory Repository không kiểm tra SQL, ORM mapping, transaction, constraint, concurrency, collation, migration hay hiệu năng truy vấn thật. Những hành vi đó cần integration test với database tương ứng. Hãy dùng fake để kiểm tra đúng phạm vi của nó, dùng contract test để giữ các implementation nhất quán và dùng database thật để xác minh ranh giới persistence.
-
+Its limitations must also be recognized clearly. An InMemory Repository does not verify SQL, ORM mappings, transactions, constraints, concurrency, collation, migrations, or real query performance. Those behaviors require integration tests against the corresponding database. Use fakes within their proper scope, use contract tests to keep implementations aligned, and use real databases to verify the persistence boundary.

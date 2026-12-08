@@ -1,37 +1,37 @@
-# Phân biệt ứng dụng trả HTML và ứng dụng trả dữ liệu trong cùng nền tảng
+# Distinguishing HTML-Returning Applications and Data-Returning Applications in the Same Platform
 
-Một nền tảng web có thể phục vụ cả người dùng đang tương tác với trang HTML và các client cần dữ liệu có cấu trúc như JSON. Ví dụ, cùng một hệ thống quản lý đơn hàng có thể trả trang chi tiết cho trình duyệt, đồng thời cung cấp API để ứng dụng mobile hoặc một giao diện JavaScript lấy thông tin đơn hàng. Hai kiểu phản hồi có hình thức khác nhau nhưng có thể dùng chung Model nghiệp vụ, application service, repository, transaction và chính sách bảo mật.
+A web platform can serve both users interacting with HTML pages and clients needing structured data such as JSON. For instance, the same order management system can return a detail page to a browser while providing an API for a mobile app or a JavaScript UI to fetch order information. The two response types differ in form, yet they can share the same business Model, application services, repositories, transactions, and security policies.
 
-Trong MVC, Controller tiếp nhận request và chọn cách phản hồi. Với luồng HTML, Controller chuẩn bị View Model rồi chọn template để server render thành HTML. Với luồng dữ liệu, Controller gọi cùng use case nhưng trả DTO để framework serialize thành JSON hoặc định dạng được API công bố. Việc phân biệt hai luồng ở ranh giới web giúp tránh trộn markup, serialization và quy tắc nghiệp vụ vào cùng một lớp.
+In MVC, the Controller receives requests and selects how to respond. For HTML flows, the Controller prepares a View Model and selects a template for the server to render into HTML. For data flows, the Controller invokes the same use case but returns a DTO for the framework to serialize into JSON or another published API format. Separating the two flows at the web boundary prevents mixing markup, serialization, and business rules into a single class.
 
-## 1. Hai kiểu phản hồi trong cùng một ứng dụng
+## 1. Two Response Styles in the Same Application
 
-### 1.1. Ứng dụng trả HTML
+### 1.1. HTML-Returning Applications
 
-Luồng HTML thường phục vụ trình duyệt theo mô hình request/response:
+An HTML flow typically serves browsers in a request/response model:
 
-1. Trình duyệt gửi request đến URL của trang.
-2. Controller gọi application service hoặc query service.
-3. Dữ liệu được ánh xạ thành View Model phù hợp với màn hình.
-4. Controller đưa View Model vào Model của Spring MVC và chọn tên template.
-5. View resolver cùng template engine render HTML.
-6. Server trả response có `Content-Type: text/html`.
+1. The browser sends a request to the page URL.
+2. The Controller calls an application service or query service.
+3. Data is mapped to a View Model suited to the screen.
+4. The Controller places the View Model into Spring MVC's Model and selects a template name.
+5. The view resolver and template engine render HTML.
+6. The server returns a response with `Content-Type: text/html`.
 
-Trình duyệt nhận một tài liệu hoàn chỉnh, sau đó tải CSS, JavaScript, ảnh và các tài nguyên liên quan. Khi gửi biểu mẫu, ứng dụng thường dùng Post/Redirect/Get để tránh gửi lại thao tác khi người dùng refresh.
+The browser receives a complete document, then loads CSS, JavaScript, images, and related resources. When submitting forms, applications typically use Post/Redirect/Get to avoid re-submitting operations when users refresh.
 
-### 1.2. Ứng dụng trả dữ liệu
+### 1.2. Data-Returning Applications
 
-Luồng API trả dữ liệu có cấu trúc thay vì một trang giao diện:
+An API flow returns structured data rather than a UI page:
 
-1. Client gửi request đến endpoint API.
-2. Controller gọi application service hoặc query service.
-3. Kết quả được ánh xạ thành DTO thuộc hợp đồng API.
-4. Framework serialize DTO thành JSON hoặc định dạng được hỗ trợ.
-5. Server trả status, header và body theo hợp đồng API.
+1. The client sends a request to an API endpoint.
+2. The Controller calls an application service or query service.
+3. The result is mapped into a DTO belonging to the API contract.
+4. The framework serializes the DTO into JSON or a supported format.
+5. The server returns status, headers, and body per the API contract.
 
-Client có thể là SPA, ứng dụng mobile, hệ thống đối tác hoặc một dịch vụ khác. Client tự quyết định cách trình bày dữ liệu.
+The client can be an SPA, a mobile app, a partner system, or another service. The client decides how to present the data.
 
-### 1.3. Cùng nền tảng, hai adapter trình bày
+### 1.3. Same Platform, Two Presentation Adapters
 
 ```mermaid
 flowchart TD
@@ -50,23 +50,23 @@ flowchart TD
     JS --> JR[JSON response]
 ```
 
-Page Controller và API Controller là hai adapter của cùng nền tảng. Chúng có thể dùng chung use case nhưng có hợp đồng đầu ra khác nhau. HTML cần dữ liệu phục vụ bố cục, nhãn, trạng thái hiển thị và điều hướng; API cần trường dữ liệu ổn định, có ý nghĩa với client và không phụ thuộc vào template.
+Page Controller and API Controller are two adapters on the same platform. They can share use cases while maintaining different output contracts. HTML needs data for layout, labels, display state, and navigation; APIs need stable fields meaningful to clients and independent of templates.
 
-## 2. Phân biệt Controller trả View và Controller trả body
+## 2. Distinguishing View-Returning Controllers and Body-Returning Controllers
 
-Trong Spring MVC, annotation và kiểu trả về giúp framework biết cần render View hay ghi dữ liệu vào response body.
+In Spring MVC, annotations and return types tell the framework whether to render a View or write data into the response body.
 
-| Cách viết | Ý nghĩa thường gặp | Kết quả |
+| Syntax | Typical Meaning | Outcome |
 |---|---|---|
-| `@Controller` trả `String` | Tên logic của View | View resolver tìm template và render |
-| `@Controller` trả `ModelAndView` | View cùng dữ liệu Model | Render View đã chọn với Model tương ứng |
-| `@Controller` với `@ResponseBody` | Giá trị trả về là response body | HttpMessageConverter serialize dữ liệu |
-| `@RestController` | Kết hợp `@Controller` và `@ResponseBody` | Giá trị trả về được ghi vào body |
-| `ResponseEntity<T>` | Body cùng status và headers tường minh | Phản hồi HTTP được kiểm soát rõ |
+| `@Controller` returning `String` | Logical View name | View resolver locates template and renders |
+| `@Controller` returning `ModelAndView` | View along with Model data | Renders selected View with corresponding Model |
+| `@Controller` with `@ResponseBody` | Return value is the response body | HttpMessageConverter serializes data |
+| `@RestController` | Combines `@Controller` and `@ResponseBody` | Return value is written to the body |
+| `ResponseEntity<T>` | Body with explicit status and headers | Explicitly controlled HTTP response |
 
-Một lỗi dễ gặp là dùng `@RestController` rồi trả về chuỗi `"orders/detail"` với ý định render template. Vì `@RestController` có `@ResponseBody`, chuỗi đó thường được ghi thẳng vào response body, không được xem là tên View. Ngược lại, một `@Controller` trả về DTO mà không có `@ResponseBody` có thể khiến Spring xem DTO như tên View hoặc gặp lỗi phân giải View.
+A common mistake is using `@RestController` and returning `"orders/detail"` expecting a template to render. Because `@RestController` includes `@ResponseBody`, that string is written directly to the response body instead of being treated as a View name. Conversely, a `@Controller` returning a DTO without `@ResponseBody` may cause Spring to interpret the DTO as a View name or fail View resolution.
 
-### 2.1. Controller trả HTML
+### 2.1. Controller Returning HTML
 
 ```java
 @Controller
@@ -90,9 +90,9 @@ public class OrderPageController {
 }
 ```
 
-Phương thức trả về tên View logic `orders/detail`. `Model` trong chữ ký Spring MVC là nơi đưa thuộc tính vào template; nó không phải Domain Model chứa quy tắc nghiệp vụ. `OrderPageViewModel` chỉ nên chứa dữ liệu cần để trình bày trang.
+The method returns the logical View name `orders/detail`. `Model` in the Spring MVC signature is where attributes are passed to the template; it is not a Domain Model holding business rules. `OrderPageViewModel` should contain only the data needed to present the page.
 
-### 2.2. Controller trả JSON
+### 2.2. Controller Returning JSON
 
 ```java
 @RestController
@@ -111,11 +111,11 @@ public class OrderApiController {
 }
 ```
 
-Với `@RestController`, Spring ghi đối tượng trả về vào response body và dùng `HttpMessageConverter` phù hợp, thường là Jackson để serialize JSON trong cấu hình Spring Boot phổ biến. `OrderResponse` là DTO API, không nên mặc định dùng trực tiếp entity ORM.
+With `@RestController`, Spring writes the returned object to the response body using an appropriate `HttpMessageConverter`—commonly Jackson for JSON serialization in standard Spring Boot setups. `OrderResponse` is an API DTO and should not use an ORM entity directly by default.
 
-### 2.3. Khi cần kiểm soát status và header
+### 2.3. When Status and Headers Need Control
 
-API thường cần trả status và header tường minh. Có thể dùng `ResponseEntity`:
+APIs often need to return explicit statuses and headers. `ResponseEntity` can be used:
 
 ```java
 @PostMapping
@@ -129,49 +129,49 @@ public ResponseEntity<OrderResponse> create(
 }
 ```
 
-Ví dụ minh họa endpoint tạo tài nguyên mới: response thường là `201 Created`, có header `Location` trỏ đến tài nguyên vừa tạo và body chứa representation nếu hợp đồng yêu cầu. Với thao tác không có body, có thể trả `204 No Content` khi phù hợp.
+This example illustrates a resource-creation endpoint: the response is typically `201 Created`, with a `Location` header pointing to the newly created resource and a body containing the representation if the contract requires it. For operations without a body, `204 No Content` can be returned where appropriate.
 
-## 3. Hai cách tổ chức URL
+## 3. Two Ways to Organize URLs
 
-Có hai lựa chọn thường gặp: dùng đường dẫn riêng cho API hoặc dùng content negotiation để cùng một tài nguyên có thể trả nhiều representation.
+There are two common options: using separate paths for the API, or using content negotiation so the same resource can return multiple representations.
 
-### 3.1. Tách route HTML và API
+### 3.1. Separating HTML and API Routes
 
-Ví dụ:
+Example:
 
-| Mục đích | URL | Representation |
+| Purpose | URL | Representation |
 |---|---|---|
-| Trang chi tiết đơn | `GET /orders/42` | HTML |
-| Lấy dữ liệu đơn | `GET /api/orders/42` | JSON |
-| Tạo đơn qua biểu mẫu | `POST /orders` | Form data, sau đó redirect |
-| Tạo đơn qua API | `POST /api/orders` | JSON request/response |
+| Order detail page | `GET /orders/42` | HTML |
+| Fetch order data | `GET /api/orders/42` | JSON |
+| Create order via form | `POST /orders` | Form data, then redirect |
+| Create order via API | `POST /api/orders` | JSON request/response |
 
-Ưu điểm của route riêng:
+Advantages of separate routes:
 
-- Dễ đọc và dễ nhận biết endpoint dành cho người dùng hay client dữ liệu.
-- Có thể áp dụng error handler, cache policy và tài liệu API riêng.
-- Giảm sự phụ thuộc vào cách client gửi `Accept`.
-- Dễ quan sát traffic HTML và API theo route template.
+- Easy to read and recognize whether an endpoint is for users or data clients.
+- Allows separate error handlers, cache policies, and API documentation.
+- Reduces dependence on how clients send `Accept`.
+- Easier to observe HTML and API traffic separately by route template.
 
-Nhược điểm là có thêm endpoint và có thể lặp một phần ánh xạ request/response. Không nên lặp logic nghiệp vụ; cả hai Controller nên gọi cùng application service.
+The trade-off is additional endpoints and potential duplication of some request/response mapping. Do not duplicate business logic; both Controllers should call the same application service.
 
-### 3.2. Dùng content negotiation
+### 3.2. Using Content Negotiation
 
-HTTP cho phép client nêu representation mong muốn qua header `Accept`. Ví dụ:
+HTTP allows clients to state their desired representation via the `Accept` header. For example:
 
 ```http
 GET /orders/42 HTTP/1.1
 Accept: text/html
 ```
 
-hoặc:
+or:
 
 ```http
 GET /orders/42 HTTP/1.1
 Accept: application/json
 ```
 
-Spring MVC có thể chọn handler dựa trên điều kiện `produces`. Hai Controller có thể dùng chung path nhưng khai báo representation khác nhau:
+Spring MVC can select handlers based on `produces` conditions. Two Controllers can share a path while declaring different representations:
 
 ```java
 @Controller
@@ -194,25 +194,25 @@ class OrderJsonController {
 }
 ```
 
-Khi request có `Accept: text/html`, handler HTML phù hợp; khi `Accept: application/json`, handler JSON phù hợp. Cách này cần kiểm thử mapping và đảm bảo các điều kiện request không mơ hồ. Nếu client không chấp nhận representation mà server hỗ trợ, server có thể trả `406 Not Acceptable`.
+When a request carries `Accept: text/html`, the HTML handler matches; when `Accept: application/json`, the JSON handler matches. This approach requires testing mappings and ensuring request conditions are unambiguous. If the client does not accept any representation the server supports, the server may return `406 Not Acceptable`.
 
-### 3.3. Chọn route riêng hay content negotiation?
+### 3.3. Choosing Separate Routes vs. Content Negotiation?
 
-| Tiêu chí | Route riêng | Content negotiation |
+| Criterion | Separate Routes | Content Negotiation |
 |---|---|---|
-| Khả năng nhận biết | URL cho biết loại endpoint | Client phải gửi `Accept` đúng |
-| Tài liệu và tooling | Thường đơn giản cho API | Cần mô tả rõ nhiều representation |
-| Cache | Cache key theo URL dễ phân biệt | Cần cân nhắc `Vary: Accept` |
-| Dùng chung tài nguyên | Có thể tách route nhưng vẫn chung use case | Một URI có nhiều representation |
-| Độ phức tạp mapping | Ít điều kiện lựa chọn | Cần cấu hình `produces` và test negotiation |
+| Identifiability | URL indicates endpoint type | Client must send proper `Accept` |
+| Docs and tooling | Usually simpler for APIs | Must clearly document multiple representations |
+| Caching | Cache keys by URL are easy to distinguish | Must consider `Vary: Accept` |
+| Sharing resources | Separate routes can still share use cases | Single URI has multiple representations |
+| Mapping complexity | Fewer selection conditions | Needs `produces` config and negotiation tests |
 
-Với nền tảng có API công khai hoặc nhiều client, route `/api/...` thường rõ ràng và dễ vận hành. Content negotiation phù hợp khi cùng một URI thực sự đại diện cho một tài nguyên và các representation có semantics tương ứng. Không nên dùng query parameter hoặc phần mở rộng file tùy tiện để thay thế một chính sách negotiation chưa được định nghĩa.
+For platforms with public APIs or diverse clients, `/api/...` routes are usually clearer and easier to operate. Content negotiation fits when the exact same URI genuinely represents one resource and its representations have matching semantics. Avoid using arbitrary query parameters or file extensions as substitutes for an undefined negotiation policy.
 
-## 4. Dùng chung nghiệp vụ, tách hợp đồng đầu ra
+## 4. Sharing Business Logic, Separating Output Contracts
 
-HTML và JSON có thể dùng cùng application service nhưng thường cần hai View Model/DTO khác nhau.
+HTML and JSON can use the same application service while typically needing two distinct View Models/DTOs.
 
-Ví dụ:
+Example:
 
 ```java
 public record OrderPageViewModel(
@@ -236,34 +236,34 @@ public record MoneyResponse(
 ) {}
 ```
 
-`OrderPageViewModel` phục vụ cách trình bày: nhãn trạng thái đã dịch, tiền đã định dạng và cờ hiển thị hành động. `OrderResponse` phục vụ hợp đồng API: mã trạng thái ổn định, giá trị tiền và currency có cấu trúc. Không nên để API phụ thuộc vào chuỗi nhãn tiếng Việt hoặc định dạng tiền dành riêng cho một template.
+`OrderPageViewModel` serves presentation: translated status labels, formatted currency, and action-display flags. `OrderResponse` serves the API contract: stable status codes, numeric money values, and structured currency. Do not make an API depend on localized label strings or formatting tied to a single template.
 
-### 4.1. Không trả entity ORM trực tiếp
+### 4.1. Do Not Return ORM Entities Directly
 
-Entity có thể chứa lazy relationship, trường nội bộ, dữ liệu audit hoặc cấu trúc persistence. Serialize entity trực tiếp có thể gây:
+Entities may contain lazy relationships, internal fields, audit data, or persistence structures. Serializing entities directly can cause:
 
-- Vòng tham chiếu và lỗi serialize.
-- Truy vấn lazy ngoài dự kiến.
-- Lộ trường không thuộc hợp đồng API.
-- Hợp đồng client thay đổi khi schema hoặc mapping ORM thay đổi.
+- Circular references and serialization errors.
+- Unexpected lazy queries.
+- Exposure of fields outside the API contract.
+- Breaking client contracts whenever schema or ORM mapping changes.
 
-Hãy ánh xạ sang DTO rõ ràng. View Model cũng không nên là entity; nó có thể chứa trường đã định dạng, nội dung hiển thị hoặc trạng thái riêng của trang.
+Map to explicit DTOs. Nor should a View Model be an entity; it may hold formatted fields, display copy, or page-specific state.
 
-### 4.2. Không đưa logic nghiệp vụ vào Controller hoặc serializer
+### 4.2. Do Not Put Business Logic into Controllers or Serializers
 
-Controller chỉ điều phối. Việc tính giá, kiểm tra quyền hủy, quyết định chuyển trạng thái hoặc áp dụng invariant thuộc application service và Model. Serializer chỉ chuyển dữ liệu DTO sang định dạng wire; nó không nên gọi repository hoặc quyết định nghiệp vụ.
+Controllers only coordinate. Price calculations, cancellation permission checks, state transition decisions, or invariant enforcement belong in application services and the Model. Serializers only transform DTOs into wire format; they should not call repositories or make business decisions.
 
-### 4.3. Tránh lặp use case giữa HTML và API
+### 4.3. Avoid Duplicating Use Cases Between HTML and API
 
-Nếu Controller HTML và API cùng triển khai riêng việc kiểm tra quyền, cập nhật đơn và gửi thông báo, hai luồng có thể lệch hành vi sau một lần thay đổi. Hãy để cả hai gọi cùng use case, ví dụ `CancelOrderService`, rồi mỗi adapter ánh xạ kết quả sang HTML redirect hoặc API response.
+If HTML and API Controllers separately implement permission checks, order updates, and notifications, the two flows can drift after a change. Have both invoke the same use case—for example, `CancelOrderService`—and let each adapter map the result to an HTML redirect or an API response.
 
-## 5. GET, POST và cách trả phản hồi
+## 5. GET, POST, and How Responses Are Returned
 
-Hai kiểu phản hồi thường có cách xử lý sau mutation khác nhau.
+The two response styles usually handle post-mutation responses differently.
 
-### 5.1. Form HTML và Post/Redirect/Get
+### 5.1. HTML Forms and Post/Redirect/Get
 
-Sau khi nhận form hợp lệ, Controller HTML thường gọi use case rồi redirect sang trang kết quả:
+After receiving a valid form, an HTML Controller typically calls the use case and redirects to a result page:
 
 ```java
 @Controller
@@ -282,17 +282,17 @@ class OrderFormController {
         }
 
         long id = createOrders.execute(toCommand(form));
-        redirect.addFlashAttribute("notice", "Đơn hàng đã được tạo.");
+        redirect.addFlashAttribute("notice", "Order has been created.");
         return "redirect:/orders/" + id;
     }
 }
 ```
 
-Nếu validation thất bại, Controller render lại form với lỗi và dữ liệu phù hợp. Nếu thành công, redirect khiến request kế tiếp là GET, giúp refresh không gửi lại POST ban đầu. Không đưa dữ liệu nhạy cảm vào flash attribute hoặc URL.
+If validation fails, the Controller re-renders the form with errors and appropriate data. If successful, the redirect ensures the next request is a GET, preventing browser refreshes from re-sending the initial POST. Never place sensitive data in flash attributes or URLs.
 
-### 5.2. API trả status và representation
+### 5.2. APIs Returning Status and Representation
 
-API thường trả kết quả ngay trong response body:
+APIs usually return the result immediately in the response body:
 
 ```java
 @RestController
@@ -312,15 +312,15 @@ class OrderCommandController {
 }
 ```
 
-API client tự quyết định cập nhật giao diện hoặc điều hướng. Với thao tác bất đồng bộ, response có thể là `202 Accepted` cùng URL trạng thái hoặc operation ID theo hợp đồng. Không trả `200 OK` cho mọi kết quả nếu status cụ thể có ý nghĩa với client.
+The API client decides how to update its UI or navigate. For asynchronous operations, the response may be `202 Accepted` with a status URL or operation ID per contract. Do not return `200 OK` for every outcome when specific statuses carry meaning for clients.
 
-## 6. Validation và xử lý lỗi theo từng representation
+## 6. Validation and Error Handling by Representation
 
-Quy tắc validation và lỗi nghiệp vụ nên được chia sẻ, nhưng cách trình bày lỗi phụ thuộc vào HTML hay JSON.
+Validation rules and business errors should be shared, while error presentation depends on HTML versus JSON.
 
-### 6.1. Lỗi form HTML
+### 6.1. HTML Form Errors
 
-Với form HTML, `BindingResult` có thể giữ lỗi gắn với trường. Controller trả lại template, View hiển thị thông báo gần input và giữ lại các giá trị không nhạy cảm.
+For HTML forms, `BindingResult` can hold field-bound errors. The Controller returns the template, and the View renders messages near inputs while retaining non-sensitive values.
 
 ```html
 <label for="email">Email</label>
@@ -332,139 +332,139 @@ Với form HTML, `BindingResult` có thể giữ lỗi gắn với trường. Co
    th:errors="*{email}"></p>
 ```
 
-Đoạn template minh họa; form object cần được đặt đúng tên trong model và cú pháp selection expression phải phù hợp với `th:object` của form. Không đưa mật khẩu, token hoặc trường bí mật trở lại HTML khi validation thất bại.
+Illustrative template snippet; the form object must be placed under the matching model name and selection expressions must align with the form's `th:object`. Never re-populate passwords, tokens, or secret fields back into HTML when validation fails.
 
-### 6.2. Lỗi API có cấu trúc
+### 6.2. Structured API Errors
 
-API nên trả mã lỗi ổn định cùng danh sách lỗi trường nếu client cần ánh xạ vào form:
+APIs should return a stable error code along with field errors if clients need to map them to forms:
 
 ```json
 {
   "code": "VALIDATION_FAILED",
-  "message": "Vui lòng kiểm tra lại thông tin.",
+  "message": "Please check your information.",
   "fieldErrors": [
     {
       "field": "email",
       "code": "VALIDATION_EMAIL_INVALID",
-      "message": "Địa chỉ email chưa đúng định dạng."
+      "message": "Email address format is invalid."
     }
   ]
 }
 ```
 
-Client nên dựa vào `code` để xử lý và dùng `message` để hiển thị. Nếu API không muốn bản địa hóa ở server, có thể trả mã và tham số an toàn để client dùng message catalog. Chính sách locale cần được mô tả trong hợp đồng.
+Clients should rely on `code` for programmatic handling and use `message` for display. If an API prefers not to localize on the server, it can return safe codes and parameters so clients can use a message catalog. Locale policies should be documented in the contract.
 
-### 6.3. Hai error handler, một quy tắc nghiệp vụ
+### 6.3. Two Error Handlers, One Set of Business Rules
 
-Ứng dụng có thể có `@ControllerAdvice` cho HTML và `@RestControllerAdvice` cho API, hoặc một advice chung có handler phân biệt loại request. Dù chọn cách nào, cả hai nên ánh xạ từ cùng error code hoặc exception miền.
+An application can have `@ControllerAdvice` for HTML and `@RestControllerAdvice` for APIs, or a shared advice with handlers scoped by request type. Either way, both should map from the same domain error codes or exceptions.
 
-| Loại lỗi | HTML | JSON API |
+| Error Type | HTML | JSON API |
 |---|---|---|
-| Validation | Render lại form và gắn field errors | `400` hoặc `422` cùng error body |
-| Chưa đăng nhập | Redirect đến trang đăng nhập hoặc trang truy cập | `401 Unauthorized` theo hợp đồng |
-| Không đủ quyền | Trang 403 hoặc trang không tìm thấy theo chính sách | `403` hoặc `404` theo chính sách tài nguyên |
-| Không tìm thấy | Template 404 | JSON error `404` |
-| Xung đột nghiệp vụ | Trang thông báo hoặc form có lỗi tổng thể | `409 Conflict` cùng mã lỗi ổn định |
-| Lỗi hệ thống | Trang lỗi an toàn với mã tham chiếu | `500`/`503` với error code an toàn |
+| Validation | Re-render form and attach field errors | `400` or `422` with error body |
+| Unauthenticated | Redirect to login page or access page | `401 Unauthorized` per contract |
+| Insufficient permission | 403 page or not-found page per policy | `403` or `404` per resource policy |
+| Not found | 404 template | JSON error `404` |
+| Business conflict | Notice page or form with global error | `409 Conflict` with stable error code |
+| System error | Safe error page with reference ID | `500`/`503` with safe error code |
 
-Không trả stack trace, SQL hoặc thông tin kết nối cho cả hai loại response. Log nội bộ có thể chứa chi tiết đã được kiểm soát; response chỉ chứa thông tin người dùng cần.
+Do not return stack traces, SQL, or connection details in either response type. Internal logs can contain controlled details; responses should contain only information users need.
 
-## 7. Content negotiation và Content-Type
+## 7. Content Negotiation and Content-Type
 
-`Accept` mô tả kiểu response client mong muốn; `Content-Type` mô tả kiểu dữ liệu của request body hoặc response body đang được gửi.
+`Accept` describes the response type the client wants; `Content-Type` describes the data format of the request body or response body being sent.
 
-Ví dụ:
+Examples:
 
-| Header | Ý nghĩa |
+| Header | Meaning |
 |---|---|
-| `Accept: text/html` | Client muốn nhận HTML |
-| `Accept: application/json` | Client muốn nhận JSON |
-| `Content-Type: application/json` | Request body được gửi dưới dạng JSON |
-| `Content-Type: application/x-www-form-urlencoded` | Form body dạng URL-encoded |
-| `Content-Type: multipart/form-data` | Form có file hoặc nhiều phần dữ liệu |
+| `Accept: text/html` | Client wants HTML |
+| `Accept: application/json` | Client wants JSON |
+| `Content-Type: application/json` | Request body is sent as JSON |
+| `Content-Type: application/x-www-form-urlencoded` | URL-encoded form body |
+| `Content-Type: multipart/form-data` | Form with files or multiple data parts |
 
-Nếu server không hỗ trợ kiểu response trong `Accept`, có thể trả `406 Not Acceptable`. Nếu request body có `Content-Type` không được endpoint hỗ trợ, có thể trả `415 Unsupported Media Type`. Hai lỗi này khác nhau và nên được kiểm thử riêng.
+If the server does not support the response type requested in `Accept`, it may return `406 Not Acceptable`. If the request body carries a `Content-Type` unsupported by the endpoint, it may return `415 Unsupported Media Type`. These two errors differ and should be tested separately.
 
-Không nên dựa vào `Content-Type` của request để quyết định response representation. Một client có thể gửi JSON nhưng muốn nhận HTML, hoặc gửi form data nhưng muốn nhận JSON; `Accept` mới thể hiện kiểu response mong muốn. Hợp đồng cụ thể vẫn có thể quy định cứng cho từng endpoint.
+Do not rely on the request's `Content-Type` to decide the response representation. A client may send JSON yet want HTML back, or send form data yet want JSON back; `Accept` is what expresses the desired response format. Specific contracts can still fix the format per endpoint.
 
-### 7.1. Chất lượng và nhiều giá trị Accept
+### 7.1. Quality Values and Multiple Accept Values
 
-Header `Accept` có thể chứa nhiều media type và quality value, ví dụ:
+The `Accept` header can contain multiple media types and quality values, for example:
 
 ```http
 Accept: application/json;q=0.9, text/html;q=0.8, */*;q=0.1
 ```
 
-Framework có thể chọn representation phù hợp theo mapping và negotiation rules. Nếu endpoint cần một representation cố định, route riêng hoặc `produces` tường minh thường dễ hiểu hơn. Không nên giả định mọi client đều gửi `Accept` chính xác; browser có thể gửi nhiều loại media type.
+The framework can select the appropriate representation according to mappings and negotiation rules. If an endpoint needs a fixed representation, separate routes or explicit `produces` conditions are usually easier to understand. Do not assume all clients send exact `Accept` headers; browsers often send multiple media types.
 
-### 7.2. Không dùng User-Agent làm cơ chế chọn representation chính
+### 7.2. Do Not Use User-Agent as the Primary Representation Selector
 
-User-Agent có thể bị thay đổi, bị proxy sửa hoặc không phản ánh ý định của client. Chọn HTML hay JSON dựa trên User-Agent khiến hành vi khó kiểm thử và cache khó chính xác. Dùng route rõ ràng hoặc `Accept` theo hợp đồng.
+User-Agent can be spoofed, modified by proxies, or fail to reflect client intent. Choosing HTML vs. JSON based on User-Agent makes behavior hard to test and caching hard to get right. Use explicit routes or `Accept` per contract.
 
-## 8. Bảo mật trong nền tảng có cả HTML và API
+## 8. Security in a Platform Serving Both HTML and APIs
 
-Hai kiểu phản hồi không đồng nghĩa hai mức tin cậy khác nhau. Mọi request thay đổi dữ liệu phải được xác thực và phân quyền ở server.
+Two response styles do not mean two different trust levels. Every state-changing request must be authenticated and authorized on the server.
 
-### 8.1. Authentication và session
+### 8.1. Authentication and Sessions
 
-Trang HTML thường dùng session cookie; API có thể dùng cookie session hoặc bearer token tùy kiến trúc. Cùng một nền tảng có thể hỗ trợ nhiều cơ chế, nhưng cần quy định rõ cách xác thực cho từng route và không vô tình cho phép endpoint API truy cập ẩn danh.
+HTML pages often use session cookies; APIs may use session cookies or bearer tokens depending on architecture. The same platform can support multiple mechanisms, but authentication requirements must be explicitly defined per route without accidentally leaving API endpoints anonymously accessible.
 
-### 8.2. CSRF và CORS
+### 8.2. CSRF and CORS
 
-Với cookie-based authentication, request thay đổi trạng thái cần được bảo vệ CSRF theo cấu hình ứng dụng, kể cả endpoint trả JSON. Chỉ trả JSON không tự loại bỏ nguy cơ CSRF nếu trình duyệt tự gửi cookie.
+With cookie-based authentication, state-changing requests must be protected against CSRF per application configuration, including JSON-returning endpoints. Merely returning JSON does not eliminate CSRF risk if browsers automatically attach cookies.
 
-CORS kiểm soát việc JavaScript từ origin khác đọc response; nó không thay thế authentication, authorization hoặc CSRF protection. Chỉ cho phép origin cần thiết và không dùng wildcard với credential theo cách không hợp lệ.
+CORS controls whether JavaScript from another origin can read responses; it does not replace authentication, authorization, or CSRF protection. Allow only necessary origins and never use wildcards with credentials improperly.
 
-### 8.3. Output encoding và serialization
+### 8.3. Output Encoding and Serialization
 
-Template engine cần escape dữ liệu theo ngữ cảnh HTML. JSON serializer xử lý encoding JSON nhưng client vẫn phải render dữ liệu an toàn khi đưa vào DOM. Không dùng raw HTML từ API nếu chưa sanitize đáng tin cậy.
+Template engines must escape data for HTML contexts. JSON serializers handle JSON encoding, yet clients must still render data safely when inserting it into the DOM. Do not render raw HTML from an API without reliable sanitization.
 
-### 8.4. Phân quyền ở use case
+### 8.4. Authorization in Use Cases
 
-Page Controller có thể ẩn nút “Hủy đơn” nếu user không có quyền, nhưng API Controller cũng phải gọi use case có kiểm tra quyền. Không dựa vào UI hoặc DTO client gửi lên để quyết định quyền sở hữu tài nguyên.
+A Page Controller can hide a "Cancel Order" button if the user lacks permission, yet the API Controller must also call a use case that enforces permissions. Never rely on the UI or a client-sent DTO to determine resource ownership.
 
-## 9. Transaction và side effect dùng chung
+## 9. Shared Transactions and Side Effects
 
-Nếu HTML form và JSON API cùng gọi một application service, transaction boundary nên nằm ở use case thay vì ở từng Controller. Như vậy hai adapter dùng cùng chính sách commit/rollback.
+If an HTML form and a JSON API both call the same application service, the transaction boundary should reside in the use case rather than in each Controller. That ensures both adapters share the same commit/rollback policy.
 
-Ví dụ, cả form `/orders/{id}/cancel` và API `/api/orders/{id}/cancel` đều gọi `CancelOrderService`. Service kiểm tra trạng thái, cập nhật đơn và giải phóng tồn kho trong một transaction. Controller HTML chuyển hướng sau thành công; Controller API trả JSON/status. Hai kiểu response không làm thay đổi quy tắc nghiệp vụ.
+For example, both the `/orders/{id}/cancel` form and `/api/orders/{id}/cancel` API call `CancelOrderService`. The service checks state, updates the order, and releases inventory within one transaction. The HTML Controller redirects on success; the API Controller returns JSON/status. The two response types do not change business rules.
 
-Nếu use case phát email hoặc sự kiện, không gửi side effect không thể rollback trước khi transaction commit. Có thể dùng after-commit hoặc Transactional Outbox khi cần giao nhận bền vững. Điều này áp dụng giống nhau dù request đến từ HTML hay API.
+If a use case sends emails or publishes events, do not dispatch non-rollbackable side effects before the transaction commits. Use after-commit hooks or a Transactional Outbox when durable delivery is required. This applies equally whether the request comes from HTML or an API.
 
-## 10. Cache và representation
+## 10. Caching and Representations
 
-Khi cùng một URI có thể trả HTML hoặc JSON, cache phải phân biệt representation. Với content negotiation, response thường cần `Vary: Accept` để cache trung gian không dùng HTML cho client muốn JSON hoặc ngược lại.
+When the same URI can return HTML or JSON, caches must distinguish representations. With content negotiation, responses typically require `Vary: Accept` so intermediate caches do not serve HTML to a client wanting JSON or vice versa.
 
-Ví dụ:
+Example:
 
 ```http
 Vary: Accept
 Cache-Control: public, max-age=60
 ```
 
-Chỉ dùng cache public nếu dữ liệu thực sự công khai. Response cá nhân hoặc phụ thuộc session, quyền, tenant thường cần `private` hoặc `no-store` theo yêu cầu. Nếu nội dung phụ thuộc locale, có thể cần thêm `Vary: Accept-Language` hoặc chính sách cache theo cookie/URL tương ứng.
+Only use public caching if the data is genuinely public. Personalized responses or those tied to session, permissions, or tenants normally require `private` or `no-store` as needed. If content depends on locale, `Vary: Accept-Language` or corresponding cookie/URL caching policies may be necessary.
 
-Với route HTML và API riêng, URL đã tách representation nhưng vẫn phải xem xét authorization, user-specific data và tenant isolation. Cache key theo URL không tự bảo đảm response cá nhân an toàn.
+With separate HTML and API routes, URLs already split representations, yet authorization, user-specific data, and tenant isolation must still be considered. URL-based cache keys alone do not guarantee private responses stay safe.
 
-## 11. Quan sát và vận hành hai luồng
+## 11. Observing and Operating Both Flows
 
-Một nền tảng có HTML và API nên phân biệt traffic theo route template và loại response để điều tra hiệu năng và lỗi.
+A platform serving HTML and APIs should distinguish traffic by route template and response type when investigating performance and errors.
 
-Các metric hữu ích:
+Useful metrics:
 
-- Request count và latency theo route template, method, status class.
-- Tỷ lệ lỗi HTML và API.
-- Thời gian query/service dùng chung.
-- Kích thước HTML response và JSON response.
-- Tỷ lệ `406`, `415`, `401`, `403`, `409` và `5xx`.
+- Request count and latency by route template, method, and status class.
+- Error rates for HTML and APIs.
+- Latency of shared queries/services.
+- Sizes of HTML responses and JSON responses.
+- Rates of `406`, `415`, `401`, `403`, `409`, and `5xx`.
 
-Không dùng URL đầy đủ, user ID hoặc order ID làm metric label vì cardinality cao. Log có thể chứa request ID/trace ID và error code đã được kiểm soát để tìm một thao tác cụ thể. Trace giúp xác định liệu HTML và API có đang cùng chậm ở một application service hoặc database dependency hay không.
+Do not use full URLs, user IDs, or order IDs as metric labels due to high cardinality. Logs can include request IDs/trace IDs and controlled error codes to trace a specific operation. Traces help determine whether HTML and APIs are simultaneously slowed by a shared application service or database dependency.
 
-## 12. Kiểm thử hai kiểu phản hồi
+## 12. Testing Both Response Types
 
-Kiểm thử cần xác minh cả routing, representation và hành vi dùng chung.
+Testing must verify routing, representations, and shared behavior.
 
-### 12.1. Kiểm thử HTML response
+### 12.1. Testing HTML Responses
 
 ```java
 mockMvc.perform(get("/orders/42")
@@ -474,9 +474,9 @@ mockMvc.perform(get("/orders/42")
     .andExpect(model().attributeExists("order"));
 ```
 
-Nếu cần xác minh template thật, dùng test integration với View resolver và template engine để kiểm tra HTML đã render, không chỉ kiểm tra tên View.
+When real template verification is needed, use integration tests with the View resolver and template engine to inspect rendered HTML rather than checking only the View name.
 
-### 12.2. Kiểm thử JSON response
+### 12.2. Testing JSON Responses
 
 ```java
 mockMvc.perform(get("/api/orders/42")
@@ -488,29 +488,29 @@ mockMvc.perform(get("/api/orders/42")
     .andExpect(jsonPath("$.orderNumber").value("ORD-1042"));
 ```
 
-Test API nên xác minh schema/field quan trọng, status và Content-Type. Không cần so sánh toàn bộ JSON nếu thứ tự field hoặc trường không thuộc hợp đồng có thể thay đổi.
+API tests should assert schema/key fields, status, and Content-Type. You do not need to compare entire JSON strings if field ordering or non-contract fields may vary.
 
-### 12.3. Kiểm thử content negotiation
+### 12.3. Testing Content Negotiation
 
-Với một path có nhiều `produces`, gửi cùng URL với các header `Accept` khác nhau và xác minh handler/representation phù hợp. Thêm trường hợp media type không hỗ trợ để xác minh `406`. Nếu endpoint có `consumes`, gửi request body với `Content-Type` không phù hợp để kiểm tra `415`.
+For a path with multiple `produces` mappings, hit the same URL with different `Accept` headers and verify the right handler/representation is chosen. Add cases with unsupported media types to verify `406`. If an endpoint specifies `consumes`, send a request body with an incompatible `Content-Type` to verify `415`.
 
-### 12.4. Kiểm thử lỗi và bảo mật
+### 12.4. Testing Errors and Security
 
-- HTML validation lỗi trả đúng template và field errors.
-- API validation lỗi trả error DTO và status theo hợp đồng.
-- Lỗi nghiệp vụ có cùng error code nhưng presentation khác nhau.
-- Người không đủ quyền bị từ chối ở cả HTML và API.
-- Request thay đổi trạng thái được bảo vệ CSRF khi dùng cookie authentication.
-- Response không chứa stack trace hoặc dữ liệu nhạy cảm.
-- Cache không trộn HTML/JSON, locale hoặc dữ liệu giữa người dùng.
+- HTML validation errors return the expected template and field errors.
+- API validation errors return the error DTO and status per contract.
+- Business errors share the same error code yet produce different presentations.
+- Unauthorized users are rejected on both HTML and APIs.
+- State-changing requests are CSRF-protected when using cookie authentication.
+- Responses contain no stack traces or sensitive data.
+- Caches do not mix HTML/JSON, locales, or data across users.
 
-### 12.5. Kiểm thử use case dùng chung
+### 12.5. Testing Shared Use Cases
 
-Unit/integration test cho application service cần xác minh invariant và transaction độc lập với adapter. Không nên viết hai bộ test nghiệp vụ giống hệt cho Controller HTML và API nếu cùng gọi một service; mỗi adapter kiểm tra phần mapping của mình, còn use case được kiểm tra ở tầng ứng dụng.
+Unit/integration tests for application services should verify invariants and transactions independently of adapters. Avoid writing identical business test suites for both HTML and API Controllers when they call the same service; each adapter tests its own mapping, while the use case is tested at the application layer.
 
-## 13. Tổ chức mã nguồn và tài liệu hợp đồng
+## 13. Organizing Source Code and Contract Documentation
 
-Có thể chia web adapter theo representation:
+Web adapters can be split by representation:
 
 ```text
 orders/
@@ -534,59 +534,59 @@ orders/
         └── OrderApiMapper.java
 ```
 
-Đây là một cách tổ chức tham khảo; dự án nhỏ có thể không cần tách nhiều package. Điểm quan trọng là adapter HTML và API có thể thay đổi độc lập trong khi use case và Model vẫn dùng chung.
+This is a reference layout; small projects may not need as many packages. What matters is that HTML and API adapters can evolve independently while use cases and the Model remain shared.
 
-API công khai cần tài liệu về:
+Public APIs should document:
 
-- URL, HTTP method và media type.
-- Request DTO, response DTO và validation.
-- Status code và error code.
-- Authentication, authorization, CSRF/CORS nếu có.
-- Pagination, sorting, filtering và versioning.
-- Idempotency và retry cho thao tác ghi khi cần.
+- URLs, HTTP methods, and media types.
+- Request DTOs, response DTOs, and validation.
+- Status codes and error codes.
+- Authentication, authorization, and CSRF/CORS if applicable.
+- Pagination, sorting, filtering, and versioning.
+- Idempotency and retries for write operations where needed.
 
-Template HTML thường được kiểm soát cùng ứng dụng; vẫn cần hợp đồng View Model nội bộ để Controller và template không phụ thuộc vào entity hoặc session một cách ngầm định.
+HTML templates are typically controlled alongside the application; an internal View Model contract is still needed so Controllers and templates do not implicitly depend on entities or session state.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-**Dùng `@RestController` nhưng mong Spring render template.** `@RestController` ghi giá trị trả về vào response body. Dùng `@Controller` cho View hoặc `@ResponseBody` khi thực sự trả dữ liệu.
+**Using `@RestController` while expecting Spring to render a template.** `@RestController` writes the return value into the response body. Use `@Controller` for Views or `@ResponseBody` only when actually returning data.
 
-**Dùng `@Controller` trả DTO mà không đánh dấu response body.** Spring có thể xem giá trị như tên View. Hãy dùng `@RestController`, `@ResponseBody` hoặc `ResponseEntity`.
+**Using `@Controller` to return a DTO without marking it as a response body.** Spring may interpret the value as a View name. Use `@RestController`, `@ResponseBody`, or `ResponseEntity`.
 
-**Trộn HTML và JSON trong một phương thức khó hiểu.** Nhiều nhánh `if` theo header làm Controller khó kiểm thử. Tách adapter hoặc dùng mapping `produces` tường minh.
+**Mixing HTML and JSON inside a single confusing method.** Multiple `if` branches on headers make Controllers hard to test. Split adapters or use explicit `produces` mappings.
 
-**Lặp nghiệp vụ ở hai Controller.** HTML và API có thể lệch quy tắc. Đưa use case vào application service dùng chung.
+**Duplicating business logic across two Controllers.** HTML and APIs can drift on rules. Move the use case into a shared application service.
 
-**Dùng chung một đối tượng cho entity, View Model và API DTO.** Presentation thay đổi có thể làm API vỡ hoặc lộ persistence. Tách hợp đồng theo mục đích.
+**Sharing one object across entities, View Models, and API DTOs.** Presentation changes can break APIs or expose persistence. Separate contracts by purpose.
 
-**Dựa vào User-Agent để chọn response.** Hành vi không ổn định và khó cache. Dùng URL riêng hoặc `Accept`.
+**Relying on User-Agent to choose the response.** Behavior is unstable and hard to cache. Use separate URLs or `Accept`.
 
-**Bỏ qua `406` và `415`.** Content negotiation và request media type là hai điều kiện khác nhau. Kiểm thử cả hai khi endpoint hỗ trợ negotiation.
+**Ignoring `406` and `415`.** Content negotiation and request media types are distinct conditions. Test both when endpoints support negotiation.
 
-**Trả lỗi HTML cho client API hoặc JSON cho form browser mà không có hợp đồng.** Mỗi adapter cần error mapping phù hợp, nhưng dùng chung error code và quy tắc nghiệp vụ.
+**Returning HTML errors to API clients or JSON errors to browser forms without a contract.** Each adapter needs appropriate error mapping while sharing error codes and business rules.
 
-**Cho rằng API không cần CSRF vì trả JSON.** Cookie vẫn có thể được browser tự gửi. Xác định cơ chế authentication và CSRF theo threat model.
+**Assuming APIs do not need CSRF because they return JSON.** Cookies can still be sent automatically by browsers. Align authentication and CSRF with your threat model.
 
-**Cache response theo URL mà bỏ qua representation hoặc quyền.** Có thể trả nhầm HTML/JSON hoặc dữ liệu cá nhân. Dùng `Vary` và cache policy phù hợp.
+**Caching responses solely by URL while ignoring representation or permissions.** This can serve the wrong HTML/JSON or private data. Use `Vary` and proper cache policies.
 
-## 15. Checklist thiết kế nền tảng phục vụ HTML và dữ liệu
+## 15. Checklist for Designing a Platform Serving Both HTML and Data
 
-Khi thêm một luồng phản hồi mới, hãy tự hỏi:
+When adding a new response flow, ask:
 
-1. Request phục vụ trang HTML hay dữ liệu có cấu trúc?
-2. Dùng route riêng hay content negotiation; lý do lựa chọn là gì?
-3. Controller có dùng đúng `@Controller`, `@RestController`, `@ResponseBody` và kiểu trả về không?
-4. HTML View Model và API DTO có phản ánh đúng hợp đồng riêng không?
-5. Hai adapter có gọi cùng application service thay vì lặp nghiệp vụ không?
-6. Validation, authorization và invariant có được thực thi ở server không?
-7. HTML form dùng PRG khi phù hợp; API trả status, Location và body đúng semantics không?
-8. Error mapping có giữ error code ổn định nhưng trả representation phù hợp không?
-9. `Accept`, `Content-Type`, `produces`, `consumes`, 406 và 415 đã được xử lý rõ chưa?
-10. CSRF, CORS, output encoding và dữ liệu nhạy cảm đã được bảo vệ chưa?
-11. Cache có phân biệt representation, locale, user và tenant khi cần không?
-12. Metrics, logs và traces có phân biệt traffic HTML/API mà không tạo cardinality cao không?
-13. Có test riêng cho HTML, JSON, negotiation, lỗi và use case dùng chung không?
+1. Does the request serve an HTML page or structured data?
+2. Are separate routes or content negotiation used, and why?
+3. Does the Controller use `@Controller`, `@RestController`, `@ResponseBody`, and return types properly?
+4. Do the HTML View Model and API DTO reflect their own distinct contracts?
+5. Do both adapters call the same application service instead of duplicating business logic?
+6. Are validation, authorization, and invariants enforced on the server?
+7. Do HTML forms use PRG when appropriate, and do APIs return status, Location, and body with proper semantics?
+8. Does error mapping keep error codes stable while returning the right representation?
+9. Are `Accept`, `Content-Type`, `produces`, `consumes`, 406, and 415 handled clearly?
+10. Are CSRF, CORS, output encoding, and sensitive data protected?
+11. Does caching distinguish representations, locales, users, and tenants where needed?
+12. Do metrics, logs, and traces distinguish HTML/API traffic without high cardinality?
+13. Are there dedicated tests for HTML, JSON, negotiation, errors, and shared use cases?
 
-## Kết luận
+## Conclusion
 
-Một nền tảng MVC có thể phục vụ cả HTML và dữ liệu có cấu trúc bằng cách tách hai kiểu phản hồi ở tầng web adapter, đồng thời dùng chung application service và Model nghiệp vụ. Controller HTML chuẩn bị View Model và chọn template; API Controller trả DTO qua response body và serializer. Route riêng thường dễ nhận biết, còn content negotiation qua `Accept` phù hợp khi cùng URI có nhiều representation được định nghĩa rõ. Hai luồng cần error mapping, cache policy, bảo mật và kiểm thử phù hợp với representation của mình. Khi không trộn View Model với API DTO và không lặp quy tắc nghiệp vụ trong Controller, nền tảng có thể phục vụ trình duyệt, SPA, mobile và client tích hợp mà vẫn giữ một nguồn quy tắc nghiệp vụ nhất quán.
+An MVC platform can serve both HTML and structured data by separating the two response styles at the web adapter layer while sharing application services and business Models. HTML Controllers prepare View Models and choose templates; API Controllers return DTOs via response bodies and serializers. Separate routes are typically easy to identify, whereas content negotiation via `Accept` fits when a single URI has multiple well-defined representations. Both flows require error mapping, cache policies, security, and tests tailored to their representations. By keeping View Models separate from API DTOs and avoiding business logic duplication in Controllers, a platform can serve browsers, SPAs, mobile apps, and integration clients from a single consistent source of business rules.

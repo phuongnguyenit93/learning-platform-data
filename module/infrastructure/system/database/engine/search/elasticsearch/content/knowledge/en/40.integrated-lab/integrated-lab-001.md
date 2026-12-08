@@ -1,64 +1,64 @@
-# Xây tìm kiếm sản phẩm với tiếng Việt, bộ lọc và aggregation
+# Building Product Search with Vietnamese, Filters, and Aggregations
 
-Bài thực hành xây dựng một chức năng tìm kiếm sản phẩm cho cửa hàng trực tuyến bằng Elasticsearch. Người dùng có thể tìm theo tên hoặc mô tả tiếng Việt, nhập từ có hoặc không có dấu, dùng từ đồng nghĩa, lọc theo danh mục/thương hiệu/khoảng giá và xem facet để thu hẹp kết quả.
+This hands-on lab builds a product search feature for an online store using Elasticsearch. Users can search by Vietnamese product name or description, enter queries with or without diacritics, use synonyms, filter by category/brand/price range, and view facets to narrow down results.
 
-Lab sử dụng một index sản phẩm duy nhất với mapping có chủ đích, analyzer riêng cho lúc index và lúc search, multi-field giữ cả văn bản có dấu lẫn phiên bản bỏ dấu, cùng các aggregation phục vụ bộ lọc. Cuối lab, bạn sẽ kiểm tra kết quả bằng các query mẫu và đánh giá chất lượng xếp hạng bằng dữ liệu có nhãn.
+The lab uses a single product index with deliberate mapping, separate analyzers for index time and search time, multi-fields keeping both accented text and a diacritic-folded version, and aggregations serving filters. At the end of the lab, you will verify results with sample queries and evaluate ranking quality using labeled data.
 
-## 1. Mục tiêu và kiến trúc
+## 1. Objectives and Architecture
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lab, you can:
 
-- Tạo index có mapping rõ ràng cho tên, mô tả, SKU, thương hiệu, danh mục, giá, tồn kho và rating.
-- Phân tích tiếng Việt theo token, chuẩn hóa chữ thường và hỗ trợ truy vấn không dấu.
-- Mở rộng truy vấn bằng synonym graph ở search time.
-- Kết hợp full-text search với filter không ảnh hưởng điểm relevance.
-- Tạo facet theo thương hiệu, danh mục và khoảng giá.
-- Phân biệt filter trong query với `post_filter` để hiểu cách chúng tác động tới aggregation.
-- Phân trang kết quả và dùng PIT + `search_after` khi cần duyệt sâu, ổn định.
-- Kiểm tra chất lượng ranking với `_rank_eval` và một bộ relevance judgments nhỏ.
+- Create an index with explicit mapping for name, description, SKU, brand, category, price, stock status, and rating.
+- Tokenize Vietnamese text, normalize lowercase, and support accent-insensitive queries.
+- Expand queries with a synonym graph at search time.
+- Combine full-text search with filters that do not affect relevance scores.
+- Build facets by brand, category, and price range.
+- Distinguish query filters from `post_filter` to understand how they affect aggregations.
+- Paginate results and use PIT + `search_after` when deep, stable pagination is needed.
+- Test ranking quality with `_rank_eval` and a small set of relevance judgments.
 
-Luồng dữ liệu của lab:
+Lab data flow:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> Q["Query tiếng Việt"]
+    U["User"] --> Q["Vietnamese query"]
     Q --> A["Search analyzer"]
     A --> S["Query DSL"]
     D["Catalog JSON"] --> I["Index analyzer"]
     I --> ES[("Elasticsearch products-vi-lab")]
     S --> ES
-    ES --> H["Hits đã xếp hạng"]
-    ES --> F["Facet / Aggregations"]
-    H --> UI["Trang kết quả"]
+    ES --> H["Ranked hits"]
+    ES --> F["Facets / Aggregations"]
+    H --> UI["Results page"]
     F --> UI
 ~~~
 
-## 2. Kịch bản và dữ liệu
+## 2. Scenario and Data
 
-Cửa hàng có các nhóm sản phẩm: điện thoại, laptop, thời trang và phụ kiện. Một document sản phẩm có các thuộc tính:
+The store has the following product groups: phones, laptops, fashion, and accessories. A product document has the following attributes:
 
-| Field | Ý nghĩa | Dùng trong tìm kiếm |
+| Field | Meaning | Search Usage |
 |---|---|---|
-| `sku` | Mã sản phẩm duy nhất | Exact match |
-| `name` | Tên sản phẩm tiếng Việt | Full-text, exact sort |
-| `description` | Mô tả sản phẩm | Full-text |
-| `brand` | Thương hiệu | Filter, terms aggregation |
-| `category_id` | Mã danh mục ổn định | Filter, terms aggregation |
-| `category_name` | Tên danh mục | Hiển thị và phân tích |
-| `price_vnd` | Giá bán theo VND | Range filter, range aggregation, sort |
-| `rating` | Điểm đánh giá trung bình | Sort hoặc thống kê |
-| `in_stock` | Còn hàng hay không | Filter |
-| `is_active` | Sản phẩm có được phép hiển thị | Filter bắt buộc |
-| `tags` | Nhãn sản phẩm | Filter hoặc terms aggregation |
-| `created_at` | Thời điểm tạo/cập nhật | Filter theo thời gian |
+| `sku` | Unique product code | Exact match |
+| `name` | Vietnamese product name | Full-text, exact sort |
+| `description` | Product description | Full-text |
+| `brand` | Brand | Filter, terms aggregation |
+| `category_id` | Stable category code | Filter, terms aggregation |
+| `category_name` | Category name | Display and analysis |
+| `price_vnd` | Selling price in VND | Range filter, range aggregation, sort |
+| `rating` | Average review score | Sort or statistics |
+| `in_stock` | Whether the item is in stock | Filter |
+| `is_active` | Whether the product is allowed to be displayed | Mandatory filter |
+| `tags` | Product tags | Filter or terms aggregation |
+| `created_at` | Creation/update timestamp | Time-based filter |
 
-Giá được lưu bằng số nguyên VND để tránh sai số số thực khi lọc khoảng giá. Nếu nghiệp vụ có đơn vị tiền tệ nhỏ hơn VND hoặc nhiều currency, hãy lưu amount và currency riêng, hoặc dùng kiểu số có scale được quy định.
+Prices are stored as integer VND to avoid floating-point rounding errors when filtering price ranges. If the business uses currency units smaller than VND or multiple currencies, store the amount and currency separately, or use a numeric type with a defined scale.
 
-## 3. Chuẩn bị môi trường
+## 3. Environment Preparation
 
-Cần có Elasticsearch đang chạy và quyền tạo index, ghi/đọc document, search và gọi Rank Evaluation API. Có thể thao tác bằng Kibana Dev Tools hoặc gửi HTTP request bằng curl.
+You need a running Elasticsearch instance and permissions to create indices, write/read documents, search, and call the Rank Evaluation API. You can operate via Kibana Dev Tools or send HTTP requests with curl.
 
-Đặt endpoint và API key trong biến môi trường của terminal:
+Set the endpoint and API key in terminal environment variables:
 
 ~~~bash
 export ES_URL="https://localhost:9200"
@@ -66,7 +66,7 @@ export ES_API_KEY="REPLACE_WITH_API_KEY"
 export ES_CA_CERT="/path/to/http_ca.crt"
 ~~~
 
-Ví dụ gọi API có xác thực TLS:
+Example API call with TLS verification:
 
 ~~~bash
 curl --cacert "$ES_CA_CERT" \
@@ -75,30 +75,30 @@ curl --cacert "$ES_CA_CERT" \
   "$ES_URL/"
 ~~~
 
-Nếu dùng Kibana Dev Tools trên cluster đã đăng nhập, có thể chạy trực tiếp các request Console bên dưới. Không đưa API key vào file lab, source control hoặc command history dùng chung. Không tắt xác minh TLS trong môi trường thật để xử lý lỗi certificate.
+If using Kibana Dev Tools on an authenticated cluster, you can run the Console requests below directly. Do not put API keys into lab files, source control, or shared command history. Do not disable TLS verification in production environments to work around certificate errors.
 
-Lab dùng API Elasticsearch phổ biến trong nhánh 8.x/9.x. Hãy dùng cú pháp phù hợp với major version của cluster; kiểm tra tài liệu API của đúng phiên bản khi có khác biệt.
+The lab uses common Elasticsearch APIs across the 8.x/9.x branches. Use syntax appropriate for your cluster's major version; check the exact version's API documentation when differences arise.
 
-## 4. Thiết kế analyzer cho tiếng Việt
+## 4. Designing Analyzers for Vietnamese
 
-Elasticsearch không tự hiểu mọi đặc điểm từ vựng tiếng Việt chỉ bằng cách đặt tên analyzer là `vietnamese`. Lab dùng một cấu hình nền tảng, dễ kiểm tra và không cần plugin:
+Elasticsearch does not automatically understand all lexical characteristics of Vietnamese merely by naming an analyzer `vietnamese`. The lab uses a foundational, easy-to-verify configuration that requires no plugins:
 
-- `standard` tokenizer tách token theo ranh giới từ và dấu câu.
-- `lowercase` chuẩn hóa chữ hoa/thường.
-- `asciifolding` tạo biến thể bỏ dấu để người dùng gõ không dấu vẫn tìm được nội dung có dấu.
-- `synonym_graph` mở rộng từ đồng nghĩa nhiều từ ở search time.
+- `standard` tokenizer splits tokens at word boundaries and punctuation.
+- `lowercase` normalizes uppercase/lowercase letters.
+- `asciifolding` creates accent-stripped variants so users typing without diacritics can still find accented content.
+- `synonym_graph` expands multi-word synonyms at search time.
 
-Ví dụ, `điện thoại` và `smartphone` được xem là các cách gọi tương đương trong bộ từ đồng nghĩa. Synonym graph phù hợp với search analyzer vì xử lý được synonym nhiều token. Không cần đưa synonym vào index analyzer; cách làm này giúp cập nhật quy tắc synonym mà không phải reindex toàn bộ document.
+For example, `điện thoại` and `smartphone` are treated as equivalent terms in the synonym list. Synonym graph fits a search analyzer because it handles multi-token synonyms. There is no need to put synonyms into the index analyzer; this approach lets you update synonym rules without reindexing all documents.
 
-### Giới hạn tokenization tiếng Việt
+### Vietnamese Tokenization Limitations
 
-Tiếng Việt viết các âm tiết cách nhau bằng khoảng trắng; một khái niệm có thể gồm nhiều âm tiết. Standard tokenizer tách theo khoảng trắng, vì vậy `điện thoại` trở thành hai token. Cấu hình này đủ để thực hành full-text và synonym phrase, nhưng không phải bộ phân đoạn từ tiếng Việt chuyên sâu.
+Vietnamese writes syllables separated by spaces; a single concept can consist of multiple syllables. The standard tokenizer splits on whitespace, so `điện thoại` becomes two tokens. This configuration is sufficient for practicing full-text and phrase synonyms, though it is not a specialized Vietnamese word segmenter.
 
-Với sản phẩm thực tế, hãy kiểm tra các query quan trọng bằng Analyze API. Nếu cần nhận diện từ ghép, biến thể ngữ nghĩa hoặc phân đoạn từ chuyên ngành, cân nhắc tiền xử lý bằng Vietnamese word segmenter ở tầng ingest/query hoặc một analyzer/plugin đã được kiểm chứng. Giữ nhất quán quy tắc tiền xử lý giữa index time và search time.
+For real products, test important queries using the Analyze API. If you need compound-word recognition, semantic variants, or domain-specific word segmentation, consider preprocessing with a Vietnamese word segmenter at the ingest/query layer or a verified analyzer/plugin. Keep preprocessing rules consistent between index time and search time.
 
-### Tạo analyzer và mapping
+### Creating the Analyzer and Mapping
 
-Tạo index `products-vi-lab`:
+Create the `products-vi-lab` index:
 
 ~~~http
 PUT /products-vi-lab
@@ -248,24 +248,24 @@ PUT /products-vi-lab
 }
 ~~~
 
-Giải thích các quyết định:
+Explanation of decisions:
 
-- `name` giữ token có dấu; `name.folded` phục vụ truy vấn không dấu.
-- `name.keyword` là subfield cho sort hoặc exact match, không dùng cho full-text.
-- `description` dùng cùng cặp index/search analyzer với tên và có subfield `description.folded` để tìm mô tả khi người dùng nhập không dấu.
-- `brand` giữ nguyên nhãn hiển thị; subfield `brand.normalized` phục vụ filter không phân biệt chữ hoa/thường và dấu. Terms aggregation trên `brand` giữ được nhãn gốc.
-- `tags` giữ nhãn gốc để hiển thị facet; subfield `tags.normalized` dùng cho filter không phân biệt dấu/chữ hoa-thường.
-- `category_id` dùng mã ổn định, không phụ thuộc cách viết tên danh mục.
-- `price_vnd` là `long` để lọc và tính khoảng giá.
-- `dynamic: strict` từ chối field ngoài schema, giúp phát hiện payload sai ngay khi ingest.
+- `name` keeps accented tokens; `name.folded` serves accent-insensitive queries.
+- `name.keyword` is a subfield for sorting or exact match, not for full-text.
+- `description` uses the same index/search analyzer pair as name and has a `description.folded` subfield to search descriptions when users enter text without diacritics.
+- `brand` keeps the original display label; subfield `brand.normalized` serves case- and accent-insensitive filtering. Terms aggregation on `brand` preserves the original labels.
+- `tags` keeps original labels for facet display; subfield `tags.normalized` is used for case-/accent-insensitive filtering.
+- `category_id` uses a stable code independent of how category names are written.
+- `price_vnd` is `long` for filtering and computing price bands.
+- `dynamic: strict` rejects fields outside the schema, helping detect malformed payloads immediately during ingestion.
 
-`asciifolding` có thể làm các chuỗi khác dấu trở nên giống nhau. Vì vậy, giữ field `name` có dấu song song với `name.folded` giúp query ưu tiên bản có dấu nhưng vẫn có đường fallback không dấu. Với SKU và brand, normalizer giúp tìm kiếm không phụ thuộc chữ hoa/thường và dấu trong keyword đã cấu hình.
+`asciifolding` can make differently accented strings look identical. Therefore, keeping the accented `name` field alongside `name.folded` allows queries to prioritize the accented version while still having an unaccented fallback path. For SKU and brand, the normalizer enables case- and accent-insensitive matching in the configured keyword fields.
 
-Nếu synonym rule sai cú pháp, analyzer có thể không tạo được hoặc index không mở được. Hãy kiểm tra rule trong môi trường thử nghiệm trước khi đưa vào index production. Bộ synonym của lab chỉ là ví dụ nhỏ; danh sách thực tế cần được quản lý và review theo ngữ cảnh ngành hàng.
+If a synonym rule has invalid syntax, the analyzer might fail to create or the index might fail to open. Test rules in a staging environment before deploying to a production index. The lab's synonym set is only a small example; real lists need to be managed and reviewed in the context of the product catalog.
 
-## 5. Kiểm tra analyzer trước khi ingest
+## 5. Testing Analyzers Before Ingestion
 
-Analyze API cho biết chuỗi được tách thành token như thế nào. Kiểm tra cả analyzer index và search:
+The Analyze API shows how a string is split into tokens. Test both index and search analyzers:
 
 ~~~http
 POST /products-vi-lab/_analyze
@@ -283,7 +283,7 @@ POST /products-vi-lab/_analyze
 }
 ~~~
 
-Kiểm tra biến thể không dấu:
+Test the unaccented variant:
 
 ~~~http
 POST /products-vi-lab/_analyze
@@ -293,19 +293,18 @@ POST /products-vi-lab/_analyze
 }
 ~~~
 
-Kết quả mong đợi về mặt khái niệm:
+Conceptually expected results:
 
-- Token được chuẩn hóa về chữ thường.
-- Analyzer folded tạo token không dấu tương ứng với nội dung tiếng Việt.
-- Analyzer search có synonym graph có thể tạo thêm token synonym cùng vị trí/đường token phù hợp.
-- Chuỗi nhiều từ vẫn được phân tích theo token, không biến thành một token duy nhất.
+- Tokens are normalized to lowercase.
+- The folded analyzer produces unaccented tokens corresponding to Vietnamese content.
+- The search analyzer with synonym graph can generate additional synonym tokens at appropriate positions/token paths.
+- Multi-word strings are still analyzed token by token rather than turned into a single token.
 
-Không cố định một output token cụ thể khi chưa chạy trên đúng phiên bản cluster. Khi debug query không match, so sánh output của analyzer lúc index và analyzer lúc search trước khi thay đổi boost hoặc viết query phức tạp.
+Do not hardcode expectations to a specific token output before running on the exact cluster version. When debugging a query that does not match, compare index-time and search-time analyzer outputs before changing boosts or writing complex queries.
 
+## 6. Loading Product Data with the Bulk API
 
-## 6. Nạp dữ liệu sản phẩm bằng Bulk API
-
-Bulk API nhận NDJSON: mỗi action metadata và mỗi source document nằm trên một dòng riêng. Dòng cuối cùng của request cũng phải kết thúc bằng newline.
+The Bulk API accepts NDJSON: each action metadata object and each source document sits on its own line. The final line of the request must also end with a newline.
 
 ~~~http
 POST /_bulk?refresh=wait_for
@@ -327,31 +326,31 @@ POST /_bulk?refresh=wait_for
 { "sku": "NV-X100-BL", "name": "Điện thoại Nova X100 màu xanh", "description": "Phiên bản màu xanh của điện thoại Nova X100, hiện tạm hết hàng.", "brand": "Nova", "category_id": "phones", "category_name": "Điện thoại", "price_vnd": 16190000, "rating": 4.6, "in_stock": false, "is_active": true, "tags": ["smartphone", "5g", "blue"], "created_at": "2026-10-18T12:00:00Z" }
 ~~~
 
-Dữ liệu có 8 sản phẩm ở 4 danh mục, gồm một sản phẩm hết hàng để kiểm tra filter. Sau khi chạy Bulk API, kiểm tra response:
+The dataset has 8 products across 4 categories, including one out-of-stock product to test filters. After running the Bulk API, inspect the response:
 
-- `errors` phải là `false`.
-- Mỗi item phải có status 2xx.
-- Nếu `errors` là `true`, đọc lỗi từng item; Bulk HTTP 200 không có nghĩa mọi document đều được index thành công.
+- `errors` must be `false`.
+- Every item must have a 2xx status.
+- If `errors` is `true`, read each item's error; Bulk HTTP 200 does not mean every document was indexed successfully.
 
-Tham số `refresh=wait_for` giúp dữ liệu vừa ghi trở nên searchable sau lần refresh tiếp theo. Chỉ dùng trong lab để kết quả query xuất hiện ngay; không nên thêm `refresh=true` cho mọi batch ingest production vì refresh thường xuyên làm giảm hiệu năng indexing.
+The `refresh=wait_for` parameter makes newly written data searchable after the next refresh. Use this only in the lab so query results appear immediately; do not add `refresh=true` to every production ingest batch because frequent refreshes degrade indexing performance.
 
-Kiểm tra số lượng:
+Check the document count:
 
 ~~~http
 GET /products-vi-lab/_count
 ~~~
 
-Kết quả mong đợi là 8 document. Kiểm tra mapping thực tế:
+The expected result is 8 documents. Check the actual mapping:
 
 ~~~http
 GET /products-vi-lab/_mapping
 ~~~
 
-Nếu một field không có trong mapping hoặc payload chứa field thừa, kiểm tra lỗi từ Bulk response. Vì index đặt `dynamic: strict`, document có field ngoài schema sẽ bị từ chối thay vì tự sinh mapping.
+If a field is missing from the mapping or the payload contains extra fields, inspect the errors from the Bulk response. Because the index sets `dynamic: strict`, documents with fields outside the schema are rejected rather than having mappings auto-generated.
 
-## 7. Tìm kiếm full-text và từ đồng nghĩa
+## 7. Full-Text Search and Synonyms
 
-Bắt đầu với truy vấn `smartphone`. Search analyzer sẽ mở rộng từ đồng nghĩa sang cụm `điện thoại`, giúp tìm document có tên chứa cách viết tiếng Việt.
+Start with the query `smartphone`. The search analyzer expands the synonym to the phrase `điện thoại`, helping find documents whose names use the Vietnamese phrasing.
 
 ~~~http
 POST /products-vi-lab/_search
@@ -379,15 +378,15 @@ POST /products-vi-lab/_search
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `multi_match` tìm trên nhiều field text.
-- `name^4` tăng trọng số tên sản phẩm so với mô tả.
-- `name.folded^2` hỗ trợ người dùng nhập không dấu.
-- `description` giúp tìm sản phẩm khi từ khóa chỉ xuất hiện trong phần mô tả.
-- `highlight` đánh dấu đoạn text khớp để giao diện hiển thị.
+- `multi_match` searches across multiple text fields.
+- `name^4` boosts product name weight over description.
+- `name.folded^2` supports users typing without diacritics.
+- `description` helps find products when the keyword only appears in the description.
+- `highlight` marks matching text snippets for UI display.
 
-Thử truy vấn có dấu:
+Try an accented query:
 
 ~~~http
 POST /products-vi-lab/_search
@@ -407,7 +406,7 @@ POST /products-vi-lab/_search
 }
 ~~~
 
-Thử truy vấn không dấu:
+Try an unaccented query:
 
 ~~~http
 POST /products-vi-lab/_search
@@ -425,11 +424,11 @@ POST /products-vi-lab/_search
 }
 ~~~
 
-Hai truy vấn có thể trả về cùng nhóm sản phẩm điện thoại. Điểm `_score` không nhất thiết giống nhau vì analyzer, số field khớp và thống kê term có thể khác.
+Both queries can return the same group of phone products. The `_score` values are not necessarily identical because the analyzers, number of matched fields, and term statistics can differ.
 
-### Tìm SKU chính xác
+### Exact SKU Lookup
 
-SKU là mã định danh, nên dùng term query trên keyword thay vì match query trên text:
+SKU is an identifier, so use a term query on the keyword field instead of a match query on text:
 
 ~~~http
 POST /products-vi-lab/_search
@@ -442,13 +441,13 @@ POST /products-vi-lab/_search
 }
 ~~~
 
-Normalizer `vi_keyword` được áp dụng cho keyword field khi index và khi truy vấn, nên truy vấn chữ thường có thể khớp SKU đã index bằng chữ hoa. Với mã có quy tắc ký tự đặc biệt, hãy kiểm thử normalizer để bảo đảm nó không làm mất khác biệt có ý nghĩa.
+The `vi_keyword` normalizer is applied to the keyword field at both index time and query time, so a lowercase query can match an uppercase indexed SKU. For codes with special character rules, test the normalizer to ensure it does not strip meaningful distinctions.
 
-## 8. Kết hợp full-text với bộ lọc
+## 8. Combining Full-Text with Filters
 
-Full-text query quyết định mức độ phù hợp; filter quyết định document có thỏa điều kiện nghiệp vụ hay không. Điều kiện như còn hàng, danh mục và khoảng giá nên nằm trong `bool.filter` vì không cần tính điểm relevance.
+The full-text query determines relevance; filters determine whether a document satisfies business conditions. Conditions like in-stock status, category, and price range should go inside `bool.filter` because they do not require relevance scoring.
 
-Ví dụ tìm điện thoại còn hàng trong khoảng 8–18 triệu VND:
+Example searching for in-stock phones in the 8–18 million VND range:
 
 ~~~http
 POST /products-vi-lab/_search
@@ -506,13 +505,13 @@ POST /products-vi-lab/_search
 }
 ~~~
 
-Với dữ liệu lab, kết quả phải loại sản phẩm hết hàng `NV-X100-BL`, sản phẩm ngoài danh mục điện thoại và sản phẩm ngoài khoảng giá. `is_active` và `in_stock` nên được đưa vào filter ở mọi truy vấn sản phẩm dành cho người mua nếu đó là quy tắc hiển thị của ứng dụng.
+With the lab dataset, the results must exclude the out-of-stock product `NV-X100-BL`, products outside the phones category, and products outside the price range. `is_active` and `in_stock` should be placed in the filter on all shopper-facing product queries if that is the application's visibility rule.
 
-Không đặt các điều kiện filter trong `must` nếu chúng không cần đóng góp vào score. Filter context không tính relevance score và có thể tận dụng cache khi phù hợp.
+Do not place filter conditions inside `must` if they do not need to contribute to the score. Filter context does not compute relevance scores and can leverage caching when appropriate.
 
-### Filter theo nhiều giá trị
+### Multi-Value Filtering
 
-Dùng `terms` khi người dùng chọn nhiều danh mục hoặc thương hiệu:
+Use `terms` when a user selects multiple categories or brands:
 
 ~~~http
 POST /products-vi-lab/_search
@@ -541,13 +540,13 @@ POST /products-vi-lab/_search
 }
 ~~~
 
-`terms` khớp nếu field có ít nhất một giá trị trong danh sách. Với keyword có normalizer, Elasticsearch chuẩn hóa giá trị truy vấn theo mapping của field.
+`terms` matches if the field contains at least one value from the list. For keyword fields with a normalizer, Elasticsearch normalizes query values according to the field mapping.
 
-## 9. Aggregations để tạo facet
+## 9. Aggregations for Facets
 
-Facet giúp người dùng thu hẹp kết quả theo thương hiệu, danh mục và khoảng giá. Aggregation chạy trên tập document được xác định bởi query/filter, sau đó trả về bucket hoặc metric.
+Facets help users narrow results by brand, category, and price range. Aggregations run over the set of documents determined by the query/filter and return buckets or metrics.
 
-Ví dụ lấy số lượng theo brand/category, phân bố giá và rating trung bình:
+Example fetching counts by brand/category, price distribution, and average rating:
 
 ~~~http
 POST /products-vi-lab/_search
@@ -594,16 +593,16 @@ POST /products-vi-lab/_search
 }
 ~~~
 
-`size: 0` yêu cầu chỉ trả aggregation, không cần danh sách hits. Terms aggregation phải chạy trên field có doc values như `keyword`, không chạy trực tiếp trên `text` field nếu chưa chủ động bật fielddata. Với lab, dùng `brand` và `category_id`.
+`size: 0` requests only aggregations without returning a list of hits. Terms aggregations must run on fields with doc values such as `keyword`, not directly on `text` fields unless fielddata is explicitly enabled. In this lab, use `brand` and `category_id`.
 
-### Query filter và post_filter
+### Query Filter vs. post_filter
 
-Một khác biệt quan trọng:
+An important distinction:
 
-- Filter trong `query.bool.filter` áp dụng cho cả hits lẫn aggregations.
-- `post_filter` chỉ lọc hits sau khi aggregation đã được tính.
+- Filters in `query.bool.filter` apply to both hits and aggregations.
+- `post_filter` filters only hits after aggregations have been computed.
 
-Dùng `post_filter` khi muốn facet vẫn hiển thị số lượng của các lựa chọn khác sau khi người dùng chọn một facet. Ví dụ, người dùng đang xem catalog và chọn brand Nova; danh sách hits chỉ còn Nova, nhưng facet brand vẫn hiển thị số lượng sản phẩm của Orion, Wave, Mộc và các brand khác trong tập kết quả nền.
+Use `post_filter` when you want facets to still display counts for other options after a user selects one facet. For example, a user browsing the catalog selects brand Nova; the hits list only contains Nova, while the brand facet still shows product counts for Orion, Wave, Mộc, and other brands in the base result set.
 
 ~~~http
 POST /products-vi-lab/_search
@@ -647,14 +646,13 @@ POST /products-vi-lab/_search
 }
 ~~~
 
-Kết quả hits chỉ chứa brand Nova, còn aggregation `brands` và `price_bands` được tính trên tất cả sản phẩm khớp query nền và filter active/in-stock. Nếu đưa brand Nova vào `bool.filter`, aggregation cũng chỉ còn dữ liệu của Nova.
+The hits contain only the Nova brand, whereas the `brands` and `price_bands` aggregations are computed across all products matching the base query and active/in-stock filters. If you put the Nova brand inside `bool.filter`, the aggregations would also contain only Nova's data.
 
-`post_filter` không phải cách thay thế mọi filter. Hãy dùng filter trong query cho điều kiện luôn phải áp dụng; dùng `post_filter` cho lựa chọn giao diện mà bạn muốn giữ facet rộng hơn.
+`post_filter` is not a replacement for all filters. Use query filters for conditions that must always apply; use `post_filter` for UI selections where you want to keep broader facets.
 
+## 10. Pagination and Sorting
 
-## 10. Phân trang và sắp xếp
-
-Với trang đầu và các trang gần đầu, có thể dùng `from` và `size`:
+For the first page and shallow pages, you can use `from` and `size`:
 
 ~~~http
 POST /products-vi-lab/_search
@@ -674,19 +672,19 @@ POST /products-vi-lab/_search
 }
 ~~~
 
-`from` là offset bắt đầu, `size` là số hit cần trả. Cách này đơn giản cho phân trang nông, nhưng chi phí tăng khi offset sâu vì mỗi shard phải giữ và xử lý nhiều hit hơn. Elasticsearch mặc định giới hạn result window ở 10.000 hit; không nên tăng giới hạn lớn chỉ để hỗ trợ nút “trang cuối”.
+`from` is the starting offset and `size` is the number of hits to return. This is simple for shallow pagination, but cost grows at deep offsets because every shard must retain and process more hits. Elasticsearch defaults the result window limit to 10,000 hits; do not increase this limit to a large value merely to support a "last page" button.
 
-### Duyệt sâu bằng search_after
+### Deep Pagination with search_after
 
-Khi cần duyệt nhiều trang ổn định, dùng `search_after` với sort có thứ tự xác định. Search request tiếp theo truyền đúng mảng `sort` của hit cuối trang trước.
+When you need stable pagination across many pages, use `search_after` with deterministic sorting. The next search request passes the exact `sort` array from the last hit of the previous page.
 
-Ví dụ mở Point in Time:
+Example opening a Point in Time:
 
 ~~~http
 POST /products-vi-lab/_pit?keep_alive=1m
 ~~~
 
-Response trả về PIT ID. Dùng PIT ID đó trong request search:
+The response returns a PIT ID. Use that PIT ID in the search request:
 
 ~~~http
 POST /_search
@@ -708,7 +706,7 @@ POST /_search
 }
 ~~~
 
-Giả sử hit cuối trang đầu có trường `sort` là `[4.82, 17]`, request trang tiếp theo thêm:
+Assuming the last hit of the first page has a `sort` field of `[4.82, 17]`, the next page request adds:
 
 ~~~json
 {
@@ -716,9 +714,9 @@ Giả sử hit cuối trang đầu có trường `sort` là `[4.82, 17]`, reques
 }
 ~~~
 
-Giá trị minh họa phải được thay bằng đúng mảng `sort` trả về từ hit cuối của trang trước. Không tự tính lại hoặc chỉ truyền `_score`; tie-breaker cũng cần được giữ.
+The illustrative values must be replaced with the exact `sort` array returned from the last hit of the previous page. Do not recompute it or pass only `_score`; the tie-breaker must also be preserved.
 
-Khi dùng PIT, không truyền index, routing hoặc preference trong request search tiếp theo vì các thông tin này đã được lưu trong PIT. Gia hạn `keep_alive` khi cần tiếp tục phân trang, và đóng PIT sau khi hoàn tất:
+When using PIT, do not pass index, routing, or preference in subsequent search requests because this information is already stored in the PIT. Extend `keep_alive` when pagination continues, and close the PIT when done:
 
 ~~~http
 DELETE /_pit
@@ -727,21 +725,21 @@ DELETE /_pit
 }
 ~~~
 
-PIT giữ một view dữ liệu ổn định trong khoảng thời gian tồn tại. Không mở PIT rồi để quên; đặt thời hạn vừa đủ cho thao tác và đóng khi hoàn tất.
+A PIT maintains a consistent view of data for its lifetime. Do not open a PIT and forget it; set a duration sufficient for the operation and close it once finished.
 
-## 11. Kiểm thử chất lượng ranking bằng nhãn
+## 11. Testing Ranking Quality with Labels
 
-Sau khi query trả kết quả đúng về mặt kỹ thuật, cần đánh giá thứ tự kết quả theo intent người dùng. `_rank_eval` nhận query và danh sách document đã được gán rating cho từng query.
+After queries return technically correct results, you need to evaluate result ordering against user intent. `_rank_eval` takes queries and a list of documents with assigned ratings for each query.
 
-Với truy vấn điện thoại, bộ nhãn nhỏ có thể là:
+For the phone query, a small label set could be:
 
-| Document | Rating | Giải thích |
+| Document | Rating | Explanation |
 |---|---:|---|
-| `p-001` | 3 | Sản phẩm điện thoại phù hợp trực tiếp |
-| `p-002` | 2 | Điện thoại phổ thông phù hợp |
-| `p-008` | 1 | Điện thoại nhưng hiện hết hàng, ít phù hợp với mục tiêu mua ngay |
+| `p-001` | 3 | Directly relevant phone product |
+| `p-002` | 2 | Suitable mid-range/budget phone |
+| `p-008` | 1 | Phone, but currently out of stock, less suitable for immediate purchase intent |
 
-Gọi Ranking Evaluation API:
+Call the Ranking Evaluation API:
 
 ~~~http
 POST /products-vi-lab/_rank_eval
@@ -790,121 +788,121 @@ POST /products-vi-lab/_rank_eval
 }
 ~~~
 
-`dcg.normalize: true` yêu cầu tính NDCG. Thang rating càng cao nghĩa là document càng phù hợp. Nếu cần metric nhị phân, dùng Precision@K hoặc MRR với `relevant_rating_threshold` phù hợp.
+`dcg.normalize: true` computes NDCG. Higher ratings indicate higher document relevance. If you need binary metrics, use Precision@K or MRR with an appropriate `relevant_rating_threshold`.
 
-Đọc các trường quan trọng:
+Read the key fields:
 
-- `metric_score`: điểm tổng thể của phép đánh giá.
-- `details`: kết quả theo từng request ID.
-- `hits`: các document được truy xuất cùng rating nếu đã được gán nhãn.
-- `unrated_docs`: document xuất hiện trong kết quả nhưng chưa có judgment.
-- `failures`: query không thực thi được.
+- `metric_score`: overall score of the evaluation.
+- `details`: results per request ID.
+- `hits`: retrieved documents along with their ratings if labeled.
+- `unrated_docs`: documents appearing in results without a judgment yet.
+- `failures`: queries that failed to execute.
 
-Document chưa có rating không đồng nghĩa với rating 0. Với Precision, `ignore_unlabeled: false` mặc định xem document chưa nhãn là không liên quan; `true` loại chúng khỏi phép tính. Hãy bổ sung qrels nếu `unrated_docs` nhiều, thay vì dùng tùy chọn bỏ qua nhãn để che độ phủ thấp.
+An unrated document does not mean rating 0. For Precision, the default `ignore_unlabeled: false` treats unlabeled documents as irrelevant; `true` excludes them from the calculation. Expand qrels if `unrated_docs` is high instead of using the ignore-unlabeled option to mask low coverage.
 
-Khi thay đổi boost, analyzer hoặc synonym, chạy lại cùng query set và qrels trên cùng index snapshot. So sánh baseline với candidate theo metric tổng thể và theo từng query. Không kết luận query mới tốt hơn chỉ vì `_score` cao hơn; `_score` không phải metric chất lượng độc lập.
+When changing boosts, analyzers, or synonyms, rerun the same query set and qrels against the same index snapshot. Compare baseline vs. candidate by overall metric and per query. Do not conclude a new query is better solely because `_score` is higher; `_score` is not an independent quality metric.
 
-## 12. Ma trận kiểm thử và tiêu chí hoàn thành
+## 12. Test Matrix and Completion Criteria
 
-Chạy các kịch bản sau sau khi tạo index và nạp đủ 8 document:
+Run the following scenarios after creating the index and loading all 8 documents:
 
-| # | Kịch bản | Request / thao tác | Kết quả mong đợi |
+| # | Scenario | Request / Action | Expected Result |
 |---:|---|---|---|
-| 1 | Kiểm tra dữ liệu | `GET /products-vi-lab/_count` | Count bằng 8 |
-| 2 | Tìm có dấu | Search `điện thoại` | Có các document p-001, p-002, p-008 |
-| 3 | Tìm không dấu | Search `dien thoai` trên field folded | Tìm được nhóm điện thoại |
-| 4 | Từ đồng nghĩa | Search `smartphone` | Tìm được sản phẩm có tên `Điện thoại` |
-| 5 | Từ đồng nghĩa nhiều âm tiết | Search `laptop` | Có thể tìm document `Máy tính xách tay` qua synonym |
-| 6 | Exact SKU | Term query `nv-x100` | Chỉ trả document p-001 |
-| 7 | Filter còn hàng | `in_stock=true` | Loại p-008 |
-| 8 | Filter danh mục và giá | `category_id=phones`, 8–18 triệu | Còn p-001 và p-002 |
-| 9 | Brand facet | Terms aggregation trên `brand` | Bucket giữ nhãn gốc như Nova, Orion, Mộc |
-| 10 | Price facet | Range aggregation trên `price_vnd` | Có bucket theo các khoảng giá |
-| 11 | Facet sau lựa chọn | Brand trong `post_filter` | Hits lọc theo brand nhưng aggregation vẫn rộng |
-| 12 | Deep pagination | PIT + `search_after` | Các trang không lặp hoặc bỏ hit trong cùng PIT |
-| 13 | Ranking evaluation | `POST /products-vi-lab/_rank_eval` | Có metric score, details và không có failures |
+| 1 | Verify data | `GET /products-vi-lab/_count` | Count equals 8 |
+| 2 | Accented search | Search `điện thoại` | Includes documents p-001, p-002, p-008 |
+| 3 | Unaccented search | Search `dien thoai` on folded fields | Finds the phone group |
+| 4 | Synonym | Search `smartphone` | Finds products named `Điện thoại` |
+| 5 | Multi-syllable synonym | Search `laptop` | Can find document `Máy tính xách tay` via synonym |
+| 6 | Exact SKU | Term query `nv-x100` | Returns only document p-001 |
+| 7 | In-stock filter | `in_stock=true` | Excludes p-008 |
+| 8 | Category and price filter | `category_id=phones`, 8–18 million | Leaves p-001 and p-002 |
+| 9 | Brand facet | Terms aggregation on `brand` | Buckets retain original labels like Nova, Orion, Mộc |
+| 10 | Price facet | Range aggregation on `price_vnd` | Contains buckets by price bands |
+| 11 | Facet after selection | Brand in `post_filter` | Hits filtered by brand while aggregations remain broad |
+| 12 | Deep pagination | PIT + `search_after` | Pages do not duplicate or skip hits within the same PIT |
+| 13 | Ranking evaluation | `POST /products-vi-lab/_rank_eval` | Returns metric score, details, and no failures |
 
-Nếu một kết quả không như mong đợi, kiểm tra theo thứ tự:
+If a result is not as expected, check in this order:
 
-1. Document có thực sự được index và `is_active`/`in_stock` có đúng không?
-2. Field có mapping đúng type không?
-3. Analyze API tạo ra token nào ở index time và search time?
-4. Query có dùng đúng field (text, folded, keyword hoặc normalized) không?
-5. Filter có vô tình loại document không?
-6. Aggregation có bị giới hạn bởi query filter hoặc `post_filter` không?
-7. Qrels có trỏ tới đúng index và document ID không?
+1. Was the document actually indexed, and are `is_active`/`in_stock` set properly?
+2. Does the field have the right mapped type?
+3. Which tokens does the Analyze API produce at index time and search time?
+4. Does the query target the right field (text, folded, keyword, or normalized)?
+5. Is a filter unintentionally excluding documents?
+6. Are aggregations constrained by a query filter or `post_filter`?
+7. Do qrels point to the right index and document IDs?
 
 ## 13. Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Query có dấu tìm thấy nhưng không dấu không thấy | Query không tìm qua `name.folded` hoặc analyzer không có `asciifolding` | Kiểm tra mapping và `_analyze` với `vi_folded_search` |
-| `smartphone` không tìm thấy `điện thoại` | Synonym graph không được gắn vào search analyzer hoặc rule sai | Kiểm tra `vi_search` bằng Analyze API; tìm token synonym |
-| Index tạo lỗi liên quan synonym | Rule không hợp lệ hoặc filter không parse được | Kiểm tra từng rule và thứ tự token filter |
-| Field mới bị reject | `dynamic: strict` từ chối field ngoài mapping | Bổ sung mapping có kiểm soát hoặc sửa payload |
-| Terms aggregation báo lỗi trên text | Aggregation dùng field text | Dùng keyword field hoặc subfield |
-| Facet brand hiển thị chữ thường/bỏ dấu | Aggregation chạy trên field đã normalize | Aggregate trên `brand` gốc, filter trên `brand.normalized` |
-| Chọn brand làm facet khác biến mất | Brand filter đặt trong `query.bool.filter` | Dùng `post_filter` nếu muốn giữ aggregation rộng |
-| Hết hàng vẫn xuất hiện | Thiếu `in_stock` trong filter | Thêm filter bắt buộc theo nghiệp vụ |
-| Search không trả document mới | Document chưa refresh hoặc Bulk item thất bại | Kiểm tra item response và refresh visibility |
-| Bulk trả HTTP 200 nhưng dữ liệu thiếu | Một số item có lỗi | Kiểm tra `errors` và lỗi từng item |
-| `search_after` bị lặp hoặc bỏ hit | Sort không ổn định hoặc không dùng cùng PIT | Dùng PIT, tie-breaker và copy `sort` từ hit cuối |
-| NDCG hoặc Precision thấp | Query, rubric hoặc qrels chưa phù hợp | Xem `hits`, `unrated_docs`, ratings và query theo từng intent |
+| Accented query matches but unaccented does not | Query does not search `name.folded` or analyzer lacks `asciifolding` | Check mapping and `_analyze` with `vi_folded_search` |
+| `smartphone` does not find `điện thoại` | Synonym graph not attached to search analyzer or invalid rule | Check `vi_search` via Analyze API; look for synonym tokens |
+| Index creation fails due to synonyms | Invalid rule or unparseable filter | Check each rule and token filter order |
+| New field rejected | `dynamic: strict` rejects unmapped fields | Add mapping cleanly or fix payload |
+| Terms aggregation errors on text | Aggregation targets a text field | Use a keyword field or subfield |
+| Brand facet displays lowercase/unaccented | Aggregation runs on normalized field | Aggregate on original `brand`, filter on `brand.normalized` |
+| Selecting a brand makes other facets disappear | Brand filter placed in `query.bool.filter` | Use `post_filter` if you want to keep broad aggregations |
+| Out-of-stock items still appear | Missing `in_stock` in filter | Add mandatory business filters |
+| Search does not return new documents | Documents not refreshed yet or Bulk item failed | Check item responses and refresh visibility |
+| Bulk returns HTTP 200 but data is missing | Some items had errors | Inspect `errors` and per-item errors |
+| `search_after` repeats or skips hits | Unstable sort or not using the same PIT | Use PIT, a tie-breaker, and copy `sort` from last hit |
+| Low NDCG or Precision | Query, rubric, or qrels mismatched | Inspect `hits`, `unrated_docs`, ratings, and queries per intent |
 
-## 14. Tối ưu và đưa lab vào ứng dụng
+## 14. Optimizing and Moving the Lab to Production
 
-Khi chuyển từ lab sang hệ thống thật:
+When moving from the lab to a real system:
 
-- Giữ mapping ổn định và quản lý thay đổi bằng index version + alias. Không đổi type field trực tiếp trên index đang chứa dữ liệu.
-- Đo analyzer và synonym trên tập query thực tế; không mở rộng synonym quá rộng làm tăng false positive.
-- Giữ filter nghiệp vụ như active, stock, tenant hoặc visibility trong filter context.
-- Chỉ aggregation trên keyword/numeric/date field phù hợp; đặt size cho terms bucket theo nhu cầu giao diện.
-- Dùng Bulk API theo batch có kích thước phù hợp; kiểm tra item-level error và retry có giới hạn.
-- Dùng `search_after` + PIT cho phân trang sâu; tránh tăng `index.max_result_window` nếu chưa có lý do.
-- Theo dõi query latency, rejected requests, heap, refresh và số lượng bucket aggregation.
-- Bảo vệ endpoint bằng API key/service account có quyền tối thiểu; dùng HTTPS và CA trust.
-- Khi cập nhật synonym set ở production, quản lý version, kiểm thử thay đổi và dùng cơ chế reload được tài liệu phiên bản cluster hỗ trợ.
-- Kết hợp `_rank_eval` với search analytics hoặc A/B test; offline metric không thay thế hành vi người dùng thực tế.
+- Keep mappings stable and manage changes using versioned indices + aliases. Do not change a field's type directly on an index holding data.
+- Evaluate analyzers and synonyms on real query sets; do not over-expand synonyms in a way that increases false positives.
+- Keep business filters like active, stock, tenant, or visibility in filter context.
+- Only aggregate on appropriate keyword/numeric/date fields; set terms bucket size according to UI needs.
+- Use the Bulk API with appropriately sized batches; check item-level errors and retry with limits.
+- Use `search_after` + PIT for deep pagination; avoid raising `index.max_result_window` without justification.
+- Monitor query latency, rejected requests, heap, refreshes, and aggregation bucket counts.
+- Protect endpoints with least-privilege API keys/service accounts; use HTTPS and CA trust.
+- When updating synonym sets in production, manage versions, test changes, and use the reload mechanism supported by your cluster version's documentation.
+- Combine `_rank_eval` with search analytics or A/B tests; offline metrics do not replace real user behavior.
 
-### Gợi ý cải tiến tiếp theo
+### Next Improvement Suggestions
 
-Sau khi hoàn thành lab cơ bản, có thể mở rộng theo từng hướng:
+After completing the core lab, you can extend it along these directions:
 
-1. **Autocomplete:** thêm subfield edge n-gram riêng cho prefix search; giữ analyzer search thông thường cho truy vấn hoàn chỉnh.
-2. **Synonym quản trị tập trung:** dùng synonym sets được quản lý qua API/Kibana thay vì inline list khi danh sách lớn và cần cập nhật độc lập.
-3. **Vietnamese segmentation:** tiền xử lý từ ghép tiếng Việt bằng segmenter phù hợp và đồng bộ cùng pipeline index/query.
-4. **Relevance tuning:** thử `minimum_should_match`, phrase boost, function score hoặc rescore trên top N.
-5. **Alias và reindex:** tạo `products-v2`, nạp lại dữ liệu, kiểm tra mapping/analyzer rồi chuyển alias.
-6. **Ứng dụng Java/Spring:** đóng gói query builder và mapping vào repository/service; giữ filter, facet và sort trong một contract rõ ràng.
+1. **Autocomplete:** add a dedicated edge n-gram subfield for prefix search; keep the regular search analyzer for full queries.
+2. **Centrally managed synonyms:** use synonym sets managed via API/Kibana instead of inline lists when the list grows large and needs independent updates.
+3. **Vietnamese segmentation:** preprocess Vietnamese compound words with an appropriate segmenter and synchronize the index/query pipelines.
+4. **Relevance tuning:** try `minimum_should_match`, phrase boost, function score, or rescore on top N.
+5. **Aliases and reindex:** create `products-v2`, reload data, verify mappings/analyzers, then switch the alias.
+6. **Java/Spring application:** encapsulate query builders and mappings in repositories/services; keep filters, facets, and sorting within a clear contract.
 
-## 15. Dọn dẹp môi trường lab
+## 15. Cleaning Up the Lab Environment
 
-Sau khi hoàn thành và lưu lại kết quả cần thiết, có thể xóa index thử nghiệm:
+After completing the lab and saving any needed results, you can delete the test index:
 
 ~~~http
 DELETE /products-vi-lab
 ~~~
 
-Chỉ chạy lệnh này trên index lab. Nếu đã dùng dữ liệu hoặc endpoint cho môi trường khác, xác minh tên index trước khi xóa.
+Run this command only on the lab index. If you used data or an endpoint for another environment, verify the index name before deleting.
 
-## 16. Checklist hoàn thành
+## 16. Completion Checklist
 
-- [ ] Cluster kết nối được qua HTTPS và credential có quyền phù hợp.
-- [ ] Index `products-vi-lab` được tạo với `dynamic: strict`.
-- [ ] Analyzer index/search và normalizer tạo thành công.
-- [ ] Analyze API kiểm tra được query tiếng Việt có dấu, không dấu và synonym.
-- [ ] Bulk API nạp đủ 8 sản phẩm, không có item error.
-- [ ] Full-text query tìm được tên và mô tả sản phẩm.
-- [ ] SKU exact match dùng keyword field.
-- [ ] Bool filter loại sản phẩm inactive/hết hàng và áp dụng category/price.
-- [ ] Terms và range aggregations trả về facet đúng.
-- [ ] `post_filter` chỉ lọc hits, không thu hẹp aggregation.
-- [ ] PIT + `search_after` phân trang sâu ổn định.
-- [ ] `_rank_eval` chạy được với qrels mẫu và không có failures.
-- [ ] Đã xem xét độ phủ nhãn, query regression và giới hạn analyzer tiếng Việt.
-- [ ] Đã ghi lại query, mapping và kết quả cần thiết trước khi dọn index lab.
+- [ ] Cluster is reachable over HTTPS and credentials have appropriate permissions.
+- [ ] Index `products-vi-lab` is created with `dynamic: strict`.
+- [ ] Index/search analyzers and normalizer are created successfully.
+- [ ] Analyze API verified accented Vietnamese, unaccented, and synonym queries.
+- [ ] Bulk API loaded all 8 products with no item errors.
+- [ ] Full-text queries find product names and descriptions.
+- [ ] Exact SKU match uses the keyword field.
+- [ ] Bool filters exclude inactive/out-of-stock products and apply category/price filters.
+- [ ] Terms and range aggregations return accurate facets.
+- [ ] `post_filter` filters only hits without narrowing aggregations.
+- [ ] PIT + `search_after` performs stable deep pagination.
+- [ ] `_rank_eval` runs with sample qrels and zero failures.
+- [ ] Label coverage, query regressions, and Vietnamese analyzer limitations have been reviewed.
+- [ ] Queries, mappings, and needed results were recorded before cleaning up the lab index.
 
-## Tài liệu tham khảo
+## References
 
 - [Elastic: Text analysis](https://www.elastic.co/docs/manage-data/data-store/text-analysis)
 - [Elastic: Index and search analysis](https://www.elastic.co/docs/manage-data/data-store/text-analysis/index-search-analysis)
@@ -917,4 +915,3 @@ Chỉ chạy lệnh này trên index lab. Nếu đã dùng dữ liệu hoặc en
 - [Elastic: Point in time API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-open-point-in-time)
 - [Elastic: Ranking evaluation](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-rank-eval)
 - [Elastic: Bulk API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-bulk)
-

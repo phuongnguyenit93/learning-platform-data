@@ -1,19 +1,19 @@
-# Tạo thông tin phiên bản và tài liệu mô tả gói phân phối
+# Generating Version Information and Distribution Package Documentation
 
-Khi đóng gói một ứng dụng Java bằng Apache Ant, người nhận cần biết chính xác họ đang sử dụng phiên bản nào, gói được tạo cho mục đích gì, cần môi trường nào và phải cài đặt hoặc chạy ra sao. Những thông tin này nên đi cùng artifact để người dùng và hệ thống triển khai có thể nhận diện gói mà không cần mở mã nguồn của dự án.
+When packaging a Java application with Apache Ant, recipients need to know precisely which version they are using, what purpose the package serves, what environment it requires, and how to install or run it. This information should accompany the artifact so users and deployment systems can identify the package without opening the project's source code.
 
-Trong Ant, có thể tạo thông tin phiên bản ở nhiều vị trí:
+In Ant, version information can be generated in several places:
 
-- Manifest bên trong JAR, dùng các thuộc tính như `Implementation-Version`, `Implementation-Title` và `Main-Class`.
-- File metadata riêng, chẳng hạn `version.properties` hoặc `VERSION.txt`, để công cụ triển khai và người vận hành đọc.
-- Tài liệu phát hành như `README`, `INSTALL`, `RELEASE-NOTES`, `LICENSE` và `NOTICE` được đưa vào gói phân phối.
-- Archive ZIP hoặc TAR chứa JAR, thư viện phụ thuộc, cấu hình mẫu và tài liệu.
+- The manifest inside the JAR, using attributes such as `Implementation-Version`, `Implementation-Title`, and `Main-Class`.
+- Separate metadata files, such as `version.properties` or `VERSION.txt`, for deployment tools and operators to read.
+- Release documentation such as `README`, `INSTALL`, `RELEASE-NOTES`, `LICENSE`, and `NOTICE` included in the distribution bundle.
+- A ZIP or TAR archive containing the JAR, dependent libraries, sample configurations, and documentation.
 
-Một nguyên tắc quan trọng là lấy phiên bản từ một nguồn duy nhất rồi tái sử dụng giá trị đó ở manifest, file metadata và tên gói. Nếu mỗi nơi tự ghi một phiên bản, các thông tin có thể lệch nhau sau vài lần phát hành.
+An important principle is to source the version from a single location and reuse that value across the manifest, metadata files, and package names. If each place records its own version separately, the values can drift out of sync after a few releases.
 
-## 1. Tập trung thông tin phiên bản trong một file
+## 1. Centralizing Version Information in One File
 
-Có thể lưu thông tin phát hành trong `version.properties` ở thư mục gốc dự án:
+Release information can be stored in `version.properties` at the project root:
 
 ```properties
 app.name=inventory-service
@@ -23,7 +23,7 @@ app.description=Inventory management service
 app.main.class=com.example.inventory.Main
 ```
 
-Nạp file này bằng task `<property>`:
+Load this file using the `<property>` task:
 
 ```xml
 <project name="inventory-service" default="dist">
@@ -36,32 +36,32 @@ Nạp file này bằng task `<property>`:
 </project>
 ```
 
-Từ thời điểm nạp file, Ant có thể thay thế `${app.name}`, `${app.version}` và các property khác trong task. Property của Ant là bất biến sau khi đã được thiết lập: nếu cùng một property đã có giá trị trước đó, lệnh `<property>` tiếp theo không ghi đè nó. Điều này cho phép người chạy build truyền giá trị từ command line để chọn phiên bản hoặc vendor cho một lần build, miễn là property chưa bị đặt trước đó.
+Once the file is loaded, Ant can substitute `${app.name}`, `${app.version}`, and other properties across tasks. Ant properties are immutable once set: if a property already has a value, a subsequent `<property>` declaration does not overwrite it. This allows whoever runs the build to pass values from the command line to choose the version or vendor for a single build, provided the property has not already been set.
 
-Ví dụ:
+Example:
 
 ```shell
 ant -Dapp.version=2.4.1 dist
 ```
 
-Khi chạy theo cách này, `app.version` từ command line được ưu tiên vì property đã tồn tại trước lúc Ant đọc `version.properties`. Hãy quyết định rõ dự án có cho phép override phiên bản phát hành từ command line hay không; với build release, có thể muốn version file là nguồn duy nhất để tránh tạo nhầm gói.
+When run this way, `app.version` from the command line takes precedence because the property already exists before Ant reads `version.properties`. Decide explicitly whether the project permits overriding the release version from the command line; for release builds, you may want the version file to remain the single source of truth to prevent building mislabeled packages.
 
-Nên phân biệt:
+Distinguish between:
 
-| Thông tin | Ví dụ | Mục đích |
+| Information | Example | Purpose |
 |---|---|---|
-| Application version | `2.4.0` | Nhận diện phiên bản sản phẩm |
-| Build number | `build-1842` | Nhận diện một lần chạy CI cụ thể |
-| Revision/commit | `a1b2c3d` | Truy ngược mã nguồn đã tạo artifact |
-| Build time | `2026-11-12T10:00:00Z` | Hỗ trợ điều tra và vận hành |
+| Application version | `2.4.0` | Identifies the product version |
+| Build number | `build-1842` | Identifies a specific CI run |
+| Revision/commit | `a1b2c3d` | Traces back to the source code that produced the artifact |
+| Build time | `2026-11-12T10:00:00Z` | Aids investigation and operations |
 
-Application version thường ổn định trong một bản phát hành. Build number, revision và thời điểm build bổ sung khả năng truy xuất nguồn gốc. Không nên dùng timestamp làm thay thế version sản phẩm, vì mỗi lần chạy lại sẽ tạo một giá trị khác dù mã nguồn không đổi.
+The application version is normally stable within a release. Build number, revision, and build timestamp add traceability. Avoid using a timestamp as a substitute for the product version, since every rebuild would yield a different value even when the source code has not changed.
 
-## 2. Tạo JAR manifest bằng task `<manifest>`
+## 2. Creating a JAR Manifest with the `<manifest>` Task
 
-Manifest là file metadata nằm trong JAR tại đường dẫn `META-INF/MANIFEST.MF`. Java runtime và các công cụ đóng gói có thể dùng manifest để biết lớp khởi chạy, classpath và thông tin phiên bản của package.
+The manifest is a metadata file inside the JAR at `META-INF/MANIFEST.MF`. The Java runtime and packaging tools can use the manifest to determine the startup class, classpath, and package version information.
 
-Task `<manifest>` tạo file manifest độc lập. Ví dụ:
+The `<manifest>` task creates a standalone manifest file. Example:
 
 ```xml
 <target name="write-manifest">
@@ -80,12 +80,12 @@ Task `<manifest>` tạo file manifest độc lập. Ví dụ:
 </target>
 ```
 
-Task có hai chế độ chính:
+The task has two primary modes:
 
-- `mode="replace"` tạo manifest mới theo nội dung được khai báo; đây là mặc định.
-- `mode="update"` đọc manifest hiện có rồi cập nhật hoặc bổ sung các thuộc tính được chỉ định.
+- `mode="replace"` creates a new manifest with the declared contents; this is the default.
+- `mode="update"` reads an existing manifest and updates or appends the specified attributes.
 
-`file` là đường dẫn tới manifest cần tạo hoặc cập nhật. Mỗi `<attribute>` đại diện cho một header trong main section. Có thể dùng `<section>` để gắn metadata riêng cho một package hoặc một vùng nội dung:
+`file` is the path to the manifest to create or update. Each `<attribute>` represents a header in the main section. You can use `<section>` to attach dedicated metadata to a package or entry group:
 
 ```xml
 <manifest file="${build.dir}/metadata/MANIFEST.MF" mode="replace">
@@ -101,11 +101,11 @@ Task có hai chế độ chính:
 </manifest>
 ```
 
-Các thuộc tính trong main section áp dụng chung; section có tên cho phép cung cấp metadata cụ thể hơn cho một package hoặc entry. Tên thuộc tính manifest phải theo cú pháp header hợp lệ. Ant xử lý việc xuống dòng tiếp nối theo quy tắc manifest của JAR; không tự cắt chuỗi dài bằng cách chèn newline tùy ý.
+Attributes in the main section apply globally; named sections allow providing more specific metadata for a package or entry. Manifest attribute names must follow valid header syntax. Ant handles line wrapping continuations according to JAR manifest rules; do not split long strings manually by inserting arbitrary newlines.
 
-## 3. Nhúng manifest vào JAR bằng `<jar>`
+## 3. Embedding the Manifest into a JAR with `<jar>`
 
-Nếu chỉ cần tạo manifest để đưa ngay vào JAR, có thể khai báo `<manifest>` lồng bên trong `<jar>`. Cách này giữ thông tin đóng gói ở cùng task:
+If you only need to generate a manifest to place directly into a JAR, you can nest `<manifest>` inside `<jar>`. This keeps packaging metadata with the same task:
 
 ```xml
 <target name="jar" depends="compile">
@@ -123,17 +123,17 @@ Nếu chỉ cần tạo manifest để đưa ngay vào JAR, có thể khai báo 
 </target>
 ```
 
-`Main-Class` cho phép khởi chạy JAR theo dạng:
+`Main-Class` allows launching the JAR via:
 
 ```shell
 java -jar inventory-service-2.4.0.jar
 ```
 
-Nếu manifest bị bỏ qua, Ant vẫn tạo một manifest đơn giản cho JAR. Manifest lồng trong `<jar>` tương tự task `<manifest>`, nhưng không khai báo `file` và `mode` vì manifest được ghi trực tiếp vào archive. Nếu dùng cả manifest file ngoài qua thuộc tính `manifest` của `<jar>` và manifest lồng, Ant sẽ merge chúng theo quy tắc của task.
+If the manifest is omitted, Ant still creates a minimal manifest for the JAR. A manifest nested inside `<jar>` is similar to the `<manifest>` task, except it does not declare `file` or `mode` because the manifest is written directly into the archive. If you use both an external manifest file via `<jar>`'s `manifest` attribute and a nested manifest, Ant merges them according to the task's rules.
 
-### Truyền classpath cho executable JAR
+### Passing Classpath for an Executable JAR
 
-`Main-Class` chỉ chỉ định lớp khởi chạy; nó không tự đóng gói hoặc tìm tất cả thư viện bên ngoài. Nếu ứng dụng cần các JAR phụ thuộc đặt cạnh JAR chính trong thư mục `lib`, manifest có thể khai báo `Class-Path` với đường dẫn tương đối từ vị trí JAR:
+`Main-Class` only specifies the startup class; it does not automatically bundle or locate external libraries. If the application requires dependent JARs placed beside the main JAR in a `lib` directory, the manifest can declare `Class-Path` with paths relative to the JAR's location:
 
 ```xml
 <path id="runtime.dependencies">
@@ -157,15 +157,15 @@ Nếu manifest bị bỏ qua, Ant vẫn tạo một manifest đơn giản cho JA
 </jar>
 ```
 
-Task `<manifestclasspath>` tính chuỗi classpath tương đối dựa trên vị trí JAR và các phần tử trong path. Thư mục và vị trí thực tế của dependency khi triển khai phải khớp với cấu trúc được dùng lúc tính toán. Nếu classpath chứa đường dẫn không tồn tại trong gói phát hành, `java -jar` có thể khởi chạy được lớp chính nhưng thất bại khi nạp class phụ thuộc.
+The `<manifestclasspath>` task computes the relative classpath string based on the JAR location and the elements in the path. The actual directories and locations of dependencies upon deployment must match the layout used during calculation. If the classpath contains paths that do not exist in the distributed bundle, `java -jar` may launch the main class but fail when loading dependent classes.
 
-Không thêm `Class-Path` nếu ứng dụng được chạy bằng script hoặc launcher khác đã tự xây classpath. Hãy chọn một cách quản lý runtime classpath rõ ràng.
+Do not add `Class-Path` if the application is launched by a script or another launcher that already constructs the classpath itself. Choose a single, clear runtime classpath management approach.
 
-## 4. Tạo file version metadata riêng
+## 4. Creating a Separate Version Metadata File
 
-Manifest phù hợp với thông tin gắn với JAR. Một file metadata riêng hữu ích khi script triển khai, hệ thống kiểm kê hoặc người vận hành cần đọc phiên bản mà không phải mở archive.
+The manifest suits metadata tied to the JAR. A separate metadata file is useful when deployment scripts, inventory systems, or operators need to read the version without opening the archive.
 
-Có thể tạo file properties bằng `<echo>`:
+You can generate a properties file using `<echo>`:
 
 ```xml
 <target name="write-version-file">
@@ -180,9 +180,9 @@ app.main.class=${app.main.class}
 </target>
 ```
 
-Ứng dụng Java hoặc script triển khai có thể đọc file này như properties thông thường. Nếu cần lưu thêm commit hoặc build number, hãy khai báo các property đó một cách tường minh rồi ghi chúng vào cùng file.
+A Java application or deployment script can read this file like any standard properties file. If you also need to store a commit or build number, declare those properties explicitly and write them into the same file.
 
-Ví dụ Java đọc metadata:
+Java example reading the metadata:
 
 ```java
 Properties version = new Properties();
@@ -195,9 +195,9 @@ System.out.println("Application: " + version.getProperty("app.name"));
 System.out.println("Version: " + version.getProperty("app.version"));
 ```
 
-Đường dẫn ở ví dụ Java được phân giải từ working directory. Nếu metadata được đặt bên trong JAR, hãy đọc nó qua classpath resource thay vì `Files.newInputStream` với đường dẫn file ngoài.
+The path in the Java example is resolved relative to the working directory. If the metadata is placed inside the JAR, read it as a classpath resource rather than using `Files.newInputStream` with an external file path.
 
-Với file văn bản dành cho người đọc, có thể tạo `VERSION.txt`:
+For a human-readable text file, you can create `VERSION.txt`:
 
 ```xml
 <echo file="${dist.stage.dir}/VERSION.txt" encoding="UTF-8">${app.name}
@@ -206,25 +206,25 @@ Vendor: ${app.vendor}
 </echo>
 ```
 
-Không nên duy trì cả `version.properties`, `VERSION.txt` và manifest bằng các con số viết tay riêng biệt. Hãy sinh chúng từ cùng bộ Ant properties.
+Do not maintain `version.properties`, `VERSION.txt`, and the manifest using separate handwritten numbers. Generate all of them from the same set of Ant properties.
 
-## 5. Viết tài liệu mô tả gói phân phối
+## 5. Writing Documentation Describing the Distribution Package
 
-Một gói phân phối nên tự giải thích được nội dung và cách sử dụng. Tài liệu đi kèm thường gồm:
+A distribution package should explain its contents and usage on its own. Accompanying documentation typically includes:
 
-| File | Nội dung nên có |
+| File | Expected Contents |
 |---|---|
-| `README.md` | Tên sản phẩm, mô tả ngắn, phiên bản, chức năng, yêu cầu môi trường, cách cài đặt và chạy |
-| `INSTALL.md` hoặc `INSTALL.txt` | Các bước cài đặt, cấu hình, quyền truy cập và kiểm tra sau cài đặt |
-| `RELEASE-NOTES.md` | Tính năng mới, lỗi đã sửa, thay đổi có thể ảnh hưởng người dùng và vấn đề đã biết |
-| `LICENSE` | Điều khoản giấy phép áp dụng cho phần mềm được phân phối |
-| `NOTICE` | Thông báo bản quyền hoặc ghi nhận bắt buộc theo các dependency được phân phối, nếu có |
-| `config/*.example` | Cấu hình mẫu không chứa mật khẩu, token hoặc thông tin bí mật |
-| `VERSION.txt` | Phiên bản chính xác của artifact trong gói |
+| `README.md` | Product name, short description, version, capabilities, environment requirements, installation and run instructions |
+| `INSTALL.md` or `INSTALL.txt` | Installation steps, configuration, permissions, and post-install verification |
+| `RELEASE-NOTES.md` | New features, bug fixes, breaking/user-impacting changes, and known issues |
+| `LICENSE` | License terms applying to the distributed software |
+| `NOTICE` | Copyright notices or required attributions for bundled dependencies, if any |
+| `config/*.example` | Sample configurations free of passwords, tokens, or secrets |
+| `VERSION.txt` | Exact version of the artifact in the package |
 
-Nội dung tài liệu cần khớp với gói thực tế. Nếu README hướng dẫn chạy `bin/start.sh` nhưng archive không chứa script đó, gói phân phối chưa hoàn chỉnh. Tương tự, không nên ghi một dependency vào hướng dẫn cài đặt nếu dependency đó đã được đóng gói sẵn mà người dùng không cần tải riêng.
+Documentation content must match the actual package. If the README instructs users to run `bin/start.sh` while the archive omits that script, the distribution package is incomplete. Likewise, do not tell users to install a dependency separately if it is already bundled in the package.
 
-Một README tối thiểu có thể được tổ chức như sau:
+A minimal README can be structured as follows:
 
 ```markdown
 # Inventory Service
@@ -255,13 +255,13 @@ Use the deployment script or the documented Java command.
 See `RELEASE-NOTES.md`.
 ```
 
-Trong dự án thật, README và release notes nên là file do nhóm phát triển quản lý. Ant chỉ cần sao chép chúng vào đúng vị trí trong archive; không nên tự ghi đè nội dung tài liệu đã được biên tập.
+In real projects, the README and release notes should be files maintained by the development team. Ant only needs to copy them into the right location inside the archive; do not overwrite carefully authored documentation automatically.
 
-## 6. Tổ chức staging directory và tạo gói ZIP
+## 6. Organizing the Staging Directory and Creating a ZIP Package
 
-Nên dựng một thư mục staging có cấu trúc giống hệt gói sau khi giải nén. Sau đó, nén toàn bộ staging directory thành một archive. Cách làm này giúp kiểm tra cấu trúc trước khi phát hành và tránh đưa nhầm file build nội bộ vào gói.
+Construct a staging directory whose layout matches the extracted package exactly. Then compress the entire staging directory into an archive. This lets you inspect the layout before release and avoids accidentally shipping internal build files.
 
-Ví dụ cấu trúc mong muốn:
+Example desired layout:
 
 ```text
 inventory-service-2.4.0/
@@ -278,7 +278,7 @@ inventory-service-2.4.0/
     └── logging-api.jar
 ```
 
-Build file có thể tạo cấu trúc này như sau:
+The buildfile can construct this structure as follows:
 
 ```xml
 <target name="stage-distribution" depends="jar">
@@ -317,13 +317,13 @@ Vendor: ${app.vendor}
 </target>
 ```
 
-Trong ví dụ, `basedir` của `<zip>` là thư mục staging, vì vậy các entry trong archive bắt đầu trực tiếp bằng các file và thư mục bên trong staging. Nếu muốn archive chứa một thư mục gốc `inventory-service-2.4.0/`, hãy đặt staging directory bên trong một thư mục cha rồi dùng `<zip>` trên thư mục cha, hoặc dùng `zipfileset` với `prefix` phù hợp.
+In the example, `<zip>` uses the staging directory as `basedir`, so entries inside the archive start directly with the files and subdirectories inside staging. If you want the archive to contain a single top-level directory `inventory-service-2.4.0/`, place the staging directory inside a parent directory and run `<zip>` on that parent directory, or use `zipfileset` with a suitable `prefix`.
 
-`duplicate="fail"` giúp build dừng nếu nhiều fileset đưa cùng một đường dẫn entry vào archive. Đây là lựa chọn hữu ích khi cần phát hiện file bị đóng gói trùng. `<zip>` hỗ trợ fileset, include và exclude pattern; chỉ đưa các file cần cho người sử dụng vào gói phát hành.
+`duplicate="fail"` stops the build if multiple filesets add the same entry path to the archive. This is helpful for catching duplicate packaged files. `<zip>` supports `fileset`, `include`, and `exclude` patterns; put only the files needed by end users into the release bundle.
 
-## 7. Tạo checksum và kiểm tra artifact phát hành
+## 7. Generating Checksums and Verifying the Release Artifact
 
-Sau khi tạo archive, có thể sinh checksum để người nhận kiểm tra file tải xuống có bị thay đổi hay không. Ví dụ dùng task `<checksum>` của Ant:
+After creating the archive, you can generate a checksum so recipients can verify the downloaded file has not been altered. Example using Ant's `<checksum>` task:
 
 ```xml
 <target name="checksum" depends="dist">
@@ -333,35 +333,35 @@ Sau khi tạo archive, có thể sinh checksum để người nhận kiểm tra 
 </target>
 ```
 
-Task tạo file checksum cạnh archive theo phần mở rộng được chỉ định. Người nhận cần dùng cùng thuật toán để tính lại hash trên file tải xuống và so sánh với giá trị phát hành. Checksum phát hiện lỗi truyền tải hoặc thay đổi nội dung; nó không chứng minh nguồn phát hành đáng tin cậy nếu checksum được tải từ cùng một nguồn không xác thực. Với nhu cầu xác thực nguồn gốc, cần một cơ chế ký số hoặc kênh phát hành được bảo vệ.
+The task creates a checksum file next to the archive with the specified extension. Recipients must use the same algorithm to recompute the hash on the downloaded file and compare it with the published value. A checksum detects transfer corruption or content modification; it does not prove authenticity of the publisher if the checksum is downloaded from the same untrusted source. To verify origin authenticity, a digital signature or protected distribution channel is required.
 
-Trước khi công bố gói, có thể kiểm tra các điểm sau bằng quy trình phát hành:
+Before publishing the package, you can verify the following items in the release checklist:
 
-- Tên archive chứa đúng tên sản phẩm và phiên bản.
-- Manifest trong JAR có `Main-Class` và version metadata như dự kiến.
-- File `VERSION.txt` trùng với manifest và tên archive.
-- README, release notes, license, notice và cấu hình mẫu có mặt.
-- Không có file cấu hình chứa mật khẩu, token hoặc khóa bí mật.
-- Các thư viện runtime cần thiết đã được đưa vào đúng thư mục.
-- Có thể giải nén archive và chạy ứng dụng theo hướng dẫn.
-- Checksum được tạo sau khi archive đã hoàn tất.
+- The archive filename contains the exact product name and version.
+- The JAR manifest contains `Main-Class` and version metadata as expected.
+- `VERSION.txt` matches the manifest and archive filename.
+- `README`, release notes, license, notice, and sample configurations are present.
+- No configuration file contains passwords, tokens, or secret keys.
+- Required runtime libraries are placed in the expected directory.
+- The archive can be extracted and the application started following the instructions.
+- The checksum was generated after the archive was finalized.
 
-## 8. Những lỗi thường gặp
+## 8. Common Pitfalls
 
-1. **Manifest và tên JAR dùng hai phiên bản khác nhau.** Lấy cả hai từ cùng `${app.version}` trong một file properties, không viết version riêng trong từng task.
-2. **Nghĩ rằng `Main-Class` tự thêm dependency vào JAR.** Thuộc tính này chỉ chỉ định lớp khởi chạy. Hãy đóng gói thư viện cần thiết hoặc khai báo `Class-Path`/launcher phù hợp.
-3. **Tạo manifest riêng nhưng quên gắn vào JAR.** Task `<manifest>` chỉ tạo file; hãy dùng thuộc tính `manifest` trên `<jar>` hoặc khai báo manifest lồng trong task `<jar>`.
-4. **Đặt `file` hoặc `mode` trong manifest lồng.** Manifest lồng trong `<jar>` không dùng hai thuộc tính đó; chúng thuộc task `<manifest>` độc lập.
-5. **Dùng `mode="update"` khi muốn tạo lại hoàn toàn.** Update giữ các thuộc tính đã có mà không bị thay thế. Dùng `replace` khi muốn manifest phản ánh chính xác tập metadata được khai báo cho lần build này.
-6. **Tự xuống dòng trong giá trị manifest.** Ant tự xử lý continuation theo đặc tả JAR. Chuỗi dài được wrap không có nghĩa file manifest bị hỏng.
-7. **Đóng gói cả thư mục `build` hoặc file bí mật.** Dùng staging directory và fileset có include rõ ràng để kiểm soát nội dung phát hành.
-8. **Tài liệu không khớp cấu trúc archive.** Kiểm tra hướng dẫn chạy và danh sách file với staging directory thực tế trước khi phát hành.
-9. **Checksum được tạo trước khi archive thay đổi.** Tạo checksum sau bước ZIP cuối cùng; nếu archive được đóng gói lại, phải tạo lại checksum.
-10. **Override version ngoài ý muốn.** Ant properties là immutable và giá trị đặt trước có thể thắng giá trị trong file. Kiểm soát đầu vào command line của release build.
+1. **Manifest and JAR filename use two different versions.** Source both from the same `${app.version}` in a single properties file rather than hardcoding versions separately per task.
+2. **Assuming `Main-Class` automatically bundles dependencies into the JAR.** This attribute only names the entry-point class. Package required libraries or configure `Class-Path`/a launcher appropriately.
+3. **Creating a standalone manifest without attaching it to the JAR.** The `<manifest>` task only creates a file; specify the `manifest` attribute on `<jar>` or declare a nested manifest inside `<jar>`.
+4. **Putting `file` or `mode` inside a nested manifest.** A manifest nested inside `<jar>` does not use those attributes; they belong to the standalone `<manifest>` task.
+5. **Using `mode="update"` when a clean rebuild is intended.** Update preserves existing attributes instead of replacing them. Use `replace` when you want the manifest to reflect the exact metadata declared for this build.
+6. **Manually wrapping lines in manifest values.** Ant handles line continuation per the JAR specification. Wrapped long strings do not indicate a broken manifest.
+7. **Packaging the entire `build` directory or secret files.** Use a staging directory and explicit `fileset` includes to control release contents.
+8. **Documentation mismatches the archive layout.** Cross-check run instructions and file listings against the actual staging directory before release.
+9. **Generating the checksum before the archive stops changing.** Compute checksums after the final ZIP step; if the archive is repackaged, regenerate the checksum.
+10. **Unintended version overrides.** Ant properties are immutable, and previously set values win over values loaded from files. Control command-line inputs on release builds.
 
-## 9. Tổ chức target cho quy trình phát hành
+## 9. Organizing Targets for a Release Pipeline
 
-Một chuỗi target dễ hiểu có thể chia theo trách nhiệm:
+An easy-to-follow target chain can be divided by responsibility:
 
 ```text
 load-version
@@ -382,12 +382,12 @@ stage-distribution ----> README / RELEASE-NOTES / LICENSE / config
   checksum ------------> product-version.zip.sha256
 ```
 
-Target `load-version` thường được thực hiện khi Ant đọc build file và nạp `version.properties`. `compile` tạo class files; `jar` đóng gói code cùng manifest; `stage-distribution` tập hợp artifact và tài liệu; `dist` tạo archive; `checksum` tạo hash cuối cùng. Các target có thể được tách nhỏ hơn theo quy mô dự án, nhưng dependency giữa chúng phải bảo đảm metadata và checksum luôn được tạo sau artifact mà chúng mô tả.
+`load-version` is typically performed as Ant reads the buildfile and loads `version.properties`. `compile` produces class files; `jar` packages code with its manifest; `stage-distribution` assembles artifacts and documentation; `dist` creates the archive; and `checksum` generates the final hash. Targets can be split finer depending on project scale, provided dependencies guarantee metadata and checksums are always produced after the artifacts they describe.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Ant Manual — Manifest Task](https://ant.apache.org/manual/Tasks/manifest.html): tạo hoặc cập nhật manifest, attribute và section.
-- [Apache Ant Manual — JAR Task](https://ant.apache.org/manual/Tasks/jar.html): tạo JAR, dùng manifest bên ngoài hoặc khai báo manifest lồng.
-- [Apache Ant Manual — Manifest Class-Path Task](https://ant.apache.org/manual/Tasks/manifestclasspath.html): tính classpath tương đối để đưa vào manifest.
-- [Apache Ant Manual — ZIP Task](https://ant.apache.org/manual/Tasks/zip.html): tạo archive từ basedir và fileset, kiểm soát file trùng.
-- [Apache Ant Manual — Checksum Task](https://ant.apache.org/manual/Tasks/checksum.html): tạo checksum cho artifact phát hành.
+- [Apache Ant Manual — Manifest Task](https://ant.apache.org/manual/Tasks/manifest.html): creating or updating manifests, attributes, and sections.
+- [Apache Ant Manual — JAR Task](https://ant.apache.org/manual/Tasks/jar.html): creating JARs with an external or nested manifest.
+- [Apache Ant Manual — Manifest Class-Path Task](https://ant.apache.org/manual/Tasks/manifestclasspath.html): computing a relative classpath for inclusion in a manifest.
+- [Apache Ant Manual — ZIP Task](https://ant.apache.org/manual/Tasks/zip.html): building archives from `basedir` and `fileset`, controlling duplicates.
+- [Apache Ant Manual — Checksum Task](https://ant.apache.org/manual/Tasks/checksum.html): generating checksums for release artifacts.

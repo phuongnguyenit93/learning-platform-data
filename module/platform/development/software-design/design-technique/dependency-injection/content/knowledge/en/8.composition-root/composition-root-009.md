@@ -1,107 +1,107 @@
-# Phân biệt tạo đối tượng với khởi động các hoạt động có tác dụng phụ
+# Separating Object Creation from Starting Operations with Side Effects
 
-Khi sử dụng **Dependency Injection (DI)**, ta thường nói composition root là nơi tạo các đối tượng rồi nối chúng thành **object graph**. Nhưng một ứng dụng còn có việc khác: **bắt đầu thực hiện hoạt động** như mở cổng HTTP, đăng ký consumer nhận thông điệp, khởi chạy lịch xử lý, đọc dữ liệu từ hệ thống ngoài hoặc gửi thông báo. Nếu các hoạt động ấy diễn ra ngay trong constructor, chỉ một lời gọi `new` cũng có thể khiến hệ thống bắt đầu làm việc khi đồ thị phụ thuộc chưa sẵn sàng.
+When using **Dependency Injection (DI)**, we often say the composition root is where objects are created and wired into an **object graph**. Yet an application has another job: **starting active operations** such as opening HTTP ports, registering message consumers, launching scheduled jobs, reading from external systems, or sending notifications. If those actions happen directly inside constructors, a single `new` call can cause the system to begin working before the dependency graph is ready.
 
-Bài học thuộc chương **Điểm lắp ghép** của module **DEPENDENCY_INJECTION**. Ta phân biệt hai thời điểm: **tạo/lắp ghép đối tượng** và **kích hoạt những tác dụng phụ**. Trọng tâm là thiết kế constructor injection rõ ràng, để composition root kiểm soát việc khởi động và dừng ứng dụng, quản lý scope/vòng đời, rồi kiểm thử bằng **Java thuần** trước khi sử dụng DI container.
+This lesson belongs to the **Composition Root** chapter of the **DEPENDENCY_INJECTION** module. We separate two moments: **creating/wiring objects** and **activating side effects**. The focus is on designing clear constructor injection, letting the composition root control startup and shutdown, managing scopes/lifecycles, and testing in **plain Java** before adopting a DI container.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **construction**, **composition** và **activation/startup** trong vòng đời ứng dụng.
-- Nhận diện constructor, static initializer hoặc factory đang âm thầm mở kết nối, đăng ký listener, tạo thread hay gây tác dụng phụ.
-- Thiết kế một object graph có thể lắp ghép và kiểm tra trước khi **đăng ký lắng nghe sự kiện** hoặc kích hoạt các hoạt động bên ngoài.
-- Dùng một bước `start()` riêng cùng `close()/stop()` để kiểm soát thứ tự khởi động và giải phóng tài nguyên.
-- Giải thích ai chịu trách nhiệm khi startup thất bại giữa chừng, khi cần readiness và khi một thành phần có scope dài/ngắn khác nhau.
-- Viết kiểm thử Java thuần phân biệt rõ **chỉ tạo object** với **đã bắt đầu tạo tác dụng phụ**.
+- Distinguish **construction**, **composition**, and **activation/startup** in an application's lifecycle.
+- Spot constructors, static initializers, or factories that silently open connections, register listeners, spawn threads, or trigger side effects.
+- Design an object graph that can be assembled and checked before **registering event listeners** or activating external operations.
+- Use a dedicated `start()` step alongside `close()/stop()` to control startup order and resource cleanup.
+- Explain who is responsible when startup fails partway through, when readiness checks are needed, and when components have different long/short scopes.
+- Write plain Java tests that clearly separate **merely creating objects** from **starting to produce side effects**.
 
-## 2. Ba giai đoạn không nên đánh đồng
+## 2. Three Phases That Should Not Be Conflated
 
-Trong cách tổ chức điển hình, một ứng dụng có thể đi qua ba giai đoạn sau:
+In a typical organization, an application can pass through these three phases:
 
-| Giai đoạn | Câu hỏi | Ví dụ | Dấu hiệu hoàn thành |
+| Phase | Question | Example | Completion signal |
 | --- | --- | --- | --- |
-| **Construction** — tạo đối tượng | Một đối tượng cần dữ liệu và dependency nào để hợp lệ? | `new OrderService(repository, sender)` | Có một instance hợp lệ, chưa chắc ứng dụng đã hoạt động |
-| **Composition** — lắp ghép | Các instance nào được nối với nhau, chia sẻ và sở hữu bởi ai? | Root tạo repository, sender, service, listener rồi nối chúng | Object graph đủ các thành phần cần thiết |
-| **Activation** — kích hoạt | Khi nào hệ thống bắt đầu nhận công việc hoặc tạo hiệu ứng bên ngoài? | `listener.start()` đăng ký handler, `server.start()` nhận yêu cầu | Hoạt động đã bắt đầu theo hợp đồng của từng thành phần |
+| **Construction** — creating objects | What data and dependencies does an object need to be valid? | `new OrderService(repository, sender)` | A valid instance exists; the app is not necessarily active yet |
+| **Composition** — wiring | Which instances connect to one another, and who shares/owns them? | Root creates repository, sender, service, listener, and connects them | Object graph has all required components |
+| **Activation** — starting work | When does the system begin accepting work or causing external effects? | `listener.start()` registers handler, `server.start()` accepts requests | Activity has started per each component's contract |
 
-**Construction** và **composition** thường diễn ra gần nhau; cả hai có thể được thực hiện trong cùng một hàm `compose()`. Tuy nhiên, tạo được một đối tượng **không đồng nghĩa** nó đã sẵn sàng nhận công việc. Ngược lại, một ứng dụng có thể khởi động hoạt động quá sớm dù chưa lắp ghép hoặc kiểm tra xong các dependency.
+**Construction** and **composition** often occur close together; both can happen inside the same `compose()` function. However, successfully creating an object **does not mean** it is ready to accept work. Conversely, an application might activate operations too early before all dependencies are wired or verified.
 
-Một vòng đời hữu ích để suy nghĩ:
+A helpful lifecycle mental model:
 
 ```mermaid
 flowchart LR
-    A["Đọc & kiểm tra cấu hình"]
-    B["Tạo đối tượng"]
-    C["Lắp ghép graph"]
-    D["Kích hoạt hoạt động"]
-    E["Sẵn sàng nhận việc"]
-    F["Ngừng nhận việc"]
-    G["Đóng tài nguyên"]
+    A["Read & validate config"]
+    B["Construct objects"]
+    C["Assemble graph"]
+    D["Activate operations"]
+    E["Ready for work"]
+    F["Stop accepting work"]
+    G["Close resources"]
     A --> B --> C --> D --> E --> F --> G
 ```
 
-Đây là **mô hình tư duy**, không phải quy tắc rằng mọi ứng dụng luôn có đúng bảy bước. Ví dụ, một chương trình tính toán thuần có thể lắp ghép rồi gọi trực tiếp ca sử dụng mà không cần một lifecycle `start/stop`. Một client kết nối theo nhu cầu có thể thực hiện I/O ở lần gọi đầu tiên. Những khác biệt ấy cần được **mô tả rõ trong hợp đồng vòng đời**, thay vì bị che trong constructor.
+This is a **mental model**, not a rule that every app always has exactly seven steps. For example, a pure calculation program can assemble and invoke a use case directly without a `start/stop` lifecycle. An on-demand client might perform I/O on its first method call. Those differences should be **explicitly documented in the lifecycle contract**, rather than hidden inside constructors.
 
-### 2.1. “Tác dụng phụ” là gì trong bối cảnh khởi động?
+### 2.1. What Is a "Side Effect" in the Context of Startup?
 
-Ở đây, tác dụng phụ là hành vi làm thay đổi trạng thái quan sát được bên ngoài phép tính/tạo giá trị của đối tượng. Ví dụ:
+Here, a side effect is behavior that alters observable state outside constructing the object's value/state. For example:
 
-- Mở socket, bind cổng HTTP, kết nối cơ sở dữ liệu, gửi một yêu cầu mạng.
-- Đăng ký listener vào event bus, subscribe topic, bật consumer bắt đầu đọc message.
-- Khởi chạy thread, timer, lịch công việc hoặc vòng lặp xử lý background.
-- Ghi tệp, thay đổi dữ liệu bền vững, gửi email/thông báo hoặc phát sự kiện.
-- Ghi vào một registry dùng chung, thay đổi trạng thái global hoặc mở tài nguyên cần đóng.
+- Opening sockets, binding HTTP ports, connecting to databases, sending network requests.
+- Registering listeners on an event bus, subscribing to topics, enabling consumers to read messages.
+- Spawning threads, timers, scheduled jobs, or background processing loops.
+- Writing files, modifying durable storage, sending emails/notifications, or emitting events.
+- Writing to a shared registry, mutating global state, or opening closeable resources.
 
-Không phải tác dụng phụ nào cũng xấu. **Ứng dụng phải thực hiện tác dụng phụ để có ích**. Câu hỏi thiết kế là tác dụng phụ ấy diễn ra **khi nào, có thể kiểm soát được không, và ai chịu trách nhiệm dừng/khôi phục**.
+Not every side effect is bad. **Applications must perform side effects to be useful.** The design question is **when those side effects happen, whether they are controllable, and who is responsible for stopping/recovering them**.
 
-Việc cấp phát bộ nhớ, gán trường `final` và kiểm tra tham số trong constructor thường là thao tác bình thường. Mục tiêu “constructor nhẹ” cũng không thể bảo đảm **mọi lệnh `new` hoàn toàn không có tác dụng phụ**: một constructor của thư viện ngoài có thể tự mở kết nối. Vì vậy, cần hiểu ngữ nghĩa của factory/constructor đang dùng và chọn ranh giới phù hợp.
+Allocating memory, assigning `final` fields, and validating arguments inside a constructor are normal operations. Aiming for "lightweight constructors" cannot guarantee **every `new` call is completely free of side effects**: a third-party library constructor might open a connection itself. Therefore, understand the semantics of the factories/constructors you use and choose boundaries appropriately.
 
-## 3. Vấn đề khi constructor tự khởi động hoạt động
+## 3. The Problem When Constructors Start Operations Themselves
 
-Giả sử ứng dụng nhận đơn hàng qua một nguồn sự kiện. Một lớp listener muốn chuyển sự kiện cho `OrderService`:
+Suppose an application receives orders from an event source. A listener class forwards events to `OrderService`:
 
 ```java
-// Mã khái niệm minh họa anti-pattern; OrderEventSource là API giả định.
+// Conceptual code illustrating an anti-pattern; OrderEventSource is a hypothetical API.
 final class OrderEventListener {
     private final OrderEventSource source;
 
     OrderEventListener(OrderEventSource source, OrderService orders) {
         this.source = source;
-        // Tạo object là bắt đầu đăng ký nhận sự kiện!
+        // Just constructing the object starts subscribing to events!
         source.subscribe(orders::process);
     }
 }
 ```
 
-Cách viết này tạo ra một số vấn đề:
+This approach creates several problems:
 
-1. **Chưa lắp graph xong đã nhận việc.** Nguồn sự kiện có thể gửi callback sớm khi các thành phần khác chưa được khởi tạo hoặc chưa sẵn sàng.
-2. **Constructor có thể thất bại vì môi trường.** Lỗi mạng, authentication hoặc đăng ký consumer khiến việc tạo object thất bại, trong khi người gọi khó phân biệt lỗi cấu hình với lỗi kích hoạt.
-3. **Kiểm thử khó tách giai đoạn.** Chỉ cần tạo listener trong unit test đã đăng ký handler và có thể nhận event ngoài ý muốn.
-4. **Không rõ quyền sở hữu subscription.** Nếu không giữ đối tượng đại diện đăng ký, ai sẽ hủy đăng ký khi dừng ứng dụng?
-5. **Khởi động trùng.** Một lần tạo mới đối tượng có thể sinh thêm listener, thread hoặc timer dù hệ thống không muốn.
+1. **Accepting work before the graph is finished.** The event source might fire callbacks early while other components are not yet initialized or ready.
+2. **Constructor can fail due to environment issues.** Network, authentication, or consumer-registration failures break object construction, making it hard for callers to separate configuration errors from activation errors.
+3. **Tests struggle to separate phases.** Simply creating the listener in a unit test registers the handler and may receive unintended events.
+4. **Unclear subscription ownership.** Without holding the subscription handle, who unsubscribes when stopping the application?
+5. **Duplicate activation.** Instantiating the object again can spawn extra listeners, threads, or timers unexpectedly.
 
-Một biến thể khác:
+Another variation:
 
 ```java
-// Mã minh họa: trường hợp KHÔNG nên mặc định áp dụng.
+// Illustrative code: pattern you should NOT adopt by default.
 final class JobScheduler {
     JobScheduler() {
         new Thread(this::runForever).start();
     }
 
     private void runForever() {
-        // Vòng lặp xử lý công việc (lược bỏ).
+        // Job processing loop (omitted).
     }
 }
 ```
 
-Constructor đã tạo một thread chạy độc lập trước khi bên gọi có cơ hội lưu handle, gắn shutdown policy hoặc xác nhận mọi phụ thuộc sẵn sàng. Mẫu này còn thiếu cơ chế dừng thread. **Đặt lệnh `start()` trong constructor không làm biến mất vấn đề**: tác dụng phụ vẫn xảy ra trong giai đoạn tạo.
+The constructor launches a standalone thread before the caller gets a chance to keep a handle, attach a shutdown policy, or confirm all dependencies are ready. This pattern also lacks a way to stop the thread. **Moving `start()` inside a constructor does not remove the problem**: side effects still happen during construction.
 
-## 4. Nguyên tắc: constructor thiết lập trạng thái, lifecycle kích hoạt hoạt động
+## 4. Principle: Constructors Set Up State, Lifecycle Activates Operations
 
-Một cấu trúc dễ kiểm soát hơn là:
+A more controllable structure is:
 
 ```java
 final class OrderEventListener implements AutoCloseable {
@@ -131,20 +131,20 @@ final class OrderEventListener implements AutoCloseable {
 }
 ```
 
-Đây là **mã minh họa cấu trúc**; `OrderEventSource` và `Subscription` sẽ được khai báo đầy đủ trong ví dụ chạy được ở phần 5. Điểm khác biệt chính:
+This is **structural illustration code**; `OrderEventSource` and `Subscription` are defined in full in the runnable example in Section 5. Key differences:
 
-- Constructor chỉ nhận hai dependency bắt buộc và lưu trạng thái hợp lệ.
-- `start()` biểu thị một **ranh giới kích hoạt rõ ràng**: từ đây mới đăng ký callback.
-- `close()` thể hiện **ranh giới hủy hoạt động** và quyền sở hữu subscription.
-- Composition root có thể tạo toàn bộ graph, kiểm tra cấu hình rồi mới chọn thời điểm gọi `start()`.
+- The constructor only accepts two required dependencies and stores valid state.
+- `start()` marks an **explicit activation boundary**: only here is the callback registered.
+- `close()` expresses the **deactivation boundary** and subscription ownership.
+- The composition root can build the entire graph, verify configuration, and then choose when to invoke `start()`.
 
-**Lưu ý về thiết kế API:** `start()` có thể được định nghĩa là gọi một lần, gọi lặp không đổi gì (idempotent), hoặc cho phép khởi động lại sau khi dừng. Không có một quy tắc Java mặc định. Ví dụ này chọn **báo lỗi nếu gọi start hai lần khi còn subscription**; khi `close()` thành công thì trạng thái trở lại chưa đăng ký. Nếu cần trạng thái `NEW/RUNNING/STOPPED/FAILED` chặt chẽ hơn, hãy thiết kế state machine và quy tắc chuyển trạng thái rõ ràng.
+**Note on API design:** `start()` can be specified as call-once, idempotent on repeat calls, or restartable after stopping. There is no single default Java rule. This example chooses to **fail if `start()` is called twice while a subscription is active**; once `close()` succeeds, the state returns to unsubscribed. If stricter `NEW/RUNNING/STOPPED/FAILED` states are needed, design an explicit state machine and transition rules.
 
-## 5. Ví dụ Java thuần: lắp xong mới đăng ký nhận sự kiện
+## 5. Plain Java Example: Wire First, Subscribe Later
 
-Ví dụ sau có một `OrderService` xử lý đơn hàng, kho lưu trong bộ nhớ và sender ghi nhận yêu cầu tạo biên nhận. `InMemoryOrderEventSource` giả lập event bus ngay trong tiến trình để **nhìn thấy thời điểm đăng ký và hủy listener**. Đăng ký/hủy thay đổi danh sách callback và in log ra console; chương trình **không mở network, không chạy thread nền và không gửi email thật**.
+The following example has an `OrderService` processing orders, an in-memory repository, and a sender recording receipt requests. `InMemoryOrderEventSource` simulates an in-process event bus so we can **observe exactly when the listener registers and unregisters**. Registering/unregistering updates the callback list and logs to console; the program **opens no network connections, runs no background threads, and sends no real emails**.
 
-Lưu toàn bộ thành **`Main.java`**:
+Save everything into **`Main.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -155,7 +155,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 public class Main {
-    // Các hợp đồng cần dùng.
+    // Required contracts.
     interface OrderRepository {
         void save(String orderId);
         int count();
@@ -165,7 +165,7 @@ public class Main {
         void requestReceipt(String orderId);
     }
 
-    // Hợp đồng quản lý một lượt đăng ký, có thể hủy khi đóng.
+    // Contract managing a single subscription, cancellable on close.
     interface Subscription extends AutoCloseable {
         @Override
         void close();
@@ -175,7 +175,7 @@ public class Main {
         Subscription subscribe(Consumer<String> handler);
     }
 
-    // Nghiệp vụ: không biết event bus hay quyết định lúc nào đăng ký.
+    // Business logic: unaware of event bus or when registration happens.
     static final class OrderService {
         private final OrderRepository repository;
         private final ReceiptSender sender;
@@ -195,7 +195,7 @@ public class Main {
         }
     }
 
-    // Adapter minh họa chỉ giữ dữ liệu trong bộ nhớ.
+    // Demo adapter holding data in memory only.
     static final class InMemoryOrderRepository implements OrderRepository {
         private final Set<String> ids = new LinkedHashSet<>();
 
@@ -246,7 +246,7 @@ public class Main {
         }
 
         void emit(String orderId) {
-            // Copy để lượt duyệt không bị ảnh hưởng nếu callback thay đổi list.
+            // Copy so iteration is unaffected if callbacks mutate the list.
             for (Consumer<String> handler : List.copyOf(handlers)) {
                 handler.accept(orderId);
             }
@@ -257,7 +257,7 @@ public class Main {
         }
     }
 
-    // Adapter kích hoạt: chỉ đăng ký callback khi start() được gọi.
+    // Activation adapter: registers callback only when start() is called.
     static final class OrderEventListener implements AutoCloseable {
         private final OrderEventSource events;
         private final OrderService orders;
@@ -284,7 +284,7 @@ public class Main {
         }
     }
 
-    // Gói những thành phần root cần điều khiển vòng đời.
+    // Groups components whose lifecycle the root controls.
     static final class Application implements AutoCloseable {
         final InMemoryOrderEventSource events;
         final InMemoryOrderRepository repository;
@@ -312,7 +312,7 @@ public class Main {
         }
     }
 
-    // COMPOSITION ROOT: tạo graph, chưa đăng ký listener.
+    // COMPOSITION ROOT: builds graph without registering listener yet.
     static Application compose() {
         InMemoryOrderRepository repository = new InMemoryOrderRepository();
         RecordingReceiptSender receipts = new RecordingReceiptSender();
@@ -325,14 +325,14 @@ public class Main {
     public static void main(String[] args) {
         Application app = compose();
 
-        // Chỉ tạo và lắp ghép thì chưa có callback nào được đăng ký.
+        // Merely creating and wiring registers no callbacks yet.
         if (app.events.subscriberCount() != 0) {
             throw new AssertionError("composition activated the listener");
         }
         System.out.println("After compose: listeners=0");
 
         try (app) {
-            app.start(); // Ranh giới kích hoạt rõ ràng.
+            app.start(); // Explicit activation boundary.
             if (app.events.subscriberCount() != 1) {
                 throw new AssertionError("listener not registered");
             }
@@ -344,7 +344,7 @@ public class Main {
                 throw new AssertionError("unexpected order processing");
             }
             System.out.println("After event: orders=1, receipts=1");
-        } // Tự động gọi Application.close(), hủy đăng ký listener.
+        } // Automatically invokes Application.close(), unregistering listener.
 
         if (app.events.subscriberCount() != 0) {
             throw new AssertionError("listener was not unregistered");
@@ -359,14 +359,14 @@ public class Main {
 }
 ```
 
-Chạy với **JDK 11 trở lên**:
+Run with **JDK 11 or later**:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 After compose: listeners=0
@@ -379,153 +379,153 @@ After close: listeners=0
 Plain Java verification: PASS
 ```
 
-### 5.1. Đọc trình tự thực thi
+### 5.1. Reading the Execution Sequence
 
-1. `compose()` tạo repository, sender, business service, event source và listener; nó **không gọi `subscribe`**.
-2. Trước `start()`, `subscriberCount() == 0`; một event giả lập lúc này sẽ không được xử lý.
-3. `app.start()` gọi `listener.start()`, nơi adapter đăng ký callback và nhận một `Subscription` để quản lý.
-4. `emit("O-001")` kích hoạt callback; `OrderService` thực thi nghiệp vụ, lưu ID và yêu cầu tạo biên nhận.
-5. Ra khỏi `try (app)`, `close()` hủy đăng ký. Event tiếp theo `O-002` không được xử lý.
+1. `compose()` constructs the repository, sender, business service, event source, and listener; it **does not call `subscribe`**.
+2. Before `start()`, `subscriberCount() == 0`; emitting a simulated event at this point does not process anything.
+3. `app.start()` calls `listener.start()`, where the adapter registers the callback and receives a `Subscription` to manage.
+4. `emit("O-001")` triggers the callback; `OrderService` executes business logic, saves the ID, and requests a receipt.
+5. Exiting `try (app)`, `close()` unregisters the listener. The subsequent event `O-002` is not processed.
 
-Ở ví dụ này, đăng ký là một **tác dụng phụ quan sát được trong bộ nhớ**, mô phỏng những hoạt động như subscribe message broker hoặc mở endpoint. Trong hệ thống thật, adapter có thể nhận sự kiện ngay khi đăng ký, xử lý song song, mất kết nối hoặc callback thất bại. Danh sách `ArrayList` và `LinkedHashSet` ở đây **không hỗ trợ truy cập đồng thời an toàn**; không mang mô hình demo sang production mà bỏ qua quy tắc thread-safety.
+In this example, registration is an **observable in-memory side effect**, modeling actions like subscribing to a message broker or opening an endpoint. In real systems, adapters may receive events immediately upon registration, process concurrently, lose connections, or fail callbacks. `ArrayList` and `LinkedHashSet` here **do not support safe concurrent access**; do not copy this demo model into production without proper thread-safety rules.
 
-### 5.2. Ai biết ai?
+### 5.2. Who Knows Whom?
 
 ```mermaid
 flowchart TD
     Root["Composition root: compose()"]
-    OrderService["OrderService — nghiệp vụ"]
+    OrderService["OrderService — business logic"]
     Listener["OrderEventListener — lifecycle adapter"]
     Bus["InMemoryOrderEventSource"]
     Repo["InMemoryOrderRepository"]
     Sender["RecordingReceiptSender"]
-    Root -->|"tạo và nối"| OrderService
-    Root -->|"tạo"| Listener
-    Root -->|"tạo"| Bus
-    Root -->|"tạo"| Repo
-    Root -->|"tạo"| Sender
-    Listener -->|"gọi process khi nhận event"| OrderService
+    Root -->|"creates and wires"| OrderService
+    Root -->|"creates"| Listener
+    Root -->|"creates"| Bus
+    Root -->|"creates"| Repo
+    Root -->|"creates"| Sender
+    Listener -->|"calls process when event arrives"| OrderService
     Listener -->|"start: subscribe"| Bus
-    OrderService -->|"qua OrderRepository"| Repo
-    OrderService -->|"qua ReceiptSender"| Sender
+    OrderService -->|"via OrderRepository"| Repo
+    OrderService -->|"via ReceiptSender"| Sender
 ```
 
-Sơ đồ thể hiện object graph ở **runtime**; ở mã nguồn, `OrderService` chỉ phụ thuộc vào các hợp đồng `OrderRepository` và `ReceiptSender`. `OrderEventListener` biết `OrderService` và hợp đồng `OrderEventSource`, còn root biết triển khai cụ thể để nối chúng. Việc **đăng ký sự kiện** nằm ở ranh giới lifecycle của adapter, không lẫn vào constructor của service nghiệp vụ.
+The diagram shows the **runtime** object graph; in source code, `OrderService` depends only on the `OrderRepository` and `ReceiptSender` contracts. `OrderEventListener` knows `OrderService` and the `OrderEventSource` contract, while the root knows concrete implementations to wire them. **Event registration** lives at the adapter's lifecycle boundary, never mixed into business service constructors.
 
-## 6. Phân công trách nhiệm theo ranh giới
+## 6. Assigning Responsibilities by Boundary
 
-| Thành phần | Nên biết / làm | Không nên âm thầm làm |
+| Component | Should know / do | Should not silently do |
 | --- | --- | --- |
-| **Business service** | Áp dụng chính sách, làm việc với dependency qua hợp đồng | Đọc cấu hình hệ thống để chọn adapter, khởi chạy consumer/thread |
-| **Constructor** | Kiểm tra dependency bắt buộc, gán trường, thiết lập bất biến | Mở cổng mạng, đăng ký listener, phát sự kiện ngoài ý muốn |
-| **Composition root** | Đọc cấu hình, chọn adapter, tạo graph, xác định người sở hữu tài nguyên | Chứa logic nghiệp vụ của từng đơn hàng |
-| **Lifecycle adapter** | `start`, `stop/close` hoạt động nó quản lý; báo lỗi kích hoạt rõ ràng | Tự kích hoạt trong lúc được tạo nếu hợp đồng không nêu rõ |
-| **Application host** | Quyết định lúc bắt đầu nhận việc, readiness, shutdown | Giả định “tạo object xong” nghĩa là mọi hệ thống bên ngoài đều sẵn sàng |
+| **Business service** | Apply policies, work with dependencies via contracts | Read system config to pick adapters, start consumers/threads |
+| **Constructor** | Validate required dependencies, assign fields, establish invariants | Open network ports, register listeners, emit unintended events |
+| **Composition root** | Read config, choose adapters, build graph, define resource owners | Contain per-order business rules |
+| **Lifecycle adapter** | `start`, `stop/close` activities it manages; report activation errors clearly | Activate itself during construction unless contract explicitly states so |
+| **Application host** | Decide when work intake begins, readiness, shutdown | Assume "objects constructed" means all external systems are ready |
 
-Trong một ứng dụng nhỏ, root và host có thể cùng nằm trong `main`. Ở ứng dụng web hoặc worker, host có thể do framework cung cấp. **Đó là phân chia trách nhiệm logic**, không bắt buộc mỗi hàng bảng tương ứng với một class.
+In a small app, the root and host may both live inside `main`. In a web app or worker, the host may be provided by a framework. **This is a logical separation of responsibilities**, not a rule forcing every table row to be a distinct class.
 
-## 7. Thứ tự khởi động và sẵn sàng phục vụ
+## 7. Startup Sequence and Serving Readiness
 
-Trình tự tổng quát khi ứng dụng phải nhận yêu cầu hoặc sự kiện:
+General sequence when an application must accept requests or events:
 
-1. **Đọc và kiểm tra cấu hình trước khi tạo graph**: bắt buộc URL, cổng, credential reference, timeout hợp lệ. Không đưa credential vào log.
-2. **Tạo object graph**: cấu hình các adapter, constructor injection, kiểm tra graph thiếu thành phần hoặc dependency không hợp lệ.
-3. **Khởi tạo tài nguyên có quản lý**: mở kết nối cần thiết, kiểm tra các điều kiện bắt buộc của ứng dụng, sắp xếp cơ chế rollback.
-4. **Kích hoạt nguồn nhận việc có kiểm soát**: đăng ký message consumer, mở cổng nhận yêu cầu hoặc bật scheduler khi các dependency cần thiết sẵn sàng.
-5. **Đánh dấu readiness** theo tiêu chí có thể nhận và xử lý công việc thật, sau đó duy trì kiểm soát sức khỏe trong thời gian chạy.
-6. **Khi shutdown**, ngừng nhận việc mới, hoàn thành/hủy phần đang chạy theo chính sách, rồi giải phóng tài nguyên và đóng graph.
+1. **Read and validate configuration before creating the graph**: require valid URLs, ports, credential references, and timeouts. Never log credentials.
+2. **Build the object graph**: configure adapters, perform constructor injection, check for missing components or invalid dependencies.
+3. **Initialize managed resources**: open required connections, check mandatory application prerequisites, arrange rollback mechanisms.
+4. **Activate work-intake sources in a controlled way**: register message consumers, open request ports, or start schedulers once required dependencies are ready.
+5. **Mark readiness** according to criteria for handling real work, then maintain runtime health checks.
+6. **On shutdown**, stop accepting new work, finish/cancel in-flight work per policy, then release resources and close the graph.
 
-Tùy hệ thống, bước 3 và 4 có thể khác thứ tự hoặc diễn ra từng phần. Chẳng hạn, một HTTP server có thể cần **bind cổng sớm** nhưng chưa chấp nhận traffic cho đến khi readiness đạt; một message consumer có thể phải kết nối trước khi có thể pause/resume. Điều cần giữ là **không đưa hệ thống vào trạng thái nhận việc khi dependency thiết yếu chưa sẵn sàng**, hoặc phải có cơ chế từ chối/đợi rõ ràng trong giai đoạn ấy.
+Depending on the system, steps 3 and 4 may swap order or happen partially. For instance, an HTTP server might need to **bind a port early** yet withhold traffic until readiness is met; a message consumer might need to connect before it can pause/resume. What to uphold is **never putting the system into a work-accepting state while essential dependencies are unready**, or having an explicit reject/wait mechanism during that window.
 
-### 7.1. “Đã tạo”, “đã start” và “ready” là ba trạng thái khác nhau
+### 7.1. "Created," "Started," and "Ready" Are Three Different States
 
-- **Created**: instance đã tồn tại, cấu hình bắt buộc cấp constructor đã hợp lệ.
-- **Started**: lời gọi kích hoạt đã thực hiện theo hợp đồng của component. Không phải mọi dependency từ xa đều chắc chắn đang khỏe.
-- **Ready**: ứng dụng đạt tiêu chí tự đặt ra để nhận công việc thực tế; có thể bao gồm kiểm tra backend thiết yếu, warmup hoặc kết nối quan trọng.
+- **Created**: instance exists, constructor-level required configuration is valid.
+- **Started**: activation call has executed per the component's contract. Remote dependencies are not guaranteed healthy yet.
+- **Ready**: application meets self-defined criteria for accepting real work; may include checking critical backends, warmup, or essential connections.
 
-Ví dụ, `server.start()` có thể mở cổng thành công nhưng cơ sở dữ liệu đang không truy cập được. Không thể suy ra **ready** chỉ từ trạng thái đã start. Ngược lại, một ứng dụng xử lý offline có thể không cần public readiness endpoint.
+For example, `server.start()` may bind a port successfully while the database is unreachable. You cannot infer **ready** solely from started status. Conversely, an offline batch app may not need a public readiness endpoint.
 
-### 7.2. Lazy initialization không xóa tác dụng phụ
+### 7.2. Lazy Initialization Does Not Eliminate Side Effects
 
-Không phải mọi kết nối đều cần mở ngay khi khởi động. Một adapter có thể **kết nối khi thực hiện request đầu tiên**. Khi đó tác dụng phụ được hoãn từ constructor/start sang lời gọi nghiệp vụ hoặc adapter, nhưng vẫn phải xác định:
+Not every connection must open at startup. An adapter might **connect on the first request**. In that case, the side effect is deferred from construction/start to a business or adapter call, yet you still must determine:
 
-- Ai chịu trách nhiệm mở và đóng kết nối?
-- Lỗi khởi tạo được thông báo cho caller thế nào?
-- Nhiều thread gọi lần đầu đồng thời có tạo trùng kết nối không?
-- Health/readiness có xem một kết nối chưa mở là trạng thái sẵn sàng không?
+- Who is responsible for opening and closing the connection?
+- How are initialization failures reported to callers?
+- Do concurrent first calls create duplicate connections?
+- Does health/readiness treat an unopened connection as ready?
 
-Chỉ nên dùng lazy initialization khi phù hợp với độ trễ, mức sẵn sàng và chính sách lỗi mong muốn.
+Use lazy initialization only when it fits desired latency, availability, and error policies.
 
-## 8. Startup thất bại giữa chừng: ai thu dọn?
+## 8. Partial Startup Failure: Who Cleans Up?
 
-Khi hệ thống có nhiều thành phần phải start, lỗi thường xảy ra **sau khi một vài thành phần đã kích hoạt**. Ví dụ:
+When a system has multiple components to start, failures often happen **after several components have already activated**. For example:
 
 ```text
-1. Repository client khởi tạo thành công
-2. Message consumer bắt đầu subscribe
-3. HTTP server bind cổng thất bại
-4. Ứng dụng không đạt trạng thái ready
+1. Repository client initializes successfully
+2. Message consumer begins subscribing
+3. HTTP server port binding fails
+4. Application fails to reach ready state
 ```
 
-Nếu chỉ ném exception ở bước 3 mà không hủy subscription và đóng client, một phần ứng dụng có thể tiếp tục nhận công việc hoặc giữ tài nguyên. Root/host cần định nghĩa **trách nhiệm thu dọn**.
+Merely throwing an exception at step 3 without cancelling the subscription and closing the client leaves part of the application accepting work or holding resources. The root/host must define **cleanup responsibility**.
 
-| Trường hợp | Hành động cần tính đến |
+| Case | Action to account for |
 | --- | --- |
-| Dependency thiếu khi lắp graph | Dừng trước activation; báo lỗi cấu hình dễ chẩn đoán |
-| Một component start thất bại hoàn toàn | Giải phóng những tài nguyên đã tạo và các component start trước đó |
-| Component start được một phần rồi ném lỗi | Chính component phải có cơ chế hoàn tác hoặc trả về handle đủ sớm để root dọn dẹp |
-| Một component đang nhận việc khi thành phần khác fail | Ngừng nhận thêm việc, xác định chiến lược xử lý việc đang chạy |
-| Đóng một component thất bại | Tiếp tục cố gắng đóng các tài nguyên còn lại; tổng hợp/ghi nhận lỗi đóng theo chính sách |
-| Startup timeout | Hủy/từ bỏ thao tác treo theo API có hỗ trợ; tránh để tài nguyên sống ngoài quyền kiểm soát |
+| Missing dependency during graph wiring | Stop before activation; report diagnosable configuration error |
+| One component fails completely during start | Release already-created resources and previously started components |
+| Component starts partially then throws | Component itself must roll back or return handles early enough for root cleanup |
+| One component is already receiving work when another fails | Stop accepting new work, apply strategy for in-flight work |
+| Closing a component fails | Continue attempting to close remaining resources; aggregate/log close errors per policy |
+| Startup timeout | Cancel/abort hanging operations if APIs support it; avoid orphaned live resources |
 
-**Quy tắc hữu ích:** bộ phận **tạo hoặc kích hoạt** tài nguyên cần biết cách giải phóng hoặc chuyển quyền sở hữu rõ ràng cho component khác. Thông thường, dừng các component theo **thứ tự ngược** với thứ tự kích hoạt; tuy nhiên, thứ tự cụ thể phụ thuộc vào quan hệ sử dụng thực tế.
+**Useful rule:** the party that **creates or activates** a resource must know how to release it or explicitly transfer ownership to another component. Usually, stop components in **reverse order** of activation; exact order depends on actual usage relationships.
 
-### 8.1. `try-with-resources` giúp đóng graph trong phạm vi rõ
+### 8.1. `try-with-resources` Helps Close the Graph Within Clear Scope
 
-Ví dụ chính dùng:
+The main example uses:
 
 ```java
 Application app = compose();
 try (app) {
     app.start();
-    // Chạy ứng dụng cho đến khi kết thúc công việc đã định.
+    // Run application until intended work completes.
 }
 ```
 
-Với `Application implements AutoCloseable`, Java gọi `close()` khi ra khỏi khối kể cả nếu có exception trong khối. Điều này giúp tập trung ownership tại nơi điều phối vòng đời.
+With `Application implements AutoCloseable`, Java calls `close()` when exiting the block even if an exception occurs inside. This centralizes ownership at the lifecycle coordinator.
 
-Trong chương trình chạy lâu như web server, host cần **giữ khối chạy tồn tại** cho đến khi có tín hiệu dừng, và phối hợp shutdown hook hoặc cơ chế lifecycle của framework. Ví dụ chính là chương trình console xử lý một event rồi đóng ngay để người học quan sát rõ hai giai đoạn.
+In long-running programs like web servers, the host must **keep the execution block alive** until a stop signal arrives, coordinating with shutdown hooks or framework lifecycle mechanisms. The main example is a console program processing one event and closing immediately so learners can clearly observe both phases.
 
-**Giới hạn:** `try-with-resources` chỉ gọi `close()` của đối tượng nằm trong phạm vi quản lý; nó không tự biết tất cả listener, thread và client sâu trong graph. `Application.close()` hoặc đối tượng quản lý lifecycle phải thực hiện đúng phần cleanup đó. Nếu một component có thể khởi động một phần rồi thất bại trước khi trao `Subscription`/resource handle, chính component ấy cần quản lý trạng thái khởi động dở dang để dọn dẹp.
+**Limitation:** `try-with-resources` calls `close()` only on the managed object; it does not automatically know about every listener, thread, and client deep inside the graph. `Application.close()` or the lifecycle manager must implement that cleanup properly. If a component can partially start and fail before handing back a `Subscription`/resource handle, that component itself must track partial startup state for cleanup.
 
-### 8.2. Tránh khởi động trùng và shutdown không nhất quán
+### 8.2. Avoid Duplicate Starts and Inconsistent Shutdowns
 
-Hợp đồng lifecycle cần quy định:
+Lifecycle contracts should define:
 
-- Gọi `start()` lần hai khi đang chạy: bỏ qua hay ném lỗi?
-- Sau `close()` có thể gọi `start()` lại không?
-- Gọi `close()` hai lần có an toàn không?
-- Nếu `start()` ném lỗi giữa chừng, đối tượng chuyển sang trạng thái nào?
-- Có callback nào còn đang xử lý khi `close()` trả về không?
+- Calling `start()` a second time while running: ignore or throw?
+- After `close()`, can `start()` be called again?
+- Is calling `close()` twice safe?
+- If `start()` throws mid-way, which state does the object enter?
+- Can callbacks still be executing when `close()` returns?
 
-Ví dụ Java đã chọn `start()` lần hai khi đang đăng ký sẽ ném `IllegalStateException`; `close()` không làm gì nếu chưa start và được thiết kế có thể gọi lại. Nó không cần trạng thái `FAILED` vì chỉ có một subscription giả lập trong bộ nhớ, nhưng đây là điều cần bổ sung khi làm việc với server hoặc broker thực.
+The Java example chose for a second `start()` while subscribed to throw `IllegalStateException`; `close()` is a no-op if not started and is designed to be safe to call repeatedly. It did not need a `FAILED` state because it manages only one simulated in-memory subscription, though that is something to add when working with real servers or brokers.
 
-## 9. Kiểm thử riêng construction và activation
+## 9. Testing Construction and Activation Separately
 
-Một ưu điểm của việc tách giai đoạn là kiểm thử trở nên chính xác hơn. Với ví dụ ở mục 5:
+One advantage of separating phases is more precise testing. For the Section 5 example:
 
-| Điều muốn chứng minh | Hành động | Quan sát |
+| What to prove | Action | Observation |
 | --- | --- | --- |
-| Lắp graph không tự kích hoạt | `Application app = compose()` | `subscriberCount() == 0` |
-| Chỉ start mới đăng ký | `app.start()` | `subscriberCount() == 1` |
-| Nghiệp vụ chạy khi có event | `app.events.emit("O-001")` | Repository và recording sender có dữ liệu |
-| Stop hủy listener | `app.close()` | `subscriberCount() == 0` |
-| Không tiếp tục nhận event sau stop | `emit("O-002")` | Số đơn đã xử lý không đổi |
+| Graph wiring does not self-activate | `Application app = compose()` | `subscriberCount() == 0` |
+| Only start registers | `app.start()` | `subscriberCount() == 1` |
+| Business logic runs on event | `app.events.emit("O-001")` | Repository and recording sender hold data |
+| Stop unregisters listener | `app.close()` | `subscriberCount() == 0` |
+| Events ignored after stop | `emit("O-002")` | Processed order count unchanged |
 
-Trong unit test cho `OrderService`, hoàn toàn không cần tạo `OrderEventListener` hoặc gọi `app.start()`:
+In unit tests for `OrderService`, there is no need to construct `OrderEventListener` or call `app.start()` at all:
 
 ```java
-// Mã sử dụng các lớp lồng của Main ở mục 5.
+// Uses nested classes from Main in Section 5.
 Main.InMemoryOrderRepository repo = new Main.InMemoryOrderRepository();
 Main.RecordingReceiptSender sender = new Main.RecordingReceiptSender();
 Main.OrderService orders = new Main.OrderService(repo, sender);
@@ -538,92 +538,92 @@ if (repo.count() != 1
 }
 ```
 
-Đoạn kiểm thử này cố ý chỉ xác minh **nghiệp vụ sử dụng dependency**, không xác minh việc đăng ký broker thật. Cần kiểm thử adapter riêng cho các sự kiện như subscribe/unsubscribe, lỗi mạng, callback đồng thời, retry và phục hồi kết nối. Với ứng dụng production, nên có kiểm thử tích hợp chứng minh bootstrap chọn đúng adapter và startup/shutdown thực hoạt động.
+This test intentionally verifies only **business logic using dependencies**, not real broker registration. Adapters need separate tests covering subscribe/unsubscribe, network failures, concurrent callbacks, retries, and connection recovery. For production apps, include integration tests proving bootstrap selects the right adapters and real startup/shutdown works.
 
-## 10. Khi nào constructor có thể tạo tài nguyên?
+## 10. When May Constructors Create Resources?
 
-Nguyên tắc “tránh tác dụng phụ trong constructor” là **hướng dẫn thiết kế**, không phải cấm tuyệt đối. Có thư viện quy định constructor/factory **mở tệp, socket hoặc kết nối** để tạo một đối tượng hợp lệ. Ví dụ `new FileInputStream(path)` mở một tệp; nếu dùng, lời gọi ấy phải ở **ranh giới sở hữu tài nguyên có thể kiểm soát**, và bên gọi cần đóng stream.
+The principle "avoid side effects in constructors" is a **design guideline**, not an absolute ban. Some libraries specify that constructors/factories **open files, sockets, or connections** to construct a valid object. For instance, `new FileInputStream(path)` opens a file; when used, that call must sit at a **controllable resource-ownership boundary**, and the caller must close the stream.
 
-Khi tích hợp thư viện ngoài, hãy kiểm tra:
+When integrating third-party libraries, check:
 
-1. Constructor/factory có I/O hoặc tạo thread không?
-2. Đối tượng có bắt đầu **nhận công việc** ngay khi được tạo không?
-3. Có API `start`, `connect`, `listen` hay `subscribe` riêng không?
-4. Tài nguyên trả về có `close`, `shutdown`, `unsubscribe` hoặc cách giải phóng nào?
-5. Nếu construction hoặc start thất bại, tài nguyên cấp phát dở dang được thu hồi thế nào?
+1. Does the constructor/factory perform I/O or spawn threads?
+2. Does the object start **accepting work** immediately upon creation?
+3. Are there separate `start`, `connect`, `listen`, or `subscribe` APIs?
+4. Does the returned resource expose `close`, `shutdown`, `unsubscribe`, or another release mechanism?
+5. If construction or start fails, how are partially allocated resources reclaimed?
 
-Nếu thư viện bắt buộc cấp phát tài nguyên trong constructor, composition root vẫn có thể **trực tiếp sở hữu thao tác ấy**, bảo đảm cleanup khi lỗi và chỉ kích hoạt tầng nhận traffic khi tất cả điều kiện sẵn sàng đã đạt. Trong vài trường hợp nên bọc thư viện bằng adapter có lifecycle rõ để giữ code nghiệp vụ không phụ thuộc vào chi tiết khởi tạo.
+If a library forces resource allocation inside a constructor, the composition root can still **own that operation directly**, ensure cleanup on error, and enable traffic intake only once all readiness conditions are satisfied. In some cases, wrap the library in an adapter with an explicit lifecycle so business code stays decoupled from initialization details.
 
-## 11. Khi chuyển sang DI container
+## 11. Moving to a DI Container
 
-DI container có thể tự thực hiện construction/composition, chọn implementation và quản lý scope, nhưng điều đó **không tự tách tác dụng phụ khỏi thời điểm tạo bean/component**. Một constructor, factory method, callback sau khởi tạo hoặc lifecycle hook vẫn có thể mở kết nối, đăng ký consumer hay khởi chạy thread.
+A DI container can automate construction/composition, implementation selection, and scope management, yet that **does not automatically separate side effects from bean/component creation time**. A constructor, factory method, post-initialization callback, or lifecycle hook can still open connections, register consumers, or spawn threads.
 
-Khi học framework, cần xác định cụ thể:
+When learning a framework, determine specifically:
 
-- Container tạo đối tượng **eager** hay **lazy**, và việc khởi tạo có thể xảy ra trước khi ứng dụng sẵn sàng không?
-- Có hook riêng cho **start/stop** hay chỉ có hook “đã khởi tạo”? Hook đó chạy trước hay sau khi mọi dependency và cấu hình thiết yếu đã sẵn sàng?
-- Ai quản lý shutdown và thứ tự đóng resource? Có hỗ trợ timeout, graceful shutdown và hủy công việc đang chạy không?
-- Một component sống lâu có giữ tham chiếu đến dependency scope ngắn hơn không?
-- Việc ứng dụng bắt đầu nhận traffic có liên hệ thế nào đến **readiness** của các adapter thiết yếu?
+- Does the container instantiate objects **eagerly** or **lazily**, and can instantiation occur before the application is ready?
+- Are there separate hooks for **start/stop**, or only a "constructed" hook? Does that hook run before or after all essential dependencies and config are ready?
+- Who manages shutdown and resource closing order? Are timeouts, graceful shutdown, and cancellation of in-flight work supported?
+- Can a long-lived component hold a reference to a shorter-scoped dependency?
+- How does accepting incoming traffic relate to the **readiness** of essential adapters?
 
-Một số framework có cơ chế callback sau khởi tạo hoặc component lifecycle. Nhưng **“được inject thành công” không có nghĩa “nên bắt đầu nhận công việc ngay”**. Ranh giới activation cần phù hợp với khả năng và thứ tự khởi động thực tế của framework.
+Some frameworks offer post-construct callbacks or component lifecycles. Yet **"successfully injected" does not mean "should start accepting work immediately."** Activation boundaries must align with the framework's actual startup capabilities and ordering.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-| Dấu hiệu | Rủi ro | Hướng xử lý |
+| Sign | Risk | How to handle |
 | --- | --- | --- |
-| Constructor gọi `listen()`, `subscribe()` hoặc `new Thread(...).start()` | Đối tượng bắt đầu hoạt động trước khi graph sẵn sàng | Đưa activation vào bước lifecycle có kiểm soát |
-| Factory chỉ được dùng để “tạo” nhưng lại gửi email/log audit nghiệp vụ | Việc khởi tạo gây hiệu ứng khó đoán | Phân biệt tạo adapter và gọi use case có chủ đích |
-| `@Inject` có mặt nên coi bean đã “ready” | Dependency đã gán nhưng kết nối hoặc môi trường có thể chưa sẵn sàng | Định nghĩa tiêu chí readiness riêng |
-| Startup fail nhưng những listener trước vẫn hoạt động | Rò tài nguyên, xử lý công việc khi ứng dụng lỗi | Theo dõi handle và cleanup lúc fail |
-| Gọi `start()` hai lần tạo hai consumer | Xử lý trùng event và khó shutdown | Quy định trạng thái lifecycle, chặn hoặc xử lý gọi lặp |
-| `close()` chỉ đóng một client mà quên listener/timer | Rò callback/thread/tài nguyên | Rà soát ownership và thứ tự shutdown |
-| Bật nhận traffic trước khi repository thiết yếu ready | Lỗi request đầu tiên, vận hành không nhất quán | Có gating/readiness và chính sách retry/từ chối rõ |
-| Dùng global container tra cứu dependency trong callback | Phụ thuộc ẩn, test và vòng đời khó kiểm soát | Dùng constructor injection, truyền dependency khi lắp graph |
-| Root chứa logic tính tiền, gửi email cho từng đơn | Trách nhiệm nghiệp vụ bị chuyển nhầm vào bootstrap | Root lắp service; service thực thi quy tắc khi được gọi |
+| Constructor calls `listen()`, `subscribe()`, or `new Thread(...).start()` | Object starts operating before graph is ready | Move activation into a controlled lifecycle step |
+| Factory meant only to "create" sends business emails or audit logs | Initialization triggers unpredictable effects | Separate adapter creation from intentional use-case invocation |
+| `@Inject` is present so bean is assumed "ready" | Dependencies assigned, yet connections or environment may be unready | Define separate readiness criteria |
+| Startup fails yet earlier listeners stay active | Resource leaks, processing work while app is failing | Track handles and clean up on failure |
+| Calling `start()` twice spawns two consumers | Duplicate event processing and hard shutdown | Define lifecycle states, block or handle repeat calls |
+| `close()` closes one client while forgetting listeners/timers | Leaked callbacks/threads/resources | Audit ownership and shutdown order |
+| Enabling traffic before essential repository is ready | Initial request failures, inconsistent operation | Add gating/readiness and clear retry/rejection policies |
+| Using global container lookup inside callbacks | Hidden dependencies, hard-to-control tests and lifecycles | Use constructor injection, supply dependencies during graph assembly |
+| Root contains pricing or per-order email logic | Business responsibilities misplaced into bootstrap | Root wires services; services execute rules when invoked |
 
-## 13. Quy trình thực hành khi thêm một thành phần có tác dụng phụ
+## 13. Practical Process When Adding a Component with Side Effects
 
-1. **Xác định sự kiện kích hoạt thật.** Thành phần chỉ cần tồn tại, cần kết nối, hay phải bắt đầu nhận công việc? Viết rõ thời điểm mong muốn.
-2. **Viết constructor với dependency bắt buộc.** Kiểm tra `null` và các bất biến có thể kiểm tra bằng dữ liệu sẵn có, tránh I/O không cần thiết.
-3. **Thiết kế API lifecycle nếu cần.** Chọn `start/stop/close`, mô tả trạng thái, khả năng gọi lặp và cách biểu thị lỗi.
-4. **Tạo graph tại composition root.** Tập trung lựa chọn implementation, cấu hình, sharing và owner của resource.
-5. **Khởi động theo thứ tự phụ thuộc.** Bảo đảm những dịch vụ thiết yếu sẵn sàng trước khi cho nguồn nhận việc hoạt động.
-6. **Giữ handle cần thu dọn.** Lưu subscription, server hoặc closeable tại component/root chịu trách nhiệm; chuẩn bị cho lỗi startup dở dang.
-7. **Viết test cho hai ranh giới.** Construction không tự subscribe/start; activation tạo hiệu ứng mong muốn; shutdown thu hồi hiệu ứng.
-8. **Đánh giá điều kiện vận hành.** Thêm readiness, timeout, retry, idempotency, xử lý callback đang chạy và graceful shutdown khi nghiệp vụ thực sự yêu cầu.
+1. **Identify the real activation event.** Does the component merely need to exist, need a connection, or start accepting work? State the intended timing clearly.
+2. **Write the constructor with required dependencies.** Check `null` and invariants verifiable from available data; avoid unnecessary I/O.
+3. **Design a lifecycle API if needed.** Choose `start/stop/close`, describe states, idempotency/repeatability, and error reporting.
+4. **Build the graph at the composition root.** Centralize implementation choice, configuration, sharing, and resource ownership.
+5. **Start in dependency order.** Ensure essential services are ready before activating work-intake sources.
+6. **Keep cleanup handles.** Store subscriptions, servers, or closeables at the responsible component/root; prepare for partial startup failures.
+7. **Write tests for both boundaries.** Construction does not self-subscribe/start; activation produces expected effects; shutdown revokes effects.
+8. **Evaluate operational conditions.** Add readiness, timeouts, retries, idempotency, in-flight callback handling, and graceful shutdown when business requirements demand them.
 
-Nếu ứng dụng chỉ là một hàm tính toán ngắn, nhiều bước ở trên có thể không cần thiết. Ngược lại, với hệ thống server, consumer hoặc scheduler chạy liên tục, tách construction và activation giúp **chẩn đoán lỗi khởi động và kiểm soát tài nguyên** rõ ràng.
+If an application is just a short computation function, many steps above are unnecessary. Conversely, for continuous servers, consumers, or schedulers, separating construction from activation makes **diagnosing startup errors and controlling resources** clear.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-**Tình huống A.** `NotificationConsumer` gọi `broker.subscribe(...)` trong constructor. Khi integration test tạo instance để kiểm tra cấu hình, consumer bắt đầu đọc message thật. Cần đổi ranh giới nào?
+**Scenario A.** `NotificationConsumer` calls `broker.subscribe(...)` in its constructor. When an integration test creates an instance just to check configuration, the consumer starts reading real messages. Which boundary should change?
 
-**Gợi ý:** Constructor nên chỉ nhận client/hợp đồng và lưu cấu hình hợp lệ. Đăng ký chuyển sang `start()` hoặc host lifecycle. Root gọi `start` sau khi graph đủ và có kế hoạch hủy subscription.
+**Hint:** The constructor should only accept clients/contracts and store valid config. Subscription moves to `start()` or host lifecycle. The root calls `start` after the graph is complete and plans how to cancel the subscription.
 
-**Tình huống B.** Root tạo `OrderService`, `OrderEventListener` và `HttpServer` thành công, sau đó gọi `listener.start()` rồi `server.start()`. Server thất bại khi bind cổng; listener vẫn nhận đơn hàng. Trách nhiệm thuộc về ai?
+**Scenario B.** The root creates `OrderService`, `OrderEventListener`, and `HttpServer` successfully, then calls `listener.start()` followed by `server.start()`. The server fails to bind its port; the listener keeps receiving orders. Who is responsible?
 
-**Gợi ý:** Host/root điều phối startup cần dọn những thành phần đã kích hoạt khi bước sau thất bại. Listener phải cung cấp cơ chế `close` đáng tin cậy; việc bind cổng thất bại không được bỏ lại một graph đang nhận việc ngoài ý muốn.
+**Hint:** The host/root coordinating startup must clean up already-activated components when a later step fails. The listener must provide a reliable `close` mechanism; a port-binding failure must never leave a graph unintentionally accepting work.
 
-**Tình huống C.** Một bean có `@Component` và nhận đủ dependency; container khởi tạo bean thành công. Có thể kết luận service đã sẵn sàng xử lý request không?
+**Scenario C.** A bean has `@Component` and receives all dependencies; the container constructs the bean successfully. Can we conclude the service is ready to handle requests?
 
-**Gợi ý:** Chưa. Chỉ biết bean được tạo/inject theo cấu hình. Readiness còn phụ thuộc vào việc hoạt động thiết yếu đã start đúng và các tài nguyên cần thiết đủ điều kiện phục vụ.
+**Hint:** Not yet. We only know the bean was constructed/injected per config. Readiness also depends on whether essential operations have started properly and required resources are fit to serve.
 
-**Tình huống D.** Một adapter dùng `new FileInputStream(path)` trong factory; stream được đóng bằng `try-with-resources`. Đây có phải vi phạm tuyệt đối việc “tạo không có side effect” không?
+**Scenario D.** An adapter uses `new FileInputStream(path)` inside a factory; the stream is closed via `try-with-resources`. Is this an absolute violation of "side-effect-free construction"?
 
-**Gợi ý:** Không phải vi phạm tuyệt đối. Mở tệp là tác dụng phụ gắn với thao tác tạo resource. Điều cần đánh giá là nó xảy ra ở ranh giới có chủ đích, có owner và cleanup rõ ràng, không khiến service nghiệp vụ tự quyết định việc mở tài nguyên.
+**Hint:** Not an absolute violation. Opening a file is a side effect inherent to creating that resource. What matters is that it happens at an intentional boundary with clear ownership and cleanup, without forcing business services to decide when to open resources.
 
-**Tình huống E.** Sau khi tạo listener, một test kiểm tra `subscriberCount() == 0` nhưng lại không gọi `start()`. Test này chứng minh điều gì và chưa chứng minh điều gì?
+**Scenario E.** After creating a listener, a test asserts `subscriberCount() == 0` without ever calling `start()`. What does this test prove and what does it not prove?
 
-**Gợi ý:** Nó chứng minh construction/composition chưa tự đăng ký trong adapter đang thử. Nó chưa chứng minh `start` đăng ký đúng, callback xử lý đúng, `close` hủy thành công hoặc adapter mạng thật hoạt động.
+**Hint:** It proves construction/composition does not self-register in the adapter under test. It does not prove `start` registers properly, callbacks process properly, `close` unregisters cleanly, or real network adapters work.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- **Tạo đối tượng** là xây dựng instance hợp lệ; **lắp ghép** là nối dependency; **kích hoạt** là bắt đầu nhận việc hoặc tạo hiệu ứng bên ngoài.
-- **Constructor injection** giúp thể hiện các dependency cần thiết, nhưng không tự bảo đảm constructor không gây I/O. Phải chủ động thiết kế ranh giới lifecycle.
-- **Composition root** là nơi hợp lý để lắp graph và điều phối khi nào từng component được start/stop; quy tắc nghiệp vụ vẫn thuộc service nghiệp vụ.
-- **Started chưa chắc đã ready**. Đặc biệt với server/consumer, tiêu chí sẵn sàng và cách xử lý startup thất bại cần được xác định riêng.
-- **Tài nguyên nào được tạo/kích hoạt phải có chủ sở hữu và cách giải phóng rõ.** Shutdown và khởi động dở dang là một phần của thiết kế, không phải chi tiết phụ.
-- **Java thuần đủ để học ranh giới này**. DI container có thể tự động hóa lắp ghép và lifecycle, nhưng không tự quyết định hộ chính sách vận hành đúng.
+- **Object creation** builds valid instances; **composition** connects dependencies; **activation** begins accepting work or causing external effects.
+- **Constructor injection** surfaces required dependencies, yet does not guarantee constructors avoid I/O. You must intentionally design lifecycle boundaries.
+- **The composition root** is the right place to build the graph and coordinate when each component starts/stops; business rules remain in business services.
+- **Started does not guarantee ready.** Especially for servers/consumers, readiness criteria and partial-startup failure handling must be specified separately.
+- **Any resource created or activated must have a clear owner and release path.** Shutdown and partial-startup failure are part of the design, not minor details.
+- **Plain Java is enough to learn this boundary.** A DI container can automate wiring and lifecycles, yet cannot choose the right operational policies for you.
 
-Khi thêm một thành phần vào composition root, hãy tự hỏi: **“Ta đang chỉ tạo và nối đối tượng, hay đã bật một hoạt động có tác dụng phụ? Nếu bước kế tiếp thất bại, ai sẽ dừng nó?”** Phân biệt rõ hai việc ấy giúp hệ thống dễ kiểm thử, khởi động an toàn hơn và quản lý vòng đời có chủ đích.
+Whenever you add a component to the composition root, ask yourself: **"Am I only creating and wiring objects, or have I started an operation with side effects? If the next step fails, who stops it?"** Clearly separating those two concerns makes systems easier to test, safer to start, and intentional in lifecycle management.

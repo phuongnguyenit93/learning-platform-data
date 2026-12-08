@@ -1,110 +1,110 @@
-# Không chờ Future từ chính EventLoop phải hoàn tất nó
+# Never Wait on a Future from the Very EventLoop That Must Complete It
 
-## 1. Một dòng chờ có thể làm đứng cả kết nối
+## 1. One Waiting Line Can Stall Every Connection
 
-Netty cho phép gửi dữ liệu, kết nối, đóng channel hoặc thực hiện công việc bất đồng bộ và nhận một `Future` biểu diễn kết quả. Vì thấy future có phương thức `sync()` hoặc `await()`, người mới học đôi khi viết:
+Netty lets you send data, connect, close a channel, or perform asynchronous work and receive a `Future` representing the outcome. Seeing that a future has `sync()` or `await()` methods, beginners sometimes write:
 
 ```java
 @Override
 public void channelActive(ChannelHandlerContext ctx) {
     ChannelFuture result = ctx.writeAndFlush("HELLO\n");
-    result.syncUninterruptibly(); // SAI: đang chạy trên EventLoop.
+    result.syncUninterruptibly(); // WRONG: running on the EventLoop.
     ctx.fireChannelActive();
 }
 ```
 
-Vấn đề không phải ở lời gọi `writeAndFlush` mà ở thao tác **chờ đồng bộ trong callback của event loop**. Việc hoàn tất lời ghi có thể cần chính event loop tiếp tục xử lý outbound I/O, sự kiện socket và thông báo future. Nếu event loop đang bị chặn để chờ kết quả đó, công việc làm cho kết quả hoàn tất có thể không bao giờ được chạy.
+The issue is not calling `writeAndFlush`, but performing a **synchronous wait inside an event loop callback**. Completing the write may require that very event loop to continue processing outbound I/O, socket events, and future notifications. If the event loop is blocked waiting for that outcome, the work needed to make the outcome complete may never run.
 
-Một số API Future/Promise của Netty có kiểm tra và có thể ném `BlockingOperationException` để cảnh báo deadlock. Nhưng không phải mọi cách chờ đều có cơ chế bảo vệ, đặc biệt khi dùng `CompletableFuture.join()`, `CountDownLatch.await()` hay `Thread.sleep()`. Khi đó chương trình có thể thực sự treo hoặc làm những kết nối khác trên cùng event loop chậm bất thường.
+Several Netty Future/Promise APIs perform a check and can throw `BlockingOperationException` to warn of deadlock. However, not every wait has such a guard—especially when using `CompletableFuture.join()`, `CountDownLatch.await()`, or `Thread.sleep()`. In those cases, the program can genuinely hang or make other connections on the same event loop mysteriously slow.
 
-**Quy tắc trọng tâm: Không chờ bằng thao tác blocking trên EventLoop nếu Future có thể cần EventLoop đó để hoàn tất.** Trong thực hành, nên tránh mọi thao tác chờ blocking trên I/O event loop, kể cả khi future được hoàn tất từ thread khác, vì chờ vẫn làm chậm các channel và timer được event loop phục vụ.
+**Core rule: Never perform a blocking wait on an EventLoop if the Future may require that EventLoop to complete.** In practice, avoid all blocking waits on I/O event loops, even when the future is completed from another thread, because waiting still delays the other channels and timers served by that event loop.
 
-Trong học phần `RUNTIME_NETWORK_ENGINE_NETTY`, nguyên tắc này kết nối trực tiếp với `Channel`, `ChannelPipeline`, `Bootstrap`, codec, `ByteBuf`, reference counting, backpressure, TCP/UDP, TLS và kiểm thử `EmbeddedChannel`. Mục tiêu không chỉ tránh deadlock, mà còn biết **chuyển việc chờ thành callback/continuation**, xử lý thành công–thất bại–timeout, và quản lý vòng đời tài nguyên khi channel đóng.
+Within the `RUNTIME_NETWORK_ENGINE_NETTY` module, this principle connects directly to `Channel`, `ChannelPipeline`, `Bootstrap`, codecs, `ByteBuf`, reference counting, backpressure, TCP/UDP, TLS, and `EmbeddedChannel` testing. The goal is not only avoiding deadlock, but knowing how to **turn waiting into callbacks/continuations**, handle success–failure–timeout, and manage resource lifecycles when a channel closes.
 
-## 2. EventLoop làm việc theo mô hình sự kiện
+## 2. EventLoop Works on an Event-Driven Model
 
-Một `EventLoop` thường điều phối nhiều channel. Trên một event loop thông thường, các callback I/O và task đã xếp hàng được thực thi lần lượt. Một callback phải hoàn thành để event loop có thể phục vụ các việc tiếp theo.
+One `EventLoop` typically coordinates many channels. On a standard event loop, I/O callbacks and queued tasks execute sequentially. One callback must finish before the event loop can serve the next item of work.
 
 ```mermaid
 flowchart TB
     L["EventLoop thread"]
-    A["channelRead của Channel A"]
-    B["Task hoàn tất Future của A"]
-    C["channelRead của Channel B"]
-    D["Timer timeout của Channel C"]
-    W["A gọi future.sync()/await()<br/>chờ B hoàn tất"]
-    X["B chưa được chạy vì EventLoop đang ở A"]
+    A["channelRead for Channel A"]
+    B["Task completing A's Future"]
+    C["channelRead for Channel B"]
+    D["Timeout timer for Channel C"]
+    W["A calls future.sync()/await()<br/>waiting for B to complete"]
+    X["B cannot run because EventLoop is stuck in A"]
     L --> A
     A --> W
     W --> X
-    X -. "EventLoop không quay lại hàng đợi" .-> B
-    L -. "Cũng bị chậm hoặc treo" .-> C
-    L -. "Cũng bị chậm hoặc treo" .-> D
+    X -. "EventLoop never returns to queue" .-> B
+    L -. "Also delayed or stalled" .-> C
+    L -. "Also delayed or stalled" .-> D
 ```
 
-Nếu tác vụ B phải chạy trên cùng event loop để hoàn tất future, việc A chờ B tạo ra một **phụ thuộc vòng**:
+If task B must run on the same event loop to complete the future, A waiting on B creates a **circular dependency**:
 
 ```text
-Callback A đang chiếm EventLoop
-   -> A chờ Future F
-      -> F chỉ hoàn tất khi EventLoop chạy task B
-         -> EventLoop phải đợi A trả quyền điều khiển mới chạy B
+Callback A is holding EventLoop
+   -> A waits for Future F
+      -> F only completes when EventLoop runs task B
+         -> EventLoop must wait for A to return control before running B
             -> DEADLOCK
 ```
 
-Ngay cả khi B sẽ chạy trên executor khác, chờ từ A vẫn chặn event loop xử lý I/O của A và các channel khác. Do đó, thay vì hỏi “liệu lần chờ này có deadlock không?”, nên hỏi **“có cách nào nhận kết quả khi nó sẵn sàng mà không chiếm EventLoop không?”**.
+Even if B will run on another executor, waiting from A still blocks the event loop from handling I/O for A and other channels. Therefore, instead of asking "will this wait deadlock?", ask **"is there a way to receive the result when ready without holding the EventLoop?"**.
 
-### 2.1. Một Channel thường gắn với một EventLoop
+### 2.1. A Channel Usually Binds to One EventLoop
 
-Trong Netty, một channel thường được đăng ký với một event loop và các thao tác của channel được điều phối qua nó. Một event loop có thể phục vụ nhiều channel; nó không phải một thread riêng cho mỗi client.
+In Netty, a channel is usually registered to one event loop, and channel operations are dispatched through it. One event loop can serve multiple channels; it is not a dedicated thread per client.
 
-Các callback như `channelActive`, `channelRead`, `channelReadComplete` và `channelInactive` thường chạy trên executor của context tương ứng. Nếu pipeline sử dụng `EventExecutorGroup` riêng cho một handler, `ctx.executor()` có thể khác `ctx.channel().eventLoop()`. Điều đó làm việc phân tích **ai hoàn tất future** càng quan trọng.
+Callbacks such as `channelActive`, `channelRead`, `channelReadComplete`, and `channelInactive` normally run on the corresponding context's executor. If the pipeline assigns a dedicated `EventExecutorGroup` to a handler, `ctx.executor()` can differ from `ctx.channel().eventLoop()`. That makes analyzing **who completes the future** all the more important.
 
-### 2.2. Chờ và đăng ký callback là hai hành động khác nhau
+### 2.2. Waiting and Registering a Callback Are Two Different Actions
 
-| Hành động | EventLoop có được trả quyền điều khiển ngay? | Tình huống điển hình |
+| Action | Does the EventLoop Regain Control Immediately? | Typical Scenario |
 | --- | --- | --- |
-| `future.sync()` | **Không** nếu future chưa hoàn tất | Chờ ở thread điều phối bên ngoài event loop |
-| `future.await()` | **Không** nếu future chưa hoàn tất | Chờ kết quả có kiểm soát ở thread không phục vụ I/O |
-| `future.get()` | **Không** nếu future chưa hoàn tất | Cần tránh trong callback Netty |
-| `future.addListener(...)` | **Có**, lời đăng ký không chờ | Xử lý I/O bất đồng bộ trong handler |
-| `future.isDone()` / `isSuccess()` | **Có**, chỉ đọc trạng thái hiện tại | Quan sát tức thời, không tự đợi hoàn tất |
-| `ctx.executor().execute(task)` | Thông thường **có**, gửi task vào executor | Chuyển cập nhật state về executor sở hữu |
-| `CompletableFuture.thenApply(...)` / `whenComplete(...)` | Bản thân việc đăng ký không chờ | Kết hợp công việc async; phải biết thread chạy callback |
+| `future.sync()` | **No** if future is not yet complete | Waiting on a coordinator thread outside the event loop |
+| `future.await()` | **No** if future is not yet complete | Controlled waiting on a thread not serving I/O |
+| `future.get()` | **No** if future is not yet complete | Avoid inside Netty callbacks |
+| `future.addListener(...)` | **Yes**, registration does not block | Handling async I/O inside handlers |
+| `future.isDone()` / `isSuccess()` | **Yes**, reads current state only | Instantaneous observation, does not wait for completion |
+| `ctx.executor().execute(task)` | Usually **yes**, enqueues task onto executor | Marshaling state updates onto the owning executor |
+| `CompletableFuture.thenApply(...)` / `whenComplete(...)` | Registration itself does not wait | Composing async work; must know which thread runs the callback |
 
-Một lời gọi `isDone()` trả false không có nghĩa nên gọi `await()` ngay sau đó. Trong mô hình sự kiện, **đăng ký listener rồi trả quyền điều khiển** mới là hướng đi đúng.
+A call to `isDone()` returning false does not mean you should immediately call `await()` next. In an event-driven model, **registering a listener and returning control** is the right direction.
 
-## 3. Netty Future, Promise và ChannelFuture là gì?
+## 3. What Are Netty Future, Promise, and ChannelFuture?
 
-Có ba loại cần hiểu đúng:
+There are three types to understand properly:
 
-- `io.netty.util.concurrent.Future<V>`: đại diện kết quả công việc bất đồng bộ, cho phép quan sát trạng thái, lỗi, giá trị và đăng ký listener.
-- `io.netty.util.concurrent.Promise<V>`: một Future **có khả năng được bên sản xuất kết quả hoàn tất** bằng `setSuccess/trySuccess` hoặc `setFailure/tryFailure`.
-- `io.netty.channel.ChannelFuture`: Future liên quan một thao tác trên channel như `bind`, `connect`, `write` hoặc `close`. Nó cung cấp tham chiếu tới channel và báo hoàn tất tác vụ ở phía Netty.
+- `io.netty.util.concurrent.Future<V>`: represents the result of async work, allowing observation of state, error, value, and listener registration.
+- `io.netty.util.concurrent.Promise<V>`: a Future **that can be completed by the result producer** via `setSuccess/trySuccess` or `setFailure/tryFailure`.
+- `io.netty.channel.ChannelFuture`: Future tied to a channel operation such as `bind`, `connect`, `write`, or `close`. It provides a reference to the channel and reports task completion on Netty's side.
 
-`ChannelPromise` là biến thể promise dành cho thao tác channel. Trong nhiều API outbound, Netty tự cung cấp future/promise để người gọi không phải tự tạo.
+`ChannelPromise` is the promise variant for channel operations. In many outbound APIs, Netty supplies the future/promise automatically so the caller does not have to create one manually.
 
-| API | Mục đích | Có chờ blocking không? |
+| API | Purpose | Blocks Waiting? |
 | --- | --- | --- |
-| `future.addListener(listener)` | Đăng ký logic khi future hoàn tất | Không |
-| `future.isDone()` | Kiểm tra đã terminal hay chưa | Không |
-| `future.isSuccess()` | Kiểm tra đã thành công hay chưa | Không |
-| `future.cause()` | Đọc nguyên nhân thất bại nếu có | Không |
-| `future.getNow()` | Lấy kết quả hiện có mà không đợi | Không; chưa có kết quả có thể nhận null |
-| `future.sync()` | Chờ hoàn tất, sau đó phản ánh lỗi theo contract | **Có** |
-| `future.await()` | Chờ hoàn tất, không tự thay việc kiểm tra thành công | **Có** |
-| `future.await(timeout)` | Chờ tối đa một khoảng thời gian | **Có**, dù có giới hạn |
-| `promise.trySuccess(value)` | Thử đánh dấu thành công | Không chờ; trả false nếu đã terminal |
-| `promise.tryFailure(cause)` | Thử đánh dấu thất bại | Không chờ; trả false nếu đã terminal |
+| `future.addListener(listener)` | Registers logic to run when future completes | No |
+| `future.isDone()` | Checks whether terminal state is reached | No |
+| `future.isSuccess()` | Checks whether it succeeded | No |
+| `future.cause()` | Reads failure cause if any | No |
+| `future.getNow()` | Fetches current result without waiting | No; returns null if not ready yet |
+| `future.sync()` | Waits for completion, then reflects failure per contract | **Yes** |
+| `future.await()` | Waits for completion, does not replace checking success | **Yes** |
+| `future.await(timeout)` | Waits up to a bounded duration | **Yes**, albeit bounded |
+| `promise.trySuccess(value)` | Attempts to mark success | Non-blocking; returns false if already terminal |
+| `promise.tryFailure(cause)` | Attempts to mark failure | Non-blocking; returns false if already terminal |
 
-`Future<V>` của Netty không hoàn toàn giống `java.util.concurrent.Future<V>` truyền thống: Netty bổ sung listener và API quan sát không chặn. Dù vậy, nó có những phương thức chờ nên phải sử dụng đúng thread.
+Netty's `Future<V>` is not identical to traditional `java.util.concurrent.Future<V>`: Netty adds listeners and non-blocking observation APIs. Even so, it includes waiting methods that must only be called from the right thread.
 
-### 3.1. Future chỉ quan sát; Promise quyết định hoàn tất
+### 3.1. Future Only Observes; Promise Decides Completion
 
 ```java
 import io.netty.util.concurrent.Promise;
 
-// Có thể tạo Promise trên executor đang quản lý Channel/handler.
+// A Promise can be created on the executor managing the Channel/handler.
 Promise<String> result = ctx.executor().newPromise();
 
 result.addListener(future -> {
@@ -116,54 +116,54 @@ result.addListener(future -> {
     }
 });
 
-// Khi producer thực sự có kết quả:
+// When the producer actually has the result:
 result.trySuccess("READY");
 ```
 
-Đoạn ví dụ chỉ mô tả hai phía của một Promise. Trong ứng dụng thật, việc gọi `trySuccess` sẽ đến từ một sự kiện I/O, timeout hoặc callback công việc khác, không phải luôn ngay sau khi đăng ký listener.
+This snippet merely illustrates both sides of a Promise. In a real application, calling `trySuccess` comes from another I/O event, timeout, or worker callback, not necessarily right after registering the listener.
 
-`Promise` **không phải cách “tự động chạy việc”**. Việc tạo `newPromise()` không lên lịch tác vụ sinh kết quả; nếu không ai hoàn tất promise, future sẽ mãi pending.
+`Promise` is **not a way to "automatically run work."** Calling `newPromise()` does not schedule any task to produce a result; if nobody completes the promise, the future remains pending forever.
 
-### 3.2. Kết quả của ChannelFuture không phải ACK nghiệp vụ
+### 3.2. ChannelFuture Result Is Not a Business ACK
 
-Khi code gọi:
+When code calls:
 
 ```java
 ChannelFuture writeFuture =
     ctx.writeAndFlush("PAYMENT REQUEST\n");
 ```
 
-Nếu future thành công, Netty báo thao tác ghi **ở phía local** đã hoàn tất theo hợp đồng của nó. Điều đó **không chứng minh** phía bên kia đã nhận, giải mã, thực thi giao dịch hoặc ghi vào database.
+If the future succeeds, Netty reports that the **local** write operation completed per its contract. That **does not prove** the remote side received, decoded, executed the transaction, or wrote to a database.
 
-Để biết request đã được server xử lý, giao thức cần response/ACK riêng, thường gắn `requestId` và deadline. **Không biến write future thành tín hiệu thành công của nghiệp vụ.**
+To know the server processed the request, the protocol needs a dedicated response/ACK, typically tied to a `requestId` and deadline. **Never turn a write future into a business success signal.**
 
-## 4. Phản ví dụ: tự xếp task rồi chờ chính task ấy
+## 4. Counterexample: Enqueuing a Task and Waiting on That Very Task
 
-Đây là trường hợp deadlock rõ ràng nhất:
+This is the clearest deadlock case:
 
 ```java
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
     Promise<String> promise = ctx.executor().newPromise();
 
-    // Task chỉ chạy khi executor có cơ hội xử lý hàng đợi.
+    // Task only runs once the executor gets a chance to drain its queue.
     ctx.executor().execute(() -> promise.trySuccess("OK"));
 
-    // SAI: callback đang giữ quyền chạy trên chính executor đó.
+    // WRONG: callback is holding execution on that exact executor.
     promise.syncUninterruptibly();
 
-    // Không thể dựa vào việc dòng sau sẽ được thực thi.
+    // Cannot rely on the next line ever executing.
     System.out.println("result=" + promise.getNow());
 
     ctx.fireChannelRead(msg);
 }
 ```
 
-Khi `channelRead` đang chạy trên `ctx.executor()`, một task mới được xếp hàng trên cùng executor sẽ không thể bắt đầu trước khi callback hiện tại kết thúc. Nhưng callback lại đang chờ kết quả của task ấy.
+When `channelRead` is running on `ctx.executor()`, a new task queued on that same executor cannot start until the current callback finishes. Yet the callback is waiting for that task's result.
 
-Với nhiều implementation Future/Promise của Netty, lời chờ có thể phát hiện `executor.inEventLoop()` và ném `BlockingOperationException` thay vì treo vô hạn. Đây là **cơ chế bảo vệ**, không phải lý do để thử chờ trong production.
+In many Netty Future/Promise implementations, the wait detects `executor.inEventLoop()` and throws `BlockingOperationException` rather than hanging forever. That is a **protective guardrail**, not a reason to attempt waiting in production.
 
-**Cách đúng:**
+**Correct way:**
 
 ```java
 @Override
@@ -180,67 +180,67 @@ public void channelRead(ChannelHandlerContext ctx, Object msg) {
 
     ctx.executor().execute(() -> promise.trySuccess("OK"));
 
-    // Callback hiện tại kết thúc; executor có cơ hội chạy task hoàn tất.
+    // Current callback finishes; executor gets to run the completion task.
     ctx.fireChannelRead(msg);
 }
 ```
 
-Đây chỉ là minh họa cơ chế; nếu không cần việc async thật, xử lý trực tiếp trong callback sẽ đơn giản hơn. Quan trọng là **future được hoàn tất thông qua task, không có lệnh chờ blocking chiếm executor**.
+This only demonstrates the mechanism; if no real async work is needed, handling directly inside the callback is simpler. What matters is that **the future completes via a task, with no blocking wait holding the executor**.
 
-### 4.1. Vì sao một số lần sync “chạy được”?
+### 4.1. Why Do Some sync Calls "Work"?
 
-Nếu future **đã hoàn tất trước khi gọi** `sync()`, lệnh chờ có thể trả về ngay. Một bài demo có thể tình cờ thành công vì write nhỏ hoặc trạng thái connection thuận lợi. Nhưng khi mạng chậm, outbound queue lớn hoặc event loop bận, future có thể chưa hoàn tất và cùng dòng code trở thành lỗi nghiêm trọng.
+If the future **has already completed before** `sync()` is called, the wait can return immediately. A demo might happen to pass because writes are small or the connection state is favorable. Under slow networks, large outbound queues, or a busy event loop, the future may still be pending and that exact line becomes a severe bug.
 
-Không viết ứng dụng dựa trên giả định “future thường hoàn tất ngay” hoặc “máy dev chạy ổn nên production cũng ổn”.
+Never write applications assuming "the future usually completes immediately" or "it works on dev so it will work in production."
 
-## 5. Những cách chờ không an toàn khác
+## 5. Other Unsafe Ways to Wait
 
-Không chỉ `ChannelFuture.sync()` mới có nguy cơ. Trong callback event loop, các thao tác sau đều cần tránh nếu chưa chắc kết quả đã có:
+`ChannelFuture.sync()` is not the only hazard. Inside an event loop callback, avoid all of the following unless the result is guaranteed ready:
 
 ```java
-// Các phản ví dụ trong callback EventLoop:
+// Counterexamples inside an EventLoop callback:
 future.await();
 future.awaitUninterruptibly();
 future.sync();
 future.syncUninterruptibly();
-future.get();                   // java Future cũng có thể block
-completableFuture.join();       // CompletableFuture có thể block
-latch.await();                  // Chặn luồng
-Thread.sleep(1000);             // Chặn luồng mà chẳng cần Future
-while (!future.isDone()) { }    // Busy spin, làm task hoàn tất không chạy được
+future.get();                   // Java Future can also block
+completableFuture.join();       // CompletableFuture can block
+latch.await();                  // Blocks thread
+Thread.sleep(1000);             // Blocks thread without even a Future
+while (!future.isDone()) { }    // Busy spin, starves completion task
 ```
 
-Một số method có timeout:
+Overloads with timeouts:
 
 ```java
 future.await(5, TimeUnit.SECONDS);
 latch.await(5, TimeUnit.SECONDS);
 ```
 
-vẫn **chặn event loop trong thời gian đợi**. Timeout không làm một lời chờ blocking trở thành nonblocking; nó chỉ giới hạn thời gian bị chặn trong một số trường hợp.
+still **block the event loop while waiting**. A timeout does not make a blocking wait non-blocking; it merely caps how long it blocks in certain cases.
 
-### 5.1. Netty có thể cảnh báo bằng BlockingOperationException
+### 5.1. Netty Can Warn via BlockingOperationException
 
-Ở một số cơ chế Future/Promise của Netty, các method chờ kiểm tra liệu luồng hiện tại có phải executor dự kiến hoàn tất future hay không. Khi phát hiện nguy cơ, Netty có thể ném:
+In several Netty Future/Promise mechanisms, waiting methods check whether the current thread is the executor expected to complete the future. When a hazard is detected, Netty can throw:
 
 ```text
 io.netty.util.concurrent.BlockingOperationException
 ```
 
-Tình huống này cần được hiểu là một **lỗi thiết kế luồng thực thi**. Không “sửa” bằng cách bắt exception rồi tiếp tục gọi `await()`, đổi sang `get()`, hoặc chuyển sang `CompletableFuture.join()`. Những cách đó chỉ làm mất hàng rào cảnh báo.
+Treat this as an **execution-thread design bug**. Do not "fix" it by catching the exception and calling `await()` again, switching to `get()`, or switching to `CompletableFuture.join()`. Those approaches only remove the warning guardrail.
 
-Với `CompletableFuture` của Java hoặc synchronization primitive thông thường, có thể **không có** cơ chế phát hiện deadlock gắn với EventLoop. Vì vậy absence của exception hoàn toàn không chứng minh code an toàn.
+With Java `CompletableFuture` or ordinary synchronization primitives, there may be **no** deadlock detection tied to the EventLoop. Thus the absence of an exception proves nothing about code safety.
 
-## 6. Mẫu đúng: dùng listener cho bind, connect và write
+## 6. Correct Patterns: Using Listeners for bind, connect, and write
 
-### 6.1. Kết nối TCP client bất đồng bộ
+### 6.1. Asynchronous TCP Client Connect
 
 ```java
 import io.netty.bootstrap.Bootstrap;
 import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelFutureListener;
 
-Bootstrap client = /* bootstrap được cấu hình sẵn */;
+Bootstrap client = /* pre-configured bootstrap */;
 ChannelFuture connectFuture = client.connect("127.0.0.1", 9000);
 
 connectFuture.addListener((ChannelFutureListener) future -> {
@@ -249,17 +249,17 @@ connectFuture.addListener((ChannelFutureListener) future -> {
         return;
     }
 
-    // Chỉ dùng channel sau khi kết nối đã thành công.
+    // Only use the channel after connection succeeds.
     future.channel().writeAndFlush(outboundMessage)
         .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
 });
 ```
 
-`outboundMessage` trong snippet là message hợp lệ với encoder của pipeline. Nếu đó là `ByteBuf` có reference counting, phải quyết định owner và release khi kết nối thất bại hoặc khi request bị hủy **trước khi đưa message vào outbound**.
+`outboundMessage` in the snippet is a message valid for the pipeline's encoder. If it is a reference-counted `ByteBuf`, decide its owner and release it if the connection fails or the request is cancelled **before submitting the message outbound**.
 
-Lời gọi `connect()` trả về future; callback xử lý kết quả sau, không giữ luồng điều phối bị chặn.
+`connect()` returns a future; the callback processes the result later without keeping the coordinating thread blocked.
 
-### 6.2. Gửi phản hồi trong inbound handler
+### 6.2. Sending Responses in an Inbound Handler
 
 ```java
 @Override
@@ -274,17 +274,17 @@ protected void channelRead0(
             ctx.close();
         }
     });
-    // Trả quyền điều khiển ngay, không sync/await.
+    // Return control immediately, no sync/await.
 }
 ```
 
-Listener ghi thường được xử lý trong cơ chế executor của future/channel. Giữ callback ngắn; không truy vấn database đồng bộ, chờ future khác hoặc chạy CPU-bound loop trong listener.
+Write listeners are usually processed on the future/channel's executor mechanism. Keep the callback short; never perform synchronous database queries, wait on other futures, or run CPU-bound loops inside the listener.
 
-**Không giả định listener luôn được gọi vào một thời điểm tương lai tách biệt.** Nếu future đã hoàn tất, Netty có thể thông báo listener rất sớm theo cơ chế executor; code phải an toàn khi kết quả sẵn có ngay hoặc khi đến muộn.
+**Do not assume the listener is always invoked at a distinct future moment.** If the future has already completed, Netty may notify the listener very early via its executor mechanism; code must be safe whether the result arrives immediately or later.
 
-### 6.3. Khởi động server: chờ trong main thread có thể hợp lệ
+### 6.3. Starting the Server: Waiting on the Main Thread Can Be Valid
 
-Trong chương trình console, pattern này được dùng phổ biến:
+In console applications, this pattern is common:
 
 ```java
 EventLoopGroup boss = new NioEventLoopGroup(1);
@@ -295,23 +295,23 @@ try {
         .channel(NioServerSocketChannel.class)
         .childHandler(serverInitializer)
         .bind(9000)
-        .sync()          // Main thread chờ bind, KHÔNG phải EventLoop.
+        .sync()          // Main thread waits for bind, NOT the EventLoop.
         .channel();
 
-    listener.closeFuture().sync(); // Main chờ server đóng.
+    listener.closeFuture().sync(); // Main waits for server close.
 } finally {
     boss.shutdownGracefully();
     workers.shutdownGracefully();
 }
 ```
 
-Snippet giả định các import và `serverInitializer` hợp lệ. Nó minh họa **thread nào đang gọi lời chờ**, không nói `sync()` luôn bị cấm ở mọi nơi. Khi `main` hoặc thread điều phối không phải event loop đang cần hoàn tất future, việc chờ có thể phù hợp với startup/shutdown.
+The snippet assumes valid imports and `serverInitializer`. It illustrates **which thread is calling the wait**, not that `sync()` is banned everywhere. When `main` or a non-event-loop management thread needs to await future completion, waiting can suit startup/shutdown.
 
-Trong các framework có thread lifecycle riêng, thường nên gắn listener thay vì chặn thread khởi tạo tùy tiện. Đừng dùng pattern `.sync()` của main để biện minh cho `.sync()` bên trong `channelRead0`.
+In frameworks with their own lifecycle threads, attaching listeners is usually better than arbitrarily blocking a startup thread. Never use `main`'s `.sync()` pattern to justify calling `.sync()` inside `channelRead0`.
 
-## 7. Ví dụ server TCP hoàn chỉnh: xử lý write future không chặn
+## 7. Complete TCP Server Example: Non-Blocking Write Future Handling
 
-Ví dụ sử dụng Netty 4.x, TCP NIO và giao thức **mỗi lệnh một dòng UTF-8**. Mỗi request có response nhưng không handler nào chờ blocking trên future.
+This example uses Netty 4.x, TCP NIO, and a **one UTF-8 line per command** protocol. Each request gets a response, yet no handler blocks on a future.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -384,45 +384,45 @@ public final class NonBlockingEchoServer {
 }
 ```
 
-Dùng một TCP client có thể gửi dữ liệu dạng dòng, ví dụ `PING\n`, server phản hồi:
+Using a TCP client that sends line-delimited text such as `PING\n`, the server replies:
 
 ```text
 ECHO:PING
 ```
 
-**Vì sao code này tránh deadlock?** `channelRead0` không gọi `sync/await/get/join`. Nó gửi response, đăng ký listener để xử lý lỗi ghi và nhanh chóng trả quyền điều khiển cho event loop. Netty có thể tiếp tục thực hiện outbound I/O, xử lý nhiều connection và hoàn tất write future.
+**Why does this code avoid deadlock?** `channelRead0` does not call `sync/await/get/join`. It sends the response, registers a listener to handle write errors, and promptly returns control to the event loop. Netty can keep performing outbound I/O, serving multiple connections, and completing write futures.
 
-Đoạn ví dụ vẫn cần được vận hành với giới hạn frame, backpressure, timeout phù hợp và TLS khi dùng giao thức có dữ liệu nhạy cảm. Việc không block là **điều kiện cần**, không phải bảo đảm server luôn khỏe khi có client đọc chậm.
+The example still needs frame limits, backpressure, proper timeouts, and TLS in production when handling sensitive data. Non-blocking is a **necessary condition**, not a guarantee that the server stays healthy under slow-reading clients.
 
-## 8. Promise: ai hoàn tất, ai quan sát?
+## 8. Promise: Who Completes, Who Observes?
 
-Khi ứng dụng muốn đại diện một công việc nghiệp vụ kéo dài qua nhiều callback, ví dụ request–response có correlation ID, có thể tạo `Promise<T>`.
+When an application wants to represent a business operation spanning multiple callbacks—such as a request–response with a correlation ID—it can create a `Promise<T>`.
 
-Một nguyên tắc cần ghi nhớ: **bên sở hữu state sẽ quyết định kết quả cuối cùng, các consumer chỉ đăng ký listener**.
+A key principle to remember: **the component owning the state decides the final outcome; consumers only register listeners**.
 
 ```mermaid
 sequenceDiagram
     participant H as Handler / EventLoop
     participant P as Promise
     participant R as Remote peer / external worker
-    H->>P: Tạo Promise và đăng ký listener
-    H->>R: Gửi request bất đồng bộ
-    Note over H: Callback kết thúc ngay; không await
-    R-->>H: Kết quả hoặc lỗi
-    H->>P: trySuccess hoặc tryFailure
-    P-->>H: Listener được thông báo
-    H->>H: Cập nhật state / response tiếp
+    H->>P: Create Promise and register listener
+    H->>R: Send asynchronous request
+    Note over H: Callback returns immediately; no await
+    R-->>H: Result or error
+    H->>P: trySuccess or tryFailure
+    P-->>H: Listener notified
+    H->>H: Update state / send next response
 ```
 
-Các nguyên tắc bảo vệ Promise:
+Rules to protect Promises:
 
-1. **Không chờ blocking trong event loop.** Đăng ký `addListener(...)` hoặc kết hợp callback bất đồng bộ.
-2. **Một Promise chỉ hoàn tất một lần.** `trySuccess/tryFailure` trả false khi trạng thái đã terminal. Với timeout và response đến đồng thời, dùng `try...` thay vì giả định lần nào cũng là lần đầu.
-3. **Đừng hoàn tất hai kết quả khác nhau cho cùng request.** Quản lý state pending có owner rõ ràng.
-4. **Không để promise pending vĩnh viễn.** Cần failure khi timeout, channel inactive, shutdown, executor rejection hoặc yêu cầu bị hủy.
-5. **Không giữ resource vô hạn qua listener.** Những lambda capture context, payload, token hay ByteBuf phải có lifecycle phù hợp.
+1. **Do not block waiting on the event loop.** Register `addListener(...)` or compose async callbacks.
+2. **A Promise completes only once.** `trySuccess/tryFailure` returns false once terminal. When timeout and response arrive concurrently, use `try...` rather than assuming every completion is first.
+3. **Do not complete two different outcomes for the same request.** Manage pending state with clear ownership.
+4. **Do not leave promises pending forever.** Fail on timeout, channel inactive, shutdown, executor rejection, or request cancellation.
+5. **Do not retain resources unboundedly through listeners.** Lambdas capturing context, payloads, tokens, or ByteBufs must have appropriate lifecycles.
 
-### 8.1. Ví dụ Promise nhận kết quả từ scheduled task
+### 8.1. Example Promise Receiving a Result from a Scheduled Task
 
 ```java
 import io.netty.util.concurrent.Promise;
@@ -445,16 +445,16 @@ ctx.executor().schedule(
     TimeUnit.MILLISECONDS
 );
 
-// Không gọi result.sync(), result.await() hay result.get() ở đây.
+// Do not call result.sync(), result.await(), or result.get() here.
 ```
 
-Ở đây chính executor được dùng để hẹn giờ sẽ hoàn tất promise sau độ trễ. Chờ blocking trong callback trước khi task chạy sẽ tạo phụ thuộc vòng; dùng listener thì event loop được trả quyền để chạy task đúng hạn.
+Here, the very executor used to schedule the delay completes the promise after the delay. Blocking inside the callback before the task runs would create a circular dependency; using a listener frees the event loop to run the task on schedule.
 
-Chú ý: nếu channel đóng trước khi timer chạy, ứng dụng phải hủy timer hoặc kiểm tra vòng đời trước khi ghi, đồng thời fail/cancel promise theo chính sách. Ví dụ trên cố ý tập trung vào mô hình event-driven, chưa phải quản lý lifecycle đầy đủ.
+Note: if the channel closes before the timer fires, the application must cancel the timer or check lifecycle before writing, while failing/cancelling the promise per policy. The example intentionally focuses on the event-driven pattern rather than full lifecycle management.
 
-## 9. Timeout và race giữa phản hồi, lỗi, hủy
+## 9. Timeouts and Races Between Response, Error, and Cancellation
 
-Một RPC client có thể đặt deadline 5 giây cho request ID 42. Ba sự kiện có khả năng tới gần nhau: response thành công, timeout, hoặc channel bị đóng.
+An RPC client may set a 5-second deadline for request ID 42. Three events can arrive close together: a successful response, a timeout, or channel closure.
 
 ```text
 Request #42 -> PENDING
@@ -464,16 +464,16 @@ Response               Timeout              Channel inactive
    |                    |                     |
    └────────────┬───────┴─────────────────────┘
                 v
-      Chỉ một nhánh được claim quyền hoàn tất
+      Only one branch claims completion authority
                 v
            Promise terminal
 ```
 
-Không nên chỉ dựa trên `timeoutTask.cancel(false)`. Nếu callback timeout đã được chọn để chạy, hủy không thể đảo ngược tác động nó đã thực hiện. Trạng thái request cần điều kiện terminal rõ ràng.
+Do not rely solely on `timeoutTask.cancel(false)`. If the timeout callback was already picked up to run, cancellation cannot undo the effects it already performed. Request state needs clear terminal transitions.
 
-### 9.1. Ví dụ quản lý pending request trên một EventLoop
+### 9.1. Example Managing Pending Requests on One EventLoop
 
-Đoạn class sau giữ các request pending theo ID. Các method được gọi trên một executor sở hữu để tránh nhiều thread cùng sửa `HashMap`.
+The following class keeps pending requests by ID. Its methods are invoked on a single owning executor to avoid multiple threads mutating the `HashMap`.
 
 ```java
 import io.netty.util.concurrent.EventExecutor;
@@ -507,7 +507,7 @@ public final class PendingResponses {
 
         try {
             entry.timeout = owner.schedule(() -> {
-                // Bên nào remove entry đầu tiên nắm quyền hoàn tất.
+                // Whichever branch removes the entry first claims completion.
                 if (pending.remove(id, entry)) {
                     entry.result.tryFailure(
                         new TimeoutException("Request " + id + " timed out"));
@@ -531,7 +531,7 @@ public final class PendingResponses {
         requireOwner();
         Pending entry = pending.remove(id);
         if (entry == null) {
-            return false; // Đã timeout, đóng kênh hoặc ID không tồn tại.
+            return false; // Already timed out, channel closed, or unknown ID.
         }
         return entry.result.trySuccess(reply);
     }
@@ -571,18 +571,18 @@ public final class PendingResponses {
 }
 ```
 
-**Điểm quan trọng của ví dụ:**
+**Key points of the example:**
 
-- `register()` trả **Future**, không lộ `Promise` để code tùy ý hoàn tất. Chỉ tracker sở hữu kết quả.
-- Callback timeout, `receive()`, `fail()` và `closeAll()` cùng chạy trên một executor, nên việc xóa entry tạo thứ tự terminal nhất quán.
-- `trySuccess`/`tryFailure` tránh ném exception nếu một bên đã hoàn tất.
-- Listener của kết quả hủy timer đã hết cần thiết; khi timeout xảy ra, cancellation của timer đang chạy không biến trạng thái timeout thành success.
-- Khi channel đóng, caller phải thực sự gọi `closeAll()` từ context tương ứng, ví dụ trong `channelInactive`. Chỉ tạo class không tự gắn nó vào lifecycle.
-- Với ứng dụng thật, cần thêm giới hạn số request pending, tránh tái sử dụng ID quá sớm, xác minh response ID và xử lý late responses.
+- `register()` returns a **Future**, not exposing the `Promise` for arbitrary external completion. Only the tracker owns completion.
+- The timeout callback, `receive()`, `fail()`, and `closeAll()` all run on the same executor, so entry removal gives a consistent terminal order.
+- `trySuccess`/`tryFailure` prevent exceptions if another branch already completed it.
+- The result listener cancels the timer when no longer needed; if a timeout has already occurred, cancelling the running timer does not flip timeout into success.
+- When the channel closes, the caller must actually invoke `closeAll()` from the corresponding context, e.g. in `channelInactive`. Merely instantiating the class does not attach it to lifecycle events.
+- Real applications should also bound pending request count, avoid reusing IDs too soon, verify response IDs, and handle late responses.
 
-### 9.2. Quy trình gọi đúng
+### 9.2. Proper Call Flow
 
-Giả sử handler có `PendingResponses tracker` được tạo cho **một channel**, và callback chạy trên owner executor:
+Suppose the handler has a `PendingResponses tracker` created for **one channel**, with callbacks running on the owner executor:
 
 ```java
 Future<String> reply = tracker.register(requestId, 5000);
@@ -590,68 +590,68 @@ Future<String> reply = tracker.register(requestId, 5000);
 reply.addListener(done -> {
     if (done.isSuccess()) {
         String payload = (String) done.getNow();
-        // Chỉ làm công việc ngắn, không await hay block.
+        // Do only short work; no await or blocking.
         handleResponse(payload);
     } else {
         handleFailure(done.cause());
     }
 });
 
-// Gửi request bất đồng bộ, không chờ Future của write.
+// Send request asynchronously without waiting on write Future.
 ChannelFuture sent = ctx.writeAndFlush(encodeRequest(requestId));
 
 sent.addListener(write -> {
     if (!write.isSuccess()) {
-        // Listener ChannelFuture thường dùng event loop của channel;
-// nếu owner executor khác, hãy marshal về owner.
+        // ChannelFuture listeners typically use the channel's event loop;
+        // if owner executor differs, marshal back to owner.
         tracker.fail(requestId, write.cause());
     }
 });
 
-// Khi decoder nhận reply hợp lệ cùng requestId:
+// When decoder receives valid reply with matching requestId:
 // tracker.receive(requestId, decodedPayload);
 
-// Trong channelInactive:
+// In channelInactive:
 // tracker.closeAll();
 ```
 
-Các tên `handleResponse`, `handleFailure`, `encodeRequest` và `decodedPayload` là thành phần ứng dụng tự định nghĩa; đây là **trích đoạn workflow**, không phải chương trình RPC đầy đủ. Nếu tracker được sở hữu bởi `ctx.executor()` khác channel event loop, listener write phải điều phối bằng `owner.execute(...)` thay vì sửa tracker trực tiếp.
+`handleResponse`, `handleFailure`, `encodeRequest`, and `decodedPayload` are application-defined; this is a **workflow excerpt**, not a complete RPC program. If the tracker is owned by a `ctx.executor()` distinct from the channel event loop, the write listener must dispatch via `owner.execute(...)` rather than mutating the tracker directly.
 
-**Write future và response future là hai tương lai khác nhau.** Write future báo kết quả ghi local; `reply` chỉ thành công khi có response hợp lệ từ peer.
+**Write future and response future are two different futures.** Write future reports local write completion; `reply` succeeds only when a valid response arrives from the peer.
 
-### 9.3. Timeout không có nghĩa thao tác bên kia đã bị hủy
+### 9.3. Timeout Does Not Mean the Remote Operation Was Cancelled
 
-Khi timeout, peer vẫn có thể xử lý request hoặc đã commit nghiệp vụ. `tryFailure(new TimeoutException(...))` chỉ thay trạng thái chờ **ở client**. Nếu tự động retry, cần deadline tổng và idempotency/correlation ID để tránh nhân đôi side effect.
+On timeout, the peer may still process the request or may already have committed business changes. `tryFailure(new TimeoutException(...))` only changes the waiting state **on the client**. If retrying automatically, you need an overall deadline and idempotency/correlation IDs to avoid doubling side effects.
 
-Với `ByteBuf` đang giữ cho request pending, cần biết khi nào ownership đã chuyển vào `writeAndFlush`; không release cùng buffer từ timeout nếu Netty đã nhận quyền sở hữu. Nếu giữ một bản copy riêng cho retry, cần giải phóng nó khi request terminal.
+For a `ByteBuf` kept for a pending request, track when ownership transferred into `writeAndFlush`; never release the same buffer on timeout after Netty took ownership. If retaining a separate copy for retries, free it once the request reaches a terminal state.
 
-## 10. CompletableFuture và công việc blocking ở bên ngoài EventLoop
+## 10. CompletableFuture and Blocking Work Outside the EventLoop
 
-Một vấn đề thực tế: handler cần tra cứu database bằng JDBC đồng bộ. Làm thế này sẽ làm nghẽn toàn bộ event loop:
+A practical problem: a handler needs to query a database using synchronous JDBC. Doing this stalls the entire event loop:
 
 ```java
 @Override
 protected void channelRead0(ChannelHandlerContext ctx, String key) {
-    String value = jdbcRepository.findByKey(key); // SAI nếu blocking.
+    String value = jdbcRepository.findByKey(key); // WRONG if blocking.
     ctx.writeAndFlush(value + "\n");
 }
 ```
 
-Cũng không đúng nếu dùng async API rồi **join** ngay trên event loop:
+It is equally wrong to use an async API and immediately call **join** on the event loop:
 
 ```java
 @Override
 protected void channelRead0(ChannelHandlerContext ctx, String key) {
     String value = CompletableFuture
         .supplyAsync(() -> jdbcRepository.findByKey(key), ioPool)
-        .join(); // SAI: vẫn chờ blocking trên EventLoop.
+        .join(); // WRONG: still blocks on the EventLoop.
     ctx.writeAndFlush(value + "\n");
 }
 ```
 
-Ở đây, công việc đã được chuyển sang thread pool nhưng event loop vẫn bị giữ lại chờ kết quả. Với `CompletableFuture.join()`, Netty không nhất thiết phát hiện blocking để ném `BlockingOperationException`.
+Here the work was handed to a thread pool, yet the event loop stays blocked waiting for the result. With `CompletableFuture.join()`, Netty does not necessarily detect the block to throw `BlockingOperationException`.
 
-### 10.1. Offload rồi đưa kết quả về executor sở hữu
+### 10.1. Offload and Marshal the Result Back to the Owning Executor
 
 ```java
 import io.netty.channel.ChannelFutureListener;
@@ -677,7 +677,7 @@ public final class AsyncLookupHandler
 
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, String key) {
-        // Chỉ truyền String immutable ra thread pool, không giữ ByteBuf inbound.
+        // Pass only immutable String to thread pool, do not retain inbound ByteBuf.
         CompletableFuture<String> query;
         try {
             query = CompletableFuture.supplyAsync(
@@ -690,11 +690,11 @@ public final class AsyncLookupHandler
         }
 
         query.whenComplete((value, failure) -> {
-            // Callback có thể đến từ thread khác; đưa về owner executor.
+            // Callback may arrive from another thread; marshal to owner executor.
             try {
                 ctx.executor().execute(() -> {
                     if (!ctx.channel().isActive()) {
-                        return; // Kết nối đã đóng, bỏ kết quả đến muộn.
+                        return; // Connection closed, drop late result.
                     }
 
                     if (failure != null) {
@@ -706,8 +706,8 @@ public final class AsyncLookupHandler
                        .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
                 });
             } catch (RejectedExecutionException shuttingDown) {
-                // Dịch vụ đang dừng: log/metrics và cleanup ở tầng quản lý.
-                // Không chờ executor được khởi động lại trong callback này.
+                // Service shutting down: log/metrics and cleanup at management layer.
+                // Do not wait for executor restart inside this callback.
             }
         });
     }
@@ -718,35 +718,35 @@ public final class AsyncLookupHandler
 }
 ```
 
-**Vòng đời cần có ở ứng dụng thực tế:**
+**Lifecycle requirements for a real application:**
 
-- `blockingIoPool` là một executor được quản lý cấp ứng dụng, với kích thước và hàng đợi có giới hạn; không tạo một thread pool mới cho mỗi kết nối.
-- Kết quả có thể đến sau timeout hoặc sau `channelInactive`. Nếu nghiệp vụ có deadline, phải dùng trạng thái request/cancellation token để ngăn response muộn.
-- Nếu inbound là `ByteBuf` thay vì `String`, không chuyển reference sang thread khác khi handler sẽ auto-release nó. Cần copy/retain và release có kiểm soát.
-- Việc offload **không tự giải quyết** quá tải: đặt quota task, giới hạn outstanding work và kết hợp backpressure.
-- Nếu executor bị từ chối task hoặc đang shutdown, phải có chính sách fail request và giải phóng resource; ví dụ trên chỉ minh họa nhánh callback.
+- `blockingIoPool` is an application-managed executor with bounded size and queue; never create a new thread pool per connection.
+- The result may arrive after a timeout or after `channelInactive`. If the business operation has a deadline, use request state or a cancellation token to prevent late responses.
+- If the inbound message is a `ByteBuf` instead of a `String`, do not pass its reference to another thread when the handler will auto-release it. Copy or retain and release in a controlled manner.
+- Offloading **does not by itself solve** overload: enforce task quotas, bound outstanding work, and combine with backpressure.
+- If the executor rejects tasks or is shutting down, define a policy to fail the request and free resources; the snippet above only illustrates the callback branch.
 
-### 10.2. Thread của CompletableFuture không mặc định là EventLoop
+### 10.2. CompletableFuture's Thread Is Not the EventLoop by Default
 
-`thenApply`, `whenComplete` và các callback không có hậu tố `Async` có thể chạy trên thread hoàn tất future hoặc thread đăng ký khi future đã sẵn kết quả. Với các biến thể `thenApplyAsync`, công việc được gửi tới executor được chỉ định hoặc executor mặc định.
+`thenApply`, `whenComplete`, and callbacks without the `Async` suffix may run on the thread completing the future or the registering thread if the future already has a result. With `thenApplyAsync` variants, work is dispatched to the specified executor or the default executor.
 
-Do đó, **không sửa trực tiếp state per-channel từ một thread callback tùy ý**. Khi cần thay đổi pipeline, session, map pending do event loop sở hữu hoặc gửi kết quả, hãy marshal về `ctx.executor()` hoặc `channel.eventLoop()` phù hợp. Cũng không gọi `ctx.executor().execute(...)` vô hạn khi downstream chậm hoặc channel đã đóng.
+Therefore, **never mutate per-channel state directly from an arbitrary callback thread**. When updating pipeline, session, or event-loop-owned pending maps or writing a response, marshal back to `ctx.executor()` or `channel.eventLoop()` as appropriate. Also never call `ctx.executor().execute(...)` unboundedly when downstream is slow or the channel has closed.
 
-## 11. Cancellation, shutdown và các tương lai còn pending
+## 11. Cancellation, Shutdown, and Still-Pending Futures
 
-Hủy future, đóng channel và shutdown event loop là các thao tác liên quan nhưng **không đồng nhất**.
+Cancelling a future, closing a channel, and shutting down an event loop are related yet **not identical** operations.
 
-| Thao tác | Tác động cần hiểu | Không được giả định |
+| Operation | Effect to Understand | Must Not Assume |
 | --- | --- | --- |
-| `scheduled.cancel(false)` | Yêu cầu hủy timer chưa cần thực thi/lượt sau | Hành động đã chạy được hoàn tác |
-| `promise.tryFailure(cause)` | Kết thúc promise của một operation | Request đã gửi qua mạng bị thu hồi |
-| `channel.close()` | Bắt đầu đóng channel | Peer đã nhận mọi byte pending |
-| `group.shutdownGracefully()` | Bắt đầu dừng các executor trong group | Mọi pending request nghiệp vụ đã tự hoàn tất |
-| `future.cancel(...)` | Yêu cầu hủy future nếu được hỗ trợ | Mọi thao tác hệ thống bên dưới được ngừng ngay |
+| `scheduled.cancel(false)` | Requests cancelling a timer that has not yet run / next run | That an already-started action is undone |
+| `promise.tryFailure(cause)` | Terminates one operation's promise | That a request sent over the network was retracted |
+| `channel.close()` | Starts closing the channel | That the peer received all pending bytes |
+| `group.shutdownGracefully()` | Starts stopping the group's executors | That all pending business requests completed on their own |
+| `future.cancel(...)` | Requests cancelling the future if supported | That all underlying system work stopped immediately |
 
-### 11.1. Nếu Channel đóng trước khi Promise hoàn tất
+### 11.1. If a Channel Closes Before the Promise Completes
 
-Giả sử handler lưu nhiều request đang đợi response. Trong `channelInactive`, phải hoàn tất/fail những request còn pending theo chính sách, hủy timeout task tương ứng và xóa map. Không để những thread/callback khác tiếp tục chờ mãi.
+Suppose a handler holds several requests awaiting responses. In `channelInactive`, fail/complete remaining pending requests per policy, cancel their timeout tasks, and clear the map. Never leave other threads or callbacks waiting forever.
 
 ```java
 @Override
@@ -756,17 +756,17 @@ public void channelInactive(ChannelHandlerContext ctx) {
 }
 ```
 
-Nếu một callback kết quả từ worker pool đến muộn, nó phải kiểm tra channel còn active và request còn pending, không ghi lên channel mới hoặc làm hoàn tất lại promise cũ.
+If a result callback from a worker pool arrives late, it must check that the channel is still active and the request is still pending—never write to a new channel or re-complete an old promise.
 
-### 11.2. Đừng chờ shutdown từ chính event loop đang shutdown
+### 11.2. Never Wait for Shutdown from the Very Event Loop Being Shut Down
 
-Một callback event loop không nên làm:
+An event loop callback must never do:
 
 ```java
-group.shutdownGracefully().syncUninterruptibly(); // SAI trong EventLoop.
+group.shutdownGracefully().syncUninterruptibly(); // WRONG inside EventLoop.
 ```
 
-Việc shutdown cần event loop hoàn tất công việc và kết thúc; chờ kết quả shutdown ngay bên trong chính event loop có thể tạo deadlock. Thay vào đó, gọi shutdown và đăng ký listener nếu cần quan sát:
+Shutting down requires the event loop to finish work and terminate; waiting on shutdown inside that same event loop can deadlock. Instead, initiate shutdown and register a listener if you want to observe completion:
 
 ```java
 group.shutdownGracefully().addListener(future -> {
@@ -776,21 +776,21 @@ group.shutdownGracefully().addListener(future -> {
 });
 ```
 
-Trong thread điều phối **bên ngoài** group, chờ shutdown future có thể phù hợp nếu cần bảo đảm tiến trình đã dừng trước khi kết thúc. Nếu ứng dụng có nhiều group hoặc pool, thứ tự shutdown và drain I/O phải được thiết kế có chủ đích.
+On a coordinator thread **outside** the group, waiting on the shutdown future can be appropriate if you must ensure the process stopped before exiting. If the application has multiple groups or pools, design shutdown ordering and I/O draining deliberately.
 
-## 12. Backpressure, ByteBuf và TLS: khi Future chưa hoàn tất
+## 12. Backpressure, ByteBuf, and TLS: When a Future Has Not Completed Yet
 
-Trên một TCP connection có client đọc chậm, `ctx.writeAndFlush(msg)` có thể trả về future chưa hoàn tất vì dữ liệu còn pending. **Chờ future bằng `sync()` trong handler không giúp write hoàn tất nhanh hơn**; nó cướp mất thời gian event loop cần dùng để ghi.
+On a TCP connection with a slow-reading client, `ctx.writeAndFlush(msg)` may return an incomplete future because data is still pending. **Waiting on the future via `sync()` inside a handler does not make the write finish faster**; it steals the event loop time needed to perform the write.
 
-Thay vào đó:
+Instead:
 
-- Theo dõi `channel.isWritable()` và `channelWritabilityChanged()`.
-- Dùng `WRITE_BUFFER_WATER_MARK` để có tín hiệu về áp lực pending writes phía Netty.
-- Giới hạn số message và byte chưa hoàn tất theo channel; giảm tốc hoặc ngừng producer khi vượt quota.
-- Gắn listener vào future để cập nhật bộ đếm pending, xử lý lỗi, dọn request.
-- Đừng giữ `ByteBuf` sau khi chuyển ownership vào đường outbound, trừ khi chủ động retain/copy với release tương ứng.
+- Observe `channel.isWritable()` and `channelWritabilityChanged()`.
+- Use `WRITE_BUFFER_WATER_MARK` to get signals about Netty pending-write pressure.
+- Limit uncompleted messages and bytes per channel; slow down or stop the producer when over quota.
+- Attach a listener to the future to update pending counters, handle errors, and clean up requests.
+- Do not keep using a `ByteBuf` after transferring ownership to the outbound path, unless explicitly retaining/copying with matching releases.
 
-Ví dụ:
+Example:
 
 ```java
 ByteBuf outgoing = ctx.alloc().buffer();
@@ -803,17 +803,17 @@ ctx.writeAndFlush(outgoing).addListener(future -> {
     }
 });
 
-// Không outgoing.release() ở đây sau khi đã giao ownership cho Netty.
-// Không future.sync() để đợi buffer được ghi.
+// Do NOT call outgoing.release() here after transferring ownership to Netty.
+// Do NOT call future.sync() to wait for the buffer to be written.
 ```
 
-Nếu `SimpleChannelInboundHandler<ByteBuf>` muốn gửi lại buffer inbound, cần `retain()`/`retainedDuplicate()` đúng cách trước khi callback auto-release message. Listener không tự biến một buffer đã release thành hợp lệ.
+If `SimpleChannelInboundHandler<ByteBuf>` wants to echo an inbound buffer, properly call `retain()`/`retainedDuplicate()` before the callback auto-releases the message. A listener does not turn an already-released buffer back into a valid one.
 
-### TLS và future khác nhau
+### TLS and Distinct Futures
 
-Với `SslHandler`, future liên quan **TLS handshake** và future liên quan **write message** là hai loại kết quả có ý nghĩa khác nhau. Trên TLS client, phải kiểm tra handshake thành công và xác minh chứng chỉ/hostname theo chính sách; một write future thành công không chứng minh handshake hoặc xác thực ứng dụng đã đạt yêu cầu.
+With `SslHandler`, the future for **TLS handshake** and the future for **writing a message** are two outcomes with different meanings. On a TLS client, verify handshake success and certificate/hostname checks per policy; a successful write future does not prove handshake or application authentication succeeded.
 
-Khi pipeline có TLS, vẫn không gọi `handshakeFuture().sync()` từ event loop; dùng listener:
+Even with TLS in the pipeline, never call `handshakeFuture().sync()` from the event loop; use a listener:
 
 ```java
 SslHandler ssl = ctx.pipeline().get(SslHandler.class);
@@ -826,29 +826,29 @@ if (ssl != null) {
 }
 ```
 
-Code minh họa. Khi cần gửi ứng dụng **chỉ sau khi handshake thành công**, đặt hành động gửi trong listener thành công và xử lý timeout/failure; đừng dùng một lượt `sleep()` để “đợi TLS ổn định”.
+Illustrative code. When application data must be sent **only after handshake succeeds**, place the send action inside the success listener and handle timeouts/failures; never use a `sleep()` to "wait for TLS to settle."
 
-## 13. TCP và UDP: Future thành công không phải xác nhận đầu xa
+## 13. TCP and UDP: Future Success Is Not Remote Confirmation
 
-Với TCP, `ChannelFuture` của `writeAndFlush` phản ánh thao tác ghi ở phía local, không phải response của ứng dụng peer.
+With TCP, `writeAndFlush`'s `ChannelFuture` reflects the local write operation, not a peer application response.
 
-Với UDP, `writeAndFlush(DatagramPacket)` trả về future cũng chỉ quan sát thao tác gửi datagram ở phía local. UDP **không có bảo đảm giao gói**, và một datagram đã được gửi vẫn có thể mất, trùng hoặc đến sai thứ tự.
+With UDP, `writeAndFlush(DatagramPacket)` returns a future that also observes only the local datagram send operation. UDP **has no delivery guarantee**, and a sent datagram can still be lost, duplicated, or arrive out of order.
 
-Do đó, cả TCP và UDP đều có thể cần **Promise riêng cho ACK ứng dụng** nếu protocol đòi hỏi xác nhận xử lý. Đặc biệt với UDP, retry và timer không được nhầm với Netty write future.
+Consequently, both TCP and UDP may need a **separate Promise for application ACKs** if the protocol demands processing confirmation. Especially with UDP, retries and timers must not be confused with Netty's write future.
 
-| Sự kiện | TCP | UDP |
+| Event | TCP | UDP |
 | --- | --- | --- |
-| Write future thành công | Ghi local hoàn tất theo Netty | Gửi datagram local hoàn tất theo Netty |
-| Có ranh giới message transport | Không; byte stream | Có; từng datagram |
-| Đầu xa đã xử lý nghiệp vụ | Chỉ kết luận nếu có response/ACK phù hợp | Tương tự |
-| Có thể chờ blocking trên EventLoop không? | **Không** | **Không** |
-| Khi có deadline ACK | Dùng Promise/state per-request | Dùng Promise/state per-datagram hoặc transaction |
+| Write future succeeds | Local write completed per Netty | Local datagram send completed per Netty |
+| Transport message boundaries | No; byte stream | Yes; per datagram |
+| Remote processed business logic | Conclude only with matching response/ACK | Same |
+| Can you block-wait on the EventLoop? | **No** | **No** |
+| When an ACK deadline is needed | Per-request Promise/state | Per-datagram or transaction Promise/state |
 
-## 14. Kiểm thử không chặn EventLoop với EmbeddedChannel
+## 14. Testing Without Blocking the EventLoop Using EmbeddedChannel
 
-Một bài test có thể chứng minh logic listener chạy sau khi task hoàn tất mà **không gọi `sync()`/`await()`**. Không nên viết test “cố tình deadlock thật” làm treo test runner; thay vào đó xác minh việc điều phối bằng task queue và future.
+A test can prove listener logic runs after a task completes **without calling `sync()`/`await()`**. Do not write a test that "intentionally deadlocks for real" and hangs the test runner; instead verify coordination via the task queue and futures.
 
-### 14.1. Test Promise completion không chặn
+### 14.1. Non-Blocking Promise Completion Test
 
 ```java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -877,7 +877,7 @@ class PromiseEventLoopTest {
             channel.eventLoop().execute(
                 () -> promise.trySuccess("READY"));
 
-            // Không gọi promise.sync()/await()/get() trên EventLoop.
+            // Do not call promise.sync()/await()/get() on the EventLoop.
             channel.runPendingTasks();
 
             assertTrue(promise.isSuccess());
@@ -889,9 +889,9 @@ class PromiseEventLoopTest {
 }
 ```
 
-Trong ví dụ, `runPendingTasks()` là API hỗ trợ của `EmbeddedChannel` để kích hoạt xử lý task trong bộ kiểm thử; **không phải thao tác chờ blocking cần đưa vào production handler**.
+In the example, `runPendingTasks()` is an `EmbeddedChannel` helper API to drive task execution in tests; it is **not a blocking wait to put into production handlers**.
 
-### 14.2. Test lỗi Promise với listener
+### 14.2. Testing Promise Failure with a Listener
 
 ```java
 @Test
@@ -924,9 +924,9 @@ void listenerObservesFailureWithoutAwait() {
 }
 ```
 
-Snippet thứ hai là một method bổ sung trong cùng class test, sử dụng các import từ ví dụ trước.
+The second snippet is an additional method in the same test class, using the imports from the previous example.
 
-### 14.3. Test inbound và outbound bằng listener
+### 14.3. Testing Inbound and Outbound with Listeners
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -978,7 +978,7 @@ class NonBlockingWriteTest {
                 }
             }
 
-            // Inbound message được forward nên test lấy ra để tiêu thụ.
+            // Inbound message was forwarded so the test reads it to consume.
             assertEquals("PING", channel.readInbound());
         } finally {
             channel.finishAndReleaseAll();
@@ -987,47 +987,47 @@ class NonBlockingWriteTest {
 }
 ```
 
-Đoạn test này xác minh pipeline và future listener; **không chứng minh socket TCP trên kernel đã gửi/nhận đúng thời gian**. Với TLS, backpressure và mạng thật, cần kiểm thử tích hợp và đo tải riêng.
+This test verifies the pipeline and future listener; **it does not prove the kernel TCP socket sent or received in time**. For TLS, backpressure, and real networks, separate integration and load tests are required.
 
-### 14.4. Ma trận test đề xuất
+### 14.4. Recommended Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Promise được hoàn tất bởi task cùng EventLoop | Listener quan sát kết quả, không có blocking |
-| Promise thất bại | Listener nhận `cause()`, request không treo |
-| Response đến trước timeout | Chỉ success, timeout được hủy/không gây tác động |
-| Timeout đến trước response | Chỉ failure, response muộn bị bỏ qua đúng cách |
-| Channel đóng khi còn pending | Tất cả request được fail/cancel theo policy |
-| Write future thất bại | Listener xử lý lỗi và giải phóng resource |
-| Executor ngoài trả kết quả sau khi channel đóng | Không ghi vào channel cũ, không revive session |
-| Executor ngoài bị từ chối task | Không rò rỉ promise, queue hay ByteBuf |
-| Client đọc chậm | Không block event loop, pending write có giới hạn |
-| Nhiều Channel trên một EventLoop | Một request chậm không làm treo callback của channel khác |
-| TLS handshake thất bại | Listener nhận lỗi, không gửi nghiệp vụ sai trạng thái |
-| UDP datagram send thành công | Không đánh đồng với ACK của peer |
+| Promise completed by task on same EventLoop | Listener observes result, no blocking |
+| Promise fails | Listener receives `cause()`, request does not hang |
+| Response arrives before timeout | Only success; timeout cancelled/no effect |
+| Timeout fires before response | Only failure; late response properly ignored |
+| Channel closes while pending | All requests fail/cancel per policy |
+| Write future fails | Listener handles error and frees resources |
+| External executor returns result after channel close | Does not write to old channel or revive session |
+| External executor rejects task | No promise, queue, or ByteBuf leak |
+| Slow-reading client | Does not block event loop, pending writes bounded |
+| Multiple Channels on one EventLoop | One slow request does not stall another channel's callbacks |
+| TLS handshake fails | Listener receives error, no business data sent in invalid state |
+| UDP datagram send succeeds | Not equated with peer ACK |
 
-## 15. Chẩn đoán BlockingOperationException và event-loop starvation
+## 15. Diagnosing BlockingOperationException and Event-Loop Starvation
 
-Khi thấy stack trace có `BlockingOperationException` hoặc request “đứng im” sau `channelRead`, nên tìm các call path:
+When stack traces show `BlockingOperationException` or requests freeze after `channelRead`, inspect call paths for:
 
-- `ChannelFuture.sync()`, `await()`, `get()` bên trong handler hoặc listener.
-- `Promise.syncUninterruptibly()` khi producer cũng chạy trên cùng executor.
+- `ChannelFuture.sync()`, `await()`, `get()` inside a handler or listener.
+- `Promise.syncUninterruptibly()` when the producer also runs on the same executor.
 - `CompletableFuture.join()`, `FutureTask.get()`, `CountDownLatch.await()`, `Thread.sleep()`.
-- Đoạn code gọi JDBC/HTTP đồng bộ hoặc lock gây chờ dài.
-- Busy spin kiểm tra `isDone()` cho tới khi future hoàn tất.
-- Callback muốn `shutdownGracefully().sync()` ngay từ event loop cần shutdown.
+- Code calling synchronous JDBC/HTTP or holding long locks.
+- Busy spinning on `isDone()` until a future finishes.
+- Callbacks calling `shutdownGracefully().sync()` from the very event loop needing shutdown.
 
-### 15.1. Một phương pháp điều tra có hệ thống
+### 15.1. A Systematic Investigation Method
 
-1. **Xác định thread đang bị giữ:** log tên thread, channel ID và callback đang chạy, không log payload nhạy cảm.
-2. **Xác định Future thuộc về ai:** future từ bind/connect/write/TLS, Promise nghiệp vụ hay future của executor khác?
-3. **Xác định người hoàn tất:** event loop hiện tại, event loop khác, worker pool hay callback từ peer?
-4. **Vẽ phụ thuộc:** nếu callback đang giữ EventLoop A nhưng kết quả cần task cũng chạy trên A, đó là vòng chờ.
-5. **Thay chờ bằng listener:** kiểm tra nhánh success/failure/timeout và logic cleanup.
-6. **Đo event-loop lag:** theo dõi callback duration, queue delay, số task pending và thời gian timeout thực tế.
-7. **Kiểm thử nhiều kết nối:** mô phỏng peer chậm, request muộn, đóng channel giữa chừng và executor rejection.
+1. **Identify the held thread:** log thread name, channel ID, and running callback, without logging sensitive payloads.
+2. **Identify who owns the Future:** bind/connect/write/TLS future, business Promise, or another executor's future?
+3. **Identify who completes it:** current event loop, another event loop, worker pool, or peer callback?
+4. **Draw the dependency:** if the callback holds EventLoop A yet the result requires a task also running on A, that is a waiting cycle.
+5. **Replace waiting with listeners:** check success/failure/timeout branches and cleanup logic.
+6. **Measure event-loop lag:** monitor callback duration, queue delay, pending task count, and actual timeout latencies.
+7. **Test many connections:** simulate slow peers, late requests, mid-flight channel closes, and executor rejections.
 
-Ví dụ log hữu ích trong một handler:
+Useful logging inside a handler:
 
 ```java
 boolean onOwnerExecutor = ctx.executor().inEventLoop();
@@ -1036,55 +1036,55 @@ System.out.println("handler executor thread=" +
     ", inEventLoop=" + onOwnerExecutor);
 ```
 
-Đây là kiểm tra ngữ cảnh; **không phải** giải pháp để bỏ qua deadlock bằng cách gọi `sync()` nếu `inEventLoop()` đang false. Thread hiện tại có thể vẫn đang phục vụ request hoặc resource quan trọng khác và không phù hợp bị block.
+This is a contextual check; it is **not** a workaround to bypass deadlock by calling `sync()` whenever `inEventLoop()` is false. The current thread may still be serving other critical requests or resources and be unsuitable to block.
 
-### 15.2. Đừng “sửa” bằng cách tạo một Thread mới cho mỗi request
+### 15.2. Never "Fix" by Spawning a New Thread per Request
 
-Tạo một thread chỉ để chờ Future rồi báo lại có thể tránh block event loop ngay lập tức, nhưng làm ứng dụng tiêu tốn nhiều thread, stack memory và khó kiểm soát khi số request lớn. Nên ưu tiên continuation/listener. Nếu buộc tích hợp thư viện blocking, dùng executor **được quản lý và có giới hạn**, cùng chính sách timeout, backpressure và shutdown.
+Spawning a thread just to wait on a Future and report back may avoid blocking the event loop immediately, yet it consumes excessive threads and stack memory and becomes uncontrollable under high request rates. Prefer continuations/listeners. If integrating a blocking library is unavoidable, use a **managed, bounded** executor paired with timeout, backpressure, and shutdown policies.
 
-## 16. Nguyên tắc thiết kế có thể đưa vào code review
+## 16. Design Principles for Code Review
 
-| Câu hỏi review | Thiết kế tốt |
+| Review Question | Good Design |
 | --- | --- |
-| Callback có gọi `sync/await/get/join` không? | Không chờ blocking trên EventLoop |
-| Future sẽ do executor nào hoàn tất? | Xác định owner, không tạo vòng chờ |
-| Có xử lý cả failure và cancellation không? | Có, không chỉ nhánh success |
-| Request có deadline và cleanup không? | Có timeout/close handling và single terminal state |
-| Listener có làm việc blocking không? | Không; callback ngắn và chuyển việc nặng ra executor phù hợp |
-| Callback từ worker pool có sửa channel/session trực tiếp không? | Marshal về owner executor và kiểm tra session còn hợp lệ |
-| Write future bị hiểu nhầm là ACK không? | Phân biệt kết quả local write và response nghiệp vụ |
-| ByteBuf được giữ qua async boundary không? | Có retain/copy/release/ownership rõ ràng |
-| Khi channel không writable thì producer xử lý thế nào? | Có quota, backpressure và chính sách quá tải |
-| Khi channel đóng thì Promise còn pending ra sao? | Fail/cancel, giải phóng timer và resource |
-| Có test completion order/timeout race không? | Test cả success-before-timeout và timeout-before-success |
+| Does the callback call `sync/await/get/join`? | No blocking waits on the EventLoop |
+| Which executor completes the Future? | Clear owner, no circular waiting |
+| Are both failure and cancellation handled? | Yes, not just the success branch |
+| Does the request have a deadline and cleanup? | Timeout/close handling and a single terminal state |
+| Does the listener perform blocking work? | No; short callback, heavy work offloaded to suitable executor |
+| Does a worker-pool callback mutate channel/session directly? | Marshals back to owner executor and checks session validity |
+| Is a write future mistaken for an ACK? | Distinguishes local write outcome from business response |
+| Is a `ByteBuf` held across an async boundary? | Explicit retain/copy/release/ownership |
+| How does the producer react when the channel is not writable? | Quotas, backpressure, and overload policy |
+| What happens to pending Promises when the channel closes? | Fail/cancel, free timers and resources |
+| Are completion order and timeout races tested? | Tests both success-before-timeout and timeout-before-success |
 
-### Bốn quy tắc ngắn gọn
+### Four Concise Rules
 
-1. **EventLoop xử lý sự kiện, không ngồi chờ Future.**
-2. **Listener/continuation xử lý kết quả; Promise biểu diễn trạng thái hoàn tất một lần.**
-3. **Tác vụ blocking chạy ở executor phù hợp, kết quả quay lại owner executor đúng vòng đời.**
-4. **Write future không phải ACK; timeout/cancellation không xóa tác động đã xảy ra ở peer.**
+1. **The EventLoop handles events; it does not sit waiting on Futures.**
+2. **Listeners/continuations process outcomes; Promises represent single-shot completion state.**
+3. **Blocking tasks run on an appropriate executor; results return to the owner executor within lifecycle bounds.**
+4. **A write future is not an ACK; timeouts/cancellations do not erase effects that already occurred on the peer.**
 
-## 17. Câu hỏi tự kiểm tra và bài tập
+## 17. Self-Check Questions and Exercises
 
-1. Vì sao gọi `promise.sync()` ngay sau `ctx.executor().execute(() -> promise.trySuccess(...))` trong cùng `channelRead` có thể deadlock?
-2. `BlockingOperationException` chứng minh điều gì, và tại sao đổi sang `CompletableFuture.join()` không khắc phục được lỗi thiết kế?
-3. `future.isDone()` khác `future.await()` ở chỗ nào?
-4. Trong một TCP server, khi nào `bootstrap.bind(...).sync()` là hợp lý và khi nào nó nguy hiểm?
-5. Vì sao một write future thành công không chứng minh phía server đã xử lý request?
-6. Nếu Promise bị timeout cùng lúc response tới, bạn nên dùng `setSuccess` hay `trySuccess`? Cần trạng thái pending như thế nào?
-7. Nếu callback `CompletableFuture.whenComplete` chạy trên worker thread, phải làm gì trước khi sửa session của channel?
-8. Trong `SimpleChannelInboundHandler<ByteBuf>`, vì sao không nên giữ trực tiếp buffer inbound qua `CompletableFuture` mà không retain/copy?
-9. Khi một handler cần JDBC blocking, vì sao `supplyAsync(...).join()` vẫn không an toàn?
-10. Nếu peer đọc chậm và write future chưa hoàn tất, tại sao việc gọi `sync()` làm tình hình xấu hơn?
-11. Khi channel inactive, tracker Promise cần xử lý timer và request còn pending thế nào?
-12. Vì sao một Promise hoàn tất thất bại ở client không đồng nghĩa giao dịch phía server đã bị rollback?
-13. Khi shutdown group, có nên gọi `shutdownGracefully().syncUninterruptibly()` từ callback của chính group đó không? Vì sao?
-14. Test `EmbeddedChannel` có thể xác minh điều gì về listener và queue task, và điều gì vẫn cần socket integration test?
-15. Với một UDP request có ACK do ứng dụng định nghĩa, tại sao không sử dụng future của `writeAndFlush(DatagramPacket)` làm Future hoàn tất giao dịch?
+1. Why can calling `promise.sync()` right after `ctx.executor().execute(() -> promise.trySuccess(...))` inside the same `channelRead` deadlock?
+2. What does `BlockingOperationException` prove, and why does switching to `CompletableFuture.join()` fail to fix the design flaw?
+3. How does `future.isDone()` differ from `future.await()`?
+4. In a TCP server, when is `bootstrap.bind(...).sync()` reasonable and when is it dangerous?
+5. Why does a successful write future not prove the server processed the request?
+6. If a Promise times out at the same time a response arrives, should you call `setSuccess` or `trySuccess`? How should pending state be structured?
+7. If a `CompletableFuture.whenComplete` callback runs on a worker thread, what must you do before modifying channel session state?
+8. In `SimpleChannelInboundHandler<ByteBuf>`, why shouldn't you pass the inbound buffer directly through `CompletableFuture` without retaining/copying?
+9. When a handler needs blocking JDBC, why is `supplyAsync(...).join()` still unsafe?
+10. If the peer reads slowly and the write future is incomplete, why does calling `sync()` make things worse?
+11. On channel inactive, how should a Promise tracker handle timers and still-pending requests?
+12. Why does a Promise completing with failure on the client not mean the server-side transaction rolled back?
+13. When shutting down a group, should you call `shutdownGracefully().syncUninterruptibly()` from a callback belonging to that very group? Why or why not?
+14. What can an `EmbeddedChannel` test verify about listeners and task queues, and what still requires socket integration tests?
+15. For a UDP request with an application-defined ACK, why shouldn't you use the `writeAndFlush(DatagramPacket)` future as the transaction completion Future?
 
-**Thực hành:** tạo một `EmbeddedChannel` có handler nhận `PING`, lên lịch task hoàn tất Promise và đăng ký listener gửi `PONG` mà không gọi bất kỳ method chờ blocking nào trong handler. Viết test cho nhánh thành công, nhánh thất bại và channel đóng trước khi task hoàn tất. Tiếp theo, thêm tracker theo request ID với timeout; chạy test theo hai thứ tự *response trước timeout* và *timeout trước response*, xác nhận chỉ có một kết quả terminal. Cuối cùng, tích hợp một repository blocking giả lập trên bounded executor, đưa kết quả về event loop, rồi kiểm thử tình huống executor quá tải và client đọc chậm.
+**Practice:** create an `EmbeddedChannel` with a handler that receives `PING`, schedules a task to complete a Promise, and registers a listener to send `PONG` without calling any blocking wait method inside the handler. Write tests for the success branch, failure branch, and channel closing before the task finishes. Next, add a request-ID tracker with timeouts; run tests for both orders—*response before timeout* and *timeout before response*—verifying only one terminal outcome occurs. Finally, integrate a simulated blocking repository on a bounded executor, marshal results back to the event loop, and test executor overload and slow-reading clients.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Không chờ Future bằng thao tác blocking trong chính EventLoop phải thực thi công việc hoàn tất Future đó.** Một lời `sync/await/get/join` có thể làm event loop không còn cơ hội xử lý I/O, task, timer hoặc callback cần thiết; Netty có thể phát hiện và báo `BlockingOperationException`, nhưng các cách chờ khác vẫn có thể treo thật. Trong handler, hãy sử dụng `addListener`, Promise hoàn tất một lần, timeout có state rõ ràng và continuation bất đồng bộ. Khi cần tích hợp thao tác blocking, offload sang executor có giới hạn và chuyển kết quả về đúng owner executor. Luôn phân biệt Future của write/bind/connect với ACK nghiệp vụ, quản lý `ByteBuf`, backpressure và cleanup khi channel đóng. Khả năng xử lý đúng kết quả **mà không chiếm EventLoop** là nền tảng để server Netty phục vụ nhiều kết nối ổn định.
+**Never wait on a Future with a blocking operation on the very EventLoop that must run the work to complete that Future.** A single `sync/await/get/join` can deprive the event loop of the chance to run essential I/O, tasks, timers, or callbacks; Netty may detect this and raise `BlockingOperationException`, whereas other wait mechanisms can hang outright. Inside handlers, use `addListener`, single-completion Promises, stateful timeouts, and asynchronous continuations. When integrating blocking operations, offload them to a bounded executor and return results to the proper owner executor. Always distinguish Futures for write/bind/connect from business ACKs, and manage `ByteBuf`, backpressure, and cleanup on channel closure. Handling results properly **without occupying the EventLoop** is the foundation for a Netty server serving many connections reliably.

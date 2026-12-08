@@ -1,605 +1,605 @@
-# Lập lịch tham gia của bên liên quan và xử lý phản hồi
+# Scheduling Stakeholder Participation and Handling Feedback
 
-Kiểm thử chấp nhận sản phẩm cần sự tham gia đúng lúc của những người hiểu nhu cầu nghiệp vụ, trực tiếp sử dụng sản phẩm, chịu trách nhiệm vận hành hoặc có quyền quyết định phát hành. Nếu các bên liên quan chỉ được mời vào cuối dự án, họ có thể không còn đủ thời gian để đánh giá kỹ, phản hồi đến muộn hoặc phát hiện những khác biệt lớn giữa sản phẩm và cách công việc thực tế diễn ra.
+Product acceptance testing requires timely participation from those who understand business needs, directly use the product, operate it, or hold release decision authority. If stakeholders are only invited at the end of the project, they may lack time to evaluate thoroughly, send feedback too late, or uncover major gaps between the product and how real work happens.
 
-Lập lịch tham gia giúp nhóm xác định ai cần tham gia, tham gia ở giai đoạn nào, cần chuẩn bị gì và phải dành bao nhiêu thời gian. Xử lý phản hồi giúp biến nhận xét thành thông tin có thể phân loại, điều tra, ưu tiên và theo dõi đến khi có quyết định rõ ràng.
+Scheduling participation helps the team determine who needs to participate, at which stage, what preparation is needed, and how much time must be allocated. Handling feedback turns remarks into information that can be categorized, investigated, prioritized, and tracked until a clear decision is reached.
 
-Hai hoạt động này cần được thiết kế cùng nhau. Lịch kiểm thử chỉ hữu ích khi người tham gia hiểu mục tiêu và có cách gửi phản hồi. Phản hồi chỉ có giá trị khi nhóm ghi nhận bối cảnh, đánh giá tác động và thông báo kết quả xử lý cho người đã nêu vấn đề.
+These two activities must be designed together. A test schedule is only useful when participants understand the goals and have a way to submit feedback. Feedback is only valuable when the team records context, assesses impact, and communicates resolution outcomes back to the person who raised the issue.
 
-## 1. Vai trò của bên liên quan trong kiểm thử chấp nhận
+## 1. Role of Stakeholders in Acceptance Testing
 
-Kiểm thử chấp nhận đánh giá xem sản phẩm có đáp ứng nhu cầu, quy tắc nghiệp vụ và điều kiện sử dụng đã thống nhất hay không. Hoạt động này có thể bao gồm kiểm thử chấp nhận người dùng (UAT), xác nhận nghiệp vụ, đánh giá vận hành, rà soát bảo mật hoặc xác nhận điều kiện hợp đồng tùy loại sản phẩm.
+Acceptance testing evaluates whether the product meets agreed needs, business rules, and usage conditions. This activity may include user acceptance testing (UAT), business validation, operational assessment, security review, or confirmation of contractual conditions depending on the product type.
 
-Bên liên quan là cá nhân hoặc nhóm có kiến thức, nhu cầu, trách nhiệm hoặc quyền quyết định liên quan đến sản phẩm. Không phải ai cũng cần tham gia mọi phiên kiểm thử. Nhóm cần xác định đúng người cho từng câu hỏi cần trả lời.
+A stakeholder is an individual or group with knowledge, needs, responsibilities, or decision authority related to the product. Not everyone needs to attend every test session. The team must identify the right people for each question needing an answer.
 
-Các nhóm thường gặp:
+Common groups:
 
-- **Chủ sản phẩm hoặc đại diện nghiệp vụ:** xác nhận mục tiêu, quy tắc, ưu tiên và tiêu chí chấp nhận.
-- **Người dùng đại diện:** thực hiện các nhiệm vụ thực tế và đánh giá mức độ phù hợp với công việc.
-- **Chuyên gia nghiệp vụ:** giải thích quy trình, trường hợp ngoại lệ và quy định chuyên ngành.
-- **Nhóm phát triển:** giải thích hành vi kỹ thuật, điều tra vấn đề và thực hiện sửa đổi.
-- **Nhóm kiểm thử hoặc chất lượng:** chuẩn bị kịch bản, điều phối phiên, ghi nhận bằng chứng và theo dõi lỗi.
-- **Nhóm vận hành hoặc hỗ trợ:** đánh giá khả năng triển khai, giám sát, xử lý sự cố và hỗ trợ người dùng.
-- **Bảo mật, dữ liệu hoặc tuân thủ:** tham gia khi sản phẩm xử lý dữ liệu nhạy cảm, quyền truy cập hoặc nghĩa vụ đặc thù.
-- **Đối tác hoặc khách hàng:** xác nhận tích hợp, quy trình phối hợp và điều kiện nghiệm thu đã cam kết.
-- **Người phê duyệt phát hành:** xem xét kết quả, rủi ro còn lại và quyết định chấp nhận.
+- **Product owner or business representative:** confirms goals, rules, priorities, and acceptance criteria.
+- **User representatives:** perform real-world tasks and evaluate fitness for work.
+- **Business experts:** explain workflows, exception cases, and industry regulations.
+- **Development team:** explains technical behavior, investigates issues, and implements fixes.
+- **Testing or quality team:** prepares scenarios, facilitates sessions, records evidence, and tracks defects.
+- **Operations or support team:** evaluates deployability, monitoring, incident handling, and user support.
+- **Security, data, or compliance:** participates when the product handles sensitive data, access control, or specialized obligations.
+- **Partners or customers:** confirm integrations, coordinated workflows, and committed acceptance terms.
+- **Release approver:** reviews results, residual risks, and makes acceptance decisions.
 
-Một người có thể đại diện cho nhiều vai trò, nhưng cần tránh giả định rằng một đại diện có thể thay mặt mọi nhóm người dùng. Nếu các nhóm sử dụng sản phẩm có quy trình hoặc quyền khác nhau, nên chọn người tham gia phản ánh được sự khác biệt đó.
+One person may represent multiple roles, yet avoid assuming one representative can speak for every user group. If groups using the product have different workflows or permissions, select participants reflecting those differences.
 
-## 2. Xác định ai cần tham gia và họ cần đóng góp điều gì
+## 2. Identifying Who Needs to Participate and What They Contribute
 
-Lập danh sách bên liên quan trước khi chốt lịch. Có thể bắt đầu từ hành trình người dùng, yêu cầu, tiêu chí chấp nhận, quy trình vận hành và các quyết định cần được xác nhận.
+List stakeholders before locking in the schedule. You can start from user journeys, requirements, acceptance criteria, operational workflows, and decisions needing confirmation.
 
-Với mỗi bên, hãy làm rõ:
+For each party, clarify:
 
-- Họ đại diện cho nhóm người dùng hoặc trách nhiệm nào?
-- Họ hiểu phần nghiệp vụ hoặc hệ thống nào?
-- Họ cần kiểm tra, tư vấn hay phê duyệt?
-- Họ có quyền truy cập môi trường và dữ liệu cần thiết không?
-- Họ có thể dành thời gian vào giai đoạn nào?
-- Ai là người thay thế nếu họ vắng mặt?
-- Họ cần nhận kết quả và thông tin theo cách nào?
+- Which user group or responsibility do they represent?
+- Which business area or system part do they understand?
+- Do they need to test, advise, or approve?
+- Do they have access to the required environment and data?
+- In which phases can they allocate time?
+- Who is their backup if they are absent?
+- How do they need to receive results and updates?
 
-### Ma trận vai trò và đóng góp
+### Role and Contribution Matrix
 
-| Bên liên quan | Đóng góp chính | Thời điểm tham gia phù hợp |
+| Stakeholder | Primary Contribution | Appropriate Participation Timing |
 |---|---|---|
-| Chủ sản phẩm | Xác nhận mục tiêu, tiêu chí chấp nhận và ưu tiên | Khi lập kế hoạch, đầu phiên UAT và khi quyết định kết quả |
-| Người dùng đại diện | Thực hiện nhiệm vụ và phản hồi trải nghiệm | Khi môi trường và dữ liệu đã sẵn sàng |
-| Chuyên gia nghiệp vụ | Xác nhận quy tắc, dữ liệu và ngoại lệ | Khi thiết kế kịch bản và phân tích phản hồi |
-| Nhóm phát triển | Hỗ trợ điều tra và sửa lỗi | Trong suốt thời gian kiểm thử, theo lịch trực |
-| Nhóm kiểm thử | Điều phối, ghi nhận và theo dõi bằng chứng | Trước, trong và sau các phiên |
-| Nhóm vận hành | Xác nhận quy trình triển khai, giám sát và hỗ trợ | Trước phát hành và trong diễn tập vận hành |
-| Bảo mật hoặc tuân thủ | Xem xét yêu cầu kiểm soát đặc thù | Theo các điểm kiểm soát và thay đổi liên quan |
-| Khách hàng hoặc đối tác | Xác nhận quy trình tích hợp và điều kiện nghiệm thu | Theo mốc đã thống nhất trong kế hoạch |
+| Product owner | Confirm goals, acceptance criteria, and priorities | During planning, UAT kickoff, and outcome decisions |
+| User representatives | Execute tasks and give experience feedback | Once environment and data are ready |
+| Business experts | Confirm rules, data, and exceptions | During scenario design and feedback analysis |
+| Development team | Support investigation and bug fixing | Throughout testing, per on-call/support schedule |
+| Testing team | Facilitate, record, and track evidence | Before, during, and after sessions |
+| Operations team | Confirm deploy, monitoring, and support workflows | Pre-release and during operational drills |
+| Security or compliance | Review specialized control requirements | At control gates and related changes |
+| Customer or partner | Confirm integration workflows and acceptance conditions | Per milestones agreed in the plan |
 
-Bảng này là điểm khởi đầu. Với từng dự án, cần gắn người hoặc nhóm cụ thể với một nhiệm vụ và kết quả mong đợi. Tránh mời quá nhiều người vào mọi phiên vì điều đó làm tăng chi phí phối hợp và khiến trách nhiệm không rõ.
+This table is a starting point. For each project, tie specific individuals or groups to a task and expected outcome. Avoid inviting too many people to every session, as that raises coordination overhead and blurs accountability.
 
-### Chọn người dùng đại diện
+### Selecting User Representatives
 
-Người dùng tham gia nên phản ánh các nhóm có cách sử dụng khác nhau. Có thể xét:
+Participating users should reflect groups with different ways of using the product. Consider:
 
-- Vai trò và quyền truy cập.
-- Tần suất và mức độ phức tạp của công việc.
-- Kinh nghiệm với sản phẩm hiện tại.
-- Khu vực, ngôn ngữ, thiết bị hoặc điều kiện làm việc.
-- Nhu cầu tiếp cận và công nghệ hỗ trợ.
-- Những tình huống ngoại lệ mà họ thường gặp.
+- Roles and access permissions.
+- Frequency and complexity of work.
+- Experience with the current product.
+- Region, language, device, or working conditions.
+- Accessibility needs and assistive technologies.
+- Exception situations they commonly encounter.
 
-Không nên chỉ chọn người dùng thành thạo nhất hoặc người quen với nhóm phát triển. Người mới có thể phát hiện vấn đề về hướng dẫn và khả năng khám phá; người dùng thường xuyên có thể nhận ra quy trình chậm hoặc thiếu thao tác; chuyên gia nghiệp vụ có thể phát hiện sai lệch quy tắc.
+Do not select only the most proficient users or those familiar with the development team. New users can uncover issues with instructions and discoverability; frequent users can spot slow workflows or missing actions; business experts can spot rule discrepancies.
 
-Khi số người tham gia bị giới hạn, hãy ghi rõ nhóm nào được đại diện và nhóm nào chưa có tiếng nói. Kết quả của một nhóm nhỏ không tự động đại diện cho toàn bộ khách hàng.
+When participant numbers are limited, clearly record which groups are represented and which have not yet been heard. Results from a small group do not automatically represent the entire customer base.
 
-## 3. Xác định mục tiêu, phạm vi và kết quả của từng phiên
+## 3. Defining Objectives, Scope, and Outcomes for Each Session
 
-Một phiên tham gia hiệu quả cần có mục tiêu cụ thể. “Mời người dùng kiểm tra sản phẩm” là mô tả quá rộng. Hãy xác định câu hỏi cần trả lời và bằng chứng mong đợi.
+An effective participation session needs a concrete objective. "Invite users to test the product" is too broad. Define the questions to answer and expected evidence.
 
-Ví dụ:
+Examples:
 
-- Người dùng có thể hoàn thành quy trình tạo đơn mà không cần trợ giúp không?
-- Nhân viên có thể tìm và xử lý yêu cầu hoàn tiền theo chính sách không?
-- Người quản trị có thể phân quyền đúng cho các nhóm người dùng không?
-- Nhóm vận hành có thể triển khai, giám sát và quay lui theo hướng dẫn không?
-- Đối tác có thể gửi và nhận dữ liệu theo hợp đồng tích hợp không?
+- Can users complete the order creation workflow without assistance?
+- Can staff locate and process refund requests per policy?
+- Can administrators assign permissions properly for user groups?
+- Can operations deploy, monitor, and roll back following the guide?
+- Can partners send and receive data per the integration contract?
 
-Với mỗi phiên, nên ghi:
+For each session, record:
 
-- Mục tiêu và phạm vi.
-- Người tham gia và vai trò.
-- Nhiệm vụ hoặc kịch bản sẽ thực hiện.
-- Điều kiện bắt đầu và dữ liệu cần thiết.
-- Môi trường, phiên bản và quyền truy cập.
-- Thời lượng dự kiến.
-- Người điều phối và người ghi nhận.
-- Cách gửi phản hồi.
-- Kết quả cần có sau phiên.
+- Objective and scope.
+- Participants and roles.
+- Tasks or scenarios to execute.
+- Entry conditions and required data.
+- Environment, version, and access permissions.
+- Expected duration.
+- Facilitator and note-taker.
+- Feedback submission method.
+- Post-session deliverables needed.
 
-### Phân biệt các loại phiên tham gia
+### Distinguishing Types of Participation Sessions
 
-Không phải mọi cuộc họp đều là một phiên kiểm thử. Có thể chia thành:
+Not every meeting is a test session. They can be divided into:
 
-- **Phiên định hướng:** giới thiệu mục tiêu, phạm vi, môi trường và cách ghi nhận vấn đề.
-- **Phiên thực hiện UAT:** người dùng tự hoàn thành các nhiệm vụ theo kịch bản hoặc mục tiêu.
-- **Phiên khám phá:** người tham gia sử dụng sản phẩm theo tình huống thực tế để tìm vấn đề chưa được dự đoán.
-- **Phiên rà soát nghiệp vụ:** chuyên gia kiểm tra quy tắc, dữ liệu và trường hợp ngoại lệ.
-- **Phiên xác nhận vận hành:** nhóm vận hành kiểm tra hướng dẫn, giám sát, quyền và khả năng phục hồi.
-- **Phiên phân loại phản hồi:** các bên liên quan xem xét vấn đề, thống nhất tác động và ưu tiên.
-- **Phiên quyết định chấp nhận:** người có thẩm quyền đánh giá bằng chứng và rủi ro còn lại.
+- **Orientation session:** introduces objectives, scope, environment, and how to log issues.
+- **UAT execution session:** users independently complete tasks by scenario or goal.
+- **Exploratory session:** participants use the product on realistic situations to find unanticipated issues.
+- **Business review session:** experts inspect rules, data, and exception cases.
+- **Operational validation session:** operations checks guides, monitoring, permissions, and recoverability.
+- **Feedback triage session:** stakeholders review issues, agree on impact and priority.
+- **Acceptance decision session:** authorized personnel evaluate evidence and residual risks.
 
-Việc tách mục tiêu giúp người tham gia chuẩn bị đúng. Một phiên khám phá cần không gian để thử nghiệm và trao đổi; một phiên xác nhận tiêu chí cần tập trung vào bằng chứng và điều kiện đạt.
+Separating objectives helps participants prepare properly. An exploratory session needs room to experiment and discuss; a criteria confirmation session must focus on evidence and pass conditions.
 
-## 4. Lập lịch tham gia theo các mốc của dự án
+## 4. Scheduling Participation Around Project Milestones
 
-Lịch nên được xây dựng ngược từ ngày cần quyết định chấp nhận hoặc phát hành. Cần dành thời gian cho chuẩn bị, thực hiện, phân loại phản hồi, sửa lỗi, kiểm thử lại và xác nhận cuối cùng.
+The schedule should be built backward from the date an acceptance or release decision is needed. Allocate time for preparation, execution, feedback triage, bug fixing, re-testing, and final confirmation.
 
-Không nên xếp toàn bộ UAT sát ngày phát hành. Nếu người dùng phát hiện vấn đề lớn, nhóm cần có thời gian điều tra, sửa và tổ chức kiểm tra lại.
+Do not stack all UAT right before release day. If users discover a major issue, the team needs time to investigate, fix, and organize re-testing.
 
-### Các giai đoạn gợi ý
+### Suggested Phases
 
-| Giai đoạn | Hoạt động | Bên tham gia chính | Kết quả |
+| Phase | Activities | Key Participants | Deliverable |
 |---|---|---|---|
-| Lập kế hoạch | Xác định mục tiêu, người đại diện, phạm vi và lịch | Chủ sản phẩm, kiểm thử, nghiệp vụ | Kế hoạch tham gia |
-| Chuẩn bị | Hoàn thiện môi trường, tài khoản, dữ liệu và hướng dẫn | Kiểm thử, phát triển, vận hành | Điều kiện sẵn sàng |
-| Định hướng | Giải thích nhiệm vụ, cách dùng và cách gửi phản hồi | Người dùng, điều phối viên | Người tham gia sẵn sàng |
-| Thực hiện | Chạy kịch bản, khám phá và ghi nhận kết quả | Người dùng, chuyên gia, kiểm thử | Kết quả và phản hồi ban đầu |
-| Phân loại | Xác minh, phân loại và ưu tiên vấn đề | Nghiệp vụ, phát triển, kiểm thử | Danh sách hành động |
-| Sửa và kiểm tra lại | Sửa lỗi, xác nhận bản sửa và chạy hồi quy | Phát triển, kiểm thử, người xác nhận | Bằng chứng xử lý |
-| Chấp nhận | Xem xét tiêu chí, ngoại lệ và rủi ro còn lại | Chủ sản phẩm, người phê duyệt | Quyết định chấp nhận |
-| Theo dõi sau phát hành | Thu thập phản hồi và kiểm tra vận hành | Người dùng, hỗ trợ, vận hành | Vấn đề sau triển khai và bài học |
+| Planning | Define goals, representatives, scope, and schedule | Product owner, testing, business | Engagement plan |
+| Preparation | Finalize environment, accounts, data, and guides | Testing, development, operations | Readiness conditions |
+| Orientation | Explain tasks, usage, and how to submit feedback | Users, coordinator | Participants ready |
+| Execution | Run scenarios, explore, and record results | Users, experts, testing | Initial results and feedback |
+| Triage | Verify, categorize, and prioritize issues | Business, development, testing | Action list |
+| Fix and re-test | Fix defects, confirm fixes, and run regression | Development, testing, verifiers | Resolution evidence |
+| Acceptance | Review criteria, exceptions, and residual risks | Product owner, approvers | Acceptance decision |
+| Post-release monitoring | Collect feedback and check operations | Users, support, operations | Post-deploy issues and lessons |
 
-### Ví dụ lịch UAT trong hai tuần
+### Example Two-Week UAT Schedule
 
-Lịch dưới đây chỉ minh họa cách phân bổ thời gian. Quy mô thực tế phụ thuộc số lượng luồng, người tham gia và mức độ rủi ro.
+The schedule below only illustrates time allocation. Actual scale depends on number of flows, participants, and risk level.
 
-| Thời điểm | Hoạt động | Người cần có mặt |
+| Timing | Activity | Required Attendees |
 |---|---|---|
-| Ngày 1 | Chốt phạm vi, tiêu chí và người đại diện | Chủ sản phẩm, nghiệp vụ, kiểm thử |
-| Ngày 2–3 | Chuẩn bị môi trường, tài khoản và dữ liệu | Phát triển, kiểm thử, vận hành |
-| Ngày 4 | Hướng dẫn và kiểm tra sẵn sàng | Điều phối viên, người dùng |
-| Ngày 5–7 | Thực hiện các kịch bản nghiệp vụ chính | Người dùng đại diện, chuyên gia |
-| Ngày 8 | Phân loại và ưu tiên phản hồi | Nghiệp vụ, phát triển, kiểm thử |
-| Ngày 9–10 | Sửa lỗi và kiểm tra lại | Phát triển, kiểm thử, người xác nhận |
-| Ngày 11 | Chạy hồi quy các luồng bị ảnh hưởng | Kiểm thử, người dùng khi cần |
-| Ngày 12 | Xem xét kết quả và rủi ro còn lại | Chủ sản phẩm, vận hành, người phê duyệt |
-| Ngày 13–14 | Dự phòng, xử lý vấn đề còn mở và quyết định | Các bên theo vấn đề |
+| Day 1 | Lock scope, criteria, and representatives | Product owner, business, testing |
+| Days 2–3 | Prepare environment, accounts, and data | Development, testing, operations |
+| Day 4 | Orientation and readiness check | Coordinator, users |
+| Days 5–7 | Execute main business scenarios | User representatives, experts |
+| Day 8 | Triage and prioritize feedback | Business, development, testing |
+| Days 9–10 | Fix defects and re-test | Development, testing, verifiers |
+| Day 11 | Run regression on affected flows | Testing, users when needed |
+| Day 12 | Review results and residual risks | Product owner, operations, approver |
+| Days 13–14 | Buffer, resolve remaining issues, and decide | Parties per issue |
 
-Ngày dự phòng rất quan trọng. Lịch không nên giả định mọi kịch bản đều chạy đạt ngay lần đầu hoặc mọi người tham gia đều luôn sẵn sàng.
+Buffer days are critical. The schedule must not assume every scenario passes on the first run or every participant is always available.
 
-## 5. Bảo đảm lịch khả thi và tôn trọng thời gian của người tham gia
+## 5. Ensuring a Feasible Schedule and Respecting Participants' Time
 
-Người dùng và chuyên gia nghiệp vụ thường có công việc vận hành hàng ngày. Lịch kiểm thử cần được thống nhất sớm và tránh gây gián đoạn không cần thiết.
+Users and business experts usually have daily operational duties. Test schedules must be agreed upon early and avoid unnecessary disruption.
 
-Các nguyên tắc thực tế:
+Practical principles:
 
-- Mời người tham gia sớm, nêu rõ mục tiêu và thời lượng cần dành.
-- Chia phiên dài thành các phiên ngắn theo hành trình hoặc vai trò.
-- Gửi tài liệu, kịch bản và yêu cầu chuẩn bị trước.
-- Tránh xếp nhiều phiên có cùng một chuyên gia vào cùng thời điểm.
-- Dành thời gian nghỉ và thời gian ghi nhận phản hồi.
-- Có người thay thế cho vai trò quan trọng.
-- Xác nhận lại lịch khi môi trường hoặc bản dựng thay đổi.
-- Dùng phiên không đồng bộ khi người tham gia chỉ cần xem xét tài liệu hoặc gửi nhận xét.
-- Không yêu cầu người dùng lặp lại một kịch bản nếu đã có bằng chứng đáng tin cậy và không có thay đổi liên quan.
+- Invite participants early, stating objectives and required time commitment.
+- Break long sessions into short sessions by journey or role.
+- Send documents, scenarios, and prep requirements in advance.
+- Avoid scheduling multiple sessions with the same expert at the same time.
+- Leave time for breaks and feedback recording.
+- Have backups for critical roles.
+- Re-confirm the schedule when environments or builds change.
+- Use asynchronous sessions when participants only need to review documents or send comments.
+- Do not ask users to repeat a scenario if reliable evidence already exists and no relevant changes occurred.
 
-### Xử lý thay đổi lịch và vắng mặt
+### Handling Schedule Changes and Absences
 
-Nếu người tham gia không thể tham dự, điều phối viên cần đánh giá vai trò đó có bắt buộc cho phiên hay không. Có thể chuyển lịch, mời người thay thế đủ năng lực hoặc tách phần xác nhận cần thiết sang một phiên khác.
+If a participant cannot attend, the coordinator must assess whether that role is mandatory for the session. The session can be rescheduled, a capable backup invited, or the required confirmation split into another session.
 
-Không nên đánh dấu một tiêu chí nghiệp vụ đã được chấp nhận chỉ vì người có trách nhiệm vắng mặt. Nếu không có người đủ thẩm quyền, ghi trạng thái chờ xác nhận và nêu ảnh hưởng đến quyết định phát hành.
+Do not mark a business criterion as accepted simply because the accountable person was absent. If no authorized person is present, record status as pending confirmation and note the impact on the release decision.
 
-Khi bản dựng hoặc môi trường chưa sẵn sàng, hãy thông báo sớm, nêu rõ điều kiện chưa đạt và đề xuất lịch mới. Không nên để người tham gia dành thời gian vào một phiên mà họ không thể thực hiện nhiệm vụ.
+When the build or environment is not ready, notify early, state which entry conditions failed, and propose a new time. Do not let participants spend time in a session where they cannot complete tasks.
 
-## 6. Chuẩn bị trước khi mời người dùng kiểm thử
+## 6. Preparing Before Inviting Users to Test
 
-Chuẩn bị tốt giúp phiên kiểm thử tập trung vào sản phẩm thay vì mất thời gian giải quyết vấn đề truy cập hoặc dữ liệu.
+Good preparation keeps test sessions focused on the product instead of wasting time on access or data issues.
 
-### Môi trường và bản dựng
+### Environment and Build
 
-Xác nhận:
+Confirm:
 
-- Bản dựng đúng phiên bản và có ghi nhận mã phát hành.
-- Môi trường ổn định, có thể truy cập từ nơi người tham gia làm việc.
-- Các dịch vụ phụ thuộc cần thiết đã sẵn sàng.
-- Cấu hình và feature flag phù hợp với phạm vi.
-- Có cách khôi phục hoặc đặt lại trạng thái giữa các lần chạy.
-- Log và cơ chế thu thập bằng chứng hoạt động.
+- Build is the exact version with release ID recorded.
+- Environment is stable and accessible from where participants work.
+- Required dependent services are ready.
+- Configuration and feature flags match the scope.
+- A way exists to restore or reset state between runs.
+- Logs and evidence collection mechanisms are working.
 
-### Tài khoản và quyền
+### Accounts and Permissions
 
-Chuẩn bị tài khoản theo vai trò thực tế. Mỗi người chỉ nên có quyền cần thiết cho nhiệm vụ. Không chia sẻ tài khoản cá nhân hoặc thông tin xác thực nhạy cảm qua tài liệu chung.
+Prepare accounts following realistic roles. Each person should only have permissions needed for their tasks. Do not share personal accounts or sensitive credentials via shared documents.
 
-Nếu có nhiều vai trò, chuẩn bị ma trận tài khoản và quyền. Kiểm tra trước việc đăng nhập, hết hạn phiên, đổi mật khẩu hoặc xác thực nhiều yếu tố nếu chúng thuộc phạm vi.
+If there are multiple roles, prepare an account and permission matrix. Pre-check login, session timeout, password changes, or multi-factor authentication if in scope.
 
-### Dữ liệu kiểm thử
+### Test Data
 
-Dữ liệu cần đủ đại diện cho kịch bản và có thể tái tạo. Có thể chuẩn bị:
+Data must be representative of scenarios and reproducible. Prepare:
 
-- Dữ liệu bình thường cho hành trình chính.
-- Dữ liệu biên hoặc trường hợp ngoại lệ.
-- Dữ liệu ở nhiều trạng thái.
-- Dữ liệu liên quan giữa nhiều bản ghi.
-- Dữ liệu để kiểm tra quyền và phân tách người dùng.
-- Dữ liệu sạch để chạy lại sau khi sửa lỗi.
+- Normal data for main journeys.
+- Boundary data or exception cases.
+- Data in multiple states.
+- Linked data across multiple records.
+- Data to test permissions and user isolation.
+- Clean data to re-run after bug fixes.
 
-Dữ liệu cần được bảo vệ phù hợp. Tránh dùng dữ liệu cá nhân hoặc giao dịch thật nếu không có cơ sở và biện pháp kiểm soát thích hợp.
+Data must be appropriately protected. Avoid using personal or real transaction data without proper justification and controls.
 
-### Kịch bản và hướng dẫn
+### Scenarios and Instructions
 
-Kịch bản nên mô tả mục tiêu, điều kiện đầu vào và kết quả mong đợi bằng ngôn ngữ nghiệp vụ. Không nên viết quá chi tiết đến mức buộc người dùng chỉ làm theo từng cú nhấp chuột nếu mục tiêu là đánh giá tính dễ sử dụng.
+Scenarios should describe goals, input conditions, and expected outcomes in business language. Do not write so prescriptively that users only follow click-by-click instructions if the goal is evaluating ease of use.
 
-Ví dụ:
+Example:
 
-- Mục tiêu: hoàn tất một đơn hàng bằng phương thức thanh toán được hỗ trợ.
-- Điều kiện: tài khoản khách hàng hợp lệ, sản phẩm còn hàng và địa chỉ giao hàng hợp lệ.
-- Kết quả mong đợi: đơn được tạo, tổng tiền chính xác, giao dịch có trạng thái phù hợp và người dùng nhận được xác nhận.
+- Objective: complete an order using a supported payment method.
+- Conditions: valid customer account, in-stock item, and valid shipping address.
+- Expected outcome: order created, total accurate, transaction has appropriate status, and user receives confirmation.
 
-Người điều phối có thể cung cấp hướng dẫn về cách báo vấn đề, nhưng không nên hướng người dùng đến câu trả lời mong muốn hoặc giải thích thay họ trong lúc đánh giá khả năng sử dụng.
+Facilitators may provide instructions on how to report issues, yet should not steer users toward desired answers or explain things on their behalf during usability evaluation.
 
-## 7. Điều phối phiên kiểm thử hiệu quả
+## 7. Facilitating Effective Test Sessions
 
-Người điều phối giữ cho phiên tập trung vào mục tiêu và bảo đảm mọi phản hồi được ghi nhận. Họ không nên áp đặt kết luận hoặc biến phiên UAT thành buổi trình diễn của nhóm phát triển.
+Facilitators keep sessions focused on goals and ensure all feedback is recorded. They must not impose conclusions or turn UAT sessions into development team showcases.
 
-Trước phiên:
+Before the session:
 
-- Nhắc lại mục tiêu và phạm vi.
-- Xác nhận người tham gia, tài khoản, dữ liệu và môi trường.
-- Nêu rõ thời lượng và cách yêu cầu hỗ trợ.
-- Giải thích cách ghi nhận vấn đề và phân biệt câu hỏi với lỗi.
-- Thống nhất cách xử lý nếu môi trường bị gián đoạn.
+- Restate objectives and scope.
+- Confirm participants, accounts, data, and environment.
+- Clarify duration and how to request support.
+- Explain how issues are logged and distinguish questions from defects.
+- Agree on how to handle environment interruptions.
 
-Trong phiên:
+During the session:
 
-- Để người dùng thực hiện nhiệm vụ theo cách tự nhiên.
-- Quan sát nơi họ do dự, hiểu nhầm hoặc cần trợ giúp.
-- Ghi lại hành động, kết quả, thời điểm và bối cảnh.
-- Hỏi câu hỏi mở để hiểu lý do đằng sau phản hồi.
-- Không vội giải thích hoặc sửa thao tác thay người dùng.
-- Ghi nhận cả vấn đề kỹ thuật, nghiệp vụ và trải nghiệm.
-- Nếu phiên bị chặn, ghi rõ nguyên nhân và quyết định tiếp tục hay dừng.
+- Let users perform tasks naturally.
+- Observe where they hesitate, misunderstand, or need help.
+- Record actions, outcomes, timestamps, and context.
+- Ask open-ended questions to understand the reason behind feedback.
+- Do not rush to explain or correct actions for the user.
+- Record technical, business, and experience issues alike.
+- If the session is blocked, record the cause and decide whether to continue or stop.
 
-Sau phiên:
+After the session:
 
-- Xác nhận lại các phát hiện với người tham gia.
-- Làm rõ mức độ ảnh hưởng và tần suất nếu có thể.
-- Tóm tắt những gì đã hoàn thành và còn bỏ ngỏ.
-- Gửi đường dẫn hoặc mã tham chiếu để người tham gia theo dõi.
-- Thông báo bước tiếp theo và thời điểm dự kiến phản hồi.
+- Confirm findings with participants.
+- Clarify impact and frequency if possible.
+- Summarize what was completed and what remains open.
+- Send tracking links or reference IDs to participants.
+- Communicate next steps and expected response timing.
 
-### Cách đặt câu hỏi để thu thập phản hồi
+### How to Ask Questions to Gather Feedback
 
-Câu hỏi nên khuyến khích mô tả trải nghiệm, không dẫn dắt người dùng.
+Questions should encourage describing experience, without leading the user.
 
-Câu hỏi hữu ích:
+Useful questions:
 
-- Bạn mong đợi điều gì xảy ra ở bước này?
-- Điều gì khiến bạn dừng lại hoặc không chắc nên làm gì?
-- Kết quả hiển thị có phù hợp với công việc của bạn không?
-- Nếu thao tác này thất bại, bạn cần biết điều gì để tiếp tục?
-- Bạn thường xử lý tình huống này trong quy trình hiện tại như thế nào?
-- Phần nào gây mất thời gian hoặc dễ nhầm lẫn nhất?
+- What did you expect to happen at this step?
+- What made you pause or feel unsure what to do?
+- Do the displayed results fit your work?
+- If this operation fails, what do you need to know to continue?
+- How do you usually handle this situation in your current workflow?
+- Which part was most time-consuming or confusing?
 
-Tránh câu hỏi như “Bạn thấy chức năng này tốt chứ?” hoặc “Bạn có đồng ý đây chỉ là lỗi nhỏ không?” vì chúng có thể ảnh hưởng đến câu trả lời.
+Avoid questions like "Do you think this feature is good?" or "Do you agree this is just a minor bug?" because they can bias the answer.
 
-## 8. Thu thập và ghi nhận phản hồi có cấu trúc
+## 8. Collecting and Logging Structured Feedback
 
-Phản hồi có thể đến từ biểu mẫu, công cụ quản lý lỗi, ghi chú phiên, email nội bộ, cuộc họp hoặc trao đổi trực tiếp. Dù nguồn nào, nhóm cũng cần đưa thông tin vào một nơi có thể theo dõi và liên kết với bản dựng, kịch bản và người gửi.
+Feedback may come from forms, bug trackers, session notes, internal emails, meetings, or direct conversations. Regardless of source, the team must bring information into one trackable place linked to build, scenario, and reporter.
 
-Một bản ghi phản hồi nên có:
+A feedback record should contain:
 
-- Mã định danh.
-- Người gửi hoặc nhóm đại diện.
-- Ngày giờ và phiên kiểm thử.
-- Bản dựng, môi trường và thiết bị.
-- Kịch bản hoặc nhiệm vụ liên quan.
-- Mô tả quan sát được.
-- Kết quả mong đợi và thực tế.
-- Các bước tái hiện nếu là lỗi.
-- Mức độ ảnh hưởng và tần suất.
-- Bằng chứng như ảnh chụp, log hoặc video đã được phép lưu.
-- Loại phản hồi và trạng thái xử lý.
-- Người phụ trách và thời hạn tiếp theo.
+- Identifier.
+- Reporter or represented group.
+- Date/time and test session.
+- Build, environment, and device.
+- Related scenario or task.
+- Description of what was observed.
+- Expected and actual results.
+- Reproduction steps if it is a defect.
+- Impact severity and frequency.
+- Evidence such as permitted screenshots, logs, or videos.
+- Feedback type and resolution status.
+- Assigned owner and next deadline.
 
-### Phân biệt các loại phản hồi
+### Distinguishing Feedback Types
 
-| Loại | Ý nghĩa | Ví dụ |
+| Type | Meaning | Example |
 |---|---|---|
-| Lỗi chức năng | Hành vi khác yêu cầu hoặc quy tắc đã thống nhất | Đơn hàng không lưu sau khi thanh toán |
-| Vấn đề dữ liệu | Dữ liệu sai, thiếu, trùng hoặc không nhất quán | Tổng tiền trong hóa đơn khác tổng tiền đơn |
-| Vấn đề trải nghiệm | Người dùng khó hiểu, khó tìm hoặc khó hoàn thành nhiệm vụ | Nút xác nhận không rõ ý nghĩa |
-| Yêu cầu cải tiến | Đề xuất thay đổi để tăng giá trị hoặc hiệu quả | Bổ sung bộ lọc thường dùng |
-| Câu hỏi hoặc làm rõ | Người dùng chưa hiểu quy tắc hoặc cách sử dụng | Không rõ khi nào đơn được coi là hoàn tất |
-| Vấn đề môi trường | Không thể thực hiện do cấu hình hoặc phụ thuộc | Không đăng nhập được vì dịch vụ thử nghiệm ngừng hoạt động |
-| Rủi ro hoặc lo ngại | Hành vi có thể gây hậu quả nhưng cần xác minh thêm | Người dùng lo rằng dữ liệu của nhóm khác có thể bị xem |
+| Functional defect | Behavior differs from requirements or agreed rules | Order not saved after payment |
+| Data issue | Data wrong, missing, duplicated, or inconsistent | Invoice total differs from order total |
+| Experience issue | Users struggle to understand, find, or complete tasks | Confirm button meaning is unclear |
+| Improvement request | Suggestion to increase value or efficiency | Add frequently used filter |
+| Question or clarification | User does not understand rule or usage | Unclear when an order is considered complete |
+| Environment issue | Cannot execute due to configuration or dependency | Cannot log in because test service is down |
+| Risk or concern | Behavior may have consequences requiring verification | User worries another team's data could be viewed |
 
-Không nên phân loại mọi phản hồi là lỗi. Một đề xuất cải tiến có thể có giá trị nhưng không phải vi phạm tiêu chí chấp nhận hiện tại. Một câu hỏi có thể chỉ ra tài liệu chưa rõ hoặc thiết kế khó hiểu. Nhóm cần giữ nguyên ý kiến của người gửi trước khi diễn giải hoặc phân loại.
+Do not classify all feedback as defects. An improvement suggestion may be valuable yet not violate current acceptance criteria. A question may point to unclear documentation or confusing design. Keep the reporter's original wording before interpreting or categorizing.
 
-## 9. Phân loại và ưu tiên phản hồi
+## 9. Triaging and Prioritizing Feedback
 
-Sau khi tiếp nhận, nhóm cần triage để quyết định phản hồi nào cần sửa ngay, phản hồi nào cần điều tra, phản hồi nào là đề xuất và phản hồi nào cần làm rõ.
+After intake, the team must triage to decide which feedback needs immediate fixing, which needs investigation, which is a suggestion, and which needs clarification.
 
-### Xác minh trước khi ưu tiên
+### Verify Before Prioritizing
 
-Với một phản hồi, hãy hỏi:
+For a piece of feedback, ask:
 
-- Có thể tái hiện không?
-- Hành vi có khác yêu cầu hoặc tiêu chí chấp nhận không?
-- Phạm vi ảnh hưởng là một người dùng, một vai trò hay nhiều người dùng?
-- Có ảnh hưởng đến dữ liệu, tiền, quyền truy cập hoặc vận hành không?
-- Vấn đề xuất hiện thường xuyên hay chỉ trong một điều kiện cụ thể?
-- Có cách làm việc thay thế an toàn không?
-- Đây là vấn đề mới hay đã được ghi nhận?
-- Cần ai tham gia để xác nhận cách diễn giải?
+- Is it reproducible?
+- Does behavior differ from requirements or acceptance criteria?
+- Is the impact scope one user, one role, or many users?
+- Does it affect data, money, access permissions, or operations?
+- Does the issue occur frequently or only under specific conditions?
+- Is there a safe workaround?
+- Is this a new issue or already logged?
+- Who needs to be involved to confirm interpretation?
 
-Không nên bác bỏ phản hồi chỉ vì người gửi không cung cấp đầy đủ bước tái hiện. Có thể cần hỗ trợ họ bổ sung thông tin hoặc quan sát lại hành vi.
+Do not dismiss feedback merely because the reporter did not provide complete reproduction steps. You may need to help them add details or re-observe the behavior.
 
-### Ưu tiên theo tác động và mức khẩn cấp
+### Prioritizing by Impact and Urgency
 
-Có thể dùng các mức sau:
+The following levels can be used:
 
-| Mức | Tiêu chí tham khảo | Hành động |
+| Level | Reference Criteria | Action |
 |---|---|---|
-| Khẩn cấp | Chặn quy trình cốt lõi, gây mất dữ liệu, giao dịch sai hoặc lộ thông tin nghiêm trọng | Dừng hoặc hạn chế phát hành, điều tra ngay |
-| Cao | Ảnh hưởng đáng kể đến nghiệp vụ hoặc nhiều người dùng, không có cách thay thế phù hợp | Ưu tiên sửa trước chấp nhận |
-| Trung bình | Ảnh hưởng một phần, có cách thay thế hoặc phạm vi hạn chế | Lập kế hoạch xử lý và xác nhận rủi ro |
-| Thấp | Tác động nhỏ, chủ yếu về trình bày hoặc cải tiến | Đưa vào backlog hoặc xem xét sau |
+| Critical | Blocks core workflow, causes data loss, wrong transactions, or serious information leak | Halt or restrict release, investigate immediately |
+| High | Significantly impacts business or many users, no suitable workaround | Prioritize fixing before acceptance |
+| Medium | Partial impact, workaround exists, or limited scope | Schedule resolution and confirm risk |
+| Low | Minor impact, mostly presentation or improvements | Place in backlog or review later |
 
-Mức ưu tiên cần dựa trên bối cảnh. Một lỗi giao diện có thể có mức ảnh hưởng cao nếu nó khiến người dùng không thể hoàn thành giao dịch. Một lỗi chỉ xuất hiện ở một vai trò ít dùng vẫn có thể nghiêm trọng nếu vai trò đó xử lý dữ liệu nhạy cảm.
+Priority must be context-based. A UI bug may have high impact if it prevents users from completing a transaction. A bug appearing only for a rarely used role can still be severe if that role handles sensitive data.
 
-### Phân biệt mức ưu tiên với thứ tự xử lý
+### Distinguishing Priority from Resolution Order
 
-Mức ưu tiên phản ánh tầm quan trọng của vấn đề. Thứ tự xử lý còn phụ thuộc vào quan hệ phụ thuộc, khả năng sửa, thời gian cần xác minh và lịch tham gia của người dùng. Một lỗi cao có thể cần điều tra trước; một lỗi khác có thể được sửa nhanh và kiểm tra ngay để giảm rủi ro.
+Priority reflects issue importance. Resolution order also depends on dependencies, fixability, verification time needed, and user availability. One high-priority defect may need investigation first; another defect may be fixed quickly and verified right away to reduce risk.
 
-Mọi quyết định hạ mức ưu tiên hoặc trì hoãn vấn đề ảnh hưởng đến tiêu chí chấp nhận cần được ghi lại cùng lý do và người chấp thuận.
+Any decision to downgrade priority or defer an issue affecting acceptance criteria must be recorded with rationale and approver.
 
-## 10. Điều tra và chuyển phản hồi thành hành động
+## 10. Investigating and Turning Feedback into Action
 
-Một phản hồi đã được phân loại cần có bước tiếp theo rõ ràng. Không nên để vấn đề ở trạng thái “đã nhận” mà không có người phụ trách.
+Triaged feedback needs a clear next step. Issues must not sit in "received" status with no accountable owner.
 
-Quy trình xử lý có thể gồm:
+The handling workflow may include:
 
-1. **Tiếp nhận:** tạo bản ghi và xác nhận với người gửi.
-2. **Làm rõ:** bổ sung bối cảnh, dữ liệu, bước tái hiện và mức ảnh hưởng.
-3. **Phân loại:** xác định lỗi, vấn đề dữ liệu, trải nghiệm, yêu cầu cải tiến, câu hỏi hoặc môi trường.
-4. **Ưu tiên:** đánh giá tác động, khẩn cấp và rủi ro còn lại.
-5. **Giao xử lý:** chỉ định nhóm hoặc cá nhân chịu trách nhiệm.
-6. **Điều tra:** xác định nguyên nhân và phạm vi ảnh hưởng.
-7. **Quyết định:** sửa, thay đổi yêu cầu, chấp nhận có điều kiện, hoãn hoặc từ chối có giải thích.
-8. **Kiểm tra lại:** xác minh bản sửa trong môi trường phù hợp.
-9. **Hồi quy:** chạy các kiểm thử liên quan để tìm tác động dây chuyền.
-10. **Phản hồi lại:** thông báo kết quả cho người gửi và cập nhật trạng thái.
+1. **Intake:** create a record and acknowledge to the reporter.
+2. **Clarify:** add context, data, reproduction steps, and impact level.
+3. **Categorize:** determine defect, data issue, experience, improvement request, question, or environment.
+4. **Prioritize:** assess impact, urgency, and residual risk.
+5. **Assign:** designate accountable team or individual.
+6. **Investigate:** identify root cause and impact scope.
+7. **Decide:** fix, change requirement, conditionally accept, defer, or decline with explanation.
+8. **Re-test:** verify the fix in an appropriate environment.
+9. **Regression:** run related tests to check for ripple effects.
+10. **Follow up:** communicate outcome to the reporter and update status.
 
-Nếu phản hồi là yêu cầu thay đổi phạm vi, cần đưa qua quy trình quản lý thay đổi. Không nên tự động thêm vào bản phát hành chỉ vì một người tham gia đề xuất. Hãy đánh giá giá trị, chi phí, rủi ro và ảnh hưởng đến tiêu chí chấp nhận.
+If feedback is a scope change request, route it through the change management process. Do not automatically add it to the release merely because one participant suggested it. Evaluate value, cost, risk, and impact on acceptance criteria.
 
-### Khi các bên có ý kiến khác nhau
+### When Parties Disagree
 
-Bất đồng có thể xuất hiện khi người dùng cho rằng hành vi không phù hợp, còn nhóm phát triển cho rằng hệ thống làm đúng đặc tả. Trong trường hợp đó:
+Disagreements may arise when users find behavior unsuitable while development says the system follows specifications. In that case:
 
-- Ghi lại cả hành vi quan sát được và kỳ vọng của người dùng.
-- Xác định nguồn yêu cầu hoặc quy tắc đã thống nhất.
-- Làm rõ liệu vấn đề nằm ở sản phẩm, đặc tả hay cách truyền đạt.
-- Mời chủ sản phẩm hoặc chuyên gia nghiệp vụ quyết định quy tắc.
-- Ghi nhận quyết định và lý do.
-- Cập nhật tiêu chí, tài liệu hoặc kiểm thử nếu cần.
+- Record both observed behavior and user expectation.
+- Identify the requirement source or agreed rule.
+- Clarify whether the issue lies in the product, specification, or communication.
+- Invite the product owner or business expert to decide the rule.
+- Record the decision and rationale.
+- Update criteria, documentation, or tests if needed.
 
-Không nên kết luận rằng người dùng sai chỉ vì hành vi phù hợp với tài liệu hiện tại. Phản hồi có thể cho thấy tài liệu hoặc yêu cầu đã không phản ánh đúng công việc thực tế.
+Do not conclude the user is wrong simply because behavior matches current docs. Feedback may reveal that docs or requirements failed to reflect real work.
 
-## 11. Kiểm tra lại bản sửa và xác nhận với người tham gia
+## 11. Re-testing Fixes and Confirming with Participants
 
-Sau khi sửa, cần xác minh vấn đề đã được giải quyết trong điều kiện có thể tái hiện. Với vấn đề ảnh hưởng đến người dùng hoặc quy tắc nghiệp vụ, nên mời người gửi hoặc người đại diện phù hợp xác nhận lại khi cần.
+After fixing, verify the issue is resolved under reproducible conditions. For issues affecting users or business rules, invite the reporter or an appropriate representative to re-confirm when needed.
 
-Việc kiểm tra lại gồm:
+Re-testing includes:
 
-- Xác nhận phiên bản chứa bản sửa.
-- Dùng lại dữ liệu và điều kiện liên quan.
-- Thực hiện lại các bước gây ra vấn đề.
-- Kiểm tra kết quả mong đợi.
-- Chạy hồi quy ở các luồng hoặc thành phần có liên quan.
-- Ghi lại bằng chứng và người xác nhận.
-- Cập nhật trạng thái phản hồi.
+- Confirming the version containing the fix.
+- Reusing relevant data and conditions.
+- Re-executing the steps that triggered the issue.
+- Checking expected outcomes.
+- Running regression on related flows or components.
+- Recording evidence and verifier.
+- Updating feedback status.
 
-Cần phân biệt “đã sửa mã” với “đã xác minh bản sửa”. Một công việc phát triển hoàn tất chưa chứng minh người dùng không còn gặp vấn đề.
+Distinguish "code fixed" from "fix verified." A completed development task does not prove users no longer encounter the issue.
 
-Nếu người gửi không thể tham gia kiểm tra lại, có thể dùng người đại diện cùng vai trò hoặc bằng chứng kiểm thử phù hợp. Báo cáo cần ghi rõ ai xác nhận và điều kiện xác nhận. Với vấn đề có tác động cao, không nên tự đánh dấu được chấp nhận chỉ vì người gửi chưa phản hồi.
+If the reporter cannot join re-testing, use a representative of the same role or appropriate test evidence. Reports must clearly state who confirmed and under what conditions. For high-impact issues, do not mark as accepted merely because the reporter has not responded.
 
-### Xử lý khi bản sửa chưa đạt
+### Handling Unsuccessful Fixes
 
-Nếu lỗi vẫn tái hiện:
+If the defect still reproduces:
 
-- Mở lại vấn đề hoặc tạo vấn đề liên quan.
-- Ghi lại khác biệt giữa kết quả thực tế và mong đợi.
-- Cập nhật mức ưu tiên nếu tác động thay đổi.
-- Yêu cầu điều tra bổ sung.
-- Điều chỉnh lịch kiểm thử và quyết định chấp nhận nếu cần.
+- Reopen the issue or link a related issue.
+- Record differences between actual and expected outcomes.
+- Update priority if impact changed.
+- Request further investigation.
+- Adjust test schedule and acceptance decision if needed.
 
-Nếu bản sửa giải quyết lỗi nhưng làm thay đổi quy tắc nghiệp vụ, cần xác nhận lại yêu cầu với người có thẩm quyền. Không nên coi mọi thay đổi sau phản hồi là một bản sửa kỹ thuật đơn thuần.
+If the fix resolves the bug yet changes a business rule, re-confirm requirements with the authorized person. Do not treat every post-feedback change as a purely technical fix.
 
-## 12. Quản lý phản hồi ngoài phạm vi và rủi ro còn lại
+## 12. Managing Out-of-Scope Feedback and Residual Risks
 
-Không phải mọi đề xuất đều có thể xử lý trong bản phát hành hiện tại. Một số phản hồi có thể được chuyển sang backlog, một số cần thay đổi phạm vi và một số có thể được chấp nhận có điều kiện.
+Not every suggestion can be addressed in the current release. Some feedback moves to the backlog, some requires scope changes, and some may be conditionally accepted.
 
-Khi trì hoãn hoặc không thực hiện, cần ghi:
+When deferring or not implementing, record:
 
-- Nội dung phản hồi và người gửi.
-- Lý do chưa xử lý.
-- Ảnh hưởng nếu giữ nguyên hành vi.
-- Biện pháp thay thế hoặc giảm thiểu.
-- Người có thẩm quyền quyết định.
-- Thời điểm hoặc điều kiện xem xét lại.
-- Kế hoạch thông báo cho người bị ảnh hưởng.
+- Feedback content and reporter.
+- Reason not handled yet.
+- Impact of keeping current behavior.
+- Workaround or mitigation measure.
+- Authorized decision-maker.
+- Timing or condition for re-evaluation.
+- Plan to notify affected parties.
 
-Không nên dùng trạng thái “đã đóng” cho một đề xuất chỉ vì nhóm không định thực hiện. Có thể dùng các trạng thái riêng như “đưa vào backlog”, “không thuộc phạm vi”, “đã chấp nhận rủi ro” hoặc “không thực hiện có lý do”.
+Do not use "closed" status for a suggestion simply because the team does not intend to build it. Use distinct statuses like "moved to backlog," "out of scope," "risk accepted," or "won't do with rationale."
 
-Với lỗi nghiêm trọng hoặc vấn đề liên quan đến bảo mật, dữ liệu và giao dịch, cần đánh giá ảnh hưởng đến quyết định phát hành. Một ngoại lệ phải có người chấp nhận và cơ sở rõ ràng.
+For critical defects or issues involving security, data, and transactions, assess impact on the release decision. An exception must have an acceptor and clear basis.
 
-## 13. Theo dõi trạng thái và truyền đạt tiến độ
+## 13. Tracking Status and Communicating Progress
 
-Một quy trình phản hồi cần có trạng thái thống nhất để mọi người biết vấn đề đang ở đâu.
+A feedback process needs consistent statuses so everyone knows where issues stand.
 
-Ví dụ:
+Example:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| Mới tiếp nhận | Đã ghi nhận nhưng chưa phân loại |
-| Cần làm rõ | Thiếu thông tin để xác minh hoặc ưu tiên |
-| Đang triage | Đang đánh giá loại và mức độ ảnh hưởng |
-| Đã giao xử lý | Có người hoặc nhóm chịu trách nhiệm |
-| Đang điều tra | Đang tìm nguyên nhân hoặc phạm vi |
-| Đang sửa | Đã xác định hướng xử lý |
-| Chờ kiểm tra lại | Có bản sửa hoặc thay đổi cần xác minh |
-| Đã xác minh | Bằng chứng cho thấy hành động đáp ứng kỳ vọng |
-| Đã đóng | Có quyết định cuối cùng và thông tin đã được thông báo |
-| Đã hoãn hoặc chấp nhận | Chưa xử lý trong phạm vi hiện tại, có lý do và quyết định |
+| New | Logged but not yet categorized |
+| Needs Clarification | Missing info to verify or prioritize |
+| In Triage | Assessing type and impact level |
+| Assigned | Accountable person or team designated |
+| Investigating | Finding root cause or scope |
+| Fixing | Resolution path identified |
+| Ready for Retest | Fix or change ready for verification |
+| Verified | Evidence shows action meets expectations |
+| Closed | Final decision reached and communicated |
+| Deferred or Accepted | Not handled in current scope, with rationale and decision |
 
-Nhóm nên công bố cách xem trạng thái, thời gian phản hồi dự kiến và đầu mối liên hệ. Không nên hứa thời hạn sửa trước khi đánh giá mức độ và độ phức tạp; có thể cam kết thời điểm cập nhật tiếp theo nếu chưa thể đưa ra thời hạn hoàn tất.
+The team should publish how to view status, expected response times, and points of contact. Do not promise fix deadlines before assessing severity and complexity; commit to a next update time if a completion deadline cannot yet be given.
 
-### Nhịp cập nhật
+### Update Cadence
 
-Tùy quy mô, có thể dùng:
+Depending on scale, use:
 
-- Cập nhật nhanh hằng ngày trong giai đoạn UAT tập trung.
-- Phiên triage định kỳ để xử lý vấn đề mới.
-- Báo cáo giữa kỳ về số lượng, mức độ và vấn đề đang chặn.
-- Tổng kết cuối phiên về những gì đã xác minh và còn bỏ ngỏ.
-- Cập nhật sau phát hành về vấn đề đã được xử lý hoặc phát sinh mới.
+- Quick daily updates during focused UAT phases.
+- Periodic triage sessions to handle new issues.
+- Mid-cycle reports on volume, severity, and blockers.
+- End-of-session summaries of what was verified and what remains open.
+- Post-release updates on resolved or newly arising issues.
 
-Thông tin cần ngắn gọn, nhất quán và có đường dẫn đến bản ghi chi tiết. Người tham gia không nên phải hỏi nhiều lần mới biết phản hồi của họ đã được tiếp nhận hay chưa.
+Updates should be concise, consistent, and link to detailed records. Participants should not have to ask repeatedly whether their feedback was received.
 
-## 14. Tiêu chí hoàn tất tham gia và chấp nhận
+## 14. Criteria for Completing Participation and Acceptance
 
-Một đợt UAT không hoàn tất chỉ vì lịch đã kết thúc hoặc người dùng đã tham dự đủ số phiên. Cần xác định điều kiện kết thúc dựa trên bằng chứng và quyết định.
+A UAT cycle is not complete simply because the calendar ended or users attended enough sessions. Exit conditions must be defined based on evidence and decisions.
 
-Các tiêu chí có thể gồm:
+Criteria may include:
 
-- Những nhóm người dùng hoặc vai trò bắt buộc đã tham gia hoặc có đại diện được chấp nhận.
-- Các luồng và tiêu chí chấp nhận ưu tiên đã được kiểm tra.
-- Kết quả, phản hồi và vấn đề được ghi nhận có thể truy vết.
-- Các vấn đề nghiêm trọng đã được giải quyết hoặc có quyết định chấp nhận rủi ro hợp lệ.
-- Các bản sửa quan trọng đã được kiểm tra lại.
-- Rủi ro còn lại, phần ngoài phạm vi và giới hạn môi trường đã được thông báo.
-- Người có thẩm quyền đã xem xét bằng chứng và đưa ra quyết định.
-- Các bên liên quan biết kết quả và bước tiếp theo.
+- Mandatory user groups or roles participated or had accepted representation.
+- Priority flows and acceptance criteria have been checked.
+- Results, feedback, and issues are recorded traceably.
+- Critical issues are resolved or have valid risk acceptance decisions.
+- Important fixes have been re-tested.
+- Residual risks, out-of-scope parts, and environment limitations have been communicated.
+- Authorized personnel have reviewed evidence and made a decision.
+- Stakeholders know the outcome and next steps.
 
-### Không dùng số lượng phản hồi làm tiêu chí duy nhất
+### Do Not Use Feedback Count as the Sole Criterion
 
-Ít phản hồi không đồng nghĩa sản phẩm tốt. Người dùng có thể không có đủ thời gian, không hiểu cách gửi vấn đề hoặc không đại diện đúng nhóm. Nhiều phản hồi cũng không nhất thiết có nghĩa sản phẩm kém; phiên khám phá có thể làm lộ các điểm cải tiến mà trước đó chưa được hỏi đến.
+Little feedback does not mean a good product. Users may have lacked time, not understood how to submit issues, or not represented the right groups. Lots of feedback also does not necessarily mean a poor product; exploratory sessions can reveal improvements not previously asked about.
 
-Hãy xem xét chất lượng phản hồi, mức bao phủ nhiệm vụ, mức độ tham gia của các vai trò và bằng chứng cho từng tiêu chí.
+Evaluate feedback quality, task coverage, role participation levels, and evidence for each criterion.
 
-## 15. Ví dụ: lập lịch và xử lý phản hồi cho hệ thống đặt lịch dịch vụ
+## 15. Example: Scheduling and Feedback Handling for a Service Booking System
 
-Giả sử một sản phẩm cho phép khách hàng đặt lịch, nhân viên quản lý lịch và quản trị viên cấu hình dịch vụ. Nhóm chuẩn bị UAT trước khi triển khai.
+Suppose a product lets customers book appointments, staff manage schedules, and administrators configure services. The team prepares UAT before deployment.
 
-### Xác định người tham gia
+### Identifying Participants
 
-| Người tham gia | Vai trò | Nhiệm vụ |
+| Participant | Role | Tasks |
 |---|---|---|
-| Chủ sản phẩm | Quyết định nghiệp vụ | Xác nhận chính sách đặt, đổi và hủy lịch |
-| Khách hàng đại diện | Người dùng cuối | Tìm dịch vụ, chọn giờ và thay đổi lịch |
-| Nhân viên phục vụ | Người dùng nghiệp vụ | Xem lịch, xác nhận và cập nhật trạng thái |
-| Quản trị viên | Quản lý cấu hình | Tạo dịch vụ, thời lượng và khung giờ |
-| Nhóm vận hành | Vận hành hệ thống | Kiểm tra giám sát, cảnh báo và quy trình xử lý sự cố |
-| Nhóm phát triển và kiểm thử | Hỗ trợ kỹ thuật | Chuẩn bị môi trường, điều tra và kiểm tra lại |
+| Product owner | Business decisions | Confirm booking, rescheduling, and cancellation policies |
+| Representative customers | End users | Search services, pick times, and modify appointments |
+| Service staff | Business users | View schedules, confirm, and update statuses |
+| Administrators | Configuration management | Create services, durations, and time slots |
+| Operations team | System operations | Check monitoring, alerts, and incident workflows |
+| Development and testing | Technical support | Prepare environment, investigate, and re-test |
 
-### Lập lịch tham gia
+### Scheduling Participation
 
-- Buổi đầu: chủ sản phẩm và chuyên gia nghiệp vụ xác nhận chính sách.
-- Buổi thứ hai: nhóm kỹ thuật chuẩn bị môi trường, tài khoản và dữ liệu.
-- Hai buổi tiếp theo: khách hàng và nhân viên thực hiện các nhiệm vụ riêng.
-- Một buổi triage: nhóm cùng phân loại phản hồi và thống nhất ưu tiên.
-- Thời gian sửa và kiểm tra lại: dành cho các vấn đề quan trọng.
-- Buổi cuối: chủ sản phẩm, vận hành và người phê duyệt xem xét kết quả.
+- Initial session: product owner and business experts confirm policies.
+- Second session: technical team prepares environment, accounts, and data.
+- Next two sessions: customers and staff execute their respective tasks.
+- One triage session: team jointly categorizes feedback and agrees on priorities.
+- Fix and re-test window: reserved for important issues.
+- Final session: product owner, operations, and approver review results.
 
-### Ví dụ phản hồi và cách xử lý
+### Feedback Examples and Handling
 
-| Phản hồi | Phân loại | Hành động |
+| Feedback | Classification | Action |
 |---|---|---|
-| Hai khách hàng có thể chọn cùng một khung giờ | Lỗi chức năng hoặc toàn vẹn dữ liệu | Ưu tiên cao, kiểm tra đồng thời và cơ chế giữ chỗ |
-| Nhân viên không thấy lịch vừa được khách hàng đổi | Vấn đề đồng bộ hoặc thông báo | Điều tra sự kiện và cập nhật trạng thái |
-| Khách hàng không hiểu múi giờ hiển thị | Vấn đề trải nghiệm | Làm rõ quy tắc, sửa nội dung và kiểm tra lại với người dùng |
-| Quản trị viên muốn thêm bộ lọc theo địa điểm | Yêu cầu cải tiến | Đánh giá giá trị và đưa vào kế hoạch sản phẩm |
-| Môi trường UAT không gửi được tin nhắn | Vấn đề môi trường | Ghi nhận giới hạn, khôi phục phụ thuộc hoặc dùng phương án thử nghiệm đã thống nhất |
+| Two customers can pick the same time slot | Functional or data integrity defect | High priority, check concurrency and slot-holding mechanism |
+| Staff do not see an appointment a customer just modified | Sync or notification issue | Investigate events and status updates |
+| Customers do not understand displayed time zone | Experience issue | Clarify rule, update content, and re-check with users |
+| Admin wants to add a location filter | Improvement request | Evaluate value and add to product roadmap |
+| UAT environment cannot send SMS messages | Environment issue | Note limitation, restore dependency, or use agreed test option |
 
-Sau khi sửa lỗi đặt trùng lịch, nhóm kiểm thử lại tình huống hai khách hàng chọn cùng một khung giờ. Người dùng đại diện có thể xác nhận rằng thông báo và hành vi mới dễ hiểu. Chủ sản phẩm xác nhận quy tắc nghiệp vụ; nhóm kỹ thuật cung cấp bằng chứng về tính nhất quán dữ liệu. Chỉ khi các bằng chứng cần thiết đã có, nhóm mới cập nhật trạng thái và đưa vấn đề vào quyết định chấp nhận.
+After fixing the double-booking bug, the team re-tests the scenario where two customers pick the same slot. User representatives can confirm the new message and behavior are understandable. The product owner confirms the business rule; the technical team provides data consistency evidence. Only once required evidence is gathered does the team update status and feed the issue into the acceptance decision.
 
-## 16. Mẫu kế hoạch tham gia và lịch UAT
+## 16. Participation Plan and UAT Schedule Template
 
-Có thể dùng mẫu sau để chuẩn bị một đợt tham gia:
+Use the following template to prepare an engagement cycle:
 
 ~~~text
-MỤC TIÊU UAT:
-Bản dựng / phiên bản:
-Môi trường:
-Thời gian bắt đầu và kết thúc:
+UAT OBJECTIVE:
+Build / Version:
+Environment:
+Start and End Dates:
 
-BÊN LIÊN QUAN:
-- Nhóm người dùng đại diện:
-- Chủ sản phẩm:
-- Chuyên gia nghiệp vụ:
-- Phát triển / kiểm thử:
-- Vận hành / bảo mật / tuân thủ:
-- Người phê duyệt:
-- Người thay thế:
+STAKEHOLDERS:
+- User representative groups:
+- Product owner:
+- Business experts:
+- Development / Testing:
+- Operations / Security / Compliance:
+- Approver:
+- Backups:
 
-PHẠM VI:
-- Luồng nghiệp vụ:
-- Tiêu chí chấp nhận:
-- Ngoài phạm vi:
-- Rủi ro cần chú ý:
+SCOPE:
+- Business flows:
+- Acceptance criteria:
+- Out of scope:
+- Risks to watch:
 
-CHUẨN BỊ:
-- Tài khoản và quyền:
-- Dữ liệu:
-- Hướng dẫn:
-- Công cụ ghi nhận:
-- Người hỗ trợ:
-- Điều kiện sẵn sàng:
+PREPARATION:
+- Accounts and permissions:
+- Data:
+- Guides:
+- Logging tools:
+- Support staff:
+- Entry conditions:
 
-LỊCH:
-- Phiên định hướng:
-- Phiên thực hiện:
-- Phiên triage:
-- Thời gian sửa:
-- Phiên kiểm tra lại:
-- Phiên quyết định:
+SCHEDULE:
+- Orientation session:
+- Execution sessions:
+- Triage session:
+- Fix window:
+- Re-test session:
+- Decision session:
 
-KẾT QUẢ:
-- Nhiệm vụ đã hoàn thành:
-- Phản hồi đã ghi nhận:
-- Vấn đề còn mở:
-- Rủi ro còn lại:
-- Quyết định và người phê duyệt:
+OUTCOMES:
+- Completed tasks:
+- Recorded feedback:
+- Open issues:
+- Residual risks:
+- Decision and approver:
 ~~~
 
-## 17. Mẫu ghi nhận và theo dõi phản hồi
+## 17. Feedback Logging and Tracking Template
 
 ~~~text
-MÃ PHẢN HỒI:
-NGƯỜI GỬI / NHÓM:
-NGÀY GIỜ:
-PHIÊN UAT:
-BẢN DỰNG / MÔI TRƯỜNG:
+FEEDBACK ID:
+REPORTER / GROUP:
+DATE & TIME:
+UAT SESSION:
+BUILD / ENVIRONMENT:
 
-LOẠI:
-Lỗi chức năng / Dữ liệu / Trải nghiệm / Cải tiến /
-Câu hỏi / Môi trường / Rủi ro
+TYPE:
+Functional Defect / Data / Experience / Improvement /
+Question / Environment / Risk
 
-MÔ TẢ:
-NHIỆM VỤ LIÊN QUAN:
-CÁC BƯỚC TÁI HIỆN:
-KẾT QUẢ MONG ĐỢI:
-KẾT QUẢ THỰC TẾ:
-TẦN SUẤT / PHẠM VI ẢNH HƯỞNG:
-BẰNG CHỨNG:
+DESCRIPTION:
+RELATED TASK:
+REPRODUCTION STEPS:
+EXPECTED RESULT:
+ACTUAL RESULT:
+FREQUENCY / IMPACT SCOPE:
+EVIDENCE:
 
-MỨC ƯU TIÊN:
-NGƯỜI / NHÓM PHỤ TRÁCH:
-HÀNH ĐỘNG:
-THỜI HẠN CẬP NHẬT:
-KẾT QUẢ KIỂM TRA LẠI:
-NGƯỜI XÁC NHẬN:
-TRẠNG THÁI CUỐI:
-THÔNG TIN ĐÃ GỬI LẠI CHO NGƯỜI PHẢN HỒI:
+PRIORITY:
+ASSIGNED PERSON / TEAM:
+ACTION:
+UPDATE DEADLINE:
+RE-TEST RESULT:
+VERIFIER:
+FINAL STATUS:
+INFO SENT BACK TO REPORTER:
 ~~~
 
-Mẫu cần được điều chỉnh cho công cụ quản lý hiện có. Không nên bắt người dùng điền quá nhiều trường kỹ thuật; điều phối viên có thể bổ sung phiên bản, log và thông tin môi trường sau khi tiếp nhận.
+Templates should be adapted to existing management tools. Do not force users to fill out too many technical fields; coordinators can append version, logs, and environment details after intake.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-- **Mời người dùng quá muộn:** không còn thời gian để xử lý phản hồi quan trọng.
-- **Chỉ mời người quen thuộc với nhóm phát triển:** góc nhìn người dùng mới hoặc nhóm ít được đại diện bị bỏ sót.
-- **Không xác định mục tiêu từng phiên:** người tham gia không biết cần đánh giá điều gì.
-- **Lịch không có thời gian dự phòng:** một lỗi lớn có thể làm toàn bộ mốc nghiệm thu bị trễ.
-- **Môi trường và dữ liệu chưa sẵn sàng:** thời gian tham gia bị lãng phí vào vấn đề chuẩn bị.
-- **Điều phối dẫn dắt người dùng:** phản hồi bị ảnh hưởng bởi cách nhóm giải thích sản phẩm.
-- **Gộp mọi phản hồi thành lỗi:** đề xuất cải tiến, câu hỏi và vấn đề môi trường bị xử lý sai.
-- **Không có người sở hữu phản hồi:** vấn đề bị ghi nhận nhưng không được điều tra hoặc cập nhật.
-- **Chỉ sửa mà không kiểm tra lại:** chưa có bằng chứng rằng vấn đề đã được giải quyết.
-- **Không thông báo kết quả cho người gửi:** người tham gia mất niềm tin và có thể không phản hồi trong lần sau.
-- **Đóng UAT theo lịch thay vì theo bằng chứng:** các tiêu chí quan trọng có thể vẫn chưa được xác nhận.
-- **Coi im lặng là đồng ý:** không có phản hồi không đồng nghĩa người dùng đã chấp nhận.
+- **Inviting users too late:** no time left to handle critical feedback.
+- **Inviting only people familiar with the dev team:** perspectives of new users or underrepresented groups are missed.
+- **Not defining objectives per session:** participants do not know what to evaluate.
+- **Schedule with no buffer time:** one major defect can delay the entire acceptance milestone.
+- **Environment and data not ready:** participation time is wasted on setup issues.
+- **Facilitators leading users:** feedback is skewed by how the team explains the product.
+- **Lumping all feedback into defects:** improvement suggestions, questions, and environment issues are mishandled.
+- **No feedback owner:** issues get logged yet are never investigated or updated.
+- **Fixing without re-testing:** no evidence the issue was actually resolved.
+- **Not communicating results back to reporters:** participants lose trust and may disengage next time.
+- **Closing UAT by calendar instead of evidence:** critical criteria may remain unconfirmed.
+- **Treating silence as consent:** no feedback does not mean users accepted.
 
-## Kết luận
+## Conclusion
 
-Lập lịch tham gia và xử lý phản hồi là phần thiết yếu của kiểm thử chấp nhận. Nhóm cần xác định đúng người đại diện, mục tiêu của từng phiên, điều kiện chuẩn bị, thời gian thực hiện, thời gian phân loại và kiểm tra lại. Lịch cần phản ánh công việc thực tế của người tham gia và có dự phòng cho vấn đề phát sinh.
+Scheduling participation and handling feedback are essential parts of acceptance testing. The team must identify the right representatives, session objectives, preparation conditions, execution windows, triage, and re-testing. Schedules must reflect participants' actual workloads and include buffers for emerging issues.
 
-Mỗi phản hồi cần được ghi nhận, xác minh, phân loại, ưu tiên, giao người xử lý và theo dõi đến khi có kết quả hoặc quyết định rõ ràng. Khi người tham gia nhận được thông tin về cách phản hồi của họ được xử lý, nhóm có thể duy trì sự tin cậy và sử dụng bằng chứng UAT để đưa ra quyết định chấp nhận sản phẩm có cơ sở.
+Every piece of feedback must be logged, verified, categorized, prioritized, assigned, and tracked until a clear outcome or decision is reached. When participants receive updates on how their feedback was handled, the team maintains trust and can use UAT evidence to make well-founded product acceptance decisions.

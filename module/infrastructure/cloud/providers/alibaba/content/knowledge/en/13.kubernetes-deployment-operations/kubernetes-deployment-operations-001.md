@@ -1,71 +1,71 @@
-# Đóng gói ứng dụng thành Deployment và StatefulSet trên Alibaba Cloud ACK
+# Packaging Applications into Deployments and StatefulSets on Alibaba Cloud ACK
 
-Khi chuyển ứng dụng lên **Alibaba Cloud Container Service for Kubernetes (ACK)**, cần trả lời hai câu hỏi khác nhau: **đóng gói chương trình thành container image như thế nào** và **chọn Kubernetes workload controller nào để duy trì ứng dụng**. Một API Spring Boot thường phù hợp với **Deployment** vì các replica có thể thay thế cho nhau. Một ứng dụng cần danh tính mạng và volume riêng cho từng replica có thể cần **StatefulSet**. Chọn nhầm controller có thể gây gián đoạn khi rolling update hoặc làm mất quyền truy cập tới dữ liệu sau khi Pod được thay.
+When migrating an application to **Alibaba Cloud Container Service for Kubernetes (ACK)**, two distinct questions must be answered: **how to package the program into a container image** and **which Kubernetes workload controller to choose to run and maintain the application**. A Spring Boot API is typically suited to a **Deployment** because its replicas are interchangeable. An application that requires a dedicated network identity and volume per replica may need a **StatefulSet**. Choosing the wrong controller can cause service disruption during rolling updates or loss of access to data after a Pod is replaced.
 
-Bài thuộc chương **Triển khai và vận hành Kubernetes** của mô-đun **CLOUD_PROVIDERS_ALIBABA**. Nội dung kết nối việc xây dựng và vận hành ứng dụng trên Alibaba Cloud với **ACK Managed**, **ECS node pools**, **Container Registry (ACR)**, **VPC**, **RAM/RBAC**, **OSS**, **RDS**, load balancing, quan sát, an toàn dữ liệu và chi phí.
+This lesson belongs to the **Kubernetes Deployment and Operations** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. The content connects building and operating applications on Alibaba Cloud with **ACK Managed**, **ECS node pools**, **Container Registry (ACR)**, **VPC**, **RAM/RBAC**, **OSS**, **RDS**, load balancing, observability, data safety, and cost.
 
-> **Phạm vi và giả định:** bài sử dụng ACK Managed với Kubernetes version được Alibaba Cloud hỗ trợ; ví dụ tạo namespace **orders-lab** ở region Singapore. Registry hostname, image digest, database và resource IDs là **placeholder** và phải được thay trước khi chạy. Các lệnh ghi/xóa tài nguyên chỉ thực hiện trong cluster lab có quyền; không áp dụng trực tiếp cho production. Hành vi StorageClass, CSI, feature gate và chính sách lưu PVC tùy version/region, cần kiểm tra thực tế.
+> **Scope and assumptions:** This lesson uses ACK Managed with an Alibaba Cloud-supported Kubernetes version; examples create the **orders-lab** namespace in the Singapore region. Registry hostnames, image digests, databases, and resource IDs are **placeholders** and must be replaced before execution. Resource write/delete commands must only be run in an authorized lab cluster; do not apply them directly to production. StorageClass, CSI, feature gate, and PVC retention behavior depend on version and region and must be verified against the actual environment.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Xây dựng và gắn phiên bản **OCI container image** từ ứng dụng, đẩy image lên ACR và cấu hình ACK kéo image an toàn.
-2. Phân biệt **Pod**, **ReplicaSet**, **Deployment**, **StatefulSet**, **Service**, **PVC/PV** và **StorageClass**.
-3. Viết Deployment cho API stateless có resources, probes, Service, rolling update, security context và phân bố replica.
-4. Viết StatefulSet có headless Service, ordinal hostname, **volumeClaimTemplates** và StorageClass thích hợp với ACK.
-5. Hiểu **RollingUpdate, Recreate, OnDelete, partition, readiness, PDB, HPA** và các thao tác rollout/rollback.
-6. Phân biệt **Pod bị thay**, **PVC được giữ** và **dữ liệu đã được nhân bản/backup**; không đánh đồng StatefulSet với database HA.
-7. Chẩn đoán Pending, ImagePullBackOff, CrashLoopBackOff, VolumeAttachment, lỗi zone và ứng dụng Unhealthy.
-8. Lập checklist triển khai production gồm IAM/RAM, secrets, image supply chain, networking, observability, backup và kiểm soát chi phí.
+1. Build and version an **OCI container image** from an application, push the image to ACR, and configure ACK to pull images securely.
+2. Distinguish between **Pod**, **ReplicaSet**, **Deployment**, **StatefulSet**, **Service**, **PVC/PV**, and **StorageClass**.
+3. Write a Deployment for a stateless API with resources, probes, Service, rolling update, security context, and replica distribution.
+4. Write a StatefulSet with a headless Service, ordinal hostnames, **volumeClaimTemplates**, and a StorageClass suitable for ACK.
+5. Understand **RollingUpdate, Recreate, OnDelete, partition, readiness, PDB, HPA**, and rollout/rollback operations.
+6. Distinguish between **Pod replacement**, **PVC retention**, and **replicated/backed-up data**; avoid equating StatefulSet with database HA.
+7. Diagnose Pending, ImagePullBackOff, CrashLoopBackOff, VolumeAttachment, zone errors, and Unhealthy applications.
+8. Build a production deployment checklist covering IAM/RAM, secrets, image supply chain, networking, observability, backup, and cost control.
 
-## 2. Trước khi viết YAML: ứng dụng của bạn có state gì?
+## 2. Before Writing YAML: What State Does Your Application Have?
 
-**Deployment** và **StatefulSet** đều quản lý **tập hợp Pod mong muốn**, nhưng mỗi controller bảo đảm những thuộc tính khác nhau.
+Both **Deployment** and **StatefulSet** manage a **desired set of Pods**, but each controller guarantees different properties.
 
-| Câu hỏi | Deployment | StatefulSet |
+| Question | Deployment | StatefulSet |
 | --- | --- | --- |
-| Các replica có thể thay thế nhau hoàn toàn? | **Có**, đây là tình huống điển hình | Không bắt buộc; thường có danh tính riêng |
-| Pod name ổn định sau khi thay Pod? | **Không**, tên Pod/ReplicaSet có thể đổi | **Có**, ví dụ web-0, web-1 |
-| Mạng ổn định theo từng replica? | Dùng Service chung; Pod IP có thể đổi | Có thể có DNS cố định theo ordinal qua **headless Service** |
-| Từng replica cần PVC riêng? | Không tự tạo PVC riêng cho mỗi replica từ template | **volumeClaimTemplates** tạo PVC riêng |
-| Thứ tự tạo/xóa Pod? | Controller tối ưu duy trì replicas, không bảo đảm thứ tự | **OrderedReady** mặc định hoặc **Parallel** theo yêu cầu |
-| Rolling update | Thay ReplicaSet và Pods theo maxSurge/maxUnavailable | Cập nhật theo ordinal, thường từ số lớn xuống nhỏ |
-| Có tự cấu hình replication dữ liệu? | **Không** | **Không** |
-| Trường hợp phù hợp | Stateless API, web frontend, stateless consumer | Replica cần identity/disk riêng: broker, database tự quản, shard, hệ thống stateful |
+| Are replicas completely interchangeable? | **Yes**, this is the typical case | Not necessarily; they often have distinct identities |
+| Is the Pod name stable after Pod replacement? | **No**, Pod/ReplicaSet names may change | **Yes**, for example `web-0`, `web-1` |
+| Is networking stable per replica? | Uses a shared Service; Pod IP may change | Can have fixed ordinal DNS via a **headless Service** |
+| Does each replica need its own PVC? | Does not automatically create per-replica PVCs from a template | **volumeClaimTemplates** creates dedicated PVCs |
+| Pod creation/deletion order? | Controller optimizes maintaining replicas, no ordering guarantee | **OrderedReady** by default, or **Parallel** as requested |
+| Rolling update | Replaces ReplicaSets and Pods per maxSurge/maxUnavailable | Updates by ordinal, typically from highest to lowest |
+| Automatically configures data replication? | **No** | **No** |
+| Suitable use cases | Stateless API, web frontend, stateless consumer | Replicas needing dedicated identity/disk: brokers, self-managed databases, shards, stateful systems |
 
-**Quy tắc chọn nhanh:** nếu trạng thái dài hạn được lưu ở **RDS, OSS, Redis managed, NAS** và Pod API có thể bị xóa/tạo lại mà không mất nghiệp vụ, hãy bắt đầu với **Deployment**. Chỉ chọn **StatefulSet** khi các replica thực sự cần **identity ổn định, lưu trữ gắn riêng hoặc thứ tự khởi động/cập nhật**.
+**Quick selection rule:** If long-term state is stored in **RDS, OSS, managed Redis, or NAS** and an API Pod can be deleted/recreated without business data loss, start with a **Deployment**. Choose **StatefulSet** only when replicas genuinely require **stable identity, dedicated attached storage, or ordered startup/updates**.
 
-### 2.1 Sơ đồ quan hệ điều khiển
+### 2.1 Controller Relationship Diagram
 
 ~~~mermaid
 flowchart TB
   BUILD["Source code → Dockerfile → OCI Image → ACR"] --> DEV["Deployment"]
   BUILD --> STS["StatefulSet"]
   DEV --> RS["ReplicaSet"]
-  RS --> APODS["orders-api Pod A/B/C có thể thay thế"]
+  RS --> APODS["orders-api Pod A/B/C interchangeable"]
   APODS --> SVC["ClusterIP Service → ALB Ingress"]
-  STS --> BPODS["web-state-0, web-state-1 ổn định theo ordinal"]
+  STS --> BPODS["web-state-0, web-state-1 stable by ordinal"]
   BPODS --> HEAD["Headless Service → Pod DNS"]
   BPODS --> CLAIM["PVC per ordinal"]
   CLAIM --> CSI["ACK CSI → Cloud Disk / NAS PV"]
   SVC --> DB["RDS / OSS / data services"]
 ~~~
 
-**Kubernetes control plane** tiếp nhận manifest, lưu trạng thái, controller điều hòa số Pod, scheduler chọn node, kubelet chạy container. **ACK Managed** vận hành control plane nhưng nhóm ứng dụng vẫn chịu trách nhiệm **image, resources, storage, Service, readiness, quyền và dữ liệu**.
+The **Kubernetes control plane** accepts manifests and stores state, controllers reconcile Pod counts, the scheduler selects nodes, and kubelet runs containers. **ACK Managed** operates the control plane, while the application team remains responsible for **images, resources, storage, Services, readiness, permissions, and data**.
 
-## 3. Chuẩn bị môi trường ACK và ACR
+## 3. Preparing the ACK and ACR Environment
 
-### 3.1 Điều kiện cần có
+### 3.1 Prerequisites
 
-- ACK Managed cluster đã ở trạng thái sử dụng được, Kubernetes version còn hỗ trợ.
-- Truy cập **kubeconfig** đã được cấp theo **RAM + Kubernetes RBAC**; chỉ thao tác trong namespace được ủy quyền.
-- Worker ECS node pools có capacity phù hợp; VPC/vSwitch, CNI, security group, DNS và route tới registry/DB hoạt động.
-- ACR repository riêng tư; có quyền push image từ CI và pull image từ ACK.
-- Nếu làm StatefulSet với Cloud Disk, đã cài/kiểm tra **CSI components**, có StorageClass và đủ quota/dung lượng tại zone.
-- Có chính sách logs/monitoring, budget và quy trình xóa tài nguyên lab an toàn sau khi thực hành.
+- An ACK Managed cluster in a usable state with a supported Kubernetes version.
+- **kubeconfig** access granted via **RAM + Kubernetes RBAC**; operate only in authorized namespaces.
+- Worker ECS node pools with suitable capacity; working VPC/vSwitch, CNI, security groups, DNS, and routes to the registry/DB.
+- A private ACR repository; permissions to push images from CI and pull images from ACK.
+- If using StatefulSet with Cloud Disk, **CSI components** installed/verified, an available StorageClass, and sufficient quota/capacity in the zone.
+- Logging/monitoring policies, a budget, and a safe procedure to delete lab resources after practice.
 
-Các lệnh **chỉ đọc** ban đầu:
+Initial **read-only** commands:
 
 ~~~bash
 kubectl config current-context
@@ -78,33 +78,33 @@ kubectl auth can-i create statefulsets -n orders-lab
 kubectl auth can-i create persistentvolumeclaims -n orders-lab
 ~~~
 
-Nếu namespace chưa tồn tại, câu lệnh **can-i** có thể trả kết quả khác do quyền/namespace. Hãy xác minh context đúng cluster trước khi chạy bất kỳ lệnh **apply** nào.
+If the namespace does not exist yet, the **can-i** command may return different results depending on permissions/namespace. Always verify the context points to the right cluster before running any **apply** command.
 
-### 3.2 Ảnh container và registry
+### 3.2 Container Images and Registry
 
-**Alibaba Cloud Container Registry (ACR)** hỗ trợ lưu trữ và phân phối OCI images. Trình tự khuyến nghị:
+**Alibaba Cloud Container Registry (ACR)** supports storing and distributing OCI images. Recommended workflow:
 
-1. Build từ **base image tin cậy**, phiên bản JDK tương thích.
-2. Chạy test, kiểm tra software dependencies/CVEs và secret scan.
-3. Gắn **version tag** và lưu **image digest sha256**; với production, pin digest trong release manifest.
-4. Push lên ACR Enterprise Edition hoặc repository được tổ chức phê duyệt.
-5. ACK kéo image qua **private VPC endpoint** nếu hỗ trợ, hoặc qua đường mạng được kiểm soát.
-6. Lưu ImageId/digest, Git commit và manifest revision để audit/rollback.
+1. Build from a **trusted base image** with a compatible JDK version.
+2. Run tests, check software dependencies/CVEs, and perform secret scanning.
+3. Apply a **version tag** and record the **sha256 image digest**; for production, pin the digest in the release manifest.
+4. Push to ACR Enterprise Edition or an organization-approved repository.
+5. Have ACK pull the image over a **private VPC endpoint** if supported, or over a controlled network path.
+6. Record ImageId/digest, Git commit, and manifest revision for audit/rollback.
 
-Với **ACR Enterprise Edition**, ACK có **aliyun-acr-credential-helper** để kéo image bằng credentials tạm thời được quản lý, không cần tự nhập password cho từng Pod. Nếu không dùng được component, dùng **imagePullSecrets** được quản lý riêng. Không hardcode password registry/AccessKey vào Dockerfile hoặc Git.
+With **ACR Enterprise Edition**, ACK provides **aliyun-acr-credential-helper** to pull images using managed temporary credentials without manually entering passwords for each Pod. If that component cannot be used, use separately managed **imagePullSecrets**. Never hardcode registry passwords or AccessKeys in a Dockerfile or Git.
 
-**Lưu ý cập nhật 2026:** credential-free add-on có giới hạn về ACR Personal Edition cũ/mới và cross-region. Từ **28/05/2026**, cơ chế passwordless cho ACR Personal Edition yêu cầu cấu hình region khớp theo chính sách được công bố; không suy diễn rằng mọi registry ở mọi region đều có thể kéo không mật khẩu.
+**2026 update note:** The credential-free add-on has limitations regarding legacy/new ACR Personal Edition and cross-region pulls. Starting **May 28, 2026**, the passwordless mechanism for ACR Personal Edition requires matching region configuration per published policy; do not assume every registry in every region can be pulled passwordlessly.
 
-## 4. Đóng gói Spring Boot thành OCI image
+## 4. Packaging Spring Boot into an OCI Image
 
-Một container image nên có các thuộc tính: **reproducible build, ít dependency dư, chạy non-root, log ra stdout/stderr, nhận cấu hình từ môi trường**, không lưu trạng thái nghiệp vụ trên writable layer.
+A container image should have the following properties: **reproducible build, minimal excess dependencies, non-root execution, logging to stdout/stderr, configuration from environment**, and no business state stored on the writable layer.
 
-### 4.1 Ví dụ Dockerfile multi-stage
+### 4.1 Multi-Stage Dockerfile Example
 
-Giả sử project là Spring Boot dùng **Maven Wrapper**, Java 21 và có một executable JAR sau packaging.
+Assume the project is a Spring Boot application using **Maven Wrapper**, Java 21, and producing a single executable JAR after packaging.
 
 ~~~dockerfile
-# Dockerfile minh họa, cần thay base image bằng digest đã phê duyệt.
+# Illustrative Dockerfile; replace base images with approved digests.
 FROM eclipse-temurin:21-jdk AS build
 WORKDIR /workspace
 
@@ -124,11 +124,11 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-**Điều kiện quan trọng:** wildcard JAR phải **chọn đúng một executable JAR**. Nếu Maven tạo nhiều file JAR, cấu hình artifact output cụ thể; bản thực hành này không giả định mọi Maven project tự build được. Nên có **.dockerignore** loại trừ .git, target, secret files và artifact không cần thiết. Trong production, pin base-image digest đã quét, kiểm soát quyền tải dependency và ưu tiên không ghi file vào system root.
+**Important condition:** The JAR wildcard must **match exactly one executable JAR**. If Maven produces multiple JAR files, configure a specific artifact output; this exercise does not assume every Maven project builds out of the box. Include a **.dockerignore** excluding `.git`, `target`, secret files, and unnecessary artifacts. In production, pin scanned base-image digests, control dependency download permissions, and avoid writing files to the system root.
 
-### 4.2 Spring Boot health probes
+### 4.2 Spring Boot Health Probes
 
-Nếu dùng Spring Boot Actuator, triển khai các endpoint:
+If using Spring Boot Actuator, expose the probe endpoints:
 
 ~~~properties
 server.port=8080
@@ -137,44 +137,44 @@ management.endpoints.web.exposure.include=health,info
 management.endpoint.health.show-details=never
 ~~~
 
-Các đường dẫn mặc định nếu không cấu hình management context path khác:
+Default paths if no custom management context path is configured:
 
 ~~~text
-GET /actuator/health/liveness   → 200 nếu JVM/app còn vận hành
-GET /actuator/health/readiness  → 200 nếu app đã sẵn sàng nhận request
+GET /actuator/health/liveness   → 200 if the JVM/app is still operating
+GET /actuator/health/readiness  → 200 if the app is ready to receive requests
 ~~~
 
-- **Liveness** dùng phát hiện process cần restart; tránh gắn phụ thuộc chung như RDS vào liveness khiến toàn bộ API restart theo khi DB tạm lỗi.
-- **Readiness** phản ánh khả năng thực tế nhận request; nên có startup delay, kiểm soát dependency thiết yếu và không công khai chi tiết nội bộ.
-- **Startup probe** cho ứng dụng Java cần warm-up: tránh liveness giết container khi còn build cache/migrate schema.
+- **Liveness** detects whether the process needs restarting; avoid coupling shared dependencies like RDS to liveness, which would cause all API Pods to restart together during a brief DB glitch.
+- **Readiness** reflects actual ability to serve requests; it should account for startup delay, check essential dependencies, and avoid exposing internal details.
+- **Startup probe** is for Java applications that require warm-up: it prevents liveness from killing the container while caches are still building or schemas are migrating.
 
-### 4.3 Build và push (các lệnh thay placeholder)
+### 4.3 Build and Push (Commands with Placeholders Replaced)
 
 ~~~bash
-# Chạy trên workstation/CI đã được cấp quyền repo và daemon Docker.
+# Run on a workstation/CI authorized for the repository and Docker daemon.
 docker build -t orders-api:1.0.0 .
 docker run --rm -p 8080:8080 orders-api:1.0.0
 
-# Đăng nhập ACR bằng phương thức tổ chức cho phép.
-# Không đặt mật khẩu trực tiếp trong shell history.
+# Log in to ACR using an organization-approved method.
+# Do not place passwords directly in shell history.
 # docker login <real-acr-registry>
 
 docker tag orders-api:1.0.0 <real-acr-registry>/orders/orders-api:1.0.0
 docker push <real-acr-registry>/orders/orders-api:1.0.0
 
-# Trước production, kiểm tra digest và lưu release manifest.
+# Before production, inspect the digest and save the release manifest.
 docker image inspect <real-acr-registry>/orders/orders-api:1.0.0
 ~~~
 
-Các hostname đặt trong dấu **<...>** chỉ là **placeholder**, không phải lệnh chạy nguyên xi. Hãy dùng địa chỉ ACR trả về trong Console và xác nhận repository/namespace đúng region. Một image đã push thành công không đảm bảo Pod sẽ pull được nếu **VPC network, RAM, registry authentication hoặc architecture mismatch**.
+Hostnames inside **<...>** are **placeholders** only, not literal commands to run as-is. Use the ACR address shown in the Console and verify the repository/namespace matches the right region. A successfully pushed image does not guarantee Pods can pull it if there is a **VPC network issue, RAM issue, registry authentication failure, or architecture mismatch**.
 
-## 5. Deployment: chạy API không lưu state trên mỗi replica
+## 5. Deployment: Running a Stateless API Across Replicas
 
-**Deployment** là controller quản lý **ReplicaSets** và các Pods có thể thay thế, phù hợp cho Spring Boot API với session/data được tách sang Redis, RDS, OSS hoặc dịch vụ lưu trữ phù hợp.
+**Deployment** is a controller that manages **ReplicaSets** and interchangeable Pods, suitable for a Spring Boot API whose session/data state is externalized to Redis, RDS, OSS, or appropriate storage services.
 
-Ví dụ đặt **orders-api** sau Service nội bộ, rồi ALB/Ingress kết nối tới Service. Không tạo public IP riêng cho từng Pod.
+For example, place **orders-api** behind an internal Service, and have ALB/Ingress route traffic to that Service. Do not assign a dedicated public IP to each Pod.
 
-### 5.1 Namespace và ServiceAccount
+### 5.1 Namespace and ServiceAccount
 
 ~~~yaml
 apiVersion: v1
@@ -192,9 +192,9 @@ metadata:
 automountServiceAccountToken: false
 ~~~
 
-ServiceAccount ở trên **không được quyền gọi Kubernetes API** theo mặc định, và **không tự cấp RAM quyền OSS**. Nếu ứng dụng cần truy cập OSS từ Pod, tích hợp **RRSA/workload identity** theo hướng dẫn ACK rồi điều chỉnh việc mount token cần thiết; không cấp role cluster-admin cho Pod.
+The ServiceAccount above **has no permission to call the Kubernetes API** by default and **does not automatically grant RAM permissions for OSS**. If the application needs to access OSS from a Pod, integrate **RRSA/workload identity** per ACK documentation and adjust token mounting as needed; never grant `cluster-admin` to a Pod.
 
-### 5.2 Deployment manifest
+### 5.2 Deployment Manifest
 
 ~~~yaml
 apiVersion: apps/v1
@@ -295,9 +295,9 @@ spec:
             sizeLimit: 512Mi
 ~~~
 
-Đây là manifest **sát production nhưng cần điều chỉnh**: thay registry, chuẩn bị **Secret orders-db** bằng hệ thống secrets được duyệt trước khi deploy, cấu hình đúng kết nối DB, xác minh image có thể chạy non-root và quyền ghi /tmp. Có thể bỏ **DB_PASSWORD** nếu service không dùng RDS trong lab. **Không đưa mật khẩu thật vào Markdown/Git**. Nếu không có hai zone khả dụng, topology spread trong ví dụ là best-effort (**ScheduleAnyway**), không cam kết replica được phân bố 2 zone.
+This is a **near-production manifest that requires adaptation**: replace the registry, provision the **orders-db Secret** through an approved secrets management system before deploying, configure the proper DB connection, and verify the image can run non-root and write to `/tmp`. You can remove **DB_PASSWORD** if the service does not use RDS in the lab. **Never commit real passwords to Markdown/Git.** If two zones are unavailable, the topology spread in this example is best-effort (**ScheduleAnyway**) and does not guarantee replicas are distributed across two zones.
 
-### 5.3 Service: một địa chỉ ổn định trước nhiều Pod
+### 5.3 Service: A Stable Address in Front of Multiple Pods
 
 ~~~yaml
 apiVersion: v1
@@ -316,26 +316,26 @@ spec:
       protocol: TCP
 ~~~
 
-Service **ClusterIP** cho tên DNS nội bộ:
+The **ClusterIP** Service provides an internal DNS name:
 
 ~~~text
 orders-api.orders-lab.svc.cluster.local:80
-          → các endpoint Pod Ready
+          → Ready Pod endpoints
           → containerPort 8080
 ~~~
 
-**Service không tự tạo endpoint public.** Để expose HTTP(S) ra Internet qua ACK, tích hợp **ALB Ingress Controller**, IngressClass/AlbConfig hoặc load balancer/service phù hợp theo tài liệu ACK; phải có certificate/TLS, security group, DNS và policy ingress. Đừng gắn NodePort/LoadBalancer vào mọi workload khi chỉ cần traffic nội bộ.
+**A Service does not automatically create a public endpoint.** To expose HTTP(S) to the Internet via ACK, integrate the **ALB Ingress Controller**, IngressClass/AlbConfig, or an appropriate load balancer/service per ACK documentation; TLS certificates, security groups, DNS, and ingress policies must be configured. Do not attach NodePort/LoadBalancer to every workload when only internal traffic is needed.
 
-### 5.4 Tại sao không lưu file upload trong Deployment Pod?
+### 5.4 Why Not Store Uploaded Files Inside a Deployment Pod?
 
-Deployment có thể thay **orders-api Pod** bất kỳ lúc nào. Writable filesystem của container hoặc emptyDir **không bền vững sau Pod bị xóa**. Với ảnh, hóa đơn và file người dùng, lưu trên **OSS**; dữ liệu giao dịch trên **RDS**; session nếu cần dùng **Redis/managed cache**. Thêm PVC chung vào Deployment không tự giải quyết RWO, concurrency hoặc consistency, đặc biệt khi replicas ở nhiều node/zone.
+A Deployment can replace an **orders-api Pod** at any time. A container's writable filesystem or `emptyDir` **does not persist after the Pod is deleted**. Store images, invoices, and user files in **OSS**; store transactional data in **RDS**; and use **Redis/managed cache** for sessions if needed. Attaching a shared PVC to a Deployment does not automatically solve RWO, concurrency, or consistency issues, especially when replicas span multiple nodes or zones.
 
-## 6. Tạo, quan sát và rollback một Deployment
+## 6. Creating, Observing, and Rolling Back a Deployment
 
-Sau khi đã thay placeholder và provision dependencies, triển khai trong cluster **lab**:
+After replacing placeholders and provisioning dependencies, deploy to the **lab** cluster:
 
 ~~~bash
-# Chạy khi đã xác nhận đúng kubeconfig context và namespace lab.
+# Run after confirming the right kubeconfig context and lab namespace.
 kubectl apply -f orders-namespace.yaml
 kubectl apply -f orders-deployment.yaml
 kubectl apply -f orders-service.yaml
@@ -346,56 +346,56 @@ kubectl -n orders-lab describe deployment orders-api
 kubectl -n orders-lab get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Kubernetes báo apply thành công chỉ có nghĩa **desired state được chấp nhận**, không bảo đảm image được pull, readiness thành công, ALB route đúng hoặc database hoạt động.
+Kubernetes reporting `apply` succeeded only means the **desired state was accepted**; it does not guarantee the image pulled, readiness passed, ALB routing is correct, or the database is working.
 
-### 6.1 Cập nhật image và chiến lược RollingUpdate
+### 6.1 Updating Images and RollingUpdate Strategy
 
-Trong Deployment ví dụ:
+In the example Deployment:
 
 - **replicas = 3**
-- **maxUnavailable = 0:** không tự cho phép giảm số Pod Available dưới 3 trong quá trình rollout bình thường do controller.
-- **maxSurge = 1:** được tạo thêm 1 Pod tạm thời, nên cần đủ capacity cho tối đa **4 Pods** trong lúc thay.
-- **minReadySeconds = 10:** Pod Ready đủ 10 giây mới được tính Available.
-- **progressDeadlineSeconds = 600:** nếu rollout không tiến triển trong 600 giây, Deployment có condition ProgressDeadlineExceeded; controller **không tự rollback** chỉ vì condition này.
+- **maxUnavailable = 0:** does not allow the controller to intentionally drop Available Pods below 3 during a normal rollout.
+- **maxSurge = 1:** allows creating 1 extra temporary Pod, so capacity for up to **4 Pods** is required during replacement.
+- **minReadySeconds = 10:** a Pod must remain Ready for 10 seconds before being counted as Available.
+- **progressDeadlineSeconds = 600:** if the rollout makes no progress within 600 seconds, the Deployment gets the `ProgressDeadlineExceeded` condition; the controller **does not automatically roll back** solely because of this condition.
 
-Ví dụ chuỗi:
+Example sequence:
 
 ~~~text
 v1: 3 Pods Available
       │ update image v2
       ▼
-v2 Pod mới được tạo (surge 1)
-      │ startup + readiness + minReadySeconds đạt
+New v2 Pod created (surge 1)
+      │ startup + readiness + minReadySeconds met
       ▼
-1 Pod v1 cũ bị xóa có kiểm soát
-      │ lặp 3 lần
+1 old v1 Pod deleted in a controlled manner
+      │ repeat 3 times
       ▼
 v2: 3 Pods Available
 ~~~
 
-Nếu cluster **không còn quota/IP/vCPU**, v2 Pod có thể Pending, rollout tạm dừng. Hãy xử lý capacity đúng cách, không đơn giản hạ maxUnavailable hoặc bỏ readiness để chạy nhanh.
+If the cluster **runs out of quota/IPs/vCPU**, the v2 Pod may stay Pending and the rollout pauses. Fix capacity properly instead of simply lowering `maxUnavailable` or removing readiness probes to rush the rollout.
 
-### 6.2 Rollout và rollback
+### 6.2 Rollout and Rollback
 
 ~~~bash
-# Những lệnh xem trạng thái (chỉ đọc).
+# Read-only status inspection commands.
 kubectl -n orders-lab rollout history deployment/orders-api
 kubectl -n orders-lab rollout status deployment/orders-api --timeout=10m
 kubectl -n orders-lab get pods -l app=orders-api -o wide
 
-# Thao tác thay đổi tài nguyên: chỉ dùng trong lab hoặc change được duyệt.
+# Resource-modifying operation: use only in lab or approved changes.
 kubectl -n orders-lab set image deployment/orders-api \
   api=<real-acr-registry>/orders/orders-api:1.0.1
 
-# Nếu bản phát hành lỗi, quay về template revision trước (nếu còn).
+# If a release fails, revert to the previous template revision (if retained).
 kubectl -n orders-lab rollout undo deployment/orders-api
 ~~~
 
-Trong production, ưu tiên thay **manifest trong Git/Helm/GitOps** rồi rollout đồng bộ; nếu người vận hành dùng **kubectl set image** trực tiếp, lần GitOps reconcile tiếp theo có thể ghi đè. Rollback Deployment **chỉ khôi phục Pod template** trong lịch sử còn giữ, **không rollback schema/database migration**, object OSS hoặc side effects.
+In production, prefer updating **manifests in Git/Helm/GitOps** and rolling out synchronously; if an operator runs **kubectl set image** directly, the next GitOps reconciliation may overwrite it. A Deployment rollback **only restores the Pod template** from retained revision history; it **does not roll back schema/database migrations**, OSS objects, or external side effects.
 
-### 6.3 HPA và PDB có vai trò gì?
+### 6.3 What Roles Do HPA and PDB Play?
 
-HPA theo CPU hoặc metric khác thay **replica count** của Deployment, trong khi node autoscaler cấp thêm ECS nodes khi scheduler thiếu capacity. HPA không tự tạo vCPU trên node.
+HPA adjusts the **replica count** of a Deployment based on CPU or other metrics, while a node autoscaler adds ECS nodes when the scheduler lacks capacity. HPA does not create vCPU on a node by itself.
 
 ~~~yaml
 apiVersion: autoscaling/v2
@@ -430,23 +430,23 @@ spec:
       app: orders-api
 ~~~
 
-**HPA** cần CPU metrics/metrics-server và requests. **PDB** giới hạn các **voluntary evictions** (ví dụ drain node) nhưng **không chặn mọi dạng lỗi bất ngờ và không phải bộ điều khiển của RollingUpdate**. Không để replica count trong GitOps liên tục đấu với HPA; cần thống nhất owner của trường replicas.
+**HPA** requires CPU metrics/metrics-server and resource requests. **PDB** limits **voluntary evictions** (such as node drains) but **does not prevent unexpected failures and does not control RollingUpdate**. Do not let GitOps constantly fight HPA over `replicas`; establish a single owner for the `replicas` field.
 
-## 7. StatefulSet: danh tính, thứ tự và lưu trữ bền vững
+## 7. StatefulSet: Identity, Ordering, and Persistent Storage
 
-**StatefulSet** quản lý các Pod có **ordinal** trong tên, ví dụ **web-state-0**, **web-state-1**. Khi Pod bị xóa và controller tạo lại, nó được gắn với **cùng ordinal và PVC tương ứng** thay vì nhận danh tính hoàn toàn mới như Deployment.
+A **StatefulSet** manages Pods with an **ordinal** in their names, such as **web-state-0** and **web-state-1**. When a Pod is deleted and recreated by the controller, it retains the **same ordinal and corresponding PVC** instead of receiving a brand-new identity like in a Deployment.
 
-Ba đặc tính cốt lõi:
+Three core properties:
 
-1. **Stable network identity:** Pod có tên ổn định và được nhận diện qua DNS từ một **headless Service**.
-2. **Stable storage:** khai báo **volumeClaimTemplates** để tạo **một PVC riêng cho từng Pod** và mount lại PVC đó khi Pod được tạo lại.
-3. **Ordered operations:** chế độ **OrderedReady** mặc định kiểm soát thứ tự tạo/xóa và cập nhật Pod; có lựa chọn **Parallel** cho một số trường hợp scale, nhưng không làm thay đổi bản chất dữ liệu.
+1. **Stable network identity:** Each Pod has a predictable name and is addressable via DNS through a **headless Service**.
+2. **Stable storage:** Declaring **volumeClaimTemplates** creates **a dedicated PVC per Pod** and reattaches that PVC when the Pod is recreated.
+3. **Ordered operations:** The default **OrderedReady** mode controls Pod creation, deletion, and update order; **Parallel** is available for certain scaling scenarios, though it does not change the underlying data semantics.
 
-**StatefulSet không tự thực hiện replication, leader election, failover database, quorum hoặc backup.** Nếu chạy hai database replicas mà không cấu hình giao thức replication/consistency của chính database thì vẫn có thể là **hai kho dữ liệu tách biệt**, không phải hệ thống HA.
+**StatefulSet does not automatically perform replication, leader election, database failover, quorum, or backups.** Running two database replicas without configuring the database's own replication/consistency protocol can still result in **two separate data stores**, not an HA system.
 
-### 7.1 Headless Service là gì?
+### 7.1 What Is a Headless Service?
 
-Với Service thường có **ClusterIP**, người dùng ứng dụng truy cập một virtual IP và Kubernetes phân phối tới endpoints. **Headless Service** đặt **clusterIP: None** để DNS có thể trả các địa chỉ Pod tương ứng thay vì một địa chỉ ảo điều phối chung.
+With a standard **ClusterIP** Service, clients connect to a virtual IP and Kubernetes distributes traffic across endpoints. A **Headless Service** sets **clusterIP: None** so DNS can return the individual Pod addresses rather than a single load-balancing virtual IP.
 
 ~~~text
 StatefulSet: web-state
@@ -462,45 +462,45 @@ Pod 1:
   DNS: web-state-1.web-state.orders-lab.svc.cluster.local
 ~~~
 
-Headless Service giúp một node tìm **peer cụ thể**, ví dụ replica database cần nói chuyện với một ordinal xác định. DNS record có thể chỉ được công bố khi Pod **Ready**, trừ khi dùng tùy chọn **publishNotReadyAddresses** theo nhu cầu bootstrap peer discovery. **Tên DNS ổn định không có nghĩa IP Pod bất biến**; Pod được tái tạo vẫn có thể nhận IP mới.
+A headless Service allows a node to locate a **specific peer**, such as a database replica needing to talk to a specific ordinal. DNS records may only be published when a Pod is **Ready**, unless **publishNotReadyAddresses** is enabled for bootstrap peer discovery needs. **A stable DNS name does not mean the Pod IP is immutable**; a recreated Pod can still receive a new IP.
 
-### 7.2 Đọc một StatefulSet manifest theo lớp
+### 7.2 Reading a StatefulSet Manifest Layer by Layer
 
-| Field | Mục đích | Hệ quả nếu sai |
+| Field | Purpose | Consequence If Misconfigured |
 | --- | --- | --- |
-| **spec.serviceName** | Liên kết tới headless Service cho network identity | Tên DNS ordinal không đúng mong đợi |
-| **spec.replicas** | Số Pod mong muốn | Số volume/PVC và chi phí có thể tăng |
-| **spec.podManagementPolicy** | OrderedReady (mặc định) hoặc Parallel cho scale | Sai kỳ vọng về thứ tự khởi tạo |
-| **spec.selector** | Nhận diện đúng các Pod thuộc StatefulSet | Selector/labels không khớp, controller không quản lý đúng |
-| **spec.updateStrategy** | RollingUpdate hoặc OnDelete | Thay đổi image bị rollout ngoài ý muốn |
-| **spec.volumeClaimTemplates** | PVC mẫu riêng cho mỗi ordinal | Không có disk bền vững hoặc không bind được |
-| **storageClassName** | Chọn provisioner/disk tier, zone semantics | Pending, thiếu disk, lỗi attach |
-| **accessModes** | Cách Pod/node sử dụng volume | Mount conflict, chọn sai sharing model |
+| **spec.serviceName** | Links to the headless Service for network identity | Ordinal DNS names will not resolve as expected |
+| **spec.replicas** | Desired number of Pods | Volume/PVC count and costs may increase |
+| **spec.podManagementPolicy** | `OrderedReady` (default) or `Parallel` for scaling | Incorrect expectations around startup ordering |
+| **spec.selector** | Matches Pods belonging to the StatefulSet | Mismatched selector/labels prevent proper controller management |
+| **spec.updateStrategy** | `RollingUpdate` or `OnDelete` | Image changes may roll out unexpectedly |
+| **spec.volumeClaimTemplates** | Per-ordinal PVC template | No persistent disk or failure to bind |
+| **storageClassName** | Selects provisioner/disk tier and zone semantics | Pending Pods, missing disks, attach errors |
+| **accessModes** | How Pods/nodes use the volume | Mount conflicts or wrong sharing model |
 
-## 8. Triển khai StatefulSet với Cloud Disk trên ACK
+## 8. Deploying a StatefulSet with Cloud Disk on ACK
 
-Để quan sát **PVC riêng và danh tính ổn định**, ta tạo **Nginx StatefulSet lab**. Đây là **demo cơ chế lưu trữ**, không phải database production hoặc hệ thống nhân bản nội dung. Mỗi Pod có một file index khác nhau trên ESSD; StatefulSet thay Pod thì file vẫn được giữ qua PVC của ordinal.
+To observe **dedicated PVCs and stable identity**, we create an **Nginx StatefulSet lab**. This is a **storage mechanism demo**, not a production database or content replication system. Each Pod has a distinct index file on ESSD; when the StatefulSet replaces a Pod, the file is preserved through the ordinal's PVC.
 
-### 8.1 Chọn StorageClass trước khi tạo volume
+### 8.1 Choosing a StorageClass Before Creating Volumes
 
-Trong ACK, cloud disk được quản lý qua **CSI**. Một số StorageClasses thường thấy:
+In ACK, cloud disks are managed via **CSI**. Common StorageClasses include:
 
-| StorageClass | Cơ chế điển hình | Lưu ý |
+| StorageClass | Typical Behavior | Notes |
 | --- | --- | --- |
-| **alicloud-disk-topology-alltype** | Ưu tiên disk phù hợp với topology, dùng **WaitForFirstConsumer** | Thích hợp khi cluster có nhiều zone và cần giảm mismatch |
-| **alicloud-disk-essd** | ESSD, thường PL1 | Cần kiểm tra disk inventory, dung lượng tối thiểu và zone |
-| **StorageClass tự tạo** | Cho phép chọn type, zone policy, reclaimPolicy, binding mode | Phải xác minh cấu hình CSI/provisioner theo ACK version |
+| **alicloud-disk-topology-alltype** | Selects topology-compatible disk types, uses **WaitForFirstConsumer** | Suitable for multi-zone clusters to reduce zone mismatches |
+| **alicloud-disk-essd** | ESSD, typically PL1 | Must check disk inventory, minimum capacity, and zone |
+| **Custom StorageClass** | Allows configuring type, zone policy, reclaimPolicy, binding mode | Verify CSI/provisioner settings against your ACK version |
 
-Theo tài liệu ACK ngày **27/08/2026**, **alicloud-disk-topology-alltype** là lựa chọn khuyến nghị trong tình huống đa zone vì cân nhắc placement trước khi cấp disk. ESSD mặc định có thể yêu cầu dung lượng tối thiểu **20 GiB**. Không lấy tên StorageClass mặc định trong ví dụ làm đảm bảo rằng nó tồn tại trên mọi cluster; chạy **kubectl get sc** trước.
+According to ACK documentation as of **August 27, 2026**, **alicloud-disk-topology-alltype** is recommended in multi-zone scenarios because it evaluates placement before provisioning the disk. Default ESSDs may require a minimum capacity of **20 GiB**. Do not assume the example StorageClass name exists on every cluster; run **kubectl get sc** first.
 
-Hai khái niệm thường bị nhầm:
+Two frequently confused concepts:
 
-- **VolumeBindingMode = WaitForFirstConsumer:** PVC có thể ở trạng thái **Pending trước khi Pod được schedule**; chưa chắc là lỗi. Scheduler chọn vị trí rồi CSI provision disk ở zone tương thích.
-- **ReclaimPolicy = Delete/Retain:** quyết định điều gì xảy ra với PV/disk **khi PVC bị xóa**, không phải khi người dùng xóa Pod đơn lẻ. Cần kiểm tra PV thực tế.
+- **VolumeBindingMode = WaitForFirstConsumer:** A PVC can stay **Pending before a Pod is scheduled**; this is not necessarily an error. The scheduler picks a node first, and then CSI provisions the disk in a compatible zone.
+- **ReclaimPolicy = Delete/Retain:** Determines what happens to the PV/disk **when the PVC is deleted**, not when a single Pod is deleted. Always inspect the actual PV.
 
-**Cloud Disk thường có tính địa phương theo zone**. Nếu Pod từ zone A được xếp lại sang node zone B trong khi disk vẫn thuộc zone A, attach có thể thất bại. WaitForFirstConsumer giúp tránh mismatch lúc **tạo ban đầu**, nhưng không biến zonal disk thành volume có thể mount ở mọi zone sau sự cố. Muốn HA xuyên zone của dữ liệu, phải thiết kế **replication của ứng dụng hoặc storage có khả năng phù hợp**, không chỉ tăng replicas.
+**Cloud Disks are typically zone-local.** If a Pod from zone A is rescheduled onto a node in zone B while its disk remains in zone A, volume attachment can fail. WaitForFirstConsumer prevents mismatch during **initial provisioning**, but it does not turn a zonal disk into a volume mountable across all zones after a failure. Cross-zone data HA requires **application-level replication or storage capable of cross-zone availability**, not just more replicas.
 
-### 8.2 Headless Service và StatefulSet YAML
+### 8.2 Headless Service and StatefulSet YAML
 
 ~~~yaml
 apiVersion: v1
@@ -580,21 +580,21 @@ spec:
             storage: 20Gi
 ~~~
 
-**Giới hạn của manifest lab:**
+**Limitations of the lab manifest:**
 
-- **busybox** và **nginx** image có thể phải tải qua Internet; cần NAT/registry mirror hoặc đẩy image đã kiểm thử lên ACR rồi thay tên. Pin digest và dùng non-root hardened image khi triển khai production.
-- Init container chỉ tạo **index.html nếu file chưa tồn tại**, để minh họa tính bền vững. Mỗi Pod có **file/volume riêng**, không đồng bộ nội dung với Pod còn lại.
-- Nginx demo dùng các quyền container mặc định để tránh đưa quá nhiều yêu cầu filesystem vào bài thử; **không lấy security context này làm chuẩn production**.
-- Hai PVC cloud disk có thể phát sinh phí dù các Pod đang dừng. Mỗi PVC yêu cầu **20 GiB**, nên cần tối thiểu capacity lưu trữ cho **40 GiB** chưa tính snapshot và metadata.
-- Nếu StorageClass nêu trên không tồn tại hoặc CSI không hỗ trợ trong cluster, phải sửa cho đúng StorageClass đã được quản trị viên phê duyệt.
+- **busybox** and **nginx** images may need Internet access; use NAT/registry mirror or push vetted images to ACR and update the image references. Pin digests and use hardened non-root images in production.
+- The init container only creates **index.html if the file does not already exist**, demonstrating persistence. Each Pod has its **own separate file/volume** and does not synchronize content with the other Pod.
+- The Nginx demo uses default container privileges to avoid introducing extra filesystem permission requirements in the exercise; **do not treat this security context as a production standard**.
+- Two cloud disk PVCs can incur charges even if Pods are stopped. Each PVC requests **20 GiB**, requiring at least **40 GiB** of storage capacity before snapshots and metadata.
+- If the StorageClass above does not exist or CSI is unsupported in the cluster, update it to a StorageClass approved by your administrator.
 
-### 8.3 Quan sát Pod, PVC và DNS
+### 8.3 Observing Pods, PVCs, and DNS
 
 ~~~bash
-# Chỉ chạy ở namespace lab sau khi review manifest và chi phí disk.
+# Run only in the lab namespace after reviewing the manifest and disk costs.
 kubectl apply -f web-statefulset.yaml
 
-# Các lệnh chỉ đọc.
+# Read-only commands.
 kubectl -n orders-lab get statefulset,services,pods,pvc -o wide
 kubectl -n orders-lab get pod web-state-0 -o wide
 kubectl -n orders-lab get pod web-state-1 -o wide
@@ -604,115 +604,115 @@ kubectl get storageclass alicloud-disk-topology-alltype -o yaml
 kubectl -n orders-lab describe pod web-state-0
 ~~~
 
-Nếu mọi thứ thành công, bạn sẽ thấy:
+If everything succeeds, you will observe:
 
 ~~~text
-web-state-0                  -> PVC data-web-state-0 -> một PV/cloud disk
-web-state-1                  -> PVC data-web-state-1 -> một PV/cloud disk khác
-Headless Service web-state   -> DNS tới các Pod được công bố
+web-state-0                  -> PVC data-web-state-0 -> one PV/cloud disk
+web-state-1                  -> PVC data-web-state-1 -> another PV/cloud disk
+Headless Service web-state   -> DNS pointing to published Pods
 ~~~
 
-### 8.4 Chứng minh dữ liệu không mất khi Pod được thay
+### 8.4 Proving Data Persists Across Pod Replacement
 
-**Chỉ trong lab, có quyền thay đổi Pod:**
+**Only in the lab, with permission to modify Pods:**
 
 ~~~bash
-# Ghi dữ liệu vào volume của replica 0.
+# Write data to replica 0's volume.
 kubectl -n orders-lab exec web-state-0 -- \
-  sh -c 'printf "Giá trị từ Pod 0 sau khi chạy\n" > /usr/share/nginx/html/index.html'
+  sh -c 'printf "Value from Pod 0 after running\n" > /usr/share/nginx/html/index.html'
 
-# Đọc lại dữ liệu.
+# Read the data back.
 kubectl -n orders-lab exec web-state-0 -- \
   cat /usr/share/nginx/html/index.html
 
-# Xóa DUY NHẤT một Pod trong lab, StatefulSet controller sẽ tái tạo.
+# Delete ONLY one Pod in the lab; the StatefulSet controller will recreate it.
 kubectl -n orders-lab delete pod web-state-0
 
-# Đợi Pod mới cùng ordinal xuất hiện và Ready, rồi đọc lại.
+# Wait for the new Pod with the same ordinal to appear and become Ready, then read again.
 kubectl -n orders-lab get pods -l app=web-state -w
 kubectl -n orders-lab exec web-state-0 -- \
   cat /usr/share/nginx/html/index.html
 ~~~
 
-Kết quả mong đợi: **Pod web-state-0 mới mount lại PVC data-web-state-0**, nội dung sửa vẫn còn nếu disk/PVC và việc attach hoạt động. Nếu script init luôn ghi đè index.html thì bài thử sẽ không chứng minh được persistence, vì vậy manifest đã tránh ghi lại file khi tồn tại.
+Expected result: **The new web-state-0 Pod reattaches PVC data-web-state-0**, and the modified content remains intact as long as the disk/PVC and attach flow succeed. If the init script always overwrote `index.html`, the test would fail to prove persistence, which is why the manifest skips writing when the file already exists.
 
-**Đây không phải bài kiểm thử disaster recovery.** Nếu cloud disk bị xóa do chính sách ReclaimPolicy hoặc toàn zone mất khả năng phục vụ, việc tạo lại Pod có thể không cứu được dữ liệu. Muốn kiểm tra DR phải có snapshot/backup, replica ứng dụng ở zone khác và restore drill.
+**This is not a disaster recovery test.** If the cloud disk is deleted due to ReclaimPolicy or an entire zone becomes unavailable, recreating the Pod cannot recover lost data. Testing DR requires snapshots/backups, cross-zone application replication, and restore drills.
 
-## 9. StatefulSet update, scale và lưu giữ PVC
+## 9. StatefulSet Updates, Scaling, and PVC Retention
 
-### 9.1 RollingUpdate và OnDelete
+### 9.1 RollingUpdate and OnDelete
 
-| Chiến lược | Điều xảy ra | Khi nên dùng |
+| Strategy | What Happens | When to Use |
 | --- | --- | --- |
-| **RollingUpdate** (mặc định) | Controller thay Pod theo ordinal **từ lớn xuống nhỏ**, đợi Pod mới Running/Ready trước khi tiếp tục | Workload có thể cập nhật có kiểm soát và peer protocol hỗ trợ |
-| **OnDelete** | Sửa Pod template **không tự thay Pod cũ**; người vận hành chủ động xóa từng Pod để nhận template mới | Cần quyết định thủ công thứ tự và thời điểm thay từng member |
-| **Partitioned RollingUpdate** | Chỉ Pod có ordinal **≥ partition** nhận template mới | Canary ở một phần thành viên |
+| **RollingUpdate** (default) | Controller replaces Pods in **reverse ordinal order (highest to lowest)**, waiting for each new Pod to be Running/Ready before continuing | Workloads that support controlled updates and peer protocols tolerate rolling restarts |
+| **OnDelete** | Editing the Pod template **does not automatically replace old Pods**; operators manually delete each Pod to pick up the new template | When manual control over exact member replacement order and timing is required |
+| **Partitioned RollingUpdate** | Only Pods with ordinal **≥ partition** receive the new template | Canary rollout on a subset of members |
 
-Ví dụ: StatefulSet có 3 Pod ordinal **0, 1, 2**, đặt **partition = 2** thì khi đổi image, chỉ Pod **2** được cập nhật; ordinal 0/1 vẫn dùng bản cũ. Để triển khai rộng hơn, sau khi kiểm thử chỉnh partition từng bước theo quy trình có phê duyệt. Nếu StatefulSet bị kẹt vì Pod mới không Ready, **việc chỉ sửa Pod template về phiên bản cũ có thể chưa tự cứu được Pod hỏng**; đôi khi cần xóa Pod ở trạng thái lỗi có kiểm soát sau khi sửa lỗi, theo hướng dẫn Kubernetes.
+Example: A StatefulSet has 3 Pods with ordinals **0, 1, 2**. Setting **partition = 2** means when the image changes, only Pod **2** updates while ordinals 0 and 1 stay on the old version. To roll out further after testing, step down `partition` following an approved change process. If a StatefulSet gets stuck because a new Pod fails to become Ready, **reverting the Pod template alone may not recover the broken Pod**; you may need to delete the failing Pod in a controlled manner after fixing the issue, per Kubernetes guidance.
 
-### 9.2 Scale-in không mặc định xóa PVC
+### 9.2 Scale-In Does Not Delete PVCs by Default
 
 ~~~text
-StatefulSet có 3 replica:
+StatefulSet with 3 replicas:
   web-state-0 -> data-web-state-0
   web-state-1 -> data-web-state-1
   web-state-2 -> data-web-state-2
 
-Scale từ 3 xuống 2 (mặc định Retain):
-  Pod web-state-2 bị xóa
-  PVC data-web-state-2 vẫn được giữ
+Scale from 3 to 2 (default Retain):
+  Pod web-state-2 is deleted
+  PVC data-web-state-2 is retained
 
-Scale trở lại 3:
-  Pod web-state-2 có thể tái sử dụng PVC cũ.
+Scale back to 3:
+  Pod web-state-2 can reuse the old PVC.
 ~~~
 
-**Mặc định, xóa StatefulSet hoặc scale-in không tự xóa PVC tạo từ volumeClaimTemplates.** Điều này bảo vệ dữ liệu nhưng cũng khiến **cloud disk tiếp tục tính phí** nếu không dọn dẹp.
+**By default, deleting a StatefulSet or scaling it in does not automatically delete PVCs created from volumeClaimTemplates.** This protects data, but it also means **cloud disks continue incurring charges** if left uncleaned.
 
-Kubernetes hiện có **persistentVolumeClaimRetentionPolicy** để quy định khi **StatefulSet bị xóa** hoặc **scale-in**, PVC sẽ được **Retain/Delete**. Trường này ổn định ở Kubernetes **1.32+**, nhưng phải kiểm tra version/feature support của ACK. **Không tự bật Delete trong môi trường dữ liệu nghiệp vụ**; nếu PVC bị xóa và PV có ReclaimPolicy=Delete, underlying cloud disk có thể bị xóa không thể khôi phục nếu thiếu snapshot.
+Kubernetes now provides **persistentVolumeClaimRetentionPolicy** to specify whether PVCs are **Retained or Deleted** upon **StatefulSet deletion** or **scale-in**. This field is stable in Kubernetes **1.32+**, though you must verify ACK version/feature support. **Do not blindly enable `Delete` in environments with business data**; if a PVC is deleted and its PV has `ReclaimPolicy=Delete`, the underlying cloud disk can be irrecoverably deleted without a snapshot.
 
-### 9.3 ReadWriteOnce khác ReadWriteMany
+### 9.3 ReadWriteOnce vs. ReadWriteMany
 
-- **ReadWriteOnce (RWO):** volume có thể được mount read-write bởi **một node** tại một thời điểm; không phải bảo đảm chỉ có một Pod toàn cluster truy cập nếu các Pods nằm trên cùng node.
-- **ReadWriteOncePod (RWOP):** giới hạn read-write theo **một Pod**, đòi hỏi version Kubernetes/CSI phù hợp; không mặc định thay RWO khi chưa kiểm tra hỗ trợ.
-- **ReadWriteMany (RWX):** phù hợp với một số shared filesystems như **NAS** khi cần nhiều Pods mount; không coi ESSD Cloud Disk RWO tự hỗ trợ RWX.
-- **emptyDir:** dữ liệu tồn tại theo **vòng đời Pod**, không bền vững khi Pod bị thay.
-- **OSS:** object storage, không thay thế filesystem POSIX hoặc database transactional; sử dụng SDK hoặc CSI/mount theo tính năng và giới hạn thực tế.
+- **ReadWriteOnce (RWO):** The volume can be mounted read-write by **one node** at a time; it does not guarantee only a single Pod cluster-wide can access it if multiple Pods are scheduled on the same node.
+- **ReadWriteOncePod (RWOP):** Restricts read-write access to **a single Pod**, requiring compatible Kubernetes/CSI versions; do not assume it replaces RWO without checking support.
+- **ReadWriteMany (RWX):** Suitable for certain shared filesystems like **NAS** when multiple Pods must mount concurrently; do not assume RWO ESSD Cloud Disks support RWX.
+- **emptyDir:** Data lives only for the **Pod's lifetime** and does not survive Pod replacement.
+- **OSS:** Object storage, not a drop-in replacement for a POSIX filesystem or transactional database; use the SDK or CSI/mount within actual feature and performance limits.
 
-**StatefulSet là cơ chế điều phối identity + volumes, không thay thế logic consistency của database**. Với MySQL/PostgreSQL/Redis production, ưu tiên dịch vụ **RDS/managed Redis** khi phù hợp; nếu tự chạy trên ACK phải có operator/replication, leader election, backup và DR.
+**StatefulSet is an orchestration mechanism for identity and volumes, not a substitute for database consistency logic.** For production MySQL/PostgreSQL/Redis, prefer **RDS/managed Redis** where appropriate; if self-hosting on ACK, you need an operator/replication, leader election, backups, and DR.
 
-## 10. Security, data và scheduling trong ACK
+## 10. Security, Data, and Scheduling in ACK
 
-### 10.1 Container image và runtime
+### 10.1 Container Images and Runtime
 
-1. Dùng ACR repository private, scan CVEs, pin image digest; tránh dùng image tag **latest** trong production.
-2. Ưu tiên image tối giản, chạy non-root, không yêu cầu privileged/hostPath nếu không cần.
-3. Gán requests/limits hợp lý để tránh **OOMKilled** hoặc bị CPU throttling quá mức.
-4. Gắn ServiceAccount theo workload, **RBAC tối thiểu**; runtime thường không cần quyền sửa Deployments/Secrets.
-5. Tránh log password, token, signed URLs, thông tin khách hàng ra stdout; phân loại SLS logstore và retention.
+1. Use a private ACR repository, scan for CVEs, and pin image digests; avoid using the **latest** tag in production.
+2. Prefer minimal images running as non-root, without requesting `privileged` or `hostPath` unless strictly necessary.
+3. Set appropriate requests/limits to avoid **OOMKilled** or excessive CPU throttling.
+4. Assign a dedicated ServiceAccount per workload with **least-privilege RBAC**; runtime Pods rarely need permissions to modify Deployments or Secrets.
+5. Avoid logging passwords, tokens, signed URLs, or customer data to stdout; classify SLS logstores and retention policies.
 
-### 10.2 Quyền truy cập OSS/RDS và secrets
+### 10.2 Access to OSS/RDS and Secrets
 
-| Nhu cầu | Cách tiếp cận | Không nên làm |
+| Requirement | Recommended Approach | Avoid |
 | --- | --- | --- |
-| Pull private ACR image | Credential-free component/managed pull hoặc imagePullSecret được quản lý | Hardcode registry password trong Pod manifest |
-| Truy cập OSS API | **RRSA/STS** hoặc workload identity phù hợp của ACK, RAM policy hẹp | Cấp AdministratorAccess cho node role của cả cluster |
-| Mật khẩu RDS | Secret management/KMS/CSI integration hoặc Secret đã khóa RBAC | Đưa mật khẩu vào ConfigMap hoặc Dockerfile |
-| Cấu hình không nhạy cảm | ConfigMap hoặc env vars | Gói URL môi trường production cố định vào base image |
-| Kubernetes API | Namespace Role/RoleBinding, ServiceAccount | Gắn cluster-admin cho mọi Pod |
+| Pull private ACR image | Credential-free component/managed pull or managed `imagePullSecret` | Hardcoding registry passwords in Pod manifests |
+| Access OSS API | **RRSA/STS** or ACK-supported workload identity with narrow RAM policies | Granting `AdministratorAccess` to the entire cluster's node role |
+| RDS password | Secret management/KMS/CSI integration or RBAC-restricted Secret | Putting passwords in ConfigMaps or Dockerfiles |
+| Non-sensitive config | ConfigMap or env vars | Baking fixed production URLs into the base image |
+| Kubernetes API | Namespace Role/RoleBinding and dedicated ServiceAccount | Assigning `cluster-admin` to every Pod |
 
-**Kubernetes Secret trong YAML không tự được mã hóa an toàn vì dùng Base64**; Base64 chỉ là encoding. Hãy dùng cơ chế quản lý secrets, encryption at rest, RBAC và audit theo cluster policy. Với RRSA, **không tắt service account token projection một cách máy móc**; cấu hình phải theo hướng dẫn add-on để ứng dụng nhận được danh tính tạm thời.
+**Kubernetes Secrets in YAML are not securely encrypted just because they use Base64**; Base64 is only an encoding. Use proper secret management, encryption at rest, RBAC, and auditing per cluster policy. With RRSA, **do not blindly disable service account token projection**; configure it per add-on guidelines so the application receives temporary credentials.
 
-### 10.3 Network, zone và khả năng phục hồi
+### 10.3 Networking, Zones, and Resilience
 
-- Deployment ở **nhiều zone**: dùng topologySpreadConstraints/anti-affinity, node pools nhiều vSwitch; cần đủ resources mỗi zone.
-- StatefulSet dùng **zonal disk**: Pod nên ở zone của disk; dùng StorageClass topology-aware; đánh giá **VolumeAttachment** và scheduler events khi reschedule.
-- **RDS/OSS/NAS**: kiểm tra private endpoint, security group, DNS và egress; không mở public DB chỉ để giải quyết Pod kết nối lỗi.
-- **NetworkPolicy** phụ thuộc CNI/ACK mode; không giả định mọi cluster đã kích hoạt enforcement.
-- **ALB Ingress** là thành phần riêng; Service ClusterIP/headless không tự tạo public LB.
+- Multi-zone **Deployment**: use `topologySpreadConstraints`/anti-affinity and node pools across multiple vSwitches; ensure sufficient capacity in each zone.
+- StatefulSet with **zonal disks**: keep Pods in the disk's zone; use a topology-aware StorageClass; inspect **VolumeAttachment** and scheduler events during rescheduling.
+- **RDS/OSS/NAS**: verify private endpoints, security groups, DNS, and egress; never expose a DB publicly just to work around a Pod connectivity issue.
+- **NetworkPolicy** depends on CNI/ACK mode; do not assume every cluster enforces it out of the box.
+- **ALB Ingress** is a separate component; ClusterIP/headless Services do not automatically provision a public load balancer.
 
-## 11. Vận hành: quy trình phát hành an toàn
+## 11. Operations: Safe Release Workflow
 
-### 11.1 Từ code tới production
+### 11.1 From Code to Production
 
 ~~~mermaid
 flowchart LR
@@ -729,56 +729,56 @@ flowchart LR
     P --> V
 ~~~
 
-### 11.2 Deployment release checklist
+### 11.2 Deployment Release Checklist
 
-- [ ] Image được pin bằng digest hoặc tag phiên bản bất biến kèm attestation.
-- [ ] CI tests, SAST/dependency scan, image vulnerability scan PASS.
-- [ ] Manifest có resources, probes, ServiceAccount/RBAC và PDB khi phù hợp.
-- [ ] Network/ACR pull/RDS/OSS connectivity đã kiểm tra.
-- [ ] ALB health, CPU/memory, request success/p95/p99 và log alerts sẵn sàng.
-- [ ] maxSurge có đủ capacity; maxUnavailable phù hợp SLO.
-- [ ] Schema migration **backward compatible** với cả old/new app trong cửa sổ rolling update.
-- [ ] Có bản manifest/image cũ để rollback và mục tiêu RTO đã thống nhất.
+- [ ] Image is pinned by digest or immutable version tag with attestation.
+- [ ] CI tests, SAST/dependency scans, and image vulnerability scans PASS.
+- [ ] Manifest defines resources, probes, ServiceAccount/RBAC, and PDB where appropriate.
+- [ ] Network, ACR pull, RDS, and OSS connectivity verified.
+- [ ] ALB health, CPU/memory, request success/p95/p99, and log alerts are ready.
+- [ ] Sufficient capacity exists for `maxSurge`; `maxUnavailable` matches SLO.
+- [ ] Schema migrations are **backward compatible** with both old and new app versions during the rolling update window.
+- [ ] Previous manifest/image version is retained for rollback and RTO targets are agreed upon.
 
-### 11.3 StatefulSet release checklist
+### 11.3 StatefulSet Release Checklist
 
-- [ ] Có headless Service với **serviceName** trùng; Pod identity theo ordinal đúng.
-- [ ] StorageClass, zone, binding mode, reclaim policy và CSI hoạt động.
-- [ ] volumeClaimTemplates dùng size/accessModes đúng; kiểm tra phí disk/snapshot.
-- [ ] Đã backup/restore thử dữ liệu, không chỉ export manifest.
-- [ ] Rollout theo thứ tự không phá quorum/replication.
-- [ ] Có runbook khi member mới không Ready và khi PVC không thể attach.
-- [ ] Scale-in có quy tắc xử lý dữ liệu member bị giảm, tránh orphaned members hoặc mất shard.
-- [ ] Không tự động xóa PVC sau scale-in khi chưa có approval.
+- [ ] Headless Service exists with matching **serviceName**; ordinal Pod identities are correct.
+- [ ] StorageClass, zone, binding mode, reclaim policy, and CSI are functioning.
+- [ ] `volumeClaimTemplates` use appropriate size and `accessModes`; disk/snapshot costs reviewed.
+- [ ] Data backup and restore have been tested, not just manifest export.
+- [ ] Ordered rollout does not break quorum or replication.
+- [ ] Runbook exists for new members failing Ready or PVCs failing to attach.
+- [ ] Scale-in has rules for handling data on removed members to prevent orphaned members or lost shards.
+- [ ] Automatic PVC deletion on scale-in is disabled without explicit approval.
 
-### 11.4 Rollback không phải phép đảo ngược dữ liệu
+### 11.4 Rollback Is Not Data Reversal
 
-**Rollback Deployment/StatefulSet** đưa image/template về trước, nhưng không đảo ngược:
+A **Deployment/StatefulSet rollback** reverts the image/template, but it does not reverse:
 
-- Database schema migration không tương thích.
-- Dữ liệu đã viết theo schema hoặc định dạng mới.
-- Các sự kiện đã gửi lên MQ, email đã gửi và giao dịch bên ngoài.
-- PVC bị xóa, cloud disk đã bị reclaim.
+- Incompatible database schema migrations.
+- Data already written in a new schema or format.
+- Events already published to MQ, emails sent, or external transactions.
+- Deleted PVCs or reclaimed cloud disks.
 
-Để rollback đáng tin cậy, chọn **expand-and-contract migrations**, backward compatibility, feature flags, data backup/restore và kế hoạch recovery riêng.
+For reliable rollbacks, use **expand-and-contract migrations**, backward compatibility, feature flags, data backups/restores, and a separate recovery plan.
 
-## 12. Giám sát, cảnh báo và xử lý lỗi
+## 12. Monitoring, Alerting, and Troubleshooting
 
-### 12.1 Dấu hiệu theo từng lớp
+### 12.1 Signals by Layer
 
-| Lớp | Tín hiệu quan sát | Hệ thống tham khảo |
+| Layer | Observable Signals | Reference Systems |
 | --- | --- | --- |
-| Build và registry | Image digest, pull latency, vulnerability alerts | ACR, image scan, CI |
-| Kubernetes scheduler | Pending, FailedScheduling, insufficient cpu/memory, taints | kubectl events, ACK console |
-| Pod/containers | Waiting/Running/Terminated, OOMKilled, restart count | kubectl describe, kubelet, Prometheus |
-| Deployment controller | desired/updated/available, ProgressDeadlineExceeded | kubectl rollout, Deployment conditions |
-| StatefulSet controller | readyReplicas, currentRevision/updateRevision, ordinal progress | kubectl get/describe sts |
+| Build and registry | Image digest, pull latency, vulnerability alerts | ACR, image scan, CI |
+| Kubernetes scheduler | Pending, FailedScheduling, insufficient cpu/memory, taints | `kubectl events`, ACK console |
+| Pod/containers | Waiting/Running/Terminated, OOMKilled, restart count | `kubectl describe`, kubelet, Prometheus |
+| Deployment controller | desired/updated/available, ProgressDeadlineExceeded | `kubectl rollout`, Deployment conditions |
+| StatefulSet controller | readyReplicas, currentRevision/updateRevision, ordinal progress | `kubectl get/describe sts` |
 | CSI/Storage | PVC Pending/Bound, PV reclaim, attach/mount errors | CSI controller/node plugin, disk console |
-| Networking | EndpointSlice, Service resolution, CNI, ALB/Ingress health | kubectl, ALB logs, DNS |
+| Networking | EndpointSlice, Service resolution, CNI, ALB/Ingress health | `kubectl`, ALB logs, DNS |
 | Application | p95/p99 latency, HTTP 5xx, queue depth, DB errors | Managed Prometheus, SLS, APM |
 | Billing | ECS nodes, ESSD GiB, snapshots, CLB/ALB, NAT, egress | Expenses and Costs, Cost Insights |
 
-### 12.2 Lệnh chẩn đoán chỉ đọc
+### 12.2 Read-Only Diagnostic Commands
 
 ~~~bash
 kubectl -n orders-lab get deploy,sts,rs,pods,svc,pvc -o wide
@@ -794,32 +794,32 @@ kubectl get storageclasses
 kubectl -n orders-lab get endpointslices
 ~~~
 
-**Lưu ý:** đọc logs có thể làm lộ dữ liệu người dùng nếu ứng dụng log sai; không đưa logs/Secrets lên kênh công khai khi hỗ trợ sự cố. Lệnh xem PVC/PV có thể cần cluster-level RBAC.
+**Note:** Reading logs may expose user data if the application logs improperly; never post logs or Secrets to public channels during incident support. Viewing PVCs/PVs may require cluster-level RBAC.
 
-### 12.3 Ma trận chẩn đoán thường gặp
+### 12.3 Common Troubleshooting Matrix
 
-| Lỗi | Nguyên nhân điển hình | Cách kiểm tra và xử lý |
+| Error | Typical Cause | Inspection and Remediation |
 | --- | --- | --- |
-| **ImagePullBackOff** | Registry auth, sai image, không có NAT/private endpoint | Pod events, ACR permissions, image digest và node route |
-| **CreateContainerConfigError** | Secret/ConfigMap thiếu key, env không hợp lệ | Describe Pod, tên Secret và namespace |
-| **CrashLoopBackOff** | App crash, thiếu env, JVM OOM, liveness sai | Container logs, previous logs, exit code, heap |
-| **Deployment ProgressDeadlineExceeded** | Pod mới Pending hoặc không đạt readiness | Describe Deployment/Pod, CPU/zone, readiness |
-| **HPA không scale** | Thiếu CPU metrics/requests, metrics-server lỗi | Describe HPA, metrics adapter |
-| **Pods Pending** | Node không đủ CPU/RAM, quota, taints, topology | FailedScheduling events, node allocatable |
-| **PVC Pending** | StorageClass sai, chưa có consumer khi WaitForFirstConsumer | Get SC, describe PVC, scheduler |
-| **FailedAttachVolume / Multi-Attach** | Disk gắn node khác hoặc zone không tương thích | Pod/PVC/PV topology, CSI events, ECS disk state |
-| **StatefulSet update bị kẹt** | Pod ordinal cao lỗi readiness, peer cần quorum | Status CurrentRevision/UpdateRevision, logs, quy trình rollback theo thứ tự |
-| **web-state-0 không resolve** | Headless Service/selector sai, Pod chưa Ready, DNS | Service name, EndpointSlice, CoreDNS, readiness |
-| **Service có ClusterIP nhưng không có endpoints** | Selector/labels sai, Pods unready | Get pods --show-labels, get endpointslices |
-| **Nội dung mất sau khi Pod bị thay** | Lưu vào emptyDir/container layer, PVC khác, init ghi đè | Kiểm tra mountPath, volume claim, init scripts |
-| **Xóa StatefulSet nhưng tiền disk vẫn tăng** | PVC/PV giữ lại mặc định | Get PVC/PV, PV reclaim policy và hóa đơn ESSD |
-| **Xóa PVC làm mất cloud disk** | PV có ReclaimPolicy Delete | Restore từ snapshot/backup nếu có; không retry delete khi chưa kiểm tra |
+| **ImagePullBackOff** | Registry auth, wrong image, missing NAT/private endpoint | Pod events, ACR permissions, image digest, and node network route |
+| **CreateContainerConfigError** | Missing key in Secret/ConfigMap, invalid env var | Describe Pod, Secret name, and namespace |
+| **CrashLoopBackOff** | App crash, missing env, JVM OOM, misconfigured liveness | Container logs, `--previous` logs, exit code, heap |
+| **Deployment ProgressDeadlineExceeded** | New Pod Pending or failing readiness | Describe Deployment/Pod, CPU/zone, readiness |
+| **HPA not scaling** | Missing CPU metrics/requests, metrics-server issue | Describe HPA, metrics adapter |
+| **Pods Pending** | Node lacks CPU/RAM, quota, taints, topology | FailedScheduling events, node allocatable |
+| **PVC Pending** | Wrong StorageClass, no consumer yet under `WaitForFirstConsumer` | Get SC, describe PVC, scheduler |
+| **FailedAttachVolume / Multi-Attach** | Disk attached to another node or incompatible zone | Pod/PVC/PV topology, CSI events, ECS disk state |
+| **StatefulSet update stuck** | High-ordinal Pod failing readiness, peer needs quorum | Check `CurrentRevision`/`UpdateRevision`, logs, ordered rollback procedure |
+| **web-state-0 not resolving** | Wrong headless Service/selector, Pod not Ready, DNS | Service name, EndpointSlice, CoreDNS, readiness |
+| **Service has ClusterIP but no endpoints** | Mismatched selector/labels, Pods unready | `get pods --show-labels`, `get endpointslices` |
+| **Content lost after Pod replacement** | Written to `emptyDir`/container layer, different PVC, init overwrote | Check `mountPath`, volume claim, init scripts |
+| **Deleted StatefulSet but disk bill keeps growing** | PVCs/PVs retained by default | `get pvc`/`pv`, PV reclaim policy, and ESSD billing |
+| **Deleted PVC caused cloud disk loss** | PV had `ReclaimPolicy=Delete` | Restore from snapshot/backup if available; do not retry delete blindly |
 
-## 13. HA và Disaster Recovery: tách trách nhiệm workload với dữ liệu
+## 13. HA and Disaster Recovery: Separating Workload Responsibility from Data
 
-**Deployment nhiều replica** tăng khả năng chịu lỗi ứng dụng khi có đủ node/zone. Nhưng DB/OSS nếu cùng region hỏng vẫn có thể ảnh hưởng toàn bộ API. **StatefulSet nhiều replica** chỉ tạo các Pod có identity/PVC riêng, không tự đảm bảo đồng bộ dữ liệu.
+**Multi-replica Deployments** improve application fault tolerance when sufficient nodes/zones exist. However, if the DB or OSS fails in the same region, the entire API can still be impacted. **Multi-replica StatefulSets** only create Pods with dedicated identities/PVCs and do not automatically synchronize data.
 
-### 13.1 Những lớp cần dự phòng
+### 13.1 Layers Requiring Redundancy
 
 ~~~mermaid
 flowchart TB
@@ -830,143 +830,143 @@ flowchart TB
     B --> RDS
     JOB["StatefulSet member 0"] --> VOL1["PVC/Disk 0 Zone A"]
     JOB2["StatefulSet member 1"] --> VOL2["PVC/Disk 1 Zone B"]
-    JOB <-. "Chỉ khi app có replication" .-> JOB2
+    JOB <-. "Only if app implements replication" .-> JOB2
     RDS --> BK["Backup/DR policy"]
     VOL1 --> SNAP["Snapshots / restore tests"]
     VOL2 --> SNAP
 ~~~
 
-- **Application HA:** Deployment replicas, spread zone, readiness, graceful termination.
-- **Storage HA:** RDS/managed storage theo SLA và backup; nếu tự chạy replicated database cần protocol/quorum.
-- **Disk snapshots:** bảo vệ khỏi một số mất dữ liệu, **không thay application-consistent backup** nếu dữ liệu đang ghi liên tục.
-- **Disaster recovery:** region dự phòng, image/manifests có thể tái tạo, dữ liệu nhân bản/restore và kế hoạch DNS failover với RPO/RTO đo được.
+- **Application HA:** Deployment replicas, zone spread, readiness, graceful termination.
+- **Storage HA:** RDS/managed storage per SLA and backups; if self-running a replicated database, implement proper protocol/quorum.
+- **Disk snapshots:** Protect against certain data loss scenarios, **do not replace application-consistent backups** if data is being written continuously.
+- **Disaster recovery:** Standby region, reproducible images/manifests, replicated/restorable data, and a DNS failover plan with measured RPO/RTO.
 
-### 13.2 Chiến lược PVC và backup
+### 13.2 PVC and Backup Strategy
 
-1. Xác định dữ liệu cần giữ và **RPO/RTO**.
-2. Chọn StorageClass với **reclaimPolicy** có chủ đích; backup snapshot đúng disk và lịch.
-3. Khi app cần consistency, phối hợp **quiesce/application-level backup** thay vì chỉ snapshot giữa transaction.
-4. Lưu manifests, phiên bản image, chart/values, secrets references và restore instructions trong Git/secret manager thích hợp.
-5. Diễn tập restore một PVC vào **cluster lab riêng**; đo thời gian mount, recovery và kiểm chứng dữ liệu.
+1. Identify data to retain and define **RPO/RTO**.
+2. Choose a StorageClass with an intentional **reclaimPolicy**; schedule snapshots for the right disks.
+3. When application consistency is required, coordinate **quiesce/application-level backups** rather than snapshotting mid-transaction alone.
+4. Store manifests, image versions, charts/values, secret references, and restore instructions in Git and an appropriate secret manager.
+5. Rehearse restoring a PVC into a **separate lab cluster**; measure mount time, recovery time, and verify data integrity.
 
-## 14. Mô hình chi phí và hạn mức mở rộng
+## 14. Cost Model and Scaling Quotas
 
-Một số khoản bị bỏ quên khi chuyển từ một ECS đơn lẻ sang ACK:
+Costs often overlooked when moving from a single ECS instance to ACK:
 
-| Hạng mục | Deployment | StatefulSet |
+| Item | Deployment | StatefulSet |
 | --- | --- | --- |
-| ACK cluster fee | Theo edition (ví dụ ACK Managed Pro) | Tương tự |
-| Worker compute | ECS node hours hoặc ECI/ACS compute tùy mode | Tương tự |
-| Image registry | ACR repository/storage/pull theo gói | Tương tự |
-| Data disk | Có thể không cần PVC cho stateless API | **PVC riêng/ordinal** có thể cấp ESSD mới và tính phí |
-| Load balancer | ALB/CLB/NLB, listeners, traffic | Có thể cần Service/Ingress riêng |
-| Network | NAT/EIP/public egress/cross-zone/region | Tương tự, có thể phát sinh replication |
-| Observability | Managed Prometheus, SLS, tracing | Metrics cho disk/quorum/replication tăng |
-| Backup | RDS/OSS/snapshots theo data services | PVC snapshots/application backup |
+| ACK cluster fee | By edition (e.g., ACK Managed Pro) | Same |
+| Worker compute | ECS node hours or ECI/ACS compute depending on mode | Same |
+| Image registry | ACR repository/storage/pulls by tier | Same |
+| Data disk | May not need PVCs for stateless APIs | **Per-ordinal PVCs** can provision new ESSDs and incur charges |
+| Load balancer | ALB/CLB/NLB, listeners, traffic | May need dedicated Services/Ingress |
+| Network | NAT/EIP/public egress/cross-zone/region | Same, plus potential replication traffic |
+| Observability | Managed Prometheus, SLS, tracing | Increased metrics for disk/quorum/replication |
+| Backup | RDS/OSS/snapshots per data services | PVC snapshots/application backups |
 
-### 14.1 Dự toán minh họa
+### 14.1 Illustrative Estimate
 
 ~~~text
-Group Deployment:
-  3 replica requests × 250m CPU = 750m CPU đã request
-  3 replica requests × 512 MiB = 1,5 GiB memory đã request
+Deployment group:
+  3 replica requests × 250m CPU = 750m CPU requested
+  3 replica requests × 512 MiB = 1.5 GiB memory requested
 
 StatefulSet lab:
-  2 replicas × 20 GiB ESSD PVC = 40 GiB disk đã provision
+  2 replicas × 20 GiB ESSD PVC = 40 GiB disk provisioned
 
-Không thể tính tiền worker ECS bằng cách nhân requests với một đơn giá Pod:
-  ECS node pool được tính theo instance type/hours,
-  hoặc container serverless theo quy tắc vCPU-memory của ECI/ACS.
+You cannot calculate ECS worker costs by multiplying requests by a per-Pod rate:
+  ECS node pools are billed by instance type/hours,
+  or serverless containers by ECI/ACS vCPU-memory rules.
 
 TCO_month ≈ ACK management + worker compute + disk/PVC/snapshot
           + ACR + ALB/NAT/EIP + egress + logs/monitoring
-          + các dịch vụ RDS/OSS phụ trợ.
+          + supporting RDS/OSS services.
 ~~~
 
-**40 GiB PVC không có nghĩa 40 GiB dữ liệu đã thực sự ghi**. Cloud disk được provision theo dung lượng yêu cầu và tính phí theo chính sách loại disk. StatefulSet scale xuống 0 **không mặc định xóa PVC**, nên chi phí lưu trữ có thể còn. Giám sát **PVC requests, actual filesystem usage, PV reclaim policy, snapshot retention và orphaned disks**.
+**A 40 GiB PVC does not mean 40 GiB of data has actually been written.** Cloud disks are provisioned at requested capacity and billed according to disk type policies. Scaling a StatefulSet down to 0 **does not delete PVCs by default**, so storage charges may continue. Monitor **PVC requests, actual filesystem usage, PV reclaim policies, snapshot retention, and orphaned disks**.
 
-### 14.2 Quota/capacity
+### 14.2 Quotas and Capacity Limits
 
-- ECS instance inventory theo zone/instance family; không phải node nào cũng đủ disk/ENI.
-- VPC/vSwitch IP và Pod IP quota (Terway/CNI mode).
-- ESSD storage inventory và disk attach limits.
-- Namespace ResourceQuota, LimitRange và scheduler resources.
-- ACR image pull throughput, public NAT/egress và image caches.
-- Kubernetes API quota/ACK control-plane throughput, rất nhiều Pod/PVC mới có thể tăng load controllers.
+- ECS instance inventory per zone and instance family; not every node supports the same disk/ENI count.
+- VPC/vSwitch IP and Pod IP quotas (Terway/CNI mode).
+- ESSD storage inventory and disk attach limits.
+- Namespace ResourceQuota, LimitRange, and scheduler resources.
+- ACR image pull throughput, public NAT/egress, and image caches.
+- Kubernetes API quota and ACK control-plane throughput; bursts of many new Pods/PVCs can increase controller load.
 
-## 15. Bài thực hành tổng hợp
+## 15. Comprehensive Lab Exercise
 
-**Bối cảnh:** nhóm xây API đơn hàng **orders-api** trên ACK Managed tại Singapore; API dùng **RDS** để lưu giao dịch và **OSS** để lưu hóa đơn. Nhóm còn một worker ghi dữ liệu cục bộ cần identity và cloud disk riêng từng replica. Các bài lab được thực hiện trên account/cluster đã được phê duyệt.
+**Scenario:** A team is building the **orders-api** order API on ACK Managed in Singapore; the API uses **RDS** for transactions and **OSS** for invoices. The team also has a worker writing local data that requires a dedicated identity and cloud disk per replica. Lab exercises are run on an approved account/cluster.
 
-### Phần A — Containerize và Deploy
+### Part A — Containerize and Deploy
 
-1. Từ project Spring Boot Java 21, tạo image bằng Dockerfile multi-stage; bảo đảm chỉ có **một executable JAR**, không có secrets.
-2. Test container locally ở port 8080, kiểm tra **liveness/readiness**.
-3. Push version image lên ACR; lưu **tag, digest, commit**.
-4. Chuẩn bị **Namespace, ServiceAccount, Secret** và manifest Deployment 3 replica.
-5. Chạy apply trong **orders-lab**, xác nhận 3 Pods Ready, Service ClusterIP có endpoints và app giao tiếp được RDS (nếu dùng).
-6. Tạo version 1.0.1 và RollingUpdate. Ghi số Pod Available khi maxSurge=1/maxUnavailable=0.
-7. Mô phỏng readiness fail ở một Pod trong lab; quan sát rollout condition, sau đó rollback image theo quy trình.
+1. From a Java 21 Spring Boot project, build an image using a multi-stage Dockerfile; ensure there is only **one executable JAR** and no secrets.
+2. Test the container locally on port 8080 and verify **liveness/readiness**.
+3. Push the versioned image to ACR; record the **tag, digest, and commit**.
+4. Prepare the **Namespace, ServiceAccount, Secret**, and 3-replica Deployment manifest.
+5. Apply them in **orders-lab**, confirm 3 Pods are Ready, the ClusterIP Service has endpoints, and the app communicates with RDS (if used).
+6. Build version `1.0.1` and perform a RollingUpdate. Record the Available Pod count when `maxSurge=1`/`maxUnavailable=0`.
+7. Simulate a readiness failure on one Pod in the lab; observe rollout conditions, then roll back the image following the procedure.
 
-### Phần B — StatefulSet và Persistent Storage
+### Part B — StatefulSet and Persistent Storage
 
-8. Kiểm tra **StorageClass CSI** có hỗ trợ topology-aware dynamic provisioning và phí.
-9. Tạo headless Service + StatefulSet hai replica và quan sát tên **web-state-0, web-state-1**.
-10. Xác minh PVC **data-web-state-0** và **data-web-state-1** gắn với hai PV/disk riêng.
-11. Ghi một giá trị vào file trên PVC của web-state-0; xóa **chỉ Pod 0 ở lab**, rồi đọc lại file.
-12. Giải thích vì sao **cùng ordinal + PVC** được giữ nhưng **Pod IP** có thể đổi.
-13. Chuyển image StatefulSet theo RollingUpdate; quan sát thứ tự ordinal lớn → nhỏ và trạng thái khi một Pod không Ready.
-14. **Không xóa PVC thật** để làm thí nghiệm nếu chưa có snapshot/backup và quyền phê duyệt. Mô tả hiệu lực của Retain/Delete và ReclaimPolicy trên giấy.
+8. Inspect the **CSI StorageClass** supporting topology-aware dynamic provisioning and review costs.
+9. Create the headless Service and two-replica StatefulSet and observe the names **web-state-0** and **web-state-1**.
+10. Verify PVCs **data-web-state-0** and **data-web-state-1** bind to two separate PVs/disks.
+11. Write a value to a file on `web-state-0`'s PVC; delete **only Pod 0 in the lab**, then read the file again.
+12. Explain why the **same ordinal + PVC** are preserved while the **Pod IP** may change.
+13. Update the StatefulSet image via RollingUpdate; observe highest-to-lowest ordinal ordering and behavior when a Pod is not Ready.
+14. **Do not delete real PVCs** as an experiment without snapshots/backups and explicit approval. Describe the effect of Retain/Delete and ReclaimPolicy on paper.
 
-### Phần C — Thiết kế production
+### Part C — Production Design
 
-15. Thiết kế HA cho Deployment ở hai zone với PDB, readiness, ALB, RDS HA và OSS private.
-16. Với StatefulSet mang dữ liệu giao dịch, nêu thêm replication/quorum, leader election, backup và DR; không nói “2 PVC = database HA”.
-17. Lập ma trận lỗi **ImagePullBackOff, Pending, FailedAttachVolume, CrashLoopBackOff, 502 từ ALB**, gắn từng lỗi với tầng điều tra.
-18. Lập dự toán chi phí bao gồm **ACK, ECS/ECI, ACR, 2×20 GiB ESSD, snapshots, ALB, NAT, SLS**.
+15. Design two-zone HA for the Deployment using PDB, readiness, ALB, RDS HA, and private OSS.
+16. For a StatefulSet holding transactional data, specify replication/quorum, leader election, backups, and DR; never claim "2 PVCs = database HA".
+17. Build a troubleshooting matrix for **ImagePullBackOff, Pending, FailedAttachVolume, CrashLoopBackOff, and 502 from ALB**, mapping each error to its investigation layer.
+18. Prepare a cost estimate covering **ACK, ECS/ECI, ACR, 2×20 GiB ESSD, snapshots, ALB, NAT, and SLS**.
 
-### Đáp án kiểm tra nhanh
+### Quick Verification Answers
 
-- **Deployment** phù hợp API stateless; data phải nằm ở RDS/OSS/managed storage.
-- **StatefulSet** cho stable Pod names và PVC per ordinal; dữ liệu giữa các PVC độc lập trừ khi ứng dụng có cơ chế replication.
-- **maxSurge=1**, 3 replica nghĩa là có thể tăng tạm lên tối đa 4 Pods trong rollout; **maxUnavailable=0** yêu cầu duy trì ít nhất 3 Available Pods khi rollout có điều kiện bình thường.
-- **Pod Ready** không đồng nghĩa end-to-end transactions thành công; cần ALB/app metrics và kiểm tra DB.
-- **RWO** giới hạn theo node; không tự biến Cloud Disk thành shared RWX.
-- **Deleting StatefulSet/scale-in** mặc định giữ PVC. **Deleting PVC + PV ReclaimPolicy=Delete** có thể xóa cloud disk.
-- **WaitForFirstConsumer** giúp chọn disk theo zone của Pod lúc scheduling đầu tiên, không bảo đảm disk di chuyển qua mọi zone.
-- **Rollback image** không rollback schema/data đã ghi; cần phương án migration và backup độc lập.
+- **Deployment** fits stateless APIs; data should live in RDS/OSS/managed storage.
+- **StatefulSet** provides stable Pod names and per-ordinal PVCs; data across PVCs is independent unless the application implements replication.
+- **maxSurge=1** with 3 replicas means up to 4 Pods may exist temporarily during rollout; **maxUnavailable=0** requires maintaining at least 3 Available Pods under normal rollout conditions.
+- **Pod Ready** does not guarantee end-to-end transactions succeed; check ALB/app metrics and DB health.
+- **RWO** is node-scoped; it does not turn a Cloud Disk into shared RWX storage.
+- **Deleting a StatefulSet or scaling in** retains PVCs by default. **Deleting a PVC when PV ReclaimPolicy=Delete** can delete the cloud disk.
+- **WaitForFirstConsumer** selects the disk in the Pod's zone at initial scheduling, not across all zones later.
+- **Image rollback** does not roll back schemas or written data; maintain independent migration and backup plans.
 
-## 16. Những ngộ nhận cần tránh
+## 16. Common Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Deployment phù hợp cho mọi ứng dụng.” | Workload cần stable identity/per-Pod PVC hoặc startup order có thể cần StatefulSet |
-| “StatefulSet tự bảo đảm database HA.” | Không tự cấu hình replication/quorum/backups |
-| “Pod có tên cố định thì IP cũng cố định.” | Pod IP có thể đổi; DNS ordinal trỏ tới endpoint phù hợp |
-| “Headless Service cung cấp load balancing giống ClusterIP.” | Nó hỗ trợ DNS theo Pod; cần Service/LB khác nếu muốn phân tải client |
-| “PVC Pending luôn là lỗi.” | Với WaitForFirstConsumer, Pending trước khi Pod scheduled có thể là kỳ vọng |
-| “RWO có nghĩa chính xác một Pod được mount.” | RWO là ràng buộc node; RWOP là cơ chế per-Pod tùy CSI/version |
-| “Tăng replica StatefulSet tự đồng bộ dữ liệu.” | Mỗi ordinal có PVC riêng; đồng bộ là trách nhiệm của ứng dụng |
-| “Xóa Pod sẽ xóa dữ liệu cloud disk.” | PVC thường được giữ, trừ các trường hợp xóa/retention policy khác |
-| “Xóa StatefulSet sẽ tiết kiệm phí disk.” | PVC/PV/cloud disk có thể còn tồn tại và tiếp tục thu phí |
-| “Bỏ readiness giúp deploy ổn định.” | Trái lại, có thể đưa Pod lỗi vào Service/ALB |
-| “Kubernetes Rollout undo cứu được mọi migration.” | Chỉ xử lý workload template, không hoàn tác thay đổi dữ liệu |
-| “HPA tăng replicas là đã tăng compute.” | Pod cần node/virtual compute thực; có thể Pending vì thiếu resources |
+| "Deployment fits every application." | Workloads needing stable identity, per-Pod PVCs, or ordered startup may need StatefulSet |
+| "StatefulSet automatically guarantees database HA." | It does not configure replication, quorum, or backups |
+| "If a Pod has a fixed name, its IP is also fixed." | Pod IPs can change; ordinal DNS tracks the current endpoint |
+| "A headless Service provides ClusterIP-style load balancing." | It provides per-Pod DNS; use another Service/LB for client load balancing |
+| "A Pending PVC is always an error." | With `WaitForFirstConsumer`, Pending before Pod scheduling is expected |
+| "RWO means strictly one Pod can mount." | RWO is node-level; RWOP enforces per-Pod depending on CSI/version |
+| "Increasing StatefulSet replicas syncs data automatically." | Each ordinal gets its own PVC; syncing is the application's responsibility |
+| "Deleting a Pod deletes cloud disk data." | PVCs are usually retained unless other deletion/retention policies apply |
+| "Deleting a StatefulSet saves disk costs." | PVCs/PVs/cloud disks may remain and continue accruing charges |
+| "Removing readiness makes deployments more stable." | On the contrary, it can route traffic to broken Pods via Service/ALB |
+| "`kubectl rollout undo` fixes any migration." | It only reverts the workload template, not data changes |
+| "HPA increasing replicas adds compute capacity." | Pods need real node/virtual compute; they can stay Pending if resources are exhausted |
 
-## 17. Tài liệu chính thức và phạm vi kiểm chứng
+## 17. Official Documentation and Verification Scope
 
-Những tài liệu sau hỗ trợ lựa chọn controller, storage, pull image và vận hành đến **11/2026**. Tham số YAML, version Kubernetes/CSI, giá và feature support phải được đối chiếu với cluster/region của bài thực hành.
+The following references cover controller selection, storage, image pulling, and operations as of **November 2026**. YAML parameters, Kubernetes/CSI versions, pricing, and feature support must be verified against your lab cluster and region.
 
-- [Alibaba Cloud ACK — Workload types](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/deploying-workloads/) — lựa chọn Deployment/StatefulSet/DaemonSet/Job/CronJob.
-- [Alibaba Cloud ACK — Create a stateless Deployment](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/create-a-stateless-application-by-using-a-deployment) — Console, kubectl, image, probes và resources.
+- [Alibaba Cloud ACK — Workload types](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/deploying-workloads/) — choosing Deployment/StatefulSet/DaemonSet/Job/CronJob.
+- [Alibaba Cloud ACK — Create a stateless Deployment](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/create-a-stateless-application-by-using-a-deployment) — Console, kubectl, images, probes, and resources.
 - [Alibaba Cloud ACK — Create a stateful application with StatefulSet](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-a-statefulset-to-create-a-stateful-application-1) — Headless Service, StatefulSet.
 - [Alibaba Cloud ACK — Configure cloud disk persistent storage for StatefulSets](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/enable-a-statefulset-to-support-persistent-storage) — volumeClaimTemplates, PVC per ordinal, persistent data.
 - [Alibaba Cloud ACK — Use dynamic volumes and Cloud Disk](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-dynamically-provisioned-disk-volumes) — CSI, WaitForFirstConsumer, reclaimPolicy, cleanup.
-- [Alibaba Cloud ACR — Deploy container images to ACK](https://www.alibabacloud.com/help/en/acr/getting-started/use-acr-images-to-deploy-applications-in-other-cloud-products) — ACR image lifecycle và ACK.
+- [Alibaba Cloud ACR — Deploy container images to ACK](https://www.alibabacloud.com/help/en/acr/getting-started/use-acr-images-to-deploy-applications-in-other-cloud-products) — ACR image lifecycle and ACK.
 - [Alibaba Cloud ACK — Password-free ACR image pulling](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/non-secret-pulling-container-image) — aliyun-acr-credential-helper, imagePullSecrets.
-- [Alibaba Cloud ACR — Cross-account image pulling](https://www.alibabacloud.com/help/en/acr/user-guide/use-secret-free-components-to-pull-images-across-accounts) — identity và network khi image/ACK khác account.
-- [Alibaba Cloud ACR — Change to Personal Edition cross-region passwordless pulls](https://www.alibabacloud.com/help/en/acr/product-overview/product-change-announcement-on-change-of-personal-edition-secret-free-function-mechanism-of-container-mirroring-service) — hiệu lực 28/05/2026.
-- [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) và [RollingUpdate](https://kubernetes.io/docs/tasks/run-application/update-deployment-rolling/) — ReplicaSets, maxSurge/maxUnavailable, rollout.
-- [Kubernetes — StatefulSets](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/) — ordinal, OrderedReady, headless, retention policy và partitioned updates.
-- [Kubernetes — PersistentVolumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) và [StorageClasses](https://kubernetes.io/docs/concepts/storage/storage-classes/) — PVC binding/access modes, reclaim.
-- [Kubernetes — Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/), [Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/) và [PodDisruptionBudget](https://kubernetes.io/docs/tasks/run-application/configure-pdb/) — readiness, availability và capacity.
+- [Alibaba Cloud ACR — Cross-account image pulling](https://www.alibabacloud.com/help/en/acr/user-guide/use-secret-free-components-to-pull-images-across-accounts) — identity and networking across accounts.
+- [Alibaba Cloud ACR — Change to Personal Edition cross-region passwordless pulls](https://www.alibabacloud.com/help/en/acr/product-overview/product-change-announcement-on-change-of-personal-edition-secret-free-function-mechanism-of-container-mirroring-service) — effective May 28, 2026.
+- [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) and [RollingUpdate](https://kubernetes.io/docs/tasks/run-application/update-deployment-rolling/) — ReplicaSets, maxSurge/maxUnavailable, rollout.
+- [Kubernetes — StatefulSets](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/) — ordinals, OrderedReady, headless, retention policy, and partitioned updates.
+- [Kubernetes — PersistentVolumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) and [StorageClasses](https://kubernetes.io/docs/concepts/storage/storage-classes/) — PVC binding/access modes, reclaim.
+- [Kubernetes — Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/), [Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/), and [PodDisruptionBudget](https://kubernetes.io/docs/tasks/run-application/configure-pdb/) — readiness, availability, and capacity.

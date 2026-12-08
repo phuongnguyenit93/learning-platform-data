@@ -1,27 +1,27 @@
-# Tách buildfile bằng `import` và `include` trong Apache Ant
+# Splitting Build Files Using `import` and `include` in Apache Ant
 
-Khi dự án Ant lớn dần, một file `build.xml` duy nhất có thể chứa quá nhiều target: biên dịch, kiểm thử, đóng gói, tạo Javadoc, triển khai và các tác vụ dùng chung. Việc tách các nhóm target thành những buildfile nhỏ giúp cấu trúc dễ đọc, dễ tái sử dụng và dễ giao trách nhiệm cho từng phần của dự án.
+As an Apache Ant project grows, a single `build.xml` file can end up containing too many targets: compilation, testing, packaging, Javadoc generation, deployment, and shared utilities. Splitting groups of targets into smaller build files makes the structure easier to read, reuse, and assign responsibility for each part of the project.
 
-Apache Ant cung cấp hai task cấp project để ghép buildfile: `<import>` và `<include>`. Cả hai đều nạp định nghĩa từ một buildfile khác vào cùng project Ant hiện tại. Điểm khác biệt chính nằm ở cách đặt tên target, cách xử lý quan hệ `depends` và khả năng ghi đè target.
+Apache Ant provides two project-level tasks for composing build files: `<import>` and `<include>`. Both load definitions from another build file into the current Ant project. The main differences lie in how targets are named, how `depends` relationships are handled, and whether targets can be overridden.
 
-- Dùng **`import`** khi buildfile chính cần tùy biến hoặc ghi đè target được khai báo trong file dùng chung.
-- Dùng **`include`** khi muốn nạp một nhóm target dưới namespace riêng, giữ nguyên dependency nội bộ của file được nạp và tránh target trùng tên.
+- Use **`import`** when the main build file needs to customize or override targets declared in a shared file.
+- Use **`include`** when you want to load a group of targets under its own namespace, preserve internal dependencies of the included file, and avoid target name collisions.
 
-## 1. Vì sao nên tách buildfile?
+## 1. Why split build files?
 
-Giả sử một dự án có các nhóm công việc:
+Suppose a project has the following groups of tasks:
 
-| Nhóm | Target thường gặp |
+| Group | Typical targets |
 |---|---|
 | Java | `init`, `compile`, `jar` |
-| Kiểm thử | `compile-test`, `test`, `test-report` |
-| Tài liệu | `javadoc`, `docs-archive` |
+| Testing | `compile-test`, `test`, `test-report` |
+| Documentation | `javadoc`, `docs-archive` |
 | Web | `war`, `deploy` |
-| Phát hành | `release`, `publish`, `clean` |
+| Release | `release`, `publish`, `clean` |
 
-Nếu đặt tất cả vào một file, người đọc phải tìm qua nhiều phần không liên quan để hiểu một quy trình. Khi tách file, mỗi phần có thể tập trung vào một nhóm target và buildfile chính chỉ còn vai trò điều phối.
+Putting everything in one file forces readers to scroll past unrelated sections to understand a single workflow. When split into files, each file focuses on one group of targets and the main build file takes on an orchestration role.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 project/
@@ -33,13 +33,13 @@ project/
     └── web-targets.xml
 ```
 
-Buildfile chính có thể nạp các file con bằng `import` hoặc `include`, sau đó gọi các target của chúng như một phần của cùng project.
+The main build file can load the sub-files using `import` or `include`, and then invoke their targets as part of the same project.
 
-## 2. Cách hoạt động chung của `import` và `include`
+## 2. How `import` and `include` work in general
 
-Cả hai task đều được đặt trực tiếp bên trong phần tử `<project>`, ở cấp cao nhất của buildfile. Chúng không được đặt bên trong một `<target>` vì Ant phải đọc các buildfile con trong lúc phân tích project, trước khi thực thi target.
+Both tasks are placed directly inside the `<project>` element at the top level of a build file. They must not be placed inside a `<target>` because Ant needs to read the included build files while parsing the project, before any target executes.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="inventory" default="build" basedir=".">
@@ -50,17 +50,17 @@ Ví dụ:
 </project>
 ```
 
-Khi Ant đọc buildfile, nó nạp các target được khai báo trong hai file con vào project hiện tại. Sau đó dependency graph được xây dựng từ toàn bộ các target có sẵn.
+When Ant reads the build file, it loads the targets declared in both sub-files into the current project. The dependency graph is then built from all available targets.
 
-Điều này khác với task `<ant>`: `<ant>` chạy một buildfile như một project con trong một lần gọi Ant khác. `import` và `include` chỉ ghép định nghĩa target vào project hiện tại, không tạo một quy trình build độc lập.
+This differs from the `<ant>` task: `<ant>` runs a build file as a sub-project in a separate Ant invocation. `import` and `include` only merge target definitions into the current project without creating an independent build process.
 
-## 3. Dùng `import` để chia sẻ và ghi đè target
+## 3. Using `import` to share and override targets
 
-`import` làm cho target của file được nạp có thể được gọi bằng tên thông thường. Nếu target trong buildfile chính có cùng tên với target đã import, target của buildfile chính được ưu tiên. Target gốc từ file import vẫn có thể được gọi qua tên có prefix.
+`import` makes targets from the loaded file callable by their regular names. If a target in the main build file has the same name as an imported target, the main build file's target takes precedence. The original target from the imported file can still be invoked using a prefixed name.
 
-Đây là tính năng hữu ích khi muốn có quy trình mặc định dùng chung nhưng cho phép từng ứng dụng thay đổi một bước cụ thể.
+This feature is useful when you want a shared default workflow while letting individual applications customize a specific step.
 
-### File dùng chung `build/java-targets.xml`
+### Shared file `build/java-targets.xml`
 
 ```xml
 <project name="shared-java">
@@ -85,46 +85,46 @@ Khi Ant đọc buildfile, nó nạp các target được khai báo trong hai fil
 </project>
 ```
 
-### Buildfile chính `build.xml`
+### Main build file `build.xml`
 
 ```xml
 <project name="inventory" default="jar" basedir=".">
 
     <import file="build/java-targets.xml" as="java"/>
 
-    <!-- Ghi đè target compile của file dùng chung. -->
+    <!-- Overrides the compile target from the shared file. -->
     <target name="compile" depends="java.compile">
-        <echo message="Đã biên dịch phần mã riêng của Inventory."/>
+        <echo message="Compiled Inventory-specific code."/>
     </target>
 
 </project>
 ```
 
-Khi chạy `ant jar`, Ant thực hiện chuỗi sau:
+When running `ant jar`, Ant executes the following sequence:
 
-1. Target `jar` từ file dùng chung có dependency `compile`.
-2. Vì buildfile chính định nghĩa target `compile`, target này được chọn.
-3. Target `compile` của buildfile chính phụ thuộc `java.compile`, tức phiên bản gốc đã import.
-4. `java.compile` thực hiện compile dùng chung và dependency `init` của nó.
-5. Sau khi `java.compile` xong, phần thân target `compile` của ứng dụng chạy.
-6. Target `jar` tiếp tục đóng gói.
+1. The `jar` target from the shared file depends on `compile`.
+2. Because the main build file defines a `compile` target, that target is selected.
+3. The main build file's `compile` target depends on `java.compile`, which is the original imported version.
+4. `java.compile` runs the shared compilation and its `init` dependency.
+5. After `java.compile` finishes, the body of the application's `compile` target runs.
+6. The `jar` target proceeds with packaging.
 
-Target gốc có thể được gọi bằng `java.compile`; target `compile` không prefix là phiên bản tùy biến của buildfile chính. Cách này cho phép mở rộng hành vi mà không phải sao chép toàn bộ target dùng chung.
+The original target can be called as `java.compile`; the unprefixed `compile` target is the customized version in the main build file. This lets you extend behavior without duplicating the entire shared target.
 
-### Tên target sau khi import
+### Target names after importing
 
-Giả sử file được import có khai báo `<project name="shared-java">` và target `compile`. Nếu không chỉ định `as`, Ant dùng tên project `shared-java` làm prefix cho tên target gốc. Nếu dùng `as="java"`, tên có prefix là `java.compile`.
+Suppose the imported file declares `<project name="shared-java">` and a `compile` target. If `as` is not specified, Ant uses the project name `shared-java` as the prefix for the original target name. If `as="java"` is used, the prefixed name is `java.compile`.
 
-Với `import`, target thường có thể được gọi theo hai cách:
+With `import`, targets can usually be called in two ways:
 
-- Tên thông thường, ví dụ `compile`, có thể bị target trong buildfile chính ghi đè.
-- Tên có prefix, ví dụ `java.compile`, gọi target được import từ file con.
+- The regular name, e.g. `compile`, which can be overridden by a target in the main build file.
+- The prefixed name, e.g. `java.compile`, which calls the imported target from the sub-file.
 
-Prefix mặc định được phân cách bằng dấu chấm. Có thể đổi dấu phân cách bằng `prefixSeparator`, ví dụ `prefixSeparator="-"` sẽ tạo tên `java-compile`.
+By default, the prefix is separated by a dot. You can change the separator using `prefixSeparator`; for example, `prefixSeparator="-"` produces `java-compile`.
 
-## 4. Dùng `include` để tạo namespace riêng
+## 4. Using `include` to create a dedicated namespace
 
-`include` cũng nạp target vào project hiện tại, nhưng tất cả target được đặt dưới prefix. Các dependency trong file được include cũng được viết lại để dùng prefix đó. Vì vậy, target trong file được include giữ được quan hệ nội bộ và không bị target cùng tên trong buildfile chính ghi đè.
+`include` also loads targets into the current project, but all targets are placed under a prefix. Dependencies inside the included file are rewritten to use that prefix as well. Thus, targets in an included file preserve their internal relationships and cannot be overridden by identically named targets in the main build file.
 
 ### File `build/web-targets.xml`
 
@@ -146,14 +146,14 @@ Prefix mặc định được phân cách bằng dấu chấm. Có thể đổi 
 </project>
 ```
 
-### Buildfile chính
+### Main build file
 
 ```xml
 <project name="inventory" default="release" basedir=".">
     <include file="build/web-targets.xml" as="web"/>
 
     <target name="init">
-        <echo message="Chuẩn bị thư mục chung của ứng dụng"/>
+        <echo message="Preparing shared application directories"/>
         <mkdir dir="build"/>
     </target>
 
@@ -161,32 +161,32 @@ Prefix mặc định được phân cách bằng dấu chấm. Có thể đổi 
 </project>
 ```
 
-Các target được include có tên `web.init` và `web.war`. Dependency của `web.war` được viết lại thành `web.init`, vì vậy chạy `ant release` sẽ gọi `web.init` trước `web.war`. Target `init` không prefix trong buildfile chính là target khác; nó không ghi đè `web.init`.
+The included targets are named `web.init` and `web.war`. `web.war`'s dependency is rewritten to `web.init`, so running `ant release` executes `web.init` before `web.war`. The unprefixed `init` target in the main build file is a separate target; it does not override `web.init`.
 
-Đây là điểm quan trọng của `include`: các target bên trong file con tự quản lý dependency theo namespace của chúng. Buildfile chính gọi target công khai như `web.war` mà không cần biết toàn bộ các bước nội bộ.
+This is the key characteristic of `include`: targets inside the sub-file manage dependencies within their own namespace. The main build file calls public targets like `web.war` without needing to know all internal steps.
 
-## 5. Khác biệt chính giữa `import` và `include`
+## 5. Key differences between `import` and `include`
 
-| Đặc điểm | `import` | `include` |
+| Feature | `import` | `include` |
 |---|---|---|
-| Tên target | Có tên thường và tên có prefix | Chỉ có tên có prefix |
-| Ghi đè target từ file con | Có thể ghi đè bằng target cùng tên trong buildfile chính | Không ghi đè được target đã prefix |
-| Dependency của file con | Giữ nguyên tên target ban đầu | Được viết lại với prefix |
-| Mục đích phù hợp | Tùy biến target dùng chung | Đóng gói nhóm target độc lập, tránh xung đột tên |
-| Nạp cùng một file nhiều lần | Không hỗ trợ import lặp cùng file | Có thể include nhiều lần với prefix khác nhau |
+| Target names | Has both regular and prefixed names | Only has prefixed names |
+| Overriding targets from sub-file | Can override with a same-named target in the main build file | Cannot override prefixed targets |
+| Sub-file dependencies | Keeps original target names | Rewritten with prefix |
+| Best suited for | Customizing shared targets | Encapsulating independent target groups, avoiding name conflicts |
+| Loading the same file multiple times | Does not support repeatedly importing the same file | Can include multiple times with different prefixes |
 
-Quy tắc lựa chọn dễ nhớ: nếu cần ghi đè target hoặc muốn target dùng chung gọi target tùy biến của ứng dụng, dùng `import`. Nếu muốn file con hoạt động như một nhóm target có namespace riêng và dependency tự khép kín, dùng `include`.
+An easy rule of thumb: if you need to override targets or want shared targets to invoke application-specific overrides, use `import`. If you want the sub-file to act as a namespaced target group with self-contained dependencies, use `include`.
 
-## 6. Các thuộc tính của `import` và `include`
+## 6. Attributes of `import` and `include`
 
-| Thuộc tính | Ý nghĩa | Mặc định/Ghi chú |
+| Attribute | Meaning | Default / Notes |
 |---|---|---|
-| `file` | File build cần nạp | Bắt buộc nếu không dùng nested resource collection |
-| `as` | Prefix đặt trước tên target | Mặc định lấy từ thuộc tính `name` của phần tử `project` trong file con; với `include`, cần có prefix từ `as` hoặc `project name` |
-| `prefixSeparator` | Ký tự phân cách prefix và tên target | Mặc định là dấu chấm `.` |
-| `optional` | Cho phép tiếp tục nếu file không tồn tại | Mặc định `false`; file thiếu thường làm build thất bại |
+| `file` | Build file to load | Required unless using a nested resource collection |
+| `as` | Prefix prepended to target names | Defaults to the `name` attribute of the `<project>` element in the sub-file; with `include`, a prefix from `as` or `project name` is required |
+| `prefixSeparator` | Separator between prefix and target name | Defaults to a dot `.` |
+| `optional` | Allows continuing if the file does not exist | Defaults to `false`; missing files normally fail the build |
 
-Ví dụ dùng prefix tùy chỉnh và dấu phân cách gạch ngang:
+Example using a custom prefix and hyphen separator:
 
 ```xml
 <include file="build/db-targets.xml"
@@ -194,22 +194,22 @@ Ví dụ dùng prefix tùy chỉnh và dấu phân cách gạch ngang:
          prefixSeparator="-"/>
 ```
 
-Target `migrate` trong file con sẽ có tên `database-migrate`.
+The `migrate` target in the sub-file will be named `database-migrate`.
 
 ### `optional="true"`
 
-Có thể đánh dấu file nạp là tùy chọn:
+You can mark a loaded file as optional:
 
 ```xml
 <import file="build/local-developer-targets.xml"
         optional="true"/>
 ```
 
-Nếu file không tồn tại, Ant tiếp tục build thay vì dừng lỗi. Chỉ dùng `optional="true"` cho phần mở rộng thực sự không bắt buộc, ví dụ target tiện ích dành riêng cho máy lập trình viên. Không nên dùng cho file chứa target compile, test hoặc package thiết yếu vì lỗi thiếu file sẽ bị che giấu.
+If the file does not exist, Ant continues the build instead of failing. Use `optional="true"` only for genuinely optional extensions, such as convenience targets specific to a developer's machine. Do not use it for files containing essential compile, test, or package targets because missing-file errors would be hidden.
 
-## 7. Quy tắc đường dẫn khi nạp buildfile
+## 7. Path rules when loading build files
 
-Đường dẫn tương đối trong thuộc tính `file` của `import` và `include` được phân giải tương đối với buildfile đang thực hiện thao tác nạp. Ví dụ:
+Relative paths in the `file` attribute of `import` and `include` are resolved relative to the build file performing the load. For example:
 
 ```xml
 <project name="inventory" basedir=".">
@@ -217,14 +217,14 @@ Nếu file không tồn tại, Ant tiếp tục build thay vì dừng lỗi. Ch�
 </project>
 ```
 
-Nếu `build.xml` nằm ở thư mục gốc dự án, Ant tìm file trong `build/common/java.xml` tương đối với vị trí của `build.xml`.
+If `build.xml` is at the project root, Ant looks for `build/common/java.xml` relative to the location of `build.xml`.
 
-Có một điểm cần chú ý: file được import/include được xử lý như thể nội dung của nó nằm trong buildfile chính. Vì vậy, các đường dẫn tài nguyên tương đối được khai báo bên trong file con thường được giải quyết theo `basedir` của project chính, không tự động theo thư mục chứa file con.
+Note an important detail: an imported/included file is processed as though its contents were inside the main build file. Therefore, relative resource paths declared inside the sub-file are normally resolved against the main project's `basedir`, not automatically relative to the directory containing the sub-file.
 
-Ví dụ, file `build/common/java.xml` muốn tham chiếu `build/common/config/checkstyle.xml`. Có thể lấy đường dẫn file build con thông qua property đặc biệt `ant.file.<projectname>`:
+For example, suppose `build/common/java.xml` wants to reference `build/common/config/checkstyle.xml`. You can obtain the sub-file's path via the special property `ant.file.<projectname>`:
 
 ```xml
-<!-- Trong build/common/java.xml -->
+<!-- Inside build/common/java.xml -->
 <project name="common">
     <dirname property="common.build.dir"
              file="${ant.file.common}"/>
@@ -234,13 +234,13 @@ Ví dụ, file `build/common/java.xml` muốn tham chiếu `build/common/config/
 </project>
 ```
 
-Khi project con có `name="common"`, Ant cung cấp property `ant.file.common` chứa đường dẫn đến file được nạp. Task `dirname` lấy thư mục chứa file đó; từ đó có thể tạo đường dẫn đến resource đặt cạnh buildfile con.
+When the sub-project has `name="common"`, Ant provides the `ant.file.common` property containing the path to the loaded file. The `dirname` task extracts the directory containing that file; from there, you can construct paths to resources placed alongside the sub-build file.
 
-Không nhầm `ant.file.common` với `basedir`: một cái chỉ vị trí file build con, cái kia là thư mục gốc của project đang chạy. Nếu file được nạp không khai báo `project name`, property `ant.file.<projectname>` tương ứng không được tạo theo cách này.
+Do not confuse `ant.file.common` with `basedir`: one points to the sub-build file's location, while the other is the base directory of the running project. If the loaded file does not declare a `project name`, the corresponding `ant.file.<projectname>` property is not created this way.
 
-## 8. Properties không được tự động namespace
+## 8. Properties are not automatically namespaced
 
-Prefix của `import` và `include` áp dụng cho tên target, không tự động thêm prefix vào tên property. Ví dụ file con:
+The prefix from `import` and `include` applies to target names; it does not automatically prefix property names. For example, in a sub-file:
 
 ```xml
 <project name="common">
@@ -248,20 +248,20 @@ Prefix của `import` và `include` áp dụng cho tên target, không tự đ�
 </project>
 ```
 
-Khi nạp file này với `as="java"`, property vẫn có tên `output.dir`, không phải `java.output.dir`.
+When this file is loaded with `as="java"`, the property is still named `output.dir`, not `java.output.dir`.
 
-Ant property thông thường có tính bất biến: khi một property đã được đặt, khai báo sau cùng tên thường không thay đổi giá trị đó. Vì vậy, nhiều buildfile con cùng khai báo `build.dir`, `output.dir` hoặc `lib.dir` có thể vô tình dùng chung giá trị hoặc phụ thuộc vào thứ tự nạp.
+Standard Ant properties are immutable: once a property is set, subsequent declarations with the same name usually do not change its value. Therefore, multiple sub-build files that all declare `build.dir`, `output.dir`, or `lib.dir` may unintentionally share values or depend on load order.
 
-Để tránh xung đột:
+To avoid conflicts:
 
-- Tự đặt prefix cho tên property, ví dụ `java.output.dir`, `web.output.dir`, `docs.output.dir`.
-- Chỉ khai báo property dùng chung một lần trong buildfile chính nếu nhiều module thực sự cần cùng một giá trị.
-- Không giả định `as="java"` sẽ biến mọi property trong file con thành property có prefix `java.`.
-- Nếu cần cùng một nhóm target chạy với nhiều cấu hình độc lập, cân nhắc macro có tham số hoặc gọi buildfile con bằng task `<ant>` thay vì include cùng file nhiều lần rồi mong property tự tách biệt.
+- Prefix property names manually, such as `java.output.dir`, `web.output.dir`, `docs.output.dir`.
+- Declare shared properties once in the main build file if multiple modules truly need the same value.
+- Do not assume `as="java"` will turn every property in the sub-file into a `java.`-prefixed property.
+- If you need the same group of targets to run with multiple independent configurations, consider parameterized macros or invoking the sub-build file with the `<ant>` task instead of including the same file multiple times expecting properties to isolate automatically.
 
-## 9. Nạp một file nhiều lần và quản lý namespace
+## 9. Loading a file multiple times and managing namespaces
 
-`include` cho phép nạp cùng một file nhiều lần với các prefix khác nhau. Điều này hữu ích khi file con chỉ khai báo target và mỗi lần include có một namespace khác:
+`include` allows loading the same file multiple times with different prefixes. This is useful when the sub-file only declares targets and each include gets a distinct namespace:
 
 ```xml
 <project name="application" default="all">
@@ -272,24 +272,24 @@ Ant property thông thường có tính bất biến: khi một property đã đ
 </project>
 ```
 
-Ant tạo ra các target `backend.check` và `frontend.check` từ cùng định nghĩa `check`.
+Ant creates `backend.check` and `frontend.check` targets from the same `check` definition.
 
-Tuy nhiên, đây không phải hai project độc lập. Chúng vẫn thuộc cùng project Ant, dùng chung property và reference. Nếu file `check-targets.xml` đặt property `report.dir` ở cấp project, property đó không tự có hai bản `backend.report.dir` và `frontend.report.dir`. Muốn hai lần chạy dùng đầu ra khác nhau, phải thiết kế property/target riêng hoặc dùng cơ chế có tham số.
+However, these are not two independent projects. They still belong to the same Ant project and share properties and references. If `check-targets.xml` sets a `report.dir` property at the project level, that property does not automatically become `backend.report.dir` and `frontend.report.dir`. To give both runs separate outputs, design distinct properties/targets or use a parameterized mechanism.
 
-`import` không được dùng để nạp cùng một file nhiều lần như vậy. Nếu cần tái sử dụng định nghĩa target dưới nhiều namespace, `include` là lựa chọn phù hợp hơn.
+`import` cannot be used to load the same file multiple times like this. If you need to reuse a set of targets under multiple namespaces, `include` is the appropriate choice.
 
-## 10. `import`/`include` khác với task `<ant>` và `<antcall>`
+## 10. How `import`/`include` differ from `<ant>` and `<antcall>`
 
-Các cơ chế sau có mục đích khác nhau:
+These mechanisms serve different purposes:
 
-| Cơ chế | Cách hoạt động | Khi nên dùng |
+| Mechanism | How it works | When to use |
 |---|---|---|
-| `import` | Nạp target vào cùng project; cho phép ghi đè target | Chia sẻ logic build có điểm tùy biến |
-| `include` | Nạp target vào cùng project dưới prefix, dependency được prefix hóa | Ghép các nhóm target có namespace riêng |
-| `<ant>` | Chạy một buildfile khác như project con | Xây dựng subproject có lifecycle riêng hoặc cần project/basedir riêng |
-| `<antcall>` | Gọi lại một target trong project qua một lượt thực thi Ant con | Trường hợp cần gọi target theo cách Ant task hỗ trợ; thường không cần dùng để thay thế dependency thông thường |
+| `import` | Loads targets into the same project; allows overriding targets | Sharing build logic with customization points |
+| `include` | Loads targets into the same project under a prefix; dependencies are prefixed | Combining target groups with isolated namespaces |
+| `<ant>` | Runs another build file as a sub-project | Building sub-projects with separate lifecycles or needing a separate project/`basedir` |
+| `<antcall>` | Re-invokes a target within the project via a child Ant execution | Cases where calling a target like an Ant task is needed; usually unnecessary for normal dependencies |
 
-Ví dụ gọi subproject bằng `<ant>`:
+Example invoking a sub-project with `<ant>`:
 
 ```xml
 <target name="build-web-module">
@@ -302,11 +302,11 @@ Ví dụ gọi subproject bằng `<ant>`:
 </target>
 ```
 
-Ở đây, `web/build.xml` chạy trong một project con. Task `<ant>` phù hợp khi module có build lifecycle riêng hoặc cần truyền property có kiểm soát. Với `import`/`include`, target được ghép vào project hiện tại và chia sẻ cùng không gian property/reference.
+Here, `web/build.xml` runs inside a sub-project. The `<ant>` task suits modules with their own build lifecycle or controlled property passing. With `import`/`include`, targets are merged into the current project and share the same property/reference space.
 
-## 11. Ví dụ tổ chức buildfile cho ứng dụng
+## 11. Example build file organization for an application
 
-Giả sử dự án có các file:
+Suppose a project has the following files:
 
 ```text
 project/
@@ -317,7 +317,7 @@ project/
     └── docs.xml
 ```
 
-Buildfile chính có thể điều phối các nhóm bằng `include`:
+The main build file can coordinate the groups using `include`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -341,68 +341,67 @@ Buildfile chính có thể điều phối các nhóm bằng `include`:
 </project>
 ```
 
-Trong ví dụ, file `java.xml` có thể cung cấp target `compile`; `test.xml` cung cấp `compile` và `run`; `docs.xml` cung cấp `generate`. Do các target được prefix hóa, các tên có thể trùng giữa các file mà không gây xung đột: `java.compile`, `test.compile`, `docs.generate`.
+In this example, `java.xml` might provide a `compile` target; `test.xml` provides `compile` and `run`; `docs.xml` provides `generate`. Because targets are prefixed, names can overlap across files without conflict: `java.compile`, `test.compile`, `docs.generate`.
 
-Ví dụ trên giả định các file con đã dùng đúng dependency có prefix nội bộ của chúng. Nếu `test.run` cần `java.compile`, file test phải phụ thuộc target đó theo tên công khai phù hợp hoặc buildfile chính phải điều phối dependency giữa các nhóm.
+The example above assumes the sub-files declare their own internal prefixed dependencies properly. If `test.run` needs `java.compile`, the test file must depend on that target under the appropriate public name or the main build file must orchestrate dependencies between groups.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common errors and solutions
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Ant không tìm thấy target có prefix | Prefix lấy từ `as` hoặc `project name` khác với tên đang gọi | Kiểm tra `as`, `name` và `prefixSeparator` |
-| Target trong file include không chạy khi gọi tên thường | `include` chỉ tạo tên có prefix | Gọi `prefix.target`, ví dụ `web.war` |
-| Target trong file import không dùng bản tùy biến | Target chính không trùng tên hoặc dependency đang gọi alias prefixed | Xác định target nào cần override và kiểm tra tên dependency không prefix |
-| Target import gọi sai bước phụ thuộc | `depends` của import giữ nguyên tên không prefix | Kiểm tra target cùng tên trong buildfile chính có đang override dependency đó không |
-| Include không ghi đè target chính | Đây là hành vi được thiết kế của include | Dùng `import` nếu cần override hoặc đổi tên target để tránh xung đột |
-| File build con không tìm thấy resource cạnh nó | Đường dẫn tương đối được giải quyết theo project chính | Dùng `ant.file.<projectname>` và `dirname` để tính thư mục của file con |
-| Hai file con ghi đè property của nhau | Property dùng chung tên và Ant property bất biến | Đặt prefix thủ công cho property hoặc chuyển cấu hình thành tham số |
-| Build dừng khi file tùy chọn không có | `optional` mặc định là false | Chỉ với module tùy chọn, đặt `optional="true"` |
-| Không thể import cùng file hai lần | Import không hỗ trợ nạp trùng cùng file | Dùng include với các prefix khác nhau nếu thật sự cần |
-| Đặt import/include trong target gây lỗi | Đây là task cấp project, phải được xử lý lúc parse buildfile | Chuyển phần tử lên trực tiếp dưới `<project>` |
+| Ant cannot find prefixed target | Prefix from `as` or `project name` differs from the called name | Check `as`, `name`, and `prefixSeparator` |
+| Target in included file does not run when called by regular name | `include` only creates prefixed names | Call `prefix.target`, e.g. `web.war` |
+| Target in imported file does not use customized version | Main target name does not match or dependency calls prefixed alias | Verify which target needs overriding and check unprefixed dependency names |
+| Imported target runs the wrong prerequisite step | `import` `depends` keeps unprefixed names | Check whether a same-named target in the main build file overrides that dependency |
+| Include does not override main target | This is the designed behavior of `include` | Use `import` if overriding is needed, or rename targets to avoid conflicts |
+| Sub-build file cannot find resources beside it | Relative paths resolve against main project `basedir` | Use `ant.file.<projectname>` and `dirname` to compute the sub-file's directory |
+| Two sub-files overwrite each other's properties | Properties share names and Ant properties are immutable | Manually prefix properties or turn configuration into parameters |
+| Build stops when optional file is missing | `optional` defaults to `false` | For truly optional modules only, set `optional="true"` |
+| Cannot import the same file twice | `import` does not support duplicate loading of the same file | Use `include` with different prefixes if genuinely needed |
+| Placing import/include inside target causes an error | These are project-level tasks processed during build file parsing | Move the element directly under `<project>` |
 
-Khi debug, chạy `ant -p` để xem danh sách target có mô tả và gọi target có prefix rõ ràng. Có thể dùng `ant -projecthelp` để xem trợ giúp project. Khi cần xem thứ tự dependency, chạy Ant với chế độ verbose hoặc debug để theo dõi target được gọi.
+When debugging, run `ant -p` to list targets with descriptions and invoke prefixed targets explicitly. You can use `ant -projecthelp` to view project help. To inspect dependency order, run Ant in verbose or debug mode to trace invoked targets.
 
-## 13. Quy tắc tổ chức buildfile
+## 13. Build file organization guidelines
 
-- Giữ `build.xml` chính làm điểm vào và điều phối các nhóm công việc.
-- Tách file theo trách nhiệm, ví dụ `java.xml`, `test.xml`, `docs.xml`, `web.xml`.
-- Dùng `include` cho các nhóm target độc lập cần namespace riêng.
-- Dùng `import` khi buildfile chính cần ghi đè target hoặc mở rộng target dùng chung.
-- Đặt `as` rõ ràng để tên target không phụ thuộc vào một project name khó hiểu.
-- Giữ dependency nội bộ trong file include; để buildfile chính gọi target công khai có prefix.
-- Đặt prefix thủ công cho property và reference vì `as` chỉ prefix tên target.
-- Dùng `ant.file.<projectname>` khi file con cần tham chiếu resource nằm cạnh chính file build đó.
-- Chỉ đặt `optional="true"` cho module thực sự không bắt buộc.
-- Không lạm dụng include cùng file nhiều lần nếu các lần chạy cần property hoặc reference độc lập.
-- Dùng task `<ant>` khi cần project con có lifecycle/basedir riêng.
+- Keep the main `build.xml` as the entry point coordinating task groups.
+- Split files by responsibility, such as `java.xml`, `test.xml`, `docs.xml`, `web.xml`.
+- Use `include` for independent target groups needing dedicated namespaces.
+- Use `import` when the main build file needs to override or extend shared targets.
+- Specify `as` explicitly so target names do not depend on an unclear project name.
+- Keep internal dependencies inside the included file; let the main build file call prefixed public targets.
+- Prefix properties and references manually because `as` only prefixes target names.
+- Use `ant.file.<projectname>` when a sub-file needs to reference resources alongside itself.
+- Set `optional="true"` only for genuinely optional modules.
+- Do not overuse including the same file multiple times if runs require independent properties or references.
+- Use the `<ant>` task when you need a sub-project with its own lifecycle and `basedir`.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-check exercises
 
-**Bài 1.** Khi nào nên dùng `import` thay vì `include`?
+**Exercise 1.** When should `import` be used instead of `include`?
 
-**Đáp án:** Khi buildfile chính cần ghi đè target từ file dùng chung hoặc muốn giữ tên target thông thường để các dependency gọi phiên bản tùy biến.
+**Answer:** When the main build file needs to override targets from the shared file or keep regular target names so dependencies invoke the customized version.
 
-**Bài 2.** File được include với `as="web"` có target `package` và target `package` phụ thuộc `compile`. Ant tạo những tên target và dependency nào?
+**Exercise 2.** A file included with `as="web"` has a `package` target that depends on `compile`. Which target names and dependencies does Ant create?
 
-**Đáp án:** Target có tên `web.package` và `web.compile`; dependency của `web.package` được viết lại thành `web.compile`.
+**Answer:** Targets named `web.package` and `web.compile`; `web.package`'s dependency is rewritten to `web.compile`.
 
-**Bài 3.** Vì sao target `init` trong buildfile chính không ghi đè `web.init` được tạo bởi include?
+**Exercise 3.** Why does an `init` target in the main build file not override `web.init` created by `include`?
 
-**Đáp án:** Vì include chỉ công bố target có prefix. `init` và `web.init` là hai tên khác nhau; include cũng không cho phép override target theo cơ chế của import.
+**Answer:** Because `include` only exposes prefixed targets. `init` and `web.init` are two distinct names; `include` also does not permit target overriding the way `import` does.
 
-**Bài 4.** Thuộc tính `as="java"` có đổi tên property `output.dir` thành `java.output.dir` không?
+**Exercise 4.** Does `as="java"` rename the property `output.dir` to `java.output.dir`?
 
-**Đáp án:** Không. Prefix chỉ áp dụng cho tên target. Property vẫn là `output.dir`, nên cần đặt prefix thủ công nếu muốn tránh trùng.
+**Answer:** No. The prefix applies only to target names. The property remains `output.dir`, so manual prefixing is needed to avoid collisions.
 
-**Bài 5.** Một file build con nằm trong `build/common/` cần đọc file `config/checkstyle.xml` nằm cạnh nó. Dùng property nào để xác định vị trí file build con?
+**Exercise 5.** A sub-build file located in `build/common/` needs to read `config/checkstyle.xml` next to it. Which property determines the sub-build file's location?
 
-**Đáp án:** Nếu project trong file con có `name="common"`, dùng `${ant.file.common}` cùng task `dirname` để lấy thư mục chứa buildfile, rồi ghép đường dẫn resource.
+**Answer:** If the project in the sub-file has `name="common"`, use `${ant.file.common}` with the `dirname` task to get the build file's directory, then append the resource path.
 
-**Bài 6.** Có thể include cùng một file hai lần với `as="dev"` và `as="prod"` để có hai bộ property độc lập không?
+**Exercise 6.** Can you include the same file twice with `as="dev"` and `as="prod"` to get two independent sets of properties?
 
-**Đáp án:** Không. Target được prefix thành `dev.*` và `prod.*`, nhưng property và reference vẫn thuộc cùng project. Cần thiết kế property riêng hoặc dùng macro/thực thi sub-build với tham số nếu cần cấu hình độc lập.
+**Answer:** No. Targets are prefixed as `dev.*` and `prod.*`, but properties and references still belong to the same project. Separate property designs, macros, or parameterized sub-build executions are required for independent configurations.
 
-## Kết luận
+## Conclusion
 
-`import` và `include` giúp chia buildfile Ant thành các nhóm target có thể quản lý và tái sử dụng. `import` giữ tên target thông thường, cho phép buildfile chính ghi đè target và vẫn cung cấp alias có prefix để gọi bản gốc. `include` chỉ công bố target dưới prefix và viết lại dependency để nhóm target giữ được cấu trúc nội bộ. Khi hiểu rõ namespace target, phạm vi property, đường dẫn tài nguyên và khác biệt với task `<ant>`, buildfile lớn có thể được chia nhỏ mà vẫn có dependency graph dễ theo dõi.
-
+`import` and `include` help break Ant build files into manageable, reusable target groups. `import` preserves regular target names, allows the main build file to override targets, and still provides prefixed aliases to call the originals. `include` exposes targets solely under a prefix and rewrites dependencies so target groups keep their internal structure. Understanding target namespaces, property scope, resource paths, and differences from the `<ant>` task allows large build files to be split while maintaining a clear dependency graph.

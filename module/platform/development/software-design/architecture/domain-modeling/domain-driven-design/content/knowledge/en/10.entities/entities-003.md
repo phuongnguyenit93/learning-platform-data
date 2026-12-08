@@ -1,18 +1,18 @@
-# Tạo và cấp định danh trước hoặc sau khi lưu
+# Creating and Assigning Identifiers Before or After Persistence
 
-Entity trong Domain-Driven Design (DDD) được nhận diện bởi **định danh ổn định**, không chỉ bởi tập thuộc tính hiện tại. Hai đối tượng có cùng tên, địa chỉ hoặc trạng thái vẫn có thể là hai entity khác nhau; một entity vẫn là chính nó khi các thuộc tính thay đổi. Vì vậy, khi thiết kế entity, đội phát triển cần quyết định định danh được tạo ở thời điểm nào và ai chịu trách nhiệm cấp nó.
+An Entity in Domain-Driven Design (DDD) is identified by a **stable identifier**, not merely by its current set of attributes. Two objects with the same name, address, or status can still be two different entities; one entity remains itself as its attributes change. Therefore, when designing an entity, the team needs to decide when the identifier is created and who is responsible for issuing it.
 
-Có hai cách phổ biến. Ứng dụng hoặc miền tạo định danh ngay khi entity được tạo, trước khi lưu. Hoặc hệ thống lưu trữ cấp định danh trong quá trình ghi entity, sau đó repository trả lại định danh cho ứng dụng. Mỗi cách có ưu điểm, giới hạn và ảnh hưởng đến vòng đời đối tượng, kiểm thử, tích hợp cũng như cách phát sự kiện.
+There are two common approaches. The application or domain creates the identifier as soon as the entity is instantiated, before persistence. Or the storage system assigns the identifier during the write of the entity, after which the repository returns the assigned identifier to the application. Each approach has advantages, limitations, and effects on the object lifecycle, testing, integration, and how events are published.
 
-Không có một lựa chọn phù hợp cho mọi hệ thống. Điều quan trọng là phân biệt **định danh của entity**, **thời điểm entity được lưu bền vững** và **thời điểm giao dịch được commit**. Ba thời điểm này có liên quan nhưng không đồng nhất.
+There is no single choice suited to every system. What matters is distinguishing **the entity's identity**, **when the entity is persisted**, and **when the transaction is committed**. These three moments are related, yet not identical.
 
-Trong module `DOMAIN_DRIVEN_DESIGN`, entity là một khái niệm tactical design bên cạnh value object, aggregate, repository và domain event. Bài này tập trung vào cách chọn thời điểm tạo định danh cho entity, cách triển khai với Java và ORM, cùng những hệ quả cần kiểm tra trong mô hình miền.
+In the `DOMAIN_DRIVEN_DESIGN` module, entity is a tactical design concept alongside value object, aggregate, repository, and domain event. This lesson focuses on choosing when to generate an entity's identifier, how to implement it with Java and an ORM, and the consequences to verify in the domain model.
 
-## 1. Định danh có ý nghĩa gì đối với Entity?
+## 1. What Does an Identifier Mean to an Entity?
 
-### 1.1. Định danh phân biệt các thực thể có cùng thuộc tính
+### 1.1. Identifiers Distinguish Entities with Identical Attributes
 
-Entity là đối tượng có vòng đời và được nhận diện qua một định danh. Ví dụ, hai khách hàng có thể cùng tên và cùng địa chỉ nhưng vẫn là hai khách hàng khác nhau. Một khách hàng có thể đổi địa chỉ hoặc số điện thoại mà định danh vẫn giữ nguyên.
+An Entity is an object with a lifecycle and is identified through an identifier. For example, two customers can share the same name and address and still be two different customers. One customer can change their address or phone number while keeping the same identifier.
 
 ```text
 Customer
@@ -26,100 +26,100 @@ Customer
   address: "12 Nguyễn Huệ"
 ```
 
-Hai bản ghi có cùng thuộc tính nhưng nếu `CustomerId` khác nhau thì chúng biểu diễn hai entity khác nhau. Ngược lại, nếu cùng `CustomerId`, chúng là hai biểu diễn hoặc hai trạng thái của cùng một entity tại những thời điểm khác nhau.
+Two records have identical attributes, yet if `CustomerId` differs, they represent two different entities. Conversely, if they share the same `CustomerId`, they are two representations or two states of the same entity at different points in time.
 
-### 1.2. Định danh khác với thuộc tính nghiệp vụ
+### 1.2. Identity Differs from Business Attributes
 
-Một thuộc tính có vẻ duy nhất chưa chắc là định danh tốt. Email, số điện thoại, mã nhân viên hoặc mã khách hàng bên ngoài có thể thay đổi, được tái sử dụng hoặc có phạm vi duy nhất không rõ ràng.
+An attribute that looks unique is not necessarily a good identifier. Email, phone number, employee code, or an external customer code can change, be reused, or have an unclear uniqueness scope.
 
-Hãy phân biệt:
+Make sure to distinguish:
 
-- **Định danh entity:** xác định entity nào đang được nói đến trong phạm vi mô hình.
-- **Business key (khóa nghiệp vụ):** mã có ý nghĩa với nghiệp vụ hoặc người dùng, chẳng hạn số đơn hàng hiển thị, mã SKU hoặc mã hợp đồng.
-- **Persistence key (khóa lưu trữ):** khóa được dùng trong cơ sở dữ liệu để tìm bản ghi. Nó có thể trùng với định danh miền, nhưng không bắt buộc.
-- **External reference (mã tham chiếu bên ngoài):** định danh do hệ thống khác cấp, có ý nghĩa trong hệ thống đó.
+- **Entity identifier:** identifies which entity is being referred to within the model's scope.
+- **Business key:** a code meaningful to the business or users, such as a display order number, SKU code, or contract number.
+- **Persistence key:** a key used in the database to locate a record. It may match the domain identifier, though it does not have to.
+- **External reference:** an identifier issued by another system, meaningful within that system.
 
-Ví dụ, một đơn hàng có thể có `OrderId` nội bộ ổn định và `OrderNumber` dễ đọc để nhân viên trao đổi với khách. Nếu số đơn hàng có quy tắc cấp theo cửa hàng, năm hoặc kênh bán, nó vẫn có thể là business key riêng. Đừng thay định danh entity bằng một trường chỉ tình cờ duy nhất ở thời điểm hiện tại.
+For example, an order may have a stable internal `OrderId` and a readable `OrderNumber` for staff to discuss with customers. If the order number has an issuance rule per store, year, or sales channel, it can remain a separate business key. Do not replace the entity identifier with a field that merely happens to be unique at the moment.
 
-### 1.3. Định danh cần có phạm vi rõ ràng
+### 1.3. Identifiers Need a Clear Scope
 
-Một giá trị ID chỉ duy nhất trong một phạm vi nhất định. Câu hỏi cần làm rõ là duy nhất trong:
+An ID value is only unique within a certain scope. The question to clarify is whether it is unique within:
 
-- Một aggregate hay toàn bộ bounded context?
-- Một tenant, cửa hàng hoặc tổ chức?
-- Một cơ sở dữ liệu hay nhiều hệ thống phân tán?
-- Một nhà cung cấp bên ngoài hay toàn bộ hệ sinh thái?
+- An aggregate or the entire bounded context?
+- A tenant, store, or organization?
+- A single database or across distributed systems?
+- An external provider or the entire ecosystem?
 
-Ví dụ, `CustomerId = 123` có thể hợp lệ trong hai tenant khác nhau nếu phạm vi định danh là tenant. Khi trao đổi qua nhiều tenant, hệ thống cần ghép thêm tenant ID hoặc dùng một định danh có phạm vi rộng hơn.
+For example, `CustomerId = 123` can be valid in two different tenants if the identifier scope is the tenant. When exchanging data across multiple tenants, the system needs to include the tenant ID or use an identifier with a broader scope.
 
-Định danh cũng có ý nghĩa trong bounded context cụ thể. Hai context có thể biểu diễn cùng một khách hàng thực tế bằng hai định danh riêng, vì mỗi context quản lý mô hình và vòng đời khác nhau. Khi cần liên kết, dùng hợp đồng hoặc bảng ánh xạ rõ ràng thay vì giả định mọi nơi đều dùng chung một `CustomerId`.
+An identifier also has meaning within a specific bounded context. Two contexts can represent the same real-world customer using two separate identifiers, because each context manages a different model and lifecycle. When linking is required, use an explicit contract or mapping table instead of assuming every place shares one `CustomerId`.
 
-## 2. Hai thời điểm tạo định danh phổ biến
+## 2. Two Common Moments for Generating Identifiers
 
-### 2.1. Tạo định danh trước khi lưu
+### 2.1. Creating the Identifier Before Persistence
 
-Trong cách này, ứng dụng, factory hoặc domain service tạo ID khi entity được khởi tạo. Entity có định danh ngay từ khi xuất hiện trong bộ nhớ, trước khi repository ghi nó vào cơ sở dữ liệu.
-
-```text
-Nhận yêu cầu tạo entity
-        |
-        v
-Tạo định danh
-        |
-        v
-Khởi tạo entity với ID
-        |
-        v
-Repository lưu entity
-        |
-        v
-Giao dịch commit
-```
-
-Ví dụ, ứng dụng tạo `OrderId` bằng UUID rồi khởi tạo `Order`. Nếu lưu thất bại, entity vẫn đã có ID trong bộ nhớ, nhưng chưa có nghĩa là một đơn hàng đã tồn tại bền vững trong hệ thống.
-
-### 2.2. Định danh được cấp trong quá trình lưu
-
-Trong cách này, entity được tạo trước nhưng chưa có ID do cơ sở dữ liệu cấp. Khi repository lưu entity, database hoặc persistence provider tạo khóa và gán lại cho đối tượng hoặc trả về giá trị đã cấp.
+In this approach, the application, factory, or domain service creates the ID when the entity is instantiated. The entity has an identifier from the moment it exists in memory, before the repository writes it to the database.
 
 ```text
-Nhận yêu cầu tạo entity
+Receive request to create entity
         |
         v
-Khởi tạo entity chưa có ID lưu trữ
+Generate identifier
         |
         v
-Repository yêu cầu lưu
+Instantiate entity with ID
         |
         v
-Database cấp ID và ghi bản ghi
+Repository persists entity
         |
         v
-Repository trả entity/ID đã cấp
-        |
-        v
-Giao dịch commit
+Transaction commits
 ```
 
-Ví dụ thường gặp là khóa số tự tăng với `IDENTITY`. Cơ sở dữ liệu cấp ID khi thực hiện câu lệnh insert và trả khóa được tạo về cho persistence provider. Với một số cơ chế khác như database sequence, giá trị có thể được lấy trước khi insert. Vì vậy, “database-generated” không phải lúc nào cũng có nghĩa ID chỉ xuất hiện sau khi ghi bản ghi.
+For example, the application creates an `OrderId` using a UUID and then instantiates `Order`. If saving fails, the entity already had an ID in memory, yet that does not mean an order durably exists in the system.
 
-### 2.3. Tạo ID, lưu và commit là ba việc khác nhau
+### 2.2. Assigning the Identifier During Persistence
 
-Đây là điểm dễ nhầm lẫn:
+In this approach, the entity is created first without a database-assigned ID. When the repository saves the entity, the database or persistence provider generates the key and assigns it back to the object or returns the generated value.
 
-1. **Tạo ID:** có một giá trị để nhận diện entity.
-2. **Lưu/persist:** persistence layer thực hiện hoặc lên lịch ghi entity vào kho lưu trữ.
-3. **Commit:** giao dịch hoàn tất và thay đổi trở nên bền vững theo cam kết của hệ quản trị dữ liệu.
+```text
+Receive request to create entity
+        |
+        v
+Instantiate entity without storage ID
+        |
+        v
+Repository requests save
+        |
+        v
+Database assigns ID and writes record
+        |
+        v
+Repository returns entity/assigned ID
+        |
+        v
+Transaction commits
+```
 
-ID được tạo trước khi lưu không chứng minh việc lưu đã thành công. ID được database cấp trong lúc insert cũng không đảm bảo toàn bộ giao dịch sẽ commit; giao dịch vẫn có thể rollback. Ngay cả khi ID đã được cấp, bản ghi có thể không tồn tại sau rollback.
+A common example is an auto-incrementing numeric key with `IDENTITY`. The database assigns the ID when executing the insert statement and returns the generated key to the persistence provider. With other mechanisms such as a database sequence, the value may be fetched before the insert. Therefore, "database-generated" does not always mean the ID only appears after writing the record.
 
-Với sequence hoặc auto-increment, số bị bỏ trống sau rollback là điều bình thường. Không nên giả định dãy ID phải liên tục hoặc dùng khoảng trống để suy ra số giao dịch đã hoàn tất.
+### 2.3. ID Generation, Persistence, and Commit Are Three Different Steps
 
-## 3. Tạo định danh trước khi lưu
+This is an easy point of confusion:
 
-### 3.1. Cách triển khai
+1. **ID generation:** having a value to identify the entity.
+2. **Save/persist:** the persistence layer performs or schedules writing the entity to the store.
+3. **Commit:** the transaction completes and changes become durable as guaranteed by the database management system.
 
-Một lựa chọn phổ biến là dùng định danh kiểu mạnh (strongly typed ID) bọc quanh UUID hoặc một kiểu giá trị khác. Điều này giúp tránh truyền nhầm ID của hai loại entity.
+An ID generated before saving does not prove the save succeeded. An ID assigned by the database during insert also does not guarantee the entire transaction will commit; the transaction can still roll back. Even after an ID has been assigned, the record may not exist after a rollback.
+
+With sequences or auto-increment, gaps after a rollback are normal. Do not assume the ID sequence must be contiguous or use gaps to infer the number of completed transactions.
+
+## 3. Creating Identifiers Before Persistence
+
+### 3.1. Implementation
+
+A common choice is to use a strongly typed ID wrapping a UUID or another value type. This helps avoid passing IDs of two entity types by mistake.
 
 ```java
 import java.util.UUID;
@@ -137,7 +137,7 @@ public record OrderId(UUID value) {
 }
 ```
 
-Factory hoặc constructor có kiểm soát tạo entity với ID ngay từ đầu:
+A factory or controlled constructor creates the entity with an ID right from the start:
 
 ```java
 public final class Order {
@@ -159,7 +159,7 @@ public final class Order {
 }
 ```
 
-Repository lưu entity đã có định danh:
+The repository persists the entity that already has an identifier:
 
 ```java
 Order order = Order.create();
@@ -168,45 +168,45 @@ OrderId orderId = order.id();
 orderRepository.save(order);
 ```
 
-`orderId` có thể được dùng để ghi log, liên kết các đối tượng trong cùng use case hoặc đưa vào thông điệp nội bộ trước khi lưu. Tuy nhiên, chỉ sau khi thao tác lưu và giao dịch thành công mới có thể khẳng định đơn hàng đã được lưu bền vững.
+`orderId` can be used for logging, linking objects within the same use case, or placing into internal messages before saving. However, only after the save operation and transaction succeed can the order be confirmed as durably persisted.
 
-### 3.2. Ưu điểm
+### 3.2. Advantages
 
-**Entity luôn có định danh ngay khi được tạo.** Điều này phù hợp với quan điểm entity có identity trong suốt vòng đời, kể cả khi nó mới tồn tại trong bộ nhớ.
+**The entity always has an identifier as soon as it is created.** This aligns with the view that an entity has identity throughout its lifecycle, even when it only exists in memory.
 
-**Dễ tạo quan hệ giữa các đối tượng trước khi lưu.** Một aggregate hoặc các đối tượng con có thể giữ tham chiếu đến ID của đối tượng liên quan mà không cần chờ database trả khóa.
+**Easy to establish relationships between objects before saving.** An aggregate or child objects can hold references to a related object's ID without waiting for the database to return a key.
 
-**Hỗ trợ quy trình phân tán và làm việc ngoại tuyến.** Nhiều node có thể tạo ID độc lập trước khi kết nối với kho dữ liệu trung tâm, miễn là thuật toán và phạm vi ID được chọn phù hợp.
+**Supports distributed workflows and offline work.** Multiple nodes can generate IDs independently before connecting to the central data store, provided the ID algorithm and scope are chosen appropriately.
 
-**Thuận tiện cho domain event và correlation.** ID có sẵn khi tạo sự kiện miền, ghi log hoặc truyền thông tin qua các bước của use case. Việc phát sự kiện vẫn cần gắn với transaction/outbox đúng cách; có ID trước không có nghĩa nên phát thông điệp trước khi dữ liệu được commit.
+**Convenient for domain events and correlation.** The ID is available when creating domain events, logging, or passing information across steps of a use case. Publishing events still needs to be tied properly to the transaction/outbox; having an ID beforehand does not mean messages should be published before data commits.
 
-**Kiểm thử đơn giản.** Unit test có thể tạo entity mà không cần database chỉ để nhận một ID hợp lệ. Có thể dùng ID cố định trong fixture để kết quả kiểm thử dễ đọc.
+**Simple testing.** Unit tests can instantiate entities without needing a database just to obtain a valid ID. Fixed IDs can be used in fixtures to make test results easy to read.
 
-### 3.3. Hạn chế và chi phí
+### 3.3. Limitations and Costs
 
-- ID ngẫu nhiên thường dài hơn khóa số tuần tự, có thể làm chỉ mục lớn hơn và ảnh hưởng đến locality của một số cấu trúc index.
-- ID được tạo nhưng entity không bao giờ được lưu có thể tạo khoảng trống hoặc dấu vết trong log; điều này không phải lỗi nhưng cần hiểu đúng.
-- Nếu ID do một dịch vụ trung tâm cấp, dịch vụ đó có thể trở thành điểm phụ thuộc hoặc điểm nghẽn.
-- Một số loại ID có thành phần thời gian hoặc thứ tự có thể tiết lộ gần đúng thời điểm tạo. ID không nên được coi là bí mật hoặc cơ chế phân quyền.
-- UUID có xác suất va chạm rất thấp nhưng hệ thống vẫn nên có ràng buộc duy nhất ở persistence layer để bảo vệ tính toàn vẹn.
+- Random IDs are usually longer than sequential numeric keys, which can enlarge indexes and affect the locality of certain index structures.
+- An ID generated for an entity that is never saved can leave gaps or traces in logs; this is not a bug, yet it must be understood properly.
+- If IDs are issued by a central service, that service can become a dependency or bottleneck.
+- Some ID types with a time or ordering component can reveal approximate creation times. IDs should not be treated as secrets or an authorization mechanism.
+- UUIDs have a very low collision probability, yet the system should still enforce a unique constraint at the persistence layer to protect integrity.
 
-### 3.4. Các thuật toán tạo ID thường gặp
+### 3.4. Common ID Generation Algorithms
 
-| Loại ID | Đặc điểm | Khi nào cân nhắc |
+| ID Type | Characteristics | When to Consider |
 |---|---|---|
-| UUID v4 | Giá trị ngẫu nhiên, có thể tạo độc lập | Cần tạo ID phía ứng dụng, nhiều node hoặc không muốn phụ thuộc database |
-| UUID v7 | Có thành phần thời gian và thứ tự gần đúng | Muốn ID phân tán có xu hướng sắp xếp theo thời gian; cần cân nhắc thông tin thời gian bị lộ |
-| ULID | Biểu diễn gọn, có thành phần thời gian và phần ngẫu nhiên | Cần ID có thể sắp xếp gần theo thời gian và dễ dùng trong log/URL |
-| Database sequence | Số được cấp bởi sequence của database | Cần số gọn, có thứ tự cấp phát trong phạm vi sequence và chấp nhận phụ thuộc database |
-| Business key | Mã có ý nghĩa nghiệp vụ | Khi mã đó thực sự ổn định, duy nhất và có quy tắc vòng đời rõ |
+| UUID v4 | Random value, can be generated independently | Need application-side ID generation, multiple nodes, or no database dependency |
+| UUID v7 | Contains time component and approximate ordering | Want distributed IDs that roughly sort by time; consider exposed timing information |
+| ULID | Compact representation with time component and random part | Need IDs roughly sortable by time and convenient in logs/URLs |
+| Database sequence | Number issued by a database sequence | Need compact numbers, allocation order within the sequence scope, and database dependency is acceptable |
+| Business key | Code with business meaning | When that code is truly stable, unique, and has clear lifecycle rules |
 
-Không có thuật toán nào tự giải quyết quyền truy cập, tính toàn vẹn nghiệp vụ hoặc khả năng chống giả mạo. Dù ID khó đoán, API vẫn phải kiểm tra quyền của người gọi đối với entity tương ứng.
+No algorithm on its own solves access control, business integrity, or tamper resistance. Even if an ID is hard to guess, APIs must still verify the caller's permissions for the corresponding entity.
 
-## 4. Định danh được cấp khi lưu
+## 4. Assigning Identifiers During Persistence
 
-### 4.1. Cách triển khai với khóa do database sinh
+### 4.1. Implementation with Database-Generated Keys
 
-Một mô hình persistence đơn giản có thể dùng khóa số tự tăng:
+A simple persistence model can use an auto-incrementing numeric key:
 
 ```java
 import jakarta.persistence.Entity;
@@ -235,74 +235,74 @@ public class OrderRecord {
 }
 ```
 
-Sau khi persistence provider thực hiện insert và nhận khóa do database cấp, ứng dụng có thể đọc ID từ entity đã được quản lý:
+After the persistence provider executes the insert and receives the database-assigned key, the application can read the ID from the managed entity:
 
 ```java
 OrderRecord record = new OrderRecord("DRAFT");
 entityManager.persist(record);
 
-// Với IDENTITY, provider thường phải insert để nhận khóa.
+// With IDENTITY, the provider typically has to insert to obtain the key.
 Long generatedId = record.id();
 ```
 
-Thời điểm chính xác ID xuất hiện phụ thuộc chiến lược sinh khóa, provider và việc flush. Với `IDENTITY`, insert thường phải được thực hiện để database trả khóa. Với `SEQUENCE`, provider có thể lấy số trước insert. Không nên giả định mọi `@GeneratedValue` đều cấp ID ở cùng một thời điểm.
+The exact moment the ID appears depends on the key generation strategy, provider, and flushing. With `IDENTITY`, the insert usually must run for the database to return the key. With `SEQUENCE`, the provider can fetch numbers before inserting. Do not assume every `@GeneratedValue` assigns an ID at the same time.
 
-### 4.2. Ưu điểm
+### 4.2. Advantages
 
-**Database là nơi cấp khóa tập trung.** Điều này hữu ích khi hệ thống dùng một database có thẩm quyền và muốn dựa vào cơ chế cấp khóa đã được quản lý.
+**The database acts as the centralized key issuer.** This is useful when a system uses one authoritative database and wants to rely on its managed key allocation mechanism.
 
-**Khóa số thường gọn.** Giá trị `BIGINT` có kích thước nhỏ, dễ đọc và có thể phù hợp với chỉ mục quan hệ truyền thống.
+**Numeric keys are typically compact.** A `BIGINT` value is small, readable, and works well with traditional relational indexes.
 
-**Không cần tự triển khai thuật toán sinh ID ở ứng dụng.** Đội phát triển giảm một phần trách nhiệm về thuật toán và cấu hình tạo khóa.
+**No need to implement an ID generation algorithm in the application.** The team reduces part of its responsibility for key generation algorithms and configuration.
 
-**Có thể phù hợp với ứng dụng CRUD hoặc hệ thống tập trung.** Nếu entity chỉ được tạo trong một transaction lưu trữ và không cần ID trước đó, khóa do database sinh có thể là lựa chọn đơn giản.
+**Can fit CRUD applications or centralized systems.** If an entity is only created within a single persistence transaction and does not need an ID beforehand, database-generated keys can be a simple choice.
 
-### 4.3. Hạn chế và hệ quả với mô hình miền
+### 4.3. Limitations and Consequences for the Domain Model
 
-- Entity mới có thể chưa có ID lưu trữ cho đến khi persistence thực hiện thao tác insert hoặc cấp sequence.
-- Nếu domain entity bắt buộc có ID ngay trong constructor, việc chờ database cấp khóa tạo ra xung đột thiết kế.
-- Muốn dùng ID trước khi lưu để tạo event hoặc liên kết đối tượng có thể phải đổi quy trình hoặc tách persistence model khỏi domain model.
-- Việc tạo ID phụ thuộc vào database hoặc persistence provider, làm unit test và tạo entity ngoại tuyến khó hơn nếu mô hình miền bị gắn chặt với ORM.
-- Khóa tuần tự có thể làm lộ số lượng hoặc nhịp tạo bản ghi nếu đưa trực tiếp ra API công khai.
-- Sequence/identity có thể có khoảng trống sau rollback hoặc khi provider cấp trước nhiều giá trị.
+- A new entity may lack a storage ID until persistence executes the insert or allocates from a sequence.
+- If a domain entity requires an ID right in its constructor, waiting for the database to assign a key creates a design conflict.
+- Needing the ID before saving to create events or link objects may force changing the workflow or separating the persistence model from the domain model.
+- ID generation depends on the database or persistence provider, making unit testing and offline entity creation harder if the domain model is tightly coupled to the ORM.
+- Sequential keys can leak record counts or creation rates if exposed directly in public APIs.
+- Sequences/identities can have gaps after rollbacks or when a provider pre-allocates batches of values.
 
-### 4.4. Sequence không giống Identity
+### 4.4. Sequence Is Not the Same as Identity
 
-Hai chiến lược thường bị gộp chung:
+These two strategies are often lumped together:
 
-| Chiến lược | Cách cấp | Thời điểm ID có thể xuất hiện |
+| Strategy | Allocation Method | When the ID Can Appear |
 |---|---|---|
-| `IDENTITY` | Database sinh khóa trong thao tác insert | Thường khi insert được thực hiện |
-| `SEQUENCE` | Ứng dụng/provider lấy giá trị từ sequence | Có thể trước insert |
-| `TABLE` | Provider dùng bảng để quản lý bộ cấp số | Tùy provider và thời điểm lấy khóa |
-| `AUTO` | Provider chọn chiến lược phù hợp | Phụ thuộc provider và cấu hình |
+| `IDENTITY` | Database generates the key during the insert operation | Usually when the insert is executed |
+| `SEQUENCE` | Application/provider fetches values from a sequence | Potentially before the insert |
+| `TABLE` | Provider uses a table to manage number allocation | Depends on provider and fetch timing |
+| `AUTO` | Provider selects a suitable strategy | Depends on provider and configuration |
 
-Vì vậy, khi yêu cầu là “định danh sau khi lưu”, hãy xác định rõ đang nói đến sau khi gọi repository, sau khi insert, sau khi flush hay sau khi commit. Các thời điểm này có thể khác nhau.
+Therefore, when a requirement says "identifier after saving", clarify whether it means after calling the repository, after insert, after flush, or after commit. These moments can differ.
 
-## 5. So sánh hai cách tiếp cận
+## 5. Comparing the Two Approaches
 
-| Tiêu chí | Tạo ID trước khi lưu | Database cấp ID trong quá trình lưu |
+| Criterion | Generate ID Before Persistence | Database Assigns ID During Persistence |
 |---|---|---|
-| Entity mới | Có ID ngay khi khởi tạo | Có thể chưa có ID cho đến khi persistence cấp |
-| Phụ thuộc database | Thấp hơn | Cao hơn |
-| Tạo entity trong unit test | Dễ, không cần database | Có thể cần persistence test hoặc cơ chế giả lập |
-| Tạo liên kết trước khi lưu | Thuận tiện | Khó hơn nếu ID chưa được cấp |
-| Tích hợp phân tán/offline | Thuận lợi hơn | Thường cần kết nối đến nơi cấp ID |
-| Kích thước ID | UUID/ULID thường lớn hơn | Khóa số thường gọn |
-| Khả năng sắp xếp theo thời gian | Tùy thuật toán | Sequence thường tăng theo lần cấp, không phải thứ tự commit |
-| Rủi ro lộ thông tin | UUID ngẫu nhiên ít lộ thứ tự; ID có thời gian có thể lộ thời điểm | Khóa tuần tự có thể lộ nhịp tạo bản ghi |
-| Vận hành | Cần quản lý thuật toán và ràng buộc duy nhất | Dựa vào cơ chế cấp khóa của database |
-| Phù hợp điển hình | DDD, nhiều node, event và aggregate cần ID từ lúc tạo | Ứng dụng tập trung, CRUD, ID chỉ cần sau thao tác lưu |
+| New entity | Has an ID right at instantiation | May lack an ID until persistence assigns it |
+| Database coupling | Lower | Higher |
+| Creating entities in unit tests | Easy, no database needed | May require persistence tests or mocking mechanisms |
+| Linking objects before saving | Convenient | Harder if the ID has not been assigned yet |
+| Distributed/offline integration | More favorable | Usually requires connecting to the ID issuer |
+| ID size | UUID/ULID are usually larger | Numeric keys are usually compact |
+| Time sortability | Depends on algorithm | Sequence increases by allocation order, not commit order |
+| Information disclosure risk | Random UUIDs expose little order; time-based IDs may reveal timestamps | Sequential keys may expose record creation rate |
+| Operations | Requires managing algorithm and unique constraints | Relies on database key generation mechanism |
+| Typical fit | DDD, multiple nodes, events and aggregates needing IDs from creation | Centralized apps, CRUD, ID only needed after save |
 
-Đây là so sánh xu hướng, không phải quy tắc tuyệt đối. UUID có thể dùng cùng database tập trung; khóa sequence cũng có thể dùng trong hệ thống nhiều dịch vụ nếu có một nơi cấp khóa phù hợp. Hãy chọn theo yêu cầu của miền và kiến trúc triển khai.
+This is a comparison of tendencies, not absolute rules. UUIDs can be used with a centralized database; sequence keys can also be used in multi-service systems if there is an appropriate allocator. Choose based on domain requirements and deployment architecture.
 
-## 6. Lựa chọn trong bối cảnh DDD
+## 6. Choosing in the Context of DDD
 
-### 6.1. Vì sao DDD thường thuận lợi với ID được tạo trước?
+### 6.1. Why Does DDD Often Favor Pre-Generated IDs?
 
-Trong mô hình miền giàu hành vi, entity và aggregate thường cần được nhận diện ngay khi được tạo. Aggregate có thể tạo domain event, tham chiếu các đối tượng liên quan, ghi nhận hành động hoặc tham gia một use case trước khi repository lưu.
+In a behavior-rich domain model, entities and aggregates often need to be identified as soon as they are created. An aggregate may raise domain events, reference related objects, record actions, or participate in a use case before the repository saves it.
 
-Ví dụ, khi khách đặt đơn, domain factory có thể tạo `OrderId`, khởi tạo `Order` và ghi nhận sự kiện `OrderPlaced`. Application service sau đó lưu aggregate và sự kiện trong cùng transaction hoặc qua transactional outbox. ID đã có sẵn giúp sự kiện tham chiếu đúng đơn hàng mà không phải đợi database cấp khóa.
+For example, when a customer places an order, a domain factory can create `OrderId`, instantiate `Order`, and record an `OrderPlaced` event. The application service then saves the aggregate and event in the same transaction or via a transactional outbox. Having the ID ready allows the event to reference the right order without waiting for the database to issue a key.
 
 ```java
 public static Order place(OrderRequest request, Clock clock) {
@@ -317,15 +317,15 @@ public static Order place(OrderRequest request, Clock clock) {
 }
 ```
 
-Đoạn code chỉ minh họa. Tên sự kiện và thời điểm ghi nhận phải phản ánh đúng ngôn ngữ nghiệp vụ: nếu đối tượng mới chỉ là bản nháp chưa được chấp thuận, `OrderDraftCreated` có thể chính xác hơn `OrderPlaced`.
+This snippet is illustrative only. Event names and recording timing must accurately reflect the business language: if the new object is merely an unapproved draft, `OrderDraftCreated` may be more accurate than `OrderPlaced`.
 
-### 6.2. Repository không nhất thiết phải tạo ID
+### 6.2. Repositories Do Not Necessarily Have to Generate IDs
 
-Repository trong DDD cung cấp cách truy cập và lưu aggregate. Nếu ID đã được tạo bởi domain factory, repository chỉ cần lưu và bảo đảm việc truy xuất theo ID. Trách nhiệm cấp ID có thể nằm trong factory, một abstraction `IdGenerator` hoặc một dịch vụ miền phù hợp.
+A repository in DDD provides access to and storage for aggregates. If the ID is already created by a domain factory, the repository simply saves and ensures retrieval by ID. Responsibility for issuing IDs can live in a factory, an `IdGenerator` abstraction, or an appropriate domain service.
 
-Nếu database cấp ID, repository có thể nhận entity mới và trả về kết quả có ID. Nhưng khi đó cần thiết kế rõ trạng thái trước/sau lưu và tránh để domain model phụ thuộc trực tiếp vào chi tiết ORM.
+If the database assigns the ID, the repository can accept a new entity and return the result with an ID. However, in that case, the pre-save and post-save states must be designed clearly and avoid directly coupling the domain model to ORM details.
 
-Một interface repository có thể thể hiện việc lưu trả lại aggregate:
+A repository interface can express saving and returning the aggregate:
 
 ```java
 public interface OrderRepository {
@@ -334,11 +334,11 @@ public interface OrderRepository {
 }
 ```
 
-Khi ID được tạo trước, `save` thường trả lại cùng định danh. Khi persistence cấp ID, hợp đồng repository cần nói rõ lúc nào ID đã sẵn sàng và kết quả có còn phụ thuộc vào transaction commit hay không. Không nên khiến caller hiểu `save` thành công đồng nghĩa giao dịch đã commit nếu transaction được quản lý bên ngoài.
+When IDs are pre-generated, `save` usually returns the same identifier. When persistence assigns IDs, the repository contract must clarify when the ID is ready and whether the result still depends on transaction commit. Do not mislead callers into thinking a successful `save` equals a committed transaction if transactions are managed externally.
 
-### 6.3. Có thể tách Domain Model và Persistence Model
+### 6.3. Separating Domain Model and Persistence Model Is Possible
 
-Trong một số hệ thống, domain entity cần ID từ lúc tạo nhưng schema cũ chỉ cấp khóa số khi insert. Có thể dùng một lớp persistence riêng để ánh xạ:
+In some systems, a domain entity needs an ID from creation, yet a legacy schema only issues numeric keys on insert. A separate persistence class can be used for mapping:
 
 ```text
 Domain Order
@@ -353,140 +353,140 @@ Persistence OrderRecord
   Serialized/relational fields
 ```
 
-Khi đó, `OrderId` là định danh miền được tạo trước; `DatabaseId` là khóa nội bộ phục vụ lưu trữ. Cách này có chi phí mapping và thêm một cột, nhưng giúp mô hình miền không phải chờ khóa database. Chỉ nên dùng khi lợi ích tách biệt thực sự đáng giá.
+In that setup, `OrderId` is the pre-generated domain identifier; `DatabaseId` is the internal key serving storage. This approach incurs mapping overhead and an extra column, yet frees the domain model from waiting on database keys. Use it only when the benefits of separation genuinely outweigh the cost.
 
-### 6.4. Tránh để ORM quyết định ngữ nghĩa miền
+### 6.4. Avoid Letting the ORM Dictate Domain Semantics
 
-Các annotation như `@GeneratedValue` là chi tiết persistence. Nếu domain entity chứa trực tiếp annotation, constructor rỗng và trạng thái ID null chỉ để phù hợp ORM, mô hình có thể bị chi phối bởi công nghệ lưu trữ.
+Annotations like `@GeneratedValue` are persistence details. If a domain entity directly contains annotations, a no-arg constructor, and a null ID state just to satisfy an ORM, the model can become dominated by storage technology.
 
-Điều đó không có nghĩa phải luôn tách hai mô hình. Một ứng dụng nhỏ có thể dùng chung class domain và persistence nếu cách đó đơn giản, dễ hiểu và không làm sai quy tắc. Hãy đánh giá xem ORM có buộc entity chấp nhận trạng thái mà nghiệp vụ không mong muốn hay không.
+That does not mean you must always split the two models. A small application can share a class between domain and persistence if that approach is simple, clear, and does not break business rules. Evaluate whether the ORM forces the entity to accept states that the business does not want.
 
-## 7. Định danh ảnh hưởng đến equality và vòng đời Entity
+## 7. How Identity Affects Entity Equality and Lifecycle
 
-### 7.1. So sánh entity theo identity
+### 7.1. Comparing Entities by Identity
 
-Với entity đã có định danh, hai instance biểu diễn cùng một entity nếu chúng có cùng loại entity và cùng ID trong cùng phạm vi mô hình. Các thuộc tính khác có thể khác nhau vì chúng phản ánh hai thời điểm.
+For entities that already have an identifier, two instances represent the same entity if they have the same entity type and the same ID within the same model scope. Other attributes may differ because they reflect two different points in time.
 
 ```text
 Order A: id=ORD-42, status=Draft
 Order B: id=ORD-42, status=Confirmed
 
-=> Cùng một Entity Order ở hai trạng thái khác nhau.
+=> The same Order Entity in two different states.
 ```
 
-Ngược lại, hai order có cùng dòng hàng và trạng thái nhưng ID khác nhau là hai entity khác nhau.
+Conversely, two orders with identical line items and status but different IDs are two different entities.
 
-### 7.2. Entity chưa có ID tạo ra bài toán equality
+### 7.2. Entities Without an ID Create an Equality Problem
 
-Nếu ID chỉ được cấp khi lưu, hai entity mới có thể đều có `id = null`. Không được coi mọi entity null ID là bằng nhau chỉ vì giá trị ID giống nhau.
+If an ID is only assigned on save, two newly created entities can both have `id = null`. You must not treat all null-ID entities as equal simply because their ID values match.
 
-Các lựa chọn cần được cân nhắc:
+Options to consider:
 
-- Tạo ID phía ứng dụng để entity có identity ngay từ đầu.
-- Dùng object reference equality cho entity transient trong giai đoạn trước khi persist, rồi áp dụng identity equality khi có ID; cách này cần đặc biệt cẩn thận với `hashCode`.
-- Dùng một định danh tạm thời riêng cho instance trước khi có khóa lưu trữ.
-- Thiết kế lớp persistence riêng để khóa database không chi phối equality của domain entity.
+- Generate IDs on the application side so entities have identity from the start.
+- Use object reference equality for transient entities before persistence, then apply identity equality once an ID exists; this option requires extra care with `hashCode`.
+- Use a separate temporary identifier for the instance before a storage key exists.
+- Design a separate persistence class so the database key does not dictate domain entity equality.
 
-Không nên đưa entity chưa có ID vào `HashSet` hoặc dùng làm key trong `HashMap` nếu `hashCode` có thể thay đổi sau khi ID được cấp. Thay đổi hash code sau khi đối tượng đã nằm trong hash collection có thể khiến collection không tìm thấy phần tử đúng cách.
+Avoid placing an entity without an ID into a `HashSet` or using it as a key in a `HashMap` if `hashCode` can change after the ID is assigned. Changing a hash code after an object is already inside a hash collection can prevent the collection from finding the element properly.
 
-### 7.3. Không dùng toàn bộ thuộc tính để so sánh entity
+### 7.3. Do Not Use All Attributes to Compare Entities
 
-So sánh theo tất cả thuộc tính khiến entity đổi identity mỗi khi trạng thái hoặc dữ liệu thay đổi. Đây là cách phù hợp hơn với một số value object bất biến, không phù hợp với entity có vòng đời.
+Comparing by all attributes causes an entity to change identity whenever its state or data changes. That approach fits certain immutable value objects, not entities with a lifecycle.
 
-Với entity, equality cần phản ánh identity đã được định nghĩa trong phạm vi miền. Nếu business key là định danh thực sự và bất biến, có thể dùng nó; nhưng phải chứng minh các điều kiện duy nhất, không thay đổi và không tái sử dụng.
+For entities, equality needs to reflect the identity defined within the domain scope. If a business key is genuinely the true, immutable identity, it can be used; however, uniqueness, immutability, and non-reuse must be proven.
 
-## 8. Chọn loại định danh theo nhu cầu
+## 8. Choosing an Identifier Type Based on Needs
 
-### 8.1. Dùng UUID khi cần tạo độc lập
+### 8.1. Use UUIDs When Independent Generation Is Needed
 
-UUID v4 phù hợp khi nhiều ứng dụng hoặc node cần tự tạo ID mà không gọi dịch vụ trung tâm. Nó dễ tích hợp trong Java bằng `UUID.randomUUID()`.
+UUID v4 fits when multiple applications or nodes need to generate IDs on their own without calling a central service. It integrates easily in Java via `UUID.randomUUID()`.
 
-UUID v7 đưa thành phần thời gian vào cấu trúc, giúp ID có xu hướng sắp xếp gần theo thời gian tạo và có thể cải thiện locality của một số chỉ mục so với UUID ngẫu nhiên. Đổi lại, nó để lộ thông tin thời gian gần đúng và cần thư viện hoặc runtime hỗ trợ phù hợp.
+UUID v7 includes a time component in its structure, making IDs tend to sort approximately by creation time and potentially improving locality for certain indexes compared to random UUIDs. In return, it exposes approximate timing information and requires appropriate library or runtime support.
 
-### 8.2. Dùng sequence khi database là nơi cấp khóa có thẩm quyền
+### 8.2. Use Sequences When the Database Is the Authoritative Key Issuer
 
-Sequence phù hợp với ứng dụng tập trung hoặc hệ thống đã có quy ước khóa số. Nó có thể cấp giá trị trước insert, hỗ trợ batch allocation và tránh một số hạn chế của `IDENTITY` trong ORM.
+Sequences suit centralized applications or systems with existing numeric key conventions. They can allocate values before insert, support batch allocation, and avoid some limitations of `IDENTITY` in ORMs.
 
-Sequence không bảo đảm số liên tục, cũng không bảo đảm thứ tự ID phản ánh thứ tự commit. Các node có thể lấy số trước và commit theo thứ tự khác nhau.
+Sequences do not guarantee contiguous numbers, nor do they guarantee that ID order reflects commit order. Nodes can fetch numbers beforehand and commit in a different order.
 
-### 8.3. Dùng business key khi nghiệp vụ thực sự yêu cầu
+### 8.3. Use a Business Key When the Business Genuinely Requires It
 
-Một số mã có thể là định danh miền, ví dụ mã SKU nếu tổ chức cam kết mã không đổi và không tái sử dụng trong phạm vi xác định. Nhưng nhiều mã khác chỉ là thuộc tính hoặc mã hiển thị.
+Some codes can serve as domain identifiers, such as an SKU code if the organization commits that the code will not change or be reused within a defined scope. Yet many other codes are merely attributes or display codes.
 
-Trước khi dùng business key làm entity ID, hãy hỏi:
+Before using a business key as an entity ID, ask:
 
-- Mã có thể đổi khi tổ chức thay đổi quy tắc không?
-- Mã có thể được tái sử dụng sau khi entity kết thúc không?
-- Có duy nhất trên toàn hệ thống hay chỉ trong một cửa hàng/tenant?
-- Có phụ thuộc vào hệ thống bên ngoài không?
-- Có chứa thông tin cá nhân hoặc thông tin nhạy cảm không nên đưa vào URL/log không?
+- Can the code change when the organization changes its rules?
+- Can the code be reused after the entity ends?
+- Is it unique system-wide or only within one store/tenant?
+- Does it depend on an external system?
+- Does it contain personal or sensitive information that should not appear in URLs/logs?
 
-Nếu câu trả lời cho thấy mã không ổn định, hãy giữ nó như business attribute và dùng một ID riêng.
+If the answers indicate the code is unstable, keep it as a business attribute and use a separate ID.
 
-### 8.4. Không dùng ID làm cơ chế bảo mật
+### 8.4. Do Not Use IDs as a Security Mechanism
 
-ID tuần tự có thể dễ đoán; UUID ngẫu nhiên khó đoán hơn nhưng vẫn có thể bị lộ qua log, URL, email hoặc thông điệp. Quyền truy cập phải được kiểm tra dựa trên danh tính người dùng, vai trò và quyền sở hữu tài nguyên. “Không đoán được ID” không thay thế authorization.
+Sequential IDs can be easy to guess; random UUIDs are harder to guess, yet can still leak via logs, URLs, emails, or messages. Access permissions must be checked based on user identity, roles, and resource ownership. "Unguessable IDs" do not replace authorization.
 
-## 9. Các tình huống cần xử lý cẩn thận
+## 9. Scenarios Requiring Careful Handling
 
-### 9.1. Tạo entity nhưng không lưu thành công
+### 9.1. Creating an Entity That Fails to Save
 
-Với ID được tạo trước, entity có ID nhưng repository có thể lỗi hoặc transaction rollback. Ứng dụng không được coi ID đó là bằng chứng entity đã được lưu. Có thể ghi log với trạng thái thao tác thất bại, nhưng không công bố sự kiện “đã tạo” cho consumer như thể giao dịch đã hoàn tất.
+With pre-generated IDs, the entity has an ID, yet the repository may fail or the transaction may roll back. The application must not treat that ID as proof that the entity was saved. It can log the failed operation status, yet must not publish a "created" event to consumers as if the transaction had completed.
 
-### 9.2. Phát domain event trước khi commit
+### 9.2. Publishing Domain Events Before Commit
 
-Nếu sự kiện được gửi ra broker trước khi transaction lưu aggregate commit, consumer có thể nhận một sự kiện cho entity không tồn tại bền vững. Cơ chế transactional outbox hoặc một chiến lược đồng bộ tương đương giúp ghi dữ liệu và thông điệp trong cùng transaction, sau đó phát thông điệp khi an toàn.
+If an event is sent to a broker before the transaction saving the aggregate commits, consumers may receive an event for an entity that does not durably exist. A transactional outbox mechanism or an equivalent synchronization strategy writes both data and message in the same transaction, then publishes the message when safe.
 
-ID có sẵn trước khi lưu giúp tạo payload, nhưng không giải quyết thứ tự commit và publish. Hãy tách rõ việc ghi nhận domain event trong bộ nhớ, lưu outbox và chuyển thông điệp ra ngoài.
+Having an ID ready before saving helps construct the payload, yet does not solve commit-and-publish ordering. Clearly separate recording domain events in memory, saving to the outbox, and dispatching messages externally.
 
-### 9.3. Hai node tạo cùng một ID
+### 9.3. Two Nodes Generate the Same ID
 
-Với UUID, xác suất trùng rất thấp nhưng không bằng tuyệt đối. Database vẫn nên có unique constraint trên ID. Nếu phát hiện vi phạm duy nhất, ứng dụng cần xử lý như một lỗi tạo ID hoặc lỗi dữ liệu, không ghi đè entity hiện có.
+With UUIDs, collision probability is very low, yet not absolute zero. The database should still have a unique constraint on the ID. If a uniqueness violation is detected, the application must handle it as an ID generation error or data error, never overwrite an existing entity.
 
-Với ID do dịch vụ trung tâm cấp, cần tính đến độ sẵn sàng, timeout và khả năng retry. Không nên gọi ID service trong mỗi lần tạo entity nếu một thuật toán cục bộ đáp ứng được yêu cầu.
+With IDs issued by a central service, account for availability, timeouts, and retry behavior. Avoid calling an ID service on every entity creation if a local algorithm satisfies requirements.
 
-### 9.4. Nhập dữ liệu từ hệ thống khác
+### 9.4. Importing Data from Another System
 
-Khi import, ID bên ngoài có thể trùng với ID nội bộ hoặc chỉ duy nhất trong hệ thống nguồn. Hãy lưu `SourceSystem` và `ExternalId` như một cặp tham chiếu có phạm vi, rồi ánh xạ sang ID nội bộ. Không mặc định external ID là entity ID của context hiện tại.
+When importing, an external ID might collide with internal IDs or only be unique within the source system. Store `SourceSystem` and `ExternalId` as a scoped reference pair, then map to an internal ID. Do not assume an external ID is the entity ID of the current context.
 
-### 9.5. Tạo nhiều entity trong cùng một aggregate
+### 9.5. Creating Multiple Entities Inside One Aggregate
 
-Aggregate root có định danh riêng. Entity con có thể có identity riêng nếu vòng đời và cách tham chiếu đòi hỏi; nếu chỉ là thành phần phụ thuộc không có vòng đời độc lập, nó có thể được nhận diện qua aggregate root và vị trí/giá trị của nó.
+The aggregate root has its own identifier. A child entity can have its own identity if its lifecycle and referencing needs require it; if it is merely a dependent component without an independent lifecycle, it can be identified via the aggregate root and its position/value.
 
-Ví dụ, `OrderLine` có thể có `OrderLineId` nếu dòng hàng được tham chiếu riêng qua các lần sửa, giao hoặc trả hàng. Nếu dòng hàng chỉ tồn tại như thành phần của Order và không được tham chiếu độc lập, có thể không cần một ID toàn cục riêng. Đừng tạo ID cho mọi object theo thói quen.
+For example, `OrderLine` can have an `OrderLineId` if individual lines are referenced separately across edits, shipments, or returns. If a line item only exists as part of the Order and is never referenced independently, a separate global ID may not be needed. Do not create IDs for every object out of habit.
 
-## 10. Quy trình quyết định thời điểm tạo ID
+## 10. Decision Workflow for ID Generation Timing
 
-Có thể sử dụng quy trình sau khi thiết kế entity mới:
+The following workflow can be used when designing a new entity:
 
 ```mermaid
 flowchart TD
-    A[Entity cần identity từ lúc khởi tạo?] -->|Có| B[Tạo ID trước khi lưu]
-    A -->|Chưa cần| C[Entity chỉ được nhận diện sau khi persistence cấp ID?]
-    C -->|Có| D[Cân nhắc ID do database cấp]
-    C -->|Không rõ| E[Làm rõ vòng đời và use case]
+    A[Does the entity need identity from instantiation?] -->|Yes| B[Generate ID before persistence]
+    A -->|Not yet| C[Is the entity only identified after persistence assigns ID?]
+    C -->|Yes| D[Consider database-assigned ID]
+    C -->|Unclear| E[Clarify lifecycle and use cases]
     E --> A
-    B --> F[Chọn UUID, ULID, sequence hoặc generator phù hợp]
-    D --> G[Xác định thời điểm ID sẵn sàng: persist, insert, flush]
-    F --> H[Kiểm tra equality, unique constraint và publish event]
+    B --> F[Choose UUID, ULID, sequence, or suitable generator]
+    D --> G[Determine when ID is ready: persist, insert, flush]
+    F --> H[Check equality, unique constraint, and event publishing]
     G --> H
-    H --> I[Kiểm thử rollback, retry và truy xuất]
+    H --> I[Test rollback, retry, and retrieval]
 ```
 
-Các câu hỏi quyết định:
+Decision questions:
 
-1. Entity có cần được tham chiếu trước khi lưu không?
-2. Có cần tạo liên kết giữa nhiều entity trước khi ghi database không?
-3. Có cần tạo event hoặc command chứa ID ngay khi tạo entity không?
-4. Hệ thống có nhiều node, offline hoặc nhiều database độc lập không?
-5. Database có phải nơi cấp ID duy nhất và có thể truy cập trong thời điểm tạo không?
-6. Entity transient được so sánh và lưu trong collection như thế nào?
-7. ID có được công khai qua URL, log hoặc API không?
-8. Phạm vi duy nhất là gì và có ràng buộc duy nhất ở persistence layer không?
+1. Does the entity need to be referenced before saving?
+2. Do links between multiple entities need to be created before writing to the database?
+3. Do events or commands containing the ID need to be created as soon as the entity is created?
+4. Does the system have multiple nodes, offline operation, or multiple independent databases?
+5. Is the database the sole ID issuer and accessible at creation time?
+6. How are transient entities compared and stored in collections?
+7. Will the ID be exposed via URLs, logs, or APIs?
+8. What is the uniqueness scope, and is there a unique constraint at the persistence layer?
 
-## 11. Ví dụ thiết kế hai phương án
+## 11. Design Examples for Both Options
 
-### 11.1. Phương án A: UUID được tạo ở domain factory
+### 11.1. Option A: UUID Generated in a Domain Factory
 
 ```java
 public record CustomerId(UUID value) {
@@ -517,9 +517,9 @@ public final class Customer {
 }
 ```
 
-Ưu điểm là `Customer` luôn có ID. Unit test có thể kiểm tra entity ngay mà không cần database. Repository chỉ cần lưu và truy xuất bằng `CustomerId`.
+The advantage is that `Customer` always has an ID. Unit tests can verify the entity immediately without a database. The repository only needs to save and retrieve by `CustomerId`.
 
-### 11.2. Phương án B: database cấp khóa số
+### 11.2. Option B: Database Assigns a Numeric Key
 
 ```java
 @Entity
@@ -543,56 +543,56 @@ public class CustomerRecord {
 }
 ```
 
-Ứng dụng cần persist entity trước khi đọc khóa trong trường hợp dùng `IDENTITY`. Nếu nghiệp vụ cần một định danh ổn định ngay từ lúc đăng ký, có thể cân nhắc dùng ID ứng dụng tạo hoặc giữ một ID miền riêng bên cạnh khóa database.
+The application needs to persist the entity before reading the key when using `IDENTITY`. If the business needs a stable identifier right at registration, consider using an application-generated ID or keeping a separate domain ID alongside the database key.
 
-### 11.3. So sánh hai phương án theo cùng use case
+### 11.3. Comparing Both Options on the Same Use Case
 
-| Câu hỏi | Phương án A: UUID trước khi lưu | Phương án B: IDENTITY khi insert |
+| Question | Option A: UUID Before Save | Option B: IDENTITY on Insert |
 |---|---|---|
-| Có ID trước repository.save? | Có | Thường chưa |
-| Có thể đưa ID vào domain event được ghi nhận trong bộ nhớ? | Có | Cần chờ ID được cấp hoặc dùng định danh khác |
-| Có thể tạo entity khi offline? | Có | Không thể cấp khóa từ database đang không truy cập được |
-| Cần database để unit test hành vi entity? | Không | Domain model tách biệt vẫn có thể không cần; persistence mapping cần kiểm thử tích hợp |
-| Có thể dùng số khóa ngắn? | Không theo cách UUID này | Có |
-| Cần chú ý gì? | Kích thước index, uniqueness, thuật toán ID | Thời điểm insert, entity transient, equality và rollback |
+| Has ID before `repository.save`? | Yes | Usually no |
+| Can put ID into an in-memory domain event? | Yes | Must wait for ID assignment or use another identifier |
+| Can create entity while offline? | Yes | Cannot issue keys from an unreachable database |
+| Needs database to unit test entity behavior? | No | A separated domain model may still not need it; persistence mapping needs integration tests |
+| Can use short numeric keys? | No with this UUID approach | Yes |
+| What needs attention? | Index size, uniqueness, ID algorithm | Insert timing, transient entities, equality, and rollback |
 
-## 12. Checklist thiết kế định danh cho Entity
+## 12. Entity Identifier Design Checklist
 
-Trước khi chốt cách tạo ID, hãy kiểm tra:
+Before finalizing an ID generation strategy, check:
 
-- [ ] Đã phân biệt định danh entity với business key và persistence key.
-- [ ] Đã xác định phạm vi duy nhất của ID.
-- [ ] Đã quyết định ID được tạo trước hay trong quá trình lưu và có lý do rõ ràng.
-- [ ] Đã hiểu khác biệt giữa cấp ID, persist, flush và commit.
-- [ ] Entity có identity hợp lệ trong các giai đoạn vòng đời cần thiết.
-- [ ] Equality và hash code không thay đổi theo cách làm hỏng collection.
-- [ ] Repository có hợp đồng rõ về việc lưu và trả ID.
-- [ ] Database có unique constraint phù hợp.
-- [ ] Domain event không được publish trước khi dữ liệu có thể được bảo đảm bền vững.
-- [ ] Đã xem xét rollback, retry, import dữ liệu và nhiều node.
-- [ ] ID công khai không bị dùng thay cho authorization.
-- [ ] Các entity con chỉ có ID riêng khi vòng đời hoặc nhu cầu tham chiếu yêu cầu.
+- [ ] Distinguished entity identity from business keys and persistence keys.
+- [ ] Defined the uniqueness scope of the ID.
+- [ ] Decided whether the ID is created before or during persistence with clear rationale.
+- [ ] Understood the difference between ID issuance, persist, flush, and commit.
+- [ ] The entity has a valid identity across all necessary lifecycle stages.
+- [ ] Equality and hash code do not change in a way that breaks collections.
+- [ ] The repository has a clear contract for saving and returning IDs.
+- [ ] The database has appropriate unique constraints.
+- [ ] Domain events are not published before data durability can be guaranteed.
+- [ ] Considered rollback, retry, data import, and multiple nodes.
+- [ ] Public IDs are not used in place of authorization.
+- [ ] Child entities only have separate IDs when lifecycle or referencing needs require them.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Hai entity có cùng mọi thuộc tính nhưng ID khác nhau có phải cùng một entity không? Vì sao?
-2. Tạo UUID trước khi lưu có chứng minh entity đã tồn tại trong database không?
-3. Vì sao `GenerationType.IDENTITY` thường cần insert để nhận ID, trong khi sequence có thể cấp giá trị trước insert?
-4. Một entity chưa có ID được thêm vào `HashSet`, sau đó ID được gán và `hashCode` thay đổi. Có thể xảy ra vấn đề gì?
-5. Vì sao UUID khó đoán không thay thế việc kiểm tra quyền truy cập?
-6. Khi một bounded context import khách hàng từ hệ thống ngoài, vì sao nên lưu external ID theo cặp nguồn thay vì mặc định dùng làm CustomerId nội bộ?
-7. Vì sao ID có sẵn trước khi lưu vẫn không đủ để publish domain event an toàn?
+1. Are two entities with identical attributes but different IDs the same entity? Why?
+2. Does generating a UUID before saving prove the entity exists in the database?
+3. Why does `GenerationType.IDENTITY` usually require an insert to obtain an ID, whereas a sequence can provide a value before insert?
+4. An entity without an ID is added to a `HashSet`, then an ID is assigned and `hashCode` changes. What problem can occur?
+5. Why does an unguessable UUID not replace access permission checks?
+6. When a bounded context imports customers from an external system, why should the external ID be stored as a source-scoped pair instead of defaulting to the internal `CustomerId`?
+7. Why is having an ID ready before saving still not sufficient to safely publish a domain event?
 
-**Gợi ý trả lời:**
+**Suggested Answers:**
 
-- Câu 1: Không. Định danh khác nhau biểu thị hai entity khác nhau; thuộc tính có thể giống nhau nhưng identity không giống nhau.
-- Câu 2: Không. ID chỉ là giá trị nhận diện. Repository có thể lỗi và transaction có thể rollback; cần xác nhận việc lưu và commit.
-- Câu 3: `IDENTITY` lấy khóa từ kết quả insert của database; sequence có thể cấp trước một giá trị độc lập với thao tác insert bản ghi.
-- Câu 4: Phần tử có thể nằm ở bucket cũ trong hash collection và không được tìm thấy đúng cách. Tránh thay đổi hash code sau khi đưa object vào collection.
-- Câu 5: ID có thể bị lộ và việc khó đoán không chứng minh người gọi có quyền với tài nguyên. Authorization phải được kiểm tra riêng.
-- Câu 6: External ID chỉ duy nhất trong hệ thống nguồn và có thể thay đổi hoặc trùng ở nguồn khác. Cặp `(SourceSystem, ExternalId)` giữ rõ phạm vi tham chiếu.
-- Câu 7: Event phát trước commit có thể đến consumer dù transaction lưu entity rollback. Cần cơ chế đồng bộ như transactional outbox hoặc cách bảo đảm tương đương.
+- Question 1: No. Different identifiers denote two different entities; attributes may match, yet identities do not match.
+- Question 2: No. An ID is only an identifying value. The repository can fail and the transaction can roll back; saving and commit must be confirmed.
+- Question 3: `IDENTITY` obtains the key from the database insert result; a sequence can issue a value independently before inserting the record.
+- Question 4: The element may remain in the old bucket of the hash collection and fail to be found properly. Avoid changing hash codes after placing an object into a collection.
+- Question 5: IDs can leak, and being hard to guess does not prove the caller has permission for the resource. Authorization must be checked separately.
+- Question 6: An external ID is only unique within its source system and may change or collide in another source. The pair `(SourceSystem, ExternalId)` preserves the reference scope clearly.
+- Question 7: An event published before commit can reach consumers even if the transaction saving the entity rolls back. A synchronization mechanism such as transactional outbox or equivalent guarantee is needed.
 
-## Kết luận
+## Conclusion
 
-Tạo định danh trước khi lưu giúp entity có identity ngay từ lúc khởi tạo, thuận tiện cho mô hình miền, kiểm thử và hệ thống phân tán. Để database cấp định danh trong quá trình lưu phù hợp với ứng dụng tập trung và nơi lưu trữ là thẩm quyền cấp khóa, nhưng cần hiểu thời điểm ID xuất hiện và xử lý entity transient cẩn thận. Hãy quyết định dựa trên vòng đời entity, nhu cầu tham chiếu, cách phối hợp giữa bounded context, yêu cầu persistence và cơ chế phát sự kiện. Dù chọn cách nào, định danh vẫn cần có phạm vi rõ, ổn định và tách biệt với trạng thái lưu bền vững của entity.
+Generating identifiers before persistence gives entities identity right from instantiation, benefiting domain modeling, testing, and distributed systems. Letting the database assign identifiers during persistence fits centralized applications where storage is the key-issuing authority, yet requires understanding when the ID appears and handling transient entities carefully. Decide based on the entity's lifecycle, referencing needs, coordination across bounded contexts, persistence requirements, and event publishing mechanism. Whichever approach is chosen, the identifier still needs a clear scope, stability, and separation from the entity's durable storage state.

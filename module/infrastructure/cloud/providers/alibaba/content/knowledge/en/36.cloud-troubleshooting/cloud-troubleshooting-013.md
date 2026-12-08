@@ -1,56 +1,56 @@
-# Microservice mất đăng ký, cấu hình lỗi hoặc circuit breaker mở
+# Microservice Deregistration, Configuration Errors, or Open Circuit Breakers
 
-> **Chương:** Khắc phục sự cố  
+> **Chapter:** Troubleshooting  
 > **Module:** CLOUD_PROVIDERS_ALIBABA  
-> **Phạm vi:** Ứng dụng Spring Boot/Spring Cloud Alibaba trên ECS và ACK, dùng Alibaba Cloud Microservices Engine (MSE) Nacos làm registry/configuration center, có thể dùng MSE Microservices Governance, Sentinel hoặc Resilience4j. Bài học kết hợp VPC/RAM, RDS, Tair, mạng, giám sát và kiểm soát chi phí.
+> **Scope:** Spring Boot/Spring Cloud Alibaba applications on ECS and ACK using Alibaba Cloud Microservices Engine (MSE) Nacos as the registry/configuration center, optionally with MSE Microservices Governance, Sentinel, or Resilience4j. This lesson combines VPC/RAM, RDS, Tair, networking, monitoring, and cost control.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Phân biệt **provider không đăng ký**, **instance unhealthy/offline**, **consumer không thấy provider**, **cấu hình phát hành sai/không áp dụng** và **circuit breaker Open**.
-2. Vẽ đường `order-service → discovery/load balancer → inventory-service`, cùng các chặng ACK, MSE Nacos, RDS, network, gateway và tracing.
-3. Điều tra log `No instances available`, `Client not connected,current status:STARTING`, `UnknownHostException`, `403`, `503`, `CallNotPermittedException` và `PUSH-FAIL Timeout`.
-4. Kiểm tra endpoint Nacos, VPC, cổng **8848/9848**, namespace **ID**, group, service name, ephemeral/persistent, health/heartbeat và client/engine compatibility.
-5. Kiểm chứng cấu hình **Data ID + Group + Namespace**, revision, listener, property precedence, mã hóa KMS và runtime refresh.
-6. Giải thích trạng thái circuit **Closed → Open → Half-open**, threshold, minimum calls, slow/error ratio, cooldown và fallback.
-7. Dùng MSE Console, ARMS, SLS, CloudMonitor, ACK/kubectl và các lệnh kiểm tra read-only để tìm lỗi gốc mà không lộ secrets.
-8. Khôi phục an toàn và xác minh nghiệp vụ sau xử lý, không tắt bảo mật, tắt breaker hoặc restart hàng loạt theo phản xạ.
-9. Thực hiện diễn tập lab với ba nhóm lỗi độc lập và ghi evidence/runbook/biện pháp phòng ngừa.
+1. Distinguish between **provider not registered**, **instance unhealthy/offline**, **consumer cannot see provider**, **incorrect/unapplied published configuration**, and **Open circuit breaker**.
+2. Trace the path `order-service → discovery/load balancer → inventory-service`, along with the ACK, MSE Nacos, RDS, network, gateway, and tracing hops.
+3. Investigate logs such as `No instances available`, `Client not connected,current status:STARTING`, `UnknownHostException`, `403`, `503`, `CallNotPermittedException`, and `PUSH-FAIL Timeout`.
+4. Verify the Nacos endpoint, VPC, ports **8848/9848**, namespace **ID**, group, service name, ephemeral/persistent mode, health/heartbeat, and client/engine compatibility.
+5. Verify configuration **Data ID + Group + Namespace**, revision, listener, property precedence, KMS encryption, and runtime refresh.
+6. Explain circuit breaker states **Closed → Open → Half-open**, thresholds, minimum calls, slow/error ratio, cooldown, and fallback.
+7. Use MSE Console, ARMS, SLS, CloudMonitor, ACK/kubectl, and read-only diagnostic commands to locate root causes without exposing secrets.
+8. Safely recover and verify business operations after remediation without disabling security, turning off breakers, or reflexively restarting everything.
+9. Perform a lab drill covering three independent failure groups and record evidence, runbooks, and preventive controls.
 
-**Tình huống xuyên suốt:** Một cửa hàng trực tuyến có `api-gateway`, `order-service`, `inventory-service` và `payment-adapter`. Hai service Java trên ACK đăng ký vào MSE Nacos; một worker trên ECS dùng Nacos config. Sau khi deploy image và chỉnh một Data ID, khách hàng báo checkout 503. Operator thấy một thời điểm **không có inventory instance**, một thời điểm **provider đã Healthy nhưng vẫn lỗi**, và cuối cùng **circuit breaker Open** dù dependency có vẻ đã phục hồi. Mục tiêu là xác định thứ tự nhân quả và mức ảnh hưởng, không chỉ làm thông báo lỗi biến mất.
+**Running Scenario:** An online store has `api-gateway`, `order-service`, `inventory-service`, and `payment-adapter`. Two Java services on ACK register with MSE Nacos; a worker on ECS uses Nacos config. After deploying an image and editing a Data ID, customers report checkout 503 errors. Operators observe at one point **no inventory instance**, at another point **the provider is Healthy yet still failing**, and finally **the circuit breaker is Open** even though the dependency appears recovered. The goal is to determine the causal sequence and blast radius, not merely make error messages disappear.
 
-## 2. Ba loại lỗi dễ bị gộp nhầm
+## 2. Three Failure Modes Commonly Conflated
 
-| Mặt phẳng | Chức năng | Triệu chứng đặc trưng | Cần hỏi |
+| Plane | Function | Typical Symptoms | Questions to Ask |
 | --- | --- | --- | --- |
-| **Registry / discovery** | Provider đăng ký instance, consumer tìm và chọn IP/port | No instances available, service offline, stale address | Đúng MSE instance/namespace/group/name, provider Healthy và reachable chưa? |
-| **Configuration center** | Client lấy Data ID/Group/Namespace và áp dụng tham số | Config missing, 403, bind fail, secret decrypt, giá trị cũ | Published → delivered → applied → effective ở bước nào bị lỗi? |
-| **Circuit breaking / governance** | Chặn call tới downstream có nhiều lỗi hoặc chậm | Fail-fast, fallback, `CallNotPermittedException`, block event | Rule/state nào mở, lỗi downstream nào làm nó mở? |
+| **Registry / discovery** | Provider registers instance; consumer discovers and selects IP/port | No instances available, service offline, stale address | Correct MSE instance/namespace/group/name? Is the provider Healthy and reachable? |
+| **Configuration center** | Client fetches Data ID/Group/Namespace and applies parameters | Config missing, 403, bind fail, secret decrypt error, stale value | Published → delivered → applied → effective: which step failed? |
+| **Circuit breaking / governance** | Blocks calls to a downstream with high errors or latency | Fail-fast, fallback, `CallNotPermittedException`, block event | Which rule/state opened it, and which downstream errors triggered it? |
 
-**Một sự cố có thể đi qua cả ba:**
+**A single incident can span all three:**
 
 ~~~text
-Data ID bị sửa sai địa chỉ database
- → inventory-service startup fail hoặc query lỗi
- → đăng ký không hoàn tất / healthy bị mất
- → order-service không có usable provider hoặc timeout
- → failure-rate tăng
- → circuit breaker mở và chặn thêm call
+Data ID edited with wrong database address
+ → inventory-service startup fails or queries error out
+ → registration does not complete / healthy status is lost
+ → order-service has no usable provider or times out
+ → failure-rate increases
+ → circuit breaker opens and blocks further calls
 ~~~
 
-Đưa breaker về Closed khi lỗi database vẫn tồn tại có thể chỉ làm **tăng traffic lỗi** và kích hoạt lại Open. Tạo provider thủ công vào Nacos khi process đã crash chỉ làm consumer gọi tới địa chỉ chết. **Xử lý nguyên nhân đầu tiên có bằng chứng**, sau đó kiểm tra các trạng thái kéo theo.
+Forcing the breaker to Closed while the database error still exists may only **increase error traffic** and re-trigger Open. Manually registering a provider in Nacos after the process has crashed only causes consumers to call a dead address. **Fix the first cause backed by evidence**, then examine the cascading states.
 
-## 3. Mô hình đường gọi microservice trên Alibaba Cloud
+## 3. Microservice Call Path Model on Alibaba Cloud
 
 ~~~mermaid
 flowchart LR
     C["Client"] --> GW["ALB / MSE Gateway"]
-    GW --> O["order-service trên ACK"]
+    GW --> O["order-service on ACK"]
     O --> DISC["Nacos discovery client"]
     DISC <--> N["MSE Nacos registry"]
     O --> CB["MSE Governance / Resilience4j"]
-    CB --> I["inventory-service trên ACK/ECS"]
+    CB --> I["inventory-service on ACK/ECS"]
     I --> DB["RDS / Tair"]
     O --> CONF["Nacos config client"]
     CONF <--> N
@@ -58,98 +58,98 @@ flowchart LR
     I --> OBS
 ~~~
 
-Đường một request:
+Path of a request:
 
 ~~~text
 Client → Gateway → order-service
-  → service discovery lấy danh sách provider
-  → chọn instance theo group/cluster/routing
-  → circuit breaker có cho gọi không?
-  → TCP/TLS/HTTP đến instance
-  → inventory-service truy cập database
-  → response, timeout, exception hoặc fallback
+  → service discovery fetches provider list
+  → selects instance by group/cluster/routing
+  → does the circuit breaker allow the call?
+  → TCP/TLS/HTTP to instance
+  → inventory-service accesses database
+  → response, timeout, exception, or fallback
 ~~~
 
-Nếu circuit đã **Open**, request có thể bị chặn ngay trong consumer và **không có inbound span ở inventory-service**. Nếu consumer thấy `No instances available`, có thể chưa có call TCP nào đến inventory; đó không phải chứng cứ inventory tự trả HTTP 503.
+If the circuit is already **Open**, requests may be blocked directly inside the consumer with **no inbound span at `inventory-service`**. If the consumer sees `No instances available`, no TCP call may have reached inventory at all; that is not proof that inventory itself returned HTTP 503.
 
-### 3.1. ACK có registry riêng không?
+### 3.1. Does ACK Have Its Own Registry?
 
-ACK dùng **Kubernetes Service/EndpointSlice/CoreDNS**; Nacos là cơ chế service discovery khác. Một Pod có thể Ready và có trong EndpointSlice nhưng **không đăng ký vào Nacos**, hoặc ngược lại một IP vẫn nằm trong Nacos dù Pod đã bị xóa.
+ACK uses **Kubernetes Service/EndpointSlice/CoreDNS**; Nacos is a separate service discovery mechanism. A Pod can be Ready and present in EndpointSlice while **not registered in Nacos**, or conversely an IP can remain in Nacos even after the Pod has been deleted.
 
-| Đường gọi | Nguồn khám phá | Kiểm tra |
+| Call Path | Discovery Source | Checks |
 | --- | --- | --- |
 | `http://inventory-service.shop.svc.cluster.local` | Kubernetes DNS / Service | CoreDNS, Service selector, EndpointSlice |
-| Gọi tên logic qua Spring Cloud LoadBalancer + Nacos | MSE registry và Nacos consumer | Nacos service/group/namespace/instance |
-| Gọi qua MSE Cloud-native Gateway | Gateway registry/routing & policies | Gateway discovery/rules/upstream logs |
-| HTTP trực tiếp IP:port | Không có discovery hoặc cache ứng dụng | Endpoint/process/firewall/network |
+| Logical name call via Spring Cloud LoadBalancer + Nacos | MSE registry and Nacos consumer | Nacos service/group/namespace/instance |
+| Call via MSE Cloud-native Gateway | Gateway registry/routing & policies | Gateway discovery/rules/upstream logs |
+| Direct HTTP IP:port | No discovery or application cache | Endpoint/process/firewall/network |
 
-**Trước tiên phải xác định hệ thống thực sự đang dùng đường nào.** Không sửa Kubernetes EndpointSlice nếu call được route qua Nacos mà không liên hệ; cũng không xóa Nacos service nếu ứng dụng thuần Kubernetes DNS.
+**First determine which path the system is actually using.** Do not edit Kubernetes EndpointSlice if calls are routed through Nacos and unrelated to K8s DNS; likewise do not delete a Nacos service if the app relies purely on Kubernetes DNS.
 
-## 4. Triage: xác minh triệu chứng ở lớp đúng
+## 4. Triage: Verify Symptoms at the Right Layer
 
-| Triệu chứng | Nghi phạm trước tiên | Phép kiểm mở đầu |
+| Symptom | Primary Suspect | Initial Check |
 | --- | --- | --- |
-| `No instances available for inventory-service` | Sai name/group/namespace, provider không healthy | MSE Services → Providers + config consumer |
-| `Client not connected,current status:STARTING` | Nacos 2.x gRPC, DNS, VPC, edition/client | Client logs, 8848 và 9848 |
-| `Connection refused /127.0.0.1:9848` | Endpoint bị đặt localhost hoặc override | Resolved MSE server address |
-| `UnknownHostException` | Pod/CoreDNS/VPC Private Zone | DNS lookup từ chính Pod |
-| `403` khi truy cập Nacos | Credential/RAM/authorization | Nacos client config log, IAM scope |
-| `publishConfig returns false` | Whitelist, 403, timeout, format, plugin | MSE config log và console |
-| Config được publish nhưng app vẫn sai | Data ID/group, refresh, bind, override | Listener/push tracking, effective config |
-| Provider Pod crashloop | Startup exception, config, DB/KMS | ACK events và app startup logs |
-| Nacos provider Unhealthy dù API 200 | Ephemeral/persistent health model, heartbeat | Instance metadata, client flag |
-| Gateway 503 | Không có backend, rule chặn, gateway failure | Gateway access/upstream logs |
-| `CallNotPermittedException` | Resilience4j breaker Open | State, block metrics và pre-Open errors |
-| MSE `Governance:CircleBreakerTrafficBlock` | MSE governance circuit rule | Event center và rule |
+| `No instances available for inventory-service` | Wrong name/group/namespace, provider unhealthy | MSE Services → Providers + consumer config |
+| `Client not connected,current status:STARTING` | Nacos 2.x gRPC, DNS, VPC, edition/client | Client logs, ports 8848 and 9848 |
+| `Connection refused /127.0.0.1:9848` | Endpoint set to localhost or overridden | Resolved MSE server address |
+| `UnknownHostException` | Pod/CoreDNS/VPC Private Zone | DNS lookup from the Pod itself |
+| `403` accessing Nacos | Credential/RAM/authorization | Nacos client config log, IAM scope |
+| `publishConfig returns false` | Whitelist, 403, timeout, format, plugin | MSE config log and console |
+| Config published but app still uses old value | Data ID/group, refresh, bind, override | Listener/push tracking, effective config |
+| Provider Pod crashloop | Startup exception, config, DB/KMS | ACK events and app startup logs |
+| Nacos provider Unhealthy despite API 200 | Ephemeral/persistent health model, heartbeat | Instance metadata, client flag |
+| Gateway 503 | No backend, blocking rule, gateway failure | Gateway access/upstream logs |
+| `CallNotPermittedException` | Resilience4j breaker Open | State, block metrics, and pre-Open errors |
+| MSE `Governance:CircleBreakerTrafficBlock` | MSE governance circuit rule | Event center and rule |
 | `PUSH-FAIL Timeout` | Client push channel/network | Client-side gRPC/connection timeline |
 
-Đừng kết luận “MSE outage” chỉ vì nhiều client trả 503. Lỗi DB, misconfigured namespace, application thread pool hoặc breaker đều có thể tạo cùng HTTP status.
+Do not conclude "MSE outage" merely because multiple clients return 503. Database failures, misconfigured namespaces, application thread pools, or breakers can all produce the same HTTP status.
 
-### 4.1. Evidence ngay khi nhận incident
+### 4.1. Immediate Evidence Collection on Incident Intake
 
-Ghi một record có: **UTC timestamp**, service caller/callee, environment/region, ACK namespace/VPC, request/trace ID, HTTP status, exception, release image digest, config revision, rule revision, các Pod bị ảnh hưởng và thời điểm thay đổi gần nhất.
+Record an entry containing: **UTC timestamp**, caller/callee service, environment/region, ACK namespace/VPC, request/trace ID, HTTP status, exception, release image digest, config revision, rule revision, affected Pods, and the timestamp of the most recent change.
 
-Phân biệt rõ:
+Clearly distinguish:
 
-- **Quan sát:** “Nacos Provider list có 0 Healthy instances lúc 10:05”.
-- **Giả thuyết:** “Provider không kết nối được Nacos vì lỗi 9848”.
-- **Bằng chứng xác nhận:** log STARTING + TCP 9848 timeout **từ chính Pod** + endpoint đúng.
-- **Mitigation:** PR/role change có owner, kiểm tra lại sau đó.
+- **Observation:** "Nacos Provider list showed 0 Healthy instances at 10:05."
+- **Hypothesis:** "Provider could not connect to Nacos due to a port 9848 issue."
+- **Confirming evidence:** `STARTING` log + TCP 9848 timeout **from the affected Pod itself** + verified endpoint.
+- **Mitigation:** PR/role change with an assigned owner, followed by post-change verification.
 
-Không đưa AccessKey, KMS secret, DB password, customer PII, Authorization header hoặc raw request body vào ticket/log chia sẻ rộng.
+Do not place AccessKeys, KMS secrets, DB passwords, customer PII, Authorization headers, or raw request bodies into broadly shared tickets or logs.
 
-## 5. Nacos service identity: instance, namespace, group, service
+## 5. Nacos Service Identity: Instance, Namespace, Group, Service
 
-Một provider đăng ký Nacos thường có:
+A Nacos provider registration typically includes:
 
-| Trường | Ví dụ minh họa | Vì sao quan trọng? |
+| Field | Illustrative Example | Why It Matters |
 | --- | --- | --- |
-| MSE instance/endpoint | `<MSE_PRIVATE_HOST>:8848` | Nhầm MSE instance prod/dev là registry khác hoàn toàn |
-| Nacos namespace | `<NACOS_NAMESPACE_ID>` | Spring Cloud Alibaba thường yêu cầu **ID**, không phải display name |
-| Service group | `SHOP_GROUP` | Provider và consumer phải dùng group tương thích |
-| Service name | `inventory-service` | Khớp tên logic consumer đang tìm |
-| Cluster | `zone-a` | Có thể ảnh hưởng routing/zone affinity |
-| Provider IP:port | `10.30.2.15:8080` | Consumer phải có mạng tới địa chỉ/port này |
-| Healthy/Enabled | `true/false` | Có record không đồng nghĩa eligible để nhận traffic |
-| Ephemeral | `true` mặc định | Điều khiển health model |
-| Client version | Spring Cloud Alibaba/Nacos Client | Cần tương thích engine/edition |
+| MSE instance/endpoint | `<MSE_PRIVATE_HOST>:8848` | Confusing prod/dev MSE instances targets an entirely different registry |
+| Nacos namespace | `<NACOS_NAMESPACE_ID>` | Spring Cloud Alibaba typically requires the **ID**, not the display name |
+| Service group | `SHOP_GROUP` | Provider and consumer must use compatible groups |
+| Service name | `inventory-service` | Must match the logical name the consumer looks up |
+| Cluster | `zone-a` | May affect routing/zone affinity |
+| Provider IP:port | `10.30.2.15:8080` | Consumer must have network reachability to this address/port |
+| Healthy/Enabled | `true/false` | Having a record does not mean eligible to receive traffic |
+| Ephemeral | `true` by default | Controls the health model |
+| Client version | Spring Cloud Alibaba/Nacos Client | Must be compatible with engine/edition |
 
-**Kubernetes namespace `shop-prod` không tự bằng Nacos namespace ID.** Có thể đặt naming convention nhất quán nhưng phải cấu hình rõ.
+**Kubernetes namespace `shop-prod` does not automatically equal the Nacos namespace ID.** You may adopt a consistent naming convention, but it must be explicitly configured.
 
-### 5.1. Xác minh trong MSE Console
+### 5.1. Verification in MSE Console
 
-Đường tham khảo: **MSE → Microservices Registry → Instances → chọn đúng instance/region → Service Management → Services → service → Providers**.
+Reference path: **MSE → Microservices Registry → Instances → select target instance/region → Service Management → Services → service → Providers**.
 
-1. Chọn đúng region, instance ID và **namespace ID**.
-2. Kiểm tra `inventory-service`, group và danh sách provider IP/port.
-3. Kiểm tra Healthy, Enabled/Online, metadata, cluster.
-4. Đối chiếu số provider với số Pod Ready/ECS process; khác nhau không nhất thiết là lỗi nếu deployment dùng routing có chủ ý.
-5. Nếu có provider nhưng consumer không cập nhật, dùng **Push Tracking** và client connection logs.
-6. Kiểm tra MSE instance health/TPS/connection count, không chỉ một service list snapshot.
+1. Select the exact region, instance ID, and **namespace ID**.
+2. Inspect `inventory-service`, its group, and the provider IP/port list.
+3. Check Healthy, Enabled/Online, metadata, and cluster.
+4. Compare provider count against Ready Pods/ECS processes; a difference is not necessarily an error if deployment intentionally uses routing rules.
+5. If providers exist but consumers do not update, use **Push Tracking** and client connection logs.
+6. Check MSE instance health/TPS/connection count rather than only a single service list snapshot.
 
-Theo tài liệu **MSE Nacos Service Management**, Push Tracking hỗ trợ theo dõi thông báo registry/config để tìm đoạn “server có dữ liệu mới nhưng client chưa thấy”.
+According to **MSE Nacos Service Management** documentation, Push Tracking helps trace registry/config notifications to locate cases where "the server has new data but the client has not seen it."
 
-### 5.2. Config Spring Cloud Alibaba discovery (minh họa)
+### 5.2. Spring Cloud Alibaba Discovery Config (Illustrative)
 
 ~~~yaml
 spring:
@@ -166,113 +166,113 @@ server:
   port: 8080
 ~~~
 
-Đây là **mẫu property của Spring Cloud Alibaba**; cần dùng BOM tương thích Spring Boot/Cloud/Nacos Client và cơ chế auth thực tế. Không copy secret vào file cấu hình. Provider có thể register bằng port, service name hoặc IP khác nếu có override trong deployment; kiểm tra **giá trị runtime**.
+This is an **illustrative Spring Cloud Alibaba property template**; use a compatible Spring Boot/Cloud/Nacos Client BOM and actual auth mechanism. Never copy secrets into config files. A provider can register with a different port, service name, or IP if overridden in deployment; always check **runtime values**.
 
-## 6. Provider biến mất: cây nguyên nhân
+## 6. Missing Provider: Root-Cause Tree
 
 ~~~mermaid
 flowchart TD
-    S["Provider không có trong đúng Nacos service"] --> A{"Ứng dụng có đang chạy và Ready?"}
-    A -->|"Không"| CRASH["Startup failure: config/DB/Secret/Probe"]
-    A -->|"Có"| B{"Nacos client có Connected/registered?"}
-    B -->|"Không"| NET["Endpoint/8848/9848/VPC/Auth/SDK"]
-    B -->|"Có"| C{"Console đúng namespace/group/name?"}
-    C -->|"Không"| ID["Sai registry identity hoặc xem nhầm môi trường"]
-    C -->|"Có"| D{"Healthy/Enabled?"}
-    D -->|"Không"| HB["Heartbeat/ephemeral/persistent"]
-    D -->|"Có"| E["Consumer view, push tracking, gateway hoặc breaker"]
+    S["Provider missing from target Nacos service"] --> A{"Is the application running and Ready?"}
+    A -->|"No"| CRASH["Startup failure: config/DB/Secret/Probe"]
+    A -->|"Yes"| B{"Is Nacos client Connected/registered?"}
+    B -->|"No"| NET["Endpoint/8848/9848/VPC/Auth/SDK"]
+    B -->|"Yes"| C{"Console shows right namespace/group/name?"}
+    C -->|"No"| ID["Wrong registry identity or checking wrong environment"]
+    C -->|"Yes"| D{"Healthy/Enabled?"}
+    D -->|"No"| HB["Heartbeat/ephemeral/persistent"]
+    D -->|"Yes"| E["Consumer view, push tracking, gateway, or breaker"]
 ~~~
 
-**Những nguyên nhân thực thường gặp:**
+**Common actual causes:**
 
-- Application crash khi bind properties, khởi tạo pool RDS/Tair, giải mã KMS hoặc load certificate.
-- Nacos discovery dependency bị loại khỏi build, cờ `register-enabled`/auto-registration bị đổi.
-- Provider gửi tới MSE instance dev khi operator kiểm tra prod.
-- Sai `spring.application.name`, Nacos group, Namespace ID.
-- App đăng ký Pod IP/port không reachable hoặc service port không khớp.
-- Client 2.x mất gRPC channel/không tương thích server/edition.
-- Memory pressure, CPU saturation, long GC, network jitter khiến heartbeat/reconnect bất thường.
-- Nacos instance bị giới hạn TPS hoặc concurrent connections.
-- Rolling update/scale-down và startup/shutdown không đồng bộ readiness với registration.
+- Application crashes during property binding, RDS/Tair pool initialization, KMS decryption, or certificate loading.
+- Nacos discovery dependency omitted from the build, or `register-enabled`/auto-registration flags changed.
+- Provider registers to the dev MSE instance while the operator inspects prod.
+- Wrong `spring.application.name`, Nacos group, or Namespace ID.
+- Application registers an unreachable Pod IP/port or mismatched service port.
+- Client 2.x loses its gRPC channel or is incompatible with server/edition.
+- Memory pressure, CPU saturation, long GC pauses, or network jitter disrupting heartbeats/reconnects.
+- Nacos instance hits TPS or concurrent connection limits.
+- Rolling updates/scale-down and startup/shutdown failing to synchronize readiness with registration.
 
-**Lệnh sửa không phải điểm bắt đầu.** Trước khi restart, lấy first exception trong startup log và so lịch sử config/deploy.
+**A restart command is not the starting point.** Before restarting, capture the first exception in the startup log and compare config/deployment history.
 
-## 7. MSE Nacos connectivity: cổng 8848, 9848 và VPC
+## 7. MSE Nacos Connectivity: Ports 8848, 9848, and VPC
 
-Nacos 2.x thường dùng **8848** làm server address chính và **9848** cho gRPC connection. Tài liệu MSE kết nối/upgrade nêu các lỗi sau update khi 8848 thông nhưng 9848 không đến được. Tùy engine/edition/proxy, client version cần đúng ma trận hỗ trợ.
+Nacos 2.x typically uses **8848** as the primary server address port and **9848** for gRPC connections. MSE connectivity/upgrade documentation notes failures after updates when 8848 is reachable but 9848 cannot connect. Depending on engine/edition/proxy, the client version must match the supported compatibility matrix.
 
-### 7.1. Lệnh chỉ kiểm tra (tại Pod/ECS bị lỗi)
+### 7.1. Read-Only Diagnostic Commands (From Affected Pod/ECS)
 
 ~~~bash
-# Thay <MSE_PRIVATE_HOST> bằng endpoint thực, đã được phép kiểm tra.
+# Replace <MSE_PRIVATE_HOST> with the actual authorized endpoint.
 getent hosts <MSE_PRIVATE_HOST>
 nc -vz -w 5 <MSE_PRIVATE_HOST> 8848
 nc -vz -w 5 <MSE_PRIVATE_HOST> 9848
 
-# Chỉ xem route/DNS; lọc IP riêng khi chia sẻ kết quả.
+# View route/DNS only; mask private IPs when sharing output.
 ip route
 cat /etc/resolv.conf
 ~~~
 
-Nếu image không có `getent` hoặc `nc`, dùng debug Pod/host test có quyền; **đừng cài tool trực tiếp vào Pod production** chỉ để xem. Ping có thể bị chặn ICMP; ping fail không chứng minh TCP Nacos fail.
+If the container image lacks `getent` or `nc`, use an authorized debug Pod/test host; **do not install tools directly into production Pods** just to inspect. Ping may be blocked by ICMP rules; ping failure does not prove Nacos TCP failure.
 
-### 7.2. Bảng kết quả
+### 7.2. Result Interpretation Table
 
-| Quan sát | Cách hiểu | Việc tiếp theo |
+| Observation | Interpretation | Next Step |
 | --- | --- | --- |
-| DNS không resolve endpoint | CoreDNS/Private Zone/hostname sai | Test DNS từ Pod và VPC |
-| 8848/9848 đều timeout | Network, SG/NACL/whitelist, VPC route | Xác minh MSE endpoint/private path |
-| 8848 OK, 9848 timeout | gRPC path chặn, client version | Kiểm tra ACL/NAT/version |
-| `127.0.0.1:9848` trong exception | Client dùng địa chỉ sai | Kiểm tra config và overrides |
-| Chỉ một Pod lỗi | Node, network policy, sidecar, resource | So Pod khác cùng deployment |
-| Sau Nacos 2.x upgrade mới lỗi | SDK/edition/gRPC | So MSE engine version và BOM |
-| `PUSH-FAIL Timeout` | Push channel tới client có vấn đề | Client logs/network/timeouts |
-| TPS/long links vượt quota | Capacity overload | MSE Monitoring Center; sizing theo bằng chứng |
+| DNS does not resolve endpoint | CoreDNS/Private Zone/hostname error | Test DNS from both Pod and VPC |
+| Both 8848/9848 time out | Network, SG/NACL/whitelist, VPC route | Verify MSE endpoint/private path |
+| 8848 OK, 9848 times out | gRPC path blocked, client version | Check ACL/NAT/version |
+| `127.0.0.1:9848` in exception | Client using wrong address | Check configuration and overrides |
+| Only one Pod fails | Node, network policy, sidecar, resources | Compare with other Pods in same deployment |
+| Failures started after Nacos 2.x upgrade | SDK/edition/gRPC mismatch | Compare MSE engine version and BOM |
+| `PUSH-FAIL Timeout` | Issue on push channel to client | Client logs/network/timeouts |
+| TPS/long connections exceed quota | Capacity overload | MSE Monitoring Center; size based on evidence |
 
-**Không thay `server-addr` từ 8848 sang 9848** theo phản xạ: Nacos client tự tính cổng gRPC theo protocol. Chỉ cấu hình lại khi tài liệu đúng client/version yêu cầu.
+**Do not reflexively change `server-addr` from 8848 to 9848**: the Nacos client automatically derives the gRPC port per protocol. Only reconfigure when documentation for that specific client/version requires it.
 
-### 7.3. Những lỗi riêng của topology
+### 7.3. Topology-Specific Pitfalls
 
-- **Docker bridge CIDR trùng VPC subnet:** đường đi tới MSE có thể bị route sai, nhất là 9848.
-- **Nacos public endpoint:** có thể cần public bandwidth và allowlist client IP, phụ thuộc edition; không mở whitelist `0.0.0.0/0`.
-- **Private MSE endpoint:** kiểm tra đúng VPC/vSwitch/scope và kết nối hybrid được hỗ trợ.
-- **ACK CoreDNS/NodeLocal DNSCache:** DNS response của Pod khác laptop; kiểm tra CoreDNS logs/health nếu ảnh hưởng rộng.
-- **ECI/virtual nodes:** resource contention có thể làm kết nối gRPC bất ổn, cần xem môi trường thực.
-- **Basic/Developer/Professional:** khả năng Nacos client và SLA có khác biệt; đối chiếu tài liệu phiên bản hiện tại.
+- **Docker bridge CIDR overlapping VPC subnet:** traffic toward MSE may be misrouted, especially on port 9848.
+- **Nacos public endpoint:** may require public bandwidth and client IP allowlisting depending on edition; never open a `0.0.0.0/0` whitelist.
+- **Private MSE endpoint:** verify correct VPC/vSwitch/scope and supported hybrid connectivity.
+- **ACK CoreDNS/NodeLocal DNSCache:** DNS responses inside a Pod differ from your laptop; inspect CoreDNS logs/health if impact is widespread.
+- **ECI/virtual nodes:** resource contention can make gRPC connections unstable; inspect the actual runtime environment.
+- **Basic/Developer/Professional:** Nacos client capabilities and SLAs differ; verify against current edition documentation.
 
-Không nâng MSE instance size chỉ vì một Pod không resolve DNS hoặc VPC subnet overlap.
+Do not scale up MSE instance size simply because one Pod fails DNS resolution or suffers from VPC subnet overlap.
 
-## 8. Ephemeral versus persistent: health check đặc thù MSE
+## 8. Ephemeral versus Persistent: MSE-Specific Health Checks
 
-| Kiểu | Flag | Ai kiểm tra sức khỏe? | Hệ quả trên MSE |
+| Type | Flag | Who Checks Health? | Consequence on MSE |
 | --- | --- | --- | --- |
-| **Ephemeral** | `ephemeral=true`, mặc định | Client → server heartbeat | Phù hợp managed Nacos |
-| **Persistent** | `ephemeral=false` | Server → provider probe HTTP/TCP | Có thể bị báo unhealthy liên tục |
+| **Ephemeral** | `ephemeral=true`, default | Client → server heartbeat | Suitable for managed Nacos |
+| **Persistent** | `ephemeral=false` | Server → provider HTTP/TCP probe | Can be continuously marked unhealthy |
 
-Theo tài liệu MSE ngày 11/03/2026, Nacos managed chạy ở môi trường mạng cô lập và **không thể chủ động probe tới app instance theo mô hình persistent**. Vì vậy instance đăng ký `ephemeral=false` có thể **unhealthy dù process/endpoint chạy tốt**.
+According to MSE documentation (11/03/2026), managed Nacos runs in an isolated network environment and **cannot actively probe application instances under the persistent model**. Therefore, instances registered with `ephemeral=false` can show **unhealthy even when the process/endpoint is healthy**.
 
-**Trình tự xử lý:**
+**Remediation sequence:**
 
-1. Xem metadata provider trong Nacos, kiểm tra `ephemeral`.
-2. Test business health từ client/service cùng đường mạng, kiểm tra Pod/ECS có Ready.
-3. Xem config discovery đang override `ephemeral=false` ở đâu.
-4. Nếu không có lý do đặc biệt, đề xuất đổi về **true** theo tài liệu MSE, thử tại staging.
-5. Rolling deploy có điều phối và giám sát heartbeat, registry count, 503, request thành công.
+1. Inspect provider metadata in Nacos and verify `ephemeral`.
+2. Test business health from a client/service on the same network path, and verify Pod/ECS Readiness.
+3. Locate where discovery config overrides `ephemeral=false`.
+4. Unless there is a specific reason, propose switching back to **true** per MSE docs and test in staging.
+5. Perform a coordinated rolling deploy while monitoring heartbeats, registry count, 503s, and successful requests.
 
-**Không sửa Security Group rộng ra Internet để MSE server probe**, cũng không xóa service registration thủ công khi chưa hiểu cơ chế.
+**Do not open Security Groups to the Internet so MSE servers can probe**, nor manually delete service registrations without understanding the mechanism.
 
-## 9. Stale provider và graceful shutdown
+## 9. Stale Providers and Graceful Shutdown
 
-Trường hợp khác: **provider đã tắt nhưng MSE vẫn hiện IP cũ**. Tài liệu MSE chỉ ra tiến trình còn sống, process trùng vẫn heartbeat hoặc consumer cache chưa nhận thay đổi.
+Another case: **a provider has stopped, yet MSE still shows the old IP**. MSE documentation points to a lingering process, a duplicate process still sending heartbeats, or a consumer cache that has not yet received updates.
 
-### 9.1. Kiểm tra
+### 9.1. Checks
 
-- MSE provider IP/port và timestamp.
-- ACK `get pods -o wide`, Pod UID, Pod terminating, rollout history.
-- ECS process/port listener, sidecar hoặc process thứ hai.
-- Nacos heartbeat/connection và Push Tracking.
-- Consumer routing logs: nó gọi instance đã ngừng hay đang lỗi trong app?
-- Cơ chế shutdown hook, readiness và termination grace period.
+- MSE provider IP/port and timestamp.
+- ACK `get pods -o wide`, Pod UID, terminating Pods, and rollout history.
+- ECS process/port listeners, sidecars, or secondary processes.
+- Nacos heartbeat/connection state and Push Tracking.
+- Consumer routing logs: is it calling a terminated instance or failing inside the app?
+- Shutdown hooks, readiness probes, and termination grace period.
 
 ~~~mermaid
 sequenceDiagram
@@ -292,16 +292,16 @@ sequenceDiagram
     P-->>K: Complete in-flight and exit
 ~~~
 
-Sơ đồ mô tả **mục tiêu vận hành**; không phải mọi SDK tự đăng ký chỉ sau khi `readiness` pass. MSE Governance có chức năng graceful start/shutdown trong các môi trường hỗ trợ. Thời gian drain phải đo theo request duration, propagation delay và `terminationGracePeriodSeconds`, không hardcode `sleep 30` cho mọi hệ thống.
+This diagram illustrates the **operational target**; not every SDK automatically registers only after `readiness` passes. MSE Governance offers graceful start/shutdown features in supported environments. Drain time must be sized according to request duration, propagation delay, and `terminationGracePeriodSeconds`—do not hardcode `sleep 30` for every system.
 
-**Chuyển một instance Offline** trong MSE console là hành động ghi/chặn traffic; phải có incident/change owner. Đừng offline toàn bộ provider chỉ để xóa IP cũ.
+**Marking an instance Offline** in the MSE console is a write/traffic-blocking action requiring an incident/change owner. Never take all providers offline just to clear an old IP.
 
-## 10. Kubernetes readiness và Nacos health không đồng nhất
+## 10. Divergence Between Kubernetes Readiness and Nacos Health
 
-### 10.1. Lệnh ACK read-only
+### 10.1. Read-Only ACK Commands
 
 ~~~bash
-# Dùng namespace/label đã được ủy quyền.
+# Use an authorized namespace and label.
 kubectl -n shop-dev get deploy inventory-service
 kubectl -n shop-dev get pods -l app=inventory-service -o wide
 kubectl -n shop-dev get svc inventory-service
@@ -310,28 +310,28 @@ kubectl -n shop-dev get events --sort-by=.lastTimestamp
 kubectl -n shop-dev describe pod <inventory-pod>
 ~~~
 
-Nếu Service được chọn bằng selector khác, EndpointSlice có thể trống dù Pod đang Running. Nếu consumer dùng Nacos, Kubernetes Service vẫn có thể không liên quan đến lời gọi đó.
+If a Service uses a different selector, EndpointSlice can be empty even while Pods are Running. If the consumer uses Nacos, the Kubernetes Service may be irrelevant to that call path.
 
-| ACK | MSE Nacos | Chẩn đoán tiếp |
+| ACK | MSE Nacos | Next Diagnostic Step |
 | --- | --- | --- |
-| Pod CrashLoopBackOff | Không có provider | Sửa startup/config/app trước |
-| Pod Ready | Không có provider | Discovery dependency, endpoint, RAM, name/group |
-| Pod Ready | Có Healthy | Consumer visibility, TCP/provider logic/breaker |
-| Pod Terminating | IP vẫn Healthy | Graceful deregistration, heartbeat/process trùng |
-| Service không có endpoints | Nacos có provider | Đường Kubernetes DNS/Service bị lỗi độc lập |
-| Chỉ một Pod đăng ký | Deployment có nhiều Pod | So client logs và Pod env/network |
+| Pod CrashLoopBackOff | No provider | Fix startup/config/app first |
+| Pod Ready | No provider | Discovery dependency, endpoint, RAM, name/group |
+| Pod Ready | Healthy present | Consumer visibility, TCP/provider logic/breaker |
+| Pod Terminating | IP still Healthy | Graceful deregistration, heartbeat/duplicate process |
+| Service has no endpoints | Nacos has provider | Kubernetes DNS/Service path failed independently |
+| Only one Pod registered | Deployment has multiple Pods | Compare client logs and Pod env/network |
 
-### 10.2. Tránh restart storm do health probe
+### 10.2. Avoiding Restart Storms Caused by Health Probes
 
-- **Startup probe:** tránh liveness kill khi boot chậm.
-- **Readiness probe:** kiểm tra đủ điều kiện nhận traffic, có thể liên quan dependency thiết yếu.
-- **Liveness probe:** phát hiện process bị kẹt cần restart, không nên phụ thuộc mọi API ngoài.
+- **Startup probe:** prevents liveness kills during slow boots.
+- **Readiness probe:** checks eligibility to receive traffic; may include essential dependencies.
+- **Liveness probe:** detects hung processes needing restart; should not depend on all external APIs.
 
-Nếu đưa `Nacos connection OK` vào liveness của toàn bộ service, một outage Nacos ngắn có thể khiến **cả cụm Pod restart cùng lúc**, làm độ sẵn sàng giảm sâu hơn. Dùng graceful degradation và readiness phù hợp với SLA thay vì liveness quá gắt.
+If you put `Nacos connection OK` into the liveness probe of every service, a brief Nacos disruption can cause **all Pods across the cluster to restart simultaneously**, worsening availability. Use graceful degradation and SLA-appropriate readiness rather than overly aggressive liveness checks.
 
-## 11. Nacos configuration: khóa định danh và thứ tự nạp
+## 11. Nacos Configuration: Identity Keys and Load Order
 
-Một configuration item Nacos được định danh theo:
+A Nacos configuration item is identified by:
 
 ~~~text
 MSE instance
@@ -341,26 +341,26 @@ MSE instance
                  └─ Content + format + revision
 ~~~
 
-**Thường sai ở đâu?** Provider tìm `inventory-service.yaml`/`SHOP_GROUP` trong namespace staging nhưng operator publish file tên `inventory.yaml`/`DEFAULT_GROUP` ở namespace dev. “Console có config” không có nghĩa ứng dụng đọc đúng.
+**Where do mistakes happen?** A provider looks for `inventory-service.yaml`/`SHOP_GROUP` in the staging namespace, while the operator publishes `inventory.yaml`/`DEFAULT_GROUP` in the dev namespace. "Config exists in console" does not mean the application reads the right item.
 
-| Thành phần | Kiểm tra |
+| Component | Check |
 | --- | --- |
-| MSE instance | App trỏ đúng cluster/region/endpoint? |
-| Namespace ID | ID, không phải tên hiển thị? |
-| Group | Match giữa config item và config import? |
-| Data ID | Đúng tên, đuôi YAML/properties, case, profile? |
-| Format/content | YAML parse hợp lệ, key/type đúng? |
-| Listener | Client đã subscribe và nhận event? |
-| Revision | App đang dùng bản trước hay bản vừa phát hành? |
-| Encryption | KMS/extension/role hợp lệ? |
-| Runtime refresh | Bean có thực sự cập nhật không? |
-| Override | Env/JVM args/ConfigMap có ưu tiên cao hơn? |
+| MSE instance | Does the app point to the right cluster/region/endpoint? |
+| Namespace ID | Exact ID, not display name? |
+| Group | Match between config item and config import? |
+| Data ID | Exact name, YAML/properties extension, case, profile? |
+| Format/content | Valid YAML syntax, correct keys/types? |
+| Listener | Has the client subscribed and received events? |
+| Revision | Is the app using a prior revision or the newly published one? |
+| Encryption | Valid KMS/extension/role? |
+| Runtime refresh | Do Spring beans actually update? |
+| Override | Do env vars/JVM args/ConfigMaps take precedence? |
 
-### 11.1. Spring Config Data API minh họa
+### 11.1. Spring Config Data API Example (Illustrative)
 
 ~~~yaml
-# Chỉ minh họa cho Spring Boot 2.4+/Spring Cloud Alibaba
-# có hỗ trợ Nacos Config Data; cần xác minh BOM.
+# Illustrative only for Spring Boot 2.4+/Spring Cloud Alibaba
+# supporting Nacos Config Data; verify BOM compatibility.
 spring:
   application:
     name: inventory-service
@@ -377,9 +377,9 @@ spring:
     import: "nacos:inventory-service.yaml?group=SHOP_GROUP&refreshEnabled=true"
 ~~~
 
-Một số release cũ dùng **bootstrap configuration** thay Config Data API. Không trộn cú pháp và dependency mà chưa kiểm tra phiên bản. Nếu config cần thiết để app hoạt động đúng, không thêm `optional:` chỉ để bootstrap xanh nhưng dùng giá trị mặc định nguy hiểm.
+Some older releases use **bootstrap configuration** instead of the Config Data API. Do not mix syntax and dependencies without checking versions. If a config item is required for correct operation, do not add `optional:` just to make startup pass with dangerous default values.
 
-### 11.2. Publish, receive, apply, effective
+### 11.2. Publish, Receive, Apply, Effective
 
 ~~~mermaid
 flowchart LR
@@ -393,147 +393,147 @@ flowchart LR
     E --> M["Behavior + metrics"]
 ~~~
 
-Một config publish PASS vẫn có thể:
+Even when config publishing succeeds, it can still:
 
-- Không tới đúng consumer namespace/listener.
-- Có YAML syntax/type mismatch.
-- Bị env var/JVM property override.
-- Nằm trong bean chỉ đọc lúc startup, không tự refresh.
-- Cần recreate datasource/connection pool thay vì cập nhật một string.
-- Đổi DB endpoint làm dữ liệu ghi vào môi trường nhầm: cần đối soát, không chỉ rollback URL.
+- Fail to reach the intended consumer namespace/listener.
+- Contain a YAML syntax/type mismatch.
+- Be overridden by an env var/JVM property.
+- Reside in a bean read only at startup without automatic refresh.
+- Require recreating a datasource/connection pool rather than updating a single string.
+- Point DB writes to the wrong environment: reconciliation is needed, not merely rolling back the URL.
 
-MSE hỗ trợ **version history, compare, listener queries, canary/phased release** theo tính năng hiện hành. Khi debug, lưu **config revision ID** và **effective behavior**, không dựa vào “đã bấm Publish”.
+MSE supports **version history, diff comparison, listener queries, and canary/phased releases** depending on current features. When debugging, record the **config revision ID** and **effective behavior**, rather than relying on "clicked Publish."
 
-## 12. Phân tích client config errors
+## 12. Analyzing Client Configuration Errors
 
-Tài liệu MSE mô tả Nacos client log thường nằm dưới:
+MSE documentation notes that Nacos client logs typically reside under:
 
 ~~~text
 <USER_HOME>/logs/nacos/config.log
 ~~~
 
-`<USER_HOME>` là home của user chạy JVM. Với một số phiên bản Spring Cloud, log Nacos có thể được routing vào application logs.
+`<USER_HOME>` is the home directory of the user running the JVM. In some Spring Cloud versions, Nacos logs may be routed into application logs.
 
-| Log/error | Ý nghĩa thường gặp | Hướng xử lý |
+| Log/Error | Typical Meaning | Remediation |
 | --- | --- | --- |
-| `403` | Authentication/authorization không hợp lệ | RAM role/policy/token, resource scope |
-| `connected timeout` hoặc `read time out` | Không đạt endpoint trong thời hạn | MSE network/VPC/whitelist/availability |
-| `UnknownHostException` | DNS/CoreDNS resolver | DNS từ Pod/ECS |
-| `publishConfig false` | Có thể whitelist, VPC, KMS plugin, format | So config log và MSE console |
-| `config not found` | Sai Data ID/Group/Namespace | Verify exact key |
-| `IllegalArgumentException`/binding fail | Property thiếu, type/format sai | Kiểm tra schema và startup exception |
-| `decrypt exception` | KMS/key/plugin/permission | KMS activation, client extension |
-| Config “đã push” nhưng app vẫn cũ | Override/refresh/bean lifecycle | Effective precedence và app instrumentation |
+| `403` | Invalid authentication/authorization | RAM role/policy/token, resource scope |
+| `connected timeout` or `read time out` | Endpoint unreachable within timeout | MSE network/VPC/whitelist/availability |
+| `UnknownHostException` | DNS/CoreDNS resolver issue | Test DNS from Pod/ECS |
+| `publishConfig false` | Possible whitelist, VPC, KMS plugin, or format issue | Compare config log and MSE console |
+| `config not found` | Wrong Data ID/Group/Namespace | Verify exact key |
+| `IllegalArgumentException`/binding fail | Missing property, wrong type/format | Check schema and startup exception |
+| `decrypt exception` | KMS/key/plugin/permission issue | KMS activation, client extension |
+| Config "pushed" yet app uses old values | Override/refresh/bean lifecycle | Effective precedence and app instrumentation |
 
-**Không in nguyên file config/log nếu chứa token, host nhạy cảm hoặc mật khẩu**. Nếu cần kiểm tra `/actuator/env` hay `/actuator/configprops`, chỉ truy cập qua mạng/role được kiểm soát với cơ chế masking; không công khai Actuator endpoints.
+**Do not print entire config/log files if they contain tokens, sensitive hosts, or passwords.** If inspecting `/actuator/env` or `/actuator/configprops` is necessary, allow access only over controlled networks/roles with masking enabled; never expose Actuator endpoints publicly.
 
-### 12.1. 403 và mã hóa không phải lỗi “thiếu internet”
+### 12.1. 403 and Encryption Errors Are Not "Missing Internet" Issues
 
-MSE có xác thực tích hợp RAM và quyền chi tiết với Nacos configuration center. Khi 403:
+MSE integrates RAM authentication and fine-grained permissions for the Nacos configuration center. On a `403`:
 
-1. Xác định principal thực (RAM role/STS/ECS role/ACK RRSA hoặc user).
-2. Xác minh quyền **đọc data ID/group/namespace**; khác quyền publish và console.
-3. Kiểm tra private/public endpoint, allowlist nếu dùng public.
-4. Đối chiếu plugin/extension/SDK version và cred expiry.
-5. Ghi audit request đã bị chặn, không tăng quyền sang `AdministratorAccess` chỉ để thử.
+1. Identify the actual principal (RAM role/STS/ECS role/ACK RRSA or user).
+2. Verify permission to **read the Data ID/group/namespace** (separate from publish and console permissions).
+3. Verify private/public endpoint and allowlist if using a public endpoint.
+4. Check plugin/extension/SDK version and credential expiration.
+5. Log the blocked request for audit; do not grant `AdministratorAccess` just to test.
 
-Nếu cấu hình được mã hóa qua **KMS**, kiểm tra KMS service/key, role decrypt và plugin. **Không chuyển bí mật về plaintext** như giải pháp khẩn cấp.
+If configuration is encrypted via **KMS**, verify the KMS service/key, decrypt role, and plugin. **Do not convert secrets to plaintext** as an emergency workaround.
 
-## 13. Config rollback và canary đúng cách
+## 13. Proper Config Rollback and Canary Practices
 
-### 13.1. Runbook rollback
+### 13.1. Rollback Runbook
 
-1. Xác định **Data ID + Group + Namespace + current revision** gây lỗi.
-2. So sánh last-known-good revision sau khi **che secret**.
-3. Kiểm tra tương thích với image và DB schema hiện tại.
-4. Được owner phê duyệt, rollback đúng revision hoặc tạo revision sửa có kiểm soát.
-5. Xem client listener/push events và runtime binding.
-6. Nếu bean không dynamic refresh, thực hiện **rolling redeploy** theo readiness/availability; không restart toàn bộ Pod.
-7. Chạy smoke test/order dry-run và kiểm tra DB target, latency, error rate.
-8. Ghi change ticket, evidence và follow-up.
+1. Identify the faulty **Data ID + Group + Namespace + current revision**.
+2. Compare against the last-known-good revision after **masking secrets**.
+3. Verify compatibility with the current container image and DB schema.
+4. With owner approval, roll back to the exact revision or publish a controlled corrective revision.
+5. Check client listener/push events and runtime binding.
+6. If beans do not refresh dynamically, perform a **rolling redeploy** honoring readiness/availability; avoid restarting all Pods simultaneously.
+7. Run a smoke test/order dry-run and inspect DB target, latency, and error rate.
+8. Record the change ticket, evidence, and follow-up items.
 
-**Rollback config không tự hoàn tác dữ liệu đã ghi khi cấu hình sai.** Nếu app kết nối nhầm RDS instance, phối hợp DBA/data owner đánh giá mất/nhầm dữ liệu và reconciliation.
+**Rolling back config does not automatically undo data written under the misconfiguration.** If the app connected to the wrong RDS instance, coordinate with DBA/data owners to assess lost/misrouted data and run reconciliation.
 
-### 13.2. Cấu hình canary
+### 13.2. Canary Configuration
 
 ~~~text
 Draft config
- → kiểm tra syntax/schema/secret references
- → canary tới ít instance hoặc staging
- → đo readiness + DB connections + business checks
+ → validate syntax/schema/secret references
+ → canary to few instances or staging
+ → measure readiness + DB connections + business checks
  → approve full rollout
- → đối chiếu listener/apply/effective
- → giữ last-known-good revision
+ → verify listener/apply/effective state
+ → retain last-known-good revision
 ~~~
 
-MSE có chức năng phased/canary configuration release theo chính sách; cần kiểm tra SDK/edition/console thực. Không suy ra mọi property của Spring tự cập nhật khi Nacos đẩy revision.
+MSE supports phased/canary configuration releases per policy; verify actual SDK/edition/console support. Do not assume every Spring property updates automatically when Nacos pushes a revision.
 
-## 14. Circuit breaker: Closed, Open, Half-open
+## 14. Circuit Breaker: Closed, Open, Half-Open
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Closed
-    Closed --> Open: Slow/error ratio vượt threshold, đủ minimum calls
-    Open --> HalfOpen: Hết cooldown và đủ điều kiện probe
-    HalfOpen --> Closed: Probe đạt chính sách
-    HalfOpen --> Open: Probe thất bại
+    Closed --> Open: Slow/error ratio exceeds threshold with minimum calls met
+    Open --> HalfOpen: Cooldown elapsed and probe conditions met
+    HalfOpen --> Closed: Probes satisfy recovery policy
+    HalfOpen --> Open: Probe fails
 ~~~
 
-| Trạng thái | Hành vi | Điều cần quan sát |
+| State | Behavior | What to Observe |
 | --- | --- | --- |
-| **Closed** | Request đi qua, ghi nhận success/failure/slow calls | Error ratio, slow ratio, timeout |
-| **Open** | Request bị short-circuit, thường không tới provider | Blocked calls, fallback, event |
-| **Half-open** | Chỉ một số request thử đi qua | Probe count, success, state transition |
+| **Closed** | Requests pass through; records success/failure/slow calls | Error ratio, slow ratio, timeouts |
+| **Open** | Requests short-circuit, usually never reaching provider | Blocked calls, fallback, event |
+| **Half-open** | Only a limited number of trial requests pass through | Probe count, successes, state transition |
 
-**Open không chứng minh provider vẫn lỗi ở thời điểm hiện tại.** Breaker có thể đợi hết cooldown hoặc chưa có probe. Ngược lại, Closed có thể chỉ là chưa đủ request để vượt threshold.
+**Open does not prove the provider is still failing right now.** The breaker may simply be waiting out its cooldown or awaiting a probe. Conversely, Closed may simply mean not enough requests have arrived to meet the minimum threshold.
 
-### 14.1. Ví dụ threshold trong lab
+### 14.1. Lab Threshold Example
 
-Giả sử một rule tự đặt:
+Suppose a custom rule specifies:
 
 - `slidingWindowSize=20` calls.
 - `minimumNumberOfCalls=10`.
 - `failureRateThreshold=50%`.
 - `waitDurationInOpenState=15s`.
 
-Nếu 8 request đầu tiên đều lỗi thì **chưa đủ minimum sample**, không thể khẳng định rule phải Open. Nếu 20 calls có 11 failure, tỷ lệ là **55%**, có thể Open khi các điều kiện khác phù hợp. Sau cooldown, số lượng request cho phép khi Half-open tùy implementation.
+If the first 8 requests all fail, **the minimum sample size is not met**, so you cannot assume the rule must open. If 20 calls have 11 failures, the rate is **55%**, which can trigger Open when other conditions match. After cooldown, the permitted Half-open trial count depends on the implementation.
 
-**Con số chỉ để dạy**, không phải default của MSE hay Resilience4j. Chọn threshold dựa SLO, QPS, loại lỗi được record và mức độ critical của dependency.
+**These numbers are purely illustrative**, not MSE or Resilience4j defaults. Choose thresholds based on SLO, QPS, recorded error types, and dependency criticality.
 
-## 15. MSE Governance breaker khác Resilience4j/Sentinel
+## 15. MSE Governance Breakers vs. Resilience4j/Sentinel
 
-| Cơ chế | Nơi có rule | Triệu chứng | Cần đối chiếu |
+| Mechanism | Where Rules Live | Symptom | What to Cross-Check |
 | --- | --- | --- | --- |
-| **MSE Microservices Governance** | MSE console Application Governance | Governance circuit block event/rule | MSE edition và governance enabled |
-| **Resilience4j** | Application config/code | `CallNotPermittedException`, breaker metrics | CircuitBreaker instance name/state trong Pod |
-| **Sentinel/Spring Cloud Alibaba** | Rule source/Sentinel runtime | Degrade/block exceptions | Flow vs Degrade rule, origin |
-| **MSE Cloud-native Gateway** | Gateway policies | Gateway trả 503/blocked | Gateway routing/rules/access log |
-| **Client retry/timeout** | HTTP/Feign/RestClient code | Timeout nhiều lần, không hẳn breaker | Attempts, backoff, idempotency |
+| **MSE Microservices Governance** | MSE console Application Governance | Governance circuit block event/rule | MSE edition and governance enabled |
+| **Resilience4j** | Application config/code | `CallNotPermittedException`, breaker metrics | CircuitBreaker instance name/state inside Pod |
+| **Sentinel/Spring Cloud Alibaba** | Rule source/Sentinel runtime | Degrade/block exceptions | Flow vs. Degrade rule, origin |
+| **MSE Cloud-native Gateway** | Gateway policies | Gateway returns 503/blocked | Gateway routing/rules/access log |
+| **Client retry/timeout** | HTTP/Feign/RestClient code | Repeated timeouts, not necessarily a breaker | Attempts, backoff, idempotency |
 
-Theo tài liệu MSE 08/2026, MSE Governance Circuit Breaking cần **MSE Enterprise Edition** và ứng dụng đã bật **Microservices Governance**. Chỉ sử dụng MSE Nacos registry **không tự có governance rule**.
+According to MSE documentation (08/2026), MSE Governance Circuit Breaking requires **MSE Enterprise Edition** and **Microservices Governance** enabled on the application. Using MSE Nacos registry alone **does not automatically provide governance rules**.
 
-### 15.1. MSE rule fields
+### 15.1. MSE Rule Fields
 
-- Ứng dụng, interface và downstream target.
+- Application, interface, and downstream target.
 - Statistical window duration.
 - Minimum requests/samples.
-- Error ratio hoặc slow-call ratio cùng ngưỡng.
+- Error ratio or slow-call ratio along with threshold.
 - Cooldown/break duration.
 - Recovery strategy/progressive recovery.
-- Rule modification time, người thay và phạm vi app/instance.
-- Những rule **throttling/isolation** khác cũng có thể chặn request.
+- Rule modification time, modifier, and app/instance scope.
+- Other **throttling/isolation** rules that can also block requests.
 
-Trên MSE có thể vào **Microservices Governance → Application Governance → API Details / Traffic Management → Circuit Breaking/Fuse Rules** theo giao diện hiện hành.
+In MSE, navigate to **Microservices Governance → Application Governance → API Details / Traffic Management → Circuit Breaking/Fuse Rules** per the current UI.
 
-MSE Event Center ghi `Governance:CircleBreakerTrafficBlock` khi rule circuit blocking được kích hoạt; khác `Governance:FlowTrafficBlock` do throttling. Đừng xóa nhầm rule rate limit khi nguyên nhân là circuit.
+MSE Event Center records `Governance:CircleBreakerTrafficBlock` when a circuit breaking rule activates, distinct from `Governance:FlowTrafficBlock` for throttling. Do not mistakenly delete a rate-limit rule when a circuit breaker rule is the cause.
 
-### 15.2. State của application-local breaker
+### 15.2. State of Application-Local Breakers
 
-Resilience4j breaker thường tồn tại trong **memory của process**. Vì vậy 2/4 Pod consumer có thể Open trong khi 2 Pod khác Closed do lưu lượng và lỗi khác nhau. **Restart Pod làm reset một phần state nhưng không giải quyết dependency**. Cần so metrics theo Pod/service instance, không chỉ chart trung bình.
+Resilience4j breakers typically live in **process memory**. Consequently, 2 of 4 consumer Pods may be Open while the other 2 remain Closed due to different traffic and error histories. **Restarting a Pod resets local state partially but does not fix the dependency.** Compare metrics per Pod/service instance rather than relying solely on averaged charts.
 
-## 16. Ví dụ Resilience4j trong Spring Boot
+## 16. Resilience4j Example in Spring Boot
 
-Ví dụ cho **lab**, không phải cấu hình MSE Governance:
+An example for a **lab**, not an MSE Governance configuration:
 
 ~~~yaml
 resilience4j:
@@ -551,73 +551,73 @@ resilience4j:
         automaticTransitionFromOpenToHalfOpenEnabled: true
 ~~~
 
-Các trường thuộc Resilience4j và phụ thuộc starter/version. Chỉ thêm YAML mà không có **Spring starter/AOP/đường gọi được instrument** thì circuit không hoạt động.
+These properties belong to Resilience4j and depend on the starter/version. Adding YAML alone without the **Spring starter/AOP/instrumented call path** means the circuit breaker will not activate.
 
 ~~~java
-// Pseudocode để minh họa fallback: class và imports do dự án định nghĩa.
+// Pseudocode illustrating fallback: project defines classes and imports.
 @CircuitBreaker(name = "inventoryQuery", fallbackMethod = "inventoryUnavailable")
 public InventoryView readInventory(String sku) {
     return inventoryClient.getInventory(sku);
 }
 
 private InventoryView inventoryUnavailable(String sku, Throwable cause) {
-    // Không tự nhận còn hàng nếu chưa đọc được authoritative inventory.
+    // Never claim stock is available without reading authoritative inventory.
     return InventoryView.unknown(sku);
 }
 ~~~
 
-- **Catalogue:** có thể trả dữ liệu stale có nhãn và timestamp khi nghiệp vụ chấp nhận.
-- **Checkout:** không trả `ORDER_CONFIRMED` nếu chưa trừ tồn hoặc commit đơn.
-- **Payment:** timeout có thể nghĩa là giao dịch đã được thực thi nhưng response mất; cần idempotency và reconciliation.
-- **Authorization:** thường phải fail-closed nếu không xác thực được.
-- **Notification:** có thể đưa vào durable queue/outbox để retry nếu business contract cho phép.
+- **Catalog:** may return labeled stale data with a timestamp if business policy allows.
+- **Checkout:** never return `ORDER_CONFIRMED` unless inventory deduction or order commit succeeded.
+- **Payment:** a timeout may mean the transaction executed while the response was lost; requires idempotency and reconciliation.
+- **Authorization:** must normally fail-closed if verification cannot complete.
+- **Notification:** may be queued in a durable queue/outbox for retry if the business contract allows.
 
-**Fallback phải phản ánh trạng thái thật**, không che mất sự cố trong dashboard.
+**Fallbacks must reflect actual state**, rather than hiding incidents from dashboards.
 
-## 17. Tại sao breaker Open và phải điều tra gì trước?
+## 17. Why Did the Breaker Open and What Should You Investigate First?
 
-Một timeline điển hình:
+A typical timeline:
 
 ~~~text
-10:00  RDS connection pool bắt đầu timeout
-10:01  inventory-service trả 5xx/chậm
-10:02  order-service circuit thấy failure ratio vượt threshold
-10:02  Circuit chuyển Open, request fail-fast trong 2–5 ms
-10:03  RDS phục hồi, inventory-service Ready
-10:03  order-service vẫn Open vì cooldown/không có probe
-10:04  Probe Half-open thành công → Closed
+10:00  RDS connection pool starts timing out
+10:01  inventory-service returns 5xx/slow responses
+10:02  order-service circuit detects failure ratio above threshold
+10:02  Circuit transitions to Open; requests fail fast in 2–5 ms
+10:03  RDS recovers, inventory-service is Ready
+10:03  order-service remains Open due to cooldown / no probe yet
+10:04  Half-open probes succeed → Closed
 ~~~
 
-Các mốc là **giả định**, không phải SLA.
+Timestamps are **hypothetical**, not SLAs.
 
-**Tập trung dữ liệu trước lúc Open**, vì sau khi Open bạn sẽ thấy rất nhiều lỗi short-circuit chứ không còn downstream spans để tìm nguyên nhân gốc.
+**Focus on telemetry before the Open transition**, because once Open, you will see many short-circuited errors with no downstream spans to diagnose the root cause.
 
-### 17.1. Checklist khi circuit Open
+### 17.1. Checklist When a Circuit Is Open
 
-1. Xác định **layer**: MSE Governance, Resilience4j, Sentinel hay gateway.
-2. Lấy **rule ID/revision**, target interface, state và timestamp transition.
-3. Xem **minimum call count, failure/slow ratio, sampling window**.
-4. Tìm trace/log **trước** khi Open: DB timeout, stale discovery, TLS, 5xx, GC.
-5. Kiểm tra provider hiện healthy **và business endpoint trả đúng**, không chỉ health 200.
-6. Nếu dependency đã ổn, quan sát **Half-open probes/cooldown** và recovery.
-7. Nếu rule sai, chỉnh có canary/approval, không tắt breaker đại trà.
-8. Đo blocked-call ratio, p95/p99, throughput, error rate sau khắc phục.
+1. Identify the **layer**: MSE Governance, Resilience4j, Sentinel, or gateway.
+2. Capture **rule ID/revision**, target interface, state, and transition timestamp.
+3. Review **minimum call count, failure/slow ratio, and sampling window**.
+4. Inspect traces/logs **before** Open: DB timeout, stale discovery, TLS, 5xx, GC.
+5. Verify the provider is currently healthy **and the business endpoint returns valid results**, not just HTTP 200 health.
+6. If the dependency is stable, monitor **Half-open probes/cooldown** and recovery.
+7. If the rule is miscalibrated, adjust via canary/approval—never disable breakers wholesale.
+8. Measure blocked-call ratio, p95/p99, throughput, and error rate after remediation.
 
-**Không tắt circuit breaker để làm 503 biến mất** khi downstream vẫn lỗi: có thể gây cascading failure và saturation thread/connection pools.
+**Do not disable a circuit breaker just to make 503s vanish** while downstream is still failing: this can trigger cascading failures and exhaust thread/connection pools.
 
-## 18. Timeout, retry, rate limit, bulkhead và circuit breaker
+## 18. Timeout, Retry, Rate Limit, Bulkhead, and Circuit Breaker
 
-| Cơ chế | Giải quyết | Khi cấu hình sai |
+| Mechanism | Solves | When Misconfigured |
 | --- | --- | --- |
-| **Timeout** | Giới hạn thời gian chờ | Quá ngắn gây false failure, quá dài giữ tài nguyên |
-| **Retry** | Vượt qua lỗi thoáng qua | Retry storm, duplicate business effect |
-| **Circuit breaker** | Ngừng gọi dependency đang lỗi | Mở quá dễ, phục hồi chậm |
-| **Rate limit** | Kiểm soát request rate | Chặn traffic hợp lệ (429/block) |
-| **Bulkhead** | Tách tài nguyên theo dependency | Quota/concurrency sai |
-| **Fallback** | Duy trì trải nghiệm degrade có phép | Trả dữ liệu sai, che lỗi |
-| **Outbox/queue** | Chuyển việc không cần đồng bộ | Lag, redelivery, cần idempotency |
+| **Timeout** | Bounds wait duration | Too short causes false failures; too long ties up resources |
+| **Retry** | Rides out transient errors | Retry storms, duplicate business side effects |
+| **Circuit breaker** | Stops calling an unhealthy dependency | Opens too easily, recovers too slowly |
+| **Rate limit** | Controls request rate | Drops legitimate traffic (429/block) |
+| **Bulkhead** | Isolates resources per dependency | Wrong quota/concurrency allocation |
+| **Fallback** | Preserves permitted degraded experience | Returns incorrect data, masks failures |
+| **Outbox/queue** | Offloads work not requiring sync execution | Lag, redelivery, requires idempotency |
 
-Ví dụ timeout budget minh họa:
+Illustrative timeout budget:
 
 ~~~text
 Client timeout 5 s
@@ -626,22 +626,22 @@ Client timeout 5 s
       inventory-service DB query timeout 1 s
 ~~~
 
-Không cộng các percentile bằng phép cộng đơn giản để xác định p99 end-to-end. Nếu gateway, HTTP client và SDK đều retry 3 lần thì số cuộc gọi có thể tăng nhiều, nhất là khi lỗi trên diện rộng. **Retry chỉ khi call an toàn hoặc có idempotency key**.
+Do not simply add percentiles together to determine end-to-end p99. If the gateway, HTTP client, and SDK each retry 3 times, call volume can multiply dramatically during widespread errors. **Retry only when the call is safe or protected by an idempotency key**.
 
-## 19. Runbook chẩn đoán end-to-end
+## 19. End-to-End Diagnostic Runbook
 
 ~~~mermaid
 flowchart TD
-    S["Có request lỗi với trace ID"] --> R{"Provider có trong đúng Nacos service?"}
-    R -->|"Không"| A["Provider startup, name/group/namespace, VPC, 8848/9848"]
-    R -->|"Có"| H{"Healthy, Enabled và Pod Ready?"}
-    H -->|"Không"| B["Health model, heartbeat, readiness, process"]
-    H -->|"Có"| V{"Consumer thấy provider và route đúng?"}
-    V -->|"Không"| C["Client namespace, stale push, gateway routing"]
-    V -->|"Có"| O{"Breaker Open / rule block?"}
-    O -->|"Có"| D["Xem failure trước Open, khôi phục dependency"]
-    O -->|"Không"| E["TCP/TLS/HTTP, RDS, app logs, timeouts"]
-    A --> F["Mitigate có phê duyệt"]
+    S["Failed request with trace ID"] --> R{"Is provider in the right Nacos service?"}
+    R -->|"No"| A["Provider startup, name/group/namespace, VPC, 8848/9848"]
+    R -->|"Yes"| H{"Healthy, Enabled, and Pod Ready?"}
+    H -->|"No"| B["Health model, heartbeat, readiness, process"]
+    H -->|"Yes"| V{"Consumer sees provider and routes correctly?"}
+    V -->|"No"| C["Client namespace, stale push, gateway routing"]
+    V -->|"Yes"| O{"Breaker Open / rule blocking?"}
+    O -->|"Yes"| D["Check pre-Open failures, restore dependency"]
+    O -->|"No"| E["TCP/TLS/HTTP, RDS, app logs, timeouts"]
+    A --> F["Approved mitigation"]
     B --> F
     C --> F
     D --> F
@@ -649,210 +649,210 @@ flowchart TD
     F --> G["Verify provider + consumer + business transaction + SLO"]
 ~~~
 
-### 19.1. Trình tự thực tế
+### 19.1. Practical Sequence
 
-1. **Triage:** exact error và trace ID, timestamp, caller/callee, ảnh hưởng bao nhiêu request.
-2. **Registry:** service name, namespace ID, group, provider list, healthy/online.
-3. **Runtime:** ACK Pod/EndpointSlice/ECS process và startup log.
+1. **Triage:** exact error and trace ID, timestamp, caller/callee, impact count.
+2. **Registry:** service name, namespace ID, group, provider list, healthy/online status.
+3. **Runtime:** ACK Pod/EndpointSlice/ECS process and startup logs.
 4. **Connect:** DNS, VPC, Nacos 8848/9848, SDK/engine, IAM/whitelist.
 5. **Config:** Data ID/Group/Namespace, history, listener/push, effective app value.
-6. **Circuit:** layer, rule/state, blocked calls, downstream failures trước Open.
-7. **Dependency:** TCP/TLS, RDS/Tair, timeout, thread/connection pools.
-8. **Mitigate:** sửa đúng lớp đã chứng minh, kiểm soát tác động và rollback.
-9. **Verify:** end-to-end checkout test, success rate, p95/p99, instance count, config revision và breaker recovery.
-10. **Postmortem:** nguyên nhân, contributing factors, bằng chứng và preventive controls.
+6. **Circuit:** layer, rule/state, blocked calls, downstream failures prior to Open.
+7. **Dependency:** TCP/TLS, RDS/Tair, timeouts, thread/connection pools.
+8. **Mitigate:** fix the proven layer, control blast radius, preserve rollback.
+9. **Verify:** end-to-end checkout test, success rate, p95/p99, instance count, config revision, and breaker recovery.
+10. **Postmortem:** root cause, contributing factors, evidence, and preventive controls.
 
-## 20. Quan sát MSE, ARMS, SLS và CloudMonitor
+## 20. Observing MSE, ARMS, SLS, and CloudMonitor
 
-| Nguồn | Tín hiệu | Câu trả lời |
+| Source | Signal | Question Answered |
 | --- | --- | --- |
-| **MSE registry** | Providers, healthy/online, IP/port | Có instance để gọi không? |
-| **MSE Push Tracking** | Registry/config push events | Client đã nhận update chưa? |
-| **MSE Monitoring Center** | Engine TPS, long connections, instance health | Registry có bottleneck/network disruption không? |
-| **MSE Governance** | Circuit rule, Open/Half-open, blockedCalls | Call bị chặn ở đâu? |
-| **MSE Event Center** | `Governance:CircleBreakerTrafficBlock` | Khi nào breaker bắt đầu chặn? |
-| **ACK** | Pod restarts, Ready, EndpointSlices, events | Container có phục vụ không? |
-| **ARMS** | Service topology, traces, slow SQL, exceptions | Downstream nào khởi phát lỗi? |
-| **SLS** | Nacos client logs, Java stacktrace, config change marker | First error/revision là gì? |
-| **CloudMonitor** | ECS/RDS/ALB metrics | Capacity/IO/network ra sao? |
-| **CI/GitOps** | Image digest, deployment revision, config/rule changes | Sự cố trùng thay đổi gì? |
+| **MSE registry** | Providers, healthy/online, IP/port | Are instances available to call? |
+| **MSE Push Tracking** | Registry/config push events | Did the client receive updates? |
+| **MSE Monitoring Center** | Engine TPS, long connections, instance health | Is the registry bottlenecked or experiencing network disruption? |
+| **MSE Governance** | Circuit rule, Open/Half-open, blockedCalls | Where are calls being blocked? |
+| **MSE Event Center** | `Governance:CircleBreakerTrafficBlock` | When did the breaker begin blocking? |
+| **ACK** | Pod restarts, Ready, EndpointSlices, events | Is the container serving? |
+| **ARMS** | Service topology, traces, slow SQL, exceptions | Which downstream initiated errors? |
+| **SLS** | Nacos client logs, Java stacktraces, config change markers | What was the first error/revision? |
+| **CloudMonitor** | ECS/RDS/ALB metrics | How are capacity/IO/network behaving? |
+| **CI/GitOps** | Image digest, deployment revision, config/rule changes | Did the incident coincide with a change? |
 
-ARMS `No Data` không có nghĩa Healthy: có thể agent/network lỗi, app không có traffic hoặc ứng dụng đã dừng. Một circuit Open có thể khiến **không có span downstream**; cần ghi metrics ở caller.
+ARMS `No Data` does not mean Healthy: the agent/network may be failing, the app may have no traffic, or the application may have stopped. An Open circuit can mean **zero downstream spans**; collect metrics on the caller side too.
 
-### 20.1. Alert nên có
+### 20.1. Recommended Alerts
 
-- Không có Healthy provider cho service critical.
-- Nacos client reconnect/STARTING bất thường theo cluster.
-- Config revision mismatch hoặc listener push thất bại.
-- Breaker Open và blocked-call ratio cao tại checkout.
-- Dependency slow-call ratio/p99 tăng **trước** Open.
-- Provider crash/OOM/rollback liên tục.
-- RDS connection errors hoặc queue backlog cao.
-- Synthetic checkout fail và business invariant violation.
+- Zero Healthy providers for a critical service.
+- Abnormal Nacos client reconnect/`STARTING` across the cluster.
+- Config revision mismatch or listener push failure.
+- Breaker Open with high blocked-call ratio on checkout.
+- Elevated dependency slow-call ratio/p99 **before** Open transitions.
+- Repeated provider crashes/OOMs/rollbacks.
+- RDS connection errors or high queue backlog.
+- Synthetic checkout failures and business invariant violations.
 
-Ngưỡng phải gắn **SLO, QPS và minimum sample**; với service ít traffic, 2 lỗi liên tục không nên tự kích hoạt alarm giống service có hàng nghìn QPS.
+Thresholds must tie to **SLO, QPS, and minimum sample size**; on a low-traffic service, 2 consecutive errors should not trigger the same alarm sensitivity as a service running thousands of QPS.
 
-## 21. Năm case study chẩn đoán
+## 21. Five Diagnostic Case Studies
 
-### Case A — Provider mất đăng ký sau config deploy
+### Case A — Provider Loses Registration After Config Deploy
 
-**Hiện tượng:** `inventory-service` CrashLoopBackOff, MSE không có Healthy provider, consumer 503.
+**Symptom:** `inventory-service` in CrashLoopBackOff, MSE shows no Healthy providers, consumer returns 503.
 
-**Evidence:** Startup log báo `SPRING_DATASOURCE_URL` không hợp lệ ngay sau config revision; client chưa kịp đăng ký.
+**Evidence:** Startup log reports invalid `SPRING_DATASOURCE_URL` immediately following a config revision; the client crashed before registering.
 
-**Nguyên nhân:** Config sai khiến app crash; Nacos chỉ ghi nhận hệ quả.
+**Cause:** Bad configuration crashed the app; Nacos merely reflected the consequence.
 
-**Mitigation:** rollback đúng Data ID/Group/Namespace revision được duyệt, restart/rollout nếu cần; test DB connectivity, readiness, provider list và business GET.
+**Mitigation:** Roll back to the approved Data ID/Group/Namespace revision, redeploy/restart if needed, and verify DB connectivity, readiness, provider list, and business GET.
 
-### Case B — 8848 thông, 9848 timeout sau upgrade
+### Case B — 8848 Reachable, 9848 Times Out After Upgrade
 
-**Hiện tượng:** `Client not connected,current status:STARTING`; DNS và TCP 8848 bình thường, gRPC port lỗi.
+**Symptom:** `Client not connected,current status:STARTING`; DNS and TCP 8848 succeed, gRPC port fails.
 
-**Evidence:** Test 9848 từ chính Pod thất bại; vừa nâng Nacos Client 2.x; có thể NetworkPolicy/SG hoặc MSE edition/engine compatibility.
+**Evidence:** Port 9848 test from inside the Pod fails; Nacos Client 2.x was just upgraded; suspect NetworkPolicy/SG or MSE edition/engine compatibility.
 
-**Mitigation:** khắc phục đường gRPC bằng quyền tối thiểu, kiểm tra BOM/MSE version; giữ `server-addr` ở port theo docs. Không mở network toàn Internet.
+**Mitigation:** Restore the gRPC path with least privilege and verify BOM/MSE version compatibility; keep `server-addr` on the documented port. Never open the network to the whole Internet.
 
-### Case C — Provider trực tiếp Healthy, MSE báo unhealthy
+### Case C — Direct Provider Healthy, MSE Reports Unhealthy
 
-**Hiện tượng:** Health API trả 200; MSE console instance persistent bị đỏ.
+**Symptom:** Health API returns 200; MSE console marks persistent instances red.
 
-**Evidence:** `spring.cloud.nacos.discovery.ephemeral=false`; MSE managed không chủ động probe tới provider.
+**Evidence:** `spring.cloud.nacos.discovery.ephemeral=false`; managed MSE cannot actively probe providers.
 
-**Mitigation:** chuyển ephemeral theo tài liệu và change approval; quan sát heartbeat, consumer traffic. Không mở firewall rộng.
+**Mitigation:** Switch to ephemeral mode per documentation and change approval; monitor heartbeats and consumer traffic. Do not widen firewall rules.
 
-### Case D — Config publish rồi nhưng app dùng giá trị cũ
+### Case D — Config Published Yet App Uses Old Value
 
-**Hiện tượng:** MSE Config history cập nhật, nhưng app vẫn kết nối database trước đây.
+**Symptom:** MSE Config history shows update, yet app still connects to the prior database.
 
-**Evidence:** Env var Kubernetes override Nacos, hoặc bean datasource không refresh; listener đã nhận bản mới.
+**Evidence:** Kubernetes env var overrides Nacos, or the datasource bean does not refresh; listener did receive the update.
 
-**Mitigation:** kiểm tra effective precedence/bean lifecycle; rolling redeploy hoặc sửa env/config được duyệt; xác minh nguồn DB bằng kiểm tra an toàn, không in secret.
+**Mitigation:** Verify effective precedence/bean lifecycle; perform a rolling redeploy or adjust env/config with approval; safely verify the active DB target without printing secrets.
 
-### Case E — Dependency hồi phục, consumer vẫn fail-fast
+### Case E — Dependency Recovers, Consumer Still Fails Fast
 
-**Hiện tượng:** Provider Ready/Nacos Healthy, gọi thử từ một nguồn khỏe PASS; order-service trả fallback trong vài mili giây.
+**Symptom:** Provider Ready/Nacos Healthy, direct test from a healthy source passes; `order-service` returns fallback in a few milliseconds.
 
-**Evidence:** Resilience4j `CallNotPermittedException` hoặc MSE circuit block event; breaker còn Open và đang cooldown.
+**Evidence:** Resilience4j `CallNotPermittedException` or MSE circuit block event; breaker remains Open during cooldown.
 
-**Mitigation:** chứng minh downstream đã khỏe, quan sát Half-open, test traffic thấp và điều kiện Close. Không tắt breaker/khởi động lại toàn cụm. Nếu rule quá nhạy, sửa theo canary.
+**Mitigation:** Prove downstream health, monitor Half-open transitions, low-rate test traffic, and Close conditions. Do not disable the breaker or restart the entire cluster. If rules are overly sensitive, tune via canary.
 
-## 22. Bài thực hành lab có kiểm soát
+## 22. Controlled Lab Drill
 
-**Điều kiện:** chỉ dùng namespace/instance test hoặc dữ liệu giả. Không thay Nacos production, không tắt security policy, không chủ động tạo downtime.
+**Conditions:** Use only test namespaces/instances or mock data. Never modify production Nacos, disable security policies, or intentionally cause downtime.
 
-### Phần A — Registry
+### Part A — Registry
 
-1. Xây dựng sơ đồ `order-service` gọi `inventory-service` qua Nacos.
-2. Ghi service name, MSE endpoint, group, namespace ID, provider IP/port.
-3. Từ console test, xác minh Providers và trạng thái healthy/online.
-4. Mô phỏng consumer sai group/namespace trong **test config**.
-5. Thu evidence consumer không thấy provider dù provider tồn tại.
-6. Khôi phục config đúng, xác nhận request end-to-end.
+1. Map `order-service` calling `inventory-service` via Nacos.
+2. Record service name, MSE endpoint, group, namespace ID, and provider IP/port.
+3. From the test console, verify Providers and healthy/online status.
+4. Simulate a mismatched group/namespace on the consumer inside **test config**.
+5. Capture evidence that the consumer cannot find any provider even though the provider exists.
+6. Restore valid config and verify end-to-end requests.
 
-### Phần B — Configuration center
+### Part B — Configuration Center
 
-1. Chuẩn bị Data ID giả `inventory-service.yaml` và group `SHOP_GROUP`.
-2. Phát hành bản test có property timeout kiểu không hợp lệ (chỉ trong lab).
-3. Ghi revision, listener delivery và Spring binding error.
-4. Phân biệt published, received, applied và effective.
-5. Rollback revision lab, xác minh app readiness và DB mock/test.
-6. Nếu dùng KMS, chỉ dùng secret giả; không xuất key/credential.
+1. Prepare a mock Data ID `inventory-service.yaml` and group `SHOP_GROUP`.
+2. Publish a test revision containing an invalid timeout property type (lab only).
+3. Record the revision, listener delivery, and Spring binding error.
+4. Distinguish published, received, applied, and effective.
+5. Roll back the lab revision and verify app readiness and mock/test DB connectivity.
+6. If testing KMS, use dummy secrets only; never export keys or credentials.
 
-### Phần C — Circuit breaker
+### Part C — Circuit Breaker
 
-1. Đặt Resilience4j rule minh họa min 10 calls, window 20, failure threshold 50%, cooldown 15s.
-2. Dùng downstream stub có kiểm soát để tạo error/slow responses.
-3. Gửi đủ mẫu, ghi failure ratio và số blocked calls.
-4. Xác nhận khi Open, một số call không đến provider.
-5. Khôi phục stub, theo dõi Half-open → Closed.
-6. Thiết kế fallback `inventory unknown`, không trả `ORDER_CONFIRMED` giả cho checkout.
-7. Cleanup đúng tài nguyên test và ghi lessons learned.
+1. Configure an illustrative Resilience4j rule: min 10 calls, window 20, failure threshold 50%, cooldown 15s.
+2. Use a controlled downstream stub to inject errors or slow responses.
+3. Send enough samples and record failure ratio and blocked call count.
+4. Confirm that once Open, some calls never reach the provider.
+5. Restore the stub and observe Half-open → Closed.
+6. Design an `inventory unknown` fallback rather than returning a fake `ORDER_CONFIRMED` for checkout.
+7. Clean up test resources properly and record lessons learned.
 
-### Phần D — Bảng chứng cứ
+### Part D — Evidence Table
 
-| Case | Triệu chứng | Root-cause evidence | Fix test | Kết quả |
+| Case | Symptom | Root-Cause Evidence | Test Fix | Result |
 | --- | --- | --- | --- | --- |
-| Registry | No provider | Config group mismatch | Sửa group | Provider chọn được |
-| Config | App crash/giá trị cũ | MSE revision + bind/override | Rollback | App effective config đúng |
-| Circuit | Fail-fast | State Open + pre-Open errors | Downstream recover/probe | Half-open→Closed |
+| Registry | No provider | Config group mismatch | Fix group | Provider selectable |
+| Config | App crash/stale value | MSE revision + bind/override | Rollback | Correct effective config |
+| Circuit | Fail-fast | Open state + pre-Open errors | Downstream recover/probe | Half-open→Closed |
 
-**Tiêu chí đạt:** đưa được bằng chứng riêng cho registry, config và breaker; giải thích nguyên nhân nối tiếp; xác minh giao dịch nghiệp vụ sau khắc phục mà không giảm bảo mật.
+**Pass Criteria:** Produce distinct evidence for registry, config, and breaker; explain cascading causality; verify business transactions after remediation without weakening security.
 
-## 23. Bảo mật và FinOps trong troubleshooting
+## 23. Security and FinOps in Troubleshooting
 
-- Dùng **RAM least privilege/STS**, tách quyền read registry/config và quyền publish/modify rules.
-- Ưu tiên MSE **private endpoint** được hỗ trợ; không mở public whitelist rộng chỉ để test.
-- Secrets trong **KMS/Secrets Manager** theo cơ chế tổ chức; không đưa vào config.log, Git hoặc ticket.
-- Không xóa/re-register instance thủ công khi provider đang được framework quản lý lifecycle.
-- Không gọi API thanh toán thật khi kiểm thử fallback/idempotency.
-- MSE instance upgrade/scale có thể tăng phí, nhưng **sai endpoint hoặc namespace không chữa bằng nâng cấp cấu hình máy**.
-- Bật trace/log sampling theo mục tiêu; không để full debug/`/actuator/env` mở public gây phí và lộ dữ liệu.
-- Thử canary config/circuit rule trước thay đổi production, giữ rollback.
-- Không tăng retry vô hạn: nguy cơ tạo tải lớn hơn, tăng timeout, mạng và chi phí.
-- Khi dùng multiple AZ, kiểm tra distribution của Pod và network/registration behavior thay vì mặc định mọi AZ giống nhau.
+- Use **RAM least privilege/STS**, separating registry/config read access from publish/rule-modification permissions.
+- Prefer supported MSE **private endpoints**; never open broad public whitelists just for testing.
+- Store secrets in **KMS/Secrets Manager** per organizational policy; never commit them to `config.log`, Git, or tickets.
+- Do not manually delete/re-register instances when frameworks manage their lifecycle.
+- Never call live payment APIs when testing fallback or idempotency.
+- Upgrading/scaling an MSE instance increases cost, whereas **a wrong endpoint or namespace cannot be fixed by upgrading instance specs**.
+- Apply targeted trace/log sampling; leaving full debug or `/actuator/env` publicly exposed incurs cost and leaks data.
+- Canary config and circuit rules before production rollout, preserving rollback capability.
+- Avoid unbounded retries: they amplify load, timeouts, network usage, and cost.
+- Across multiple AZs, check Pod distribution and network/registration behavior rather than assuming all AZs behave identically.
 
-## 24. Những sai lầm phổ biến
+## 24. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Pitfall | Consequence | Correct Approach |
 | --- | --- | --- |
-| Gọi mọi 503 là Nacos outage | Sửa nhầm service | Trace gateway → discovery → circuit → provider |
-| Pod Running nghĩa là đăng ký tốt | Discovery/startup có thể lỗi | So MSE Providers và client log |
-| Lấy Kubernetes namespace làm Nacos ID | Consumer không thấy instance | Dùng đúng Namespace ID |
-| Kiểm tra mỗi 8848 | Bỏ lỗi gRPC 9848 | Kiểm tra cả hai |
-| Đổi `server-addr` sang 9848 | Client tính port sai | Theo cấu hình docs |
-| Dùng persistent health check trên MSE tùy tiện | Instance luôn unhealthy | Hiểu `ephemeral=true` |
-| Restart toàn bộ Pod khi config sai | Đọc lại revision lỗi | Rollback config và xác minh bind |
-| Chỉ nhìn config published | Runtime chưa effective | Listener/refresh/override |
-| Mở `/actuator/env` ra internet | Rò secrets | Restrict/mask/role |
-| Cấp `AdministratorAccess` khi 403 | Leo thang quyền | Sửa RAM scope cụ thể |
-| Tắt KMS encryption khi decrypt lỗi | Lộ bí mật | Sửa role/key/plugin |
-| Coi breaker Open là nguyên nhân gốc | Bỏ lỗi downstream | Xem traces trước Open |
-| Tắt breaker khi backend đang chậm | Cascading failure | Fix downstream, half-open |
-| Fallback “còn hàng” khi DB mất | Oversell | Trả unknown/fail-safe |
-| Retry payment request vô hạn | Charge trùng | Idempotency/reconciliation |
-| Đưa Nacos vào liveness mọi Pod | Restart storm | Probe đúng trách nhiệm |
-| Dùng ARMS No Data làm tín hiệu ổn | Bỏ app/agent outage | Kiểm tra telemetry |
-| Test từ laptop thay vì Pod lỗi | Không thấy VPC/CoreDNS/role | Test đúng vantage point |
-| Không lưu config/rule revision | Không giải thích được incident | Change record và markers |
+| Calling every 503 a Nacos outage | Fixing the wrong service | Trace gateway → discovery → circuit → provider |
+| Assuming Pod Running means healthy registration | Discovery/startup may still fail | Cross-check MSE Providers and client logs |
+| Using Kubernetes namespace as Nacos ID | Consumer sees no instances | Use the exact Namespace ID |
+| Checking only port 8848 | Missing gRPC 9848 blockage | Verify both ports |
+| Changing `server-addr` to 9848 | Client calculates wrong port | Follow documentation config |
+| Blindly using persistent health checks on MSE | Instances stay perpetually unhealthy | Understand `ephemeral=true` |
+| Restarting all Pods on bad config | Reloads the same bad revision | Roll back config and verify binding |
+| Checking only whether config published | Runtime not yet effective | Verify listener/refresh/overrides |
+| Exposing `/actuator/env` publicly | Secret leakage | Restrict/mask/enforce role |
+| Granting `AdministratorAccess` on 403 | Privilege escalation | Scope RAM permissions specifically |
+| Disabling KMS encryption on decrypt error | Secret exposure | Fix role/key/plugin |
+| Treating breaker Open as root cause | Missing downstream failure | Inspect traces prior to Open |
+| Disabling breaker while backend is slow | Cascading failure | Fix downstream, let Half-open recover |
+| Returning "in stock" fallback when DB fails | Overselling | Return unknown/fail-safe |
+| Retrying payment requests indefinitely | Double charging | Idempotency/reconciliation |
+| Putting Nacos inside every Pod's liveness probe | Restart storm | Assign probe responsibilities properly |
+| Treating ARMS No Data as healthy | Missing app/agent outage | Verify telemetry pipeline |
+| Testing from laptop instead of failing Pod | Misses VPC/CoreDNS/role issues | Test from the true vantage point |
+| Not recording config/rule revisions | Cannot explain incident timeline | Maintain change records and markers |
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-1. Provider không có trong MSE khác consumer không nhìn thấy provider ở đâu?
-2. Vì sao `No instances available` không chứng minh engine Nacos bị outage?
-3. Namespace ID khác tên namespace hiển thị thế nào?
-4. Khi 8848 reachable nhưng 9848 timeout cần kiểm tra gì?
-5. Vì sao không đổi `server-addr` sang 9848?
-6. `ephemeral=true` và `ephemeral=false` khác nhau về health?
-7. Khi provider IP cũ vẫn tồn tại trong MSE, đâu là hai giả thuyết?
-8. Kubernetes EndpointSlice và Nacos registry có bắt buộc đồng nhất không?
-9. Vì sao liveness phụ thuộc Nacos có thể gây restart storm?
-10. Cấu hình Nacos được định danh bằng bộ ba nào?
-11. Config publish thành công đã chắc app dùng giá trị mới chưa?
-12. `403` trong Nacos config log thường cần kiểm tra gì?
-13. Vì sao ứng dụng có thể không decrypt được encrypted configuration?
-14. Tại sao rollback image không giải quyết mọi config deployment lỗi?
-15. Circuit breaker có ba trạng thái và phép thử khi Half-open là gì?
-16. Breaker vẫn Open dù provider hồi phục có thể do đâu?
-17. Khi có `CallNotPermittedException`, vì sao downstream không có span?
-18. Event circuit block khác throttling ở đâu?
-19. MSE Nacos registry có tự kích hoạt MSE Governance không?
-20. Vì sao minimum 10 calls không nhất thiết Open sau 8/8 lỗi?
-21. Khi nào fallback trả cache stale được phép, khi nào không?
-22. Tại sao tăng retry có thể làm 503 tăng thay vì giảm?
-23. Dữ liệu trước thời điểm circuit Open giúp tìm root cause thế nào?
-24. Cần những metrics nào để chứng minh sự cố đã được xử lý?
-25. Những evidence nào cần lưu vào postmortem sau khi phục hồi?
+1. How does "provider missing from MSE" differ from "consumer cannot see provider"?
+2. Why does `No instances available` not prove an MSE Nacos engine outage?
+3. How does a Namespace ID differ from a namespace display name?
+4. When 8848 is reachable but 9848 times out, what should you check?
+5. Why should you not change `server-addr` to 9848?
+6. How do `ephemeral=true` and `ephemeral=false` differ in health checking?
+7. When an old provider IP persists in MSE, what are two likely hypotheses?
+8. Must Kubernetes EndpointSlice and the Nacos registry always be identical?
+9. Why can Nacos-dependent liveness probes trigger a restart storm?
+10. Which tuple identifies a Nacos configuration item?
+11. If config publishing succeeds, is the app guaranteed to use the new value?
+12. What should you inspect on a `403` in Nacos config logs?
+13. Why might an application fail to decrypt an encrypted configuration?
+14. Why doesn't rolling back a container image resolve every bad config deployment?
+15. What are the three circuit breaker states, and what is the purpose of Half-open probes?
+16. Why might a breaker remain Open even after the provider recovers?
+17. With `CallNotPermittedException`, why are there no downstream spans?
+18. How does a circuit block event differ from a throttling event?
+19. Does using MSE Nacos registry automatically enable MSE Governance?
+20. Why doesn't a rule with `minimum=10` calls necessarily open after 8/8 errors?
+21. When is returning stale cache allowed in a fallback, and when is it not?
+22. Why can increasing retries raise 503 rates instead of lowering them?
+23. How does telemetry from before the circuit Open timestamp help find root cause?
+24. Which metrics prove an incident has actually been resolved?
+25. What evidence belongs in a postmortem after recovery?
 
-**Gợi ý:** (1) Registry state so với consumer view. (2) Có thể sai name/group, Pod hoặc breaker. (3) Dùng ID. (4) gRPC, VPC, network policy, engine/SDK. (5) Client tự tính port. (6) Heartbeat client→server vs server probe. (7) Process chưa thoát hoặc process trùng heartbeat. (8) Không. (9) Mọi Pod restart khi dependency gián đoạn. (10) Data ID/Group/Namespace. (11) Không. (12) RAM/auth và scope. (13) KMS key/role/plugin. (14) Config revision độc lập. (15) Closed/Open/Half-open. (16) Cooldown/probe. (17) Consumer block trước khi gọi. (18) Degrade vs rate limit. (19) Không. (20) Chưa đủ mẫu. (21) Catalogue có thể, checkout không. (22) Retry storm. (23) Tìm lỗi đầu tiên. (24) Healthy providers, success rate, p99, blockedCalls, effective config, business test. (25) Timeline, revision, logs/traces đã che secret, action và verification.
+**Hints:** (1) Registry state vs. consumer view. (2) Could be wrong name/group, Pod crash, or breaker. (3) Use the ID. (4) gRPC, VPC, network policy, engine/SDK. (5) Client derives port automatically. (6) Client→server heartbeat vs. server probe. (7) Process hasn't exited or duplicate process still heartbeating. (8) No. (9) All Pods restart together during dependency blips. (10) Data ID/Group/Namespace. (11) No. (12) RAM/auth and scope. (13) KMS key/role/plugin. (14) Config revisions are independent. (15) Closed/Open/Half-open. (16) Cooldown/probes. (17) Consumer blocks before calling. (18) Degrade vs. rate limit. (19) No. (20) Insufficient sample size. (21) Allowed for catalog if labeled, never for checkout. (22) Retry storm. (23) Reveals the initial failure. (24) Healthy providers, success rate, p99, blockedCalls, effective config, business test. (25) Timeline, revisions, secret-masked logs/traces, actions, and verification.
 
-## 26. Tài liệu tham khảo chính thức
+## 26. Official References
 
-Những nguồn sau là tài liệu **Alibaba Cloud Documentation Center** và tài liệu Kubernetes/Resilience4j, đối chiếu theo phiên bản hiện hành năm 2026. Khi thao tác thật phải xem **MSE edition/region/Nacos client version/SDK/BOM** và quy trình change của tổ chức.
+The following sources are from the **Alibaba Cloud Documentation Center** plus Kubernetes/Resilience4j documentation, aligned with 2026 terminology. During real operations, verify **MSE edition/region/Nacos client version/SDK/BOM** and your organization's change process.
 
 1. [MSE — Troubleshoot provider registration failures](https://www.alibabacloud.com/help/en/mse/support/handle-the-issue-that-the-registration-of-a-service-provider-fails) — endpoint, network, group/name.
 2. [MSE — Troubleshoot Nacos connection failures](https://www.alibabacloud.com/help/en/mse/support/handle-the-issue-that-an-application-fails-to-connect-to-an-mse-nacos-instance) — 8848/9848, STARTING/UNHEALTHY.
 3. [MSE — Persistent provider health checks](https://www.alibabacloud.com/help/en/mse/support/how-do-i-troubleshoot-http-or-tcp-health-check-failures-of-a-persistent-application-instance) — ephemeral/persistent.
-4. [MSE — Stale provider IP](https://www.alibabacloud.com/help/en/mse/support/handle-the-issue-that-the-ip-address-of-an-unavailable-service-provider-can-still-be-viewed-in-the-mse-console) — heartbeat/process trùng.
+4. [MSE — Stale provider IP](https://www.alibabacloud.com/help/en/mse/support/handle-the-issue-that-the-ip-address-of-an-unavailable-service-provider-can-still-be-viewed-in-the-mse-console) — heartbeat/duplicate process.
 5. [MSE — Service management and Push Tracking](https://www.alibabacloud.com/help/en/mse/user-guide/nacos-service-management/) — discovery push.
 6. [MSE — Manage a service](https://www.alibabacloud.com/help/en/mse/user-guide/manage-a-service) — provider health/online.
 7. [MSE — Configuration management](https://www.alibabacloud.com/help/en/mse/user-guide/manage-configurations/) — version history/compare/listener/canary.
@@ -877,4 +877,4 @@ Những nguồn sau là tài liệu **Alibaba Cloud Documentation Center** và t
 
 ---
 
-**Ghi nhớ:** **Service mất đăng ký** liên quan registry/lifecycle, **cấu hình lỗi** liên quan publish/receive/apply/runtime, còn **circuit breaker Open** thường là phản ứng bảo vệ trước lỗi downstream. Ba hiện tượng có thể nối tiếp. Muốn khôi phục bền vững, phải nối bằng chứng từ **MSE Nacos provider list, app/ACK health, config history/push, circuit events, ARMS traces và nghiệp vụ thực tế** rồi sửa đúng nguyên nhân; không làm ẩn lỗi bằng cách tắt bảo vệ.
+**Remember:** **Service deregistration** relates to registry/lifecycle, **config errors** relate to publish/receive/apply/runtime, and an **Open circuit breaker** is usually a protective response to downstream failures. All three symptoms can chain together. Sustainable recovery requires linking evidence across the **MSE Nacos provider list, app/ACK health, config history/push, circuit events, ARMS traces, and actual business operations**, then fixing the proven cause—never hiding failures by disabling protections.

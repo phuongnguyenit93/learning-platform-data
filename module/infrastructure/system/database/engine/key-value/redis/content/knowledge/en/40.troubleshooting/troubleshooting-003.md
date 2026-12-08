@@ -1,55 +1,55 @@
-# OOM, không có khóa đủ điều kiện thu hồi và tăng RAM
+# OOM, No Eligible Keys for Eviction, and Adding RAM
 
-Redis có thể từ chối một lệnh ghi vì vượt giới hạn `maxmemory` dù máy chủ vẫn đang chạy và còn trả lời lệnh đọc. Nó cũng có thể bị hệ điều hành hoặc container chấm dứt vì dùng quá giới hạn bộ nhớ thực. Hai sự cố cùng được gọi là OOM nhưng có nguyên nhân, dấu hiệu và cách khôi phục khác nhau.
+Redis can reject a write command for exceeding `maxmemory` even while the server is still running and answering read commands. It can also be terminated by the operating system or container runtime for exceeding actual memory limits. Both incidents are called OOM, yet they have different causes, symptoms, and recovery steps.
 
-Một trường hợp thường gặp là chọn chính sách thu hồi chỉ áp dụng cho key có TTL, trong khi phần lớn dữ liệu lại không có TTL. Redis đã chạm giới hạn nhưng không có đủ dữ liệu hợp lệ để thu hồi. Tăng RAM có thể cần thiết, nhưng chỉ hữu ích khi đặt đúng giới hạn, chừa dung lượng cho overhead và giải quyết được tốc độ tăng dữ liệu.
+A common scenario is choosing an eviction policy that applies only to keys with TTLs, while most of the data has no TTL. Redis hits its limit yet lacks enough eligible data to evict. Adding RAM may be necessary, but it only helps when limits are set properly, headroom is reserved for overhead, and data growth rate is addressed.
 
-Bài học dùng Redis 7.2 làm mốc khái niệm và tên chính sách. Khi chẩn đoán một hệ cụ thể, cần xem phiên bản, vai trò node, cấu hình persistence, replication và giới hạn tài nguyên thực tế.
+This lesson uses Redis 7.2 as the baseline for concepts and policy names. When diagnosing a specific system, inspect the version, node role, persistence configuration, replication, and actual resource limits.
 
-## 1. Phân biệt Redis OOM với OOM của hệ điều hành
+## 1. Distinguish Redis OOM from OS OOM
 
-| Hiện tượng | Dấu hiệu thường gặp | Điều cần kiểm tra |
+| Symptom | Common signs | What to check |
 |---|---|---|
-| Redis từ chối theo maxmemory | Error reply OOM, một số lệnh khác vẫn chạy | Maxmemory, eviction policy, dữ liệu đủ điều kiện thu hồi |
-| Redis bị OS/container chấm dứt | Tiến trình mất, client mất kết nối, nền tảng ghi nhận OOM kill | RSS, memory limit, áp lực host/container và các đỉnh bộ nhớ |
-| Cấp phát hoặc fork thất bại | Log lỗi cấp phát, lỗi persistence hoặc không tạo được tiến trình nền | Bộ nhớ khả dụng, cấu hình hệ thống và tải tại thời điểm đó |
+| Redis rejects per maxmemory | OOM error reply, some other commands still run | Maxmemory, eviction policy, keys eligible for eviction |
+| Redis killed by OS/container | Process vanishes, clients lose connection, platform records OOM kill | RSS, memory limit, host/container pressure, and memory spikes |
+| Allocation or fork failure | Allocation error logs, persistence errors, or inability to spawn background process | Available memory, system configuration, and load at that time |
 
-Một error reply có thể có dạng:
+An error reply may look like:
 
 ```text
 OOM command not allowed when used memory > 'maxmemory'.
 ```
 
-Nó không tự chứng minh host đã hết RAM. Đây có thể là Redis chủ động từ chối thao tác theo giới hạn được cấu hình.
+It does not by itself prove the host is out of RAM. This can be Redis proactively rejecting the operation according to its configured limit.
 
-Ngược lại, khi kernel chấm dứt Redis, ứng dụng thường thấy lỗi socket hoặc timeout thay vì nhận một error reply OOM hoàn chỉnh. Mã thoát như 137 là một tín hiệu cần điều tra, không tự là bằng chứng duy nhất về OOM; cần đối chiếu trạng thái container, sự kiện memory và log kernel/nền tảng.
+Conversely, when the kernel terminates Redis, the application usually sees socket errors or timeouts instead of receiving a clean OOM error reply. An exit code like 137 is a signal to investigate, not sole proof of OOM; cross-check container status, memory events, and kernel/platform logs.
 
-Không tăng command timeout để sửa một lệnh bị Redis từ chối rõ ràng vì bộ nhớ. Timeout dài hơn không tạo thêm key có thể thu hồi hoặc thêm RAM.
+Do not increase command timeouts to fix a command explicitly rejected by Redis due to memory. Longer timeouts do not create more evictable keys or add RAM.
 
-## 2. Maxmemory không phải giới hạn RSS cứng của tiến trình
+## 2. Maxmemory Is Not a Hard Process RSS Cap
 
-`maxmemory` là giới hạn được Redis dùng trong quyết định quản lý bộ nhớ và eviction theo cơ chế của server. Nó không có nghĩa RSS của tiến trình luôn nhỏ hơn đúng con số đó.
+`maxmemory` is the limit Redis uses for memory management decisions and eviction according to the server's mechanism. It does not mean the process RSS will always remain strictly below that exact number.
 
-Các phần cần phân biệt:
+Components to distinguish:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| `used_memory` | Bộ nhớ Redis báo đã cấp phát theo cách theo dõi của nó |
-| `used_memory_rss` | Bộ nhớ resident mà hệ điều hành quan sát cho tiến trình |
-| Dataset và overhead | Byte dữ liệu cùng cấu trúc quản lý, không chỉ payload |
-| Bộ đệm | Client, replication, AOF và những cấu trúc liên quan |
-| Fragmentation/allocator | Chênh lệch giữa byte sử dụng và các trang được allocator giữ |
-| Copy-on-write | Bộ nhớ bổ sung khi có tiến trình nền và các trang bị sửa |
+| `used_memory` | Memory Redis reports as allocated according to its own tracking |
+| `used_memory_rss` | Resident memory observed by the operating system for the process |
+| Dataset and overhead | Data bytes plus management structures, not just payloads |
+| Buffers | Client, replication, AOF, and related structures |
+| Fragmentation/allocator | Difference between used bytes and pages retained by the allocator |
+| Copy-on-write | Additional memory when background processes run and pages are modified |
 
-Một số vùng bộ nhớ như những buffer liên quan tới replication/AOF được xử lý đặc biệt khi Redis xét eviction. `mem_not_counted_for_evict` giúp quan sát phần không được tính theo cách đó, tránh một vòng lặp thu hồi lại tạo thêm dữ liệu replication.
+Certain memory areas such as buffers related to replication/AOF receive special treatment when Redis evaluates eviction. `mem_not_counted_for_evict` helps observe the portion excluded from that calculation, preventing an eviction loop from generating even more replication data.
 
-Vì vậy, không chỉ nhìn `used_memory / maxmemory` rồi suy ra container chắc chắn còn đủ dung lượng. RSS, các tiến trình nền và phần bộ nhớ được tính vào giới hạn container đều có vai trò.
+Therefore, do not look solely at `used_memory / maxmemory` and conclude the container definitely has enough capacity. RSS, background processes, and all memory accounted toward container limits all matter.
 
-Nếu `maxmemory` bằng 0 theo cấu hình không giới hạn của server, điều đó không làm bộ nhớ vật lý trở thành vô hạn. Redis vẫn chịu giới hạn host, cgroup và khả năng cấp phát thực tế.
+If `maxmemory` is 0 under the server's unlimited setting, that does not make physical memory infinite. Redis remains subject to host limits, cgroups, and actual allocation capacity.
 
-## 3. Thu thập ảnh chụp chẩn đoán có phạm vi
+## 3. Collect a Scoped Diagnostic Snapshot
 
-Một tập lệnh quan sát ban đầu:
+An initial set of observation commands:
 
 ```redis
 INFO memory
@@ -61,75 +61,75 @@ CONFIG GET maxmemory
 CONFIG GET maxmemory-policy
 ```
 
-Các lệnh cần quyền phù hợp. Trên dịch vụ được quản lý, một số thông tin cấu hình có thể phải xem qua hệ thống quản lý thay vì cấp thêm quyền quản trị cho ứng dụng.
+Commands require appropriate permissions. On managed services, some configuration details may need to be viewed through the management plane rather than granting extra administrative permissions to the application.
 
-Những dữ liệu đáng chú ý:
+Notable metrics:
 
 - `used_memory`, `used_memory_rss`, `used_memory_peak`.
-- `used_memory_dataset` và `used_memory_overhead` khi được cung cấp.
-- `maxmemory` và chính sách đang có hiệu lực.
-- `mem_not_counted_for_evict` và thông tin allocator.
-- `mem_fragmentation_ratio`, đồng thời xem cả chênh lệch byte tuyệt đối.
-- Số key và số key có TTL theo từng database.
-- Tốc độ tăng `evicted_keys`, `expired_keys` và lỗi OOM.
-- Các chỉ số client buffer, replication, persistence và lazy free liên quan.
+- `used_memory_dataset` and `used_memory_overhead` when provided.
+- `maxmemory` and the active policy.
+- `mem_not_counted_for_evict` and allocator details.
+- `mem_fragmentation_ratio`, while also checking absolute byte difference.
+- Key count and count of keys with TTL per database.
+- Growth rate of `evicted_keys`, `expired_keys`, and OOM errors.
+- Relevant client buffer, replication, persistence, and lazy-free metrics.
 
-Nhiều counter là tích lũy từ lúc server chạy. Cần lấy chênh lệch trong cửa sổ thời gian thay vì xem một giá trị lớn rồi kết luận sự cố đang tăng ngay lúc này.
+Many counters are cumulative since server startup. Compute deltas over a time window instead of seeing one large number and concluding the issue is surging right now.
 
-Cũng cần ghi vai trò primary/replica và node cụ thể. Bộ nhớ nhàn ở node khác không tự giải quyết một node đang chạm giới hạn.
+Also record the primary/replica role and specific node. Free memory on another node does not automatically relieve a node hitting its limit.
 
-## 4. Chính sách nào được phép thu hồi key nào?
+## 4. Which Policy Is Allowed to Evict Which Keys?
 
-| Nhóm chính sách | Tập key được xem xét | Hệ quả chính |
+| Policy group | Key set considered | Main consequence |
 |---|---|---|
-| `noeviction` | Không chủ động loại key để tạo chỗ theo policy này | Lệnh cần thêm bộ nhớ có thể bị từ chối |
-| `allkeys-lru`, `allkeys-lfu`, `allkeys-random` | Key trong tập dữ liệu theo chính sách | Key không có TTL cũng có thể bị loại |
-| `volatile-lru`, `volatile-lfu`, `volatile-random` | Chỉ key có expiration phù hợp | Không có đủ key TTL thì có thể không tạo đủ chỗ |
-| `volatile-ttl` | Key có expiration, ưu tiên thời hạn theo cơ chế policy | Có TTL không đồng nghĩa được bảo vệ tới đúng ngày hết hạn |
+| `noeviction` | Does not proactively evict keys to make room under this policy | Commands requiring more memory may be rejected |
+| `allkeys-lru`, `allkeys-lfu`, `allkeys-random` | Keys in the dataset per the policy | Keys without TTL can also be evicted |
+| `volatile-lru`, `volatile-lfu`, `volatile-random` | Only keys with an appropriate expiration | Without enough TTL keys, sufficient space may not be freed |
+| `volatile-ttl` | Keys with expiration, prioritizing shorter remaining time per policy mechanism | Having a TTL does not guarantee protection until expiration |
 
-LRU/LFU trong Redis dùng các cơ chế xấp xỉ để lựa chọn, không phải lời hứa luôn chọn đúng key ít dùng nhất theo một thứ tự tuyệt đối.
+LRU/LFU in Redis use approximated selection mechanisms, not a promise to always pick the exact least-used key in strict total order.
 
-TTL quyết định thời điểm một key không còn hợp lệ theo expiration. Eviction là việc Redis có thể loại key sớm hơn để giải phóng bộ nhớ theo policy. Một cache entry có TTL một giờ vẫn có thể bị eviction trước một giờ nếu nó thuộc tập được phép thu hồi.
+TTL governs when a key is no longer valid by expiration. Eviction is Redis removing keys early to free memory per policy. A cache entry with a one-hour TTL can still be evicted before one hour if it belongs to the evictable set.
 
-Đơn vị thu hồi là key. Nếu một Hash hoặc Sorted Set rất lớn có TTL và bị chọn, cả cấu trúc đó có thể biến mất. Eviction không chỉ bỏ một field hoặc một member mà ứng dụng muốn giữ riêng.
+The unit of eviction is a key. If a very large Hash or Sorted Set has a TTL and gets chosen, that entire structure can disappear. Eviction does not merely drop one field or member that the application wanted to spare.
 
-## 5. “Không có khóa đủ điều kiện thu hồi” xảy ra thế nào?
+## 5. How Does "No Eligible Keys for Eviction" Happen?
 
-Giả sử:
+Suppose:
 
 ```text
-maxmemory = giới hạn đã chọn
+maxmemory = chosen limit
 policy = volatile-lru
-phần lớn dữ liệu = key không có TTL
-một lượng nhỏ cache = key có TTL
+most data = keys without TTL
+a small cache = keys with TTL
 ```
 
-Khi bộ nhớ đầy, Redis chỉ có thể xem xét tập key TTL theo policy. Các key không TTL dù lớn hoặc ít dùng vẫn nằm ngoài tập ứng viên.
+When memory is full, Redis can only consider the TTL key set per policy. Non-TTL keys, even if large or rarely used, stay outside the candidate set.
 
-Hai tình huống có thể xảy ra:
+Two situations can occur:
 
-1. Hoàn toàn không có key đủ điều kiện.
-2. Có key đủ điều kiện nhưng lượng bộ nhớ có thể giải phóng không đủ cho áp lực hiện tại.
+1. There are no eligible keys at all.
+2. There are eligible keys, but the amount of memory they can free is insufficient for current pressure.
 
-Cả hai có thể dẫn tới lệnh ghi bị OOM. Thông báo lỗi chung không luôn chỉ ra chính xác tập ứng viên; cần kết hợp policy với số liệu TTL, phân bố dung lượng và workload.
+Both can lead to write commands failing with OOM. Generic error messages do not always pinpoint the candidate set; combine the policy with TTL statistics, byte distribution, and workload.
 
-Một tỷ lệ như “90% số key có TTL” cũng chưa chứng minh đủ khả năng thu hồi. 10% key không TTL có thể chiếm gần hết bộ nhớ, trong khi phần có TTL là những value rất nhỏ.
+A ratio such as "90% of keys have TTL" also does not prove sufficient eviction capacity. The 10% non-TTL keys could occupy nearly all memory, while the TTL keys hold tiny values.
 
-Không chỉ đếm key. Cần hiểu byte đang nằm ở đâu và dữ liệu nào được phép biến mất theo nghiệp vụ.
+Do not just count keys. Understand where bytes live and which data is allowed to disappear according to business rules.
 
-## 6. TTL bị mất có thể là nguyên nhân của cạn ứng viên
+## 6. Lost TTLs Can Cause Candidate Exhaustion
 
-Một ứng dụng có thể ban đầu ghi cache với TTL nhưng một đường cập nhật khác dùng lệnh ghi làm thay đổi thời hạn ngoài dự định. Kết quả là các key tích lũy không TTL và không còn thuộc tập ứng viên volatile.
+An application may initially write cache entries with a TTL, yet another update path uses a write command that unintentionally alters expiration. As a result, keys accumulate without TTLs and fall out of the volatile candidate set.
 
-Những điều cần kiểm tra trong Java:
+Checks to run in Java:
 
-- Mọi đường tạo cache có đặt TTL theo hợp đồng không?
-- Đường cập nhật có giữ TTL hay đặt lại có chủ đích không?
-- Cache manager, template và script có cùng quy tắc thời hạn không?
-- Migration có chuyển `PTTL = -1` hoặc `-2` sai ý nghĩa không?
-- Một kiểu dữ liệu mới có được ghi qua đường không dùng TTL không?
+- Do all cache creation paths set TTL per contract?
+- Do update paths preserve TTL or intentionally reset it?
+- Do cache managers, templates, and scripts share the same expiration rules?
+- Did a migration misinterpret `PTTL = -1` or `-2`?
+- Is a new data type written via a path without TTL?
 
-Các lệnh trên một key được phép kiểm tra:
+Commands on an authorized key:
 
 ```redis
 TYPE cache:product:815
@@ -137,223 +137,223 @@ PTTL cache:product:815
 MEMORY USAGE cache:product:815 SAMPLES 5
 ```
 
-`PTTL = -1` là key không có TTL; `-2` là không tồn tại ở lúc kiểm tra. Không coi hai trường hợp này như nhau.
+`PTTL = -1` means the key has no TTL; `-2` means it did not exist at check time. Do not treat these two cases identically.
 
-Thêm TTL hàng loạt vào mọi key chỉ để có ứng viên có thể xóa mất dữ liệu quan trọng. Cần sửa đúng đường ghi và áp dụng thời hạn theo từng vai trò dữ liệu.
+Adding TTLs in bulk to all keys just to create eviction candidates can erase critical data. Fix the offending write path and apply expirations according to each data role.
 
-## 7. Tìm nơi giữ bộ nhớ mà không làm server quá tải thêm
+## 7. Find Where Memory Lives Without Overloading the Server Further
 
-Có thể lấy mẫu trong namespace nghi vấn bằng SCAN, rồi xem TYPE, kích thước và MEMORY USAGE trên một tập key có giới hạn.
+You can sample inside a suspect namespace using SCAN, then check TYPE, size, and MEMORY USAGE on a bounded set of keys.
 
 ```redis
 SCAN 0 MATCH cache:* COUNT 100
 ```
 
-COUNT là gợi ý cho quá trình quét, không phải giới hạn cứng luôn trả đúng 100 key. MATCH không tạo một index để bỏ qua mọi dữ liệu ngoài prefix một cách miễn phí. Không chạy nhiều vòng quét toàn bộ song song khi server đang chịu áp lực.
+COUNT is a hint for scanning, not a hard limit guaranteed to return 100 keys. MATCH does not create an index to skip non-matching data for free. Do not run multiple full parallel scans while the server is already under pressure.
 
-`MEMORY USAGE` với sampling cho cấu trúc lồng nhau là một ước lượng theo cách đo của Redis; kiểm tra toàn bộ một cấu trúc rất lớn có thể tốn chi phí. Cần cân bằng độ chính xác với tải chẩn đoán.
+`MEMORY USAGE` with sampling for nested structures is an estimate per Redis's measurement method; inspecting a huge structure completely can be expensive. Balance accuracy against diagnostic load.
 
-Khi điều tra key lớn, phân biệt:
+When investigating large keys, distinguish:
 
-- Nhiều phần tử nhưng mỗi phần tử nhỏ.
-- Ít phần tử nhưng payload lớn.
-- Nhiều key nhỏ với overhead tổng cao.
-- Một vài key rất lớn làm lệch phân bố shard.
+- Many elements, each small.
+- Few elements, huge payloads.
+- Many small keys with high total overhead.
+- A few very large keys skewing shard distribution.
 
-Các công cụ thống kê số phần tử lớn không luôn chỉ ra key chiếm nhiều byte nhất. Đừng chọn xóa dựa vào một bảng “big key” mà chưa hiểu cách công cụ đo.
+Tools reporting high element counts do not always point to the keys consuming the most bytes. Do not decide deletions based on a "big key" table without understanding how the tool measures.
 
-## 8. Bộ nhớ có thể nằm ngoài payload nghiệp vụ
+## 8. Memory Can Reside Outside Business Payloads
 
-Nếu dataset không tăng tương ứng với used memory hoặc RSS, cần xem các phần khác.
+If dataset size does not rise proportionally with used memory or RSS, examine other components.
 
-### 8.1. Client và phản hồi lớn
+### 8.1. Clients and Large Responses
 
-Client chậm nhận dữ liệu có thể giữ output buffer. Một lệnh trả rất nhiều dữ liệu, Pub/Sub hoặc quá nhiều request đang bay cũng làm bộ đệm tăng.
+Slow-reading clients can accumulate output buffers. A command returning large datasets, Pub/Sub, or excessive in-flight requests also grows buffers.
 
-Số liệu client hoặc CLIENT LIST trong phạm vi điều tra có thể giúp xem các trường như `qbuf`, `omem` và tình trạng connection. Trên server có nhiều client, đầu ra có thể lớn và chứa thông tin vận hành cần được bảo vệ.
+Client metrics or scoped CLIENT LIST during investigation can expose fields like `qbuf`, `omem`, and connection states. On servers with many clients, output can be large and contain operational data that must be protected.
 
-Cần sửa tốc độ đọc, giới hạn batch, in-flight và chính sách buffer phù hợp. Tăng maxmemory không sửa một consumer liên tục nhận chậm hơn producer.
+Fix read speed, batch limits, in-flight caps, and appropriate buffer policies. Raising maxmemory does not fix a consumer continuously reading slower than producers write.
 
-### 8.2. Replication và persistence
+### 8.2. Replication and Persistence
 
-Replica chậm, backlog và AOF buffer có thể tạo áp lực. RDB snapshot hoặc AOF rewrite còn có chi phí tiến trình nền và copy-on-write khi trang bộ nhớ bị sửa.
+Slow replicas, backlogs, and AOF buffers can create pressure. RDB snapshots or AOF rewrites also incur background process costs and copy-on-write when memory pages are modified.
 
-Fork không nhất thiết sao chép toàn dataset ngay lập tức. Bộ nhớ bổ sung phụ thuộc vào các trang bị thay đổi, tốc độ ghi và thời gian tiến trình nền chạy. Vì vậy, cần đo đỉnh trong điều kiện gần tải thực, không dùng một hệ số cố định cho mọi trường hợp.
+Fork does not necessarily copy the entire dataset immediately. Additional memory depends on modified pages, write rate, and background job duration. Therefore, measure peaks under near-real load rather than applying a fixed multiplier everywhere.
 
-### 8.3. Fragmentation và allocator
+### 8.3. Fragmentation and Allocator
 
-RSS cao hơn used memory không tự chứng minh rò rỉ dataset. Allocator có thể giữ các trang đã cấp phát hoặc không trả ngay về hệ điều hành.
+RSS exceeding used memory does not automatically prove a dataset leak. The allocator may hold allocated pages or not return them immediately to the OS.
 
-Tỷ lệ fragmentation lớn trên dataset rất nhỏ cũng có thể gây hiểu nhầm. Xem cả byte tuyệt đối, xu hướng và các chỉ số allocator trước khi kết luận.
+High fragmentation ratios on very small datasets can also mislead. Inspect absolute bytes, trends, and allocator metrics before concluding.
 
-Các cơ chế như active defragmentation hoặc purge phụ thuộc allocator, cấu hình và có chi phí. Chúng không thay thế việc giảm dataset thực sự quá lớn và không nên được bật như một phản xạ chung cho mọi OOM.
+Mechanisms like active defragmentation or purging depend on the allocator, configuration, and carry cost. They do not replace reducing an overly large dataset and should not be enabled as a blanket reflex for every OOM.
 
-## 9. Vì sao DEL xong mà RSS chưa giảm ngay?
+## 9. Why Has RSS Not Dropped Immediately After DEL?
 
-Xóa key có thể giảm bộ nhớ logical mà Redis dùng cho dữ liệu, nhưng hệ điều hành không nhất thiết quan sát RSS giảm cùng một lượng ngay sau đó.
+Deleting keys reduces the logical memory Redis uses for data, yet the OS does not necessarily observe RSS dropping by the same amount right afterward.
 
-Một số lý do:
+Several reasons:
 
-- Allocator giữ trang để tái sử dụng.
-- Có phân mảnh nên trang chưa thể trả lại.
-- Dữ liệu đang được giải phóng bất đồng bộ.
-- Client hoặc replication buffer vẫn còn áp lực.
-- Tiến trình nền và copy-on-write chưa kết thúc.
+- The allocator retains pages for reuse.
+- Fragmentation prevents pages from being returned yet.
+- Data is being freed asynchronously.
+- Client or replication buffers remain under pressure.
+- Background processes and copy-on-write have not finished.
 
-`UNLINK` có thể tách key khỏi keyspace nhanh rồi giải phóng phần dữ liệu ở nền theo cơ chế lazy free. Điều đó giúp tránh một số độ trễ xóa cấu trúc lớn, nhưng không phải lời hứa mọi byte được trả ngay lập tức.
+`UNLINK` detaches keys from the keyspace quickly and frees the data portion in the background via lazy free. That avoids some latency spikes when deleting large structures, but it is not a promise that all bytes return immediately.
 
-`DEL` trên cấu trúc lớn có thể giữ server bận trong quá trình giải phóng. Cần chọn cách dọn và tốc độ phù hợp, cùng quyền sở hữu key rõ ràng.
+`DEL` on a large structure can keep the server busy during freeing. Choose an appropriate cleanup method and rate alongside clear key ownership.
 
-Không dùng RSS chưa giảm ngay làm lý do xóa thêm dữ liệu quan trọng liên tục. Quan sát cả used memory, công việc lazy free và áp lực thực tế của container.
+Do not use slowly dropping RSS as a reason to keep deleting critical data. Observe used memory, lazy-free work, and actual container pressure.
 
-## 10. Chọn biện pháp theo loại dữ liệu
+## 10. Choose Mitigations by Data Type
 
-| Loại dữ liệu | Hướng xử lý cần cân nhắc |
+| Data type | Mitigation direction to consider |
 |---|---|
-| Cache có nguồn sự thật | TTL, eviction phù hợp, giảm payload và chống cache stampede |
-| Session | Thời hạn nghiệp vụ, phạm vi mất session có thể chấp nhận |
-| Lock hoặc dấu idempotency | Không để eviction làm mất giả định an toàn mà không được thiết kế |
-| Streams và công việc chưa hoàn tất | Retention, backlog, consumer và nguồn replay |
-| Dữ liệu nguồn không có bản sao | Dung lượng, lưu bền và giới hạn ghi; không xóa như cache |
+| Cache with source of truth | TTL, suitable eviction, payload reduction, and cache stampede protection |
+| Session | Business lifetime, acceptable scope of session loss |
+| Lock or idempotency marker | Do not let eviction break safety assumptions unless designed for it |
+| Streams and incomplete jobs | Retention, backlog, consumers, and replay source |
+| Primary data without backup copy | Capacity, durability, and write limits; do not delete like cache |
 
-Chuyển từ volatile sang allkeys có thể giúp Redis tìm thêm ứng viên, nhưng cũng có thể làm mất lock, dấu chống lặp, Stream hoặc dữ liệu nghiệp vụ. Không áp dụng chỉ vì lệnh ghi cần hết OOM.
+Switching from volatile to allkeys may help Redis find more candidates, yet it can also wipe locks, deduplication markers, Streams, or business data. Do not apply it merely because writes need OOM to stop.
 
-Nếu dùng chung Redis cho cache và dữ liệu có trách nhiệm khác, một policy toàn instance có thể không đáp ứng được cả hai. Tách instance hoặc mô hình lưu trữ có thể giúp mỗi nhóm có dung lượng và chính sách phù hợp.
+If sharing a Redis instance for cache and data with stricter obligations, one instance-wide policy may fail to satisfy both. Separating instances or storage models can give each group suitable capacity and policy.
 
-Một TTL trên Stream xóa toàn khóa và trạng thái liên quan khi hết hạn. Nó không thay thế retention theo bản ghi được thiết kế theo nhu cầu phục hồi.
+A TTL on a Stream deletes the entire key and associated state upon expiration. It does not replace entry-level retention designed around recovery needs.
 
-## 11. Xử lý trước mắt khi lệnh ghi đang bị từ chối
+## 11. Immediate Actions When Writes Are Being Rejected
 
-Một trình tự có thể là:
+A sequence can be:
 
-1. Xác định đây là Redis OOM hay tiến trình đã bị OS chấm dứt.
-2. Ghi nhận policy, giới hạn và các phần bộ nhớ lớn.
-3. Giảm nguồn tăng không cần thiết: batch quá lớn, lệnh bulk, retry nóng hoặc producer vượt năng lực.
-4. Chỉ dọn dữ liệu thuộc phạm vi được phép và có thể phục hồi.
-5. Nếu có dung lượng thực và quyết định phù hợp, điều chỉnh giới hạn/capacity theo cấu hình được quản lý.
-6. Quan sát lỗi ghi, bộ nhớ và tải nguồn thay thế sau can thiệp.
+1. Determine whether this is Redis OOM or an OS-killed process.
+2. Record policy, limits, and major memory consumers.
+3. Curb unnecessary growth: oversized batches, bulk commands, hot retries, or over-capacity producers.
+4. Clean up only data within authorized, recoverable scope.
+5. If real capacity and an appropriate decision exist, adjust limits/capacity via managed configuration.
+6. Monitor write errors, memory, and fallback source load after intervention.
 
-Với `noeviction`, việc ghi bị từ chối có thể là hành vi đúng để tránh tự loại dữ liệu quan trọng. Ứng dụng phải giữ được ý định ghi hoặc trả lỗi theo hợp đồng, không coi mọi cache/data write đều đã thành công.
+With `noeviction`, write rejection may be the intended behavior to avoid dropping critical data. The application must preserve write intent or return errors per contract rather than treating all cache/data writes as succeeded.
 
-Không retry cùng một lệnh OOM liên tục mà không có khả năng tạo chỗ. Nó chỉ tăng tải mạng, log và hàng đợi client. Backoff, giới hạn tổng thời gian và giảm tốc độ nhận việc cần được đặt ở tầng ứng dụng.
+Do not retry the same OOM command continuously without the ability to free space. It only increases network load, logs, and client queues. Backoff, total time caps, and intake throttling belong in the application tier.
 
-## 12. Tác động tới ứng dụng Java
+## 12. Impact on Java Applications
 
-Một OOM reply cần được phân biệt với timeout chưa rõ kết quả. Tuy nhiên, với pipeline, transaction hoặc script, vẫn phải xem từng lệnh và các tác động trước đó; không suy ra cả workflow chưa thay đổi chỉ vì có một lỗi OOM.
+An OOM reply must be distinguished from an uncertain-outcome timeout. Still, with pipelines, transactions, or scripts, examine individual commands and prior effects; do not infer the entire workflow made no changes just because an OOM error occurred.
 
-Các vấn đề thường gặp:
+Common pitfalls:
 
-- Cache put thất bại nhưng code vẫn ghi metric như cache đã được làm mới.
-- Database đã commit nhưng cập nhật cache thất bại, caller retry làm lặp nghiệp vụ.
-- Fallback dồn toàn bộ request sang database và gây quá tải tiếp.
-- Hàng đợi future hoặc retry trong JVM tăng vì Redis từ chối ghi.
-- Producer bỏ mất một sự kiện vì không giữ outbox hoặc nguồn retry bền vững.
+- Cache put fails, yet code still records metrics as if cache was refreshed.
+- Database commits, cache update fails, and caller retries duplicate business actions.
+- Fallback dumps all requests onto the database, causing cascading overload.
+- Future or retry queues grow inside the JVM as Redis rejects writes.
+- Producers drop events because they lack an outbox or durable retry source.
 
-Với cache tùy chọn, có thể có chính sách bỏ qua lỗi ghi cache và trả kết quả nguồn, kèm metric và giới hạn tải. Với dữ liệu công việc hoặc trạng thái quan trọng, cần giữ trách nhiệm phục hồi; không dùng cùng chính sách “cache lỗi thì bỏ qua” cho mọi thao tác Redis.
+For optional caches, a policy may ignore cache write errors and return the source result alongside metrics and load caps. For job data or critical state, preserve recovery responsibility; do not apply the same "ignore cache errors" policy to all Redis operations.
 
-Số liệu bộ nhớ của JVM và Redis là hai phạm vi khác nhau. Nếu chúng cùng bị tính vào một giới hạn nền tảng, cả hai đều phải nằm trong ngân sách; tăng heap ứng dụng có thể làm phần còn lại ít dung lượng hơn.
+JVM memory and Redis memory are separate scopes. If both count toward a single platform limit, both must fit within the budget; increasing application heap can leave less room for the rest.
 
-## 13. Tăng RAM và tăng maxmemory là hai thay đổi khác nhau
+## 13. Adding RAM and Raising Maxmemory Are Two Different Changes
 
-| Thay đổi | Điều nó làm | Điều nó không tự làm |
+| Change | What it does | What it does not do automatically |
 |---|---|---|
-| Tăng RAM/limit nền tảng | Tăng dung lượng có thể sử dụng theo môi trường | Không tự thay maxmemory đang cấu hình |
-| Tăng maxmemory | Cho Redis dùng thêm theo giới hạn policy | Không tạo thêm bộ nhớ vật lý |
-| Đổi eviction policy | Đổi tập và cách chọn key được thu hồi | Không giảm tải hoặc bảo đảm dữ liệu nào cũng an toàn |
-| Thêm replica | Thêm bản sao và khả năng đọc/failover theo thiết kế | Không chia nhỏ dataset của primary |
-| Thêm shard | Có thể phân tán dataset nếu key/slot được phân bố lại | Không tự sửa key nóng hoặc tag gom toàn dữ liệu |
+| Increase platform RAM/limit | Increases usable capacity per environment | Does not automatically change configured maxmemory |
+| Increase maxmemory | Lets Redis use more up to policy limits | Does not create physical memory |
+| Change eviction policy | Changes candidate set and eviction selection | Does not reduce load or guarantee all data is safe |
+| Add replica | Adds copy and read/failover capacity per design | Does not shard the primary's dataset |
+| Add shard | Can distribute dataset if keys/slots are rebalanced | Does not automatically fix hot keys or tags co-locating all data |
 
-Một máy được tăng RAM mà Redis vẫn giữ maxmemory cũ có thể tiếp tục trả cùng lỗi OOM theo policy. Ngược lại, tăng maxmemory sát giới hạn container có thể chuyển sự cố từ một error reply có kiểm soát thành tiến trình bị OOM kill.
+A machine given more RAM while Redis keeps its old maxmemory may continue returning the same OOM error per policy. Conversely, raising maxmemory close to the container limit can turn the incident from a controlled error reply into an OOM-killed process.
 
-Trong môi trường container, resource request ảnh hưởng cách bố trí tài nguyên còn memory limit tạo một giới hạn khác. Cần hiểu cơ chế nền tảng thật, không chỉ thay một trường trong manifest và xem đó là dung lượng đã được bảo đảm.
+In container environments, resource requests influence scheduling while memory limits enforce another boundary. Understand the real platform mechanics instead of changing one manifest field and assuming capacity is guaranteed.
 
-Các thay đổi runtime cũng cần phản ánh vào cấu hình bền vững hoặc desired state của hệ quản lý. Nếu chỉ đổi một giá trị tạm rồi restart đưa cấu hình cũ trở lại, sự cố sẽ tái diễn.
+Runtime changes must also be reflected in persistent configuration or desired state of the management system. Changing a temporary value only for a restart to restore old config will cause the incident to recur.
 
-## 14. Tính headroom bằng đỉnh quan sát được
+## 14. Calculate Headroom Using Observed Peaks
 
-Một khung ước lượng:
+An estimation framework:
 
 ```text
-limit cần có
-    >= RSS đỉnh trong workload bình thường
-       + phần tăng khi có fork/copy-on-write hoặc tải đột biến
-       + bộ nhớ khác được tính cùng phạm vi
-       + dự phòng đã chọn
+required limit
+    >= peak RSS under normal workload
+       + increase during fork/copy-on-write or burst load
+       + other memory accounted in the same scope
+       + chosen reserve
 ```
 
-Không cộng trùng một buffer đã nằm trong RSS đo được. Cần biết số đo nào là hiện tại, số nào là phần tăng dự kiến và phạm vi nào bị limit tính tới.
+Do not double-count a buffer already included in measured RSS. Know which measurements are current, which are projected increases, and what scope the limit covers.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 container limit: 8 GiB
 maxmemory: 6 GiB
-RSS trong tải thường: 6,7 GiB
-phần tăng quan sát khi rewrite và ghi mạnh: 1,5 GiB
+RSS under normal load: 6.7 GiB
+observed increase during rewrite and heavy writes: 1.5 GiB
 ```
 
-Chỉ hai phần RSS và tăng thêm đã có thể vượt 8 GiB, chưa có dự phòng cho tình huống khác. Việc maxmemory nhỏ hơn limit hai GiB không tự chứng minh đủ an toàn.
+Just RSS plus the increase already exceeds 8 GiB, before any reserve for other scenarios. Maxmemory being two GiB below the limit does not automatically prove sufficient safety.
 
-Không có tỷ lệ maxmemory/RAM đúng cho mọi Redis. Payload, allocator, tốc độ ghi, client buffer, replication và persistence làm nhu cầu headroom thay đổi.
+There is no single maxmemory/RAM ratio valid for every Redis deployment. Payloads, allocators, write rates, client buffers, replication, and persistence all alter headroom needs.
 
-Khi tăng capacity, cần đo lại cả primary và replica. Replica có hành vi áp dụng maxmemory theo vai trò/cấu hình và còn có nhu cầu đồng bộ; không chỉ đặt cùng một con số rồi bỏ qua mức dùng thực tế.
+When scaling capacity, re-measure both primary and replica. Replicas have maxmemory behavior per role/config plus sync demands; do not copy one number everywhere and ignore actual usage.
 
-## 15. Cluster đầy ở một node không phải hết RAM toàn cụm
+## 15. One Full Cluster Node Is Not Cluster-Wide RAM Exhaustion
 
-Một primary có thể đầy trong khi node khác còn nhiều dung lượng. Nguyên nhân có thể là:
+One primary may fill up while other nodes still have plenty of space. Causes may include:
 
-- Slot phân bố không cân theo số byte.
-- Một số key rất lớn nằm trên cùng node.
-- Hash tag gom nhiều dữ liệu vào một slot.
-- Một partition hoặc tenant tăng nhanh hơn phần còn lại.
-- Workload và buffer không đều giữa các node.
+- Slots distributed unevenly by bytes.
+- A few very large keys residing on the same node.
+- Hash tags co-locating large volumes of data into one slot.
+- One partition or tenant growing faster than the rest.
+- Uneven workload and buffers across nodes.
 
-`maxmemory` được áp dụng theo node, không phải một bể RAM chung mà mọi shard tự lấy phần trống của nhau. Thêm node nhưng không chuyển dữ liệu hoặc không thay mô hình tag có thể không giảm áp lực nơi đang đầy.
+`maxmemory` applies per node, not as a shared RAM pool where shards borrow free space from one another. Adding nodes without moving data or changing tagging models may not relieve pressure on the full node.
 
-Reshard hoặc migration cũng có thể cần headroom và tạo thêm tải. Phải chuẩn bị dung lượng đích, giới hạn tốc độ và quan sát trong quá trình chuyển, thay vì chờ node đã sát mức OOM rồi mới di chuyển một khối dữ liệu rất lớn.
+Resharding or migration also requires headroom and adds load. Prepare target capacity, throttle rates, and monitor during transfer instead of waiting until a node is near OOM before moving a massive dataset.
 
-## 16. Chẩn đoán khi Redis bị OOM kill
+## 16. Diagnosing When Redis Was OOM-Killed
 
-Nếu tiến trình đã mất, cần thu thập bằng chứng từ nền tảng:
+If the process was lost, gather platform evidence:
 
-- Lý do dừng container hoặc sự kiện kernel/cgroup.
-- Memory usage và limit gần thời điểm dừng.
-- RSS, buffer, persistence job và tốc độ ghi trước sự cố.
-- Những tiến trình khác dùng cùng ngân sách.
-- Đợt rollout, resync, rewrite hoặc bulk load trùng thời điểm.
+- Container termination reason or kernel/cgroup events.
+- Memory usage and limit near termination time.
+- RSS, buffers, persistence jobs, and write rate before the incident.
+- Other processes sharing the same budget.
+- Concurrent rollouts, resyncs, rewrites, or bulk loads.
 
-Một tiến trình được restart và trở lại mức bộ nhớ thấp không chứng minh nguyên nhân đã hết. Dataset nạp lại, backlog và pattern ghi có thể đưa nó tới cùng đỉnh một lần nữa.
+A restarted process returning to low memory usage does not prove the cause is gone. Reloaded datasets, backlogs, and write patterns can drive it back to the same peak.
 
-Khôi phục còn phải xem persistence và replication. Nếu Redis giữ cache, việc nạp lại có thể tạo cache stampede. Nếu giữ dữ liệu công việc, cần đối soát nguồn replay và kết quả đã xử lý. OOM kill không chỉ là một bài toán chỉnh RAM, mà còn là một sự kiện khôi phục dữ liệu và tải ứng dụng.
+Recovery must also examine persistence and replication. If Redis holds cache, reloading can trigger a cache stampede. If it holds job data, reconcile replay sources and already-processed results. An OOM kill is not just a RAM-tuning problem; it is a data recovery and application-load event.
 
-## 17. Xác minh sau khi can thiệp
+## 17. Post-Intervention Verification
 
-Không chỉ kiểm tra một lệnh SET thành công. Cần theo dõi trong một cửa sổ đủ chứa những biến động liên quan:
+Do not test just a single successful SET. Monitor across a window wide enough to encompass relevant fluctuations:
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 |---|---|
-| Lệnh ghi phục hồi | Tỷ lệ OOM giảm theo cửa sổ, không bị che bởi fallback |
-| Có đủ ứng viên hợp lệ | Policy và TTL/byte phù hợp với thiết kế |
-| Bộ nhớ ổn định | Used memory, RSS và tốc độ tăng nằm trong ngân sách |
-| Persistence/replication vẫn khỏe | Không xuất hiện đỉnh hoặc lỗi mới khi công việc nền chạy |
-| Dữ liệu còn đúng | Không mất key quan trọng vì đổi policy hoặc cleanup |
-| Downstream chịu được | Cache miss và tải database không vượt năng lực |
-| Cấu hình bền vững | Restart/rollout không trả về giới hạn sai trước đó |
+| Writes recover | OOM rate drops across the window, not masked by fallback |
+| Enough eligible candidates | Policy and TTL/bytes align with design |
+| Memory stabilizes | Used memory, RSS, and growth rate stay within budget |
+| Persistence/replication healthy | No new spikes or failures when background jobs run |
+| Data remains accurate | No critical keys lost from policy change or cleanup |
+| Downstream withstands load | Cache misses and database load stay within capacity |
+| Configuration persisted | Restarts/rollouts do not revert to prior faulty limits |
 
-Trong một môi trường test riêng, có thể tái hiện maxmemory nhỏ với policy volatile và dữ liệu không TTL để xác minh ứng dụng xử lý OOM đúng. Loader cần giới hạn số byte, số thao tác và deadline; không dùng một vòng ghi vô hạn trên môi trường dùng chung.
+In a dedicated test environment, you can reproduce small maxmemory with a volatile policy and non-TTL data to verify the application handles OOM properly. Loaders must bound bytes, operations, and deadlines; do not run an infinite write loop on shared environments.
 
-Một bài thử khác có thể kiểm tra mọi đường cache write giữ TTL đúng, hoặc kiểm tra áp lực khi AOF rewrite diễn ra cùng tải ghi. Đây là những bằng chứng cho nguyên nhân cụ thể, hữu ích hơn một lần tăng RAM rồi chờ xem sự cố có quay lại không.
+Another test can verify all cache write paths set proper TTLs, or test pressure when AOF rewrite runs alongside write load. These serve as evidence for specific causes, far more useful than raising RAM once and waiting to see if the incident returns.
 
-## 18. Quy trình quyết định ngắn
+## 18. Short Decision Workflow
 
-Khi gặp OOM:
+When encountering OOM:
 
-1. Xác định lỗi do maxmemory hay do giới hạn bộ nhớ thực.
-2. Xem role, node, policy và những phần bộ nhớ đang tăng.
-3. Nếu policy volatile, xác minh số byte có thể thu hồi và đường TTL bị thiếu.
-4. Nếu dataset vượt dung lượng, chọn retention, payload, phân tách hoặc capacity phù hợp.
-5. Nếu RSS/buffer/fork là vấn đề, xử lý đúng phần gây đỉnh và giữ headroom.
-6. Nếu tăng RAM hoặc maxmemory, thay cả những giới hạn cần thiết theo cấu hình được quản lý.
-7. Xác minh lệnh, dữ liệu, tải nguồn thay thế và chu kỳ vận hành sau thay đổi.
+1. Determine whether the error comes from maxmemory or physical memory limits.
+2. Inspect role, node, policy, and growing memory segments.
+3. If using a volatile policy, verify reclaimable bytes and missing TTL paths.
+4. If the dataset exceeds capacity, pick appropriate retention, payload, isolation, or capacity changes.
+5. If RSS/buffers/fork are the issue, address the exact peak driver and maintain headroom.
+6. If raising RAM or maxmemory, update all necessary limits in managed configuration.
+7. Verify commands, data, fallback source load, and operational cycles after the change.
 
-Giải quyết OOM tốt bắt đầu bằng việc xác định bộ nhớ nào đang đầy và dữ liệu nào được phép thu hồi. Khi hiểu rõ policy, TTL, RSS và headroom, tăng RAM trở thành một quyết định dung lượng có bằng chứng thay vì một cách tạm che tốc độ tăng hoặc sai lệch mô hình dữ liệu.
+Good OOM resolution starts by identifying which memory is filling up and which data is eligible for eviction. Once policy, TTL, RSS, and headroom are clear, adding RAM becomes an evidence-backed capacity decision rather than a temporary disguise for growth rates or flawed data models.

@@ -1,40 +1,40 @@
-# Build khai báo, đồ thị công việc và khả năng mở rộng bằng mã trong Gradle
+# Declarative Builds, Task Graphs, and Programmable Extensibility in Gradle
 
-## 1. Bức tranh tổng thể: Gradle biến mô tả dự án thành các công việc có thứ tự
+## 1. The Big Picture: Gradle Turns a Project Description into Ordered Work
 
-Khi xây dựng ứng dụng Java, ta thường cần biên dịch mã nguồn, chạy kiểm thử, đóng gói JAR, tạo tài liệu hoặc chuẩn bị bản phân phối. Nếu viết một chuỗi lệnh thủ công, người thực hiện phải tự nhớ bước nào cần chạy trước, bước nào có thể bỏ qua và cách lặp lại quy trình ở máy khác.
+When building a Java application, we often need to compile source code, run tests, package a JAR, generate documentation, or prepare a distribution. If we write a manual sequence of commands, the author has to remember which step must run first, which step can be skipped, and how to repeat the workflow on another machine.
 
-Gradle giải bài toán này bằng ba ý tưởng gắn với nhau:
+Gradle solves this problem with three interconnected ideas:
 
-| Ý tưởng | Câu hỏi được giải quyết | Biểu hiện trong Gradle |
+| Idea | Question Addressed | Representation in Gradle |
 | --- | --- | --- |
-| **Build khai báo** (declarative build) | Dự án cần thành phần, cấu hình và kết quả gì? | Khối `plugins`, `repositories`, `dependencies`; đăng ký và cấu hình task bằng DSL |
-| **Đồ thị công việc** (task graph) | Với mục tiêu được yêu cầu, task nào cần chạy và task nào phải đi trước? | `Task` và các quan hệ như `dependsOn`, `mustRunAfter`, `finalizedBy` |
-| **Mở rộng bằng mã** (programmable extensibility) | Làm sao định nghĩa quy tắc build mới và tái sử dụng chúng? | Groovy/Kotlin DSL, task tùy chỉnh, lớp task, plugin, convention plugin |
+| **Declarative build** | What components, configurations, and outputs does the project need? | `plugins`, `repositories`, `dependencies` blocks; registering and configuring tasks via DSL |
+| **Task graph** | Given the requested goal, which tasks need to run and which must precede others? | `Task` and relationships such as `dependsOn`, `mustRunAfter`, `finalizedBy` |
+| **Programmable extensibility** | How do we define new build rules and reuse them? | Groovy/Kotlin DSL, custom tasks, task classes, plugins, convention plugins |
 
-Có thể hình dung luồng xử lý:
+You can visualize the processing flow:
 
 ```text
-Người dùng yêu cầu một mục tiêu build
+User requests a build goal
                 |
                 v
-Build script + plugin khai báo mô hình dự án
+Build scripts + plugins declare the project model
                 |
                 v
-Gradle chọn task và dựng đồ thị phụ thuộc
+Gradle selects tasks and builds the dependency graph
                 |
                 v
-Gradle quyết định thứ tự, trạng thái cần chạy/bỏ qua
+Gradle decides order and run/skip status
                 |
                 v
-Task action thực hiện công việc thực tế
+Task actions perform the actual work
 ```
 
-Điểm quan trọng: Gradle **không chỉ chạy tuần tự từng dòng trong `build.gradle`**. Build script được dùng để cấu hình mô hình build; các hành động bên trong task được thực thi khi task đó thuộc kế hoạch chạy.
+Important point: Gradle **does not merely execute each line in `build.gradle` sequentially**. The build script is used to configure the build model; actions inside tasks are executed when those tasks belong to the execution plan.
 
-## 2. “Khai báo” trong Gradle nghĩa là gì?
+## 2. What Does "Declarative" Mean in Gradle?
 
-Một cấu hình mang tính khai báo nói với Gradle **điều gì cần có** và **những quan hệ nào tồn tại**, rồi để Gradle lập kế hoạch thực thi. Ví dụ, áp dụng plugin `java` có nghĩa là dự án muốn dùng các quy ước xây dựng Java; Gradle bổ sung các task như `compileJava`, `test` và `jar`.
+A declarative configuration tells Gradle **what is needed** and **what relationships exist**, then lets Gradle plan execution. For example, applying the `java` plugin means the project wants to use Java build conventions; Gradle adds tasks such as `compileJava`, `test`, and `jar`.
 
 ```groovy
 // build.gradle (Groovy DSL)
@@ -55,23 +55,23 @@ tasks.named('test', Test) {
 }
 ```
 
-Ở đây:
+Here:
 
-- `plugins` khai báo khả năng build mà dự án sử dụng. Plugin `java` tạo các cấu hình, nguồn đầu vào, task và quan hệ task theo quy ước.
-- `repositories` khai báo nơi Gradle tìm các thư viện bên ngoài.
-- `dependencies` khai báo thư viện cần cho phạm vi `testImplementation`. Đây là **quan hệ phụ thuộc thư viện**, khác với quan hệ phụ thuộc giữa các task.
-- `tasks.named('test', Test)` cấu hình task kiểm thử đã có; `useJUnitPlatform()` chọn nền tảng chạy kiểm thử JUnit 5.
+- `plugins` declares the build capabilities the project uses. The `java` plugin creates configurations, source inputs, tasks, and task relationships by convention.
+- `repositories` declares where Gradle searches for external libraries.
+- `dependencies` declares libraries needed for the `testImplementation` scope. This is a **library dependency relationship**, distinct from dependency relationships between tasks.
+- `tasks.named('test', Test)` configures the existing test task; `useJUnitPlatform()` selects the JUnit 5 test execution platform.
 
-Tuy nhiên, “khai báo” **không có nghĩa** `build.gradle` chỉ là dữ liệu tĩnh. Groovy DSL và Kotlin DSL đều là mã có thể thực thi. Lập trình viên vẫn có thể dùng biến, điều kiện, hàm, lớp và gọi API Gradle. Giá trị của cách tiếp cận khai báo là xây dựng mô hình mà Gradle hiểu được; nên ưu tiên khai báo thuộc tính, quan hệ và đầu vào/đầu ra hơn là tự thực hiện mọi công việc ngay trong quá trình cấu hình.
+However, "declarative" **does not mean** `build.gradle` is purely static data. Both Groovy DSL and Kotlin DSL are executable code. Developers can still use variables, conditionals, functions, classes, and Gradle API calls. The value of the declarative approach is building a model that Gradle understands; you should prefer declaring properties, relationships, and inputs/outputs rather than performing all work directly during configuration.
 
-So sánh hai cách tư duy:
+Compare two mindsets:
 
-- **Dễ sai:** “Hễ Gradle đọc file build thì gọi trình biên dịch ngay, rồi sao chép file ngay.” Cách này tạo tác dụng phụ trong giai đoạn cấu hình, kể cả khi người dùng chỉ muốn xem trợ giúp.
-- **Phù hợp hơn:** “Có một task biên dịch; task đóng gói phụ thuộc vào kết quả biên dịch; chỉ thực hiện hành động khi task thực sự được chọn.” Gradle có thể bỏ qua công việc không cần thiết, kiểm tra đầu vào/đầu ra và tái sử dụng kết quả khi thích hợp.
+- **Error-prone:** "Whenever Gradle reads the build file, immediately call the compiler and copy files." This creates side effects during the configuration phase, even when the user only wants to view help.
+- **More appropriate:** "There is a compilation task; the packaging task depends on compilation output; execute actions only when the task is actually selected." Gradle can skip unnecessary work, check inputs/outputs, and reuse results when appropriate.
 
-## 3. Ví dụ chạy được: định nghĩa mục tiêu và để Gradle dựng task graph
+## 3. Runnable Example: Defining Goals and Letting Gradle Build the Task Graph
 
-Tạo một thư mục dự án nhỏ với hai file:
+Create a small project directory with two files:
 
 ```text
 gradle-graph-demo/
@@ -79,13 +79,13 @@ gradle-graph-demo/
 └── build.gradle
 ```
 
-Nội dung `settings.gradle`:
+Contents of `settings.gradle`:
 
 ```groovy
 rootProject.name = 'gradle-graph-demo'
 ```
 
-Nội dung `build.gradle`:
+Contents of `build.gradle`:
 
 ```groovy
 plugins {
@@ -94,7 +94,7 @@ plugins {
 
 tasks.register('prepareDocs') {
     group = 'documentation'
-    description = 'Chuẩn bị nội dung tài liệu'
+    description = 'Prepare documentation content'
 
     doLast {
         println '1. Chuẩn bị tài liệu'
@@ -103,7 +103,7 @@ tasks.register('prepareDocs') {
 
 tasks.register('renderDocs') {
     group = 'documentation'
-    description = 'Tạo tài liệu từ nội dung đã chuẩn bị'
+    description = 'Generate documentation from prepared content'
     dependsOn('prepareDocs')
 
     doLast {
@@ -113,7 +113,7 @@ tasks.register('renderDocs') {
 
 tasks.register('publishPreview') {
     group = 'documentation'
-    description = 'Tạo bản xem trước của tài liệu'
+    description = 'Create a documentation preview'
     dependsOn('renderDocs')
 
     doLast {
@@ -122,22 +122,22 @@ tasks.register('publishPreview') {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `tasks.register` **đăng ký** một task; đây là cách khai báo phù hợp với cơ chế cấu hình theo nhu cầu (configuration avoidance) của Gradle.
-- `group` và `description` giúp task dễ tìm khi xem danh sách hoặc trợ giúp.
-- `dependsOn('prepareDocs')` tạo cạnh phụ thuộc: muốn chạy `renderDocs` thì phải xử lý `prepareDocs` trước.
-- `doLast { ... }` là **hành động thực thi** của task. Phần `println` không chạy chỉ vì Gradle đọc `build.gradle`.
+- `tasks.register` **registers** a task; this is the declaration style aligned with Gradle's configuration avoidance mechanism.
+- `group` and `description` make the task easier to discover when listing tasks or viewing help.
+- `dependsOn('prepareDocs')` creates a dependency edge: to run `renderDocs`, `prepareDocs` must be handled first.
+- `doLast { ... }` is the **execution action** of the task. The `println` statements do not run simply because Gradle reads `build.gradle`.
 
-Nếu dự án đã có Gradle Wrapper, chạy trong thư mục dự án:
+If the project already has a Gradle Wrapper, run in the project directory:
 
 ```bash
 ./gradlew -q publishPreview
 ```
 
-Trên Windows PowerShell dùng `.\gradlew.bat -q publishPreview`. Nếu đây là dự án mới chưa có Wrapper, có thể dùng lệnh `gradle -q publishPreview` khi máy đã cài Gradle, rồi chạy `gradle wrapper` để tạo Wrapper. Wrapper nên được đưa vào quản lý phiên bản để các thành viên dùng cùng phiên bản Gradle.
+On Windows PowerShell use `.\gradlew.bat -q publishPreview`. If this is a new project without a Wrapper yet, you can run `gradle -q publishPreview` when Gradle is installed on the machine, then run `gradle wrapper` to generate the Wrapper. The Wrapper should be placed under version control so team members use the same Gradle version.
 
-Với nội dung trên, kết quả chuẩn khi dùng `-q` là:
+With the contents above, the standard output when using `-q` is:
 
 ```text
 1. Chuẩn bị tài liệu
@@ -145,34 +145,34 @@ Với nội dung trên, kết quả chuẩn khi dùng `-q` là:
 3. Tạo bản xem trước
 ```
 
-Dù người dùng chỉ yêu cầu `publishPreview`, Gradle tự tìm hai task cần thiết. Đồ thị là:
+Even though the user only requested `publishPreview`, Gradle automatically finds the two prerequisite tasks. The graph is:
 
 ```text
 prepareDocs ──> renderDocs ──> publishPreview
-       (mũi tên biểu thị "phải hoàn thành trước")
+       (arrow indicates "must complete before")
 ```
 
-Chạy riêng `./gradlew -q prepareDocs` sẽ chỉ in dòng thứ nhất. Các task không nằm trong kế hoạch chạy không bị thực thi chỉ vì đã được khai báo.
+Running `./gradlew -q prepareDocs` alone prints only the first line. Tasks not in the execution plan are not executed merely because they were declared.
 
-## 4. Task graph: Gradle thực sự lập kế hoạch gì?
+## 4. Task Graph: What Does Gradle Actually Plan?
 
-**Task** là một đơn vị công việc có tên trong một project Gradle, ví dụ `:compileJava` hoặc `:publishPreview`. Task có thể chứa hành động, có phụ thuộc và có thông tin đầu vào/đầu ra. Tên đầy đủ như `:subproject:test` gồm đường dẫn project và tên task.
+A **task** is a named unit of work in a Gradle project, such as `:compileJava` or `:publishPreview`. A task can contain actions, have dependencies, and define inputs/outputs. A full name like `:subproject:test` consists of the project path and the task name.
 
-**Task graph** là đồ thị có hướng gồm các task được chọn cho lần chạy đó và các ràng buộc phụ thuộc/thứ tự liên quan. Với phụ thuộc thông thường, đồ thị cần không có chu trình: nếu A cần B, B cần C, C lại cần A thì không thể xác định một thứ tự hợp lệ; Gradle báo lỗi.
+The **task graph** is a directed graph consisting of the tasks selected for that run and their relevant dependency/ordering constraints. For normal dependencies, the graph must be acyclic: if A needs B, B needs C, and C needs A, no valid order can be determined, and Gradle reports an error.
 
-Đồ thị **không nhất thiết bao gồm mọi task đã đăng ký**. Nó được xác định từ các mục tiêu người dùng yêu cầu, quan hệ mà plugin/build script khai báo và cấu hình hiện hành. Với một đồ thị hợp lệ, Gradle có thể thực thi các task theo thứ tự thỏa điều kiện phụ thuộc; các task độc lập không có cam kết về thứ tự nếu ta chưa đặt ràng buộc phù hợp.
+The graph **does not necessarily include every registered task**. It is determined from the goals the user requested, relationships declared by plugins/build scripts, and current configuration. Given a valid graph, Gradle can execute tasks in an order satisfying dependency constraints; independent tasks have no ordering guarantee unless appropriate constraints are specified.
 
-Phân biệt các quan hệ hay gặp:
+Distinguish common relationships:
 
-| API | Ý nghĩa | Có kéo task kia vào kế hoạch chạy không? |
+| API | Meaning | Pulls the Other Task into the Execution Plan? |
 | --- | --- | --- |
-| `dependsOn('x')` | Task này cần task `x` được xử lý trước | **Có** |
-| `mustRunAfter('x')` | Nếu cả hai cùng được chọn, task này phải chạy sau `x` | **Không** |
-| `shouldRunAfter('x')` | Ưu tiên chạy sau `x` nếu Gradle có thể thực hiện | **Không** |
-| `finalizedBy('x')` | Đăng ký task `x` làm bước kết thúc (finalizer) của task này | **Có**, khi task được kết thúc theo cơ chế finalizer |
-| `onlyIf { ... }` | Điều kiện để chạy hành động của chính task | Không tạo phụ thuộc mới |
+| `dependsOn('x')` | This task requires task `x` to be processed first | **Yes** |
+| `mustRunAfter('x')` | If both are selected, this task must run after `x` | **No** |
+| `shouldRunAfter('x')` | Prefers running after `x` if Gradle can do so | **No** |
+| `finalizedBy('x')` | Registers task `x` as a finalizer step for this task | **Yes**, when the finalized task runs under the finalizer mechanism |
+| `onlyIf { ... }` | Condition for running this task's own action | Creates no new task dependency |
 
-Ví dụ bổ sung vào cuối `build.gradle` của mục 3:
+Example added to the end of `build.gradle` from section 3:
 
 ```groovy
 tasks.register('auditDocs') {
@@ -185,38 +185,38 @@ tasks.register('auditDocs') {
 }
 ```
 
-Chạy `./gradlew -q auditDocs` **không** tự chạy `prepareDocs`: `mustRunAfter` chỉ quy định thứ tự nếu cả hai hiện diện. Ngược lại, khi chạy `./gradlew -q auditDocs prepareDocs`, Gradle sẽ xử lý `prepareDocs` trước `auditDocs`. Muốn việc kiểm tra **bắt buộc** có bước chuẩn bị, phải khai báo `dependsOn('prepareDocs')`.
+Running `./gradlew -q auditDocs` **does not** automatically run `prepareDocs`: `mustRunAfter` only specifies ordering if both are present. Conversely, when running `./gradlew -q auditDocs prepareDocs`, Gradle processes `prepareDocs` before `auditDocs`. If the check **must** have the preparation step, declare `dependsOn('prepareDocs')`.
 
-`finalizedBy` phù hợp cho thao tác dọn dẹp/báo cáo kết thúc; nó khác `dependsOn` về mục đích và cách Gradle sắp lịch. Đừng dùng `mustRunAfter` để thay thế một phụ thuộc dữ liệu thật sự.
+`finalizedBy` is suited for cleanup or final reporting actions; it differs from `dependsOn` in purpose and how Gradle schedules it. Do not use `mustRunAfter` as a substitute for a true data dependency.
 
-Một điểm dễ nhầm: **đồ thị phụ thuộc thư viện** (ví dụ JUnit phụ thuộc những JAR nào) và **đồ thị task** (ví dụ `test` cần `testClasses` trước) là hai vấn đề khác nhau. Plugin có thể kết nối chúng bằng cách cấu hình classpath và task đầu vào, nhưng không nên dùng hai khái niệm như một.
+A common point of confusion: the **library dependency graph** (for example, which JARs JUnit depends on) and the **task graph** (for example, `test` needing `testClasses` first) are two different concerns. Plugins can connect them by configuring classpaths and task inputs, but the two concepts should not be conflated.
 
-## 5. Ba giai đoạn của một lần chạy Gradle
+## 5. Three Phases of a Gradle Run
 
-Để hiểu vì sao khai báo và thực thi tách nhau, cần nắm vòng đời build:
+To understand why declaration and execution are separated, you need to grasp the build lifecycle:
 
-1. **Khởi tạo (initialization):** Gradle xác định build và các project tham gia, đọc cấu hình như `settings.gradle`.
-2. **Cấu hình (configuration):** Gradle đánh giá các build script/plugin cần thiết, tạo hoặc đăng ký mô hình task và cấu hình quan hệ. Việc chọn mục tiêu và xây dựng kế hoạch task diễn ra dựa trên mô hình này.
-3. **Thực thi (execution):** Gradle xử lý các task được chọn theo ràng buộc của đồ thị và quyết định task có cần chạy hành động không.
+1. **Initialization:** Gradle determines the build and participating projects, reading configurations like `settings.gradle`.
+2. **Configuration:** Gradle evaluates necessary build scripts/plugins, creates or registers the task model, and configures relationships. Goal selection and task planning are built on this model.
+3. **Execution:** Gradle processes the selected tasks according to graph constraints and decides whether a task needs to run its actions.
 
-Trong ví dụ, các lời gọi `tasks.register(...)` và cấu hình `dependsOn` thuộc về mô hình build; những câu `println` bên trong `doLast` thuộc về hành động của task trong giai đoạn thực thi.
+In the example, calls to `tasks.register(...)` and `dependsOn` configuration belong to the build model; the `println` statements inside `doLast` belong to task actions in the execution phase.
 
-Vì thế, đoạn mã sau là một lỗi thiết kế thường gặp:
+Therefore, the following snippet is a common design mistake:
 
 ```groovy
-// Không nên đặt tác dụng phụ này ở cấp cao nhất build.gradle.
-println 'Tôi chạy trong lúc cấu hình dự án'
+// Do not place this side effect at the top level of build.gradle.
+println 'I run during project configuration'
 ```
 
-Ngay cả `./gradlew help` cũng có thể in dòng trên khi script được đánh giá, dù người dùng không yêu cầu tác vụ tạo tài liệu nào. Khi cần tạo file, gọi công cụ bên ngoài hoặc kết nối dịch vụ, hãy đặt hành vi đó trong task thích hợp và khai báo rõ đầu vào/đầu ra.
+Even `./gradlew help` can print the line above when the script is evaluated, even though the user did not request any documentation task. When you need to generate files, invoke external tools, or connect to services, put that behavior inside an appropriate task and clearly declare inputs/outputs.
 
-**Lưu ý về hiệu năng:** Gradle có các cơ chế như configuration avoidance và configuration cache, vì vậy không phải lần chạy nào cũng đánh giá lại đầy đủ mọi phần cấu hình. Mô hình ba giai đoạn vẫn là cách tư duy cơ bản; cần viết task tương thích với cơ chế cấu hình theo nhu cầu và cấu hình được lưu đệm.
+**Performance note:** Gradle has mechanisms such as configuration avoidance and configuration cache, so not every run re-evaluates all configuration blocks in full. The three-phase model remains the foundational mental model; write tasks compatible with lazy configuration and cached configuration.
 
-## 6. Sức mạnh của plugin: từ vài khai báo đến cả quy trình build
+## 6. The Power of Plugins: From a Few Declarations to an Entire Build Pipeline
 
-Trong dự án Java thật, ta thường không tự viết `compileJava`, `processResources`, `classes`, `jar` hoặc `test`. Plugin `java` cung cấp task, cấu hình dependency và quan hệ đã được chuẩn hóa.
+In real Java projects, we rarely write `compileJava`, `processResources`, `classes`, `jar`, or `test` ourselves. The `java` plugin provides standardized tasks, dependency configurations, and relationships.
 
-Ví dụ một `build.gradle` tối giản cho ứng dụng/thư viện Java:
+Example of a minimal `build.gradle` for a Java application/library:
 
 ```groovy
 plugins {
@@ -242,42 +242,42 @@ tasks.named('test', Test) {
 }
 ```
 
-Ý nghĩa chính:
+Key points:
 
-- `java.toolchain` yêu cầu trình biên dịch/JDK tương thích Java 21 cho các task thích hợp; môi trường phải có toolchain hoặc được cấu hình để Gradle cấp phát một toolchain phù hợp.
-- `java` plugin biết thư mục nguồn theo quy ước như `src/main/java`, `src/test/java`.
-- `jar` cần các lớp/nguồn lực đã xử lý để đóng gói; `test` dùng mã biên dịch phục vụ kiểm thử. Plugin tự khai báo phần lớn quan hệ thay cho người học.
-- Từ lệnh `./gradlew build`, Gradle sẽ chọn thêm những task cần cho vòng kiểm tra/đóng gói theo cấu hình plugin. Không được hiểu rằng mọi task trong danh sách đều bắt buộc chạy hành động ở mỗi lần build.
+- `java.toolchain` requests a Java 21-compatible compiler/JDK for the appropriate tasks; the environment must have the toolchain or be configured so Gradle can provision a suitable toolchain.
+- The `java` plugin knows conventional source directories such as `src/main/java` and `src/test/java`.
+- `jar` needs compiled classes and processed resources to package; `test` uses compiled code for testing. The plugin declares most relationships on the learner's behalf.
+- From `./gradlew build`, Gradle selects the additional tasks required for the verification/packaging cycle per plugin configuration. It should not be assumed that every task in the list must execute its action on every build.
 
-Các tên mục tiêu quen thuộc:
+Familiar goal names:
 
-| Lệnh | Mục đích thông thường khi dùng plugin `java` |
+| Command | Typical Purpose When Using the `java` Plugin |
 | --- | --- |
-| `./gradlew tasks` | Xem các task được giới thiệu theo nhóm |
-| `./gradlew compileJava` | Biên dịch Java nguồn chính |
-| `./gradlew test` | Chạy kiểm thử được cấu hình |
-| `./gradlew jar` | Tạo JAR từ output phù hợp |
-| `./gradlew build` | Thực hiện chuỗi kiểm tra và đóng gói mà plugin thiết lập |
+| `./gradlew tasks` | Lists tasks organized by group |
+| `./gradlew compileJava` | Compiles main Java sources |
+| `./gradlew test` | Runs configured tests |
+| `./gradlew jar` | Creates a JAR from appropriate outputs |
+| `./gradlew build` | Executes the verification and packaging chain set up by the plugin |
 
-Cấu trúc thực tế của task graph có thể đổi khi thêm plugin, project con hoặc cấu hình mới; hãy xem các task thay vì ghi nhớ một danh sách cạnh phụ thuộc cố định cho mọi dự án.
+The actual structure of the task graph can change when plugins, subprojects, or new configurations are added; inspect tasks rather than memorizing a fixed list of dependency edges for all projects.
 
-## 7. Khả năng mở rộng bằng mã: khai báo task mới và phát triển kiểu task mới
+## 7. Programmable Extensibility: Declaring New Tasks and Developing New Task Types
 
-Gradle cho phép mở rộng theo nhiều mức độ:
+Gradle supports extensibility at multiple levels:
 
-1. **Cấu hình task sẵn có:** Dùng plugin và điều chỉnh thuộc tính của task, ví dụ `tasks.named('test', Test)`.
-2. **Đăng ký task tùy chỉnh:** Dùng `tasks.register` và `doLast` để biểu diễn một bước riêng của dự án.
-3. **Định nghĩa kiểu task:** Tạo lớp kế thừa `DefaultTask` với thuộc tính đầu vào/đầu ra và phương thức gắn `@TaskAction`.
-4. **Đóng gói thành plugin:** Khi nhiều project cần cùng quy tắc, đưa logic vào plugin hoặc convention plugin để tái sử dụng thay vì chép mã.
+1. **Configuring existing tasks:** Use plugins and adjust task properties, such as `tasks.named('test', Test)`.
+2. **Registering custom tasks:** Use `tasks.register` and `doLast` to represent a project-specific step.
+3. **Defining task types:** Create a class extending `DefaultTask` with input/output properties and a method annotated with `@TaskAction`.
+4. **Packaging into plugins:** When multiple projects need the same rules, move the logic into a plugin or convention plugin for reuse instead of copying code.
 
-Dưới đây là ví dụ **độc lập có thể chạy** về kiểu task. Đặt toàn bộ mã sau vào `build.gradle` của một thư mục Gradle mới (có `settings.gradle` như mục 3):
+Below is a **standalone runnable** example of a task type. Place the entire snippet below into `build.gradle` of a new Gradle directory (with `settings.gradle` as in section 3):
 
 ```groovy
 plugins {
     id 'base'
 }
 
-// Dùng tên lớp đầy đủ để ví dụ đặt trực tiếp trong build.gradle.
+// Using fully qualified class names so the example fits directly inside build.gradle.
 abstract class WriteBanner extends org.gradle.api.DefaultTask {
     @org.gradle.api.tasks.Input
     abstract org.gradle.api.provider.Property<String> getBanner()
@@ -299,44 +299,44 @@ tasks.register('writeBanner', WriteBanner) {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew -q writeBanner
 ```
 
-Task tạo file `build/generated/banner.txt` với nội dung:
+The task creates `build/generated/banner.txt` with contents:
 
 ```text
 Gradle là công cụ build
 ```
 
-Ở Windows, có thể đọc file bằng `Get-Content build/generated/banner.txt`; trên hệ Unix dùng `cat build/generated/banner.txt`.
+On Windows, you can read the file with `Get-Content build/generated/banner.txt`; on Unix systems use `cat build/generated/banner.txt`.
 
-Ở đây, `@Input` giúp Gradle biết nội dung cần sinh phụ thuộc vào giá trị `banner`; `@OutputFile` khai báo file kết quả; `@TaskAction` chỉ rõ phương thức thực hiện công việc. Đường dẫn output được cấp qua `layout.buildDirectory.file(...)`, thay cho việc ghép đường dẫn cứng, giúp phối hợp với mô hình provider của Gradle.
+Here, `@Input` tells Gradle that the generated content depends on the value of `banner`; `@OutputFile` declares the output file; `@TaskAction` identifies the method performing the work. The output path is provided via `layout.buildDirectory.file(...)` instead of hardcoding paths, integrating cleanly with Gradle's provider model.
 
-Khi đầu vào và đầu ra không đổi, lần chạy tiếp theo có thể được đánh dấu `UP-TO-DATE` và bỏ qua hành động. **Khai báo input/output không tự động đảm bảo task có thể dùng build cache**: task tùy chỉnh phải đáp ứng các điều kiện bổ sung, thường bao gồm khai báo `@CacheableTask` và hành vi tạo kết quả ổn định, không phụ thuộc trạng thái ẩn. Cũng không nên hiểu `UP-TO-DATE` là task không nằm trong task graph; task có thể nằm trong kế hoạch nhưng hành động bị bỏ qua.
+When inputs and outputs have not changed, the next run can be marked `UP-TO-DATE` and skip the action. **Declaring inputs/outputs does not automatically guarantee a task can use the build cache**: custom tasks must satisfy additional conditions, typically including `@CacheableTask` and deterministic behavior without hidden state. Also, `UP-TO-DATE` does not mean the task was absent from the task graph; the task can be in the plan while its action is skipped.
 
-Lưu ý thiết kế: ví dụ đặt lớp task ngay trong `build.gradle` để dễ thử. Với build lớn, nên đưa lớp và plugin vào nơi quản lý build logic riêng (chẳng hạn `buildSrc` hoặc một included build dành cho convention plugins), dùng kiểm thử phù hợp và giữ file `build.gradle` chủ yếu để khai báo cấu hình.
+Design note: the example places the task class directly in `build.gradle` for easy experimentation. In larger builds, move classes and plugins into a dedicated place for build logic (such as `buildSrc` or an included build for convention plugins), write appropriate tests, and keep `build.gradle` files primarily for declaring configuration.
 
-## 8. Từ task riêng lẻ đến plugin và quy ước dùng chung
+## 8. From Individual Tasks to Plugins and Shared Conventions
 
-Một plugin Gradle có thể:
+A Gradle plugin can:
 
-- Tạo hoặc cấu hình task và kiểu task.
-- Bổ sung extension để dự án tự khai báo các lựa chọn bằng DSL.
-- Thêm cấu hình dependency, quy tắc sử dụng plugin khác và mối quan hệ trong task graph.
-- Chuẩn hóa quy trình giữa nhiều module, chẳng hạn tất cả thư viện Java đều dùng cùng toolchain, kiểm thử và cách đóng gói.
+- Create or configure tasks and task types.
+- Add extensions so projects can declare options via DSL.
+- Add dependency configurations, rules for using other plugins, and task graph relationships.
+- Standardize workflows across multiple modules, such as ensuring all Java libraries share the same toolchain, testing setup, and packaging.
 
-Ví dụ, thay vì sao chép một khối cấu hình Java/test dài vào năm module, nhóm phát triển có thể viết một convention plugin, rồi mỗi module chỉ cần khai báo plugin đó và những phần riêng của module. Các task thực tế vẫn được Gradle điều phối theo đồ thị.
+For example, instead of copying a long Java/test configuration block across five modules, a team can write a convention plugin so each module only applies that plugin and declares what is unique to the module. Actual tasks are still orchestrated by Gradle according to the graph.
 
-**Khi nào chọn cách nào?** Một thao tác nhỏ chỉ có ở một project có thể dùng `tasks.register`. Khi cần xác định rõ input/output và kiểm thử hành vi, nên tạo kiểu task. Khi cùng quy tắc áp dụng cho nhiều project, nên đóng gói thành plugin. Tránh lạm dụng mã tùy biến nếu plugin chuẩn đã cung cấp giải pháp tốt.
+**When to choose which?** A small operation specific to one project can use `tasks.register`. When inputs/outputs need clear definition and behavior needs testing, create a task type. When the same rules apply to multiple projects, package them into a plugin. Avoid overusing custom code when standard plugins already provide a solid solution.
 
-Vì Groovy/Kotlin DSL là mã thực thi, Gradle linh hoạt hơn các bộ cấu hình chỉ nhận dữ liệu. Đi cùng sức mạnh đó là trách nhiệm giữ logic build rõ ràng, xác định được đầu vào/đầu ra và tránh tác dụng phụ không kiểm soát.
+Because Groovy/Kotlin DSL is executable code, Gradle is more flexible than data-only configurators. With that power comes the responsibility to keep build logic clear, define inputs/outputs explicitly, and avoid uncontrolled side effects.
 
-## 9. Quan sát và kiểm tra thay vì đoán Gradle sẽ chạy gì
+## 9. Inspecting and Verifying Instead of Guessing What Gradle Will Run
 
-Dùng các lệnh sau trong ví dụ ở mục 3:
+Run the following commands in the example from section 3:
 
 ```bash
 ./gradlew tasks --all
@@ -345,42 +345,42 @@ Dùng các lệnh sau trong ví dụ ở mục 3:
 ./gradlew -q publishPreview
 ```
 
-- `tasks --all` liệt kê các task mà Gradle có thể công bố, hữu ích để tìm tên task đã đăng ký và task từ plugin.
-- `help --task ...` cho biết mô tả và thông tin về một task cụ thể.
-- `--dry-run` hiển thị các task dự kiến được xử lý mà **không chạy các hành động của task**; những dòng `SKIPPED` ở chế độ này là do dry-run, không đủ để kết luận task bình thường đã `UP-TO-DATE`.
-- Bỏ `--dry-run` để quan sát hành động thật. Với ví dụ mục 3, `-q` chỉ để lại ba dòng `println` đã nêu.
+- `tasks --all` lists tasks Gradle exposes, useful for finding registered task names and tasks from plugins.
+- `help --task ...` shows the description and details of a specific task.
+- `--dry-run` shows the tasks expected to be processed **without running task actions**; `SKIPPED` lines in this mode are due to dry-run and are not sufficient to conclude a normal task is `UP-TO-DATE`.
+- Omit `--dry-run` to observe real actions. With the section 3 example, `-q` leaves only the three `println` lines noted earlier.
 
-Nếu muốn tìm hiểu hiệu năng, có thể quan sát trạng thái `UP-TO-DATE`, `FROM-CACHE` hoặc `NO-SOURCE` trong log khi điều kiện tương ứng tồn tại. Không suy luận rằng mọi task đều được cache: một số task không khai báo output, có tác dụng phụ hoặc chưa được cấu hình để có thể cache.
+If you want to investigate performance, observe `UP-TO-DATE`, `FROM-CACHE`, or `NO-SOURCE` statuses in logs when the corresponding conditions exist. Do not assume every task is cached: some tasks declare no outputs, have side effects, or are not configured to be cacheable.
 
-Khi xử lý build nhiều module, chạy `./gradlew :ten-module:tenTask` để chọn chính xác task thuộc project tương ứng. Gradle vẫn có thể thêm task ở project khác nếu đồ thị phụ thuộc yêu cầu.
+When working with multi-module builds, run `./gradlew :module-name:taskName` to select the exact task belonging to that project. Gradle may still include tasks from other projects if the dependency graph requires them.
 
-## 10. Lỗi phổ biến và cách sửa
+## 10. Common Errors and Fixes
 
-| Triệu chứng hoặc cách hiểu sai | Nguyên nhân | Cách tiếp cận phù hợp |
+| Symptom or Misconception | Cause | Appropriate Approach |
 | --- | --- | --- |
-| Lệnh `help` cũng sửa file hoặc gọi dịch vụ ngoài | Đặt tác dụng phụ ở cấp cao nhất của build script | Đưa công việc vào `@TaskAction`/`doLast` của task được khai báo |
-| Chạy task B nhưng task A bắt buộc lại không chạy | Chỉ dùng `mustRunAfter('A')` | Dùng `dependsOn('A')` nếu B thực sự cần A |
-| Task chạy nhưng kết quả cũ không được nhận diện | Không khai báo chính xác input/output hoặc công việc có tác dụng phụ | Dùng kiểu task có thuộc tính được gắn annotation phù hợp; tránh trạng thái ẩn |
-| Lần thứ hai task không in gì và tưởng lỗi | Gradle xác định task không cần chạy lại | Xem trạng thái task/log, phân biệt `UP-TO-DATE` với thất bại |
-| Build script phình to, lặp giữa module | Chép cùng một quy tắc vào nhiều file | Tạo lớp task hoặc plugin quy ước dùng chung |
-| Phụ thuộc task nhưng chương trình không đọc được file mong muốn | `dependsOn` chỉ sắp thứ tự, không tự truyền dữ liệu | Khai báo rõ file đầu vào/đầu ra và kết nối các provider phù hợp |
-| Thứ tự hai task độc lập thay đổi | Chưa có ràng buộc thứ tự | Khai báo phụ thuộc thật hoặc `mustRunAfter` khi chỉ cần thứ tự |
-| Đăng ký task khiến cấu hình chậm | Cấu hình/nhận task theo cách háo hức, làm nhiều việc lúc cấu hình | Ưu tiên `tasks.register`, `tasks.named` và provider; đo lường trước khi tối ưu |
+| Even `help` modifies files or calls external services | Side effects placed at the top level of the build script | Move work into `@TaskAction`/`doLast` of a declared task |
+| Running task B fails to run required task A | Only `mustRunAfter('A')` was used | Use `dependsOn('A')` if B truly requires A |
+| Task runs but previous results are not recognized | Inputs/outputs not accurately declared or work has side effects | Use a task type with properly annotated properties; avoid hidden state |
+| Second run prints nothing and looks broken | Gradle determined the task did not need to rerun | Inspect task status/logs and distinguish `UP-TO-DATE` from failure |
+| Build scripts bloat and repeat across modules | Copying the same rules into multiple files | Create shared task classes or convention plugins |
+| Task dependency exists but program cannot read expected file | `dependsOn` only orders execution; it does not pass data automatically | Clearly declare input/output files and wire providers properly |
+| Order of two independent tasks varies | No ordering constraint exists | Declare a real dependency or `mustRunAfter` when only ordering is needed |
+| Task registration slows down configuration | Eagerly configuring/creating tasks or doing heavy work during configuration | Prefer `tasks.register`, `tasks.named`, and providers; measure before optimizing |
 
-## 11. Tự thực hành và kiểm tra hiểu bài
+## 11. Practice Exercises and Check Your Understanding
 
-**Bài tập 1 — dự đoán đồ thị.** Dựa trên ba task `prepareDocs`, `renderDocs` và `publishPreview` ở mục 3, hãy dự đoán output khi chạy `./gradlew -q renderDocs`. Đáp án: chỉ có hai dòng “1. Chuẩn bị tài liệu” và “2. Kết xuất tài liệu”, theo đúng thứ tự vì `renderDocs` phụ thuộc `prepareDocs`.
+**Exercise 1 — Predict the graph.** Based on the three tasks `prepareDocs`, `renderDocs`, and `publishPreview` in section 3, predict the output of `./gradlew -q renderDocs`. Answer: only the two lines "1. Chuẩn bị tài liệu" and "2. Kết xuất tài liệu", in that exact order because `renderDocs` depends on `prepareDocs`.
 
-**Bài tập 2 — thử quan hệ thứ tự.** Thêm `auditDocs` ở mục 4. So sánh `./gradlew -q auditDocs` với `./gradlew -q auditDocs prepareDocs`. Giải thích vì sao lệnh đầu không gọi `prepareDocs` dù có `mustRunAfter`.
+**Exercise 2 — Experiment with ordering relationships.** Add `auditDocs` from section 4. Compare `./gradlew -q auditDocs` with `./gradlew -q auditDocs prepareDocs`. Explain why the first command does not invoke `prepareDocs` despite `mustRunAfter`.
 
-**Bài tập 3 — kiểm tra khả năng bỏ qua công việc.** Chạy hai lần `./gradlew writeBanner` với cùng giá trị `banner` và cùng đường dẫn `destination`. Quan sát trạng thái của task. Sau đó sửa `banner` và chạy lại; giải thích vì sao thay đổi đầu vào có thể khiến task phải tạo lại file.
+**Exercise 3 — Test skipping work.** Run `./gradlew writeBanner` twice with the same `banner` value and `destination` path. Observe the task status. Then modify `banner` and run again; explain why changing the input causes the task to regenerate the file.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Phần nào của build script tạo mô hình task và phần nào thực hiện hành động của task?
-2. Vì sao `dependsOn` và `mustRunAfter` không thể thay thế cho nhau?
-3. Một task có thể thuộc task graph nhưng không thực thi hành động trong lần chạy đó không?
-4. Khi nào nên viết một task riêng, một lớp task hoặc một plugin dùng chung?
-5. Muốn Gradle bỏ qua được công việc lặp lại một cách đáng tin cậy, task cần mô tả những gì?
+1. Which part of a build script creates the task model, and which part executes task actions?
+2. Why are `dependsOn` and `mustRunAfter` not interchangeable?
+3. Can a task be in the task graph yet not execute its action during that run?
+4. When should you write an individual task, a task class, or a shared plugin?
+5. For Gradle to reliably skip repeated work, what must a task describe?
 
-**Ghi nhớ:** Build khai báo giúp Gradle hiểu **mục tiêu và cấu hình**; task graph giúp Gradle biết **công việc cần chọn và ràng buộc thứ tự**; khả năng mở rộng bằng mã giúp dự án mô tả **cách thực hiện những công việc đặc thù**. Kết hợp cả ba đúng cách sẽ tạo build dễ đọc, tái sử dụng được, ít làm thừa và dễ kiểm chứng.
+**Takeaway:** Declarative builds help Gradle understand **goals and configuration**; the task graph tells Gradle **which tasks to select and their ordering constraints**; programmable extensibility lets projects describe **how to execute specialized work**. Combining all three properly produces builds that are readable, reusable, avoid redundant work, and are easy to verify.

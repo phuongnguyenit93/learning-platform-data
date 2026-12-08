@@ -1,85 +1,85 @@
-# Đồng hồ hệ thống, thời điểm tuyệt đối và kiểm thử thời gian
+# System Clock, Absolute Timestamps, and Time Testing
 
-Trong Redis, thời hạn tồn tại của khóa (*expiration*) được dùng cho cache, phiên đăng nhập, dữ liệu tạm, dấu vết chống xử lý trùng và nhiều cấu trúc như String, Hash, Set, Sorted Set hay Streams. Một khóa có thể được đặt hạn bằng khoảng thời gian tương đối, chẳng hạn “sau 15 phút”, hoặc bằng **mốc thời gian tuyệt đối**, chẳng hạn “đúng 00:00 UTC ngày 01/01/2030”. Dù ứng dụng gửi yêu cầu theo cách nào, việc khóa hết hạn gắn với **đồng hồ hệ thống của máy chủ Redis**.
+In Redis, key expiration (*expiration*) is used for caches, login sessions, temporary data, deduplication markers, and many structures such as String, Hash, Set, Sorted Set, or Streams. A key can be given an expiration using a relative duration, such as "after 15 minutes", or an **absolute timestamp**, such as "at 00:00 UTC on 2030-01-01". Regardless of how the application submits the request, key expiration is tied to the **Redis server's system clock**.
 
-Điều này có hệ quả quan trọng: TTL không phải bộ đếm độc lập với đồng hồ; việc thay đổi giờ hệ thống, đồng hồ giữa các node không đồng nhất, chuyển dữ liệu qua môi trường khác hoặc giả lập thời gian sai trong kiểm thử đều có thể khiến khóa hết hạn sớm hoặc muộn hơn dự kiến.
+This has an important consequence: TTL is not a counter independent of the clock; changing system time, clock skew across nodes, migrating data between environments, or faking time incorrectly in tests can all make keys expire earlier or later than expected.
 
-Bài học thuộc chương **Thời hạn dữ liệu** của mô-đun Redis, tập trung vào cách dùng timestamp, lựa chọn nguồn thời gian, xây dựng kiểm thử ổn định và chẩn đoán sự cố trong ứng dụng Java.
+This lesson belongs to the **Data Expiration** chapter of the Redis module, focusing on using timestamps, choosing time sources, building stable tests, and diagnosing issues in Java applications.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you can:
 
-- Giải thích Redis dùng thời gian hệ thống để quyết định hạn dùng của khóa và vì sao thay đổi đồng hồ có thể ảnh hưởng TTL.
-- Phân biệt `EXPIRE` / `PEXPIRE` với `EXPIREAT` / `PEXPIREAT` và các tùy chọn `EXAT` / `PXAT` của `SET`.
-- Chuyển đổi chính xác giữa Unix timestamp giây, mili giây, giờ UTC và múi giờ địa phương.
-- Sử dụng `TIME`, `TTL` và `PTTL` để quan sát mối quan hệ giữa thời điểm máy chủ và thời hạn khóa.
-- Thiết kế kiểm thử unit bằng `java.time.Clock` và kiểm thử tích hợp với Redis thật mà không phụ thuộc vào thời gian chờ cứng.
-- Xác định các giới hạn của TTL khi dùng trong cache, session, token, retry và xử lý sự kiện.
+- Explain how Redis uses system time to determine key expiration and why clock changes affect TTL.
+- Distinguish `EXPIRE` / `PEXPIRE` from `EXPIREAT` / `PEXPIREAT` and the `EXAT` / `PXAT` options on `SET`.
+- Accurately convert between Unix timestamps in seconds, milliseconds, UTC, and local time zones.
+- Use `TIME`, `TTL`, and `PTTL` to observe the relationship between server time and key expiration.
+- Design unit tests with `java.time.Clock` and integration tests against real Redis without relying on brittle sleeps.
+- Identify the limits of TTL when used in caches, sessions, tokens, retries, and event handling.
 
-## 2. Mô hình thời gian của Redis
+## 2. Redis's Time Model
 
-### 2.1. Thời điểm hết hạn được lưu dưới dạng mốc tuyệt đối
+### 2.1. Expiration Is Stored as an Absolute Timestamp
 
-Redis lưu thời điểm hết hạn của khóa theo **Unix timestamp với độ phân giải mili giây**. Nếu ta đặt:
+Redis stores a key's expiration as a **Unix timestamp with millisecond resolution**. If we set:
 
 ```redis
 SET session:42 "active" EX 300
 ```
 
-Redis tính thời điểm hết hạn từ thời gian hiện tại của máy chủ cộng thêm 300 giây. Sau đó, Redis so sánh thời gian hiện tại với mốc hết hạn để quyết định khóa còn hợp lệ hay không. Ngay cả khi lệnh ban đầu được cung cấp theo thời lượng tương đối, trạng thái hết hạn về bản chất vẫn gắn với mốc thời gian tuyệt đối.
+Redis computes the expiration timestamp from the server's current time plus 300 seconds. Afterward, Redis compares current time against that expiration timestamp to decide whether the key is still valid. Even when the initial command specifies a relative duration, the expiration state is fundamentally anchored to an absolute timestamp.
 
-Minh họa:
+Illustration:
 
 ```text
-Thời gian theo Redis:
+Time according to Redis:
 
 12:00:00.000            12:03:00.000                12:05:00.000
      |------------------------|----------------------------|
-     | SET key v EX 300       | còn khoảng 120 giây        | hết hạn
-     | mốc hết hạn = 12:05:00.000                         |
+     | SET key v EX 300       | ~120 seconds remaining     | expires
+     | expiration = 12:05:00.000                           |
 ```
 
-Trong điều kiện đồng hồ vận hành bình thường, thời gian còn lại xấp xỉ:
+Under normal clock operation, remaining time is approximately:
 
 \[
 \operatorname{remainingMs} \approx
 \operatorname{expireAtUnixMs} - \operatorname{redisNowUnixMs}
 \]
 
-Đây là cách hiểu khái niệm, không phải phép thay thế hoàn toàn cho `PTTL`: khóa không tồn tại được Redis biểu diễn bằng `-2`, còn khóa tồn tại không có hạn dùng trả `-1`.
+This is a conceptual understanding, not a full replacement for `PTTL`: a non-existent key is represented by `-2`, and an existing key with no expiration returns `-1`.
 
-### 2.2. Đồng hồ treo tường và đồng hồ đơn điệu
+### 2.2. Wall Clock vs. Monotonic Clock
 
-Cần phân biệt hai khái niệm:
+Distinguish two concepts:
 
-| Khái niệm | Đặc tính | Mục đích điển hình |
+| Concept | Characteristics | Typical purpose |
 | --- | --- | --- |
-| *Wall clock* (giờ hệ thống theo lịch) | Có ngày, giờ, múi giờ; có thể được đồng bộ/chỉnh tiến hoặc lùi | Xác định thời điểm hết hạn tuyệt đối |
-| *Monotonic clock* (đồng hồ đơn điệu) | Dùng đo khoảng thời gian trôi qua; không gắn trực tiếp với ngày giờ UTC | Đo latency, timeout của một tiến trình |
+| *Wall clock* (calendar system time) | Has date, time, time zone; can be synchronized or stepped forward/backward | Determining absolute expiration timestamps |
+| *Monotonic clock* | Measures elapsed intervals; not tied directly to UTC date/time | Measuring latency, process timeouts |
 
-Redis quyết định hết hạn dựa trên **thời gian thực của hệ thống**, nên thay đổi đồng hồ hệ thống có thể làm thay đổi thời gian còn lại. Đồng hồ đơn điệu như `System.nanoTime()` trong Java hữu ích cho đo thời lượng ở phía ứng dụng, nhưng không thể trực tiếp dùng giá trị đó làm Unix timestamp cho `EXPIREAT`.
+Redis decides expiration based on **real system wall-clock time**, so changes to the system clock can alter remaining time. A monotonic clock such as `System.nanoTime()` in Java is useful for measuring elapsed duration inside an application, but its values cannot be passed directly as Unix timestamps to `EXPIREAT`.
 
-**Múi giờ hiển thị không phải bản thân Unix timestamp.** Epoch Unix là số thời gian tính từ 00:00:00 UTC ngày 01/01/1970; khi đổi múi giờ, cùng một thời điểm sẽ có cách hiển thị khác nhau nhưng timestamp không đổi.
+**Display time zone is not the Unix timestamp itself.** The Unix epoch counts elapsed time from 00:00:00 UTC on 1970-01-01; changing time zones alters how the same instant is formatted, while the underlying timestamp remains unchanged.
 
-## 3. Lệnh tương đối và lệnh tuyệt đối
+## 3. Relative vs. Absolute Commands
 
-| Lệnh | Ý nghĩa | Đơn vị tham số thời gian |
+| Command | Meaning | Time parameter unit |
 | --- | --- | --- |
-| `EXPIRE key seconds` | Hết hạn sau một khoảng tính từ lúc Redis xử lý | Giây |
-| `PEXPIRE key milliseconds` | Hết hạn sau một khoảng tính từ lúc Redis xử lý | Mili giây |
-| `EXPIREAT key timestamp` | Hết hạn tại một Unix timestamp xác định | Giây từ epoch |
-| `PEXPIREAT key milliseconds-timestamp` | Hết hạn tại một Unix timestamp xác định | Mili giây từ epoch |
-| `SET key value EX seconds` | Tạo/ghi String và gắn thời hạn tương đối cùng một lệnh | Giây |
-| `SET key value PX milliseconds` | Tạo/ghi String với thời hạn tương đối | Mili giây |
-| `SET key value EXAT timestamp` | Tạo/ghi String với thời điểm hết hạn tuyệt đối | Unix giây |
-| `SET key value PXAT milliseconds-timestamp` | Tạo/ghi String với thời điểm hết hạn tuyệt đối | Unix mili giây |
-| `TTL key` / `PTTL key` | Đọc thời gian còn lại | Giây / mili giây |
-| `TIME` | Đọc thời gian hiện tại trên máy chủ Redis | Cặp giây Unix và phần micro giây |
+| `EXPIRE key seconds` | Expires after a duration from when Redis processes it | Seconds |
+| `PEXPIRE key milliseconds` | Expires after a duration from when Redis processes it | Milliseconds |
+| `EXPIREAT key timestamp` | Expires at a specified Unix timestamp | Seconds since epoch |
+| `PEXPIREAT key milliseconds-timestamp` | Expires at a specified Unix timestamp | Milliseconds since epoch |
+| `SET key value EX seconds` | Create/write String and attach relative expiration in one command | Seconds |
+| `SET key value PX milliseconds` | Create/write String with relative expiration | Milliseconds |
+| `SET key value EXAT timestamp` | Create/write String with absolute expiration timestamp | Unix seconds |
+| `SET key value PXAT milliseconds-timestamp` | Create/write String with absolute expiration timestamp | Unix milliseconds |
+| `TTL key` / `PTTL key` | Read remaining time | Seconds / milliseconds |
+| `TIME` | Read current time on the Redis server | Pair of Unix seconds and microseconds part |
 
-Các lựa chọn `EXAT` và `PXAT` trong `SET` cần phiên bản Redis hỗ trợ chúng (Redis 6.2 trở lên). Khi dùng client Java, kiểm tra phiên bản Redis và API/thư viện thực tế.
+The `EXAT` and `PXAT` options in `SET` require Redis versions that support them (Redis 6.2+). When using a Java client, verify your actual Redis version and client library API.
 
-### 3.1. Ví dụ dùng thời lượng tương đối
+### 3.1. Example Using Relative Duration
 
 ```redis
 SET demo:relative "data" EX 60
@@ -87,33 +87,33 @@ TTL demo:relative
 PTTL demo:relative
 ```
 
-Ngay sau `SET`, `TTL` thường trả khoảng 59–60 giây và `PTTL` trả khoảng 60.000 ms trừ thời gian đã trôi qua. Vì Redis quyết định mốc hết hạn vào lúc **máy chủ xử lý lệnh**, ứng dụng không phải tự cộng timestamp cho một TTL tương đối đơn giản.
+Right after `SET`, `TTL` usually returns around 59–60 seconds and `PTTL` returns around 60,000 ms minus elapsed time. Because Redis computes the expiration timestamp when the **server processes the command**, the application does not have to compute timestamps manually for simple relative TTLs.
 
-### 3.2. Ví dụ dùng thời điểm tuyệt đối
+### 3.2. Example Using an Absolute Timestamp
 
-Giả sử yêu cầu nghiệp vụ là dữ liệu hết hạn **lúc 00:00:00 UTC ngày 01/01/2030**. Mốc thời gian tương ứng:
+Suppose the business requirement is that data expires **at 00:00:00 UTC on 2030-01-01**. Corresponding timestamps:
 
-- Unix giây: `1893456000`.
-- Unix mili giây: `1893456000000`.
-- Tại Việt Nam (UTC+07:00): 07:00:00 ngày 01/01/2030.
+- Unix seconds: `1893456000`.
+- Unix milliseconds: `1893456000000`.
+- In Vietnam (UTC+07:00): 07:00:00 on 2030-01-01.
 
-Có thể viết:
+You can write:
 
 ```redis
 SET demo:absolute "data" EXAT 1893456000
 TTL demo:absolute
 ```
 
-Hoặc:
+Or:
 
 ```redis
 SET demo:absolute-ms "data" PXAT 1893456000000
 PTTL demo:absolute-ms
 ```
 
-Cả hai khóa có cùng mốc hết hạn, nếu được tạo khi mốc đó vẫn ở tương lai theo đồng hồ Redis. Nếu chạy các lệnh **sau thời điểm đã chỉ định**, khóa sẽ bị coi là đã hết hạn ngay; ví dụ cố định này chỉ dùng để minh họa cách mã hóa timestamp.
+Both keys share the same expiration point, provided they are created while that timestamp is still in the future on the Redis clock. If these commands run **after the specified time**, the keys are treated as expired immediately; this fixed example is solely for illustrating timestamp encoding.
 
-Nếu khóa đã tồn tại và cần thay mốc:
+If the key already exists and needs its deadline updated:
 
 ```redis
 SET demo:expires "data"
@@ -123,11 +123,11 @@ SET demo:expires-ms "data"
 PEXPIREAT demo:expires-ms 1893456000000
 ```
 
-Với cache/session, ưu tiên `SET ... EX/EXAT/PX/PXAT` khi có thể, vì tạo giá trị và đặt hạn trong một lệnh. Việc gửi `SET` rồi mới `EXPIREAT` riêng có một khoảng giữa hai lệnh mà khóa đã được tạo nhưng chưa có TTL.
+For caches/sessions, prefer `SET ... EX/EXAT/PX/PXAT` whenever possible, since it creates the value and sets expiration in one command. Sending `SET` and then a separate `EXPIREAT` leaves a window between commands where the key exists with no TTL.
 
-### 3.3. Điều gì xảy ra khi mốc hết hạn thuộc quá khứ?
+### 3.3. What Happens When the Expiration Timestamp Is in the Past?
 
-Redis không đợi một bộ đếm giảm về 0 nếu thời điểm hết hạn đã ở quá khứ. Đặt thời hạn tuyệt đối đã qua hoặc thời gian tương đối không dương sẽ khiến khóa bị xóa ngay nếu khóa đó tồn tại.
+Redis does not wait for a countdown to reach 0 if the expiration timestamp is already in the past. Setting an absolute timestamp in the past or a non-positive relative duration deletes the key immediately if it exists.
 
 ```redis
 SET demo:past "value"
@@ -135,31 +135,31 @@ EXPIREAT demo:past 1
 TTL demo:past
 ```
 
-Theo đồng hồ hiện đại, `EXPIREAT ... 1` đề cập một thời điểm rất xa trong quá khứ, nên `TTL demo:past` trả `-2`. Đây không phải giá trị `0`: **`-2` là khóa không còn tồn tại, còn `TTL = 0` có thể là khóa đang còn dưới một giây**.
+On a modern clock, `EXPIREAT ... 1` refers to a moment far in the past, so `TTL demo:past` returns `-2`. This is not `0`: **`-2` means the key no longer exists, whereas `TTL = 0` can mean the key has less than one second left**.
 
-Khi đặt thời hạn quá khứ, Redis có thể phát sinh sự kiện xóa khóa (`del`) thay vì sự kiện `expired` trong cơ chế keyspace notification; không nên xây dựng nghiệp vụ chỉ dựa vào sự kiện hết hạn chính xác đến từng mili giây.
+When setting a past expiration, Redis can emit a key deletion event (`del`) rather than an `expired` event in keyspace notifications; never build business logic relying on millisecond-accurate expiration events.
 
-## 4. Truy vấn đồng hồ Redis bằng TIME
+## 4. Querying the Redis Clock with TIME
 
-Lệnh:
+The command:
 
 ```redis
 TIME
 ```
 
-trả về hai thành phần:
+returns two elements:
 
-1. Số **giây Unix** hiện tại.
-2. Số **micro giây** trong giây đó, từ 0 đến 999.999.
+1. Current **Unix seconds**.
+2. **Microseconds** within that second, from 0 to 999,999.
 
-Một phản hồi mang tính minh họa có thể là:
+An illustrative reply could be:
 
 ```text
 1) "1795910400"
 2) "250000"
 ```
 
-Khi đó, Unix mili giây xấp xỉ:
+Then Unix milliseconds is approximately:
 
 \[
 t_{\mathrm{ms}} =
@@ -167,140 +167,140 @@ t_{\mathrm{ms}} =
 + \left\lfloor \frac{t_{\mathrm{\mu s}}}{1{,}000} \right\rfloor
 \]
 
-Với ví dụ trên:
+With the example above:
 
 ```text
 1795910400 * 1000 + floor(250000 / 1000)
 = 1795910400250 (Unix milliseconds)
 ```
 
-Lưu ý **micro giây** của `TIME` khác **mili giây** của `PTTL`, `PEXPIRE` và `PEXPIREAT`. Nhầm hệ số chuyển đổi là một nguyên nhân phổ biến gây TTL sai hàng nghìn lần.
+Note that `TIME`'s **microseconds** differ from **milliseconds** in `PTTL`, `PEXPIRE`, and `PEXPIREAT`. Mixing up the conversion factor is a common cause of TTLs being off by a factor of a thousand.
 
-### 4.1. Nguồn thời gian nào quyết định deadline?
+### 4.1. Which Time Source Determines the Deadline?
 
-Với yêu cầu đơn giản “khóa sống thêm 30 phút kể từ lúc Redis xử lý”, nên gửi:
+For a simple requirement like "the key lives 30 minutes from when Redis processes it", send:
 
 ```redis
 SET session:42 "active" EX 1800
 ```
 
-Lệnh tương đối tránh việc ứng dụng cần tính `now + 1800` từ một đồng hồ có thể bị lệch so với Redis. Ngược lại, nếu nghiệp vụ yêu cầu “hết hạn tại một mốc đã được quy định” (ví dụ thời điểm hết hạn token hoặc chương trình khuyến mại), dùng thời điểm UTC tuyệt đối đã được xác định từ nguồn sự thật:
+Relative commands avoid having the application compute `now + 1800` from a clock that might be skewed relative to Redis. Conversely, if business logic requires "expire at a predetermined point in time" (such as token expiration or a promotional campaign end), use the absolute UTC timestamp derived from the source of truth:
 
 ```redis
 SET campaign:2029 "enabled" EXAT 1893456000
 ```
 
-Không nên dùng `EX 1800` nếu yêu cầu thực tế là hết hạn tại một thời điểm cố định, vì mỗi lần tạo lại khóa sẽ dời deadline thêm 30 phút.
+Do not use `EX 1800` when the real requirement is expiring at a fixed point in time, because each recreation of the key pushes the deadline out by another 30 minutes.
 
-### 4.2. So sánh thời gian ứng dụng và Redis
+### 4.2. Comparing Application Time and Redis Time
 
-Trong chẩn đoán, có thể lấy `TIME` từ Redis rồi đối chiếu với `Instant.now()` ở máy ứng dụng. Tuy nhiên kết quả quan sát có độ trễ mạng: thời gian ở client ngay trước khi gửi và ngay sau khi nhận phản hồi là hai mốc khác nhau. Chênh lệch tính từ một mẫu đơn lẻ gồm cả **network latency**, không chỉ độ lệch đồng hồ.
+During diagnostics, you can read `TIME` from Redis and compare it against `Instant.now()` on the application host. However, observations include network latency: client time right before sending and right after receiving the reply are two distinct timestamps. The difference from a single sample includes **network latency**, not just clock skew.
 
-Một cách ước lượng sơ bộ:
+A rough estimation method:
 
 ```text
-client t0 -------- gọi TIME -------- client t1
+client t0 -------- call TIME -------- client t1
                           Redis time = tr
 
-Ước lượng offset ≈ tr - midpoint(t0, t1)
-Độ không chắc chắn tăng theo độ trễ và độ bất đối xứng mạng.
+Estimated offset ≈ tr - midpoint(t0, t1)
+Uncertainty grows with network latency and asymmetry.
 ```
 
-Việc đối chiếu giúp phát hiện sai lệch rõ rệt, nhưng để vận hành ổn định cần đồng bộ đồng hồ các host (ví dụ NTP/chrony), giám sát offset và kiểm tra hạ tầng container/VM. Không viết ứng dụng tự chỉnh giờ máy chỉ vì một phép so sánh với `TIME`.
+Comparison helps detect gross skew, but stable operations require host clock synchronization (e.g., NTP/chrony), offset monitoring, and inspecting VM/container infrastructure. Never make an application adjust machine clocks automatically based on a `TIME` comparison.
 
-## 5. Tác động của việc đồng hồ hệ thống thay đổi
+## 5. Effects of System Clock Changes
 
-Vì deadline lưu dưới dạng timestamp tuyệt đối, đồng hồ máy chủ đi nhanh hoặc chậm có thể thay đổi đáng kể cách Redis hiểu thời hạn.
+Because deadlines are stored as absolute timestamps, a server clock running fast or stepping backward can significantly change how Redis interprets expirations.
 
-### 5.1. Đồng hồ nhảy về phía trước
+### 5.1. Clock Jumps Forward
 
-Giả sử khóa được gắn hạn còn 10 phút. Nếu đồng hồ máy chủ bị chỉnh **tiến thêm 20 phút**, deadline bỗng nằm trong quá khứ. Redis có thể coi khóa là hết hạn ngay ở lần kiểm tra tiếp theo.
+Suppose a key has 10 minutes left. If the server clock is stepped **forward by 20 minutes**, the deadline suddenly falls in the past. Redis can treat the key as expired on the very next check.
 
 ```mermaid
 flowchart LR
-    A["Redis: 10:00, key hết hạn lúc 10:10"] --> B["Đồng hồ máy chủ nhảy tới 10:20"]
-    B --> C["Deadline 10:10 đã ở quá khứ"]
-    C --> D["Redis coi key đã hết hạn khi kiểm tra"]
+    A["Redis: 10:00, key expires at 10:10"] --> B["Server clock jumps to 10:20"]
+    B --> C["Deadline 10:10 is now in the past"]
+    C --> D["Redis treats key as expired when checked"]
 ```
 
-Hệ quả có thể thấy:
+Observable consequences:
 
-- Phiên đăng nhập bị mất sớm, cache miss tăng đột biến.
-- Dấu vết chống xử lý trùng hết hạn trước thời gian mong muốn.
-- Nhiều khóa quá hạn cùng lúc, tạo đợt truy vấn dữ liệu nguồn hoặc lưu lượng tái tạo cache lớn.
+- Login sessions drop prematurely; cache misses spike.
+- Deduplication markers expire earlier than intended.
+- Many keys expire together, causing a surge of origin queries or cache-rebuild traffic.
 
-### 5.2. Đồng hồ lùi về phía sau
+### 5.2. Clock Jumps Backward
 
-Nếu thời gian máy chủ bị chỉnh **lùi**, deadline trở nên xa hơn tính từ đồng hồ mới. Khóa có thể còn hợp lệ lâu hơn thời lượng thực mong muốn, khiến session, token hoặc cache cũ tồn tại dài hơn dự kiến.
+If server time is stepped **backward**, the deadline moves farther away relative to the new clock. Keys can stay valid longer than the intended real duration, keeping sessions, tokens, or stale caches alive longer than expected.
 
-Đừng giải quyết bằng cách tự tính TTL ở client rồi liên tục đặt lại theo đồng hồ khác: cách làm này có thể che giấu nguyên nhân và tạo bất nhất. Cần tìm nguyên nhân sai lệch đồng hồ hạ tầng.
+Do not work around this by computing TTLs on the client and continuously resetting them from a different clock: that masks the root cause and introduces inconsistency. Fix the underlying infrastructure clock skew instead.
 
-### 5.3. Restart, RDB/AOF, chuyển máy và failover
+### 5.3. Restarts, RDB/AOF, Host Migration, and Failover
 
-Timestamp hết hạn không trở thành bộ đếm “tạm dừng” khi Redis dừng chạy. Nếu khóa được ghi với hạn 12:00 và Redis khởi động lại lúc 13:00, khóa đó đã quá hạn theo thời gian thực; nó không được cấp lại nguyên số phút còn lại trước khi tắt dịch vụ.
+Expiration timestamps do not "pause" when Redis is stopped. If a key was written to expire at 12:00 and Redis restarts at 13:00, that key is already past due in real time; it is not re-granted the remaining minutes from before shutdown.
 
-Khi chuyển file RDB/AOF sang một máy có đồng hồ sai, trạng thái hết hạn có thể bị diễn giải bất ngờ. Trong mô hình replication/Redis Cluster, sai lệch đồng hồ giữa các node và thời gian chuyển vai trò cũng là rủi ro vận hành cần kiểm soát. Việc dữ liệu có được lưu bền hoặc replica có nhận đủ thay đổi hay không là một vấn đề **khác** với tính toán thời điểm hết hạn.
+When moving RDB/AOF files to a machine with a wrong clock, expiration state can be interpreted unexpectedly. In replication/Redis Cluster setups, clock skew between nodes and role-switch durations are also operational risks to manage. Whether data was durably persisted or replicas received all updates is a **separate** concern from expiration timestamp calculation.
 
-Khóa còn TTL cũng có thể mất **trước** deadline do `DEL`, eviction hoặc tác động nghiệp vụ. TTL là quy tắc hết hiệu lực của dữ liệu; nó không bảo đảm khóa phải tồn tại cho đến hết thời gian đó.
+Keys with TTLs can also be lost **before** their deadline due to `DEL`, eviction, or business actions. TTL is an invalidation rule; it does not guarantee a key survives until the end of that duration.
 
-## 6. Hiệu lực hết hạn và thời điểm giải phóng bộ nhớ
+## 6. Expiration Validity vs. Memory Release Timing
 
-Redis kết hợp hai cơ chế:
+Redis combines two mechanisms:
 
-- **Lazy/passive expiration:** khi truy cập một khóa đã quá hạn, Redis xử lý khóa như không còn tồn tại.
-- **Active expiration:** Redis chủ động quét và dọn các khóa đã quá hạn theo lịch và thuật toán của máy chủ.
+- **Lazy/passive expiration:** when an overdue key is accessed, Redis treats the key as no longer existing.
+- **Active expiration:** Redis actively scans and sweeps overdue keys according to server schedule and algorithms.
 
-Do đó, “đúng 12:00 khóa hết hạn” cần được hiểu ở cấp **tính hợp lệ khi truy cập**. Việc thu hồi bộ nhớ và thời điểm xuất hiện sự kiện `expired` có thể xảy ra muộn hơn mốc deadline, phụ thuộc tải và tiến trình kiểm tra.
+Therefore, "the key expires at 12:00 sharp" must be understood at the **access validity** level. Memory reclamation and `expired` event delivery can occur after the deadline, depending on load and inspection cycles.
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant Redis as Redis
-    Note over Redis: Deadline của key là 12:00:00
-    Note over Redis: Không nhất thiết dọn bộ nhớ đúng 12:00:00
-    App->>Redis: GET key lúc 12:00:01
+    Note over Redis: Key deadline is 12:00:00
+    Note over Redis: Memory need not be freed at 12:00:00 sharp
+    App->>Redis: GET key at 12:00:01
     Redis-->>App: nil
-    Note over Redis: Key đã quá hạn nên không còn hợp lệ
+    Note over Redis: Key is past due so no longer valid
 ```
 
-Hệ quả:
+Consequences:
 
-1. Không dùng thông báo hết hạn như bộ hẹn giờ chính xác cao để kích hoạt thanh toán, chuyển trạng thái pháp lý hoặc hành động không được phép bỏ sót.
-2. Không khẳng định khóa còn hợp lệ chỉ vì phép đo dung lượng bộ nhớ cho thấy dữ liệu chưa được dọn.
-3. Không dùng duy nhất kiểm tra `TTL` trước một lệnh khác để bảo đảm khóa sẽ còn tồn tại ở lệnh sau; giữa hai thao tác thời gian vẫn trôi và client khác vẫn có thể thay đổi khóa.
+1. Never use expiration notifications as a high-precision timer to trigger payments, legal state transitions, or actions that must never be dropped.
+2. Never claim a key is still valid solely because memory usage measurements show the data hasn't been freed yet.
+3. Never rely solely on checking `TTL` before another command to guarantee the key will still exist for the next command; time continues passing and other clients can still modify the key.
 
-Với tác vụ cần chạy tại một thời điểm chắc chắn, hãy sử dụng scheduler hoặc hàng đợi có lưu trạng thái và cơ chế retry/đối soát, còn TTL có thể hỗ trợ dọn dữ liệu hoặc kiểm tra tính hợp lệ.
+For tasks that must execute reliably at a scheduled time, use a scheduler or stateful queue with retry/reconciliation mechanisms, while TTL handles data cleanup or validity checks.
 
-## 7. Các lỗi chuyển đổi thời gian thường gặp
+## 7. Common Time Conversion Mistakes
 
-### 7.1. Nhầm giây với mili giây
+### 7.1. Mixing Up Seconds and Milliseconds
 
 ```text
-Đúng:  1893456000    = Unix seconds
-Đúng:  1893456000000 = Unix milliseconds
-Sai:   PEXPIREAT k 1893456000
-       (Redis hiểu đây là mili giây, tức một thời điểm rất xa trong quá khứ)
+Correct: 1893456000    = Unix seconds
+Correct: 1893456000000 = Unix milliseconds
+Wrong:   PEXPIREAT k 1893456000
+         (Redis treats this as milliseconds, i.e., a date far in the past)
 ```
 
-Khi dùng `PEXPIREAT`, truyền timestamp tính bằng **mili giây**; khi dùng `EXPIREAT` hoặc `SET ... EXAT`, truyền **giây**. Với khóa đang tồn tại, sai đơn vị có thể làm khóa bị xóa ngay. Giá trị đầu vào nên được biểu diễn bằng kiểu dữ liệu có tên rõ ràng (`deadlineEpochSeconds`, `deadlineEpochMillis`) thay vì một biến `timestamp` không đơn vị.
+With `PEXPIREAT`, pass timestamps in **milliseconds**; with `EXPIREAT` or `SET ... EXAT`, pass **seconds**. On an existing key, the wrong unit can delete the key immediately. Inputs should use clearly named types/variables (`deadlineEpochSeconds`, `deadlineEpochMillis`) rather than a unitless `timestamp`.
 
-### 7.2. Nhầm múi giờ địa phương với UTC
+### 7.2. Confusing Local Time Zones with UTC
 
-Ví dụ thời điểm:
+Example instant:
 
 ```text
 2030-01-01T07:00:00+07:00
-               tương đương
+               equals
 2030-01-01T00:00:00Z
-               tương đương
+               equals
 Unix seconds = 1893456000
 ```
 
-Nếu ứng dụng lấy “07:00” nhưng lại gắn nhãn UTC, deadline sẽ sai 7 giờ. Khi nhận thời gian từ API, ưu tiên ISO 8601 có offset hoặc thông tin múi giờ rõ ràng; chuyển về `Instant` trước khi lấy Unix timestamp.
+If an application takes "07:00" and labels it UTC, the deadline will be off by 7 hours. When receiving timestamps from APIs, prefer ISO 8601 with explicit offset or time zone info; convert to `Instant` before extracting Unix timestamps.
 
-Ở khu vực có daylight saving time (DST), một số giờ địa phương có thể không tồn tại hoặc xuất hiện hai lần. Nếu yêu cầu là thời điểm theo lịch của người dùng, phải xác định chính sách xử lý khoảng thời gian DST và dùng `ZoneId` phù hợp, không tự cộng một offset cố định cho mọi ngày trong năm.
+In regions with daylight saving time (DST), certain local hours may not exist or may occur twice. If a requirement refers to a user's calendar time, define the policy for DST gaps/overlaps and use an appropriate `ZoneId` rather than adding a fixed offset year-round.
 
-### 7.3. Ghi lại khóa làm thay đổi deadline
+### 7.3. Rewriting Keys Changes the Deadline
 
 ```redis
 SET demo:keep "a" EX 60
@@ -308,7 +308,7 @@ SET demo:keep "b"
 TTL demo:keep
 ```
 
-`SET` thông thường xóa TTL đang có, nên lệnh cuối trả `-1`. Nếu cần giữ đúng mốc hết hạn:
+Plain `SET` clears the existing TTL, so the final command returns `-1`. To preserve the exact expiration timestamp:
 
 ```redis
 SET demo:keep "a" EX 60
@@ -316,15 +316,15 @@ SET demo:keep "b" KEEPTTL
 PTTL demo:keep
 ```
 
-Nếu gọi `SET ... EX 60` lần thứ hai, deadline lại được tính từ thời điểm lần ghi thứ hai. Vì thế, với yêu cầu “hết hạn tại thời điểm tuyệt đối X”, không được âm thầm thay bằng “60 giây kể từ mỗi lần update”.
+Calling `SET ... EX 60` a second time recomputes the deadline from the second write time. Hence, for "expire at absolute time X", never silently replace it with "60 seconds from every update".
 
-## 8. Thiết kế kiểm thử thời gian
+## 8. Designing Time Tests
 
-Kiểm thử đúng cần tách hai lớp: **logic tính deadline của ứng dụng** và **hành vi hết hạn thật của Redis**. Điều chỉnh đồng hồ trong bài kiểm thử unit Java không làm đồng hồ Redis đổi theo.
+Proper testing separates two layers: **application deadline-calculation logic** and **actual Redis expiration behavior**. Shifting a clock in a Java unit test does not change Redis's clock.
 
-### 8.1. Kiểm thử unit: tiêm Clock để kiểm soát thời điểm
+### 8.1. Unit Tests: Injecting Clock to Control Time
 
-Trong Java, hạn chế gọi `Instant.now()` rải rác trong logic cần kiểm thử. Thay bằng `Clock` được truyền vào để có thể cố định thời gian:
+In Java, avoid scattering `Instant.now()` calls across testable logic. Instead, pass in a `Clock` so time can be fixed:
 
 ```java
 import java.time.Clock;
@@ -351,7 +351,7 @@ public final class ExpirationPolicy {
 }
 ```
 
-Ví dụ kiểm thử với JUnit 5:
+Example JUnit 5 test:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -375,13 +375,13 @@ class ExpirationPolicyTest {
 }
 ```
 
-Kiểm thử này không cần Redis chạy, không cần `Thread.sleep`, chạy nhanh và ổn định. Có thể thêm trường hợp thời lượng không hợp lệ, tràn timestamp và thay đổi múi giờ. Với code production, chọn `Clock.systemUTC()` hoặc một nguồn clock được cấu hình phù hợp.
+This test needs no running Redis instance, needs no `Thread.sleep`, and runs fast and deterministically. You can add cases for invalid durations, timestamp overflow, and time-zone conversions. In production code, choose `Clock.systemUTC()` or an appropriately configured clock source.
 
-Điểm cần nhớ: kết quả `expiresAtEpochMillis` ở đây dựa trên **đồng hồ ứng dụng**. Nếu dùng giá trị đó qua `PXAT` / `PEXPIREAT`, độ lệch giữa đồng hồ ứng dụng và Redis vẫn có thể ảnh hưởng thời điểm Redis xóa khóa. Với TTL tương đối thuần túy, `PX` / `EX` thường đơn giản và ít phụ thuộc sai lệch đồng hồ phía client hơn.
+Keep in mind: `expiresAtEpochMillis` here relies on the **application clock**. Passing that value via `PXAT` / `PEXPIREAT` means clock skew between the app and Redis can still affect when Redis removes the key. For pure relative TTLs, `PX` / `EX` are simpler and less sensitive to client clock skew.
 
-### 8.2. Kiểm thử tích hợp: hạn dùng đã qua
+### 8.2. Integration Tests: Past Expiration
 
-Có thể kiểm tra nhanh Redis xử lý mốc quá khứ mà không chờ:
+You can quickly verify how Redis handles past timestamps without waiting:
 
 ```redis
 SET test:expiry:past "v"
@@ -391,11 +391,11 @@ PTTL test:expiry:past
 GET test:expiry:past
 ```
 
-Kỳ vọng: `TTL` và `PTTL` đều là `-2`, `GET` trả `nil`. Điều kiện là Redis chạy với thời gian thực hiện đại (nên timestamp `1` đã ở trong quá khứ) và không có client nào ghi lại cùng khóa giữa các bước.
+Expected: `TTL` and `PTTL` are both `-2`, and `GET` returns `nil`. This assumes Redis runs with modern real time (so timestamp `1` is in the past) and no client rewrites the same key between steps.
 
-Kiểm thử này xác minh trường hợp **hết hạn ngay**, không thể dùng để kết luận thuật toán quét active expiration hay sự kiện notification được phát đúng mốc.
+This test verifies **immediate expiration**; it cannot be used to prove active expiration scanning cadence or exact notification timing.
 
-### 8.3. Kiểm thử tích hợp: khóa có hạn và trạng thái trả về
+### 8.3. Integration Tests: Expiring Key and Return States
 
 ```redis
 SET test:expiry:future "v" PX 30000
@@ -403,29 +403,29 @@ PTTL test:expiry:future
 TTL test:expiry:future
 ```
 
-Các kiểm tra hợp lý ngay sau khi ghi là:
+Reasonable checks right after writing:
 
-- `PTTL` không âm và không vượt `30000` nếu khóa vẫn còn tồn tại.
-- `TTL` không âm và không vượt `30` nếu khóa vẫn còn tồn tại.
-- Giá trị có thể giảm giữa hai lần gọi; tránh yêu cầu bằng đúng `30000` hoặc `30`.
+- `PTTL` is non-negative and does not exceed `30000` while the key still exists.
+- `TTL` is non-negative and does not exceed `30` while the key still exists.
+- Values may decrease between calls; avoid asserting exact equality to `30000` or `30`.
 
-Trong môi trường kiểm thử CI chịu tải lớn, việc lệnh đến muộn hoặc Redis tạm thời không sẵn sàng có thể khiến khóa hết hạn trước bước kiểm tra. Nên chọn khoảng TTL đủ rộng, kiểm soát tài nguyên môi trường và xác minh giới hạn thời gian rõ ràng thay vì viết assertion quá sát cạnh.
+In busy CI environments, delayed commands or temporary Redis unavailability can cause a key to expire before verification. Pick sufficiently wide TTL windows, manage environment resources, and assert clear time bounds instead of razor-thin assertions.
 
-### 8.4. Kiểm thử thời điểm tuyệt đối trong tương lai
+### 8.4. Testing Future Absolute Timestamps
 
-Nên **tính deadline động** từ một thời điểm chuẩn thay vì hard-code ngày cố định ở quá khứ hoặc tương lai gần. Một quy trình thủ công:
+**Compute deadlines dynamically** from a reference time rather than hard-coding fixed past or near-future dates. A manual procedure:
 
-1. Gọi `TIME` trên Redis và lấy Unix giây hiện tại.
-2. Tính `deadlineSeconds = redisSeconds + 120`.
-3. Gửi `SET test:expiry:absolute "v" EXAT deadlineSeconds` bằng tham số số nguyên thực tế.
-4. Kiểm tra `TTL` nằm trong khoảng hợp lý từ 0 đến 120 giây và `PTTL` dương nếu khóa chưa hết hạn.
-5. Có thể so sánh tương ứng với `SET ... EX 120`, nhưng chấp nhận sai số do các lệnh diễn ra tại thời điểm khác nhau.
+1. Call `TIME` on Redis and obtain current Unix seconds.
+2. Compute `deadlineSeconds = redisSeconds + 120`.
+3. Send `SET test:expiry:absolute "v" EXAT deadlineSeconds` with the actual integer argument.
+4. Verify `TTL` lies within a reasonable range from 0 to 120 seconds and `PTTL` is positive if the key has not expired.
+5. You can compare correspondingly against `SET ... EX 120`, allowing tolerance because commands execute at different instants.
 
-Khi viết automation, bước 1–3 có thể thực hiện bằng code kiểm thử hoặc một giao dịch/đoạn xử lý được thiết kế phù hợp. Cần chú ý đây là nhiều thao tác, nên nếu khoảng chờ giữa lúc đọc `TIME` và lúc tạo khóa lớn, TTL ban đầu sẽ nhỏ hơn 120 giây.
+In automated tests, steps 1–3 can be executed by test code or an appropriately designed transaction/handler. Note that multiple operations are involved, so if a long pause occurs between reading `TIME` and creating the key, initial TTL will be less than 120 seconds.
 
-Không cần ép Redis hoạt động với đồng hồ năm 2030 để kiểm thử ví dụ `EXAT 1893456000`; thay vào đó có thể kiểm tra chuyển đổi timestamp bằng unit test và xác minh hành vi hết hạn tuyệt đối bằng deadline được tạo động.
+There is no need to force Redis's system clock to 2030 to test the `EXAT 1893456000` example; instead, test timestamp conversion with unit tests and verify absolute expiration behavior using dynamically generated deadlines.
 
-### 8.5. Kiểm thử ranh giới nhỏ hơn một giây
+### 8.5. Testing Sub-Second Boundaries
 
 ```redis
 SET test:expiry:short "v" PX 750
@@ -433,38 +433,38 @@ TTL test:expiry:short
 PTTL test:expiry:short
 ```
 
-Trong một lần chạy đủ nhanh, `TTL` có thể trả `0` và `PTTL` trả số dương dưới `750`. Nhưng nếu máy bị chậm, khóa có thể hết hạn trước khi truy vấn và cả hai lệnh trả `-2`. Do đó, đừng xây dựng bài kiểm thử thành công/thất bại hoàn toàn dựa vào việc bắt buộc nhìn thấy trạng thái `TTL = 0`. Muốn kiểm tra **logic ứng dụng xử lý giá trị 0**, hãy giả lập kết quả client hoặc test hàm phân loại TTL ở mức unit.
+On a fast run, `TTL` can return `0` and `PTTL` a positive number under `750`. On a slow machine, however, the key may expire before inspection and both commands return `-2`. Therefore, never build pass/fail integration tests around strictly observing `TTL = 0`. To test **application logic handling `0`**, mock the client response or unit-test the TTL classification helper.
 
-### 8.6. Kiểm thử đồng hồ nhảy và failover
+### 8.6. Testing Clock Jumps and Failover
 
-Các tình huống chỉnh đồng hồ host, lệch giờ giữa node, khởi động lại hay failover nên được triển khai **trong môi trường cô lập**, có kiểm soát đồng hồ và dữ liệu test. Không chỉnh đồng hồ máy dùng chung hoặc production chỉ để tái hiện một tình huống TTL.
+Host clock adjustments, cross-node skew, restarts, or failovers should be executed **in an isolated environment** with controlled clocks and test data. Never alter clocks on shared or production hosts just to reproduce a TTL scenario.
 
-Nên thiết kế kịch bản trước:
+Plan scenarios in advance:
 
-| Kịch bản | Hành vi cần kiểm tra |
+| Scenario | Behavior to verify |
 | --- | --- |
-| Đồng hồ Redis tiến vượt deadline | Khóa hết hiệu lực khi được truy cập/kiểm tra |
-| Đồng hồ Redis lùi | Deadline theo thời gian hệ thống bị kéo xa hơn |
-| Restart sau khi deadline đã trôi qua | Dữ liệu quá hạn không còn được đọc như dữ liệu hợp lệ |
-| Khôi phục RDB trên host lệch giờ | Nhận diện sai khác do timestamp tuyệt đối |
-| Failover/replication | Đối chiếu tính còn hạn với dữ liệu đã thực sự được sao chép và vai trò node |
-| Ứng dụng có clock lệch so với Redis | So sánh kết quả `EX` với deadline tự tính qua `EXAT` |
+| Redis clock jumps past deadline | Key becomes invalid on access/inspection |
+| Redis clock steps backward | Deadline relative to system time stretches further |
+| Restart after deadline elapsed | Overdue data is no longer read as valid |
+| Restoring RDB on clock-skewed host | Detect discrepancies from absolute timestamps |
+| Failover / replication | Cross-check validity with actually replicated data and node roles |
+| App clock skewed vs. Redis | Compare `EX` behavior with client-calculated `EXAT` deadlines |
 
-Kiểm thử loại này tốn công và nhạy cảm với hạ tầng; chỉ chạy khi có môi trường thích hợp. Không suy diễn tính bền vững hoặc bảo đảm “đúng giờ tuyệt đối” từ việc một bài unit test `Clock.fixed` vượt qua.
+This type of testing is costly and infrastructure-sensitive; run it only in suitable environments. Never extrapolate persistence or "exact wall-clock timing" guarantees from a passing `Clock.fixed` unit test.
 
-## 9. Ví dụ thiết kế deadline trong hệ thống Java
+## 9. Example Deadline Design in Java Systems
 
-### 9.1. Hai yêu cầu khác nhau, hai lựa chọn khác nhau
+### 9.1. Two Different Requirements, Two Different Choices
 
-**Yêu cầu A: Cache sống thêm 10 phút sau khi lưu.**
+**Requirement A: Cache stays alive for 10 minutes after being stored.**
 
 ```redis
 SET cache:product:42 "cached-json" EX 600
 ```
 
-Redis tự lấy mốc hiện tại tại lúc xử lý lệnh và cộng 600 giây. Đây là lựa chọn phù hợp với cache có hạn dùng tương đối.
+Redis takes the current timestamp when processing the command and adds 600 seconds. This fits caches with relative lifetimes.
 
-**Yêu cầu B: Mã ưu đãi hết hạn đúng một thời điểm do nghiệp vụ quyết định.**
+**Requirement B: Promo code expires at an exact time defined by business rules.**
 
 ```java
 import java.time.Instant;
@@ -478,39 +478,39 @@ long deadlineSeconds = deadline.getEpochSecond(); // 1893456000
 long deadlineMillis = deadline.toEpochMilli();     // 1893456000000
 ```
 
-Sau đó dùng `SET key value EXAT deadlineSeconds` hoặc `SET key value PXAT deadlineMillis` qua client Redis tương ứng. **Không chuyển đổi `LocalDateTime` thiếu múi giờ thành Unix timestamp bằng một timezone mặc định không được kiểm soát.**
+Then send `SET key value EXAT deadlineSeconds` or `SET key value PXAT deadlineMillis` via your Redis client. **Do not convert a time-zone-less `LocalDateTime` into a Unix timestamp using an uncontrolled default system time zone.**
 
-Khi ứng dụng tái tạo dữ liệu trước deadline, vẫn giữ cùng thời điểm tuyệt đối thay vì cấp lại một thời lượng đầy đủ; điều này tránh vô tình kéo dài ưu đãi.
+When the application rebuilds data before the deadline, keep the same absolute timestamp rather than granting a fresh full duration; this avoids accidentally extending the promotion.
 
-### 9.2. Phân biệt deadline nghiệp vụ với TTL Redis
+### 9.2. Distinguishing Business Deadlines from Redis TTL
 
-Một access token có claim `exp` hoặc hợp đồng có ngày hết hạn cần được kiểm tra bằng **nguồn dữ liệu nghiệp vụ tin cậy**. TTL của khóa Redis có thể được đặt đến thời điểm tương ứng để hỗ trợ dọn cache, nhưng Redis key bị xóa trước hạn hoặc tồn tại lâu hơn dự kiến do vấn đề đồng hồ không tự động quyết định tính hợp lệ của token theo toàn hệ thống.
+An access token with an `exp` claim or a contract with an expiration date must be validated against a **trusted business source of truth**. A Redis key's TTL can be aligned with that timestamp to assist cache cleanup, yet a Redis key vanishing early or lingering longer due to clock issues does not unilaterally determine token validity across the entire system.
 
-Ví dụ nếu hệ thống xác thực kiểm tra `exp` độc lập, Redis chỉ là bộ nhớ cache, nên việc cache miss có thể dẫn đến đọc/kiểm tra token ở nguồn chính. Với session quản lý trực tiếp bằng Redis, kiến trúc phải chấp nhận các giới hạn về clock, persistence và failover hoặc bổ sung lớp kiểm soát khác.
+For instance, if an auth service validates `exp` independently, Redis acts only as a cache, so a cache miss falls back to reading/validating the token from the primary source. For sessions managed directly in Redis, the architecture must account for clock, persistence, and failover limits or add an extra validation layer.
 
-## 10. Chẩn đoán sự cố hết hạn bất thường
+## 10. Diagnosing Abnormal Expiration Incidents
 
-Khi nhiều khóa “biến mất” quá sớm hoặc giữ lại lâu bất thường, có thể điều tra theo thứ tự:
+When many keys "vanish" too early or survive unusually long, investigate in order:
 
-1. **Xác minh Redis đang phục vụ khóa nào:** key name, database, Cluster node và trạng thái `EXISTS` / `TTL` / `PTTL`. `-2` chỉ nói khóa không tồn tại, không chỉ ra nguyên nhân là expiration, `DEL` hay eviction.
-2. **Đối chiếu nguồn thời gian:** `TIME` trên Redis và thời gian của máy ứng dụng, kiểm tra offset, đồng bộ NTP/chrony, lịch sử chỉnh đồng hồ và sự kiện VM/container.
-3. **Kiểm tra đơn vị timestamp:** giây với `EXPIREAT` / `EXAT`; mili giây với `PEXPIREAT` / `PXAT`; micro giây ở thành phần thứ hai của `TIME`.
-4. **Kiểm tra múi giờ và phép chuyển đổi:** dữ liệu từ API, database, scheduler, `Instant` / `ZonedDateTime` của Java.
-5. **Tìm lệnh làm thay đổi thời hạn:** `SET` ghi đè, `EXPIRE` gia hạn, `PERSIST` gỡ hạn, xử lý lại message hoặc retry đã tái tạo khóa.
-6. **Đối chiếu vận hành:** restart, failover, replication, persistence, chính sách eviction và áp lực bộ nhớ.
-7. **Kiểm tra giả định về sự kiện:** active expiration và keyspace notifications không cam kết phát đúng mốc tuyệt đối.
+1. **Verify which Redis key is being served:** key name, database, Cluster node, and `EXISTS` / `TTL` / `PTTL` status. `-2` only states the key does not exist; it does not tell whether the cause was expiration, `DEL`, or eviction.
+2. **Cross-check time sources:** `TIME` on Redis vs. application host time; inspect offsets, NTP/chrony sync, clock change history, and VM/container events.
+3. **Verify timestamp units:** seconds for `EXPIREAT` / `EXAT`; milliseconds for `PEXPIREAT` / `PXAT`; microseconds in the second element of `TIME`.
+4. **Verify time zones and conversions:** values from APIs, databases, schedulers, and Java `Instant` / `ZonedDateTime`.
+5. **Find commands modifying lifetimes:** overwriting `SET`, extending `EXPIRE`, stripping `PERSIST`, message reprocessing, or retries recreating keys.
+6. **Check operational events:** restarts, failovers, replication, persistence, eviction policy, and memory pressure.
+7. **Audit assumptions about events:** active expiration and keyspace notifications make no guarantee of firing at exact absolute deadlines.
 
-Nên ghi log deadline ở dạng ISO 8601 UTC **và** epoch milliseconds, kèm ID nghiệp vụ, tên thao tác và loại TTL (relative/absolute). Tránh ghi dữ liệu nhạy cảm hoặc tạo nhãn metric có cardinality cao từ từng key. Các chỉ số hữu ích là số cache miss, số khóa không có TTL trái chính sách, độ lệch clock ước lượng, eviction, reconnect và lỗi Redis.
+Log deadlines in ISO 8601 UTC **and** epoch milliseconds, along with business ID, operation name, and TTL type (relative/absolute). Avoid logging sensitive data or creating high-cardinality metric labels from individual keys. Useful metrics include cache misses, policy-violating keys without TTL, estimated clock offset, evictions, reconnects, and Redis errors.
 
-## 11. Bài tập vận dụng
+## 11. Applied Exercises
 
-**Bài 1 — Đổi đơn vị.** Một hệ thống có deadline `1893456000000`. Nếu đưa số này cho `EXPIREAT` thì điều gì sai?  
-**Gợi ý:** `EXPIREAT` nhận giây, còn số trên là mili giây; mốc sẽ sai 1.000 lần. Hãy dùng `PEXPIREAT` hoặc chia đúng đơn vị trước khi gửi.
+**Exercise 1 — Unit Conversion.** A system has a deadline of `1893456000000`. What goes wrong if this number is passed to `EXPIREAT`?  
+**Hint:** `EXPIREAT` expects seconds, whereas this value is in milliseconds; the timestamp will be off by a factor of 1,000. Use `PEXPIREAT` or convert to the right unit before sending.
 
-**Bài 2 — Lệch đồng hồ.** Client muốn tạo khóa hết hạn sau 60 giây và máy client đang nhanh hơn Redis 5 phút. So sánh `SET k v EX 60` với cách client tính `Instant.now().plusSeconds(60)` rồi gọi `SET ... EXAT`.  
-**Gợi ý:** `EX` lấy mốc từ đồng hồ Redis; `EXAT` dùng timestamp client đã tính và có thể sống lâu hơn dự kiến theo Redis.
+**Exercise 2 — Clock Skew.** A client wants to create a key expiring after 60 seconds, and the client host clock is 5 minutes ahead of Redis. Compare `SET k v EX 60` against computing `Instant.now().plusSeconds(60)` on the client and calling `SET ... EXAT`.  
+**Hint:** `EX` derives the deadline from Redis's clock; `EXAT` uses the client-computed timestamp, causing the key to live longer than intended according to Redis.
 
-**Bài 3 — Kiểm thử TTL ngắn.** Vì sao bài kiểm thử sau dễ thất bại ngẫu nhiên?
+**Exercise 3 — Short TTL Tests.** Why is the following test prone to flaky failures?
 
 ```text
 SET k v PX 100
@@ -519,28 +519,28 @@ sleep(100 ms)
 assert(TTL(k) == -2)
 ```
 
-**Gợi ý:** Có độ trễ mạng/scheduling; phép đọc đầu không diễn ra đúng thời điểm `SET` được xử lý và giấc ngủ không đồng nghĩa việc lệnh thứ hai chạy chính xác tại deadline. Hãy nới biên kiểm thử hoặc tách test logic thời gian sang unit test với clock giả.
+**Hint:** Network and scheduling latency exist; the first read does not happen at the exact moment `SET` was processed, and sleeping does not ensure the second command runs precisely at the deadline. Widen test tolerances or move time-calculation logic to unit tests using a fake clock.
 
-**Bài 4 — Ngày hết hạn tuyệt đối.** Một chương trình kết thúc lúc 07:00 ngày 01/01/2030 theo giờ Việt Nam. Hãy xác định UTC và Unix giây, sau đó chọn lệnh đặt hạn phù hợp.  
-**Đáp án tham khảo:** 00:00 UTC ngày 01/01/2030, epoch `1893456000`; dùng `SET ... EXAT 1893456000` nếu dữ liệu là String.
+**Exercise 4 — Absolute Expiration Date.** A campaign ends at 07:00 on 2030-01-01 Vietnam time. Determine the UTC instant and Unix seconds, then choose the appropriate expiration command.  
+**Reference answer:** 00:00 UTC on 2030-01-01, epoch `1893456000`; use `SET ... EXAT 1893456000` if the value is a String.
 
-**Bài 5 — Khởi động lại.** Redis dừng trước deadline 10 phút và khởi động sau deadline 2 giờ. Khóa được cấp lại 10 phút hay đã hết hạn?  
-**Đáp án:** Hạn dùng không bị tạm dừng; khóa đã quá hạn theo timestamp tuyệt đối, và không còn được đọc như dữ liệu hợp lệ.
+**Exercise 5 — Restart.** Redis stops 10 minutes before a key's deadline and restarts 2 hours after the deadline. Is the key granted 10 minutes again, or has it expired?  
+**Answer:** Expiration does not pause; the key is already past its absolute timestamp and will no longer be read as valid data.
 
-**Bài 6 — Notification.** Một tác vụ phải trả tiền đúng 00:00. Có nên dùng riêng sự kiện `expired` để kích hoạt thao tác này?  
-**Đáp án:** Không. Sự kiện hết hạn không phải cơ chế lập lịch bền vững hoặc chính xác tuyệt đối; cần scheduler và trạng thái công việc có cơ chế retry/đối soát.
+**Exercise 6 — Notifications.** A job must disburse payment at 00:00 sharp. Should `expired` events alone be used to trigger it?  
+**Answer:** No. Expiration events are neither a durable scheduler nor exact in timing; use a scheduler and job state with retry/reconciliation mechanisms.
 
-## 12. Checklist ứng dụng
+## 12. Application Checklist
 
-- [ ] Đã xác định yêu cầu là “sống thêm N giây” hay “hết hạn tại thời điểm T”.
-- [ ] Với TTL tương đối, ưu tiên `EX` / `PX` khi không cần deadline độc lập với thời điểm ghi.
-- [ ] Với deadline cố định, dùng `EXAT` / `PXAT` hoặc `EXPIREAT` / `PEXPIREAT` đúng đơn vị.
-- [ ] Timestamp được chuẩn hóa về UTC, có offset/múi giờ rõ ràng khi chuyển từ lịch địa phương.
-- [ ] Đã phân biệt `TIME` (giây + micro giây) với `PTTL` (mili giây).
-- [ ] Đồng hồ các host được đồng bộ, giám sát offset và có kịch bản ứng phó khi lệch thời gian.
-- [ ] Đã xét hành vi TTL khi ghi đè khóa, restart, failover và chuyển snapshot giữa các môi trường.
-- [ ] Kiểm thử logic deadline dùng `Clock` hoặc nguồn thời gian có thể kiểm soát; test Redis thật dùng điều kiện khoảng hợp lý.
-- [ ] Không dựa vào `Thread.sleep` sát deadline hoặc keyspace notification để chứng minh lịch hết hạn tuyệt đối.
-- [ ] TTL được dùng như cơ chế hết hiệu lực/dọn dữ liệu; các hành động nghiệp vụ quan trọng có cơ chế đối soát riêng.
+- [ ] Determined whether the requirement is "live N more seconds" or "expire at timestamp T".
+- [ ] For relative TTLs, preferred `EX` / `PX` when deadlines need not be independent of write time.
+- [ ] For fixed deadlines, used `EXAT` / `PXAT` or `EXPIREAT` / `PEXPIREAT` with matching units.
+- [ ] Normalized timestamps to UTC, with explicit offsets/time zones when converting from local calendars.
+- [ ] Distinguished `TIME` (seconds + microseconds) from `PTTL` (milliseconds).
+- [ ] Synchronized host clocks, monitored offset, and planned for clock-skew scenarios.
+- [ ] Accounted for TTL behavior across key overwrites, restarts, failovers, and snapshot transfers across environments.
+- [ ] Used `Clock` or controllable time sources for deadline unit tests; used reasonable range assertions for real-Redis tests.
+- [ ] Avoided relying on `Thread.sleep` near deadlines or keyspace notifications to prove exact expiration schedules.
+- [ ] Used TTL for validity/cleanup; critical business actions have dedicated reconciliation mechanisms.
 
-Điểm cốt lõi: **Redis lưu hạn dùng theo thời điểm tuyệt đối trên trục thời gian của máy chủ**. Lệnh tương đối giúp Redis tự tính deadline, còn lệnh tuyệt đối đòi hỏi ứng dụng truyền đúng epoch và đúng đơn vị. Hiểu rõ đồng hồ hệ thống, đồng bộ thời gian và ranh giới giữa unit test với kiểm thử Redis thật là điều kiện để sử dụng TTL an toàn, đặc biệt với session, cache và dữ liệu có hạn dùng cố định.
+Core takeaway: **Redis stores expirations as absolute timestamps on the server's timeline**. Relative commands let Redis compute the deadline itself, whereas absolute commands require the application to supply the right epoch and unit. Understanding system clocks, time synchronization, and the boundary between unit tests and real-Redis tests is essential for using TTL safely, especially for sessions, caches, and data with fixed lifetimes.

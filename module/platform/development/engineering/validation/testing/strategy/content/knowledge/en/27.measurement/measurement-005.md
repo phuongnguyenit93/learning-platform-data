@@ -1,242 +1,242 @@
-# Đánh giá lỗi được phát hiện sớm và lỗi lọt ra production
+# Evaluating Early-Detected Defects and Production Escapes
 
-Trong chiến lược kiểm thử xác thực (VALIDATION_TESTING_STRATEGY), số lượng test đã chạy hoặc tỷ lệ pass không cho biết đầy đủ khả năng phát hiện lỗi của quy trình. Một hệ thống có thể đạt tỷ lệ pass cao nhưng vẫn để nhiều lỗi quan trọng đến tay người dùng. Ngược lại, số lỗi được tìm thấy trong giai đoạn phát triển có thể tăng vì nhóm kiểm thử tốt hơn, phạm vi rộng hơn hoặc sản phẩm thay đổi nhiều hơn.
+In a validation testing strategy (`VALIDATION_TESTING_STRATEGY`), the number of executed tests or pass rate does not fully reveal a process's defect detection capability. A system can achieve a high pass rate while still letting many critical defects reach users. Conversely, the number of defects found during development may increase because the team tests better, covers a broader scope, or changes the product more frequently.
 
-Để đánh giá chất lượng phát hiện lỗi, cần xem xét **lỗi được tìm thấy ở giai đoạn nào, lỗi nào chỉ được phát hiện sau khi triển khai, mức độ ảnh hưởng của chúng và thời gian cần để phát hiện, xử lý**. Việc đo lường phải liên kết lỗi với release hoặc thay đổi gây ra, phân biệt lỗi mới với lỗi đã biết, loại bỏ bản ghi trùng và chuẩn hóa theo quy mô hoặc mức độ sử dụng khi so sánh.
+To evaluate defect detection quality, it is necessary to examine **at which stage defects are found, which defects are only detected after deployment, their impact, and the time required to detect and resolve them**. Measurement must link defects to the release or change that caused them, distinguish new defects from known ones, deduplicate records, and normalize by scale or usage when comparing.
 
-Bài học này trình bày cách xác định lỗi phát hiện sớm và lỗi lọt ra production, thiết kế chỉ số theo vòng đời, thu thập và phân loại dữ liệu, đọc kết quả theo ngữ cảnh, xây dựng ví dụ tính toán và chuyển số liệu thành hành động cải tiến.
+This lesson presents how to define early-detected defects and production escapes, design lifecycle metrics, collect and classify data, interpret results in context, construct calculation examples, and turn metrics into process improvements.
 
-## 1. Hiểu lỗi được phát hiện sớm và lỗi lọt ra production
+## 1. Understand early-detected defects and production escapes
 
-### 1.1. Lỗi được phát hiện sớm là gì?
+### 1.1. What is an early-detected defect?
 
-Lỗi được phát hiện sớm là lỗi được xác nhận trước khi phiên bản hoặc thay đổi liên quan đến người dùng production. Tùy quy trình, lỗi có thể được tìm thấy ở:
+An early-detected defect is a defect confirmed before the relevant version or change reaches production users. Depending on the process, defects can be found during:
 
-- Phân tích yêu cầu hoặc review thiết kế.
-- Review mã nguồn.
-- Unit test hoặc component test.
-- Contract test và integration test.
-- System test hoặc E2E test.
-- Kiểm thử chấp nhận người dùng (UAT).
-- Staging hoặc môi trường tiền production.
+- Requirements analysis or design reviews.
+- Source code reviews.
+- Unit tests or component tests.
+- Contract tests and integration tests.
+- System tests or E2E tests.
+- User acceptance testing (UAT).
+- Staging or pre-production environments.
 
-Phát hiện sớm giúp giảm chi phí sửa lỗi và hạn chế tác động đến người dùng, nhưng chỉ có ý nghĩa khi lỗi được ghi nhận, phân loại và xử lý đúng. Một cảnh báo scanner chưa được xác minh không nên được tính như một defect đã xác nhận. Một test thất bại do môi trường cũng không tự động là lỗi sản phẩm.
+Early detection reduces fix costs and limits user impact, but it is only meaningful when defects are properly logged, classified, and resolved. An unverified scanner warning should not be counted as a confirmed defect. A test failure caused by the environment is also not automatically a product defect.
 
-### 1.2. Lỗi lọt ra production là gì?
+### 1.2. What is a production escape?
 
-Lỗi lọt ra production (production escape hoặc escaped defect) là lỗi của sản phẩm được phát hiện lần đầu sau khi phiên bản liên quan đã được triển khai vào môi trường production. Lỗi có thể được phát hiện bởi:
+A production escape (or escaped defect) is a product defect first detected after the relevant version has been deployed into the production environment. Defects can be detected by:
 
-- Người dùng hoặc khách hàng.
-- Hệ thống giám sát và cảnh báo.
-- Bộ phận hỗ trợ hoặc vận hành.
-- Đối soát dữ liệu hoặc giao dịch.
-- Kiểm tra production có kiểm soát.
-- Điều tra sự cố hoặc phân tích sau triển khai.
+- Users or customers.
+- Monitoring and alerting systems.
+- Support or operations teams.
+- Data or transaction reconciliations.
+- Controlled production testing.
+- Incident investigations or post-deployment analyses.
 
-Không phải mọi sự cố production đều là defect của phiên bản vừa phát hành. Sự cố có thể do hạ tầng, cấu hình, thao tác vận hành, nhà cung cấp hoặc một lỗi đã tồn tại từ trước. Cần điều tra và xác định quan hệ với release trước khi đưa vào chỉ số lỗi lọt.
+Not every production incident is a defect of the newly released version. Incidents can be caused by infrastructure, configuration, operational actions, vendors, or a pre-existing bug. Investigation and release attribution are required before including it in escaped defect metrics.
 
-### 1.3. Phân biệt giai đoạn phát sinh và giai đoạn phát hiện
+### 1.3. Distinguish introduction phase and detection phase
 
-Hai mốc này thường khác nhau:
+These two milestones often differ:
 
-- **Giai đoạn phát sinh (introduction phase):** khi thay đổi tạo ra lỗi, chẳng hạn lúc viết mã, sửa schema hoặc thay đổi cấu hình.
-- **Giai đoạn phát hiện (detection phase):** khi có bằng chứng đủ để xác nhận lỗi.
+- **Introduction phase:** when a change creates the defect, such as during coding, schema edits, or configuration changes.
+- **Detection phase:** when sufficient evidence confirms the defect.
 
-Ví dụ, một lỗi phân quyền được đưa vào ở commit đầu tiên, không bị phát hiện trong unit và integration test, rồi được khách hàng báo cáo sau hai tuần production. Giai đoạn phát sinh là phát triển; giai đoạn phát hiện là production.
+For example, an authorization bug is introduced in the first commit, goes undetected in unit and integration tests, and is reported by a customer after two weeks in production. The introduction phase is development; the detection phase is production.
 
-Không nên kết luận rằng lỗi phát sinh ở production chỉ vì được phát hiện ở đó. Việc phân biệt hai mốc giúp xác định cơ hội kiểm soát nào đã bỏ lỡ và nhóm nào có thể cải thiện quy trình.
+Do not conclude a defect originated in production merely because it was detected there. Distinguishing the two milestones helps identify which control opportunities were missed and which team can improve the process.
 
-### 1.4. Phân biệt lỗi mới phát hiện với lỗi đã biết nhưng được phát hành
+### 1.4. Distinguish newly detected defects from known shipped defects
 
-Một defect được phát hiện ở staging nhưng chưa sửa trước release là lỗi đã biết được chấp nhận hoặc hoãn xử lý. Nó không phải lỗi “không được phát hiện” ở production, dù người dùng có thể gặp tác động sau triển khai.
+A defect detected in staging but left unfixed before release is a known accepted or deferred defect. It is not a defect that was “undetected” before production, even though users may encounter its impact post-deployment.
 
-Nên theo dõi riêng:
+Track separately:
 
-| Nhóm | Ý nghĩa | Ví dụ |
+| Category | Meaning | Example |
 |---|---|---|
-| Phát hiện và sửa trước release | Lỗi được tìm thấy trước production và bản sửa được xác minh. | Unit test phát hiện lỗi làm tròn; developer sửa và regression test đạt. |
-| Phát hiện trước nhưng phát hành khi còn mở | Lỗi đã biết, có thể có waiver hoặc quyết định chấp nhận rủi ro. | Lỗi hiển thị trên một browser được chấp nhận tạm thời. |
-| Phát hiện lần đầu sau release | Lỗi chưa được xác nhận trước production và được phát hiện sau triển khai. | Người dùng báo cáo không thể hoàn tất thanh toán. |
-| Sự cố không phải defect sản phẩm | Vấn đề do hạ tầng, cấu hình hoặc yếu tố bên ngoài, không được quy cho lỗi sản phẩm nếu điều tra xác nhận. | Nhà cung cấp production ngừng hoạt động ngoài phạm vi kiểm soát của ứng dụng. |
+| Detected and fixed pre-release | Defect found before production and fix verified. | Unit test catches rounding bug; developer fixes it and regression test passes. |
+| Detected earlier but released open | Known defect, possibly with a waiver or risk acceptance decision. | Display bug on one browser is temporarily accepted. |
+| First detected post-release | Defect unconfirmed before production and found after deployment. | Users report being unable to complete checkout. |
+| Non-product incident | Issue from infrastructure, configuration, or external factors, not attributed to a product bug if confirmed by investigation. | Production vendor outage outside the application's control. |
 
-Phân nhóm này tránh việc số liệu lỗi lọt bị phóng đại hoặc che giấu do cách phân loại không nhất quán.
+This categorization prevents escape metrics from being inflated or masked by inconsistent classification.
 
-## 2. Xây dựng mô hình phân loại lỗi theo vòng đời
+## 2. Build a lifecycle defect classification model
 
-### 2.1. Xác định các giai đoạn phát hiện thống nhất
+### 2.1. Define uniform detection phases
 
-Tổ chức cần một danh mục giai đoạn đủ ổn định để so sánh theo thời gian. Ví dụ:
+The organization needs a sufficiently stable list of phases to compare over time. Example:
 
-| Mã giai đoạn | Giai đoạn | Ví dụ bằng chứng |
+| Phase code | Phase | Evidence example |
 |---|---|---|
-| REQ | Phân tích yêu cầu | Review phát hiện quy tắc nghiệp vụ mâu thuẫn. |
-| DESIGN | Thiết kế/kiến trúc | Review phát hiện thiếu kiểm soát quyền ở ranh giới service. |
-| REVIEW | Review mã nguồn | Reviewer phát hiện điều kiện so sánh sai. |
-| UNIT | Unit/component test | Test logic hoặc giá trị biên thất bại. |
-| INTEGRATION | Contract/integration test | Service không xử lý đúng schema hoặc transaction. |
-| SYSTEM | System/E2E test | Luồng người dùng xuyên hệ thống không hoàn tất. |
-| UAT | Kiểm thử chấp nhận | Đại diện nghiệp vụ phát hiện hành vi không đáp ứng nhu cầu. |
-| STAGING | Tiền production | Kiểm tra ứng viên release phát hiện lỗi. |
-| PROD | Production | Người dùng, monitoring hoặc vận hành phát hiện lỗi. |
+| REQ | Requirements analysis | Review finds conflicting business rules. |
+| DESIGN | Design/architecture | Review finds missing access control at service boundaries. |
+| REVIEW | Code review | Reviewer catches incorrect comparison condition. |
+| UNIT | Unit/component test | Logic or boundary-value test fails. |
+| INTEGRATION | Contract/integration test | Service mishandles schema or transaction. |
+| SYSTEM | System/E2E test | Cross-system user flow fails to complete. |
+| UAT | Acceptance testing | Business representative discovers behavior does not meet needs. |
+| STAGING | Pre-production | Release candidate check catches bug. |
+| PROD | Production | Users, monitoring, or operations detect bug. |
 
-Danh mục có thể gộp hoặc tách theo quy trình thực tế, nhưng không nên đổi định nghĩa giữa các kỳ báo cáo mà không có ánh xạ chuyển đổi.
+Categories can be merged or split according to actual workflows, but definitions should not change between reporting periods without a conversion mapping.
 
-### 2.2. Ghi nhận giai đoạn phát sinh riêng
+### 2.2. Record introduction phase separately
 
-Khi điều tra lỗi, có thể ghi giai đoạn phát sinh ở mức mà bằng chứng hỗ trợ:
+When investigating a defect, record the introduction phase at the level supported by evidence:
 
-- Yêu cầu hoặc quy tắc nghiệp vụ.
-- Thiết kế hoặc kiến trúc.
-- Code hoặc cấu hình.
-- Tích hợp hoặc migration.
-- Triển khai hoặc vận hành.
-- Chưa xác định.
+- Requirements or business rules.
+- Design or architecture.
+- Code or configuration.
+- Integration or migration.
+- Deployment or operations.
+- Undetermined.
 
-Không nên ép người điều tra chọn một nguyên nhân nếu chưa đủ dữ liệu. Trạng thái UNKNOWN hoặc UNDER_INVESTIGATION hữu ích hơn một nhãn đoán mò.
+Do not force investigators to pick a cause if data is insufficient. `UNKNOWN` or `UNDER_INVESTIGATION` is more useful than a guessed label.
 
-### 2.3. Phân loại theo mức độ nghiêm trọng
+### 2.3. Classify by severity
 
-Số lượng lỗi không phản ánh đầy đủ mức độ tác động. Nên ghi severity theo chính sách chung, dựa trên:
+Defect counts do not fully reflect impact. Record severity according to shared policy, based on:
 
-- Mức ảnh hưởng đến người dùng.
-- Mất mát hoặc sai lệch dữ liệu.
-- Tác động tài chính.
-- Rủi ro bảo mật và quyền riêng tư.
-- Mức gián đoạn dịch vụ.
-- Phạm vi người dùng, tenant hoặc giao dịch.
-- Khả năng khôi phục và phát hiện.
+- Impact on users.
+- Data loss or corruption.
+- Financial impact.
+- Security and privacy risk.
+- Service disruption level.
+- Scope of affected users, tenants, or transactions.
+- Recoverability and detectability.
 
-Ví dụ phân loại:
+Classification example:
 
-| Mức | Mô tả định hướng |
+| Level | Guiding description |
 |---|---|
-| Critical | Mất dữ liệu nghiêm trọng, truy cập trái phép diện rộng, giao dịch sai nghiêm trọng hoặc dịch vụ cốt lõi ngừng hoạt động. |
-| High | Chức năng quan trọng bị ảnh hưởng lớn, dữ liệu hoặc giao dịch có thể sai, cần workaround đáng kể. |
-| Medium | Một phần chức năng bị ảnh hưởng, có cách thay thế hoặc phạm vi giới hạn. |
-| Low | Tác động nhỏ, chủ yếu về hiển thị hoặc tiện ích, không làm sai dữ liệu cốt lõi. |
+| Critical | Severe data loss, widespread unauthorized access, severe transaction errors, or core service outage. |
+| High | Critical functionality heavily impaired, data or transactions may be wrong, requires major workaround. |
+| Medium | Partial functionality affected, workaround available or limited scope. |
+| Low | Minor impact, mostly cosmetic or convenience, does not corrupt core data. |
 
-Severity cần được đánh giá theo tác động thực tế, không theo độ khó sửa hoặc số dòng mã thay đổi.
+Severity must be assessed by real impact, not by fix difficulty or lines of code changed.
 
-### 2.4. Xác định defect duy nhất và liên kết sự cố
+### 2.4. Identify unique defects and link incidents
 
-Một lỗi có thể tạo ra nhiều ticket từ người dùng hoặc nhiều alert. Nếu tính mỗi ticket như một defect, số liệu sẽ bị đếm trùng. Cần quy định cách gộp theo nguyên nhân gốc hoặc hành vi lỗi.
+One bug can generate many user tickets or alerts. Counting every ticket as a defect will double-count numbers. Define aggregation rules based on root cause or buggy behavior.
 
-Mỗi defect nên có:
+Each defect should have:
 
-- Defect ID duy nhất.
-- Release hoặc cohort liên quan.
-- Thành phần và chức năng bị ảnh hưởng.
-- Giai đoạn phát sinh và phát hiện.
-- Severity và mức ưu tiên.
-- Thời điểm phát hiện, xác nhận, sửa và triển khai bản sửa.
-- Incident, customer ticket hoặc alert liên quan.
-- Root cause nếu đã xác định.
-- Trạng thái và bằng chứng.
+- Unique Defect ID.
+- Related release or cohort.
+- Affected component and feature.
+- Introduction phase and detection phase.
+- Severity and priority level.
+- Timestamps for detection, confirmation, fix, and fix deployment.
+- Related incidents, customer tickets, or alerts.
+- Root cause if identified.
+- Status and evidence.
 
-Nếu một lỗi đã sửa nhưng tái xuất hiện do regression, hãy ghi nhận lần tái diễn như một sự kiện riêng và liên kết với defect gốc. Chính sách đếm cần nhất quán để vừa tránh trùng lặp vừa không che giấu việc lỗi tái diễn.
+If a fixed defect reappears due to regression, record the recurrence as a separate event and link it to the original defect. Counting policies must remain consistent to avoid duplication while not hiding defect recurrence.
 
-## 3. Xác định cohort để đo lường công bằng
+## 3. Define cohorts for fair measurement
 
-### 3.1. Cohort là gì?
+### 3.1. What is a cohort?
 
-Cohort là nhóm thay đổi, tính năng hoặc release được theo dõi như một đơn vị. Để đánh giá lỗi phát hiện sớm và lỗi lọt ra production, cần xác định các defect nào thuộc cùng một cohort.
+A cohort is a group of changes, features, or releases tracked as one unit. To evaluate early-detected defects and production escapes, determine which defects belong to the same cohort.
 
-Có thể chọn:
+Options include:
 
-- Một release hoặc phiên bản triển khai.
-- Một nhóm thay đổi được phát hành cùng nhau.
-- Một tính năng hoặc epic.
-- Một service trong một khoảng thời gian.
-- Một nhóm commit hoặc deployment có quan hệ rõ.
+- A release or deployment version.
+- A batch of changes released together.
+- A feature or epic.
+- A service over a time period.
+- A clearly related set of commits or deployments.
 
-Ví dụ, tất cả defect liên quan đến release R-42 được theo dõi trong cửa sổ 30 ngày sau khi release triển khai. Cần ghi rõ cửa sổ và quy tắc attribution.
+For example, all defects tied to release R-42 are tracked within a 30-day window after release deployment. State the window and attribution rules clearly.
 
-### 3.2. Gắn defect với release gây ra lỗi
+### 3.2. Attribute defects to the causing release
 
-Không nên quy mọi defect phát hiện trong tuần sau release cho release mới nhất. Lỗi có thể tồn tại từ phiên bản cũ hoặc phát sinh từ cấu hình và dữ liệu.
+Do not blame the latest release for every defect detected during the week after deployment. Bugs can exist from older versions or arise from configuration and data.
 
-Cần dùng bằng chứng như:
+Use evidence such as:
 
-- Commit hoặc change ID gây ra hành vi.
-- Phiên bản đầu tiên có lỗi.
-- Lịch sử deployment.
-- Log, trace và dữ liệu tái hiện.
-- Phân tích root cause.
-- Xác nhận từ owner của thành phần.
+- Commit or change ID introducing the behavior.
+- First version exhibiting the defect.
+- Deployment history.
+- Logs, traces, and reproduction data.
+- Root-cause analysis.
+- Confirmation from the component owner.
 
-Nếu chưa xác định được release, ghi trạng thái chưa rõ và không tự động phân bổ cho cohort gần nhất.
+If the release cannot be determined, mark attribution as unknown and do not automatically assign it to the nearest cohort.
 
-### 3.3. Chọn cửa sổ quan sát sau release
+### 3.3. Choose a post-release observation window
 
-Defect có thể chỉ xuất hiện khi dữ liệu tích lũy, tải tăng hoặc một điều kiện hiếm xảy ra. Cửa sổ 24 giờ có thể phù hợp với một số luồng, nhưng quá ngắn cho lỗi chỉ xuất hiện cuối tháng hoặc sau một chu kỳ thanh toán.
+Defects may only surface as data accumulates, load grows, or a rare condition occurs. A 24-hour window may suit some flows, but it is too short for bugs appearing only at month-end or after a billing cycle.
 
-Cần chọn cửa sổ theo đặc tính sản phẩm, ví dụ:
+Choose windows based on product characteristics, for example:
 
-- 7 ngày cho lỗi thường xuất hiện ngay sau triển khai.
-- 30 ngày cho một kỳ vận hành thông thường.
-- 60 hoặc 90 ngày cho luồng có chu kỳ dài.
-- Một chu kỳ nghiệp vụ đầy đủ cho đối soát, thanh toán hoặc báo cáo định kỳ.
+- 7 days for bugs typically surfacing right after deployment.
+- 30 days for a typical operating period.
+- 60 or 90 days for long-cycle workflows.
+- One full business cycle for reconciliation, billing, or periodic reporting.
 
-Các con số trên chỉ là ví dụ. Cần dùng cùng cửa sổ khi so sánh cohort tương đương và ghi rõ cohort nào chưa đủ thời gian quan sát.
+These figures are examples. Use the same window when comparing equivalent cohorts and flag cohorts that have not yet reached full observation duration.
 
-### 3.4. Xử lý defect phát hiện muộn
+### 3.4. Handle late-detected defects
 
-Nếu lỗi của release A chỉ được phát hiện trong thời gian release B đang hoạt động, cần quy về cohort A khi có bằng chứng. Nếu không thể xác định, ghi attribution unknown và báo cáo riêng.
+If a bug from release A is only detected while release B is live, attribute it to cohort A when evidence exists. If unattributable, record attribution unknown and report separately.
 
-Không nên đóng cohort quá sớm rồi bỏ qua lỗi phát hiện muộn. Báo cáo có thể hiển thị số liệu tạm thời và cập nhật khi có thêm defect được xác nhận.
+Do not close a cohort too early and ignore late-detected defects. Reports can display provisional numbers and update as more defects are confirmed.
 
-## 4. Các chỉ số phát hiện lỗi sớm và lỗi lọt
+## 4. Early detection and escape metrics
 
-### 4.1. Phân bố defect theo giai đoạn phát hiện
+### 4.1. Defect distribution by detection phase
 
-Đây là số lượng hoặc tỷ trọng defect được xác nhận lần đầu ở từng giai đoạn. Nó cho biết nơi quy trình đang phát hiện lỗi.
+This is the count or share of defects first confirmed at each phase. It shows where the process is catching defects.
 
-Có thể trình bày bằng bảng:
+Can be presented in a table:
 
-| Giai đoạn phát hiện | Số defect | Tỷ trọng |
+| Detection phase | Defect count | Share |
 |---|---:|---:|
-| Yêu cầu/thiết kế/review | 12 | 15% |
+| Requirements/design/review | 12 | 15% |
 | Unit/component | 28 | 35% |
 | Integration/API | 20 | 25% |
 | System/UAT/staging | 12 | 15% |
 | Production | 8 | 10% |
-| **Tổng** | **80** | **100%** |
+| **Total** | **80** | **100%** |
 
-Tỷ trọng cần được tính trên cùng một cohort và cùng quy tắc đếm. Nếu thay đổi số giai đoạn hoặc phạm vi, cần chú thích để người đọc hiểu.
+Shares must be calculated over the same cohort and counting rules. If phase counts or scopes change, add notes so readers understand.
 
-### 4.2. Tỷ lệ phát hiện trước production
+### 4.2. Pre-production detection rate
 
-Có thể định nghĩa tỷ lệ phát hiện trước production:
+Pre-production detection rate can be defined as:
 
 \[
 \text{Pre-production Detection Rate}
 =
-\frac{\text{Defect lần đầu phát hiện trước production}}
-{\text{Tổng defect duy nhất của cohort}}
+\frac{\text{Defects first detected before production}}
+{\text{Total unique defects in cohort}}
 \times 100\%
 \]
 
-Chỉ số này phản ánh phần defect đã được phát hiện trước khi phiên bản đến production. Nó không tự chứng minh mọi lỗi đã được sửa hoặc release an toàn.
+This metric reflects the proportion of defects caught before the version reached production. It does not by itself prove all defects were fixed or the release is safe.
 
-### 4.3. Tỷ lệ lỗi lọt ra production
+### 4.3. Production escape rate
 
-Một định nghĩa thường dùng:
+A commonly used definition:
 
 \[
 \text{Production Escape Rate}
 =
-\frac{\text{Defect lần đầu phát hiện ở production}}
-{\text{Tổng defect duy nhất của cohort}}
+\frac{\text{Defects first detected in production}}
+{\text{Total unique defects in cohort}}
 \times 100\%
 \]
 
-Khi các nhóm phát hiện trước production và production loại trừ lẫn nhau, có cùng cohort và cùng cửa sổ quan sát, hai tỷ lệ trên cộng lại bằng 100%.
+When pre-production and production groups are mutually exclusive, share the same cohort, and share the same observation window, the two rates sum to 100%.
 
-Cần ghi rõ mẫu số. Nếu chỉ tính defect đã xác nhận, không tính alert chưa xác minh; nếu một lỗi production chưa thể attribution, phải báo riêng thay vì lặng lẽ bỏ qua.
+Specify the denominator clearly. If counting only confirmed defects, exclude unverified alerts; if a production defect cannot yet be attributed, report it separately instead of silently omitting it.
 
 ### 4.4. Defect Removal Efficiency (DRE)
 
-DRE đo tỷ lệ defect được phát hiện trước production trong tổng số defect được xác nhận cho cohort:
+DRE measures the percentage of defects detected pre-production out of total confirmed defects for the cohort:
 
 \[
 \text{DRE}
@@ -246,46 +246,46 @@ DRE đo tỷ lệ defect được phát hiện trước production trong tổng 
 \times 100\%
 \]
 
-Trong đó:
+Where:
 
-- \(D_{\text{pre}}\): defect duy nhất được phát hiện lần đầu trước production.
-- \(D_{\text{prod}}\): defect duy nhất được phát hiện lần đầu sau khi triển khai production trong cửa sổ quan sát.
+- \(D_{\text{pre}}\): unique defects first detected before production.
+- \(D_{\text{prod}}\): unique defects first detected after production deployment within the observation window.
 
-Cách định nghĩa này đo hiệu quả phát hiện trước production. Nó không trực tiếp đo tỷ lệ defect đã được sửa và xác minh trước release. Nếu cần đánh giá việc xử lý, phải theo dõi thêm trạng thái đóng và xác minh bản sửa.
+This definition measures pre-production detection effectiveness. It does not directly measure the percentage of defects fixed and verified pre-release. If resolution needs evaluation, also track closure status and fix verification.
 
-Một số tổ chức dùng thuật ngữ DRE hoặc defect leakage theo định nghĩa khác. Khi triển khai, cần công bố công thức chính thức và giữ nhất quán để tránh so sánh sai.
+Some organizations use DRE or defect leakage with different definitions. When implementing, publish the official formula and keep it consistent to avoid flawed comparisons.
 
-### 4.5. Tỷ lệ defect phát hiện sớm đã được xử lý trước release
+### 4.5. Pre-release resolution rate for early-detected defects
 
-Để biết lỗi tìm được sớm có thực sự được xử lý, có thể đo:
+To know whether early-found defects were actually resolved, measure:
 
 \[
 \text{Pre-release Closure Rate}
 =
-\frac{\text{Defect phát hiện trước release đã sửa và retest đạt}}
-{\text{Defect phát hiện trước release}}
+\frac{\text{Pre-release defects fixed and passed retest}}
+{\text{Pre-release defects detected}}
 \times 100\%
 \]
 
-Defect được waiver hoặc phát hành khi còn mở không được tính là đã đóng. Chỉ tính khi có bằng chứng sửa và kiểm tra lại.
+Waived defects or those shipped open must not be counted as closed. Count only when fix and retest evidence exists.
 
-### 4.6. Tỷ lệ lỗi đã biết được phát hành
+### 4.6. Known-open release rate
 
-Theo dõi riêng số defect đã được phát hiện trước release nhưng vẫn mở tại thời điểm triển khai:
+Separately track defects detected pre-release that remain open at deployment time:
 
 \[
 \text{Known-open Release Rate}
 =
-\frac{\text{Defect đã biết còn mở khi release}}
-{\text{Defect phát hiện trước release}}
+\frac{\text{Known defects remaining open at release}}
+{\text{Pre-release defects detected}}
 \times 100\%
 \]
 
-Chỉ số này giúp thấy quyết định phát hành với lỗi đã biết. Nên phân tách theo severity và ghi liên kết waiver nếu có.
+This metric makes release decisions with known bugs visible. Segment by severity and link waivers if applicable.
 
-### 4.7. Tỷ lệ lỗi lọt có trọng số severity
+### 4.7. Severity-weighted escape rate
 
-Hai release có cùng số defect production nhưng mức ảnh hưởng có thể khác nhau. Có thể dùng trọng số severity đã thống nhất:
+Two releases may have the same count of production defects yet vastly different impacts. An agreed severity weighting can be used:
 
 \[
 \text{Weighted Escape Score}
@@ -293,225 +293,225 @@ Hai release có cùng số defect production nhưng mức ảnh hưởng có th�
 \sum_{i=1}^{n} w(s_i)
 \]
 
-Trong đó \(w(s_i)\) là trọng số được quy định cho severity của defect thứ \(i\). Ví dụ tổ chức có thể chọn Critical = 10, High = 5, Medium = 2, Low = 1.
+Where \(w(s_i)\) is the assigned weight for the severity of defect \(i\). For example, an organization might choose Critical = 10, High = 5, Medium = 2, Low = 1.
 
-Có thể tính tỷ lệ có trọng số:
+A weighted rate can be computed:
 
 \[
 \text{Weighted Escape Rate}
 =
-\frac{\text{Tổng trọng số defect production}}
-{\text{Tổng trọng số defect của cohort}}
+\frac{\text{Total weight of production defects}}
+{\text{Total weight of cohort defects}}
 \times 100\%
 \]
 
-Trọng số là quy ước quản trị, không phải thước đo khách quan tuyệt đối. Cần công bố cách gán, không thay đổi tùy tiện giữa các kỳ và luôn xem số defect Critical/High riêng.
+Weights are governance conventions, not absolute objective measures. Publish assignments, do not change them arbitrarily across periods, and always inspect Critical/High defect counts separately.
 
-### 4.8. Mật độ lỗi lọt theo mức độ sử dụng
+### 4.8. Escaped defect density by usage
 
-Số defect production tuyệt đối có thể tăng khi số người dùng hoặc giao dịch tăng. Để so sánh sản phẩm có quy mô khác nhau, có thể chuẩn hóa theo một mẫu số phù hợp:
+Absolute production defect counts can rise when user or transaction volume grows. To compare products of different scales, normalize by a suitable denominator:
 
-- Defect production trên 10.000 giao dịch.
-- Defect production trên 1.000 người dùng hoạt động.
-- Defect production trên một số lượng request.
-- Defect production trên một đơn vị quy mô thay đổi đã thống nhất.
+- Production defects per 10,000 transactions.
+- Production defects per 1,000 active users.
+- Production defects per request volume.
+- Production defects per agreed unit of change size.
 
-Ví dụ:
+Example:
 
 \[
 \text{Escaped Defects per 10,000 Transactions}
 =
-\frac{\text{Defect production được xác nhận}}
-{\text{Số giao dịch trong cùng cửa sổ}}
+\frac{\text{Confirmed production defects}}
+{\text{Transactions within the same window}}
 \times 10,000
 \]
 
-Mẫu số phải phản ánh cơ hội xuất hiện lỗi. Với lỗi chỉ ảnh hưởng chức năng xuất báo cáo, số giao dịch thanh toán có thể không phải mẫu số phù hợp. Hãy chọn exposure gắn với hành vi có nguy cơ.
+The denominator must reflect opportunities for the bug to occur. For a bug affecting only report exports, payment transaction count may not be an appropriate denominator. Choose exposure tied to the at-risk behavior.
 
-### 4.9. Thời gian phát hiện và xử lý
+### 4.9. Detection and resolution times
 
-Ngoài tỷ lệ, cần đo thời gian:
+In addition to rates, measure times:
 
-- **Time to Detect (TTD):** từ thời điểm thay đổi có lỗi được đưa vào môi trường liên quan đến khi lỗi được phát hiện.
-- **Time to Confirm:** từ phát hiện ban đầu đến xác nhận defect.
-- **Time to Fix:** từ xác nhận đến khi bản sửa sẵn sàng.
-- **Time to Verify:** từ bản sửa đến khi kiểm tra lại đạt.
-- **Time to Mitigate/Restore:** thời gian giảm tác động hoặc phục hồi dịch vụ trong production.
+- **Time to Detect (TTD):** from when the buggy change enters the relevant environment until the defect is detected.
+- **Time to Confirm:** from initial detection to defect confirmation.
+- **Time to Fix:** from confirmation until the fix is ready.
+- **Time to Verify:** from fix readiness until retest passes.
+- **Time to Mitigate/Restore:** time to reduce impact or restore service in production.
 
-Với lỗi production, có thể đo thời gian từ lúc bắt đầu ảnh hưởng đến lúc monitoring hoặc người dùng phát hiện. Cần phân biệt thời điểm phát sinh, thời điểm bắt đầu ảnh hưởng và thời điểm được phát hiện; không phải lúc nào cũng biết chính xác cả ba.
+For production defects, you can measure from impact start until monitoring or users detect it. Distinguish introduction time, impact start time, and detection time; all three are not always precisely known.
 
-## 5. Thu thập dữ liệu đáng tin cậy
+## 5. Collect reliable data
 
-### 5.1. Nguồn dữ liệu
+### 5.1. Data sources
 
-Có thể kết hợp:
+You can combine:
 
-- Issue tracker hoặc defect management.
-- Test management và CI/CD result.
-- Deployment record và release metadata.
+- Issue tracker or defect management.
+- Test management and CI/CD results.
+- Deployment records and release metadata.
 - Incident management.
-- Customer support ticket.
-- Monitoring, alert, log và trace.
-- Root cause analysis.
-- Security finding và vulnerability management.
-- Change/release approval record.
+- Customer support tickets.
+- Monitoring, alerts, logs, and traces.
+- Root-cause analyses.
+- Security findings and vulnerability management.
+- Change/release approval records.
 
-Không nên dùng một nguồn duy nhất nếu nguồn đó không ghi giai đoạn phát hiện hoặc release attribution.
+Do not rely on a single source if that source does not record detection phase or release attribution.
 
-### 5.2. Trường dữ liệu tối thiểu
+### 5.2. Minimum data fields
 
-Mỗi defect nên có các trường:
+Each defect should have these fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Defect ID | Định danh duy nhất, tránh đếm trùng. |
-| Summary và affected behavior | Mô tả hành vi sai. |
-| Product/module/service | Xác định phạm vi. |
-| Release/cohort | Liên kết với phiên bản gây ra lỗi. |
-| Introduction phase | Giai đoạn phát sinh nếu biết. |
-| Detection phase | Giai đoạn phát hiện lần đầu. |
-| First detected at | Thời điểm phát hiện đầu tiên. |
-| Confirmed at | Thời điểm xác nhận defect. |
-| Severity/priority | Đánh giá tác động và mức ưu tiên. |
-| Status at release | Đã đóng, còn mở, waived hoặc chưa rõ. |
-| Fix version | Phiên bản chứa bản sửa. |
-| Verified at | Thời điểm retest xác nhận. |
-| Customer/transaction impact | Phạm vi ảnh hưởng thực tế nếu có. |
-| Root cause | Nguyên nhân sau điều tra, có thể chưa xác định. |
-| Evidence links | Test run, incident, log, trace hoặc ticket liên quan. |
+| Defect ID | Unique identifier, prevents double counting. |
+| Summary and affected behavior | Describes the erroneous behavior. |
+| Product/module/service | Defines scope. |
+| Release/cohort | Links to the version causing the bug. |
+| Introduction phase | Phase of origin if known. |
+| Detection phase | Phase of initial detection. |
+| First detected at | Timestamp of initial detection. |
+| Confirmed at | Timestamp of defect confirmation. |
+| Severity/priority | Impact assessment and priority level. |
+| Status at release | Closed, open, waived, or unknown. |
+| Fix version | Version containing the fix. |
+| Verified at | Timestamp of retest verification. |
+| Customer/transaction impact | Actual impact scope if available. |
+| Root cause | Cause after investigation, may be undetermined. |
+| Evidence links | Related test runs, incidents, logs, traces, or tickets. |
 
-### 5.3. Quy tắc ghi nhận giai đoạn phát hiện
+### 5.3. Rules for recording detection phase
 
-Dùng giai đoạn đầu tiên có bằng chứng đủ để xác nhận defect. Nếu một cảnh báo được tạo ở unit test nhưng chỉ xác nhận là lỗi sản phẩm sau khi điều tra, cần quy định liệu detection phase là thời điểm cảnh báo hay thời điểm xác nhận.
+Use the first phase with sufficient evidence to confirm the defect. If a warning is raised in unit tests but only confirmed as a product bug after investigation, specify whether detection phase uses warning time or confirmation time.
 
-Một quy tắc thực tế là lưu cả hai thời điểm:
+A practical rule is to store both timestamps:
 
-- First observed: lần đầu có tín hiệu.
-- Confirmed: lần đầu xác nhận lỗi sản phẩm.
+- First observed: first signal observed.
+- Confirmed: first confirmation of a product defect.
 
-Báo cáo chính có thể dùng thời điểm xác nhận để tránh tính false positive, trong khi chỉ số thời gian phát hiện có thể theo dõi từ first observed để đánh giá khả năng cảnh báo. Cần thống nhất và ghi rõ cách dùng.
+Primary reports can use confirmation time to avoid counting false positives, while detection-speed metrics can track from first observed to evaluate alerting capability. Align and document usage clearly.
 
-### 5.4. Xử lý duplicate và false positive
+### 5.4. Handle duplicates and false positives
 
-Trước khi đưa vào số liệu:
+Before feeding into metrics:
 
-1. Gộp các ticket cùng một nguyên nhân gốc theo quy tắc đã thống nhất.
-2. Giữ liên kết đến mọi incident hoặc customer report.
-3. Loại false positive đã được xác nhận, nhưng lưu số lượng riêng nếu cần đánh giá chất lượng công cụ.
-4. Không xóa defect vì nó khó tái hiện; ghi trạng thái chưa xác định và bằng chứng.
-5. Tách lỗi sản phẩm khỏi lỗi hạ tầng hoặc thao tác vận hành nếu điều tra đủ căn cứ.
+1. Merge tickets with the same root cause per agreed rules.
+2. Keep links to all related incidents or customer reports.
+3. Exclude confirmed false positives, but store counts separately if tool quality needs evaluation.
+4. Do not delete a defect because it is hard to reproduce; mark status undetermined and retain evidence.
+5. Separate product bugs from infrastructure or operational issues if investigation provides sufficient grounds.
 
-Không gộp hai lỗi chỉ vì cùng thông báo nếu nguyên nhân hoặc hành vi bị ảnh hưởng khác nhau.
+Do not merge two defects solely because they share an error message if their root causes or affected behaviors differ.
 
-### 5.5. Kiểm soát chất lượng dữ liệu
+### 5.5. Data quality checks
 
-Rà soát định kỳ:
+Periodically review:
 
-- Defect có release/cohort hay chưa?
-- Detection phase có hợp lệ?
-- Severity có theo rubric chung?
-- Các ticket trùng có được liên kết?
-- Thời điểm có nhất quán timezone?
-- Defect production có được attribution?
-- Trạng thái đóng có bằng chứng retest?
-- Waiver còn hiệu lực có được ghi nhận riêng?
-- Cohort đã đủ cửa sổ quan sát chưa?
+- Does the defect have a release/cohort?
+- Is the detection phase valid?
+- Does severity follow the shared rubric?
+- Are duplicate tickets linked?
+- Are timestamps consistent in time zone?
+- Are production defects attributed?
+- Do closed statuses have retest evidence?
+- Are active waivers recorded separately?
+- Have cohorts reached full observation windows?
 
-Nếu dữ liệu thiếu, hiển thị phần unknown hoặc coverage của dữ liệu. Không tự điền bằng suy đoán chỉ để hoàn thiện dashboard.
+If data is missing, display the unknown portion or data coverage. Do not fill in guesses just to make dashboards look complete.
 
-## 6. Cách đọc và diễn giải kết quả
+## 6. How to read and interpret results
 
-### 6.1. DRE cao không tự động có nghĩa chất lượng cao
+### 6.1. High DRE does not automatically mean high quality
 
-DRE cao cho biết phần lớn defect đã biết được phát hiện trước production. Nhưng chỉ số có thể tăng vì:
+High DRE indicates most known defects were detected before production. However, the metric can rise because:
 
-- Phạm vi kiểm thử trước release tốt hơn.
-- Sản phẩm có ít thay đổi rủi ro hơn.
-- Defect production chưa được báo cáo hoặc chưa được attribution.
-- Cửa sổ quan sát quá ngắn.
-- Nhóm ghi nhận defect trước release đầy đủ hơn production.
-- Nhiều lỗi nhỏ được tìm thấy sớm nhưng lỗi nghiêm trọng vẫn lọt.
+- Pre-release test scope improved.
+- The product had fewer risky changes.
+- Production defects went unreported or unattributed.
+- The observation window was too short.
+- The team logs pre-release defects more thoroughly than production ones.
+- Many minor bugs were caught early while severe defects still escaped.
 
-Do đó, cần đọc DRE cùng severity, tác động khách hàng, coverage, known-open defects và thời gian quan sát.
+Therefore, read DRE alongside severity, customer impact, coverage, known-open defects, and observation duration.
 
-### 6.2. Số lỗi phát hiện trước release tăng có thể là tín hiệu tốt
+### 6.2. Rising pre-release defect counts can be a good sign
 
-Số defect trước production tăng không nhất thiết cho thấy chất lượng phát triển giảm. Nó có thể phản ánh:
+Rising pre-production defect counts do not necessarily show declining development quality. They can reflect:
 
-- Kiểm thử được mở rộng.
-- Review phát hiện nhiều vấn đề hơn.
-- Tính năng phức tạp hơn.
-- Nhóm ghi nhận lỗi nhất quán hơn.
-- Có thêm công cụ quan sát hoặc scanning.
+- Expanded testing.
+- Reviews catching more issues.
+- More complex features.
+- More consistent bug logging.
+- New observability or scanning tools.
 
-Cần xem tỷ lệ lỗi lọt, mức độ nghiêm trọng và xu hướng theo cohort. Nếu lỗi trước release tăng nhưng lỗi production nghiêm trọng giảm, đó có thể là dấu hiệu kiểm soát sớm hiệu quả hơn.
+Examine escape rate, severity, and trends by cohort. If pre-release defects rise while severe production defects fall, that may signal more effective early control.
 
-### 6.3. Ít lỗi production không đồng nghĩa ít rủi ro
+### 6.3. Few production defects does not equal low risk
 
-Có thể không có defect được báo cáo vì:
+Defects may go unreported because:
 
-- Người dùng chưa thực hiện hành vi bị ảnh hưởng.
-- Monitoring không quan sát được lỗi.
-- Người dùng không báo cáo.
-- Tính năng ít được sử dụng.
-- Cửa sổ quan sát chưa đủ dài.
-- Defect chưa được xác định hoặc attribution.
+- Users have not exercised the affected behavior.
+- Monitoring cannot observe the failure.
+- Users do not report issues.
+- The feature has low usage.
+- The observation window is not long enough.
+- Defects have not been identified or attributed yet.
 
-Kết hợp dữ liệu support, monitoring, giao dịch, phản hồi người dùng và kiểm tra chủ động để hiểu mức độ quan sát.
+Combine support, monitoring, transaction, user feedback, and proactive testing data to understand observability depth.
 
-### 6.4. So sánh theo xu hướng và cohort tương đương
+### 6.4. Compare by trend and equivalent cohorts
 
-So sánh các release cần xét:
+Comparing releases requires examining:
 
-- Quy mô và độ phức tạp thay đổi.
-- Số người dùng và volume giao dịch.
-- Số service hoặc thành phần thay đổi.
-- Mức độ sử dụng tính năng.
-- Phạm vi test và môi trường.
-- Cửa sổ quan sát.
-- Quy tắc severity và defect deduplication.
-- Mức độ đầy đủ của dữ liệu.
+- Change size and complexity.
+- User count and transaction volume.
+- Number of modified services or components.
+- Feature adoption level.
+- Test scope and environment.
+- Observation window.
+- Severity and defect deduplication rules.
+- Data completeness.
 
-Không nên xếp hạng nhóm phát triển chỉ bằng số lỗi production tuyệt đối. Sản phẩm có lưu lượng và phạm vi lớn hơn có nhiều cơ hội quan sát defect hơn.
+Do not rank development teams solely on absolute production defect counts. Products with higher traffic and broader scope have more opportunities to surface defects.
 
-### 6.5. Xem xét riêng lỗi nghiêm trọng
+### 6.5. Inspect severe defects separately
 
-Một defect Critical có thể quan trọng hơn hàng chục defect Low. Báo cáo nên có:
+One Critical defect can matter more than dozens of Low defects. Reports should include:
 
-- Số defect Critical/High phát hiện trước production.
-- Số defect Critical/High lọt ra production.
-- Tác động khách hàng hoặc dữ liệu.
-- Thời gian phát hiện và khắc phục.
-- Nguyên nhân và kiểm soát bị bỏ lỡ.
-- Trạng thái hành động phòng ngừa.
+- Critical/High defects detected pre-production.
+- Critical/High defects escaped to production.
+- Customer or data impact.
+- Detection and resolution times.
+- Root cause and missed controls.
+- Status of preventive actions.
 
-Không để một tỷ lệ tổng hợp tốt che khuất một lỗi nghiêm trọng.
+Do not let a good aggregate percentage hide a severe defect.
 
-## 7. Ví dụ tính toán theo một release
+## 7. Calculation example for a release
 
-Giả sử release R-42 có cửa sổ quan sát 30 ngày. Sau khi loại duplicate và xác nhận attribution, nhóm ghi nhận:
+Suppose release R-42 has a 30-day observation window. After deduplication and attribution confirmation, the team records:
 
-- 72 defect được phát hiện trước production.
-- 8 defect được phát hiện lần đầu ở production.
-- Trong 72 defect trước release, 66 đã sửa và retest đạt trước khi triển khai; 6 vẫn mở và được chấp nhận có điều kiện.
-- Trong 8 defect production: 1 High, 3 Medium và 4 Low.
-- Tổng giao dịch trong cửa sổ quan sát là 120.000.
+- 72 defects detected pre-production.
+- 8 defects first detected in production.
+- Out of 72 pre-release defects, 66 were fixed and passed retest before deployment; 6 remained open and conditionally accepted.
+- Out of 8 production defects: 1 High, 3 Medium, and 4 Low.
+- Total transactions during the observation window: 120,000.
 
-### 7.1. Tính tỷ lệ phát hiện trước production
+### 7.1. Calculate pre-production detection rate
 
-Tổng defect duy nhất trong cohort:
+Total unique defects in cohort:
 
 \[
 D_{\text{total}} = 72 + 8 = 80
 \]
 
-Tỷ lệ phát hiện trước production:
+Pre-production detection rate:
 
 \[
 \frac{72}{80} \times 100\% = 90\%
 \]
 
-### 7.2. Tính tỷ lệ lỗi lọt ra production và DRE
+### 7.2. Calculate production escape rate and DRE
 
 \[
 \text{Production Escape Rate}
@@ -519,7 +519,7 @@ Tỷ lệ phát hiện trước production:
 \frac{8}{80} \times 100\% = 10\%
 \]
 
-Theo định nghĩa đã nêu:
+Per the stated definition:
 
 \[
 \text{DRE}
@@ -527,9 +527,9 @@ Theo định nghĩa đã nêu:
 \frac{72}{72+8} \times 100\% = 90\%
 \]
 
-DRE và tỷ lệ lỗi lọt cộng lại bằng 100% trong ví dụ vì hai nhóm được định nghĩa loại trừ lẫn nhau và dữ liệu cohort đầy đủ.
+DRE and escape rate sum to 100% in this example because the two groups are mutually exclusive and cohort data is complete.
 
-### 7.3. Tính tỷ lệ đóng lỗi trước release
+### 7.3. Calculate pre-release defect closure rate
 
 \[
 \text{Pre-release Closure Rate}
@@ -537,234 +537,234 @@ DRE và tỷ lệ lỗi lọt cộng lại bằng 100% trong ví dụ vì hai nh
 \frac{66}{72} \times 100\% \approx 91.7\%
 \]
 
-Sáu defect còn mở cần được theo dõi riêng. Chúng không được tính là đã sửa chỉ vì có waiver.
+The six open defects must be tracked separately. They are not counted as fixed simply because they have waivers.
 
-### 7.4. Tính mật độ lỗi lọt
+### 7.4. Calculate escaped defect density
 
 \[
 \frac{8}{120,000} \times 10,000
 \approx 0.67
 \]
 
-Có khoảng 0,67 defect production được xác nhận trên mỗi 10.000 giao dịch trong cửa sổ quan sát. Chỉ số này chỉ phù hợp để so sánh nếu các cohort có exposure và quy tắc attribution tương tự.
+There are approximately 0.67 confirmed production defects per 10,000 transactions in the observation window. This metric is only comparable if cohorts share similar exposure and attribution rules.
 
-### 7.5. Đọc kết quả và hành động
+### 7.5. Interpreting results and taking action
 
-Không nên kết luận release tốt chỉ vì DRE đạt 90%. Nhóm cần xem:
+Do not conclude the release was good simply because DRE reached 90%. The team must check:
 
-- Defect High production có ảnh hưởng giao dịch hoặc dữ liệu không?
-- Sáu defect đã biết còn mở có được chấp nhận đúng thẩm quyền?
-- Lỗi production tập trung ở một tầng, service hoặc loại dữ liệu nào?
-- Monitoring phát hiện trước khách hàng hay sau báo cáo của khách hàng?
-- Có regression test mới nào cần bổ sung?
-- Cửa sổ 30 ngày đã đủ cho các chu kỳ nghiệp vụ chưa?
+- Did the High production defect affect transactions or data?
+- Were the six known-open defects accepted under proper authority?
+- Do production defects cluster in a particular layer, service, or data type?
+- Did monitoring catch them before customers, or after customer reports?
+- Should new regression tests be added?
+- Was the 30-day window sufficient for business cycles?
 
-Nếu defect High xuất phát từ callback thanh toán không được kiểm tra với dữ liệu lặp, hành động có thể là bổ sung integration test idempotency, cải thiện contract test và cảnh báo trạng thái giao dịch bất thường.
+If the High defect stemmed from payment callbacks not being tested with duplicate data, actions might include adding idempotency integration tests, improving contract tests, and adding alerts on anomalous transaction states.
 
-## 8. Chuyển số liệu thành cải tiến quy trình
+## 8. Turn metrics into process improvements
 
-### 8.1. Phân tích mẫu lỗi theo giai đoạn
+### 8.1. Analyze defect patterns by phase
 
-Nếu nhiều lỗi được phát hiện ở system test nhưng ít lỗi được phát hiện ở unit/integration, hãy xem:
+If many bugs are found in system tests while few are caught in unit/integration, examine:
 
-- Quy tắc nghiệp vụ có nằm trong tầng kiểm thử phù hợp?
-- Module có phụ thuộc quá chặt khiến test cục bộ khó viết?
-- Contract giữa service có được kiểm tra?
-- Test data có bao phủ trạng thái và giá trị biên?
-- Review có tập trung vào logic rủi ro?
-- Có đủ khả năng quan sát để chẩn đoán?
+- Are business rules placed in the appropriate testing layer?
+- Are modules too tightly coupled, making local tests hard to write?
+- Are service contracts tested?
+- Does test data cover states and boundary values?
+- Do reviews focus on high-risk logic?
+- Is observability sufficient for diagnosis?
 
-Mục tiêu không phải chuyển mọi lỗi xuống unit test. Một số lỗi chỉ xuất hiện khi các thành phần phối hợp và cần được phát hiện ở tầng tích hợp hoặc hệ thống.
+The goal is not to push every bug down to unit tests. Some bugs only emerge when components interact and must be caught at integration or system layers.
 
-### 8.2. Phân tích lỗi lọt theo loại rủi ro
+### 8.2. Analyze escapes by risk category
 
-Nhóm defect production theo:
+Group production defects by:
 
-- Quyền và bảo mật.
-- Tính toàn vẹn dữ liệu.
-- Tính toán hoặc giao dịch.
-- Hiệu năng và tải.
-- Tích hợp bên ngoài.
-- Giao diện và khả năng sử dụng.
-- Cấu hình và triển khai.
-- Bất đồng bộ, retry và concurrency.
+- Authorization and security.
+- Data integrity.
+- Calculation or transaction logic.
+- Performance and load.
+- External integration.
+- UI and usability.
+- Configuration and deployment.
+- Asynchrony, retries, and concurrency.
 
-Nếu lỗi tập trung ở một loại, điều chỉnh chiến lược tương ứng. Ví dụ:
+If bugs cluster in one category, adjust the strategy accordingly. Examples:
 
-| Mẫu lỗi | Hành động cải tiến có thể phù hợp |
+| Defect pattern | Suitable improvement actions |
 |---|---|
-| Truy cập chéo tài khoản | Thêm test ma trận role/object ownership ở API và review policy. |
-| Sai số tiền hoặc làm tròn | Bổ sung test biên, property-based test và đối soát tổng tiền. |
-| Callback lặp hoặc sai thứ tự | Tăng integration test về idempotency, retry và trạng thái cuối. |
-| Lỗi chỉ xuất hiện trên browser cụ thể | Mở rộng ma trận browser và kiểm tra UI có mục tiêu. |
-| Timeout dưới tải | Bổ sung performance test, kiểm tra quota và alert latency. |
-| Migration làm mất dữ liệu | Thêm test nâng cấp, rollback, backup và đối soát dữ liệu. |
-| Cấu hình production khác staging | Cải thiện config validation, drift detection và post-deploy smoke. |
+| Cross-account access | Add role/object ownership matrix tests at API layer and review policies. |
+| Incorrect amounts or rounding | Add boundary tests, property-based tests, and total reconciliation checks. |
+| Duplicate or out-of-order callbacks | Strengthen integration tests for idempotency, retries, and final state. |
+| Browser-specific bugs | Expand browser matrix and targeted UI checks. |
+| Timeouts under load | Add performance tests, verify quotas, and add latency alerts. |
+| Migration data loss | Add upgrade, rollback, backup, and data reconciliation tests. |
+| Production config differs from staging | Improve config validation, drift detection, and post-deploy smoke checks. |
 
-### 8.3. Cập nhật test strategy và test suite
+### 8.3. Update test strategy and test suite
 
-Mỗi defect quan trọng nên được xem xét để xác định:
+Each significant defect should be reviewed to determine:
 
-- Có regression test nào cần thêm?
-- Test nên đặt ở unit, API, integration hay E2E?
-- Có cần thêm dữ liệu hoặc trạng thái mới?
-- Có cần thay đổi readiness hoặc môi trường?
-- Có cần bổ sung monitoring hoặc alert?
-- Có cần sửa tiêu chí hoàn tất hoặc risk register?
+- What regression test needs to be added?
+- Should the test live at unit, API, integration, or E2E layer?
+- Are new data or states needed?
+- Should readiness checks or environments change?
+- Should monitoring or alerts be added?
+- Should completion criteria or the risk register be updated?
 
-Không phải mọi defect đều cần thêm một E2E test. Chọn tầng kiểm tra có thể tái hiện nguyên nhân với chi phí và độ ổn định phù hợp.
+Not every defect warrants adding an E2E test. Choose the testing layer that reproduces the root cause with appropriate cost and stability.
 
-### 8.4. Đo hiệu quả sau hành động
+### 8.4. Measure effectiveness after action
 
-Sau khi thay đổi quy trình, theo dõi các cohort tiếp theo để xem:
+After changing processes, monitor subsequent cohorts to see:
 
-- Loại lỗi mục tiêu có giảm không?
-- Lỗi có được phát hiện ở giai đoạn sớm hơn không?
-- Có tạo ra false positive hoặc flaky test mới không?
-- Thời gian phản hồi có tăng quá mức không?
-- Chi phí test có phù hợp với mức giảm rủi ro không?
-- Tác động khách hàng có giảm không?
+- Do target defect types decrease?
+- Are defects caught at earlier stages?
+- Were new false positives or flaky tests introduced?
+- Did feedback time increase excessively?
+- Is test cost proportional to risk reduction?
+- Did customer impact decline?
 
-Không kết luận cải tiến thành công chỉ vì một release không có lỗi. Cần đủ dữ liệu qua nhiều chu kỳ hoặc có bằng chứng trực tiếp về kiểm soát mới.
+Do not conclude an improvement succeeded just because one release had zero bugs. Sufficient data across multiple cycles or direct evidence of the new controls is required.
 
-## 9. Dashboard và báo cáo
+## 9. Dashboards and reporting
 
-### 9.1. Dashboard nên trả lời câu hỏi quản trị
+### 9.1. Dashboards should answer governance questions
 
-Một dashboard hữu ích có thể hiển thị:
+A useful dashboard can display:
 
-- Defect theo giai đoạn phát hiện.
-- Production escape rate và DRE theo cohort.
-- Defect production theo severity.
-- Known-open defects tại thời điểm release.
-- Defect density theo exposure phù hợp.
-- Thời gian phát hiện và khắc phục.
-- Nguồn phát hiện: test, monitoring, support hoặc người dùng.
-- Phạm vi dữ liệu chưa đủ hoặc chưa attribution.
-- Hành động cải tiến và trạng thái.
+- Defects by detection phase.
+- Production escape rate and DRE by cohort.
+- Production defects by severity.
+- Known-open defects at release time.
+- Defect density by suitable exposure.
+- Detection and resolution times.
+- Detection source: tests, monitoring, support, or users.
+- Incomplete or unattributed data scope.
+- Improvement actions and statuses.
 
-Không nên hiển thị một con số tổng duy nhất mà không có drill-down theo release, service, severity và detection phase.
+Do not show a single aggregate number without drill-down by release, service, severity, and detection phase.
 
-### 9.2. Báo cáo cần nêu định nghĩa
+### 9.2. Reports must state definitions
 
-Mỗi báo cáo nên công bố:
+Every report should publish:
 
-- Công thức và mẫu số.
-- Cách xác định defect duy nhất.
-- Cửa sổ quan sát.
-- Quy tắc attribution release.
-- Rubric severity.
-- Nguồn dữ liệu.
-- Số defect chưa phân loại hoặc chưa xác nhận.
-- Phần bị loại trừ và lý do.
-- Ngày cập nhật dữ liệu.
+- Formulas and denominators.
+- How unique defects are identified.
+- Observation window.
+- Release attribution rules.
+- Severity rubric.
+- Data sources.
+- Count of unclassified or unconfirmed defects.
+- Excluded items and rationale.
+- Data update timestamp.
 
-Nếu định nghĩa thay đổi, cần ghi ngày hiệu lực và không so sánh trực tiếp số liệu trước/sau khi chưa điều chỉnh.
+If definitions change, record the effective date and do not directly compare pre- and post-change numbers without adjustment.
 
-### 9.3. Tránh dùng chỉ số để quy trách nhiệm cá nhân
+### 9.3. Avoid using metrics to assign individual blame
 
-Các chỉ số phản ánh hệ thống quy trình, độ phức tạp, môi trường, phạm vi và cơ hội phát hiện. Dùng số lỗi lọt để xếp hạng cá nhân có thể khiến mọi người ngại báo cáo, hạ severity hoặc tạo nhiều test ít giá trị.
+Metrics reflect the process system, complexity, environment, scope, and detection opportunities. Using escape counts to rank individuals can make people reluctant to log bugs, downgrade severity, or write many low-value tests.
 
-Nên dùng dữ liệu để tìm lỗ hổng trong kiểm soát, ưu tiên đầu tư và cải thiện phối hợp. Đánh giá trách nhiệm cá nhân cần bối cảnh và quy trình riêng, không suy ra từ một tỷ lệ đơn lẻ.
+Use data to find control gaps, prioritize investments, and improve collaboration. Individual accountability evaluation requires context and separate processes, not inference from a single rate.
 
-## 10. Những giới hạn và sai lầm thường gặp
+## 10. Common limitations and pitfalls
 
-- **Đếm ticket thay vì defect duy nhất:** nhiều báo cáo cho cùng lỗi làm số liệu bị phóng đại.
-- **Quy mọi lỗi sau release cho release mới nhất:** attribution sai dẫn đến kết luận sai.
-- **Không có cửa sổ quan sát:** cohort mới và cũ không thể so sánh công bằng.
-- **Coi mọi lỗi production là defect sản phẩm:** bỏ qua hạ tầng, cấu hình và yếu tố bên ngoài.
-- **Coi DRE cao là chất lượng tốt tuyệt đối:** chỉ số không phản ánh đầy đủ severity và mức độ sử dụng.
-- **Chỉ xem số lượng, không xem tác động:** một lỗi Critical có thể quan trọng hơn nhiều lỗi Low.
-- **Bỏ qua lỗi đã biết được phát hành:** waiver và known-open defects cần được báo cáo riêng.
-- **Không đo mức độ sử dụng:** số lỗi tuyệt đối có thể tăng theo lượng giao dịch.
-- **Không ghi dữ liệu chưa phân loại:** unknown bị ẩn làm dashboard có vẻ chính xác hơn thực tế.
-- **Thay đổi công thức giữa các kỳ:** xu hướng mất ý nghĩa.
-- **Dùng tỷ lệ để phạt nhóm:** tạo động cơ che giấu lỗi hoặc tránh ghi nhận.
-- **Không chuyển số liệu thành hành động:** đo lường trở thành báo cáo mà không cải thiện kiểm soát.
+- **Counting tickets instead of unique defects:** multiple reports for the same bug inflate numbers.
+- **Blaming the latest release for all post-release bugs:** wrong attribution leads to wrong conclusions.
+- **Lacking an observation window:** new and old cohorts cannot be compared fairly.
+- **Treating every production issue as a product defect:** ignores infrastructure, configuration, and external factors.
+- **Treating high DRE as absolute high quality:** the metric does not fully capture severity or usage levels.
+- **Looking only at counts, not impact:** one Critical bug can outweigh many Low bugs.
+- **Ignoring known shipped defects:** waivers and known-open defects must be reported separately.
+- **Not measuring usage levels:** absolute bug counts can rise with transaction volume.
+- **Omitting unclassified data:** hiding unknowns makes dashboards look more accurate than reality.
+- **Changing formulas between periods:** trends lose meaning.
+- **Using rates to punish teams:** incentivizes hiding bugs or avoiding logging them.
+- **Failing to turn numbers into actions:** measurement becomes reporting without improving controls.
 
-## 11. Mẫu dữ liệu và quy trình đánh giá
+## 11. Data templates and review workflow
 
-### 11.1. Mẫu ghi nhận defect
+### 11.1. Defect logging template
 
 ~~~text
 Defect ID:
-Tiêu đề:
+Title:
 Product / module / service:
 Release cohort:
-Commit / change / build liên quan:
+Related commit / change / build:
 
 Introduction phase:
 Detection phase:
 First observed at:
 Confirmed at:
 Severity / priority:
-Trạng thái tại release:
+Status at release:
 Fix version:
 Verified at:
 
-Hành vi sai:
-Điều kiện tái hiện:
-Người dùng / giao dịch bị ảnh hưởng:
-Incident / customer ticket liên quan:
+Erroneous behavior:
+Reproduction conditions:
+Affected users / transactions:
+Related incident / customer ticket:
 Root cause:
-Test hoặc kiểm soát đã bỏ lỡ:
-Bằng chứng:
-Regression test cần bổ sung:
-Owner và hành động tiếp theo:
+Missed test or control:
+Evidence:
+Regression test to add:
+Owner and next action:
 ~~~
 
-### 11.2. Mẫu báo cáo cohort
+### 11.2. Cohort report template
 
 ~~~text
 Release / cohort:
-Ngày triển khai:
-Cửa sổ quan sát:
-Số giao dịch / người dùng / exposure:
-Tổng defect duy nhất được xác nhận:
+Deployment date:
+Observation window:
+Transactions / users / exposure count:
+Total unique confirmed defects:
 
-Defect phát hiện trước production:
-- Theo giai đoạn:
-- Theo severity:
-- Đã sửa và retest đạt:
-- Còn mở khi release:
+Defects detected pre-production:
+- By phase:
+- By severity:
+- Fixed and passed retest:
+- Open at release:
 
-Defect phát hiện lần đầu ở production:
-- Theo severity:
-- Theo nguồn phát hiện:
-- Theo loại tác động:
-- Đã attribution / chưa attribution:
+Defects first detected in production:
+- By severity:
+- By detection source:
+- By impact type:
+- Attributed / unattributed:
 
 Pre-production Detection Rate:
 Production Escape Rate:
 DRE:
 Pre-release Closure Rate:
 Known-open Release Rate:
-Weighted Escape Rate (nếu dùng):
+Weighted Escape Rate (if used):
 Escaped Defects per exposure:
 
-Thời gian phát hiện / xác nhận / khắc phục:
-Các giới hạn dữ liệu:
-Root cause nổi bật:
-Hành động cải tiến:
+Detection / confirmation / resolution times:
+Data limitations:
+Notable root causes:
+Improvement actions:
 Owner / deadline:
-Ngày cập nhật:
+Updated at:
 ~~~
 
-### 11.3. Checklist trước khi công bố số liệu
+### 11.3. Pre-publication checklist
 
-- [ ] Giai đoạn phát hiện và giai đoạn phát sinh được phân biệt.
-- [ ] Defect được liên kết với release/cohort bằng bằng chứng.
-- [ ] Duplicate và false positive được xử lý theo quy tắc.
-- [ ] Defect đã biết nhưng còn mở được theo dõi riêng.
-- [ ] Severity dùng rubric nhất quán.
-- [ ] Cửa sổ quan sát và exposure được công bố.
-- [ ] Công thức và mẫu số được ghi rõ.
-- [ ] Defect chưa xác định được attribution không bị phân bổ đoán.
-- [ ] Dữ liệu từ test, incident, support và monitoring được đối chiếu.
-- [ ] Các cohort đủ thời gian quan sát được phân biệt với cohort tạm thời.
-- [ ] Số liệu tổng hợp không che khuất lỗi Critical/High.
-- [ ] Có hành động cải tiến, owner và thời hạn.
+- [ ] Detection phase and introduction phase are distinguished.
+- [ ] Defects are linked to releases/cohorts with evidence.
+- [ ] Duplicates and false positives are handled per rules.
+- [ ] Known-open defects are tracked separately.
+- [ ] Severity uses a consistent rubric.
+- [ ] Observation windows and exposure are published.
+- [ ] Formulas and denominators are clearly documented.
+- [ ] Unattributed defects are not assigned by guesswork.
+- [ ] Data from tests, incidents, support, and monitoring is reconciled.
+- [ ] Cohorts with full observation windows are distinguished from provisional cohorts.
+- [ ] Aggregate figures do not mask Critical/High defects.
+- [ ] Improvement actions have owners and deadlines.
 
-## Kết luận
+## Conclusion
 
-Đánh giá khả năng phát hiện lỗi cần theo dõi cả giai đoạn phát hiện, giai đoạn phát sinh, mức độ nghiêm trọng và quan hệ giữa defect với release. DRE và production escape rate chỉ có ý nghĩa khi định nghĩa, cohort, cửa sổ quan sát và quy tắc đếm được thống nhất; đồng thời cần theo dõi riêng lỗi đã biết còn mở, mức độ đóng trước release, exposure và thời gian phát hiện. Khi dữ liệu đáng tin cậy được kết hợp với phân tích nguyên nhân và hành động cải tiến, nhóm có thể nhận ra cơ hội phát hiện sớm hơn, giảm tác động production và điều chỉnh chiến lược kiểm thử dựa trên bằng chứng.
+Evaluating defect detection capability requires tracking detection phase, introduction phase, severity, and the relationship between defects and releases. DRE and production escape rate are only meaningful when definitions, cohorts, observation windows, and counting rules are aligned; known-open bugs, pre-release closure levels, exposure, and detection times must also be tracked separately. When reliable data is combined with root-cause analysis and improvement actions, teams can spot opportunities to detect defects earlier, reduce production impact, and adjust testing strategy based on evidence.

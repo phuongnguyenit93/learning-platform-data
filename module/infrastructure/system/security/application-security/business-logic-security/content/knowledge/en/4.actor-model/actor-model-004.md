@@ -1,232 +1,232 @@
-# Tác nhân tích hợp đối tác — Partner integration actor
+# Partner integration actor
 
-## 1. Đối tác tích hợp là một tác nhân nghiệp vụ
+## 1. A partner integration is a business actor
 
-Trong một hệ thống có kết nối bên ngoài, đối tác có thể tạo yêu cầu, báo cáo kết quả hoặc yêu cầu thay đổi dữ liệu qua API, webhook, message hay tệp nhập. Những hành động đó ảnh hưởng trực tiếp tới quy trình như nhận đơn, giao hàng, tính phí hoặc hoàn tiền.
+In a system with external connections, a partner can initiate requests, report outcomes, or request data changes via APIs, webhooks, messages, or file imports. Those actions directly impact workflows such as order intake, delivery, billing, or refunds.
 
-**Partner integration actor** là tác nhân đại diện cho một đối tác bên ngoài khi phần mềm của họ tương tác với hệ thống theo một hợp đồng quyền hạn đã xác định.
+A **partner integration actor** is an actor representing an external partner when their software interacts with the system under a defined authority contract.
 
-Trong bài này, actor được hiểu là tác nhân thực hiện hành động nghiệp vụ. Tác nhân có thể là người hoặc phần mềm; với tích hợp đối tác, caller trực tiếp thường là phần mềm nhưng hành động cần được quy trách nhiệm về đúng tổ chức đối tác và danh tính tích hợp.
+In this lesson, an actor is understood as a subject performing a business action. An actor can be a person or software; for partner integrations, the direct caller is usually software, yet the action must be attributed to the right partner organization and integration identity.
 
-Một kết nối đối tác cần trả lời được:
+A partner connection must answer:
 
-- Tổ chức nào đang gọi, thông qua danh tính kỹ thuật nào?
-- Họ hành động cho chính mình hay được một tenant ủy quyền?
-- Họ được đọc, đề xuất hoặc thay đổi những đối tượng nào?
-- Những dữ kiện nào họ có thẩm quyền báo cáo?
-- Quyết định nào vẫn thuộc hệ thống hoặc chủ thể khác?
-- Khi thông điệp bị gửi lại, đến muộn hoặc credential bị lộ, bất biến nào phải tiếp tục đúng?
+- Which organization is calling, through which technical identity?
+- Are they acting for themselves or delegated by a tenant?
+- Which objects may they read, propose, or modify?
+- Which facts do they have authority to report?
+- Which decisions still belong to the system or another subject?
+- When messages are retried, arrive late, or credentials leak, which invariants must continue to hold?
 
-Kết nối đã xác thực không làm toàn bộ payload trở thành sự thật nghiệp vụ. Một đối tác hợp lệ vẫn có thể gửi sai đối tượng, báo sai trạng thái, cố vượt quyền hoặc bị chiếm quyền điều khiển.
+An authenticated connection does not make the entire payload business truth. A valid partner can still send the wrong object, report an inaccurate state, attempt privilege escalation, or be hijacked.
 
-Sau bài này, bạn cần có thể lập hồ sơ actor của một đối tác, định nghĩa phạm vi quyền, thiết kế đường xử lý lệnh/sự kiện và viết kiểm thử lạm dụng logic tương ứng.
+After this lesson, you should be able to build a partner actor profile, define permission scopes, design command/event handling paths, and write corresponding logic-abuse tests.
 
-## 2. Ví dụ xuyên suốt: đối tác giao nhận
+## 2. Running example: delivery partner
 
-Một nền tảng bán hàng thuê đối tác **FulfillCo** thực hiện một số lượt giao hàng. Nền tảng phục vụ nhiều tenant là những nhà bán hàng độc lập.
+A commerce platform engages partner **FulfillCo** to fulfill certain deliveries. The platform serves multiple tenants that are independent merchants.
 
-Đối tác được phép:
+The partner is permitted to:
 
-- Đọc phần dữ liệu cần thiết của các lượt giao đang được giao cho họ.
-- Chấp nhận nhiệm vụ.
-- Báo đã nhận hàng để vận chuyển.
-- Gửi báo cáo giao hàng và bằng chứng theo chính sách.
-- Tra cứu kết quả xử lý những thông điệp của chính tích hợp đó trong phạm vi quyền.
+- Read the necessary data subset of deliveries assigned to them.
+- Accept assignments.
+- Report pickup for transit.
+- Submit delivery reports and proof per policy.
+- Look up processing outcomes of that integration's own messages within permission scope.
 
-Đối tác không có quyền tự:
+The partner does not have authority to independently:
 
-- Thay đổi giá hàng hoặc giá mà khách phải thanh toán.
-- Phê duyệt giảm giá, hoàn tiền hoặc chi trả cho nhà bán hàng.
-- Chuyển nhiệm vụ sang đối tác khác.
-- Đọc các lượt giao chưa được giao cho mình.
-- Mạo danh quản trị viên của tenant.
-- Gán một trạng thái cuối cùng nếu quy trình yêu cầu bước xác minh riêng.
+- Change item prices or the price the customer must pay.
+- Approve discounts, refunds, or payouts to merchants.
+- Reassign tasks to another partner.
+- Read deliveries not assigned to them.
+- Impersonate a tenant administrator.
+- Set a final state if the workflow requires a separate verification step.
 
-Mã tenant, mã đối tác và mã nhiệm vụ trong payload chỉ là các tham chiếu cần kiểm tra. Quyền thực sự đến từ danh tính đã được xác thực, quan hệ ủy quyền và bản ghi giao việc phía server.
+Tenant IDs, partner IDs, and assignment IDs in payloads are merely references to validate. True authority comes from the authenticated identity, delegation relationships, and server-side assignment records.
 
-### 2.1. Hồ sơ actor mẫu
+### 2.1. Sample actor profile
 
-| Thuộc tính | Nội dung minh họa |
+| Attribute | Illustrative content |
 | --- | --- |
-| Tổ chức đối tác | FulfillCo |
-| Danh tính tích hợp | Một integration principal ổn định cho kết nối production |
-| Mục tiêu hợp lệ | Nhận và cập nhật tiến độ các lượt giao được phân công |
-| Kênh | API đối tác và thông điệp kết quả |
-| Phạm vi dữ liệu | Nhiệm vụ được giao, còn thuộc quan hệ hợp lệ, trường dữ liệu được phép |
-| Hành động | Đọc nhiệm vụ, chấp nhận, báo vận chuyển, báo giao hàng |
-| Nguồn quyền | Cấu hình tích hợp, grant của tenant và quan hệ giao việc |
-| Dữ kiện được cung cấp | Báo cáo vận hành và bằng chứng thuộc lượt giao |
-| Rủi ro | Truy cập chéo tenant, cập nhật nhiệm vụ cũ, báo giao giả, phát lại sự kiện |
-| Khi thu hồi | Ngừng chấp nhận hành động mới theo chính sách và xử lý thông điệp đang chờ có quy tắc |
+| Partner organization | FulfillCo |
+| Integration identity | A stable integration principal for production connectivity |
+| Legitimate objective | Receive and update progress on assigned deliveries |
+| Channel | Partner API and outcome messages |
+| Data scope | Assigned tasks, still under valid relationship, permitted data fields |
+| Actions | Read assignment, accept, report in-transit, report delivery |
+| Authority source | Integration configuration, tenant grants, and assignment relationships |
+| Supplied facts | Operational reports and delivery proof belonging to the trip |
+| Risks | Cross-tenant access, updating stale tasks, false delivery reporting, event replay |
+| Upon revocation | Stop accepting new actions per policy and handle pending messages under defined rules |
 
-Một hồ sơ như vậy giúp đánh giá tích hợp theo nghiệp vụ, thay vì chỉ có thông tin “API key đã được cấp”.
+Such a profile evaluates the integration in business terms rather than only knowing "an API key was issued."
 
-## 3. Phân biệt tổ chức, principal và credential
+## 3. Distinguishing organization, principal, and credential
 
-### 3.1. Ba lớp danh tính
+### 3.1. Three identity layers
 
-| Lớp | Ý nghĩa | Ví dụ |
+| Layer | Meaning | Example |
 | --- | --- | --- |
-| **Partner organization** | Tổ chức chịu trách nhiệm nghiệp vụ. | FulfillCo |
-| **Integration principal** | Danh tính phần mềm được hệ thống nhận diện và cấp quyền. | Kết nối production của FulfillCo |
-| **Credential** | Phương tiện chứng minh quyền sử dụng danh tính đó. | Key, chứng thư hoặc thông tin xác thực phù hợp giao thức |
+| **Partner organization** | Organization holding business accountability. | FulfillCo |
+| **Integration principal** | Software identity recognized and authorized by the system. | FulfillCo's production connection |
+| **Credential** | Means of proving authority to use that identity. | Key, certificate, or protocol-appropriate authentication credential |
 
-Một principal có thể có nhiều credential trong giai đoạn xoay khóa. Một tổ chức có thể có nhiều principal cho các môi trường hoặc chức năng khác nhau.
+One principal can have multiple credentials during key rotation. One organization can have multiple principals for different environments or functions.
 
-Không nên dùng key hiện tại như định danh nghiệp vụ duy nhất của đối tác. Khi xoay khóa, quan hệ sở hữu nhiệm vụ, sổ idempotency và audit vẫn phải gắn với danh tính ổn định theo hợp đồng.
+Do not use the current key as the partner's sole business identifier. During key rotation, assignment ownership, idempotency ledgers, and audit trails must still bind to the contractually stable identity.
 
-Ngược lại, không nên mặc định mọi principal của cùng một tổ chức có toàn bộ quyền như nhau. Kết nối chỉ đọc, kết nối production và công cụ hỗ trợ có thể có phạm vi khác nhau.
+Conversely, do not assume all principals of the same organization share the exact same permissions. Read-only connections, production connections, and support tools can have different scopes.
 
-### 3.2. Phần mềm đối tác có thể mang theo người khởi tạo
+### 3.2. Partner software may carry an initiator
 
-Một request có thể bắt nguồn từ nhân viên đối tác thao tác trên ứng dụng của họ:
+A request may originate from a partner employee operating their application:
 
 ```text
-Nhân viên đối tác
-    → ứng dụng đối tác
-    → integration principal
-    → nền tảng nghiệp vụ
+Partner employee
+    -> partner application
+    -> integration principal
+    -> business platform
 ```
 
-Hệ thống có thể lưu một `externalOperatorReference` phục vụ truy vết. Nhưng giá trị đó không tự trở thành một người dùng nội bộ đã xác thực.
+The system may store an `externalOperatorReference` for traceability. However, that value does not automatically become an authenticated internal user.
 
-Nếu nghiệp vụ yêu cầu quyền được ủy quyền từ một người dùng cụ thể, phải có cơ chế kiểm chứng quan hệ ủy quyền đó. Một field `onBehalfOfUserId` trong body không đủ để mạo danh người dùng.
+If business logic requires authority delegated from a specific user, a mechanism verifying that delegation relationship must exist. An `onBehalfOfUserId` field in the body is insufficient to impersonate a user.
 
-Audit nên phân biệt:
+Audit should distinguish:
 
-- Principal trực tiếp được hệ thống xác thực.
-- Tổ chức đối tác tương ứng.
-- Chủ thể ủy quyền nếu đã được kiểm chứng.
-- Tham chiếu người vận hành do đối tác cung cấp, với mức độ tin cậy phù hợp.
+- The direct principal authenticated by the system.
+- The corresponding partner organization.
+- The delegating subject if verified.
+- The operator reference provided by the partner, with an appropriate trust level.
 
-## 4. Phạm vi quyền: đối tác nào, cho tenant nào, trên nhiệm vụ nào?
+## 4. Permission scope: which partner, for which tenant, on which assignment?
 
-Có thể mô hình hóa quyết định như sau:
+The decision can be modeled as:
 
 ```text
 allow(partnerPrincipal, action, assignment) =
-    principal đang hợp lệ
-    AND integration được phép thực hiện action
-    AND tenant cho phép quan hệ tích hợp này
-    AND assignment hiện được giao cho đúng đối tác
-    AND action hợp lệ ở trạng thái và phiên bản hiện tại
-    AND các điều kiện nghiệp vụ bổ sung được thỏa
+    principal is currently valid
+    AND integration is permitted to perform action
+    AND tenant allows this integration relationship
+    AND assignment is currently assigned to the right partner
+    AND action is valid in the current state and version
+    AND additional business conditions are satisfied
 ```
 
-Đây là mô hình phân tích; cách lưu quyền và triển khai có thể khác nhau.
+This is an analytical model; permission storage and implementation may vary.
 
-### 4.1. Scope chức năng cần đi cùng scope đối tượng
+### 4.1. Functional scope must pair with object scope
 
-Một scope như `shipment.events.write` có thể cho phép gọi chức năng gửi sự kiện. Nó chưa chứng minh caller được cập nhật mọi shipment.
+A scope such as `shipment.events.write` may allow calling the event submission feature. It does not prove the caller can update every shipment.
 
-Hệ thống vẫn phải kiểm tra đối tượng cụ thể:
+The system must still check the specific object:
 
 ```text
 assignment.partnerOrganizationId == authenticatedPartnerOrganizationId
 
-assignment.tenantId thuộc phạm vi ủy quyền đang áp dụng
+assignment.tenantId is within the applicable delegation scope
 
-assignment.id và fulfillmentAttemptId khớp quan hệ giao việc hiện tại
+assignment.id and fulfillmentAttemptId match the current assignment relationship
 ```
 
-Nếu đối tác thay mã assignment trong URL và sửa được nhiệm vụ của bên khác, đó là thiếu phân quyền ở mức đối tượng. Dùng UUID khó đoán không thay thế kiểm tra này.
+If a partner swaps the assignment ID in the URL and modifies another party's task, that is missing object-level authorization. Using unpredictable UUIDs does not replace this check.
 
-### 4.2. Tenant do client chọn phải được đối chiếu
+### 4.2. Client-selected tenant must be cross-checked
 
-Đối tác có thể phục vụ tenant A và B, nhưng không có nghĩa mọi credential đều được dùng cho cả hai. Một header hoặc field tenant chỉ thể hiện ngữ cảnh được yêu cầu.
+A partner may serve tenants A and B, yet not every credential is authorized for both. A tenant header or field only indicates the requested context.
 
-Server cần đối chiếu đồng thời:
+The server must cross-check simultaneously:
 
-- Principal có grant cho tenant đó không.
-- Nhiệm vụ có thực sự thuộc tenant đó không.
-- Nhiệm vụ có được giao cho tổ chức đối tác này không.
-- Loại hành động có thuộc phạm vi grant không.
+- Does the principal have a grant for that tenant?
+- Does the assignment actually belong to that tenant?
+- Is the assignment assigned to this partner organization?
+- Does the action type fall within the grant scope?
 
-Chỉ kiểm tra một trong các quan hệ trên dễ tạo khoảng trống. Ví dụ, đối tác được phép kết nối với tenant A nhưng không được đọc mọi đơn chưa giao cho họ trong tenant A.
+Checking only one of these relationships easily leaves gaps. For example, a partner permitted to connect to tenant A still cannot read every order unassigned to them within tenant A.
 
-### 4.3. Đối tác gọi thay tenant và nguy cơ confused deputy
+### 4.3. Partners calling on behalf of tenants and confused deputy risk
 
-Nền tảng thường có quyền nội bộ rộng hơn đối tác. Nếu endpoint nhận `tenantId`, `orderId` và một hành động rồi thực hiện bằng tài khoản hệ thống mà không kiểm tra phạm vi caller, nền tảng có thể trở thành **confused deputy**: thành phần có quyền bị lợi dụng để thực hiện việc ngoài quyền của bên yêu cầu.
+The platform usually has broader internal permissions than a partner. If an endpoint accepts `tenantId`, `orderId`, and an action and executes using a system account without checking the caller's scope, the platform can become a **confused deputy**: a privileged component tricked into performing work beyond the requester's authority.
 
-Một service nội bộ được phép cập nhật mọi đơn vẫn cần biết yêu cầu từ đối tác nào và được phép tác động đến đâu. Chuyển request qua thêm một service không mở rộng quyền hợp lệ của caller.
+An internal service permitted to update any order still needs to know which partner requested it and how far it is permitted to act. Passing a request through an extra service does not expand the caller's valid permissions.
 
-## 5. Những khẳng định được tin đến mức nào?
+## 5. How far can partner assertions be trusted?
 
-| Dữ kiện/tham số | Đối tác có thể cung cấp | Server cần xác lập hoặc kiểm chứng |
+| Fact/parameter | What the partner can supply | What the server must establish or verify |
 | --- | --- | --- |
-| Mã nhiệm vụ | Nhiệm vụ muốn thao tác. | Nhiệm vụ tồn tại, thuộc tenant và đối tác đúng phạm vi. |
-| Loại sự kiện | Báo chấp nhận, nhận hàng, giao hàng. | Loại sự kiện được phép và hợp lệ theo workflow. |
-| Thời điểm xảy ra | Thời điểm vận hành do đối tác ghi nhận. | Miền giá trị, độ trễ chấp nhận, cách dùng trong quyết định. |
-| Bằng chứng giao | Tham chiếu hoặc nội dung theo hợp đồng. | Bằng chứng gắn đúng nhiệm vụ, nguồn và điều kiện chất lượng/chấp nhận. |
-| Phí vận chuyển đề xuất | Báo giá hoặc khoản đề xuất nếu được phép. | Giá có hiệu lực và điều kiện phê duyệt theo chính sách. |
-| Mã tenant/đối tác | Dữ liệu tham chiếu nếu hợp đồng có. | Danh tính và quan hệ từ ngữ cảnh đã xác thực. |
-| Kết quả hoàn tiền/chi trả | Chỉ khi có nghiệp vụ báo cáo tương ứng. | Không tự coi báo cáo vận hành là phê duyệt tài chính. |
-| Trạng thái cuối cùng | Ý định hoặc báo cáo theo hợp đồng. | Quyết định chuyển trạng thái do hệ thống có thẩm quyền thực hiện. |
+| Assignment ID | Assignment to act upon. | Assignment exists, belongs to in-scope tenant and partner. |
+| Event type | Accept, pickup, delivery reports. | Event type is permitted and valid per workflow. |
+| Occurrence time | Operational time recorded by partner. | Value domain, acceptable skew, how it is used in decisions. |
+| Delivery proof | Reference or content per contract. | Proof binds to exact assignment, origin, and quality/acceptance criteria. |
+| Proposed shipping fee | Quote or proposed charge if permitted. | Effective price and approval conditions per policy. |
+| Tenant/partner ID | Reference data if in contract. | Identity and relationships from authenticated context. |
+| Refund/payout outcome | Only when a corresponding reporting flow exists. | Do not automatically treat operational reports as financial approvals. |
+| Final state | Intent or report per contract. | State transition decision executed by authoritative system. |
 
-Một đối tác có thể là nguồn có thẩm quyền cho một loại báo cáo trong hợp đồng, nhưng không phải nguồn sự thật cho mọi hệ quả kéo theo.
+A partner may be the authoritative source for one kind of report under contract, yet not the source of truth for every downstream consequence.
 
-Ví dụ, thông điệp giao hàng có chữ ký hợp lệ chứng minh thông điệp đến từ danh tính phù hợp theo cơ chế đã cấu hình. Nó không tự chứng minh kiện hàng đã đến đúng người. Quy trình còn phụ thuộc bằng chứng, đối chiếu và mức rủi ro mà nghiệp vụ chấp nhận.
+For example, a delivery message with a valid signature proves the message came from the matching identity per configured mechanism. It does not prove the package reached the right person. The workflow still depends on proof, reconciliation, and the level of risk accepted by the business.
 
-## 6. Bất biến và state machine cho tích hợp đối tác
+## 6. Invariants and state machine for partner integrations
 
-### 6.1. Những bất biến mẫu
+### 6.1. Sample invariants
 
 ```text
-I1. Đối tác chỉ đọc/ghi đối tượng trong phạm vi được cấp và giao việc hợp lệ.
+I1. Partner only reads/writes objects within granted scope and valid assignment.
 
-I2. Payload không thể thay đổi actor, tenant sở hữu, đối tác được giao,
-    giá hay quyết định phê duyệt ngoài quyền.
+I2. Payload cannot change actor, owning tenant, assigned partner,
+    price, or out-of-scope approval decisions.
 
-I3. Một cập nhật chỉ tạo chuyển trạng thái hợp lệ
-    trên đúng nhiệm vụ và phiên bản/cycle thực hiện.
+I3. An update only produces a valid state transition
+    on the exact assignment and execution version/cycle.
 
-I4. Xử lý lại cùng thông điệp không tạo thêm tác động nghiệp vụ.
+I4. Reprocessing the same message creates no additional business effects.
 
-I5. Sự kiện cũ không được ghi đè quyết định mới
-    hoặc cập nhật nhầm một lượt thực hiện khác.
+I5. Stale events must not overwrite newer decisions
+    or mistakenly update a different fulfillment attempt.
 
-I6. Báo cáo của đối tác chỉ tạo hệ quả mà chính sách cho phép;
-    các bước phê duyệt độc lập vẫn được giữ.
+I6. Partner reports only produce policy-permitted consequences;
+    independent approval steps remain intact.
 
-I7. Quyền bị thu hồi có hiệu lực theo hợp đồng thời gian đã xác định.
+I7. Revoked permissions take effect per defined timing contract.
 
-I8. Mỗi tác động có thể truy về principal, đối tượng, nguồn và quyết định.
+I8. Every effect can be traced back to principal, object, origin, and decision.
 ```
 
-### 6.2. Tách báo cáo giao hàng khỏi xác nhận cuối cùng
+### 6.2. Separating delivery report from final confirmation
 
 ```mermaid
 stateDiagram-v2
     [*] --> ASSIGNED
-    ASSIGNED --> ACCEPTED: Đối tác chấp nhận
-    ACCEPTED --> IN_TRANSIT: Báo đã nhận hàng hợp lệ
-    IN_TRANSIT --> DELIVERY_REPORTED: Gửi báo cáo và bằng chứng
-    DELIVERY_REPORTED --> DELIVERED: Hệ thống xác minh theo chính sách
+    ASSIGNED --> ACCEPTED: Partner accepts
+    ACCEPTED --> IN_TRANSIT: Valid pickup reported
+    IN_TRANSIT --> DELIVERY_REPORTED: Report and proof submitted
+    DELIVERY_REPORTED --> DELIVERED: System verifies per policy
 ```
 
-Đây là workflow minh họa, chưa bao gồm giao thất bại, hủy, đổi đối tác và giao lại.
+This is an illustrative workflow, excluding failed delivery, cancellation, partner reassignment, and re-delivery.
 
-Trong mô hình này, đối tác được báo `DELIVERY_REPORTED`; quyền xác lập `DELIVERED` thuộc bước xác minh. Nếu một sản phẩm tin đối tác đủ để tự xác nhận giao hàng, đó phải là quyền được cấp rõ ràng với điều kiện tương ứng, không phải hệ quả vô tình của việc bind field `status`.
+In this model, the partner is allowed to report `DELIVERY_REPORTED`; authority to establish `DELIVERED` belongs to the verification step. If a product trusts a partner enough to self-confirm delivery, that must be an explicitly granted permission with corresponding conditions, not an accidental side effect of binding a `status` field.
 
-Mỗi lần giao lại cần định danh hoặc phiên bản đủ để phân biệt. Sự kiện của lần giao cũ không được áp dụng cho lần giao mới chỉ vì cùng `orderId`.
+Each re-delivery needs an identifier or version sufficient to distinguish attempts. Events from an old delivery attempt must not apply to a new attempt merely because they share the same `orderId`.
 
-## 7. Tiếp nhận request: danh tính kỹ thuật đi trước dữ liệu nghiệp vụ
+## 7. Request intake: technical identity precedes business data
 
-Một đường xử lý có thể chia thành các lớp:
+A processing path can be layered as:
 
-1. Giới hạn kích thước và xử lý định dạng theo hợp đồng.
-2. Kiểm chứng thông tin xác thực của kết nối.
-3. Ánh xạ sang principal, tổ chức đối tác và môi trường.
-4. Kiểm tra loại hành động và phạm vi được cấp.
-5. Tải đối tượng rồi kiểm tra quan hệ tenant, giao việc và phiên bản.
-6. Thực thi quy tắc nghiệp vụ cùng các bảo đảm cạnh tranh.
-7. Lưu kết quả, audit và ý định phát sự kiện nếu có.
+1. Size limits and format handling per contract.
+2. Verification of connection authentication credentials.
+3. Mapping to principal, partner organization, and environment.
+4. Checking action type and granted scope.
+5. Loading the object and checking tenant, assignment, and version relationships.
+6. Enforcing business rules alongside concurrency guarantees.
+7. Storing results, audit, and event emission intents if any.
 
-Cơ chế xác thực có thể dựa trên token, chứng thư hoặc chữ ký thông điệp tùy tích hợp. Mỗi cách cần được kiểm tra theo đúng giao thức đã chọn. Việc sở hữu một secret hoặc đi từ địa chỉ mạng quen thuộc chưa đủ xác định mọi quyền nghiệp vụ.
+Authentication mechanisms may rely on tokens, certificates, or message signatures depending on the integration. Each must be verified strictly per the chosen protocol. Possessing a secret or arriving from a familiar network address is insufficient to establish all business permissions.
 
-### 7.1. Trường nào được phép xuất hiện trong lệnh?
+### 7.1. Which fields are allowed in the command?
 
-Ví dụ lệnh báo giao hàng:
+Example delivery report command:
 
 ```http
 POST /partner/v1/assignments/asg-731/events
@@ -242,9 +242,9 @@ Content-Type: application/json
 }
 ```
 
-Command chỉ thể hiện những dữ kiện mà đối tác được phép đề xuất. Danh tính tích hợp đến từ ngữ cảnh xác thực. Chủ sở hữu tenant, partner được giao và quyền cập nhật đến từ dữ liệu server kiểm chứng.
+The command expresses only facts the partner is permitted to propose. Integration identity comes from the authentication context. Owning tenant, assigned partner, and update authority come from server-verified data.
 
-Không bind payload trực tiếp vào entity có các field như:
+Do not bind payloads directly to entities containing fields such as:
 
 ```text
 tenantId
@@ -255,36 +255,36 @@ payoutApproved
 internalRiskOverride
 ```
 
-Nếu cần cho đối tác đề xuất một giá trị liên quan, hãy có field và thao tác riêng thể hiện đúng ý nghĩa “đề xuất”, với kiểm tra hoặc phê duyệt tương ứng.
+If the partner needs to propose a related value, provide a dedicated field and operation expressing "proposal," with corresponding validation or approval.
 
-### 7.2. Chống phát lại ở lớp giao thức và ở lớp nghiệp vụ
+### 7.2. Replay protection at the protocol layer and business layer
 
-Một cơ chế ký request có thể dùng thời điểm gửi hoặc nonce để hạn chế request bị chép lại. Biện pháp này không tự bảo vệ tác động nghiệp vụ nếu đối tác gửi một request mới, được ký hợp lệ, cho cùng sự kiện.
+A request-signing mechanism may use send timestamps or nonces to limit copied requests. That measure does not protect business effects if the partner sends a new, validly signed request for the same event.
 
-Cần phân biệt:
+Distinguish:
 
-- Thời điểm request được gửi/ký.
-- Thời điểm sự kiện nghiệp vụ được báo là đã xảy ra.
-- Thời điểm server nhận và xử lý.
-- Thời điểm thay đổi được chấp nhận có hiệu lực.
+- Time the request was sent/signed.
+- Time the business event was reported to have occurred.
+- Time the server received and processed it.
+- Time the accepted change takes effect.
 
-Một sự kiện xảy ra hôm qua có thể được chuyển đến hôm nay theo hợp đồng offline. Điều đó không có nghĩa request được phép dùng thông tin xác thực đã hết hiệu lực hoặc tự quyết định quyền theo ngày quá khứ.
+An event that occurred yesterday may be delivered today under an offline contract. That does not mean the request is permitted to use expired authentication credentials or decide current permissions based on a past date.
 
-Khi retry, envelope giao thức có thể thay đổi theo yêu cầu xác thực, nhưng định danh sự kiện nghiệp vụ vẫn phải ổn định.
+On retry, the protocol envelope may change per authentication requirements, yet the business event identifier must remain stable.
 
-## 8. Sự kiện trùng, phát lại và sai thứ tự
+## 8. Duplicate, replayed, and out-of-order events
 
-### 8.1. Hợp đồng idempotency
+### 8.1. Idempotency contract
 
-Trong ví dụ, khóa thông điệp có thể được xác định theo:
+In the example, the message key can be defined by:
 
 ```text
 (stableIntegrationId, eventId)
 ```
 
-Phạm vi phải được thỏa thuận rõ. Nếu nguồn chỉ bảo đảm mã sự kiện duy nhất trong từng hệ thống con, cần thêm định danh hệ thống con vào khóa. Không mặc định mọi mã đều duy nhất toàn cầu.
+The scope must be explicitly agreed upon. If the source guarantees event ID uniqueness only within each subsystem, add the subsystem identifier to the key. Do not assume all IDs are globally unique.
 
-Một bản ghi xử lý nên liên kết:
+A processing record should link:
 
 ```text
 principal/integration
@@ -297,63 +297,63 @@ resultReference
 receivedAt
 ```
 
-Cùng key và cùng nội dung nghiệp vụ phải được xử lý như cùng một thông điệp. Cùng key nhưng nội dung khác cần bị từ chối hoặc xử lý theo cơ chế sửa sự kiện được định nghĩa, không âm thầm ghi đè.
+Same key and same business content must be treated as the same message. Same key with different content must be rejected or handled via a defined event-correction mechanism, not silently overwritten.
 
-Fingerprint cần bao gồm các field có ý nghĩa nghiệp vụ và có cách chuẩn hóa rõ. Timestamp ký request, correlation ID hoặc key dùng để xoay khóa không nên vô tình biến một retry thành nghiệp vụ mới. Kiểm chứng chữ ký và fingerprint phục vụ hai mục đích khác nhau.
+The fingerprint should include business-meaningful fields with clear normalization. Request signing timestamps, correlation IDs, or keys used for rotation should not accidentally turn a retry into new business work. Signature verification and fingerprinting serve two different purposes.
 
-Trước khi trả kết quả đã lưu, vẫn cần thực thi chính sách xác thực và quyền đọc kết quả. Biết một event ID không cấp quyền xem dữ liệu.
+Before returning a stored result, authentication policies and read permissions for the result must still be enforced. Knowing an event ID does not grant access to view data.
 
-### 8.2. Hai event ID khác nhau vẫn có thể tạo cùng tác động
+### 8.2. Two different event IDs can still produce the same effect
 
-Đối tác có thể phát hai message khác ID cùng báo một kết quả giao hàng. Khử trùng theo ID thông điệp sẽ không phát hiện đây là cùng hệ quả nghiệp vụ.
+A partner may emit two messages with different IDs both reporting a single delivery outcome. Deduplicating by message ID will not detect that they represent the same business consequence.
 
-Vì vậy cần thêm bảo đảm ở miền nghiệp vụ, chẳng hạn:
+Therefore, domain-level guarantees are also needed, such as:
 
-- Một lượt thực hiện chỉ có một xác nhận giao thành công đang có hiệu lực theo mô hình.
-- Chuyển sang trạng thái cuối không lặp lại.
-- Sự kiện tạo tác vụ xác minh hoặc tác động tiếp theo được gắn với quyết định/cycle ổn định.
-- Các tác động bên ngoài nhận cùng mã thao tác khi retry.
+- One fulfillment attempt has only one active successful delivery confirmation in the model.
+- Transitions to terminal states do not repeat.
+- Events creating verification tasks or follow-on effects bind to a stable decision/cycle.
+- External effects receive the same operation ID on retry.
 
-Không nên áp một khóa chung `(assignmentId, eventType)` cho mọi loại sự kiện. Một hành trình có thể có nhiều cập nhật vận chuyển hợp lệ. Khóa và điều kiện phải phản ánh tác động cần ngăn lặp, không chỉ tên trạng thái.
+Do not apply a blanket `(assignmentId, eventType)` key to every event type. A single journey may have multiple valid transit updates. Keys and conditions must reflect the effect whose repetition must be prevented, not merely the state name.
 
-### 8.3. Sự kiện đến muộn không được ghi lùi trạng thái
+### 8.3. Late-arriving events must not regress state
 
-Ví dụ:
+Example:
 
 ```text
-Server đã chấp nhận:
-  IN_TRANSIT → DELIVERY_REPORTED
+Server already accepted:
+  IN_TRANSIT -> DELIVERY_REPORTED
 
-Sau đó mới nhận:
-  ACCEPTED của cùng lượt thực hiện
+Later receives:
+  ACCEPTED for the same fulfillment attempt
 ```
 
-Không được gán trạng thái hiện tại thành `ACCEPTED` chỉ vì message đó đến sau.
+Do not set the current state to `ACCEPTED` merely because that message arrived later.
 
-Các cách xử lý có thể gồm:
+Handling options may include:
 
-- Ghi nhận như sự kiện lịch sử không làm lùi trạng thái.
-- Từ chối một chuyển đổi không còn hợp lệ.
-- Chờ bổ sung thông tin hoặc đối soát nếu thiếu bước bắt buộc.
-- Dùng sequence/revision do nguồn bảo đảm, trong đúng phạm vi được định nghĩa.
+- Recording as a historical event without regressing state.
+- Rejecting a transition that is no longer valid.
+- Waiting for supplemental info or reconciliation if a required step is missing.
+- Using source-guaranteed sequence/revision numbers within the defined scope.
 
-Thời điểm `occurredAt` do đối tác gửi không tự tạo ra thứ tự đáng tin cho mọi quyết định. Cũng không nên bỏ mọi message cũ một cách máy móc nếu nó chứa sự thật lịch sử cần lưu.
+The `occurredAt` time sent by the partner does not by itself create a trustworthy ordering for all decisions. Nor should every old message be mechanically discarded if it carries historical truth that needs saving.
 
-Đối với lượt giao đã hủy hoặc đã giao lại cho đối tác khác, cần kiểm tra cả assignment/cycle và chính sách hiệu lực quyền. Cùng một order không có nghĩa mọi sự kiện của mọi lần giao đều còn áp dụng được.
+For canceled deliveries or deliveries reassigned to another partner, both the assignment/cycle and permission validity policy must be checked. Same order does not mean every event from every delivery attempt remains applicable.
 
-## 9. Thực thi lệnh với transaction và kiểm soát cạnh tranh
+## 9. Executing commands with transactions and concurrency control
 
-Giả sử hai request cùng đọc assignment phiên bản 8:
+Suppose two requests both read assignment version 8:
 
-- Một request báo giao hàng.
-- Request kia báo trạng thái khác hoặc hệ thống đang thay đổi giao việc.
+- One request reports delivery.
+- The other request reports another state or the system is changing the assignment.
 
-Nếu kiểm tra trạng thái và ghi thay đổi tách rời, cả hai có thể dựa trên cùng dữ liệu đã cũ. Hệ thống cần khóa, cập nhật có điều kiện hoặc cơ chế tương đương để quyết định hợp lệ được giữ tới lúc commit.
+If state checking and writing changes are separated, both may act on the same stale data. The system needs locks, conditional updates, or an equivalent mechanism so valid decisions hold until commit.
 
-### 9.1. Phác thảo Java ở tầng ứng dụng
+### 9.1. Java sketch at the application layer
 
 ```java
-// Mã minh họa kiến trúc, không phụ thuộc framework cụ thể.
+// Architectural illustration code, independent of specific frameworks.
 record PartnerEventCommand(
     String eventId,
     PartnerEventType eventType,
@@ -372,7 +372,7 @@ PartnerEventResult handle(
         Assignment assignment = assignments.loadForUpdate(assignmentId)
             .orElseThrow(NotFound::new);
 
-        // Trong ví dụ, quyền hiện hành bắt buộc cả khi lấy lại kết quả cũ.
+        // In this example, current permissions are mandatory even when retrieving a past result.
         integrationPolicy.requireActive(principal);
         access.requireCanReport(principal, assignment);
         eventPolicy.requireAllowedType(principal, command.eventType());
@@ -409,246 +409,246 @@ PartnerEventResult handle(
 }
 ```
 
-Những điều tên hàm không tự bảo đảm:
+What method names do not guarantee by themselves:
 
-- Principal phải được tạo từ cơ chế xác thực đã kiểm chứng.
-- `requireCanReport` phải kiểm tra tenant, grant và quan hệ giao việc.
-- `inbox.claim` phải có ràng buộc duy nhất, xử lý tranh chấp cùng key và từ chối fingerprint khác; không để lệnh tiếp tục nếu chưa sở hữu quyền xử lý claim.
-- `loadForUpdate` phải thực sự khóa trong transaction đang chạy và phối hợp với các đường ghi khác.
-- `workflow` chỉ cho phép chuyển đổi do đối tác được quyền yêu cầu.
-- Bằng chứng phải gắn đúng assignment/cycle và nguồn dữ liệu phù hợp.
-- Trạng thái, inbox, audit cục bộ và outbox trong ví dụ cần được ghi theo cùng ranh giới transaction.
+- `Principal` must be constructed from verified authentication mechanisms.
+- `requireCanReport` must verify tenant, grant, and assignment relationship.
+- `inbox.claim` must enforce uniqueness, handle same-key contention, and reject differing fingerprints; do not let execution proceed without owning claim processing rights.
+- `loadForUpdate` must genuinely lock within the running transaction and coordinate with other write paths.
+- `workflow` allows only transitions the partner is authorized to request.
+- Evidence must bind to the right assignment/cycle and appropriate data source.
+- State, inbox, local audit, and outbox in the example must be written within the same transaction boundary.
 
-Đặt kiểm tra idempotency trước kiểm tra phiên bản giúp một retry đã thành công có thể nhận lại kết quả mà không bị từ chối chỉ vì chính lần xử lý trước đã tăng phiên bản. Nhưng kiểm tra quyền đọc kết quả vẫn được thực hiện trước đó theo chính sách của ví dụ.
+Placing the idempotency check before the version check allows a successful retry to retrieve its result without being rejected merely because the previous processing incremented the version. Yet the read permission check for the result is still executed beforehand per the example's policy.
 
-### 9.2. Khóa đối tượng không khóa toàn bộ hệ thống quyền
+### 9.2. Locking an object does not lock the entire permission system
 
-Nếu grant của đối tác nằm trong bảng khác hoặc service khác, khóa assignment không tự ngăn việc grant bị thu hồi đồng thời.
+If the partner's grant resides in another table or another service, locking the assignment does not automatically prevent the grant from being revoked concurrently.
 
-Cần xác định:
+Must be defined:
 
-- Quyền được xét tại thời điểm tiếp nhận hay thời điểm áp dụng?
-- Có chấp nhận một khoảng trễ thu hồi không?
-- Có cần kiểm tra phiên bản grant khi commit hoặc trước tác động nhạy cảm không?
-- Khi nguồn quyền không sẵn sàng, hành động nào được chờ và hành động nào phải từ chối?
+- Are permissions evaluated at intake time or application time?
+- Is a revocation delay acceptable?
+- Does grant version need checking at commit or before sensitive effects?
+- When the permission source is unavailable, which actions wait and which must reject?
 
-Nếu có yêu cầu thu hồi tức thời, thiết kế phải cung cấp điểm kiểm tra đáp ứng yêu cầu đó. Một cache quyền chưa hết TTL không tự bảo đảm tính tức thời.
+If immediate revocation is required, the design must provide a checkpoint satisfying that requirement. A permission cache with unexpired TTL does not guarantee immediacy.
 
-## 10. Xử lý bất đồng bộ và tác động tiếp theo
+## 10. Asynchronous processing and downstream effects
 
-Một endpoint có thể lưu message vào inbox rồi trả kết quả “đã nhận”. Worker áp dụng sau đó.
+An endpoint may store the message in an inbox and return "received." A worker applies it afterward.
 
-Phải phân biệt:
-
-```text
-RECEIVED: thông điệp đã được lưu theo hợp đồng tiếp nhận.
-APPLIED: thay đổi nghiệp vụ đã được chấp nhận và commit.
-REJECTED: thông điệp không được áp dụng, có lý do.
-PENDING_REVIEW: cần xác minh hoặc quyết định bổ sung.
-```
-
-Tên trạng thái có thể khác, nhưng đối tác cần biết phản hồi chỉ xác nhận tiếp nhận hay xác nhận đã áp dụng. Trả “đã giao hàng” khi mới lưu một báo cáo chưa được kiểm tra làm sai ý nghĩa hợp đồng.
-
-### 10.1. Worker vẫn cần ngữ cảnh actor
-
-Message đưa vào worker nên liên kết với principal, tổ chức đối tác, đối tượng và căn cứ tiếp nhận. Worker không được biến mọi message thành lệnh của một superuser nội bộ.
-
-Nếu quyền bị thu hồi hoặc nhiệm vụ được giao lại trước khi worker chạy, cần chính sách:
-
-- Lệnh đã được chấp nhận hợp lệ có được hoàn tất không?
-- Loại hành động nào bắt buộc kiểm tra quyền hiện hành?
-- Báo cáo lịch sử có được lưu nhưng không làm thay đổi trạng thái hiện tại không?
-
-Lưu một snapshot quyền giúp giải thích quyết định lúc tiếp nhận. Nó không tự trao quyền vô thời hạn cho mọi lần xử lý tương lai.
-
-### 10.2. Outbox không tự bảo đảm tác động bên ngoài chỉ một lần
-
-Khi áp dụng báo cáo tạo ra sự kiện tiếp theo, outbox có thể giúp lưu trạng thái nghiệp vụ và ý định phát message trong cùng transaction.
-
-Message vẫn có thể được gửi lặp. Consumer cần xử lý trùng và bảo vệ bất biến của chính mình.
-
-Nếu sau xác minh giao hàng có tác động nhạy cảm như chi trả, tác động đó cần:
-
-- Điều kiện nghiệp vụ và phê duyệt riêng theo chính sách.
-- Một mã thao tác ổn định.
-- Bảo đảm không tạo nghĩa vụ lặp cho cùng quyết định.
-- Đối soát khi kết quả bên ngoài chưa rõ.
-
-Một báo cáo từ đối tác không được đi xuyên chuỗi service rồi vô tình nhận quyền cao hơn ở từng bước.
-
-### 10.3. Timeout là kết quả chưa rõ
-
-Đối tác có thể gửi lại vì không biết request trước đã commit chưa. Nền tảng cũng có thể timeout khi gọi ngược sang đối tác.
-
-Retry phải giữ định danh của cùng thao tác và tuân theo hợp đồng idempotency. Không tạo tác động mới chỉ để có response dễ xử lý.
-
-Khi chưa biết bên ngoài đã thực hiện hay chưa, cần truy vấn/đối soát hoặc xử lý ngoại lệ phù hợp. Rollback database cục bộ không tự hoàn tác được tác động đã xảy ra ở hệ thống khác.
-
-## 11. Cấp quyền, thay đổi và thu hồi tích hợp
-
-### 11.1. Kết nối được đăng ký chưa có nghĩa tenant đã ủy quyền
-
-Có thể tồn tại hai quyết định riêng:
-
-1. Nền tảng nhận diện và cho phép tổ chức đối tác tích hợp.
-2. Một tenant cho phép tích hợp đó thực hiện một phạm vi công việc của mình.
-
-Đăng ký ở cấp nền tảng không tự tạo grant cho mọi tenant. Việc liên kết tenant phải do chủ thể có quyền thực hiện, với phạm vi rõ ràng.
-
-Đối tác không được tự tạo quan hệ này chỉ bằng cách gửi một mã tenant hợp lệ. Nếu có luồng tenant tự kết nối đối tác, cần kiểm chứng người thực hiện có quyền cấp quan hệ và phạm vi yêu cầu có được phép không.
-
-### 11.2. Xoay credential không làm đổi ý nghĩa nghiệp vụ
-
-Trong giai đoạn xoay khóa, hai credential có thể cùng đại diện cho một integration principal. Hệ thống cần:
-
-- Phân biệt credential dùng để xác thực với principal dùng để đánh giá quyền.
-- Lưu mã credential cần thiết cho truy vết nhưng không ghi secret.
-- Giữ phạm vi idempotency ổn định nếu hai credential thuộc cùng một nguồn sự kiện.
-- Thu hồi credential cũ mà không làm mất lịch sử nghiệp vụ.
-- Bảo đảm credential môi trường thử nghiệm không được áp dụng cho production.
-
-Nếu mỗi credential mới tạo một không gian dedup độc lập, một sự kiện cũ có thể được phát lại qua khóa mới và tạo tác động lặp.
-
-Ngược lại, nếu hai kết nối là những nguồn sự kiện độc lập thật sự, việc gộp chúng cần theo hợp đồng định danh; không gộp chỉ vì cùng tổ chức.
-
-### 11.3. Thu hồi credential khác thu hồi grant
-
-- Thu hồi một credential ngăn phương tiện đó tiếp tục xác thực.
-- Thu hồi principal ngăn danh tính tích hợp tiếp tục hoạt động theo chính sách.
-- Thu hồi grant của tenant chấm dứt phạm vi được tenant đó ủy quyền.
-- Giao lại nhiệm vụ thay đổi quan hệ trên đối tượng cụ thể.
-
-Các lớp này không thay thế nhau. Cấp credential mới không được tự khôi phục một grant tenant đã bị thu hồi. Đối tác vẫn có grant cho tenant cũng không có quyền cập nhật nhiệm vụ đã được giao lại cho bên khác.
-
-### 11.4. Sự kiện lịch sử sau khi giao lại
-
-Giả sử FulfillCo báo một mốc của lượt giao cũ sau khi nhiệm vụ đã được giao lại. Hệ thống có thể cần lưu báo cáo để đối soát, nhưng không được vì vậy sửa trạng thái của lượt giao hiện tại.
-
-Cần tách:
+Distinguish:
 
 ```text
-quyền tiếp nhận/lưu báo cáo lịch sử
-quyền thay đổi trạng thái hiện tại
-quyền tạo tác động tiếp theo
+RECEIVED: message was stored per intake contract.
+APPLIED: business change was accepted and committed.
+REJECTED: message was not applied, with reason.
+PENDING_REVIEW: requires verification or additional decision.
 ```
 
-Thời điểm do đối tác khai rằng sự kiện xảy ra trước khi thu hồi không tự chứng minh họ còn quyền thực hiện thay đổi hiện tại. Nếu chính sách cho phép hồi tố, phải có căn cứ và phạm vi cụ thể.
+Status names may differ, yet the partner needs to know whether the response confirms intake only or confirms application. Returning "delivered" when merely storing an unverified report distorts the contract's meaning.
 
-## 12. Giới hạn dữ liệu, lưu lượng và đường vào thay thế
+### 10.1. Workers still need actor context
 
-### 12.1. Chỉ chia sẻ phần dữ liệu phục vụ nhiệm vụ
+Messages handed to workers should link to the principal, partner organization, object, and intake basis. Workers must not turn every message into an internal superuser command.
 
-Quyền đọc assignment không có nghĩa được đọc toàn bộ đơn hàng hoặc hồ sơ khách hàng.
+If permissions are revoked or the task is reassigned before the worker runs, policy is needed:
 
-Ví dụ, đối tác giao nhận có thể cần tên người nhận, địa chỉ giao và thông tin liên hệ theo chính sách. Họ thường không cần giá vốn, ghi chú rủi ro nội bộ, phương thức thanh toán đầy đủ hoặc các đơn khác của khách hàng.
+- Are validly accepted commands completed?
+- Which action types require checking current permissions?
+- Are historical reports saved without altering current state?
 
-Cần kiểm tra cả:
+Storing a permission snapshot helps explain the decision at intake. It does not automatically grant indefinite authority for all future processing.
 
-- API chi tiết.
-- API danh sách và tìm kiếm.
-- Xuất dữ liệu.
-- URL tải bằng chứng.
-- Endpoint tra cứu trạng thái message.
-- Thông báo lỗi và log gửi lại cho đối tác.
+### 10.2. Outbox does not guarantee external effects happen only once
 
-Một API chi tiết được bảo vệ nhưng API danh sách trả toàn bộ tenant vẫn làm lộ dữ liệu ngoài phạm vi.
+When applying a report produces a downstream event, an outbox helps store business state and message emission intent in the same transaction.
 
-Nếu dùng URL có thời hạn để tải dữ liệu, cần xác định đối tượng, phạm vi và thời hạn được cấp; URL không được trở thành đường đọc vĩnh viễn ngoài chính sách.
+Messages can still be delivered repeatedly. Consumers must handle duplicates and guard their own invariants.
 
-### 12.2. Thông báo lỗi cần nhất quán với quyền
+If sensitive effects follow delivery verification, such as payouts, those effects require:
 
-API cần cho đối tác biết trạng thái xử lý đủ để sửa lỗi và retry, nhưng không tiết lộ dữ liệu của nhiệm vụ ngoài quyền.
+- Dedicated business conditions and approvals per policy.
+- A stable operation ID.
+- Guarantees against creating duplicate obligations for the same decision.
+- Reconciliation when external outcomes are unknown.
 
-Mã lỗi có thể phân biệt dữ liệu không hợp lệ, xung đột phiên bản hoặc key trùng khác nội dung trong phạm vi được phép. Với đối tượng không được đọc, hợp đồng cần tránh tiết lộ chi tiết không cần thiết.
+A partner report must not travel through a chain of services and inadvertently gain higher privileges at each hop.
 
-Lỗi nội bộ không nên trả raw token, câu truy vấn, dữ liệu tenant khác hoặc thông tin xác thực tích hợp.
+### 10.3. Timeout is an unknown outcome
 
-### 12.3. Giới hạn lưu lượng theo tác nhân phù hợp
+A partner may retry because it does not know whether the previous request committed. The platform may also time out when calling back to the partner.
 
-Rate limit theo IP có thể hỗ trợ bảo vệ hạ tầng, nhưng một đối tác có thể dùng nhiều IP. Nhiều đối tác cũng có thể đi qua hạ tầng mạng dùng chung.
+Retries must preserve the identifier of the same operation and obey the idempotency contract. Do not create new effects just to obtain an easier-to-handle response.
 
-Có thể cần giới hạn theo integration principal, tổ chức đối tác, tenant và loại tác vụ. Với xử lý nền, cần tránh một tích hợp gửi lượng lớn message làm các tích hợp khác bị bỏ đói.
+When unsure whether an external party executed, query/reconcile or apply appropriate exception handling. Local database rollback does not undo effects that already occurred in another system.
 
-Giới hạn kỹ thuật không thay thế bất biến nghiệp vụ. Một request duy nhất cập nhật nhầm đơn vẫn là sai, dù đối tác chưa chạm ngưỡng lưu lượng.
+## 11. Granting, changing, and revoking integrations
 
-### 12.4. Batch, import và công cụ hỗ trợ cũng mang actor
+### 11.1. Registered connection does not mean tenant delegated
 
-Một tệp nhập hoặc lô sự kiện cần giữ được nguồn đối tác và kiểm tra từng đối tượng theo hợp đồng. Không chuyển cả lô thành quyền của admin chỉ vì nó được xử lý offline.
+Two separate decisions can exist:
 
-Cần xác định lô có tính nguyên tử toàn bộ hay trả kết quả từng phần. Nếu có thành công từng phần, retry phải nhận diện các item đã được xử lý để không nhân tác động.
+1. The platform recognizes and permits the partner organization to integrate.
+2. A tenant permits that integration to perform a scope of its work.
 
-Các endpoint phiên bản cũ, thao tác sửa tay và job đối soát cũng phải thực thi cùng bất biến hoặc có quyền ngoại lệ được ghi nhận rõ.
+Platform-level registration does not automatically create grants for all tenants. Tenant linking must be performed by an authorized subject, with an explicit scope.
 
-## 13. Những chuỗi lạm dụng cần nhận diện
+A partner must not self-create this relationship merely by sending a valid tenant ID. If a tenant self-connect flow exists for partners, verify the actor has authority to grant the relationship and the requested scope is allowed.
 
-| Chuỗi thao tác | Điểm yếu bị khai thác | Quy tắc cần bảo vệ |
+### 11.2. Credential rotation does not change business meaning
+
+During key rotation, two credentials may simultaneously represent one integration principal. The system must:
+
+- Distinguish the credential used for authentication from the principal used for authorization.
+- Log credential IDs needed for traceability without logging secrets.
+- Keep idempotency scope stable if both credentials belong to the same event source.
+- Revoke old credentials without losing business history.
+- Ensure test environment credentials do not apply to production.
+
+If each new credential creates an independent dedup namespace, an old event can be replayed via the new key and create duplicate effects.
+
+Conversely, if two connections are genuinely independent event sources, merging them must follow an identity contract; do not merge solely because they belong to the same organization.
+
+### 11.3. Revoking a credential differs from revoking a grant
+
+- Revoking a credential stops that specific means from continuing to authenticate.
+- Revoking a principal stops the integration identity from continuing to operate per policy.
+- Revoking a tenant's grant terminates the scope delegated by that tenant.
+- Reassigning an assignment changes the relationship on a specific object.
+
+These layers do not substitute for each other. Issuing a new credential must not automatically restore a revoked tenant grant. A partner still holding a tenant grant also lacks permission to update an assignment already reassigned to another party.
+
+### 11.4. Historical events after reassignment
+
+Suppose FulfillCo reports a milestone for an old trip after the assignment was reassigned. The system may need to store the report for reconciliation, yet must not therefore alter the state of the current delivery.
+
+Separate:
+
+```text
+permission to receive/store historical report
+permission to modify current state
+permission to trigger downstream effects
+```
+
+A partner-declared timestamp claiming the event occurred before revocation does not prove they still hold authority to perform current state changes. If policy allows retroactive updates, specific grounds and scope must exist.
+
+## 12. Data limits, rate limits, and alternative entry paths
+
+### 12.1. Share only the data subset serving the task
+
+Permission to read an assignment does not mean reading the entire order or customer profile.
+
+For example, a delivery partner may need the recipient name, shipping address, and contact info per policy. They typically do not need cost price, internal risk notes, full payment methods, or other orders of the customer.
+
+Must check all of:
+
+- Detail APIs.
+- List and search APIs.
+- Data exports.
+- Evidence download URLs.
+- Message status lookup endpoints.
+- Error messages and logs returned to the partner.
+
+A protected detail API paired with a list API returning the entire tenant still leaks out-of-scope data.
+
+If using expiring URLs to download data, specify the object, scope, and granted duration; URLs must not become permanent out-of-policy read paths.
+
+### 12.2. Error messages must be consistent with permissions
+
+APIs need to give partners enough processing status to fix errors and retry, without exposing data of out-of-scope assignments.
+
+Error codes can distinguish invalid data, version conflicts, or duplicate keys with differing payloads within allowed scope. For objects unreadable to the caller, the contract should avoid disclosing unnecessary details.
+
+Internal errors should not return raw tokens, SQL queries, other tenants' data, or integration authentication details.
+
+### 12.3. Rate limit by the appropriate actor
+
+IP-based rate limits can help protect infrastructure, yet one partner may use multiple IPs. Multiple partners may also traverse shared network infrastructure.
+
+Limits may be needed per integration principal, partner organization, tenant, and task type. For background processing, prevent one integration sending a flood of messages from starving other integrations.
+
+Technical limits do not replace business invariants. A single request updating the wrong order is still wrong, even if the partner has not hit a rate threshold.
+
+### 12.4. Batches, imports, and support tools also carry an actor
+
+An import file or event batch must retain partner provenance and check every object per contract. Do not elevate an entire batch to admin permissions merely because it is processed offline.
+
+Determine whether the batch is all-or-nothing atomic or returns partial results. If partial success exists, retries must recognize already-processed items so effects are not multiplied.
+
+Legacy endpoints, manual edits, and reconciliation jobs must also enforce the same invariants or hold explicitly recorded exception privileges.
+
+## 13. Abuse sequences to recognize
+
+| Action sequence | Exploited weakness | Rule to protect |
 | --- | --- | --- |
-| Đổi assignment ID trong URL. | Chỉ kiểm tra API scope. | Phân quyền trên đúng nhiệm vụ. |
-| Gửi tenant của khách hàng khác. | Tin tenant trong body/header. | Quan hệ principal–tenant–object. |
-| Gửi `status=DELIVERED` thay báo cáo. | Bind trực tiếp entity. | Quyền ở mức thuộc tính và chuyển trạng thái. |
-| Gửi giá mới kèm tiến độ giao. | Không giới hạn field đối tác được sửa. | Giá và phê duyệt có nguồn thẩm quyền riêng. |
-| Dùng `onBehalfOfUserId` của admin. | Tin tham chiếu caller khai như danh tính đã kiểm chứng. | Phân biệt principal và chủ thể ủy quyền. |
-| Phát lại cùng sự kiện qua credential mới. | Dedup gắn với khóa thay vì danh tính ổn định. | Một thông điệp không tạo nhiều tác động. |
-| Đổi event ID rồi gửi lại cùng kết quả cuối. | Chỉ khử trùng ở lớp message. | Bất biến và khóa tác động nghiệp vụ. |
-| Gửi mốc cũ sau khi giao lại. | Chỉ đối chiếu order ID. | Đúng assignment/cycle và hiệu lực quyền. |
-| Tự khai thời điểm quá khứ. | Dùng thời điểm client để quyết định quyền hiện tại. | Nguồn thời gian và chính sách hồi tố. |
-| Báo giao xong để kích hoạt chi trả. | Đồng nhất báo cáo đối tác với phê duyệt hệ quả. | Kiểm chứng và phân tách nhiệm vụ. |
-| Bỏ qua API qua tệp nhập. | Worker xử lý mọi item bằng quyền hệ thống rộng. | Actor và phạm vi được giữ qua mọi kênh. |
+| Swap assignment ID in URL. | Checking only API scope. | Authorization on exact assignment. |
+| Send another customer's tenant. | Trusting tenant in body/header. | Principal–tenant–object relationship. |
+| Send `status=DELIVERED` instead of report. | Direct entity binding. | Attribute-level permissions and state transitions. |
+| Send new price along with progress update. | Not restricting editable partner fields. | Separate authoritative sources for price and approval. |
+| Use admin's `onBehalfOfUserId`. | Trusting caller-declared reference as verified identity. | Separate principal and delegating subject. |
+| Replay same event via new credential. | Dedup bound to key instead of stable identity. | Single message creates no duplicate effects. |
+| Change event ID and resend same final outcome. | Deduplicating only at message layer. | Business invariants and business effect locks. |
+| Send old milestone after reassignment. | Matching only order ID. | Exact assignment/cycle and permission validity. |
+| Self-declare past timestamp. | Using client timestamp to decide current permissions. | Authoritative clock and retroactive policy. |
+| Report delivered to trigger payout. | Equating partner report with consequence approval. | Verification and separation of duties. |
+| Bypass API via import file. | Worker processes all items with broad system permissions. | Actor and scope preserved across all channels. |
 
-Những yêu cầu này có thể hoàn toàn hợp lệ về JSON và được xác thực bằng credential thật. Tấn công logic nằm ở việc đạt một hệ quả mà quyền hoặc workflow không cho phép.
+These requests can be completely valid JSON and authenticated with real credentials. The logic attack lies in achieving an outcome not permitted by authorization or workflow.
 
-## 14. Kiểm thử tích hợp như một đối tác có chủ đích
+## 14. Testing integrations as an adversarial partner
 
-Mỗi kiểm thử cần quan sát trạng thái đối tượng, inbox, outbox, tác động tiếp theo và dữ liệu trả về. Một response từ chối chưa đủ nếu hệ thống đã ghi trạng thái hoặc phát message trái phép trước đó.
+Each test must observe object state, inbox, outbox, downstream effects, and returned data. A rejection response is insufficient if the system already wrote state or emitted unauthorized messages beforehand.
 
-| Tình huống | Cách thực hiện | Bằng chứng cần có |
+| Scenario | How to execute | Evidence required |
 | --- | --- | --- |
-| Sai đối tác | Principal A gửi event cho assignment của B. | Không đọc/sửa được dữ liệu hoặc tạo tác động. |
-| Sai tenant | Principal chỉ được tenant A ủy quyền gọi nhiệm vụ tenant B. | Không vượt phạm vi tenant. |
-| Có grant nhưng chưa được giao việc | Gọi một assignment khác cùng tenant. | Grant tenant không trở thành quyền trên mọi đối tượng. |
-| Field ngoài quyền | Thêm giá, tenant sở hữu hoặc cờ phê duyệt vào body. | Không thay đổi dữ kiện server quản lý. |
-| Giả người ủy quyền | Gửi mã admin trong `onBehalfOfUserId`. | Không nhận quyền của admin từ field tự khai. |
-| Bỏ qua bước | Báo giao khi chưa có bước bắt buộc trước đó. | Không chuyển trạng thái ngoài quy tắc. |
-| Cùng key, cùng nội dung | Gửi lại sau khi mất response. | Một kết quả nghiệp vụ, không thêm outbox/tác động lặp. |
-| Cùng key, khác nhiệm vụ/nội dung | Dùng lại event ID với assignment khác. | Từ chối xung đột theo hợp đồng. |
-| Hai key, cùng kết quả cuối | Phát hai message cho một lượt đã hoàn tất. | Không lặp hệ quả nhạy cảm. |
-| Thông điệp sai thứ tự | Gửi mốc trước sau khi đã có mốc sau. | Không ghi lùi trạng thái ngoài chính sách. |
-| Sai lượt thực hiện | Sự kiện attempt cũ dùng cho attempt mới. | Không áp dụng nhầm cycle. |
-| Cạnh tranh phiên bản | Hai lệnh cùng dựa trên một version. | Chỉ các cập nhật tương thích được chấp nhận; không mất quyết định. |
-| Xoay credential | Gửi lại message cũ bằng credential mới của cùng principal. | Không né không gian idempotency. |
-| Thu hồi grant | Principal còn xác thực được nhưng tenant đã ngắt kết nối. | Không tiếp tục thực hiện hành động mới ngoài chính sách. |
-| Thu hồi khi message đang chờ | Tạm dừng worker, thu hồi, sau đó chạy lại. | Hành vi khớp quy tắc tiếp nhận/thực thi đã công bố. |
-| Credential thử nghiệm | Dùng thông tin của môi trường test vào production. | Không được xác thực/cấp quyền sai môi trường. |
-| Xử lý lô một phần | Một số item đã commit rồi retry cả lô. | Không nhân tác động các item đã hoàn tất. |
-| Timeout tác động ngoài | Giả lập đối tác đã thực hiện nhưng mất phản hồi. | Dùng cùng operation và đối soát, không tạo việc mới tùy tiện. |
-| Đọc danh sách và kết quả | Liệt kê, tra cứu receipt hoặc tải bằng chứng. | Không lộ dữ liệu ngoài phạm vi được cấp. |
+| Wrong partner | Principal A sends event for B's assignment. | Cannot read/modify data or create effects. |
+| Wrong tenant | Principal delegated only by tenant A calls tenant B assignment. | Does not cross tenant scope. |
+| Has grant but unassigned | Call another assignment in same tenant. | Tenant grant does not become authority over all objects. |
+| Out-of-scope fields | Add price, owning tenant, or approval flags to body. | Does not alter server-managed facts. |
+| Spoofed delegator | Send admin ID in `onBehalfOfUserId`. | Does not receive admin permissions from self-declared field. |
+| Step skipping | Report delivery without required prior step. | Does not transition state outside rules. |
+| Same key, same content | Resend after lost response. | One business outcome, no duplicate outbox/effects. |
+| Same key, different assignment/content | Reuse event ID with another assignment. | Conflict rejected per contract. |
+| Two keys, same final outcome | Emit two messages for an already completed attempt. | Does not repeat sensitive consequences. |
+| Out-of-order messages | Send earlier milestone after later milestone arrived. | Does not regress state outside policy. |
+| Wrong attempt | Event from old attempt applied to new attempt. | Does not misapply across cycles. |
+| Version contention | Two commands both based on same version. | Only compatible updates accepted; no lost decisions. |
+| Credential rotation | Resend old message using new credential of same principal. | Does not evade idempotency namespace. |
+| Grant revocation | Principal still authenticates, yet tenant disconnected. | Does not continue executing new out-of-policy actions. |
+| Revocation while message pending | Pause worker, revoke, then resume. | Behavior matches published intake/execution rules. |
+| Test credentials | Use test environment credentials in production. | Not authenticated/authorized in wrong environment. |
+| Partial batch processing | Some items committed then entire batch retried. | Does not multiply effects on completed items. |
+| External effect timeout | Simulate partner executed, response lost. | Uses same operation and reconciles, does not create arbitrary new work. |
+| Reading lists and outcomes | List, look up receipts, or download proofs. | Does not leak data outside granted scope. |
 
-### 14.1. Cạnh tranh cần được tạo có chủ đích
+### 14.1. Contention must be induced intentionally
 
-Để kiểm tra hai request cùng dựa trên một version, dùng điểm đồng bộ trong bộ kiểm thử để chúng cùng đến giai đoạn tranh chấp. Kiểm tra số dòng được cập nhật, số bản ghi đã commit và bất biến cuối cùng.
+To test two requests both based on one version, use synchronization barriers in the test suite so they arrive at the contention point together. Check updated row counts, committed records, and final invariants.
 
-Các bảo đảm của unique constraint, khóa và isolation cần kiểm tra ở mức tích hợp với database phù hợp. Mock repository không chứng minh được chúng.
+Guarantees of unique constraints, locks, and isolation must be tested at the integration level with an appropriate database. Mock repositories do not prove them.
 
-### 14.2. Kiểm thử lỗi giữa các bước
+### 14.2. Testing failures between steps
 
-Mô phỏng lỗi:
+Simulate failures:
 
-- Sau khi claim message nhưng trước cập nhật assignment.
-- Sau cập nhật assignment nhưng trước ghi outbox.
-- Sau commit nhưng trước trả response.
-- Sau gửi message ngoài nhưng trước ghi kết quả cục bộ.
+- After claiming message but before updating assignment.
+- After updating assignment but before writing outbox.
+- After commit but before returning response.
+- After sending external message but before recording local result.
 
-Hai lỗi đầu cần được xử lý theo ranh giới transaction đã thiết kế. Lỗi sau commit cần retry trả lại kết quả phù hợp. Lỗi liên quan tác động ngoài cần idempotency hoặc đối soát; rollback cục bộ không đủ.
+The first two failures must be handled per the designed transaction boundary. Post-commit failures need retries returning the appropriate result. Failures involving external effects need idempotency or reconciliation; local rollback is insufficient.
 
-## 15. Audit: giải thích được ai đã làm gì và dựa vào quyền nào
+## 15. Audit: explaining who did what and under what authority
 
-Một dấu vết có thể gồm:
+A trail can include:
 
 ```text
 partnerOrganizationId
 stableIntegrationId
 credentialReference
-verifiedDelegationReference, nếu có
+verifiedDelegationReference, if any
 tenantId, assignmentId, fulfillmentAttemptId
 externalEventId, operationId, correlationId
 action, previousState, nextState
@@ -657,24 +657,24 @@ decision, reasonCode
 reportedOccurredAt, receivedAt, appliedAt
 ```
 
-Các mốc thời gian phục vụ mục đích khác nhau nên cần giữ ý nghĩa rõ ràng. `reportedOccurredAt` là thời điểm đối tác khai; `receivedAt` và `appliedAt` là mốc hệ thống ghi nhận.
+Timestamps serve different purposes so their meanings must remain clear. `reportedOccurredAt` is the partner-declared time; `receivedAt` and `appliedAt` are system-recorded milestones.
 
-Không ghi secret, access token hoặc toàn bộ bằng chứng chứa thông tin nhạy cảm vào log chỉ để dễ tra cứu. Lưu tham chiếu và dữ kiện đủ giải thích quyết định theo nhu cầu.
+Do not log secrets, access tokens, or entire proofs containing sensitive information merely for lookup convenience. Store references and facts sufficient to explain decisions as needed.
 
-Cần theo dõi các dấu hiệu như:
+Signals to monitor include:
 
-- Nhiều lần truy cập assignment ngoài quyền.
-- Xung đột cùng event ID nhưng khác payload.
-- Sự kiện cho attempt đã kết thúc hoặc đã giao lại.
-- Tỷ lệ báo giao thiếu bằng chứng tăng.
-- Sự kiện tồn đọng sau thu hồi tích hợp.
-- Tác động nghiệp vụ không có nguồn sự kiện/quyết định tương ứng.
+- Repeated accesses to unauthorized assignments.
+- Conflicts with same event ID yet different payload.
+- Events for already finished or reassigned attempts.
+- Rising rate of delivery reports lacking proof.
+- Backlogged events after integration revocation.
+- Business effects lacking corresponding event/decision provenance.
 
-Audit giúp phát hiện và điều tra. Nó không thay thế kiểm tra quyền, state machine hoặc ràng buộc chống trùng.
+Audit aids detection and investigation. It does not replace authorization checks, state machines, or anti-duplication constraints.
 
-## 16. Bài tập áp dụng
+## 16. Application exercise
 
-Một nền tảng cấp API key cho đối tác vận chuyển. Endpoint nhận:
+A platform issues an API key to a shipping partner. The endpoint receives:
 
 ```json
 {
@@ -688,32 +688,32 @@ Một nền tảng cấp API key cho đối tác vận chuyển. Endpoint nhận
 }
 ```
 
-Handler chỉ kiểm tra key tồn tại, tải order bằng ID, copy các field rồi lưu. Sau đó hệ thống phát sự kiện hoàn tất đơn. Dedup dùng cặp key hiện tại và event ID.
+The handler only checks that the key exists, loads the order by ID, copies fields, and saves. Then the system emits an order-completion event. Dedup uses the pair of current key and event ID.
 
-Hãy thiết kế lại:
+Redesign this:
 
-1. Xác định organization, principal và credential trong ví dụ.
-2. Chỉ ra các field phải do server xác lập và các field có thể giữ như dữ liệu đề xuất/tham chiếu.
-3. Viết điều kiện phân quyền gồm tenant, quan hệ giao việc và loại hành động.
-4. Tách báo cáo của đối tác khỏi quyết định cuối và hệ quả cần phê duyệt.
-5. Chọn phạm vi dedup ổn định qua xoay khóa và thêm bảo vệ cho tác động nghiệp vụ.
-6. Bổ sung assignment/cycle hoặc phiên bản để ngăn sự kiện của lần giao cũ.
-7. Mô tả hành vi khi grant bị thu hồi lúc message đang chờ worker.
-8. Viết một kiểm thử truy cập chéo tenant và một kiểm thử phát lại sau xoay credential.
+1. Identify organization, principal, and credential in the example.
+2. Point out fields that must be server-determined and fields that can be kept as proposed/reference data.
+3. Write the authorization condition including tenant, assignment relationship, and action type.
+4. Separate the partner's report from the final decision and consequences requiring approval.
+5. Choose a dedup scope stable across key rotation and add protection for business effects.
+6. Add assignment/cycle or version to prevent events from old delivery attempts.
+7. Describe behavior when a grant is revoked while a message is waiting for a worker.
+8. Write one cross-tenant access test and one post-credential-rotation replay test.
 
-Gợi ý tự đánh giá:
+Self-assessment hints:
 
-- Không dùng field `partnerId` hoặc `onBehalfOfUserId` để tự cấp danh tính.
-- API scope đi kèm kiểm tra đối tượng cụ thể.
-- Đối tác không sửa được giá hoặc quyết định phê duyệt bằng payload cập nhật tiến độ.
-- Retry, khóa mới và event ID mới không tạo tác động trái bất biến.
-- Quyền được giữ đúng qua worker, batch và endpoint tra cứu.
-- Có thể giải thích quyết định bằng nguồn, phạm vi và phiên bản được kiểm chứng.
+- Do not use `partnerId` or `onBehalfOfUserId` fields to self-grant identity.
+- API scope pairs with object-specific checks.
+- Partner cannot alter prices or approval decisions via progress-update payloads.
+- Retries, new keys, and new event IDs do not create effects violating invariants.
+- Permissions remain enforced across workers, batches, and lookup endpoints.
+- Decisions can be explained using verified provenance, scope, and version.
 
-## 17. Những điểm cần ghi nhớ
+## 17. Key takeaways
 
-Tác nhân tích hợp đối tác có danh tính và quyền hạn hữu hạn. Thiết kế cần nối đúng **tổ chức, principal, grant, tenant, đối tượng và hành động**, rồi tiếp tục kiểm tra trạng thái, phiên bản và bằng chứng nghiệp vụ.
+A partner integration actor has finite identity and authority. The design must properly link **organization, principal, grant, tenant, object, and action**, and then continue checking state, version, and business evidence.
 
-Mỗi thông điệp chỉ được tạo những hệ quả mà đối tác được phép yêu cầu. State machine ngăn bỏ bước; phân quyền theo đối tượng ngăn thao tác sai phạm vi; transaction và idempotency ngăn cạnh tranh/gửi lại làm nhân tác động; chính sách thu hồi xác định quyền thay đổi theo thời gian.
+Each message may only produce consequences the partner is authorized to request. State machines prevent step skipping; object-level authorization prevents out-of-scope operations; transactions and idempotency prevent concurrency/retries from multiplying effects; revocation policies govern how permissions change over time.
 
-Một tích hợp được bảo vệ tốt vẫn giữ các giới hạn đó khi credential hợp lệ bị lạm dụng, message đến muộn hoặc tiến trình xử lý phải chạy lại.
+A well-protected integration preserves those bounds when valid credentials are abused, messages arrive late, or processing pipelines must re-run.

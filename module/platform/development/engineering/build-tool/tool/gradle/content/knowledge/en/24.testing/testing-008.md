@@ -1,26 +1,26 @@
-# Fork tiến trình, `maxParallelForks` và tài nguyên dùng chung khi chạy test trong Gradle
+# Process Forking, `maxParallelForks`, and Shared Resources When Running Tests in Gradle
 
-Khi một project Java tăng từ vài chục lên hàng nghìn bài kiểm thử, thời gian chạy test thường chiếm phần lớn thời gian của lệnh `./gradlew build`. Gradle có thể tăng tốc bằng cách chia các **lớp kiểm thử** cho nhiều **tiến trình JVM test worker** chạy đồng thời. Nhưng việc chạy nhanh hơn chỉ đáng giá khi những bài test **không giẫm lên tài nguyên của nhau**: cùng cổng TCP, cùng file, cùng cơ sở dữ liệu, cùng tài khoản thử nghiệm hoặc cùng đối tượng bên ngoài.
+When a Java project grows from dozens to thousands of tests, test execution time often dominates `./gradlew build`. Gradle can speed this up by distributing **test classes** across multiple **JVM test worker processes** running concurrently. However, running faster is only worthwhile when tests **do not step on each other's resources**: the same TCP port, the same file, the same database, the same test account, or the same external object.
 
-Bài học thuộc phần **Kiểm thử** của *Build Tool Gradle*, tập trung vào ba tham số/hành vi hay bị nhầm:
+This lesson belongs to the **Testing** section of *Gradle Build Tool*, focusing on three frequently confused parameters and behaviors:
 
-- **Fork**: Gradle thực thi test trong một JVM con, tách khỏi JVM của Gradle Daemon.
-- **`maxParallelForks`**: giới hạn số JVM test worker có thể thực thi **đồng thời cho một `Test` task**.
-- **`forkEvery`**: giới hạn số test classes chạy trong **một JVM worker trước khi thay bằng JVM mới**.
+- **Fork**: Gradle executes tests in a child JVM, separate from the Gradle Daemon's JVM.
+- **`maxParallelForks`**: limits how many JVM test workers can run **concurrently for a single `Test` task**.
+- **`forkEvery`**: limits how many test classes run in **one JVM worker before replacing it with a fresh JVM**.
 
-Nội dung đi từ mô hình tiến trình, cấu hình Gradle Kotlin DSL, ví dụ **Java 17 + JUnit Jupiter 5** chạy được, quản trị CPU/RAM, `org.gradle.test.worker`, chống xung đột cổng/file/DB, phân biệt song song của Gradle và JUnit, đến cách chia unit/integration tests và gỡ lỗi flaky CI.
+The content covers the process model, Gradle Kotlin DSL configuration, a runnable **Java 17 + JUnit Jupiter 5** example, CPU/RAM management, `org.gradle.test.worker`, preventing port/file/DB collisions, distinguishing Gradle parallelism from JUnit parallelism, splitting unit and integration tests, and debugging flaky CI.
 
-## 1. Fork trong Gradle Test là gì?
+## 1. What Is Forking in Gradle Test?
 
-Với Java plugin, Gradle đăng ký một task kiểu `org.gradle.api.tasks.testing.Test` có tên mặc định `test`. Task này điều phối phát hiện, lập lịch và thu thập kết quả test từ JVM khác với JVM chạy Gradle.
+With the Java plugin, Gradle registers a task of type `org.gradle.api.tasks.testing.Test` named `test` by default. This task coordinates discovering, scheduling, and collecting test results from a JVM different from the one running Gradle.
 
 ```text
-Gradle Daemon (quá trình cấu hình và điều phối build)
+Gradle Daemon (process configuring and orchestrating the build)
     |
     +-- :compileJava
     +-- :compileTestJava
     |
-    +-- :test  (một task kiểu Test)
+    +-- :test  (a task of type Test)
             |
             +-- Gradle Test Executor / worker JVM #1
             |       +-- ClassATest
@@ -31,35 +31,35 @@ Gradle Daemon (quá trình cấu hình và điều phối build)
                     +-- ClassDTest
 ```
 
-Đây là **sơ đồ ví dụ** khi `maxParallelForks=2`; Gradle không bảo đảm class A/B luôn rơi vào worker #1 hay class C/D vào worker #2. Số lượng JVM thực sự còn phụ thuộc số classes, khả năng scheduling và tài nguyên build.
+This is an **example diagram** when `maxParallelForks=2`; Gradle does not guarantee Class A/B always land in worker #1 or Class C/D in worker #2. The actual number of JVMs also depends on class count, scheduling, and build resources.
 
-Lợi ích khi tách khỏi Gradle Daemon:
+Benefits of isolating from the Gradle Daemon:
 
-1. Test code không trực tiếp làm bẩn classpath/ứng dụng Java của Gradle Daemon.
-2. Có thể đặt riêng **JVM heap, system properties, environment variables, JVM arguments, Java launcher** cho test.
-3. Nếu một test làm hỏng static state hoặc tiêu tốn nhiều bộ nhớ, phạm vi tác động ít nhất được tách khỏi Gradle Daemon.
-4. Gradle có thể tạo **nhiều workers** để phân phối test classes và rút ngắn tổng thời gian chạy nếu workload phù hợp.
+1. Test code does not directly pollute the Gradle Daemon's classpath or Java application state.
+2. You can separately configure **JVM heap, system properties, environment variables, JVM arguments, and Java launcher** for tests.
+3. If a test corrupts static state or consumes heavy memory, the blast radius is isolated from the Gradle Daemon.
+4. Gradle can spawn **multiple workers** to distribute test classes and shorten total runtime when the workload permits.
 
-Tuy nhiên, **fork không phải sandbox bảo mật**. JVM test vẫn thường có quyền của cùng user chạy Gradle: nó có thể đọc ghi filesystem, gọi network, DB, cloud sandbox theo credentials được cấp. Tách tiến trình cũng **không tự tách** cổng TCP, file trên disk hay server bên ngoài.
+However, **forking is not a security sandbox**. The test JVM normally runs with the privileges of the user running Gradle: it can read/write the filesystem, access the network, DBs, and cloud sandboxes with available credentials. Process separation also **does not automatically isolate** TCP ports, files on disk, or external servers.
 
-## 2. Phân biệt process, thread, test class và test method
+## 2. Distinguishing Processes, Threads, Test Classes, and Test Methods
 
-| Cấp độ | Ví dụ | Cách điều khiển | Trạng thái/tài nguyên có thể chung |
+| Level | Example | How Controlled | Shared State / Resources |
 | --- | --- | --- | --- |
 | **Gradle build process** | Gradle Daemon | Gradle runtime, `org.gradle.jvmargs` | Build configuration, caches, task scheduling |
-| **Gradle Test task** | `:app:test`, `:app:integrationTest` | `tasks.test { ... }` hoặc `tasks.withType<Test>()` | Một tập test classes, report và cấu hình thực thi |
-| **Forked test JVM** | Gradle Test Executor 1/2 | `maxParallelForks`, `forkEvery` | Static fields, system properties, JVM heap bên trong fork |
-| **JUnit test thread** | Thread chạy test method | JUnit Jupiter parallel configuration | Các thread trong **cùng một test JVM** chia sẻ static state |
-| **Test class** | `FileATest` | Gradle/JUnit test discovery | Nhiều methods và lifecycle trong một class |
-| **Test method** | `@Test void saves()` | JUnit engine execution mode | Có thể chạy tuần tự hoặc concurrent theo JUnit |
+| **Gradle Test task** | `:app:test`, `:app:integrationTest` | `tasks.test { ... }` or `tasks.withType<Test>()` | A set of test classes, reports, and execution settings |
+| **Forked test JVM** | Gradle Test Executor 1/2 | `maxParallelForks`, `forkEvery` | Static fields, system properties, JVM heap inside the fork |
+| **JUnit test thread** | Thread running a test method | JUnit Jupiter parallel configuration | Threads inside the **same test JVM** share static state |
+| **Test class** | `FileATest` | Gradle/JUnit test discovery | Multiple methods and lifecycle within a class |
+| **Test method** | `@Test void saves()` | JUnit engine execution mode | Can run sequentially or concurrently per JUnit settings |
 
-**`maxParallelForks=4` không có nghĩa một `@Test` method tự tạo bốn thread.** Nó chỉ cho Gradle dùng tối đa bốn **JVM worker processes** trong một `Test` task. Việc chạy nhiều methods trong **cùng worker** là một quyết định khác của JUnit Jupiter; JUnit 5 chạy tuần tự theo mặc định nếu chưa opt-in parallel execution.
+**`maxParallelForks=4` does not mean one `@Test` method spawns four threads.** It only lets Gradle use up to four **JVM worker processes** for one `Test` task. Running multiple methods concurrently inside the **same worker** is a separate decision of JUnit Jupiter; JUnit 5 runs sequentially by default unless parallel execution is opted into.
 
-Ngược lại, **`forkEvery=1` không có nghĩa chạy song song nhiều hơn**: nó chủ yếu làm JVM được thay sau mỗi test class, có chi phí khởi động lớn.
+Conversely, **`forkEvery=1` does not mean higher parallelism**: it primarily replaces the JVM after each test class, incurring significant startup overhead.
 
-## 3. `maxParallelForks`: số JVM test đồng thời
+## 3. `maxParallelForks`: Number of Concurrent Test JVMs
 
-Trong Kotlin DSL:
+In Kotlin DSL:
 
 ```kotlin
 tasks.test {
@@ -68,45 +68,45 @@ tasks.test {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Mặc định: **`maxParallelForks = 1`**.
-- Giá trị `2`: Gradle có thể duy trì **tối đa hai JVM workers cho cùng task `test`** tại một thời điểm.
-- Giá trị `4`: tối đa bốn JVM workers, nếu có đủ test classes và worker capacity.
-- Giá trị phải là số nguyên dương; `0` **không phải cách tắt parallelism**. Muốn chỉ một worker, dùng `1`.
-- Đây là **giới hạn tối đa**, không cam kết chính xác từng đó worker luôn được tạo.
+- Default: **`maxParallelForks = 1`**.
+- Value `2`: Gradle may maintain **up to two JVM workers for the same `test` task** at a time.
+- Value `4`: up to four JVM workers, provided enough test classes and worker capacity exist.
+- Value must be a positive integer; `0` is **not how to disable parallelism**. To use one worker, set `1`.
+- This is an **upper bound**, not a guarantee that exact worker count is always created.
 
-### Mối quan hệ với `--max-workers`
+### Relationship with `--max-workers`
 
-Gradle còn có giới hạn **global worker capacity** cho toàn build. Ví dụ:
-
-```bash
-./gradlew test --max-workers=2
-```
-
-Giới hạn này ảnh hưởng khả năng đồng thời của các tasks/worker operations, bao gồm các test worker JVMs. Theo tài liệu Gradle, `maxParallelForks` **không được lớn hơn** mức `max-workers` của build và Gradle cũng giới hạn tổng số test processes trên các `Test` tasks.
-
-Vì thế, để demo `maxParallelForks=2` một cách rõ ràng, dùng lệnh:
+Gradle also enforces a **global worker capacity** across the entire build. Example:
 
 ```bash
 ./gradlew test --max-workers=2
 ```
 
-Khi cần CI chạy trong container chỉ được 1 CPU/mức worker nhỏ, giảm cấu hình fork về `1` thay vì cố buộc số fork lớn.
+This cap constrains concurrent tasks and worker operations, including test worker JVMs. Per Gradle documentation, `maxParallelForks` **must not exceed** the build's `max-workers`, and Gradle also bounds total test processes across `Test` tasks.
 
-### `--parallel` có phải `maxParallelForks` không?
+Therefore, to demonstrate `maxParallelForks=2` clearly, run:
 
-**Không.**
+```bash
+./gradlew test --max-workers=2
+```
 
-- `--parallel`: cho Gradle lập lịch các **project tasks** có thể thực thi đồng thời khi dependency graph cho phép, chủ yếu quan trọng trong multi-project build.
-- `--max-workers=N`: giới hạn worker capacity **trên toàn build**.
-- `maxParallelForks=N`: giới hạn số forked JVMs **cho một task kiểu Test**.
+When CI runs in a container with only 1 CPU or small worker limits, reduce the fork setting to `1` instead of forcing a high fork count.
 
-Bạn có thể bật `maxParallelForks=2` mà **không cần** `--parallel`: một `:app:test` task đơn lẻ vẫn được phép phân phối test classes qua tối đa hai JVMs. Ngược lại, bật `--parallel` mà giữ `maxParallelForks=1` chỉ có nghĩa Gradle có thể chạy **các Test tasks khác nhau** đồng thời nếu có workers, chứ không tự chia một task test thành nhiều forks.
+### Is `--parallel` the Same as `maxParallelForks`?
 
-## 4. `forkEvery`: số lớp kiểm thử trên một JVM trước khi restart
+**No.**
 
-Trong `build.gradle.kts`:
+- `--parallel`: allows Gradle to schedule independent **project tasks** concurrently when the dependency graph permits, primarily relevant in multi-project builds.
+- `--max-workers=N`: limits worker capacity **across the entire build**.
+- `maxParallelForks=N`: limits forked JVMs **for a single `Test`-type task**.
+
+You can enable `maxParallelForks=2` **without** `--parallel`: a single `:app:test` task is still allowed to distribute test classes across up to two JVMs. Conversely, enabling `--parallel` while leaving `maxParallelForks=1` only lets Gradle run **different `Test` tasks** concurrently if workers allow, without splitting one test task into multiple forks.
+
+## 4. `forkEvery`: Number of Test Classes per JVM Before Restart
+
+In `build.gradle.kts`:
 
 ```kotlin
 tasks.test {
@@ -114,31 +114,31 @@ tasks.test {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Mặc định: **`forkEvery = 0`**, tức không đặt giới hạn số test classes trên một worker JVM; process có thể được tái sử dụng.
-- `forkEvery = 1`: mỗi JVM test process chạy tối đa **một test class** rồi được thay bằng JVM khác.
-- `forkEvery = 50`: một worker được thay sau khi chạy khoảng **50 test classes**.
-- Tính theo **lớp kiểm thử**, không phải mỗi `@Test` method. Với framework không dựa trên class, Gradle có quy tắc tương ứng cho test definitions.
+- Default: **`forkEvery = 0`**, meaning no limit on test classes per worker JVM; the process can be reused.
+- `forkEvery = 1`: each test JVM process executes at most **one test class** and is then replaced by a fresh JVM.
+- `forkEvery = 50`: a worker is replaced after running roughly **50 test classes**.
+- Counted by **test class**, not per `@Test` method. For non-class-based frameworks, Gradle applies equivalent rules to test definitions.
 
-### Tại sao lại muốn restart JVM?
+### Why Would You Want to Restart the JVM?
 
-Một số test/framework để lại **static caches, classloaders, global registries, thread-local state** khó reset hoặc gây memory leaks khi chạy nhiều classes liên tục. Tái tạo JVM đôi khi giúp suite chạy ổn định hơn.
+Some tests or frameworks leave behind **static caches, classloaders, global registries, or thread-local state** that are difficult to reset or leak memory across many classes. Recycling the JVM can sometimes keep a suite more stable.
 
-Nhưng cần thận trọng: **restart JVM là thao tác đắt**. Với 1.000 classes và `forkEvery=1`, Gradle có thể cần tạo rất nhiều JVMs trong suốt task, mất thời gian khởi động, JIT warm-up, framework initialization và tăng đỉnh tải CPU.
+Be cautious, however: **restarting a JVM is expensive**. With 1,000 classes and `forkEvery=1`, Gradle may spin up a huge number of JVMs over the task's lifetime, paying JVM startup time, JIT warm-up, framework initialization, and CPU spikes.
 
-| Cấu hình | Số JVM đồng thời tối đa của một task | JVM được tái sử dụng giữa classes? |
+| Configuration | Max concurrent JVMs for one task | Is the JVM reused across classes? |
 | --- | --- | --- |
-| `maxParallelForks=1, forkEvery=0` | 1 | Có; không có giới hạn số classes |
-| `maxParallelForks=2, forkEvery=0` | 2 | Có; mỗi worker nhận nhiều classes theo scheduler |
-| `maxParallelForks=2, forkEvery=1` | 2 | Không; mỗi JVM chạy tối đa một class |
-| `maxParallelForks=4, forkEvery=100` | 4 | Có, nhưng mỗi worker được thay sau tối đa 100 classes |
+| `maxParallelForks=1, forkEvery=0` | 1 | Yes; no class limit |
+| `maxParallelForks=2, forkEvery=0` | 2 | Yes; each worker receives multiple classes per scheduler |
+| `maxParallelForks=2, forkEvery=1` | 2 | No; each JVM runs at most one class |
+| `maxParallelForks=4, forkEvery=100` | 4 | Yes, though each worker is replaced after at most 100 classes |
 
-**`forkEvery` không dùng để giải quyết mọi tài nguyên dùng chung**. Nếu class A ghi vào một database chung, JVM của class B vẫn có thể thấy dữ liệu đó sau khi A kết thúc, bất kể A và B chạy trên cùng JVM hay hai JVM khác nhau. Tài nguyên ngoài process không tự được reset khi fork kết thúc.
+**`forkEvery` does not solve every shared resource problem**. If Class A writes to a shared database, Class B's JVM will still see that data after A finishes, whether A and B run in the same JVM or two different JVMs. Out-of-process resources do not reset automatically when a fork exits.
 
-## 5. Một cấu hình thực tế cho Java 17 và JUnit 5
+## 5. A Practical Configuration for Java 17 and JUnit 5
 
-Với một project Java:
+In a Java project:
 
 ```kotlin
 plugins {
@@ -176,22 +176,22 @@ tasks.test {
 }
 ```
 
-Đây là cấu hình **Gradle Kotlin DSL**; project cần `settings.gradle.kts`, Java test sources và Gradle Wrapper/JDK phù hợp để chạy. `platform("org.junit:junit-bom:5.11.4")` giữ các phiên bản JUnit cùng dòng; `junit-jupiter` cung cấp API/engine, `junit-platform-launcher` phục vụ Gradle test launcher.
+This is a **Gradle Kotlin DSL** configuration; the project needs `settings.gradle.kts`, Java test sources, and a compatible Gradle Wrapper/JDK to run. `platform("org.junit:junit-bom:5.11.4")` aligns JUnit versions; `junit-jupiter` provides the API/engine, and `junit-platform-launcher` serves the Gradle test launcher.
 
-**Chi phí bộ nhớ:** `maxHeapSize="256m"` là trần **heap của mỗi test JVM**, không phải tổng RAM của toàn build. Hai test processes có thể tiêu thụ **2 × 256 MiB heap** cùng lúc, cộng metaspace, code cache, thread stacks, native memory, Gradle Daemon và compiler/other processes. Đây là ước lượng heap ceiling chứ không phải số RAM thực tế chắc chắn dùng.
+**Memory cost:** `maxHeapSize="256m"` is the **heap ceiling per test JVM**, not total RAM for the entire build. Two test processes can consume **2 × 256 MiB of heap** simultaneously, plus metaspace, code cache, thread stacks, native memory, the Gradle Daemon, and compiler/other processes. Treat it as a heap ceiling estimate, not guaranteed total RAM usage.
 
-**Khuyến nghị đầu tiên khi tối ưu:** bắt đầu `maxParallelForks=1`, đo baseline, tăng lên 2, so test duration/CPU/RAM/flaky rate rồi mới cân nhắc 4 hoặc nhiều hơn. Không copy cấu hình forks từ máy developer 32 cores vào CI container 2 cores mà không đo.
+**First optimization recommendation:** start at `maxParallelForks=1`, measure the baseline, increase to 2, compare test duration, CPU, RAM, and flake rate before considering 4 or higher. Never copy fork counts from a 32-core developer workstation into a 2-core CI container without measuring.
 
-## 6. Ví dụ hoàn chỉnh: bốn lớp kiểm thử không xung đột file/cổng
+## 6. Complete Example: Four Test Classes Without File or Port Collisions
 
-Project dưới đây **chạy được với Java 17, JUnit 5 và Gradle Kotlin DSL**, chỉ tải JUnit từ Maven Central. Nó chứng minh:
+The project below **runs on Java 17, JUnit 5, and Gradle Kotlin DSL**, downloading only JUnit from Maven Central. It demonstrates:
 
-- Gradle có thể phân phối **nhiều test classes** vào các worker JVMs khi `maxParallelForks=2`.
-- `@TempDir` cung cấp thư mục tạm riêng cho test, tránh hai classes ghi cùng tên file cố định.
-- `new ServerSocket(0)` để hệ điều hành chọn cổng trống trong lúc binding.
-- `org.gradle.test.worker` cho biết định danh test worker được Gradle cấp; không khẳng định **số id hoặc thứ tự in** luôn giống nhau.
+- Gradle can distribute **multiple test classes** across worker JVMs when `maxParallelForks=2`.
+- `@TempDir` provides an isolated temporary directory per test, preventing two classes from writing to the same hardcoded filename.
+- `new ServerSocket(0)` lets the operating system pick a free port at bind time.
+- `org.gradle.test.worker` reports the test worker ID assigned by Gradle; do not assume **the ID numbers or print order** stay identical.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Structure
 
 ```text
 gradle-test-fork-demo/
@@ -207,15 +207,15 @@ gradle-test-fork-demo/
     └── ForkIdentityTest.java
 ```
 
-Không cần `src/main/java` để chạy bộ tests này. Gradle Wrapper phải được tạo hợp lệ theo tài liệu chính thức, không viết thủ công `gradle-wrapper.jar`. Java toolchain 17 phải được cấp sẵn hoặc provisioning theo chính sách project; cần network/cache để resolve JUnit.
+`src/main/java` is not required to run this test suite. The Gradle Wrapper must be properly generated per official documentation rather than creating an empty `gradle-wrapper.jar`. A Java 17 toolchain must be available or provisioned per project policy; network/cache access is required to resolve JUnit.
 
-### 6.2. File `settings.gradle.kts`
+### 6.2. `settings.gradle.kts`
 
 ```kotlin
 rootProject.name = "gradle-test-fork-demo"
 ```
 
-### 6.3. File `build.gradle.kts` đầy đủ
+### 6.3. Complete `build.gradle.kts`
 
 ```kotlin
 plugins {
@@ -253,7 +253,7 @@ tasks.test {
 }
 ```
 
-Không bật JUnit parallel methods trong demo. **Gradle sẽ điều phối ở cấp class qua các forks**; trong mỗi JVM, Jupiter mặc định chạy methods tuần tự. Vì thế ví dụ dễ phân tích hơn thay vì đồng thời trộn hai tầng parallelism.
+JUnit parallel methods are not enabled in this demo. **Gradle orchestrates parallelism at the class level across forks**; inside each JVM, Jupiter runs methods sequentially by default. This makes the example easier to analyze without mixing two concurrency layers at once.
 
 ### 6.4. `src/test/java/demo/FileIsolationATest.java`
 
@@ -278,7 +278,7 @@ final class FileIsolationATest {
 }
 ```
 
-JUnit inject một temporary directory dành cho test. Nếu `FileIsolationBTest` cũng tạo file `result.txt`, nó không dùng cùng đường dẫn vì `tempDir` khác. Code chỉ dùng Java NIO và JUnit Jupiter.
+JUnit injects a dedicated temporary directory for the test. Even if `FileIsolationBTest` also creates a file named `result.txt`, they do not share a path because `tempDir` differs. The code uses only Java NIO and JUnit Jupiter.
 
 ### 6.5. `src/test/java/demo/FileIsolationBTest.java`
 
@@ -304,7 +304,7 @@ final class FileIsolationBTest {
 }
 ```
 
-Điểm mấu chốt: cùng tên **`result.txt`**, nhưng **khác thư mục tạm**. Nó khác hoàn toàn với việc cả hai tests cùng viết vào `Path.of("build/result.txt")` hoặc `/tmp/result.txt`.
+Key point: the same filename **`result.txt`**, yet **different temporary directories**. This is completely different from both tests writing to `Path.of("build/result.txt")` or `/tmp/result.txt`.
 
 ### 6.6. `src/test/java/demo/PortIsolationTest.java`
 
@@ -327,9 +327,9 @@ final class PortIsolationTest {
 }
 ```
 
-`new ServerSocket(0)` yêu cầu hệ điều hành **chọn một cổng khả dụng và bind ngay**. Cổng thực tế khác nhau theo môi trường và thời điểm; **không có một số port output cố định**. Đóng socket bằng try-with-resources giải phóng cổng khi test hoàn tất.
+`new ServerSocket(0)` asks the OS to **pick an available port and bind immediately**. The actual port varies across environments and runs; **there is no fixed output port number**. Closing the socket with try-with-resources frees the port when the test ends.
 
-Đừng gọi một hàm “find free port” rồi đóng socket và khởi động server sau đó với port vừa tìm: có thể có **TOCTOU race** vì process khác chiếm cổng trước khi server thực sự bind. Nếu framework hỗ trợ port 0 hoặc dynamic port binding, hãy để **chính server** bind và đọc port được cấp.
+Do not call a “find free port” helper, close the socket, and start a server later on that port: that introduces a **TOCTOU race** because another process can bind the port before your server actually binds. When a framework supports port 0 or dynamic port binding, let **the server itself** bind and read its assigned port.
 
 ### 6.7. `src/test/java/demo/ForkIdentityTest.java`
 
@@ -354,11 +354,11 @@ final class ForkIdentityTest {
 }
 ```
 
-Gradle đặt system property **`org.gradle.test.worker`** trong mỗi test process. Giá trị dùng để tạo tài nguyên phân biệt các workers, nhưng **không được đoán trước**, không dùng để tạo ID nghiệp vụ ổn định lâu dài và không dùng làm chỉ số chắc chắn của test class nào chạy trước.
+Gradle sets the **`org.gradle.test.worker`** system property in every test process. Its value is useful for naming worker-isolated resources, though it **must not be predicted**, used for long-lived business IDs, or used as a deterministic indicator of which test class ran first.
 
-Chạy `ForkIdentityTest` trực tiếp từ một JUnit IDE runner **không dùng Gradle Test task** thì property có thể không có; assertion trong demo này **chủ đích yêu cầu Gradle runner**.
+Running `ForkIdentityTest` directly from a JUnit IDE runner **without the Gradle `Test` task** may leave this property unset; the assertion in this demo **intentionally requires the Gradle runner**.
 
-### 6.8. Các lệnh chạy
+### 6.8. Run Commands
 
 Linux/macOS:
 
@@ -372,40 +372,40 @@ Windows PowerShell:
 .\gradlew.bat clean test --max-workers=2 --console=plain
 ```
 
-Nếu muốn chủ động chạy lại dù Gradle coi task up-to-date:
+To force re-execution even when Gradle considers the task up-to-date:
 
 ```bash
 ./gradlew test --rerun-tasks --max-workers=2 --console=plain
 ```
 
-Với các test sources đúng như trên, kỳ vọng **4 test methods PASS**:
+With the test sources exactly as above, expect **4 passing test methods**:
 
-| Test class | Test method | Điều được kiểm chứng |
+| Test class | Test method | What Is Verified |
 | --- | --- | --- |
-| `FileIsolationATest` | `writesIndependentFile` | File tạm của A chứa `A` |
-| `FileIsolationBTest` | `writesDifferentIndependentFile` | File tạm của B chứa `B` |
-| `PortIsolationTest` | `letsOperatingSystemChoosePort` | TCP socket được bind trên một port hợp lệ |
-| `ForkIdentityTest` | `printsGradleWorkerIdentifier` | Gradle cung cấp nonblank worker ID |
+| `FileIsolationATest` | `writesIndependentFile` | A's temp file contains `A` |
+| `FileIsolationBTest` | `writesDifferentIndependentFile` | B's temp file contains `B` |
+| `PortIsolationTest` | `letsOperatingSystemChoosePort` | TCP socket binds to a valid port |
+| `ForkIdentityTest` | `printsGradleWorkerIdentifier` | Gradle supplies a non-blank worker ID |
 
-Dòng **stdout của `ForkIdentityTest`** có dạng:
+The **stdout line from `ForkIdentityTest`** looks like:
 
 ```text
-Gradle test worker = <id do Gradle cấp>
+Gradle test worker = <id assigned by Gradle>
 ```
 
-Dấu `<id do Gradle cấp>` là ký hiệu **mô tả giá trị thay đổi**, không phải chuỗi thực được test in ra. Ví dụ thực tế có thể là `Gradle test worker = 1` hoặc một worker ID khác. **Không có thứ tự thực thi test classes cố định** và Gradle không cam kết sẽ luôn tạo đủ hai forks nếu việc lập lịch không đòi hỏi.
+`<id assigned by Gradle>` is a placeholder **describing a dynamic value**, not a literal string printed by the test. Actual output might be `Gradle test worker = 1` or another worker ID. **There is no fixed class execution order**, and Gradle does not promise to always spawn both forks if scheduling does not require it.
 
-Sau khi chạy, mở báo cáo HTML:
+After running, open the HTML report:
 
 ```text
 build/reports/tests/test/index.html
 ```
 
-JUnit XML thường ở `build/test-results/test/`. Các reports giúp xem class/test method nào PASS hoặc FAIL, thời gian và stdout/stderr đã được thu thập. **Đừng assert lên thứ tự log được in từ các worker JVMs.**
+JUnit XML lives under `build/test-results/test/`. Reports show which classes/test methods passed or failed, durations, and captured stdout/stderr. **Never assert on the order of log lines printed across worker JVMs.**
 
-### 6.9. So sánh một fork và hai forks
+### 6.9. Comparing One Fork vs. Two Forks
 
-Chỉnh file `build.gradle.kts`:
+Edit `build.gradle.kts`:
 
 ```kotlin
 tasks.test {
@@ -414,47 +414,47 @@ tasks.test {
 }
 ```
 
-Sau đó chạy `./gradlew test --rerun-tasks --max-workers=2`. Bốn tests vẫn phải PASS; Gradle dùng **tối đa một test JVM tại một thời điểm cho task**.
+Then run `./gradlew test --rerun-tasks --max-workers=2`. All four tests still pass; Gradle uses **at most one test JVM at a time for the task**.
 
-Đổi lại `maxParallelForks = 2` và chạy với cùng `--max-workers=2`. Tests vẫn phải PASS. Với workload nhỏ, thời gian chạy thực tế **có thể không giảm**, thậm chí tăng vì chi phí khởi động hai JVMs. Với hàng trăm lớp kiểm thử độc lập, tốc độ có thể cải thiện rõ hơn.
+Switch back to `maxParallelForks = 2` and run with the same `--max-workers=2`. Tests still pass. With a small workload, actual runtime **might not drop** and may even increase due to starting two JVMs. With hundreds of independent test classes, runtime can improve noticeably.
 
-**Không suy rằng hai forks luôn nhanh gấp đôi**. Hiệu quả phụ thuộc độ dài tests, CPU scheduling, số class đủ để phân phối, I/O, DB/remote services và overhead.
+**Do not assume two forks are always twice as fast**. Speedup depends on test duration, CPU scheduling, having enough classes to distribute, I/O, DB/remote services, and startup overhead.
 
-## 7. Tài nguyên dùng chung: vì sao hai JVMs vẫn có thể gây race?
+## 7. Shared Resources: Why Can Two JVMs Still Race?
 
-Giả sử hai classes cùng dùng một file:
+Suppose two classes use the same file:
 
 ```java
-// Minh họa CỐ TÌNH KHÔNG AN TOÀN, không đưa vào bản demo chuẩn:
+// Intentionally UNSAFE illustration; do not put into the clean demo:
 Path file = Path.of("build", "shared-result.txt");
 Files.writeString(file, "expected");
 assertEquals("expected", Files.readString(file));
 ```
 
-Nếu test A ghi `expected-A`, test B ghi `expected-B`, thứ tự xen kẽ có thể là:
+If Test A writes `expected-A` and Test B writes `expected-B`, an interleaving could be:
 
 ```text
-Worker JVM #1: ghi expected-A vào build/shared-result.txt
-Worker JVM #2: ghi expected-B vào build/shared-result.txt
-Worker JVM #1: đọc file, thấy expected-B -> FAIL
+Worker JVM #1: writes expected-A to build/shared-result.txt
+Worker JVM #2: writes expected-B to build/shared-result.txt
+Worker JVM #1: reads file, sees expected-B -> FAIL
 ```
 
-Một biến `synchronized`/static lock trong JVM #1 **không thể khóa** static state trong JVM #2. Hai JVMs có heap và monitor locks **riêng**.
+A `synchronized` block or static lock inside JVM #1 **cannot lock** static state in JVM #2. Two JVMs have **separate heaps and monitor locks**.
 
-Cùng nguyên lý với:
+The same principle applies to:
 
-- Hai embedded HTTP servers cùng `bind(8080)`.
-- Hai tests cùng `DROP TABLE users` hoặc xóa dữ liệu trong chung test database/schema.
-- Hai JVMs ghi cùng output filename hoặc cùng cache directory.
-- Hai tests cùng thao tác một file cấu hình JSON, một cloud bucket hay một message queue subscription.
-- Các tests chạy đồng thời với một server **được share bên ngoài JVM** và kỳ vọng trạng thái sạch.
-- Test dùng cùng tên tài khoản, cùng email hoặc cùng transaction ID ở một môi trường staging.
+- Two embedded HTTP servers both calling `bind(8080)`.
+- Two tests running `DROP TABLE users` or wiping data in a shared test database/schema.
+- Two JVMs writing to the same output filename or cache directory.
+- Two tests mutating the same JSON config file, cloud bucket, or message queue subscription.
+- Tests running concurrently against a server **shared outside the JVM** while expecting clean state.
+- Tests using the same username, email, or transaction ID in a staging environment.
 
-**Fork cách ly memory, không cách ly tài nguyên ngoài tiến trình.** Đây là nguyên nhân chính của flaky tests khi tăng `maxParallelForks`.
+**Forking isolates memory, not out-of-process resources.** This is the primary source of flaky tests when increasing `maxParallelForks`.
 
-## 8. Chiến lược 1: không chia sẻ file tạm
+## 8. Strategy 1: Never Share Temp Files
 
-Ưu tiên **`@TempDir` của JUnit Jupiter** trong unit tests:
+Prefer **JUnit Jupiter's `@TempDir`** in unit tests:
 
 ```java
 @Test
@@ -465,66 +465,66 @@ void saves(@TempDir Path dir) throws Exception {
 }
 ```
 
-Đây là **mảnh method** cần nằm trong class có imports `org.junit.jupiter.api.Test`, `org.junit.jupiter.api.io.TempDir`, Java `Files`, `Path`, và `assertEquals`. Bản demo ở phần 6 có đầy đủ imports và compile được.
+This is a **method snippet** that belongs inside a class importing `org.junit.jupiter.api.Test`, `org.junit.jupiter.api.io.TempDir`, Java `Files`, `Path`, and `assertEquals`. The demo in Section 6 has full imports and compiles.
 
-Lợi ích:
+Benefits:
 
-- Mỗi test được cấp một directory riêng theo lifecycle Jupiter.
-- Tên file `data.json` có thể giống nhau trong các tests khác nhau, vì directory khác nhau.
-- JUnit quản lý việc dọn tài nguyên theo lifecycle và cấu hình cleanup policy.
-- Không cần tạo random path thủ công rồi quên cleanup.
+- Each test gets its own directory managed by the Jupiter lifecycle.
+- Multiple tests can use the same filename `data.json` because their parent directories differ.
+- JUnit handles cleanup according to its lifecycle and cleanup policy.
+- Avoids manually generating random paths and forgetting cleanup.
 
-Nếu test dùng một external process không biết đến `@TempDir`, truyền đường dẫn riêng qua constructor/env/CLI argument của process đó. Không tự ghi file vào project root hoặc `src/test/resources` khi test cần mutating data.
+If a test launches an external process unaware of `@TempDir`, pass the unique directory via that process's constructor, env var, or CLI argument. Never write mutable test data into the project root or `src/test/resources`.
 
-### `java.io.tmpdir` không tự là unique cho từng fork
+### `java.io.tmpdir` Is Not Automatically Unique per Fork
 
-`System.getProperty("java.io.tmpdir")` thường trỏ một **thư mục chung của hệ điều hành**. Hai test JVMs có thể đều thấy cùng path gốc. Chỉ đổi sang `java.io.tmpdir` mà vẫn viết một file cố định `report.txt` sẽ **không giải quyết race**.
+`System.getProperty("java.io.tmpdir")` usually points to a **shared OS temporary directory**. Two test JVMs see the same base path. Switching to `java.io.tmpdir` while still writing a fixed filename like `report.txt` **does not solve the race**.
 
-Các cách đúng:
+Proper options:
 
-- `Files.createTempFile(...)` hoặc `Files.createTempDirectory(...)` (JDK tạo tên riêng).
-- JUnit `@TempDir` cho unit tests.
-- Namespace theo worker ID + test ID + build/job ID khi bắt buộc dùng một work root được chia sẻ.
-- Cleanup có chủ đích, không xóa root directory mà process khác vẫn sử dụng.
+- `Files.createTempFile(...)` or `Files.createTempDirectory(...)` (the JDK generates unique names).
+- JUnit `@TempDir` for unit tests.
+- Namespacing by worker ID + test ID + build/job ID when a shared work root is unavoidable.
+- Intentional cleanup that never deletes a root directory still used by another process.
 
-## 9. Chiến lược 2: `org.gradle.test.worker` để đặt tên tài nguyên
+## 9. Strategy 2: Using `org.gradle.test.worker` to Name Resources
 
-Gradle docs chỉ rõ mỗi test process có property:
+Gradle docs note that each test process receives the property:
 
 ```java
 String worker = System.getProperty("org.gradle.test.worker");
 ```
 
-Một test có thể dùng:
+A test can use:
 
 ```java
-// Mảnh method/test, cần imports Path, Files, Test:
+// Method/test snippet; requires Path, Files, Test imports:
 String worker = System.getProperty("org.gradle.test.worker");
 Path root = Path.of(System.getProperty("java.io.tmpdir"),
                     "app-tests", "worker-" + worker);
 Files.createDirectories(root);
 ```
 
-Điều này hữu ích khi framework hoặc test fixture cần **một directory cho cả worker JVM** thay vì một directory cho từng method. Nhưng cần xét các giới hạn:
+This helps when a framework or test fixture needs **one directory per worker JVM** rather than per test method. Keep its limits in mind:
 
-1. **Nhiều classes có thể được chạy tuần tự trên cùng worker**, do đó dùng mỗi worker ID không đảm bảo các classes trong worker được cách ly với nhau. Cần reset/dọn dữ liệu hoặc thêm test/class identifier.
-2. **Các Gradle builds khác nhau** trên cùng máy/CI runner có thể dùng lại cùng format worker ID. Không suy rằng ID này là global unique giữa tất cả builds trên mọi máy/thời điểm.
-3. Nếu dùng cùng thư mục persistent giữa các build runs, data từ lần trước có thể còn lại. Dùng **run/session id** hoặc tạo temp directory ngẫu nhiên và cleanup.
-4. Property do Gradle cung cấp **trong test worker**; đừng đọc nó ở buildscript configuration như một JVM system property của Daemon rồi mong thấy worker ID.
-5. Một test chạy từ IDE runner không qua Gradle có thể không có property; nếu cùng code cần hỗ trợ IDE, nên có fallback hợp lý thay vì ghép `null` vào resource path.
+1. **Multiple classes run sequentially on the same worker**, so using only the worker ID does not isolate classes within the same worker from each other. Reset/clean data or include a test/class identifier.
+2. **Different Gradle builds** on the same machine or CI runner can reuse the same worker ID format. Do not assume this ID is globally unique across all builds and times.
+3. If using the same persistent directory across build runs, leftover data from prior builds may remain. Use a **run/session ID** or create random temp directories and clean up.
+4. The property is provided by Gradle **inside the test worker**; do not read it during buildscript configuration as a Daemon JVM system property expecting a worker ID.
+5. A test launched by an IDE runner bypassing Gradle may lack this property; if the same code must work in an IDE, provide a sensible fallback instead of concatenating `null` into a resource path.
 
-Ví dụ helper Java với fallback dành cho IDE:
+Java helper example with IDE fallback:
 
 ```java
 String gradleWorker =
         System.getProperty("org.gradle.test.worker", "local");
 ```
 
-Mảnh này là **cách đặt nhãn**, không phải khóa toàn cục. Cần kết hợp directory riêng, dữ liệu riêng và locking nếu các tests còn chia sẻ resource bên ngoài.
+This snippet is only a **labeling technique**, not a global lock. Combine separate directories, isolated data, and locking whenever tests still touch external resources.
 
-### Truyền root từ Gradle sang worker
+### Passing a Work Root from Gradle to the Worker
 
-Với một `Test` task:
+On a `Test` task:
 
 ```kotlin
 tasks.test {
@@ -533,89 +533,89 @@ tasks.test {
 }
 ```
 
-Đây là **mảnh cấu hình** trong project có Java plugin. Nó chỉ truyền **cùng một root path** tới các worker JVMs; chính Java test code phải chia tiếp thành thư mục theo worker/test/build. Không nên cho mọi test ghi trực tiếp `root/result.json`.
+This is a **configuration snippet** in a project with the Java plugin. It passes **the same base root path** to all worker JVMs; your Java test code must still subdivide it by worker/test/build. Never let all tests write directly to `root/result.json`.
 
-Đối với code cần Configuration Cache mạnh, nên tránh đọc Project/Gradle model từ test task actions. Nếu root path trở thành task input/output được cache, cần mô hình hóa đầu vào/đầu ra và worker-specific files cẩn thận, không tự biến một thư mục mutable chung thành output của nhiều Test tasks.
+For strict Configuration Cache compatibility, avoid reading Project/Gradle models inside test task actions. If the root path becomes a cached task input/output, model inputs, outputs, and worker-specific files carefully rather than making one shared mutable directory the output of multiple `Test` tasks.
 
-## 10. Chiến lược 3: cấp port động, không hard-code `8080`
+## 10. Strategy 3: Allocate Ports Dynamically, Never Hardcode `8080`
 
-Ví dụ không an toàn khi hai test workers cùng khởi động server:
+Unsafe example when two test workers start servers concurrently:
 
 ```java
-// Chỉ là mảnh minh họa lỗi, không chạy đồng thời trên máy dùng chung.
+// Error illustration only; do not run concurrently on a shared host.
 try (ServerSocket server = new ServerSocket(8080)) {
     // ...
 }
 ```
 
-Nếu JVM #1 giữ port `8080`, JVM #2 có thể nhận `java.net.BindException: Address already in use`. Một `Thread.sleep(1000)` trước lúc bind không giải quyết gốc rễ; nó chỉ khiến lỗi khó tái hiện hơn.
+If JVM #1 holds port `8080`, JVM #2 gets `java.net.BindException: Address already in use`. Adding `Thread.sleep(1000)` before binding does not fix the root cause; it only makes the failure harder to reproduce.
 
-Cách đúng khi framework hỗ trợ:
+Proper approach when the framework supports it:
 
 ```java
 try (ServerSocket server = new ServerSocket(0)) {
     int port = server.getLocalPort();
 
-    // Khởi động client thử nghiệm với port thực tế.
-    // Giữ server/socket đã bind khi client kết nối.
+    // Start the test client against the actual port.
+    // Keep the bound server/socket open while the client connects.
 }
 ```
 
-**Không tách “tìm port trống” rồi bind sau**:
+**Do not split “find a free port” and “bind later”**:
 
 ```text
-1. Open ServerSocket(0) -> nhận port P
+1. Open ServerSocket(0) -> obtain port P
 2. Close socket
-3. Mở server mới trên P
+3. Start a new server on P
 ```
 
-Giữa bước 2 và bước 3, một process khác có thể bind P. Nên để chính server/framework cần test bind port 0, rồi đọc port từ server đang mở. Với Spring Boot, có cơ chế RANDOM_PORT tương ứng; với một HTTP server tự xây, truyền port 0 vào constructor/framework builder nếu được hỗ trợ.
+Between step 2 and step 3, another process can bind `P`. Let the server/framework under test itself bind port 0, then read the port from the running server. Spring Boot provides `RANDOM_PORT` for this; for custom HTTP servers, pass port 0 to the constructor or builder when supported.
 
-Nếu một external service **bắt buộc dùng port cố định**, hãy chọn một trong hai hướng:
+If an external service **must use a fixed port**, pick one of two paths:
 
-- Chạy integration tests liên quan **tuần tự** và bảo đảm service không bị dùng bởi build khác.
-- Cấp **service instance/namespace/container/host riêng** cho từng fork hoặc từng CI job, có quản lý vòng đời rõ ràng.
+- Run the affected integration tests **sequentially** and ensure no other build uses that service concurrently.
+- Provision a **separate service instance/namespace/container/host** per fork or per CI job with clear lifecycle management.
 
-## 11. Chiến lược 4: cách ly cơ sở dữ liệu và dịch vụ bên ngoài
+## 11. Strategy 4: Isolating Databases and External Services
 
-Database là tài nguyên chia sẻ thường gây lỗi khó nhất. Các tests có thể tranh chấp:
+Databases are the shared resource most prone to subtle bugs. Tests can contend on:
 
-- Cùng schema/tables và records có ID cố định.
-- `TRUNCATE`, `DROP TABLE` hoặc migration cùng lúc.
-- Cùng account/auth session.
-- Cùng named advisory lock hoặc global sequence.
-- Cùng Redis keys, cache namespace hoặc message queue topic/subscription.
-- Pool connection capacity giới hạn, dẫn đến timeout khi tăng fork count.
+- Shared schemas, tables, and hardcoded record IDs.
+- Concurrent `TRUNCATE`, `DROP TABLE`, or migrations.
+- Shared accounts or auth sessions.
+- Named advisory locks or global sequences.
+- Shared Redis keys, cache namespaces, or message queue topics/subscriptions.
+- Exhausted connection pool capacity, causing timeouts when fork count increases.
 
-### Các cấp độ cách ly DB
+### Levels of Database Isolation
 
-| Phương án | Lợi ích | Giới hạn |
+| Approach | Benefit | Limitation |
 | --- | --- | --- |
-| Transaction rollback sau từng test | Dữ liệu không tồn tại lâu nếu mọi thao tác ở cùng transaction | Async workers/commits bên ngoài transaction có thể vẫn ghi dữ liệu |
-| Schema/database riêng theo test worker | Tránh va chạm tables/records giữa workers | Phải tạo, migrate và cleanup từng schema |
-| Database/container riêng theo test class hoặc worker | Cách ly mạnh, dễ mô hình hóa fixtures | Chi phí RAM/CPU/startup cao |
-| Namespace riêng cho key/tenant | Hợp với Redis/message queues/multi-tenant stores | Code/test phải tuân theo namespace |
-| Một integration Test task chạy tuần tự | Đơn giản khi service chỉ có một instance | Có thể chậm; vẫn xung đột với build/CI job khác |
-| CI environment độc lập cho mỗi job | Tránh cross-job collisions | Tăng chi phí provisioning và vận hành |
+| Transaction rollback after each test | Data never persists if all work runs in one transaction | Async workers/commits on separate connections still persist data |
+| Separate schema/database per test worker | Avoids table/record collisions between workers | Must create, migrate, and clean up each schema |
+| Separate database/container per test class or worker | Strong isolation, simple fixture modeling | Higher RAM/CPU/startup cost |
+| Dedicated key/tenant namespace | Fits Redis, message queues, multi-tenant stores | Application/test code must honor the namespace |
+| Sequential execution of a single integration `Test` task | Simple when only one service instance exists | Slower; still collides with other builds or CI jobs |
+| Independent CI environment per job | Prevents cross-job collisions | Increases provisioning and operational cost |
 
-**Testcontainers** có thể giúp cấp containerized DB/service theo test lifecycle và dùng dynamically assigned exposed ports. Nhưng không tự tuyên bố rằng “dùng Testcontainers là luôn isolation”: nếu tests cùng dùng một **shared singleton container** và cùng schema, vẫn có thể va chạm trong cùng/các workers theo cách quản lý fixtures.
+**Testcontainers** helps provision containerized DBs/services per test lifecycle and exposes dynamically assigned ports. However, do not claim “using Testcontainers always guarantees isolation”: if tests share a **singleton container** and the same schema, fixtures can still collide within or across workers.
 
-Một thiết kế an toàn hơn:
+Safer design:
 
-1. Xác định phạm vi resource cần riêng: test method, class, worker, Test task hay CI job.
-2. Tạo resource ở cùng phạm vi đó.
-3. Truyền endpoint/schema/credentials cụ thể vào test.
-4. Đảm bảo cleanup khi PASS và khi FAIL.
-5. Hạn chế connection pool để tổng số connections không vượt DB quota.
-6. Không dùng chung test data/migration destructive với môi trường production/staging thật.
+1. Identify the scope needing isolation: test method, class, worker, `Test` task, or CI job.
+2. Create the resource at that exact scope.
+3. Pass the specific endpoint, schema, and credentials to the test.
+4. Ensure cleanup on both PASS and FAIL.
+5. Size connection pools so total connections stay within DB quotas.
+6. Never share destructive test data or migrations with real production or staging environments.
 
-### Về transactions và rollback
+### About Transactions and Rollback
 
-Rollback chỉ cô lập được những thay đổi thực sự thuộc **transaction đó**. Một background job, một server khác, hoặc message consumer có thể dùng transaction khác và commit dữ liệu. Khi test thực hiện multi-service workflow, database rollback trong JUnit thread chưa chắc đã xóa mọi side effect. Cần unique IDs, per-job namespace, disposable resources và test fixtures độc lập.
+Rollback only isolates changes belonging to **that exact transaction**. A background job, separate HTTP server, or message consumer uses a different connection/transaction and commits data independently. When tests exercise multi-service workflows, rolling back a JUnit-thread transaction will not undo all side effects. Use unique IDs, per-job namespaces, disposable resources, and independent fixtures.
 
-## 12. Hai tầng song song: Gradle forks và JUnit Jupiter threads
+## 12. Two Parallelism Layers: Gradle Forks and JUnit Jupiter Threads
 
-JUnit Jupiter hỗ trợ parallel execution riêng, được cấu hình qua `src/test/resources/junit-platform.properties`:
+JUnit Jupiter supports its own parallel execution, configured via `src/test/resources/junit-platform.properties`:
 
 ```properties
 junit.jupiter.execution.parallel.enabled=true
@@ -624,37 +624,37 @@ junit.jupiter.execution.parallel.config.strategy=fixed
 junit.jupiter.execution.parallel.config.fixed.parallelism=2
 ```
 
-**Không thêm tệp này vào bản demo chuẩn ở phần 6** nếu bạn muốn chỉ có concurrency cấp Gradle forks. Đây là **thí nghiệm nâng cao**, dùng để nhìn thấy tầng thứ hai.
+**Do not add this file to the clean demo in Section 6** if you want concurrency only at the Gradle fork level. This is an **advanced experiment** to observe the second layer.
 
-Nếu:
+If:
 
 ```text
 Gradle Test task: maxParallelForks = 3
-Mỗi JVM worker: JUnit parallelism ~ 2
+Each JVM worker: JUnit parallelism ~ 2
 ```
 
-thì trong điều kiện phù hợp, có thể có **nhiều test methods/threads chạy đồng thời bên trong mỗi fork**. Số lượng chạy thực tế phụ thuộc JUnit execution modes, class lifecycles, scheduler, resource locks và giới hạn worker capacity. Không coi phép nhân `3 × 2 = 6` là cam kết luôn có sáu tests chạy cùng lúc.
+then under suitable conditions, **multiple test methods/threads can execute concurrently inside each fork**. Actual concurrency depends on JUnit execution modes, class lifecycles, scheduler behavior, resource locks, and worker capacity. Do not treat `3 × 2 = 6` as a guarantee that six tests always run simultaneously.
 
-**JUnit Jupiter theo mặc định là tuần tự**, kể cả khi Gradle `maxParallelForks` lớn hơn 1. Để methods chạy concurrent, cần bật JUnit parallel mode/annotations tương ứng.
+**JUnit Jupiter is sequential by default**, even when Gradle `maxParallelForks` is greater than 1. For methods to run concurrently, you must opt into JUnit parallel mode/annotations explicitly.
 
-### So sánh
+### Comparison
 
-| Mục đích | Gradle `maxParallelForks` | JUnit Jupiter parallel |
+| Aspect | Gradle `maxParallelForks` | JUnit Jupiter Parallel |
 | --- | --- | --- |
-| Đơn vị chạy đồng thời chủ đạo | Test classes trên **JVM khác nhau** | Classes/methods trên **threads trong cùng JVM** |
-| Có tách static fields giữa hai đơn vị? | Có, nếu ở hai JVMs khác nhau | Không, threads dùng chung JVM static state |
-| Có tách OS ports/files/DB? | Không | Không |
-| `synchronized`/Java monitor bảo vệ trên toàn phạm vi? | Chỉ trong một JVM | Bảo vệ các threads cùng JVM nếu dùng đúng lock |
-| `@ResourceLock` của JUnit điều phối? | Không đồng bộ các JVMs với nhau | Có tác dụng trong phạm vi JUnit engine/test execution tương ứng |
-| Phù hợp | Nhiều test classes độc lập, tận dụng CPU cores | Methods/classes thread-safe trong cùng JVM |
+| Primary concurrent unit | Test classes across **different JVMs** | Classes/methods across **threads in the same JVM** |
+| Isolates static fields between units? | Yes, when in different JVMs | No, threads share the JVM's static state |
+| Isolates OS ports/files/DBs? | No | No |
+| Scope of `synchronized`/Java monitors? | Only within a single JVM | Coordinates threads in the same JVM when sharing a lock |
+| Coordinated by JUnit `@ResourceLock`? | Does not synchronize separate JVMs | Effective within the corresponding JUnit engine/execution |
+| Best suited for | Many independent test classes utilizing CPU cores | Thread-safe methods/classes inside one JVM |
 
-Nếu đang gỡ một lỗi flaky, **chỉ bật một tầng parallelism mỗi lần**. Đầu tiên đảm bảo `maxParallelForks=1` và JUnit parallel tắt. Sau đó tăng Gradle forks, kiểm tra; cuối cùng mới bật JUnit threads nếu suite thật sự thread-safe và bạn đã đo được lợi ích.
+When debugging a flaky test, **enable only one layer of parallelism at a time**. Start with `maxParallelForks=1` and JUnit parallel disabled. Then increase Gradle forks and verify; finally enable JUnit threads only if the suite is genuinely thread-safe and you have measured a benefit.
 
-## 13. `@ResourceLock` của JUnit 5: hữu ích nhưng không khóa được giữa các JVMs
+## 13. JUnit 5 `@ResourceLock`: Useful, Yet Cannot Lock Across JVMs
 
-JUnit Jupiter hỗ trợ gắn resource locks khi nhiều test methods/classes chạy song song **trong cùng một engine/test process**.
+JUnit Jupiter supports resource locks when multiple test methods/classes run concurrently **inside the same engine/test process**.
 
-Ví dụ:
+Example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -672,24 +672,24 @@ class ResourceLockedTest {
 }
 ```
 
-Ví dụ trên là **Java test class độc lập nếu có JUnit Jupiter dependency**. `@ResourceLock` cho JUnit biết các tests tranh cùng logical resource `shared-config` không nên được chạy concurrent trái với chế độ truy cập đã khai báo **trong cùng một JUnit execution scope**.
+This is a **standalone Java test class if the JUnit Jupiter dependency is present**. `@ResourceLock` tells JUnit that tests contending on the logical resource `shared-config` must not run concurrently in violation of the declared access mode **within the same JUnit execution scope**.
 
-Nhưng với `maxParallelForks=2`, hai classes có `@ResourceLock("shared-config")` **có thể nằm ở hai JVM test workers khác nhau**. Mỗi process có JUnit engine/lock state riêng; annotation này **không phải distributed lock**, nên không bảo đảm khóa cross-process trên cùng file/port/database.
+However, with `maxParallelForks=2`, two classes carrying `@ResourceLock("shared-config")` **can run in two separate worker JVMs**. Each process has its own JUnit engine and lock state; this annotation is **not a distributed lock**, so it does not prevent cross-process races on the same file, port, or database.
 
-Các cách cần dùng khi resource thật sự chỉ có một:
+When a resource truly has only one instance:
 
-- Đặt tất cả tests nhạy cảm vào một **`Test` task chạy `maxParallelForks=1`** và không bật JUnit method parallelism.
-- Dùng một cơ chế **OS-level file lock**, database advisory lock hoặc distributed lock nếu thật sự phải phối hợp giữa processes/machines, cùng timeout/error handling.
-- Tạo **resource instance/namespace riêng** cho từng JVM/CI job để tránh cần lock.
-- Kiểm soát **nhiều Test tasks/multi-project/CI jobs**, vì một task serial không ngăn task khác hoặc build khác dùng cùng DB.
+- Put all sensitive tests into a **`Test` task with `maxParallelForks=1`** and JUnit method parallelism disabled.
+- Use an **OS-level file lock**, database advisory lock, or distributed lock if cross-process/cross-machine coordination is unavoidable, with timeouts and error handling.
+- Provision a **separate resource instance/namespace** per JVM/CI job to eliminate lock contention.
+- Audit **multiple `Test` tasks, subprojects, and CI jobs**, since serializing one task does not stop another task or build from touching the same DB.
 
-**`@ResourceLock` rất hữu ích cho JUnit thread-level concurrency, nhưng không được quảng bá là giải pháp cho xung đột giữa hai Gradle forks.**
+**`@ResourceLock` is valuable for JUnit thread-level concurrency, but must never be promoted as a fix for collisions between Gradle forks.**
 
-## 14. Tách unit tests và integration tests theo đặc tính tài nguyên
+## 14. Separating Unit Tests and Integration Tests by Resource Characteristics
 
-Một phương án thực tế: **unit tests** không dùng shared external resources nên được phép chạy nhiều forks; **integration tests** dùng một DB hoặc external service duy nhất nên bắt đầu tuần tự.
+A practical setup: **unit tests** have no shared external resources and can use multiple forks; **integration tests** sharing a single DB or external service start sequentially.
 
-Ví dụ khi đã có hai `Test` tasks hợp lệ:
+Example when both valid `Test` tasks exist:
 
 ```kotlin
 tasks.named<Test>("test") {
@@ -704,68 +704,68 @@ tasks.named<Test>("integrationTest") {
 }
 ```
 
-**Đây là mảnh cấu hình**, không phải full build runnable: `integrationTest` chưa được Java plugin mặc định tạo. Cần đăng ký JVM Test Suite `integrationTest`, hoặc tự tạo source set/configurations và một Test task hợp lệ, rồi khai báo CI/check dependencies cho task đó.
+**This is a configuration snippet**, not a complete runnable build: `integrationTest` is not created by default by the Java plugin. You must register an `integrationTest` JVM Test Suite or manually create the source set, configurations, and `Test` task, plus configure CI/`check` dependencies.
 
-### JVM Test Suite plugin (mô hình khuyến nghị)
+### JVM Test Suite Plugin (Recommended Model)
 
-Các phiên bản Gradle hiện đại có `jvm-test-suite` plugin để khai báo các test suites ngoài `test`. Khi muốn áp dụng cấu hình unit/integration theo tasks, bạn cần xác định tên test task phát sinh (thường `integrationTest`) và suites dependencies.
+Modern Gradle versions provide the `jvm-test-suite` plugin to declare test suites beyond `test`. When applying distinct configurations to unit vs. integration tasks, identify the generated test task name (typically `integrationTest`) and suite dependencies.
 
-Quan trọng: Một Test task có `maxParallelForks=1` chỉ ngăn **nhiều JVMs bên trong task đó**. Nó không ngăn một task khác hoặc một subproject khác chạy integration tests đồng thời trên **cùng một database** nếu Gradle task scheduling/CI cho phép.
+Important: a `Test` task with `maxParallelForks=1` only prevents **multiple JVMs inside that single task**. It does not stop another task or subproject from running integration tests concurrently against the **same database** if Gradle task scheduling or CI permits.
 
-### Không dùng `shouldRunAfter` như mutex
+### Do Not Use `shouldRunAfter` as a Mutex
 
-`shouldRunAfter` là ordering preference, không phải cơ chế ngăn mọi tasks cùng dùng một resource, đặc biệt giữa nhiều builds độc lập. `mustRunAfter` tạo ràng buộc thứ tự khi cả hai tasks nằm trong graph, nhưng vẫn không bảo vệ resource đối với external processes.
+`shouldRunAfter` is an ordering preference, not a lock preventing tasks from sharing a resource—especially across separate builds. `mustRunAfter` enforces ordering when both tasks are in the graph, yet still does not protect external resources from concurrent processes.
 
-Nếu cần điều phối giữa nhiều Gradle Test tasks **trong cùng build**, có thể sử dụng **shared Build Service** với `maxParallelUsages=1` và khai báo `usesService` cho các tasks cạnh tranh. Cách này điều phối **task-level** trong Gradle, **không tự khóa các test classes bên trong một Test task có `maxParallelForks>1`**, cũng không khóa CI jobs hoặc Gradle builds khác.
+To coordinate multiple Gradle `Test` tasks **within the same build**, use a **shared Build Service** with `maxParallelUsages=1` and declare `usesService` on competing tasks. This coordinates at the **task level** inside Gradle; it **does not lock test classes inside a single `Test` task with `maxParallelForks>1`**, nor does it lock other CI jobs or Gradle builds.
 
-Nếu cần đồng bộ giữa nhiều CI runners, phải dùng resource/locking solution ở bên ngoài Gradle hoặc cấp riêng resource cho từng job.
+To synchronize across multiple CI runners, use a resource/locking solution outside Gradle or provision dedicated resources per job.
 
-## 15. Thiết lập JVM heap, garbage collector và giới hạn máy CI
+## 15. Configuring JVM Heap, Garbage Collector, and CI Machine Limits
 
-Một Test task có thể cấu hình memory và JVM options:
+A `Test` task can configure memory and JVM options:
 
 ```kotlin
 tasks.withType<Test>().configureEach {
     maxHeapSize = "512m"
     minHeapSize = "128m"
 
-    // Ví dụ chỉ dùng khi có vấn đề cụ thể cần chẩn đoán:
+    // Example used only when diagnosing a specific issue:
     jvmArgs("-Dfile.encoding=UTF-8")
 }
 ```
 
-Đây là **mảnh cấu hình**. Với Java 17, `-Dfile.encoding=UTF-8` chỉ là cách truyền system property cho Java fork; nó không thay thế nhu cầu kiểm soát charset khi đọc ghi file (`Files.writeString`, `StandardCharsets.UTF_8`) hoặc toolchain configuration.
+This is a **configuration snippet**. On Java 17, `-Dfile.encoding=UTF-8` simply passes a system property to the Java fork; it does not replace specifying charsets explicitly during file I/O (`Files.writeString`, `StandardCharsets.UTF_8`) or configuring toolchains.
 
-### Lập ngân sách RAM
+### Budgeting RAM
 
-Giả sử một container CI có RAM limit 3 GiB, hai test forks với `maxHeapSize="512m"`:
+Assume a CI container has a 3 GiB RAM limit and two test forks with `maxHeapSize="512m"`:
 
 ```text
 Test heaps potential max:  2 × 512 MiB = 1024 MiB
-Gradle Daemon heap:        cấu hình riêng, ví dụ -Xmx768m
-Metaspace/thread/native:  cộng thêm cho cả daemon/test JVMs
-Compiler/other tasks:     cộng thêm tùy thời điểm
-OS/container overhead:    cộng thêm
+Gradle Daemon heap:        configured separately, e.g. -Xmx768m
+Metaspace/thread/native:  added for both daemon and test JVMs
+Compiler/other tasks:     added depending on timing
+OS/container overhead:    added
 ```
 
-Đây **không phải** dự đoán lượng RSS chính xác. JVM heap limit chỉ ràng buộc một phần bộ nhớ, còn metaspace, direct buffers, thread stacks, JIT/code cache, native libraries và external services tiêu thụ RAM khác.
+This is **not** an exact RSS prediction. JVM heap limits cap only part of memory; metaspace, direct buffers, thread stacks, JIT/code cache, native libraries, and external services consume additional RAM.
 
-Giảm fork count có thể ổn định CI hơn khi:
+Reducing fork count can stabilize CI when:
 
-- CI job bị **OOMKilled** hoặc exit 137.
-- CPU thực được cấp thấp hơn số cores mà Gradle/JDK nhận diện.
-- Mỗi test JVM khởi tạo Spring context lớn hoặc ORM/DI graph tốn RAM.
-- Database/container/resource pool không chịu được nhiều connections.
-- Tăng forks không giảm thời gian do lock contention hoặc I/O bottleneck.
+- CI jobs suffer **`OOMKilled`** or exit code 137.
+- Actual allocated CPU is lower than the core count visible to Gradle/JDK.
+- Each test JVM boots a heavy Spring context or ORM/DI graph.
+- Database/container/resource pools cannot sustain many concurrent connections.
+- Increasing forks yields no speedup due to lock contention or I/O bottlenecks.
 
-**Tăng `-Xmx` cho Gradle Daemon không tự tăng heap của forked Test JVMs.** Gradle Daemon JVM arguments (`org.gradle.jvmargs`) và Test task `maxHeapSize` là hai cấu hình khác nhau.
+**Increasing `-Xmx` on the Gradle Daemon does not increase the heap of forked `Test` JVMs.** Gradle Daemon JVM arguments (`org.gradle.jvmargs`) and `Test` task `maxHeapSize` are two separate configurations.
 
-## 16. Chọn số forks theo môi trường thay vì hard-code vô điều kiện
+## 16. Selecting Fork Count by Environment Instead of Unconditional Hardcoding
 
-Một giải pháp rõ ràng cho CI là cấu hình qua Gradle project property:
+A clean solution for CI is configuring forks via a Gradle project property:
 
 ```kotlin
-// Mảnh thay cho cấu hình maxParallelForks cố định trong tasks.test.
+// Snippet replacing fixed maxParallelForks in tasks.test.
 val requestedTestForks = providers.gradleProperty("testForks")
     .map(String::toInt)
     .orElse(1)
@@ -775,35 +775,35 @@ tasks.withType<Test>().configureEach {
 }
 ```
 
-Chạy mặc định:
+Default run:
 
 ```bash
 ./gradlew test --max-workers=2
 ```
 
-Theo code trên, `testForks` mặc định là **1**, dù `--max-workers=2`. Khi muốn thử hai forks:
+With the code above, `testForks` defaults to **1**, even when `--max-workers=2`. When testing two forks:
 
 ```bash
 ./gradlew test -PtestForks=2 --max-workers=2
 ```
 
-**Phải điều phối hai giá trị này**: số forks yêu cầu không nên vượt global worker capacity. Nếu một CI runner chỉ được phép một worker, đặt `-PtestForks=1 --max-workers=1`.
+**Coordinate these two values**: requested forks should not exceed global worker capacity. If a CI runner is allowed only one worker, pass `-PtestForks=1 --max-workers=1`.
 
-Gradle cũng có thể đọc property từ `gradle.properties`, ví dụ:
+Gradle can also read the property from `gradle.properties`, for example:
 
 ```properties
 testForks=2
 ```
 
-Nhưng đừng commit `testForks=8` như mặc định tổ chức nếu các CI runners không đủ tài nguyên. Với máy có số cores khác nhau, tính fork count từ `Runtime.getRuntime().availableProcessors()` là lựa chọn có thể thử (Gradle performance guide có ví dụ dùng một nửa số cores), nhưng vẫn cần đảm bảo **không vượt max-workers** và tôn trọng container quotas.
+However, do not commit `testForks=8` as an organization-wide default if CI runners lack sufficient resources. Across machines with varying core counts, computing forks from `Runtime.getRuntime().availableProcessors()` is an option to experiment with (the Gradle performance guide illustrates using half the cores), while still ensuring **it never exceeds `max-workers`** and respects container quotas.
 
-### Không giả định số CPUs báo về luôn là quota thật
+### Do Not Assume Reported CPU Count Equals Real Quota
 
-Trong Docker/Kubernetes, JVM/Gradle thường nhận diện container quotas tốt hơn ở các phiên bản hiện đại, nhưng môi trường không đồng nhất. Chạy `./gradlew --version` và quan sát CPU/RAM metrics từ runner/container khi chọn fork count; không có công thức đúng cho mọi suite.
+In Docker/Kubernetes, modern JVMs and Gradle recognize container quotas better, though environments remain heterogeneous. Run `./gradlew --version` and inspect runner/container CPU and RAM metrics when choosing fork counts; there is no single formula right for every suite.
 
-## 17. Multi-project build: nhiều Test tasks cùng tranh worker capacity
+## 17. Multi-Project Builds: Multiple `Test` Tasks Competing for Worker Capacity
 
-Ví dụ repository:
+Example repository:
 
 ```text
 root/
@@ -815,49 +815,49 @@ root/
     └── src/test/java/...
 ```
 
-Mỗi project có task `:api:test`, `:database:test`, `:app:test`. Khi chạy:
+Each project has `:api:test`, `:database:test`, and `:app:test`. When running:
 
 ```bash
 ./gradlew test --parallel --max-workers=4
 ```
 
-Gradle có thể thực thi các task test thuộc các projects khác nhau đồng thời nếu dependency graph cho phép. Nếu mỗi task tự khai báo `maxParallelForks=4`, **không suy rằng 3 × 4 = 12 test JVMs chắc chắn chạy cùng lúc**; Gradle có global worker limit và phân bổ scheduling.
+Gradle can execute test tasks from different projects concurrently when the dependency graph allows. Even if each task sets `maxParallelForks=4`, **do not assume 3 × 4 = 12 test JVMs will run simultaneously**; Gradle enforces the global worker limit and allocates scheduling accordingly.
 
-Tuy nhiên, mức tải thực tế vẫn có thể lớn do các tasks khác, services và một số tiến trình ngoài Gradle. Hãy nhìn **CPU, resident memory, disk I/O, DB connections, container count**, chứ không chỉ nhân các cài đặt.
+Still, actual load can become heavy due to other tasks, services, and external processes. Watch **CPU, resident memory, disk I/O, DB connections, and container count**, not merely the product of settings.
 
-### Xung đột tài nguyên xuyên project
+### Cross-Project Resource Collisions
 
-Hai project `:api:test` và `:database:test` đều dùng một Postgres server trong CI. Dù mỗi task có `maxParallelForks=1`, **hai tasks vẫn có thể chạy đồng thời** khi `--parallel` bật và worker capacity đủ.
+Suppose `:api:test` and `:database:test` both use one PostgreSQL server in CI. Even if each task sets `maxParallelForks=1`, **both tasks can run concurrently** when `--parallel` is enabled and worker capacity allows.
 
-Giải pháp:
+Solutions:
 
-- Tách database/schema/port theo project/job.
-- Di chuyển những integration tests có dependency chung sang một suite được quản lý tập trung.
-- Dùng shared Gradle Build Service để hạn chế task concurrency **trong một build** khi cần, với cấu hình `usesService` đúng.
-- Nếu một DB được dùng bởi nhiều CI jobs độc lập, dùng resource coordinator ở cấp CI/environment thay vì chỉ task ordering trong một Gradle invocation.
+- Isolate databases, schemas, or ports per project/job.
+- Move tests sharing external dependencies into a centrally managed suite.
+- Use a shared Gradle Build Service to cap task concurrency **within one build** when needed, with proper `usesService` wiring.
+- If a DB is shared across independent CI jobs, use a CI/environment-level resource coordinator rather than relying solely on task ordering inside one Gradle invocation.
 
-**Giới hạn test forks và task parallelism là hai bài toán khác nhau.**
+**Test fork limits and task parallelism are two separate problems.**
 
-## 18. `forkEvery=1` không sửa được flaky tests chia sẻ cổng hoặc DB
+## 18. `forkEvery=1` Does Not Fix Flaky Tests Sharing a Port or DB
 
-Xét sequence:
+Consider this sequence:
 
 ```text
-JVM #1 / ClassATest: bind port 9090
-JVM #2 / ClassBTest: bind port 9090 -> BindException
+JVM #1 / ClassATest: binds port 9090
+JVM #2 / ClassBTest: binds port 9090 -> BindException
 ```
 
-Đổi `forkEvery=1` có nghĩa mỗi JVM mới được dùng cho một class, nhưng `maxParallelForks=2` vẫn có thể khiến hai classes chạy **đồng thời** và tranh cùng port. Không hề giải quyết lỗi.
+Setting `forkEvery=1` gives each class a fresh JVM, yet `maxParallelForks=2` still runs both classes **concurrently** and collides on the port. It does not solve the error at all.
 
-Ngược lại, đặt `maxParallelForks=1` có thể ngăn hai classes trong **một Test task** chạy đồng thời; nhưng nếu một class để lại external server/process không cleanup hoặc project khác cũng bind port, lỗi vẫn xảy ra.
+Conversely, setting `maxParallelForks=1` prevents two classes inside **one `Test` task** from running concurrently; however, if one class leaves an external server/process running without cleanup or another project also binds that port, the error still occurs.
 
-Vì vậy thứ tự sửa:
+Therefore, fix issues in this order:
 
-1. **Cô lập tài nguyên** hoặc quản lý vòng đời resource đúng.
-2. Nếu resource chỉ có một instance, **giảm concurrency** ở scope phù hợp.
-3. Chỉ xem xét `forkEvery` để xử lý các vấn đề **JVM-internal state/leak**, không dùng nó như mutex cho external resources.
+1. **Isolate the resource** or manage its lifecycle properly.
+2. If only one resource instance exists, **reduce concurrency** at the right scope.
+3. Consider `forkEvery` only for **JVM-internal state or leaks**, never as a mutex for external resources.
 
-### Một ví dụ state leak thực sự có thể cần fork
+### An Example State Leak That May Actually Trigger Under Reuse
 
 Test A:
 
@@ -865,13 +865,13 @@ Test A:
 System.setProperty("demo.mode", "legacy");
 ```
 
-Test B ở **cùng JVM** đọc `System.getProperty("demo.mode")` và kỳ vọng không có giá trị, nhưng Test A quên cleanup. `forkEvery=1` có thể che hiện tượng nếu hai classes không còn chia sẻ JVM, nhưng giải pháp lâu dài là test A **khôi phục system property trong `@AfterEach`/try-finally** hoặc thiết kế không phụ thuộc state chung.
+Test B in the **same JVM** reads `System.getProperty("demo.mode")` expecting it to be unset, because Test A forgot to clean up. `forkEvery=1` hides the symptom when classes no longer share a JVM, yet the real long-term fix is having Test A **restore the system property in `@AfterEach`/try-finally** or avoiding shared global state.
 
-Nếu Gradle phân phối hai classes vào **hai worker JVMs khác nhau**, chúng đã cách ly system properties; đừng kết luận suites đã sạch. Các tests vẫn phải hoạt động ổn định khi chạy tuần tự cùng fork và khi chạy độc lập.
+If Gradle happens to schedule two classes onto **two different worker JVMs**, their system properties appear isolated; do not assume the suite is clean. Tests must pass reliably both sequentially in a single fork and independently.
 
-## 19. Debug tests khi nhiều forks được bật
+## 19. Debugging Tests When Multiple Forks Are Enabled
 
-Khi đang điều tra lỗi logic hoặc cần attach debugger, nên giảm số forks về `1` để tránh nhiều JVMs tranh debug port:
+When investigating logic bugs or attaching a debugger, lower forks to `1` so multiple JVMs do not fight over the debug port:
 
 ```kotlin
 tasks.test {
@@ -879,38 +879,38 @@ tasks.test {
 }
 ```
 
-Sau đó:
+Then run:
 
 ```bash
 ./gradlew test --debug-jvm --max-workers=1
 ```
 
-Gradle Test task hỗ trợ JVM debugging theo cơ chế CLI/plugin. Khi bật debug cho fork, Java process có thể **chờ debugger attach** trước khi chạy tests. Hãy attach đúng địa chỉ/port được Gradle thông báo; không hard-code một debug port giống nhau cho nhiều forks.
+Gradle's `Test` task supports JVM debugging via CLI/plugin mechanisms. When debug is enabled for a fork, the Java process **waits for a debugger to attach** before running tests. Attach to the exact host/port announced by Gradle; never hardcode one debug port across multiple forks.
 
-Nếu chỉ muốn chạy một lớp test:
+To run only one test class:
 
 ```bash
 ./gradlew test --tests demo.FileIsolationATest --max-workers=1
 ```
 
-Để chạy một test method:
+To run one test method:
 
 ```bash
 ./gradlew test --tests demo.FileIsolationATest.writesIndependentFile --max-workers=1
 ```
 
-Công cụ này hữu ích để so sánh:
+This helps distinguish:
 
-- Test đơn lẻ PASS nhưng cả suite FAIL → nghi shared state/order dependency.
-- `maxParallelForks=1` PASS nhưng `2` FAIL → nghi resource collision/concurrent external state.
-- Clean run PASS nhưng incremental run FAIL → nghi stale generated/resource inputs hoặc test fixture lifecycle.
-- Trên developer PASS nhưng CI FAIL → so JDK, max-workers, heap, OS, timezone, ports, DB permissions, test data và container resources.
+- Passes alone, fails in full suite → suspect shared state or order dependency.
+- `maxParallelForks=1` passes, `2` fails → suspect resource collision or concurrent external state.
+- Clean run passes, incremental run fails → suspect stale generated/resource inputs or fixture lifecycle bugs.
+- Passes on dev laptop, fails in CI → compare JDK, `max-workers`, heap, OS, timezone, ports, DB permissions, test data, and container resources.
 
-**Không dùng `--continue` hoặc `ignoreFailures=true` để tuyên bố flaky tests đã sửa.** Chúng thay đổi cách Gradle xử lý lỗi của build, không loại bỏ race.
+**Never use `--continue` or `ignoreFailures=true` to claim flaky tests are fixed.** They change how Gradle handles build failures without removing the race.
 
-## 20. Báo cáo, stdout và lập lịch không xác định
+## 20. Reports, Stdout, and Non-Deterministic Scheduling
 
-Gradle có thể thu thập:
+Gradle collects:
 
 ```text
 build/reports/tests/test/index.html
@@ -919,114 +919,114 @@ build/test-results/test/TEST-demo.FileIsolationBTest.xml
 ...
 ```
 
-Đường dẫn XML cụ thể có thể phụ thuộc bộ test/Gradle version và cấu hình reporting; ví dụ trên minh họa các class-level report files.
+Exact XML paths depend on the test suite, Gradle version, and reporting configuration; the above illustrates class-level report files.
 
-Khi nhiều JVMs cùng test:
+When multiple JVMs run tests:
 
-- Thứ tự class hoàn thành **không ổn định**.
-- Thứ tự các dòng console `println` từ nhiều workers **không nên dùng làm business assertion**.
-- Test output có thể bị Gradle gom vào per-test descriptors/reports.
-- Một test chỉ PASS do chạy trước test khác là **order-dependent** và cần sửa, không phải điều bạn nên “cố định” bằng class naming.
-- `--tests` filter chỉ thay test selection, không bảo đảm một lịch chạy lặp lại như production suite.
+- Class completion order is **not fixed**.
+- Console `println` line order across workers **must not be used for business assertions**.
+- Test output is captured per test descriptor/report by Gradle.
+- A test that passes only when run before another test is **order-dependent** and must be fixed rather than “pinned” via class naming.
+- `--tests` filters only selection and does not guarantee a repeatable schedule matching the full production suite.
 
-Nếu đang đo hiệu năng, dùng duration ở test report/CI và so nhiều lần chạy. Một lần chạy nhanh hơn có thể chỉ do filesystem/Gradle dependency caches đã warm.
+When benchmarking performance, inspect durations in test reports or CI across multiple runs. A faster single run may just reflect warm filesystem or Gradle dependency caches.
 
-## 21. Phương pháp benchmark trước khi tăng forks
+## 21. Benchmarking Method Before Increasing Forks
 
-Một quy trình đo có kiểm soát:
+A controlled measurement process:
 
-1. Chốt **cùng commit, JDK/toolchain, Gradle Wrapper, test dataset và CPU/RAM quota**.
-2. Chạy baseline `maxParallelForks=1` với số worker phù hợp.
-3. Chạy cấu hình `2` forks; giữ JUnit method parallelism tắt để đo riêng một biến.
-4. Chạy vài lượt, ghi **median test task time**, peak RSS/memory, CPU utilization và flaky failures.
-5. Nếu cải thiện thực sự và không phát sinh race, thử `3`/`4` forks trong giới hạn machine/CI capacity.
-6. Nếu test duration bị chi phối bởi DB/HTTP server, xem resource bottleneck thay vì tiếp tục tăng forks.
-7. Thiết kế CI job profile khác workstation khi tài nguyên khác nhau.
+1. Lock **commit, JDK/toolchain, Gradle Wrapper, test dataset, and CPU/RAM quota**.
+2. Run a `maxParallelForks=1` baseline with an appropriate worker count.
+3. Run a `2`-fork configuration; keep JUnit method parallelism off to measure a single variable.
+4. Run several iterations and record **median test task duration**, peak RSS/memory, CPU utilization, and flaky failures.
+5. If real speedup appears with zero races, test `3` or `4` forks within machine/CI capacity.
+6. If duration is dominated by DB/HTTP servers, address resource bottlenecks rather than adding more forks.
+7. Maintain a separate CI job profile from developer workstations when resources differ.
 
-Ví dụ bảng đo giả định:
+Illustrative example measurement table:
 
-| `maxParallelForks` | Thời gian task `test` | Peak RAM | Kết luận |
+| `maxParallelForks` | `test` Task Duration | Peak RAM | Conclusion |
 | --- | --- | --- | --- |
-| 1 | 120 s | 900 MiB | Baseline ổn định |
-| 2 | 74 s | 1.35 GiB | Có cải thiện, tiếp tục kiểm tra flakes |
-| 4 | 72 s | 2.1 GiB | Lợi ích nhỏ, RAM tăng mạnh |
+| 1 | 120 s | 900 MiB | Stable baseline |
+| 2 | 74 s | 1.35 GiB | Clear improvement; keep monitoring flakes |
+| 4 | 72 s | 2.1 GiB | Marginal gain, sharp RAM increase |
 
-**Đây là số minh họa để hướng dẫn đánh giá**, không phải benchmark đã chạy trên project thực tế. Không chọn 4 forks chỉ vì 72s thấp hơn 74s nếu memory budget CI sát giới hạn và DB đang căng.
+**These are illustrative figures to guide evaluation**, not a benchmark measured on a real project. Do not choose 4 forks just because 72 s beats 74 s if the CI memory budget is tight and the DB is already saturated.
 
-### Task duration khác wall-clock build duration
+### Task Duration Differs from Wall-Clock Build Duration
 
-Giảm thời gian một Test task từ 120s xuống 74s không đồng nghĩa `./gradlew build` cũng giảm 46s. Các tasks có thể được cache/UP-TO-DATE, dependency graph có bottleneck khác, report generation hoặc integration tests còn chiếm nhiều thời gian. Đo cả **`:test` duration** và **toàn pipeline**.
+Cutting one `Test` task from 120 s to 74 s does not mean `./gradlew build` drops by 46 s. Other tasks may be cached/`UP-TO-DATE`, the dependency graph may have other bottlenecks, or report generation and integration tests may dominate. Measure both **`:test` duration** and **total pipeline time**.
 
-## 22. Các lỗi thường gặp khi tăng `maxParallelForks`
+## 22. Common Failures When Increasing `maxParallelForks`
 
-| Triệu chứng | Gốc rễ thường gặp | Cách xử lý |
+| Symptom | Typical Root Cause | Resolution |
 | --- | --- | --- |
-| `Address already in use` | Nhiều JVMs bind cùng port | Dùng port 0/dynamic binding hoặc resource riêng |
-| Unit test file assertions chập chờn | Hai tests ghi cùng filename | Dùng `@TempDir`/Files.createTempFile hoặc worker-specific path |
-| DB tests thỉnh thoảng mất records | Tests mutate cùng schema/table | Per-worker schema, unique IDs, transaction isolation, serial integration suite |
-| CI bị `OOMKilled` | Quá nhiều test JVM heaps + native memory/Daemon | Giảm forks, giảm heap phù hợp, điều chỉnh RAM quota |
-| `maxParallelForks` vượt `max-workers` | Task config quá lớn so với global build capacity | Giảm maxParallelForks hoặc tăng max-workers nếu tài nguyên cho phép |
-| Bật `--parallel` nhưng Test task vẫn một fork | `--parallel` là task/project parallelism | Cấu hình `maxParallelForks` cho `Test` task |
-| Đặt `forkEvery=1` mà không chạy nhanh hơn | JVM startup, class loading và JIT overhead lớn | Trở về `0` trừ khi cần xử lý leak |
-| `@ResourceLock` vẫn không ngăn DB collision | Test classes ở hai JVMs khác nhau | Resource lock bên ngoài JVM hoặc cô lập database |
-| JUnit methods vẫn tuần tự | Jupiter parallel chưa bật | Xem `junit-platform.properties`, nhưng chỉ bật nếu thread-safe |
-| Thứ tự log khác mỗi lần | Fork scheduler và test ordering không cố định | Không assert theo stdout order |
-| Test chỉ pass khi chạy một mình | Dependency vào shared state/order | Cô lập fixtures, cleanup đúng, chạy randomized stress |
-| `System.getProperty("org.gradle.test.worker")` null trong IDE | IDE không dùng Gradle Test fork | Delegate test to Gradle hoặc fallback cho IDE |
-| `forkEvery=1` không sửa test giữ trạng thái DB | DB sống ngoài JVM | Cleanup DB/schema per test hoặc cô lập |
-| Test suite một class lớn không tận dụng 4 forks | Gradle phân phối theo test classes, không tự chia methods | Chia suite hợp lý hoặc cân nhắc JUnit parallel methods |
-| All tasks dùng cùng external service | Project tasks/CI jobs cạnh tranh nhau | Điều phối tasks hoặc cấp service riêng per build/job |
-| `maxHeapSize` được đặt nhưng Gradle daemon vẫn OOM | Daemon có memory config riêng | Xem `org.gradle.jvmargs` vs Test JVM heap, quá trình native |
-| Testcontainers chạy quá nhiều containers | Mỗi worker/class khởi tạo resources đắt | Kiểm soát container lifetime, fork count, resource quota và cleanup |
-| Một số classes không được chạy | Test discovery/filter hoặc source set config | Kiểm tra report/tests filter/task, đừng chỉ xem số forks |
-| Tests viết vào project root bị cache output sai | Shared/mutable outputs ngoài task tracking | Dùng temp fixtures, chuẩn hóa inputs/outputs |
+| `Address already in use` | Multiple JVMs bind the same port | Use port 0 / dynamic binding or dedicated resources |
+| Unit test file assertions flake | Two tests write to the same filename | Use `@TempDir`/`Files.createTempFile` or worker-specific paths |
+| DB tests occasionally lose records | Tests mutate the same schema/table | Per-worker schema, unique IDs, transaction isolation, serial integration suite |
+| CI gets `OOMKilled` | Too many test JVM heaps + native memory / Daemon | Reduce forks, tune heap appropriately, adjust RAM quota |
+| `maxParallelForks` exceeds `max-workers` | Task config exceeds global build capacity | Lower `maxParallelForks` or raise `max-workers` if resources allow |
+| `--parallel` enabled yet `Test` task uses 1 fork | `--parallel` is task/project parallelism | Configure `maxParallelForks` on the `Test` task |
+| Setting `forkEvery=1` does not speed up tests | High JVM startup, classloading, and JIT overhead | Return to `0` unless isolating leaks |
+| `@ResourceLock` fails to stop DB collisions | Test classes are in separate JVMs | Use out-of-process resource locks or isolate the database |
+| JUnit methods still run sequentially | Jupiter parallel mode not enabled | Check `junit-platform.properties`, enable only if thread-safe |
+| Log ordering changes every run | Fork scheduler and test ordering are non-deterministic | Do not assert on stdout order |
+| Test passes only when run alone | Depends on shared state or order | Isolate fixtures, clean up properly, run randomized stress tests |
+| `System.getProperty("org.gradle.test.worker")` is null in IDE | IDE is not using Gradle's Test fork | Delegate tests to Gradle or add an IDE fallback |
+| `forkEvery=1` does not fix DB state persistence | DB lives outside the JVM | Clean DB/schema per test or isolate |
+| Suite with one huge class ignores 4 forks | Gradle distributes by test class, not splitting methods | Split large classes logically or consider JUnit parallel methods |
+| All tasks contend on one external service | Project tasks or CI jobs compete | Coordinate tasks or provision dedicated services per build/job |
+| `maxHeapSize` set yet Gradle daemon hits OOM | Daemon has separate memory settings | Check `org.gradle.jvmargs` vs. test JVM heap and native usage |
+| Testcontainers spawns too many containers | Every worker/class creates costly resources | Manage container lifetime, fork count, resource quotas, and cleanup |
+| Some classes are not executed | Discovery/filter or source set configuration | Check reports, `--tests` filters, and tasks—not just fork counts |
+| Tests writing to project root break caching | Shared mutable outputs outside task tracking | Use temp fixtures and model inputs/outputs properly |
 
-**Ưu tiên sửa tính đúng đắn của test trước khi tối ưu tốc độ.** Một suite nhanh nhưng flaky làm mất giá trị CI hơn một suite hơi chậm mà đáng tin cậy.
+**Fix test correctness before optimizing speed.** A fast but flaky suite erodes CI trust faster than a slightly slower reliable suite.
 
-## 23. Quy trình gỡ lỗi flaky test theo mức độ can thiệp
+## 23. Step-by-Step Flaky Test Debugging Workflow
 
-**Bước 1 — Tái hiện ở mức đơn giản nhất**
+**Step 1 — Reproduce in the simplest setup**
 
 ```bash
 ./gradlew clean test --max-workers=1 --rerun-tasks
 ```
 
-Đặt `maxParallelForks=1`, `forkEvery=0`, JUnit parallelism tắt để có baseline tuần tự trong một Test task.
+Set `maxParallelForks=1`, `forkEvery=0`, and JUnit parallelism disabled for a sequential baseline within one `Test` task.
 
-**Bước 2 — Chỉ tăng số forks của task**
+**Step 2 — Increase only the task's fork count**
 
 ```bash
 ./gradlew test --max-workers=2 --rerun-tasks
 ```
 
-Đặt `maxParallelForks=2`, giữ JUnit parallelism tắt và so logs/tests. Nếu chỉ fail khi có hai forks, kiểm tra file/port/schema/cache/external service dùng chung.
+Set `maxParallelForks=2`, keep JUnit parallelism disabled, and compare logs/tests. If it fails only with two forks, check shared files, ports, schemas, caches, or external services.
 
-**Bước 3 — In worker IDs, nhưng không assert thứ tự**
+**Step 3 — Print worker IDs, without asserting order**
 
-Sử dụng:
+Use:
 
 ```java
 System.out.println(
         "test-worker=" + System.getProperty("org.gradle.test.worker"));
 ```
 
-Đây là **mảnh Java** đặt trong test method. Kết hợp test logging hoặc JUnit reports để nhận biết test chạy trong fork nào. Worker ID giúp phân nhóm, **không phải bằng chứng JVM đó có resource isolation đầy đủ**.
+This is a **Java snippet** placed inside a test method. Combine with test logging or JUnit reports to see which fork ran each test. Worker IDs help group runs, **not prove a JVM has complete resource isolation**.
 
-**Bước 4 — Phân tích shared resources**
+**Step 4 — Audit shared resources**
 
-Rà những đường dẫn `Path.of("build/...")`, `/tmp`, fixed ports, DB migrations, global caches, `System.setProperty`, static singletons, message queue, test users có email cố định. Mỗi tài nguyên cần scope riêng/cleanup đúng.
+Scan for `Path.of("build/...")`, `/tmp`, fixed ports, DB migrations, global caches, `System.setProperty`, static singletons, message queues, and hardcoded test user emails. Every resource needs dedicated scoping or proper cleanup.
 
-**Bước 5 — Kiểm chứng bằng đổi resource strategy**
+**Step 5 — Verify by changing the resource strategy**
 
-Thay fixed port bằng `0`, file chung bằng `@TempDir`, database chung bằng per-worker schema. Chạy lại với fork count cũ. Nếu lỗi biến mất và test behavior giữ nguyên, có bằng chứng cho root cause.
+Replace fixed ports with `0`, shared files with `@TempDir`, and shared databases with per-worker schemas. Re-run with the original fork count. If the failure disappears while test logic stays intact, you have verified the root cause.
 
-**Bước 6 — Sau đó mới tối ưu lại parallelism**
+**Step 6 — Only then re-tune parallelism**
 
-Tăng forks theo workload, giữ budgets phù hợp. Nếu cần JUnit threads, bật riêng và test `@ResourceLock` cho static state nội JVM, không lẫn với cross-process locking.
+Raise forks to fit the workload while staying within memory/CPU budgets. If JUnit threads are needed, enable them separately and test `@ResourceLock` for intra-JVM static state without confusing it with cross-process locking.
 
-## 24. Mẫu cấu hình cho các đội có CI runners khác nhau
+## 24. Configuration Pattern for Teams with Different CI Runners
 
-Một cấu hình có thể điều chỉnh mà vẫn an toàn theo mặc định:
+A tunable configuration that stays safe by default:
 
 ```kotlin
 plugins {
@@ -1061,121 +1061,121 @@ tasks.withType<Test>().configureEach {
 }
 ```
 
-Chạy trên CI runner có ít worker:
+Running on a small CI runner with few workers:
 
 ```bash
 ./gradlew test -PtestForks=1 --max-workers=1 --console=plain
 ```
 
-Chạy trên runner đã kiểm tra đủ CPU/RAM, test fixtures isolated:
+Running on a verified runner with sufficient CPU/RAM and isolated fixtures:
 
 ```bash
 ./gradlew test -PtestForks=2 --max-workers=2 --console=plain
 ```
 
-Đây là **lựa chọn vận hành**, không phải yêu cầu của Gradle là luôn dùng 1 hoặc 2. Với suite thật, thử khác nhau theo test task. Không dùng cùng số forks cao cho unit tests CPU-bound và integration tests phụ thuộc một DB dùng chung.
+This is an **operational choice**, not a Gradle requirement to always use 1 or 2. For real suites, tune differently per test task. Never apply the same high fork count to CPU-bound unit tests and integration tests sharing one database.
 
-### Đặt tên cấu hình có ý nghĩa
+### Name Settings Meaningfully
 
-Nếu team có các suites với ràng buộc khác nhau, ghi rõ trong build logic:
+If a team has suites with different constraints, express them clearly in build logic:
 
-- **`unitTestForks`**: có thể cao hơn nếu tests isolated.
-- **`integrationTestForks`**: thường thấp hơn/1 nếu dùng shared external service.
-- **`max-workers`**: do CI environment quyết định worker capacity toàn build.
-- **JVM heap**: theo profile memory của từng Test task, không theo số cores một cách đơn giản.
+- **`unitTestForks`**: can be higher when tests are isolated.
+- **`integrationTestForks`**: usually lower or `1` when sharing an external service.
+- **`max-workers`**: global worker capacity dictated by the CI environment.
+- **JVM heap**: sized per `Test` task memory profile, not naively by core count.
 
-Tránh viết `allprojects { tasks.withType<Test>().configureEach { maxParallelForks=8 } }` một cách mù quáng: điều đó có thể áp dụng 8 forks cho cả những suites tài nguyên chung và khiến multi-project build khó kiểm soát hơn.
+Avoid blindly writing `allprojects { tasks.withType<Test>().configureEach { maxParallelForks=8 } }`: that applies 8 forks to shared-resource suites too and makes multi-project builds hard to control.
 
-## 25. Những câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-**Câu 1.** `maxParallelForks=4` nghĩa là bốn threads chạy cùng một `@Test` method?
+**Q1.** Does `maxParallelForks=4` mean four threads run the same `@Test` method?
 
-**Đáp:** Không. Nó giới hạn tối đa bốn **forked JVM test processes** có thể chạy đồng thời trong một Gradle `Test` task.
+**Answer:** No. It caps at four the number of **forked JVM test processes** running concurrently inside a single Gradle `Test` task.
 
-**Câu 2.** `forkEvery=0` có nghĩa không fork JVM nào?
+**Q2.** Does `forkEvery=0` mean no JVM is forked?
 
-**Đáp:** Không. Gradle vẫn chạy tests trong JVM con; `forkEvery=0` chỉ có nghĩa **không giới hạn số classes trên một fork trước khi restart**.
+**Answer:** No. Gradle still runs tests in a child JVM; `forkEvery=0` simply means **no limit on the number of classes per fork before restart**.
 
-**Câu 3.** `forkEvery=1` có khiến test chạy nhanh hơn không?
+**Q3.** Does `forkEvery=1` make tests run faster?
 
-**Đáp:** Thường không; nó tạo JVM mới sau mỗi test class và có startup overhead lớn. Chủ yếu dùng khi cần cách ly JVM state/leaks khó dọn.
+**Answer:** Usually no; it spawns a fresh JVM after every test class with substantial startup overhead. Mainly used when isolating hard-to-clean JVM state or leaks.
 
-**Câu 4.** Hai Gradle test workers cùng chạy `new ServerSocket(8080)` thì lỗi gì có thể xảy ra?
+**Q4.** Two Gradle test workers both run `new ServerSocket(8080)`; what error can occur?
 
-**Đáp:** `BindException: Address already in use`. Giải pháp thường là dynamic port binding (`new ServerSocket(0)`) hoặc service instance riêng.
+**Answer:** `BindException: Address already in use`. The usual fix is dynamic port binding (`new ServerSocket(0)`) or separate service instances.
 
-**Câu 5.** `org.gradle.test.worker` được dùng làm gì?
+**Q5.** What is `org.gradle.test.worker` used for?
 
-**Đáp:** Định danh worker JVM do Gradle cấp trong test process; có thể dùng khi phân chia filenames/resource namespaces. Không nên coi nó là globally unique across CI jobs/build runs.
+**Answer:** Identifies the worker JVM assigned by Gradle inside the test process; useful for partitioning filenames or resource namespaces. Do not treat it as globally unique across CI jobs or build runs.
 
-**Câu 6.** `@ResourceLock("shared-db")` của JUnit Jupiter có khóa hai JVM forks của Gradle không?
+**Q6.** Does JUnit Jupiter's `@ResourceLock("shared-db")` lock across two Gradle JVM forks?
 
-**Đáp:** Không. Nó điều phối JUnit tests trong phạm vi engine/process liên quan; không là distributed lock giữa hai JVMs.
+**Answer:** No. It coordinates JUnit tests within the scope of the corresponding engine/process; it is not a distributed lock between JVMs.
 
-**Câu 7.** `maxParallelForks=1` có bảo đảm hai subprojects `:app:test` và `:db:test` không chạy đồng thời không?
+**Q7.** Does `maxParallelForks=1` guarantee subprojects `:app:test` and `:db:test` never run simultaneously?
 
-**Đáp:** Không. Mỗi Test task có giới hạn riêng; `--parallel` và global workers có thể cho hai Test tasks chạy đồng thời. Resource dùng chung cần được điều phối ở scope phù hợp.
+**Answer:** No. Each `Test` task has its own limit; `--parallel` and global workers can run both `Test` tasks concurrently. Shared resources must be coordinated at the right scope.
 
-**Câu 8.** `--parallel` và `maxParallelForks` khác nhau ở điểm nào?
+**Q8.** How do `--parallel` and `maxParallelForks` differ?
 
-**Đáp:** `--parallel` cho phép các project tasks độc lập được lên lịch đồng thời; `maxParallelForks` điều khiển parallel test worker JVMs **bên trong một Test task**.
+**Answer:** `--parallel` allows independent project tasks to be scheduled concurrently; `maxParallelForks` controls parallel test worker JVMs **within a single `Test` task**.
 
-**Câu 9.** CI container có 2 GiB RAM, hai forks `maxHeapSize=1g` có an toàn không?
+**Q9.** A CI container has 2 GiB RAM; are two forks with `maxHeapSize=1g` safe?
 
-**Đáp:** Rất rủi ro. Hai heaps có thể đạt gần 2 GiB chưa kể daemon, metaspace, native memory và OS; cần tính tổng RAM budget và giảm fork/heap.
+**Answer:** Very risky. Two heaps alone can approach 2 GiB before counting the daemon, metaspace, native memory, and OS; budget total RAM and lower forks or heap.
 
-**Câu 10.** Hai tests tạo `tempDir.resolve("data.json")` với `@TempDir` riêng có va chạm không?
+**Q10.** Do two tests creating `tempDir.resolve("data.json")` with separate `@TempDir` instances collide?
 
-**Đáp:** Trong cấu hình Jupiter thông thường, mỗi test được cấp directory tách biệt nên hai files khác đường dẫn. Nếu test cố ý truyền/chia sẻ chung directory thì vẫn cần quản lý concurrency.
+**Answer:** Under normal Jupiter configuration, each test receives an isolated directory so the file paths differ. Only if tests intentionally share or pass the same directory around would concurrency remain an issue.
 
-**Câu 11.** Tại sao chạy một test riêng PASS nhưng full suite ở hai forks FAIL?
+**Q11.** Why does a test pass alone yet fail in the full suite at two forks?
 
-**Đáp:** Có thể có resource collision/order-dependent shared state, ví dụ cổng, file, database, cache, test user. Cần tái hiện và xác minh, không khẳng định chắc nếu chưa điều tra.
+**Answer:** Possible resource collision or order-dependent shared state, such as ports, files, databases, caches, or test users. Reproduce and verify rather than guessing without investigation.
 
-**Câu 12.** Bật JUnit Jupiter parallelism có cần thiết để Gradle dùng `maxParallelForks=2` không?
+**Q12.** Is enabling JUnit Jupiter parallelism required for Gradle to use `maxParallelForks=2`?
 
-**Đáp:** Không. Gradle có thể chạy **test classes** ở hai JVMs dù Jupiter vẫn chạy methods tuần tự bên trong mỗi JVM.
+**Answer:** No. Gradle can run **test classes** in two JVMs even while Jupiter runs methods sequentially inside each JVM.
 
-**Câu 13.** Khi dùng `--max-workers=1`, có nên đặt `maxParallelForks=8` không?
+**Q13.** When passing `--max-workers=1`, should `maxParallelForks=8` be set?
 
-**Đáp:** Không. Giới hạn fork của Test task không nên vượt global max-workers. Hãy giảm forks hoặc tăng global worker capacity chỉ khi máy thật sự có đủ tài nguyên.
+**Answer:** No. A `Test` task's fork limit should not exceed global `max-workers`. Lower forks or raise global worker capacity only if the machine actually has the resources.
 
-**Câu 14.** Testcontainers có bảo đảm hai tests không bao giờ chia sẻ DB state không?
+**Q14.** Does Testcontainers guarantee two tests never share DB state?
 
-**Đáp:** Không nếu chúng dùng chung singleton container/schema hoặc cùng external namespace. Phải thiết kế container lifetime, database/schema/tenant uniqueness và cleanup.
+**Answer:** Not if they share a singleton container/schema or the same external namespace. Design container lifetimes, database/schema/tenant uniqueness, and cleanup.
 
-**Câu 15.** Có thể dùng `System.setProperty` để tạo semaphore giữa hai forked JVMs không?
+**Q15.** Can `System.setProperty` act as a semaphore between two forked JVMs?
 
-**Đáp:** Không. Mỗi JVM có bộ system properties riêng. Cần external/process-safe coordination hoặc resource riêng.
+**Answer:** No. Each JVM has its own system properties map. Use external/process-safe coordination or dedicated resources.
 
-## 26. Checklist khi review pull request tăng parallel test execution
+## 26. Checklist When Reviewing a PR That Increases Parallel Test Execution
 
-- [ ] Tài liệu hóa baseline `maxParallelForks=1` và thời gian chạy của suite.
-- [ ] Xác định `Test` tasks/source sets cần parallel: unit vs integration.
-- [ ] Không vượt `--max-workers` và CPU/RAM quota của CI runner.
-- [ ] Dùng `maxHeapSize` cho **mỗi test JVM** với ngân sách bộ nhớ tổng thể.
-- [ ] Không dùng `forkEvery` như cách giảm xung đột file/port/DB.
-- [ ] Tránh fixed ports; để server bind port `0` hoặc dùng tài nguyên riêng.
-- [ ] Dùng `@TempDir`/temporary unique directories cho file artifacts.
-- [ ] Các shared DB/Redis/queue resources có per-worker/per-job namespace hoặc được chạy tuần tự.
-- [ ] Nắm rõ JUnit method parallelism và phạm vi `@ResourceLock`.
-- [ ] Không dựa vào thứ tự test classes/logging hoặc tên worker ID.
-- [ ] CI chạy đầy đủ suites với fork count mong muốn, không chỉ một class riêng lẻ.
-- [ ] Đã kiểm tra cả multi-project Test tasks và CI jobs độc lập.
-- [ ] Có cleanup fixtures/containers/service connections khi test lỗi.
-- [ ] Đã đo wall-clock, task duration, RAM/CPU, flaky test rate trên nhiều runs.
-- [ ] Tests không dùng shared production/staging data hoặc secrets không cần thiết.
-- [ ] Test reports/JUnit XML được lưu đúng nơi để phân tích failures.
+- [ ] Documented the `maxParallelForks=1` baseline and suite runtime.
+- [ ] Identified which `Test` tasks/source sets should parallelize: unit vs. integration.
+- [ ] Does not exceed `--max-workers` or CI runner CPU/RAM quotas.
+- [ ] Sized `maxHeapSize` **per test JVM** within the overall memory budget.
+- [ ] Does not rely on `forkEvery` to mitigate file/port/DB collisions.
+- [ ] Avoids fixed ports; servers bind port `0` or use dedicated resources.
+- [ ] Uses `@TempDir` or unique temporary directories for file artifacts.
+- [ ] Shared DB/Redis/queue resources have per-worker/per-job namespaces or run serially.
+- [ ] Team understands JUnit method parallelism vs. `@ResourceLock` scope.
+- [ ] Tests do not rely on class/logging order or worker ID values.
+- [ ] CI runs full suites at the target fork count, not just a single class.
+- [ ] Audited both multi-project `Test` tasks and independent CI jobs.
+- [ ] Cleans up fixtures, containers, and service connections on test failure.
+- [ ] Measured wall-clock time, task duration, RAM/CPU, and flake rate over multiple runs.
+- [ ] Tests do not touch shared production/staging data or unnecessary secrets.
+- [ ] Test reports and JUnit XML are archived properly to triage failures.
 
-## 27. Tài liệu tham khảo chính thức
+## 27. Official References
 
-- [Gradle — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): Gradle Test forked JVM, `maxParallelForks`, `forkEvery`, `org.gradle.test.worker`, reports và test filtering.
-- [Gradle — Test task DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.testing.Test.html): các thuộc tính `maxParallelForks`, `forkEvery`, `maxHeapSize`, `jvmArgs`, `javaLauncher`, `testLogging`.
-- [Gradle — Test task API/Javadoc](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/testing/Test.html): semantics, giới hạn `max-workers`, Java fork options.
-- [Gradle — Improving Gradle Build Performance](https://docs.gradle.org/current/userguide/performance.html): tối ưu test execution, lựa chọn số forks, chi phí restart JVM và đo performance.
+- [Gradle — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): Gradle `Test` forked JVMs, `maxParallelForks`, `forkEvery`, `org.gradle.test.worker`, reports, and test filtering.
+- [Gradle — Test task DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.testing.Test.html): `maxParallelForks`, `forkEvery`, `maxHeapSize`, `jvmArgs`, `javaLauncher`, `testLogging`.
+- [Gradle — Test task API/Javadoc](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/testing/Test.html): semantics, `max-workers` limits, Java fork options.
+- [Gradle — Improving Gradle Build Performance](https://docs.gradle.org/current/userguide/performance.html): optimizing test execution, choosing fork counts, JVM restart overhead, and measuring performance.
 - [Gradle — Build Environment](https://docs.gradle.org/current/userguide/build_environment.html): `org.gradle.workers.max`, `org.gradle.parallel`, `org.gradle.jvmargs`.
-- [Gradle — JVM Test Suite Plugin](https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html): khai báo unit/integration test suites thay vì tự tạo task không có source set.
-- [Gradle — Shared Build Services](https://docs.gradle.org/current/userguide/build_services.html): giới hạn concurrent task usages trong một Gradle build, không phải cross-JVM test-method lock.
+- [Gradle — JVM Test Suite Plugin](https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html): declaring unit/integration test suites instead of bare tasks without source sets.
+- [Gradle — Shared Build Services](https://docs.gradle.org/current/userguide/build_services.html): limiting concurrent task usages within a single Gradle build, not a cross-JVM test-method lock.
 - [JUnit 5 User Guide — Parallel Execution](https://docs.junit.org/5.12.1/user-guide/index.html#writing-tests-parallel-execution): opt-in Jupiter parallel execution, `@ResourceLock`, `@Isolated`.
-- [JUnit 5 User Guide — `@TempDir`](https://docs.junit.org/5.12.1/user-guide/index.html#writing-tests-built-in-extensions-TempDirectory): temp directories, lifecycle/cleanup và tham số injection.
-- [Java SE 17 — ServerSocket](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/ServerSocket.html): port `0` và `getLocalPort()`.
+- [JUnit 5 User Guide — `@TempDir`](https://docs.junit.org/5.12.1/user-guide/index.html#writing-tests-built-in-extensions-TempDirectory): temp directories, lifecycle/cleanup, and parameter injection.
+- [Java SE 17 — ServerSocket](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/ServerSocket.html): port `0` and `getLocalPort()`.

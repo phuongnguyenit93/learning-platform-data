@@ -1,50 +1,50 @@
-# Mô phỏng node hỏng, shard chưa được gán và phục hồi snapshot
+# Simulating Node Failure, Unassigned Shards, and Snapshot Recovery
 
-Một node Elasticsearch có thể dừng vì lỗi máy chủ, mất kết nối mạng hoặc hỏng ổ đĩa. Khi node rời cluster, Elasticsearch đánh giá lại các shard copy còn lại và quyết định có thể tiếp tục phục vụ dữ liệu hay không. Nếu shard primary không còn bản sao hợp lệ, một phần dữ liệu sẽ không thể tìm kiếm hoặc ghi cho đến khi shard được khôi phục.
+An Elasticsearch node can go down due to server failure, network partition, or disk failure. When a node leaves the cluster, Elasticsearch re-evaluates the remaining shard copies and decides whether it can keep serving data. If a primary shard has no valid remaining copy, a portion of the data becomes unsearchable and unwritable until the shard is recovered.
 
-Bài thực hành này dựng một cluster Elasticsearch ba node, tạo một index có primary shard nằm trên node es-a, chụp snapshot vào filesystem repository dùng chung, rồi mô phỏng hai mức sự cố: node dừng nhưng data volume còn nguyên và node mất hẳn data volume. Người học sẽ quan sát cluster health, tìm nguyên nhân shard UNASSIGNED, khôi phục node khi dữ liệu còn tồn tại và cuối cùng phục hồi index từ snapshot.
+This hands-on lab sets up a three-node Elasticsearch cluster, creates an index whose primary shard resides on node es-a, takes a snapshot into a shared filesystem repository, and simulates two failure levels: a stopped node whose data volume remains intact, and a node whose data volume is permanently lost. You will observe cluster health, diagnose why a shard is UNASSIGNED, recover the node when data still exists, and finally restore the index from the snapshot.
 
-Lab dùng Docker Compose và Elasticsearch self-managed. Các lệnh xóa volume chỉ áp dụng cho những volume lab có tên riêng được khai báo trong Compose bên dưới.
+The lab uses Docker Compose and self-managed Elasticsearch. Volume deletion commands apply strictly to the named lab volumes declared in the Compose file below.
 
-## 1. Kết quả cần đạt
+## 1. Desired Outcomes
 
-Sau bài thực hành, bạn có thể:
+After this lab, you can:
 
-- Dựng cluster ba node và xác nhận các node đã gia nhập cùng một cluster.
-- Phân biệt cluster health green, yellow và red.
-- Giải thích vì sao node rời cluster có thể làm replica hoặc primary shard bị unassigned.
-- Dùng CAT Shards và Cluster Allocation Explain để xác định shard, vai trò primary/replica và nguyên nhân không thể cấp phát.
-- Phân biệt phục hồi từ data path còn nguyên với phục hồi khi không còn shard copy hợp lệ.
-- Đăng ký filesystem snapshot repository, tạo snapshot và kiểm tra snapshot.
-- Xóa index bị mất primary rồi restore index từ snapshot.
-- Xác minh số document, mapping, settings và trạng thái shard sau restore.
-- Gỡ quy tắc allocation chỉ dùng để mô phỏng và bật replica để trả index về trạng thái có dự phòng.
+- Spin up a three-node cluster and verify all nodes have joined the same cluster.
+- Distinguish between green, yellow, and red cluster health.
+- Explain why a node leaving the cluster can leave replica or primary shards unassigned.
+- Use CAT Shards and Cluster Allocation Explain to identify a shard, its primary/replica role, and the reason it cannot be allocated.
+- Distinguish recovery from an intact data path versus recovery when no valid shard copy remains.
+- Register a filesystem snapshot repository, create a snapshot, and inspect the snapshot.
+- Delete an index that lost its primary and restore it from a snapshot.
+- Verify document count, mapping, settings, and shard state after restore.
+- Remove allocation rules used solely for simulation and enable replicas to return the index to a redundant state.
 
-## 2. Hiểu trạng thái cluster trước khi làm lab
+## 2. Understanding Cluster Status Before Starting the Lab
 
-Cluster health phản ánh khả năng cấp phát shard:
+Cluster health reflects shard allocation state:
 
-| Trạng thái | Ý nghĩa | Ảnh hưởng |
+| Status | Meaning | Impact |
 |---|---|---|
-| green | Tất cả primary và replica shard đã được cấp phát | Đủ các bản sao shard theo cấu hình |
-| yellow | Tất cả primary shard đã active, nhưng ít nhất một replica chưa được cấp phát | Dữ liệu vẫn có thể truy cập; mức dự phòng giảm |
-| red | Ít nhất một primary shard chưa được cấp phát | Dữ liệu thuộc shard đó không khả dụng |
+| green | All primary and replica shards are allocated | Full configured shard redundancy |
+| yellow | All primary shards are active, but at least one replica is unassigned | Data remains accessible; redundancy is degraded |
+| red | At least one primary shard is unassigned | Data belonging to that shard is unavailable |
 
-green không tự động có nghĩa là dữ liệu có dự phòng. Index có number_of_replicas bằng 0 vẫn có thể green vì Elasticsearch không được yêu cầu tạo replica nào. Lab cố ý dùng cấu hình này để tạo tình huống primary shard mất bản sao duy nhất khi node bị xóa data volume.
+green does not automatically mean data is redundant. An index with number_of_replicas set to 0 can still be green because Elasticsearch was not asked to create any replicas. The lab intentionally uses this setting to force a scenario where the primary shard loses its only copy when the node's data volume is deleted.
 
-Khi một node dừng, kết quả phụ thuộc số bản sao còn lại:
+When a node stops, the outcome depends on remaining copies:
 
-- Nếu primary còn hoạt động nhưng replica bị mất, cluster thường chuyển yellow.
-- Nếu primary mất nhưng còn replica in-sync, Elasticsearch có thể promote replica thành primary.
-- Nếu không còn shard copy hợp lệ, primary ở trạng thái UNASSIGNED và cluster chuyển red.
+- If the primary remains running but a replica is lost, the cluster typically turns yellow.
+- If the primary is lost but an in-sync replica remains, Elasticsearch can promote the replica to primary.
+- If no valid shard copy remains, the primary becomes UNASSIGNED and the cluster turns red.
 
-Vì vậy, không thể kết luận cần restore snapshot chỉ từ việc một node đã dừng. Trước tiên hãy kiểm tra cluster health, shard state và allocation explanation.
+Therefore, you cannot conclude a snapshot restore is needed merely because a node stopped. First check cluster health, shard state, and the allocation explanation.
 
-## 3. Kiến trúc lab
+## 3. Lab Architecture
 
-Lab sử dụng ba node master-eligible và data node. Khi một node dừng, hai node còn lại vẫn có thể duy trì quorum để bầu cluster manager.
+The lab uses three master-eligible and data nodes. When one node stops, the remaining two nodes can still maintain quorum to elect a cluster manager.
 
-Ba container trong bài cùng chạy trên một Docker host. Điều này mô phỏng node/process failure và quorum ở cấp cluster, nhưng không mô phỏng lỗi vật lý của host hay fault domain độc lập. Production cần đặt các node trên các máy hoặc failure domain phù hợp.
+All three containers run on the same Docker host. This simulates node/process failures and cluster-level quorum, though it does not simulate physical host failure or independent fault domains. Production must place nodes across appropriate physical hosts or failure domains.
 
 ~~~mermaid
 flowchart TB
@@ -71,33 +71,33 @@ flowchart TB
     C --- DC
 ~~~
 
-lab-products được tạo với một primary shard, không có replica và allocation filter yêu cầu node tên es-a. Đây là cấu hình cố ý để tái hiện mất bản sao dữ liệu một cách xác định; không dùng cách pin shard vào một node như vậy trong production.
+lab-products is created with one primary shard, zero replicas, and an allocation filter requiring node name es-a. This configuration is intentional to reproduce data copy loss deterministically; never pin shards to a single node like this in production.
 
-Snapshot repository nằm trên volume riêng được mount cùng một đường dẫn vào cả ba node. Xóa data volume của es-a sẽ không xóa snapshot repository.
+The snapshot repository sits on a separate volume mounted at the same path on all three nodes. Deleting es-a's data volume will not delete the snapshot repository.
 
-## 4. Chuẩn bị môi trường
+## 4. Environment Preparation
 
-Cần có Docker Engine hoặc Docker Desktop cùng Docker Compose plugin. Nên cấp ít nhất 4 GB RAM cho Docker Desktop để ba Elasticsearch node có đủ bộ nhớ chạy lab.
+You need Docker Engine or Docker Desktop with the Docker Compose plugin. Allocate at least 4 GB of RAM to Docker Desktop so all three Elasticsearch nodes have enough memory to run the lab.
 
-Trên Linux, đặt vm.max_map_count theo yêu cầu hiện hành của Elasticsearch Docker:
+On Linux, set vm.max_map_count per current Elasticsearch Docker requirements:
 
 ~~~bash
 sudo sysctl -w vm.max_map_count=1048576
 ~~~
 
-Với Docker Desktop dùng WSL 2, có thể cần chạy trong môi trường docker-desktop:
+With Docker Desktop using WSL 2, you may need to run this inside the docker-desktop environment:
 
 ~~~powershell
 wsl -d docker-desktop -u root -- sysctl -w vm.max_map_count=1048576
 ~~~
 
-Nếu phiên bản Docker Desktop/WSL của bạn dùng cách cấu hình khác, hãy áp dụng hướng dẫn system configuration tương ứng của Elastic. Không cần chỉnh vm.max_map_count trong container ứng dụng.
+If your Docker Desktop/WSL version uses a different configuration method, follow Elastic's corresponding system configuration instructions. You do not need to modify vm.max_map_count inside application containers.
 
-Tạo một thư mục lab riêng, ví dụ elasticsearch-node-failure-lab, rồi lưu nội dung Compose ở phần tiếp theo thành compose.yaml. Không đặt lab trong thư mục chứa data Elasticsearch hiện có.
+Create a dedicated lab directory, such as elasticsearch-node-failure-lab, and save the Compose content below as compose.yaml. Do not place the lab inside a directory holding existing Elasticsearch data.
 
-## 5. Dựng cluster ba node bằng Docker Compose
+## 5. Spinning Up a Three-Node Cluster with Docker Compose
 
-Compose dưới đây dùng Elasticsearch 9.5.7. Cả ba node dùng chung cluster name, discovery seed hosts và cấu hình path.repo. HTTP API chỉ được bind vào loopback của máy host; transport port 9300 chỉ dùng trong Docker network.
+The Compose file below uses Elasticsearch 9.5.7. All three nodes share the same cluster name, discovery seed hosts, and path.repo setting. HTTP APIs bind only to the host's loopback address; transport port 9300 is used only inside the Docker network.
 
 ~~~yaml
 services:
@@ -187,61 +187,61 @@ volumes:
     name: es-failure-lab-snapshot-store
 ~~~
 
-Trong lab, security bị tắt để các REST request ngắn gọn và tập trung vào shard recovery. Các cổng HTTP chỉ lắng nghe trên 127.0.0.1. Không dùng cấu hình này cho môi trường có thể truy cập từ mạng khác hoặc chứa dữ liệu thật.
+In the lab, security is disabled to keep REST requests concise and focused on shard recovery. HTTP ports listen only on 127.0.0.1. Never use this configuration in environments reachable over external networks or containing real data.
 
-path.repo là cấu hình tĩnh và phải giống nhau trên mọi master/data node có thể tham gia snapshot. Volume snapshot-store được mount cùng đường dẫn /usr/share/elasticsearch/snapshots trên cả ba node.
+path.repo is a static setting and must be identical across all master/data nodes participating in snapshots. The snapshot-store volume is mounted at `/usr/share/elasticsearch/snapshots` on all three nodes.
 
-## 6. Khởi động và kiểm tra cluster
+## 6. Starting and Checking the Cluster
 
-Chạy trong thư mục có compose.yaml:
+Run inside the directory containing compose.yaml:
 
 ~~~powershell
 docker compose up -d
 docker compose ps
 ~~~
 
-Kiểm tra node A:
+Check node A:
 
 ~~~powershell
 curl.exe http://localhost:9200/
 ~~~
 
-Đợi cluster đạt green:
+Wait for the cluster to reach green:
 
 ~~~http
 GET _cluster/health?wait_for_status=green&timeout=120s
 ~~~
 
-Liệt kê node:
+List nodes:
 
 ~~~http
 GET _cat/nodes?v=true&h=name,node.role,master,ip
 ~~~
 
-Kết quả phải có es-a, es-b, es-c; mỗi node có role master và data. Chỉ tiếp tục khi cluster có một cluster manager được bầu và cả ba node đã tham gia cùng cluster.
+The output must list es-a, es-b, and es-c; each node has master and data roles. Proceed only after the cluster has elected a cluster manager and all three nodes have joined the same cluster.
 
-### Gỡ cấu hình bootstrap sau lần khởi động đầu
+### Removing Bootstrap Configuration After Initial Startup
 
-cluster.initial_master_nodes chỉ dùng để bootstrap một cluster mới. Sau khi cluster hình thành, xóa dòng này khỏi cả ba service trong compose.yaml; giữ discovery.seed_hosts.
+cluster.initial_master_nodes is used only to bootstrap a brand-new cluster. After the cluster forms, remove this line from all three services in compose.yaml; keep discovery.seed_hosts.
 
-Áp dụng cấu hình mới lần lượt từng node để hai node còn lại luôn duy trì quorum:
+Apply the updated configuration one node at a time so the other two nodes always maintain quorum:
 
 ~~~powershell
 docker compose up -d --no-deps --force-recreate es-a
 ~~~
 
-Đợi es-a gia nhập lại và cluster ổn định, rồi làm tương tự với es-b và es-c:
+Wait for es-a to rejoin and the cluster to stabilize, then repeat for es-b and es-c:
 
 ~~~powershell
 docker compose up -d --no-deps --force-recreate es-b
 docker compose up -d --no-deps --force-recreate es-c
 ~~~
 
-Kiểm tra lại _cat/nodes và cluster health. Việc recreate container giữ nguyên named data volumes; không thêm -v vào lệnh docker compose down.
+Verify `_cat/nodes` and cluster health again. Recreating containers preserves named data volumes; do not pass `-v` to `docker compose down`.
 
-## 7. Tạo index có primary shard nằm trên es-a
+## 7. Creating an Index Whose Primary Shard Resides on es-a
 
-Tạo index có một primary shard, không có replica và một allocation requirement theo node name:
+Create an index with one primary shard, zero replicas, and an allocation requirement by node name:
 
 ~~~http
 PUT lab-products
@@ -272,19 +272,19 @@ Content-Type: application/json
 }
 ~~~
 
-Allocation filter require._name là hard constraint: primary shard chỉ có thể được cấp phát vào node có tên es-a. Đây là cách tạo lỗi có thể lặp lại trong lab, không phải cấu hình phân phối shard khuyến nghị cho production.
+The `require._name` allocation filter is a hard constraint: the primary shard can only be allocated to the node named es-a. This creates a reproducible failure in the lab, not a recommended shard placement configuration for production.
 
-Kiểm tra vị trí shard:
+Inspect shard placement:
 
 ~~~http
 GET _cat/shards/lab-products?v=true&h=index,shard,prirep,state,node,unassigned.reason
 ~~~
 
-Expected: shard 0, vai trò p, trạng thái STARTED, node es-a. Cluster health của index là green, dù replica count bằng 0.
+Expected: shard 0, role p, state STARTED, node es-a. The index's cluster health is green despite replica count being 0.
 
-## 8. Nạp dữ liệu và xác minh trước snapshot
+## 8. Loading Data and Verifying Before the Snapshot
 
-Thêm ba document có ID cố định. refresh=wait_for giúp document xuất hiện trong search trước khi request trả về:
+Insert three documents with fixed IDs. `refresh=wait_for` ensures documents appear in search before the request returns:
 
 ~~~http
 PUT lab-products/_doc/P-100?refresh=wait_for
@@ -322,13 +322,13 @@ Content-Type: application/json
 }
 ~~~
 
-Kiểm tra số lượng:
+Check the count:
 
 ~~~http
 GET lab-products/_count
 ~~~
 
-Expected response có count bằng 3. Kiểm tra thêm ID và nội dung:
+Expected response has count equal to 3. Also check IDs and contents:
 
 ~~~http
 GET lab-products/_search
@@ -346,13 +346,13 @@ Content-Type: application/json
 }
 ~~~
 
-Ghi lại count, các ID, mapping và index settings. Đây là baseline để đối chiếu sau khi phục hồi.
+Record the count, IDs, mapping, and index settings. This serves as the baseline to verify against after recovery.
 
-## 9. Đăng ký filesystem snapshot repository
+## 9. Registering the Filesystem Snapshot Repository
 
-Filesystem repository phải nằm dưới một trong các đường dẫn đã khai báo trong path.repo. Trong Compose, mọi node đều mount cùng volume tại /usr/share/elasticsearch/snapshots.
+A filesystem repository must reside under one of the paths declared in `path.repo`. In Compose, every node mounts the same volume at `/usr/share/elasticsearch/snapshots`.
 
-Đăng ký repository:
+Register the repository:
 
 ~~~http
 PUT _snapshot/lab-fs-repo
@@ -366,27 +366,27 @@ Content-Type: application/json
 }
 ~~~
 
-Kiểm tra repository:
+Verify the repository:
 
 ~~~http
 POST _snapshot/lab-fs-repo/_verify
 ~~~
 
-Response phải liệt kê các node tham gia xác minh. Nếu repository không verify được, kiểm tra path.repo, quyền đọc/ghi của tiến trình Elasticsearch và việc mount cùng volume tại cùng đường dẫn trên tất cả node.
+The response must list the nodes participating in verification. If the repository fails verification, check `path.repo`, read/write permissions of the Elasticsearch process, and ensure the same volume is mounted at the identical path on all nodes.
 
-Filesystem repository trong bài là shared Docker volume trên cùng một Docker host. Trong production, dùng storage được hỗ trợ như shared filesystem, S3, Azure hoặc Google Cloud Storage theo deployment; không giả định một Docker local volume là kho backup có độ bền cao.
+The filesystem repository here is a shared Docker volume on one Docker host. In production, use supported storage such as a shared filesystem, S3, Azure, or Google Cloud Storage matching your deployment; never assume a local Docker volume is durable backup storage.
 
-Snapshot không chứa cấu hình node hoặc thông tin đăng ký snapshot repository. Khi restore sang cluster mới, phải cấu hình path.repo trên các node đích, mount repository và đăng ký repository trước khi gửi restore request. Trong bài này, cluster metadata vẫn tồn tại trên es-b và es-c nên repository đã đăng ký tiếp tục dùng được.
+Snapshots do not include node configuration or snapshot repository registrations. When restoring to a new cluster, configure `path.repo` on target nodes, mount the repository, and register it before sending a restore request. Here, cluster metadata still exists on es-b and es-c, so the already-registered repository remains usable.
 
-## 10. Tạo snapshot trước khi gây sự cố
+## 10. Taking a Snapshot Before Inducing Failure
 
-Chỉ snapshot khi primary shard đang hoạt động. Kiểm tra lại:
+Take snapshots only while primary shards are active. Verify again:
 
 ~~~http
 GET _cluster/health/lab-products?wait_for_status=green&timeout=60s
 ~~~
 
-Tạo snapshot chỉ chứa index lab-products, không khôi phục global cluster state:
+Take a snapshot containing only the lab-products index without global cluster state:
 
 ~~~http
 PUT _snapshot/lab-fs-repo/before-node-loss?wait_for_completion=true
@@ -398,54 +398,54 @@ Content-Type: application/json
 }
 ~~~
 
-Kiểm tra snapshot:
+Inspect the snapshot:
 
 ~~~http
 GET _snapshot/lab-fs-repo/before-node-loss
 ~~~
 
-Xác nhận:
+Confirm:
 
-- Snapshot có trạng thái SUCCESS.
-- Danh sách indices có lab-products.
-- Shard total bằng 1 và failed bằng 0.
-- Snapshot đã hoàn tất trước khi dừng node.
+- Snapshot state is SUCCESS.
+- The indices list contains lab-products.
+- Shard total is 1 and failed is 0.
+- Snapshot completed before stopping the node.
 
-Snapshot chỉ chứa dữ liệu đã có tại thời điểm snapshot. Nếu có thay đổi được ghi sau thời điểm đó nhưng trước sự cố, các thay đổi này có thể không xuất hiện trong dữ liệu phục hồi. Khoảng dữ liệu có thể mất phụ thuộc thời điểm snapshot và yêu cầu RPO của ứng dụng.
+A snapshot captures only data present at the time the snapshot was taken. Changes written afterward but before a failure may not appear in restored data. The potential data loss window depends on snapshot frequency and the application's RPO requirement.
 
-## 11. Mô phỏng node es-a bị dừng
+## 11. Simulating Node es-a Stopping
 
-Dừng riêng node es-a:
+Stop only node es-a:
 
 ~~~powershell
 docker compose stop es-a
 ~~~
 
-Hai node es-b và es-c vẫn chạy, do đó cluster manager có thể tiếp tục được bầu. Gọi API qua cổng của es-b:
+Nodes es-b and es-c remain running, so a cluster manager can still be elected. Query the API via es-b's port:
 
 ~~~powershell
 curl.exe "http://localhost:9201/_cluster/health/lab-products?wait_for_status=red&timeout=60s&pretty"
 ~~~
 
-Cluster es-failure-lab vẫn có quorum, nhưng index lab-products chuyển red vì primary shard duy nhất nằm trên node đã dừng.
+Cluster es-failure-lab still has quorum, but index lab-products turns red because its sole primary shard was on the stopped node.
 
-Liệt kê node còn sống:
+List surviving nodes:
 
 ~~~http
 GET _cat/nodes?v=true&h=name,node.role,master
 ~~~
 
-Liệt kê shard:
+List shards:
 
 ~~~http
 GET _cat/shards/lab-products?v=true&h=index,shard,prirep,state,node,unassigned.reason
 ~~~
 
-Expected: primary shard 0 ở trạng thái UNASSIGNED, nguyên nhân thường là NODE_LEFT. Vì index không có replica, cluster không còn bản sao dữ liệu nào đang hoạt động.
+Expected: primary shard 0 is UNASSIGNED, typically with reason `NODE_LEFT`. Since the index has no replicas, the cluster has no active data copy left.
 
-## 12. Dùng Cluster Allocation Explain tìm nguyên nhân
+## 12. Using Cluster Allocation Explain to Diagnose the Cause
 
-Gửi request:
+Send the request:
 
 ~~~http
 POST _cluster/allocation/explain
@@ -458,80 +458,80 @@ Content-Type: application/json
 }
 ~~~
 
-Đọc các trường quan trọng:
+Read the key fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| current_state | Trạng thái hiện tại của shard |
-| unassigned_info.reason | Sự kiện làm shard trở thành unassigned |
-| can_allocate | Elasticsearch có thể cấp phát shard hay không |
-| allocate_explanation | Lý do tổng quát |
-| node_allocation_decisions | Quyết định của từng node |
-| deciders | Các quy tắc cho phép hoặc từ chối allocation |
+| current_state | Current state of the shard |
+| unassigned_info.reason | Event that caused the shard to become unassigned |
+| can_allocate | Whether Elasticsearch can allocate the shard |
+| allocate_explanation | Overall explanation |
+| node_allocation_decisions | Per-node allocation decisions |
+| deciders | Rules permitting or rejecting allocation |
 
-Trong kịch bản này, node es-a không hoạt động và không có replica. Allocation explanation có thể báo no_valid_shard_copy. Đây là dấu hiệu không còn bản sao shard hợp lệ để cấp phát. Hãy đọc response thực tế vì nguyên nhân có thể khác nếu cluster đang trong một trạng thái khác.
+In this scenario, node es-a is down and there are no replicas. Allocation explanation may report `no_valid_shard_copy`. This indicates no valid shard copy remains to allocate. Inspect the actual response because the cause can differ if the cluster is in another state.
 
-Không dùng allocate_empty_primary để làm shard chuyển sang active trong khi chưa xác minh dữ liệu. Lệnh này tạo một primary rỗng và có thể làm mất dữ liệu đã được ghi nhận trước đó.
+Never run `allocate_empty_primary` to force a shard active before verifying data. That command creates an empty primary and can discard previously acknowledged writes.
 
-## 13. Nhánh A — Node quay lại và data volume vẫn còn
+## 13. Branch A — Node Returns with Data Volume Intact
 
-Ở nhánh đầu tiên, chỉ cần khởi động lại container; không xóa data volume:
+In the first branch, simply restart the container without deleting the data volume:
 
 ~~~powershell
 docker compose start es-a
 ~~~
 
-Đợi cluster phục hồi:
+Wait for cluster recovery:
 
 ~~~http
 GET _cluster/health/lab-products?wait_for_status=green&timeout=120s
 ~~~
 
-Kiểm tra shard:
+Check the shard:
 
 ~~~http
 GET _cat/shards/lab-products?v=true&h=index,shard,prirep,state,node
 ~~~
 
-Kiểm tra document:
+Check document count:
 
 ~~~http
 GET lab-products/_count
 ~~~
 
-Expected: primary shard trở lại STARTED trên es-a và count vẫn bằng 3. Node đã quay lại cùng data path cũ nên Elasticsearch có thể sử dụng shard copy còn nguyên trên ổ đĩa.
+Expected: the primary shard returns to STARTED on es-a and count remains 3. Because the node returned with its original data path, Elasticsearch can use the intact shard copy on disk.
 
-Kịch bản này là node outage tạm thời. Snapshot không phải cơ chế đầu tiên cần dùng khi node chỉ tạm thời mất kết nối và data path vẫn còn nguyên. Hãy cho node gia nhập lại và theo dõi recovery trước khi quyết định restore.
+This scenario represents a temporary node outage. Snapshots are not the first tool to reach for when a node merely disconnects temporarily and its data path remains intact. Let the node rejoin and monitor recovery before deciding to restore.
 
-## 14. Nhánh B — Mô phỏng mất data volume của node
+## 14. Branch B — Simulating Loss of the Node's Data Volume
 
-Nhánh này mô phỏng node bị mất ổ đĩa chứa shard. Chỉ thực hiện trên lab vì lệnh tiếp theo xóa vĩnh viễn named volume es-failure-lab-es-a-data.
+This branch simulates losing the disk containing the shard. Run only in the lab because the next command permanently deletes the named volume `es-failure-lab-es-a-data`.
 
-Dừng node:
+Stop the node:
 
 ~~~powershell
 docker compose stop es-a
 ~~~
 
-Xóa đúng data volume của node A:
+Delete only node A's data volume:
 
 ~~~powershell
 docker volume rm es-failure-lab-es-a-data
 ~~~
 
-Khởi động lại service. Docker tạo data volume mới rỗng:
+Restart the service. Docker creates a new empty data volume:
 
 ~~~powershell
 docker compose up -d es-a
 ~~~
 
-Đợi es-a xuất hiện lại trong cluster:
+Wait for es-a to reappear in the cluster:
 
 ~~~http
 GET _cat/nodes?v=true&h=name,node.role,master
 ~~~
 
-Sau khi node mới gia nhập, kiểm tra cluster health và shard:
+After the new node joins, check cluster health and shards:
 
 ~~~http
 GET _cluster/health/lab-products
@@ -541,9 +541,9 @@ GET _cluster/health/lab-products
 GET _cat/shards/lab-products?v=true&h=index,shard,prirep,state,node,unassigned.reason
 ~~~
 
-Primary vẫn có thể UNASSIGNED dù node có cùng tên es-a đã quay lại. Node mới không có shard data cũ; node name không thay thế cho shard copy hợp lệ.
+The primary may still remain UNASSIGNED even though a node with the same name es-a has returned. The new node lacks the old shard data; a node name does not substitute for a valid shard copy.
 
-Gọi lại Allocation Explain:
+Run Allocation Explain again:
 
 ~~~http
 POST _cluster/allocation/explain
@@ -556,39 +556,39 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu response báo no_valid_shard_copy, điều đó phù hợp với tình huống data volume duy nhất chứa primary đã bị xóa. Đây là lúc cần phục hồi từ snapshot hoặc một bản sao dữ liệu hợp lệ khác.
+If the response reports `no_valid_shard_copy`, that matches losing the sole data volume holding the primary. This is when recovery from a snapshot or another valid data copy is required.
 
-## 15. Xác minh snapshot vẫn còn sau khi mất node
+## 15. Verifying the Snapshot Still Exists After Node Loss
 
-Snapshot repository nằm trên volume es-failure-lab-snapshot-store, tách biệt với es-failure-lab-es-a-data. Node es-b và es-c vẫn mount repository nên có thể đọc snapshot.
+The snapshot repository sits on volume `es-failure-lab-snapshot-store`, separate from `es-failure-lab-es-a-data`. Nodes es-b and es-c still mount the repository and can read snapshots.
 
-Kiểm tra snapshot qua cổng es-b:
+Check the snapshot via es-b's port:
 
 ~~~http
 GET _snapshot/lab-fs-repo/before-node-loss
 ~~~
 
-Nếu repository còn truy cập được và snapshot SUCCESS, có thể dùng snapshot này để phục hồi index.
+If the repository remains accessible and the snapshot status is SUCCESS, this snapshot can be used to restore the index.
 
-Không sao chép, sửa hoặc xóa file bên trong repository trong khi Elasticsearch đang sử dụng nó. Snapshot repository có cấu trúc metadata và segment riêng; thao tác filesystem tùy tiện có thể làm repository hỏng.
+Never copy, modify, or delete files inside a repository while Elasticsearch is using it. Snapshot repositories have their own metadata and segment structure; arbitrary filesystem operations can corrupt the repository.
 
-## 16. Xóa index lỗi và restore snapshot
+## 16. Deleting the Failed Index and Restoring the Snapshot
 
-Elasticsearch không restore trực tiếp lên một index đang mở có cùng tên. Trong lab này, index lab-products đang red và không còn shard copy; xóa metadata index lỗi trước khi restore.
+Elasticsearch does not restore directly over an open index with the same name. In this lab, lab-products is red with no remaining shard copies; delete the failed index metadata before restoring.
 
 ~~~http
 DELETE lab-products
 ~~~
 
-Xác nhận index đã biến mất:
+Confirm the index is gone:
 
 ~~~http
 GET _cat/indices/lab-products?v
 ~~~
 
-Index không còn trong danh sách; một số client có thể biểu diễn truy vấn index không tồn tại bằng HTTP 404.
+The index is no longer listed; some clients represent querying a non-existent index as HTTP 404.
 
-Restore đúng index từ snapshot:
+Restore the exact index from the snapshot:
 
 ~~~http
 POST _snapshot/lab-fs-repo/before-node-loss/_restore?wait_for_completion=true
@@ -601,37 +601,37 @@ Content-Type: application/json
 }
 ~~~
 
-Restore cần cluster đang hoạt động và có cluster manager được bầu. Repository phải được đăng ký, truy cập được và phiên bản snapshot phải tương thích với cluster đích.
+Restoring requires a running cluster with an elected cluster manager. The repository must be registered and accessible, and the snapshot version must be compatible with the target cluster.
 
-Snapshot đã lưu index settings, bao gồm allocation requirement es-a. Node es-a đã được khởi động lại nên điều kiện này hiện có node phù hợp. Elasticsearch phục hồi primary shard từ snapshot repository.
+The snapshot stored index settings, including the es-a allocation requirement. Since es-a has been restarted, a matching node is present. Elasticsearch recovers the primary shard from the snapshot repository.
 
-## 17. Theo dõi quá trình recovery và xác minh dữ liệu
+## 17. Monitoring Recovery and Verifying Data
 
-Đợi index trở lại green:
+Wait for the index to return to green:
 
 ~~~http
 GET _cluster/health/lab-products?wait_for_status=green&timeout=120s
 ~~~
 
-Theo dõi shard:
+Check the shard:
 
 ~~~http
 GET _cat/shards/lab-products?v=true&h=index,shard,prirep,state,node
 ~~~
 
-Theo dõi chi tiết recovery:
+Check detailed recovery status:
 
 ~~~http
 GET lab-products/_recovery?human=true
 ~~~
 
-Xác minh count:
+Verify document count:
 
 ~~~http
 GET lab-products/_count
 ~~~
 
-Expected count bằng 3. Xác minh nội dung:
+Expected count is 3. Verify contents:
 
 ~~~http
 GET lab-products/_search
@@ -649,11 +649,11 @@ Content-Type: application/json
 }
 ~~~
 
-Expected IDs: P-100, P-101, P-102. Đối chiếu tên, category, price và mapping với baseline trước snapshot. Chỉ xem restore là hoàn tất sau khi shard primary active và dữ liệu đã được xác minh.
+Expected IDs: P-100, P-101, P-102. Compare names, categories, prices, and mapping against the pre-snapshot baseline. Consider the restore complete only after the primary shard is active and data is verified.
 
-## 18. Gỡ allocation pin và bật replica
+## 18. Removing the Allocation Pin and Enabling Replicas
 
-Index được khôi phục vẫn có setting chỉ cho phép allocation vào es-a. Đây là cấu hình phục vụ mô phỏng. Gỡ requirement này và bật một replica:
+The restored index still carries the setting restricting allocation to es-a. That was only for simulation. Remove this requirement and enable one replica:
 
 ~~~http
 PUT lab-products/_settings
@@ -665,144 +665,144 @@ Content-Type: application/json
 }
 ~~~
 
-Giá trị null xóa allocation requirement và đưa setting về trạng thái mặc định. Elasticsearch có thể đặt replica lên node data khác với primary.
+Setting `null` clears the allocation requirement and resets the setting to default. Elasticsearch can now place the replica on a different data node from the primary.
 
-Đợi cluster green:
+Wait for green cluster health:
 
 ~~~http
 GET _cluster/health/lab-products?wait_for_status=green&timeout=120s
 ~~~
 
-Xác nhận primary và replica nằm trên hai node khác nhau:
+Verify primary and replica reside on two different nodes:
 
 ~~~http
 GET _cat/shards/lab-products?v=true&h=index,shard,prirep,state,node
 ~~~
 
-Kết quả mong đợi có một dòng p và một dòng r, đều STARTED, với hai node khác nhau. Kiểm tra lại count vẫn bằng 3.
+The expected output shows one p row and one r row, both STARTED, on two different nodes. Verify count is still 3.
 
-## 19. Bài học về replica và snapshot
+## 19. Lessons on Replicas and Snapshots
 
-Replica và snapshot giải quyết hai loại rủi ro khác nhau:
+Replicas and snapshots address two distinct classes of risk:
 
-| Cơ chế | Mục tiêu | Giới hạn |
+| Mechanism | Goal | Limitations |
 |---|---|---|
-| Replica shard | Duy trì bản sao online để promote khi node mất | Không phải bản backup độc lập; thao tác xóa hoặc cập nhật sai được phản ánh sang replica |
-| Snapshot | Lưu bản backup ngoài data path của node | Có RPO theo lịch snapshot; cần repository và quy trình restore |
-| Persistent data volume | Giữ dữ liệu khi container/node process khởi động lại | Không bảo vệ khỏi mất ổ đĩa hoặc xóa volume |
-| Shared snapshot repository | Cho các node truy cập cùng backup | Phải bảo vệ tính toàn vẹn, quyền truy cập và tính sẵn sàng của storage |
+| Replica shard | Maintain an online copy for promotion on node loss | Not an independent backup; accidental deletes or bad updates replicate immediately |
+| Snapshot | Store backups outside node data paths | Subject to RPO based on snapshot schedule; requires repository and restore procedure |
+| Persistent data volume | Preserve data across container/node process restarts | Does not protect against disk loss or volume deletion |
+| Shared snapshot repository | Allow nodes to access shared backups | Must protect storage integrity, access permissions, and availability |
 
-Trong production, cần kết hợp replica phù hợp với topology, snapshot schedule, retention, kiểm tra restore định kỳ và giám sát dung lượng repository. Không xem green là bằng chứng backup có thể phục hồi.
+Production requires combining topology-appropriate replicas, snapshot schedules, retention, periodic restore drills, and repository capacity monitoring. Do not treat green status as proof that backups are restorable.
 
-## 20. RPO và RTO trong kịch bản này
+## 20. RPO and RTO in This Scenario
 
-RPO (Recovery Point Objective) là lượng dữ liệu tối đa có thể chấp nhận mất, thường được tính bằng thời gian từ lần thay đổi cuối cùng đến bản snapshot có thể restore.
+RPO (Recovery Point Objective) is the maximum tolerable data loss, typically measured as the time between the last change and the latest restorable snapshot.
 
-RTO (Recovery Time Objective) là thời gian mục tiêu để dịch vụ trở lại hoạt động sau sự cố. RTO gồm phát hiện sự cố, khôi phục node hoặc cluster, restore shard, kiểm tra dữ liệu và mở lại luồng ghi.
+RTO (Recovery Time Objective) is the target time for the service to resume operation after an incident. RTO spans incident detection, node or cluster recovery, shard restoration, data verification, and reopening writes.
 
-Với lab:
+In this lab:
 
-- Node quay lại và data volume còn nguyên: thời gian recovery chủ yếu phụ thuộc việc node gia nhập cluster và shard recovery.
-- Data volume bị mất: dữ liệu phục hồi đến thời điểm snapshot before-node-loss; các ghi nhận sau snapshot có thể mất.
-- Restore snapshot: RTO phụ thuộc kích thước shard, throughput repository, network, disk và tài nguyên cluster.
+- Node returns with data volume intact: recovery time mainly depends on the node rejoining the cluster and shard recovery.
+- Data volume lost: data recovers up to the `before-node-loss` snapshot timestamp; writes after the snapshot can be lost.
+- Snapshot restore: RTO depends on shard size, repository throughput, network, disk, and cluster resources.
 
-Hãy ghi lại thời gian từ lúc dừng node đến khi index green, rồi từ lúc bắt đầu restore đến khi xác minh xong document. Đây là số đo của lab, không phải cam kết RTO cho production.
+Record the elapsed time from stopping the node to returning the index to green, and from starting restore to completing document verification. These are lab measurements, not production RTO commitments.
 
 ## 21. Troubleshooting
 
-| Triệu chứng | Kiểm tra | Hướng xử lý |
+| Symptom | Check | Resolution |
 |---|---|---|
-| Node không gia nhập cluster | GET _cat/nodes, log container, discovery.seed_hosts, cluster name | Sửa discovery/network và xác nhận node join đúng cluster UUID |
-| Cluster không có cluster manager | Số master-eligible node đang sống, transport connectivity | Khôi phục quorum; không bootstrap cluster mới trên data path cũ |
-| Index yellow | CAT Shards để tìm replica UNASSIGNED | Kiểm tra số data node, replica count, allocation filters và disk watermark |
-| Index red | CAT Shards và Allocation Explain cho primary | Xác định node/data copy còn lại trước khi restore |
-| no_valid_shard_copy | Node chứa in-sync copy đã trở lại chưa | Nếu không còn bản sao hợp lệ, phục hồi từ snapshot |
-| Allocation bị từ chối bởi filter | node_allocation_decisions và deciders | Kiểm tra index.routing.allocation.require/include/exclude |
-| Repository không verify được | path.repo, mount path và filesystem permissions | Đồng nhất cấu hình trên master/data nodes và kiểm tra quyền đọc/ghi |
-| Snapshot không có index mong muốn | Snapshot indices, state, shards.failed | Tạo snapshot mới khi primary shard hoạt động |
-| Restore báo index đã tồn tại | Kiểm tra index cùng tên | Xóa index lỗi trong lab hoặc restore sang tên khác |
-| Restore không allocate được | Allocation Explain và index allocation settings | Kiểm tra node phù hợp với allocation filters, disk và shard limits |
-| Restore xong nhưng health chưa green | CAT Shards, _recovery, replica allocation | Chờ recovery; kiểm tra điều kiện cấp phát replica |
-| Repository không thấy snapshot mới | Đăng ký repository read/write, repository path, snapshot list | Xác minh cluster đang truy cập đúng repository và snapshot name |
+| Node fails to join cluster | `GET _cat/nodes`, container logs, `discovery.seed_hosts`, cluster name | Fix discovery/networking and confirm node joins the right cluster UUID |
+| Cluster has no cluster manager | Surviving master-eligible node count, transport connectivity | Restore quorum; do not bootstrap a new cluster over old data paths |
+| Yellow index | CAT Shards to locate UNASSIGNED replicas | Check data node count, replica count, allocation filters, and disk watermarks |
+| Red index | CAT Shards and Allocation Explain for primaries | Locate surviving nodes/data copies before restoring |
+| `no_valid_shard_copy` | Whether the node holding the in-sync copy has returned | If no valid copy remains, restore from snapshot |
+| Allocation rejected by filter | `node_allocation_decisions` and `deciders` | Check `index.routing.allocation.require/include/exclude` |
+| Repository fails verification | `path.repo`, mount paths, and filesystem permissions | Standardize config on master/data nodes and check read/write permissions |
+| Snapshot missing desired index | Snapshot indices, state, `shards.failed` | Take a fresh snapshot while primary shards are active |
+| Restore fails because index exists | Check for an index with the same name | Delete the failed index in the lab or restore under a different name |
+| Restore cannot allocate | Allocation Explain and index allocation settings | Check nodes matching allocation filters, disk, and shard limits |
+| Restore finishes but health is not green | CAT Shards, `_recovery`, replica allocation | Wait for recovery; inspect replica allocation constraints |
+| Repository missing new snapshots | Read/write repo registration, repository path, snapshot list | Verify the cluster points to the right repository and snapshot name |
 
-Khi Allocation Explain trả no_valid_shard_copy, đừng thử cấp phát một empty primary để làm cluster chuyển xanh. Cần xác định có thể khôi phục node chứa shard cũ hay phải restore snapshot.
+When Allocation Explain returns `no_valid_shard_copy`, do not attempt to allocate an empty primary just to turn the cluster green. Determine whether the node holding the old shard can be recovered or whether a snapshot restore is required.
 
-## 22. Những thao tác không nên dùng trong sự cố thật
+## 22. Actions to Avoid During Real Incidents
 
-- Không xóa data directory hoặc Docker volume của node trước khi xác định shard copy nào còn lại.
-- Không chạy docker compose down -v nếu còn cần giữ data volume hoặc snapshot volume.
-- Không sao chép thư mục data Elasticsearch bằng file copy để thay thế snapshot.
-- Không chỉnh sửa file trong snapshot repository bằng công cụ filesystem khi repository đang được Elasticsearch sử dụng.
-- Không đăng ký cùng repository ở nhiều cluster với quyền ghi đồng thời; cluster phụ nên đăng ký read-only.
-- Không restore snapshot lên index đang mở có cùng tên.
-- Không restore snapshot có version không tương thích với cluster đích.
-- Không dùng allocate_empty_primary để bỏ qua no_valid_shard_copy.
-- Không chạy allocate_stale_primary khi chưa hiểu rõ nguy cơ loại bỏ các acknowledged writes mới hơn.
-- Không bật security off hoặc publish transport port ra mạng trong môi trường production.
+- Do not delete a node's data directory or Docker volume before identifying which shard copies remain.
+- Do not run `docker compose down -v` if you still need to keep data volumes or snapshot volumes.
+- Do not copy Elasticsearch data directories via file copy as a substitute for snapshots.
+- Do not modify files inside a snapshot repository using filesystem tools while Elasticsearch is using it.
+- Do not register the same repository across multiple clusters with concurrent write access; secondary clusters should register it read-only.
+- Do not restore a snapshot over an open index with the same name.
+- Do not restore a snapshot whose version is incompatible with the target cluster.
+- Do not use `allocate_empty_primary` to bypass `no_valid_shard_copy`.
+- Do not run `allocate_stale_primary` without fully understanding the risk of discarding newer acknowledged writes.
+- Do not leave security off or publish transport ports externally in production environments.
 
-Snapshot là phương thức backup được hỗ trợ của Elasticsearch. Bản sao trực tiếp thư mục data node không phải phương án backup/restore được hỗ trợ vì không bảo đảm tính nhất quán toàn cluster.
+Snapshots are Elasticsearch's supported backup mechanism. Direct file copies of node data directories are not a supported backup/restore strategy because they do not guarantee cluster-wide consistency.
 
-## 23. Dọn dẹp lab
+## 23. Lab Cleanup
 
-Nếu muốn giữ snapshot để thực hành restore lại, chỉ dừng container:
+To keep the snapshot for practicing restore again, simply stop the containers:
 
 ~~~powershell
 docker compose stop
 ~~~
 
-Nếu đã hoàn thành và không cần giữ dữ liệu lab, xóa container, network và named volumes:
+Once finished and you no longer need lab data, remove containers, network, and named volumes:
 
 ~~~powershell
 docker compose down -v
 ~~~
 
-Lệnh -v xóa cả es-failure-lab-es-a-data, es-failure-lab-es-b-data, es-failure-lab-es-c-data và es-failure-lab-snapshot-store. Không chạy lệnh này nếu muốn giữ snapshot.
+The `-v` flag deletes `es-failure-lab-es-a-data`, `es-failure-lab-es-b-data`, `es-failure-lab-es-c-data`, and `es-failure-lab-snapshot-store`. Do not run this command if you wish to preserve the snapshot.
 
-## 24. Bài tập mở rộng
+## 24. Extension Exercises
 
-**Bài 1 — So sánh replica promotion**
+**Exercise 1 — Comparing Replica Promotion**
 
-Tạo một index khác có một replica, phân bố primary và replica trên hai node khác nhau. Dừng node giữ primary và quan sát replica được promote. So sánh cluster health với index không có replica.
+Create another index with one replica, placing primary and replica on two different nodes. Stop the node holding the primary and observe the replica being promoted. Compare cluster health behavior with the zero-replica index.
 
-**Bài 2 — Tạo replica chưa cấp phát**
+**Exercise 2 — Creating Unassigned Replicas**
 
-Tạo index có hai replica nhưng chỉ có hai data node. Quan sát cluster yellow, sau đó thêm data node hoặc giảm replica count để cluster có thể đạt green.
+Create an index with two replicas when only two data nodes exist. Observe yellow cluster health, then add a data node or reduce the replica count so the cluster can reach green.
 
-**Bài 3 — Allocation filter sai**
+**Exercise 3 — Misconfigured Allocation Filter**
 
-Đặt index.routing.allocation.require._name thành một node không tồn tại. Dùng Allocation Explain xác định decider filter, sau đó sửa hoặc xóa setting và theo dõi shard được cấp phát.
+Set `index.routing.allocation.require._name` to a non-existent node. Use Allocation Explain to identify the filter decider, then fix or clear the setting and watch the shard allocate.
 
-**Bài 4 — Restore sang tên khác**
+**Exercise 4 — Restoring to a Different Name**
 
-Restore snapshot với rename_pattern và rename_replacement để tạo index mới. So sánh count và nội dung trước khi chuyển ứng dụng sang index phục hồi.
+Restore a snapshot using `rename_pattern` and `rename_replacement` to create a new index. Compare counts and contents before switching the application to the restored index.
 
-**Bài 5 — Đo RTO**
+**Exercise 5 — Measuring RTO**
 
-Đo thời gian từ lúc xóa data volume đến khi restore xong, shard active và API search trả đủ ba document. Lặp lại với snapshot lớn hơn để quan sát ảnh hưởng của kích thước shard.
+Measure the elapsed time from deleting the data volume until restore completes, shards are active, and the search API returns all three documents. Repeat with a larger snapshot to observe how shard size impacts restore time.
 
-**Bài 6 — Kiểm tra repository**
+**Exercise 6 — Inspecting the Repository**
 
-Chạy repository verify, liệt kê snapshot, kiểm tra shard failures và thực hành đăng ký repository read-only ở một cluster thử nghiệm khác.
+Run repository verify, list snapshots, inspect shard failures, and practice registering the repository read-only on another test cluster.
 
-## 25. Checklist hoàn thành
+## 25. Completion Checklist
 
-- [ ] Ba node gia nhập cùng cluster và cluster manager được bầu.
-- [ ] Đã gỡ cluster.initial_master_nodes sau lần bootstrap đầu.
-- [ ] lab-products có một primary shard trên es-a.
-- [ ] Đã nạp ba document và xác nhận count bằng 3.
-- [ ] Snapshot before-node-loss có trạng thái SUCCESS.
-- [ ] Khi dừng es-a, đã quan sát primary UNASSIGNED và cluster red.
-- [ ] Đã dùng Allocation Explain để đọc nguyên nhân.
-- [ ] Khi khởi động lại node với data volume còn nguyên, shard tự phục hồi.
-- [ ] Khi xóa data volume, shard không thể phục hồi từ node mới chỉ dựa vào node name.
-- [ ] Snapshot repository vẫn còn sau khi data volume của node bị xóa.
-- [ ] Đã xóa index lỗi và restore snapshot thành công.
-- [ ] Đã xác minh ba document sau restore.
-- [ ] Đã gỡ allocation pin và bật replica.
-- [ ] Cluster trở lại green, primary và replica nằm trên hai node khác nhau.
-- [ ] Đã ghi nhận RPO/RTO thực tế của lab.
+- [ ] Three nodes joined the same cluster and a cluster manager was elected.
+- [ ] Removed `cluster.initial_master_nodes` after the initial bootstrap.
+- [ ] `lab-products` had one primary shard on `es-a`.
+- [ ] Loaded three documents and verified count equals 3.
+- [ ] Snapshot `before-node-loss` reached `SUCCESS`.
+- [ ] Upon stopping `es-a`, observed `UNASSIGNED` primary and red cluster health.
+- [ ] Used Allocation Explain to inspect the cause.
+- [ ] Upon restarting the node with its data volume intact, the shard self-recovered.
+- [ ] Upon deleting the data volume, the shard could not recover onto the new node based on node name alone.
+- [ ] Snapshot repository persisted after the node's data volume was deleted.
+- [ ] Deleted the failed index and restored the snapshot successfully.
+- [ ] Verified three documents after restore.
+- [ ] Removed the allocation pin and enabled replicas.
+- [ ] Cluster returned to green with primary and replica on two distinct nodes.
+- [ ] Recorded actual lab RPO/RTO measurements.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Elastic — Start a multi-node Elasticsearch cluster with Docker Compose](https://www.elastic.co/docs/deploy-manage/deploy/self-managed/install-elasticsearch-docker-compose)
 - [Elastic — Discovery and cluster formation settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/discovery-cluster-formation-settings)
@@ -811,7 +811,7 @@ Chạy repository verify, liệt kê snapshot, kiểm tra shard failures và th�
 - [Elastic — Create or update a snapshot repository API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-snapshot-create-repository)
 - [Elastic — Create a snapshot API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-snapshot-create)
 - [Elastic — Restore a snapshot](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/restore-snapshot)
-- [Elastic — Restore snapshot API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-snapshot-restore)
+- [Elastic — Restore snapshot API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-snapshot-restore)
 - [Elastic — Diagnose unassigned shards](https://www.elastic.co/docs/troubleshoot/elasticsearch/diagnose-unassigned-shards)
 - [Elastic — Cluster allocation explain API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-cluster-allocation-explain)
 - [Elastic — Shard allocation, relocation, and recovery](https://www.elastic.co/docs/deploy-manage/distributed-architecture/shard-allocation-relocation-recovery)

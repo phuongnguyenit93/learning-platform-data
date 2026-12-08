@@ -1,178 +1,178 @@
-# Rate policy disclosure — Công bố chính sách giới hạn tần suất
+# Rate policy disclosure
 
-## 1. Bài toán: client cần biết gì để sử dụng đúng?
+## 1. The Problem: What Does a Client Need to Know to Behave Properly?
 
-Trong chương **Rate Policies** của bảo mật logic nghiệp vụ, *rate policy disclosure* là việc quyết định thông tin nào về chính sách giới hạn được công bố, cho ai, qua kênh nào và với độ chính xác nào. “Disclosure” ở đây bao gồm cả công bố có chủ đích để hỗ trợ tích hợp và tiết lộ ngoài ý muốn qua phản hồi, header, tài liệu hoặc công cụ hỗ trợ.
+In the **Rate Policies** chapter of business logic security, *rate policy disclosure* is deciding what information about rate-limiting policies is disclosed, to whom, through which channels, and with what precision. "Disclosure" here covers both intentional disclosure to support integration and unintended leakage through responses, headers, documentation, or support tools.
 
-Ví dụ, API tạo yêu cầu hoàn tiền cần giúp đối tác biết khi nào nên thử lại. Nhưng phản hồi không nên cho biết một đơn hàng của người khác đã có bao nhiêu lần hoàn tiền, tài khoản nào đang bị theo dõi hay điểm rủi ro nào khiến yêu cầu bị chặn.
+For example, a refund-creation API needs to help partners know when to retry. However, responses should not reveal how many refunds someone else's order has already had, which account is flagged for monitoring, or what risk score caused a request to be blocked.
 
-Mục tiêu của bài học:
+Objectives of this lesson:
 
-- Xác định phần hợp đồng sử dụng cần minh bạch và phần quyết định chống lạm dụng cần giữ nội bộ.
-- Thiết kế phản hồi hạn mức có ích nhưng không tạo kênh dò tài khoản, đối tượng hoặc hoạt động của tenant khác.
-- Gắn thông tin công bố với quyền theo đối tượng, trạng thái nghiệp vụ, transaction và idempotency.
-- Nhận diện tình huống client bị chặn đúng nhưng hệ thống vẫn làm lộ thông tin hoặc tạo tác dụng phụ trùng.
+- Separate the public usage contract from internal anti-abuse decisions.
+- Design useful limit responses that do not create channels to enumerate accounts, objects, or other tenants' activity.
+- Tie disclosed information to object-level authorization, business state, transactions, and idempotency.
+- Identify cases where a client is blocked correctly yet the system still leaks data or creates duplicate side effects.
 
-Biết được hạn mức công khai không được giúp người dùng vượt quyền hoặc phá quy tắc nghiệp vụ. Hệ thống phải tiếp tục an toàn khi đối tác biết rõ cách sử dụng hạn mức được cấp.
+Knowing public limits must never help users bypass authorization or break business rules. The system must remain secure even when partners know exactly how their granted limits work.
 
-## 2. Phân biệt ba lớp thông tin
+## 2. Distinguishing Three Information Layers
 
-| Lớp thông tin | Ví dụ | Mục đích |
+| Information Layer | Example | Purpose |
 |---|---|---|
-| Hợp đồng chính sách công khai | Tối đa 5 lệnh tạo hoàn tiền mới trong cửa sổ trượt 60 giây cho mỗi merchant | Giúp đối tác thiết kế hàng đợi và dự toán lưu lượng |
-| Trạng thái hạn mức tại thời điểm phản hồi | Cần chờ ít nhất 12 giây theo các giới hạn công khai đang chặn | Hướng dẫn điều tiết và retry |
-| Cơ chế thực thi, chống lạm dụng nội bộ | Khóa lưu bộ đếm, tín hiệu liên kết tài khoản, trọng số rủi ro, ngưỡng điều tra | Vận hành và ngăn hành vi lạm dụng |
+| Public policy contract | Up to 5 new refund creation commands in a sliding 60-second window per merchant | Helps partners design queues and estimate throughput |
+| Limit state at response time | Must wait at least 12 seconds per blocking public limits | Guides throttling and retries |
+| Internal enforcement and anti-abuse mechanics | Counter storage keys, account-linking signals, risk weights, investigation thresholds | Operations and preventing abuse |
 
-Không mặc định rằng công khai lớp thứ nhất đồng nghĩa được công khai toàn bộ lớp thứ hai và thứ ba.
+Do not assume disclosing the first layer means disclosing all of the second and third layers.
 
-Đặc biệt, có sự khác nhau giữa:
+In particular, distinguish between:
 
-- **Rate limit:** giới hạn tốc độ hoặc số lần thao tác trong một khoảng thời gian.
-- **Business quota:** quyền sử dụng tài nguyên nghiệp vụ, chẳng hạn số lượt khuyến mại được cấp.
-- **Business invariant:** điều kiện luôn phải đúng, chẳng hạn tổng số tiền hoàn thành công không vượt số tiền đã thanh toán.
+- **Rate limit:** limits on speed or count of operations over a time interval.
+- **Business quota:** entitlement to use a business resource, such as granted promotional redemptions.
+- **Business invariant:** a condition that must always hold, such as total refunded amount never exceeding paid amount.
 
-Một quota nghiệp vụ có thể có chu kỳ theo thời gian nhưng vẫn cần cách xử lý và thông báo riêng. Không biến mọi lỗi hết quyền lợi, sai trạng thái hoặc thiếu quyền thành lỗi “hãy chờ rồi thử lại”.
+A business quota can have a time cycle yet still require separate handling and messaging. Do not turn every exhausted entitlement, invalid state, or unauthorized error into "please wait and try again".
 
-OWASP API6:2023 mô tả rủi ro khi luồng nghiệp vụ nhạy cảm bị tự động hóa và sử dụng quá mức. Vì vậy, chính sách phải xuất phát từ tác hại đối với nghiệp vụ, không chỉ từ số HTTP request. [OWASP API6:2023](https://api-security.owasp.org/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/)
+OWASP API6:2023 describes risks when sensitive business flows are automated and overused. Therefore, policies must derive from business harm, not solely from HTTP request counts. [OWASP API6:2023](https://api-security.owasp.org/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/)
 
-### 2.1. Rate limit không thay thế kiểm soát nghiệp vụ
+### 2.1. Rate Limits Do Not Replace Business Controls
 
-Giả sử một merchant còn quyền gửi lệnh tạo hoàn tiền. Điều đó không có nghĩa merchant được:
+Suppose a merchant still has remaining allowance to submit refund creation commands. That does not mean the merchant may:
 
-- Hoàn tiền cho đơn hàng thuộc merchant khác.
-- Hoàn số tiền lớn hơn phần còn được hoàn.
-- Bỏ qua bước phê duyệt bắt buộc.
-- Gửi lại cùng một ý định để tạo nhiều giao dịch hoàn tiền.
+- Refund an order belonging to a different merchant.
+- Refund an amount larger than the remaining refundable balance.
+- Skip a mandatory approval step.
+- Resend the same intent to create multiple refund transactions.
 
-Về mặt thiết kế:
+In design terms:
 
 ~~~text
-Có thể tiếp nhận lệnh mới
-    = xác thực hợp lệ
-    AND được phép thao tác trên đúng đối tượng
-    AND chuyển trạng thái hợp lệ
-    AND bất biến nghiệp vụ được giữ
-    AND các giới hạn áp dụng cho phép tiếp nhận
-    AND ý định chưa được thực hiện trùng
+New command may be admitted
+    = valid authentication
+    AND authorized to act on the exact object
+    AND valid state transition
+    AND business invariants preserved
+    AND applicable limits permit admission
+    AND intent has not already been executed
 ~~~
 
-Đây là quan hệ điều kiện, không phải thứ tự thực thi bắt buộc. Hệ thống còn cần một bộ giới hạn sơ bộ trước xác thực để chống cạn tài nguyên. Những kiểm tra có ảnh hưởng tới tính đúng đắn phải được kiểm tra lại trong ranh giới đồng thời thích hợp.
+This is a logical conjunction of conditions, not a mandatory execution order. The system also needs a preliminary pre-authentication limiter to prevent resource exhaustion. Checks affecting correctness must be re-verified within appropriate concurrency boundaries.
 
-## 3. Xác định người nhận và mức độ được biết
+## 3. Identifying Recipients and Permitted Visibility
 
-### 3.1. Ma trận công bố
+### 3.1. Disclosure Matrix
 
-| Thông tin | Người nhận phù hợp | Cách công bố đề xuất |
+| Information | Appropriate Recipient | Recommended Disclosure |
 |---|---|---|
-| Hạn mức chung của API hoặc gói sản phẩm công khai | Người đọc tài liệu | Nêu phạm vi, đơn vị, cửa sổ thời gian, burst nếu có |
-| Hạn mức riêng trong hợp đồng của tenant | Thành viên có quyền xem hợp đồng hoặc quản trị tenant đó | API hoặc trang quản trị đã kiểm tra quyền |
-| Lượng còn lại của riêng một credential | Chủ thể có quyền đối với credential | Chỉ trả nếu có ích và không suy ra dữ liệu nhạy cảm khác |
-| Lượng còn lại của ngân sách dùng chung toàn tenant | Vai trò được phép xem mức sử dụng chung | Có thể tổng hợp hoặc làm thô; không mặc định mọi thành viên đều được xem |
-| Bộ đếm gắn với email, số điện thoại hoặc đơn hàng bất kỳ | Người chưa chứng minh quyền liên quan | Không công bố số đếm, khóa hoặc trạng thái tồn tại |
-| Điểm rủi ro và điều kiện phát hiện gian lận | Nhóm vận hành được phân quyền | Giữ ở kênh nội bộ, có audit |
-| Khóa Redis, tên node, địa chỉ dịch vụ, ID luật nội bộ | Thành phần vận hành cần thiết | Không đưa vào hợp đồng API bên ngoài |
+| General limits of public APIs or plans | Documentation readers | State scope, unit, time window, and burst if applicable |
+| Custom contractual limits of a tenant | Members permitted to view contracts or administer that tenant | Authorization-checked API or admin portal |
+| Remaining balance of a single credential | Principal authorized for that credential | Return only if useful and cannot infer other sensitive data |
+| Remaining balance of a tenant-wide shared budget | Roles permitted to view shared usage | Can be aggregated or coarsened; do not assume every member may view it |
+| Counters tied to arbitrary email, phone, or order | Callers without proven related authority | Do not disclose counts, keys, or existence status |
+| Risk scores and fraud detection conditions | Authorized operations teams | Keep in internal audited channels |
+| Redis keys, node names, service addresses, internal rule IDs | Necessary operational components | Exclude from external API contracts |
 
-“Cùng tenant” chưa đủ để kết luận được biết mọi thông tin của tenant. Một nhân viên chỉ xử lý một nhóm đơn hàng có thể không được xem tổng lưu lượng hoàn tiền của cả doanh nghiệp.
+"Same tenant" is not sufficient to grant visibility into all tenant data. An employee handling only one subset of orders may not be authorized to see the entire company's refund traffic.
 
-Làm tròn số không tự động bảo vệ riêng tư. Nếu một người liên tục lấy mẫu chỉ số tổng hợp, họ vẫn có thể suy ra hoạt động của đồng nghiệp. Khi không có lý do sử dụng rõ ràng, bỏ chỉ số đó thường dễ bảo vệ hơn.
+Rounding numbers does not automatically protect privacy. If someone repeatedly samples aggregate metrics, they can still infer colleagues' activity. When there is no clear usage reason, omitting the metric is usually safer to protect.
 
-### 3.2. Thông tin gián tiếp cũng là disclosure
+### 3.2. Indirect Signals Are Also Disclosure
 
-Ngay cả khi body không có dữ liệu nhạy cảm, hệ thống vẫn có thể tiết lộ qua:
+Even when the response body holds no sensitive data, the system can leak via:
 
-- `Retry-After` thay đổi theo bộ đếm của tài khoản đích.
-- Header quota xuất hiện chỉ khi đơn hàng thực sự tồn tại.
-- Một mã lỗi riêng dành cho tài khoản bị đánh dấu gian lận.
-- Thời gian phản hồi khác biệt do nhánh xử lý tồn tại và không tồn tại.
-- Endpoint “xem hạn mức” nhận tùy ý `tenantId`, `accountId` hoặc `email`.
-- Nội dung debug do gateway thêm vào sau khi application đã lọc body.
+- `Retry-After` varying according to a target account's counter.
+- Quota headers appearing only when an order actually exists.
+- A distinct error code dedicated to fraud-flagged accounts.
+- Observable response-time differences between existing and non-existing code paths.
+- A "check limit" endpoint accepting arbitrary `tenantId`, `accountId`, or `email`.
+- Debug content appended by a gateway after the application filtered the body.
 
-Cần đánh giá cả phản hồi cuối cùng mà người gọi nhận được, bao gồm gateway, proxy, SDK và giao diện.
+Evaluate the final end-to-end response the caller receives, including gateways, proxies, SDKs, and UI.
 
-### 3.3. Ví dụ luồng khôi phục tài khoản
+### 3.3. Account Recovery Flow Example
 
-Một API nhận email để gửi hướng dẫn khôi phục. Nếu email tồn tại thì trả “còn 2 lần gửi”, còn email không tồn tại thì không có chỉ số đó, API trở thành công cụ dò tài khoản.
+An API accepts an email to send recovery instructions. If existing emails return "2 sends remaining" while non-existent emails omit that indicator, the API becomes an account-enumeration oracle.
 
-Thiết kế phù hợp có thể dùng thông báo:
+An appropriate design may use the message:
 
-> Nếu thông tin phù hợp với tài khoản, hệ thống sẽ xử lý yêu cầu. Vui lòng chờ trước khi gửi lại.
+> If the information matches an account, the system will process the request. Please wait before sending again.
 
-Không công bố bộ đếm của email đích cho người chưa xác thực. Nếu cần báo tạm chặn, chỉ dùng thông tin an toàn về phạm vi của người gọi hoặc thời gian chờ công khai không phụ thuộc sự tồn tại của tài khoản. Kiểm tra cả header và các nhánh thời gian xử lý; dùng cùng một câu thông báo chưa đủ để loại bỏ kênh dò.
+Do not disclose the target email's counter to unauthenticated callers. If temporary throttling must be indicated, use only safe information about the caller's own scope or a public wait time independent of account existence. Inspect headers and processing-time branches as well; using the same message string alone is not enough to eliminate an enumeration oracle.
 
-Bộ giới hạn theo người nhận vẫn có thể tồn tại ở server để giảm email bombing. Việc giữ riêng tư phản hồi không thay thế chính sách chống việc kẻ xấu cố ý làm cạn lượt của nạn nhân.
+Per-recipient limiters can still exist on the server to mitigate email bombing. Keeping responses private does not replace policies preventing attackers from deliberately exhausting a victim's allowance.
 
-## 4. Một hợp đồng rate policy phải đủ rõ
+## 4. A Rate Policy Contract Must Be Clear Enough
 
-Câu “API giới hạn 5 request mỗi phút” để lại nhiều cách hiểu. Đối tác cần biết ít nhất các nội dung sau:
+Saying "API is limited to 5 requests per minute" leaves room for conflicting interpretations. Partners need to know at least:
 
-| Thành phần | Câu hỏi phải trả lời |
+| Component | Questions It Must Answer |
 |---|---|
-| Thao tác | Áp dụng riêng endpoint, nhóm endpoint hay toàn bộ ý định nghiệp vụ? |
-| Chủ thể tính hạn mức | Theo merchant, tài khoản, credential hay tổ hợp nào? |
-| Đơn vị tính | Một HTTP request, một đối tượng trong batch hay một lệnh nghiệp vụ mới? |
-| Thời gian | Cửa sổ cố định, cửa sổ trượt hay cơ chế nạp token? |
-| Burst | Có được dồn lưu lượng trong thời gian ngắn không? |
-| Phạm vi chia sẻ | Đổi API key, phiên đăng nhập hoặc kênh gọi có tạo ngân sách mới không? |
-| Lỗi và retry | Yêu cầu bị từ chối, timeout hoặc replay idempotency được tính thế nào? |
-| Nhiều giới hạn | Hạn mức ngắn hạn, dài hạn và giới hạn đồng thời phối hợp ra sao? |
-| Thông tin trả về | Trường nào là snapshot, trường nào chỉ là gợi ý, trường nào có thể vắng mặt? |
-| Thay đổi | Phiên bản chính sách và quy trình thông báo thay đổi ở đâu? |
+| Operation | Applies to one endpoint, a group of endpoints, or an entire business intent? |
+| Limited subject | By merchant, account, credential, or what combination? |
+| Counting unit | One HTTP request, one item in a batch, or one newly admitted business command? |
+| Time semantics | Fixed window, sliding window, or token refill mechanism? |
+| Burst | Can traffic be bunched within a short interval? |
+| Sharing scope | Does rotating API keys, sessions, or channels create a new budget? |
+| Errors and retries | How are rejected requests, timeouts, and idempotency replays counted? |
+| Multiple limits | How do short-term, long-term, and concurrency limits interact? |
+| Returned info | Which fields are snapshots, which are hints, and which may be absent? |
+| Changes | Where are policy versions and change-notification procedures documented? |
 
-Không công bố một quy tắc chính xác mà hệ thống không có khả năng thực thi. Nếu giới hạn chỉ được đồng bộ trễ giữa các vùng, tài liệu phải phản ánh mức đảm bảo thực tế. Khi một số lượng là ràng buộc nghiệp vụ cứng, cần cơ chế lưu trữ và điều phối đủ mạnh để giữ ràng buộc đó.
+Do not publish an exact rule that the system cannot enforce. If limits synchronize lazily across regions, documentation must reflect actual guarantee levels. When a count is a hard business constraint, storage and coordination mechanisms strong enough to hold that constraint are required.
 
-### 4.1. Hợp đồng minh họa cho tạo hoàn tiền
+### 4.1. Illustrative Contract for Refund Creation
 
-Các số dưới đây là giả định của ví dụ, không phải giá trị khuyến nghị cho mọi hệ thống:
+The numbers below are example assumptions, not recommended values for every system:
 
 ~~~text
-Policy công khai: refund-create-v1
-Thao tác: tiếp nhận lệnh tạo hoàn tiền mới
-Chủ thể: merchant đã xác thực
-Ngân sách chia sẻ: mọi API key và kênh tạo hoàn tiền của merchant
-Hạn mức: tối đa 5 lệnh được tiếp nhận trong cửa sổ trượt 60 giây
-Đơn vị: một ý định tạo hoàn tiền mới được lưu thành công
+Public policy: refund-create-v1
+Operation: admit new refund creation command
+Subject: authenticated merchant
+Shared budget: all API keys and refund creation channels of the merchant
+Limit: up to 5 newly admitted commands in a sliding 60-second window
+Unit: one newly persisted refund creation intent
 
-Lệnh không hợp lệ hoặc không đủ quyền:
-    không tiêu lượt tạo mới; vẫn chịu giới hạn request đầu vào.
+Invalid or unauthorized commands:
+    do not consume new-creation allowance; still subject to ingress request limits.
 
-Replay cùng idempotency key và cùng payload:
-    không tiêu thêm lượt tạo mới; vẫn chịu giới hạn request đầu vào.
+Replay with same idempotency key and same payload:
+    does not consume additional new-creation allowance; still subject to ingress request limits.
 
-Cùng key nhưng payload khác:
-    từ chối do xung đột idempotency.
+Same key with different payload:
+    rejected due to idempotency conflict.
 
-Lệnh đã được tiếp nhận nhưng bên thanh toán xử lý thất bại sau đó:
-    vẫn tính một lượt tiếp nhận.
+Admitted command that later fails at the payment provider:
+    still counts as one admission.
 
-Quyền và trạng thái nghiệp vụ:
-    được kiểm tra độc lập với hạn mức.
+Authorization and business state:
+    checked independently of rate limits.
 ~~~
 
-Giới hạn theo merchant không được lấy từ `merchantId` tùy ý trong body. Merchant phải được xác định từ ngữ cảnh xác thực và quan hệ ủy quyền phía server. Nếu đổi API key tạo ra ngân sách mới trong khi tài liệu nói dùng chung, chính sách đã bị thực thi sai.
+Per-merchant limits must not take an arbitrary `merchantId` from the request body. The merchant must be resolved from authenticated context and server-side delegation relationships. If rotating an API key yields a fresh budget while documentation promises sharing, the policy is enforced incorrectly.
 
-Nếu API hỗ trợ batch, cần định nghĩa đơn vị và cơ chế toàn bộ thành công hoặc thành công từng phần. Một batch gồm 100 lệnh không được âm thầm chỉ tính một lượt nếu mục đích chính sách là hạn chế số ý định nghiệp vụ.
+If the API supports batches, define the unit and all-or-nothing versus partial-success semantics. A batch of 100 commands must not silently count as one unit if the policy intends to cap business intents.
 
-## 5. Thiết kế phản hồi mà client có thể sử dụng
+## 5. Designing Responses Clients Can Use
 
-### 5.1. Dùng đúng ý nghĩa HTTP
+### 5.1. Use Accurate HTTP Semantics
 
-HTTP `429 Too Many Requests` biểu thị việc gửi quá nhiều yêu cầu trong một khoảng thời gian. RFC 6585 cho phép kèm `Retry-After` và quy định phản hồi 429 không được cache lưu trữ. RFC này không bắt buộc một cách xác định chủ thể hoặc thuật toán đếm duy nhất. [RFC 6585, mục 4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4)
+HTTP `429 Too Many Requests` indicates sending too many requests in a given amount of time. RFC 6585 allows including `Retry-After` and specifies that 429 responses must not be stored by caches. It does not mandate a single subject identification scheme or counting algorithm. [RFC 6585, Section 4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4)
 
-Không dùng 429 để che mọi nguyên nhân từ chối:
+Do not use 429 to mask every rejection reason:
 
-| Tình huống | Cách xử lý trong hợp đồng ví dụ |
+| Scenario | Handling in the Example Contract |
 |---|---|
-| Vượt tốc độ tiếp nhận lệnh | 429 và thông tin chờ an toàn nếu xác định được |
-| Không có quyền trên đơn hàng | Phản hồi theo hợp đồng phân quyền; có thể che sự tồn tại của đối tượng |
-| Đơn chưa được phê duyệt hoặc hết phần tiền được hoàn | Lỗi miền nghiệp vụ được tài liệu hóa, chẳng hạn 409 trong API này |
-| Cùng idempotency key nhưng payload khác | Xung đột idempotency, chẳng hạn 409 |
-| Dịch vụ giới hạn hoặc hạ tầng không sẵn sàng | Phản hồi lỗi khả dụng phù hợp, chẳng hạn 503 khi phù hợp với ngữ nghĩa |
+| Exceeded command admission rate | 429 and safe wait info if determinable |
+| Unauthorized for the order | Response per authorization contract; may hide object existence |
+| Order not approved or no refundable balance left | Documented domain error, such as 409 in this API |
+| Same idempotency key with different payload | Idempotency conflict, such as 409 |
+| Limiter service or infrastructure unavailable | Appropriate availability error, such as 503 when semantically fitting |
 
-Các mã cho lỗi nghiệp vụ ở đây là lựa chọn hợp đồng minh họa. Đặc biệt, lỗi hạ tầng không chứng minh người gọi đã vượt hạn mức.
+These business error codes are illustrative contract choices. In particular, infrastructure failures do not prove the caller exceeded limits.
 
-### 5.2. Phản hồi công khai tối thiểu
+### 5.2. Minimal Public Response
 
-Với chính sách hoàn tiền đã công bố và người gọi được phép biết:
+For a published refund policy where the caller is permitted to know:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -182,18 +182,18 @@ Retry-After: 12
 
 {
   "code": "RATE_LIMITED",
-  "message": "Tạm thời vượt tần suất tiếp nhận yêu cầu hoàn tiền.",
+  "message": "Refund creation request frequency temporarily exceeded.",
   "policy": "refund-create-v1",
   "retryAfterSeconds": 12,
   "requestId": "req-example-7f2a"
 }
 ~~~
 
-`policy` và `retryAfterSeconds` trong body là các trường của hợp đồng ứng dụng trong ví dụ. Chúng không phải trường JSON bắt buộc của HTTP. `requestId` là mã tương quan do server tạo, không chứa danh tính, điểm rủi ro hay cấu trúc hạ tầng.
+`policy` and `retryAfterSeconds` in the body are example application contract fields. They are not mandatory HTTP JSON fields. `requestId` is a server-generated correlation ID containing no identity, risk score, or infrastructure layout.
 
-`Retry-After` có thể là một HTTP-date hoặc một số nguyên không âm biểu thị số giây cần chờ. Giá trị `12` ở trên là số giây, không phải mili giây hay Unix timestamp. [RFC 9110, mục 10.2.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)
+`Retry-After` may be an HTTP-date or a non-negative integer denoting seconds to wait. The value `12` above is seconds, not milliseconds or a Unix timestamp. [RFC 9110, Section 10.2.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)
 
-Không đưa vào phản hồi:
+Do not include in responses:
 
 ~~~json
 {
@@ -204,76 +204,76 @@ Không đưa vào phản hồi:
 }
 ~~~
 
-Việc trả dữ liệu như trên vẫn là rò rỉ dù người gọi thật sự đang bị rate limit và dù HTTP status đã chính xác.
+Returning data like the above is still a leak even when the caller genuinely is rate-limited and the HTTP status is accurate.
 
-Với quyết định chống lạm dụng nhạy cảm, có thể chỉ trả mã ổn định và hướng dẫn hỗ trợ chung, bỏ chi tiết chính sách nội bộ và thời gian chờ nhạy cảm. Không nói “đợi đúng 12 giây sẽ được phép” khi quyết định còn phụ thuộc đánh giá rủi ro hoặc phê duyệt chưa biết thời điểm kết thúc.
+For sensitive anti-abuse decisions, return only a stable code and generic support guidance, omitting internal policy details and sensitive wait durations. Do not state "waiting exactly 12 seconds will succeed" when the decision also depends on a risk review or approval with no known completion time.
 
-### 5.3. Không biến snapshot thành lời hứa
+### 5.3. Do Not Turn Snapshots into Promises
 
-Nếu công bố số lượt còn lại, phải xác định rõ:
+If disclosing remaining allowance, specify clearly:
 
-- Đây là số lượt của phạm vi nào và được quan sát vào thời điểm nào.
-- Số lượt đã trừ lệnh hiện tại hay chưa.
-- Có dùng chung với các tiến trình hoặc credential khác không.
-- Có phải số chính xác hay số ước lượng.
-- Giá trị này không đặt chỗ và không bảo đảm yêu cầu tiếp theo thành công.
+- Which scope this count covers and when it was observed.
+- Whether the current command has already been deducted.
+- Whether it is shared with other processes or credentials.
+- Whether the number is exact or an estimate.
+- That this value does not reserve capacity or guarantee the next request will succeed.
 
-Ví dụ, hai worker đều đọc thấy còn một lượt. Chỉ việc tiếp nhận nguyên tử phía server mới quyết định worker nào được dùng lượt đó. Client không được dùng header làm bằng chứng đã được cấp quyền tạo giao dịch.
+For example, two workers both read one remaining slot. Only atomic server-side admission decides which worker gets that slot. Clients must not treat headers as proof of authorization to create a transaction.
 
-Không trả số âm để phản ánh trạng thái kỹ thuật khó hiểu. Nếu không có cách tính chỉ số đủ rõ hoặc đủ an toàn, hãy bỏ chỉ số tùy chọn thay vì tự tạo một con số.
+Do not return negative numbers to expose confusing technical states. If there is no sufficiently clear or safe way to compute an optional metric, omit it rather than fabricating a number.
 
-Nếu dùng header hạn mức ngoài `Retry-After`, phải chọn và tài liệu hóa hợp đồng cụ thể: tên trường, cú pháp, đơn vị, phạm vi và cách biểu diễn nhiều chính sách. Không mặc định các gateway dùng tên gần giống nhau sẽ có cùng ngữ nghĩa.
+If using rate-limit headers beyond `Retry-After`, choose and document a concrete contract: field names, syntax, units, scope, and representation of multiple policies. Do not assume gateways using similar header names share the same semantics.
 
-### 5.4. Cache, CORS và tính nhất quán của phản hồi
+### 5.4. Caching, CORS, and Response Consistency
 
-Với dữ liệu hạn mức theo người gọi, thiết kế ví dụ dùng `Cache-Control: no-store` và kiểm tra CDN/gateway không lưu hoặc tái sử dụng phản hồi giữa các chủ thể. Với 429, yêu cầu không lưu cache còn được nêu trực tiếp trong RFC 6585. [RFC 6585, mục 4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4)
+For caller-specific limit data, the example design sets `Cache-Control: no-store` and verifies CDNs/gateways do not cache or reuse responses across principals. For 429 specifically, non-cacheability is also explicitly stated in RFC 6585. [RFC 6585, Section 4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4)
 
-Nếu ứng dụng trình duyệt cần đọc `Retry-After` từ phản hồi khác origin, cấu hình CORS phải cho phép origin phù hợp và expose header cần thiết, chẳng hạn:
+If browser apps need to read `Retry-After` from cross-origin responses, CORS configuration must permit the right origin and expose necessary headers, such as:
 
 ~~~http
 Access-Control-Expose-Headers: Retry-After
 ~~~
 
-Expose header phục vụ khả năng đọc của JavaScript; nó không thay thế xác thực hay kiểm tra quyền. Đồng thời kiểm tra gateway không thêm header debug hoặc ghi đè thời gian chờ bằng thông tin của một chính sách khác.
+Exposing headers enables JavaScript readability; it does not replace authentication or authorization. Also check that gateways do not inject debug headers or overwrite wait times with information from a different policy.
 
-## 6. Nhiều hạn mức và ý nghĩa thời gian chờ
+## 6. Multiple Limits and Wait-Time Semantics
 
-Một lệnh có thể đồng thời chịu giới hạn theo người dùng, merchant và thao tác. Nếu các giới hạn đều phải thỏa, thời điểm sớm nhất có thể vượt qua các giới hạn công khai đang chặn được tính từ giới hạn hồi phục muộn nhất.
+A command can simultaneously be subject to user, merchant, and operation limits. When all limits must hold, the earliest time to clear all blocking public limits derives from the slowest-recovering limit.
 
-Ví dụ tại cùng thời điểm:
+Example at the same instant:
 
 ~~~text
-Giới hạn công khai A: có thể tiếp nhận sau 8 giây.
-Giới hạn công khai B: có thể tiếp nhận sau 35 giây.
+Public limit A: can admit after 8 seconds.
+Public limit B: can admit after 35 seconds.
 
-Thời gian chờ tối thiểu theo hai giới hạn: max(8, 35) = 35 giây.
+Minimum wait across both limits: max(8, 35) = 35 seconds.
 ~~~
 
-Kết quả chỉ có ý nghĩa theo trạng thái hiện tại và giả định không có lưu lượng khác tiêu ngân sách. Đây không phải lời hứa được tiếp nhận sau 35 giây.
+The result is valid only as of the current state and assuming no other traffic spends budget. It is not a guarantee of admission after 35 seconds.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- **Fixed window:** có thể có mốc mở cửa sổ mới theo lịch server.
-- **Sliding window:** lệnh cũ rời cửa sổ dần; không nhất thiết có một thời điểm “reset tất cả”.
-- **Token bucket:** đủ token cho một lệnh mới không đồng nghĩa bucket đã đầy.
-- **Giới hạn đồng thời:** thời điểm có chỗ trống phụ thuộc lệnh khác hoàn tất; có thể chưa dự đoán được.
+- **Fixed window:** may have a server-scheduled new window reset point.
+- **Sliding window:** old commands age out gradually; there is not necessarily a single "reset everything" moment.
+- **Token bucket:** having enough tokens for one new command does not mean the bucket is full.
+- **Concurrency limit:** when a slot frees up depends on other commands finishing; it may be unpredictable.
 
-Khi lệnh có trọng số, thời gian chờ phải tính cho đủ chi phí của chính lệnh đó. Nếu chi phí lớn hơn sức chứa tối đa, đợi thêm không giải quyết được; cần phản hồi theo lỗi hợp đồng thích hợp thay vì hướng dẫn retry vô hạn.
+When commands are weighted, wait times must account for the full cost of that command. If cost exceeds maximum capacity, waiting longer will not solve it; return the appropriate contract error instead of advising endless retries.
 
-Không tính thời gian chờ tổng hợp rồi vô tình tiết lộ bộ đếm bí mật của một tài khoản khác. Khi không có ước lượng vừa đúng vừa an toàn, có thể bỏ `Retry-After` và trả hướng dẫn điều tiết chung theo hợp đồng. Nếu có làm tròn thời gian chờ để giảm độ chi tiết, làm tròn lên để tránh chủ động hướng dẫn client thử quá sớm.
+Do not compute a combined wait time that inadvertently reveals another account's secret counter. When no estimate is both accurate and safe, omit `Retry-After` and return general throttling guidance per contract. If rounding wait times to reduce granularity, round up so clients are not actively guided to retry too early.
 
-## 7. Tách quyết định nội bộ khỏi dữ liệu được phép công bố
+## 7. Separating Internal Decisions from Disclosable Data
 
-Thiết kế nguy hiểm thường serialize thẳng đối tượng quyết định của rate limiter. Đối tượng đó có thể chứa khóa bộ đếm, luật nội bộ và metadata phục vụ điều tra.
+A dangerous pattern is serializing the rate limiter's internal decision object directly. That object can hold counter keys, internal rules, and investigative metadata.
 
-Nên có bước ánh xạ tường minh sang DTO công khai, chỉ lấy các trường đã được cho phép. Ví dụ Java 17 dưới đây chỉ minh họa bộ dựng phản hồi cho API hoàn tiền; không phải mã triển khai bộ giới hạn hoặc transaction:
+Use an explicit mapping step to a public DTO, taking only permitted fields. The Java 17 example below only illustrates a response builder for the refund API; it is not an implementation of the limiter or transaction:
 
 ~~~java
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 final class RefundRateDisclosure {
-    // Được tạo SAU khi đánh giá quyền xem từng loại thông tin.
+    // Created AFTER evaluating view permissions for each type of information.
     record PublicAdvice(
             boolean discloseRefundPolicy,
             Long safeRetryAfterSeconds) {
@@ -314,7 +314,7 @@ final class RefundRateDisclosure {
 
         var body = new ErrorBody(
                 "RATE_LIMITED",
-                "Tạm thời chưa thể tiếp nhận yêu cầu. Vui lòng thử lại sau.",
+                "Unable to admit request right now. Please try again later.",
                 policy,
                 wait,
                 requestId);
@@ -324,152 +324,152 @@ final class RefundRateDisclosure {
 }
 ~~~
 
-Các ranh giới quan trọng của ví dụ:
+Key boundaries in this example:
 
-1. `PublicAdvice` chỉ chứa kết quả đã được kiểm tra quyền công bố. Không truyền trực tiếp đối tượng của kho bộ đếm vào serializer.
-2. Quyền xem tên chính sách và quyền xem thời gian chờ được đánh giá riêng. Một giới hạn công khai không tự động làm mọi thông tin trạng thái trở thành công khai.
-3. Tầng HTTP cần cấu hình bỏ trường tùy chọn có giá trị `null` nếu hợp đồng yêu cầu trường đó vắng mặt.
-4. `requestId` phải do server quản lý. Không phản chiếu nguyên văn một header bất kỳ do người gọi cung cấp.
-5. Bộ dựng này chỉ dùng cho quyết định rate limit. Lỗi phân quyền, state machine và lỗi khả dụng đi qua hợp đồng tương ứng.
+1. `PublicAdvice` holds only results whose disclosure permission has already been verified. Never pass counter-store objects directly to a serializer.
+2. Permission to view the policy name and permission to view wait time are evaluated separately. A public limit does not automatically make all state details public.
+3. The HTTP layer should be configured to omit `null` optional fields if the contract requires those fields to be absent.
+4. `requestId` must be server-managed. Never reflect an arbitrary caller-supplied header verbatim.
+5. This builder is strictly for rate-limit decisions. Authorization, state machine, and availability errors follow their own contracts.
 
-Nếu cần hỗ trợ khách hàng, dùng `requestId` để truy xuất lý do chi tiết trong hệ thống nội bộ có phân quyền. Mã hỗ trợ không phải quyền truy cập tự động vào mọi bản ghi liên quan.
+If customer support is needed, use `requestId` to retrieve detailed reasons in an authorization-checked internal system. A support code is not automatic access to every related record.
 
-## 8. Gắn disclosure với transaction và idempotency
+## 8. Tying Disclosure to Transactions and Idempotency
 
-### 8.1. Luồng xử lý tham chiếu
+### 8.1. Reference Processing Flow
 
 ~~~mermaid
 flowchart TD
-    A[Yêu cầu đến] --> B[Giới hạn request sơ bộ]
-    B --> C[Xác thực và xác định chủ thể]
-    C --> D[Kiểm tra quyền trên đối tượng]
-    D --> E[Đọc hoặc claim idempotency an toàn]
-    E --> F{Đã có ý định?}
-    F -->|Có| G[Kiểm tra payload và quyền đọc kết quả]
-    G --> H[Trả kết quả cũ hoặc trạng thái đang xử lý]
-    F -->|Chưa| I[Kiểm tra lại quyền và invariant khi ghi]
-    I --> J[Tiếp nhận nguyên tử với quota và idempotency]
-    J -->|Bị giới hạn| K[Ánh xạ thông tin công khai được phép]
-    K --> L[Phản hồi 429]
-    J -->|Thành công| M[Lưu lệnh và outbox]
-    M --> N[Worker xử lý tác dụng phụ]
+    A[Incoming request] --> B[Preliminary request limit]
+    B --> C[Authenticate and identify principal]
+    C --> D[Check object-level authorization]
+    D --> E[Read or safely claim idempotency]
+    E --> F{Intent already exists?}
+    F -->|Yes| G[Check payload and permission to read result]
+    G --> H[Return stored result or in-progress status]
+    F -->|No| I[Re-check authorization and invariants on write]
+    I --> J[Atomic admission with quota and idempotency]
+    J -->|Rate-limited| K[Map permitted public information]
+    K --> L[429 response]
+    J -->|Succeeded| M[Save command and outbox]
+    M --> N[Worker handles side effects]
 ~~~
 
-Sơ đồ lược bỏ các nhánh lỗi để làm rõ quan hệ. Claim idempotency phải an toàn khi nhiều request cùng đến; không triển khai bằng cách đọc “chưa có” rồi ghi mà thiếu ràng buộc duy nhất hoặc điều phối tương đương.
+This diagram omits error branches to clarify relationships. Claiming idempotency must be safe under concurrent arrival; never implement it as read "not found" then write without a unique constraint or equivalent coordination.
 
-Trong hợp đồng hoàn tiền ở trên, một phương án là giữ bản ghi idempotency, sổ lượt tiếp nhận và lệnh hoàn tiền trong cùng cơ sở dữ liệu. Transaction tiếp nhận cần điều phối truy cập theo merchant để việc đếm cửa sổ trượt và thêm lượt mới không bị vượt do ghi đồng thời. Chỉ dùng `COUNT` rồi `INSERT` trong transaction ở mức cô lập thông thường chưa tự bảo đảm điều này.
+In the refund contract above, one option is keeping idempotency records, admission count ledger, and refund commands in the same database. The admission transaction must coordinate per-merchant access so sliding-window counting and appending a new entry cannot be overrun by concurrent writes. Simply running `COUNT` then `INSERT` under ordinary isolation levels does not guarantee this.
 
-Lệnh được tiếp nhận, lượt được ghi và outbox được lưu phải có quan hệ commit rõ ràng. Worker đọc outbox không được tạo hoàn tiền ngoài hệ thống lần thứ hai khi nhận lại sự kiện.
+Admitted commands, recorded counts, and saved outbox entries must have clear commit semantics. Workers reading the outbox must not trigger a second external refund when redelivering an event.
 
-Nếu ingress limiter nằm ở Redis còn giao dịch hoàn tiền nằm ở SQL, `@Transactional` của SQL không tự bao trùm Redis. Cần xác định rõ Redis đang giới hạn lần thử, còn quota tiếp nhận nghiệp vụ nằm ở đâu. Nếu thực sự phải giữ quota ở kho khác, thiết kế reservation, xác nhận, hết hạn, đối soát và lỗi giữa chừng trước khi công bố cách tính.
+If ingress limiting sits in Redis while refund transactions live in SQL, SQL `@Transactional` does not automatically wrap Redis. Clarify that Redis limits attempts while business admission quota lives elsewhere. If quota genuinely must reside in another store, design reservations, confirmations, expirations, reconciliation, and mid-flight failures before publishing counting semantics.
 
-### 8.2. Retry không được tạo thêm ý định
+### 8.2. Retries Must Not Create Extra Intents
 
-Giả sử client gửi một lệnh với idempotency key, server đã commit nhưng phản hồi bị mất. Lần gọi lại với cùng key và payload phải tìm thấy ý định cũ, không tạo lệnh hoàn tiền mới hoặc tiêu thêm lượt tạo mới theo hợp đồng ví dụ.
+Suppose a client sends a command with an idempotency key, the server commits, and the response is lost. Retrying with the same key and payload must find the old intent without creating a new refund command or consuming an additional creation slot under the example contract.
 
-Tuy nhiên:
+However:
 
-- Replay vẫn chịu giới hạn bảo vệ request đầu vào để tránh làm cạn tài nguyên.
-- Idempotency key phải được giới hạn theo chủ thể và thao tác; không dùng key chung toàn hệ thống mà bỏ qua quyền sở hữu.
-- Chỉ trả kết quả cũ sau khi người gọi còn quyền xem kết quả đó.
-- Cùng key nhưng payload khác phải được phát hiện.
-- Phải công bố thời gian lưu key và cách xử lý sau khi hết hạn.
-- Với hoàn tiền, cần ràng buộc nghiệp vụ và đối soát bền vững để xử lý việc gửi lại sau thời gian lưu key; không chỉ dựa vào TTL của cache.
+- Replays remain subject to ingress request-protection limits to prevent resource exhaustion.
+- Idempotency keys must be scoped by principal and operation; never use global system-wide keys that bypass ownership.
+- Return stored results only after verifying the caller still has permission to view that result.
+- Same key with a different payload must be detected.
+- Key retention duration and post-expiration handling must be published.
+- For refunds, business constraints and durable reconciliation are needed to handle resends after key retention expires; do not rely solely on a cache TTL.
 
-Nếu yêu cầu bị 429 trước khi được tiếp nhận, hợp đồng phải xác định trạng thái idempotency để lần thử lại có thể tiến lên. Không lưu một 429 tạm thời như kết quả vĩnh viễn khiến cùng key không bao giờ được xử lý.
+If a request receives 429 before being admitted, the contract must specify the idempotency state so subsequent retries can progress. Never persist a transient 429 as a permanent result that blocks the same key forever.
 
-### 8.3. Quy tắc tiền và phê duyệt vẫn phải giữ
+### 8.3. Money and Approval Rules Still Hold
 
-Ngay cả khi hạn mức cho phép, transaction tiếp nhận phải bảo vệ trạng thái có liên quan:
+Even when limits allow, the admission transaction must protect relevant state:
 
 ~~~text
-Đơn thuộc merchant đang thao tác.
-Lệnh đã được phê duyệt nếu quy trình yêu cầu.
-Số tiền hoàn phải được xác định và kiểm tra phía server.
-Tiền đã hoàn + tiền đang được giữ cho lệnh mới <= số tiền được phép hoàn.
-Mỗi ý định chỉ tạo một tác dụng phụ nghiệp vụ.
+Order belongs to the acting merchant.
+Command is approved if the workflow requires it.
+Refund amount is server-determined and validated.
+Already-refunded + currently-reserved for new commands <= refundable balance.
+Each intent produces at most one business side effect.
 ~~~
 
-Phần tiền đang giữ cho các lệnh chờ xử lý cũng quan trọng. Nếu chỉ cộng giao dịch hoàn thành công, hai lệnh chờ đồng thời có thể cùng được tiếp nhận và sau đó vượt tổng tiền được hoàn.
+Amounts reserved for pending commands matter too. If you only sum completed refunds, two concurrent pending commands can both be admitted and later exceed total refundable funds.
 
-Giấu số lượt còn lại không sửa được lỗi này. Giới hạn tần suất cũng không sửa được lỗi này.
+Hiding remaining count does not fix that bug. Rate limiting does not fix that bug either.
 
-## 9. Hướng dẫn client retry có giới hạn
+## 9. Bounded Client Retry Guidance
 
-Một hợp đồng tốt đi kèm hành vi client rõ ràng:
+A good contract comes with clear client behavior:
 
-1. Với 429, đọc thời gian chờ được công bố nếu có và điều tiết hàng đợi theo đúng phạm vi ngân sách dùng chung.
-2. Dùng backoff có giới hạn và thêm jitter để nhiều worker không thức dậy cùng lúc.
-3. Nếu có `Retry-After`, không tự rút ngắn thời gian đó. Nếu thời gian chờ vượt deadline của thao tác, dừng hoặc đưa vào quy trình chờ phù hợp.
-4. Giữ nguyên idempotency key cho cùng một ý định. Không tạo key mới chỉ để né phản hồi trước đó.
-5. Không retry vô hạn lỗi phân quyền, payload hoặc trạng thái nghiệp vụ.
-6. Sau timeout hoặc lỗi kết nối, tra cứu trạng thái hoặc retry theo hợp đồng idempotency; không suy ra rằng giao dịch chưa xảy ra.
-7. Đặt deadline tổng, số lần thử tối đa và cơ chế báo lỗi cho người dùng.
+1. On 429, read published wait durations if present and throttle queues according to the exact shared budget scope.
+2. Use bounded backoff plus jitter so multiple workers do not wake up simultaneously.
+3. If `Retry-After` is present, do not shorten that wait. If waiting exceeds the operation's deadline, stop or route into an appropriate deferral workflow.
+4. Keep the same idempotency key for the same intent. Do not generate a new key just to evade the previous response.
+5. Do not endlessly retry authorization, payload, or business-state errors.
+6. After timeouts or connection errors, query status or retry per the idempotency contract; do not assume the transaction never happened.
+7. Enforce an overall deadline, maximum attempts, and user-facing error reporting.
 
-Một công thức minh họa cho thời gian chờ khi có gợi ý an toàn:
+An illustrative wait formula when a safe hint is provided:
 
 ~~~text
 delay = max(serverDelay, clientBackoff) + positiveJitter
 ~~~
 
-Ở đây `positiveJitter` là lượng ngẫu nhiên không âm. Khi server không đưa ra thời gian chờ, client dùng backoff đã tài liệu hóa. Công thức không cho phép vượt deadline vô hạn hoặc bỏ qua bước xác minh kết quả của một thao tác có thể đã commit.
+Here `positiveJitter` is a non-negative random offset. When the server gives no wait time, the client uses documented backoff. This formula does not allow exceeding deadlines indefinitely or skipping verification of an operation that may have committed.
 
-## 10. Các tình huống kiểm thử cần thiết
+## 10. Essential Test Scenarios
 
-Kiểm thử phải kiểm tra cả điều đã bị từ chối, điều đã bị tiết lộ và tác dụng phụ đã xảy ra. Bảng dưới đây là kịch bản cho bài học, không phải kết quả kiểm thử một triển khai cụ thể.
+Tests must verify what was rejected, what was disclosed, and what side effects occurred. The table below presents lesson test scenarios, not test results from a specific implementation.
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Người gọi đổi `merchantId` trong body | Không đổi được chủ thể tính hạn mức hoặc quyền trên đơn |
-| Đổi API key trong cùng merchant | Không nhận ngân sách mới nếu hợp đồng quy định dùng chung |
-| Truy vấn đơn không thuộc quyền và đơn không tồn tại | Không có header hoặc body tiết lộ số lượt, trạng thái hay sự tồn tại ngoài hợp đồng |
-| Dò email ở API khôi phục tài khoản | Không phân biệt tài khoản qua bộ đếm, header hoặc nhánh xử lý dễ quan sát |
-| Thành viên không có quyền xem tổng usage | Không nhận snapshot quota chung của tenant |
-| Hai lệnh đến khi chỉ còn một lượt | Tối đa một lệnh mới được tiếp nhận theo quota cứng |
-| Hai lệnh hoàn tiền khác key cùng đến | Tổng tiền đã hoàn và đang giữ không vượt số tiền hợp lệ |
-| Lặp cùng key và cùng payload sau timeout | Không có thêm lệnh, không thêm tác dụng phụ, không tiêu lượt tạo mới |
-| Lặp cùng key nhưng payload khác | Phản hồi xung đột; không trả nhầm kết quả cũ |
-| Đổi key liên tục hoặc gửi batch lớn | Không vượt bất biến và đơn vị tính của chính sách |
-| Một giới hạn hồi phục sau 8 giây, giới hạn khác sau 35 giây | Không công bố 8 giây như thời gian đủ cho cả hai |
-| Luật nội bộ nhạy cảm kích hoạt | Không lộ rule ID, điểm rủi ro hoặc trạng thái tài khoản liên quan |
-| Gateway hoặc limiter lỗi | Không gán nhầm thành người dùng vượt hạn mức; không công bố snapshot bịa |
-| CDN, gateway và trình duyệt cùng tham gia | Không chia sẻ dữ liệu hạn mức giữa người gọi; header cuối cùng nhất quán |
-| Chuyển phiên bản chính sách | Tài liệu, cấu hình thực thi, mã chính sách và SDK thống nhất |
+| Caller swaps `merchantId` in body | Cannot change the rate-limited subject or order permissions |
+| Rotating API keys within same merchant | Does not receive a new budget when the contract specifies sharing |
+| Querying unauthorized order vs. non-existent order | No headers or body leak counts, states, or existence outside the contract |
+| Email enumeration on account recovery API | Cannot distinguish accounts via counters, headers, or observable branches |
+| Member without permission to view aggregate usage | Does not receive tenant-wide shared quota snapshots |
+| Two commands arrive with one slot remaining | At most one new command is admitted under hard quota |
+| Two refund commands with different keys arrive together | Total refunded plus reserved does not exceed valid balance |
+| Replaying same key and payload after timeout | No extra command, no extra side effect, no extra creation slot spent |
+| Replaying same key with different payload | Conflict response; does not mistakenly return old result |
+| Rotating keys continuously or sending large batches | Does not bypass invariants or policy counting units |
+| One limit recovers in 8s, another in 35s | Does not advertise 8s as sufficient for both |
+| Sensitive internal rule triggers | Does not leak rule ID, risk score, or linked account status |
+| Gateway or limiter fails | Does not misclassify as caller rate exhaustion; does not fabricate snapshots |
+| CDN, gateway, and browser all involved | No cross-caller limit data sharing; final headers are consistent |
+| Policy version transition | Documentation, enforcement config, policy codes, and SDK agree |
 
-Với kiểm thử đồng thời, cần quan sát số lệnh thực sự được commit và số tác dụng phụ, không chỉ đếm HTTP 200 hoặc 429. Với kiểm thử disclosure, thu cả status, header, body và các khác biệt thời gian có thể lặp lại.
+In concurrency tests, inspect actually committed commands and side effects rather than only counting HTTP 200 or 429 responses. In disclosure tests, capture status, headers, body, and repeatable timing differences.
 
-Các thử nghiệm gây lưu lượng hoặc tác dụng phụ nghiệp vụ cần chạy trong môi trường kiểm thử có dữ liệu và ngân sách kiểm soát.
+Tests generating load or business side effects must run in a controlled test environment with synthetic data and bounded budgets.
 
-## 11. Vận hành và thay đổi chính sách
+## 11. Operations and Policy Changes
 
-### 11.1. Tài liệu, API và hỗ trợ phải nhất quán
+### 11.1. Documentation, API, and Support Must Align
 
-Đặt tên phiên bản công khai ổn định, chẳng hạn `refund-create-v1`. ID này mô tả hợp đồng bên ngoài, không phải tên luật nội bộ. Chính sách chống lạm dụng có thể tiến hóa mà không phải công bố cấu trúc phát hiện chi tiết.
+Name public versions stably, such as `refund-create-v1`. This ID describes the external contract, not internal rule names. Anti-abuse policies can evolve without publishing detailed detection structures.
 
-Tài liệu nên giải thích rằng việc tuân thủ rate limit không cấp quyền vượt điều kiện bảo mật và nghiệp vụ khác. Đồng thời, khi thay đổi phần hạn mức đã cam kết với khách hàng, phải quản lý thay đổi theo hợp đồng và thông báo phù hợp.
+Documentation should explain that complying with rate limits does not grant permission to bypass other security and business conditions. Moreover, changing customer-committed limits must go through contractual change management and proper notice.
 
-Một quy trình thay đổi có thể gồm:
+A change rollout process may include:
 
-1. Đánh giá tác động với client đang dùng và luồng nghiệp vụ chịu ảnh hưởng.
-2. Đồng bộ tài liệu, cấu hình, phản hồi và SDK.
-3. Quan sát quyết định ở chế độ chưa chặn nếu phù hợp.
-4. Triển khai theo nhóm, theo dõi tỷ lệ 429 và retry.
-5. Có cơ chế quay lại phiên bản trước khi phát hiện chặn nhầm.
+1. Assessing impact on active clients and affected business flows.
+2. Synchronizing documentation, configuration, responses, and SDKs.
+3. Observing decisions in shadow/non-blocking mode when appropriate.
+4. Rolling out in cohorts, monitoring 429 and retry rates.
+5. Having a rollback plan if false-positive blocks are detected.
 
-Việc bổ sung luật khẩn cấp không nên làm phản hồi vô tình lộ phân loại gian lận hoặc khuyến khích client retry dồn dập.
+Adding emergency rules must not cause responses to accidentally expose fraud classifications or encourage aggressive client retry loops.
 
-### 11.2. Log chi tiết ở đúng kênh
+### 11.2. Detailed Logs Belong in the Right Channel
 
-Log nội bộ có thể ghi mã chính sách, phạm vi áp dụng, quyết định, nguyên nhân, phiên bản cấu hình và request ID theo nhu cầu điều tra. Giới hạn truy cập và thời gian lưu; tránh ghi token, khóa bí mật, toàn bộ idempotency key hay dữ liệu cá nhân không cần thiết.
+Internal logs may capture policy code, applied scope, decision, cause, config version, and request ID for investigation needs. Restrict access and retention; avoid logging tokens, secret keys, full idempotency keys, or unnecessary personal data.
 
-Không ghi một lý do chi tiết rồi đưa nguyên văn nó ra API hỗ trợ công khai. Công cụ hỗ trợ cũng phải kiểm tra người dùng đang hỏi về tenant và giao dịch mà họ có quyền xem.
+Do not log a detailed internal reason and pass it verbatim to a public support API. Support tools must also verify that staff are querying tenants and transactions they are authorized to view.
 
-Metric nên giúp phân biệt vượt hạn mức công khai, chặn chống lạm dụng, lỗi backend và lỗi nghiệp vụ. Không đưa email, số điện thoại hoặc từng object ID vào nhãn metric có số lượng giá trị không kiểm soát.
+Metrics should distinguish public limit rejections, anti-abuse blocks, backend errors, and business errors. Do not put emails, phone numbers, or individual object IDs into unbounded metric labels.
 
-## 12. Ghi nhớ khi thiết kế rate policy disclosure
+## 12. Takeaways for Designing Rate Policy Disclosure
 
-Chính sách công khai cần đủ rõ để người dùng hợp lệ điều tiết lưu lượng, hiểu đơn vị bị tính và xử lý retry. Thông tin thời điểm chạy chỉ nên được trả khi người nhận có quyền biết và khi ý nghĩa đủ chính xác để sử dụng.
+Public policies must be clear enough for legitimate users to pace traffic, understand counted units, and handle retries. Runtime state should be returned only when the recipient is authorized to know it and when its meaning is accurate enough to act on.
 
-Cơ chế chống lạm dụng nội bộ cần có kênh quan sát riêng. Giữ kín ngưỡng nhạy cảm là một lựa chọn kiểm soát thông tin, không phải nền tảng duy nhất của an toàn.
+Internal anti-abuse mechanisms need separate observability channels. Keeping sensitive thresholds private is an information-control choice, not the sole foundation of security.
 
-Với API hoàn tiền trong bài, thiết kế đạt mục tiêu khi merchant biết cách gọi đúng, không dò được dữ liệu ngoài quyền, và dù biết hạn mức vẫn không thể vượt phê duyệt, sửa giá trị tiền, vượt tổng tiền được hoàn hoặc tạo tác dụng phụ trùng.
+For the refund API in this lesson, the design achieves its goal when merchants know how to integrate properly, cannot probe unauthorized data, and even with full knowledge of the limits cannot skip approvals, tamper with amounts, exceed refundable totals, or create duplicate side effects.

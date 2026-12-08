@@ -1,11 +1,11 @@
-# Thiết kế extension để module khai báo nhu cầu thay vì sửa cơ chế trong Gradle
+# Designing Extensions So Modules Declare Needs Instead of Modifying Mechanisms in Gradle
 
-## 1. Mục tiêu và vấn đề thực tế
+## 1. Objectives and real-world problem
 
-Trong một hệ thống có nhiều Java modules (`:api`, `:service`, `:cli`, `:sdk`), team muốn áp dụng chung những quy tắc như kiểm tra tài liệu public API, chọn JDK, quản lý task `check` và tạo báo cáo. Một lối triển khai dễ thấy là copy vào từng `build.gradle.kts`:
+In a system with multiple Java modules (`:api`, `:service`, `:cli`, `:sdk`), the team wants to enforce shared rules such as checking public API documentation, choosing the JDK, managing the `check` task, and generating reports. An obvious initial approach is copying into each `build.gradle.kts`:
 
 ```kotlin
-// Cách tiếp cận khó bảo trì khi lặp lại ở nhiều module.
+// Hard-to-maintain approach when duplicated across multiple modules.
 tasks.register("checkApiDocs") {
     doLast {
         if (!file("README.md").exists()) {
@@ -18,9 +18,9 @@ tasks.named("check") {
 }
 ```
 
-Mỗi khi chính sách thay đổi, mọi module lại sửa task logic. Module nào không có API công khai thì xóa task, module cần yêu cầu đặc biệt thì thêm `if (project.name == "...")`. Dần dần build scripts chứa đầy implementation details, trách nhiệm policy không rõ, task outputs không khai báo và Gradle caching khó hoạt động đúng.
+Whenever policy changes, every module edits task logic. Modules without public APIs delete the task, and modules with special needs add `if (project.name == "...")`. Gradually, build scripts fill with implementation details, policy ownership blurs, task outputs go undeclared, and Gradle caching stops working reliably.
 
-**Giải pháp** là thiết kế **shared build logic** dưới dạng Gradle plugin và công bố **typed extension**. Các modules chỉ cần khai báo thuộc tính hoặc nhu cầu của mình:
+**The solution** is designing **shared build logic** as a Gradle plugin and exposing a **typed extension**. Modules only declare their attributes or needs:
 
 ```kotlin
 plugins {
@@ -34,24 +34,24 @@ moduleNeeds {
 }
 ```
 
-Module đang phát biểu: “Tôi thuộc team API; tôi có public API; file tài liệu của tôi ở đây”. Nó **không** tự quyết định phải tạo loại task nào, chạy task lúc nào, định dạng báo cáo gì hoặc cấu hình `check` thế nào. Toàn bộ cơ chế được một **plugin chung** đảm nhiệm.
+The module states: "I belong to the API team; I have a public API; here is my documentation file." It **does not** decide which task type to create, when the task runs, what format the report uses, or how `check` is wired. The entire mechanism is handled by a **shared plugin**.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will:
 
-1. Phân biệt `ExtensionContainer`, typed extension, Gradle `Property`/`Provider`, convention plugin và custom task.
-2. Thiết kế extension dùng **ngôn ngữ nhu cầu**, không phơi bày cách thực thi.
-3. Viết demo hoàn chỉnh với Java 17, Gradle Kotlin DSL và included build `build-logic`.
-4. Kết nối extension properties sang task `@Input`/`@InputFile`/`@OutputFile` **không gọi `get()` sớm**.
-5. Áp dụng cùng một plugin cho hai modules có yêu cầu khác nhau.
-6. Gắn verification vào `check` bằng `TaskProvider`, tránh copy task definitions.
-7. Phân biệt `convention()` với `set()` và các loại property khác nhau.
-8. Xác nhận các case PASS/FAIL, cache, configuration cache, TestKit và CI.
-9. Biết khi nào cần enum, nested extension, container hoặc tách plugin.
-10. Tránh `afterEvaluate`, sửa trực tiếp task từ modules và bypass quality gate.
+1. Distinguish `ExtensionContainer`, typed extensions, Gradle `Property`/`Provider`, convention plugins, and custom tasks.
+2. Design extensions using **the language of needs**, without exposing implementation mechanics.
+3. Write a complete demo with Java 17, Gradle Kotlin DSL, and included build `build-logic`.
+4. Wire extension properties to task `@Input`/`@InputFile`/`@OutputFile` **without calling `get()` prematurely**.
+5. Apply the same plugin to two modules with different requirements.
+6. Attach verification to `check` via `TaskProvider`, avoiding copied task definitions.
+7. Distinguish `convention()` from `set()` and different property types.
+8. Verify PASS/FAIL cases, caching, configuration cache, TestKit, and CI.
+9. Know when to use enums, nested extensions, containers, or split plugins.
+10. Avoid `afterEvaluate`, direct task mutation from modules, and bypassing quality gates.
 
-**Thông điệp cốt lõi:** **module khai báo *điều mình cần***; **shared plugin chịu trách nhiệm *thực hiện điều đó***. Extension là một **hợp đồng cấu hình**, không phải nơi đặt lại toàn bộ build engine.
+**Core message:** **modules declare *what they need***; **the shared plugin is responsible for *how to fulfill it***. An extension is a **configuration contract**, not a place to rebuild the entire build engine.
 
-## 2. Kiến trúc và trách nhiệm
+## 2. Architecture and responsibilities
 
 ```text
 Module api / service
@@ -83,40 +83,40 @@ VerifyModuleNeedsTask
 module/build/reports/module-needs/status.txt
 ```
 
-| Tầng | Ai sở hữu? | Được sửa điều gì? |
+| Layer | Who owns it? | What can it modify? |
 | --- | --- | --- |
-| Module `build.gradle.kts` | Team phát triển module | Owner, có public API không, file tài liệu ở đâu |
-| `ModuleNeedsExtension` | Team build/platform | Tên properties, types, defaults, public DSL |
-| `ModuleNeedsPlugin` | Team build/platform | Apply plugins, tạo tasks, nối lifecycle |
-| `VerifyModuleNeedsTask` | Team build/platform | Inputs/outputs, validation, báo cáo, caching |
+| Module `build.gradle.kts` | Module dev team | Owner, whether there is a public API, where docs file lives |
+| `ModuleNeedsExtension` | Build/platform team | Property names, types, defaults, public DSL |
+| `ModuleNeedsPlugin` | Build/platform team | Applying plugins, creating tasks, wiring lifecycle |
+| `VerifyModuleNeedsTask` | Build/platform team | Inputs/outputs, validation, reports, caching |
 | CI | DevOps/release engineering | Task invocation, artifact collection, merge/release gates |
 
-Một nhu cầu tốt có tính **ổn định** khi implementation thay đổi. Ví dụ, team có thể đổi trình phân tích docs, thêm XML/JSON report hoặc nâng Gradle API mà không bắt tất cả module sửa `moduleNeeds { ... }`.
+A good need stays **stable** as the implementation evolves. For example, the team can swap out the docs analyzer, add XML/JSON reports, or upgrade Gradle APIs without forcing every module to edit `moduleNeeds { ... }`.
 
-Các thuộc tính có ý nghĩa nên đưa vào extension:
+Meaningful properties to put in an extension:
 
-- `publicApi: Property<Boolean>`: module có API cho bên ngoài sử dụng.
-- `owner: Property<String>`: team chịu trách nhiệm.
-- `apiDocumentation: RegularFileProperty`: file đầu vào mà module lựa chọn.
-- `qualityProfile: Property<Enum>`: chính sách đã định nghĩa sẵn nếu có nhiều mức.
-- `requiredCapabilities: SetProperty<String>`: nhu cầu capabilities (khi thực sự cần).
+- `publicApi: Property<Boolean>`: whether the module exposes an external API.
+- `owner: Property<String>`: accountable team.
+- `apiDocumentation: RegularFileProperty`: input file chosen by the module.
+- `qualityProfile: Property<Enum>`: predefined policy when multiple levels exist.
+- `requiredCapabilities: SetProperty<String>`: capability requirements (when genuinely needed).
 
-Những chi tiết **không nên** bắt modules tự quản lý:
+Details modules **should not** have to manage:
 
-- Tên và class của verification task.
-- Task outputs path được CI thu thập.
+- Name and class of the verification task.
+- Task output paths collected by CI.
 - `@Input`/`@OutputFile` annotations.
-- Cách tính Gradle task graph hay `check.dependsOn`.
-- Nội dung shell command chạy analyzer.
-- Quy tắc global về caching/Gradle Workers API.
+- How Gradle calculates the task graph or `check.dependsOn`.
+- Shell command contents running the analyzer.
+- Global rules on caching or the Gradle Workers API.
 
-Nếu extension yêu cầu module tự đặt `internalTaskName`, `taskDependsOn`, `scriptToExecute` và `disableEverything`, nó đã mất mục tiêu khai báo nhu cầu.
+If an extension asks modules to set `internalTaskName`, `taskDependsOn`, `scriptToExecute`, and `disableEverything`, it has defeated the purpose of declaring needs.
 
-## 3. Extension khác gì task, plugin và dependency configuration?
+## 3. How does an extension differ from a task, plugin, or dependency configuration?
 
-**Plugin** là code được apply vào `Project`, có thể thêm tasks, extensions, configurations, dependencies và conventions.
+A **Plugin** is code applied to a `Project`, able to add tasks, extensions, configurations, dependencies, and conventions.
 
-**Extension** là object cấu hình được đăng ký trong `project.extensions` với một tên, ví dụ `moduleNeeds`. Gradle Kotlin DSL có thể tạo type-safe accessor cho extension được plugin áp dụng trong `plugins { }`:
+An **Extension** is a configuration object registered in `project.extensions` under a name such as `moduleNeeds`. Gradle Kotlin DSL can generate type-safe accessors for extensions added by plugins applied in `plugins { }`:
 
 ```kotlin
 moduleNeeds {
@@ -124,97 +124,97 @@ moduleNeeds {
 }
 ```
 
-**Task** thực hiện công việc khi Gradle xây execution graph; custom task có `@TaskAction` và task inputs/outputs.
+A **Task** performs work when Gradle builds the execution graph; custom tasks have `@TaskAction` and task inputs/outputs.
 
-**Configuration** (`implementation`, `runtimeClasspath`) quản lý dependency resolution và variants, không phải nơi lưu mọi giá trị cấu hình tùy ý của plugin.
+A **Configuration** (`implementation`, `runtimeClasspath`) manages dependency resolution and variants, not arbitrary plugin configuration values.
 
-**Convention** là giá trị mặc định của một managed property, ví dụ `owner.convention(project.name)`. Nó có thể được consumer override bằng `set(...)`.
+A **Convention** is the default value of a managed property, such as `owner.convention(project.name)`. Consumers can override it via `set(...)`.
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| Extension name | `moduleNeeds` | API DSL của plugin |
-| Extension property | `publicApi: Property<Boolean>` | Nhu cầu module |
+| Extension name | `moduleNeeds` | Plugin's DSL API |
+| Extension property | `publicApi: Property<Boolean>` | Module need |
 | Default convention | `publicApi.convention(false)` | Fallback |
-| Override | `publicApi.set(true)` | Module khai báo nhu cầu riêng |
-| Task registration | `tasks.register("verifyModuleNeeds", ...)` | Định nghĩa cơ chế/lifecycle |
-| Provider mapping | `task.publicApi.set(extension.publicApi)` | Nối cấu hình với task |
-| Task action | `@TaskAction` | Kiểm tra và ghi output lúc execute |
+| Override | `publicApi.set(true)` | Module declares its specific need |
+| Task registration | `tasks.register("verifyModuleNeeds", ...)` | Defines mechanism/lifecycle |
+| Provider mapping | `task.publicApi.set(extension.publicApi)` | Connects configuration to task |
+| Task action | `@TaskAction` | Validates and writes output at execution time |
 
-**Không dùng extension như một biến global mutable** để modules có thể ghi vào tùy thời điểm. Mỗi project có extension instance riêng, không phải một object singleton dùng chung cho mọi modules.
+**Never use an extension as a mutable global variable** that modules write to at arbitrary times. Each project has its own extension instance, not a singleton shared across all modules.
 
-## 4. Vì sao Gradle Provider API phù hợp với extension?
+## 4. Why does the Gradle Provider API fit extensions?
 
-Một Java class thông thường có field:
+A plain Java class with a field:
 
 ```java
 public boolean publicApi = false;
 ```
 
-khó biểu diễn các mối liên kết lazy giữa source/consumer properties, Gradle tasks và file input fingerprints. Với Gradle managed type:
+cannot easily express lazy links between source/consumer properties, Gradle tasks, and file input fingerprints. With a Gradle managed type:
 
 ```java
 public abstract Property<Boolean> getPublicApi();
 ```
 
-module cấu hình `publicApi.set(true)`, còn plugin truyền **cả Provider**, không lấy giá trị ngay:
+the module configures `publicApi.set(true)`, while the plugin passes **the Provider itself**, without fetching the value immediately:
 
 ```java
 task.getPublicApi().set(extension.getPublicApi());
 ```
 
-Khi `TaskAction` chạy, task mới đọc `getPublicApi().get()`. Vì vậy việc plugin được apply trước module DSL không làm mất override.
+When `TaskAction` runs, the task reads `getPublicApi().get()`. Thus, applying the plugin before the module's DSL block does not lose overrides.
 
-### 4.1. `convention()` khác `set()`
+### 4.1. `convention()` vs `set()`
 
 ```java
-// Plugin thiết lập default.
+// Plugin sets defaults.
 extension.getPublicApi().convention(false);
 extension.getOwner().convention(project.getName());
 ```
 
 ```kotlin
-// Module khai báo khác default.
+// Module declares non-default values.
 moduleNeeds {
     publicApi.set(true)
     owner.set("api-team")
 }
 ```
 
-- `convention(value)`: fallback nếu chưa có explicit value.
-- `set(value)`: ghi explicit value.
-- `set(provider)`: nối một Provider khác theo cách lazy.
-- `get()`: yêu cầu resolve giá trị tại thời điểm gọi.
-- `map(transformer)`: tạo Provider tính giá trị dẫn xuất.
-- `flatMap(transformer)`: dùng khi kết quả transform cũng là Provider.
-- `orElse(...)`: fallback cho một Provider.
-- `isPresent()`: kiểm một Provider/property có giá trị.
+- `convention(value)`: fallback if no explicit value is set.
+- `set(value)`: sets an explicit value.
+- `set(provider)`: lazily links another `Provider`.
+- `get()`: resolves the value at the time of the call.
+- `map(transformer)`: creates a `Provider` computing a derived value.
+- `flatMap(transformer)`: used when the transformation result is also a `Provider`.
+- `orElse(...)`: fallback for a `Provider`.
+- `isPresent()`: checks whether a `Provider`/property has a value.
 
-**Tránh gọi `extension.getPublicApi().get()` trong `Plugin.apply()`** để quyết định có tạo task hay không: lúc đó module thường chưa chạy hết `moduleNeeds { ... }`, nên plugin dễ chỉ thấy default false.
+**Avoid calling `extension.getPublicApi().get()` inside `Plugin.apply()`** to decide whether to create a task: at that moment, the module usually has not evaluated `moduleNeeds { ... }` yet, so the plugin would likely only see the default `false`.
 
-### 4.2. Dùng `Provider.map` khi cần giá trị dẫn xuất
+### 4.2. Using `Provider.map` when derived values are needed
 
 ```java
-// Ví dụ tùy chọn; không có trong baseline demo.
+// Optional example; not in the baseline demo.
 task.getOwner().set(
     extension.getOwner().map(String::trim)
 );
 ```
 
-Đây là phép biến đổi dữ liệu. **Không** để `Provider.map` viết file, gửi HTTP hoặc publish artifact; những việc có tác động phụ nên được làm trong task action có inputs/outputs được khai báo.
+This is a data transformation. **Do not** let `Provider.map` write files, send HTTP requests, or publish artifacts; work with side effects belongs in a task action with declared inputs/outputs.
 
-## 5. Demo độc lập: Java 17, hai modules, một shared plugin
+## 5. Standalone demo: Java 17, two modules, one shared plugin
 
-Ta xây dựng:
+We build:
 
-- `build-logic`: Gradle **included build** cung cấp binary plugin `com.example.module-needs` được viết bằng Java.
-- `:api`: Java library có public API, yêu cầu README.
-- `:service`: Java library nội bộ phụ thuộc `:api`, không yêu cầu README.
-- Plugin tạo `verifyModuleNeeds` và gắn nó vào `check` cho từng module.
-- Mỗi module có output report riêng, không ghi đè nhau.
+- `build-logic`: Gradle **included build** providing a Java-authored binary plugin `com.example.module-needs`.
+- `:api`: Java library with a public API, requiring a README.
+- `:service`: internal Java library depending on `:api`, not requiring a README.
+- The plugin creates `verifyModuleNeeds` and wires it to `check` for each module.
+- Each module gets its own output report path without overwriting others.
 
-Demo không cần tải third-party Java library hay apply plugins ngoài core Gradle. Nó cần **JDK 17** và Gradle Wrapper hỗ trợ Java 17/toolchains. Trong project mới cần tạo Gradle Wrapper thật một lần (ví dụ `gradle wrapper` từ Gradle đã cài), sau đó commit các file Wrapper. Không tự chế tạo `gradle-wrapper.jar` giả.
+The demo needs no third-party Java library downloads or plugins outside core Gradle. It requires **JDK 17** and a Gradle Wrapper supporting Java 17/toolchains. In a fresh project, generate a real Gradle Wrapper once (for instance, `gradle wrapper` from an installed Gradle), then commit the Wrapper files. Never fabricate a dummy `gradle-wrapper.jar`.
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory layout
 
 ```text
 module-needs-lab/
@@ -245,7 +245,7 @@ module-needs-lab/
 
 ```kotlin
 pluginManagement {
-    // Plugin build riêng, không phải Gradle subproject :build-logic.
+    // Separate plugin build, not Gradle subproject :build-logic.
     includeBuild("build-logic")
 }
 
@@ -253,7 +253,7 @@ rootProject.name = "module-needs-lab"
 include(":api", ":service")
 ```
 
-**Giải thích:** `pluginManagement.includeBuild` làm các plugin được build-logic khai báo có thể resolve bằng `plugins { id("...") }`. Nó **khác** việc thêm Java library bằng `implementation(project(":..."))`. Included build có settings/tasks/repositories riêng.
+**Explanation:** `pluginManagement.includeBuild` lets plugins declared by `build-logic` resolve via `plugins { id("...") }`. It **differs** from adding a Java library via `implementation(project(":..."))`. An included build has its own settings, tasks, and repositories.
 
 Root `build.gradle.kts`:
 
@@ -263,7 +263,7 @@ plugins {
 }
 ```
 
-Plugin `module-needs` chỉ được áp ở Java modules, không áp ở root aggregator.
+The `module-needs` plugin is applied only to Java modules, not to the root aggregator.
 
 ### 5.3. `build-logic/settings.gradle.kts`
 
@@ -271,7 +271,7 @@ Plugin `module-needs` chỉ được áp ở Java modules, không áp ở root a
 rootProject.name = "module-needs-build-logic"
 ```
 
-Build logic có tên riêng để tránh nhầm namespace của included build với `:api`/`:service` của main build.
+`build-logic` has a distinct name to avoid confusing the included build's namespace with `:api`/`:service` of the main build.
 
 ### 5.4. `build-logic/build.gradle.kts`
 
@@ -298,7 +298,7 @@ gradlePlugin {
 }
 ```
 
-`java-gradle-plugin` là plugin **core của Gradle** dành cho phát triển plugins, cung cấp Gradle API để compile `Plugin<Project>` và tạo plugin descriptors. `implementationClass` phải khớp package/class thật. Demo không đòi `maven-publish` hay publish lên Gradle Plugin Portal vì main build consume plugin trực tiếp từ included build.
+`java-gradle-plugin` is a **core Gradle** plugin for plugin development, supplying the Gradle API to compile `Plugin<Project>` and generate plugin descriptors. `implementationClass` must match the real package/class. The demo needs no `maven-publish` or publishing to the Gradle Plugin Portal because the main build consumes the plugin directly from the included build.
 
 ### 5.5. `ModuleNeedsExtension.java` — typed public DSL
 
@@ -310,25 +310,25 @@ package com.example.build;
 import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.provider.Property;
 
-/** Public contract cho các module sử dụng plugin. */
+/** Public contract for modules using the plugin. */
 public abstract class ModuleNeedsExtension {
 
-    /** Team chịu trách nhiệm module. */
+    /** Team responsible for the module. */
     public abstract Property<String> getOwner();
 
-    /** Module có public Java API hay không? */
+    /** Does the module have a public Java API? */
     public abstract Property<Boolean> getPublicApi();
 
-    /** File docs cần tồn tại nếu publicApi=true. */
+    /** Docs file that must exist if publicApi=true. */
     public abstract RegularFileProperty getApiDocumentation();
 }
 ```
 
-**Gradle managed type:** Gradle có thể sinh implementation cho những abstract getters này khi extension được tạo qua `ExtensionContainer.create`. Không `new ModuleNeedsExtension()`. Không thêm `@Input` vào extension: đó là annotation để khai báo **task input**, không phải annotation để mô tả DSL.
+**Gradle managed type:** Gradle generates the implementation for these abstract getters when the extension is created via `ExtensionContainer.create`. Do not call `new ModuleNeedsExtension()`. Do not add `@Input` to the extension: that annotation declares a **task input**, not a DSL model property.
 
-Module Kotlin DSL dùng `owner.set("...")` và `publicApi.set(true)`; các properties có kiểu rõ ràng và IDE có thể hỗ trợ completion.
+Kotlin DSL modules use `owner.set("...")` and `publicApi.set(true)`; properties are strongly typed and IDEs can offer completion.
 
-### 5.6. `VerifyModuleNeedsTask.java` — task thực thi cơ chế
+### 5.6. `VerifyModuleNeedsTask.java` — task implementing the mechanism
 
 File `build-logic/src/main/java/com/example/build/VerifyModuleNeedsTask.java`:
 
@@ -410,24 +410,24 @@ public abstract class VerifyModuleNeedsTask extends DefaultTask {
 }
 ```
 
-**Từng annotation có lý do riêng:**
+**Each annotation has a specific reason:**
 
-| Annotation | Property | Ý nghĩa |
+| Annotation | Property | Meaning |
 | --- | --- | --- |
-| `@CacheableTask` | Class task | Cho phép task output được cache nếu conditions phù hợp |
-| `@Input` | `owner`, `publicApi` | Giá trị cần fingerprint để biết khi nào rerun |
-| `@Optional @InputFile` | `apiDocumentation` | File có thể không được khai báo khi module không cần docs |
-| `@PathSensitive(RELATIVE)` | `apiDocumentation` | Không hash absolute file path không cần thiết |
-| `@OutputFile` | `reportFile` | Gradle biết nơi task tạo output |
-| `@TaskAction` | `verify()` | Chạy khi Gradle thực thi task, không chạy lúc configuration |
+| `@CacheableTask` | Task class | Allows task outputs to be cached when conditions match |
+| `@Input` | `owner`, `publicApi` | Values to fingerprint to determine when to rerun |
+| `@Optional @InputFile` | `apiDocumentation` | File may be omitted when the module needs no docs |
+| `@PathSensitive(RELATIVE)` | `apiDocumentation` | Avoids hashing unnecessary absolute file paths |
+| `@OutputFile` | `reportFile` | Tells Gradle where the task produces output |
+| `@TaskAction` | `verify()` | Runs when Gradle executes the task, not during configuration |
 
-**Quan trọng:** `@Optional` chỉ nói task input có thể **không hiện diện**; nó không hủy quy tắc nghiệp vụ. Code vẫn yêu cầu docs khi `publicApi=true`.
+**Important:** `@Optional` only says the task input may be **absent**; it does not cancel the business rule. Code still requires docs when `publicApi=true`.
 
-Nếu module **có đặt path** cho `apiDocumentation` nhưng file không tồn tại, Gradle có thể ném **input file validation error trước task action**. Nếu module **chưa đặt property** mà `publicApi=true`, task action sẽ ném thông điệp `Public API needs ...`. Cả hai bảo đảm thiếu docs không bị coi là thành công.
+If a module **sets a path** for `apiDocumentation` yet the file does not exist, Gradle can throw an **input file validation error before the task action**. If the module **leaves the property unset** while `publicApi=true`, the task action throws `Public API needs ...`. Both guarantee missing docs cannot pass.
 
-Report được ghi bằng UTF-8, chỉ gồm dữ liệu deterministic; owner/publicApi/file là task inputs, file report là declared output. `@CacheableTask` không tự làm mọi trường hợp cache được nếu inputs không ổn định hoặc action có side effects ngoài output.
+The report is written in UTF-8 using only deterministic data; `owner`/`publicApi`/file are task inputs, and the report file is a declared output. `@CacheableTask` does not automatically make every case cacheable if inputs are unstable or actions have undeclared side effects.
 
-### 5.7. `ModuleNeedsPlugin.java` — áp policy, nối extension với task
+### 5.7. `ModuleNeedsPlugin.java` — applying policy, wiring extension to task
 
 File `build-logic/src/main/java/com/example/build/ModuleNeedsPlugin.java`:
 
@@ -445,7 +445,7 @@ public final class ModuleNeedsPlugin implements Plugin<Project> {
 
     @Override
     public void apply(Project project) {
-        // Plugin dành cho Java library modules.
+        // Plugin intended for Java library modules.
         project.getPluginManager().apply("java-library");
 
         JavaPluginExtension java =
@@ -461,11 +461,11 @@ public final class ModuleNeedsPlugin implements Plugin<Project> {
                 "moduleNeeds", ModuleNeedsExtension.class
             );
 
-        // 2) Defaults; module có thể override bằng set().
+        // 2) Defaults; modules can override via set().
         extension.getOwner().convention(project.getName());
         extension.getPublicApi().convention(false);
 
-        // 3) Register task lazily, không read get() quá sớm.
+        // 3) Register task lazily; do not read get() prematurely.
         TaskProvider<VerifyModuleNeedsTask> verifier =
             project.getTasks().register(
                 "verifyModuleNeeds",
@@ -489,7 +489,7 @@ public final class ModuleNeedsPlugin implements Plugin<Project> {
                 }
             );
 
-        // 4) check là lifecycle task do java-library tạo.
+        // 4) check is the lifecycle task created by java-library.
         project.getTasks().named("check").configure(
             (Task check) -> check.dependsOn(verifier)
         );
@@ -497,22 +497,22 @@ public final class ModuleNeedsPlugin implements Plugin<Project> {
 }
 ```
 
-**Cơ chế cốt lõi:**
+**Core mechanics:**
 
-1. `apply("java-library")` định nghĩa convention cho Java library modules. Nó cung cấp `implementation`, `compileJava`, `classes` và `check`.
-2. Java toolchain 17 được đặt bằng `convention()`, **không khóa override**. Nếu phải enforce Java 17, cần policy validation riêng.
-3. `extensions.create(...)` đăng ký typed extension. Mỗi project nhận instance của mình.
-4. `owner.convention(project.getName())` là fallback; module có thể đặt owner team thật.
-5. `publicApi.convention(false)` là mặc định cho module nội bộ.
-6. `tasks.register` trả về `TaskProvider`; không chạy task action khi apply plugin.
-7. `task.getOwner().set(extension.getOwner())` và `task.getPublicApi().set(extension.getPublicApi())` **giữ quan hệ Provider**; không resolve sớm.
-8. `getApiDocumentation().set(extension.getApiDocumentation())` giữ optional file property, để Gradle xử lý input file.
-9. Report path được plugin quản lý trong **build directory của từng module**, không ghi chung ở root.
-10. `tasks.named("check").configure(...dependsOn(verifier))` gắn verification vào lifecycle, không ép modules nhớ thêm `dependsOn`.
+1. `apply("java-library")` defines conventions for Java library modules. It provides `implementation`, `compileJava`, `classes`, and `check`.
+2. Java toolchain 17 is set with `convention()`, **not locking out overrides**. If Java 17 must be strictly enforced, add dedicated policy validation.
+3. `extensions.create(...)` registers the typed extension. Each project gets its own instance.
+4. `owner.convention(project.getName())` is a fallback; modules can specify the real owning team.
+5. `publicApi.convention(false)` is the default for internal modules.
+6. `tasks.register` returns a `TaskProvider`; it does not execute the task action when applying the plugin.
+7. `task.getOwner().set(extension.getOwner())` and `task.getPublicApi().set(extension.getPublicApi())` **preserve the Provider relationship** instead of resolving eagerly.
+8. `getApiDocumentation().set(extension.getApiDocumentation())` keeps the optional file property so Gradle handles input files.
+9. The report path is managed by the plugin inside **each module's build directory**, not written to a shared root location.
+10. `tasks.named("check").configure(...dependsOn(verifier))` wires verification into the lifecycle without forcing modules to remember `dependsOn`.
 
-**Tại sao không dùng `afterEvaluate`?** Với Provider wiring, plugin không cần chờ hết configuration rồi mutate task; consumer có thể set extension sau khi plugin đã được apply, và task vẫn đọc giá trị khi thực thi. Cách này ít rủi ro về task realization và configuration cache hơn.
+**Why avoid `afterEvaluate`?** With Provider wiring, the plugin does not need to wait until configuration ends and mutate the task; consumers can set extension properties after applying the plugin, and the task still reads the final values at execution time. This carries far lower risk for task realization and configuration cache.
 
-### 5.8. `api/build.gradle.kts` và Java API
+### 5.8. `api/build.gradle.kts` and Java API
 
 ```kotlin
 plugins {
@@ -549,9 +549,9 @@ public final class Greeting {
 }
 ```
 
-**Module chỉ khai báo:** API của mình công khai, team sở hữu là `api-team` và có README. Module **không** cần tạo verification task, sửa `check` hay cấu hình report path.
+**The module simply declares:** its API is public, the owning team is `api-team`, and there is a README. The module **does not** create verification tasks, edit `check`, or configure report paths.
 
-### 5.9. `service/build.gradle.kts` và Java consumer
+### 5.9. `service/build.gradle.kts` and Java consumer
 
 ```kotlin
 plugins {
@@ -564,7 +564,7 @@ dependencies {
 
 moduleNeeds {
     owner.set("service-team")
-    // Không đặt publicApi -> dùng convention false.
+    // publicApi omitted -> uses convention false.
 }
 ```
 
@@ -585,11 +585,11 @@ public final class Main {
 }
 ```
 
-`service` không public API theo policy demo, nên **không cần tài liệu**. Nó không sửa plugin để bỏ verification; nó dùng default `publicApi=false`, và vẫn có task `verifyModuleNeeds` để ghi báo cáo/status.
+`service` does not have a public API per demo policy, so **it needs no documentation**. It does not hack the plugin to skip verification; it uses the default `publicApi=false` and still gets the `verifyModuleNeeds` task to write its status report.
 
-### 5.10. Chạy Gradle và dự đoán kết quả
+### 5.10. Running Gradle and predicting results
 
-Trên Linux/macOS, từ root:
+On Linux/macOS, from root:
 
 ```bash
 ./gradlew --version
@@ -598,7 +598,7 @@ Trên Linux/macOS, từ root:
 ./gradlew :service:classes
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat --version
@@ -607,16 +607,16 @@ Trên Windows PowerShell:
 .\gradlew.bat :service:classes
 ```
 
-Lần task action thực thi với inputs hợp lệ, log do plugin tạo có hai dòng, thứ tự có thể thay đổi nếu chạy song song:
+When task actions execute with valid inputs, plugin logs emit two lines (order may vary if run in parallel):
 
 ```text
 MODULE_NEEDS_OK owner=api-team publicApi=true
 MODULE_NEEDS_OK owner=service-team publicApi=false
 ```
 
-Đây **không phải toàn bộ Gradle console output**: Gradle còn hiển thị task names, outcomes và tổng kết `BUILD SUCCESSFUL`. Khi task đã `UP-TO-DATE` hoặc `FROM-CACHE`, action có thể không chạy và không in hai dòng trên; report vẫn có thể tồn tại. `--rerun-tasks` giúp quan sát action trong demo.
+This is **not the entire Gradle console output**: Gradle also prints task names, outcomes, and a `BUILD SUCCESSFUL` summary. When a task is `UP-TO-DATE` or `FROM-CACHE`, the action may not execute and those two lines will not print, even though the report still exists. `--rerun-tasks` ensures the action runs during the demo.
 
-**Báo cáo của API** ở `api/build/reports/module-needs/status.txt`:
+**API report** at `api/build/reports/module-needs/status.txt`:
 
 ```text
 owner=api-team
@@ -624,7 +624,7 @@ publicApi=true
 documentation=PRESENT
 ```
 
-**Báo cáo của service** ở `service/build/reports/module-needs/status.txt`:
+**Service report** at `service/build/reports/module-needs/status.txt`:
 
 ```text
 owner=service-team
@@ -632,11 +632,11 @@ publicApi=false
 documentation=NOT_REQUIRED
 ```
 
-Hai file **khác đường dẫn module**, không ghi đè nhau. `check` sẽ phụ thuộc verifier của mỗi module được áp plugin.
+The two files reside at **different module paths**, never overwriting each other. `check` depends on the verifier of every module applying the plugin.
 
-### 5.11. Chạy Java code riêng với Gradle verification
+### 5.11. Running Java code separately from Gradle verification
 
-Sau khi `:service:classes` compile main Java sources, bạn có thể chạy chương trình qua Java classpath thủ công để kiểm code Java:
+After `:service:classes` compiles main Java sources, you can run the program via a manual Java classpath to check the Java code:
 
 Linux/macOS:
 
@@ -651,43 +651,43 @@ Windows PowerShell:
 java -cp "service\build\classes\java\main;api\build\classes\java\main" example.service.Main
 ```
 
-Stdout **chính xác từ `Main.main`**:
+Exact stdout **from `Main.main`**:
 
 ```text
 Hello from shared build logic
 ```
 
-Dấu `:` phân tách classpath ở Unix, `;` ở Windows. Chạy ứng dụng bằng `java -cp` **không tự chạy Gradle verifier**; nó chỉ chứng minh source đã compile và API dependency hoạt động. Muốn gate quality, gọi `./gradlew check`.
+Use `:` to separate classpaths on Unix, `;` on Windows. Running the app via `java -cp` **does not run the Gradle verifier**; it only proves the sources compiled and the API dependency works. To run the quality gate, invoke `./gradlew check`.
 
-### 5.12. Thử một lỗi thực: public API thiếu docs
+### 5.12. Trying a real failure: public API missing docs
 
-Trên một bản thử nghiệm, giữ `api/build.gradle.kts`:
+On a test copy, update `api/build.gradle.kts`:
 
 ```kotlin
 moduleNeeds {
     owner.set("api-team")
     publicApi.set(true)
-    // Cố ý không cung cấp apiDocumentation.
+    // Intentionally omit apiDocumentation.
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew :api:verifyModuleNeeds --rerun-tasks
 ```
 
-Task fail có thông điệp từ code:
+The task fails with the message from code:
 
 ```text
 Public API needs moduleNeeds.apiDocumentation
 ```
 
-**Không sửa plugin để cho module này bypass check.** Module phải khai báo `apiDocumentation` hoặc thay lại `publicApi` nếu trước đó khai báo sai. Nếu path được cung cấp nhưng file không tồn tại, Gradle input file validation có thể thất bại trước `@TaskAction`.
+**Do not modify the plugin to let this module bypass the check.** The module must declare `apiDocumentation` or fix `publicApi` if it was misdeclared. If a path is supplied yet the file does not exist, Gradle input file validation may fail before `@TaskAction`.
 
-### 5.13. Thêm module mới không sửa cơ chế
+### 5.13. Adding a new module without touching the mechanism
 
-Khi thêm `:sdk`, root settings thêm `include(":sdk")`. Trong `sdk/build.gradle.kts`:
+When adding `:sdk`, root settings adds `include(":sdk")`. In `sdk/build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -701,27 +701,27 @@ moduleNeeds {
 }
 ```
 
-Đây là **mẫu module mới**, cần tạo README và Java source nếu có API. Tất cả verifier/wiring/report cơ chế vẫn nằm trong plugin. Nếu ngày mai nhóm platform đổi file output thành JSON, chỉ plugin phải sửa, trừ khi extension contract thay đổi.
+This is a **new module template**; create the README and Java sources if it has an API. All verifier/wiring/reporting mechanics remain inside the plugin. If tomorrow the platform team switches output files to JSON, only the plugin changes unless the extension contract itself changes.
 
-## 6. Khi nào nên dùng Property, ListProperty, SetProperty, MapProperty?
+## 6. When to use `Property`, `ListProperty`, `SetProperty`, `MapProperty`?
 
-**Không thiết kế một extension như map các chuỗi tùy ý** nếu có thể dùng typed properties.
+**Do not design an extension as an arbitrary string map** when typed properties can be used.
 
-| Nhu cầu | Type nên dùng | Ví dụ |
+| Need | Type to use | Example |
 | --- | --- | --- |
-| String/Boolean/Integer single value | `Property<T>` | `owner`, `publicApi` |
-| Một file | `RegularFileProperty` | `apiDocumentation` |
-| Một thư mục | `DirectoryProperty` | `schemaDirectory` |
-| Nhiều files | `ConfigurableFileCollection` | `policyFiles` |
-| Danh sách có thứ tự | `ListProperty<T>` | `targetEnvironments` |
-| Tập không trùng | `SetProperty<T>` | `capabilities` |
+| Single String/Boolean/Integer value | `Property<T>` | `owner`, `publicApi` |
+| One file | `RegularFileProperty` | `apiDocumentation` |
+| One directory | `DirectoryProperty` | `schemaDirectory` |
+| Multiple files | `ConfigurableFileCollection` | `policyFiles` |
+| Ordered list | `ListProperty<T>` | `targetEnvironments` |
+| Unique set | `SetProperty<T>` | `capabilities` |
 | Key-value metadata | `MapProperty<K,V>` | `labels` |
-| Một nhóm config có thuộc tính con | Managed nested type | `documentation { ... }` |
-| Một tập các phần tử đặt tên | `NamedDomainObjectContainer<T>` | `apiSpecs { register(...) }` |
+| Config group with sub-properties | Managed nested type | `documentation { ... }` |
+| Collection of named elements | `NamedDomainObjectContainer<T>` | `apiSpecs { register(...) }` |
 
-### 6.1. Ví dụ khai báo thêm các property types
+### 6.1. Examples of declaring additional property types
 
-Trong một phiên bản extension nâng cao:
+In an extended version of the extension:
 
 ```java
 public abstract ListProperty<String> getTargetEnvironments();
@@ -731,9 +731,9 @@ public abstract DirectoryProperty getSchemaDirectory();
 public abstract ConfigurableFileCollection getPolicyFiles();
 ```
 
-Các getters trên là **đoạn mở rộng, không tồn tại trong baseline `ModuleNeedsExtension.java`**. Khi triển khai thật, cần imports, defaults và task inputs/report behavior tương ứng; không chỉ thêm getters rồi hy vọng Gradle sẽ biết làm gì với chúng.
+These getters are **an extension snippet and do not exist in baseline `ModuleNeedsExtension.java`**. When implementing them for real, add imports, defaults, and corresponding task inputs/report behavior; do not merely add getters and hope Gradle knows what to do with them.
 
-Trong module Kotlin DSL khi đã thêm APIs:
+In a Kotlin DSL module once the APIs exist:
 
 ```kotlin
 moduleNeeds {
@@ -745,11 +745,11 @@ moduleNeeds {
 }
 ```
 
-**Chọn đúng kiểu giúp Gradle/IDE phát hiện sai sớm.** `Property<Boolean>` tốt hơn `Map<String,String>` với key `"publicApi"="yes"`. `SetProperty` phù hợp capabilities không có ý nghĩa thứ tự; `ListProperty` phù hợp chuỗi bước mà thứ tự thật sự quan trọng.
+**Choosing the right types lets Gradle/IDEs catch mistakes early.** `Property<Boolean>` is better than `Map<String,String>` with `"publicApi"="yes"`. `SetProperty` fits unordered capabilities; `ListProperty` fits ordered sequences of steps.
 
-### 6.2. ObjectFactory và Gradle-managed types
+### 6.2. `ObjectFactory` and Gradle-managed types
 
-`project.getObjects()` cung cấp `ObjectFactory`, có thể tạo property mới:
+`project.getObjects()` provides `ObjectFactory`, which can instantiate new properties:
 
 ```java
 Property<String> label =
@@ -757,11 +757,11 @@ Property<String> label =
 label.convention("default-label");
 ```
 
-Đây là **đoạn minh họa** trong code plugin. Với abstract getters của extension demo, Gradle đã cấp managed properties khi gọi `extensions.create(...)`, không cần tạo thủ công từng `Property`.
+This is an **illustrative snippet** inside plugin code. With abstract getters on the demo extension, Gradle automatically supplies managed properties when calling `extensions.create(...)`, eliminating manual creation of each `Property`.
 
-### 6.3. Khi nào dùng enum?
+### 6.3. When to use enums?
 
-Một quality level nên được giới hạn:
+A quality level should be constrained:
 
 ```java
 public enum QualityLevel {
@@ -770,22 +770,22 @@ public enum QualityLevel {
 }
 ```
 
-Thay vì:
+Instead of:
 
 ```kotlin
 moduleNeeds {
-    // Một API giả định với string dễ typo:
+    // Hypothetical typo-prone string API:
     qualityLevel.set("strcit")
 }
 ```
 
-hướng tốt hơn là `Property<QualityLevel>`, để module chọn `QualityLevel.STRICT`. Enum value là hợp đồng public API; thêm/đổi/loại giá trị cần migration. Đây là **gợi ý mở rộng**, không nằm trong full demo.
+prefer `Property<QualityLevel>`, so modules select `QualityLevel.STRICT`. Enum values form a public API contract; adding/renaming/removing values requires migration. This is an **extension suggestion**, not part of the full demo.
 
-## 7. Lazy task configuration: giữ sự khác nhau giữa configuration và execution
+## 7. Lazy task configuration: separating configuration from execution
 
-Gradle có ba pha lớn: initialization → configuration → execution. Plugin `apply()` chạy ở **configuration phase**, module `moduleNeeds { }` cũng cấu hình dữ liệu ở pha đó. `@TaskAction` chỉ chạy khi task nằm trong execution graph.
+Gradle has three major phases: initialization → configuration → execution. Plugin `apply()` runs during the **configuration phase**, and the module's `moduleNeeds { }` also configures data during that phase. `@TaskAction` only runs when the task is part of the execution graph.
 
-**Sai khi plugin gọi `.get()` quá sớm:**
+**Wrong when the plugin calls `.get()` too early:**
 
 ```java
 boolean publicApi = extension.getPublicApi().get();
@@ -794,80 +794,80 @@ if (publicApi) {
 }
 ```
 
-Có thể plugin lúc này chỉ nhìn thấy default false. Module gọi `publicApi.set(true)` sau đó cũng không giúp task đã không được đăng ký.
+At that point the plugin may only see the default `false`. Calling `publicApi.set(true)` later in the module will not help because the task was never registered.
 
-**Đúng:** plugin luôn register verifier và set task input bằng Provider:
+**Right:** the plugin always registers the verifier and sets task inputs with `Provider`:
 
 ```java
 task.getPublicApi().set(extension.getPublicApi());
 ```
 
-Task action đọc `get()` tại execution time.
+The task action reads `get()` at execution time.
 
-### 7.1. TaskProvider và task configuration avoidance
+### 7.1. `TaskProvider` and task configuration avoidance
 
-Trong demo:
+In the demo:
 
 ```java
 TaskProvider<VerifyModuleNeedsTask> verifier =
     project.getTasks().register(
         "verifyModuleNeeds",
         VerifyModuleNeedsTask.class,
-        task -> { /* cấu hình lazy */ }
+        task -> { /* lazy configuration */ }
     );
 ```
 
-`tasks.register` đăng ký task, không bắt nó realize ngay. `TaskProvider` có thể được truyền thẳng vào `check.dependsOn`. `tasks.named("check")` lấy provider cho task đã được đăng ký thay vì gọi `tasks.getByName(...)` để eagerly realize.
+`tasks.register` registers the task without forcing immediate realization. `TaskProvider` can be passed straight into `check.dependsOn`. `tasks.named("check")` retrieves a provider for the already-registered task instead of calling `tasks.getByName(...)` to realize eagerly.
 
-Các API nên ưu tiên:
+Prefer these APIs:
 
-- `tasks.register` cho task mới.
-- `tasks.named` cho task có tên đã biết.
-- `tasks.withType(...).configureEach` cho một nhóm tasks.
-- `plugins.withId` / `pluginManager.withPlugin` nếu cần chờ plugin khác apply.
-- `Provider.map`/`flatMap` cho giá trị dẫn xuất.
+- `tasks.register` for new tasks.
+- `tasks.named` for tasks with known names.
+- `tasks.withType(...).configureEach` for a group of tasks.
+- `plugins.withId` / `pluginManager.withPlugin` when waiting for another plugin to be applied.
+- `Provider.map`/`flatMap` for derived values.
 
-Tránh dùng `tasks.create`/`tasks.getByName`/`afterEvaluate` khi có cách lazy rõ ràng hơn.
+Avoid `tasks.create`/`tasks.getByName`/`afterEvaluate` whenever a cleaner lazy alternative exists.
 
-### 7.2. `afterEvaluate` không phải giải pháp mặc định
+### 7.2. `afterEvaluate` is not the default solution
 
 ```java
 project.afterEvaluate(p -> {
-    // Sửa task sau khi module đã được cấu hình.
+    // Mutate task after the module has been configured.
 });
 ```
 
-Cách này thường là dấu hiệu plugin không mô hình hóa configuration inputs đúng. Nó có thể đụng thứ tự plugin khác, cấu hình muộn và làm configuration cache khó tương thích. Provider wiring và plugin callbacks thường giải quyết cùng nhu cầu theo hướng được Gradle hỗ trợ tốt hơn.
+This usually signals the plugin did not model configuration inputs properly. It can clash with other plugins' ordering, delay configuration, and complicate configuration cache compatibility. Provider wiring and plugin callbacks solve the same need in a way well supported by Gradle.
 
-### 7.3. Chỉ apply plugin ở modules phù hợp
+### 7.3. Only apply the plugin to appropriate modules
 
-Demo plugin gọi `apply("java-library")`, vì thế nó là **Java library convention**. Không áp thẳng vào Android/iOS/resource-only modules rồi buộc chúng phải có `compileJava`/`check` tương tự. Khi muốn một plugin cross-language, tách phần verification trung lập và dùng `withPlugin("java")`/callbacks để tích hợp vào Java khi hiện diện.
+The demo plugin calls `apply("java-library")`, making it a **Java library convention**. Do not apply it blindly to Android/iOS/resource-only modules and force `compileJava`/`check` onto them. For cross-language plugins, separate language-neutral verification and use `withPlugin("java")`/callbacks to integrate with Java when present.
 
-Đừng dùng root `subprojects { apply(plugin = "...") }` bừa bãi rồi nghĩ mọi module đều có cùng nhu cầu. Ưu tiên explicit plugin application hoặc organizational conventions được quản trị.
+Do not indiscriminately write root `subprojects { apply(plugin = "...") }` assuming every module has identical needs. Prefer explicit plugin application or governed organizational conventions.
 
-## 8. Làm sao báo cáo vẫn đúng khi module thay đổi?
+## 8. How do reports stay accurate when modules change?
 
-Task trong demo khai báo inputs và output:
+The demo task declares its inputs and output:
 
 - `owner`: `@Input`.
 - `publicApi`: `@Input`.
-- `apiDocumentation`: `@Optional @InputFile` và path sensitivity.
+- `apiDocumentation`: `@Optional @InputFile` with path sensitivity.
 - `reportFile`: `@OutputFile`.
-- `@CacheableTask`: cho phép build cache khi conditions phù hợp.
+- `@CacheableTask`: enables build caching when conditions allow.
 
-Do đó:
+Therefore:
 
-1. Lần đầu task tạo report.
-2. Lần tiếp theo inputs/outputs không đổi, task có thể `UP-TO-DATE`.
-3. Đổi owner sẽ đổi input fingerprint; cần chạy lại hoặc lấy cached result đúng.
-4. Đổi nội dung README được dùng làm input sẽ làm fingerprint khác.
-5. Xóa report khiến output thiếu; Gradle có thể chạy task lại hoặc phục hồi từ build cache nếu bật.
-6. `--rerun-tasks` yêu cầu thực thi lại actions ngay cả khi tasks up-to-date.
-7. `clean` xóa build outputs, nhưng khi build cache bật Gradle có thể phục hồi output mà không chạy action.
+1. First run creates the report.
+2. Subsequent runs with unchanged inputs/outputs can be `UP-TO-DATE`.
+3. Changing `owner` changes the input fingerprint, causing a rerun or matching cached result.
+4. Changing the README content used as input changes the fingerprint.
+5. Deleting the report makes the output missing; Gradle reruns the task or restores from build cache if enabled.
+6. `--rerun-tasks` forces actions to re-execute even when tasks are up-to-date.
+7. `clean` deletes build outputs, though with build cache enabled Gradle can restore outputs without running the action.
 
-**Không nhầm build cache với configuration cache.** Build cache tái sử dụng **task outputs**, còn configuration cache tái sử dụng **configured task graph**. Plugin cần có inputs/outputs chính xác cho build cache, đồng thời không truy cập Project model từ task action để tương thích configuration cache.
+**Do not confuse build cache with configuration cache.** Build cache reuses **task outputs**, while configuration cache reuses **the configured task graph**. Plugins need accurate inputs/outputs for build cache, and must avoid accessing the `Project` model inside task actions for configuration cache compatibility.
 
-### 8.1. Ví dụ kiểm tra
+### 8.1. Verification example
 
 ```bash
 ./gradlew :api:verifyModuleNeeds
@@ -877,26 +877,26 @@ Do đó:
 ./gradlew :api:verifyModuleNeeds --configuration-cache
 ```
 
-Xem Gradle task outcomes; đừng phụ thuộc vào việc một dòng log được in lại khi task không thực thi.
+Inspect Gradle task outcomes; do not rely on seeing a log line re-printed when a task does not execute.
 
-### 8.2. Tránh đầu vào ngầm và tác động phụ
+### 8.2. Avoid hidden inputs and side effects
 
-Không làm trong `@TaskAction` mà không khai báo input:
+Never do these in `@TaskAction` without declared inputs:
 
-- `System.getenv("TEAM")` thay đổi report, nhưng environment không được đưa vào task input.
-- Gọi HTTP lấy remote config và ghi vào report không có input tracking.
-- Dùng timestamp hiện tại, random ID hoặc hostname trong report được đánh dấu cacheable.
-- Ghi file ngoài `@OutputFile`/`@OutputDirectory` đã khai báo.
-- Truy cập `project.getProjectDir()` hoặc other `Project` model từ execution phase.
-- Đọc file bằng raw IO trong configuration phase mà Gradle không theo dõi.
+- `System.getenv("TEAM")` altering the report without modeling that environment variable as a task input.
+- Making HTTP calls for remote config and writing to the report without input tracking.
+- Embedding current timestamps, random IDs, or hostnames in a report marked cacheable.
+- Writing files outside declared `@OutputFile`/`@OutputDirectory`.
+- Accessing `project.getProjectDir()` or other `Project` model APIs during execution.
+- Reading files via raw I/O during the configuration phase untracked by Gradle.
 
-Khi cần environment setting, dùng `providers.environmentVariable("TEAM")` ở plugin configuration và ánh xạ nó vào task `@Input`. Khi cần remote network action, tạo task/service có hợp đồng riêng và cân nhắc cacheability, không giấu trong `Provider.map`.
+When an environment setting is needed, use `providers.environmentVariable("TEAM")` in plugin configuration and map it to a task `@Input`. When remote network actions are needed, build a dedicated task/service with its own contract and consider cacheability rather than hiding it inside `Provider.map`.
 
-## 9. API tốt cần ngắn gọn và khó bị lạm dụng
+## 9. Good APIs are concise and hard to abuse
 
-Một extension không nên trở thành “điều khiển từ xa” cho mọi chi tiết Gradle.
+An extension should not become a "remote control" for every internal Gradle knob.
 
-**Tốt:**
+**Good:**
 
 ```kotlin
 moduleNeeds {
@@ -906,10 +906,10 @@ moduleNeeds {
 }
 ```
 
-**Không nên cho module tự làm:**
+**Should not be exposed for modules to manipulate:**
 
 ```kotlin
-// Anti-pattern minh họa, không tồn tại trong demo:
+// Illustrative anti-pattern, not present in the demo:
 moduleNeeds {
     taskName.set("verifyCustom")
     gradleInternalClassName.set("...")
@@ -918,35 +918,35 @@ moduleNeeds {
 }
 ```
 
-Vì những thuộc tính này buộc module hiểu cách hoạt động bên trong, gây phụ thuộc vào implementation details và có thể mở đường bypass quality/security gates.
+Those properties force modules to understand internals, create dependencies on implementation details, and open paths to bypass quality/security gates.
 
-Nếu một ngoại lệ là thật (legacy/generated code), nên tạo **request exception có scope**, ví dụ mã ticket/expiry/owner, và kiểm duyệt trong plugin/CI; không chỉ expose `ignoreAllValidation.set(true)`.
+If an exception is genuine (legacy/generated code), design a **scoped exception request** — e.g., ticket ID/expiry/owner — reviewed in plugin/CI rather than exposing `ignoreAllValidation.set(true)`.
 
 ### 9.1. Defaults vs enforcement
 
-`convention(false)` là default chứ không phải ràng buộc không cho modules override. Tương tự `java.toolchain.languageVersion.convention(17)` cho phép module set JDK 21 nếu policy không khóa.
+`convention(false)` is a default, not a lock preventing modules from overriding. Likewise, `java.toolchain.languageVersion.convention(17)` lets a module set JDK 21 if policy does not lock it down.
 
-Khi giá trị phải **bắt buộc** hay **immutable**, cần validation hoặc cơ chế finalize/disallow change ở thời điểm đúng. Không gọi `finalizeValue()` quá sớm trong `Plugin.apply()` rồi khiến module `set(...)` ném lỗi khó hiểu.
+When a value must be **mandatory** or **immutable**, add validation or finalize/disallow changes at the right time. Never call `finalizeValue()` too early inside `Plugin.apply()`, causing module `set(...)` calls to throw confusing errors.
 
-Nếu organization muốn bắt buộc owner thật, có thể bỏ convention `owner=project.name` và yêu cầu explicit owner; đây là thay đổi có thể làm nhiều modules fail, cần rollout và migration policy.
+If the organization wants to enforce real owners, remove the `owner=project.name` convention and require an explicit owner; since that change can fail many modules, plan rollout and migration carefully.
 
-### 9.2. Không thêm property chỉ vì có use case đơn lẻ chưa rõ
+### 9.2. Do not add properties for unclear one-off use cases
 
-Mỗi property công khai mang chi phí dài hạn: documentation, defaults, migration, backward compatibility, tests và bảo mật. Đặt câu hỏi:
+Every public property carries long-term costs: documentation, defaults, migration, backward compatibility, tests, and security. Ask:
 
-1. Nhu cầu này có xuất hiện ở nhiều modules?
-2. Module có thật sự là nơi biết giá trị?
-3. Plugin có thể giữ cơ chế tập trung nếu expose property này không?
-4. Giá trị có thể validate bằng type/enum không?
-5. Có thể set default an toàn?
-6. Có phải exception cần phê duyệt thay vì quyền tự do?
-7. Thay implementation sau này có buộc module DSL đổi không?
+1. Does this need appear across multiple modules?
+2. Is the module truly the party that knows the value?
+3. Can the plugin still own the mechanism if it exposes this property?
+4. Can the value be validated via types/enums?
+5. Can a safe default be set?
+6. Is this really an exception requiring approval rather than free choice?
+7. Will changing the implementation later force module DSLs to change?
 
-Nếu câu 7 là “có”, extension nhiều khả năng đang expose cách làm hơn là nhu cầu.
+If question 7 is "yes," the extension is likely exposing *how* rather than *what is needed*.
 
-## 10. Nested extension và container: dùng khi đủ phức tạp
+## 10. Nested extensions and containers: use when complexity warrants it
 
-Với hai giá trị publicApi/docs, **flat extension** là phù hợp. Nếu một module có nhiều tài liệu hoặc endpoints cần kiểm, có thể thiết kế nested DSL:
+For two values (`publicApi`/docs), a **flat extension** fits best. If a module has multiple documents or endpoints to check, you can design a nested DSL:
 
 ```kotlin
 moduleNeeds {
@@ -958,9 +958,9 @@ moduleNeeds {
 }
 ```
 
-Đây là **API thiết kế tương lai**, không thể chạy bằng ba Java class demo. Để triển khai cần managed nested object/type, DSL configuration action và task property wiring.
+This is a **future API design**, not runnable with the three demo Java classes. Implementing it requires a managed nested object/type, DSL configuration actions, and task property wiring.
 
-Khi có nhiều phần tử đặt tên, Gradle hỗ trợ `NamedDomainObjectContainer<T>`:
+When there are multiple named elements, Gradle supports `NamedDomainObjectContainer<T>`:
 
 ```kotlin
 moduleNeeds {
@@ -975,24 +975,24 @@ moduleNeeds {
 }
 ```
 
-Cũng chỉ là **ví dụ thiết kế API** cho plugin nâng cao. Cần type `Named`/`ApiSpec`, registration và task mapping; không có trong runnable demo.
+This too is an **API design example** for advanced plugins. It requires a `Named`/`ApiSpec` type, registration, and task mapping; it is not in the runnable demo.
 
-**Không tạo container cho một Boolean đơn giản.** Chỉ dùng nested DSL khi nó rõ hơn và nhiều property thuộc cùng một khái niệm.
+**Do not create a container for a simple Boolean.** Only use nested DSLs when they add clarity and group multiple properties belonging to the same concept.
 
-## 11. Chọn binary plugin, precompiled script plugin hay buildSrc?
+## 11. Choosing binary plugin, precompiled script plugin, or `buildSrc`?
 
-| Lựa chọn | Khi phù hợp | Lưu ý |
+| Option | When suitable | Notes |
 | --- | --- | --- |
-| `subprojects { ... }` ở root | Dự án nhỏ, logic ít | Dễ tạo cross-project coupling; khó mở rộng |
-| `buildSrc` | Logic dùng chung ngay trong một build | Tự động có mặt trên classpath; thay đổi có thể gây rebuild nhiều scripts |
-| Included build `build-logic` | Monorepo, cần tách lifecycle/plugin dependencies | Có settings riêng; dùng `pluginManagement.includeBuild` khi resolve plugin |
-| Precompiled `*.gradle.kts` plugin | Tập hợp conventions từ plugins có sẵn | Có thể khai báo extensions và tasks, tùy độ phức tạp |
-| Java/Kotlin binary plugin | Typed extension, custom task classes, tests/API dài hạn | Nhiều code hơn nhưng ranh giới API rõ |
-| Published plugin artifact | Nhiều repositories cần chung policy | Cần versioning, release, plugin repository/credentials |
+| `subprojects { ... }` at root | Small projects, minimal logic | Easily creates cross-project coupling; hard to scale |
+| `buildSrc` | Logic shared within a single build | Automatically on classpath; changes can trigger many script rebuilds |
+| Included build `build-logic` | Monorepos needing isolated lifecycles/plugin dependencies | Has its own settings; use `pluginManagement.includeBuild` for plugin resolution |
+| Precompiled `*.gradle.kts` plugin | Bundling conventions from existing plugins | Can declare extensions and tasks depending on complexity |
+| Java/Kotlin binary plugin | Typed extensions, custom task classes, long-term tests/API | More code, yet clear API boundaries |
+| Published plugin artifact | Multiple repositories needing a shared policy | Needs versioning, releases, plugin repositories/credentials |
 
-Demo chọn **included build + Java binary plugin** vì có cả typed extension và custom task type. Với convention đơn giản chỉ đặt Java toolchain/JUnit defaults, một precompiled script plugin có thể gọn hơn.
+The demo chooses **included build + Java binary plugin** because it includes both a typed extension and a custom task type. For a simple convention setting only Java toolchain/JUnit defaults, a precompiled script plugin can be more concise.
 
-Gradle có tài liệu precompiled plugins sử dụng:
+Gradle documents precompiled plugins using:
 
 ```kotlin
 interface GreetingExtension {
@@ -1005,30 +1005,30 @@ val extension =
 extension.message.convention("Hello from Gradle")
 ```
 
-Đây là một **đoạn ví dụ** trong precompiled `*.gradle.kts` plugin với imports/setup tương ứng; chưa phải full runnable project. Điểm cốt lõi: không bắt buộc dùng binary Java plugin mới tạo được extension.
+This is an **example snippet** inside a precompiled `*.gradle.kts` plugin with appropriate imports/setup, not a full runnable project. Key point: a binary Java plugin is not strictly required just to define an extension.
 
-### 11.1. Mỗi included build có môi trường cấu hình riêng
+### 11.1. Each included build has its own configuration environment
 
-`build-logic` có `settings.gradle.kts`/`build.gradle.kts` của chính nó. Không tự dùng plugin catalogs hoặc dependency repositories của main build. Nếu nó cần external dependencies, phải khai báo repositories/versions cho chính included build. Không copy private tokens vào build-logic source.
+`build-logic` has its own `settings.gradle.kts`/`build.gradle.kts`. It does not automatically use the main build's plugin catalogs or dependency repositories. If it needs external dependencies, declare repositories/versions for the included build itself. Never copy private tokens into `build-logic` source.
 
-### 11.2. Tính tương thích Gradle/Java
+### 11.2. Gradle/Java compatibility
 
-Java 17 compiler trong demo không bắt JVM chạy Gradle Daemon cũng chính xác là 17, miễn là Gradle Wrapper hỗ trợ runtime JDK đó và toolchain có sẵn. Nếu build-logic không tìm được JDK 17, lỗi toolchain xảy ra trước khi plugin được compile. Xem `./gradlew -q javaToolchains` và Gradle Java compatibility matrix.
+Using a Java 17 compiler in the demo does not require the JVM running the Gradle Daemon to also be exactly 17, provided the Gradle Wrapper supports that runtime JDK and the toolchain is available. If `build-logic` cannot locate JDK 17, a toolchain error occurs before the plugin compiles. Check `./gradlew -q javaToolchains` and the Gradle Java compatibility matrix.
 
-## 12. TestKit: kiểm tra contract thay vì chỉ nhìn build thành công
+## 12. TestKit: testing the contract instead of just checking build success
 
-Khi plugin dùng cho nhiều modules, không thể chỉ “thử tay `check` một lần” là đủ. Nên có:
+When a plugin serves multiple modules, "manually running `check` once" is not enough. You should have:
 
-- Unit tests cho validation logic.
-- Gradle TestKit functional tests chạy build thật.
-- Integration tests nhiều modules, đúng source sets và task graph.
-- CI thử Gradle Wrapper/JDK versions được hỗ trợ.
-- Checks `--configuration-cache` và build cache.
-- Negative tests cho owner rỗng và publicApi thiếu docs.
+- Unit tests for validation logic.
+- Gradle TestKit functional tests running real builds.
+- Multi-module integration tests with proper source sets and task graphs.
+- CI testing supported Gradle Wrapper/JDK versions.
+- Checks for `--configuration-cache` and build cache.
+- Negative tests for blank `owner` and `publicApi` missing docs.
 
-### 12.1. Thêm JUnit Jupiter vào build-logic tests
+### 12.1. Adding JUnit Jupiter to `build-logic` tests
 
-Phần này **tùy chọn**. Baseline không yêu cầu Maven Central; nếu muốn test bằng JUnit, thêm vào `build-logic/build.gradle.kts`:
+This section is **optional**. The baseline requires no Maven Central access; if you want JUnit tests, add to `build-logic/build.gradle.kts`:
 
 ```kotlin
 repositories {
@@ -1045,9 +1045,9 @@ tasks.named<Test>("test") {
 }
 ```
 
-`java-gradle-plugin` tích hợp Gradle TestKit và plugin-under-test metadata. JUnit Jupiter vẫn cần dependencies/test engine và `useJUnitPlatform()` như trên. Với corporate mirror, thay `mavenCentral()` bằng repository policy của tổ chức.
+`java-gradle-plugin` integrates Gradle TestKit and plugin-under-test metadata. JUnit Jupiter still requires dependencies/test engine and `useJUnitPlatform()` as above. With a corporate mirror, replace `mavenCentral()` with your organization's repository policy.
 
-### 12.2. Functional test đầy đủ cho case pass
+### 12.2. Complete functional test for the passing case
 
 File `build-logic/src/test/java/com/example/build/ModuleNeedsFunctionalTest.java`:
 
@@ -1119,37 +1119,37 @@ class ModuleNeedsFunctionalTest {
 }
 ```
 
-- `@TempDir` tạo sandbox build riêng.
-- Test fixture dùng **Groovy DSL** để chứng minh binary plugin cũng dùng được ngoài Kotlin DSL.
-- `withPluginClasspath()` giúp TestKit nạp plugin-under-test do `java-gradle-plugin` cấu hình.
-- `GradleRunner.build()` chạy Gradle thật trong project temp.
-- Test kiểm cả task outcome lẫn file output; chỉ assert `BUILD SUCCESSFUL` là quá ít.
+- `@TempDir` creates an isolated sandbox build.
+- The test fixture uses **Groovy DSL** to prove the binary plugin also works outside Kotlin DSL.
+- `withPluginClasspath()` lets TestKit load the plugin-under-test configured by `java-gradle-plugin`.
+- `GradleRunner.build()` executes real Gradle inside the temp project.
+- The test verifies both task outcome and file output; asserting only `BUILD SUCCESSFUL` is too weak.
 
-Trường hợp negative nên tạo fixture có `publicApi.set(true)` nhưng **không** cấu hình `apiDocumentation`, rồi dùng `buildAndFail()` và assert thông điệp lỗi. Không thể chỉ gọi `buildAndFail()` trên fixture pass rồi hy vọng test lỗi có ý nghĩa.
+For negative cases, build a fixture with `publicApi.set(true)` **without** configuring `apiDocumentation`, call `buildAndFail()`, and assert the error message. Calling `buildAndFail()` on a passing fixture does not make a meaningful failure test.
 
-### 12.3. Test default, override và failure
+### 12.3. Testing defaults, overrides, and failures
 
-Một bộ functional tests tối thiểu cần các case:
+A minimal functional test suite should cover these cases:
 
-| Case | Input extension | Kỳ vọng |
+| Case | Extension input | Expectation |
 | --- | --- | --- |
-| Default | Không cấu hình `moduleNeeds` | Owner mặc định project name, `publicApi=false` |
-| Override | `owner="api-team"` | Report dùng owner mới |
+| Default | `moduleNeeds` unconfigured | Default owner is project name, `publicApi=false` |
+| Override | `owner="api-team"` | Report uses new owner |
 | Public API | `publicApi=true` + docs file | PASS, `documentation=PRESENT` |
-| Missing docs | `publicApi=true`, không file property | FAIL, thông điệp hướng dẫn |
-| Path sai | Có `apiDocumentation` nhưng file không tồn tại | Input file validation FAIL |
-| Owner blank | `owner="   "` | FAIL |
-| Re-run | Inputs không đổi | `UP-TO-DATE` hoặc `FROM-CACHE` |
-| Input change | README/owner đổi | Task input fingerprint thay đổi |
-| Lifecycle | Chạy `check` | `verifyModuleNeeds` nằm trong task graph |
-| Multi-project | Hai modules | Báo cáo riêng theo project |
-| Config cache | `--configuration-cache` hai lần | Không có model access violation |
+| Missing docs | `publicApi=true`, no file property | FAIL, helpful error message |
+| Bad path | `apiDocumentation` set, file missing | Input file validation FAIL |
+| Blank owner | `owner="   "` | FAIL |
+| Re-run | Unchanged inputs | `UP-TO-DATE` or `FROM-CACHE` |
+| Input change | README/owner edited | Task input fingerprint changes |
+| Lifecycle | Run `check` | `verifyModuleNeeds` is in the task graph |
+| Multi-project | Two modules | Separate reports per project |
+| Config cache | `--configuration-cache` twice | No model access violation |
 
-**Bài test ở phần 12.2 chỉ bao phủ một case**, không phải chứng nhận toàn bộ các case đã được chạy. Khi dùng thực tế, phát triển các tests còn lại theo policy.
+**The test in section 12.2 only covers one case**, not certification that all cases ran. In real use, add the remaining tests per policy.
 
-## 13. CI, release và kiểm soát coverage
+## 13. CI, releases, and coverage checks
 
-Một pipeline có thể chạy:
+A pipeline may run:
 
 ```bash
 ./gradlew --version
@@ -1157,55 +1157,55 @@ Một pipeline có thể chạy:
 ./gradlew :service:classes
 ```
 
-Khi đã thêm JUnit/TestKit ở build-logic, gọi test của **included build** theo task path tương ứng hoặc từ build directory riêng với Wrapper tương thích. Trong demo, build-logic có root name `module-needs-build-logic`, nên một build-tree task path thường là `:module-needs-build-logic:test`; xác minh bằng Gradle task graph thực tế.
+Once JUnit/TestKit is added to `build-logic`, run the **included build's** tests via the corresponding task path or from its own directory with a compatible Wrapper. In the demo, `build-logic` has root name `module-needs-build-logic`, so a build-tree task path is typically `:module-needs-build-logic:test`; verify against the actual Gradle task graph.
 
-**CI phải biết modules nào bắt buộc dùng plugin.** Một module không apply `com.example.module-needs` sẽ không có task verifier, và `check` có thể pass vì chỉ chạy Java tests. Khi policy yêu cầu áp plugin ở tất cả public Java modules, cần gate/inspection hoặc organizational convention riêng để phát hiện thiếu plugin. Không để việc không có tasks trở thành “PASS” giả.
+**CI must know which modules are required to use the plugin.** A module that does not apply `com.example.module-needs` lacks the verifier task, so `check` might pass by running only Java tests. When policy mandates the plugin across all public Java modules, add a gate/inspection or organizational convention to detect missing plugins. Never let missing tasks count as a false "PASS."
 
-### 13.1. Báo cáo thất bại vẫn phải được lưu
+### 13.1. Failure reports must still be preserved
 
-Nếu `verifyModuleNeeds` fail vì missing docs, task có thể chưa tạo report. CI phải giữ Gradle logs/error messages, và nếu có các reports thành công từ modules khác thì lưu lại. Không dùng `ignoreFailures` hoặc tắt `check` để bảo đảm pipeline xanh.
+If `verifyModuleNeeds` fails due to missing docs, the task may not have written a report. CI must preserve Gradle logs/error messages, and archive any successful reports from other modules. Never use `ignoreFailures` or disable `check` to force a green pipeline.
 
-### 13.2. Rollout shared plugin có kiểm soát
+### 13.2. Controlled rollout of shared plugins
 
-- Đặt defaults an toàn cho modules cũ.
-- Tạo migration examples theo DSL Kotlin/Groovy.
-- Test plugin trên nhóm representative modules.
-- Review tác động của thay đổi policy/defaults.
-- Giữ tên extension/task ổn định khi CI phụ thuộc.
-- Có owner cho plugin implementation và review exceptions.
-- Tự động kiểm TestKit trên mỗi PR sửa build-logic.
-- Pin Gradle Wrapper và Java toolchain.
-- Ghi changelog cho public plugin API.
-- Đo task performance/cache misses khi thêm checks mới.
+- Choose safe defaults for legacy modules.
+- Provide migration examples in Kotlin/Groovy DSL.
+- Test the plugin on representative module groups.
+- Review the impact of policy/default changes.
+- Keep extension/task names stable when CI depends on them.
+- Assign owners for plugin implementations and exception reviews.
+- Run TestKit automatically on every PR modifying `build-logic`.
+- Pin Gradle Wrapper and Java toolchains.
+- Maintain a changelog for public plugin APIs.
+- Measure task performance/cache misses when adding new checks.
 
-## 14. Các lỗi thường gặp
+## 14. Common errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách sửa |
+| Symptom | Common cause | Fix |
 | --- | --- | --- |
-| `Unresolved reference: moduleNeeds` | Plugin chưa apply trong `plugins`/accessor chưa sinh | Kiểm plugin ID, includeBuild, IDE sync |
-| `Plugin ... was not found` | `pluginManagement.includeBuild` path/metadata sai | Kiểm root settings và build-logic |
-| `Could not find implementation class` | `implementationClass` không trùng package/source | Kiểm Java files và plugin registration |
-| `Cannot create extension` | Managed type không hợp lệ/constructor sai | Dùng abstract properties/ObjectFactory |
-| `Unknown property publicApi` | Đang dùng plugin version cũ hoặc getter thiếu | Đồng bộ extension API |
-| Module set true nhưng task đọc false | Plugin `get()` quá sớm hoặc `set(false)` override | Dùng `convention(false)`, Provider wiring |
-| `apiDocumentation` missing | Public API chưa cấp file | Đặt RegularFileProperty đúng |
-| Input file validation failed | Path có nhưng file không tồn tại | Tạo/sửa README, không bypass |
-| Owner blank | `owner.set("   ")` | Sửa owner thật |
-| Task `UP-TO-DATE`, không có log action | Gradle skip đúng do inputs/outputs unchanged | Xem report, dùng `--rerun-tasks` khi thử |
-| Task `FROM-CACHE` | Build cache phục hồi report | Bình thường nếu inputs đúng |
-| `check` không gọi verifier | Quên `dependsOn` hoặc plugin không apply | Xem task graph và plugin code |
-| `classes` không gọi verifier | `classes` chỉ compile/resources | Chạy `check` |
-| Reports hai modules ghi đè | Plugin ghi file ở root output path chung | Dùng mỗi module buildDirectory |
-| `afterEvaluate` gây lỗi cấu hình muộn | Mutation sau khi provider/task finalized | Chuyển sang lazy configuration |
-| Configuration cache error | Task action truy cập `Project`/env ngầm | Truyền giá trị qua `@Input` properties |
-| Cache reuse sai | Input/output thiếu annotation | Model task inputs đầy đủ |
-| Java toolchain not found | Thiếu JDK 17/resolver | Chạy `javaToolchains`, cài đúng JDK |
-| Module không dùng Java bị plugin apply | Plugin convention không đúng loại project | Tách policy/callback cho phù hợp |
-| Root build `check` pass nhưng module thiếu plugin | Chưa gate plugin application coverage | Kiểm modules eligible trong CI |
-| Nhiều flags mâu thuẫn | Extension API thiếu ràng buộc | Dùng typed enum/validation/nested contract |
-| Plugin code thay đổi nhưng IDE vẫn lỗi | Build-logic recompilation/sync chưa cập nhật | Chạy Wrapper CLI, reimport IDE |
+| `Unresolved reference: moduleNeeds` | Plugin not applied in `plugins`/accessor not generated | Check plugin ID, `includeBuild`, IDE sync |
+| `Plugin ... was not found` | Wrong `pluginManagement.includeBuild` path/metadata | Check root settings and `build-logic` |
+| `Could not find implementation class` | `implementationClass` mismatches package/source | Check Java files and plugin registration |
+| `Cannot create extension` | Invalid managed type/wrong constructor | Use abstract properties/`ObjectFactory` |
+| `Unknown property publicApi` | Using old plugin version or missing getter | Align extension API |
+| Module sets `true`, yet task reads `false` | Plugin called `get()` too early or `set(false)` overrode it | Use `convention(false)`, Provider wiring |
+| `apiDocumentation` missing | Public API lacks file declaration | Set `RegularFileProperty` properly |
+| Input file validation failed | Path set, yet file does not exist | Create/fix README; do not bypass |
+| Blank owner | `owner.set("   ")` | Set a real owner |
+| Task `UP-TO-DATE`, no action log | Gradle skipped cleanly as inputs/outputs unchanged | Check report; pass `--rerun-tasks` when testing |
+| Task `FROM-CACHE` | Build cache restored the report | Normal when inputs match |
+| `check` does not invoke verifier | Forgot `dependsOn` or plugin not applied | Check task graph and plugin code |
+| `classes` does not invoke verifier | `classes` only compiles/processes resources | Run `check` |
+| Two modules' reports overwrite each other | Plugin writes to a shared root output path | Use each module's `buildDirectory` |
+| `afterEvaluate` causes late-configuration errors | Mutation after provider/task finalized | Switch to lazy configuration |
+| Configuration cache error | Task action implicitly accesses `Project`/env | Pass values via `@Input` properties |
+| Wrong cache reuse | Input/output missing annotations | Model all task inputs completely |
+| Java toolchain not found | Missing JDK 17/resolver | Run `javaToolchains`, install right JDK |
+| Non-Java module gets plugin applied | Plugin convention mismatches project type | Separate policies/callbacks appropriately |
+| Root `check` passes while module lacks plugin | No plugin application coverage gate | Check eligible modules in CI |
+| Multiple conflicting flags | Extension API lacks constraints | Use typed enums/validation/nested contracts |
+| Plugin code changed, yet IDE still shows error | `build-logic` recompilation/sync stale | Run Wrapper CLI, reimport IDE |
 
-### 14.1. Quy trình debug gọn
+### 14.1. Concise debugging workflow
 
 ```bash
 ./gradlew --version
@@ -1217,55 +1217,55 @@ Nếu `verifyModuleNeeds` fail vì missing docs, task có thể chưa tạo repo
 ./gradlew check --configuration-cache
 ```
 
-`--dry-run` chỉ mô phỏng graph, không xác minh task đã thực thi. Đọc actual task outcomes và `build/reports/module-needs/status.txt`; với plugin compile error, giải quyết `build-logic` trước khi phân tích module DSL.
+`--dry-run` only simulates the graph without verifying task execution. Read actual task outcomes and `build/reports/module-needs/status.txt`; for plugin compilation errors, resolve `build-logic` before analyzing module DSL.
 
-## 15. Các anti-patterns cần tránh
+## 15. Anti-patterns to avoid
 
-### 15.1. Branch theo `project.name` trong shared logic
+### 15.1. Branching on `project.name` inside shared logic
 
 ```kotlin
-// Khó bảo trì: module identity bị hardcode ở shared mechanism.
+// Hard to maintain: module identity hardcoded inside shared mechanism.
 if (project.name == "api") {
     // Register docs check.
 }
 ```
 
-Khi đổi tên module hoặc thêm `:sdk`, policy bị bỏ sót. Thay bằng `moduleNeeds { publicApi.set(true) }`. Nếu tổ chức có metadata chính thức từ catalog, plugin có thể đọc Provider ở đó; không nên phụ thuộc chuỗi hardcode tùy hứng.
+When a module is renamed or `:sdk` is added, the policy is missed. Replace with `moduleNeeds { publicApi.set(true) }`. If an organization maintains official metadata in a catalog, the plugin can read a Provider from there; never depend on arbitrary hardcoded strings.
 
-### 15.2. Cho module tự mutate internal tasks
+### 15.2. Letting modules mutate internal tasks directly
 
 ```kotlin
-// Anti-pattern: module phải hiểu task internals của plugin.
+// Anti-pattern: module must understand plugin's internal tasks.
 tasks.named("verifyModuleNeeds") {
     enabled = false
 }
 ```
 
-Dùng nó để né quality gate tạo rủi ro. Module nên khai báo nhu cầu thật; exception policy phải được plugin/CI review.
+Using this to dodge quality gates creates risk. Modules should declare real needs; exception policies must be reviewed by plugin/CI.
 
-### 15.3. Gắn mọi property vào một map string
+### 15.3. Stuffing every property into a string map
 
 ```kotlin
-// Không nên khi có typed DSL:
+// Avoid when a typed DSL is available:
 extra["publicApi"] = "yes"
 extra["owner"] = "api-team"
 ```
 
-String keys/value không bảo đảm kiểu, dễ typo, thiếu IDE completion và Provider input contract. Chỉ dùng `extra` cho trường hợp thực sự không cần plugin contract lâu dài.
+String keys/values have no type safety, invite typos, and lack IDE completion and Provider input contracts. Only use `extra` when no long-term plugin contract is needed.
 
-### 15.4. Sửa Gradle task ở configuration phase để tạo output
+### 15.4. Running Gradle tasks at configuration phase to write outputs
 
 ```kotlin
-// Anti-pattern: chạy công việc ngay khi Gradle chỉ định cấu hình.
+// Anti-pattern: doing work as soon as Gradle configures.
 file("build/reports/result.txt").writeText("ready")
 ```
 
-Điều này chạy cả với `./gradlew help`, không khai báo task inputs/outputs và có thể làm hỏng caching. Output phải do task action/Work API có declared outputs tạo.
+This runs even on `./gradlew help`, declares no task inputs/outputs, and breaks caching. Outputs must be produced by task actions/Work API with declared outputs.
 
-### 15.5. Một plugin nhiều feature flags vô hạn
+### 15.5. One plugin with endless feature flags
 
 ```kotlin
-// Không phải API tốt nếu mỗi module bật/tắt sâu vào nội tạng:
+// Poor API if modules toggle deep internal mechanisms:
 moduleNeeds {
     skipCompileChecks.set(true)
     customCheckTaskName.set("x")
@@ -1273,73 +1273,73 @@ moduleNeeds {
 }
 ```
 
-Khi capabilities thật sự độc lập, tách plugins như `company.java-library`, `company.api-policy`, `company.test-policy` hoặc `company.publish-policy`. Mỗi plugin cung cấp một hợp đồng nhỏ có owner/semantics rõ.
+When capabilities are truly independent, split plugins into `company.java-library`, `company.api-policy`, `company.test-policy`, or `company.publish-policy`. Each plugin provides a small contract with clear ownership and semantics.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-check questions
 
-1. **Extension được đăng ký bằng API nào?** `project.extensions.create("moduleNeeds", ModuleNeedsExtension.class)`.
-2. **Module cần biết class `VerifyModuleNeedsTask` không?** Không, module chỉ dùng typed extension.
-3. **`convention(false)` có cho module set true không?** Có.
-4. **`set(extension.getOwner())` có khác `set(extension.getOwner().get())` không?** Có; cách đầu giữ Provider relation, cách sau resolve sớm.
-5. **Tại sao dùng `RegularFileProperty` thay path String?** File input metadata, lazy wiring và Gradle normalization tốt hơn.
-6. **`@Optional` có bỏ yêu cầu docs khi `publicApi=true` không?** Không; policy trong task vẫn kiểm.
-7. **`@Input` cần thiết để làm gì?** Khai báo dữ liệu ảnh hưởng task output/up-to-date/cache.
-8. **`@CacheableTask` tự làm mọi side effects an toàn?** Không; chỉ cho phép cache khi contract inputs/outputs đúng.
-9. **`@OutputFile` của demo có nằm ở root chung không?** Không; mỗi module có buildDirectory riêng.
-10. **`tasks.register` có thực thi task action ngay không?** Không.
-11. **Vì sao tránh `afterEvaluate`?** Dễ gây mutation muộn; Provider/tasks.named giúp wiring lazy hơn.
-12. **`check` được nối ở đâu?** Bên trong plugin, không phải mỗi module.
-13. **`./gradlew :service:classes` có thay `:service:check` không?** Không.
-14. **Module không apply plugin có task verifier không?** Không; CI phải kiểm coverage khi cần.
-15. **Khi muốn thêm tập capabilities không trùng, dùng type gì?** `SetProperty<String>`.
-16. **Khi muốn hỗ trợ nhiều named API specs, dùng gì?** Có thể dùng `NamedDomainObjectContainer` sau khi nhu cầu đủ phức tạp.
-17. **TestKit khác test hàm thuần ở đâu?** Nó chạy một Gradle build thật và kiểm DSL/task graph/outcomes.
-18. **Dùng `Plugin<Project>` nghĩa là gì?** Plugin áp cho từng project/module.
-19. **Nếu module là Android thay Java library, làm gì?** Chọn plugin/convention phù hợp, không áp Java convention bừa bãi.
-20. **Nguyên tắc nào quyết định extension property mới?** Module hiểu và khai báo được nhu cầu, còn plugin tiếp tục sở hữu cơ chế.
+1. **Which API registers the extension?** `project.extensions.create("moduleNeeds", ModuleNeedsExtension.class)`.
+2. **Does the module need to know the `VerifyModuleNeedsTask` class?** No, the module only uses the typed extension.
+3. **Does `convention(false)` allow a module to set `true`?** Yes.
+4. **Does `set(extension.getOwner())` differ from `set(extension.getOwner().get())`?** Yes; the former preserves the Provider relationship, while the latter resolves prematurely.
+5. **Why use `RegularFileProperty` instead of a String path?** Better file input metadata, lazy wiring, and Gradle normalization.
+6. **Does `@Optional` waive the docs requirement when `publicApi=true`?** No; the task's policy still enforces it.
+7. **What is `@Input` needed for?** Declares data affecting task outputs, up-to-date checks, and caching.
+8. **Does `@CacheableTask` automatically make all side effects safe?** No; caching is only valid when the inputs/outputs contract is sound.
+9. **Does the demo's `@OutputFile` live in a shared root location?** No; each module has its own `buildDirectory`.
+10. **Does `tasks.register` execute the task action immediately?** No.
+11. **Why avoid `afterEvaluate`?** Causes late mutation; `Provider`/`tasks.named` keep wiring lazy.
+12. **Where is `check` wired?** Inside the plugin, not inside each module.
+13. **Does `./gradlew :service:classes` replace `:service:check`?** No.
+14. **Does a module that does not apply the plugin have the verifier task?** No; CI must verify coverage when required.
+15. **When adding a deduplicated set of capabilities, which type should you use?** `SetProperty<String>`.
+16. **When supporting multiple named API specs, what can you use?** `NamedDomainObjectContainer` once complexity justifies it.
+17. **How does TestKit differ from testing plain functions?** It executes a real Gradle build and verifies DSL/task graphs/outcomes.
+18. **What does implementing `Plugin<Project>` mean?** The plugin applies per project/module.
+19. **If a module is Android instead of a Java library, what should you do?** Pick an appropriate plugin/convention rather than blindly applying Java conventions.
+20. **What principle determines whether to add a new extension property?** Modules can understand and declare a need, while the plugin retains ownership of the mechanism.
 
-## 17. Checklist nghiệm thu
+## 17. Acceptance checklist
 
-- [ ] Plugin API cho phép modules khai báo yêu cầu, không bắt modules copy task logic.
-- [ ] Extension name rõ, không trùng plugin extensions khác.
-- [ ] Có typed managed properties thay các field/`extra` strings tùy ý.
-- [ ] Defaults dùng `convention()` và có policy cho mandatory values.
-- [ ] Optional inputs được đánh dấu đúng `@Optional`; rules nghiệp vụ vẫn được validate.
-- [ ] Plugin nối providers tới task inputs mà không gọi `get()` trong `apply()`.
-- [ ] Task có `@Input`/`@InputFile`/`@OutputFile` đầy đủ.
-- [ ] Report outputs tách theo mỗi module; không tạo file ở configuration phase.
-- [ ] `TaskProvider`/`tasks.register`/`tasks.named` dùng thay eager task creation.
-- [ ] Không phụ thuộc `afterEvaluate` hay hardcoded `project.name` branching.
-- [ ] `check` lifecycle bao gồm verifier cho modules áp plugin.
-- [ ] Error messages chỉ rõ property thiếu/sai, không làm CI xanh giả.
-- [ ] Có test/defaults/override/fail cases, multi-project và configuration-cache checks.
-- [ ] Code/build-logic được quản lý version, review và TestKit kiểm thử.
-- [ ] Không dùng credential/token trong extension examples hoặc reports.
-- [ ] Với policy bắt buộc, CI phát hiện modules quên áp plugin.
-- [ ] Module build files vẫn ngắn: nói nhu cầu, không nói cách thực hiện.
-- [ ] Java 17/Gradle Wrapper/toolchains đáp ứng compatibility requirements.
-- [ ] Khi thay extension API, có migration/deprecation plan.
-- [ ] Exceptions phải có scope và approval, không `disableAllChecks`.
-- [ ] Có thể thêm module mới mà không sửa plugin implementation chỉ để nhận diện tên module.
+- [ ] Plugin API lets modules declare requirements without copying task logic.
+- [ ] Extension name is clear and does not collide with other plugin extensions.
+- [ ] Typed managed properties used instead of raw fields or arbitrary `extra` strings.
+- [ ] Defaults use `convention()` with a policy for mandatory values.
+- [ ] Optional inputs properly marked `@Optional`; business rules still validated.
+- [ ] Plugin wires providers to task inputs without calling `get()` inside `apply()`.
+- [ ] Task has complete `@Input`/`@InputFile`/`@OutputFile` declarations.
+- [ ] Report outputs isolated per module; no files created during configuration phase.
+- [ ] `TaskProvider`/`tasks.register`/`tasks.named` used instead of eager task creation.
+- [ ] No reliance on `afterEvaluate` or hardcoded `project.name` branching.
+- [ ] `check` lifecycle includes the verifier for modules applying the plugin.
+- [ ] Error messages clearly identify missing/invalid properties without letting CI pass falsely.
+- [ ] Covers defaults/override/failure tests, multi-project, and configuration-cache checks.
+- [ ] Code/`build-logic` is version-controlled, reviewed, and tested with TestKit.
+- [ ] No credentials/tokens in extension examples or reports.
+- [ ] For mandatory policies, CI detects modules that forgot to apply the plugin.
+- [ ] Module build files stay concise: stating needs, not implementation steps.
+- [ ] Java 17/Gradle Wrapper/toolchains meet compatibility requirements.
+- [ ] Migration/deprecation plan exists when changing the extension API.
+- [ ] Exceptions are scoped and approved, never `disableAllChecks`.
+- [ ] New modules can be added without modifying plugin code just to recognize module names.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-- **Extension là hợp đồng DSL công khai** để modules khai báo nhu cầu.
-- **Plugin** chịu trách nhiệm áp conventions, đăng ký tasks và nối lifecycle.
-- **Task type** chứa input/output annotations, validation và công việc thực thi.
-- **`convention()` thiết lập fallback**, **`set()` thiết lập giá trị cụ thể**, **`set(Provider)` giữ lazy dataflow**.
-- **Không `get()` extension quá sớm trong `Plugin.apply()`**; module chưa chắc đã cấu hình xong.
-- **`tasks.register` + `TaskProvider` + `tasks.named("check")`** giữ wiring lazy và tập trung.
-- **Public API thì yêu cầu docs** là chính sách; module chỉ khai báo `publicApi=true` và file.
-- **`build-logic` là included build cho plugin resolution**, không phải một project Java API của ứng dụng.
-- **Cache/configuration cache cần inputs/outputs rõ**, không giải quyết bằng việc in logs ở `doLast`.
-- **Thiết kế extension ít thuộc tính, có ý nghĩa, typed và test được** là chìa khóa để build logic dùng chung phát triển bền vững.
+- **An extension is a public DSL contract** for modules to declare needs.
+- **The plugin** owns applying conventions, registering tasks, and wiring lifecycles.
+- **The task type** holds input/output annotations, validation, and execution work.
+- **`convention()` sets fallbacks**, **`set()` sets explicit values**, and **`set(Provider)` preserves lazy dataflow**.
+- **Never call `get()` on extensions too early in `Plugin.apply()`**; modules may not have finished configuring yet.
+- **`tasks.register` + `TaskProvider` + `tasks.named("check")`** keep wiring lazy and centralized.
+- **Public APIs requiring docs** is the policy; modules only declare `publicApi=true` and the file.
+- **`build-logic` is an included build for plugin resolution**, not an application Java API project.
+- **Build/configuration cache requires clear inputs/outputs**, not printing logs in `doLast`.
+- **Designing concise, meaningful, typed, and testable extensions** is the key to sustainable shared build logic.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Gradle — Introduction to Plugins](https://docs.gradle.org/current/userguide/custom_plugins.html): plugins, conventions, extension containers và project scope.
+- [Gradle — Introduction to Plugins](https://docs.gradle.org/current/userguide/custom_plugins.html): plugins, conventions, extension containers, and project scope.
 - [Gradle — Implementing Gradle Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins.html): precompiled/binary plugins.
-- [Gradle — Precompiled Script Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_precompiled.html): typed extension, defaults và mapping properties.
+- [Gradle — Precompiled Script Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_precompiled.html): typed extensions, defaults, and mapping properties.
 - [Gradle — Java Gradle Plugin Development](https://docs.gradle.org/current/userguide/java_gradle_plugin.html): `java-gradle-plugin`, metadata, TestKit.
 - [Gradle — Add an Extension](https://docs.gradle.org/current/userguide/part2_add_extension.html): plugin extension API.
 - [Gradle — Properties and Providers](https://docs.gradle.org/current/userguide/custom_gradle_types.html): `Property`, `Provider`, `convention`, lazy values.
@@ -1347,7 +1347,7 @@ Khi capabilities thật sự độc lập, tách plugins như `company.java-libr
 - [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `register`, `named`, `configureEach`.
 - [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): Java toolchain defaults.
 - [Gradle — Testing Plugins](https://docs.gradle.org/current/userguide/testing_gradle_plugins.html): TestKit functional testing.
-- [Gradle — TestKit](https://docs.gradle.org/current/userguide/test_kit.html): GradleRunner, plugin classpath injection.
+- [Gradle — TestKit](https://docs.gradle.org/current/userguide/test_kit.html): `GradleRunner`, plugin classpath injection.
 - [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): task cache behavior.
 - [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): execution model and provider limitations.
 - [Gradle — Structuring Builds](https://docs.gradle.org/current/userguide/best_practices_structuring_builds.html): included build logic and sharing conventions.

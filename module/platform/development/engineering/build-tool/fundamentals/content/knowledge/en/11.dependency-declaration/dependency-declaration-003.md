@@ -1,20 +1,20 @@
-# Vì sao nên khai báo trực tiếp thư viện mà mã nguồn sử dụng
+# Why You Should Directly Declare Libraries Used by Source Code
 
-Một dự án Java thường sử dụng nhiều thư viện bên ngoài. Có thư viện được khai báo trực tiếp trong build file, nhưng cũng có thư viện xuất hiện trong classpath vì một thư viện khác phụ thuộc vào nó. Trường hợp thứ hai gọi là **phụ thuộc bắc cầu (transitive dependency)**.
+A Java project typically uses many external libraries. Some libraries are declared directly in the build file, while others appear on the classpath because another library depends on them. The second case is called a **transitive dependency**.
 
-Một vấn đề dễ gặp là mã nguồn của dự án import và gọi trực tiếp lớp của thư viện A, nhưng build file lại không khai báo A. Chương trình vẫn biên dịch được vì thư viện B tình cờ kéo A vào classpath. Đến khi B thay đổi hoặc bỏ A khỏi dependency của nó, dự án có thể không còn biên dịch được.
+A common issue occurs when project source code imports and directly calls classes from library A, yet the build file does not declare A. The program still compiles because library B happens to pull A onto the classpath. Later, when B changes or drops A from its dependencies, the project may no longer compile.
 
-Vì vậy, nguyên tắc quan trọng là: **nếu mã nguồn của một module trực tiếp sử dụng một thư viện, module đó nên khai báo thư viện ấy như một dependency trực tiếp**, ngay cả khi thư viện hiện tại đã được đưa vào classpath thông qua dependency khác.
+Therefore, an important principle is: **if a module's source code directly uses a library, that module should declare the library as a direct dependency**, even when the library is currently brought onto the classpath through another dependency.
 
-Bài học này giải thích direct và transitive dependency, lý do cần khai báo trực tiếp, cách thực hiện trong Maven và Gradle, cách chọn scope phù hợp và cách kiểm tra dependency graph.
+This lesson explains direct and transitive dependencies, why direct declaration matters, how to do it in Maven and Gradle, how to choose the right scope, and how to inspect the dependency graph.
 
-## 1. Direct dependency và transitive dependency
+## 1. Direct Dependencies and Transitive Dependencies
 
-### 1.1. Direct dependency là gì?
+### 1.1. What Is a Direct Dependency?
 
-Direct dependency là thư viện mà dự án chủ động khai báo trong cấu hình build vì mã nguồn hoặc chức năng của chính dự án cần nó.
+A direct dependency is a library that a project actively declares in its build configuration because the project's own source code or functionality needs it.
 
-Ví dụ, mã nguồn có:
+For example, the source code contains:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -24,125 +24,125 @@ public class JsonReader {
 }
 ```
 
-Module này đang sử dụng API của Jackson Databind. Vì vậy, Jackson Databind là một dependency trực tiếp của module, và cần được khai báo trong build file.
+This module uses the Jackson Databind API. Therefore, Jackson Databind is a direct dependency of the module and needs to be declared in the build file.
 
-### 1.2. Transitive dependency là gì?
+### 1.2. What Is a Transitive Dependency?
 
-Transitive dependency là thư viện được đưa vào dependency graph thông qua một dependency khác.
+A transitive dependency is a library brought into the dependency graph through another dependency.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng"] --> B["library-client"]
+    A["Application"] --> B["library-client"]
     B --> C["jackson-databind"]
     C --> D["jackson-core"]
 ```
 
-Ứng dụng khai báo library-client. Library-client phụ thuộc jackson-databind, còn jackson-databind phụ thuộc jackson-core. Do đó, cả jackson-databind và jackson-core có thể xuất hiện trên classpath của ứng dụng thông qua các quan hệ bắc cầu.
+The application declares library-client. Library-client depends on jackson-databind, and jackson-databind depends on jackson-core. Consequently, both jackson-databind and jackson-core can appear on the application's classpath through transitive relationships.
 
-Nếu mã nguồn ứng dụng trực tiếp gọi ObjectMapper từ jackson-databind, thì jackson-databind là dependency trực tiếp theo cách sử dụng của ứng dụng, dù build file hiện chỉ khai báo library-client.
+If the application source code directly calls ObjectMapper from jackson-databind, then jackson-databind is a direct dependency according to the application's usage, even if the build file currently declares only library-client.
 
-### 1.3. So sánh hai loại dependency
+### 1.3. Comparing the Two Dependency Types
 
-| Đặc điểm | Direct dependency | Transitive dependency |
+| Characteristic | Direct dependency | Transitive dependency |
 |---|---|---|
-| Ai khai báo? | Chính module đang sử dụng thư viện | Một dependency khác khai báo |
-| Lý do xuất hiện | Mã nguồn hoặc API của module cần thư viện | Cần để dependency khác hoạt động |
-| Mức độ chủ động | Module trực tiếp kiểm soát việc sử dụng và khai báo | Phụ thuộc vào cấu hình của thư viện cha |
-| Rủi ro khi thư viện cha thay đổi | Thấp hơn nếu dependency đã được khai báo trực tiếp | Có thể biến mất hoặc đổi phiên bản khi thư viện cha thay đổi |
-| Vai trò trong dependency graph | Cạnh xuất phát trực tiếp từ project | Nằm trên đường đi qua dependency khác |
+| Who declares it? | The module itself that uses the library | Another dependency declares it |
+| Reason for appearing | The module's source code or API needs the library | Needed for another dependency to work |
+| Level of control | The module directly controls usage and declaration | Depends on the parent library's configuration |
+| Risk when parent library changes | Lower if the dependency is already declared directly | May disappear or change version when the parent library changes |
+| Role in dependency graph | Edge originating directly from the project | Lies on a path through another dependency |
 
-Một thư viện có thể vừa là transitive dependency trong một nhánh, vừa được khai báo trực tiếp bởi project. Khi đó nó có nhiều đường đi trong graph, nhưng build tool vẫn giải quyết dependency theo quy tắc của công cụ và cấu hình phiên bản.
+A library can be both a transitive dependency on one branch and directly declared by the project. In that case it has multiple paths in the graph, and the build tool still resolves the dependency according to its rules and version configuration.
 
-## 2. Vì sao không nên dựa vào dependency bắc cầu khi mã nguồn sử dụng trực tiếp?
+## 2. Why Not Rely on Transitive Dependencies When Source Code Uses Them Directly?
 
-### 2.1. Tránh phụ thuộc ngầm vào cấu trúc nội bộ của thư viện khác
+### 2.1. Avoiding Implicit Reliance on Another Library's Internal Structure
 
-Giả sử ứng dụng chỉ khai báo library-client nhưng mã nguồn lại import ObjectMapper. Hiện tại library-client kéo jackson-databind vào nên compiler tìm thấy lớp.
+Suppose the application only declares library-client, yet the source code imports ObjectMapper. Currently library-client pulls in jackson-databind, so the compiler finds the class.
 
-Sau này library-client có thể:
+Later, library-client might:
 
-- Bỏ Jackson vì không còn cần xử lý JSON.
-- Chuyển sang thư viện JSON khác.
-- Đổi phiên bản hoặc scope của dependency.
-- Đưa Jackson thành dependency optional.
-- Tách chức năng JSON sang module khác.
+- Drop Jackson because it no longer needs JSON processing.
+- Switch to a different JSON library.
+- Change the dependency's version or scope.
+- Make Jackson an optional dependency.
+- Split JSON functionality out to another module.
 
-Nếu ứng dụng không khai báo Jackson trực tiếp, build có thể thất bại dù mã nguồn ứng dụng không hề thay đổi.
+If the application does not declare Jackson directly, the build can fail even though the application's source code has not changed at all.
 
-Đây là một dạng phụ thuộc ngầm: module đang sử dụng một thư viện nhưng không thể hiện điều đó trong cấu hình của chính nó.
+This is a form of implicit dependency: the module uses a library without expressing it in its own configuration.
 
-### 2.2. Build file phản ánh đúng nhu cầu của mã nguồn
+### 2.2. Build Files Accurately Reflect Source Code Needs
 
-Build file cũng là tài liệu mô tả kiến trúc dependency. Khi một người đọc thấy module khai báo Jackson Databind, họ biết mã nguồn có thể phụ thuộc vào API của Jackson.
+A build file is also documentation describing dependency architecture. When a reader sees that a module declares Jackson Databind, they know the source code may depend on Jackson's API.
 
-Nếu dependency chỉ xuất hiện bắc cầu, người đọc phải lần theo nhiều tầng dependency mới hiểu tại sao thư viện đó có mặt.
+If the dependency appears only transitively, a reader has to trace through multiple layers of dependencies to understand why that library is present.
 
-Khai báo trực tiếp giúp:
+Direct declaration helps:
 
-- Thể hiện thư viện nào là một phần của thiết kế module.
-- Dễ tìm nơi cần nâng cấp hoặc thay thế.
-- Dễ xem xét dependency mới trong code review.
-- Giảm phụ thuộc vào chi tiết triển khai của thư viện khác.
+- Show which libraries are part of the module's design.
+- Make it easy to locate where to upgrade or replace a library.
+- Make new dependencies easy to review in code reviews.
+- Reduce reliance on implementation details of other libraries.
 
-### 2.3. Tránh lỗi biên dịch khi dependency cha thay đổi
+### 2.3. Preventing Compilation Errors When Parent Dependencies Change
 
-Hãy xét dependency graph ban đầu:
+Consider the initial dependency graph:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng"] --> B["library-client"]
+    A["Application"] --> B["library-client"]
     B --> C["jackson-databind"]
-    A -. "Mã nguồn import ObjectMapper" .-> C
+    A -. "Source imports ObjectMapper" .-> C
 ```
 
-Ứng dụng sử dụng ObjectMapper nhưng chỉ khai báo library-client. Khi library-client bỏ Jackson, cạnh từ B đến C biến mất:
+The application uses ObjectMapper but only declares library-client. When library-client drops Jackson, the edge from B to C disappears:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng"] --> B["library-client"]
+    A["Application"] --> B["library-client"]
     C["jackson-databind"]:::missing
-    A -. "Mã nguồn vẫn import ObjectMapper" .-> C
+    A -. "Source still imports ObjectMapper" .-> C
     classDef missing stroke-dasharray: 5 5
 ```
 
-Compiler có thể báo không tìm thấy package hoặc class. Nếu ứng dụng khai báo Jackson trực tiếp, graph thể hiện rõ cả hai nhu cầu:
+The compiler may report that the package or class cannot be found. If the application declares Jackson directly, the graph clearly expresses both needs:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng"] --> B["library-client"]
+    A["Application"] --> B["library-client"]
     A --> C["jackson-databind"]
 ```
 
-Khi library-client thay đổi dependency nội bộ, ứng dụng vẫn khai báo rõ thư viện mà mã nguồn của nó cần.
+When library-client changes its internal dependencies, the application still explicitly declares the library its own source code needs.
 
-### 2.4. Kiểm soát phiên bản có chủ đích
+### 2.4. Deliberate Version Control
 
-Khi dependency chỉ đến từ một thư viện cha, phiên bản thực tế có thể bị ảnh hưởng bởi các dependency khác trong graph và quy tắc mediation hoặc resolution của build tool.
+When a dependency comes only from a parent library, the actual version can be affected by other dependencies in the graph and the build tool's mediation or resolution rules.
 
-Khai báo trực tiếp giúp project thể hiện rõ hơn phiên bản hoặc constraint mà nó mong muốn. Tuy nhiên, chỉ thêm dependency trực tiếp không có nghĩa luôn thắng mọi quy tắc giải quyết phiên bản. Maven và Gradle có cách xử lý conflict riêng; cần xem dependency tree hoặc dependency insight để biết phiên bản cuối cùng.
+Direct declaration helps the project express its desired version or constraint more clearly. However, merely adding a direct dependency does not mean it always wins every version resolution rule. Maven and Gradle have their own conflict handling; you need to inspect the dependency tree or dependency insight to know the final version.
 
-### 2.5. Hỗ trợ kiểm kê và bảo trì dependency
+### 2.5. Supporting Dependency Auditing and Maintenance
 
-Khai báo trực tiếp giúp nhóm nhận diện các thư viện mà module chủ động sử dụng. Điều này hữu ích khi:
+Direct declarations help the team identify the libraries a module actively uses. This is helpful when:
 
-- Rà soát dependency trước khi phát hành.
-- Đánh giá thư viện cần nâng cấp.
-- Xem xét giấy phép sử dụng.
-- Phân tích lỗ hổng bảo mật.
-- Tìm thư viện không còn được sử dụng.
+- Auditing dependencies before a release.
+- Evaluating libraries that need upgrades.
+- Reviewing software licenses.
+- Analyzing security vulnerabilities.
+- Finding libraries that are no longer used.
 
-Tuy nhiên, khai báo trực tiếp không thay thế việc kiểm tra dependency bắc cầu. Một lỗ hổng có thể nằm trong thư viện mà project không khai báo trực tiếp. Vì vậy, cần xem toàn bộ dependency graph khi kiểm kê bảo mật.
+However, direct declarations do not replace checking transitive dependencies. A vulnerability can reside in a library that the project does not directly declare. Therefore, you must examine the entire dependency graph during security audits.
 
-## 3. Ví dụ cụ thể: ứng dụng dùng Jackson qua một thư viện khác
+## 3. Concrete Example: An Application Using Jackson Through Another Library
 
-Giả sử dự án có hai dependency:
+Suppose a project has two dependencies:
 
-- library-client cung cấp API gọi dịch vụ.
-- library-client hiện phụ thuộc jackson-databind để xử lý JSON.
+- library-client provides APIs to call a service.
+- library-client currently depends on jackson-databind to process JSON.
 
-Mã nguồn ứng dụng:
+Application source code:
 
 ```java
 package com.example.app;
@@ -162,17 +162,17 @@ public class Main {
 }
 ```
 
-Nếu build file chỉ khai báo library-client, chương trình có thể biên dịch hiện tại vì Jackson được kéo vào theo dependency graph.
+If the build file only declares library-client, the program may compile right now because Jackson is pulled in via the dependency graph.
 
-Nhưng điều đó khiến ứng dụng dựa vào một dependency mà library-client có thể thay đổi. Vì ứng dụng trực tiếp import ObjectMapper, nó nên khai báo jackson-databind trực tiếp.
+However, doing so makes the application rely on a dependency that library-client can change. Since the application directly imports ObjectMapper, it should declare jackson-databind directly.
 
-Điều này không có nghĩa phải khai báo mọi dependency bắc cầu. Chỉ những thư viện mà chính mã nguồn hoặc API của module trực tiếp sử dụng mới cần được xem là direct dependency của module.
+This does not mean declaring every transitive dependency. Only libraries whose APIs are directly used by the module's own source code or API should be treated as direct dependencies of the module.
 
-## 4. Khai báo direct dependency trong Maven
+## 4. Declaring Direct Dependencies in Maven
 
-Maven khai báo dependency trực tiếp trong phần dependencies của POM.
+Maven declares direct dependencies in the dependencies section of the POM.
 
-Ví dụ:
+Example:
 
 ```xml
 <project>
@@ -198,22 +198,22 @@ Ví dụ:
 </project>
 ```
 
-Trong ví dụ này:
+In this example:
 
-- library-client là dependency trực tiếp vì ứng dụng sử dụng API của nó.
-- jackson-databind cũng là dependency trực tiếp vì mã nguồn ứng dụng import ObjectMapper.
-- jackson-core và jackson-annotations có thể được kéo vào qua jackson-databind nếu chúng là dependency của phiên bản đã chọn.
+- library-client is a direct dependency because the application uses its API.
+- jackson-databind is also a direct dependency because the application source code imports ObjectMapper.
+- jackson-core and jackson-annotations may be pulled in via jackson-databind if they are dependencies of the selected version.
 
-Không cần khai báo lại jackson-core chỉ vì nó xuất hiện trong dependency tree. Chỉ khai báo trực tiếp jackson-core nếu mã nguồn của module cũng trực tiếp sử dụng API của thư viện đó.
+You do not need to redeclare jackson-core just because it appears in the dependency tree. Only declare jackson-core directly if the module's source code also directly uses that library's API.
 
-### 4.1. Dependency và dependencyManagement khác nhau
+### 4.1. Dependencies and dependencyManagement Are Different
 
-Maven có hai phần thường dễ nhầm:
+Maven has two sections that are often confused:
 
-- **dependencies** khai báo các thư viện mà project thực sự sử dụng.
-- **dependencyManagement** quản lý phiên bản hoặc cấu hình mặc định cho dependency khi dependency đó được khai báo ở project hoặc module con.
+- **dependencies** declares the libraries the project actually uses.
+- **dependencyManagement** manages default versions or configurations for dependencies when those dependencies are declared in the project or child modules.
 
-Ví dụ:
+Example:
 
 ```xml
 <project>
@@ -238,31 +238,31 @@ Ví dụ:
 </project>
 ```
 
-BOM giúp quản lý phiên bản nhất quán cho các dependency thuộc cùng hệ sinh thái. Tuy nhiên, phần dependencyManagement không tự thêm mọi thư viện vào classpath. Project vẫn phải khai báo jackson-databind trong dependencies vì mã nguồn sử dụng nó.
+A BOM helps manage versions consistently for dependencies within the same ecosystem. However, the dependencyManagement section does not automatically add every library to the classpath. The project still has to declare jackson-databind in dependencies because the source code uses it.
 
-### 4.2. Chọn Maven scope phù hợp
+### 4.2. Choosing the Appropriate Maven Scope
 
-Không phải mọi dependency trực tiếp đều thuộc cùng một scope.
+Not every direct dependency belongs to the same scope.
 
-| Scope | Khi nào dùng? | Có trên compile classpath của mã chính? | Có trên runtime classpath thông thường? |
+| Scope | When to use? | On main source compile classpath? | On regular runtime classpath? |
 |---|---|---:|---:|
-| compile | Mặc định; mã chính cần thư viện khi biên dịch | Có | Có |
-| provided | Mã cần API khi biên dịch nhưng môi trường chạy cung cấp | Có | Không theo runtime classpath thông thường |
-| runtime | Cần khi chạy nhưng mã chính không cần API để biên dịch | Không | Có |
-| test | Chỉ dùng trong mã và quá trình kiểm thử | Không | Chỉ trong test |
+| compile | Default; main code needs the library at compile time | Yes | Yes |
+| provided | Code needs the API at compile time, but the runtime environment provides it | Yes | Not on the regular runtime classpath |
+| runtime | Needed at runtime, but main code does not need the API to compile | No | Yes |
+| test | Used only in test code and test execution | No | Only in tests |
 
-Ví dụ:
+Example:
 
 ```xml
 <dependencies>
-    <!-- Mã chính import ObjectMapper -->
+    <!-- Main code imports ObjectMapper -->
     <dependency>
         <groupId>com.fasterxml.jackson.core</groupId>
         <artifactId>jackson-databind</artifactId>
         <version>2.18.3</version>
     </dependency>
 
-    <!-- Chỉ test sử dụng JUnit -->
+    <!-- Only tests use JUnit -->
     <dependency>
         <groupId>org.junit.jupiter</groupId>
         <artifactId>junit-jupiter</artifactId>
@@ -272,19 +272,19 @@ Ví dụ:
 </dependencies>
 ```
 
-Nếu mã test import JUnit, dependency JUnit cần được khai báo ở scope test. Không nên để JUnit thành dependency compile/runtime của ứng dụng chỉ vì test cần nó.
+If test code imports JUnit, the JUnit dependency needs to be declared with test scope. You should not make JUnit a compile/runtime dependency of the application just because tests need it.
 
-### 4.3. Dependency optional và exclusion
+### 4.3. Optional Dependencies and Exclusions
 
-Maven cho phép dependency được đánh dấu optional. Khi một thư viện cha khai báo dependency optional, dependency đó không tự động được truyền đến project tiêu thụ theo cách thông thường. Nếu mã nguồn của project tiêu thụ trực tiếp sử dụng thư viện optional đó, project cần khai báo dependency trực tiếp.
+Maven allows dependencies to be marked optional. When a parent library declares an optional dependency, that dependency is not automatically propagated to consuming projects in the usual way. If a consuming project's source code directly uses that optional library, the project must declare the dependency directly.
 
-Maven cũng hỗ trợ exclusion để loại một dependency bắc cầu không mong muốn khỏi nhánh dependency cụ thể. Exclusion hữu ích khi xử lý xung đột hoặc loại thư viện không cần thiết, nhưng không nên loại một thư viện mà mã nguồn của chính module vẫn sử dụng.
+Maven also supports exclusions to remove an unwanted transitive dependency from a specific dependency branch. Exclusions are useful when resolving conflicts or removing unnecessary libraries, but you should not exclude a library that the module's own source code still uses.
 
-## 5. Khai báo direct dependency trong Gradle
+## 5. Declaring Direct Dependencies in Gradle
 
-Trong Gradle, dependency được khai báo theo configuration trong build script.
+In Gradle, dependencies are declared by configuration in the build script.
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ```groovy
 plugins {
@@ -301,7 +301,7 @@ dependencies {
 }
 ```
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ```kotlin
 plugins {
@@ -318,23 +318,23 @@ dependencies {
 }
 ```
 
-Cả hai ví dụ đều khai báo rõ library-client và jackson-databind là dependency của project. Mã nguồn sử dụng Jackson không còn phụ thuộc vào việc library-client có tiếp tục kéo Jackson vào hay không.
+Both examples explicitly declare library-client and jackson-databind as dependencies of the project. The source code's use of Jackson no longer depends on whether library-client continues to pull Jackson in.
 
-### 5.1. Các configuration thường gặp
+### 5.1. Common Configurations
 
-Gradle có nhiều configuration để biểu thị mục đích sử dụng dependency.
+Gradle has multiple configurations to indicate how a dependency is used.
 
-| Configuration | Mục đích |
+| Configuration | Purpose |
 |---|---|
-| implementation | Dependency cần cho việc biên dịch và chạy module |
-| api | Dependency được công khai qua API của library, thường dùng với Java Library Plugin |
-| compileOnly | Cần khi biên dịch nhưng không được đưa vào runtime classpath |
-| runtimeOnly | Chỉ cần khi chạy |
-| testImplementation | Cần cho biên dịch và chạy test |
-| testRuntimeOnly | Chỉ cần ở runtime của test |
-| annotationProcessor | Processor chạy trong quá trình biên dịch |
+| implementation | Dependency needed to compile and run the module |
+| api | Dependency exposed through the library's API, typically used with the Java Library Plugin |
+| compileOnly | Needed at compile time but not included on the runtime classpath |
+| runtimeOnly | Needed only at runtime |
+| testImplementation | Needed to compile and run tests |
+| testRuntimeOnly | Needed only at test runtime |
+| annotationProcessor | Processor executed during compilation |
 
-Ví dụ:
+Example:
 
 ```groovy
 plugins {
@@ -342,33 +342,33 @@ plugins {
 }
 
 dependencies {
-    // API công khai của thư viện có sử dụng kiểu này.
+    // The library's public API uses this type.
     api 'org.example:public-api-types:1.0.0'
 
-    // Dependency dùng nội bộ trong implementation.
+    // Dependency used internally in the implementation.
     implementation 'com.fasterxml.jackson.core:jackson-databind:2.18.3'
 
-    // Annotation chỉ cần khi biên dịch.
+    // Annotations needed only at compile time.
     compileOnly 'org.example:compile-annotations:1.0.0'
 
-    // Driver chỉ cần khi chạy.
+    // Driver needed only at runtime.
     runtimeOnly 'org.example:database-driver:1.0.0'
 
-    // Framework test.
+    // Test framework.
     testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
 }
 ```
 
-Chọn configuration dựa trên cách module sử dụng thư viện:
+Choose the configuration based on how the module uses the library:
 
-- Nếu mã chính import lớp trong dependency để biên dịch, dependency phải có trên compile classpath của module.
-- Nếu dependency chỉ cần khi chạy thông qua cơ chế tải động hoặc cấu hình runtime, có thể dùng runtimeOnly.
-- Nếu dependency chỉ được test sử dụng, dùng testImplementation hoặc testRuntimeOnly.
-- Nếu module là thư viện và kiểu của dependency xuất hiện trong API công khai, cân nhắc api thay vì implementation.
+- If main code imports classes from the dependency to compile, the dependency must be on the module's compile classpath.
+- If the dependency is only needed at runtime through dynamic loading or runtime configuration, you can use runtimeOnly.
+- If the dependency is used only by tests, use testImplementation or testRuntimeOnly.
+- If the module is a library and types from the dependency appear in the public API, consider api instead of implementation.
 
-### 5.2. Khác biệt giữa api và implementation
+### 5.2. Difference Between api and implementation
 
-Giả sử module library có phương thức công khai:
+Suppose a library module has a public method:
 
 ```java
 public com.fasterxml.jackson.databind.JsonNode parse(String json) {
@@ -376,89 +376,89 @@ public com.fasterxml.jackson.databind.JsonNode parse(String json) {
 }
 ```
 
-Kiểu JsonNode xuất hiện trong chữ ký API công khai. Project sử dụng library có thể cần Jackson trên compile classpath để biên dịch mã gọi API này. Với Gradle Java Library Plugin, dependency có thể cần khai báo bằng api.
+The JsonNode type appears in the public API signature. Projects using the library may need Jackson on their compile classpath to compile code calling this API. With the Gradle Java Library Plugin, the dependency may need to be declared using api.
 
-Nếu library chỉ dùng ObjectMapper bên trong và chỉ trả về kiểu dữ liệu do chính library định nghĩa, dependency có thể là implementation. Khi đó, dependency vẫn có mặt khi chạy library nhưng không được công khai như một phần compile API của consumer.
+If the library only uses ObjectMapper internally and only returns data types defined by the library itself, the dependency can be implementation. In that case, the dependency is still present when the library runs, but is not exposed as part of the consumer's compile API.
 
-Điều này không thay đổi nguyên tắc khai báo trực tiếp: module library cần khai báo Jackson vì chính mã nguồn của nó sử dụng Jackson. Configuration api hay implementation quyết định mức độ dependency được phơi bày cho consumer.
+This does not change the principle of direct declaration: the library module needs to declare Jackson because its own source code uses Jackson. The api or implementation configuration determines the degree to which the dependency is exposed to consumers.
 
-## 6. Direct dependency không có nghĩa phải khai báo lại mọi thứ
+## 6. Direct Dependencies Do Not Mean Redeclaring Everything
 
-Một hiểu lầm thường gặp là nhìn thấy một dependency trong cây rồi thêm tất cả các dependency bắc cầu vào build file. Việc đó tạo cấu hình dài, khó bảo trì và có thể làm project kiểm soát những thư viện mà nó không trực tiếp sử dụng.
+A common misconception is seeing a dependency in the tree and then adding all transitive dependencies to the build file. That produces long, hard-to-maintain configurations and can cause the project to take direct ownership of libraries it does not directly use.
 
-Nguyên tắc phù hợp là:
+The appropriate rule is:
 
-- Khai báo trực tiếp thư viện mà mã nguồn chính import hoặc gọi API.
-- Khai báo trực tiếp thư viện mà mã test sử dụng trong scope test.
-- Khai báo thư viện cần thiết cho runtime nếu ứng dụng hoặc môi trường cần nó nhưng mã nguồn không import trực tiếp.
-- Để build tool giải quyết dependency bắc cầu của các thư viện khác.
-- Chỉ thêm dependency bắc cầu thành direct dependency khi module thực sự có nhu cầu sử dụng nó.
+- Directly declare libraries that main source code imports or whose APIs it calls.
+- Directly declare libraries used by test code in test scope.
+- Declare libraries needed at runtime if the application or environment requires them, even if source code does not import them directly.
+- Let the build tool resolve transitive dependencies of other libraries.
+- Only promote a transitive dependency to a direct dependency when the module genuinely needs to use it.
 
-Ví dụ, nếu ứng dụng chỉ sử dụng library-client và không import bất kỳ lớp Jackson nào, ứng dụng không cần khai báo Jackson chỉ vì library-client đang dùng Jackson nội bộ.
+For example, if an application only uses library-client and does not import any Jackson classes, the application does not need to declare Jackson just because library-client uses Jackson internally.
 
-Ngược lại, nếu ứng dụng import ObjectMapper, Jackson Databind là dependency trực tiếp của ứng dụng.
+Conversely, if the application imports ObjectMapper, Jackson Databind is a direct dependency of the application.
 
-## 7. Điều gì xảy ra khi phiên bản dependency bị xung đột?
+## 7. What Happens When Dependency Versions Conflict?
 
-Một dependency có thể được yêu cầu ở nhiều phiên bản qua các nhánh khác nhau.
+A dependency can be requested at multiple versions through different branches.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng"] --> B["library-A"]
+    A["Application"] --> B["library-A"]
     A --> C["library-B"]
     B --> D["common-lib 1.4"]
     C --> E["common-lib 2.0"]
 ```
 
-Cả library-A và library-B đều cần common-lib nhưng yêu cầu phiên bản khác nhau. Build tool phải chọn một phiên bản hoặc báo xung đột theo quy tắc resolution và cấu hình.
+Both library-A and library-B need common-lib but request different versions. The build tool must choose one version or report a conflict according to resolution rules and configuration.
 
-Khai báo common-lib trực tiếp có thể thể hiện phiên bản mà project muốn sử dụng, nhưng không nên hiểu rằng mọi công cụ đều áp dụng cùng một quy tắc ưu tiên.
+Declaring common-lib directly can express the version the project wants to use, but you should not assume every tool applies the same precedence rules.
 
-### 7.1. Maven dependency mediation
+### 7.1. Maven Dependency Mediation
 
-Maven dùng quy tắc dependency mediation để chọn phiên bản khi cùng một artifact xuất hiện nhiều lần trong cây dependency. Quy tắc nearest definition thường được áp dụng; nếu các đường dẫn có độ sâu bằng nhau, thứ tự khai báo có thể ảnh hưởng lựa chọn.
+Maven uses dependency mediation rules to choose a version when the same artifact appears multiple times in the dependency tree. The nearest definition rule is typically applied; if paths have equal depth, declaration order can affect the choice.
 
-Có thể kiểm tra cây dependency bằng:
+You can inspect the dependency tree with:
 
 ```bash
 ./mvnw dependency:tree
 ```
 
-Lọc một dependency cụ thể:
+Filter for a specific dependency:
 
 ```bash
 ./mvnw dependency:tree -Dincludes=com.fasterxml.jackson.core:jackson-databind
 ```
 
-Nếu cần quản lý phiên bản nhất quán trên nhiều module, Maven BOM và dependencyManagement có thể giúp tập trung version policy.
+If consistent version management across multiple modules is needed, a Maven BOM and dependencyManagement can help centralize the version policy.
 
-### 7.2. Gradle dependency resolution
+### 7.2. Gradle Dependency Resolution
 
-Gradle xây dựng dependency graph và áp dụng các quy tắc resolution, constraints, platforms hoặc resolution strategy để chọn phiên bản. Kết quả không nên được suy đoán chỉ từ thứ tự các dòng trong dependencies block.
+Gradle builds the dependency graph and applies resolution rules, constraints, platforms, or resolution strategies to pick a version. You should not guess the outcome solely from the order of lines in the dependencies block.
 
-Xem dependency graph:
+View the dependency graph:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Xem lý do một dependency được chọn:
+View why a dependency was chosen:
 
 ```bash
 ./gradlew dependencyInsight --dependency jackson-databind --configuration runtimeClasspath
 ```
 
-Kết quả dependencyInsight giúp biết dependency đến từ nhánh nào, phiên bản nào được chọn và lý do resolution.
+The dependencyInsight output tells you which branch the dependency came from, which version was selected, and the reason for resolution.
 
-## 8. BOM, version catalog và dependency constraint
+## 8. BOMs, Version Catalogs, and Dependency Constraints
 
-Khi dự án có nhiều dependency liên quan, việc lặp lại version ở nhiều module có thể dẫn đến lệch phiên bản.
+When a project has many related dependencies, repeating versions across multiple modules can lead to version drift.
 
-Maven BOM và Gradle platform giúp tập trung quản lý phiên bản. Gradle version catalog giúp đặt alias cho tọa độ dependency. Các cơ chế này giúp quản lý version, nhưng không làm mất yêu cầu khai báo dependency mà module trực tiếp sử dụng.
+Maven BOMs and Gradle platforms help centralize version management. Gradle version catalogs help assign aliases to dependency coordinates. These mechanisms help manage versions, but they do not eliminate the need to declare dependencies that a module directly uses.
 
-Ví dụ Gradle version catalog:
+Gradle version catalog example:
 
 ```toml
 [versions]
@@ -468,7 +468,7 @@ jackson = "2.18.3"
 jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version.ref = "jackson" }
 ```
 
-Sau đó module vẫn cần khai báo alias:
+Then the module still needs to declare the alias:
 
 ```kotlin
 dependencies {
@@ -476,51 +476,51 @@ dependencies {
 }
 ```
 
-Catalog chỉ cung cấp tên và thông tin dependency để tái sử dụng. Nếu mã nguồn module sử dụng Jackson, dependency vẫn cần xuất hiện trong configuration của module.
+The catalog only provides reusable dependency names and details. If the module's source code uses Jackson, the dependency still must appear in the module's configuration.
 
-Tương tự, dependencyManagement trong Maven có thể quản lý version nhưng không tự động đưa thư viện vào dependencies.
+Similarly, dependencyManagement in Maven can manage versions, but it does not automatically add libraries into dependencies.
 
-## 9. Cách tìm dependency đang được sử dụng
+## 9. How to Find Which Dependencies Are Being Used
 
-Khi không chắc một thư viện là direct hay transitive, hãy kiểm tra hai khía cạnh:
+When unsure whether a library is direct or transitive, check two aspects:
 
-1. Mã nguồn có import hoặc gọi API của thư viện đó không?
-2. Dependency graph cho biết thư viện được đưa vào qua nhánh nào?
+1. Does the source code import or call APIs from that library?
+2. Which branch in the dependency graph brings the library in?
 
-Có thể tìm import trong mã nguồn bằng IDE hoặc công cụ tìm kiếm của repository. Sau đó xem dependency tree.
+You can search for imports in source code using your IDE or repository search tools. Then inspect the dependency tree.
 
-### 9.1. Với Maven
+### 9.1. With Maven
 
 ```bash
 ./mvnw dependency:tree
 ```
 
-Lọc theo groupId và artifactId:
+Filter by groupId and artifactId:
 
 ```bash
 ./mvnw dependency:tree -Dincludes=com.fasterxml.jackson.core:jackson-databind
 ```
 
-Maven Help Plugin cũng có thể hỗ trợ xem effective POM, nhưng dependency:tree thường là điểm bắt đầu trực tiếp để hiểu đường đi của một thư viện.
+The Maven Help Plugin can also assist with viewing the effective POM, though dependency:tree is usually the direct starting point for understanding a library's path.
 
-### 9.2. Với Gradle
+### 9.2. With Gradle
 
 ```bash
 ./gradlew dependencies --configuration compileClasspath
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Tìm lý do dependency xuất hiện:
+Find why a dependency appears:
 
 ```bash
 ./gradlew dependencyInsight --dependency jackson-databind --configuration compileClasspath
 ```
 
-Với dependency chỉ dùng ở test, kiểm tra testCompileClasspath hoặc testRuntimeClasspath tương ứng.
+For test-only dependencies, inspect testCompileClasspath or testRuntimeClasspath accordingly.
 
-### 9.3. Cách đọc kết quả
+### 9.3. How to Read the Output
 
-Một dependency tree có thể biểu diễn như:
+A dependency tree can look like this:
 
 ```text
 com.example:sample-app
@@ -531,13 +531,13 @@ com.example:sample-app
 \--- com.fasterxml.jackson.core:jackson-databind:2.18.3
 ```
 
-Trong ví dụ này, Jackson Databind vừa xuất hiện qua library-client, vừa được project khai báo trực tiếp. Đây là điều có thể xảy ra và không đồng nghĩa có hai bản JAR giống nhau phải được nạp hai lần. Build tool giải quyết dependency graph và chọn artifact theo quy tắc của nó.
+In this example, Jackson Databind both appears via library-client and is directly declared by the project. This can happen and does not mean two identical JARs have to be loaded twice. The build tool resolves the dependency graph and selects the artifact according to its rules.
 
-## 10. Dependency trực tiếp trong thư viện và API công khai
+## 10. Direct Dependencies in Libraries and Public APIs
 
-Khi phát triển một thư viện Java, cần chú ý dependency có xuất hiện trong API công khai hay không.
+When developing a Java library, pay attention to whether a dependency appears in the public API.
 
-Ví dụ, thư viện cung cấp:
+For example, the library provides:
 
 ```java
 public class JsonService {
@@ -548,11 +548,11 @@ public class JsonService {
 }
 ```
 
-Người dùng thư viện cần biết kiểu JsonNode để gọi và xử lý kết quả. Dependency này là một phần của API công khai.
+Users of the library need to know the JsonNode type to call the method and handle the result. This dependency is part of the public API.
 
-Trong Gradle với Java Library Plugin, có thể khai báo dependency bằng api nếu consumer cần nó trên compile classpath.
+In Gradle with the Java Library Plugin, you can declare the dependency with api if consumers need it on their compile classpath.
 
-Nếu thư viện chỉ dùng Jackson bên trong:
+If the library only uses Jackson internally:
 
 ```java
 public class JsonService {
@@ -563,17 +563,17 @@ public class JsonService {
 }
 ```
 
-thì dependency có thể được khai báo bằng implementation. Consumer không cần biết thư viện nội bộ đang dùng Jackson nếu API công khai không phơi bày kiểu của Jackson.
+then the dependency can be declared with implementation. Consumers do not need to know the library uses Jackson internally if the public API does not expose Jackson types.
 
-Với Maven, scope và tính transitive của dependency có quy tắc khác với Gradle api/implementation. Cần chọn scope phù hợp và xem xét dependency được truyền tới consumer như thế nào.
+With Maven, dependency scope and transitivity rules differ from Gradle's api/implementation. You need to choose the appropriate scope and consider how dependencies propagate to consumers.
 
-## 11. Dependency test cũng cần được khai báo trực tiếp
+## 11. Test Dependencies Also Need to Be Declared Directly
 
-Nếu mã test import JUnit, Mockito hoặc AssertJ, module nên khai báo thư viện đó trong test scope/configuration của chính module.
+If test code imports JUnit, Mockito, or AssertJ, the module should declare those libraries in its own test scope/configuration.
 
-Không nên dựa vào việc một framework khác tình cờ kéo JUnit vào.
+Do not rely on another framework happening to pull JUnit in.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```groovy
 dependencies {
@@ -582,7 +582,7 @@ dependencies {
 }
 ```
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
 <dependencies>
@@ -595,78 +595,77 @@ Ví dụ Maven:
 </dependencies>
 ```
 
-Nếu một module có nhiều test source set hoặc integration test riêng, hãy khai báo dependency trong configuration tương ứng. Mỗi source set nên thể hiện rõ thư viện nào cần cho việc biên dịch và chạy test của nó.
+If a module has multiple test source sets or separate integration tests, declare dependencies in the corresponding configurations. Each source set should clearly express which libraries it needs for compiling and running its tests.
 
-## 12. Những lỗi thường gặp
+## 12. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Mã nguồn import được lớp nhưng build file không khai báo thư viện | Thư viện đang được kéo vào qua dependency khác | Khai báo trực tiếp thư viện mà mã nguồn sử dụng |
-| Build lỗi sau khi nâng cấp một dependency cha | Dependency cha đã bỏ hoặc đổi scope của thư viện bắc cầu | Khai báo thư viện cần dùng trực tiếp trong module |
-| Máy này biên dịch được, máy khác không | Dependency graph khác do version, profile hoặc cấu hình | Kiểm tra dependency tree và cấu hình hiệu lực |
-| Dependency xuất hiện nhiều lần trong tree | Nhiều nhánh cùng yêu cầu một artifact | Dùng dependency insight/tree để xem version được chọn |
-| JAR chạy lỗi dù compile thành công | Dependency cần lúc chạy bị thiếu hoặc scope sai | Kiểm tra runtime classpath và chọn scope phù hợp |
-| Test không tìm thấy framework | Dependency test không được khai báo đúng | Khai báo trong test scope/configuration |
-| Consumer không biên dịch được khi dùng API của thư viện | Dependency chứa kiểu trong public API không được truyền tới compile classpath của consumer | Với Gradle Java Library, xem xét api; với Maven, kiểm tra scope và dependency propagation |
-| Build file chứa quá nhiều dependency | Khai báo mọi transitive dependency dù mã nguồn không dùng | Chỉ khai báo trực tiếp dependency mà module thực sự cần |
-| Phiên bản thư viện không như mong đợi | Có conflict hoặc constraint/BOM đang ảnh hưởng resolution | Kiểm tra dependency tree hoặc dependencyInsight |
+| Source code imports a class, yet the build file does not declare the library | The library is pulled in through another dependency | Directly declare the library used by the source code |
+| Build fails after upgrading a parent dependency | The parent dependency dropped or changed the scope of the transitive library | Directly declare the needed library in the module |
+| Compiles on one machine, fails on another | Dependency graph differs due to versions, profiles, or configuration | Inspect the dependency tree and effective configuration |
+| Dependency appears multiple times in the tree | Multiple branches request the same artifact | Use dependency insight/tree to see the selected version |
+| JAR compiles but fails at runtime | Dependency needed at runtime is missing or has the wrong scope | Inspect the runtime classpath and choose the right scope |
+| Tests cannot find the framework | Test dependency is not declared properly | Declare it in test scope/configuration |
+| Consumer fails to compile when using a library's API | Dependency containing public API types is not propagated to the consumer's compile classpath | With Gradle Java Library, consider api; with Maven, check scope and dependency propagation |
+| Build file contains too many dependencies | Declaring every transitive dependency even though source code does not use them | Only declare direct dependencies the module genuinely needs |
+| Library version is not as expected | A conflict or constraint/BOM affects resolution | Inspect the dependency tree or dependencyInsight |
 
-## 13. Nguyên tắc thực hành
+## 13. Practical Principles
 
-### Khai báo thư viện theo cách mã nguồn sử dụng
+### Declare Libraries According to How Source Code Uses Them
 
-Nếu module import lớp hoặc gọi API của một thư viện, hãy khai báo thư viện đó trực tiếp. Đừng dựa vào việc một dependency khác đang kéo nó vào.
+If a module imports classes or calls APIs of a library, declare that library directly. Do not rely on another dependency pulling it in.
 
-### Chọn scope theo thời điểm sử dụng
+### Choose Scope Based on When It Is Used
 
-Mã chính cần dependency khi compile hoặc runtime; mã test cần dependency trong test configuration; thư viện chỉ cần lúc chạy có thể dùng runtimeOnly hoặc scope runtime tùy công cụ.
+Main code needs dependencies at compile or runtime; test code needs dependencies in test configurations; libraries needed only at runtime can use runtimeOnly or runtime scope depending on the tool.
 
-### Không khai báo thừa
+### Avoid Over-Declaring
 
-Không cần đưa tất cả dependency bắc cầu vào build file. Hãy để build tool quản lý những thư viện nội bộ mà dependency khác cần.
+There is no need to put all transitive dependencies into the build file. Let the build tool manage internal libraries required by other dependencies.
 
-### Quản lý phiên bản tập trung
+### Centralize Version Management
 
-Dùng Maven BOM, dependencyManagement, Gradle platform, version catalog hoặc dependency constraints để tránh version drift giữa các module.
+Use a Maven BOM, dependencyManagement, a Gradle platform, a version catalog, or dependency constraints to avoid version drift across modules.
 
-### Xem xét dependency graph khi nâng cấp
+### Review the Dependency Graph When Upgrading
 
-Khi nâng cấp thư viện, hãy kiểm tra dependency tree, phiên bản được chọn, thay đổi transitive dependencies và kết quả test.
+When upgrading a library, check the dependency tree, selected versions, changes in transitive dependencies, and test results.
 
-### Phân biệt dependency implementation với dependency API
+### Distinguish Implementation Dependencies from API Dependencies
 
-Nếu đang xây dựng thư viện, xác định dependency có xuất hiện trong chữ ký API công khai không. Cách khai báo dependency ảnh hưởng đến classpath mà consumer nhận được.
+If building a library, determine whether a dependency appears in public API signatures. How the dependency is declared affects the classpath consumers receive.
 
-### Theo dõi cả direct và transitive dependencies
+### Track Both Direct and Transitive Dependencies
 
-Direct dependency giúp thể hiện nhu cầu của module, nhưng lỗi bảo mật hoặc license vẫn có thể nằm trong dependency bắc cầu. Việc kiểm kê cần xem toàn bộ graph.
+Direct dependencies make a module's needs clear, but security vulnerabilities or license issues can still reside in transitive dependencies. Audits need to examine the entire graph.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- Direct dependency là thư viện mà module chủ động khai báo vì mã nguồn hoặc API của module cần nó.
-- Transitive dependency được đưa vào graph thông qua một dependency khác.
-- Nếu mã nguồn trực tiếp import hoặc sử dụng thư viện, hãy khai báo thư viện đó trực tiếp dù hiện tại nó đã xuất hiện bắc cầu.
-- Không khai báo lại mọi transitive dependency; chỉ khai báo thư viện mà module thực sự sử dụng.
-- Maven khai báo dependency trong dependencies; dependencyManagement quản lý phiên bản nhưng không tự thêm thư viện vào project.
-- Gradle dùng các configuration như implementation, api, compileOnly, runtimeOnly và testImplementation.
-- Với Gradle Java Library Plugin, api phù hợp khi dependency xuất hiện trong API công khai cần consumer biên dịch; implementation phù hợp cho dependency nội bộ.
-- Maven và Gradle có quy tắc resolution phiên bản khác nhau; dùng dependency tree hoặc dependencyInsight để kiểm tra kết quả.
-- BOM, platform và version catalog giúp quản lý phiên bản nhưng không thay thế việc khai báo direct dependency.
-- Dependency test cần được khai báo trong test scope/configuration.
-- Cần kiểm tra cả dependency bắc cầu khi đánh giá bảo mật và giấy phép.
+- A direct dependency is a library a module actively declares because its source code or API requires it.
+- A transitive dependency is brought into the graph through another dependency.
+- If source code directly imports or uses a library, declare that library directly even if it currently appears transitively.
+- Do not redeclare every transitive dependency; only declare libraries the module actually uses.
+- Maven declares dependencies in dependencies; dependencyManagement manages versions without automatically adding libraries to the project.
+- Gradle uses configurations such as implementation, api, compileOnly, runtimeOnly, and testImplementation.
+- With the Gradle Java Library Plugin, api is appropriate when the dependency appears in public APIs consumers need to compile against; implementation is appropriate for internal dependencies.
+- Maven and Gradle have different version resolution rules; use dependency tree or dependencyInsight to verify results.
+- BOMs, platforms, and version catalogs help manage versions but do not replace declaring direct dependencies.
+- Test dependencies need to be declared in test scope/configuration.
+- Both transitive and direct dependencies must be checked when assessing security and licenses.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Direct dependency khác transitive dependency như thế nào?
-2. Vì sao mã nguồn import ObjectMapper nhưng chỉ khai báo library-client lại tạo ra một phụ thuộc ngầm?
-3. Điều gì có thể xảy ra khi library-client bỏ jackson-databind khỏi dependency của nó?
-4. Vì sao không cần khai báo mọi dependency bắc cầu trong build file?
-5. Maven dependencies khác dependencyManagement ở điểm nào?
-6. Gradle implementation khác api như thế nào khi xây dựng một thư viện?
-7. Khi nào nên dùng testImplementation hoặc Maven test scope?
-8. Làm thế nào để xem một dependency được đưa vào graph qua nhánh nào?
-9. Vì sao khai báo direct dependency không có nghĩa phiên bản của nó luôn thắng mọi conflict?
-10. Nếu dependency chỉ xuất hiện trong API công khai của thư viện, cần xem xét điều gì khi khai báo dependency?
+1. How does a direct dependency differ from a transitive dependency?
+2. Why does importing ObjectMapper while only declaring library-client create an implicit dependency?
+3. What can happen when library-client removes jackson-databind from its dependencies?
+4. Why is it unnecessary to declare every transitive dependency in the build file?
+5. How does Maven's dependencies differ from dependencyManagement?
+6. How does Gradle's implementation differ from api when building a library?
+7. When should you use testImplementation or Maven test scope?
+8. How can you inspect which branch brings a dependency into the graph?
+9. Why does declaring a direct dependency not guarantee its version always wins every conflict?
+10. If a dependency appears in a library's public API, what should you consider when declaring the dependency?
 
-Khi có thể xác định thư viện nào được mã nguồn sử dụng trực tiếp, phân biệt nó với dependency bắc cầu và chọn đúng scope trong Maven hoặc Gradle, bạn đã nắm được nguyên tắc quan trọng để dependency graph rõ ràng, ổn định và dễ bảo trì.
-
+When you can identify which libraries your source code uses directly, distinguish them from transitive dependencies, and pick the right scope in Maven or Gradle, you have mastered an essential principle for keeping dependency graphs clear, stable, and maintainable.

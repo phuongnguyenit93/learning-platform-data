@@ -1,46 +1,46 @@
-# Treap theo vị trí và tách–ghép một dãy
+# Positional Treaps and Splitting–Merging a Sequence
 
-Trong chương **Cây tăng cường** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**, ta dùng metadata bổ sung trong nút cây để hỗ trợ những truy vấn mà cây tìm kiếm thông thường không trả lời trực tiếp. Một ví dụ quan trọng là **implicit treap** (treap ngầm định): cây không lưu khóa vị trí cố định; thay vào đó, vị trí của mỗi phần tử được xác định bởi thứ tự duyệt inorder và kích thước các cây con.
+In the **Augmented Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, we use additional metadata inside tree nodes to support queries that ordinary search trees cannot answer directly. An important example is the **implicit treap**: the tree does not store fixed positional keys; instead, each element's position is determined by inorder traversal and subtree sizes.
 
-Implicit treap biểu diễn một dãy động. Nó kết hợp:
+An implicit treap represents a dynamic sequence. It combines:
 
-- **Treap:** mỗi nút có priority ngẫu nhiên; cây tuân theo thứ tự heap theo priority.
-- **Thứ tự inorder:** duyệt trái – nút – phải cho ra các phần tử theo thứ tự của dãy.
-- **Augmentation:** trường `size` lưu số nút trong cây con, giúp tính vị trí theo thứ hạng.
-- **Split/merge:** tách cây tại một vị trí và nối hai dãy lại với nhau mà không dịch chuyển từng phần tử.
+- **Treap:** each node has a random priority; the tree obeys heap order by priority.
+- **Inorder sequence:** traversing left – node – right yields elements in sequence order.
+- **Augmentation:** the `size` field stores the number of nodes in the subtree, enabling rank-based positioning.
+- **Split/merge:** splitting the tree at a position and joining two sequences without shifting individual elements.
 
-Khi cần đảo một đoạn hoặc tính tổng đoạn, ta có thể tăng cường thêm lazy tag và aggregate. Với priority ngẫu nhiên độc lập, các thao tác split, merge, chèn, xóa và truy vấn đoạn có chi phí kỳ vọng O(log n); worst-case vẫn là O(n).
+When range reversal or range sums are needed, we can further augment it with a lazy tag and an aggregate. With independent random priorities, split, merge, insert, delete, and range queries have O(log n) expected cost; worst-case remains O(n).
 
-Phân tích kỳ vọng thường giả định priority độc lập từ một phân phối liên tục. Code minh họa lấy số giả ngẫu nhiên 64 bit; xác suất trùng rất nhỏ và ID duy nhất cung cấp tie-break ổn định khi va chạm xảy ra.
+Expected-time analysis typically assumes independent priorities from a continuous distribution. The sample code draws 64-bit pseudorandom integers; collision probability is tiny and a unique ID provides deterministic tie-breaking when collisions occur.
 
-Bài này xây dựng implicit treap từ nguyên lý, giải thích bất biến, trình bày cách tách–ghép theo số phần tử, rồi cài đặt một dãy hỗ trợ truy cập theo vị trí, chèn, xóa, tổng đoạn và đảo đoạn.
+This lesson builds the implicit treap from first principles, explains its invariants, presents splitting–merging by element count, and then implements a sequence supporting positional access, insertion, deletion, range sum, and range reversal.
 
-Trong phạm vi học phần, mảng và danh sách liên kết là cách lưu phần tử nền tảng; stack và queue quy định thứ tự lấy phần tử; bảng băm tra cứu theo khóa; cây và heap tổ chức dữ liệu theo quan hệ hoặc độ ưu tiên; đồ thị biểu diễn quan hệ giữa các đỉnh. Implicit treap là một cây tăng cường chuyên biểu diễn dãy có thứ tự thay đổi, nên bổ sung cho các cấu trúc đó khi cần thao tác theo vị trí và theo đoạn.
+Within the module's scope, arrays and linked lists are foundational element storage; stacks and queues govern retrieval order; hash tables look up by key; trees and heaps organize data by relationships or priority; graphs represent relationships between vertices. An implicit treap is an augmented tree specialized for representing mutable-order sequences, complementing those structures when positional and range operations are needed.
 
-## 1. Vì sao cần treap theo vị trí?
+## 1. Why use a positional treap?
 
-Mảng hỗ trợ truy cập phần tử ở chỉ số bất kỳ trong O(1), nhưng chèn hoặc xóa ở giữa thường phải dịch chuyển O(n) phần tử.
+Arrays support accessing an element at any index in O(1), yet inserting or deleting in the middle usually requires shifting O(n) elements.
 
-Danh sách liên kết có thể chèn hoặc xóa O(1) khi đã có con trỏ tới nút cần thao tác, nhưng tìm phần tử ở vị trí thứ k phải đi qua các nút trước đó, tốn O(n).
+Linked lists can insert or delete in O(1) once a pointer to the target node is known, yet finding the element at position k requires walking through preceding nodes, taking O(n).
 
-Một cấu trúc biểu diễn dãy có thể kết hợp ưu điểm của cây:
+A tree-based sequence representation can combine the strengths of trees:
 
-- Tìm phần tử theo vị trí bằng cách đi theo kích thước cây con.
-- Chèn hoặc xóa bằng cách tách cây tại vị trí rồi ghép lại.
-- Tách một đoạn con thành cây riêng và nối lại sau khi xử lý.
-- Duy trì aggregate như tổng, minimum hoặc maximum trên cây con.
+- Find an element by position by following subtree sizes.
+- Insert or delete by splitting the tree at the position and merging back.
+- Detach a subsegment into its own tree and reattach it after processing.
+- Maintain aggregates such as sum, minimum, or maximum over subtrees.
 
-Implicit treap làm điều đó bằng cách để thứ tự inorder đại diện cho thứ tự dãy.
+An implicit treap does this by letting inorder sequence represent sequence order.
 
-### 1.1. Ví dụ dãy được lưu trong cây
+### 1.1. Example sequence stored in a tree
 
-Xét dãy:
+Consider the sequence:
 
 ~~~text
 [A, B, C, D, E]
 ~~~
 
-Một cây có thể có dạng:
+One possible tree shape is:
 
 ~~~text
               C
@@ -50,76 +50,76 @@ Một cây có thể có dạng:
              B D
 ~~~
 
-Duyệt inorder:
+Inorder traversal:
 
-1. Đi cây con trái của C: A, B.
-2. Thăm C.
-3. Đi cây con phải: D, E.
+1. Visit left subtree of C: A, B.
+2. Visit C.
+3. Visit right subtree: D, E.
 
-Kết quả là `[A, B, C, D, E]`.
+The result is `[A, B, C, D, E]`.
 
-Nút gốc không nhất thiết là phần tử ở giữa dãy. Vị trí của nút được xác định bởi số nút trong cây con trái:
+The root node is not necessarily the middle element of the sequence. A node's position is determined by the number of nodes in its left subtree:
 
 \[
 index(node)=size(left(node))
 \]
 
-Trong ví dụ, C có hai nút bên trái nên đứng ở chỉ số 2 (0-based).
+In the example, C has two nodes on its left and thus sits at index 2 (0-based).
 
-### 1.2. Vị trí là thứ hạng, không phải khóa được lưu
+### 1.2. Position is rank, not a stored key
 
-Với BST thông thường, ta so sánh khóa để quyết định đi trái hay phải. Với implicit treap, ta so sánh vị trí truy vấn với số phần tử ở cây con trái:
+In an ordinary BST, we compare keys to decide whether to go left or right. In an implicit treap, we compare the query position with the number of elements in the left subtree:
 
-- Nếu vị trí nhỏ hơn `size(left)`, đi trái.
-- Nếu vị trí bằng `size(left)`, nút hiện tại chính là phần tử cần tìm.
-- Nếu lớn hơn, đi phải với vị trí mới bằng `index - size(left) - 1`.
+- If position is smaller than `size(left)`, go left.
+- If position equals `size(left)`, the current node is the target element.
+- If larger, go right with new position `index - size(left) - 1`.
 
-Vì vậy, không cần lưu `index` trong từng nút. Nếu chèn một phần tử ở đầu dãy, vị trí của mọi phần tử sau nó tăng lên một cách tự nhiên theo thứ tự inorder; không phải cập nhật hàng loạt trường chỉ số.
+Thus, there is no need to store `index` in each node. Inserting an element at the start of the sequence naturally shifts every subsequent element's position in inorder order without mass-updating index fields.
 
-## 2. Hai bất biến của implicit treap
+## 2. Two invariants of an implicit treap
 
-Mỗi nút có các trường cơ bản:
+Each node has the basic fields:
 
-- `value`: giá trị phần tử.
-- `priority`: độ ưu tiên ngẫu nhiên.
-- `left`, `right`: con trái và con phải.
-- `size`: số phần tử trong cây con gốc tại nút.
-- `total`: tổng giá trị trong cây con, nếu cần truy vấn tổng.
-- `rev`: lazy flag cho biết đoạn con cần đảo thứ tự hay không.
+- `value`: element value.
+- `priority`: random priority.
+- `left`, `right`: left and right children.
+- `size`: number of elements in the subtree rooted at the node.
+- `total`: sum of values in the subtree, if sum queries are needed.
+- `rev`: lazy flag indicating whether the subsegment needs order reversal.
 
-Implicit treap không có invariant BST dựa trên `value`. Giá trị có thể trùng và không quyết định nhánh trái/phải.
+An implicit treap has no BST invariant based on `value`. Values can repeat and do not dictate left/right branching.
 
-### 2.1. Invariant heap theo priority
+### 2.1. Heap invariant by priority
 
-Ta dùng min-heap: priority của cha nhỏ hơn priority của con.
+We use a min-heap: a parent's priority is smaller than its children's priorities.
 
 \[
 priority(parent)\le priority(child)
 \]
 
-Để thứ tự priority là toàn phần khi hai số ngẫu nhiên trùng nhau, code dùng cặp `(random_priority, unique_id)`. Mỗi nút có một ID riêng; cặp này không trùng.
+To make priority order total when two random numbers collide, the code uses a pair `(random_priority, unique_id)`. Each node has a distinct ID; this pair never collides.
 
-### 2.2. Invariant inorder
+### 2.2. Inorder invariant
 
-Thứ tự dãy chính là kết quả duyệt inorder:
+The sequence order is the result of inorder traversal:
 
 \[
 sequence(T)=sequence(T.left)+[T.value]+sequence(T.right)
 \]
 
-Dấu cộng ở đây biểu diễn phép nối dãy.
+Here the plus sign denotes sequence concatenation.
 
-Nếu một nút có cây con trái chứa 3 phần tử, thì nút đó đứng sau 3 phần tử ấy trong dãy con tương ứng. Đây là thông tin cho phép tính vị trí mà không cần khóa.
+If a node has a left subtree containing 3 elements, that node comes after those 3 elements in the corresponding subsequence. This is the information that allows computing positions without keys.
 
-### 2.3. Invariant size
+### 2.3. Size invariant
 
 \[
 size(T)=1+size(T.left)+size(T.right)
 \]
 
-Quy ước cây rỗng có size bằng 0.
+By convention, an empty tree has size 0.
 
-Mỗi khi thay đổi con trái hoặc con phải, phải tính lại size. Hàm thường được gọi là `pull`:
+Whenever left or right children change, size must be recomputed. The function is usually called `pull`:
 
 ~~~python
 def pull(node):
@@ -127,36 +127,36 @@ def pull(node):
         node.size = 1 + size(node.left) + size(node.right)
 ~~~
 
-Nếu quên cập nhật size sau split, merge, insert hoặc delete, mọi thao tác theo vị trí có thể đi nhầm nhánh.
+If you forget to update size after split, merge, insert, or delete, every positional operation can take the wrong branch.
 
-### 2.4. Invariant tổng đoạn
+### 2.4. Range-sum invariant
 
-Nếu mỗi giá trị là số và cần truy vấn tổng:
+If every value is numeric and sum queries are needed:
 
 \[
 total(T)=total(T.left)+value(T)+total(T.right)
 \]
 
-Cây rỗng có tổng bằng 0.
+An empty tree has sum 0.
 
-Sau mỗi thay đổi cấu trúc, `pull` phải cập nhật cả `size` và `total`. Tổng là phép kết hợp giao hoán nên việc đảo thứ tự không làm thay đổi aggregate này.
+After every structural change, `pull` must update both `size` and `total`. Addition is associative and commutative, so reversing order does not alter this aggregate.
 
-## 3. Tìm phần tử theo vị trí
+## 3. Finding an element by position
 
-Giả sử muốn lấy phần tử ở chỉ số `k`, bắt đầu từ 0.
+Suppose we want to retrieve the element at index `k`, starting from 0.
 
-Tại mỗi nút:
+At each node:
 
-1. Tính `left_size = size(node.left)`.
-2. Nếu `k < left_size`, đi sang trái.
-3. Nếu `k == left_size`, trả về giá trị tại nút.
-4. Nếu `k > left_size`, đi sang phải với `k -= left_size + 1`.
+1. Compute `left_size = size(node.left)`.
+2. If `k < left_size`, go left.
+3. If `k == left_size`, return the value at the node.
+4. If `k > left_size`, go right with `k -= left_size + 1`.
 
-Ví dụ cây con trái có 4 phần tử:
+For example, if the left subtree has 4 elements:
 
-- Chỉ số 0–3 nằm bên trái.
-- Chỉ số 4 là nút hiện tại.
-- Chỉ số 5 trở đi nằm bên phải.
+- Indices 0–3 lie on the left.
+- Index 4 is the current node.
+- Indices 5 onward lie on the right.
 
 Pseudocode:
 
@@ -175,71 +175,71 @@ AT(root, k):
             k = k - left_size - 1
             node = node.right
 
-    báo chỉ số không hợp lệ
+    report invalid index
 ~~~
 
-Số bước tỷ lệ với chiều cao cây. Với treap ngẫu nhiên, truy cập theo vị trí có thời gian kỳ vọng O(log n), worst-case O(n).
+The number of steps is proportional to tree height. With a randomized treap, positional access has O(log n) expected time and O(n) worst-case time.
 
-## 4. Split: tách cây theo số phần tử đầu tiên
+## 4. Split: splitting a tree by leading element count
 
-Phép `split(root, k)` chia dãy biểu diễn bởi root thành hai cây:
+`split(root, k)` divides the sequence represented by root into two trees:
 
-- Cây trái chứa đúng k phần tử đầu tiên.
-- Cây phải chứa phần còn lại, từ vị trí k tới cuối.
+- Left tree contains exactly the first k elements.
+- Right tree contains the rest, from position k to the end.
 
-Quy ước:
+Convention:
 
 \[
 0\le k\le size(root)
 \]
 
-Khi `k=0`, cây trái rỗng và cây phải là toàn bộ dãy. Khi `k=size(root)`, cây trái là toàn bộ dãy và cây phải rỗng.
+When `k=0`, the left tree is empty and the right tree is the whole sequence. When `k=size(root)`, the left tree is the whole sequence and the right tree is empty.
 
-### 4.1. Quyết định tại nút hiện tại
+### 4.1. Decision at the current node
 
-Gọi:
+Let:
 
 \[
 L=size(root.left)
 \]
 
-Có hai trường hợp:
+There are two cases:
 
-**Trường hợp A: `k <= L`**
+**Case A: `k <= L`**
 
-Toàn bộ k phần tử đầu nằm trong cây con trái. Tách cây con trái thành `(a,b)`:
+All first k elements lie inside the left subtree. Split the left subtree into `(a,b)`:
 
-- `a` là k phần tử đầu.
-- `b` là phần còn lại của cây con trái.
+- `a` holds the first k elements.
+- `b` holds the remainder of the left subtree.
 
-Cây kết quả phải là `b + [root.value] + root.right`, nên gắn `b` làm con trái mới của root. Trả `(a, root)`.
+The resulting right tree must be `b + [root.value] + root.right`, so attach `b` as the new left child of root. Return `(a, root)`.
 
-**Trường hợp B: `k > L`**
+**Case B: `k > L`**
 
-Cây trái của root cùng root đã chứa `L+1` phần tử. Phần còn thiếu là:
+root's left subtree together with root already holds `L+1` elements. The remaining count needed is:
 
 \[
 k'=k-L-1
 \]
 
-Tách cây con phải thành `(a,b)` theo `k'` phần tử. Cây kết quả trái là `root.left + [root.value] + a`; gắn `a` làm con phải mới của root. Trả `(root,b)`.
+Split the right subtree into `(a,b)` by `k'` elements. The resulting left tree is `root.left + [root.value] + a`; attach `a` as the new right child of root. Return `(root,b)`.
 
-### 4.2. Minh họa split
+### 4.2. Split illustration
 
-Tách dãy:
+Split the sequence:
 
 ~~~text
 [A, B, C, D, E, F, G]
 ~~~
 
-với `k=3`:
+with `k=3`:
 
 ~~~text
 left  = [A, B, C]
 right = [D, E, F, G]
 ~~~
 
-Không cần duyệt hoặc sao chép từng phần tử. Thuật toán chỉ đi theo một đường từ root xuống cây con, thay một số liên kết và cập nhật metadata trên đường quay lui.
+There is no need to traverse or copy individual elements. The algorithm follows a single path from root down to a subtree, updates a few links, and recomputes metadata along the unwinding path.
 
 ### 4.3. Pseudocode
 
@@ -263,25 +263,25 @@ SPLIT(root, k):
         return (root, b)
 ~~~
 
-Hàm `push` sẽ được giải thích ở phần lazy reversal. Nếu không dùng lazy tag, hàm này có thể là thao tác rỗng.
+The `push` function will be explained in the lazy reversal section. If no lazy tags are used, this function can be a no-op.
 
-## 5. Merge: nối hai dãy thành một
+## 5. Merge: joining two sequences into one
 
-Phép `merge(left, right)` tạo một treap biểu diễn phép nối:
+`merge(left, right)` builds a treap representing the concatenation:
 
 \[
 sequence(result)=sequence(left)+sequence(right)
 \]
 
-Không có điều kiện so sánh khóa như merge của treap tìm kiếm thông thường. Điều kiện ở đây là hai cây đại diện cho hai đoạn dãy theo đúng thứ tự muốn nối; mọi phần tử trong `left` đứng trước mọi phần tử trong `right`.
+There is no key-comparison condition like in an ordinary search treap's merge. The precondition here is that the two trees represent two sequence segments in the exact concatenation order; every element in `left` precedes every element in `right`.
 
-### 5.1. Chọn root theo priority
+### 5.1. Selecting the root by priority
 
-- Nếu một cây rỗng, trả cây còn lại.
-- Nếu priority root của `left` nhỏ hơn, root trái tiếp tục làm root kết quả; chỉ cần nối `left.right` với toàn bộ `right`.
-- Nếu priority root của `right` nhỏ hơn, root phải làm root kết quả; nối toàn bộ `left` với `right.left`.
+- If either tree is empty, return the other tree.
+- If `left`'s root priority is smaller, the left root remains the resulting root; just merge `left.right` with all of `right`.
+- If `right`'s root priority is smaller, the right root becomes the resulting root; merge all of `left` with `right.left`.
 
-Sau khi nối, gọi `pull` để cập nhật `size` và aggregate.
+After attaching, call `pull` to update `size` and aggregates.
 
 ~~~text
 MERGE(left, right):
@@ -302,33 +302,33 @@ MERGE(left, right):
         return right
 ~~~
 
-### 5.2. Vì sao merge giữ đúng thứ tự dãy?
+### 5.2. Why does merge preserve sequence order?
 
-Giả sử inorder của `left` là `[A,B]` và inorder của `right` là `[C,D]`.
+Suppose `left` has inorder `[A,B]` and `right` has inorder `[C,D]`.
 
-Nếu root trái được chọn, mọi phần tử của `left.left` vẫn đứng trước root trái; phần nối mới nằm trong cây con phải của root trái, nên đứng sau root trái. Phần nối này gồm `left.right` rồi `right`, đúng thứ tự `[A,B,C,D]`.
+If the left root is chosen, all elements of `left.left` still precede the left root; the newly merged part goes into the left root's right subtree, so it follows the left root. This merged part consists of `left.right` then `right`, preserving `[A,B,C,D]`.
 
-Trường hợp chọn root phải tương tự. Merge không đổi thứ tự tương đối bên trong từng cây và đặt toàn bộ dãy trái trước toàn bộ dãy phải.
+The case of choosing the right root is symmetric. Merge does not alter relative order inside either tree and places the entire left sequence before the entire right sequence.
 
-## 6. Chèn và xóa theo vị trí
+## 6. Inserting and deleting by position
 
-### 6.1. Chèn tại vị trí k
+### 6.1. Inserting at position k
 
-Để chèn giá trị `x` tại vị trí `k`:
+To insert value `x` at position `k`:
 
-1. `split(root, k)` thành `left` và `right`.
-2. Tạo một nút mới chứa `x` và priority ngẫu nhiên.
+1. `split(root, k)` into `left` and `right`.
+2. Create a new node holding `x` and a random priority.
 3. `root = merge(merge(left, new_node), right)`.
 
-Chỉ số hợp lệ từ 0 tới n, trong đó n nghĩa là nối vào cuối dãy.
+Valid indices range from 0 to n, where n means appending to the end of the sequence.
 
-Ví dụ:
+Example:
 
 ~~~text
-Dãy ban đầu: [A, B, D, E]
+Initial sequence: [A, B, D, E]
 insert(index=2, value=C)
 
-split tại 2:
+split at 2:
 left  = [A, B]
 right = [D, E]
 
@@ -336,19 +336,19 @@ merge(left, [C], right):
 [A, B, C, D, E]
 ~~~
 
-### 6.2. Xóa tại vị trí k
+### 6.2. Deleting at position k
 
-Để xóa phần tử tại vị trí `k`:
+To delete the element at position `k`:
 
-1. Tách `root` tại `k`: nhận `left` và `rest`.
-2. Tách `rest` tại 1: nhận `middle` và `right`.
-3. `middle` chứa đúng một phần tử cần xóa.
-4. Lấy giá trị ở `middle`, rồi `root = merge(left, right)`.
+1. Split `root` at `k`: obtain `left` and `rest`.
+2. Split `rest` at 1: obtain `middle` and `right`.
+3. `middle` contains the exact single node to delete.
+4. Retrieve the value from `middle`, then set `root = merge(left, right)`.
 
-Ví dụ:
+Example:
 
 ~~~text
-Dãy: [A, B, C, D, E]
+Sequence: [A, B, C, D, E]
 delete(index=2)
 
 left   = [A, B]
@@ -359,20 +359,20 @@ merge(left, right):
 [A, B, D, E]
 ~~~
 
-Chèn và xóa cần một số lần split/merge, mỗi lần đi theo chiều cao cây. Chi phí kỳ vọng O(log n), worst-case O(n).
+Insertion and deletion require a few splits/merges, each following tree height. Expected cost is O(log n), worst-case is O(n).
 
-## 7. Đảo một đoạn bằng lazy reversal
+## 7. Reversing a segment with lazy reversal
 
-Một ứng dụng điển hình của implicit treap là đảo đoạn liên tiếp mà không cần hoán đổi từng cặp phần tử.
+A classic application of an implicit treap is reversing a contiguous subsegment without swapping elements pairwise.
 
-Ta thêm cờ lazy `rev` cho mỗi nút.
+We add a lazy flag `rev` to each node.
 
-### 7.1. Ý nghĩa của rev
+### 7.1. Meaning of rev
 
-Nếu `node.rev == True`, cây con gốc tại node đã được đánh dấu cần đảo thứ tự. Để áp dụng đảo cho toàn cây con:
+If `node.rev == True`, the subtree rooted at node is marked for order reversal. To apply reversal to the entire subtree:
 
-1. Hoán đổi con trái và con phải ngay tại node.
-2. Đảo cờ `rev`.
+1. Swap the left and right children right at the node.
+2. Flip the `rev` flag.
 
 ~~~python
 def apply_reverse(node):
@@ -381,11 +381,11 @@ def apply_reverse(node):
         node.rev = not node.rev
 ~~~
 
-Việc hoán đổi hai con ở node làm thứ tự inorder của cây con bị đảo ở mức nút gốc. Cờ lazy ghi nhận rằng hai cây con cũng cần được đảo khi ta đi sâu vào chúng.
+Swapping the two children at node reverses the subtree's inorder sequence at the root level. The lazy flag records that both subtrees also need reversing when we descend into them.
 
-### 7.2. Push lazy xuống con
+### 7.2. Pushing lazy flags to children
 
-Trước khi split hoặc merge đi vào một nút, ta phải đẩy cờ reversal xuống hai con:
+Before split or merge descends into a node, we must push the reversal flag down to both children:
 
 ~~~python
 def push(node):
@@ -395,56 +395,56 @@ def push(node):
         node.rev = False
 ~~~
 
-Vì `apply_reverse` cũng hoán đổi con và bật/tắt cờ ở con, toàn bộ cây con sẽ được đảo đúng khi các tầng tiếp theo được thăm.
+Because `apply_reverse` also swaps children and toggles the flag on the children, the entire subtree will be reversed properly as lower levels are visited.
 
-### 7.3. Đảo đoạn [l, r)
+### 7.3. Reversing segment [l, r)
 
-Dùng đoạn nửa mở `[l,r)`:
+Using half-open segment `[l,r)`:
 
 1. `split(root, l)` → `left`, `tail`.
 2. `split(tail, r-l)` → `middle`, `right`.
-3. Đánh dấu `apply_reverse(middle)`.
-4. Ghép lại `merge(merge(left,middle),right)`.
+3. Mark `apply_reverse(middle)`.
+4. Rejoin `merge(merge(left,middle),right)`.
 
-Ví dụ:
+Example:
 
 ~~~text
-Dãy:          [A, B, C, D, E, F, G]
-Đảo [2, 6):   [A, B, F, E, D, C, G]
+Sequence:       [A, B, C, D, E, F, G]
+Reverse [2, 6): [A, B, F, E, D, C, G]
 ~~~
 
-Ta chỉ cần đặt một lazy flag ở root của đoạn giữa. Không phải duyệt mọi phần tử trong đoạn.
+We only need to set one lazy flag at the root of the middle segment. There is no need to visit every element in the segment.
 
-### 7.4. Aggregate nào giữ nguyên khi đảo?
+### 7.4. Which aggregates remain unchanged on reversal?
 
-Với tổng, phép đảo không thay đổi kết quả:
+For sum, reversal does not change the result:
 
 \[
 sum(reverse(S))=sum(S)
 \]
 
-Do đó `total` của cây con không cần tính lại khi áp dụng reversal. `size` cũng không đổi.
+Therefore, the subtree's `total` does not need recomputing when reversal is applied. `size` also stays unchanged.
 
-Nếu aggregate phụ thuộc thứ tự và phép kết hợp không giao hoán, chẳng hạn hash chuỗi hoặc phép nối ma trận, cần lưu cả aggregate xuôi và aggregate ngược. Khi đảo đoạn, ta hoán đổi hai giá trị aggregate này. Không thể mặc định mọi metadata đều bất biến dưới phép đảo.
+If an aggregate depends on order and the combination operation is non-commutative, such as string hashing or matrix multiplication, you must store both a forward aggregate and a backward aggregate. When reversing a segment, swap those two aggregate values. Never assume all metadata is invariant under reversal.
 
-## 8. Cài đặt Python: implicit treap cho một dãy động
+## 8. Python implementation: implicit treap for a dynamic sequence
 
-Implementation dưới đây hỗ trợ:
+The implementation below supports:
 
-- Xây treap từ một iterable trong O(n) bằng monotonic stack/Cartesian tree.
-- `at(index)`: truy cập phần tử theo vị trí.
-- `insert(index, value)`: chèn tại vị trí.
-- `delete(index)`: xóa và trả về giá trị.
-- `range_sum(left, right)`: tổng trên đoạn nửa mở `[left,right)`.
-- `reverse(left, right)`: đảo đoạn nửa mở `[left,right)`.
-- `to_list()`: chuyển lại thành list theo inorder.
-- `validate()`: kiểm tra heap priority, size, tổng và không có node bị dùng lặp.
+- Building a treap from an iterable in O(n) via monotonic stack/Cartesian tree.
+- `at(index)`: access element by position.
+- `insert(index, value)`: insert at position.
+- `delete(index)`: delete and return value.
+- `range_sum(left, right)`: sum over half-open range `[left,right)`.
+- `reverse(left, right)`: reverse half-open range `[left,right)`.
+- `to_list()`: convert back to a list in inorder order.
+- `validate()`: verify heap priority, size, sum, and no duplicate/shared nodes.
 
-Giá trị trong ví dụ là số để hỗ trợ tổng. Chỉ số dùng 0-based và mọi đoạn truy vấn dùng nửa mở `[left,right)`.
+Values in the example are numeric to support sums. Indices are 0-based and all query ranges are half-open `[left,right)`.
 
-Priority là cặp `(random_64_bit, unique_id)`: phần ngẫu nhiên tạo hình dạng, ID chỉ phá hòa khi phần ngẫu nhiên trùng. Ta dùng min-heap priority.
+Priority is the pair `(random_64_bit, unique_id)`: the random part dictates shape, while the ID only breaks ties if the random part collides. We use min-heap priority.
 
-Mã dùng kiểu hợp nhất `A | B` và `dataclass(slots=True)`, nên cần Python 3.10 trở lên. Bộ sinh `random.Random` phù hợp cho ví dụ và workload thông thường; nếu priority là một phần của bề mặt bảo mật trước đối thủ, cần đánh giá riêng nguồn ngẫu nhiên.
+The code uses union types `A | B` and `dataclass(slots=True)`, so it requires Python 3.10 or later. `random.Random` suits examples and normal workloads; if priorities are part of an adversarial security surface, evaluate the randomness source separately.
 
 ~~~python
 from __future__ import annotations
@@ -476,7 +476,7 @@ class ImplicitTreap:
 
     def _new_node(self, value):
         if not isinstance(value, (int, float)) or isinstance(value, bool):
-            raise TypeError("Giá trị phải là số")
+            raise TypeError("Value must be numeric")
 
         node = Node(
             value=value,
@@ -522,7 +522,7 @@ class ImplicitTreap:
 
     @classmethod
     def _build(cls, nodes):
-        """Dựng Cartesian tree theo thứ tự inorder trong O(n)."""
+        """Build Cartesian tree in inorder sequence in O(n)."""
         stack = []
 
         for node in nodes:
@@ -540,7 +540,7 @@ class ImplicitTreap:
 
         root = stack[0] if stack else None
 
-        # Tính size và total theo thứ tự hậu tự (postorder), không dùng đệ quy.
+        # Compute size and total in postorder without recursion.
         if root is not None:
             work = [(root, False)]
 
@@ -560,7 +560,7 @@ class ImplicitTreap:
 
     @classmethod
     def _split(cls, root, k):
-        """Tách thành (left, right), left chứa đúng k phần tử đầu."""
+        """Split into (left, right) where left has exactly the first k elements."""
         if root is None:
             return None, None
 
@@ -583,7 +583,7 @@ class ImplicitTreap:
 
     @classmethod
     def _merge(cls, left, right):
-        """Nối sequence(left) trước sequence(right)."""
+        """Concatenate sequence(left) before sequence(right)."""
         if left is None:
             return right
         if right is None:
@@ -602,11 +602,11 @@ class ImplicitTreap:
 
     def _check_position(self, index, allow_end=False):
         if not isinstance(index, int) or isinstance(index, bool):
-            raise TypeError("Vị trí phải là số nguyên")
+            raise TypeError("Position must be an integer")
 
         upper = self._size(self.root) if allow_end else self._size(self.root) - 1
         if index < 0 or index > upper:
-            raise IndexError("Vị trí nằm ngoài dãy")
+            raise IndexError("Position outside sequence")
 
     def _check_range(self, left, right):
         if (
@@ -615,11 +615,11 @@ class ImplicitTreap:
             or not isinstance(right, int)
             or isinstance(right, bool)
         ):
-            raise TypeError("Biên đoạn phải là số nguyên")
+            raise TypeError("Range bounds must be integers")
 
         n = self._size(self.root)
         if left < 0 or right < left or right > n:
-            raise IndexError("Đoạn phải thỏa 0 <= left <= right <= n")
+            raise IndexError("Range must satisfy 0 <= left <= right <= n")
 
     def __len__(self):
         return self._size(self.root)
@@ -641,7 +641,7 @@ class ImplicitTreap:
                 k -= left_size + 1
                 node = node.right
 
-        raise RuntimeError("Invariant size bị phá vỡ")
+        raise RuntimeError("Size invariant violated")
 
     def insert(self, index, value):
         self._check_position(index, allow_end=True)
@@ -659,7 +659,7 @@ class ImplicitTreap:
         middle, right = self._split(rest, 1)
 
         if middle is None:
-            raise RuntimeError("Không tìm thấy phần tử cần xóa")
+            raise RuntimeError("Target element to delete not found")
 
         self._push(middle)
         removed_value = middle.value
@@ -709,7 +709,7 @@ class ImplicitTreap:
         return result
 
     def validate(self):
-        """Kiểm tra heap, size, tổng và cấu trúc không có chu trình/chia sẻ node."""
+        """Verify heap, size, sum, and cycle/node-sharing-free structure."""
         if self.root is None:
             return True
 
@@ -762,7 +762,7 @@ class ImplicitTreap:
         return True
 ~~~
 
-## 9. Ví dụ sử dụng
+## 9. Usage example
 
 ~~~python
 sequence = ImplicitTreap(
@@ -776,196 +776,196 @@ assert sequence.at(3) == 40
 assert sequence.range_sum(1, 4) == 90
 assert sequence.validate()
 
-# Đảo đoạn [1, 5): 20, 30, 40, 50 thành 50, 40, 30, 20.
+# Reverse range [1, 5): 20, 30, 40, 50 becomes 50, 40, 30, 20.
 sequence.reverse(1, 5)
 assert sequence.to_list() == [10, 50, 40, 30, 20, 60]
 assert sequence.range_sum(1, 5) == 140
 assert sequence.validate()
 
-# Chèn 35 tại vị trí 2.
+# Insert 35 at position 2.
 sequence.insert(2, 35)
 assert sequence.to_list() == [10, 50, 35, 40, 30, 20, 60]
 assert sequence.validate()
 
-# Xóa phần tử tại vị trí 4 (giá trị 30).
+# Delete element at position 4 (value 30).
 removed = sequence.delete(4)
 assert removed == 30
 assert sequence.to_list() == [10, 50, 35, 40, 20, 60]
 assert sequence.range_sum(1, 5) == 145
 assert sequence.validate()
 
-# Đoạn rỗng hợp lệ: tổng bằng 0 và đảo không làm đổi dãy.
+# Empty range is valid: sum is 0 and reversing does not alter sequence.
 assert sequence.range_sum(3, 3) == 0
 sequence.reverse(3, 3)
 assert sequence.validate()
 ~~~
 
-Đoạn `[1,5)` bao gồm các vị trí 1, 2, 3, 4 và không bao gồm vị trí 5. Dùng đoạn nửa mở giúp độ dài đoạn luôn bằng `right-left`, đồng thời cho phép biểu diễn đoạn rỗng bằng `left == right`.
+The range `[1,5)` includes positions 1, 2, 3, 4 and excludes position 5. Using half-open ranges keeps segment length equal to `right-left` while representing an empty segment as `left == right`.
 
-## 10. Vì sao build Cartesian tree trong O(n)?
+## 10. Why build a Cartesian tree in O(n)?
 
-Nếu tạo treap bằng cách gọi `insert` n lần, thời gian kỳ vọng là O(n log n). Khi đã có toàn bộ dãy theo thứ tự inorder, ta có thể dựng Cartesian tree bằng một stack đơn điệu:
+If we build a treap by calling `insert` n times, expected time is O(n log n). When the entire sequence is already given in inorder order, we can build a Cartesian tree using a monotonic stack:
 
-1. Xử lý các nút theo đúng thứ tự dãy.
-2. Với nút mới, pop các nút cuối stack có priority lớn hơn priority mới.
-3. Nút cuối cùng vừa pop trở thành cây con trái của nút mới.
-4. Nếu stack còn phần tử, đặt nút mới làm con phải của đỉnh stack.
-5. Đẩy nút mới vào stack.
+1. Process nodes in exact sequence order.
+2. For a new node, pop stack-top nodes whose priority is larger than the new priority.
+3. The last popped node becomes the left subtree of the new node.
+4. If the stack still has elements, set the new node as the right child of the stack top.
+5. Push the new node onto the stack.
 
-Mỗi nút được đẩy vào stack một lần và pop tối đa một lần, nên tổng thời gian là O(n). Sau đó duyệt hậu tố để tính `size` và `total`, cũng O(n).
+Each node is pushed onto the stack once and popped at most once, so total time is O(n). Then a postorder traversal computes `size` and `total`, also in O(n).
 
-Đây là một ví dụ điển hình về cách kết hợp thứ tự inorder đã biết với thứ tự heap để tạo Cartesian tree.
+This is a classic example of combining a known inorder sequence with heap order to construct a Cartesian tree.
 
-## 11. Phân tích độ phức tạp
+## 11. Complexity analysis
 
-Gọi `n` là số phần tử hiện có và `h` là chiều cao treap.
+Let `n` be the current number of elements and `h` be the treap height.
 
-| Thao tác | Số đường đi / bước | Expected | Worst-case |
+| Operation | Paths / steps | Expected | Worst-case |
 |---|---:|---:|---:|
-| Xây từ dãy có sẵn bằng Cartesian stack | Mỗi nút push/pop tối đa một lần | O(n) | O(n) |
-| `at(k)` | Một đường root tới lá | O(log n) | O(n) |
-| `split(root,k)` | Một đường xuống cây | O(log n) | O(n) |
-| `merge(left,right)` | Một đường biên giữa hai cây | O(log n) | O(n) |
-| `insert(k,x)` | Hai split/merge | O(log n) | O(n) |
-| `delete(k)` | Hai split và một merge | O(log n) | O(n) |
-| `range_sum(l,r)` | Hai split và hai merge | O(log n) | O(n) |
-| `reverse(l,r)` | Hai split và hai merge | O(log n) | O(n) |
-| `to_list()` | Duyệt mọi nút | O(n) | O(n) |
-| `validate()` | Duyệt mọi nút | O(n) | O(n) |
+| Build from existing sequence via Cartesian stack | Each node pushed/popped at most once | O(n) | O(n) |
+| `at(k)` | One root-to-leaf path | O(log n) | O(n) |
+| `split(root,k)` | One path down tree | O(log n) | O(n) |
+| `merge(left,right)` | One boundary path between two trees | O(log n) | O(n) |
+| `insert(k,x)` | Two splits/merges | O(log n) | O(n) |
+| `delete(k)` | Two splits and one merge | O(log n) | O(n) |
+| `range_sum(l,r)` | Two splits and two merges | O(log n) | O(n) |
+| `reverse(l,r)` | Two splits and two merges | O(log n) | O(n) |
+| `to_list()` | Visit all nodes | O(n) | O(n) |
+| `validate()` | Visit all nodes | O(n) | O(n) |
 
-Bộ nhớ lưu cây là O(n). Stack tạm khi duyệt hoặc dựng cây có thể tốn O(n). Các thao tác split/merge đệ quy dùng stack lời gọi O(h), kỳ vọng O(log n) nhưng worst-case O(n).
+Tree storage memory is O(n). Temporary stacks during traversal or tree construction can take O(n). Recursive split/merge operations use O(h) call stack, O(log n) expected yet O(n) worst-case.
 
-Ngẫu nhiên hóa chỉ cho cận kỳ vọng. Nếu cần bảo đảm worst-case O(log n), cần một cây cân bằng xác định có hỗ trợ thứ tự thống kê và lazy propagation tương ứng.
+Randomization only gives expected bounds. If O(log n) worst-case guarantees are needed, a deterministic balanced tree supporting order statistics and corresponding lazy propagation is required.
 
-## 12. Mở rộng aggregate và lazy tag
+## 12. Extending aggregates and lazy tags
 
-Implicit treap là một mẫu thiết kế tổng quát: mỗi nút lưu aggregate của cây con, và mọi thay đổi con phải gọi `pull`.
+An implicit treap is a general design pattern: each node stores its subtree aggregate, and any child change must call `pull`.
 
-Các aggregate thường gặp:
+Common aggregates:
 
-| Nhu cầu | Metadata tại nút | Lưu ý |
+| Need | Node metadata | Note |
 |---|---|---|
-| Đếm phần tử | `size` | Cần cho mọi truy vấn theo vị trí |
-| Tổng đoạn | `total` | Phép cộng kết hợp và giao hoán |
-| Min/max đoạn | `minimum`, `maximum` | Cần tính lại từ hai con và giá trị nút |
-| Hash đoạn | Hash xuôi và ngược | Phải điều chỉnh khi đảo thứ tự |
-| Đảo đoạn | `rev` | Lazy tag hoán đổi hai con và truyền xuống |
+| Count elements | `size` | Required for all positional queries |
+| Range sum | `total` | Addition is associative and commutative |
+| Range min/max | `minimum`, `maximum` | Must recompute from two children and node value |
+| Range hash | Forward and backward hashes | Must adjust when reversing order |
+| Range reversal | `rev` | Lazy tag swaps both children and propagates down |
 
-Khi thêm lazy tag khác, ví dụ cộng một hằng số vào mọi giá trị trong đoạn, cần xác định tag ảnh hưởng ra sao tới aggregate. Với tổng, cộng `delta` vào mỗi phần tử của cây con có `size` phần tử sẽ làm tổng tăng `delta * size`.
+When adding other lazy tags, such as adding a constant to all values in a range, you must determine how the tag affects the aggregate. For sum, adding `delta` to every element of a subtree of `size` elements increases total by `delta * size`.
 
-Khi có nhiều lazy tag, thứ tự áp dụng có thể quan trọng. Ví dụ gán tất cả phần tử thành một giá trị rồi cộng thêm một lượng khác không tương đương với mọi thứ tự ghép tag. Phải định nghĩa quy tắc compose tag rõ ràng.
+With multiple lazy tags, application order can matter. For instance, assigning all elements to one value and then adding an offset is not equivalent across all tag composition orders. You must define clear tag composition rules.
 
-### 12.1. Aggregate không giao hoán khi đảo
+### 12.1. Non-commutative aggregates under reversal
 
-Với tổng, thứ tự các phần tử không ảnh hưởng kết quả. Nhưng với hash chuỗi, phép nối hoặc một phép biến đổi ma trận, đảo dãy có thể đổi aggregate.
+For sums, element order does not affect the result. Yet for string hashes, concatenation, or matrix transformations, reversing a sequence can change the aggregate.
 
-Một cách xử lý là lưu:
+One way to handle this is to store:
 
-- `forward`: aggregate theo thứ tự inorder hiện tại.
-- `backward`: aggregate khi đọc theo thứ tự ngược.
+- `forward`: aggregate in current inorder order.
+- `backward`: aggregate when read in reverse order.
 
-Khi áp dụng reversal, hoán đổi `forward` và `backward`, đồng thời hoán đổi hai con và bật lazy flag. Cách này cho phép duy trì nhiều aggregate nhạy với thứ tự.
+When applying reversal, swap `forward` and `backward`, while swapping both children and toggling the lazy flag. This enables maintaining many order-sensitive aggregates.
 
-## 13. So sánh với cấu trúc khác
+## 13. Comparison with other structures
 
-| Cấu trúc | Truy cập vị trí | Chèn/xóa giữa dãy | Đảo đoạn | Ghi chú |
+| Structure | Positional access | Middle insert/delete | Range reversal | Notes |
 |---|---:|---:|---:|---|
-| Mảng động | O(1) | O(n) | O(r-l) | Cache locality tốt |
-| Danh sách liên kết đôi | O(n) để tìm vị trí | O(1) khi có node | O(r-l) hoặc đổi liên kết | Không có rank nhanh |
-| Fenwick tree | Không lưu dãy động theo cách này | Không trực tiếp | Không trực tiếp | Tốt cho prefix/range aggregate trên chỉ số cố định |
-| Segment tree | Truy vấn đoạn O(log n) | Thường không hỗ trợ chèn vị trí tùy ý | Có thể thêm lazy tag nhưng không tự thay đổi độ dài | Chỉ số thường cố định |
-| Implicit treap | O(log n) kỳ vọng | O(log n) kỳ vọng | O(log n) kỳ vọng với lazy reverse | Hỗ trợ dãy thay đổi độ dài |
+| Dynamic array | O(1) | O(n) | O(r-l) | Good cache locality |
+| Doubly linked list | O(n) to locate position | O(1) once node is known | O(r-l) or link flipping | No fast rank |
+| Fenwick tree | Does not store dynamic sequence this way | Not directly | Not directly | Good for prefix/range aggregates over fixed indices |
+| Segment tree | Range query O(log n) | Usually does not support arbitrary positional insert | Can add lazy tag, does not resize dynamically | Indices usually fixed |
+| Implicit treap | O(log n) expected | O(log n) expected | O(log n) expected with lazy reverse | Supports variable-length sequences |
 
-Implicit treap đặc biệt phù hợp khi thứ tự phần tử thay đổi thường xuyên: trình soạn thảo văn bản, danh sách thao tác undo/redo, bộ đệm dãy, hoặc bài toán xử lý đoạn trong đó phải cắt, chuyển và đảo các đoạn con.
+An implicit treap is especially suitable when element order changes frequently: text editors, undo/redo operation lists, sequence buffers, or range-processing problems requiring cutting, moving, and reversing subsegments.
 
-## 14. Những lỗi thường gặp
+## 14. Common mistakes
 
-1. **Lưu chỉ số cố định trong từng nút.** Chèn ở đầu dãy sẽ buộc cập nhật nhiều chỉ số; implicit treap suy ra vị trí từ `size`.
-2. **Nhầm implicit treap với BST theo giá trị phần tử.** Nhánh trái/phải được xác định bằng thứ hạng inorder, không bằng `value`.
-3. **Dùng sai quy ước split.** `split(root,k)` phải trả đúng k phần tử đầu ở cây trái.
-4. **Merge hai dãy theo thứ tự ngược.** `merge(left,right)` luôn nối toàn bộ left trước right.
-5. **Quên cập nhật size sau thay đổi con.** `at`, split và mọi thao tác theo vị trí sẽ sai.
-6. **Quên cập nhật aggregate trong pull.** Truy vấn tổng hoặc min/max sẽ dùng dữ liệu cũ.
-7. **Không push lazy reversal trước khi đi xuống.** Split/merge có thể nhìn thấy thứ tự con chưa được truyền đúng.
-8. **Đảo hai con nhưng không bật cờ rev.** Các cây con sẽ không được đảo đệ quy.
-9. **Push rev nhưng không xóa cờ tại nút cha.** Tag có thể bị áp dụng lặp lại.
-10. **Cho rằng tổng thay đổi khi đảo đoạn.** Tổng giữ nguyên, nhưng aggregate phụ thuộc thứ tự có thể phải đổi.
-11. **Nhầm đoạn đóng `[l,r]` với đoạn nửa mở `[l,r)`.** Code trong bài dùng nửa mở, độ dài bằng `r-l`.
-12. **Không xử lý đoạn rỗng.** Với `[l,l)`, split/merge phải trả lại dãy nguyên vẹn và tổng bằng 0.
-13. **Không xử lý chèn cuối dãy.** `insert(n,x)` là vị trí hợp lệ.
-14. **Không xử lý priority trùng.** Cần thứ tự tổng hoặc quy tắc tie-break để heap nhất quán.
-15. **Coi expected O(log n) là worst-case O(log n).** Treap có thể suy biến và thao tác tốn O(n).
-16. **Dùng đệ quy mà không xét chiều cao xấu nhất.** Với dữ liệu lớn hoặc yêu cầu độ tin cậy nghiêm ngặt, cần cân nhắc stack tường minh hay cấu trúc cân bằng có bảo đảm.
+1. **Storing fixed indices in each node.** Inserting at the front would force updating many indices; an implicit treap infers position from `size`.
+2. **Confusing an implicit treap with a value-ordered BST.** Left/right branches are determined by inorder rank, not `value`.
+3. **Using the wrong split convention.** `split(root,k)` must return exactly the first k elements in the left tree.
+4. **Merging two sequences in reverse order.** `merge(left,right)` always joins all of left before right.
+5. **Forgetting to update size after child changes.** `at`, split, and all positional operations will break.
+6. **Forgetting to update aggregates inside pull.** Sum or min/max queries will read stale data.
+7. **Not pushing lazy reversal before descending.** Split/merge may observe child order before the pending reversal is propagated.
+8. **Swapping children without toggling the rev flag.** Subtrees will not be reversed recursively.
+9. **Pushing rev without clearing the flag on the parent node.** The tag can be applied repeatedly.
+10. **Assuming sum changes when reversing a segment.** Sum stays the same, though order-dependent aggregates may change.
+11. **Confusing closed `[l,r]` with half-open `[l,r)`.** Code in this lesson uses half-open ranges of length `r-l`.
+12. **Not handling empty ranges.** For `[l,l)`, split/merge must leave the sequence intact and return sum 0.
+13. **Not handling insertion at the end of the sequence.** `insert(n,x)` is a valid position.
+14. **Not handling priority ties.** A total order or tie-breaking rule is needed for a consistent heap.
+15. **Treating expected O(log n) as worst-case O(log n).** A treap can skew and take O(n) per operation.
+16. **Using recursion without considering worst-case height.** For large data or strict reliability requirements, consider an explicit stack or guaranteed balanced structure.
 
-## 15. Tự kiểm tra
+## 15. Self-check
 
-**Câu 1.** Implicit treap biểu diễn thứ tự dãy bằng cách nào?
+**Question 1.** How does an implicit treap represent sequence order?
 
-**Đáp án:** Thứ tự duyệt inorder của cây chính là thứ tự phần tử trong dãy.
+**Answer:** The tree's inorder traversal order is the order of elements in the sequence.
 
-**Câu 2.** Vì sao không cần lưu index cố định trong mỗi nút?
+**Question 2.** Why is there no need to store a fixed index in each node?
 
-**Đáp án:** Vị trí được suy ra từ số nút ở cây con trái và các kích thước cây con trên đường đi.
+**Answer:** Position is inferred from the number of nodes in the left subtree and subtree sizes along the path.
 
-**Câu 3.** Trường `size` được tính như thế nào?
+**Question 3.** How is the `size` field computed?
 
-**Đáp án:** `1 + size(left) + size(right)`, với cây rỗng có size 0.
+**Answer:** `1 + size(left) + size(right)`, with an empty tree having size 0.
 
-**Câu 4.** `at(k)` quyết định đi trái hay phải dựa trên điều gì?
+**Question 4.** What does `at(k)` base its left or right decision on?
 
-**Đáp án:** So sánh k với `size(left)`; nếu đi phải thì trừ `size(left)+1`.
+**Answer:** Comparing k with `size(left)`; if going right, subtract `size(left)+1`.
 
-**Câu 5.** `split(root,k)` trả về dãy nào ở cây trái?
+**Question 5.** Which sequence does `split(root,k)` return in the left tree?
 
-**Đáp án:** Đúng k phần tử đầu tiên của dãy ban đầu.
+**Answer:** Exactly the first k elements of the original sequence.
 
-**Câu 6.** `merge(left,right)` có ý nghĩa gì?
+**Question 6.** What does `merge(left,right)` mean?
 
-**Đáp án:** Nối toàn bộ dãy biểu diễn bởi left trước toàn bộ dãy biểu diễn bởi right.
+**Answer:** Concatenate the entire sequence represented by left before the entire sequence represented by right.
 
-**Câu 7.** Vì sao merge không cần so sánh giá trị phần tử?
+**Question 7.** Why does merge not need to compare element values?
 
-**Đáp án:** Thứ tự dãy đã được quyết định bởi vị trí của hai đoạn; merge chỉ chọn root theo priority để giữ invariant heap.
+**Answer:** Sequence order is already determined by the relative order of the two segments; merge only picks the root by priority to maintain the heap invariant.
 
-**Câu 8.** Chèn phần tử tại vị trí k được thực hiện bằng những bước nào?
+**Question 8.** What steps perform insertion at position k?
 
-**Đáp án:** Split tại k, tạo nút mới, merge cây trái với nút mới rồi merge kết quả với cây phải.
+**Answer:** Split at k, create a new node, merge the left tree with the new node, then merge that result with the right tree.
 
-**Câu 9.** Xóa phần tử tại vị trí k được thực hiện ra sao?
+**Question 9.** How is deletion at position k performed?
 
-**Đáp án:** Split tại k, split phần còn lại tại 1 để cô lập nút cần xóa, rồi merge hai phần còn lại.
+**Answer:** Split at k, split the remainder at 1 to isolate the node to delete, then merge the remaining two parts.
 
-**Câu 10.** Lazy reversal lưu thông tin gì?
+**Question 10.** What information does lazy reversal store?
 
-**Đáp án:** Cờ cho biết cây con cần đảo thứ tự; khi áp dụng, hoán đổi hai con và đánh dấu để truyền việc đảo xuống dưới.
+**Answer:** A flag indicating the subtree needs order reversal; when applied, swap both children and mark children to propagate reversal downward.
 
-**Câu 11.** Vì sao cần push trước split hoặc merge?
+**Question 11.** Why must push happen before split or merge?
 
-**Đáp án:** Để thứ tự của hai cây con phản ánh đúng phép đảo đang treo trước khi thuật toán đi sâu và thay liên kết.
+**Answer:** So the order of the two subtrees reflects any pending reversal before the algorithm descends and alters links.
 
-**Câu 12.** Vì sao aggregate tổng không đổi khi đảo?
+**Question 12.** Why does a sum aggregate not change on reversal?
 
-**Đáp án:** Phép cộng giao hoán nên thứ tự các phần tử không ảnh hưởng tổng.
+**Answer:** Addition is commutative, so element order does not affect the sum.
 
-**Câu 13.** Với đoạn nửa mở `[l,r)`, độ dài đoạn là bao nhiêu?
+**Question 13.** For half-open range `[l,r)`, what is the segment length?
 
-**Đáp án:** `r-l`; đoạn rỗng khi `l == r`.
+**Answer:** `r-l`; the range is empty when `l == r`.
 
-**Câu 14.** Chi phí kỳ vọng và worst-case của split/merge là gì?
+**Question 14.** What are the expected and worst-case costs of split/merge?
 
-**Đáp án:** O(log n) kỳ vọng theo priority ngẫu nhiên, O(n) worst-case theo chiều cao cây.
+**Answer:** O(log n) expected time under random priorities, O(n) worst-case by tree height.
 
-**Câu 15.** Vì sao có thể dựng Cartesian tree từ một dãy và priority trong O(n)?
+**Question 15.** Why can a Cartesian tree be built from a sequence and priorities in O(n)?
 
-**Đáp án:** Mỗi nút được push và pop tối đa một lần trong stack đơn điệu; tính metadata hậu tố cũng duyệt mỗi nút một lần.
+**Answer:** Each node is pushed and popped at most once in the monotonic stack; postorder metadata calculation also visits each node once.
 
-## Ghi nhớ
+## Key takeaways
 
-- Implicit treap dùng inorder để biểu diễn thứ tự dãy; vị trí được suy ra từ `size(left)`.
-- `size = 1 + size(left) + size(right)` là metadata cốt lõi cho truy vấn theo vị trí.
-- `split(root,k)` tách đúng k phần tử đầu; `merge(left,right)` nối hai dãy theo thứ tự.
-- Chèn và xóa được xây dựng từ split/merge, không phải dịch chuyển cả đoạn phần tử.
-- Lazy reversal đảo một đoạn bằng hai lần split, một lần bật cờ và các lần merge.
-- Aggregate như tổng được duy trì trong `pull`; phép đảo không đổi tổng nhưng có thể đổi aggregate nhạy với thứ tự.
-- Cartesian stack dựng treap từ dãy có sẵn trong O(n).
-- Với priority ngẫu nhiên, thao tác theo vị trí và đoạn có O(log n) kỳ vọng, nhưng O(n) worst-case.
+- An implicit treap uses inorder order to represent sequence order; position is inferred from `size(left)`.
+- `size = 1 + size(left) + size(right)` is the core metadata for positional queries.
+- `split(root,k)` detaches exactly the first k elements; `merge(left,right)` joins two sequences in order.
+- Insertions and deletions are built from split/merge rather than shifting an entire block of elements.
+- Lazy reversal reverses a segment via two splits, one flag toggle, and merges.
+- Aggregates like sum are maintained in `pull`; reversal preserves sum yet can change order-sensitive aggregates.
+- A Cartesian stack builds a treap from an existing sequence in O(n).
+- With random priorities, positional and range operations take O(log n) expected time, yet O(n) worst-case.

@@ -1,41 +1,41 @@
 # RxJava
 
-## Lựa chọn Reactor hoặc RxJava theo môi trường tích hợp
+## Choosing Reactor or RxJava Based on the Integration Environment
 
-Trong Java, Project Reactor và RxJava đều cung cấp cách xây dựng pipeline bất đồng bộ bằng các toán tử như **map**, **filter**, **flatMap**, **zip** và các cơ chế xử lý lỗi. Cả hai có thể dùng để biểu diễn luồng dữ liệu theo thời gian, kết hợp nhiều tác vụ I/O và điều phối công việc qua scheduler. Tuy nhiên, chúng có hệ kiểu dữ liệu, hợp đồng tiêu thụ và hệ sinh thái tích hợp khác nhau.
+In Java, both Project Reactor and RxJava provide ways to build asynchronous pipelines using operators such as **map**, **filter**, **flatMap**, **zip**, and error-handling mechanisms. Both can represent data streams over time, compose multiple I/O operations, and coordinate work across schedulers. However, they differ in their type systems, consumption contracts, and integration ecosystems.
 
-Lựa chọn phù hợp phụ thuộc trước hết vào môi trường ứng dụng và các API mà ứng dụng đang dùng. Một dịch vụ Spring WebFlux hoặc Spring Data reactive thường thuận lợi khi dùng Reactor làm mô hình chính vì các API của hệ sinh thái này sử dụng **Mono** và **Flux**. Một ứng dụng đã dùng RxJava rộng rãi, hoặc một thư viện tích hợp trả về các kiểu RxJava, có thể tiếp tục dùng RxJava để tránh chuyển đổi không cần thiết. Khi hai hệ sinh thái cùng xuất hiện, nên đặt ranh giới chuyển đổi rõ ràng và giữ một mô hình reactive nhất quán trong từng phần của ứng dụng.
+The right choice depends first on the application environment and the APIs the application already uses. A Spring WebFlux or reactive Spring Data service usually benefits from using Reactor as its primary model because those ecosystem APIs use **Mono** and **Flux**. An application that already uses RxJava broadly, or an integration library returning RxJava types, can continue with RxJava to avoid unnecessary conversions. When both ecosystems appear together, set clear conversion boundaries and maintain one consistent reactive model within each part of the application.
 
-### 1. Hai thư viện cùng tư duy toán tử nhưng không cùng một API
+### 1. Two Libraries Sharing Operator Thinking, Not One Identical API
 
-Reactor và RxJava cùng cho phép mô tả chuỗi biến đổi dữ liệu. Một pipeline thường gồm nguồn, các toán tử trung gian và một subscriber cuối:
+Both Reactor and RxJava let you describe chains of data transformations. A pipeline typically consists of a source, intermediate operators, and a final subscriber:
 
 ~~~text
-Nguồn dữ liệu
+Data source
     |
     v
 map / filter / flatMap
     |
     v
-Điều phối, xử lý lỗi, giới hạn nhu cầu
+Scheduling, error handling, demand limits
     |
     v
-Subscriber hoặc thành phần tích hợp
+Subscriber or integration component
 ~~~
 
-Tên toán tử tương tự không có nghĩa mọi chi tiết đều giống nhau. Kiểu trả về, cách biểu diễn luồng rỗng, backpressure, scheduler mặc định, context, kiểm thử và vòng đời subscription có thể khác. Khi chuyển mã giữa hai thư viện, cần kiểm tra ngữ nghĩa của từng API thay vì chỉ thay tên lớp hoặc tên toán tử.
+Similar operator names do not mean every detail is identical. Return types, empty stream representation, backpressure, default schedulers, context, testing, and subscription lifecycles can differ. When porting code between the two libraries, check each API's semantics instead of merely swapping class or operator names.
 
-| Khía cạnh | Project Reactor | RxJava |
+| Aspect | Project Reactor | RxJava |
 | --- | --- | --- |
-| Các kiểu luồng chính | **Mono<T>**, **Flux<T>** | **Single<T>**, **Maybe<T>**, **Completable**, **Flowable<T>**, **Observable<T>** |
-| Hợp đồng Reactive Streams | **Mono** và **Flux** triển khai **Publisher** | **Flowable** triển khai **Publisher**; **Observable** không dùng giao thức demand của Reactive Streams |
-| Scheduler | **Schedulers** của Reactor | **Schedulers** của RxJava; RxAndroid bổ sung tích hợp cho Android |
-| Kiểm thử | **StepVerifier**, **reactor-test** | **TestObserver**, **TestSubscriber**, **TestScheduler** |
-| Tích hợp Spring reactive | Kiểu native phổ biến là **Mono** và **Flux** | Có thể tích hợp qua adapter, nhưng không phải kiểu API mặc định của Spring WebFlux |
+| Primary stream types | **Mono<T>**, **Flux<T>** | **Single<T>**, **Maybe<T>**, **Completable**, **Flowable<T>**, **Observable<T>** |
+| Reactive Streams contract | **Mono** and **Flux** implement **Publisher** | **Flowable** implements **Publisher**; **Observable** does not use the Reactive Streams demand protocol |
+| Schedulers | Reactor **Schedulers** | RxJava **Schedulers**; RxAndroid adds Android integration |
+| Testing | **StepVerifier**, **reactor-test** | **TestObserver**, **TestSubscriber**, **TestScheduler** |
+| Reactive Spring integration | Common native types are **Mono** and **Flux** | Can integrate via adapters, but not Spring WebFlux's default API types |
 
-### 2. Bắt đầu từ môi trường tích hợp
+### 2. Start From the Integration Environment
 
-Nếu ứng dụng xây dựng trên Spring WebFlux, Reactor thường là lựa chọn tự nhiên. Controller có thể trả về **Mono<Response>** cho một kết quả hoặc **Flux<Event>** cho một luồng nhiều phần tử. Các repository reactive của Spring Data như R2DBC cũng thường sử dụng **Mono** và **Flux**, nên dữ liệu có thể đi qua các tầng mà không cần chuyển kiểu ở mỗi ranh giới.
+If the application is built on Spring WebFlux, Reactor is usually the natural choice. Controllers can return **Mono<Response>** for a single result or **Flux<Event>** for a multi-element stream. Reactive Spring Data repositories such as R2DBC also commonly use **Mono** and **Flux**, allowing data to flow through layers without type conversions at every boundary.
 
 ~~~java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -63,37 +63,37 @@ class OrderController {
 }
 ~~~
 
-Trong trường hợp này, dùng Reactor xuyên suốt tầng web, service và repository giúp giữ nguyên kiểu dữ liệu, cách truyền lỗi và cơ chế backpressure. Nếu một thư viện ngoài trả về RxJava, chỉ cần chuyển đổi tại adapter tích hợp thay vì làm mọi tầng phải biết cả hai hệ kiểu.
+In this case, using Reactor throughout the web, service, and repository layers preserves data types, error propagation, and backpressure mechanisms. If an external library returns RxJava types, convert only at an integration adapter rather than forcing every layer to know both type systems.
 
-RxJava phù hợp khi dự án đã chuẩn hóa trên RxJava hoặc các thành phần cốt lõi trả về các kiểu RxJava. RxJava được dùng trong nhiều loại ứng dụng Java, bao gồm ứng dụng Android, client và dịch vụ backend. Nếu một ứng dụng đang dùng **Flowable**, **Observable**, **Single** và các công cụ kiểm thử RxJava, tiếp tục dùng thư viện đó thường giảm chi phí học lại và chuyển đổi.
+RxJava fits when a project is already standardized on RxJava or core components return RxJava types. RxJava is used across many kinds of Java applications, including Android apps, clients, and backend services. If an application already uses **Flowable**, **Observable**, **Single**, and RxJava testing tools, continuing with that library usually reduces relearning and conversion costs.
 
-Không nên chọn thư viện chỉ vì một toán tử có tên quen thuộc hoặc vì một ví dụ trên mạng dùng thư viện đó. Hãy xem kiểu dữ liệu mà framework, driver, SDK và các thư viện hiện có trả về; đó thường là tín hiệu rõ nhất về chi phí tích hợp.
+Do not choose a library just because an operator name looks familiar or an online example uses it. Look at the data types returned by existing frameworks, drivers, SDKs, and libraries; that is usually the clearest signal of integration cost.
 
-Khi tích hợp RxJava, cần xác định rõ major version mà các thư viện đang dùng. RxJava 2 và RxJava 3 có namespace package khác nhau, nên các kiểu cùng tên ở hai phiên bản không thể truyền trực tiếp cho nhau. Hãy chọn phiên bản tương thích với SDK và plugin hiện có, đồng thời tránh để nhiều major version xuất hiện xuyên suốt API của cùng một module.
+When integrating RxJava, verify the exact major version used by dependencies. RxJava 2 and RxJava 3 use different package namespaces, so identically named types from the two versions cannot be passed directly to each other. Pick the version compatible with existing SDKs and plugins, and avoid exposing multiple major versions across the API of a single module.
 
-### 3. Hiểu đúng các kiểu dữ liệu trước khi chọn
+### 3. Understand the Data Types Before Choosing
 
-Điểm khác biệt quan trọng nằm ở cách biểu diễn số lượng phần tử:
+A key difference lies in how element cardinality is represented:
 
-| Nhu cầu | Reactor | RxJava | Ý nghĩa |
+| Need | Reactor | RxJava | Meaning |
 | --- | --- | --- | --- |
-| Không hoặc một phần tử | **Mono<T>** | **Maybe<T>** | Có thể phát một giá trị hoặc hoàn tất rỗng |
-| Chính xác một phần tử | Không có kiểu riêng; dùng **Mono<T>** và xác định hợp đồng | **Single<T>** | Phải phát một giá trị hoặc kết thúc bằng lỗi |
-| Không phát giá trị, chỉ báo hoàn tất | Thường dùng **Mono<Void>** | **Completable** | Biểu diễn một tác vụ chỉ quan tâm thành công hoặc lỗi |
-| Không hoặc nhiều phần tử, có backpressure | **Flux<T>** | **Flowable<T>** | Consumer có thể điều khiển demand theo Reactive Streams |
-| Không hoặc nhiều phần tử, không có demand protocol | Không có kiểu tương đương trực tiếp; thường dùng **Flux<T>** | **Observable<T>** | Luồng sự kiện không có cơ chế **request(n)** của Reactive Streams |
+| Zero or one element | **Mono<T>** | **Maybe<T>** | Can emit one value or complete empty |
+| Exactly one element | No separate type; use **Mono<T>** and define the contract | **Single<T>** | Must emit one value or terminate with an error |
+| Emit no value, only signal completion | Usually **Mono<Void>** | **Completable** | Represents a task where only success or error matters |
+| Zero or many elements, with backpressure | **Flux<T>** | **Flowable<T>** | Consumer can control demand per Reactive Streams |
+| Zero or many elements, no demand protocol | No direct equivalent; usually **Flux<T>** | **Observable<T>** | Event stream without Reactive Streams' **request(n)** mechanism |
 
-**Mono<T>** có thể hoàn tất rỗng, nên không hoàn toàn tương đương với **Single<T>**. Khi chuyển từ Mono sang Single, cần quyết định điều gì xảy ra nếu Mono không phát giá trị. RxJava Single phải phát đúng một giá trị hoặc lỗi; nó không thể biểu diễn completion rỗng như **Mono.empty()**.
+**Mono<T>** can complete empty, so it is not strictly equivalent to **Single<T>**. When moving from Mono to Single, decide what happens if Mono emits no value. RxJava's Single must emit exactly one value or an error; it cannot represent empty completion like **Mono.empty()**.
 
-Tương tự, **Mono<Void>** thường gần với **Completable** về ý nghĩa tác vụ không phát dữ liệu. Với luồng nhiều phần tử, **Flux<T>** gần với **Flowable<T>** hơn khi cần tuân theo Reactive Streams. **Observable<T>** có thể phù hợp cho sự kiện không cần backpressure, nhưng không nên xem nó là thay thế tương đương cho một Flux có kiểm soát demand.
+Similarly, **Mono<Void>** is close to **Completable** in representing a task that emits no data. For multi-element streams, **Flux<T>** is closer to **Flowable<T>** when Reactive Streams compliance is needed. **Observable<T>** can suit events needing no backpressure, but should not be viewed as an equivalent replacement for a demand-controlled Flux.
 
-### 4. Backpressure: phân biệt Flowable và Observable
+### 4. Backpressure: Distinguishing Flowable and Observable
 
-Reactor **Flux** và RxJava **Flowable** tham gia hợp đồng Reactive Streams. Subscriber yêu cầu số phần tử muốn nhận qua **request(n)**, và Publisher phải tuân theo demand. Đây là nền tảng để điều tiết luồng khi consumer xử lý chậm.
+Reactor **Flux** and RxJava **Flowable** participate in the Reactive Streams contract. The Subscriber requests how many elements it wants via **request(n)**, and the Publisher must respect demand. This is the foundation for throttling streams when consumers process slowly.
 
-RxJava **Observable** không có giao thức demand **request(n)**. Nó phát tín hiệu theo mô hình push; nếu nguồn phát nhanh hơn consumer, ứng dụng cần tự chọn cách điều tiết phù hợp, chẳng hạn buffer, sample, debounce hoặc drop theo yêu cầu nghiệp vụ. Những toán tử này xử lý tốc độ theo cách riêng nhưng không biến Observable thành Publisher có backpressure.
+RxJava **Observable** has no **request(n)** demand protocol. It pushes signals; if the source emits faster than the consumer, the application must choose an appropriate throttling mechanism—such as buffering, sampling, debouncing, or dropping—according to business requirements. Those operators manage rate in their own ways, but they do not turn Observable into a backpressured Publisher.
 
-Ví dụ giữ giá trị mới nhất khi consumer chỉ cần trạng thái hiện tại:
+Example retaining the newest value when the consumer only needs current state:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -103,7 +103,7 @@ Flux<PriceTick> latestReactorPrices =
         .onBackpressureLatest();
 ~~~
 
-RxJava **Flowable** có toán tử tương tự:
+RxJava **Flowable** has a similar operator:
 
 ~~~java
 import io.reactivex.rxjava3.core.Flowable;
@@ -113,24 +113,24 @@ Flowable<PriceTick> latestRxPrices =
         .onBackpressureLatest();
 ~~~
 
-Chính sách latest bỏ qua các giá trị cũ đang chờ để ưu tiên giá trị mới nhất. Nó phù hợp cho một số màn hình hiển thị trạng thái hoặc dữ liệu đo liên tục, nhưng không phù hợp với sự kiện mà mỗi phần tử đều quan trọng như thanh toán, ghi nhận đơn hàng hoặc thay đổi tồn kho.
+The latest policy discards pending older values in favor of the newest value. It fits certain status displays or continuous telemetry, but does not fit events where every element matters, such as payments, order recording, or inventory changes.
 
-Với sự kiện cần được xử lý đầy đủ, hãy chọn buffer có giới hạn, lưu trữ bền vững hoặc cơ chế xác nhận và đọc lại từ nguồn. Không dùng buffer không giới hạn như một giải pháp mặc định: nếu producer liên tục nhanh hơn consumer, hàng đợi có thể tăng đến khi cạn bộ nhớ.
+For events that must all be processed, choose a bounded buffer, durable storage, or an acknowledgment-and-replay mechanism from the source. Do not use an unbounded buffer as a default solution: if the producer persistently outpaces the consumer, the queue can grow until memory runs out.
 
-### 5. Scheduler và điều phối thread
+### 5. Schedulers and Thread Coordination
 
-Hai thư viện đều cung cấp scheduler, nhưng tên gọi và chi tiết vận hành không nên được xem là hoàn toàn tương đương.
+Both libraries provide schedulers, yet their names and operational details should not be treated as strictly identical.
 
-| Loại công việc | Reactor | RxJava |
+| Type of work | Reactor | RxJava |
 | --- | --- | --- |
-| Công việc tính toán ngắn | **Schedulers.parallel()** | **Schedulers.computation()** |
-| Tích hợp API blocking | **Schedulers.boundedElastic()** | **Schedulers.io()** hoặc scheduler được cấu hình phù hợp |
-| Tuần tự hóa trên một thread | **Schedulers.single()** | **Schedulers.single()** |
-| Kiểm thử thời gian | **VirtualTimeScheduler** / **withVirtualTime** | **TestScheduler** |
+| Short computational work | **Schedulers.parallel()** | **Schedulers.computation()** |
+| Integrating blocking APIs | **Schedulers.boundedElastic()** | **Schedulers.io()** or an appropriately configured scheduler |
+| Serializing on a single thread | **Schedulers.single()** | **Schedulers.single()** |
+| Time-based testing | **VirtualTimeScheduler** / **withVirtualTime** | **TestScheduler** |
 
-Trong Reactor, **subscribeOn** điều phối quá trình đăng ký nguồn và request upstream; **publishOn** chuyển việc xử lý tín hiệu downstream sau vị trí đặt toán tử sang scheduler được chọn. RxJava có **subscribeOn** và **observeOn** với vai trò gần tương ứng: subscribeOn điều phối subscription đến nguồn, còn observeOn chuyển các tín hiệu phía sau sang scheduler được chọn.
+In Reactor, **subscribeOn** schedules source subscription and upstream requests; **publishOn** switches downstream signal processing after that operator onto the selected scheduler. RxJava has **subscribeOn** and **observeOn** with roughly corresponding roles: subscribeOn schedules subscription to the source, while observeOn switches subsequent signals onto the selected scheduler.
 
-Ví dụ Reactor:
+Reactor example:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -143,7 +143,7 @@ Mono<Customer> customer =
         .map(this::toCustomerView);
 ~~~
 
-Ví dụ RxJava 3:
+RxJava 3 example:
 
 ~~~java
 import io.reactivex.rxjava3.core.Single;
@@ -155,13 +155,13 @@ Single<Customer> customer =
         .map(this::toCustomerView);
 ~~~
 
-Hai ví dụ cùng trì hoãn lời gọi blocking và chuyển phần biến đổi phía sau sang scheduler tính toán. Tuy nhiên, scheduler cụ thể, chính sách quản lý thread và khả năng cấu hình của từng thư viện khác nhau. Hãy đọc tài liệu của phiên bản đang dùng và đo đạc dưới tải thật; không thay máy móc **boundedElastic** bằng **io** hoặc **parallel** bằng **computation** mà không xét đặc tính công việc.
+Both examples defer a blocking call and shift the subsequent transformation onto a computation scheduler. However, the concrete schedulers, thread-management policies, and configurability of each library differ. Read the documentation for the version in use and measure under real load; do not mechanically swap **boundedElastic** for **io** or **parallel** for **computation** without examining workload characteristics.
 
-### 6. Xử lý lỗi cũng cần được đối chiếu theo ngữ nghĩa
+### 6. Error Handling Also Needs Semantic Comparison
 
-Reactor dùng các toán tử như **onErrorReturn**, **onErrorResume** và **retryWhen**. RxJava có các toán tử như **onErrorReturnItem**, **onErrorResumeNext** và **retryWhen**. Tên và overload có thể khác nhau, đồng thời chính sách retry và kiểu trả về cũng cần được kiểm tra.
+Reactor uses operators like **onErrorReturn**, **onErrorResume**, and **retryWhen**. RxJava has operators like **onErrorReturnItem**, **onErrorResumeNext**, and **retryWhen**. Names and overloads can differ, and retry policies and return types must also be checked.
 
-Ví dụ phục hồi một lỗi tra cứu trong Reactor:
+Example recovering from a lookup error in Reactor:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -174,7 +174,7 @@ Mono<Profile> profile =
         );
 ~~~
 
-Ví dụ tương tự trong RxJava:
+Similar example in RxJava:
 
 ~~~java
 import io.reactivex.rxjava3.core.Maybe;
@@ -189,19 +189,19 @@ Maybe<Profile> profile =
         });
 ~~~
 
-Hai ví dụ thể hiện cùng ý định nghiệp vụ: chỉ dùng cache dự phòng cho loại lỗi đã xác định. Không nên chuyển mọi lỗi thành giá trị rỗng nếu điều đó khiến lỗi xác thực, lỗi dữ liệu hoặc lỗi hệ thống bị che giấu.
+Both examples express the same business intent: only fall back to the cache for the specified error type. Do not turn all errors into empty values if that would mask authentication errors, data errors, or system failures.
 
-Khi chuyển pipeline giữa hai thư viện, hãy kiểm tra:
+When migrating a pipeline between the two libraries, verify:
 
-- Lỗi được phát ngay hay được trì hoãn khi phối hợp nhiều nguồn.
-- Retry áp dụng cho một nhánh hay toàn bộ pipeline.
-- Lỗi có được chuyển thành dữ liệu hay vẫn là terminal signal.
-- Cancellation có dừng nguồn và giải phóng tài nguyên không.
-- Timeout và fallback có giữ đúng hợp đồng của API hay không.
+- Whether errors are emitted immediately or delayed when coordinating multiple sources.
+- Whether retry applies to a single branch or the whole pipeline.
+- Whether an error is converted into data or remains a terminal signal.
+- Whether cancellation stops the source and releases resources.
+- Whether timeouts and fallbacks preserve the API's contract.
 
-### 7. Context và dữ liệu theo từng subscription
+### 7. Context and Per-Subscription Data
 
-Reactor có **Context** gắn với subscription, thường được dùng để truyền metadata như tenant ID, correlation ID hoặc thông tin xác thực trong pipeline mà không phải truyền qua mọi hàm:
+Reactor has a subscription-bound **Context**, often used to pass metadata such as tenant ID, correlation ID, or authentication info through a pipeline without threading it through every function:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -217,13 +217,13 @@ tenantId
     .subscribe(System.out::println);
 ~~~
 
-RxJava không cung cấp một cơ chế Context theo subscription tương đương trực tiếp trong lõi API. Ứng dụng RxJava thường truyền metadata rõ ràng trong đối tượng dữ liệu, dùng wrapper cho request hoặc tích hợp một thư viện context riêng. Không nên dựa vào **ThreadLocal** như thể nó tự truyền đúng qua mọi scheduler; khi pipeline đổi thread, vòng đời và phạm vi của ThreadLocal cần được quản lý riêng.
+RxJava does not provide a direct equivalent of per-subscription Context in its core API. RxJava applications commonly pass metadata explicitly in data objects, use a request wrapper, or integrate a separate context library. Do not rely on **ThreadLocal** as if it propagates automatically across all schedulers; whenever a pipeline switches threads, ThreadLocal lifecycles and scopes must be managed separately.
 
-Nếu một module cần hoạt động với cả Reactor và RxJava, nên giữ metadata trong kiểu dữ liệu hoặc một abstraction ở ranh giới module. Adapter có thể chuyển đổi metadata phù hợp khi đi vào từng pipeline. Cách này giảm phụ thuộc vào cơ chế context riêng của một thư viện.
+If a module must work with both Reactor and RxJava, keep metadata in data types or a module-boundary abstraction. Adapters can translate metadata appropriately when entering each pipeline. This reduces dependence on one library's specific context mechanism.
 
-### 8. Kiểm thử pipeline
+### 8. Pipeline Testing
 
-Reactor thường dùng **StepVerifier** để xác minh thứ tự phần tử, terminal signal, demand và thời gian ảo:
+Reactor commonly uses **StepVerifier** to verify element ordering, terminal signals, demand, and virtual time:
 
 ~~~java
 import java.time.Duration;
@@ -239,7 +239,7 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ~~~
 
-RxJava cung cấp **TestObserver**, **TestSubscriber** và **TestScheduler**. TestSubscriber phù hợp với Flowable khi cần kiểm tra demand; TestObserver thường dùng với Observable, Single, Maybe hoặc Completable.
+RxJava provides **TestObserver**, **TestSubscriber**, and **TestScheduler**. TestSubscriber fits Flowable when verifying demand; TestObserver is commonly used with Observable, Single, Maybe, or Completable.
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -262,13 +262,13 @@ subscriber
     .assertNoErrors();
 ~~~
 
-Đồng hồ ảo của hai thư viện là hai cơ chế kiểm thử riêng. Khi chuyển pipeline từ Reactor sang RxJava, cần viết lại kiểm thử bằng công cụ tương ứng và xác minh hành vi, không chỉ chuyển cú pháp.
+The virtual clocks of the two libraries are separate testing mechanisms. When migrating a pipeline from Reactor to RxJava, rewrite tests using the corresponding tools and verify behavior rather than merely translating syntax.
 
-### 9. Interop qua Reactive Streams
+### 9. Interop via Reactive Streams
 
-Một lợi thế quan trọng là **Flux**/**Mono** và RxJava **Flowable** có thể trao đổi qua giao diện **org.reactivestreams.Publisher**. Điều này cho phép đặt ranh giới tích hợp mà không cần chuyển đổi từng phần tử thủ công.
+A major advantage is that **Flux**/**Mono** and RxJava **Flowable** can exchange data through the **org.reactivestreams.Publisher** interface. This enables integration boundaries without manually converting elements one by one.
 
-Từ RxJava Flowable sang Reactor:
+From RxJava Flowable to Reactor:
 
 ~~~java
 import io.reactivex.rxjava3.core.Flowable;
@@ -280,7 +280,7 @@ Flux<OrderEvent> reactorEvents =
     Flux.from(rxEvents);
 ~~~
 
-Từ Reactor sang RxJava Flowable:
+From Reactor to RxJava Flowable:
 
 ~~~java
 import io.reactivex.rxjava3.core.Flowable;
@@ -292,53 +292,53 @@ Flowable<OrderEvent> rxEvents =
     Flowable.fromPublisher(reactorEvents);
 ~~~
 
-Hai chiều chuyển đổi này giữ mô hình Reactive Streams và demand của Flowable. Chúng là lựa chọn phù hợp khi tích hợp một thư viện RxJava vào dịch vụ Reactor hoặc ngược lại. Hãy giữ adapter tại biên hệ thống để phần lõi không phải phụ thuộc cả hai thư viện.
+Both conversion directions preserve the Reactive Streams model and Flowable demand. They are suitable when integrating an RxJava library into a Reactor service or vice versa. Keep adapters at system edges so core code does not depend on both libraries.
 
-Không phải mọi kiểu RxJava đều triển khai Publisher. **Observable**, **Single**, **Maybe** và **Completable** có các hợp đồng riêng. Muốn chuyển chúng sang Reactor, cần chọn cách biểu diễn tương ứng và quyết định rõ trường hợp rỗng hoặc lỗi. Ví dụ, chuyển Single thành Mono có thể dùng **single.toFlowable()** rồi **Mono.from(...)**; chuyển Maybe cần giữ khả năng hoàn tất rỗng. Không nên ép một Single thành kiểu có thể rỗng mà không xác định ý nghĩa nghiệp vụ, hoặc biến Observable thành Flowable mà không chọn chính sách backpressure.
+Not every RxJava type implements Publisher. **Observable**, **Single**, **Maybe**, and **Completable** have their own contracts. To convert them to Reactor, choose the corresponding representation and explicitly decide empty or error handling. For instance, converting Single to Mono can use **single.toFlowable()** followed by **Mono.from(...)**; converting Maybe needs to preserve the possibility of empty completion. Never force a Single into a nullable/empty-capable type without defining business meaning, or convert Observable to Flowable without picking a backpressure policy.
 
-### 10. Chọn thư viện theo kịch bản
+### 10. Choosing a Library by Scenario
 
-| Kịch bản | Lựa chọn thường thuận lợi | Lý do |
+| Scenario | Usually favorable choice | Reason |
 | --- | --- | --- |
-| Ứng dụng Spring WebFlux mới | Reactor | **Mono** và **Flux** là kiểu tích hợp tự nhiên của hệ sinh thái |
-| Spring Data reactive hoặc R2DBC | Reactor | Giữ kiểu trả về xuyên suốt repository và service |
-| Ứng dụng đã chuẩn hóa RxJava | RxJava | Giảm chuyển đổi, tận dụng code và kỹ năng hiện có |
-| Thư viện ngoài trả về **Flowable** | RxJava hoặc adapter sang Reactor | Có thể giữ nguyên API hoặc chuyển tại ranh giới Publisher |
-| Cần backpressure theo Reactive Streams | Reactor **Flux** hoặc RxJava **Flowable** | Cả hai tuân theo demand protocol |
-| Sự kiện push không có demand và chấp nhận chính sách overflow riêng | RxJava **Observable** có thể phù hợp | Không có request protocol; phải tự thiết kế điều tiết |
-| Một ứng dụng cần tích hợp cả hai hệ sinh thái | Chọn một thư viện làm mô hình chính | Giới hạn chuyển đổi ở các adapter được kiểm soát |
+| New Spring WebFlux application | Reactor | **Mono** and **Flux** are the ecosystem's natural integration types |
+| Reactive Spring Data or R2DBC | Reactor | Preserves return types across repository and service |
+| Application already standardized on RxJava | RxJava | Reduces conversions and leverages existing code and skills |
+| External library returning **Flowable** | RxJava or adapter to Reactor | Can keep the API as-is or convert at the Publisher boundary |
+| Need Reactive Streams backpressure | Reactor **Flux** or RxJava **Flowable** | Both comply with the demand protocol |
+| Push events without demand and custom overflow policy accepted | RxJava **Observable** may fit | No request protocol; throttling must be designed explicitly |
+| One app needing both ecosystems | Pick one library as the primary model | Confine conversions to controlled adapters |
 
-Đây là hướng lựa chọn thực tế, không phải quy tắc cứng. RxJava có thể dùng cho backend và Reactor có thể dùng ngoài Spring. Điều quan trọng là thư viện phải phù hợp với hợp đồng của nguồn dữ liệu, framework và yêu cầu vận hành.
+These are practical guidelines, not rigid rules. RxJava can be used on the backend and Reactor can be used outside Spring. What matters is that the library matches the data source contracts, framework, and operational requirements.
 
-### 11. Những câu hỏi cần trả lời trước khi quyết định
+### 11. Questions to Answer Before Deciding
 
-Trước khi đưa Reactor hoặc RxJava vào một module, hãy xác định:
+Before introducing Reactor or RxJava into a module, determine:
 
-1. Framework web, driver cơ sở dữ liệu và SDK đang trả về kiểu dữ liệu nào?
-2. Một thao tác có thể hoàn tất rỗng, phải trả đúng một giá trị hay phát nhiều phần tử?
-3. Consumer có cần demand/backpressure không? Nguồn có hỗ trợ hoặc có thể thích nghi với demand không?
-4. Pipeline cần scheduler nào cho I/O blocking và công việc CPU-bound?
-5. Ứng dụng có cần context theo subscription cho tenant, trace hoặc correlation ID không?
-6. Công cụ kiểm thử nào đã được dùng và có hỗ trợ virtual time, demand, cancellation không?
-7. Nếu phải interop, ranh giới chuyển đổi nằm ở đâu và có giữ đúng error/cancellation semantics không?
-8. Đội ngũ có thể duy trì một mô hình reactive thống nhất hay phải hỗ trợ hai bộ API lâu dài?
+1. Which data types do the web framework, database driver, and SDK already return?
+2. Can an operation complete empty, must it return one value, or does it emit many elements?
+3. Does the consumer need demand/backpressure? Does the source support or adapt to demand?
+4. Which schedulers does the pipeline need for blocking I/O and CPU-bound work?
+5. Does the application need per-subscription context for tenant, trace, or correlation IDs?
+6. Which testing tools are already used, and do they support virtual time, demand, and cancellation?
+7. If interop is needed, where does the conversion boundary sit, and does it preserve error/cancellation semantics?
+8. Can the team maintain one unified reactive model, or must it support two API sets long-term?
 
-### 12. Nguyên tắc tích hợp và chuyển đổi
+### 12. Integration and Migration Principles
 
-Khi hai thư viện cùng tồn tại, hãy áp dụng một số nguyên tắc:
+When both libraries coexist, follow these principles:
 
-- Chọn một kiểu reactive làm hợp đồng chính trong mỗi module.
-- Đặt adapter tại ranh giới với thư viện trả về kiểu khác.
-- Chuyển đổi đúng cardinality: zero-or-one, exactly-one, completion-only hoặc many.
-- Giữ backpressure khi chuyển giữa **Flux** và **Flowable**; không vô tình đi qua **Observable** nếu cần demand.
-- Kiểm tra lại scheduler, error handling, retry và cancellation sau khi chuyển đổi.
-- Không gọi **subscribe()** lồng bên trong service chỉ để nối hai pipeline; trả về Publisher để caller điều phối vòng đời.
-- Viết kiểm thử ở hai phía adapter để xác nhận phần tử, lỗi, completion và cancellation.
+- Pick one reactive type system as the primary contract in each module.
+- Place adapters at boundaries with libraries returning different types.
+- Convert cardinality accurately: zero-or-one, exactly-one, completion-only, or many.
+- Preserve backpressure when converting between **Flux** and **Flowable**; avoid accidentally routing through **Observable** when demand is needed.
+- Re-verify schedulers, error handling, retry, and cancellation after conversion.
+- Do not call nested **subscribe()** inside a service just to link two pipelines; return a Publisher so the caller orchestrates lifecycle.
+- Write tests on both sides of the adapter to verify elements, errors, completion, and cancellation.
 
-Một module không nên để kiểu **Mono**, **Flux**, **Single**, **Maybe**, **Flowable** và **Observable** lan tràn qua mọi tầng nếu không có lý do rõ ràng. Việc giữ một abstraction nội bộ giúp thay đổi thư viện hoặc tích hợp thêm nguồn dữ liệu dễ kiểm soát hơn.
+A module should not let **Mono**, **Flux**, **Single**, **Maybe**, **Flowable**, and **Observable** types spread through every layer without clear justification. Maintaining an internal abstraction makes changing libraries or integrating additional data sources easier to control.
 
-### 13. Kết luận lựa chọn
+### 13. Selection Conclusion
 
-Nếu ứng dụng gắn chặt với Spring WebFlux và Spring Data reactive, Reactor thường giúp tích hợp tự nhiên và giữ kiểu dữ liệu xuyên suốt. Nếu hệ thống đã dùng RxJava hoặc thư viện chính trả về các kiểu RxJava, tiếp tục dùng RxJava có thể đơn giản và ít rủi ro hơn. Khi cần kết hợp hai hệ sinh thái, **Publisher** là ranh giới interop hữu ích cho **Flux**, **Mono** và **Flowable**; các kiểu khác cần được ánh xạ theo đúng cardinality và hợp đồng.
+If an application is closely tied to Spring WebFlux and reactive Spring Data, Reactor usually provides natural integration and keeps types consistent end-to-end. If the system already uses RxJava or key libraries return RxJava types, continuing with RxJava can be simpler and lower risk. When both ecosystems must work together, **Publisher** is a practical interop boundary for **Flux**, **Mono**, and **Flowable**; other types must be mapped according to their cardinality and contract.
 
-Lựa chọn tốt là lựa chọn giữ đúng ý nghĩa dữ liệu, demand, lỗi và vòng đời subscription trong môi trường thực tế. Hãy ưu tiên khả năng tích hợp, tính nhất quán của API và khả năng kiểm thử, rồi mới cân nhắc sự quen thuộc với tên toán tử. Cách tiếp cận này giúp module Java reactive phát triển ổn định dù sử dụng Reactor, RxJava hay kết hợp cả hai tại những ranh giới được xác định rõ.
+A good choice preserves data semantics, demand, errors, and subscription lifecycles in the real environment. Prioritize integration fit, API consistency, and testability before familiarity with operator names. This approach keeps Java reactive modules stable whether using Reactor, RxJava, or both at well-defined boundaries.

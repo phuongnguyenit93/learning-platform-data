@@ -1,19 +1,19 @@
-# JDK chạy Maven so với JDK dùng để biên dịch
+# The JDK Running Maven vs. the JDK Used for Compilation
 
-## 1. Ba phiên bản Java cần phân biệt
+## 1. Three Java versions to distinguish
 
-Khi sử dụng Maven để xây dựng một dự án Java, câu “dự án dùng Java 17” **chưa đủ** để biết Maven đang chạy và biên dịch bằng môi trường nào. Có ít nhất ba khái niệm độc lập:
+When using Maven to build a Java project, saying "the project uses Java 17" is **not enough** to know which environment Maven is running and compiling with. There are at least three independent concepts:
 
-1. **JDK chạy chính Maven (*Maven runtime JDK*)**: JDK chứa JVM khởi động tiến trình Maven, nạp Maven core và thực thi những plugin chạy trong cùng JVM ấy.
-2. **JDK dùng để biên dịch (*compiler JDK*)**: JDK cung cấp compiler `javac` cho Maven Compiler Plugin. Mặc định thường là JDK chạy Maven, nhưng có thể được thay bằng **Maven Toolchains** hoặc cấu hình compiler chạy external executable.
-3. **Phiên bản Java mà bytecode/API nhắm tới (*target release*)**: ví dụ `--release 17`, tương ứng Java 17 language level, public JDK APIs và class file major version 61.
+1. **The JDK running Maven itself (*Maven runtime JDK*)**: the JDK containing the JVM that starts the Maven process, loads Maven Core, and executes plugins running inside that same JVM.
+2. **The JDK used for compilation (*compiler JDK*)**: the JDK providing the `javac` compiler to the Maven Compiler Plugin. By default, this is usually the JDK running Maven, but it can be overridden via **Maven Toolchains** or by configuring the compiler to invoke an external executable.
+3. **The Java version targeted by bytecode/APIs (*target release*)**: for example `--release 17`, corresponding to the Java 17 language level, public JDK APIs, and class file major version 61.
 
-Ba giá trị **có thể trùng hoặc khác nhau**. Chẳng hạn:
+These three values **may match or differ**. For example:
 
 ```text
 JDK 21 ── java ──> Maven 3.x (Maven runtime JDK)
                     │
-                    ├── Maven Toolchains chọn JDK 17
+                    ├── Maven Toolchains selects JDK 17
                     │           │
                     │           └── javac 17
                     │                  │
@@ -21,35 +21,35 @@ JDK 21 ── java ──> Maven 3.x (Maven runtime JDK)
                     │                         │
                     │                         └── App.class major 61
                     │
-                    └── các Maven plugin khác
-                         có thể chạy trong JVM 21
-                         hoặc dùng toolchain nếu hỗ trợ
+                    └── other Maven plugins
+                         may run in JVM 21
+                         or use a toolchain if supported
 ```
 
-**Điểm quan trọng:** việc đổi `<maven.compiler.release>17</maven.compiler.release>` **không chuyển JVM đang chạy Maven sang JDK 17**; tương tự, việc `mvn -version` in “Java version: 21...” **không chứng minh** Compiler Plugin đã sử dụng `javac 21`.
+**Key point:** changing `<maven.compiler.release>17</maven.compiler.release>` **does not switch the JVM running Maven to JDK 17**; likewise, `mvn -version` printing "Java version: 21..." **does not prove** the Compiler Plugin used `javac 21`.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn sẽ biết:
+After this lesson, you will be able to:
 
-- Kiểm tra JDK thực sự khởi động Maven bằng `mvn -version` và phân biệt với `java -version`, `javac -version` trên terminal.
-- Giải thích vì sao mặc định Maven Compiler Plugin sử dụng JDK của tiến trình Maven, và khi nào hành vi đó thay đổi.
-- Dùng `maven.compiler.release`/`--release` để nhắm Java 17 mà không nhầm thành cơ chế chọn JDK.
-- Dùng `~/.m2/toolchains.xml` cùng Maven Toolchains Plugin để **biên dịch với JDK 17 trong khi Maven có thể chạy trên JDK 21**.
-- Kiểm chứng kết quả bằng log Toolchains, `javap -verbose` và một chương trình Java 17 chạy được.
-- Phân biệt JDK compile, JDK chạy unit/integration tests và JDK production; tránh lỗi compiler, runtime và CI.
+- Check the JDK actually starting Maven using `mvn -version` and distinguish it from `java -version` and `javac -version` in the terminal.
+- Explain why Maven Compiler Plugin uses the Maven process's JDK by default, and when that behavior changes.
+- Use `maven.compiler.release`/`--release` to target Java 17 without mistaking it for a JDK selection mechanism.
+- Use `~/.m2/toolchains.xml` together with the Maven Toolchains Plugin to **compile with JDK 17 while Maven runs on JDK 21**.
+- Verify results using Toolchains logs, `javap -verbose`, and a runnable Java 17 program.
+- Distinguish the compilation JDK, unit/integration test JVM, and production JDK to avoid compiler, runtime, and CI errors.
 
-## 2. JDK nào khởi động tiến trình Maven?
+## 2. Which JDK starts the Maven process?
 
-### 2.1. Kiểm tra đúng bằng `mvn -version`
+### 2.1. Inspecting properly with `mvn -version`
 
-Lệnh đầu tiên khi gặp lỗi môi trường là:
+The first command to run when encountering environment issues is:
 
 ```bash
 mvn -version
 ```
 
-Một output **minh họa** khi dùng Maven 3.9.x với JDK 21 có thể chứa:
+An **illustrative** output when running Maven 3.9.x on JDK 21 might contain:
 
 ```text
 Apache Maven 3.9.x (...)
@@ -59,13 +59,13 @@ Default locale: ...
 OS name: ...
 ```
 
-Đây **không phải stdout cố định**: Maven version, vendor, Java home và hệ điều hành phụ thuộc máy.
+This is **not fixed stdout**: Maven version, vendor, Java home, and OS depend on the machine.
 
-Dòng “Java version” cho biết **JVM mà tiến trình Maven đang chạy**. Dòng “Java home” cho biết môi trường Java của tiến trình đó. Không có dòng nào là bằng chứng tuyệt đối về compiler toolchain hoặc JDK mà Surefire sẽ dùng để fork test JVM.
+The "Java version" line tells you **the JVM running the Maven process**. The "Java home" line shows the Java installation for that process. Neither line is absolute proof of the compiler toolchain or the JDK Surefire will use to fork a test JVM.
 
-### 2.2. `JAVA_HOME`, `PATH`, `java` và `javac` có thể không đồng nhất
+### 2.2. `JAVA_HOME`, `PATH`, `java`, and `javac` may not align
 
-Với terminal Linux/macOS (Bash):
+In a Linux/macOS (Bash) terminal:
 
 ```bash
 echo "$JAVA_HOME"
@@ -76,14 +76,14 @@ javac -version
 mvn -version
 ```
 
-Kết quả có thể khác nhau:
+The results can differ:
 
-- `JAVA_HOME` là biến môi trường thường được Maven launcher script dùng để xác định Java installation.
-- `java -version` cho biết chương trình `java` mà shell tìm thấy theo `PATH`, không nhất thiết là JVM mà Maven launcher dùng.
-- `javac -version` cho biết `javac` trên `PATH`, **không tự chứng minh** đó là compiler đã được Maven Compiler Plugin chọn.
-- `mvn -version` trực tiếp cho biết JDK đang chạy Maven; đây là điểm xuất phát đáng tin cho việc kiểm tra Maven runtime.
+- `JAVA_HOME` is an environment variable typically used by the Maven launcher script to locate the Java installation.
+- `java -version` shows the `java` binary found by the shell on `PATH`, not necessarily the JVM used by the Maven launcher.
+- `javac -version` shows the `javac` on `PATH`, **not proving** that it is the compiler selected by the Maven Compiler Plugin.
+- `mvn -version` directly reports the JDK running Maven; this is the reliable starting point for checking the Maven runtime.
 
-Ví dụ giả định: `JAVA_HOME=/opt/jdks/jdk-21` trong khi `PATH` còn trỏ vào Java 17. `java -version` có thể in 17, còn `mvn -version` có thể báo 21 tùy launcher script; do đó phải so sánh đầy đủ, không phán đoán từ một biến.
+Hypothetical example: `JAVA_HOME=/opt/jdks/jdk-21` while `PATH` still points to Java 17. `java -version` may print 17 while `mvn -version` reports 21 depending on the launcher script; therefore, compare all outputs rather than assuming from a single variable.
 
 **Windows PowerShell:**
 
@@ -96,11 +96,11 @@ javac -version
 mvn -version
 ```
 
-Một số Windows Maven launcher kiểm tra `JAVA_HOME` trước khi chạy; các IDE, service wrappers hoặc CI agents có thể quản lý Java runtime theo cách riêng. Khi Maven được chạy từ **IntelliJ IDEA/Eclipse**, hãy kiểm tra **Maven runner JDK** trong IDE; Project SDK và Maven runner JDK không mặc nhiên là một.
+Some Windows Maven launchers check `JAVA_HOME` before starting; IDEs, service wrappers, or CI agents may manage Java runtimes in their own way. When running Maven from **IntelliJ IDEA/Eclipse**, check the **Maven runner JDK** in IDE settings; the Project SDK and the Maven runner JDK are not automatically the same.
 
-### 2.3. Đổi JDK chạy Maven
+### 2.3. Changing the JDK running Maven
 
-Ví dụ trên **Linux/macOS** khi máy đã cài JDK 21 vào đường dẫn minh họa:
+Example on **Linux/macOS** when JDK 21 is installed at the illustrative path:
 
 ```bash
 export JAVA_HOME=/opt/jdks/jdk-21
@@ -108,7 +108,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 mvn -version
 ```
 
-Ví dụ trên **Windows PowerShell** với đường dẫn minh họa:
+Example on **Windows PowerShell** with an illustrative path:
 
 ```powershell
 $env:JAVA_HOME = 'C:\JDKs\jdk-21'
@@ -116,45 +116,45 @@ $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 mvn -version
 ```
 
-**Chỉ chạy những lệnh trên sau khi thay đường dẫn cho đúng máy.** Chúng đổi môi trường của **terminal hiện tại**; không tự cài JDK và không bảo đảm IDE/CI job khác nhận cùng cấu hình.
+**Only run these commands after replacing the paths for your machine.** They modify the environment of the **current terminal**; they do not install a JDK and do not ensure other IDEs or CI jobs receive the same configuration.
 
-**Maven Wrapper** (`./mvnw`, `mvnw.cmd`) thường giúp pin **phiên bản bản phân phối Maven**, **không tự pin một JDK** theo cùng cách. Wrapper vẫn cần một Java runtime phù hợp với Maven distribution đang dùng. Một dự án có thể yêu cầu Maven 3.9.x, JDK chạy Maven 21, nhưng compiler toolchain JDK 17.
+**Maven Wrapper** (`./mvnw`, `mvnw.cmd`) helps pin the **Maven distribution version**, **not a JDK** in the same way. The Wrapper still needs a Java runtime compatible with the Maven distribution in use. A project can require Maven 3.9.x, Maven runtime JDK 21, and compiler toolchain JDK 17.
 
-### 2.4. Maven có yêu cầu JDK tối thiểu riêng
+### 2.4. Maven has its own minimum JDK requirement
 
-Maven và từng plugin có minimum Java/Maven requirements. Ví dụ **Maven 4 yêu cầu JDK 17 để chạy Maven**, nhưng điều đó **không** nói rằng mọi project xây với Maven 4 đều phải tạo bytecode Java 17. Khi dùng compiler phù hợp, có thể nhắm phiên bản Java cũ hơn; khi cần compiler khác, dùng Toolchains.
+Maven and individual plugins have minimum Java/Maven requirements. For example, **Maven 4 requires JDK 17 to run Maven**, yet that **does not** imply every project built with Maven 4 must produce Java 17 bytecode. With a suitable compiler, you can target an older Java version; when a different compiler is needed, use Toolchains.
 
-Đừng chọn JDK chạy Maven thấp hơn mức Maven distribution/plugin yêu cầu chỉ vì project muốn tạo bytecode cũ. Cách thiết kế thường đúng là **Maven chạy trên JDK được hỗ trợ** rồi compiler nhắm release phù hợp.
+Do not choose a JDK to run Maven that is lower than what the Maven distribution or plugin requires simply because the project targets older bytecode. The standard design is **running Maven on a supported JDK** and having the compiler target the appropriate release.
 
-## 3. Mặc định: Maven Compiler Plugin dùng compiler nào?
+## 3. Default: which compiler does Maven Compiler Plugin use?
 
-Trong project Maven `jar` thông thường, plugin `maven-compiler-plugin` có goals được bind vào lifecycle:
+In a typical `jar` Maven project, `maven-compiler-plugin` has goals bound to the lifecycle:
 
-- `compiler:compile` tại phase `compile`, biên dịch `src/main/java`.
-- `compiler:testCompile` tại phase `test-compile`, biên dịch `src/test/java`.
+- `compiler:compile` at phase `compile`, compiling `src/main/java`.
+- `compiler:testCompile` at phase `test-compile`, compiling `src/test/java`.
 
-Khi **không cấu hình toolchain hoặc external compiler đặc biệt**, Compiler Plugin mặc định sử dụng compiler `javac` liên quan đến **JDK đang thực thi Maven**. Vì vậy, Maven runtime JDK và compiler JDK thường trùng nhau trong dự án đơn giản.
+When **no toolchain or special external compiler is configured**, the Compiler Plugin defaults to the `javac` compiler associated with **the JDK executing Maven**. Thus, the Maven runtime JDK and compiler JDK usually match in simple projects.
 
-Ví dụ:
+Example:
 
 ```text
 JAVA_HOME = /opt/jdk-21
 mvn -version  → Java version 21
-POM không chọn compiler toolchain
-mvn compile  → Compiler Plugin mặc định dùng compiler của JDK 21
+POM selects no compiler toolchain
+mvn compile   → Compiler Plugin defaults to JDK 21's compiler
 ```
 
-Nhưng khi khai Maven Toolchains hoặc `fork=true` với `executable`, plugin có thể sử dụng compiler khác. **Không dựa vào `mvn -version` để xác nhận compiler JDK sau khi đã có các cấu hình này.**
+However, when Maven Toolchains or `fork=true` with `executable` is configured, the plugin can invoke a different compiler. **Do not rely on `mvn -version` to verify the compiler JDK once those configurations are present.**
 
-### Plugin khác có nhất thiết dùng compiler JDK?
+### Do other plugins necessarily use the compiler JDK?
 
-Không. Maven core và nhiều plugin goals chạy trong JVM chứa Maven. Một số plugin hỗ trợ JDK Toolchains để chạy các công cụ bên ngoài (compiler, Javadoc, Surefire/Failsafe, Jarsigner...), và một số plugin có tham số chọn JDK/JVM riêng. Các plugin không hỗ trợ Toolchains vẫn có thể sử dụng JDK đang chạy Maven hoặc logic của chúng.
+No. Maven Core and many plugin goals execute inside Maven's JVM. Some plugins support JDK Toolchains to run external tools (compiler, Javadoc, Surefire/Failsafe, Jarsigner, etc.), and some plugins have their own JDK/JVM parameters. Plugins that do not support Toolchains continue using the JDK running Maven or their own logic.
 
-Đặc biệt, **Surefire/Failsafe và test runtime** cần được kiểm tra riêng: có thể dùng JDK toolchain, `jdkToolchain`, `jvm` hoặc cơ chế fork theo cấu hình/version plugin. Compile bằng JDK 17 **chưa chứng minh** unit tests đã chạy trên Java 17.
+In particular, **Surefire/Failsafe and the test runtime** must be verified separately: they may use a JDK toolchain, `jdkToolchain`, `jvm`, or fork settings depending on plugin configuration and version. Compiling with JDK 17 **does not prove** unit tests ran on Java 17.
 
-## 4. `--release 17` điều khiển cái gì và không điều khiển cái gì?
+## 4. What does `--release 17` control and what does it not control?
 
-Trong POM Maven 3/model 4.0.0, cách thông dụng để nhắm Java 17:
+In a Maven 3 / model 4.0.0 POM, the standard way to target Java 17 is:
 
 ```xml
 <properties>
@@ -163,7 +163,7 @@ Trong POM Maven 3/model 4.0.0, cách thông dụng để nhắm Java 17:
 </properties>
 ```
 
-Hoặc cấu hình trực tiếp:
+Or configured directly:
 
 ```xml
 <plugin>
@@ -176,56 +176,56 @@ Hoặc cấu hình trực tiếp:
 </plugin>
 ```
 
-Cả hai là **đoạn cấu hình**, cần đặt trong `<project>`/`<build><plugins>` hợp lệ. Chọn một cách phù hợp với mô hình quản lý POM; không cần đặt hai giá trị mâu thuẫn nhau.
+Both are **configuration snippets** that belong inside a valid `<project>`/`<build><plugins>`. Pick one approach suited to your POM management style; do not set two conflicting values.
 
-Khi compiler là JDK 17+, `javac --release 17` hướng đến:
+When the compiler is JDK 17+, `javac --release 17` targets:
 
-1. **Java language level 17** — kiểm tra cú pháp Java 17 trở xuống.
-2. **Java SE public APIs của release 17** — ngăn code tình cờ gọi các API JDK chỉ xuất hiện trong phiên bản cao hơn.
-3. **Class file version phù hợp với Java 17** — major version **61**.
+1. **Java language level 17** — enforces Java 17 or lower syntax.
+2. **Java SE public APIs of release 17** — prevents code from accidentally calling JDK APIs introduced in higher versions.
+3. **Class file version matching Java 17** — major version **61**.
 
-`--release` **không**:
+`--release` **does not**:
 
-- Cài đặt JDK 17.
-- Chuyển `JAVA_HOME` hoặc JVM chạy Maven thành JDK 17.
-- Chỉ định đường dẫn compiler executable nếu không có Toolchains/external compiler config.
-- Bảo đảm mọi **thư viện bên thứ ba** tương thích Java 17; dependencies có thể chứa class file tạo cho JDK cao hơn.
-- Bảo đảm code chạy thành công trên JDK 17 nếu logic, module flags, native libs, reflection, startup arguments hay runtime environment không phù hợp.
-- Tự quyết định JDK chạy test, Maven plugin hoặc ứng dụng production.
+- Install JDK 17.
+- Switch `JAVA_HOME` or the JVM running Maven to JDK 17.
+- Specify the path to a compiler executable without Toolchains or external compiler config.
+- Guarantee every **third-party library** is Java 17-compatible; dependencies may contain class files compiled for a higher JDK.
+- Guarantee code succeeds on JDK 17 if logic, module flags, native libs, reflection, startup arguments, or runtime environment are incompatible.
+- Automatically determine the JDK running tests, Maven plugins, or the production application.
 
-### 4.1. Compiler JDK 21 có thể tạo bytecode Java 17
+### 4.1. A JDK 21 compiler can produce Java 17 bytecode
 
-Giả sử:
+Suppose:
 
 ```text
-Maven runtime JDK   = 21
-Compiler JDK        = 21
+Maven runtime JDK      = 21
+Compiler JDK           = 21
 maven.compiler.release = 17
 ```
 
-Compiler `javac 21` có thể tạo class files nhắm Java 17 và từ chối các API chuẩn chỉ xuất hiện sau Java 17. **Không nhất thiết phải cài JDK 17 chỉ để tạo bytecode Java 17**, nếu dùng compiler mới hơn và `--release 17` phù hợp.
+The `javac 21` compiler can emit class files targeting Java 17 and reject standard APIs introduced after Java 17. **You do not strictly need JDK 17 installed just to generate Java 17 bytecode**, as long as you use a newer compiler with `--release 17`.
 
-Nhưng để **thử chạy thực tế trên Java 17**, bạn vẫn nên có Java 17 runtime trong test matrix. Ngoài ra, công cụ annotation processor/plugin, dependencies và build logic có thể có minimum JDK riêng.
+However, to **actually run tests on Java 17**, you should still have a Java 17 runtime in your test matrix. Furthermore, annotation processors, plugins, dependencies, and build logic may impose their own minimum JDK requirements.
 
-### 4.2. Compiler JDK 17 không thể tự tạo `--release 21`
+### 4.2. A JDK 17 compiler cannot produce `--release 21`
 
 ```text
-Maven runtime JDK   = 21
-Compiler JDK        = 17 (toolchain)
+Maven runtime JDK      = 21
+Compiler JDK           = 17 (toolchain)
 maven.compiler.release = 21
 ```
 
-Cấu hình này **không hợp lệ** cho compiler `javac 17` vì nó không biết release 21. Lỗi thường giống:
+This configuration is **invalid** for `javac 17` because it knows nothing about release 21. A typical error looks like:
 
 ```text
 error: release version 21 not supported
 ```
 
-Muốn tạo bytecode/API Java 21, phải chọn compiler thực sự hỗ trợ release 21 (chẳng hạn JDK 21), bất kể Maven đang chạy bằng JDK nào. Không thể sửa chỉ bằng cách nâng phiên bản Maven Plugin nếu compiler không hỗ trợ target ấy.
+To generate Java 21 bytecode/APIs, you must choose a compiler that genuinely supports release 21 (such as JDK 21), regardless of which JDK Maven runs on. You cannot fix this merely by upgrading the Maven Plugin version if the compiler does not support that target.
 
-### 4.3. So sánh `--release` với `source` và `target`
+### 4.3. Comparing `--release` with `source` and `target`
 
-Cách cũ:
+Older style:
 
 ```xml
 <properties>
@@ -234,9 +234,9 @@ Cách cũ:
 </properties>
 ```
 
-Khi biên dịch bằng JDK mới hơn, chỉ đặt `source=8`, `target=8` **không bảo đảm** code chỉ sử dụng Java SE 8 APIs. Code có thể biên dịch sang bytecode major 52 mà vẫn tham chiếu một API JDK xuất hiện sau Java 8, dẫn đến lỗi runtime trên Java 8.
+When compiling on a newer JDK, setting only `source=8`, `target=8` **does not guarantee** code only uses Java SE 8 APIs. Code can compile to major 52 bytecode while still referencing a JDK API added after Java 8, causing runtime failures on Java 8.
 
-Nếu compiler hỗ trợ `--release 8`, nên dùng:
+If the compiler supports `--release 8`, prefer:
 
 ```xml
 <properties>
@@ -244,25 +244,25 @@ Nếu compiler hỗ trợ `--release 8`, nên dùng:
 </properties>
 ```
 
-để compiler đồng thời giới hạn language level, bytecode target và Java platform APIs. Đây là ví dụ khái niệm cho Java 8, **không phải thay đổi trực tiếp** đối với bài thực hành có code `record` Java 17 ở dưới.
+so the compiler restricts language level, bytecode target, and Java platform APIs simultaneously. This is a conceptual Java 8 example, **not a direct edit** to the Java 17 `record` lab below.
 
-**Ví dụ phát hiện API không tương thích:** `"hi".repeat(2)` là API xuất hiện từ Java 11. Nếu code dùng API này mà compiler mới nhận `--release 8`, compiler sẽ từ chối vì Java 8 không có method đó. Với chỉ source/target 8 trên compiler mới và classpath platform mặc định, lỗi có thể không được phát hiện đúng lúc compile.
+**Example of catching an incompatible API:** `"hi".repeat(2)` is an API introduced in Java 11. If code calls this API while a newer compiler receives `--release 8`, the compiler rejects it because Java 8 lacks that method. With only `source`/`target` 8 on a newer compiler and default platform classpath, the mistake may go undetected at compile time.
 
-## 5. Bảng các tổ hợp thường gặp
+## 5. Table of common combinations
 
-| Maven runtime JDK | Compiler JDK | `--release` | Kết quả kỳ vọng khi mọi plugin tương thích |
+| Maven runtime JDK | Compiler JDK | `--release` | Expected result when all plugins are compatible |
 | --- | --- | --- | --- |
-| 17 | 17 mặc định | 17 | Compile Java 17; bytecode major 61 |
-| 21 | 21 mặc định | 17 | Vẫn có thể compile cho Java 17, major 61 |
-| 21 | **17 qua Toolchains** | 17 | Maven chạy trên 21, compiler là 17, major 61 |
-| 17 | **21 qua Toolchains** | 21 | Có thể compile Java 21 nếu plugin/Maven runtime hỗ trợ; major 65 |
-| 21 | **17 qua Toolchains** | 21 | **Lỗi**: javac 17 không hỗ trợ release 21 |
-| 17 | 17 mặc định | 11 | Compile cho Java 11 nếu source/APIs phù hợp; major 55 |
-| 11 | **17 qua Toolchains** | 17 | Có thể trong Maven/plugin tương thích JDK 11; không suy rằng mọi plugin chạy được |
+| 17 | 17 default | 17 | Compiles Java 17; bytecode major 61 |
+| 21 | 21 default | 17 | Still compiles for Java 17, major 61 |
+| 21 | **17 via Toolchains** | 17 | Maven runs on 21, compiler is 17, major 61 |
+| 17 | **21 via Toolchains** | 21 | Can compile Java 21 if plugin/Maven runtime supports it; major 65 |
+| 21 | **17 via Toolchains** | 21 | **Error**: `javac 17` does not support release 21 |
+| 17 | 17 default | 11 | Compiles for Java 11 if source/APIs match; major 55 |
+| 11 | **17 via Toolchains** | 17 | Possible if Maven/plugins support JDK 11; do not assume every plugin works |
 
-Các hàng trên mô tả nguyên lý, **không bảo đảm mọi bộ Maven/plugin/vendor chạy được trên mọi JDK**. Toolchain chỉ thay công cụ ở những plugin nhận biết toolchain, chứ không đổi JDK của tiến trình Maven.
+The rows above describe principles and **do not guarantee every Maven/plugin/vendor combination works on every JDK**. A toolchain only switches the tool used by toolchain-aware plugins; it does not switch the Maven process's JDK.
 
-Class file major version phổ biến:
+Common class file major versions:
 
 | Java release | Major version |
 | --- | --- |
@@ -271,17 +271,17 @@ Class file major version phổ biến:
 | Java 17 | 61 |
 | Java 21 | 65 |
 
-**`javap -verbose` có thể xác minh bytecode**, còn `mvn -version` xác minh Maven runtime. Muốn biết compiler thực sự được chọn phải kiểm tra cấu hình/log Toolchains hoặc plugin compiler.
+**`javap -verbose` verifies bytecode**, whereas `mvn -version` verifies the Maven runtime. To know which compiler was actually selected, check Toolchains or Compiler Plugin configuration and logs.
 
-## 6. Maven Toolchains: chọn compiler JDK độc lập với Maven JVM
+## 6. Maven Toolchains: choosing the compiler JDK independently of Maven's JVM
 
-**Maven Toolchains** là cơ chế chính thức để project yêu cầu **công cụ xây dựng** cụ thể mà không gắn đường dẫn JDK cố định vào POM. Cấu hình thường gồm:
+**Maven Toolchains** is the official mechanism for a project to request specific **build tools** without hardcoding JDK paths in the POM. Setup typically involves:
 
-- **`pom.xml`**: khai toolchain requirements bằng Maven Toolchains Plugin và cho plugin ấy tham gia lifecycle.
-- **`~/.m2/toolchains.xml`**: ánh xạ một toolchain phù hợp đến **đường dẫn JDK đã cài trên máy build**.
-- **Toolchain-aware plugins**: như Compiler Plugin có thể dùng JDK đã được chọn thay vì JDK Maven đang chạy.
+- **`pom.xml`**: declares toolchain requirements via Maven Toolchains Plugin and binds it to the lifecycle.
+- **`~/.m2/toolchains.xml`**: maps a matching toolchain to the **JDK path installed on the build machine**.
+- **Toolchain-aware plugins**: such as Compiler Plugin, which can use the selected JDK instead of the JDK running Maven.
 
-Luồng:
+Flow:
 
 ```text
 pom.xml
@@ -304,11 +304,11 @@ pom.xml
          compile with --release 17
 ```
 
-`toolchains.xml` chứa đường dẫn cục bộ theo từng máy. Không commit đường dẫn riêng của laptop vào POM chung. Nếu CI có cách cài đặt JDK khác, CI có thể tạo `toolchains.xml` thích hợp trước khi chạy Maven.
+`toolchains.xml` holds machine-specific local paths. Do not commit personal laptop paths into a shared POM. If CI installs JDKs differently, CI can generate an appropriate `toolchains.xml` before invoking Maven.
 
-### 6.1. File `~/.m2/toolchains.xml`
+### 6.1. The `~/.m2/toolchains.xml` file
 
-Ví dụ dành cho máy Linux đã cài **Temurin JDK 17**:
+Example for a Linux machine with **Temurin JDK 17** installed:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -326,15 +326,15 @@ Ví dụ dành cho máy Linux đã cài **Temurin JDK 17**:
 </toolchains>
 ```
 
-**Bắt buộc thay `/opt/jdks/temurin-17` thành đường dẫn JDK 17 thực sự.** Thư mục `jdkHome` là **root của JDK**, không phải thư mục `bin` và không phải đường dẫn đến file `javac`.
+**You must replace `/opt/jdks/temurin-17` with the real JDK 17 path.** `jdkHome` is the **root of the JDK**, not the `bin` directory and not the path to `javac`.
 
-Với Windows, đường dẫn có thể là `C:\JDKs\jdk-17` (ghi đúng đường dẫn của máy) và đặt file tại `%USERPROFILE%\.m2\toolchains.xml`.
+On Windows, the path might be `C:\JDKs\jdk-17` (using the machine's actual path), with the file placed at `%USERPROFILE%\.m2\toolchains.xml`.
 
-`<provides>` là metadata để toolchains plugin khớp requirement; `<configuration><jdkHome>` mới trỏ đến JDK thực tế. **Không cố ý khai “version 17” cho một JDK 21** để lừa bộ chọn. Plugin dựa trên metadata và trạng thái cài đặt; kiểm chứng compiler thực tế khi xử lý lỗi.
+`<provides>` holds metadata for the toolchains plugin to match requirements; `<configuration><jdkHome>` points to the actual JDK. **Do not intentionally declare "version 17" for a JDK 21 installation** to trick the selector. The plugin relies on metadata and installation state; verify the actual compiler when debugging.
 
-### 6.2. Toolchains Plugin trong POM
+### 6.2. Toolchains Plugin in the POM
 
-Đoạn cấu hình:
+Configuration snippet:
 
 ```xml
 <plugin>
@@ -359,15 +359,15 @@ Với Windows, đường dẫn có thể là `C:\JDKs\jdk-17` (ghi đúng đư�
 </plugin>
 ```
 
-Đoạn này cần nằm dưới `<build><plugins>` của POM hoàn chỉnh. Goal `toolchains:toolchain` có default phase `validate`, vì vậy execution không cần khai `<phase>validate</phase>` để được gọi đúng ở ví dụ này. Khi phase validate chạy, plugin tìm một JDK có metadata khớp trong toolchains.xml và đưa lựa chọn vào build context cho các plugin hỗ trợ.
+This snippet belongs under `<build><plugins>` in a complete POM. The `toolchains:toolchain` goal defaults to the `validate` phase, so the execution does not need `<phase>validate</phase>` to run properly in this example. During `validate`, the plugin finds a matching JDK entry in `toolchains.xml` and places the selection into the build context for supporting plugins.
 
-**Điều kiện khớp:** cả `version=17` và `vendor=temurin` phải phù hợp với thông tin trong `<provides>`. Với các vendor khác, hãy chọn tiêu chí phù hợp thay vì copy nguyên từ ví dụ.
+**Matching conditions:** both `version=17` and `vendor=temurin` must match `<provides>`. For other vendors, adjust the criteria rather than copying the example verbatim.
 
-**Quan trọng:** Maven Toolchains Plugin **không tự cài JDK**. Nếu chưa có JDK 17 đúng đường dẫn hoặc không có entry khớp, build có thể lỗi ở validate trước khi Compiler Plugin chạy.
+**Important:** Maven Toolchains Plugin **does not install JDKs**. If JDK 17 is missing at that path or no entry matches, the build can fail during `validate` before Compiler Plugin ever runs.
 
-### 6.3. Toolchain cụ thể cho Compiler Plugin
+### 6.3. Plugin-specific toolchain for Compiler Plugin
 
-Nếu không muốn dùng một toolchain chung cho các plugin tương thích, Compiler Plugin cũng hỗ trợ cấu hình `jdkToolchain` riêng trong các phiên bản phù hợp:
+If you do not want a shared toolchain across all compatible plugins, Compiler Plugin also supports its own `jdkToolchain` configuration in supported versions:
 
 ```xml
 <plugin>
@@ -383,15 +383,15 @@ Nếu không muốn dùng một toolchain chung cho các plugin tương thích, 
 </plugin>
 ```
 
-Đây là **đoạn cấu hình minh họa thay thế**, không cần thêm vào ví dụ POM bên dưới. `jdkToolchain` riêng của Compiler Plugin có thể **ưu tiên hơn** toolchain toàn build đã chọn, theo tài liệu của plugin. Cần có JDK matching/được cấu hình phù hợp trong toolchains; đây không phải lệnh download JDK.
+This is an **alternative illustrative snippet** and does not need to be added to the POM example below. Compiler Plugin's own `jdkToolchain` can **take precedence over** the build-wide toolchain selected earlier, per plugin documentation. A matching/configured JDK must still exist in toolchains; this is not a JDK download command.
 
-Chỉ dùng nhiều cơ chế chọn JDK cùng lúc khi có chủ đích. Nếu Compiler dùng JDK khác trong khi Surefire/Javadoc vẫn dùng một JDK khác, bạn phải kiểm tra sự tương thích của cả pipeline.
+Only combine multiple JDK selection mechanisms intentionally. If Compiler uses one JDK while Surefire/Javadoc uses another, verify compatibility across the entire pipeline.
 
-## 7. Thực hành Java 17: Maven chạy JDK 21 nhưng compile bằng JDK 17
+## 7. Java 17 hands-on lab: Maven runs on JDK 21 while compiling with JDK 17
 
-Dự án này **có thể chạy độc lập** với một module, JDK 17 đã cài, Maven 3.x tương thích với plugin versions, và local toolchains.xml. Nếu có thêm JDK 21, bạn có thể chạy Maven bằng JDK 21 để quan sát rõ hai phiên bản khác nhau. Nếu chỉ có JDK 17, vẫn build được và kiểm chứng bytecode 17, nhưng chưa minh họa sự khác nhau giữa hai JDK trên cùng máy.
+This project **can run standalone** as a single module with JDK 17 installed, Maven 3.x compatible with the plugin versions, and a local `toolchains.xml`. If you also have JDK 21, you can run Maven on JDK 21 to clearly observe the two different versions. If you only have JDK 17, you can still build and verify Java 17 bytecode, though you will not observe two different JDKs on the same machine.
 
-### 7.1. Cấu trúc thư mục
+### 7.1. Directory structure
 
 ```text
 jdk-toolchain-lab/
@@ -400,13 +400,13 @@ jdk-toolchain-lab/
     ├── Message.java
     └── App.java
 
-# Ngoài project, trên máy người dùng:
+# Outside the project, on the user's machine:
 ~/.m2/toolchains.xml
 ```
 
-Không có parent POM hay dependency ngoài trong ứng dụng Java; Maven chỉ cần tải các plugins build khi cần. File toolchains.xml là **cấu hình môi trường máy**, không phải source file cần được copy vào repository Git.
+There is no parent POM or external application dependency; Maven only downloads build plugins if needed. `toolchains.xml` is **machine environment configuration**, not a source file to commit into a Git repository.
 
-### 7.2. POM đầy đủ — `jdk-toolchain-lab/pom.xml`
+### 7.2. Complete POM — `jdk-toolchain-lab/pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -469,17 +469,17 @@ Không có parent POM hay dependency ngoài trong ứng dụng Java; Maven chỉ
 </project>
 ```
 
-Giải thích các điểm then chốt:
+Explanation of key points:
 
-1. `<maven.compiler.release>17</maven.compiler.release>` đặt **Java release đích**, không chọn JDK.
-2. `maven-toolchains-plugin` tìm một JDK **version 17, vendor temurin** và làm toolchain ấy khả dụng cho các plugin hỗ trợ.
-3. `maven-compiler-plugin` phiên bản `3.13.0` dùng compiler tương ứng khi toolchain đã được chọn.
-4. `maven-jar-plugin` đóng gói class/resources thành JAR, không tự tạo fat JAR chứa dependency.
-5. `maven-surefire-plugin` là test runner plugin; project không có test source nên không có output test ứng dụng cần chốt.
-6. `<packaging>jar</packaging>` làm các compile/test/JAR goals phù hợp được bind theo default lifecycle.
-7. Nếu Maven đang chạy JDK 21, plugin vẫn được JVM của Maven nạp/chạy; Toolchains chỉ chọn công cụ JDK cho những goals hỗ trợ.
+1. `<maven.compiler.release>17</maven.compiler.release>` sets the **target Java release**, not the JDK selection.
+2. `maven-toolchains-plugin` looks up a **version 17, vendor temurin** JDK and makes that toolchain available to supporting plugins.
+3. `maven-compiler-plugin` version `3.13.0` uses the corresponding compiler once the toolchain is selected.
+4. `maven-jar-plugin` packages classes/resources into a JAR; it does not create a fat JAR with dependencies.
+5. `maven-surefire-plugin` is the test runner plugin; this project has no test sources, so there is no application test output to verify.
+6. `<packaging>jar</packaging>` binds the appropriate compile/test/JAR goals in the default lifecycle.
+7. If Maven runs on JDK 21, plugins are still loaded/run by Maven's JVM; Toolchains only chooses the JDK tool for supporting goals.
 
-### 7.3. Java source dùng tính năng Java 17
+### 7.3. Java source using a Java 17 feature
 
 File `src/main/java/demo/Message.java`:
 
@@ -490,7 +490,7 @@ public record Message(String text) {
 }
 ```
 
-`record` được Java hỗ trợ chính thức từ Java 16, nên mã này được JDK 17 biên dịch với `--release 17`.
+`record` became officially supported in Java 16, so this code is compiled by JDK 17 with `--release 17`.
 
 File `src/main/java/demo/App.java`:
 
@@ -508,22 +508,22 @@ public final class App {
 }
 ```
 
-Các tên package, class, file trùng khớp: `demo.Message` ở `Message.java` và `demo.App` ở `App.java`. Không cần dependency ngoài để biên dịch/chạy.
+Package, class, and file names match: `demo.Message` in `Message.java` and `demo.App` in `App.java`. No external dependencies are needed to compile or run.
 
-### 7.4. Chuẩn bị JDK 17 toolchain và Maven runtime
+### 7.4. Preparing the JDK 17 toolchain and Maven runtime
 
-Trước tiên đảm bảo `~/.m2/toolchains.xml` chứa entry JDK 17 đã minh họa ở mục 6.1; đường dẫn `jdkHome` phải tồn tại và có chương trình `bin/javac`.
+First make sure `~/.m2/toolchains.xml` contains the JDK 17 entry shown in Section 6.1; `jdkHome` must exist and contain `bin/javac`.
 
-Kiểm tra JDK 17 trực tiếp trên **Linux/macOS** bằng đường dẫn bạn đã cấu hình:
+Check JDK 17 directly on **Linux/macOS** using your configured path:
 
 ```bash
 /opt/jdks/temurin-17/bin/java -version
 /opt/jdks/temurin-17/bin/javac -version
 ```
 
-Đây là **đường dẫn minh họa**, thay theo máy. `java -version` và `javac -version` thường in version ra stderr/stdout tùy lệnh.
+These are **illustrative paths**; substitute your machine's paths. `java -version` and `javac -version` print version info to stderr/stdout depending on the binary.
 
-Để **Maven chạy trên JDK 21** trong terminal Bash đã cài JDK 21:
+To run **Maven on JDK 21** in a Bash terminal with JDK 21 installed:
 
 ```bash
 export JAVA_HOME=/opt/jdks/temurin-21
@@ -531,89 +531,89 @@ export PATH="$JAVA_HOME/bin:$PATH"
 mvn -version
 ```
 
-Kỳ vọng `mvn -version` cho thấy Maven runtime Java 21. Tuy nhiên toolchains.xml vẫn **chỉ JDK 17** đã khai ở `jdkHome`; Maven JVM và compiler JDK vì vậy có thể khác nhau.
+`mvn -version` should report Maven runtime Java 21. Meanwhile, `toolchains.xml` still **points to JDK 17** in `jdkHome`; thus, Maven's JVM and the compiler JDK can differ.
 
-Nếu không có JDK 21, **không cần cài thêm chỉ để hoàn thành bài**: chạy Maven trên JDK 17 cũng hợp lệ, miễn `toolchains.xml` chọn đúng JDK và release là 17.
+If you do not have JDK 21, **you do not need to install it just to complete this lesson**: running Maven on JDK 17 is also valid, provided `toolchains.xml` selects a valid JDK and `release` is 17.
 
 ### 7.5. Build
 
-Tại thư mục `jdk-toolchain-lab/` chứa POM:
+Inside `jdk-toolchain-lab/` containing the POM:
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-Giải thích:
+Explanation:
 
-- `-B` dùng batch mode, `-ntp` giảm log transfer progress.
-- `clean` dọn output `target/` trước khi build.
-- `verify` đi qua lifecycle tới verify, gồm compile, test và package.
-- Goal `toolchains:toolchain` được gọi ở `validate`, trước goal `compiler:compile`.
-- Compiler Plugin chọn compiler thông qua toolchain JDK 17 đã được setup.
-- `maven.compiler.release=17` yêu cầu compiler biên dịch cho Java 17.
+- `-B` enables batch mode, and `-ntp` suppresses transfer progress logs.
+- `clean` clears `target/` output before building.
+- `verify` runs the lifecycle through `verify`, including compile, test, and package.
+- Goal `toolchains:toolchain` runs in `validate`, before `compiler:compile`.
+- Compiler Plugin selects its compiler via the configured JDK 17 toolchain.
+- `maven.compiler.release=17` tells the compiler to compile for Java 17.
 
-Bạn có thể thấy thông điệp trong log gần giống:
+You may see log lines similar to:
 
 ```text
 Required toolchain: jdk [ version='17' vendor='temurin' ]
 Found matching toolchain for type jdk: JDK[/opt/jdks/temurin-17]
 ```
 
-Đây là **minh họa thông tin cần tìm**, không phải toàn bộ stdout cố định hoặc cam kết log giống hệt giữa các phiên bản Maven.
+This illustrates **what information to look for**, not fixed full stdout or a guarantee of identical log formatting across Maven versions.
 
-Nếu Maven báo không tìm được toolchain, **không đổi release thành 21 để né lỗi**; hãy kiểm tra `~/.m2/toolchains.xml`, vendor/version khai báo và `jdkHome` đúng.
+If Maven reports no matching toolchain found, **do not change `release` to 21 to bypass the error**; inspect `~/.m2/toolchains.xml`, the declared vendor/version, and the exact `jdkHome`.
 
-### 7.6. Chạy chương trình Java
+### 7.6. Run the Java program
 
-Sau build, đứng tại `jdk-toolchain-lab/`:
+After building, from `jdk-toolchain-lab/`:
 
 ```bash
 java -cp target/classes demo.App
 ```
 
-**Stdout chính xác của `App.main`:**
+**Exact stdout of `App.main`:**
 
 ```text
 Build targets Java 17
 ```
 
-Nếu terminal `java` hiện tại là JDK 21, JVM 21 vẫn chạy được class files target Java 17 (trong điều kiện ứng dụng không phụ thuộc môi trường khác không tương thích). Để kiểm tra **JDK 17 runtime thực sự**, dùng đường dẫn Java 17:
+If the current terminal's `java` is JDK 21, JVM 21 can still execute class files targeting Java 17 (provided the app has no other incompatible runtime dependencies). To test on an **actual JDK 17 runtime**, specify the Java 17 path:
 
 ```bash
 /opt/jdks/temurin-17/bin/java -cp target/classes demo.App
 ```
 
-Stdout **cũng** là:
+Stdout is **also**:
 
 ```text
 Build targets Java 17
 ```
 
-Đường dẫn Java 17 cần thay theo máy. Chương trình chỉ dùng JDK standard library, không cần thêm JAR dependency vào classpath.
+Adjust the Java 17 path for your machine. The program only uses the JDK standard library and requires no extra JAR dependencies on the classpath.
 
-**Windows PowerShell** với JDK 17 tại `C:\JDKs\jdk-17`:
+**Windows PowerShell** with JDK 17 at `C:\JDKs\jdk-17`:
 
 ```powershell
 & 'C:\JDKs\jdk-17\bin\java.exe' -cp target\classes demo.App
 ```
 
-Đây là ví dụ đường dẫn Windows, phải sửa nếu máy cài JDK ở nơi khác.
+This is an example Windows path and must be edited if JDK is installed elsewhere on your machine.
 
-### 7.7. Kiểm tra class file major version
+### 7.7. Inspect the class file major version
 
-Lệnh sau đọc class file do compiler tạo, không dựa vào việc Maven in version nào:
+The following command inspects the class file produced by the compiler rather than relying on whichever version Maven printed:
 
 ```bash
 javap -verbose target/classes/demo/App.class
 ```
 
-Trong output dài, tìm dòng:
+In the long output, find the line:
 
 ```text
 major version: 61
 ```
 
-**61** là class file major version của Java 17. Trên Bash có thể lọc:
+**61** is the Java 17 class file major version. In Bash you can filter:
 
 ```bash
 javap -verbose target/classes/demo/App.class | grep "major version"
@@ -625,11 +625,11 @@ Windows PowerShell:
 javap -verbose target\classes\demo\App.class | Select-String 'major version'
 ```
 
-Kết quả là bằng chứng bytecode target Java 17. Tuy nhiên **nó chưa đủ chứng minh compiler JDK là 17**: JDK 21 cũng có thể tạo major 61 qua `--release 17`. Để xác minh **compiler được chọn**, xem log Toolchains/Compiler Plugin và path `jdkHome` đã cấu hình.
+The result proves the bytecode targets Java 17. However, **it does not by itself prove the compiler JDK was 17**: JDK 21 can also produce major 61 via `--release 17`. To verify **which compiler was chosen**, inspect Toolchains/Compiler Plugin logs and the configured `jdkHome` path.
 
-### 7.8. Kiểm tra Maven runtime và release là hai giá trị khác
+### 7.8. Verify Maven runtime and release are two different values
 
-Vẫn trong project:
+Still inside the project:
 
 ```bash
 mvn -version
@@ -637,17 +637,17 @@ mvn -q help:evaluate -Dexpression=java.version -DforceStdout
 mvn -q help:evaluate -Dexpression=maven.compiler.release -DforceStdout
 ```
 
-- `mvn -version`: JDK chạy Maven.
-- `java.version` khi đánh giá trong Maven là Java system property của JVM Maven; nếu Maven chạy JDK 21, giá trị có thể là `21.0.x` (phụ thuộc vendor/build).
-- `maven.compiler.release`: kỳ vọng **17** do POM khai.
+- `mvn -version`: the JDK running Maven.
+- `java.version` when evaluated inside Maven is the Java system property of Maven's JVM; if Maven runs on JDK 21, the value may be `21.0.x` (depending on vendor/build).
+- `maven.compiler.release`: expected to be **17** as declared in the POM.
 
-Một giá trị `java.version` là 21 cùng `maven.compiler.release` là 17 **không phải cấu hình lỗi**. Chúng trả lời **hai câu hỏi khác nhau**.
+Seeing `java.version` equal to 21 alongside `maven.compiler.release` equal to 17 **is not a misconfiguration**. They answer **two different questions**.
 
-Nếu không muốn tải Maven Help Plugin chỉ để đọc properties, có thể xem `mvn -version` và `pom.xml`; ở build thực tế, effective POM cũng giúp xác định cấu hình release cuối cùng.
+If you do not want to download Maven Help Plugin just to inspect properties, you can inspect `mvn -version` and `pom.xml`; in real builds, the effective POM also helps determine the final `release` configuration.
 
-## 8. Không dùng Toolchains: chỉ chọn Java release
+## 8. Without Toolchains: selecting only the Java release
 
-Trường hợp phổ biến: máy/CI chỉ cần một JDK 21 và ứng dụng phải chạy trên Java 17. Có thể dùng POM đơn giản hơn:
+A common scenario: a machine/CI only needs JDK 21, while the application must run on Java 17. A simpler POM can be used:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -676,15 +676,15 @@ Trường hợp phổ biến: máy/CI chỉ cần một JDK 21 và ứng dụng 
 </project>
 ```
 
-Nếu đây là POM của một project có `src/main/java` chứa code **phù hợp Java 17**, Maven Compiler Plugin sẽ nhắm release 17 với compiler mặc định của JDK Maven (ví dụ JDK 21). **Không có toolchain selection** trong POM này.
+If this is the POM of a project whose `src/main/java` contains **Java 17-compatible code**, Maven Compiler Plugin will target release 17 using the default compiler of Maven's JDK (for example, JDK 21). There is **no toolchain selection** in this POM.
 
-**Khi nào đủ?** Khi muốn tạo bytecode đúng version/API và không cần một compiler vendor/version riêng.
+**When is this sufficient?** When you want bytecode and APIs at the right version and do not need a specific compiler vendor or version.
 
-**Khi nào cần Toolchains?** Khi bộ xây dựng phải dùng **chính JDK được chọn** khác JDK chạy Maven (ví dụ compiler JDK 17, Maven JVM 21), hoặc khi nhiều toolchain-aware plugins cùng cần nhất quán công cụ JDK.
+**When are Toolchains needed?** When the build must use **an exact selected JDK** different from the JDK running Maven (e.g., JDK 17 compiler, JDK 21 Maven JVM), or when multiple toolchain-aware plugins must consistently use the same JDK tool.
 
-## 9. Cách khác: `fork=true` và chỉ định `javac` bên ngoài
+## 9. Alternative: `fork=true` and specifying an external `javac`
 
-Maven Compiler Plugin còn hỗ trợ dùng compiler bên ngoài bằng cấu hình `fork` và `executable`:
+Maven Compiler Plugin also supports an external compiler using `fork` and `executable`:
 
 ```xml
 <plugin>
@@ -699,38 +699,38 @@ Maven Compiler Plugin còn hỗ trợ dùng compiler bên ngoài bằng cấu h�
 </plugin>
 ```
 
-Đây là **đoạn minh họa cần đặt trong `build/plugins`**, dành cho môi trường kiểu Unix. Bạn cần set `JDK17_HOME` đúng đường dẫn JDK trước khi chạy Maven:
+This is an **illustrative snippet to place under `build/plugins`**, intended for Unix-like environments. You must set `JDK17_HOME` to a valid JDK path before running Maven:
 
 ```bash
 export JDK17_HOME=/opt/jdks/temurin-17
 mvn clean compile
 ```
 
-Khi `fork=true`, Compiler Plugin có thể gọi `javac` từ `<executable>` thay cho compiler in-process mặc định. Đây là cách có thể dùng khi cần tùy biến riêng compiler nhưng **không** tự cấu hình Javadoc/Surefire/Jarsigner cùng dùng JDK ấy.
+When `fork=true`, Compiler Plugin can invoke `javac` from `<executable>` instead of the default in-process compiler. This works when only the compiler needs customization, though it **does not** configure Javadoc, Surefire, or Jarsigner to use that same JDK.
 
-Với nhiều plugin, **Toolchains thường dễ quản lý và ít hardcode đường dẫn hơn**. Trong Windows, đường dẫn executable cần `javac.exe` và separator Windows thích hợp; không copy đường dẫn `/bin/javac` nguyên sang Windows.
+Across multiple plugins, **Toolchains is usually easier to manage and avoids hardcoding paths**. On Windows, the executable path needs `javac.exe` and appropriate Windows separators; do not copy `/bin/javac` directly onto Windows.
 
-Không nên đồng thời khai Toolchains và `executable` với kỳ vọng hai JDK độc lập cùng dùng cho một compile goal. Nếu có nhiều cơ chế, hãy đọc documentation/plugin effective configuration để xác định đường compiler thực tế.
+Do not declare both Toolchains and `executable` expecting two independent JDKs to run for the same compile goal. When multiple mechanisms exist, consult the documentation and plugin effective configuration to identify the actual compiler path.
 
-## 10. Maven runtime, compiler và JDK chạy tests
+## 10. Maven runtime, compiler, and the JDK running tests
 
-Một project có thể:
+A project can have:
 
 ```text
-JDK chạy Maven          = 21
-JDK compile main source = 17
-JDK test compilation    = 17
-JDK thực thi unit tests = 21 hoặc 17 (tùy Surefire/toolchain/fork)
-JDK production runtime  = 17
+JDK running Maven            = 21
+JDK compiling main sources   = 17
+JDK compiling test sources   = 17
+JDK executing unit tests     = 21 or 17 (depends on Surefire/toolchain/fork)
+JDK production runtime       = 17
 ```
 
-Đây là **các trục cần xác minh riêng**.
+These are **axes that must be verified independently**.
 
-### 10.1. Surefire/Failsafe có toolchain-aware
+### 10.1. Surefire/Failsafe are toolchain-aware
 
-Maven Surefire/Failsafe có hỗ trợ JDK Toolchains trong các phiên bản phù hợp. Nếu đã chọn default JDK toolchain tại `validate`, các plugin toolchain-aware có thể dùng nó, nhưng kết quả còn tùy plugin version và cấu hình fork. Một số trường hợp bạn cần chọn riêng JDK qua `jdkToolchain` hoặc cấu hình `jvm` của test plugin.
+Maven Surefire/Failsafe support JDK Toolchains in compatible versions. If a default JDK toolchain is selected during `validate`, toolchain-aware plugins can pick it up, though the exact result depends on plugin version and fork configuration. In some scenarios you may select a dedicated JDK via `jdkToolchain` or the test plugin's `jvm` parameter.
 
-Ví dụ **đoạn cấu hình Surefire** để yêu cầu JDK 17 (chỉ dùng khi phiên bản plugin hỗ trợ tham số):
+Example **Surefire configuration snippet** requiring JDK 17 (only use when the plugin version supports the parameter):
 
 ```xml
 <plugin>
@@ -745,44 +745,44 @@ Ví dụ **đoạn cấu hình Surefire** để yêu cầu JDK 17 (chỉ dùng k
 </plugin>
 ```
 
-Đoạn này **không phải POM độc lập**. Nó minh họa cách yêu cầu riêng toolchain test runner, không bắt buộc phải thêm vào demo một module ở trên vì demo không có unit tests.
+This snippet is **not a standalone POM**. It illustrates how to request a specific test-runner toolchain and is unnecessary in the single-module demo above since that demo has no unit tests.
 
-Nếu thực sự cần chứng minh tests chạy trên Java 17, viết một test kiểm tra `Runtime.version().feature()` hoặc `System.getProperty("java.version")` rồi chạy trong **test runner được cấu hình đúng**. Chỉ xem `mvn -version` không đủ.
+If you truly need to prove tests execute on Java 17, write a test asserting `Runtime.version().feature()` or `System.getProperty("java.version")` and run it in a **properly configured test runner**. Checking `mvn -version` alone is not enough.
 
-### 10.2. Chạy thử trên JDK đích là bước độc lập
+### 10.2. Testing on the target JDK is an independent step
 
-Ngay cả khi compiler tạo bytecode major 61 và dùng `--release 17`, nên chạy integration/smoke test trên **JDK 17 runtime**:
+Even when the compiler produces major 61 bytecode and enforces `--release 17`, run integration/smoke tests on a **JDK 17 runtime**:
 
-- Classpath dependencies có thể chứa bytecode target Java 21 khiến Java 17 không load được.
-- Reflection, agent, native code hoặc startup flags có thể thay đổi giữa releases.
-- Java 17 và Java 21 có thể có khác biệt về hành vi/hệ sinh thái khi app chạy thật.
-- Unit tests chạy trong Maven JVM 21 có thể bỏ sót lỗi chỉ xuất hiện trên JDK 17.
+- Classpath dependencies may contain bytecode targeting Java 21 that Java 17 cannot load.
+- Reflection, agents, native code, or startup flags can change between releases.
+- Java 17 and Java 21 can exhibit ecosystem/runtime behavior differences when the app actually executes.
+- Unit tests running in a Java 21 Maven JVM can miss bugs that only surface on JDK 17.
 
-Nên phân biệt **compile compatibility** và **runtime compatibility**. Compiler là lớp kiểm tra rất cần thiết, nhưng không thay thế test trên runtime target.
+Distinguish **compile compatibility** from **runtime compatibility**. The compiler is an essential check, but it does not replace testing on the target runtime.
 
-### 10.3. Maven Enforcer Plugin kiểm tra Java version gì?
+### 10.3. What Java version does Maven Enforcer Plugin check?
 
-Rule `requireJavaVersion` của Maven Enforcer Plugin thông thường kiểm tra **Java version của môi trường Maven đang chạy**, không mặc nhiên kiểm tra compiler toolchain đã chọn. Nếu bạn đặt rule yêu cầu `[17,18)` trong khi Maven chạy JDK 21 nhưng toolchain compiler là JDK 17, rule có thể fail dù compile target chính xác.
+The `requireJavaVersion` rule of Maven Enforcer Plugin typically checks the **Java version of the environment running Maven**, not automatically the selected compiler toolchain. If you set a rule requiring `[17,18)` while Maven runs on JDK 21 with a JDK 17 compiler toolchain, the rule can fail even though the compile target is accurate.
 
-Dùng Enforcer để bảo vệ **minimum JDK cần cho Maven/plugin** khi có chủ đích, và dùng Toolchains/Compiler Plugin để quản lý **compiler và release**. Đừng dùng Enforcer rule để suy ra chắc chắn `javac` toolchain version.
+Use Enforcer to enforce the **minimum JDK required for Maven/plugins** when intentional, and use Toolchains/Compiler Plugin to manage **the compiler and release**. Do not rely on an Enforcer rule to infer the `javac` toolchain version.
 
-## 11. CI và IDE: các nguồn khác biệt thường thấy
+## 11. CI and IDE: common sources of divergence
 
-### 11.1. Trong CI
+### 11.1. In CI
 
-Ở CI, có thể có nhiều nơi chọn Java:
+In CI, Java can be chosen in multiple places:
 
-- CI image hoặc base container có JDK mặc định.
-- Step setup JDK đặt `JAVA_HOME`/`PATH` cho Maven.
-- Maven Wrapper chọn Maven distribution version.
-- `toolchains.xml` được tạo/sao chép tại user home của runner.
-- Maven Toolchains Plugin chọn JDK compiler.
-- Surefire/Failsafe có thể chọn test JVM riêng.
-- Production image/host có runtime JDK/JRE khác.
+- The CI image or base container has a default JDK.
+- A JDK setup step configures `JAVA_HOME`/`PATH` for Maven.
+- Maven Wrapper selects the Maven distribution version.
+- `toolchains.xml` is generated or copied into the runner's user home.
+- Maven Toolchains Plugin selects the compiler JDK.
+- Surefire/Failsafe may select a separate test JVM.
+- The production image/host has a different runtime JDK/JRE.
 
-Nếu workflow **chỉ cài JDK 21** nhưng POM yêu cầu Toolchains **JDK 17**, bước toolchains có thể fail vì không tìm thấy JDK 17. Cài cả hai JDK, cấu hình `toolchains.xml` khớp đường dẫn thực, rồi chạy Maven. Không nhầm “đã cài Java 17” với “Java 17 đã được khai làm toolchain cho project”.
+If a workflow **only installs JDK 21** while the POM requires a **JDK 17** toolchain, the toolchains step will fail because JDK 17 cannot be found. Install both JDKs, generate `toolchains.xml` with the real paths, and then run Maven. Do not confuse "Java 17 is installed" with "Java 17 is registered as a toolchain for the project."
 
-**Pipeline thực tế nên kiểm tra:**
+**A practical pipeline should inspect:**
 
 ```bash
 mvn -version
@@ -790,57 +790,57 @@ mvn -B -ntp clean verify
 javap -verbose target/classes/demo/App.class
 ```
 
-Sau đó chạy ứng dụng/test trên JDK target. Nếu dự án nhiều module, chọn đúng module/class để `javap` kiểm tra.
+Then run the application/tests on the target JDK. In multi-module projects, select the right module/class for `javap` inspection.
 
-### 11.2. Trong IntelliJ IDEA/Eclipse
+### 11.2. In IntelliJ IDEA / Eclipse
 
-Các khái niệm IDE có thể khác nhau:
+IDE concepts can diverge across:
 
-- Project SDK / language level của editor.
-- JDK chạy Maven import/runner.
-- JDK dùng IDE compiler khi build qua IDE.
-- JDK thực thi unit tests qua IDE.
-- Maven Toolchains configuration khi build bằng Maven.
+- The editor's Project SDK / language level.
+- The JDK running Maven import/runner.
+- The JDK used by the IDE's internal compiler when building via the IDE.
+- The JDK executing unit tests via the IDE.
+- Maven Toolchains configuration when building with Maven.
 
-Một project có thể highlight cú pháp Java 17 nhưng Maven runner dùng JDK 11; build Maven báo “release version 17 not supported”. Hoặc IDE tự build thành công bằng JDK 21 nhưng CI Maven dùng JDK 17 và fail do source đã dùng Java 21 API.
+A project may highlight Java 17 syntax while the Maven runner uses JDK 11; the Maven build then reports `"release version 17 not supported"`. Or the IDE builds fine on JDK 21 while CI Maven uses JDK 17 and fails because the source used a Java 21 API.
 
-Để điều tra, chạy **chính Maven command** trong terminal hoặc IDE Maven tool window, kiểm tra `mvn -version` của môi trường đó, effective POM và compiler selection. Không trộn kết quả IDE-built classes với Maven-built classes khi đối chiếu.
+To investigate, run the **exact Maven command** in a terminal or the IDE Maven tool window, and check `mvn -version` in that environment, the effective POM, and toolchain selection. Do not mix IDE-built classes with Maven-built classes when comparing.
 
-### 11.3. Maven Daemon (`mvnd`) hoặc build service dài hạn
+### 11.3. Maven Daemon (`mvnd`) or long-lived build services
 
-Một số công cụ build giữ JVM/process tồn tại để tái sử dụng, vì vậy thay `JAVA_HOME` trong terminal **không nhất thiết đổi JVM của daemon đã khởi động từ trước**. Khi nghi môi trường bị giữ lại, kiểm tra trạng thái daemon và chạy Maven process mới với JDK mong muốn theo hướng dẫn công cụ. Không tự gán mọi lỗi compiler là do Maven core.
+Some build tools keep a persistent JVM/process alive for reuse, so changing `JAVA_HOME` in a terminal **does not necessarily change the JVM of an already-running daemon**. When suspecting a stale cached environment, check the daemon's status and launch a fresh Maven process with the desired JDK per the tool's documentation. Do not automatically blame every compiler error on Maven Core.
 
-## 12. Các lỗi đặc trưng và cách đọc đúng
+## 12. Characteristic errors and how to read them correctly
 
-| Lỗi/triệu chứng | Giải thích thường gặp | Cách xử lý |
+| Error / symptom | Common explanation | How to resolve |
 | --- | --- | --- |
-| `release version 17 not supported` | Compiler được chọn thấp hơn JDK 17, hoặc compiler khác không hỗ trợ release | Xác nhận compiler path/version; chọn JDK 17+ hoặc sửa release |
-| `release version 21 not supported` | Đang dùng `javac 17` nhưng yêu cầu release 21 | Dùng JDK 21 compiler hoặc giảm target khi source phù hợp |
-| `No toolchain matched... jdk [ version='17' ]` | Thiếu entry/toolchain, vendor không khớp, hoặc jdkHome sai | Kiểm tra `~/.m2/toolchains.xml`, đường dẫn thực, version/vendor |
-| `invalid target release: 17` | Compiler không hỗ trợ target 17 | Kiểm tra compiler JDK/đường executable |
-| `UnsupportedClassVersionError` | Runtime JVM quá cũ so với bytecode của một class được load | Dùng JVM đủ mới hoặc biên dịch/rebuild đúng release |
-| `NoSuchMethodError` sau khi chạy trên JDK cũ | Có thể tham chiếu API/library không tương thích, hoặc dependency conflict | Kiểm tra `--release`, dependency versions và runtime classpath |
-| `cannot find symbol` khi giảm release | Mã dùng API/cú pháp không có ở release cũ | Sửa code hoặc nâng release mục tiêu |
-| `The JAVA_HOME environment variable is not defined correctly` | Launcher không tìm được Java home hợp lệ | Sửa `JAVA_HOME` về JDK root, không phải `bin` hay `java.exe` |
-| `mvn -version` in 21 nhưng `javap` major 61 | Maven chạy Java 21, bytecode nhắm Java 17 | Bình thường nếu `--release 17`; kiểm tra toolchain để biết compiler |
-| `javac -version` in 21 nhưng Toolchains chọn 17 | Compiler trên shell PATH khác compiler Maven chọn | Không nhất thiết là lỗi; xem log Toolchains/Compiler |
-| Test pass JDK 21, chạy JDK 17 lỗi | Runtime tests dùng JDK khác hoặc dependency/API không tương thích | Chạy test/smoke trên JDK 17 thực; kiểm tra dependencies |
-| Maven/plugin không khởi động trên JDK cũ | Maven distribution hoặc plugin đòi JDK tối thiểu cao hơn | Đổi JDK chạy Maven; giữ compiler target độc lập khi cần |
-| IDE build OK, CLI build FAIL | IDE JDK và Maven runner/toolchain khác nhau | So sánh Java runtime/compile settings ở cả hai |
+| `release version 17 not supported` | Selected compiler is older than JDK 17, or another compiler lacks release support | Verify compiler path/version; pick JDK 17+ or adjust release |
+| `release version 21 not supported` | Using `javac 17` while requesting release 21 | Use a JDK 21 compiler or lower target if source permits |
+| `No toolchain matched... jdk [ version='17' ]` | Missing entry/toolchain, vendor mismatch, or bad `jdkHome` | Check `~/.m2/toolchains.xml`, real path, and version/vendor |
+| `invalid target release: 17` | Compiler does not support target 17 | Check compiler JDK / executable path |
+| `UnsupportedClassVersionError` | Runtime JVM is older than the bytecode of a loaded class | Use a sufficiently new JVM or recompile/rebuild with the right release |
+| `NoSuchMethodError` when running on older JDK | May reference an incompatible API/library, or dependency conflict | Check `--release`, dependency versions, and runtime classpath |
+| `cannot find symbol` when lowering release | Code uses an API/syntax absent in the older release | Rewrite code or raise the target release |
+| `The JAVA_HOME environment variable is not defined correctly` | Launcher cannot locate a valid Java home | Point `JAVA_HOME` to the JDK root, not `bin` or `java.exe` |
+| `mvn -version` prints 21 while `javap` shows major 61 | Maven runs on Java 21, bytecode targets Java 17 | Normal when `--release 17`; check toolchains to identify the compiler |
+| `javac -version` prints 21 while Toolchains selects 17 | Shell `PATH` compiler differs from Maven's selected compiler | Not necessarily an error; inspect Toolchains/Compiler logs |
+| Tests pass on JDK 21, fail on JDK 17 | Test runtime used a different JDK or incompatible dependency/API | Run tests/smoke checks on real JDK 17; inspect dependencies |
+| Maven/plugin fails to start on older JDK | Maven distribution or plugin requires a higher minimum JDK | Switch the JDK running Maven while keeping compiler target independent |
+| IDE build OK, CLI build FAIL | IDE JDK and Maven runner/toolchain differ | Compare Java runtime/compile settings in both |
 
-**Cách đọc lỗi:** lấy **dòng lỗi gốc + version compiler thực sự được chọn**, không chỉ số Java trong `pom.xml`. Nếu có toolchains, câu hỏi đầu tiên là toolchain nào được chọn và `jdkHome` có trỏ đúng JDK hay không.
+**How to read errors:** inspect the **exact root error line + the actual selected compiler version**, not just the Java number in `pom.xml`. If toolchains are enabled, the first question is which toolchain was selected and whether `jdkHome` points to a real JDK.
 
-## 13. Quy trình chẩn đoán có thứ tự
+## 13. Ordered diagnostic workflow
 
-### Bước 1 — xác định đúng Maven CLI đang chạy
+### Step 1 — identify the exact Maven CLI running
 
 ```bash
 mvn -version
 ```
 
-Ghi lại Maven version, Java version, Java home và OS. Nếu project dùng Wrapper, chạy `./mvnw -version` (hoặc `mvnw.cmd -version` trên Windows) để kiểm tra Maven distribution và JVM theo lối chạy thật của dự án.
+Record Maven version, Java version, Java home, and OS. If the project uses the Wrapper, run `./mvnw -version` (or `mvnw.cmd -version` on Windows) to inspect the Maven distribution and JVM as the project actually runs it.
 
-### Bước 2 — đối chiếu shell Java với Maven
+### Step 2 — compare shell Java with Maven
 
 ```bash
 echo "$JAVA_HOME"
@@ -848,101 +848,101 @@ java -version
 javac -version
 ```
 
-Đừng coi `javac -version` là kết luận cuối nếu POM có Toolchains hoặc `fork/executable`. Nó chỉ là một dữ kiện để so sánh.
+Do not treat `javac -version` as the final word if the POM uses Toolchains or `fork`/`executable`. It is only one data point for comparison.
 
-### Bước 3 — xem effective POM
+### Step 3 — inspect the effective POM
 
 ```bash
 mvn help:effective-pom
 ```
 
-Tìm `maven.compiler.release`, Compiler Plugin, Toolchains Plugin, `jdkToolchain`, `fork`, `executable`, các profiles và plugin management. Ở multi-module project, dùng `-f path/to/pom.xml` hoặc chọn module phù hợp để không xem nhầm POM aggregator.
+Check `maven.compiler.release`, Compiler Plugin, Toolchains Plugin, `jdkToolchain`, `fork`, `executable`, active profiles, and plugin management. In a multi-module project, pass `-f path/to/pom.xml` or select the target module so you do not inspect the wrong aggregator POM.
 
-### Bước 4 — xem toolchain selection trong log
+### Step 4 — check toolchain selection in logs
 
 ```bash
 mvn -B -ntp clean compile
 ```
 
-Nếu Toolchains Plugin chạy, tìm “Required toolchain” và “Found matching toolchain”. Nếu cần nhiều thông tin hơn:
+If Toolchains Plugin runs, look for `"Required toolchain"` and `"Found matching toolchain"`. If more detail is needed:
 
 ```bash
 mvn -B -ntp -e clean compile
 ```
 
-Khi thật sự cần debug sâu, `-X` cho thêm thông tin cấu hình; log có thể chứa local paths, repository URL và dữ liệu nhạy cảm khác, nên redact trước khi chia sẻ. Không bật debug chung trên CI có credentials nếu không có lý do.
+When deep debugging is truly required, `-X` reveals more configuration details; logs may expose local paths, repository URLs, and other sensitive data, so redact before sharing. Do not leave debug logging enabled in CI jobs with credentials without a clear reason.
 
-### Bước 5 — xác minh bytecode, không đoán từ POM
+### Step 5 — verify bytecode rather than guessing from the POM
 
 ```bash
 javap -verbose target/classes/demo/App.class
 ```
 
-Kỳ vọng major 61 với Java 17 release. Lưu ý `javap` có thể đọc class được tạo từ build **cũ** nếu bạn không chạy `clean`; hãy kiểm tra timestamp và dọn `target/` đúng cách khi muốn chứng minh output mới.
+Expect major 61 for Java 17 release. Note that `javap` can read a class created by an **old** build if you skip `clean`; verify timestamps and clean `target/` properly when proving fresh output.
 
-### Bước 6 — chạy trên runtime mục tiêu
+### Step 6 — run on the target runtime
 
 ```bash
 /opt/jdks/temurin-17/bin/java -cp target/classes demo.App
 ```
 
-Thay đường dẫn theo máy. Với project có dependency ngoài, `target/classes` một mình có thể không đủ; cần runtime classpath đầy đủ hoặc launcher/package phù hợp.
+Adjust the path for your machine. In projects with external dependencies, `target/classes` alone may be insufficient; provide the full runtime classpath or an appropriate launcher/package.
 
-### Bước 7 — xác minh test runtime và production
+### Step 7 — verify test runtime and production
 
-Đọc cấu hình Surefire/Failsafe/toolchains và thực thi test matrix trên phiên bản Java mà production yêu cầu. Với Docker, kiểm tra runtime image JDK/JRE/tag; không mặc định image compiler và image runtime là một.
+Inspect Surefire/Failsafe/toolchains configuration and execute the test matrix on the Java version required by production. For Docker, inspect the runtime image JDK/JRE/tag; never assume the builder image and runtime image are identical.
 
-## 14. Bài tập suy luận
+## 14. Reasoning exercises
 
-**Bài 1:** `mvn -version` in Java 21. POM có `maven.compiler.release=17` và **không có Toolchains**. Compiler Plugin mặc định dùng JDK nào?
+**Exercise 1:** `mvn -version` prints Java 21. The POM sets `maven.compiler.release=17` and **has no Toolchains**. Which JDK does Compiler Plugin use by default?
 
-**Đáp án:** Thông thường compiler của JDK chạy Maven là **21**, nhưng compiler nhận target `--release 17` và tạo bytecode major 61 (nếu source/dependencies tương thích). `--release` không tự chuyển sang `javac 17`.
+**Answer:** Typically the compiler of the JDK running Maven (**21**), while receiving target `--release 17` and emitting major 61 bytecode (if sources and dependencies are compatible). `--release` does not switch to `javac 17`.
 
-**Bài 2:** Maven chạy trên JDK 21; POM có Toolchains yêu cầu JDK 17 và `toolchains.xml` trỏ đúng JDK 17. `mvn -version` sẽ in gì?
+**Exercise 2:** Maven runs on JDK 21; the POM configures Toolchains requiring JDK 17 and `toolchains.xml` points to a real JDK 17. What will `mvn -version` print?
 
-**Đáp án:** Vẫn in **Java 21** của Maven JVM. Toolchains chọn **JDK 17** cho compiler/toolchain-aware goals tương ứng; `mvn -version` không đổi.
+**Answer:** It still prints **Java 21** for Maven's JVM. Toolchains selects **JDK 17** for the compiler and toolchain-aware goals; `mvn -version` does not change.
 
-**Bài 3:** Bạn có JDK 17 compiler, nhưng POM đặt `<release>21</release>`. Có thể build Java 21 bằng cách chỉ nâng Maven version?
+**Exercise 3:** You have a JDK 17 compiler, yet the POM sets `<release>21</release>`. Can you build Java 21 simply by upgrading the Maven version?
 
-**Đáp án:** Không. Compiler thực tế phải hỗ trợ release 21. Maven version không tự biến `javac 17` thành `javac 21`.
+**Answer:** No. The actual compiler must support release 21. Upgrading Maven cannot turn `javac 17` into `javac 21`.
 
-**Bài 4:** Compiler tạo major version 61. Có thể kết luận compiler chạy trên JDK 17?
+**Exercise 4:** The compiler produces major version 61. Can you conclude the compiler ran on JDK 17?
 
-**Đáp án:** Không. JDK 21 với `--release 17` cũng có thể tạo major 61. Phải kiểm tra compiler selection/log/toolchain.
+**Answer:** No. JDK 21 with `--release 17` also produces major 61. Check compiler selection, logs, and toolchains.
 
-**Bài 5:** Một library bên thứ ba chứa class major 65, còn ứng dụng được compile `--release 17`. Chạy trên Java 17 có chắc chắn thành công?
+**Exercise 5:** A third-party library contains major 65 classes while your app is compiled with `--release 17`. Is running on Java 17 guaranteed to succeed?
 
-**Đáp án:** Không. Một dependency đã build cho Java 21 có thể không load được trên Java 17, bất kể class của ứng dụng target 17.
+**Answer:** No. A dependency built for Java 21 may fail to load on Java 17, regardless of your app classes targeting 17.
 
-**Bài 6:** Surefire tests chạy trên Java 21, production Java 17. Compile `--release 17` đã đủ an toàn chưa?
+**Exercise 6:** Surefire tests run on Java 21 while production runs Java 17. Is compiling with `--release 17` safe enough?
 
-**Đáp án:** Chưa. Cần test runtime Java 17 trong CI/smoke/integration, kiểm tra dependencies, native integration, reflection và runtime options.
+**Answer:** Not yet. You need runtime tests on Java 17 in CI/smoke/integration checks, verifying dependencies, native integration, reflection, and runtime flags.
 
-**Bài 7:** Lỗi “No toolchain matched” có thể sửa bằng cách chỉ thay `<maven.compiler.release>21</maven.compiler.release>` không?
+**Exercise 7:** Can a `"No toolchain matched"` error be fixed merely by changing `<maven.compiler.release>21</maven.compiler.release>`?
 
-**Đáp án:** Không. Toolchain selection đang thiếu/mismatch JDK; đổi target không tự cài JDK hoặc sửa `toolchains.xml`.
+**Answer:** No. Toolchain selection is missing or mismatched a JDK; changing the target neither installs a JDK nor fixes `toolchains.xml`.
 
-## 15. Checklist trước khi kết luận project đang dùng đúng Java
+## 15. Checklist before concluding a project uses the right Java version
 
-- [ ] Tôi đã chạy `mvn -version` của **chính terminal/CI/IDE runner** đang build.
-- [ ] Tôi phân biệt Java runtime của Maven với Java trên shell PATH và `JAVA_HOME`.
-- [ ] Tôi biết Compiler Plugin đang dùng compiler mặc định, Toolchains hay `fork/executable`.
-- [ ] Nếu có Toolchains, `~/.m2/toolchains.xml` trỏ đúng JDK cài thật và version/vendor khớp.
-- [ ] Tôi đã chọn release mục tiêu bằng `maven.compiler.release` hoặc plugin configuration.
-- [ ] Tôi hiểu `--release` không tự cài/chọn JDK và không nâng khả năng compiler cũ.
-- [ ] Tôi đã kiểm tra `javap -verbose` thấy class file major đúng release mong muốn.
-- [ ] Tôi không suy rằng bytecode đúng major là bằng chứng compiler JDK đúng version.
-- [ ] Tôi đã kiểm tra JDK test runner (Surefire/Failsafe) riêng với Maven JVM nếu cần.
-- [ ] Tôi đã thử chạy trên **runtime JDK** mà ứng dụng sẽ thực sự sử dụng.
-- [ ] Tôi đã kiểm tra bytecode của dependencies bên thứ ba khi có lỗi `UnsupportedClassVersionError`.
-- [ ] Tôi đã pin Maven/plugin versions hợp lý và ghi nhận JDK minimum requirements.
-- [ ] Tôi không để path riêng của một máy thành yêu cầu hardcoded trong POM của cả nhóm.
-- [ ] Trên CI, các JDK cần thiết được cài và cung cấp trong cùng job theo đúng quyền/cấu hình.
-- [ ] Sau khi đổi Java version, tôi chạy `mvn clean verify` và smoke/integration tests phù hợp.
+- [ ] I ran `mvn -version` in the **exact terminal, CI, or IDE runner** executing the build.
+- [ ] I distinguished Maven's Java runtime from Java on the shell `PATH` and `JAVA_HOME`.
+- [ ] I know whether Compiler Plugin uses the default compiler, Toolchains, or `fork`/`executable`.
+- [ ] If using Toolchains, `~/.m2/toolchains.xml` points to an actual installed JDK with matching version/vendor.
+- [ ] I set the target release via `maven.compiler.release` or plugin configuration.
+- [ ] I understand `--release` neither installs/selects a JDK nor extends an older compiler's capabilities.
+- [ ] I ran `javap -verbose` and observed the class file major version matching the expected release.
+- [ ] I do not assume matching bytecode major version proves the compiler JDK version.
+- [ ] I verified the test runner JDK (Surefire/Failsafe) separately from Maven's JVM if needed.
+- [ ] I tested running on the **runtime JDK** the application will actually use.
+- [ ] I checked third-party dependency bytecode whenever encountering `UnsupportedClassVersionError`.
+- [ ] I pinned Maven/plugin versions sensibly and documented minimum JDK requirements.
+- [ ] I avoided hardcoding one machine's local path in the team's shared POM.
+- [ ] In CI, required JDKs are installed and provisioned inside the same job with proper permissions/configuration.
+- [ ] After changing Java versions, I ran `mvn clean verify` and relevant smoke/integration tests.
 
-**Tóm tắt:** `JAVA_HOME`/Maven launcher quyết định **JVM khởi động Maven**; Maven Compiler Plugin mặc định có thể dùng compiler của JVM đó, nhưng **Toolchains** hoặc external `javac` cho phép chọn **JDK biên dịch độc lập**. `maven.compiler.release` xác định **ngôn ngữ, API chuẩn và bytecode đích**, không phải lựa chọn JDK. Để xác minh đúng, kết hợp **`mvn -version` + log Compiler/Toolchains + `javap` + thử chạy trên runtime mục tiêu**.
+**Summary:** `JAVA_HOME` and the Maven launcher determine **the JVM that starts Maven**; Maven Compiler Plugin defaults to that JVM's compiler, while **Toolchains** or an external `javac` allow choosing **an independent compilation JDK**. `maven.compiler.release` governs **language syntax, standard APIs, and target bytecode**, not JDK selection. To verify accurately, combine **`mvn -version` + Compiler/Toolchains logs + `javap` + executing on the target runtime**.
 
-## Tài liệu Apache Maven và Java chính thức
+## Official Apache Maven and Java Documentation
 
 - [Apache Maven — Guide to Using Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains.html)
 - [Apache Maven Toolchains Plugin — Usage](https://maven.apache.org/plugins/maven-toolchains-plugin/usage.html)

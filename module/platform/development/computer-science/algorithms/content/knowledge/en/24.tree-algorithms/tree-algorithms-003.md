@@ -1,16 +1,16 @@
-# Duyệt Euler để chuyển cây con thành một đoạn
+# Euler Tour to Flatten Subtrees into Ranges
 
-**Duyệt Euler để chuyển cây con thành một đoạn** là kỹ thuật gán cho mỗi đỉnh của **cây có gốc** một vị trí liên tiếp theo thứ tự DFS, sao cho **mọi đỉnh thuộc cây con của u nằm gọn trong đúng một đoạn liên tiếp** của mảng mới. Sau bước biến đổi này, những yêu cầu như *tính tổng giá trị cây con*, *cộng đồng loạt vào các đỉnh trong cây con*, hoặc *đổi giá trị một đỉnh* có thể xử lý bằng các cấu trúc dữ liệu mảng như **prefix sum, Fenwick tree hoặc segment tree có lazy propagation**.
+**Euler tour to flatten subtrees into ranges** is a technique that assigns each vertex of a **rooted tree** a contiguous position in DFS order so that **every vertex in the subtree of u lies inside a single contiguous segment** of the new array. After this transformation, operations such as *computing a subtree's value sum*, *adding a value to all vertices in a subtree*, or *updating a single vertex's value* can be handled by array data structures like **prefix sums, Fenwick trees, or segment trees with lazy propagation**.
 
-Bài thuộc nhóm **Thuật toán trên cây** trong Computer Science Algorithms. Điểm cốt lõi không chỉ là thuộc công thức `[tin[u], tout[u])`, mà còn phải nắm **vì sao cây con trở thành đoạn**, **thời điểm tăng bộ đếm Euler**, **quy ước hai biên**, **tính cố định của gốc** và **giới hạn khi truy vấn đường đi hay thay đổi cấu trúc cây**.
+This lesson belongs to the **Tree Algorithms** section of Computer Science Algorithms. The key point is not merely memorizing the formula `[tin[u], tout[u])`, but understanding **why a subtree becomes a range**, **when the Euler timer increments**, **the two boundary conventions**, **fixed-root assumptions**, and **the limitations when querying paths or changing tree structure**.
 
-Trong bài, ta dùng **DFS thứ tự vào đỉnh** (*entry-time Euler order / preorder flattening*): mỗi đỉnh được ghi vào mảng đúng **một lần** khi bắt đầu thăm. Đây là một biến thể thường được gọi là *Euler tour technique*, nhưng cần phân biệt với Euler tour đầy đủ ghi cả lúc vào và ra đỉnh, hoặc dãy Euler phục vụ LCA.
+In this lesson, we use **entry-time Euler DFS** (*entry-time Euler order / preorder flattening*): each vertex is recorded in the array **exactly once** upon first entering it. This variant is commonly called the *Euler tour technique*, though it must be distinguished from a full Euler tour recording both entry and exit events, or an Euler walk used for LCA.
 
-## 1. Mô hình: cây, gốc, cây con và giá trị đỉnh
+## 1. Model: Tree, Root, Subtrees, and Vertex Values
 
-Một **cây vô hướng** có n đỉnh và đúng n−1 cạnh, đồng thời liên thông; không có chu trình. Chọn một đỉnh r làm **gốc**. Với mỗi đỉnh khác gốc, ta xác định một `parent[u]` — đỉnh đứng trước u trên đường duy nhất từ r tới u. Đỉnh nằm dưới u trong quan hệ gốc–cha–con được gọi là **hậu duệ** của u; cây con của u gồm **u và mọi hậu duệ của u**.
+An **undirected tree** has n vertices, exactly n−1 edges, and is connected and acyclic. Choose a vertex r as the **root**. For every non-root vertex, we define `parent[u]` — the vertex immediately before u on the unique path from r to u. Vertices below u in the root–parent–child hierarchy are called **descendants** of u; the subtree of u consists of **u and all descendants of u**.
 
-Ví dụ chọn gốc 0:
+Example with root 0:
 
 ~~~text
              0
@@ -22,7 +22,7 @@ Ví dụ chọn gốc 0:
           7   8
 ~~~
 
-Danh sách cạnh **vô hướng**, theo thứ tự thêm vào adjacency:
+**Undirected** edge list, in the order added to adjacency lists:
 
 ~~~text
 0--1, 0--2
@@ -31,84 +31,84 @@ Danh sách cạnh **vô hướng**, theo thứ tự thêm vào adjacency:
 4--7, 4--8
 ~~~
 
-Ta gán giá trị cho các đỉnh theo chỉ số 0..8:
+We assign values to vertices 0..8:
 
 ~~~text
 node:   0 1 2 3 4 5 6 7 8
 value:  5 3 8 2 4 6 1 7 9
 ~~~
 
-Theo gốc 0:
-- Cây con của 4 là `{4,7,8}`.
-- Cây con của 1 là `{1,3,4,7,8}`.
-- Cây con của 2 là `{2,5,6}`.
-- Cây con của 0 là **toàn bộ chín đỉnh**.
-- Cây con của lá 7 chỉ có **một đỉnh 7**.
+Under root 0:
+- The subtree of 4 is `{4,7,8}`.
+- The subtree of 1 is `{1,3,4,7,8}`.
+- The subtree of 2 is `{2,5,6}`.
+- The subtree of 0 is **all nine vertices**.
+- The subtree of leaf 7 contains only **the single vertex 7**.
 
-Đây là tính chất **phụ thuộc vào gốc được chọn**. Đổi gốc có thể đổi parent và tập cây con, dù các cạnh vô hướng không đổi.
+This property **depends on the chosen root**. Changing the root can change parents and subtree sets, even though the undirected edges remain unchanged.
 
-### Mục tiêu tính toán
+### Computational Goals
 
-Ví dụ có hai loại thao tác:
-1. `SUM(u)`: tính tổng `value[v]` trên tất cả v thuộc cây con của u.
-2. `ADD(u,delta)`: cộng cùng delta vào mỗi đỉnh trong cây con của u.
+Suppose we have two types of operations:
+1. `SUM(u)`: compute the sum of `value[v]` over all v in the subtree of u.
+2. `ADD(u,delta)`: add the same `delta` to every vertex in the subtree of u.
 
-Nếu với mỗi truy vấn đều duyệt lại từng đỉnh của cây con, một truy vấn có thể mất O(n). Với q truy vấn, trường hợp xấu có thể O(nq). Ta muốn biến phạm vi cây con thành **một đoạn mảng** để áp dụng thuật toán dữ liệu đã biết.
+If each query traverses every vertex in the subtree again, a single query can take O(n). With q queries, the worst case can be O(nq). We want to turn a subtree's scope into **an array range** so we can apply well-known range data structures.
 
-## 2. Duyệt Euler kiểu vào đỉnh một lần
+## 2. Entry-Only Euler Traversal
 
-Đặt `timer=0`, một mảng `order[]` chiều dài n và hai mảng `tin[]`, `tout[]`.
+Initialize `timer=0`, an array `order[]` of length n, and two arrays `tin[]` and `tout[]`.
 
-Khi DFS bắt đầu ở u:
-1. Gán `tin[u]=timer`.
-2. Ghi `order[timer]=u`.
-3. Tăng `timer` thêm 1.
-4. Duyệt lần lượt **toàn bộ các cây con của từng đứa con** của u.
-5. Khi sắp rời u, gán `tout[u]=timer`. **Không tăng timer khi thoát.**
+When DFS enters u:
+1. Set `tin[u]=timer`.
+2. Record `order[timer]=u`.
+3. Increment `timer` by 1.
+4. Traverse **all subtrees of each child** of u one by one.
+5. Just before leaving u, set `tout[u]=timer`. **Do not increment `timer` on exit.**
 
-Quy ước này cho kết quả:
+This convention yields:
 
 \[
-\boxed{\text{các đỉnh cây con của }u
+\boxed{\text{vertices in the subtree of }u
 =\{order[i]\mid tin[u]\le i<tout[u]\}.}
 \]
 
-Đây là đoạn **nửa mở**:
+This is a **half-open** interval:
 
 \[
 \boxed{[tin[u],\;tout[u])}.
 \]
 
-Hệ quả:
+Consequence:
 
 \[
 \boxed{sizeSubtree[u]=tout[u]-tin[u].}
 \]
 
-**Ý nghĩa biên:** `tin[u]` là vị trí của u trong `order`; `tout[u]` là vị trí **ngay sau đỉnh cuối cùng** của cây con, không phải vị trí của đỉnh cuối. Nếu u là lá, `tout[u]=tin[u]+1`.
+**Boundary meaning:** `tin[u]` is u's position in `order`; `tout[u]` is the position **immediately after the last vertex** of the subtree, not the position of the last vertex itself. If u is a leaf, `tout[u]=tin[u]+1`.
 
-### Vì sao dùng đoạn nửa mở?
+### Why Use Half-Open Intervals?
 
-Với mảng 0-based:
-- Truy vấn sum cho cây con u: `query(tin[u], tout[u])`.
-- Cập nhật cộng cho cây con u: `add(tin[u], tout[u], delta)`.
-- Số phần tử: `tout[u]-tin[u]`.
-- Cây con r là gốc của toàn bộ cây: `[0,n)`.
+With 0-based arrays:
+- Sum query for subtree u: `query(tin[u], tout[u])`.
+- Range-add update for subtree u: `add(tin[u], tout[u], delta)`.
+- Element count: `tout[u]-tin[u]`.
+- Subtree of the root r (the entire tree): `[0,n)`.
 
-Nếu cấu trúc dữ liệu của bạn dùng đoạn **đóng** `[l,r]`, cần chuyển thành `[tin[u],tout[u]-1]`. Không được dùng lẫn hai quy ước, vì rất dễ cập nhật thừa một đỉnh hoặc bỏ sót phần tử cuối.
+If your data structure uses **closed** intervals `[l,r]`, convert to `[tin[u],tout[u]-1]`. Never mix the two conventions, as it easily updates one extra vertex or omits the last element.
 
-### “Euler tour” có nhiều cách ghi khác nhau
+### “Euler Tour” Has Several Variations
 
-Trong tài liệu có thể gặp:
-- **Preorder / entry-only:** mỗi đỉnh xuất hiện đúng một lần, `order` dài n. Đây là cách bài này dùng để lấy **một đoạn cây con**.
-- **Ghi sự kiện vào và ra:** có thể ghi mỗi đỉnh hai lần; dãy sự kiện dài 2n. Đối với giá trị mỗi đỉnh, không thể đơn giản cộng mọi sự kiện trong đoạn mà không sửa công thức.
-- **Euler walk cho LCA:** ghi đỉnh mỗi lần đi qua cạnh/đi lên, có thể có độ dài 2n−1; phục vụ bài toán LCA bằng RMQ, không đồng nhất với mảng n phần tử ở đây.
+In the literature, you may encounter:
+- **Preorder / entry-only:** each vertex appears once, `order` has length n. This is what this lesson uses to obtain **one contiguous subtree range**.
+- **Recording both entry and exit events:** each vertex may be recorded twice; the event sequence has length 2n. For per-vertex values, you cannot simply sum all events in the range without adjusting the formula.
+- **Euler walk for LCA:** records a vertex each time an edge is traversed downward/upward, giving length 2n−1; used for LCA via RMQ, not the same as the n-element array here.
 
-Vì vậy luôn xác định **timer tăng vào lúc nào** và **tout là bao gồm hay loại trừ** trước khi dùng một công thức có tên “Euler”.
+Therefore always verify **when `timer` increments** and **whether `tout` is inclusive or exclusive** before using any formula labeled “Euler”.
 
-## 3. Giả mã DFS và thứ tự duyệt
+## 3. DFS Pseudocode and Traversal Order
 
-Với cây vô hướng, mỗi cạnh xuất hiện ở danh sách kề của cả hai đầu. Khi đi từ u sang v, nhớ `parent[v]=u` và **không quay lại ngay parent** như một đứa con.
+For an undirected tree, each edge appears in the adjacency lists of both endpoints. When moving from u to v, record `parent[v]=u` and **do not immediately go back to `parent`** as if it were a child.
 
 ~~~text
 timer = 0
@@ -127,20 +127,20 @@ dfs(u, p):
     tout[u] = timer
 ~~~
 
-Giả mã trên giả định đầu vào **đã là cây hợp lệ**. Nếu input có chu trình, chỉ bỏ parent không đủ để chống đệ quy vòng lặp. Khi phải xử lý đầu vào thực tế, hãy dùng `visited[]` và kiểm tra tính liên thông/chu trình, hoặc xác minh cây bằng một thuật toán độc lập trước.
+The pseudocode above assumes the input is **already a valid tree**. If the input has a cycle, merely skipping the parent is not enough to prevent infinite recursion. When handling real-world inputs, use `visited[]` and check connectivity/acyclicity, or validate the tree with an independent algorithm beforehand.
 
-### Phiên bản lặp tránh tràn stack Java
+### Iterative Version to Avoid Java Stack Overflow
 
-Một cây dạng đường thẳng có thể sâu n−1. DFS đệ quy Java có thể ném `StackOverflowError` khi n lớn. Chương trình bên dưới dùng:
-- `ArrayDeque<Integer> stack` lưu đường DFS đang hoạt động;
-- `nextIndex[u]` ghi **chỉ số láng giềng kế tiếp** chưa xét của u;
-- `seen[u]` để kiểm tra không đi lại một đỉnh đã phát hiện;
-- `tin[u]=−1` trước khi vào, gán vị trí đúng một lần;
-- khi `nextIndex[u]` đã bằng độ dài adjacency[u], gán `tout[u]=timer` và pop u khỏi stack.
+A path-shaped tree can have depth n−1. Recursive Java DFS can throw `StackOverflowError` when n is large. The program below uses:
+- `ArrayDeque<Integer> stack` storing the active DFS path;
+- `nextIndex[u]` tracking the **next unexamined neighbor index** of u;
+- `seen[u]` to ensure no previously discovered vertex is revisited;
+- `tin[u]=−1` before entry, assigning its position exactly once;
+- when `nextIndex[u]` reaches `adjacency[u].size()`, set `tout[u]=timer` and pop u from the stack.
 
-Khác biệt quan trọng: **không được gán tout ngay khi đẩy các con vào stack**. Phải gán sau khi **toàn bộ các cây con** đã xử lý xong, nếu không đoạn cây con sẽ bị thiếu đỉnh.
+Important distinction: **do not set `tout` right after pushing children onto the stack**. It must be assigned only after **all subtrees** have finished, otherwise the subtree interval will miss vertices.
 
-Giả mã lặp:
+Iterative pseudocode:
 
 ~~~text
 seen[root] = true
@@ -172,20 +172,20 @@ while stack not empty:
         pop()
 ~~~
 
-Khi kết thúc, phải có `timer=n`. Nếu còn đỉnh chưa vào DFS thì đầu vào không liên thông. Chương trình mẫu còn kiểm tra số cạnh đúng n−1, đầu mút hợp lệ và self-loop.
+Upon completion, `timer=n` must hold. If any vertex was never reached by DFS, the input is disconnected. The sample program also verifies that there are exactly n−1 edges, valid endpoints, and no self-loops.
 
-## 4. Tính Euler trên ví dụ chín đỉnh
+## 4. Computing Euler Order on the Nine-Vertex Example
 
-Với gốc 0 và adjacency giữ đúng thứ tự cạnh đã liệt kê, DFS vào các đỉnh:
+With root 0 and adjacency lists preserving the listed edge order, DFS visits vertices in order:
 
 ~~~text
 order = [0, 1, 3, 4, 7, 8, 2, 5, 6]
 index =   0  1  2  3  4  5  6  7  8
 ~~~
 
-Thời điểm vào (tin) và thời điểm sau cây con (tout):
+Entry times (`tin`) and post-subtree times (`tout`):
 
-| u | parent[u] | tin[u] | tout[u] | Đoạn nửa mở | Kích thước |
+| u | parent[u] | tin[u] | tout[u] | Half-open Interval | Size |
 | ---: | ---: | ---: | ---: | --- | ---: |
 | 0 | −1 | 0 | 9 | [0,9) | 9 |
 | 1 | 0 | 1 | 6 | [1,6) | 5 |
@@ -197,7 +197,7 @@ Thời điểm vào (tin) và thời điểm sau cây con (tout):
 | 7 | 4 | 4 | 5 | [4,5) | 1 |
 | 8 | 4 | 5 | 6 | [5,6) | 1 |
 
-Mảng đã làm phẳng bằng cách đặt giá trị của đỉnh u vào vị trí `tin[u]`:
+The flattened array obtained by placing vertex u's value at index `tin[u]`:
 
 ~~~text
 order index:       0  1  2  3  4  5  6  7  8
@@ -205,180 +205,180 @@ node:              0  1  3  4  7  8  2  5  6
 flat value:        5  3  2  4  7  9  8  6  1
 ~~~
 
-Đoạn của **cây con 4** là `[3,6)`, chứa `order[3..5]=[4,7,8]` và các giá trị `[4,7,9]`. Tổng:
+The interval of **subtree 4** is `[3,6)`, containing `order[3..5]=[4,7,8]` with values `[4,7,9]`. Sum:
 
 \[
 SUM(4)=4+7+9=20.
 \]
 
-Đoạn của **cây con 1** là `[1,6)`, chứa `[1,3,4,7,8]` với giá trị `[3,2,4,7,9]`, tổng `25`.
+The interval of **subtree 1** is `[1,6)`, containing `[1,3,4,7,8]` with values `[3,2,4,7,9]`, sum `25`.
 
-Đoạn của **cây con 2** là `[6,9)`, chứa `[2,5,6]` với giá trị `[8,6,1]`, tổng `15`.
+The interval of **subtree 2** is `[6,9)`, containing `[2,5,6]` with values `[8,6,1]`, sum `15`.
 
-Toàn bộ cây có tổng `45`. Với một lá 7, đoạn `[4,5)` chỉ có một phần tử.
+The entire tree has sum `45`. For leaf 7, interval `[4,5)` has only one element.
 
-### Hai đứa con tạo hai đoạn rời
+### Two Children Form Two Disjoint Intervals
 
-Các cây con của 1 gồm:
-- Cây con 3 là `[2,3)`.
-- Cây con 4 là `[3,6)`.
+The child subtrees of 1 are:
+- Subtree 3 is `[2,3)`.
+- Subtree 4 is `[3,6)`.
 
-Chúng không giao nhau. Ghép theo thứ tự vào DFS cho phần hậu duệ của 1 là `[2,6)`, cộng thêm chính đỉnh 1 ở vị trí tin[1]=1, thành cây con 1 `[1,6)`.
+They do not overlap. Concatenating them in DFS entry order gives the descendants of 1 as `[2,6)`, and adding vertex 1 itself at `tin[1]=1` yields subtree 1 as `[1,6)`.
 
-Tính chất này tiếp tục đúng với mọi độ sâu của cây.
+This property continues to hold at every depth of the tree.
 
-## 5. Chứng minh cây con đúng bằng một đoạn
+## 5. Proof That a Subtree Equals a Single Interval
 
-### Bất biến DFS
+### DFS Invariant
 
-Khi `tin[u]` được gán, `timer` đang chỉ tới vị trí trống kế tiếp của mảng `order`. Từ lúc bắt đầu xử lý u cho tới lúc gán `tout[u]`, DFS **chỉ xử lý u và các đỉnh nằm trong cây con của u**. Nó không rời cây con của u để vào một nhánh ngoài rồi quay lại, vì DFS duyệt **trọn vẹn từng nhánh con** trước khi trở về cha.
+When `tin[u]` is assigned, `timer` points to the next empty slot of `order`. From the moment u begins processing until `tout[u]` is assigned, DFS **processes only u and vertices inside u's subtree**. It never leaves u's subtree to enter an outside branch and then come back, because DFS explores **each child branch completely** before returning to its parent.
 
-Chính u được ghi một lần tại `tin[u]`. Mọi hậu duệ được ghi nối tiếp sau u; không có đỉnh ngoài cây con chen vào trước lúc u thoát. Vì timer tăng đúng một lần cho mỗi đỉnh đi vào, các vị trí được dùng là các số nguyên liên tiếp từ tin[u] đến tout[u]−1.
+Vertex u itself is recorded once at `tin[u]`. All descendants are recorded contiguously after u; no vertex outside the subtree intervenes before u exits. Since `timer` increments once per entered vertex, the positions used are the consecutive integers from `tin[u]` to `tout[u]−1`.
 
-Vậy:
+Hence:
 
 \[
 \{tin[v]\mid v\in subtree(u)\}
 =\{tin[u],tin[u]+1,\ldots,tout[u]-1\}.
 \]
 
-Lập luận cũng chứng minh:
+This argument also proves:
 
 \[
 |subtree(u)|=tout[u]-tin[u].
 \]
 
-### Hệ quả tổ tiên
+### Ancestor Corollary
 
-Với cây đã cố định gốc:
+With a fixed root:
 
 \[
-u \text{ là tổ tiên của }v\text{ (kể cả }u=v)
+u \text{ is an ancestor of }v\text{ (including }u=v)
 \iff tin[u]\le tin[v]<tout[u].
 \]
 
-Cách kiểm tra này mất O(1) sau khi có tin/tout. Nếu yêu cầu **tổ tiên thực sự** không tính chính u, bổ sung điều kiện `u!=v`.
+This check runs in O(1) once `tin/tout` are built. If a **strict ancestor** excluding u itself is required, add the condition `u!=v`.
 
-Với hai đỉnh u, v trong một cây có gốc, hai đoạn cây con hoặc:
-- **một đoạn chứa đoạn còn lại**, khi một đỉnh là tổ tiên của đỉnh kia;
-- **hai đoạn rời nhau**, khi không đỉnh nào là tổ tiên của đỉnh còn lại.
+For any two vertices u, v in a rooted tree, their two subtree intervals are either:
+- **nested** (one interval contains the other), when one vertex is an ancestor of the other;
+- **disjoint**, when neither vertex is an ancestor of the other.
 
-Không thể có hai đoạn cây con **giao nhau một phần nhưng không chứa nhau**.
+Two subtree intervals can never **partially overlap without containment**.
 
-### Giới hạn quan trọng
+### Important Limitation
 
-Tính đoạn liên tiếp chỉ đúng cho **cây con của gốc đã chọn**. Nó **không có nghĩa** rằng đường đi bất kỳ giữa hai đỉnh cũng là một đoạn Euler.
+The contiguous-interval property holds only for **subtrees under the chosen root**. It does **not** mean an arbitrary path between two vertices is a single Euler interval.
 
-Ví dụ đường từ 3 tới 5 trong cây trên là:
+For example, the path from 3 to 5 in the tree above is:
 
 ~~~text
 3 → 1 → 0 → 2 → 5
 ~~~
 
-Vị trí Euler lần lượt `[2,1,0,6,7]`, **không liên tiếp**. Muốn cập nhật/truy vấn một **đường đi bất kỳ**, cần phương pháp khác như **Heavy-Light Decomposition (HLD)**, một cách chia đường thành nhiều đoạn; hoặc cấu trúc phù hợp nếu chỉ hỏi một số loại dữ liệu trên đường.
+Their Euler positions are `[2,1,0,6,7]`, **not contiguous**. To update or query an **arbitrary path**, you need a different technique such as **Heavy-Light Decomposition (HLD)**, which splits paths into multiple segments, or another specialized path data structure.
 
-## 6. Từ cây con sang truy vấn đoạn mảng
+## 6. From Subtrees to Array Range Queries
 
-Đặt:
+Set:
 
 \[
 flat[tin[u]]=value[u].
 \]
 
-Từ nay một phép toán trên cây con u trở thành phép toán trên `flat[tin[u]..tout[u]-1]`.
+From here on, an operation on subtree u becomes an operation on `flat[tin[u]..tout[u]-1]`.
 
-| Bài trên cây | Bài trên mảng |
+| Tree Problem | Array Problem |
 | --- | --- |
-| Tổng giá trị cây con u | Range sum `[tin[u],tout[u])` |
-| Min/max giá trị cây con u | Range min/max trên cùng đoạn |
-| Cộng delta vào mọi đỉnh cây con u | Range add trên cùng đoạn |
-| Gán giá trị mới cho riêng đỉnh u | Point set tại `tin[u]` |
-| Cộng delta cho riêng đỉnh u | Point add tại `tin[u]` |
-| Số đỉnh cây con u | `tout[u]-tin[u]`, O(1) |
-| u là tổ tiên của v? | `tin[u]<=tin[v]<tout[u]`, O(1) |
+| Sum of values in subtree u | Range sum `[tin[u],tout[u])` |
+| Min/max of values in subtree u | Range min/max on the same interval |
+| Add delta to all vertices in subtree u | Range add on the same interval |
+| Assign new value to vertex u alone | Point set at `tin[u]` |
+| Add delta to vertex u alone | Point add at `tin[u]` |
+| Number of vertices in subtree u | `tout[u]-tin[u]`, O(1) |
+| Is u an ancestor of v? | `tin[u]<=tin[v]<tout[u]`, O(1) |
 
-**Điểm cần hiểu:** Euler chỉ là **cách đổi chỉ số**, không tự giúp cập nhật nhanh. Độ phức tạp truy vấn phụ thuộc vào cấu trúc dữ liệu mà ta đặt trên `flat[]`.
+**Key takeaway:** Euler traversal is only **a re-indexing scheme**; it does not make updates fast by itself. Query complexity depends on the data structure placed on top of `flat[]`.
 
-### Không có cập nhật: prefix sum
+### No Updates: Prefix Sums
 
-Với `prefix[0]=0` và:
+With `prefix[0]=0` and:
 
 \[
 prefix[i+1]=prefix[i]+flat[i],
 \]
 
-tổng cây con u bằng:
+the sum of subtree u is:
 
 \[
 SUM(u)=prefix[tout[u]]-prefix[tin[u]].
 \]
 
-Xây prefix trong O(n); mỗi truy vấn tổng O(1). Nhưng nếu giá trị đỉnh bị cập nhật, prefix phía sau có thể phải tính lại O(n), trừ khi đổi sang cấu trúc dữ liệu động.
+Building `prefix` takes O(n); each sum query takes O(1). However, if vertex values are updated, subsequent prefix values would need O(n) recomputation unless you switch to a dynamic data structure.
 
-### Chỉ gán/cộng từng đỉnh, hỏi tổng cây con: Fenwick tree
+### Single-Vertex Updates and Subtree Sums: Fenwick Tree
 
-Nếu chỉ thay đổi giá trị **một đỉnh mỗi lần**, dùng Fenwick/Binary Indexed Tree theo thứ tự Euler:
-- Point add tại tin[u]: O(log n).
-- Sum đoạn cây con: lấy hai prefix sums, O(log n).
-- Point set: lưu giá trị hiện tại hoặc query điểm để tính delta rồi point add, O(log n).
+If you only change the value of **one vertex at a time**, use a Fenwick / Binary Indexed Tree in Euler order:
+- Point add at `tin[u]`: O(log n).
+- Subtree range sum: difference of two prefix sums, O(log n).
+- Point set: track current value or point-query to compute delta, then point add, O(log n).
 
-Cách này đơn giản hơn segment tree nếu đề **không cần range add**.
+This is simpler than a segment tree if the problem **does not need range add**.
 
-### Cộng cả cây con và hỏi tổng: lazy segment tree
+### Subtree Range Add and Subtree Sum: Lazy Segment Tree
 
-Nếu vừa có:
-- `ADD_SUBTREE(u,delta)`: cộng delta cho cả đoạn `[tin[u],tout[u])`,
-- `SUM_SUBTREE(u)`: tính tổng cùng đoạn,
+If you need both:
+- `ADD_SUBTREE(u,delta)`: add `delta` to the whole range `[tin[u],tout[u])`,
+- `SUM_SUBTREE(u)`: compute the sum over the same range,
 
-hãy dùng **segment tree có lazy propagation**. Một lần cộng lên đoạn hoàn toàn phủ một nút segment tree chỉ cần cập nhật tổng và thẻ lazy, không đi xuống từng lá.
+use a **segment tree with lazy propagation**. Adding onto a range that completely covers a segment tree node only updates its sum and lazy tag, without descending to every leaf.
 
-Bài này chọn **lazy segment tree** cho chương trình Java, vì cùng một cấu trúc xử lý được tổng cây con, cộng cây con, lấy giá trị đỉnh và gán giá trị một đỉnh.
+This lesson chooses a **lazy segment tree** for the Java program because one structure handles subtree sums, subtree additions, reading a vertex value, and setting a vertex value.
 
-## 7. Lazy segment tree: vì sao xử lý được cả đoạn?
+## 7. Lazy Segment Tree: How It Handles Entire Ranges
 
-Mỗi nút segment tree đại diện một đoạn nửa mở `[l,r)`:
-- `sum[node]` là **tổng hiện tại** của mọi phần tử trong đoạn;
-- `lazy[node]` là lượng cộng chưa đẩy xuống các nút con.
+Each segment tree node represents a half-open interval `[l,r)`:
+- `sum[node]` is the **current sum** of all elements in the interval;
+- `lazy[node]` is the pending addition not yet pushed to child nodes.
 
-Nếu cộng cùng delta cho toàn đoạn `[l,r)`, có đúng `r−l` phần tử, nên:
+Adding the same `delta` to the entire interval `[l,r)` affects `r−l` elements, so:
 
 \[
 sum[node]\gets sum[node]+\delta\,(r-l)
 \]
 
-và:
+and:
 
 \[
 lazy[node]\gets lazy[node]+\delta.
 \]
 
-Không cần chạm từng lá.
+No leaves need to be touched.
 
-Khi một truy vấn hoặc cập nhật sau đó cần đi vào các nút con, ta **push**:
-1. Áp dụng lazy của nút cha lên hai con, mỗi con với **độ dài đoạn riêng**.
-2. Đặt lazy của nút cha về 0.
-3. Tiếp tục xử lý các phần giao với phạm vi yêu cầu.
+When a subsequent query or update must descend into child nodes, we **push**:
+1. Apply the parent's `lazy` value to both children, each scaled by **its own interval length**.
+2. Reset the parent's `lazy` value to 0.
+3. Continue processing the portions intersecting the target range.
 
-Nếu phạm vi yêu cầu phủ trọn một nút, dùng tổng đã lưu ngay. Nếu không giao, trả 0 với truy vấn tổng, hoặc bỏ qua đối với cập nhật cộng. Nếu giao một phần, push rồi đi xuống hai con.
+If the target range completely covers a node, use the stored sum directly. If disjoint, return 0 for a sum query or skip for a range-add update. If partially overlapping, push and recurse into both children.
 
-### Các phép toán trên cây
+### Operations on the Tree
 
 - `sumSubtree(u) = seg.sum(tin[u],tout[u])`.
 - `addSubtree(u,delta) = seg.add(tin[u],tout[u],delta)`.
 - `nodeValue(u) = seg.sum(tin[u],tin[u]+1)`.
-- `setNode(u,newValue)`: tìm giá trị cũ tại tin[u], tính `delta=newValue-old`, rồi cộng delta vào đoạn điểm `[tin[u],tin[u]+1)`.
+- `setNode(u,newValue)`: read `old` at `tin[u]`, compute `delta=newValue-old`, and add `delta` to the point range `[tin[u],tin[u]+1)`.
 
-Một phép truy vấn/cập nhật đoạn có O(log n) nút cần xử lý theo segment tree lazy, nên cả bốn thao tác trên có **O(log n)** thời gian. Point set gồm một point query và một point update, vẫn O(log n).
+One range query or update touches O(log n) nodes in a lazy segment tree, so all four operations run in **O(log n)** time. Point set performs one point query and one point update, still O(log n).
 
-**Không được nhầm cộng vào cây con với gán cả cây con:** range add thay `value[x]` bằng `value[x]+delta`; range assign thay bằng **cùng giá trị mới**. Hai loại lazy tag khác nhau và cần quy tắc hợp thành riêng nếu muốn hỗ trợ cả hai. Chương trình mẫu chỉ hỗ trợ **range add** và **point set**, không có range assign.
+**Do not confuse adding to a subtree with assigning a whole subtree:** range add replaces `value[x]` with `value[x]+delta`; range assign replaces it with **the same new value**. Those two lazy tags have different semantics and require dedicated composition rules if both are supported. The sample program supports **range add** and **point set**, not range assign.
 
-## 8. Chương trình Java 17 hoàn chỉnh
+## 8. Complete Java 17 Program
 
-Chương trình gồm hai thành phần độc lập:
-- **Euler flattening:** dựng cây vô hướng, kiểm tra số cạnh và đầu mút, DFS lặp để tính `tin`, `tout`, `parent`, `depth`, `order`. Kiểm tra `seen[]` để từ chối chu trình; bảo đảm duyệt đủ n đỉnh.
-- **LazySegmentTree:** xây từ mảng đã làm phẳng, hỗ trợ cộng đoạn và tổng đoạn nửa mở.
+The program has two independent components:
+- **Euler flattening:** builds the undirected tree, validates edge count and endpoints, runs iterative DFS to compute `tin`, `tout`, `parent`, `depth`, and `order`. Checks `seen[]` to reject cycles and verifies all n vertices are visited.
+- **LazySegmentTree:** builds over the flattened array and supports half-open range addition and range sum queries.
 
-`SubtreeEngine` gắn hai thành phần lại và cung cấp đúng các thao tác theo **chỉ số đỉnh gốc**.
+`SubtreeEngine` ties both components together and exposes operations directly in terms of **original vertex indices**.
 
 ~~~java
 import java.util.ArrayDeque;
@@ -422,7 +422,7 @@ public class EulerSubtreeDemo {
         return graph;
     }
 
-    // Entry-only Euler DFS: moi dinh vao order dung 1 lan.
+    // Entry-only Euler DFS: each vertex enters order exactly once.
     static Tour flattenTree(
             List<List<Integer>> g, int root) {
         int n = g.size();
@@ -466,7 +466,7 @@ public class EulerSubtreeDemo {
                 depth[v] = depth[u] + 1;
                 stack.push(v);
             } else {
-                // Sau KHI da tham xong toan bo cay con.
+                // Only AFTER visiting the entire subtree.
                 tout[u] = timer; // exclusive
                 stack.pop();
             }
@@ -685,7 +685,7 @@ public class EulerSubtreeDemo {
         System.out.println(
                 "afterAdd2_sum4=" + engine.sumSubtree(4));
 
-        // Tao tour MOI neu thay doi goc.
+        // Build a NEW tour if the root changes.
         SubtreeEngine reroot =
                 new SubtreeEngine(9, edges, 4, values);
         Tour tr = reroot.tour;
@@ -727,14 +727,14 @@ public class EulerSubtreeDemo {
 }
 ~~~
 
-Lưu mã thành tệp **EulerSubtreeDemo.java**, dùng **JDK 17 trở lên**:
+Save the code as **EulerSubtreeDemo.java**, using **JDK 17 or later**:
 
 ~~~bash
 javac EulerSubtreeDemo.java
 java EulerSubtreeDemo
 ~~~
 
-**Đầu ra dự kiến (với thứ tự adjacency trong mã):**
+**Expected output (with the adjacency order in the code):**
 
 ~~~text
 order=[0, 1, 3, 4, 7, 8, 2, 5, 6]
@@ -768,263 +768,263 @@ cycleRejected=Not a tree
 badCountRejected=Tree requires n-1 edges
 ~~~
 
-### Giải thích từng nhóm kết quả
+### Explanation of Output Groups
 
-**Flatten:** gốc 0 tạo thứ tự `[0,1,3,4,7,8,2,5,6]`. Trong mảng `flat`, giá trị tại index i là giá trị của đỉnh `order[i]`, **không nhất thiết là giá trị của đỉnh i**.
+**Flatten:** root 0 produces order `[0,1,3,4,7,8,2,5,6]`. In `flat`, the value at index i is the value of vertex `order[i]`, **not necessarily the value of vertex i**.
 
-**Tổng ban đầu:** toàn cây 45; cây con 1 tổng 25, cây con 4 tổng 20, cây con 2 tổng 15.
+**Initial sums:** entire tree 45; subtree 1 sums to 25, subtree 4 sums to 20, subtree 2 sums to 15.
 
-**Cộng vào cây con 4:** ba đỉnh 4,7,8 đều tăng 10. Tổng cây con 4 tăng `3×10=30` thành 50. Tổng cây con 1 cũng tăng 30 thành 55; tổng toàn cây từ 45 thành 75. Giá trị riêng đỉnh 7 tăng từ 7 thành 17.
+**Add to subtree 4:** all three vertices 4,7,8 increase by 10. Subtree 4's sum increases by `3×10=30` to 50. Subtree 1's sum also increases by 30 to 55; the entire tree goes from 45 to 75. Vertex 7's individual value rises from 7 to 17.
 
-**Gán đỉnh 7 về 0:** chỉ một đỉnh giảm 17. Tổng cây con 4 từ 50 thành 33; tổng toàn cây từ 75 thành 58.
+**Set vertex 7 to 0:** only one vertex decreases by 17. Subtree 4's sum goes from 50 to 33; the entire tree goes from 75 to 58.
 
-**Cộng −2 vào cây con 2:** đúng ba đỉnh 2,5,6 giảm mỗi đỉnh 2. Tổng cây con 2 từ 15 thành 9; tổng toàn cây từ 58 thành 52; cây con 4 không đổi và vẫn là 33.
+**Add −2 to subtree 2:** only the three vertices 2,5,6 decrease by 2 each. Subtree 2's sum goes from 15 to 9; the entire tree goes from 58 to 52; subtree 4 is unchanged and remains 33.
 
-**Đổi gốc sang 4:** kết quả tạo Euler **mới**. Cây con 1 lúc này là `{1,0,2,3,5,6}` thay vì tập cũ `{1,3,4,7,8}`. Tập này nằm trong đoạn `[1,7)` của thứ tự Euler mới. Chương trình cố ý dùng mảng giá trị **ban đầu** cho ví dụ đổi gốc, không mang theo những cập nhật segment tree trước đó.
+**Reroot at 4:** produces a **new** Euler tour. Subtree 1 is now `{1,0,2,3,5,6}` instead of the old `{1,3,4,7,8}`. This set occupies `[1,7)` in the new Euler order. The program intentionally uses the **initial** value array for the rerooting example without carrying over earlier segment tree updates.
 
-**Cây một đỉnh:** `tin[0]=0`, `tout[0]=1`, cây con chính nó; tổng ban đầu −5, sau cộng 7 thành 2.
+**Single-vertex tree:** `tin[0]=0`, `tout[0]=1`, subtree is itself; initial sum −5, after adding 7 becomes 2.
 
-**Dữ liệu không phải cây:** trường hợp có vòng 0–1–2–0 và một đỉnh 3 cô lập dù có n−1 cạnh, nên DFS phát hiện cạnh quay tới một đỉnh đã seen và báo `Not a tree`. Trường hợp chỉ một cạnh cho ba đỉnh sai điều kiện n−1 và bị từ chối sớm.
+**Non-tree inputs:** the cycle 0–1–2–0 with an isolated vertex 3 still has n−1 edges, so DFS detects an edge leading to an already `seen` vertex and throws `Not a tree`. A case with only one edge for three vertices violates the n−1 edge-count check and is rejected early.
 
-### Lưu ý tính an toàn của ví dụ Java
+### Safety Notes on the Java Example
 
-- `Tour` là record chứa các mảng; Java **không tự sao chép sâu** mảng khi tạo record. Mã minh họa xem các mảng tour là **chỉ đọc** sau xây dựng. Nếu đóng gói thành thư viện công khai, nên làm defensive copy hoặc ẩn quyền sửa để bảo vệ bất biến.
-- `LazySegmentTree` dùng `Math.addExact` và `Math.multiplyExact` để phát hiện overflow; `setNode` dùng `Math.subtractExact`. Giả thiết các tổng trung gian, tích delta×độ dài đoạn và nhãn lazy đều biểu diễn được bằng long. Nếu phép toán ném `ArithmeticException` giữa một cập nhật, cấu trúc không bảo đảm rollback về trạng thái cũ; **không tiếp tục dùng engine ấy như thể thao tác không xảy ra**. Với miền giá trị lớn cần `BigInteger` hoặc kiểm tra điều kiện miền số trước khi cập nhật.
-- DFS cây dùng stack tường minh và `nextIndex[]` để tránh tràn ngăn xếp do đường cây sâu. Hàm segment tree vẫn dùng đệ quy, nhưng độ sâu chỉ O(log n) với mảng có kích thước hợp lý.
-- `makeTree` kiểm tra n>0 và đúng n−1 cạnh, đầu mút và self-loop; `flattenTree` từ chối gặp lại đỉnh không phải parent và kiểm tra thăm đủ n đỉnh. Điều này giúp không dùng nhầm công thức cây con cho dữ liệu có chu trình hoặc không liên thông.
-- Không được thay đổi các cạnh hoặc root **sau khi đã tạo tin/tout** mà vẫn tin những chỉ số cũ còn đúng.
+- `Tour` is a record containing arrays; Java **does not deep-copy** arrays when constructing a record. The demo treats the tour arrays as **read-only** after construction. If packaging as a public library, make defensive copies or hide mutability to protect invariants.
+- `LazySegmentTree` uses `Math.addExact` and `Math.multiplyExact` to detect overflow; `setNode` uses `Math.subtractExact`. It assumes intermediate sums, `delta × interval length` products, and lazy tags all fit in `long`. If an operation throws `ArithmeticException` mid-update, the structure does not guarantee rollback to the prior state; **do not keep using the engine as if the operation had not occurred**. For larger value ranges, use `BigInteger` or validate numeric bounds before updating.
+- Tree DFS uses an explicit stack and `nextIndex[]` to prevent stack overflow on deep paths. The segment tree methods remain recursive, but recursion depth is only O(log n) for reasonable array sizes.
+- `makeTree` checks n>0, exactly n−1 edges, valid endpoints, and no self-loops; `flattenTree` rejects revisiting a non-parent vertex and verifies all n vertices are visited. This prevents mistakenly applying subtree formulas to cyclic or disconnected data.
+- Never alter edges or the root **after `tin/tout` have been built** while assuming the old indices remain valid.
 
-## 9. Tính đúng của chương trình
+## 9. Program Correctness
 
-### Tính đúng của flattenTree
+### Correctness of `flattenTree`
 
-**Bất biến 1:** mỗi đỉnh có `tin[u]!=−1` sau khi được đưa vào `order` đúng một lần. `seen[]` ngăn không cho đưa một đỉnh vào hai nhánh DFS, và mỗi đỉnh chỉ có một lần gán tin.
+**Invariant 1:** every vertex has `tin[u]!=−1` after being placed into `order` exactly once. `seen[]` prevents pushing a vertex into two DFS branches, and each vertex receives `tin` once.
 
-**Bất biến 2:** trong stack, các đỉnh biểu diễn đường từ root tới đỉnh đang xử lý. `nextIndex[u]` chỉ tăng khi một cạnh kề được xem xét, nên không bỏ sót cạnh. Khi u được pop, tất cả những đứa con của u đã được pop xong.
+**Invariant 2:** on the stack, vertices represent the active path from `root` to the current vertex. `nextIndex[u]` advances only as adjacent edges are inspected, so no edge is skipped. When u is popped, all of u's children have already been popped.
 
-**Bất biến 3:** `tout[u]` được gán bằng timer đúng khi không còn láng giềng chưa xét; thời điểm này, toàn bộ hậu duệ của u đã nằm liên tiếp trong `order` kể từ tin[u].
+**Invariant 3:** `tout[u]` is set to `timer` precisely when no unexamined neighbors remain; at this moment, all descendants of u already lie contiguously in `order` starting from `tin[u]`.
 
-Với đầu vào cây hợp lệ, root khám phá toàn bộ n đỉnh. Từ ba bất biến suy ra đoạn `[tin[u],tout[u])` gồm đúng các đỉnh thuộc cây con u. Việc dùng stack lặp thay cho stack lời gọi đệ quy không làm đổi thứ tự xử lý mỗi cạnh.
+For a valid tree input, `root` explores all n vertices. From these three invariants, `[tin[u],tout[u])` contains exactly the vertices of u's subtree. Using an explicit iterative stack instead of the recursive call stack does not alter the processing order of any edge.
 
-### Tính đúng của lazy segment tree
+### Correctness of `LazySegmentTree`
 
-Mỗi nút đại diện một đoạn [l,r) và lưu đúng tổng giá trị hiện hành của đoạn. Khi áp dụng cùng delta cho cả đoạn, tổng tăng `delta×(r−l)`; nhãn lazy biểu diễn phép cộng chưa phân phối xuống các con.
+Each node represents an interval `[l,r)` and stores the exact current sum of elements in that interval. When adding the same `delta` across the entire interval, the sum increases by `delta×(r−l)`; the lazy tag records the addition not yet distributed to children.
 
-Khi cần đi sâu, push chia phép cộng vào hai con theo đúng độ dài đoạn, giữ tổng của cha bằng tổng hai con. Với query, đoạn không giao đóng góp 0; đoạn phủ trọn đóng góp sum[node]; đoạn giao một phần bằng tổng câu trả lời từ hai con. Với range add, các đoạn phủ trọn được cập nhật trực tiếp, còn đoạn giao một phần được xử lý ở con và cập nhật tổng cha.
+When descending, `push` splits the pending addition to both children scaled by their respective interval lengths, keeping the parent sum equal to the sum of its two children. For queries, disjoint intervals contribute 0; fully covered intervals contribute `sum[node]`; partially overlapping intervals return the sum of the two children's answers. For range add, fully covered intervals are updated directly, while partially overlapping intervals are handled in children and the parent sum is recomputed.
 
-Do đó query và add trên `[tin[u],tout[u])` tác động đúng tất cả và chỉ những đỉnh thuộc cây con u. Point set dùng một phép query điểm và một phép cộng delta cho đúng một vị trí, cũng giữ bất biến này.
+Hence querying and adding on `[tin[u],tout[u])` affect all and only the vertices in u's subtree. Point set performs one point query and one `delta` addition at a single position, preserving this invariant.
 
-## 10. Phân tích độ phức tạp
+## 10. Complexity Analysis
 
-Đặt n là số đỉnh. Trong một cây hợp lệ, m=n−1:
+Let n be the number of vertices. In a valid tree, m=n−1:
 
-| Công việc | Thời gian | Bộ nhớ phụ |
+| Operation | Time | Auxiliary Space |
 | --- | --- | --- |
-| Dựng adjacency của cây | O(n) | O(n) để lưu các cạnh hai chiều |
-| DFS Euler lặp tính tin/tout/order | O(n) | O(n) |
-| Tạo flat và xây segment tree | O(n) | O(n) |
+| Build tree adjacency list | O(n) | O(n) to store bidirectional edges |
+| Iterative Euler DFS for `tin/tout/order` | O(n) | O(n) |
+| Build `flat` and segment tree | O(n) | O(n) |
 | `sizeSubtree(u)` | O(1) | O(1) |
-| `sumSubtree(u)` | O(log n) | O(log n) stack segment tree |
+| `sumSubtree(u)` | O(log n) | O(log n) segment tree stack |
 | `addSubtree(u,delta)` | O(log n) | O(log n) |
 | `nodeValue(u)` | O(log n) | O(log n) |
 | `setNode(u,new)` | O(log n) | O(log n) |
-| Truy vấn chỉ kiểm tra tổ tiên bằng tin/tout | O(1) | O(1) |
+| Ancestor-only check via `tin/tout` | O(1) | O(1) |
 
-Tổng tiền xử lý **O(n)**, xử lý q truy vấn thuộc các loại trên **O(q log n)**; tổng **O(n+q log n)** thời gian và O(n) bộ nhớ. Các mốc này giả thiết phép cộng số `long` có chi phí O(1), cây và gốc giữ cố định, và **không tính chi phí in ra danh sách toàn bộ đỉnh một cây con**. Nếu thật sự xuất tất cả k đỉnh thuộc cây con, riêng đầu ra đã tốn Ω(k).
+Total preprocessing is **O(n)**, and processing q queries of the types above is **O(q log n)**; total time **O(n+q log n)** and space O(n). These bounds assume `long` addition takes O(1), the tree and root remain fixed, and **do not include the cost of printing all vertices of a subtree**. Actually outputting all k vertices of a subtree takes Ω(k) just for the output.
 
-Với **prefix sum** không có cập nhật, tổng tiền xử lý O(n), truy vấn tổng O(1). Với **Fenwick** và chỉ cập nhật từng đỉnh, mỗi cập nhật/đọc tổng cây con O(log n). Chọn cấu trúc vừa đủ theo loại thao tác, không bắt buộc dùng lazy segment tree cho mọi bài.
+With **prefix sums** and no updates, preprocessing is O(n) and each sum query is O(1). With a **Fenwick tree** and point updates only, each update or subtree sum takes O(log n). Choose the simplest structure sufficient for your operation set rather than forcing a lazy segment tree onto every problem.
 
-### Kiểm tra chi phí cập nhật cả cây con
+### Checking Subtree Update Cost
 
-Một cập nhật `ADD(u,delta)` trên k đỉnh làm tổng cây con u tăng `k×delta`, với `k=tout[u]-tin[u]`. Nhưng khi truy vấn tổng của **một cây con tổ tiên khác**, mức tăng phụ thuộc số đỉnh **giao** hai cây con. Vì các đoạn cây con hoặc chứa nhau hoặc rời nhau, phép giao có cấu trúc rõ ràng, phù hợp với range add/range sum.
+An update `ADD(u,delta)` over k vertices increases subtree u's sum by `k×delta`, where `k=tout[u]-tin[u]`. When querying the sum of **another ancestor subtree**, the increase depends on the number of vertices in the **intersection** of the two subtrees. Because subtree intervals are either nested or disjoint, intersections are cleanly structured and naturally fit range add / range sum.
 
-Ví dụ trên: cập nhật +10 cây con 4 làm tổng cây con 1 tăng 30 vì đoạn `[3,6)` nằm trọn trong `[1,6)`; không làm tổng cây con 2 thay đổi vì `[6,9)` rời `[3,6)`.
+In the example above, adding +10 to subtree 4 increases subtree 1's sum by 30 because `[3,6)` lies completely inside `[1,6)`; it leaves subtree 2's sum unchanged because `[6,9)` is disjoint from `[3,6)`.
 
-## 11. Đổi gốc và thay đổi cấu trúc cây
+## 11. Rerooting and Structural Changes
 
-### Đổi gốc không giữ nguyên mọi đoạn
+### Rerooting Does Not Preserve Every Interval
 
-Cho cùng cây nhưng chuyển gốc từ 0 sang 4. Khi đó đường cha–con đổi chiều dọc theo đường từ 0 tới 4. Đỉnh 1 trở thành con của 4, và cây con 1 theo gốc mới chứa:
+Using the same tree, change the root from 0 to 4. The parent–child edges reverse along the path from 0 to 4. Vertex 1 becomes a child of 4, and the subtree of 1 under the new root contains:
 
 ~~~text
 {1, 0, 2, 3, 5, 6}
 ~~~
 
-Trong `order` theo gốc **cũ** là `[0,1,3,4,7,8,2,5,6]`, các vị trí tương ứng không tạo thành một đoạn: `{0,1,2,6,7,8}`.
+In the **old**-root `order` `[0,1,3,4,7,8,2,5,6]`, the corresponding positions do not form a single interval: `{0,1,2,6,7,8}`.
 
-Nếu chạy lại Euler với gốc **mới 4**, `order` mới là:
+If you re-run Euler flattening with the **new root 4**, the new `order` is:
 
 ~~~text
 [4, 1, 0, 2, 5, 6, 3, 7, 8]
 ~~~
 
-Cây con của 1 lại là một đoạn liên tiếp **[1,7)**. Điều này không mâu thuẫn: tính liên tiếp luôn đúng **so với một gốc cố định đã dùng để tính Euler**.
+Subtree 1 is once again a contiguous interval **[1,7)**. There is no contradiction: contiguity always holds **with respect to the fixed root used to compute the Euler order**.
 
-Nếu hệ thống có rất nhiều truy vấn đổi gốc, có thể áp dụng công thức dựa trên quan hệ tổ tiên và phần bù cây con, hoặc dùng kỹ thuật chuyên biệt. Không được lặng lẽ dùng `tin/tout` cũ như thể root chưa thay đổi.
+If a system receives many rerooting queries, you can use formulas based on ancestor relationships and subtree complements, or specialized techniques. Never silently use old `tin/tout` intervals as if the root had not changed.
 
-### Thêm hoặc xóa cạnh
+### Adding or Removing Edges
 
-Khi thêm/xóa cạnh, tập hậu duệ và thứ tự DFS có thể thay đổi. Tin/tout cũ **không còn bảo đảm** đúng. Với cây tĩnh, cứ tiền xử lý một lần. Với cây động thực sự có thao tác link/cut, cần cấu trúc khác hoặc tính lại Euler khi cấu trúc thay đổi; không thể giả định cập nhật một cạnh là một phép cập nhật đoạn giá trị bình thường.
+When edges are added or removed, descendant sets and DFS order can change. Old `tin/tout` values are **no longer guaranteed** valid. For static trees, preprocess once. For truly dynamic trees with link/cut operations, you need different structures or recomputation of the Euler tour whenever structure changes; you cannot treat an edge update like a normal value range update.
 
-### Trọng số nằm trên cạnh, không phải đỉnh
+### Weights on Edges Rather Than Vertices
 
-Nếu đề gán trọng số cho **cạnh**, một cách thông dụng là lưu trọng số của cạnh `parent[u]→u` vào vị trí của đỉnh **u** (ngoại trừ root không có cạnh parent). Khi cần tổng trọng số của **những cạnh nằm trọn trong cây con u**, phải **loại slot của u** và dùng đoạn `[tin[u]+1,tout[u])`; nếu truy vấn tổng cạnh trên đường nối từ cha tới u, đó là một ý nghĩa khác và không được loại tùy tiện.
+If a problem assigns weights to **edges**, a common technique stores the weight of edge `parent[u]→u` at vertex **u**'s position (except the root, which has no parent edge). When you need the sum of weights of **edges lying entirely inside subtree u**, you must **exclude u's slot** and query `[tin[u]+1,tout[u])`; querying the sum of edges on a path from parent to u is a different problem and must not exclude slots arbitrarily.
 
-Lựa chọn biểu diễn này giúp dùng mảng Euler, nhưng phải ghi rõ **giá trị ban đầu thuộc đỉnh hay cạnh**.
+This representation lets you reuse the Euler array, provided you clearly document **whether values live on vertices or edges**.
 
-## 12. Kiểm thử độc lập và các bất biến nên xác minh
+## 12. Independent Testing and Invariants to Verify
 
-Ngoài việc so sánh các dòng stdout, nên kiểm tra **thuộc tính** thay vì chỉ một ví dụ.
+Beyond comparing stdout lines, verify **properties** rather than a single example.
 
-### Kiểm tra bằng cây nhỏ
+### Testing on Small Trees
 
-Với một cây đã chọn gốc:
-1. `order` phải là một hoán vị của `0..n−1`.
+For any rooted tree:
+1. `order` must be a permutation of `0..n−1`.
 2. `tin[order[i]]=i`.
 3. `0<=tin[u]<tout[u]<=n`.
-4. `tout[u]-tin[u]` phải bằng số đỉnh thực sự thuộc cây con của u.
-5. Tập `{order[tin[u]],...,order[tout[u]-1]}` phải bằng tập hậu duệ của u (kể cả u) tính bằng quan hệ parent.
-6. Với u,v, điều kiện `tin[u]<=tin[v]<tout[u]` phải khớp việc u là tổ tiên của v.
+4. `tout[u]-tin[u]` must equal the actual number of vertices in u's subtree.
+5. The set `{order[tin[u]],...,order[tout[u]-1]}` must equal the set of descendants of u (including u) computed from parent links.
+6. For any u,v, `tin[u]<=tin[v]<tout[u]` must match whether u is an ancestor of v.
 
-Một kiểm chứng độc lập đã đối chiếu các bất biến này trên **1.442 cây có nhãn với 1..6 đỉnh**, duyệt **mọi gốc hợp lệ** cho tổng **8.477 lượt cây/gốc**:
-- n=1: 1 cây, 1 gốc;
-- n=2: 1 cây, 2 gốc;
-- n=3: 3 cây, 9 cặp cây/gốc;
-- n=4: 16 cây, 64 cặp;
-- n=5: 125 cây, 625 cặp;
-- n=6: 1.296 cây, 7.776 cặp.
+An independent verification checked these invariants across **1,442 labeled trees of 1..6 vertices**, testing **every valid root** for a total of **8,477 tree/root runs**:
+- n=1: 1 tree, 1 root;
+- n=2: 1 tree, 2 roots;
+- n=3: 3 trees, 9 tree/root pairs;
+- n=4: 16 trees, 64 pairs;
+- n=5: 125 trees, 625 pairs;
+- n=6: 1,296 trees, 7,776 pairs.
 
-Tập này có thể sinh bằng mã Prüfer của cây có nhãn (với n≥2, số cây là `n^(n−2)`). Đây là **kiểm thử hữu hạn**, không thay thế chứng minh liên tiếp ở phần 5.
+This set can be generated via Prüfer codes for labeled trees (for n≥2, there are `n^(n−2)` trees). This is **finite verification**, not a replacement for the contiguity proof in Section 5.
 
-### Kiểm tra cập nhật đoạn
+### Testing Range Updates
 
-Trên các mảng nhỏ có cả số âm và dương, so sánh segment tree lazy với **mảng thường**:
-- Cộng delta từng phần tử trong đoạn tương ứng ở mảng thường.
-- Gán một phần tử bằng cách thay giá trị tại vị trí đó.
-- Tổng trên đoạn so với phép cộng trực tiếp qua mảng.
-- Luôn kiểm tra tổng toàn bộ mảng sau từng thao tác.
+On small arrays containing both negative and positive numbers, compare the lazy segment tree against a **plain array**:
+- Add `delta` to every element in the corresponding range of the plain array.
+- Set a single element by replacing the value at that index.
+- Compare range sums against direct array iteration.
+- Check the total array sum after every operation.
 
-Một phép đối chiếu độc lập sử dụng 24 độ dài mảng, 20 bộ dữ liệu mỗi độ dài và 75 phép thao tác cho mỗi bộ, tương ứng **36.000 lượt thao tác**. Các kết quả truy vấn đoạn và tổng toàn mảng đều trùng với mô phỏng mảng đơn giản.
+An independent cross-check used 24 array lengths, 20 datasets per length, and 75 operations per dataset, totaling **36,000 operations**. All range query results and total array sums matched the simple array simulation.
 
-Đây là kiểm thử phần **segment tree**, tách biệt với kiểm thử tính chất **Euler**. Khi kết hợp, kiểm thử end-to-end còn nên so với một thuật toán chậm duyệt hậu duệ thực tế rồi cập nhật/cộng trực tiếp từng đỉnh.
+That tests the **segment tree** separately from the **Euler** invariants. Combined end-to-end tests should also compare against a slow algorithm that directly traverses descendants and updates/sums vertices one by one.
 
-**Lưu ý:** những số kiểm thử trên mô tả các phép đối chiếu thuật toán độc lập, **không phải** những bài test được tự động chạy bởi `main()` của chương trình Java trên. `main()` trình bày các ví dụ xác định, trường hợp biên và lỗi đầu vào.
+**Note:** the test counts above describe independent algorithmic checks, **not** automated tests executed by `main()` in the Java program above. `main()` demonstrates deterministic examples, edge cases, and invalid input handling.
 
-### Cách kiểm tra một kết quả cập nhật
+### How to Check an Update Result
 
-Với u bất kỳ, lưu danh sách đỉnh trong `order[tin[u]..tout[u]-1]`. Nếu chạy `addSubtree(u,delta)`, chỉ những đỉnh thuộc danh sách ấy được tăng. Một đỉnh v ngoài đoạn phải giữ nguyên.
+For any u, save the list of vertices in `order[tin[u]..tout[u]-1]`. After running `addSubtree(u,delta)`, only vertices in that list should increase. Any vertex v outside the interval must remain unchanged.
 
-Có thể kiểm tra tổng thay đổi theo công thức `delta×(tout[u]-tin[u])` cho chính cây con u. Nếu giá trị âm, tổng vẫn có thể giảm; không được giả định cập nhật luôn làm tổng tăng.
+You can check the sum change via `delta×(tout[u]-tin[u])` for subtree u itself. If values can be negative, sums can still decrease; never assume an update always increases sums.
 
-## 13. Trường hợp biên và lỗi phổ biến
+## 13. Edge Cases and Common Mistakes
 
-| Trường hợp | Kết quả / quy tắc |
+| Case | Result / Rule |
 | --- | --- |
-| Cây một đỉnh | `order=[root]`, `tin=0`, `tout=1`, cây con kích thước 1 |
-| Root là 0 hoặc đỉnh khác | Đều hợp lệ nếu thuộc cây; Euler phụ thuộc root |
-| Root có cây con | Đoạn root luôn là `[0,n)` |
-| Đỉnh lá | `tout[u]=tin[u]+1` |
-| Cây dạng đường thẳng rất sâu | DFS lặp tránh stack overflow khi dựng Euler |
-| Cây dạng ngôi sao | Các lá có đoạn một phần tử và root có đoạn toàn cây |
-| Giá trị đỉnh âm hoặc 0 | Vẫn tính tổng/cập nhật đúng; không phải sentinel |
-| Có chu trình hoặc self-loop | Không phải cây; phải từ chối |
-| Có n−1 cạnh nhưng không liên thông | Không phải cây; có thể kèm chu trình |
-| Thêm/xóa cạnh sau preprocessing | Euler cũ có thể sai, cần xây lại hoặc dùng kỹ thuật cây động |
-| Đổi root sau preprocessing | Cây con thay đổi, không tự dùng đoạn root cũ |
-| Truy vấn đường đi u–v | Không nhất thiết là một đoạn Euler |
-| Cộng cả cây con | Dùng range add, không phải point add |
-| Gán một đỉnh | Point set, không giống range assign cây con |
-| Trọng số gán trên cạnh | Phải định nghĩa mapping vào vị trí đỉnh con |
-| Overflow trong long | Phát hiện bằng Math.addExact/multiplyExact/subtractExact |
+| Single-vertex tree | `order=[root]`, `tin=0`, `tout=1`, subtree size 1 |
+| Root is 0 or another vertex | Both valid if in tree; Euler order depends on root |
+| Root's subtree | Root's interval is always `[0,n)` |
+| Leaf vertex | `tout[u]=tin[u]+1` |
+| Very deep path tree | Iterative DFS avoids stack overflow when building Euler tour |
+| Star tree | Leaves have single-element intervals; root has the whole tree |
+| Negative or zero vertex values | Sums and updates still work; not sentinels |
+| Cycle or self-loop | Not a tree; must reject |
+| n−1 edges but disconnected | Not a tree; may include a cycle |
+| Adding/removing edges after preprocessing | Old Euler tour may be invalid; rebuild or use dynamic tree techniques |
+| Rerooting after preprocessing | Subtrees change; do not reuse old root's intervals |
+| Path query u–v | Not necessarily a single Euler interval |
+| Adding to whole subtree | Use range add, not point add |
+| Setting one vertex | Point set, not subtree range assign |
+| Weights on edges | Must define mapping to child vertex positions |
+| Overflow in `long` | Detected by `Math.addExact`/`multiplyExact`/`subtractExact` |
 
-Những lỗi hay gặp:
-1. **Nhầm đoạn đóng và nửa mở**, query `[tin,tout]` thay vì `[tin,tout)`.
-2. **Tăng timer khi thoát** dù đang muốn mảng một lần vào đỉnh, khiến tout không còn là biên đúng.
-3. **Gán tout ngay sau khi tạo lời gọi DFS con**, trước khi các cây con hoàn tất.
-4. **Không bỏ parent** trong cây vô hướng, đệ quy quay lại cha vô hạn.
-5. **Chỉ bỏ parent nhưng không xác minh dữ liệu đầu vào là cây**, dễ mắc vòng khi input chứa chu trình khác.
-6. **Đánh số đỉnh và vị trí Euler là một**, rồi cập nhật sai `flat[u]` thay vì `flat[tin[u]]`.
-7. **Nhầm thứ tự Euler với thứ tự nhãn tăng dần**, dù DFS đi theo adjacency.
-8. **Bỏ chính u khỏi cây con** khi đề định nghĩa subtree gồm cả u.
-9. **Quên rằng lá có đoạn một phần tử**, gây truy vấn rỗng hoặc tràn ra hàng xóm.
-10. **Cho rằng mọi đường u–v đều là một đoạn Euler**, dẫn đến truy vấn đường đi sai.
-11. **Đổi root rồi dùng đoạn cũ** mà không tính lại hoặc dùng công thức phần bù.
-12. **Thêm/xóa cạnh rồi vẫn dùng tin/tout cũ**, phá bất biến cây con.
-13. **Dùng prefix sum tĩnh cho dữ liệu có cập nhật mà không làm mới**, trả tổng sai.
-14. **Dùng Fenwick point-add thông thường cho cả range add và range sum** nhưng không bổ sung kỹ thuật cần thiết.
-15. **Quên nhân lazy delta với độ dài đoạn**, cập nhật tổng sai.
-16. **Không push lazy trước khi đi xuống con**, khiến truy vấn hoặc cập nhật một phần dùng dữ liệu cũ.
-17. **Không cập nhật tổng nút cha sau khi cập nhật hai con**, làm sai truy vấn phủ trọn.
-18. **Dùng range assign như range add** (hoặc ngược lại), sai ngữ nghĩa.
-19. **Dùng int cho tổng lớn** gây overflow; long cũng có giới hạn.
-20. **Cố tiếp tục dùng segment tree sau khi phép cập nhật bị ngắt do ArithmeticException**, dù có thể đã thay đổi một phần trạng thái.
+Common mistakes:
+1. **Confusing closed and half-open intervals**, querying `[tin,tout]` instead of `[tin,tout)`.
+2. **Incrementing `timer` on exit** when building an entry-only array, breaking `tout` as the right boundary.
+3. **Setting `tout` immediately after initiating child DFS calls**, before subtrees finish.
+4. **Failing to skip `parent`** in an undirected tree, causing infinite recursion back to parent.
+5. **Skipping `parent` without verifying the input is a tree**, looping if input contains other cycles.
+6. **Treating vertex ID and Euler position as the same**, updating `flat[u]` instead of `flat[tin[u]]`.
+7. **Confusing Euler order with ascending vertex label order**, even though DFS follows adjacency order.
+8. **Excluding u itself from its subtree** when the problem defines subtree inclusively.
+9. **Forgetting a leaf has a one-element interval**, causing empty queries or spilling into neighbors.
+10. **Assuming every path u–v is a single Euler interval**, leading to wrong path queries.
+11. **Rerooting and reusing old intervals** without recomputing or using complement formulas.
+12. **Adding/removing edges and reusing old `tin/tout`**, breaking the subtree invariant.
+13. **Using static prefix sums when updates exist without refreshing**, returning stale sums.
+14. **Using a plain point-add Fenwick tree for both range add and range sum** without the necessary difference-array technique.
+15. **Forgetting to multiply the lazy `delta` by the interval length**, producing wrong sums.
+16. **Failing to push lazy tags before descending to children**, causing partial queries or updates to read stale data.
+17. **Forgetting to recompute parent sums after updating both children**, corrupting covering queries.
+18. **Using range assign as range add** (or vice versa), mixing up semantics.
+19. **Using `int` for large sums** causing overflow; even `long` has limits.
+20. **Continuing to use the segment tree after an update is aborted by `ArithmeticException`**, even though state may already be partially modified.
 
-## 14. Bài tập tự luyện và đáp án
+## 14. Practice Exercises with Answers
 
-**Bài 1 — tính đoạn.** Với cây mẫu gốc 0, `order=[0,1,3,4,7,8,2,5,6]`. Cây con 4 chiếm đoạn nào và có mấy đỉnh?
+**Exercise 1 — Computing intervals.** In the sample tree rooted at 0, `order=[0,1,3,4,7,8,2,5,6]`. Which interval does subtree 4 occupy, and how many vertices does it have?
 
-*Đáp án:* `[3,6)`, gồm ba đỉnh `[4,7,8]`; `tout[4]−tin[4]=6−3=3`.
+*Answer:* `[3,6)`, consisting of three vertices `[4,7,8]`; `tout[4]−tin[4]=6−3=3`.
 
-**Bài 2 — tổng cây con.** Cây con 1 có những giá trị nào và tổng bao nhiêu?
+**Exercise 2 — Subtree sum.** What values are in subtree 1, and what is their sum?
 
-*Đáp án:* Giá trị `[3,2,4,7,9]`, tổng `25`.
+*Answer:* Values `[3,2,4,7,9]`, sum `25`.
 
-**Bài 3 — cộng cây con.** Nếu cộng 10 vào cây con 4, tổng cây con 1 tăng bao nhiêu?
+**Exercise 3 — Subtree addition.** If we add 10 to subtree 4, by how much does subtree 1's sum increase?
 
-*Đáp án:* Ba đỉnh trong cây con 4 cũng thuộc cây con 1, nên tổng cây con 1 tăng `3×10=30`, từ 25 thành 55.
+*Answer:* All three vertices of subtree 4 also belong to subtree 1, so subtree 1's sum increases by `3×10=30`, from 25 to 55.
 
-**Bài 4 — các nhánh rời.** Sau khi cộng 10 vào cây con 4, tổng cây con 2 có đổi không?
+**Exercise 4 — Disjoint branches.** After adding 10 to subtree 4, does subtree 2's sum change?
 
-*Đáp án:* Không, vì `[3,6)` của cây con 4 và `[6,9)` của cây con 2 không giao nhau; tổng cây con 2 vẫn 15.
+*Answer:* No, because `[3,6)` for subtree 4 and `[6,9)` for subtree 2 are disjoint; subtree 2's sum stays 15.
 
-**Bài 5 — thay một đỉnh.** Sau `ADD(4,10)`, đỉnh 7 có giá trị 17. Nếu gán đỉnh 7 bằng 0, tổng cây con 4 đổi thế nào?
+**Exercise 5 — Setting one vertex.** After `ADD(4,10)`, vertex 7 has value 17. If we set vertex 7 to 0, how does subtree 4's sum change?
 
-*Đáp án:* Giảm 17, từ 50 thành 33.
+*Answer:* It decreases by 17, from 50 to 33.
 
-**Bài 6 — tiền xử lý.** Nếu chỉ có các truy vấn tính tổng cây con, không có bất kỳ cập nhật nào, cấu trúc nào đủ để trả O(1) mỗi truy vấn?
+**Exercise 6 — Static preprocessing.** If there are only subtree sum queries and no updates at all, what structure suffices for O(1) per query?
 
-*Đáp án:* Dùng prefix sum trên `flat`; trả `prefix[tout[u]]−prefix[tin[u]]`.
+*Answer:* Use prefix sums over `flat`; return `prefix[tout[u]]−prefix[tin[u]]`.
 
-**Bài 7 — chỉ cập nhật điểm.** Cần point add và tổng cây con, nên chọn cấu trúc nào đơn giản?
+**Exercise 7 — Point updates only.** You need point add and subtree sums; what is the simplest structure?
 
-*Đáp án:* Fenwick tree trên thứ tự Euler; mỗi thao tác O(log n).
+*Answer:* A Fenwick tree over Euler order; each operation is O(log n).
 
-**Bài 8 — khoảng đóng.** Một thư viện range sum nhận đoạn đóng `[l,r]`. Cách chuyển từ cây con u theo bài là gì?
+**Exercise 8 — Closed intervals.** A range-sum library expects closed intervals `[l,r]`. How do you convert subtree u from this lesson?
 
-*Đáp án:* Dùng `[tin[u],tout[u]−1]`.
+*Answer:* Use `[tin[u],tout[u]−1]`.
 
-**Bài 9 — tổ tiên.** Với cây mẫu, 4 có là tổ tiên của 8 không? Kiểm tra bằng tin/tout.
+**Exercise 9 — Ancestry.** In the sample tree, is 4 an ancestor of 8? Check with `tin/tout`.
 
-*Đáp án:* Có, vì `tin[4]=3<=tin[8]=5<tout[4]=6`.
+*Answer:* Yes, because `tin[4]=3<=tin[8]=5<tout[4]=6`.
 
-**Bài 10 — đường đi.** Các vị trí Euler của đường `3→1→0→2→5` có thành một đoạn không?
+**Exercise 10 — Paths.** Do the Euler positions of path `3→1→0→2→5` form a single contiguous interval?
 
-*Đáp án:* Không; vị trí `[2,1,0,6,7]` phân tán. Không dùng một đoạn subtree để tính tổng đường này.
+*Answer:* No; positions `[2,1,0,6,7]` are scattered. You cannot use one subtree interval to sum this path.
 
-**Bài 11 — đổi gốc.** Đổi root từ 0 sang 4. Cây con 1 còn là `{1,3,4,7,8}` không?
+**Exercise 11 — Rerooting.** Change the root from 0 to 4. Is subtree 1 still `{1,3,4,7,8}`?
 
-*Đáp án:* Không. Với gốc 4, cây con 1 là `{1,0,2,3,5,6}`. Phải dùng Euler mới hoặc kỹ thuật xử lý đổi root.
+*Answer:* No. Under root 4, subtree 1 is `{1,0,2,3,5,6}`. You must use a new Euler tour or rerooting techniques.
 
-**Bài 12 — cây một đỉnh.** Với n=1, root=0, tin/tout là gì?
+**Exercise 12 — Single-vertex tree.** With n=1 and root=0, what are `tin/tout`?
 
-*Đáp án:* tin[0]=0, tout[0]=1; cây con kích thước 1.
+*Answer:* `tin[0]=0`, `tout[0]=1`; subtree size 1.
 
-**Bài 13 — edge weights.** Nếu `weight[u]` lưu trọng số cạnh nối parent[u] tới u, tổng trọng số **các cạnh nằm trọn trong cây con u** nên lấy đoạn nào?
+**Exercise 13 — Edge weights.** If `weight[u]` stores the weight of the edge connecting `parent[u]` to u, which interval gives the sum of **edges entirely inside subtree u**?
 
-*Đáp án:* `[tin[u]+1,tout[u])`, loại slot của u vì slot ấy là cạnh nối từ ngoài cây con vào u.
+*Answer:* `[tin[u]+1,tout[u])`, excluding u's slot because that slot holds the edge entering u from outside the subtree.
 
-**Bài 14 — đổi giá trị trên mảng.** Khi gán đỉnh u thành giá trị mới X bằng lazy segment tree hỗ trợ range add, làm thế nào?
+**Exercise 14 — Setting a value on the array.** How do you set vertex u to a new value X using a lazy segment tree that supports range add?
 
-*Đáp án:* Đọc old tại `[tin[u],tin[u]+1)`, tính `delta=X−old`, rồi range add delta đúng đoạn một phần tử.
+*Answer:* Read `old` at `[tin[u],tin[u]+1)`, compute `delta=X−old`, then range-add `delta` to that single-element interval.
 
-**Bài 15 — độ phức tạp.** Với n đỉnh và q thao tác `ADD_SUBTREE`/`SUM_SUBTREE`, tiền xử lý Euler và lazy segment tree hết bao nhiêu?
+**Exercise 15 — Complexity.** With n vertices and q `ADD_SUBTREE`/`SUM_SUBTREE` operations, what is the cost of Euler preprocessing and the lazy segment tree?
 
-*Đáp án:* O(n) tiền xử lý, O(log n) mỗi thao tác, tổng O(n+q log n), bộ nhớ O(n).
+*Answer:* O(n) preprocessing, O(log n) per operation, total O(n+q log n), space O(n).
 
-## Tổng kết
+## Summary
 
-**Duyệt Euler theo thời điểm vào đỉnh** biến mỗi cây con u thành **một đoạn nửa mở liên tiếp `[tin[u],tout[u])`** của mảng chứa đúng một lần mỗi đỉnh. Độ dài đoạn chính là số đỉnh trong cây con, và quan hệ tổ tiên cũng kiểm tra được trong O(1).
+**Entry-time Euler traversal** turns each subtree u into **a contiguous half-open interval `[tin[u],tout[u])`** in an array containing each vertex once. The interval length equals the subtree size, and ancestry can be checked in O(1).
 
-Sau khi làm phẳng, **chọn cấu trúc mảng theo loại truy vấn**: prefix sum cho tổng tĩnh, Fenwick cho point update/range sum, lazy segment tree cho **cộng cây con và tính tổng cây con**. Với cây có n đỉnh và q truy vấn động, giải pháp Euler + segment tree chạy **O(n+q log n)** thời gian, O(n) bộ nhớ.
+After flattening, **choose the array data structure based on query types**: prefix sums for static sums, Fenwick tree for point updates and range sums, and lazy segment tree for **subtree range adds and subtree sums**. On an n-vertex tree with q dynamic queries, Euler + segment tree runs in **O(n+q log n)** time and O(n) space.
 
-Đừng quên ba điều kiện nền tảng: **dữ liệu thực sự là cây, gốc và cấu trúc giữ cố định, hai biên được dùng nhất quán theo quy ước nửa mở**. Những truy vấn đường đi, đổi gốc liên tục hoặc thay đổi cạnh là các bài toán mở rộng cần kỹ thuật bổ sung.
+Keep three foundational assumptions in mind: **the input is truly a tree, the root and structure stay fixed, and both interval bounds follow the half-open convention consistently**. Path queries, repeated rerooting, or edge modifications are extended problems requiring additional techniques.

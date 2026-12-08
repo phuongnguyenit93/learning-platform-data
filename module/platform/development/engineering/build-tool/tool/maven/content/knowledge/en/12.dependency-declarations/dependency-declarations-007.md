@@ -1,38 +1,38 @@
-# exclusions và phạm vi loại trừ theo từng đường phụ thuộc trong Maven
+# `exclusions` and Per-Path Exclusion Scope in Maven
 
-## 1. Mục tiêu: hiểu rõ “loại trừ trên một đường đi”, không phải “cấm toàn bộ”
+## 1. Goal: Clearly Understand "Exclude on One Path", Not "Global Ban"
 
-Trong Maven, khi project `app` khai báo dependency `library-a`, Maven thường tự phân giải cả dependency mà `library-a` cần. Đó là **transitive dependency** (phụ thuộc bắc cầu). Vì một artifact có thể được kéo vào từ nhiều thư viện khác nhau, đôi khi classpath xuất hiện một thư viện không mong muốn: bản cũ, thành phần có lỗ hổng, logger gây trùng binding hoặc một module không dùng tới.
+In Maven, when project `app` declares dependency `library-a`, Maven normally also resolves the dependencies that `library-a` needs. Those are **transitive dependencies**. Because an artifact can be pulled in from several different libraries, unwanted libraries can sometimes appear on the classpath: old versions, components with vulnerabilities, loggers causing duplicate bindings, or unused modules.
 
-`<exclusions>` cho phép **ngăn một artifact đi vào project qua một dependency cụ thể**. Nó được đặt **bên trong `<dependency>` tạo ra nhánh không mong muốn**, với mỗi `<exclusion>` chỉ định `groupId` và `artifactId` của artifact cần loại trừ.
+`<exclusions>` lets you **prevent an artifact from entering the project through a specific dependency**. It is placed **inside the `<dependency>` that creates the unwanted branch**, with each `<exclusion>` specifying the `groupId` and `artifactId` of the artifact to exclude.
 
-Ý nghĩa quan trọng nhất:
+Most important takeaway:
 
-> **Exclusion áp dụng cho toàn bộ cây phụ thuộc đi qua cạnh `<dependency>` chứa exclusion; nó không cấm artifact đó xuất hiện qua một cạnh/đường phụ thuộc khác.**
+> **An exclusion applies to the entire dependency subtree passing through the `<dependency>` edge containing the exclusion; it does not ban that artifact from appearing via another edge or dependency path.**
 
-Ví dụ sơ đồ dưới đây dùng tên module tượng trưng:
+The diagram below uses illustrative module names:
 
 ```text
 app
 ├── library-a
-│   └── common-lib       <-- sẽ bị loại qua nhánh library-a
+│   └── common-lib       <-- will be excluded via the library-a branch
 │       └── common-util
 └── library-b
-    └── common-lib       <-- vẫn có thể xuất hiện qua library-b
+    └── common-lib       <-- can still appear via library-b
         └── common-util
 ```
 
-Nếu trong `app/pom.xml` bạn thêm exclusion của `common-lib` **vào dependency `library-a`**, Maven không chọn đường `app → library-a → common-lib`. Nhưng đường `app → library-b → common-lib` không bị cấm. Bản `common-lib` được phân giải từ đường còn lại và phần phụ thuộc của nó có thể vẫn xuất hiện trong classpath.
+If in `app/pom.xml` you add an exclusion for `common-lib` **inside the `library-a` dependency**, Maven does not take the `app → library-a → common-lib` path. However, the `app → library-b → common-lib` path is not banned. `common-lib` resolved from the remaining path and its own dependencies can still appear on the classpath.
 
-Maven **không có một phần tử `<exclusions>` đặt tùy ý ở root `<project>` để cấm một artifact toàn cục**. Nếu muốn chính sách “artifact X không bao giờ được xuất hiện”, phải kiểm tra **tất cả các đường hợp lệ** và thường dùng Maven Enforcer `bannedDependencies` để **báo lỗi build** nếu artifact bị cấm còn hiện diện.
+Maven **does not have a `<exclusions>` element placed arbitrarily at the root `<project>` to ban an artifact globally**. If you want a policy that "artifact X must never appear anywhere", you must inspect **all eligible paths** and normally use Maven Enforcer `bannedDependencies` to **fail the build** if the banned artifact is still present.
 
-Bài này hướng dẫn cách đọc dependency graph, viết đúng XML, nhận biết giới hạn theo đường đi, xem tree, kiểm tra tác dụng qua một dự án Java 17 nhiều module và xử lý các sai lầm thường gặp.
+This lesson guides you through reading the dependency graph, writing proper XML, recognizing per-path limits, viewing the tree, verifying behavior through a multi-module Java 17 project, and handling common pitfalls.
 
-## 2. Bốn khái niệm dễ nhầm
+## 2. Four Easily Confused Concepts
 
-### 2.1. Direct dependency và transitive dependency
+### 2.1. Direct Dependency and Transitive Dependency
 
-Một dependency được khai báo trực tiếp trong `<dependencies>` của project là **direct dependency**.
+A dependency declared directly in `<dependencies>` of a project is a **direct dependency**.
 
 ```xml
 <dependencies>
@@ -44,11 +44,11 @@ Một dependency được khai báo trực tiếp trong `<dependencies>` của p
 </dependencies>
 ```
 
-Nếu POM của `library-a` khai báo `common-lib`, `common-lib` là transitive dependency của project. Maven đọc metadata/POM để xây dependency graph và chọn các artifact phù hợp theo scope, optional, exclusions, dependency management và quy tắc giải quyết version.
+If `library-a`'s POM declares `common-lib`, `common-lib` is a transitive dependency of the project. Maven reads metadata/POMs to construct the dependency graph and selects appropriate artifacts according to scope, `optional`, exclusions, dependency management, and version resolution rules.
 
-### 2.2. Dependency graph là đồ thị, dù hiển thị thường là một cây
+### 2.2. The Dependency Graph Is a Graph, Even Though Its Display Is Often a Tree
 
-Khi nhiều dependency kéo vào cùng một artifact, graph có thể chứa nhiều đường:
+When multiple dependencies pull in the same artifact, the graph can contain multiple paths:
 
 ```text
 app -> library-a -> common-lib
@@ -56,26 +56,26 @@ app -> library-b -> common-lib
 app -> library-c -> other-lib -> common-lib
 ```
 
-Công cụ `dependency:tree` biểu diễn **kết quả phân giải và mediation** thành cây dễ đọc; một artifact được gộp/loại đường trùng nên **không nhất thiết mọi đường trong graph khái niệm đều xuất hiện như các nút lặp lại ở output mặc định**. Không nên kết luận rằng “không thấy nhánh thứ hai nghĩa là nó không tồn tại trong mọi điều kiện”.
+The `dependency:tree` tool renders **the result of resolution and mediation** as a readable tree; an artifact is merged and duplicate paths are dropped, so **not every path in the conceptual graph necessarily appears as repeated nodes in default output**. Do not conclude that "not seeing a second branch means it does not exist under any condition."
 
-Điều quan trọng không phải tên artifact được in bao nhiêu lần, mà là **liệu còn một đường đi hợp lệ tới artifact ấy sau khi áp dụng exclusion và các quy tắc phân giải khác hay không**.
+What matters is not how many times the artifact's name is printed, but **whether any valid path to that artifact remains after applying exclusions and other resolution rules**.
 
-### 2.3. “Scope” có hai ý nghĩa cần tách biệt
+### 2.3. Two Distinct Meanings of "Scope"
 
-- **`<scope>compile</scope>` / `runtime` / `test` / `provided`...** là *dependency scope*: điều khiển classpath/lifecycle mà dependency có mặt.
-- **“Phạm vi exclusion theo đường phụ thuộc”** trong tên bài là *phạm vi áp dụng theo cạnh/nhánh của graph*, **không phải** phần tử XML `<scope>` của Maven.
+- **`<scope>compile</scope>` / `runtime` / `test` / `provided`...** is the *dependency scope*: it controls the classpaths/lifecycle phases where the dependency is present.
+- **"Exclusion scope along a dependency path"** in this lesson's title means *the scope of application along a graph edge/branch*, **not** Maven's `<scope>` XML element.
 
-`<exclusion>` thông thường chỉ chứa `<groupId>` và `<artifactId>`, không có thẻ `<scope>` hoặc `<version>` để bảo rằng “chỉ loại trừ bản 1.0 ở runtime”. Muốn thay version hay scope được chọn, hãy dùng cơ chế khác phù hợp; exclusion là một công cụ khác.
+A standard `<exclusion>` only contains `<groupId>` and `<artifactId>`, with no `<scope>` or `<version>` tag to say "exclude only version 1.0 at runtime." To change the selected version or scope, use another appropriate mechanism; exclusion is a different tool.
 
-### 2.4. Dependency mediation và exclusions khác nhau
+### 2.4. Dependency Mediation and Exclusions Are Different
 
-Nếu `library-a` kéo `common-lib:1.0` còn `library-b` kéo `common-lib:2.0`, Maven phải **chọn một version phù hợp** theo quy tắc mediation và dependencyManagement. Với Maven 3, quy tắc điển hình là **nearest definition**; cùng độ sâu thì thứ tự khai báo có thể quyết định. `dependencyManagement` của consumer có thể áp đặt version quản lý cho một dependency.
+If `library-a` pulls in `common-lib:1.0` while `library-b` pulls in `common-lib:2.0`, Maven must **select one suitable version** according to mediation rules and `dependencyManagement`. In Maven 3, the typical rule is **nearest definition**; at equal depth, declaration order may decide. The consumer's `dependencyManagement` can enforce a managed version for a dependency.
 
-**Exclusion không phải một thuật toán chọn version.** Nó loại đường mang artifact bị chỉ định; sau đó graph còn lại vẫn có thể cần version mediation. Nếu bạn chỉ muốn tránh bản quá cũ nhưng cần thư viện, nhiều trường hợp nên **quản lý version đúng và kiểm tra compatibility**, không xóa hẳn artifact.
+**Exclusion is not a version selection algorithm.** It removes the path carrying the specified artifact; afterward, the remaining graph may still need version mediation. If you simply want to avoid a version that is too old while still needing the library, in many cases you should **manage the version properly and verify compatibility**, rather than deleting the artifact altogether.
 
-## 3. Cú pháp chuẩn `<exclusions>` trong `pom.xml`
+## 3. Standard `<exclusions>` Syntax in `pom.xml`
 
-Giả sử `project-app` phụ thuộc trực tiếp vào `library-a`, còn `library-a` kéo theo `legacy-api`. Bạn muốn ngăn `legacy-api` đi qua nhánh `library-a`:
+Suppose `project-app` directly depends on `library-a`, and `library-a` pulls in `legacy-api`. You want to block `legacy-api` from entering via the `library-a` branch:
 
 ```xml
 <dependencies>
@@ -93,18 +93,18 @@ Giả sử `project-app` phụ thuộc trực tiếp vào `library-a`, còn `lib
 </dependencies>
 ```
 
-Đây là **đoạn trích** đặt bên trong `<project>` của `pom.xml`, không phải tệp POM độc lập. Tọa độ `com.example.libs:library-a:1.0.0` và `com.example.legacy:legacy-api` là ví dụ; chỉ build được nếu những artifact này thực sự tồn tại trong repository mà máy đang dùng.
+This is an **excerpt** placed inside `<project>` of `pom.xml`, not a standalone POM file. The coordinates `com.example.libs:library-a:1.0.0` and `com.example.legacy:legacy-api` are examples; this will only build if those artifacts actually exist in repositories the machine uses.
 
-Chi tiết:
+Details:
 
-1. `<exclusions>` nằm trong chính **dependency mang vào nhánh không mong muốn** — ở đây là `library-a`.
-2. Một phần tử `<exclusion>` chỉ ra **cặp `groupId` và `artifactId`** của artifact cần cắt. Không đặt `version` hoặc `scope` trong nó.
-3. Exclusion được áp dụng **xuyên xuống các dependency bắc cầu bên dưới nhánh `library-a`**, không chỉ “con trực tiếp” của `library-a`.
-4. Nếu `legacy-api` có các dependency riêng, việc cắt đường tới `legacy-api` cũng khiến **những dependency chỉ đến được qua đường đó** không còn được đưa vào project. Nhưng artifact của chúng vẫn có thể vào qua đường khác.
-5. Các dependency khác cùng nằm dưới `library-a` không bị loại nếu không nằm trong nhánh bị cắt và không bị quy tắc khác loại.
-6. Muốn loại nhiều artifact qua cùng một nhánh thì đặt nhiều `<exclusion>` trong cùng `<exclusions>`.
+1. `<exclusions>` sits inside the exact **dependency bringing in the unwanted branch** — here, `library-a`.
+2. An `<exclusion>` element specifies the **`groupId` and `artifactId` pair** of the artifact to cut off. Do not put `version` or `scope` inside it.
+3. The exclusion applies **down through transitive dependencies beneath the `library-a` branch**, not just "direct children" of `library-a`.
+4. If `legacy-api` has its own dependencies, cutting the path to `legacy-api` also prevents **dependencies reachable solely through that path** from entering the project. However, their artifacts can still enter via another path.
+5. Other dependencies sitting under `library-a` are not removed unless they lie in the cut subtree or are dropped by another rule.
+6. To exclude multiple artifacts from the same branch, put multiple `<exclusion>` elements inside the same `<exclusions>`.
 
-Ví dụ loại hai artifact khác nhau khỏi đường đi qua `library-a`:
+Example of excluding two different artifacts from the path through `library-a`:
 
 ```xml
 <exclusions>
@@ -119,23 +119,23 @@ Ví dụ loại hai artifact khác nhau khỏi đường đi qua `library-a`:
 </exclusions>
 ```
 
-Đoạn này **chỉ hợp lệ khi được đặt trong một `<dependency>`**. Đừng chép nó trực tiếp xuống cuối `<project>`.
+This snippet is **only valid when placed inside a `<dependency>`**. Do not copy it directly to the bottom of `<project>`.
 
-### Nếu artifact ở sâu nhiều cấp thì đặt exclusion ở đâu?
+### Where to Place the Exclusion If the Artifact Is Several Levels Deep?
 
-Giả sử:
+Suppose:
 
 ```text
 app -> library-a -> library-helper -> legacy-api -> legacy-util
 ```
 
-Bạn không sở hữu POM của `library-a` hoặc `library-helper`. Vẫn có thể đặt exclusion cho `legacy-api` **trên dependency `library-a` trong POM của app**, không cần sửa thư viện trung gian. Maven sẽ cắt đường xuống artifact `legacy-api` trong nhánh đó; nếu `legacy-util` chỉ đi qua `legacy-api` thì nó cũng biến mất khỏi graph của app.
+You do not own the POM of `library-a` or `library-helper`. You can still place the exclusion for `legacy-api` **on the `library-a` dependency inside `app`'s POM**, without modifying intermediate libraries. Maven cuts the path down to the `legacy-api` artifact in that branch; if `legacy-util` is only reached through `legacy-api`, it also disappears from `app`'s graph.
 
-Điều này khác với việc “exclude một phần tử chỉ cách một cấp”. Exclusion của Maven tác động đến **toàn bộ dependency subtree dưới dependency được gắn**, như tài liệu chính thức mô tả.
+This differs from "excluding an element only one hop away." Maven's exclusion affects **the entire dependency subtree beneath the dependency it is attached to**, as described in the official documentation.
 
-## 4. Nhiều đường đến cùng artifact: tại sao loại một lần chưa đủ?
+## 4. Multiple Paths to the Same Artifact: Why Excluding Once Is Not Enough
 
-Xét graph:
+Consider the graph:
 
 ```text
                app
@@ -145,21 +145,21 @@ Xét graph:
        legacy-api  legacy-api
 ```
 
-Trường hợp A — không có exclusion: nếu không có những quy tắc khác tác động, Maven có thể đưa `legacy-api` vào từ hai đường và chọn version phù hợp.
+Case A — no exclusions: without other rules taking effect, Maven can bring `legacy-api` in from either path and pick the appropriate version.
 
-Trường hợp B — thêm exclusion cho `legacy-api` chỉ ở dependency `library-a`:
+Case B — adding an exclusion for `legacy-api` only on the `library-a` dependency:
 
 ```text
 app
 ├── library-a
-│   └── (legacy-api excluded trên nhánh a)
+│   └── (legacy-api excluded on branch a)
 └── library-b
-    └── legacy-api   <-- đường còn hợp lệ
+    └── legacy-api   <-- remaining valid path
 ```
 
-`legacy-api` **vẫn có thể có trong classpath** qua `library-b`. Đây là hành vi **đúng**, không phải Maven “bỏ qua” exclusion.
+`legacy-api` **can still be present on the classpath** through `library-b`. This is **correct** behavior, not Maven "ignoring" the exclusion.
 
-Trường hợp C — cần chặn cả hai đường:
+Case C — needing to block both paths:
 
 ```xml
 <dependencies>
@@ -189,53 +189,53 @@ Trường hợp C — cần chặn cả hai đường:
 </dependencies>
 ```
 
-Bây giờ `legacy-api` sẽ không được đưa vào **qua hai nhánh này**. Nhưng nếu `app` khai báo trực tiếp `legacy-api` hoặc `library-c` vẫn kéo nó theo một đường thứ ba, artifact đó vẫn có thể xuất hiện. **Không có một lần exclusion nào mặc nhiên bao phủ mọi đường của toàn project.**
+Now `legacy-api` will not be brought in **through these two branches**. However, if `app` directly declares `legacy-api`, or `library-c` pulls it along a third path, that artifact can still appear. **No single exclusion automatically covers every path in the entire project.**
 
-Một lưu ý quan trọng: nếu project của bạn **thực sự dùng** các class của `legacy-api`, loại bỏ toàn bộ đường đi có thể gây lỗi compile hoặc `ClassNotFoundException`/`NoClassDefFoundError` khi chạy. Exclusion **không sửa code** của thư viện upstream và **không bảo đảm tính tương thích** sau khi dependency biến mất.
+An important note: if your project **genuinely uses** classes from `legacy-api`, removing every path to it can cause compilation errors or `ClassNotFoundException`/`NoClassDefFoundError` at runtime. Exclusions **do not rewrite the code** of upstream libraries and **do not guarantee compatibility** after a dependency disappears.
 
-## 5. Exclusions so với `optional`, `scope` và `dependencyManagement`
+## 5. `exclusions` vs. `optional`, `scope`, and `dependencyManagement`
 
-| Cơ chế | Khai báo ở đâu | Ảnh hưởng chính | Không làm gì |
+| Mechanism | Where Declared | Primary Effect | What It Does Not Do |
 | --- | --- | --- | --- |
-| `<exclusions>` | Trong một dependency declaration | Ngăn artifact cụ thể đi qua nhánh phụ thuộc ấy | Không cấm tất cả nhánh khác; không chọn version |
-| `<optional>true</optional>` | POM của thư viện khai báo dependency | Cho phép chính thư viện dùng dependency, nhưng không tự kéo nó tới consumer qua quan hệ đó | Không làm consumer không thể khai báo dependency trực tiếp |
-| `<scope>test</scope>` | Dependency declaration hoặc quản lý tương ứng | Phân loại classpath/giai đoạn sử dụng dependency | Không phải quy tắc exclude theo từng nhánh |
-| `<dependencyManagement>` | POM/parent/BOM | Quản lý version, scope và một số thông tin dependency khi chúng được sử dụng | Không mặc nhiên thêm hoặc cấm artifact toàn cục |
-| Enforcer `bannedDependencies` | Cấu hình Maven Enforcer Plugin | Kiểm tra graph, **fail build** khi thấy artifact khớp luật cấm | Không tự xóa artifact khỏi graph |
+| `<exclusions>` | Inside a dependency declaration | Prevents a specific artifact from passing through that dependency branch | Does not ban all other branches; does not select versions |
+| `<optional>true</optional>` | POM of the library declaring the dependency | Allows the library itself to use the dependency, yet prevents automatically pulling it into consumers via that edge | Does not prevent the consumer from declaring the dependency directly |
+| `<scope>test</scope>` | Dependency declaration or corresponding management | Classifies classpath/phases where the dependency is used | Not a per-branch exclusion rule |
+| `<dependencyManagement>` | POM/parent/BOM | Manages versions, scopes, and certain dependency details when used | Does not automatically add or globally ban an artifact |
+| Enforcer `bannedDependencies` | Maven Enforcer Plugin configuration | Inspects the graph and **fails the build** when an artifact matching a ban rule is found | Does not automatically remove the artifact from the graph |
 
-### 5.1. Ai nên dùng `optional`, ai nên dùng exclusion?
+### 5.1. Who Should Use `optional`, and Who Should Use `exclusions`?
 
-Nếu bạn là **tác giả `library-a`**, chỉ một nhóm tính năng tùy chọn mới cần `legacy-api`, có thể đánh dấu dependency đó `optional=true` hoặc tách module chuyên biệt. Khi consumer thêm `library-a`, `legacy-api` không mặc nhiên đi theo do quan hệ optional; consumer cần thì khai báo lại trực tiếp.
+If you are **the author of `library-a`**, and only an optional group of features requires `legacy-api`, you can mark that dependency `optional=true` or split out a specialized module. When a consumer adds `library-a`, `legacy-api` does not automatically tag along due to the optional relationship; a consumer needing it declares it directly.
 
-Nếu bạn là **consumer `app`** không kiểm soát POM của `library-a`, exclusion là cách chặn một transitive dependency không cần hoặc gây vấn đề đối với app.
+If you are **the consumer `app`** without control over `library-a`'s POM, an exclusion is how you block an unneeded or problematic transitive dependency for `app`.
 
-Theo hướng dẫn Maven, `optional` và `exclusions` nên được xem như giải pháp tình huống; giải pháp kiến trúc bền vững hơn thường là **tách đúng module** và hạn chế dependency không cần thiết.
+According to the Maven guide, `optional` and `exclusions` should be treated as tactical measures; a more sustainable architectural solution is usually **splitting modules cleanly** and minimizing unnecessary dependencies.
 
-### 5.2. Exclusion không phải việc “chỉ tải dependency của scope compile”
+### 5.2. An Exclusion Is Not "Downloading Only `compile`-Scope Dependencies"
 
-`<scope>` điều chỉnh cách dependency tham gia classpath ở các pha compile, test, runtime. `<exclusions>` nói rằng một artifact nhất định **không được đi qua nhánh này** bất kể nó nằm sâu bao nhiêu trong nhánh. Hai cơ chế có thể được áp dụng đồng thời nhưng có ý nghĩa khác nhau.
+`<scope>` adjusts how a dependency participates in classpaths during compile, test, and runtime phases. `<exclusions>` says a specific artifact **must not pass through this branch** regardless of how deep it sits in the branch. Both mechanisms can be applied simultaneously, yet they have different meanings.
 
-Đừng cố sửa vấn đề classpath bằng cách tùy tiện đổi dependency từ `compile` sang `provided` hoặc `test`. Điều đó có thể làm code thiếu thư viện khi chạy hoặc khi đóng gói ứng dụng.
+Do not try to fix classpath issues by arbitrarily changing a dependency from `compile` to `provided` or `test`. That can leave code missing libraries at runtime or when packaging the application.
 
-### 5.3. Khi chỉ cần bản mới hơn, đừng exclude để né version cũ
+### 5.3. When You Only Need a Newer Version, Do Not Exclude to Avoid an Old Version
 
-Giả sử consumer nhận `legacy-api:1.0` qua A và `legacy-api:2.0` qua B. Nếu nhu cầu là **dùng bản 2.0 tương thích**, hãy kiểm tra phiên bản được Maven chọn và cân nhắc trực tiếp khai báo đúng version hoặc quản lý version qua `dependencyManagement`. Exclusion ở A có thể khiến 1.0 không còn trong graph ứng viên, nhưng không phải cách quản lý version toàn cục đáng tin cậy trong mọi lần đổi POM.
+Suppose the consumer receives `legacy-api:1.0` via A and `legacy-api:2.0` via B. If the goal is **to use compatible version 2.0**, check which version Maven selected and consider directly declaring the right version or managing it via `dependencyManagement`. An exclusion on A may drop 1.0 from the candidate graph, yet is not a reliable global version management strategy across future POM changes.
 
-Trong dự án production, ưu tiên xác định nguyên nhân: compatibility, lỗ hổng, version mediation hay module không còn dùng. Sau đó chọn một giải pháp minh bạch và chạy đầy đủ test.
+In production projects, prioritize identifying the root cause: compatibility, vulnerability, version mediation, or unused modules. Then pick a transparent fix and run full tests.
 
-## 6. Ví dụ Maven 3 + Java 17 chạy được: một artifact đi qua hai nhánh
+## 6. Runnable Maven 3 + Java 17 Example: One Artifact Traversing Two Branches
 
-Ví dụ này có **4 module Java và một POM aggregator/parent**. Không phụ thuộc thư viện Java ngoài; Maven chỉ cần tải các plugin đã khai báo khi local repository chưa có chúng. Các tên và version là minh họa nhưng **mọi module đều được định nghĩa trong bộ file dưới đây**, nên có thể thực hiện bằng một reactor build.
+This example has **4 Java modules and one aggregator/parent POM**. It has no external Java library dependencies; Maven only needs to download the declared plugins if the local repository does not already have them. Names and versions are illustrative, yet **every module is defined in the files below**, so it can be run in a single reactor build.
 
-Mục tiêu:
+Goal:
 
-- `left` và `right` **đều** cần `common`.
-- `app` phụ thuộc cả `left` và `right`.
-- `app` **exclude `common` khi nó đi qua `left`**, nhưng **không exclude** đường đi qua `right`.
-- Build `app` vẫn có thể chạy vì `common` được đưa vào qua `right`.
-- Nếu tiếp tục exclude `common` trên đường qua `right`, artifact đó có thể biến mất hoàn toàn và chức năng gọi từ `left/right` sẽ gặp lỗi runtime.
+- `left` and `right` **both** need `common`.
+- `app` depends on both `left` and `right`.
+- `app` **excludes `common` when it passes through `left`**, but **does not exclude** the path through `right`.
+- Building and running `app` still succeeds because `common` is brought in through `right`.
+- If you then also exclude `common` on the path through `right`, that artifact disappears completely and calls from `left`/`right` encounter a runtime error.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Structure
 
 ```text
 exclusion-paths/
@@ -254,9 +254,9 @@ exclusion-paths/
     └── src/main/java/com/example/paths/app/App.java
 ```
 
-Tất cả module có `groupId=com.example.paths`, `version=1.0.0` kế thừa từ parent. Không có cycle: left → common, right → common, app → left và app → right.
+All modules share `groupId=com.example.paths` and `version=1.0.0` inherited from the parent. There are no cycles: `left → common`, `right → common`, `app → left`, and `app → right`.
 
-### 6.2. `exclusion-paths/pom.xml`: parent và aggregator
+### 6.2. `exclusion-paths/pom.xml`: Parent and Aggregator
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -304,9 +304,9 @@ Tất cả module có `groupId=com.example.paths`, `version=1.0.0` kế thừa t
 </project>
 ```
 
-`<modules>` gom các project vào một reactor. `<pluginManagement>` quản lý version plugin để những default bindings tương ứng trong JAR project sử dụng version xác định. `maven.compiler.release=17` yêu cầu JDK đủ khả năng biên dịch Java 17.
+`<modules>` groups the projects into a reactor. `<pluginManagement>` manages plugin versions so default bindings in JAR projects use defined versions. `maven.compiler.release=17` requires a JDK capable of compiling Java 17.
 
-### 6.3. `exclusion-paths/common/pom.xml` và Java class
+### 6.3. `exclusion-paths/common/pom.xml` and Java Class
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -338,9 +338,9 @@ public final class Marker {
 }
 ```
 
-Class `Marker` là thành phần dùng chung; không cần `main()` vì nó được gọi từ module khác.
+`Marker` is the shared component; no `main()` is needed because it is called by other modules.
 
-### 6.4. `exclusion-paths/left/pom.xml` và Java class
+### 6.4. `exclusion-paths/left/pom.xml` and Java Class
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -382,9 +382,9 @@ public final class Left {
 }
 ```
 
-`left` thực sự dùng `Marker`, nên nó **cần common để biên dịch và chạy**. Exclusion ở consumer app **không thay đổi POM hay cách build riêng của left**.
+`left` actually uses `Marker`, so it **needs `common` to compile and run**. The exclusion in the consumer app **does not alter `left`'s own POM or build**.
 
-### 6.5. `exclusion-paths/right/pom.xml` và Java class
+### 6.5. `exclusion-paths/right/pom.xml` and Java Class
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -426,9 +426,9 @@ public final class Right {
 }
 ```
 
-`right` cũng khai báo dependency thường vào common. Tại consumer app, nhánh này **không có exclusion**, nên common vẫn có một đường hợp lệ để tham gia classpath của app.
+`right` also declares a normal dependency on `common`. In the consumer app, this branch **has no exclusion**, so `common` still has a valid path to join the app's classpath.
 
-### 6.6. `exclusion-paths/app/pom.xml` — exclusion chỉ gắn ở nhánh left
+### 6.6. `exclusion-paths/app/pom.xml` — Exclusion Attached Only to the `left` Branch
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -465,7 +465,7 @@ public final class Right {
 </project>
 ```
 
-Quan sát đúng vị trí: `<exclusions>` là con của dependency `demo-left`; nó **không nằm bên trong project `demo-left`** và **không đi cùng dependency `demo-right`**.
+Notice the exact placement: `<exclusions>` is a child of the `demo-left` dependency; it is **not inside the `demo-left` project** and **does not accompany the `demo-right` dependency**.
 
 ### 6.7. `exclusion-paths/app/src/main/java/com/example/paths/app/App.java`
 
@@ -486,26 +486,26 @@ public final class App {
 }
 ```
 
-Ứng dụng chỉ dùng trực tiếp API của `Left` và `Right`; nó **không trực tiếp import `Marker`**. Đó là thiết kế hợp lý: nếu ứng dụng trực tiếp sử dụng class `Marker` thì cách khai báo dependency rõ ràng nhất là thêm `demo-common` thành **direct dependency** của app, thay vì phụ thuộc tình cờ vào nhánh bắc cầu.
+The application directly uses only the APIs of `Left` and `Right`; it **does not directly import `Marker`**. That is a sound design: if the application directly used `Marker`, the cleanest dependency declaration would be adding `demo-common` as a **direct dependency** of `app`, rather than relying accidentally on a transitive branch.
 
-### 6.8. Build và kiểm tra dependency graph
+### 6.8. Building and Inspecting the Dependency Graph
 
-Mở terminal **ở thư mục `exclusion-paths`**, có `pom.xml` root. Chạy:
+Open a terminal **in the `exclusion-paths` directory**, which contains the root `pom.xml`. Run:
 
 ```bash
 mvn -version
 mvn clean install
 ```
 
-Maven phải có JDK 17+ và có thể tải plugin khi cần. Reactor hiểu `demo-common` là dependency của left/right và build các module theo thứ tự hợp lệ trước app. Lệnh `install` còn cài POM/JAR của các module vào **local repository**, giúp các lệnh kiểm tra riêng trong `app` phân giải được dependency.
+Maven requires JDK 17+ and may download plugins as needed. The Reactor recognizes `demo-common` as a dependency of `left`/`right` and builds modules in valid order before `app`. `install` also installs module POMs/JARs into the **local repository**, enabling standalone inspection commands in `app` to resolve dependencies.
 
-Sau đó xem cây dependency của riêng app:
+Then inspect the dependency tree of `app` alone:
 
 ```bash
 mvn -f app/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-Kết quả mang tính cấu trúc (bỏ dòng log và ký tự trình bày phụ thuộc plugin version):
+Structural result (omitting log lines and plugin-version-specific formatting characters):
 
 ```text
 com.example.paths:demo-app:jar:1.0.0
@@ -514,41 +514,41 @@ com.example.paths:demo-app:jar:1.0.0
    \- com.example.paths:demo-common:jar:1.0.0:compile
 ```
 
-Đây là **mẫu cây kỳ vọng**, không phải khẳng định mọi phiên bản plugin in đúng ký tự `+-`, khoảng trắng hoặc thứ tự log. Điểm cần kiểm tra là:
+This is the **expected tree pattern**, not an assertion that every plugin version prints identical `+-`, spacing, or log order. Key points to verify:
 
-1. `demo-left` và `demo-right` đều được chọn.
-2. `demo-common` **không còn được kéo qua nhánh left**.
-3. `demo-common` **vẫn được chọn thông qua right**.
-4. Tổng thể chỉ cần một artifact `demo-common:1.0.0` trên classpath; Maven không phải giữ hai bản giống nhau.
+1. Both `demo-left` and `demo-right` are selected.
+2. `demo-common` **is no longer pulled through the `left` branch**.
+3. `demo-common` **is still selected through `right`**.
+4. Overall, only one `demo-common:1.0.0` artifact is needed on the classpath; Maven does not have to keep two identical copies.
 
-Có thể lọc **chỉ phần hiển thị** để xem common rõ hơn:
+You can filter **only the display** to see `common` more clearly:
 
 ```bash
 mvn -f app/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dincludes=com.example.paths:demo-common
 ```
 
-**Cảnh báo:** `-Dincludes` / `-Dexcludes` của **goal `dependency:tree`** chỉ điều chỉnh **những nút được in ra**, không giống `<exclusions>` trong POM và **không thay đổi dependencies của build**.
+**Warning:** `-Dincludes` / `-Dexcludes` of the **`dependency:tree` goal** only filter **which nodes are printed**; they are not `<exclusions>` in the POM and **do not change build dependencies**.
 
-### 6.9. Chạy app bằng classpath thực sự được Maven phân giải
+### 6.9. Running the App with the Actual Maven-Resolved Classpath
 
-Vì lệnh `install` đã cài các module vào local repository, có thể chạy:
+Because `install` placed the modules into the local repository, you can run:
 
 ```bash
 mvn -f app/pom.xml org.codehaus.mojo:exec-maven-plugin:3.5.1:java -Dexec.mainClass=com.example.paths.app.App
 ```
 
-Goal `exec:java` có thể tải plugin từ repository trong lần đầu. Nó chạy `App.main` với các dependency của project theo classpath Maven phân giải. **Hai dòng do code Java in ra chính xác là:**
+The `exec:java` goal may download the plugin from repositories on its first run. It executes `App.main` with the project's dependencies per Maven's resolved classpath. **The exact two lines printed by Java code are:**
 
 ```text
 left=common
 right=common
 ```
 
-Maven còn in thông tin plugin và build status tùy phiên bản; những log ấy không được tính là stdout cố định của code Java. Nếu chạy thành công, điều đó phù hợp với việc `common` còn có đường đi qua `right`.
+Maven also prints plugin information and build status depending on version; those logs are not part of the fixed stdout of Java code. Succeeding here aligns with `common` still having a path through `right`.
 
-### 6.10. Thí nghiệm đối chứng: exclude cả nhánh right
+### 6.10. Control Experiment: Exclude the `right` Branch Too
 
-Để kiểm tra giới hạn, **giữ dependency `demo-left` như cũ**, rồi thêm phần sau **vào dependency `demo-right` trong `app/pom.xml`**:
+To test the boundary, **keep the `demo-left` dependency as is**, then add the following **inside the `demo-right` dependency in `app/pom.xml`**:
 
 ```xml
 <exclusions>
@@ -559,73 +559,73 @@ Maven còn in thông tin plugin và build status tùy phiên bản; những log 
 </exclusions>
 ```
 
-Đây chỉ là **đoạn cần chèn vào dependency right**, không phải một `pom.xml` hoàn chỉnh và không chèn ở project root.
+This is only the **snippet to insert inside the `right` dependency**, not a complete `pom.xml` and not to be inserted at the project root.
 
-Bây giờ hai nhánh app → left → common và app → right → common đều bị cắt. Quan sát lại tree:
+Now both `app → left → common` and `app → right → common` are cut. Inspect the tree again:
 
 ```bash
 mvn -f app/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-Trong app, `demo-common` sẽ không còn đường bắc cầu hợp lệ qua left/right. Các JAR `demo-left` và `demo-right` vẫn tồn tại, vì exclusion không xóa chúng. Tuy nhiên, khi `App` gọi `Left.message()` và `Right.message()`, hai class ấy vẫn cần `Marker`. Chạy lệnh `exec:java` ở mục trên có thể dẫn tới **`NoClassDefFoundError`** vì `Marker` không còn trên runtime classpath, dù app có thể biên dịch do nó không trực tiếp import `Marker`.
+In `app`, `demo-common` will no longer have any valid transitive path through `left`/`right`. The `demo-left` and `demo-right` JARs still exist, because exclusions do not delete them. However, when `App` calls `Left.message()` and `Right.message()`, both classes still need `Marker`. Running the `exec:java` command above can result in **`NoClassDefFoundError`** because `Marker` is no longer on the runtime classpath, even though `app` can compile because it does not directly import `Marker`.
 
-Đó là ví dụ vì sao **exclusion không phải giải pháp an toàn nếu bạn cắt một dependency mà thư viện upstream thực sự cần**. Sau thí nghiệm, **gỡ exclusion mới thêm vào `demo-right`** để trở lại ví dụ thành công. Với ứng dụng thật, việc sửa hoặc thay thế thư viện upstream và kiểm thử chức năng quan trọng hơn việc chỉ làm đẹp cây dependency.
+That illustrates why **exclusion is not a safe fix if you cut a dependency that an upstream library genuinely needs**. After the experiment, **remove the newly added exclusion from `demo-right`** to restore the working example. In real applications, fixing or replacing the upstream library and testing functionality matters more than merely tidying up the dependency tree.
 
-## 7. Cách tìm chính xác đường phụ thuộc cần exclusion
+## 7. How to Pinpoint the Exact Dependency Path Needing an Exclusion
 
-Một quy trình chắc chắn khi gặp artifact ngoài ý muốn:
+A reliable workflow when encountering an unwanted artifact:
 
-### Bước 1 — Xác định tọa độ và mục tiêu
+### Step 1 — Identify Coordinates and Goal
 
-Ghi đầy đủ: artifact nào, do vấn đề gì, bạn có muốn nó **biến mất hoàn toàn** hay chỉ **không đi qua một thư viện cụ thể**?
+Record fully: which artifact, for what issue, and do you want it **gone completely** or simply **not coming through a specific library**?
 
-Ví dụ `org.example:old-logger` gây trùng logger với giải pháp hiện tại, hoặc một API cũ không được dùng. Phân biệt tình huống muốn **loại artifact**, muốn **nâng version**, muốn **giảm phạm vi runtime** và muốn **fail build theo policy**.
+For example, `org.example:old-logger` collides with your current logger, or an old API is unused. Distinguish wanting to **remove the artifact**, wanting to **upgrade the version**, wanting to **narrow runtime scope**, and wanting to **fail the build by policy**.
 
-### Bước 2 — Xem dependency tree
+### Step 2 — Inspect the Dependency Tree
 
-Trong thư mục chứa `pom.xml`:
+In the directory containing `pom.xml`:
 
 ```bash
 mvn dependency:tree
 ```
 
-Nếu muốn dùng goal và version xác định:
+If you want to invoke the goal with a pinned version:
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-Để tập trung vào artifact:
+To focus on the artifact:
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dincludes=org.example:old-logger
 ```
 
-`-Dincludes` chỉ lọc output. Cũng có thể xuất `DOT` hoặc `JSON` từ các phiên bản plugin hỗ trợ:
+`-Dincludes` only filters output. You can also export `DOT` or `JSON` with supported plugin versions:
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -DoutputType=dot -DoutputFile=dependency-tree.dot
 ```
 
-Khi kết quả bị mediation hoặc lọc khiến khó nhìn đủ mọi đường, hãy kiểm tra POM của các upstream artifacts và dependency graph, không suy diễn chỉ từ một cây rút gọn.
+When mediation or filtering hides some paths, inspect the POMs of upstream artifacts and the dependency graph rather than guessing from a single condensed tree.
 
-### Bước 3 — Chọn dependency cạnh trên cùng có thể sửa được
+### Step 3 — Pick the Topmost Modifiable Dependency Edge
 
-Nếu bạn sở hữu POM app, tìm **direct dependency** thực sự mang artifact cần loại vào. Đặt `<exclusions>` ngay ở dependency này. Không cố sửa trực tiếp JAR trong `~/.m2` và cũng không cần sửa POM của thư viện bên thứ ba.
+If you own the app POM, locate the **direct dependency** actually bringing in the artifact to remove. Place `<exclusions>` right inside that dependency. Do not try to edit JARs directly inside `~/.m2`, nor do you need to edit third-party library POMs.
 
-Nếu artifact được kéo qua **hai direct dependencies**, hãy quyết định xem cần exclusion trên **một** hay **cả hai**. Nếu về sau một dependency mới cũng kéo nó theo, exclusion cũ không tự mở rộng để bao phủ nhánh mới.
+If the artifact is pulled through **two direct dependencies**, decide whether exclusions are needed on **one** or **both**. If a new dependency added later also pulls it in, old exclusions do not automatically expand to cover the new branch.
 
-### Bước 4 — Kiểm tra lại **graph đã phân giải**
+### Step 4 — Re-verify the **Resolved Graph**
 
-Chạy lại `dependency:tree` không chỉ ở local dev mà ở CI nếu project có profile/BOM khác nhau. Quan sát version thực tế và xem artifact có còn hay không. Có thể kết hợp `dependency:analyze` để phát hiện trường hợp source trực tiếp dùng dependency nhưng chỉ khai báo bắc cầu; kết quả phân tích cũng cần người đọc diễn giải, không thay thế kiểm thử.
+Re-run `dependency:tree` not only in local dev but also in CI if the project has different profiles/BOMs. Check the actual version and whether the artifact remains. You can combine `dependency:analyze` to spot cases where source directly uses a dependency declared only transitively; analyzer output also requires human interpretation and does not replace testing.
 
-### Bước 5 — Chạy test đúng phạm vi
+### Step 5 — Run Appropriately Scoped Tests
 
-`mvn clean verify` (hoặc pipeline build/test chuẩn của dự án) giúp phát hiện compile errors, unit/integration test regressions và các lỗi khác. Không phải mọi lỗi tương thích đều lộ ra trong build: phải có test chạy chức năng từng sử dụng thư viện bị loại. Nếu là thư viện runtime, kiểm tra cả classpath và artifact đóng gói/phát hành theo cách thực tế.
+`mvn clean verify` (or your project's standard build/test pipeline) helps uncover compile errors, unit/integration test regressions, and other failures. Not every compatibility issue surfaces during build: have tests exercising features that used the removed library. If it is a runtime library, also verify the actual classpath and packaged/released artifact.
 
-## 8. Muốn cấm artifact toàn cục? Dùng kiểm tra policy, không trông vào một exclusion
+## 8. Want to Ban an Artifact Globally? Use Policy Checks, Not a Single Exclusion
 
-Một exclusion là **cấu hình chọn nhánh**. Nếu tổ chức có chính sách không cho phép `com.example.legacy:legacy-api` xuất hiện ở bất kỳ đường dependency nào, Maven Enforcer có rule **`bannedDependencies`** để **fail build** khi artifact khớp luật cấm. Đoạn ví dụ POM sau là một cấu hình plugin:
+An exclusion is a **per-branch configuration**. If an organization has a policy forbidding `com.example.legacy:legacy-api` on any dependency path, Maven Enforcer has the **`bannedDependencies`** rule to **fail the build** when an artifact matches a ban rule. The following POM snippet is a plugin configuration:
 
 ```xml
 <build>
@@ -659,61 +659,61 @@ Một exclusion là **cấu hình chọn nhánh**. Nếu tổ chức có chính 
 </build>
 ```
 
-Đây là **đoạn `<build>` minh họa**, không tự ghép vào ví dụ ở mục 6 nếu chưa muốn áp dụng policy. Rule sẽ kiểm tra dependency graph được phân giải khi chạy lifecycle có `validate`, và có thể **dừng build** nếu artifact bị cấm còn xuất hiện. Nó **không âm thầm xóa artifact hoặc chỉnh POM**. Bạn vẫn phải thêm exclusion ở từng đường đi phù hợp, chọn version được phép hoặc sửa upstream dependency.
+This is an **illustrative `<build>` snippet**; do not paste it into the Section 6 example unless you want to enforce the policy. The rule checks the resolved dependency graph when running a lifecycle containing `validate`, and can **halt the build** if a banned artifact remains present. It **does not silently delete artifacts or edit the POM**. You still must add exclusions on each appropriate path, pick an allowed version, or fix upstream dependencies.
 
-Có thể dùng patterns và version ranges trong cấu hình Enforcer theo tài liệu của chính rule, nhưng cú pháp ấy **khác** `<exclusion>` trong dependency Maven thông thường. Đừng sao chép một chuỗi rule nhiều dấu `:` hoặc wildcard vào `<exclusion>` rồi nghĩ chúng có cùng ngữ nghĩa.
+You can use patterns and version ranges in Enforcer configuration per the rule's own documentation, yet that syntax **differs** from `<exclusion>` in regular Maven dependencies. Do not copy a multi-colon rule string or wildcard into `<exclusion>` assuming they share the same semantics.
 
-Với yêu cầu bảo mật, cần kết hợp chính sách quản lý phiên bản, cập nhật lỗ hổng và kiểm thử chứ không chỉ thêm exclusion. Một artifact bị loại nhưng code upstream vẫn gọi nó có thể gây lỗi ở runtime; một artifact còn nhưng version được vá có thể là giải pháp đúng hơn tùy trường hợp.
+For security requirements, combine version management policies, vulnerability patching, and testing rather than merely adding exclusions. An excluded artifact still called by upstream code can cause runtime failures; keeping the artifact at a patched version may be the right fix depending on the case.
 
-## 9. Những giới hạn và lỗi phổ biến
+## 9. Common Limitations and Pitfalls
 
-| Lỗi hoặc hiểu nhầm | Giải thích / cách xử lý |
+| Error or Misconception | Explanation / How to Handle |
 | --- | --- |
-| Thêm exclusion ở `library-a` nhưng artifact vẫn có trong tree | Có đường khác như `library-b`, direct dependency hoặc module khác; tìm tiếp các đường |
-| Đặt `<exclusions>` ở root của `pom.xml` | XML không thuộc vị trí cho phép; đặt trong đúng `<dependency>` |
-| Thêm `<version>` vào `<exclusion>` | Exclusion thường match `groupId/artifactId`, không phải cơ chế lọc version |
-| Exclude `legacy-api` nhưng mục tiêu là cập nhật lên bản mới | Xem `dependencyManagement`/version mediation thay vì loại bỏ API mà chương trình cần |
-| Exclude ngay thư viện direct dependency `library-a` trong chính mục `library-a` | Exclusions áp dụng cho **phụ thuộc bắc cầu đi qua A**, không phải cách xóa bản thân A; xóa hoặc sửa direct dependency nếu không cần A |
-| Dùng `-Dexcludes=...` với `dependency:tree` rồi nghĩ classpath đã đổi | Chỉ lọc **cây hiển thị**, không sửa dependency graph |
-| Đổi `<scope>` để “cắt nhánh” | Scope có ý nghĩa classpath/phases; không tương đương exclusion theo đường |
-| App không khai báo thư viện mình trực tiếp import | Thêm **direct dependency** phù hợp; đừng phụ thuộc tình cờ vào transitive path |
-| Sau exclusion xuất hiện `NoClassDefFoundError` | Có thể đã loại dependency runtime mà upstream còn cần; khôi phục hoặc sửa kiến trúc |
-| Mỗi máy in tree khác nhau | Kiểm tra Maven/JDK, active profiles, BOM/dependencyManagement, repositories, artifact versions và plugin version |
-| Exclusion ở app nhưng plugin Maven vẫn có dependency đó | Project dependencies và **plugin dependencies** có cơ chế phân giải riêng; exclusion trên project dependency không tự kiểm soát plugin classpath |
-| Chỉ chạy `mvn clean` và mong exclusions được xác minh | `clean` dọn build output, không phải công cụ kiểm tra dependency tree |
-| Một nhánh bị exclude nhưng artifact vẫn có trong local repository | Local repository là **cache**; file còn trên đĩa không chứng minh classpath của build đang dùng artifact đó |
-| Enforcer `bannedDependencies` báo lỗi dù đã exclude một nhánh | Vẫn còn đường khác tới artifact bị cấm; cần chặn hoặc thay thế các đường hợp lệ khác |
+| Added exclusion on `library-a`, yet artifact remains in tree | Another path exists, such as `library-b`, a direct dependency, or another module; trace remaining paths |
+| Placed `<exclusions>` at the root of `pom.xml` | Not a valid XML position; place inside the right `<dependency>` |
+| Added `<version>` inside `<exclusion>` | Exclusions normally match `groupId/artifactId`, not a version-filtering mechanism |
+| Excluded `legacy-api` when the goal was upgrading to a newer release | Use `dependencyManagement`/version mediation instead of stripping an API the program needs |
+| Excluded direct dependency `library-a` inside `library-a`'s own entry | Exclusions apply to **transitive dependencies passing through A**, not a way to remove A itself; delete or edit the direct dependency if A is unneeded |
+| Used `-Dexcludes=...` with `dependency:tree` thinking the classpath changed | Only filters the **displayed tree**; does not modify the dependency graph |
+| Changed `<scope>` to "cut a branch" | Scope governs classpaths/phases; not equivalent to per-path exclusion |
+| App omits declaring a library it directly imports | Add an appropriate **direct dependency**; do not rely accidentally on transitive paths |
+| `NoClassDefFoundError` appears after exclusion | Likely excluded a runtime dependency upstream still needs; restore or fix architecture |
+| Different machines print different trees | Check Maven/JDK, active profiles, BOM/`dependencyManagement`, repositories, artifact versions, and plugin versions |
+| Exclusion in app yet a Maven plugin still has that dependency | Project dependencies and **plugin dependencies** have separate resolution; exclusions on project dependencies do not control plugin classpaths |
+| Ran only `mvn clean` expecting exclusions to be verified | `clean` clears build output; it does not inspect the dependency tree |
+| Branch excluded, yet artifact remains in local repository | The local repository is a **cache**; a file on disk does not prove the current build's classpath uses it |
+| Enforcer `bannedDependencies` fails despite excluding one branch | Another path to the banned artifact remains; block or replace other eligible paths |
 
-**Phân biệt cache và classpath:** `~/.m2/repository` có thể vẫn chứa JAR đã tải từ những lần build trước. Maven exclusion không “xóa file khỏi `.m2`”; điều cần xác minh là artifact có mặt trong **resolved project dependency graph** và classpath của build hiện tại hay không.
+**Distinguish cache from classpath:** `~/.m2/repository` may still retain JARs downloaded in prior builds. Maven exclusions do not "delete files from `.m2`"; what to verify is whether the artifact is present in the **resolved project dependency graph** and classpath of the current build.
 
-**Phân biệt dependency project và dependency của plugin:** exclusion khai báo trên một project dependency không tự loại dependency được chính Maven Compiler Plugin, Surefire hoặc một plugin khác dùng để chạy. Đây là những graph với mục đích khác nhau.
+**Distinguish project dependencies from plugin dependencies:** exclusions declared on a project dependency do not automatically exclude dependencies used by Maven Compiler Plugin, Surefire, or other plugins to run themselves. Those are separate graphs with different purposes.
 
-**Không dùng exclusion để che lỗ hổng trong code:** nếu upstream thực sự cần artifact, một exclusion có thể khiến build chạy được nhưng hỏng ở nhánh tính năng ít được test. Ưu tiên cập nhật/thay thế thư viện hoặc chỉnh phụ thuộc upstream khi có thể.
+**Do not use exclusions to paper over code issues:** if upstream genuinely needs the artifact, an exclusion may let the build pass yet fail on lightly tested feature branches. Prefer updating/replacing the library or fixing upstream dependencies when possible.
 
-## 10. Bài tập tự đánh giá
+## 10. Self-Assessment Exercises
 
-**Bài 1 — một đường còn tồn tại.** Project A phụ thuộc B và C, cả B và C đều kéo D. Exclude D trong dependency B của A. D còn có thể vào A không? **Có**, qua C.
+**Exercise 1 — one path remains.** Project A depends on B and C, and both B and C pull in D. Exclude D inside A's B dependency. Can D still enter A? **Yes**, via C.
 
-**Bài 2 — loại sâu nhiều cấp.** A → B → C → D → E. A không sở hữu POM của B/C nhưng muốn loại D qua nhánh B. Exclusion đặt ở đâu? **Trong dependency B được khai báo tại A**, target groupId/artifactId của D. E cũng mất theo đường bị cắt nếu không có đường khác.
+**Exercise 2 — excluding multiple levels deep.** A → B → C → D → E. A does not own B/C's POMs yet wants to exclude D via branch B. Where is the exclusion placed? **Inside dependency B declared in A**, targeting D's `groupId`/`artifactId`. E also drops along the cut path if no other path exists.
 
-**Bài 3 — version và đường đi.** B kéo D 1.0, C kéo D 2.0. A muốn D 2.0 mà vẫn cần API của D. Nên cân nhắc **dependency management/direct version** và test compatibility; không coi exclusion là nút tự nâng version.
+**Exercise 3 — versions and paths.** B pulls in D 1.0, C pulls in D 2.0. A wants D 2.0 while still needing D's API. Consider **dependency management/direct version** and test compatibility; do not treat exclusion as an auto-upgrade button.
 
-**Bài 4 — tìm hiểu tool.** Lệnh `mvn dependency:tree -Dexcludes=some.group:some-artifact` có xóa artifact khỏi classpath không? **Không**; tham số này chỉ lọc output của goal hiển thị tree.
+**Exercise 4 — understanding tools.** Does `mvn dependency:tree -Dexcludes=some.group:some-artifact` remove the artifact from the classpath? **No**; this parameter only filters the tree-display goal's output.
 
-**Bài 5 — thử nghiệm thực tế.** Với bộ ví dụ `exclusion-paths`:
-1. Kiểm tra `demo-common` đi qua `demo-right` sau khi exclude ở `demo-left`.
-2. Thêm exclusion `demo-common` ở dependency right trong app, xem tree và thử chạy `App`. Vì sao lúc ấy có thể xảy ra lỗi runtime?
-3. Khôi phục app POM và xác nhận hai dòng `left=common` và `right=common`.
+**Exercise 5 — hands-on experiment.** With the `exclusion-paths` example:
+1. Verify `demo-common` arrives via `demo-right` after excluding it on `demo-left`.
+2. Add an exclusion for `demo-common` on `right` in `app`, inspect the tree, and try running `App`. Why can a runtime error happen then?
+3. Restore the `app` POM and confirm the two lines `left=common` and `right=common`.
 
-**Bài 6 — chính sách toàn cục.** Nếu policy của nhóm không cho phép artifact D ở bất kỳ đường nào, vì sao chỉ exclude ở B chưa đủ? Khi nào cần Maven Enforcer `bannedDependencies` để fail CI?
+**Exercise 6 — global policy.** If team policy forbids artifact D on any path, why is excluding it on B alone insufficient? When is Maven Enforcer `bannedDependencies` needed to fail CI?
 
-Ghi nhớ một câu: **`<exclusions>` cắt một artifact trong nhánh đi qua dependency được gắn cấu hình; nếu còn một nhánh khác đến cùng artifact, Maven vẫn có thể chọn nó.**
+One sentence to remember: **`<exclusions>` cuts an artifact along the branch passing through the configured dependency; if another branch reaches the same artifact, Maven can still select it.**
 
-### Tài liệu Apache Maven chính thức
+### Official Apache Maven Documentation
 
 - [Introduction to Optional and Excludes Dependencies — exclusions per dependency](https://maven.apache.org/guides/introduction/introduction-to-optional-and-excludes-dependencies.html)
-- [Introduction to the Dependency Mechanism — transitive dependency, scope và mediation](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
+- [Introduction to the Dependency Mechanism — transitive dependencies, scope, and mediation](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 - [Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html)
-- [Maven Dependency Plugin — cách dùng](https://maven.apache.org/plugins/maven-dependency-plugin/usage.html)
+- [Maven Dependency Plugin — usage](https://maven.apache.org/plugins/maven-dependency-plugin/usage.html)
 - [Maven Enforcer Rule — bannedDependencies](https://maven.apache.org/enforcer/enforcer-rules/bannedDependencies.html)
-- [Maven POM Reference — dependency và exclusions](https://maven.apache.org/pom.html)
+- [Maven POM Reference — dependency and exclusions](https://maven.apache.org/pom.html)

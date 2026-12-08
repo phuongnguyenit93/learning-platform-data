@@ -1,288 +1,288 @@
-# Searchable snapshot và điều kiện sử dụng
+# Searchable Snapshots and Usage Prerequisites
 
-Searchable snapshot cho phép Elasticsearch tìm kiếm dữ liệu đã được chụp snapshot mà không cần giữ toàn bộ shard dưới dạng index thông thường trên đĩa local. Elasticsearch mount index từ snapshot repository, sau đó phục vụ truy vấn bằng dữ liệu đã cache trên node hoặc đọc thêm các phần cần thiết từ repository.
+A searchable snapshot allows Elasticsearch to search snapshotted data without keeping entire shards as regular indices on local disk. Elasticsearch mounts an index from a snapshot repository, then serves queries using cached data on nodes or fetching additional needed portions from the repository.
 
-Cơ chế này phù hợp với dữ liệu lịch sử, ít được truy vấn và gần như chỉ đọc. Nó giúp giảm dung lượng local bằng cách không cần replica shard trong cấu hình mặc định; ở frozen tier, Elasticsearch chỉ cache phần dữ liệu đang được truy cập. Đổi lại, hiệu năng phụ thuộc nhiều hơn vào snapshot repository, cache hit rate, network và mô hình truy vấn.
+This mechanism suits historical, infrequently queried, virtually read-only data. It lowers local disk usage by omitting replica shards in the default configuration; on the frozen tier, Elasticsearch caches only actively accessed data portions. In return, performance depends more heavily on the snapshot repository, cache hit rate, network, and query patterns.
 
-**Điều kiện quan trọng trước khi thiết kế:** Searchable snapshots yêu cầu Enterprise license trong Elastic Stack hiện hành. Cần có snapshot repository được hỗ trợ và đáng tin cậy; dữ liệu trong repository là bản đầy đủ duy nhất của searchable snapshot. Không được xóa snapshot nguồn hoặc unregister repository khi index còn đang mount.
+**Critical prerequisite before designing:** Searchable snapshots require an Enterprise license in the current Elastic Stack. A supported, reliable snapshot repository is required; data inside the repository is the sole complete copy of a searchable snapshot. Never delete source snapshots or unregister the repository while mounted indices still rely on them.
 
-Bài học thuộc chương **Vòng đời dữ liệu** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục, tìm kiếm toàn văn, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Index Lifecycle** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module teaches document indexing, full-text search, Query DSL, relevance scoring, aggregations, vector search, shard administration, query optimization, security, backups, and Java/Spring Data Elasticsearch integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích searchable snapshot và mối quan hệ giữa index, snapshot, repository và local cache.
-2. Phân biệt fully mounted và partially mounted.
-3. Chọn cold hoặc frozen tier theo yêu cầu truy vấn, dung lượng và chi phí.
-4. Xác định các điều kiện về license, repository, read-only và data stream rollover.
-5. Tạo ILM policy chuyển index sang searchable snapshot.
-6. Mount thủ công snapshot không do ILM quản lý và kiểm tra kết quả.
-7. Theo dõi cache, repository, shard recovery và hiệu năng truy vấn.
-8. Đánh giá rủi ro backup/restore, retention và rehydrate về index thông thường.
+1. Explain searchable snapshots and the relationship between index, snapshot, repository, and local cache.
+2. Distinguish between fully mounted and partially mounted modes.
+3. Choose cold or frozen tiers based on query, capacity, and cost requirements.
+4. Identify prerequisites covering licensing, repositories, read-only state, and data stream rollover.
+5. Create an ILM policy transitioning indices to searchable snapshots.
+6. Manually mount snapshots not managed by ILM and verify results.
+7. Monitor cache, repository, shard recovery, and query performance.
+8. Evaluate risks around backup/restore, retention, and rehydrating back into regular indices.
 
-> Ví dụ REST API trong bài theo tài liệu Elasticsearch 8.19/9.x hiện hành. Khả năng và cú pháp có thể khác theo phiên bản, license, Elastic Cloud hay self-managed deployment; kiểm tra tài liệu đúng môi trường trước khi triển khai.
+> REST API examples in this lesson follow current Elasticsearch 8.19/9.x documentation. Capabilities and syntax may vary by version, license, and Elastic Cloud vs. self-managed deployments; consult documentation for your exact environment before deploying.
 
-## 1. Searchable snapshot giải quyết vấn đề gì?
+## 1. What problem do searchable snapshots solve?
 
-Một index thông thường giữ segment dữ liệu trên local storage của data node. Để tăng khả năng chịu lỗi và throughput đọc, index thường có một hoặc nhiều replica. Với dữ liệu lịch sử ít được truy cập, chi phí giữ nhiều bản sao local có thể lớn hơn giá trị của tốc độ truy vấn mà chúng mang lại.
+A regular index keeps data segments on the local storage of data nodes. To improve fault tolerance and read throughput, indices typically maintain one or more replicas. For historical data that is rarely accessed, the cost of keeping multiple local copies can outweigh the query speed benefit they provide.
 
-Searchable snapshot thay đổi cách lưu trữ:
+Searchable snapshots change the storage model:
 
-- Snapshot repository giữ bản đầy đủ của shard.
-- Elasticsearch mount snapshot thành một index có thể tìm kiếm.
-- Node dùng local cache để phục vụ dữ liệu đã có sẵn.
-- Khi thiếu dữ liệu local, Elasticsearch đọc phần cần thiết từ repository.
-- Nếu node hỏng, shard có thể được phân bổ lại và dữ liệu cần thiết được lấy từ repository.
+- The snapshot repository holds the complete copy of each shard.
+- Elasticsearch mounts the snapshot as a searchable index.
+- Nodes use local cache to serve already-cached data.
+- When local data is missing, Elasticsearch fetches needed portions from the repository.
+- If a node fails, shards can be reallocated and required data fetched from the repository.
 
-Từ phía ứng dụng, truy vấn vẫn dùng Search API thông thường. Ứng dụng có thể query index searchable snapshot như các index khác, nhưng index này ở chế độ read-only.
+From the application's perspective, queries still use the regular Search API. Applications can query searchable snapshot indices just like other indices, except these indices are read-only.
 
-### 1.1. So sánh với index thông thường
+### 1.1. Comparison with regular indices
 
-| Tiêu chí | Index thông thường | Searchable snapshot |
+| Criterion | Regular index | Searchable snapshot |
 |---|---|---|
-| Nguồn dữ liệu đầy đủ | Primary shard và replica trong cluster | Snapshot repository |
-| Local storage | Giữ toàn bộ shard data trên mỗi shard copy | Fully mounted giữ bản local; partially mounted chỉ cache working set |
-| Replica | Thường dùng để chịu lỗi và tăng throughput | Mặc định không có replica; repository dùng để khôi phục |
-| Update document | Có thể index/update/delete theo quyền và trạng thái index | Read-only; cần restore thành regular index nếu muốn sửa |
-| Recovery sau node failure | Copy shard từ replica hoặc peer recovery | Đọc dữ liệu từ snapshot repository |
-| Độ trễ truy vấn | Chủ yếu phụ thuộc local disk, CPU, cache và shard layout | Phụ thuộc thêm cache miss, repository latency và network |
-| Phù hợp | Dữ liệu nóng, thay đổi thường xuyên, SLA thấp | Dữ liệu cũ, ít truy vấn, lưu trữ dài hạn |
+| Complete data source | Primary and replica shards in the cluster | Snapshot repository |
+| Local storage | Stores full shard data on every shard copy | Fully mounted keeps local copy; partially mounted caches working set only |
+| Replicas | Usually used for fault tolerance and read throughput | Zero replicas by default; repository provides recovery |
+| Document updates | Can index/update/delete per privileges and index state | Read-only; must restore to regular index to modify |
+| Recovery after node failure | Copies shards from replicas or peer recovery | Reads data from snapshot repository |
+| Query latency | Primarily depends on local disk, CPU, cache, and shard layout | Also depends on cache misses, repository latency, and network |
+| Best suited for | Hot data, frequent changes, low-latency SLAs | Older data, rare queries, long-term storage |
 
-Không nên xem searchable snapshot là bản backup thay thế mọi cơ chế backup khác. Nó là một cách mount snapshot để tìm kiếm. Repository phải được bảo vệ và quản lý như nơi lưu bản dữ liệu gốc.
+Do not treat searchable snapshots as backups replacing all other backup strategies. They are a way to mount snapshots for searching. The repository must be protected and managed as the authoritative source of data.
 
-### 1.2. Điều gì được tiết kiệm?
+### 1.2. What is saved?
 
-Regular index có primary và replica. Searchable snapshot mặc định không cần replica để phục hồi shard, vì shard data có thể được dựng lại từ repository. Với fully mounted index trên cold tier, điều này có thể giảm gần một nửa local storage so với index thường có một replica.
+Regular indices keep primaries and replicas. Searchable snapshots do not need replicas by default for shard recovery because shard data can be rebuilt from the repository. For fully mounted indices on the cold tier, this can cut local storage roughly in half compared to a regular index with one replica.
 
-Partially mounted index trên frozen tier chỉ giữ cache cục bộ có giới hạn. Dung lượng local có thể thấp hơn nhiều so với toàn bộ index, nhưng các lần đọc cache miss phải truy xuất snapshot repository. Elastic mô tả frozen tier có thể mở rộng dung lượng lưu trữ lên đến khoảng 20 lần so với warm tier trong các cấu hình phù hợp; đây là mục tiêu dung lượng, không phải cam kết về tốc độ hoặc tỷ lệ tiết kiệm cho mọi workload.
+Partially mounted indices on the frozen tier maintain only a bounded local cache. Local disk usage can be far smaller than the entire index, though cache misses must read from the snapshot repository. Elastic describes the frozen tier as able to scale storage capacity up to roughly 20x relative to the warm tier in suitable setups; this is a capacity target, not a guarantee of speed or savings ratio for every workload.
 
-Không được suy ra rằng tổng chi phí luôn giảm. Phải tính thêm storage repository, request/read operations, network transfer, cache capacity, frozen nodes, license và chi phí truy vấn.
+Do not assume total cost always drops. Account for repository storage, request/read operations, network transfer, cache capacity, frozen nodes, licensing, and query costs.
 
-## 2. Điều kiện tiên quyết trước khi sử dụng
+## 2. Prerequisites before adoption
 
-Trước khi đưa searchable snapshots vào kiến trúc, xác nhận tất cả điều kiện sau.
+Before adding searchable snapshots to your architecture, verify all of the following prerequisites.
 
-### 2.1. License và phiên bản
+### 2.1. Licensing and version
 
-Searchable snapshots là tính năng yêu cầu **Enterprise license** trong Elastic Stack hiện hành. Hãy xác minh license đang áp dụng cho cluster và tính năng được hỗ trợ trên phiên bản/deployment cụ thể.
+Searchable snapshots require an **Enterprise license** in the current Elastic Stack. Verify the license applied to your cluster and feature availability for your exact version and deployment.
 
-Không nhầm việc snapshot/restore thông thường có sẵn với quyền sử dụng searchable snapshots. Hai khả năng có liên quan nhưng điều kiện license không giống nhau.
+Do not confuse having standard snapshot/restore capability with being licensed for searchable snapshots. Although related, their licensing terms differ.
 
-ILM searchable snapshot action yêu cầu cluster có data tiers. Nếu cluster chỉ dùng node có role `data` chung và không có tier tương ứng, policy không thể tự allocate mounted index theo cold/frozen phase như ví dụ.
+The ILM searchable snapshot action requires the cluster to have data tiers. If the cluster only runs generic `data` role nodes without matching tiers, policies cannot automatically allocate mounted indices onto cold/frozen phases as shown in examples.
 
-Một số khả năng lifecycle mới cho data stream chỉ có trên các phiên bản Stack mới hơn. Ví dụ, tài liệu hiện hành ghi nhận Data stream lifecycle có thể tự chuyển backing index sang partially mounted searchable snapshot với cấu hình `frozen_after` từ Stack 9.5+. Không áp dụng cấu hình này cho phiên bản cũ hơn nếu chưa kiểm tra hỗ trợ.
+Certain newer lifecycle capabilities for data streams exist only in newer Stack releases. For example, current documentation notes Data stream lifecycle can automatically transition older backing indices to partially mounted searchable snapshots using `frozen_after` starting in Stack 9.5+. Do not apply this configuration to older versions without verifying support.
 
 ### 2.2. Snapshot repository
 
-Cần đăng ký snapshot repository được Elasticsearch hỗ trợ và bảo đảm repository đáp ứng yêu cầu nhất quán, khả năng đọc/ghi đồng thời và độ bền dữ liệu.
+You must register an Elasticsearch-supported snapshot repository and ensure it meets consistency, concurrent read/write, and durability requirements.
 
-Các loại repository thường được hỗ trợ gồm:
+Commonly supported repository types include:
 
 - AWS S3.
 - Google Cloud Storage.
 - Azure Blob Storage.
 - HDFS.
-- Shared filesystem như NFS.
-- HTTP/HTTPS repository chỉ đọc.
+- Shared filesystems such as NFS.
+- Read-only HTTP/HTTPS repositories.
 
-Một số hệ thống tương thích giao thức như S3-compatible storage có thể dùng được nếu triển khai đúng đầy đủ semantics mà Elasticsearch yêu cầu. Không chỉ dựa vào lời quảng cáo “S3 compatible”; hãy chạy Repository Analysis API và kiểm tra hiệu năng trong tải gần production.
+Some protocol-compatible systems like S3-compatible storage can work if they faithfully implement all semantics Elasticsearch expects. Do not rely solely on "S3 compatible" marketing claims; run the Repository Analysis API and test performance under near-production load.
 
-### 2.3. Dữ liệu phải phù hợp với mô hình read-only
+### 2.3. Data must fit a read-only model
 
-Searchable snapshot index là read-only. Hãy dùng nó khi dữ liệu đã hoàn tất ingestion và không còn yêu cầu update document.
+Searchable snapshot indices are read-only. Use them once data has finished ingestion and no longer requires document updates.
 
-Nếu cần sửa dữ liệu lịch sử, bổ sung field, reindex hoặc thay đổi mapping theo cách cần ghi lại dữ liệu, hãy restore snapshot thành một regular index trước. Sau đó xử lý trên index mới theo quy trình migration phù hợp.
+If historical data must be corrected, fields added, reindexed, or mappings changed in ways requiring data rewrites, restore the snapshot to a regular index first. Then process the new index using an appropriate migration workflow.
 
-### 2.4. Repository phải luôn được bảo vệ
+### 2.4. The repository must always be protected
 
-Snapshot repository giữ bản dữ liệu đầy đủ duy nhất của searchable snapshot. Local cache có thể chứa một phần dữ liệu nhưng không phải bản backup hoàn chỉnh.
+The snapshot repository holds the only complete copy of a searchable snapshot. Local cache may hold portions of the data, but it is never a complete backup.
 
-Vì vậy:
+Therefore:
 
-- Không xóa snapshot đang được searchable snapshot sử dụng.
-- Không unregister repository khi còn index mount từ repository đó.
-- Không cho cluster khác có quyền ghi xóa snapshot nguồn đang được cluster hiện tại sử dụng.
-- Không giả định index vẫn an toàn chỉ vì query gần đây còn chạy được từ cache.
-- Bảo đảm repository có durability, monitoring, access control và kế hoạch phục hồi riêng.
+- Never delete snapshots actively used by searchable snapshots.
+- Never unregister a repository while indices are still mounted from it.
+- Never let another cluster with write access delete source snapshots used by this cluster.
+- Never assume an index is safe just because recent queries succeeded from cache.
+- Ensure the repository has durability, monitoring, access controls, and its own recovery plan.
 
-Nếu snapshot nguồn bị xóa hoặc repository bị hỏng, dữ liệu có thể mất vĩnh viễn khi cache miss, shard relocation hoặc node restart xảy ra.
+If a source snapshot is deleted or the repository is corrupted, data can be permanently lost upon cache misses, shard relocations, or node restarts.
 
-## 3. Fully mounted và partially mounted
+## 3. Fully mounted vs. partially mounted
 
-Searchable snapshots có hai mô hình mount chính. Chọn mô hình theo tần suất truy cập, độ trễ chấp nhận được và dung lượng local có thể dành cho cache.
+Searchable snapshots offer two primary mount models. Choose based on query frequency, acceptable latency, and local disk space available for caching.
 
 ### 3.1. Fully mounted
 
-Fully mounted index cache toàn bộ shard data của snapshot trên local storage trong cluster.
+A fully mounted index caches all snapshot shard data on local storage within the cluster.
 
-Đặc điểm:
+Characteristics:
 
-- Elasticsearch sử dụng local data cho phần lớn truy vấn sau khi recovery hoàn tất.
-- Hiệu năng truy vấn thường gần với regular index vì ít phải đọc từ repository.
-- Trong lúc mount/recovery, query có thể chậm hơn nếu cần dữ liệu chưa được tải về.
-- Dữ liệu đã tải về được giữ trên đĩa qua restart.
-- Không cần replica mặc định; snapshot repository được dùng để phục hồi shard.
-- ILM dùng mô hình này ở hot/cold phase và tên index do ILM mount thường có tiền tố `restored-`.
+- Elasticsearch uses local data for most queries once recovery finishes.
+- Query performance typically approaches regular indices since repository reads are rare.
+- During mounting/recovery, queries may run slower if data has not finished downloading.
+- Downloaded data persists on disk across restarts.
+- Requires zero replicas by default; the snapshot repository handles shard recovery.
+- ILM uses this model in hot/cold phases, and ILM-mounted indices typically use the `restored-` prefix.
 
-Fully mounted phù hợp với dữ liệu vẫn cần truy vấn tương đối thường xuyên nhưng không cần tiếp tục ghi, ví dụ log hoặc báo cáo lịch sử cần SLA tốt hơn frozen tier.
+Fully mounted fits data still queried fairly regularly without needing further writes, such as historical logs or reports requiring better SLAs than the frozen tier.
 
 ### 3.2. Partially mounted
 
-Partially mounted index chỉ giữ một phần dữ liệu đã truy cập gần đây trong shared cache trên local disk. Cache có dung lượng cố định và được chia sẻ giữa các shard partially mounted trên cùng data node.
+A partially mounted index keeps only recently accessed portions in a shared cache on local disk. The cache has a fixed capacity and is shared across partially mounted shards on the same data node.
 
-Đặc điểm:
+Characteristics:
 
-- Cache hit có thể trả kết quả mà không cần tải dữ liệu mới từ repository.
-- Cache miss khiến Elasticsearch fetch phần dữ liệu cần thiết từ repository.
-- Dữ liệu vừa fetch được đưa vào cache để truy vấn tương tự sau đó nhanh hơn.
-- Các phần ít dùng có thể bị evict để nhường chỗ.
-- Shared cache bị xóa khi node restart.
-- ILM dùng mô hình này ở frozen phase; index do ILM mount thường có tiền tố `partial-`.
+- Cache hits return results without fetching new data from the repository.
+- Cache misses cause Elasticsearch to fetch needed blocks from the repository.
+- Newly fetched data enters the cache so subsequent similar queries run faster.
+- Less-used blocks may be evicted to make room.
+- The shared cache is cleared upon node restart.
+- ILM uses this model in the frozen phase; ILM-mounted indices typically use the `partial-` prefix.
 
-Partially mounted phù hợp với archive rất lớn, hiếm khi truy vấn, và tổ chức có thể chấp nhận latency biến động theo cache hit/miss.
+Partially mounted fits massive, rarely queried archives where variable latency across cache hits and misses is acceptable.
 
-### 3.3. So sánh lựa chọn
+### 3.3. Comparing the options
 
-| Thuộc tính | Fully mounted | Partially mounted |
+| Property | Fully mounted | Partially mounted |
 |---|---|---|
-| Local data | Toàn bộ shard data | Working set gần đây |
-| Cache miss | Ít xảy ra sau recovery đầy đủ | Có thể thường xuyên với truy vấn mới |
-| Phụ thuộc repository khi query | Thấp hơn | Cao hơn |
-| Local disk | Gần với kích thước shard đã mount | Shared cache giới hạn |
-| Restart node | Dữ liệu đã tải vẫn được giữ | Shared cache bị xóa |
-| Tier điển hình | Cold | Frozen |
-| Use case | Archive còn truy vấn định kỳ | Archive rất cũ, truy vấn hiếm |
+| Local data | Entire shard data | Recent working set |
+| Cache misses | Rare after full recovery | Can be frequent for new query patterns |
+| Repository dependency at query time | Lower | Higher |
+| Local disk | Roughly equal to mounted shard size | Bounded shared cache |
+| Node restart | Downloaded data remains persisted | Shared cache is cleared |
+| Typical tier | Cold | Frozen |
+| Use case | Archives queried periodically | Very old archives queried rarely |
 
-Không nên chọn frozen chỉ vì muốn giảm local disk. Nếu người dùng truy vấn nhiều mẫu dữ liệu khác nhau, working set có thể vượt shared cache, gây fetch liên tục và làm cả query latency lẫn repository load tăng.
+Do not pick frozen merely to cut local disk. If users query diverse slice ranges, the working set can exceed the shared cache, causing continuous fetches and driving up both query latency and repository load.
 
-## 4. Chọn data tier theo vòng đời dữ liệu
+## 4. Choosing data tiers along the data lifecycle
 
-Elasticsearch có các data tier để phân bổ dữ liệu theo mức độ truy cập. Với time series data, một luồng phổ biến là hot → warm → cold → frozen.
+Elasticsearch provides data tiers to distribute data by access frequency. For time-series data, a common flow is hot → warm → cold → frozen.
 
-| Tier | Đặc tính dữ liệu | Storage và truy cập | Searchable snapshot |
+| Tier | Data characteristics | Storage and access | Searchable snapshot |
 |---|---|---|---|
-| Hot | Mới nhất, ghi nhiều, truy vấn thường xuyên | SSD/local, CPU và I/O cao | Có thể fully mounted nếu policy chọn searchable snapshot ở hot phase, nhưng ít use case hơn |
-| Warm | Ít cập nhật, vẫn truy vấn thường xuyên | Hardware tiết kiệm hơn hot; thường vẫn có replica | Thường giữ regular index trước khi archive sâu hơn |
-| Cold | Ít truy cập, không thường xuyên cập nhật | Ưu tiên tiết kiệm storage hơn tốc độ | Fully mounted searchable snapshot |
-| Frozen | Rất hiếm truy cập, gần như không thay đổi | Local shared cache, repository-backed | Partially mounted searchable snapshot |
+| Hot | Newest, write-heavy, frequently queried | SSD/local, high CPU and I/O | Can be fully mounted if policy places searchable snapshot in hot, though less common |
+| Warm | Rarely updated, still queried regularly | More economical hardware than hot; usually still keeps replicas | Typically keeps regular indices prior to deeper archive |
+| Cold | Infrequently accessed, rarely updated | Prioritizes storage savings over speed | Fully mounted searchable snapshot |
+| Frozen | Very rarely accessed, virtually static | Local shared cache, repository-backed | Partially mounted searchable snapshot |
 
-Cold tier cũng có thể lưu regular index với replica thay vì searchable snapshot. Cách này không giảm local disk như searchable snapshot nhưng giữ hành vi index thông thường và phù hợp khi dữ liệu vẫn cần update hoặc repository-backed storage không phù hợp.
+The cold tier can also store regular indices with replicas instead of searchable snapshots. That does not cut local disk like searchable snapshots, yet retains regular index behavior and fits when updates remain necessary or repository-backed storage is unsuitable.
 
-### 4.1. Khi nào chọn cold?
+### 4.1. When to choose cold?
 
-Chọn cold searchable snapshot nếu:
+Choose cold searchable snapshots when:
 
-- Dữ liệu đã hoàn tất ghi và chỉ cần đọc.
-- Vẫn có truy vấn lịch sử đều đặn.
-- Cần hiệu năng ổn định hơn mô hình cache-on-demand.
-- Có thể dành local disk để giữ fully mounted data.
-- Muốn giảm chi phí replica nhưng vẫn giữ phần lớn dữ liệu truy vấn local.
+- Data has finished writes and is read-only.
+- Historical queries still occur steadily.
+- More predictable performance than cache-on-demand is needed.
+- Local disk can accommodate fully mounted data.
+- You want to cut replica overhead while keeping most query data local.
 
-### 4.2. Khi nào chọn frozen?
+### 4.2. When to choose frozen?
 
-Chọn frozen searchable snapshot nếu:
+Choose frozen searchable snapshots when:
 
-- Dữ liệu rất cũ và hiếm khi truy vấn.
-- Có thể chấp nhận latency cao hơn hoặc không ổn định ở cache miss.
-- Dữ liệu lớn hơn nhiều so với local storage có thể cấp.
-- Repository có network throughput và latency phù hợp.
-- Có thể triển khai dedicated frozen tier và shared cache.
+- Data is very old and rarely queried.
+- Higher or variable latency on cache misses is acceptable.
+- Data volume far exceeds affordable local storage.
+- The repository provides sufficient network throughput and acceptable latency.
+- Dedicated frozen tier nodes and shared cache can be deployed.
 
-### 4.3. Khi nào không nên dùng?
+### 4.3. When should you avoid them?
 
-Không nên dùng searchable snapshot làm tier chính cho:
+Do not use searchable snapshots as the primary tier for:
 
-- Index còn ingest hoặc update thường xuyên.
-- Catalog, profile hoặc dữ liệu ứng dụng cần cập nhật liên tục.
-- Workload search có SLA rất thấp và lưu lượng truy vấn cao.
-- Truy vấn phải đọc phần lớn shard data thường xuyên khiến cache miss nhiều.
-- Repository ở xa cluster hoặc chi phí egress/operation cao.
-- Dữ liệu không thể chấp nhận read-only hoặc phụ thuộc repository không sẵn sàng.
+- Indices still actively ingesting or updating frequently.
+- Catalogs, profiles, or application data needing continuous mutations.
+- Search workloads with very strict low-latency SLAs and high query rates.
+- Queries scanning most shard data repeatedly, triggering heavy cache misses.
+- Repositories far from the cluster or carrying steep egress/operation fees.
+- Data that cannot tolerate read-only mode or repository unavailability.
 
-Nếu cần dữ liệu lịch sử có thể sửa, restore về regular index khi có yêu cầu thay đổi.
+If historical data needs corrections, restore it to a regular index when modifications are required.
 
-## 5. Luồng hoạt động từ snapshot đến truy vấn
+## 5. End-to-end flow from snapshot to query
 
-Một searchable snapshot trải qua các bước:
+A searchable snapshot passes through these steps:
 
-1. Index hoàn tất giai đoạn ghi; thường rollover tạo backing index mới để index cũ không còn là write index.
-2. Elasticsearch force-merge index trước khi snapshot theo cấu hình mặc định của searchable snapshot action.
-3. ILM tạo snapshot trong repository được cấu hình.
-4. Elasticsearch mount snapshot thành fully hoặc partially mounted index theo phase.
-5. Shard được allocate vào tier phù hợp.
-6. Node khôi phục hoặc fetch dữ liệu từ repository vào local storage/cache.
-7. Search API đọc local cache khi có dữ liệu; cache miss sẽ fetch thêm từ repository.
-8. Nếu node mất, shard được allocate lại và dữ liệu được phục hồi từ repository.
+1. The index finishes writing; typically rollover creates a new backing index so the old index is no longer the write index.
+2. Elasticsearch force-merges the index before snapshotting under the searchable snapshot action's default behavior.
+3. ILM takes a snapshot in the configured repository.
+4. Elasticsearch mounts the snapshot as a fully or partially mounted index according to phase.
+5. Shards allocate onto the corresponding tier.
+6. Nodes recover or fetch data from the repository into local storage/cache.
+7. The Search API reads local cache on hits; cache misses fetch additional blocks from the repository.
+8. If a node fails, shards reallocate and recover data from the repository.
 
 ```mermaid
 flowchart TD
-    A["Hot index: ingest và search"] --> B["Rollover / ngừng ghi"]
+    A["Hot index: ingest and search"] --> B["Rollover / stop writes"]
     B --> C["Force merge"]
-    C --> D["Snapshot vào repository"]
-    D --> E{"Chọn mount model"}
+    C --> D["Snapshot to repository"]
+    D --> E{"Select mount model"}
     E -->|Cold| F["Fully mounted"]
     E -->|Frozen| G["Partially mounted"]
     F --> H["Local shard data"]
     G --> I["Shared cache"]
     H --> J["Search API"]
     I --> J
-    J --> K{"Cache có block cần đọc?"}
-    K -->|Có| L["Đọc local"]
-    K -->|Không| M["Fetch từ snapshot repository"]
+    J --> K{"Block in cache?"}
+    K -->|Yes| L["Read locally"]
+    K -->|No| M["Fetch from snapshot repository"]
     M --> I
 ```
 
-Đây là luồng khái niệm. Thực tế ILM quản lý snapshot, mount, allocation và thay thế index trong data stream. Khi dùng ILM, không tự mount lại cùng snapshot bằng API thủ công.
+This is a conceptual flow. In practice, ILM manages snapshotting, mounting, allocation, and backing index replacement inside a data stream. When using ILM, do not manually remount the same snapshot via API.
 
-## 6. Chuẩn bị snapshot repository
+## 6. Preparing the snapshot repository
 
-Searchable snapshot phụ thuộc trực tiếp vào repository. Một repository có thể hoạt động với snapshot nhỏ nhưng gặp lỗi hoặc hiệu năng kém khi nhiều node đồng thời đọc/ghi. Vì vậy, kiểm tra repository là một phần của thiết kế searchable snapshot, không chỉ là bước cấu hình ban đầu.
+Searchable snapshots depend directly on the repository. A repository may work fine for small snapshots yet fail or crawl when multiple nodes read and write concurrently. Repository validation is thus part of searchable snapshot architecture, not merely initial setup.
 
-### 6.1. Đăng ký repository
+### 6.1. Registering the repository
 
-Cách đăng ký phụ thuộc backend lưu trữ. Với filesystem repository, đường dẫn phải nằm trong `path.repo` trên tất cả node liên quan; với S3/GCS/Azure, cấu hình credential và quyền truy cập theo cơ chế bảo mật tương ứng. Không ghi access key hoặc secret trực tiếp vào request body hay source control.
+Registration depends on the storage backend. For a filesystem repository, the path must sit within `path.repo` on every participating node; for S3/GCS/Azure, configure credentials and access permissions via the corresponding security mechanism. Never put access keys or secrets directly into request bodies or source control.
 
-Sau khi repository được đăng ký, đọc lại cấu hình:
+Once registered, inspect the configuration:
 
 ```http
 GET _snapshot/archive_repo
 ```
 
-Tên `archive_repo` trong ví dụ là tên repository do quản trị viên tạo. Hãy xác nhận type, bucket/container/path, region, credential và quyền đọc/ghi khớp môi trường triển khai.
+`archive_repo` in the example is an administrator-created repository name. Confirm type, bucket/container/path, region, credentials, and read/write permissions match your deployment environment.
 
-### 6.2. Phân tích repository
+### 6.2. Analyzing the repository
 
-Elasticsearch có Repository Analysis API để kiểm tra các hành vi đọc/ghi đồng thời và đo đặc tính hiệu năng của repository:
+Elasticsearch provides the Repository Analysis API to test concurrent read/write behaviors and measure repository performance characteristics:
 
 ```http
 POST _snapshot/archive_repo/_analyze?blob_count=10&max_blob_size=1mb&timeout=120s
 ```
 
-Bắt đầu với tham số nhỏ để phát hiện vấn đề cơ bản. Nếu cần đánh giá khả năng chịu tải production, tăng dần kích thước và số thao tác trên môi trường có quy mô node tương tự cluster thật.
+Start with small parameters to catch basic issues. When evaluating production readiness, scale blob sizes and concurrency in an environment matching production node scale.
 
-Repository Analysis ghi một lượng dữ liệu đáng kể rồi đọc lại. Nó tiêu thụ network bandwidth, storage I/O và dung lượng repository; không chạy tùy tiện trên storage dùng chung đang phục vụ workload nhạy cảm. API này phục vụ kiểm tra exploratory; response và tham số có thể thay đổi theo phiên bản.
+Repository Analysis writes substantial data and reads it back. It consumes network bandwidth, storage I/O, and repository capacity; never run it arbitrarily against shared storage serving sensitive workloads. This API is exploratory; parameters and responses may vary by version.
 
-### 6.3. Region và network
+### 6.3. Region and networking
 
-Đặt cluster và snapshot repository trong cùng cloud region nếu có thể. Mount snapshot từ region khác có thể phát sinh egress charges và độ trễ mạng đáng kể. Nếu cần tìm kiếm dữ liệu giữa nhiều region, cân nhắc nhiều cluster kết hợp cross-cluster search thay vì mount snapshot xuyên region.
+Place the cluster and snapshot repository in the same cloud region whenever possible. Mounting snapshots cross-region can incur egress charges and significant network latency. To search across multiple regions, consider separate clusters with cross-cluster search instead of cross-region snapshot mounting.
 
-Đánh giá:
+Evaluate:
 
-- Network latency giữa data nodes và repository.
-- Băng thông đọc khi nhiều shard cache miss cùng lúc.
-- Chi phí request/read và data transfer của storage provider.
-- Giới hạn throughput của repository.
-- Cách repository xử lý đồng thời từ nhiều node.
-- Khả năng phục hồi khi storage provider gián đoạn.
+- Network latency between data nodes and the repository.
+- Read bandwidth when multiple shards hit cache misses simultaneously.
+- Storage provider request/read and data transfer pricing.
+- Repository throughput limits.
+- How the repository handles high concurrency from many nodes.
+- Resilience during storage provider outages.
 
-## 7. Tạo ILM policy dùng searchable snapshot
+## 7. Creating an ILM policy using searchable snapshots
 
-Trong production, cách được khuyến nghị là để Index Lifecycle Management quản lý snapshot và mount. ILM theo dõi tuổi index, rollover và phase; khi index tới phase được cấu hình, action `searchable_snapshot` tạo snapshot rồi mount nó lên data tier tương ứng.
+In production, the recommended approach is letting Index Lifecycle Management handle snapshotting and mounting. ILM tracks index age, rollover, and phases; upon reaching a configured phase, the `searchable_snapshot` action creates a snapshot and mounts it onto the corresponding tier.
 
-Trước khi gắn policy, repository phải được đăng ký và kiểm tra. Data stream cũng cần rollover để index cũ không còn là write index.
+Before attaching the policy, the repository must be registered and tested. Data streams must also roll over so old indices are no longer write indices.
 
-### 7.1. Policy chuyển index sang cold tier
+### 7.1. Policy transitioning indices to the cold tier
 
-Ví dụ policy cho log time series:
+Example policy for time-series logs:
 
 ```http
 PUT _ilm/policy/logs-cold-searchable-v1
@@ -318,20 +318,20 @@ PUT _ilm/policy/logs-cold-searchable-v1
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Hot phase tiếp tục nhận dữ liệu và rollover theo kích thước shard hoặc tuổi.
-- Khi index đã đủ tuổi trong policy, cold phase chụp snapshot vào `archive_repo` và mount thành fully mounted searchable snapshot.
-- Delete phase xóa index searchable snapshot sau thời hạn retention.
-- `delete_searchable_snapshot: false` giữ snapshot nguồn trong repository khi ILM xóa mounted index. Nếu không đặt, delete action mặc định cũng xóa searchable snapshot được tạo bởi policy.
+- Hot phase continues receiving data and rolls over by shard size or age.
+- Once an index ages sufficiently in policy, the cold phase snapshots to `archive_repo` and mounts it as a fully mounted searchable snapshot.
+- Delete phase deletes the searchable snapshot index upon retention expiry.
+- `delete_searchable_snapshot: false` preserves the source snapshot in the repository when ILM deletes the mounted index. If omitted, the delete action deletes the policy-created searchable snapshot by default.
 
-Giá trị `min_age` của các phase trong policy có rollover được tính theo thời điểm rollover của index, không đơn giản là thời điểm tạo index backing index. Hãy tính retention theo mốc tuổi mà ILM sử dụng và xác minh trong Explain API.
+`min_age` in policies with rollover is measured from rollover time, not simply backing index creation time. Calculate retention from the age anchor ILM uses and verify via the Explain API.
 
-Action `searchable_snapshot` mặc định force-merge index về một segment trên mỗi shard trước khi snapshot. Giữ mặc định này trong phần lớn trường hợp; bỏ qua force-merge có thể làm tăng số lần đọc repository và làm truy vấn trên frozen/cold chậm hơn.
+The `searchable_snapshot` action force-merges the index down to one segment per shard by default before snapshotting. Keep this default in most cases; skipping force merge can increase repository reads and slow down frozen/cold queries.
 
-### 7.2. Policy chuyển thẳng sang frozen tier
+### 7.2. Policy transitioning directly to the frozen tier
 
-Nếu dữ liệu rất ít được truy vấn và mục tiêu là tiết kiệm local disk, có thể chọn frozen phase làm nơi mount partially mounted index. Ví dụ dưới đây là một policy độc lập chỉ đặt searchable snapshot ở frozen phase:
+If data is very rarely queried and maximizing local disk savings is the goal, you can pick the frozen phase to mount partially mounted indices. The example below is a standalone policy placing `searchable_snapshot` only in the frozen phase:
 
 ```http
 PUT _ilm/policy/logs-frozen-searchable-v1
@@ -359,11 +359,11 @@ PUT _ilm/policy/logs-frozen-searchable-v1
 }
 ```
 
-Policy này bỏ qua cold tier và chuyển index cũ trực tiếp sang frozen. Chỉ chọn khi SLA tìm kiếm và pattern truy vấn cho phép. Nếu cần cold rồi frozen, hãy thiết kế phase/action theo tài liệu phiên bản đang chạy; không sao chép cùng action vào cả hot và cold phase vì có thể khiến chuyển tier tự động bị lỗi.
+This policy skips cold and transitions old indices directly to frozen. Choose this only when search SLAs and query patterns permit. If you need cold followed by frozen, design phases/actions according to your running version's documentation; do not duplicate the action into both hot and cold phases, which can break automatic tier transitions.
 
-### 7.3. Gắn policy vào index template
+### 7.3. Attaching the policy to an index template
 
-Với data stream, gắn ILM policy trong index template để backing index mới kế thừa cấu hình:
+For data streams, attach the ILM policy inside the index template so new backing indices inherit the setting:
 
 ```http
 PUT _index_template/logs-app-template
@@ -387,69 +387,69 @@ PUT _index_template/logs-app-template
 }
 ```
 
-Tên template, pattern và mapping chỉ là ví dụ. Nếu đã có composable index template, hãy thêm lifecycle setting vào đúng template/component template đang được áp dụng; không tạo template mới có priority gây xung đột với template hiện tại.
+Template names, patterns, and mappings are illustrative. If you already have composable index templates, add the lifecycle setting to the appropriate active template/component template rather than creating a new template with a conflicting priority.
 
-### 7.4. Theo dõi ILM execution
+### 7.4. Monitoring ILM execution
 
-Kiểm tra trạng thái policy của index:
+Check policy status on indices:
 
 ```http
 GET logs-app-*/_ilm/explain
 ```
 
-Explain API giúp xem phase, action, step hiện tại và thông tin lỗi nếu ILM bị dừng. Nếu index không chuyển sang cold/frozen, kiểm tra:
+The Explain API reveals the current phase, action, step, and any error details if ILM halted. If indices do not transition to cold/frozen, check:
 
-- Index đã rollover và không còn là write index hay chưa.
-- Repository có tồn tại và truy cập được không.
-- Node có data tier tương ứng hay không.
-- License có hỗ trợ searchable snapshots không.
-- ILM có đang chờ snapshot, force merge hoặc allocation hoàn tất không.
-- Có action nào bị cấu hình trùng hoặc không tương thích trong policy không.
+- Whether the index has rolled over and is no longer the write index.
+- Whether the repository exists and is reachable.
+- Whether nodes carry the corresponding data tier role.
+- Whether the license supports searchable snapshots.
+- Whether ILM is waiting on snapshotting, force merging, or allocation.
+- Whether any actions are duplicated or incompatible in the policy.
 
-### 7.5. Data stream lifecycle cho frozen tier
+### 7.5. Data stream lifecycle for the frozen tier
 
-Từ Stack 9.5+, Data stream lifecycle có thể tự chuyển backing index cũ sang partially mounted searchable snapshot bằng thuộc tính `frozen_after`. Cơ chế này khác với ILM policy: DLM dùng default snapshot repository của cluster và tự thực hiện clone, force merge, snapshot, mount rồi thay backing index trong data stream.
+Starting in Stack 9.5+, Data stream lifecycle can automatically move old backing indices to partially mounted searchable snapshots via `frozen_after`. This mechanism differs from ILM policies: DLM uses the cluster's default snapshot repository and handles cloning, force merging, snapshotting, mounting, and swapping the backing index inside the data stream.
 
-Trước khi bật, xác nhận license phù hợp, default snapshot repository đã được đăng ký và data stream có lifecycle cấu hình `frozen_after`. Không áp dụng ví dụ DLM này cho phiên bản cũ hơn 9.5; với các phiên bản đó, dùng ILM searchable snapshot action nếu được hỗ trợ.
+Before enabling, verify licensing, confirm the default snapshot repository is registered, and configure `frozen_after` on the data stream lifecycle. Do not apply this DLM example to versions prior to 9.5; on older releases, use the ILM searchable snapshot action where supported.
 
-## 8. Những ràng buộc quan trọng của ILM và data stream
+## 8. Key constraints of ILM and data streams
 
-### 8.1. Không mount write index của data stream
+### 8.1. Cannot mount a data stream's write index
 
-`searchable_snapshot` action không thể chạy trên write index của data stream. Nếu thử chuyển write index hiện tại, action sẽ thất bại.
+The `searchable_snapshot` action cannot run on a data stream's write index. Attempting to transition the active write index fails.
 
-Dùng rollover ở hot phase để tạo backing index mới. Backing index cũ không còn là write index và có thể đi qua các phase lifecycle sau đó.
+Use rollover in the hot phase to create a new backing index. Older backing indices cease to be the write index and can proceed through subsequent lifecycle phases.
 
-### 8.2. Không đặt action ở cả hot và cold một cách máy móc
+### 8.2. Do not blindly place the action in both hot and cold
 
-Tài liệu Elastic cảnh báo không đặt `searchable_snapshot` ở cả hot và cold phase vì có thể khiến index không tự chuyển sang cold tier như mong đợi. Nếu action chạy ở hot phase, các phase sau cũng không thể có `shrink` hoặc `forcemerge` action.
+Elastic documentation warns against placing `searchable_snapshot` in both hot and cold phases because it can prevent automatic migration to the cold tier as expected. If the action runs in the hot phase, later phases also cannot include `shrink` or `forcemerge` actions.
 
-Thiết kế phase theo mount target mong muốn và kiểm tra thứ tự action trước khi áp dụng lên dữ liệu thật.
+Design phases around the intended mount target and validate action ordering before applying to real data.
 
-### 8.3. Thay backing index trong data stream
+### 8.3. Replacing backing indices in a data stream
 
-Khi data stream backing index được thay bằng mounted searchable snapshot, index mới tiếp tục đại diện cho dữ liệu trong stream. Kiểm tra alias, data stream membership, allocation và ILM state sau chuyển đổi.
+When a data stream backing index is replaced by a mounted searchable snapshot, the new index continues representing that slice of stream data. Inspect aliases, data stream membership, allocation, and ILM state after conversion.
 
-Đừng thao tác trực tiếp với backing index theo cách bỏ qua lifecycle policy. Khi cần di chuyển hoặc thay đổi tier, hãy dùng ILM hoặc quy trình restore/rehydrate được tài liệu hóa.
+Do not manipulate backing indices directly in ways that bypass the lifecycle policy. When needing to move or change tiers, use ILM or documented restore/rehydrate workflows.
 
-### 8.4. Retention của snapshot khác retention của index
+### 8.4. Snapshot retention vs. index retention
 
-ILM `delete` action mặc định xóa cả searchable snapshot nguồn được tạo bởi searchable snapshot action. Đặt `delete_searchable_snapshot: false` nếu cần giữ snapshot sau khi mounted index bị xóa.
+The ILM `delete` action deletes the source searchable snapshot created by the searchable snapshot action by default. Set `delete_searchable_snapshot: false` if you need to keep the snapshot after the mounted index is deleted.
 
-Retention này do ILM policy quản lý, không được điều khiển bởi Snapshot Lifecycle Management (SLM) policy. Hãy xác định rõ:
+This retention is controlled by the ILM policy, not by Snapshot Lifecycle Management (SLM) policies. Explicitly define:
 
-- Thời hạn index còn searchable trong cluster.
-- Thời hạn snapshot nguồn được giữ trong repository.
-- Khi nào được phép xóa snapshot.
-- Quy trình audit và phê duyệt trước khi xóa archive.
+- How long the index stays searchable in the cluster.
+- How long the source snapshot stays in the repository.
+- When deleting the snapshot is permitted.
+- Audit and approval processes prior to archive deletion.
 
-## 9. Mount snapshot thủ công
+## 9. Mounting snapshots manually
 
-Manual mount phù hợp khi snapshot không do ILM quản lý và bạn cần biến một index trong snapshot thành index có thể tìm kiếm. Nếu snapshot được tạo và quản lý bởi ILM, hãy để ILM mount tự động; gọi Mount API thủ công có thể can thiệp vào lifecycle và gây lỗi quản lý snapshot.
+Manual mounting fits snapshots not managed by ILM when you need to turn an index inside a snapshot into a searchable index. If a snapshot was created and managed by ILM, let ILM mount it automatically; calling the Mount API manually can interfere with lifecycle tracking and corrupt snapshot management.
 
-### 9.1. Tạo snapshot của index đã hoàn tất ghi
+### 9.1. Taking a snapshot of a write-complete index
 
-Ví dụ tạo snapshot cho một index archive:
+Example taking a snapshot of an archive index:
 
 ```http
 PUT _snapshot/archive_repo/manual-logs-2026.01.01?wait_for_completion=true
@@ -459,13 +459,13 @@ PUT _snapshot/archive_repo/manual-logs-2026.01.01?wait_for_completion=true
 }
 ```
 
-Index nên được đưa về trạng thái không còn ghi trước khi snapshot. Nếu dữ liệu vẫn thay đổi, hãy phối hợp flush, rollover hoặc quy trình snapshot nhất quán phù hợp với ứng dụng.
+The index should be in a non-writing state prior to snapshotting. If data still changes, coordinate flush, rollover, or an application-consistent snapshot workflow.
 
-Nếu snapshot chứa nhiều index nhưng chỉ cần mount một index, Elastic khuyến nghị tạo clone snapshot chỉ chứa index cần tìm kiếm rồi mount clone đó. Việc này giúp quản lý vòng đời snapshot backup độc lập với searchable snapshot. ILM tự xử lý bước clone cần thiết cho snapshot do policy quản lý.
+If a snapshot holds multiple indices and you only need to mount one index, Elastic recommends creating a cloned snapshot containing only that target index and mounting the clone. This keeps backup snapshot lifecycles independent of searchable snapshots. ILM handles required cloning steps automatically for policy-managed snapshots.
 
-### 9.2. Mount thành searchable snapshot
+### 9.2. Mounting as a searchable snapshot
 
-Mount snapshot bằng Searchable Snapshots API:
+Mount a snapshot with the Searchable Snapshots API:
 
 ```http
 POST _snapshot/archive_repo/manual-logs-2026.01.01/_mount?wait_for_completion=true&storage=shared_cache
@@ -478,18 +478,18 @@ POST _snapshot/archive_repo/manual-logs-2026.01.01/_mount?wait_for_completion=tr
 }
 ```
 
-Tham số **storage** có hai giá trị phổ biến:
+The **storage** parameter has two common values:
 
-- **full_copy**: fully mounted; cache toàn bộ shard data trên local storage.
-- **shared_cache**: partially mounted; dùng shared cache và fetch phần thiếu từ repository.
+- **`full_copy`**: fully mounted; caches all shard data on local storage.
+- **`shared_cache`**: partially mounted; uses shared cache and fetches missing blocks from the repository.
 
-API hỗ trợ **wait_for_completion=true** để chờ thao tác mount hoàn tất. Nếu bỏ tham số này, request có thể trả về trước khi toàn bộ công việc hoàn thành; hãy kiểm tra trạng thái index sau đó.
+The API supports **`wait_for_completion=true`** to wait until mounting finishes. If omitted, the request may return before all work completes; check index state afterward.
 
-Mount API yêu cầu index privilege `manage` và cluster privilege `manage`. Không dùng API này để mount snapshot do ILM quản lý.
+The Mount API requires the `manage` index privilege and `manage` cluster privilege. Never use this API to mount ILM-managed snapshots.
 
-### 9.3. Xác minh index đã mount
+### 9.3. Verifying the mounted index
 
-Kiểm tra settings và trạng thái:
+Check settings and state:
 
 ```http
 GET logs-archive-2026.01.01/_settings?filter_path=*.settings.index.store.snapshot,*.settings.index.number_of_replicas
@@ -505,58 +505,58 @@ GET logs-archive-2026.01.01/_search
 }
 ```
 
-Kiểm tra:
+Check:
 
-- Index tồn tại với tên mong muốn.
-- Shard được allocate lên tier/node đúng mount model.
-- Search API trả dữ liệu mong đợi.
-- Index ở trạng thái read-only.
-- Snapshot source và repository vẫn tồn tại, có thể truy cập.
+- The index exists under the expected name.
+- Shards allocated onto the tier/nodes matching the mount model.
+- Search API returns expected data.
+- The index is read-only.
+- The source snapshot and repository still exist and remain reachable.
 
-Không thử ghi document để “kiểm tra nhanh” trên index này; searchable snapshot là read-only. Dùng query để xác minh khả năng đọc.
+Do not attempt writing a document as a "quick check" on this index; searchable snapshots are read-only. Use queries to verify readability.
 
-## 10. Shared cache và frozen tier
+## 10. Shared cache and frozen tier
 
-Partially mounted index cần shared cache trên node có thể nhận shard frozen. Nếu không có dedicated frozen tier, phải cấu hình shared cache rõ ràng trên node phù hợp.
+Partially mounted indices require shared cache on nodes eligible to host frozen shards. Without a dedicated frozen tier, shared cache must be explicitly configured on suitable nodes.
 
-### 10.1. Cấu hình shared cache
+### 10.1. Configuring shared cache
 
-Setting chính là **xpack.searchable.snapshot.shared_cache.size**. Setting này là static, cần cấu hình khi khởi động node. Ví dụ:
+The key setting is **`xpack.searchable.snapshot.shared_cache.size`**. This is a static setting configured at node startup. Example:
 
 ```yaml
 xpack.searchable.snapshot.shared_cache.size: 3TB
 ```
 
-Một số quy tắc:
+Key rules:
 
-- Chỉ cấu hình shared cache trên node có role **data_frozen**.
-- Node có shared cache chỉ được dùng một data path.
-- Dedicated frozen node không có data role khác được cấu hình mặc định dùng khoảng 90% dung lượng disk cho cache, giữ lại headroom tối đa 100GB.
-- Trên node không phải dedicated frozen tier, mặc định shared cache là **0b**; cần đặt giá trị rõ ràng nếu muốn partially mounted index được allocate.
-- Dung lượng cache phải được sizing theo working set, không chỉ theo tổng kích thước archive.
+- Configure shared cache only on nodes with the **`data_frozen`** role.
+- Nodes with shared cache must use only a single data path.
+- Dedicated frozen nodes with no other data roles default to reserving roughly 90% of disk space for cache, keeping up to 100GB headroom.
+- On nodes without a dedicated frozen tier role, shared cache defaults to **`0b`**; an explicit size must be set for partially mounted indices to allocate there.
+- Cache capacity must be sized for the active working set, not solely total archive volume.
 
-Đặt cache quá nhỏ làm cache eviction và repository fetch tăng. Đặt cache quá lớn có thể lấy mất dung lượng cần cho temporary files, recovery và hoạt động khác của node. Theo dõi disk watermark và cache health sau khi triển khai.
+Sizing cache too small drives up evictions and repository fetches. Sizing cache too large can starve space needed for temporary files, recovery, and other node tasks. Monitor disk watermarks and cache health post-deployment.
 
 ### 10.2. Cache behavior
 
-Giả sử một shard có 2 TB dữ liệu nhưng working set của người dùng chỉ thường xuyên đọc khoảng 100 GB. Partially mounted index có thể giữ phần được truy cập gần đây trong shared cache. Khi truy vấn đòi hỏi block chưa có, Elasticsearch tải block từ repository và đưa vào cache. Nếu cache đầy, phần ít dùng bị evict.
+Suppose a shard holds 2 TB of data while users routinely query only about 100 GB as their working set. A partially mounted index keeps recently accessed portions in shared cache. When a query requests uncached blocks, Elasticsearch downloads them from the repository into cache. When cache fills up, least-recently-used portions are evicted.
 
-Vì vậy, hiệu năng phụ thuộc vào tính lặp lại của truy vấn:
+Consequently, performance depends on query locality:
 
-- Truy vấn lặp lại cùng khoảng thời gian có cơ hội cache hit cao.
-- Truy vấn ngẫu nhiên trên toàn bộ lịch sử dễ gây cache miss.
-- Dashboard chạy đồng thời nhiều khoảng thời gian có thể tạo repository load lớn.
-- Node restart làm shared cache mất; thời gian đầu sau restart có thể cần warm cache lại.
+- Repeated queries over the same time ranges enjoy high cache hit rates.
+- Random queries across the entire history trigger frequent cache misses.
+- Dashboards querying many time windows concurrently can create heavy repository loads.
+- Node restarts wipe the shared cache; queries right after a restart may experience cold-cache latency until warmed.
 
-Đừng xem cache là bản sao bền vững của snapshot. Repository vẫn là nguồn dữ liệu đầy đủ.
+Never treat cache as a durable copy of the snapshot. The repository remains the sole complete data source.
 
-### 10.3. Blob cache và recovery
+### 10.3. Blob cache and recovery
 
-Elasticsearch còn sử dụng system index **.snapshot-blob-cache** để tăng tốc quá trình khởi động/recovery shard searchable snapshot. Đây là lớp cache bổ sung được Elasticsearch quản lý. Không sửa hoặc xóa index hệ thống này thủ công.
+Elasticsearch also uses the **`.snapshot-blob-cache`** system index to speed up startup and recovery of searchable snapshot shards. This is an additional cache layer managed by Elasticsearch. Never manually modify or delete this system index.
 
-## 11. Truy vấn và ứng dụng đọc searchable snapshot
+## 11. Querying and reading searchable snapshots from applications
 
-Từ góc nhìn Search API, truy vấn searchable snapshot gần giống truy vấn regular index:
+From the Search API perspective, querying a searchable snapshot looks nearly identical to querying a regular index:
 
 ```http
 GET logs-archive-2026.01.01/_search
@@ -587,59 +587,59 @@ GET logs-archive-2026.01.01/_search
 }
 ```
 
-Ứng dụng vẫn dùng Query DSL, aggregation, sort, alias và data stream như cách làm việc với index thông thường, tùy theo những khả năng được hỗ trợ cho loại index và phiên bản cụ thể. Tuy nhiên, không được index/update/delete document trên searchable snapshot.
+Applications continue using Query DSL, aggregations, sorting, aliases, and data streams as with regular indices, subject to features supported for the index type and version. However, you cannot index, update, or delete documents on a searchable snapshot.
 
-### 11.1. Chọn truy vấn phù hợp với archive
+### 11.1. Tailoring queries for archives
 
-- Luôn giới hạn time range nếu use case cho phép.
-- Dùng filter trên field có mapping phù hợp.
-- Chỉ trả source fields cần thiết.
-- Tránh quét toàn bộ archive cho dashboard chạy liên tục.
-- Chia truy vấn lớn thành các khoảng thời gian có thể kiểm soát.
-- Dùng Async Search cho truy vấn lịch sử phức tạp hoặc chạy lâu.
-- Đo cache hit/miss và repository fetch thay vì chỉ đo query latency tổng.
+- Always constrain time ranges when the use case allows.
+- Filter on properly mapped fields.
+- Return only required `_source` fields.
+- Avoid full-archive scans on continuously refreshing dashboards.
+- Split broad queries into manageable time chunks.
+- Use Async Search for complex or long-running historical queries.
+- Measure cache hits/misses and repository fetches alongside overall query latency.
 
-Một query có thể chạy nhanh khi cache đã warm và chậm hơn nhiều ở lần đầu. Benchmark phải bao gồm cold-cache behavior và truy vấn sau khi node restart.
+A query can run fast on warm cache and far slower on its first cold run. Benchmarks must capture cold-cache behavior and post-node-restart queries.
 
-### 11.2. Index không còn nhận ghi
+### 11.2. Indices no longer accept writes
 
-Searchable snapshot được thiết kế cho dữ liệu read-only. Nếu ứng dụng gửi Index API, Update API hoặc Delete API vào index này, thao tác sẽ thất bại vì index bị khóa ghi.
+Searchable snapshots are built for read-only data. Sending Index API, Update API, or Delete API requests to these indices fails because they are write-locked.
 
-Nếu có nhu cầu chỉnh sửa một phần archive, không thay đổi trực tiếp snapshot. Hãy restore thành regular index, thực hiện thay đổi và quyết định cách thay thế alias/data stream sau khi xác minh.
+If part of an archive needs editing, never try modifying the snapshot directly. Restore it to a regular index, apply edits, and decide how to swap aliases/data streams once verified.
 
-## 12. Theo dõi cache, shard và repository
+## 12. Monitoring cache, shards, and repository
 
-Không nên chỉ dựa vào cluster health. Một cluster có thể vẫn green nhưng frozen search đang chậm do cache miss và repository fetch cao.
+Do not rely solely on cluster health. A cluster can report `green` while frozen searches crawl due to cache misses and heavy repository fetches.
 
 ### 12.1. Cache statistics
 
-Lấy thống kê shared cache trên các node:
+Retrieve shared cache stats across nodes:
 
 ```http
 GET _searchable_snapshots/cache/stats
 ```
 
-API này cung cấp số liệu về cache sử dụng, hit/miss và eviction tùy phiên bản. Dùng để xác định working set có phù hợp dung lượng cache không.
+This API exposes cache usage, hits/misses, and evictions depending on version. Use it to determine whether the working set fits cache capacity.
 
-### 12.2. Thống kê theo index
+### 12.2. Per-index statistics
 
-Kiểm tra thống kê searchable snapshot của index:
+Check searchable snapshot stats for an index:
 
 ```http
 GET logs-archive-2026.01.01/_searchable_snapshots/stats
 ```
 
-Kết hợp với node stats, shard allocation, recovery và log để hiểu:
+Combine with node stats, shard allocation, recovery, and logs to inspect:
 
-- Bao nhiêu dữ liệu đang được cache local.
-- Repository fetch tăng khi nào.
-- Cache eviction có tăng liên tục hay không.
-- Shard đang recovery/relocation ở node nào.
-- Search latency thay đổi ra sao sau mount hoặc restart.
+- How much data is cached locally.
+- When repository fetches spike.
+- Whether cache evictions climb continuously.
+- Which nodes are recovering/relocating shards.
+- How search latency shifts after mounting or restarts.
 
-### 12.3. Kiểm tra shard allocation và recovery
+### 12.3. Checking shard allocation and recovery
 
-Dùng các API quản trị thông thường:
+Use standard administrative APIs:
 
 ```http
 GET _cat/shards/logs-archive-2026.01.01?v=true
@@ -656,84 +656,84 @@ GET _cluster/allocation/explain
 }
 ```
 
-Sau node failure, searchable snapshot shard có thể cần thời gian để allocate lại và khôi phục dữ liệu từ repository. Trong khoảng thời gian đó, cluster health có thể chưa green; một số truy vấn chạm shard đang unavailable có thể lỗi hoặc trả partial results. Đây là hành vi cần đưa vào SLA và runbook.
+After a node failure, searchable snapshot shards may take time to reallocate and recover data from the repository. During that window, cluster health may not be `green`; queries hitting unavailable shards may fail or return partial results. Factor this behavior into SLAs and runbooks.
 
-## 13. Hiệu năng và tổng chi phí
+## 13. Performance and total cost
 
-Searchable snapshot giảm một số loại chi phí nhưng thêm phụ thuộc vào repository. Cần đánh giá tổng chi phí và SLA thay vì chỉ so sánh số GB local.
+Searchable snapshots cut certain costs while adding repository dependencies. Evaluate total cost and SLAs rather than comparing local GB alone.
 
-### 13.1. Force merge trước snapshot
+### 13.1. Force merge before snapshotting
 
-Elastic khuyến nghị force-merge index về một segment trên mỗi shard trước khi tạo searchable snapshot. Ít segment hơn giúp giảm số lần đọc metadata và segment từ repository, đặc biệt quan trọng với frozen tier.
+Elastic recommends force-merging indices down to one segment per shard before creating searchable snapshots. Fewer segments reduce metadata and segment reads from the repository, which is especially critical on the frozen tier.
 
-ILM searchable snapshot action mặc định thực hiện force merge. Nếu tắt bước này, hãy force-merge index sau khi mọi write đã kết thúc và trước khi snapshot được tạo.
+The ILM searchable snapshot action performs force merge by default. If disabled, force-merge indices once all writes finish and before taking snapshots.
 
-Khi force merge được bật, action mặc định có thể tạo clone không replica rồi force-merge clone trước khi snapshot. Cách này tránh force-merge lặp lại trên replica shards; tùy chọn `force_merge_on_clone` điều khiển bước clone này. Giữ mặc định trừ khi đã đo và hiểu rõ chi phí của phương án khác.
+When force merge is enabled, the action by default may create a zero-replica clone and force-merge the clone prior to snapshotting. This avoids repeating force merge work across replica shards; `force_merge_on_clone` controls this cloning step. Keep defaults unless alternatives have been measured and understood.
 
-Force merge tốn CPU, I/O và dung lượng tạm. Không chạy hàng loạt force merge trên nhiều index cùng lúc nếu cluster đang chịu tải cao. Hãy theo dõi merge thread pool, disk utilization và thời gian chuyển phase.
+Force merge consumes CPU, I/O, and temporary disk. Avoid launching bulk force merges across many indices simultaneously when the cluster is under heavy load. Monitor the merge thread pool, disk utilization, and phase transition times.
 
-### 13.2. Replica và throughput đọc
+### 13.2. Replicas and read throughput
 
-Searchable snapshot index mặc định có 0 replica. Điều này giúp giảm local storage và vẫn có thể khôi phục shard từ snapshot repository.
+Searchable snapshot indices default to 0 replicas. This saves local storage while still allowing shard recovery from the snapshot repository.
 
-Nếu cần throughput đọc cao hơn, có thể tăng replica. Tuy nhiên, replica của searchable snapshot cũng được phục hồi bằng cách copy dữ liệu từ repository, không phải từ primary như regular index. Việc tăng replica làm tăng local storage, repository reads và recovery traffic.
+If higher read throughput is required, replicas can be added. However, searchable snapshot replicas also recover data from the repository rather than from primaries like regular indices. Adding replicas increases local storage, repository reads, and recovery traffic.
 
-Trong ILM, tùy chọn **replicate_for** có thể tạo một replica trong khoảng thời gian được chỉ định rồi tự bỏ replica. Tùy chọn này chỉ được phép trên searchable snapshot action đầu tiên của policy. Chỉ dùng khi cần tăng khả năng phục vụ query trong giai đoạn đầu sau mount; đánh giá chi phí trước khi bật.
+In ILM, **`replicate_for`** can maintain a replica for a specified duration before automatically dropping it. This option is permitted only on the policy's first searchable snapshot action. Enable it only when extra query capacity is needed immediately after mounting; weigh costs before turning it on.
 
-### 13.3. Các yếu tố chi phí cần tính
+### 13.3. Cost factors to account for
 
-| Thành phần | Regular index | Searchable snapshot |
+| Component | Regular index | Searchable snapshot |
 |---|---|---|
-| Local primary data | Có | Fully mounted: có; partially mounted: working set |
-| Local replica data | Thường có | Mặc định không có |
-| Snapshot repository storage | Có thể dùng cho backup | Bắt buộc, giữ bản đầy đủ |
-| Repository read requests | Chủ yếu lúc snapshot/restore | Có thể phát sinh khi mount, relocation và cache miss |
-| Network transfer | Chủ yếu node-to-node | Node-to-repository, đặc biệt ở frozen |
-| Cache capacity | Page cache và filesystem cache | Thêm shared cache cho partially mounted |
-| License | Theo deployment | Cần Enterprise license |
-| Vận hành | Cluster disk/replica/recovery | Thêm repository health, cache hit/miss và snapshot retention |
+| Local primary data | Yes | Fully mounted: yes; partially mounted: working set |
+| Local replica data | Usually yes | Default none |
+| Snapshot repository storage | Optional for backups | Mandatory, stores full copy |
+| Repository read requests | Mainly during snapshot/restore | Occur during mount, relocation, and cache misses |
+| Network transfer | Mainly node-to-node | Node-to-repository, especially in frozen |
+| Cache capacity | Page cache and filesystem cache | Additional shared cache for partially mounted |
+| License | Per deployment | Requires Enterprise license |
+| Operations | Cluster disk/replicas/recovery | Adds repository health, cache hit/miss, and snapshot retention |
 
-Searchable snapshots thường tiết kiệm khi dữ liệu rất lớn, query thưa và repository có chi phí đọc hợp lý. Nếu repository có phí request/egress cao hoặc workload truy vấn liên tục cache miss, regular index có thể rẻ hơn.
+Searchable snapshots generally save money when datasets are huge, queries are sparse, and repository read pricing is reasonable. If the repository carries high request/egress charges or workloads suffer constant cache misses, regular indices may cost less.
 
-### 13.4. Benchmark đúng điều kiện
+### 13.4. Benchmarking under realistic conditions
 
-Benchmark ít nhất các kịch bản:
+Benchmark at least these scenarios:
 
-1. Query lần đầu sau mount, khi cache chưa warm.
-2. Query lặp lại cùng time range.
-3. Query trên time range khác chưa được cache.
-4. Query có aggregation hoặc trả nhiều document.
-5. Nhiều người dùng truy vấn đồng thời.
-6. Node restart rồi chạy lại truy vấn.
-7. Shard relocation hoặc recovery trong lúc có query.
+1. First query after mounting, with cold cache.
+2. Repeated queries over the same time range.
+3. Queries over uncached time ranges.
+4. Queries with aggregations or returning many documents.
+5. Multiple concurrent querying users.
+6. Node restart followed by re-running queries.
+7. Shard relocation or recovery while queries execute.
 
-Ghi nhận p50/p95/p99 latency, repository throughput, cache hit/miss, eviction, disk utilization, recovery time và chi phí storage/network. Dùng workload giống người dùng thực tế; một truy vấn match_all đơn giản không đại diện cho toàn bộ archive workload.
+Record p50/p95/p99 latency, repository throughput, cache hits/misses, evictions, disk utilization, recovery time, and storage/network costs. Use realistic user workloads; a simple `match_all` query does not represent full archive behavior.
 
-## 14. Restore searchable snapshot về regular index
+## 14. Restoring a searchable snapshot to a regular index
 
-Searchable snapshot là read-only. Khi cần update/delete document, chuyển dữ liệu về regular index bằng snapshot restore. Restore tạo index mới; nó không biến đổi mounted index tại chỗ.
+Searchable snapshots are read-only. When document updates or deletes are needed, convert the data back into a regular index via snapshot restore. Restoring creates a new index; it does not mutate the mounted index in place.
 
-### 14.1. Kiểm tra metadata nguồn
+### 14.1. Inspect source metadata
 
-Lấy thông tin snapshot nguồn từ mounted index:
+Retrieve source snapshot details from the mounted index:
 
 ```http
 GET logs-archive-2026.01.01/_settings?filter_path=**.index.store.snapshot.index_name,**.index.store.snapshot.snapshot_name,**.index.store.snapshot.repository_name,**.index.lifecycle.name,**.index.lifecycle.rollover_alias&expand_wildcards=all
 ```
 
-Ghi lại:
+Record:
 
 - Repository name.
 - Snapshot name.
-- Tên index thực sự nằm trong snapshot, lấy từ **index.store.snapshot.index_name**.
-- ILM policy và rollover alias nếu có.
-- Alias hiện tại hoặc data stream mà mounted index đang tham gia.
+- Actual index name stored inside the snapshot, from **`index.store.snapshot.index_name`**.
+- ILM policy and rollover alias, if any.
+- Any aliases or data stream the mounted index participates in.
 
-Với snapshot do ILM quản lý, index trong snapshot có thể là bản clone có tiền tố như **fm-clone-** hoặc **dlm-clone-**. Dùng chính xác tên trả về trong settings; đừng đoán từ tên mounted index.
+For ILM-managed snapshots, the index inside the snapshot may be a clone prefixed with **`fm-clone-`** or **`dlm-clone-`**. Use the exact name returned in settings; do not guess it from the mounted index name.
 
-### 14.2. Restore thành regular index mới
+### 14.2. Restoring to a new regular index
 
-Ví dụ sau dùng giá trị minh họa. Thay repository, snapshot, source index và destination name bằng giá trị đã đọc từ settings:
+The example below uses illustrative values. Replace repository, snapshot, source index, and destination name with values read from settings:
 
 ```http
 POST /_snapshot/archive_repo/manual-logs-2026.01.01/_restore
@@ -751,18 +751,18 @@ POST /_snapshot/archive_repo/manual-logs-2026.01.01/_restore
 }
 ```
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-- Destination index phải có tên chưa được dùng bởi index, alias hoặc data stream khác.
-- Destination tier phải có đủ local storage cho toàn bộ regular index và replicas.
-- Không restore regular index lên frozen tier, vì frozen tier dành cho partially mounted searchable snapshots.
-- Restore không tự áp dụng index template hiện tại; index metadata được lấy từ snapshot rồi mới áp dụng override trong request.
-- Không restore alias cũ một cách mù quáng; kiểm tra alias đang trỏ tới mounted index và chuyển alias sau khi verify.
-- Nếu không dùng data tiers, cần xóa tier preference được kế thừa bằng cách đặt setting tương ứng về null.
+- The destination index name must not conflict with any existing index, alias, or data stream.
+- The destination tier must have enough local storage for the full regular index and replicas.
+- Never restore a regular index onto the frozen tier, as frozen is reserved for partially mounted searchable snapshots.
+- Restoring does not apply current index templates automatically; index metadata comes from the snapshot and is then modified by overrides in the request.
+- Never restore old aliases blindly; verify aliases pointing to the mounted index and switch them after validation.
+- If not using data tiers, remove inherited tier preferences by setting the corresponding setting to `null`.
 
-### 14.3. Xác minh regular index
+### 14.3. Verifying the regular index
 
-Chờ recovery hoàn tất và kiểm tra:
+Wait for recovery to complete and verify:
 
 ```http
 GET rehydrated-logs-2026.01.01/_recovery?active_only=true
@@ -772,164 +772,162 @@ GET _cat/indices/rehydrated-logs-2026.01.01?v=true
 GET rehydrated-logs-2026.01.01/_settings?filter_path=**.index.store.snapshot
 ```
 
-Xác nhận index mới có shard allocation ổn định, document count và store size đúng mong đợi, không còn setting **index.store.snapshot**. Khi đó index đã trở thành regular index và có thể được quản lý theo mapping/lifecycle mới.
+Confirm the new index has stable shard allocation, expected document counts and store size, and no remaining **`index.store.snapshot`** settings. At that point it is a regular index and can be managed under new mappings/lifecycles.
 
-### 14.4. Chuyển traffic và dọn mounted index
+### 14.4. Switching traffic and cleaning up the mounted index
 
-Trước khi xóa mounted index:
+Before deleting the mounted index:
 
-1. Kiểm tra query và document count trên regular index.
-2. Chuyển alias sang regular index trong một thao tác aliases atomic nếu ứng dụng dùng alias.
-3. Nếu index là backing index của data stream, dùng Modify Data Stream API để thay backing index theo đúng trình tự.
-4. Kiểm tra client và dashboard đã truy cập index mới.
-5. Chỉ sau khi xác nhận, xóa mounted index.
-6. Giữ snapshot nguồn cho tới khi regular index đã được xác minh và có backup phù hợp.
+1. Verify queries and document counts on the regular index.
+2. Switch aliases to the regular index in a single atomic aliases operation if applications use aliases.
+3. If the index is a data stream backing index, use the Modify Data Stream API to replace the backing index in proper sequence.
+4. Confirm clients and dashboards are querying the new index.
+5. Only after verification, delete the mounted index.
+6. Retain the source snapshot until the regular index is verified and covered by an appropriate backup.
 
-Nếu index trước đó do ILM quản lý, restore request nên loại bỏ lifecycle settings để index không tự chạy lại policy cũ ngoài dự kiến. Sau đó quyết định gắn policy mới hoặc để index unmanaged.
+If the index was previously ILM-managed, the restore request should clear lifecycle settings so it does not unexpectedly re-run the old policy. Then decide whether to attach a new policy or leave it unmanaged.
 
-## 15. Backup, restore và độ bền dữ liệu
+## 15. Backup, restore, and data durability
 
-### 15.1. Snapshot của searchable snapshot không chứa bản dữ liệu đầy đủ
+### 15.1. Snapshots of searchable snapshots do not contain full data
 
-Khi snapshot một cluster có searchable snapshot index, snapshot mới chỉ lưu metadata tham chiếu tới snapshot nguồn. Nó không copy lại toàn bộ dữ liệu gốc của searchable snapshot.
+When taking a cluster snapshot that includes a searchable snapshot index, the new snapshot stores only metadata referencing the source snapshot. It does not re-copy the underlying shard data of the searchable snapshot.
 
-Khi restore cluster snapshot có searchable snapshot index:
+When restoring a cluster snapshot containing searchable snapshot indices:
 
-- Phải đăng ký lại repository chứa snapshot nguồn.
-- Snapshot nguồn phải còn tồn tại và truy cập được.
-- Searchable snapshot được mount lại dựa trên repository gốc.
-- Nếu snapshot nguồn không còn, searchable snapshot index không thể được restore đầy đủ.
+- You must re-register the repository holding the source snapshot.
+- The source snapshot must still exist and remain accessible.
+- Searchable snapshots are remounted against the original repository.
+- If the source snapshot is gone, the searchable snapshot index cannot be fully restored.
 
-Không dùng source-only repository để backup searchable snapshot index, vì loại repository đó không chứa dữ liệu index gốc mà chỉ có metadata tham chiếu.
+Never use a source-only repository to back up searchable snapshot indices, as source-only repositories omit original index data and only carry reference metadata.
 
-### 15.2. Quy tắc bảo vệ snapshot nguồn
+### 15.2. Rules for protecting source snapshots
 
-Snapshot nguồn là bản đầy đủ duy nhất. Không:
+The source snapshot is the single full copy. Never:
 
-- Xóa snapshot nguồn khi bất kỳ mounted index nào còn phụ thuộc vào nó.
-- Unregister repository đang được mounted index sử dụng.
-- Cho cluster khác tự động xóa snapshot dùng chung.
-- Coi local cache là backup có thể phục hồi.
-- Xóa snapshot chỉ vì một thời gian dài không có cache miss.
+- Delete a source snapshot while any mounted index still depends on it.
+- Unregister a repository actively used by mounted indices.
+- Let another cluster automatically delete shared snapshots.
+- Treat local cache as a recoverable backup.
+- Delete a snapshot just because no cache misses occurred recently.
 
-Nếu repository mất dữ liệu hoặc không thể đọc lại snapshot, cache có thể giúp query hiện tại tiếp tục chạy tạm thời; nhưng lỗi sẽ xuất hiện khi shard cần đọc phần chưa cache, node restart hoặc shard relocate.
+If repository data is lost or unreadable, local cache might keep queries running temporarily; errors will surface once shards read uncached blocks, nodes restart, or shards relocate.
 
-### 15.3. Tách repository backup và searchable snapshot
+### 15.3. Separating backup and searchable snapshot repositories
 
-Có thể dùng repository riêng cho snapshot backup thông thường và repository phục vụ searchable snapshots. Dù dùng một hay nhiều repository, phải lưu metadata và quy trình để xác định searchable snapshot index phụ thuộc vào repository/snapshot nào.
+You can maintain separate repositories for regular backup snapshots and for searchable snapshots. Whether using one or multiple repositories, maintain metadata and procedures identifying which repositories/snapshots each mounted index relies on.
 
-Xác định rõ RPO, RTO, retention, quyền xóa snapshot và người chịu trách nhiệm. Test restore định kỳ; việc snapshot thành công không chứng minh rằng quy trình khôi phục hoàn chỉnh đã được kiểm chứng.
+Explicitly define RPO, RTO, retention, snapshot deletion privileges, and ownership. Test restores periodically; a successful snapshot does not prove the end-to-end recovery process works.
 
-## 16. Lỗi thường gặp và cách xử lý
+## 16. Common errors and troubleshooting
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| ILM action báo không thể mount searchable snapshot | License không hỗ trợ hoặc thiếu data tier | Xác minh Enterprise license và tier phù hợp |
-| Index không chuyển sang cold | Index vẫn là write index hoặc rollover chưa xảy ra | Kiểm tra rollover và ILM explain |
-| Mount API báo repository/snapshot không tồn tại | Sai repository, snapshot name hoặc repository chưa register | Đọc repository và snapshot metadata |
-| Searchable snapshot không allocate | Không có node đúng tier hoặc frozen node chưa có shared cache | Kiểm tra node roles, tier preference và cache setting |
-| Frozen search chậm | Cache miss cao, cache nhỏ hoặc repository chậm | Kiểm tra cache stats, tăng cache/throughput và giảm truy vấn quét rộng |
-| Repository fetch tăng đột biến | Truy vấn mới trên working set lớn, relocation hoặc recovery | Xem cache eviction, repository throughput và shard recovery |
-| Cluster không green sau node failure | Shard đang được phục hồi từ repository | Theo dõi allocation/recovery và repository availability |
-| Không thể update/delete document | Searchable snapshot là read-only | Restore về regular index trước khi thay đổi |
-| Snapshot nguồn bị xóa nhưng index còn chạy | Local cache vẫn chứa một phần dữ liệu | Khôi phục snapshot/repository ngay; không dựa vào cache như bản đầy đủ |
-| Manual mount làm ILM hoạt động bất thường | Snapshot vốn do ILM quản lý | Để ILM quản lý mount; không mount thủ công snapshot ILM |
-| Restore regular index không allocate | Tier preference, allocation filters hoặc replicas không phù hợp | Kiểm tra restore overrides và allocation explain |
-| Snapshot cluster restore thiếu searchable snapshot | Repository nguồn chưa đăng ký hoặc snapshot nguồn không còn | Register repository nguồn và xác nhận snapshot tồn tại |
+| ILM action fails to mount searchable snapshot | Unsupported license or missing data tiers | Verify Enterprise license and required tiers |
+| Index does not move to cold | Index is still the write index or rollover has not occurred | Check rollover and ILM explain |
+| Mount API reports missing repository/snapshot | Wrong repository/snapshot name or unregistered repository | Inspect repository and snapshot metadata |
+| Searchable snapshot fails to allocate | No nodes in target tier or frozen node lacks shared cache | Check node roles, tier preference, and cache settings |
+| Frozen search is slow | High cache miss rate, undersized cache, or slow repository | Inspect cache stats, increase cache/throughput, and avoid wide scans |
+| Repository fetches spike | Fresh queries on large working set, relocation, or recovery | Inspect cache evictions, repository throughput, and shard recovery |
+| Cluster stays non-green after node failure | Shards recovering from repository | Monitor allocation/recovery and repository availability |
+| Cannot update/delete documents | Searchable snapshots are read-only | Restore to a regular index before modifying |
+| Source snapshot deleted yet index still runs | Local cache still holds partial data | Restore snapshot/repository immediately; never rely on cache as full copy |
+| Manual mount causes ILM anomalies | Snapshot was managed by ILM | Let ILM handle mounting; never manually mount ILM snapshots |
+| Restored regular index fails to allocate | Tier preference, allocation filters, or replica settings conflict | Check restore overrides and allocation explain |
+| Cluster snapshot restore misses searchable snapshot | Source repository unregistered or source snapshot missing | Register source repository and verify snapshot exists |
 
-### 16.1. Checklist trước khi bật production
+### 16.1. Pre-production checklist
 
-- [ ] License và phiên bản hỗ trợ searchable snapshots.
-- [ ] Repository được đăng ký trên mọi node liên quan và vượt qua Repository Analysis.
-- [ ] Repository và cluster đặt region phù hợp, có network budget rõ ràng.
-- [ ] Index đã rollover, không còn là write index.
-- [ ] Mapping, force merge và policy đã được kiểm thử.
-- [ ] Cold/frozen tier có đủ node, disk và shared cache.
-- [ ] Query SLA đã được benchmark với cache lạnh và cache ấm.
-- [ ] Snapshot retention không xóa dữ liệu đang được mount.
-- [ ] Runbook xử lý repository outage, node failure và restore đã được thử.
-- [ ] Có cảnh báo cache miss/eviction, repository throughput và recovery.
+- [ ] License and Elasticsearch version support searchable snapshots.
+- [ ] Repository registered on all participating nodes and passed Repository Analysis.
+- [ ] Repository and cluster sit in suitable regions with clear network budgets.
+- [ ] Indices have rolled over and are no longer write indices.
+- [ ] Mappings, force merges, and policies have been tested.
+- [ ] Cold/frozen tiers have adequate nodes, disk, and shared cache.
+- [ ] Query SLAs benchmarked on both cold and warm caches.
+- [ ] Snapshot retention never deletes actively mounted snapshots.
+- [ ] Runbooks for repository outage, node failure, and restore tested.
+- [ ] Alerts configured for cache misses/evictions, repository throughput, and recovery.
 
-## 17. Nguyên tắc chọn searchable snapshot
+## 17. Guidelines for choosing searchable snapshots
 
-Dùng searchable snapshot khi dữ liệu đã ổn định, cần lưu lâu dài, chỉ đọc và không cần query với tần suất cao. Chọn fully mounted cold nếu cần hiệu năng đọc tốt hơn và có thể cấp local disk; chọn partially mounted frozen nếu dữ liệu rất lớn, truy vấn hiếm và repository có thể đáp ứng cache miss.
+Use searchable snapshots when data is stabilized, needs long-term retention, is read-only, and does not require high-frequency queries. Choose fully mounted cold when better read performance is needed and local disk is affordable; choose partially mounted frozen when datasets are huge, queries are rare, and the repository can handle cache misses.
 
-Trước khi quyết định, so sánh chi phí của regular index có replica với chi phí repository, cache, network transfer, license và vận hành. Nếu truy vấn liên tục phải đọc dữ liệu chưa cache hoặc yêu cầu latency thấp, regular index có thể là lựa chọn phù hợp hơn.
+Before deciding, compare the cost of a regular index with replicas against repository storage, caching, network transfers, licensing, and operational overhead. If queries constantly read uncached data or demand low latency, a regular index may be the better choice.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**Câu 1.** Searchable snapshot là gì?  
-*Đáp án:* Index được mount từ snapshot repository để có thể tìm kiếm mà không cần giữ toàn bộ dữ liệu theo mô hình regular index.
+**Question 1.** What is a searchable snapshot?  
+*Answer:* An index mounted from a snapshot repository so it can be searched without storing full data like a regular index.
 
-**Câu 2.** Searchable snapshots phù hợp nhất với dữ liệu nào?  
-*Đáp án:* Dữ liệu lịch sử, ít truy vấn, gần như read-only và cần lưu giữ lâu dài.
+**Question 2.** Which data is best suited for searchable snapshots?  
+*Answer:* Historical, infrequently queried, virtually read-only data requiring long-term retention.
 
-**Câu 3.** Searchable snapshots yêu cầu license nào trong Elastic Stack hiện hành?  
-*Đáp án:* Enterprise license.
+**Question 3.** Which license do searchable snapshots require in the current Elastic Stack?  
+*Answer:* Enterprise license.
 
-**Câu 4.** Fully mounted khác partially mounted thế nào?  
-*Đáp án:* Fully mounted cache toàn bộ shard data trên local storage; partially mounted chỉ cache phần dữ liệu truy cập gần đây và fetch cache miss từ repository.
+**Question 4.** How does fully mounted differ from partially mounted?  
+*Answer:* Fully mounted caches full shard data on local storage; partially mounted caches only recently accessed portions and fetches cache misses from the repository.
 
-**Câu 5.** Cold tier thường dùng mount model nào?  
-*Đáp án:* Fully mounted searchable snapshot.
+**Question 5.** Which mount model does the cold tier typically use?  
+*Answer:* Fully mounted searchable snapshot.
 
-**Câu 6.** Frozen tier thường dùng mount model nào?  
-*Đáp án:* Partially mounted searchable snapshot với shared cache.
+**Question 6.** Which mount model does the frozen tier typically use?  
+*Answer:* Partially mounted searchable snapshot with shared cache.
 
-**Câu 7.** Vì sao searchable snapshot mặc định không cần replica?  
-*Đáp án:* Snapshot repository giữ bản dữ liệu đầy đủ và Elasticsearch có thể phục hồi shard từ repository khi node hỏng.
+**Question 7.** Why do searchable snapshots require zero replicas by default?  
+*Answer:* The snapshot repository holds the complete data copy, and Elasticsearch can recover shards from the repository upon node failure.
 
-**Câu 8.** Cache của partially mounted index có bị xóa khi node restart không?  
-*Đáp án:* Có. Shared cache được xây dựng lại từ snapshot repository sau restart.
+**Question 8.** Is a partially mounted index's cache cleared on node restart?  
+*Answer:* Yes. Shared cache is rebuilt from the snapshot repository after restart.
 
-**Câu 9.** Vì sao nên force-merge về một segment trên mỗi shard trước khi snapshot?  
-*Đáp án:* Giảm số segment cần đọc từ repository, giúp recovery và search hiệu quả hơn, đặc biệt ở frozen tier.
+**Question 9.** Why should an index be force-merged to one segment per shard before snapshotting?  
+*Answer:* It reduces the number of segments fetched from the repository, improving recovery and search efficiency, especially on the frozen tier.
 
-**Câu 10.** Có thể dùng searchable snapshot cho write index của data stream không?  
-*Đáp án:* Không. Cần rollover để backing index cũ không còn là write index trước khi chuyển.
+**Question 10.** Can searchable snapshots be used on a data stream's active write index?  
+*Answer:* No. Rollover must occur first so the older backing index is no longer the write index.
 
-**Câu 11.** Có nên mount thủ công snapshot do ILM quản lý không?  
-*Đáp án:* Không. Manual mount có thể can thiệp vào lifecycle và quản lý snapshot tự động của ILM.
+**Question 11.** Should you manually mount snapshots managed by ILM?  
+*Answer:* No. Manual mounting interferes with ILM's automated lifecycle and snapshot management.
 
-**Câu 12.** **delete_searchable_snapshot: false** có tác dụng gì?  
-*Đáp án:* Giữ snapshot nguồn trong repository khi ILM xóa mounted searchable snapshot index.
+**Question 12.** What does **`delete_searchable_snapshot: false`** do?  
+*Answer:* Keeps the source snapshot in the repository when ILM deletes the mounted searchable snapshot index.
 
-**Câu 13.** Điều gì xảy ra nếu xóa snapshot nguồn trong khi mounted index còn sử dụng?  
-*Đáp án:* Dữ liệu đầy đủ có thể mất vĩnh viễn khi cache miss, shard relocation hoặc node restart.
+**Question 13.** What happens if the source snapshot is deleted while a mounted index still uses it?  
+*Answer:* Full data can be permanently lost upon cache misses, shard relocations, or node restarts.
 
-**Câu 14.** Làm thế nào để sửa document trong searchable snapshot?  
-*Đáp án:* Restore snapshot thành regular index, xác minh index mới, rồi chuyển alias hoặc data stream sang index mới trước khi xóa mounted index.
+**Question 14.** How do you modify documents inside a searchable snapshot?  
+*Answer:* Restore the snapshot into a regular index, verify the new index, and switch the alias or data stream before deleting the mounted index.
 
-**Câu 15.** Vì sao cần benchmark cả cold cache và warm cache?  
-*Đáp án:* Cache miss phải đọc repository nên latency và chi phí khác đáng kể so với truy vấn lặp lại đã có dữ liệu trong cache.
+**Question 15.** Why must you benchmark both cold cache and warm cache?  
+*Answer:* Cache misses read from the repository, producing significantly different latency and cost than repeated queries served from cache.
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official references
 
-1. [Searchable snapshots — kiến trúc, license, mount model, chi phí và độ bền](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/searchable-snapshots).
-2. [ILM searchable snapshot action — cold/frozen phase, force merge và snapshot retention](https://www.elastic.co/docs/reference/elasticsearch/index-lifecycle-actions/ilm-searchable-snapshot).
-3. [Data tiers — hot, warm, cold và frozen](https://www.elastic.co/docs/manage-data/lifecycle/data-tiers).
-4. [Mount a snapshot API — full_copy và shared_cache](https://www.elastic.co/docs/api/elasticsearch/operation/operation-searchable-snapshots-mount).
-5. [Analyze a snapshot repository API — kiểm tra tương thích và hiệu năng repository](https://www.elastic.co/docs/api/elasticsearch/operation/operation-snapshot-repository-analyze).
-6. [Restore searchable snapshot data to a regular index — rehydrate, alias và data stream replacement](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/restore-searchable-snapshot-to-regular-index).
-7. [Searchable snapshots for data streams — frozen_after và Data stream lifecycle](https://www.elastic.co/docs/manage-data/lifecycle/data-stream/dlm-searchable-snapshots).
-8. [Searchable snapshots API group — cache statistics và index statistics](https://www.elastic.co/docs/api/elasticsearch/group/endpoint-searchable_snapshots).
+1. [Searchable snapshots — architecture, licensing, mount models, cost, and durability](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/searchable-snapshots).
+2. [ILM searchable snapshot action — cold/frozen phases, force merge, and snapshot retention](https://www.elastic.co/docs/reference/elasticsearch/index-lifecycle-actions/ilm-searchable-snapshot).
+3. [Data tiers — hot, warm, cold, and frozen](https://www.elastic.co/docs/manage-data/lifecycle/data-tiers).
+4. [Mount a snapshot API — `full_copy` and `shared_cache`](https://www.elastic.co/docs/api/elasticsearch/operation/operation-searchable-snapshots-mount).
+5. [Analyze a snapshot repository API — verifying repository compatibility and performance](https://www.elastic.co/docs/api/elasticsearch/operation/operation-snapshot-repository-analyze).
+6. [Restore searchable snapshot data to a regular index — rehydration, aliases, and data stream replacement](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/restore-searchable-snapshot-to-regular-index).
+7. [Searchable snapshots for data streams — `frozen_after` and Data stream lifecycle](https://www.elastic.co/docs/manage-data/lifecycle/data-stream/dlm-searchable-snapshots).
+8. [Searchable snapshots API group — cache statistics and index statistics](https://www.elastic.co/docs/api/elasticsearch/group/endpoint-searchable_snapshots).
 
-Đối chiếu tài liệu theo đúng phiên bản Elasticsearch, license và loại deployment. Đặc biệt kiểm tra sự khác nhau giữa ILM, Data stream lifecycle, manual mount và các API quản lý snapshot.
+Consult documentation matching your exact Elasticsearch version, license, and deployment type. Pay special attention to differences among ILM, Data stream lifecycle, manual mounting, and snapshot management APIs.
 
-## 20. Dọn dữ liệu lab
+## 20. Lab cleanup
 
-Nếu đã tạo index mounted thủ công trong lab và không còn cần dùng, có thể xóa mounted index:
+If you created a manually mounted index in the lab and no longer need it, you can delete the mounted index:
 
 ```http
 DELETE /logs-archive-2026.01.01
 ```
 
-Xóa mounted index không tự xóa snapshot nguồn. Chỉ xóa snapshot nguồn sau khi xác nhận không còn mounted index nào phụ thuộc vào nó và không cần giữ snapshot cho backup:
+Deleting a mounted index does not automatically delete the source snapshot. Delete the source snapshot only after confirming no mounted index depends on it and it is not needed as a backup:
 
 ```http
 DELETE _snapshot/archive_repo/manual-logs-2026.01.01
 ```
 
-Không xóa snapshot do ILM đang quản lý bằng thao tác thủ công. Không unregister repository đang được searchable snapshot sử dụng. Chỉ chạy lệnh dọn dẹp trên dữ liệu lab do bạn tạo và sau khi đã xác minh không còn consumer phụ thuộc.
-
-
+Never manually delete snapshots managed by ILM. Never unregister a repository actively used by searchable snapshots. Run cleanup commands only on lab data you created and after verifying no consumers depend on it.

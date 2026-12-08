@@ -1,80 +1,80 @@
-# Theo dõi handshake, DNS, connect và reconnect
+# Tracking Handshake, DNS, Connect, and Reconnect
 
-## 1. Quan sát đúng một vòng đời kết nối Netty
+## 1. Observing the Full Netty Connection Lifecycle
 
-Một client dùng Netty có thể báo “không kết nối được” dù nguyên nhân thực tế nằm ở nhiều giai đoạn khác nhau: DNS không phân giải được tên, TCP connect bị từ chối, TLS handshake thất bại vì chứng chỉ, hoặc kết nối đã sẵn sàng nhưng bị đóng liên tục và phải reconnect. Nếu chỉ log `channelActive()` và `channelInactive()`, kỹ sư khó xác định lỗi nằm ở đâu, kéo dài bao lâu và ảnh hưởng bao nhiêu phiên.
+A Netty client might report "unable to connect" while the true failure lies in entirely different stages: DNS fails to resolve the hostname, TCP connect is refused, TLS handshake fails due to a certificate, or the connection becomes ready yet repeatedly drops and reconnects. Logging only `channelActive()` and `channelInactive()` makes it hard to tell which stage failed, how long it took, and how many sessions were affected.
 
-Trong module `RUNTIME_NETWORK_ENGINE_NETTY`, Netty cung cấp các thành phần bất đồng bộ như `Bootstrap`, `EventLoop`, `Channel` và `ChannelPipeline`. Quan sát hệ thống cần đo riêng từng thao tác bất đồng bộ, xác định kết quả và lý do lỗi, rồi liên kết chúng thành một lần kết nối có thể truy vết. Đặc biệt, **TCP connect thành công không đồng nghĩa TLS handshake hoặc xác thực ứng dụng đã thành công**.
+In the `RUNTIME_NETWORK_ENGINE_NETTY` module, Netty provides asynchronous building blocks such as `Bootstrap`, `EventLoop`, `Channel`, and `ChannelPipeline`. Observability requires timing each async step separately, capturing outcomes and failure reasons, and linking them into a traceable connection attempt. Crucially, **TCP connect success does not mean the TLS handshake or application authentication succeeded**.
 
-Một vòng đời phổ biến với TCP client có TLS:
+Typical lifecycle for a TLS-enabled TCP client:
 
 ```mermaid
 flowchart LR
-    A["Bắt đầu attempt"] --> B["DNS lookup"]
+    A["Start attempt"] --> B["DNS lookup"]
     B -->|"resolve OK"| C["TCP connect"]
     C -->|"connect OK"| D["TLS handshake"]
-    D -->|"handshake OK"| E["Ứng dụng sẵn sàng"]
-    E --> F["Mất mạng / peer close / shutdown"]
-    B -->|"fail"| G["Phân loại lỗi"]
+    D -->|"handshake OK"| E["Application ready"]
+    E --> F["Network drop / peer close / shutdown"]
+    B -->|"fail"| G["Classify error"]
     C -->|"fail"| G
     D -->|"fail"| G
     F --> G
     G --> H["Backoff + jitter"]
-    H --> I["Reconnect attempt mới"]
+    H --> I["New reconnect attempt"]
     I --> B
 ```
 
-Nếu ứng dụng có bước đăng nhập, thương lượng protocol version hoặc gửi lời chào sau TLS, cần thêm **application handshake** thành pha độc lập. Chỉ đặt trạng thái `READY` sau khi hoàn tất tất cả những bước mà nghiệp vụ yêu cầu.
+If the application adds login, protocol version negotiation, or a greeting after TLS, model **application handshake** as its own phase. Transition to `READY` only after every required step succeeds.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đo và diễn giải thời gian DNS, TCP connect, TLS handshake, thời gian tới `READY` và mỗi lần reconnect.
-2. Gắn log, metric, trace vào đúng sự kiện Netty mà không chặn `EventLoop`.
-3. Phân biệt lỗi DNS/TCP/TLS/application với mất kết nối sau khi đã `READY`.
-4. Quản lý attempt ID, timer và callback trong quá trình reconnect để tránh đếm trùng.
-5. Thiết kế dashboard, cảnh báo và phép thử cho toàn bộ chu trình kết nối.
+1. Measure and interpret DNS, TCP connect, TLS handshake, time-to-`READY`, and reconnect durations.
+2. Attach logs, metrics, and traces to the right Netty hooks without blocking the `EventLoop`.
+3. Separate DNS/TCP/TLS/application startup failures from disconnects occurring after `READY`.
+4. Manage attempt IDs, timers, and callbacks during reconnects to avoid double-counting.
+5. Design dashboards, alerts, and tests covering the entire connection cycle.
 
-## 2. Xác định ranh giới của từng pha
+## 2. Defining Boundaries for Each Phase
 
-| Pha | Mốc bắt đầu | Mốc kết thúc quan sát được | Số đo nên ghi |
+| Phase | Start Milestone | Observable End Milestone | Measurements to Record |
 | --- | --- | --- | --- |
-| DNS | Gọi API resolve async | DNS `Future` hoàn tất thành công/thất bại | `dns.lookup.duration`, outcome, loại lỗi |
-| TCP connect | Gọi `Bootstrap.connect(...)` với địa chỉ đã resolve | `ChannelFuture` của connect hoàn tất | `tcp.connect.duration`, outcome |
-| TLS handshake | TCP đã kết nối và `SslHandler` bắt đầu bắt tay | `SslHandler.handshakeFuture()` hoàn tất hoặc `SslHandshakeCompletionEvent` | `tls.handshake.duration`, outcome |
-| Application handshake | Gửi/thực hiện thủ tục xác thực/thương lượng ứng dụng | Peer xác nhận đúng protocol | `app.handshake.duration`, outcome |
-| Ready/session | Toàn bộ các pha bắt buộc đã hoàn tất | Channel đóng hoặc ứng dụng ngừng phục vụ | `session.duration`, số session active |
-| Reconnect | Quyết định thử lại sau một lần lỗi/đóng | Attempt kế tiếp bắt đầu; hoặc đạt `READY` theo mục tiêu | `reconnect.delay`, attempts, time-to-recover |
+| DNS | Async resolve API called | DNS `Future` succeeds or fails | `dns.lookup.duration`, outcome, error type |
+| TCP connect | `Bootstrap.connect(...)` called with resolved address | Connect `ChannelFuture` completes | `tcp.connect.duration`, outcome |
+| TLS handshake | TCP connected and `SslHandler` begins handshake | `SslHandler.handshakeFuture()` completes or `SslHandshakeCompletionEvent` | `tls.handshake.duration`, outcome |
+| Application handshake | Auth/protocol negotiation sent | Peer confirms protocol readiness | `app.handshake.duration`, outcome |
+| Ready/session | All required phases complete | Channel closes or app stops | `session.duration`, active session count |
+| Reconnect | Decision to retry after error/close | Next attempt starts; or `READY` restored per goal | `reconnect.delay`, attempts, time-to-recover |
 
-Thời gian của một pha là **khoảng chênh lệch giữa hai sự kiện**; dùng `System.nanoTime()` để tính elapsed time vì đây là nguồn đo đơn điệu. Sử dụng thời gian UTC (ví dụ `Instant.now()`) cho timestamp của log để dễ ghép với hệ thống khác, nhưng không lấy hai timestamp đồng hồ tường trừ nhau để đo latency: đồng hồ có thể bị chỉnh bởi NTP.
+Phase duration is the **elapsed difference between two milestones**; compute it with `System.nanoTime()` because it is monotonic. Use UTC timestamps (such as `Instant.now()`) in logs for cross-system correlation, never subtracting two wall-clock timestamps to compute latency since NTP can adjust system clocks.
 
-Một số phân biệt quan trọng:
+Key distinctions:
 
-- `CONNECT_TIMEOUT_MILLIS` giới hạn một thao tác TCP connect; nó **không** tự giới hạn bước DNS trước đó hoặc bước TLS sau đó.
-- Một `InetSocketAddress` đã được resolve không phải thực hiện DNS nữa trong lời gọi TCP connect. Nếu tạo một `InetSocketAddress(host, port)` theo cách đồng bộ ở sai vị trí, bước DNS có thể diễn ra trước lúc bắt đầu đo connect và dễ làm nghẽn luồng gọi.
-- Thời gian `dns.resolve` có thể bao gồm cache hit hoặc xếp hàng nội bộ; **không phải mọi lần đo đều là một truy vấn DNS trên mạng**.
-- `channelActive()` thường tương ứng channel TCP active. Khi dùng `SslHandler`, trạng thái này chưa bảo đảm phiên TLS đã được xác thực.
-- TLS handshake hoàn tất cũng chưa cho biết dịch vụ nghiệp vụ sẵn sàng. Lỗi xác thực ứng dụng cần có nhãn lỗi riêng.
+- `CONNECT_TIMEOUT_MILLIS` bounds a single TCP connect operation; it does **not** bound preceding DNS resolution or the subsequent TLS handshake.
+- An already-resolved `InetSocketAddress` skips DNS during TCP connect. Constructing `InetSocketAddress(host, port)` synchronously in the wrong place runs DNS before connect measurement starts and can block the calling thread.
+- `dns.resolve` duration can reflect cache hits or internal queueing; **not every measurement represents a network DNS query**.
+- `channelActive()` typically corresponds to TCP channel activation. With `SslHandler`, this state does not guarantee the TLS session is authenticated.
+- TLS handshake completion likewise does not prove the business service is ready. Application auth failures need their own error labels.
 
-## 3. Chuẩn hóa tên sự kiện và danh tính
+## 3. Standardizing Event Names and Identities
 
-Một bản ghi quan sát nên có các trường:
+An observability record should capture:
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 | --- | --- | --- |
-| `endpoint` | Tên logic của upstream, ít giá trị phân biệt | `orders-primary` |
-| `attempt_id` | ID duy nhất trong phạm vi tiến trình/connection manager | `7642` |
-| `channel_id` | ID của `Channel` khi đã được tạo | `8fd21a9e` |
+| `endpoint` | Logical upstream name, low-cardinality | `orders-primary` |
+| `attempt_id` | Unique ID within the process/connection manager | `7642` |
+| `channel_id` | `Channel` ID once created | `8fd21a9e` |
 | `phase` | `dns`, `tcp_connect`, `tls_handshake`, `ready`, `closed`, `reconnect` | `tls_handshake` |
 | `outcome` | `success`, `failure`, `timeout`, `cancelled` | `timeout` |
-| `duration_ms` | Elapsed time của pha, có đơn vị | `125` |
-| `error_type` | Loại ngoại lệ hoặc loại lỗi đã chuẩn hóa | `ConnectTimeoutException` |
-| `retry_index` | Số lần thử kể từ đợt mất kết nối hiện tại | `3` |
-| `retry_delay_ms` | Thời gian trì hoãn được lên lịch | `2085` |
-| `tls_protocol`, `tls_cipher` | Chi tiết TLS sau khi handshake thành công, nếu cần vận hành | `TLSv1.3` |
+| `duration_ms` | Elapsed phase duration with unit | `125` |
+| `error_type` | Exception class or normalized error category | `ConnectTimeoutException` |
+| `retry_index` | Retry counter for the current disconnect streak | `3` |
+| `retry_delay_ms` | Scheduled backoff delay | `2085` |
+| `tls_protocol`, `tls_cipher` | Negotiated TLS details after handshake, if needed operationally | `TLSv1.3` |
 
-Ví dụ log cấu trúc từ một attempt thất bại:
+Example structured log from a failed attempt:
 
 ```json
 {
@@ -89,41 +89,41 @@ Ví dụ log cấu trúc từ một attempt thất bại:
 }
 ```
 
-Đây là **ví dụ định dạng**, không phải kết quả đo thật. Một attempt có thể thất bại trước khi có channel hữu dụng (chẳng hạn DNS fail), vì vậy `attempt_id` phải được tạo **trước** bước resolve. `Channel.id()` có ích để đối chiếu log trong một phiên, nhưng không nên dùng làm danh tính xuyên nhiều lần reconnect.
+This is a **formatting example**, not real measured data. An attempt can fail before any usable Channel exists (such as a DNS failure), so `attempt_id` must be allocated **before** resolution. `Channel.id()` helps correlate logs within one session, but should not serve as an identity across reconnects.
 
-**Giới hạn cardinality:** `attempt_id`, `channel_id`, IP, hostname động, request ID và exception message có thể có rất nhiều giá trị. Dùng chúng cho log hoặc thuộc tính trace khi phù hợp; **không** dùng làm label của metric Prometheus thông thường. Metric nên có các label có tập giá trị được kiểm soát như `endpoint_group`, `phase`, `outcome` và `error_category`.
+**Cardinality limits:** `attempt_id`, `channel_id`, IPs, dynamic hostnames, request IDs, and raw exception messages vary wildly. Keep them in logs or trace attributes where appropriate; **never** make them standard Prometheus metric labels. Metrics should use bounded label sets such as `endpoint_group`, `phase`, `outcome`, and `error_category`.
 
-## 4. Metric nào thực sự giúp chẩn đoán?
+## 4. Which Metrics Actually Help Diagnose Problems?
 
-| Metric gợi ý | Loại | Ý nghĩa |
+| Suggested Metric | Type | Meaning |
 | --- | --- | --- |
-| `netty_dns_lookup_duration_seconds` | Histogram | Phân bố thời gian DNS theo endpoint và outcome |
-| `netty_tcp_connect_duration_seconds` | Histogram | Connect chậm hay bị timeout |
-| `netty_tls_handshake_duration_seconds` | Histogram | TLS bắt tay chậm, thất bại theo nhóm lỗi |
-| `netty_connection_attempts_total` | Counter | Số lần khởi tạo attempt, phân nhóm outcome |
-| `netty_connection_ready_total` | Counter | Số lần chuyển thành `READY` |
-| `netty_connection_active` | Gauge | Số phiên hiện đang ở trạng thái `READY` |
-| `netty_connection_session_duration_seconds` | Histogram | Phiên hoạt động bao lâu trước khi đóng |
-| `netty_reconnect_attempts_total` | Counter | Áp lực retry theo upstream và nguyên nhân |
-| `netty_reconnect_delay_seconds` | Histogram | Backoff thực tế đã lên lịch |
-| `netty_time_to_recover_seconds` | Histogram | Từ lúc mất `READY` đến khi `READY` trở lại |
+| `netty_dns_lookup_duration_seconds` | Histogram | DNS duration distribution by endpoint and outcome |
+| `netty_tcp_connect_duration_seconds` | Histogram | Slow connects or timeouts |
+| `netty_tls_handshake_duration_seconds` | Histogram | Slow TLS handshakes and failures by error group |
+| `netty_connection_attempts_total` | Counter | Initiated attempts grouped by outcome |
+| `netty_connection_ready_total` | Counter | Transitions to `READY` |
+| `netty_connection_active` | Gauge | Sessions currently in `READY` state |
+| `netty_connection_session_duration_seconds` | Histogram | How long sessions stay open before closing |
+| `netty_reconnect_attempts_total` | Counter | Retry pressure by upstream and reason |
+| `netty_reconnect_delay_seconds` | Histogram | Actual scheduled backoff delays |
+| `netty_time_to_recover_seconds` | Histogram | Duration from losing `READY` until `READY` returns |
 
-Tên trên là một **schema minh họa**; nếu hệ thống đã có convention riêng, cần thống nhất prefix, đơn vị, loại metric và label trước khi triển khai. Thời gian đo có thể dùng histogram để tính p50/p95/p99 hoặc SLO; counter dùng để tính tỷ lệ lỗi trong khoảng thời gian; gauge thể hiện số kết nối hiện tại.
+These names form an **illustrative schema**; if your system has existing conventions, standardize prefixes, units, metric types, and labels before implementation. Duration histograms yield p50/p95/p99 and SLO compliance; counters compute error ratios over windows; gauges show active session counts.
 
-Đừng chỉ đo trung bình. DNS p50 10 ms nhưng p99 4 giây có thể giải thích nhiều đợt timeout. Một tỷ lệ thất bại 1% trên lưu lượng rất lớn có thể nghiêm trọng hơn 50% trên 2 lần thử. Luôn xem **số mẫu, tỷ lệ và độ trễ cùng nhau**.
+Never look only at averages. DNS p50 of 10 ms alongside p99 of 4 seconds can explain waves of timeouts. A 1% failure rate at massive volume can be far more severe than 50% over 2 attempts. Always read **sample counts, ratios, and latencies together**.
 
-## 5. Ví dụ Java Netty 4.1: instrument DNS, connect, TLS và retry
+## 5. Netty 4.1 Java Example: Instrumenting DNS, Connect, TLS, and Retry
 
-Ví dụ dưới đây tạo client TLS kết nối tới upstream. Nó minh họa rõ các pha:
+The example below builds a TLS client connecting to an upstream. It clearly separates the phases:
 
-- Resolve tên bằng `DnsNameResolver` bất đồng bộ trên một `EventLoop`.
-- Dùng địa chỉ IP đã resolve để đo riêng thao tác `Bootstrap.connect(...)`.
-- Theo dõi `SslHandler.handshakeFuture()` cho TLS.
-- Đăng ký một listener `closeFuture` để lên lịch reconnect khi channel đóng.
-- Dùng `attempt_id` và bảo vệ trạng thái để một attempt không lên lịch retry hai lần.
-- Ghi log theo pha, giữ toàn bộ việc thay đổi trạng thái manager trên cùng một `EventLoop`.
+- Resolves hostnames asynchronously on an `EventLoop` via `DnsNameResolver`.
+- Passes the resolved IP address to measure `Bootstrap.connect(...)` independently.
+- Tracks `SslHandler.handshakeFuture()` for TLS.
+- Attaches a `closeFuture` listener to schedule reconnects when the channel closes.
+- Uses `attempt_id` and state guards so one attempt never schedules two retries.
+- Logs each phase while mutating all manager state on a single `EventLoop`.
 
-Mã yêu cầu các module Netty 4.1 phù hợp cho transport, handler, resolver DNS và TLS (ví dụ các thành phần có trong bộ phụ thuộc Netty). Upstream phải hỗ trợ TLS trên cổng được cấu hình; ví dụ `example.org:443` chỉ minh họa kết nối và handshake, không gửi HTTP request.
+The code requires the Netty 4.1 modules for transport, handlers, DNS resolver, and TLS. The upstream must accept TLS on the configured port; `example.org:443` merely illustrates connection and handshake without sending an HTTP request.
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -168,7 +168,7 @@ public final class ObservableTlsClient {
     private final SslContext tlsContext;
     private final Bootstrap bootstrap;
 
-    // Các trường sau chỉ thay đổi trên loop.
+    // Following fields are mutated only on loop.
     private long nextAttemptId;
     private int consecutiveFailures;
     private Attempt current;
@@ -192,7 +192,7 @@ public final class ObservableTlsClient {
                 protected void initChannel(SocketChannel ch) {
                     SslHandler ssl = tlsContext.newHandler(ch.alloc(), host, port);
 
-                    // Bật kiểm tra hostname của certificate.
+                    // Enable certificate hostname verification.
                     SSLParameters params = ssl.engine().getSSLParameters();
                     params.setEndpointIdentificationAlgorithm("HTTPS");
                     ssl.engine().setSSLParameters(params);
@@ -229,7 +229,7 @@ public final class ObservableTlsClient {
         Future<InetAddress> resolution = dns.resolve(host);
         resolution.addListener(resolved -> {
             if (current != attempt || !running.get()) {
-                return; // Kết quả của attempt cũ hoặc shutdown.
+                return; // Stale attempt result or shutdown.
             }
 
             logDuration(attempt, "dns", dnsStart, resolved.cause());
@@ -245,7 +245,7 @@ public final class ObservableTlsClient {
 
     private void connectTcp(Attempt attempt, InetAddress ip) {
         final long connectStart = System.nanoTime();
-        // Địa chỉ đã resolve: connect không gộp độ trễ DNS.
+        // Address already resolved: connect excludes DNS latency.
         ChannelFuture connect = bootstrap.connect(new InetSocketAddress(ip, port));
 
         connect.addListener((ChannelFutureListener) established -> {
@@ -266,7 +266,7 @@ public final class ObservableTlsClient {
             Channel channel = established.channel();
             attempt.channel = channel;
 
-            // Tập trung reconnect tại một callback của channel đóng.
+            // Centralize reconnect scheduling in a single close listener.
             channel.closeFuture().addListener((ChannelFutureListener) closed -> {
                 if (attempt.ready) {
                     logDuration(attempt, "session", attempt.readyNanos, null);
@@ -274,7 +274,7 @@ public final class ObservableTlsClient {
                 scheduleRetry(attempt, "channel_closed");
             });
 
-            // TCP đã sẵn sàng; TLS có thể đang bắt đầu bất đồng bộ.
+            // TCP is up; TLS may already be starting asynchronously.
             final long tlsStart = System.nanoTime();
             SslHandler ssl = channel.pipeline().get(SslHandler.class);
             ssl.handshakeFuture().addListener(handshake -> {
@@ -286,12 +286,12 @@ public final class ObservableTlsClient {
                 logDuration(attempt, "tls_handshake",
                     tlsStart, handshake.cause());
                 if (!handshake.isSuccess()) {
-                    channel.close(); // closeFuture lên lịch retry một lần.
+                    channel.close(); // closeFuture schedules retry once.
                     return;
                 }
 
-                // Không báo READY nếu phiên đã đóng/lên lịch retry
-                // trong lúc callback TLS hoàn tất.
+                // Do not report READY if session closed or retry scheduled
+                // while TLS callback completed.
                 if (attempt.retryScheduled || !channel.isActive()) {
                     return;
                 }
@@ -340,7 +340,7 @@ public final class ObservableTlsClient {
             attempt.id, phase, outcome, durationMs, errorType);
     }
 
-    // Chỉ gọi từ luồng quản lý/main, không gọi từ EventLoop.
+    // Call only from management/main thread, never from the EventLoop.
     public void stop() {
         running.set(false);
         loop.submit(() -> {
@@ -385,59 +385,59 @@ public final class ObservableTlsClient {
 }
 ```
 
-### Đọc ví dụ đúng phạm vi
+### Understanding the Example's Scope
 
-Đây là mẫu instrumentation tối giản dùng `System.out.printf` để người học nhìn được thời điểm và quan hệ giữa các pha; trong hệ thống thật, thay bằng structured logger, histogram/counter và tracing. Không xuất raw payload, token hay stack trace quá dài trên mỗi lần retry. Đừng gọi thao tác logging đồng bộ nặng trên EventLoop khi lưu lượng cao.
+This is a minimal instrumentation sample using `System.out.printf` so learners can see phase timings and transitions; in production, replace it with structured loggers, histograms/counters, and tracing. Never emit raw payloads, tokens, or huge stack traces on every retry. Avoid heavy synchronous logging on the EventLoop under high load.
 
-**DNS riêng biệt:** `DnsNameResolver` chạy bất đồng bộ, callback resolve thành công mới gọi `connectTcp`. Demo chọn một `InetAddress`; ứng dụng sản xuất có thể cần hỗ trợ nhiều bản ghi A/AAAA, thử địa chỉ dự phòng, IPv6/IPv4, DNS caching/TTL và chính sách kết nối đa địa chỉ. Một lần lookup thành công không bảo đảm TCP tới IP đó sẽ thành công.
+**Separate DNS:** `DnsNameResolver` runs asynchronously, calling `connectTcp` only after resolution succeeds. The demo picks one `InetAddress`; production clients may need multiple A/AAAA records, fallback addresses, IPv6/IPv4 handling, DNS caching/TTL, and multi-address connection policies. A successful DNS lookup does not guarantee TCP to that IP will succeed.
 
-**TLS được xác thực:** `SslContextBuilder.forClient()` dùng trust configuration mặc định của môi trường. Ví dụ còn bật `HTTPS` endpoint identification cho `SSLEngine` để kiểm tra hostname so với chứng chỉ, và tạo handler với tên host cho thông tin SNI khi thích hợp. Không tắt xác thực chứng chỉ chỉ để “sửa” metric handshake failure. Nếu upstream dùng mTLS, cần cấu hình client certificate riêng và quan sát lỗi bằng nhóm nguyên nhân.
+**Verified TLS:** `SslContextBuilder.forClient()` uses the environment's default trust store. The example also enables `HTTPS` endpoint identification on `SSLEngine` to verify hostnames against certificates and passes the host to `newHandler` for SNI when applicable. Never disable certificate verification just to "fix" handshake failure metrics. For mTLS upstreams, configure client certificates and categorize failures by cause.
 
-**Mốc TLS:** Demo bắt đầu đếm sau khi `connectFuture` báo thành công. TLS có thể đã khởi động rất gần thời điểm đó; số đo là *khoảng từ connect-complete đến handshake-complete*, phù hợp ví dụ. Với số đo handshake chuẩn xác hơn, ghi mốc ở lúc thật sự bắt đầu bắt tay của `SslHandler` và kết thúc ở `handshakeFuture` hoặc `SslHandshakeCompletionEvent`. Không đo cả DNS+connect vào `tls_handshake_duration`.
+**TLS milestone:** the demo starts timing right after `connectFuture` succeeds. TLS may have kicked off very close to that instant; the measurement represents *connect-complete to handshake-complete*, which is suitable for illustration. For stricter handshake timing, capture the start timestamp when `SslHandler` actually begins handshaking and stop on `handshakeFuture` or `SslHandshakeCompletionEvent`. Never roll DNS + connect into `tls_handshake_duration`.
 
-**Retry đúng một lần:** DNS fail hoặc TCP connect fail gọi `scheduleRetry()` trực tiếp. Khi TCP đã kết nối, mọi đường TLS fail/peer close đều đóng channel và để `closeFuture` gọi `scheduleRetry()`. Cờ `retryScheduled` chặn gọi trùng. `current != attempt` và `running=false` chặn callback đến muộn của phiên cũ sau shutdown. `group` chỉ có một `EventLoop` để tuần tự hóa các field của connection manager; nếu mở rộng sang nhiều EventLoop, cần một executor quản lý riêng hoặc đồng bộ hóa nhất quán.
+**Exactly-once retry:** DNS failures and TCP connect failures call `scheduleRetry()` directly. Once TCP connects, TLS failures and peer closes close the channel and let `closeFuture` call `scheduleRetry()`. `retryScheduled` prevents duplicate scheduling. `current != attempt` and `running=false` ignore late callbacks from old sessions after shutdown. `group` uses one `EventLoop` to serialize manager fields; scaling across multiple EventLoops requires a dedicated management executor or proper synchronization.
 
-**Giới hạn quan trọng:** Ví dụ reconnect cho cả TLS failure nhằm minh họa quan sát pha, nhưng trong môi trường sản xuất phải **phân loại lỗi vĩnh viễn** như chứng chỉ không hợp lệ, hostname sai hoặc cấu hình xác thực sai. Các lỗi này cần dừng hoặc chuyển chính sách retry theo vận hành. Ngoài ra, demo chưa đo thời gian hồi phục của một sự cố liên tục và chưa thực hiện application handshake hay health check; phải bổ sung nếu ứng dụng cần `READY` sâu hơn TLS.
+**Important limitation:** the example retries even on TLS failures to demonstrate phase tracking, yet production systems must **classify permanent errors** such as invalid certificates, hostname mismatches, or misconfigured auth. Those errors should halt or switch retry policy per operations. Moreover, the demo does not yet track outage recovery time or run an application handshake/health check; add those if your app defines `READY` beyond TLS.
 
-## 6. Khi nào dùng sự kiện pipeline, Future và callback?
+## 6. When to Use Pipeline Events, Futures, and Callbacks
 
-Netty có nhiều hook quan sát cùng một kết nối, nhưng chúng phục vụ những câu hỏi khác nhau:
+Netty provides several hooks for observing one connection, each answering a different question:
 
-| Hook | Trả lời câu hỏi | Cạm bẫy |
+| Hook | Question Answered | Pitfall |
 | --- | --- | --- |
-| `Bootstrap.connect(...).addListener(...)` | TCP connect thành công hay thất bại? | Không chứa thời gian DNS nếu DNS đo tách biệt |
-| `channelActive()` | Channel có active ở tầng transport chưa? | Có thể active trước khi TLS xác thực xong |
-| `SslHandler.handshakeFuture()` | TLS handshake hoàn tất hay gặp lỗi? | Không phải kết quả request nghiệp vụ |
-| `SslHandshakeCompletionEvent` | Quan sát sự kiện bắt tay trong pipeline | Đặt vị trí handler phù hợp và tránh đếm trùng với handshake future |
-| `channelInactive()` | Channel không còn active? | Không luôn cho biết nguyên nhân gốc |
-| `channel.closeFuture()` | Channel đã đóng và connection manager có thể thử lại? | Đừng để nhiều nơi cùng lên lịch retry |
-| `exceptionCaught(ctx, cause)` | Pipeline ghi nhận ngoại lệ nào? | Không phải mọi lần đóng đều đi qua callback này |
-| `IdleStateHandler` / `IdleStateEvent` | Bao lâu không có hoạt động đọc/ghi? | Idle chưa chứng minh peer đã chết; cần heartbeat/timeout khi phù hợp |
+| `Bootstrap.connect(...).addListener(...)` | Did TCP connect succeed or fail? | Excludes DNS time if DNS is measured separately |
+| `channelActive()` | Is the Channel active at transport layer? | Fires before TLS authentication finishes |
+| `SslHandler.handshakeFuture()` | Did TLS handshake complete or error? | Not a business request result |
+| `SslHandshakeCompletionEvent` | Observe handshake completion inside pipeline | Place handler properly; avoid double-counting with handshake future |
+| `channelInactive()` | Is the Channel no longer active? | Does not always explain root cause |
+| `channel.closeFuture()` | Did the Channel close so manager may retry? | Never schedule retries from multiple hooks |
+| `exceptionCaught(ctx, cause)` | Which exception hit the pipeline? | Not every disconnect triggers this callback |
+| `IdleStateHandler` / `IdleStateEvent` | How long with no read/write activity? | Idle does not prove peer death; pair with heartbeat/timeout |
 
-**Không đếm một lỗi hai lần.** Nếu một kết nối TLS bị lỗi, ta có thể thấy `handshakeFuture` failed, `exceptionCaught` và `channelInactive`. Tất cả đều là sự kiện hữu ích, nhưng counter “TLS handshake failure” chỉ nên tăng **một lần trên attempt**, trong khi close là một transition riêng. Có thể dùng state machine (DNS → TCP → TLS → READY → CLOSED) và một nơi ghi metric kết quả cho mỗi pha.
+**Never double-count a failure.** When a TLS connection fails, you may observe `handshakeFuture` failure, `exceptionCaught`, and `channelInactive`. All are useful events, yet the "TLS handshake failure" counter must increment **once per attempt**, while close is a separate transition. Model a state machine (DNS → TCP → TLS → READY → CLOSED) with a single place recording phase outcomes.
 
-Nếu dùng `SslHandshakeCompletionEvent`, đừng đặt handler ở vị trí không nhận được `userEventTriggered()` do sự kiện đã bị chặn hoặc chuyển tiếp sai. Một handler quan sát nên gọi `ctx.fireUserEventTriggered(evt)` sau khi xử lý, trừ khi giao thức có lý do rõ ràng để tiêu thụ sự kiện.
+When using `SslHandshakeCompletionEvent`, ensure the handler is positioned where `userEventTriggered()` actually arrives rather than being swallowed upstream. Observing handlers should forward via `ctx.fireUserEventTriggered(evt)` unless the protocol explicitly intends to consume the event.
 
-## 7. Phân loại lỗi giúp tìm đúng nơi sửa
+## 7. Error Classification Points to the Right Fix
 
-| Biểu hiện | Nhóm lỗi có thể | Hướng xác minh |
+| Symptom | Possible Error Group | Verification Steps |
 | --- | --- | --- |
-| `UnknownHostException`, NXDOMAIN, DNS query timeout | DNS, cấu hình tên, resolver, cache | Kiểm tra hostname, DNS server, TTL và tình trạng truy vấn |
-| `ConnectTimeoutException` | TCP không hoàn tất trước deadline | Kiểm tra routing, firewall, upstream load, packet loss |
-| `ConnectException: Connection refused` | Không có listener, port đóng hoặc peer từ chối | Kiểm tra port, deployment, readiness của upstream |
-| TLS `SSLHandshakeException` | Certificate chain, trust, hostname, protocol hoặc cipher không tương thích | Kiểm tra chain, expiry, hostname, SNI, mTLS, TLS policy |
-| TCP thành công, TLS timeout | Peer không phản hồi handshake, network/CPU/overload | Quan sát TLS stage và trạng thái peer, event-loop lag |
-| TLS thành công, app handshake fail | Authentication, version, protocol framing | Ghi rõ mã lỗi ứng dụng, timeout và correlation ID |
-| `channelInactive` sau nhiều phút `READY` | Peer đóng, idle, mất mạng, timeout ứng dụng | Đối chiếu heartbeat, read/write, timeout, error trước khi close |
-| Reconnect liên tục thành công rồi đóng | Upstream không ổn định, policy idle, auth/health fail | Quan sát session lifetime và reconnect rate |
+| `UnknownHostException`, NXDOMAIN, DNS query timeout | DNS, naming config, resolver, cache | Check hostname, DNS servers, TTL, and query logs |
+| `ConnectTimeoutException` | TCP failed to complete before deadline | Check routing, firewall, upstream load, packet loss |
+| `ConnectException: Connection refused` | No listener, closed port, or peer rejected | Check port, deployment, and upstream readiness |
+| TLS `SSLHandshakeException` | Certificate chain, trust, hostname, protocol, or cipher mismatch | Inspect chain, expiry, hostname, SNI, mTLS, TLS policy |
+| TCP succeeds, TLS times out | Peer ignores handshake, network/CPU/overload | Inspect TLS stage, peer status, and event-loop lag |
+| TLS succeeds, app handshake fails | Authentication, version, protocol framing | Log explicit app error codes, timeouts, and correlation ID |
+| `channelInactive` minutes after `READY` | Peer close, idle timeout, network drop, app timeout | Correlate heartbeats, read/write logs, timeouts, prior errors |
+| Repeatedly reconnects to READY then drops | Unstable upstream, idle policy, auth/health failure | Check session lifetimes and reconnect rates |
 
-Ngoại lệ là tín hiệu để **phân loại**, không tự chứng minh nguyên nhân cuối cùng. Ví dụ timeout TCP có thể do firewall, route, upstream overload hoặc chính EventLoop bị nghẽn. Một `SSLHandshakeException` có thể bao nhiều nguyên nhân bên trong; ghi lại nhóm lỗi phù hợp và correlation với server log, nhưng tránh đưa certificate riêng, private key hoặc nội dung nhạy cảm vào log.
+Exceptions are signals for **classification**, not proof of root cause. For example, a TCP timeout might reflect a firewall, routing, upstream saturation, or a stalled local EventLoop. An `SSLHandshakeException` wraps various causes; log normalized error groups and correlate with server logs while keeping private keys, raw certificates, and sensitive data out of logs.
 
-Một hệ thống có nhiều upstream nên có dashboard phân tách **lỗi trước READY** và **đóng sau READY**. Điều này giúp phân biệt sự cố triển khai/chứng chỉ với mạng biến động khi hoạt động.
+Systems talking to many upstreams should separate **pre-READY failures** from **post-READY closes** on dashboards, distinguishing deployment/certificate breaks from mid-session network instability.
 
-## 8. Tracing một attempt và một vòng reconnect
+## 8. Tracing an Attempt and a Reconnect Cycle
 
-Metric cho biết xu hướng; log giúp điều tra một sự kiện; distributed trace cho biết đường đi giữa các thành phần. Với client Netty, có thể tổ chức span như sau:
+Metrics reveal trends; logs explain specific events; distributed traces map execution across components. For a Netty client, spans can look like:
 
 ```text
 connection.attempt  [attempt_id=7642, endpoint=orders-primary]
@@ -452,77 +452,77 @@ reconnect.delay     [retry_index=1, delay_ms=850]
 connection.attempt  [attempt_id=7643, ...]
 ```
 
-Đoạn trên chỉ minh họa cấu trúc. Có thể chọn mỗi attempt là một span mới và dùng **span link** hoặc thuộc tính `recovery_group_id` để nối các lần thử trong cùng một đợt mất kết nối, thay vì giữ một span mở vô hạn qua nhiều ngày. Các request ứng dụng đi trên kết nối đã `READY` cần có trace context của riêng chúng; không được coi mọi request chung một TCP connection là cùng một trace nghiệp vụ.
+This illustrates structure only. Make each attempt its own span and connect retries from the same outage using **span links** or a `recovery_group_id` attribute rather than keeping one span open across days. Business requests sent over a `READY` connection need their own trace contexts; never treat all requests sharing one TCP connection as one business trace.
 
-Đặc biệt:
+Key practices:
 
-- Bắt đầu một attempt span **trước DNS**; kết thúc khi READY hoặc thất bại. Ghi retry delay như metric/log/event riêng.
-- Với hệ thống có TLS + application auth, ghi hai bước xác thực khác nhau.
-- Sampling: giữ những attempt lỗi/chậm ở tỷ lệ hợp lý; không tạo log/trace khổng lồ khi một upstream gây retry storm.
-- Không đưa toàn bộ IP, hostname ngẫu nhiên, token, thông tin xác thực hoặc nội dung certificate nhạy cảm vào span attribute.
-- Nếu context bắt đầu từ thread khác, chuyển nó qua callback bất đồng bộ bằng cơ chế context propagation của thư viện tracing; không kỳ vọng `ThreadLocal` tự đi theo callback trên một `EventLoop` khác.
+- Start the attempt span **before DNS**; end it upon `READY` or failure. Record retry delays as separate metrics/logs/events.
+- When both TLS and app auth exist, record them as two distinct steps.
+- Sampling: retain failed/slow attempts at reasonable rates; avoid flooding traces/logs during an upstream retry storm.
+- Keep raw IPs, random hostnames, tokens, credentials, and sensitive certificate contents out of span attributes.
+- If context starts on another thread, propagate it across async callbacks via your tracing library's context propagation rather than expecting `ThreadLocal` to follow onto another `EventLoop`.
 
-## 9. Dashboard và cảnh báo thực tế
+## 9. Practical Dashboards and Alerts
 
-Một dashboard hữu ích có thể gồm các hàng sau:
+A practical dashboard can organize these rows:
 
-| Nhóm | Biểu đồ/câu hỏi | Hành động khi bất thường |
+| Group | Charts / Questions | Action When Abnormal |
 | --- | --- | --- |
-| DNS | Query count, failure rate, p95/p99 latency | Xem resolver, cache miss, upstream DNS và tên miền |
-| TCP | Connect success rate, refused/timeout, latency | Xem mạng, port, deploy, upstream saturation |
-| TLS | Handshake success rate, latency, error category | Kiểm tra chứng chỉ, SNI, phiên bản TLS, mTLS |
-| Session | `READY` gauge, session lifetime, close causes | Xem mất mạng, idle policy, restart, churn |
-| Recovery | Reconnect rate, retry index, delay, time-to-recover | Kiểm tra retry storm, backoff, outage và circuit breaker |
-| Runtime | Event-loop lag, task queue, direct memory, pending writes | Phát hiện nghẽn nội bộ trước khi đổ lỗi cho mạng |
+| DNS | Query count, failure rate, p95/p99 latency | Inspect resolver, cache misses, upstream DNS, domain config |
+| TCP | Connect success rate, refused/timeout counts, latency | Check network, ports, deploys, upstream saturation |
+| TLS | Handshake success rate, latency, error category | Check certificates, SNI, TLS versions, mTLS |
+| Session | `READY` gauge, session lifetime, close causes | Check network drops, idle policies, restarts, churn |
+| Recovery | Reconnect rate, retry index, delays, time-to-recover | Check retry storms, backoff, outages, circuit breakers |
+| Runtime | Event-loop lag, task queues, direct memory, pending writes | Catch internal stalls before blaming the network |
 
-Ngưỡng cảnh báo cần căn cứ vào SLA và lưu lượng. Một ví dụ *giả định* là cảnh báo khi tỷ lệ thất bại TCP connect vượt 5% trong 5 phút **và** có tối thiểu 100 attempts, hoặc p99 TLS handshake tăng vượt ngưỡng SLO đã xác định. Đặt điều kiện số mẫu giúp giảm báo động giả khi hệ thống chỉ có vài kết nối.
+Alert thresholds must reflect SLAs and traffic volume. A *hypothetical* example is paging when TCP connect failure ratio exceeds 5% over 5 minutes **with** at least 100 attempts, or when p99 TLS handshake breaches an SLO threshold. Minimum sample conditions avoid noisy pages on low traffic.
 
-Với client duy trì một kết nối dài hạn, “tỷ lệ connect thành công” có thể không có đủ mẫu để đại diện mức độ sẵn sàng. Khi đó cần theo dõi **thời gian ở READY**, **thời gian offline**, **time-to-recover** và tác động lên request thực tế. Ngoài ra, khi một endpoint hỏng, quá nhiều client đồng loạt reconnect có thể tạo tải thứ cấp; hãy đo jitter/backoff và cân nhắc giới hạn reconnect trên toàn hệ thống.
+For clients holding a single long-lived connection, "connect success rate" lacks sample volume to measure availability. Track **time in `READY`**, **time offline**, **time-to-recover**, and impact on actual requests. Also, when an endpoint fails, simultaneous client reconnects create secondary thundering herds; monitor jitter/backoff and consider global reconnect rate limits.
 
-## 10. Kiểm thử instrumentation và trường hợp lỗi
+## 10. Testing Instrumentation and Failure Cases
 
-| Kịch bản | Sự kiện/metric cần thấy |
+| Scenario | Events / Metrics Expected |
 | --- | --- |
-| DNS resolve thành công | `dns` success, thời gian DNS; tiếp tục `tcp_connect` |
-| DNS fail/timeout | `dns` failure/timeout một lần, không có TCP success giả, retry được lên lịch |
-| Port bị từ chối | `tcp_connect` failure, error category phù hợp, không ghi TLS success |
-| TCP timeout | Connect duration gần timeout cấu hình; retry có backoff |
-| Chứng chỉ không đáng tin hoặc hostname sai | `tls_handshake` failure; không chuyển `READY` |
-| TLS server phản hồi chậm | TLS timeout được ghi riêng; không nhập vào DNS hay TCP latency |
-| TLS thành công | Một transition `READY`, metric attempt-to-ready |
-| Peer đóng sau READY | Session duration và close event, retry chỉ lên lịch một lần |
-| Callback TLS và close cùng đến | Không đếm trùng retry hoặc handshake failure |
-| Đổi DNS A/AAAA, cache hit/miss | Metric không ngộ nhận mọi lookup là truy vấn trên mạng |
-| Gọi `stop()` khi đang retry | Timer bị hủy, không có attempt mới, `EventLoopGroup` được đóng |
-| 100 client cùng rớt mạng | Reconnect delay phân bố bằng jitter, tránh dồn đồng loạt |
-| EventLoop bị nghẽn bởi handler blocking | Event-loop lag tăng, latency đo theo pha cũng có thể tăng |
+| DNS resolves cleanly | `dns` success, DNS duration; proceeds to `tcp_connect` |
+| DNS fails/times out | `dns` failure/timeout counted once, no fake TCP success, retry scheduled |
+| Port refused | `tcp_connect` failure, matching error category, no TLS success |
+| TCP timeout | Connect duration near configured timeout; retry backs off |
+| Untrusted cert or wrong hostname | `tls_handshake` failure; does not enter `READY` |
+| Slow TLS server | TLS timeout recorded separately; does not inflate DNS or TCP latency |
+| TLS succeeds | Single `READY` transition, `attempt_to_ready` metric |
+| Peer closes after `READY` | Session duration and close event; retry scheduled once |
+| TLS callback and close race | No duplicate retries or duplicate handshake failures |
+| A/AAAA changes, cache hits/misses | Metrics do not misrepresent every lookup as a wire DNS query |
+| `stop()` called during retry | Timer cancelled, no new attempts, `EventLoopGroup` closed |
+| 100 clients drop together | Reconnect delays spread via jitter instead of synchronizing |
+| EventLoop blocked by handler | Event-loop lag climbs; phase latencies may also climb |
 
-Với đơn vị nhỏ, có thể kiểm tra state machine và logic retry bằng fake resolver/connect future hoặc `EmbeddedChannel` cho các sự kiện pipeline như `SslHandshakeCompletionEvent`. Tuy nhiên, `EmbeddedChannel` không mô phỏng đầy đủ DNS/TCP/TLS thật, không tự làm đồng hồ trôi tới deadline; cần integration test với server TLS thử nghiệm, chứng chỉ test hợp lệ/sai và mạng lỗi có kiểm soát để xác nhận thứ tự pha, timeout và cleanup.
+At unit scale, verify the state machine and retry logic using fake resolvers/connect futures, or `EmbeddedChannel` for pipeline events like `SslHandshakeCompletionEvent`. Remember `EmbeddedChannel` does not simulate real DNS/TCP/TLS or advance clocks to deadlines; write integration tests against a real test TLS server with valid/invalid certs and controlled network faults to prove phase ordering, timeouts, and cleanup.
 
-Trong bài test, không chỉ kiểm tra có log dòng “connect failed”, mà còn kiểm tra **mỗi attempt chỉ được đếm một lần ở mỗi pha**, callback trễ không viết sang attempt mới, listener/timer không bị giữ sau `stop()`, và không có `sync()/await()/Thread.sleep()` trong callback của EventLoop.
+In tests, assert not just that "connect failed" was logged, but that **each attempt is counted once per phase**, late callbacks never mutate newer attempts, listeners/timers are released after `stop()`, and no `sync()/await()/Thread.sleep()` runs on EventLoop callbacks.
 
-## 11. Các lỗi quan sát thường gặp
+## 11. Common Observability Pitfalls
 
-| Lỗi triển khai | Hậu quả | Cách xử lý |
+| Implementation Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ đo từ `connect()` đến `channelActive()` | Bỏ qua DNS, TLS, app handshake | Định nghĩa và đo từng pha |
-| Dùng `currentTimeMillis()` trừ nhau để tính latency | Đồng hồ hệ thống đổi làm sai thời gian | Dùng `System.nanoTime()` cho khoảng thời gian |
-| Đưa `attempt_id`, IP hoặc channel ID vào metric labels | Cardinality bùng nổ, tốn bộ nhớ/chi phí | Đưa vào log/trace, metric dùng nhãn bounded |
-| Đếm exception, TLS failure và close chung thành 3 lỗi kết nối | Tỷ lệ lỗi bị thổi phồng | Counter theo pha và state transition nhất quán |
-| Coi `channelActive()` là đã kết nối bảo mật | Có thể báo READY trước khi TLS xác thực | Dùng `handshakeFuture()` và app handshake |
-| Tự retry trong cả `exceptionCaught` và `closeFuture` | Nhiều connect đồng thời, retry storm | Một connection manager sở hữu reconnect |
-| Reconnect ngay không backoff | Gây tải đột biến lên upstream đang lỗi | Exponential backoff có jitter và trần |
-| Log toàn bộ stack trace cho mỗi retry | Tắc EventLoop và flood hệ thống log | Phân loại lỗi, rate limit log, giữ dấu vết có mẫu |
-| Không đo thời gian offline | Đánh giá tốt giả khi client retry nhanh nhưng chưa READY | Đo ready availability và time-to-recover |
+| Timing only `connect()` to `channelActive()` | Misses DNS, TLS, and app handshake | Define and time every phase |
+| Subtracting `currentTimeMillis()` for latency | System clock adjustments corrupt durations | Use `System.nanoTime()` for elapsed intervals |
+| Putting `attempt_id`, IP, or channel ID in metric labels | Cardinality explodes, inflating RAM/cost | Put IDs in logs/traces; keep metric labels bounded |
+| Counting exception, TLS fail, and close as 3 connect failures | Inflates failure ratios | Per-phase counters and consistent state transitions |
+| Treating `channelActive()` as a secure connection | Reports `READY` before TLS authentication | Wait for `handshakeFuture()` and app handshake |
+| Retrying in both `exceptionCaught` and `closeFuture` | Parallel connects and retry storms | Single connection manager owns retries |
+| Immediate reconnect without backoff | Hammers failing upstream | Exponential backoff with jitter and cap |
+| Logging full stack traces per retry | Stalls EventLoop and floods logging | Categorize errors, rate-limit logs, sample traces |
+| Failing to track offline duration | Looks healthy if fast retries hide lack of `READY` | Measure `READY` availability and time-to-recover |
 
-## 12. Câu hỏi tự đánh giá
+## 12. Self-Assessment Questions
 
-1. Vì sao `ChannelFuture` của `Bootstrap.connect(...)` thành công vẫn chưa chứng minh TLS handshake hoàn tất?
-2. Nếu DNS mất 2 giây, TCP connect mất 10 ms và TLS mất 200 ms, cần tổ chức mốc thời gian nào để không gộp nhầm DNS vào TCP latency?
-3. Khi `SslHandler.handshakeFuture()` failed rồi `channelInactive()` cũng chạy, nên tăng những metric nào và làm sao tránh đếm trùng?
-4. Tại sao `attempt_id` nên nằm trong log/trace nhưng không nên thành label của histogram?
-5. Vì sao cần đo `time-to-recover` và thời gian ở `READY` cho client có kết nối sống lâu?
-6. Làm thế nào để xác nhận backoff và jitter thực sự giảm retry storm khi nhiều client cùng mất mạng?
-7. Một application handshake sau TLS nên được quan sát như pha riêng trong những trường hợp nào?
+1. Why does a successful `ChannelFuture` from `Bootstrap.connect(...)` not prove the TLS handshake succeeded?
+2. If DNS takes 2 seconds, TCP connect takes 10 ms, and TLS takes 200 ms, how must timestamps be placed so DNS is not folded into TCP latency?
+3. When `SslHandler.handshakeFuture()` fails and `channelInactive()` also fires, which metrics should increment and how do you avoid double-counting?
+4. Why does `attempt_id` belong in logs and traces rather than histogram labels?
+5. Why measure `time-to-recover` and time in `READY` for clients with long-lived connections?
+6. How do you verify that backoff and jitter actually spread out retry storms when many clients lose connectivity together?
+7. In what situations should an application handshake after TLS be instrumented as a distinct phase?
 
-**Ghi nhớ:** Quan sát kết nối Netty hiệu quả là đo từng bước **DNS → TCP connect → TLS handshake → application READY → session close → reconnect**, liên kết các sự kiện bằng danh tính attempt và quản lý callback nhất quán. Metric cho biết xu hướng, log mô tả lỗi cụ thể, trace nối các pha; tất cả phải dùng thời gian đo phù hợp, tránh cardinality cao và không làm nghẽn EventLoop.
+**Key takeaway:** Effective Netty connection observability measures each step—**DNS → TCP connect → TLS handshake → application READY → session close → reconnect**—correlating events with an attempt identity and consistent callback management. Metrics show trends, logs explain specific errors, and traces join the phases; all must use monotonic timing, keep cardinality low, and never stall the EventLoop.

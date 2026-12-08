@@ -1,166 +1,166 @@
-# Phương án dự phòng và suy giảm tính năng có thể chấp nhận trong Microservices
+# Fallbacks and Acceptable Feature Degradation in Microservices
 
-Trong kiến trúc microservices, một yêu cầu từ người dùng thường đi qua nhiều dịch vụ: danh mục, giá, tồn kho, thanh toán, tìm kiếm, đề xuất, thông báo… Chỉ một dịch vụ phụ thuộc bị chậm hoặc ngừng hoạt động cũng có thể làm toàn bộ luồng thất bại nếu hệ thống coi mọi chức năng đều bắt buộc.
+In a microservices architecture, a single user request often traverses multiple services: catalog, pricing, inventory, payment, search, recommendations, notifications, and more. A slowdown or outage in just one dependent service can cause the entire flow to fail if the system treats every capability as mandatory.
 
-**Fallback (phương án dự phòng)** là hành vi thay thế khi cách xử lý chính không khả dụng, chẳng hạn dùng dữ liệu cache còn hợp lệ, chuyển sang nhà cung cấp phụ, hoặc ẩn một thành phần không thiết yếu. **Graceful degradation (suy giảm tính năng có kiểm soát)** là cách hệ thống tiếp tục cung cấp phần giá trị cốt lõi với mức chức năng hoặc chất lượng thấp hơn, trong giới hạn nghiệp vụ đã chấp nhận. Fallback là một trong những kỹ thuật để đạt graceful degradation.
+A **fallback** is substitute behavior when the primary path is unavailable—such as serving still-valid cached data, switching to a secondary provider, or hiding a non-essential widget. **Graceful degradation** is the practice of continuing to deliver core value at reduced functionality or quality within business-accepted bounds. Fallbacks are one technique used to achieve graceful degradation.
 
-Mục tiêu không phải là “bằng mọi giá trả HTTP 200”. Mục tiêu là **giữ đúng cam kết nghiệp vụ, tránh gây hại và cô lập lỗi**, đồng thời để người dùng và đội vận hành biết phần nào đang suy giảm.
+The goal is not to "return HTTP 200 at any cost." The goal is to **uphold business commitments, avoid causing harm, and isolate faults**, while making degraded parts visible to users and operations teams.
 
-## 1. Vì sao cần phương án dự phòng?
+## 1. Why Are Fallbacks Needed?
 
-Giả sử trang chi tiết sản phẩm gọi ba dịch vụ:
+Suppose a product detail page calls three services:
 
-- **Catalog Service**: thông tin sản phẩm chính.
-- **Recommendation Service**: danh sách sản phẩm gợi ý.
-- **Review Service**: nhận xét và điểm đánh giá.
+- **Catalog Service**: core product information.
+- **Recommendation Service**: suggested products list.
+- **Review Service**: ratings and customer reviews.
 
-Nếu Recommendation Service bị timeout, trang vẫn có thể hiển thị sản phẩm, giá và nút thao tác chính; phần gợi ý dùng cache phù hợp hoặc tạm ẩn. Nếu toàn bộ trang trả lỗi chỉ vì thiếu gợi ý, lỗi nhỏ đã lan thành sự cố lớn.
+If Recommendation Service times out, the page can still show product details, pricing, and primary action buttons; recommendations can use an appropriate cache or be temporarily hidden. Returning an error for the entire page just because suggestions are missing turns a minor glitch into a major outage.
 
-Nhưng với luồng xác nhận đơn hàng, **giá, tồn kho, quyền mua và kết quả thanh toán** có thể là dữ liệu bắt buộc. Không được dùng một con số mặc định để giả vờ xác thực thành công. Phương án dự phòng chỉ hợp lệ khi hệ thống vẫn bảo toàn tính đúng đắn của nghiệp vụ.
+However, in an order confirmation flow, **final price, inventory, purchase eligibility, and payment outcomes** may be mandatory. Never substitute a default number to pretend validation succeeded. A fallback is only valid when the system still preserves business correctness.
 
-Có ba khả năng cần phân biệt:
+Three states must be distinguished:
 
-1. **Full service**: dữ liệu và chức năng chính/phụ đều đáp ứng bình thường.
-2. **Degraded service**: luồng cốt lõi vẫn đúng, một số chức năng phụ bị thay thế, làm chậm hoặc ẩn đi.
-3. **Unavailable / fail safely**: không thể xác nhận điều kiện cốt lõi; hệ thống từ chối hoặc đánh dấu chờ xử lý một cách minh bạch.
+1. **Full service**: both primary and secondary data/features respond normally.
+2. **Degraded service**: the core flow remains accurate while selected secondary features are substituted, delayed, or hidden.
+3. **Unavailable / fail safely**: core preconditions cannot be verified; the system rejects or marks the action pending transparently.
 
-## 2. Phân biệt các cơ chế chịu lỗi liên quan
+## 2. Distinguishing Related Fault-Tolerance Mechanisms
 
-| Cơ chế | Mục đích | Ví dụ |
-| --- | --- | --- |
-| Timeout / deadline | Giới hạn thời gian chờ phụ thuộc | Ngừng chờ dịch vụ gợi ý sau 180 ms |
-| Retry có giới hạn | Thử lại lỗi tạm thời khi thao tác an toàn | Thử lại một lần truy vấn đọc với backoff và jitter |
-| Circuit breaker | Ngừng gửi yêu cầu đến phụ thuộc đang lỗi nhiều | Mở mạch, trả kết quả dự phòng ngay |
-| Bulkhead / giới hạn đồng thời | Tránh một phụ thuộc dùng hết tài nguyên chung | Dành pool riêng cho tìm kiếm và thanh toán |
-| Failover | Chuyển sang instance, vùng hoặc nhà cung cấp thay thế | Đọc từ replica đủ điều kiện |
-| Fallback | Cung cấp kết quả hoặc hành động thay thế | Dùng cache hợp lệ, danh sách mặc định hoặc ẩn gợi ý |
-| Graceful degradation | Chính sách dịch vụ ở mức chất lượng thấp hơn | Trang vẫn xem được nhưng thiếu gợi ý cá nhân hóa |
+| Mechanism | Purpose | Example |
+|---|---|---|
+| Timeout / deadline | Cap wait time on a dependency | Stop waiting on recommendations after 180 ms |
+| Bounded retry | Retry transient errors when safe | Retry a read query once with backoff and jitter |
+| Circuit breaker | Stop sending calls to a heavily failing dependency | Open the circuit and immediately return fallback results |
+| Bulkhead / concurrency limit | Prevent one dependency from exhausting shared resources | Separate pools for search and payment |
+| Failover | Switch to an alternate instance, zone, or provider | Read from a qualified replica |
+| Fallback | Provide an alternate result or action | Use valid cache, default list, or hide suggestions |
+| Graceful degradation | Policy of operating at reduced quality | Product page remains viewable without personalized picks |
 
-Các cơ chế phối hợp với nhau. Timeout, bulkhead và circuit breaker bảo vệ tài nguyên; fallback quyết định **trả gì hoặc làm gì** sau khi phát hiện lỗi; chính sách degradation quyết định **chức năng nào được phép yếu đi**.
+These mechanisms work together. Timeouts, bulkheads, and circuit breakers protect resources; fallbacks decide **what to return or do** after a fault is detected; degradation policies decide **which capabilities are allowed to degrade**.
 
-**Lưu ý:** Failover không tự động an toàn. Bản sao có thể trễ dữ liệu; nhà cung cấp thanh toán thứ hai có thể tạo giao dịch trùng nếu kết quả giao dịch đầu chưa rõ.
+**Note:** Failover is not automatically safe. Replicas can lag behind primary data; a second payment provider can create duplicate charges if the first attempt's outcome is unknown.
 
-## 3. Xác định “có thể chấp nhận” theo nghiệp vụ
+## 3. Defining "Acceptable" by Business Semantics
 
-Trước khi viết fallback, phân loại từng phụ thuộc theo tầm quan trọng, ràng buộc dữ liệu và hậu quả của kết quả sai.
+Before coding a fallback, classify each dependency by criticality, data constraints, and the consequences of inaccurate results.
 
-| Chức năng/phụ thuộc | Cách xử lý khi lỗi có thể chấp nhận | Điều không được làm |
-| --- | --- | --- |
-| Gợi ý sản phẩm | Cache trong thời hạn cho phép hoặc ẩn khối gợi ý | Trả dữ liệu của người dùng khác |
-| Nhận xét, thống kê hiển thị | Ẩn hoặc hiển thị số liệu cache với nhãn phù hợp | Trình bày số liệu quá cũ như thời gian thực |
-| Tìm kiếm | Giảm tính năng xếp hạng nâng cao; trả kết quả cơ bản nếu còn đúng | Tạo kết quả giả hoặc vượt quyền truy cập |
-| Dự kiến giao hàng | Hiển thị “chưa thể ước tính” và cho xem hàng | Cam kết thời gian giao không có căn cứ |
-| Giá cuối cùng, thuế, khuyến mãi khi chốt đơn | Chặn xác nhận, yêu cầu thử lại khi xác minh được | Dùng giá mặc định hoặc cache đã hết hiệu lực |
-| Tồn kho/đặt chỗ | Chỉ xác nhận sau khi cơ chế giữ hàng có thẩm quyền thành công | Nói “đã giữ hàng” khi chưa giữ được |
-| Đăng nhập, phân quyền, kiểm tra gian lận bắt buộc | Fail closed: từ chối thao tác cần bảo vệ | Tự động cho phép vì dịch vụ bảo mật lỗi |
-| Thanh toán | Tra cứu trạng thái theo mã giao dịch/idempotency key; giữ trạng thái “đang xác minh” nếu chưa rõ | Coi timeout là thanh toán thất bại chắc chắn, rồi thu tiền lần hai |
-| Gửi email thông báo không đồng bộ | Xếp hàng bền vững để gửi sau, nếu yêu cầu đã được nhận an toàn | Báo “đã gửi” khi mới lưu hàng đợi |
+| Feature / Dependency | Acceptable Fault Handling | What Must Not Be Done |
+|---|---|---|
+| Product recommendations | Cache within allowed age or hide the recommendations block | Returning another user's data |
+| Reviews, display counts | Hide or show cached numbers with an appropriate label | Presenting stale metrics as real-time |
+| Search | Drop advanced ranking; return basic results if still valid | Fabricating results or bypassing access controls |
+| Estimated delivery date | Show "unable to estimate yet" while allowing browsing | Promising delivery dates without basis |
+| Final price, tax, promos at checkout | Block confirmation; ask to retry once verified | Using default prices or expired caches |
+| Inventory / stock reservation | Confirm only after an authoritative reservation succeeds | Saying "reserved" when reservation failed |
+| Login, authorization, mandatory fraud checks | Fail closed: deny protected actions | Allowing access by default because the security service failed |
+| Payment | Query status by transaction/idempotency key; keep "verifying" if unknown | Treating timeout as definite failure and charging twice |
+| Async notification emails | Persist durably to send later once request is safely accepted | Claiming "sent" when only queued |
 
-Thời hạn cache như 5 phút hay 6 giờ **chỉ là ví dụ thiết kế**, không phải chuẩn chung. Từng miền nghiệp vụ phải phê duyệt độ cũ tối đa, nguồn dữ liệu, đối tượng được phép xem và cách thông báo.
+Cache lifetimes such as 5 minutes or 6 hours are **design examples only**, not universal rules. Each business domain must approve maximum staleness, data sources, authorized viewers, and user messaging.
 
-Một phép thử quan trọng: **Nếu fallback trả về dữ liệu không hoàn toàn mới, người dùng có thể đưa ra quyết định sai, bị tính tiền sai, thấy dữ liệu không được phép, hoặc tin rằng một thao tác đã hoàn tất hay không?** Nếu có, phải thu hẹp fallback hoặc từ chối an toàn.
+A crucial litmus test: **If a fallback returns slightly stale data, could users make wrong decisions, be billed incorrectly, see unauthorized data, or believe an unconfirmed action succeeded?** If yes, narrow the fallback or fail safely.
 
-## 4. Những chiến lược fallback phổ biến
+## 4. Common Fallback Strategies
 
-### 4.1. Dữ liệu cache còn hợp lệ
+### 4.1. Valid Cached Data
 
-Dùng bản sao gần đây cho dữ liệu ít nhạy cảm với độ mới, ví dụ ảnh sản phẩm, gợi ý chung hoặc thống kê đã được phép trễ.
+Serve recent snapshots for staleness-tolerant data, such as product images, general suggestions, or permitted delayed stats.
 
-- Định nghĩa **maximum staleness** cho từng loại dữ liệu; kiểm tra tuổi bản ghi trước khi dùng.
-- Bảo toàn phạm vi quyền: cache key phải phản ánh tenant, người dùng hoặc phân khúc khi kết quả có phân quyền.
-- Ghi nhận nguồn dữ liệu là CACHED, thời điểm cập nhật và nguyên nhân fallback.
-- Có cách xử lý cache miss, cache lỗi hoặc dữ liệu quá hạn; không “lùi mãi” sang bản sao ngày càng cũ.
-- Tránh cache stampede: hạn chế số yêu cầu cùng làm mới một khóa và không đánh sập nguồn dữ liệu khi nó vừa phục hồi.
+- Define **maximum staleness** per data type; verify record age before serving.
+- Preserve authorization boundaries: cache keys must include tenant, user, or segment whenever results are permission-scoped.
+- Record data source as `CACHED`, last-updated timestamp, and fallback reason.
+- Handle cache misses, cache errors, and expired entries explicitly; do not fall back endlessly to arbitrarily old copies.
+- Prevent cache stampedes: limit concurrent refreshes per key and avoid slamming a recovering data source.
 
-### 4.2. Giá trị mặc định hoặc nội dung tĩnh
+### 4.2. Default Values or Static Content
 
-Dùng tập danh mục gợi ý phổ biến, thông điệp chung hoặc giao diện giản lược. Giá trị mặc định phải có **ý nghĩa nghiệp vụ rõ ràng**. Danh sách gợi ý rỗng có thể hợp lệ; giá bằng 0, tồn kho “còn hàng” hoặc quyền truy cập “được phép” thường không hợp lệ.
+Serve popular category defaults, generic messages, or a simplified UI. Defaults must carry **clear business meaning**. An empty list of recommendations can be valid; a price of 0, stock "available," or access "granted" usually is not.
 
-Không dùng cùng một fallback chung cho mọi lỗi. Một ID sản phẩm không tồn tại (404 hợp lệ) không đồng nghĩa dịch vụ sản phẩm bị hỏng; người dùng không đủ quyền (403) không thể được “cứu” bằng dữ liệu dự phòng.
+Do not apply one blanket fallback to every error. A non-existent product ID (valid 404) does not mean the catalog service is broken; an unauthorized user (403) cannot be "rescued" with fallback data.
 
-### 4.3. Bỏ qua một tính năng tùy chọn
+### 4.3. Omitting Optional Features
 
-Ẩn widget gợi ý, bộ lọc nâng cao, biểu đồ hoặc tính năng cá nhân hóa khi dịch vụ tương ứng bị lỗi. Đây thường là fallback rẻ và dễ kiểm soát nhất.
+Hide recommendation widgets, advanced filters, charts, or personalization when their backing service fails. This is often the cheapest and easiest fallback to control.
 
-API có thể trả phần dữ liệu cốt lõi cùng trạng thái suy giảm của từng thành phần. Giao diện chỉ nên hiển thị thông báo khi nó giúp người dùng hiểu một giới hạn thực sự; không cần phát cảnh báo kỹ thuật cho mọi widget bị ẩn.
+APIs can return core data alongside per-capability degradation statuses. UIs should only show notices when helpful for users to understand a real limitation; avoid flashing technical warnings for every hidden widget.
 
-### 4.4. Chuyển sang nguồn/phương thức thay thế
+### 4.4. Switching to an Alternate Source or Method
 
-Ví dụ chuyển từ thuật toán đề xuất theo hành vi sang danh sách phổ biến, hoặc từ cơ chế tìm kiếm nâng cao sang truy vấn cơ bản. Phải kiểm soát độ tương đương của dữ liệu, định dạng, bảo mật, chi phí và tải lên phương thức thay thế.
+For example, switching from behavioral recommendations to a popular-items list, or from advanced search to a basic query. Verify data equivalence, formatting, security, cost, and load placed on the alternate path.
 
-Với nguồn phụ/replica, cần biết độ trễ đồng bộ và khả năng đọc nhất quán. Không giả định mọi replica phù hợp cho giá cuối cùng hay trạng thái thanh toán.
+For secondary sources/replicas, know replication lag and read-consistency guarantees. Never assume every replica is suitable for final checkout pricing or payment status.
 
-### 4.5. Xử lý trễ, hàng đợi và chế độ chỉ đọc
+### 4.5. Deferred Processing, Queues, and Read-Only Mode
 
-Một thao tác không cần hoàn thành ngay có thể được nhận để xử lý sau **nếu đã ghi bền vững, có mã theo dõi, chính sách retry và xử lý trùng lặp**. HTTP 202 Accepted mô tả thao tác đã được nhận để xử lý, không có nghĩa tác vụ đã hoàn tất. Nếu không lưu được vào hàng đợi, không tuyên bố đã nhận thành công.
+Operations that do not need immediate completion can be accepted for later processing **only when durably persisted with a tracking ID, retry policy, and deduplication**. `HTTP 202 Accepted` means accepted for processing—not completed. If enqueueing fails, never report acceptance.
 
-Trong sự cố ghi, một số hệ thống có thể tạm cho phép đọc nhưng ngừng ghi. Chế độ read-only phải thể hiện rõ và không cho phép UI tạo kỳ vọng rằng chỉnh sửa đã được lưu.
+During write incidents, some systems temporarily allow reads while disabling writes. Read-only mode must be explicitly communicated and must never let the UI imply edits were saved.
 
-## 5. Thiết kế chính sách suy giảm theo từng năng lực
+## 5. Designing Per-Capability Degradation Policies
 
-Thay vì một cờ “hệ thống đang lỗi”, định nghĩa trạng thái theo năng lực:
+Instead of a single global "system error" flag, define states per capability:
 
-- **LIVE**: lấy từ phụ thuộc chính, đạt điều kiện bình thường.
-- **CACHED**: lấy từ dữ liệu dự phòng trong giới hạn tuổi và quyền.
-- **BASIC**: dùng thuật toán hoặc chức năng đơn giản hơn.
-- **HIDDEN**: bỏ một khối tùy chọn khỏi phản hồi.
-- **UNAVAILABLE**: năng lực cốt lõi không thể thực hiện an toàn.
-- **PENDING**: tác vụ đã được tiếp nhận hợp lệ nhưng kết quả chưa hoàn tất hoặc chưa xác định.
+- **LIVE**: served by primary dependency under normal conditions.
+- **CACHED**: served from backup data within age and authorization limits.
+- **BASIC**: served via a simpler algorithm or reduced functionality.
+- **HIDDEN**: optional block omitted from the response.
+- **UNAVAILABLE**: core capability cannot execute safely.
+- **PENDING**: task durably accepted, outcome not yet complete or still unknown.
 
-Luồng xử lý cho một thành phần tùy chọn:
+Decision flow for an optional component:
 
 ~~~text
-Yêu cầu đến
-  -> Kiểm tra deadline còn lại và giới hạn tải
-  -> Gọi phụ thuộc chính (timeout/circuit breaker phù hợp)
-       | thành công, dữ liệu hợp lệ -> LIVE
-       | lỗi/chậm/mạch mở
+Incoming request
+  -> Check remaining deadline and load limits
+  -> Call primary dependency (appropriate timeout/circuit breaker)
+       | success, valid data -> LIVE
+       | error / slow / circuit open
        v
-     Có cache hợp lệ, đúng quyền? -> CACHED
-       | không
+     Valid, authorized cache available? -> CACHED
+       | no
        v
-     Có cách xử lý cơ bản an toàn? -> BASIC
-       | không
+     Safe basic alternative available? -> BASIC
+       | no
        v
-     Thành phần có thể bỏ qua? -> HIDDEN
-       | không
+     Component safely omittable? -> HIDDEN
+       | no
        v
-     Từ chối an toàn / trạng thái chưa xác định -> UNAVAILABLE hoặc PENDING
+     Fail safely / unknown state -> UNAVAILABLE or PENDING
 ~~~
 
-Thứ tự trên là khung ra quyết định; không bắt buộc mọi dịch vụ đều phải đi qua cache hay BASIC. Một chính sách tốt ghi rõ **điều kiện kích hoạt, hành vi thay thế, tuổi dữ liệu, thời hạn chờ, trạng thái API, nội dung UI, metric và điều kiện phục hồi** cho mỗi năng lực.
+This ordering is a decision framework; not every service must pass through cache or `BASIC`. A solid policy documents **trigger conditions, substitute behavior, data age limits, wait caps, API status codes, UI messaging, metrics, and recovery conditions** for each capability.
 
-Tránh dây chuyền fallback vô hạn: dịch vụ A lỗi → gọi B → B lại gọi A. Đường dự phòng cần số bước và độ trễ có giới hạn, ít phụ thuộc hơn đường chính nếu có thể.
+Avoid endless fallback loops: service A fails → calls B → B calls A. Fallback paths should have bounded steps and latency, with fewer dependencies than the primary path whenever possible.
 
-## 6. Ngân sách thời gian và ngăn lỗi lan truyền
+## 6. Time Budgets and Preventing Failure Propagation
 
-Một fallback chỉ hữu ích nếu được kích hoạt **trước khi yêu cầu của người dùng hết thời gian**. Đặt deadline cho toàn bộ yêu cầu rồi phân bổ cho những bước thực sự cần thiết.
+A fallback is only useful if triggered **before the user's request expires**. Set an overall deadline for the request and allocate time to genuinely necessary steps.
 
-Ví dụ ngân sách minh họa cho trang sản phẩm tối đa 800 ms:
+Illustrative budget example for an 800 ms max product page:
 
-| Thành phần | Ngân sách tối đa minh họa |
-| --- | ---: |
-| Tra cứu sản phẩm cốt lõi | 350 ms |
-| Gợi ý tùy chọn | 180 ms |
-| Xử lý ứng dụng, mạng và phản hồi | 140 ms |
-| Dự phòng dao động | 130 ms |
-| **Tổng** | **800 ms** |
+| Component | Illustrative Max Budget |
+|---|---:|
+| Core product lookup | 350 ms |
+| Optional recommendations | 180 ms |
+| App processing, network, response | 140 ms |
+| Variance reserve | 130 ms |
+| **Total** | **800 ms** |
 
-Khi 180 ms dành cho gợi ý đã hết, dùng phương án dự phòng ngay; không retry nhiều lần khiến tổng thời gian vượt 800 ms. Mỗi lời gọi phụ phải lấy phần ngân sách **còn lại** từ deadline chung, kể cả khi các lời gọi có thể chạy song song.
+Once the 180 ms allotted for recommendations expires, fall back immediately; do not retry multiple times and push total duration past 800 ms. Each secondary call must draw only from the **remaining** shared deadline, even when calls run in parallel.
 
-Nguyên tắc phối hợp:
+Coordination rules:
 
-1. **Timeout:** mỗi lời gọi ra ngoài có giới hạn thời gian.
-2. **Retry:** chỉ retry lỗi đủ điều kiện, thao tác idempotent hoặc có khóa chống trùng; có số lần tối đa, backoff, jitter và nằm trong deadline chung.
-3. **Circuit breaker:** khi phụ thuộc lỗi lặp lại, chuyển nhanh sang fallback; sau đó thử phục hồi có kiểm soát.
-4. **Bulkhead / concurrency limit:** không để hàng nghìn yêu cầu chờ cùng một phụ thuộc làm cạn thread, connection hoặc queue.
-5. **Rate limit / load shedding:** khi quá tải, ưu tiên đường cốt lõi và giảm tải tính năng tùy chọn.
+1. **Timeouts:** every outbound call has a time limit.
+2. **Retries:** retry only eligible errors on idempotent or deduplicated operations, with max attempts, backoff, jitter, and adherence to the shared deadline.
+3. **Circuit breaker:** when a dependency fails repeatedly, switch fast to fallback, then probe recovery under control.
+4. **Bulkhead / concurrency limit:** prevent thousands of requests waiting on one dependency from exhausting threads, connections, or queues.
+5. **Rate limit / load shedding:** under overload, prioritize core paths and shed optional features.
 
-Retry quá mạnh có thể biến một sự cố nhỏ thành bão yêu cầu. Một fallback cũng có thể gây quá tải mới nếu mỗi lần lỗi đều chạy truy vấn cơ sở dữ liệu đắt hơn. Vì vậy phải đo chi phí của **đường dự phòng**, không chỉ đường chính.
+Aggressive retries can turn a small glitch into a request storm. A fallback can also create a new overload if every error triggers an even more expensive database query. Always measure the cost of the **fallback path**, not just the primary path.
 
-## 7. Ví dụ triển khai: trang sản phẩm trong Java
+## 7. Implementation Example: Product Page in Java
 
-Giả sử trang sản phẩm **bắt buộc** lấy được Product từ Catalog Service, nhưng gợi ý là tùy chọn. Recommendation Client đã được cấu hình timeout, circuit breaker và ánh xạ lỗi kết nối/timeout/mạch mở thành RecommendationFailure. Cache chỉ trả các bản ghi còn trong ngưỡng tuổi cho phép.
+Assume the product page **requires** loading a `Product` from Catalog Service, while recommendations are optional. `RecommendationClient` already configures timeouts and a circuit breaker, mapping connection/timeout/open-circuit errors to `RecommendationFailure`. The cache only returns entries within the allowed age limit.
 
 ~~~java
 import java.time.Duration;
@@ -231,21 +231,21 @@ final class ProductPageService {
 }
 ~~~
 
-**Ý nghĩa của ví dụ:**
+**Key points of this example:**
 
-- Catalog Service thất bại thì phương thức không tự dựng một sản phẩm giả. Tầng API phải xử lý lỗi này theo chính sách của luồng cốt lõi.
-- Chỉ lỗi đã phân loại của Recommendation Service mới kích hoạt fallback; không bắt toàn bộ Exception rồi che mất lỗi lập trình, dữ liệu hoặc phân quyền.
-- Cache là lựa chọn thay thế có kiểm tra tuổi; nếu không có cache hợp lệ, trả danh sách rỗng kèm HIDDEN.
-- Tham số 180 ms và 6 giờ chỉ minh họa; thực tế phải ràng buộc deadline chung, SLA và quy tắc nghiệp vụ.
-- Mã ví dụ tập trung vào chính sách fallback; cấu hình HTTP client, bộ ngắt mạch, trace, cache key theo quyền và logging thuộc các thành phần tích hợp thực tế.
+- If Catalog Service fails, the method does not fabricate a fake product. The API layer must handle that error per the core flow's policy.
+- Only classified failures from Recommendation Service trigger the fallback; never catch broad `Exception` and mask programming, data, or authorization bugs.
+- Cache is an age-checked alternative; if no valid cache exists, return an empty list marked `HIDDEN`.
+- The 180 ms and 6-hour parameters are illustrative; production values must obey shared deadlines, SLAs, and business rules.
+- The snippet focuses on fallback policy; HTTP client configuration, circuit breakers, tracing, permission-scoped cache keys, and logging belong in actual integration components.
 
-Một phản hồi hợp lệ khi phần gợi ý bị ẩn có thể là:
+A valid response when recommendations are hidden might look like:
 
 ~~~json
 {
   "product": {
     "id": "p-42",
-    "name": "Bình nước giữ nhiệt"
+    "name": "Insulated Water Bottle"
   },
   "recommendations": [],
   "degradation": {
@@ -254,96 +254,96 @@ Một phản hồi hợp lệ khi phần gợi ý bị ẩn có thể là:
 }
 ~~~
 
-API có thể trả HTTP 200 vì **phần sản phẩm cốt lõi đã thành công**. Client dựa vào degradation.recommendations để ẩn vùng gợi ý hoặc hiển thị thông báo phù hợp. Không nên xuất thông tin nội bộ như stack trace, hostname hay chi tiết hạ tầng trong phản hồi cho người dùng.
+The API can return HTTP 200 because **the core product flow succeeded**. Clients inspect `degradation.recommendations` to hide the recommendation section or show an appropriate notice. Never expose internal details like stack traces, hostnames, or infrastructure specifics in user responses.
 
-## 8. Khi nào trả 200, 202, 503 hoặc lỗi nghiệp vụ?
+## 8. When to Return 200, 202, 503, or a Business Error
 
-Mã HTTP phải phản ánh kết quả **thực sự** của tác vụ:
+HTTP status codes must reflect the **actual** outcome of the operation:
 
-- **200 OK:** phần dữ liệu/nghiệp vụ cốt lõi đã thành công; thành phần tùy chọn có thể CACHED, BASIC hoặc HIDDEN. Tình trạng degraded cần có dấu hiệu ở payload và metric.
-- **202 Accepted:** thao tác bất đồng bộ đã được tiếp nhận bền vững để xử lý sau; cung cấp mã theo dõi và cách tra cứu. Không dùng 202 nếu chưa lưu thành công yêu cầu.
-- **503 Service Unavailable:** dịch vụ hiện không cung cấp được năng lực cốt lõi vì phụ thuộc không khả dụng hoặc quá tải; có thể cung cấp Retry-After khi phù hợp.
-- **4xx hợp lệ:** dữ liệu đầu vào sai, không đủ quyền, tài nguyên không tồn tại hoặc quy tắc nghiệp vụ từ chối. Không che lỗi này bằng fallback thành công.
-- **Trạng thái kết quả chưa rõ:** ví dụ payment timeout sau khi gửi yêu cầu. Hệ thống ghi nhận trạng thái PENDING/UNKNOWN, tra soát bằng cùng idempotency key hoặc transaction ID và chỉ xác nhận khi có bằng chứng.
+- **200 OK:** core data/business operation succeeded; optional parts may be `CACHED`, `BASIC`, or `HIDDEN`. Degraded status must appear in payload metadata and metrics.
+- **202 Accepted:** async operation has been durably accepted for deferred execution; include a tracking ID and lookup instructions. Never return 202 unless the request was durably stored.
+- **503 Service Unavailable:** service cannot currently deliver core capabilities because a dependency is unavailable or overloaded; provide `Retry-After` when appropriate.
+- **Valid 4xx:** invalid input, insufficient permissions, missing resource, or business-rule rejection. Never mask these behind a fake success fallback.
+- **Unknown outcome state:** e.g., a payment timeout after sending the request. Record `PENDING`/`UNKNOWN`, verify via the same idempotency key or transaction ID, and confirm only with proof.
 
-Đặc biệt với thanh toán: timeout **không chứng minh** giao dịch chưa được xử lý. Retry bằng yêu cầu mới không có khóa chống trùng có thể gây thu tiền hai lần. Failover sang nhà cung cấp khác cũng phải tuân thủ cơ chế chống giao dịch lặp và đối soát.
+Especially for payments: a timeout **does not prove** the transaction failed to process. Retrying with a new request lacking a deduplication key can charge the customer twice. Failing over to another provider must also respect anti-duplication and reconciliation rules.
 
-## 9. Quan sát và vận hành suy giảm tính năng
+## 9. Observing and Operating Graceful Degradation
 
-Fallback thành công ở cấp API không chứng tỏ hệ thống đang khỏe. Nếu 90% trang trả 200 nhưng toàn bộ gợi ý đã biến mất, khách hàng vẫn đang mất một phần giá trị dịch vụ.
+API-level fallback success does not prove the system is healthy. If 90% of pages return 200 yet all recommendations disappeared, customers are still losing part of the service's value.
 
-Nên theo dõi ít nhất:
+Track at minimum:
 
-| Tín hiệu | Câu hỏi cần trả lời |
-| --- | --- |
-| Tỷ lệ phản hồi suy giảm theo từng năng lực | Bao nhiêu request đang ở CACHED/BASIC/HIDDEN? |
-| Số lần fallback theo nguyên nhân | Lỗi do timeout, 5xx, 429, mạch mở hay cache miss? |
-| Tuổi dữ liệu cache khi sử dụng | Nội dung dự phòng có tiến gần giới hạn cho phép? |
-| p95/p99 latency, timeout, retry | Fallback có giữ được deadline và tránh retry storm? |
-| Circuit breaker, bulkhead, queue | Phụ thuộc chính đang lỗi hay hệ thống dự phòng đang quá tải? |
-| Tỷ lệ hoàn tất thao tác cốt lõi | Người dùng có còn xem hàng, đặt hàng hoặc thanh toán đúng không? |
-| Chỉ số kinh doanh có liên quan | Việc ẩn gợi ý có làm giảm tìm kiếm, chuyển đổi hoặc doanh thu không? |
+| Signal | Question to Answer |
+|---|---|
+| Degraded response rate per capability | What share of requests are in `CACHED`/`BASIC`/`HIDDEN`? |
+| Fallback counts by reason | Triggered by timeout, 5xx, 429, open circuit, or cache miss? |
+| Cache age at read time | Is backup content approaching its staleness limit? |
+| p95/p99 latency, timeouts, retries | Are fallbacks keeping deadlines intact and avoiding retry storms? |
+| Circuit breakers, bulkheads, queues | Is the primary dependency failing or is the fallback system overloading? |
+| Core action completion rate | Are users still able to browse, order, and pay properly? |
+| Relevant business metrics | Does hiding suggestions hurt search, conversion, or revenue? |
 
-Log và trace nên gắn request/correlation ID, tên năng lực, mode và lý do suy giảm. Tránh dùng user ID, sản phẩm ID hay transaction ID có cardinality rất cao làm nhãn metric. Đặt cảnh báo theo cả **sức khỏe đường chính** lẫn **tỷ lệ rơi vào fallback**; chính sách SLO có thể tách trải nghiệm cốt lõi và trải nghiệm đầy đủ.
+Logs and traces should attach request/correlation IDs, capability name, mode, and degradation reason. Avoid putting high-cardinality user IDs, product IDs, or transaction IDs into metric labels. Alert on both **primary-path health** and **fallback invocation rate**; SLO policies can distinguish core experience from full experience.
 
-Khi phụ thuộc phục hồi, cho phép circuit breaker thăm dò với lưu lượng nhỏ, tăng dần lượng truy cập, hết hạn cache theo chính sách và quan sát độ trễ. Tránh đồng thời mở toàn bộ lưu lượng, gây sự cố lặp lại.
+When a dependency recovers, let the circuit breaker probe with light traffic, ramp access gradually, expire caches per policy, and watch latency. Avoid opening full traffic simultaneously and triggering a repeat incident.
 
-## 10. Kiểm thử các đường dự phòng
+## 10. Testing Fallback Paths
 
-Đường lỗi ít được truy cập lúc bình thường nên phải được kiểm thử có chủ đích. Những trường hợp tiêu biểu:
+Error paths are rarely exercised during normal operation, so they must be tested intentionally. Typical cases:
 
-1. Recommendation Service chậm hơn budget: trang vẫn trả dữ liệu sản phẩm, mode chuyển CACHED hoặc HIDDEN và tổng latency nằm trong deadline.
-2. Phụ thuộc trả 503 hoặc circuit breaker đang mở: fallback xảy ra nhanh, không tạo nhiều retry.
-3. Cache còn hợp lệ, cache miss, cache quá hạn, cache sai phạm vi quyền: chỉ dùng bản ghi đủ điều kiện.
-4. Catalog Service là phụ thuộc bắt buộc bị lỗi: không trả sản phẩm giả dưới dạng 200.
-5. Người dùng bị từ chối phân quyền hoặc đầu vào sai: không chuyển sang dữ liệu công khai để “vượt qua” lỗi.
-6. Thanh toán timeout sau khi gửi lệnh: không tạo lệnh thu tiền mới thiếu idempotency key; trạng thái được đối soát.
-7. Lượng request tăng đột biến trong lúc phụ thuộc lỗi: bulkhead, cache và fallback không tạo thêm nút thắt.
-8. Phụ thuộc hồi phục: đường chính được khôi phục dần, metric suy giảm trở về bình thường.
+1. Recommendation Service exceeds its latency budget: page still returns product data, mode switches to `CACHED` or `HIDDEN`, and total latency fits within the deadline.
+2. Dependency returns 503 or circuit breaker is open: fallback triggers fast without generating excessive retries.
+3. Valid cache, cache miss, expired cache, and wrong permission scope: only eligible entries are served.
+4. Mandatory Catalog Service fails: does not return a fabricated product as 200.
+5. User fails authorization or sends invalid input: does not fall back to public data to "bypass" the error.
+6. Payment times out after submission: does not issue a new charge lacking an idempotency key; status is reconciled.
+7. Traffic spikes while a dependency is degraded: bulkheads, caches, and fallbacks do not create new bottlenecks.
+8. Dependency recovers: primary path restores smoothly and degradation metrics return to baseline.
 
-Có thể dùng fault injection, môi trường staging hoặc bài kiểm thử tải để đo hành vi; xác nhận cả **độ đúng của kết quả** và **độ trễ/tài nguyên** trên đường fallback.
+Use fault injection, staging environments, or load tests to measure behavior; verify both **result correctness** and **latency/resource usage** along the fallback path.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-**“Catch tất cả rồi trả success.”** Cách này che lỗi lập trình, hỏng dữ liệu, phân quyền và không thể phân biệt hệ thống khỏe với đang suy giảm.
+**"Catch everything and return success."** Hides programming, data corruption, and permission bugs while making healthy and degraded states indistinguishable.
 
-**“Fallback cũng gọi cùng phụ thuộc đang lỗi.”** Nếu cache miss lại gọi dịch vụ chính mà không giới hạn, hệ thống có thể tạo vòng lặp hoặc khuếch đại tải.
+**"The fallback calls the same failing dependency."** If a cache miss calls the primary service unboundedly, it can create loops or amplify load.
 
-**“Cache còn gì thì lấy nấy.”** Không kiểm tra TTL, tenant, quyền truy cập hoặc độ nhạy của dữ liệu làm sai lệch quyết định và có nguy cơ rò rỉ.
+**"Serve whatever is in the cache."** Ignoring TTL, tenant, permissions, or data sensitivity produces wrong decisions and leaks data.
 
-**“Dùng giá/stock mặc định cho checkout.”** Đây là kết quả có thể ảnh hưởng tiền và cam kết giao hàng; cần xác minh bằng nguồn có thẩm quyền hoặc từ chối an toàn.
+**"Use default price/stock at checkout."** These outcomes affect money and fulfillment promises; verify with an authoritative source or fail safely.
 
-**“Tất cả chức năng phụ đều có thể chạy song song không giới hạn.”** Một dịch vụ phụ chậm có thể chiếm hết connection/thread của các luồng chính. Cần timeout và bulkhead rõ ràng.
+**"All optional features can run in parallel unboundedly."** One slow secondary service can consume all connections/threads needed by core flows. Enforce clear timeouts and bulkheads.
 
-**“Không nói cho ai biết đang degraded.”** Người dùng thấy dữ liệu cũ mà không biết; hệ thống giám sát báo toàn màu xanh vì chỉ xem số lượng 200. Cần hợp đồng API, UX và telemetry.
+**"Tell nobody that degradation is active."** Users silently see stale data; monitoring stays green if it only counts 200s. Require explicit API contracts, UX cues, and telemetry.
 
-**“Không có chiến lược quay lại đường chính.”** Một cờ tắt tính năng bị quên có thể khiến hệ thống tồn tại ở chế độ suy giảm vô thời hạn.
+**"No strategy to return to the primary path."** A forgotten feature toggle can leave the system permanently stuck in degraded mode.
 
-## 12. Quy trình áp dụng vào một microservice
+## 12. Applying This to a Microservice
 
-Với mỗi endpoint hoặc use case, thực hiện theo thứ tự:
+For each endpoint or use case, proceed in order:
 
-1. **Vẽ chuỗi phụ thuộc và xác định kết quả cốt lõi.** Nêu rõ kết quả nào tuyệt đối không được giả lập.
-2. **Phân loại dữ liệu và lỗi.** Xác định timeout, 5xx, giới hạn tải, dữ liệu sai, 4xx nghiệp vụ và trường hợp kết quả chưa rõ.
-3. **Đặt ngân sách thời gian và tài nguyên.** Có deadline chung, timeout từng lời gọi, giới hạn retry và mức đồng thời.
-4. **Chọn fallback theo từng năng lực.** Cache hợp lệ, BASIC, HIDDEN, failover được kiểm chứng, PENDING hoặc UNAVAILABLE.
-5. **Định nghĩa hợp đồng với client.** Mã HTTP, trường degradation/mode, độ tươi dữ liệu, thông điệp và hành động tiếp theo.
-6. **Gắn quan sát và điều kiện phục hồi.** Đo tần suất fallback, lý do, tác động người dùng và ngưỡng cảnh báo.
-7. **Kiểm thử tình huống lỗi thật.** Bao gồm cache miss, phụ thuộc chậm, quá tải, giới hạn quyền và khôi phục.
+1. **Map the dependency chain and identify core outcomes.** State clearly which results must never be fabricated.
+2. **Classify data and errors.** Account for timeouts, 5xx, load limits, bad inputs, business 4xx, and unknown outcomes.
+3. **Set time and resource budgets.** Establish overall deadlines, per-call timeouts, retry caps, and concurrency limits.
+4. **Select per-capability fallbacks.** Valid cache, `BASIC`, `HIDDEN`, verified failover, `PENDING`, or `UNAVAILABLE`.
+5. **Define the client contract.** HTTP status codes, degradation/mode fields, data freshness, messaging, and next actions.
+6. **Instrument observability and recovery criteria.** Track fallback frequency, reasons, user impact, and alert thresholds.
+7. **Test real failure scenarios.** Include cache misses, slow dependencies, overload, permission bounds, and recovery.
 
-### Bài tập tư duy
+### Thought Exercise
 
-Một hệ thống đặt vé có các dịch vụ: tìm chuyến, gợi ý chuyến tương tự, giữ ghế, định giá cuối và thanh toán. Recommendation Service ngừng hoạt động 10 phút; Seat Reservation Service đôi lúc timeout; Payment Service trả timeout sau khi nhận lệnh thanh toán.
+A ticketing system has services for: trip search, similar-trip suggestions, seat hold, final pricing, and payment. Recommendation Service goes down for 10 minutes; Seat Reservation Service occasionally times out; Payment Service times out after receiving a payment command.
 
-Hãy xác định:
+Determine:
 
-- Chức năng nào có thể **HIDDEN/CACHED** mà vẫn cho phép người dùng tiếp tục?
-- Chức năng nào phải **xác minh trạng thái** trước khi báo “đặt vé thành công”?
-- Khi thanh toán chưa rõ kết quả, API và giao diện nên nói gì để tránh người dùng trả tiền lần hai?
-- Metric nào giúp phát hiện sự cố dù các trang tìm chuyến vẫn trả 200?
+- Which feature can become **`HIDDEN`/`CACHED`** while still letting users proceed?
+- Which features must **verify status** before reporting "booking confirmed"?
+- When a payment outcome is unknown, what should the API and UI say so the user does not pay twice?
+- Which metrics expose the incident even if search pages keep returning 200?
 
-**Gợi ý hướng giải:** Có thể ẩn hoặc thay bằng dữ liệu gợi ý hợp lệ; không được coi giữ ghế hay thanh toán thành công khi chưa có xác nhận có thẩm quyền. Giao dịch chưa rõ cần mã theo dõi, trạng thái chờ đối soát và cơ chế idempotency; giám sát tách tỷ lệ gợi ý bị ẩn, timeout giữ ghế, giao dịch chờ xử lý và tỷ lệ hoàn tất đặt vé.
+**Solution hint:** Suggestions can be hidden or replaced with valid cached data; seat holds and payments must never be treated as successful without authoritative confirmation. Unknown transactions need a tracking ID, pending-reconciliation status, and idempotency; monitor hidden-suggestion rates, seat-hold timeouts, pending transactions, and booking completion rates separately.
 
 ---
 
-**Thông điệp cốt lõi:** Phương án dự phòng tốt làm cho **phần không thiết yếu hỏng mà phần thiết yếu vẫn đúng**. Khi không thể bảo đảm tính đúng đắn, hệ thống phải suy giảm một cách minh bạch hoặc từ chối an toàn, thay vì che sự cố dưới một kết quả thành công giả.
+**Core message:** Good fallbacks let **non-essential parts fail while essential parts stay correct**. When correctness cannot be guaranteed, the system must degrade transparently or fail safely instead of masking incidents behind fake successes.

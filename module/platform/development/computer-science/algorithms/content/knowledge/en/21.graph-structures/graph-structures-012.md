@@ -1,27 +1,27 @@
-# Giải 2-SAT qua đồ thị suy diễn và thành phần liên thông mạnh
+# Solving 2-SAT via Implication Graphs and Strongly Connected Components
 
-**2-SAT (2-satisfiability)** là bài toán xác định có tồn tại cách gán giá trị **true/false** cho các biến Boolean để **mọi mệnh đề (clause)** trong một công thức logic cùng đúng, với điều kiện **mỗi mệnh đề chứa tối đa hai literal**. Đây là một trường hợp đặc biệt quan trọng của SAT: SAT tổng quát khó hơn nhiều, nhưng **2-SAT giải được trong thời gian tuyến tính** theo số biến và mệnh đề, nhờ **đồ thị suy diễn (implication graph)** và **thành phần liên thông mạnh (Strongly Connected Components – SCC)**.
+**2-SAT (2-satisfiability)** is the problem of deciding whether there exists a **true/false** assignment to Boolean variables such that **every clause** in a logical formula is simultaneously true, given that **each clause contains at most two literals**. This is an important special case of SAT: general SAT is far harder, yet **2-SAT can be solved in linear time** in the number of variables and clauses using an **implication graph** and **Strongly Connected Components (SCCs)**.
 
-Ý tưởng cốt lõi:
+Core idea:
 
-1. Chuyển mỗi mệnh đề `(a ∨ b)` thành hai suy diễn `¬a → b` và `¬b → a`.
-2. Xem mỗi literal `x` và `¬x` như **hai đỉnh riêng biệt** của một đồ thị có hướng.
-3. Tính SCC bằng **Kosaraju** hoặc **Tarjan**.
-4. Công thức **vô nghiệm** khi và chỉ khi có biến `x` mà hai đỉnh `x` và `¬x` thuộc **cùng một SCC**.
-5. Nếu không có mâu thuẫn trên, ta có thể khôi phục một phép gán thỏa công thức từ **thứ tự topo của DAG các SCC**.
+1. Convert each clause `(a ∨ b)` into two implications `¬a → b` and `¬b → a`.
+2. Represent every literal `x` and `¬x` as **two distinct vertices** of a directed graph.
+3. Compute SCCs using **Kosaraju** or **Tarjan**.
+4. The formula is **unsatisfiable** if and only if some variable `x` has both vertices `x` and `¬x` in the **same SCC**.
+5. If no such contradiction exists, a satisfying assignment can be recovered from the **topological order of the SCC condensation DAG**.
 
-Bài học thuộc nhóm **Cấu trúc đồ thị**, tập trung vào mô hình hóa đúng logic thành cạnh có hướng, hiểu vì sao SCC phát hiện được mâu thuẫn, thứ tự đánh số SCC ảnh hưởng đến công thức gán như thế nào, và triển khai **Java 17+ dùng DFS lặp** để tránh phụ thuộc độ sâu call stack. Chương trình đầy đủ có kiểm thử độc lập bằng vét cạn mọi phép gán trên **8.580 công thức nhỏ**, trong đó có cả công thức có nghiệm và vô nghiệm.
+This lesson belongs to **Graph Structures**, focusing on encoding logic faithfully into directed edges, understanding why SCCs detect contradictions, how SCC numbering affects the assignment formula, and implementing **Java 17+ with iterative DFS** to avoid call stack depth limits. The complete program is independently verified by brute-forcing every assignment across **8,580 small formulas**, covering both satisfiable and unsatisfiable cases.
 
-## 1. Từ Boolean SAT tới 2-SAT
+## 1. From Boolean SAT to 2-SAT
 
-Một **biến Boolean** `x_i` nhận đúng một trong hai giá trị `true` hoặc `false`. Một **literal** là:
+A **Boolean variable** `x_i` takes exactly one of two values: `true` or `false`. A **literal** is:
 
-- Literal dương `x_i`: đúng khi biến `x_i=true`;
-- Literal âm `¬x_i`: đúng khi biến `x_i=false`.
+- Positive literal `x_i`: true when variable `x_i=true`;
+- Negative literal `¬x_i`: true when variable `x_i=false`.
 
-Một **mệnh đề** là phép OR của các literal; mệnh đề `(a∨b)` đúng nếu **ít nhất một** trong `a` hoặc `b` đúng. Một công thức dạng **CNF (Conjunctive Normal Form)** là phép AND của nhiều mệnh đề.
+A **clause** is the OR of literals; clause `(a∨b)` is true if **at least one** of `a` or `b` is true. A formula in **CNF (Conjunctive Normal Form)** is the AND of multiple clauses.
 
-Ví dụ công thức 2-CNF:
+2-CNF formula example:
 
 ```text
 F = (x1 ∨ x2)
@@ -30,9 +30,9 @@ F = (x1 ∨ x2)
   ∧ (¬x2 ∨ ¬x3)
 ```
 
-Ta yêu cầu **cả bốn mệnh đề** cùng đúng; chỉ cần một mệnh đề sai là toàn bộ công thức sai.
+We require **all four clauses** to be true simultaneously; if even one clause is false, the whole formula is false.
 
-Trong ví dụ này, một phép gán thỏa là:
+In this example, a satisfying assignment is:
 
 ```text
 x1 = true
@@ -40,43 +40,43 @@ x2 = true
 x3 = false
 ```
 
-Kiểm tra:
+Verification:
 
-| Mệnh đề | Giá trị dưới phép gán | Kết quả |
+| Clause | Evaluation under assignment | Result |
 | --- | --- | --- |
-| `x1 ∨ x2` | `true ∨ true` | Đúng |
-| `¬x1 ∨ x2` | `false ∨ true` | Đúng |
-| `x1 ∨ ¬x2` | `true ∨ false` | Đúng |
-| `¬x2 ∨ ¬x3` | `false ∨ true` | Đúng |
+| `x1 ∨ x2` | `true ∨ true` | True |
+| `¬x1 ∨ x2` | `false ∨ true` | True |
+| `x1 ∨ ¬x2` | `true ∨ false` | True |
+| `¬x2 ∨ ¬x3` | `false ∨ true` | True |
 
-Thực tế, ba mệnh đề đầu buộc `x1=true` và `x2=true`, mệnh đề cuối buộc `x3=false`; phép gán này là **duy nhất**. Tuy nhiên, **bài toán 2-SAT thông thường chỉ hỏi có tồn tại nghiệm hay không**, và nếu có thì đưa ra **một** phép gán. Thuật toán SCC không tự đếm tất cả nghiệm.
+In fact, the first three clauses force `x1=true` and `x2=true`, and the last forces `x3=false`; this assignment is **unique**. However, **standard 2-SAT only asks whether a solution exists**, and if so returns **one** assignment. The SCC algorithm does not automatically count all solutions.
 
-### “Tối đa hai literal” bao gồm những gì?
+### What Does "At Most Two Literals" Include?
 
-- Mệnh đề hai literal: `(x1∨¬x2)`;
-- Mệnh đề một literal `(x1)` có thể mã hóa thành `(x1∨x1)`;
-- Mệnh đề lặp `(a∨a)` tương đương một literal;
-- Mệnh đề hằng đúng `(x1∨¬x1)` không hạn chế nghiệm;
-- Công thức không có mệnh đề là **đúng với mọi phép gán**; nếu cũng không có biến thì có một phép gán rỗng.
+- Two-literal clause: `(x1∨¬x2)`;
+- Single-literal clause `(x1)` can be encoded as `(x1∨x1)`;
+- Repeated-literal clause `(a∨a)` is equivalent to a single literal;
+- Tautology clause `(x1∨¬x1)` imposes no restriction on solutions;
+- A formula with zero clauses is **true under every assignment**; if there are also zero variables, there is one empty assignment.
 
-**Không được tùy tiện áp 2-SAT cho công thức có một mệnh đề ba literal** như `(x1∨x2∨x3)`. Nó không phải mệnh đề 2-CNF, và không thể đơn giản “cắt thành hai mệnh đề hai literal” mà giữ nguyên tập nghiệm nếu không có biến phụ cùng một phép biến đổi được chứng minh.
+**Never blindly apply 2-SAT to formulas containing a three-literal clause** such as `(x1∨x2∨x3)`. That is not a 2-CNF clause, and cannot simply be "split into two two-literal clauses" while preserving solutions without auxiliary variables and a proven reduction.
 
-## 2. Phép suy diễn tương đương với một mệnh đề OR
+## 2. Implications Equivalent to an OR Clause
 
-Điểm mấu chốt là đẳng thức logic:
+The key lies in the logical equivalence:
 
 ```text
 (a ∨ b) ≡ (¬a → b) ≡ (¬b → a)
 ```
 
-Vì vậy, một mệnh đề `(a∨b)` tương đương với **cả hai** suy diễn:
+Therefore, a clause `(a∨b)` is equivalent to **both** implications:
 
 ```text
 ¬a -> b
 ¬b -> a
 ```
 
-### Kiểm tra theo bảng chân trị
+### Truth Table Check
 
 | `a` | `b` | `a∨b` | `¬a→b` | `¬b→a` |
 | --- | --- | --- | --- | --- |
@@ -85,48 +85,48 @@ Vì vậy, một mệnh đề `(a∨b)` tương đương với **cả hai** suy 
 | True | False | True | True | True |
 | True | True | True | True | True |
 
-Do đó ta có thể thay `(a∨b)` bằng **hai cạnh suy diễn** mà không làm thay đổi những phép gán nào thỏa công thức.
+Thus we can replace `(a∨b)` with **two implication edges** without changing which assignments satisfy the formula.
 
-**Đừng đảo chiều suy diễn:** Với `a∨b`, hai cạnh đúng là `¬a→b` và `¬b→a`; không phải `a→b` và `b→a`. Nếu chuyển sai cạnh, đồ thị không còn mô tả đúng mệnh đề.
+**Do not flip implication direction:** For `a∨b`, the two correct edges are `¬a→b` and `¬b→a`, never `a→b` and `b→a`. Incorrect edges mean the graph no longer represents the clause.
 
-### Ý nghĩa khi duyệt đồ thị
+### Graph Traversal Meaning
 
-Một cạnh có hướng `u→v` nói rằng:
+A directed edge `u→v` states:
 
-> Nếu literal `u` đúng thì literal `v` **phải đúng**.
+> If literal `u` is true, then literal `v` **must be true**.
 
-Nếu `u` sai, cạnh không bắt buộc `v` phải đúng hay sai. Vì vậy **sự tồn tại cạnh không phải phép gán Boolean**, mà là một ràng buộc mà mọi phép gán thỏa công thức phải tôn trọng.
+If `u` is false, the edge places no requirement on whether `v` is true or false. Thus **an edge's existence is not a Boolean assignment**, but a constraint every satisfying assignment must obey.
 
-Một đường đi có hướng:
+A directed path:
 
 ```text
 u -> p -> q -> v
 ```
 
-đại diện cho suy diễn bắc cầu: nếu `u` đúng thì `v` cũng phải đúng.
+represents transitive implication: if `u` is true, then `v` must also be true.
 
-### Ví dụ chuyển mệnh đề
+### Clause Conversion Example
 
-Mệnh đề:
+Clause:
 
 ```text
 (x1 ∨ ¬x2)
 ```
 
-tạo hai cạnh:
+generates two edges:
 
 ```text
 ¬x1 -> ¬x2
  x2 ->  x1
 ```
 
-Nếu `x2=true` thì `x1` phải true, bởi nếu `x1=false`, cả hai literal trong mệnh đề đều sai. Mặt khác, nếu `x1=false` thì `x2` phải false. Hai hướng là dạng **phản vị (contrapositive)** của cùng một điều kiện.
+If `x2=true` then `x1` must be true, because if `x1=false`, both literals in the clause would be false. Conversely, if `x1=false` then `x2` must be false. The two directions are **contrapositives** of the same condition.
 
-## 3. Hai đỉnh cho mỗi biến: ánh xạ literal chính xác
+## 3. Two Vertices per Variable: Accurate Literal Mapping
 
-Với `n` biến `x1,...,xn`, đồ thị suy diễn có đúng **`2n` đỉnh**, vì mỗi biến cần đỉnh cho hai literal trái dấu.
+With `n` variables `x1,...,xn`, the implication graph has exactly **`2n` vertices**, because each variable needs nodes for both opposite literals.
 
-Quy ước của chương trình Java:
+Convention used in the Java program:
 
 ```text
 x1 = true  -> node 1
@@ -140,15 +140,15 @@ xi = false -> node 2*(i-1)
 xi = true  -> node 2*(i-1)+1
 ```
 
-Với đánh số biến `i=1..n`, ta dùng **literal số nguyên có dấu**:
+With 1-based variables `i=1..n`, we use **signed integer literals**:
 
-- `+i` đại diện `x_i`;
-- `−i` đại diện `¬x_i`;
-- `0` là **không hợp lệ**, vì không có biến `x0` trong quy ước.
+- `+i` represents `x_i`;
+- `−i` represents `¬x_i`;
+- `0` is **invalid**, as there is no variable `x0` in this convention.
 
-Ví dụ:
+Example:
 
-| Literal | Số nguyên | Đỉnh |
+| Literal | Integer | Node |
 | --- | ---: | ---: |
 | `¬x1` | −1 | 0 |
 | `x1` | +1 | 1 |
@@ -157,39 +157,39 @@ Ví dụ:
 | `¬x3` | −3 | 4 |
 | `x3` | +3 | 5 |
 
-Nếu `node` là mã của một literal, mã của **literal phủ định** chính là:
+If `node` encodes a literal, the code of its **negated literal** is simply:
 
 ```java
 int negatedNode = node ^ 1;
 ```
 
-Điều này đúng vì hai node của cùng biến là cặp số liên tiếp **chẵn/lẻ**: `0↔1`, `2↔3`, ... . XOR với 1 chỉ đảo bit thấp nhất.
+This works because the two nodes of the same variable are consecutive **even/odd** pairs: `0↔1`, `2↔3`, ... . XOR with 1 flips just the lowest bit.
 
-### Tại sao phải nhất quán một quy ước?
+### Why Must One Convention Be Used Consistently?
 
-Có nhiều cách ánh xạ hợp lệ. Một số lời giải dùng `2*i` cho **true** và `2*i+1` cho **false**, một số khác đảo lại. Cả hai đều được nếu **toàn bộ chương trình nhất quán**.
+Multiple valid mappings exist. Some implementations use `2*i` for **true** and `2*i+1` for **false**, while others swap them. Either works as long as **the entire program is consistent**.
 
-Trong bài này:
+In this lesson:
 
 ```text
 nodeFalse(i) = 2*i
 nodeTrue(i)  = 2*i+1
 
-i là chỉ số biến 0-based trong Java.
+where i is the 0-based variable index in Java.
 ```
 
-Vì vậy:
+Hence:
 
 ```java
 int node = 2 * (absLiteral - 1)
          + (literal > 0 ? 1 : 0);
 ```
 
-**Đừng copy nửa đầu ánh xạ từ một tutorial và nửa cuối phép khôi phục nghiệm từ tutorial khác.** Một dấu `>` hoặc `<` ở công thức khôi phục nghiệm có thể phụ thuộc cách đánh số SCC và cách map true/false.
+**Never copy the mapping half from one tutorial and the assignment-recovery half from another.** A `>` vs. `<` sign in assignment recovery depends on both SCC numbering order and true/false mapping.
 
-### Tránh lỗi `Math.abs(Integer.MIN_VALUE)`
+### Avoiding the `Math.abs(Integer.MIN_VALUE)` Bug
 
-`Math.abs(Integer.MIN_VALUE)` khi làm việc trên `int` vẫn có thể cho kết quả âm do tràn. Để xác thực literal một cách an toàn, chuyển sang `long` trước:
+`Math.abs(Integer.MIN_VALUE)` on `int` still yields a negative number due to overflow. To validate a literal safely, cast to `long` first:
 
 ```java
 long index = Math.abs((long) literal);
@@ -198,145 +198,145 @@ if (index < 1 || index > variableCount) {
 }
 ```
 
-Sau khi biết `index≤n` với n đã kiểm tra giới hạn cấp phát, mới ép kiểu `int` để tính node.
+Only after confirming `index≤n` with `n` already bounds-checked for allocation should you cast to `int` to compute the node.
 
-## 4. Tạo đồ thị suy diễn và đồ thị đảo cạnh
+## 4. Building the Implication Graph and Transpose Graph
 
-Với mỗi mệnh đề `(a∨b)`:
+For each clause `(a∨b)`:
 
-1. Lấy node của `a` và `b`.
-2. Thêm cạnh `neg(a)→b`.
-3. Thêm cạnh `neg(b)→a`.
+1. Obtain nodes for `a` and `b`.
+2. Add edge `neg(a)→b`.
+3. Add edge `neg(b)→a`.
 
-Một mệnh đề có thể sinh **hai cạnh giống nhau**, ví dụ `(x1∨x1)` tạo `¬x1→x1` hai lần. Điều này không làm sai thuật toán SCC; nó chỉ làm nhiều mục cạnh hơn. Có thể khử trùng nếu tối ưu bộ nhớ, nhưng không cần thiết cho tính đúng.
+A clause may produce **two identical edges**, e.g. `(x1∨x1)` adds `¬x1→x1` twice. This does not break SCC algorithms; it just adds extra adjacency entries. Deduplication can save memory if desired, though it is unnecessary for correctness.
 
-Giả sử có `m` mệnh đề (mỗi mệnh đề hai literal, cho phép hai literal bằng nhau). Đồ thị có:
-
-```text
-V = 2*n nút
-E = 2*m cạnh được thêm, tính cả cạnh có thể trùng
-```
-
-Cả **Kosaraju** và **Tarjan** tìm SCC trong **`O(V+E)=O(n+m)`** với danh sách kề.
-
-### Đồ thị đảo (*transpose graph*)
-
-Để chạy Kosaraju, ngoài graph gốc `G` cần đồ thị `Gᵀ` có **mọi cạnh đảo chiều**:
+Suppose there are `m` clauses (each with two literals, possibly identical). The graph has:
 
 ```text
-Nếu G chứa u -> v
-thì Gᵀ chứa v -> u.
+V = 2*n nodes
+E = 2*m added edges, including possible duplicates
 ```
 
-Khi thêm một cạnh `u→v`, ta có thể đồng thời:
+Both **Kosaraju** and **Tarjan** find SCCs in **`O(V+E)=O(n+m)`** using adjacency lists.
+
+### Transpose Graph
+
+To run Kosaraju, besides the original graph `G`, we need `Gᵀ` with **all edges reversed**:
+
+```text
+If G contains u -> v
+then Gᵀ contains v -> u.
+```
+
+When adding an edge `u→v`, we can simultaneously update both:
 
 ```java
 graph.get(u).add(v);
 reversed.get(v).add(u);
 ```
 
-Đảo cạnh **không có nghĩa phủ định literal**. Đây là hai phép toán hoàn toàn khác:
+Reversing edges **does not mean negating literals**. These are two completely separate operations:
 
-- `node ^ 1`: đổi `x` thành `¬x` hoặc ngược lại;
-- `Gᵀ`: giữ nguyên node nhưng đảo **hướng của mọi cạnh**.
+- `node ^ 1`: flips `x` to `¬x` or vice versa;
+- `Gᵀ`: keeps nodes identical while reversing **every edge's direction**.
 
-Nhầm hai phép này là lỗi rất thường gặp.
+Confusing these two operations is a very common mistake.
 
-### Tính phản vị của các cạnh
+### Contrapositive Symmetry of Edges
 
-Với mệnh đề `a∨b`, cạnh `¬a→b` luôn đi cùng cạnh `¬b→a`. Hai cạnh đó có quan hệ:
-
-```text
-u -> v  đi cùng  ¬v -> ¬u.
-```
-
-Quan hệ này là một điều kiện cấu trúc quan trọng của đồ thị suy diễn 2-SAT. Nó góp phần bảo đảm rằng khi ta chọn literal theo thứ tự SCC, phép gán thu được tôn trọng **mọi suy diễn**.
-
-## 5. Thành phần liên thông mạnh: công cụ để phát hiện mâu thuẫn
-
-Trong đồ thị có hướng, hai đỉnh `u` và `v` thuộc cùng một **SCC** khi:
+For clause `a∨b`, edge `¬a→b` is always paired with `¬b→a`. Those two edges obey:
 
 ```text
-Có đường đi có hướng từ u tới v
-và
-có đường đi có hướng từ v tới u.
+u -> v  paired with  ¬v -> ¬u.
 ```
 
-Một SCC là tập lớn nhất thỏa tính **đi tới được lẫn nhau**.
+This skew-symmetry is a fundamental structural property of 2-SAT implication graphs. It ensures that assigning literals by SCC topological order satisfies **all implications**.
 
-Đặc biệt, nếu `x` và `¬x` cùng một SCC, tồn tại cả hai đường:
+## 5. Strongly Connected Components: Detecting Contradictions
+
+In a directed graph, two vertices `u` and `v` share an **SCC** when:
+
+```text
+A directed path exists from u to v
+and
+a directed path exists from v to u.
+```
+
+An SCC is a maximal set under **mutual reachability**.
+
+Specifically, if `x` and `¬x` share an SCC, both paths exist:
 
 ```text
 x  -> ... -> ¬x
 ¬x -> ... ->  x
 ```
 
-Nếu chọn `x=true`, đường đầu buộc `¬x=true`, mâu thuẫn. Nếu chọn `x=false` (tức `¬x=true`), đường thứ hai buộc `x=true`, cũng mâu thuẫn.
+If we set `x=true`, the first path forces `¬x=true`, a contradiction. If we set `x=false` (meaning `¬x=true`), the second path forces `x=true`, also a contradiction.
 
-Vậy:
+Thus:
 
 ```text
-Nếu SCC(x) == SCC(¬x)
-thì công thức không có phép gán thỏa.
+If SCC(x) == SCC(¬x)
+then the formula has no satisfying assignment.
 ```
 
-Và định lý đầy đủ của 2-SAT cho biết chiều ngược cũng đúng:
+And the full 2-SAT theorem states the converse holds as well:
 
 ```text
-F là 2-CNF satisfiable
-    khi và chỉ khi
-với mọi biến x_i:
+F is 2-CNF satisfiable
+    if and only if
+for every variable x_i:
     SCC(x_i) != SCC(¬x_i)
 ```
 
-Phần “nếu không trùng SCC thì có thể gán được” không phải điều hiển nhiên chỉ từ một ví dụ; nó cần tính chất **thứ tự của DAG các SCC**. Chúng ta sẽ chứng minh và dùng để dựng nghiệm ở mục 7–9.
+The "if no shared SCC then a valid assignment exists" half is not obvious from one example alone; it relies on the **topological ordering of the SCC DAG**. We prove it and construct the assignment in Sections 7–9.
 
-### Ví dụ vô nghiệm chỉ có một biến
+### Unsatisfiable Single-Variable Example
 
-Công thức:
+Formula:
 
 ```text
 (x1 ∨ x1) ∧ (¬x1 ∨ ¬x1)
 ```
 
-tương đương:
+equivalent to:
 
 ```text
 x1 ∧ ¬x1
 ```
 
-Đồ thị có hai loại cạnh:
+The graph has two implications:
 
 ```text
 ¬x1 -> x1
  x1 -> ¬x1
 ```
 
-Hai literal nằm cùng SCC. Dù thử true hay false, luôn có một mệnh đề sai. Kết quả thuật toán là **UNSAT**.
+Both literals lie in the same SCC. Whether testing true or false, one clause always fails. The algorithm returns **UNSAT**.
 
-### Cạnh tự thân không đồng nghĩa mâu thuẫn
+### Self-Loops Do Not Imply Contradiction
 
-Mệnh đề `(x1∨¬x1)` là **hằng đúng**. Nó tạo các cạnh tự thân:
+Clause `(x1∨¬x1)` is a **tautology**. It produces self-loops:
 
 ```text
 x1  -> x1
 ¬x1 -> ¬x1
 ```
 
-Đây là các self-loop trên **hai node khác nhau**, **không** tạo đường `x1↔¬x1`. SCC của literal và phủ định có thể vẫn khác nhau; công thức này **SAT**.
+These are self-loops on **two distinct nodes**, **not** creating any path `x1↔¬x1`. The SCCs of the literal and its negation stay distinct; this formula is **SAT**.
 
-**Đừng coi bất kỳ chu trình nào trong đồ thị suy diễn là UNSAT.** Chu trình giữa các literal khác nhau chỉ nói rằng chúng tương đương theo suy diễn. UNSAT xảy ra chính xác khi **một literal và phủ định của chính nó** bị gom chung SCC.
+**Never treat just any cycle in an implication graph as UNSAT.** A cycle among distinct literals simply means they are logically equivalent by implication. UNSAT happens strictly when **a literal and its own negation** land in the same SCC.
 
-## 6. Kosaraju: hai lượt DFS để phân rã SCC
+## 6. Kosaraju: Two DFS Passes to Decompose SCCs
 
-Kosaraju là một thuật toán SCC gồm hai lượt DFS:
+Kosaraju is an SCC algorithm consisting of two DFS passes:
 
-1. Chạy DFS trên **đồ thị gốc `G`**, ghi danh sách các đỉnh **theo thứ tự kết thúc** (*finish order/postorder*).
-2. Đảo thứ tự finish order, rồi chạy DFS trên **đồ thị đảo `Gᵀ`**. Mỗi lần bắt đầu DFS từ node chưa được gán SCC sẽ tìm đúng **một SCC mới**.
+1. Run DFS on the **original graph `G`**, recording vertices in **finish order** (*postorder*).
+2. Reverse the finish order, then run DFS on the **transpose graph `Gᵀ`**. Each new DFS started from an unassigned node finds **one complete SCC**.
 
-### Lượt 1: thứ tự kết thúc
+### Pass 1: Finish Order
 
-Ví dụ DFS đệ quy:
+Recursive DFS sketch:
 
 ```text
 dfs1(u):
@@ -344,16 +344,16 @@ dfs1(u):
     for v in G[u]:
         if not visited[v]:
             dfs1(v)
-    finishOrder.add(u)   // Sau khi xử lý mọi cạnh đi ra
+    finishOrder.add(u)   // After processing all outgoing edges
 
 for u = 0..2n-1:
     if not visited[u]:
         dfs1(u)
 ```
 
-**Không phải thứ tự phát hiện.** Nếu thêm node vào finish order ngay khi vào DFS, thuật toán Kosaraju có thể nhóm SCC sai. Phải thêm sau khi mọi lời gọi con kết thúc.
+**Not discovery order.** Adding a node to `finishOrder` upon entering DFS breaks Kosaraju's SCC grouping. It must be added only after all recursive child calls finish.
 
-### Lượt 2: đồ thị đảo, duyệt ngược finish order
+### Pass 2: Transpose Graph, Reverse Finish Order
 
 ```text
 component[0..2n-1] = -1
@@ -364,106 +364,106 @@ for u in reverse(finishOrder):
         continue
 
     dfs2(G_transpose, u):
-        gán mọi node tới được chưa gán
-        cùng component ID = componentCount
+        assign every reachable unassigned node
+        the same component ID = componentCount
 
     componentCount++
 ```
 
-Chú ý lượt 2 dùng **cạnh đã đảo**, không tiếp tục dùng graph gốc. Nếu chạy hai lượt trên cùng graph, kết quả không còn là phân hoạch SCC của Kosaraju.
+Notice pass 2 uses **reversed edges**, not the original graph. Running both passes on the same graph does not yield Kosaraju's SCC partition.
 
-### Vì sao lượt 2 không kéo sang SCC khác một cách sai?
+### Why Doesn't Pass 2 Leak Incorrectly into Other SCCs?
 
-Co mỗi SCC của `G` thành một siêu đỉnh, thu được **đồ thị ngưng tụ SCC (condensation graph)**. Đồ thị này luôn là DAG: nếu giữa các SCC có chu trình thì các SCC đó thực ra reachable hai chiều và phải gộp thành một SCC.
+Contracting each SCC of `G` into a super-vertex gives the **SCC condensation graph**. This graph is always a DAG: any cycle among SCCs would make those SCCs mutually reachable and force them into one SCC.
 
-Lượt DFS đầu tạo thứ tự kết thúc giúp lượt hai (trên đồ thị đảo) xét các SCC theo một thứ tự không cho phép DFS thứ hai “tràn” sang SCC chưa được gán khác. Mỗi nhóm thu được vì thế là một SCC.
+The finish order from pass 1 ensures pass 2 (on the transpose) visits SCCs in an order that prevents DFS from "spilling" into another unassigned SCC. Each collected group is therefore an exact SCC.
 
-Với chính **quy ước của chương trình dưới đây** — lượt một DFS **trên G**, lượt hai trên **Gᵀ** theo finish giảm dần, đánh số SCC từ 0 tăng dần — ID của SCC đi theo một thứ tự tô-pô **từ nguồn tới đích** trong condensation graph của G:
+Under the exact **convention of the program below**—pass 1 DFS **on `G`**, pass 2 on **`Gᵀ`** in decreasing finish order, numbering SCCs upward from 0—SCC IDs follow a topological order **from sources to sinks** in the condensation graph of `G`:
 
 ```text
-Nếu có cạnh u -> v nối hai SCC khác nhau:
+If an edge u -> v connects two distinct SCCs:
     component[u] < component[v]
 ```
 
-Đây là chi tiết cực kỳ quan trọng khi khôi phục phép gán. Nếu bạn đổi thứ tự hai lượt Kosaraju, hoặc dùng Tarjan với chính sách đánh số khác, dấu bất đẳng thức trong công thức chọn true/false có thể phải **đảo lại**.
+This detail is critical when recovering the assignment. If you swap the two Kosaraju passes or use Tarjan with different numbering, the inequality direction in the true/false assignment check may need to be **flipped**.
 
-### Vì sao dùng DFS lặp trong Java?
+### Why Use Iterative DFS in Java?
 
-Đồ thị suy diễn có thể có hàng trăm nghìn đỉnh. Nếu nó chứa đường DFS rất dài, lời gọi đệ quy Java có thể gây `StackOverflowError`. Ví dụ chọn:
+Implication graphs can contain hundreds of thousands of vertices. With a very long implication chain, recursive Java calls can trigger `StackOverflowError`. Consider:
 
 ```text
 x1 -> x2 -> x3 -> ... -> xN
 ```
 
-Một DFS đệ quy từ `x1` có độ sâu gần N.
+A recursive DFS from `x1` reaches depth near `N`.
 
-Mã mẫu dùng:
+The sample code uses:
 
-- **Frame(vertex, nextIndex)** cho DFS lượt 1 để biết chính xác lúc kết thúc node;
-- **ArrayDeque<Integer>** cho lượt 2 trên đồ thị đảo, vì lượt này chỉ cần gom thành phần, không cần finish order mới.
+- **`Frame(vertex, nextIndex)`** for pass 1 DFS to record exact finish order;
+- **`ArrayDeque<Integer>`** for pass 2 on the transpose, since pass 2 only collects component members and needs no new finish order.
 
-Cả hai vẫn có độ phức tạp tuyến tính `O(n+m)`, nhưng stack do chương trình quản lý trên heap thay vì dựa vào call stack JVM.
+Both remain linear `O(n+m)` while storing stacks on the heap instead of relying on the JVM call stack.
 
-## 7. Từ SCC sang phép gán Boolean
+## 7. From SCCs to a Boolean Assignment
 
-Sau khi tính SCC, kiểm tra mọi biến `i`:
+After computing SCCs, check every variable `i`:
 
 ```text
 falseNode = 2*i
 trueNode  = 2*i+1
 
-Nếu component[falseNode] == component[trueNode]:
+If component[falseNode] == component[trueNode]:
     UNSAT
 ```
 
-Nếu không mâu thuẫn, ta cần chọn true hoặc false cho từng biến để thỏa **tất cả cạnh suy diễn**.
+If no contradiction exists, choose true or false for each variable to satisfy **every implication edge**.
 
-Với cách đánh số component của Kosaraju ở mục 6 (ID nhỏ ở phía nguồn, ID lớn ở phía đích), phép gán hợp lệ là:
+With Kosaraju component numbering from Section 6 (smaller IDs toward sources, larger IDs toward sinks), a valid assignment is:
 
 ```java
 values[i] = component[2 * i + 1] > component[2 * i];
 ```
 
-Nghĩa là chọn **literal nằm trong SCC có ID lớn hơn** của cặp `x_i`/`¬x_i` làm literal đúng.
+That means selecting the **literal in the SCC with the larger ID** out of the pair `x_i`/`¬x_i` to be true.
 
-### Ví dụ với một unit clause
+### Unit Clause Example
 
-Công thức `(x1∨x1)` tạo cạnh `¬x1→x1`. Hai SCC khác nhau, và vì cạnh từ phủ định tới literal dương:
+Formula `(x1∨x1)` adds edge `¬x1→x1`. The two SCCs differ, and since the edge runs from the negation to the positive literal:
 
 ```text
 component[¬x1] < component[x1]
 ```
 
-Nên `component[x1]>component[¬x1]`, thuật toán gán `x1=true` như yêu cầu.
+Hence `component[x1]>component[¬x1]`, so the algorithm assigns `x1=true` as required.
 
-Ngược lại, công thức `(¬x1∨¬x1)` tạo `x1→¬x1`; component của phủ định lớn hơn, thuật toán gán `x1=false`.
+Conversely, `(¬x1∨¬x1)` adds `x1→¬x1`; the negation's component is larger, so the algorithm assigns `x1=false`.
 
-### Vì sao công thức này không chỉ là mẹo?
+### Why Is This Formula More Than Just a Trick?
 
-Trong SCC condensation DAG, chọn literal thuộc SCC có thứ tự topo **muộn hơn** của cặp phủ định. Nếu phép gán làm một cạnh `u→v` bị vi phạm, nghĩa là `u=true` nhưng `v=false`.
+In the SCC condensation DAG, we pick whichever literal of an opposite pair lies in the topologically **later** SCC. Suppose for contradiction an edge `u→v` were violated, meaning `u=true` yet `v=false`.
 
-Do quy tắc chọn “SCC ID lớn hơn”:
+By the "larger SCC ID" rule:
 
 ```text
 component[u]  > component[¬u]
 component[¬v] > component[v]
 ```
 
-Vì hai cạnh phản vị luôn cùng tồn tại:
+Because contrapositive edges always coexist:
 
 ```text
 u  -> v
 ¬v -> ¬u
 ```
 
-Và theo topo của SCC:
+And by topological ordering of SCCs:
 
 ```text
 component[u]  <= component[v]
 component[¬v] <= component[¬u]
 ```
 
-Gộp các bất đẳng thức:
+Chaining these inequalities yields:
 
 ```text
 component[u] > component[¬u]
@@ -472,15 +472,15 @@ component[u] > component[¬u]
              >= component[u]
 ```
 
-Vô lý. Vậy **không có cạnh nào bị vi phạm**, nên mọi mệnh đề (tương đương với các cạnh của nó) đều đúng.
+Contradiction. Thus **no implication edge is violated**, so every clause (equivalent to its edges) is satisfied.
 
-Đây là lập luận xây dựng được một nghiệm mỗi khi **không có cặp literal/phủ định nằm chung SCC**, hoàn tất chứng minh chiều ngược của định lý 2-SAT.
+This constructively produces a valid assignment whenever **no variable and its negation share an SCC**, completing the reverse direction of the 2-SAT theorem.
 
-**Lưu ý:** Bất đẳng thức giữa hai SCC được phép dùng `≤` trong chứng minh khi cạnh nối hai đỉnh trong cùng SCC; với cạnh nối SCC khác nhau thì thứ tự là nghiêm ngặt. Mâu thuẫn vẫn đúng.
+**Note:** Inequalities between two SCCs allow `≤` in the proof when an edge connects two vertices in the same SCC; for edges between distinct SCCs the order is strict. The contradiction holds either way.
 
-## 8. Ví dụ tính đồ thị suy diễn từ đầu tới cuối
+## 8. End-to-End Implication Graph Walkthrough
 
-Xét lại công thức ba biến:
+Revisit the three-variable formula:
 
 ```text
 F = ( x1 ∨  x2)
@@ -489,28 +489,28 @@ F = ( x1 ∨  x2)
   ∧ (¬x2 ∨ ¬x3)
 ```
 
-Ánh xạ node:
+Node mapping:
 
 ```text
 ¬x1:0, x1:1, ¬x2:2, x2:3, ¬x3:4, x3:5
 ```
 
-Các cạnh suy diễn cho từng mệnh đề:
+Implication edges per clause:
 
-| Mệnh đề | Cạnh 1 | Cạnh 2 |
+| Clause | Edge 1 | Edge 2 |
 | --- | --- | --- |
 | `x1∨x2` | `¬x1→x2` (0→3) | `¬x2→x1` (2→1) |
 | `¬x1∨x2` | `x1→x2` (1→3) | `¬x2→¬x1` (2→0) |
 | `x1∨¬x2` | `¬x1→¬x2` (0→2) | `x2→x1` (3→1) |
 | `¬x2∨¬x3` | `x2→¬x3` (3→4) | `x3→¬x2` (5→2) |
 
-Ta có:
+Observe:
 
-- `x1` và `x2` thuộc cùng SCC, vì `x1→x2` và `x2→x1`.
-- `¬x1` và `¬x2` thuộc cùng SCC, vì `¬x1→¬x2` và `¬x2→¬x1`.
-- Các cạnh từ SCC phủ định tới SCC dương, và từ `x2` tới `¬x3`, buộc `x1=true`, `x2=true`, `x3=false`.
+- `x1` and `x2` share an SCC, because `x1→x2` and `x2→x1`.
+- `¬x1` and `¬x2` share an SCC, because `¬x1→¬x2` and `¬x2→¬x1`.
+- Edges from the negated SCC to the positive SCC, and from `x2` to `¬x3`, force `x1=true`, `x2=true`, `x3=false`.
 
-Một lượt Kosaraju với thứ tự node tăng và danh sách cạnh giữ theo thứ tự thêm trong code cho mảng SCC:
+Running Kosaraju with ascending node order and edge-insertion adjacency order yields SCC array:
 
 ```text
 Node index:       [0, 1, 2, 3, 4, 5]
@@ -518,7 +518,7 @@ Literal:          [¬x1,x1,¬x2,x2,¬x3,x3]
 Component ID:     [1, 2, 1, 2, 3, 0]
 ```
 
-So sánh:
+Comparing:
 
 ```text
 x1: component[true]=2 > component[false]=1 -> true
@@ -526,132 +526,132 @@ x2: component[true]=2 > component[false]=1 -> true
 x3: component[true]=0 < component[false]=3 -> false
 ```
 
-Đó là phép gán:
+That yields assignment:
 
 ```text
 [true, true, false]
 ```
 
-**ID SCC chỉ là số thứ tự nội bộ**, không phải nhãn toán học cố định của thành phần. Nếu đổi thứ tự DFS hoặc adjacency, ID và thứ tự các SCC không ràng buộc có thể khác, trong khi phép gán trả về vẫn đúng. Chương trình mẫu giữ cùng thứ tự thêm cạnh để có output xác định.
+**SCC IDs are internal sequence numbers**, not fixed mathematical labels of components. Changing DFS or adjacency order can change unconstrained SCC IDs, while the returned assignment remains valid. The sample program preserves insertion order for deterministic output.
 
-## 9. Chứng minh đầy đủ, đúng đắn và tính kết thúc
+## 9. Completeness, Soundness, and Termination Proofs
 
-### Mệnh đề A — đồ thị mã hóa chính xác 2-CNF
+### Proposition A — The Graph Faithfully Encodes 2-CNF
 
-Với từng clause `(a∨b)`, nó sai chỉ khi `a=false` và `b=false`. Trong trường hợp đó, `¬a=true` nhưng `b=false`, nên cạnh `¬a→b` bị vi phạm; tương tự cho cạnh còn lại. Nếu clause đúng, cả hai suy diễn tương đương đều đúng.
+A clause `(a∨b)` evaluates to false iff `a=false` and `b=false`. In that case, `¬a=true` while `b=false`, violating edge `¬a→b` (and likewise the other edge). Whenever the clause is true, both equivalent implications hold.
 
-Vậy **một phép gán thỏa mọi clause khi và chỉ khi nó tôn trọng mọi cạnh của implication graph**.
+Hence **an assignment satisfies all clauses if and only if it respects every edge of the implication graph**.
 
-### Mệnh đề B — SCC chứa `x` và `¬x` dẫn đến UNSAT
+### Proposition B — An SCC Containing Both `x` and `¬x` Implies UNSAT
 
-Cùng SCC nghĩa là có hai đường suy diễn `x⇒¬x` và `¬x⇒x`. Mọi phép gán chọn một trong `x` và `¬x` là true; đường tương ứng sẽ buộc literal đối lập true, mâu thuẫn. Do đó không tồn tại phép gán.
+Sharing an SCC means both implication chains `x⇒¬x` and `¬x⇒x` exist. Every assignment sets either `x` or `¬x` true; the corresponding chain forces the opposite literal true, a contradiction. Thus no satisfying assignment exists.
 
-### Mệnh đề C — không có cặp mâu thuẫn thì SAT
+### Proposition C — No Contradictory Pair Implies SAT
 
-Đồ thị SCC ngưng tụ là DAG. Dưới cách đánh số Kosaraju được quy định, mọi cạnh giữa SCC hướng từ ID nhỏ sang ID lớn. Chọn true cho literal trong SCC có ID lớn hơn của mỗi cặp đối lập. Chứng minh phản chứng ở mục 7 cho thấy **không cạnh suy diễn nào** có nguồn true và đích false. Theo mệnh đề A, mọi clause đều đúng.
+The SCC condensation graph is a DAG. Under the specified Kosaraju numbering, all inter-SCC edges run from smaller ID to larger ID. Setting the literal in the larger-ID SCC of each opposite pair true guarantees by the contradiction proof in Section 7 that **no implication edge** goes from true to false. By Proposition A, all clauses hold.
 
-### Mệnh đề D — thuật toán kết thúc
+### Proposition D — Termination
 
-- Đồ thị có hữu hạn `2n` node và `2m` cạnh.
-- Trong DFS lượt 1, mỗi node được đánh dấu visited **trước khi đưa vào stack**, nên không push lại.
-- Trong lượt 2, mỗi node được gán component ID **trước khi push**, nên không gán hoặc push lại.
-- Mỗi frame duyệt hữu hạn hàng xóm và được pop sau khi xét hết.
-- Vòng kiểm tra cuối cùng duyệt đúng `n` cặp literal.
+- The graph has finitely many `2n` nodes and `2m` edges.
+- In pass 1 DFS, each node is marked visited **before being pushed**, so it is never pushed twice.
+- In pass 2, each node receives its component ID **before being pushed**, preventing duplicate pushes or reassignments.
+- Each frame inspects finitely many neighbors and pops once exhausted.
+- The final loop inspects exactly `n` literal pairs.
 
-Do đó hai lượt DFS và bước dựng nghiệm đều kết thúc.
+Thus both DFS passes and assignment recovery terminate.
 
-### Bốn loại kết quả cần phân biệt
+### Four Outcome Types to Distinguish
 
-1. **SAT, một nghiệm:** đủ để trả lời bài toán quyết định 2-SAT và chứng minh tồn tại.
-2. **UNSAT:** có ít nhất một `x` và `¬x` trong cùng SCC.
-3. **SAT, nhiều nghiệm:** thuật toán chọn **một** nghiệm nhưng không khẳng định duy nhất.
-4. **Đếm tổng số nghiệm:** là bài toán khác. Dù kiểm tra thỏa mãn 2-SAT là đa thức, **đếm số nghiệm (#2-SAT)** khó hơn nhiều nói chung; đừng lấy số SCC hay số biến làm số nghiệm.
+1. **SAT, one witness:** suffices to answer the 2-SAT decision problem and prove satisfiability.
+2. **UNSAT:** at least one `x` and `¬x` share an SCC.
+3. **SAT, multiple solutions:** the algorithm outputs **one** solution without claiming uniqueness.
+4. **Counting all solutions:** a different problem. Although 2-SAT feasibility is polynomial, **counting solutions (#2-SAT)** is far harder in general; never treat SCC count or variable count as the solution count.
 
-Nếu cần biết một biến có bắt buộc true/false, có thể thử thêm đơn vị phủ định hoặc đơn vị khẳng định rồi chạy lại 2-SAT cho công thức đã gia cố. Cụ thể, khi `F` đang SAT, `x` bị buộc true nếu `F∧¬x` UNSAT. Cách này đúng nhưng đắt hơn việc chỉ lấy một nghiệm; không suy ra tính bắt buộc của từng biến chỉ từ phép gán đầu tiên.
+To test whether a specific variable is forced true or false, add the negated or affirmed unit clause and re-run 2-SAT on the augmented formula. Specifically, when `F` is SAT, `x` is forced true iff `F∧¬x` is UNSAT. This works yet costs more than finding a single solution; never infer whether a variable is forced solely from the first assignment returned.
 
-## 10. Các mẫu ràng buộc thực tế thành 2-SAT
+## 10. Real-World Constraint Patterns in 2-SAT
 
-Giả sử mỗi biến `x_i` biểu diễn một quyết định có/không. Những quy tắc sau mã hóa được trực tiếp bằng các clause tối đa hai literal:
+Suppose each variable `x_i` represents a yes/no choice. The following rules encode directly as clauses of at most two literals:
 
-| Yêu cầu | Clause 2-CNF | Ý nghĩa |
+| Requirement | 2-CNF clause | Meaning |
 | --- | --- | --- |
-| Chọn ít nhất một trong A,B | `A∨B` | Không được cả hai false |
-| Không được chọn cả A và B | `¬A∨¬B` | At most one |
-| A kéo theo B | `¬A∨B` | Nếu A true thì B true |
-| A và B phải có cùng giá trị | `(¬A∨B)∧(¬B∨A)` | `A↔B` |
-| Chính xác một trong A,B | `(A∨B)∧(¬A∨¬B)` | XOR hai biến |
-| Bắt buộc A | `(A∨A)` | Unit clause |
-| Bắt buộc không chọn A | `(¬A∨¬A)` | Unit clause |
-| A hoặc phủ định A | `(A∨¬A)` | Tautology; không thêm điều kiện hữu ích |
+| Pick at least one of A, B | `A∨B` | Both cannot be false |
+| Pick at most one of A, B | `¬A∨¬B` | At most one |
+| A implies B | `¬A∨B` | If A is true, B is true |
+| A and B must match | `(¬A∨B)∧(¬B∨A)` | `A↔B` |
+| Exactly one of A, B | `(A∨B)∧(¬A∨¬B)` | Two-variable XOR |
+| Force A | `(A∨A)` | Unit clause |
+| Force not A | `(¬A∨¬A)` | Unit clause |
+| A or not A | `(A∨¬A)` | Tautology; adds no constraint |
 
-Ví dụ **chính xác một trong hai** khác với “ít nhất một”:
+Note **exactly one of two** differs from "at least one":
 
 ```text
 ExactlyOne(A,B)
 = (A∨B) ∧ (¬A∨¬B)
 ```
 
-Công thức có hai nghiệm: `(A=true,B=false)` và `(A=false,B=true)`. Chỉ có `(A∨B)` thì cả `(true,true)` cũng hợp lệ.
+This formula has two solutions: `(A=true,B=false)` and `(A=false,B=true)`. With only `(A∨B)`, `(true,true)` would also satisfy it.
 
-### Ràng buộc không tự mã hóa thành một clause 2-SAT
+### Constraints That Do Not Directly Encode as Single 2-SAT Clauses
 
-“Ít nhất một trong ba `A∨B∨C`” là mệnh đề ba literal, không phải một clause 2-SAT. “Chọn đúng hai trong mười người” là ràng buộc lực lượng (cardinality) không tự nhiên có biểu diễn trực tiếp bằng một clause hai literal.
+"At least one of three `A∨B∨C`" is a three-literal clause, not a 2-SAT clause. "Pick exactly two out of ten people" is a cardinality constraint lacking a direct two-literal clause encoding.
 
-Một số ràng buộc có thể được biểu diễn lại bằng **biến phụ** và các công thức đặc biệt, nhưng phải chứng minh phép biến đổi là **tương đương hoặc equisatisfiable** và mọi clause vẫn có độ dài ≤2. Không nên tự tin rằng mọi ràng buộc Boolean đều giải được tuyến tính nhờ thêm các biến.
+Some constraints can be rewritten using **auxiliary variables** and special gadgets, yet you must prove the transformation is **equivalent or equisatisfiable** with all clauses having length `≤2`. Never assume arbitrary Boolean constraints solve linearly just by introducing helper variables.
 
-### 2-SAT và các bài toán sắp lịch
+### 2-SAT and Scheduling
 
-Nếu `x_i=true` nghĩa là chọn ca sáng và `false` nghĩa là ca chiều, mâu thuẫn đôi có thể biểu diễn bằng một clause hai literal. Ví dụ “không được đồng thời chọn A sáng và B chiều” viết:
+If `x_i=true` means morning shift and `false` means afternoon shift, pairwise conflicts encode directly as two-literal clauses. For example, "A cannot take morning while B takes afternoon" writes:
 
 ```text
 ¬A ∨ B
 ```
 
-vì `B=false` nghĩa là B chiều. Khi thiết kế, hãy lập **bảng chân trị của biến trước**, rồi diễn đạt quy tắc bằng clause; nhiều lỗi thực tế nằm ở việc trộn “chọn A” với “không chọn A” chứ không nằm ở thuật toán SCC.
+since `B=false` means B takes afternoon. When modeling, write out the **variable truth table first**, then translate rules into clauses; most practical bugs come from mixing up "pick A" vs. "don't pick A" rather than bugs in SCC itself.
 
-## 11. Độ phức tạp và ranh giới sử dụng
+## 11. Complexity and Usage Boundaries
 
-Với `n` biến và `m` mệnh đề hai literal:
+For `n` variables and `m` two-literal clauses:
 
-| Công việc | Thời gian | Bộ nhớ |
+| Step | Time | Space |
 | --- | --- | --- |
-| Tạo hai node cho mỗi biến | `O(n)` | `O(n)` |
-| Thêm hai cạnh cho mỗi clause | `O(m)` | `O(m)` |
-| Kosaraju lượt 1 trên graph | `O(n+m)` | `O(n)` phụ |
-| Kosaraju lượt 2 trên graph đảo | `O(n+m)` | `O(n)` phụ |
-| Kiểm tra cặp phủ định và khôi phục nghiệm | `O(n)` | `O(n)` |
-| Tổng | **`O(n+m)`** | **`O(n+m)`** |
+| Create two nodes per variable | `O(n)` | `O(n)` |
+| Add two edges per clause | `O(m)` | `O(m)` |
+| Kosaraju pass 1 on graph | `O(n+m)` | `O(n)` aux |
+| Kosaraju pass 2 on reversed graph | `O(n+m)` | `O(n)` aux |
+| Check opposite pairs and recover values | `O(n)` | `O(n)` |
+| Total | **`O(n+m)`** | **`O(n+m)`** |
 
-Bộ nhớ `O(n+m)` bao gồm cả hai danh sách kề `G` và `Gᵀ` (mỗi đồ thị chứa `2m` mục cạnh, tính cả duplicates), mảng visited, finish order, component, và stack.
+The `O(n+m)` space includes both adjacency lists `G` and `Gᵀ` (each storing `2m` edge entries, counting duplicates), visited flags, finish order, component IDs, and stacks.
 
-**Không nhầm với DFS topo trên graph gốc:** Implication graph có thể **có chu trình** nhưng công thức vẫn SAT, ví dụ `x1↔x2` sinh SCC có nhiều node. Ta không sắp topo **trực tiếp tất cả literal** trong graph có chu trình; ta **tính SCC trước**, sau đó các SCC tạo DAG. Phép khôi phục dựa trên **thứ tự topo của DAG các SCC**, không phải giả định graph nguyên thủy là DAG.
+**Do not confuse with topological DFS on the original graph:** An implication graph may **contain cycles** while the formula remains SAT, e.g., `x1↔x2` creates a multi-node SCC. We do not topologically sort **individual literals directly** in a cyclic graph; we **compute SCCs first**, and those SCCs form a DAG. Recovery relies on the **topological order of the SCC DAG**, not on assuming the raw graph is a DAG.
 
-### Với đồ thị lớn trong Java
+### For Large Graphs in Java
 
-- Dùng adjacency list, không tạo ma trận `(2n)×(2n)` vì bộ nhớ sẽ thành `O(n²)`.
-- Dùng **DFS lặp** nếu đường suy diễn có thể dài, tránh lỗi call stack của DFS đệ quy.
-- `ArrayList<Integer>` có boxing và overhead; với vài triệu cạnh, cần cân nhắc mảng cạnh kiểu CSR hoặc `head/to/next`.
-- Kiểm tra `2*n` không overflow `int` trước cấp phát, và giới hạn RAM thực tế của ứng dụng.
-- Không sort cạnh nếu bài không yêu cầu thứ tự nghiệm xác định: SCC đúng đắn không phụ thuộc thứ tự xét hàng xóm.
-- Nếu chỉ muốn SAT/UNSAT, không cần giữ toàn bộ chuỗi suy diễn chứng minh; nếu muốn minh chứng vô nghiệm, có thể dựng hai đường `x⇒¬x` và `¬x⇒x` trong SCC mâu thuẫn, nhưng đó là phần mở rộng cần thêm parent/path.
+- Use adjacency lists; never build a `(2n)×(2n)` matrix as space becomes `O(n²)`.
+- Use **iterative DFS** when implication chains may be deep, avoiding recursive `StackOverflowError`.
+- `ArrayList<Integer>` incurs boxing and object overhead; for millions of edges, consider CSR arrays or `head/to/next`.
+- Check that `2*n` does not overflow `int` before allocating, and mind actual heap RAM limits.
+- Do not sort edges unless deterministic tie-breaking is required: SCC correctness is independent of neighbor order.
+- If only SAT/UNSAT is required, no proof chain needs to be retained; if an UNSAT witness is wanted, you can extract two paths `x⇒¬x` and `¬x⇒x` within the conflicting SCC as an optional extension.
 
-## 12. Java 17+ hoàn chỉnh: 2-SAT bằng Kosaraju lặp
+## 12. Complete Java 17+ Code: 2-SAT via Iterative Kosaraju
 
-Tệp **TwoSatSccDemo.java** dưới đây triển khai đúng công thức:
+**TwoSatSccDemo.java** below implements the exact formulation:
 
-- Mỗi clause là `int[]{a,b}`, literal `±i` với `1≤i≤n`.
-- Node chẵn `2i` (biến 0-based) biểu diễn **false**, node lẻ `2i+1` biểu diễn **true**.
-- Xây cả implication graph và graph đảo.
-- Lượt DFS đầu dùng **stack các frame** để ghi finish order thực sự.
-- Lượt DFS hai trên graph đảo gán SCC theo finish giảm.
-- Nếu `component[falseNode]==component[trueNode]`, trả `satisfiable=false`.
-- Ngược lại, trả phép gán với `component[trueNode]>component[falseNode]`.
-- Có hàm `satisfies` kiểm tra phép gán bằng cách **đánh giá từng clause thật**, độc lập với việc duyệt SCC.
-- Có brute-force oracle để kiểm tra mọi gán true/false trên input rất nhỏ và một bộ sinh công thức exhaustive.
+- Each clause is `int[]{a,b}` with literals `±i` for `1≤i≤n`.
+- Even node `2i` (0-based variable) represents **false**, odd node `2i+1` represents **true**.
+- Builds both the implication graph and the reversed graph.
+- Pass 1 DFS uses a **frame stack** to record true finish order.
+- Pass 2 DFS on the reversed graph assigns SCCs in decreasing finish order.
+- If `component[falseNode]==component[trueNode]`, returns `satisfiable=false`.
+- Otherwise, returns the assignment using `component[trueNode]>component[falseNode]`.
+- Includes `satisfies` verifying the assignment by **evaluating each real clause**, independent of SCC traversal.
+- Includes a brute-force oracle checking all true/false assignments on tiny inputs and an exhaustive formula generator.
 
-**Hợp đồng số liệu:** n phải không âm và `2n` còn chứa được trong `int`; literal phải khác 0 và có trị tuyệt đối `1..n`. Hàm không sửa mảng clause đầu vào. Với công thức UNSAT, `values[]` rỗng và `component[]` vẫn chứa phân rã SCC để hỗ trợ chẩn đoán.
+**Data contract:** `n` must be nonnegative and `2n` must fit in `int`; literals must be nonzero with absolute value `1..n`. The solver does not modify the input `clauses` array. On UNSAT formulas, `values[]` is empty while `component[]` still holds the SCC decomposition for diagnostics.
 
-### Mã nguồn: TwoSatSccDemo.java
+### Source Code: TwoSatSccDemo.java
 
 ```java
 import java.util.ArrayDeque;
@@ -669,7 +669,7 @@ public class TwoSatSccDemo {
 
     record Counts(int formulas, int sat, int unsat) {}
 
-    // Frame cho DFS lượt 1, lưu hàng xóm kế tiếp.
+    // Frame for pass 1 DFS, tracking next neighbor index.
     static final class Frame {
         final int vertex;
         int nextIndex;
@@ -687,8 +687,8 @@ public class TwoSatSccDemo {
         }
     }
 
-    // Literal +i => x_i, -i => ¬x_i, với i=1..n.
-    // Node false của x_i = 2*(i-1), true = false+1.
+    // Literal +i => x_i, -i => ¬x_i, for i=1..n.
+    // False node for x_i = 2*(i-1), true = false+1.
     static int nodeOf(int literal, int n) {
         long index = Math.abs((long) literal);
         if (index < 1 || index > n) {
@@ -721,7 +721,7 @@ public class TwoSatSccDemo {
             reversed.add(new ArrayList<>());
         }
 
-        // (a ∨ b) tương đương (¬a -> b) và (¬b -> a).
+        // (a ∨ b) is equivalent to (¬a -> b) and (¬b -> a).
         for (int[] clause : clauses) {
             if (clause == null || clause.length != 2) {
                 throw new IllegalArgumentException(
@@ -733,7 +733,7 @@ public class TwoSatSccDemo {
             addImplication(graph, reversed, b ^ 1, a);
         }
 
-        // Kosaraju lượt 1: DFS trên graph gốc.
+        // Kosaraju pass 1: DFS on original graph.
         boolean[] seen = new boolean[nodes];
         List<Integer> finishOrder = new ArrayList<>(nodes);
 
@@ -764,7 +764,7 @@ public class TwoSatSccDemo {
             }
         }
 
-        // Kosaraju lượt 2: reverse finishOrder trên graph đảo.
+        // Kosaraju pass 2: reverse finishOrder on transposed graph.
         int[] component = new int[nodes];
         Arrays.fill(component, -1);
         int componentCount = 0;
@@ -792,7 +792,7 @@ public class TwoSatSccDemo {
             componentCount++;
         }
 
-        // x_i và ¬x_i trong cùng SCC => không thể SAT.
+        // x_i and ¬x_i in the same SCC => UNSAT.
         for (int variable = 0; variable < n; variable++) {
             int falseNode = 2 * variable;
             int trueNode = falseNode + 1;
@@ -804,7 +804,7 @@ public class TwoSatSccDemo {
             }
         }
 
-        // SCC ID tăng theo topo từ nguồn tới đích.
+        // SCC IDs increase topologically from source to sink.
         boolean[] values = new boolean[n];
         for (int variable = 0; variable < n; variable++) {
             values[variable] =
@@ -819,7 +819,7 @@ public class TwoSatSccDemo {
         return literal > 0 ? values[index] : !values[index];
     }
 
-    // Oracle kiểm tra witness: đánh giá clause, không xem graph.
+    // Witness oracle: evaluate clauses directly without the graph.
     static boolean satisfies(boolean[] values, int[][] clauses) {
         for (int[] clause : clauses) {
             if (!literalValue(clause[0], values)
@@ -830,7 +830,7 @@ public class TwoSatSccDemo {
         return true;
     }
 
-    // Oracle độc lập: thử hết 2^n gán cho n<=20.
+    // Independent oracle: try all 2^n assignments for n<=20.
     static boolean bruteSatisfiable(int n, int[][] clauses) {
         if (n < 0 || n > 20) {
             throw new IllegalArgumentException(
@@ -906,8 +906,8 @@ public class TwoSatSccDemo {
         }
     }
 
-    // Toàn bộ clause (a∨b) không phân biệt thứ tự a,b.
-    // n<=2: mọi tập clause; n=3: mọi tập tối đa 4 clause.
+    // All clause types (a∨b) ignoring order of a,b.
+    // n<=2: all clause subsets; n=3: all subsets up to 4 clauses.
     static Counts verifySmallFormulas() {
         MutableCounts counts = new MutableCounts();
 
@@ -943,8 +943,8 @@ public class TwoSatSccDemo {
                         n, selected.toArray(new int[0][]), counts);
                 }
             } else {
-                // n=3 có 21 loại clause.
-                // Tổ hợp chọn 0..4 loại clause, không lặp.
+                // n=3 has 21 clause types.
+                // Choose 0..4 distinct clause types.
                 for (int k = 0; k <= 4; k++) {
                     checkCombinations(
                         n, types, new int[k], 0, 0, counts);
@@ -1017,16 +1017,16 @@ public class TwoSatSccDemo {
 }
 ```
 
-### Biên dịch và chạy
+### Compiling and Running
 
-Cần **JDK 17 trở lên**, bởi ví dụ sử dụng `record`:
+Requires **JDK 17 or later**, since the example uses `record`:
 
 ```bash
 javac -encoding UTF-8 TwoSatSccDemo.java
 java TwoSatSccDemo
 ```
 
-**Stdout dự kiến:**
+**Expected stdout:**
 
 ```text
 SAT: true
@@ -1045,171 +1045,171 @@ Zero literal rejected: true
 Exhaustive 2-SAT formulas n<=3: 8580 OK (6887 SAT, 1693 UNSAT)
 ```
 
-### Giải thích các kết quả
+### Explaining the Outputs
 
-- **SAT: true** và phép gán `[true,true,false]` thỏa đúng cả bốn mệnh đề trong ví dụ ở mục 1.
-- **SCC ids:** mảng `[1,2,1,2,3,0]` tương ứng node `[¬x1,x1,¬x2,x2,¬x3,x3]`. Mỗi biến có literal và phủ định ở **hai SCC khác nhau**.
-- **Contradiction SAT: false:** hai unit clause `x1` và `¬x1` trái nhau, nên node 0/1 nằm trong cùng SCC.
-- **XOR:** `(x1∨x2)∧(¬x1∨¬x2)` có hai phép gán thỏa; thuật toán trả một phép gán `[false,true]` và hàm kiểm tra clause xác nhận đúng.
-- **No clauses:** bất kỳ phép gán nào cũng đúng; ở thứ tự Kosaraju trong code, hai biến tự do nhận `false,false`. Không kết luận chúng bị buộc false.
-- **Zero variables:** công thức rỗng có phép gán rỗng hợp lệ, nên trả `SAT=true` với `values=[]`.
-- **Tautology:** `(x1∨¬x1)` luôn đúng, không tạo mâu thuẫn giữa hai node.
-- **Zero literal rejected:** `0` không mã hóa biến hợp lệ nên bị từ chối, thay vì âm thầm truy cập một node sai.
+- **`SAT: true`** and assignment `[true,true,false]` satisfies all four clauses of the Section 1 example.
+- **`SCC ids:`** array `[1,2,1,2,3,0]` corresponds to nodes `[¬x1,x1,¬x2,x2,¬x3,x3]`. Every variable has its literal and negation in **two distinct SCCs**.
+- **`Contradiction SAT: false`:** unit clauses `x1` and `¬x1` conflict, placing nodes 0 and 1 in the same SCC.
+- **`XOR`:** `(x1∨x2)∧(¬x1∨¬x2)` has two satisfying assignments; the solver picks `[false,true]` and the clause evaluator confirms it.
+- **`No clauses`:** every assignment is valid; under the Kosaraju order in code, both free variables get `false,false`. Never conclude they are forced false.
+- **`Zero variables`:** an empty formula has a valid empty assignment, returning `SAT=true` with `values=[]`.
+- **`Tautology`:** `(x1∨¬x1)` is always true, creating no contradiction between nodes.
+- **`Zero literal rejected`:** `0` is not a valid variable encoding and is rejected rather than silently indexing a wrong node.
 
-### Kiểm thử exhaustive 8.580 công thức có nghĩa gì?
+### What Does Exhaustive Testing Across 8,580 Formulas Mean?
 
-Tập test có các **loại clause không phân biệt thứ tự hai literal** (vì `a∨b` và `b∨a` tương đương). Với `n` biến có `2n` literal, số loại clause gồm hai literal có thể trùng là:
+The test suite builds **clause types ignoring literal order** (since `a∨b` and `b∨a` are equivalent). With `n` variables giving `2n` literals, the number of two-literal clause types (allowing repetition) is:
 
 ```text
 T(n) = (2n)*(2n+1)/2
 ```
 
-Cụ thể:
+Specifically:
 
-| Số biến | Loại clause | Công thức được kiểm tra |
+| Variables | Clause types | Formulas checked |
 | ---: | ---: | ---: |
-| `n=0` | 0 | 1 công thức rỗng |
-| `n=1` | 3 | Toàn bộ `2³=8` tập clause |
-| `n=2` | 10 | Toàn bộ `2¹⁰=1024` tập clause |
-| `n=3` | 21 | Mọi tập **tối đa 4 loại clause khác nhau**: `C(21,0)+C(21,1)+...+C(21,4)=7547` |
-| **Tổng** | — | **8.580 công thức** |
+| `n=0` | 0 | 1 empty formula |
+| `n=1` | 3 | All `2³=8` clause sets |
+| `n=2` | 10 | All `2¹⁰=1024` clause sets |
+| `n=3` | 21 | All sets of **at most 4 distinct clause types**: `C(21,0)+C(21,1)+...+C(21,4)=7547` |
+| **Total** | — | **8,580 formulas** |
 
-Trong tập này:
+Among these:
 
 ```text
-SAT:   6.887
-UNSAT: 1.693
-Tổng:  8.580
+SAT:   6,887
+UNSAT: 1,693
+Total: 8,580
 ```
 
-Mỗi công thức được xử lý theo **hai cách không dùng chung lõi quyết định**:
+Each formula is evaluated by **two methods sharing no decision core**:
 
-1. 2-SAT dựa vào đồ thị suy diễn, Kosaraju và SCC.
-2. Brute force thử mọi `2^n` phép gán, trực tiếp đánh giá từng clause bằng phép OR logic.
+1. 2-SAT via implication graph, Kosaraju, and SCCs.
+2. Brute force testing all `2^n` assignments by evaluating logical OR on every clause directly.
 
-Nếu hai cách khác kết luận SAT/UNSAT thì kiểm thử dừng với `AssertionError`. Khi solver báo SAT, mã còn kiểm tra **phép gán nó trả về** có thỏa từng clause hay không, chứ không chỉ kiểm cờ SAT.
+If both disagree on SAT/UNSAT, testing halts with `AssertionError`. Whenever the solver reports SAT, the checker also verifies that **its returned assignment** satisfies every clause, not merely the boolean flag.
 
-**Phạm vi kiểm thử:** Với ba biến, bộ sinh chỉ xét các tập **tối đa bốn loại clause phân biệt**, không phải toàn bộ `2²¹` tập clause. Các công thức có clause lặp y hệt không được liệt kê hết như các tổ hợp riêng, nhưng clause lặp **không làm đổi tính thỏa mãn** và code vẫn cho phép duplicate edges. Chứng minh định lý SCC ở mục 5–9 mới là cơ sở tổng quát cho mọi n/m trong giới hạn bộ nhớ.
+**Testing scope:** For three variables, the generator tests sets of **at most four distinct clause types**, not all `2²¹` subsets. Formulas with duplicate identical clauses are not listed separately as combinations, though repeating clauses **does not alter satisfiability** and the code supports duplicate edges. The SCC theorem proofs in Sections 5–9 establish general correctness for arbitrary `n/m` within memory limits.
 
-## 13. Các trường hợp biên phải xử lý đúng
+## 13. Edge Cases That Must Be Handled Properly
 
-### Không có biến và không có mệnh đề
+### Zero Variables and Zero Clauses
 
-`n=0`, không có clause nào. Có đúng một phép gán rỗng. Kết quả **SAT**, assignment `[]`. Hai graph (gốc/đảo) đều không có node; Kosaraju hợp lệ và không cần chạy DFS.
+`n=0`, no clauses. Exactly one empty assignment exists. Result is **SAT**, assignment `[]`. Both graphs (original and reversed) have zero nodes; Kosaraju is valid and runs zero DFS loops.
 
-### Có biến nhưng không có mệnh đề
+### Variables Present with Zero Clauses
 
-Ví dụ `n=2`, `clauses=[]`. Mọi phép gán của hai biến đều thỏa. Thuật toán trả **một** trong bốn nghiệm. Không được tuyên bố nghiệm này là duy nhất hoặc một biến bị ép true/false.
+For example `n=2`, `clauses=[]`. All four assignments satisfy it. The algorithm returns **one** of the four assignments. Never claim that assignment is unique or that any variable is forced true/false.
 
-### Unit clause
+### Unit Clause
 
-`(x1)` mã hóa `(x1∨x1)`; buộc x1 true. `(¬x1)` mã hóa `(¬x1∨¬x1)`; buộc x1 false. Nếu có cả hai, công thức UNSAT. Dù hai cạnh suy diễn trùng nhau, Kosaraju vẫn đúng.
+`(x1)` encodes as `(x1∨x1)`, forcing `x1` true. `(¬x1)` encodes as `(¬x1∨¬x1)`, forcing `x1` false. If both appear, the formula is UNSAT. Even though the two implication edges duplicate, Kosaraju handles them properly.
 
-### Clause hằng đúng
+### Tautology Clause
 
-`(x1∨¬x1)` không ảnh hưởng tập nghiệm. Nó có thể sinh self-loop, nhưng **self-loop trên một literal** không phải mâu thuẫn giữa literal và phủ định.
+`(x1∨¬x1)` does not restrict the solution set. It generates self-loops, yet **a self-loop on one literal** is not a contradiction between a literal and its negation.
 
-### Cùng biến ở hai dấu
+### Same Variable in Both Polarities
 
-Clause `(x1∨¬x1)` luôn đúng, còn tập hai clause `(x1∨x1)∧(¬x1∨¬x1)` vô nghiệm. Chỉ nhìn hai dấu xuất hiện trong công thức **không đủ** để kết luận UNSAT; phải xét **sự liên hệ qua suy diễn**.
+Clause `(x1∨¬x1)` is always true, whereas the two-clause set `(x1∨x1)∧(¬x1∨¬x1)` is unsatisfiable. Simply noticing both signs appear in the formula **is insufficient** to conclude UNSAT; you must check **connectivity via implications**.
 
-### Đồ thị suy diễn có nhiều SCC
+### Implication Graph with Many SCCs
 
-Một công thức SAT có thể tạo nhiều SCC, có thể có nhiều cặp SCC không có cạnh nối. Việc đánh số phụ thuộc thứ tự DFS và cấu trúc graph; **không được dùng số SCC để tính số nghiệm**.
+A satisfiable formula can generate many SCCs, including many pairs of SCCs with no edges between them. Numbering depends on DFS order and graph structure; **never use the SCC count to compute the number of solutions**.
 
-### Đường suy diễn dài
+### Long Implication Chains
 
-Nếu chuỗi suy diễn có hàng trăm nghìn node, DFS đệ quy có nguy cơ tràn stack JVM. DFS lặp bằng `ArrayDeque` giải quyết vấn đề **call stack**, nhưng vẫn cần đủ heap để chứa danh sách kề, graph đảo, các frame và mảng trạng thái.
+If an implication chain spans hundreds of thousands of nodes, recursive DFS risks overflowing the JVM stack. Iterative DFS using `ArrayDeque` solves the **call stack** issue, though you still need sufficient heap memory for adjacency lists, reversed graph, frames, and state arrays.
 
-### Trường hợp literal bị tràn trị tuyệt đối
+### Absolute-Value Overflow on Literals
 
-Đừng viết `Math.abs(literal)` trực tiếp với `int` khi literal có thể là `Integer.MIN_VALUE`. Code chuyển sang `long`, xác thực miền biến rồi mới tính node. Nếu biến được đánh số ngoài phạm vi n, chương trình báo lỗi thay vì suy diễn sai.
+Never write `Math.abs(literal)` directly on `int` if a literal could be `Integer.MIN_VALUE`. Cast to `long`, validate variable bounds, and only then compute the node. Any variable index outside `1..n` must throw an error rather than inferring wrong nodes.
 
-## 14. Những lỗi thường gặp khi dùng SCC giải 2-SAT
+## 14. Common Mistakes When Solving 2-SAT via SCCs
 
-**1. Tạo sai hai cạnh từ clause.** `(a∨b)` phải thành `¬a→b` và `¬b→a`. Sai dấu phủ định làm công thức biến chất.
+**1. Generating wrong edges from a clause.** `(a∨b)` must yield `¬a→b` and `¬b→a`. Wrong negation signs corrupt the formula.
 
-**2. Dùng một node cho cả `x` và `¬x`.** Phải có **hai node riêng** cho mỗi biến; không thể phát hiện chúng nằm cùng SCC nếu đã gộp từ đầu.
+**2. Using one node for both `x` and `¬x`.** Each variable needs **two separate nodes**; you cannot detect them sharing an SCC if they were merged upfront.
 
-**3. Sai quy tắc node `^1`.** XOR 1 chỉ đúng khi cặp đối lập là hai số chẵn/lẻ liên tiếp. Nếu map khác, phải sửa luôn phép phủ định node.
+**3. Wrong `^1` node rule.** XOR 1 works only when opposite pairs are consecutive even/odd numbers. With any other mapping, update node negation accordingly.
 
-**4. Dùng `Math.abs(int)` mà không xét `Integer.MIN_VALUE`.** Chuyển sang `long` trước khi lấy abs và xác thực chỉ số.
+**4. Calling `Math.abs(int)` without guarding `Integer.MIN_VALUE`.** Cast to `long` before taking `abs` and validating bounds.
 
-**5. Nhầm đảo đồ thị với phủ định literal.** `Gᵀ` đảo chiều cạnh; `literal^1` đổi cực tính. Hai thao tác không thay thế nhau.
+**5. Confusing graph transpose with literal negation.** `Gᵀ` reverses edge orientation; `literal^1` flips polarity. They are not interchangeable.
 
-**6. Chạy Kosaraju lượt hai trên graph gốc.** Lượt một dùng G, lượt hai dùng **Gᵀ** theo finish giảm nếu muốn theo quy ước ở đây.
+**6. Running Kosaraju pass 2 on the original graph.** Under this convention, pass 1 uses `G` and pass 2 uses **`Gᵀ`** in decreasing finish order.
 
-**7. Ghi finish khi phát hiện, không phải khi kết thúc.** Kosaraju cần **postorder** của DFS, không phải preorder.
+**7. Recording finish on discovery instead of completion.** Kosaraju requires DFS **postorder**, not preorder.
 
-**8. Chỉ gọi DFS từ node 0.** Implication graph có thể không liên thông theo nghĩa reachability; phải lặp qua **cả 2n node**, kể cả literal không xuất hiện trong clause nào.
+**8. Launching DFS only from node 0.** Implication graphs may not be reachable from one root; loop over **all `2n` nodes**, including literals absent from all clauses.
 
-**9. Kiểm tra có chu trình rồi tuyên bố UNSAT.** Chu trình giữa hai literal cùng chiều có thể hoàn toàn hợp lệ. Chỉ **`SCC(x)==SCC(¬x)`** là điều kiện UNSAT.
+**9. Checking for any cycle and declaring UNSAT.** Cycles between compatible literals can be completely satisfiable. Only **`SCC(x)==SCC(¬x)`** means UNSAT.
 
-**10. Dùng `component[true] < component[false]` mà không xét cách đánh số.** Với lượt Kosaraju và ID của code, phép gán đúng là **`component[true]>component[false]`**. Nhiều tutorial dùng quy ước thứ tự SCC ngược, dẫn tới dấu so sánh khác.
+**10. Using `component[true] < component[false]` without checking numbering convention.** With our Kosaraju passes and IDs, the right assignment is **`component[true]>component[false]`**. Many tutorials number SCCs in reverse, flipping the comparison sign.
 
-**11. Tưởng thành phần SCC tự là phép gán.** Một SCC gồm nhiều literal đồng suy diễn, nhưng phải chọn **giá trị true/false tương thích trên cả DAG SCC**, không chỉ gán mọi SCC true.
+**11. Treating an SCC directly as a truth assignment.** An SCC groups mutually implying literals, yet you must pick **true/false values consistently across the entire SCC DAG**, not simply assign every SCC true.
 
-**12. Không xử lý clause một literal.** Có thể mã hóa `(a)` thành `(a∨a)`. Không được bỏ qua vì cho rằng 2-SAT chỉ cho đúng hai literal khác nhau.
+**12. Dropping single-literal clauses.** Encode `(a)` as `(a∨a)`. Never ignore them thinking 2-SAT requires two distinct literals.
 
-**13. Dùng SCC count để đếm số nghiệm.** Các SCC có ràng buộc một chiều và quan hệ phủ định; số nghiệm không bằng số SCC hoặc `2^(SCC/2)` nói chung.
+**13. Using SCC count to count solutions.** SCCs carry one-way constraints and negation duality; solution count does not equal SCC count or `2^(SCC/2)` in general.
 
-**14. Không kiểm phép gán trả về.** Sau khi có assignment, nên kiểm trực tiếp mỗi clause với công thức ban đầu. Điều đó giúp bắt lỗi bất đẳng thức SCC hoặc map node.
+**14. Skipping verification of the returned assignment.** Once an assignment is constructed, evaluate every original clause directly. That catches SCC inequality or node-mapping bugs.
 
-**15. Nhầm OR với AND trong clause.** `(a∨b)` cho phép một trong hai đúng; công thức `F=clause1∧clause2∧...` yêu cầu tất cả clause đúng.
+**15. Confusing OR with AND inside a clause.** `(a∨b)` requires at least one true; the overall formula `F=clause1∧clause2∧...` requires all clauses true.
 
-**16. Nhầm “at least one” với “exactly one”.** Chính xác một trong A,B cần cả `A∨B` và `¬A∨¬B`.
+**16. Confusing "at least one" with "exactly one."** Exactly one of A,B requires both `A∨B` and `¬A∨¬B`.
 
-**17. Cố ép một clause ba literal thành 2-SAT bằng cách bỏ bớt literal.** Điều này thường làm mất nghiệm hợp lệ; không còn bài toán gốc.
+**17. Trying to force a three-literal clause into 2-SAT by dropping a literal.** That alters the solution set and solves a different problem.
 
-**18. Bỏ qua self-loop và cạnh song song khi đánh giá tính đúng.** Self-loop không tự là UNSAT, và cạnh trùng chỉ làm tăng số mục adjacency. SCC vẫn dùng visited để tránh vòng lặp.
+**18. Ignoring self-loops and parallel edges when reasoning about correctness.** Self-loops are not automatically UNSAT, and duplicate edges only add adjacency entries. `visited` still prevents infinite loops in SCC search.
 
-**19. Không xác thực input trước cấp phát.** n âm, literal 0, ngoài miền hoặc clause sai kích thước phải báo rõ. Tràn `2*n` trên `int` có thể làm sai kích thước mảng.
+**19. Failing to validate inputs before allocating.** Negative `n`, literal `0`, out-of-range indices, or wrong clause sizes must be rejected cleanly. Overflowing `2*n` on `int` can allocate wrong array sizes.
 
-**20. Cho rằng mọi công thức vô nghiệm phải chứa một cặp unit clause đối lập.** Mâu thuẫn có thể đi qua **chuỗi suy diễn nhiều biến**; SCC phát hiện được cả các chuỗi đó.
+**20. Assuming every unsatisfiable formula contains an opposing unit-clause pair.** Contradictions can run through **multi-variable implication chains**; SCCs catch all such chains.
 
-## 15. Bài tập thực hành và checklist
+## 15. Practice Exercises and Checklist
 
-**Bài 1 — Tạo đồ thị:** Với `(x1∨¬x2)`, ghi node của hai literal và hai cạnh suy diễn tương ứng theo quy ước chẵn=false, lẻ=true.
+**Exercise 1 — Building the graph:** For `(x1∨¬x2)`, write down the node numbers of both literals and both implication edges under even=false, odd=true.
 
-**Bài 2 — Bảng chân trị:** Lập bảng chân trị cho `(a∨b)`, `(¬a→b)` và `(¬b→a)`. Giải thích vì sao ba biểu thức tương đương.
+**Exercise 2 — Truth table:** Build the truth table for `(a∨b)`, `(¬a→b)`, and `(¬b→a)`. Explain why all three expressions are equivalent.
 
-**Bài 3 — Đơn vị:** Mã hóa `(x1)` và `(¬x1)` thành clause hai literal. Dự đoán component order và phép gán khi chỉ có một trong hai clause; khi có cả hai clause kết quả là gì?
+**Exercise 3 — Unit clauses:** Encode `(x1)` and `(¬x1)` as two-literal clauses. Predict component order and assignment when only one is present; what happens when both are present?
 
-**Bài 4 — Tautology:** Với `(x1∨¬x1)`, vẽ hai self-loop suy diễn. Vì sao không được coi là mâu thuẫn của x1 và ¬x1?
+**Exercise 4 — Tautology:** For `(x1∨¬x1)`, draw the two implication self-loops. Why does this not create a contradiction between `x1` and `¬x1`?
 
-**Bài 5 — Same-value:** Biểu diễn điều kiện `x1↔x2` bằng hai clause; tạo graph suy diễn và tìm các SCC. Hai biến có bắt buộc true không, hay có nhiều nghiệm?
+**Exercise 5 — Same-value:** Express `x1↔x2` with two clauses; build the implication graph and find the SCCs. Are both variables forced true, or do multiple solutions exist?
 
-**Bài 6 — Exactly-one:** Biểu diễn đúng một trong A,B bằng hai clause 2-SAT. Liệt kê mọi gán và chỉ ra đúng hai gán thỏa.
+**Exercise 6 — Exactly-one:** Express "exactly one of A, B" with two 2-SAT clauses. List all assignments and identify the two satisfying ones.
 
-**Bài 7 — Chuỗi suy diễn:** Tạo các clause sao cho `x1⇒x2⇒x3⇒¬x1` và một đường suy diễn ngược từ `¬x1⇒x1`. Theo điều kiện SCC, kết quả là gì?
+**Exercise 7 — Implication chain:** Construct clauses so `x1⇒x2⇒x3⇒¬x1` alongside a reverse implication path `¬x1⇒x1`. By the SCC criterion, what is the result?
 
-**Bài 8 — Kosaraju:** Trên một implication graph nhỏ, ghi finish order ở lượt một, đảo thứ tự, chạy DFS trên graph đảo và đánh số SCC. Tại sao gán theo SCC ID phải biết chính xác thứ tự hai lượt?
+**Exercise 8 — Kosaraju:** On a small implication graph, trace pass 1 finish order, reverse it, run pass 2 on the reversed graph, and assign SCC IDs. Why must assignment recovery match the exact two-pass order?
 
-**Bài 9 — Truy vết mâu thuẫn:** Nếu `x` và `¬x` cùng SCC, tìm hai đường `x⇒¬x` và `¬x⇒x` bằng DFS/BFS giới hạn trong SCC đó. Ghép chúng thành minh chứng cụ thể rằng công thức vô nghiệm.
+**Exercise 9 — Tracing a contradiction:** Whenever `x` and `¬x` share an SCC, find two paths `x⇒¬x` and `¬x⇒x` using DFS/BFS restricted to that SCC. Concatenate them as a concrete UNSAT certificate.
 
-**Bài 10 — Brute force oracle:** Với n≤3, sinh các công thức có ít mệnh đề, duyệt mọi phép gán 0..`2^n−1` và so SAT/UNSAT với SCC. Kiểm tra cả assignment thật khi solver báo SAT.
+**Exercise 10 — Brute-force oracle:** For `n≤3`, generate small formulas, iterate all assignments `0..2^n−1`, and compare SAT/UNSAT against SCCs. Also verify the actual assignment whenever SAT is reported.
 
-**Bài 11 — Đồ thị lớn:** Tạo chuỗi suy diễn dài có hàng chục nghìn literal. So sánh rủi ro call stack của Kosaraju đệ quy và bản DFS frame lặp; đo bộ nhớ graph và graph đảo.
+**Exercise 11 — Large graphs:** Generate a long implication chain with tens of thousands of literals. Compare stack overflow risk between recursive Kosaraju and frame-based iterative DFS; measure memory of both graphs.
 
-**Bài 12 — Sắp lịch:** Mỗi biến `x_i` đại diện chọn ca sáng/chiều. Viết clause cho ràng buộc “A sáng kéo theo B chiều”, “A và B không cùng sáng”, rồi thử gộp thành công thức có nghiệm.
+**Exercise 12 — Scheduling:** Let each `x_i` represent morning vs. afternoon shift. Write clauses for "A morning implies B afternoon" and "A and B cannot both take morning," then combine into a satisfiable formula.
 
-**Bài 13 — Tính bắt buộc của biến:** Khi F đang SAT, muốn biết `x1` bị buộc true, hãy thêm clause `(¬x1∨¬x1)` rồi chạy 2-SAT. Diễn giải trường hợp F mới UNSAT.
+**Exercise 13 — Forced variables:** Given a satisfiable formula `F`, to test whether `x1` is forced true, add clause `(¬x1∨¬x1)` and re-run 2-SAT. Interpret what happens if the new formula is UNSAT.
 
-**Bài 14 — Hai cách đánh số SCC:** Cài Tarjan hoặc một biến thể Kosaraju với thứ tự đánh SCC khác. Tìm quy tắc khôi phục nghiệm tương ứng; đừng sao chép dấu `>` cũ nếu ID đảo chiều.
+**Exercise 14 — Two SCC numbering orders:** Implement Tarjan or a Kosaraju variant with a different SCC numbering order. Derive the corresponding assignment recovery rule; never blindly copy the old `>` check if IDs reverse.
 
-**Checklist trước khi nộp:**
+**Pre-submission checklist:**
 
-1. **Đúng loại bài:** Mọi clause có tối đa hai literal, hay có ràng buộc ngoài 2-SAT?
-2. **Biến và literal:** Mỗi biến có hai node đối lập, mã hóa dấu âm/dương nhất quán?
-3. **Đồ thị:** `(a∨b)` sinh đúng hai cạnh `¬a→b` và `¬b→a`?
-4. **Graph đảo:** Đã đảo hướng cạnh, không nhầm với phủ định node?
-5. **DFS lượt một:** Có thăm toàn bộ `2n` node và ghi **finish order** thật?
-6. **DFS lượt hai:** Có dùng graph đảo và xét thứ tự finish giảm dần?
-7. **Kiểm tra mâu thuẫn:** Với mọi biến, `SCC(true)!=SCC(false)`?
-8. **Khôi phục nghiệm:** Dấu so sánh ID khớp với **thứ tự đánh SCC của chính code**?
-9. **Kết quả SAT:** Assignment thực sự thỏa từng clause của input gốc?
-10. **Edge cases:** n=0, không clause, unit clause, tautology, duplicate clause, self-loop, literal ngoài miền?
-11. **Tài nguyên:** `O(n+m)` thời gian/bộ nhớ, DFS lặp cho chuỗi suy diễn sâu, tránh ma trận kề `O(n²)`?
-12. **Kiểm thử độc lập:** So SAT/UNSAT và witness với vét cạn trên các công thức rất nhỏ, không chỉ so hai thuật toán SCC dùng cùng bug?
+1. **Right problem type:** Does every clause have at most two literals, or are there non-2-SAT constraints?
+2. **Variables and literals:** Two opposing nodes per variable, consistent positive/negative encoding?
+3. **Graph:** Does `(a∨b)` emit both `¬a→b` and `¬b→a`?
+4. **Reversed graph:** Did you reverse edge directions, without confusing it with node negation?
+5. **Pass 1 DFS:** Does it cover all `2n` nodes and record genuine **finish order**?
+6. **Pass 2 DFS:** Does it run on the reversed graph in decreasing finish order?
+7. **Contradiction check:** For every variable, `SCC(true)!=SCC(false)`?
+8. **Assignment recovery:** Does the ID comparison sign match **your own code's SCC numbering order**?
+9. **SAT witness:** Does the returned assignment actually satisfy every clause of the original input?
+10. **Edge cases:** `n=0`, no clauses, unit clauses, tautologies, duplicate clauses, self-loops, out-of-range literals?
+11. **Resources:** `O(n+m)` time/space, iterative DFS for deep chains, avoiding `O(n²)` adjacency matrices?
+12. **Independent verification:** Checked SAT/UNSAT and witnesses against brute force on tiny formulas, not just comparing two SCC solvers sharing the same bug?
 
-**Tiêu chí hoàn thành:** Bạn có thể chuyển 2-CNF sang **đồ thị suy diễn**, tạo đúng hai node cho mỗi biến, tính **SCC bằng Kosaraju**, kiểm tra mâu thuẫn giữa literal và phủ định, khôi phục một phép gán bằng **thứ tự topo của SCC condensation DAG**, giải thích tại sao tiêu chí đó là cần và đủ, và kiểm tra thuật toán Java 17+ bằng brute force độc lập.
+**Completion criteria:** You can encode 2-CNF into an **implication graph**, create two nodes per variable, compute **SCCs via Kosaraju**, detect contradictions between literals and their negations, recover a satisfying assignment via the **topological order of the SCC condensation DAG**, explain why the criterion is both necessary and sufficient, and verify a Java 17+ implementation against an independent brute-force oracle.

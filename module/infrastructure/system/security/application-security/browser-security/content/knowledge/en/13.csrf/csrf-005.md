@@ -1,130 +1,130 @@
-# Synchronizer token
+# Synchronizer Token
 
-**Synchronizer token pattern** là một cơ chế chống **Cross-Site Request Forgery (CSRF)** dành cho ứng dụng web có trạng thái phiên ở server. Server tạo một token khó đoán, gắn token với session đã xác thực và gửi token tới trang hợp lệ. Khi browser gửi request làm thay đổi trạng thái, ứng dụng phải gửi lại token; server so sánh token nhận được với token đang gắn với session trước khi thực hiện hành động.
+The **Synchronizer token pattern** is a **Cross-Site Request Forgery (CSRF)** defense mechanism designed for web applications that maintain server-side session state. The server generates an unpredictable token, binds it to the authenticated session, and sends the token to legitimate pages. When the browser sends a state-changing request, the application must return the token; the server compares the received token against the token bound to the session before performing the action.
 
-Ý tưởng cốt lõi là browser có thể tự động đính kèm session cookie vào request, nhưng một website khác thường không thể đọc token bí mật được nhúng trong trang của ứng dụng đích do Same-Origin Policy. Vì vậy website ngoài có thể tìm cách gửi request kèm cookie, nhưng không có token hợp lệ để vượt qua bước xác minh CSRF.
+The core idea is that the browser can automatically attach session cookies to requests, whereas another website generally cannot read the secret token embedded in the target application's page due to the Same-Origin Policy. Thus, an external site may induce the browser to send a request with cookies, yet lacks a valid token to pass CSRF verification.
 
-Bài học thuộc chương **CSRF** trong module **Browser Security** (`SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`). Nội dung kết nối token với ranh giới browser, origin, cookie và ứng dụng web; phân biệt CSRF với XSS, CORS và xác thực; đồng thời thực hành tạo, truyền, xác minh và xoay vòng token.
+This lesson belongs to the **CSRF** chapter of the **Browser Security** module (`SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`). It connects tokens to boundaries across browsers, origins, cookies, and web applications; distinguishes CSRF from XSS, CORS, and authentication; and demonstrates generating, transmitting, verifying, and rotating tokens in practice.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao session cookie tự động được gửi có thể tạo ra lỗ hổng CSRF.
-2. Mô tả quy trình Synchronizer Token Pattern từ lúc tạo token đến lúc xác minh request.
-3. Tạo token bằng CSPRNG, gắn token với session và quản lý vòng đời token.
-4. Chọn cách truyền token an toàn qua hidden form field hoặc custom request header.
-5. Xử lý request thiếu token, token sai, token hết hạn hoặc token không thuộc session.
-6. Phân biệt synchronizer token với double-submit cookie, SameSite, CORS và authentication.
-7. Nhận diện giới hạn của CSRF token khi ứng dụng bị XSS hoặc token bị lộ.
-8. Thực hành triển khai cơ chế xác minh token bằng Node.js và kiểm thử hành vi hợp lệ/không hợp lệ.
+1. Explain why automatically sent session cookies can introduce CSRF vulnerabilities.
+2. Describe the Synchronizer Token Pattern workflow from token generation to request verification.
+3. Generate tokens using a CSPRNG, bind tokens to sessions, and manage token lifecycles.
+4. Choose secure token transport via hidden form fields or custom request headers.
+5. Handle requests with missing, invalid, expired, or mismatched-session tokens.
+6. Distinguish synchronizer tokens from double-submit cookies, `SameSite`, CORS, and authentication.
+7. Recognize the limitations of CSRF tokens when an application suffers from XSS or token leakage.
+8. Implement token verification using Node.js and test both valid and invalid behavior.
 
-## 2. CSRF xuất hiện như thế nào?
+## 2. How Does CSRF Arise?
 
-HTTP request không tự chứng minh rằng người dùng chủ động muốn thực hiện một hành động. Nếu browser đang giữ cookie đăng nhập của `bank.example.com`, browser có thể tự đính kèm cookie khi gửi request tới domain đó nếu cookie và ngữ cảnh request đáp ứng chính sách.
+An HTTP request does not inherently prove that the user intentionally wants to perform an action. If the browser holds a login cookie for `bank.example.com`, the browser can automatically attach that cookie when sending requests to that domain whenever the cookie and request context satisfy policy.
 
-Một website độc hại có thể tạo form tự động gửi tới endpoint thay đổi dữ liệu:
+A malicious website can construct an auto-submitting form targeting a data-modifying endpoint:
 
 ```html
-<!-- Minh họa một request giả mạo; không dùng với tài khoản thật. -->
+<!-- Illustrates a forged request; do not use against real accounts. -->
 <form action="https://bank.example.com/profile/email" method="POST">
   <input type="hidden" name="email" value="attacker@example.net">
-  <button type="submit">Tiếp tục</button>
+  <button type="submit">Continue</button>
 </form>
 <script>
   document.forms[0].submit();
 </script>
 ```
 
-Nếu server chỉ kiểm tra session cookie mà không xác minh request có xuất phát từ luồng hợp lệ, thao tác có thể được thực hiện trong phiên của nạn nhân.
+If the server checks only the session cookie without verifying that the request came from a legitimate flow, the operation can execute within the victim's session.
 
-### 2.1. Luồng CSRF không có token
+### 2.1. CSRF Flow Without a Token
 
 ```mermaid
 sequenceDiagram
-    actor V as Nạn nhân
+    actor V as Victim
     participant B as Browser
-    participant M as Website độc hại
-    participant A as App tin cậy
-    V->>B: Đăng nhập app.example.com
+    participant M as Malicious Website
+    participant A as Trusted App
+    V->>B: Log in to app.example.com
     B->>A: POST /login
     A-->>B: Set-Cookie: session=...
-    V->>B: Mở trang độc hại
+    V->>B: Open malicious page
     B->>M: GET /attack
-    M-->>B: HTML chứa form POST tới app
+    M-->>B: HTML containing form POST to app
     B->>A: POST /profile/email + session cookie
-    A->>A: Chỉ kiểm tra cookie phiên
-    A-->>B: Cập nhật email
+    A->>A: Only checks session cookie
+    A-->>B: Updates email
 ```
 
-Website độc hại không nhất thiết phải đọc response. Chỉ cần browser gửi request cùng cookie và server thực hiện hành động là đã có thể gây hậu quả.
+The malicious website does not necessarily need to read the response. Simply having the browser send the request with the cookie and the server execute the action is enough to cause impact.
 
-Luồng minh họa giả định cookie phiên **được phép gửi trong ngữ cảnh request đó**. Ví dụ cookie có thể dùng `SameSite=None; Secure`, request có thể xuất phát từ một subdomain khác origin nhưng cùng site, hoặc ứng dụng có cấu hình/chính sách tương thích cũ. Với cookie `SameSite=Lax`, cross-site POST form thông thường thường không mang cookie trong browser hiện đại. SameSite giúp giảm rủi ro nhưng không thay thế việc đánh giá CSRF toàn bộ luồng và token ở server.
+This diagram assumes the session cookie **is permitted to be sent in that request context**. For instance, the cookie might use `SameSite=None; Secure`, the request might come from a same-site yet cross-origin subdomain, or legacy compatibility behavior/configurations might apply. With `SameSite=Lax`, cross-site form POSTs normally do not carry cookies in modern browsers. `SameSite` reduces risk, yet does not replace full-flow CSRF evaluation and server-side tokens.
 
-### 2.2. Vì sao CORS không đủ để ngăn CSRF?
+### 2.2. Why Is CORS Insufficient to Prevent CSRF?
 
-**CORS chủ yếu kiểm soát việc JavaScript ở origin khác có được đọc response hay không.** Nó không phải cơ chế chặn mọi request. Form HTML và một số request đơn giản có thể được gửi mà không cần CORS preflight. Vì vậy:
+**CORS primarily governs whether JavaScript in another origin can read the response.** It is not a mechanism for blocking every request. HTML forms and certain simple requests can be sent without requiring a CORS preflight. Therefore:
 
-- Không có `Access-Control-Allow-Origin` không chứng minh server chưa nhận request.
-- Không đọc được response không đồng nghĩa request không tạo side effect.
-- CORS allowlist không thay thế CSRF token, xác thực hay phân quyền.
+- The absence of `Access-Control-Allow-Origin` does not prove the server never received the request.
+- Being unable to read a response does not mean the request caused no side effects.
+- A CORS allowlist does not replace CSRF tokens, authentication, or authorization.
 
-CSRF token bổ sung bằng chứng rằng request có token được phát qua luồng hợp lệ của ứng dụng.
+A CSRF token supplies proof that the request carries a token issued through a legitimate application flow.
 
-## 3. Synchronizer Token Pattern hoạt động thế nào?
+## 3. How Does the Synchronizer Token Pattern Work?
 
-Server tạo token ngẫu nhiên và lưu token trong session phía server. Khi render trang hoặc cung cấp dữ liệu cho frontend, server gửi token tới browser. Form hoặc JavaScript gửi token trở lại trong request thay đổi trạng thái. Server kiểm tra token trước khi xử lý.
+The server generates a random token and stores it in the server-side session. When rendering a page or serving data to the frontend, the server sends the token to the browser. Forms or JavaScript send the token back in state-changing requests. The server verifies the token before processing.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant B as Browser
     participant A as Application server
     participant S as Session store
-    U->>B: Mở trang biểu mẫu
+    U->>B: Open form page
     B->>A: GET /transfer
-    A->>S: Tra session và CSRF token
+    A->>S: Look up session and CSRF token
     S-->>A: Session + token
-    A-->>B: HTML chứa hidden CSRF token
-    U->>B: Điền và gửi biểu mẫu
+    A-->>B: HTML containing hidden CSRF token
+    U->>B: Fill out and submit form
     B->>A: POST /transfer + session cookie + token
-    A->>S: Tra token gắn với session
-    S-->>A: Token mong đợi
-    A->>A: So sánh token
-    alt Token hợp lệ
-        A->>A: Xác thực quyền và xử lý giao dịch
+    A->>S: Look up token bound to session
+    S-->>A: Expected token
+    A->>A: Compare token
+    alt Valid token
+        A->>A: Authorize and process transaction
         A-->>B: 200 OK
-    else Token thiếu hoặc sai
+    else Missing or invalid token
         A-->>B: 403 Forbidden
     end
 ```
 
-### Các bước chính
+### Key Steps
 
-1. **Tạo session:** người dùng có session hợp lệ; nếu trang chưa đăng nhập cũng cần bảo vệ, ứng dụng có thể tạo pre-auth session.
-2. **Tạo token:** server dùng CSPRNG sinh giá trị khó đoán, không dựa trên user ID hoặc timestamp.
-3. **Liên kết token:** lưu token trong session tương ứng, không chấp nhận token chỉ vì nó có định dạng đúng.
-4. **Phát token:** đưa token vào HTML form, response JSON same-origin hoặc cơ chế bootstrap phù hợp.
-5. **Gửi token:** browser gửi token cùng request thay đổi trạng thái, thường qua hidden field hoặc custom header.
-6. **Xác minh:** server lấy token mong đợi từ session và so sánh với token request gửi.
-7. **Quyết định:** token hợp lệ mới được đi tiếp tới bước xác thực quyền, validation và nghiệp vụ; token thiếu/sai bị từ chối trước side effect.
+1. **Create session:** the user holds a valid session; if unauthenticated pages also require protection, the application can create a pre-auth session.
+2. **Generate token:** the server uses a CSPRNG to generate an unpredictable value, never derived from user ID or timestamp.
+3. **Bind token:** store the token in the corresponding session, never accepting a token merely because its format looks right.
+4. **Deliver token:** embed the token in an HTML form, a same-origin JSON response, or an appropriate bootstrap mechanism.
+5. **Submit token:** the browser sends the token alongside the state-changing request, typically via a hidden field or custom header.
+6. **Verify:** the server retrieves the expected token from the session and compares it with the submitted token.
+7. **Decide:** only a valid token proceeds to authorization, validation, and business logic; missing/invalid tokens are rejected before any side effects.
 
-### 3.1. Token không phải session ID
+### 3.1. Tokens Are Not Session IDs
 
-| Giá trị | Mục đích | Nơi lưu điển hình |
+| Value | Purpose | Typical Storage |
 | --- | --- | --- |
-| Session ID | Chỉ tới phiên đăng nhập; thường là bearer credential | Cookie browser; session record phía server |
-| Synchronizer CSRF token | Chứng minh request có token do ứng dụng phát cho session | Server-side session và form/page/JS phía client |
-| User ID | Định danh người dùng | Session/database hoặc dữ liệu server |
-| Access token | Cấp quyền truy cập API theo scope/audience | Theo kiến trúc, có thể ở cookie hoặc Authorization header |
+| Session ID | Points to the authenticated session; typically a bearer credential | Browser cookie; server-side session record |
+| Synchronizer CSRF token | Proves the request carries a token issued by the app for the session | Server-side session and client-side form/page/JS |
+| User ID | Identifies the user | Session/database or server data |
+| Access token | Grants API access by scope/audience | Depending on architecture, cookie or `Authorization` header |
 
-CSRF token không dùng để đăng nhập, không thay thế session ID và không tự cấp quyền truy cập tài nguyên. Server vẫn phải xác thực người dùng và kiểm tra quyền cho từng thao tác.
+A CSRF token is not used to log in, does not replace a session ID, and does not grant resource access on its own. The server must still authenticate the user and check authorization for every action.
 
-## 4. Tạo token an toàn
+## 4. Generating Tokens Securely
 
-Token cần khó đoán để website ngoài không thể tự tạo token hợp lệ. Dùng **cryptographically secure pseudorandom number generator (CSPRNG)**.
+Tokens must be unpredictable so external websites cannot forge valid ones. Use a **cryptographically secure pseudorandom number generator (CSPRNG)**.
 
-Ví dụ Node.js:
+Node.js example:
 
 ```js
 import { randomBytes } from 'node:crypto';
@@ -132,39 +132,39 @@ import { randomBytes } from 'node:crypto';
 const csrfToken = randomBytes(32).toString('base64url');
 ```
 
-32 byte ngẫu nhiên cung cấp tối đa 256 bit entropy khi nguồn ngẫu nhiên của hệ điều hành hoạt động đúng. Token Base64url dễ đặt trong HTML form và HTTP header. Độ dài chuỗi không tự chứng minh độ ngẫu nhiên; không dùng `Math.random()`, timestamp, số thứ tự, email hoặc user ID để tạo token.
+32 random bytes yield up to 256 bits of entropy when the OS entropy source functions properly. Base64url tokens are easy to place in HTML forms and HTTP headers. String length alone does not prove randomness; never use `Math.random()`, timestamps, sequence numbers, emails, or user IDs to construct tokens.
 
-### 4.1. Gắn token với session
+### 4.1. Binding the Token to the Session
 
-Trong Synchronizer Token Pattern, server lưu token mong đợi trong session:
+In the Synchronizer Token Pattern, the server stores the expected token in the session:
 
 ```js
 session.csrfToken = randomBytes(32).toString('base64url');
 ```
 
-Khi request đến, server:
+When a request arrives, the server:
 
-1. Lấy session từ cookie đã được xác minh.
-2. Lấy token mong đợi từ session record.
-3. Lấy token gửi trong form field hoặc custom header.
-4. Từ chối nếu thiếu, sai định dạng hoặc không khớp.
+1. Retrieves the session from the verified cookie.
+2. Retrieves the expected token from the session record.
+3. Extracts the token submitted in the form field or custom header.
+4. Rejects the request if missing, malformed, or mismatched.
 
-Token cần được tạo và lưu trong vùng trạng thái mà website khác không thể đọc tùy ý. Không dùng token toàn cục dùng chung cho mọi user hoặc token cố định nhúng trong JavaScript bundle.
+Tokens must be generated and stored in a state region that external sites cannot arbitrarily read. Never use a global token shared across all users or a static token hardcoded in a JavaScript bundle.
 
-### 4.2. Per-session token và per-request token
+### 4.2. Per-Session Tokens vs. Per-Request Tokens
 
-| Kiểu token | Cách hoạt động | Đánh đổi |
+| Token Type | How It Works | Trade-offs |
 | --- | --- | --- |
-| Per-session | Một token được dùng trong suốt phiên hoặc đến khi rotate | Dễ triển khai, hỗ trợ nhiều tab và back button; token có thời gian tồn tại dài hơn |
-| Per-request | Token mới cho từng form/request | Giảm cửa sổ tái sử dụng trong một số tình huống; dễ gây lỗi nhiều tab, back button, retry và request đồng thời |
+| Per-session | One token used throughout the session or until rotation | Easy to implement, supports multiple tabs and the Back button; token has a longer lifetime |
+| Per-request | A fresh token per form/request | Reduces reuse window in some scenarios; prone to breaking multiple tabs, the Back button, retries, and concurrent requests |
 
-Phần lớn ứng dụng dùng per-session token hoặc token theo một khoảng thời gian/luồng phù hợp. Nếu dùng per-request token, phải thiết kế cơ chế đồng bộ và xử lý retry rõ ràng; không đơn giản rotate token ngay sau mọi request rồi khiến tab khác bị lỗi.
+Most applications use per-session tokens or tokens scoped to an appropriate window/flow. If using per-request tokens, design explicit synchronization and retry handling; do not simply rotate the token after every request and break other open tabs.
 
-### 4.3. So sánh token
+### 4.3. Comparing Tokens
 
-Token nhận từ client cần được so sánh với giá trị mong đợi ở server. Với token có độ dài cố định, có thể dùng hàm so sánh constant-time để giảm rò rỉ qua thời gian thực thi. Trước khi so sánh, kiểm tra định dạng và độ dài giới hạn để tránh xử lý input quá lớn.
+Tokens received from clients must be compared against the server's expected value. For fixed-length tokens, a constant-time comparison function can reduce execution-time side-channel leakage. Before comparing, validate format and maximum length to avoid processing oversized inputs.
 
-Ví dụ Node.js:
+Node.js example:
 
 ```js
 import { timingSafeEqual } from 'node:crypto';
@@ -178,32 +178,32 @@ function safeTokenEquals(expected, supplied) {
 }
 ```
 
-Constant-time compare là lớp phòng vệ bổ sung; nó không thay thế CSPRNG, session binding, kiểm soát độ dài, HTTPS và bảo vệ token khỏi rò rỉ.
+Constant-time comparison is an additional defense layer; it does not replace CSPRNGs, session binding, length checks, HTTPS, or protecting tokens from leakage.
 
-## 5. Truyền synchronizer token tới browser
+## 5. Delivering the Synchronizer Token to the Browser
 
-Token phải được gửi theo cách website ngoài không thể đọc dễ dàng qua chính sách browser. Hai cách phổ biến:
+The token must be delivered in a way that external websites cannot easily read under browser policies. Two common approaches exist:
 
-### 5.1. Hidden field trong HTML form
+### 5.1. Hidden Field in an HTML Form
 
-Server render:
+The server renders:
 
 ```html
 <form method="POST" action="/profile/email">
   <input type="hidden" name="_csrf" value="RANDOM_TOKEN_FROM_SERVER">
   <label>
-    Email mới
+    New email
     <input type="email" name="email" required>
   </label>
-  <button type="submit">Lưu</button>
+  <button type="submit">Save</button>
 </form>
 ```
 
-Server lấy `_csrf` từ body, so sánh với token của session. Template engine phải escape giá trị token đúng ngữ cảnh HTML attribute. Không nối chuỗi token vào HTML bằng cách không an toàn.
+The server reads `_csrf` from the body and compares it to the session's token. Template engines must escape the token value properly for HTML attribute context. Never concatenate tokens into HTML unsafely.
 
-### 5.2. Custom header cho SPA/fetch
+### 5.2. Custom Header for SPA/Fetch
 
-Server có thể cung cấp token trong HTML bootstrap hoặc một endpoint JSON same-origin. JavaScript giữ token trong bộ nhớ trang rồi gửi qua header:
+The server can provide the token in HTML bootstrap data or a same-origin JSON endpoint. JavaScript holds the token in page memory and sends it via a header:
 
 ```js
 await fetch('/api/profile/email', {
@@ -216,38 +216,38 @@ await fetch('/api/profile/email', {
 });
 ```
 
-Custom header không tự động bảo đảm an toàn. Server phải xác minh token; không được phản chiếu CORS cho mọi origin hoặc cho phép origin không tin cậy đọc endpoint cấp token.
+A custom header does not guarantee safety on its own. The server must verify the token; never reflect CORS for every origin or let untrusted origins read the token-issuing endpoint.
 
-### 5.3. Không đặt token trong URL
+### 5.3. Never Put Tokens in URLs
 
-Tránh:
+Avoid:
 
 ```text
 POST /transfer?csrf=secret-token
 GET  /account?csrf=secret-token
 ```
 
-URL có thể xuất hiện trong browser history, access log, proxy log, analytics, screenshot và Referer. Gửi token trong body hoặc custom header qua HTTPS; không ghi raw token vào log.
+URLs can appear in browser history, access logs, proxy logs, analytics, screenshots, and `Referer` headers. Send tokens in the body or custom headers over HTTPS; never write raw tokens to logs.
 
-### 5.4. Không dùng cookie làm nơi duy nhất lưu synchronizer token
+### 5.4. Do Not Use a Cookie as the Only Place Storing a Synchronizer Token
 
-Synchronizer Token Pattern dựa vào token mà server giữ trong session và client chủ động gửi lại trong form/header. Nếu chỉ đặt token trong cookie để browser tự gửi cùng request, website ngoài cũng có thể khiến browser gửi cookie đó; cơ chế này gần với double-submit cookie và có giả định bảo mật khác.
+The Synchronizer Token Pattern relies on the server holding a token in the session and the client actively returning it in a form or header. If you merely put a token in a cookie for the browser to auto-send with requests, external websites can also cause the browser to send that cookie; that design resembles the double-submit cookie pattern and carries different security assumptions.
 
-Nếu dùng cookie để mang token, cần phân biệt rõ pattern và thiết kế chống cookie injection. Không gọi một cookie tự động gửi là synchronizer token chỉ vì nó có tên `csrf`.
+If cookies are used to transport tokens, distinguish the pattern clearly and design against cookie injection. Do not call an automatically sent cookie a synchronizer token simply because it is named `csrf`.
 
-## 6. Xác minh token ở server
+## 6. Server-Side Token Verification
 
-Server phải xác minh token trước khi thực hiện side effect. Luồng xử lý đề xuất:
+The server must verify the token before executing any side effects. Recommended processing flow:
 
-1. Kiểm tra method và route.
-2. Xác minh session cookie và trạng thái session.
-3. Xác định request thuộc nhóm cần CSRF protection (thường mọi method làm thay đổi trạng thái).
-4. Lấy token từ đúng vị trí đã định (form body hoặc header).
-5. So sánh token với giá trị gắn với session.
-6. Nếu token thiếu/sai, trả lỗi và dừng trước nghiệp vụ.
-7. Nếu token đúng, tiếp tục authorization, validation, xử lý nghiệp vụ và ghi log an toàn.
+1. Validate HTTP method and route.
+2. Verify the session cookie and session status.
+3. Determine whether the request requires CSRF protection (typically all state-changing methods).
+4. Extract the token from the designated location (form body or header).
+5. Compare the token against the value bound to the session.
+6. If missing or invalid, return an error and stop before running business logic.
+7. If valid, proceed to authorization, input validation, business processing, and safe logging.
 
-Ví dụ pseudo-code:
+Pseudocode example:
 
 ```js
 async function updateEmail(request, response) {
@@ -265,26 +265,26 @@ async function updateEmail(request, response) {
 }
 ```
 
-Đây là mô hình minh họa. Ứng dụng cần kiểm tra content type, body size, method, session expiry, authorization và quy trình xác minh email mới. Token hợp lệ không có nghĩa dữ liệu đầu vào hợp lệ hoặc user có quyền thực hiện mọi hành động.
+This is an illustrative model. Applications must validate content type, body size, method, session expiry, authorization, and the new-email verification workflow. A valid token does not imply valid input data or permission to perform any action.
 
-### 6.1. Từ chối fail-closed
+### 6.1. Fail-Closed Rejection
 
-Các trường hợp nên bị từ chối:
+Requests should be rejected in the following cases:
 
-- Không có session hợp lệ khi endpoint yêu cầu đăng nhập.
-- Không có CSRF token ở request cần bảo vệ.
-- Token không đúng định dạng, quá dài hoặc không khớp.
-- Token thuộc session khác.
-- Session đã hết hạn hoặc bị thu hồi.
-- Request sử dụng method không được endpoint hỗ trợ.
+- No valid session when the endpoint requires login.
+- Missing CSRF token on a protected request.
+- Malformed, oversized, or mismatched token.
+- Token belonging to a different session.
+- Expired or revoked session.
+- Request using a method unsupported by the endpoint.
 
-Không tự động bỏ qua CSRF validation vì token bị thiếu, cookie không có hoặc browser gửi header khác dự kiến. Với endpoint không dùng cookie authentication và không dựa vào browser tự động gửi credential, hãy đánh giá threat model riêng thay vì bật/tắt kiểm tra theo phỏng đoán.
+Never bypass CSRF validation automatically because a token is missing, a cookie is absent, or the browser sent unexpected headers. For endpoints that do not use cookie authentication and do not rely on browser auto-attached credentials, evaluate a separate threat model rather than toggling checks by guesswork.
 
-GET, HEAD và các request dùng để tải tài nguyên nên giữ tính an toàn theo ngữ nghĩa HTTP: không đổi trạng thái nghiệp vụ. Nếu một endpoint GET thực hiện hành động như xóa, chuyển tiền hoặc thay đổi email, nó tạo bề mặt CSRF dù ứng dụng đã bảo vệ các form POST.
+`GET`, `HEAD`, and resource-loading requests must preserve HTTP safe semantics: no business state changes. If a `GET` endpoint performs deletions, fund transfers, or email changes, it opens a CSRF surface even if all POST forms are protected.
 
-### 6.2. Response lỗi
+### 6.2. Error Responses
 
-Server thường trả `403 Forbidden` cho CSRF token thiếu hoặc sai:
+Servers typically return `403 Forbidden` for missing or invalid CSRF tokens:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -294,94 +294,94 @@ Cache-Control: no-store
 {"error":"Invalid CSRF token"}
 ```
 
-Không trả token mong đợi hoặc thông tin session nhạy cảm trong response lỗi. Log sự kiện CSRF thất bại với request ID, route và nguồn thông tin cần thiết, nhưng không log token thô hoặc cookie phiên.
+Never return the expected token or sensitive session details in error responses. Log CSRF failures with request ID, route, and necessary source metadata, without logging raw tokens or session cookies.
 
-## 7. Vòng đời token: session, login và logout
+## 7. Token Lifecycle: Session, Login, and Logout
 
-Token cần theo vòng đời của session:
+Tokens must follow the session lifecycle:
 
-| Sự kiện | Hành động khuyến nghị |
+| Event | Recommended Action |
 | --- | --- |
-| Tạo pre-auth session | Có thể tạo token để bảo vệ login form nếu threat model yêu cầu |
-| Đăng nhập thành công | Rotate session ID; tạo/rotate CSRF token gắn với session mới |
-| Hoàn tất MFA hoặc nâng quyền | Cân nhắc rotate token cùng session khi thay đổi mức tin cậy |
-| Token hết hạn hoặc session timeout | Từ chối token cũ; yêu cầu tải lại luồng/form hợp lệ |
-| Logout | Thu hồi session và token; xóa cookie đúng scope |
-| Đổi mật khẩu hoặc thu hồi phiên | Thu hồi session theo chính sách; token của session cũ không còn hợp lệ |
+| Pre-auth session created | May generate a token to protect the login form if required by the threat model |
+| Login succeeded | Rotate session ID; generate/rotate a CSRF token bound to the new session |
+| MFA or privilege elevation completed | Consider rotating the token along with the session when trust level changes |
+| Token expired or session timed out | Reject the old token; require reloading a legitimate flow/form |
+| Logout | Revoke the session and token; clear cookies with the exact matching scope |
+| Password changed or sessions revoked | Revoke sessions per policy; tokens from old sessions are no longer valid |
 
 ### 7.1. Login CSRF
 
-CSRF cũng có thể nhắm vào **form đăng nhập**. Attacker cố khiến browser của nạn nhân đăng nhập vào tài khoản do attacker kiểm soát. Sau đó nạn nhân có thể vô tình nhập dữ liệu cá nhân hoặc thông tin thanh toán vào tài khoản attacker.
+CSRF can also target the **login form**. An attacker tries to log the victim's browser into an account controlled by the attacker. The victim might then inadvertently submit personal data or payment details into the attacker's account.
 
-Có thể bảo vệ login flow bằng token gắn với pre-auth session, kiểm tra Origin/Fetch Metadata và các biện pháp phù hợp. Khi đăng nhập thành công, server phải rotate session ID và token; không chuyển nguyên session pre-auth thành session đã xác thực mà giữ nguyên ID.
+Protect the login flow with a token bound to a pre-auth session, `Origin`/Fetch Metadata validation, and appropriate controls. Upon successful login, the server must rotate both the session ID and token; never upgrade a pre-auth session directly into an authenticated session while keeping the same ID.
 
-### 7.2. Nhiều tab và back button
+### 7.2. Multiple Tabs and the Back Button
 
-Nếu token theo session, nhiều tab có thể dùng chung token cho đến khi session/token rotate. Khi token rotate, các trang cũ có thể gửi token đã hết hiệu lực và nhận 403. Giao diện nên có cách tải lại form hoặc lấy token mới theo luồng same-origin, đồng thời tránh tự retry một thao tác thay đổi trạng thái nếu không biết request trước đã được xử lý hay chưa.
+With per-session tokens, multiple tabs can share the same token until the session or token rotates. When a token rotates, older open pages may submit the invalidated token and receive `403`. The UI should offer a way to reload the form or fetch a new token via a same-origin flow, while avoiding blindly auto-retrying state-changing operations when it is uncertain whether the prior request succeeded.
 
-## 8. Synchronizer token, SameSite, Origin và CORS
+## 8. Synchronizer Token, SameSite, Origin, and CORS
 
-Các cơ chế này bổ sung cho nhau nhưng giải quyết các phần khác nhau:
+These mechanisms complement one another while addressing different parts of the problem:
 
-| Cơ chế | Điều nó kiểm soát | Giới hạn |
+| Mechanism | What It Controls | Limitation |
 | --- | --- | --- |
-| Synchronizer token | Request có token do ứng dụng phát cho session hay không | XSS cùng origin có thể đọc token và gửi request |
-| SameSite cookie | Khi nào browser gửi cookie theo ngữ cảnh site | Subdomain cùng site có thể vẫn được phân loại same-site; không thay mọi CSRF defense |
-| Origin / Referer validation | Origin của request browser gửi đến | Cần xử lý header thiếu/khác môi trường; không phải xác thực client tổng quát |
-| Fetch Metadata | Ngữ cảnh request như `Sec-Fetch-Site`, `Sec-Fetch-Mode` | Không thay token; client ngoài browser có thể tự tạo header |
-| CORS | Quyền JavaScript cross-origin đọc response và một số preflight | Không chặn mọi request; không phải authorization |
-| Authorization | Người dùng có quyền thao tác tài nguyên không | Không tự chứng minh request được người dùng chủ động khởi tạo |
+| Synchronizer token | Whether the request carries a token issued by the app for the session | Same-origin XSS can read the token and send requests |
+| SameSite cookie | When the browser sends cookies based on site context | Same-site subdomains may still be classified as same-site; does not replace all CSRF defenses |
+| Origin / Referer validation | Origin of browser-initiated requests | Must handle missing/environment-specific headers; not general client authentication |
+| Fetch Metadata | Request context such as `Sec-Fetch-Site`, `Sec-Fetch-Mode` | Does not replace tokens; non-browser clients can forge headers |
+| CORS | Cross-origin JavaScript permission to read responses and certain preflights | Does not block all requests; not authorization |
+| Authorization | Whether the user is permitted to act on the resource | Does not prove the user intentionally initiated the request |
 
-Một cấu hình cookie phổ biến:
+A common cookie configuration:
 
 ```http
 Set-Cookie: __Host-session=<opaque-session-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Kết hợp với CSRF token và kiểm tra Origin/Fetch Metadata tạo nhiều lớp bảo vệ. Tuy nhiên, không nên dựa vào một header hoặc một thuộc tính cookie duy nhất.
+Combining this with CSRF tokens and `Origin`/Fetch Metadata checks builds layered defense. However, never rely on a single header or a single cookie attribute alone.
 
-## 9. Synchronizer token và Double-Submit Cookie khác nhau thế nào?
+## 9. How Do Synchronizer Tokens Differ from Double-Submit Cookies?
 
-Hai pattern thường bị gọi chung là CSRF token nhưng có cách lưu và xác minh khác nhau:
+Both patterns are often grouped under "CSRF tokens," yet they differ in storage and verification:
 
-| Tiêu chí | Synchronizer Token | Double-Submit Cookie |
+| Criterion | Synchronizer Token | Double-Submit Cookie |
 | --- | --- | --- |
-| Token mong đợi | Lưu trong session phía server | Được gửi qua cookie và một kênh request khác |
-| Server có state token? | Có, gắn với session | Pattern cơ bản không cần lưu token trong session |
-| Client gửi lại | Hidden form field hoặc custom header | Cookie tự động gửi + body/header chứa token |
-| Điều kiện an toàn | Token bí mật, khó đoán, ràng buộc đúng session | Phải chống cookie injection; bản signed/session-bound cải thiện độ tin cậy |
-| Phù hợp | Ứng dụng đã có server-side session | Một số kiến trúc stateless hoặc cần tránh lưu token server-side |
+| Expected token | Stored in the server-side session | Sent via a cookie and another request channel |
+| Server stores token state? | Yes, bound to the session | Basic pattern does not require storing the token in session |
+| Client returns | Hidden form field or custom header | Auto-sent cookie + body/header containing token |
+| Security conditions | Secret, unpredictable, bound to the right session | Must prevent cookie injection; signed/session-bound variants improve reliability |
+| Best suited for | Apps already maintaining server-side sessions | Stateless architectures or avoiding server-side token storage |
 
-Trong double-submit cơ bản, server so sánh cookie token với token trong header/body. Nếu attacker có thể đặt cookie cùng tên qua subdomain hoặc cơ chế injection, việc so sánh đơn giản có thể bị phá. Signed double-submit token gắn với session hoặc secret phía server có thể giảm rủi ro này.
+In basic double-submit, the server compares the cookie token against the header/body token. If an attacker can set a cookie with the same name via a subdomain or injection vector, simple equality can be defeated. Signed double-submit tokens bound to the session or a server-side secret mitigate this risk.
 
-Không trộn hai pattern một cách mơ hồ. Nếu ứng dụng có session store, synchronizer token thường dễ hiểu: server lưu token trong session, client gửi lại, server so sánh.
+Do not blur the two patterns ambiguously. If the application already has a session store, synchronizer tokens are typically straightforward: the server stores the token in the session, the client sends it back, and the server compares.
 
-## 10. XSS có thể vượt qua CSRF token
+## 10. XSS Can Bypass CSRF Tokens
 
-CSRF token bảo vệ trước website **khác origin** không đọc được token của ứng dụng. Nhưng nếu attacker đã thực thi JavaScript qua XSS trong chính origin ứng dụng, script đó có thể:
+CSRF tokens protect against **cross-origin** websites that cannot read the application's valid tokens. However, if an attacker executes JavaScript via XSS inside the application's own origin, that script can:
 
-- Đọc token trong DOM hoặc response JSON mà ứng dụng cung cấp.
-- Gửi fetch với custom header hoặc form field chứa token.
-- Thực hiện hành động trong session người dùng.
+- Read tokens from the DOM or JSON responses served by the application.
+- Send `fetch` requests with custom headers or form fields containing the token.
+- Perform actions inside the user's session.
 
-Do đó CSRF token **không phải biện pháp phòng XSS**. Cần đồng thời:
+Therefore, CSRF tokens **are not an XSS defense**. You must simultaneously:
 
-1. Dùng `textContent` hoặc template encoding an toàn thay cho `innerHTML` với dữ liệu không tin cậy.
-2. Sanitize HTML theo ngữ cảnh khi cần render nội dung rich text.
-3. Cấu hình CSP hạn chế nguồn script và inline script; cân nhắc nonce/hash.
-4. Dùng Trusted Types để hạn chế một số DOM sink nguy hiểm ở browser hỗ trợ.
-5. Bảo vệ cookie bằng HttpOnly, Secure và SameSite phù hợp.
-6. Kiểm tra authorization phía server cho từng thao tác.
+1. Use `textContent` or safe template encoding instead of `innerHTML` for untrusted data.
+2. Sanitize HTML contextually whenever rich-text content must be rendered.
+3. Configure CSP to restrict script sources and inline scripts; consider nonces/hashes.
+4. Use Trusted Types to constrain dangerous DOM sinks in supporting browsers.
+5. Protect cookies with appropriate `HttpOnly`, `Secure`, and `SameSite` flags.
+6. Enforce server-side authorization for every operation.
 
-HttpOnly giúp ngăn JavaScript đọc session cookie trực tiếp nhưng không ngăn XSS đọc CSRF token được render trong trang hoặc sử dụng phiên hiện tại.
+`HttpOnly` prevents JavaScript from reading the session cookie directly, but does not prevent XSS from reading a CSRF token rendered in the page or abusing the active session.
 
-## 11. Thực hành: Synchronizer Token Pattern với Node.js
+## 11. Hands-On Lab: Synchronizer Token Pattern with Node.js
 
-Bài thực hành sử dụng **Node.js 18 trở lên**, không cần package ngoài. Server dùng session store trong RAM, cookie demo và form HTML. Endpoint login giả lập xác thực thành công; đây là môi trường học tập, **không phải hệ thống đăng nhập production**.
+This lab uses **Node.js 18 or newer** with no external packages. The server uses an in-memory session store, demo cookies, and an HTML form. The login endpoint simulates successful authentication; this is a learning environment, **not a production authentication system**.
 
-### 11.1. Tạo server
+### 11.1. Create the Server
 
-Tạo file `csrf-demo.mjs` trong thư mục thực hành riêng:
+Create `csrf-demo.mjs` in a dedicated practice directory:
 
 ```js
 import { createServer } from 'node:http';
@@ -428,7 +428,7 @@ function getSession(req) {
 }
 
 function setCookie(res, value) {
-  // Demo HTTP localhost: production phải dùng HTTPS và Secure.
+  // HTTP localhost demo: production must use HTTPS and Secure.
   res.setHeader('Set-Cookie',
     COOKIE + '=' + value + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=1800');
 }
@@ -474,17 +474,17 @@ function parseForm(req) {
 }
 
 const html = (token) => `<!doctype html>
-<html lang="vi">
+<html lang="en">
 <head><meta charset="utf-8"><title>Synchronizer token demo</title></head>
 <body>
-  <h1>Đổi email bằng synchronizer token</h1>
-  <p>Session demo: demo-user-1</p>
+  <h1>Change email with synchronizer token</h1>
+  <p>Demo session: demo-user-1</p>
   <form method="POST" action="/change-email">
     <input type="hidden" name="_csrf" value="${token}">
-    <label>Email mới <input type="email" name="email" required></label>
-    <button type="submit">Cập nhật email</button>
+    <label>New email <input type="email" name="email" required></label>
+    <button type="submit">Update email</button>
   </form>
-  <p><a href="/form">Tải lại form/token</a></p>
+  <p><a href="/form">Reload form/token</a></p>
 </body>
 </html>`;
 
@@ -492,7 +492,7 @@ createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
 
   if (req.method === 'POST' && url.pathname === '/login') {
-    // DEMO ONLY: giả lập xác thực thành công.
+    // DEMO ONLY: simulates successful authentication.
     const oldId = readCookie(req, COOKIE);
     if (oldId) sessions.delete(digest(oldId));
     const created = createSession('demo-user-1');
@@ -538,7 +538,7 @@ createServer(async (req, res) => {
       return;
     }
 
-    // DEMO ONLY: ghi nhận hành động thay vì cập nhật tài khoản thật.
+    // DEMO ONLY: logs the action instead of updating a real account.
     console.log('Email change accepted for demo user:', email);
     sendJson(res, 200, { updated: true, email });
     return;
@@ -554,10 +554,10 @@ createServer(async (req, res) => {
 
   if (req.method === 'GET' && url.pathname === '/') {
     send(res, 200, 'text/html; charset=utf-8', `
-      <!doctype html><html lang="vi"><meta charset="utf-8">
+      <!doctype html><html lang="en"><meta charset="utf-8">
       <h1>CSRF demo</h1>
-      <button id="login">Giả lập đăng nhập</button>
-      <a href="/form">Mở form</a>
+      <button id="login">Simulate login</button>
+      <a href="/form">Open form</a>
       <script>
         document.querySelector('#login').onclick = async () => {
           const response = await fetch('/login', { method: 'POST' });
@@ -572,33 +572,33 @@ createServer(async (req, res) => {
 }).listen(3000, () => console.log('Open http://localhost:3000'));
 ```
 
-### 11.2. Chạy và kiểm tra luồng hợp lệ
+### 11.2. Run and Verify the Valid Flow
 
-Chạy:
+Run:
 
 ```bash
 node csrf-demo.mjs
 ```
 
-Mở `http://localhost:3000`:
+Open `http://localhost:3000`:
 
-1. Nhấn **Giả lập đăng nhập** để server tạo session ID và CSRF token mới.
-2. Trang chuyển tới `/form`; server render hidden field `_csrf`.
-3. Nhập email demo và gửi form.
-4. Server lấy session từ cookie, lấy token trong form và so sánh.
-5. Nếu token đúng, server trả JSON 200 và ghi nhận hành động demo.
+1. Click **Simulate login** so the server generates a new session ID and CSRF token.
+2. The page redirects to `/form`; the server renders the hidden `_csrf` field.
+3. Enter a demo email and submit the form.
+4. The server retrieves the session from the cookie, extracts the form token, and compares them.
+5. If valid, the server returns JSON `200` and logs the demo action.
 
-Trong DevTools → Network, mở request POST `/change-email`:
+In DevTools → Network, inspect the `POST /change-email` request:
 
-- Request Headers có Cookie session.
-- Form Data có `_csrf` và `email`.
-- Response 200 nếu token hợp lệ.
+- Request Headers include the session `Cookie`.
+- Form Data includes `_csrf` and `email`.
+- Response is `200` when the token is valid.
 
-Cookie được đặt HttpOnly nên JavaScript không đọc trực tiếp session ID; token được render trong form để browser gửi lại.
+The cookie is `HttpOnly`, so JavaScript cannot directly read the session ID; the token is rendered in the form for the browser to submit back.
 
-### 11.3. Kiểm tra token thiếu hoặc sai
+### 11.3. Test Missing or Invalid Tokens
 
-Mở Console trên cùng origin sau khi đăng nhập và thử:
+Open Console on the same origin after logging in and test:
 
 ```js
 const response = await fetch('/change-email', {
@@ -614,89 +614,89 @@ const response = await fetch('/change-email', {
 console.log(response.status, await response.json());
 ```
 
-Kết quả mong đợi là **403 Forbidden**. Server không ghi nhận hành động thay đổi email. Thử bỏ trường `_csrf` cũng phải bị từ chối.
+Expected result is **403 Forbidden**. The server does not record any email change. Omitting the `_csrf` field must also be rejected.
 
-### 11.4. Kiểm tra request không có token từ origin khác
+### 11.4. Test Tokenless Requests from Another Origin
 
-Một form từ trang khác có thể cố gửi POST tới `http://localhost:3000/change-email`. Nếu cookie được gửi theo chính sách browser, server vẫn tìm được session, nhưng không có token hợp lệ nên từ chối 403.
+A form on another site can attempt to send a POST to `http://localhost:3000/change-email`. If the cookie is sent according to browser policy, the server still locates the session, yet rejects with `403` due to the missing valid token.
 
-Để thử trong môi trường local, có thể tạo một trang HTML ở port khác và gửi form tới endpoint demo. Không dùng endpoint chứa dữ liệu hoặc session thật. Quan sát Network và server log để phân biệt:
+To test locally, create an HTML page on another port and submit a form to the demo endpoint. Never test against endpoints holding real data or sessions. Observe Network and server logs to distinguish:
 
-- Browser có thể gửi POST form.
-- Cookie có thể được đính kèm tùy SameSite và ngữ cảnh.
-- Server từ chối trước side effect vì token thiếu.
+- The browser can send the POST form.
+- The cookie may be attached depending on `SameSite` and context.
+- The server rejects before side effects because the token is missing.
 
-### 11.5. Giới hạn của demo
+### 11.5. Limitations of the Demo
 
-- Login chỉ giả lập xác thực; không có username/password, MFA hoặc rate limiting.
-- Login demo chưa có token cho pre-auth session; ứng dụng thật cần đánh giá và bảo vệ login flow trước login CSRF.
-- Session store là Map trong RAM, không phù hợp nhiều process và mất dữ liệu khi restart.
-- Cookie demo không có Secure vì dùng HTTP localhost. Production phải dùng HTTPS và Secure.
-- Chưa có CSRF token cho logout endpoint; production cần bảo vệ mọi thao tác thay đổi trạng thái, kể cả logout theo threat model.
-- Email chỉ được kiểm tra định dạng đơn giản; ứng dụng thật cần validation và xác minh email.
-- Demo không xử lý đầy đủ race condition, timeout và distributed session store.
+- Login only simulates authentication; there is no username/password, MFA, or rate limiting.
+- Demo login lacks a pre-auth session token; real applications must evaluate and protect login flows against login CSRF.
+- The session store is an in-memory `Map`, unsuitable for multiple processes and loses data on restart.
+- The demo cookie omits `Secure` to work over HTTP localhost. Production must use HTTPS and `Secure`.
+- The logout endpoint lacks a CSRF token; production must protect all state-changing operations, including logout per threat model.
+- Email validation checks only basic syntax; real applications require thorough validation and email verification.
+- The demo does not fully handle race conditions, timeouts, or distributed session stores.
 
-## 12. Checklist triển khai Synchronizer Token Pattern
+## 12. Synchronizer Token Pattern Implementation Checklist
 
-1. **Dùng CSPRNG:** token đủ entropy, không đoán được và không dùng chung toàn hệ thống.
-2. **Gắn với session:** server giữ token mong đợi trong session phía server; không tin token client tự khai.
-3. **Truyền qua body/header:** hidden form field hoặc custom header; không đặt token trong URL hay log.
-4. **Xác minh trước side effect:** token thiếu/sai phải dừng request và trả lỗi; không tiếp tục nghiệp vụ.
-5. **Bảo vệ session cookie:** Secure, HttpOnly, SameSite phù hợp; host-only nếu có thể.
-6. **Rotate đúng lúc:** đổi session ID và token sau login/MFA/privilege elevation; thu hồi phiên cũ.
-7. **Xử lý nhiều tab:** cân nhắc per-session token và trải nghiệm khi token rotate; không làm form đang mở hỏng bất ngờ.
-8. **Kết hợp Origin/Fetch Metadata:** dùng làm lớp bổ sung, không thay token.
-9. **Bảo vệ XSS:** token có thể bị XSS cùng origin đọc; CSP, Trusted Types và xử lý DOM an toàn vẫn cần thiết.
-10. **Không log bí mật:** không ghi token, session cookie hoặc raw Authorization header.
-11. **Bảo vệ mọi hành động:** cập nhật dữ liệu, xóa, đổi mật khẩu, thêm phương thức thanh toán, logout và các thao tác nhạy cảm.
-12. **Kiểm thử negative case:** token thiếu, sai, thuộc session khác, session hết hạn, request cross-site và request từ tab cũ.
+1. **Use a CSPRNG:** tokens must have sufficient entropy, be unpredictable, and never be shared system-wide.
+2. **Bind to the session:** the server keeps the expected token in the server-side session; never trust client-asserted tokens.
+3. **Send via body/header:** hidden form fields or custom headers; never place tokens in URLs or logs.
+4. **Verify before side effects:** missing/invalid tokens must halt the request and return an error; never continue business logic.
+5. **Protect session cookies:** appropriate `Secure`, `HttpOnly`, `SameSite`; host-only where possible.
+6. **Rotate at the right moments:** regenerate session ID and token after login/MFA/privilege elevation; revoke old sessions.
+7. **Handle multiple tabs:** consider per-session tokens and UX during rotation; do not unexpectedly break open forms.
+8. **Combine Origin/Fetch Metadata:** use as supplementary layers, not replacements for tokens.
+9. **Defend against XSS:** tokens can be read by same-origin XSS; CSP, Trusted Types, and safe DOM handling remain essential.
+10. **Never log secrets:** never log tokens, session cookies, or raw `Authorization` headers.
+11. **Protect all actions:** data updates, deletions, password changes, adding payment methods, logout, and sensitive operations.
+12. **Test negative cases:** missing, invalid, cross-session, expired-session, cross-site requests, and stale-tab submissions.
 
-## 13. Những nhầm lẫn cần tránh
+## 13. Common Misconceptions to Avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “CSRF token chính là session ID.” | Session ID xác định phiên; CSRF token xác minh request thuộc luồng hợp lệ của phiên. |
-| “Chỉ cần có cookie là đủ.” | Browser tự gửi cookie; server cần token hoặc cơ chế chống CSRF khác cho thao tác phù hợp. |
-| “CORS chặn website khác gửi request.” | CORS chủ yếu kiểm soát quyền đọc response và preflight; một số request vẫn có thể được gửi. |
-| “Đặt CSRF token trong cookie là Synchronizer Token Pattern.” | Synchronizer token được lưu trong session server-side và client gửi lại qua body/header. Token cookie thường thuộc double-submit pattern. |
-| “Token hợp lệ nghĩa là người dùng có quyền.” | Server vẫn phải xác thực session và authorization theo user/tài nguyên. |
-| “HttpOnly ngăn CSRF.” | HttpOnly ngăn JavaScript đọc cookie; không ngăn browser tự gửi cookie. |
-| “SameSite thay hoàn toàn token.” | SameSite là lớp giảm rủi ro; subdomain cùng site và các luồng đặc biệt vẫn cần phân tích. |
-| “CSRF token ngăn XSS.” | XSS cùng origin có thể đọc token và gửi request; cần phòng XSS riêng. |
-| “Một token dùng cho mọi user là đủ.” | Token cần khó đoán và gắn đúng session; token toàn cục không tạo liên kết với phiên người dùng. |
-| “Chỉ cần bảo vệ POST.” | Cần bảo vệ mọi method có side effect, kể cả PUT/PATCH/DELETE và endpoint logout hoặc hành động đặc biệt khác. |
+| "The CSRF token is the session ID." | The session ID identifies the session; the CSRF token verifies the request came from a valid flow within that session. |
+| "Having a cookie is enough." | Browsers send cookies automatically; servers need tokens or other anti-CSRF controls for appropriate operations. |
+| "CORS blocks other websites from sending requests." | CORS mainly governs response readability and preflights; certain requests can still be sent. |
+| "Putting a CSRF token in a cookie is the Synchronizer Token Pattern." | Synchronizer tokens are stored in server-side sessions and returned by the client in body/header. Cookie tokens belong to double-submit patterns. |
+| "A valid token means the user is authorized." | The server must still authenticate the session and enforce authorization per user/resource. |
+| "`HttpOnly` stops CSRF." | `HttpOnly` prevents JavaScript from reading cookies; it does not stop the browser from sending cookies automatically. |
+| "`SameSite` completely replaces tokens." | `SameSite` is a risk-reduction layer; same-site subdomains and special flows still require analysis. |
+| "CSRF tokens prevent XSS." | Same-origin XSS can read the token and send requests; separate XSS defenses are required. |
+| "One global token for all users is enough." | Tokens must be unpredictable and bound to the right session; a global token creates no binding to the user's session. |
+| "Only POST needs protection." | Protect all methods with side effects, including PUT/PATCH/DELETE and logout or other special actions. |
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-**Câu 1.** Vì sao session cookie hợp lệ vẫn không chứng minh request thay đổi email là do người dùng chủ động gửi?
+**Question 1.** Why does a valid session cookie still fail to prove an email-change request was intentionally sent by the user?
 
-**Gợi ý trả lời:** Browser có thể tự đính kèm cookie vào request do website khác khởi tạo. Cookie xác định phiên, không chứng minh ý định của người dùng cho hành động cụ thể.
+**Suggested Answer:** The browser can automatically attach cookies to requests initiated by another website. A cookie identifies the session; it does not prove user intent for a specific action.
 
-**Câu 2.** Synchronizer token được lưu ở đâu và gửi lại bằng cách nào?
+**Question 2.** Where is a synchronizer token stored, and how is it sent back?
 
-**Gợi ý trả lời:** Server lưu token trong session; client gửi lại trong hidden form field hoặc custom request header.
+**Suggested Answer:** The server stores the token in the session; the client sends it back in a hidden form field or a custom request header.
 
-**Câu 3.** Vì sao token phải được tạo bằng CSPRNG?
+**Question 3.** Why must tokens be generated with a CSPRNG?
 
-**Gợi ý trả lời:** Attacker không được đoán hoặc tự tạo token hợp lệ. Timestamp, user ID và Math.random không cung cấp entropy phù hợp.
+**Suggested Answer:** Attackers must not be able to guess or forge valid tokens. Timestamps, user IDs, and `Math.random` do not provide adequate entropy.
 
-**Câu 4.** Preflight CORS thất bại có phải cách thay thế CSRF token không?
+**Question 4.** Is a failed CORS preflight a replacement for CSRF tokens?
 
-**Gợi ý trả lời:** Không. Form và simple request có thể được gửi không cần preflight; CORS không chặn mọi request.
+**Suggested Answer:** No. Forms and simple requests can be sent without preflight; CORS does not block all requests.
 
-**Câu 5.** XSS cùng origin có thể làm gì với synchronizer token?
+**Question 5.** What can same-origin XSS do to a synchronizer token?
 
-**Gợi ý trả lời:** Script XSS có thể đọc token từ DOM/response và gửi request cùng session, nên CSRF token không thay XSS defense.
+**Suggested Answer:** An XSS script can read the token from the DOM/response and submit requests using the active session, so CSRF tokens do not replace XSS defenses.
 
-**Câu 6.** Khi đăng nhập thành công, vì sao cần rotate session ID và token?
+**Question 6.** Why must session IDs and tokens be rotated upon successful login?
 
-**Gợi ý trả lời:** Để ngăn session fixation và bảo đảm token gắn với session đã xác thực mới, không tiếp tục tin trạng thái trước đăng nhập.
+**Suggested Answer:** To prevent session fixation and ensure the token is bound to the newly authenticated session rather than trusting pre-login state.
 
-**Câu 7.** Vì sao không đưa CSRF token vào query string?
+**Question 7.** Why should CSRF tokens never be placed in query strings?
 
-**Gợi ý trả lời:** URL có thể bị lưu trong history, log, analytics, screenshot và Referer; token nên nằm trong body hoặc custom header qua HTTPS.
+**Suggested Answer:** URLs can be recorded in browser history, logs, analytics, screenshots, and `Referer` headers; tokens should be sent in the body or custom headers over HTTPS.
 
-## Tài liệu tham khảo
+## References
 
 - OWASP — [Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
 - OWASP — [Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html), [Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html).

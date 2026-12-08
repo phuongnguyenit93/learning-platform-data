@@ -1,77 +1,77 @@
-# Dùng baseline mà vẫn giữ khả năng phát hiện vấn đề mới
+# Using a Baseline While Preserving the Ability to Detect New Issues
 
-Một codebase lâu năm có thể đang chứa hàng trăm cảnh báo từ static analysis, test cũ thiếu độ bao phủ, quy tắc định dạng chưa thống nhất và một số lỗi kỹ thuật đã được ghi nhận. Nếu bật một quality gate mới với yêu cầu “không có cảnh báo nào”, gần như mọi thay đổi đều bị chặn ngay từ đầu. Nhưng nếu tắt toàn bộ kiểm tra để nhóm tiếp tục phát triển, các lỗi mới sẽ dễ lọt vào cùng với nợ kỹ thuật cũ.
+A long-lived codebase may contain hundreds of static analysis warnings, legacy tests with low coverage, inconsistent formatting rules, and previously recorded technical issues. Turning on a new quality gate requiring "zero warnings" can block nearly every change from the start. Yet disabling all checks so the team can keep shipping allows new defects to slip in alongside existing technical debt.
 
-**Baseline** giúp xử lý khoảng cách đó. Baseline ghi nhận trạng thái vấn đề đã tồn tại tại một mốc đáng tin cậy, để quy trình có thể tập trung chặn **vấn đề mới được đưa vào** và theo dõi phần nợ cũ giảm dần. Baseline không làm cho các vấn đề đã biết trở nên vô hại, cũng không phải lý do để bỏ qua những lỗi nghiêm trọng.
+A **baseline** bridges that gap. A baseline records pre-existing issues at a trusted reference point so the workflow can focus on blocking **newly introduced issues** while tracking the gradual reduction of old debt. A baseline does not render known issues harmless, nor is it an excuse to ignore severe defects.
 
-Bài học thuộc chương **Mã hiện hữu** của **CODE_QUALITY_FUNDAMENTALS**. Theo mục tiêu module — hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi hay không** — bài này trình bày cách thiết lập baseline, so sánh kết quả kiểm tra giữa các thay đổi, giữ khả năng phát hiện vấn đề mới, quản lý việc cập nhật baseline và tránh biến ngoại lệ tạm thời thành chính sách vĩnh viễn.
+This lesson belongs to the **Existing Code** chapter of **CODE_QUALITY_FUNDAMENTALS**. Aligned with the module goal — understanding the properties that determine whether source code is **reliable, understandable, and easy to change** — it explains how to establish a baseline, compare check results across changes, preserve new-issue detection, govern baseline updates, and avoid turning temporary exceptions into permanent policy.
 
-## 1. Vì sao mã hiện hữu cần baseline?
+## 1. Why Does Existing Code Need a Baseline?
 
-Một dự án mới có thể bắt đầu với bộ quy tắc chất lượng nghiêm ngặt và yêu cầu mọi kiểm tra đều đạt. Với một repository đã phát triển lâu năm, tình hình thường khác:
+A greenfield project can start with a strict rule set and require all checks to pass. In a repository developed over many years, the situation is usually different:
 
-- Nhiều cảnh báo đã tồn tại trước khi nhóm áp dụng công cụ mới.
-- Test có thể chậm, thiếu ổn định hoặc chưa bao phủ những vùng cũ.
-- Một số module chưa theo convention hiện tại.
-- Việc sửa tất cả vấn đề cùng lúc có thể làm tăng rủi ro hồi quy.
-- Nhóm vẫn cần giao tính năng và sửa lỗi trong khi cải thiện chất lượng.
+- Many warnings existed before the team adopted new tooling.
+- Tests may be slow, unstable, or missing coverage in legacy areas.
+- Some modules do not yet follow current conventions.
+- Fixing every issue at once can heighten regression risk.
+- The team must continue delivering features and bug fixes while improving quality.
 
-Nếu gate chỉ kiểm tra **tổng số vấn đề hiện tại**, một PR nhỏ có thể bị chặn bởi hàng trăm finding không liên quan. Nếu gate không kiểm tra gì, PR có thể thêm nhiều vấn đề mới mà không ai nhận ra.
+If a gate checks only the **current total issue count**, a small PR can be blocked by hundreds of unrelated findings. If the gate checks nothing, a PR can introduce many new issues unnoticed.
 
-Baseline tạo ra một mốc so sánh:
+A baseline creates a reference point:
 
-> **Những vấn đề đã được ghi nhận ở mốc nền được theo dõi như nợ hiện hữu; những vấn đề mới phát sinh sau mốc đó phải được phát hiện, phân loại và xử lý theo chính sách gate.**
+> **Issues recorded at the baseline are tracked as existing debt; new issues introduced afterward must be detected, triaged, and handled per gate policy.**
 
-Điều này cho phép nhóm cải thiện dần mà vẫn giữ tiêu chuẩn cho thay đổi mới.
+This lets the team improve incrementally while enforcing standards on new changes.
 
-### 1.1. Baseline không phải là “đạt chất lượng”
+### 1.1. A Baseline Does Not Mean "Quality Met"
 
-Giả sử công cụ phân tích phát hiện 300 finding ở nhánh chính. Nhóm tạo baseline cho các finding đó. Một PR không tạo thêm finding mới có thể đạt gate “không làm tăng nợ theo rule này”.
+Suppose an analysis tool finds 300 findings on the main branch. The team creates a baseline for them. A PR adding zero new findings may pass the "does not increase debt under this rule" gate.
 
-Nhưng kết luận đó **không có nghĩa**:
+However, that outcome **does not mean**:
 
-- Repository không còn lỗi.
-- Tất cả 300 finding đã được chấp nhận về mặt rủi ro.
-- Không có lỗ hổng nghiêm trọng.
-- Các test cũ đã đáng tin cậy.
-- Chất lượng tổng thể đã đạt một mức tuyệt đối.
+- The repository has no bugs.
+- All 300 findings have had their risks accepted.
+- There are no severe vulnerabilities.
+- Legacy tests are reliable.
+- Overall quality has reached an absolute standard.
 
-Baseline chỉ mô tả **những gì đã được ghi nhận trong phạm vi và cấu hình cụ thể**. Mọi tuyên bố rộng hơn đều cần bằng chứng khác.
+A baseline only describes **what was recorded within a specific scope and configuration**. Any broader claim requires separate evidence.
 
-### 1.2. Khi nào baseline hữu ích?
+### 1.2. When Is a Baseline Useful?
 
-Baseline thường hữu ích khi:
+Baselines are typically useful when:
 
-- Bổ sung static analysis hoặc lint vào một codebase cũ.
-- Áp dụng quy tắc mới cho repository có nhiều vi phạm lịch sử.
-- Đưa coverage hoặc metric “new code” vào quality gate.
-- Di chuyển dần từ convention cũ sang convention mới.
-- Tách việc sửa nợ kỹ thuật khỏi các PR tính năng.
-- Theo dõi một danh sách finding đã xác minh qua nhiều phiên bản công cụ.
+- Adding static analysis or linting to an existing codebase.
+- Applying new rules to a repository with many historical violations.
+- Introducing "new code" coverage or metrics into a quality gate.
+- Migrating gradually from old conventions to new ones.
+- Separating technical-debt cleanup from feature PRs.
+- Tracking a verified list of findings across tool versions.
 
-Không phải mọi kiểm tra đều nên dùng baseline. Một test bảo vệ giao dịch hoặc một kiểm tra phân quyền bắt buộc không nên bị miễn trừ chỉ vì lỗi đã tồn tại từ trước.
+Not every check should use a baseline. A test protecting transactions or a mandatory authorization check should not be exempted merely because the flaw pre-existed.
 
-## 2. Baseline ghi nhận điều gì?
+## 2. What Does a Baseline Record?
 
-Baseline có thể là snapshot các finding tại một commit, một manifest có fingerprint, hoặc trạng thái được công cụ chất lượng lưu trữ. Dù cách lưu khác nhau, cần biết rõ **đối tượng nào được ghi nhận**.
+A baseline can be a snapshot of findings at a commit, a fingerprinted manifest, or state stored by a quality platform. Regardless of storage format, you must know **what is being recorded**.
 
-Một bản ghi finding có thể chứa:
+A finding record may contain:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| **Fingerprint / identity** | Nhận diện cùng một finding qua các lần phân tích |
-| **Rule ID** | Biết quy tắc nào phát hiện vấn đề |
-| **Đường dẫn** | Xác định file hoặc module |
-| **Vị trí tham khảo** | Giúp tìm đoạn mã hiện tại; có thể thay đổi sau refactor |
-| **Severity / category** | Thể hiện mức độ và loại vấn đề theo công cụ |
-| **First seen / baseline commit** | Biết finding đã xuất hiện từ khi nào |
-| **Analyzer và version** | Biết công cụ nào tạo ra kết quả |
-| **Configuration identity** | Biết tập rule và cấu hình áp dụng |
-| **Disposition / owner** | Ghi trạng thái xử lý và người phụ trách nếu quy trình cần |
+| **Fingerprint / identity** | Identify the same finding across analysis runs |
+| **Rule ID** | Know which rule detected the issue |
+| **Path** | Identify the file or module |
+| **Reference location** | Help locate current code; may shift after refactoring |
+| **Severity / category** | Express issue severity and kind per the tool |
+| **First seen / baseline commit** | Know when the finding first appeared |
+| **Analyzer and version** | Know which tool generated the result |
+| **Configuration identity** | Know which rule set and configuration applied |
+| **Disposition / owner** | Record handling status and owner if workflow requires |
 
-Không phải công cụ nào cũng cung cấp tất cả trường. Điều quan trọng là baseline phải đủ thông tin để **so sánh và điều tra**, không chỉ lưu một con số tổng.
+Not every tool provides all fields. What matters is that the baseline retains enough information to **compare and investigate**, rather than storing only a total count.
 
-### 2.1. Ví dụ manifest mang tính khái niệm
+### 2.1. Conceptual Manifest Example
 
 ~~~yaml
 baseline:
@@ -94,338 +94,338 @@ baseline:
       firstSeen: "2026-11-16"
 ~~~
 
-Đây là **ví dụ minh họa cấu trúc dữ liệu**, không phải file cấu hình hợp lệ cho một analyzer cụ thể. Tên trường, cách tính fingerprint và định dạng baseline phải theo công cụ hoặc cơ chế của repository thực tế.
+This is an **illustrative data-structure example**, not a valid config file for a specific analyzer. Field names, fingerprint algorithms, and baseline formats must follow the actual repository tooling.
 
-### 2.2. Baseline cần gắn với mốc và cấu hình
+### 2.2. Baselines Must Be Tied to a Milestone and Configuration
 
-Một snapshot chỉ có ý nghĩa nếu người đọc biết nó được tạo từ:
+A snapshot is meaningful only if readers know it was produced from:
 
-- Commit hoặc phiên bản mã nào.
-- Nhánh nào là nguồn chuẩn.
-- Phiên bản analyzer nào.
-- Rule nào đang bật, tắt hoặc thay đổi severity.
-- Phạm vi module/file nào được quét.
-- Build profile, JDK và dependency model nào.
-- Cách xử lý file sinh tự động, file test và file legacy.
+- Which commit or code version.
+- Which branch is the authoritative source.
+- Which analyzer version.
+- Which rules are enabled, disabled, or changed in severity.
+- Which modules/files were scanned.
+- Which build profile, JDK, and dependency model applied.
+- How generated files, test files, and legacy files were handled.
 
-Nếu hôm nay công cụ chạy 50 rule, tháng sau chạy 70 rule, số finding tăng có thể do **phạm vi phát hiện rộng hơn** chứ không phải code vừa xấu đi. Khi nâng công cụ hoặc đổi cấu hình, cần ghi lại mốc và đánh giá phần chênh lệch.
+If the tool runs 50 rules today and 70 rules next month, finding counts may rise due to **broader detection scope**, not because code suddenly got worse. When upgrading tools or changing configuration, record the milestone and evaluate the delta.
 
-## 3. Phân biệt vấn đề cũ, vấn đề mới và vấn đề được tái phát hiện
+## 3. Distinguish Old, New, and Reintroduced Issues
 
-Đây là quyết định cốt lõi của baseline.
+This is the core decision of baselining.
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
+| Status | Meaning | How to Handle |
 | --- | --- | --- |
-| **Existing finding** | Finding đã có trong baseline và vẫn còn | Theo dõi theo kế hoạch nợ kỹ thuật; không tự động coi là vấn đề mới |
-| **New finding** | Finding không có trong baseline đáng tin cậy | Xử lý theo severity và chính sách gate |
-| **Resolved finding** | Finding có trong baseline nhưng không còn được phát hiện | Ghi nhận đã được xử lý sau khi xác minh |
-| **Changed / moved finding** | Finding có vẻ tương ứng nhưng vị trí hoặc fingerprint thay đổi | Đối chiếu thủ công hoặc dùng cơ chế tracking của công cụ |
-| **Reintroduced finding** | Vấn đề đã được sửa rồi xuất hiện lại | Xem như vấn đề mới hoặc tái phát theo chính sách |
-| **Unknown / unclassified** | Không đủ dữ liệu để kết luận là cũ hay mới | Không tự động bỏ qua; cần triage |
+| **Existing finding** | Finding was in the baseline and remains present | Track under technical-debt plan; do not auto-treat as new |
+| **New finding** | Finding not present in a trusted baseline | Handle per severity and gate policy |
+| **Resolved finding** | Finding was in the baseline and is no longer detected | Record as resolved after verification |
+| **Changed / moved finding** | Appears to match, though location or fingerprint changed | Reconcile manually or via tool tracking |
+| **Reintroduced finding** | Issue was previously fixed and reappeared | Treat as new or regression per policy |
+| **Unknown / unclassified** | Insufficient data to classify as old or new | Do not ignore automatically; triage |
 
-**Finding mới** không nhất thiết là finding nằm trong file mới. Một PR có thể sửa một file cũ và tạo ra lỗi mới ngay trong file đó. Ngược lại, một finding có vị trí dòng khác có thể là finding cũ bị dịch chuyển bởi refactor.
+A **new finding** does not have to live in a new file. A PR can edit an existing file and introduce a new defect in that very file. Conversely, a finding at a different line number might be an old finding shifted by refactoring.
 
-### 3.1. Ví dụ đơn giản
+### 3.1. Simple Example
 
-Baseline có:
+The baseline has:
 
-- Một cảnh báo độ phức tạp trong `LegacyPricing.java`.
-- Một cảnh báo nullability trong `LegacyMapper.java`.
+- One complexity warning in `LegacyPricing.java`.
+- One nullability warning in `LegacyMapper.java`.
 
-PR sửa `LegacyPricing.java`, thêm một cảnh báo SQL injection ở chính file đó và không còn cảnh báo độ phức tạp cũ.
+A PR edits `LegacyPricing.java`, introduces a SQL injection warning in that same file, and eliminates the old complexity warning.
 
-Kết quả cần phân loại:
+Classification outcome:
 
-- Finding độ phức tạp cũ đã được giải quyết.
-- Finding SQL injection là **mới**, dù nằm trong file vốn đã có nợ.
-- Finding nullability ở file không thay đổi vẫn là finding hiện hữu.
+- The old complexity finding is resolved.
+- The SQL injection finding is **new**, even though it resides in a file already carrying debt.
+- The nullability finding in the untouched file remains an existing finding.
 
-Không được áp dụng quy tắc “file đã có trong baseline thì mọi finding mới trong file đó đều được bỏ qua”. So sánh phải ở **cấp finding hoặc đơn vị đủ chính xác**, không chỉ cấp file.
+Never apply a rule like "if a file is in the baseline, ignore all new findings in that file." Comparison must occur at the **finding level or a sufficiently precise unit**, not merely the file level.
 
-### 3.2. Finding biến mất chưa chắc đã được sửa
+### 3.2. A Disappearing Finding Is Not Guaranteed Fixed
 
-Một cảnh báo có thể biến mất vì:
+A warning can disappear because:
 
-- Đoạn mã được sửa đúng.
-- File được đổi tên hoặc di chuyển.
-- Rule bị tắt.
-- File bị loại khỏi phạm vi scan.
-- Analyzer không còn hiểu được code hoặc build.
-- Fingerprint thay đổi.
-- Source code sinh tự động bị bỏ khỏi báo cáo.
+- The code was properly fixed.
+- The file was renamed or moved.
+- The rule was disabled.
+- The file was excluded from scan scope.
+- The analyzer failed to parse the code or build.
+- The fingerprint changed.
+- Generated source code was excluded from reports.
 
-Vì thế, **“không còn thấy” không đồng nghĩa “đã xử lý”**. Cần xác nhận cùng phạm vi và cùng rule vẫn được chạy, hoặc có lý do kỹ thuật rõ ràng cho việc tracking không còn áp dụng.
+Thus, **"no longer seen" does not equal "fixed."** Confirm the same scope and rules still ran, or document the technical reason tracking no longer applies.
 
-## 4. So sánh baseline với PR như thế nào?
+## 4. How Should a PR Be Compared Against the Baseline?
 
-Có nhiều cách triển khai, nhưng logic cần bảo đảm rằng kết quả của PR được so với **một baseline đáng tin cậy từ nhánh đích**, không phải snapshot tùy ý do PR tự sửa.
+Implementations vary, yet logic must ensure PR results are compared against **a trusted baseline from the target branch**, not an arbitrary snapshot modified by the PR itself.
 
 ~~~mermaid
 flowchart TD
-    A[Nhánh đích có baseline đã review] --> B[Chạy analyzer trên commit nền]
-    C[Commit PR] --> D[Chạy cùng analyzer và cấu hình]
-    B --> E[So sánh findings]
+    A[Target branch with reviewed baseline] --> B[Run analyzer on base commit]
+    C[PR commit] --> D[Run same analyzer and config]
+    B --> E[Compare findings]
     D --> E
-    E --> F{Finding có trong baseline?}
-    F -- Có --> G[Existing: theo dõi nợ cũ]
-    F -- Không --> H[New: phân loại theo gate]
-    H --> I{Mức độ và chính sách}
-    I -- Blocking --> J[Chặn và yêu cầu xử lý]
-    I -- Non-blocking --> K[Cảnh báo / ghi nhận]
-    G --> L[Theo dõi giảm nợ]
-    J --> M[Review và cập nhật PR]
+    E --> F{Finding in baseline?}
+    F -- Yes --> G[Existing: track legacy debt]
+    F -- No --> H[New: classify per gate]
+    H --> I{Severity and policy}
+    I -- Blocking --> J[Block and require action]
+    I -- Non-blocking --> K[Warn / record]
+    G --> L[Track debt reduction]
+    J --> M[Review and update PR]
     K --> M
 ~~~
 
-Sơ đồ mô tả một mô hình so sánh khái niệm. Trong thực tế, analyzer có thể dùng server-side issue tracking, file baseline, diff analysis hoặc một cơ chế khác.
+The diagram shows a conceptual comparison model. In practice, analyzers may use server-side issue tracking, baseline files, diff analysis, or another mechanism.
 
-### 4.1. Nguồn baseline phải đáng tin
+### 4.1. The Baseline Source Must Be Trustworthy
 
-Nếu pipeline đọc baseline trực tiếp từ nhánh PR, tác giả có thể vô tình hoặc cố ý xóa finding khỏi baseline cùng lúc sửa code. Khi đó gate sẽ so sánh kết quả với một mốc đã bị thay đổi bởi chính thay đổi cần đánh giá.
+If the pipeline reads the baseline directly from the PR branch, an author could accidentally or intentionally delete findings from the baseline while modifying code. Then the gate compares against a reference point altered by the very change under evaluation.
 
-Một số cách giảm rủi ro:
+Ways to mitigate this risk:
 
-- Lấy baseline từ **merge base hoặc nhánh đích được bảo vệ** theo quy tắc repository.
-- Nếu baseline là file trong Git, yêu cầu review riêng khi file đó thay đổi.
-- Bảo vệ cấu hình analyzer và danh sách rule bằng code owner hoặc quyền phù hợp.
-- Chỉ chấp nhận baseline update qua một quy trình được ghi nhận.
-- Ghi commit và cấu hình nguồn trong báo cáo CI.
+- Read the baseline from the **merge base or protected target branch** per repository rules.
+- If the baseline is a Git file, require dedicated review when that file changes.
+- Protect analyzer configurations and rule lists with code owners or proper permissions.
+- Accept baseline updates only through a documented workflow.
+- Log the source commit and configuration in CI reports.
 
-Không nhất thiết phải dùng một công cụ hoặc cách tổ chức duy nhất; cần đảm bảo **PR không thể tự làm mất các finding mới bằng cách thay đổi mốc so sánh mà không bị phát hiện**.
+No single tool or layout is mandatory; what matters is ensuring **a PR cannot hide new findings by silently altering the comparison reference**.
 
-### 4.2. Phân tích full scan và phân tích diff
+### 4.2. Full-Scan Analysis vs Diff Analysis
 
-| Cách phân tích | Ưu điểm | Giới hạn |
+| Analysis Approach | Strengths | Limitations |
 | --- | --- | --- |
-| **Full scan + compare baseline** | Có thể phát hiện thay đổi liên file và finding mới ở mọi vùng | Tốn thời gian, cần tracking identity ổn định |
-| **Changed-line analysis** | Nhanh, tập trung vào dòng mới/sửa | Có thể bỏ sót lỗi do thay đổi luồng gọi hoặc hợp đồng ở file khác |
-| **New-code period** | Đánh giá phần code mới trong một khoảng thời gian | Phụ thuộc cách công cụ xác định “new code” |
-| **PR diff checks** | Phù hợp phản hồi nhanh cho tác giả | Không thay thế kiểm tra tích hợp/toàn hệ thống |
+| **Full scan + baseline compare** | Catches cross-file effects and new findings anywhere | Slower, requires stable identity tracking |
+| **Changed-line analysis** | Fast, focused on added/edited lines | Can miss bugs caused by changed calls or contracts in other files |
+| **New-code period** | Evaluates new code over a time window | Depends on how the tool defines "new code" |
+| **PR diff checks** | Good for fast author feedback | Does not replace integration/system-wide checks |
 
-Nếu thay đổi một interface làm lộ ra lỗi ở implementation khác, chỉ quét dòng diff có thể bỏ sót. Với các rule cần call graph, data flow hoặc kiến trúc toàn cục, nên giữ **phân tích đủ phạm vi** và dùng baseline để phân loại kết quả.
+If modifying an interface exposes a bug in another implementation, scanning only diff lines can miss it. For rules requiring call graphs, data flow, or global architecture, keep **full-scope analysis** and use the baseline to classify outcomes.
 
-### 4.3. Không chỉ so sánh số lượng
+### 4.3. Do Not Compare Counts Alone
 
-Giả sử baseline có 100 finding và PR có 100 finding. Hai tập kết quả có thể rất khác:
+Suppose the baseline has 100 findings and the PR has 100 findings. Those two sets may be very different:
 
-- 100 finding cũ còn nguyên.
-- 10 finding cũ đã sửa và 10 finding mới được tạo ra.
-- Một finding critical mới xuất hiện nhưng nhiều finding minor đã biến mất.
-- Analyzer bỏ qua một module nên tổng số giảm.
+- The same 100 old findings remain.
+- 10 old findings were fixed and 10 new ones were introduced.
+- One new critical finding appeared while several minor findings vanished.
+- The analyzer skipped a module so the total dropped.
 
-Cần so sánh **identity, rule, severity, trạng thái và phạm vi**, không chỉ tổng số.
+Compare **identity, rule, severity, status, and scope**, not just total counts.
 
-## 5. Fingerprint: nhận diện finding qua thay đổi
+## 5. Fingerprinting: Identifying Findings Across Changes
 
-Một fingerprint nhằm nhận diện cùng một vấn đề qua nhiều lần phân tích. Nó có thể được tạo từ rule ID, đoạn mã, symbol, đường dẫn hoặc ngữ cảnh.
+A fingerprint aims to recognize the same issue across analysis runs. It can be derived from rule ID, code snippet, symbol, path, or context.
 
-### 5.1. Vì sao line number không đủ?
+### 5.1. Why Line Numbers Are Not Enough
 
-Giả sử một cảnh báo nằm ở dòng 120. Khi thêm comment ở đầu file, nó chuyển sang dòng 121. Nếu baseline chỉ dùng `path + line`, hệ thống có thể coi đó là finding mới.
+Suppose a warning is on line 120. Adding a comment at the top of the file shifts it to line 121. If the baseline uses only `path + line`, the system may flag it as a new finding.
 
-Tình huống ngược lại cũng có thể xảy ra: hai vấn đề khác nhau lần lượt chiếm cùng dòng 120 sau refactor. Nếu nhận diện chỉ dựa trên vị trí, hệ thống có thể nhầm chúng là một.
+The opposite also happens: two different issues successively occupy line 120 after refactoring. If identification relies solely on location, the system can confuse them as one.
 
-Vì vậy:
+Therefore:
 
-- Ưu tiên fingerprint hoặc issue identity do công cụ cung cấp và hỗ trợ tracking.
-- Giữ đường dẫn và vị trí như thông tin điều hướng, không mặc định là identity duy nhất.
-- Khi đổi tên hoặc di chuyển file, kiểm tra khả năng tracking/rename của công cụ.
-- Khi rule hoặc analyzer đổi, xem fingerprint có thay đổi hàng loạt không.
-- Không tự suy luận một finding đã được sửa chỉ vì fingerprint cũ biến mất.
+- Prefer tool-provided fingerprints or issue identities that support tracking.
+- Keep paths and line numbers as navigation metadata, not the sole identity.
+- When renaming or moving files, check the tool's rename/tracking capabilities.
+- When rules or analyzers change, check for mass fingerprint churn.
+- Never assume a finding was fixed merely because its old fingerprint disappeared.
 
-### 5.2. Fingerprint cũng có giới hạn
+### 5.2. Fingerprints Have Limitations Too
 
-Fingerprint có thể thay đổi khi:
-- Rule ID đổi.
-- Analyzer nâng version và đổi cách định danh.
-- Method hoặc symbol được tách/gộp.
-- File được di chuyển.
-- Cấu trúc code thay đổi mạnh.
-- Một rule tạo nhiều finding giống nhau trong cùng ngữ cảnh.
+Fingerprints can change when:
+- Rule IDs change.
+- An analyzer upgrade changes identification logic.
+- Methods or symbols are split/merged.
+- Files are moved.
+- Code structure changes heavily.
+- One rule produces multiple similar findings in the same context.
 
-Do đó, kết quả không khớp fingerprint nên có trạng thái **cần đối chiếu**, không tự động được phân loại là “mới” hay “đã sửa” trong mọi trường hợp.
+Hence, unmatched fingerprints should enter a **needs reconciliation** state rather than being automatically classified as "new" or "fixed" in all cases.
 
-### 5.3. Tránh fingerprint tự chế quá đơn giản
+### 5.3. Avoid Overly Naive Homegrown Fingerprints
 
-Một key như `ruleId + filePath + lineNumber` dễ triển khai nhưng không ổn định qua refactor. Nếu phải tự xây, cần kiểm tra các trường hợp rename, thêm dòng, nhiều finding cùng rule trong một method và thay đổi nội dung xung quanh. Tốt hơn là dùng cơ chế tracking đã được công cụ hỗ trợ, nếu có.
+A key like `ruleId + filePath + lineNumber` is easy to implement yet breaks under refactoring. If you must build one yourself, test renames, inserted lines, multiple findings of the same rule in one method, and edits to surrounding context. Prefer built-in tool tracking when available.
 
-## 6. Chính sách gate: chặn vấn đề mới mà vẫn nhìn thấy nợ cũ
+## 6. Gate Policy: Block New Issues While Keeping Legacy Debt Visible
 
-Baseline có ích khi đi cùng **chính sách rõ về finding mới**.
+A baseline is useful only alongside **clear policy on new findings**.
 
-Một ví dụ chính sách:
+Example policy:
 
-| Loại finding mới | Chính sách minh họa |
+| New Finding Category | Illustrative Policy |
 | --- | --- |
-| Critical security hoặc data-loss risk | Chặn; cần xử lý hoặc quyết định rủi ro theo quy trình có thẩm quyền |
-| High severity có tác động runtime rõ | Chặn theo rule và phạm vi đã thống nhất |
-| Lỗi correctness trong code mới | Chặn khi đã xác nhận hoặc có bằng chứng mạnh |
-| Medium maintainability issue | Có thể chặn theo rule hoặc yêu cầu ticket, tùy mức ảnh hưởng |
-| Minor style issue đã được formatter xử lý | Để công cụ tự sửa hoặc cảnh báo |
-| Finding chưa phân loại được | Chuyển triage; không tự động coi là existing |
+| Critical security or data-loss risk | Block; requires fix or authorized risk decision |
+| High severity with clear runtime impact | Block per agreed rules and scope |
+| Correctness defect in new code | Block when confirmed or backed by strong evidence |
+| Medium maintainability issue | May block per rule or require a ticket, depending on impact |
+| Minor style issue handled by formatter | Auto-fix via tool or warn |
+| Unclassified finding | Route to triage; do not auto-treat as existing |
 
-Các mức severity phải theo **định nghĩa của dự án và công cụ**, không dùng từ “critical” mà không có tiêu chí. Một cảnh báo analyzer cũng cần xác minh: false positive không nên tự động trở thành blocker vĩnh viễn.
+Severity levels must follow **project and tool definitions**, never tossing around "critical" without criteria. Analyzer warnings also need verification: false positives should not become permanent blockers.
 
-### 6.1. Nợ cũ không phải vùng miễn trừ tuyệt đối
+### 6.1. Old Debt Is Not an Absolute Immunity Zone
 
-Giả sử một finding null dereference đã nằm trong baseline. Một PR sửa đúng vùng đó và thêm đường gọi mới khiến khả năng dereference tăng. Không nên nói “đây là cảnh báo cũ nên bỏ qua”.
+Suppose a null-dereference finding is already in the baseline. A PR edits that exact area and adds a new call path making dereferencing more likely. You cannot say "it's an old warning, ignore it."
 
-Cần hỏi:
-- PR có làm đường dữ liệu mới đi đến vị trí nguy hiểm không?
-- Finding cũ có trở nên dễ kích hoạt hơn?
-- Có thay đổi severity hoặc điều kiện runtime không?
-- Có thể sửa cùng PR với chi phí hợp lý không?
+Ask:
+- Does the PR introduce a new data path to the dangerous spot?
+- Does the old finding become easier to trigger?
+- Did severity or runtime conditions change?
+- Can it be fixed in the same PR at reasonable cost?
 
-Một finding cũ có thể **trở thành vấn đề mới về tác động** khi bối cảnh thay đổi. Baseline giúp nhận diện lịch sử, nhưng không thay đánh giá rủi ro hiện tại.
+An old finding can **become a new problem in impact** when context shifts. A baseline tracks history; it does not replace current risk assessment.
 
-### 6.2. Không miễn trừ theo file hoặc thư mục quá rộng
+### 6.2. Do Not Exempt Overly Broad Files or Directories
 
-Nếu toàn bộ `legacy/` được bỏ khỏi analyzer, những lỗi mới trong thư mục đó cũng không còn được phát hiện. Nếu cần loại một vùng đặc biệt, ghi rõ:
-- Phạm vi chính xác.
-- Lý do và bằng chứng.
-- Loại rule được loại.
-- Người sở hữu.
-- Điều kiện và thời điểm xem lại.
+If all of `legacy/` is excluded from the analyzer, new defects inside that directory also go undetected. When an exception for a special area is needed, document:
+- Exact scope.
+- Rationale and evidence.
+- Which rule types are excluded.
+- Owner.
+- Review conditions and schedule.
 
-Ưu tiên baseline ở **cấp finding** hơn miễn trừ toàn bộ file/module, trừ khi công cụ có giới hạn kỹ thuật được ghi nhận.
+Prefer **finding-level baselining** over excluding entire files/modules, unless tooling has documented technical limitations.
 
-## 7. Ratchet: chỉ giữ hoặc cải thiện mức nợ, không tăng âm thầm
+## 7. Ratchet: Hold or Improve Debt Levels Without Silent Regressions
 
-Một **ratchet** là cơ chế giữ ngưỡng chất lượng không lùi lại: thay đổi mới không được làm nợ tăng, và theo thời gian baseline được thu hẹp khi finding được xử lý.
+A **ratchet** prevents quality from slipping backward: new changes cannot add debt, and over time the baseline shrinks as findings are resolved.
 
-Ví dụ:
-- Ban đầu có 300 finding đã ghi nhận.
-- Sau một số PR, còn 285 finding cũ.
-- PR mới tạo 2 finding mới, dù đã sửa 10 finding cũ.
-- Chính sách “không thêm finding mới” vẫn chặn PR đó, hoặc yêu cầu giải quyết 2 finding mới trước khi merge.
+Example:
+- Initially, 300 findings are recorded.
+- After several PRs, 285 old findings remain.
+- A new PR introduces 2 new findings while fixing 10 old ones.
+- The "no new findings" policy still blocks that PR or requires resolving the 2 new findings before merge.
 
-Điều này tránh tình trạng nhóm dùng việc sửa một số nợ cũ để bù cho lỗi nghiêm trọng mới.
+This prevents teams from trading away new severe defects by cleaning up minor legacy debt.
 
-### 7.1. Ratchet theo tổng số có thể che thay đổi
+### 7.1. Total-Count Ratchets Can Hide Shifts
 
-Nếu gate chỉ yêu cầu `currentCount <= baselineCount`, một PR có thể xóa 20 cảnh báo minor nhưng thêm 1 cảnh báo critical mà vẫn đạt. Vì vậy cần kết hợp:
+If a gate only enforces `currentCount <= baselineCount`, a PR could delete 20 minor warnings while adding 1 critical warning and still pass. Therefore combine:
 
-- **Delta theo finding identity:** finding mới nào xuất hiện?
-- **Severity/category:** vấn đề mới thuộc loại gì?
-- **Resolved findings:** vấn đề cũ nào thực sự được xử lý?
-- **Scope completeness:** scan có chạy đầy đủ không?
-- **Metric tổng:** chỉ dùng như tín hiệu bổ sung, không thay danh sách finding.
+- **Delta by finding identity:** which new findings appeared?
+- **Severity/category:** what kind of new issues are they?
+- **Resolved findings:** which old issues were actually fixed?
+- **Scope completeness:** did the scan run completely?
+- **Aggregate metrics:** use only as supplementary signals, not in place of the finding list.
 
-### 7.2. Quy tắc “không làm xấu hơn” phải định nghĩa rõ
+### 7.2. "Do Not Make Things Worse" Must Be Clearly Defined
 
-Một chính sách có thể là:
-- Không có finding mới thuộc nhóm blocker.
-- Không tăng finding mới ở nhóm maintainability đã chọn.
-- Coverage trên code mới không thấp hơn ngưỡng của module.
-- Không thêm test flaky mới hoặc bỏ qua required check.
-- Baseline chỉ được giảm hoặc thay đổi có review.
+A policy might state:
+- Zero new blocker findings.
+- No increase in new findings for selected maintainability rules.
+- Coverage on new code not below the module threshold.
+- No new flaky tests or skipped required checks.
+- Baseline may only shrink or change with review.
 
-Không nên dùng câu “quality score không được giảm” nếu không nói rõ score tính thế nào, dữ liệu nào bị loại và cách xử lý severity.
+Avoid vague rules like "quality score must not decrease" unless you specify how the score is calculated, what data is excluded, and how severities are weighted.
 
-## 8. Xử lý finding cũ khi PR chạm vào vùng mã đó
+## 8. Handling Old Findings When a PR Touches That Code
 
-Đây là tình huống dễ bị xử lý sai.
+This situation is frequently mishandled.
 
-Một finding cũ nằm trong một method. PR sửa method đó vì một yêu cầu mới. Có ba khả năng:
+An old finding sits in a method. A PR modifies that method for a new requirement. There are three possibilities:
 
-1. **Vấn đề cũ vẫn tồn tại và không bị ảnh hưởng:** ghi nhận tiếp, nhưng xem PR có làm rủi ro tăng không.
-2. **Vấn đề cũ được giải quyết:** xác minh rule không còn phát hiện và cập nhật trạng thái baseline theo quy trình.
-3. **Vấn đề cũ thay đổi hoặc chuyển vị trí:** đối chiếu identity, không tự coi là đã sửa hoặc tạo mới chỉ dựa vào line number.
+1. **Old issue remains unaffected:** continue tracking it, while checking whether the PR raises risk.
+2. **Old issue is resolved:** verify the rule no longer triggers and update baseline status per process.
+3. **Old issue shifts or changes location:** match identity rather than treating it as fixed or newly created solely by line number.
 
-### 8.1. Khi nào nên yêu cầu xử lý cùng PR?
+### 8.1. When Should Fixing in the Same PR Be Required?
 
-Có thể yêu cầu nếu:
-- Finding cũ nằm đúng đoạn code đang sửa và việc sửa cùng ít rủi ro.
-- Nó làm thay đổi hành vi của phần mới.
-- Nó là blocker theo chính sách hiện hành.
-- PR làm finding dễ khai thác hoặc ảnh hưởng rộng hơn.
-- Test mới sẽ không đáng tin nếu vấn đề cũ vẫn tồn tại.
+It can be required when:
+- The old finding sits right in the edited lines and fixing it is low-risk.
+- It alters the behavior of the new feature.
+- It is a blocker under current policy.
+- The PR makes the finding easier to exploit or broader in impact.
+- New tests would be unreliable while the old issue remains.
 
-Không nhất thiết buộc tác giả giải quyết toàn bộ nợ của module khi chỉ sửa một nhánh không liên quan. Nếu mở rộng phạm vi sẽ làm PR khó review hoặc khó rollback, tạo issue riêng và liên kết với finding.
+Do not force authors to clear an entire module's debt when touching an unrelated branch. If expanding scope makes the PR hard to review or roll back, file a separate issue linked to the finding.
 
-### 8.2. Không tạo “vùng cấm sửa” vì có finding cũ
+### 8.2. Do Not Turn Baselined Files into "No-Touch Zones"
 
-Nếu mỗi file có finding đều bị yêu cầu xử lý toàn bộ trước khi chạm vào, nhóm sẽ ngại cải thiện code hiện hữu. Cách hợp lý là:
-- Giữ finding cũ có thể truy vết.
-- Kiểm tra tác động của diff hiện tại.
-- Sửa phần liên quan trực tiếp khi có căn cứ.
-- Tách nợ độc lập thành công việc theo dõi.
+If every file containing a finding requires fixing everything before editing, the team will avoid improving existing code. A balanced approach:
+- Keep old findings traceable.
+- Evaluate the impact of the current diff.
+- Fix directly related issues when justified.
+- Split independent debt into tracked work.
 
-Baseline nên **giúp mở đường cho thay đổi an toàn**, không đóng băng mã cũ.
+A baseline should **pave the way for safe changes**, not freeze legacy code.
 
-## 9. Cập nhật baseline như thế nào?
+## 9. How Should the Baseline Be Updated?
 
-Baseline cần được cập nhật khi:
-- Một hoặc nhiều finding đã được sửa và xác minh.
-- Rule hoặc analyzer được nâng cấp có chủ đích.
-- Phạm vi module thay đổi.
-- File được di chuyển hoặc tái cấu trúc khiến identity cần đối chiếu.
-- Chính sách severity hoặc nhóm rule thay đổi.
-- Một ngoại lệ được phê duyệt, có phạm vi và thời hạn.
+The baseline needs updating when:
+- One or more findings have been fixed and verified.
+- Rules or analyzers are intentionally upgraded.
+- Module scope changes.
+- Files are moved or restructured such that identities need reconciliation.
+- Severity policies or rule groups change.
+- An exception is approved with defined scope and expiration.
 
-Nhưng việc cập nhật baseline phải là **một thay đổi có review**, không phải bước tự động chạy sau mọi PR.
+However, updating the baseline must be **a reviewed change**, not an automatic step running after every PR.
 
-### 9.1. Quy trình cập nhật có kiểm soát
+### 9.1. Controlled Update Workflow
 
-1. Chạy analyzer trên mốc chuẩn với version và config đã ghi.
-2. Tạo diff giữa baseline hiện tại và snapshot mới.
-3. Phân loại finding được thêm, giữ, sửa, biến mất hoặc chưa đối chiếu.
-4. Xác nhận finding biến mất là đã sửa, không phải do rule/file bị loại.
-5. Review những finding mới hoặc thay đổi severity.
-6. Ghi lý do cho ngoại lệ và người sở hữu.
-7. Commit baseline cùng bằng chứng và thay đổi cấu hình nếu có.
-8. Theo dõi kết quả trên pipeline sau khi merge.
+1. Run the analyzer on the reference milestone with the recorded version and config.
+2. Generate a diff between the current baseline and the new snapshot.
+3. Classify added, retained, fixed, disappeared, or unmatched findings.
+4. Confirm disappeared findings were actually fixed, not dropped by rule/file exclusions.
+5. Review new findings or severity changes.
+6. Record rationale and owners for any exceptions.
+7. Commit the baseline along with evidence and any config changes.
+8. Monitor pipeline outcomes after merge.
 
-### 9.2. Không tự động chấp nhận mọi finding mới vào baseline
+### 9.2. Do Not Auto-Accept Every New Finding into the Baseline
 
-Một anti-pattern phổ biến:
+A common anti-pattern:
 
 ~~~text
-Mỗi PR:
-  chạy analyzer
-  ghi đè baseline bằng toàn bộ kết quả hiện tại
-  chạy gate so với baseline vừa ghi
+Every PR:
+  run analyzer
+  overwrite baseline with all current results
+  run gate against the newly written baseline
 ~~~
 
-Nếu làm vậy, finding mới được đưa vào baseline ngay trong PR và không còn bị phát hiện. Gate trở thành **máy ghi nhận vấn đề sau khi chúng đã được cho qua**.
+If you do that, new findings enter the baseline inside the PR itself and are never caught. The gate becomes **a recorder that rubber-stamps issues after letting them pass**.
 
-Baseline chỉ nên được cập nhật qua workflow được bảo vệ, thường sau khi PR đã được đánh giá và có quyết định rõ.
+The baseline should be updated only through a protected workflow, typically after a PR has been evaluated and an explicit decision has been made.
 
-### 9.3. Nâng cấp analyzer cần tạo mốc so sánh mới
+### 9.3. Analyzer Upgrades Require a New Reference Milestone
 
-Khi nâng version, kết quả có thể:
-- Thêm rule mới.
-- Sửa false positive.
-- Thay severity.
-- Đổi fingerprint.
-- Phân tích sâu hơn và phát hiện vấn đề cũ chưa từng được báo.
-- Bỏ rule hoặc thay cách tính.
+When upgrading versions, results can:
+- Add new rules.
+- Fix false positives.
+- Change severities.
+- Change fingerprints.
+- Analyze deeper and surface previously unreported old issues.
+- Remove rules or alter calculations.
 
-Không nên gộp hàng trăm finding do nâng version vào baseline mà không triage. Có thể tạo một PR riêng cho nâng cấp, phân tích chênh lệch và quyết định những rule mới nào bắt đầu chặn từ thời điểm đó.
+Do not dump hundreds of findings from a version upgrade into the baseline without triage. Create a separate PR for the upgrade, analyze the delta, and decide which new rules start blocking from that point forward.
 
-## 10. Phân biệt baseline, suppression và risk acceptance
+## 10. Distinguish Baseline, Suppression, and Risk Acceptance
 
-Ba cơ chế này thường bị nhầm lẫn:
+These three mechanisms are often confused:
 
-| Cơ chế | Mục đích | Hệ quả |
+| Mechanism | Purpose | Consequence |
 | --- | --- | --- |
-| **Baseline** | Ghi nhận finding tồn tại tại mốc nền để so sánh với kết quả sau | Finding cũ vẫn nhìn thấy và có thể được theo dõi |
-| **Suppression / ignore** | Không hiển thị hoặc không áp dụng một rule/finding trong phạm vi nhất định | Có thể mất tín hiệu nếu phạm vi quá rộng |
-| **Risk acceptance** | Người có thẩm quyền chấp nhận một rủi ro đã được xác định trong điều kiện cụ thể | Rủi ro vẫn tồn tại và cần kiểm soát/theo dõi |
+| **Baseline** | Record findings existing at a baseline milestone to compare later runs | Old findings remain visible and trackable |
+| **Suppression / ignore** | Suppress display or application of a rule/finding in a defined scope | Can lose signal if scope is too broad |
+| **Risk acceptance** | Authorized person accepts an identified risk under specific conditions | Risk persists and requires controls/tracking |
 
-Ví dụ, một cảnh báo bảo mật được xác nhận là có vấn đề nhưng chưa thể sửa ngay. Nhóm có thể ghi nhận vào baseline để quản lý lịch sử, nhưng **không nên dùng baseline để giả vờ rằng rủi ro đã được chấp nhận**. Nếu cần chấp nhận tạm, phải có quyết định, lý do, biện pháp bù trừ, chủ sở hữu và thời hạn.
+For instance, a security warning is confirmed as a real issue yet cannot be fixed immediately. The team may record it in the baseline for history, but **must not use the baseline to pretend the risk has been accepted**. Temporary acceptance requires a decision, rationale, compensating controls, owner, and expiration.
 
-### 10.1. Suppression phải hẹp và có lý do
+### 10.1. Suppressions Must Be Narrow and Justified
 
-Nếu một finding được xác minh là false positive, có thể cần suppression theo vị trí hoặc rule tùy công cụ. Ghi lý do và bằng chứng. Không tắt cả rule cho toàn repository nếu chỉ có một trường hợp đặc biệt.
+If a finding is verified as a false positive, location- or rule-level suppression may be needed depending on the tool. Document rationale and evidence. Do not turn off a rule repository-wide for one special case.
 
-### 10.2. Không dùng baseline thay quy trình xử lý lỗ hổng
+### 10.2. Do Not Use a Baseline to Bypass Vulnerability Processes
 
-Finding liên quan đến lộ bí mật, phân quyền, injection hoặc mất dữ liệu cần được đánh giá theo chính sách bảo mật. Việc nó đã tồn tại từ trước không tự làm giảm mức nghiêm trọng.
+Findings involving exposed secrets, authorization, injection, or data loss must be evaluated under security policy. Having pre-existed does not automatically reduce their severity.
 
-## 11. Ví dụ Java: phân loại finding mới theo baseline
+## 11. Java Example: Classifying New Findings Against a Baseline
 
-Một analyzer thực tế thường có cơ chế fingerprint riêng. Ví dụ dưới đây chỉ minh họa **chính sách so sánh** bằng một danh sách identity đã được công cụ cung cấp; không tự tạo fingerprint từ dòng mã.
+Real analyzers have their own fingerprinting mechanisms. The example below illustrates only the **comparison policy** using a tool-provided list of identities; do not build fingerprints from raw source lines yourself.
 
 ~~~java
 import java.util.Objects;
@@ -460,9 +460,9 @@ final class BaselineComparator {
 }
 ~~~
 
-Mã này thể hiện nguyên tắc: **finding có identity nằm trong baseline thì được phân loại là hiện hữu; nếu không thì là mới**. Trong hệ thống thật, cần thêm trạng thái unknown/moved, rule version, scope completeness và severity. Không nên để comparator đơn giản này tự quyết định toàn bộ việc merge.
+This code expresses the rule: **a finding whose identity is in the baseline is classified as existing; otherwise it is new**. In a real system, add unknown/moved states, rule versions, scope completeness, and severity. Never let such a simple comparator make the entire merge decision alone.
 
-### 11.1. Kiểm thử quy tắc phân loại
+### 11.1. Testing the Classification Rule
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -499,301 +499,301 @@ class BaselineComparatorTest {
 }
 ~~~
 
-Test xác nhận comparator theo chính sách minh họa. Nó **không kiểm tra** analyzer có tạo fingerprint ổn định hay pipeline có lấy baseline từ đúng nhánh. Các điều kiện đó phải được xác minh ở cấp tích hợp.
+The tests verify the comparator under the illustrative policy. They **do not verify** that the analyzer produces stable fingerprints or that the pipeline pulls the baseline from the right branch. Those conditions must be verified at integration level.
 
-### 11.2. Finding mới trong file cũ vẫn phải được nhận ra
+### 11.2. New Findings in Old Files Must Still Be Caught
 
-Trong test thứ hai, finding SQL injection ở `Legacy.java` được phân loại là mới vì fingerprint không có trong baseline. Đường dẫn file không quyết định finding là cũ hay mới.
+In the second test, the SQL injection finding in `Legacy.java` is classified as new because its fingerprint is not in the baseline. File path alone does not determine whether a finding is old or new.
 
-Đây là lý do không nên dùng logic kiểu:
+That is why you should avoid logic like:
 
 ~~~java
-// Không đủ chính xác: miễn mọi finding trong file từng có vấn đề.
+// Insufficiently precise: exempts every finding in a file that once had issues.
 if (baselinePaths.contains(finding.path())) {
     return FindingState.EXISTING;
 }
 ~~~
 
-Một file có thể chứa nhiều vấn đề khác nhau được thêm ở những thời điểm khác nhau.
+One file can contain multiple distinct issues introduced at different times.
 
-## 12. Dùng baseline cho coverage và metric “new code”
+## 12. Using Baselines for Coverage and "New Code" Metrics
 
-Không chỉ static analysis mới cần baseline. Một số chỉ số chất lượng được so sánh theo **phần code mới hoặc phần thay đổi**.
+Static analysis is not the only place needing a baseline. Several quality metrics are evaluated on **new or modified code**.
 
 ### 12.1. Coverage
 
-Giả sử module cũ có line coverage 42%. Đặt gate yêu cầu toàn module đạt 80% có thể khiến nhóm không thể áp dụng ngay. Một chính sách chuyển tiếp có thể:
-- Không cho coverage của code mới giảm dưới ngưỡng đã chọn.
-- Yêu cầu test cho nhánh nghiệp vụ quan trọng mới.
-- Theo dõi coverage tổng thể như mục tiêu cải thiện dài hạn.
-- Bổ sung test cho vùng rủi ro cao theo kế hoạch.
+Suppose a legacy module has 42% line coverage. Setting a gate requiring 80% across the entire module may be impossible to adopt immediately. A transitional policy might:
+- Prevent coverage on new code from dropping below a chosen threshold.
+- Require tests for new critical business branches.
+- Track overall coverage as a long-term improvement goal.
+- Add tests for high-risk areas on a schedule.
 
-Nhưng coverage không phải oracle. Một test chạy qua dòng mà không kiểm tra kết quả vẫn có thể không phát hiện lỗi. Gate cần xét **test có kiểm tra hành vi quan trọng hay không**, không chỉ phần trăm.
+However, coverage is not an oracle. A test executing lines without verifying outcomes can still miss defects. Gates must consider **whether tests verify key behavior**, not just percentages.
 
-### 12.2. Complexity và duplication
+### 12.2. Complexity and Duplication
 
-Một module có nhiều method phức tạp lịch sử có thể dùng baseline để không tăng thêm method vượt ngưỡng, đồng thời giảm dần các hotspot cũ. Cần tránh cách làm:
-- Tách method chỉ để điểm complexity giảm dù luồng khó hiểu hơn.
-- Sao chép code sang file khác để duplication không còn nằm trong phạm vi.
-- Thêm exclusion cho cả thư mục mà không có lý do.
-- Hạ ngưỡng hoặc đổi rule trong PR tính năng để làm gate xanh.
+A module with many historically complex methods can use a baseline to avoid adding new methods above threshold while gradually reducing old hotspots. Avoid practices like:
+- Splitting methods solely to lower complexity scores when the flow becomes harder to follow.
+- Copying code to another file so duplication falls outside scope.
+- Adding directory-wide exclusions without justification.
+- Lowering thresholds or altering rules inside feature PRs just to pass gates.
 
-### 12.3. Test ổn định và flaky checks
+### 12.3. Stable Tests and Flaky Checks
 
-Không nên ghi một test flaky vào baseline rồi coi như đã giải quyết. Có thể cần một trạng thái quarantine riêng, nhưng test vẫn phải được chạy và theo dõi. Baseline finding và trạng thái ổn định của test là hai loại dữ liệu khác nhau.
+Do not add a flaky test to the baseline and consider it solved. A separate quarantine status may be needed, yet the test must remain executed and tracked. Baseline findings and test stability status are two different types of data.
 
-### 12.4. Chất lượng mới và nợ cũ nên có hai góc nhìn
+### 12.4. New Quality and Legacy Debt Should Have Two Views
 
-Một dashboard có thể hiển thị:
-- **New code gate:** vấn đề mới trong PR hoặc kỳ phát triển.
-- **Legacy debt:** số finding hiện hữu theo severity, tuổi và owner.
-- **Debt trend:** finding được sửa, thêm mới hoặc tái phát.
-- **Coverage/metric trend:** thay đổi theo module và thời gian.
+A dashboard can display:
+- **New code gate:** new issues in the PR or development period.
+- **Legacy debt:** existing findings by severity, age, and owner.
+- **Debt trend:** findings resolved, newly added, or reintroduced.
+- **Coverage/metric trend:** changes by module and over time.
 
-Không gộp tất cả thành một điểm số duy nhất nếu người dùng không thể biết **điều gì đã cải thiện và điều gì vẫn còn rủi ro**.
+Do not collapse everything into a single score if readers cannot tell **what improved and what risks remain**.
 
-## 13. Những tình huống baseline dễ bị sai
+## 13. Common Baseline Failure Modes
 
-### 13.1. PR tự cập nhật baseline để làm xanh gate
+### 13.1. PR Updates the Baseline Itself to Pass the Gate
 
-**Dấu hiệu:** file baseline thay đổi cùng PR nhưng không có phần giải thích finding nào được thêm/xóa.
+**Signal:** baseline file changes in the same PR with no explanation of added/removed findings.
 
-**Nguy cơ:** finding mới được chấp nhận âm thầm.
+**Risk:** new findings silently accepted.
 
-**Kiểm soát:** baseline update cần review riêng, pipeline lấy mốc tin cậy từ nhánh đích và báo cáo diff finding.
+**Control:** baseline updates require separate review; pipeline pulls reference from the target branch and reports finding diffs.
 
-### 13.2. Rule bị tắt nhưng finding biến mất
+### 13.2. Rules Disabled and Findings Vanish
 
-**Dấu hiệu:** số finding giảm mạnh ngay sau khi sửa cấu hình.
+**Signal:** finding count drops sharply right after a config edit.
 
-**Nguy cơ:** dashboard báo nợ giảm dù analyzer không còn tìm vấn đề.
+**Risk:** dashboard shows debt shrinking while the analyzer simply stopped looking for issues.
 
-**Kiểm soát:** review thay đổi rule/config, ghi configuration identity và so sánh phạm vi scan.
+**Control:** review rule/config edits, record configuration identity, and compare scan scopes.
 
-### 13.3. Rename file tạo hàng loạt finding “mới”
+### 13.3. File Renames Turn Old Findings into "New" Ones
 
-**Dấu hiệu:** PR di chuyển package và báo nhiều finding mới trùng với các finding cũ.
+**Signal:** PR moves a package and reports many new findings matching old ones.
 
-**Nguy cơ:** fingerprint phụ thuộc path hoặc công cụ không theo dõi rename.
+**Risk:** path-dependent fingerprints or tool lacking rename tracking.
 
-**Kiểm soát:** dùng khả năng tracking phù hợp, đối chiếu diff và giữ trạng thái moved/unknown khi chưa chắc chắn.
+**Control:** use appropriate tracking features, reconcile diffs, and keep moved/unknown states when uncertain.
 
-### 13.4. Full scan không hoàn tất nhưng gate vẫn xanh
+### 13.4. Incomplete Full Scan Still Passes the Gate
 
-**Dấu hiệu:** build thiếu dependency, module bị skip hoặc analyzer báo incomplete nhưng pipeline chỉ kiểm tra số finding.
+**Signal:** build misses dependencies, modules are skipped, or analyzer reports incomplete while pipeline checks only finding count.
 
-**Nguy cơ:** không có finding vì không phân tích được.
+**Risk:** zero findings merely because code could not be analyzed.
 
-**Kiểm soát:** gate phải xác minh scan status, module coverage và lỗi phân tích; incomplete không được coi như pass.
+**Control:** gates must verify scan status, module coverage, and analysis errors; incomplete must never count as pass.
 
-### 13.5. Severity đổi sau nâng cấp
+### 13.5. Severity Shifts After an Upgrade
 
-**Dấu hiệu:** cùng một finding được chuyển từ minor sang critical hoặc ngược lại.
+**Signal:** the same finding moves from minor to critical or vice versa.
 
-**Nguy cơ:** so sánh chỉ dựa vào fingerprint làm bỏ qua thay đổi rủi ro.
+**Risk:** comparing only by fingerprint misses risk changes.
 
-**Kiểm soát:** phân tích severity delta và áp dụng chính sách mới có kiểm soát. Finding cũ có thể cần triage lại nếu mức tác động được đánh giá khác.
+**Control:** analyze severity deltas and roll out new policies in a controlled way. Old findings may need re-triage if impact is reassessed.
 
-### 13.6. Baseline quá cũ và không có owner
+### 13.6. Stale Baseline Without Owners
 
-**Dấu hiệu:** nhiều finding đã tồn tại nhiều năm, không ai biết lý do hoặc kế hoạch xử lý.
+**Signal:** many findings have existed for years with nobody knowing why or any remediation plan.
 
-**Nguy cơ:** baseline trở thành danh sách miễn trừ vô thời hạn.
+**Risk:** baseline becomes an indefinite exemption list.
 
-**Kiểm soát:** phân loại theo module/owner, tuổi, severity và rủi ro; lập kế hoạch giảm nợ và review định kỳ.
+**Control:** categorize by module/owner, age, severity, and risk; plan debt reduction and review periodically.
 
-## 14. Quy trình triển khai baseline lần đầu
+## 14. Process for Rolling Out a Baseline the First Time
 
-### Bước 1 — Chọn mục tiêu gate
+### Step 1 — Choose the Gate Objective
 
-Quyết định baseline dùng cho static analysis, test, coverage, complexity hay nhóm rule nào. Không cố giải quyết mọi vấn đề bằng một baseline duy nhất.
+Decide whether the baseline covers static analysis, tests, coverage, complexity, or specific rule groups. Do not try to solve every problem with one baseline.
 
-### Bước 2 — Chọn nguồn chuẩn
+### Step 2 — Select the Authoritative Source
 
-Chọn nhánh được bảo vệ và commit đã xác định. Ghi phiên bản công cụ, cấu hình, JDK và phạm vi.
+Choose the protected branch and defined commit. Record tool version, configuration, JDK, and scope.
 
-### Bước 3 — Chạy phân tích đầy đủ
+### Step 3 — Run Full Analysis
 
-Đảm bảo build và scan hoàn tất. Ghi cả lỗi phân tích, module bị bỏ qua và các giới hạn. Không tạo baseline từ một lần chạy thiếu phạm vi.
+Ensure build and scan complete. Record any analysis errors, skipped modules, and limitations. Never build a baseline from a partial run.
 
-### Bước 4 — Triage finding có rủi ro cao
+### Step 4 — Triage High-Risk Findings
 
-Trước khi ghi nhận toàn bộ nợ, kiểm tra critical/high security, data loss, quyền truy cập và correctness. Những finding nghiêm trọng không được tự động “chấp nhận” chỉ vì chúng cũ.
+Before recording all debt, inspect critical/high security, data loss, access control, and correctness findings. Severe findings must not be auto-"accepted" just because they are old.
 
-### Bước 5 — Tạo baseline và review
+### Step 5 — Create and Review the Baseline
 
-Lưu snapshot hoặc cấu hình tracking. Review diff, identity, severity, scope và nguồn dữ liệu. Ghi rõ các ngoại lệ đã được phê duyệt riêng.
+Save the snapshot or tracking config. Review the diff, identities, severities, scope, and data source. Record separately approved exceptions.
 
-### Bước 6 — Bật gate cho finding mới
+### Step 6 — Enable the Gate for New Findings
 
-Chọn rule nào chặn, rule nào cảnh báo, điều kiện nào cần điều tra. Chạy thử trên một số PR để xác nhận baseline tracking hoạt động như mong đợi.
+Choose which rules block, which warn, and which conditions require investigation. Trial on a few PRs to verify baseline tracking works as expected.
 
-### Bước 7 — Bảo vệ việc cập nhật baseline
+### Step 7 — Protect Baseline Updates
 
-Quy định ai được sửa, cần bằng chứng nào, cách review và nơi ghi quyết định. Không để mọi PR tự động ghi đè baseline.
+Define who can edit it, what evidence must accompany edits, how it is reviewed, and where decisions are recorded. Never let every PR overwrite the baseline automatically.
 
-### Bước 8 — Theo dõi và giảm nợ
+### Step 8 — Monitor and Reduce Debt
 
-Đặt owner cho vùng quan trọng, xem trend, xử lý finding cũ theo mức rủi ro. Khi finding được sửa, cập nhật baseline sau khi xác minh.
+Assign owners for critical areas, watch trends, and resolve old findings by risk. When findings are fixed, update the baseline after verification.
 
-## 15. Mẫu chính sách baseline cho repository
+## 15. Sample Repository Baseline Policy
 
-Mẫu sau là tài liệu chính sách khái niệm, không phải cấu hình CI cụ thể:
+The template below is a conceptual policy document, not a concrete CI config:
 
 ~~~markdown
 # Quality baseline policy
 
-Nguồn baseline:
-- Nhánh chuẩn:
+Baseline source:
+- Authoritative branch:
 - Commit:
 - Analyzer/version:
 - Configuration identity:
-- Phạm vi module và loại file:
+- Module and file-type scope:
 
-Quy tắc so sánh:
-- Finding identity được lấy từ:
-- Finding mới được phân loại như thế nào:
-- Finding moved/unknown được triage ra sao:
-- Finding đã sửa được xác minh bằng gì:
+Comparison rules:
+- Finding identity comes from:
+- How new findings are classified:
+- How moved/unknown findings are triaged:
+- How resolved findings are verified:
 
 Quality gate:
-- Nhóm finding bắt buộc chặn:
-- Nhóm finding cảnh báo:
-- Điều kiện scan incomplete:
-- Chính sách retry và quarantine nếu có:
+- Mandatory blocking finding groups:
+- Warning finding groups:
+- Incomplete scan handling:
+- Retry and quarantine policy if applicable:
 
 Baseline maintenance:
-- Ai được đề xuất cập nhật:
-- Ai review và phê duyệt:
-- Bằng chứng cần đính kèm:
-- Cách xử lý analyzer/config upgrade:
-- Lịch rà soát nợ cũ:
+- Who may propose updates:
+- Who reviews and approves:
+- Evidence required:
+- How analyzer/config upgrades are handled:
+- Legacy debt review schedule:
 
 Risk management:
-- Finding bảo mật nghiêm trọng:
-- Quy trình risk acceptance:
-- Owner, hạn và biện pháp bù trừ:
+- Severe security findings:
+- Risk acceptance process:
+- Owner, deadline, and compensating controls:
 
-Báo cáo:
+Reporting:
 - New findings:
 - Resolved findings:
 - Existing debt by severity/owner:
 - Scope and scan status:
 ~~~
 
-Một chính sách tốt phải trả lời được câu hỏi: **nếu PR thêm một lỗi mới vào một file đã có mười lỗi cũ, gate sẽ nhận ra bằng cách nào?** Nếu câu trả lời chỉ là “đếm số finding tổng thể”, chính sách chưa đủ chính xác.
+A good policy must answer: **if a PR introduces one new bug into a file that already has ten old bugs, how will the gate catch it?** If the answer is merely "count total findings," the policy is not precise enough.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-**“Đã có baseline nghĩa là finding cũ được chấp nhận.”** Không. Baseline chỉ ghi nhận lịch sử; risk acceptance là quyết định riêng có chủ sở hữu và điều kiện.
+**"Having a baseline means old findings are accepted."** No. A baseline only records history; risk acceptance is a separate decision with an owner and conditions.
 
-**“File đã có finding thì không cần chặn finding mới.”** Sai. Một file cũ có thể nhận thêm lỗ hổng hoặc bug mới; so sánh phải ở cấp finding.
+**"Files with existing findings need not block new findings."** Wrong. An old file can receive new vulnerabilities or defects; comparison must be at the finding level.
 
-**“Tổng số finding không tăng là gate đạt.”** Không đủ. Một finding critical mới có thể bị che bởi nhiều finding minor đã biến mất.
+**"Total findings not increasing means the gate passes."** Insufficient. One new critical finding can be masked by several disappearing minor findings.
 
-**“Rerun analyzer rồi ghi đè baseline là cách cập nhật nhanh.”** Cách này có thể hấp thụ cả vấn đề mới mà không triage. Baseline update phải có review và bằng chứng.
+**"Re-running the analyzer and overwriting the baseline is a fast update."** This can absorb new issues without triage. Baseline updates need review and evidence.
 
-**“Finding biến mất là đã sửa.”** Có thể do file bị loại, rule bị tắt, scan không hoàn tất hoặc fingerprint đổi. Phải xác minh phạm vi và nguyên nhân.
+**"Disappearing findings are fixed."** They might disappear due to excluded files, disabled rules, incomplete scans, or changed fingerprints. Verify scope and cause.
 
-**“Line number là identity ổn định.”** Không. Thêm dòng hoặc move code có thể làm vị trí thay đổi; dùng tracking phù hợp và xử lý finding chưa đối chiếu.
+**"Line numbers are stable identities."** No. Adding lines or moving code shifts positions; use proper tracking and handle unmatched findings.
 
-**“Baseline phải luôn nằm trong nhánh PR để pipeline dễ chạy.”** Nếu PR tự sửa mốc so sánh mà không kiểm soát, gate có thể bị vô hiệu hóa. Nguồn baseline phải đáng tin và được bảo vệ.
+**"The baseline should always live on the PR branch so pipelines run easily."** If a PR can modify the reference benchmark unchecked, the gate can be bypassed. The baseline source must be trusted and protected.
 
-**“Mã legacy thì không cần kiểm tra bảo mật.”** Sai. Rủi ro nghiêm trọng hiện hữu vẫn cần xử lý theo chính sách bảo mật, dù nó đã có từ trước.
+**"Legacy code does not need security checks."** Wrong. Existing severe risks still need handling under security policy even if pre-existing.
 
-**“Coverage của code mới cao nghĩa là test tốt.”** Không. Coverage không chứng minh assertion và oracle đúng.
+**"High new-code coverage means good tests."** No. Coverage does not prove assertions and oracles are right.
 
-**“Baseline càng ít finding càng chứng minh chất lượng càng cao.”** Chỉ khi phạm vi scan và cấu hình tương đương, finding được xác minh và không bị loại bỏ tùy tiện.
+**"Fewer baseline findings prove higher quality."** Only when scan scope and configuration match, findings are verified, and items were not arbitrarily excluded.
 
-**“Nợ cũ không liên quan tới PR thì không cần theo dõi.”** Không. Nó vẫn cần owner, xu hướng và kế hoạch xử lý phù hợp mức rủi ro.
+**"Old debt unrelated to the PR needs no tracking."** No. It still needs owners, trends, and remediation plans matched to risk.
 
-## 17. Bài tập vận dụng
+## 17. Applied Exercises
 
-### Tình huống A — Finding mới trong file đã có nợ cũ
+### Case A — New Finding in a File with Old Debt
 
-Baseline ghi nhận hai cảnh báo complexity trong `LegacyOrderService.java`. PR sửa class đó và tạo thêm một cảnh báo SQL injection ở một phương thức mới.
+The baseline records two complexity warnings in `LegacyOrderService.java`. A PR edits that class and introduces a SQL injection warning in a new method.
 
-**Câu hỏi:** gate nên phân loại thế nào?
+**Question:** How should the gate classify them?
 
-**Gợi ý:** hai finding complexity đã biết vẫn là existing nếu identity khớp; SQL injection là finding mới dù file đã có trong baseline. Phải xử lý theo chính sách security, không miễn trừ theo path.
+**Hint:** The two known complexity findings remain existing if identities match; the SQL injection is a new finding even though the file is in the baseline. Handle per security policy, without path-based exemptions.
 
-### Tình huống B — Số finding giảm sau khi tắt rule
+### Case B — Findings Drop After Disabling a Rule
 
-Sau khi thay cấu hình, báo cáo từ 120 finding giảm còn 70. Không có PR sửa code tương ứng.
+After a configuration edit, reports drop from 120 findings to 70. There was no corresponding code PR.
 
-**Câu hỏi:** có thể kết luận nợ kỹ thuật đã giảm không?
+**Question:** Can you conclude technical debt decreased?
 
-**Gợi ý:** chưa. Kiểm tra rule nào bị tắt/đổi severity, module nào còn được scan và analyzer version. Đây có thể là thay đổi phạm vi chứ không phải finding đã được xử lý.
+**Hint:** Not yet. Check which rules were disabled or changed severity, which modules are still scanned, and analyzer versions. This may be a scope change rather than resolved findings.
 
-### Tình huống C — File rename làm finding thành mới
+### Case C — File Rename Turns Findings into New Ones
 
-Một PR di chuyển package từ `legacy.billing` sang `billing.core`. 30 finding cũ xuất hiện lại với path mới.
+A PR moves a package from `legacy.billing` to `billing.core`. 30 old findings reappear under the new paths.
 
-**Câu hỏi:** xử lý sao để không chặn nhầm và không bỏ sót?
+**Question:** How do you handle this without falsely blocking or missing real issues?
 
-**Gợi ý:** kiểm tra fingerprint/tracking của analyzer và rename mapping. Phân loại moved/unknown, đối chiếu rule, symbol và code context; không tự động xóa hoặc chấp nhận toàn bộ.
+**Hint:** Check the analyzer's fingerprinting/tracking and rename mapping. Classify as moved/unknown, reconcile rules, symbols, and code context; do not blindly delete or accept everything.
 
-### Tình huống D — Một lỗi critical cũ đã nằm trong baseline
+### Case D — An Old Critical Finding Already in the Baseline
 
-Scanner ghi nhận một vấn đề phân quyền critical từ trước. Nhóm muốn bật gate mới và cho qua vì “không phải PR này tạo ra”.
+The scanner flags a pre-existing critical authorization flaw. The team wants to enable the new gate and let it pass because "this PR didn't create it."
 
-**Câu hỏi:** có thể dùng baseline để bỏ qua không?
+**Question:** Can the baseline be used to ignore it?
 
-**Gợi ý:** baseline có thể phân biệt lịch sử nhưng không biến rủi ro thành chấp nhận. Cần triage, xử lý hoặc risk acceptance theo quy trình bảo mật có thẩm quyền, với owner và thời hạn. Chính sách có thể chặn release cho tới khi có quyết định.
+**Hint:** A baseline distinguishes history, not risk acceptance. Triage, remediate, or go through an authorized security risk-acceptance process with an owner and deadline. Policy may block release until decided.
 
-### Tình huống E — PR tự thêm finding vào baseline
+### Case E — PR Adds Its Own Findings to the Baseline
 
-Pipeline chạy scan trên PR, ghi kết quả mới vào baseline rồi so sánh với chính baseline đó. Gate luôn báo không có finding mới.
+The pipeline runs the scan on the PR, writes new results into the baseline, and compares against that same baseline. The gate always reports zero new findings.
 
-**Câu hỏi:** sai ở đâu?
+**Question:** What is wrong?
 
-**Gợi ý:** baseline không còn là mốc tin cậy độc lập. Pipeline phải so kết quả PR với baseline từ nhánh đích/commit chuẩn; cập nhật baseline cần workflow riêng và review.
+**Hint:** The baseline is no longer an independent trusted benchmark. The pipeline must compare PR results against the baseline from the target branch/reference commit; baseline updates require a separate reviewed workflow.
 
-### Tình huống F — Refactor làm finding cũ chuyển dòng
+### Case F — Refactoring Shifts an Old Finding's Line Number
 
-Một finding nullability nằm ở dòng 80 trước refactor, nay ở dòng 95. Fingerprint thay đổi nên công cụ báo một finding mới.
+A nullability finding sat on line 80 before refactoring and is now on line 95. Its fingerprint changed, so the tool flags a new finding.
 
-**Câu hỏi:** có nên tự động đánh dấu existing không?
+**Question:** Should it automatically be marked existing?
 
-**Gợi ý:** không tự động nếu chưa có bằng chứng. Đối chiếu symbol, rule, đường dữ liệu và nội dung; dùng trạng thái moved/unknown khi cần. Nếu refactor thực sự tạo một đường null mới, đó có thể là finding mới về tác động.
+**Hint:** Not automatically without evidence. Reconcile symbol, rule, data path, and content; use moved/unknown status when needed. If refactoring actually created a new null path, that may be a new finding in impact.
 
-### Tình huống G — Baseline không ghi analyzer version
+### Case G — Baseline Lacks Analyzer Version
 
-Sau một lần nâng công cụ, nhóm không thể giải thích vì sao 50 finding xuất hiện mới.
+After a tool upgrade, the team cannot explain why 50 new findings appeared.
 
-**Câu hỏi:** thông tin nào đã thiếu và cần bổ sung?
+**Question:** What metadata was missing and must be added?
 
-**Gợi ý:** analyzer/version, configuration identity, rule set, phạm vi scan, commit và môi trường build. Tạo một mốc nâng cấp có kiểm soát, triage chênh lệch rồi mới quyết định gate.
+**Hint:** Analyzer/version, configuration identity, rule set, scan scope, commit, and build environment. Establish a controlled upgrade milestone, triage the delta, and then decide gating.
 
-### Tình huống H — Coverage code mới đạt nhưng thiếu kiểm tra biên
+### Case H — New-Code Coverage Passes While Missing Boundary Checks
 
-Một PR có coverage 90% nhưng không test ngưỡng tính phí. Bug `>` thay vì `>=` vẫn lọt.
+A PR achieves 90% coverage yet fails to test the fee threshold. A `>` instead of `>=` bug slips through.
 
-**Câu hỏi:** baseline coverage có đủ bảo vệ không?
+**Question:** Is a coverage baseline enough protection?
 
-**Gợi ý:** không. Coverage là chỉ số thực thi, không phải oracle. Cần test expected theo đặc tả cho giá trị ngay dưới, đúng và trên ngưỡng.
+**Hint:** No. Coverage measures execution, not correctness. You need specification-backed assertions for values just below, at, and above the threshold.
 
-## 18. Checklist trước khi áp dụng baseline
+## 18. Checklist Before Adopting a Baseline
 
-- **Mục tiêu:** baseline dùng cho rule và quyết định chất lượng nào?
-- **Nguồn:** snapshot lấy từ nhánh/commit chuẩn nào?
-- **Phạm vi:** analyzer có quét đầy đủ module và artifact không?
-- **Cấu hình:** version, rule set, JDK và config identity đã được ghi?
-- **Identity:** finding được nhận diện bằng fingerprint nào, có xử lý rename/move?
-- **So sánh:** finding mới trong file cũ có bị phát hiện?
-- **Severity:** vấn đề nghiêm trọng có được xử lý theo policy riêng?
-- **Trust:** PR có thể tự sửa baseline hoặc tắt rule mà không review không?
-- **Update:** finding được xóa khỏi baseline sau khi xác minh hay chỉ vì biến mất?
-- **Unknown:** kết quả chưa phân loại có bị tự động bỏ qua không?
-- **Ratchet:** gate có chặn finding mới theo severity thay vì chỉ so tổng số?
-- **Debt:** finding cũ có owner, trend và kế hoạch giảm nợ?
-- **Tích hợp:** scan incomplete, skipped và failed có được phân biệt với pass?
-- **Minh bạch:** báo cáo cho reviewer thấy new, existing, resolved và moved riêng biệt?
+- **Objective:** which rules and quality decisions is the baseline used for?
+- **Source:** from which authoritative branch/commit is the snapshot taken?
+- **Scope:** does the analyzer scan all relevant modules and artifacts?
+- **Configuration:** are version, rule set, JDK, and config identity recorded?
+- **Identity:** how are findings fingerprinted, and are renames/moves handled?
+- **Comparison:** are new findings inside old files still detected?
+- **Severity:** are severe issues handled under dedicated policies?
+- **Trust:** can a PR alter the baseline or disable rules without review?
+- **Updates:** are findings removed from the baseline only after verification rather than mere disappearance?
+- **Unknowns:** are unclassified results prevented from being silently ignored?
+- **Ratchet:** does the gate block new findings by severity rather than comparing totals alone?
+- **Debt:** do old findings have owners, trends, and reduction plans?
+- **Integration:** are incomplete, skipped, and failed scans distinguished from passes?
+- **Transparency:** do reports clearly separate new, existing, resolved, and moved findings for reviewers?
 
-## 19. Kết luận
+## 19. Conclusion
 
-**Baseline cho phép nâng chuẩn chất lượng trên một codebase cũ mà không buộc nhóm phải sửa toàn bộ nợ kỹ thuật trong một lần.** Nó tạo mốc so sánh để những thay đổi mới không âm thầm làm chất lượng đi xuống, trong khi các vấn đề cũ vẫn có thể được theo dõi và xử lý theo mức rủi ro.
+**A baseline allows raising quality standards on an existing codebase without forcing the team to fix all technical debt at once.** It establishes a reference point so new changes do not silently degrade quality while old issues remain tracked and addressed by risk.
 
-Muốn giữ được khả năng phát hiện, baseline phải có nguồn đáng tin, identity đủ ổn định, phạm vi scan được xác minh và quy trình cập nhật có review. Finding mới trong file cũ vẫn phải được nhận ra; finding nghiêm trọng đã tồn tại vẫn cần quyết định rủi ro; finding biến mất phải được xác minh trước khi coi là đã sửa.
+To preserve detection capability, a baseline needs a trusted source, sufficiently stable identities, verified scan scope, and a reviewed update workflow. New findings in old files must still be caught; severe pre-existing findings still require risk decisions; disappearing findings must be verified before being marked fixed.
 
-Trong **CODE_QUALITY_FUNDAMENTALS**, dùng baseline đúng cách giúp mã **đáng tin cậy hơn nhờ không để vấn đề mới lọt qua, dễ hiểu hơn nhờ phân biệt nợ cũ với thay đổi hiện tại và dễ thay đổi hơn nhờ cải thiện chất lượng theo từng bước có thể kiểm chứng**.
+In **CODE_QUALITY_FUNDAMENTALS**, using baselines properly makes code **more reliable by preventing new issues from slipping through, easier to understand by separating legacy debt from current changes, and easier to change through verifiable step-by-step quality improvements**.

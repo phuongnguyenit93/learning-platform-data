@@ -1,97 +1,97 @@
-# Region, Availability Zone và phạm vi tài nguyên trên Alibaba Cloud
+# Regions, Availability Zones, and Resource Scope on Alibaba Cloud
 
-Trong lộ trình **CLOUD_PROVIDERS_ALIBABA**, người học sẽ xây dựng và vận hành ứng dụng trên Alibaba Cloud bằng các dịch vụ như VPC, ECS, OSS, cơ sở dữ liệu, container và serverless. Trước khi tạo tài nguyên hoặc triển khai hệ thống, cần trả lời ba câu hỏi: **Tài nguyên được đặt ở đâu? Sự cố ở phạm vi nào có thể ảnh hưởng đến nó? Tài nguyên nào có thể kết nối hoặc được sử dụng chung?** Region, Availability Zone và phạm vi tài nguyên là nền tảng để trả lời những câu hỏi này.
+In the **CLOUD_PROVIDERS_ALIBABA** learning path, learners will build and operate applications on Alibaba Cloud using services such as VPC, ECS, OSS, databases, containers, and serverless. Before creating resources or deploying a system, three questions must be answered: **Where are the resources located? What scope of failure can affect them? Which resources can connect or be shared?** Regions, Availability Zones, and resource scope form the foundation for answering these questions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **Region** (khu vực triển khai) và **Availability Zone / Zone** (vùng sẵn sàng) theo vị trí địa lý và miền sự cố.
-- Phân loại tài nguyên theo phạm vi **toàn cục**, **Region** hoặc **Zone**, thay vì giả định mọi dịch vụ tuân theo một quy tắc giống nhau.
-- Giải thích vì sao VPC có thể chứa nhiều vSwitch ở các Zone khác nhau, trong khi một ECS và đĩa thông thường được gắn với một Zone cụ thể.
-- Thiết kế sơ bộ hệ thống một Zone, nhiều Zone và nhiều Region theo yêu cầu độ trễ, tính sẵn sàng, khôi phục thảm họa và chi phí.
-- Kiểm tra Region/Zone trước khi tạo dịch vụ, kết nối mạng hoặc lập kế hoạch di chuyển dữ liệu.
+- Distinguish **Region** (deployment area) and **Availability Zone / Zone** by geographic location and fault domain.
+- Classify resources by **global**, **Regional**, or **Zonal** scope instead of assuming every service follows the same rule.
+- Explain why a VPC can contain multiple vSwitches across different Zones, whereas an ECS instance and standard disks are bound to a specific Zone.
+- Draft initial single-Zone, multi-Zone, and multi-Region designs based on latency, availability, disaster recovery, and cost requirements.
+- Verify Region/Zone details before creating services, configuring networking, or planning data migration.
 
-## 2. Region và Availability Zone là gì?
+## 2. What Are Regions and Availability Zones?
 
-### 2.1. Region: vị trí địa lý cấp khu vực
+### 2.1. Region: Regional Geographic Location
 
-Một **Region** là khu vực địa lý nơi Alibaba Cloud cung cấp tài nguyên điện toán và dịch vụ. Mỗi Region có một **Region ID** dùng trong API, SDK và công cụ hạ tầng dưới dạng mã, chẳng hạn `cn-hangzhou` (China — Hangzhou) hoặc `ap-southeast-1` (Singapore).
+A **Region** is a geographic area where Alibaba Cloud provides compute resources and services. Each Region has a **Region ID** used in APIs, SDKs, and infrastructure-as-code tools, such as `cn-hangzhou` (China — Hangzhou) or `ap-southeast-1` (Singapore).
 
-Chọn Region ảnh hưởng trực tiếp đến:
+Choosing a Region directly affects:
 
-1. **Độ trễ tới người dùng**: vị trí gần người dùng thường giúp giảm độ trễ, nhưng kết quả thực tế còn phụ thuộc đường truyền và nhà mạng.
-2. **Vị trí lưu trữ dữ liệu**: các quy định về nơi cư trú dữ liệu (data residency), hợp đồng và yêu cầu tuân thủ cần được xem xét từ đầu.
-3. **Khả năng cung cấp dịch vụ**: không phải sản phẩm, loại máy ECS hoặc tính năng nào cũng có mặt tại mọi Region.
-4. **Kết nối nội bộ**: tài nguyên ở các Region khác nhau không tự động nằm trong cùng một mạng riêng.
-5. **Chi phí**: giá tài nguyên, băng thông, truyền dữ liệu và dịch vụ liên vùng có thể khác nhau theo Region.
+1. **Latency to users**: proximity to users often reduces latency, though actual results also depend on network routes and ISPs.
+2. **Data storage location**: data residency regulations, contracts, and compliance requirements must be considered from the start.
+3. **Service availability**: not every product, ECS instance family, or feature is available in every Region.
+4. **Internal connectivity**: resources in different Regions are not automatically in the same private network.
+5. **Cost**: resource pricing, bandwidth, data transfer, and cross-region services can vary by Region.
 
-Đối với phần lớn tài nguyên có chọn Region lúc tạo, không tồn tại thao tác đơn giản để đổi thuộc tính Region tại chỗ. Chuyển sang Region khác thường đòi hỏi **tạo tài nguyên đích, sao chép/đồng bộ dữ liệu, cập nhật cấu hình và chuyển lưu lượng**. Phương án cụ thể phụ thuộc dịch vụ.
+For most resources where a Region is selected at creation time, there is no simple in-place operation to change the Region attribute. Moving to another Region typically requires **creating target resources, copying/syncing data, updating configurations, and switching traffic**. Specific approaches depend on the service.
 
-### 2.2. Availability Zone: miền sự cố bên trong Region
+### 2.2. Availability Zone: Fault Domain Inside a Region
 
-Một **Availability Zone** (thường viết **AZ**, trong tài liệu Alibaba Cloud cũng gọi là **Zone**) là một khu vực hạ tầng độc lập về nguồn điện và mạng trong một Region. Một Region có thể có nhiều Zone, với mã Zone riêng; số Zone và tính năng hỗ trợ phải kiểm tra theo Region và từng sản phẩm.
+An **Availability Zone** (commonly written **AZ**, and also called **Zone** in Alibaba Cloud documentation) is an infrastructure area with independent power and networking within a Region. A Region can have multiple Zones, each with its own Zone ID; the number of Zones and supported features must be checked per Region and per product.
 
-Các Zone trong cùng Region được kết nối bằng mạng nội bộ có độ trễ thấp. Tuy nhiên, chúng được thiết kế thành những **miền sự cố tách biệt**: sự cố hạ tầng cục bộ tại một Zone không nhất thiết gây ảnh hưởng tới Zone khác. Bởi vậy, đặt hai bản sao ứng dụng vào hai Zone khác nhau giúp giảm rủi ro điểm lỗi đơn (single point of failure).
+Zones within the same Region are connected by a low-latency internal network. However, they are designed as **isolated fault domains**: a localized infrastructure failure in one Zone does not necessarily affect another Zone. Therefore, placing two application replicas in two different Zones reduces single-point-of-failure risk.
 
-**Giới hạn quan trọng:** triển khai nhiều Zone không tương đương triển khai nhiều Region. Nếu sự cố ảnh hưởng đến cả Region, các thành phần đặt trong những Zone của Region đó vẫn có thể ngừng hoạt động.
+**Important limitation:** multi-Zone deployment is not equivalent to multi-Region deployment. If an incident affects an entire Region, components placed across Zones within that Region can still go down.
 
 ```mermaid
 flowchart TB
-    Account["Tài khoản Alibaba Cloud"]
+    Account["Alibaba Cloud Account"]
     Account --> R1["Region R1"]
     Account --> R2["Region R2"]
     R1 --> A1["Zone A"]
     R1 --> B1["Zone B"]
     R2 --> A2["Zone A"]
     R2 --> B2["Zone B"]
-    A1 --> ECS1["ECS ứng dụng 1"]
-    B1 --> ECS2["ECS ứng dụng 2"]
-    A2 --> ECS3["ECS dự phòng"]
+    A1 --> ECS1["App ECS 1"]
+    B1 --> ECS2["App ECS 2"]
+    A2 --> ECS3["Standby ECS"]
     classDef zone fill:#edf4ff,stroke:#5980b9,color:#172333
     class A1,B1,A2,B2 zone
 ```
 
-Sơ đồ trên chỉ mô tả **quan hệ vị trí**. ECS ở Region R2 không tự động nhận mã nguồn, dữ liệu, cấu hình hoặc lưu lượng từ Region R1; các cơ chế đồng bộ và chuyển đổi khi sự cố phải được thiết kế riêng.
+The diagram above illustrates **location relationships only**. An ECS instance in Region R2 does not automatically receive source code, data, configuration, or traffic from Region R1; synchronization and failover mechanisms must be designed separately.
 
-### 2.3. So sánh nhanh
+### 2.3. Quick Comparison
 
-| Tiêu chí | Region | Availability Zone |
+| Criterion | Region | Availability Zone |
 | --- | --- | --- |
-| Ý nghĩa | Phạm vi địa lý triển khai dịch vụ | Miền hạ tầng và miền sự cố bên trong Region |
-| Quan hệ | Một Region có thể gồm nhiều Zone | Mỗi Zone thuộc một Region xác định |
-| Mục tiêu khi chọn | Gần người dùng, tuân thủ, danh mục dịch vụ, chi phí | Phân tán rủi ro, vị trí máy/đĩa và độ trễ nội vùng |
-| Kết nối | Hai Region cần cấu hình kết nối phù hợp nếu muốn dùng mạng riêng | Nhiều Zone trong cùng VPC có thể kết nối qua mạng nội bộ, tùy quy tắc mạng |
-| Khả năng chịu lỗi | Cần ít nhất một Region khác cho kế hoạch khôi phục sự cố toàn Region | Nhiều Zone giúp giảm tác động của lỗi tại một Zone |
+| Meaning | Geographic scope for deploying services | Infrastructure and fault domain inside a Region |
+| Relationship | One Region can contain multiple Zones | Each Zone belongs to a specific Region |
+| Selection objective | Proximity to users, compliance, service catalog, cost | Risk distribution, machine/disk placement, and intra-region latency |
+| Connectivity | Two Regions require appropriate network configuration to use private networking | Multiple Zones in the same VPC can communicate privately, subject to network rules |
+| Fault tolerance | Requires at least one other Region for Region-wide outage recovery | Multiple Zones reduce the impact of a single-Zone failure |
 
-## 3. Phạm vi tài nguyên: global, regional và zonal
+## 3. Resource Scope: Global, Regional, and Zonal
 
-**Phạm vi tài nguyên (resource scope)** cho biết tài nguyên được tạo, quản lý, định tuyến hoặc sử dụng ở cấp nào. Đây là một thuộc tính của **từng dịch vụ và từng loại tài nguyên**; không nên suy luận chỉ từ tên dịch vụ.
+**Resource scope** indicates the level at which a resource is created, managed, routed, or used. This is a property of **each service and each resource type**; do not infer it solely from the service name.
 
-- **Toàn cục (global)**: các đối tượng quản trị có hiệu lực xuyên Region theo quy tắc của sản phẩm, ví dụ danh tính và chính sách RAM. “Toàn cục” không có nghĩa mọi tài nguyên được RAM cấp quyền cũng trở thành toàn cục.
-- **Cấp Region (regional)**: tài nguyên gắn với một Region; khi thao tác trong console/API thường phải chọn đúng Region. Ví dụ VPC, security group hoặc OSS bucket.
-- **Cấp Zone (zonal)**: tài nguyên có vị trí ở một Zone cụ thể. Ví dụ ECS, vSwitch và đĩa khối thông thường.
+- **Global**: administrative objects effective across Regions according to product rules, such as RAM identities and policies. “Global” does not mean every resource authorized by RAM also becomes global.
+- **Regional**: resources bound to a single Region; when operating in the console/API you usually must select the exact Region. Examples include VPCs, security groups, or OSS buckets.
+- **Zonal**: resources located in a specific Zone. Examples include ECS instances, vSwitches, and standard block disks.
 
-### 3.1. Bản đồ phạm vi của những tài nguyên thường gặp
+### 3.1. Scope Map of Common Resources
 
-| Dịch vụ / tài nguyên | Phạm vi chính | Hệ quả thực tế |
+| Service / Resource | Primary Scope | Practical Implication |
 | --- | --- | --- |
-| **RAM**: user, role, policy | Toàn cục | Danh tính và chính sách có thể dùng để cấp quyền cho dịch vụ ở nhiều Region; quyền cụ thể vẫn phải khớp ARN, action và điều kiện chính sách. |
-| **VPC** | Region | Một VPC chứa các vSwitch ở nhiều Zone **của cùng Region**; không mở rộng chính VPC đó sang Region khác. |
-| **vSwitch** (mạng con trong VPC) | Zone | Mỗi vSwitch thuộc đúng một Zone; muốn triển khai ECS ở Zone khác phải chọn/tạo vSwitch tại Zone đó. |
-| **ECS instance** | Zone | Máy ảo được đặt ở Zone đã chọn; loại instance và dung lượng cung cấp có thể khác giữa các Zone. |
-| **Cloud disk / EBS thông thường** | Zone | Đĩa và ECS gắn đĩa cần tương thích về Zone; không thể mặc nhiên gắn một đĩa của Zone A trực tiếp vào ECS ở Zone B. |
-| **Security group** | Region và VPC | Có thể áp dụng cho các ECS phù hợp trong cùng VPC/Region, kể cả khác Zone; không sử dụng một nhóm trực tiếp xuyên Region. |
-| **Custom ECS image** | Region | Để dùng ở Region khác cần sao chép image tới Region đích theo cơ chế ECS. |
-| **Snapshot ECS** | Region | Snapshot có phạm vi Region; sao lưu hoặc khôi phục xuyên Region cần kiểm tra tính năng/cơ chế sao chép tương ứng. |
-| **OSS bucket** | Region | Region được chọn khi tạo bucket và không đổi trực tiếp; tất cả object trong bucket thuộc Region của bucket. OSS không yêu cầu người dùng chọn Zone cho từng object. |
-| **ApsaraDB RDS instance** | Region; bố trí theo Zone | Region được cố định lúc tạo; dịch vụ/phiên bản hỗ trợ các lựa chọn single-zone, multi-zone hoặc di chuyển Zone theo điều kiện cụ thể. |
+| **RAM**: users, roles, policies | Global | Identities and policies can grant access to services across Regions; specific permissions must still match ARNs, actions, and policy conditions. |
+| **VPC** | Region | One VPC contains vSwitches across multiple Zones **of the same Region**; the VPC itself cannot span to another Region. |
+| **vSwitch** (subnet inside VPC) | Zone | Each vSwitch belongs to exactly one Zone; to deploy ECS in another Zone, select/create a vSwitch in that Zone. |
+| **ECS instance** | Zone | The VM is placed in the chosen Zone; available instance types and capacity may differ across Zones. |
+| **Standard Cloud Disk / EBS** | Zone | Disks and the attached ECS must be Zone-compatible; you cannot casually attach a Zone A disk directly to an ECS in Zone B. |
+| **Security group** | Region and VPC | Can be applied to eligible ECS instances in the same VPC/Region, even across Zones; cannot be used directly across Regions. |
+| **Custom ECS image** | Region | To use in another Region, copy the image to the target Region using ECS mechanisms. |
+| **ECS Snapshot** | Region | Snapshots are Regional; cross-Region backup or restore requires checking the corresponding replication feature/mechanism. |
+| **OSS bucket** | Region | The Region is selected upon bucket creation and cannot be changed directly; all objects in the bucket belong to the bucket's Region. OSS does not require users to select a Zone per object. |
+| **ApsaraDB RDS instance** | Region; Zone-placed | Region is fixed at creation; the service/edition supports single-zone, multi-zone, or Zone migration options under specific conditions. |
 
-> **Phân biệt vị trí và phạm vi quản trị:** một tài nguyên có thể quản lý ở cấp Region nhưng vẫn triển khai các thành phần xử lý ở nhiều Zone. Ví dụ RDS là instance thuộc một Region; cấu hình nhiều Zone của nó có thể đặt bản chính và bản dự phòng ở các Zone khác nhau. Không được suy ra rằng mọi dịch vụ regional đều có khả năng chịu lỗi đa Zone theo mặc định.
+> **Distinguishing placement from administrative scope:** a resource may be managed at the Region level while still deploying processing components across multiple Zones. For example, an RDS instance belongs to a Region; its multi-Zone configuration can place primary and standby nodes in different Zones. Do not conclude that every regional service is multi-Zone fault-tolerant by default.
 
-### 3.2. Mối quan hệ VPC, vSwitch, ECS và bảo mật
+### 3.2. Relationships Between VPC, vSwitch, ECS, and Security
 
-Giả sử một ứng dụng chạy tại Region R1 với VPC `10.20.0.0/16`:
+Suppose an application runs in Region R1 with VPC `10.20.0.0/16`:
 
 ```text
 Region R1
@@ -100,51 +100,51 @@ Region R1
     │   └── ECS app-1                           [zonal]
     ├── vSwitch app-b (10.20.2.0/24) — Zone B  [zonal]
     │   └── ECS app-2                           [zonal]
-    └── Security group app-sg                  [regional, trong VPC]
+    └── Security group app-sg                  [regional, within VPC]
 
 Region R2
-└── VPC dr-vpc (CIDR không trùng)               [regional riêng]
-    └── vSwitch dr-a — Zone A                  [zonal riêng]
+└── VPC dr-vpc (non-overlapping CIDR)          [separate regional]
+    └── vSwitch dr-a — Zone A                  [separate zonal]
 ```
 
-`app-1` và `app-2` có thể giao tiếp bằng địa chỉ IP riêng nếu cấu hình route, security group, network ACL và các quy tắc bảo mật cho phép. **Cùng Region không có nghĩa tự động thông mạng**: hai VPC riêng biệt vẫn cần cơ chế như VPC Peering Connection hoặc Cloud Enterprise Network (CEN), tùy mô hình. Kết nối xuyên Region cũng cần cấu hình mạng phù hợp; không được giả định rằng có đường truyền riêng chỉ vì cùng tài khoản.
+`app-1` and `app-2` can communicate via private IP addresses if routes, security groups, network ACLs, and security rules allow it. **Being in the same Region does not mean automatic network reachability**: two separate VPCs still need a mechanism such as VPC Peering Connection or Cloud Enterprise Network (CEN), depending on the model. Cross-Region connectivity also requires proper network setup; never assume a private link exists simply because resources share an account.
 
-Về phân quyền, **RAM** kiểm soát người hoặc dịch vụ nào được gọi API; **security group** và những thành phần mạng khác kiểm soát lưu lượng tới/từ ECS. Hai lớp giải quyết những vấn đề khác nhau và đều phải được cấu hình.
+Regarding permissions, **RAM** controls which user or service can call APIs; **security groups** and other network components control traffic to/from ECS. The two layers solve different problems and both must be configured.
 
-### 3.3. Trường hợp dễ nhầm: OSS và kết nối cùng Region
+### 3.3. Easy-to-Mistake Case: OSS and Same-Region Connectivity
 
-OSS bucket có phạm vi Region và được truy cập qua **endpoint**. Chẳng hạn ở Region `cn-hangzhou`:
+OSS buckets are Regional and accessed via an **endpoint**. For example, in Region `cn-hangzhou`:
 
-- Endpoint Internet: `oss-cn-hangzhou.aliyuncs.com`.
-- Endpoint nội bộ: `oss-cn-hangzhou-internal.aliyuncs.com`.
+- Internet endpoint: `oss-cn-hangzhou.aliyuncs.com`.
+- Internal endpoint: `oss-cn-hangzhou-internal.aliyuncs.com`.
 
-Nếu ECS và bucket ở **cùng Region**, sử dụng endpoint nội bộ phù hợp thường giúp giao tiếp qua mạng Alibaba Cloud mà không đi qua Internet công cộng; cần đối chiếu biểu phí và cấu hình DNS thực tế. Bucket ở Region khác sẽ không tự trở thành tài nguyên nội bộ của ECS chỉ bằng cách đổi địa chỉ endpoint.
+If the ECS instance and bucket are in the **same Region**, using the appropriate internal endpoint typically routes communication over Alibaba Cloud's internal network rather than the public Internet; check actual pricing tables and DNS configuration. A bucket in another Region will not magically become local to the ECS simply by changing the endpoint address.
 
-Khi cần sao chép object sang Region thứ hai, có thể thiết lập **OSS Cross-Region Replication (CRR)** giữa hai bucket. CRR là cơ chế sao chép **bất đồng bộ**, có độ trễ và giới hạn; không thể coi là đồng bộ tức thời, cũng không mặc nhiên thay thế phương án backup/restore và khôi phục ứng dụng. Các cấu hình cấp bucket như bucket policy hoặc lifecycle rule cần được đánh giá riêng vì không phải mọi cấu hình đều được CRR đồng bộ.
+When objects need to be replicated to a second Region, **OSS Cross-Region Replication (CRR)** can be configured between two buckets. CRR is an **asynchronous** replication mechanism with lag and limitations; it cannot be treated as instantaneous synchronization, nor does it automatically replace backup/restore and application recovery plans. Bucket-level configurations such as bucket policies or lifecycle rules must be evaluated separately because CRR does not synchronize every setting.
 
-## 4. Đặt tài nguyên ở đâu để vừa nhanh vừa có khả năng chịu lỗi?
+## 4. Where to Place Resources for Speed and Fault Tolerance?
 
-### 4.1. Một Zone: đơn giản, nhưng có điểm lỗi tập trung
+### 4.1. Single Zone: Simple, Yet Concentrates Failure Risk
 
-Trong môi trường học tập hoặc thử nghiệm, một ECS cùng vSwitch và cơ sở dữ liệu ở một Zone giúp giảm số thành phần phải cấu hình. Đổi lại, sự cố Zone đó có thể khiến toàn bộ ứng dụng ngừng hoạt động. Việc tạo nhiều ECS **trong cùng Zone** vẫn chưa loại bỏ rủi ro Zone.
+In a learning or testing environment, placing an ECS, vSwitch, and database in one Zone minimizes the number of components to configure. In return, a failure in that Zone can take down the entire application. Creating multiple ECS instances **in the same Zone** still does not eliminate Zone-level risk.
 
-### 4.2. Nhiều Zone trong một Region: mức nền cho ứng dụng cần sẵn sàng cao
+### 4.2. Multiple Zones in One Region: Baseline for High-Availability Applications
 
-Một thiết kế ứng dụng web có thể gồm:
+A web application design may include:
 
 ```mermaid
 flowchart TB
-    Client["Người dùng"] --> LB["Cân bằng tải hỗ trợ đa Zone"]
-    subgraph REG["Region R1 — một VPC"]
+    Client["Users"] --> LB["Multi-Zone Load Balancer"]
+    subgraph REG["Region R1 — One VPC"]
       subgraph AZA["Zone A"]
         A["vSwitch A + ECS app-1"]
-        DB1["RDS: node chính (minh họa)"]
+        DB1["RDS: primary node (illustrative)"]
       end
       subgraph AZB["Zone B"]
         B["vSwitch B + ECS app-2"]
-        DB2["RDS: node dự phòng (minh họa)"]
+        DB2["RDS: standby node (illustrative)"]
       end
-      DB1 -. "Sao chép theo cấu hình RDS" .-> DB2
+      DB1 -. "Replication per RDS configuration" .-> DB2
     end
     LB --> A
     LB --> B
@@ -152,52 +152,52 @@ flowchart TB
     B --> DB1
 ```
 
-**Điều kiện để kiến trúc thực sự chịu lỗi:**
+**Conditions for an architecture to truly tolerate faults:**
 
-1. Ứng dụng có ít nhất hai instance hoạt động độc lập; trạng thái phiên không chỉ nằm trong bộ nhớ một instance, hoặc có giải pháp lưu trữ phiên dùng chung.
-2. Thành phần cân bằng tải phải được triển khai và cấu hình theo khả năng multi-zone của đúng sản phẩm, đồng thời có kiểm tra sức khỏe để ngừng gửi yêu cầu đến instance hỏng.
-3. Cơ sở dữ liệu phải có chế độ HA/multi-zone hỗ trợ thực sự; **hai ECS khác Zone không tự làm cho một RDS single-zone trở nên chịu lỗi**.
-4. Các phụ thuộc khác như cache, message queue, NAT, cấu hình ứng dụng, secrets và giám sát cũng phải được xem xét theo miền sự cố của chúng.
-5. Hệ thống phải được thử nghiệm failover và phục hồi dữ liệu, thay vì chỉ kiểm tra trạng thái `Running` trên console.
+1. The application has at least two independently operating instances; session state is not kept solely in one instance's memory, or a shared session storage solution is used.
+2. The load balancer must be deployed and configured for the exact product's multi-zone capability, with health checks configured to stop sending requests to unhealthy instances.
+3. The database must have genuine HA/multi-zone support; **two ECS instances in different Zones do not automatically make a single-zone RDS fault-tolerant**.
+4. Other dependencies such as caches, message queues, NAT, application config, secrets, and monitoring must also be evaluated against their fault domains.
+5. Failover and data recovery must be tested, rather than merely checking the `Running` status in the console.
 
-### 4.3. Nhiều Region: phục vụ địa lý rộng hoặc khôi phục sự cố lớn
+### 4.3. Multiple Regions: Broad Geographic Coverage or Major Disaster Recovery
 
-Khi mục tiêu là phục hồi sau sự cố toàn Region hoặc đáp ứng yêu cầu lưu trữ dữ liệu đa khu vực, cần một phương án **multi-region**: vùng chính xử lý tải thường ngày, vùng phụ có năng lực phục hồi hoặc hoạt động song song.
+When the goal is recovering from a Region-wide outage or meeting multi-region data storage requirements, a **multi-region** approach is needed: a primary region handles everyday traffic, while a secondary region provides recovery capacity or runs concurrently.
 
-| Kiến trúc | Chống lỗi của một instance | Chống lỗi của một Zone | Chống lỗi toàn Region | Chi phí/vận hành |
+| Architecture | Tolerates Single-Instance Failure | Tolerates Single-Zone Failure | Tolerates Region-Wide Failure | Cost / Operations |
 | --- | --- | --- | --- | --- |
-| Một instance, một Zone | Không | Không | Không | Thấp nhất, đơn giản nhất |
-| Nhiều instance, một Zone | Có thể, nếu có cân bằng tải | Không | Không | Tăng theo số instance |
-| Nhiều Zone, một Region | Có, nếu phân tán đúng cách | Có thể, nếu **mọi phụ thuộc trọng yếu** đều có HA | Không | Cao hơn, cần cơ chế failover |
-| Nhiều Region | Có thể | Có thể | Có thể, **nếu** dữ liệu, định tuyến và quy trình chuyển vùng đã được thiết kế/kiểm thử | Cao và phức tạp hơn đáng kể |
+| Single instance, single Zone | No | No | No | Lowest, simplest |
+| Multiple instances, single Zone | Possibly, with load balancing | No | No | Increases with instance count |
+| Multiple Zones, single Region | Yes, if distributed properly | Possibly, if **all critical dependencies** have HA | No | Higher, requires failover mechanisms |
+| Multiple Regions | Yes | Yes | Possibly, **if** data, routing, and region-switch procedures are designed/tested | Significantly higher and more complex |
 
-Các khái niệm cần xác định trước khi chọn mô hình:
+Concepts to define before choosing a model:
 
-- **RTO (Recovery Time Objective)**: thời gian gián đoạn tối đa chấp nhận được khi phục hồi.
-- **RPO (Recovery Point Objective)**: lượng dữ liệu tối đa có thể mất, biểu diễn bằng khoảng thời gian giữa dữ liệu cuối cùng được giữ lại và lúc xảy ra sự cố.
-- **Failover**: chuyển xử lý sang instance, Zone hoặc Region khác. Mức tự động phụ thuộc đúng dịch vụ và cấu hình của ứng dụng.
+- **RTO (Recovery Time Objective)**: maximum acceptable downtime during recovery.
+- **RPO (Recovery Point Objective)**: maximum amount of data that can be lost, expressed as the time interval between the last retained data and the time of the incident.
+- **Failover**: switching processing to another instance, Zone, or Region. Automation level depends on the specific service and application configuration.
 
-Ví dụ: một yêu cầu **RPO gần bằng 0** không thể được bảo đảm chỉ bằng OSS CRR bất đồng bộ; phải đánh giá cơ chế nhất quán dữ liệu, tần suất sao lưu và độ trễ sao chép. Tương tự, có sẵn một Region phụ không có nghĩa **RTO ngắn** nếu chưa chuẩn bị DNS, cấu hình, dữ liệu và thao tác chuyển tải.
+For example, a **near-zero RPO** requirement cannot be guaranteed solely by asynchronous OSS CRR; data consistency mechanisms, backup frequency, and replication lag must be evaluated. Likewise, having a standby Region does not ensure a **short RTO** if DNS, configurations, data, and traffic-switching steps have not been prepared.
 
-## 5. Cách chọn Region và Zone theo nhu cầu thực tế
+## 5. How to Choose Regions and Zones for Real-World Needs
 
-Giả sử một nền tảng bán hàng phục vụ khách tại Việt Nam và các nước Đông Nam Á, sử dụng ECS, OSS và RDS. Nhóm triển khai đang cân nhắc Region gần người dùng, sau đó chọn các Zone cho môi trường production.
+Suppose an e-commerce platform serves customers in Vietnam and Southeast Asian countries, using ECS, OSS, and RDS. The deployment team is evaluating Regions close to users and then choosing Zones for production.
 
-| Bước | Điều cần kiểm tra | Quyết định hoặc đầu ra |
+| Step | What to Verify | Decision or Output |
 | --- | --- | --- |
-| 1. Xác định người dùng | Khách truy cập ở đâu? Có yêu cầu dữ liệu phải nằm trong một quốc gia/khu vực cụ thể không? | Danh sách Region ứng viên sau khi kiểm tra pháp lý và yêu cầu dữ liệu. |
-| 2. Kiểm tra dịch vụ | Region đó có đúng loại ECS, engine/phiên bản RDS, tính năng OSS, ALB và các dịch vụ cần dùng không? | Loại bỏ Region không đáp ứng tính năng. |
-| 3. Đo kết nối | Độ trễ thực tế từ vị trí người dùng, hệ thống đối tác và nguồn dữ liệu; đường truyền giữa các thành phần. | Region chính có độ trễ chấp nhận được, dựa trên số liệu đo. |
-| 4. Lập sơ đồ mạng | CIDR VPC, CIDR vSwitch từng Zone, kết nối đối tác và các VPC hiện có. | Các dải IP không chồng lấn; phương án peering/CEN nếu cần. |
-| 5. Kiểm tra Zone | Có ít nhất hai Zone hỗ trợ loại ECS và cấu hình RDS dự định dùng? Có đủ dung lượng tài nguyên và hạn mức? | Chọn Zone A/B dựa trên khả năng cung cấp thực tế. |
-| 6. Xác định mức chịu lỗi | SLA/SLO nội bộ, RTO, RPO, cách đặt dữ liệu và phụ thuộc. | Chọn single-zone, multi-zone hoặc multi-region có căn cứ. |
-| 7. Ước tính chi phí | Giá theo Region, số bản sao, lưu lượng inter-zone/inter-region, dữ liệu ra Internet, sao lưu. | Dự toán trước khi tạo tài nguyên tốn phí. |
+| 1. Identify users | Where are users located? Are there requirements for data to remain in a specific country/region? | List of candidate Regions after checking legal and data requirements. |
+| 2. Check services | Does the Region offer the required ECS types, RDS engines/versions, OSS features, ALB, and other needed services? | Eliminate Regions that do not meet feature needs. |
+| 3. Measure connectivity | Actual latency from user locations, partner systems, and data sources; network paths between components. | Primary Region with acceptable latency based on measured data. |
+| 4. Map networking | VPC CIDR, per-Zone vSwitch CIDRs, partner connections, and existing VPCs. | Non-overlapping IP ranges; peering/CEN plan if needed. |
+| 5. Inspect Zones | Are there at least two Zones supporting the planned ECS type and RDS configuration? Sufficient capacity and quotas? | Select Zones A/B based on actual availability. |
+| 6. Define fault tolerance | Internal SLA/SLO, RTO, RPO, data placement, and dependencies. | Justified selection of single-zone, multi-zone, or multi-region. |
+| 7. Estimate costs | Pricing per Region, replica counts, inter-zone/inter-region traffic, Internet egress, backups. | Budget forecast before creating billable resources. |
 
-Không nên chọn một Zone chỉ vì tên chữ cái của nó. Kiểm tra **tồn kho loại ECS**, **Zone thực sự được RDS và cân bằng tải hỗ trợ**, cùng danh sách `zone_id` từ API/console. Kế hoạch cũng phải tính tới việc hạn mức (quota) và khả năng cung cấp thay đổi theo thời gian.
+Do not pick a Zone merely because of its alphabetical letter. Check **ECS instance type inventory**, **Zones actually supported by RDS and load balancers**, and the `zone_id` list from the API/console. Planning must also account for quotas and availability changing over time.
 
-## 6. Thực hành: dựng khung VPC hai Zone bằng Terraform
+## 6. Hands-On: Provisioning a Two-Zone VPC Skeleton with Terraform
 
-Bài tập dưới đây chỉ tạo **sơ đồ mạng cơ sở**: một VPC ở một Region và hai vSwitch ở hai Zone. Chưa triển khai ECS/RDS/ALB nên chưa thể kết luận ứng dụng có HA. Ví dụ dùng Alibaba Cloud Terraform Provider; tài khoản chạy lệnh cần quyền phù hợp và cấu hình xác thực an toàn bằng môi trường hoặc cơ chế được nhà cung cấp hỗ trợ.
+The exercise below creates only the **base network layout**: one VPC in one Region and two vSwitches in two Zones. No ECS/RDS/ALB is deployed yet, so application HA cannot be concluded. The example uses the Alibaba Cloud Terraform Provider; the executing account needs appropriate permissions and secure authentication configured via environment variables or a provider-supported mechanism.
 
 ```hcl
 terraform {
@@ -211,14 +211,14 @@ terraform {
 
 variable "region" {
   type    = string
-  default = "ap-southeast-1" # Ví dụ: Singapore; kiểm tra thực tế trước khi chạy.
+  default = "ap-southeast-1" # Example: Singapore; verify before running.
 }
 
 provider "alicloud" {
   region = var.region
 }
 
-# Liệt kê Zone có thể tạo vSwitch trong Region đã chọn.
+# List Zones where a vSwitch can be created in the selected Region.
 data "alicloud_zones" "available" {
   available_resource_creation = "VSwitch"
 }
@@ -228,7 +228,7 @@ resource "alicloud_vpc" "app" {
   cidr_block = "10.20.0.0/16"
 }
 
-# Điều kiện tiên quyết: Region phải trả về ít nhất 2 Zone thích hợp.
+# Prerequisite: the Region must return at least 2 suitable Zones.
 resource "alicloud_vswitch" "app_a" {
   vpc_id     = alicloud_vpc.app.id
   zone_id    = data.alicloud_zones.available.zones[0].id
@@ -255,52 +255,52 @@ output "selected_zones" {
 }
 ```
 
-**Ý nghĩa của ví dụ:** `alicloud_vpc.app` là tài nguyên cấp Region; hai `alicloud_vswitch` dùng chung `vpc_id` nhưng có hai `zone_id` khác nhau. Mỗi CIDR con (`10.20.1.0/24`, `10.20.2.0/24`) nằm trong CIDR của VPC và không chồng lấn.
+**Meaning of the example:** `alicloud_vpc.app` is a Regional resource; the two `alicloud_vswitch` resources share the same `vpc_id` but have two different `zone_id` values. Each subnet CIDR (`10.20.1.0/24`, `10.20.2.0/24`) falls inside the VPC CIDR and does not overlap.
 
-Thực hiện có kiểm soát trong môi trường thực hành:
+Execute in a controlled manner in a lab environment:
 
-1. Kiểm tra Region, Zone, quyền và cấu hình Terraform Provider. Tra cứu Zone hỗ trợ loại ECS/RDS dự kiến, bởi data source trên mới lọc khả năng tạo **vSwitch**.
-2. Lưu cấu hình thành `main.tf`, chạy `terraform init` rồi `terraform plan`; kiểm tra tài nguyên và Region dự kiến trước khi áp dụng.
-3. Chỉ khi đã kiểm tra ngân sách và phạm vi tài khoản, chạy `terraform apply`. Xác minh VPC xuất hiện ở đúng Region và hai vSwitch nằm ở hai Zone khác nhau.
-4. Ghi nhận `region_id`, `selected_zones`, `vpc_id` và CIDR. Nếu tiếp tục bài thực hành, triển khai hai ECS vào hai vSwitch; kiểm tra IP riêng, security group và đường đi mạng bằng phép thử phù hợp.
-5. Khi kết thúc môi trường tạm, chạy `terraform plan -destroy` để kiểm tra và `terraform destroy` sau khi chắc chắn không có dữ liệu/tài nguyên cần giữ lại.
+1. Check Region, Zones, permissions, and Terraform Provider configuration. Look up Zones supporting the planned ECS/RDS types, because the data source above only filters for **vSwitch** creation capability.
+2. Save the configuration as `main.tf`, run `terraform init` then `terraform plan`; verify the planned resources and Region before applying.
+3. Only after checking budget and account scope, run `terraform apply`. Verify that the VPC appears in the right Region and the two vSwitches reside in two different Zones.
+4. Record `region_id`, `selected_zones`, `vpc_id`, and CIDRs. If continuing the lab, deploy two ECS instances into the two vSwitches; check private IPs, security groups, and network paths using appropriate tests.
+5. When wrapping up the temporary environment, run `terraform plan -destroy` to inspect and `terraform destroy` once certain there is no data/resources that need to be retained.
 
-> **Giới hạn của ví dụ:** cú pháp chọn `zones[0]` và `zones[1]` giả định có ít nhất hai Zone và danh sách trả về thích hợp tại thời điểm chạy. Với production, nên xác nhận từng Zone theo instance type, khả năng sẵn có và yêu cầu HA; không dùng thứ tự phần tử như một cam kết kiến trúc cố định.
+> **Example limitation:** indexing `zones[0]` and `zones[1]` assumes at least two Zones exist and the returned list is suitable at runtime. For production, confirm each Zone by instance type, availability, and HA requirements; do not treat list order as a fixed architectural guarantee.
 
-## 7. Những nhầm lẫn thường gặp và cách sửa
+## 7. Common Mistakes and How to Fix Them
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Cùng tài khoản thì ECS ở Region A truy cập được IP riêng của ECS ở Region B.” | Tài khoản là phạm vi quản trị; kết nối mạng liên Region cần cấu hình tuyến/kết nối và kiểm soát truy cập phù hợp. |
-| “Hai ECS ở cùng Region đã là HA.” | Nếu cùng Zone, lỗi Zone vẫn có thể làm hỏng cả hai; nếu khác Zone, các phụ thuộc dùng chung vẫn có thể là điểm lỗi đơn. |
-| “VPC có nhiều Zone nên vSwitch cũng có nhiều Zone.” | VPC cấp Region, nhưng **mỗi vSwitch nằm trong một Zone**. |
-| “Có thể chuyển ECS, RDS hay OSS sang Region khác bằng cách sửa trường Region.” | Thường phải dùng quy trình migration/sao chép/khôi phục theo từng dịch vụ; OSS bucket không đổi trực tiếp Region. |
-| “RDS thuộc Region nên mặc định đã chịu lỗi nhiều Zone.” | Khả năng multi-zone phụ thuộc phiên bản, cấu hình triển khai và Region; phải chọn và xác minh chế độ HA thích hợp. |
-| “Có RAM policy cấp quyền là mạng thông.” | RAM cho phép hoặc từ chối hành động API; kết nối ứng dụng vẫn phụ thuộc VPC, route, security group và whitelist. |
-| “Dữ liệu OSS sao chép qua CRR sẽ có ngay ở Region dự phòng.” | CRR bất đồng bộ; cần xác định độ trễ, phạm vi đồng bộ và cách chuyển hệ thống sang Region phụ. |
-| “Dùng endpoint Internet và endpoint nội bộ có cùng chi phí/đường đi.” | Đường đi, tính ổn định và cách tính phí khác nhau; ECS/OSS cùng Region nên xem xét endpoint nội bộ và kiểm tra tài liệu phí hiện hành. |
+| “In the same account, an ECS in Region A can reach the private IP of an ECS in Region B.” | An account is an administrative boundary; cross-Region network connectivity requires proper routing/connectivity and access controls. |
+| “Two ECS instances in the same Region already provide HA.” | If in the same Zone, a Zone outage can still take down both; if in different Zones, shared dependencies can still be single points of failure. |
+| “A VPC spans multiple Zones, so a vSwitch also spans multiple Zones.” | A VPC is Regional, but **each vSwitch resides in a single Zone**. |
+| “ECS, RDS, or OSS can be moved to another Region by editing the Region field.” | Usually requires service-specific migration/replication/restore procedures; an OSS bucket cannot change its Region directly. |
+| “RDS is Regional, so it is multi-Zone fault-tolerant by default.” | Multi-zone capability depends on edition, deployment configuration, and Region; you must select and verify the appropriate HA mode. |
+| “A granting RAM policy means the network is reachable.” | RAM allows or denies API actions; application connectivity still depends on VPC, routes, security groups, and allowlists. |
+| “OSS data replicated via CRR appears immediately in the backup Region.” | CRR is asynchronous; replication lag, sync scope, and how to switch the system to the secondary Region must be defined. |
+| “Using the Internet endpoint and the internal endpoint have the same cost/path.” | Network path, stability, and billing differ; ECS/OSS in the same Region should consider the internal endpoint and check current pricing docs. |
 
-## 8. Bài tập tình huống và tiêu chí hoàn thành
+## 8. Scenario Exercise and Completion Criteria
 
-**Bối cảnh:** Hệ thống API có hai ECS xử lý request, một RDS MySQL, một OSS bucket lưu file tải lên. Khách hàng muốn hệ thống vẫn hoạt động khi **một Zone** ngừng hoạt động, đồng thời cần kế hoạch mở rộng sang Region thứ hai khi doanh nghiệp phát triển.
+**Context:** An API system has two ECS instances handling requests, one RDS MySQL instance, and one OSS bucket storing uploaded files. The customer wants the system to keep operating when **one Zone** goes down, while also needing a plan to expand to a second Region as the business grows.
 
-Hãy đề xuất một sơ đồ gồm Region, VPC, ít nhất hai vSwitch, ECS, cân bằng tải, RDS và OSS. Sau đó mô tả rõ:
+Propose a diagram including Region, VPC, at least two vSwitches, ECS, load balancing, RDS, and OSS. Then clearly describe:
 
-1. Mỗi tài nguyên có phạm vi gì? Chỉ ra những thành phần bắt buộc phải ở cùng Region hoặc cùng Zone để hoạt động theo cách đề xuất.
-2. Request đi từ người dùng đến ECS ở Zone A/B như thế nào? Cơ chế nào dừng gửi request tới ECS không khỏe?
-3. RDS có chế độ HA/multi-zone nào ở Region dự kiến? Nếu chỉ có RDS single-zone, điểm lỗi còn lại ở đâu?
-4. OSS bucket nằm ở Region nào, dùng endpoint nào từ ECS, và dữ liệu sẽ được sao chép sang Region khác bằng cách nào?
-5. Nếu toàn bộ Region chính gặp sự cố, những bước nào phải thực hiện để chuyển request, khôi phục dữ liệu và kiểm tra hệ thống hoạt động trở lại?
+1. What is the scope of each resource? Identify which components must be in the same Region or same Zone to operate as proposed.
+2. How do requests travel from users to ECS in Zone A/B? What mechanism stops sending requests to an unhealthy ECS?
+3. What HA/multi-zone modes does RDS offer in the planned Region? If only single-zone RDS is used, where is the remaining single point of failure?
+4. In which Region is the OSS bucket located, which endpoint does ECS use, and how will data be replicated to another Region?
+5. If the entire primary Region experiences an outage, what steps must be taken to redirect requests, restore data, and verify the system is operational again?
 
-**Đạt yêu cầu khi:** sơ đồ phân biệt đúng phạm vi Region/Zone, không sử dụng một vSwitch xuyên Zone, nhận diện đủ điểm lỗi đơn, xác định được ít nhất một phương án failover và nêu rõ RTO/RPO cần kiểm thử. Một sơ đồ có hai ECS khác Zone **chưa đủ** nếu database hoặc tầng truy cập còn phụ thuộc vào một Zone duy nhất.
+**Meets requirements when:** the diagram properly distinguishes Region/Zone scopes, does not use a vSwitch spanning Zones, identifies all single points of failure, defines at least one failover approach, and states the RTO/RPO to be tested. A diagram with two ECS instances in different Zones is **not enough** if the database or access layer still depends on a single Zone.
 
-## 9. Ghi nhớ để áp dụng ở các bài sau
+## 9. Takeaways to Apply in Later Lessons
 
-**Region quyết định vị trí địa lý và ranh giới lớn của dịch vụ; Zone quyết định nơi đặt tài nguyên hạ tầng và một miền sự cố bên trong Region; scope quyết định tài nguyên có thể được tạo, quản lý và sử dụng ở đâu.** Khi xây dựng Alibaba Cloud với ECS, VPC, OSS, RDS và các dịch vụ container/serverless, hãy xác định scope của từng tài nguyên trước khi viết IaC hoặc thiết kế HA. Kiểm tra mức hỗ trợ thực tế của sản phẩm và thử phục hồi mới có thể kết luận kiến trúc đáp ứng yêu cầu độ tin cậy.
+**Region determines geographic location and major service boundaries; Zone determines infrastructure placement and a fault domain within a Region; scope determines where a resource can be created, managed, and used.** When building on Alibaba Cloud with ECS, VPC, OSS, RDS, and container/serverless services, identify every resource's scope before writing IaC or designing HA. Verifying actual product support and testing recovery are essential before concluding that an architecture meets reliability requirements.
 
-### Tài liệu chính thức tham khảo
+### Official Reference Documentation
 
-- [Alibaba Cloud — Regions and zones (hướng dẫn lựa chọn)](https://www.alibabacloud.com/help/en/cloud-migration-guide-for-beginners/latest/regions-and-zones)
+- [Alibaba Cloud — Regions and zones (selection guide)](https://www.alibabacloud.com/help/en/cloud-migration-guide-for-beginners/latest/regions-and-zones)
 - [ECS — Regions and zones](https://www.alibabacloud.com/help/en/ecs/user-guide/regions-and-zones)
 - [ECS — Resource locations](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-47)
 - [VPC — VPCs and vSwitches](https://www.alibabacloud.com/help/en/vpc/vpc-and-vswitch)

@@ -1,29 +1,29 @@
-# Log theo ChannelId và mã tương quan yêu cầu trong Netty
+# Logging by ChannelId and Request Correlation IDs in Netty
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Objectives and Real-World Scenarios
 
-Một server Netty nhận hàng nghìn kết nối TCP; mỗi kết nối có thể trao đổi nhiều thông điệp hoặc nhiều HTTP request. Khi khách hàng báo “yêu cầu trả về lỗi 500”, dòng `channelInactive` cho biết một kết nối đã đóng nhưng không đủ để xác định **yêu cầu nào** lỗi. Ngược lại, chỉ ghi mã yêu cầu sẽ khiến việc lần theo timeout, TLS handshake, kết nối bị reset hoặc backpressure ở tầng vận chuyển khó khăn.
+A Netty server handles thousands of TCP connections; each connection can exchange multiple messages or multiple HTTP requests. When a customer reports "the request returned a 500 error," a `channelInactive` log line indicates that a connection closed, but it is not enough to identify **which request** failed. Conversely, logging only the request ID makes it difficult to trace timeouts, TLS handshakes, connection resets, or backpressure at the transport layer.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt `ChannelId`, mã tương quan yêu cầu (`request_id`) và `trace_id`; biết thời gian tồn tại và phạm vi của từng mã.
-- Gắn hai mã vào những log có liên quan, từ lúc nhận request đến khi ghi xong response.
-- Truyền mã yêu cầu an toàn qua Netty pipeline và các bước bất đồng bộ mà không nhầm lẫn dữ liệu giữa các request.
-- Kiểm thử luồng log với `EmbeddedChannel`, chuẩn hóa trường log và giảm rò rỉ dữ liệu nhạy cảm.
+- Distinguish `ChannelId`, request correlation ID (`request_id`), and `trace_id`; understand the lifetime and scope of each identifier.
+- Attach both identifiers to relevant logs, from receiving the request to finishing writing the response.
+- Propagate request IDs safely across the Netty pipeline and asynchronous steps without mixing up data between requests.
+- Test the logging flow with `EmbeddedChannel`, standardize log fields, and reduce sensitive data leakage.
 
-**Ngữ cảnh module:** Netty là nền tảng lập trình mạng bất đồng bộ dựa trên `EventLoop`, `Channel`, pipeline handler, codec và các transport TCP/UDP. Vì một `EventLoop` phục vụ nhiều channel và một channel có thể phục vụ nhiều request, cách đặt ngữ cảnh log phải phù hợp với cơ chế xử lý này.
+**Module context:** Netty is an asynchronous network programming platform built on `EventLoop`, `Channel`, pipeline handlers, codecs, and TCP/UDP transports. Because one `EventLoop` serves multiple channels and one channel can serve multiple requests, log context placement must align with this execution model.
 
-## 2. Ba loại định danh phục vụ ba câu hỏi khác nhau
+## 2. Three Identifiers Answering Three Different Questions
 
-| Định danh | Được tạo/nhận ở đâu? | Phạm vi tồn tại | Trả lời câu hỏi |
+| Identifier | Where is it created/received? | Lifetime scope | Question it answers |
 | --- | --- | --- | --- |
-| `channel_id` | `ctx.channel().id()`, được Netty cấp cho channel | Suốt vòng đời `Channel` | Sự kiện mạng nào xảy ra trên cùng channel? |
-| `request_id` | Tạo tại ranh giới nhận request, hoặc nhận có kiểm soát từ upstream đáng tin cậy | Một yêu cầu logic | Những log nào thuộc cùng một yêu cầu? |
-| `trace_id` / `span_id` | Hệ thống distributed tracing, thường qua W3C Trace Context | Một vết truy vết xuyên dịch vụ / một span | Yêu cầu đi qua các dịch vụ và bước xử lý nào? |
+| `channel_id` | `ctx.channel().id()`, assigned by Netty for the channel | Entire `Channel` lifecycle | Which network events occurred on the same channel? |
+| `request_id` | Generated at the request ingress boundary, or accepted with validation from a trusted upstream | One logical request | Which logs belong to the same request? |
+| `trace_id` / `span_id` | Distributed tracing system, typically via W3C Trace Context | One cross-service trace / one span | Which services and processing steps did the request pass through? |
 
-Trong Netty, lấy mã kênh bằng `ctx.channel().id().asLongText()` hoặc dạng ngắn `asShortText()`. Dạng dài thích hợp hơn khi tổng hợp log ở nhiều tiến trình; **không coi bất kỳ dạng nào là ID bền vững, danh tính người dùng hay khóa bảo mật**. Khi truy vấn tập trung nên ghép thêm `service` và `instance_id` để biết log đến từ tiến trình nào. Sau khi reconnect, client thường nhận một channel mới với ID mới.
+In Netty, retrieve the channel ID using `ctx.channel().id().asLongText()` or the short form `asShortText()`. The long form is better suited for aggregating logs across multiple processes; **do not treat either form as a durable ID, user identity, or security key**. In centralized queries, combine them with `service` and `instance_id` to know which process emitted the log. After a reconnect, a client typically receives a new channel with a new ID.
 
-Ví dụ một TCP connection mang hai HTTP/1.1 request theo cơ chế keep-alive:
+Example of a TCP connection carrying two HTTP/1.1 requests over keep-alive:
 
 ~~~text
 Channel C1: channelActive
@@ -35,23 +35,23 @@ Channel C1: channelActive
 Channel C1: channelInactive
 ~~~
 
-Cả R1 và R2 mang `channel_id=C1`; mỗi request phải có `request_id` khác nhau. Nếu tìm tất cả log `channel_id=C1` thì thu được lịch sử kết nối; nếu tìm `request_id=R2` thì thấy luồng xử lý riêng của request lỗi. Với HTTP/2 multiplexing, các stream có thể song song trên một TCP connection; nếu dùng `Http2MultiplexHandler` thì cần phân biệt ID channel của stream với ID channel của kết nối cha.
+Both R1 and R2 carry `channel_id=C1`; each request must have a distinct `request_id`. Searching for all logs with `channel_id=C1` yields the connection history; searching for `request_id=R2` isolates the processing flow of the failing request. With HTTP/2 multiplexing, streams can run concurrently over one TCP connection; if using `Http2MultiplexHandler`, you must distinguish the stream channel's ID from the parent connection channel's ID.
 
-## 3. Thiết kế schema log nhất quán
+## 3. Designing a Consistent Log Schema
 
-Nên ghi log dưới dạng sự kiện có trường máy đọc được. Các tên trường cơ bản:
+Logs should be emitted as events with machine-readable fields. Core field names:
 
-| Trường | Ý nghĩa | Quy tắc |
+| Field | Meaning | Rules |
 | --- | --- | --- |
-| `timestamp`, `level`, `service`, `instance_id` | Thời gian, mức độ, nguồn phát | Do logger/collector bổ sung thống nhất; timestamp có múi giờ |
-| `event` | Loại sự kiện | Tên ít biến thể: `channel_open`, `request_start`, `response_done` |
-| `channel_id` | Khóa tra cứu sự kiện trên channel | Có ở cả sự kiện mạng và request |
-| `request_id` | Khóa tra cứu một yêu cầu | Có khi đã nhận dạng được request |
-| `trace_id`, `span_id` | Khóa truy vết phân tán | Bổ sung khi có instrumentation tracing |
-| `route`, `method`, `status` | Ngữ cảnh HTTP | Dùng route template, tránh URI/query chứa dữ liệu nhạy cảm |
-| `duration_ms`, `outcome`, `error_type` | Thời gian và kết quả | Đo bằng đồng hồ đơn điệu; lỗi phân loại ổn định |
+| `timestamp`, `level`, `service`, `instance_id` | Time, severity, emission source | Uniformly added by the logger/collector; timestamp includes timezone |
+| `event` | Event type | Low-variance names: `channel_open`, `request_start`, `response_done` |
+| `channel_id` | Lookup key for events on a channel | Present on both network and request events |
+| `request_id` | Lookup key for a single request | Present once a request has been identified |
+| `trace_id`, `span_id` | Distributed tracing keys | Added when tracing instrumentation is present |
+| `route`, `method`, `status` | HTTP context | Use route templates; avoid raw URIs/queries containing sensitive data |
+| `duration_ms`, `outcome`, `error_type` | Duration and result | Measured with a monotonic clock; errors categorized consistently |
 
-Ví dụ các sự kiện của hai yêu cầu trên cùng một kết nối (rút gọn để dễ đọc):
+Example events for two requests on the same connection (abbreviated for readability):
 
 ~~~json
 {"event":"channel_open","channel_id":"C1","instance_id":"netty-01"}
@@ -62,11 +62,11 @@ Ví dụ các sự kiện của hai yêu cầu trên cùng một kết nối (r�
 {"event":"channel_close","channel_id":"C1","instance_id":"netty-01"}
 ~~~
 
-Các giá trị C1/R1/R2 chỉ để minh họa; triển khai dưới đây dùng Netty `ChannelId` và UUID. Trường `status` là HTTP status; `outcome=write_success` chỉ biểu thị Netty ghi thành công, nên có thể đi cùng `status=500`. Dòng log `response_done` nên được phát sau khi `ChannelFuture` hoàn tất, vì gọi `writeAndFlush()` **chưa đồng nghĩa** dữ liệu đã được Netty ghi thành công. Thành công của `ChannelFuture` vẫn không chứng minh client đã xử lý response.
+The values C1/R1/R2 are illustrative; the implementation below uses Netty's `ChannelId` and UUIDs. The `status` field is the HTTP status; `outcome=write_success` only indicates that Netty's write succeeded, so it can appear alongside `status=500`. The `response_done` log line should be emitted after the `ChannelFuture` completes, because calling `writeAndFlush()` **does not mean** the data has been successfully written by Netty. A successful `ChannelFuture` still does not prove that the client has processed the response.
 
-## 4. Triển khai mẫu Netty HTTP/1.1
+## 4. Sample Netty HTTP/1.1 Implementation
 
-Giả sử ứng dụng dùng Netty 4.1.x, Java 17 trở lên và SLF4J với một logging backend đã cấu hình. Mẫu này cho thấy rõ vòng đời hai loại ID trên HTTP keep-alive. Handler cuối **tiêu thụ** `FullHttpRequest` và tự trả response; trong ứng dụng thực, thay nhánh xử lý giả lập bằng business handler có mang theo `RequestContext`.
+Assume the application uses Netty 4.1.x, Java 17 or higher, and SLF4J with a configured logging backend. This sample clearly shows the lifecycle of both ID types over HTTP keep-alive. The terminal handler **consumes** `FullHttpRequest` and returns a response directly; in a real application, replace the simulated handling branch with a business handler carrying `RequestContext`.
 
 ~~~java
 import io.netty.buffer.Unpooled;
@@ -101,7 +101,7 @@ public final class ObservabilityHttpHandlers {
 
     private ObservabilityHttpHandlers() {}
 
-    // Gọi hàm này từ initChannel(SocketChannel ch) khi khởi tạo pipeline.
+    // Call this method from initChannel(SocketChannel ch) when initializing the pipeline.
     public static void install(ChannelPipeline pipeline) {
         pipeline.addLast("httpCodec", new HttpServerCodec());
         pipeline.addLast("aggregator", new HttpObjectAggregator(64 * 1024));
@@ -131,13 +131,13 @@ public final class ObservabilityHttpHandlers {
         @Override
         protected void channelRead0(ChannelHandlerContext ctx,
                                     FullHttpRequest request) {
-            // Mỗi lời gọi tương ứng một request đã được aggregator ghép đủ.
-            // Không đặt request ID vào AttributeKey toàn channel.
+            // Each invocation corresponds to one request fully assembled by the aggregator.
+            // Do not store the request ID in a channel-wide AttributeKey.
             String channelId = ctx.channel().id().asLongText();
             String requestId = UUID.randomUUID().toString();
             long startedNanos = System.nanoTime();
 
-            // Chỉ dùng route đã phân loại; không log URI và query raw.
+            // Use only the classified route; do not log raw URI and query.
             String path = new QueryStringDecoder(request.uri()).path();
             boolean isHealth = HttpMethod.GET.equals(request.method())
                 && "/health".equals(path);
@@ -168,7 +168,7 @@ public final class ObservabilityHttpHandlers {
                     HttpHeaderNames.CONNECTION, HttpHeaderValues.KEEP_ALIVE);
             }
 
-            // Các biến bên trên được capture RIÊNG cho request này.
+            // The variables above are captured INDIVIDUALLY for this request.
             ChannelFuture write = ctx.writeAndFlush(response);
             write.addListener((ChannelFutureListener) future -> {
                 long durationMs = TimeUnit.NANOSECONDS.toMillis(
@@ -193,7 +193,7 @@ public final class ObservabilityHttpHandlers {
                     future.channel().close();
                 }
             });
-            // SimpleChannelInboundHandler tự release request sau callback.
+            // SimpleChannelInboundHandler automatically releases the request after the callback.
         }
 
         @Override
@@ -207,15 +207,15 @@ public final class ObservabilityHttpHandlers {
 }
 ~~~
 
-Đưa các handler này vào `initChannel` của `ServerBootstrap` sau khi đã cấu hình `EventLoopGroup` và server channel. `HttpServerCodec` đọc/ghi HTTP; `HttpObjectAggregator` chuyển các mảnh nội dung thành `FullHttpRequest` (giới hạn ví dụ: 64 KiB); `ConnectionLogHandler` ghi vòng đời channel; `CorrelatedHttpHandler` tạo ID từng request và phản hồi kèm header `X-Request-Id`. Response sử dụng buffer độc lập, còn request được `SimpleChannelInboundHandler` tự giải phóng; khi chuyển request sang luồng khác, phải chủ động quản lý `retain/release` hoặc copy dữ liệu cần dùng.
+Install these handlers in `initChannel` of `ServerBootstrap` after configuring `EventLoopGroup` and the server channel. `HttpServerCodec` reads/writes HTTP; `HttpObjectAggregator` combines content chunks into a `FullHttpRequest` (example limit: 64 KiB); `ConnectionLogHandler` logs the channel lifecycle; `CorrelatedHttpHandler` creates a per-request ID and responds with an `X-Request-Id` header. The response uses an independent buffer, while the request is automatically released by `SimpleChannelInboundHandler`; when passing a request to another thread, you must explicitly manage `retain/release` or copy the needed data.
 
-Mẫu chỉ nhận GET `/health` để minh họa. Nó không thay thế router, xác thực, TLS, quy tắc timeout, handler xử lý lỗi HTTP của ứng dụng hay cấu hình logging production. `exceptionCaught` ở đây ghi loại lỗi và đóng channel khi lỗi đi tới handler; những lỗi được xử lý ở handler khác phải có chính sách ghi log riêng để không bỏ sót hoặc nhân đôi.
+The sample only accepts GET `/health` for illustration. It does not replace routing, authentication, TLS, timeout rules, application HTTP error handlers, or production logging configuration. Here, `exceptionCaught` logs the error type and closes the channel when an error reaches the handler; errors handled in other handlers must have their own logging policy so they are neither missed nor duplicated.
 
-**Vì sao không dùng một request ID lưu trên channel?** Hai request có thể được xử lý chồng lấp trên HTTP pipelining, HTTP/2 hoặc giao thức TCP có multiplexing. Nếu R1 ghi `channel.attr(REQUEST_ID).set("R1")` rồi R2 cập nhật thành `"R2"` trước khi callback của R1 chạy, callback sẽ ghi sai ID. Gắn ngữ cảnh vào đối tượng của *từng* request hoặc capture các giá trị bất biến trong closure như ví dụ mới bảo đảm đúng. Ở tầng TCP thuần, cần xác định ranh giới thông điệp bằng frame decoder rồi mới gán ID; một lần `channelRead()` không nhất thiết là một message logic.
+**Why not store a single request ID on the channel?** Two requests can overlap under HTTP pipelining, HTTP/2, or multiplexed TCP protocols. If R1 writes `channel.attr(REQUEST_ID).set("R1")` and then R2 updates it to `"R2"` before R1's callback runs, the callback will log the wrong ID. Attaching context to *each* request object or capturing immutable values in a closure as shown in the example guarantees correctness. At the raw TCP layer, message boundaries must be determined with a frame decoder before assigning an ID; a single `channelRead()` call is not necessarily one logical message.
 
-## 5. Truyền ngữ cảnh qua pipeline và tác vụ bất đồng bộ
+## 5. Propagating Context Through the Pipeline and Asynchronous Tasks
 
-Trong ví dụ trên, `channelId` và `requestId` là biến local được callback `ChannelFutureListener` capture. Nếu đưa business logic sang các handler tiếp theo, nên đóng gói ngữ cảnh để truyền theo **message**:
+In the example above, `channelId` and `requestId` are local variables captured by the `ChannelFutureListener` callback. If business logic is moved to downstream handlers, encapsulate the context to pass it along with the **message**:
 
 ~~~java
 public record RequestContext(
@@ -231,9 +231,9 @@ public record BusinessCommand(
 ) {}
 ~~~
 
-Sau codec/decoder, tạo một `BusinessCommand` (hoặc message wrapper tương đương) cho mỗi yêu cầu; các handler dùng `command.context().requestId()` và chuyển tiếp ngữ cảnh cùng dữ liệu nghiệp vụ. Nếu message chứa `ByteBuf` hoặc một `ReferenceCounted`, quy ước quyền sở hữu và giải phóng bộ nhớ phải tường minh; record ở trên chỉ minh họa cách lưu metadata bất biến.
+After the codec/decoder, create a `BusinessCommand` (or equivalent message wrapper) for each request; downstream handlers use `command.context().requestId()` and forward the context together with business data. If a message contains a `ByteBuf` or a `ReferenceCounted`, ownership and release conventions must be explicit; the records above merely illustrate storing immutable metadata.
 
-Với `MDC` của SLF4J, lưu ý nó thường dựa trên `ThreadLocal`. Một `EventLoop` phục vụ nhiều channel nên **không** `MDC.put("request_id", ...)` một lần ở `channelActive` và chỉ `MDC.clear()` ở `channelInactive`. Ngữ cảnh có thể rò sang request kế tiếp. Nếu backend cần MDC để tự thêm trường vào mọi dòng log, chỉ mở scope khi chạy đoạn mã cụ thể và luôn phục hồi trạng thái cũ:
+For SLF4J's `MDC`, note that it is typically backed by `ThreadLocal`. Since one `EventLoop` serves many channels, **do not** call `MDC.put("request_id", ...)` once in `channelActive` and only `MDC.clear()` in `channelInactive`. Context can leak into the next request. If the backend requires MDC to automatically inject fields into every log line, open a scope only while executing that specific block of code and always restore the previous state:
 
 ~~~java
 import java.util.Map;
@@ -255,7 +255,7 @@ static void withRequestMdc(RequestContext context, Runnable work) {
 }
 ~~~
 
-Khi dùng `CompletableFuture`, worker pool, scheduler hoặc `ctx.executor().execute(...)`, **capture `RequestContext` và tạo lại scope MDC trong callback chạy ở thread đích**; MDC không tự truyền qua ranh giới thread hoặc qua mọi callback bất đồng bộ. Ví dụ ý tưởng:
+When using `CompletableFuture`, worker pools, schedulers, or `ctx.executor().execute(...)`, **capture `RequestContext` and recreate the MDC scope inside the callback running on the target thread**; MDC does not automatically propagate across thread boundaries or all asynchronous callbacks. Conceptual example:
 
 ~~~java
 RequestContext context = new RequestContext(channelId, requestId, startedNanos);
@@ -263,7 +263,7 @@ workerPool.execute(() -> {
     withRequestMdc(context, () ->
         LOG.info("event=business_start operation=lookup"));
 
-    // Khi cần tương tác trở lại với Channel, chuyển về EventLoop của nó.
+    // When interacting with the Channel again, switch back to its EventLoop.
     ctx.executor().execute(() ->
         withRequestMdc(context, () ->
             LOG.info("event=business_callback channel_id={} request_id={}",
@@ -271,13 +271,13 @@ workerPool.execute(() -> {
 });
 ~~~
 
-`workerPool` là executor giới hạn tài nguyên đã được ứng dụng quản lý. Không chạy tác vụ blocking hoặc logger ghi đĩa đồng bộ kéo dài trên `EventLoop`. Khi hoàn tất công việc ngoài thread, quay lại `ctx.executor()` để thao tác với trạng thái gắn với channel theo đúng mô hình threading.
+`workerPool` is a resource-bounded executor managed by the application. Do not run blocking tasks or long synchronous disk-writing loggers on the `EventLoop`. When work completes off-thread, return to `ctx.executor()` to interact with channel-bound state in accordance with the threading model.
 
-## 6. Nhận ID từ client, kết hợp tracing và bảo mật log
+## 6. Accepting IDs from Clients, Integrating Tracing, and Log Security
 
-**Tại biên public, cách mặc định đơn giản là tạo `request_id` mới ở server** như code mẫu. Nếu hệ thống có gateway đáng tin cậy cần duy trì mã xuyên dịch vụ, chỉ nhận header `X-Request-Id` theo chính sách trust boundary: một giá trị, giới hạn độ dài, tập ký tự cho phép, loại bỏ ký tự điều khiển/CRLF và sinh lại nếu không hợp lệ. Không dùng header do client tự khai báo để quyết định quyền truy cập hoặc làm bằng chứng xác thực.
+**At the public edge, the simple default is to generate a new `request_id` on the server** as in the sample code. If the system has a trusted gateway that needs to preserve an ID across services, accept the `X-Request-Id` header only according to a trust boundary policy: single value, length limit, allowed character set, rejection of control/CRLF characters, and regeneration if invalid. Never use a client-supplied header for access control decisions or as authentication proof.
 
-Ví dụ chính sách kiểm tra đầu vào (chỉ áp dụng khi upstream được phép truyền ID):
+Example input validation policy (applied only when upstream is permitted to pass an ID):
 
 ~~~java
 private static final java.util.regex.Pattern SAFE_ID =
@@ -291,13 +291,13 @@ static String acceptedIdOrNew(String trustedHeader) {
 }
 ~~~
 
-Nếu cần truy vết xuyên dịch vụ, ưu tiên instrumentation OpenTelemetry và chuẩn W3C `traceparent`/`tracestate` thay vì gán `channel_id` làm trace ID. Có thể ghi đồng thời `channel_id`, `request_id` và `trace_id` vào log. `request_id` là công cụ hỗ trợ tra cứu, còn trace/span giúp quan sát chuỗi gọi nhiều dịch vụ.
+If cross-service tracing is needed, prefer OpenTelemetry instrumentation and the W3C `traceparent`/`tracestate` standard instead of repurposing `channel_id` as a trace ID. You can log `channel_id`, `request_id`, and `trace_id` simultaneously. `request_id` aids log lookup, while trace/span tracks multi-service call chains.
 
-Không đưa vào log hoặc MDC: mật khẩu, token, header `Authorization`, cookie, nội dung payload, khóa phiên, thông tin cá nhân hoặc URI query thô. Với các route như `/users/12345`, ghi route mẫu `/users/{id}` thay cho ID người dùng; nếu cần IP để điều tra, tuân thủ chính sách dữ liệu và thời hạn lưu trữ. Hạn chế log các giá trị lỗi thô nếu thông báo có thể chứa dữ liệu nhạy cảm; ưu tiên `error_type`/`error_code` đã phân loại.
+Do not place in logs or MDC: passwords, tokens, `Authorization` headers, cookies, payload bodies, session keys, personal information, or raw URI queries. For routes like `/users/12345`, log the route template `/users/{id}` instead of the user ID; if an IP address is needed for investigation, comply with data policies and retention limits. Avoid logging raw error messages if they might contain sensitive data; prefer categorized `error_type`/`error_code` values.
 
-## 7. Kiểm thử hành vi bằng EmbeddedChannel
+## 7. Testing Behavior with EmbeddedChannel
 
-Vì `CorrelatedHttpHandler` nhận `FullHttpRequest`, ta có thể kiểm thử riêng handler mà không khởi tạo socket thật. Bài kiểm thử sau chứng minh **cùng một channel** vẫn nhận **hai request ID khác nhau** và ID trả về có thể dùng để truy log.
+Because `CorrelatedHttpHandler` accepts `FullHttpRequest`, we can test the handler in isolation without starting real sockets. The following test proves that **the same channel** receives **two different request IDs** and that the returned ID can be used to look up logs.
 
 ~~~java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -323,7 +323,7 @@ class CorrelatedHttpHandlerTest {
             String firstId = first.headers().get("X-Request-Id");
             assertNotNull(firstId);
             assertEquals("3", first.headers().get(
-                HttpHeaderNames.CONTENT_LENGTH)); // "ok\n" chứa 3 byte
+                HttpHeaderNames.CONTENT_LENGTH)); // "ok\n" contains 3 bytes
             first.release();
 
             channel.writeInbound(new DefaultFullHttpRequest(
@@ -341,28 +341,28 @@ class CorrelatedHttpHandlerTest {
 }
 ~~~
 
-Để kiểm tra log thực tế, gắn một in-memory appender của logging backend và xác nhận cặp (`channel_id`, `request_id`) xuất hiện đồng nhất ở `request_start` và `response_done`; không nên cố định nguyên giá trị UUID trong test. Các tình huống kiểm tra thêm gồm: HTTP keep-alive với nhiều request; response write thất bại; invalid/trusted header nếu ứng dụng nhận ID ngoài; callback hoàn tất khác thứ tự; và context MDC được dọn khi task ném exception.
+To test actual log output, attach an in-memory appender from the logging backend and verify that the (`channel_id`, `request_id`) pair appears consistently in `request_start` and `response_done`; do not hardcode exact UUID values in tests. Additional scenarios to test include: HTTP keep-alive with multiple requests; failed response writes; invalid/trusted headers if the application accepts external IDs; callbacks completing out of order; and MDC context cleanup when a task throws an exception.
 
-## 8. Vận hành và xử lý sự cố
+## 8. Operations and Troubleshooting
 
-Khi điều tra một lỗi, bắt đầu từ `request_id` do server trả về trong response hoặc từ nguồn báo lỗi đã xác minh. Tìm `request_start`, các bước business, `response_done` và đối chiếu cùng `channel_id` để kiểm tra disconnect, timeout, backpressure hay TLS event gần thời điểm đó. Nếu chỉ có sự kiện `channel_close` mà chưa nhận request, không tự gán một request ID giả: đây là sự kiện của tầng kết nối.
+When investigating a failure, start from the `request_id` returned by the server in the response or from a verified error report. Locate `request_start`, business steps, `response_done`, and cross-reference the same `channel_id` to check for disconnects, timeouts, backpressure, or TLS events near that timestamp. If only a `channel_close` event exists before any request was received, do not fabricate a dummy request ID: this is a connection-layer event.
 
-Các chỉ số nên quan sát cùng log gồm: số channel active, số channel exception/close, số request theo trạng thái, phân bố latency, tỉ lệ write failure, hàng đợi logger và số bản ghi bị drop. Chỉ số có nhãn như `status` hoặc `route` đã chuẩn hóa; **không** đưa `request_id`/`channel_id` làm nhãn metric vì cardinality quá lớn. Với lưu lượng cao, áp dụng log level, sampling cho log thành công và cấu hình async appender có giới hạn queue; vẫn bảo đảm khả năng điều tra log lỗi và có metric đếm log bị bỏ.
+Metrics to observe alongside logs include: active channel count, channel exception/close count, request count by status, latency distribution, write failure rate, logger queue depth, and dropped log count. Metrics use normalized labels such as `status` or `route`; **do not** use `request_id`/`channel_id` as metric labels because their cardinality is too high. Under high traffic, apply log levels, sampling for success logs, and a bounded-queue async appender; still ensure error logs remain investigable and expose a metric counting dropped logs.
 
-Các lỗi thiết kế thường gặp:
+Common design mistakes:
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Cách khắc phục |
+| Symptom | Possible Cause | Remediation |
 | --- | --- | --- |
-| Cùng request xuất hiện nhiều `request_id` | Mỗi handler sinh lại ID | Chỉ tạo ID một lần tại ranh giới ingress, truyền `RequestContext` |
-| Log R1 mang ID của R2 | Dùng `AttributeKey` toàn channel hoặc MDC sống quá lâu | Giữ ID theo message/callback, scope MDC bằng `try/finally` |
-| Có `channel_id` nhưng không tìm thấy request | Lỗi xảy ra trước decode, ví dụ TLS/HTTP parse | Ghi sự kiện tầng kết nối riêng; không gán request ID giả |
-| Có `response_done` nhưng client báo mất phản hồi | Write future thành công không đảm bảo client đã nhận/xử lý | Đối chiếu client log, timeout và trace; không hiểu sai ý nghĩa write future |
-| Truy vấn log chậm và metric phình to | ID động bị dùng làm nhãn metric hoặc trường không chuẩn | Chỉ dùng ID để tìm log/trace; metric nhãn hữu hạn |
+| Multiple `request_id` values appear for the same request | Each handler regenerates an ID | Generate the ID once at the ingress boundary and pass `RequestContext` |
+| R1 logs carry R2's ID | Channel-wide `AttributeKey` or overly long-lived MDC | Keep ID per message/callback; scope MDC with `try/finally` |
+| `channel_id` exists but no request is found | Error occurred before decoding, e.g., TLS/HTTP parsing | Log connection-layer events separately; do not assign a dummy request ID |
+| `response_done` logged but client reports missing response | Write future success does not guarantee client receipt/processing | Cross-reference client logs, timeouts, and traces; do not misinterpret write futures |
+| Slow log queries and bloated metrics | Dynamic IDs used as metric labels or unstandardized fields | Use IDs only for log/trace lookup; keep metric labels bounded |
 
-## 9. Bài tập vận dụng
+## 9. Practice Exercises
 
-1. Mở rộng code để gắn `request_id` vào log của một bước xử lý business bất đồng bộ, cố ý hoàn tất R2 trước R1 và kiểm tra ID không bị đảo.
-2. Thêm correlation vào giao thức TCP tự định nghĩa: sau `LengthFieldBasedFrameDecoder`, tạo một ID cho từng frame logic (hoặc ID có sẵn trong protocol) và mô tả cách nối request với response.
-3. Đề xuất schema log cho TLS handshake failure trước khi có HTTP request: trường nào có thể xuất hiện, trường nào buộc phải vắng mặt, và bằng cách nào điều tra kết nối đó?
+1. Extend the code to attach `request_id` to logs of an asynchronous business processing step, intentionally complete R2 before R1, and verify that IDs are not swapped.
+2. Add correlation to a custom TCP protocol: after `LengthFieldBasedFrameDecoder`, generate an ID per logical frame (or use an existing protocol ID) and describe how to match requests with responses.
+3. Propose a log schema for a TLS handshake failure prior to an HTTP request: which fields can appear, which fields must be absent, and how would you investigate that connection?
 
-**Ghi nhớ:** `ChannelId` trả lời “điều gì xảy ra trên kết nối/kênh này”, `request_id` trả lời “điều gì xảy ra với yêu cầu này”, còn `trace_id` giúp theo dõi luồng xuyên dịch vụ. Trong hệ thống bất đồng bộ, chất lượng log phụ thuộc vào việc giữ đúng ngữ cảnh ở **ranh giới mỗi message và callback**.
+**Key takeaway:** `ChannelId` answers "what happened on this connection/channel," `request_id` answers "what happened to this request," and `trace_id` tracks flows across services. In asynchronous systems, log quality depends on preserving the right context at **every message and callback boundary**.

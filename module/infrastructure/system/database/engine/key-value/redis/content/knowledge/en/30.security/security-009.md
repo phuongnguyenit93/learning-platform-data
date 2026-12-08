@@ -1,40 +1,40 @@
-# Dữ liệu nhạy cảm trong bộ nhớ, bản sao và bản sao lưu Redis
+# Sensitive Data in Redis Memory, Replicas, and Backups
 
-> **Chương:** Bảo mật  
-> **Dịch vụ:** `DATABASE_ENGINE_KEY_VALUE_REDIS`  
-> **Bối cảnh:** Redis là hệ thống khóa–giá trị cho String, Hash, Set, Sorted Set, Streams và TTL, có persistence, replication, Redis Cluster/Sentinel và Java clients.  
-> **Trọng tâm:** Dữ liệu nhạy cảm trong RAM, replica, RDB/AOF, backup/restore; hạn chế của TTL/xóa; TLS, ACL, mã hóa tại nơi lưu và trong ứng dụng, KMS, logs, retention và phản ứng sự cố.
+> **Chapter:** Security  
+> **Service:** `DATABASE_ENGINE_KEY_VALUE_REDIS`  
+> **Context:** Redis is a key-value system for String, Hash, Set, Sorted Set, Streams, and TTL, with persistence, replication, Redis Cluster/Sentinel, and Java clients.  
+> **Focus:** Sensitive data in RAM, replicas, RDB/AOF, backups/restores; limits of TTL/deletion; TLS, ACLs, encryption at rest and in applications, KMS, logs, retention, and incident response.
 
-Một dịch vụ Java đặt hồ sơ người dùng vào Redis trong 10 phút. Sau 10 phút, `GET` trả nil. Dữ liệu đã “được xóa vĩnh viễn” hay chưa? **Không thể kết luận.** Bản ghi có thể đã được nhân bản tới replica, tồn tại trong ảnh RDB tạo trước đó, trong lịch sử AOF, backup/object store, bản restore để kiểm thử, swap/core dump hoặc logs chứa arguments của lệnh. Redis TTL điều khiển **vòng đời logic của key trên một instance**, không tự xóa byte khỏi mọi nơi đã nhận dữ liệu.
+A Java service writes a user profile into Redis for 10 minutes. After 10 minutes, `GET` returns nil. Has the data been "permanently erased"? **You cannot conclude that.** The record may have replicated to replicas, been captured in an earlier RDB snapshot, remained in AOF history, landed in backups/object stores, been restored for testing, or ended up in swap/core dumps or logs containing command arguments. Redis TTL governs **the logical lifecycle of a key on a single instance**, not automatic byte erasure across every destination that ever received the data.
 
-Bài này tập trung vào cách **giảm thông tin cần cache**, bảo vệ toàn bộ đường đi và chứng minh giới hạn mỗi lớp bảo mật. Redis tăng tốc cho ứng dụng; nó không thay thế data classification, secrets management, kiểm soát bản sao hoặc chính sách quyền riêng tư.
+This lesson focuses on how to **minimize what gets cached**, protect the entire data path, and recognize the exact boundaries of each security layer. Redis accelerates applications; it does not replace data classification, secrets management, replica controls, or privacy policies.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Vẽ vòng đời key/field từ Java qua Redis primary, replica, persistence, backup và restore.
-2. Phân biệt key expiration, logical deletion, memory reclaim và secure/cryptographic erasure.
-3. Hiểu rủi ro RAM, allocator, OS swap, core dumps, fork/COW và VM snapshots.
-4. Phân tích RDB snapshot, AOF history, Redis 7+ multi-part AOF và Redis OSS 8.10+ `BACKUP`.
-5. Nhận diện dữ liệu nhạy cảm trong Redis Cluster, Sentinel, replication và diskless sync.
-6. Phân biệt ACL/TLS, disk encryption, backup encryption và application-layer encryption.
-7. Thiết kế AES-GCM envelope có AAD, nonce và key rotation trong Java/Jedis.
-8. Hiểu tác động mã hóa lên Redis commands, indexes, search và latency.
-9. Ngăn lộ dữ liệu qua key names, `MONITOR`, `SLOWLOG`, traces và backup jobs.
-10. Xây dựng chính sách retention, xóa theo yêu cầu, restore có reconciliation.
-11. Thiết kế lab không dùng dữ liệu thật và runbook khi dữ liệu/backup bị lộ.
-12. Kiểm tra bằng chứng ở mỗi lớp, không tuyên bố bảo vệ vượt khả năng thực tế.
+1. Trace the lifecycle of a key/field from Java through Redis primary, replicas, persistence, backups, and restores.
+2. Distinguish key expiration, logical deletion, memory reclamation, and secure/cryptographic erasure.
+3. Understand risks in RAM, allocators, OS swap, core dumps, fork/COW, and VM snapshots.
+4. Analyze RDB snapshots, AOF history, Redis 7+ multi-part AOF, and Redis OSS 8.10+ `BACKUP`.
+5. Identify sensitive data exposure across Redis Cluster, Sentinel, replication, and diskless sync.
+6. Distinguish ACL/TLS, disk encryption, backup encryption, and application-layer encryption.
+7. Design an AES-GCM envelope with AAD, nonces, and key rotation in Java/Jedis.
+8. Understand how encryption impacts Redis commands, indexes, search, and latency.
+9. Prevent leaks via key names, `MONITOR`, `SLOWLOG`, traces, and backup jobs.
+10. Build retention policies, deletion-on-demand workflows, and reconciled restores.
+11. Design labs without real data and runbooks for data/backup exposure.
+12. Verify evidence at every layer without claiming protection beyond actual capability.
 
-## 2. Threat model: dữ liệu ở những đâu?
+## 2. Threat model: where does data reside?
 
 ```mermaid
 flowchart TD
-    A["Java API / JVM heap"] -->|Redis protocol, nên qua TLS| B["Redis primary RAM"]
+    A["Java API / JVM heap"] -->|Redis protocol, preferably over TLS| B["Redis primary RAM"]
     B -->|"Replication stream"| C["Replica RAM"]
     B -->|"RDB snapshot"| D["RDB artifact"]
     B -->|"AOF append / rewrite"| E["AOF base, increments, manifest"]
-    C -->|"RDB/AOF trên replica"| F["Replica artifacts"]
+    C -->|"RDB/AOF on replica"| F["Replica artifacts"]
     D --> G["Backup / object storage / DR"]
     E --> G
     F --> G
@@ -42,113 +42,113 @@ flowchart TD
     C --> H
     A --> I["Logs / traces / metrics"]
     B --> I
-    G --> J["Restore staging / test / region khác"]
+    G --> J["Restore to staging / test / another region"]
 ```
 
-Hãy hỏi với mỗi mũi tên và mỗi nơi nhận:
-- Ai **có quyền** đọc, copy, giải mã, khôi phục hoặc xóa?
-- Có mã hóa **trên đường truyền** và **khi lưu trữ** không?
-- Có thêm bản sao trong vùng backup/replication không?
-- TTL/key deletion của production có điều khiển bản sao này không?
-- Retention, data residency, legal hold và kiểm toán thuộc ai?
-- Nếu user revoke token hoặc yêu cầu xóa, bản restore có làm dữ liệu xuất hiện lại không?
+Ask for every arrow and destination:
+- Who **is permitted** to read, copy, decrypt, restore, or delete?
+- Is there encryption **in transit** and **at rest**?
+- Are extra copies created inside backup/replication regions?
+- Does production TTL/key deletion control this copy?
+- Who owns retention, data residency, legal holds, and auditing?
+- If a user revokes a token or requests erasure, will a restore resurrect the data?
 
-### 2.1. Nguồn đe dọa
+### 2.1. Threat sources
 
-| Đối tượng | Con đường rủi ro |
+| Actor | Risk pathway |
 | --- | --- |
-| Client không tin cậy | Redis port lộ mạng, ACL yếu, credential bị đánh cắp |
-| App account bị chiếm | Đọc mọi key của namespace/tenant quá rộng |
-| Host/VM admin có quyền cao | Process memory, swap, disk, core dump |
-| Tài khoản backup/cloud bị lộ | Snapshot/object versions, KMS decrypt |
-| Công cụ quan sát | Raw arguments/key/value trong MONITOR, logs, SLOWLOG |
-| Pipeline CI/CD | Secret trong env, command line, artifact hoặc job log |
-| Staging/DR | Restore production data vào môi trường ít bảo vệ |
-| Network attacker | Traffic Redis/replication/backup chưa có TLS |
+| Untrusted client | Network-exposed Redis port, weak ACL, stolen credentials |
+| Compromised app account | Reading all keys across overly broad namespaces/tenants |
+| Privileged host/VM admin | Process memory, swap, disk, core dumps |
+| Compromised backup/cloud account | Snapshots/object versions, KMS decrypt |
+| Observability tools | Raw arguments/keys/values in `MONITOR`, logs, `SLOWLOG` |
+| CI/CD pipelines | Secrets in env, command lines, artifacts, or job logs |
+| Staging/DR | Restoring production data into less-protected environments |
+| Network attacker | Unencrypted Redis/replication/backup traffic lacking TLS |
 
-### 2.2. Mục tiêu bảo mật
+### 2.2. Security goals
 
-**Confidentiality** ngăn người không có quyền đọc data; **integrity** chống thay đổi trái phép; **availability** bảo đảm phục hồi; **retention** tránh lưu lâu hơn mục đích; **auditability** có bằng chứng thao tác; **data residency** giữ đúng region/quy định.
+**Confidentiality** prevents unauthorized reads; **integrity** prevents unauthorized tampering; **availability** ensures recovery; **retention** avoids keeping data longer than needed; **auditability** preserves operation evidence; **data residency** enforces geographic/regulatory boundaries.
 
-## 3. Dữ liệu logic, vật lý và lịch sử là những lớp khác nhau
+## 3. Logical, physical, and historical data are distinct layers
 
 ```text
 SET secret:value <sensitive-value> EX 600
     |
-    +-- Primary RAM và client I/O buffers
+    +-- Primary RAM and client I/O buffers
     +-- Replication stream, replica RAM
-    +-- AOF có thể lưu command và argument
-    +-- RDB chụp ảnh tại một thời điểm
-    +-- Backup, offsite copy, object versions
-    +-- Monitoring hoặc JVM memory
+    +-- AOF may store the command and arguments
+    +-- RDB captures a point-in-time snapshot
+    +-- Backups, offsite copies, object versions
+    +-- Monitoring or JVM memory
     |
-TTL hết / DEL / UNLINK
+TTL expires / DEL / UNLINK
     |
-    +-- Key không còn đọc logic qua instance này
-    +-- Allocator có thể chưa zeroize memory
-    +-- Backup cũ vẫn là backup cũ
-    +-- AOF lịch sử có thể còn giá trị trước đó
-    +-- JVM, logs, dumps có lifecycle riêng
+    +-- Key no longer logically readable via this instance
+    +-- Allocator may not zeroize memory
+    +-- Old backups remain old backups
+    +-- Historical AOF may still retain previous values
+    +-- JVM, logs, dumps follow separate lifecycles
 ```
 
-Có ít nhất bốn khái niệm cần tách:
-1. **Logical deletion:** không còn key trong current keyspace.
-2. **Memory reclamation:** allocator/OS lấy lại allocation/page, không bảo đảm ghi đè zero.
-3. **Artifact deletion:** các file RDB/AOF/backup/old versions hết retention hoặc được xử lý theo policy.
-4. **Crypto-erasure:** ciphertext không thể giải mã vì key đúng phạm vi đã bị thu hồi/hủy; điều kiện là **không còn bản sao plaintext/khóa** ở đường khác.
+Separate at least four concepts:
+1. **Logical deletion:** the key no longer exists in the current keyspace.
+2. **Memory reclamation:** the allocator/OS reclaims allocations/pages, without guaranteeing zero-overwrite.
+3. **Artifact deletion:** RDB/AOF/backup/old-version files expire per retention or are purged by policy.
+4. **Crypto-erasure:** ciphertext becomes undecryptable because the scoped key was revoked/destroyed, **provided no plaintext/key copies remain** elsewhere.
 
-Không có lệnh `GET` hay `EXISTS` nào chứng minh được cả bốn.
+No `GET` or `EXISTS` command proves all four.
 
-## 4. Phân loại dữ liệu trước khi lưu Redis
+## 4. Classify data before storing it in Redis
 
-| Loại dữ liệu | Nhạy cảm | Quyết định kiến trúc |
+| Data type | Sensitivity | Architectural decision |
 | --- | --- | --- |
-| Catalog công khai | Thường thấp | TTL/cache policy và ACL |
-| Email, địa chỉ, số điện thoại | PII | Chỉ cache fields cần thiết, mã hóa khi cần |
-| Session ID/bearer token | Có thể cấp quyền | Không dùng raw token làm tên key; TTL/revoke |
-| OTP/reset code | Ngắn hạn nhưng dễ bị lợi dụng | Cân nhắc HMAC/opaque ID, rate limits |
-| Password nguyên văn/private key | Cực kỳ cao | **Không lưu trực tiếp** trong Redis như một cache thông thường |
-| Payment card/số dư tài chính | High impact, phạm vi tuân thủ | Tránh cache raw data; dùng DB có thẩm quyền |
-| Phân quyền và revoked tokens | Dữ liệu quyết định truy cập | Tránh ra quyết định từ replica stale |
-| Streams chứa đơn hàng | Có lịch sử, consumer groups và backup | Gửi opaque order ID, không gửi toàn bộ hồ sơ |
-| Search/Vector embeddings, JSON | Có thể mang nội dung/định danh | Phân loại metadata và quyền index |
+| Public catalog | Usually low | TTL/cache policy and ACL |
+| Email, address, phone number | PII | Cache only needed fields; encrypt when needed |
+| Session ID/bearer token | Grants access | Never put raw tokens in key names; TTL/revocation |
+| OTP/reset codes | Short-lived yet abuse-prone | Consider HMAC/opaque IDs, rate limits |
+| Plaintext passwords/private keys | Extremely high | **Never store directly** in Redis as ordinary cache |
+| Payment cards/financial balances | High impact, compliance scope | Avoid caching raw data; use authoritative DB |
+| Authorization and revoked tokens | Access-deciding state | Avoid deciding from stale replicas |
+| Order Streams | Has history, consumer groups, backups | Send opaque order IDs, not full user profiles |
+| Search/Vector embeddings, JSON | Can carry private content/identifiers | Classify metadata and index permissions |
 
-### 4.1. Minimize thay vì mã hóa mọi thứ
+### 4.1. Minimize instead of encrypting everything
 
-Nếu Java chỉ cần kiểm tra một account đã bật feature X, tránh cache cả hồ sơ chứa PII. Nếu worker chỉ cần `orderId`, Streams nên chứa ID tham chiếu để lấy dữ liệu từ database có quyền kiểm soát hơn. Giảm payload giảm đồng thời rủi ro ở RAM, replica, AOF, backup và logs.
+If Java only checks whether an account enabled feature X, avoid caching the entire profile containing PII. If a worker only needs `orderId`, Streams should carry a reference ID to fetch details from a tighter-controlled database. Shrinking payloads reduces risk across RAM, replicas, AOF, backups, and logs simultaneously.
 
-### 4.2. Opaque identifier vẫn có thể là dữ liệu cá nhân
+### 4.2. Opaque identifiers can still be personal data
 
-ID có thể vẫn liên kết tới người thật; một opaque session ID có thể là credential. Phân loại theo **khả năng nhận diện/quyền** chứ không chỉ theo hình thức ngẫu nhiên của chuỗi.
+An ID can still link back to a real person; an opaque session ID can act as a credential. Classify by **identifiability and capability**, not merely by how random a string looks.
 
-## 5. RAM: Redis ACL không mã hóa process memory
+## 5. RAM: Redis ACL does not encrypt process memory
 
-Redis thường giữ dataset trong RAM. Redis ACL giới hạn lệnh thông qua giao thức Redis, nhưng **không bảo vệ trước mọi đường đọc host memory**.
+Redis generally holds its dataset in RAM. Redis ACL restricts commands arriving over the Redis protocol, yet **does not protect against host memory read paths**.
 
-Những bản dữ liệu có thể ở:
-- Allocator của Redis và các data structures.
-- Input/output buffers của Redis clients.
-- Replication backlog và output buffers.
-- Lua/Functions/intermediate results, Redis modules.
-- Child process khi `BGSAVE`/`BGREWRITEAOF`.
-- Java heap, serialized byte arrays và network buffers.
-- OS swap, core dump, VM snapshot và crash report.
+Copies of data can exist in:
+- Redis allocator and data structures.
+- Client input/output buffers.
+- Replication backlog and output buffers.
+- Lua/Functions/intermediate results and Redis modules.
+- Child processes forked during `BGSAVE`/`BGREWRITEAOF`.
+- Java heap, serialized byte arrays, and network buffers.
+- OS swap, core dumps, VM snapshots, and crash reports.
 
-### 5.1. DEL không phải memset
+### 5.1. DEL is not memset
 
-Redis `DEL` xóa key và trả allocations; `UNLINK` xóa logic nhanh rồi giải phóng phần lớn bộ nhớ bất đồng bộ. Allocator có thể giữ lại hoặc tái dùng các block mà không đảm bảo toàn bộ bytes lịch sử đã bị zeroize. Vì vậy `DEL` không là một lệnh “secure wipe” của RAM/SSD.
+Redis `DEL` deletes keys and frees allocations; `UNLINK` unlinks logically right away and frees most memory asynchronously. Allocators can retain or reuse blocks without guaranteeing historical bytes were zeroed. Hence `DEL` is not a "secure wipe" of RAM/SSD.
 
-### 5.2. Fork và copy-on-write
+### 5.2. Fork and copy-on-write
 
-Trong lúc Redis tạo RDB/AOF bằng child process, parent và child có thể chia sẻ các trang nhớ theo cơ chế COW. Child thấy dữ liệu ở thời điểm fork; parent xóa key sau đó **không buộc** snapshot child bỏ nội dung đã chụp. Khi child ghi file, file có thể giữ data trước lệnh xóa.
+While Redis writes an RDB/AOF via a child process, parent and child share memory pages via copy-on-write (COW). The child sees data as of the fork point; subsequent parent deletions **do not remove** captured content from the child's snapshot. The output file can retain pre-deletion data.
 
-### 5.3. JVM cũng giữ plaintext
+### 5.3. The JVM also holds plaintext
 
-Nếu Java dùng `String` hoặc các bản sao DTO, bộ nhớ JVM, heap dump và logs có thể giữ plaintext ngay cả khi Redis value đã được mã hóa. `Arrays.fill(byteArray, 0)` chỉ làm sạch **một array mà code còn tham chiếu**, không có bảo đảm dọn hết các bản sao do JVM/JCA/GC tạo ra.
+If Java uses `String` or DTO copies, JVM memory, heap dumps, and logs can hold plaintext even if the Redis value was encrypted. `Arrays.fill(byteArray, 0)` clears **only the array referenced by your code**, offering no guarantee against copies created by the JVM/JCA/GC.
 
-## 6. Key names và fields có thể tiết lộ secrets
+## 6. Key names and fields can leak secrets
 
-Ví dụ **không nên làm**:
+Examples of **what not to do**:
 
 ```text
 user:alice@example.test:profile
@@ -157,7 +157,7 @@ reset-password:actual-code
 payment:card:...
 ```
 
-Thay bằng:
+Replace with:
 
 ```text
 profile:tenant-demo:opaque-id-67fd
@@ -165,82 +165,82 @@ session:tenant-demo:hmac-tag-3a7e
 job:tenant-demo:opaque-id-cc28
 ```
 
-Ví dụ không chứa secrets thật.
+Examples contain no real secrets.
 
-- Đừng đưa email, JWT, reset token, phone hay card number vào tên key.
-- Không để dữ liệu nhạy cảm trong field name, Search TAG, Stream channel hoặc hash tag Cluster.
-- Nếu cần lookup theo một token ngẫu nhiên, cân nhắc **keyed HMAC digest** thay raw token; SHA-256 không keyed của mã OTP entropy thấp có thể bị brute-force offline.
-- Tránh log `GET key` nguyên văn và tránh key làm Prometheus label.
-- HMAC key cần được bảo vệ bằng KMS/secret manager, không để trong Redis cùng dữ liệu.
+- Never put emails, JWTs, reset tokens, phone numbers, or card numbers into key names.
+- Never put sensitive data in field names, Search TAGs, Stream channels, or Cluster hash tags.
+- When lookups require a random token, consider a **keyed HMAC digest** instead of raw tokens; unkeyed SHA-256 of low-entropy OTP codes can be brute-forced offline.
+- Avoid logging verbatim `GET key` calls and avoid raw keys as Prometheus labels.
+- Protect HMAC keys with KMS/secret managers; never store them in Redis alongside the data.
 
-### 6.1. Mã hóa value không mã hóa metadata
+### 6.1. Encrypting values does not encrypt metadata
 
-Key, TTL, kích thước ciphertext, tên lệnh, access pattern và client identity vẫn có thể lộ với Redis operator. Với Redis Cluster, `{tenant-123}` có thể bị ghi lặp trong nhiều keys, nên chọn hash tag không chứa personal data trực tiếp.
+Key names, TTLs, ciphertext sizes, command names, access patterns, and client identities remain visible to Redis operators. In Redis Cluster, `{tenant-123}` repeats across many keys, so choose hash tags that omit direct personal data.
 
-## 7. TTL: hết hiệu lực không đồng nghĩa hết bản sao
+## 7. TTL: expiration does not mean copies vanish
 
-`EXPIRE` và `SET ... EX` đặt expiration logic:
+`EXPIRE` and `SET ... EX` set logical expiration:
 
 ```redis
 SET lab:security:009:temp "not-a-secret" EX 120
 TTL lab:security:009:temp
 ```
 
-Hệ quả:
-- Trước khi hết hạn, key có thể nằm trong snapshot.
-- Sau khi hết hạn, Redis không trả value bằng GET thông thường, nhưng memory reclaim không nhất thiết xảy ra cùng thời điểm.
-- Replica có cơ chế expiration/replication riêng; lag/failover làm thời điểm quan sát khác nhau.
-- AOF lịch sử, backup/VM snapshot và logs không tự đổi retention theo TTL key.
-- Khi restore rất muộn, một key có thể bị loại vì expiration time đã qua, nhưng bytes vẫn hiện diện trong artifact gốc được lưu trước đó.
+Consequences:
+- Before expiry, keys can be captured in snapshots.
+- After expiry, Redis stops returning the value on normal `GET`, yet memory reclamation need not happen at the exact same instant.
+- Replicas follow separate expiration/replication mechanics; lag/failover changes observation timing.
+- Historical AOF, backups/VM snapshots, and logs do not shrink retention per key TTL.
+- Upon much later restore, an expired key may be skipped at runtime load, yet raw bytes still exist inside the earlier snapshot artifact.
 
-Ví dụ:
+Example:
 
 ```text
 10:00 SET user:42:private "demo" EX 600
-10:01 BGSAVE fork -> snapshot chứa key
-10:02 RDB lưu xong / upload object storage
-10:10 TTL hết, GET trả nil
-10:20 backup RDB 10:01 vẫn đang được giữ
+10:01 BGSAVE fork -> snapshot captures key
+10:02 RDB finishes writing / uploaded to object storage
+10:10 TTL expires, GET returns nil
+10:20 10:01 RDB backup is still retained
 ```
 
-**TTL Redis 10 phút ≠ retention backup 10 phút.**
+**A 10-minute Redis TTL ≠ 10-minute backup retention.**
 
-## 8. Xóa key và những hạn chế quan trọng
+## 8. Deleting keys and critical limitations
 
-| Lệnh | Tác dụng logic | Không bảo đảm |
+| Command | Logical effect | Does not guarantee |
 | --- | --- | --- |
-| `DEL key` | Xóa key hiện tại | Zeroize memory, xóa RDB/AOF/backup |
-| `UNLINK key` | Xóa key và lazy free | Trả RAM/SSD ngay, xóa snapshot |
-| `EXPIRE key n` | Đặt TTL | Quản lý thời gian lưu của AOF/backup |
-| `PERSIST key` | Hủy TTL | Là một biện pháp bảo mật |
-| `FLUSHDB`/`FLUSHALL` | Xóa hàng loạt keys (nguy hiểm) | Xóa an toàn mọi bytes |
-| `BGREWRITEAOF` | Tạo representation mới của current dataset | Xóa artifacts lịch sử đã xuất ra |
+| `DEL key` | Removes current key | Zeroizing memory, purging RDB/AOF/backups |
+| `UNLINK key` | Removes key and lazy-frees | Immediate RAM/SSD release, purging snapshots |
+| `EXPIRE key n` | Sets TTL | Controlling retention of AOF/backups |
+| `PERSIST key` | Removes TTL | Acting as a security measure |
+| `FLUSHDB`/`FLUSHALL` | Wipes keys in bulk (dangerous) | Secure erasure of all bytes |
+| `BGREWRITEAOF` | Compacts current dataset representation | Deleting previously exported historical artifacts |
 
-Không chạy `FLUSHALL`, `FLUSHDB` hay `DEBUG` trên production chỉ để chứng minh “đã dọn dữ liệu”. Việc này có thể phá availability, gây mất dữ liệu mà vẫn không đạt secure erase.
+Never run `FLUSHALL`, `FLUSHDB`, or `DEBUG` in production just to prove "data was cleaned up." That wrecks availability and loses data without achieving secure erasure.
 
-### 8.1. Xóa token và revoke quyền là hai mục tiêu khác
+### 8.1. Deleting tokens vs. revoking access are distinct goals
 
-Nếu bearer token bị lộ, cần ngăn token được chấp nhận trên đường xác thực ngay theo SLA. Đừng chỉ chờ TTL trên một cache có thể stale hoặc replica đang partition. Phải xem lại source of truth, policy revoke, idempotency và fallback fail-closed.
+If a bearer token is compromised, authentication paths must reject it within SLA. Never rely solely on TTL inside a potentially stale cache or partitioned replica. Review the source of truth, revocation policy, idempotency, and fail-closed fallbacks.
 
-## 9. RDB snapshot là dữ liệu cần bảo vệ như production
+## 9. RDB snapshots are sensitive data needing production-grade protection
 
-RDB là point-in-time snapshot. `BGSAVE` tạo child chụp trạng thái tại thời điểm fork và ghi snapshot ra file. Kẻ có quyền đọc file RDB có thể khôi phục key/values từ ảnh, bất chấp Redis ACL không cho họ dùng `GET` trực tiếp.
+RDB is a point-in-time snapshot. `BGSAVE` forks a child capturing state at fork time and writes it to a file. Anyone able to read an RDB file can extract keys/values regardless of Redis ACL blocking `GET`.
 
-### 9.1. RDB không tự được mã hóa vì Redis dùng password
+### 9.1. RDB is not encrypted simply because Redis has a password
 
-`AUTH`, ACL hay `requirepass` kiểm soát Redis protocol, không biến RDB thành ciphertext được bảo vệ bằng một key KMS. Redis OSS tự quản lý cần đánh giá **disk/volume encryption, object backup encryption hoặc application-layer encryption**.
+`AUTH`, ACL, and `requirepass` govern the Redis protocol; they do not turn RDB files into KMS-encrypted ciphertext. Self-managed Redis OSS deployments must evaluate **disk/volume encryption, object backup encryption, or application-layer encryption**.
 
-### 9.2. RDB có thể lưu lâu hơn key
+### 9.2. RDB files outlive keys
 
-File RDB tạo trước khi `DEL` hoặc TTL hết vẫn có thể chứa value ở thời điểm snapshot. Bản backup được copy khỏi node không bị thay thế khi Redis tiếp tục chạy hoặc ghi RDB mới.
+An RDB written before `DEL` or TTL expiry still holds the value as of snapshot time. Backups copied off-node are untouched when Redis continues running or writes newer RDBs.
 
-### 9.3. Không download dump thật về laptop để “kiểm tra”
+### 9.3. Never download real dumps to a laptop to "inspect"
 
-Cần kiểm chứng metadata encrypted-at-rest, backup IAM, integrity và restore drill trong môi trường cách ly. Tải RDB production có PII về máy cá nhân có thể tạo bản sao ngoài hệ thống kiểm soát.
+Verify encrypted-at-rest metadata, backup IAM, integrity, and restore drills in isolated environments. Downloading production RDBs holding PII onto personal laptops creates uncontrolled copies.
 
-## 10. AOF: lịch sử writes là bề mặt rò rỉ độc lập
+## 10. AOF: write history is an independent leak surface
 
-AOF ghi những thao tác sửa đổi dữ liệu. Ví dụ:
+AOF logs data-modifying operations. Example:
 
 ```text
 SET user:42:phone "old-phone"
@@ -248,34 +248,34 @@ SET user:42:phone "new-phone"
 DEL user:42:phone
 ```
 
-Current keyspace không còn phone, nhưng AOF incremental/history trước rewrite **có thể còn cả hai phiên bản**. Khi lưu AOF vào backup, object versioning hoặc snapshot volume, dữ liệu lịch sử có thể tiếp tục tồn tại.
+The current keyspace holds no phone number, yet pre-rewrite incremental/historical AOF files **can contain both versions**. When AOF files land in backups, object versioning, or volume snapshots, historical values persist.
 
-### 10.1. RDB và AOF không tương đương
+### 10.1. RDB and AOF are not equivalent
 
-| Khía cạnh | RDB | AOF |
+| Aspect | RDB | AOF |
 | --- | --- | --- |
-| Biểu diễn | Snapshot tại một thời điểm | Các thao tác ghi và cơ chế rewrite |
-| Tác động privacy | Giá trị hiện diện lúc snapshot | Có thể có giá trị cũ trước overwrite/delete |
-| Cấu trúc | File snapshot | Một hoặc nhiều AOF files theo version |
-| Xóa key sau đó | Snapshot cũ không thay đổi | Log cũ/backup không tự được dọn |
-| Backup | File RDB hoàn chỉnh, đúng thời điểm | Tập files/manifest nhất quán nếu MP-AOF |
+| Representation | Point-in-time snapshot | Write operations and rewrite mechanics |
+| Privacy impact | Values present at snapshot time | Can retain old values prior to overwrite/delete |
+| Structure | Snapshot file | One or more AOF files depending on version |
+| Later key deletion | Old snapshot remains unchanged | Old logs/backups are not auto-cleaned |
+| Backup | Complete point-in-time RDB file | Consistent file set/manifest under MP-AOF |
 
 ### 10.2. Redis 7+ multi-part AOF
 
-Redis 7+ sử dụng multi-part AOF (MP-AOF) gồm:
-- Base file (RDB hoặc AOF format).
-- Một hay nhiều incremental files.
-- Manifest mô tả tập files thuộc trạng thái backup/recovery.
+Redis 7+ uses multi-part AOF (MP-AOF) comprising:
+- Base file (RDB or AOF format).
+- One or more incremental files.
+- Manifest describing the file set for consistent backup/recovery.
 
-Không copy riêng một incremental file rồi tuyên bố restorable. Không sao chép MP-AOF tùy ý trong lúc rewrite/manifest đổi; làm theo hướng dẫn backup của version triển khai.
+Never copy a single incremental file alone claiming it is restorable. Never copy MP-AOF haphazardly mid-rewrite/manifest swap; follow your exact version's backup guide.
 
-### 10.3. AOF rewrite không xóa mọi lịch sử ở nơi khác
+### 10.3. AOF rewrite does not purge history elsewhere
 
-`BGREWRITEAOF` tạo representation gọn từ current state, nhưng old AOF files có thể còn trong backup, snapshots, object versions, log archive hoặc filesystem layers. Storage xóa file không mặc định là secure erase trên SSD/cloud.
+`BGREWRITEAOF` creates a compact representation from current state, yet old AOF files may remain in backups, snapshots, object versions, log archives, or filesystem blocks. Storage file deletion is not guaranteed secure erasure on SSDs/cloud storage.
 
-## 11. Redis OSS 8.10+ có BACKUP command family
+## 11. Redis OSS 8.10+ BACKUP command family
 
-Theo tài liệu Redis hiện hành, từ **Redis Open Source 8.10.0**, nhóm lệnh `BACKUP` tạo bộ **BASE, INCR và manifest** có thể restore nhất quán. Nhóm lệnh liên quan:
+According to current Redis documentation, starting in **Redis Open Source 8.10.0**, the `BACKUP` command family produces a consistent restorable set of **BASE, INCR, and manifest**. Related commands:
 
 ```text
 BACKUP START
@@ -286,63 +286,63 @@ BACKUP CLEANUP
 BACKUP ABORT
 ```
 
-Một workflow **được nhà vận hành phê duyệt**:
+An **operator-approved** workflow:
 
-1. `BACKUP START` mở backup window và tạo BASE.
-2. `BACKUP LIST` trả danh sách artifacts được pin.
-3. `BACKUP SEAL` chốt INCR + manifest, tạo bộ restorable.
-4. Backup system copy đúng artifacts tới kho được mã hóa.
-5. Kiểm tra integrity, permissions, archive và restore.
-6. `BACKUP CLEANUP` giải phóng artifacts khi bảo đảm copy xong.
+1. `BACKUP START` opens the backup window and produces BASE.
+2. `BACKUP LIST` returns pinned artifacts.
+3. `BACKUP SEAL` finalizes INCR + manifest into a restorable set.
+4. Backup system copies those exact artifacts to encrypted storage.
+5. Verify integrity, permissions, archiving, and restore readiness.
+6. `BACKUP CLEANUP` releases pinned artifacts once copies are confirmed safe.
 
-**Không coi những lệnh này là có trên mọi Redis.** Phải kiểm tra Redis version, build và compatibility; Redis Cloud/Software thông thường không hỗ trợ trực tiếp nhóm lệnh OSS này theo trang lệnh. Các lệnh quản trị này không phải lab read-only.
+**Never assume these commands exist on every Redis.** Verify Redis version, build, and compatibility; Redis Cloud/Software generally do not expose these OSS commands directly per command docs. These administrative commands are not read-only lab exercises.
 
-### 11.1. BACKUP không tự chứng minh file đã được mã hóa
+### 11.1. BACKUP does not automatically prove files are encrypted
 
-BASE và INCR vẫn phải có encryption, IAM, retention, integrity và KMS bảo vệ. Manifest/path metadata cũng nhạy cảm. Lệnh tạo backup trực tuyến giải quyết consistency của artifacts, **không** thay mọi security control.
+BASE and INCR still require encryption, IAM, retention, integrity, and KMS protection. Manifest/path metadata is sensitive too. Online backup commands solve artifact consistency, **not** every security control.
 
-### 11.2. Redis 7+ chưa có BACKUP
+### 11.2. Redis 7+ without BACKUP
 
-Theo tài liệu persistence, backup MP-AOF phải quản lý đầy đủ file set và tránh trạng thái rewrite gây file set không nhất quán. Không sao chép hướng dẫn Redis 8.10 sang một server Redis 7 nếu command không hỗ trợ.
+Per persistence docs, MP-AOF backups must manage the complete file set consistently and avoid mid-rewrite inconsistencies. Never copy Redis 8.10 instructions onto a Redis 7 server lacking the command.
 
-## 12. Replica: bảo vệ mọi bản sao của mỗi shard
+## 12. Replicas: protect every copy of every shard
 
-Replication giữ bản sao dataset tại replica, thường là **bất đồng bộ**. Replica có RAM, quyền client, khả năng persistence, logs, storage và backup riêng.
+Replication maintains dataset copies on replicas, typically **asynchronously**. Replicas maintain their own RAM, client permissions, persistence capabilities, logs, storage, and backups.
 
 ```mermaid
 flowchart LR
   P["Primary RAM"] -->|"Async replication"| R1["Replica R1 RAM"]
   P -->|"Async replication"| R2["Replica R2 RAM"]
-  P --> A["RDB/AOF primary"]
-  R1 --> B["RDB/AOF replica"]
-  R2 --> C["DR backup hoặc snapshot"]
+  P --> A["Primary RDB/AOF"]
+  R1 --> B["Replica RDB/AOF"]
+  R2 --> C["DR backup or snapshot"]
 ```
 
-Cần bảo đảm:
-- Redis replication links có TLS/xác thực theo policy.
-- Replica không public Internet/tenant không có quyền.
-- ACL/key patterns và OS permissions phù hợp.
-- Backup của replica được phân loại và mã hóa như primary.
-- Failover promotion không làm lệch TLS/ACL/backup policies.
-- Secret rotation vẫn hoạt động qua reconnect, resync và failover.
+Ensure:
+- Redis replication links use TLS/auth per policy.
+- Replicas are never exposed to the public Internet or unauthorized tenants.
+- ACL/key patterns and OS permissions match security baselines.
+- Replica backups are classified and encrypted identically to primary backups.
+- Failover promotions do not drift TLS/ACL/backup policies.
+- Secret rotation works across reconnects, resyncs, and failovers.
 
-### 12.1. Key đã xóa trên primary không có nghĩa replica xóa ngay
+### 12.1. Keys deleted on primary are not guaranteed gone immediately on replicas
 
-Replica có thể lag, network partition hoặc đang full sync; xóa đã ACK trên primary chưa chắc replica đã áp dụng tại thời điểm bạn truy vấn. Và dù key đã được xóa trên replica, **backup cũ vẫn độc lập**.
+Replicas can lag, suffer network partitions, or perform full syncs; a primary-ACKed `DEL` may not yet apply on a queried replica. Even once deleted on the replica, **older backups stay independent**.
 
-### 12.2. Sentinel và Redis Cluster
+### 12.2. Sentinel and Redis Cluster
 
-Sentinel là control plane cho primary/replica không sharding. Redis Cluster chia 16.384 hash slots thành shards; mỗi primary/replica giữ dữ liệu của shard tương ứng. Một RDB của P1 **không** là backup toàn cluster. Nhiều snapshot của các shards ở những thời điểm khác nhau không tự tạo global transactionally consistent snapshot.
+Sentinel is the control plane for unsharded primary/replica setups. Redis Cluster partitions 16,384 hash slots across shards; each primary/replica holds its shard's data. An RDB from P1 is **not** a full cluster backup. Snapshots taken on separate shards at different times do not form a globally transactionally consistent snapshot.
 
 ### 12.3. Resharding
 
-Key có thể chuyển giữa source/destination bằng các cơ chế migration của Cluster; dữ liệu đi qua mạng và có thể xuất hiện trong artifact của cả hai nodes ở các thời điểm khác nhau. Không giả định “key chỉ từng nằm ở một node” khi đánh giá xóa dữ liệu.
+Keys migrate between source/destination nodes via Cluster migration mechanisms; data crosses the network and can appear in artifacts on both nodes at different times. Never assume "a key ever lived on only one node" when evaluating data deletion.
 
-## 13. Full sync, diskless replication và traffic nhạy cảm
+## 13. Full sync, diskless replication, and sensitive traffic
 
-Khi không thể PSYNC partial bằng replication backlog/history, Redis cần full synchronization, có thể tạo/truyền ảnh RDB của dataset. Cấu hình `repl-diskless-sync` có thể cho child stream snapshot trực tiếp qua network thay vì ghi file RDB trung gian trên primary.
+When partial `PSYNC` via replication backlog/history is impossible, Redis performs full synchronization, generating/streaming an RDB snapshot. `repl-diskless-sync` lets a forked child stream snapshots directly over the network without writing an intermediate RDB file on primary disk.
 
-**Diskless ≠ encrypted.** Nó thay cách truyền snapshot nhưng không cấp TLS. Phải kiểm soát client/replica network, encryption và authentication.
+**Diskless ≠ encrypted.** It changes snapshot delivery, not TLS encryption. Enforce network controls, encryption, and authentication across client/replica links.
 
 ```redis
 INFO replication
@@ -350,34 +350,34 @@ CONFIG GET repl-diskless-sync
 CONFIG GET repl-backlog-size
 ```
 
-Các lệnh chỉ đọc này trên Redis OSS có thể hỗ trợ xác định replication mode, nhưng không chứng minh đường truyền thật đang được mã hóa. Muốn chứng minh cần deployment/cert/network evidence.
+These read-only Redis OSS commands inspect replication mode, yet do not prove live links are encrypted. Proof requires deployment/cert/network evidence.
 
-### 13.1. Replication backlog cũng có dữ liệu lịch sử ngắn hạn
+### 13.1. Replication backlog holds short-term history too
 
-Primary có backlog/output buffers giữ bytes phục vụ replica. Chúng có thể chứa biểu diễn những writes đã xảy ra; đừng coi việc xóa key đã xóa an toàn mọi bytes trong buffers.
+Primaries maintain backlog/output buffers holding bytes for replicas. These hold representations of past writes; never assume deleting a key wipes all traces in buffers.
 
-### 13.2. Full sync không thay backup
+### 13.2. Full sync does not replace backups
 
-Ảnh dataset được truyền để replica bắt kịp không mặc định là archive có retention, access audit và restore guarantee. HA và backup/DR là hai đường bảo vệ cần thiết kế riêng.
+Dataset images streamed for replica catch-up do not serve as archives with retention, access audits, and restore guarantees. HA and backup/DR are two separate protective pillars.
 
-## 14. RAM ngoài Redis: swap, dumps và hạ tầng
+## 14. RAM beyond Redis: swap, dumps, and infrastructure
 
-| Nơi có thể chứa dữ liệu | Nguy cơ | Biện pháp |
+| Where data can reside | Risk | Countermeasure |
 | --- | --- | --- |
-| OS swap | Trang RAM ra disk | Tối ưu RAM, swap encryption/chính sách OS |
-| Core dump | Crash snapshot process memory | Giới hạn/disable theo policy, access và encryption |
-| Java heap dump | Plaintext và keys trong JVM | Bảo vệ debug/actuator, không xuất tự phát |
-| VM/host snapshot | Cả memory/disk được sao chép | Cloud IAM, region, encryption |
-| Container/runtime | Host privilege có thể đọc namespace | Hardening/isolation, least privilege |
-| Fork COW | Child giữ ảnh dữ liệu tại thời điểm fork | Bảo vệ RDB/AOF và snapshot |
-| Support bundle | Logs/diagnostic dumps | DLP/redaction, secure transfer |
-| Third-party monitoring | Raw key/value/arguments | Data minimization và RBAC |
+| OS swap | RAM pages written to disk | Size RAM properly, swap encryption/OS policies |
+| Core dumps | Process memory crash snapshots | Restrict/disable per policy, access control, encryption |
+| Java heap dumps | Plaintext and keys in JVM | Protect debug/actuator endpoints; prevent ad-hoc dumps |
+| VM/host snapshots | Entire memory/disk copied | Cloud IAM, region controls, encryption |
+| Container/runtime | Host privileges can read namespaces | Hardening/isolation, least privilege |
+| Fork COW | Child retains point-in-time memory snapshot | Protect RDB/AOF and snapshots |
+| Support bundles | Logs/diagnostic dumps | DLP/redaction, secure transfer |
+| Third-party monitoring | Raw keys/values/arguments | Data minimization and RBAC |
 
-Tắt swap có thể giảm một số rủi ro/latency nhưng cũng ảnh hưởng memory sizing; không tự chỉnh sysctl/container runtime từ một bài học. Redis ACL không ngăn host root đọc RAM.
+Disabling swap can reduce certain risks/latency yet impacts memory sizing; never tweak sysctl/container runtimes purely from a lesson text. Redis ACL cannot stop host root from reading RAM.
 
-## 15. TLS: bảo vệ dữ liệu đang truyền
+## 15. TLS: protecting data in transit
 
-Redis OSS có TLS tùy build và cấu hình cho **client connections, replication links và Cluster bus**. Xem toàn bộ:
+Redis OSS supports TLS depending on build/config for **client connections, replication links, and Cluster bus**. View the full picture:
 
 ```mermaid
 flowchart LR
@@ -387,76 +387,76 @@ flowchart LR
  P -->|"Encrypted backup transfer"| O["Object storage"]
 ```
 
-- Java→Redis: xác thực server certificate, hostname và CA; không tắt verification.
-- Primary→replica: cần TLS và auth giữa nodes.
-- Cluster bus: áp TLS config/phân vùng mạng phù hợp.
-- Admin/monitoring connections: giới hạn ACL/TLS.
-- Backup/upload/restore: TLS cho object storage/network.
-- Sentinel/discovery: bảo vệ endpoints và credentials đúng phiên bản.
+- Java→Redis: verify server certificate, hostname, and CA; never disable verification.
+- Primary→replica: enforce TLS and node-to-node authentication.
+- Cluster bus: apply TLS settings and network segmentation.
+- Admin/monitoring connections: restrict ACLs/TLS.
+- Backup/upload/restore: TLS to object storage/network.
+- Sentinel/discovery: protect endpoints and credentials per version.
 
-**AUTH/ACL không thay TLS.** Ngược lại TLS không thay kiểm soát quyền GET/SET/backup. Đừng đưa password vào command line/shell history hoặc URI được log.
+**`AUTH`/ACL does not replace TLS.** Conversely, TLS does not replace `GET`/`SET`/backup access control. Never place passwords in CLI flags/shell history or logged URIs.
 
-## 16. Mã hóa at rest: bảo vệ đúng trust boundary
+## 16. Encryption at rest: guarding the right trust boundary
 
-| Công nghệ | Giúp bảo vệ | Không tự bảo vệ |
+| Technology | Protects | Does not protect by itself |
 | --- | --- | --- |
-| TLS | Traffic trên đường truyền | Admin có quyền đọc RAM/snapshot |
-| Volume/disk encryption | Raw block device/SSD bị lấy | Process/user có quyền đọc file khi mount |
-| Object storage KMS encryption | Object bytes ở storage | Principal có quyền `GetObject` + decrypt |
-| Application-layer encryption | Redis/RDB/AOF/backup chỉ giữ ciphertext value | Lộ key, metadata, app plaintext |
-| Tokenization/opaque IDs | Không đưa PII/token raw vào cache | Token vault hoặc mapping bị lộ |
-| HMAC lookup | Giảm lộ raw token trong key/index | KMS/HMAC key bị compromise |
+| TLS | Traffic in transit | Admins reading RAM/snapshots |
+| Volume/disk encryption | Raw block devices/SSDs stolen | Processes/users permitted to read mounted files |
+| Object storage KMS encryption | Object bytes at rest in storage | Principals granted `GetObject` + decrypt |
+| Application-layer encryption | Redis/RDB/AOF/backups store only ciphertext values | Key names, metadata, app plaintext |
+| Tokenization/opaque IDs | Keeps raw PII/tokens out of cache | Compromised token vault or mapping |
+| HMAC lookups | Reduces raw token exposure in keys/indexes | Compromised KMS/HMAC keys |
 
-### 16.1. Redis OSS RDB/AOF không tự “AES encrypt” bằng ACL password
+### 16.1. Redis OSS RDB/AOF do not "AES encrypt" using ACL passwords
 
-Redis OSS serialization không phải cơ chế mã hóa payload bằng mật khẩu Redis. Để bảo vệ backup OSS, dùng volume/object/KMS encryption hoặc mã hóa ở tầng ứng dụng; kết hợp IAM, lifecycle và audit.
+Redis OSS serialization does not encrypt payloads using the Redis password. To protect OSS backups, use volume/object/KMS encryption or application-layer encryption combined with IAM, lifecycles, and auditing.
 
-### 16.2. Redis Cloud khác Redis OSS
+### 16.2. Redis Cloud differs from Redis OSS
 
-Tài liệu Redis Cloud mô tả dữ liệu persistent **được mã hóa at rest**, keys mặc định do cloud provider quản lý và có tùy chọn customer-managed/self-managed encryption keys theo plan. Nhưng backup export, file được tải về, access/unwrap permissions và các bản sao khác vẫn phải được kiểm soát.
+Redis Cloud docs describe persistent data as **encrypted at rest**, with keys default-managed by the cloud provider and optional customer-managed/self-managed keys per plan. Even so, exported backups, downloaded files, unwrap/access permissions, and secondary copies still require controls.
 
-### 16.3. Mã hóa không thay access control
+### 16.3. Encryption does not replace access control
 
-Redis mở volume để phục vụ clients, nên admin/app có quyền đọc plaintext (nếu value chưa được mã hóa ở tầng ứng dụng) vẫn có thể đọc dữ liệu. Encryption at rest và least privilege cần được áp dụng cùng nhau.
+Redis opens volumes to serve clients, so admins/apps authorized to read plaintext (unless encrypted at the app layer) can still read data. Encryption at rest and least privilege must work together.
 
-## 17. Mã hóa payload ở tầng ứng dụng trước Redis
+## 17. Encrypting payloads at the application layer before Redis
 
-Khi dữ liệu nhạy cảm buộc phải cache, ứng dụng có thể mã hóa **trước khi SET**:
+When sensitive data must be cached, apps can encrypt **before `SET`**:
 
 ```text
 Java:
-  authorize tenant / reduce fields
-  -> get DEK via KMS envelope design
+  authorize tenant / minimize fields
+  -> obtain DEK via KMS envelope design
   -> AEAD encrypt (AES-GCM)
   -> SET ciphertext bytes
 
 Redis RAM / replica / RDB / AOF / backup:
   ciphertext value + plaintext metadata/key/TTL
 
-Java đủ quyền:
+Authorized Java:
   GET ciphertext -> resolve key version -> verify/decrypt
 ```
 
-### 17.1. Lợi ích
+### 17.1. Benefits
 
-Một người chỉ lấy được snapshot Redis mà **không có key giải mã** không thể đọc value plaintext theo giả định thuật toán và KMS vận hành đúng. Có thể tăng bảo vệ trước việc backup/object storage bị lộ.
+Someone obtaining a Redis snapshot **without decryption keys** cannot read plaintext values assuming sound algorithms and KMS operations. This strengthens defense against backup/object-storage leaks.
 
-### 17.2. Giới hạn
+### 17.2. Limitations
 
-- Key name, length, TTL, access patterns vẫn lộ.
-- Java memory vẫn có plaintext; quyền KMS rất nhạy.
-- Redis không thực thi trực tiếp `HINCRBY`/`ZINCRBY`/`FT.SEARCH` trên ciphertext để giữ semantics plaintext.
-- Tăng CPU/latency và độ phức tạp failure/rotation.
-- KMS outage có thể làm cache data không decrypt được.
-- Redis không tự bảo đảm integrity/authorization của dữ liệu ở cấp business.
+- Key names, lengths, TTLs, and access patterns remain exposed.
+- Java memory still holds plaintext; KMS permissions become highly sensitive.
+- Redis cannot run `HINCRBY`/`ZINCRBY`/`FT.SEARCH` natively on ciphertext with plaintext semantics.
+- Adds CPU/latency and rotation/failure complexity.
+- KMS outages can prevent decrypting cached data.
+- Redis cannot enforce business-level integrity/authorization automatically.
 
-### 17.3. Tránh tự chế mã hóa
+### 17.3. Avoid homegrown cryptography
 
-Không dùng base64/XOR/“encrypt” bằng SHA-256; không dùng AES-ECB cho dữ liệu cấu trúc; với AES-GCM **không tái sử dụng nonce dưới cùng key**, phải kiểm tra authentication tag và bảo vệ key khỏi source/log/Redis.
+Never "encrypt" with Base64, XOR, or SHA-256; never use AES-ECB on structured data; with AES-GCM **never reuse a nonce under the same key**, always verify the authentication tag, and keep keys out of source/logs/Redis.
 
-## 18. Ví dụ Java AES-GCM với key do KMS cấp
+## 18. Java AES-GCM example with KMS-supplied keys
 
-Envelope minh họa: `[version:1][nonce:12][ciphertext+GCM tag]`. Đây là ví dụ **dữ liệu tổng hợp**, không chứa khóa production.
+Illustrative envelope: `[version:1][nonce:12][ciphertext+GCM tag]`. Example uses **synthetic data** and no production keys.
 
 ```java
 import java.nio.ByteBuffer;
@@ -475,7 +475,7 @@ public final class RedisPayloadCipher {
     public byte[] encrypt(byte[] plaintext, SecretKey key, String context)
             throws Exception {
         byte[] nonce = new byte[NONCE_LENGTH];
-        secureRandom.nextBytes(nonce); // Không trùng với cùng key.
+        secureRandom.nextBytes(nonce); // Must never collide under same key.
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, key,
                 new GCMParameterSpec(TAG_BITS, nonce));
@@ -501,19 +501,19 @@ public final class RedisPayloadCipher {
         cipher.init(Cipher.DECRYPT_MODE, key,
                 new GCMParameterSpec(TAG_BITS, nonce));
         cipher.updateAAD(context.getBytes(StandardCharsets.UTF_8));
-        return cipher.doFinal(sealed); // Sai tag/AAD -> fail.
+        return cipher.doFinal(sealed); // Wrong tag/AAD -> fails.
     }
 }
 ```
 
-### 18.1. Lưu ciphertext bằng Jedis
+### 18.1. Storing ciphertext with Jedis
 
 ```java
 import java.nio.charset.StandardCharsets;
 import redis.clients.jedis.Jedis;
 
-// pool dùng ACL/TLS, key do KMS/envelope service cấp.
-// Các biến dưới đây được inject từ lớp cấu hình đã bảo vệ.
+// pool uses ACL/TLS; key supplied by KMS/envelope service.
+// Variables below are injected from a protected configuration layer.
 try (Jedis jedis = pool.getResource()) {
     byte[] redisKey = "lab:security:009:{tenant-demo}:profile"
             .getBytes(StandardCharsets.UTF_8);
@@ -524,235 +524,235 @@ try (Jedis jedis = pool.getResource()) {
     jedis.set(redisKey, ciphertext);
     byte[] stored = jedis.get(redisKey);
     byte[] decoded = payloadCipher.decrypt(stored, dataKey, aad);
-    // Không log decoded hoặc dataKey.
+    // Never log decoded or dataKey.
 }
 ```
 
-`pool`, `payloadCipher` và `dataKey` được khởi tạo bên ngoài đoạn minh họa. Để dùng production cần định dạng envelope có **key ID, version/algorithm**, giới hạn số encrypts mỗi DEK, key rotation, nonce policy, tampering tests và lỗi KMS rõ ràng. Dùng AAD để bind ciphertext vào tenant/record context; không dùng AAD như một bí mật.
+`pool`, `payloadCipher`, and `dataKey` are initialized outside this illustrative snippet. Production envelopes need **key ID, version/algorithm**, per-DEK encryption volume caps, key rotation, nonce policies, tampering tests, and explicit KMS error handling. Use AAD to bind ciphertext to tenant/record context; never treat AAD as secret.
 
-### 18.2. Nonce và plaintext copies
+### 18.2. Nonces and plaintext copies
 
-96-bit random nonce phù hợp nhiều use cases nhưng có xác suất va chạm; cần định mức khối lượng mã hóa/DEK và rotation để kiểm soát rủi ro. JVM/Cipher có thể tạo nhiều byte arrays, nên không hứa một lần `Arrays.fill` làm sạch mọi bản sao.
+A 96-bit random nonce fits many cases yet carries collision probability; bound encryptions per DEK and rotate keys to control risk. JVM/`Cipher` can allocate multiple byte arrays, so never promise one `Arrays.fill` wipes every memory copy.
 
-## 19. Key management và rotation
+## 19. Key management and rotation
 
-Một mô hình envelope encryption:
+An envelope encryption model:
 
-- **DEK (data encryption key):** mã hóa payload.
-- **KEK/KMS key:** bảo vệ DEK, điều khiển quyền unwrap.
-- **Key ID/version:** xác định key đúng cho ciphertext cũ.
-- **Policy:** tenant/record scope, rotation, audit, retention.
-- **Key availability:** khi KMS unavailable, ứng dụng cần policy fail-closed/fallback được xác định.
+- **DEK (data encryption key):** encrypts payloads.
+- **KEK/KMS key:** protects DEKs and governs unwrap rights.
+- **Key ID/version:** identifies the right key for older ciphertext.
+- **Policy:** tenant/record scope, rotation, auditing, retention.
+- **Key availability:** when KMS is unavailable, define fail-closed vs. fallback policies explicitly.
 
-### 19.1. Backup cũ phải có key cũ
+### 19.1. Old backups need old keys
 
-Backup tạo khi key v1 đang dùng có thể cần key v1 để restore. Nếu hủy v1 trước khi hết backup retention, restore có thể không giải mã được. Nếu giữ v1 vô thời hạn, exposure tăng. Phải đồng bộ key lifecycle với retention, legal hold và restore drill.
+Backups created under key `v1` may need key `v1` to restore. Destroying `v1` before backup retention ends breaks restores. Keeping `v1` forever widens exposure. Synchronize key lifecycles with retention, legal holds, and restore drills.
 
-### 19.2. Crypto-erasure có phạm vi
+### 19.2. Scoped crypto-erasure
 
-Hủy DEK per-tenant đúng cách có thể làm ciphertext tenant đó không còn đọc được, nhưng:
-- Dữ liệu plaintext có thể đã vào logs/exports khác.
-- Shared key cho nhiều tenants không thể hủy riêng một tenant.
-- KMS key backups và cached unwrap permissions cần được kiểm soát.
-- Bản sao đã decrypt không tự mất đi.
-- Crypto-erasure không đồng nghĩa secure wipe vật lý.
+Properly destroying a per-tenant DEK renders that tenant's ciphertext unreadable, yet:
+- Plaintext may already have reached logs/exports.
+- Shared multi-tenant keys cannot be destroyed for one tenant alone.
+- KMS key backups and cached unwrap permissions require controls.
+- Already-decrypted copies do not vanish automatically.
+- Crypto-erasure does not equal physical secure wiping.
 
-**Không tuyên bố crypto-erasure là bằng chứng mọi byte đã bị xóa ở mức vật lý.**
+**Never claim crypto-erasure proves all physical bytes were overwritten.**
 
-## 20. ACL và phân vùng mạng cho hệ thống có PII
+## 20. ACLs and network segmentation for PII systems
 
-Redis ACL (Redis 6+) có thể giới hạn user theo commands và key patterns. Nhưng quyền Redis chỉ là **một lớp**: host admin, backup identity và ứng dụng đã được cấp quyền vẫn có đường đọc dữ liệu khác.
+Redis ACL (Redis 6+) restricts users by commands and key patterns. Yet Redis permissions are only **one layer**: host admins, backup identities, and permitted apps retain other read paths.
 
-Những nguyên tắc cần dùng:
-1. Mỗi service một Redis identity riêng, không dùng chung admin/default account.
-2. Chỉ cấp `GET`, `SET`, `HGET`, `XADD`... đúng nhu cầu và key patterns phù hợp.
-3. Không cấp `MONITOR`, `CONFIG`, `DEBUG`, `MODULE`, `ACL`, `FLUSHALL`, `SAVE` hoặc backup admin cho account ứng dụng nếu không thật sự cần.
-4. Redis endpoint chỉ mở cho trusted networks/services; không đưa trực tiếp ra Internet.
-5. Bật TLS, xác minh certificates và bảo vệ credentials bằng secrets manager.
-6. ACL của replica và node mới sau failover phải tuân theo policy tương đương primary.
-7. Tách quyền Redis data plane, host/volume admin và backup/KMS operations.
-8. Có quyền tạm thời kiểu break-glass cho sự cố, kèm approval, expiry và audit.
+Apply these principles:
+1. Give each service its own Redis identity; never share admin/default accounts.
+2. Grant only required `GET`, `SET`, `HGET`, `XADD`... and matching key patterns.
+3. Never grant `MONITOR`, `CONFIG`, `DEBUG`, `MODULE`, `ACL`, `FLUSHALL`, `SAVE`, or backup admin rights to app accounts unnecessarily.
+4. Expose Redis endpoints only to trusted networks/services; never directly to the Internet.
+5. Enable TLS, verify certificates, and manage credentials in secrets managers.
+6. Ensure replica and post-failover primary ACLs match primary policy.
+7. Separate Redis data-plane rights, host/volume admin rights, and backup/KMS operations.
+8. Maintain time-bounded break-glass access for incidents with approval, expiry, and auditing.
 
-### 20.1. ACL key patterns không là tenant isolation tuyệt đối
+### 20.1. ACL key patterns are not absolute tenant isolation
 
-Một pattern quá rộng có thể cho phép đọc dữ liệu tenant khác; ứng dụng có thể tạo sai prefix. Thêm vào đó, một backup của instance dùng chung có thể chứa dữ liệu của nhiều tenants bất kể ACL từng tenant. Khi yêu cầu isolation nghiêm ngặt, cân nhắc tách Redis instance/shard/backup domain.
+An overly broad pattern allows reading another tenant's keys; apps can construct faulty prefixes. Moreover, a shared instance's backup holds all tenants' data regardless of per-tenant ACLs. For strict isolation, consider separate Redis instances/shards/backup domains.
 
-### 20.2. Ví dụ mô tả quyền, không phải cấu hình để copy
+### 20.2. Descriptive privilege example, not copy-paste config
 
 ```text
 catalog-api:
-  GET/SET theo namespace catalog:*
+  GET/SET in namespace catalog:*
   MONITOR/CONFIG/ACL/backup commands: DENIED
 
 session-api:
-  GET/SET/EXPIRE trong namespace session:*
-  Không đọc global keys
+  GET/SET/EXPIRE in namespace session:*
+  No global key reads
 
 metrics-agent:
-  INFO/health commands được duyệt
-  Không có quyền đọc raw payload/backup
+  Approved INFO/health commands
+  No raw payload/backup reads
 
 backup-agent:
-  Quyền đặc biệt theo job, không dùng trong ứng dụng
-  IAM/KMS scope tối thiểu và audit
+  Dedicated job rights, never used in apps
+  Minimal IAM/KMS scope and auditing
 ```
 
-Không lấy ví dụ này làm Redis ACL syntax hoàn chỉnh; thực thi cần xác minh commands và categories theo Redis version và tổ chức.
+Do not copy this directly as valid Redis ACL syntax; verify exact commands and categories against your Redis version and organizational standards.
 
-## 21. Logs và tracing: bản sao dữ liệu ngoài Redis
+## 21. Logs and tracing: data copies outside Redis
 
-Một hệ thống có encrypted RDB/AOF vẫn có thể lộ raw data qua logs. Đặc biệt `MONITOR` có thể stream commands/arguments; `SLOWLOG` có thể giữ args của lệnh chậm; Java instrumentation có thể log Redis key/value/URI.
+A system with encrypted RDB/AOF can still leak raw data in logs. Specifically, `MONITOR` streams commands/arguments, `SLOWLOG` stores arguments of slow commands, and Java instrumentation can log Redis keys/values/URIs.
 
-| Bề mặt | Dữ liệu có thể lộ | Kiểm soát |
+| Surface | Data that can leak | Control |
 | --- | --- | --- |
-| `MONITOR` | Raw command stream, key names, values | Không bật dài hạn, hạn chế quyền |
-| `SLOWLOG` | Slow command arguments/keys | Quyền/retention, không export raw |
-| Java debug logs | DTO, request body, JWT, exception | Structured redaction, deny sensitive fields |
-| OpenTelemetry | `db.statement` hoặc key/arguments | Tên operation, safe attributes |
-| `CLIENT LIST` | Service addresses/client names | Access control, không public |
-| Core/support bundle | Memory fragments và configs | Secure storage/transfer |
-| CI/CD pipeline | Password trong lệnh/env/URI | Secrets manager, no echo, masking test |
-| Backup job | Signed URL, object path, KMS identifiers | Logs chỉ metadata an toàn |
+| `MONITOR` | Raw command stream, key names, values | Never leave enabled long-term; restrict rights |
+| `SLOWLOG` | Slow command arguments/keys | Restrict access/retention; never export raw |
+| Java debug logs | DTOs, request bodies, JWTs, exceptions | Structured redaction, deny sensitive fields |
+| OpenTelemetry | `db.statement` or keys/arguments | Operation names, safe attributes |
+| `CLIENT LIST` | Service addresses/client names | Access control, never public |
+| Core/support bundles | Memory fragments and configs | Secure storage/transfer |
+| CI/CD pipelines | Passwords in flags/env/URIs | Secret managers, no echo, masking checks |
+| Backup jobs | Signed URLs, object paths, KMS IDs | Log safe metadata only |
 
-### 21.1. Redaction tự động không đủ cho custom data
+### 21.1. Automated redaction alone is insufficient for custom data
 
-Redis có thể che một số commands/arguments nhạy cảm theo version, nhưng không biết `SET cache:foo <json-customer>` đang chứa PII. Chặn logging raw payload **ngay tại ứng dụng**; không chỉ kỳ vọng lọc sau khi dữ liệu đã đi tới log aggregator.
+Redis may mask certain sensitive command arguments depending on version, yet does not know `SET cache:foo <json-customer>` contains PII. Prevent logging raw payloads **at the application** rather than hoping downstream log aggregators scrub them.
 
-### 21.2. Không dùng user ID/token làm metric label
+### 21.2. Never use user IDs/tokens as metric labels
 
-Label có cardinality cao và lưu thông tin cá nhân qua metrics. Dùng `command=GET`, `service=profile-api`, `node_role=primary`, `result=timeout` thay vì raw key hoặc email.
+High-cardinality labels also leak personal identifiers through metrics. Emit `command=GET`, `service=profile-api`, `node_role=primary`, `result=timeout` instead of raw keys or emails.
 
-### 21.3. Redis Search/Vector và Streams
+### 21.3. Redis Search/Vector and Streams
 
-`FT.SEARCH` query text, `JSON.SET` payload, `XADD` fields hay embeddings có thể chứa dữ liệu riêng tư. Nếu cần search trên plaintext thì application encryption toàn bộ value có thể mâu thuẫn với yêu cầu; cần review field-level architecture, quyền index, lifecycle và dữ liệu gửi tới embedding model.
+`FT.SEARCH` query strings, `JSON.SET` payloads, `XADD` fields, and embeddings can contain private data. Full-value app encryption conflicts with plaintext search; review field-level architecture, index permissions, lifecycles, and what is sent to embedding models.
 
-## 22. Backup pipeline an toàn từ source đến restore
+## 22. Secure backup pipeline from source to restore
 
-Một backup phải được bảo vệ trong **toàn bộ chuỗi tạo–chuyển–lưu–giữ–khôi phục**.
+Backups must be protected across the **entire create–transfer–store–retain–restore chain**.
 
 ```mermaid
 flowchart LR
-    R["Redis RDB/AOF/online BACKUP"] --> A["Artifact set nhất quán"]
+    R["Redis RDB/AOF/online BACKUP"] --> A["Consistent artifact set"]
     A --> B["Encryption + integrity"]
     B --> C["TLS upload"]
     C --> D["Bucket/volume: KMS + IAM"]
     D --> E["Retention / offsite copy"]
-    E --> F["Restore test cô lập"]
+    E --> F["Isolated restore test"]
     F --> G["Validation + post-restore reconciliation"]
 ```
 
-Bộ tiêu chí tối thiểu:
-- Tạo backup artifacts **nhất quán** đúng Redis version.
-- Không sao chép AOF trong khi rewrite tạo một tập files thiếu manifest.
-- Backup role chỉ có quyền cần thiết, không dùng app credential.
-- Encryption at rest và in transit; KMS key tách khỏi payload.
-- Object storage không public; policy bucket/IAM, access logging, audit decrypt.
-- Integrity verification bằng cơ chế checksum/signature/authenticated encryption phù hợp.
-- Lưu giữ bản backup khác fault domain, region theo yêu cầu data residency.
-- Retention, versioning, immutable protections và legal hold được thống nhất.
-- Secure deletion theo lifecycle, kể cả old object versions/snapshots.
-- Recovery drills xác minh **restore được** và dữ liệu chỉ được dùng trong môi trường phù hợp.
+Minimum criteria:
+- Generate **consistent** backup artifacts per Redis version.
+- Never copy AOF mid-rewrite, yielding an inconsistent file set missing its manifest.
+- Backup role holds strictly needed rights, never app credentials.
+- Encryption at rest and in transit; KMS keys separated from payloads.
+- Non-public object storage; bucket/IAM policies, access logging, decrypt auditing.
+- Integrity checks via checksums/signatures/authenticated encryption.
+- Store backups across distinct fault domains and compliant data-residency regions.
+- Align retention, versioning, immutability, and legal holds.
+- Enforce lifecycle deletion including old object versions/snapshots.
+- Recovery drills confirm **restorability** and restrict restored data to appropriate environments.
 
-### 22.1. Mã hóa và integrity là hai kiểm tra khác nhau
+### 22.1. Encryption and integrity are two different checks
 
-Checksum cho biết artifact có thay đổi ngoài dự kiến, không mã hóa secrets. Encryption chống đọc trái phép nếu key/permissions đúng, không thay việc xác minh file set đầy đủ hoặc restore application hợp lệ.
+Checksums detect unexpected tampering, not encrypt secrets. Encryption stops unauthorized reads when keys/permissions hold, yet does not prove the file set is complete or application-restorable.
 
-### 22.2. Không để khóa mã hóa cùng quyền với backup
+### 22.2. Never co-locate encryption keys with backup read rights
 
-Nếu attacker có cả `GetObject` và `kms:Decrypt`, encryption at rest có thể không còn ngăn đọc plaintext. Tách grants/IAM roles, audit decrypt spikes và cách lưu wrapped DEKs. Không hardcode KMS credentials trong backup script hay CI logs.
+If an attacker holds both `GetObject` and `kms:Decrypt`, at-rest encryption no longer prevents reading plaintext. Separate IAM grants/roles, audit decrypt spikes, and protect wrapped DEKs. Never hardcode KMS credentials in backup scripts or CI logs.
 
-### 22.3. Copy snapshot không phải “đã thử khôi phục”
+### 22.3. Copying a snapshot is not "tested recovery"
 
-Backup job upload thành công chỉ chứng minh có tệp ở đích. Phải test restore version-compatible, schema, ACL/TLS, key management và kết quả nghiệp vụ; không giả định AOF/RDB không bị corrupt.
+A successful backup upload proves only that bytes landed at the destination. Test version-compatible restores, schemas, ACL/TLS, key management, and business correctness; never assume RDB/AOF files are uncorrupted.
 
-## 23. Retention: nhiều đồng hồ cùng chạy
+## 23. Retention: multiple clocks ticking simultaneously
 
-Một record có thể có các vòng đời độc lập:
+A single record can span independent lifecycles:
 
 ```text
-Redis key TTL        : 15 phút
-Replica data         : áp dụng async
-RDB backup           : snapshot mỗi giờ
-AOF incremental      : tới rewrite/lifecycle
-Offsite archive      : 30–90 ngày (minh họa)
-Object versions      : theo versioning policy
-Java logs            : theo log retention
-VM snapshots         : theo backup vận hành
-Legal hold           : theo quy trình bắt buộc
+Redis key TTL        : 15 minutes
+Replica data         : applied async
+RDB backup           : hourly snapshot
+AOF incremental      : until rewrite/lifecycle
+Offsite archive      : 30–90 days (illustrative)
+Object versions      : per versioning policy
+Java logs            : per log retention
+VM snapshots         : per ops backup policy
+Legal hold           : per mandatory hold process
 ```
 
-Đây là ví dụ chính sách giả định, không phải mặc định Redis. **TTL Redis không tự làm giảm thời gian lưu của RDB, AOF, backups, logs hoặc object versions.**
+These are hypothetical policy examples, not Redis defaults. **Redis TTL never shortens retention of RDBs, AOFs, backups, logs, or object versions.**
 
-### 23.1. Data inventory theo lineage
+### 23.1. Lineage-based data inventory
 
-Lập bảng cho mỗi loại dữ liệu:
-- Source of truth và key namespace.
-- Replicas/shards nào có thể chứa dữ liệu.
-- Có RDB/AOF không, backup xuất ở đâu, bao nhiêu phiên bản.
-- IAM roles được đọc, decrypt, restore.
-- Thời điểm xóa và ngoại lệ legal hold.
-- Khi khôi phục bản cũ cần reapply deletions nào.
+Document per data category:
+- Source of truth and key namespaces.
+- Which replicas/shards can hold the data.
+- Whether RDB/AOF runs, backup destinations, and version counts.
+- IAM roles permitted to read, decrypt, and restore.
+- Deletion timing and legal-hold exceptions.
+- Which deletions must reapply when restoring older backups.
 
-### 23.2. Object versioning và immutable backups
+### 23.2. Object versioning and immutable backups
 
-Versioning/immutability giúp chống ransomware nhưng cũng giữ lại bản cũ có dữ liệu đã xóa. Phải có retention/legal/privacy design rõ ràng. Không đặt retention vô thời hạn chỉ vì backup “rẻ”.
+Versioning/immutability defend against ransomware yet retain older copies of deleted data. Establish clear retention/privacy/legal designs; never set infinite retention just because storage seems "cheap."
 
-## 24. Khi người dùng yêu cầu xóa dữ liệu
+## 24. Handling user deletion requests
 
-Một yêu cầu xóa có thể cần phối hợp:
-1. Xác định identity/records liên quan mà không tạo thêm log chứa PII.
-2. Xóa hoặc vô hiệu hóa record ở database có thẩm quyền.
-3. Xóa cache keys/Stream messages/Search indexes phù hợp.
-4. Revoke token/permissions ngay theo risk/SLA.
-5. Tạo **tombstone/deletion ledger** bền vững nếu dùng để chống hồi sinh khi restore.
-6. Kiểm tra backup retention, encryption key scope và legal hold.
-7. Xử lý data exports/analytics/logs theo chính sách áp dụng.
-8. Xác nhận cleanup trên các replicas và nodes theo cơ chế chính thức, không ép reset cluster.
-9. Ghi bằng chứng timestamp, hệ thống, request ID và trạng thái, không log lại payload.
-10. Có workflow exceptions/legal review khi xóa vật lý ngay không khả thi.
+A deletion request often requires coordination:
+1. Identify affected identities/records without logging PII.
+2. Delete or deactivate records in the authoritative database.
+3. Delete matching cache keys/Stream messages/Search indexes.
+4. Revoke tokens/permissions promptly per risk/SLA.
+5. Maintain a durable **tombstone/deletion ledger** to prevent resurrection on restore.
+6. Check backup retention, encryption key scope, and legal holds.
+7. Handle data exports/analytics/logs per applicable policy.
+8. Confirm cleanup across replicas and nodes via official mechanisms, never forcing cluster resets.
+9. Record evidence (timestamp, system, request ID, status) without logging payloads.
+10. Follow exception/legal review workflows when immediate physical purge is infeasible.
 
-### 24.1. Xóa backup chung không phải phản ứng mặc định
+### 24.1. Wiping shared backups is not the default response
 
-Một backup có thể chứa hàng triệu bản ghi, phải giữ cho disaster recovery hoặc legal hold; xóa cả archive để xử lý một record có thể phá RPO/RTO. Cần quyết định với security/privacy/legal/SRE; có thể dùng retention đến hạn, crypto-erasure đúng phạm vi hoặc post-restore deletion controls.
+A backup holds millions of records needed for disaster recovery or legal holds; wiping entire archives for one record can break RPO/RTO. Decide with security/privacy/legal/SRE using retention expiry, scoped crypto-erasure, or post-restore deletion controls.
 
-### 24.2. Restore có thể “hồi sinh” dữ liệu
+### 24.2. Restores can "resurrect" deleted data
 
-Nếu khôi phục backup hai ngày trước, record đã bị xóa hôm qua có thể xuất hiện lại. Không mở dịch vụ restored ra production trước khi áp dụng deletion ledger và đối soát với nguồn có thẩm quyền.
+Restoring a two-day-old backup can reintroduce records deleted yesterday. Never expose restored services to production before replaying deletion ledgers and reconciling against authoritative sources.
 
-### 24.3. Định nghĩa đảm bảo chính xác
+### 24.3. Define exact guarantees
 
-“Key không còn trả qua GET”, “plaintext không còn giải mã được vì DEK bị hủy” và “mọi byte vật lý đã bị ghi đè trên mọi ổ lưu trữ” **không đồng nghĩa**. Báo cáo tuân thủ phải nói đúng loại kiểm soát đã kiểm chứng.
+"Key no longer returned by `GET`," "plaintext undecryptable because DEK was destroyed," and "every physical byte overwritten on all drives" **are not synonyms**. Compliance reports must state the exact verified control.
 
-## 25. Khác biệt Redis OSS, Redis Cloud và Redis Software
+## 25. Differences across Redis OSS, Redis Cloud, and Redis Software
 
-| Khía cạnh | Redis OSS tự quản lý | Redis Cloud/Software |
+| Aspect | Self-managed Redis OSS | Redis Cloud/Software |
 | --- | --- | --- |
-| Network/TLS | Tự cấu hình build, certificates, replication/cluster TLS | Provider controls, private connectivity |
-| ACL | Redis user/command/key patterns | Có thể thêm RBAC/identity ở control plane |
-| RDB/AOF | Tùy config/version, kiểm soát file trực tiếp | Provider persistence/backup options |
-| At rest | OS/volume/object encryption hoặc app-level | Redis Cloud mô tả at-rest encryption mặc định |
-| Key control | KMS/HSM của tổ chức | Keys do provider quản lý hoặc tùy chọn BYOK theo plan |
-| Online BACKUP 8.10 | Theo version/feature Redis OSS | Không suy khả dụng nếu provider không hỗ trợ |
-| File/host access | Host/operator có quyền trên artifacts | Provider shared responsibility |
-| DR/retention | Tự vận hành | Theo dịch vụ và plan |
+| Network/TLS | Self-configured builds, certs, replication/cluster TLS | Provider controls, private connectivity |
+| ACL | Redis user/command/key patterns | May add control-plane RBAC/identity |
+| RDB/AOF | Config/version dependent, direct file control | Provider persistence/backup options |
+| At rest | OS/volume/object encryption or app-level | Redis Cloud documents default at-rest encryption |
+| Key control | Org KMS/HSM | Provider-managed keys or optional BYOK per plan |
+| Online `BACKUP` 8.10 | Per Redis OSS version/features | Never assume availability unless provider supports |
+| File/host access | Host/operators access artifacts | Provider shared responsibility |
+| DR/retention | Self-operated | Per service and plan |
 
-**Không** mặc định một lệnh admin hay một cấu hình OSS có cùng hiệu lực/khả năng trên dịch vụ managed. Mỗi kết luận cần version, edition, provider settings và bằng chứng từ chính deployment.
+**Never** assume an OSS admin command or config behaves identically on managed services. Every conclusion requires exact version, edition, provider settings, and evidence from the deployment itself.
 
-## 26. Java Jedis: bảo vệ dữ liệu ở application boundary
+## 26. Java Jedis: protecting data at the application boundary
 
-Một service Java nên:
-- Lấy Redis credential từ secret manager, không hardcode.
-- Bật TLS và xác minh CA/hostname.
-- Chỉ gửi fields cần thiết thay vì cả object hồ sơ.
-- Tránh raw token/email trong key names.
-- Không log `jedis.get` result, Redis URI có password hoặc raw DTO.
-- Với dữ liệu nhạy cảm, encrypt value trước khi `SET` hoặc dùng opaque reference.
-- Kiểm soát Java heap dumps và debug endpoints.
-- Xử lý timeout có retry budget; không biến lỗi thành logs chứa payload.
-- Dùng tenant-aware authorization **trước** khi lấy key/decrypt data.
-- Dùng metrics theo command/result, không raw key.
+A Java service should:
+- Fetch Redis credentials from a secret manager, never hardcode.
+- Enable TLS and verify CA/hostnames.
+- Send only needed fields instead of entire profile objects.
+- Avoid raw tokens/emails in key names.
+- Never log `jedis.get` results, password-bearing Redis URIs, or raw DTOs.
+- Encrypt sensitive values before `SET` or store opaque references.
+- Restrict Java heap dumps and debug endpoints.
+- Handle timeouts within retry budgets; never turn errors into payload-leaking logs.
+- Enforce tenant-aware authorization **before** fetching/decrypting keys.
+- Emit metrics by command/result, never raw keys.
 
-### 26.1. Pseudocode log an toàn
+### 26.1. Safe logging pseudocode
 
 ```java
 long started = System.nanoTime();
@@ -762,20 +762,20 @@ try (Jedis jedis = pool.getResource()) {
                    System.nanoTime() - started);
 } catch (RuntimeException ex) {
     metrics.increment("redis.set.failure");
-    // Không đưa key/value/token/password vào error context.
+    // Never attach key/value/token/password to error context.
     throw ex;
 }
 ```
 
-`pool`/`metrics`/`redisKeyBytes` và `encryptedValueBytes` do service cung cấp; đoạn này minh họa nguyên tắc, không phải chương trình biên dịch độc lập. Exception message cũng có thể chứa thông tin kết nối; error exporter phải sanitize.
+`pool`, `metrics`, `redisKeyBytes`, and `encryptedValueBytes` are provided by the service; this illustrates the principle, not a standalone compilable program. Exception messages can also embed connection info; sanitize before exporting errors.
 
-### 26.2. Khi có Redis Cluster
+### 26.2. In Redis Cluster
 
-Một Cluster-aware client định tuyến key tới shard phù hợp; khi `MOVED`/`ASK` hoặc failover, topology có thể đổi. Observability cần phản ánh node/role mà không ghi raw key. Encryption envelope và ACL phải vẫn đúng trên primary mới/replicas.
+Cluster-aware clients route keys to the right shard; during `MOVED`/`ASK` or failovers, topology shifts. Observability should record node/role without raw keys. Encryption envelopes and ACLs must match across new primaries and replicas.
 
-## 27. Các lệnh quan sát an toàn
+## 27. Safe observation commands
 
-Trên **Redis OSS lab riêng** hoặc tài khoản được cấp quyền:
+On a **dedicated Redis OSS lab** or authorized account:
 
 ```redis
 PING
@@ -787,7 +787,7 @@ ROLE
 ACL WHOAMI
 ```
 
-Nếu ACL cho phép:
+If permitted by ACL:
 
 ```redis
 CONFIG GET appendonly
@@ -797,65 +797,65 @@ CONFIG GET dir
 CONFIG GET tls-port
 ```
 
-Các lệnh này giúp kiểm tra cấu hình Redis, **không chứng minh** snapshot/object storage thật đã mã hóa hoặc có lifecycle phù hợp. Cần kết hợp IAM, KMS, backup metadata và restore evidence.
+These inspect Redis configuration, **not prove** actual snapshots/object storage are encrypted or follow proper lifecycles. Combine with IAM, KMS, backup metadata, and restore evidence.
 
-### 27.1. Tránh tạo bản sao ngoài luồng
+### 27.1. Avoid off-channel copies
 
-Không download RDB/AOF của production vào laptop để “xem có dữ liệu nhạy cảm không”. Không dump `MONITOR`/`SLOWLOG` raw vào ticket hoặc paste error trace có token. Kiểm tra qua environment được phê duyệt và evidence không chứa payload.
+Never download production RDB/AOF files onto laptops to "check if sensitive data is inside." Never paste raw `MONITOR`/`SLOWLOG` dumps into tickets or stack traces with tokens. Inspect via approved environments using payload-free evidence.
 
-## 28. Metrics bảo mật và bằng chứng kiểm soát
+## 28. Security metrics and control evidence
 
-| Nhóm | Tín hiệu | Câu hỏi |
+| Area | Signal | Question |
 | --- | --- | --- |
-| Network | Redis port exposure, TLS errors | Có client ngoài trusted network không? |
-| ACL | NOPERM, admin actions, account changes | Quyền có vượt nguyên tắc least privilege? |
-| Replication | New replicas, failover, sync events | Node mới có bảo mật tương đương? |
-| Persistence | RDB/AOF status, failures | Có artifact mới cần bảo vệ? |
-| Backup storage | Object put/get/delete, versioning | Ai đã copy hoặc tải backup? |
-| KMS | Decrypt/unwrap spikes, grants/rotation | Có ai giải mã ngoài policy? |
-| DR | Restore jobs, region/target environment | Có clone sang môi trường kém bảo mật? |
-| Host | Swap/core dumps/VM snapshots | Có bản sao memory ngoài Redis? |
-| Logs | DLP cảnh báo raw key/token | Công cụ quan sát có rò rỉ data? |
-| Retention | Expired artifacts còn tồn tại | Lifecycle có thực sự được áp? |
-| Restore | Integrity/decrypt/TTL/tombstones | Có thể restore mà không hồi sinh data? |
+| Network | Redis port exposure, TLS errors | Are clients outside trusted networks reaching Redis? |
+| ACL | `NOPERM`, admin actions, account edits | Do privileges exceed least privilege? |
+| Replication | New replicas, failovers, sync events | Do new nodes match security baselines? |
+| Persistence | RDB/AOF status, failures | Were new artifacts created requiring protection? |
+| Backup storage | Object put/get/delete, versioning | Who copied or downloaded backups? |
+| KMS | Decrypt/unwrap spikes, grants/rotations | Is anyone decrypting outside policy? |
+| DR | Restore jobs, target region/environment | Were clones restored into lower-security tiers? |
+| Host | Swap/core dumps/VM snapshots | Do memory copies exist outside Redis? |
+| Logs | DLP alerts on raw keys/tokens | Is observability leaking data? |
+| Retention | Expired artifacts still present | Are lifecycles actually enforced? |
+| Restore | Integrity/decrypt/TTL/tombstones | Can restores run without resurrecting data? |
 
-Không coi `CONFIG GET appendonly` là bằng chứng đầy đủ về backup encryption hoặc security của cả cluster.
+Never treat `CONFIG GET appendonly` as proof of backup encryption or cluster-wide security.
 
-## 29. Runbook khi nghi Redis bị truy cập trái phép
+## 29. Runbook when unauthorized Redis access is suspected
 
-1. Ghi node/cluster, thời gian, accounts, network source và classes dữ liệu có thể bị ảnh hưởng.
-2. Kiểm tra firewall/VPC, TLS, ACL và credentials; khóa exposure theo incident approval.
-3. Thu thập metadata/audit logs qua secure channel, **không dump raw data** vào chat/ticket.
-4. Kiểm tra replica, backups, DR/test clones và support bundles cùng phạm vi.
-5. Đánh giá cần rotate/revoke token hoặc credentials nào, theo thứ tự tránh downtime.
-6. Kiểm tra integrity ở nguồn dữ liệu có thẩm quyền nếu có nguy cơ thay đổi.
-7. Bảo tồn bằng chứng theo legal/security policy.
-8. Khôi phục quyền, mạng, TLS và least privilege có kiểm soát.
-9. Theo dõi hành vi bất thường sau containment, kiểm thử lại.
-10. Viết báo cáo, cập nhật threat model và retention controls.
+1. Record nodes/clusters, timeframe, accounts, network sources, and potentially affected data classes.
+2. Inspect firewall/VPC, TLS, ACLs, and credentials; close exposures per incident approval.
+3. Gather metadata/audit logs over secure channels; **never dump raw data** into chats/tickets.
+4. Inspect replicas, backups, DR/test clones, and support bundles in scope.
+5. Determine which tokens/credentials must rotate/revoke in a downtime-avoiding order.
+6. Verify integrity against authoritative data sources if tampering is possible.
+7. Preserve evidence per legal/security policies.
+8. Restore controlled privileges, networking, TLS, and least privilege.
+9. Monitor for anomalies post-containment and re-test.
+10. Write postmortem, updating threat models and retention controls.
 
-Đừng bật MONITOR vô điều kiện trong incident: có thể làm phát sinh thêm stream chứa secrets.
+Never enable `MONITOR` unconditionally during an incident: it can generate extra secret-bearing streams.
 
-## 30. Runbook khi backup bị tải ra ngoài trái phép
+## 30. Runbook when a backup is exfiltrated
 
-1. Xác định backup IDs, object versions, region, loại RDB/AOF/MP-AOF và phạm vi tenants.
-2. Kiểm tra encryption state, KMS grants, ai có quyền decrypt.
-3. Truy vết object storage audit, IAM, signed URLs và backup job logs.
-4. Thu hồi credentials hoặc quyền bị lộ; đánh giá decrypt keys cần rotation.
-5. Kiểm tra khả năng kẻ tấn công có **đủ BASE/INCR/manifest** để restore hay không.
-6. Đánh giá plaintext copy, staging/test clones, local exports và old versions.
-7. Giữ evidence theo quy trình, không xóa vội làm hỏng điều tra.
-8. Phối hợp privacy/legal/incident response về notification obligations.
-9. Củng cố access policies, lifecycle, logging và encryption.
-10. Thực hiện restore drill, kiểm tra key rotation không phá khả năng DR.
+1. Identify backup IDs, object versions, region, RDB/AOF/MP-AOF types, and tenant scope.
+2. Check encryption status, KMS grants, and who holds decrypt rights.
+3. Audit object storage access, IAM, signed URLs, and backup job logs.
+4. Revoke exposed credentials or permissions; evaluate decrypt key rotation.
+5. Check whether the attacker obtained a **complete BASE/INCR/manifest** set capable of restoring.
+6. Assess plaintext copies, staging/test clones, local exports, and old object versions.
+7. Preserve evidence per procedure without rashly wiping investigative trails.
+8. Coordinate privacy/legal/incident response on notification duties.
+9. Harden access policies, lifecycles, logging, and encryption.
+10. Run a restore drill confirming key rotation did not break DR.
 
-**Mã hóa at rest không vô hiệu hóa rủi ro nếu attacker có cùng lúc ciphertext và quyền KMS decrypt.**
+**At-rest encryption does not neutralize risk if an attacker holds both ciphertext and KMS decrypt permissions.**
 
-## 31. Lab: vòng đời key bằng dữ liệu tổng hợp
+## 31. Lab: key lifecycle using synthetic data
 
-**Chỉ thực hiện trên Redis lab do bạn sở hữu hoặc được cấp phép.** Không dùng production/shared database, không đưa PII/token thật vào các lệnh.
+**Practice only on a Redis lab you own or are authorized to use.** Never use production/shared databases or pass real PII/tokens in commands.
 
-### 31.1. Tạo key lab và đọc TTL
+### 31.1. Create lab keys and read TTL
 
 ```redis
 SET lab:security:009:temporary "synthetic-only" EX 120
@@ -865,7 +865,7 @@ TTL lab:security:009:temporary
 GET lab:security:009:temporary
 ```
 
-### 31.2. Quan sát cấu hình không làm phát sinh snapshot
+### 31.2. Observe config without triggering snapshots
 
 ```redis
 INFO persistence
@@ -874,9 +874,9 @@ CONFIG GET appendonly
 CONFIG GET save
 ```
 
-Nếu bị `NOPERM`, dừng bước đó. Không yêu cầu quyền admin chỉ để làm lab.
+If `NOPERM` occurs, stop that step. Never request admin privileges just for a lab.
 
-### 31.3. Xóa key lab
+### 31.3. Delete lab keys
 
 ```redis
 UNLINK lab:security:009:temporary
@@ -884,199 +884,199 @@ UNLINK lab:security:009:profile
 EXISTS lab:security:009:temporary
 ```
 
-`EXISTS=0` chỉ chứng minh logical state của instance, **không** chứng minh xóa vật lý khỏi RDB/AOF/backup.
+`EXISTS=0` proves only instance logical state—**not** physical removal from RDB/AOF/backups.
 
-### 31.4. Những điều không làm
+### 31.4. What not to do
 
-Không `FLUSHALL`, không tải backup có dữ liệu thật, không tạo core dump hoặc buộc replica full sync, không tắt ACL/TLS, không gửi snapshot ra storage cá nhân và không thử mã hóa bằng keys production.
+Never run `FLUSHALL`, download backups containing real data, force core dumps or replica full syncs, disable ACL/TLS, upload snapshots to personal storage, or test encryption with production keys.
 
-## 32. Lab: kiểm tra encryption bằng Java dữ liệu giả
+## 32. Lab: verifying Java encryption with synthetic data
 
-1. Tạo một AES test key qua JCA `KeyGenerator`, không hardcode.
-2. Encrypt payload tổng hợp bằng AES-GCM với nonce mới.
-3. Ghi ciphertext vào Redis lab qua Jedis binary-safe API.
-4. GET rồi decrypt với đúng key/AAD, kiểm tra roundtrip.
-5. Sửa một byte ciphertext, xác nhận decrypt fail authentication.
-6. Dùng AAD tenant khác, xác nhận decrypt fail.
-7. Kiểm tra Redis key/TTL/length vẫn là metadata có thể thấy.
-8. Không log raw key/value/key material trong test.
-9. Xóa đúng lab key sau test.
-10. Mở rộng production cần envelope key ID/version và KMS rotation/restore test.
+1. Generate an AES test key via JCA `KeyGenerator`, never hardcoded.
+2. Encrypt a synthetic payload using AES-GCM with a fresh nonce.
+3. Write ciphertext to lab Redis via Jedis's binary-safe API.
+4. `GET` and decrypt with matching key/AAD to confirm roundtrip.
+5. Flip one byte of ciphertext and confirm decryption fails authentication.
+6. Pass a different tenant's AAD and confirm decryption fails.
+7. Observe that Redis key/TTL/length remain visible metadata.
+8. Never log raw keys/values/key material in tests.
+9. Delete only the lab keys afterward.
+10. Production scaling needs envelope key IDs/versions and KMS rotation/restore tests.
 
-Lab này chỉ xác nhận crypto behavior của code và Redis lưu ciphertext, không chứng minh mọi lớp network/host/backup đã an toàn.
+This lab verifies only crypto code behavior and Redis storing ciphertext; it does not prove network/host/backup layers are secure.
 
-## 33. Tình huống nghiệp vụ thường gặp
+## 33. Common business scenarios
 
-### 33.1. Session token
+### 33.1. Session tokens
 
-Không lưu raw bearer JWT trong tên key. Có thể dùng keyed digest từ token hoặc opaque random session ID, TTL ngắn và revoke ở authorization path có thẩm quyền. Replica stale có thể làm token đã revoke vẫn được chấp nhận nếu policy thiết kế sai.
+Never store raw bearer JWTs in key names. Use keyed digests of tokens or opaque random session IDs, short TTLs, and revocation at authoritative authorization paths. Stale replicas can keep revoked tokens accepted if policies are poorly designed.
 
 ### 33.2. Customer profile cache
 
-Chỉ cache fields UI cần; không biến Redis thành shadow database chứa toàn bộ hồ sơ. Opaque key, encryption, audit và deletion ledger phải hoạt động sau backup restore.
+Cache only fields the UI needs; never turn Redis into a shadow database holding entire profiles. Opaque keys, encryption, auditing, and deletion ledgers must function across backup restores.
 
-### 33.3. Streams job queue
+### 33.3. Streams job queues
 
-Nếu worker chỉ cần order ID, đừng đẩy full payment/customer payload vào `XADD`. Streams có retention/trim, replica/persistence/backup, không có bảo đảm xóa an toàn dữ liệu lịch sử chỉ bằng `XDEL`.
+If workers need only an order ID, never push full payment/customer payloads into `XADD`. Streams involve retention/trimming, replicas/persistence/backups, and offer no secure erasure of history via `XDEL` alone.
 
 ### 33.4. Search/Vector
 
-Embeddings và text queries có thể tiết lộ nội dung. Nếu encrypt toàn bộ fields, Redis không còn tìm kiếm plaintext theo cách thông thường. Tách search metadata đã được phê duyệt khỏi PII cần encrypt/đặt ở nguồn khác.
+Embeddings and text queries can reveal private content. Encrypting all fields prevents normal Redis plaintext search. Separate approved search metadata from PII that requires encryption or storage elsewhere.
 
 ### 33.5. Disaster recovery
 
-Restore snapshot cũ có thể hồi sinh record đã xóa sau snapshot. Chỉ mở traffic production sau restore validation, reapply tombstone/deletion ledger và kiểm tra KMS key versions.
+Restoring old snapshots can resurrect records deleted post-snapshot. Open production traffic only after restore validation, replaying tombstone/deletion ledgers, and verifying KMS key versions.
 
-## 34. Những nhầm lẫn nguy hiểm
+## 34. Dangerous misconceptions
 
-| Nhầm lẫn | Sai ở đâu | Cách đúng |
+| Misconception | Where it goes wrong | Right approach |
 | --- | --- | --- |
-| TTL hết thì mọi bytes đã mất | Backup/log/replica độc lập | Policy retention toàn bộ artifacts |
-| DEL zeroize RAM | Allocator không hứa ghi đè | Logical delete != secure erase |
-| UNLINK giải phóng toàn bộ memory ngay | Lazy freeing + OS reuse | Không suy từ một GET nil |
-| RDB là binary nên không đọc được | Có thể parse/restore | Mã hóa và hạn chế access |
-| AOF chỉ giữ value cuối | Lịch sử writes có old values | Kiểm soát AOF/backup lifecycle |
-| AOF rewrite xóa old backups | Không thay object versions | Retention riêng |
-| Redis 7 chỉ có một AOF | Multi-part AOF/manifest | Backup đúng file set |
-| BACKUP Redis 8.10 tự AES encrypt | Backup consistency != encryption | IAM/KMS riêng |
-| Redis Cloud mã hóa mọi bản export ngoài cloud | Export có lifecycle khác | Kiểm tra copy destinations |
-| Diskless replication nghĩa TLS | Hai đặc tính khác nhau | TLS replication links |
-| Replica không có dữ liệu nhạy cảm | Chứa bản sao của shard | Security parity |
-| ACL chặn host root đọc RAM | Không áp ở tầng OS | Host hardening |
-| TLS mã hóa backup file | TLS chỉ trên đường truyền | Encryption at rest |
-| Application encryption che cả key | Key/TTL/length lộ metadata | Opaque key/minimization |
-| Base64 là encryption | Chỉ encoding | AEAD và key management |
-| SHA-256 OTP ngắn khó brute force | Entropy thấp | Keyed HMAC/secret |
-| Hardcode AES key trong Java | Lộ source/images | KMS/secrets manager |
-| GCM nonce reuse vô hại | Phá security | Unique nonce/key policy |
-| Rotation key không ảnh hưởng restore | Old backups cần old keys | Key retention + drill |
-| Encrypted backup không cần IAM | Decrypt-capable principal còn | Least privilege/audit |
-| SLOWLOG/MONITOR an toàn để share | Có thể có arguments/PII | Secure telemetry |
-| Dev/test restore không nhạy cảm | Production data vẫn là PII | Masking/isolation |
-| Xóa production là đủ cho GDPR-like request | DR có thể hồi sinh data | Deletion ledger |
-| Xóa mọi backup ngay là đúng | Phá DR/legal hold | Privacy/legal/SRE policy |
+| Once TTL expires, all bytes are gone | Backups/logs/replicas are independent | Artifact-wide retention policies |
+| `DEL` zeroes RAM | Allocators do not promise overwrite | Logical deletion != secure erase |
+| `UNLINK` frees all memory instantly | Lazy freeing + OS reuse | Do not infer from `GET` nil |
+| RDB is binary so unreadable | Easily parsed/restored | Encrypt and restrict access |
+| AOF keeps only the last value | Write history retains old values | Control AOF/backup lifecycles |
+| AOF rewrite deletes old backups | Does not touch object versions | Separate retention |
+| Redis 7 has only one AOF file | Multi-part AOF/manifest | Back up full file set |
+| Redis 8.10 `BACKUP` auto-AES-encrypts | Backup consistency != encryption | Separate IAM/KMS |
+| Redis Cloud encrypts off-cloud exports | Exports follow separate lifecycles | Inspect copy destinations |
+| Diskless replication means TLS | Two distinct features | TLS replication links |
+| Replicas hold no sensitive data | Hold shard copies | Security parity |
+| ACL stops host root reading RAM | Not OS-layer enforcement | Host hardening |
+| TLS encrypts backup files | TLS is in-transit only | Encryption at rest |
+| App encryption hides keys too | Key/TTL/length expose metadata | Opaque keys/minimization |
+| Base64 is encryption | Mere encoding | AEAD and key management |
+| Unkeyed SHA-256 of short OTP resists brute force | Low entropy | Keyed HMAC/secrets |
+| Hardcode AES key in Java | Leaks via source/images | KMS/secrets manager |
+| GCM nonce reuse is harmless | Breaks confidentiality/authenticity | Unique nonce/key policies |
+| Key rotation never impacts restores | Old backups need old keys | Key retention + drills |
+| Encrypted backups need no IAM | Decrypt-capable principals remain | Least privilege/auditing |
+| `SLOWLOG`/`MONITOR` safe to share | Can hold arguments/PII | Secure telemetry |
+| Dev/test restores aren't sensitive | Prod data remains PII | Masking/isolation |
+| Deleting in prod satisfies GDPR-like requests | DR can resurrect data | Deletion ledgers |
+| Purging all backups immediately is right | Breaks DR/legal holds | Privacy/legal/SRE policy |
 
-## 35. Câu hỏi tự kiểm tra
+## 35. Self-check questions
 
-**Câu 1.** Vì sao `GET` trả nil sau TTL không bảo đảm dữ liệu biến mất ở mọi nơi?
+**Q1.** Why does `GET` returning nil after TTL not guarantee data vanished everywhere?
 
-**Câu 2.** Phân biệt xóa logic, memory reclaim, artifact deletion và crypto-erasure.
+**Q2.** Distinguish logical deletion, memory reclamation, artifact deletion, and crypto-erasure.
 
-**Câu 3.** `DEL` và `UNLINK` khác nhau gì? Lệnh nào bảo đảm zeroize mọi bytes?
+**Q3.** How do `DEL` and `UNLINK` differ? Which guarantees zeroizing all bytes?
 
-**Câu 4.** RDB snapshot và AOF incremental giữ dữ liệu nhạy cảm khác nhau ra sao?
+**Q4.** How do RDB snapshots and incremental AOF retain sensitive data differently?
 
-**Câu 5.** Redis 7+ multi-part AOF cần những file nào?
+**Q5.** Which files comprise Redis 7+ multi-part AOF?
 
-**Câu 6.** Nhóm `BACKUP` Redis OSS 8.10+ gồm những lệnh nào? Có tự encrypt không?
+**Q6.** Which commands belong to Redis OSS 8.10+ `BACKUP`? Do they encrypt automatically?
 
-**Câu 7.** Vì sao child `BGSAVE` có thể ghi key đã được parent xóa sau fork?
+**Q7.** Why can a `BGSAVE` child write a key the parent deleted post-fork?
 
-**Câu 8.** Replica có thể đọc dữ liệu cũ sau khi primary đã xử lý DEL không?
+**Q8.** Can a replica return stale data after the primary processed `DEL`?
 
-**Câu 9.** Diskless replication có ngăn đọc lén dữ liệu nếu thiếu TLS không?
+**Q9.** Does diskless replication prevent eavesdropping without TLS?
 
-**Câu 10.** Một RDB của một Cluster primary có là backup toàn cluster không?
+**Q10.** Is a single Cluster primary's RDB a full cluster backup?
 
-**Câu 11.** ACL, TLS và disk encryption bảo vệ những trust boundaries nào?
+**Q11.** Which trust boundaries do ACL, TLS, and disk encryption protect?
 
-**Câu 12.** Payload AES-GCM ciphertext vẫn có thể lộ metadata gì?
+**Q12.** What metadata can AES-GCM ciphertext payloads still expose?
 
-**Câu 13.** Vì sao không được reuse AES-GCM nonce với cùng key?
+**Q13.** Why must an AES-GCM nonce never be reused with the same key?
 
-**Câu 14.** AAD gắn tenant/record context đem lại tác dụng gì?
+**Q14.** What benefit does binding tenant/record context in AAD provide?
 
-**Câu 15.** Vì sao encrypt value làm khó Redis Hash increments/Search?
+**Q15.** Why does encrypting values complicate Redis Hash increments and Search?
 
-**Câu 16.** Lý do nên dùng keyed HMAC cho token lookup thay vì raw token key?
+**Q16.** Why use keyed HMAC for token lookups instead of raw token keys?
 
-**Câu 17.** Tại sao MONITOR/SLOWLOG không là nơi chứa dữ liệu an toàn?
+**Q17.** Why are `MONITOR`/`SLOWLOG` unsafe places for sensitive data?
 
-**Câu 18.** Java heap dumps ảnh hưởng gì dù Redis chỉ lưu ciphertext?
+**Q18.** How do Java heap dumps impact security even when Redis stores only ciphertext?
 
-**Câu 19.** Vì sao encrypted backup vẫn nguy hiểm nếu KMS decrypt credential lộ?
+**Q19.** Why are encrypted backups still dangerous if KMS decrypt credentials leak?
 
-**Câu 20.** Key rotation liên quan backup retention thế nào?
+**Q20.** How does key rotation relate to backup retention?
 
-**Câu 21.** Sau restore backup cũ, cần bước nào để tránh hồi sinh dữ liệu đã xóa?
+**Q21.** After restoring an old backup, what step prevents resurrecting deleted data?
 
-**Câu 22.** Có thể dùng một lệnh Redis để chứng minh secure erase mọi bản sao không?
+**Q22.** Can a single Redis command prove secure erasure across all copies?
 
-**Câu 23.** Vì sao restore drill là một phần của backup security?
+**Q23.** Why are restore drills part of backup security?
 
-**Câu 24.** Khi xảy ra backup leak, cần kiểm tra những thành phần nào ngoài backup file?
+**Q24.** On a backup leak, what else must be checked beyond the backup file itself?
 
-### Đáp án gợi ý
+### Suggested answers
 
-1. Replica, persistence, backups, logs, swap/dumps có vòng đời riêng.
-2. Xóa key; giải phóng allocations; hết đời files; hủy key giải mã đúng phạm vi.
-3. UNLINK lazyfree; không lệnh nào bảo đảm xóa vật lý mọi bản sao.
-4. RDB là point-in-time; AOF có thể giữ nhiều writes, kể cả old values.
-5. Base, incremental files và manifest.
-6. START/STATUS/LIST/SEAL/CLEANUP/ABORT; không thay IAM/encryption.
-7. Child giữ ảnh dataset tại thời điểm fork.
-8. Có thể nếu replication lag hoặc node lỗi; backup cũ còn độc lập.
-9. Không, cần TLS và authentication.
-10. Không; là bản của shard, thiếu global consistent snapshot mặc định.
-11. Redis commands; traffic; storage blocks.
-12. Key name, TTL, kích thước, patterns, client address.
-13. Reuse nonce làm suy yếu nghiêm trọng tính bí mật/xác thực của GCM.
-14. Giúp không chấp nhận ciphertext ở ngữ cảnh tenant/record khác.
-15. Redis không thấy plaintext để tính toán/index trực tiếp.
-16. Tránh lộ credential raw, bảo vệ trước offline guessing khi HMAC key giữ kín.
-17. Có thể chứa raw commands/keys/arguments hoặc PII.
-18. Plaintext sau decrypt vẫn nằm ở ứng dụng.
-19. Attacker có thể giải mã object khi có quyền KMS phù hợp.
-20. Backup cũ có thể cần key version cũ; hủy quá sớm phá restore.
-21. Reapply deletion ledger, đối soát với nguồn có thẩm quyền.
-22. Không; chỉ có thể đưa bằng chứng theo lớp/thiết kế.
-23. Xác minh integrity, key availability, access và tính đúng sau restore.
-24. KMS grants, object versions, IAM, replica, exports, logs và nơi DR.
+1. Replicas, persistence, backups, logs, swap/dumps have independent lifecycles.
+2. Key removal; freeing allocations; artifact expiry; destroying scoped decryption keys.
+3. `UNLINK` lazy-frees; neither guarantees physical erasure across all copies.
+4. RDB is point-in-time; AOF can retain sequential writes including old values.
+5. Base, incremental files, and manifest.
+6. `START`/`STATUS`/`LIST`/`SEAL`/`CLEANUP`/`ABORT`; do not replace IAM/encryption.
+7. Child preserves dataset state as of fork time.
+8. Yes, during replication lag or node failure; old backups remain independent.
+9. No; TLS and authentication are required.
+10. No; it covers one shard and lacks global transactional consistency by default.
+11. Redis commands; transit traffic; storage blocks.
+12. Key names, TTLs, sizes, access patterns, client addresses.
+13. Nonce reuse severely compromises GCM confidentiality and authenticity.
+14. Prevents accepting valid ciphertext inside the wrong tenant/record context.
+15. Redis cannot inspect plaintext to compute or index directly.
+16. Avoids leaking raw credentials and resists offline guessing when HMAC key stays secret.
+17. Can contain raw commands/keys/arguments or PII.
+18. Decrypted plaintext still lives in application memory.
+19. Attackers with KMS access can decrypt objects.
+20. Old backups may need old key versions; premature destruction breaks restores.
+21. Reapply deletion ledgers and reconcile against authoritative sources.
+22. No; only layered architectural/operational evidence suffices.
+23. Confirms integrity, key availability, access controls, and post-restore correctness.
+24. KMS grants, object versions, IAM, replicas, exports, logs, and DR locations.
 
-## 36. Checklist production
+## 36. Production checklist
 
-| Hạng mục | Tiêu chí nghiệm thu | Bằng chứng |
+| Item | Acceptance criterion | Evidence |
 | --- | --- | --- |
-| Data inventory | Biết fields/secrets/owners và mục đích cache | Classification |
-| Key naming | Không raw token/email/PII | Code review/tests |
-| Minimization | Chỉ lưu fields cần thiết | Schema review |
-| TTL | Phù hợp nghiệp vụ | Integration test |
-| Deletion | Không tái xuất records bị xóa sau restore | Deletion ledger |
-| Redis ACL | Service accounts least privilege | ACL review |
-| Network | Redis/replicas không public | Firewall/VPC evidence |
-| TLS | Client/replication/Cluster bus được bảo vệ | Cert/config checks |
-| Host | Swap/core dump/debug policies | OS audit |
-| Persistence | RDB/AOF được bảo vệ | INFO + disk controls |
-| MP-AOF | Backup đủ files, manifest hợp lệ | Restore test |
-| Redis 8.10 BACKUP | Chỉ dùng khi version hỗ trợ | Compatibility check |
+| Data inventory | Know cached fields/secrets/owners and purpose | Classification |
+| Key naming | No raw tokens/emails/PII | Code reviews/tests |
+| Minimization | Store only necessary fields | Schema review |
+| TTL | Aligned with business requirements | Integration test |
+| Deletion | Deleted records never resurrect post-restore | Deletion ledger |
+| Redis ACL | Least-privilege service accounts | ACL review |
+| Network | Redis/replicas non-public | Firewall/VPC evidence |
+| TLS | Client/replication/Cluster bus secured | Cert/config checks |
+| Host | Swap/core dump/debug policies enforced | OS audit |
+| Persistence | RDB/AOF protected | `INFO` + disk controls |
+| MP-AOF | Full file set + valid manifest backed up | Restore test |
+| Redis 8.10 `BACKUP` | Used only on supporting versions | Compatibility check |
 | At rest | KMS/volume/object encryption | Storage metadata |
 | App encryption | AEAD + AAD + version/nonce tests | Crypto tests |
-| KMS | Key rotation + access audit | Key policies |
-| Backup IAM | App account không đọc backup | Permission tests |
-| Backup retention | Có expiry và legal hold exceptions | Lifecycle config |
-| DR | Đúng region và security tier | DR topology |
-| Logs/tracing | Không raw values/keys/secrets | DLP sample |
-| Monitoring | INFO/aggregates, không MONITOR 24/7 | Dashboard |
-| Incident | Runbook rò rỉ Redis/backup | Tabletop |
-| Restore | Đã test integrity và post-restore cleanup | Drill report |
-| Change control | Không tự tắt security để debug | Approval record |
+| KMS | Key rotation + access auditing | Key policies |
+| Backup IAM | App accounts cannot read backups | Permission tests |
+| Backup retention | Expiry and legal-hold exceptions defined | Lifecycle config |
+| DR | Proper region and security tier | DR topology |
+| Logs/tracing | No raw values/keys/secrets | DLP sample |
+| Monitoring | `INFO`/aggregates, no 24/7 `MONITOR` | Dashboard |
+| Incident | Redis/backup leak runbook | Tabletop exercise |
+| Restore | Integrity/decrypt/post-restore cleanup tested | Drill report |
+| Change control | Never disable security to debug | Approval record |
 
-## Tài liệu tham khảo
+## References
 
-- [Redis security — TLS, network isolation và authentication](https://redis.io/docs/latest/operate/oss_and_stack/management/security/)
+- [Redis security — TLS, network isolation, and authentication](https://redis.io/docs/latest/operate/oss_and_stack/management/security/)
 - [Redis ACL — user/command/key pattern permissions](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/)
-- [Redis persistence — RDB, AOF, MP-AOF và backup](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
+- [Redis persistence — RDB, AOF, MP-AOF, and backups](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
 - [Redis BACKUP START — Redis OSS 8.10+](https://redis.io/docs/latest/commands/backup-start/)
-- [Redis BACKUP SEAL — đóng băng bộ backup](https://redis.io/docs/latest/commands/backup-seal/)
-- [Redis BACKUP LIST — artifacts để sao chép](https://redis.io/docs/latest/commands/backup-list/)
-- [Redis BACKUP STATUS — trạng thái backup](https://redis.io/docs/latest/commands/backup-status/)
-- [Redis replication — PSYNC, full sync và bản sao dữ liệu](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/)
-- [Redis Cluster specification — sharding và failover](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
-- [Redis EXPIRE — semantics TTL](https://redis.io/docs/latest/commands/expire/)
+- [Redis BACKUP SEAL — sealing backup sets](https://redis.io/docs/latest/commands/backup-seal/)
+- [Redis BACKUP LIST — artifacts to copy](https://redis.io/docs/latest/commands/backup-list/)
+- [Redis BACKUP STATUS — backup status](https://redis.io/docs/latest/commands/backup-status/)
+- [Redis replication — PSYNC, full sync, and data copies](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/)
+- [Redis Cluster specification — sharding and failover](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
+- [Redis EXPIRE — TTL semantics](https://redis.io/docs/latest/commands/expire/)
 - [Redis DEL — logical key deletion](https://redis.io/docs/latest/commands/del/)
 - [Redis UNLINK — lazy freeing](https://redis.io/docs/latest/commands/unlink/)
-- [Redis MONITOR — stream command/arguments](https://redis.io/docs/latest/commands/monitor/)
-- [Redis SLOWLOG — command execution và arguments](https://redis.io/docs/latest/commands/slowlog/)
+- [Redis MONITOR — streaming commands/arguments](https://redis.io/docs/latest/commands/monitor/)
+- [Redis SLOWLOG — command execution and arguments](https://redis.io/docs/latest/commands/slowlog/)
 - [Redis INFO — runtime/persistence/replication metrics](https://redis.io/docs/latest/commands/info/)
 - [Redis Cloud encryption at rest](https://redis.io/docs/latest/operate/rc/security/encryption-at-rest/)
 - [Redis Cloud self-managed encryption keys](https://redis.io/docs/latest/operate/rc/security/manage-encryption-keys/)
@@ -1084,5 +1084,4 @@ Restore snapshot cũ có thể hồi sinh record đã xóa sau snapshot. Chỉ m
 - [NIST SP 800-57 — key management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final)
 - [NIST SP 800-38D — GCM mode](https://csrc.nist.gov/pubs/sp/800/38/d/final)
 
-**Ghi nhớ:** Dữ liệu Redis có thể tồn tại trong **RAM/JVM heap, replica, replication buffers, RDB, AOF, backup, VM snapshots, swap/core dumps và logs**. `TTL`/`DEL`/`UNLINK` chỉ giải quyết **vòng đời logic**, không tự xóa bytes ở các bản sao. RDB lưu ảnh cũ; AOF có thể giữ lịch sử; Redis 7+ có multi-part AOF và Redis OSS 8.10+ có nhóm `BACKUP`, nhưng các cơ chế đó không tự thay encryption/IAM/retention. Để bảo vệ dữ liệu nhạy cảm cần **data minimization, key names an toàn, TLS, ACL, mã hóa at rest/ứng dụng khi cần, KMS/rotation, backup security, retention/deletion ledger, telemetry không chứa secrets, restore drill và incident runbook**. Báo cáo chính xác mức bảo vệ đã kiểm chứng; `GET` trả nil không chứng minh dữ liệu “đã bị xóa vĩnh viễn”.
-
+**Key takeaways:** Redis data can live in **RAM/JVM heaps, replicas, replication buffers, RDBs, AOFs, backups, VM snapshots, swap/core dumps, and logs**. `TTL`/`DEL`/`UNLINK` govern only **logical lifecycle**, never auto-purging bytes across copies. RDB captures older images; AOF retains write history; Redis 7+ has multi-part AOF and Redis OSS 8.10+ adds `BACKUP`, yet none replace encryption/IAM/retention. Protecting sensitive data requires **data minimization, safe key names, TLS, ACLs, at-rest/app-layer encryption when needed, KMS/rotation, backup security, retention/deletion ledgers, secret-free telemetry, restore drills, and incident runbooks**. Report only verified protection levels; `GET` returning nil does not prove data was "permanently erased."

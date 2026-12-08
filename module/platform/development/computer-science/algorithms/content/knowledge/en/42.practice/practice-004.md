@@ -1,68 +1,68 @@
-# Kết hợp sắp xếp, hai con trỏ và xử lý theo sự kiện
+# Combining Sorting, Two Pointers, and Event Processing
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Ba kỹ thuật **sắp xếp (sorting)**, **hai con trỏ (two pointers)** và **xử lý theo sự kiện (event processing / sweep line)** thường kết hợp trong bài toán cặp phần tử, lịch thời gian, giao các khoảng và đếm đối tượng hoạt động đồng thời.
+The three techniques **sorting**, **two pointers**, and **event processing (sweep line)** are frequently combined in pair problems, time scheduling, interval intersections, and counting simultaneously active objects.
 
-- Sorting tạo thứ tự để khai thác tính đơn điệu.
-- Two pointers quét hai dãy có thứ tự mà không cần thử mọi cặp.
-- Sweep line sắp các mốc thay đổi, cập nhật trạng thái khi đi qua từng sự kiện.
+- Sorting establishes an order to exploit monotonicity.
+- Two pointers scans two ordered sequences without testing every pair.
+- Sweep line orders change points and updates state as it passes each event.
 
-Bài học triển khai ba ví dụ: đếm cặp có tổng không vượt ngưỡng; giao của hai danh sách khoảng đã sắp xếp và không chồng lấn; tìm số khoảng hoạt động đồng thời lớn nhất. Chương trình Java 17+ ở cuối có lời giải tối ưu, oracle vét cạn độc lập, kiểm thử ngẫu nhiên tái lập và stdout xác định.
+This lesson implements three examples: counting pairs whose sum does not exceed a threshold; intersecting two sorted, non-overlapping interval lists; and finding the maximum number of simultaneously active intervals. The Java 17+ program at the end includes optimal solutions, independent brute-force oracles, reproducible randomized tests, and deterministic stdout.
 
 ---
 
-## 1. Chọn mô hình và quy ước trước khi viết thuật toán
+## 1. Choosing the Model and Conventions Before Coding
 
-Hãy xác định:
+Specify:
 
-1. Đối tượng là số, cặp chỉ số, khoảng thời gian hay sự kiện?
-2. Điều kiện là tổng ≤K hay <K? Khoảng là đóng [s,e] hay nửa mở [s,e)?
-3. Đầu ra là số lượng, giá trị lớn nhất, danh sách nghiệm hay một witness cụ thể?
-4. Input có thể rỗng, âm, trùng, không sort, hoặc có giá trị lớn tới đâu?
+1. Are objects numbers, index pairs, time intervals, or events?
+2. Is the condition sum ≤K or <K? Are intervals closed [s,e] or half-open [s,e)?
+3. Is the output a count, maximum value, list of solutions, or a concrete witness?
+4. Can inputs be empty, negative, duplicate, unsorted, or how large can values be?
 
-Quy ước khoảng rất quan trọng. Với khoảng nửa mở [s,e), thời điểm s được tính, thời điểm e không được tính. Vì thế hai khoảng [1,2) và [2,3) **không giao nhau**. Với khoảng đóng [1,2] và [2,3], chúng giao nhau tại 2.
+Interval conventions are critical. For half-open intervals [s,e), time s is included and time e is excluded. Thus [1,2) and [2,3) **do not intersect**. For closed intervals [1,2] and [2,3], they intersect at 2.
 
-Một comparator có tie-break không rõ có thể làm sai cả thuật toán dù phần quét đúng. Không dựa vào thứ tự tình cờ khi nhiều phần tử có cùng key.
+A comparator with ambiguous tie-breaking can break the entire algorithm even when the scan logic is right. Never rely on accidental ordering when multiple elements share a key.
 
-### 1.1. Vì sao sort hữu ích?
+### 1.1. Why Sorting Helps
 
-Dãy chưa có thứ tự:
+Unordered sequence:
 
 ```text
 [8, 1, 5, 2, 9]
 ```
 
-Sau khi sort tăng:
+After sorting ascending:
 
 ```text
 [1, 2, 5, 8, 9]
 ```
 
-Khi dãy tăng, nếu tổng của phần tử nhỏ nhất A[i] với phần tử lớn nhất B[j] đã quá lớn, thì ghép B[j] với mọi phần tử A còn lại cũng không thể hợp lệ. Một phép so sánh loại được cả cột, thay vì thử từng cặp.
+When sequences are sorted ascending, if the sum of the smallest element A[i] and largest element B[j] is already too large, pairing B[j] with any remaining element of A cannot be valid either. A single comparison eliminates an entire column instead of testing pairs one by one.
 
-### 1.2. Độ phức tạp cơ bản
+### 1.2. Baseline Complexities
 
-- Sort n phần tử: thường O(n log n).
-- Quét một dãy: O(n).
-- Quét hai dãy với hai con trỏ: O(n+m) nếu không phải sort.
-- Tạo 2n sự kiện, sort và sweep: O(n log n).
+- Sorting n elements: typically O(n log n).
+- Scanning one sequence: O(n).
+- Scanning two sequences with two pointers: O(n+m) excluding sorting.
+- Creating 2n events, sorting, and sweeping: O(n log n).
 
-Nếu input đã sort theo đúng khóa cần dùng, không sort lại.
+If inputs are already sorted by the required key, do not re-sort.
 
 ---
 
-## 2. Bài toán A: đếm cặp có tổng không vượt quá K
+## 2. Problem A: Count Pairs with Sum at Most K
 
-Cho hai mảng số nguyên A và B. Đếm số cặp **chỉ số** (i,j) sao cho:
+Given two integer arrays A and B. Count the number of **index** pairs (i,j) such that:
 
 \[
 \boxed{A[i]+B[j]\le K}.
 \]
 
-Hai vị trí khác nhau có cùng giá trị vẫn là hai phần tử khác nhau. Vì thế cặp chỉ số được đếm riêng.
+Two different positions holding the same value are still distinct elements. Therefore, index pairs are counted separately.
 
-### 2.1. Ví dụ
+### 2.1. Example
 
 ```text
 A = [1, 4, 2]
@@ -70,26 +70,26 @@ B = [3, 0, 5, 2]
 K = 5
 ```
 
-Sort hai mảng:
+Sort both arrays:
 
 ```text
 A = [1, 2, 4]
 B = [0, 2, 3, 5]
 ```
 
-- Với A=1, B=0,2,3 hợp lệ: 3 cặp.
-- Với A=2, B=0,2,3 hợp lệ: 3 cặp.
-- Với A=4, chỉ B=0 hợp lệ: 1 cặp.
+- For A=1, B=0,2,3 are valid: 3 pairs.
+- For A=2, B=0,2,3 are valid: 3 pairs.
+- For A=4, only B=0 is valid: 1 pair.
 
-Kết quả là:
+Result:
 
 \[
 \boxed{3+3+1=7}.
 \]
 
-### 2.2. Oracle vét cạn O(nm)
+### 2.2. Brute-Force Oracle O(nm)
 
-Thử trực tiếp tất cả cặp:
+Test every pair directly:
 
 ```text
 count = 0
@@ -100,29 +100,29 @@ for i = 0..n-1:
 return count
 ```
 
-Cách này dễ chứng minh đúng, không phụ thuộc sort hay hai con trỏ, nên là oracle tốt cho input nhỏ.
+This is easy to prove correct and does not depend on sorting or two pointers, making it a strong oracle for small inputs.
 
-### 2.3. Sort + two pointers
+### 2.3. Sort + Two Pointers
 
-Sort A và B tăng dần. Đặt i=0 và j=m−1. Lặp khi i<n và j≥0.
+Sort A and B ascending. Set i=0 and j=m−1. Loop while i<n and j≥0.
 
-Nếu:
+If:
 
 \[
 A[i]+B[j]\le K,
 \]
 
-thì do B tăng dần, mọi B[0..j] đều không lớn hơn B[j]. Tất cả j+1 phần tử ấy ghép với A[i] đều hợp lệ. Cộng j+1 vào count rồi tăng i.
+then because B is non-decreasing, every B[0..j] is no larger than B[j]. All j+1 of those elements paired with A[i] are valid. Add j+1 to `count` and increment i.
 
-Ngược lại, nếu:
+Conversely, if:
 
 \[
 A[i]+B[j]>K,
 \]
 
-mọi phần tử A còn lại đều ≥A[i]. Vì vậy không phần tử A còn lại nào ghép với B[j] cho tổng ≤K. Bỏ cột j bằng cách giảm j.
+all remaining elements in A are ≥A[i]. Thus no remaining element in A can pair with B[j] to yield sum ≤K. Discard column j by decrementing j.
 
-### 2.4. Mã giả
+### 2.4. Pseudocode
 
 ```text
 sort(A)
@@ -141,147 +141,147 @@ while i < n and j >= 0:
 return count
 ```
 
-### 2.5. Invariant và chứng minh
+### 2.5. Invariant and Proof
 
-Tại đầu mỗi vòng, miền cặp chưa quyết định là:
+At the start of each iteration, the undecided pair domain is:
 
 \[
 A[i..n-1]\times B[0..j].
 \]
 
-- Nếu A[i]+B[j]≤K, toàn bộ hàng i trong miền này hợp lệ; cộng đúng j+1 cặp rồi bỏ hàng.
-- Nếu tổng >K, toàn bộ cột j không hợp lệ; bỏ cột.
-- Không cặp nào được đếm hai lần vì mỗi hàng A[i] chỉ xử lý một lần.
-- Không cặp hợp lệ nào bị bỏ vì mỗi lần loại một hàng/cột đều có chứng minh.
+- If A[i]+B[j]≤K, the entire row i in this domain is valid; add exactly j+1 pairs and discard the row.
+- If the sum >K, the entire column j is invalid; discard the column.
+- No pair is counted twice because each row A[i] is processed at most once.
+- No valid pair is skipped because every row/column elimination is justified.
 
-Mỗi vòng tăng i hoặc giảm j, nên có tối đa n+m bước.
+Each iteration increments i or decrements j, giving at most n+m steps.
 
-### 2.6. Độ phức tạp và số học
+### 2.6. Complexity and Arithmetic
 
-Sort hai mảng tốn O(n log n + m log m); quét tốn O(n+m). Bộ nhớ phụ O(n+m) cho hai bản sao đã sort.
+Sorting both arrays takes O(n log n + m log m); scanning takes O(n+m). Auxiliary space is O(n+m) for two sorted copies.
 
-Nếu phần tử là int, phải ép sang long **trước phép cộng**:
+If elements are `int`, cast to `long` **before adding**:
 
 ```java
 long sum = (long) a[i] + b[j];
 ```
 
-Viết long sum = a[i] + b[j] vẫn có thể tràn int trước khi gán. Với dữ liệu long có nguy cơ vượt giới hạn, dùng Math.addExact hoặc BigInteger theo đặc tả.
+Writing `long sum = a[i] + b[j]` can still overflow `int` before assignment. For `long` inputs risking overflow, use `Math.addExact` or `BigInteger` per specification.
 
-Biến thể tổng <K chỉ đổi phép so sánh. Đếm cặp giá trị phân biệt là bài khác với đếm cặp chỉ số, cần xử lý duplicate riêng.
+The variant `<K` changes only the comparison. Counting distinct value pairs is a different problem from counting index pairs and requires dedicated duplicate handling.
 
 ---
 
-## 3. Bài toán B: giao của hai danh sách khoảng đã sort
+## 3. Problem B: Intersection of Two Sorted Interval Lists
 
-Mỗi khoảng là nửa mở [start,end), start<end. Trong **từng danh sách**, các khoảng đã sort theo start và không chồng lấn; có thể chạm nhau ở biên.
+Each interval is half-open [start,end), start<end. Within **each list**, intervals are sorted by start and non-overlapping; they may touch at boundaries.
 
-Ví dụ:
+Example:
 
 ```text
 A = [[0,3), [5,8), [10,12)]
 B = [[1,2), [2,6), [7,11)]
 ```
 
-Ta muốn liệt kê mọi phần giao không rỗng giữa một khoảng của A và một khoảng của B.
+We want to list every non-empty intersection between an interval from A and an interval from B.
 
-### 3.1. Giao của hai khoảng
+### 3.1. Intersection of Two Intervals
 
-Với X=[a_s,a_e), Y=[b_s,b_e):
+For X=[a_s,a_e), Y=[b_s,b_e):
 
 \[
 lo=\max(a_s,b_s),\qquad hi=\min(a_e,b_e).
 \]
 
-Giao không rỗng khi:
+Intersection is non-empty when:
 
 \[
 \boxed{lo<hi}.
 \]
 
-Kết quả ví dụ:
+Example output:
 
 ```text
 [[1,2), [2,3), [5,6), [7,8), [10,11)]
 ```
 
-Hai giao [1,2) và [2,3) chạm nhau nhưng vẫn là hai phần giao riêng, không có phần tử chung tại 2.
+The two intersections [1,2) and [2,3) touch at 2 yet remain two distinct intervals sharing no point at 2.
 
-### 3.2. Oracle vét cạn
+### 3.2. Brute-Force Oracle
 
-Với mỗi khoảng A[i], thử tất cả B[j], tính max(start), min(end), thêm giao nếu lo<hi. Oracle này O(nm), không dựa vào thứ tự hay quyết định bỏ khoảng của lời giải hai con trỏ.
+For each interval A[i], check all B[j], compute max(start) and min(end), and append the intersection if lo<hi. This oracle is O(nm) and does not rely on sorting or the two-pointer discard logic.
 
-### 3.3. Two pointers O(n+m)
+### 3.3. Two Pointers O(n+m)
 
-Đặt i và j ở đầu hai danh sách. Mỗi vòng:
+Start i and j at the beginning of both lists. Each iteration:
 
-1. Tính giao của A[i] và B[j].
-2. Nếu lo<hi, thêm phần giao.
-3. Lưu endA=A[i].end và endB=B[j].end.
-4. Nếu endA≤endB, tăng i.
-5. Nếu endB≤endA, tăng j.
+1. Compute the intersection of A[i] and B[j].
+2. If lo<hi, add the intersection.
+3. Save endA=A[i].end and endB=B[j].end.
+4. If endA≤endB, increment i.
+5. If endB≤endA, increment j.
 
-Nếu end bằng nhau, cả hai con trỏ cùng tăng.
+When both ends are equal, both pointers advance.
 
-### 3.4. Vì sao bỏ khoảng kết thúc sớm là an toàn?
+### 3.4. Why Discarding the Earlier-Ending Interval Is Safe
 
-Giả sử endA≤endB. Do B đã sort và không chồng lấn:
+Suppose endA≤endB. Because B is sorted and disjoint:
 
 \[
 B[j+1].start\ge B[j].end.
 \]
 
-Suy ra:
+Hence:
 
 \[
 A[i].end\le B[j].end\le B[j+1].start.
 \]
 
-A[i] không thể giao với B[j+1] hoặc khoảng B nào về sau. Vì vậy bỏ A[i] là an toàn. Lập luận đối xứng nếu endB≤endA.
+A[i] cannot intersect B[j+1] or any later interval in B. Discarding A[i] is therefore safe. A symmetric argument holds when endB≤endA.
 
-Mỗi vòng tăng ít nhất một con trỏ; tổng số bước O(n+m), ngoài chi phí tạo k kết quả là O(k).
+Each step advances at least one pointer; total steps are O(n+m), plus O(k) to build k output intervals.
 
-### 3.5. Precondition quan trọng
+### 3.5. Critical Precondition
 
-Two pointers ở đây yêu cầu mỗi danh sách **đã sort và không chồng lấn nội bộ**. Nếu danh sách có khoảng lồng nhau, việc bỏ khoảng kết thúc sớm có thể bỏ mất giao với khoảng về sau. Khi ấy cần merge/chuẩn hóa trước hoặc dùng thuật toán sweep phù hợp.
+Two pointers here requires each list to be **sorted and internally disjoint**. If a list has overlapping intervals, discarding the earlier-ending interval may miss intersections with later intervals. In that case, merge/normalize first or use an appropriate sweep algorithm.
 
-Mã Java kiểm tra precondition và từ chối danh sách sai thay vì trả kết quả thiếu.
+The Java code validates this precondition and rejects invalid lists instead of returning incomplete results.
 
 ---
 
-## 4. Bài toán C: maximum overlap bằng event sweep
+## 4. Problem C: Maximum Overlap via Event Sweep
 
-Cho n khoảng nửa mở [start,end), start<end. Tìm số khoảng hoạt động đồng thời lớn nhất.
+Given n half-open intervals [start,end), start<end. Find the maximum number of intervals active simultaneously.
 
-Ứng dụng: số phòng họp tối thiểu, kết nối đồng thời, job đang chạy, nhân viên đang trực hoặc xe đang thuê.
+Applications: minimum meeting rooms, concurrent connections, running jobs, on-duty staff, or rented vehicles.
 
-### 4.1. Chuyển khoảng thành event
+### 4.1. Converting Intervals to Events
 
-Mỗi khoảng [s,e) tạo:
+Each interval [s,e) creates:
 
-- Event (s,+1): một khoảng bắt đầu.
-- Event (e,−1): một khoảng kết thúc.
+- Event (s,+1): an interval starts.
+- Event (e,−1): an interval ends.
 
-Sort event theo time. Khi quét, cập nhật active += delta. Sau mỗi START, cập nhật best=max(best,active).
+Sort events by time. During the sweep, update active += delta. After each START, update best=max(best,active).
 
-### 4.2. Tie-order cho khoảng nửa mở
+### 4.2. Tie-Order for Half-Open Intervals
 
-Tại đúng thời điểm e, khoảng [s,e) đã kết thúc. Vì vậy nếu một khoảng kết thúc tại t và khoảng khác bắt đầu tại t, chúng không đồng thời.
+At exact time e, interval [s,e) has already ended. Thus if one interval ends at t and another starts at t, they are not simultaneous.
 
-**Cùng timestamp phải xử lý END trước START.**
+**At equal timestamps, END must be processed before START.**
 
-Trong mã, delta của END là −1 và delta của START là +1. Sort time tăng dần, rồi delta tăng dần sẽ đặt −1 trước +1.
+In code, END has delta −1 and START has delta +1. Sorting by time ascending then delta ascending places −1 before +1.
 
-Ví dụ:
+Example:
 
 ```text
 [0,2)
 [2,4)
 ```
 
-Maximum overlap là 1, không phải 2.
+Maximum overlap is 1, not 2.
 
-### 4.3. Ví dụ
+### 4.3. Example
 
 ```text
 [1,4)
@@ -291,82 +291,82 @@ Maximum overlap là 1, không phải 2.
 [7,9)
 ```
 
-Tại t=1 active=1; t=2 active=2; t=3 active=3. Tại t=4, hai END được xử lý trước START: active từ 3 xuống 1 rồi lên 2. Cực đại vẫn là:
+At t=1 active=1; t=2 active=2; t=3 active=3. At t=4, two ENDs are processed before START: active drops from 3 to 1, then rises to 2. The maximum remains:
 
 \[
 \boxed{3}.
 \]
 
-### 4.4. Chứng minh
+### 4.4. Proof
 
-Giữa hai timestamp, không có khoảng bắt đầu hoặc kết thúc nên active không đổi. Tại một timestamp, với quy ước nửa mở, ta loại tất cả khoảng kết thúc trước rồi thêm các khoảng bắt đầu. Sau START, active chính là số khoảng chứa thời điểm đó. Active chỉ tăng ở START, nên cực đại mới chỉ có thể xuất hiện sau một START. Quét tất cả event vì vậy tìm được maximum.
+Between two timestamps, no interval starts or ends, so `active` is constant. At a timestamp, under half-open semantics, we remove all ending intervals first and then add starting intervals. After STARTs, `active` equals the exact number of intervals containing that instant. `active` increases only at START, so a new peak can occur only after a START. Sweeping all events therefore finds the maximum.
 
-Tạo 2n event O(n), sort O(n log n), sweep O(n); tổng O(n log n) thời gian và O(n) bộ nhớ.
+Creating 2n events takes O(n), sorting O(n log n), sweeping O(n); total O(n log n) time and O(n) space.
 
-### 4.5. Nếu dùng khoảng đóng [s,e]
+### 4.5. If Closed Intervals [s,e] Are Used
 
-Với khoảng đóng, [1,2] và [2,3] giao nhau tại 2. Tie-order phải đổi thành **START trước END**, đồng thời cập nhật peak trong pha START trước khi trừ END. Không trộn hai quy ước.
+For closed intervals, [1,2] and [2,3] overlap at 2. Tie-order must switch to **START before END**, updating the peak during the START phase before subtracting END. Never mix the two conventions.
 
-Khoảng rỗng start==end bị từ chối trong bài này.
+Empty intervals start==end are rejected in this lesson.
 
 ---
 
-## 5. Hai con trỏ và sweep line khác nhau thế nào?
+## 5. How Two Pointers and Sweep Line Differ
 
-**Two pointers** duy trì hai vị trí hiện tại trong hai dãy đã sort. Mỗi bước so sánh hai đối tượng rồi loại một phía dựa trên tính đơn điệu.
+**Two pointers** maintains two current positions across two sorted sequences. Each step compares two objects and eliminates one side using monotonicity.
 
-**Sweep line** duy trì một trạng thái tổng hợp trên trục thời gian/tọa độ. Mỗi đối tượng đóng góp event tại các mốc thay đổi.
+**Sweep line** maintains an aggregate state along a time/coordinate axis. Each object contributes events at change points.
 
-Một bài maximum overlap có thể viết bằng event list hoặc hai danh sách start/end đã sort và hai con trỏ. Event list linh hoạt hơn khi có nhiều loại event hoặc payload; hai mảng riêng có thể tiết kiệm đối tượng event.
+Maximum overlap can be written using an event list or using two sorted start/end arrays with two pointers. An event list is more flexible when multiple event types or payloads exist; two separate arrays can save event object allocations.
 
-Với sweep line phức tạp, trạng thái active có thể cần Fenwick tree, segment tree, balanced BST, priority queue hoặc interval tree. Sweep line xác định thứ tự sự kiện; cấu trúc phụ hỗ trợ truy vấn trạng thái.
+For complex sweep lines, the active state may require a Fenwick tree, segment tree, balanced BST, priority queue, or interval tree. Sweep line defines event ordering; the auxiliary structure handles state queries.
 
-### 5.1. Coordinate compression
+### 5.1. Coordinate Compression
 
-Nếu tọa độ rất lớn nhưng chỉ có ít mốc, sort các tọa độ xuất hiện và ánh xạ về chỉ số 0..k−1. Thứ tự được bảo toàn:
+If coordinates are huge but few distinct values appear, sort the appearing coordinates and map them to indexes 0..k−1. Order is preserved:
 
 \[
 x<y\iff index(x)<index(y).
 \]
 
-Kết hợp compression với Fenwick/segment tree hữu ích khi sweep cần truy vấn độ phủ hoặc số sự kiện trên đoạn.
+Combining compression with a Fenwick/segment tree helps when a sweep needs to query coverage or event counts over ranges.
 
 ---
 
-## 6. Comparator và lỗi số học
+## 6. Comparators and Arithmetic Bugs
 
-Không viết comparator bằng phép trừ:
+Never write comparators using subtraction:
 
 ```java
-// Nguy cơ overflow:
+// Overflow risk:
 (x, y) -> x.end - y.end
 ```
 
-Dùng Integer.compare hoặc Comparator.comparingInt; với long dùng Comparator.comparingLong. Nếu cần tie-break, nối comparator theo đúng thứ tự ưu tiên.
+Use `Integer.compare` or `Comparator.comparingInt`; for `long`, use `Comparator.comparingLong`. Chain tie-breakers with `thenComparing*` in exact priority order.
 
-Với pair counting, cast trước khi cộng hai int. Với active count, bảo đảm số khoảng không vượt miền int; nếu dùng trọng số lớn, dùng long và kiểm tra overflow.
+For pair counting, cast before adding two `int` values. For active counts, ensure interval counts do not exceed `int`; if using large weights, use `long` and check overflow.
 
 ---
 
-## 7. Java 17+: chương trình tổng hợp chạy độc lập
+## 7. Java 17+: Standalone Combined Program
 
-Tệp: **SortTwoPointersSweepDemo.java**.
+File: **SortTwoPointersSweepDemo.java**.
 
-Chương trình có ba lời giải tối ưu:
+The program implements three optimal solutions:
 
-- countPairsAtMost: sort hai bản sao mảng rồi đếm cặp bằng two pointers.
-- intersections: two pointers trên hai danh sách khoảng đã sort và không chồng lấn.
-- maximumOverlapHalfOpen: sort event theo time, END trước START, rồi quét active.
+- `countPairsAtMost`: sorts two array copies and counts pairs via two pointers.
+- `intersections`: two pointers on two sorted, disjoint interval lists.
+- `maximumOverlapHalfOpen`: sorts events by time, END before START, then sweeps `active`.
 
-Có ba oracle độc lập:
+Three independent oracles:
 
-- brutePairCount: thử tất cả cặp chỉ số.
-- bruteIntersections: thử mọi cặp khoảng.
-- bruteMaximumOverlap: đếm trực tiếp số khoảng chứa từng thời điểm bắt đầu.
+- `brutePairCount`: checks every index pair.
+- `bruteIntersections`: checks every interval pair.
+- `bruteMaximumOverlap`: directly counts intervals containing each start time.
 
-Kiểm thử dùng seed cố định: 10.000 ca pair count, 5.000 ca maximum overlap, 5.000 cặp danh sách intersections.
+Testing uses a fixed seed: 10,000 pair-count cases, 5,000 maximum-overlap cases, and 5,000 intersection list pairs.
 
-### 7.1. Mã nguồn hoàn chỉnh
+### 7.1. Complete Source Code
 
 ```java
 import java.util.ArrayList;
@@ -834,16 +834,16 @@ public final class SortTwoPointersSweepDemo {
 }
 ```
 
-### 7.2. Biên dịch và chạy
+### 7.2. Compile and Run
 
-Yêu cầu JDK 17 trở lên:
+Requires JDK 17 or higher:
 
 ```bash
 javac SortTwoPointersSweepDemo.java
 java SortTwoPointersSweepDemo
 ```
 
-**Stdout kỳ vọng:**
+**Expected stdout:**
 
 ```text
 Pair count <= 5: 7
@@ -859,28 +859,28 @@ Invalid interval rejected: true
 Invalid disjoint-list order rejected: true
 ```
 
-### 7.3. Giải thích các kiểm thử
+### 7.3. Explanation of Tests
 
-- Pair count clone rồi sort hai mảng; oracle lặp mọi cặp trực tiếp. Duplicate được tính theo chỉ số.
-- Intersections yêu cầu hai danh sách sort và disjoint; oracle thử mọi cặp khoảng, sau đó sort output.
-- Maximum overlap dùng event comparator cho lời giải tối ưu; oracle đếm trực tiếp số khoảng chứa từng start time.
-- Hai khoảng chạm biên [0,2),[2,4) có maximum overlap 1.
-- Input rỗng cho pair count và overlap trả 0.
-- Khoảng start==end và danh sách không đúng thứ tự bị từ chối.
+- Pair count clones and sorts both arrays; the oracle loops over every pair directly. Duplicates are counted by index.
+- Intersections require both lists sorted and disjoint; the oracle tests every pair of intervals and sorts the output.
+- Maximum overlap uses an event comparator for the optimal solution; the oracle directly counts intervals containing each start time.
+- Two touching intervals [0,2), [2,4) have maximum overlap 1.
+- Empty inputs for pair count and overlap return 0.
+- Intervals with start==end and unsorted lists are rejected.
 
-Với khoảng nửa mở, active chỉ tăng tại start và giảm tại end. Một maximum dương xuất hiện ngay sau một start, nên oracle chỉ cần thử các thời điểm start. Oracle này không dùng event list hay comparator của lời giải sweep.
+For half-open intervals, `active` increases only at `start` and decreases at `end`. A positive maximum occurs right after a `start`, so the oracle only needs to test `start` timestamps. This oracle does not reuse the event list or comparator of the sweep solution.
 
-Seed cố định giúp tái lập chuỗi input. Khi mismatch, vẫn nên lưu input cụ thể và số thứ tự test, vì generator có thể thay đổi trong tương lai.
+A fixed seed reproduces the input sequence. When a mismatch occurs, still save the concrete input and trial number, because generators may change in the future.
 
 ---
 
-## 8. Kiểm thử biên và mở rộng
+## 8. Boundary Testing and Extensions
 
-### 8.1. Pair counting
+### 8.1. Pair Counting
 
-Nên thử:
+Test cases to include:
 
-| A | B | K | Kết quả |
+| A | B | K | Result |
 | --- | --- | ---: | ---: |
 | [] | [1] | 5 | 0 |
 | [1] | [] | 5 | 0 |
@@ -889,262 +889,262 @@ Nên thử:
 | [-3,0,5] | [-2,2] | 0 | 3 |
 | [Integer.MIN_VALUE] | [Integer.MAX_VALUE] | -1 | 1 |
 
-Ca cuối phát hiện việc cộng int trước khi cast sang long.
+The last case catches adding `int` values before casting to `long`.
 
 ### 8.2. Intersections
 
-Thử hai danh sách rỗng, một danh sách rỗng, hai khoảng chỉ chạm biên, khoảng chứa khoảng khác, thời gian âm, khoảng trùng và input không sort/overlap nội bộ.
+Test both lists empty, one list empty, touching-only intervals, nested intervals, negative times, duplicate intervals, and unsorted/overlapping inputs.
 
-### 8.3. Maximum overlap
+### 8.3. Maximum Overlap
 
-Thử không có khoảng, một khoảng, các khoảng rời nhau, cùng bắt đầu, cùng kết thúc, chạm biên, lồng nhau, thời gian âm và start==end.
+Test zero intervals, one interval, disjoint intervals, shared start times, shared end times, touching intervals, nested intervals, negative times, and start==end.
 
-### 8.4. Các biến thể
+### 8.4. Variants
 
-- Đếm cặp có tổng trong [L,R]: count(sum≤R) trừ count(sum<L). Cẩn thận L−1 có thể tràn nếu L=Long.MIN_VALUE.
-- Đếm cặp có hiệu không quá K: sort một mảng, dùng hai con trỏ với invariant phù hợp.
-- Merge hai dãy sort: chọn phần tử nhỏ hơn ở đầu hai dãy rồi tăng con trỏ tương ứng.
-- Meeting rooms: sort theo start và dùng min-heap (end,roomId) để tái sử dụng phòng khi end≤start.
-- Sweep line hình học: sự kiện theo x, cấu trúc phụ duy trì trạng thái theo y.
-- Event simulation: priority queue lấy event sớm nhất; cùng timestamp cần quy tắc thứ tự rõ ràng.
+- Count pairs with sum in [L,R]: `count(sum≤R)` minus `count(sum<L)`. Watch for L−1 overflowing when L=`Long.MIN_VALUE`.
+- Count pairs with difference at most K: sort one array and use two pointers with the appropriate invariant.
+- Merge two sorted sequences: pick the smaller front element and advance its pointer.
+- Meeting rooms: sort by start and use a min-heap `(end,roomId)` to reuse rooms when end≤start.
+- Geometric sweep line: events along x, auxiliary structure maintaining active state along y.
+- Event simulation: priority queue retrieving earliest event; equal timestamps need explicit ordering rules.
 
-### 8.5. Khi nào cần cấu trúc dữ liệu phụ?
+### 8.5. When Is an Auxiliary Data Structure Needed?
 
-Nếu trạng thái active chỉ là số lượng, một biến đếm là đủ. Nếu cần truy vấn độ phủ theo đoạn, số đối tượng theo tọa độ hoặc giá trị lớn nhất trên miền đang hoạt động, có thể dùng Fenwick tree, segment tree, balanced BST, priority queue hoặc interval tree.
-
----
-
-## 9. Lỗi thường gặp
-
-1. Dùng two pointers trên dãy chưa sort mà không có chứng minh tính đơn điệu.
-2. Sort rồi quên chỉ số gốc nếu output cần vị trí ban đầu.
-3. Dùng phép trừ trong comparator, có thể overflow.
-4. Không có tie-break khi cùng key.
-5. Cộng hai int trước khi ép sang long.
-6. Nhầm cặp chỉ số với cặp giá trị phân biệt.
-7. Cộng j thay vì j+1, bỏ sót B[0].
-8. Khi tổng quá lớn, tăng i thay vì giảm j.
-9. Không xử lý mảng rỗng.
-10. Dùng hai con trỏ giao khoảng trên danh sách chồng lấn.
-11. Tăng sai con trỏ trong interval intersection.
-12. Đọc endA sau khi đã tăng i, vô tình so khoảng kế tiếp.
-13. Không tăng cả hai con trỏ khi end bằng nhau.
-14. Nhầm khoảng đóng [s,e] với nửa mở [s,e).
-15. Xử lý START trước END cho khoảng nửa mở, tạo peak giả.
-16. Xử lý END trước START cho khoảng đóng, bỏ peak tại điểm chung.
-17. Cập nhật max trước khi thêm START.
-18. Quên trừ active tại END.
-19. Event delta không nhất quán khiến active âm.
-20. Không tie-break sự kiện cùng timestamp.
-21. Duyệt mọi đơn vị thời gian thay vì chỉ các mốc event.
-22. Dùng start==end mà không định nghĩa khoảng rỗng.
-23. Sort input tại chỗ dù caller cần giữ thứ tự.
-24. Oracle dùng cùng comparator/logic với fast.
-25. Chỉ test số dương, bỏ số âm và ngưỡng âm.
-26. Không test duplicate.
-27. Không test khoảng chạm biên.
-28. Không test nhiều event cùng thời điểm.
-29. Chỉ test khoảng không giao nhau, bỏ khoảng lồng nhau.
-30. Sinh danh sách interval sai precondition nhưng vẫn gọi two pointers.
-31. Không kiểm tra tính hợp lệ của output giao.
-32. Random không seed khiến mismatch khó tái hiện.
-33. Không lưu input cụ thể khi test thất bại.
-34. Dùng sweep line cho bài mà hai con trỏ đã đủ.
-35. Dùng two pointers cho trạng thái động làm mất invariant.
-36. Tuyên bố O(n) nhưng bỏ qua chi phí sort.
-37. Không kiểm tra overflow của count/active.
-38. Nhầm maximum overlap với số phòng đã cấp mà không chứng minh.
-39. Không quy định thứ tự event cùng timestamp.
-40. Không nêu output khi input rỗng hoặc không có giao.
+If the active state is just a count, a single counter variable suffices. If you need range coverage queries, object counts by coordinate, or maximum values over active intervals, use a Fenwick tree, segment tree, balanced BST, priority queue, or interval tree.
 
 ---
 
-## 10. Bài tập tự kiểm tra
+## 9. Common Mistakes
 
-### Bài 1
-Vì sao sorting có thể giúp giảm độ phức tạp từ O(nm) xuống O(n log n + m log m)?
+1. Using two pointers on unsorted sequences without proving monotonicity.
+2. Sorting and losing original indexes when output needs original positions.
+3. Subtracting inside a comparator, risking overflow.
+4. Missing tie-breakers for equal keys.
+5. Adding two `int` values before casting to `long`.
+6. Confusing index pairs with distinct value pairs.
+7. Adding `j` instead of `j+1`, missing B[0].
+8. Incrementing `i` instead of decrementing `j` when sum is too large.
+9. Failing to handle empty arrays.
+10. Using interval-intersection two pointers on overlapping lists.
+11. Advancing the wrong pointer in interval intersection.
+12. Reading `endA` after incrementing `i`, accidentally reading the next interval.
+13. Not advancing both pointers when both ends are equal.
+14. Confusing closed [s,e] with half-open [s,e).
+15. Processing START before END for half-open intervals, creating a false peak.
+16. Processing END before START for closed intervals, missing a peak at a shared point.
+17. Updating max before adding START.
+18. Forgetting to subtract from `active` at END.
+19. Inconsistent event deltas making `active` negative.
+20. Not tie-breaking events at the same timestamp.
+21. Iterating every time unit instead of only event timestamps.
+22. Using start==end without defining empty intervals.
+23. Sorting caller's input in-place when order must be preserved.
+24. Oracle reusing the same comparator/logic as the fast solution.
+25. Testing only positive numbers, skipping negatives and negative thresholds.
+26. Not testing duplicates.
+27. Not testing touching intervals.
+28. Not testing multiple simultaneous events.
+29. Testing only non-overlapping intervals, missing nested ones.
+30. Generating invalid interval lists that violate preconditions and calling two pointers anyway.
+31. Not validating intersection outputs.
+32. Unseeded random tests making mismatches irreproducible.
+33. Not saving the concrete failing input.
+34. Using sweep line when two pointers suffices.
+35. Using two pointers on dynamic state that breaks the invariant.
+36. Claiming O(n) while ignoring sorting cost.
+37. Not checking overflow of `count`/`active`.
+38. Confusing maximum overlap with allocated room count without proof.
+39. Leaving simultaneous event ordering unspecified.
+40. Leaving output undefined for empty input or empty intersection.
 
-### Bài 2
-Trong bài đếm cặp, vì sao khi A[i]+B[j]≤K ta cộng j+1?
+---
 
-### Bài 3
-Khi tổng A[i]+B[j]>K, tại sao phải giảm j?
+## 10. Self-Test Exercises
 
-### Bài 4
-Với A=[1,2,4], B=[0,2,3,5], K=5, có bao nhiêu cặp chỉ số?
+### Exercise 1
+Why can sorting reduce complexity from O(nm) to O(n log n + m log m)?
 
-### Bài 5
-Vì sao cần ép sang long trước khi cộng hai int?
+### Exercise 2
+In pair counting, why do we add j+1 when A[i]+B[j]≤K?
 
-### Bài 6
-Nếu muốn đếm cặp có tổng <K, cần đổi điều kiện nào?
+### Exercise 3
+When A[i]+B[j]>K, why must we decrement j?
 
-### Bài 7
-Hai dãy đã sort, số bước quét tối đa là bao nhiêu?
+### Exercise 4
+For A=[1,2,4], B=[0,2,3,5], K=5, how many index pairs are there?
 
-### Bài 8
-Hai khoảng [1,2) và [2,3) có giao không?
+### Exercise 5
+Why cast to `long` before adding two `int` values?
 
-### Bài 9
-Công thức phần giao của [a_s,a_e) và [b_s,b_e)?
+### Exercise 6
+If counting pairs with sum <K, what condition changes?
 
-### Bài 10
-Khi nào giao hai khoảng không rỗng?
+### Exercise 7
+Given two sorted sequences, what is the maximum number of scan steps?
 
-### Bài 11
-Vì sao two pointers giao interval cần danh sách sorted và disjoint?
+### Exercise 8
+Do [1,2) and [2,3) intersect?
 
-### Bài 12
-Nếu A[i].end < B[j].end, con trỏ nào tăng?
+### Exercise 9
+What is the intersection formula for [a_s,a_e) and [b_s,b_e)?
 
-### Bài 13
-Nếu hai end bằng nhau, con trỏ nào tăng?
+### Exercise 10
+When is the intersection of two intervals non-empty?
 
-### Bài 14
-Mỗi con trỏ tăng tối đa bao nhiêu lần trong intersections?
+### Exercise 11
+Why does interval intersection two pointers require sorted, disjoint lists?
 
-### Bài 15
-Với khoảng [s,e), tạo những event nào?
+### Exercise 12
+If A[i].end < B[j].end, which pointer advances?
 
-### Bài 16
-Tại cùng timestamp của khoảng nửa mở, END hay START xử lý trước?
+### Exercise 13
+If both ends are equal, which pointer advances?
 
-### Bài 17
-Vì sao [0,2) và [2,4) có maximum overlap 1?
+### Exercise 14
+At most how many times can each pointer advance in `intersections`?
 
-### Bài 18
-Với [1,4),[2,5),[4,7),[3,4),[7,9), maximum overlap là bao nhiêu?
+### Exercise 15
+For interval [s,e), what events are created?
 
-### Bài 19
-Vì sao maximum overlap nửa mở đạt tại một start time?
+### Exercise 16
+At the same timestamp for half-open intervals, is END or START processed first?
 
-### Bài 20
-Độ phức tạp event sort + sweep là gì?
+### Exercise 17
+Why do [0,2) and [2,4) have maximum overlap 1?
 
-### Bài 21
-Nếu dùng khoảng đóng [s,e], tie-order đổi ra sao?
+### Exercise 18
+For [1,4),[2,5),[4,7),[3,4),[7,9), what is the maximum overlap?
 
-### Bài 22
-Vì sao comparator x.end-y.end có thể sai?
+### Exercise 19
+Why is half-open maximum overlap achieved at a start time?
 
-### Bài 23
-Tại sao lưu endA/endB trước khi tăng con trỏ?
+### Exercise 20
+What is the complexity of event sort + sweep?
 
-### Bài 24
-Oracle pair count độc lập với two pointers ở điểm nào?
+### Exercise 21
+If closed intervals [s,e] are used, how does the tie-order change?
 
-### Bài 25
-Oracle maximum overlap đếm trực tiếp tại những thời điểm nào?
+### Exercise 22
+Why can comparator `x.end - y.end` fail?
 
-### Bài 26
-Danh sách interval không sort có thể gọi trực tiếp two pointers không?
+### Exercise 23
+Why save `endA`/`endB` before advancing pointers?
 
-### Bài 27
-Nếu các khoảng trong một danh sách chồng lấn, cần làm gì?
+### Exercise 24
+How is the pair-count oracle independent of two pointers?
 
-### Bài 28
-Coordinate compression bảo toàn thuộc tính nào?
+### Exercise 25
+At which timestamps does the maximum-overlap oracle count directly?
 
-### Bài 29
-Khi nào sweep line cần cấu trúc dữ liệu phụ?
+### Exercise 26
+Can an unsorted interval list be passed directly to two pointers?
 
-### Bài 30
-Khi nào event list hữu ích hơn hai mảng start/end?
+### Exercise 27
+If intervals within a list overlap, what must be done?
 
-### Bài 31
-Vì sao duplicate trong pair count vẫn được tính riêng?
+### Exercise 28
+Which property does coordinate compression preserve?
 
-### Bài 32
-Nếu đề yêu cầu cặp giá trị phân biệt, có dùng ngay count index pairs không?
+### Exercise 29
+When does sweep line need an auxiliary data structure?
 
-### Bài 33
-Vì sao test interval cần ca chạm biên?
+### Exercise 30
+When is an event list more useful than two start/end arrays?
 
-### Bài 34
-Nêu phản ví dụ cho greedy chọn khoảng theo earliest start.
+### Exercise 31
+Why are duplicate values in pair counting still counted separately?
 
-### Bài 35
-Vì sao random test cần seed cố định?
+### Exercise 32
+If the problem asks for distinct value pairs, can index pair counting be used directly?
 
-### Bài 36
-Nếu oracle và fast cùng dùng comparator sai, test có thể PASS giả không?
+### Exercise 33
+Why do interval tests need touching-boundary cases?
 
-### Bài 37
-Hai khoảng chạm biên nửa mở có cần cùng phòng không?
+### Exercise 34
+Give a counterexample for greedy interval selection by earliest start.
 
-### Bài 38
-Với n=0 interval, maximum overlap là bao nhiêu?
+### Exercise 35
+Why do random tests need a fixed seed?
 
-### Bài 39
-Nếu END làm active âm, nên làm gì?
+### Exercise 36
+If both the oracle and fast solution use the same buggy comparator, can tests falsely pass?
 
-### Bài 40
-Phân biệt trạng thái mà two pointers và sweep line duy trì.
+### Exercise 37
+Do two touching half-open intervals require separate rooms?
 
-### Đáp án gợi ý
+### Exercise 38
+With n=0 intervals, what is the maximum overlap?
 
-1. Sort tạo thứ tự đơn điệu; mỗi bước loại một hàng/cột thay vì thử mọi cặp.
-2. Vì mọi B[0..j]≤B[j] đều hợp lệ với A[i].
-3. B[j] quá lớn cho A[i] và mọi A còn lại lớn hơn.
+### Exercise 39
+If an END makes `active` negative, what should you do?
+
+### Exercise 40
+Distinguish the state maintained by two pointers vs. sweep line.
+
+### Suggested Answers
+
+1. Sorting creates monotone order; each step eliminates a row/column instead of testing all pairs.
+2. Because every B[0..j]≤B[j] is also valid with A[i].
+3. B[j] is too large for A[i] and for all larger remaining elements of A.
 4. 7.
-5. Nếu cộng trước trong int, overflow xảy ra trước phép gán.
-6. Đổi <=K thành <K.
-7. Tối đa n+m lần tăng con trỏ.
-8. Không, chúng chỉ chạm biên.
-9. [max(a_s,b_s), min(a_e,b_e)).
-10. Khi max(start)<min(end).
-11. Chứng minh bỏ khoảng kết thúc sớm dựa vào thứ tự và tính không chồng lấn.
-12. Tăng i.
-13. Tăng cả i và j.
-14. i tối đa n lần, j tối đa m lần.
-15. (s,+1) và (e,-1).
-16. END trước START.
-17. Tại t=2 khoảng đầu đã hết trước khi khoảng sau bắt đầu.
+5. Adding in `int` overflows before the assignment occurs.
+6. Change `<= K` to `< K`.
+7. At most n+m pointer increments.
+8. No, they only touch at the boundary.
+9. `[max(a_s,b_s), min(a_e,b_e))`.
+10. When `max(start) < min(end)`.
+11. The proof for discarding the earlier-ending interval relies on sorting and non-overlap.
+12. Increment i.
+13. Increment both i and j.
+14. i at most n times, j at most m times.
+15. (s,+1) and (e,-1).
+16. END before START.
+17. At t=2 the first interval has already ended before the second begins.
 18. 3.
-19. active chỉ tăng tại start, còn end chỉ giảm.
+19. `active` increases only at `start`, while `end` only decreases it.
 20. O(n log n).
-21. START trước END và cập nhật peak trong pha START.
-22. Phép trừ int có thể overflow.
-23. Tránh đọc nhầm end của khoảng mới sau khi tăng i.
-24. Oracle thử mọi cặp trực tiếp, không sort hay loại hàng/cột.
-25. Tại start của từng khoảng.
-26. Không, phải sort hoặc từ chối theo contract.
-27. Merge/chuẩn hóa trước hoặc dùng sweep khác.
-28. Thứ tự <, =, > của tọa độ.
-29. Khi active cần truy vấn/cập nhật phức tạp hơn một biến đếm.
-30. Khi event có nhiều loại, payload hoặc tie-order.
-31. Đặc tả đếm cặp chỉ số nên hai vị trí là hai cặp khác nhau.
-32. Không, cần xử lý duplicate theo yêu cầu.
-33. Để kiểm tra đúng quy tắc < và <=.
-34. [0,10),[1,2),[2,3),[3,4); earliest start chỉ lấy một, optimum là ba.
-35. Để tái hiện input và mismatch.
-36. Có; hai triển khai cùng lỗi vẫn khớp.
-37. Không; có thể tái sử dụng phòng.
+21. START before END, and update peak during the START phase.
+22. `int` subtraction can overflow.
+23. Avoids mistakenly reading the end of the next interval after incrementing i.
+24. The oracle tests every pair directly without sorting or eliminating rows/columns.
+25. At the start time of each interval.
+26. No, it must be sorted or rejected per contract.
+27. Merge/normalize first or use a different sweep algorithm.
+28. The `<`, `=`, `>` ordering of coordinates.
+29. When `active` needs richer queries/updates than a single counter.
+30. When events have multiple types, payloads, or tie-ordering rules.
+31. The specification counts index pairs, so two positions form distinct pairs.
+32. No, duplicates must be handled per requirements.
+33. To test exact `<` vs. `<=` boundary rules.
+34. `[0,10),[1,2),[2,3),[3,4)`; earliest start takes only one, while the optimum is three.
+35. To reproduce inputs and mismatches.
+36. Yes; two implementations with the same bug still match.
+37. No; the same room can be reused.
 38. 0.
-39. Kiểm tra event, tie-order và input; báo lỗi invariant thay vì tiếp tục.
-40. Two pointers duy trì hai vị trí trong các dãy; sweep line duy trì trạng thái active trên trục thời gian/tọa độ.
+39. Check events, tie-order, and input; fail on invariant violation instead of continuing.
+40. Two pointers maintains two positions in sequences; sweep line maintains active state along a time/coordinate axis.
 
 ---
 
-## Ghi nhớ
+## Key Takeaways
 
-**Sorting** tạo thứ tự, **two pointers** tận dụng tính đơn điệu, **event sweep** cập nhật trạng thái tại các mốc thay đổi.
+**Sorting** creates order, **two pointers** exploits monotonicity, and **event sweep** updates state at change points.
 
-- Đếm cặp tổng ≤K: sort hai mảng; nếu tổng đủ nhỏ thì cộng j+1, nếu quá lớn thì giảm j.
-- Giao hai danh sách interval: tính [max(start),min(end)), bỏ khoảng kết thúc sớm; mỗi danh sách phải sort và không chồng lấn.
-- Maximum overlap: START +1, END −1; với [start,end), xử lý END trước START.
-- Comparator phải an toàn số học và có tie-break rõ.
-- Mọi điều kiện <, <= phải khớp định nghĩa khoảng.
-- Dùng oracle vét cạn độc lập và random seed cố định để đối chiếu lời giải tối ưu.
+- Count pairs with sum ≤K: sort both arrays; if sum is small enough add j+1, otherwise decrement j.
+- Intersect two interval lists: compute `[max(start),min(end))`, discard the earlier-ending interval; each list must be sorted and non-overlapping.
+- Maximum overlap: START +1, END −1; for `[start,end)`, process END before START.
+- Comparators must be arithmetic-safe with explicit tie-breakers.
+- All `<`, `<=` comparisons must match interval definitions.
+- Use independent brute-force oracles and fixed random seeds to verify optimal solutions.
 
 \[
 \boxed{
-\text{Mô hình đúng}
-+\text{thứ tự đúng}
-+\text{invariant đúng}
-+\text{tie-order đúng}
-+\text{kiểm thử độc lập}
+\text{Correct model}
++\text{correct order}
++\text{correct invariant}
++\text{correct tie-order}
++\text{independent testing}
 }
 \]
 
-mới tạo nên một lời giải kết hợp sorting, two pointers và event processing đáng tin cậy.
+together form a reliable solution combining sorting, two pointers, and event processing.

@@ -1,101 +1,101 @@
-# Kết hợp DNS và định tuyến cho môi trường hybrid trên Alibaba Cloud
+# Combining DNS and Routing for Hybrid Environments on Alibaba Cloud
 
-## 1. Bối cảnh, phạm vi và mục tiêu học tập
+## 1. Context, Scope, and Learning Objectives
 
-Một tổ chức triển khai ứng dụng trên **Alibaba Cloud** nhưng vẫn giữ cơ sở dữ liệu cũ, hệ thống ERP, Active Directory hoặc các API nội bộ tại datacenter. Các máy **Elastic Compute Service (ECS)**, container trong **Container Service for Kubernetes (ACK)** và dịch vụ chạy trong **Virtual Private Cloud (VPC)** phải tìm được tên miền dịch vụ on-premises và kết nối tới đúng địa chỉ IP. Chiều ngược lại, máy trong datacenter phải phân giải và truy cập tên miền riêng của hệ thống cloud.
+An organization deploys applications on **Alibaba Cloud** while retaining legacy databases, ERP systems, Active Directory, or internal APIs in its data center. **Elastic Compute Service (ECS)** instances, containers in **Container Service for Kubernetes (ACK)**, and services inside a **Virtual Private Cloud (VPC)** must resolve on-premises service domain names and reach the right IP addresses. Conversely, hosts in the data center must resolve and access private domain names of cloud systems.
 
-Tình huống thường gặp: lệnh phân giải tên miền trả đúng private IP nhưng ứng dụng vẫn timeout; hoặc kết nối bằng IP được nhưng tên miền không hoạt động. Nguyên nhân nằm ở hai hệ thống có liên quan nhưng được cấu hình độc lập:
+A common symptom: domain resolution returns the right private IP, yet the application still times out; or connecting by IP succeeds while the domain name fails. The cause lies across two related yet independently configured systems:
 
-- **DNS** trả lời câu hỏi: “Tên dịch vụ này hiện tương ứng với địa chỉ IP nào?”
-- **Định tuyến** trả lời câu hỏi: “Gói tin đến địa chỉ IP đó phải đi qua next hop nào, và đường phản hồi có trở về được không?”
+- **DNS** answers: "Which IP address currently corresponds to this service name?"
+- **Routing** answers: "Which next hop must packets to that IP traverse, and can replies return?"
 
-Bài này thuộc chương **Kết nối lai và liên vùng** trong mô-đun **CLOUD_PROVIDERS_ALIBABA**. Mục tiêu là thiết kế kết nối an toàn, có thể mở rộng, giám sát được và kiểm soát chi phí khi ứng dụng Alibaba Cloud sử dụng VPC, ECS, OSS, RDS, container, serverless và dịch vụ sự kiện trong một kiến trúc có hạ tầng nội bộ hoặc nhiều region.
+This lesson belongs to the **Hybrid and Inter-Region Connectivity** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. The goal is designing secure, scalable, observable, and cost-controlled connectivity when Alibaba Cloud applications use VPC, ECS, OSS, RDS, containers, serverless, and event services alongside on-premises infrastructure or multiple regions.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt điều khiển DNS và chuyển tiếp IP; giải thích vì sao thành công ở một tầng chưa chứng minh tầng còn lại hoạt động.
-2. Lập quy hoạch CIDR, tên miền, DNS authoritative/recursive và đường kết nối giữa VPC và datacenter.
-3. Cấu hình **Alibaba Cloud DNS Private DNS (PrivateZone)** với private authoritative zone, **forwarding rule**, **outbound endpoint** và **inbound endpoint**.
-4. Mô tả kết nối qua **Cloud Enterprise Network (CEN), Enterprise Edition Transit Router (TR), VPN Gateway, Express Connect/VBR** hoặc phương án private connectivity phù hợp.
-5. Kiểm tra tuyến đi và về, route propagation, xung đột CIDR, Security Group, ACL và cổng DNS UDP/TCP 53.
-6. Đề xuất cơ chế split-horizon DNS, giới hạn phạm vi zone và tránh vòng lặp forwarder.
-7. Chẩn đoán theo lớp: DNS → IP reachability → TCP/TLS → ứng dụng; đánh giá độ trễ, dự phòng, bảo mật và chi phí.
+1. Distinguish DNS control from IP forwarding; explain why success at one layer does not prove the other layer works.
+2. Plan CIDRs, domain namespaces, authoritative/recursive DNS, and paths between VPCs and data centers.
+3. Configure **Alibaba Cloud DNS Private DNS (PrivateZone)** with private authoritative zones, **forwarding rules**, **outbound endpoints**, and **inbound endpoints**.
+4. Describe connectivity across **Cloud Enterprise Network (CEN), Enterprise Edition Transit Router (TR), VPN Gateway, Express Connect/VBR**, or appropriate private connectivity options.
+5. Verify forward/return routes, route propagation, CIDR conflicts, Security Groups, ACLs, and DNS ports UDP/TCP 53.
+6. Propose split-horizon DNS designs, scope restrictions, and forwarding-loop prevention.
+7. Troubleshoot layer by layer: DNS → IP reachability → TCP/TLS → application; evaluate latency, redundancy, security, and cost.
 
-**Phạm vi:** Những cấu hình dưới đây dùng sơ đồ và địa chỉ minh họa. Tên tính năng, quota, quyền và lựa chọn endpoint có thể thay đổi theo region và phiên bản Console/API; luôn kiểm tra tài liệu Alibaba Cloud và mạng thực tế trước khi triển khai production.
+**Scope:** configurations below use illustrative diagrams and addresses. Feature names, quotas, permissions, and endpoint choices vary by region and Console/API version; always check Alibaba Cloud docs and your live network before production deployment.
 
-## 2. Hai lớp hoạt động phải khớp với nhau
+## 2. Two Layers That Must Align
 
-### 2.1. DNS là lớp khám phá dịch vụ
+### 2.1. DNS Is the Service Discovery Layer
 
-Khi ứng dụng gọi **https://orders.idc.example.com**, trình phân giải DNS trả về một bản ghi A hoặc AAAA, chẳng hạn **172.20.10.20**. Bản ghi có thể được trả từ bộ nhớ đệm, private authoritative zone hoặc DNS server on-premises tùy chính sách truy vấn. DNS không tạo đường kết nối mạng tới IP được trả về.
+When an app calls **https://orders.idc.example.com**, the DNS resolver returns an A or AAAA record, such as **172.20.10.20**. That record may come from cache, a private authoritative zone, or an on-premises DNS server depending on query policy. DNS does not create a network path to the returned IP.
 
-Các thành phần cần phân biệt:
+Components to distinguish:
 
-| Thành phần | Vai trò | Ví dụ hybrid |
+| Component | Role | Hybrid Example |
 |---|---|---|
-| DNS client/stub resolver | Gửi truy vấn từ ECS, container hoặc máy on-prem | Ứng dụng chạy trên ECS |
-| Recursive resolver | Tìm/forward và cache câu trả lời cho client | DNS mặc định của VPC hoặc corporate resolver |
-| Authoritative DNS | Lưu bản ghi chính thức của zone | DNS on-prem quản lý idc.example.com |
-| Private authoritative zone | Trả bản ghi riêng trong phạm vi VPC được liên kết | PrivateZone quản lý cloud.example.com |
-| Forwarding rule | Chọn DNS đích theo suffix | idc.example.com → DNS on-prem |
-| Outbound endpoint | Gửi truy vấn từ Private DNS ra DNS bên ngoài VPC | IP nguồn private cho resolver on-prem |
-| Inbound endpoint | Cho resolver on-prem gửi truy vấn tới Private DNS | IP dịch vụ private được cấp trong VPC |
+| DNS client/stub resolver | Sends queries from ECS, containers, or on-prem hosts | Application running on ECS |
+| Recursive resolver | Finds/forwards and caches answers for clients | VPC default DNS or corporate resolver |
+| Authoritative DNS | Stores official records for a zone | On-prem DNS managing `idc.example.com` |
+| Private authoritative zone | Returns private records scoped to linked VPCs | PrivateZone managing `cloud.example.com` |
+| Forwarding rule | Selects target DNS server by domain suffix | `idc.example.com` → on-prem DNS |
+| Outbound endpoint | Sends queries from Private DNS to external DNS outside VPC | Private source IPs seen by on-prem resolver |
+| Inbound endpoint | Allows on-prem resolvers to query Private DNS | Private service IPs provisioned in VPC |
 
-Trên ECS dùng cấu hình mặc định của Alibaba Cloud, DNS nội bộ thường sử dụng **100.100.2.136** và **100.100.2.138**. Khi dùng PrivateZone, thông thường nên giữ DNS mặc định và cấu hình rule/phạm vi ở dịch vụ DNS, thay vì chỉnh mọi ECS sang một máy DNS thủ công. Đối với container và môi trường có custom DNS (ví dụ CoreDNS trong ACK), phải kiểm tra đường truy vấn thực tế vì ứng dụng có thể không gọi trực tiếp hai địa chỉ mặc định.
+On ECS instances using Alibaba Cloud's default config, internal DNS typically uses **100.100.2.136** and **100.100.2.138**. When using PrivateZone, it is generally best to retain default DNS and configure rules/scopes in the DNS service rather than manually changing `/etc/resolv.conf` on every ECS. For containers and custom-DNS environments (such as CoreDNS in ACK), inspect the actual query path because workloads may not query those two default addresses directly.
 
-### 2.2. Định tuyến là lớp truyền dữ liệu
+### 2.2. Routing Is the Data Transport Layer
 
-Sau khi có IP **172.20.10.20**, ECS gửi gói TCP đến IP đó. VPC route table, Transit Router, VPN/Express Connect và router on-premises phải đưa gói đi **và đưa phản hồi về**. Security Group, network ACL, firewall, host firewall và dịch vụ đích phải cho phép kết nối.
+Once ECS obtains **172.20.10.20**, it sends TCP packets to that IP. VPC route tables, Transit Router, VPN/Express Connect, and on-premises routers must deliver packets **and return replies**. Security Groups, network ACLs, firewalls, host firewalls, and the target service must permit the connection.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng: orders.idc.example.com"] --> B["DNS resolver theo suffix và phạm vi"]
-    B --> C["Trả A = 172.20.10.20"]
+    A["App: orders.idc.example.com"] --> B["DNS resolver by suffix and scope"]
+    B --> C["Returns A = 172.20.10.20"]
     C --> D["VPC route table: 172.20.0.0/16"]
     D --> E["CEN Transit Router / VPN / Express Connect"]
-    E --> F["Router và firewall datacenter"]
+    E --> F["Data center router and firewall"]
     F --> G["API: 172.20.10.20:443"]
-    G --> H["Đường phản hồi về 10.30.10.15"]
-    H --> I["TCP/TLS và ứng dụng nhận phản hồi"]
+    G --> H["Return path back to 10.30.10.15"]
+    H --> I["TCP/TLS and app receive response"]
 ~~~
 
-Cần **hai loại reachability** trong cùng một luồng truy cập:
+**Two types of reachability** are required in the same access flow:
 
-- DNS query từ client hoặc DNS outbound endpoint tới DNS server có thẩm quyền.
-- Gói ứng dụng từ client tới IP dịch vụ mà DNS trả về.
+- DNS queries from clients or DNS outbound endpoints to authoritative DNS servers.
+- Application packets from clients to the service IP returned by DNS.
 
-Một sơ đồ chỉ thể hiện luồng API nhưng bỏ đường DNS có thể chạy trong phòng lab và lỗi trong production khi cache hết hạn.
+A diagram showing only the API flow while omitting DNS paths may pass in a lab and break in production once caches expire.
 
-### 2.3. Ma trận nhận diện sự cố
+### 2.3. Troubleshooting Identification Matrix
 
-| Kết quả kiểm tra | Kết luận ban đầu | Hướng điều tra |
+| Test Result | Initial Conclusion | Investigation Direction |
 |---|---|---|
-| DNS lỗi, kết nối trực tiếp IP thành công | Nhiều khả năng lỗi phân giải | Zone, forward rule, endpoint, cache, cổng DNS |
-| DNS đúng IP, kết nối IP timeout | Nhiều khả năng lỗi đường mạng hoặc firewall | Route hai chiều, CEN/VPN, SG/ACL, port |
-| DNS và TCP thành công, TLS lỗi | Đường mạng có thể đã thông | SNI, certificate, trust chain, time |
-| DNS trả địa chỉ public không mong muốn | Có thể sai view/scope hoặc bypass private resolver | Private zone association, split-horizon, resolver |
-| DNS trả private IP cũ | Cache/TTL, nguồn authoritative hoặc đồng bộ bản ghi | Truy vấn từng resolver, kiểm tra thời gian sống |
-| Chỉ một chiều kết nối được | Thiếu route/forwarder chiều ngược hoặc firewall | Kiểm tra riêng hai cặp nguồn–đích |
+| DNS fails, direct IP connection succeeds | Likely resolution error | Zone, forward rule, endpoint, cache, DNS ports |
+| DNS returns right IP, IP connection times out | Likely network path or firewall issue | Bidirectional routes, CEN/VPN, SGs/ACLs, ports |
+| DNS and TCP succeed, TLS fails | Network path likely open | SNI, certificate, trust chain, clock skew |
+| DNS returns unexpected public IP | Wrong view/scope or bypassing private resolver | Private zone association, split-horizon, resolver |
+| DNS returns stale private IP | Cache/TTL, authoritative source, or record sync | Query each resolver directly, check TTL |
+| Connectivity works in one direction only | Missing reverse route/forwarder or firewall | Check both source–destination pairs separately |
 
-## 3. Kiến trúc ví dụ: Alibaba Cloud và datacenter
+## 3. Example Architecture: Alibaba Cloud and Data Center
 
-Giả sử doanh nghiệp có datacenter tại chỗ và hệ thống ứng dụng cloud trong region **Singapore**. Các CIDR dưới đây là dải private minh họa; phải thay bằng IP plan thực tế, không dùng nếu gây xung đột.
+Suppose an enterprise has an on-premises data center and cloud applications in **Singapore**. CIDRs below are illustrative private ranges; substitute your real IP plan and avoid conflicts.
 
-| Thành phần | Giá trị mẫu | Ý nghĩa |
+| Component | Sample Value | Meaning |
 |---|---|---|
-| VPC cloud | 10.30.0.0/16 | VPC chạy workload |
-| vSwitch ứng dụng | 10.30.10.0/24 | ECS/ACK workload |
-| ECS ứng dụng | 10.30.10.15 | Client gọi ERP on-prem |
-| vSwitch dùng cho DNS endpoint | 10.30.20.0/24 | Private endpoints, nếu thiết kế cần |
-| On-prem network | 172.20.0.0/16 | Mạng datacenter |
-| DNS on-prem 1 | 172.20.0.53 | DNS server nội bộ |
-| DNS on-prem 2 | 172.20.0.54 | Resolver dự phòng |
-| API on-prem | 172.20.10.20:443 | orders.idc.example.com |
-| Private DNS cloud zone | cloud.example.com | Do PrivateZone quản lý |
-| Private DNS cloud record | api.cloud.example.com → 10.30.10.15 | Tên dịch vụ private |
-| Private DNS inbound IP | 10.30.20.53 và 10.30.20.54 | Ví dụ IP do endpoint cấp, chưa phải IP thực |
-| DNS outbound source IP | 10.30.20.60 và 10.30.20.61 | Ví dụ IP nguồn endpoint, chưa phải IP thực |
-| Kết nối hybrid | VPN/Express Connect + CEN/TR nếu dùng hub | Đường IP hai chiều |
+| Cloud VPC | 10.30.0.0/16 | Workload VPC |
+| Application vSwitch | 10.30.10.0/24 | ECS/ACK workloads |
+| Application ECS | 10.30.10.15 | Client calling on-prem ERP |
+| vSwitch for DNS endpoints | 10.30.20.0/24 | Private endpoints, if required by design |
+| On-prem network | 172.20.0.0/16 | Data center network |
+| On-prem DNS 1 | 172.20.0.53 | Internal DNS server |
+| On-prem DNS 2 | 172.20.0.54 | Backup resolver |
+| On-prem API | 172.20.10.20:443 | `orders.idc.example.com` |
+| Cloud Private DNS zone | `cloud.example.com` | Managed by PrivateZone |
+| Cloud Private DNS record | `api.cloud.example.com` → 10.30.10.15 | Private service name |
+| Private DNS inbound IPs | 10.30.20.53 and 10.30.20.54 | Example endpoint-assigned IPs, not live IPs |
+| DNS outbound source IPs | 10.30.20.60 and 10.30.20.61 | Example endpoint source IPs, not live IPs |
+| Hybrid connectivity | VPN/Express Connect + CEN/TR if hub-based | Bidirectional IP path |
 
 ~~~mermaid
 flowchart TB
@@ -113,7 +113,7 @@ flowchart TB
         APP -->|TCP to 172.20.10.20| TR
     end
 
-    subgraph IDC["Datacenter"]
+    subgraph IDC["Data Center"]
         DNS["Corporate DNS\n172.20.0.53/.54"]
         ERP["ERP API\n172.20.10.20:443"]
         CLIENT["On-prem client"]
@@ -126,164 +126,165 @@ flowchart TB
     LINK --> DNS
     TR <--> LINK
     LINK <--> ERP
-    CLIENT -->|TCP tới cloud app| LINK
+    CLIENT -->|TCP to cloud app| LINK
 ~~~
 
-Đường từ on-prem client đến API cloud phải đi qua kết nối hybrid và **route giữa 172.20.0.0/16 với 10.30.0.0/16**. Mũi tên DNS thể hiện truy vấn và không có nghĩa PrivateZone tự động tạo đường route. Kết nối thực tế có thể dùng một router trung tâm, CEN Transit Router ở hub account, hoặc VPN gắn trực tiếp VPC. Chỉ cần chọn một kiến trúc phù hợp và mô tả đúng đối tượng sở hữu kết nối.
+Traffic from the on-prem client to the cloud API must traverse the hybrid link and **routes between `172.20.0.0/16` and `10.30.0.0/16`**. DNS arrows depict queries and do not mean PrivateZone automatically builds IP routes. Actual connectivity may use a central router, a CEN Transit Router in a hub account, or a VPN bound directly to the VPC. Choose one suitable architecture and clearly document link ownership.
 
-## 4. Thiết kế không gian tên và quyền sở hữu zone
+## 4. Designing Namespaces and Zone Ownership
 
-### 4.1. Tách namespace theo hệ thống có thẩm quyền
+### 4.1. Separating Namespaces by Authoritative System
 
-Một phương án dễ quản lý:
+A manageable approach:
 
-- **idc.example.com**: bản ghi do DNS on-premises quản lý; cloud forward suffix này về DNS on-prem.
-- **cloud.example.com**: bản ghi do PrivateZone quản lý; on-prem forward suffix này về inbound endpoint.
-- **example.com** (public): bản ghi công khai do hệ thống public authoritative DNS quản lý. Không đặt một private zone cùng tên cả domain chính nếu chưa phân tích ảnh hưởng split-horizon.
+- **`idc.example.com`**: records managed by on-premises DNS; cloud forwards this suffix to on-prem DNS.
+- **`cloud.example.com`**: records managed by PrivateZone; on-prem forwards this suffix to inbound endpoints.
+- **`example.com` (public)**: public records managed by public authoritative DNS. Avoid creating a private zone matching the root public domain without analyzing split-horizon impacts.
 
-| Tên dịch vụ | A record mẫu | Authoritative source | Ai truy vấn? |
+| Service Name | Sample A Record | Authoritative Source | Who Queries? |
 |---|---|---|---|
-| orders.idc.example.com | 172.20.10.20 | DNS on-prem | ECS cloud và on-prem |
-| ldap.idc.example.com | 172.20.10.30 | DNS on-prem | Workload được cấp quyền |
-| api.cloud.example.com | 10.30.10.15 | PrivateZone | Workload cloud và on-prem |
-| portal.example.com | Địa chỉ public theo DNS | Public DNS | Client Internet |
+| `orders.idc.example.com` | 172.20.10.20 | On-prem DNS | Cloud ECS and on-prem |
+| `ldap.idc.example.com` | 172.20.10.30 | On-prem DNS | Authorized workloads |
+| `api.cloud.example.com` | 10.30.10.15 | PrivateZone | Cloud and on-prem workloads |
+| `portal.example.com` | Public IP per DNS | Public DNS | Internet clients |
 
-**Mỗi suffix nên có một nguồn bản ghi chính thức và một chủ sở hữu cập nhật.** Có thể có nhiều resolver và cache, nhưng không nên để hai nhóm sửa zone cùng tên độc lập rồi kỳ vọng mọi truy vấn sẽ nhất quán.
+**Each suffix should have one authoritative system of record and one update owner.** Multiple resolvers and caches may exist, yet two teams should never independently edit zones with the same name and expect consistent answers.
 
-### 4.2. Split-horizon DNS và phạm vi hiệu lực
+### 4.2. Split-Horizon DNS and Effective Scope
 
-**Split-horizon DNS** trả lời cùng một tên miền khác nhau theo nguồn truy vấn hoặc view. Ví dụ **api.example.com** có public A record cho khách hàng Internet và private A record **10.30.10.15** cho VPC ứng dụng.
+**Split-horizon DNS** answers the same domain differently depending on query source or view. For example, **`api.example.com`** has a public A record for Internet customers and a private A record **10.30.10.15** for the application VPC.
 
-Trong Alibaba Cloud **Private DNS (PrivateZone)**, một private zone cần được liên kết với **đúng VPC trong effective scope** để bản ghi private có hiệu lực đối với resolver của VPC đó. Tạo zone và record chưa đủ. Nếu zone trùng tên public domain, bản ghi private có thể **ghi đè kết quả public trong phạm vi các VPC đã liên kết**, dẫn đến shadowing những host chưa có trong private zone.
+In Alibaba Cloud **Private DNS (PrivateZone)**, a private zone must be linked to the **exact VPCs in its effective scope** for private records to take effect for those VPCs' resolvers. Creating the zone and record alone is insufficient. If a private zone shares a public domain's name, private records can **override public answers within linked VPCs**, shadowing hosts absent from the private zone.
 
-Khi cần vừa trả bản ghi private đã khai báo vừa phân giải các subdomain công khai chưa cấu hình, xem tùy chọn **subdomain recursive resolution proxy**. Cần thử các trường hợp có bản ghi, không có bản ghi, CNAME, NXDOMAIN và các forwarding rule chồng lấp. Không mặc định mọi host chưa có record sẽ tự rơi về public DNS trong mọi cấu hình PrivateZone.
+When you need to return declared private records while still resolving unconfigured public subdomains, check the **subdomain recursive resolution proxy** option. Test cases with records present, records absent, CNAMEs, NXDOMAIN, and overlapping forwarding rules. Never assume unrecorded hosts automatically fall back to public DNS in all PrivateZone configurations.
 
-### 4.3. CNAME và TTL không thay thế routing
+### 4.3. CNAMEs and TTLs Do Not Replace Routing
 
-TTL (Time To Live) điều khiển thời gian client/resolver có thể cache bản ghi DNS; nó **không** thay đổi route IP, cập nhật firewall hoặc tự mở quyền. Một CNAME dẫn tới tên khác có thể kích hoạt thêm truy vấn, vì vậy cần đảm bảo tên đích cũng có quyền phân giải và đường mạng.
+TTL (Time To Live) controls how long clients/resolvers cache DNS records; it **does not** modify IP routes, update firewalls, or open access. A CNAME pointing to another domain triggers additional queries, so ensure the target domain is also resolvable and routable.
 
-Khi chuyển dịch vụ từ datacenter sang cloud, giảm TTL trước khi cutover theo kế hoạch, kiểm tra negative caching và ứng dụng sử dụng cache riêng. Không giả định đổi record là toàn bộ kết nối TCP hiện hữu tự chuyển đến IP mới; những phiên đang mở và connection pool có thể tiếp tục dùng đích cũ.
+When migrating a service from the data center to the cloud, lower TTLs ahead of planned cutover, watch out for negative caching, and check application-level caches. Never assume changing a DNS record immediately moves all existing TCP connections to the new IP; open sessions and connection pools may keep using the old target.
 
-## 5. Kết nối private bằng CEN, VPN Gateway và Express Connect
+## 5. Private Connectivity via CEN, VPN Gateway, and Express Connect
 
-### 5.1. Chọn loại kết nối
+### 5.1. Choosing the Connectivity Method
 
-| Phương án | Vai trò chính | Tình huống |
+| Option | Primary Role | Scenario |
 |---|---|---|
-| VPN Gateway/IPsec-VPN | Kết nối mã hóa qua đường truyền phù hợp | Triển khai linh hoạt, dự phòng hoặc quy mô vừa |
-| Express Connect + VBR | Kết nối chuyên dụng từ datacenter tới Alibaba Cloud | Băng thông ổn định, yêu cầu latency/độ tin cậy cao |
-| CEN + Enterprise Edition Transit Router | Tập trung kết nối nhiều VPC, VBR hoặc VPN giữa region | Doanh nghiệp đa account, đa VPC, hybrid |
-| CEN inter-region connection | Kết nối transit router ở các region khác nhau | Ứng dụng private liên region |
-| VPC peering connection | Kết nối trực tiếp các VPC phù hợp | Số ít VPC, thiết kế đơn giản |
+| VPN Gateway / IPsec-VPN | Encrypted connectivity over eligible transport | Flexible rollout, backup, or medium scale |
+| Express Connect + VBR | Dedicated link from data center to Alibaba Cloud | Steady bandwidth, strict latency/reliability needs |
+| CEN + Enterprise Edition Transit Router | Centralizes connections across multiple VPCs, VBRs, or VPNs across regions | Multi-account, multi-VPC, hybrid enterprise |
+| CEN inter-region connection | Connects transit routers across different regions | Private cross-region applications |
+| VPC peering connection | Direct link between eligible VPCs | Small VPC count, simple design |
 
-**CEN không tự thay thế VPN hoặc Express Connect đến datacenter.** CEN tạo đường nối và quản trị định tuyến giữa các network instance đã kết nối. Muốn dữ liệu vượt khỏi cloud phải có VPN/VBR hoặc phương tiện kết nối on-prem phù hợp; tuân thủ giới hạn region và sản phẩm.
+**CEN does not replace VPN or Express Connect to a data center.** CEN provides connectivity and routing governance among attached network instances. To reach beyond the cloud, you need VPN/VBR or a suitable on-prem link, subject to regional and product constraints.
 
-### 5.2. Route table tại mọi điểm chuyển tiếp
+### 5.2. Route Tables at Every Forwarding Hop
 
-Với ví dụ ở mục 3, tối thiểu cần:
+For the example in Section 3, at minimum you need:
 
-| Vị trí | Destination | Next hop/đích tuyến | Mục đích |
+| Location | Destination | Next Hop / Target | Purpose |
 |---|---|---|---|
-| VPC route table áp dụng vSwitch app | 172.20.0.0/16 | VPC attachment tới Transit Router hoặc VPN gateway đúng kiến trúc | ECS tới datacenter |
-| CEN Transit Router route table | 172.20.0.0/16 | VBR/VPN connection của datacenter | Chuyển về on-prem |
-| CEN Transit Router route table | 10.30.0.0/16 | VPC attachment của workload | Chuyển về cloud |
-| Router on-prem | 10.30.0.0/16 | VPN tunnel/Express Connect | On-prem trả về ECS/inbound endpoint |
-| Route cho DNS outbound IP trong cloud | 172.20.0.53/32 và .54/32 hoặc mạng DNS | Về đúng hybrid connection | Forward query tới on-prem |
-| Firewall hai phía | UDP/TCP 53 và port ứng dụng cần thiết | Cho phép đúng nguồn/đích | DNS và ứng dụng hoạt động |
+| VPC route table bound to app vSwitch | 172.20.0.0/16 | VPC attachment to Transit Router or VPN gateway per architecture | ECS reaches data center |
+| CEN Transit Router route table | 172.20.0.0/16 | Data center VBR/VPN connection | Forwards to on-prem |
+| CEN Transit Router route table | 10.30.0.0/16 | Workload VPC attachment | Forwards to cloud |
+| On-prem router | 10.30.0.0/16 | VPN tunnel / Express Connect | On-prem reaches ECS / inbound endpoints |
+| Cloud route for DNS outbound IPs | 172.20.0.53/32 and .54/32 or DNS subnet | Appropriate hybrid connection | Forwards queries to on-prem |
+| Both-side firewalls | UDP/TCP 53 and required app ports | Allow exact sources/destinations | Enables DNS and apps |
 
-Trong thực tế next hop và phương thức đưa route vào VPC khác nhau theo loại attachment và lựa chọn tự động tạo route. Với Enterprise Transit Router, phải phân biệt **association** (route table nào dùng để quyết định forwarding traffic của attachment) và **propagation** (route nào được học/công bố vào table). Bật một kết nối CEN thành công chưa đủ chứng minh các prefix đã được học vào bảng route và có thể dùng từ mọi vSwitch.
+Actual next hops and how routes enter VPCs depend on attachment type and auto-route options. With Enterprise Transit Router, distinguish **association** (which route table evaluates forwarding for an attachment's inbound traffic) from **propagation** (which routes are learned/advertised into a table). Having a CEN connection active does not prove prefixes have been learned into route tables and are usable from every vSwitch.
 
-**Longest-prefix match** quyết định tuyến khi nhiều CIDR khớp. Nếu VPC có route 0.0.0.0/0 đi NAT Gateway và route 172.20.0.0/16 đi CEN, traffic tới 172.20.10.20 phải chọn route 172.20.0.0/16. Nếu có route /24 cùng prefix trỏ đi nơi khác, route /24 sẽ được ưu tiên hơn.
+**Longest-prefix match** governs route selection when multiple CIDRs match. If a VPC has `0.0.0.0/0` pointing to a NAT Gateway and `172.20.0.0/16` pointing to CEN, traffic to `172.20.10.20` picks `172.20.0.0/16`. If a `/24` route within that prefix points elsewhere, the `/24` takes precedence.
 
-Một số tùy chọn tự động thêm route khi gắn VPC vào CEN có thể tạo ba route riêng **10.0.0.0/8**, **172.16.0.0/12**, **192.168.0.0/16** tới Transit Router. Không coi chúng là mặc định luôn phù hợp với doanh nghiệp: route quá rộng có thể chuyển traffic nội bộ ngoài ý muốn. Phải đọc lại VPC route table sau khi bật và dùng prefix cụ thể khi có xung đột.
+Certain auto-add route options when attaching a VPC to CEN can insert three broad routes—**10.0.0.0/8**, **172.16.0.0/12**, **192.168.0.0/16**—toward the Transit Router. Do not assume these are always safe for enterprise networks: overly broad routes can pull internal traffic unexpectedly. Inspect the VPC route table afterward and use specific prefixes where conflicts exist.
 
-### 5.3. Đường phản hồi và CIDR chồng lấp
+### 5.3. Return Paths and Overlapping CIDRs
 
-Kiểm tra đường **ECS 10.30.10.15 → on-prem API 172.20.10.20**, sau đó đảo chiều **on-prem API → 10.30.10.15**. Với firewall stateful, phản hồi phiên thường được theo dõi, nhưng router hai phía vẫn phải biết hướng đi và chính sách phải cho phép.
+Verify **ECS 10.30.10.15 → on-prem API 172.20.10.20**, then test the reverse **on-prem API → 10.30.10.15**. With stateful firewalls, session replies are normally tracked, yet routers on both ends must still know the return direction and policies must allow it.
 
-Nếu datacenter và VPC có CIDR trùng, ví dụ cùng sử dụng **10.30.0.0/16**, route thông thường không thể phân biệt chắc chắn hai mạng. Phải thiết kế dải không trùng hoặc dùng giải pháp NAT địa chỉ private, như **VPC NAT Gateway**, với NAT IP, rule, route và DNS được lên kế hoạch đồng bộ. NAT không tự sửa mọi trường hợp chồng IP: DNS có thể phải trả địa chỉ **đã dịch** thay vì IP gốc ở mỗi phía.
+If the data center and VPC share an overlapping CIDR—for example, both using **10.30.0.0/16**—standard routing cannot disambiguate the two networks reliably. Use non-overlapping ranges or private address NAT solutions such as **VPC NAT Gateway**, coordinating NAT IPs, rules, routes, and DNS together. NAT does not automatically fix all IP overlap: DNS may need to return **translated** IPs rather than original IPs on each side.
 
-## 6. Private DNS (PrivateZone) cho cloud-to-on-prem
+## 6. Private DNS (PrivateZone) for Cloud-to-On-Prem
 
-Mục tiêu: từ ECS **10.30.10.15**, truy vấn **orders.idc.example.com** và nhận **172.20.10.20** thông qua DNS datacenter.
+Goal: from ECS **10.30.10.15**, query **orders.idc.example.com** and receive **172.20.10.20** via data center DNS.
 
-### 6.1. Các thành phần
+### 6.1. Components
 
-1. DNS on-prem **172.20.0.53/.54** là nguồn có thẩm quyền cho zone **idc.example.com** hoặc có thể truy vấn authoritative DNS tương ứng.
-2. PrivateZone **Forwarding Management** tạo **outbound endpoint** trong VPC với IP nguồn private được cấp và khả dụng.
-3. Tạo **forwarding rule** cho suffix **idc.example.com**, trỏ tới hai DNS on-prem.
-4. Gắn rule vào đúng VPC (effective scope) mà ECS sử dụng.
-5. Đảm bảo VPC → on-prem DNS có route, firewall cho phép **UDP/TCP 53** từ endpoint outbound IP và có đường phản hồi.
+1. On-prem DNS **172.20.0.53/.54** is authoritative for **`idc.example.com`** or can query the corresponding authoritative DNS.
+2. PrivateZone **Forwarding Management** creates an **outbound endpoint** in the VPC with available allocated private source IPs.
+3. Create a **forwarding rule** for suffix **`idc.example.com`**, pointing to the two on-prem DNS servers.
+4. Bind the rule to the exact VPC (effective scope) used by the ECS.
+5. Ensure VPC → on-prem DNS has routes, firewalls allow **UDP/TCP 53** from the outbound endpoint source IPs, and a return path exists.
 
 ~~~mermaid
 sequenceDiagram
     participant ECS as ECS/APP
     participant RES as Private DNS resolver
     participant OUT as Outbound endpoint
-    participant IDC as DNS on-prem
+    participant IDC as On-prem DNS
     ECS->>RES: A orders.idc.example.com
     RES->>OUT: Match forward rule idc.example.com
     OUT->>IDC: DNS query UDP/TCP 53
     IDC-->>OUT: A 172.20.10.20
     OUT-->>RES: DNS answer
     RES-->>ECS: A 172.20.10.20
-    Note over ECS,IDC: DNS xong; ứng dụng cần route riêng tới 172.20.10.20
+    Note over ECS,IDC: DNS complete; app needs separate route to 172.20.10.20
 ~~~
 
-Các địa chỉ outbound endpoint là **địa chỉ nguồn của truy vấn gửi ra**, không phải địa chỉ ECS. Vì vậy, nếu firewall datacenter chỉ whitelist source **10.30.10.15** mà không cho **10.30.20.60/.61**, forwarding có thể timeout dù ECS kết nối trực tiếp API bằng IP thành công.
+Outbound endpoint addresses are the **source IPs of outgoing queries**, not the ECS's IP. Therefore, if the data center firewall whitelists only **10.30.10.15** and omits **10.30.20.60/.61**, forwarding can time out even while the ECS reaches the API directly by IP.
 
-### 6.2. Các bước cấu hình trên Console
+### 6.2. Console Configuration Steps
 
-1. Mở **Alibaba Cloud DNS → Private DNS (PrivateZone)** và kích hoạt các tính năng có trả phí khi cần.
-2. Trong **Forwarding Management**, tạo outbound endpoint tại region/VPC/vSwitch hỗ trợ, cấu hình IP nguồn hoặc sử dụng IP hệ thống cấp theo hướng dẫn.
-3. Đợi endpoint ở trạng thái hoạt động; ghi lại toàn bộ địa chỉ nguồn.
-4. Thêm forwarding rule cho zone **idc.example.com**, khai báo upstream DNS **172.20.0.53** và **172.20.0.54** (cổng DNS theo khả năng cấu hình).
-5. Chọn **Effective Scope** gắn rule vào VPC chứa ECS ứng dụng; kiểm tra khi account khác/region khác cũng phải phân giải.
-6. Trên datacenter firewall, chỉ cho endpoint source IP đến các DNS server qua UDP/TCP 53; cấu hình IP return route.
-7. Từ ECS, truy vấn tên và kiểm tra trả lời, sau đó kiểm tra kết nối TCP tới IP đích.
+1. Open **Alibaba Cloud DNS → Private DNS (PrivateZone)** and activate paid features as needed.
+2. Under **Forwarding Management**, create an outbound endpoint in a supported region/VPC/vSwitch, configuring source IPs or letting the system assign them per guide.
+3. Wait for the endpoint to become active; record all source IPs.
+4. Add a forwarding rule for **`idc.example.com`**, entering upstream DNS **172.20.0.53** and **172.20.0.54** (DNS port as configurable).
+5. Select **Effective Scope** binding the rule to the VPC hosting the app ECS; verify cross-account/cross-region VPCs if they also need resolution.
+6. On the data center firewall, permit only the endpoint source IPs to reach the DNS servers on UDP/TCP 53; verify IP return routes.
+7. From the ECS, query the domain and inspect the reply, then test TCP connectivity to the target IP.
 
-Không tạo một private authoritative zone **idc.example.com** trống cùng lúc rồi giả định forwarding rule luôn được ưu tiên. **Private authoritative zone có thể được xử lý trước forwarding rule**; nếu zone che suffix, request có thể nhận NXDOMAIN hoặc trả record sai. Phải xác định chính xác thứ tự lookup và lựa chọn recursive proxy theo tài liệu phiên bản đang dùng.
-## 7. Inbound endpoint cho on-prem-to-cloud DNS
+Never create an empty private authoritative zone **`idc.example.com`** at the same time assuming the forwarding rule always takes priority. **A private authoritative zone may be evaluated before forwarding rules**; if the zone shadows the suffix, queries can return NXDOMAIN or stale records. Verify exact lookup precedence and recursive proxy settings in your version's docs.
 
-Chiều ngược lại: máy ở datacenter cần phân giải **api.cloud.example.com** thành **10.30.10.15**. Máy on-prem sử dụng DNS nội bộ **172.20.0.53/.54**, rồi DNS nội bộ forward suffix **cloud.example.com** về **Private DNS inbound endpoint** trong cloud.
+## 7. Inbound Endpoints for On-Prem-to-Cloud DNS
 
-### 7.1. Tại sao cần inbound endpoint?
+Reverse direction: an on-prem machine needs to resolve **`api.cloud.example.com`** to **10.30.10.15**. The on-prem machine queries internal DNS **172.20.0.53/.54**, which forwards suffix **`cloud.example.com`** to a **Private DNS inbound endpoint** in the cloud.
 
-PrivateZone có DNS nội bộ mặc định **100.100.2.136/100.100.2.138** phục vụ client bên trong Alibaba Cloud. Với client ngoài VPC, nên tạo **custom inbound endpoint** có private service IP thuộc một vSwitch được chọn và định tuyến tới được qua VPN/Express Connect. Không mặc định router/datacenter có thể truy cập hai địa chỉ DNS hệ thống như một endpoint private thông thường.
+### 7.1. Why Do We Need an Inbound Endpoint?
 
-Trong tài liệu sản phẩm, inbound endpoint cho client **ngoài VPC** có phạm vi phục vụ gắn với **inbound VPC**. Zone và forwarding rule cần đúng **effective scope của inbound VPC**. Khi một VPC khác đang chứa zone/record, phải thiết kế liên kết zone hoặc kiến trúc DNS cho phù hợp, thay vì giả định truy vấn đến inbound IP của VPC-A sẽ luôn kế thừa cấu hình chỉ gắn với VPC-B.
+PrivateZone's default internal DNS **100.100.2.136/100.100.2.138** serves clients inside Alibaba Cloud. For clients outside the VPC, create a **custom inbound endpoint** assigned private service IPs inside a chosen vSwitch routable over VPN/Express Connect. Do not assume on-prem routers/data centers can reach the two system-assigned DNS addresses like an ordinary private endpoint.
 
-### 7.2. Luồng phân giải
+Per product documentation, an inbound endpoint serving **external-to-VPC** clients is scoped to its **inbound VPC**. Zones and forwarding rules must align with the **inbound VPC's effective scope**. When another VPC hosts zones/records, design zone associations or DNS architecture intentionally rather than assuming queries arriving at VPC-A's inbound IP always inherit configurations attached only to VPC-B.
+
+### 7.2. Resolution Flow
 
 ~~~mermaid
 sequenceDiagram
-    participant APP as Client on-prem
-    participant DNS as DNS datacenter
+    participant APP as On-prem client
+    participant DNS as Data center DNS
     participant IN as Private DNS inbound
     participant ZONE as PrivateZone cloud.example.com
     APP->>DNS: A api.cloud.example.com
     DNS->>IN: Conditional forward cloud.example.com
-    IN->>ZONE: Kiểm tra zone trong effective scope
+    IN->>ZONE: Check zone in effective scope
     ZONE-->>IN: A 10.30.10.15
     IN-->>DNS: DNS response
     DNS-->>APP: A 10.30.10.15
-    Note over APP,ZONE: Kết nối HTTPS sau đó đi theo tuyến on-prem tới VPC
+    Note over APP,ZONE: Subsequent HTTPS traffic follows on-prem to VPC route
 ~~~
 
-Đường DNS sẽ không hoạt động nếu router on-prem không có route tới service IP của inbound endpoint hoặc Security Group của endpoint chặn nguồn **172.20.0.53/.54** qua **UDP/TCP 53**.
+DNS queries fail if the on-prem router lacks a route to the inbound endpoint service IPs or the endpoint's Security Group blocks source **172.20.0.53/.54** on **UDP/TCP 53**.
 
-### 7.3. Cấu hình theo trình tự
+### 7.3. Step-by-Step Configuration
 
-1. Tạo private authoritative zone **cloud.example.com** trong Private DNS, thêm bản ghi **api A 10.30.10.15**; chọn TTL phù hợp.
-2. Chọn **Effective Scope** gắn zone với VPC chứa inbound endpoint và các VPC cần dùng trực tiếp, đúng điều kiện tính năng.
-3. Chọn **Inbound Endpoint → Add Inbound Endpoint**, chỉ định inbound VPC, Security Group, các vSwitch/zone và ít nhất hai service IP khả dụng theo khuyến nghị sẵn sàng.
-4. Ghi IP thực sự được cấp, chờ endpoint đạt trạng thái hoạt động; kiểm tra không xung đột địa chỉ với ECS.
-5. Cấu hình Security Group inbound endpoint cho phép **UDP/TCP 53** từ đúng DNS server hoặc CIDR resolver on-prem; hạn chế nguồn không cần thiết.
-6. Kiểm tra route từ datacenter **172.20.0.53/.54 → 10.30.20.53/.54** và tuyến phản hồi.
-7. Trên DNS datacenter, tạo **conditional forwarder** cho suffix **cloud.example.com** trỏ đến hai inbound service IP.
-8. Truy vấn từ máy on-prem bằng resolver mặc định, rồi truy vấn trực tiếp từng inbound IP khi cần cô lập lỗi.
+1. Create private authoritative zone **`cloud.example.com`** in Private DNS and add record **`api A 10.30.10.15`** with an appropriate TTL.
+2. Set **Effective Scope** linking the zone to the VPC hosting the inbound endpoint and any VPCs consuming it directly, per feature prerequisites.
+3. Go to **Inbound Endpoint → Add Inbound Endpoint**, specify the inbound VPC, Security Group, vSwitches/zones, and at least two available service IPs per availability recommendations.
+4. Record the actual assigned IPs, wait for active state, and confirm no IP collision with ECS instances.
+5. Configure the inbound endpoint Security Group to allow **UDP/TCP 53** strictly from the right on-prem DNS servers or resolver CIDRs; restrict unnecessary sources.
+6. Verify routes from data center **172.20.0.53/.54 → 10.30.20.53/.54** and return paths.
+7. On data center DNS, create a **conditional forwarder** for suffix **`cloud.example.com`** pointing to both inbound service IPs.
+8. Test queries from an on-prem host using its default resolver, then query each inbound IP directly to isolate issues if needed.
 
-Ví dụ trên **BIND** tại datacenter, chỉ là khung cấu hình trong môi trường có quyền quản lý DNS:
+Example on **BIND** at the data center (configuration framework only, for environments with DNS admin authority):
 
 ~~~conf
 zone "cloud.example.com" {
@@ -296,28 +297,28 @@ zone "cloud.example.com" {
 };
 ~~~
 
-Lưu ý: hai IP ở trên chỉ minh họa; dùng IP thực do inbound endpoint cung cấp. Chính sách ACL của BIND, DNS view, recursion và quyền reload configuration phải được kiểm soát riêng. Khi dùng **forward only**, DNS nội bộ sẽ không tự dùng public recursion cho suffix này nếu các forwarder không trả lời; đó là hành vi hữu ích để tránh lộ private name nhưng cần dự phòng endpoint và cảnh báo.
+Note: the two IPs above are illustrative; use the real IPs assigned to your inbound endpoint. BIND ACLs, DNS views, recursion policies, and reload permissions must be governed separately. Using **`forward only`** prevents internal DNS from falling back to public recursion for that suffix if forwarders fail to answer—useful to prevent leaking private names, though requiring redundant endpoints and alerts.
 
-Với Windows Server DNS, có thể cấu hình **Conditional Forwarders** cho suffix tương ứng, nhập các IP inbound và chọn chính sách đồng bộ cấu hình nếu dùng Active Directory. Không đặt inbound endpoint thành resolver mặc định cho mọi tên miền của datacenter khi chỉ cần forward một suffix.
+On Windows Server DNS, configure **Conditional Forwarders** for the corresponding suffix, enter the inbound IPs, and select replication scope if integrated with Active Directory. Never set the inbound endpoint as the default resolver for all data center domains when only forwarding one suffix is needed.
 
-### 7.4. Hạn chế vòng lặp forwarding
+### 7.4. Preventing Forwarding Loops
 
-Một vòng lặp phổ biến:
+A classic loop:
 
-- Alibaba Private DNS forward **cloud.example.com** ra DNS on-prem.
-- DNS on-prem lại forward **cloud.example.com** về inbound endpoint.
+- Alibaba Private DNS forwards **`cloud.example.com`** to on-prem DNS.
+- On-prem DNS forwards **`cloud.example.com`** back to the inbound endpoint.
 
-Nếu cả hai bên không có record authoritative phù hợp, truy vấn có thể lặp đến khi timeout/SERVFAIL. Hãy giữ **idc.example.com** do on-prem sở hữu, **cloud.example.com** do PrivateZone sở hữu, rồi chỉ forward **sang phía chủ sở hữu**. Với các suffix chồng lấp, cần xem thứ tự lookup/forwarding và chính sách phân cấp zone trước khi thiết lập.
+If neither side holds an authoritative record, queries bounce until timeout/SERVFAIL. Keep **`idc.example.com`** owned by on-prem, **`cloud.example.com`** owned by PrivateZone, and forward **strictly toward the authoritative owner**. With overlapping suffixes, verify lookup/forwarding order and zone hierarchy policies before deploying.
 
-## 8. DNS kết hợp kết nối liên region, đa VPC và đa account
+## 8. Combining DNS with Inter-Region, Multi-VPC, and Multi-Account Connectivity
 
-### 8.1. CEN kết nối mạng; PrivateZone quyết định phạm vi phân giải
+### 8.1. CEN Connects Networks; PrivateZone Governs Resolution Scope
 
-Giả sử doanh nghiệp mở thêm VPC-B tại **Japan (Tokyo)**, dùng private CIDR **10.40.0.0/16**, trong khi VPC-A ở Singapore là **10.30.0.0/16**.
+Suppose the enterprise adds VPC-B in **Japan (Tokyo)** with private CIDR **10.40.0.0/16**, while VPC-A in Singapore uses **10.30.0.0/16**.
 
 ~~~mermaid
 flowchart LR
-    IDC["Datacenter 172.20.0.0/16"]
+    IDC["Data Center 172.20.0.0/16"]
     TRS["Transit Router Singapore"]
     TRA["Transit Router Tokyo"]
     VPCA["VPC-A Singapore\n10.30.0.0/16"]
@@ -331,159 +332,159 @@ flowchart LR
     VPCB -. "scope / forwarding" .-> DNS
 ~~~
 
-CEN có **một Transit Router theo region trong mỗi CEN instance** và có **inter-region connection** nối các TR khác region. Thiết lập CEN route/propagation để VPC-B đến được on-prem không đồng nghĩa ứng dụng VPC-B sẽ tự phân giải **idc.example.com**. Phải kiểm tra:
+CEN provides **one Transit Router per region within each CEN instance** and **inter-region connections** linking TRs across regions. Configuring CEN routes/propagation so VPC-B can reach on-prem does not mean VPC-B apps will automatically resolve **`idc.example.com`**. You must verify:
 
-- **DNS client path:** VPC-B dùng resolver nào? Có forward rule gắn VPC-B hoặc endpoint resolver trung gian reachable không?
-- **Zone effective scope:** Private zone **cloud.example.com** có được liên kết với VPC-B không?
-- **Network path:** Route của VPC-B đến on-prem DNS, inbound/outbound endpoint và API có tồn tại cả chiều đi và về không?
-- **Region constraints:** PrivateZone, endpoint, cross-region VPC associations và forwarding có hỗ trợ tại region được chọn không?
-- **Chi phí và độ trễ:** DNS đi vòng qua region khác có thể làm tăng latency, phụ thuộc liên vùng và phí. Cần theo dõi và đặt cache/forwarder gần workload khi thiết kế hợp lý.
+- **DNS client path:** Which resolver does VPC-B use? Is the forwarding rule bound to VPC-B, or is an intermediate resolver endpoint reachable?
+- **Zone effective scope:** Is private zone **`cloud.example.com`** associated with VPC-B?
+- **Network path:** Do bidirectional routes exist from VPC-B to on-prem DNS, inbound/outbound endpoints, and APIs?
+- **Region constraints:** Are PrivateZone, endpoints, cross-region VPC associations, and forwarding supported in the selected regions?
+- **Cost and latency:** Cross-region DNS resolution increases latency, regional dependency, and cost. Monitor and place caches/forwarders close to workloads when sensible.
 
-### 8.2. Tập trung zone nhiều account
+### 8.2. Centralizing Zones Across Multiple Accounts
 
-Nếu các ứng dụng thuộc nhiều Alibaba Cloud account, có thể dùng **cross-account VPC association** của PrivateZone theo phạm vi và điều kiện được hỗ trợ. Tính năng này giúp một zone quản lý tập trung có hiệu lực trong VPC của account khác mà không cần tạo bản sao zone cho từng account.
+If applications span multiple Alibaba Cloud accounts, you can use PrivateZone **cross-account VPC association** within supported scopes and rules. This lets a centrally managed zone take effect in another account's VPCs without duplicating zones per account.
 
-Điểm cần kiểm tra khi áp dụng: tài khoản cùng site China/International theo ràng buộc dịch vụ, xác minh account liên kết, độ trễ đồng bộ danh sách VPC, quyền sửa zone, chi phí do account sở hữu zone và trách nhiệm vận hành. Tránh triển khai mỗi account một zone cùng tên nhưng khác record rồi để DNS phụ thuộc ngẫu nhiên vào resolver.
+Items to verify when applying: accounts must belong to the same China/International site per service rules, confirm linked accounts, account for VPC list sync delays, zone edit permissions, billing on the zone-owning account, and operational ownership. Avoid maintaining separate copies of identically named zones per account with drifting records.
 
-Khi dùng CEN để nối nhiều mạng, định nghĩa **một bản đồ DNS scope** song song với **một bản đồ route**. Không đủ nếu chỉ nhìn thấy peering/TR connection trạng thái Connected.
+When using CEN to link many networks, maintain **a DNS scope map** alongside **a route map**. Seeing peering/TR connections in Connected state is never enough.
 
-### 8.3. Mẫu cấu trúc cho hai region
+### 8.3. Two-Region Architecture Template
 
-| Đối tượng | Singapore | Tokyo |
+| Aspect | Singapore | Tokyo |
 |---|---|---|
 | VPC | 10.30.0.0/16 | 10.40.0.0/16 |
-| Ứng dụng | api-sg.cloud.example.com | api-jp.cloud.example.com |
-| Phạm vi zone | Có VPC-A | Có VPC-B nếu liên kết thành công |
-| Đường tới IDC | TR Singapore → VPN/VBR | TR Tokyo → inter-region → TR Singapore → VPN/VBR |
-| Private DNS cho IDC | Forward rule hoặc resolver hub phù hợp | Forward rule/endpoint khả dụng cho VPC-B |
-| Điều kiện sẵn sàng | Route DNS + dữ liệu + return path | Route liên vùng + DNS + return path |
-| Chi phí | DNS endpoint + local connectivity | DNS và inter-region transfer/bandwidth |
+| Application | `api-sg.cloud.example.com` | `api-jp.cloud.example.com` |
+| Zone scope | Includes VPC-A | Includes VPC-B if association succeeds |
+| Path to IDC | TR Singapore → VPN/VBR | TR Tokyo → inter-region → TR Singapore → VPN/VBR |
+| Private DNS for IDC | Appropriate forward rule or hub resolver | Forward rule / endpoint usable by VPC-B |
+| Availability requirements | DNS routes + data + return path | Inter-region routes + DNS + return path |
+| Cost | DNS endpoints + local connectivity | DNS and inter-region transfer/bandwidth |
 
-Nếu cần **chuyển traffic khi Singapore gặp sự cố**, DNS đổi bản ghi từ IP Singapore sang IP Tokyo chỉ là một phần. Dịch vụ Tokyo phải sẵn sàng, route và firewall tới database hoặc nguồn dữ liệu phải hoạt động, dữ liệu phải được nhân bản theo RPO, và cơ chế failover phải xử lý cache/TTL cũng như kết nối còn sống. Không mặc định một record round-robin hoặc TTL thấp tạo thành disaster recovery.
+If **shifting traffic when Singapore fails**, updating DNS from Singapore's IP to Tokyo's IP is only one piece. The Tokyo service must be ready, routes and firewalls to databases or data sources must work, data must be replicated per RPO, and failover must handle caches/TTLs and persistent connections. Never assume a round-robin record or low TTL equals disaster recovery.
 
-## 9. Thứ tự phân giải, zone chồng lấp và các bẫy thiết kế
+## 9. Resolution Order, Overlapping Zones, and Design Pitfalls
 
-### 9.1. Hiểu thứ tự xử lý
+### 9.1. Understanding Lookup Order
 
-Private DNS có các thành phần **private authoritative zone, cache, forward zone và public recursion**. Tài liệu chính thức mô tả thứ tự lookup phụ thuộc zone, cache và tùy chọn **recursive resolution proxy for subdomains**. Khi một host đã có bản ghi trong private authoritative zone có hiệu lực, kết quả private được trả trước cho client thuộc scope. Khi host không có record, có thể gặp NXDOMAIN hoặc tiếp tục qua cache/forward/public recursion tùy cấu hình.
+Private DNS involves **private authoritative zones, caches, forward zones, and public recursion**. Official documentation explains that lookup order depends on zones, cache, and the **recursive resolution proxy for subdomains** option. When a host has a record in an active private authoritative zone, the private answer returns first for clients in scope. When no record exists, queries may return NXDOMAIN or proceed via cache/forward/public recursion depending on configuration.
 
-Ví dụ:
+Example:
 
-| Tên | Tình huống | Kỳ vọng cần xác minh |
+| Name | Scenario | Expectation to Verify |
 |---|---|---|
-| api.cloud.example.com | Có record PrivateZone và VPC được associate | Trả 10.30.10.15 |
-| other.cloud.example.com | Không có private record | Kiểm tra proxy/forward rule; không đoán tự fallback |
-| orders.idc.example.com | Forward rule tới on-prem | Trả 172.20.10.20 khi upstream reachable |
-| www.example.com | Public DNS | Trả public record nếu không có private zone che khuất |
-| cname.cloud.example.com | CNAME tới orders.idc.example.com | Client cần phân giải thêm qua forward rule |
+| `api.cloud.example.com` | Record exists in PrivateZone and VPC is associated | Returns 10.30.10.15 |
+| `other.cloud.example.com` | No private record | Check proxy/forward rules; do not assume auto-fallback |
+| `orders.idc.example.com` | Forward rule to on-prem | Returns 172.20.10.20 when upstream is reachable |
+| `www.example.com` | Public DNS | Returns public record if no private zone shadows it |
+| `cname.cloud.example.com` | CNAME to `orders.idc.example.com` | Client/resolver further resolves via forward rule |
 
-Một private zone trùng tên miền public có thể tạo hiện tượng **shadowing**. Trước khi associate **example.com** thay vì chỉ **cloud.example.com**, hãy lập danh sách toàn bộ host công khai và private đang dùng. Có thể ưu tiên tách subdomain rõ ràng thay vì dùng wildcard đè toàn bộ domain chính.
+A private zone matching a public domain name can cause **shadowing**. Before associating **`example.com`** instead of just **`cloud.example.com`**, inventory every active public and private host. Prefer clean subdomain separation over wildcarding or shadowing an entire apex domain.
 
-### 9.2. DNS forward loop và recursive proxy sai
+### 9.2. DNS Forwarding Loops and Misconfigured Recursive Proxies
 
-| Sai cấu hình | Kết quả có thể gặp | Phòng ngừa |
+| Misconfiguration | Possible Symptom | Prevention |
 |---|---|---|
-| Cloud forward cloud.example.com đến on-prem, on-prem forward ngược | SERVFAIL/timeout và tăng truy vấn | Xác định authoritative owner, chỉ forward một hướng |
-| Forward rule suffix quá rộng | Truy vấn dịch vụ khác bị gửi sang on-prem | Dùng suffix cụ thể và thử trước |
-| Private zone trống che public domain | NXDOMAIN hoặc kết quả không mong đợi | Tạo record trước effective scope, thử recursive proxy |
-| Outbound forward tới inbound cùng VPC không hợp lệ | Vòng lặp/cấu hình bị từ chối | Kiểm tra endpoint IP và rule không trỏ về chính nó |
-| Hai vùng độc lập cùng duy trì record cho một tên | Kết quả không nhất quán | Định nghĩa system of record và quy trình cập nhật |
-| TTL quá dài trước cutover | Client dùng IP cũ lâu hơn dự kiến | Hạ TTL trước thay đổi, theo dõi cache |
+| Cloud forwards `cloud.example.com` to on-prem, on-prem forwards back | SERVFAIL/timeout and query storm | Define authoritative owner; forward one way only |
+| Forward rule suffix too broad | Other services' queries sent to on-prem | Use specific suffixes and test first |
+| Empty private zone shadows public domain | NXDOMAIN or unexpected answers | Populate records before setting effective scope; test recursive proxy |
+| Outbound forwards invalidly to inbound in same VPC | Loop or rejected config | Check endpoint IPs and ensure rules do not self-reference |
+| Two separate zones maintain records for the same name | Inconsistent answers | Define system of record and update workflow |
+| TTL too long before cutover | Clients hold stale IP longer than expected | Lower TTL ahead of change; monitor caches |
 
-### 9.3. IPv4/IPv6 và địa chỉ trả về
+### 9.3. IPv4/IPv6 and Returned Addresses
 
-Nếu DNS có cả **A** và **AAAA** record nhưng kết nối hybrid chỉ định tuyến IPv4, ứng dụng có thể ưu tiên IPv6 và timeout. Phải đánh giá IPv6 connectivity, DNS behavior và cấu hình client. Không thêm AAAA record chỉ để đủ loại record nếu IPv6 chưa có route và chính sách bảo mật tương ứng.
+If DNS holds both **A** and **AAAA** records while hybrid connectivity only routes IPv4, applications may prefer IPv6 and time out. Evaluate IPv6 connectivity, DNS behavior, and client config. Do not add AAAA records just for completeness if IPv6 lacks routes and security controls.
 
-Đối với workload hybrid chạy qua NAT private, record trả về cho mỗi mạng có thể cần là **IP sau dịch**; IP thật bên kia không nhất thiết có thể route được. Hãy lưu rõ bảng ánh xạ tên → IP trong từng view và cập nhật khi NAT rule thay đổi.
+For hybrid workloads behind private NAT, returned records in each network may need to reflect **post-NAT IPs**; raw remote IPs might not be routable. Document name → IP mappings per view clearly and update them whenever NAT rules change.
 
-## 10. Quy trình triển khai theo thứ tự phụ thuộc
+## 10. Dependency-Ordered Deployment Workflow
 
-Một triển khai có thể chia thành các giai đoạn sau:
+A rollout can follow these stages:
 
 ~~~mermaid
 flowchart TD
-    A["1. Khảo sát IP plan, domain, ownership"] --> B["2. Cấp kết nối VPN/Express Connect/CEN"]
-    B --> C["3. Thiết lập route hai chiều"]
-    C --> D["4. Kiểm thử IP và firewall DNS 53"]
-    D --> E["5. Tạo private zone, inbound/outbound endpoint"]
-    E --> F["6. Gắn effective scope và conditional forward rule"]
-    F --> G["7. Kiểm thử DNS hai chiều"]
-    G --> H["8. Kiểm thử TCP/TLS/ứng dụng với hostname"]
-    H --> I["9. Bật monitoring, audit, backup cấu hình"]
-    I --> J["10. Chuyển traffic theo kế hoạch"]
+    A["1. Audit IP plan, domains, ownership"] --> B["2. Provision VPN/Express Connect/CEN"]
+    B --> C["3. Configure bidirectional routes"]
+    C --> D["4. Verify IP and DNS port 53 firewalls"]
+    D --> E["5. Create private zone, inbound/outbound endpoints"]
+    E --> F["6. Bind effective scope and conditional forward rules"]
+    F --> G["7. Test bidirectional DNS"]
+    G --> H["8. Test TCP/TLS/app by hostname"]
+    H --> I["9. Enable monitoring, audit, config backups"]
+    I --> J["10. Cut over traffic per plan"]
 ~~~
 
-**Bước 1 — Khảo sát:** ghi đầy đủ VPC CIDR, on-prem CIDR, DNS server IP, zone authoritative, đường connection và account/region. Kiểm tra dải IP không chồng, và list nguồn/đích hợp lệ cho firewall.
+**Step 1 — Survey:** document VPC CIDRs, on-prem CIDRs, DNS server IPs, authoritative zones, links, and accounts/regions. Check for zero IP overlap and compile allowed firewall sources/destinations.
 
-**Bước 2 — Kết nối:** chuẩn bị VPN/Express Connect, VBR và CEN/TR khi dùng; chờ trạng thái thực sự hoạt động và xác nhận link/tunnel. Với nhiều region, tạo inter-region connection và kiểm tra bandwidth/route.
+**Step 2 — Connectivity:** provision VPN/Express Connect, VBR, and CEN/TR as needed; wait for live operational status and confirm links/tunnels. Across multiple regions, create inter-region connections and verify bandwidth/routes.
 
-**Bước 3 — Route:** cấu hình VPC route table tương ứng vSwitch, TR association/propagation, route trên on-prem router và firewall, kiểm thử cả chiều đi và về. Không tạo default route 0.0.0.0/0 tới datacenter nếu chỉ muốn lưu lượng private.
+**Step 3 — Routing:** configure vSwitch-associated VPC route tables, TR associations/propagations, on-prem router routes, and firewalls; test forward and return paths. Do not route `0.0.0.0/0` to the data center if only private traffic is intended.
 
-**Bước 4 — DNS path:** cho phép **UDP/TCP 53** giữa outbound endpoint source IP và DNS on-prem, giữa DNS on-prem và inbound service IP. Kiểm tra nguồn IP thực tế sau NAT/firewall. Nếu cần DNS qua TCP do phản hồi lớn hoặc có dấu hiệu TC (truncated), không được chặn TCP 53.
+**Step 4 — DNS path:** open **UDP/TCP 53** between outbound endpoint source IPs and on-prem DNS, and between on-prem DNS and inbound service IPs. Check real source IPs after any NAT/firewalls. Do not block TCP 53 if large responses or TC (truncated) flags occur.
 
-**Bước 5 — Private DNS:** tạo private zone/record, forward rules, endpoints với ít nhất hai IP ở các zone khi hỗ trợ, áp dụng effective scope và bảo đảm quyền quản trị RAM.
+**Step 5 — Private DNS:** create private zones/records, forward rules, endpoints with at least two IPs across zones where supported, apply effective scopes, and verify RAM admin permissions.
 
-**Bước 6 — Đánh giá thay đổi:** không chuyển resolver/default DNS hàng loạt cùng lúc. Kiểm thử một ECS và một DNS client on-prem, sau đó mới nhân rộng.
+**Step 6 — Validate changes:** never flip default resolvers/DNS across all hosts at once. Test from one ECS and one on-prem DNS client before rolling out broadly.
 
-**Bước 7 — Hoàn tất:** cập nhật runbook, bảng mapping domain/route/owner, lưu bằng chứng truy vấn, chỉ số query và chi phí.
+**Step 7 — Finalize:** update runbooks and domain/route/owner maps; archive query evidence, query metrics, and costs.
 
-## 11. Thực hành kiểm thử end-to-end
+## 11. Hands-On End-to-End Testing
 
-### 11.1. Kiểm tra cloud-to-on-prem từ ECS
+### 11.1. Cloud-to-On-Prem Testing from ECS
 
-Từ một ECS thuộc VPC được gắn forwarding rule:
+From an ECS inside the VPC attached to the forwarding rule:
 
 ~~~bash
-# Kiểm tra resolver mặc định của máy (Linux):
+# Check the machine's default resolver (Linux):
 cat /etc/resolv.conf
 
-# Hỏi Private DNS mặc định của Alibaba Cloud:
+# Query Alibaba Cloud's default Private DNS:
 dig @100.100.2.136 orders.idc.example.com A +time=2 +tries=1
 
-# Kiểm tra qua resolver thứ hai:
+# Query the secondary resolver:
 dig @100.100.2.138 orders.idc.example.com A +time=2 +tries=1
 
-# Thử kết nối DNS upstream trực tiếp, khi mạng và ACL cho phép:
+# Test upstream DNS directly if network and ACLs allow:
 dig @172.20.0.53 orders.idc.example.com A +time=2 +tries=1
 
-# Kiểm tra TCP DNS khi UDP có sự cố hoặc phản hồi lớn:
+# Test TCP DNS if UDP fails or responses are large:
 dig +tcp @100.100.2.136 orders.idc.example.com A +time=2 +tries=1
 ~~~
 
-Kỳ vọng: trả về **172.20.10.20** qua Private DNS khi forward rule, effective scope và upstream hoạt động. Kết quả truy vấn trực tiếp DNS on-prem giúp khoanh vùng DNS; nếu truy vấn trực tiếp cũng timeout, cần xem đường đến DNS server trước khi chỉnh PrivateZone.
+Expected: returns **172.20.10.20** via Private DNS when the forward rule, effective scope, and upstream are healthy. Direct queries to on-prem DNS isolate DNS issues; if direct queries also time out, inspect the network path to the DNS server before tweaking PrivateZone.
 
-Kiểm tra HTTPS bằng hostname:
+Verify HTTPS by hostname:
 
 ~~~bash
-# Đường ứng dụng bình thường:
+# Normal application path:
 curl -v --connect-timeout 5 --max-time 15 https://orders.idc.example.com/health
 
-# Bỏ qua DNS lookup của tên này nhưng giữ Host/SNI để tách lỗi DNS:
+# Bypass DNS lookup for this name while preserving Host/SNI to isolate DNS errors:
 curl -v --connect-timeout 5 --max-time 15 \
   --resolve orders.idc.example.com:443:172.20.10.20 \
   https://orders.idc.example.com/health
 ~~~
 
-Nếu lệnh thứ hai thành công nhưng lệnh thứ nhất lỗi, hãy tập trung vào DNS. Nếu cả hai đều timeout, xem route/firewall hoặc service. Nếu TCP kết nối nhưng TLS báo chứng chỉ sai, phải sửa tên/certificate/trust, không thay route để “chữa” lỗi TLS.
+If the second command succeeds while the first fails, focus on DNS. If both time out, check routes/firewalls or the service. If TCP connects yet TLS complains about certificate mismatch, fix the hostname/certificate/trust—never tweak routes to "fix" a TLS error.
 
-**Lưu ý về lệnh ip route:** Trên ECS Linux, **ip route get 172.20.10.20** phản ánh định tuyến trong hệ điều hành đến gateway của VPC, không thay thế việc kiểm tra **route table do Alibaba Cloud quản lý**. Route VPC/TR vẫn phải xem trên Console/API, nhất là khi cùng một VPC có nhiều custom route table.
+**Note on `ip route`:** On a Linux ECS, **`ip route get 172.20.10.20`** shows OS routing to the VPC gateway; it does not replace checking **Alibaba Cloud–managed route tables**. VPC/TR routes must still be checked in the Console/API, especially when a VPC uses multiple custom route tables.
 
-### 11.2. Kiểm tra on-prem-to-cloud
+### 11.2. On-Prem-to-Cloud Testing
 
-Trên máy thử on-prem có công cụ dig:
+On an on-prem test host with `dig`:
 
 ~~~bash
-# Truy vấn DNS corporate; forwarder phải dẫn về Private DNS:
+# Query corporate DNS; forwarder should reach Private DNS:
 dig @172.20.0.53 api.cloud.example.com A +time=2 +tries=1
 
-# Truy vấn trực tiếp inbound endpoint thật đã cấp:
+# Query the real provisioned inbound endpoint directly:
 dig @10.30.20.53 api.cloud.example.com A +time=2 +tries=1
 
-# Kiểm thử DNS qua TCP:
+# Test DNS over TCP:
 dig +tcp @10.30.20.54 api.cloud.example.com A +time=2 +tries=1
 ~~~
 
-Trên Windows PowerShell, có thể dùng:
+On Windows PowerShell:
 
 ~~~powershell
 Resolve-DnsName api.cloud.example.com -Type A -Server 172.20.0.53
@@ -491,152 +492,153 @@ Resolve-DnsName api.cloud.example.com -Type A -Server 10.30.20.53
 Test-NetConnection 10.30.10.15 -Port 443
 ~~~
 
-Kỳ vọng bản ghi **10.30.10.15** ở hai cách phân giải và dịch vụ TCP/HTTPS reachable khi route, firewall và ứng dụng sẵn sàng. Các IP inbound trong lệnh trên chỉ mang tính minh họa.
+Expect record **10.30.10.15** from both lookups and TCP/HTTPS service reachability once routes, firewalls, and the app are up. Inbound IPs above are illustrative only.
 
-### 11.3. Lập bảng bằng chứng
+### 11.3. Building an Evidence Table
 
-| Kiểm thử | Công cụ/nguồn | Kỳ vọng |
+| Test | Tool / Source | Expected Result |
 |---|---|---|
-| Forward cloud → on-prem | dig từ ECS | A record 172.20.10.20 |
-| DNS upstream trực tiếp | dig tới 172.20.0.53 | A record giống nguồn authoritative |
-| Forward on-prem → cloud | dig từ datacenter | A record 10.30.10.15 |
-| Inbound endpoint trực tiếp | dig tới service IP | Trả record PrivateZone |
-| Route VPC | VPC Route Tables | Prefix IDC đi đúng connection |
-| Route CEN/TR | CEN Transit Router | Có prefix IDC và VPC, đúng association |
-| Route IDC | Router/VPN/VBR | Prefix VPC trở về cloud |
-| Ứng dụng | curl hoặc client nghiệp vụ | TLS và health check thành công |
-| Kiểm toán/chi phí | Private DNS/CEN/billing | Có metric, owner, dự toán |
+| Forward cloud → on-prem | `dig` from ECS | A record `172.20.10.20` |
+| Direct upstream DNS | `dig` to `172.20.0.53` | A record matches authoritative source |
+| Forward on-prem → cloud | `dig` from data center | A record `10.30.10.15` |
+| Direct inbound endpoint | `dig` to service IP | Returns PrivateZone record |
+| VPC routing | VPC Route Tables | IDC prefix points to right connection |
+| CEN/TR routing | CEN Transit Router | Contains IDC & VPC prefixes, right association |
+| IDC routing | Router/VPN/VBR | VPC prefix returns toward cloud |
+| Application | `curl` or business client | TLS and health check succeed |
+| Audit / cost | Private DNS/CEN/billing | Metrics, owners, estimates recorded |
 
-Ghi nhận **thời gian thử, nguồn, DNS server được hỏi, query type, record TTL, IP trả về, route ID, application status**. Thử từ đúng VPC/vSwitch và mạng on-prem thật; một lệnh dig trên laptop Internet không chứng minh private zone đang hoạt động.
+Log **test timestamp, source, DNS server queried, query type, record TTL, returned IP, route ID, and application status**. Run tests from the actual VPC/vSwitch and on-prem network; running `dig` from an Internet laptop does not prove a private zone works.
 
-## 12. Xử lý sự cố theo từng lớp
+## 12. Layer-by-Layer Troubleshooting
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to Check | Resolution |
 |---|---|---|
-| ECS nhận NXDOMAIN cho orders.idc.example.com | Private authoritative zone che suffix, sai forward rule/scope | Xem lookup order, zone association, recursive proxy và rule |
-| ECS dig timeout chỉ với suffix IDC | Outbound endpoint không hoạt động, DNS server hoặc port 53 bị chặn | Kiểm tra endpoint status, route/ACL, DNS on-prem |
-| ECS dig trả IP đúng nhưng curl timeout | Route tới 172.20.0.0/16 thiếu hoặc return path/firewall sai | Kiểm tra VPC route, TR, VPN, router IDC, SG |
-| On-prem không phân giải cloud.example.com | Conditional forwarder sai IP, inbound endpoint chưa ready | Đọc cấu hình DNS on-prem, inbound status/SG |
-| On-prem dig trực tiếp inbound thành công, dig corporate thất bại | Cấu hình forwarder/view/cache của DNS corporate | Xem named.conf, Windows DNS Conditional Forwarder |
-| On-prem trả public IP thay vì private | Query đi public resolver hoặc zone không đúng scope | Bảo đảm truy vấn corporate DNS và forwarding tới inbound |
-| VPC-B Tokyo phân giải lỗi còn VPC-A Singapore thành công | Zone effective scope hoặc forward rule chưa gắn VPC-B | Xác minh association theo region/account |
-| Sau mở CEN có route nhưng tunnel thông mà ứng dụng lỗi | Prefix overlap, route conflict, TR association/propagation | Đọc route thực tế từng bảng, sửa theo ownership |
-| Truy vấn lúc được lúc không | Upstream DNS không đồng nhất hoặc một endpoint lỗi | Test từng upstream/inbound/outbound IP, HA và firewall |
-| DNS được A record cũ | Cache, TTL dài, negative caching hoặc record chưa đồng bộ | Hỏi authoritative và resolver riêng, kiểm tra TTL |
-| DNS trả AAAA nhưng IPv6 không đi được | Chưa có IPv6 route hoặc firewall | Sửa kết nối IPv6 hoặc đánh giá record/client |
-| Phân giải SERVFAIL lặp lại | DNS forwarding loop hoặc upstream lỗi | Dò đồ thị suffix/forwarder, chặn chu trình |
+| ECS gets NXDOMAIN for `orders.idc.example.com` | Private authoritative zone shadows suffix, wrong forward rule/scope | Check lookup order, zone association, recursive proxy, and rules |
+| ECS `dig` times out only for IDC suffix | Outbound endpoint down, DNS server or port 53 blocked | Check endpoint status, routes/ACLs, on-prem DNS |
+| ECS `dig` returns right IP yet `curl` times out | Missing route to `172.20.0.0/16` or broken return path/firewall | Check VPC routes, TR, VPN, IDC router, SGs |
+| On-prem fails to resolve `cloud.example.com` | Conditional forwarder wrong IP, inbound endpoint not ready | Inspect on-prem DNS config, inbound status/SG |
+| On-prem `dig` directly to inbound works, corporate DNS fails | Corporate DNS forwarder/view/cache config | Check `named.conf`, Windows DNS Conditional Forwarder |
+| On-prem gets public IP instead of private | Query hit public resolver or mismatched zone scope | Ensure queries hit corporate DNS forwarding to inbound |
+| VPC-B Tokyo fails resolution while VPC-A Singapore works | Zone effective scope or forward rule missing VPC-B | Verify associations per region/account |
+| CEN routes exist and tunnel is up yet app fails | Prefix overlap, route conflict, TR association/propagation | Inspect live routes per table, fix by ownership |
+| Intermittent resolution failures | Inconsistent upstream DNS or one unhealthy endpoint | Test each upstream/inbound/outbound IP, HA, and firewalls |
+| DNS returns stale A record | Cache, long TTL, negative caching, or unsynced records | Query authoritative and resolvers separately, check TTL |
+| DNS returns AAAA yet IPv6 fails | Missing IPv6 routes or firewalls | Fix IPv6 path or review records/client behavior |
+| Repeated SERVFAIL responses | DNS forwarding loop or broken upstream | Trace suffix/forwarder graph, break cycle |
 
-Lộ trình chẩn đoán nên là:
+Diagnostic sequence:
 
-1. **Tách phần DNS:** tên miền, loại A/AAAA/CNAME, server nào trả lời, status NXDOMAIN/SERVFAIL/timeout.
-2. **Tách DNS endpoint network:** upstream IP, source IP của endpoint, UDP/TCP 53, đường return.
-3. **Tách application network:** IP dịch vụ, CIDR đích, VPC route table, TR association/propagation, VPN/VBR, Security Group và firewall.
-4. **Tách ứng dụng:** TCP handshake, TLS hostname/SNI, authentication, log và health.
-5. **So sánh chiều ngược:** truy vấn từ on-prem và route từ on-prem tới cloud, tránh chỉ thử một chiều.
-6. **Sửa một biến mỗi lần**, ghi lại trước/sau và theo dõi cảnh báo; giữ rollback plan cho route và DNS production.
-## 13. Sẵn sàng cao, độ trễ và phục hồi
+1. **Isolate DNS:** domain name, A/AAAA/CNAME type, responding server, NXDOMAIN/SERVFAIL/timeout status.
+2. **Isolate DNS endpoint networking:** upstream IP, endpoint source IP, UDP/TCP 53, return path.
+3. **Isolate application networking:** service IP, target CIDR, VPC route table, TR association/propagation, VPN/VBR, Security Groups, and firewalls.
+4. **Isolate application:** TCP handshake, TLS hostname/SNI, authentication, logs, and health.
+5. **Check reverse direction:** query from on-prem and trace on-prem → cloud routes rather than testing one way only.
+6. **Change one variable at a time**, capture before/after, monitor alerts, and keep rollback plans ready for production DNS and routes.
 
-### 13.1. Tách dự phòng DNS khỏi dự phòng network
+## 13. High Availability, Latency, and Recovery
 
-Một hybrid service phụ thuộc ít nhất ba đường:
+### 13.1. Separate DNS Redundancy from Network Redundancy
 
-1. **Phân giải DNS**: private resolver, inbound/outbound endpoint và authoritative DNS luôn reachable.
-2. **Truyền IP**: VPN/Express Connect, Transit Router, route và firewall hoạt động hai chiều.
-3. **Ứng dụng và dữ liệu**: service đích, cơ sở dữ liệu, authentication và các phụ thuộc chạy ổn định.
+A hybrid service depends on at least three paths:
 
-Có hai DNS server on-prem nhưng chỉ một đường Express Connect không đủ để tránh sự cố khi mất circuit. Ngược lại, có hai VPN tunnel mà chỉ có một DNS server cũng không đảm bảo ứng dụng tìm ra đích khi DNS thất bại.
+1. **DNS resolution**: private resolvers, inbound/outbound endpoints, and authoritative DNS stay reachable.
+2. **IP transport**: VPN/Express Connect, Transit Router, routes, and firewalls work bidirectionally.
+3. **Applications and data**: target services, databases, authentication, and dependencies remain healthy.
 
-| Thành phần | Biện pháp dự phòng | Điều cần kiểm thử |
+Having two on-prem DNS servers over a single Express Connect circuit will not survive a circuit cut. Conversely, two VPN tunnels pointing to one DNS server will not protect apps when that DNS server fails.
+
+| Component | Redundancy Measure | What to Test |
 |---|---|---|
-| DNS on-prem | Ít nhất hai resolver/authoritative server khi có thể | Tắt từng DNS server, kiểm tra DNS query |
-| Private DNS outbound | Nhiều endpoint source IP/zone theo tính năng hỗ trợ | Mất một endpoint vẫn phân giải được |
-| Private DNS inbound | Ít nhất hai service IP trên các zone khi được hỗ trợ | On-prem conditional forwarder còn trả lời |
-| VPN | Dual tunnel hoặc hai kết nối theo sản phẩm | Kiểm tra failover và BGP/static route |
-| Express Connect | Đường độc lập, thiết bị/địa điểm khác khi cần | Cắt một đường vật lý có kiểm soát |
-| CEN/TR route | Route association/propagation và policy rõ ràng | Không tạo route conflict khi failover |
-| Ứng dụng | Backend đa zone/region, health check | TLS, đăng nhập và giao dịch sau cutover |
-| Dữ liệu | Backup/replication theo RPO | Có thể đọc/ghi và khôi phục dữ liệu |
+| On-prem DNS | At least two resolvers/authoritative servers where feasible | Shut down one DNS server at a time, verify queries |
+| Private DNS outbound | Multiple endpoint source IPs/zones per feature support | Lose one endpoint and verify resolution continues |
+| Private DNS inbound | At least two service IPs across zones where supported | Corporate conditional forwarder still gets answers |
+| VPN | Dual tunnels or two connections per product | Test failover and BGP/static routes |
+| Express Connect | Independent circuits, diverse devices/locations as needed | Cut one physical circuit under control |
+| CEN/TR routes | Clear association/propagation and policies | No route conflicts during failover |
+| Application | Multi-zone/region backends, health checks | Verify TLS, login, and transactions after cutover |
+| Data | Backups/replication per RPO | Verify read/write and data recovery |
 
-Một số VPN IPsec mới sử dụng **dual tunnel** mặc định; dù vậy phải xác nhận gateway, region, BGP/static route và thiết bị on-prem đều hỗ trợ chế độ dự phòng dự kiến.
+Some newer IPsec VPNs default to **dual-tunnel**; even so, confirm gateways, regions, BGP/static routes, and on-prem hardware support the intended redundancy mode.
 
-### 13.2. DNS TTL và route convergence là hai đồng hồ khác nhau
+### 13.2. DNS TTL and Route Convergence Are Two Different Clocks
 
-Khi endpoint A lỗi, có thể cần:
+When endpoint A fails, recovery may involve:
 
-- Thời gian nhận diện health check và cập nhật bản ghi DNS.
-- TTL còn lưu trong cache resolver/ứng dụng.
-- Thời gian thay đổi hoặc hội tụ route VPN/BGP/CEN.
-- Thời gian thiết lập kết nối TCP/TLS và khôi phục phiên ứng dụng.
-- Thời gian database đạt trạng thái có thể đọc/ghi.
+- Health check detection and DNS record update time.
+- Cached TTL remaining in resolvers/applications.
+- VPN/BGP/CEN route change or convergence time.
+- TCP/TLS reconnect and application session recovery time.
+- Database readiness for reads/writes.
 
-**TTL thấp không buộc BGP hội tụ nhanh**; route đã phục hồi không xóa record DNS sai trong cache. Giải pháp failover cần đo end-to-end và xác định RTO/RPO mục tiêu.
+**A low TTL does not force BGP to converge faster**; a recovered route does not purge stale cached DNS records. Failover designs must measure end-to-end against target RTO/RPO.
 
-Tăng/giảm TTL còn ảnh hưởng lưu lượng DNS, khối lượng truy vấn và chi phí forward/inbound. Không giảm xuống mức cực thấp khi chưa biết giới hạn QPS, cache của client và khả năng đáp ứng của DNS upstream.
+Raising/lowering TTLs also affects DNS traffic volume, query QPS, and forward/inbound costs. Do not drop TTLs to ultra-low values without knowing QPS limits, client caching behavior, and upstream DNS capacity.
 
-### 13.3. Tránh phụ thuộc quá xa region
+### 13.3. Avoid Overly Distant Regional Dependencies
 
-Nếu ứng dụng Tokyo phải hỏi DNS Singapore qua inter-region connection cho mọi tên, kết nối DNS có thể bị ảnh hưởng khi region Singapore hoặc đường liên vùng gặp sự cố. Hãy đánh giá thiết kế forwarding theo region, scope phù hợp và cache/resolver độc lập trong giới hạn chức năng. Không đặt một DNS endpoint tập trung thành điểm lỗi duy nhất nếu SLA yêu cầu đa vùng.
+If Tokyo applications query Singapore DNS over an inter-region connection for every name, DNS breaks whenever Singapore or the inter-region link degrades. Evaluate regional forwarding, local scopes, and caches/resolvers near workloads within feature capabilities. Do not make one centralized DNS endpoint a single point of failure when SLAs demand multi-region resilience.
 
-## 14. Bảo mật và tuân thủ cho DNS hybrid
+## 14. Security and Compliance for Hybrid DNS
 
-### 14.1. Kiểm soát danh tính và quyền
+### 14.1. Identity and Permission Controls
 
-Các loại thao tác cần phân quyền riêng:
+Operations to segregate:
 
-| Vai trò | Quyền được giao | Tránh cấp |
+| Role | Granted Permissions | Avoid Granting |
 |---|---|---|
-| DNS administrator | Quản lý private zone, record, forwarding và endpoint trong phạm vi | Quản lý toàn bộ VPC/account không cần thiết |
-| Network administrator | VPN/VBR/CEN, route table, firewall | Sửa record ứng dụng không thuộc trách nhiệm |
-| Application owner | Đề nghị tên/IP, xác nhận health và thời điểm cutover | Quyền sửa toàn bộ zone shared |
-| Security auditor | Đọc log/trạng thái và kiểm tra thay đổi | Xóa audit, cập nhật route hoặc DNS |
-| FinOps | Xem hóa đơn Private DNS, CEN, VPN, Express Connect | Truy cập nội dung bí mật của ứng dụng |
+| DNS administrator | Manage private zones, records, forwarding, endpoints in scope | Broad management over unrelated VPCs/accounts |
+| Network administrator | VPN/VBR/CEN, route tables, firewalls | Editing app DNS records outside scope |
+| Application owner | Propose names/IPs, confirm health and cutover timing | Editing entire shared zones |
+| Security auditor | Read logs/status and inspect changes | Deleting audits or editing routes/DNS |
+| FinOps | View Private DNS, CEN, VPN, Express Connect bills | Accessing application secrets |
 
-Dùng **RAM least privilege**, phân tách quyền quản trị DNS/route và áp dụng ticket/review cho thay đổi production. Các dịch vụ như CEN, VPC và Private DNS có thao tác ở account khác nhau; nếu dùng multi-account phải làm rõ owner của zone, connection và chi phí.
+Apply **RAM least privilege**, separate DNS/route administration, and enforce tickets/reviews for production edits. Services like CEN, VPC, and Private DNS may operate across accounts; in multi-account setups, clarify zone, connection, and billing owners.
 
-### 14.2. Giới hạn luồng DNS
+### 14.2. Restricting DNS Flows
 
-Chỉ cho phép **UDP và TCP 53** giữa:
+Allow **UDP and TCP 53** strictly between:
 
-- Outbound endpoint source IP của Alibaba Cloud và DNS server on-prem được phép.
-- Corporate DNS resolver và private inbound service IP.
-- Client trong mỗi mạng tới DNS resolver được tổ chức chỉ định.
+- Alibaba Cloud outbound endpoint source IPs and authorized on-prem DNS servers.
+- Corporate DNS resolvers and private inbound service IPs.
+- Clients within each network to organization-designated resolvers.
 
-Không mở inbound DNS endpoint ra Internet public; đây là endpoint **private** dùng trong phạm vi kết nối và policy của doanh nghiệp. Không tạo **open recursive resolver** cho mọi nguồn vì có thể bị lợi dụng và làm rò rỉ tên nội bộ.
+Never expose private inbound DNS endpoints to the public Internet; they are **private** endpoints scoped to enterprise links and policies. Never run an **open recursive resolver** accessible to arbitrary sources, which risks abuse and internal name leakage.
 
-Ngoài firewall mạng, cần kiểm tra recursion ACL và view của DNS on-prem. Một DNS server có thể trả lời record nội bộ đúng cho subnet datacenter nhưng trả **REFUSED** hoặc một view khác cho địa chỉ của outbound endpoint. Điều này lý giải trường hợp truy vấn từ server datacenter thành công, nhưng forward từ cloud thất bại.
+Beyond network firewalls, check recursion ACLs and DNS views on-prem. A DNS server might return internal records to data center subnets while returning **REFUSED** or a public view to the outbound endpoint's IP—explaining why queries from data center servers work while cloud forwarding fails.
 
-### 14.3. Bảo vệ thông tin trong DNS và dữ liệu liên vùng
+### 14.3. Protecting Information in DNS and Cross-Region Data
 
-Tên host có thể để lộ cấu trúc hệ thống, môi trường hoặc dữ liệu nghiệp vụ nếu đặt tên chứa thông tin nhạy cảm. Query log có thể lưu source, tên host và thời gian truy vấn; hạn chế quyền xem, thiết lập retention và xử lý dữ liệu theo chính sách.
+Hostnames can leak system architecture, environments, or sensitive business details if named carelessly. Query logs record source IPs, queried hostnames, and timestamps; restrict log access, set retention policies, and handle data per compliance rules.
 
-VPN/IPsec hỗ trợ bảo mật lưu lượng qua đường truyền theo cấu hình; Express Connect tạo đường kết nối chuyên dụng nhưng **không nên mặc định coi mọi gói trên đó đều được mã hóa end-to-end**. Dùng TLS/mTLS và cơ chế mã hóa ứng dụng khi cần, nhất là kết nối giữa các tổ chức hoặc vùng pháp lý khác nhau.
+VPN/IPsec secures transport as configured; Express Connect provides dedicated links, yet **you must not assume all packets on it are encrypted end-to-end**. Use TLS/mTLS and application encryption where needed, particularly across organizations or jurisdictions.
 
-Nếu CEN inter-region hoặc VPN đi qua ranh giới quốc gia/vùng dữ liệu, kiểm tra yêu cầu tuân thủ và điều kiện hỗ trợ kết nối trước khi thiết kế. DNS trả địa chỉ khác region có thể khiến ứng dụng chuyển dữ liệu ngoài phạm vi dự kiến dù host vẫn mang tên quen thuộc.
+If CEN inter-region or VPN paths cross national borders or data-residency boundaries, verify compliance obligations and connectivity prerequisites before designing. DNS returning another region's IP can silently route data outside approved boundaries under a familiar hostname.
 
-## 15. Quan sát, kiểm toán và kiểm soát chi phí
+## 15. Observability, Auditing, and Cost Control
 
-### 15.1. Chỉ số cần thu thập
+### 15.1. Metrics to Collect
 
-| Nguồn | Tín hiệu cần xem | Ý nghĩa |
+| Source | Signals to Watch | Meaning |
 |---|---|---|
-| Private DNS Traffic Analysis | QPS, query latency, cache hit, status response, source VPC/domain | Phát hiện DNS lỗi, truy vấn bất thường |
-| Private DNS forwarding | Lưu lượng được chuyển qua outbound endpoint, lỗi forward | Phát hiện upstream on-prem mất kết nối |
-| Inbound endpoint | Trạng thái endpoint, query từ on-prem, nguồn truy vấn | Phát hiện lỗi phía cloud resolver |
-| CEN/TR/VPN/VBR | Route, tunnel/link status, throughput và latency | Xác định sự cố đường truyền |
-| Firewall/SG | Log từ chối UDP/TCP 53, TCP ứng dụng | Xác định chặn sai nguồn/đích |
-| ECS/ACK | DNS lookup latency, TCP connect, TLS handshake, 5xx, timeout | Đo tác động thực tế |
-| ActionTrail và log vận hành | Ai sửa zone, forwarder, route và khi nào | Điều tra thay đổi bất ngờ |
-| Billing/Cost Analysis | DNS endpoint/query, inter-region và mạng | Đối soát phí theo owner |
+| Private DNS Traffic Analysis | QPS, query latency, cache hits, response statuses, source VPC/domain | Detects DNS failures and anomalous queries |
+| Private DNS forwarding | Queries forwarded via outbound endpoint, forward errors | Detects unreachable on-prem upstreams |
+| Inbound endpoint | Endpoint health, queries from on-prem, query sources | Detects cloud-resolver failures |
+| CEN/TR/VPN/VBR | Routes, tunnel/link status, throughput, latency | Pinpoints transport-layer issues |
+| Firewall/SG | Denied UDP/TCP 53 and app TCP logs | Identifies misconfigured source/dest rules |
+| ECS/ACK | DNS lookup latency, TCP connect, TLS handshake, 5xx, timeouts | Measures real client impact |
+| ActionTrail and ops logs | Who changed zones, forwarders, routes, and when | Investigates unexpected changes |
+| Billing/Cost Analysis | DNS endpoints/queries, inter-region, network charges | Reconciles charges by owner |
 
-**Traffic Analysis** của Private DNS cần được bật/cấu hình để có log truy vấn đầy đủ theo nhu cầu. Không giả định log truy vấn tự lưu vĩnh viễn khi chưa bật và chưa có chính sách retention. Cảnh báo chỉ hữu ích khi có owner và runbook xử lý.
+Private DNS **Traffic Analysis** must be explicitly enabled/configured to retain full query logs as required. Never assume query logs are stored indefinitely by default without enablement and retention settings. Alerts matter only when paired with owners and runbooks.
 
-### 15.2. Những hạng mục có thể tính phí
+### 15.2. Potentially Billable Items
 
-Private DNS (PrivateZone) có các hạng mục pay-as-you-go như **Authoritative Zone, Cache, Forward Zone, Inbound Endpoint và Traffic Analysis** tùy tính năng đang sử dụng. Một số chi phí phụ thuộc **số IP endpoint đang tồn tại theo giờ**, **lượng query được forward/nhận** và **số log được phân tích**; không chỉ phụ thuộc số record DNS.
+Private DNS (PrivateZone) includes pay-as-you-go items such as **Authoritative Zones, Caches, Forward Zones, Inbound Endpoints, and Traffic Analysis** depending on active features. Some charges scale by **allocated endpoint IPs per hour**, **forwarded/received query volume**, and **analyzed log volume**—not merely DNS record count.
 
-CEN, inter-region connection, VPN Gateway, Express Connect, VBR, lưu lượng liên vùng và hệ thống log/giám sát có mô hình phí khác nhau. Để dự toán cần lấy **region, chiều dữ liệu, băng thông cam kết, lượng query, số endpoint IP, số VPC, tần suất failover và retention log**.
+CEN, inter-region connections, VPN Gateway, Express Connect, VBR, cross-region traffic, and logging/monitoring each have distinct pricing models. Estimating costs requires **regions, traffic direction, committed bandwidth, query count, endpoint IP count, VPC count, failover frequency, and log retention**.
 
-Công thức định tính:
+Qualitative formula:
 
 \[
 C_{\text{hybrid}} =
@@ -647,24 +649,24 @@ C_{\text{VPN/Express/CEN}} +
 C_{\text{traffic/observability}}
 \]
 
-Công thức là phân loại chi phí, **không phải bảng giá**. Không cộng trùng khoản được sản phẩm gom vào cùng hạng mục, và đối chiếu Billing tại thời điểm triển khai. Một thử nghiệm chỉ có vài query vẫn có thể phát sinh phí endpoint IP khi endpoint còn được cấp phát.
+This formula classifies cost categories and is **not a price table**. Avoid double-counting items bundled by a product, and verify Billing at deployment time. Even a lab test with a few queries can incur hourly endpoint IP charges while endpoints remain provisioned.
 
-### 15.3. Vòng đời tài nguyên
+### 15.3. Resource Lifecycle
 
-Khi bỏ một ứng dụng:
+When retiring an application:
 
-1. Xác minh tên miền và IP không còn được ứng dụng hoặc đối tác khác sử dụng.
-2. Giảm dần traffic, chuyển client và xử lý TTL/connection pool.
-3. Xóa record/forward rule đã hết dùng; không xóa toàn bộ private zone chung nếu còn workload phụ thuộc.
-4. Thu hồi inbound/outbound endpoint IP không còn dùng để tránh phí tồn tại.
-5. Gỡ route/CEN attachment hoặc VPN/VBR chỉ khi xác nhận không còn kết nối khác cần.
-6. Đối soát Billing và lưu audit/troubleshooting evidence theo chính sách.
+1. Verify domains and IPs are no longer used by other apps or partners.
+2. Drain traffic gradually, shift clients, and wait out TTLs/connection pools.
+3. Delete obsolete records/forward rules; never delete a shared private zone if other workloads still depend on it.
+4. Release unused inbound/outbound endpoint IPs to stop recurring hourly fees.
+5. Remove routes/CEN attachments or VPN/VBR links only after confirming no other links depend on them.
+6. Reconcile Billing and archive audit/troubleshooting evidence per policy.
 
-**Không xóa outbound endpoint trước khi kiểm tra những forwarding rule còn dùng nó**. Trong tổ chức đa account, cần sự đồng thuận của owner zone, owner network và owner application.
+**Never delete an outbound endpoint before checking which forwarding rules still reference it.** In multi-account setups, obtain sign-off from zone, network, and application owners.
 
-## 16. Mẫu cấu hình quản trị để tự động hóa
+## 16. Governance Config Template for Automation
 
-Một kho hạ tầng có thể mô tả cấu trúc DNS và route bằng dữ liệu **khai báo nội bộ**. Mẫu sau là **schema minh họa**, không phải JSON/YAML API trực tiếp của Alibaba Cloud:
+An infrastructure repo can describe DNS and routing intent using **internal declarative metadata**. The sample below is an **illustrative schema**, not direct Alibaba Cloud API JSON/YAML:
 
 ~~~yaml
 apiVersion: platform.example/v1
@@ -727,9 +729,9 @@ spec:
     - app-tls-health
 ~~~
 
-Trong hệ thống triển khai thực tế, địa chỉ endpoint phải được cấp/đọc lại từ Alibaba Cloud hoặc chọn IP hợp lệ trong vSwitch; không nên sao chép các IP minh họa rồi kỳ vọng chúng tự tồn tại. Dữ liệu cần được kiểm tra trước khi chuyển thành Terraform/API calls.
+In real deployments, endpoint addresses must be allocated/read back from Alibaba Cloud or picked as valid IPs from the vSwitch; never copy illustrative IPs assuming they auto-exist. Validate metadata before translating to Terraform/API calls.
 
-Quy trình kiểm tra tự động có thể thực hiện:
+An automated verification pipeline can run:
 
 ~~~text
 validate_unique_cidrs_and_authoritative_zone_owners()
@@ -746,90 +748,90 @@ test_application_by_hostname_and_ip()
 record_resource_ids_cost_owner_and_validation_evidence()
 ~~~
 
-Với CEN/TR, phải đọc lại route table sau apply vì **route learning** và **propagation** có điều kiện riêng; không kết luận thành công chỉ từ việc attachment đã được tạo. Mỗi thay đổi DNS/route production nên có **rollback plan** bằng các record/route cũ, thời điểm chuyển traffic và khả năng khôi phục cấu hình.
+With CEN/TR, re-read route tables after `apply` because **route learning** and **propagation** follow specific rules; never declare success simply because attachments were created. Every production DNS/route change should carry a **rollback plan** preserving prior records/routes, cutover windows, and recovery steps.
 
-## 17. Bài thực hành: nối một dịch vụ datacenter với VPC
+## 17. Hands-On Exercise: Connecting a Data Center Service to a VPC
 
-**Bối cảnh:** ứng dụng **shop-api** đang chạy ECS tại **10.30.10.15**, cần truy cập API đặt hàng on-prem **orders.idc.example.com → 172.20.10.20:443**. On-prem cần gọi lại **api.cloud.example.com → 10.30.10.15:443**. Các mạng được nối bằng VPN hoặc Express Connect và CEN phù hợp.
+**Context:** application **shop-api** runs on an ECS at **10.30.10.15** and needs to reach on-prem ordering API **`orders.idc.example.com` → 172.20.10.20:443**. On-premises needs to call **`api.cloud.example.com` → 10.30.10.15:443**. Networks connect via VPN or Express Connect and an appropriate CEN.
 
-Bài tập có thể làm trên sơ đồ giả lập hoặc sandbox được cấp quyền. Nếu tạo tài nguyên thật, kiểm tra quota, region và phí trước khi bắt đầu.
+This exercise can be completed on simulated diagrams or an authorized sandbox. If creating live resources, check quotas, regions, and fees first.
 
-### Nhiệm vụ A — Thiết kế hai đường đi
+### Task A — Design Both Paths
 
-1. Lập sơ đồ chi tiết DNS query/response từ ECS tới DNS on-prem và từ client on-prem tới PrivateZone.
-2. Lập route table cho VPC, Transit Router và on-prem để hai dải **10.30.0.0/16** và **172.20.0.0/16** trao đổi hai chiều.
-3. Chỉ rõ IP nguồn của DNS outbound endpoint và IP đích của DNS inbound endpoint; viết hai rule firewall **UDP/TCP 53**.
-4. Chỉ rõ record nào do on-prem quản lý và record nào do PrivateZone quản lý, tránh có hai nguồn authoritative cho cùng tên.
+1. Diagram DNS query/response steps from ECS to on-prem DNS and from on-prem client to PrivateZone.
+2. Build route tables for VPC, Transit Router, and on-prem so **10.30.0.0/16** and **172.20.0.0/16** communicate bidirectionally.
+3. Identify DNS outbound endpoint source IPs and DNS inbound endpoint target IPs; write two **UDP/TCP 53** firewall rules.
+4. Specify which records are owned on-prem and which by PrivateZone, avoiding dual authoritative sources for the same name.
 
-### Nhiệm vụ B — Cấu hình và xác minh
+### Task B — Configure and Verify
 
-1. Xác minh VPN/VBR/CEN/TR đang hoạt động và các prefix được forward/learn đúng.
-2. Tạo private zone **cloud.example.com**, record **api** và effective scope đúng VPC.
-3. Cấu hình outbound endpoint và forward rule cho **idc.example.com**.
-4. Cấu hình inbound endpoint và conditional forwarder trên DNS on-prem cho **cloud.example.com**.
-5. Chạy bộ lệnh dig/curl ở mục 11 từ **đúng nguồn mạng**; ghi response DNS, status TCP/TLS và thời gian truy vấn.
+1. Verify VPN/VBR/CEN/TR are healthy and prefixes forward/learn properly.
+2. Create private zone **`cloud.example.com`**, record **`api`**, and bind effective scope to the right VPC.
+3. Configure the outbound endpoint and forwarding rule for **`idc.example.com`**.
+4. Configure the inbound endpoint and on-prem DNS conditional forwarder for **`cloud.example.com`**.
+5. Run the `dig`/`curl` checks from Section 11 from the **actual source networks**; record DNS answers, TCP/TLS statuses, and query times.
 
-### Nhiệm vụ C — Gây lỗi có kiểm soát và sửa
+### Task C — Controlled Fault Injection and Repair
 
-Trên sandbox hoặc mô phỏng, lần lượt lựa chọn **một** tình huống:
+In a sandbox or simulation, test **one** fault at a time:
 
-- Gỡ effective scope của private zone khỏi VPC thử nghiệm.
-- Bỏ route **172.20.0.0/16** trong VPC test.
-- Chặn UDP/TCP 53 chỉ từ outbound endpoint test đến DNS on-prem.
-- Thay một IP inbound endpoint giả định bằng IP không tồn tại trong conditional forwarder.
-- Cấu hình hai suffix forwarder trỏ qua lại để phân tích vòng lặp trên giấy, không làm trên production.
+- Detach the private zone's effective scope from the test VPC.
+- Remove the **172.20.0.0/16** route from the test VPC.
+- Block UDP/TCP 53 strictly from the test outbound endpoint to on-prem DNS.
+- Replace one inbound endpoint IP in the conditional forwarder with a non-existent IP.
+- Configure two suffix forwarders pointing at each other on paper to analyze a loop (never do this in production).
 
-Với mỗi tình huống, ghi **triệu chứng DNS, triệu chứng TCP, vị trí kiểm tra, cách sửa và phép thử xác nhận**. Sau đó khôi phục cấu hình ban đầu, kiểm tra lại cả hai chiều.
+For each scenario, document **DNS symptom, TCP symptom, where to inspect, remediation, and verification test**. Then restore the original config and re-verify both directions.
 
-### Nhiệm vụ D — Mở rộng liên region
+### Task D — Inter-Region Expansion
 
-Thêm một VPC ở Tokyo có CIDR **10.40.0.0/16** và một ECS. Mô tả:
+Add a VPC in Tokyo with CIDR **10.40.0.0/16** and an ECS. Describe:
 
-1. CEN inter-region connection và route để Tokyo tới DNS/API datacenter.
-2. Phạm vi PrivateZone/forward rule đối với VPC Tokyo.
-3. Những lỗi có thể xảy ra nếu chỉ thêm CEN mà quên effective scope DNS.
-4. Mức thay đổi latency, phí và rủi ro khi truy vấn DNS đi qua Singapore.
+1. CEN inter-region connection and routes for Tokyo to reach data center DNS/APIs.
+2. PrivateZone/forwarding rule scope for the Tokyo VPC.
+3. Failures that happen if you add CEN yet forget DNS effective scope.
+4. Latency, cost, and risk impacts when DNS queries transit through Singapore.
 
-**Tiêu chí hoàn thành:** người học giải thích được tách biệt DNS và routing, lập đủ đường đi/về, kiểm thử hai chiều bằng hostname và IP, nhận diện zone shadowing/forwarding loop, mô tả được chính sách bảo mật và cách đo chi phí.
+**Completion criteria:** learners can clearly separate DNS from routing, specify complete forward/return paths, test bidirectionally by hostname and IP, spot zone shadowing and forwarding loops, and describe security controls and cost measurement.
 
-## 18. Câu hỏi tự đánh giá
+## 18. Self-Assessment Questions
 
-1. Vì sao dig trả đúng private IP nhưng curl vẫn timeout?
-2. Điểm khác biệt giữa authoritative DNS, recursive DNS và conditional forwarding là gì?
-3. Vì sao cần tạo outbound endpoint để Private DNS gửi query tới DNS on-prem?
-4. Khi datacenter muốn hỏi PrivateZone, vì sao custom inbound endpoint thuận tiện hơn việc hard-code DNS system-assigned 100.100.2.136/138?
-5. Effective scope của private zone/forwarding rule ảnh hưởng thế nào đến ECS ở VPC-B?
-6. DNS on-prem có thể truy cập inbound IP nhưng trả public record. Hai nguyên nhân DNS nào cần kiểm tra?
-7. Một rule cloud forward cloud.example.com đến IDC và rule IDC forward suffix đó về cloud gây ra vấn đề gì?
-8. Trong CEN/TR, association khác propagation như thế nào?
-9. Vì sao route 172.20.0.0/16 được ưu tiên hơn 0.0.0.0/0?
-10. Tại sao phải có route return từ datacenter về VPC ngay cả khi ECS chủ động gọi API?
-11. Nếu hai VPC và on-prem có CIDR chồng nhau, việc sửa private zone record có đủ để kết nối không?
-12. TTL 60 giây có bảo đảm failover dịch vụ hoàn tất trong 60 giây không?
-13. Khi DNS query timeout, làm sao phân biệt outbound endpoint bị chặn với service API on-prem hỏng?
-14. Những phí nào có thể phát sinh khi bật PrivateZone forwarding và inbound endpoint?
-15. Vì sao Security Group cho DNS phải xét **IP nguồn của endpoint** thay vì chỉ xét IP ECS?
-16. Khi chuyển ứng dụng sang region Tokyo, phải kiểm tra những phần DNS và route nào?
+1. Why can `dig` return the right private IP while `curl` still times out?
+2. What is the difference between authoritative DNS, recursive DNS, and conditional forwarding?
+3. Why is an outbound endpoint needed for Private DNS to send queries to on-prem DNS?
+4. When a data center wants to query PrivateZone, why is a custom inbound endpoint better than hardcoding system-assigned DNS `100.100.2.136/138`?
+5. How does the effective scope of a private zone/forwarding rule affect an ECS in VPC-B?
+6. On-prem DNS can reach the inbound IP yet returns a public record. Which two DNS causes should you check?
+7. What problem arises if a cloud rule forwards `cloud.example.com` to the IDC and an IDC rule forwards that suffix back to the cloud?
+8. In CEN/TR, how does association differ from propagation?
+9. Why does route `172.20.0.0/16` take precedence over `0.0.0.0/0`?
+10. Why is a return route from the data center back to the VPC required even when ECS initiates the API call?
+11. If two VPCs and on-prem have overlapping CIDRs, is editing a private zone record enough to connect them?
+12. Does a 60-second TTL guarantee service failover completes within 60 seconds?
+13. When DNS queries time out, how do you distinguish a blocked outbound endpoint from a dead on-prem API service?
+14. Which charges can accrue when enabling PrivateZone forwarding and inbound endpoints?
+15. Why must DNS Security Groups inspect the **endpoint source IPs** rather than only ECS IPs?
+16. When deploying the application to Tokyo, which DNS and routing elements must be checked?
 
-**Gợi ý đáp án ngắn:** (1) DNS không tạo route/firewall; (2) authoritative sở hữu record, recursive hỏi/nhớ kết quả, forward chuyển query theo suffix; (3) endpoint tạo nguồn truy vấn đến upstream on-prem; (4) IP custom được route và kiểm soát cụ thể qua hybrid connection; (5) chỉ VPC trong scope mới nhận rule/record theo điều kiện; (6) query bypass forwarder hoặc zone/scope không khớp; (7) loop và SERVFAIL/timeout; (8) association chọn bảng route xử lý traffic, propagation học/quảng bá route; (9) longest-prefix match; (10) trả lời phải về đúng mạng nguồn; (11) cần IP plan/NAT và route nhất quán; (12) còn cache, health detection, hội tụ route và trạng thái ứng dụng; (13) truy vấn DNS trực tiếp, log/endpoint status và thử kết nối IP API riêng; (14) zone, endpoint IP theo giờ, query, traffic analysis và đường mạng; (15) endpoint là phía gửi DNS request; (16) zone scope, forwarding, inbound/outbound reachability, inter-region routes, firewall, latency và dữ liệu.
+**Short answer guide:** (1) DNS does not build routes or open firewalls; (2) authoritative owns records, recursive queries/caches answers, forwarding routes queries by suffix; (3) endpoints provide query source IPs to reach on-prem upstreams; (4) custom IPs are routable and explicitly controllable over hybrid links; (5) only VPCs in scope receive rules/records per settings; (6) queries bypassed forwarder or mismatched zone/scope; (7) loop and SERVFAIL/timeout; (8) association selects lookup table for traffic, propagation learns/advertises routes; (9) longest-prefix match; (10) replies must return to the source network; (11) consistent IP plan/NAT and routing are required; (12) cache, health detection, route convergence, and app state also matter; (13) query DNS directly, check endpoint logs/status, and test direct IP access to the API; (14) zones, hourly endpoint IPs, queries, traffic analysis, and network links; (15) the endpoint sends the DNS requests; (16) zone scope, forwarding, inbound/outbound reachability, inter-region routes, firewalls, latency, and data rules.
 
-## 19. Tài liệu chính thức của Alibaba Cloud
+## 19. Official Alibaba Cloud References
 
-Các trang dưới đây là nguồn tham khảo để đối chiếu tính năng, API, quota, region, bảng giá và cách cấu hình hiện hành:
+The pages below serve as references to verify current features, APIs, quotas, regions, pricing, and configuration steps:
 
-- [Private DNS — Enable cross-environment DNS resolution for hybrid clouds](https://www.alibabacloud.com/help/en/dns/pvtz-implementation-of-on-cloud-off-cloud-domain-name-resolution-exchange-based-on-intranet-dns-resolution): hướng dẫn DNS hai chiều giữa cloud và datacenter.
-- [Private DNS — Forwarding Management](https://www.alibabacloud.com/help/en/dns/pvtz-forwarding-management): outbound endpoint, forwarding rule và effective scope.
-- [Private DNS — Inbound endpoints](https://www.alibabacloud.com/help/en/dns/pvtz-inbound-endpoint): inbound service IP, VPC phạm vi, firewall UDP/TCP 53 và trạng thái endpoint.
-- [Private DNS — Set domain name scope](https://www.alibabacloud.com/help/en/dns/pvtz-effective-scope-settings): liên kết zone/record/forwarding với VPC.
-- [Private DNS — Recursive resolution proxy for subdomains](https://www.alibabacloud.com/help/en/dns/pvtz-subdomain-name-recursive-resolution-proxy): thứ tự phân giải, record chưa có và public recursion.
-- [Private DNS — Associate VPCs across accounts](https://www.alibabacloud.com/help/en/dns/pvtz-cross-account-vpc-association): mở rộng vùng hiệu lực zone nhiều account và các ràng buộc.
-- [Private DNS — Billing](https://www.alibabacloud.com/help/en/dns/pvtz-product-billing): phí authoritative zone, forwarding, inbound IP, query và traffic analysis.
-- [Private DNS — Manage traffic analysis](https://www.alibabacloud.com/help/en/dns/yw-turn-on-off-flow-analysis): giám sát truy vấn DNS.
-- [CEN — What is Cloud Enterprise Network?](https://www.alibabacloud.com/help/en/cen/product-overview/what-is-cen): mô hình CEN, TR theo region và inter-region connection.
-- [CEN — How transit routers work](https://www.alibabacloud.com/help/en/cen/product-overview/how-transit-routers-work): route table, longest-prefix match và route conflict.
-- [CEN — Route learning](https://www.alibabacloud.com/help/en/cen/user-guide/route-learning): propagation, route table association và các trường hợp xung đột.
-- [VPC — Route tables](https://www.alibabacloud.com/help/en/vpc/vpc-route-table/): hệ thống route, custom route và kết nối CEN.
-- [CEN — Create a VPN connection](https://www.alibabacloud.com/help/en/cen/user-guide/attach-an-ipsec-vpn-connection-to-a-transit-router): VPN attachment với Enterprise Transit Router và dự phòng.
-- [Private DNS — Cross-account/private zone resolution FAQ](https://www.alibabacloud.com/help/en/dns/pvtz-faq/): phạm vi dịch vụ, DNS mặc định và các giới hạn.
+- [Private DNS — Enable cross-environment DNS resolution for hybrid clouds](https://www.alibabacloud.com/help/en/dns/pvtz-implementation-of-on-cloud-off-cloud-domain-name-resolution-exchange-based-on-intranet-dns-resolution): guide for bidirectional DNS between cloud and data center.
+- [Private DNS — Forwarding Management](https://www.alibabacloud.com/help/en/dns/pvtz-forwarding-management): outbound endpoints, forwarding rules, and effective scope.
+- [Private DNS — Inbound endpoints](https://www.alibabacloud.com/help/en/dns/pvtz-inbound-endpoint): inbound service IPs, scoped VPCs, UDP/TCP 53 firewalls, and endpoint status.
+- [Private DNS — Set domain name scope](https://www.alibabacloud.com/help/en/dns/pvtz-effective-scope-settings): binding zones/records/forwarding to VPCs.
+- [Private DNS — Recursive resolution proxy for subdomains](https://www.alibabacloud.com/help/en/dns/pvtz-subdomain-name-recursive-resolution-proxy): resolution order, absent records, and public recursion.
+- [Private DNS — Associate VPCs across accounts](https://www.alibabacloud.com/help/en/dns/pvtz-cross-account-vpc-association): extending zone scope across accounts and constraints.
+- [Private DNS — Billing](https://www.alibabacloud.com/help/en/dns/pvtz-product-billing): fees for authoritative zones, forwarding, inbound IPs, queries, and traffic analysis.
+- [Private DNS — Manage traffic analysis](https://www.alibabacloud.com/help/en/dns/yw-turn-on-off-flow-analysis): monitoring DNS queries.
+- [CEN — What is Cloud Enterprise Network?](https://www.alibabacloud.com/help/en/cen/product-overview/what-is-cen): CEN model, per-region TRs, and inter-region connections.
+- [CEN — How transit routers work](https://www.alibabacloud.com/help/en/cen/product-overview/how-transit-routers-work): route tables, longest-prefix match, and route conflicts.
+- [CEN — Route learning](https://www.alibabacloud.com/help/en/cen/user-guide/route-learning): propagation, route table association, and conflict cases.
+- [VPC — Route tables](https://www.alibabacloud.com/help/en/vpc/vpc-route-table/): system routes, custom routes, and CEN links.
+- [CEN — Create a VPN connection](https://www.alibabacloud.com/help/en/cen/user-guide/attach-an-ipsec-vpn-connection-to-a-transit-router): VPN attachments with Enterprise Transit Router and redundancy.
+- [Private DNS — Cross-account/private zone resolution FAQ](https://www.alibabacloud.com/help/en/dns/pvtz-faq/): service scope, default DNS, and limitations.
 
-Một thiết kế hybrid DNS tốt cần **đúng tên miền, đúng record, đúng phạm vi resolver**, cùng **đường IP hai chiều và chính sách bảo mật**. Khi cả hai lớp được quản lý và kiểm thử cùng nhau, ứng dụng Alibaba Cloud có thể truy cập dịch vụ on-premises hoặc liên region bằng tên miền ổn định, có khả năng quan sát, dự phòng và dự toán chi phí.
+A sound hybrid DNS design requires **the right domain names, right records, and right resolver scopes**, paired with **bidirectional IP paths and security policies**. When both layers are managed and tested together, Alibaba Cloud applications can access on-premises or inter-region services via stable domain names with observability, redundancy, and predictable costs.

@@ -1,116 +1,116 @@
-# Phối hợp nhiều nhóm: Đánh giá chi phí phối hợp khi thêm nhóm hoặc tầng quản lý
+# Coordinating Multiple Teams: Evaluating Coordination Costs When Adding Teams or Management Layers
 
-Một nền tảng đăng ký workshop đang được phát triển bởi hai nhóm: nhóm phụ trách đăng ký và dữ liệu, nhóm phụ trách trải nghiệm học viên. Tốc độ giao tính năng chưa đáp ứng nhu cầu; lãnh đạo cân nhắc lập nhóm tích hợp thứ ba và yêu cầu mọi thay đổi đi qua thêm một cấp phê duyệt. Ý định là tăng năng lực và giảm rủi ro. Tuy nhiên, một user story “Hiển thị chính xác trạng thái đăng ký” có thể phải chờ ba backlog, hai lần bàn giao API, một môi trường kiểm thử và hai chữ ký. Tất cả mọi người đều bận, nhưng người dùng vẫn chưa nhận được Increment hoàn chỉnh.
+A workshop registration platform is built by two teams: one owning registration and data, the other owning learner experience. Feature delivery lags demand; leadership considers forming a third integration team and adding an extra approval layer for all changes. The intent is boosting capacity and cutting risk. Yet a user story—“Display accurate registration status”—might end up waiting on three backlogs, two API handoffs, one test environment, and two signatures. Everyone stays busy, while users still receive no complete Increment.
 
-**Thêm nhóm hoặc tầng quản lý không tự động làm nhanh hơn hay chậm hơn.** Nhóm mới có thể sở hữu một miền giá trị độc lập, giảm quá tải chuyên môn hoặc tạo nền tảng dùng chung. Quản lý mới có thể giải quyết xung đột chiến lược, phát triển năng lực, phân quyền và kiểm soát rủi ro. Song mỗi ranh giới tổ chức mới cũng **có khả năng** tạo thêm giao tiếp, chờ quyết định, bàn giao, tích hợp và làm lại. Muốn đánh giá công bằng, phải so **lợi ích tăng thêm ở cấp sản phẩm** với **chi phí phối hợp ở cấp hệ thống**, không chỉ đếm người hay số cuộc họp.
+**Adding teams or management layers does not automatically speed things up or slow them down.** A new team can own an independent value domain, relieve specialist overload, or build shared platforms. New management can settle strategic conflicts, grow capabilities, delegate authority, and control risk. Yet every new organizational boundary **can also** add communication, decision waits, handoffs, integration work, and rework. To evaluate fairly, compare **marginal product-level gains** against **system-level coordination costs**, rather than just counting people or meetings.
 
-Bài học này tập trung trực tiếp vào **đánh giá chi phí phối hợp khi thêm nhóm hoặc tầng quản lý** thuộc chương **Phối hợp nhiều nhóm**. Đây là phần của mô-đun **AGILE_DEVELOPMENT**: hiểu giá trị và nguyên tắc Agile để giao phần mềm sớm, liên tục, thích ứng nhờ phản hồi; thực hành user story, backlog, Scrum, Kanban, XP và số đo dòng công việc để phối hợp phù hợp. Các số liệu, tên nhóm và kết quả thử nghiệm bên dưới **đều là ví dụ giả định**, không phải bằng chứng thực tế của một doanh nghiệp hay quy luật dự báo chính xác.
+This lesson focuses directly on **evaluating coordination costs when adding teams or management layers** in the **Multi-Team Coordination** chapter. It belongs to the **AGILE_DEVELOPMENT** module: understanding Agile values and principles to deliver software early, continuously, and adaptively via feedback; practicing user stories, backlogs, Scrum, Kanban, XP, and flow metrics for effective coordination. All numbers, team names, and experiment results below are **hypothetical examples**, not empirical evidence from a real company or exact predictive laws.
 
-## 1. Mục tiêu học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **năng lực thực thi**, **chi phí giao tiếp**, **chi phí bàn giao**, **thời gian chờ**, **chi phí tích hợp/làm lại** và **chi phí quản trị**.
-2. Dùng số cặp kết nối tiềm năng **n(n − 1)/2** đúng giới hạn, không nhầm thành số cuộc họp hay công thức dự báo năng suất.
-3. Vẽ bản đồ **phụ thuộc giữa các nhóm và các cấp quyết định**; phân loại phụ thuộc tuần tự, dùng chung tài nguyên, hai chiều và đồng bộ thời điểm.
-4. Tính **đường găng (critical path)** trên một ví dụ có công việc song song và đánh giá ảnh hưởng của approval nối tiếp.
-5. Phân biệt **person-hours** với **elapsed wait**, tránh cộng các đơn vị hoặc đếm chi phí hai lần.
-6. Giải thích tại sao **queue, WIP, blocked time, work item age, throughput, cycle time** phản ánh chi phí phối hợp tốt hơn bảng điểm bận rộn.
-7. Phân tích cả **lợi ích của quản lý** và khả năng một tầng phê duyệt mới tạo điểm nghẽn.
-8. So sánh thêm team, thêm người, platform/self-service, thay ownership, tự động hóa contract tests, giảm WIP và ủy quyền.
-9. Kết nối phương án tổ chức với Product Goal, Product Backlog, Definition of Done, Scrum, Kanban và XP.
-10. Lập giả thuyết và một **thử nghiệm cải tiến tổ chức nhỏ**, có baseline, guardrails, giới hạn suy luận và điểm xem lại.
-11. Diễn giải business case định lượng thận trọng, không coi mỗi story là một đơn vị giá trị bằng nhau.
-12. Thực hành đề xuất lựa chọn tổ chức và trình bày rõ điều biết, chưa biết, đánh đổi, điều kiện đảo quyết định.
+1. Distinguish **execution capacity**, **communication cost**, **handoff cost**, **wait time**, **integration/rework cost**, and **governance cost**.
+2. Use the potential connection-pair count **n(n − 1)/2** within its proper bounds, never mistaking it for meeting counts or a productivity formula.
+3. Map **dependencies across teams and decision levels**; classify sequential, shared-resource, bidirectional, and synchronized-timing dependencies.
+4. Calculate the **critical path** on an example with parallel tasks and evaluate the effect of sequential approvals.
+5. Distinguish **person-hours** from **elapsed wait**, avoiding adding incompatible units or double-counting costs.
+6. Explain why **queues, WIP, blocked time, work item age, throughput, and cycle time** reflect coordination cost better than busyness scorecards.
+7. Analyze both **benefits of management** and how a new approval layer can create bottlenecks.
+8. Compare adding a team, adding people, platform/self-service, shifting ownership, automating contract tests, cutting WIP, and delegating authority.
+9. Connect organizational options to Product Goal, Product Backlog, Definition of Done, Scrum, Kanban, and XP.
+10. Formulate hypotheses and a **small organizational improvement experiment** with baselines, guardrails, inference limits, and review triggers.
+11. Interpret quantitative business cases cautiously without treating every story as equal value.
+12. Practice proposing organizational options while stating clearly what is known, unknown, trade-offs, and decision-reversal criteria.
 
-## 2. Chi phí phối hợp là gì?
+## 2. What Is Coordination Cost?
 
-### 2.1. Phối hợp là phương tiện tạo kết quả chung
+### 2.1. Coordination Is a Means to Shared Results
 
-Một thay đổi đăng ký workshop có thể cần người phụ trách sản phẩm, lập trình giao diện, nghiệp vụ đăng ký, cơ sở dữ liệu, kiểm thử và vận hành. Nếu họ không trao đổi, API có thể trả trạng thái PENDING trong khi giao diện hiển thị “Đã xác nhận”, hoặc hai request cùng tranh suất cuối khiến dữ liệu sai.
+A workshop registration edit may involve product owners, UI developers, registration business logic, databases, testing, and operations. Without dialogue, the API might return `PENDING` while UI displays “Confirmed,” or two concurrent requests race for the last seat and corrupt data.
 
-Do đó **không phải mọi cuộc họp, lần review hoặc tương tác giữa nhóm đều là lãng phí**. Review bảo mật có thể ngăn sự cố nghiêm trọng. Pair programming 30 phút có thể tránh nhiều ngày viết mã theo hai giả định. Mục tiêu là **giảm phối hợp không cần thiết và giảm độ trễ của những phối hợp bắt buộc**, vẫn giữ tính đúng và khả năng tạo giá trị.
+Thus **not every meeting, review, or cross-team interaction is waste**. A security review can prevent severe outages. Thirty minutes of pair programming can avert days of coding against conflicting assumptions. The aim is **cutting unnecessary coordination and shrinking latency on mandatory coordination**, while preserving correctness and value creation.
 
-### 2.2. Sáu nhóm chi phí nên tách riêng
+### 2.2. Six Cost Categories to Keep Separate
 
-| Loại | Hiện tượng quan sát | Cách đo phù hợp | Chú ý |
+| Category | Observable Phenomenon | Appropriate Measurement | Note |
 | --- | --- | --- | --- |
-| **Giao tiếp trực tiếp** | Họp, workshop, trao đổi hợp đồng | Thời gian tham gia, person-hours, quyết định tạo ra | Có thể rất đáng giá |
-| **Chờ phản hồi/quyết định** | Story, PR hoặc yêu cầu đứng yên | Elapsed blocked time, decision latency | Không đồng nghĩa người nhận đang không làm việc |
-| **Bàn giao (handoff)** | Item qua nhiều team/backlog | Số điểm chuyển, độ trễ, lỗi thiếu bối cảnh | Nhiều handoff không nhất thiết độc lập |
-| **Tích hợp/làm lại** | Sai contract, CI đỏ, sửa theo kết quả integration | Rework, integration defects, recovery time | Chất lượng và độ khó cần được xem cùng |
-| **Quản trị/kiểm soát** | Phê duyệt, theo dõi rủi ro, phân bổ nguồn lực | Thời gian duyệt, tác động rủi ro ngăn được | Có phần bắt buộc về bảo mật/tuân thủ |
-| **Nhận thức/chuyển ngữ cảnh** | Nhiều ownership, đổi ưu tiên, hỏi nhiều chuyên gia | WIP, phỏng vấn nhóm, phụ thuộc/key-person | Khó quy hết thành giờ hoặc tiền |
+| **Direct communication** | Meetings, workshops, contract discussions | Attendance time, person-hours, decisions made | Can be highly worthwhile |
+| **Feedback / decision waits** | Stories, PRs, or requests sitting idle | Elapsed blocked time, decision latency | Does not mean recipients sit idle |
+| **Handoffs** | Items crossing multiple teams/backlogs | Handoff counts, latency, missing-context bugs | Multiple handoffs are not always independent |
+| **Integration / rework** | Contract drift, red CI, integration fixes | Rework, integration defects, recovery time | Must be read alongside quality and difficulty |
+| **Governance / control** | Approvals, risk tracking, resource allocation | Approval time, risk harm prevented | Includes mandatory security/compliance duties |
+| **Cognitive / context switch** | Split ownership, reprioritizing, querying many experts | WIP, team interviews, key-person reliance | Hard to reduce entirely to hours or money |
 
-### 2.3. Phân biệt một lần tương tác có ích và một hàng chờ không cần thiết
+### 2.3. Separating Useful Interactions from Needless Queues
 
-Một cuộc họp liên team đáng giá khi:
-- Giải được bất đồng quan trọng.
-- Tạo ra hợp đồng và tiêu chí kiểm thử được các bên hiểu giống nhau.
-- Phát hiện một rủi ro khó đảo ngược.
-- Chọn quyết định hoặc một thí nghiệm có trách nhiệm.
-- Kết quả được ghi để người khác không phải hỏi lại.
+A cross-team meeting pays off when it:
+- Resolves a critical disagreement.
+- Produces contracts and test criteria understood identically.
+- Surfaces a hard-to-reverse risk.
+- Picks a decision or owned experiment.
+- Records outcomes so others need not ask again.
 
-Một hàng chờ đáng xem xét khi:
-- Mỗi story phải chờ cùng một người ký mà người đó không kiểm tra được rủi ro mới.
-- Các nhóm truyền trạng thái qua nhiều cuộc họp nhưng không ai có quyền chốt.
-- Một nhóm chỉ được phép chuyển công việc sang một nhóm khác dù có thể tự kiểm bằng contract test.
-- Người có bối cảnh thực không được nói trực tiếp với người cần quyết.
-- Một câu hỏi đơn giản bị chuyển qua nhiều tầng báo cáo.
+A queue merits scrutiny when:
+- Every story awaits the same signer who catches no new risks.
+- Teams pass statuses across meetings where nobody holds decision authority.
+- One team must hand off to another despite being able to verify via contract tests.
+- People holding real context cannot speak directly with decision-makers.
+- Simple questions climb through multiple reporting layers.
 
-**Chi phí phối hợp là chi phí của cách tổ chức luồng công việc**, không phải lỗi đạo đức của những cá nhân đang làm việc trong hệ thống đó.
+**Coordination cost is a property of workflow design**, not a moral failing of individuals inside that system.
 
-## 3. Năng lực nhóm và tốc độ giao giá trị không tăng tuyến tính
+## 3. Team Capacity and Value Delivery Do Not Scale Linearly
 
-### 3.1. Tối ưu cục bộ có thể làm hệ thống chậm
+### 3.1. Local Optimization Can Slow the System
 
-Giả sử:
-- Team UI đã đóng 6 task theo Definition of Done nội bộ.
-- Team API đóng 7 task, nhưng contract cho UI vẫn chưa chốt.
-- Team QA có 9 item chờ môi trường tích hợp.
-- Chưa có một lát cắt đăng ký hoàn chỉnh đủ điều kiện release.
+Suppose:
+- UI Team closed 6 tasks under its internal Definition of Done.
+- API Team closed 7 tasks, yet the UI contract remains unfinalized.
+- QA Team holds 9 items awaiting the integration environment.
+- Zero complete registration slices qualify for release.
 
-Nếu chỉ xem throughput từng team, cả ba đều “năng suất”. Ở cấp sản phẩm, người dùng vẫn chưa trải nghiệm luồng đăng ký đáng tin. Cần phân biệt:
+By per-team throughput, all three look “productive.” At the product level, users still experience no reliable registration flow. Distinguish:
 
-- **Hoàn tất cục bộ:** thành phần đã xong theo quy trình nội bộ.
-- **Hoàn tất sản phẩm:** Increment tích hợp đáp ứng Definition of Done dùng chung.
-- **Kết quả sản phẩm:** học viên nhận được giá trị và hệ thống giữ các bất biến quan trọng.
+- **Local completion:** component done per internal steps.
+- **Product completion:** integrated Increment meeting the shared Definition of Done.
+- **Product outcome:** learners receive value and system invariants hold.
 
-Đếm thêm người mà không thay cấu trúc phụ thuộc có thể **tăng số đầu việc bắt đầu nhanh hơn số đầu việc hoàn tất**.
+Adding headcount without changing dependency structure can **increase started work faster than finished work**.
 
-### 3.2. Mô hình tư duy về năng lực
+### 3.2. Capacity Mental Model
 
 ~~~text
-Năng lực nhân sự và công cụ
-    -> Năng lực thực hiện các phần việc
-    -> Khả năng tích hợp, kiểm chứng và phát hành
-    -> Increment có giá trị được bàn giao
-    -> Phản hồi và kết quả người dùng
+Staff & tooling capability
+    -> Capacity to execute work pieces
+    -> Ability to integrate, verify, and release
+    -> Valuable Increment delivered
+    -> User feedback and outcomes
 ~~~
 
-Một bottleneck ở hợp đồng, tích hợp hoặc phê duyệt có thể giới hạn dòng ra dù phần thực thi riêng lẻ có năng lực dư. Đây là **lăng kính hệ thống**, không phải công thức số học cho năng suất.
+A bottleneck in contracts, integration, or approvals caps overall output even with spare local coding capacity. This is a **systems lens**, not an arithmetic productivity formula.
 
-### 3.3. Chuyên môn hóa vừa có lợi vừa có chi phí
+### 3.3. Specialization Brings Both Gains and Costs
 
-Chuyên môn hóa có thể:
-- Giúp người có kỹ năng sâu giải quyết vấn đề khó.
-- Giảm lặp lại công việc infrastructure.
-- Tạo review độc lập cho quyết định rủi ro cao.
-- Giúp quản lý năng lực và nghề nghiệp rõ hơn.
+Specialization can:
+- Let deep experts solve hard problems.
+- Reduce duplicated infrastructure work.
+- Supply independent reviews on high-risk choices.
+- Clarify career paths and skill management.
 
-Nhưng chia một lát cắt giá trị thành các hàng chờ “frontend → backend → QA → ops” có thể:
-- Buộc một story đi qua nhiều backlog.
-- Gây tranh chấp ưu tiên.
-- Đưa lỗi tích hợp tới cuối chu kỳ.
-- Làm Product Owner khó biết khi nào Increment thật sự Done.
+Yet splitting a value slice into “frontend → backend → QA → ops” queues can:
+- Force one story across multiple backlogs.
+- Trigger priority clashes.
+- Push integration bugs to cycle end.
+- Hide from the Product Owner when an Increment is truly Done.
 
-**Đánh giá ranh giới theo dòng giá trị, không chỉ theo sơ đồ phòng ban.**
+**Evaluate boundaries by value stream, not org charts.**
 
-## 4. Mô hình số cặp giao tiếp: n(n − 1)/2
+## 4. Communication Pair Model: n(n − 1)/2
 
-### 4.1. Công thức và ý nghĩa chính xác
+### 4.1. Exact Formula and Meaning
 
-Nếu có **n nút** và mọi cặp nút **đều có khả năng trao đổi trực tiếp**, số cặp không thứ tự tối đa là:
+With **n nodes** where every pair **can communicate directly**, maximum unordered pairs equal:
 
 ~~~text
 P(n) = n × (n − 1) / 2
@@ -120,91 +120,91 @@ P(7) = 7 × 6 / 2  = 21
 P(8) = 8 × 7 / 2  = 28
 ~~~
 
-Nếu lấy mỗi nhóm là một nút, từ **4 lên 7 nhóm** số **cặp nhóm tiềm năng** tăng từ 6 lên 21, tức thêm **15 cặp**, hay tăng **250% số cặp tiềm năng**.
+Treating each team as a node, growing from **4 to 7 teams** raises **potential team pairs** from 6 to 21—adding **15 pairs**, or a **250% increase in potential pairs**.
 
-**Không được kết luận số cuộc họp hoặc chi phí phối hợp tăng 250%.** Trong thực tế, không phải mọi nhóm cần làm việc với mọi nhóm; một contract rõ có thể làm tương tác giữa hai nhóm rất nhẹ; một cặp có phụ thuộc hai chiều sâu lại có thể tốn hơn nhiều cặp khác.
+**Never conclude meetings or coordination costs jump 250%.** In practice, not every team works with every other team; clear contracts make two-team interactions lightweight; meanwhile, one deeply coupled bidirectional pair can cost more than several loosely coupled pairs.
 
-### 4.2. Dùng ma trận phụ thuộc thay cho đoán từ đầu người
+### 4.2. Using Dependency Matrices Instead of Guessing from Headcount
 
-Giả sử bốn nhóm:
-- **A:** trải nghiệm học viên.
-- **B:** đăng ký và sức chứa.
-- **C:** thông báo.
-- **D:** nền tảng và vận hành.
+Suppose four teams:
+- **A:** learner experience.
+- **B:** registration and capacity.
+- **C:** notifications.
+- **D:** platform and operations.
 
-| Nhóm | A | B | C | D |
+| Team | A | B | C | D |
 | --- | --- | --- | --- | --- |
-| **A** | — | Cao | Trung bình | Thấp |
-| **B** | Cao | — | Cao | Trung bình |
-| **C** | Trung bình | Cao | — | Trung bình |
-| **D** | Thấp | Trung bình | Trung bình | — |
+| **A** | — | High | Medium | Low |
+| **B** | High | — | High | Medium |
+| **C** | Medium | High | — | Medium |
+| **D** | Low | Medium | Medium | — |
 
-Ma trận này **giả định** và mang tính định tính. Có thể chấm độ phụ thuộc bằng:
-- Số story phải sửa đồng thời ở hai nơi.
-- Số lần API contract thay đổi.
-- Blocked time chờ nhóm kia.
-- Số lần integration phải làm lại.
-- Mức độ cùng chia sẻ dữ liệu/tài nguyên.
-- Mức rủi ro khi một bên thay đổi độc lập.
+This matrix is **hypothetical** and qualitative. Dependency intensity can be scored using:
+- Stories needing simultaneous edits in two places.
+- Frequency of API contract shifts.
+- Blocked time waiting on the other team.
+- Integration rework counts.
+- Degree of shared data/resource access.
+- Risk when one side changes independently.
 
-Không tự biến “Cao = 3 điểm” thành ba ngày hay ba triệu đồng nếu chưa có mô hình được đo và kiểm chứng. Mục tiêu là tìm **các cạnh quan trọng cần điều tra**.
+Never turn “High = 3 points” into three days or three million currency units without measured validation. The aim is spotting **high-leverage edges to investigate**.
 
-### 4.3. Một cạnh giao tiếp còn mang lợi ích
+### 4.3. Communication Edges Also Carry Value
 
-Hai nhóm trao đổi thường xuyên đôi khi là dấu hiệu **hợp tác tích cực**: cùng làm rõ vấn đề khó, bảo vệ hợp đồng hoặc chia sẻ chuyên môn. Đừng cắt mọi đường giao tiếp chỉ vì muốn sơ đồ thưa. Hãy hỏi **tương tác đó tạo ra hiểu biết hoặc kiểm soát rủi ro nào**.
+Two teams talking often can signal **healthy collaboration**: co-solving hard bugs, protecting contracts, or sharing skills. Never sever edges merely to make diagrams sparser. Ask **what shared understanding or risk control that interaction builds**.
 
-## 5. Bản đồ phụ thuộc: bốn kiểu chi phối chi phí
+## 5. Dependency Maps: Four Patterns Driving Cost
 
-| Kiểu | Mô tả | Ví dụ workshop | Chi phí có thể phát sinh |
+| Pattern | Description | Workshop Example | Potential Cost |
 | --- | --- | --- | --- |
-| **Tuần tự** | B chỉ bắt đầu sau khi A giao đầu ra | UI chờ hợp đồng API | Thời gian chờ nối tiếp |
-| **Dùng chung tài nguyên** | Nhiều team cần cùng người/môi trường | Hai team chờ một môi trường integration | Queue và tranh ưu tiên |
-| **Hai chiều** | A và B liên tục điều chỉnh theo nhau | UI và API đổi ý nghĩa PENDING qua nhiều vòng | Rework và vòng hỏi–đáp |
-| **Đồng bộ thời điểm** | Nhiều thay đổi phải đủ cùng lúc | Migration schema với các phiên bản client | Phát hành bị chặn, rủi ro tương thích |
+| **Sequential** | B starts only after A hands off output | UI awaits API contract | Cascading wait time |
+| **Shared resource** | Multiple teams need one person/env | Two teams wait for one integration env | Queues and priority fights |
+| **Bidirectional** | A and B repeatedly adjust to each other | UI and API tweak `PENDING` across rounds | Rework and back-and-forth loops |
+| **Synchronized timing** | Multiple changes must land together | Schema migration across client versions | Blocked releases, compatibility risk |
 
-Một thay đổi đơn giản có thể trở nên rất đắt nếu chạm cả bốn kiểu.
+A simple edit turns very costly when hitting all four patterns.
 
-### 5.1. Lập sơ đồ dòng công việc
+### 5.1. Mapping Workflow
 
 ~~~mermaid
 flowchart LR
-    A[Product Backlog] --> B[Team UI]
-    B --> C[Chờ API contract]
-    C --> D[Team đăng ký]
-    D --> E[Chờ tích hợp]
-    E --> F[Kiểm thử]
-    F --> G[Phê duyệt phát hành]
-    G --> H[Increment cho học viên]
-    H --> I[Phản hồi người dùng]
+    A[Product Backlog] --> B[UI Team]
+    B --> C[Wait for API contract]
+    C --> D[Registration Team]
+    D --> E[Wait for integration]
+    E --> F[Testing]
+    F --> G[Release approval]
+    G --> H[Increment for learners]
+    H --> I[User feedback]
 ~~~
 
-Đây là **một anti-pattern có thể xảy ra**, không phải mô hình bắt buộc. Nếu Team UI và Team đăng ký có thể cùng xây một vertical slice hoặc kiểm tra hợp đồng sớm, một số lần chờ sẽ biến mất.
+This depicts a **possible anti-pattern**, not a mandatory flow. If UI and Registration co-build a vertical slice or test contracts early, several waits disappear.
 
-### 5.2. Đọc bản đồ theo rủi ro, không theo số mũi tên
+### 5.2. Reading Maps by Risk, Not Arrow Count
 
-Các câu hỏi cần đặt:
-1. Tại sao A phải chờ B?
-2. Câu trả lời có thể được cung cấp sớm bằng **contract, example hoặc test** không?
-3. Một yêu cầu được đặt vào hàng chờ nào và ai ưu tiên?
-4. Nhóm nào có quyền đưa ra quyết định?
-5. Nếu một bước chậm, có thể làm phần khác **song song** không?
-6. Dữ liệu/kiến trúc có buộc hai bên thay đổi đồng thời không?
-7. Có cần một kiểm soát an toàn độc lập ở ranh giới này không?
-8. Những mũi tên nào chỉ xuất hiện vì cấu trúc tổ chức, không phải nhu cầu sản phẩm?
+Ask:
+1. Why must A wait on B?
+2. Can answers arrive early via **contracts, examples, or tests**?
+3. Into which queue do requests enter, and who prioritizes?
+4. Which team holds decision rights?
+5. If one step lags, can other work proceed **in parallel**?
+6. Does data/architecture force simultaneous edits?
+7. Is an independent safety check needed at this boundary?
+8. Which arrows exist solely due to org structure rather than product needs?
 
-## 6. Critical path: phân biệt hoạt động song song với chờ nối tiếp
+## 6. Critical Path: Separating Parallel Work from Sequential Waits
 
-### 6.1. Một lịch giả định đủ để tính bằng tay
+### 6.1. A Hypothetical Schedule Small Enough to Compute by Hand
 
-| Mã | Việc | Phụ thuộc | Thời gian thực hiện |
+| ID | Task | Dependencies | Duration |
 | --- | --- | --- | ---: |
-| **A** | Chốt hợp đồng trạng thái | Không | 1 ngày |
-| **B** | Xây API | A | 3 ngày |
-| **C** | Xây UI | A | 2 ngày |
-| **D** | Tích hợp và kiểm thử | B và C | 2 ngày |
-| **E** | Kiểm chứng phát hành | D | 1 ngày |
+| **A** | Lock status contract | None | 1 day |
+| **B** | Build API | A | 3 days |
+| **C** | Build UI | A | 2 days |
+| **D** | Integration and testing | B and C | 2 days |
+| **E** | Release validation | D | 1 day |
 
-Giả định mọi thời lượng là **ngày làm việc tương thích**, không có hàng chờ và công việc bắt đầu ngay khi đủ phụ thuộc.
+Assume all durations are **consistent working days**, zero queues, and tasks start immediately once dependencies finish.
 
 ~~~mermaid
 flowchart LR
@@ -215,390 +215,391 @@ flowchart LR
     D --> E["E: Release validation (1d)"]
 ~~~
 
-Đường găng là:
+Critical path:
 
 ~~~text
 A + max(B, C) + D + E
 = 1 + max(3, 2) + 2 + 1
-= 7 ngày làm việc
+= 7 working days
 ~~~
 
-Không cộng **1 + 3 + 2 + 2 + 1 = 9 ngày** vì API và UI có thể thực hiện song song sau contract.
+Never sum **1 + 3 + 2 + 2 + 1 = 9 days** because API and UI run in parallel after the contract.
 
-### 6.2. Một tầng duyệt mới làm gì?
+### 6.2. What Does a New Approval Layer Do?
 
-Nếu sau E xuất hiện **hai phê duyệt nối tiếp**, mỗi lần chờ đúng một ngày làm việc, và không thể chồng lấn:
+If **two sequential approvals** follow E, each waiting one working day without overlap:
 
 ~~~text
-Thời gian trước: 7 ngày
-Đợi hai phê duyệt nối tiếp: +2 ngày
-Thời gian mới: 9 ngày
-Mức tăng theo mô hình: (9−7)/7 ≈ 28,6%
+Prior duration: 7 days
+Wait for two sequential approvals: +2 days
+New duration: 9 days
+Modeled increase: (9−7)/7 ≈ 28.6%
 ~~~
 
-Đây là **kịch bản giả định**, không phải dự báo rằng thêm hai manager làm mọi dự án chậm 28,6%. Nếu một bước duyệt làm song song với E, tác động có thể nhỏ hơn. Nếu một bước duyệt ngăn một lỗi dữ liệu nghiêm trọng, phải xét **giá trị bảo vệ**.
+This is a **hypothetical scenario**, not a forecast that adding two managers slows every project 28.6%. If one approval runs parallel to E, impact shrinks. If an approval prevents a severe data outage, weigh its **protective value**.
 
-### 6.3. Person-hours không bằng elapsed wait
+### 6.3. Person-Hours Do Not Equal Elapsed Wait
 
-Một phê duyệt có thể chỉ mất **10 phút công sức đọc** nhưng yêu cầu chờ trong inbox **một ngày làm việc**:
+An approval might require **10 minutes of reading effort** yet wait in an inbox for **one working day**:
 
-- **Effort:** 10 phút = 1/6 person-hour.
-- **Elapsed wait:** 1 ngày trước khi item được phép tiếp tục.
+- **Effort:** 10 minutes = 1/6 person-hour.
+- **Elapsed wait:** 1 day before the item can advance.
 
-Một cuộc họp có 8 người kéo dài 45 phút tiêu tốn **8 × 45/60 = 6 person-hours**, nhưng có thể giảm nhiều ngày chờ nếu giải quyết đúng vấn đề.
+An 8-person, 45-minute meeting costs **8 × 45/60 = 6 person-hours**, yet might eliminate days of waiting by settling a key issue.
 
-**Không cộng 6 person-hours với 2 ngày elapsed wait thành một số “chi phí giờ” duy nhất.** Hai loại số đo trả lời hai câu hỏi khác nhau. Cũng không mặc định một ngày chờ là tám giờ lao động bị mất: người bị chặn có thể làm việc hữu ích khác.
+**Never add 6 person-hours and 2 elapsed wait days into one “hour cost.”** Both metrics answer different questions. Nor does one wait day mean eight lost labor hours: blocked staff may do other useful work.
 
-## 7. Queue, WIP và Little's Law: chi phí phối hợp tích lũy thế nào?
+## 7. Queues, WIP, and Little’s Law: How Coordination Costs Compound
 
-### 7.1. Khi việc đến nhanh hơn việc được giải quyết
+### 7.1. When Arrivals Exceed Resolution Rate
 
-Giả sử một hàng đợi review hợp đồng:
-- Nhận **8 yêu cầu/tuần**.
-- Có năng lực hoàn tất **6 yêu cầu/tuần**.
-- Điều kiện, độ khó tương đối tương đồng và tốc độ này duy trì trong ví dụ.
+Suppose a contract-review queue:
+- Receives **8 requests/week**.
+- Resolves **6 requests/week**.
+- Conditions, difficulty, and rates hold steady in this illustration.
 
 ~~~text
-Tồn chờ tăng xấp xỉ = 8 − 6 = 2 yêu cầu/tuần
-Sau 4 tuần: tăng thêm 4 × 2 = 8 yêu cầu
+Backlog grows roughly = 8 − 6 = 2 requests/week
+After 4 weeks: grows by 4 × 2 = 8 requests
 ~~~
 
-Không thể dùng thông tin này suy **thời gian chờ chính xác của từng item**; còn phụ thuộc lịch đến, ưu tiên, độ khó và cách phục vụ. Nhưng nó cho thấy hàng đợi không thể ổn định lâu dài khi tốc độ đến liên tục vượt tốc độ xử lý.
+This cannot predict **exact wait times for individual items**, which depend on arrival bursts, priority rules, difficulty, and service order. Yet it shows queues never stabilize long-term when arrival rates persistently exceed service rates.
 
-### 7.2. Vì sao kéo thêm việc mới làm tình hình xấu hơn?
+### 7.2. Why Pulling More Work Makes Things Worse
 
-Khi team UI chờ API nhưng vẫn mở thêm story, Team API có thể nhận nhiều yêu cầu song song. WIP tăng, reviewer phải chuyển ngữ cảnh liên tục, hợp đồng thay đổi giữa chừng và code tích hợp muộn. **Mọi nhóm đều có thể bận hơn trong khi cycle time cấp sản phẩm tăng.**
+When UI waits on API yet opens more stories, the API team gets hit with parallel requests. WIP swells, reviewers context-switch constantly, contracts shift mid-flight, and code integrates late. **Every team feels busier while product-level cycle time climbs.**
 
-Một chính sách phù hợp có thể là:
-- Giới hạn WIP ở nơi công việc đang tích tụ.
-- Ưu tiên hoàn tất item gần Done thay vì mở mới.
-- Tổ chức pairing để giải quyết hợp đồng khó.
-- Đưa contract test vào CI.
-- Tách những item quá lớn thành lát cắt giá trị có thể giao.
+Sound policies include:
+- Capping WIP where work piles up.
+- Prioritizing finishing near-Done items over starting new ones.
+- Pairing to settle tricky contracts.
+- Putting contract tests into CI.
+- Splitting oversized items into shippable value slices.
 
-### 7.3. Little's Law có điều kiện
+### 7.3. Little’s Law Under Conditions
 
-Trong một hệ thống **tương đối ổn định**, có ranh giới thống nhất và dữ liệu phù hợp:
+In a **relatively stable** system with consistent boundaries and fitting data:
 
 ~~~text
-WIP trung bình ≈ throughput rate trung bình × cycle time trung bình
+Average WIP ≈ average throughput rate × average cycle time
 
-cycle time trung bình ≈ WIP trung bình / throughput rate trung bình
+Average cycle time ≈ average WIP / average throughput rate
 ~~~
 
-Ví dụ WIP trung bình là **12 item**, throughput trung bình **3 item/tuần**, thì cycle time trung bình tương ứng khoảng **12/3 = 4 tuần** trong điều kiện áp dụng.
+For example, average WIP of **12 items** and average throughput of **3 items/week** correspond to roughly **12/3 = 4 weeks** average cycle time when assumptions hold.
 
-Đây **không phải phép tính cho cycle time chính xác của mọi item** hoặc lệnh yêu cầu mỗi nhóm có WIP bằng 12. Không áp máy móc vào kỳ mà hàng chờ tăng vô hạn, ranh giới đo thay đổi hay một lô công việc ngắn chưa đạt trạng thái ổn định.
+This is **not a guarantee of exact cycle time per item** or an order that every team hold WIP = 12. Never apply it mechanically when queues grow unboundedly, boundaries shift, or short batches lack steady state.
 
-### 7.4. Chỉ số cần đọc chung
+### 7.4. Metrics to Read Together
 
-| Chỉ số | Câu hỏi | Giới hạn |
+| Metric | Question | Limit |
 | --- | --- | --- |
-| **WIP** | Có bao nhiêu item đã started chưa finished? | Không đo mức bận của cá nhân |
-| **Work item age** | Item chưa Done đã chờ bao lâu? | Chưa phải cycle time cuối |
-| **Throughput** | Bao nhiêu item finished trong kỳ? | Không tự đo giá trị hoặc độ khó |
-| **Cycle time distribution** | Item hoàn tất mất bao lâu và biến động ra sao? | Chỉ gồm item đã finished |
-| **Blocked time** | Item mất bao lâu vì phụ thuộc được ghi nhận? | Cần lý do và cách tính giờ lịch/làm việc |
-| **Decision latency** | Từ đề xuất đủ thông tin đến lúc có quyết định mất bao lâu? | Phải phân biệt câu hỏi thiếu thông tin |
-| **Integration rework** | Làm lại bao nhiêu do contract không khớp? | Phải xác định loại và mức độ |
-| **Outcome** | Người dùng có nhận giá trị đúng và kịp thời? | Không suy nhân quả thiếu thiết kế đo |
+| **WIP** | How many started items remain unfinished? | Does not measure individual busyness |
+| **Work item age** | How long have un-Done items waited? | Not yet final cycle time |
+| **Throughput** | How many items finished in window? | Does not automatically measure value or difficulty |
+| **Cycle time distribution** | How long do finished items take and how wide is variance? | Includes only finished items |
+| **Blocked time** | How long did items wait on logged dependencies? | Needs clear reasons and calendar/work-hour rules |
+| **Decision latency** | How long from complete proposal to decision? | Must separate incomplete-input questions |
+| **Integration rework** | How much rework stems from mismatched contracts? | Must classify type and severity |
+| **Outcome** | Did users get accurate, timely value? | Never infer causality without proper measurement design |
 
-**Một CFD dày ở Review là tín hiệu có hàng tồn**, chưa phải bằng chứng reviewer làm việc chậm. Cần nhìn item history và blocked reasons.
+**A thick Review band on a CFD signals piling inventory**, not proof reviewers work slowly. Inspect item history and blocked reasons.
 
-## 8. Thêm tầng quản lý: đánh giá cả lợi ích lẫn chi phí
+## 8. Adding Management Layers: Weighing Both Benefits and Costs
 
-### 8.1. Manager có thể tạo giá trị thực
+### 8.1. Managers Can Create Real Value
 
-Một vai trò quản lý có thể giúp:
-- Xác định định hướng và ưu tiên đầu tư giữa sản phẩm.
-- Phân bổ nguồn lực và phát triển năng lực.
-- Coaching, tuyển dụng, xử lý xung đột và bảo vệ sức khỏe nhóm.
-- Quản trị ngân sách, bảo mật, tuân thủ hoặc rủi ro dài hạn.
-- Gỡ những trở ngại vượt quyền của từng team.
-- Giảm tranh chấp quyết định giữa các vùng ownership.
+A management role can help:
+- Set direction and allocate investment across products.
+- Allocate resources and build organizational capability.
+- Coach, hire, resolve conflicts, and protect team health.
+- Govern budgets, security, compliance, or long-term risk.
+- Clear impediments beyond any single team’s authority.
+- Settle decision disputes across ownership boundaries.
 
-Vì thế nhận định “mọi tầng quản lý đều là lãng phí” **không đúng**. Câu hỏi phải là: **cấp mới giải quyết việc nào đang không được giải quyết tốt và có thể kiểm chứng lợi ích đó không?**
+Therefore, claiming “every management layer is waste” is **false**. The real question is: **which concrete gap does the new layer solve that goes unsolved today, and how will we verify its benefit?**
 
-### 8.2. Rủi ro của approval chain nối tiếp
+### 8.2. Risks of Sequential Approval Chains
 
-Một thay đổi nhỏ có thể phải đi:
-1. Developers trình team lead.
-2. Team lead gửi manager.
-3. Manager chuyển hội đồng.
-4. Hội đồng hỏi lại Developers.
-5. Câu hỏi và câu trả lời quay qua từng tầng.
+A minor change might travel:
+1. Developers submit to team lead.
+2. Team lead forwards to manager.
+3. Manager routes to committee.
+4. Committee queries Developers back.
+5. Questions and answers bounce back down each layer.
 
-Chi phí là **thời gian chờ + mất bối cảnh + vòng hỏi lại**, chứ không chỉ số phút từng người đọc. Khi người hiểu vấn đề nhất không trao đổi trực tiếp với người có quyền quyết, những câu hỏi đơn giản có thể trở thành phức tạp.
+The cost is **wait time + lost context + round-trip loops**, not just reading minutes. When those closest to problems cannot talk directly to decision authorities, simple questions turn complex.
 
-### 8.3. Phân quyền theo loại quyết định và mức rủi ro
+### 8.3. Delegating by Decision Type and Risk Level
 
-| Quyết định | Nơi có thông tin trực tiếp | Cơ chế kiểm soát hợp lý |
+| Decision | Where Direct Context Lives | Reasonable Control |
 | --- | --- | --- |
-| Đổi tên biến, refactor nội bộ | Developers | Review và test kỹ thuật theo chuẩn |
-| Cách triển khai PBI trong Sprint | Developers | Tự quản trong DoD và ràng buộc chung |
-| Thứ tự Product Backlog của một sản phẩm | Product Owner | Tham vấn stakeholder và chiến lược |
-| API contract dùng chung | Các nhóm owner của hợp đồng | Consultation, contract tests và người chốt khi bất đồng |
-| Dữ liệu nhạy cảm hoặc thay chính sách quyền | Engineering và người có thẩm quyền an toàn | Review độc lập theo rủi ro |
-| Ngân sách lớn, quyết định tổ chức khó đảo ngược | Lãnh đạo có thẩm quyền | Đánh giá tài chính/chiến lược |
-| Sự cố production nghiêm trọng | Incident lead, on-call | Escalation theo runbook, không đợi phê duyệt thông thường |
+| Rename variables, internal refactoring | Developers | Standard technical reviews and tests |
+| How to implement PBIs inside a Sprint | Developers | Self-management inside DoD and shared bounds |
+| Product Backlog order for one product | Product Owner | Stakeholder and strategy consultation |
+| Shared API contracts | Contract-owning teams | Consultation, contract tests, tie-break authority |
+| Sensitive data or access-policy edits | Engineering and safety authorities | Risk-based independent review |
+| Major budget, hard-to-reverse org shifts | Empowered leadership | Financial/strategic evaluation |
+| Severe production incidents | Incident lead, on-call | Runbook escalation without routine approval waits |
 
-Bảng này là **mẫu tư duy**, không thay yêu cầu pháp lý hoặc chính sách thực của tổ chức. Các quyết định **rủi ro thấp và dễ đảo ngược** thường nên được ủy quyền rõ, trong khi quyết định **bảo mật, dữ liệu hoặc chi phí lớn** có thể cần phê duyệt chuyên trách.
+This table is a **thinking template**, not a replacement for real legal or organizational policies. **Low-risk, easily reversible** choices usually merit clear delegation, while **high security, data, or cost** choices may require specialized sign-off.
 
-### 8.4. Hai chữ ký không nhất thiết mang hai lớp giá trị
+### 8.4. Two Signatures Do Not Automatically Add Two Layers of Value
 
-Nếu hai cấp duyệt đọc cùng một checklist mà không có trách nhiệm hoặc tiêu chí khác nhau, cấp thứ hai có thể chỉ thêm queue. Nhưng nếu một review kiểm **phân quyền dữ liệu** và review còn lại kiểm **khả năng rollback**, hai góc nhìn có thể quan trọng.
+If two approval steps read the exact same checklist with identical criteria, the second layer often just adds a queue. Conversely, if one checks **data authorization** and the other checks **rollback readiness**, both lenses can matter.
 
-Đặt câu hỏi:
-- Mỗi bước duyệt ngăn lỗi/rủi ro cụ thể nào?
-- Có thể chạy song song thay vì nối tiếp?
-- Có thể tự động kiểm tra quy tắc lặp lại?
-- Ai chịu trách nhiệm quyết định cuối?
-- Có người thay thế nếu người duyệt vắng?
-- Nếu bỏ bước, hậu quả gì có thể tăng?
-- Có dữ liệu về lỗi đã ngăn hoặc rework đã giảm không?
+Ask:
+- What specific bug/risk does each approval step catch?
+- Can reviews run in parallel instead of sequentially?
+- Can repetitive rules be automated?
+- Who holds final decision accountability?
+- Who backs up an absent approver?
+- If removed, what negative consequences might rise?
+- Is there evidence of prevented bugs or cut rework?
 
-Không có một tỷ lệ nhân viên/manager hoặc số tầng quản lý **chuẩn cho mọi sản phẩm**. Cần nhìn mức tự chủ, rủi ro, nhu cầu coaching và thực tế quyết định.
+No universal manager-to-staff ratio or layer count fits **every product**. Evaluate autonomy, risk, coaching needs, and decision realities.
 
-## 9. Đổi ranh giới nhóm để giảm phụ thuộc
+## 9. Adjusting Team Boundaries to Cut Dependencies
 
-### 9.1. Đơn vị tổ chức nên hướng tới lát cắt giá trị khi khả thi
+### 9.1. Organizational Units Should Target Value Slices Where Feasible
 
-Một team đa chức năng có thể chịu trách nhiệm giao **từ UI qua API đến test tích hợp** cho một lát cắt. Lợi ích là ít bàn giao hơn và có trách nhiệm Done rõ hơn. Nhưng một số năng lực chung hoặc chuyên gia hiếm không nhất thiết phải được nhân bản trong mọi team.
+One cross-functional team can own delivering **UI through API to integration tests** for a slice. Fewer handoffs and clearer Done accountability result. Still, shared capabilities and scarce experts need not duplicate inside every team.
 
-Có thể cân nhắc:
-- Nhóm sở hữu **miền nghiệp vụ hoặc value stream** có ranh giới tương đối độc lập.
-- Nhóm platform cung cấp khả năng tự phục vụ (CI, môi trường, observability).
-- Nhóm hỗ trợ chuyên môn tạm thời nâng kỹ năng TDD/SRE/security.
-- Collaboration trực tiếp có thời hạn cho một migration hoặc ranh giới khó.
-- Contract-first và test tự động khi hai team phải thay đổi độc lập.
+Consider:
+- Teams owning fairly independent **business domains or value streams**.
+- Platform teams providing self-service (CI, environments, observability).
+- Temporary enabling teams upskilling TDD/SRE/security.
+- Timeboxed direct collaboration for tough migrations or boundaries.
+- Contract-first and automated tests when two teams must evolve independently.
 
-### 9.2. Các kiểu quan hệ có lợi khi dùng đúng
+### 9.2. Helpful Interaction Patterns When Used Properly
 
-| Kiểu | Mục tiêu | Cách tránh bottleneck mới |
+| Pattern | Goal | How to Avoid New Bottlenecks |
 | --- | --- | --- |
-| **Collaboration tạm thời** | Hai nhóm cùng khám phá vấn đề khó | Có mục tiêu, mốc kết thúc và ownership sau đó |
-| **X-as-a-service** | Một nhóm cung cấp khả năng ổn định cho nhiều nhóm | Self-service, tài liệu, contract, SLE và đường hỗ trợ |
-| **Facilitating** | Chuyển giao kỹ năng/chuyên môn hiếm | Coaching và hướng tới tự chủ, không duyệt mọi story |
-| **Team theo miền sản phẩm** | Sở hữu kết quả end-to-end ở phạm vi rõ | API/data boundary, shared DoD và integration |
-| **Nhóm xử lý sự cố/tái cấu trúc tạm thời** | Tập trung năng lực cho rủi ro đặc biệt | Exit criteria và cơ chế trả trách nhiệm |
+| **Temporary collaboration** | Two teams co-explore a hard problem | Clear goal, end date, and post-handoff ownership |
+| **X-as-a-Service** | One team supplies a stable capability to many | Self-service, docs, contracts, SLE, support path |
+| **Facilitating** | Transfer scarce skills/expertise | Coach toward autonomy, never approve every story |
+| **Product-domain team** | Own end-to-end results within clear bounds | API/data boundaries, shared DoD, integration |
+| **Temporary incident/refactor group** | Focus skills on special risks | Exit criteria and ownership return plan |
 
-Không nên tách microservices chỉ vì muốn nhóm độc lập. Nếu dữ liệu, transaction và contract đang dính chặt, việc tách có thể **chuyển chi phí từ repository sang network, distributed consistency và vận hành**.
+Never split microservices purely to make teams independent. When data, transactions, and contracts remain tightly coupled, splitting can **shift costs from repos onto networks, distributed consistency, and operations**.
 
-### 9.3. Xem kiến trúc cùng cấu trúc tổ chức
+### 9.3. Inspect Architecture Alongside Team Structure
 
-Nếu mỗi user story đều phải sửa cùng lúc **bốn repository do bốn team quản lý**, hãy hỏi:
-- Có thể đưa những phần thường cùng thay đổi vào một boundary không?
-- Có thể ổn định API để bên tiêu thụ không phải chờ mỗi lần không?
-- Có thể dùng schema compatibility và contract tests không?
-- Có phải một shared component ôm quá nhiều trách nhiệm?
-- Có cần rõ ownership của dữ liệu và tác dụng phụ không?
+If every user story forces edits across **four repositories owned by four teams**, ask:
+- Can co-changing parts sit inside one boundary?
+- Can APIs stabilize so consumers stop waiting every time?
+- Can schema compatibility and contract tests apply?
+- Is one shared component carrying too many responsibilities?
+- Is ownership of data and side effects crystal clear?
 
-Đây là cách dùng **mối liên hệ giữa cấu trúc giao tiếp và kiến trúc phần mềm** làm tín hiệu, không phải định luật nói chính xác hiệu quả của một quyết định tổ chức.
+This uses the **link between communication structure and software architecture** as a diagnostic signal, not a deterministic law predicting exact results of an org move.
 
-## 10. Những phương án trước khi thêm nhóm hoặc cấp quản lý
+## 10. Options Before Adding Teams or Management Layers
 
-| Phương án | Lợi ích tiềm năng | Chi phí và giới hạn | Khi nào nên thử |
+| Option | Potential Benefit | Costs and Limits | When to Trial |
 | --- | --- | --- | --- |
-| **Thêm nhóm giao giá trị độc lập** | Nhiều luồng có thể được xử lý song song | Onboarding, tích hợp, ưu tiên chung | Nhu cầu đủ độc lập và backlog phù hợp |
-| **Thêm người trong nhóm hiện tại** | Bổ sung kỹ năng mà không tạo team boundary mới | Tăng tương tác và thời gian hòa nhập | Có công việc và mentor đủ hỗ trợ |
-| **Thay ownership theo lát cắt** | Giảm handoff giữa silo | Đào tạo, chuyển quyền, rủi ro giai đoạn đầu | Story thường phải đi qua nhiều backlog |
-| **Platform self-service** | Giảm lặp và dependency hạ tầng | Phải xây, duy trì và hỗ trợ internal product | Nhiều nhóm có nhu cầu dùng chung ổn định |
-| **Facilitating team có thời hạn** | Tăng kỹ năng nhiều nhóm | Có thể thành approval team nếu thiếu exit plan | Thiếu chuyên môn kỹ thuật nhất thời |
-| **Contract tests và CI** | Tìm lỗi sớm, giảm chờ kiểm tra thủ công | Đầu tư test và độ tin cậy pipeline | Rework do tích hợp/hợp đồng cao |
-| **Giảm WIP, làm rõ pull policy** | Hoàn tất việc đang mở trước | Cần thay thói quen tổ chức | Hàng chờ review/integration nở |
-| **Làm rõ/ủy quyền decision rights** | Giảm latency của quyết định rủi ro thấp | Cần ranh giới và guardrails | Nhiều bước ký lặp lại |
-| **Thêm tầng quản lý có chức năng khác biệt** | Quản trị chiến lược và rủi ro, phát triển người | Chi phí và khả năng tăng approval chain | Nhu cầu vượt quyền/cơ cấu hiện tại |
-| **Không đổi cơ cấu, thử nghiệm nhỏ** | Ít chi phí đảo ngược, có dữ liệu nhanh | Có thể chưa đủ cho nhu cầu lâu dài | Nguyên nhân còn chưa chắc |
+| **Add team delivering independent value** | Multiple streams run concurrently | Onboarding, integration, shared prioritization | Demand is fairly independent with clear backlog |
+| **Add people to existing team** | Adds skills without new team boundary | Higher intra-team sync and onboarding drag | Enough work and mentoring capacity exist |
+| **Shift ownership to vertical slices** | Cuts handoffs between silos | Training, permission shifts, early transition risk | Stories routinely traverse multiple backlogs |
+| **Platform self-service** | Cuts duplication and infra dependencies | Build, maintenance, internal product support | Multiple teams share stable infra demand |
+| **Timeboxed facilitating team** | Upskills multiple teams | Risks becoming approval gate without exit plan | Temporary technical skill gaps |
+| **Contract tests and CI** | Early bug detection, fewer manual checks | Test investment and pipeline reliability | High integration/contract rework |
+| **Limit WIP, clarify pull policies** | Finish open work first | Needs habit shifts across teams | Review/integration queues swelling |
+| **Clarify/delegate decision rights** | Cuts low-risk decision latency | Needs guardrails and bounds | Repeated multi-step sign-offs |
+| **Add management layer with distinct duties** | Strategic/risk governance, people growth | Cost and potential approval-chain drag | Needs exceed current authority/structure |
+| **Keep structure, run small trial** | Low reversal cost, fast data | May not solve long-term demand | Root cause still uncertain |
 
-Một nguyên tắc là **chẩn đoán đúng nút thắt trước khi chọn hình dạng tổ chức**. Nếu pipeline đỏ làm 10 người chờ, thêm 5 Developers không tự sửa pipeline.
+A core rule is **diagnosing the real bottleneck before picking org shapes**. If a red pipeline blocks 10 people, hiring 5 more Developers will not fix the pipeline automatically.
 
-## 11. Đo chi phí phối hợp bằng những đơn vị đúng
+## 11. Measuring Coordination Costs in the Right Units
 
-### 11.1. Một tuần làm việc giả định của ba nhóm
+### 11.1. Hypothetical Workweek Across Three Teams
 
-| Hoạt động | Người | Thời lượng/người | Công sức |
+| Activity | People | Duration / Person | Effort |
 | --- | ---: | ---: | ---: |
-| Họp chốt API contract | 6 | 45 phút | 4,5 person-hours |
-| Chuẩn bị tài liệu trước họp | 3 | 30 phút | 1,5 person-hours |
-| Làm lại vì hai cách hiểu khác | 2 | 3 giờ | 6 person-hours |
-| **Tổng được ghi nhận** | | | **12 person-hours** |
+| API contract alignment meeting | 6 | 45 min | 4.5 person-hours |
+| Pre-meeting doc prep | 3 | 30 min | 1.5 person-hours |
+| Rework from two differing interpretations | 2 | 3 hrs | 6 person-hours |
+| **Logged total** | | | **12 person-hours** |
 
-Cách tính: **6×45/60 + 3×30/60 + 2×3 = 4,5 + 1,5 + 6 = 12**.
+Math check: **6×45/60 + 3×30/60 + 2×3 = 4.5 + 1.5 + 6 = 12**.
 
-**Không được mặc định toàn bộ 12 giờ là lãng phí.** Họp và chuẩn bị có thể giảm lỗi; sáu giờ rework có thể do không kiểm chứng contract sớm. Cũng không nên cộng lại cùng sáu giờ rework nếu nó đã nằm trong effort của story.
+**Never assume all 12 hours are waste.** Meetings and prep can prevent major bugs; the six rework hours might stem from skipping early contract tests. Nor should those six rework hours be double-counted if already logged inside story effort.
 
-### 11.2. Báo cáo riêng elapsed wait
+### 11.2. Report Elapsed Wait Separately
 
-Nếu một item chờ lần lượt:
-- 1 ngày cho contract.
-- 2 ngày cho môi trường tích hợp.
-- 1 ngày cho phê duyệt.
+Suppose an item waits sequentially:
+- 1 day for contract.
+- 2 days for integration environment.
+- 1 day for approval.
 
-Nếu cả ba **thật sự nối tiếp và nằm trên critical path**, chúng có thể kéo dài delivery tới **4 ngày làm việc**. Nếu chồng lấn với công việc khác, ảnh hưởng tới ngày hoàn tất thấp hơn.
+If all three are **truly sequential on the critical path**, they can extend delivery by **4 working days**. If overlapped with other work, completion impact is smaller.
 
-Không thể cộng **12 person-hours + 4 ngày elapsed wait** thành một số giờ duy nhất. Cần báo rõ **effort để làm công việc** và **elapsed time người dùng phải chờ**.
+Never add **12 person-hours + 4 elapsed wait days** into one single hour count. Report **hands-on effort** separately from **elapsed wait experienced by users**.
 
-### 11.3. Cost of delay là một câu hỏi thứ ba
+### 11.3. Cost of Delay Is a Third Question
 
-Cost of delay là **giá trị bị mất hoặc rủi ro gia tăng vì kết quả đến muộn**:
-- Sửa lỗi phân quyền muộn có thể kéo dài rủi ro.
-- Ra mắt đăng ký sau ngày mở workshop có thể làm mất cơ hội.
-- Một thay đổi nhỏ ít khẩn cấp có thể không mất nhiều giá trị nếu chậm vài ngày.
+Cost of delay is **lost value or rising risk from late arrival**:
+- Late permission-bug fixes extend exposure window.
+- Launching registration after workshop kickoff misses opportunities.
+- Minor non-urgent tweaks lose little value if delayed a few days.
 
-Không đơn giản lấy số ngày chờ nhân lương Developers để tuyên bố đã định giá **cost of delay**. Cần dữ liệu sản phẩm, kịch bản, mức bất định và thời điểm.
+Do not simply multiply wait days by Developer salaries and claim you priced **cost of delay**. Real pricing requires product data, scenarios, uncertainty, and timing.
 
-## 12. Business case minh họa: thêm năm Developers và một team
+## 12. Illustrative Business Case: Adding Five Developers and a Third Team
 
-### 12.1. Mô hình tăng năng lực có chi phí phối hợp
+### 12.1. Capacity-Growth Model with Coordination Cost
 
-Giả sử:
-- Hai team hiện có tổng cộng **10 Developers**.
-- Giao trung bình **12 user stories tương đối tương đồng mỗi tháng**, cùng Definition of Done.
-- Dự kiến thêm **5 Developers** thành team thứ ba.
-- Nếu hoàn toàn độc lập, team mới có thể đóng góp **6 item/tháng**.
-- Phụ thuộc mới khiến mất tương đương **2 item/tháng**; rework tích hợp mất thêm tương đương **1 item/tháng**.
+Suppose:
+- Two current teams total **10 Developers**.
+- They deliver an average of **12 comparable user stories per month** under the same Definition of Done.
+- Adding **5 Developers** forms a third team.
+- If completely independent, the new team could add **6 items/month**.
+- New dependencies cost an equivalent of **2 items/month**; integration rework costs another **1 item/month**.
 
 ~~~text
-Throughput hiện tại:                           12 item/tháng
-Năng lực tăng thêm giả định:                  + 6 item/tháng
-Tác động phối hợp giả định:                   − 2 item/tháng
-Tác động rework giả định:                     − 1 item/tháng
----------------------------------------------------------
-Throughput hiệu dụng của kịch bản:              15 item/tháng
-Tăng ròng:                                       3 item/tháng
+Current throughput:                           12 items/month
+Hypothetical gross capacity added:          +  6 items/month
+Hypothetical coordination drag:             −  2 items/month
+Hypothetical rework drag:                   −  1 item/month
+-------------------------------------------------------------
+Scenario effective throughput:                15 items/month
+Net gain:                                      3 items/month
 ~~~
 
-Số Developers tăng **(15−10)/10 = 50%**, throughput giả định tăng **(15−12)/12 = 25%**. Đây **không phải một quy luật hiệu suất 50%**: các số +6, −2, −1 được đặt ra để luyện đánh giá, chưa đo từ một đội thật.
+Developer count rose **(15−10)/10 = 50%**, while hypothetical throughput rose **(15−12)/12 = 25%**. This is **not a universal 50%-efficiency law**: +6, −2, and −1 are invented parameters for reasoning practice, unmeasured from any real team.
 
-### 12.2. Một phép tính tài chính có giới hạn
+### 12.2. A Bounded Financial Calculation
 
-Nếu **chi phí đầy đủ giả định** của mỗi Developers là 60 triệu đồng/tháng:
-- Nhân sự tăng thêm: **5 × 60 = 300 triệu đồng/tháng**.
-- Theo kịch bản, item tăng ròng: **3 item/tháng**.
-- Tỷ số mang tính mô tả: **300/3 = 100 triệu đồng chi phí nhân sự tăng thêm cho mỗi item tăng ròng trong kịch bản**.
+If **hypothetical fully loaded cost** per Developer is 60 million VND/month:
+- Added staffing cost: **5 × 60 = 300 million VND/month**.
+- Under the scenario, net items added: **3 items/month**.
+- Descriptive ratio: **300/3 = 100 million VND added staffing cost per net added item in the scenario**.
 
-**Đây không phải ROI hay giá trị thực của một story.** Item khác nhau về giá trị, độ khó, hỗ trợ, chi phí vận hành và rủi ro. Chưa tính onboarding, dụng cụ, chi phí chuyển đổi hoặc giá trị sản phẩm mang lại. Không được dùng tỷ số này để chấm năng suất cá nhân.
+**This is neither ROI nor the real monetary value of a story.** Items differ in value, complexity, support load, ops cost, and risk. Onboarding, tooling, transition costs, and business returns are omitted. Never use this ratio to judge individual productivity.
 
-### 12.3. Phương án cạnh tranh: giảm phụ thuộc với đội hình cũ
+### 12.3. Competing Option: Cut Dependencies with the Existing Team
 
-Một phương án khác giữ 10 Developers, đầu tư vào CI, contract tests và self-service. Giả sử throughput sau thời gian chuyển đổi có thể tăng **từ 12 lên 14 item/tháng**, nhưng cần đầu tư công cụ, học kỹ năng và duy trì.
+Another option keeps 10 Developers and invests in CI, contract tests, and self-service. Suppose post-transition throughput rises **from 12 to 14 items/month**, requiring tooling investment, training, and upkeep.
 
-Chưa thể kết luận phương án **14 item** chắc chắn tốt hơn phương án **15 item**. Cần so:
-- Nhu cầu thực tế và Product Goal.
-- Giá trị của các item tăng thêm.
-- Thời gian đạt được năng lực mới.
-- Tính độc lập của các luồng công việc.
-- Mức rủi ro nếu giữ nguyên.
-- Chi phí vận hành dài hạn.
-- Độ tin cậy và sức bền đội.
+We cannot automatically conclude **14 items** beats **15 items**. Compare:
+- Real demand and Product Goal.
+- Value of the marginal added items.
+- Time until new capability stabilizes.
+- Independence of work streams.
+- Risk of keeping the current setup.
+- Long-term operational cost.
+- Team reliability and sustainability.
 
-### 12.4. Dùng kịch bản thay vì một lời hứa chính xác
+### 12.4. Use Scenarios Instead of Exact Promises
 
-| Kịch bản | Đặc điểm | Câu hỏi cần kiểm |
+| Scenario | Characteristics | Questions to Check |
 | --- | --- | --- |
-| **Tốt** | Team mới sở hữu một miền ít phụ thuộc, chất lượng ổn | Backlog có đủ luồng độc lập không? |
-| **Cơ sở** | Năng lực tăng nhưng có handoff và integration rework | Đo được chờ, lỗi và capacity thực không? |
-| **Xấu** | Team mới cần phê duyệt liên tục, thiếu ownership, CI không ổn | Cần thay boundary hoặc dừng phương án không? |
+| **Optimistic** | New team owns a low-dependency domain, steady quality | Does the backlog hold enough independent streams? |
+| **Baseline** | Capacity grows alongside handoffs and integration rework | Are waits, defects, and true capacity measurable? |
+| **Pessimistic** | New team faces constant approvals, fuzzy ownership, flaky CI | Should boundaries shift or the plan stop? |
 
-**Quyết định đầu tư cần assumptions, phạm vi, điều kiện kiểm tra và mốc xem lại**, không chỉ con số tăng người.
+**Investment choices need assumptions, scope, test criteria, and review dates**, not just headcount numbers.
 
-## 13. Khi thêm nhóm thật sự tạo giá trị
+## 13. When Adding a Team Truly Creates Value
 
-Một nhóm mới hợp lý hơn khi:
+A new team makes more sense when:
 
-1. Có **dòng nhu cầu tương đối độc lập** và dài hạn, không chỉ một lô task tạm thời.
-2. Team có thể chịu trách nhiệm **lát cắt giá trị** với Definition of Done rõ.
-3. Nhu cầu chuyên môn mới không thể giải quyết hiệu quả bằng đào tạo hoặc platform chung.
-4. Data/API boundaries đủ rõ để không yêu cầu sửa đồng thời nhiều nơi cho mọi story.
-5. Có Product Goal/ưu tiên sản phẩm thống nhất ở cấp thích hợp.
-6. Các nhóm có quyền kỹ thuật trong phạm vi ownership, không phải xin phép mọi thay đổi.
-7. CI, contract tests và môi trường tích hợp đủ đáng tin.
-8. Tổ chức có khả năng onboarding mà không làm toàn bộ team cũ đình trệ.
-9. Có chính sách xử lý sự cố và ownership sau release.
-10. Lợi ích được xem theo **outcome + quality + flow**, không chỉ số ticket.
+1. A **fairly independent, long-term demand stream** exists—not a temporary task batch.
+2. The team can own **value slices** with a clear Definition of Done.
+3. Needed specialty cannot be solved efficiently via training or shared platforms.
+4. Data/API boundaries are clear enough to avoid simultaneous multi-place edits on every story.
+5. Product Goal/priorities align at the appropriate level.
+6. Teams hold technical authority inside ownership bounds without begging permission per edit.
+7. CI, contract tests, and integration environments are reliable enough.
+8. Onboarding capacity exists without stalling existing teams.
+9. Incident response and post-release ownership are clear.
+10. Gains are judged via **outcomes + quality + flow**, not ticket counts.
 
-### 13.1. Team hỗ trợ chuyên môn khác team approval
+### 13.1. Technical Enablement Teams Differ from Approval Teams
 
-Một nhóm hỗ trợ kỹ thuật có thể dạy cách triển khai security tests, TDD hoặc observability rồi để các nhóm tự thực hiện theo guardrails. Nếu nhóm hỗ trợ lại bắt mọi PR gửi qua để “ký”, rủi ro tạo hàng chờ lớn.
+An enablement team teaches security tests, TDD, or observability so product teams self-execute within guardrails. If the enabling team insists every PR pass through it to “sign off,” huge queues form.
 
-Đầu ra tốt của nhóm hỗ trợ có thể là **giảm dependency vào chính nhóm đó** theo thời gian, không phải nhận mãi càng nhiều ticket.
+Good enabling output is **shrinking dependence on itself** over time—not absorbing ever more tickets.
 
-### 13.2. Platform team phải hướng tới self-service
+### 13.2. Platform Teams Must Aim for Self-Service
 
-Nếu mọi nhóm chờ platform team tạo môi trường test thủ công, việc có platform team chưa chắc giảm chi phí. Cần:
-- API/công cụ rõ.
-- Tài liệu và ví dụ chạy được.
-- Quyền dùng self-service phù hợp.
-- SLE/đường hỗ trợ cho trường hợp đặc biệt.
-- Contract/versioning và quy tắc rollback.
-- Ownership vận hành rõ.
+If every team waits for a platform team to build test environments manually, having the platform team may not cut costs. Provide:
+- Clear APIs/tools.
+- Runnable docs and examples.
+- Fitting self-service rights.
+- SLE/support paths for exceptions.
+- Contract/versioning and rollback rules.
+- Clear operational ownership.
 
-## 14. Khi thêm tầng quản lý là lựa chọn hợp lý
+## 14. When Adding a Management Layer Is a Reasonable Choice
 
-Một tầng quản lý có thể hợp lý khi:
-- Quyền phân bổ ngân sách giữa nhiều sản phẩm chưa có đầu mối.
-- Xung đột mục tiêu chiến lược vượt khả năng quyết của từng Product Owner/team.
-- Có nhu cầu phát triển kỹ năng, tuyển dụng và chăm sóc đội ngũ vượt sức quản lý hiện tại.
-- Rủi ro pháp lý, an toàn hoặc vận hành cần trách nhiệm độc lập.
-- Những trở ngại giữa các bộ phận lặp lại vì thiếu người có quyền giải quyết.
-- Quản trị hiện tại đang gây quyết định **không rõ trách nhiệm**, chứ không chỉ quyết định chậm.
+A management layer can fit when:
+- Cross-product budget allocation lacks an accountable owner.
+- Strategic goal conflicts exceed any single Product Owner/team’s scope.
+- Skill growth, hiring, and people care exceed current manager span.
+- Legal, safety, or operational risks demand independent accountability.
+- Inter-departmental blockers recur for lack of resolution authority.
+- Existing governance produces **unowned decisions**, not merely slow ones.
 
-**Tầng mới cần có nhiệm vụ và kết quả khác biệt**, không chỉ thêm một chữ ký trung gian.
+**The new layer must deliver distinct duties and outcomes**, not just an extra middle signature.
 
-### 14.1. Decision rights nên được mô tả trước
+### 14.1. Define Decision Rights Upfront
 
 ~~~text
-Loại quyết định:
-- Ai chuẩn bị bằng chứng và trực tiếp làm?
-- Ai có quyền chốt?
-- Ai bắt buộc được tham vấn?
-- Ai chỉ cần được thông báo?
-- Khi nào vượt ranh giới ủy quyền?
-- Tiêu chí phê duyệt độc lập là gì?
-- Mốc cần quyết; backup khi người phụ trách vắng?
-- Điều kiện escalation và nơi ghi kết quả?
+Decision type:
+- Who preps evidence and executes directly?
+- Who holds final decision authority?
+- Who must be consulted?
+- Who only needs to be informed?
+- When does a choice exceed delegated bounds?
+- What triggers independent review?
+- Delegation rules?
+- Needed-by timing; backup when owner is away?
+- Escalation path and where outcomes are logged?
 ~~~
 
-Đối với quyết định nhiều nhóm và rủi ro lớn, có thể dùng decision log hoặc ADR. Không nên tạo ADR cho mỗi đổi tên biến. Mục tiêu là **quyền rõ, quyết định nhanh vừa đủ, kiểm soát rủi ro phù hợp**.
+For multi-team high-risk decisions, use decision logs or ADRs. Never write ADRs for variable renames. The aim is **clear rights, sufficiently fast decisions, and appropriate risk control**.
 
-### 14.2. Đo outcome của quản lý mới
+### 14.2. Measuring Outcomes of Added Management
 
-- Thời gian ra quyết định quan trọng có giảm không?
-- Xung đột ưu tiên có được giải quyết thay vì chuyển vòng quanh không?
-- Những quyết định rủi ro thấp đã được ủy quyền chưa?
-- Chất lượng và khả năng xử lý sự cố có được bảo vệ không?
-- Các nhóm có tự chủ, học hỏi và bền vững hơn không?
-- Số lần leo thang cùng vấn đề có giảm không?
-- Product Goal có tiến triển tốt hơn không?
+- Did latency on key decisions drop?
+- Are priority conflicts resolved rather than bounced around?
+- Were low-risk choices clearly delegated?
+- Are quality and incident handling protected?
+- Are teams more autonomous, learning, and sustainable?
+- Did repeat escalations of identical issues drop?
+- Is the Product Goal advancing better?
 
-Một tầng mới tạo thêm báo cáo nhưng không cải thiện những kết quả ấy **cần được xem lại**.
+A new layer adding reports without improving those outcomes **needs review**.
 
-## 15. Scrum khi nhiều Scrum Teams làm cùng một sản phẩm
+## 15. Scrum When Multiple Scrum Teams Share One Product
 
-### 15.1. Một sản phẩm cần sự minh bạch về giá trị và chất lượng
+### 15.1. One Product Needs Value and Quality Transparency
 
-Theo Scrum Guide 2020, khi **nhiều Scrum Teams cùng làm một sản phẩm**, họ cùng chia sẻ **Product Goal, Product Backlog và Product Owner**, đồng thời **cùng định nghĩa và tuân thủ một Definition of Done**. Điều này giúp tránh một team coi “Done” là đã merge, team khác coi “Done” là đã chạy unit test, trong khi chưa có Increment tích hợp.
+Per the Scrum Guide 2020, when **multiple Scrum Teams work on one product**, they share **one Product Goal, Product Backlog, and Product Owner**, and **mutually define and adhere to one Definition of Done**. This prevents one team calling Done on merge while another calls Done on unit tests without an integrated Increment.
 
-Cần lưu ý **ranh giới sản phẩm**: các nhóm làm các sản phẩm khác nhau có thể có Product Goals và Product Backlogs riêng. Không áp một mô hình tổ chức duy nhất cho toàn công ty nếu đó là những sản phẩm khác nhau.
+Mind **product boundaries**: teams on distinct products keep separate Product Goals and Product Backlogs. Never enforce one company-wide org model across truly separate products.
 
-### 15.2. Những thực hành phối hợp có ích
+### 15.2. Helpful Coordination Practices
 
-- Refinement làm rõ các PBI có dependency lớn trước Sprint Planning.
-- Các Developers cùng nhận diện rủi ro tích hợp, contract và DoD.
-- Tạo Increment tích hợp thường xuyên, không dồn sang “integration Sprint”.
-- Cùng kiểm tra tiến triển tới Product Goal thay vì chỉ báo cáo story points của mỗi team.
-- Dùng Sprint Review để nhìn kết quả và phản hồi stakeholder, không biến thành cổng phê duyệt bắt buộc cho mọi release.
-- Dùng Retrospective để xem wait, handoff, CI và chất lượng, chọn thử nghiệm cải tiến.
+- Refinement clarifies high-dependency PBIs before Sprint Planning.
+- Developers jointly spot integration risks, contracts, and DoD implications.
+- Build integrated Increments frequently rather than deferring to an “integration Sprint.”
+- Inspect Product Goal progress together rather than just summing per-team story points.
+- Use Sprint Review for outcomes and stakeholder feedback, not as a mandatory release approval gate.
+- Use Retrospectives to inspect waits, handoffs, CI, and quality, choosing improvement trials.
 
-### 15.3. Không biến coordination meeting thành tầng quản lý mới
+### 15.3. Never Turn Coordination Meetings Into a New Management Layer
 
-Một buổi đồng bộ liên team có thể hữu ích để giải quyết blocker chung. Các hình thức như **Scrum of Scrums** có thể được dùng nếu phù hợp, nhưng **không phải event bắt buộc trong Scrum Guide 2020**. Cuộc họp nên có **vấn đề, người có khả năng giải quyết, quyết định và action**; không chỉ từng nhóm đọc lại status.
+A cross-team sync helps clear shared blockers. Formats like **Scrum of Scrums** can fit when useful, yet are **not mandatory events in the Scrum Guide 2020**. Meetings need **issues, empowered problem-solvers, decisions, and actions**—not teams reciting status lists.
 
-## 16. Kanban và XP giảm chi phí phối hợp
+## 16. Kanban and XP Cut Coordination Costs
 
-### 16.1. Kanban: làm hiện ra hàng chờ ngoài nhóm
+### 16.1. Kanban: Exposing External Queues
 
-Một workflow có thể là:
+A workflow might look like:
 
 ~~~text
 Ready -> Doing -> External dependency -> Integration -> Verify -> Done
@@ -607,71 +608,71 @@ Ready -> Doing -> External dependency -> Integration -> Verify -> Done
                   +-- Blocked: approval
 ~~~
 
-Nhóm cần công bố Started/Finished, xử lý blocked, WIP policy và điều kiện Done. Một item đã started rồi bị chặn **vẫn là WIP** theo ranh giới ấy, không nên chuyển về Ready chỉ để dashboard đẹp.
+Teams must state Started/Finished points, blocked handling, WIP policies, and Done criteria. A started item that gets blocked **remains WIP** inside that boundary—never push it back to Ready just to polish dashboards.
 
-Có thể xem:
-- Work item age và item đang blocked.
-- Cycle time distribution và đuôi dài.
-- Throughput cấp sản phẩm.
-- CFD cho các dải Review/Integration/Waiting.
-- Service Level Expectation cho loại yêu cầu review tiêu chuẩn nếu có lịch sử phù hợp.
+Inspect:
+- Work item age and blocked items.
+- Cycle time distribution and long tails.
+- Product-level throughput.
+- CFDs across Review/Integration/Waiting bands.
+- Service Level Expectations for standard review requests when suitable history exists.
 
-**SLE là kỳ vọng theo phân bố, không tự động là SLA hoặc bảo đảm mọi yêu cầu sẽ hoàn tất trong ngưỡng.**
+**An SLE is a distributional expectation, not automatically an SLA or guarantee every request finishes inside threshold.**
 
-### 16.2. XP và kỹ thuật tích hợp liên tục
+### 16.2. XP and Continuous Integration Engineering
 
-Một số thực hành hữu ích:
-- **TDD:** mã hóa hành vi nghiệp vụ và regression tests.
-- **Contract tests:** kiểm tra API/event giữa nhóm.
-- **Continuous integration:** tích hợp sớm, tránh phát hiện sai hợp đồng cuối Sprint.
-- **Pair programming:** giải quyết vấn đề phức tạp trực tiếp, chia sẻ kiến thức.
-- **Simple design/refactoring:** giảm coupling không cần thiết.
-- **Small releases:** tạo vòng phản hồi sớm, giảm quy mô lỗi.
-- **Collective ownership phù hợp:** tránh mọi thay đổi phải chờ một chuyên gia.
+Useful practices:
+- **TDD:** encodes business behavior and regression checks.
+- **Contract tests:** verifies APIs/events across teams.
+- **Continuous integration:** integrates early, preventing Sprint-end contract surprises.
+- **Pair programming:** solves hard issues directly and spreads knowledge.
+- **Simple design / refactoring:** trims unnecessary coupling.
+- **Small releases:** tightens feedback loops and limits blast radius.
+- **Appropriate collective ownership:** avoids waiting on one specialist for every edit.
 
-### 16.3. Ví dụ hợp đồng có thể kiểm tra
+### 16.3. Example of a Testable Contract
 
 ~~~gherkin
-Tính năng: Trạng thái đăng ký workshop
+Feature: Workshop registration status
 
-  Tình huống: PENDING không có nghĩa đã giữ chỗ
-    Cho trước một yêu cầu đăng ký ở trạng thái PENDING
-    Khi client lấy thông tin trạng thái
-    Thì API trả trạng thái nghiệp vụ PENDING
-    Và client không hiển thị "Đã xác nhận chỗ"
+  Scenario: PENDING does not mean seat is reserved
+    Given a registration request in PENDING status
+    When the client fetches status details
+    Then the API returns business status PENDING
+    And the client does not display "Seat Confirmed"
 
-  Tình huống: API timeout
-    Cho trước việc lấy trạng thái không thành công
-    Khi client hiển thị phản hồi
-    Thì client không tự suy đoán rằng đăng ký đã CONFIRMED
+  Scenario: API timeout
+    Given fetching status fails
+    When the client displays feedback
+    Then the client does not assume registration is CONFIRMED
 ~~~
 
-Đây là **đặc tả minh họa**, chưa chứng minh hệ thống thật đã an toàn. Vẫn cần test quyền, tích hợp, transaction và tình huống đồng thời nếu rủi ro liên quan.
+This is an **illustrative specification**, not proof the live system is safe. Permission, integration, transaction, and concurrency tests remain necessary when risks apply.
 
-## 17. Nhóm phân tán và chi phí giao tiếp qua múi giờ
+## 17. Distributed Teams and Cross-Time-Zone Communication Costs
 
-Một nhóm mới ở khu vực khác có thể bổ sung chuyên môn và giờ làm việc, nhưng **chênh múi giờ có thể biến một câu hỏi nhỏ thành nhiều ngày lịch** nếu thiếu handoff tốt.
+Adding a team in another region adds expertise and working hours, yet **time-zone gaps can turn small questions into multi-day calendar waits** without good handoffs.
 
-Mô hình phối hợp:
-1. **Async trước:** story, API contract, dữ liệu, expected/actual, test và câu hỏi được ghi rõ.
-2. **Sync khi cần:** huddle có đúng người để quyết vấn đề mơ hồ, rủi ro hoặc khẩn cấp.
-3. **Async sau:** ghi rationale, owner, action, deadline và nơi xem lại.
-4. **Handoff:** người nhận biết next step, điều chưa kiểm, các rủi ro và nguồn bằng chứng.
-5. **Incident:** dùng on-call và escalation theo mức nghiêm trọng, không kỳ vọng mọi người trực 24/7.
+Coordination pattern:
+1. **Async first:** stories, API contracts, data, expected/actuals, tests, and questions written clearly.
+2. **Sync when needed:** huddles with the right people to settle fuzzy, risky, or urgent topics.
+3. **Async follow-up:** log rationale, owner, action, deadline, and review location.
+4. **Handoffs:** recipients know next steps, untested gaps, risks, and evidence sources.
+5. **Incidents:** severity-based on-call and escalation—never expect 24/7 availability from everyone.
 
-Không coi **thời gian không phản hồi khi người nhận đang nghỉ** là thiếu trách nhiệm. Khi đo cần phân biệt **elapsed calendar time** ảnh hưởng ngày giao với **response time trong giờ làm việc**.
+Never treat **non-response while the recipient is off-hours** as irresponsibility. Measure **elapsed calendar time** affecting delivery dates separately from **working-hour response time**.
 
-## 18. Tình huống xuyên suốt: thêm Team Integration có giải quyết nút thắt?
+## 18. End-to-End Case: Will Adding an Integration Team Fix the Bottleneck?
 
-### 18.1. Product Goal và hai nhóm hiện tại
+### 18.1. Product Goal and Two Existing Teams
 
-- **Team Enrollment:** quy tắc đăng ký, sức chứa và dữ liệu.
-- **Team Experience:** giao diện, trạng thái và trải nghiệm học viên.
-- **Product Goal:** học viên có thể đăng ký, biết kết quả chính xác và không bị xác nhận vượt sức chứa.
+- **Team Enrollment:** registration rules, capacity, and data.
+- **Team Experience:** UI, statuses, and learner journey.
+- **Product Goal:** learners can register, see accurate results, and never get over-confirmed past capacity.
 
-Vấn đề quan sát: nhiều story đụng UI và API, PR chờ contract review, lỗi tích hợp phát hiện muộn. Một đề xuất là thêm **Team Integration** và **manager duyệt hợp đồng**.
+Observed problems: many stories touch UI and API, PRs wait for contract reviews, integration bugs surface late. A proposal suggests adding **Team Integration** plus **manager contract sign-off**.
 
-### 18.2. Sơ đồ của một phương án rủi ro
+### 18.2. Diagram of a Risky Option
 
 ~~~mermaid
 flowchart TD
@@ -680,439 +681,439 @@ flowchart TD
     EX --> IN[Team Integration queue]
     EN --> IN
     IN --> AP[Management approval]
-    AP --> REL[Release và phản hồi học viên]
+    AP --> REL[Release and learner feedback]
 ~~~
 
-Nếu mọi story bắt buộc đi qua Integration queue rồi Approval queue, nhóm mới có thể **tạo hai điểm chờ nối tiếp**, mặc dù mọi người đều có năng lực. Nhưng nếu Team Integration tạo tự động hóa và phục vụ như platform, nó có thể **giảm chờ thay vì tạo chờ**.
+If every story must pass through an Integration queue then an Approval queue, the new team **creates two sequential wait points** despite capable staff. Conversely, if Team Integration builds automation and serves as a self-service platform, it can **cut waits instead of adding them**.
 
-### 18.3. Baseline bốn tuần (dữ liệu giả định)
+### 18.3. Four-Week Baseline (Hypothetical Data)
 
-| Tín hiệu | Baseline giả định | Lưu ý |
+| Signal | Hypothetical Baseline | Note |
 | --- | ---: | --- |
-| Product throughput | 12 user stories Done/tháng | Cùng DoD, loại item tương đối tương đồng |
-| WIP trung bình | 15 item | Started/Finished rõ |
-| Cycle time p85 | 14 ngày lịch | Cần mẫu và cách tính nhất quán |
-| Median blocked time chờ API contract | 2 ngày làm việc | Chỉ tính items có block loại này |
-| Item đang chờ integration cuối kỳ | 7 | Một snapshot, không phản ánh toàn bộ xu hướng |
-| Integration defects sau merge | 5 | Phân loại mức nghiêm trọng |
-| Incident nghiêm trọng sau release | 1 | Mẫu rất nhỏ, không suy xác suất |
+| Product throughput | 12 user stories Done/month | Same DoD, comparable item types |
+| Average WIP | 15 items | Clear Started/Finished |
+| Cycle time p85 | 14 calendar days | Consistent sample and formula needed |
+| Median blocked time waiting for API contract | 2 working days | Only counting items with this block |
+| Items awaiting integration at period end | 7 | Single snapshot, not full trend |
+| Integration defects post-merge | 5 | Classified by severity |
+| Severe post-release incidents | 1 | Tiny sample; infer no probability |
 
-### 18.4. Ba lựa chọn thực tế
+### 18.4. Three Realistic Options
 
-**A. Tạo Team Integration như một cổng bắt buộc.** Có sở hữu kiểm thử rõ, nhưng mỗi story cần bàn giao và xếp hàng, cộng manager approval.
+**A. Create Team Integration as a mandatory gate.** Clear test ownership, yet every story faces handoffs, queues, plus manager approvals.
 
-**B. Giữ hai nhóm, nâng năng lực CI và contract tests.** Hai nhóm tiếp tục sở hữu Increment tích hợp, thêm môi trường kiểm thử tin cậy, pairing ở ranh giới khó, tự động hóa kiểm tra và làm rõ decision rights.
+**B. Keep two teams, upgrade CI and contract tests.** Both keep owning integrated Increments, adding reliable test environments, pairing on tough boundaries, automated checks, and explicit decision rights.
 
-**C. Có nhóm hỗ trợ năng lực tích hợp/platform self-service.** Nhóm mới xây tooling, hướng dẫn và mẫu test cho các team, nhưng **không giữ quyền “Done” của mọi story**. Có mốc xem lại tính cần thiết sau khi năng lực lan tỏa.
+**C. Add an integration-enablement / self-service platform team.** Builds tooling, guides, and test templates for teams while **never holding “Done” sign-off on stories**. Includes a review trigger once capabilities take root.
 
-Không có đáp án tốt nhất khi chưa biết **nguyên nhân nghẽn**. Nếu test fail vì hạ tầng dùng chung thiếu năng lực, C có thể hữu ích. Nếu lỗi phát sinh vì hai team không thống nhất API contract, B có thể đủ. Nếu có luồng sản phẩm độc lập mới, một **team giao giá trị độc lập** có thể hợp lý hơn cả ba.
+There is no best choice without knowing **the bottleneck’s root cause**. If tests fail because shared infra lacks capacity, C helps. If bugs stem from two teams failing to agree on API contracts, B may suffice. If a genuinely independent new product stream exists, an **independent value-delivery team** beats all three.
 
-### 18.5. Thử nghiệm trước khi tái tổ chức lớn
+### 18.5. Trialing Before Major Reorganization
 
-Một thử nghiệm bốn tuần minh họa:
+Illustrative four-week trial:
 
-1. Chọn luồng user stories thường xuyên chạm hai nhóm.
-2. Thống nhất contract PENDING/CONFIRMED và các bất biến dữ liệu.
-3. Đưa contract/integration tests vào CI.
-4. Giới hạn WIP ở hàng chờ review/integration theo chính sách thử.
-5. Chỉ rõ ai có quyền quyết hợp đồng và lúc nào cần escalation.
-6. Ghi item-level blocked time, decision latency, cycle time và lỗi.
-7. Bảo vệ DoD, quyền dữ liệu và khả năng rollback.
-8. Lấy phản hồi học viên khi Increment được giao.
-9. Sau thử, xem kết quả và nguyên nhân chưa giải quyết.
-10. Quyết định có cần platform capacity hoặc đội mới thật không.
+1. Pick user-story streams frequently touching both teams.
+2. Lock `PENDING`/`CONFIRMED` contracts and data invariants.
+3. Put contract/integration tests into CI.
+4. Cap WIP in review/integration queues per trial policy.
+5. Name who decides contracts and when to escalate.
+6. Log item-level blocked time, decision latency, cycle time, and bugs.
+7. Protect DoD, data rights, and rollback readiness.
+8. Gather learner feedback on shipped Increments.
+9. Post-trial, inspect results and unresolved causes.
+10. Decide whether platform capacity or a new team is genuinely warranted.
 
-Thời gian bốn tuần **chỉ là ví dụ**, có thể không đủ số item để đánh giá một percentile đáng tin.
+Four weeks is **only an example**; it may yield too few items for stable percentile metrics.
 
-### 18.6. Dữ liệu sau thử và giới hạn kết luận
+### 18.6. Post-Trial Data and Inference Limits
 
-Giả sử có bảng sau, **hoàn toàn giả định**:
+Suppose the following **purely hypothetical** results appear:
 
-| Tín hiệu | Trước | Sau |
+| Signal | Before | After |
 | --- | ---: | ---: |
-| Product throughput | 12 | 14 item/tháng |
-| WIP trung bình | 15 | 11 |
-| Cycle time p85 | 14 | 11 ngày lịch |
-| Median blocked time chờ contract | 2 | 1 ngày làm việc |
+| Product throughput | 12 | 14 items/month |
+| Average WIP | 15 | 11 |
+| Cycle time p85 | 14 | 11 calendar days |
+| Median blocked time waiting on contracts | 2 | 1 working day |
 | Integration defects | 5 | 2 |
-| Incident nghiêm trọng | 1 | 1 |
+| Severe incidents | 1 | 1 |
 
-Nhóm có thể nói:
-- Throughput tăng **2 item/tháng** trong hai kỳ được so.
-- WIP trung bình giảm **4 item**.
-- p85 cycle time giảm **3 ngày lịch**.
-- Median blocked wait giảm **1 ngày làm việc**.
-- Integration defects giảm **3**.
-- Incident nghiêm trọng **chưa thấy giảm** trong mẫu cực nhỏ.
+Teams can state:
+- Throughput rose **2 items/month** across compared periods.
+- Average WIP dropped **4 items**.
+- p85 cycle time fell **3 calendar days**.
+- Median contract wait fell **1 working day**.
+- Integration defects fell by **3**.
+- Severe incidents showed **no drop** in this tiny sample.
 
-Nhưng **chưa thể khẳng định mọi thay đổi do riêng thử nghiệm**. Cần xem loại story, kỳ nghỉ, incident, biến động nhu cầu, DoD, chất lượng dữ liệu, độ ổn định CI và phản hồi thực của người dùng.
+Yet **we cannot claim the trial alone caused all shifts**. Inspect story types, holidays, incidents, demand shifts, DoD, data quality, CI stability, and live user feedback.
 
-### 18.7. Quyết định có điều kiện
+### 18.7. Conditional Decision
 
-Một đề xuất có trách nhiệm có thể là:
+A responsible proposal might state:
 
-> “Chúng ta chưa tạo cổng phê duyệt mới cho mọi story. Việc đưa contract tests vào CI có tín hiệu giảm chờ nên sẽ tiếp tục thử và giữ DoD. Nếu vẫn tồn một capability dùng chung khó duy trì, sẽ đánh giá platform team hướng self-service với SLE rõ. Nếu backlog cho thấy nhiều luồng giá trị thật sự độc lập, sẽ cân nhắc thêm team sở hữu miền riêng. Mỗi thay đổi phải có owner, guardrails và mốc xem lại.”
+> “We are not adding a new approval gate for every story yet. Putting contract tests into CI shows signs of cutting waits, so we will continue the trial while keeping DoD intact. If a shared capability proves hard to maintain, we will evaluate a self-service platform team with clear SLEs. If backlogs reveal genuinely independent value streams, we will consider adding a domain-owning team. Every shift requires an owner, guardrails, and a review trigger.”
 
-Đó là cách **học từ dữ liệu**, không mặc định giữ hay phủ nhận việc thêm nhóm về lâu dài.
+That is **learning from data** rather than dogmatically endorsing or rejecting adding teams long-term.
 
-## 19. Thiết kế thí nghiệm tổ chức có bằng chứng
+## 19. Designing Evidence-Backed Organizational Experiments
 
-### 19.1. Từ giả định mơ hồ đến giả thuyết
+### 19.1. From Vague Assumption to Testable Hypothesis
 
-Câu yếu: “Thêm đội sẽ nhanh hơn.”
+Weak claim: “Adding a team will make us faster.”
 
-Câu có thể kiểm chứng hơn:
+Testable claim:
 
-> “Nếu công việc phát triển trạng thái đăng ký có contract tests và hai nhóm tự tích hợp thay vì chờ cổng duyệt chung, những item cùng loại dự kiến giảm blocked time và cycle time, trong khi tỷ lệ lỗi dữ liệu và quyền truy cập không tăng. Chúng tôi sẽ theo dõi qua một khoảng đủ dữ liệu, ghi rõ thay đổi về loại item, và quyết định tiếp dựa trên kết quả.”
+> “If registration-status work uses contract tests and both teams self-integrate instead of awaiting a shared approval gate, comparable items are expected to show lower blocked time and cycle time while data and access defect rates do not rise. We will observe across an adequate data window, log item-type shifts, and decide next steps from results.”
 
-Cần bổ sung **baseline, điều kiện thành công, owner và giới hạn** để thí nghiệm đáng tin.
+Pair with **baseline, success criteria, owner, and limits** for credible trials.
 
-### 19.2. Bộ dữ liệu tối thiểu
+### 19.2. Minimum Dataset
 
 - **Flow:** WIP, throughput, work item age, cycle time distribution.
-- **Dependencies:** số handoff per item, blocked reasons và elapsed wait.
-- **Decisions:** thời điểm cần quyết, người có quyền, decision latency.
-- **Quality:** lỗi tích hợp, lỗi sau release, CI reliability, rework.
-- **Product:** số Increment hữu ích, phản hồi và Product Goal outcome.
-- **People:** đổi ca, cognitive load, sự phụ thuộc một người, sức làm việc bền vững.
-- **Cost:** thời gian onboarding, công cụ, vận hành, chi phí tổ chức.
+- **Dependencies:** handoffs per item, blocked reasons, elapsed waits.
+- **Decisions:** when needed, decision authority, decision latency.
+- **Quality:** integration defects, post-release bugs, CI reliability, rework.
+- **Product:** useful Increments, feedback, Product Goal outcomes.
+- **People:** shift changes, cognitive load, single-person reliance, sustainable pace.
+- **Cost:** onboarding time, tooling, operations, organizational cost.
 
-Không nên dùng thời gian online hoặc thời gian phản hồi từng tin nhắn để **xếp hạng cá nhân**. Đo cấu trúc hệ thống để cải thiện, không tạo văn hóa giám sát.
+Never use online hours or message response latency to **rank individuals**. Measure system structure to improve, never to build surveillance culture.
 
-### 19.3. Biến gây nhiễu khi so trước/sau
+### 19.3. Confounders in Pre/Post Comparisons
 
-Số liệu có thể đổi vì:
-- Loại và kích thước work items khác nhau.
-- Product Backlog ưu tiên việc khó hơn.
-- Người mới đang onboarding.
-- Nghỉ lễ hoặc incident production.
-- Tăng mức chất lượng của DoD.
-- Thay cách đếm item hoặc thời điểm Finished.
-- Thay hệ thống CI hoặc môi trường release.
-- Nhu cầu khách hàng theo mùa.
+Numbers shift due to:
+- Differing work item types and sizes.
+- Product Backlog prioritizing harder work.
+- New hires onboarding.
+- Holidays or production outages.
+- Stricter DoD quality bars.
+- Changes in item counting or Finished timestamps.
+- CI or release environment changes.
+- Seasonal customer demand.
 
-Vì vậy **before/after là bằng chứng quan sát**, chưa chứng minh quan hệ nhân quả. Cần công bố cỡ mẫu, kỳ, ranh giới và những thay đổi đồng thời.
+Hence **before/after is observational**, not causal proof. Publish sample sizes, periods, boundaries, and concurrent changes.
 
-### 19.4. Guardrails không được hy sinh
+### 19.4. Non-Negotiable Guardrails
 
-Một thí nghiệm để tăng throughput **không được đánh đổi**:
-- Bất biến không xác nhận vượt sức chứa.
-- Quyền dữ liệu và bảo mật.
-- Definition of Done và chất lượng Increment.
-- Khả năng khôi phục sự cố.
-- Sức làm việc bền vững.
-- Tính minh bạch về ownership và Product Goal.
+An experiment boosting throughput **must never trade away**:
+- Never over-confirming beyond capacity invariants.
+- Data permissions and security.
+- Definition of Done and Increment quality.
+- Incident recoverability.
+- Sustainable pace.
+- Clarity on ownership and Product Goal.
 
-Nếu guardrail nghiêm trọng thất bại, phải **dừng/điều chỉnh trước khi mở rộng thay đổi tổ chức**, không chờ chỉ số throughput đẹp lên.
+If a critical guardrail fails, **stop/adjust before expanding the org change** without waiting for throughput charts to look nicer.
 
-## 20. Các sai lầm phổ biến
+## 20. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why Wrong | Fix |
 | --- | --- | --- |
-| Giả định thêm 50% người tạo 50% output | Không tính phụ thuộc và onboarding | Mô hình giả thuyết, đo flow/outcome |
-| Dùng n(n−1)/2 làm số cuộc họp | Chỉ là số cặp tiềm năng | Xem mạng phụ thuộc thực |
-| Gọi mọi giao tiếp là lãng phí | Mất feedback, review và an toàn | Đo giá trị quyết định/kiểm soát |
-| Chỉ đo giờ họp | Bỏ hàng chờ và làm lại | Đo effort, wait và rework riêng |
-| Cộng mọi thời gian song song | Sai critical path | Vẽ dependency graph |
-| Tối ưu throughput mỗi team | Chưa chắc có Increment | Đo Done cấp sản phẩm |
-| Mở nhiều story để ai cũng bận | WIP và queue tăng | Giới hạn WIP, ưu tiên hoàn tất |
-| Team tích hợp thành cổng cho mọi việc | Tạo backlog mới | Tự động hóa, self-service |
-| Bắt mọi PR qua manager | Queue không tương xứng rủi ro | Ủy quyền và review theo rủi ro |
-| Bỏ review bảo mật để nhanh | Tăng nguy cơ dữ liệu | Giữ guardrails phù hợp |
-| Không có decision owner | Tranh luận không ai chốt | Ghi rõ quyền và escalation |
-| Tách microservice cho mỗi team | Tăng vận hành và distributed coupling | Chọn boundary dựa domain/data |
-| Mọi team cùng sửa contract không rõ | Rework liên tục | Contract-first, compatibility tests |
-| Dùng một chuyên gia trong mọi quyết định | Key-person bottleneck | Coaching, pairing, quyền thay thế |
-| Lấy story count làm giá trị tiền | Item khác giá trị/kích thước | Product outcome và cost of delay |
-| Không tính onboarding | Business case quá lạc quan | Kịch bản theo thời gian |
-| Xóa blocked item khỏi WIP | Dashboard đẹp giả tạo | Giữ dữ liệu trung thực |
-| Chỉ nhìn completed items | Bỏ item già đang kẹt | Xem work item age |
-| Tuyên bố thành công từ hai kỳ ngắn | Bỏ qua biến gây nhiễu | Ghi giới hạn và quan sát tiếp |
-| Tăng cuộc họp status liên team | Giảm thời gian làm sâu | Họp đúng điểm cần quyết |
-| Thêm manager chỉ để có tầng báo cáo | Không giải quyết nguyên nhân | Chức năng và outcome đo được |
-| Chỉ đo tốc độ, bỏ lỗi | Thúc đẩy giao phần mềm không an toàn | DoD, quality, recovery |
-| Cấu trúc tổ chức không có review trigger | Giữ chi phí dù nhu cầu đổi | Decision log, thử nghiệm và điểm xem lại |
+| Assuming +50% staff yields +50% output | Ignores dependencies and onboarding | Hypothesis model, measure flow/outcomes |
+| Treating n(n−1)/2 as meeting count | Only counts potential pairs | Map real dependency network |
+| Calling all communication waste | Loses feedback, reviews, safety | Measure decision/control value |
+| Measuring only meeting hours | Misses queues and rework | Track effort, wait, and rework separately |
+| Summing all parallel durations | Wrong critical path | Draw dependency graph |
+| Optimizing per-team throughput | No guaranteed Increment | Measure product-level Done |
+| Starting lots of stories so everyone stays busy | WIP and queues swell | Cap WIP, prioritize finishing |
+| Making an Integration team a gate on all work | Builds a new bottleneck | Automate, self-serve |
+| Routing every PR through managers | Queue disproportionate to risk | Delegate and review by risk |
+| Dropping security reviews for speed | Raises data exposure risk | Keep fitting guardrails |
+| Missing decision owners | Endless unclosed debates | Define rights and escalation |
+| Splitting one microservice per team | Increases ops and distributed coupling | Pick boundaries by domain/data |
+| Multiple teams editing fuzzy contracts | Continuous rework | Contract-first, compatibility tests |
+| Relying on one expert for every choice | Key-person bottleneck | Coaching, pairing, authorized backups |
+| Treating story counts as dollar value | Items differ in value/size | Product outcomes and cost of delay |
+| Omitting onboarding drag | Over-optimistic business cases | Time-phased scenarios |
+| Stripping blocked items from WIP | Fake pretty dashboards | Keep honest data |
+| Watching only completed items | Misses stuck aging items | Track work item age |
+| Claiming victory from two short periods | Ignores confounders | State limits and keep observing |
+| Multiplying cross-team status meetings | Cuts deep-work time | Meet strictly at decision points |
+| Adding managers solely as reporting tiers | Leaves root causes untouched | Measurable duties and outcomes |
+| Measuring speed while ignoring defects | Incentivizes unsafe shipping | DoD, quality, recovery |
+| Org structure lacking review triggers | Keeps paying overhead as needs shift | Decision logs, trials, review checkpoints |
 
-## 21. Bài thực hành có đáp án định hướng
+## 21. Guided Practice Exercises
 
-### 21.1. Bài A – Tính số cặp giao tiếp (10 phút)
+### 21.1. Exercise A — Compute Communication Pairs (10 min)
 
-Một sản phẩm tăng từ **4 nhóm lên 7 nhóm**.
+A product grows from **4 teams to 7 teams**.
 
-1. Tính số cặp nhóm tiềm năng trước/sau.
-2. Tính phần tăng tuyệt đối và tỷ lệ phần trăm.
-3. Giải thích vì sao không thể suy số cuộc họp tăng tương ứng.
-4. Nêu ba loại bằng chứng cần thu.
+1. Calculate potential team pairs before/after.
+2. Compute absolute increase and percentage increase.
+3. Explain why you cannot conclude meetings increase by the same percentage.
+4. Name three kinds of evidence to collect.
 
-**Đáp án:** P(4) = **6**, P(7) = **21**, tăng **15 cặp**, tương đương **250% trên số cặp ban đầu**. Đó là **cơ hội kết nối**, không phải quan sát; cần dependency edges, blocked time và integration/rework data.
+**Answer:** P(4) = **6**, P(7) = **21**, adding **15 pairs**, a **250% increase over initial pairs**. That is **connection opportunity**, not observed reality; collect dependency edges, blocked time, and integration/rework data.
 
-### 21.2. Bài B – Person-hours và chờ quyết định (10 phút)
+### 21.2. Exercise B — Person-Hours vs. Decision Waits (10 min)
 
-Có cuộc họp 8 người, 45 phút. Sau đó một story chờ approval hai ngày làm việc; người duyệt thực sự đọc 15 phút.
+An 8-person meeting lasts 45 minutes. Later, a story awaits approval for two working days; the approver spends 15 minutes reading.
 
-1. Công sức họp?
-2. Công sức duyệt?
-3. Có được lấy hai ngày chờ nhân tám người để báo lãng phí?
-4. Khi nào approval làm lùi ngày giao?
+1. Meeting effort?
+2. Approval effort?
+3. Can you multiply two wait days by eight people to report waste?
+4. When does approval push out the delivery date?
 
-**Đáp án:** Họp **8 × 45/60 = 6 person-hours**; duyệt **15/60 = 0,25 person-hour**. Hai ngày là **elapsed wait**, không tự thành person-days bị lãng phí. Nó lùi ngày giao nếu nằm trên đường găng và không thể chồng lấn.
+**Answer:** Meeting **8 × 45/60 = 6 person-hours**; approval **15/60 = 0.25 person-hour**. Two days is **elapsed wait**, not wasted person-days. It delays delivery if sitting on the critical path without overlap.
 
-### 21.3. Bài C – Đường găng (15 phút)
+### 21.3. Exercise C — Critical Path (15 min)
 
-A = 1 ngày; B = 3 ngày sau A; C = 2 ngày sau A; D = 2 ngày sau B và C; E = 1 ngày sau D.
+A = 1 day; B = 3 days after A; C = 2 days after A; D = 2 days after B and C; E = 1 day after D.
 
-1. Tổng thời gian theo sơ đồ?
-2. Hai approval 1 ngày mỗi cái, nối tiếp sau E: tổng mới?
-3. Một approval chạy song song E, approval còn lại sau cả E và duyệt đầu: tổng mới?
-4. Vì sao không cộng B + C?
+1. Total diagram duration?
+2. Two sequential 1-day approvals after E: new total?
+3. One approval parallel to E, the second after both E and the first approval: new total?
+4. Why not add B + C?
 
-**Đáp án:** **7 ngày**, **9 ngày**, **8 ngày** theo các giả định đã nêu. B/C song song nên lấy **max(3,2)**.
+**Answer:** **7 days**, **9 days**, **8 days** under stated assumptions. B/C run in parallel so take **max(3, 2)**.
 
-### 21.4. Bài D – Hàng chờ review (10 phút)
+### 21.4. Exercise D — Review Queue (10 min)
 
-Có 8 yêu cầu review đến mỗi tuần, xử lý 6 yêu cầu mỗi tuần. Điều kiện không đổi.
+8 review requests arrive per week; 6 get processed per week. Conditions hold steady.
 
-1. Tồn tăng bao nhiêu sau bốn tuần?
-2. Nếu thêm team gửi request nhưng capacity review không đổi thì sao?
-3. Có suy được thời gian hoàn tất từng request không?
-4. Nêu hai thử nghiệm cải tiến.
+1. How much does backlog grow after four weeks?
+2. What if an added team sends more requests while review capacity stays flat?
+3. Can you infer exact completion time for individual requests?
+4. Name two improvement trials.
 
-**Đáp án:** Tăng khoảng **(8−6)×4 = 8 yêu cầu**. Tồn tăng nhanh hơn nếu đầu vào tăng; không đủ dữ liệu suy thời gian từng yêu cầu. Có thể thử **tự động hóa contract tests, self-service, ủy quyền rủi ro thấp, WIP policy** tùy nguyên nhân.
+**Answer:** Grows roughly **(8 − 6) × 4 = 8 requests**. Backlog grows faster if arrivals rise; insufficient data to predict single-item time. Can trial **automated contract tests, self-service, low-risk delegation, WIP policies** depending on cause.
 
-### 21.5. Bài E – Business case thêm team (15 phút)
+### 21.5. Exercise E — Business Case for Adding a Team (15 min)
 
-Hai team có 10 Developers và throughput 12 item/tháng. Thêm 5 Developers với giả định +6 item/tháng công suất, −2 do phối hợp và −1 do làm lại.
+Two teams have 10 Developers and 12 items/month throughput. Adding 5 Developers assumes +6 items/month capacity, −2 coordination drag, −1 rework drag.
 
-1. Tính throughput mới.
-2. Tính phần trăm tăng người và throughput.
-3. Nếu mỗi người có chi phí đầy đủ giả định 60 triệu/tháng, chi phí tăng?
-4. Có kết luận ngay phương án tốt/xấu được không?
-5. Cần outcome/quality nào?
+1. Compute new throughput.
+2. Compute percentage growth in staff and throughput.
+3. If each person carries a hypothetical 60M VND/month loaded cost, what is added cost?
+4. Can you immediately declare this good or bad?
+5. What outcomes/quality data are needed?
 
-**Đáp án:** **15 item/tháng**, số người tăng **50%**, throughput tăng **25%**, chi phí nhân sự giả định tăng **300 triệu/tháng**. Không đủ quyết định vì giả định chưa kiểm, item khác giá trị, còn onboarding và Product Goal.
+**Answer:** **15 items/month**, staff **+50%**, throughput **+25%**, hypothetical staffing cost **+300M VND/month**. Insufficient to decide because assumptions are untested, items vary in value, and onboarding plus Product Goals matter.
 
-### 21.6. Bài F – Cấp quản lý mới nên duyệt điều gì? (15 phút)
+### 21.6. Exercise F — What Should a New Management Layer Approve? (15 min)
 
-Xét:
-- Đổi nhãn giao diện.
-- Sửa API contract dùng chung.
-- Đổi quyền xem dữ liệu cá nhân.
-- Đầu tư hạ tầng vượt ngân sách.
+Consider:
+- Changing a UI label.
+- Modifying a shared API contract.
+- Changing personal-data view permissions.
+- Over-budget infrastructure spending.
 
-Hãy đề xuất **ai có quyền quyết, ai phải tham vấn, khi nào cần phê duyệt độc lập và điều kiện escalation**.
+Propose **who decides, who must be consulted, when independent approval is required, and escalation rules**.
 
-**Gợi ý:** Việc ít rủi ro có thể ủy quyền trong guardrails. Quyền dữ liệu hoặc ngân sách lớn cần cơ chế đúng thẩm quyền. Không thêm manager để ký mọi PR.
+**Hint:** Low-risk edits delegate inside guardrails. Data rights or large budgets require proper authority. Never add managers to sign off every PR.
 
-### 21.7. Bài G – Vẽ ma trận phụ thuộc (20 phút)
+### 21.7. Exercise G — Drawing a Dependency Matrix (20 min)
 
-Với bốn nhóm UI, Enrollment, Notifications, Platform:
-1. Chọn ba story gần nhất (hoặc dữ liệu giả).
-2. Vẽ cạnh phụ thuộc thật, không phải mọi cặp tiềm năng.
-3. Ghi blocked time, reason và contract.
-4. Chọn cạnh có thể giảm bằng test, tự phục vụ hoặc đổi boundary.
-5. Chọn một rủi ro không được bỏ qua.
-6. Đề xuất thử nghiệm nhỏ và thời hạn xem lại.
+Across UI, Enrollment, Notifications, and Platform:
+1. Pick three recent stories (or hypothetical ones).
+2. Draw real dependency edges, not every possible pair.
+3. Log blocked time, reason, and contract.
+4. Pick an edge reducible via tests, self-service, or boundary shift.
+5. Pick one risk that must not be skipped.
+6. Propose a small experiment and review date.
 
-**Đáp án định hướng:** Ma trận có **giải thích cho mỗi cạnh quan trọng**, không chỉ một bảng điểm không nguồn.
+**Guiding answer:** Matrix includes **explanations for every major edge**, not an unsourced score table.
 
-### 21.8. Bài H – Thử nghiệm cấu trúc tổ chức (20 phút)
+### 21.8. Exercise H — Organizational Experiment (20 min)
 
-CFD cho thấy Review band tăng, cycle time p85 dài hơn, throughput không tăng. Lãnh đạo đề xuất thêm nhóm QA và một manager.
+CFD shows the Review band thickening, p85 cycle time lengthening, and flat throughput. Leadership proposes adding a QA team and a manager.
 
-Viết đề xuất gồm:
-- Product Goal bị ảnh hưởng.
-- Ba nguyên nhân có thể kiểm chứng.
+Draft a proposal covering:
+- Impacted Product Goal.
+- Three testable hypotheses for causes.
 - Baseline WIP, age, blocked time, quality.
-- Một thử nghiệm cải tiến trước tái tổ chức.
+- One improvement trial prior to reorganizing.
 - Guardrails.
-- Điều kiện thêm team/manager và điều kiện không thêm.
-- Owner và ngày quyết định tiếp.
+- Criteria to add vs. not add team/manager.
+- Owner and next decision date.
 
-**Gợi ý:** phân biệt thiếu chuyên môn với nghẽn do workflow hoặc test. Thêm người chỉ hữu ích khi giải đúng hạn chế thực tế.
+**Hint:** Separate missing expertise from workflow or test bottlenecks. Adding people only helps when addressing the real constraint.
 
-### 21.9. Bài I – So sánh phương án ngắn gọn (15 phút)
+### 21.9. Exercise I — Concise Option Comparison (15 min)
 
-Lập bảng hai phương án:
-- A: Team Integration mới, mọi story qua approval.
-- B: Contract tests và CI chung, teams sở hữu Done tích hợp.
+Compare two options:
+- A: New Integration Team; every story passes approval.
+- B: Shared contract tests and CI; teams own integrated Done.
 
-Hãy so:
-- Dependency mới/giảm.
-- Thời gian chờ dự kiến.
-- Chi phí học và vận hành.
-- Rủi ro dữ liệu.
-- Khả năng làm việc độc lập.
-- Phương pháp kiểm chứng.
-- Điều kiện dừng/đảo quyết định.
+Compare:
+- Dependencies added/cut.
+- Expected wait time.
+- Learning and operational costs.
+- Data risks.
+- Independent working capability.
+- Verification methods.
+- Stop/reversal conditions.
 
-Không dùng số cặp giao tiếp làm lý do duy nhất chọn B.
+Never use connection-pair count as the sole reason to pick B.
 
-### 21.10. Bài J – Trình bày kết luận với stakeholder (15 phút)
+### 21.10. Exercise J — Presenting Conclusions to Stakeholders (15 min)
 
-Soạn một memo ngắn trả lời:
-- Chúng ta biết gì và chưa biết gì?
-- Vì sao local team throughput khác product throughput?
-- Một nhóm/tầng mới sẽ giải quyết vấn đề nào?
-- Những handoff/approval nào mới có thể xuất hiện?
-- Lợi ích và cost of delay nào chưa được định lượng?
-- Thử nghiệm ít đảo ngược nào nên làm trước?
-- Dữ liệu nào sẽ quyết định giữ/đổi đề xuất?
+Write a short memo answering:
+- What do we know vs. not know?
+- Why does local team throughput differ from product throughput?
+- Which problem will a new team/layer solve?
+- Which new handoffs/approvals might emerge?
+- Which benefits and costs of delay remain unquantified?
+- Which low-reversal trial should run first?
+- Which data will keep or pivot the proposal?
 
-### 21.11. Thang tự đánh giá
+### 21.11. Self-Assessment Rubric
 
-| Tiêu chí | Chưa đạt | Đạt | Vững |
+| Criterion | Needs Work | Acceptable | Strong |
 | --- | --- | --- | --- |
-| **Chi phí phối hợp** | Trộn mọi chi phí thành một số giờ | Phân biệt person-hours, wait, rework | Hiểu critical path và giá trị bảo vệ rủi ro |
-| **Kết nối nhóm** | Coi P(n) là số cuộc họp | Tính P(n) và giới hạn đúng | Vẽ dependency graph thật |
-| **Flow** | Chỉ xem team velocity | Đo product throughput, WIP, cycle time | Kết hợp age, quality và outcome |
-| **Quản lý** | Mặc định cần ký mọi thay đổi | Quyền quyết theo mức rủi ro | Giảm queue, tăng tự chủ, kiểm chứng lợi ích |
-| **Cơ cấu** | Thêm người theo cảm giác | So phương án ownership/platform/automation | Thử có điều kiện, tính chi phí chuyển đổi |
-| **Agile** | Chỉ tăng output task | Gắn DoD và Product Goal | Thích ứng trên bằng chứng, giao giá trị bền vững |
+| **Coordination cost** | Mixes all costs into one hour count | Separates person-hours, waits, rework | Grasps critical path and risk-protection value |
+| **Team connections** | Treats P(n) as meeting count | Computes P(n) with proper bounds | Maps real dependency graphs |
+| **Flow** | Watches only team velocity | Tracks product throughput, WIP, cycle time | Combines age, quality, and outcomes |
+| **Management** | Assumes signatures needed for every edit | Aligns decision rights to risk | Cuts queues, grows autonomy, verifies gains |
+| **Structure** | Adds headcount on gut feel | Compares ownership/platform/automation options | Runs conditional trials factoring switching costs |
+| **Agile** | Boosts task output only | Ties to DoD and Product Goal | Adapts on evidence, delivers sustainable value |
 
-## 22. Biểu mẫu dùng ngay
+## 22. Ready-to-Use Templates
 
-### 22.1. Phiếu ghi một phụ thuộc liên team
+### 22.1. Cross-Team Dependency Log Sheet
 
 ~~~text
-Product Goal / hạng mục:
+Product Goal / item:
 Team A / Team B:
-Đầu ra cần từ team khác:
-Loại phụ thuộc: tuần tự / shared / hai chiều / đồng bộ:
-Nguồn hợp đồng và người sở hữu:
-Started/Finished theo workflow:
-Thời điểm bắt đầu/thoát blocked:
-Elapsed wait và bối cảnh giờ làm:
-Person-hours phối hợp trực tiếp (nếu cần):
-Rework hoặc lỗi tích hợp:
-Ai quyết định cuối:
-Cơ chế escalation:
-Rủi ro nếu bỏ bước review:
-Đề xuất giảm phụ thuộc:
-Điều kiện kiểm chứng:
+Output needed from other team:
+Dependency type: sequential / shared / bidirectional / sync:
+Contract source and owner:
+Started/Finished per workflow:
+Blocked start/exit timestamps:
+Elapsed wait and working-hour context:
+Direct coordination person-hours (if needed):
+Rework or integration defects:
+Final decision owner:
+Escalation mechanism:
+Risk if review step is dropped:
+Dependency-reduction proposal:
+Verification criteria:
 ~~~
 
-### 22.2. Bảng so sánh thay đổi tổ chức
+### 22.2. Organizational Change Comparison Sheet
 
 ~~~text
-Vấn đề và Product Goal:
-Dữ liệu flow/quality hiện tại:
-Ranh giới sản phẩm và DoD:
-Nút thắt/queue quan sát được:
-Giả thuyết nguyên nhân:
-Phương án A:
-Phương án B:
-Phương án C (nếu cần):
-Cho từng phương án:
-- Lợi ích dự kiến
-- Handoff/decision layers tăng hoặc giảm
-- Ranh giới team và contract
-- Chi phí chuyển đổi/onboarding
-- Chi phí vận hành dài hạn
-- Guardrails dữ liệu, quyền, chất lượng
-- Điều chưa biết
-- Cách thử và mốc xem lại
+Problem and Product Goal:
+Current flow/quality data:
+Product boundary and DoD:
+Observed bottlenecks/queues:
+Root-cause hypotheses:
+Option A:
+Option B:
+Option C (if needed):
+For each option:
+- Expected benefits
+- Added or removed handoffs/decision layers
+- Team boundaries and contracts
+- Transition/onboarding costs
+- Long-term operational costs
+- Data, permission, and quality guardrails
+- Unknowns
+- Trial method and review trigger
 Decision owner:
 ~~~
 
-### 22.3. Phiếu quyền quyết định
+### 22.3. Decision-Rights Card
 
 ~~~text
-Loại quyết định:
-Phạm vi ảnh hưởng:
-Người trực tiếp thực hiện:
-Người có quyền quyết cuối:
-Các bên bắt buộc tham vấn:
-Những người chỉ cần thông báo:
-Ngưỡng cần review độc lập:
-Quy tắc ủy quyền:
-Thời điểm cần quyết:
-Backup khi người quyết vắng:
-Cơ chế escalation:
+Decision type:
+Impact scope:
+Direct executors:
+Final decision authority:
+Mandatory consultees:
+Informed-only parties:
+Threshold for independent review:
+Delegation rules:
+Needed-by timing:
+Backup when owner is away:
+Escalation mechanism:
 Decision log / ADR:
-Điều kiện xem lại:
+Review trigger:
 ~~~
 
-### 22.4. Phiếu thử nghiệm giảm chi phí phối hợp
+### 22.4. Coordination-Cost Reduction Experiment Sheet
 
 ~~~text
 Experiment ID:
-Product Goal và công việc thuộc phạm vi:
+Product Goal and scoped work:
 Baseline: WIP, throughput, cycle time, age:
-Baseline: blocked wait, handoff, decision latency:
-Baseline: integration defects/incident:
-Giả thuyết:
-Can thiệp nhỏ:
-Owner và nhóm tham gia:
-Ngày bắt đầu/kết thúc dự kiến:
-Những biến gây nhiễu cần ghi:
-Guardrails và điều kiện dừng:
-Dữ liệu sau thử, cỡ mẫu, giới hạn:
-Quyết định giữ/chỉnh/dừng/mở rộng:
-Mốc kiểm lại:
+Baseline: blocked waits, handoffs, decision latency:
+Baseline: integration defects/incidents:
+Hypothesis:
+Small intervention:
+Owner and participating teams:
+Planned start/end dates:
+Confounders to record:
+Guardrails and stop triggers:
+Post-trial data, sample size, limits:
+Decision (keep/tune/stop/expand):
+Re-check milestone:
 ~~~
 
-### 22.5. Phiếu hậu kiểm sau thay đổi cơ cấu
+### 22.5. Post-Restructuring Review Sheet
 
 ~~~text
-Cấu trúc trước và sau:
-Mục tiêu của thay đổi:
-Ngày áp dụng và chi phí chuyển đổi:
-Team ownership và dependencies mới:
-Approval steps và decision rights:
+Before and after structure:
+Change objective:
+Effective date and transition costs:
+New team ownership and dependencies:
+Approval steps and decision rights:
 Throughput, WIP, cycle time distribution:
-Work item age và blocked time:
+Work item age and blocked time:
 Integration/quality incidents:
-Feedback người dùng và outcome:
-Phản hồi team về tính bền vững:
-Những thay đổi khác trong cùng kỳ:
-Điều có thể kết luận và chưa thể kết luận:
-Giữ/điều chỉnh/đảo quyết định:
+User feedback and outcomes:
+Team feedback on sustainability:
+Concurrent changes in same period:
+What can vs. cannot be concluded:
+Keep/adjust/reverse decision:
 ~~~
 
-Biểu mẫu là **công cụ học và đưa ra quyết định**, không phải thủ tục bắt buộc của Scrum. Chỉ dùng mức chi tiết tương xứng với mức tác động của lựa chọn.
+Templates are **learning and decision tools**, not mandatory Scrum procedures. Scale detail to the decision’s impact.
 
-## 23. Checklist trước khi thêm nhóm hoặc tầng quản lý
+## 23. Checklist Before Adding a Team or Management Layer
 
-**Hiểu vấn đề:**
+**Understand the Problem:**
 
-- [ ] Product Goal và giá trị người dùng đang bị chậm được nêu rõ.
-- [ ] Phân biệt output từng nhóm với Increment thực sự Done.
-- [ ] Work item, Started, Finished và DoD được định nghĩa nhất quán.
-- [ ] Có dữ liệu WIP, throughput, cycle time và work item age.
-- [ ] Đã quan sát các hàng chờ review, integration, approval và rework.
-- [ ] Đã phân biệt thiếu năng lực thực thi với nút thắt do workflow.
-- [ ] Các giả định quan trọng đã được ghi riêng với dữ kiện quan sát.
+- [ ] Delayed Product Goal and user value are explicitly stated.
+- [ ] Local team outputs are separated from truly Done Increments.
+- [ ] Work items, Started, Finished, and DoD are defined consistently.
+- [ ] WIP, throughput, cycle time, and work item age data exist.
+- [ ] Review, integration, approval, and rework queues have been observed.
+- [ ] Capacity shortages are distinguished from workflow bottlenecks.
+- [ ] Key assumptions are logged separately from observed facts.
 
-**Đánh giá chi phí:**
+**Evaluate Costs:**
 
-- [ ] n(n−1)/2 chỉ được dùng như số cặp kết nối tiềm năng.
-- [ ] Có dependency graph/ma trận phụ thuộc thực tế.
-- [ ] Phân biệt person-hours và elapsed wait.
-- [ ] Không cộng các hoạt động song song thành đường găng giả.
-- [ ] Giá trị giảm rủi ro của review được xem cùng chi phí chờ.
-- [ ] Chi phí onboarding, công cụ, vận hành và chuyển đổi được xem xét.
-- [ ] Throughput hoặc story points không bị coi là giá trị tiền tự thân.
+- [ ] `n(n−1)/2` is used solely as potential connection pairs.
+- [ ] A real dependency graph/matrix exists.
+- [ ] Person-hours and elapsed wait are kept separate.
+- [ ] Parallel activities are not summed into a false critical path.
+- [ ] Risk-reduction value of reviews is weighed alongside wait cost.
+- [ ] Onboarding, tooling, ops, and switching costs are factored in.
+- [ ] Throughput or story points are not treated as monetary value themselves.
 
-**Thiết kế nhóm/quản trị:**
+**Design Teams / Governance:**
 
-- [ ] Team mới có dòng giá trị/capability và ownership rõ.
-- [ ] Không tạo cổng mới cho mọi story nếu có thể tự phục vụ.
-- [ ] API/data contract và tích hợp đủ khả năng kiểm chứng.
-- [ ] Có thể dùng collaboration tạm thay cho tầng cố định khi phù hợp.
-- [ ] Tầng quản lý mới có chức năng và outcome khác biệt.
-- [ ] Quyết định rủi ro thấp được ủy quyền trong guardrails phù hợp.
-- [ ] Những kiểm soát bắt buộc về dữ liệu, bảo mật và an toàn được giữ.
-- [ ] Có decision owner và escalation khi bất đồng liên team.
-- [ ] Nhiều Scrum Teams cùng sản phẩm thống nhất Product Goal, backlog và DoD.
-- [ ] CI, contract tests, pairing và WIP policy được cân nhắc trước tăng approval.
+- [ ] New team holds a clear value stream/capability and ownership.
+- [ ] No new gate added for every story where self-service works.
+- [ ] API/data contracts and integration remain verifiable.
+- [ ] Temporary collaboration considered instead of permanent layers where apt.
+- [ ] New management layer holds distinct duties and outcomes.
+- [ ] Low-risk choices delegate cleanly within fitting guardrails.
+- [ ] Mandatory data, security, and safety controls remain intact.
+- [ ] Decision owners and cross-team escalation paths are explicit.
+- [ ] Multiple Scrum Teams on one product share Product Goal, backlog, and DoD.
+- [ ] CI, contract tests, pairing, and WIP policies weighed before adding approvals.
 
-**Kiểm chứng và cải tiến:**
+**Verify and Improve:**
 
-- [ ] Đã so ít nhất hai phương án, không chỉ “thêm người hay không”.
-- [ ] Có baseline, giả thuyết, cách đo và thời hạn thử.
-- [ ] Guardrails về chất lượng, người dùng và sức làm việc bền vững rõ.
-- [ ] Có điều kiện giữ, điều chỉnh hoặc đảo quyết định.
-- [ ] Không tuyên bố quan hệ nhân quả từ một bảng trước/sau rất ngắn.
-- [ ] Kết quả được xem theo **product flow, quality và outcome**, không chỉ KPI của từng team.
+- [ ] At least two options compared, not just “add people or not.”
+- [ ] Baseline, hypothesis, metrics, and trial horizon defined.
+- [ ] Guardrails for quality, users, and sustainable pace are explicit.
+- [ ] Keep, tune, or reversal criteria established.
+- [ ] Causal claims avoided from tiny before/after tables.
+- [ ] Outcomes judged via **product flow, quality, and outcomes**, not isolated team KPIs.
 
-**Kết luận:** Thêm nhóm hoặc tầng quản lý là **một quyết định thiết kế hệ thống làm việc**. Lợi ích có thể đến từ tăng chuyên môn, mở luồng giá trị độc lập, phân quyền và bảo vệ rủi ro. Chi phí có thể đến từ bàn giao, hàng chờ, quyết định nối tiếp, tích hợp và làm lại. Cách đánh giá có trách nhiệm là **vẽ phụ thuộc thật, tách công sức khỏi thời gian chờ, nhìn critical path và flow metrics, so các phương án, rồi thử thay đổi ít đảo ngược với guardrails**. Khi lấy Product Goal, chất lượng và phản hồi sớm làm chuẩn, nhiều nhóm có thể cộng tác để giao phần mềm tốt hơn mà không biến chính sự phối hợp thành nút thắt mới.
+**Conclusion:** Adding teams or management layers is a **work-system design choice**. Gains can flow from deeper expertise, independent value streams, clearer delegation, and risk protection. Costs can arise from handoffs, queues, sequential decisions, integration, and rework. A responsible assessment **maps real dependencies, separates effort from waiting, examines critical paths and flow metrics, compares options, and trials low-reversal changes with guardrails**. Anchored on the Product Goal, quality, and early feedback, multiple teams can collaborate to ship better software without turning coordination itself into a new bottleneck.

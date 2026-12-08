@@ -1,12 +1,12 @@
-# Làm phẳng luồng lồng nhau và ý nghĩa của phép ánh xạ bất đồng bộ
+# Flattening Nested Streams and the Meaning of Asynchronous Mapping
 
-Trong một pipeline reactive, một bước xử lý thường cần gọi một thao tác khác cũng trả về publisher. Ví dụ, từ một đơn hàng cần tải thông tin giao hàng; từ mỗi người dùng cần tải danh sách đơn hàng; hoặc từ một sự kiện cần gọi dịch vụ bên ngoài để lấy kết quả. Khi mapper trả về `Mono` hay `Flux`, phép ánh xạ thông thường có thể tạo ra publisher lồng nhau. Muốn nối kết quả của thao tác bên trong vào luồng bên ngoài, cần làm phẳng cấu trúc đó.
+In a reactive pipeline, a processing step often needs to call another operation that also returns a publisher. For example, given an order, you need to load delivery information; for each user, you need to load a list of orders; or from an event, you need to call an external service to obtain a result. When a mapper returns a `Mono` or `Flux`, regular mapping can produce a nested publisher. To wire the result of the inner operation into the outer stream, that structure must be flattened.
 
-Reactor cung cấp `flatMap`, `concatMap` và `flatMapSequential` cho những cách phối hợp khác nhau. Chúng đều nhận một phần tử đầu vào, tạo publisher bên trong và đưa phần tử từ publisher đó vào luồng kết quả. Điểm khác nhau nằm ở cách đăng ký các publisher bên trong, mức độ chạy đồng thời, thứ tự phát kết quả và lượng dữ liệu cần giữ trong bộ đệm. Hiểu các khác biệt này giúp thiết kế pipeline Java reactive đúng với hợp đồng dữ liệu và yêu cầu nghiệp vụ.
+Reactor provides `flatMap`, `concatMap`, and `flatMapSequential` for different composition strategies. All of them take an input element, create an inner publisher, and emit elements from that publisher into the result stream. The differences lie in how the inner publishers are subscribed to, the level of concurrency, the emission order of results, and the amount of data that needs to be buffered. Understanding these differences helps design reactive Java pipelines that match the data contract and business requirements.
 
-## 1. map biến đổi giá trị; flatMap nối publisher
+## 1. map transforms a value; flatMap wires a publisher
 
-`map` nhận một giá trị và trả về một giá trị mới. Nếu hàm mapper trả về một publisher, publisher đó trở thành chính payload của luồng ngoài:
+`map` takes a value and returns a new value. If the mapper function returns a publisher, that publisher becomes the payload of the outer stream itself:
 
 ```java
 Mono<Order> order = orderRepository.findById(orderId);
@@ -16,9 +16,9 @@ Mono<Mono<Delivery>> nested = order.map(
 );
 ```
 
-Kiểu của `nested` là `Mono<Mono<Delivery>>`: publisher ngoài phát ra một đối tượng publisher bên trong. Subscriber của publisher ngoài chỉ nhận được đối tượng `Mono<Delivery>`; thao tác tìm delivery chưa tự động được nối vào chuỗi tín hiệu bên ngoài.
+The type of `nested` is `Mono<Mono<Delivery>>`: the outer publisher emits an inner publisher object. The subscriber of the outer publisher only receives the `Mono<Delivery>` object; the delivery lookup operation has not yet been automatically wired into the outer signal chain.
 
-Nếu dùng `flatMap`, mapper vẫn trả publisher nhưng Reactor đăng ký publisher bên trong và đưa tín hiệu của nó vào kết quả đã làm phẳng:
+If you use `flatMap`, the mapper still returns a publisher, but Reactor subscribes to the inner publisher and forwards its signals into the flattened result:
 
 ```java
 Mono<Delivery> delivery = order.flatMap(
@@ -26,53 +26,53 @@ Mono<Delivery> delivery = order.flatMap(
 );
 ```
 
-Kiểu kết quả là `Mono<Delivery>`. Publisher bên trong có thể phát một delivery, hoàn tất rỗng hoặc phát lỗi; những tín hiệu đó được chuyển vào publisher kết quả.
+The result type is `Mono<Delivery>`. The inner publisher can emit a delivery, complete empty, or emit an error; those signals are forwarded into the result publisher.
 
-| Toán tử | Kiểu hàm mapper | Kiểu kết quả điển hình | Ý nghĩa |
+| Operator | Mapper function type | Typical result type | Meaning |
 | --- | --- | --- | --- |
-| `map` | `T -> R` | `Mono<R>` hoặc `Flux<R>` | Biến đổi đồng bộ một giá trị |
-| `flatMap` | `T -> Publisher<R>` | `Mono<R>` hoặc `Flux<R>` | Đăng ký publisher bên trong và làm phẳng tín hiệu |
-| `concatMap` | `T -> Publisher<R>` | `Flux<R>` | Làm phẳng tuần tự theo thứ tự nguồn ngoài |
-| `flatMapSequential` | `T -> Publisher<R>` | `Flux<R>` | Chạy các publisher bên trong đồng thời nhưng phát kết quả theo thứ tự nguồn ngoài |
+| `map` | `T -> R` | `Mono<R>` or `Flux<R>` | Synchronously transforms a value |
+| `flatMap` | `T -> Publisher<R>` | `Mono<R>` or `Flux<R>` | Subscribes to the inner publisher and flattens signals |
+| `concatMap` | `T -> Publisher<R>` | `Flux<R>` | Sequentially flattens in the order of the outer source |
+| `flatMapSequential` | `T -> Publisher<R>` | `Flux<R>` | Runs inner publishers concurrently but emits results in the order of the outer source |
 
-Một cách nhớ hữu ích là: `map` biến đổi payload; `flatMap` biến đổi payload thành một công việc reactive khác rồi nối kết quả công việc đó vào luồng.
+A useful rule of thumb is: `map` transforms the payload; `flatMap` transforms the payload into another reactive task and then wires the result of that task into the stream.
 
-## 2. Vì sao publisher lồng nhau không tự chạy?
+## 2. Why don't nested publishers run automatically?
 
-Các publisher cold phổ biến trong Reactor mô tả công việc sẽ thực hiện khi có subscription. Khi mapper của `map` tạo ra `Mono<Delivery>`, pipeline ngoài chỉ phát đối tượng `Mono` đó như một giá trị. Nó không tự subscribe vào publisher được trả về:
+Common cold publishers in Reactor describe work that will be executed when a subscription occurs. When the mapper of `map` creates a `Mono<Delivery>`, the outer pipeline only emits that `Mono` object as a value. It does not automatically subscribe to the returned publisher:
 
 ```mermaid
 flowchart TD
     A[Mono<Order>] -->|map| B[Mono<Mono<Delivery>>]
-    B --> C[Phát một đối tượng Mono]
-    C --> D[Subscriber nhận Mono<Delivery>]
-    D -.-> E[Publisher trong chưa được subscribe]
+    B --> C[Emits a Mono object]
+    C --> D[Subscriber receives Mono<Delivery>]
+    D -.-> E[Inner publisher is not yet subscribed]
 ```
 
-Với `flatMap`, Reactor đăng ký publisher bên trong sau khi nhận phần tử ngoài:
+With `flatMap`, Reactor subscribes to the inner publisher after receiving the outer element:
 
 ```mermaid
 flowchart TD
-    A[Mono<Order>] -->|flatMap| B[Mapper tạo Mono<Delivery>]
-    B --> C[Subscribe publisher bên trong]
-    C --> D[Chuyển onNext/onComplete/onError vào kết quả]
-    D --> E[Mono<Delivery> đã làm phẳng]
+    A[Mono<Order>] -->|flatMap| B[Mapper creates Mono<Delivery>]
+    B --> C[Subscribe to inner publisher]
+    C --> D[Forward onNext/onComplete/onError to result]
+    D --> E[Flattened Mono<Delivery>]
 ```
 
-Điều này đặc biệt quan trọng khi làm việc với API trả `Mono` hoặc `Flux`. Nếu viết `map` thay cho `flatMap`, ứng dụng có thể vô tình trả `Mono<Mono<T>>`, khiến tầng gọi phải tự subscribe lần nữa hoặc không bao giờ thực thi công việc bên trong. Tránh gọi `subscribe()` trong mapper để xử lý cấu trúc lồng; hãy chọn toán tử làm phẳng phù hợp.
+This is especially important when working with APIs that return `Mono` or `Flux`. If you write `map` instead of `flatMap`, the application may accidentally return `Mono<Mono<T>>`, forcing the caller layer to subscribe again or causing the inner work to never execute. Avoid calling `subscribe()` inside a mapper to handle nesting; choose the appropriate flattening operator instead.
 
-## 3. Làm phẳng một nguồn đơn với flatMap
+## 3. Flattening a single source with flatMap
 
-`Mono.flatMap` phù hợp khi một kết quả đơn lẻ quyết định publisher tiếp theo. Ví dụ tải đơn hàng rồi tải địa chỉ giao hàng:
+`Mono.flatMap` is suitable when a single result determines the next publisher. For example, loading an order and then loading the delivery address:
 
 ```java
 Mono<DeliveryAddress> address = orderRepository.findById(orderId)
     .flatMap(order -> addressRepository.findById(order.getAddressId()));
 ```
 
-Nếu `findById` đầu tiên hoàn tất rỗng, mapper không được gọi và publisher kết quả cũng hoàn tất rỗng. Nếu đơn hàng tồn tại nhưng địa chỉ không tồn tại, publisher bên trong rỗng nên kết quả cuối cũng rỗng. Nếu một bước phát lỗi, lỗi được chuyển tiếp xuống subscriber.
+If the first `findById` completes empty, the mapper is not invoked and the result publisher also completes empty. If the order exists but the address does not, the inner publisher is empty so the final result is also empty. If either step emits an error, the error is forwarded downstream to the subscriber.
 
-`flatMap` cũng cho phép kết hợp nhiều thao tác phụ thuộc:
+`flatMap` also allows combining multiple dependent operations:
 
 ```java
 Mono<OrderView> view = orderRepository.findById(orderId)
@@ -80,9 +80,9 @@ Mono<OrderView> view = orderRepository.findById(orderId)
         .map(customer -> OrderView.from(order, customer)));
 ```
 
-Ở đây, cần có đơn hàng trước để biết mã khách hàng. Khi có customer, `map` tạo view đồng bộ. Vì mapper bên trong trả về `Mono<OrderView>`, `flatMap` ngoài nối publisher đó vào kết quả. Nếu bước bên trong chỉ biến đổi giá trị đồng bộ, `map` bên trong là lựa chọn phù hợp.
+Here, the order is needed first to know the customer ID. Once the customer is available, `map` creates the view synchronously. Because the inner mapper returns `Mono<OrderView>`, the outer `flatMap` wires that publisher into the result. If the inner step only transforms a value synchronously, an inner `map` is the right choice.
 
-Nếu thao tác bên trong chỉ cần hoàn tất rồi trả lại giá trị đã có, có thể dùng `thenReturn`:
+If the inner operation only needs to complete and then return an already available value, you can use `thenReturn`:
 
 ```java
 Mono<Order> authorizedOrder = orderRepository.findById(orderId)
@@ -90,11 +90,11 @@ Mono<Order> authorizedOrder = orderRepository.findById(orderId)
         .thenReturn(order));
 ```
 
-`thenReturn(order)` bỏ qua payload của publisher thanh toán, chờ publisher đó hoàn tất rồi phát lại `order`. Nếu thanh toán lỗi, lỗi vẫn đi xuống; nếu thanh toán hoàn tất rỗng bình thường, `thenReturn` vẫn phát order sau khi hoàn tất.
+`thenReturn(order)` ignores the payload of the payment publisher, waits for that publisher to complete, and then emits `order`. If payment fails, the error still propagates downstream; if payment completes empty normally, `thenReturn` still emits the order after completion.
 
-## 4. Làm phẳng nhiều phần tử với flatMap
+## 4. Flattening multiple elements with flatMap
 
-Với `Flux<T>`, mapper có thể tạo một publisher cho từng phần tử nguồn. `flatMap` đăng ký các publisher bên trong và hợp nhất tín hiệu của chúng thành một `Flux`:
+With `Flux<T>`, the mapper can create a publisher for each source element. `flatMap` subscribes to the inner publishers and merges their signals into a single `Flux`:
 
 ```java
 Flux<Order> orders = orderRepository.findRecentOrders();
@@ -104,25 +104,25 @@ Flux<LineItem> items = orders.flatMap(
 );
 ```
 
-Mỗi order mở ra một `Flux<LineItem>`. Kết quả là một `Flux<LineItem>` duy nhất chứa các item từ các publisher con. Nếu một order không có item, publisher con của order đó hoàn tất rỗng và không đóng góp phần tử nào vào kết quả.
+Each order opens a `Flux<LineItem>`. The result is a single `Flux<LineItem>` containing items from the inner publishers. If an order has no items, its inner publisher completes empty and contributes no elements to the result.
 
-Sơ đồ minh họa các publisher con phát xen kẽ:
+Diagram illustrating interleaved emissions from inner publishers:
 
 ```text
-Nguồn orders:       ----●O1------●O2------●O3----|
-Inner của O1:          --●a1----●a2--|
-Inner của O2:                    -●b1----|
-Inner của O3:                              --●c1--|
+Source orders:      ----●O1------●O2------●O3----|
+Inner of O1:           --●a1----●a2--|
+Inner of O2:                     -●b1----|
+Inner of O3:                               --●c1--|
 flatMap:            ------●a1-●b1-●a2----●c1----|
 ```
 
-Đây là một lịch phát minh họa. Với `flatMap`, các publisher con có thể được subscribe đồng thời và các phần tử có thể xen kẽ theo thời điểm chúng sẵn sàng. Thứ tự phát của luồng kết quả không nhất thiết giữ thứ tự phần tử nguồn ngoài. Nếu mapper trả `Mono<R>` thì mỗi inner chỉ phát tối đa một phần tử; thứ tự hoàn tất của các inner vẫn có thể khác thứ tự đầu vào.
+This is an illustrative emission timeline. With `flatMap`, inner publishers can be subscribed concurrently and elements can interleave according to when they become ready. The emission order of the result stream does not necessarily preserve the order of the outer source elements. If the mapper returns `Mono<R>`, each inner emits at most one element; the completion order of the inners can still differ from the input order.
 
-## 5. flatMap không tự động tạo thêm thread
+## 5. flatMap does not automatically create new threads
 
-Tên `flatMap` thường khiến người học nghĩ rằng mỗi inner publisher luôn chạy trên một thread riêng. Điều đó không đúng. `flatMap` điều phối subscription và hợp nhất tín hiệu; việc thực thi ở thread nào phụ thuộc nguồn, scheduler và toán tử chuyển scheduler trong pipeline.
+The name `flatMap` often leads learners to think that each inner publisher always runs on a separate thread. That is not true. `flatMap` coordinates subscriptions and merges signals; which thread executes the work depends on the source, schedulers, and scheduler-switching operators in the pipeline.
 
-Ví dụ `Mono.just(value)` phát đồng bộ ngay trên thread đang subscribe. `Mono.fromCallable(...)` cũng thực thi trên thread subscribe nếu không có scheduler chuyển luồng. Muốn cô lập một lời gọi blocking, cần đặt scheduler phù hợp:
+For example, `Mono.just(value)` emits synchronously right on the subscribing thread. `Mono.fromCallable(...)` also executes on the subscribing thread if there is no thread-switching scheduler. To isolate a blocking call, an appropriate scheduler must be placed:
 
 ```java
 Flux<UserView> views = userIds.flatMap(userId ->
@@ -132,39 +132,39 @@ Flux<UserView> views = userIds.flatMap(userId ->
 );
 ```
 
-`subscribeOn` đặt việc thực thi nguồn callable trên `boundedElastic`. `flatMap` cho phép nhiều inner publisher tiến triển đồng thời, nhưng mức đồng thời nên được giới hạn theo năng lực dịch vụ và pool luồng. Nếu API client đã reactive và non-blocking, không cần bọc nó trong `fromCallable` hay chuyển sang `boundedElastic` một cách máy móc.
+`subscribeOn` places the execution of the callable source onto `boundedElastic`. `flatMap` allows multiple inner publishers to make progress concurrently, but concurrency should be bounded according to service capacity and thread pools. If the API client is already reactive and non-blocking, there is no need to wrap it in `fromCallable` or mechanically switch to `boundedElastic`.
 
-Một mapper trả `Mono` không đồng nghĩa với thao tác bất đồng bộ theo nghĩa chạy trên thread khác. Publisher có thể hoàn tất ngay lập tức, phát đồng bộ hoặc chờ I/O. Hãy xác định rõ đặc tính của nguồn thay vì dựa vào tên toán tử.
+A mapper returning `Mono` does not automatically mean an asynchronous operation in the sense of running on a different thread. A publisher may complete immediately, emit synchronously, or wait for I/O. Identify the actual characteristics of the source rather than relying on the operator name.
 
-## 6. Giới hạn concurrency và prefetch
+## 6. Limiting concurrency and prefetch
 
-`flatMap` có overload nhận `concurrency` và `prefetch`:
+`flatMap` has overloads that accept `concurrency` and `prefetch`:
 
 ```java
 Flux<Result> results = requests.flatMap(
     request -> remoteService.execute(request),
-    8,   // concurrency tối đa cho các inner đang hoạt động
-    16   // prefetch cho mỗi inner publisher dạng nhiều phần tử
+    8,   // maximum concurrency for active inners
+    16   // prefetch for each multi-element inner publisher
 );
 ```
 
-`concurrency` giới hạn số inner publisher được subscribe đồng thời. Khi một inner hoàn tất, toán tử có thể subscribe thêm inner tiếp theo. Giới hạn này giúp tránh gửi quá nhiều yêu cầu tới dịch vụ ngoài hoặc tạo quá nhiều tác vụ cùng lúc.
+`concurrency` limits the number of inner publishers subscribed concurrently. When an inner completes, the operator can subscribe to the next inner. This limit helps avoid sending too many requests to an external service or spawning too many tasks at the same time.
 
-`prefetch` điều khiển số phần tử được yêu cầu trước từ mỗi inner publisher trong các toán tử hỗ trợ prefetch. Nó ảnh hưởng đến lượng dữ liệu có thể nằm trong hàng đợi và độ trễ giữa producer với consumer. `prefetch` không phải số thread và cũng không phải giới hạn tổng số phần tử của toàn pipeline.
+`prefetch` controls the number of elements requested in advance from each inner publisher in operators that support prefetch. It affects how much data can sit in queues and the latency between producer and consumer. `prefetch` is neither a thread count nor a limit on the total number of elements for the entire pipeline.
 
-Khi chọn concurrency, cân nhắc giới hạn kết nối HTTP, giới hạn truy vấn database, quota của dịch vụ ngoài và khả năng xử lý downstream. Giá trị quá cao có thể gây quá tải hoặc tăng lượng dữ liệu chờ trong bộ nhớ. Giá trị quá thấp có thể làm giảm throughput khi các inner thường xuyên chờ I/O.
+When choosing concurrency, consider HTTP connection limits, database query limits, external service quotas, and downstream processing capacity. Too high a value can cause overload or increase queued data in memory. Too low a value can reduce throughput when inners frequently wait on I/O.
 
-## 7. So sánh flatMap, concatMap và flatMapSequential
+## 7. Comparing flatMap, concatMap, and flatMapSequential
 
-Ba toán tử đều làm phẳng publisher lồng nhau nhưng cung cấp các bảo đảm khác nhau:
+All three operators flatten nested publishers, yet provide different guarantees:
 
-| Toán tử | Cách subscribe inner | Thứ tự kết quả | Đặc điểm |
+| Operator | How inners are subscribed | Result order | Characteristics |
 | --- | --- | --- | --- |
-| `flatMap` | Có thể subscribe nhiều inner đồng thời | Có thể xen kẽ và khác thứ tự nguồn | Tối ưu độ linh hoạt/concurrency khi không cần giữ thứ tự |
-| `concatMap` | Xử lý inner tuần tự; inner sau được nối khi inner trước hoàn tất | Giữ thứ tự nguồn | Dễ dự đoán, phù hợp khi thứ tự quan trọng hoặc cần giới hạn một inner tại một thời điểm |
-| `flatMapSequential` | Có thể subscribe nhiều inner đồng thời | Phát kết quả theo thứ tự nguồn | Tăng concurrency nhưng có thể phải buffer kết quả của inner hoàn tất sớm |
+| `flatMap` | Can subscribe to multiple inners concurrently | May interleave and differ from source order | Optimizes flexibility/concurrency when order does not need to be preserved |
+| `concatMap` | Processes inners sequentially; next inner is wired after the previous completes | Preserves source order | Predictable, suitable when order matters or only one inner should run at a time |
+| `flatMapSequential` | Can subscribe to multiple inners concurrently | Emits results in source order | Increases concurrency but may need to buffer results of inners that complete early |
 
-Ví dụ ba cách xử lý cùng một nguồn:
+Example of three ways to process the same source:
 
 ```java
 Flux<String> unordered = userIds.flatMap(userService::loadName);
@@ -177,25 +177,25 @@ Flux<String> orderedConcurrent = userIds.flatMapSequential(
 );
 ```
 
-Giả sử user đầu tiên mất nhiều thời gian, còn user thứ hai hoàn tất nhanh:
+Suppose the first user takes a long time, while the second user completes quickly:
 
 ```text
-Nguồn:                 ----●U1----●U2----|
-Inner U1:                 ----------------●A|
-Inner U2:                          --●B|
+Source:                  ----●U1----●U2----|
+Inner U1:                   ----------------●A|
+Inner U2:                            --●B|
 
 flatMap:                 ----------------●B--●A|
 concatMap:               ----------------●A--●B|
 flatMapSequential:       ----------------●A--●B|
 ```
 
-`flatMap` có thể phát `B` trước `A`. `concatMap` chưa bắt đầu xử lý U2 cho tới khi inner U1 hoàn tất. `flatMapSequential` có thể bắt đầu cả hai inner, nhưng giữ `B` trong bộ đệm cho tới khi kết quả U1 được phát xong, sau đó mới phát `B`.
+`flatMap` can emit `B` before `A`. `concatMap` does not start processing U2 until inner U1 completes. `flatMapSequential` can start both inners, but holds `B` in a buffer until the result of U1 has been emitted, and only then emits `B`.
 
-Giữ thứ tự có thể tăng bộ nhớ và độ trễ. Nếu inner đầu tiên chậm, các inner sau dù đã hoàn tất cũng phải chờ trong `flatMapSequential`. `concatMap` tránh nhiều inner hoạt động cùng lúc nhưng throughput có thể thấp hơn khi các tác vụ chủ yếu chờ I/O. Hãy chọn theo yêu cầu thứ tự và tải, không chỉ theo tên toán tử.
+Preserving order can increase memory usage and latency. If the first inner is slow, subsequent inners—even if already completed—must wait in `flatMapSequential`. `concatMap` avoids multiple simultaneously active inners, but throughput may be lower when tasks are primarily I/O-bound. Choose based on ordering and load requirements, not just the operator name.
 
-## 8. Lỗi từ inner publisher được truyền như thế nào?
+## 8. How are errors from inner publishers propagated?
 
-Theo mặc định, nếu một inner publisher phát `onError`, pipeline làm phẳng kết thúc bằng lỗi và các inner đang hoạt động có thể bị hủy. Những phần tử đã được phát trước lỗi vẫn đã tới downstream; lỗi không thu hồi chúng.
+By default, if an inner publisher emits `onError`, the flattening pipeline terminates with an error and active inners may be cancelled. Elements already emitted before the error have already reached downstream; the error does not retract them.
 
 ```java
 Flux<UserView> views = userIds.flatMap(userId ->
@@ -204,55 +204,55 @@ Flux<UserView> views = userIds.flatMap(userId ->
 );
 ```
 
-Nếu một lần tải user lỗi, `views` mặc định kết thúc bằng lỗi. Khi nghiệp vụ cho phép bỏ qua một user lỗi và tiếp tục các user khác, đặt xử lý lỗi bên trong mapper để mỗi inner tự phục hồi:
+If loading one user fails, `views` terminates with an error by default. When the business logic allows skipping a failed user and continuing with the rest, place error handling inside the mapper so each inner recovers independently:
 
 ```java
 Flux<UserView> views = userIds.flatMap(userId ->
     userService.load(userId)
         .map(userMapper::toView)
         .onErrorResume(error -> {
-            log.warn("Bỏ qua user {} do lỗi tải dữ liệu", userId, error);
+            log.warn("Skipping user {} due to data loading error", userId, error);
             return Mono.empty();
         })
 );
 ```
 
-Ở đây, lỗi của một inner được chuyển thành hoàn tất rỗng cho inner đó; các inner khác vẫn có thể tiếp tục. Nếu đặt `onErrorResume` sau `flatMap`, nó xử lý lỗi của toàn bộ luồng đã hợp nhất và có thể thay cả pipeline bằng một publisher dự phòng. Hai vị trí này có phạm vi tác động khác nhau.
+Here, an error in one inner is turned into an empty completion for that inner; other inners can still proceed. If `onErrorResume` is placed after `flatMap`, it handles errors of the entire merged stream and can replace the whole pipeline with a fallback publisher. These two positions have different scopes of impact.
 
-Một số toán tử có biến thể delay-error, cho phép thu thập lỗi và trì hoãn phát terminal error cho tới khi các inner khác kết thúc. Chỉ dùng khi hợp đồng nghiệp vụ yêu cầu; delay-error không có nghĩa lỗi biến mất và có thể giữ tài nguyên lâu hơn trong lúc chờ các inner.
+Some operators have delay-error variants, allowing errors to be collected and delaying terminal error emission until the other inners finish. Only use them when the business contract requires it; delay-error does not mean errors disappear, and it may hold resources longer while waiting for other inners.
 
-## 9. Cancellation lan tới các inner đang hoạt động
+## 9. Cancellation propagates to active inners
 
-Khi downstream hủy subscription của pipeline làm phẳng, Reactor truyền cancellation tới các inner publisher đang được quản lý. Các nguồn hỗ trợ cancellation có thể dừng việc phát và giải phóng tài nguyên. Với thao tác blocking hoặc thư viện không hỗ trợ hủy, công việc bên dưới có thể vẫn tiếp tục dù subscriber không còn nhận kết quả.
+When downstream cancels the subscription of a flattening pipeline, Reactor propagates cancellation to the inner publishers being managed. Sources that support cancellation can stop emitting and release resources. With blocking operations or libraries that do not support cancellation, the underlying work may still continue even though the subscriber no longer receives results.
 
-Giới hạn concurrency giúp giới hạn số inner đang hoạt động tại một thời điểm, nhưng không thay thế timeout cho từng lời gọi. Nếu một inner không bao giờ hoàn tất, nó có thể giữ một slot concurrency và làm chậm việc xử lý các phần tử tiếp theo. Hãy đặt timeout ở đúng ranh giới thao tác và xác định liệu timeout sẽ làm lỗi toàn pipeline hay được phục hồi riêng cho inner đó.
+A concurrency limit bounds the number of active inners at one time, but does not replace per-call timeouts. If an inner never completes, it can hold a concurrency slot and slow down processing of subsequent elements. Place timeouts at the right operation boundaries and decide whether a timeout should fail the whole pipeline or be recovered individually for that inner.
 
-## 10. Kết hợp publisher một phần tử và nhiều phần tử
+## 10. Combining single-element and multi-element publishers
 
-Mapper của `Flux.flatMap` có thể trả `Mono<R>` hoặc `Flux<R>`. Với `Mono<R>`, mỗi phần tử ngoài tạo tối đa một kết quả; với `Flux<R>`, mỗi phần tử ngoài có thể tạo nhiều kết quả:
+The mapper of `Flux.flatMap` can return either `Mono<R>` or `Flux<R>`. With `Mono<R>`, each outer element produces at most one result; with `Flux<R>`, each outer element can produce multiple results:
 
 ```java
-// Mỗi mã người dùng tạo tối đa một hồ sơ.
+// Each user ID produces at most one profile.
 Flux<User> users = userIds.flatMap(userRepository::findById);
 
-// Mỗi mã tài khoản có thể tạo nhiều giao dịch.
+// Each account ID can produce multiple transactions.
 Flux<Transaction> transactions = accountIds.flatMap(
     transactionRepository::findByAccountId
 );
 ```
 
-Nếu cần chuyển một `Mono<T>` thành `Flux<R>` sau khi hoàn tất một thao tác bất đồng bộ, có thể dùng `flatMapMany`:
+If you need to turn a `Mono<T>` into a `Flux<R>` after an asynchronous operation completes, you can use `flatMapMany`:
 
 ```java
 Flux<LineItem> items = orderRepository.findById(orderId)
     .flatMapMany(order -> lineItemRepository.findByOrderId(order.getId()));
 ```
 
-`flatMapMany` làm rõ rằng nguồn ngoài có tối đa một order nhưng publisher kết quả có thể phát nhiều item. Nếu order không tồn tại, mapper không chạy và kết quả là `Flux` rỗng.
+`flatMapMany` makes it explicit that the outer source has at most one order, while the resulting publisher can emit multiple items. If the order does not exist, the mapper does not run and the result is an empty `Flux`.
 
-## 11. Kiểm thử thứ tự và concurrency bằng StepVerifier
+## 11. Testing order and concurrency with StepVerifier
 
-`StepVerifier` giúp xác minh các phần tử downstream thực sự quan sát được. Với nguồn đồng bộ, có thể kiểm tra trực tiếp kết quả làm phẳng:
+`StepVerifier` helps verify the elements actually observed downstream. With synchronous sources, you can directly assert the flattened result:
 
 ```java
 StepVerifier.create(
@@ -263,12 +263,12 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Khi kiểm thử thứ tự, dùng publisher có thời gian hoàn tất được điều khiển để tránh phụ thuộc vào lịch chạy ngẫu nhiên. Ví dụ, `concatMap` phải giữ thứ tự nguồn dù inner sau có thể hoàn tất nhanh hơn; `flatMapSequential` cũng giữ thứ tự đầu ra trong khi cho phép inner chạy đồng thời. Với `flatMap`, chỉ khẳng định thứ tự nếu nguồn và các inner thực sự bảo đảm thứ tự đó.
+When testing ordering, use publishers with controlled completion times to avoid relying on random scheduling. For example, `concatMap` must preserve source order even if a later inner completes faster; `flatMapSequential` also preserves output order while allowing inners to run concurrently. With `flatMap`, only assert order if the source and inners actually guarantee that order.
 
-Có thể dùng `StepVerifier.withVirtualTime` cho publisher dựa trên scheduler thời gian ảo, hoặc tạo publisher test có `Sinks.One`/`TestPublisher` để chủ động hoàn tất inner theo thứ tự mong muốn. Khi kiểm tra concurrency, đo số inner đồng thời cực đại và xác minh nó không vượt quá giới hạn đã cấu hình. Không nên dùng `Thread.sleep` tùy ý để ép thứ tự vì test sẽ dễ chập chờn.
+You can use `StepVerifier.withVirtualTime` for virtual-time scheduler-based publishers, or create test publishers with `Sinks.One`/`TestPublisher` to actively complete inners in a desired order. When testing concurrency, measure the peak number of concurrent inners and verify it does not exceed the configured limit. Do not use arbitrary `Thread.sleep` to force ordering, as tests will become flaky.
 
-## 12. Chọn toán tử theo hợp đồng của nghiệp vụ
+## 12. Choosing an operator according to the business contract
 
-Dùng `map` khi một phần tử được biến đổi thành một giá trị mới ngay trong hàm mapper. Dùng `flatMap` khi một phần tử mở ra publisher khác và kết quả của publisher đó cần được nối vào luồng. Nếu thứ tự nguồn phải được giữ và chỉ nên xử lý một inner tại một thời điểm, chọn `concatMap`. Nếu muốn xử lý nhiều inner đồng thời nhưng vẫn phát theo thứ tự nguồn, chọn `flatMapSequential` và chấp nhận khả năng buffer.
+Use `map` when an element is transformed into a new value directly inside the mapper function. Use `flatMap` when an element opens another publisher and the result of that publisher needs to be wired into the stream. If source order must be preserved and only one inner should be processed at a time, choose `concatMap`. If you want to process multiple inners concurrently while still emitting in source order, choose `flatMapSequential` and accept the potential buffering cost.
 
-Đừng xem `flatMap` là cách tự động tạo thread. Hãy cấu hình scheduler tại nguồn hoặc thao tác cần chuyển luồng; đặt giới hạn concurrency theo khả năng dịch vụ; xác định chính sách lỗi cho từng inner; và kiểm tra cancellation cùng timeout. Khi hiểu cấu trúc kiểu dữ liệu và vòng đời của inner publisher, việc làm phẳng luồng lồng nhau sẽ trở thành cách compose rõ ràng, có kiểm soát trong ứng dụng Java reactive.
+Do not treat `flatMap` as a way to automatically spawn threads. Configure schedulers at the source or operation that requires thread switching; set concurrency limits according to service capacity; define error policies for each inner; and verify cancellation and timeouts. Once you understand data type structures and the lifecycle of inner publishers, flattening nested streams becomes a clear, controllable way to compose in reactive Java applications.

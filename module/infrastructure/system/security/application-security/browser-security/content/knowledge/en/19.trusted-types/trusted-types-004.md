@@ -1,26 +1,26 @@
-# TrustedScriptURL: kiểm soát URL dùng để tải mã JavaScript
+# TrustedScriptURL: Controlling URLs Used to Load JavaScript Code
 
-Trusted Types cung cấp các kiểu dữ liệu đặc biệt để ứng dụng kiểm soát những API của trình duyệt có thể đưa dữ liệu vào DOM hoặc tải mã. Trong nhóm này, `TrustedScriptURL` đại diện cho một URL đã được policy của ứng dụng chấp thuận để dùng tại một script URL sink.
+Trusted Types provides special data types so applications can control browser APIs that can insert data into the DOM or load code. Among these, `TrustedScriptURL` represents a URL approved by an application policy for use at a script URL sink.
 
-Điểm quan trọng là một URL script không chỉ là một địa chỉ tài nguyên. Khi trình duyệt tải JavaScript từ URL đó, mã nhận được có thể chạy với quyền của trang. Nếu URL được ghép từ tham số do người dùng kiểm soát, ứng dụng có thể vô tình tải mã từ một vị trí ngoài dự kiến. `TrustedScriptURL` giúp đặt một ranh giới rõ ràng: chỉ policy có kiểm tra mới được tạo giá trị mà sink được bảo vệ chấp nhận.
+The key point is that a script URL is not merely a resource address. When the browser loads JavaScript from that URL, the received code can execute with the privileges of the page. If the URL is assembled from user-controlled parameters, the application can inadvertently load code from an unintended location. `TrustedScriptURL` helps establish a clear boundary: only a policy that performs validation may produce values accepted by a protected sink.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `TrustedScriptURL` là gì và vì sao nó khác một chuỗi URL thông thường.
-- Nhận diện những luồng dữ liệu có thể dẫn đến việc tải script ngoài ý muốn.
-- Phân biệt `TrustedScriptURL` với `TrustedScript` và `TrustedHTML`.
-- Tạo policy có allowlist URL cụ thể và dùng policy tại script URL sink.
-- Kết hợp Trusted Types với CSP `trusted-types`, `require-trusted-types-for` và `script-src`.
-- Hiểu giới hạn của Trusted Types, CSP và Subresource Integrity (SRI).
-- Kiểm thử và rà soát các bộ nạp script động trong ứng dụng.
+- Explain what `TrustedScriptURL` is and why it differs from a regular URL string.
+- Identify data flows that can lead to unintended script loading.
+- Distinguish `TrustedScriptURL` from `TrustedScript` and `TrustedHTML`.
+- Create a policy with an explicit URL allowlist and use it at script URL sinks.
+- Combine Trusted Types with CSP `trusted-types`, `require-trusted-types-for`, and `script-src`.
+- Understand the limitations of Trusted Types, CSP, and Subresource Integrity (SRI).
+- Test and review dynamic script loaders in an application.
 
-## 1. TrustedScriptURL là gì?
+## 1. What Is TrustedScriptURL?
 
-`TrustedScriptURL` là một kiểu đối tượng của Trusted Types. Nó biểu diễn URL được tạo thông qua phương thức `createScriptURL` của một Trusted Types policy. Ứng dụng có thể đưa giá trị này vào các sink được trình duyệt định nghĩa là nơi nhận URL script.
+`TrustedScriptURL` is a Trusted Types object type. It represents a URL created through the `createScriptURL` method of a Trusted Types policy. The application can pass this value to sinks defined by the browser as accepting script URLs.
 
-Ví dụ phổ biến là thuộc tính `src` của phần tử `HTMLScriptElement`:
+A common example is the `src` property of an `HTMLScriptElement`:
 
 ~~~js
 const script = document.createElement("script");
@@ -28,47 +28,47 @@ script.src = trustedScriptURL;
 document.head.append(script);
 ~~~
 
-Khi trình duyệt thực thi Trusted Types enforcement, sink được bảo vệ sẽ yêu cầu kiểu phù hợp thay vì chấp nhận một chuỗi thông thường. Một chuỗi có nội dung giống hệt URL vẫn là chuỗi thường; nó không tự trở thành `TrustedScriptURL`.
+When the browser enforces Trusted Types, a protected sink requires the appropriate type instead of accepting a regular string. A string whose contents are an identical URL is still a regular string; it does not automatically become a `TrustedScriptURL`.
 
-Kiểu này giúp ứng dụng tách hai việc:
+This type helps the application separate two concerns:
 
-1. Chọn URL nào được phép dùng để tải script.
-2. Đưa URL đã được policy kiểm tra vào sink có khả năng tải mã.
+1. Selecting which URLs are permitted to load scripts.
+2. Passing a policy-checked URL into a sink capable of loading code.
 
-`TrustedScriptURL` không tự xác minh máy chủ có an toàn, nội dung script có đáng tin hay mã có đúng phiên bản hay không. Những quyết định đó cần allowlist, CSP, kiểm soát triển khai và các biện pháp như SRI khi phù hợp.
+`TrustedScriptURL` does not by itself verify that a server is safe, that the script contents are trustworthy, or that the code is the right version. Those decisions require allowlists, CSP, deployment controls, and mechanisms such as SRI where appropriate.
 
-## 2. Vì sao URL tải script là ranh giới bảo mật?
+## 2. Why Are Script-Loading URLs a Security Boundary?
 
-Một trang web có thể tải script tĩnh từ HTML hoặc tạo script động bằng JavaScript. Cách thứ hai thường xuất hiện trong:
+A web page can load static scripts from HTML or create scripts dynamically via JavaScript. The latter often appears in:
 
-- Bộ nạp module hoặc tính năng chỉ tải khi người dùng mở một màn hình.
-- Hệ thống plugin, tiện ích mở rộng nội bộ hoặc widget.
-- Ứng dụng tải biểu đồ, trình soạn thảo, trình xem tài liệu theo nhu cầu.
-- Mã tích hợp SDK của bên thứ ba.
-- Bộ nạp script dựa trên cấu hình máy chủ hoặc phản hồi API.
+- Module loaders or features loaded only when the user opens a screen.
+- Plugin systems, internal extensions, or widgets.
+- Applications loading charts, editors, or document viewers on demand.
+- Third-party SDK integration code.
+- Script loaders driven by server configuration or API responses.
 
-Một luồng nguy hiểm có thể trông như sau:
+A dangerous flow can look like this:
 
 ~~~text
-Tham số URL / dữ liệu API / cấu hình không tin cậy
+Untrusted URL parameter / API data / configuration
                       |
                       v
-              JavaScript đọc dữ liệu
+              JavaScript reads data
                       |
                       v
-             Ghép hoặc chọn URL script
+          Assembles or selects script URL
                       |
                       v
-          Gán vào HTMLScriptElement.src
+          Assigns to HTMLScriptElement.src
                       |
                       v
-             Trình duyệt tải JavaScript
+             Browser loads JavaScript
                       |
                       v
-          Mã được tải có thể chạy trong trang
+         Loaded code can run in the page
 ~~~
 
-Ví dụ lỗi:
+Buggy example:
 
 ~~~js
 const params = new URLSearchParams(location.search);
@@ -79,74 +79,74 @@ script.src = scriptUrl;
 document.head.append(script);
 ~~~
 
-Nếu người dùng có thể điều khiển `module`, họ có thể làm ứng dụng tải một URL ngoài dự kiến. Tùy chính sách CSP và các kiểm soát khác, điều này có thể dẫn đến việc thực thi mã không mong muốn trong trang.
+If users can control `module`, they can cause the application to load an unexpected URL. Depending on CSP policies and other controls, this can lead to unintended code execution in the page.
 
-Lỗi tương tự có thể xuất hiện khi URL được lấy từ:
+Similar flaws can arise when the URL comes from:
 
-- Query string, fragment hoặc dữ liệu `postMessage`.
-- API trả về tên file hoặc đường dẫn do người dùng tạo.
-- `localStorage`, `sessionStorage` hoặc IndexedDB.
-- Cấu hình plugin được lưu từ một nguồn không đáng tin.
-- Dữ liệu được ghép từ nhiều thành phần, trong đó một phần do người dùng kiểm soát.
+- Query strings, fragments, or `postMessage` data.
+- APIs returning user-generated filenames or paths.
+- `localStorage`, `sessionStorage`, or IndexedDB.
+- Plugin configuration stored from an untrusted source.
+- Data concatenated from multiple parts where one part is user-controlled.
 
-Dữ liệu đã được lưu vào cơ sở dữ liệu hoặc trả về từ máy chủ vẫn cần được đánh giá theo nguồn gốc và quyền kiểm soát. Việc chuyển qua một tầng lưu trữ không biến URL thành đáng tin.
+Data already stored in a database or returned from a server must still be evaluated based on its origin and control permissions. Passing through a storage layer does not make a URL trustworthy.
 
-## 3. Phân biệt ba kiểu Trusted Types
+## 3. Distinguishing the Three Trusted Types
 
-Trusted Types có ba kiểu chính thường gặp khi bảo vệ các sink phía trình duyệt.
+Trusted Types has three main types commonly encountered when protecting browser-side sinks.
 
-| Kiểu | Đại diện cho | Ví dụ mục đích |
+| Type | Represents | Example Purpose |
 |---|---|---|
-| `TrustedHTML` | HTML đã được policy xử lý | Chèn nội dung rich text vào HTML sink |
-| `TrustedScript` | Nội dung mã script đã được policy chấp thuận | Một số sink nhận mã script dạng chuỗi |
-| `TrustedScriptURL` | URL được dùng để tải script | Gán URL vào script URL sink |
+| `TrustedHTML` | HTML processed by a policy | Inserting rich-text content into an HTML sink |
+| `TrustedScript` | Script code content approved by a policy | Certain sinks accepting script code as a string |
+| `TrustedScriptURL` | URL used to load a script | Assigning a URL to a script URL sink |
 
-Không dùng nhầm các kiểu này cho nhau. Một HTML fragment đã được làm sạch không phải URL script. Một URL script được allowlist không phải nội dung mã JavaScript. Mỗi kiểu bảo vệ một nhóm sink và một mục đích khác nhau.
+Do not confuse these types with one another. A sanitized HTML fragment is not a script URL. An allowlisted script URL is not JavaScript code content. Each type protects a different set of sinks and a different purpose.
 
-Ví dụ:
+Example:
 
 ~~~js
-// HTML fragment: policy cần làm sạch cấu trúc HTML.
+// HTML fragment: the policy must clean the HTML structure.
 const safeMarkup = htmlPolicy.createHTML(untrustedMarkup);
 
-// Mã script: policy cần kiểm soát nội dung mã.
+// Script code: the policy must control the code content.
 const trustedCode = scriptPolicy.createScript(untrustedCode);
 
-// URL tải script: policy cần xác minh đích đến được phép.
+// Script-loading URL: the policy must verify the permitted destination.
 const trustedUrl = scriptUrlPolicy.createScriptURL(scriptPath);
 ~~~
 
-Đối với bài học này, trọng tâm là URL được dùng để tải mã. Không dùng `createScriptURL` để làm sạch HTML hoặc xác thực nội dung JavaScript.
+For this lesson, the focus is the URL used to load code. Do not use `createScriptURL` to sanitize HTML or validate JavaScript content.
 
-## 4. Policy tạo TrustedScriptURL hoạt động thế nào?
+## 4. How Does a Policy Creating TrustedScriptURL Work?
 
-Ứng dụng tạo policy bằng `trustedTypes.createPolicy`. Policy cung cấp callback `createScriptURL`. Callback nhận chuỗi đầu vào, kiểm tra theo quy tắc của ứng dụng và trả về chuỗi URL được chấp thuận. Trình duyệt bọc kết quả thành đối tượng `TrustedScriptURL`.
+The application creates a policy using `trustedTypes.createPolicy`. The policy provides a `createScriptURL` callback. The callback receives an input string, validates it against application rules, and returns the approved URL string. The browser wraps the result into a `TrustedScriptURL` object.
 
-Ví dụ cấu trúc tối giản:
+Minimal structural example:
 
 ~~~js
 const scriptUrlPolicy = trustedTypes.createPolicy("app-script-url", {
   createScriptURL(input) {
-    // Kiểm tra URL tại đây.
+    // Validate the URL here.
     return input;
   }
 });
 ~~~
 
-Đoạn tối giản trên chỉ mô tả hình dạng API. Callback trả nguyên đầu vào mà không kiểm tra là policy pass-through và không cung cấp hàng rào bảo mật có ý nghĩa. Không dùng nó trong ứng dụng thật.
+The minimal snippet above only illustrates the API shape. A callback that returns input verbatim without checking is a pass-through policy and provides no meaningful security barrier. Do not use it in a real application.
 
-Một policy có trách nhiệm cần:
+A responsible policy must:
 
-- Chỉ nhận các URL hoặc đường dẫn đã được ứng dụng dự kiến.
-- Phân tích URL bằng API chuẩn như `URL`, không tự kiểm tra bằng regex đơn giản.
-- Kiểm tra origin, path và các thành phần khác theo chính sách.
-- Từ chối URL sai định dạng hoặc ngoài allowlist.
-- Không cho dữ liệu người dùng tùy ý quyết định host hay đường dẫn script.
-- Được tạo ở một module có kiểm soát và không bị chia sẻ như một hàm tin cậy tùy tiện.
+- Accept only URLs or paths expected by the application.
+- Parse URLs using a standard API like `URL`, rather than checking with simple regexes.
+- Validate origin, path, and other components against policy.
+- Reject malformed or non-allowlisted URLs.
+- Never allow arbitrary user data to determine the script host or path.
+- Be created in a controlled module and not shared as an arbitrary trust function.
 
-## 5. Dùng allowlist cố định cho script động
+## 5. Using a Fixed Allowlist for Dynamic Scripts
 
-Một mẫu an toàn hơn là dùng một registry ánh xạ tên tính năng sang đường dẫn script do ứng dụng kiểm soát. Người dùng chỉ chọn tên tính năng; họ không cung cấp URL.
+A safer pattern is to use a registry mapping feature names to application-controlled script paths. Users only select a feature name; they do not supply a URL.
 
 ~~~js
 const SCRIPT_PATHS = Object.freeze({
@@ -190,21 +190,21 @@ function loadFeature(name) {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `SCRIPT_PATHS` là danh sách đường dẫn cố định trong mã ứng dụng.
-- `allowedPaths` chứa các đường dẫn đã được phê duyệt.
-- `new URL` phân tích và chuẩn hóa URL trước khi kiểm tra.
-- Policy chỉ chấp nhận URL cùng origin, không có userinfo, query hoặc fragment, và có pathname nằm trong allowlist.
-- Hàm `loadFeature` nhận một khóa tính năng, không nhận URL tùy ý từ người dùng.
+- `SCRIPT_PATHS` is a fixed list of paths in application code.
+- `allowedPaths` contains the approved paths.
+- `new URL` parses and normalizes the URL before validation.
+- The policy accepts only same-origin URLs without userinfo, query, or fragment, and whose pathname is in the allowlist.
+- The `loadFeature` function accepts a feature key, not an arbitrary URL from the user.
 
-Trong sản phẩm thật, đường dẫn có thể chứa phiên bản build hoặc hash nội dung. Hãy cập nhật registry cùng quy trình phát hành để URL được phép luôn khớp với tài nguyên đã triển khai.
+In a real product, paths may include build versions or content hashes. Update the registry alongside the release pipeline so permitted URLs always match deployed assets.
 
-Nếu ứng dụng cần tải script từ CDN, allowlist phải chỉ rõ origin và đường dẫn cần thiết. Không thay kiểm tra origin chính xác bằng điều kiện chứa chuỗi như `url.href.includes("cdn.example")`; điều kiện kiểu đó dễ chấp nhận hostname giả hoặc URL có userinfo gây nhầm lẫn.
+If the application needs to load scripts from a CDN, the allowlist must specify the required origin and paths. Do not replace exact origin checks with substring conditions like `url.href.includes("cdn.example")`; such checks easily accept spoofed hostnames or URLs with misleading userinfo.
 
-## 6. Kiểm tra URL đúng cách
+## 6. Validating URLs Properly
 
-Một URL có thể có nhiều thành phần cần xem xét:
+A URL can contain multiple components that need inspection:
 
 ~~~text
 https://cdn.example.test:443/assets/app.js?mode=prod#entry
@@ -213,19 +213,19 @@ scheme  host              path          query      fragment
         + port
 ~~~
 
-Tùy kiến trúc, policy có thể cần kiểm tra:
+Depending on the architecture, the policy may need to check:
 
-- Scheme: chỉ chấp nhận giao thức mà ứng dụng cho phép, thường là HTTPS trong môi trường triển khai.
-- Origin: so sánh `url.origin` với origin ứng dụng hoặc origin CDN được phê duyệt.
-- Hostname: không dùng so khớp chuỗi con.
-- Port: chỉ cho phép port cần thiết.
-- Pathname: dùng danh sách đường dẫn hoặc quy tắc prefix có ranh giới rõ ràng.
-- Username/password: từ chối userinfo nếu ứng dụng không có nhu cầu rõ ràng.
-- Query và fragment: chỉ cho phép khi tính năng có yêu cầu và giá trị được kiểm soát.
+- Scheme: accept only protocols permitted by the application, typically HTTPS in deployed environments.
+- Origin: compare `url.origin` against the application origin or approved CDN origins.
+- Hostname: do not use substring matching.
+- Port: permit only necessary ports.
+- Pathname: use a list of paths or prefix rules with clear boundaries.
+- Username/password: reject userinfo unless the application has an explicit need.
+- Query and fragment: permit only when required by the feature and values are controlled.
 
-### 6.1 So sánh origin thay vì chuỗi URL
+### 6.1 Comparing Origin Instead of URL Strings
 
-Không dùng:
+Do not use:
 
 ~~~js
 if (input.includes("trusted.example.test")) {
@@ -233,7 +233,7 @@ if (input.includes("trusted.example.test")) {
 }
 ~~~
 
-Một URL có thể chứa chuỗi đó trong phần query, path hoặc username mà host thật lại khác. Dùng parser URL và so sánh thuộc tính đã phân tích:
+A URL can contain that string in the query, path, or username while the actual host differs. Use a URL parser and compare parsed properties:
 
 ~~~js
 const url = new URL(input, window.location.origin);
@@ -243,109 +243,109 @@ if (url.origin !== "https://trusted.example.test") {
 }
 ~~~
 
-So sánh origin bao gồm scheme, hostname và port. Nếu chính sách cho phép nhiều host, dùng một tập origin chính xác.
+Comparing origins covers scheme, hostname, and port. If policy allows multiple hosts, use a set of exact origins.
 
-### 6.2 Kiểm tra path với ranh giới rõ ràng
+### 6.2 Checking Paths with Clear Boundaries
 
-Nếu ứng dụng dùng prefix, tránh kiểm tra kiểu:
+If the application uses prefixes, avoid checks like:
 
 ~~~js
 url.pathname.startsWith("/assets")
 ~~~
 
-Điều kiện đó cũng có thể khớp một đường dẫn như `/assets-evil/loader.js`. Nếu cần prefix, hãy kiểm tra `url.pathname === "/assets" || url.pathname.startsWith("/assets/")`, đồng thời cân nhắc chỉ cho phép tên file cụ thể.
+That condition can also match a path such as `/assets-evil/loader.js`. If a prefix is needed, check `url.pathname === "/assets" || url.pathname.startsWith("/assets/")`, and consider allowing only specific filenames.
 
-Allowlist chính xác các URL script thường dễ review hơn. Nếu dùng prefix, hãy có kiểm thử cho path gần giống, ký tự mã hóa, dấu chấm đường dẫn và dấu gạch chéo lặp.
+An exact allowlist of script URLs is usually easier to review. If using prefixes, include tests for similar paths, encoded characters, dot segments, and repeated slashes.
 
-### 6.3 Không dựa vào đuôi file
+### 6.3 Do Not Rely on File Extensions
 
-Đường dẫn kết thúc bằng `.js` không chứng minh tài nguyên là script đáng tin. Máy chủ có thể trả nội dung khác, redirect sang địa chỉ khác hoặc bị cấu hình sai. Policy URL kiểm soát địa chỉ ban đầu; CSP và kiểm soát phía máy chủ vẫn cần thiết.
+A path ending in `.js` does not prove the resource is a trusted script. The server may return different content, redirect to another address, or be misconfigured. The URL policy controls the initial address; CSP and server-side controls remain necessary.
 
-## 7. Kết hợp với CSP
+## 7. Combining with CSP
 
-Trusted Types được bật bằng CSP. Hai directive quan trọng là:
+Trusted Types is enabled with CSP. Two key directives are:
 
-- `require-trusted-types-for 'script'`: yêu cầu các sink được bảo vệ nhận giá trị Trusted Types phù hợp thay vì chuỗi thông thường.
-- `trusted-types app-script-url`: giới hạn tên policy được phép tạo.
+- `require-trusted-types-for 'script'`: requires protected sinks to accept appropriate Trusted Types values instead of plain strings.
+- `trusted-types app-script-url`: restricts the policy names permitted to be created.
 
-Ví dụ header:
+Example header:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; require-trusted-types-for 'script'; trusted-types app-script-url
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `script-src 'self'` kiểm soát nguồn script mà trình duyệt được phép tải hoặc thực thi theo CSP.
-- `require-trusted-types-for 'script'` bật enforcement cho nhóm sink script được hỗ trợ.
-- `trusted-types app-script-url` chỉ cho phép tạo policy có tên `app-script-url`.
+- `script-src 'self'` controls the script sources the browser is allowed to load or execute under CSP.
+- `require-trusted-types-for 'script'` enables enforcement for the supported script sink group.
+- `trusted-types app-script-url` permits creating only the policy named `app-script-url`.
 
-Tên policy trong mã phải khớp với tên được cho phép trong CSP:
+The policy name in code must match the name permitted in CSP:
 
 ~~~js
 trustedTypes.createPolicy("app-script-url", {
   createScriptURL(input) {
-    // Kiểm tra allowlist trước khi trả URL.
+    // Check allowlist before returning the URL.
     return validateScriptURL(input);
   }
 });
 ~~~
 
-Nếu tên policy không được CSP cho phép, trình duyệt có thể từ chối tạo policy. Nếu ứng dụng tạo policy nhưng không bật enforcement, các sink có thể vẫn chấp nhận chuỗi thường. Vì vậy, cần kiểm tra cả header thực tế lẫn hành vi runtime.
+If the policy name is not permitted by CSP, the browser can reject policy creation. If the application creates a policy without enabling enforcement, sinks can still accept plain strings. Therefore, inspect both the actual headers and runtime behavior.
 
-`script-src` và Trusted Types giải quyết hai lớp khác nhau. Một URL có thể được policy Trusted Types chấp nhận nhưng vẫn bị `script-src` chặn. Ngược lại, `script-src 'self'` cho phép nguồn cùng origin nhưng không tự xác minh rằng một chuỗi cụ thể được đưa vào sink là đường dẫn script mà ứng dụng dự định.
+`script-src` and Trusted Types address two different layers. A URL can be accepted by a Trusted Types policy yet still blocked by `script-src`. Conversely, `script-src 'self'` permits same-origin sources but does not verify that a specific string passed into a sink is an intended script path.
 
-## 8. TrustedScriptURL không thay thế CSP hoặc SRI
+## 8. TrustedScriptURL Does Not Replace CSP or SRI
 
-Các cơ chế dưới đây bổ sung cho nhau:
+The mechanisms below complement each other:
 
-| Cơ chế | Câu hỏi nó giải quyết |
+| Mechanism | Question It Addresses |
 |---|---|
-| TrustedScriptURL | Giá trị nào được phép đi vào script URL sink được bảo vệ? |
-| CSP `script-src` | Trình duyệt được phép tải hoặc thực thi script từ nguồn nào? |
-| SRI (`integrity`) | Byte của tài nguyên tải về có khớp hash mong đợi không? |
-| HTTPS và kiểm soát máy chủ | Tài nguyên được truyền và phục vụ qua hạ tầng nào? |
+| TrustedScriptURL | Which values are allowed to enter protected script URL sinks? |
+| CSP `script-src` | Which origins is the browser allowed to load or execute scripts from? |
+| SRI (`integrity`) | Do the bytes of the downloaded resource match the expected hash? |
+| HTTPS and server controls | Over which infrastructure is the resource transmitted and served? |
 
-Ví dụ SRI cho script tĩnh:
+Example SRI for a static script:
 
 ~~~html
 <script
   src="https://cdn.example.test/library-4.2.0.min.js"
-  integrity="sha384-BASE64_HASH_DO_BUILD_TAO"
+  integrity="sha384-BASE64_HASH_GENERATED_BY_BUILD"
   crossorigin="anonymous"></script>
 ~~~
 
-SRI phù hợp khi ứng dụng biết trước nội dung mong đợi của tài nguyên. Với script động có nhiều phiên bản hoặc nội dung thay đổi, cần thiết kế quy trình phát hành và hash tương ứng.
+SRI fits when the application knows the expected content of the resource in advance. For dynamic scripts with multiple versions or changing content, design a corresponding release and hashing workflow.
 
-`TrustedScriptURL` không tính hash và không kiểm tra nội dung tải về. SRI không quyết định URL nào được phép đi vào mọi sink. CSP cũng không thay thế allowlist URL ở cấp ứng dụng.
+`TrustedScriptURL` does not compute hashes and does not inspect downloaded content. SRI does not decide which URLs are allowed into every sink. Nor does CSP replace application-level URL allowlists.
 
-## 9. Redirect và rủi ro từ URL được cho phép
+## 9. Redirects and Risks from Permitted URLs
 
-Một URL nằm trong allowlist vẫn có thể chuyển hướng. Ví dụ, `https://app.example.test/load-script?id=42` có thể trả về redirect đến một host khác. Kiểm tra URL đầu vào không đảm bảo URL cuối cùng hoặc nội dung cuối cùng sẽ an toàn.
+A URL on the allowlist can still redirect. For example, `https://app.example.test/load-script?id=42` might return a redirect to another host. Checking the initial input URL does not guarantee the final URL or final content will be safe.
 
-Các biện pháp cần cân nhắc:
+Measures to consider:
 
-- Tránh endpoint redirect tổng quát làm nguồn script.
-- Dùng đường dẫn tài nguyên tĩnh hoặc manifest do build tạo.
-- Kiểm soát redirect tại máy chủ và giới hạn đích chuyển hướng.
-- Dùng CSP để giới hạn nguồn script được phép.
-- Dùng SRI khi có thể cố định nội dung tài nguyên.
-- Kiểm tra Network để quan sát chuỗi redirect và response cuối cùng.
+- Avoid generic redirect endpoints as script sources.
+- Use static asset paths or build-generated manifests.
+- Control redirects on the server and restrict redirect targets.
+- Use CSP to restrict allowed script origins.
+- Use SRI when resource contents can be pinned.
+- Inspect Network to observe redirect chains and final responses.
 
-Nếu policy cho phép một CDN, hãy hiểu CDN đó phục vụ những path nào, ai có quyền publish, cách xác thực tài khoản và quy trình cập nhật package. Tin cậy một hostname cũng có nghĩa là tin cậy quy trình triển khai nội dung ở hostname đó.
+If a policy permits a CDN, understand which paths that CDN serves, who has publish permissions, how accounts are authenticated, and the package update process. Trusting a hostname also means trusting the content deployment pipeline at that hostname.
 
-## 10. Không để policy trở thành API cấp quyền tùy tiện
+## 10. Do Not Let a Policy Become an Arbitrary Privilege-Granting API
 
-Policy có quyền tạo `TrustedScriptURL`. Nếu mã không tin cậy có thể gọi policy với bất kỳ chuỗi nào, ranh giới bảo vệ sẽ mất ý nghĩa.
+A policy has the privilege to create `TrustedScriptURL`. If untrusted code can invoke the policy with any string, the protective boundary loses meaning.
 
-Tránh thiết kế API công khai như:
+Avoid exposing public APIs such as:
 
 ~~~js
 window.makeTrustedScriptURL = value =>
   scriptUrlPolicy.createScriptURL(value);
 ~~~
 
-Mã bất kỳ trong trang có thể gọi hàm này với URL do nó chọn. Thay vào đó, giữ policy trong module nội bộ và chỉ cung cấp hàm cấp cao nhận khóa tính năng đã định nghĩa:
+Any code on the page could call this function with a URL of its choosing. Instead, keep the policy inside an internal module and expose only a high-level function accepting defined feature keys:
 
 ~~~js
 function loadApprovedFeature(featureName) {
@@ -359,72 +359,72 @@ function loadApprovedFeature(featureName) {
 }
 ~~~
 
-Các nguyên tắc bổ sung:
+Additional principles:
 
-- Không đưa đối tượng policy lên `window` hoặc chia sẻ cho plugin không tin cậy.
-- Không để dữ liệu API tự quyết định tên policy.
-- Không tạo policy mới tại từng component chỉ để né lỗi enforcement.
-- Không dùng policy mặc định kiểu pass-through.
-- Không bắt lỗi policy rồi fallback sang gán chuỗi thông thường.
-- Ghi nhận và xử lý lỗi khi URL không nằm trong allowlist.
+- Do not attach policy objects to `window` or share them with untrusted plugins.
+- Do not let API data dictate policy names.
+- Do not create new policies inside individual components just to bypass enforcement errors.
+- Do not use pass-through default policies.
+- Do not catch policy errors and fall back to assigning plain strings.
+- Log and handle errors when a URL is outside the allowlist.
 
-Một policy là một quyền bảo mật. Chỉ những module có trách nhiệm mới nên nắm quyền đó.
+A policy is a security privilege. Only responsible modules should hold that privilege.
 
-## 11. Default policy và giai đoạn chuyển đổi
+## 11. Default Policy and Transition Phase
 
-Trusted Types có thể dùng một policy tên `default` để xử lý một số trường hợp mã cũ đưa chuỗi vào sink được bảo vệ. Đây là cơ chế tương thích, không phải cách tự động làm cho mọi chuỗi an toàn.
+Trusted Types can use a policy named `default` to handle certain legacy cases where code passes strings to protected sinks. This is a compatibility mechanism, not a way to make every string automatically safe.
 
-Với script URL, default policy nếu có phải thực hiện cùng mức kiểm tra như policy chuyên biệt. Nếu nó chấp nhận mọi đầu vào, mã cũ vẫn có thể tải script từ URL tùy ý và lợi ích của enforcement bị suy giảm.
+For script URLs, a default policy, if present, must perform the same level of validation as a dedicated policy. If it accepts every input, legacy code can still load scripts from arbitrary URLs and the benefit of enforcement is diminished.
 
-Trong giai đoạn chuyển đổi:
+During the transition phase:
 
-1. Bật báo cáo để tìm sink đang nhận chuỗi.
-2. Phân loại từng sink theo mục đích: HTML, script code hay script URL.
-3. Tạo policy chuyên biệt với kiểm tra phù hợp.
-4. Chuyển caller sang API cấp cao đã được review.
-5. Loại bỏ default policy khi các luồng cũ đã được xử lý nếu ứng dụng không còn cần nó.
+1. Enable reporting to locate sinks receiving strings.
+2. Classify each sink by purpose: HTML, script code, or script URL.
+3. Create dedicated policies with appropriate validation.
+4. Migrate callers to reviewed high-level APIs.
+5. Remove the default policy once legacy flows have been addressed and the application no longer needs it.
 
-Không tạo một default policy chỉ trả lại đầu vào để làm biến mất lỗi console.
+Do not create a default policy that merely returns input verbatim to make console errors disappear.
 
-## 12. Nhiều policy và quyền tạo policy
+## 12. Multiple Policies and Policy Creation Privileges
 
-Directive CSP `trusted-types` giới hạn tên policy có thể được tạo trong tài liệu. Ví dụ:
+The CSP `trusted-types` directive restricts policy names that can be created in the document. Example:
 
 ~~~http
 Content-Security-Policy: trusted-types app-script-url app-html; require-trusted-types-for 'script'
 ~~~
 
-Chính sách này cho phép hai tên policy đã liệt kê. Mỗi policy nên có mục đích riêng và callback phù hợp với loại dữ liệu mà nó tạo.
+This policy permits the two listed policy names. Each policy should have a distinct purpose and callbacks suited to the data type it creates.
 
-Không đặt một tên policy dùng chung cho mọi tác vụ chỉ vì thuận tiện. Một policy HTML và một policy URL script có yêu cầu kiểm tra khác nhau. Tách tên giúp review quyền rõ ràng và giảm nguy cơ một thay đổi ở policy này ảnh hưởng đến sink khác.
+Do not use one shared policy name for every task merely for convenience. An HTML policy and a script URL policy have different validation requirements. Separating names clarifies privilege reviews and reduces the chance that a change in one policy affects another sink.
 
-Nếu có nhiều CSP enforcement policy trên cùng tài liệu, tất cả các chính sách có hiệu lực cùng lúc. Một header khác không thể mở rộng quyền mà header hiện tại đã giới hạn.
+If multiple CSP enforcement policies apply to the same document, all policies take effect simultaneously. Another header cannot widen privileges that an existing header has restricted.
 
-## 13. Khả năng tương thích trình duyệt
+## 13. Browser Compatibility
 
-Trusted Types enforcement phụ thuộc khả năng hỗ trợ của trình duyệt. Không nên giả định mọi trình duyệt hoặc mọi phiên bản đều thực thi giống nhau.
+Trusted Types enforcement depends on browser support. Do not assume every browser or version enforces identically.
 
-Khi triển khai:
+When deploying:
 
-- Kiểm tra ma trận trình duyệt mà sản phẩm hỗ trợ.
-- Xác nhận `window.trustedTypes` có tồn tại trước khi dùng API.
-- Kiểm tra CSP response header và console trên từng trình duyệt.
-- Không xem polyfill là ranh giới bảo mật tương đương enforcement gốc của trình duyệt.
-- Giữ các biện pháp nền như CSP `script-src`, HTTPS, kiểm soát URL ở ứng dụng và quy trình phát hành an toàn.
+- Check the product's supported browser matrix.
+- Confirm `window.trustedTypes` exists before calling the API.
+- Inspect CSP response headers and the console on each browser.
+- Do not treat a polyfill as a security boundary equivalent to native browser enforcement.
+- Maintain baseline defenses such as CSP `script-src`, HTTPS, application-level URL checks, and secure release processes.
 
-Nếu trình duyệt không hỗ trợ Trusted Types, allowlist trong mã vẫn hữu ích, nhưng sink không được trình duyệt ép kiểu theo cơ chế Trusted Types. Hãy coi đây là khác biệt về mức bảo vệ và đưa vào kiểm thử tương thích.
+If a browser does not support Trusted Types, in-code allowlists remain useful, though sinks are not type-enforced by the browser under the Trusted Types mechanism. Treat this as a difference in protection level and include it in compatibility testing.
 
-## 14. Kiểm thử bằng DevTools
+## 14. Testing with DevTools
 
-### 14.1 Xác nhận enforcement
+### 14.1 Confirming Enforcement
 
-Trên một trang lab, thiết lập header:
+On a lab page, configure the header:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; require-trusted-types-for 'script'; trusted-types app-script-url
 ~~~
 
-Thử gán một chuỗi thông thường vào script URL sink:
+Try assigning a plain string to a script URL sink:
 
 ~~~js
 const script = document.createElement("script");
@@ -432,11 +432,11 @@ script.src = "/assets/charts.js";
 document.head.append(script);
 ~~~
 
-Trong trình duyệt có hỗ trợ enforcement, thao tác này cần bị từ chối vì giá trị đưa vào sink là chuỗi thường.
+In a browser supporting enforcement, this operation must be rejected because the value passed to the sink is a plain string.
 
-### 14.2 Xác nhận policy hợp lệ
+### 14.2 Confirming a Valid Policy
 
-Tạo policy có allowlist và gán giá trị được tạo ra:
+Create a policy with an allowlist and assign the generated value:
 
 ~~~js
 const policy = trustedTypes.createPolicy("app-script-url", {
@@ -461,11 +461,11 @@ script.src = policy.createScriptURL("/assets/charts.js");
 document.head.append(script);
 ~~~
 
-Xác nhận URL được allowlist được chấp nhận và tài nguyên vẫn phải thỏa mãn `script-src`.
+Confirm that the allowlisted URL is accepted and the resource still has to satisfy `script-src`.
 
-### 14.3 Xác nhận URL ngoài allowlist bị từ chối
+### 14.3 Confirming Out-of-Allowlist URLs Are Rejected
 
-Thử lần lượt:
+Test sequentially:
 
 ~~~js
 policy.createScriptURL("https://attacker.example.test/payload.js");
@@ -473,24 +473,24 @@ policy.createScriptURL("/uploads/user-provided.js");
 policy.createScriptURL("/assets/charts.js?next=https://attacker.example.test");
 ~~~
 
-Các đầu vào này phải bị policy từ chối theo quy tắc của ví dụ. Không dùng mã thử nghiệm có thể tải script thật từ bên ngoài; có thể chỉ gọi policy và quan sát lỗi.
+These inputs must be rejected by the policy under the example's rules. Do not use test code that could actually load external scripts; you can simply call the policy and observe the error.
 
-### 14.4 Quan sát Network và Console
+### 14.4 Inspecting Network and Console
 
-Kiểm tra:
+Check:
 
-- Request script có được gửi không.
-- URL cuối cùng sau redirect.
-- Response status, Content-Type và nguồn tải.
-- Lỗi Trusted Types khi sink nhận chuỗi thường.
-- Vi phạm CSP nếu URL không khớp `script-src`.
-- Header CSP có đúng policy name và enforcement directive không.
+- Whether a script request is sent.
+- The final URL after redirects.
+- Response status, Content-Type, and loading source.
+- Trusted Types errors when a sink receives a plain string.
+- CSP violations if the URL does not match `script-src`.
+- Whether the CSP header has the right policy name and enforcement directive.
 
-Lưu ý: policy từ chối URL trước khi gán sẽ không tạo request. CSP chặn nguồn thường được thể hiện bằng một vi phạm khác. Phân biệt hai loại lỗi giúp xác định lớp kiểm soát đang hoạt động.
+Note: a policy rejecting a URL before assignment will not trigger a request. CSP blocking an origin typically manifests as a separate violation. Distinguishing the two error types helps identify which control layer acted.
 
-## 15. Rà soát mã nguồn
+## 15. Source Code Review
 
-Tìm các vị trí có thể tải script động hoặc nhận URL script:
+Locate places that can load dynamic scripts or accept script URLs:
 
 ~~~js
 document.createElement("script");
@@ -501,136 +501,136 @@ new Worker(value);
 navigator.serviceWorker.register(value);
 ~~~
 
-Danh sách trên là các điểm cần điều tra, không có nghĩa mọi API trong đó đều dùng cùng một Trusted Types sink hoặc được thực thi giống nhau trên mọi trình duyệt. Hãy đối chiếu loại sink và hỗ trợ của nền tảng mà ứng dụng triển khai.
+The list above represents points to investigate; it does not imply every API listed uses the exact same Trusted Types sink or is enforced identically across all browsers. Cross-check the sink type and platform support where the application is deployed.
 
-Với mỗi vị trí, trả lời:
+For each location, answer:
 
-1. URL được tạo ở đâu?
-2. Dữ liệu nào có thể ảnh hưởng đến URL?
-3. Policy nào tạo `TrustedScriptURL`?
-4. Policy có allowlist origin và path rõ ràng không?
-5. Có endpoint redirect hoặc CDN nào trong chuỗi tải không?
-6. CSP `script-src` có giới hạn nguồn độc lập không?
-7. Có thể dùng SRI để xác minh nội dung không?
-8. Policy có bị expose cho mã không tin cậy không?
-9. Hành vi khi URL bị từ chối có an toàn và dễ chẩn đoán không?
-10. Có kiểm thử trên trình duyệt hỗ trợ và không hỗ trợ Trusted Types không?
+1. Where is the URL constructed?
+2. What data can influence the URL?
+3. Which policy creates `TrustedScriptURL`?
+4. Does the policy have an explicit origin and path allowlist?
+5. Are there any redirect endpoints or CDNs in the loading chain?
+6. Does CSP `script-src` independently restrict origins?
+7. Can SRI be used to verify contents?
+8. Is the policy exposed to untrusted code?
+9. Is the behavior when a URL is rejected safe and easy to diagnose?
+10. Has it been tested on both Trusted-Types-supporting and non-supporting browsers?
 
-Không kết luận lỗ hổng chỉ từ việc thấy `createElement("script")`. Cần lần theo nguồn URL, policy, CSP, redirect và quyền publish tài nguyên.
+Do not conclude a vulnerability exists merely from seeing `createElement("script")`. Trace the URL source, policy, CSP, redirects, and asset publishing permissions.
 
-## 16. Các lỗi triển khai thường gặp
+## 16. Common Implementation Mistakes
 
-### 16.1 Policy pass-through
+### 16.1 Pass-Through Policies
 
-Callback trả nguyên chuỗi đầu vào không kiểm tra gì. Bất kỳ URL nào cũng có thể được đóng gói thành giá trị tin cậy.
+The callback returns the input string verbatim with no checks. Any URL can be wrapped into a trusted value.
 
-### 16.2 Allowlist bằng chuỗi con
+### 16.2 Substring Allowlists
 
-Kiểm tra `includes("trusted.example")` có thể chấp nhận URL mà hostname thực tế không phải host dự kiến. Hãy parse URL và so sánh origin hoặc hostname chính xác.
+Checking `includes("trusted.example")` can accept URLs whose actual hostname is not the intended host. Parse the URL and compare exact origin or hostname.
 
-### 16.3 Cho phép cả một scheme
+### 16.3 Allowing an Entire Scheme
 
-Cho phép `https:` có thể mở rộng đến nhiều host. HTTPS bảo vệ kênh truyền, nhưng không chứng minh mọi máy chủ HTTPS đều được phép cung cấp mã cho ứng dụng.
+Allowing `https:` can open up to many hosts. HTTPS protects transport, but does not prove every HTTPS server is permitted to supply code to the application.
 
-### 16.4 Tin vào đuôi .js
+### 16.4 Trusting the .js Extension
 
-Đuôi file không xác nhận nội dung response. Kiểm soát nguồn, quyền publish và nội dung tài nguyên vẫn cần thiết.
+File extensions do not verify response content. Source controls, publish permissions, and resource content validation remain necessary.
 
-### 16.5 Bỏ qua redirect
+### 16.5 Ignoring Redirects
 
-Policy kiểm tra URL ban đầu nhưng máy chủ có thể chuyển hướng sang nơi khác. Tránh endpoint redirect tổng quát và kiểm tra URL cuối cùng trong Network.
+The policy checks the initial URL, yet the server can redirect elsewhere. Avoid generic redirect endpoints and inspect the final URL in Network.
 
-### 16.6 Chỉ bật Trusted Types mà quên script-src
+### 16.6 Enabling Only Trusted Types While Forgetting script-src
 
-Trusted Types không quyết định nguồn nào được tải. Nếu CSP `script-src` quá rộng, policy URL cũng có thể cho phép nguồn rộng ngoài ý muốn.
+Trusted Types does not decide which origins may be loaded. If CSP `script-src` is overly broad, URL policies can also permit unintended origins.
 
-### 16.7 Tắt enforcement để sửa lỗi
+### 16.7 Turning Off Enforcement to Fix Errors
 
-Bỏ `require-trusted-types-for 'script'` làm các sink có thể trở lại nhận chuỗi thường. Hãy sửa caller và policy thay vì loại bỏ hàng rào.
+Removing `require-trusted-types-for 'script'` lets sinks fall back to accepting plain strings. Fix the callers and policies rather than removing the barrier.
 
-### 16.8 Dùng policy cho mọi plugin
+### 16.8 Sharing One Policy Across All Plugins
 
-Một policy rộng được chia sẻ cho nhiều module làm khó xác định ai có quyền tải script nào. Dùng registry và API cấp cao theo chức năng.
+A broad policy shared by many modules makes it hard to determine who is permitted to load which scripts. Use registries and high-level feature-scoped APIs.
 
-## 17. Bài thực hành
+## 17. Lab Exercises
 
-Thực hiện trên trang lab cục bộ. Dùng script mẫu do bạn kiểm soát và không đưa mã bên ngoài vào ứng dụng thật.
+Perform these on a local lab page. Use sample scripts you control and do not introduce external code into real applications.
 
-### Bài 1: Quan sát script URL sink
+### Exercise 1: Observing a Script URL Sink
 
-Tạo một phần tử script bằng `document.createElement`. Gán URL bằng chuỗi thường trong môi trường đã bật Trusted Types enforcement. Quan sát lỗi và giải thích vì sao chuỗi URL hợp lệ về cú pháp vẫn chưa phải `TrustedScriptURL`.
+Create a script element using `document.createElement`. Assign a URL using a plain string in an environment with Trusted Types enforcement enabled. Observe the error and explain why a syntactically valid URL string is still not a `TrustedScriptURL`.
 
-### Bài 2: Tạo policy allowlist
+### Exercise 2: Creating an Allowlist Policy
 
-Tạo policy chỉ cho phép hai đường dẫn script trong cùng origin. Gọi policy với đường dẫn được phép, đường dẫn khác, URL ngoài origin và URL có query string. Ghi lại đầu vào được chấp nhận và bị từ chối.
+Create a policy allowing only two script paths on the same origin. Call the policy with an allowed path, a different path, a cross-origin URL, and a URL with a query string. Record which inputs are accepted and rejected.
 
-### Bài 3: Tạo loader theo tên tính năng
+### Exercise 3: Building a Feature-Name Loader
 
-Tạo một object registry ánh xạ tên tính năng sang URL tĩnh. Viết hàm `loadFeature(name)` chỉ nhận khóa trong registry. Kiểm thử tên không tồn tại và bảo đảm hàm không nhận URL tùy ý.
+Create a registry object mapping feature names to static URLs. Write a `loadFeature(name)` function that accepts only keys in the registry. Test nonexistent names and verify the function does not accept arbitrary URLs.
 
-### Bài 4: So sánh Trusted Types với CSP
+### Exercise 4: Comparing Trusted Types with CSP
 
-Giữ policy allowlist nhưng thay đổi `script-src` để chặn origin của script. Quan sát rằng policy có thể tạo TrustedScriptURL nhưng trình duyệt vẫn chặn tải theo CSP. Sau đó khôi phục nguồn được phép và kiểm tra lại.
+Keep the allowlist policy, but modify `script-src` to block the script's origin. Observe that the policy can create a TrustedScriptURL while the browser still blocks loading under CSP. Then restore the permitted source and retest.
 
-### Bài 5: Kiểm tra redirect và SRI
+### Exercise 5: Checking Redirects and SRI
 
-Dùng một endpoint lab có redirect đến một đường dẫn khác. Quan sát URL ban đầu và URL cuối cùng. Nếu script là tài nguyên cố định, thử thêm SRI với hash được tạo từ đúng file. Giải thích vai trò riêng của allowlist URL, CSP và SRI.
+Use a lab endpoint that redirects to another path. Observe the initial URL and the final URL. If the script is a static asset, try adding SRI with a hash generated from the exact file. Explain the distinct roles of URL allowlists, CSP, and SRI.
 
-## 18. Checklist review TrustedScriptURL
+## 18. TrustedScriptURL Review Checklist
 
-- [ ] Đã xác định chính xác script URL sink đang sử dụng.
-- [ ] Không đưa URL tùy ý từ query string, API hoặc storage trực tiếp vào sink.
-- [ ] Policy `createScriptURL` kiểm tra URL bằng parser chuẩn.
-- [ ] Allowlist giới hạn origin và path theo nhu cầu tối thiểu.
-- [ ] Không dùng kiểm tra chuỗi con, wildcard hoặc scheme quá rộng.
-- [ ] Đã cân nhắc query, fragment, userinfo, port và redirect.
-- [ ] Policy không phải pass-through và không bị expose cho mã không tin cậy.
-- [ ] CSP `trusted-types` chỉ cho phép tên policy cần thiết.
-- [ ] CSP `require-trusted-types-for 'script'` được thực thi trên trình duyệt hỗ trợ.
-- [ ] CSP `script-src` vẫn giới hạn nguồn script độc lập.
-- [ ] SRI được dùng khi có thể cố định nội dung script.
-- [ ] Đã kiểm thử trình duyệt có và không có Trusted Types enforcement.
-- [ ] Có log và xử lý lỗi khi policy từ chối URL.
-- [ ] Không có fallback sang chuỗi thường khi policy thất bại.
+- [ ] Exact script URL sinks in use have been identified.
+- [ ] Arbitrary URLs from query strings, APIs, or storage are not passed directly into sinks.
+- [ ] The `createScriptURL` policy validates URLs using a standard parser.
+- [ ] The allowlist restricts origin and path to the minimum needed.
+- [ ] No substring checks, wildcards, or overly broad schemes are used.
+- [ ] Query, fragment, userinfo, port, and redirects have been considered.
+- [ ] The policy is not pass-through and is not exposed to untrusted code.
+- [ ] CSP `trusted-types` permits only required policy names.
+- [ ] CSP `require-trusted-types-for 'script'` is enforced on supported browsers.
+- [ ] CSP `script-src` still restricts script origins independently.
+- [ ] SRI is used when script contents can be pinned.
+- [ ] Tested on browsers with and without Trusted Types enforcement.
+- [ ] Logging and error handling exist when the policy rejects a URL.
+- [ ] There is no fallback to plain strings when the policy fails.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**1. TrustedScriptURL đại diện cho điều gì?**
+**1. What does TrustedScriptURL represent?**
 
-Nó đại diện cho URL dùng để tải script, được tạo bởi callback `createScriptURL` của Trusted Types policy.
+It represents a URL used to load a script, created by the `createScriptURL` callback of a Trusted Types policy.
 
-**2. Vì sao chuỗi URL hợp lệ vẫn chưa phải TrustedScriptURL?**
+**2. Why is a valid URL string still not a TrustedScriptURL?**
 
-Vì tính hợp lệ về cú pháp không chứng minh URL được ứng dụng cho phép. TrustedScriptURL chỉ được tạo qua policy và policy cần kiểm tra đích đến.
+Because syntactic validity does not prove the URL is permitted by the application. TrustedScriptURL is created only through a policy, and the policy must verify the destination.
 
-**3. TrustedScriptURL khác TrustedScript như thế nào?**
+**3. How does TrustedScriptURL differ from TrustedScript?**
 
-TrustedScriptURL là địa chỉ tải mã; TrustedScript đại diện cho nội dung mã trong những sink nhận script code. Chúng không thay thế nhau.
+TrustedScriptURL is an address for loading code; TrustedScript represents code content in sinks that accept script code. They are not interchangeable.
 
-**4. Policy createScriptURL có nên trả nguyên đầu vào không?**
+**4. Should a createScriptURL policy return input verbatim?**
 
-Không. Policy pass-through không kiểm tra URL và có thể biến mọi đầu vào thành giá trị được tin cậy.
+No. A pass-through policy does not validate the URL and can turn any input into a trusted value.
 
-**5. Vì sao nên dùng URL parser thay cho includes?**
+**5. Why use a URL parser instead of includes?**
 
-Parser cho phép kiểm tra origin, hostname, port, path và các thành phần riêng. Kiểm tra chuỗi con có thể chấp nhận URL giả có chứa tên host đáng tin trong một thành phần khác.
+A parser allows inspecting origin, hostname, port, path, and separate components. Substring checks can accept spoofed URLs containing a trusted hostname inside another component.
 
-**6. TrustedScriptURL có bỏ qua script-src không?**
+**6. Does TrustedScriptURL bypass script-src?**
 
-Không. CSP `script-src` vẫn kiểm soát nguồn script được phép tải hoặc thực thi.
+No. CSP `script-src` continues to control which script sources are allowed to be loaded or executed.
 
-**7. SRI và TrustedScriptURL khác nhau thế nào?**
+**7. How do SRI and TrustedScriptURL differ?**
 
-TrustedScriptURL kiểm soát giá trị URL đi vào sink. SRI kiểm tra byte tài nguyên tải về có khớp hash mong đợi hay không.
+TrustedScriptURL controls the URL value entering the sink. SRI checks whether the bytes of the downloaded resource match the expected hash.
 
-**8. Nếu trình duyệt không hỗ trợ Trusted Types thì sao?**
+**8. What happens if a browser does not support Trusted Types?**
 
-Enforcement gốc có thể không hoạt động. Ứng dụng vẫn cần allowlist ở mã, CSP script-src, HTTPS và các kiểm soát phát hành; cần ghi nhận khác biệt trong ma trận trình duyệt.
+Native enforcement may not run. Applications still need in-code allowlists, CSP script-src, HTTPS, and release controls; document differences in the browser matrix.
 
-**9. Vì sao không nên expose policy lên window?**
+**9. Why should a policy not be exposed on window?**
 
-Vì mã khác trong trang có thể gọi policy với URL do nó chọn, làm mất kiểm soát tập trung đối với quyền tạo TrustedScriptURL.
+Because other code on the page could call the policy with a URL of its choice, breaking centralized control over TrustedScriptURL creation privileges.
 
-## Ghi nhớ
+## Key Takeaways
 
-`TrustedScriptURL` đặt một ranh giới kiểu dữ liệu tại những sink tải script được bảo vệ. Policy phải xác minh URL theo allowlist cụ thể và chỉ cấp giá trị tin cậy cho các tài nguyên mà ứng dụng đã phê duyệt. CSP `script-src` tiếp tục giới hạn nguồn tải, còn SRI có thể xác minh nội dung tài nguyên cố định. Ba cơ chế này giải quyết các câu hỏi khác nhau và cần được kiểm thử cùng nhau.
+`TrustedScriptURL` places a data-type boundary at protected script-loading sinks. Policies must verify URLs against a specific allowlist and grant trusted values only for resources approved by the application. CSP `script-src` continues to restrict loading origins, while SRI can verify static resource contents. These three mechanisms answer different questions and must be tested together.

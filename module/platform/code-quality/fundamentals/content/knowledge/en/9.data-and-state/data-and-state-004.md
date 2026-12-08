@@ -1,14 +1,14 @@
-# Quyền sở hữu đối tượng và tham chiếu dùng chung
+# Object Ownership and Shared References
 
-Một phương thức tính tổng tiền giỏ hàng có thể cho kết quả đúng vào lúc kiểm thử, nhưng sau đó tổng tiền lại thay đổi dù không ai gọi phương thức “cập nhật giỏ”. Nguyên nhân đôi khi không nằm trong thuật toán tính tiền, mà ở chỗ **hai thành phần cùng giữ tham chiếu đến một đối tượng có thể thay đổi**. Một thành phần sửa dữ liệu, thành phần kia quan sát thấy thay đổi ngoài dự kiến.
+A method that calculates a shopping cart's total might return the right result during testing, yet later the total changes even though nobody called an "update cart" method. Sometimes the cause is not in the pricing algorithm, but in the fact that **two components both hold a reference to the same mutable object**. One component modifies the data, and the other observes an unexpected change.
 
-Trong chương **Dữ liệu và trạng thái** của `CODE_QUALITY_FUNDAMENTALS`, chúng ta tìm hiểu **quyền sở hữu đối tượng (object ownership)** và **tham chiếu dùng chung (shared references)**. Chủ đề này giúp trả lời một câu hỏi quan trọng của chất lượng mã nguồn: *Ai được quyền thay đổi trạng thái, và thành phần nào cần biết khi trạng thái thay đổi?* Làm rõ quyền sở hữu giúp mã **đáng tin cậy, dễ hiểu và dễ thay đổi** hơn.
+In the **Data and State** chapter of `CODE_QUALITY_FUNDAMENTALS`, we study **object ownership** and **shared references**. This topic helps answer an important code quality question: *Who has the right to change state, and which components need to know when state changes?* Clarifying ownership makes code more **reliable, understandable, and easy to change**.
 
-Sau bài này, bạn có thể nhận diện tình huống *aliasing*, phân biệt chia sẻ tham chiếu với chia sẻ trạng thái có thể thay đổi, áp dụng bản sao phòng vệ trong Java, hiểu giới hạn của `final` và `record`, và đánh giá những lựa chọn khi phải chia sẻ dữ liệu giữa các luồng.
+After this lesson, you can identify *aliasing* situations, distinguish sharing a reference from sharing mutable state, apply defensive copying in Java, understand the limits of `final` and `record`, and evaluate options when data must be shared across threads.
 
-## 1. Đối tượng, tham chiếu và quyền sở hữu
+## 1. Objects, References, and Ownership
 
-Trong Java, một biến kiểu đối tượng chứa một **giá trị tham chiếu** đến đối tượng (hoặc `null`). Hai biến khác nhau có thể giữ tham chiếu đến **cùng một đối tượng**:
+In Java, an object-typed variable holds a **reference value** pointing to an object (or `null`). Two different variables can hold references to **the exact same object**:
 
 ```java
 import java.util.ArrayList;
@@ -23,41 +23,41 @@ second.add("SKU-002");
 System.out.println(first);  // [SKU-001, SKU-002]
 ```
 
-Dòng `second = first` không tạo một danh sách mới. Nó sao chép **giá trị tham chiếu**, nên cả `first` và `second` cùng trỏ tới một `ArrayList`. Khi gọi `second.add(...)`, trạng thái của danh sách chung thay đổi, và `first` nhìn thấy thay đổi đó.
+The line `second = first` does not create a new list. It copies the **reference value**, so both `first` and `second` point to one `ArrayList`. Calling `second.add(...)` mutates the shared list's state, and `first` sees that change.
 
-Hiện tượng nhiều đường truy cập cùng chỉ đến một đối tượng được gọi là **aliasing**. Bản thân aliasing không phải lỗi. Vấn đề nảy sinh khi đối tượng dùng chung **có thể thay đổi (mutable)** và các bên không có hợp đồng rõ về quyền sửa, thời điểm sửa hoặc cách phối hợp.
+The phenomenon where multiple access paths point to the same object is called **aliasing**. Aliasing itself is not a bug. Problems arise when the shared object is **mutable** and the parties lack a clear contract about mutation rights, timing, or coordination.
 
 ```mermaid
 flowchart TD
-    A["first (tham chiếu)"] --> L["ArrayList dùng chung"]
-    B["second (tham chiếu)"] --> L
+    A["first (reference)"] --> L["Shared ArrayList"]
+    B["second (reference)"] --> L
     L --> C["SKU-001"]
     L --> D["SKU-002"]
 ```
 
-**Quyền sở hữu** trong thiết kế phần mềm là quy ước xác định **thành phần chịu trách nhiệm quản lý vòng đời, trạng thái và các thay đổi hợp lệ của một đối tượng**. Java không có cơ chế kiểm tra quyền sở hữu tĩnh kiểu trình biên dịch như một số ngôn ngữ khác; vì vậy, ranh giới sở hữu trong Java thường được thể hiện bằng đóng gói, API, kiểu bất biến, sao chép dữ liệu, kiểm thử và quy ước nhóm.
+**Ownership** in software design is the convention determining **which component is responsible for managing an object's lifecycle, state, and valid changes**. Java has no compiler-enforced static ownership checker like some other languages; therefore, ownership boundaries in Java are typically expressed through encapsulation, APIs, immutable types, data copying, tests, and team conventions.
 
-Một đối tượng có thể được nhiều nơi **đọc**, nhưng chỉ một thành phần nên là **nguồn quyết định** về các thay đổi nghiệp vụ đối với nó, trừ khi có cơ chế phối hợp được thiết kế rõ.
+An object can be **read** in many places, yet only one component should be the **authoritative source** of business changes to it, unless an explicitly designed coordination mechanism exists.
 
-### Phân biệt các khái niệm gần nhau
+### Distinguishing Related Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Tham chiếu (reference)** | Giá trị dùng để truy cập một đối tượng | Biến `List<String> cart` |
-| **Aliasing** | Nhiều tham chiếu truy cập cùng một đối tượng | `second = first` |
-| **Mutable state** | Trạng thái đối tượng có thể thay đổi sau khi tạo | `ArrayList.add()`, thay đổi trường của đối tượng |
-| **Ownership** | Trách nhiệm và quyền kiểm soát đối với trạng thái/vòng đời đối tượng | `OrderDraft` kiểm soát danh sách dòng hàng bên trong |
-| **Defensive copy** | Sao chép khi nhận/trả dữ liệu nhằm tránh chia sẻ mutable state ngoài ý muốn | `List.copyOf(input)` với phần tử bất biến |
-| **Immutable object** | Trạng thái quan sát được không đổi sau khi tạo | `String`, một kiểu giá trị chỉ gồm dữ liệu bất biến |
-| **Thread safety** | Hành vi vẫn đúng khi nhiều luồng truy cập theo hợp đồng | Trạng thái được đồng bộ hoặc không thể bị sửa |
+| **Reference** | A value used to access an object | Variable `List<String> cart` |
+| **Aliasing** | Multiple references accessing the same object | `second = first` |
+| **Mutable state** | Object state that can change after creation | `ArrayList.add()`, mutating object fields |
+| **Ownership** | Responsibility and control over an object's state/lifecycle | `OrderDraft` controls its internal list of order lines |
+| **Defensive copy** | Copying on input/output to avoid unintended sharing of mutable state | `List.copyOf(input)` with immutable elements |
+| **Immutable object** | Observable state does not change after creation | `String`, a value type composed solely of immutable data |
+| **Thread safety** | Behavior remains correct when multiple threads access under contract | State is synchronized or unmodifiable |
 
-**Bất biến** và **an toàn luồng** có liên hệ nhưng không đồng nghĩa: một đối tượng bất biến, được khởi tạo và công bố đúng cách, thường dễ dùng chung an toàn hơn; một đối tượng mutable vẫn có thể dùng chung nếu mọi đường truy cập được đồng bộ nhất quán.
+**Immutability** and **thread safety** are related but not synonymous: an immutable object, properly constructed and safely published, is generally easier to share safely; a mutable object can still be shared if every access path is consistently synchronized.
 
-## 2. Vì sao dùng chung tham chiếu có thể gây lỗi khó đoán?
+## 2. Why Can Sharing References Cause Unpredictable Bugs?
 
-Giả sử bộ phận checkout tạo một đối tượng chứa các dòng hàng rồi tính tổng. Nếu nó giữ nguyên danh sách do bên ngoài đưa vào, thành phần khác có thể thay đổi dữ liệu qua tham chiếu ban đầu.
+Suppose the checkout component creates an object holding order lines and computes the total. If it keeps the list supplied from outside as-is, another component can alter the data through the original reference.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 import java.util.List;
@@ -87,9 +87,9 @@ final class UnsafeOrderDraft {
 }
 ```
 
-Đoạn này minh họa **lỗi ranh giới sở hữu**, chưa kiểm tra đầy đủ đầu vào. `Math.multiplyExact` và `Math.addExact` phát hiện tràn số nguyên trong phép tính tiền; chúng không ngăn việc dữ liệu bị sửa từ nơi khác.
+This snippet illustrates an **ownership boundary flaw** and does not yet validate inputs fully. `Math.multiplyExact` and `Math.addExact` detect integer overflow in the monetary calculation; they do not stop data from being modified elsewhere.
 
-Hãy xem mã gọi:
+Look at the calling code:
 
 ```java
 import java.util.ArrayList;
@@ -105,22 +105,22 @@ input.add(new CartLine("SKU-B", 1, 50_000L));
 System.out.println(draft.totalVnd());  // 150000
 ```
 
-Không ai gọi phương thức cập nhật trên `draft`, nhưng tổng tiền vẫn thay đổi vì `draft.lines` và `input` tham chiếu tới cùng một danh sách. Thậm chí người gọi có thể sửa dữ liệu qua `draft.lines().clear()`.
+Nobody called an update method on `draft`, yet the total changed because `draft.lines` and `input` refer to the same list. Callers could even wipe data via `draft.lines().clear()`.
 
-Đây là **hai đường làm rò rỉ khả năng thay đổi trạng thái**:
+These are **two paths that leak mutability**:
 
-1. **Rò rỉ khi nhận dữ liệu:** Constructor giữ nguyên danh sách mutable do bên ngoài quản lý.
-2. **Rò rỉ khi trả dữ liệu:** Getter trả lại tham chiếu đến danh sách mutable nội bộ.
+1. **Leak on input:** The constructor keeps the caller-managed mutable list directly.
+2. **Leak on output:** The getter returns a reference to the internal mutable list.
 
-Các hệ quả có thể gặp gồm tổng tiền không ổn định, trạng thái bị thay đổi không qua kiểm tra nghiệp vụ, kiểm thử phụ thuộc vào thứ tự lời gọi và khó xác định *ai* gây ra thay đổi.
+Possible consequences include unstable totals, state modified without passing business checks, call-order-dependent tests, and difficulty identifying *who* caused a change.
 
-**Điểm dễ nhầm:** `private final List<CartLine> lines` chỉ ngăn gán lại **trường `lines`** sau khi tạo. Nó **không** làm `ArrayList` trở thành bất biến.
+**Common pitfall:** `private final List<CartLine> lines` only prevents reassigning the **`lines` field** after construction. It does **not** make the `ArrayList` immutable.
 
-## 3. Thiết kế lại: một đối tượng làm chủ trạng thái đơn hàng
+## 3. Redesigning: One Object Owns the Order State
 
-Nếu một đơn nháp được kỳ vọng là **ảnh chụp (snapshot)** của dữ liệu tại thời điểm tạo, constructor nên nhận dữ liệu rồi lưu một phiên bản mà người gọi không thể thay đổi qua tham chiếu cũ.
+If an order draft is expected to be a **snapshot** of data at creation time, the constructor should accept the input and store a version the caller cannot alter through the old reference.
 
-Trong Java 17, ta có thể dùng `record` cho một dòng hàng chứa toàn giá trị bất biến, sau đó dùng `List.copyOf` để tạo danh sách không cho sửa.
+In Java 17, we can use a `record` for an order line containing entirely immutable values, then use `List.copyOf` to produce an unmodifiable list.
 
 ```java
 import java.util.List;
@@ -144,8 +144,8 @@ final class OrderDraft {
             throw new IllegalArgumentException("Cart must not be empty");
         }
 
-        // CartLine chỉ gồm String và các giá trị nguyên, nên mỗi phần tử
-        // không có trạng thái mutable cần sao chép thêm.
+        // CartLine contains only String and primitive values, so each element
+        // has no mutable state requiring extra copying.
         this.lines = List.copyOf(lines);
     }
 
@@ -165,19 +165,19 @@ final class OrderDraft {
 }
 ```
 
-Đoạn mã trên là **phiên bản thay thế** cho ví dụ `UnsafeOrderDraft`: hai đoạn định nghĩa `CartLine` không được đặt cùng một package khi biên dịch. `record` cần Java 16 trở lên và các ví dụ sử dụng Java 17.
+The code above is a **replacement version** for the `UnsafeOrderDraft` example: the two `CartLine` definitions must not be placed in the same package when compiling. `record` requires Java 16 or later, and the examples use Java 17.
 
-Có ba điểm quan trọng:
+There are three key points:
 
-- **Sao chép tại ranh giới đầu vào:** `List.copyOf(lines)` tạo ra danh sách không sửa được, có nội dung tương ứng tại thời điểm tạo. Việc người gọi sửa danh sách mutable ban đầu sau đó không làm danh sách của `OrderDraft` thay đổi.
-- **Không trả đường truy cập có thể sửa:** Getter trả danh sách không hỗ trợ `add`, `remove` hoặc `set`. Không cần sao chép thêm ở getter trong trường hợp cụ thể này, vì cả danh sách lẫn từng `CartLine` đều bất biến về trạng thái.
-- **Kiểm tra bất biến nghiệp vụ:** Mỗi `CartLine` có SKU hợp lệ, số lượng dương, đơn giá không âm; `OrderDraft` yêu cầu danh sách không rỗng. Mã gọi không thể bỏ qua các điều kiện ấy bằng cách sửa phần tử sau khi tạo.
+- **Copying at the input boundary:** `List.copyOf(lines)` creates an unmodifiable list matching the contents at creation time. Modifying the caller's original mutable list afterward does not alter `OrderDraft`'s list.
+- **Returning no mutable access path:** The getter returns a list that does not support `add`, `remove`, or `set`. No extra copy in the getter is needed in this specific case, because both the list and each `CartLine` have immutable state.
+- **Validating business invariants:** Each `CartLine` has a valid SKU, positive quantity, and non-negative unit price; `OrderDraft` requires a non-empty list. Callers cannot bypass these checks by mutating elements after creation.
 
-`List.copyOf` từ chối phần tử `null` bằng `NullPointerException`. Nó có thể tái sử dụng một danh sách vốn đã không sửa được thay vì luôn cấp phát một `List` khác; **bảo đảm cần dựa vào là nội dung danh sách không bị thay đổi qua nguồn mutable**, không phải hai biến có địa chỉ khác nhau.
+`List.copyOf` rejects `null` elements with `NullPointerException`. It may reuse a list that is already unmodifiable rather than always allocating another `List`; **the guarantee to rely on is that list contents cannot be changed through a mutable source**, not that two variables have different memory addresses.
 
-Ví dụ này chọn dữ liệu **bất biến sau khi tạo** vì phù hợp với một ảnh chụp dùng trong tính toán. Nếu nghiệp vụ cần giỏ hàng có thể thay đổi trong suốt phiên mua sắm, nên tạo một thành phần sở hữu giỏ mutable với các phương thức như `addItem`, `changeQuantity` và `removeItem`, rồi sinh `OrderDraft` bất biến khi bắt đầu checkout. Không nên cưỡng ép bất biến cho mọi đối tượng bằng mọi giá.
+This example chooses data that is **immutable after creation** because it suits a snapshot used in calculations. If the business needs a cart that changes throughout a shopping session, create a component owning a mutable cart with methods like `addItem`, `changeQuantity`, and `removeItem`, then produce an immutable `OrderDraft` when checkout starts. Do not force immutability onto every object at all costs.
 
-### 3.1. Kiểm thử việc tách quyền sở hữu với JUnit 5
+### 3.1. Testing Ownership Separation with JUnit 5
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -219,13 +219,13 @@ class OrderDraftTest {
 }
 ```
 
-Các test này kiểm chứng hợp đồng ranh giới sở hữu: **sửa nguồn đầu vào không sửa được snapshot**, getter không cho sửa danh sách và dữ liệu không hợp lệ bị từ chối. Chúng chưa chứng minh ứng dụng checkout xử lý thanh toán, lưu đơn hoặc gửi thông báo đúng; các phần đó cần kiểm thử riêng.
+These tests verify the ownership boundary contract: **mutating the input source cannot mutate the snapshot**, the getter forbids list modification, and invalid data is rejected. They do not yet prove that checkout processes payment, persists the order, or sends notifications properly; those parts require separate tests.
 
-Một test về bất biến nên kiểm tra **hành vi quan sát được** thay vì yêu cầu hai đối tượng phải có địa chỉ bộ nhớ khác nhau. API có thể tái sử dụng đối tượng bất biến mà vẫn giữ đúng hợp đồng.
+A test for immutability should check **observable behavior** rather than requiring two objects to have different memory addresses. An API may reuse an immutable object and still honor its contract.
 
-## 4. Java truyền tham số bằng giá trị, kể cả đối với tham chiếu
+## 4. Java Passes Arguments by Value, Including References
 
-Một ngộ nhận phổ biến là Java “truyền object theo tham chiếu”. Cách diễn đạt chính xác hơn: **Java luôn truyền đối số bằng giá trị**. Khi đối số là tham chiếu, giá trị được sao chép là **tham chiếu** đến đối tượng, nên cả bên gọi và bên được gọi có thể truy cập cùng đối tượng mutable.
+A common misconception is that Java "passes objects by reference." The more accurate statement is: **Java always passes arguments by value**. When an argument is a reference, the value copied is the **reference** to the object, so both caller and callee can access the same mutable object.
 
 ```java
 import java.util.List;
@@ -241,26 +241,26 @@ static void replaceList(List<String> items) {
 }
 ```
 
-Nếu người gọi giữ `List<String> cart = new ArrayList<>(List.of("SKU-A"))`:
+If the caller holds `List<String> cart = new ArrayList<>(List.of("SKU-A"))`:
 
-- Gọi `addItem(cart)` làm `cart` có thêm `"SKU-B"`, vì phương thức sửa **đối tượng được tham chiếu**.
-- Gọi `replaceList(cart)` không thay đổi biến `cart` của người gọi, vì phương thức chỉ **gán lại bản sao tham chiếu cục bộ** của tham số.
+- Calling `addItem(cart)` gives `cart` an added `"SKU-B"`, because the method mutates **the referenced object**.
+- Calling `replaceList(cart)` does not change the caller's `cart` variable, because the method only **reassigns its local copy of the parameter reference**.
 
-Sự khác biệt này hữu ích khi phân tích tác dụng phụ. Đừng chỉ hỏi “phương thức có trả giá trị mới không?”; hãy hỏi **“Nó có sửa đối tượng mà người gọi cũng đang giữ tham chiếu không?”**.
+This distinction helps when analyzing side effects. Do not merely ask "Does the method return a new value?"; ask **"Does it mutate an object to which the caller also holds a reference?"**.
 
-## 5. Bản sao nông, bản sao sâu và danh sách không cho sửa
+## 5. Shallow Copies, Deep Copies, and Unmodifiable Lists
 
-Không phải mọi cách “copy” đều tách quyền sở hữu ở mức cần thiết. Đặc biệt, **sao chép cấu trúc danh sách** và **sao chép các đối tượng nằm bên trong** là hai việc khác nhau.
+Not every "copy" separates ownership to the required degree. In particular, **copying the list structure** and **copying the objects inside it** are two different things.
 
-| Kỹ thuật | Đối tượng danh sách có độc lập không? | Phần tử bên trong có được sao chép không? | Điều cần lưu ý |
+| Technique | Is the list object independent? | Are inner elements copied? | What to watch out for |
 | --- | --- | --- | --- |
-| `List<T> alias = original` | Không | Không | Hai biến truy cập cùng `List` |
-| `new ArrayList<>(original)` | Có | Không | Bản sao **nông**: phần tử vẫn dùng chung tham chiếu |
-| `Collections.unmodifiableList(original)` | Không; đây là một **view** | Không | Không sửa qua view được, nhưng sửa `original` vẫn thấy trong view |
-| `List.copyOf(original)` | Nội dung danh sách được cố định với nguồn mutable | Không | Danh sách không sửa được; có thể tái sử dụng nguồn vốn đã bất biến |
-| Sao chép từng phần tử mutable | Tùy cách triển khai | Có, nếu được sao chép đầy đủ | Cần quy định rõ tầng nào cần sao chép |
+| `List<T> alias = original` | No | No | Both variables access the same `List` |
+| `new ArrayList<>(original)` | Yes | No | **Shallow** copy: elements still share references |
+| `Collections.unmodifiableList(original)` | No; it is a **view** | No | Cannot mutate via view, but edits to `original` show in view |
+| `List.copyOf(original)` | List contents isolated from mutable source | No | Unmodifiable list; may reuse an already immutable source |
+| Copying each mutable element | Depends on implementation | Yes, if copied thoroughly | Must define which layers need copying |
 
-### 5.1. Vì sao bản sao nông chưa bảo vệ được phần tử mutable?
+### 5.1. Why Doesn't a Shallow Copy Protect Mutable Elements?
 
 ```java
 import java.util.ArrayList;
@@ -291,13 +291,13 @@ line.setQuantity(10);
 System.out.println(copy.get(0).quantity()); // 10
 ```
 
-`copy` là danh sách không cho sửa cấu trúc nhưng **phần tử `MutableLine` vẫn là đối tượng chung**. Người giữ tham chiếu `line` có thể thay đổi `quantity`, và `copy.get(0)` quan sát thấy giá trị mới.
+`copy` is structurally unmodifiable, yet **the `MutableLine` element is still a shared object**. Someone holding the `line` reference can change `quantity`, and `copy.get(0)` observes the new value.
 
-Nếu cần snapshot thực sự, ta có thể chuyển phần tử sang kiểu giá trị bất biến như `record CartLine(...)`, hoặc tạo bản sao độc lập của từng phần tử và những đối tượng con mutable mà phần tử sở hữu.
+If a true snapshot is needed, switch elements to an immutable value type such as `record CartLine(...)`, or create independent copies of each element and any mutable sub-objects the element owns.
 
-**Không nên kết luận “đã dùng `List.copyOf` nên toàn bộ object graph là bất biến”.** Nó chỉ bảo đảm tính không sửa được của **cấu trúc danh sách được trả về**, cùng ranh giới snapshot ở cấp danh sách.
+**Do not conclude "I used `List.copyOf`, so the entire object graph is immutable."** It only guarantees immutability of **the returned list structure**, plus a snapshot boundary at the list level.
 
-### 5.2. Vì sao `Collections.unmodifiableList` có thể gây bất ngờ?
+### 5.2. Why Can `Collections.unmodifiableList` Be Surprising?
 
 ```java
 import java.util.ArrayList;
@@ -311,25 +311,25 @@ source.add("B");
 System.out.println(view); // [A, B]
 ```
 
-`view.add("C")` sẽ ném `UnsupportedOperationException`, nhưng `view` vẫn phản ánh thay đổi từ `source`. Đây là một **lớp vỏ không cho sửa qua đường truy cập đó**, không phải ảnh chụp độc lập.
+`view.add("C")` throws `UnsupportedOperationException`, yet `view` still reflects changes from `source`. It is a **wrapper that disallows mutation through that access path**, not an independent snapshot.
 
-Nếu yêu cầu là một bản snapshot, hãy dùng `List.copyOf(source)` khi phần tử phù hợp, hoặc `Collections.unmodifiableList(new ArrayList<>(source))` khi cần giữ cách tương thích với các phiên bản Java cũ (vẫn là sao chép nông).
+If the requirement is a snapshot, use `List.copyOf(source)` when elements fit, or `Collections.unmodifiableList(new ArrayList<>(source))` when compatibility with older Java versions is needed (still a shallow copy).
 
-## 6. `final`, `record` và mảng: những giới hạn cần biết
+## 6. `final`, `record`, and Arrays: Limits You Need to Know
 
-### 6.1. `final` bảo vệ biến tham chiếu, không đóng băng đối tượng
+### 6.1. `final` Protects the Reference Variable, Not Freezing the Object
 
 ```java
 final List<String> tags = new ArrayList<>();
-tags.add("paid");   // Hợp lệ: sửa đối tượng được tham chiếu.
-// tags = new ArrayList<>(); // Không hợp lệ: gán lại biến final.
+tags.add("paid");   // Valid: mutates the referenced object.
+// tags = new ArrayList<>(); // Invalid: reassigning a final variable.
 ```
 
-Tương tự, một trường `private final List<String> tags` chỉ giữ tham chiếu không bị gán lại; nếu nó trỏ tới `ArrayList`, danh sách vẫn thay đổi qua phương thức hoặc alias khác.
+Similarly, a `private final List<String> tags` field only prevents the reference from being reassigned; if it points to an `ArrayList`, the list can still change through methods or other aliases.
 
-### 6.2. `record` không tự tạo bất biến sâu
+### 6.2. `record` Does Not Automatically Provide Deep Immutability
 
-`record` cho ta trường `private final` và các accessor cùng `equals`, `hashCode`, `toString` mặc định, nhưng nếu thành phần là mảng hoặc đối tượng mutable, dữ liệu vẫn có thể thay đổi.
+A `record` gives `private final` fields, accessors, and default `equals`, `hashCode`, and `toString`, but if a component is an array or mutable object, the data can still be mutated.
 
 ```java
 record Scores(int[] values) {}
@@ -343,9 +343,9 @@ System.out.println(scores.values()[0]); // 99
 scores.values()[1] = 88;
 ```
 
-`record` ở đây giữ **tham chiếu đến mảng**, và accessor mặc định trả chính tham chiếu đó. Vì mảng mutable, hai phía đều có thể sửa.
+Here `record` holds a **reference to the array**, and the default accessor returns that exact reference. Because arrays are mutable, both sides can edit it.
 
-Nếu thực sự cần sở hữu một snapshot của mảng, phải sao chép cả lúc **nhận vào** lẫn lúc **trả ra**:
+If you truly need to own a snapshot of an array, copy it both on **input** and on **output**:
 
 ```java
 import java.util.Objects;
@@ -363,21 +363,21 @@ record SafeScores(int[] values) {
 }
 ```
 
-Trong **compact canonical constructor** của `record`, Java tự gán trường từ tham số sau phần thân constructor; việc gán `values = values.clone()` bảo đảm trường nhận mảng đã sao chép. Accessor `values()` trả mảng mới nên người gọi không lấy được mảng nội bộ để sửa trực tiếp.
+In a `record`'s **compact canonical constructor**, Java automatically assigns fields from parameters after the constructor body; assigning `values = values.clone()` ensures the field receives the copied array. The `values()` accessor returns a new array so callers cannot obtain and directly mutate the internal array.
 
-**Lưu ý:** Mảng số nguyên ở ví dụ chỉ chứa giá trị nguyên thủy. Nếu là mảng các đối tượng mutable, `clone()` vẫn chỉ tạo **bản sao nông** của mảng; cần xem xét sao chép cả các phần tử.
+**Note:** The integer array in the example holds only primitive values. For an array of mutable objects, `clone()` still creates only a **shallow copy** of the array; consider copying the elements as well.
 
-### 6.3. Khi nào không cần copy?
+### 6.3. When Is Copying Unnecessary?
 
-Sao chép mọi thứ vô điều kiện có thể tạo nhiều cấp phát và chi phí xử lý. Khi dữ liệu thật sự bất biến, ví dụ `String` hoặc một `record` chỉ gồm các giá trị bất biến, nhiều thành phần có thể dùng chung đối tượng mà không lo nó bị sửa.
+Unconditionally copying everything creates extra allocations and processing overhead. When data is genuinely immutable—such as `String` or a `record` composed purely of immutable values—multiple components can share the object without worrying about mutation.
 
-Một số trường hợp phù hợp để **mượn tham chiếu (borrowing)** theo quy ước là thao tác nội bộ ngắn, có ranh giới rõ, không lưu giữ tham chiếu sau lời gọi và không sửa đối tượng. Tuy nhiên Java không cưỡng chế quy tắc “không giữ lại tham chiếu”; API công khai nên diễn đạt rõ hoặc tránh dựa vào thỏa thuận mong manh.
+Some cases suit **borrowing a reference** by convention: short internal operations with clear boundaries that neither retain the reference after the call nor mutate the object. However, Java does not enforce a "do not retain reference" rule; public APIs should express contracts clearly or avoid relying on fragile agreements.
 
-## 7. Quyền sở hữu và đồng thời: khi nhiều luồng cùng truy cập
+## 7. Ownership and Concurrency: When Multiple Threads Access Together
 
-Tham chiếu dùng chung trở nên đặc biệt đáng chú ý khi có **nhiều luồng (threads)**. Một luồng đọc trong lúc luồng khác sửa cùng trạng thái mutable có thể gây **data race**, quan sát trạng thái không nhất quán hoặc làm hỏng bất biến.
+Shared references become especially critical when **multiple threads** exist. One thread reading while another mutates the same mutable state can cause a **data race**, inconsistent state observation, or broken invariants.
 
-Ví dụ bộ đếm tồn kho:
+Inventory counter example:
 
 ```java
 final class UnsafeStock {
@@ -393,9 +393,9 @@ final class UnsafeStock {
 }
 ```
 
-Hai luồng cùng gọi `reserveOne()` có thể đều đọc `available > 0` trước khi luồng nào giảm giá trị, rồi cả hai đều cho rằng mình giữ được hàng. `available--` là một chuỗi thao tác đọc–tính–ghi, **không tự động nguyên tử**. Sự cố phụ thuộc lịch thực thi, nên chạy thử vài lần không xuất hiện lỗi cũng không chứng minh an toàn.
+Two threads calling `reserveOne()` can both read `available > 0` before either decrements the value, and both think they reserved the item. `available--` is a read–compute–write sequence and is **not automatically atomic**. Failures depend on execution scheduling, so running a test a few times without seeing a bug does not prove safety.
 
-Nếu tất cả thao tác liên quan được thực hiện trên **cùng một instance trong cùng JVM**, có thể đồng bộ toàn bộ bước kiểm tra và cập nhật:
+If all relevant operations run on **the same instance within the same JVM**, you can synchronize the entire check-and-update step:
 
 ```java
 final class SynchronizedStock {
@@ -416,105 +416,105 @@ final class SynchronizedStock {
 }
 ```
 
-`synchronized` trên hai phương thức instance sử dụng monitor của **cùng đối tượng**. Khi tất cả đường truy cập `available` đều tuân theo monitor đó, bước “kiểm tra còn hàng rồi giảm số lượng” trở thành một thao tác không bị hai luồng xen vào nhau trên instance này; các lần đọc qua `available()` cũng được đồng bộ.
+`synchronized` on the two instance methods uses the monitor of **the same object**. When every access path to `available` respects that monitor, the "check stock then decrement" step becomes an operation that two threads cannot interleave on this instance; reads through `available()` are also synchronized.
 
-Nhưng giới hạn rất quan trọng: **khóa của một instance trong một JVM không phối hợp được nhiều instance hoặc nhiều máy chủ**. Nếu tồn kho được chia sẻ qua cơ sở dữ liệu và nhiều ứng dụng cùng cập nhật, cần thiết kế giao dịch, cập nhật có điều kiện, locking hoặc cơ chế cạnh tranh phù hợp **tại nơi sở hữu dữ liệu thực**.
+Yet an important limitation remains: **a single instance's lock in one JVM does not coordinate multiple instances or multiple servers**. If inventory is shared in a database and multiple applications update it, you need transactions, conditional updates, locking, or appropriate contention mechanisms **where the true data is owned**.
 
-### Những nhầm lẫn về concurrency
+### Common Concurrency Confusions
 
-- `volatile int available` hỗ trợ **khả năng nhìn thấy** thay đổi và quy tắc thứ tự bộ nhớ của truy cập volatile, nhưng **không biến** chuỗi `if (available > 0) available--` thành một thao tác nguyên tử.
-- `ConcurrentHashMap` giúp nhiều thao tác trên map an toàn hơn khi chạy đồng thời; nhưng chuỗi “`get` rồi `put`” vẫn có thể sai nếu cần một thao tác nguyên tử. Khi phù hợp, dùng `compute`, `putIfAbsent` hoặc thao tác nguyên tử được API hỗ trợ.
-- `List.copyOf` ngăn sửa cấu trúc danh sách qua danh sách nhận được; nếu phần tử là mutable và bị chia sẻ, vấn đề tranh chấp vẫn tồn tại.
-- `final` không thay thế cho đồng bộ khi các trường bên trong tham chiếu đến trạng thái mutable.
-- Một đối tượng bất biến cũng phải được **khởi tạo và công bố an toàn**; tránh để `this` thoát ra khi constructor chưa hoàn tất.
+- `volatile int available` provides **visibility** of changes and volatile memory-ordering guarantees, but does **not turn** `if (available > 0) available--` into an atomic operation.
+- `ConcurrentHashMap` makes many map operations safer under concurrency; however, a "`get` then `put`" sequence can still be wrong when an atomic operation is needed. Where appropriate, use `compute`, `putIfAbsent`, or atomic operations provided by the API.
+- `List.copyOf` prevents structural edits through the returned list; if elements are mutable and shared, race conditions remain.
+- `final` is no substitute for synchronization when internal fields reference mutable state.
+- Even an immutable object must be **safely constructed and published**; avoid letting `this` escape before the constructor finishes.
 
-Quyền sở hữu rõ ràng giảm bề mặt cần đồng bộ: thay vì để nhiều nơi sửa chung một đối tượng, có thể giao toàn bộ thay đổi cho một thành phần, còn các bên khác nhận snapshot bất biến hoặc gửi **yêu cầu thao tác** cho chủ sở hữu trạng thái.
+Clear ownership shrinks the synchronization surface: instead of letting many places mutate the same object, delegate all mutations to one component while others receive immutable snapshots or send **operation requests** to the state owner.
 
-## 8. Các mô hình quyền sở hữu thường gặp
+## 8. Common Ownership Patterns
 
-Không có một cách quản lý tham chiếu phù hợp cho mọi hệ thống. Một số mô hình hữu ích:
+No single reference-management strategy fits every system. Several patterns are useful:
 
-| Mô hình | Cách hoạt động | Khi phù hợp | Điều cần kiểm tra |
+| Pattern | How it works | When appropriate | What to check |
 | --- | --- | --- | --- |
-| **Sở hữu riêng (exclusive ownership theo quy ước)** | Một thành phần quản lý đối tượng mutable; không để lộ đường sửa trực tiếp | Aggregate nghiệp vụ, bộ tích lũy nội bộ | Có alias đi ra ngoài qua getter/callback không? |
-| **Snapshot bất biến** | Tạo dữ liệu không thể sửa từ nơi sử dụng | DTO đọc, báo cáo, dữ liệu chuyển giữa các bước | Thành phần con có thật sự bất biến không? |
-| **Chia sẻ chỉ đọc** | Nhiều nơi truy cập dữ liệu không đổi | Bảng cấu hình đã xác thực, hằng số nghiệp vụ | Có nơi nào còn giữ tham chiếu có thể sửa không? |
-| **Chia sẻ mutable có phối hợp** | Các bên cùng dùng trạng thái, mọi thay đổi theo cơ chế đồng bộ và giao dịch | Cache, hàng đợi, bộ đếm hoặc kho dữ liệu chung | Có đường cập nhật nào bỏ qua cơ chế phối hợp không? |
-| **Chuyển giao quyền quản lý theo quy ước** | Bên gọi bàn giao đối tượng và cam kết không sửa/dùng lại | Buffer hoặc cấu trúc hiệu năng cao có hợp đồng chặt | Java không tự cưỡng chế; ai chịu trách nhiệm khi vi phạm? |
+| **Exclusive ownership (by convention)** | One component manages a mutable object; exposes no direct mutation path | Business aggregates, internal accumulators | Can any alias escape via getters/callbacks? |
+| **Immutable snapshot** | Produces data unmodifiable by consumers | Read DTOs, reports, data passed between stages | Are sub-components truly immutable? |
+| **Read-only sharing** | Multiple consumers access unchanging data | Validated config tables, domain constants | Does anything still keep a mutable reference? |
+| **Coordinated mutable sharing** | Parties share state; all edits go through synchronization and transactions | Caches, queues, counters, or shared stores | Does any update path bypass coordination? |
+| **Ownership handoff (by convention)** | Caller hands over an object and promises not to modify/reuse it | Buffers or high-performance structures with strict contracts | Java does not enforce it; who is responsible on violation? |
 
-Không nên dựa vào **ý định ngầm** kiểu “hàm này chắc sẽ không sửa danh sách” nếu dữ liệu đi qua nhiều module và được lưu lâu dài. Khi cần hợp đồng mạnh, thường an toàn hơn nếu API chỉ nhận **giá trị bất biến** hoặc chủ sở hữu thực hiện copy ở ranh giới.
+Do not rely on **implicit intent** such as "this function probably won't mutate the list" when data crosses multiple modules and lives long. When strong guarantees are needed, it is usually safer for APIs to accept only **immutable values** or for the owner to copy at the boundary.
 
-### Sơ đồ mô hình ranh giới trạng thái
+### State Boundary Model Diagram
 
 ```mermaid
 flowchart LR
-    UI["UI / nguồn dữ liệu mutable"] -->|Tạo bản chụp| D["OrderDraft bất biến"]
-    D -->|Đọc| C["Calculator"]
-    D -->|Đọc| V["Validator"]
-    D -->|Dữ liệu kết quả| S["Checkout Service"]
-    S -->|Yêu cầu thay đổi| R["Repository / chủ sở hữu trạng thái lưu trữ"]
+    UI["UI / mutable data source"] -->|Create snapshot| D["Immutable OrderDraft"]
+    D -->|Read| C["Calculator"]
+    D -->|Read| V["Validator"]
+    D -->|Result data| S["Checkout Service"]
+    S -->|Request change| R["Repository / owner of persisted state"]
 ```
 
-Sơ đồ minh họa một lựa chọn thiết kế: UI có thể duy trì giỏ hàng mutable, còn phần tính toán checkout nhận một snapshot nhất quán. Repository quản lý việc cập nhật dữ liệu lưu trữ theo hợp đồng. Nếu nghiệp vụ yêu cầu dữ liệu luôn mới nhất ở từng thời điểm, một snapshot cố định có thể chưa đủ và cần kiểm tra lại trạng thái trước khi cam kết giao dịch.
+The diagram illustrates one design choice: the UI may maintain a mutable cart, while checkout calculation receives a consistent snapshot. The repository manages updates to persisted data under contract. If business rules demand the freshest data at every instant, a fixed snapshot may not suffice and state must be re-checked before committing the transaction.
 
-## 9. Những đánh đổi và giới hạn thực tế
+## 9. Practical Trade-offs and Limits
 
-**Sao chép nhiều làm tăng chi phí.** `List.copyOf`, `clone` và deep copy có thể tạo thêm cấp phát, sử dụng bộ nhớ và CPU. Nếu dữ liệu rất lớn, sao chép liên tục có thể làm hiệu năng hoặc độ trễ xấu đi. Trong hệ thống thực tế, hãy chọn ranh giới cần snapshot và đo tác động trước khi tối ưu.
+**Excessive copying raises cost.** `List.copyOf`, `clone`, and deep copies add allocations, memory usage, and CPU work. If data is huge, constant copying can degrade performance or latency. In real systems, choose boundaries that actually need snapshots and measure impact before optimizing.
 
-**Bất biến không có nghĩa dữ liệu luôn mới.** Snapshot giúp nhất quán trong một bước xử lý, nhưng có thể trở nên cũ so với trạng thái bên ngoài. Ví dụ, giá sản phẩm đã được chụp lại trong `OrderDraft` không tự phản ánh thay đổi giá sau đó. Nghiệp vụ phải quyết định thời điểm “chốt giá”, thời điểm xác nhận tồn kho và hành vi khi dữ liệu thay đổi.
+**Immutability does not mean data is always fresh.** Snapshots provide consistency within a processing step, yet can become stale relative to external state. For instance, product prices captured inside `OrderDraft` do not automatically reflect subsequent price changes. The business must decide when prices are "locked in," when inventory is confirmed, and how to behave if data changes.
 
-**Đóng gói không tự giải quyết nhất quán phân tán.** Một lớp có API rõ nhưng lưu dữ liệu ở cơ sở dữ liệu chung vẫn cần cơ chế transaction, version hoặc kiểm soát cập nhật đồng thời giữa nhiều tiến trình.
+**Encapsulation does not solve distributed consistency by itself.** A class with a clean API that persists data to a shared database still needs transactions, versioning, or concurrent-update controls across processes.
 
-**Immutable wrapper không đồng nghĩa với deep immutability.** `Collections.unmodifiableList` là view và `List.copyOf` chỉ cố định cấu trúc danh sách, không biến phần tử mutable thành bất biến.
+**An immutable wrapper is not the same as deep immutability.** `Collections.unmodifiableList` is a view, and `List.copyOf` only fixes the list structure—it does not make mutable elements immutable.
 
-**Dùng chung dữ liệu có thể có lợi.** Cấu hình đã khởi tạo, chuỗi và các kiểu giá trị bất biến có thể được tái sử dụng hiệu quả. Không cần tạo bản sao chỉ vì có nhiều biến tham chiếu tới cùng một đối tượng.
+**Sharing data can be beneficial.** Initialized configurations, strings, and immutable value types can be reused efficiently. There is no need to make copies merely because multiple variables reference the same object.
 
-Khi chọn phương án, đặt câu hỏi **“Thành phần nào phải được phép thay đổi dữ liệu này, và bên còn lại cần một snapshot hay một nguồn dữ liệu đang sống?”**. Câu trả lời quyết định việc copy, API truy cập, đồng bộ và kiểm thử.
+When choosing a strategy, ask **"Which component must be allowed to change this data, and do the other parties need a snapshot or a live data source?"**. The answer dictates copying, access APIs, synchronization, and tests.
 
-## 10. Checklist khi review mã có trạng thái dùng chung
+## 10. Checklist When Reviewing Code with Shared State
 
-1. **Ai tạo và ai sở hữu dữ liệu?** Thành phần nào chịu trách nhiệm bảo toàn bất biến và quản lý vòng đời?
-2. **Dữ liệu có mutable không?** Phân biệt trường `final` với đối tượng được tham chiếu; kiểm tra cả thành phần con.
-3. **Tham chiếu có thoát ra ngoài không?** Constructor giữ nguyên danh sách từ caller? Getter trả thẳng collection hoặc mảng mutable? Callback giữ tham chiếu sau lời gọi?
-4. **Có hợp đồng sao chép rõ không?** Dùng view, shallow copy hay deep copy? Bên sử dụng có hiểu được mức bảo đảm?
-5. **Giá trị có thể thay đổi ngoài ý định không?** Việc tính toán lặp lại có cho kết quả khác dù API không cho sửa?
-6. **Có nhiều luồng hoặc tiến trình không?** Mọi cập nhật trạng thái có được phối hợp đúng ở nơi sở hữu thật không?
-7. **Có kiểm thử các đường rò rỉ không?** Thử sửa nguồn sau khi truyền vào, thử sửa kết quả getter, thử phần tử mutable và trường hợp đồng thời có rủi ro.
-8. **Chi phí và độ mới có phù hợp không?** Snapshot đủ mới cho nghiệp vụ? Copy có gây chi phí đáng kể không?
-9. **Có thể giảm số chủ thể được quyền sửa không?** Đưa thao tác thay đổi qua phương thức nghiệp vụ rõ ràng thay vì công bố danh sách hoặc trường mutable.
+1. **Who creates and who owns the data?** Which component is responsible for preserving invariants and managing lifecycle?
+2. **Is the data mutable?** Distinguish `final` fields from referenced objects; inspect nested components as well.
+3. **Do references escape?** Does the constructor retain a caller's list? Does a getter return a mutable collection or array directly? Do callbacks retain references after the call?
+4. **Is the copy contract clear?** Is it a view, shallow copy, or deep copy? Do consumers understand the guarantee level?
+5. **Can values change unexpectedly?** Could repeated calculations yield different results even though the API exposes no mutators?
+6. **Are there multiple threads or processes?** Are all state updates properly coordinated at the true owner?
+7. **Are leak paths tested?** Test mutating the input after passing it in, mutating getter results, mutable elements, and risky concurrency cases.
+8. **Do cost and freshness fit?** Is the snapshot fresh enough for business rules? Does copying incur significant overhead?
+9. **Can we reduce how many actors are allowed to mutate?** Route changes through explicit business methods instead of exposing mutable lists or fields.
 
-## 11. Bài tập tự đánh giá
+## 11. Self-Assessment Exercises
 
-**Câu 1.** Một lớp có trường `private final List<String> roles`, constructor nhận `List<String> roles` rồi gán `this.roles = roles`. Vì sao chưa thể kết luận danh sách vai trò an toàn?
+**Question 1.** A class has a `private final List<String> roles` field, and its constructor takes `List<String> roles` and assigns `this.roles = roles`. Why can you not conclude the role list is safe?
 
-*Gợi ý:* `final` chỉ ngăn gán lại trường; caller có thể giữ tham chiếu `roles` và thay đổi `ArrayList`. Cần xác định hợp đồng sở hữu hoặc tạo snapshot ở constructor.
+*Hint:* `final` only prevents reassigning the field; the caller may still hold the `roles` reference and mutate the `ArrayList`. Define an ownership contract or create a snapshot in the constructor.
 
-**Câu 2.** Đoạn `List<MutableLine> copy = List.copyOf(source)` có bảo đảm số lượng của từng dòng hàng không thay đổi không?
+**Question 2.** Does `List<MutableLine> copy = List.copyOf(source)` guarantee that each order line's quantity cannot change?
 
-*Gợi ý:* Không, nếu `MutableLine` là đối tượng mutable còn bị chia sẻ. `List.copyOf` chỉ cố định cấu trúc danh sách, không sao chép sâu từng phần tử.
+*Hint:* No, if `MutableLine` is a mutable object still shared elsewhere. `List.copyOf` only fixes the list structure; it does not deep-copy each element.
 
-**Câu 3.** Vì sao `Collections.unmodifiableList(source)` có thể hiển thị thêm phần tử sau khi nguồn `source` được sửa?
+**Question 3.** Why can `Collections.unmodifiableList(source)` display additional elements after `source` is modified?
 
-*Gợi ý:* Nó là **view** không cho sửa qua view, không phải snapshot. Nó vẫn phản ánh trạng thái của danh sách nguồn.
+*Hint:* It is a **view** disallowing edits through the view, not a snapshot. It still reflects the state of the underlying list.
 
-**Câu 4.** Trong `record Scores(int[] values) {}`, vì sao có thể sửa `scores.values()[0]`? Có thể làm gì để bảo vệ dữ liệu?
+**Question 4.** In `record Scores(int[] values) {}`, why is it possible to modify `scores.values()[0]`? What can be done to protect the data?
 
-*Gợi ý:* Mảng là mutable; record lưu và trả tham chiếu mảng. Sao chép mảng tại constructor và getter, hoặc thay bằng kiểu dữ liệu bất biến phù hợp.
+*Hint:* Arrays are mutable; the record stores and returns the array reference. Copy the array in both constructor and getter, or switch to an appropriate immutable data type.
 
-**Câu 5.** Hai luồng gọi `reserveOne()` trên cùng một `UnsafeStock`. Vì sao cả hai có thể cùng nhận `true` dù chỉ còn một sản phẩm?
+**Question 5.** Two threads call `reserveOne()` on the same `UnsafeStock`. Why can both receive `true` even when only one item remains?
 
-*Gợi ý:* Đọc điều kiện và giảm số lượng là chuỗi thao tác không nguyên tử. Cần đồng bộ toàn bộ bước kiểm tra–cập nhật hoặc sử dụng cơ chế nguyên tử phù hợp.
+*Hint:* Reading the condition and decrementing the count is a non-atomic sequence of operations. Synchronize the entire check-and-update step or use an appropriate atomic mechanism.
 
-**Câu 6.** Dùng `synchronized` trên một instance `SynchronizedStock` có bảo đảm không bán quá hàng nếu ba máy chủ cùng quản lý một bảng tồn kho không?
+**Question 6.** Does using `synchronized` on a `SynchronizedStock` instance guarantee against overselling if three servers jointly manage one inventory table?
 
-*Gợi ý:* Không. Monitor Java chỉ phối hợp các luồng cùng dùng một instance trong một JVM. Cần cơ chế kiểm soát cạnh tranh tại cơ sở dữ liệu hoặc hệ thống sở hữu tồn kho.
+*Hint:* No. A Java monitor only coordinates threads sharing one instance in a single JVM. Contention control is needed at the database or inventory-owning system.
 
-**Câu 7.** Vì sao không nên luôn deep copy toàn bộ object graph mỗi lần truyền tham số?
+**Question 7.** Why shouldn't you always deep-copy an entire object graph on every parameter pass?
 
-*Gợi ý:* Có chi phí bộ nhớ, CPU và độ phức tạp. Chỉ copy theo ranh giới sở hữu và mức bảo đảm cần thiết; dữ liệu bất biến có thể dùng chung an toàn khi được khởi tạo, công bố đúng cách.
+*Hint:* It incurs memory, CPU, and complexity costs. Copy only across ownership boundaries at the required guarantee level; immutable data can be shared safely once properly constructed and published.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Tham chiếu dùng chung chỉ trở thành rủi ro lớn khi nhiều bên có thể thay đổi cùng trạng thái mà thiếu hợp đồng và cơ chế phối hợp rõ ràng.** Trong Java, việc gán biến, truyền tham số, sử dụng `final` hoặc `record` không tự động tạo quyền sở hữu độc quyền và không tự tạo bất biến sâu.
+**Shared references become a major risk only when multiple parties can mutate the same state without a clear contract and coordination mechanism.** In Java, variable assignment, parameter passing, `final`, and `record` do not automatically grant exclusive ownership or deep immutability.
 
-Hãy thiết kế ranh giới dữ liệu dựa trên người **sở hữu quyền thay đổi**, người **chỉ cần đọc**, và thời điểm cần **snapshot ổn định**. Dùng đóng gói, validation, defensive copy, kiểu bất biến và đồng bộ đúng nơi; đồng thời xem xét chi phí copy và độ mới của dữ liệu. Khi các quy tắc sở hữu được thể hiện trong API và kiểm thử, mã nguồn sẽ **dễ hiểu, dễ kiểm chứng và đáng tin cậy hơn** khi hệ thống phát triển.
+Design data boundaries around who **owns mutation rights**, who **only needs to read**, and when a **stable snapshot** is required. Apply encapsulation, validation, defensive copying, immutable types, and synchronization in the right places, while weighing copying costs and data freshness. When ownership rules are reflected in APIs and tests, code becomes **easier to understand, easier to verify, and more reliable** as the system grows.

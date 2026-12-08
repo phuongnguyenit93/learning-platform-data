@@ -1,16 +1,16 @@
-# Biểu diễn lý do từ chối thay vì chỉ trả về boolean
+# Expressing Rejection Reasons Instead of Returning Only a Boolean
 
-Trong Domain-Driven Design (DDD), nhiều quyết định nghiệp vụ không chỉ cần trả lời “được” hay “không”. Khi một yêu cầu bị từ chối, người dùng, application service hoặc một quy trình khác thường cần biết **vì sao quyết định đó không được chấp nhận** để có thể sửa dữ liệu, chọn hành động tiếp theo, giải thích kết quả hoặc ghi nhận kiểm toán.
+In Domain-Driven Design (DDD), many business decisions require more than a simple "yes" or "no." When a request is rejected, users, application services, or downstream workflows often need to know **why the decision was denied** so they can fix input data, choose the next action, explain the outcome, or record an audit trail.
 
-Một phương thức chỉ trả về `boolean` có thể đủ cho một điều kiện nội bộ đơn giản. Nhưng nếu kết quả là một quyết định nghiệp vụ có ý nghĩa, chẳng hạn duyệt tín dụng, áp dụng khuyến mãi, xác nhận đơn hoặc cho phép hoàn tiền, chỉ trả về `true`/`false` thường làm mất thông tin quan trọng.
+A method returning only `boolean` can suffice for a simple internal check. However, when the outcome represents a meaningful business decision—such as credit approval, promotion eligibility, order confirmation, or refund authorization—returning only `true`/`false` discards critical information.
 
-Nguyên tắc là **biểu diễn kết quả và lý do từ chối bằng một kiểu dữ liệu có ngữ nghĩa**. Hãy giữ boolean cho câu hỏi thực sự chỉ cần đúng/sai; dùng kết quả có cấu trúc khi caller cần hiểu, xử lý hoặc trình bày lý do.
+The principle is to **represent outcomes and rejection reasons with a semantically meaningful data type**. Reserve booleans for questions that genuinely only need true/false; use structured results whenever callers need to understand, act on, or present the reasons.
 
-## 1. Hạn chế của kết quả boolean
+## 1. Limitations of Boolean Results
 
-### 1.1. Boolean cho biết kết quả nhưng không giải thích quyết định
+### 1.1. Booleans Report the Outcome Without Explaining the Decision
 
-Ví dụ:
+Example:
 
 ~~~java
 public boolean canApprove(CreditRequest request) {
@@ -20,58 +20,58 @@ public boolean canApprove(CreditRequest request) {
 }
 ~~~
 
-Khi phương thức trả về false, caller không biết:
+When this method returns `false`, the caller does not know:
 
-- Số tiền yêu cầu vượt hạn mức?
-- Tài khoản đang bị khóa?
-- Khách hàng chưa hoàn tất xác minh?
-- Có nhiều điều kiện cùng không đạt?
-- Điều kiện nào người dùng có thể khắc phục?
-- Có cần nhân viên xem xét thủ công không?
+- Did the requested amount exceed the credit limit?
+- Is the account blocked?
+- Has the customer not completed verification?
+- Did multiple conditions fail simultaneously?
+- Which condition can the user fix?
+- Does this need manual review by staff?
 
-Caller thường phải chạy lại từng điều kiện ở nơi khác để tạo thông báo. Khi đó quy tắc bị lặp, có nguy cơ khác nhau giữa nơi quyết định và nơi giải thích.
+Callers often end up re-running each check elsewhere just to construct an error message. That duplicates rules and risks divergence between where the decision is made and where it is explained.
 
-### 1.2. Boolean khuyến khích suy đoán nguyên nhân
+### 1.2. Booleans Encourage Guessing the Cause
 
 ~~~java
 if (!policy.canApprove(request)) {
     if (request.amount().compareTo(availableCredit) > 0) {
-        showMessage("Vượt hạn mức");
+        showMessage("Over credit limit");
     } else if (accountBlocked) {
-        showMessage("Tài khoản bị khóa");
+        showMessage("Account is blocked");
     } else {
-        showMessage("Không đủ điều kiện");
+        showMessage("Not eligible");
     }
 }
 ~~~
 
-Đoạn code hiển thị đang tự tái hiện logic của policy. Nếu policy thay đổi thứ tự hoặc thêm điều kiện, thông báo có thể không còn khớp với quyết định thực tế.
+The presentation code is re-implementing the policy's logic. If the policy changes check order or adds a new condition, displayed messages may no longer match the actual decision.
 
-Một nguồn duy nhất nên chịu trách nhiệm đánh giá điều kiện và tạo lý do. Application layer chỉ nên chuyển kết quả đó đến giao diện, API hoặc quy trình tiếp theo.
+A single source of truth should evaluate conditions and produce reasons. The application layer should simply forward that outcome to the UI, API, or next workflow step.
 
-### 1.3. Boolean không thể diễn đạt nhiều loại kết quả
+### 1.3. Booleans Cannot Express Multiple Outcome Types
 
-Trong nghiệp vụ, kết quả có thể gồm:
+In business workflows, outcomes may include:
 
-- Được chấp thuận.
-- Bị từ chối vì một lý do cụ thể.
-- Bị từ chối vì nhiều lý do độc lập.
-- Chưa thể quyết định vì thiếu dữ liệu.
-- Cần người có thẩm quyền xem xét.
-- Yêu cầu xung đột với trạng thái hiện tại.
+- Approved.
+- Rejected for one specific reason.
+- Rejected for multiple independent reasons.
+- Undetermined due to missing data.
+- Requires review by an authorized person.
+- Request conflicts with current state.
 
-Không phải mọi trường hợp đều nên gộp thành false. Ví dụ, “không đủ hạn mức” là một quyết định nghiệp vụ đã có kết luận; “không thể kết nối dịch vụ kiểm tra tín dụng” là lỗi kỹ thuật khiến hệ thống chưa thể kết luận.
+Not all of these cases should collapse into `false`. For example, "insufficient credit limit" is a conclusive business decision; "credit check service unreachable" is a technical error preventing the system from reaching a conclusion.
 
-## 2. Khi nào boolean vẫn phù hợp?
+## 2. When Is a Boolean Still Appropriate?
 
-Không cần thay mọi boolean bằng một hệ thống Result phức tạp. Boolean vẫn phù hợp khi:
+There is no need to replace every boolean with a complex Result hierarchy. A boolean remains appropriate when:
 
-- Câu hỏi chỉ phục vụ một nhánh điều khiển nội bộ.
-- Caller không cần giải thích hoặc xử lý khác nhau theo nguyên nhân.
-- Điều kiện là một predicate đơn giản, ổn định và không có ngữ nghĩa từ chối riêng.
-- Kết quả không được trình bày cho người dùng hoặc ghi nhận như một quyết định nghiệp vụ.
+- The question only drives an internal control branch.
+- Callers do not need explanations or distinct handling by cause.
+- The condition is a simple, stable predicate with no dedicated rejection semantics.
+- The outcome is not displayed to users or logged as a business decision.
 
-Ví dụ:
+Examples:
 
 ~~~java
 public boolean isEmpty() {
@@ -84,22 +84,22 @@ public boolean contains(ProductId productId) {
 }
 ~~~
 
-Đây là các câu hỏi về thuộc tính hoặc phép kiểm tra đơn giản. Caller chỉ cần kết quả đúng/sai.
+These are simple property checks or queries. Callers only need true or false.
 
-Ngược lại, nếu canRefund() được dùng để quyết định có cho phép hoàn tiền và giao diện cần hiển thị nguyên nhân từ chối, hãy cân nhắc một phương thức như evaluateRefund() trả về kết quả có ngữ nghĩa.
+By contrast, if `canRefund()` decides whether a refund is permitted and the UI must show why it was denied, consider a method like `evaluateRefund()` returning a semantically rich result.
 
-## 3. Biểu diễn quyết định bằng kết quả có ngữ nghĩa
+## 3. Representing Decisions with Semantic Result Types
 
-### 3.1. Tách kết quả chấp thuận và từ chối
+### 3.1. Separating Accepted and Rejected Outcomes
 
-Một kiểu kết quả có thể mô tả rõ hai nhánh:
+A result type can explicitly model both branches:
 
-- **Accepted / Approved:** yêu cầu được chấp thuận.
-- **Rejected / Denied:** yêu cầu bị từ chối và có ít nhất một lý do.
+- **Accepted / Approved:** the request is approved.
+- **Rejected / Denied:** the request is rejected with at least one reason.
 
-Ví dụ dùng sealed interface và record trong Java:
+Example using Java sealed interfaces and records:
 
-Ví dụ này dùng sealed interface nên cần Java 17 trở lên; record là tính năng chính thức từ Java 16.
+This example uses sealed interfaces, which require Java 17 or newer; records became a standard feature in Java 16.
 
 ~~~java
 public final class CreditApprovalPolicy {
@@ -171,11 +171,11 @@ public final class CreditApprovalPolicy {
 }
 ~~~
 
-Ví dụ giả định request và profile đã được kiểm tra hợp lệ, cùng đơn vị tiền tệ và có các accessor tương ứng. Phần quan trọng là policy tạo ra quyết định cùng lý do ngay tại nơi đánh giá quy tắc.
+This example assumes `request` and `profile` are already validated, share the same currency, and expose the corresponding accessors. The key point is that the policy produces both the decision and its reasons right where the rules are evaluated.
 
-### 3.2. Không tạo trạng thái kết quả mâu thuẫn
+### 3.2. Avoid Contradictory Result States
 
-Một thiết kế yếu có thể dùng:
+A weak design might use:
 
 ~~~java
 public record Decision(
@@ -184,24 +184,24 @@ public record Decision(
 ) {}
 ~~~
 
-Kiểu này cho phép các trạng thái vô nghĩa:
+This type permits nonsensical combinations:
 
-- approved = true nhưng vẫn có rejectionReason.
-- approved = false nhưng rejectionReason là null hoặc rỗng.
-- approved = false nhưng lý do chỉ là một chuỗi tùy ý không có mã ổn định.
+- `approved = true` yet `rejectionReason` is non-empty.
+- `approved = false` yet `rejectionReason` is null or empty.
+- `approved = false` yet the reason is an arbitrary string with no stable code.
 
-Sealed type hoặc các kiểu riêng như Approved và Rejected làm rõ những trạng thái hợp lệ. Constructor của Rejected có thể bảo đảm luôn có ít nhất một lý do.
+Sealed types or distinct types such as `Approved` and `Rejected` make valid states explicit. The `Rejected` constructor can guarantee at least one reason is always present.
 
-Nếu dùng một record chung, cần thiết kế validation và kiểu dữ liệu để loại bỏ các tổ hợp không hợp lệ. Tuy nhiên, khi hai nhánh có cấu trúc khác nhau rõ ràng, kiểu kết quả phân biệt thường dễ đọc hơn.
+If using a single record, add validation and typing to eliminate invalid combinations. However, when the two branches have clearly different structures, distinct result types are usually easier to read.
 
-### 3.3. Dùng Result/Either khi cần cả thành công và thất bại
+### 3.3. Using Result/Either When Both Success and Failure Carry Data
 
-Một số codebase dùng kiểu tổng quát như Result<T, E> hoặc Either<E, T>:
+Some codebases use general types such as `Result<T, E>` or `Either<E, T>`:
 
-- T biểu diễn giá trị thành công.
-- E biểu diễn lỗi hoặc lý do thất bại.
+- `T` represents the success value.
+- `E` represents the error or failure reason.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 Result<ApprovedCredit, Rejection>
@@ -210,36 +210,36 @@ Success(ApprovedCredit)
 Failure(Rejection)
 ~~~
 
-Kiểu này hữu ích khi thao tác có thể trả về một giá trị thành công và một loại kết quả thất bại có cấu trúc. Tuy nhiên, cần xác định rõ Failure ở đây là từ chối nghiệp vụ, lỗi validation hay lỗi kỹ thuật. Không nên dùng chung một kiểu Error mơ hồ cho mọi tình huống.
+This type is helpful when an operation returns either a success payload or a structured failure outcome. Still, clarify whether `Failure` means a business rejection, a validation error, or a technical failure. Avoid using one vague `Error` type for every situation.
 
-Nếu dự án chưa có thư viện Result/Either, không cần thêm dependency chỉ để áp dụng mẫu. Sealed interface, record hoặc một class kết quả nhỏ có thể đủ.
+If a project does not already use a `Result/Either` library, do not add a dependency solely for this pattern. A sealed interface, record, or small result class is often enough.
 
-## 4. Mô hình hóa lý do từ chối
+## 4. Modeling Rejection Reasons
 
-### 4.1. Dùng reason code ổn định
+### 4.1. Use Stable Reason Codes
 
-Lý do từ chối nên có mã định danh ổn định, chẳng hạn:
+Rejection reasons should have stable identifiers, such as:
 
-| Mã | Ý nghĩa nghiệp vụ | Hành động có thể thực hiện |
+| Code | Business Meaning | Possible Action |
 |---|---|---|
-| ACCOUNT_BLOCKED | Tài khoản không đủ điều kiện giao dịch | Liên hệ bộ phận hỗ trợ nếu được phép |
-| CREDIT_LIMIT_EXCEEDED | Giá trị yêu cầu vượt hạn mức khả dụng | Giảm số tiền hoặc xin tăng hạn mức |
-| CUSTOMER_NOT_VERIFIED | Hồ sơ chưa hoàn tất xác minh | Hoàn tất quy trình xác minh |
-| PROMOTION_EXPIRED | Khuyến mãi đã hết hiệu lực | Chọn chương trình còn hiệu lực |
-| MINIMUM_ORDER_NOT_MET | Đơn chưa đạt giá trị tối thiểu | Bổ sung mặt hàng phù hợp |
-| REFUND_WINDOW_CLOSED | Yêu cầu nằm ngoài thời hạn hoàn tiền | Liên hệ hỗ trợ nếu chính sách có ngoại lệ |
+| `ACCOUNT_BLOCKED` | Account is not eligible to transact | Contact support if permitted |
+| `CREDIT_LIMIT_EXCEEDED` | Requested amount exceeds available credit | Lower the amount or request a limit increase |
+| `CUSTOMER_NOT_VERIFIED` | Profile verification is incomplete | Complete verification process |
+| `PROMOTION_EXPIRED` | Promotion is no longer effective | Select an active promotion |
+| `MINIMUM_ORDER_NOT_MET` | Order is below minimum value | Add eligible items |
+| `REFUND_WINDOW_CLOSED` | Request is outside the refund period | Contact support if policy permits exceptions |
 
-Reason code giúp các lớp khác xử lý theo mã thay vì so sánh chuỗi thông báo. Nó cũng giúp thống kê, theo dõi thay đổi chính sách và giữ hợp đồng ổn định hơn.
+Reason codes let other layers branch by code instead of comparing message strings. They also support analytics, tracking policy changes, and keeping contracts stable.
 
-### 4.2. Tách mã lý do khỏi thông báo hiển thị
+### 4.2. Separate Reason Codes from Display Messages
 
-Không nên lưu câu thông báo đã dịch trực tiếp trong domain model:
+Do not embed translated UI sentences directly in the domain model:
 
 ~~~java
-new RejectionReason("Bạn đã vượt quá hạn mức tín dụng");
+new RejectionReason("You have exceeded your credit limit");
 ~~~
 
-Thông báo này phụ thuộc ngôn ngữ, kênh giao tiếp và cách diễn đạt của sản phẩm. Domain nên trả về mã cùng dữ liệu cần thiết:
+Such messages depend on language, communication channel, and product copywriting. The domain should return a code with the necessary parameters:
 
 ~~~java
 new RejectionReason(
@@ -251,46 +251,46 @@ new RejectionReason(
 );
 ~~~
 
-Presentation layer hoặc adapter có thể ánh xạ mã sang thông báo tiếng Việt, tiếng Anh hoặc ngôn ngữ khác. API có thể trả reason code và parameters; giao diện dùng chúng để hiển thị nội dung phù hợp.
+The presentation layer or adapter can map codes into Vietnamese, English, or any other language. APIs can return reason codes and parameters; UIs render localized text from them.
 
-### 4.3. Parameters phải có ngữ nghĩa và giới hạn
+### 4.3. Parameters Must Have Clear Semantics and Bounds
 
-Parameters bổ sung dữ kiện để giải thích lý do, ví dụ:
+Parameters supply contextual facts explaining the reason, such as:
 
-- Số tiền yêu cầu.
-- Hạn mức còn lại.
-- Ngày hết hiệu lực.
-- Giá trị tối thiểu cần đạt.
-- Mã sản phẩm không đủ điều kiện.
+- Requested amount.
+- Remaining limit.
+- Expiration date.
+- Minimum required order value.
+- Ineligible product ID.
 
-Chỉ đưa vào parameters dữ liệu cần thiết cho người nhận kết quả. Tránh chứa thông tin cá nhân nhạy cảm, bí mật chống gian lận, token, dữ liệu xác thực hoặc toàn bộ object nội bộ.
+Include only data that the recipient actually needs. Avoid leaking sensitive personal data, anti-fraud secrets, tokens, authentication data, or internal object dumps.
 
-Nếu lý do phụ thuộc vào một giá trị, hãy xác định đơn vị, loại tiền, múi giờ hoặc thời điểm áp dụng. Một số 100 không có ngữ nghĩa nếu không biết đó là tiền, phần trăm hay số lượng.
+When a reason depends on a numeric value, specify its unit, currency, timezone, or reference timestamp. The number `100` has no clear meaning without knowing whether it is money, a percentage, or a quantity.
 
-### 4.4. Không dùng chuỗi tự do làm hợp đồng chính
+### 4.4. Do Not Use Free-Text Strings as the Primary Contract
 
-Chuỗi như "Not enough credit" dễ viết nhưng khó quản lý:
+Strings like `"Not enough credit"` are quick to write but hard to maintain:
 
-- Cách viết có thể thay đổi mà không báo cho consumer.
-- Consumer phải phân tích văn bản để quyết định hành động.
-- Dịch thuật làm chuỗi khác nhau theo ngôn ngữ.
-- Khó thống kê các nhóm lý do một cách nhất quán.
+- Wording can change without notifying consumers.
+- Consumers must parse text to decide how to react.
+- Localization produces different text across languages.
+- Grouping reasons consistently for analytics becomes error-prone.
 
-Có thể bổ sung mô tả cho log hoặc debug, nhưng reason code và dữ liệu có cấu trúc nên là hợp đồng chính.
+Descriptive text can be included for logging or debugging, while structured reason codes and parameters should form the primary contract.
 
-## 5. Một lý do hay nhiều lý do?
+## 5. One Reason or Multiple Reasons?
 
-### 5.1. Trả về một lý do khi chỉ có một nguyên nhân có ý nghĩa
+### 5.1. Return One Reason When Only One Primary Cause Matters
 
-Một số quyết định có thứ tự kiểm tra hoặc nguyên nhân chính:
+Some decisions have a sequential evaluation order or a primary blocker:
 
-- Mã khuyến mãi không tồn tại.
-- Yêu cầu đã hết thời hạn.
-- Trạng thái đơn không cho phép hủy.
+- Promo code does not exist.
+- Request has expired.
+- Order status forbids cancellation.
 
-Trong trường hợp này, trả về lý do đầu tiên có thể rõ ràng và tránh tính toán không cần thiết.
+In these cases, returning the first reason can be clearer and avoid unnecessary computation.
 
-Ví dụ:
+Example:
 
 ~~~java
 public Optional<RejectionReason> evaluateCancellation(Order order) {
@@ -304,18 +304,18 @@ public Optional<RejectionReason> evaluateCancellation(Order order) {
 }
 ~~~
 
-Ví dụ giả định kiểu RejectionReason và RejectionCode đã được định nghĩa. Optional thể hiện rõ rằng việc đánh giá có thể không tìm thấy lý do từ chối.
+This example assumes `RejectionReason` and `RejectionCode` are defined. `Optional` explicitly conveys that evaluation may yield no rejection reason.
 
-### 5.2. Trả về nhiều lý do khi các điều kiện độc lập
+### 5.2. Return Multiple Reasons When Conditions Are Independent
 
-Với một form đăng ký hoặc hồ sơ xét duyệt, người dùng thường muốn biết tất cả lỗi có thể sửa cùng lúc:
+For a registration form or review application, users usually want to see every fixable issue at once:
 
-- Thiếu giấy tờ A.
-- Địa chỉ không đầy đủ.
-- Ngày bắt đầu không hợp lệ.
-- Chưa chấp thuận điều khoản.
+- Missing identity document A.
+- Incomplete address.
+- Invalid start date.
+- Terms not accepted.
 
-Nếu chỉ trả về lỗi đầu tiên, người dùng phải gửi lại nhiều lần. Một tập hợp lý do có thể cải thiện trải nghiệm và giảm số vòng tương tác.
+Returning only the first error forces users to resubmit repeatedly. Returning a collection of reasons improves user experience and reduces round-trips.
 
 ~~~java
 List<RejectionReason> reasons = new ArrayList<>();
@@ -335,83 +335,83 @@ return reasons.isEmpty()
     : new Rejected(reasons);
 ~~~
 
-Đây là phần thân minh họa của một policy; các mã IDENTITY_DOCUMENT_REQUIRED, ADDRESS_INVALID, TERMS_NOT_ACCEPTED và hàm reason() cần được định nghĩa trong mô hình tương ứng. Chỉ nên gom các điều kiện vào cùng danh sách khi chúng độc lập và có thể đánh giá an toàn.
+This illustrates a policy body; `IDENTITY_DOCUMENT_REQUIRED`, `ADDRESS_INVALID`, `TERMS_NOT_ACCEPTED`, and `reason()` must be defined in the corresponding model. Collect multiple conditions into one list only when they are independent and safe to evaluate together.
 
-### 5.3. Không phải lúc nào cũng nên trả về tất cả
+### 5.3. Do Not Always Return Everything
 
-Có những lý do:
+Some reasons should not be collected indiscriminately:
 
-- Phụ thuộc vào điều kiện trước đó nên không có ý nghĩa nếu điều kiện nền chưa đạt.
-- Đòi hỏi truy vấn tốn kém hoặc gọi hệ thống bên ngoài.
-- Không an toàn khi tiết lộ cho người dùng.
-- Có thể tiết lộ quy tắc chống gian lận hoặc thông tin nội bộ.
-- Có thứ tự ưu tiên theo chính sách.
+- Reasons dependent on an earlier prerequisite that are meaningless if the prerequisite fails.
+- Reasons requiring expensive queries or external service calls.
+- Reasons unsafe to disclose to the caller.
+- Reasons that could expose anti-fraud rules or internal details.
+- Reasons governed by policy precedence.
 
-Ví dụ, nếu tài khoản bị khóa vì điều tra gian lận, API công khai có thể chỉ trả mã chung REQUEST_NOT_ALLOWED. Chi tiết nội bộ được ghi trong audit log hoặc chỉ hiển thị cho nhân viên có thẩm quyền.
+For example, if an account is locked under a fraud investigation, a public API might return only a generic code like `REQUEST_NOT_ALLOWED`. Internal details are recorded in an audit log or exposed only to authorized staff.
 
-Quyết định trả một hay nhiều lý do phải dựa trên mục tiêu nghiệp vụ, chi phí đánh giá và quyền được biết của người nhận.
+Choosing between single and multiple reasons depends on business intent, evaluation cost, and the recipient's right to know.
 
-## 6. Phân biệt từ chối nghiệp vụ, lỗi validation và lỗi kỹ thuật
+## 6. Distinguishing Business Rejections, Validation Errors, and Technical Failures
 
-Không phải mọi thất bại đều là một lý do từ chối nghiệp vụ.
+Not every failure is a business rejection reason.
 
-| Loại kết quả | Ý nghĩa | Ví dụ | Cách xử lý thường gặp |
+| Outcome Type | Meaning | Example | Typical Handling |
 |---|---|---|---|
-| Business rejection | Hệ thống đã đánh giá và quyết định không chấp thuận | Vượt hạn mức, đơn hết thời hạn hủy | Trả quyết định cùng reason code |
-| Input validation failure | Dữ liệu đầu vào không đáp ứng cấu trúc hoặc định dạng | Thiếu mã đơn, số lượng âm | Trả lỗi trường hoặc lỗi yêu cầu |
-| Domain invariant violation | Một hành vi được gọi trong trạng thái không hợp lệ | Confirm một Order đã Completed | Từ chối hành vi; có thể là lỗi lập trình hoặc xung đột luồng |
-| Technical failure | Hệ thống không thể hoàn tất đánh giá do hạ tầng hoặc phụ thuộc lỗi | Database timeout, không gọi được dịch vụ tín dụng | Retry, fallback, báo lỗi hệ thống |
-| Concurrency conflict | Trạng thái đã thay đổi bởi một giao dịch khác | Đơn bị hủy trong lúc yêu cầu xác nhận | Tải lại và đánh giá lại hoặc trả conflict |
+| Business rejection | System evaluated and denied the request | Over credit limit, refund window closed | Return decision with reason codes |
+| Input validation failure | Input fails structural or format rules | Missing order ID, negative quantity | Return field or request error |
+| Domain invariant violation | Behavior invoked in an invalid state | Confirming an already Completed order | Reject behavior; may indicate caller bug or flow conflict |
+| Technical failure | Infrastructure or dependency prevented evaluation | Database timeout, credit service unreachable | Retry, fallback, report system error |
+| Concurrency conflict | State was modified by another transaction | Order cancelled during confirmation attempt | Reload and re-evaluate, or return conflict |
 
-### 6.1. Từ chối nghiệp vụ thường là kết quả bình thường
+### 6.1. Business Rejections Are Often Normal Outcomes
 
-Nếu khách hàng yêu cầu hoàn tiền sau thời hạn cho phép và policy trả về REFUND_WINDOW_CLOSED, hệ thống đã thực hiện đúng quyết định nghiệp vụ. Đây không nhất thiết là exception.
+If a customer requests a refund past the deadline and the policy returns `REFUND_WINDOW_CLOSED`, the system executed the business decision properly. This is not necessarily an exception.
 
-Application layer có thể nhận kết quả, trả thông tin phù hợp và cho phép người dùng chọn hành động khác.
+The application layer can accept the result, pass the structured response back, and let the user choose another action.
 
-### 6.2. Exception dành cho tình huống bất thường hoặc vi phạm hợp đồng
+### 6.2. Exceptions Are for Abnormal Conditions or Contract Violations
 
-Exception có thể phù hợp khi:
+Exceptions can be appropriate when:
 
-- Một invariant nội bộ bị phá vỡ do lỗi lập trình.
-- Hệ thống không thể truy cập dependency bắt buộc.
-- Persistence hoặc message broker gặp lỗi.
-- Một thao tác được gọi trong trạng thái mà hợp đồng không cho phép và đây là lỗi của caller.
+- An internal invariant is broken due to a programming bug.
+- A mandatory dependency is unreachable.
+- Persistence or a message broker fails.
+- An operation is invoked in a state disallowed by the contract due to caller misuse.
 
-Tuy nhiên, không có luật rằng mọi business rejection đều không được dùng exception. Quyết định phụ thuộc vào hợp đồng của use case. Nếu từ chối là kết quả dự kiến mà caller cần xử lý, kiểu kết quả tường minh thường giúp luồng dễ đọc hơn.
+Still, there is no absolute rule forbidding exceptions for business rejections. The choice depends on the use case contract. When rejection is an expected outcome callers must handle directly, explicit result types generally keep control flow cleaner.
 
-### 6.3. Không biến lỗi kỹ thuật thành từ chối nghiệp vụ
+### 6.3. Never Turn Technical Failures into Business Rejections
 
-Nếu dịch vụ kiểm tra tín dụng timeout, không nên trả CREDIT_LIMIT_EXCEEDED. Hệ thống chưa biết hạn mức có đủ hay không.
+If the credit check service times out, do not return `CREDIT_LIMIT_EXCEEDED`. The system does not yet know whether the credit limit is sufficient.
 
-Có thể biểu diễn kết quả kiểm tra bằng các nhánh riêng:
+Evaluation outcomes can represent separate branches:
 
 - Approved.
-- Rejected với lý do.
-- UnableToEvaluate hoặc lỗi kỹ thuật được chuyển qua application boundary.
+- Rejected with reasons.
+- `UnableToEvaluate` or technical failure propagated across the application boundary.
 
-Điều này tránh đưa ra quyết định sai và giúp hệ thống retry hoặc yêu cầu xử lý lại đúng cách.
+This avoids wrong decisions and allows proper retry or manual fallback.
 
-## 7. Policy và Specification
+## 7. Policy and Specification
 
-Trong DDD, Policy và Specification có thể giúp tổ chức các quy tắc, nhưng cần phân biệt mục tiêu sử dụng.
+In DDD, both Policies and Specifications organize rules, but their usage differs.
 
-### 7.1. Policy đưa ra quyết định
+### 7.1. Policies Make Decisions
 
-Policy diễn đạt một quy tắc hoặc chính sách quyết định điều gì được phép xảy ra.
+A Policy expresses a rule or policy deciding what is permitted to happen.
 
-Ví dụ:
+Examples:
 
-- Chính sách duyệt tín dụng.
-- Chính sách hoàn tiền.
-- Chính sách áp dụng khuyến mãi.
-- Chính sách xác nhận đơn.
+- Credit approval policy.
+- Refund policy.
+- Promotion application policy.
+- Order confirmation policy.
 
-Khi caller cần biết lý do từ chối, policy nên trả về một kết quả có ngữ nghĩa thay vì chỉ trả boolean.
+When callers need rejection reasons, the policy should return a semantically meaningful result rather than a plain boolean.
 
-### 7.2. Specification mô tả điều kiện
+### 7.2. Specifications Describe Conditions
 
-Specification đóng gói một điều kiện có thể kiểm tra trên một đối tượng. Nó thường có dạng isSatisfiedBy(candidate) và có thể kết hợp các điều kiện bằng AND, OR hoặc NOT.
+A Specification encapsulates a condition evaluable against an object. It typically has the form `isSatisfiedBy(candidate)` and supports `AND`, `OR`, or `NOT` combinations.
 
 ~~~java
 public interface Specification<T> {
@@ -419,9 +419,9 @@ public interface Specification<T> {
 }
 ~~~
 
-Boolean phù hợp khi Specification chỉ cần trả lời một predicate, chẳng hạn lọc các đơn có tổng tiền trên một ngưỡng.
+A boolean works well when a Specification only answers a predicate, such as filtering orders above a monetary threshold.
 
-Nếu cần giải thích vì sao candidate không đạt, có thể mở rộng bằng một API đánh giá:
+If you need to explain why a candidate fails, you can introduce an evaluation API:
 
 ~~~java
 public interface ExplainableSpecification<T> {
@@ -429,52 +429,52 @@ public interface ExplainableSpecification<T> {
 }
 ~~~
 
-Trong đó Evaluation có thể chứa kết quả đạt/không đạt và danh sách lý do. Không phải Specification nào cũng cần giải thích; chỉ bổ sung khi caller có nhu cầu nghiệp vụ cụ thể.
+Here `Evaluation` can hold a pass/fail flag and a list of reasons. Not every Specification needs explainability; add it only when callers have an explicit business need.
 
-### 7.3. Tránh để Specification trở thành nơi phát sinh side effect
+### 7.3. Avoid Side Effects in Specifications
 
-Một Specification dùng để đánh giá điều kiện nên có hành vi dễ dự đoán. Tránh để việc gọi isSatisfiedBy tự động ghi database, gửi email, khóa tài khoản hoặc thay đổi trạng thái.
+A Specification evaluating conditions should behave predictably. Calling `isSatisfiedBy` must not write to databases, send emails, lock accounts, or mutate state.
 
-Nếu quyết định cần hành động, hãy để application service hoặc domain behavior thực hiện sau khi nhận kết quả.
+If a decision requires actions, let the application service or domain behavior execute them after receiving the decision.
 
-## 8. Đặt trách nhiệm tạo lý do ở đúng nơi
+## 8. Placing Reason Generation Responsibility in the Right Layer
 
-### Domain model hoặc Policy
+### Domain Model or Policy
 
-Nơi sở hữu quy tắc phải xác định điều kiện và reason code tương ứng. Đây là nguồn chân lý cho ý nghĩa quyết định.
+The owner of the rule must determine both the condition and its corresponding reason code. This is the source of truth for decision semantics.
 
-### Application layer
+### Application Layer
 
-Application layer điều phối use case:
+The application layer orchestrates the use case:
 
-- Gọi policy hoặc hành vi miền.
-- Quyết định tiếp tục, dừng, yêu cầu bổ sung hoặc chuyển phê duyệt.
-- Chuyển kết quả qua output port hoặc API adapter.
-- Không tự tính lại lý do bằng cách sao chép điều kiện.
+- Invokes the policy or domain behavior.
+- Decides whether to proceed, stop, request additional info, or route for approval.
+- Passes the result through an output port or API adapter.
+- Does not recompute reasons by duplicating conditions.
 
-### Presentation/API adapter
+### Presentation / API Adapter
 
-Adapter chịu trách nhiệm:
+The adapter is responsible for:
 
-- Chuyển reason code sang thông báo phù hợp ngôn ngữ.
-- Chuyển kết quả sang HTTP status hoặc response schema.
-- Ẩn lý do nhạy cảm theo quyền truy cập.
-- Định dạng số tiền, ngày tháng và dữ liệu theo locale.
+- Mapping reason codes to localized messages.
+- Mapping outcomes to HTTP statuses or response schemas.
+- Redacting sensitive reasons based on caller permissions.
+- Formatting currency amounts, dates, and values by locale.
 
-### Logging và audit
+### Logging and Auditing
 
-Log và audit phục vụ mục đích khác nhau:
+Logs and audits serve different purposes:
 
-- Log hỗ trợ chẩn đoán vận hành.
-- Audit ghi lại quyết định có ý nghĩa, thời điểm, chủ thể và căn cứ theo chính sách lưu trữ.
+- Logs aid operational diagnostics.
+- Audits record significant decisions, timestamps, actors, and supporting evidence per retention policy.
 
-Không nên dùng một chuỗi log tự do làm nguồn dữ liệu duy nhất để giải thích quyết định đã xảy ra.
+Do not rely on unstructured log text as the sole record for explaining past decisions.
 
-## 9. Đưa lý do từ chối qua API và giao diện
+## 9. Exposing Rejection Reasons Through APIs and UIs
 
-Domain model không nên phụ thuộc HTTP, nhưng API có thể chuyển đổi kết quả thành hợp đồng phù hợp.
+The domain model must not depend on HTTP, while APIs can translate outcomes into appropriate contracts.
 
-Ví dụ response:
+Response example:
 
 ~~~json
 {
@@ -491,61 +491,61 @@ Ví dụ response:
 }
 ~~~
 
-Giao diện có thể dùng mã để hiển thị thông báo đã dịch và hướng dẫn bước tiếp theo. Nếu client cần xử lý tự động, reason code phải ổn định và được tài liệu hóa.
+The UI can use the code to render localized messages and next-step guidance. If automated clients consume it, reason codes must be stable and documented.
 
-### 9.1. Ánh xạ HTTP status theo hợp đồng API
+### 9.1. Mapping HTTP Statuses by API Contract
 
-Không có một status code duy nhất cho mọi business rejection. Có thể cân nhắc:
+There is no single HTTP status code for all business rejections. Options to consider:
 
-| Tình huống | HTTP status có thể dùng | Lưu ý |
+| Situation | Possible HTTP Status | Notes |
 |---|---:|---|
-| Dữ liệu request không hợp lệ | 400 hoặc 422 | Phụ thuộc quy ước API |
-| Yêu cầu xung đột với trạng thái hiện tại | 409 | Ví dụ đơn đã hoàn tất nên không thể hủy |
-| Không có quyền thực hiện | 403 | Không tiết lộ thông tin vượt quyền |
-| Tài nguyên không tồn tại hoặc không được phép biết | 404 | Có thể dùng để tránh lộ sự tồn tại |
-| Lỗi dependency hoặc hệ thống | 5xx phù hợp | Không biến timeout thành business rejection |
+| Invalid request payload | 400 or 422 | Depends on API conventions |
+| Request conflicts with current state | 409 | e.g., completed order cannot be cancelled |
+| Unauthorized / forbidden action | 403 | Avoid leaking privileged information |
+| Resource missing or caller not permitted to know | 404 | Can prevent revealing existence |
+| Dependency or system error | Appropriate 5xx | Do not turn timeouts into business rejections |
 
-Một quyết định nghiệp vụ bị từ chối không nhất thiết là HTTP 4xx trong mọi API. Hãy thiết kế status code, response body và reason code như một hợp đồng nhất quán với client.
+A rejected business decision does not have to map to HTTP 4xx in every API. Design status codes, response bodies, and reason codes as a consistent contract with clients.
 
-### 9.2. Thông báo cho người dùng phải có thể hành động
+### 9.2. User Messages Should Be Actionable
 
-Thông báo tốt nên giúp người dùng hiểu:
+Good user messages clarify:
 
-- Điều gì không được chấp thuận?
-- Lý do nào họ được phép biết?
-- Họ có thể làm gì tiếp theo?
-- Có cần liên hệ nhân viên hay chờ xử lý không?
+- What was denied?
+- Which reasons are they permitted to see?
+- What can they do next?
+- Should they contact support or wait for review?
 
-Ví dụ, MINIMUM_ORDER_NOT_MET có thể hiển thị giá trị tối thiểu còn thiếu. ACCOUNT_BLOCKED có thể chỉ hướng dẫn liên hệ hỗ trợ thay vì tiết lộ chi tiết bảo mật.
+For example, `MINIMUM_ORDER_NOT_MET` can show the remaining amount required. `ACCOUNT_BLOCKED` may simply instruct the user to contact support without disclosing security details.
 
-Không nên hiển thị stack trace, tên bảng database, tên class, câu SQL hoặc nội dung exception kỹ thuật cho người dùng cuối.
+Never expose stack traces, database table names, class names, SQL queries, or raw technical exceptions to end users.
 
-## 10. Lưu vết và giải thích quyết định
+## 10. Tracing and Explaining Decisions
 
-Với các quyết định quan trọng như tín dụng, bảo hiểm, hoàn tiền hoặc phê duyệt, chỉ lưu reason code có thể chưa đủ. Có thể cần ghi nhận:
+For critical decisions such as credit, insurance, refunds, or approvals, storing only a reason code may not suffice. You may need to record:
 
-- ID của yêu cầu hoặc đối tượng được đánh giá.
-- Thời điểm và phiên bản policy.
-- Chủ thể hoặc hệ thống yêu cầu quyết định.
-- Kết quả chấp thuận/từ chối.
-- Các reason code được phép lưu.
-- Dữ kiện đầu vào cần thiết để giải thích quyết định.
-- Người hoặc quy trình đã thực hiện bước tiếp theo.
+- ID of the request or evaluated subject.
+- Timestamp and policy version.
+- Actor or system requesting the decision.
+- Approval/rejection outcome.
+- Authorized reason codes for storage.
+- Input facts needed to explain the decision.
+- Person or workflow that executed the subsequent step.
 
-Không lưu tràn lan toàn bộ dữ liệu cá nhân hoặc bí mật chỉ để phục vụ audit. Cần tuân thủ quyền truy cập, thời hạn lưu trữ và chính sách bảo vệ dữ liệu.
+Avoid storing excessive personal or secret data solely for auditing. Follow access controls, retention limits, and data privacy policies.
 
-Nếu policy thay đổi theo thời gian, ghi phiên bản hoặc định danh chính sách giúp giải thích vì sao một yêu cầu cũ được xử lý theo quy tắc tại thời điểm đó.
+When policies evolve over time, recording the policy version or identifier explains why a historical request followed the rules active at that time.
 
-## 11. Ví dụ: đánh giá điều kiện hoàn tiền
+## 11. Example: Evaluating Refund Eligibility
 
-Giả sử chính sách hoàn tiền có các điều kiện:
+Suppose a refund policy has these conditions:
 
-- Đơn đã được thanh toán.
-- Đơn không ở trạng thái bị khóa xử lý.
-- Yêu cầu nằm trong thời hạn hoàn tiền.
-- Số tiền yêu cầu không vượt quá số tiền còn có thể hoàn.
+- The order has been paid.
+- The order is not under review/locked for processing.
+- The request falls within the refund deadline.
+- The requested amount does not exceed the remaining refundable balance.
 
-### 11.1. Cách chỉ trả boolean
+### 11.1. Returning Only a Boolean
 
 ~~~java
 public boolean canRefund(Order order, RefundRequest request) {
@@ -556,11 +556,11 @@ public boolean canRefund(Order order, RefundRequest request) {
 }
 ~~~
 
-Khi kết quả là false, caller không biết cần thông báo điều gì hoặc có thể cho phép nhân viên xem xét ngoại lệ không.
+When it returns `false`, callers cannot tell what message to show or whether staff can consider an exception.
 
-### 11.2. Cách trả quyết định có lý do
+### 11.2. Returning a Decision with Reasons
 
-Kiểu RefundDecision có thể được định nghĩa theo cùng cấu trúc phân biệt hai nhánh như Decision ở ví dụ trước. Hàm reason tạo RejectionReason từ mã và parameters tương ứng:
+The `RefundDecision` type can follow the same two-branch structure as `Decision` above. The `reason` helper builds a `RejectionReason` from the code and parameters:
 
 ~~~java
 public RefundDecision evaluate(
@@ -589,98 +589,98 @@ public RefundDecision evaluate(
 }
 ~~~
 
-Hai ví dụ dùng cùng quy tắc thời hạn: yêu cầu tại đúng thời điểm deadline vẫn được chấp nhận. Ví dụ này giả định các điều kiện có thể đánh giá độc lập. Trong thực tế, nếu đơn chưa thanh toán thì việc kiểm tra số tiền có thể không còn ý nghĩa; policy có thể chọn dừng sớm hoặc chỉ trả các lý do người dùng có thể xử lý.
+Both examples apply the same deadline rule: a request made right at the deadline timestamp is accepted. This example assumes the conditions can be evaluated independently. In practice, if an order has not been paid, checking the refundable balance may be meaningless; a policy may short-circuit early or return only actionable reasons.
 
-### 11.3. Application layer xử lý kết quả
+### 11.3. Application Layer Handling the Outcome
 
-Application service nhận kết quả và quyết định bước tiếp theo:
+The application service receives the outcome and decides the next step:
 
-- Nếu được phép, tạo lệnh hoàn tiền và lưu theo transaction phù hợp.
-- Nếu bị từ chối, trả reason code cho adapter.
-- Nếu cần nhân viên xem xét, tạo một yêu cầu review riêng theo chính sách.
-- Nếu không thể đánh giá do lỗi dịch vụ thanh toán, trả lỗi kỹ thuật và áp dụng retry/fallback.
+- If allowed, create the refund instruction and save within the appropriate transaction.
+- If rejected, return reason codes to the adapter.
+- If manual review is needed, create a separate review request per policy.
+- If payment service failure prevented evaluation, report a technical failure and apply retry/fallback.
 
-Policy chỉ đánh giá điều kiện. Việc gọi cổng thanh toán, lưu yêu cầu hoàn tiền hoặc gửi thông báo thuộc các thành phần điều phối và tích hợp tương ứng.
+The policy only evaluates conditions. Calling the payment gateway, saving the refund request, or sending notifications belongs to orchestration and integration components.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-**Trả boolean rồi kiểm tra lại ở UI.** Logic bị lặp và thông báo có thể không khớp với quyết định. Hãy để policy trả về lý do ngay khi đánh giá.
+**Returning a boolean and re-checking in the UI.** Logic gets duplicated and messages can diverge from the real decision. Let the policy emit reasons during evaluation.
 
-**Dùng exception cho mọi trường hợp từ chối.** Luồng điều khiển trở nên khó đọc khi từ chối là kết quả dự kiến. Hãy cân nhắc kiểu kết quả tường minh cho business rejection.
+**Using exceptions for every rejection.** Control flow becomes hard to read when rejection is an expected outcome. Consider explicit result types for business rejections.
 
-**Gộp lỗi kỹ thuật và từ chối nghiệp vụ.** Timeout không có nghĩa là khách hàng không đủ điều kiện. Giữ các loại kết quả riêng để retry và báo cáo chính xác.
+**Merging technical errors with business rejections.** A timeout does not mean the customer is ineligible. Keep failure categories separate so retries and reporting stay accurate.
 
-**Chỉ trả chuỗi thông báo.** Chuỗi không ổn định, khó dịch và khó xử lý tự động. Dùng reason code cùng parameters có ngữ nghĩa.
+**Returning plain text messages only.** Strings are unstable, hard to localize, and hard to handle programmatically. Use reason codes with semantic parameters.
 
-**Trả mọi lý do nội bộ cho người dùng.** Điều đó có thể tiết lộ quy tắc bảo mật, chống gian lận hoặc dữ liệu riêng tư. Áp dụng chính sách hiển thị theo quyền.
+**Exposing all internal reasons to end users.** This can leak security rules, fraud checks, or private data. Apply visibility rules based on caller permissions.
 
-**Thu thập quá nhiều lý do.** Một số điều kiện phụ thuộc nhau hoặc tốn kém. Chỉ đánh giá và trả các lý do có ích cho người nhận.
+**Collecting too many reasons.** Some conditions depend on prior ones or are expensive to evaluate. Evaluate and return only reasons useful to the recipient.
 
-**Cho phép kết quả từ chối không có lý do.** Kiểu dữ liệu phải bảo vệ invariant rằng Rejected có ít nhất một reason.
+**Allowing a rejected result with zero reasons.** Result types should enforce the invariant that `Rejected` always carries at least one reason.
 
-**Dùng mã lý do không ổn định.** Đổi tên mã tùy tiện có thể phá client, báo cáo và dữ liệu lịch sử. Quản lý mã như một phần hợp đồng.
+**Using unstable reason codes.** Renaming codes casually breaks clients, reports, and historical records. Manage codes as part of the contract.
 
-**Đặt logic policy trong controller.** Controller không nên tự tính lại điều kiện nghiệp vụ. Hãy gọi policy hoặc domain behavior.
+**Putting policy logic in controllers.** Controllers should never recompute business conditions. Delegate to policies or domain behaviors.
 
-**Ghi audit bằng câu log tự do.** Khi cần giải thích quyết định lịch sử, hãy lưu dữ liệu có cấu trúc, phiên bản policy và thời điểm phù hợp.
+**Writing audits as free-form log lines.** When historical decisions require explanation, store structured records with policy versions and timestamps.
 
-## 13. Quy trình thiết kế kết quả từ chối
+## 13. Process for Designing Rejection Results
 
-1. Xác định quyết định nghiệp vụ cần đưa ra.
-2. Liệt kê các điều kiện chấp thuận và phạm vi sở hữu của từng điều kiện.
-3. Phân biệt điều kiện có thể đánh giá độc lập với điều kiện phụ thuộc thứ tự.
-4. Xác định người hoặc hệ thống sẽ nhận kết quả.
-5. Chọn trả một lý do hay nhiều lý do theo nhu cầu hành động và bảo mật.
-6. Định nghĩa reason code ổn định và parameters có ngữ nghĩa.
-7. Tách business rejection khỏi input validation, invariant violation và technical failure.
-8. Tạo kiểu kết quả bảo đảm không có tổ hợp trạng thái mâu thuẫn.
-9. Để application layer điều phối, adapter chuyển mã thành thông báo hoặc API response.
-10. Kiểm thử cả quyết định, lý do, thứ tự ưu tiên và quyền được xem lý do.
+1. Identify the business decision to be made.
+2. List acceptance conditions and who owns each condition.
+3. Separate independently evaluable conditions from order-dependent conditions.
+4. Identify which user or system will consume the outcome.
+5. Choose single vs. multiple reasons based on actionability and security.
+6. Define stable reason codes and semantic parameters.
+7. Separate business rejections from input validation, invariant violations, and technical failures.
+8. Model result types so contradictory state combinations are impossible.
+9. Let the application layer orchestrate, and let adapters translate codes into messages or API responses.
+10. Test decisions, reasons, priority order, and visibility permissions.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu cần đánh giá"] --> B["Policy / Specification kiểm tra điều kiện"]
-    B --> C{"Đủ điều kiện?"}
-    C -->|Có| D["Accepted / Approved"]
-    C -->|Không| E["Tạo reason code và parameters"]
-    E --> F["Kiểm tra quyền được biết và số lý do cần trả"]
-    F --> G["Rejected với lý do"]
-    D --> H["Application layer điều phối"]
+    A["Request to evaluate"] --> B["Policy / Specification checks conditions"]
+    B --> C{"Eligible?"}
+    C -->|Yes| D["Accepted / Approved"]
+    C -->|No| E["Produce reason codes and parameters"]
+    E --> F["Check visibility permissions and reason count"]
+    F --> G["Rejected with reasons"]
+    D --> H["Application layer orchestrates"]
     G --> H
     H --> I["API / UI / Workflow / Audit"]
 ~~~
 
-## 14. Checklist tự kiểm tra
+## 14. Self-Check Checklist
 
-**Về quyết định**
+**On the decision**
 
-- Kết quả boolean có thực sự đủ cho mọi caller không?
-- Quyết định có ý nghĩa nghiệp vụ và cần được giải thích không?
-- Các điều kiện được đánh giá ở đúng nơi sở hữu quy tắc chưa?
-- Có phân biệt kết quả từ chối với việc không thể đánh giá không?
+- Is a boolean result genuinely sufficient for all callers?
+- Does the decision carry business significance requiring explanation?
+- Are conditions evaluated in the place that owns the rule?
+- Is a rejection distinguished from an inability to evaluate?
 
-**Về lý do**
+**On reasons**
 
-- Mỗi lý do có reason code ổn định chưa?
-- Code có ý nghĩa nghiệp vụ rõ và không phụ thuộc ngôn ngữ hiển thị không?
-- Parameters có tên, đơn vị và kiểu giá trị rõ ràng không?
-- Có tránh dữ liệu nhạy cảm hoặc thông tin nội bộ không được tiết lộ không?
-- Rejected có luôn chứa ít nhất một lý do không?
-- Có quyết định rõ trả lý do đầu tiên hay nhiều lý do không?
+- Does every reason have a stable reason code?
+- Are codes clear in domain terms and independent of display language?
+- Do parameters have clear names, units, and value types?
+- Are sensitive data and non-disclosable internal details excluded?
+- Does `Rejected` always guarantee at least one reason?
+- Is it clearly decided whether to return the first reason or multiple reasons?
 
-**Về kiến trúc**
+**On architecture**
 
-- Policy hoặc Specification có tạo kết quả thay vì để UI suy đoán không?
-- Application layer có điều phối mà không sao chép điều kiện không?
-- Adapter có chịu trách nhiệm dịch và ánh xạ API không?
-- Lỗi kỹ thuật có được giữ riêng để xử lý retry/fallback không?
-- Audit có lưu dữ liệu có cấu trúc và phiên bản policy khi cần không?
+- Does the Policy or Specification generate outcomes instead of letting the UI guess?
+- Does the application layer orchestrate without duplicating conditions?
+- Do adapters handle localization and API mapping?
+- Are technical failures isolated for retry/fallback handling?
+- Does auditing capture structured data and policy versions where needed?
 
-**Về kiểm thử**
+**On testing**
 
-- Mỗi điều kiện từ chối có test cho reason code tương ứng không?
-- Khi nhiều điều kiện cùng sai, danh sách lý do có đúng không?
-- Những lý do nhạy cảm có bị ẩn với caller không đủ quyền không?
-- Thay đổi policy có làm thay đổi reason code hoặc hợp đồng một cách có kiểm soát không?
+- Does every rejection condition have a test asserting its reason code?
+- When multiple conditions fail together, is the returned list of reasons verified?
+- Are sensitive reasons hidden from unauthorized callers?
+- Are changes to policies, reason codes, or contracts managed in a controlled way?
 
-Biểu diễn lý do từ chối giúp mô hình nghiệp vụ nói rõ quyết định của nó, giảm việc lặp quy tắc ở giao diện và tạo cơ sở cho quy trình xử lý tiếp theo. Boolean vẫn hữu ích cho các predicate đơn giản; khi một quyết định cần được hiểu, giải thích và hành động, hãy trả về kết quả có ngữ nghĩa cùng lý do có cấu trúc.
+Expressing rejection reasons allows the domain model to state its decisions clearly, avoids duplicating rules in the UI, and provides a reliable foundation for downstream workflows. Booleans remain useful for simple predicates; when a decision must be understood, explained, and acted upon, return a semantic result paired with structured reasons.

@@ -1,16 +1,16 @@
-# Phối hợp plugin bằng pluginManager.withPlugin trong phát triển Gradle plugin
+# Plugin Coordination with pluginManager.withPlugin in Gradle Plugin Development
 
-## 1. Tại sao một plugin cần phối hợp với plugin khác?
+## 1. Why does a plugin need to coordinate with another plugin?
 
-Trong một hệ thống Gradle nhiều module, nhóm phát triển có thể viết plugin nội bộ để chuẩn hóa công cụ biên dịch, testing và cách chạy ứng dụng. Một plugin như vậy không nhất thiết muốn biến mọi project thành Java project.
+In a multi-module Gradle system, a team may write an internal plugin to standardize compilation tools, testing, and how applications run. Such a plugin does not necessarily want to turn every project into a Java project.
 
-Ví dụ một plugin `demo.plugin-coordination` có ba chính sách:
+For example, a plugin `demo.plugin-coordination` has three policies:
 
-- **Khi Java plugin xuất hiện:** đặt Java toolchain 17, encoding UTF-8 và cấu hình Gradle Test tasks chạy JUnit Platform.
-- **Khi Application plugin xuất hiện:** bổ sung JVM system property `demo.mode=coordinated` cho task `run`.
-- **Khi Java/Application không xuất hiện:** không tự tạo `compileJava`, `test` hay `run`, chỉ cung cấp task `coordinationReport` để báo những plugin đã được phát hiện.
+- **When the Java plugin is present:** set Java 17 toolchain, UTF-8 encoding, and configure Gradle Test tasks to use JUnit Platform.
+- **When the Application plugin is present:** add the JVM system property `demo.mode=coordinated` to the `run` task.
+- **When neither Java nor Application is present:** do not automatically create `compileJava`, `test`, or `run`, and only provide a `coordinationReport` task reporting which plugins were detected.
 
-Plugin cũng phải chạy đúng nếu người dùng viết:
+The plugin must also work properly whether users write:
 
 ~~~groovy
 plugins {
@@ -19,7 +19,7 @@ plugins {
 }
 ~~~
 
-hoặc đảo thành:
+or swap the order:
 
 ~~~groovy
 plugins {
@@ -28,30 +28,30 @@ plugins {
 }
 ~~~
 
-Khi có cả hai cách khai báo, một câu kiểm tra tức thời `hasPlugin('java')` là không đủ. Giải pháp là **`PluginManager.withPlugin`**: đăng ký hành động **ngay sau khi một plugin cụ thể đã được áp dụng**, bất kể plugin đến trước hay sau.
+Given both styles of declaration, a point-in-time check `hasPlugin('java')` is not enough. The solution is **`PluginManager.withPlugin`**: registering an action **right after a specific plugin has been applied**, regardless of whether that plugin arrives before or after.
 
-Bài thuộc chủ đề **Phát triển plugin** của **Build Tool Gradle**, đề bài **Phối hợp plugin bằng pluginManager.withPlugin**. Nội dung dùng Gradle Groovy DSL, một binary plugin viết bằng Groovy, Java 17, JUnit Jupiter và Gradle TestKit. Có project đầy đủ để kiểm thử ba trường hợp thứ tự áp dụng: **before**, **after**, **absent**.
+This lesson belongs to the **Plugin Development** topic of **Build Tool Gradle**, titled **Plugin Coordination with pluginManager.withPlugin**. It uses the Gradle Groovy DSL, a binary plugin written in Groovy, Java 17, JUnit Jupiter, and Gradle TestKit. A complete project is included to test all three application-order cases: **before**, **after**, and **absent**.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning outcomes
 
-Sau bài học, bạn sẽ:
+After this lesson, you will:
 
-1. Hiểu chính xác lúc nào callback `withPlugin` thực thi.
-2. Phân biệt `withPlugin`, `apply`, `hasPlugin`, `findPlugin`, `plugins.withId` và `afterEvaluate`.
-3. Cấu hình extension/task chỉ khi model do plugin khác tạo đã có.
-4. Kết hợp `withPlugin` với `tasks.register`, `tasks.named` và `configureEach` để tránh eager task configuration.
-5. Dùng `JavaPluginExtension`, `JavaCompile`, `Test` và `JavaExec` đúng kiểu.
-6. Nhận biết giới hạn classpath, API compatibility và plugin ID của plugin bên ngoài.
-7. Viết plugin trong included build `build-logic` và thử bằng ba modules Java/Application/plain.
-8. Tạo Gradle TestKit tests bảo đảm plugin chạy đúng với nhiều thứ tự áp dụng.
-9. Phân biệt configuration-time callback với task action và Configuration Cache.
-10. Tự chẩn đoán lỗi plugin chưa có, task chưa đăng ký, toolchain/JUnit thiếu và callback đọc cấu hình quá sớm.
+1. Understand precisely when the `withPlugin` callback executes.
+2. Distinguish `withPlugin`, `apply`, `hasPlugin`, `findPlugin`, `plugins.withId`, and `afterEvaluate`.
+3. Configure extensions/tasks only once the model created by another plugin exists.
+4. Combine `withPlugin` with `tasks.register`, `tasks.named`, and `configureEach` to avoid eager task configuration.
+5. Use `JavaPluginExtension`, `JavaCompile`, `Test`, and `JavaExec` with the proper types.
+6. Recognize classpath limits, API compatibility, and plugin IDs of external plugins.
+7. Write a plugin in an included build `build-logic` and verify it across three Java/Application/plain modules.
+8. Create Gradle TestKit tests ensuring the plugin works under multiple application orders.
+9. Distinguish configuration-time callbacks from task actions and the Configuration Cache.
+10. Diagnose missing plugins, unregistered tasks, missing toolchains/JUnit, and callbacks reading configuration too early.
 
-**Điều kiện để chạy demo:** Gradle Wrapper hợp lệ, bản Gradle tương thích Java 17, JDK 17 tìm được qua toolchain hoặc provisioning, kết nối Maven Central khi JUnit dependencies chưa có trong cache. Các lệnh `./gradlew` dùng trên Linux/macOS; Windows PowerShell dùng `.\gradlew.bat`.
+**Prerequisites to run the demo:** a valid Gradle Wrapper, a Gradle version compatible with Java 17, JDK 17 available via toolchain or provisioning, and Maven Central access if JUnit dependencies are not yet cached. `./gradlew` commands apply to Linux/macOS; Windows PowerShell uses `.\gradlew.bat`.
 
-## 2. Contract chính xác của PluginManager.withPlugin
+## 2. Exact contract of PluginManager.withPlugin
 
-Java API công khai:
+Public Java API:
 
 ~~~java
 void withPlugin(
@@ -60,17 +60,17 @@ void withPlugin(
 );
 ~~~
 
-Các tình huống:
+Scenarios:
 
-| Trạng thái plugin khi gọi `withPlugin` | Hành vi |
+| Plugin state when `withPlugin` is called | Behavior |
 | --- | --- |
-| Plugin **đã được áp dụng** | Callback được thực hiện **ngay lập tức** |
-| Plugin **chưa được áp dụng**, sau đó có plugin ấy | Callback được thực hiện **ngay sau** khi plugin được áp dụng |
-| Plugin **không bao giờ được áp dụng** | Callback **không chạy** |
-| Plugin ID không có trong classpath/plugin resolution, cũng không được apply | Không có việc resolve tự động; callback chỉ được đăng ký chờ |
-| Plugin áp dụng vào một **project khác** | Callback của project hiện tại không chạy bởi sự kiện của project khác |
+| Plugin **is already applied** | Callback executes **immediately** |
+| Plugin **is not yet applied**, then is applied later | Callback executes **immediately after** the plugin is applied |
+| Plugin **is never applied** | Callback **never runs** |
+| Plugin ID is not on classpath/plugin resolution and is never applied | No automatic resolution occurs; callback simply stays registered waiting |
+| Plugin is applied to a **different project** | The current project's callback does not trigger from another project's event |
 
-Ví dụ ngắn:
+Short example:
 
 ~~~groovy
 project.pluginManager.withPlugin('java') { applied ->
@@ -80,15 +80,15 @@ project.pluginManager.withPlugin('java') { applied ->
 }
 ~~~
 
-Đây là **trích đoạn Gradle plugin/configuration logic**, không phải một Java application. Tham số `applied` là `AppliedPlugin`, cung cấp metadata như `id`; nó không phải instance `JavaPluginExtension` hoặc `JavaCompile`.
+This is a **Gradle plugin/configuration logic snippet**, not a Java application. The `applied` parameter is an `AppliedPlugin` providing metadata like `id`; it is not an instance of `JavaPluginExtension` or `JavaCompile`.
 
-### 2.1. “Sau khi áp dụng plugin” nghĩa là gì?
+### 2.1. What does "after the plugin is applied" mean?
 
-Khi callback thực thi, Gradle đã thực hiện thao tác **apply plugin** được theo dõi. Những extensions, configurations và task registrations do plugin đó tạo trong quá trình apply thông thường đã sẵn trong model.
+When the callback executes, Gradle has completed **applying the observed plugin**. Extensions, configurations, and task registrations normally created by that plugin during its apply are already in the model.
 
-**Nhưng:** điều đó **không có nghĩa project đã hoàn tất evaluation** hoặc người dùng đã cấu hình mọi property ở phía dưới `build.gradle`.
+**However:** that **does not mean the project has finished evaluation** or that the user has already configured every property further down in `build.gradle`.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 plugins {
@@ -101,91 +101,91 @@ application {
 }
 ~~~
 
-Callback `withPlugin('application')` của custom plugin có thể chạy **trước** khi dòng `mainClass = ...` trong `application { }` được đánh giá. Do vậy nên **cấu hình task lazy**, không gọi `application.mainClass.get()` tức thì chỉ để lấy giá trị final.
+The custom plugin's `withPlugin('application')` callback may run **before** the `mainClass = ...` line inside `application { }` is evaluated. Thus you should **configure tasks lazily**, never calling `application.mainClass.get()` immediately just to read the final value.
 
-### 2.2. Nếu custom plugin đến trước Java
-
-~~~text
-1. Gradle áp dụng demo.plugin-coordination
-                   |
-                   v
-2. Plugin đăng ký withPlugin("java")
-                   |
-                   v
-3. java chưa có -> callback được lưu
-                   |
-                   v
-4. java-library được áp dụng
-                   |
-                   v
-5. java-library đưa Java plugin vào project
-                   |
-                   v
-6. Java plugin hoàn tất apply
-                   |
-                   v
-7. Callback chạy, cấu hình Java extension/tasks
-~~~
-
-Nếu custom plugin không tự áp Java, project không dùng Java vẫn không bị can thiệp.
-
-### 2.3. Nếu Java đến trước custom plugin
+### 2.2. When the custom plugin comes before Java
 
 ~~~text
-1. Gradle áp dụng application
+1. Gradle applies demo.plugin-coordination
                    |
                    v
-2. Application áp dụng Java plugin
+2. Plugin registers withPlugin("java")
                    |
                    v
-3. Các plugins được áp dụng xong
+3. java not present yet -> callback stored
                    |
                    v
-4. Gradle áp dụng demo.plugin-coordination
+4. java-library is applied
                    |
                    v
-5. withPlugin("java") -> chạy NGAY
+5. java-library brings the Java plugin into the project
                    |
                    v
-6. withPlugin("application") -> chạy NGAY
+6. Java plugin finishes apply
+                   |
+                   v
+7. Callback runs, configures Java extension/tasks
 ~~~
 
-Lưu ý Application plugin bao gồm khả năng Java, nên custom plugin nhận được **cả hai** callbacks. Đây là kết hợp tùy chọn, không phải hai lần chạy cùng một callback.
+Because the custom plugin does not apply Java itself, projects not using Java remain untouched.
 
-### 2.4. Listener gắn với đúng Project
+### 2.3. When Java comes before the custom plugin
 
-Trong một class implements `Plugin<Project>`:
+~~~text
+1. Gradle applies application
+                   |
+                   v
+2. Application applies the Java plugin
+                   |
+                   v
+3. Plugins finish applying
+                   |
+                   v
+4. Gradle applies demo.plugin-coordination
+                   |
+                   v
+5. withPlugin("java") -> runs IMMEDIATELY
+                   |
+                   v
+6. withPlugin("application") -> runs IMMEDIATELY
+~~~
+
+Note that the Application plugin includes Java capability, so the custom plugin receives **both** callbacks. This is optional coordination, not the same callback running twice.
+
+### 2.4. Listeners belong to the target Project
+
+Inside a class implementing `Plugin<Project>`:
 
 ~~~groovy
 void apply(Project project) {
     project.pluginManager.withPlugin('java') {
-        // Theo dõi Java plugin của project này.
+        // Observe the Java plugin on this project.
     }
 }
 ~~~
 
-Không đăng ký callback trên `project.rootProject.pluginManager` khi muốn theo dõi plugin của `:lib` hoặc `:app`. Root, library và application có model/plugin managers riêng. Việc áp `java` vào `:lib` không tự làm callback đã đăng ký trên root project chạy.
+Do not register callbacks on `project.rootProject.pluginManager` when intending to observe `:lib` or `:app`. Root, library, and application each have their own model/plugin managers. Applying `java` to `:lib` does not trigger callbacks registered on the root project.
 
-### 2.5. Một plugin được áp dụng sau callback không đồng nghĩa task phải chạy
+### 2.5. A plugin applied after a callback does not mean its tasks must run
 
-`withPlugin` hoạt động trong **configuration**. Nó có thể đặt task properties, đăng ký providers và khai mô hình. Nó **không tự thực thi** `compileJava`, `test` hoặc `run`. Tasks chỉ được thực thi khi nằm trong selected task graph, sau khi Gradle lập kế hoạch.
+`withPlugin` operates during **configuration**. It can set task properties, register providers, and declare models. It **does not execute** `compileJava`, `test`, or `run` by itself. Tasks execute only when included in the selected task graph after Gradle plans execution.
 
-Đừng đánh đồng “callback chạy” với “task action chạy”. Cũng đừng chờ callback sẽ in log trong mọi invocation: với Configuration Cache hit, Gradle có thể reuse state mà không đánh giá lại toàn bộ plugin configuration.
+Do not equate "callback ran" with "task action ran." Nor should you expect the callback to print logs on every invocation: on a Configuration Cache hit, Gradle can reuse state without re-evaluating all plugin configuration.
 
-## 3. Chọn API phù hợp: với, apply, kiểm tra snapshot
+## 3. Choosing the right API: withPlugin, apply, or snapshot checks
 
-| API | Vai trò | Khi Java chưa có |
+| API | Role | When Java is not present yet |
 | --- | --- | --- |
-| `pluginManager.withPlugin('java') { ... }` | Listener có điều kiện, không ép áp plugin | Chờ Java được apply |
-| `pluginManager.apply('java')` | Áp dụng plugin bằng ID | Chủ động áp Java |
-| `pluginManager.hasPlugin('java')` | Boolean **ngay tại thời điểm hỏi** | `false` |
-| `pluginManager.findPlugin('java')` | Trả `AppliedPlugin` khi đã apply | `null` |
-| `plugins.withId('java') { ... }` | Listener qua `PluginContainer`, callback nhận `Plugin` | Chờ plugin |
-| `afterEvaluate { ... }` | Callback khi project evaluation xong | Không phải plugin-specific listener |
+| `pluginManager.withPlugin('java') { ... }` | Conditional listener, does not force-apply plugin | Waits for Java to be applied |
+| `pluginManager.apply('java')` | Applies plugin by ID | Actively applies Java |
+| `pluginManager.hasPlugin('java')` | Boolean **at the exact moment asked** | `false` |
+| `pluginManager.findPlugin('java')` | Returns `AppliedPlugin` if already applied | `null` |
+| `plugins.withId('java') { ... }` | Listener via `PluginContainer`, callback receives `Plugin` | Waits for plugin |
+| `afterEvaluate { ... }` | Callback after project evaluation finishes | Not a plugin-specific listener |
 
-### 3.1. Khi nào `apply` tốt hơn?
+### 3.1. When is `apply` better?
 
-Nếu một custom plugin **chỉ dành cho Java** và không có ý nghĩa khi Java vắng mặt, việc áp Java có thể là một phần hợp đồng:
+If a custom plugin is **exclusively for Java** and makes no sense without Java, applying Java can be part of its contract:
 
 ~~~groovy
 class JavaRequiredPlugin implements Plugin<Project> {
@@ -202,11 +202,11 @@ class JavaRequiredPlugin implements Plugin<Project> {
 }
 ~~~
 
-Đây chỉ là **đoạn minh họa class**; file compile thực tế cần package/imports/plugin project. Vì `apply('java')` là bắt buộc, không nhất thiết dùng `withPlugin` chỉ để chờ Java.
+This is only a **class illustration snippet**; a real compilable file needs package/imports/plugin project. Because `apply('java')` is mandatory, there is no need to use `withPlugin` just to wait for Java.
 
-Ngược lại, plugin phối hợp của bài này **có thể dùng mà không có Java**, nên không chủ động áp Java.
+By contrast, this lesson's coordination plugin **can be used without Java**, so it does not actively apply Java.
 
-### 3.2. Vì sao `hasPlugin` một lần dễ phụ thuộc thứ tự?
+### 3.2. Why is a one-shot `hasPlugin` easily order-dependent?
 
 Anti-pattern:
 
@@ -222,9 +222,9 @@ class FragileCoordinationPlugin implements Plugin<Project> {
 }
 ~~~
 
-Nếu custom plugin được áp dụng **trước** Java, `hasPlugin` false và nhánh cấu hình không bao giờ được thêm. Khi đảo thứ tự plugins, nó có thể thành true, tạo hành vi không ổn định.
+If the custom plugin is applied **before** Java, `hasPlugin` is false and the configuration branch is never added. Flipping the plugin order makes it true, producing unstable behavior.
 
-Thay bằng:
+Replace with:
 
 ~~~groovy
 class SafeCoordinationPlugin implements Plugin<Project> {
@@ -238,22 +238,22 @@ class SafeCoordinationPlugin implements Plugin<Project> {
 }
 ~~~
 
-Hai class ở trên chỉ dùng để **so sánh semantics**, không phải code demo cần tạo trong project chính.
+The two classes above are only for **comparing semantics**, not demo code to put in the main project.
 
-### 3.3. Phân biệt `plugins.withId` và `withPlugin`
+### 3.3. Distinguishing `plugins.withId` and `withPlugin`
 
-Hai API đều quan sát plugin ID và có thể gọi callback khi plugin đã có hoặc được apply về sau. Khác biệt ở **loại đối tượng callback**:
+Both APIs observe a plugin ID and invoke a callback if the plugin is already present or applied later. The difference lies in **the callback parameter type**:
 
-- `PluginManager.withPlugin`: callback nhận `AppliedPlugin` (metadata về plugin đã apply).
-- `PluginContainer.withId`: callback nhận `Plugin` instance.
+- `PluginManager.withPlugin`: callback receives `AppliedPlugin` (metadata about the applied plugin).
+- `PluginContainer.withId`: callback receives the `Plugin` instance.
 
-Trong bài này, plugin chỉ cần biết **thời điểm plugin capability có mặt** để cấu hình extension/tasks, nên `project.pluginManager.withPlugin` diễn đạt đúng ý hơn.
+In this lesson, the plugin only needs to know **when the plugin capability becomes available** to configure extensions/tasks, so `project.pluginManager.withPlugin` expresses intent better.
 
-Không assume `applied` là instance của `JavaPlugin` hoặc cố gọi `applied.java { }`. Đối với Java extension, dùng `project.extensions.configure(JavaPluginExtension)`.
+Do not assume `applied` is a `JavaPlugin` instance or try to call `applied.java { }`. For the Java extension, use `project.extensions.configure(JavaPluginExtension)`.
 
-### 3.4. Vì sao không dùng `afterEvaluate` để chữa ordering?
+### 3.4. Why not use `afterEvaluate` to work around ordering?
 
-Một đoạn như:
+A block like:
 
 ~~~groovy
 project.afterEvaluate {
@@ -265,43 +265,43 @@ project.afterEvaluate {
 }
 ~~~
 
-không diễn tả chính xác điều kiện cần: **Java được apply**. Nó chờ cuối evaluation không cần thiết, dễ phụ thuộc thứ tự callbacks và gây bất lợi cho task configuration avoidance.
+does not accurately express the real condition: **Java is applied**. It unnecessarily waits until the end of evaluation, easily depends on callback order, and undermines task configuration avoidance.
 
-`withPlugin` kết hợp `tasks.withType(...).configureEach`/`tasks.named(...).configure` thường rõ và ổn định hơn. Chỉ dùng các lifecycle hooks khác khi có yêu cầu khác thật sự, hiểu Gradle version và test đầy đủ.
+`withPlugin` combined with `tasks.withType(...).configureEach`/`tasks.named(...).configure` is normally clearer and more reliable. Only use other lifecycle hooks when genuinely required, understanding the Gradle version and testing thoroughly.
 
-## 4. Phối hợp Java và Application một cách có chủ đích
+## 4. Coordinating Java and Application intentionally
 
-Custom plugin sẽ đăng ký **hai listeners độc lập**:
+The custom plugin registers **two independent listeners**:
 
 ~~~groovy
 project.pluginManager.withPlugin('java') {
-    // Cấu hình Java-specific conventions.
+    // Configure Java-specific conventions.
 }
 
 project.pluginManager.withPlugin('application') {
-    // Cấu hình application-specific conventions.
+    // Configure application-specific conventions.
 }
 ~~~
 
-Vì Application plugin áp dụng Java plugin, một Application project sẽ thỏa **cả hai điều kiện**. Một Java Library project chỉ thỏa `java`. Một project chỉ dùng custom plugin sẽ không thỏa điều kiện nào.
+Because the Application plugin applies the Java plugin, an Application project satisfies **both conditions**. A Java Library project satisfies only `java`. A project using only the custom plugin satisfies neither.
 
-### 4.1. Chọn đúng plugin ID
+### 4.1. Choosing the right plugin ID
 
-| Bạn cần | Listener ID nên dùng | Tại sao |
+| What you need | Listener ID to use | Why |
 | --- | --- | --- |
-| Quy ước compile/test của mọi Java projects | `java` | Cả Java Library và Application có Java plugin |
-| Quy ước riêng Java Library API variants | `java-library` | Không ép Application project có library model |
-| Cấu hình task `run` | `application` | Task `run` được Application plugin cung cấp |
-| Quy ước liên quan Java Base nhưng không yêu cầu source sets | `java-base` khi phù hợp | Phải kiểm chính xác model tồn tại ở level này |
-| Tích hợp một external plugin | ID đầy đủ của vendor | Đúng capability theo hợp đồng plugin đó |
+| Compile/test conventions for all Java projects | `java` | Both Java Library and Application apply the Java plugin |
+| Conventions specific to Java Library API variants | `java-library` | Avoids forcing library model onto Application projects |
+| Configuring the `run` task | `application` | The `run` task is provided by the Application plugin |
+| Java Base conventions without requiring source sets | `java-base` when appropriate | Must verify the exact model existing at this level |
+| Integrating an external plugin | Vendor's full plugin ID | Matches capability per that plugin's contract |
 
-Đừng lắng nghe `java-library` nếu bạn muốn cùng chính sách cho `application`. Ngược lại, không mặc định mọi JVM plugin đều apply `java`; plugin như `java-base` có phạm vi khác.
+Do not listen for `java-library` if you want the same policy for `application`. Conversely, do not assume every JVM plugin applies `java`; plugins like `java-base` have narrower scope.
 
-### 4.2. Task configuration avoidance vẫn cần thiết
+### 4.2. Task configuration avoidance is still necessary
 
-`withPlugin` giải quyết **thời điểm plugin khả dụng**; nó không tự làm các task configuration lazy.
+`withPlugin` solves **when a plugin becomes available**; it does not automatically make task configuration lazy.
 
-Bên trong listener Java, nên viết:
+Inside the Java listener, write:
 
 ~~~groovy
 project.pluginManager.withPlugin('java') {
@@ -311,9 +311,9 @@ project.pluginManager.withPlugin('java') {
 }
 ~~~
 
-`configureEach` áp dụng cấu hình cho JavaCompile tasks khi chúng được cấu hình, kể cả tasks đăng ký sau. Không realize toàn bộ JavaCompile tasks chỉ để set encoding.
+`configureEach` applies configuration to `JavaCompile` tasks as they are configured, including tasks registered later. Do not realize all `JavaCompile` tasks just to set encoding.
 
-Với Application:
+For Application:
 
 ~~~groovy
 project.pluginManager.withPlugin('application') {
@@ -323,11 +323,11 @@ project.pluginManager.withPlugin('application') {
 }
 ~~~
 
-`tasks.named('run', JavaExec)` là hợp lý **sau** Application plugin, bởi task `run` đã được plugin này đăng ký. Nếu làm tương tự trong project chỉ có `java-library`, Gradle sẽ báo task tên `run` không tồn tại.
+`tasks.named('run', JavaExec)` is valid **after** the Application plugin, because that plugin has already registered the `run` task. Doing the same in a project with only `java-library` would cause Gradle to report that task `run` does not exist.
 
-### 4.3. Không lạm dụng `dependsOn`
+### 4.3. Do not abuse `dependsOn`
 
-`withPlugin('java')` không tự đặt:
+`withPlugin('java')` should not automatically add:
 
 ~~~groovy
 tasks.named('compileJava') {
@@ -335,11 +335,11 @@ tasks.named('compileJava') {
 }
 ~~~
 
-Đoạn này là **anti-pattern**: compiler chính không cần chạy tests trước khi compile, có thể tạo task dependency cycle trong Java graph. Nếu muốn CI chạy tests, chọn `check`/`build` hoặc các verification tasks phù hợp. Plugin coordination là **cấu hình model**, không mặc định là ép mọi task chạy theo thứ tự tùy ý.
+This snippet is an **anti-pattern**: the main compiler does not need to run tests before compiling, and doing so can create a task dependency cycle in the Java graph. To have CI run tests, choose `check`/`build` or appropriate verification tasks. Plugin coordination is **model configuration**, not forcing arbitrary task execution order by default.
 
-### 4.4. Callback được chạy sau apply, nhưng user config có thể đến sau
+### 4.4. Callbacks run after apply, yet user configuration may follow
 
-Trong build file:
+In a build file:
 
 ~~~groovy
 plugins {
@@ -352,13 +352,13 @@ java {
 }
 ~~~
 
-Plugin callback có thể chạy trước `java.withSourcesJar()` trong consumer build script. Nếu cần một default cho property, dùng `Property.convention(...)`. Nếu muốn ép policy, `set(...)` có chủ đích; nếu phải đọc giá trị final do user cấu hình, dùng lazy Provider/wiring thay vì `get()` quá sớm.
+The plugin callback may run before `java.withSourcesJar()` in the consumer build script. When providing a default for a property, use `Property.convention(...)`. When enforcing a policy, use `set(...)` intentionally; when needing the final user-configured value, use lazy Provider/wiring rather than early `get()`.
 
-`withPlugin` không tự quyết định **precedence** giữa những plugins cùng set một property. Nếu plugin A set Java 21 còn plugin B set Java 17, kết quả có thể phụ thuộc thứ tự hoặc bị từ chối nếu property đã finalize. Cần thống nhất policy owner và kiểm bằng functional tests.
+`withPlugin` does not automatically decide **precedence** among multiple plugins setting the same property. If plugin A sets Java 21 while plugin B sets Java 17, the outcome can depend on order or be rejected if the property was finalized. Agree on policy ownership and verify with functional tests.
 
-## 5. Cấu trúc project demo đầy đủ
+## 5. Complete demo project structure
 
-Ta xây một binary plugin Groovy trong included build `build-logic`. Plugin này được dùng trong ba subprojects:
+We build a Groovy binary plugin in included build `build-logic`. This plugin is used across three subprojects:
 
 ~~~text
 with-plugin-lab/
@@ -392,19 +392,19 @@ with-plugin-lab/
     └── build.gradle
 ~~~
 
-**Gradle Wrapper:** cần sinh bốn file thực bằng Gradle Wrapper, không tự tạo file rỗng. Có thể chạy lệnh `gradle wrapper` từ project root bằng một Gradle distribution đã cài phù hợp, sau đó commit `gradlew`, `gradlew.bat` và `gradle/wrapper`.
+**Gradle Wrapper:** the four real files must be generated using the Gradle Wrapper, never created as empty files. You can run `gradle wrapper` from the project root using a suitable installed Gradle distribution, then commit `gradlew`, `gradlew.bat`, and `gradle/wrapper`.
 
-Các phần:
+Parts:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `build-logic` | Plugin implementation, task type và Gradle TestKit tests |
-| `:lib` | Custom plugin được áp **trước** Java Library |
-| `:app` | Application được áp **trước** custom plugin |
-| `:plain` | Chỉ custom plugin, không Java/Application |
-| `CoordinationReportTask` | Typed task in trạng thái callbacks |
+| `build-logic` | Plugin implementation, task type, and Gradle TestKit tests |
+| `:lib` | Custom plugin applied **before** Java Library |
+| `:app` | Application applied **before** custom plugin |
+| `:plain` | Only custom plugin, no Java/Application |
+| `CoordinationReportTask` | Typed task printing callback status |
 | `Greeting` | Java 17 library class |
-| `Main` | Java 17 application main class, in system property được Application callback gán |
+| `Main` | Java 17 application main class printing the system property set by the Application callback |
 
 ### 5.1. Root `settings.gradle`
 
@@ -422,9 +422,9 @@ rootProject.name = 'with-plugin-lab'
 include 'lib', 'app', 'plain'
 ~~~
 
-`pluginManagement.includeBuild('build-logic')` cho phép root build resolve plugin ID `demo.plugin-coordination` từ included build, không cần publish plugin lên remote repository.
+`pluginManagement.includeBuild('build-logic')` lets the root build resolve plugin ID `demo.plugin-coordination` from the included build without publishing the plugin to a remote repository.
 
-Không nhầm `build-logic` với subproject `:build-logic`. Nó là **một Gradle build riêng**. Vì vậy để chạy test của build-logic từ root, có thể dùng `./gradlew -p build-logic test`; không giả định có root subproject task `:build-logic:test`.
+Do not confuse `build-logic` with a subproject `:build-logic`. It is **a separate Gradle build**. Therefore, to run `build-logic` tests from root, use `./gradlew -p build-logic test`; do not assume a root subproject task `:build-logic:test` exists.
 
 ### 5.2. `build-logic/settings.gradle`
 
@@ -464,11 +464,11 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-`groovy-gradle-plugin` cho phép triển khai Gradle plugin bằng Groovy và mang theo khả năng Gradle Plugin Development Plugin. `gradlePlugin { ... }` đăng ký plugin ID/implementation class để root build và TestKit fixture dùng qua `plugins { id 'demo.plugin-coordination' }`.
+`groovy-gradle-plugin` lets you implement Gradle plugins in Groovy and brings along Gradle Plugin Development Plugin capabilities. `gradlePlugin { ... }` registers the plugin ID/implementation class so the root build and TestKit fixtures can apply it via `plugins { id 'demo.plugin-coordination' }`.
 
-`gradleTestKit()` là test dependency của build-logic project. JUnit Jupiter/Platform Launcher thuộc **tests của plugin project**; chúng không tự chuyển thành dependencies của Java application `:app`.
+`gradleTestKit()` is a test dependency of the `build-logic` project. JUnit Jupiter/Platform Launcher belong to **the plugin project's tests**; they do not automatically become dependencies of the `:app` Java application.
 
-## 6. Task có typed inputs để kiểm callback mà không truy cập Project lúc execution
+## 6. Typed-input task to inspect callbacks without accessing Project at execution
 
 File `build-logic/src/main/groovy/demo/buildlogic/CoordinationReportTask.groovy`:
 
@@ -497,17 +497,17 @@ abstract class CoordinationReportTask extends DefaultTask {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `@Input` đánh dấu properties mà task action đọc.
-- `Property<Boolean>` là managed Gradle property, có thể có convention/default và được cập nhật lúc configuration.
-- `@TaskAction` chạy khi task được chọn, không phải ngay khi plugin được apply.
-- Task action **không truy cập trực tiếp `project`/`rootProject`** và không tự đọc file hoặc network. Điều này giúp tương thích Configuration Cache hơn.
-- Task chỉ in stdout/log, không sinh output file; không đánh dấu `@CacheableTask` bừa bãi hoặc giả định nó `UP-TO-DATE` chỉ vì input không đổi.
+- `@Input` marks properties read by the task action.
+- `Property<Boolean>` is a managed Gradle property that can take a convention/default and be updated during configuration.
+- `@TaskAction` runs when the task is selected, not immediately when the plugin is applied.
+- The task action **does not directly access `project`/`rootProject`** and performs no file or network I/O. This improves Configuration Cache compatibility.
+- The task only logs to stdout/logger and generates no output file; do not slap `@CacheableTask` on it arbitrarily or assume it is `UP-TO-DATE` merely because inputs are unchanged.
 
-Khi plugin chưa phát hiện Java hoặc Application, properties sẽ giữ `false`. Khi listener chạy, chúng được set `true` trước lúc task action thực thi.
+When the plugin has not detected Java or Application, the properties remain `false`. When a listener runs, it sets them to `true` before the task action executes.
 
-## 7. Viết binary plugin có hai listener độc lập
+## 7. Writing the binary plugin with two independent listeners
 
 File `build-logic/src/main/groovy/demo/buildlogic/CoordinationPlugin.groovy`:
 
@@ -582,41 +582,41 @@ class CoordinationPlugin implements Plugin<Project> {
 }
 ~~~
 
-Đây là plugin Groovy hoàn chỉnh khi đặt cùng task type và build-logic files nói trên.
+This is a complete Groovy plugin when placed alongside the task type and `build-logic` files above.
 
-### 7.1. Giải thích từng hành động
+### 7.1. Explaining each action
 
-**Task report:** `tasks.register` tạo `TaskProvider`, không gọi task action. Hai properties dùng `convention(false)`.
+**Report task:** `tasks.register` creates a `TaskProvider` without calling the task action. Both properties use `convention(false)`.
 
-**Listener Java:** `withPlugin('java')` đợi Java plugin. Khi plugin có mặt, `JavaPluginExtension` tồn tại; callback chọn Java 17 toolchain. `tasks.withType(JavaCompile).configureEach` set UTF-8 cho mọi Java compile tasks, kể cả những tasks được đăng ký sau. `tasks.withType(Test).configureEach` chọn JUnit Platform; **nó không tự thêm JUnit dependencies**.
+**Java listener:** `withPlugin('java')` waits for the Java plugin. Once present, `JavaPluginExtension` exists; the callback selects the Java 17 toolchain. `tasks.withType(JavaCompile).configureEach` sets UTF-8 on all Java compile tasks, including those registered later. `tasks.withType(Test).configureEach` selects JUnit Platform; **it does not automatically add JUnit dependencies**.
 
-**Listener Application:** `withPlugin('application')` đợi Application plugin. Sau khi plugin được áp dụng, task `run` thuộc type `JavaExec` đã được đăng ký; callback dùng `tasks.named('run', JavaExec).configure` để thêm system property vào Java process của `run`.
+**Application listener:** `withPlugin('application')` waits for the Application plugin. Once applied, the `run` task of type `JavaExec` is already registered; the callback uses `tasks.named('run', JavaExec).configure` to add the system property to `run`'s Java process.
 
-**Không ép Java:** plugin custom **không gọi** `project.pluginManager.apply('java')`. Bởi vậy nó có thể được áp vào `:plain` mà không làm plain thành Java project.
+**Does not force Java:** the custom plugin **never calls** `project.pluginManager.apply('java')`. Thus it can be applied to `:plain` without turning `plain` into a Java project.
 
-**Không có coupling xuyên module:** `project.pluginManager` và `project.tasks` luôn thuộc chính project đang apply. Java trong `:lib` không buộc listener ở `:plain` chạy.
+**No cross-module coupling:** `project.pluginManager` and `project.tasks` always belong to the project currently applying the plugin. Java in `:lib` never triggers listeners in `:plain`.
 
-### 7.2. Vì sao không dùng `tasks.all` hoặc `tasks.getByName`?
+### 7.2. Why not use `tasks.all` or `tasks.getByName`?
 
-`tasks.all` có thể gây eager configuration; `getByName` lấy task instance khi chưa cần. Trong example:
+`tasks.all` can cause eager configuration; `getByName` retrieves the task instance prematurely. In the example:
 
-- `register` tạo provider.
-- `report.configure` thêm cấu hình mà không gọi task action.
-- `withType(...).configureEach` hỗ trợ lazy tasks.
-- `tasks.named(...).configure` lấy provider của named task.
-- Callback chỉ đăng ký rule cấu hình, không resolve dependencies/đọc source files khi configuration.
+- `register` creates a provider.
+- `report.configure` adds configuration without running the task action.
+- `withType(...).configureEach` supports lazy tasks.
+- `tasks.named(...).configure` retrieves the named task's provider.
+- Callbacks only register configuration rules, without resolving dependencies or reading source files during configuration.
 
-Đây là hai tầng phối hợp: **`withPlugin` quyết định “khi nào capability đã có?”**, còn **TaskProvider/configureEach quyết định “khi nào task cần cấu hình?”**.
+This is a two-layer coordination: **`withPlugin` decides "when is the capability available?"**, while **`TaskProvider/configureEach` decides "when does the task need configuring?"**.
 
-### 7.3. Nếu plugin Java đã được áp thì callback có chạy không?
+### 7.3. If the Java plugin was already applied, does the callback still run?
 
-Có. `withPlugin` không chỉ nghe sự kiện tương lai; nó **chạy ngay** khi ID đã được apply. Nếu `CoordinationPlugin` được apply sau `application`, cả listener Java và Application đều chạy trong `apply(Project)` của custom plugin.
+Yes. `withPlugin` does not only listen for future events; it **runs immediately** when the ID is already applied. If `CoordinationPlugin` is applied after `application`, both the Java and Application listeners run right inside the custom plugin's `apply(Project)`.
 
-Vì vậy callback phải ngắn gọn và không phụ thuộc việc người dùng đã set các extension properties phía dưới build script. Trong example, không cần biết `application.mainClass` ở thời điểm callback; nó chỉ gắn cấu hình vào task `run`.
+Therefore callbacks must be concise and avoid depending on extension properties users might set further down in the build script. In the example, the callback does not need `application.mainClass` at callback time; it simply attaches configuration to the `run` task.
 
-## 8. Tạo các consumer modules với thứ tự plugin khác nhau
+## 8. Creating consumer modules with different plugin orders
 
-### 8.1. `lib/build.gradle`: custom trước Java
+### 8.1. `lib/build.gradle`: custom before Java
 
 ~~~groovy
 plugins {
@@ -634,15 +634,15 @@ dependencies {
 }
 ~~~
 
-Khi custom plugin được apply, `java` chưa có, listener được đăng ký. `java-library` sẽ áp Java plugin; khi đó Java listener chạy và cấu hình toolchain/encoding/JUnit. Không có Application plugin, nên Application listener không chạy.
+When the custom plugin is applied, `java` is absent, so the listener is registered. `java-library` then applies the Java plugin; at that moment the Java listener runs and configures toolchain/encoding/JUnit. There is no Application plugin, so the Application listener does not run.
 
-`:lib:coordinationReport` in:
+`:lib:coordinationReport` prints:
 
 ~~~text
 java=true,application=false
 ~~~
 
-### 8.2. `app/build.gradle`: Application trước custom
+### 8.2. `app/build.gradle`: Application before custom
 
 ~~~groovy
 plugins {
@@ -666,17 +666,17 @@ application {
 }
 ~~~
 
-Ở đây Application và Java plugins đã được áp dụng trước khi custom plugin chạy. Hai callbacks `withPlugin` **thực thi ngay** khi đăng ký.
+Here Application and Java plugins were already applied before the custom plugin runs. Both `withPlugin` callbacks **execute immediately** upon registration.
 
-`:app:coordinationReport` in:
+`:app:coordinationReport` prints:
 
 ~~~text
 java=true,application=true
 ~~~
 
-Application task `run` có system property `demo.mode=coordinated`. `implementation project(':lib')` cấp Java library trên compile/runtime classpaths của app; đây là project dependency riêng, không phải listener.
+Application task `run` receives system property `demo.mode=coordinated`. `implementation project(':lib')` supplies the Java library on the app's compile/runtime classpaths; that is a regular project dependency, not a listener.
 
-### 8.3. `plain/build.gradle`: custom plugin đơn độc
+### 8.3. `plain/build.gradle`: custom plugin standalone
 
 ~~~groovy
 plugins {
@@ -684,19 +684,19 @@ plugins {
 }
 ~~~
 
-Project này không có Java/Application plugins. Vì thế callback Java/Application **không chạy** và report task giữ hai flags `false`.
+This project has neither Java nor Application plugins. Thus the Java/Application callbacks **never run**, and the report task keeps both flags `false`.
 
-`:plain:coordinationReport` in:
+`:plain:coordinationReport` prints:
 
 ~~~text
 java=false,application=false
 ~~~
 
-Không có `:plain:compileJava` hoặc `:plain:run` theo mặc định. Điều này chứng minh plugin phối hợp thực sự **tùy chọn**, không có tác dụng phụ áp plugin khác.
+There is no `:plain:compileJava` or `:plain:run` by default. This proves the coordination plugin is truly **optional**, with no side effects applying other plugins.
 
-### 8.4. Quan sát cả ba trạng thái
+### 8.4. Observing all three states
 
-Từ root:
+From root:
 
 ~~~bash
 ./gradlew -q :lib:coordinationReport
@@ -704,7 +704,7 @@ Từ root:
 ./gradlew -q :plain:coordinationReport
 ~~~
 
-Stdout lần lượt từ ba lệnh:
+Stdout from the three commands respectively:
 
 ~~~text
 java=true,application=false
@@ -712,9 +712,9 @@ java=true,application=true
 java=false,application=false
 ~~~
 
-Đừng nhầm ba dòng với một task duy nhất; mỗi dòng là kết quả của một command. Thử đảo thứ tự plugins trong `lib` hoặc `app` rồi chạy lại: nếu plugin dùng `withPlugin` đúng cách, kết quả phải giữ nguyên.
+Do not mistake the three lines for a single task; each line is the result of one command. Try swapping plugin order in `lib` or `app` and re-running: if the plugin uses `withPlugin` properly, the output stays identical.
 
-## 9. Java 17 application/library nguồn đầy đủ
+## 9. Complete Java 17 application/library sources
 
 ### 9.1. `lib/src/main/java/demo/lib/Greeting.java`
 
@@ -735,7 +735,7 @@ public final class Greeting {
 }
 ~~~
 
-Đây là Java 17 source có thể biên dịch. `strip()` hỗ trợ từ Java 11. Library chỉ dùng Java standard library, không cần thêm external production dependencies.
+This is compilable Java 17 source. `strip()` has been supported since Java 11. The library uses only the Java standard library and needs no external production dependencies.
 
 ### 9.2. `lib/src/test/java/demo/lib/GreetingTest.java`
 
@@ -764,7 +764,7 @@ class GreetingTest {
 }
 ~~~
 
-Có ba JUnit Jupiter methods. `useJUnitPlatform()` đã được cấu hình trong listener Java, nhưng dependencies vẫn phải khai trong `lib/build.gradle`. `testRuntimeOnly` cấp JUnit Platform Launcher cho Gradle versions hiện đại.
+There are three JUnit Jupiter methods. `useJUnitPlatform()` was configured inside the Java listener, yet dependencies must still be declared in `lib/build.gradle`. `testRuntimeOnly` supplies JUnit Platform Launcher for modern Gradle versions.
 
 ### 9.3. `app/src/main/java/demo/app/Main.java`
 
@@ -788,7 +788,7 @@ public final class Main {
 }
 ~~~
 
-`Main` in hai dòng: lời chào của lib và giá trị system property `demo.mode`. Plugin phối hợp cấu hình property ấy cho **Gradle Application task `run`**, không thay đổi Java program logic hay môi trường của mọi invocation.
+`Main` prints two lines: the greeting from `lib` and the value of system property `demo.mode`. The coordination plugin configures that property for the **Gradle Application `run` task**, without altering Java program logic or the environment of every invocation.
 
 ### 9.4. `app/src/test/java/demo/app/MainTest.java`
 
@@ -808,9 +808,9 @@ class MainTest {
 }
 ~~~
 
-Có một JUnit test cho app. Nó kiểm classpath giữa app và lib, không chạy Java `main` và không phụ thuộc mutable `System.out` trong test JVM.
+There is one JUnit test for `app`. It verifies the classpath between `app` and `lib` without running Java `main` or relying on mutable `System.out` in the test JVM.
 
-### 9.5. Chạy test theo project
+### 9.5. Running tests per project
 
 ~~~bash
 ./gradlew :lib:test
@@ -818,42 +818,42 @@ Có một JUnit test cho app. Nó kiểm classpath giữa app và lib, không ch
 ./gradlew :lib:build :app:build
 ~~~
 
-Nếu JUnit/JDK có thể resolve, `:lib:test` chạy 3 tests và `:app:test` chạy 1 test. `:app:test` có thể cần build production classes/JAR của `:lib` nhưng không tự chạy `:lib:test`. `:plain` không có `test` task do không apply Java.
+Provided JUnit/JDK can resolve, `:lib:test` runs 3 tests and `:app:test` runs 1 test. `:app:test` may need to build `:lib`'s production classes/JAR without automatically running `:lib:test`. `:plain` has no `test` task because Java is not applied.
 
-Từ root:
+From root:
 
 ~~~bash
 ./gradlew test
 ~~~
 
-chọn test tasks trong các subprojects có chúng; demo có tổng cộng 4 test methods. `:plain` không tự có `test` task.
+selects test tasks in subprojects that have them; the demo has 4 test methods in total. `:plain` does not get a `test` task.
 
-### 9.6. Chạy Application và dự đoán stdout chính xác
+### 9.6. Running Application and predicting exact stdout
 
 ~~~bash
 ./gradlew -q :app:run
 ./gradlew -q :app:run --args="Linh"
 ~~~
 
-Với lệnh không args, Java program in:
+Without args, the Java program prints:
 
 ~~~text
 Xin chào, Gradle!
 mode=coordinated
 ~~~
 
-Với argument `Linh`, Java program in:
+With argument `Linh`, the Java program prints:
 
 ~~~text
 Xin chào, Linh!
 mode=coordinated
 ~~~
 
-`-q` giảm Gradle lifecycle logs nhưng vẫn hiển thị stdout từ Java process. Đây là bằng chứng mạnh hơn report boolean: callback `withPlugin('application')` đã thật sự cấu hình system property trên task `run`.
+`-q` reduces Gradle lifecycle logs while still showing stdout from the Java process. This is stronger evidence than the boolean report: the `withPlugin('application')` callback genuinely configured the system property on the `run` task.
 
-### 9.7. Kiểm `javac`/`java` thủ công, không đi qua Gradle Application task
+### 9.7. Manual `javac`/`java` check without going through the Gradle Application task
 
-Các classes sản phẩm không cần Maven libraries. Trên Linux/macOS từ root project:
+The product classes require no Maven libraries. On Linux/macOS from the project root:
 
 ~~~bash
 mkdir -p manual/lib manual/app
@@ -877,21 +877,21 @@ Xin chào, Linh!
 mode=absent
 ~~~
 
-Lý do: lệnh `java` thủ công không dùng `:app:run`, nên không được custom plugin truyền `-Ddemo.mode=coordinated`. Java code dùng default `absent`.
+Reason: manual `java` does not use `:app:run`, so it does not receive `-Ddemo.mode=coordinated` from the custom plugin. The Java code falls back to default `absent`.
 
-Trên Windows PowerShell, dùng separator classpath `;` thay dấu `:`:
+On Windows PowerShell, use `;` instead of `:` as the classpath separator:
 
 ~~~powershell
 java -cp "manual\lib;manual\app" demo.app.Main Linh
 ~~~
 
-Kết quả tương tự nếu đã compile classes vào hai thư mục tương ứng. Chạy `javac` bằng JDK 17 và lưu source UTF-8 để chữ tiếng Việt đúng.
+The output is the same once classes are compiled into both directories. Run `javac` with JDK 17 and save sources as UTF-8 so Vietnamese characters render properly.
 
-## 10. Gradle TestKit kiểm chứng plugin order một cách tự động
+## 10. Gradle TestKit automatically verifies plugin order
 
-Ba lệnh report thủ công giúp quan sát, nhưng một plugin chia sẻ cho nhiều dự án cần **functional tests** để bắt lỗi hồi quy nếu ai đó thay `withPlugin` bằng `hasPlugin` hoặc bắt đầu áp Java vô điều kiện.
+The three manual report commands aid observation, yet a plugin shared across projects needs **functional tests** to catch regressions if someone replaces `withPlugin` with `hasPlugin` or starts applying Java unconditionally.
 
-Gradle TestKit có `GradleRunner` để chạy một Gradle build fixture trong thư mục tạm. Vì đây là **binary plugin** được build bằng `groovy-gradle-plugin`/Gradle Plugin Development Plugin, `withPluginClasspath()` có thể inject compiled plugin-under-test classpath vào fixture, không cần publish plugin lên repository.
+Gradle TestKit provides `GradleRunner` to run a fixture Gradle build inside a temporary directory. Because this is a **binary plugin** built with `groovy-gradle-plugin`/Gradle Plugin Development Plugin, `withPluginClasspath()` can inject the compiled plugin-under-test classpath into the fixture without publishing the plugin to a repository.
 
 ### 10.1. `build-logic/src/test/java/demo/buildlogic/CoordinationPluginTest.java`
 
@@ -989,60 +989,60 @@ class CoordinationPluginTest {
 }
 ~~~
 
-Đây là Java 17/JUnit test class hoàn chỉnh **trong build-logic project**, không phải Java product test của `:app`. Mỗi test có thư mục `@TempDir` riêng, tạo `settings.gradle` và `build.gradle` của fixture rồi chạy GradleRunner.
+This is a complete Java 17/JUnit test class **inside the `build-logic` project**, not a Java product test of `:app`. Each test receives its own `@TempDir`, writes the fixture's `settings.gradle` and `build.gradle`, and runs `GradleRunner`.
 
-Ba tests xác nhận:
+Three tests verify:
 
-1. **Custom plugin trước Java:** listener được đăng ký trước, sau đó mới kích hoạt.
-2. **Custom plugin sau Application:** Java/Application đã được apply, callbacks chạy ngay.
-3. **Không có Java/Application:** plugin coordination không buộc áp chúng, cả hai flags vẫn false.
+1. **Custom plugin before Java:** listener registers first, then triggers later.
+2. **Custom plugin after Application:** Java/Application already applied, callbacks run immediately.
+3. **Without Java/Application:** coordination plugin does not force-apply them; both flags remain false.
 
-Không chỉ kiểm có task: test còn assert dòng output do typed task action in.
+Beyond verifying the task exists, the tests assert the output line printed by the typed task action.
 
-### 10.2. Chạy tests của included build
+### 10.2. Running tests of the included build
 
-Từ root demo:
+From the demo root:
 
 ~~~bash
 ./gradlew -p build-logic test
 ~~~
 
-Điều này gọi `test` trong included build `build-logic`, không phải root task `:build-logic:test`. Report theo convention ở:
+This invokes `test` inside the included build `build-logic`, not a root task `:build-logic:test`. The report by convention is at:
 
 ~~~text
 build-logic/build/reports/tests/test/index.html
 ~~~
 
-Dự kiến có ba TestKit test methods pass khi plugin code, JUnit classpath và GradleRunner environment hoạt động. Nếu fail, đọc output của fixture và `--stacktrace` để xác định plugin ID/classpath hay callback timing.
+All three TestKit test methods are expected to pass when plugin code, JUnit classpath, and the GradleRunner environment work. If any fail, inspect the fixture output and `--stacktrace` to distinguish plugin ID/classpath issues from callback timing.
 
-### 10.3. Cần kiểm thêm gì ngoài ba order tests?
+### 10.3. What else should be tested beyond the three order tests?
 
-Các test trên chứng minh **callback được kích hoạt đúng**, nhưng chưa chứng minh mọi cấu hình Java/task thật sự đúng. Trong production nên bổ sung các fixture tests:
+The tests above prove **the callbacks fired properly**, but do not yet verify every actual Java/task configuration. In production, add fixture tests for:
 
-- Java plugin applied → `JavaPluginExtension.toolchain.languageVersion` là 17.
-- JavaCompile task cần UTF-8 → chạy một source file có ký tự có dấu.
-- Test task → JUnit Jupiter test được phát hiện và chạy bằng `useJUnitPlatform()`.
-- Application plugin → `run` thật sự truyền `demo.mode` và stdout có `mode=coordinated`.
-- Chỉ custom plugin → `compileJava` và `run` không được tạo.
-- Nhiều Gradle versions theo support matrix → plugin vẫn tương thích.
-- Chạy hai lần với `--configuration-cache` → không đọc Project mutable state trong task action.
+- Java plugin applied → `JavaPluginExtension.toolchain.languageVersion` is 17.
+- `JavaCompile` task needs UTF-8 → compile a source file containing accented characters.
+- `Test` task → JUnit Jupiter tests are discovered and run via `useJUnitPlatform()`.
+- Application plugin → `run` actually passes `demo.mode` and stdout has `mode=coordinated`.
+- Only custom plugin → `compileJava` and `run` are not created.
+- Multiple Gradle versions per support matrix → plugin stays compatible.
+- Running twice with `--configuration-cache` → task action reads no mutable `Project` state.
 
-Functional tests tốn thời gian spawn Gradle build, nên nhóm theo behavior và reuse fixture setup hợp lý.
+Functional tests take time to spawn Gradle builds, so group by behavior and reuse fixture setup sensibly.
 
-### 10.4. `withPluginClasspath()` khác `pluginManager.withPlugin` như thế nào?
+### 10.4. How does `withPluginClasspath()` differ from `pluginManager.withPlugin`?
 
-Hai API có chữ “Plugin” nhưng mục tiêu hoàn toàn khác:
+Both APIs contain the word "Plugin" yet serve completely different purposes:
 
-- **`GradleRunner.withPluginClasspath()`**: chuẩn bị classpath cho **binary/precompiled plugin under test** bên trong fixture build; cho phép dùng plugin ID.
-- **`Project.pluginManager.withPlugin(...)`**: đăng ký listener để phối hợp với **một plugin khác đã/đang được áp dụng** trong Project được cấu hình.
+- **`GradleRunner.withPluginClasspath()`**: prepares the classpath for the **binary/precompiled plugin under test** inside a fixture build, allowing `plugins { id '...' }`.
+- **`Project.pluginManager.withPlugin(...)`**: registers a listener to coordinate with **another plugin already/subsequently applied** in the configured `Project`.
 
-Nếu bạn thử một **applied script plugin** `apply from: 'gradle/helper.gradle'`, TestKit không tự cấp plugin ID cho file script; fixture phải copy hoặc tham chiếu đúng file đó. Demo này là binary plugin có ID được đăng ký, nên TestKit classpath injection là phù hợp.
+If you test an **applied script plugin** `apply from: 'gradle/helper.gradle'`, TestKit does not give a script file a plugin ID automatically; the fixture must copy or reference that file. This demo is a binary plugin with a registered ID, so TestKit classpath injection fits cleanly.
 
-## 11. Kotlin DSL / Java plugin API tương đương
+## 11. Equivalent Kotlin DSL / Java plugin APIs
 
-### 11.1. Kotlin DSL trích đoạn
+### 11.1. Kotlin DSL excerpt
 
-Trong `build.gradle.kts` hoặc precompiled plugin nơi các Gradle API types có sẵn:
+In `build.gradle.kts` or a precompiled plugin where Gradle API types are available:
 
 ~~~kotlin
 import org.gradle.api.plugins.JavaPluginExtension
@@ -1060,9 +1060,9 @@ pluginManager.withPlugin("java") {
 }
 ~~~
 
-Đây là **đoạn minh họa**, không phải một file project độc lập. Nếu Java plugin chưa được apply, callback chờ; khi Java xuất hiện, nó cấu hình typed extension và compiler tasks. Đừng sao chép mọi generated Kotlin DSL type-safe accessor vào một applied Kotlin script nếu loại script đó không hỗ trợ chúng.
+This is an **illustrative snippet**, not a standalone project file. If the Java plugin has not been applied yet, the callback waits; once Java appears, it configures the typed extension and compiler tasks. Do not blindly copy generated Kotlin DSL type-safe accessors into applied Kotlin scripts that do not support them.
 
-### 11.2. Java binary plugin trích đoạn
+### 11.2. Java binary plugin excerpt
 
 ~~~java
 project.getPluginManager().withPlugin("java", applied -> {
@@ -1075,75 +1075,75 @@ project.getPluginManager().withPlugin("java", applied -> {
 });
 ~~~
 
-Đây là **method-body fragment**, cần class implements `Plugin<Project>`, imports và plugin project để compile. Contract không đổi: callback chạy sau Java plugin apply, không tự apply Java.
+This is a **method-body fragment**, requiring a class implementing `Plugin<Project>`, imports, and a plugin project to compile. The contract is unchanged: the callback runs after the Java plugin is applied and never applies Java itself.
 
-## 12. Tích hợp plugin bên thứ ba: thời điểm không giải quyết classpath
+## 12. Integrating third-party plugins: timing does not solve classpath
 
-### 12.1. Listener không tự tải/resolve external plugin
+### 12.1. Listeners do not fetch or resolve external plugins
 
-Ví dụ:
+Example:
 
 ~~~groovy
 project.pluginManager.withPlugin('org.example.analysis') {
-    // Chỉ chạy khi plugin đó được áp dụng.
+    // Runs only when that plugin is applied.
 }
 ~~~
 
-`org.example.analysis` là ID **minh họa**, không phải một external plugin có thật. Callback này không khai version hoặc repository. Người dùng hay convention plugin khác phải resolve và apply plugin theo cách hỗ trợ.
+`org.example.analysis` is an **illustrative ID**, not a real external plugin. This callback specifies no version or repository. The user or another convention plugin must resolve and apply the plugin via supported means.
 
-Nếu custom plugin **bắt buộc** phải có external plugin, đó là một hợp đồng khác: có thể cần plugin implementation dependency trong build-logic và explicit `pluginManager.apply('vendor.id')`.
+If a custom plugin **mandates** the external plugin, that is a different contract: it may need an `implementation` dependency in `build-logic` and an explicit `pluginManager.apply('vendor.id')`.
 
-### 12.2. Vendor task type cần Gradle plugin classpath
+### 12.2. Vendor task types require the Gradle plugin classpath
 
-Nếu muốn trong callback:
+If inside the callback you want:
 
 ~~~groovy
 project.pluginManager.withPlugin('org.example.analysis') {
     project.tasks.withType(SomeVendorTask).configureEach {
-        // Cấu hình vendor task type.
+        // Configure vendor task type.
     }
 }
 ~~~
 
-`SomeVendorTask` là kiểu giả định, không thuộc Gradle API. Nó phải khả dụng trên **plugin compilation/runtime classpath** phù hợp; dependency `implementation '...'` của ứng dụng Java không tự làm vendor type có thể import trong Gradle plugin code.
+`SomeVendorTask` is a hypothetical type, not part of the Gradle API. It must be available on the appropriate **plugin compilation/runtime classpath**; an application's `implementation '...'` dependency does not make vendor types importable in Gradle plugin code.
 
-Với optional external integration, Gradle hướng dẫn cân nhắc `compileOnly` cho vendor API để tránh làm rò một phiên bản vendor implementation vào classpath của consumer. Tuy nhiên `compileOnly` không đi vào runtime nên phải guard việc sử dụng type và thiết kế TestKit fixture có vendor plugin implementation khi kiểm tích hợp. Nếu cần tích hợp bắt buộc/pin version, `implementation` có thể phù hợp nhưng phải quản lý xung đột versions.
+For optional external integration, Gradle guides suggest considering `compileOnly` for the vendor API to avoid leaking a vendor implementation version onto the consumer classpath. However, `compileOnly` is not added at runtime, so you must guard type usage and set up TestKit fixtures containing the vendor plugin implementation when testing integration. For mandatory/pinned integration, `implementation` may fit, provided version conflicts are managed.
 
-### 12.3. Plugin ID đã xuất hiện không bảo đảm ABI tương thích
+### 12.3. Plugin ID presence does not guarantee ABI compatibility
 
-`withPlugin` giải quyết **thứ tự và model availability**, không bảo đảm class/method trong vendor API của version mới còn tương thích. Nếu plugin author compile với API version A nhưng consumer áp version B không tương thích, vẫn có thể gặp `NoClassDefFoundError`, `NoSuchMethodError` hoặc lỗi task configuration.
+`withPlugin` solves **ordering and model availability**, not whether classes/methods in a newer vendor API remain compatible. If a plugin author compiles against API version A while a consumer applies incompatible version B, you can still hit `NoClassDefFoundError`, `NoSuchMethodError`, or task configuration failures.
 
-Giải pháp: khai support matrix, dùng public APIs, đặt đúng dependency scopes và TestKit chạy với những vendor Gradle/plugin versions được hỗ trợ. Không dùng ID availability như một thay thế cho binary-compatibility testing.
+Solution: declare a support matrix, stick to public APIs, choose proper dependency scopes, and run TestKit against supported vendor Gradle/plugin versions. Never treat ID availability as a substitute for binary-compatibility testing.
 
-## 13. Callback kết hợp nhiều plugin: hai listener hay listener lồng nhau?
+## 13. Combining multiple plugins: two listeners or nested listeners?
 
-Nếu Java và một plugin tùy chọn đều phải có trước khi làm thao tác chung:
+If both Java and an optional plugin must be present before performing a combined action:
 
 ~~~groovy
 project.pluginManager.withPlugin('java') {
     project.pluginManager.withPlugin('org.example.analysis') {
-        // Chạy khi cả hai plugin đã được áp dụng.
+        // Runs once both plugins have been applied.
     }
 }
 ~~~
 
-Đây là trích đoạn cấu trúc. Nếu analysis đã apply trước Java, inner listener thấy nó đã có và chạy ngay khi Java callback đăng ký. Nếu analysis xuất hiện sau Java, inner listener đợi. Trong trường hợp chỉ cần hai hành động độc lập, nên khai **hai listeners ngang hàng** để dễ hiểu:
+This is a structural snippet. If `analysis` was applied before Java, the inner listener sees it is already present and runs immediately when registered inside the Java callback. If `analysis` arrives after Java, the inner listener waits. When only two independent actions are needed, prefer **two sibling listeners** for clarity:
 
 ~~~groovy
 project.pluginManager.withPlugin('java') {
-    // Quy ước Java.
+    // Java conventions.
 }
 
 project.pluginManager.withPlugin('application') {
-    // Quy ước run.
+    // run conventions.
 }
 ~~~
 
-Không sử dụng tên plugin giả `org.example.analysis` trong demo thực tế nếu bạn chưa có plugin ID/implementation tương ứng.
+Do not use the placeholder plugin name `org.example.analysis` in a real demo unless you have a real plugin ID/implementation for it.
 
-### 13.1. Callback có thể chạy “sớm” đối với user extension settings
+### 13.1. Callbacks can run "early" relative to user extension settings
 
-`withPlugin` không đợi user cấu hình mọi property. Tránh:
+`withPlugin` does not wait for the user to configure every property. Avoid:
 
 ~~~groovy
 project.pluginManager.withPlugin('application') {
@@ -1151,15 +1151,15 @@ project.pluginManager.withPlugin('application') {
         .getByType(ApplicationPluginExtension)
         .mainClass.get()
 
-    // Có thể lỗi nếu user chưa set mainClass.
+    // May fail if user has not set mainClass yet.
 }
 ~~~
 
-Đây là **anti-pattern minh họa**: không đọc `.get()` trước khi người dùng set property. Thay vì thế, dùng lazy task configuration/Provider hoặc wire dependency để giá trị được giải quyết khi cần.
+This is an **illustrative anti-pattern**: never call `.get()` before the user sets the property. Instead, use lazy task configuration/Providers or wire dependencies so values resolve when needed.
 
-### 13.2. Cấu hình policy Java khi nhiều plugins cùng can thiệp
+### 13.2. Configuring Java policy when multiple plugins intervene
 
-Nếu shared convention khác muốn Java 21 nhưng custom plugin đặt 17:
+If another shared convention wants Java 21 while the custom plugin sets 17:
 
 ~~~groovy
 javaExtension.toolchain.languageVersion.set(
@@ -1167,9 +1167,9 @@ javaExtension.toolchain.languageVersion.set(
 )
 ~~~
 
-`withPlugin` không quyết định ai thắng. Nếu property bị set/finalize theo chính sách khác, plugin có thể gây xung đột. Với một **default** cho user override, dùng `convention(JavaLanguageVersion.of(17))`. Với policy bắt buộc, dùng `set(...)` và document ownership rõ ràng; CI cần kiểm chính sách cuối cùng.
+`withPlugin` does not decide who wins. If the property is set/finalized by another policy, the plugin can conflict. For a user-overridable **default**, use `convention(JavaLanguageVersion.of(17))`. For a mandatory policy, use `set(...)` and document ownership clearly; CI must verify the final enforced policy.
 
-### 13.3. `useJUnitPlatform` không cài JUnit cho consumer
+### 13.3. `useJUnitPlatform` does not install JUnit for the consumer
 
 Task configuration:
 
@@ -1179,13 +1179,13 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-chỉ chọn JUnit Platform; nếu `testImplementation`/`testRuntimeOnly` thiếu, test execution có thể fail. Đừng trông chờ core Java plugin hay plugin coordination tự đem JUnit Jupiter API/engine/Launcher vào test runtime.
+only selects JUnit Platform; if `testImplementation`/`testRuntimeOnly` are missing, test execution will fail. Do not expect the core Java plugin or the coordination plugin to bring JUnit Jupiter API/engine/Launcher onto the test runtime automatically.
 
-Nếu một module dùng TestNG, tự ép `useJUnitPlatform` trên mọi Test task có thể xung đột với test framework mà người dùng chọn. Tổ chức cần chính sách rõ: plugin dành riêng JUnit, hoặc có opt-in cho từng framework.
+If a module uses TestNG, forcing `useJUnitPlatform` on every `Test` task can conflict with the user's chosen test framework. Organizations need a clear policy: either the plugin is JUnit-only or offers per-framework opt-in.
 
-## 14. Debug bằng Gradle CLI
+## 14. Debugging with the Gradle CLI
 
-### 14.1. Task nào có mặt ở từng project?
+### 14.1. Which tasks exist in each project?
 
 ~~~bash
 ./gradlew :lib:tasks --all
@@ -1193,18 +1193,18 @@ Nếu một module dùng TestNG, tự ép `useJUnitPlatform` trên mọi Test ta
 ./gradlew :plain:tasks --all
 ~~~
 
-Kỳ vọng:
+Expected:
 
 | Task | lib | app | plain |
 | --- | --- | --- | --- |
-| `coordinationReport` | Có | Có | Có |
-| `compileJava` | Có | Có | Không |
-| `test` | Có | Có | Không |
-| `run` | Không | Có | Không |
+| `coordinationReport` | Yes | Yes | Yes |
+| `compileJava` | Yes | Yes | No |
+| `test` | Yes | Yes | No |
+| `run` | No | Yes | No |
 
-Nếu plain có `compileJava`, kiểm plugin khác đã apply Java ở plain hay chưa; custom plugin demo không áp Java. Nếu app không có `run`, kiểm Application plugin có được apply đúng project không.
+If `plain` has `compileJava`, check whether another plugin applied Java to `plain`; the demo custom plugin does not apply Java. If `app` lacks `run`, check whether the Application plugin was applied to the right project.
 
-### 14.2. Dry-run cho task graph, không cho behavior của task action
+### 14.2. Dry-run shows the task graph, not task action behavior
 
 ~~~bash
 ./gradlew :app:run --dry-run
@@ -1212,16 +1212,16 @@ Nếu plain có `compileJava`, kiểm plugin khác đã apply Java ở plain hay
 ./gradlew :plain:coordinationReport --dry-run
 ~~~
 
-`--dry-run` chỉ lập task plan, không chạy Java main, JUnit tests hoặc `printReport()`. Vì vậy đừng chờ output `java=false,application=false` xuất hiện trong dry-run.
+`--dry-run` only builds the task plan without running Java `main`, JUnit tests, or `printReport()`. So do not expect `java=false,application=false` to appear in dry-run output.
 
-Muốn xem callback đem tác dụng vào task action, chạy:
+To observe the effect callbacks had on task actions, run:
 
 ~~~bash
 ./gradlew -q :app:run --args="Linh"
 ./gradlew -q :plain:coordinationReport
 ~~~
 
-### 14.3. Stacktrace và thông tin thực thi
+### 14.3. Stacktraces and execution info
 
 ~~~bash
 ./gradlew :app:test --stacktrace
@@ -1229,14 +1229,14 @@ Muốn xem callback đem tác dụng vào task action, chạy:
 ./gradlew -p build-logic test --stacktrace
 ~~~
 
-Phân biệt:
+Distinguish:
 
-- **Configuration/plugin application failure:** lỗi trong `CoordinationPlugin.apply`/listener.
-- **Task provider error:** task `run` chưa được đăng ký hoặc sai task type.
-- **Java compiler error:** Java source/toolchain/classpath.
-- **JUnit runtime failure:** thiếu JUnit dependencies hoặc test framework config xung đột.
-- **TestKit failure:** plugin ID/descriptor/classpath hoặc fixture script.
-- **Configuration Cache failure:** task action đọc mutable Project/build configuration state thay vì typed inputs.
+- **Configuration/plugin application failure:** error inside `CoordinationPlugin.apply`/listener.
+- **Task provider error:** task `run` not yet registered or wrong task type.
+- **Java compiler error:** Java source/toolchain/classpath issue.
+- **JUnit runtime failure:** missing JUnit dependencies or conflicting test framework config.
+- **TestKit failure:** plugin ID/descriptor/classpath or fixture script issue.
+- **Configuration Cache failure:** task action reads mutable `Project`/build configuration state instead of typed inputs.
 
 ### 14.4. Configuration Cache
 
@@ -1245,139 +1245,139 @@ Phân biệt:
 ./gradlew :app:coordinationReport --configuration-cache
 ~~~
 
-Lần đầu Gradle có thể lưu configuration state; lần sau có thể reuse nếu không có thay đổi hoặc incompatible build logic. `CoordinationReportTask` không đọc Project từ `@TaskAction` nên là mẫu rõ ràng hơn cho configuration-cache-aware code.
+On the first run Gradle can store configuration state; on the second run it can reuse it if nothing changed and no incompatible build logic exists. `CoordinationReportTask` does not read `Project` inside `@TaskAction`, making it a clean pattern for configuration-cache-aware code.
 
-Không cam kết mọi Gradle invocation đều cache hit: Gradle version, JDK, scripts, plugin builds, input changes hoặc task incompatibilities có thể invalidate cache.
+Never guarantee a cache hit on every Gradle invocation: Gradle version, JDK, scripts, plugin builds, input changes, or task incompatibilities can invalidate the cache.
 
-## 15. Troubleshooting — lỗi phổ biến khi dùng withPlugin
+## 15. Troubleshooting — common pitfalls with withPlugin
 
-| Triệu chứng | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Listener Java không chạy | Java plugin không được apply trong **project đó** | Kiểm plugin ID, project scope và task list |
-| Callback chạy ngay dù đã đăng ký “muộn” | Plugin đã được apply trước | Đây là contract, không phải lỗi |
-| Callback không bao giờ chạy trong plain | Java/Application không có | Đúng với optional integration |
-| `hasPlugin('java')` false trước khi Java áp dụng | Snapshot được kiểm quá sớm | Dùng `withPlugin` |
-| `Could not find method java()` | Extension chưa tồn tại hoặc DSL sai scope | Chờ Java và dùng typed `extensions.configure` |
-| `Task with name run not found` | Không có Application plugin | Chờ `withPlugin('application')` |
-| `UnknownPluginException` | Plugin ID/version không resolve | Kiểm `pluginManagement`, included build, plugin ID |
-| `Plugin with id ... not found` | Plugin descriptor/classpath sai | Kiểm `gradlePlugin` registration |
-| Project plain có compileJava ngoài ý muốn | Plugin khác ép Java | Dò plugin application chain |
-| Toolchain value đổi theo plugin order | Hai policies cùng set property | Quy định owner/convention/precedence |
-| `Test.useJUnitPlatform` đã set nhưng test fail | Thiếu JUnit engine/Launcher/runtime deps | Khai `testImplementation`/`testRuntimeOnly` |
-| `withPlugin` callback type sai | Nhầm `Plugin` với `AppliedPlugin` | Dùng đúng API callback |
-| `tasks.named('run')` không đúng type | Vendor/task khác với JavaExec | Dùng type đúng, kiểm task owner |
-| Log callback mất khi Configuration Cache hit | Callback chạy ở configuration phase | Đặt hành động quan sát trong task action |
-| Plugin types import không được | Build-logic classpath thiếu API | Khai dependency đúng scope |
-| `NoClassDefFoundError` khi vendor plugin có | Vendor plugin ABI/runtime classpath sai | Test supported versions, tránh internal APIs |
-| Plugin code đọc `mainClass.get()` quá sớm | Consumer chưa set property | Lazy Provider/task configuration |
-| `:build-logic:test` không có | build-logic là included build | Dùng `./gradlew -p build-logic test` |
-| TestKit không thấy plugin ID | Thiếu plugin-under-test classpath | `withPluginClasspath()` và plugin registration |
-| `--dry-run` không in report marker | Task action không chạy trong dry-run | Chạy task thật |
-| Task action Configuration Cache fail | Đọc Project mutable state ở execution | Typed `Property`/inputs/outputs |
-| Java CLI ngoài Gradle không có `mode=coordinated` | Chỉ Gradle Application run nhận property | Truyền `-Ddemo.mode` nếu chạy thủ công |
-| Plugin test chỉ kiểm thứ tự sau, không kiểm trước | Test coverage thiếu | Test before/after/absent |
+| Java listener does not run | Java plugin was never applied to **that project** | Check plugin ID, project scope, and task list |
+| Callback runs immediately even though registered "late" | Plugin was already applied earlier | That is the contract, not a bug |
+| Callback never runs in `plain` | Java/Application absent | Expected for optional integration |
+| `hasPlugin('java')` is false before Java applies | Snapshot checked too early | Use `withPlugin` |
+| `Could not find method java()` | Extension does not exist yet or wrong DSL scope | Wait for Java and use typed `extensions.configure` |
+| `Task with name run not found` | Missing Application plugin | Wait on `withPlugin('application')` |
+| `UnknownPluginException` | Plugin ID/version fails to resolve | Check `pluginManagement`, included build, plugin ID |
+| `Plugin with id ... not found` | Wrong plugin descriptor/classpath | Check `gradlePlugin` registration |
+| `plain` project unexpectedly has `compileJava` | Another plugin forced Java | Trace the plugin application chain |
+| Toolchain value varies with plugin order | Two policies set the same property | Define owner/convention/precedence |
+| `Test.useJUnitPlatform` set yet tests fail | Missing JUnit engine/Launcher/runtime deps | Declare `testImplementation`/`testRuntimeOnly` |
+| Wrong `withPlugin` callback type | Confusing `Plugin` with `AppliedPlugin` | Use the matching API callback |
+| `tasks.named('run')` has wrong type | Vendor/other task is not `JavaExec` | Use accurate type, check task owner |
+| Callback log disappears on Configuration Cache hit | Callback ran during configuration phase | Put observable output inside task actions |
+| Cannot import plugin types | `build-logic` classpath lacks API | Declare dependency in proper scope |
+| `NoClassDefFoundError` when vendor plugin is present | Vendor plugin ABI/runtime classpath mismatch | Test supported versions, avoid internal APIs |
+| Plugin code reads `mainClass.get()` too early | Consumer has not set property yet | Lazy Provider/task configuration |
+| `:build-logic:test` does not exist | `build-logic` is an included build | Use `./gradlew -p build-logic test` |
+| TestKit cannot find plugin ID | Missing plugin-under-test classpath | `withPluginClasspath()` and plugin registration |
+| `--dry-run` prints no report marker | Task action does not run during dry-run | Run the actual task |
+| Task action fails Configuration Cache | Reads mutable `Project` state during execution | Typed `Property`/inputs/outputs |
+| Java CLI outside Gradle lacks `mode=coordinated` | Only Gradle Application `run` sets the property | Pass `-Ddemo.mode` if running manually |
+| Plugin tests only check "after" order, not "before" | Incomplete test coverage | Test before/after/absent |
 
-## 16. Bài tập và đáp án
+## 16. Exercises and answers
 
-### Bài 1 — withPlugin có tự apply Java không?
+### Exercise 1 — Does `withPlugin` automatically apply Java?
 
-Không. `withPlugin('java')` chỉ đăng ký callback. Project `:plain` không có Java plugin thì không tự tạo `compileJava`.
+No. `withPlugin('java')` only registers a callback. Project `:plain` without the Java plugin does not automatically get `compileJava`.
 
-### Bài 2 — Plugin custom chạy trước Java Library?
+### Exercise 2 — Custom plugin before Java Library?
 
-`:lib` khai custom trước `java-library`. Java callback đợi cho đến khi Java được apply, rồi set report flag `true`. Kết quả `java=true,application=false`.
+`:lib` declares custom before `java-library`. The Java callback waits until Java is applied, then sets the report flag `true`. Result: `java=true,application=false`.
 
-### Bài 3 — Plugin custom chạy sau Application?
+### Exercise 3 — Custom plugin after Application?
 
-`:app` khai Application trước custom. Java và Application đều đã được áp dụng, nên callbacks chạy ngay. Kết quả `java=true,application=true`.
+`:app` declares Application before custom. Both Java and Application are already applied, so callbacks run immediately. Result: `java=true,application=true`.
 
-### Bài 4 — Nếu đổi `withPlugin` thành `hasPlugin` một lần?
+### Exercise 4 — What if `withPlugin` is replaced with a single `hasPlugin`?
 
-Plugin áp trước Java sẽ bỏ lỡ cấu hình. Cần listener để không phụ thuộc thứ tự.
+Applying the plugin before Java will miss the configuration. A listener is needed to stay order-independent.
 
-### Bài 5 — Khi nào dùng `apply`?
+### Exercise 5 — When to use `apply`?
 
-Nếu plugin yêu cầu Java bắt buộc theo hợp đồng. Nếu Java chỉ là optional capability, `withPlugin` phù hợp hơn.
+When the plugin mandates Java as part of its contract. When Java is only an optional capability, `withPlugin` is better.
 
-### Bài 6 — Callback nhận đối tượng gì?
+### Exercise 6 — What object does the callback receive?
 
-`withPlugin` nhận `AppliedPlugin` metadata; `plugins.withId` nhận instance `Plugin`. Để sửa Java extension, dùng `extensions.configure(JavaPluginExtension)`.
+`withPlugin` receives `AppliedPlugin` metadata; `plugins.withId` receives the `Plugin` instance. To configure the Java extension, use `extensions.configure(JavaPluginExtension)`.
 
-### Bài 7 — Vì sao dùng `configureEach`?
+### Exercise 7 — Why use `configureEach`?
 
-Nó cấu hình JavaCompile/Test tasks lazy và áp dụng cả những tasks đăng ký sau. `withPlugin` không tự giải quyết task realization.
+It configures `JavaCompile`/`Test` tasks lazily and also covers tasks registered later. `withPlugin` alone does not solve task realization.
 
-### Bài 8 — Vì sao Application callback có thể tìm task run?
+### Exercise 8 — Why can the Application callback find the `run` task?
 
-Khi `withPlugin('application')` chạy, Application plugin đã apply, task `run` của plugin chuẩn đã được đăng ký. Sau đó `tasks.named('run', JavaExec).configure` là thích hợp.
+When `withPlugin('application')` runs, the Application plugin has already applied and registered its standard `run` task. Calling `tasks.named('run', JavaExec).configure` afterward is valid.
 
-### Bài 9 — Lệnh `java` thủ công khác `:app:run` thế nào?
+### Exercise 9 — How does manual `java` differ from `:app:run`?
 
-`:app:run` có property `demo.mode=coordinated` do custom plugin set. `java -cp ... demo.app.Main Linh` thủ công không có property nên in `mode=absent`.
+`:app:run` receives `demo.mode=coordinated` set by the custom plugin. Running `java -cp ... demo.app.Main Linh` manually has no such property and prints `mode=absent`.
 
-### Bài 10 — Khi nào report xuất hiện?
+### Exercise 10 — When does the report appear?
 
-`coordinationReport` là task action; chỉ in khi task được thực thi. `--dry-run` không chạy action nên không có marker.
+`coordinationReport` is a task action; it prints only when the task executes. `--dry-run` skips task actions, so no marker appears.
 
-### Bài 11 — Plugin Java callback có tự thêm JUnit không?
+### Exercise 11 — Does the Java callback automatically add JUnit?
 
-Không. `useJUnitPlatform()` chọn framework, consumer vẫn cần `testImplementation` và `testRuntimeOnly`.
+No. `useJUnitPlatform()` selects the framework; consumers still need `testImplementation` and `testRuntimeOnly`.
 
-### Bài 12 — TestKit phải kiểm ba trường hợp nào?
+### Exercise 12 — Which three cases must TestKit verify?
 
-Plugin custom **trước** Java, custom **sau** Application, và custom **không kèm** Java/Application. Sau đó thêm tests để kiểm toolchain/encoding/run thật.
+Custom plugin **before** Java, custom **after** Application, and custom **without** Java/Application. Add further tests to verify real toolchain/encoding/`run` behavior.
 
-### Bài 13 — Hai plugins cùng set Java toolchain?
+### Exercise 13 — Two plugins both setting the Java toolchain?
 
-`withPlugin` chỉ giải quyết availability, không giải quyết ownership. Cần policy owner rõ, dùng `convention` cho default hoặc `set` cho giá trị bắt buộc.
+`withPlugin` only solves availability, not ownership. Define a clear policy owner, using `convention` for defaults or `set` for mandatory values.
 
-### Bài 14 — Tích hợp vendor task có đủ nếu vendor ID xuất hiện?
+### Exercise 14 — Is vendor ID presence enough to integrate a vendor task?
 
-Không. Type/class phải có trong plugin classpath và version binary-compatible. Optional integration có thể dùng `compileOnly` cho vendor API nhưng cần setup runtime/TestKit đúng.
+No. The type/class must be on the plugin classpath and binary-compatible across versions. Optional integration can use `compileOnly` for the vendor API with proper runtime/TestKit setup.
 
-### Bài 15 — Java callback phải chạy sau project evaluation?
+### Exercise 15 — Must the Java callback wait until after project evaluation?
 
-Không. Callback chạy sau **plugin application**, có thể trước user DSL phía dưới `plugins { }`. Đừng đọc final user configuration quá sớm.
+No. The callback runs right after **plugin application**, which may precede user DSL lines below `plugins { }`. Never read final user configuration too early.
 
-### Bài 16 — Tại sao project plain vẫn có coordinationReport?
+### Exercise 16 — Why does `plain` still have `coordinationReport`?
 
-Task do custom plugin đăng ký **vô điều kiện**. Hai listeners Java/Application chỉ đổi task input flags khi plugin tùy chọn xuất hiện.
+The custom plugin registers the task **unconditionally**. The two Java/Application listeners only flip task input flags when optional plugins appear.
 
-## 17. Checklist viết plugin phối hợp an toàn
+## 17. Checklist for writing safe coordination plugins
 
-1. Đã phân biệt capability bắt buộc và tùy chọn?
-2. Với plugin tùy chọn, đã dùng `pluginManager.withPlugin` thay `hasPlugin` được kiểm quá sớm?
-3. Callback hoạt động khi plugin đã apply **trước**?
-4. Callback hoạt động khi plugin apply **sau**?
-5. Callback không chạy khi plugin **vắng mặt**, và đó là trạng thái hợp lệ?
-6. Listener được đăng ký trên đúng `Project.pluginManager`?
-7. Plugin IDs phản ánh chính xác capability cần có (`java`/`application`/`java-library`)?
-8. Callback chỉ cấu hình model sau plugin application, không đoán extension/task tồn tại trước?
-9. Có dùng `tasks.register`, `tasks.named`, `configureEach` và typed extensions?
-10. Có tránh `afterEvaluate` cho việc chờ plugin?
-11. Có tránh đọc user `Property.get()` quá sớm?
-12. Có phân định owner khi nhiều plugins cùng set Java toolchain/encoding/test framework?
-13. Có tránh task dependency giả chỉ để ép thứ tự log?
-14. External plugin API có dependency scope/version phù hợp?
-15. Có tránh coi `withPlugin` là plugin resolver hoặc auto-apply?
-16. Task action có typed inputs/outputs phù hợp Configuration Cache?
-17. Functional tests bằng Gradle TestKit bao phủ before/after/absent?
-18. Java 17/JUnit/Gradle Wrapper versions phù hợp dev/CI?
-19. Lệnh `:app:run` và `java -cp` thủ công có stdout đúng theo nguồn system property?
-20. Đã thử trên support matrix trước khi phát hành plugin cho nhiều projects?
+1. Distinguished mandatory vs. optional capabilities?
+2. For optional plugins, used `pluginManager.withPlugin` instead of early `hasPlugin` checks?
+3. Callback works when the target plugin was applied **before**?
+4. Callback works when the target plugin is applied **after**?
+5. Callback does not run when the target plugin is **absent**, and that state is valid?
+6. Listener registered on the right `Project.pluginManager`?
+7. Plugin IDs accurately reflect the required capability (`java`/`application`/`java-library`)?
+8. Callbacks configure the model only after plugin application, never assuming extensions/tasks exist beforehand?
+9. Uses `tasks.register`, `tasks.named`, `configureEach`, and typed extensions?
+10. Avoided `afterEvaluate` for waiting on plugins?
+11. Avoided reading user `Property.get()` prematurely?
+12. Defined ownership when multiple plugins set Java toolchain/encoding/test framework?
+13. Avoided artificial task dependencies just to force log ordering?
+14. External plugin APIs have proper dependency scopes/versions?
+15. Avoided treating `withPlugin` as a plugin resolver or auto-apply mechanism?
+16. Task actions use typed inputs/outputs compatible with Configuration Cache?
+17. Gradle TestKit functional tests cover before/after/absent?
+18. Java 17/JUnit/Gradle Wrapper versions match dev/CI?
+19. `:app:run` and manual `java -cp` produce expected stdout matching the system property source?
+20. Tested across the support matrix before releasing the plugin to multiple projects?
 
-## 18. Tài liệu chính thức
+## 18. Official documentation
 
 - [Gradle PluginManager API](https://docs.gradle.org/current/javadoc/org/gradle/api/plugins/PluginManager.html): `withPlugin`, `apply`, `hasPlugin`, `findPlugin`, `AppliedPlugin`.
-- [Gradle PluginContainer API](https://docs.gradle.org/current/javadoc/org/gradle/api/plugins/PluginContainer.html): `withId` và `Plugin` callback.
-- [Gradle General Best Practices](https://docs.gradle.org/current/userguide/best_practices_general.html): plugin-order independence và tránh `afterEvaluate`.
+- [Gradle PluginContainer API](https://docs.gradle.org/current/javadoc/org/gradle/api/plugins/PluginContainer.html): `withId` and `Plugin` callback.
+- [Gradle General Best Practices](https://docs.gradle.org/current/userguide/best_practices_general.html): plugin-order independence and avoiding `afterEvaluate`.
 - [Gradle Binary Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_binary.html): `Plugin<Project>`, Gradle plugin development, external plugin integration.
-- [Gradle Groovy Gradle Plugin](https://docs.gradle.org/current/userguide/groovy_gradle_plugin.html): cấu hình `groovy-gradle-plugin`.
+- [Gradle Groovy Gradle Plugin](https://docs.gradle.org/current/userguide/groovy_gradle_plugin.html): configuring `groovy-gradle-plugin`.
 - [Gradle TestKit](https://docs.gradle.org/current/userguide/test_kit.html): `GradleRunner`, `withPluginClasspath()`.
 - [Gradle Testing Plugins](https://docs.gradle.org/current/userguide/testing_gradle_plugins.html): functional test patterns.
 - [Gradle Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `tasks.register`/`named`/`configureEach`.
-- [Gradle Lazy Configuration](https://docs.gradle.org/current/userguide/lazy_configuration.html): `Property<T>`/`Provider<T>`/convention.
+- [Gradle Lazy Configuration](https://docs.gradle.org/current/userguide/lazy_configuration.html): `Property<T>`/`Provider<T>`/`convention`.
 - [Gradle Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): Java 17 toolchain.
-- [Gradle Java Testing](https://docs.gradle.org/current/userguide/java_testing.html): `Test.useJUnitPlatform` và JUnit runtime.
+- [Gradle Java Testing](https://docs.gradle.org/current/userguide/java_testing.html): `Test.useJUnitPlatform` and JUnit runtime.
 - [Gradle Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run`/`JavaExec`.
-- [Gradle Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration và task execution restrictions.
+- [Gradle Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration and task execution restrictions.

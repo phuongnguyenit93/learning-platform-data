@@ -1,78 +1,78 @@
-# Plugin cung cấp tác vụ, quy ước và cấu hình như thế nào
+# How Plugins Provide Tasks, Conventions, and Configuration
 
-Gradle và Maven cung cấp cơ chế điều phối build, nhưng bản thân build engine không cần biết chi tiết của mọi công nghệ mà một dự án có thể sử dụng. Dự án Java có thể cần biên dịch mã nguồn, xử lý tài nguyên, chạy test, đóng gói JAR/WAR, tạo tài liệu, kiểm tra chất lượng hoặc tạo container image. **Plugin** bổ sung những hiểu biết và hành vi chuyên biệt đó vào build tool.
+Gradle and Maven provide build orchestration mechanisms, but the build engine itself does not need to know the details of every technology a project might use. A Java project might need to compile source code, process resources, run tests, package JARs/WARs, generate documentation, run quality checks, or build container images. **Plugins** add that specialized knowledge and behavior to the build tool.
 
-Một plugin thường làm ba việc liên quan với nhau: đăng ký các tác vụ (task hoặc goal), áp dụng quy ước để dự án có cấu trúc và hành vi mặc định dễ dự đoán, và cung cấp cấu hình để người dùng điều chỉnh hành vi ấy. Nhờ vậy, build script có thể mô tả điều dự án cần ở mức cao hơn, thay vì tự viết lại toàn bộ chuỗi lệnh cho từng loại công việc.
+A plugin typically does three related things: it registers units of work (tasks or goals), applies conventions so the project has a predictable default structure and behavior, and exposes configuration so users can customize that behavior. As a result, build scripts can describe what the project needs at a higher level rather than rewriting the entire command chain for every type of task.
 
-## 1. Plugin là gì và vì sao build tool cần plugin?
+## 1. What Is a Plugin and Why Do Build Tools Need Plugins?
 
-Build engine chịu trách nhiệm đọc cấu hình, lập kế hoạch và thực thi công việc. Tuy nhiên, nó không thể mặc định rằng mọi dự án đều là ứng dụng Java, thư viện Kotlin, ứng dụng Spring Boot hay dự án frontend. Plugin là phần mở rộng bổ sung các quy tắc cho một loại công việc hoặc công nghệ.
+The build engine is responsible for reading configuration, planning, and executing work. However, it cannot assume every project is a Java application, a Kotlin library, a Spring Boot service, or a frontend project. A plugin is an extension that adds rules for a specific kind of work or technology.
 
-Ví dụ trong Gradle:
+For example, in Gradle:
 
-- Plugin `java` bổ sung source set Java và các task như `compileJava`, `processResources`, `test`, `jar`, `check`, `assemble` và `build`.
-- Plugin `application` bổ sung cấu hình cho ứng dụng Java có main class, cùng các task phục vụ chạy và phân phối ứng dụng.
-- Plugin Spring Boot bổ sung cấu hình và task liên quan đến việc đóng gói, chạy ứng dụng Spring Boot, ví dụ `bootJar` và `bootRun` khi plugin và điều kiện tương ứng được áp dụng.
-- Plugin kiểm tra chất lượng có thể thêm task phân tích mã nguồn, kiểm tra style hoặc báo cáo.
+- The `java` plugin adds Java source sets and tasks such as `compileJava`, `processResources`, `test`, `jar`, `check`, `assemble`, and `build`.
+- The `application` plugin adds configuration for a Java application with a main class, along with tasks for running and distributing the application.
+- The Spring Boot plugin adds configuration and tasks for packaging and running Spring Boot applications, such as `bootJar` and `bootRun` when the plugin and corresponding conditions are applied.
+- A quality-checking plugin can add source analysis, style checking, or reporting tasks.
 
-Với Maven, các plugin cung cấp goal và liên kết chúng với lifecycle phase. Ví dụ, Maven Compiler Plugin biên dịch mã nguồn, Surefire Plugin chạy unit test, còn Maven JAR Plugin tạo JAR ở phase package theo cấu hình lifecycle mặc định hoặc cấu hình dự án.
+In Maven, plugins provide goals and bind them to lifecycle phases. For example, the Maven Compiler Plugin compiles source code, the Surefire Plugin runs unit tests, and the Maven JAR Plugin builds the JAR in the `package` phase according to default lifecycle bindings or project configuration.
 
-Plugin giúp tái sử dụng cách làm đã được đóng gói. Một nhóm có thể dùng cùng plugin cho nhiều module và chỉ cấu hình những khác biệt cần thiết. Khi plugin được cập nhật, các module có thể nhận được sửa lỗi hoặc hành vi mới mà không phải sao chép logic build vào từng file.
+Plugins allow reusing packaged practices. A team can use the same plugin across multiple modules and only configure the necessary differences. When the plugin is updated, modules can receive bug fixes or new behavior without copying build logic into each file.
 
-### 1.1. Plugin bổ sung năng lực cho build
+### 1.1. Plugins Add Capabilities to the Build
 
-Có thể hình dung mối quan hệ như sau:
+You can visualize the relationship as follows:
 
 ```mermaid
 flowchart TD
-    A["Build engine: Gradle / Maven"] --> B["Đọc cấu hình và điều phối build"]
-    C["Plugin Java"] --> D["Source set, compile, test, JAR"]
-    E["Plugin Spring Boot"] --> F["bootJar, bootRun và cấu hình Boot"]
-    G["Plugin quality"] --> H["Phân tích, kiểm tra, báo cáo"]
+    A["Build engine: Gradle / Maven"] --> B["Read configuration and orchestrate build"]
+    C["Java Plugin"] --> D["Source sets, compile, test, JAR"]
+    E["Spring Boot Plugin"] --> F["bootJar, bootRun, and Boot configuration"]
+    G["Quality Plugin"] --> H["Analysis, checks, reports"]
     C --> A
     E --> A
     G --> A
-    B --> I["Task graph hoặc lifecycle execution"]
+    B --> I["Task graph or lifecycle execution"]
     D --> I
     F --> I
     H --> I
-    I --> J["Artifact và báo cáo"]
+    I --> J["Artifacts and reports"]
 ```
 
-Sơ đồ mô tả ý tưởng tổng quát. Một plugin có thể đăng ký task, cấu hình task do plugin khác tạo, thêm dependency configuration hoặc cung cấp extension. Không phải plugin nào cũng làm tất cả những việc đó.
+This diagram illustrates the general concept. A plugin can register tasks, configure tasks created by other plugins, add dependency configurations, or provide extensions. Not every plugin performs all of these actions.
 
-### 1.2. Plugin không phải dependency của ứng dụng
+### 1.2. Plugins Are Not Application Dependencies
 
-Plugin và thư viện mà ứng dụng sử dụng đều có thể được tải từ repository, nhưng chúng phục vụ những thời điểm và mục đích khác nhau:
+Both plugins and application libraries can be downloaded from repositories, but they serve different phases and purposes:
 
-| Thành phần | Mục đích | Ví dụ |
+| Component | Purpose | Examples |
 |---|---|---|
-| Build plugin | Mở rộng cách build được cấu hình hoặc thực thi | Gradle Java plugin, Spring Boot Gradle plugin |
-| Application dependency | Cung cấp class/API cho mã nguồn hoặc runtime của ứng dụng | Jackson, Spring Web, JDBC driver |
-| Build tool | Điều phối cấu hình và thực thi build | Gradle, Maven |
-| JDK/toolchain | Cung cấp compiler và môi trường Java | JDK 17, JDK 21 |
+| Build plugin | Extends how the build is configured or executed | Gradle Java plugin, Spring Boot Gradle plugin |
+| Application dependency | Provides classes/APIs for application source code or runtime | Jackson, Spring Web, JDBC driver |
+| Build tool | Orchestrates build configuration and execution | Gradle, Maven |
+| JDK/toolchain | Provides the compiler and Java environment | JDK 17, JDK 21 |
 
-Trong Gradle, `plugins { ... }` áp dụng plugin cho build. Khối `dependencies { ... }` khai báo thư viện trên các configuration như `implementation` hoặc `testImplementation`. Hai khối này không thay thế nhau.
+In Gradle, `plugins { ... }` applies plugins to the build. The `dependencies { ... }` block declares libraries on configurations such as `implementation` or `testImplementation`. These two blocks are not interchangeable.
 
-Trong Maven, dependency của ứng dụng thường được khai báo dưới `<dependencies>`, còn plugin build nằm dưới `<build><plugins>`. Plugin có thể có dependency riêng để chạy chính plugin đó; các dependency ấy không tự động trở thành thư viện runtime của ứng dụng.
+In Maven, application dependencies are typically declared under `<dependencies>`, whereas build plugins reside under `<build><plugins>`. A plugin can have its own dependencies to run the plugin itself; those dependencies do not automatically become runtime libraries of the application.
 
-## 2. Ba khả năng chính: task, quy ước và cấu hình
+## 2. Three Core Capabilities: Tasks, Conventions, and Configuration
 
-### 2.1. Task hoặc goal: công việc có thể thực hiện
+### 2.1. Tasks or Goals: Executable Work
 
-Plugin cung cấp các đơn vị công việc để build tool có thể thực thi.
+Plugins provide units of work that the build tool can execute.
 
-Trong Gradle, đơn vị công việc là **task**. Ví dụ, Java plugin đăng ký task biên dịch, xử lý tài nguyên, chạy test và đóng gói. Các task có đầu vào, đầu ra và quan hệ phụ thuộc. Khi người dùng gọi `./gradlew build`, Gradle lập task graph từ task yêu cầu và các quan hệ được cấu hình.
+In Gradle, the unit of work is a **task**. For example, the Java plugin registers tasks for compilation, resource processing, testing, and packaging. Tasks have inputs, outputs, and dependency relationships. When a user runs `./gradlew build`, Gradle constructs the task graph from the requested task and configured relationships.
 
-Trong Maven, đơn vị thực thi của plugin là **goal**. Một goal được gọi trực tiếp hoặc được gắn với một phase của lifecycle. Ví dụ, goal `compiler:compile` của Maven Compiler Plugin thường được thực hiện ở phase `compile` của default lifecycle; goal `surefire:test` chạy unit test ở phase `test`.
+In Maven, the unit of plugin execution is a **goal**. A goal can be invoked directly or bound to a lifecycle phase. For example, the `compiler:compile` goal of the Maven Compiler Plugin typically runs in the `compile` phase of the default lifecycle; the `surefire:test` goal runs unit tests in the `test` phase.
 
-Plugin giúp người dùng gọi công việc theo tên có ý nghĩa. Người phát triển không cần tự viết lệnh gọi `javac`, tự quét file `.java`, tự tạo classpath và tự đóng gói JAR cho mỗi dự án.
+Plugins allow users to invoke work using meaningful names. Developers do not need to manually write `javac` commands, scan `.java` files, construct classpaths, and package JARs for every project.
 
-### 2.2. Quy ước (convention): mặc định hợp lý cho một loại dự án
+### 2.2. Conventions: Sensible Defaults for a Project Type
 
-Quy ước là những lựa chọn mặc định mà plugin áp dụng để các dự án có thể tuân theo một cấu trúc chung.
+Conventions are default choices applied by a plugin so projects can follow a common structure.
 
-Ví dụ, Java plugin của Gradle sử dụng các source set quen thuộc như `main` và `test`, cùng các thư mục mặc định:
+For example, Gradle's Java plugin uses familiar source sets such as `main` and `test`, along with default directories:
 
 ```text
 src/
@@ -84,19 +84,19 @@ src/
     └── resources/
 ```
 
-Khi dùng cấu trúc mặc định, build script không cần liệt kê từng file nguồn. Plugin hiểu `src/main/java` là nơi chứa mã nguồn chính và `src/test/java` là nơi chứa mã nguồn kiểm thử theo quy ước của Java plugin.
+When using the default layout, the build script does not need to list every source file. The plugin recognizes `src/main/java` as the main source location and `src/test/java` as the test source location according to the Java plugin's conventions.
 
-Plugin cũng có thể đặt quan hệ task mặc định. Ví dụ, `build` của Java plugin gom các công việc assembly và verification; `check` gom các bước kiểm tra. Nhờ đó, người dùng chỉ cần gọi task lifecycle thay vì tự liệt kê từng task thành phần.
+Plugins can also establish default task relationships. For example, the Java plugin's `build` task groups assembly and verification work; `check` groups verification steps. As a result, users only need to invoke lifecycle tasks instead of listing every individual component task.
 
-Quy ước giúp giảm cấu hình lặp lại, nhưng không có nghĩa mọi dự án phải giữ nguyên mọi mặc định. Khi cấu trúc dự án khác đi, có thể cấu hình source set hoặc extension tương ứng. Cần thay đổi theo API plugin cung cấp, không giả định mọi plugin đều có cùng quy tắc.
+Conventions reduce repetitive configuration, though not every project must keep all defaults unchanged. When a project structure differs, you can configure the corresponding source sets or extensions. Make changes via the APIs provided by the plugin rather than assuming every plugin follows identical rules.
 
-### 2.3. Extension hoặc tham số cấu hình: điều chỉnh hành vi
+### 2.3. Extensions or Configuration Parameters: Customizing Behavior
 
-Plugin thường cung cấp một điểm cấu hình để người dùng thay đổi hành vi mặc định.
+Plugins typically expose a configuration point so users can adjust default behavior.
 
-Trong Gradle, **extension** là một đối tượng cấu hình được plugin thêm vào project. Java plugin có extension `java`, cho phép cấu hình toolchain và các thành phần liên quan đến Java. Plugin Spring Boot có extension riêng để cấu hình các tính năng của nó.
+In Gradle, an **extension** is a configuration object added to the project by a plugin. The Java plugin provides a `java` extension for configuring the toolchain and Java-related settings. The Spring Boot plugin provides its own extension to configure its features.
 
-Ví dụ:
+Example:
 
 ```groovy
 plugins {
@@ -110,17 +110,17 @@ java {
 }
 ```
 
-Plugin Java cung cấp extension `java`; build script cấu hình toolchain qua extension này. Nếu không áp dụng plugin Java hoặc plugin nào tạo extension tương ứng, khối `java { ... }` sẽ không có đối tượng cấu hình để sử dụng.
+The Java plugin provides the `java` extension; the build script configures the toolchain through this extension. If neither the Java plugin nor another plugin creating that extension is applied, the `java { ... }` block will have no configuration object to target.
 
-Trong Maven, plugin thường cung cấp các parameter cho từng goal. Người dùng cấu hình các parameter trong `<configuration>` của plugin, hoặc cung cấp giá trị qua property mà plugin hỗ trợ. Maven không dùng mô hình extension giống Gradle; nó dùng POM, plugin parameter, execution và lifecycle binding.
+In Maven, plugins typically provide parameters for each goal. Users configure parameters inside the plugin's `<configuration>`, or supply values via properties supported by the plugin. Maven does not use Gradle's extension model; instead, it uses the POM, plugin parameters, executions, and lifecycle bindings.
 
-## 3. Gradle plugin được áp dụng như thế nào?
+## 3. How Are Gradle Plugins Applied?
 
-Gradle có plugin cốt lõi (core plugin) và plugin bên ngoài (community hoặc third-party plugin). Core plugin được phân phối cùng Gradle; plugin bên ngoài thường được lấy từ plugin repository hoặc cơ chế phân giải plugin đã cấu hình.
+Gradle has core plugins and external (community or third-party) plugins. Core plugins are distributed with Gradle; external plugins are typically fetched from a plugin repository or a configured plugin resolution mechanism.
 
-### 3.1. Áp dụng core plugin
+### 3.1. Applying Core Plugins
 
-Một ví dụ đơn giản:
+A simple example:
 
 ```groovy
 plugins {
@@ -128,31 +128,31 @@ plugins {
 }
 ```
 
-Khi Gradle áp dụng plugin `java`, plugin thêm các thành phần Java vào project. Có thể xem task được cung cấp bằng:
+When Gradle applies the `java` plugin, the plugin adds Java components to the project. You can inspect provided tasks with:
 
 ```bash
 ./gradlew tasks --all
 ```
 
-Một số task thường thấy sau khi áp dụng Java plugin:
+Common tasks visible after applying the Java plugin include:
 
-| Task | Vai trò |
+| Task | Role |
 |---|---|
-| `compileJava` | Biên dịch mã nguồn Java chính |
-| `processResources` | Xử lý tài nguyên chính |
-| `classes` | Gom các đầu ra cần cho source set main |
-| `compileTestJava` | Biên dịch mã nguồn test |
-| `test` | Chạy test thuộc source set test |
-| `jar` | Tạo JAR của project |
-| `check` | Chạy các bước verification được gắn vào lifecycle |
-| `assemble` | Tập hợp artifact |
-| `build` | Lifecycle task kết hợp kiểm tra và assembly |
+| `compileJava` | Compiles main Java source code |
+| `processResources` | Processes main resources |
+| `classes` | Aggregates outputs required for the main source set |
+| `compileTestJava` | Compiles test source code |
+| `test` | Runs tests belonging to the test source set |
+| `jar` | Builds the project's JAR |
+| `check` | Runs verification steps attached to the lifecycle |
+| `assemble` | Assembles artifacts |
+| `build` | Lifecycle task combining verification and assembly |
 
-Danh sách task thực tế phụ thuộc plugin, Gradle version và cấu hình project. Lệnh `tasks --all` giúp khám phá task có sẵn, nhưng không phải báo cáo đầy đủ task graph của một lần build cụ thể.
+The actual list of tasks depends on the plugins, Gradle version, and project configuration. Running `tasks --all` helps discover available tasks, though it is not a full report of the task graph for a specific build invocation.
 
-### 3.2. Áp dụng plugin bên ngoài bằng plugin DSL
+### 3.2. Applying External Plugins via the Plugins DSL
 
-Plugin bên ngoài thường được khai báo bằng id và version:
+External plugins are normally declared with an ID and version:
 
 ```groovy
 plugins {
@@ -161,9 +161,9 @@ plugins {
 }
 ```
 
-Ví dụ dùng Spring Boot Gradle plugin để minh họa cú pháp. Dự án thật cần chọn phiên bản plugin tương thích với Gradle, JDK và Spring Boot đang dùng. Plugin DSL cho phép Gradle xác định plugin ngay trong giai đoạn cấu hình build.
+The example uses the Spring Boot Gradle plugin to demonstrate syntax. Real projects must select a plugin version compatible with their Gradle, JDK, and Spring Boot versions. The Plugins DSL enables Gradle to identify plugins right during the build configuration phase.
 
-Với plugin bên ngoài, Gradle cần biết nơi phân giải plugin. Có thể khai báo repository trong `settings.gradle`:
+For external plugins, Gradle needs to know where to resolve them. Repositories can be declared in `settings.gradle`:
 
 ```groovy
 pluginManagement {
@@ -174,13 +174,13 @@ pluginManagement {
 }
 ```
 
-`pluginManagement` là nơi cấu hình việc tìm plugin và có thể quản lý phiên bản plugin cho build. Repository dùng để resolve plugin không hoàn toàn đồng nghĩa với `repositories { ... }` dùng để resolve dependency của ứng dụng.
+`pluginManagement` is where plugin discovery is configured and where plugin versions can be managed for the build. Repositories used to resolve plugins are not synonymous with `repositories { ... }` used to resolve application dependencies.
 
-### 3.3. Quản lý version plugin tập trung
+### 3.3. Centralizing Plugin Version Management
 
-Trong build nhiều module, không nên để mỗi module tự chọn một phiên bản plugin khác nhau nếu toàn hệ thống cần dùng cùng phiên bản. Có thể quản lý phiên bản tại settings hoặc root build.
+In multi-module builds, each module should not independently pick a different plugin version if the whole system needs to share the same version. Versions can be managed in settings or the root build.
 
-Ví dụ trong `settings.gradle`:
+Example in `settings.gradle`:
 
 ```groovy
 pluginManagement {
@@ -194,7 +194,7 @@ pluginManagement {
 }
 ```
 
-Root `build.gradle` có thể khai báo plugin để sẵn sàng cho subproject mà chưa áp dụng tại root:
+The root `build.gradle` can declare a plugin so it is available to subprojects without applying it to the root:
 
 ```groovy
 plugins {
@@ -202,7 +202,7 @@ plugins {
 }
 ```
 
-Subproject áp dụng plugin khi cần:
+Subprojects apply the plugin when needed:
 
 ```groovy
 plugins {
@@ -211,15 +211,15 @@ plugins {
 }
 ```
 
-`apply false` có nghĩa plugin được đưa vào phạm vi phân giải plugin của build nhưng không được áp dụng cho project hiện tại. Module cần chức năng mới áp dụng plugin. Cách tổ chức này giúp thống nhất version và tránh bật một plugin có hành vi không cần thiết ở mọi project.
+`apply false` means the plugin is brought into the build's plugin resolution scope without being applied to the current project. Only modules that need the capability apply the plugin. This organization standardizes versions and avoids enabling a plugin with unnecessary behavior on every project.
 
-Với dự án lớn, version catalog cũng có thể quản lý plugin alias trong `gradle/libs.versions.toml`, sau đó sử dụng alias trong `plugins { ... }`. Chọn một cơ chế quản lý phiên bản nhất quán để tránh cùng một plugin được khai báo nhiều nơi với các version khác nhau.
+For large projects, a version catalog can also manage plugin aliases in `gradle/libs.versions.toml`, which are then referenced inside `plugins { ... }`. Choose one consistent version management mechanism to prevent the same plugin from being declared in multiple places with different versions.
 
-### 3.4. Cách Gradle plugin thay đổi project
+### 3.4. How Gradle Plugins Modify a Project
 
-Về mặt triển khai, plugin Gradle thường thực thi một lớp triển khai giao diện `Plugin<Project>` và định nghĩa hành vi trong phương thức `apply`.
+At the implementation level, a Gradle plugin typically implements the `Plugin<Project>` interface and defines its behavior in the `apply` method.
 
-Mô hình đơn giản:
+A simple model:
 
 ```groovy
 class GreetingPlugin implements Plugin<Project> {
@@ -235,26 +235,26 @@ class GreetingPlugin implements Plugin<Project> {
 }
 ```
 
-Đây là đoạn minh họa ý tưởng triển khai plugin bằng Groovy; một plugin có thể được đóng gói trong build logic riêng và cần metadata để Gradle tìm plugin theo id. Trong plugin production, nên dùng task type có kiểu dữ liệu rõ, khai báo input/output và tránh thực hiện công việc nặng ngay trong giai đoạn cấu hình.
+This snippet illustrates the concept of implementing a plugin in Groovy; a plugin can be packaged in dedicated build logic and requires metadata so Gradle can locate it by ID. In production plugins, use strongly typed task classes, declare inputs/outputs, and avoid running heavy work during the configuration phase.
 
-Khi `apply` được gọi, plugin có thể:
+When `apply` is called, a plugin can:
 
-- Thêm extension vào `project.extensions` để người dùng cấu hình.
-- Đăng ký task qua `project.tasks.register(...)`.
-- Tạo dependency configuration để phân giải thư viện phục vụ plugin hoặc task.
-- Cấu hình task do plugin khác tạo.
-- Đăng ký callback để phản ứng khi một plugin khác được áp dụng.
-- Thiết lập quy ước source set, compiler, test hoặc artifact.
+- Add extensions to `project.extensions` for user configuration.
+- Register tasks via `project.tasks.register(...)`.
+- Create dependency configurations to resolve libraries needed by the plugin or tasks.
+- Configure tasks created by other plugins.
+- Register callbacks to react when another plugin is applied.
+- Establish source set, compiler, test, or artifact conventions.
 
-Plugin không nên thực thi compile, test hoặc tải dữ liệu lớn ngay trong `apply`. Việc đó làm chậm configuration phase và khiến ngay cả lệnh chỉ cần xem task cũng phải thực hiện công việc không cần thiết. Thay vào đó, plugin đăng ký task; Gradle chỉ thực thi task khi task được đưa vào graph.
+A plugin should not perform compilation, testing, or large downloads directly inside `apply`. Doing so slows down the configuration phase and forces even commands that merely list tasks to execute unnecessary work. Instead, the plugin registers tasks; Gradle only executes a task when it enters the graph.
 
-## 4. Plugin đăng ký task và kết nối task graph
+## 4. Plugins Register Tasks and Wire the Task Graph
 
-Task do plugin cung cấp vẫn tham gia task graph theo cùng nguyên tắc như task do người dùng tự viết. Plugin quyết định task nào tồn tại và các prerequisite mặc định; người dùng có thể cấu hình thêm theo API được hỗ trợ.
+Tasks provided by a plugin still participate in the task graph under the same rules as user-written tasks. The plugin determines which tasks exist and their default prerequisites; users can further customize them through supported APIs.
 
-### 4.1. Task có tên, nhóm và mô tả
+### 4.1. Tasks Have Names, Groups, and Descriptions
 
-Một task được đăng ký thường có tên để gọi từ command line, nhóm để hiển thị trong danh sách task và mô tả để người dùng hiểu mục đích.
+A registered task typically has a name for command-line invocation, a group for display in task listings, and a description so users understand its purpose.
 
 ```groovy
 tasks.register('printBuildInfo') {
@@ -268,19 +268,19 @@ tasks.register('printBuildInfo') {
 }
 ```
 
-Sau khi task được đăng ký, có thể gọi:
+Once registered, it can be invoked:
 
 ```bash
 ./gradlew printBuildInfo
 ```
 
-Plugin có thể tạo task tương tự, nhưng thường dùng task type riêng để biểu diễn rõ dữ liệu đầu vào, đầu ra và hành vi.
+Plugins can create similar tasks, though they usually use dedicated task types to explicitly model inputs, outputs, and behavior.
 
-### 4.2. Task type và cấu hình task
+### 4.2. Task Types and Task Configuration
 
-Một task type mô tả loại công việc có thể tái sử dụng. Ví dụ, Java plugin cung cấp task type biên dịch Java; plugin kiểm tra style có thể cung cấp task type phân tích source. Plugin thường đăng ký nhiều task cùng type với cấu hình khác nhau.
+A task type describes a reusable kind of work. For instance, the Java plugin provides a task type for compiling Java; a style-checking plugin can provide a task type for analyzing source code. Plugins often register multiple tasks of the same type with different configurations.
 
-Người dùng có thể cấu hình task do plugin tạo:
+Users can configure tasks created by a plugin:
 
 ```groovy
 tasks.named('test') {
@@ -288,15 +288,15 @@ tasks.named('test') {
 }
 ```
 
-Ở đây `test` là task được Java plugin hoặc plugin liên quan tạo ra; build script cấu hình cách chạy test. `tasks.named(...)` lấy tham chiếu đến task đã đăng ký mà không cần tạo lại task mới.
+Here, `test` is a task created by the Java plugin or a related plugin; the build script configures how tests are run. `tasks.named(...)` obtains a reference to an already-registered task without creating a new one.
 
-Không nên giả định tên task luôn tồn tại trong mọi project. Nếu plugin tạo task có điều kiện hoặc chưa được áp dụng, `tasks.named('test')` có thể không tìm thấy task. Cần xác định plugin nào chịu trách nhiệm tạo task và áp dụng nó trước khi cấu hình.
+Do not assume a task name always exists in every project. If a plugin creates a task conditionally or has not been applied yet, `tasks.named('test')` may fail to find the task. Identify which plugin is responsible for creating the task and apply it before configuring the task.
 
-### 4.3. Plugin gắn task vào lifecycle
+### 4.3. Plugins Attach Tasks to the Lifecycle
 
-Một plugin thường không chỉ tạo task riêng mà còn kết nối task vào lifecycle để người dùng gọi được qua lệnh tổng quát.
+A plugin typically does not just create standalone tasks; it wires them into the lifecycle so users can invoke them via standard commands.
 
-Ví dụ, Java plugin kết nối các task compile, test và archive với các task lifecycle. Plugin quality có thể gắn task phân tích vào `check`, để `./gradlew check` chạy cả test lẫn quality checks nếu cấu hình plugin yêu cầu.
+For example, the Java plugin connects compile, test, and archive tasks to lifecycle tasks. A quality plugin might attach an analysis task to `check` so `./gradlew check` runs both tests and quality checks if plugin configuration requires it.
 
 ```mermaid
 flowchart TD
@@ -311,19 +311,19 @@ flowchart TD
     I["qualityCheck"] --> G
 ```
 
-Đây là đồ thị khái quát. Task graph thực tế còn phụ thuộc các plugin đã áp dụng và cách chúng kết nối task. Khi một task được gắn vào lifecycle, lệnh lifecycle sẽ kéo task đó vào graph thông qua quan hệ phụ thuộc.
+This is a conceptual graph. The actual task graph also depends on applied plugins and how they wire tasks together. When a task is attached to the lifecycle, invoking the lifecycle command pulls that task into the graph via dependency relationships.
 
-### 4.4. Configuration avoidance
+### 4.4. Configuration Avoidance
 
-Gradle khuyến khích đăng ký task bằng `tasks.register(...)` và tham chiếu bằng `tasks.named(...)`. Cách này giúp trì hoãn việc cấu hình task cho đến khi cần, giảm công việc khi build có nhiều task nhưng chỉ chạy một phần nhỏ.
+Gradle recommends registering tasks with `tasks.register(...)` and referencing them with `tasks.named(...)`. This defers task configuration until needed, reducing overhead when a build defines many tasks but only executes a small subset.
 
-Ví dụ:
+Example:
 
 ```groovy
 def reportTask = tasks.register('createReport') {
     group = 'reporting'
     description = 'Creates a project report.'
-    // Khai báo input/output và action của task.
+    // Declare task inputs/outputs and action.
 }
 
 tasks.register('verifyReport') {
@@ -331,15 +331,15 @@ tasks.register('verifyReport') {
 }
 ```
 
-Giữ `TaskProvider` khi nối task giúp Gradle quản lý cấu hình trì hoãn. Không nên gọi `.get()` hoặc truy cập mọi task quá sớm nếu không cần thiết. Plugin tốt nên hỗ trợ configuration avoidance để build lớn vẫn cấu hình hiệu quả.
+Keeping a `TaskProvider` when wiring tasks allows Gradle to manage deferred configuration. Avoid calling `.get()` or eagerly accessing every task prematurely when unnecessary. Well-designed plugins should support configuration avoidance so large builds still configure efficiently.
 
-## 5. Extension và quy ước giúp cấu hình ở mức cao
+## 5. Extensions and Conventions Enable High-Level Configuration
 
-Nếu plugin chỉ tạo task, người dùng vẫn có thể phải chỉnh nhiều thuộc tính trực tiếp trên từng task. Extension gom các lựa chọn có liên quan vào một điểm cấu hình dễ đọc.
+If a plugin only created tasks, users would still have to adjust numerous properties directly on individual tasks. Extensions group related choices into a single readable configuration block.
 
-### 5.1. Extension là API cấu hình của plugin
+### 5.1. Extensions Are a Plugin's Configuration API
 
-Ví dụ giả định plugin kiểm tra mã nguồn cung cấp extension `quality`:
+Consider a hypothetical source-analysis plugin providing a `quality` extension:
 
 ```groovy
 quality {
@@ -349,43 +349,43 @@ quality {
 }
 ```
 
-Đây là cú pháp minh họa cho một plugin giả định; tên extension và property thực tế phải theo tài liệu của plugin được sử dụng. Người dùng cấu hình mục tiêu và chính sách ở một nơi, còn plugin chuyển các giá trị đó thành cấu hình cho task tương ứng.
+This syntax illustrates a hypothetical plugin; actual extension and property names must follow the documentation of the plugin being used. Users configure goals and policies in one place, and the plugin translates those values into configuration for the corresponding tasks.
 
-### 5.2. Extension có thể cấu hình nhiều task
+### 5.2. An Extension Can Configure Multiple Tasks
 
-Giả sử extension có `toolVersion`, `configFile` và `ignoreFailures`. Plugin có thể tạo một hoặc nhiều task, rồi ánh xạ các giá trị extension vào task đó. Khi người dùng đổi `configFile`, các task phân tích hoặc kiểm tra có thể cùng nhận một đường dẫn cấu hình.
+Suppose the extension defines `toolVersion`, `configFile`, and `ignoreFailures`. The plugin can create one or more tasks and map extension values into those tasks. When the user changes `configFile`, the analysis or check tasks can all receive the same configuration path.
 
-Mô hình:
+Model:
 
 ```mermaid
 flowchart TD
     A["quality extension"] --> B["qualityMain task"]
     A --> C["qualityTest task"]
     A --> D["qualityReport task"]
-    B --> E["Kết quả phân tích"]
+    B --> E["Analysis results"]
     C --> E
     D --> E
 ```
 
-Nhờ extension, người dùng không phải cấu hình lặp lại các giá trị chung ở nhiều task. Plugin cũng có thể đặt convention mặc định, nhưng vẫn cho phép người dùng override theo nhu cầu.
+Through extensions, users avoid repeating shared values across multiple tasks. Plugins can also set default conventions while still allowing users to override them as needed.
 
-### 5.3. Convention và override
+### 5.3. Conventions and Overrides
 
-Một plugin thường chọn giá trị mặc định phù hợp với loại dự án. Ví dụ:
+A plugin usually chooses defaults suited to the project type. For example:
 
-- Source directory mặc định là `src/main/java`.
-- Encoding mặc định theo cấu hình build/plugin hoặc toolchain.
-- Task test đọc source set `test`.
-- Task archive lấy version từ project.
-- Báo cáo được ghi vào thư mục output của build.
+- Default source directory is `src/main/java`.
+- Default encoding follows build/plugin configuration or toolchain settings.
+- The `test` task reads the `test` source set.
+- Archive tasks take the version from the project.
+- Reports are written to the build output directory.
 
-Người dùng có thể thay đổi qua extension hoặc API task. Khi override, cần dùng đúng API được plugin hỗ trợ. Việc ghi đè trực tiếp vào internal property hoặc phụ thuộc vào thứ tự cấu hình không được plugin công bố có thể làm build dễ vỡ khi nâng phiên bản plugin.
+Users can change defaults via extensions or task APIs. When overriding, use the official APIs supported by the plugin. Directly mutating internal properties or relying on undocumented configuration ordering can make the build fragile when upgrading plugin versions.
 
-### 5.4. Convention plugin cho quy ước nội bộ của tổ chức
+### 5.4. Convention Plugins for Organizational Standards
 
-Trong repository nhiều module, nhóm có thể tạo plugin nội bộ để chia sẻ quy tắc build. Ví dụ, plugin `company.java-library` có thể áp dụng Java Library plugin, đặt toolchain, encoding, test framework và các quality checks chung.
+In multi-module repositories, a team can create internal plugins to share build rules. For example, a `company.java-library` plugin can apply the Java Library plugin and set the toolchain, encoding, test framework, and shared quality checks.
 
-Khi ấy các module chỉ cần:
+Modules then only need:
 
 ```groovy
 plugins {
@@ -393,21 +393,21 @@ plugins {
 }
 ```
 
-Plugin nội bộ đóng gói quy ước của tổ chức. Nếu baseline Java hoặc cách chạy test thay đổi, nhóm cập nhật plugin chung thay vì sửa hàng chục build script. Cần thiết kế plugin theo từng loại project rõ ràng; không nên tạo một plugin khổng lồ áp dụng mọi quy tắc cho mọi module bất kể module có dùng chúng hay không.
+Internal plugins package organizational conventions. If the Java baseline or test execution approach changes, the team updates the shared plugin instead of editing dozens of build scripts. Design plugins clearly by project type; avoid creating a monolithic plugin that forces every rule onto every module regardless of whether the module uses them.
 
-## 6. Plugin có thể bổ sung dependency configuration và repository
+## 6. Plugins Can Add Dependency Configurations and Repositories
 
-Một số plugin cần thư viện để thực hiện công việc. Ví dụ, plugin sinh mã có thể cần compiler hoặc generator runtime; plugin kiểm tra chất lượng có thể cần engine phân tích. Plugin có thể tạo configuration riêng để resolve những dependency này.
+Some plugins need libraries to carry out their work. For example, a code-generation plugin might need a compiler or generator runtime; a quality plugin might need an analysis engine. A plugin can create dedicated configurations to resolve these dependencies.
 
-Trong Gradle, cần phân biệt:
+In Gradle, distinguish between:
 
-- Dependency của plugin/build logic.
-- Dependency mà task cần để thực hiện công việc.
-- Dependency của ứng dụng ở compile/runtime/test classpath.
+- Dependencies of the plugin/build logic.
+- Dependencies needed by a task to execute its work.
+- Application dependencies on the compile/runtime/test classpath.
 
-Không phải thư viện mà plugin tải về đều được đưa vào artifact của ứng dụng. Plugin có thể dùng một classpath riêng để chạy generator hoặc tool phân tích mà không làm dependency đó xuất hiện trong runtime của sản phẩm.
+Not every library downloaded by a plugin gets included in the application artifact. A plugin can use a separate classpath to run a generator or analysis tool without causing that dependency to appear in the product's runtime.
 
-Ví dụ cấu hình dependency của ứng dụng:
+Example of configuring application dependencies:
 
 ```groovy
 dependencies {
@@ -416,9 +416,9 @@ dependencies {
 }
 ```
 
-Đây là application dependencies. Plugin Java tạo các configuration như `implementation` và `testImplementation` để Gradle hiểu phạm vi sử dụng của chúng. Nếu không áp dụng plugin cung cấp configuration tương ứng, build script có thể không nhận diện được configuration đó.
+These are application dependencies. The Java plugin creates configurations such as `implementation` and `testImplementation` so Gradle understands their usage scope. Without applying a plugin that defines those configurations, the build script may not recognize them.
 
-Với Maven, plugin dependency được khai báo trong phần cấu hình plugin, khác với dependency ở cấp project:
+In Maven, plugin dependencies are declared inside the plugin configuration, separate from project-level dependencies:
 
 ```xml
 <build>
@@ -435,41 +435,41 @@ Với Maven, plugin dependency được khai báo trong phần cấu hình plugi
 </build>
 ```
 
-Ví dụ minh họa cách cấu hình plugin Surefire; phiên bản và tham số thực tế cần phù hợp với dự án. Dependency của ứng dụng vẫn nằm trong `<dependencies>` riêng.
+This example illustrates configuring the Surefire plugin; actual versions and parameters must fit the project. Application dependencies remain in their own `<dependencies>` section.
 
-## 7. Maven plugin: goal, parameter, execution và lifecycle
+## 7. Maven Plugins: Goals, Parameters, Executions, and Lifecycle
 
-Maven cũng dùng plugin để mở rộng build, nhưng mô hình chính là plugin goal được gắn vào lifecycle phase.
+Maven also uses plugins to extend builds, but its primary model centers on plugin goals bound to lifecycle phases.
 
-### 7.1. Goal là công việc do plugin cung cấp
+### 7.1. Goals Are Work Provided by Plugins
 
-Maven plugin có thể cung cấp nhiều goal. Ví dụ:
+A Maven plugin can provide multiple goals. For example:
 
-- `maven-compiler-plugin:compile` biên dịch mã nguồn chính.
-- `maven-compiler-plugin:testCompile` biên dịch mã nguồn kiểm thử.
-- `maven-surefire-plugin:test` chạy unit test.
-- `maven-jar-plugin:jar` tạo JAR.
-- `maven-clean-plugin:clean` xóa output build.
+- `maven-compiler-plugin:compile` compiles main source code.
+- `maven-compiler-plugin:testCompile` compiles test source code.
+- `maven-surefire-plugin:test` runs unit tests.
+- `maven-jar-plugin:jar` builds the JAR.
+- `maven-clean-plugin:clean` deletes build outputs.
 
-Một goal có thể được gọi trực tiếp theo cú pháp `plugin-prefix:goal` nếu Maven nhận diện được prefix:
+A goal can be invoked directly using `plugin-prefix:goal` syntax if Maven recognizes the prefix:
 
 ```bash
 ./mvnw compiler:compile
 ```
 
-Trong công việc thông thường, ta thường gọi lifecycle phase như `compile`, `test`, `package`, `verify` thay vì gọi từng goal riêng. Maven chạy những goal đã được bind vào các phase trước và phase được yêu cầu.
+In normal workflows, developers usually invoke lifecycle phases such as `compile`, `test`, `package`, or `verify` rather than calling individual goals. Maven runs the goals bound to preceding phases up to the requested phase.
 
-### 7.2. Lifecycle binding
+### 7.2. Lifecycle Binding
 
-Maven có các lifecycle. Với `default` lifecycle, packaging type như `jar` hoặc `war` quy định các plugin goal mặc định được gắn vào phase tương ứng. Vì vậy, khi chạy:
+Maven has lifecycles. For the `default` lifecycle, the packaging type such as `jar` or `war` defines which default plugin goals are bound to which phases. Therefore, when running:
 
 ```bash
 ./mvnw package
 ```
 
-Maven chạy các phase trước `package` và các goal đã được bind vào chúng, chẳng hạn compile và test theo cấu hình lifecycle của packaging type.
+Maven executes phases before `package` and the goals bound to them, such as compile and test according to the packaging type's lifecycle bindings.
 
-Một plugin có thể được gắn vào phase cụ thể bằng `<execution>`:
+A plugin can be bound to a specific phase using `<execution>`:
 
 ```xml
 <build>
@@ -492,11 +492,11 @@ Một plugin có thể được gắn vào phase cụ thể bằng `<execution>`
 </build>
 ```
 
-Ví dụ gắn goal `check` vào phase `verify`. Khi chạy `mvn verify`, Maven thực hiện goal này trong lifecycle. Nếu chỉ gọi `mvn package`, phase `verify` chưa được thực hiện nên goal gắn ở đó không chạy.
+This example binds the `check` goal to the `verify` phase. Running `mvn verify` executes this goal during the lifecycle. If you only run `mvn package`, the `verify` phase is not reached, so the goal bound there does not run.
 
-### 7.3. Cấu hình parameter của plugin
+### 7.3. Configuring Plugin Parameters
 
-Plugin Maven thường cung cấp parameter cho goal. Có thể cấu hình trong POM:
+Maven plugins usually expose parameters for their goals. They can be configured in the POM:
 
 ```xml
 <plugin>
@@ -510,13 +510,13 @@ Plugin Maven thường cung cấp parameter cho goal. Có thể cấu hình tron
 </plugin>
 ```
 
-Các giá trị trong `<configuration>` được ánh xạ đến parameter mà plugin hỗ trợ. Plugin sẽ dùng chúng khi goal tương ứng được thực thi. Nếu cấu hình sai tên parameter hoặc đặt nó ở sai phạm vi, Maven có thể bỏ qua, báo lỗi hoặc không tạo ra hành vi mong muốn tùy plugin.
+Values inside `<configuration>` are mapped to parameters supported by the plugin. The plugin uses them when the corresponding goal executes. Misspelling a parameter name or placing it in the wrong scope may cause Maven to ignore it, report an error, or fail to produce the intended behavior depending on the plugin.
 
-### 7.4. `pluginManagement` và `plugins`
+### 7.4. `pluginManagement` and `plugins`
 
-Trong Maven parent POM, `<pluginManagement>` thường dùng để quản lý version và cấu hình mặc định cho plugin trong các module. Việc đưa một plugin vào `pluginManagement` tự nó không có nghĩa mọi goal của plugin sẽ tự động được thực thi. Plugin cần được khai báo/áp dụng trong `<build><plugins>` của project hoặc được bind bởi lifecycle mặc định.
+In a Maven parent POM, `<pluginManagement>` is typically used to manage plugin versions and default configurations across modules. Listing a plugin in `pluginManagement` does not by itself cause its goals to run automatically. The plugin must be declared/applied in the project's `<build><plugins>` or bound by the default lifecycle.
 
-Ví dụ parent POM quản lý version:
+Example parent POM managing the version:
 
 ```xml
 <build>
@@ -535,7 +535,7 @@ Ví dụ parent POM quản lý version:
 </build>
 ```
 
-Module cần khai báo plugin trong `<build><plugins>` để sử dụng cấu hình được quản lý:
+A module declares the plugin in `<build><plugins>` to use the managed configuration:
 
 ```xml
 <build>
@@ -548,73 +548,73 @@ Module cần khai báo plugin trong `<build><plugins>` để sử dụng cấu h
 </build>
 ```
 
-Trong thực tế, một số plugin được bind sẵn bởi default lifecycle theo packaging type, nhưng quản lý version và cấu hình tường minh vẫn giúp build dễ dự đoán hơn.
+In practice, some plugins are already bound by the default lifecycle according to the packaging type, but explicit version and configuration management still makes the build more predictable.
 
-## 8. So sánh cách Gradle và Maven dùng plugin
+## 8. Comparing How Gradle and Maven Use Plugins
 
-Hai công cụ có chung mục tiêu mở rộng build nhưng cách biểu diễn khác nhau:
+Both tools share the goal of extending builds, though their representations differ:
 
-| Khía cạnh | Gradle | Maven |
+| Aspect | Gradle | Maven |
 |---|---|---|
-| Đơn vị công việc | Task | Goal |
-| Cách kết nối công việc | Task graph và quan hệ dependency/order | Goal được bind vào lifecycle phase hoặc gọi trực tiếp |
-| Áp dụng plugin | `plugins { id ... }` hoặc cơ chế apply phù hợp | Khai báo trong `<build><plugins>` hoặc lifecycle binding mặc định |
-| Điểm cấu hình | Extension và task properties | POM properties và plugin `<configuration>` parameters |
-| Quy ước | Plugin có thể tạo source set, task và convention | Packaging/lifecycle/plugin cung cấp cấu trúc và goal binding mặc định |
-| Quản lý cấu hình chung | `pluginManagement`, version catalog, convention plugin | Parent POM và `<pluginManagement>` |
-| Chạy công việc tổng quát | Gọi task như `build`, `check`, `assemble` | Gọi phase như `package`, `verify`, `install` |
+| Unit of work | Task | Goal |
+| Wiring work together | Task graph and dependency/ordering relationships | Goals bound to lifecycle phases or invoked directly |
+| Applying plugins | `plugins { id ... }` or appropriate apply mechanism | Declared in `<build><plugins>` or default lifecycle bindings |
+| Configuration point | Extensions and task properties | POM properties and plugin `<configuration>` parameters |
+| Conventions | Plugins can create source sets, tasks, and conventions | Packaging/lifecycle/plugins provide default structure and goal bindings |
+| Shared config management | `pluginManagement`, version catalog, convention plugins | Parent POM and `<pluginManagement>` |
+| Running high-level work | Invoke tasks like `build`, `check`, `assemble` | Invoke phases like `package`, `verify`, `install` |
 
-Không nên dịch một-một `task` thành `phase` hoặc `extension` thành Maven property. Khi chuyển từ Gradle sang Maven hoặc ngược lại, hãy hiểu ý nghĩa công việc cần thực hiện rồi tìm cơ chế tương đương trong công cụ kia.
+Avoid translating `task` one-to-one into `phase` or `extension` into Maven property. When moving between Gradle and Maven, understand the underlying work to be performed and locate the equivalent mechanism in the other tool.
 
-## 9. Plugin bên ngoài và cách quản lý nguồn cung cấp
+## 9. External Plugins and Managing Supply Sources
 
-Plugin bên ngoài thường được phân phối qua repository. Vì plugin có thể thực thi mã trong quá trình build, việc chọn nguồn và phiên bản plugin ảnh hưởng đến độ tin cậy, tính ổn định và bảo mật của build.
+External plugins are typically distributed through repositories. Because plugins can execute code during the build, plugin source and version selection affect build reliability, stability, and security.
 
-### 9.1. Chọn plugin phù hợp
+### 9.1. Choosing the Right Plugin
 
-Trước khi thêm plugin, cần xác định:
+Before adding a plugin, determine:
 
-- Plugin giải quyết công việc gì và có thật sự cần thiết không?
-- Plugin hỗ trợ phiên bản Gradle/Maven và JDK nào?
-- Plugin có được duy trì và có tài liệu/API rõ ràng không?
-- Plugin có tạo task hoặc thay đổi lifecycle theo cách ảnh hưởng đến build hiện tại không?
-- Plugin cần quyền truy cập mạng, credential hoặc công cụ ngoài nào?
-- Plugin có thể được cấu hình tập trung cho các module không?
+- What problem does the plugin solve, and is it truly necessary?
+- Which Gradle/Maven and JDK versions does the plugin support?
+- Is the plugin actively maintained with clear documentation and APIs?
+- Does the plugin create tasks or alter the lifecycle in ways that affect the existing build?
+- What network access, credentials, or external tools does the plugin require?
+- Can the plugin be configured centrally across modules?
 
-Không nên thêm nhiều plugin chồng lấn cùng thực hiện một chức năng nếu chúng có thể tạo task trùng, cấu hình mâu thuẫn hoặc chạy quality gate hai lần.
+Avoid adding multiple overlapping plugins that perform the same job if they could create duplicate tasks, conflicting configurations, or run quality gates twice.
 
-### 9.2. Pin version và kiểm soát thay đổi
+### 9.2. Pinning Versions and Controlling Changes
 
-Nên chỉ định phiên bản plugin rõ ràng và quản lý tập trung. Nếu dùng version động hoặc không kiểm soát, build có thể nhận plugin khác ở những thời điểm khác nhau. Khi nâng plugin, cần đọc release notes, kiểm tra yêu cầu tương thích và chạy lại các task quan trọng.
+Specify plugin versions explicitly and manage them centrally. Using dynamic or uncontrolled versions can cause builds to pick up different plugin releases at different times. When upgrading a plugin, read release notes, check compatibility requirements, and re-run critical tasks.
 
-Với Gradle, `pluginManagement` có thể quy định repository và version. Với Maven, `<pluginManagement>` ở parent POM có thể quản lý phiên bản plugin. CI nên dùng cùng Wrapper và cùng source-controlled plugin version với local.
+In Gradle, `pluginManagement` can govern repositories and versions. In Maven, `<pluginManagement>` in the parent POM can manage plugin versions. CI should use the same Wrapper and source-controlled plugin versions as local environments.
 
-### 9.3. Plugin có thể tác động đến toàn bộ build
+### 9.3. Plugins Can Affect the Entire Build
 
-Plugin không chỉ là một lệnh chạy độc lập. Khi được áp dụng, plugin có thể thay đổi task graph, tạo configuration, thêm dependency, cấu hình compiler hoặc sửa cách đóng gói. Một thay đổi plugin version có thể làm số task chạy thay đổi hoặc thay đổi nội dung artifact.
+A plugin is not merely a standalone command. Once applied, it can alter the task graph, create configurations, add dependencies, configure compilers, or change packaging. A plugin version bump can change which tasks execute or modify artifact contents.
 
-Vì vậy, khi một task mới xuất hiện trong `build`, hãy tìm plugin nào tạo task và plugin đã gắn task đó vào lifecycle ra sao. Dùng `./gradlew tasks --all` để khám phá tên task, sau đó xem tài liệu hoặc build script để hiểu quan hệ của nó.
+Therefore, when a new task appears in `build`, trace which plugin created it and how the plugin wired it into the lifecycle. Use `./gradlew tasks --all` to discover task names, then consult documentation or build scripts to understand their relationships.
 
-## 10. Tạo plugin nội bộ khi quy ước được dùng lặp lại
+## 10. Creating Internal Plugins When Conventions Repeat
 
-Nếu nhiều module cùng sao chép một đoạn build script để cấu hình toolchain, test, compiler hoặc quality check, đó có thể là dấu hiệu nên đóng gói quy ước thành convention plugin.
+If multiple modules copy the same build script snippet to configure toolchains, tests, compilers, or quality checks, that is often a sign to package those conventions into a convention plugin.
 
-### 10.1. Khi nào nên tạo plugin?
+### 10.1. When Should You Create a Plugin?
 
-Plugin nội bộ hữu ích khi:
+Internal plugins are useful when:
 
-- Nhiều project có cùng cấu hình và cần được cập nhật đồng bộ.
-- Một nhóm muốn định nghĩa rõ loại project như Java library, Spring Boot service hoặc integration-test module.
-- Build script của các module bắt đầu lặp lại nhiều logic cấu hình.
-- Tổ chức cần một điểm duy nhất để áp dụng quality gate hoặc quy tắc đóng gói.
+- Multiple projects share the same configuration and must be updated together.
+- A team wants to clearly define project types such as Java library, Spring Boot service, or integration-test module.
+- Module build scripts begin duplicating substantial configuration logic.
+- The organization needs a single place to enforce quality gates or packaging rules.
 
-Nếu một đoạn cấu hình chỉ dùng một lần và rất nhỏ, tạo plugin riêng có thể làm hệ thống phức tạp hơn lợi ích nhận được. Chỉ nên đóng gói khi có quy ước ổn định và phạm vi sử dụng rõ.
+If a configuration snippet is used only once and is very small, creating a dedicated plugin may add more complexity than value. Only package conventions once they are stable and have a clear scope of use.
 
-### 10.2. Plugin trong `buildSrc` hoặc included build
+### 10.2. Plugins in `buildSrc` or Included Builds
 
-Gradle hỗ trợ nhiều cách tổ chức build logic dùng chung. `buildSrc` là một build đặc biệt được Gradle tự nhận diện và biên dịch để cung cấp logic cho build chính. Với hệ thống lớn hơn, một included build như `build-logic` có thể tổ chức convention plugin riêng, quản lý dependency và version độc lập hơn.
+Gradle supports multiple ways to organize shared build logic. `buildSrc` is a special build automatically recognized and compiled by Gradle to supply logic to the main build. For larger systems, an included build such as `build-logic` can organize convention plugins separately with more independent dependency and version management.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ```text
 repository/
@@ -633,7 +633,7 @@ repository/
         └── build.gradle
 ```
 
-`settings.gradle` của build chính có thể khai báo included build:
+The main build's `settings.gradle` can declare the included build:
 
 ```groovy
 pluginManagement {
@@ -645,7 +645,7 @@ pluginManagement {
 }
 ```
 
-Convention plugin trong `build-logic` có thể áp dụng Java Library plugin và cấu hình chung. Module sau đó dùng plugin id nội bộ:
+A convention plugin in `build-logic` can apply the Java Library plugin and shared settings. Modules then use the internal plugin ID:
 
 ```groovy
 plugins {
@@ -653,32 +653,32 @@ plugins {
 }
 ```
 
-Đây là mô hình khái quát; tên plugin, khai báo plugin marker và build logic thực tế cần được cấu hình đúng theo loại plugin Gradle đang tạo. Included build giúp tách build logic ra khỏi source code ứng dụng và cho phép phát triển, kiểm thử, quản lý dependency của build logic có cấu trúc.
+This is a conceptual model; actual plugin names, plugin marker declarations, and build logic must be configured appropriately for the type of Gradle plugin being authored. Included builds separate build logic from application source code and allow structured development, testing, and dependency management for build logic.
 
-### 10.3. Thiết kế plugin nội bộ có trách nhiệm rõ ràng
+### 10.3. Designing Internal Plugins with Clear Responsibilities
 
-Một convention plugin tốt nên:
+A well-designed convention plugin should:
 
-- Áp dụng đúng plugin nền tảng mà loại project cần.
-- Đặt các convention mặc định có lý do rõ ràng.
-- Cung cấp extension khi người dùng cần cấu hình có chủ đích.
-- Đăng ký task bằng API hỗ trợ configuration avoidance.
-- Khai báo input/output và dependency chính xác.
-- Tránh phụ thuộc vào tên task hoặc internal API không ổn định của plugin khác khi có API công khai.
-- Không áp dụng hành vi runtime hoặc deployment cho mọi project nếu không thuộc trách nhiệm của plugin.
-- Có tài liệu về plugin id, cấu hình và task mà nó cung cấp.
+- Apply the foundational plugins required by that project type.
+- Set default conventions with clear rationale.
+- Expose extensions when users need deliberate customization.
+- Register tasks using APIs that support configuration avoidance.
+- Declare accurate inputs/outputs and dependencies.
+- Avoid depending on unstable task names or internal APIs of other plugins when public APIs exist.
+- Avoid applying runtime or deployment behaviors to all projects if outside the plugin's responsibility.
+- Document the plugin ID, configuration options, and tasks it provides.
 
-Không nên tạo plugin chỉ để gom các dòng cấu hình mà không xác định ranh giới trách nhiệm. Nếu plugin trở thành nơi chứa mọi quy tắc không liên quan, người dùng khó biết vì sao một task hoặc dependency xuất hiện trong project.
+Do not create a plugin merely to dump lines of configuration without defining responsibility boundaries. If a plugin becomes a catch-all for unrelated rules, users cannot easily tell why a task or dependency appears in a project.
 
-## 11. Cách khám phá plugin đang cung cấp điều gì
+## 11. How to Discover What a Plugin Provides
 
-Khi tham gia một dự án có nhiều plugin, hãy tìm hiểu theo từng lớp.
+When joining a project with many plugins, investigate layer by layer.
 
-### Bước 1: Xem plugin được áp dụng ở đâu
+### Step 1: See Where Plugins Are Applied
 
-Tìm khối `plugins { ... }` trong `settings.gradle`, root `build.gradle` và build script của module. Với build logic nội bộ, xem `buildSrc` hoặc included build. Với Maven, xem `<build><plugins>`, `<pluginManagement>` ở parent POM và các execution được cấu hình.
+Check `plugins { ... }` blocks in `settings.gradle`, root `build.gradle`, and module build scripts. For internal build logic, inspect `buildSrc` or included builds. In Maven, check `<build><plugins>`, `<pluginManagement>` in the parent POM, and configured executions.
 
-### Bước 2: Liệt kê task hoặc xem lifecycle binding
+### Step 2: List Tasks or Inspect Lifecycle Bindings
 
 Gradle:
 
@@ -692,48 +692,48 @@ Maven:
 ./mvnw help:effective-pom
 ```
 
-`help:effective-pom` hiển thị POM sau khi kết hợp parent, profile và cấu hình được kế thừa. Nó hữu ích để xem plugin/version/configuration cuối cùng mà Maven nhận được. Plugin Help của Maven cũng có thể mô tả goal và parameter của một plugin cụ thể.
+`help:effective-pom` displays the POM after merging parents, profiles, and inherited configurations. It is useful for seeing the final plugins, versions, and configurations Maven receives. The Maven Help Plugin can also describe goals and parameters for a specific plugin.
 
-### Bước 3: Xem extension hoặc parameter
+### Step 3: Inspect Extensions or Parameters
 
-Đọc tài liệu plugin để biết extension, property, task type và tham số được hỗ trợ. Với Gradle, có thể tìm phần cấu hình plugin trong build script và xem task được cấu hình ở đâu. Với Maven, xem `<configuration>` và `<executions>` trong effective POM.
+Read plugin documentation to learn supported extensions, properties, task types, and parameters. In Gradle, search build scripts for plugin configuration blocks and locate where tasks are configured. In Maven, inspect `<configuration>` and `<executions>` in the effective POM.
 
-### Bước 4: Xác định plugin gắn task/goal vào điểm nào
+### Step 4: Identify Where Plugins Attach Tasks/Goals
 
-Với Gradle, xem task có được nối vào `check`, `build`, `assemble` hoặc task khác qua `dependsOn`/cấu hình plugin không. Với Maven, xem goal được gắn vào phase nào. Điều này giải thích vì sao một lệnh tổng quát kích hoạt công việc tưởng như không được gọi trực tiếp.
+In Gradle, check whether tasks are wired to `check`, `build`, `assemble`, or other tasks via `dependsOn` or plugin configuration. In Maven, check which phases goals are bound to. This explains why a high-level command triggers work that does not appear to be called directly.
 
-### Bước 5: Kiểm tra tác động khi thay version
+### Step 5: Check Impact When Changing Versions
 
-Khi nâng plugin, so sánh task được tạo, task graph, dependency, output archive và báo cáo. Nếu plugin thay đổi convention mặc định, một cấu hình cũ có thể không còn phù hợp hoặc cần migration.
+When upgrading a plugin, compare generated tasks, the task graph, dependencies, output archives, and reports. If the plugin changes default conventions, older configurations may become unsuitable or require migration.
 
-## 12. Những lỗi thường gặp khi sử dụng plugin
+## 12. Common Errors When Using Plugins
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `Plugin with id ... was not found` | Sai plugin id, repository chưa khai báo, version không tồn tại hoặc plugin không được resolve | Kiểm tra id/version và `pluginManagement.repositories` |
-| Không tìm thấy extension như `java {}` | Plugin cung cấp extension chưa được áp dụng | Áp dụng plugin phù hợp trước khi cấu hình extension |
-| Không tìm thấy task khi dùng `tasks.named(...)` | Task chưa được plugin đăng ký hoặc tên task khác | Kiểm tra plugin, task list và điều kiện tạo task |
-| Task không chạy khi gọi lifecycle | Plugin chưa gắn task vào lifecycle hoặc task được gọi riêng | Kiểm tra `dependsOn`/lifecycle binding hoặc gọi task cụ thể |
-| Plugin chạy hai lần hoặc cấu hình mâu thuẫn | Plugin bị áp dụng lặp hoặc nhiều plugin cùng cấu hình một thành phần | Xem nơi apply plugin và quy tắc phối hợp |
-| Build thay đổi sau khi nâng plugin | Version mới thay convention, task, dependency hoặc output | Đọc migration/release notes và kiểm tra graph/artifact |
-| Plugin không resolve được trong CI | Repository, proxy, network hoặc credential khác local | So sánh repository và quyền truy cập; không đưa secret vào log |
-| Plugin tạo task quá sớm hoặc build cấu hình chậm | Plugin thực hiện công việc nặng trong configuration phase | Đăng ký task trì hoãn và chuyển công việc vào task action |
+| `Plugin with id ... was not found` | Wrong plugin ID, missing repository, non-existent version, or unresolved plugin | Check ID/version and `pluginManagement.repositories` |
+| Extension like `java {}` not found | The plugin providing the extension has not been applied | Apply the appropriate plugin before configuring the extension |
+| Task not found when using `tasks.named(...)` | The task has not been registered by the plugin or has a different name | Verify the plugin, task list, and task creation conditions |
+| Task does not run during lifecycle invocation | The plugin did not attach the task to the lifecycle or it must be invoked separately | Check `dependsOn`/lifecycle bindings or call the specific task |
+| Plugin runs twice or configurations conflict | Plugin applied redundantly or multiple plugins configure the same component | Check where plugins are applied and coordination rules |
+| Build changes after upgrading a plugin | New version changed conventions, tasks, dependencies, or outputs | Read migration/release notes and inspect graph/artifacts |
+| Plugin fails to resolve in CI | Repositories, proxies, network, or credentials differ from local | Compare repositories and access rights; do not print secrets to logs |
+| Plugin creates tasks too early or slows configuration | Plugin performs heavy work during the configuration phase | Register tasks lazily and move work into task actions |
 
-Một lỗi phổ biến là áp dụng plugin ở root rồi giả định mọi subproject đều nhận được plugin. Gradle không tự động áp dụng mọi plugin của root cho tất cả subproject. Có thể khai báo plugin ở root với `apply false`, rồi áp dụng ở từng module cần dùng; hoặc dùng convention plugin để định nghĩa chính sách áp dụng cho nhóm project phù hợp.
+A common mistake is applying a plugin in the root project and assuming every subproject automatically receives it. Gradle does not automatically apply all root plugins to every subproject. You can declare the plugin in the root with `apply false` and apply it in each module that needs it, or use convention plugins to define application policies for suitable project groups.
 
-Trong Maven, một lỗi tương tự là đặt plugin trong `<pluginManagement>` rồi kỳ vọng goal được chạy. `pluginManagement` chủ yếu quản lý version và cấu hình mặc định; cần khai báo plugin trong `<plugins>` hoặc dựa vào binding mặc định của lifecycle để goal được thực thi.
+In Maven, a similar mistake is placing a plugin in `<pluginManagement>` and expecting its goals to execute. `pluginManagement` mainly manages versions and default configuration; you must declare the plugin in `<plugins>` or rely on default lifecycle bindings for goals to run.
 
-## 13. Những nguyên tắc khi mở rộng build bằng plugin
+## 13. Principles for Extending Builds with Plugins
 
-- Dùng plugin để tái sử dụng hành vi build có trách nhiệm rõ, không biến build script thành nơi chứa mọi logic ứng dụng.
-- Chọn plugin theo loại project và nhu cầu thật sự.
-- Pin version plugin và quản lý version tập trung.
-- Đọc tài liệu về extension, task/goal, default convention và lifecycle binding trước khi override.
-- Phân biệt plugin dependency với application dependency.
-- Dùng task provider và configuration avoidance trong Gradle khi đăng ký/cấu hình task.
-- Khai báo input/output và quan hệ prerequisite theo luồng dữ liệu.
-- Không thực hiện compile, tải file hoặc gọi dịch vụ ngoài ngay trong configuration phase nếu công việc thuộc task execution.
-- Kiểm tra tác động của plugin lên task graph và artifact khi nâng version.
-- Tách convention plugin nội bộ khi nhiều module lặp lại cùng một cấu hình ổn định.
+- Use plugins to reuse build behavior with clear responsibilities; do not turn build scripts into containers for application logic.
+- Choose plugins based on project type and actual needs.
+- Pin plugin versions and manage versions centrally.
+- Read documentation on extensions, tasks/goals, default conventions, and lifecycle bindings before overriding defaults.
+- Distinguish plugin dependencies from application dependencies.
+- Use task providers and configuration avoidance in Gradle when registering or configuring tasks.
+- Declare inputs/outputs and prerequisites according to data flow.
+- Do not perform compilation, file downloads, or external service calls during the configuration phase if the work belongs to task execution.
+- Verify a plugin's impact on the task graph and artifacts when upgrading versions.
+- Extract internal convention plugins when multiple modules repeat the same stable configuration.
 
-Plugin là cầu nối giữa build engine tổng quát và nhu cầu cụ thể của từng loại dự án. Plugin đăng ký task hoặc goal để thực hiện công việc, áp dụng quy ước để giảm cấu hình lặp lại, và cung cấp extension hoặc parameter để người dùng điều chỉnh hành vi. Khi hiểu ba vai trò này, người phát triển có thể đọc build script dễ hơn, biết vì sao một task xuất hiện, cấu hình đúng điểm mở rộng và tổ chức build logic dùng chung mà vẫn giữ task graph cùng ranh giới module rõ ràng.
+Plugins are the bridge between a general-purpose build engine and the concrete needs of each project type. Plugins register tasks or goals to perform work, apply conventions to eliminate repetitive configuration, and provide extensions or parameters so users can customize behavior. Understanding these three roles makes it easier to read build scripts, see why tasks appear, configure the right extension points, and organize shared build logic while keeping the task graph and module boundaries clear.

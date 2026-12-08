@@ -1,33 +1,33 @@
-# Theo dõi một request qua Connector, Valve, Filter và Servlet
+# Tracing a Request Through Connector, Valve, Filter, and Servlet
 
-Khi một ứng dụng chạy trên Apache Tomcat nhận request HTTP, request đi qua nhiều lớp của container trước khi tới mã Servlet. Mỗi lớp chịu trách nhiệm khác nhau: Connector tiếp nhận kết nối và phân tích giao thức; Coyote kết nối tầng giao thức với Catalina; Mapper xác định Engine, Host, Context và Wrapper đích; các Valve thực thi logic ở cấp container; Filter xử lý request trong phạm vi web application; Servlet thực hiện nghiệp vụ. Khi response được tạo, luồng xử lý quay ngược qua các lớp này để gửi dữ liệu về client.
+When an application running on Apache Tomcat receives an HTTP request, the request passes through multiple container layers before reaching Servlet code. Each layer has a distinct responsibility: the Connector accepts connections and parses the protocol; Coyote bridges the protocol layer to Catalina; the Mapper resolves the target Engine, Host, Context, and Wrapper; Valves execute container-level logic; Filters process requests within the web application scope; and the Servlet executes business logic. When the response is generated, execution unwinds back through these layers to send data to the client.
 
-Theo dõi được đường đi đó giúp xác định request dừng ở đâu, vì sao một Filter không chạy, vì sao Access Log có status nhưng ứng dụng không ghi log, hoặc vì sao một request có nhiều lần dispatch và nhiều thread. Bài thực hành này dựng một dấu vết có correlation ID, ghi access log ở Tomcat, ghi log trong Filter và Servlet, rồi đối chiếu các mốc theo cùng một request.
+Tracing that path helps determine where a request stopped, why a Filter did not run, why the Access Log recorded a status code while the application logged nothing, or why a single request involved multiple dispatches and multiple threads. This lab builds a trace with a correlation ID, logs at Tomcat's access log, inside a Filter, and inside a Servlet, and correlates those milestones for the same request.
 
-Các ví dụ Java dùng namespace `jakarta.servlet`, phù hợp với Tomcat 10 trở lên. Với Tomcat 9 và ứng dụng Servlet cũ, đổi import `jakarta.servlet.*` sang `javax.servlet.*` và dùng API tương ứng với phiên bản Servlet đang triển khai. Cấu hình Valve và Connector cũng cần đối chiếu với phiên bản Tomcat thực tế.
+The Java examples use the `jakarta.servlet` namespace, suitable for Tomcat 10 and later. For Tomcat 9 and legacy Servlet applications, change `jakarta.servlet.*` imports to `javax.servlet.*` and use the API matching your deployed Servlet version. Valve and Connector configurations must also be checked against your actual Tomcat version.
 
-## 1. Mục tiêu thực hành
+## 1. Lab Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả đường đi của một request từ socket tới Connector, Coyote, Catalina, Valve, Filter và Servlet.
-- Phân biệt một kết nối TCP với một HTTP request; hiểu tác động của keep-alive, HTTP/2 và async processing.
-- Xác định vai trò của Engine, Host, Context, Wrapper và các pipeline Valve.
-- Giải thích Filter chain chạy trước Servlet và được unwind theo thứ tự ngược khi response quay về.
-- Gắn một request ID vào request và response để nối log giữa Filter, Servlet và AccessLogValve.
-- Dùng curl và log để kiểm tra request thực tế, bao gồm request lỗi và các kiểu dispatch.
-- Nhận biết giới hạn của log đồng bộ khi Servlet sử dụng AsyncContext.
+- Describe the path of a request from socket to Connector, Coyote, Catalina, Valve, Filter, and Servlet.
+- Distinguish a TCP connection from an HTTP request, and understand the effects of keep-alive, HTTP/2, and async processing.
+- Identify the roles of Engine, Host, Context, Wrapper, and Valve pipelines.
+- Explain how a Filter chain runs before the Servlet and unwinds in reverse order as the response returns.
+- Attach a request ID to requests and responses to correlate logs across Filter, Servlet, and AccessLogValve.
+- Use curl and logs to inspect real requests, including error requests and dispatch types.
+- Recognize the limits of synchronous logging when a Servlet uses AsyncContext.
 
-## 2. Sơ đồ tổng thể của request
+## 2. Overall Request Diagram
 
-Ở mức khái quát, luồng xử lý một request HTTP đồng bộ như sau:
+At a high level, the flow of a synchronous HTTP request is as follows:
 
 ~~~mermaid
 flowchart TD
     A[Client] --> B[TCP socket / Connector]
-    B --> C[TLS handshake nếu HTTPS]
-    C --> D[Coyote ProtocolHandler và HTTP Processor]
-    D --> E[CoyoteAdapter và Mapper]
+    B --> C[TLS handshake if HTTPS]
+    C --> D[Coyote ProtocolHandler and HTTP Processor]
+    D --> E[CoyoteAdapter and Mapper]
     E --> F[Engine Pipeline]
     F --> G[Host Pipeline]
     G --> H[Context Pipeline]
@@ -35,19 +35,19 @@ flowchart TD
     I --> J[StandardWrapperValve]
     J --> K[Servlet FilterChain]
     K --> L[Servlet]
-    L --> M[Response quay ngược qua FilterChain]
-    M --> N[Valve và Catalina unwinding]
-    N --> O[Coyote tạo HTTP response]
-    O --> P[Connector ghi dữ liệu ra socket]
+    L --> M[Response unwinds through FilterChain]
+    M --> N[Valve and Catalina unwinding]
+    N --> O[Coyote builds HTTP response]
+    O --> P[Connector writes data to socket]
 ~~~
 
-Sơ đồ là đường đi logic của một request thông thường. Trong triển khai thật, Tomcat có thể dùng nhiều thread, buffer, processor và cơ chế non-blocking. HTTP/2 còn cho phép nhiều stream đồng thời trên một kết nối TCP. Vì vậy không nên đồng nhất một socket với một request hoặc giả định toàn bộ vòng đời request luôn chạy trên cùng một thread.
+The diagram illustrates the logical path of a typical request. In real implementations, Tomcat may use multiple threads, buffers, processors, and non-blocking mechanisms. HTTP/2 also allows multiple concurrent streams over a single TCP connection. Therefore, never equate one socket with one request or assume the entire request lifecycle always executes on the same thread.
 
-## 3. Connector tiếp nhận kết nối
+## 3. Connector Accepts the Connection
 
-Connector là điểm vào mạng của Tomcat. Một Service có thể chứa một hoặc nhiều Connector và một Engine. Ví dụ, một Connector nhận HTTP trên cổng 8080, Connector khác nhận HTTPS trên cổng 8443. Connector xác định protocol handler, endpoint và các tham số như port, timeout, giới hạn kết nối, TLS và executor.
+The Connector is Tomcat's network entry point. A Service can contain one or more Connectors and one Engine. For example, one Connector listens for HTTP on port 8080 and another listens for HTTPS on port 8443. The Connector defines the protocol handler, endpoint, and parameters such as port, timeouts, connection limits, TLS, and executor.
 
-Với Connector HTTP/1.1 NIO, cấu hình thường có dạng:
+For an HTTP/1.1 NIO Connector, configuration typically looks like:
 
 ~~~xml
 <Connector
@@ -58,35 +58,35 @@ Với Connector HTTP/1.1 NIO, cấu hình thường có dạng:
     redirectPort="8443" />
 ~~~
 
-Đây là ví dụ minh họa cho connector HTTP. Khi bật HTTPS, Connector cần cấu hình SSL phù hợp và phải có chứng chỉ hợp lệ. Nếu TLS kết thúc ở load balancer hoặc reverse proxy, Tomcat có thể nhận HTTP ở chặng backend; khi đó TLS handshake từ trình duyệt diễn ra tại proxy, không diễn ra trong Connector HTTP nội bộ.
+This is an illustrative example of an HTTP connector. When enabling HTTPS, the Connector needs proper SSL configuration and a valid certificate. If TLS terminates at a load balancer or reverse proxy, Tomcat can receive HTTP on the backend hop; in that case, the browser's TLS handshake happens at the proxy, not on Tomcat's internal HTTP Connector.
 
-Ở tầng NIO, endpoint quản lý socket và readiness. Acceptor nhận kết nối mới; Poller theo dõi trạng thái socket; khi có dữ liệu cần xử lý, Tomcat đưa công việc vào cơ chế xử lý phù hợp và ProtocolHandler phân tích request. Chi tiết thread và processor phụ thuộc implementation, executor và phiên bản. Một request HTTP/1.1 mới có thể dùng lại kết nối keep-alive đã tồn tại, nên không phải request nào cũng tạo TCP connection mới.
+At the NIO layer, the endpoint manages sockets and readiness. The Acceptor accepts new connections; the Poller monitors socket state; when data is ready to process, Tomcat dispatches the work to the appropriate processing mechanism and the ProtocolHandler parses the request. Thread and processor details depend on the implementation, executor, and version. A new HTTP/1.1 request can reuse an existing keep-alive connection, so not every request opens a new TCP connection.
 
-Với HTTPS trực tiếp tại Tomcat, TLS handshake xảy ra trước khi HTTP request được xử lý. Nếu handshake thất bại, Filter và Servlet không được gọi vì request HTTP chưa đi tới tầng ứng dụng. Khi đó cần kiểm tra Connector, TLS provider, keystore, truststore và log TLS; access log ứng dụng có thể không có bản ghi tương ứng.
+With direct HTTPS on Tomcat, the TLS handshake happens before the HTTP request is processed. If the handshake fails, Filters and Servlets are never invoked because the HTTP request never reaches the application layer. In that situation, inspect the Connector, TLS provider, keystore, truststore, and TLS logs; the application access log may contain no entry at all.
 
-## 4. Coyote và Catalina kết nối tầng giao thức với container
+## 4. Coyote and Catalina Bridge the Protocol Layer and Container
 
-Tomcat chia trách nhiệm thành hai phần lớn:
+Tomcat splits responsibilities into two major parts:
 
-- **Coyote** xử lý giao thức kết nối, như HTTP/1.1 và HTTP/2, quản lý request/response ở tầng giao thức, đọc dữ liệu từ socket và ghi response ra mạng.
-- **Catalina** quản lý servlet container: Engine, Host, Context, Wrapper, lifecycle, Valve, Filter và Servlet.
+- **Coyote** handles connection protocols such as HTTP/1.1 and HTTP/2, manages protocol-level requests/responses, reads data from sockets, and writes responses to the network.
+- **Catalina** manages the servlet container: Engine, Host, Context, Wrapper, lifecycle, Valves, Filters, and Servlets.
 
-Sau khi Coyote nhận và phân tích request, `CoyoteAdapter` chuyển đổi thông tin sang đối tượng Request/Response của Catalina. Adapter phối hợp với Mapper để xác định container đích, rồi chuyển quyền xử lý vào pipeline của Engine. Ứng dụng làm việc với API Servlet; thông thường mã ứng dụng không thao tác trực tiếp với đối tượng Coyote nội bộ.
+After Coyote receives and parses a request, `CoyoteAdapter` translates the data into Catalina Request/Response objects. The adapter coordinates with the Mapper to locate the target container, then hands control into the Engine pipeline. Applications interact with the Servlet API; application code normally does not manipulate internal Coyote objects directly.
 
-Sự phân chia này hữu ích khi đọc log. Một lỗi parser HTTP, lỗi TLS hoặc lỗi socket thường nằm trước Filter. Một lỗi mapping Context, lỗi Valve hoặc lỗi khởi tạo Servlet xuất hiện ở tầng Catalina. Một lỗi nghiệp vụ thường nằm trong Filter, Servlet hoặc thành phần mà ứng dụng gọi.
+This division helps when reading logs. An HTTP parser error, TLS error, or socket error usually occurs before Filters run. A Context mapping error, Valve error, or Servlet initialization error appears at the Catalina layer. Business logic errors generally occur inside Filters, Servlets, or components called by the application.
 
-## 5. Mapper xác định Engine, Host, Context và Wrapper
+## 5. Mapper Resolves Engine, Host, Context, and Wrapper
 
-Trước khi pipeline container thực hiện phần xử lý chính, Tomcat cần xác định request thuộc ứng dụng nào. Mapper sử dụng thông tin virtual host và đường dẫn request để chọn các thành phần:
+Before the container pipelines perform primary processing, Tomcat must determine which application owns the request. The Mapper uses the virtual host information and request path to select components:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Engine | Container cấp cao nhận request từ Service | Engine tên `Catalina` |
-| Host | Virtual host được chọn theo hostname | `localhost` hoặc `api.example.com` |
-| Context | Một web application được triển khai trên Host | Context path `/orders` |
-| Wrapper | Servlet đích trong Context | Servlet ánh xạ `/trace` |
+| Engine | Top-level container receiving requests from Service | Engine named `Catalina` |
+| Host | Virtual host selected by hostname | `localhost` or `api.example.com` |
+| Context | A web application deployed on the Host | Context path `/orders` |
+| Wrapper | Target Servlet within the Context | Servlet mapped to `/trace` |
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ~~~http
 GET /orders/trace?source=lab HTTP/1.1
@@ -94,35 +94,35 @@ Host: app.example.com
 Accept: text/plain
 ~~~
 
-Tomcat cần xác định Host tương ứng với `app.example.com`, Context có path `/orders`, rồi Wrapper của Servlet khớp với phần path còn lại `/trace`. Context root có thể được ánh xạ bằng path rỗng; ứng dụng ROOT thường được triển khai với context path rỗng.
+Tomcat must resolve the Host matching `app.example.com`, the Context with path `/orders`, and then the Servlet Wrapper matching the remaining path `/trace`. The root context can be mapped with an empty path; the ROOT application is typically deployed at the empty context path.
 
-Việc chọn Servlet tuân theo quy tắc mapping của Servlet specification: exact match, longest path-prefix match, extension match rồi default mapping. Ví dụ, mapping `/trace` khớp chính xác endpoint; mapping `/api/*` khớp các đường dẫn dưới `/api`; mapping `*.jsp` khớp theo phần mở rộng. Khi chẩn đoán 404, kiểm tra context path và servlet mapping trước khi kết luận Servlet không được gọi.
+Servlet selection follows the Servlet specification's mapping rules: exact match, longest path-prefix match, extension match, and then default mapping. For example, `/trace` matches the exact endpoint; `/api/*` matches paths under `/api`; `*.jsp` matches by extension. When diagnosing a 404, verify the context path and servlet mapping before concluding that the Servlet was skipped.
 
-## 6. Valve và pipeline của Tomcat
+## 6. Tomcat Valves and Pipelines
 
-Valve là cơ chế mở rộng riêng của Tomcat để thực thi logic tại cấp container. Mỗi Engine, Host, Context hoặc Wrapper có thể có một pipeline. Các Valve trong pipeline thường thực hiện công việc trước khi gọi Valve tiếp theo; sau khi lời gọi tiếp theo kết thúc, Valve có thể tiếp tục xử lý response hoặc ghi log. Pipeline có một basic Valve ở cuối để thực hiện hành vi mặc định của container đó.
+A Valve is Tomcat's proprietary extension mechanism for executing logic at the container level. Each Engine, Host, Context, or Wrapper can have a pipeline. Valves in a pipeline perform work before invoking the next Valve; after the downstream call returns, a Valve can inspect or post-process the response or log data. A pipeline has a basic Valve at the end that implements the default behavior of that container.
 
-Một request thường đi qua các pipeline theo thứ tự:
+A request typically traverses pipelines in this order:
 
 1. Engine Pipeline.
 2. Host Pipeline.
 3. Context Pipeline.
 4. Wrapper Pipeline.
 
-Các basic Valve mặc định chuyển request xuống container con. Ví dụ, Engine Valve chuyển tới Host đã được Mapper chọn; Host Valve chuyển tới Context; Context Valve chuyển tới Wrapper; Wrapper Valve chuẩn bị Filter chain và gọi Servlet. Tên và chi tiết triển khai nội bộ có thể thay đổi theo phiên bản, nhưng ranh giới container và vai trò của pipeline là mô hình quan trọng để đọc kiến trúc.
+Default basic Valves pass the request down to child containers. For instance, the Engine Valve delegates to the Host selected by the Mapper; the Host Valve delegates to the Context; the Context Valve delegates to the Wrapper; and the Wrapper Valve prepares the Filter chain and calls the Servlet. Internal class names and implementation details can vary across versions, but container boundaries and pipeline roles form the key architectural model.
 
-Một số Valve tiêu biểu:
+Representative Valves include:
 
-- `AccessLogValve`: ghi access log sau khi request được xử lý, bao gồm method, URI, status, thời gian và header được cấu hình.
-- `RemoteIpValve`: diễn giải thông tin IP/protocol từ reverse proxy để Tomcat có thể nhìn thấy client và scheme bên ngoài. Chỉ tin header từ proxy đáng tin cậy.
-- `RewriteValve`: áp dụng quy tắc rewrite URL tại tầng container khi được cấu hình.
-- `Authenticator` và các Valve xác thực liên quan: tham gia xử lý bảo mật ở cấp container trong những cấu hình phù hợp.
+- `AccessLogValve`: writes access log entries after a request is processed, including method, URI, status, duration, and configured headers.
+- `RemoteIpValve`: interprets IP/protocol headers from a reverse proxy so Tomcat sees the external client address and scheme. Only trust headers from trusted proxies.
+- `RewriteValve`: applies URL rewrite rules at the container layer when configured.
+- `Authenticator` and related security Valves: participate in container-managed authentication when configured.
 
-Valve khác Filter ở phạm vi và API. Valve gắn với Tomcat và có thể đặt ở Engine/Host/Context/Wrapper; Filter là API chuẩn Servlet được khai báo trong web application. Một Valve ở Host có thể bao phủ nhiều ứng dụng trên Host đó, trong khi Filter chỉ hoạt động trong phạm vi ứng dụng đã đăng ký.
+Valves differ from Filters in scope and API. A Valve is tied to Tomcat and can sit at Engine/Host/Context/Wrapper levels; a Filter is a standard Servlet API component declared inside a web application. A Host-level Valve can cover multiple applications on that Host, whereas a Filter operates only within the application where it is registered.
 
-### Đặt AccessLogValve tại Host
+### Placing AccessLogValve at the Host Level
 
-Trong file `conf/server.xml`, thêm Valve vào phần tử Host hiện có. Ví dụ:
+In `conf/server.xml`, add the Valve inside the existing Host element. Example:
 
 ~~~xml
 <Host name="localhost" appBase="webapps">
@@ -135,64 +135,64 @@ Trong file `conf/server.xml`, thêm Valve vào phần tử Host hiện có. Ví 
 </Host>
 ~~~
 
-Nếu file đã có phần tử Host, hãy thêm Valve vào bên trong Host hiện tại; không tạo Host trùng tên chỉ để chép ví dụ. Pattern trên ghi thời điểm, địa chỉ remote, method, URI path, protocol, status, thời gian xử lý theo mili giây, response header `X-Request-ID` và tên thread xử lý request.
+If the file already has a Host element, place the Valve inside that existing Host; do not create a duplicate Host just by pasting the example. The pattern above logs timestamp, remote address, method, URI path, protocol, status, processing time in milliseconds, the `X-Request-ID` response header, and the request-processing thread name.
 
-Một số token thường dùng:
+Commonly used tokens:
 
-| Token | Ý nghĩa |
+| Token | Meaning |
 |---|---|
-| `%a` | Địa chỉ remote mà Tomcat nhận diện |
-| `%A` | Địa chỉ local |
+| `%a` | Remote address recognized by Tomcat |
+| `%A` | Local address |
 | `%m` | HTTP method |
-| `%U` | URI path, không gồm query string |
+| `%U` | URI path without query string |
 | `%q` | Query string |
 | `%H` | HTTP protocol |
 | `%s` | HTTP status |
-| `%D` | Thời gian xử lý request theo mili giây |
-| `%T` | Thời gian xử lý theo giây |
-| `%I` | Tên thread xử lý request |
-| `%{Header-Name}i` | Giá trị request header |
-| `%{Header-Name}o` | Giá trị response header |
+| `%D` | Request processing time in milliseconds |
+| `%T` | Request processing time in seconds |
+| `%I` | Name of the thread handling the request |
+| `%{Header-Name}i` | Value of a request header |
+| `%{Header-Name}o` | Value of a response header |
 
-AccessLogValve ở Host sẽ ghi log cho các request đi qua Host đó. Đặt Valve ở Engine nếu cần một log chung cho nhiều Host; đặt ở Context nếu cần giới hạn phạm vi một ứng dụng. Tránh bật nhiều access log trùng nhau nếu chưa có lý do vận hành rõ ràng.
+An AccessLogValve on Host logs requests routed through that Host. Place the Valve on Engine if you want one unified log across multiple Hosts; place it on Context to scope logging to a single application. Avoid enabling redundant overlapping access logs without a clear operational reason.
 
-Access log là bằng chứng ở tầng container. Nó không thay thế log nghiệp vụ trong Servlet và cũng không bảo đảm có bản ghi cho kết nối bị lỗi trước khi HTTP request được phân tích.
+Access logs provide container-level evidence. They do not replace business logging inside Servlets, nor do they guarantee a record for connections that fail before an HTTP request is parsed.
 
-## 7. Filter chain trong web application
+## 7. Filter Chain in a Web Application
 
-Filter là thành phần chuẩn của Servlet API, thường dùng để xử lý concern chung như xác thực, CORS, logging, correlation ID, nén hoặc kiểm tra request. Filter có thể đọc request, đặt attribute, bọc request/response bằng wrapper, từ chối request hoặc chuyển tiếp cho Filter tiếp theo.
+A Filter is a standard Servlet API component commonly used for cross-cutting concerns such as authentication, CORS, logging, correlation IDs, compression, or request validation. A Filter can inspect requests, set attributes, wrap requests/responses, reject requests, or forward execution to the next Filter.
 
-Một Filter chain có dạng:
+A Filter chain has the shape:
 
 ~~~text
 Filter A -> Filter B -> Filter C -> Servlet
 ~~~
 
-Khi Servlet trả về, phần sau lời gọi `chain.doFilter` chạy theo thứ tự ngược:
+When the Servlet returns, the code after `chain.doFilter` executes in reverse order:
 
 ~~~text
-Servlet -> phần sau của Filter C -> phần sau của Filter B -> phần sau của Filter A
+Servlet -> post-processing of Filter C -> post-processing of Filter B -> post-processing of Filter A
 ~~~
 
-Do đó log trước và sau `chain.doFilter` giúp đo thời gian của cả phần downstream mà Filter bao quanh. Nếu Filter không gọi `chain.doFilter`, Servlet tiếp theo sẽ không chạy; Filter có thể đã chủ động trả lỗi hoặc kết thúc response.
+Therefore, logging before and after `chain.doFilter` measures the duration of the entire downstream chain wrapped by that Filter. If a Filter does not invoke `chain.doFilter`, subsequent Filters and the Servlet will not run; the Filter may have intentionally returned an error or completed the response.
 
-Filter được ánh xạ theo URL pattern, servlet name và DispatcherType. Những dispatcher type phổ biến:
+Filters are mapped by URL pattern, servlet name, and DispatcherType. Common dispatcher types include:
 
-- `REQUEST`: request ban đầu từ client.
-- `FORWARD`: request được chuyển tiếp nội bộ bằng RequestDispatcher.
-- `INCLUDE`: nội dung resource khác được include.
-- `ERROR`: xử lý error page.
-- `ASYNC`: async dispatch quay lại container.
+- `REQUEST`: initial client request.
+- `FORWARD`: internal forward via RequestDispatcher.
+- `INCLUDE`: inclusion of another resource's output.
+- `ERROR`: error page handling.
+- `ASYNC`: async dispatch returning to the container.
 
-Một request có thể đi qua Filter nhiều lần nếu ứng dụng thực hiện forward, error dispatch hoặc async dispatch và Filter được ánh xạ cho các DispatcherType tương ứng. Khi đọc log, hãy ghi lại DispatcherType để không nhầm nhiều lần dispatch với nhiều request từ client.
+A single request can pass through a Filter multiple times if the application performs a forward, error dispatch, or async dispatch and the Filter is mapped for those DispatcherTypes. When reading logs, record DispatcherType so multiple dispatches are not mistaken for multiple client requests.
 
-Thứ tự Filter cần được xác định rõ bằng cấu hình đăng ký. Với `web.xml`, thứ tự các khai báo mapping có ý nghĩa. Khi dùng annotation hoặc đăng ký động, không nên dựa vào một thứ tự không được cấu hình rõ ràng nếu logic phụ thuộc thứ tự. Trong ứng dụng có nhiều Filter bảo mật, hãy khai báo và kiểm tra thứ tự một cách chủ động.
+Filter ordering should be defined explicitly through registration configuration. In `web.xml`, the order of mapping declarations matters. When using annotations or programmatic registration, do not rely on an unspecified order if logic depends on ordering. In applications with multiple security Filters, declare and test their order deliberately.
 
-## 8. Servlet xử lý nghiệp vụ
+## 8. Servlet Executes Business Logic
 
-Servlet là điểm nhận request của ứng dụng sau khi container chọn Wrapper và Filter chain gọi tới Servlet. Servlet đọc method, path, header, parameter hoặc body; gọi service/domain layer; sau đó tạo status, header và response body.
+The Servlet is the application's request entry point after the container selects the Wrapper and the Filter chain calls the Servlet. The Servlet reads the method, path, headers, parameters, or body; invokes the service/domain layer; and produces the status, headers, and response body.
 
-Ví dụ Servlet tối giản:
+Minimal Servlet example:
 
 ~~~java
 package com.example.web;
@@ -235,13 +235,13 @@ public class TraceServlet extends HttpServlet {
 }
 ~~~
 
-Mapping `/trace` tương ứng với phần path sau context path. Nếu ứng dụng triển khai tại `/orders`, endpoint đầy đủ là `/orders/trace`. Nếu triển khai dưới ROOT context, endpoint là `/trace`.
+The `/trace` mapping applies to the path after the context path. If deployed at `/orders`, the full endpoint is `/orders/trace`. If deployed under the ROOT context, the endpoint is `/trace`.
 
-Servlet instance thường được container quản lý theo lifecycle và không được tạo mới cho từng request. Nhiều request có thể gọi đồng thời cùng một instance. Không lưu dữ liệu riêng của request vào mutable instance field; dữ liệu theo request nên nằm trong biến local, request attribute hoặc đối tượng có vòng đời phù hợp. Lỗi dùng field mutable trong Servlet có thể gây rò rỉ dữ liệu giữa các request đồng thời.
+A Servlet instance is normally managed as a single lifecycle object and is not instantiated per request. Multiple requests can invoke the same instance concurrently. Never store request-specific data in mutable instance fields; keep per-request data in local variables, request attributes, or objects with an appropriate lifecycle. Using mutable fields in a Servlet can leak data across concurrent requests.
 
-## 9. Gắn request ID trong Filter
+## 9. Attaching a Request ID in a Filter
 
-Để nối log giữa AccessLogValve, Filter và Servlet, ta tạo một ID cho request và lưu nó vào request attribute. Ví dụ sau tạo UUID mới ở Filter, đặt vào response header và ghi log lúc vào/ra Filter.
+To tie together logs from AccessLogValve, Filters, and Servlets, generate an ID per request and store it as a request attribute. The following example generates a UUID in the Filter, sets it in a response header, and logs entry and exit from the Filter.
 
 ~~~java
 package com.example.web;
@@ -327,13 +327,13 @@ public class RequestTraceFilter implements Filter {
 }
 ~~~
 
-Request attribute giữ ID trong các lần dispatch của cùng request. Khi request đi qua FORWARD hoặc ERROR, Filter có thể chạy lại nhưng vẫn đọc được ID đã tạo. Response header giúp client và AccessLogValve ghi cùng ID. Nếu ứng dụng cần giữ correlation ID từ gateway, hãy chỉ chấp nhận header từ proxy đáng tin cậy, xác thực định dạng và giới hạn độ dài trước khi sử dụng; header do client tùy ý gửi không nên được coi là danh tính đáng tin cậy.
+The request attribute preserves the ID across dispatches of the same request. When a request goes through FORWARD or ERROR, the Filter may run again while still reading the generated ID. The response header allows both the client and AccessLogValve to record the same ID. If the application needs to preserve a correlation ID from an upstream gateway, accept the header only from trusted proxies, validate its format, and bound its length before using it; an arbitrary client-supplied header should not be treated as a trusted identity.
 
-Đoạn Filter trên ghi thời gian của từng lần gọi Filter. Với xử lý đồng bộ, thời gian đó thường bao gồm phần xử lý downstream từ Filter tới Servlet và quay lại. Với async, `chain.doFilter` có thể trả về ngay sau khi ứng dụng gọi `startAsync`; khi đó `filter-return` không phải thời điểm request hoàn tất. Cần ghi nhận lifecycle async riêng nếu muốn đo latency tới khi response thực sự hoàn thành.
+This Filter measures the duration of each Filter invocation. For synchronous processing, that time typically covers downstream execution from the Filter to the Servlet and back. For async requests, `chain.doFilter` can return right after the application calls `startAsync`; in that case `filter-return` is not when the request finished. You must observe the async lifecycle separately to measure latency until the response truly completes.
 
-### Theo dõi AsyncContext
+### Observing AsyncContext
 
-Khi Servlet gọi `request.startAsync()`, việc xử lý có thể tiếp tục trên thread khác. Filter ở thread ban đầu có thể kết thúc trước khi response hoàn tất. Dùng `AsyncListener` để ghi nhận timeout, lỗi, lần bắt đầu async mới và completion:
+When a Servlet calls `request.startAsync()`, processing can continue on another thread. The Filter on the initial thread can return before the response is complete. Use an `AsyncListener` to record timeouts, errors, new async cycles, and completion:
 
 ~~~java
 if (request.isAsyncStarted()
@@ -365,56 +365,56 @@ if (request.isAsyncStarted()
 }
 ~~~
 
-Đoạn này là phần bổ sung bên trong Filter, sau lời gọi `chain.doFilter`; các import `AsyncEvent`, `AsyncListener` và hằng `ASYNC_LISTENER_REGISTERED` đã được khai báo trong ví dụ Filter. Biến `requestId` là biến final đã tạo ở đầu `doFilter`. Đăng ký listener một lần cho request và đăng ký lại trong `onStartAsync` khi ứng dụng bắt đầu chu kỳ async mới. Khi triển khai thật, tránh ghi hai log completion cho cùng một request nếu có nhiều lớp instrumentation cùng quan sát AsyncContext.
+This snippet is an addition inside the Filter after `chain.doFilter`; the `AsyncEvent`, `AsyncListener` imports and `ASYNC_LISTENER_REGISTERED` constant are already declared in the Filter example. `requestId` is the final variable created at the top of `doFilter`. Register the listener once per request and re-register it inside `onStartAsync` if the application starts a new async cycle. In real deployments, avoid logging duplicate completion events for the same request when multiple instrumentation layers observe AsyncContext.
 
-Để async hoạt động, Servlet và tất cả Filter trong chain liên quan phải cho phép async. Annotation của Filter ở ví dụ trên có `asyncSupported = true`; Servlet cũng cần khai báo async support nếu gọi `startAsync`. Nếu một Filter trong chain không hỗ trợ async, container có thể từ chối việc bắt đầu async.
+For async to work, the Servlet and every Filter in the chain must enable async support. The Filter annotation in the example sets `asyncSupported = true`; the Servlet must also declare async support if it invokes `startAsync`. If any Filter in the chain does not support async, the container can reject starting async processing.
 
-## 10. Response quay về client
+## 10. Response Returns to the Client
 
-Khi Servlet ghi response, dữ liệu đi ngược qua Filter chain. Mỗi Filter có thể bổ sung header, ghi log status, nén dữ liệu hoặc áp dụng response wrapper. Sau đó các Valve ở pipeline container tiếp tục phần xử lý hậu kỳ. AccessLogValve thường ghi bản ghi sau khi request đã được xử lý và có thể đọc response header do Filter đặt.
+When the Servlet writes the response, data flows back through the Filter chain. Each Filter can add headers, log the status, compress data, or apply a response wrapper. Then the Valves in the container pipelines perform post-processing. AccessLogValve normally writes its entry after request processing finishes and can read response headers set by Filters.
 
-Ở tầng giao thức, Adapter chuyển kết quả Catalina về Coyote. ProtocolHandler tạo dữ liệu HTTP phù hợp, quản lý header, status, content length hoặc chunked transfer encoding, rồi ghi dữ liệu ra socket. Với HTTPS trực tiếp tại Tomcat, dữ liệu được bảo vệ qua TLS trước khi đi ra mạng. Nếu có reverse proxy, proxy còn có thể sửa header, nén hoặc thay đổi cách truyền response ở chặng bên ngoài.
+At the protocol layer, the Adapter hands the Catalina result back to Coyote. The ProtocolHandler builds the proper HTTP response—managing headers, status, content length, or chunked transfer encoding—and writes it to the socket. With direct HTTPS on Tomcat, data is protected by TLS before hitting the wire. If a reverse proxy sits in front, the proxy may further modify headers, compress payloads, or alter response delivery externally.
 
-Response có thể đã được commit trước khi một Filter hoặc Servlet cố thay đổi status/header. Khi response đã commit, việc thay status hoặc header thường không còn hiệu lực. Vì vậy, nếu access log hiển thị status khác với status mà mã ứng dụng kỳ vọng, hãy kiểm tra exception, error dispatch, response wrapper, thời điểm commit và proxy ở phía trước.
+A response may already be committed before a Filter or Servlet attempts to alter the status or headers. Once a response is committed, changing status or headers normally has no effect. Consequently, if the access log shows a different status than expected by application code, inspect exceptions, error dispatches, response wrappers, commit timing, and any upstream proxy.
 
-## 11. Chạy bài thực hành
+## 11. Running the Lab
 
-Thực hiện trong môi trường local hoặc staging có quyền quản trị Tomcat. Giả sử ứng dụng đã được triển khai tại context path `/trace-lab` và có hai lớp `RequestTraceFilter`, `TraceServlet` như các ví dụ ở trên.
+Run this lab in a local or staging environment where you have Tomcat administrative access. Assume the application is deployed at context path `/trace-lab` with `RequestTraceFilter` and `TraceServlet` as shown above.
 
-**Bước 1: Bật AccessLogValve.** Thêm Valve vào Host hiện tại, lưu cấu hình và restart Tomcat theo quy trình của môi trường. Xác nhận file access log mới xuất hiện trong thư mục log được cấu hình.
+**Step 1: Enable AccessLogValve.** Add the Valve to the existing Host, save the configuration, and restart Tomcat according to your environment's procedure. Confirm the new access log file appears in the configured logs directory.
 
-**Bước 2: Kiểm tra endpoint.** Gửi request:
+**Step 2: Test the endpoint.** Send a request:
 
 ~~~bash
 curl -i http://localhost:8080/trace-lab/trace
 ~~~
 
-Response mong đợi có status 200 và header `X-Request-ID`. Body có dòng `requestId` trùng với header. Giá trị ID thay đổi ở mỗi request mới.
+The expected response has status 200 and an `X-Request-ID` header. The body contains a `requestId` line matching that header. The ID value changes on every new request.
 
-**Bước 3: Đối chiếu ba lớp log.** Tìm ID vừa nhận trong log ứng dụng và access log. Bạn sẽ thấy log Filter lúc vào, log Servlet, log Filter lúc trả về và access log của Tomcat. Tên thread ở Filter/Servlet và access log thường giống nhau trong xử lý đồng bộ, nhưng không nên biến điều đó thành giả định cho async hoặc HTTP/2.
+**Step 3: Correlate the three log layers.** Search for the returned ID in the application log and the access log. You should see the Filter enter log, Servlet log, Filter return log, and Tomcat access log. Thread names across Filter/Servlet and access log typically match for synchronous execution, though you should not assume this holds for async or HTTP/2.
 
-**Bước 4: Gửi hai request độc lập.**
+**Step 4: Send two independent requests.**
 
 ~~~bash
 curl -i http://localhost:8080/trace-lab/trace
 curl -i http://localhost:8080/trace-lab/trace
 ~~~
 
-Mỗi request phải có ID khác nhau. Điều này cho thấy request ID là đơn vị correlation, không phải ID của TCP connection.
+Each request must have a different ID. This demonstrates that the request ID is a correlation unit, not an identifier for the TCP connection.
 
-**Bước 5: Gọi một URL không tồn tại.**
+**Step 5: Call a non-existent URL.**
 
 ~~~bash
 curl -i http://localhost:8080/trace-lab/not-found
 ~~~
 
-Nếu Filter được ánh xạ `/*` cho DispatcherType REQUEST, Filter vẫn có thể chạy trước khi container trả 404 do không tìm thấy resource/Servlet tương ứng, tùy đường mapping và xử lý lỗi. Access log ghi status cuối cùng. Nếu ứng dụng có error page, Filter ánh xạ DispatcherType ERROR có thể chạy thêm một lần; khi đó cùng request ID có nhiều dòng log với dispatcher khác nhau.
+If the Filter is mapped to `/*` for DispatcherType REQUEST, the Filter may still run before the container returns 404 for the missing resource/Servlet, depending on mapping paths and error handling. The access log records the final status. If the application defines an error page, a Filter mapped to DispatcherType ERROR can run an additional time, producing multiple log lines sharing the same request ID with different dispatchers.
 
-**Bước 6: Thử qua reverse proxy.** Gửi request qua hostname công khai hoặc endpoint staging. So sánh ID, địa chỉ remote, scheme và port ở proxy với giá trị Tomcat ghi nhận. Nếu proxy kết thúc TLS, Tomcat có thể nhìn thấy HTTP ở backend; cấu hình RemoteIpValve chỉ nên tin header từ địa chỉ proxy đã xác định.
+**Step 6: Test through a reverse proxy.** Send requests through the public hostname or staging endpoint. Compare the ID, remote address, scheme, and port seen at the proxy with what Tomcat records. If the proxy terminates TLS, Tomcat sees HTTP on the backend; configure RemoteIpValve to trust headers only from known proxy addresses.
 
-## 12. Đọc một trace mẫu
+## 12. Reading a Sample Trace
 
-Giả sử một request đồng bộ có ID `9f1c...` và log rút gọn như sau:
+Suppose a synchronous request has ID `9f1c...` and produces the following condensed logs:
 
 ~~~text
 filter-enter id=9f1c... dispatcher=REQUEST method=GET uri=/trace-lab/trace thread=http-nio-8080-exec-4
@@ -423,114 +423,114 @@ filter-return id=9f1c... dispatcher=REQUEST status=200 asyncStarted=false elapse
 2026-11-28T10:15:12.120Z 127.0.0.1 GET /trace-lab/trace HTTP/1.1 200 11 9f1c... http-nio-8080-exec-4
 ~~~
 
-Có thể suy ra:
+From this we can conclude:
 
-- Request đã tới ứng dụng vì Filter và Servlet đều ghi log.
-- Filter chain đã gọi Servlet và response cuối cùng có status 200.
-- Xử lý đồng bộ hoàn tất trong cùng thread ở ví dụ này.
-- Access log ghi cùng request ID ở response header.
-- Thời gian ở Filter và AccessLogValve có thể chênh nhau do phạm vi đo, thời điểm ghi log, buffering và phần xử lý ở các lớp container.
+- The request reached the application because both the Filter and Servlet logged it.
+- The Filter chain called the Servlet and the final response status was 200.
+- Synchronous execution completed on the same thread in this example.
+- The access log captured the same request ID from the response header.
+- Timings in the Filter and AccessLogValve may differ slightly due to measurement boundaries, log timing, buffering, and container-layer overhead.
 
-Nếu chỉ thấy access log mà không thấy log Filter, hãy kiểm tra đúng Context, URL pattern, DispatcherType, annotation scanning và việc ứng dụng đã được deploy phiên bản mới chưa. Nếu thấy Filter nhưng không thấy Servlet, kiểm tra Filter có kết thúc chain, ném exception, redirect hoặc forward sang resource khác hay không. Nếu không thấy cả access log lẫn log Filter, kiểm tra request có tới đúng Connector/Host hay bị từ chối ở TLS, mạng hoặc proxy.
+If you see only the access log and no Filter log, check the Context, URL pattern, DispatcherType, annotation scanning, and whether the updated application was actually deployed. If you see the Filter log without the Servlet log, check whether the Filter terminated the chain, threw an exception, redirected, or forwarded elsewhere. If neither access log nor Filter log appears, check whether the request reached the right Connector/Host or was rejected at TLS, network, or proxy layers.
 
-## 13. Chẩn đoán theo dấu vết
+## 13. Trace-Based Troubleshooting
 
-| Dấu hiệu | Vùng cần kiểm tra | Câu hỏi chẩn đoán |
+| Symptom | Area to Inspect | Diagnostic Questions |
 |---|---|---|
-| TCP timeout hoặc connection refused | Network, listener, Connector | Tomcat có lắng nghe đúng IP/port không? Firewall hoặc proxy có chặn không? |
-| TLS handshake thất bại | TLS trên Connector hoặc proxy | TLS kết thúc ở đâu? Chứng chỉ, protocol và trust chain có hợp lệ không? |
-| Có kết nối nhưng không có access log | Connector, Host mapping, log config | Request đã được phân tích thành HTTP chưa? Đúng Host và AccessLogValve chưa? |
-| Access log có 404, không có Servlet log | Mapper, Context, Wrapper | Context path và URL mapping có đúng không? |
-| Filter log có nhưng Servlet log không có | Filter chain | Filter có gọi `chain.doFilter` không? Có exception hoặc response sớm không? |
-| Servlet log có nhưng client nhận 500 | Servlet, exception handling, response | Exception xảy ra sau log? Error page hoặc proxy thay status không? |
-| Status trong Filter khác access log | Response commit, error dispatch, proxy | Có error dispatch, response wrapper hoặc proxy thay đổi response không? |
-| Nhiều log cùng request ID | FORWARD, ERROR, ASYNC hoặc instrumentation lặp | DispatcherType nào được ghi ở từng dòng? |
-| Thread thay đổi trong một request | Async, executor hoặc dispatch | Có gọi `startAsync`, dispatch hoặc chuyển công việc sang executor không? |
-| Client IP khác địa chỉ mong đợi | Reverse proxy và RemoteIpValve | Tomcat có nhận diện đúng proxy đáng tin cậy không? |
+| TCP timeout or connection refused | Network, listener, Connector | Is Tomcat listening on the expected IP/port? Is a firewall or proxy blocking traffic? |
+| TLS handshake failure | TLS on Connector or proxy | Where does TLS terminate? Are certificates, protocols, and trust chains valid? |
+| Connection established but no access log | Connector, Host mapping, log config | Was the request parsed as HTTP? Are Host and AccessLogValve configured properly? |
+| Access log shows 404, no Servlet log | Mapper, Context, Wrapper | Are the context path and URL mapping accurate? |
+| Filter log exists but no Servlet log | Filter chain | Did the Filter call `chain.doFilter`? Was there an exception or early response? |
+| Servlet log exists but client gets 500 | Servlet, exception handling, response | Did an exception occur after the log? Did an error page or proxy alter the status? |
+| Status in Filter differs from access log | Response commit, error dispatch, proxy | Did an error dispatch, response wrapper, or proxy change the response? |
+| Multiple logs share one request ID | FORWARD, ERROR, ASYNC, or duplicate instrumentation | Which DispatcherType is recorded on each line? |
+| Thread changes mid-request | Async, executor, or dispatch | Was `startAsync`, dispatch, or an executor hand-off invoked? |
+| Client IP differs from expected address | Reverse proxy and RemoteIpValve | Is Tomcat configured to recognize the trusted proxy correctly? |
 
-### Khi request không tới Filter
+### When a Request Does Not Reach the Filter
 
-Kiểm tra lần lượt:
+Check in order:
 
-1. Request có tới đúng Tomcat instance và Connector không.
-2. Host header có khớp virtual Host đang cấu hình không.
-3. Context path có đúng với tên/context được deploy không.
-4. Filter có được đăng ký qua annotation, `web.xml` hoặc programmatic registration không.
-5. Annotation scanning có bị vô hiệu hóa bởi metadata/configuration không.
-6. URL pattern và DispatcherType có bao phủ request hiện tại không.
-7. Request có bị một Valve, security constraint hoặc thành phần container từ chối trước khi tới Filter không.
+1. Did the request arrive at the right Tomcat instance and Connector?
+2. Does the Host header match a configured virtual Host?
+3. Does the context path match the deployed name/context?
+4. Is the Filter registered via annotation, `web.xml`, or programmatic registration?
+5. Is annotation scanning disabled by metadata/configuration?
+6. Do the URL pattern and DispatcherType cover the incoming request?
+7. Was the request rejected by a Valve, security constraint, or container component before reaching the Filter?
 
-### Khi Servlet không chạy
+### When the Servlet Does Not Run
 
-Kiểm tra Filter có gọi `chain.doFilter`, Servlet mapping có khớp, Wrapper có khởi tạo thành công và log Catalina có exception khi load class hoặc gọi `init` không. Nếu ứng dụng dùng framework như Spring MVC, request còn có thể được Servlet điều phối tới DispatcherServlet rồi mới tới Controller; việc không thấy log ở Controller không đồng nghĩa container không gọi Servlet.
+Check whether the Filter calls `chain.doFilter`, whether the Servlet mapping matches, whether the Wrapper initialized successfully, and whether Catalina logs show exceptions during class loading or `init`. If the application uses a framework such as Spring MVC, the Servlet may forward requests to DispatcherServlet before reaching a Controller; missing Controller logs do not automatically mean the container failed to call the Servlet.
 
-## 14. Reverse proxy và địa chỉ client
+## 14. Reverse Proxies and Client Addresses
 
-Khi Tomcat đứng sau reverse proxy, địa chỉ socket remote mà Connector thấy thường là địa chỉ proxy. Proxy có thể gửi `X-Forwarded-For`, `X-Forwarded-Proto` hoặc header tương tự để mô tả client và scheme ban đầu. Tomcat có thể dùng RemoteIpValve để diễn giải những header đó.
+When Tomcat sits behind a reverse proxy, the remote socket address seen by the Connector is normally the proxy's address. The proxy can send `X-Forwarded-For`, `X-Forwarded-Proto`, or similar headers to describe the original client and scheme. Tomcat can use RemoteIpValve to interpret those headers.
 
-Không nên tin mọi giá trị `X-Forwarded-For` đến từ Internet. Nếu client có thể tự đặt header và Tomcat tin trực tiếp, log hoặc logic bảo mật có thể bị giả mạo. Chỉ cấu hình các dải IP proxy thực sự kiểm soát được, giới hạn header được tin và kiểm tra thứ tự proxy trong chuỗi. Khi không có proxy đáng tin cậy, dùng địa chỉ kết nối thực tế.
+Never trust arbitrary `X-Forwarded-For` headers arriving from the Internet. If a client can spoof headers and Tomcat trusts them directly, logs and security logic can be forged. Configure only the proxy IP ranges you actually control, restrict trusted headers, and verify proxy order in the chain. When no trusted proxy exists, rely on the real peer connection address.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- `request.getRemoteAddr()`: địa chỉ remote mà container cung cấp; có thể đã được RemoteIpValve điều chỉnh.
-- `request.getScheme()` và `request.isSecure()`: phản ánh scheme/security mà container nhận diện sau cấu hình proxy phù hợp.
-- `Host` và `X-Forwarded-Host`: có thể khác nhau khi proxy định tuyến theo hostname.
-- `X-Request-ID`: chỉ là correlation value; bản thân nó không xác thực người gửi.
-- `traceparent`: định dạng chuẩn W3C Trace Context cho distributed tracing; cần instrumentation và propagation đúng chuẩn nếu sử dụng.
+- `request.getRemoteAddr()`: the remote address provided by the container; may have been adjusted by RemoteIpValve.
+- `request.getScheme()` and `request.isSecure()`: reflect the scheme/security recognized by the container after proper proxy configuration.
+- `Host` and `X-Forwarded-Host`: can differ when a proxy routes by hostname.
+- `X-Request-ID`: purely a correlation value; by itself it does not authenticate the caller.
+- `traceparent`: the W3C Trace Context standard header for distributed tracing; requires proper instrumentation and propagation if used.
 
-## 15. Những trường hợp làm trace khó đọc
+## 15. Cases That Make Traces Harder to Read
 
-**Keep-alive:** nhiều request HTTP/1.1 tuần tự có thể đi trên cùng một TCP connection. Mỗi request vẫn cần ID riêng. Đừng dùng thread name hoặc socket làm correlation ID duy nhất.
+**Keep-alive:** multiple sequential HTTP/1.1 requests can travel over the same TCP connection. Each request still needs its own ID. Do not use thread names or sockets as unique correlation IDs.
 
-**HTTP/2:** nhiều stream có thể chạy đồng thời trên một connection. Access log ghi theo request/stream; thread xử lý có thể khác nhau giữa các lần dispatch. Request ID giúp phân biệt stream và request.
+**HTTP/2:** multiple streams can execute concurrently on one connection. Access logs record per request/stream; worker threads may change between dispatches. Request IDs distinguish individual streams and requests.
 
-**Forward và include:** một request có thể gọi resource nội bộ. Filter được ánh xạ cho FORWARD hoặc INCLUDE có thể chạy thêm lần nữa. Hãy log DispatcherType và request URI tại mỗi lần vào.
+**Forward and include:** one request can invoke internal resources. Filters mapped for FORWARD or INCLUDE can execute additional times. Log DispatcherType and request URI on every entry.
 
-**Error dispatch:** exception hoặc status lỗi có thể kích hoạt error page. Log của REQUEST và ERROR có thể cùng ID nhưng khác URI, status hoặc thời điểm. Kiểm tra exception gốc trong log ứng dụng và log Catalina.
+**Error dispatch:** exceptions or error status codes can trigger an error page. Logs for REQUEST and ERROR may share the same ID while showing different URIs, statuses, or timestamps. Check the root exception in application and Catalina logs.
 
-**Async:** thread ban đầu có thể kết thúc trước response. Đo thời gian `chain.doFilter` không tương đương end-to-end latency. Dùng AsyncListener hoặc tracing instrumentation để đo completion.
+**Async:** the initial thread can return before the response finishes. Measuring `chain.doFilter` duration does not equal end-to-end latency. Use AsyncListener or tracing instrumentation to measure completion.
 
-**Response buffering:** Servlet có thể ghi dữ liệu vào buffer; client chưa chắc nhận dữ liệu ngay. Access log thường ghi sau khi container hoàn tất xử lý request, không phải sau khi client xác nhận đã đọc toàn bộ body.
+**Response buffering:** a Servlet may write to a buffer; the client does not necessarily receive bytes immediately. Access logs are generally written after the container finishes processing the request, not after the client confirms reading the entire body.
 
-**Compression và proxy:** kích thước response ở Tomcat có thể khác kích thước byte client nhận do gzip, HTTP/2 framing hoặc proxy biến đổi. Xác định log được tạo ở chặng nào trước khi so sánh byte count.
+**Compression and proxies:** response sizes recorded at Tomcat can differ from bytes received by the client due to gzip, HTTP/2 framing, or proxy transformations. Identify which hop produced each log before comparing byte counts.
 
-## 16. Bảo mật và chất lượng logging
+## 16. Security and Logging Quality
 
-Log nên đủ để điều tra nhưng không làm lộ dữ liệu nhạy cảm. Tránh ghi request body, mật khẩu, access token, cookie phiên, authorization header hoặc query string có thể chứa thông tin cá nhân. Nếu cần ghi URI, cân nhắc chỉ ghi path hoặc lọc query parameter. Không ghi private key, keystore password hay dữ liệu xác thực vào log.
+Logs should contain enough detail to investigate issues without leaking sensitive data. Avoid logging request bodies, passwords, access tokens, session cookies, authorization headers, or query strings that might contain personal data. If logging URIs, consider logging only the path or scrubbing query parameters. Never log private keys, keystore passwords, or credentials.
 
-Request ID cần có độ dài giới hạn và tập ký tự an toàn nếu được lấy từ upstream. Với request ID do client gửi, cần xác minh nguồn tin cậy trước khi dùng làm định danh correlation. Một ID không được dùng làm quyền truy cập, session token hoặc bằng chứng xác thực.
+Request IDs taken from upstream should have bounded length and a safe character set. For client-supplied request IDs, verify trusted sources before treating them as correlation identifiers. An ID must never be used as an authorization grant, session token, or proof of authentication.
 
-Giới hạn quyền đọc file log, cấu hình rotation/retention, bảo vệ log khi chuyển tới hệ thống tập trung và đồng bộ thời gian giữa Tomcat, proxy và hệ thống log. Log có thể chứa địa chỉ IP, đường dẫn và metadata người dùng; xử lý theo chính sách bảo vệ dữ liệu của tổ chức.
+Restrict read permissions on log files, configure rotation/retention, protect logs in transit to central log stores, and synchronize clocks across Tomcat, proxies, and logging systems. Logs can contain IP addresses, paths, and user metadata; handle them in accordance with organizational data protection policies.
 
-Không bật debug quá chi tiết trên production trong thời gian dài. Log mỗi request ở nhiều lớp có thể tăng đáng kể I/O và dung lượng. Chọn một lớp ghi access log chuẩn, thêm log ứng dụng ở những điểm có giá trị chẩn đoán và dùng sampling cho distributed tracing khi tải lớn.
+Avoid leaving overly verbose debug logging enabled in production for extended periods. Logging every request across multiple layers can substantially increase I/O and storage usage. Standardize on a single clean access log layer, add diagnostic application logs where useful, and use sampling for distributed tracing under high load.
 
-## 17. Bài tập mở rộng
+## 17. Extension Exercises
 
-1. Thêm một Filter thứ hai ghi log trước và sau Filter trace. Quan sát thứ tự vào/ra để xác nhận Filter chain unwind theo thứ tự ngược.
-2. Thêm một Servlet mapping `/hello/*` và `/hello/exact`. Gửi request tới hai URL để kiểm tra quy tắc chọn Wrapper.
-3. Tạo một endpoint ném ServletException. Quan sát log Filter, Catalina và error dispatch nếu ứng dụng cấu hình error page.
-4. Tạo endpoint gọi `startAsync`, hoàn tất response sau một khoảng thời gian ngắn bằng executor. So sánh `filter-return` với `async-complete`.
-5. Gửi request trực tiếp tới Tomcat và qua reverse proxy. So sánh remote address, scheme và request ID.
-6. Gửi hai request đồng thời bằng hai terminal hoặc công cụ load test. Xác nhận ID khác nhau và log không trộn dữ liệu request.
-7. Tạm thời đổi URL mapping của Servlet rồi gọi lại endpoint. Đọc status 404 và xác định bước nào trong mapping không còn khớp.
+1. Add a second Filter that logs before and after the trace Filter. Observe entry/exit order to verify that the Filter chain unwinds in reverse.
+2. Add a Servlet mapped to `/hello/*` and `/hello/exact`. Send requests to both URLs to test Wrapper selection rules.
+3. Create an endpoint that throws a ServletException. Observe Filter logs, Catalina logs, and error dispatches if the application configures an error page.
+4. Create an endpoint that calls `startAsync` and completes the response shortly afterward via an executor. Compare `filter-return` against `async-complete`.
+5. Send requests directly to Tomcat and through a reverse proxy. Compare the remote address, scheme, and request ID.
+6. Send two concurrent requests using two terminals or a load tool. Confirm that IDs differ and request logs do not mix data.
+7. Temporarily change the Servlet's URL mapping and call the endpoint again. Inspect the 404 status and identify which mapping step stopped matching.
 
-Sau mỗi bài tập, lưu lại request ID, thời gian, status, DispatcherType và thread name. Dựa vào các giá trị này để dựng timeline thay vì chỉ dựa vào thứ tự dòng log, vì nhiều request đồng thời có thể xen kẽ log.
+After each exercise, record the request ID, timestamp, status, DispatcherType, and thread name. Use these fields to reconstruct timelines rather than relying only on log line order, since concurrent requests interleave their log entries.
 
-## 18. Checklist khi xử lý sự cố production
+## 18. Production Troubleshooting Checklist
 
-- Xác định đúng Connector, port, protocol và nơi kết thúc TLS.
-- Xác nhận Host, Context path và URL mapping của Servlet.
-- Kiểm tra Engine/Host/Context/Wrapper Valve và vị trí AccessLogValve.
-- Kiểm tra Filter registration, URL pattern, DispatcherType và thứ tự Filter.
-- Nối access log với log ứng dụng bằng request ID hoặc trace ID.
-- Ghi nhận status, elapsed time, thread name và DispatcherType.
-- Kiểm tra error dispatch, forward, async và response commit khi có nhiều dòng trace.
-- Xác minh RemoteIpValve chỉ tin proxy được kiểm soát.
-- Không ghi credential, cookie, token hoặc body nhạy cảm.
-- Đối chiếu log ở proxy, Tomcat và ứng dụng theo cùng mốc thời gian.
-- Sau khi điều tra, giảm mức debug và xác nhận log rotation/retention vẫn hoạt động.
+- Identify the exact Connector, port, protocol, and where TLS terminates.
+- Confirm Host, Context path, and Servlet URL mapping.
+- Inspect Engine/Host/Context/Wrapper Valves and AccessLogValve placement.
+- Inspect Filter registrations, URL patterns, DispatcherTypes, and Filter ordering.
+- Join access logs with application logs using a request ID or trace ID.
+- Record status, elapsed time, thread name, and DispatcherType.
+- Check error dispatches, forwards, async flows, and response commits when multiple trace lines appear.
+- Verify RemoteIpValve trusts only controlled proxies.
+- Never log credentials, cookies, tokens, or sensitive bodies.
+- Compare proxy, Tomcat, and application logs along the same timeline.
+- After investigating, lower debug levels and verify log rotation/retention still work.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
 - Apache Tomcat Configuration Reference — HTTP Connector: https://tomcat.apache.org/tomcat-10.1-doc/config/http.html
 - Apache Tomcat Configuration Reference — Valve: https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html
@@ -540,6 +540,4 @@ Sau mỗi bài tập, lưu lại request ID, thời gian, status, DispatcherType
 - Jakarta Servlet API — Filter: https://jakarta.ee/specifications/servlet/6.0/apidocs/jakarta.servlet/jakarta/servlet/filter
 - Jakarta Servlet API — AsyncContext: https://jakarta.ee/specifications/servlet/6.0/apidocs/jakarta.servlet/jakarta/servlet/asynccontext
 
-Khi dùng tài liệu, chọn đúng nhánh Tomcat và Servlet tương ứng với runtime đang triển khai. Các chi tiết nội bộ như tên class Valve, connector implementation và thuộc tính cấu hình có thể khác giữa các major version.
-
-
+When consulting documentation, match the Tomcat and Servlet branch corresponding to your deployed runtime. Internal details such as Valve class names, connector implementations, and configuration attributes can differ across major versions.

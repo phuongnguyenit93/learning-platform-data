@@ -1,59 +1,59 @@
-# Lợi ích về khả năng thay đổi, tái sử dụng và kiểm thử
+# Benefits in Changeability, Reusability, and Testability
 
-MVC (Model–View–Controller) tổ chức ứng dụng thành ba phần có trách nhiệm khác nhau: **Model** quản lý dữ liệu và quy tắc nghiệp vụ, **View** trình bày thông tin, còn **Controller** tiếp nhận tương tác và điều phối xử lý. Cách phân chia này giúp mã nguồn có ranh giới rõ ràng. Khi một yêu cầu thay đổi, nhóm phát triển có thể xác định phần cần điều chỉnh, đánh giá ảnh hưởng qua các hợp đồng giữa các phần và kiểm tra kết quả ở phạm vi phù hợp.
+MVC (Model–View–Controller) organizes an application into three parts with distinct responsibilities: the **Model** manages data and business rules, the **View** presents information, and the **Controller** receives interactions and coordinates processing. This division gives the source code clear boundaries. When a change request arrives, the development team can identify the part that needs adjustment, assess impact through the contracts between parts, and verify results at the appropriate scope.
 
-Giá trị của MVC thể hiện rõ qua ba khía cạnh liên quan chặt chẽ với nhau: khả năng thay đổi, khả năng tái sử dụng và khả năng kiểm thử. Đây không phải là kết quả tự động chỉ nhờ tạo ba thư mục có tên Model, View và Controller. Lợi ích xuất hiện khi mỗi phần giữ đúng trách nhiệm, phụ thuộc được kiểm soát và dữ liệu trao đổi có cấu trúc ổn định.
+The value of MVC shows clearly across three closely related dimensions: changeability, reusability, and testability. These are not automatic outcomes of merely creating three folders named Model, View, and Controller. The benefits emerge when each part maintains its proper responsibility, dependencies are controlled, and exchanged data has a stable structure.
 
-## 1. Nhắc lại ranh giới trách nhiệm trong MVC
+## 1. Revisiting Responsibility Boundaries in MVC
 
-Trong một ứng dụng web, có thể hiểu ba thành phần như sau:
+In a web application, the three components can be understood as follows:
 
-| Thành phần | Trách nhiệm chính | Ví dụ trong ứng dụng đặt hàng |
+| Component | Primary Responsibility | Example in an Ordering Application |
 |---|---|---|
-| Model | Biểu diễn trạng thái, dữ liệu và quy tắc nghiệp vụ; phối hợp với các dịch vụ hoặc kho dữ liệu khi cần | Đơn hàng, dòng hàng, quy tắc tính tổng tiền, dịch vụ đặt hàng |
-| View | Trình bày dữ liệu cho người dùng hoặc một loại đầu ra cụ thể | Trang chi tiết đơn hàng, biểu mẫu cập nhật, phản hồi JSON |
-| Controller | Nhận request hoặc sự kiện, kiểm tra đầu vào ở ranh giới, gọi xử lý phù hợp và chọn kết quả trả về | Nhận yêu cầu xem đơn hàng, gọi dịch vụ truy vấn, đưa dữ liệu vào View |
+| Model | Represents state, data, and business rules; coordinates with services or data stores when needed | Order, line items, total calculation rules, ordering service |
+| View | Presents data to the user or produces a specific type of output | Order detail page, update form, JSON response |
+| Controller | Receives requests or events, validates input at the boundary, invokes appropriate processing, and selects the returned result | Receives view-order request, calls query service, passes data into View |
 
-Tên gọi Model có thể được hiện thực khác nhau tùy framework. Trong một ứng dụng, Model có thể bao gồm đối tượng miền, dịch vụ nghiệp vụ và thành phần truy cập dữ liệu; trong ứng dụng khác, framework có thể dùng một đối tượng `Model` riêng để chuyển dữ liệu sang View. Cần phân biệt đối tượng mang dữ liệu trình bày với toàn bộ mô hình miền và nghiệp vụ của ứng dụng.
+The name Model can be realized differently depending on the framework. In one application, the Model may include domain objects, business services, and data access components; in another, the framework may use a dedicated `Model` object to pass data to the View. You should distinguish the object carrying presentation data from the entire domain and business model of the application.
 
-Một request xem đơn hàng thường đi qua các bước:
+A view-order request typically goes through these steps:
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant C as Controller
     participant M as Model / Service
     participant V as View
     User->>C: GET /orders/42
-    C->>M: Yêu cầu thông tin đơn hàng 42
-    M-->>C: Dữ liệu đơn hàng đã xử lý
-    C->>V: Chuyển dữ liệu cần trình bày
-    V-->>User: HTML hoặc nội dung phản hồi
+    C->>M: Request order 42 information
+    M-->>C: Processed order data
+    C->>V: Pass presentation data
+    V-->>User: HTML or response content
 ```
 
-Controller điều phối luồng này. Quy tắc như đơn hàng nào được phép xem, tổng tiền được tính ra sao hoặc trạng thái nào có thể chuyển đổi thuộc về phần nghiệp vụ. View quyết định cách trình bày kết quả, chẳng hạn định dạng ngày tháng, bố cục bảng và nhãn hiển thị.
+The Controller coordinates this flow. Rules such as which orders are permitted to be viewed, how totals are calculated, or which states can transition belong to the business side. The View decides how to present the result, such as date formatting, table layout, and display labels.
 
-## 2. Tăng khả năng thay đổi
+## 2. Improving Changeability
 
-Khả năng thay đổi (maintainability hoặc modifiability) là mức độ dễ dàng để hiểu, sửa và mở rộng phần mềm khi yêu cầu thay đổi. Một hệ thống có khả năng thay đổi tốt giúp lập trình viên khoanh vùng phần chịu ảnh hưởng, thực hiện sửa đổi với ít tác động ngoài dự kiến và xác minh được hành vi sau khi sửa.
+Changeability (maintainability or modifiability) is the ease with which software can be understood, modified, and extended when requirements change. A system with good changeability allows developers to isolate the affected area, make modifications with few unexpected side effects, and verify behavior afterward.
 
-### 2.1. Cô lập thay đổi theo trách nhiệm
+### 2.1. Isolating Changes by Responsibility
 
-Khi giao diện, điều phối request và nghiệp vụ bị trộn trong cùng một đoạn mã, một thay đổi nhỏ có thể buộc lập trình viên sửa nhiều phần không liên quan. Ví dụ, một trang chi tiết đơn hàng vừa truy vấn cơ sở dữ liệu, vừa tự tính chiết khấu, vừa tạo chuỗi HTML. Khi quy tắc chiết khấu thay đổi, người sửa phải đọc cả mã truy vấn và mã trình bày để tìm đúng vị trí.
+When UI, request coordination, and business logic are mixed in the same block of code, a small change can force developers to edit multiple unrelated parts. For example, an order detail page might query the database, calculate discounts itself, and construct HTML strings. When a discount rule changes, the person making the change must read both query code and presentation code to find the right spot.
 
-Với MVC được phân chia hợp lý, mỗi loại thay đổi thường có một điểm bắt đầu rõ ràng:
+With reasonably divided MVC, each kind of change usually has a clear starting point:
 
-- Thay đổi cách hiển thị tổng tiền từ số nguyên sang định dạng tiền tệ thuộc về View hoặc bộ chuyển đổi dữ liệu trình bày.
-- Thay đổi cách tính chiết khấu thuộc về Model hoặc dịch vụ nghiệp vụ.
-- Thay đổi URL, phương thức HTTP hoặc cách ánh xạ request vào thao tác thuộc về Controller và cấu hình định tuyến.
+- Changing how the total amount is displayed from an integer to currency format belongs to the View or a presentation data converter.
+- Changing how discounts are calculated belongs to the Model or a business service.
+- Changing the URL, HTTP method, or how a request maps to an action belongs to the Controller and routing configuration.
 
-Ví dụ, khi doanh nghiệp bổ sung quy tắc giảm giá theo hạng thành viên, View không cần biết công thức mới. View chỉ nhận tổng tiền và mức giảm đã được tính. Tương tự, khi đổi màu nút hoặc sắp xếp lại các trường trên trang, quy tắc tính tiền không cần thay đổi.
+For example, when the business adds a membership-tier discount rule, the View does not need to know the new formula. The View only receives the already-calculated total and discount amount. Similarly, when changing button colors or rearranging fields on the page, pricing rules do not need to change.
 
-### 2.2. Giảm phụ thuộc và giới hạn phạm vi ảnh hưởng
+### 2.2. Reducing Dependencies and Limiting Blast Radius
 
-Tách trách nhiệm có ích khi các thành phần trao đổi qua hợp đồng dữ liệu và giao diện rõ ràng. Controller nên phụ thuộc vào một dịch vụ nghiệp vụ có phương thức dễ hiểu; View nhận dữ liệu đã được chuẩn bị để trình bày; Model không nên phụ thuộc vào cấu trúc HTML hoặc chi tiết của một template cụ thể.
+Separating responsibilities helps when components communicate through clear data contracts and interfaces. The Controller should depend on a business service with understandable methods; the View receives data prepared for presentation; the Model should not depend on HTML structure or details of a specific template.
 
-Ví dụ dưới đây minh họa Controller gọi một dịch vụ truy vấn và chuyển dữ liệu sang View theo phong cách Java/Spring MVC:
+The example below illustrates a Controller calling a query service and passing data to the View in Java/Spring MVC style:
 
 ```java
 public record OrderDetailViewData(
@@ -81,57 +81,57 @@ public class OrderController {
 }
 ```
 
-Trong ví dụ này, Controller biết cách nhận mã đơn hàng và chọn View `orders/detail`. Nó không tự viết câu truy vấn SQL, tính tổng tiền hoặc tạo HTML. `OrderQueryService` chịu trách nhiệm lấy dữ liệu cần thiết và chuẩn bị kết quả cho ca sử dụng. View chỉ đọc các trường như `orderNumber`, `formattedTotal` và `statusLabel` để hiển thị.
+In this example, the Controller knows how to accept an order ID and select the `orders/detail` View. It does not write SQL queries, calculate totals, or generate HTML itself. `OrderQueryService` is responsible for retrieving necessary data and preparing the result for the use case. The View simply reads fields like `orderNumber`, `formattedTotal`, and `statusLabel` to display.
 
-Đối tượng `Model` trong chữ ký của Spring MVC là nơi gắn dữ liệu cho View; nó không đại diện cho toàn bộ Model của kiến trúc MVC. Sự phân biệt này giúp tránh đặt mọi logic miền vào một đối tượng truyền dữ liệu đơn giản.
+The `Model` object in Spring MVC's method signature is a place to attach data for the View; it does not represent the entire Model of the MVC architecture. This distinction helps avoid putting all domain logic into a simple data-transfer object.
 
-Hợp đồng giữa các phần cũng cần được giữ ổn định. Nếu đổi tên một trường trong `OrderDetailViewData`, các View đang dùng trường đó có thể phải cập nhật. Vì vậy, tách lớp không làm mất mọi phụ thuộc; nó làm phụ thuộc trở nên tường minh và dễ quản lý hơn. Một thay đổi vẫn có thể lan rộng nếu nhiều thành phần cùng dựa vào hợp đồng bị thay đổi.
+Contracts between parts also need to stay stable. Renaming a field in `OrderDetailViewData` may require updating Views that use that field. Thus, separating layers does not eliminate all dependencies; it makes dependencies explicit and easier to manage. A change can still spread if many components rely on the changed contract.
 
-### 2.3. Dễ đọc, dễ định vị và dễ mở rộng
+### 2.3. Easier to Read, Locate, and Extend
 
-Khi trách nhiệm được đặt đúng chỗ, cấu trúc mã nguồn phản ánh cách hệ thống hoạt động. Người mới có thể lần theo request từ Controller, đến dịch vụ hoặc Model, rồi đến View để hiểu luồng xử lý. Khi thêm một chức năng mới, nhóm có thể xác định cần bổ sung thao tác điều phối, quy tắc nghiệp vụ hay cách trình bày.
+When responsibilities are placed properly, the source code structure reflects how the system works. Newcomers can trace a request from the Controller, to the service or Model, and then to the View to understand the processing flow. When adding a new feature, the team can determine whether to add coordination actions, business rules, or presentation.
 
-Ví dụ, yêu cầu thêm trang lịch sử đơn hàng có thể được triển khai bằng một thao tác truy vấn mới trong dịch vụ, một endpoint trong Controller và một View mới. Quy tắc xác định người dùng được xem những đơn hàng nào vẫn được dùng chung ở lớp nghiệp vụ hoặc lớp phân quyền phù hợp. Nhờ vậy, chức năng mới có thể mở rộng hệ thống mà không sao chép toàn bộ xử lý của trang chi tiết.
+For example, a request to add an order history page can be implemented with a new query operation in the service, a Controller endpoint, and a new View. Rules determining which orders a user is allowed to see remain shared in the appropriate business or authorization layer. As a result, the new feature can extend the system without duplicating all processing from the detail page.
 
-## 3. Tăng khả năng tái sử dụng
+## 3. Improving Reusability
 
-Tái sử dụng (reusability) là khả năng dùng lại một thành phần trong nhiều chức năng hoặc ngữ cảnh mà không phải sao chép và duy trì nhiều phiên bản của cùng một logic. MVC tạo điều kiện cho việc này vì nghiệp vụ, điều phối và trình bày được phân tách. Tuy nhiên, không phải mọi lớp đều nên được dùng chung; cần chọn đúng phần có ý nghĩa ổn định và phạm vi trách nhiệm phù hợp.
+Reusability is the ability to reuse a component across multiple features or contexts without duplicating and maintaining multiple copies of the same logic. MVC facilitates this because business logic, coordination, and presentation are separated. However, not every class should be shared; you must pick the parts with stable meaning and suitable responsibility scope.
 
-### 3.1. Dùng chung quy tắc nghiệp vụ qua nhiều giao diện
+### 3.1. Sharing Business Rules Across Multiple Interfaces
 
-Một quy tắc nghiệp vụ thường không thuộc riêng một trang web. Ví dụ, việc tính tổng tiền đơn hàng có thể được sử dụng bởi:
+A business rule rarely belongs solely to a single web page. For example, order total calculation may be used by:
 
-- Trang chi tiết đơn hàng cho khách hàng.
-- Trang quản trị để nhân viên kiểm tra đơn.
-- API cung cấp dữ liệu cho ứng dụng di động.
-- Tác vụ nền tạo hóa đơn hoặc báo cáo.
+- The customer-facing order detail page.
+- An admin page for staff to review orders.
+- An API serving data to a mobile application.
+- A background job generating invoices or reports.
 
-Nếu công thức tính tiền nằm trong template của trang chi tiết, các chức năng khác có thể phải sao chép công thức đó. Khi chính sách thuế thay đổi, nhiều bản sao cần được sửa đồng thời và rất dễ không nhất quán. Nếu quy tắc được đóng gói trong Model hoặc dịch vụ nghiệp vụ, các luồng xử lý có thể gọi cùng một logic và nhận kết quả nhất quán.
+If the pricing formula lives inside the detail page's template, other features may have to copy that formula. When tax policies change, multiple copies must be edited simultaneously and easily become inconsistent. If the rule is encapsulated in the Model or a business service, processing flows can call the same logic and receive consistent results.
 
-Điều này không có nghĩa là mọi giao diện phải dùng chung một Controller hoặc một View. Mỗi giao diện có thể có Controller và cách trình bày riêng, trong khi cùng sử dụng các ca sử dụng hoặc dịch vụ nghiệp vụ ở phía sau.
+This does not mean every interface must share one Controller or one View. Each interface can have its own Controller and presentation while calling the same underlying use cases or business services.
 
-### 3.2. Tái sử dụng View và thành phần trình bày
+### 3.2. Reusing Views and Presentation Components
 
-View có thể được chia thành các template, layout hoặc thành phần nhỏ có trách nhiệm rõ ràng. Ví dụ, thanh điều hướng, thông báo lỗi, phần tóm tắt đơn hàng và định dạng trạng thái có thể được dùng ở nhiều trang.
+Views can be divided into templates, layouts, or small components with clear responsibilities. For example, navigation bars, error banners, order summaries, and status badges can be used across many pages.
 
-Tái sử dụng ở tầng View giúp giao diện nhất quán và giảm công sức chỉnh sửa. Khi quy chuẩn hiển thị trạng thái đơn hàng thay đổi, một thành phần dùng chung có thể được cập nhật tại một nơi. Dù vậy, chỉ nên dùng chung khi các màn hình thực sự có cùng ý nghĩa và hành vi. Hai vùng giao diện trông giống nhau nhưng có quy tắc tương tác khác nhau có thể cần các thành phần riêng để tránh tạo ra một thành phần dùng chung với quá nhiều điều kiện.
+Reuse at the View layer keeps the UI consistent and reduces editing effort. When the display convention for order statuses changes, a shared component can be updated in one place. Still, you should only share when screens truly have the same meaning and behavior. Two UI regions that look alike but have different interaction rules may need separate components to avoid creating a shared component full of conditionals.
 
-### 3.3. Tái sử dụng qua hợp đồng rõ ràng
+### 3.3. Reusing Through Clear Contracts
 
-Một dịch vụ hoặc thành phần dễ tái sử dụng khi nó thể hiện một mục đích cụ thể, nhận đầu vào có cấu trúc và trả về kết quả có ý nghĩa. Ví dụ, `OrderQueryService.getDetail(id)` mô tả nhu cầu lấy chi tiết đơn hàng. Controller của trang web và Controller của API có thể gọi cùng ca sử dụng, sau đó chuyển kết quả sang dạng phản hồi phù hợp với từng kênh.
+A service or component is easy to reuse when it expresses a specific intent, accepts structured input, and returns a meaningful result. For example, `OrderQueryService.getDetail(id)` describes the need to retrieve order details. A web Controller and an API Controller can call the same use case, then convert the result into the response format suited to each channel.
 
-Hợp đồng tốt thường có các đặc điểm:
+Good contracts typically have these characteristics:
 
-- Tên phương thức và kiểu dữ liệu thể hiện mục đích, không gắn với một trang cụ thể.
-- Quy tắc nghiệp vụ không phụ thuộc vào tên route, template hoặc thành phần giao diện.
-- Đầu vào được xác thực ở ranh giới thích hợp và đầu ra không để lộ dữ liệu nội bộ không cần thiết.
-- Lỗi và kết quả không thành công được biểu diễn nhất quán để các bên gọi có thể xử lý.
+- Method names and data types express intent rather than being tied to a specific page.
+- Business rules do not depend on route names, templates, or UI components.
+- Input is validated at the appropriate boundary and output does not expose unnecessary internal data.
+- Errors and unsuccessful outcomes are represented consistently so callers can handle them.
 
-Tái sử dụng không đồng nghĩa với việc tạo một lớp tổng quát cho mọi trường hợp. Một thành phần quá nhiều tham số tùy chọn, nhánh điều kiện hoặc phụ thuộc đặc thù có thể khó hiểu hơn các thành phần nhỏ riêng biệt. Chỉ nên trừu tượng hóa khi có nhu cầu chung thực tế và một hợp đồng đủ ổn định.
+Reusability is not synonymous with creating one generic class for every case. A component with too many optional parameters, conditional branches, or specialized dependencies can be harder to understand than separate small components. Abstract only when there is a real shared need and a sufficiently stable contract.
 
-### 3.4. Ví dụ: một nghiệp vụ, nhiều cách trình bày
+### 3.4. Example: One Business Operation, Multiple Presentations
 
-Giả sử hệ thống có dịch vụ `OrderQueryService` trả về thông tin đơn hàng. Hai Controller có thể sử dụng cùng dịch vụ:
+Suppose the system has an `OrderQueryService` that returns order information. Two Controllers can use the same service:
 
 ```java
 @Controller
@@ -158,19 +158,19 @@ class OrderApiController {
 }
 ```
 
-Đây là ví dụ rút gọn để minh họa việc dùng chung ca sử dụng. Trong ứng dụng thực tế, API thường có DTO và quy tắc tuần tự hóa riêng để kiểm soát phiên bản, bảo mật và cấu trúc phản hồi. Dù đầu ra khác nhau, hai luồng vẫn có thể dùng chung phần truy vấn và quy tắc nghiệp vụ cần thiết.
+This is a simplified example illustrating reuse of a use case. In real applications, APIs often have dedicated DTOs and serialization rules to control versioning, security, and response structure. Even with different outputs, both flows can share the necessary query and business rules.
 
-## 4. Tăng khả năng kiểm thử
+## 4. Improving Testability
 
-Khả năng kiểm thử (testability) là mức độ dễ dàng để kiểm tra hành vi của hệ thống một cách có kiểm soát. Một thành phần dễ kiểm thử thường có đầu vào và đầu ra rõ ràng, ít phụ thuộc ẩn và có thể thay thế các thành phần bên ngoài bằng đối tượng giả hoặc dữ liệu thử nghiệm.
+Testability is the ease with which system behavior can be verified in a controlled manner. A testable component typically has clear inputs and outputs, few hidden dependencies, and allows external components to be replaced with test doubles or test data.
 
-MVC hỗ trợ kiểm thử bằng cách chia hệ thống thành các ranh giới có thể kiểm tra riêng. Nhóm có thể xác minh quy tắc nghiệp vụ mà không cần dựng giao diện, kiểm tra Controller mà không cần kết nối cơ sở dữ liệu thật trong mọi trường hợp, và kiểm tra View thông qua dữ liệu mẫu.
+MVC supports testing by dividing the system into boundaries that can be checked separately. The team can verify business rules without spinning up a UI, check Controllers without connecting to a real database in every case, and check Views using sample data.
 
-### 4.1. Kiểm thử Model và dịch vụ nghiệp vụ
+### 4.1. Testing the Model and Business Services
 
-Đây là nơi kiểm tra các quy tắc quan trọng của ứng dụng: tính tổng tiền, áp dụng giảm giá, kiểm tra chuyển trạng thái, xác định quyền thực hiện thao tác hoặc tính phí vận chuyển. Các kiểm thử này thường là unit test vì có thể gọi trực tiếp phương thức nghiệp vụ với đầu vào xác định.
+This is where the application's core rules are checked: calculating totals, applying discounts, validating state transitions, determining action permissions, or computing shipping fees. These tests are usually unit tests because business methods can be called directly with deterministic inputs.
 
-Ví dụ, khi kiểm tra quy tắc giảm giá, bài kiểm thử có thể xác nhận ba trường hợp: khách hàng đủ điều kiện được giảm, khách hàng không đủ điều kiện không được giảm và tổng tiền không trở thành số âm. Các kiểm thử này không cần mở trình duyệt hay render HTML.
+For instance, when testing a discount rule, a test suite can verify three cases: eligible customers receive the discount, ineligible customers do not, and the total never becomes negative. These tests do not need to launch a browser or render HTML.
 
 ```java
 class DiscountPolicyTest {
@@ -188,89 +188,89 @@ class DiscountPolicyTest {
 }
 ```
 
-Đoạn mã chỉ minh họa ý tưởng kiểm thử quy tắc độc lập; kiểu `Money`, `CustomerTier` và chính sách giảm giá là các thành phần miền của ví dụ. Khi Model hoặc dịch vụ nghiệp vụ không phụ thuộc trực tiếp vào HTTP request, template hay cơ sở dữ liệu cụ thể, việc tạo dữ liệu thử nghiệm và kiểm tra kết quả sẽ đơn giản hơn.
+The snippet simply illustrates the idea of testing rules independently; types `Money`, `CustomerTier`, and the discount policy are domain components of the example. When the Model or business service does not depend directly on HTTP requests, templates, or a specific database, creating test data and verifying outcomes becomes much simpler.
 
-Nếu dịch vụ cần đọc hoặc ghi dữ liệu, có thể phụ thuộc vào interface repository và cung cấp implementation giả trong unit test. Kiểm thử tích hợp riêng sẽ xác minh implementation repository làm việc đúng với cơ sở dữ liệu thật.
+If a service needs to read or write data, it can depend on a repository interface and accept a fake implementation in unit tests. Separate integration tests verify that the repository implementation works properly against a real database.
 
-### 4.2. Kiểm thử Controller
+### 4.2. Testing the Controller
 
-Controller cần được kiểm tra ở ranh giới HTTP và ở trách nhiệm điều phối. Các trường hợp thường gặp gồm:
+The Controller needs to be tested at the HTTP boundary and for its coordination responsibility. Common cases include:
 
-- URL và phương thức HTTP được ánh xạ đúng đến thao tác.
-- Tham số request được đọc và xác thực đúng.
-- Dịch vụ cần thiết được gọi với dữ liệu phù hợp.
-- Kết quả thành công chọn đúng View hoặc trả về đúng cấu trúc phản hồi.
-- Lỗi nghiệp vụ, dữ liệu không tồn tại và dữ liệu đầu vào không hợp lệ được chuyển thành phản hồi phù hợp.
+- URLs and HTTP methods map properly to actions.
+- Request parameters are read and validated properly.
+- Required services are called with appropriate data.
+- Successful outcomes select the right View or return the right response structure.
+- Business errors, missing data, and invalid input are translated into appropriate responses.
 
-Vì Controller nhận dịch vụ qua constructor, bài kiểm thử có thể truyền một mock hoặc fake thay cho dịch vụ thật. Khi đó, kiểm thử tập trung vào cách Controller xử lý request và kết quả dịch vụ. Với Spring MVC, `MockMvc` có thể được dùng để kiểm tra endpoint mà không cần khởi chạy máy chủ HTTP thực; các framework khác cũng có cơ chế tương đương.
+Because the Controller receives the service through its constructor, tests can pass a mock or fake instead of the real service. Testing then focuses on how the Controller handles requests and service outcomes. With Spring MVC, `MockMvc` can be used to test endpoints without starting a real HTTP server; other frameworks offer equivalent mechanisms.
 
-Không nên chỉ kiểm tra rằng một phương thức nội bộ đã được gọi nếu điều đó không chứng minh hành vi mà người dùng hoặc client quan sát được. Ưu tiên xác minh status code, dữ liệu phản hồi, View được chọn và các tác động có ý nghĩa ở ranh giới.
+You should not merely assert that an internal method was called if doing so does not prove behavior observable by the user or client. Prioritize verifying status codes, response payloads, selected Views, and meaningful boundary effects.
 
-### 4.3. Kiểm thử View
+### 4.3. Testing the View
 
-View có thể được kiểm tra bằng dữ liệu mẫu để xác nhận các trường quan trọng xuất hiện đúng, trạng thái được trình bày dễ hiểu và trường hợp thiếu dữ liệu không làm trang lỗi. Với template HTML, cần chú ý cả việc escape dữ liệu do người dùng cung cấp để tránh đưa nội dung không an toàn vào trang.
+The View can be tested with sample data to verify that important fields appear accurately, states are presented clearly, and missing data does not break the page. With HTML templates, pay attention to escaping user-provided data to avoid introducing unsafe content into the page.
 
-Kiểm thử View không thay thế kiểm thử nghiệp vụ. Nó xác nhận rằng dữ liệu đã được chuyển đến được trình bày đúng cách. Ví dụ, Model có thể tính đúng tổng tiền nhưng View lại hiển thị nhầm trường; kiểm thử ở tầng trình bày sẽ giúp phát hiện lỗi này.
+View testing does not replace business testing. It verifies that data passed in is presented properly. For example, the Model might compute the total correctly while the View displays the wrong field; presentation-layer tests help catch that bug.
 
-### 4.4. Kiểm thử tích hợp toàn luồng
+### 4.4. Full-Flow Integration Testing
 
-Unit test cho từng phần không bảo đảm mọi thành phần kết nối với nhau chính xác. Một kiểm thử tích hợp hoặc kiểm thử đầu-cuối nên xác minh luồng quan trọng: request đi vào ứng dụng, dữ liệu được lấy và xử lý, sau đó phản hồi được tạo đúng. Có thể dùng cơ sở dữ liệu kiểm thử hoặc môi trường cô lập để kiểm tra những tích hợp cần thiết.
+Unit tests for individual parts do not guarantee all components wire together correctly. An integration or end-to-end test should verify key flows: a request enters the application, data is fetched and processed, and the response is generated properly. A test database or isolated environment can be used to verify necessary integrations.
 
-Một chiến lược kiểm thử cân bằng thường gồm:
+A balanced testing strategy typically includes:
 
-| Phạm vi | Nội dung xác minh | Ví dụ |
+| Scope | What Is Verified | Example |
 |---|---|---|
-| Unit test cho Model/dịch vụ | Quy tắc và kết quả nghiệp vụ | Tính chiết khấu, kiểm tra chuyển trạng thái |
-| Kiểm thử Controller | Ánh xạ request, xác thực đầu vào, điều phối và phản hồi | GET đơn hàng hợp lệ trả về trang chi tiết; ID không tồn tại trả về lỗi phù hợp |
-| Kiểm thử View | Cách trình bày dữ liệu và các trạng thái giao diện | Tổng tiền, nhãn trạng thái và thông báo lỗi xuất hiện đúng |
-| Kiểm thử tích hợp | Các thành phần và hạ tầng hoạt động cùng nhau | Truy vấn repository và render trang với dữ liệu từ cơ sở dữ liệu kiểm thử |
+| Model/service unit tests | Business rules and outcomes | Calculating discounts, validating state transitions |
+| Controller tests | Request mapping, input validation, coordination, and response | Valid order GET returns detail page; nonexistent ID returns appropriate error |
+| View tests | Data presentation and UI states | Total amount, status labels, and error messages appear accurately |
+| Integration tests | Components and infrastructure working together | Querying repository and rendering page with data from test database |
 
-Việc phân lớp giúp tìm lỗi nhanh hơn: nếu unit test của quy tắc giảm giá thất bại, phạm vi cần xem xét tập trung ở Model hoặc dịch vụ; nếu nghiệp vụ đúng nhưng trang hiển thị sai, cần kiểm tra dữ liệu chuyển sang View và template.
+Layering speeds up fault localization: if a discount-rule unit test fails, the area to inspect focuses on the Model or service; if business logic is right but the page displays wrongly, check the data passed to the View and the template.
 
-## 5. Ba lợi ích hỗ trợ lẫn nhau như thế nào?
+## 5. How Do the Three Benefits Support Each Other?
 
-Khả năng thay đổi, tái sử dụng và kiểm thử không phải ba mục tiêu tách biệt. Chúng thường xuất phát từ cùng một nền tảng: trách nhiệm rõ ràng, phụ thuộc có chủ đích và hợp đồng dễ hiểu.
+Changeability, reusability, and testability are not three isolated goals. They usually stem from the same foundation: clear responsibilities, intentional dependencies, and understandable contracts.
 
-| Quyết định thiết kế | Khả năng thay đổi | Khả năng tái sử dụng | Khả năng kiểm thử |
+| Design Decision | Changeability | Reusability | Testability |
 |---|---|---|---|
-| Đưa quy tắc nghiệp vụ vào Model hoặc dịch vụ nghiệp vụ | Thay đổi quy tắc tại nơi tập trung | Nhiều Controller hoặc tác vụ có thể dùng chung | Kiểm tra quy tắc mà không cần giao diện |
-| Giữ Controller tập trung vào điều phối | Thay đổi route hoặc cách nhận request ít ảnh hưởng nghiệp vụ | Nhiều Controller có thể gọi cùng ca sử dụng | Kiểm tra request và phản hồi bằng dịch vụ giả |
-| Đưa trình bày vào View | Điều chỉnh giao diện ít ảnh hưởng quy tắc | Dùng lại layout và thành phần trình bày | Kiểm tra template bằng dữ liệu mẫu |
-| Dùng interface và hợp đồng dữ liệu rõ ràng | Thay implementation trong phạm vi hợp đồng | Dùng thành phần ở nhiều ngữ cảnh | Thay phụ thuộc bằng fake hoặc mock |
+| Put business rules in Model or business service | Change rules in a centralized place | Multiple Controllers or jobs can share | Test rules without a UI |
+| Keep Controller focused on coordination | Changing routes or request intake minimally affects business logic | Multiple Controllers can call the same use case | Test requests and responses using fake services |
+| Put presentation in View | UI adjustments minimally affect rules | Reuse layouts and presentation components | Test templates using sample data |
+| Use clear interfaces and data contracts | Swap implementations within contract scope | Use components in multiple contexts | Replace dependencies with fakes or mocks |
 
-Ví dụ, khi thêm một API cho ứng dụng di động, phần giao diện web không cần bị sửa. API có thể có Controller riêng và định dạng JSON riêng, nhưng vẫn dùng dịch vụ nghiệp vụ hiện có. Dịch vụ đó có unit test để xác minh quy tắc; Controller API có kiểm thử riêng để xác minh HTTP; kiểm thử tích hợp xác nhận toàn bộ đường đi. Cùng một quyết định tách nghiệp vụ khỏi giao diện hỗ trợ cả ba lợi ích.
+For example, when adding an API for a mobile app, the web UI does not need to be modified. The API can have its own Controller and JSON format while still using the existing business service. That service has unit tests verifying rules; the API Controller has separate tests verifying HTTP; integration tests confirm the whole path. The same decision to separate business logic from UI supports all three benefits.
 
-## 6. Điều kiện để nhận được các lợi ích và những sai lầm thường gặp
+## 6. Conditions to Realize the Benefits and Common Pitfalls
 
-MVC chỉ là cách tổ chức trách nhiệm. Nếu ranh giới bị đặt sai, ứng dụng vẫn có thể khó sửa, khó dùng lại và khó kiểm thử.
+MVC is only a way to organize responsibilities. If boundaries are placed poorly, the application can still be hard to modify, hard to reuse, and hard to test.
 
-**Controller quá nhiều nghiệp vụ.** Khi Controller tự tính toán, truy vấn dữ liệu và thực hiện quy tắc miền, nhiều endpoint có thể lặp lại cùng logic. Hãy chuyển quy tắc có ý nghĩa nghiệp vụ vào Model hoặc dịch vụ phù hợp; giữ Controller làm nhiệm vụ điều phối.
+**Too much business logic in the Controller.** When the Controller computes values, queries data, and enforces domain rules itself, multiple endpoints may duplicate the same logic. Move business-meaningful rules into the Model or appropriate service; keep the Controller focused on coordination.
 
-**View chứa quy tắc nghiệp vụ.** Một template có thể định dạng dữ liệu và quyết định cách hiển thị, nhưng không nên là nơi xác định một đơn hàng có đủ điều kiện hoàn tiền hay không. Quy tắc này cần được thực thi ở tầng nghiệp vụ để mọi kênh truy cập dùng chung và không thể bỏ qua chỉ bằng cách gọi một endpoint khác.
+**View containing business rules.** A template can format data and decide display styling, but should not be where whether an order qualifies for a refund is determined. That rule must be enforced in the business layer so all access channels share it and it cannot be bypassed simply by calling another endpoint.
 
-**Model phụ thuộc vào giao diện hoặc HTTP.** Nếu đối tượng miền phải biết tên template, request hiện tại hay cấu trúc HTML, việc dùng lại nghiệp vụ trong API hoặc tác vụ nền sẽ khó khăn. Hãy giữ phần nghiệp vụ độc lập với chi tiết trình bày và giao thức khi có thể.
+**Model depending on UI or HTTP.** If domain objects must know template names, the current request, or HTML structure, reusing business logic in APIs or background jobs becomes difficult. Keep business logic independent of presentation and protocol details when possible.
 
-**Tạo quá nhiều lớp chỉ để tuân theo tên gọi.** Không phải mỗi trường dữ liệu đều cần một lớp mới, và không phải mọi thao tác đều cần thêm một tầng chuyển tiếp. Một lớp chỉ chuyển tiếp lời gọi mà không tạo ra ranh giới, chính sách hay khả năng thay thế có thể làm luồng xử lý dài hơn mà không đem lại lợi ích.
+**Creating too many classes just to follow names.** Not every data field needs a new class, and not every operation needs an extra pass-through layer. A class that merely forwards calls without establishing a boundary, policy, or substitutability can lengthen the flow without delivering value.
 
-**Dùng chung một thành phần cho các trường hợp khác nhau.** Tái sử dụng quá mức có thể tạo ra API nhiều tham số tùy chọn và nhiều nhánh đặc biệt. Nếu hai chức năng chỉ giống nhau bề ngoài nhưng khác quy tắc, hãy giữ chúng riêng hoặc chỉ chia sẻ phần thực sự chung.
+**Sharing one component across different cases.** Over-reuse can produce APIs with many optional parameters and special branches. If two features look similar on the surface but have different rules, keep them separate or share only what is genuinely common.
 
-**Kiểm thử chỉ ở một tầng.** Chỉ có kiểm thử giao diện sẽ khiến việc định vị lỗi nghiệp vụ khó hơn; chỉ có unit test lại không phát hiện được lỗi định tuyến hoặc template. Chọn phạm vi kiểm thử theo rủi ro và hành vi cần xác minh.
+**Testing at only one layer.** Having only UI tests makes locating business bugs harder; having only unit tests misses routing or template errors. Choose test scopes based on risk and behavior to verify.
 
-Ngoài ra, phân tách thành phần không tự động giải quyết các vấn đề bảo mật. Controller cần kiểm tra và chuẩn hóa đầu vào ở ranh giới, Model hoặc dịch vụ phải thực thi quy tắc quyền hạn ở nơi thích hợp, còn View phải escape dữ liệu khi xuất ra HTML. Không nên xem việc ẩn một nút trên giao diện là cơ chế phân quyền.
+In addition, separating components does not automatically solve security issues. Controllers must validate and normalize input at the boundary, Models or services must enforce authorization rules in the proper place, and Views must escape data when outputting HTML. Hiding a button in the UI should not be treated as an access-control mechanism.
 
-## 7. Cách đánh giá một thiết kế MVC
+## 7. How to Evaluate an MVC Design
 
-Khi xem xét một chức năng, có thể tự đặt các câu hỏi sau:
+When reviewing a feature, you can ask the following questions:
 
-1. Nếu yêu cầu đổi cách trình bày, có phải sửa quy tắc nghiệp vụ không?
-2. Nếu thêm một kênh truy cập như API hoặc tác vụ nền, phần nghiệp vụ hiện có có thể được gọi lại không?
-3. Có thể kiểm tra quy tắc quan trọng mà không khởi chạy giao diện hoặc máy chủ web không?
-4. Controller có chủ yếu nhận request, điều phối và chọn phản hồi không?
-5. View có tập trung trình bày dữ liệu và tránh quyết định nghiệp vụ không?
-6. Các thành phần có hợp đồng rõ ràng, lỗi được xử lý nhất quán và phụ thuộc có thể thay thế khi kiểm thử không?
+1. If the presentation style needs to change, must business rules be modified?
+2. If an access channel such as an API or background job is added, can existing business logic be called again?
+3. Can core rules be verified without starting the UI or web server?
+4. Does the Controller mainly receive requests, coordinate, and select responses?
+5. Does the View focus on presenting data and avoid making business decisions?
+6. Do components have clear contracts, consistent error handling, and replaceable dependencies during testing?
 
-Không nhất thiết mọi câu trả lời đều phải là “có” trong mọi hệ thống. Một ứng dụng nhỏ có thể cần cấu trúc đơn giản hơn một hệ thống lớn với nhiều kênh truy cập. Điều quan trọng là mức độ phân tách phải tương xứng với độ phức tạp và khả năng thay đổi dự kiến.
+Every answer does not have to be "yes" in every system. A small application may need a simpler structure than a large system with many access channels. What matters is that the degree of separation matches the expected complexity and rate of change.
 
-## Kết luận
+## Conclusion
 
-MVC giúp ứng dụng dễ thay đổi khi mỗi loại thay đổi có phạm vi và điểm chịu trách nhiệm rõ ràng; dễ tái sử dụng khi nghiệp vụ và các thành phần trình bày phù hợp được đóng gói qua hợp đồng ổn định; và dễ kiểm thử khi từng phần có thể được kiểm tra độc lập cùng với các kiểm thử tích hợp cần thiết. Ba lợi ích này phụ thuộc vào chất lượng của ranh giới thiết kế. Việc đặt tên ba thành phần theo MVC là bước khởi đầu; giữ đúng trách nhiệm, kiểm soát phụ thuộc và xác minh hành vi mới là điều tạo ra giá trị lâu dài.
+MVC makes an application easier to change when each type of change has a clear scope and point of ownership; easier to reuse when business logic and appropriate presentation components are encapsulated behind stable contracts; and easier to test when each part can be verified independently alongside necessary integration tests. These three benefits depend on the quality of the design boundaries. Naming three components after MVC is the starting point; preserving proper responsibilities, controlling dependencies, and verifying behavior are what create lasting value.

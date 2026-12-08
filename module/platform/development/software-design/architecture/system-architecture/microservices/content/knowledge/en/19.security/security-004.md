@@ -1,26 +1,26 @@
-# Xác thực giữa dịch vụ bằng danh tính dịch vụ (workload identity) hoặc mTLS
+# Service-to-Service Authentication Using Workload Identity or mTLS
 
-Trong microservices, một API thường gọi nhiều API nội bộ trước khi trả kết quả. Nếu hệ thống chỉ dựa vào địa chỉ IP, tên DNS, mạng nội bộ hoặc một API key dùng chung, service nhận yêu cầu khó trả lời câu hỏi: **“Đúng workload được cấp quyền có đang gọi tôi không?”**. Một container bị chiếm quyền có thể giả làm service khác, lấy secret được chia sẻ và di chuyển ngang giữa các hệ thống.
+In microservices, one API often calls several internal APIs before returning a response. If a system relies solely on IP addresses, DNS names, an internal network, or a shared API key, the receiving service struggles to answer: **"Is the authorized workload actually calling me?"**. A compromised container can impersonate another service, steal shared secrets, and move laterally across systems.
 
-**Workload identity** cung cấp danh tính có thể xác minh cho tiến trình, container, pod hoặc service đang chạy. **Mutual TLS (mTLS)** là cơ chế TLS xác thực hai phía bằng chứng chỉ, đồng thời mã hóa lưu lượng. Hai khái niệm liên quan chặt chẽ nhưng không đồng nghĩa: workload identity trả lời **ai đang gọi**, mTLS cung cấp một cách **chứng minh danh tính trên kênh truyền**. Sau xác thực, hệ thống vẫn phải quyết định **danh tính đó được phép làm gì**.
+**Workload identity** provides a verifiable identity for a running process, container, pod, or service. **Mutual TLS (mTLS)** is a TLS mechanism providing bilateral certificate authentication while encrypting traffic. These two concepts are closely related yet distinct: workload identity answers **who is calling**, while mTLS provides a way to **prove that identity over the transport channel**. After authentication, the system must still decide **what that identity is permitted to do**.
 
-Bài học đặt trong ngữ cảnh bảo mật giữa các microservices: từ mô hình đe dọa, lựa chọn danh tính, luồng cấp phát/chuyển vòng credential, xác minh ở điểm nhận, chính sách ủy quyền, đến vận hành và xử lý lỗi.
+This lesson sits in the context of inter-microservice security: from threat modeling, identity selection, credential issuance/rotation flows, verification at the receiver, and authorization policies, to operations and failure handling.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-- Phân biệt authentication, authorization, encryption, workload identity, service account, mTLS và token.
-- Giải thích cách xác thực hai chiều trong TLS handshake và giới hạn của việc “đã bật mTLS”.
-- Mô tả danh tính workload được cấp phát, chứng minh, luân phiên và thu hồi như thế nào.
-- So sánh X.509 certificate, SPIFFE X.509-SVID, JWT-SVID và OAuth/OIDC workload tokens theo tình huống.
-- Thiết kế service-to-service authentication và authorization theo nguyên tắc **zero trust** và **least privilege**.
-- Áp dụng mô hình cho Kubernetes, service mesh, ứng dụng Java/Spring và hệ thống gọi dịch vụ bên ngoài.
-- Kiểm chứng hệ thống từ log, trace, kiểm thử bảo mật và sự cố chứng chỉ/token.
+- Distinguish authentication, authorization, encryption, workload identity, service account, mTLS, and token.
+- Explain how mutual authentication works in a TLS handshake and the limits of "mTLS is enabled".
+- Describe how workload identities are provisioned, proved, rotated, and revoked.
+- Compare X.509 certificates, SPIFFE X.509-SVID, JWT-SVID, and OAuth/OIDC workload tokens by scenario.
+- Design service-to-service authentication and authorization following **zero trust** and **least privilege** principles.
+- Apply the model to Kubernetes, service meshes, Java/Spring applications, and systems calling external services.
+- Verify the system via logs, traces, security tests, and certificate/token incidents.
 
-## 2. Bài toán và mô hình đe dọa
+## 2. Problem Statement and Threat Model
 
-Giả sử hệ thống đặt hàng gồm:
+Suppose an ordering system consists of:
 
 ~~~text
 Client
@@ -39,73 +39,73 @@ Payment Service ----> Payment Provider
 Order Database
 ~~~
 
-Giả sử API nội bộ `POST /internal/payments/charge` chỉ dành cho Order Service. Nếu Payment Service chấp nhận mọi request đến từ dải IP private hoặc chỉ kiểm tra một header `X-Service-Name: order`, đối tượng kiểm soát được container khác trong cluster có thể gửi request giả danh Order.
+Suppose the internal API `POST /internal/payments/charge` is reserved exclusively for Order Service. If Payment Service accepts any request coming from a private IP range or merely checks a header `X-Service-Name: order`, an actor controlling another container in the cluster can send requests impersonating Order.
 
-Những rủi ro cần xét:
+Risks to consider:
 
-1. **Giả mạo service:** một tiến trình tự tuyên bố là Order Service mà không có bằng chứng mật mã.
-2. **Di chuyển ngang:** workload bị xâm nhập gọi những API nội bộ vốn không dành cho nó.
-3. **Lộ credential:** API key dùng chung bị ghi vào log, image, environment, ticket hoặc bản sao cấu hình.
-4. **Nghe lén hoặc sửa lưu lượng:** traffic giữa node/cluster/VPC đi qua hạ tầng không được tin tưởng tuyệt đối.
-5. **Nhầm quyền giữa người dùng và service:** service có credential hợp lệ nhưng dùng nó để thực hiện hành động thay người dùng ngoài phạm vi cho phép.
-6. **Chiếm quyền tại nơi cấp danh tính:** kẻ tấn công có thể yêu cầu credential cho workload khác nếu khâu workload attestation yếu.
-7. **Trust mở rộng quá mức:** một CA được tin cậy cấp certificate cho nhiều service, nhưng hệ thống nhận lại mặc nhiên chấp nhận mọi certificate từ CA đó.
+1. **Service spoofing:** a process claims to be Order Service without cryptographic proof.
+2. **Lateral movement:** a compromised workload calls internal APIs not intended for it.
+3. **Credential leakage:** a shared API key is written into logs, images, environment variables, tickets, or config copies.
+4. **Eavesdropping or traffic tampering:** traffic across nodes/clusters/VPCs traverses infrastructure that is not unconditionally trusted.
+5. **Conflating user and service privileges:** a service holds valid credentials yet uses them to perform actions on behalf of a user beyond permitted scope.
+6. **Compromise at the identity issuer:** an attacker can request credentials for another workload if workload attestation is weak.
+7. **Over-broad trust:** a trusted CA issues certificates to many services, and the receiving system blindly accepts every certificate signed by that CA.
 
-Một thiết kế đúng phải xét cả **bảo vệ trên đường truyền**, **chứng minh danh tính** và **kiểm soát hành động ở service nhận**. Tường lửa, network policy và phân đoạn mạng vẫn hữu ích để giảm bề mặt tấn công, nhưng không thay thế xác thực danh tính workload.
+A sound design addresses **transport protection**, **identity proof**, and **action control at the receiving service**. Firewalls, network policies, and network segmentation remain useful for reducing attack surface, yet do not replace workload identity authentication.
 
-## 3. Phân biệt các khái niệm cốt lõi
+## 3. Distinguishing Core Concepts
 
-| Khái niệm | Câu hỏi giải quyết | Ví dụ |
+| Concept | Question Solved | Example |
 |---|---|---|
-| **Workload** | Thực thể đang thực thi là gì? | Pod `orders-api`, process Java `payment-service`. |
-| **Workload identity** | Thực thể đang chạy được nhận diện bằng tên đã được xác minh nào? | `spiffe://prod.example/ns/orders/sa/orders-api`. |
-| **Authentication (AuthN)** | Bên gọi có chứng minh được danh tính đó không? | Xác minh client certificate hoặc chữ ký JWT. |
-| **Authorization (AuthZ)** | Danh tính đã xác thực được thao tác gì với tài nguyên nào? | Chỉ `orders-api` được gọi `POST /internal/charge`. |
-| **TLS** | Kênh có được bảo vệ và server có được xác thực không? | Client xác minh certificate của server. |
-| **mTLS** | Cả client và server có được xác thực trong TLS handshake không? | Payment kiểm tra cert của Order, Order kiểm tra cert của Payment. |
-| **Service account** | Danh tính vận hành do nền tảng quản lý là gì? | Kubernetes `ServiceAccount` gắn với một Deployment. |
-| **Credential** | Bằng chứng nào giúp workload chứng minh danh tính? | Private key + X.509 cert, signed JWT. |
-| **Trust anchor** | Gốc tin cậy để xác minh bằng chứng là gì? | CA được chấp nhận, issuer/JWKS đáng tin cậy. |
-| **Principal** | Danh tính đã được hệ thống xác thực và dùng để đánh giá policy là gì? | URI SAN trong chứng chỉ hoặc subject đã xác minh trong token. |
+| **Workload** | What is the running entity? | Pod `orders-api`, Java process `payment-service`. |
+| **Workload identity** | Under what verified name is the running entity recognized? | `spiffe://prod.example/ns/orders/sa/orders-api`. |
+| **Authentication (AuthN)** | Can the caller prove that identity? | Verifying a client certificate or JWT signature. |
+| **Authorization (AuthZ)** | What actions may the authenticated identity perform on which resources? | Only `orders-api` may call `POST /internal/charge`. |
+| **TLS** | Is the channel protected and the server authenticated? | Client verifies the server's certificate. |
+| **mTLS** | Are both client and server authenticated in the TLS handshake? | Payment checks Order's cert; Order checks Payment's cert. |
+| **Service account** | What is the platform-managed operational identity? | Kubernetes `ServiceAccount` bound to a Deployment. |
+| **Credential** | What proof lets a workload demonstrate its identity? | Private key + X.509 cert, signed JWT. |
+| **Trust anchor** | What root of trust verifies the proof? | Accepted CA, trusted issuer/JWKS. |
+| **Principal** | What verified identity does the system use to evaluate policy? | URI SAN in a certificate or verified `sub` in a token. |
 
-**Không nên dùng tên DNS làm bằng chứng danh tính client.** DNS hỗ trợ định tuyến; danh tính phải được gắn với bằng chứng mật mã và quy trình cấp phát đáng tin cậy. Tương tự, “request đi qua mạng private” chỉ là thông tin đường đi, không phải xác thực.
+**Do not use DNS names as proof of client identity.** DNS assists routing; identity must be anchored to cryptographic proof and a trustworthy issuance process. Likewise, "request came over a private network" is merely path information, not authentication.
 
-Một bên có thể mang hai danh tính khác nhau: **workload identity** của Order Service và **end-user identity** của người đặt hàng. Không được trộn lẫn chúng. Khi Order Service đại diện người dùng gọi Payment, cần kiểm tra cả quyền service gọi Payment lẫn quyền người dùng thực hiện nghiệp vụ tương ứng, tùy contract.
+One party may carry two distinct identities: the **workload identity** of Order Service and the **end-user identity** of the ordering customer. Never conflate them. When Order Service calls Payment on behalf of a user, check both the service's right to call Payment and the user's right to perform the corresponding business action, per contract.
 
-## 4. mTLS hoạt động như thế nào?
+## 4. How Does mTLS Work?
 
-Trong TLS thông thường, client xác minh server certificate để giảm nguy cơ kết nối đến server giả. Trong **mTLS**, server còn yêu cầu client certificate và xác minh nó. Ở TLS 1.3, chi tiết các message handshake khác TLS 1.2, nhưng trách nhiệm xác minh hai chiều vẫn giống nhau.
+In standard TLS, the client verifies the server certificate to reduce the risk of connecting to an impostor server. In **mTLS**, the server also requests a client certificate and verifies it. In TLS 1.3, handshake message details differ from TLS 1.2, yet the bilateral verification responsibilities remain the same.
 
 ~~~text
 Order Service (client)                        Payment Service (server)
         |                                                |
         | -- ClientHello -------------------------------> |
         | <--------------- TLS handshake / server cert -- |
-        | -- Xác minh chain, SAN, hiệu lực của server --> |
-        | <--- Yêu cầu chứng chỉ client (mTLS) ---------- |
-        | -- Client cert + chứng minh có private key ---> |
+        | -- Verify server chain, SAN, validity --------> |
+        | <--- Request client certificate (mTLS) -------- |
+        | -- Client cert + proof of private key --------> |
         |                                                |
-        |     Hai bên xác minh trust chain, identity,     |
-        |     thuật toán và điều kiện chấp nhận           |
-        | <======== Kênh mã hóa đã thiết lập ============> |
+        |     Both sides verify trust chain, identity,    |
+        |     algorithms, and acceptance conditions       |
+        | <======== Encrypted channel established ======> |
         | -- POST /internal/charge ---------------------> |
-        | <---- Policy kiểm tra principal + action ------ |
+        | <---- Policy checks principal + action -------- |
         | <---------------- HTTP response --------------- |
 ~~~
 
-Trong thực tế handshake có thể được TLS library xử lý hoàn toàn; ứng dụng chỉ nhận connection sau khi thành công. Việc có TLS session **không đồng nghĩa** ứng dụng đã cấp quyền cho mọi API.
+In practice, the handshake can be handled completely by the TLS library; the application receives the connection only after success. Having a TLS session **does not mean** the application has authorized every API.
 
-Có ba kiểm tra khác nhau thường bị gộp nhầm:
+Three distinct checks are commonly conflated:
 
-1. **Chứng chỉ hợp lệ:** chain được ký bởi trust anchor được cho phép, chưa hết hạn và đáp ứng ràng buộc kỹ thuật phù hợp.
-2. **Danh tính đúng:** certificate thuộc đúng service dự kiến, ví dụ URI SAN có SPIFFE ID phù hợp, chứ không chỉ “một cert bất kỳ được CA này ký”.
-3. **Quyền đúng:** service đó được phép gọi route và operation cụ thể trong hoàn cảnh hiện tại.
+1. **Valid certificate:** the chain is signed by an allowed trust anchor, is not expired, and satisfies applicable technical constraints.
+2. **Expected identity:** the certificate belongs to the specific intended service—for example, a URI SAN with the matching SPIFFE ID—rather than merely "any cert signed by this CA".
+3. **Right permission:** that service is authorized to invoke the specific route and operation in the current context.
 
-Một trust store chấp nhận CA của toàn cluster mà không áp policy nguồn gọi có thể biến mọi workload có cert hợp lệ thành “người dùng được tin cậy” của API.
+A trust store accepting a cluster-wide CA without caller-source policies turns every workload holding a valid cert into a "trusted user" of the API.
 
-## 5. Thiết kế danh tính service
+## 5. Designing Service Identities
 
-Danh tính có tính ổn định theo **vai trò/khối lượng công việc** nên thường hữu ích hơn danh tính dựa vào IP hoặc tên Pod ngẫu nhiên. Ví dụ:
+Identities that remain stable by **role/workload** are generally far more useful than identities tied to IP addresses or random Pod names. For example:
 
 ~~~text
 spiffe://prod.example/ns/orders/sa/orders-api
@@ -113,73 +113,73 @@ spiffe://prod.example/ns/payment/sa/payment-api
 spiffe://prod.example/ns/inventory/sa/inventory-api
 ~~~
 
-Với SPIFFE, cấu trúc tổng quát là `spiffe://<trust-domain>/<workload-path>`; phần path do tổ chức và hệ thống cấp danh tính quản lý theo quy tắc nhất quán. URI ví dụ ở trên minh họa ánh xạ namespace và service account, không tự động được Kubernetes cấp chỉ vì đặt tên service account như vậy.
+With SPIFFE, the general structure is `spiffe://<trust-domain>/<workload-path>`; the path portion is governed by the organization and identity issuer under consistent rules. The example URIs above illustrate mapping namespaces and service accounts; Kubernetes does not issue them automatically simply by naming a service account that way.
 
-Thiết kế danh tính phải trả lời:
+Identity design must answer:
 
-- **Cái gì là một workload?** Mỗi deployment, mỗi service account, mỗi môi trường hay mỗi bản triển khai?
-- **Trust domain nào cấp danh tính?** Tách production khỏi development để tránh credential của môi trường thử nghiệm được dùng tại production.
-- **Ai được nhận identity nào?** Phải có workload attestation dựa trên thông tin nền tảng tin cậy, không cho ứng dụng tự khai nhận tên tùy ý.
-- **Identity được thay đổi khi nào?** Đổi tên workload, chuyển namespace, đổi service account, tách team hoặc chuyển cluster.
-- **Policy tham chiếu danh tính cụ thể nào?** Dùng principal có thể xác minh; tránh wildcard quá rộng.
-- **Có cần federation giữa trust domain không?** Cross-cluster, multi-cloud và external partner cần thêm cơ chế xác lập niềm tin liên miền.
+- **What constitutes a workload?** Each deployment, each service account, each environment, or each release?
+- **Which trust domain issues identities?** Separate production from development so test-environment credentials cannot be accepted in production.
+- **Who receives which identity?** Require workload attestation based on trusted platform metadata rather than letting applications self-declare arbitrary names.
+- **When does an identity change?** Renaming a workload, moving namespaces, changing service accounts, splitting teams, or migrating clusters.
+- **Which specific identity do policies reference?** Use verifiable principals; avoid overly broad wildcards.
+- **Is federation across trust domains needed?** Cross-cluster, multi-cloud, and external partners require explicit cross-domain trust establishment.
 
-Không nên trao cùng một identity cho mọi service chỉ để triển khai nhanh. Nếu Order, Payment và Reporting đều dùng `default` ServiceAccount với một quyền chung, việc audit và hạn chế di chuyển ngang trở nên khó khăn.
+Avoid giving every service the same identity simply to ship faster. If Order, Payment, and Reporting all share the `default` ServiceAccount with a single common role, auditing and containing lateral movement become difficult.
 
-## 6. Các hình thức cung cấp workload identity
+## 6. Forms of Workload Identity Provisioning
 
-### 6.1. X.509 certificate gắn với workload
+### 6.1. X.509 Certificate Bound to a Workload
 
-Workload có một private key và certificate chứa identity, được ký bởi CA đáng tin cậy. Khi kết nối mTLS, private key được dùng để chứng minh bên kết nối thực sự sở hữu credential; phía nhận xác minh chain, SAN và policy.
+A workload holds a private key and a certificate containing its identity, signed by a trusted CA. During an mTLS connection, the private key proves possession of the credential; the receiver validates the chain, SAN, and policy.
 
-**Ưu điểm:** xác thực kênh hai chiều, có thể dùng cho HTTP/gRPC và protocol dựa trên TLS; private key không nhất thiết rời khỏi môi trường runtime. **Hạn chế:** cần quản lý cấp cert, hạn sử dụng, phân phối trust bundle, cấu hình TLS và rotation.
+**Advantages:** mutual channel authentication, usable across HTTP/gRPC and TLS-based protocols; the private key does not need to leave the runtime environment. **Limitations:** requires managing certificate issuance, expiration, trust bundle distribution, TLS configuration, and rotation.
 
-Certificate chỉ hữu ích khi identity trong SAN và chain được ánh xạ đúng sang principal. Tên Common Name (CN) không nên được xem là cơ chế thay thế cho SAN trong thiết kế hiện đại.
+A certificate is only useful when the SAN identity and chain map accurately to a principal. Common Name (CN) must not be treated as a substitute for SAN in modern designs.
 
 ### 6.2. SPIFFE X.509-SVID
 
-SPIFFE định nghĩa định dạng danh tính workload. X.509-SVID là một certificate có SPIFFE ID dưới dạng URI SAN, đi kèm private key và trust bundle. Một hệ thống như SPIRE có thể cấp các SVID ngắn hạn dựa trên xác minh node và workload.
+SPIFFE defines a workload identity format. An X.509-SVID is a certificate carrying a SPIFFE ID in a URI SAN, paired with a private key and trust bundle. A system like SPIRE can issue short-lived SVIDs after attesting nodes and workloads.
 
 ~~~text
 Node / Agent attestation
          |
          v
-Workload identity issuer (ví dụ SPIRE Server)
+Workload identity issuer (e.g., SPIRE Server)
          |
          v
-Workload Agent hoặc local Workload API
+Workload Agent or local Workload API
          |
          v
-Workload nhận X.509-SVID + private key + trust bundle
+Workload receives X.509-SVID + private key + trust bundle
          |
          v
-Kết nối mTLS và xác minh SPIFFE ID
+mTLS connection and SPIFFE ID verification
 ~~~
 
-Điểm cần nhớ: **SPIFFE là đặc tả danh tính; SPIRE là một triển khai phổ biến**. Không nhất thiết dùng SPIRE để sử dụng tư duy identity cho workload. Nhiều service mesh tích hợp cơ chế cấp certificate theo cách riêng hoặc dựa trên các chuẩn tương thích.
+Key point to remember: **SPIFFE is the identity specification; SPIRE is a popular implementation**. You do not have to run SPIRE to adopt workload-identity design. Many service meshes integrate certificate issuance using their own or compatible standards.
 
-Một certificate có SPIFFE ID hợp lệ vẫn cần đối tác kiểm tra **đúng identity được phép**, không chỉ đúng trust domain.
+A certificate with a valid SPIFFE ID still requires the peer to verify the **specific permitted identity**, not merely the trust domain.
 
-### 6.3. JWT-SVID hoặc service-to-service JWT
+### 6.3. JWT-SVID or Service-to-Service JWT
 
-Một workload có thể dùng signed JWT thể hiện danh tính để gọi API. Bên nhận xác minh chữ ký và claims, rồi ánh xạ thành principal.
+A workload may present a signed JWT expressing its identity to call an API. The recipient verifies the signature and claims, then maps them to a principal.
 
-Các thông tin quan trọng thường gồm:
+Key fields usually include:
 
-- `iss`: issuer mà hệ thống nhận chủ động tin tưởng.
-- `sub`: danh tính workload, định danh ổn định theo hợp đồng.
-- `aud`: đối tượng nhận token, phải khớp API được gọi.
-- `exp` và `nbf`: thời điểm hết hạn và bắt đầu hiệu lực.
-- `iat`: thời điểm cấp, hữu ích cho kiểm tra tuổi token.
-- `kid` trong header: hỗ trợ chọn khóa xác minh từ một issuer đáng tin cậy; không biến một URL do client tự đưa thành nguồn khóa đáng tin.
+- `iss`: issuer actively trusted by the receiving system.
+- `sub`: workload identity, a stable identifier per contract.
+- `aud`: token target, which must match the called API.
+- `exp` and `nbf`: expiration and not-before timestamps.
+- `iat`: issuance time, useful for token age checks.
+- `kid` in header: helps select the verification key from a trusted issuer; never turn a client-supplied URL into a trusted key source.
 
-**JWT-SVID** là một loại token tuân theo hồ sơ SPIFFE, không đồng nhất với mọi JWT do nền tảng tùy ý phát hành. Token ký đúng nhưng sai issuer hoặc sai audience phải bị từ chối. JWT thường là **bearer credential**: ai sở hữu token trong hạn dùng có thể sử dụng nó nếu không áp thêm cơ chế proof-of-possession hoặc binding phù hợp. Vì vậy, cần bảo vệ token khỏi bị ghi log và tái sử dụng ngoài ý muốn.
+**JWT-SVID** is a token profile adhering to SPIFFE, not synonymous with arbitrary platform-issued JWTs. A validly signed token with the wrong issuer or wrong audience must be rejected. JWTs are typically **bearer credentials**: whoever possesses the token within its lifetime can use it unless additional proof-of-possession or binding controls are applied. Therefore, protect tokens from logging and unintended reuse.
 
-### 6.4. Kubernetes ServiceAccount token
+### 6.4. Kubernetes ServiceAccount Tokens
 
-Kubernetes có thể cung cấp token ràng buộc với ServiceAccount thông qua TokenRequest/projected volume. Token kiểu mới thường có thời hạn, audience và metadata ràng buộc khác với secret token lâu dài theo cách cũ. Một API bên ngoài Kubernetes chỉ nên chấp nhận token khi đã thiết lập tin cậy với issuer, xác minh claims và hiểu rõ vòng đời token.
+Kubernetes can supply tokens bound to a ServiceAccount via TokenRequest / projected volumes. Modern tokens carry bounded lifetimes, audiences, and binding metadata unlike legacy long-lived secret tokens. An API outside Kubernetes should accept such tokens only after establishing trust with the issuer, validating claims, and understanding token lifecycles.
 
-Ví dụ Pod gắn với một service account riêng và dùng projected token có audience hẹp:
+Example Pod bound to a dedicated service account using a narrow-audience projected token:
 
 ~~~yaml
 apiVersion: v1
@@ -213,100 +213,100 @@ spec:
               expirationSeconds: 3600
 ~~~
 
-Đây là cấu hình minh họa cho token được chiếu vào volume. `audience: payments.internal` **chỉ phù hợp** nếu verifier của Payment được cấu hình chấp nhận chính xác audience đó. Khi runtime xoay vòng token, ứng dụng phải đọc token mới theo cơ chế file phù hợp, không cache vĩnh viễn giá trị lúc startup. Deployment thực tế cần namespace, image và security policy riêng.
+This is an illustrative projected-volume token configuration. `audience: payments.internal` is **valid only** if Payment's verifier is configured to accept that exact audience. When the runtime rotates the token, the application must reload the new token via appropriate file-reading mechanisms rather than caching the startup value forever. Production deployments require their own namespaces, images, and security policies.
 
-**ServiceAccount token không tự tạo mTLS.** Nó có thể được dùng làm bằng chứng để đổi lấy credential ngắn hạn khác qua token exchange/workload identity federation, hoặc để gọi API có chính sách xác thực JWT tương ứng.
+**A ServiceAccount token does not automatically establish mTLS.** It can be used as an assertion to exchange for other short-lived credentials via token exchange/workload identity federation, or to call APIs enforcing matching JWT authentication policies.
 
-### 6.5. Workload identity federation với cloud IAM
+### 6.5. Workload Identity Federation with Cloud IAM
 
-Workload chạy trên Kubernetes hoặc một nền tảng khác có thể dùng credential do nền tảng phát hành để đổi lấy access token ngắn hạn của cloud provider, tránh lưu cloud access key dài hạn. Mô hình khái quát:
+A workload running on Kubernetes or another platform can exchange platform-issued credentials for short-lived cloud provider access tokens, avoiding static long-lived cloud access keys. General pattern:
 
 ~~~text
 Pod/VM workload
-  -> token hoặc assertion từ issuer tin cậy
+  -> token or assertion from trusted issuer
   -> Security Token Service / IAM federation
-  -> token ngắn hạn có phạm vi, audience và role phù hợp
-  -> API cloud
+  -> short-lived token with appropriate scope, audience, and role
+  -> Cloud API
 ~~~
 
-Quy tắc quan trọng là ràng buộc chặt **issuer + subject + audience + điều kiện role**. Không coi tất cả token cùng issuer là có cùng quyền. Tài khoản cloud có thể được gán cho workload cụ thể; identity của Pod chưa chắc chính là principal trong cloud, vì còn bước trao đổi và ánh xạ.
+The critical rule is tightly binding **issuer + subject + audience + role conditions**. Never treat all tokens from the same issuer as having identical rights. Cloud accounts/roles can be assigned per workload; the Pod identity is not necessarily identical to the cloud principal, because an exchange and mapping step sits between them.
 
-## 7. Workload identity và mTLS bổ sung cho nhau thế nào?
+## 7. How Do Workload Identity and mTLS Complement Each Other?
 
-| Phương án | Xác minh bên gọi | Bảo mật kênh | Điểm cần lưu ý |
+| Approach | Caller Verification | Channel Security | Key Points to Watch |
 |---|---|---|---|
-| Chỉ IP allowlist | Phụ thuộc địa chỉ mạng | Không có nếu không bật TLS | IP không chứng minh workload, dễ sai trong cluster động. |
-| TLS một chiều + shared API key | Server qua TLS; client qua key dùng chung | Có | Key bị lộ có thể mạo danh nhiều caller; khó phân quyền và rotation. |
-| TLS một chiều + JWT workload | Client qua token, server qua cert | Có | Phải kiểm tra issuer, signature, audience, hạn dùng, policy; bearer token có thể bị đánh cắp. |
-| mTLS với identity trong client cert | Cả hai qua TLS certificate | Có | Cần validate SAN/principal, cấp quyền, rotation và trust bundle. |
-| mTLS + JWT/user token | Cả kênh và danh tính token theo hợp đồng | Có | Hai bằng chứng phục vụ lớp mục tiêu khác nhau; tránh giả định chúng luôn cùng principal. |
-| Service mesh tự quản mTLS | Proxy hai phía xác thực workload | Có giữa các proxy | Ứng dụng cần tin tưởng đúng proxy và identity context; phải bảo vệ khoảng giữa proxy và app. |
+| IP allowlist only | Depends on network address | None unless TLS is enabled | IPs do not prove workload identity and break easily in dynamic clusters. |
+| One-way TLS + shared API key | Server via TLS; client via shared key | Yes | A leaked key lets an attacker impersonate many callers; hard to scope and rotate. |
+| One-way TLS + workload JWT | Client via token, server via cert | Yes | Must verify issuer, signature, audience, expiry, policy; bearer tokens can be stolen. |
+| mTLS with identity in client cert | Both via TLS certificates | Yes | Requires SAN/principal validation, authorization, rotation, and trust bundles. |
+| mTLS + JWT/user token | Both channel and token identity per contract | Yes | Two proofs serve different layers; avoid assuming they always share one principal. |
+| Service mesh-managed mTLS | Bilateral proxies authenticate workloads | Yes between proxies | Apps must trust only the right proxy and identity context; protect the proxy-to-app hop. |
 
-Không có lựa chọn “mTLS hoặc workload identity” theo nghĩa loại trừ lẫn nhau. mTLS thường **sử dụng workload identity được biểu diễn bằng certificate**. Ngược lại, workload identity cũng có thể được chứng minh bằng token trên kênh TLS một chiều.
+There is no mutually exclusive choice between "mTLS or workload identity". mTLS commonly **uses a workload identity expressed in a certificate**. Conversely, workload identity can also be proved via tokens over one-way TLS.
 
-Chọn cách triển khai theo yêu cầu hệ thống: giao thức, việc kiểm soát client/server, độ nhạy dữ liệu, số service, hạ tầng cấp credential và khả năng vận hành.
+Choose the implementation based on system requirements: protocols, client/server control, data sensitivity, service count, credential issuance infrastructure, and operational capacity.
 
-## 8. Vòng đời của credential: từ cấp phát đến thu hồi
+## 8. Credential Lifecycle: From Provisioning to Revocation
 
-Một hệ thống xác thực phải vận hành được cả khi workload được tạo mới, đổi Pod, đổi node, lỗi mạng hoặc bị xâm nhập.
+An authentication system must operate reliably through workload creation, Pod restarts, node changes, network faults, and compromises.
 
-### 8.1. Bootstrap: workload ban đầu chứng minh mình là ai?
+### 8.1. Bootstrap: How Does a Workload Initially Prove Who It Is?
 
-Đây là điểm bắt đầu của chuỗi tin cậy. Một workload chưa có certificate không thể tự tuyên bố “tôi là Payment Service” rồi xin CA cấp cert cho tên đó.
+This is the root of the trust chain. A workload lacking a certificate cannot simply declare "I am Payment Service" and ask a CA to mint a cert for that name.
 
-Cơ chế cấp phát thường dựa trên **workload attestation**:
+Issuance typically relies on **workload attestation**:
 
-1. Nền tảng tạo workload với metadata được quản trị, ví dụ cluster, namespace, service account, node.
-2. Agent/issuer xác minh bằng chứng được tạo từ nền tảng, không chỉ một chuỗi text do ứng dụng gửi.
-3. Policy ánh xạ bằng chứng hợp lệ sang một workload identity xác định.
-4. Issuer cấp certificate/token thời hạn ngắn và phân phối tới workload qua kênh được kiểm soát.
-5. Workload dùng credential để xác thực với peer; peer kiểm tra trust bundle và identity.
+1. The platform launches the workload with managed metadata, such as cluster, namespace, service account, and node.
+2. An agent/issuer verifies platform-generated evidence rather than a plain text string sent by the app.
+3. Policy maps valid evidence to a specific workload identity.
+4. The issuer mints a short-lived certificate/token and delivers it to the workload over a controlled channel.
+5. The workload uses the credential to authenticate to peers; peers verify the trust bundle and identity.
 
-Rủi ro nằm ở việc **cấp nhầm identity ngay từ đầu**. Nếu bất kỳ Pod nào cũng có thể gắn service account đặc quyền hoặc giả mạo chứng cứ node, TLS handshake có đúng chuẩn vẫn không bảo đảm người gọi là workload được mong đợi.
+The risk lies in **issuing the wrong identity at the start**. If any Pod can attach a privileged service account or spoof node attestation evidence, a textbook TLS handshake still fails to guarantee the caller is the expected workload.
 
-### 8.2. Lưu giữ private key và token
+### 8.2. Protecting Private Keys and Tokens
 
-- Hạn chế secret tồn tại trên image, Git, CI log, crash dump hoặc đường dẫn world-readable.
-- Cấp credential riêng theo workload; không dùng một private key chung cho toàn cluster.
-- Dùng volume/secret manager/agent có quyền truy cập tối thiểu, ưu tiên credential được xoay vòng tự động.
-- Với private key, bảo vệ file permission và tiến trình có thể đọc; với HSM/KMS/TPM, cân nhắc cơ chế ký mà khóa không xuất ra nếu nền tảng hỗ trợ.
-- Không xuất token, Authorization header, private key hay full certificate chain nhạy cảm vào application log.
-- Kiểm soát quyền debug/exec vào Pod và quyền đọc mounted credential; một container bị xâm nhập thường có thể sử dụng credential mà nó đang được cấp.
+- Keep secrets out of images, Git, CI logs, crash dumps, and world-readable paths.
+- Issue separate credentials per workload; never share one private key cluster-wide.
+- Use volumes/secret managers/agents with least-privilege access, favoring automatically rotated credentials.
+- For private keys, restrict file permissions and readable processes; with HSM/KMS/TPM, consider signing without exporting the key where supported.
+- Never log tokens, `Authorization` headers, private keys, or sensitive certificate material in application logs.
+- Restrict `exec`/debug access to Pods and read access to mounted credentials; a compromised container can generally use whatever credentials are mounted into it.
 
-### 8.3. Rotation và hết hạn
+### 8.3. Rotation and Expiration
 
-Credential ngắn hạn giảm thời gian khai thác nếu bị lộ, nhưng tăng yêu cầu độ tin cậy của issuer và rotation. Cần bảo đảm:
+Short-lived credentials reduce exposure duration upon compromise, but raise reliability requirements on the issuer and rotation pipeline. Ensure:
 
-- Certificate/token mới xuất hiện **trước** khi phiên bản cũ hết hạn.
-- TLS client/server và pool kết nối dùng credential mới theo đúng cách thư viện hỗ trợ. Không mặc định cập nhật file sẽ tự làm mọi connection nhận cert mới.
-- Trust bundle có khoảng chồng lấn khi thay CA, sau đó loại bỏ gốc cũ có kiểm soát.
-- Monitoring có metric/cảnh báo cho `certificate_expiry_seconds`, token refresh error, issuer availability và handshake failure.
-- Kịch bản issuer tạm thời không hoạt động có chính sách rõ: dùng credential còn hiệu lực trong khoảng cho phép, **không bỏ qua xác minh**.
+- New certificates/tokens appear **before** old versions expire.
+- TLS clients/servers and connection pools reload new credentials as supported by their libraries. Never assume updating a file on disk automatically updates existing connections.
+- Trust bundles maintain an overlap window during CA rotation before controlled removal of the old root.
+- Monitoring tracks metrics/alerts for `certificate_expiry_seconds`, token refresh errors, issuer availability, and handshake failures.
+- Temporary issuer outage behavior has an explicit policy: keep using still-valid credentials within bounds, **never skip verification**.
 
-### 8.4. Thu hồi
+### 8.4. Revocation
 
-Với cert ngắn hạn, thời gian sống ngắn là biện pháp giới hạn phơi nhiễm nhưng **không phải thu hồi tức thì**. Có thể cần thu hồi trust, điều chỉnh authorization policy, cô lập workload bị xâm nhập hoặc ngừng issuer cấp credential mới. Các cơ chế CRL/OCSP có thể hỗ trợ ở một số PKI, song phải biết thực tế client/proxy có kiểm tra hay không. Với JWT, token đã phát hành thường vẫn dùng được tới khi hết hạn nếu verifier chỉ kiểm tra chữ ký; yêu cầu vô hiệu hóa ngay cần chiến lược riêng như revocation, denylist, short TTL hoặc kiểm tra trạng thái bổ sung.
+With short-lived certificates, short lifetimes limit exposure but **do not constitute immediate revocation**. You may need to revoke trust, adjust authorization policies, isolate compromised workloads, or stop the issuer from minting new credentials. CRL/OCSP mechanisms can help in some PKIs, though you must know whether clients/proxies actually check them. For JWTs, issued tokens generally remain valid until expiry if verifiers only check signatures; immediate invalidation requires dedicated strategies such as revocation, denylists, short TTLs, or extra state checks.
 
-## 9. Luồng xác thực một lời gọi Order → Payment
+## 9. Authentication Flow for an Order → Payment Call
 
-Thiết kế ví dụ:
+Example design:
 
 ~~~text
-[1] Order Pod/sidecar có identity:
+[1] Order Pod/sidecar holds identity:
     spiffe://prod.example/ns/orders/sa/orders-api
 
-[2] Payment Pod/sidecar có identity:
+[2] Payment Pod/sidecar holds identity:
     spiffe://prod.example/ns/payment/sa/payment-api
 
-[3] Order gọi payments.internal qua TLS/mTLS.
+[3] Order calls payments.internal over TLS/mTLS.
 
-[4] Order xác minh server certificate:
-    chain + validity + tên/identity Payment mong đợi.
+[4] Order verifies server certificate:
+    chain + validity + expected Payment name/identity.
 
-[5] Payment xác minh client certificate:
-    chain + validity + identity Order.
+[5] Payment verifies client certificate:
+    chain + validity + Order identity.
 
-[6] Payment chuyển identity đã xác minh thành principal.
+[6] Payment maps the verified identity to a principal.
 
 [7] Policy:
     principal = orders-api
@@ -314,41 +314,41 @@ Thiết kế ví dụ:
     path      = /internal/charge
     action    = allow
 
-[8] Service thực hiện kiểm tra nghiệp vụ: order hợp lệ,
-    quyền của user/tenant, idempotency, hạn mức...
+[8] Service enforces business checks: valid order,
+    user/tenant permissions, idempotency, limits...
 ~~~
 
-**Authentication không cấp quyền tự động cho hành động nghiệp vụ.** Một Order Service được phép tạo yêu cầu thu tiền không có nghĩa nó được phép truy cập báo cáo tài chính, đọc toàn bộ thông tin thẻ hay thực hiện hoàn tiền.
+**Authentication does not automatically grant business-level authorization.** Permitting Order Service to initiate a charge request does not entitle it to read financial reports, retrieve full card details, or issue refunds.
 
-Ở bước [4], tùy giao thức, xác minh server có thể dựa trên DNS SAN của service hoặc SPIFFE ID với trust bundle phù hợp. Cần định nghĩa chính xác expected identity; chấp nhận mọi cert từ một CA thường không đủ.
+At step [4], depending on the protocol, server verification may rely on the service's DNS SAN or SPIFFE ID with an appropriate trust bundle. Define expected identities precisely; accepting any cert from a CA is rarely sufficient.
 
-Ở bước [7], policy phải dùng principal do mTLS/JWT verifier tạo, **không đọc trực tiếp tên do caller tự gửi trong header tùy ý**.
+At step [7], policies must evaluate the principal produced by the mTLS/JWT verifier, **never reading caller-supplied names from arbitrary headers**.
 
-## 10. Đặt authorization policy sau khi đã xác thực
+## 10. Enforcing Authorization Policies After Authentication
 
-Một policy có thể viết theo tư duy “chỉ cho phép quan hệ giao tiếp được khai báo”:
+A policy can be written on a "permit only declared communication relationships" model:
 
-| Caller identity | Resource/operation | Quyết định |
+| Caller Identity | Resource / Operation | Decision |
 |---|---|---|
-| `spiffe://prod.example/ns/orders/sa/orders-api` | `POST /internal/charge` | Cho phép khi nghiệp vụ hợp lệ |
-| `spiffe://prod.example/ns/orders/sa/orders-api` | `GET /internal/payments/export` | Từ chối |
-| `spiffe://prod.example/ns/reporting/sa/reporting-api` | `GET /internal/payments/summary` | Cho phép nếu thuộc vai trò báo cáo |
-| `spiffe://prod.example/ns/inventory/sa/inventory-api` | `POST /internal/charge` | Từ chối |
-| Không xác thực | Mọi API nội bộ bảo vệ | Từ chối |
+| `spiffe://prod.example/ns/orders/sa/orders-api` | `POST /internal/charge` | Allow when business checks pass |
+| `spiffe://prod.example/ns/orders/sa/orders-api` | `GET /internal/payments/export` | Deny |
+| `spiffe://prod.example/ns/reporting/sa/reporting-api` | `GET /internal/payments/summary` | Allow if within reporting role |
+| `spiffe://prod.example/ns/inventory/sa/inventory-api` | `POST /internal/charge` | Deny |
+| Unauthenticated | Any protected internal API | Deny |
 
-Cần tách ba lớp chính sách:
+Separate three policy layers:
 
-1. **Transport authentication:** kết nối được chấp nhận nếu chứng minh danh tính hợp lệ.
-2. **Service-to-service authorization:** danh tính caller nào được gọi API/phương thức nào.
-3. **Business authorization:** user, tenant, order, tài khoản, số tiền và trạng thái nghiệp vụ có cho phép hành động không.
+1. **Transport authentication:** connections are accepted only when proving valid identity.
+2. **Service-to-service authorization:** which caller identity may invoke which API/method.
+3. **Business authorization:** whether the user, tenant, order, account, amount, and business state permit the action.
 
-Ví dụ Order Service có quyền gọi Payment Service, nhưng một user chỉ có quyền trên đơn hàng thuộc tenant của họ. Nếu chỉ dựa vào quyền workload, kẻ tấn công lợi dụng endpoint của Order có thể yêu cầu Order làm “người đại diện có đặc quyền”, tạo lỗi **confused deputy**.
+For instance, Order Service may be allowed to call Payment Service, yet a user only has rights on orders within their own tenant. Relying solely on workload permissions lets an attacker abuse an Order endpoint to turn Order into a "privileged proxy", creating a **confused deputy** vulnerability.
 
-Chính sách tốt mặc định từ chối, được version-control và được kiểm thử như logic nghiệp vụ. Tránh whitelist tên service theo regex rộng hoặc suy ra quyền chỉ vì service nằm cùng namespace.
+Good policies default to deny, are version-controlled, and are tested like business logic. Avoid broad regex service-name allowlists or inferring permissions just because services share a namespace.
 
-## 11. Triển khai mTLS qua service mesh
+## 11. Implementing mTLS via a Service Mesh
 
-Service mesh có thể cung cấp certificate, TLS handshake, identity propagation, policy và telemetry ở data plane. Ứng dụng tập trung vào nghiệp vụ, proxy chịu trách nhiệm nhiều thao tác bảo mật transport.
+A service mesh can handle certificates, TLS handshakes, identity propagation, policies, and telemetry at the data plane. Applications focus on business logic while proxies manage transport security mechanics.
 
 ~~~text
 Order App
@@ -360,7 +360,7 @@ Order Proxy -- mTLS [X.509 workload cert] --> Payment Proxy
                                              Payment App
 ~~~
 
-Ví dụ minh họa với Istio: ràng buộc traffic vào Payment namespace dùng STRICT mTLS và cho phép đúng workload gọi API charge. Phiên bản API/resource cần đối chiếu với mesh đang vận hành trước khi áp dụng.
+Illustrative example with Istio: enforce STRICT mTLS on traffic entering the Payment namespace and permit only the right workload to call the charge API. Verify API/resource versions against the running mesh before applying.
 
 ~~~yaml
 apiVersion: security.istio.io/v1
@@ -393,22 +393,22 @@ spec:
             paths: ["/internal/charge"]
 ~~~
 
-**Hiểu giới hạn của ví dụ:**
+**Understand the limits of this example:**
 
-- `STRICT` yêu cầu traffic mesh phù hợp mTLS tại phạm vi policy. Chuyển từ plaintext sang STRICT mà chưa di chuyển mọi caller có thể làm gián đoạn dịch vụ.
-- Principal ví dụ theo dạng SPIFFE-like identity dùng trong Istio; giá trị trust domain và service account phải đúng với cluster thực tế.
-- Policy `ALLOW` giới hạn theo selector, principal và route đã khai báo; workload/route khác trong selector không tự có quyền nếu không được match. Chính sách khác đồng thời tồn tại có thể ảnh hưởng kết quả và phải được xét cùng.
-- Những policy method/path yêu cầu proxy nhìn thấy HTTP L7; với TCP thô hoặc traffic không phân tích HTTP, phải chọn khả năng và policy phù hợp.
-- Proxy có thể kết thúc TLS trước khi giao tiếp qua loopback với app; cần bảo vệ ranh giới app ↔ proxy, không giả định toàn bộ byte từ mạng tới logic app đều được mã hóa cùng một session TLS.
-- Ingress, egress, job, health probe và third-party client có thể có đường đi khác; phải đưa chúng vào kế hoạch migration.
+- `STRICT` requires mesh traffic within policy scope to use mTLS. Flipping from plaintext to STRICT before migrating all callers can disrupt services.
+- Example principals use Istio's SPIFFE-like identity format; trust domain and service account values must match the real cluster.
+- An `ALLOW` policy restricts by declared selector, principal, and route; other workloads/routes matching the selector receive no access unless matched. Concurrent policies also affect outcomes and must be evaluated together.
+- Method/path policies require the proxy to inspect L7 HTTP; for raw TCP or unparsed traffic, choose compatible capabilities and policies.
+- Proxies may terminate TLS before speaking over loopback to the app; protect the app ↔ proxy boundary rather than assuming every byte from network to app logic stays inside one TLS session.
+- Ingress, egress, jobs, health probes, and third-party clients may follow different paths and must be accounted for in the migration plan.
 
-Khi mesh báo `source.principal`, ứng dụng chỉ nên tin giá trị nếu nó đến từ proxy đã được bảo vệ và không thể bị client tự gán, ví dụ qua kết nối nội bộ an toàn và header đã được proxy loại bỏ/ghi đè có kiểm soát. Nếu ứng dụng có đường truy cập bypass proxy, cơ chế tin tưởng header có thể bị phá.
+When a mesh exposes `source.principal`, the application should trust that value only if it originates from a protected proxy and cannot be forged by clients—e.g., over secure local channels with headers stripped/overwritten under proxy control. If the application has traffic paths bypassing the proxy, header-based identity trust can be defeated.
 
-## 12. Ứng dụng tự xử lý mTLS không qua mesh
+## 12. Applications Handling mTLS Without a Mesh
 
-Khi không dùng service mesh, chính HTTP/gRPC server và client cần quản lý TLS.
+Without a service mesh, the HTTP/gRPC server and client themselves manage TLS.
 
-Ví dụ Spring Boot Servlet server bật client-certificate authentication (chỉ minh họa cơ chế, certificate và truststore phải được cấp ngoài ứng dụng):
+Illustrative Spring Boot Servlet server enabling client-certificate authentication (demonstrates mechanism only; certificates and truststores must be provisioned externally):
 
 ~~~yaml
 server:
@@ -424,17 +424,17 @@ server:
     client-auth: need
 ~~~
 
-**Không đặt mật khẩu thật trong file cấu hình hoặc repository.** Các giá trị ở đây chỉ là placeholder minh họa; triển khai thật cần secret injection/secret manager và cơ chế xoay vòng phù hợp. `client-auth: need` yêu cầu certificate phía client ở TLS layer, nhưng không thay thế policy kiểm tra **danh tính trong SAN** và **quyền gọi API**.
+**Never place real passwords in configuration files or repositories.** Values shown here are illustrative placeholders; real deployments require secret injection/secret managers and rotation. `client-auth: need` enforces a client certificate at the TLS layer, yet does not replace policy checks on **SAN identity** and **API permissions**.
 
-Trong một ứng dụng Servlet, nơi đã được TLS connector xác minh certificate client, có thể có certificate chain trong request attribute `jakarta.servlet.request.X509Certificate`. Không nên tự viết một “certificate verifier” dựa trên các header tên cert do HTTP client gửi; dùng trust manager và certificate path validation của nền tảng. Sau khi TLS thành công, đọc SAN đã được xác minh để ánh xạ sang principal và áp authorization policy.
+In a Servlet application where the TLS connector has already verified the client certificate, the certificate chain is available in request attribute `jakarta.servlet.request.X509Certificate`. Never write a custom "certificate verifier" from HTTP headers carrying cert names sent by clients; rely on the platform's trust manager and certificate path validation. Once TLS succeeds, extract the verified SAN to map to a principal and apply authorization policies.
 
-Ví dụ phác thảo cách tách vai trò của các component:
+Illustrative sketch separating component responsibilities:
 
 ~~~java
-// Khung logic, không phải trình xác minh X.509 tự viết.
+// Logic sketch, not a hand-rolled X.509 verifier.
 void authorizeCharge(VerifiedPeer peer, HttpRequestView request) {
-    // VerifiedPeer chỉ được tạo bởi TLS/identity middleware đã
-    // xác minh chain, hạn hiệu lực và URI SAN theo trust policy.
+    // VerifiedPeer is created only by TLS/identity middleware that
+    // verified chain, validity window, and URI SAN against trust policy.
     if (!peer.spiffeId().equals(
             "spiffe://prod.example/ns/orders/sa/orders-api")) {
         throw new AccessDeniedException("caller is not orders-api");
@@ -445,45 +445,45 @@ void authorizeCharge(VerifiedPeer peer, HttpRequestView request) {
         throw new AccessDeniedException("operation not allowed");
     }
 
-    // Sau AuthZ của service vẫn phải kiểm tra user/tenant/order.
+    // After service AuthZ, still verify user/tenant/order.
 }
 ~~~
 
-Ở phía client, cần **cả key material và trust material**:
+On the client side, **both key material and trust material** are needed:
 
-- KeyManager chứng minh client identity bằng private key + client certificate.
-- TrustManager xác minh server chain.
-- Kiểm tra expected server name/identity theo contract và không tắt hostname verification.
-- Cấu hình connection pool và TLS session resumption sao cho rotation không khiến credential cũ tồn tại ngoài chính sách.
-- Hạn chế thư viện hoặc code custom TLS; không dùng “trust all certificates” khi gặp lỗi handshake.
+- `KeyManager` proves client identity using private key + client certificate.
+- `TrustManager` verifies the server chain.
+- Verify the expected server name/identity per contract and never disable hostname verification.
+- Configure connection pools and TLS session resumption so rotation does not keep stale credentials alive beyond policy.
+- Avoid custom TLS code; never install "trust all certificates" to work around handshake errors.
 
-Nếu triển khai mTLS tại API gateway, cần xác định rõ phía backend có tin danh tính đã xác minh của client/gateway hay vẫn yêu cầu mTLS thêm một hop. **TLS kết thúc ở gateway không tự chứng minh danh tính của caller ở đoạn kết nối sau gateway**.
+If mTLS terminates at an API gateway, clarify whether the backend trusts the gateway's verified identity or also requires mTLS on the hop behind the gateway. **TLS terminating at a gateway does not by itself prove caller identity on connections behind the gateway**.
 
-## 13. Xác thực bằng JWT workload trên TLS một chiều
+## 13. Authenticating with Workload JWTs Over One-Way TLS
 
-Đôi khi service-to-service API chỉ hỗ trợ OAuth/JWT và TLS một chiều. Cách này vẫn có thể dùng workload identity nếu token được cấp và xác minh đúng.
+Sometimes service-to-service APIs support only OAuth/JWT and one-way TLS. This pattern can still enforce workload identity if tokens are properly issued and verified.
 
 ~~~text
 Order workload
-  -> nhận/đổi token có aud=payment-api
+  -> acquire/exchange token with aud=payment-api
   -> HTTPS Authorization: Bearer <token>
   -> Payment:
-       kiểm tra TLS server identity ở client
-       xác minh issuer + chữ ký token + thời gian + audience
-       ánh xạ subject thành service principal
-       kiểm tra quyền gọi endpoint
+       client checks TLS server identity
+       verify issuer + token signature + timestamps + audience
+       map subject to service principal
+       verify endpoint call permissions
 ~~~
 
-Bên nhận phải xác minh ít nhất:
+The receiver must verify at least:
 
-1. Chữ ký hợp lệ từ khóa được cấu hình cho issuer đáng tin cậy.
-2. `iss` chính xác; không chấp nhận issuer ngoài danh sách cho phép.
-3. `aud` khớp tài nguyên nhận, ngăn token dùng cho Inventory bị chuyển sang Payment.
-4. `exp`, `nbf`, clock skew hợp lý và thuật toán ký được phép.
-5. `sub`/claim identity đáng tin theo issuer và contract, không suy từ token chưa xác minh.
-6. Scope/role/permission phù hợp với method và resource sau khi đã xác thực.
+1. Valid signature from keys configured for a trusted issuer.
+2. Exact `iss`; reject issuers outside the allowlist.
+3. `aud` matching the receiving resource, preventing tokens meant for Inventory from being replayed at Payment.
+4. `exp`, `nbf`, reasonable clock skew, and allowed signing algorithms.
+5. Trusted `sub`/identity claim per issuer and contract, never inferred from an unverified token.
+6. Scope/role/permission matching the method and resource after authentication.
 
-Ví dụ các claim minh họa:
+Illustrative claims example:
 
 ~~~json
 {
@@ -496,44 +496,44 @@ Ví dụ các claim minh họa:
 }
 ~~~
 
-Thời gian epoch trong ví dụ chỉ là dữ liệu minh họa; client phải dùng token issuer cấp thực sự. Cần tránh “decode JWT rồi tin claims” khi chưa xác minh chữ ký; thư viện chỉ parse payload không đồng nghĩa đã authenticate.
+Epoch timestamps in the example are illustrative only; clients must use real issuer-minted tokens. Avoid "decoding a JWT and trusting claims" without verifying its signature; merely parsing payload JSON is not authentication.
 
-Trên Spring Security Resource Server, cấu hình issuer hỗ trợ xác thực JWT theo issuer đã tin; nhưng **audience và service-specific authorization** thường phải được cấu hình/kiểm tra tường minh theo policy API. Không coi việc JWT có chữ ký hợp lệ là đủ quyền gọi mọi endpoint.
+In Spring Security Resource Server, configuring an issuer handles JWT verification against trusted keys; however, **audience and service-specific authorization** typically must be configured/checked explicitly per API policy. Never treat a validly signed JWT as sufficient permission to call every endpoint.
 
-Với API có rủi ro cao, cân nhắc token ngắn hạn, token exchange với audience hẹp và các cơ chế chống tái sử dụng phù hợp. mTLS và JWT có thể được dùng cùng nhau: mTLS chứng minh identity của peer trong kênh, JWT thể hiện delegated identity hoặc scope theo contract. Khi phối hợp, cần chỉ rõ mối quan hệ được phép giữa peer identity và token subject.
+For high-risk APIs, consider short-lived tokens, narrow-audience token exchange, and appropriate replay protections. mTLS and JWT can be combined: mTLS proves the channel peer identity while the JWT conveys delegated identity or scoped claims per contract. When combined, specify the permitted relationship between the peer identity and token subject.
 
-## 14. Identity của service khác identity của người dùng
+## 14. Service Identity Differs from User Identity
 
-Một request có thể có hai tầng:
+A single request can involve two layers:
 
 ~~~text
 User A
-  -- access token của User A --> API Gateway
-  -- request context --> Order Service (identity Order)
-  -- mTLS/JWT workload --> Payment Service
+  -- User A's access token --> API Gateway
+  -- request context --> Order Service (Order identity)
+  -- mTLS/workload JWT --> Payment Service
 ~~~
 
-Bốn câu hỏi độc lập cần được trả lời:
+Four independent questions must be answered:
 
-1. Gateway đã xác thực user A bằng cách nào?
-2. Order có được phép gọi Payment không?
-3. Payment có nhận đúng và có thể tin user context hoặc delegated token không?
-4. User A có quyền trả tiền cho order, tenant và phương thức thanh toán này không?
+1. How did the Gateway authenticate user A?
+2. Is Order permitted to call Payment?
+3. Does Payment receive valid, trustworthy user context or a delegated token?
+4. Is user A authorized to pay for this order, tenant, and payment method?
 
-Đừng mặc định forward raw user access token tới mọi service; token có thể có audience sai và phạm vi quá rộng. Có thể dùng token exchange hoặc delegated token chỉ dành cho Payment, với phạm vi, audience và lifetime phù hợp. Nếu truyền user claims trong internal headers, chỉ tin headers được set bởi một gateway/proxy đáng tin, đã xóa giá trị do client tự gửi và bảo vệ hop tiếp theo.
+Do not blindly forward raw user access tokens to every service; a token may have the wrong audience and excessive scope. Use token exchange or a delegated token minted specifically for Payment, with matching scope, audience, and lifetime. If passing user claims in internal headers, trust headers only when set by a trusted gateway/proxy that strips client-sent values and protects subsequent hops.
 
-Sai lầm thường gặp là nghĩ: “Payment đã xác thực Order bằng mTLS, vậy mọi payment do Order gửi đều hợp lệ”. Workload authentication chỉ xác định caller; nó không thay thế kiểm soát quyền của người dùng và các invariant nghiệp vụ.
+A common mistake is thinking: "Payment authenticated Order via mTLS, so every payment sent by Order is valid". Workload authentication identifies the caller; it does not replace user authorization or business invariants.
 
-## 15. Thiết kế trust domain và giao tiếp đa cluster
+## 15. Designing Trust Domains and Multi-Cluster Communication
 
-Trong một cluster đơn, nhiều hệ thống chọn một trust domain cho workloads. Khi có nhiều cluster, nhiều vùng hoặc nhiều cloud, cần phân biệt:
+Within a single cluster, many systems choose one trust domain for workloads. Across multiple clusters, regions, or clouds, distinguish:
 
-- **Cùng trust domain:** có thể chia sẻ cơ sở tin cậy/issuer đã được quản trị; vẫn phải xác minh principal cụ thể.
-- **Trust domain riêng biệt:** cần federation hoặc cơ chế tin cậy liên miền rõ ràng, kèm policy ánh xạ danh tính được phép.
-- **Production và staging:** nên giảm khả năng credential staging được tin như production.
-- **Partner/external service:** thường cần boundary riêng, gateway, mutual auth hoặc token federation với điều kiện cụ thể; không tự đưa trust root của partner vào toàn bộ mesh.
+- **Same trust domain:** may share governed trust anchors/issuers; still verify specific principals.
+- **Separate trust domains:** require explicit federation or cross-domain trust mechanisms with identity-mapping allowlists.
+- **Production vs. staging:** minimize any chance staging credentials could be trusted in production.
+- **Partner/external services:** typically require separate boundaries, gateways, mutual auth, or scoped token federation; never import a partner's trust root across the entire mesh.
 
-Ví dụ:
+Example:
 
 ~~~text
 prod.example               partner.example
@@ -543,28 +543,28 @@ Order Service ------------> Partner Gateway
      +---- federation / gateway trust policy ----+
 ~~~
 
-Federation không có nghĩa mọi principal của bên kia có quyền. Hệ thống cần quy tắc “chỉ identity X từ trust domain Y được gọi operation Z”. Nếu chấp nhận trust bundle mới quá rộng, vùng bị xâm nhập ở một domain có thể trở thành đường truy cập trái phép vào domain còn lại.
+Federation does not mean every principal from the peer domain holds permissions. Enforce rules such as "only identity X from trust domain Y may call operation Z". Trusting an overly broad bundle turns a compromise in one domain into unauthorized access across the other.
 
-## 16. Quan hệ giữa mTLS, NetworkPolicy, RBAC và Zero Trust
+## 16. Relationship Between mTLS, NetworkPolicy, RBAC, and Zero Trust
 
-**mTLS không thay thế mọi lớp phòng vệ:**
+**mTLS does not replace other defensive layers:**
 
-- **NetworkPolicy/firewall:** giảm phạm vi kết nối khả dĩ; một workload không cần gọi database thì nên bị chặn cả đường mạng.
-- **Workload identity + AuthN:** xác minh danh tính thật của peer.
-- **Service authorization:** cho phép đúng cặp service/route/method, default deny.
-- **Business authorization:** kiểm tra user/tenant/object/action cụ thể.
-- **Secrets/IAM:** giới hạn quyền đọc token, cert, data và cloud resource.
-- **Audit/telemetry:** phát hiện giả mạo, policy deny, certificate anomalies và hành vi bất thường.
+- **NetworkPolicy/firewalls:** restrict reachable paths; a workload that never needs a database should be blocked at the network layer too.
+- **Workload identity + AuthN:** cryptographically verify the peer's real identity.
+- **Service authorization:** allow only valid service/route/method pairs, default deny.
+- **Business authorization:** verify specific user/tenant/object/action rules.
+- **Secrets/IAM:** restrict access to tokens, certs, data, and cloud resources.
+- **Audit/telemetry:** detect spoofing, policy denials, certificate anomalies, and suspicious behavior.
 
-“Zero trust” không có nghĩa mọi request luôn bị từ chối; nghĩa là **không cấp quyền chỉ vì ở trong một mạng được gọi là nội bộ**. Danh tính, trạng thái tin cậy và quyền phải được chứng minh ở đúng boundary.
+"Zero trust" does not mean every request is always denied; it means **never granting trust merely for residing inside an "internal" network**. Identity, trust posture, and permissions must be proved at the right boundaries.
 
-Ví dụ, Kubernetes RBAC quyết định Pod/ServiceAccount nào được thao tác với Kubernetes API. Nó **không mặc định** là policy cho endpoint `POST /internal/charge` của Payment Service. Muốn enforce quyền đó cần AuthorizationPolicy của mesh, gateway policy hoặc authorization tại ứng dụng.
+For example, Kubernetes RBAC governs which Pods/ServiceAccounts may interact with the Kubernetes API. It is **not by default** the policy for Payment Service's `POST /internal/charge` endpoint. Enforcing that requires a mesh `AuthorizationPolicy`, gateway policy, or application-level authorization.
 
-## 17. Cơ chế phát hiện và kiểm tra identity thực sự
+## 17. Mechanisms for Extracting and Verifying Actual Identity
 
-Đừng chỉ kiểm tra “có certificate file” hoặc “mesh dashboard hiện mTLS enabled”. Cần biết **peer identity đã được xác minh** ở nơi ra quyết định.
+Do not stop at checking "a certificate file exists" or "the mesh dashboard says mTLS enabled". Verify the **authenticated peer identity** at the decision point.
 
-Thứ tự logic cho mTLS:
+Logical sequence for mTLS:
 
 ~~~text
 TLS library / proxy:
@@ -575,124 +575,124 @@ TLS library / proxy:
 
 Policy engine:
   5. Match principal against caller allowlist
-  6. Match route, method, scope and resource context
+  6. Match route, method, scope, and resource context
   7. Allow or reject
 
 Application:
-  8. Check user, tenant and business invariants
+  8. Check user, tenant, and business invariants
   9. Process request or return safe error
 ~~~
 
-Các kiểm tra ở tầng TLS thường xử lý bằng thư viện/mesh chuẩn; ứng dụng không nên tự viết lại chain validation. Nếu proxy xác thực client certificate rồi chuyển danh tính qua header, điểm nhận phải bảo đảm client ngoài không thể truy cập trực tiếp để tự đặt header. Cách đáng tin cậy hơn là lấy principal từ API/context do middleware xác thực quản lý, có ranh giới trust rõ ràng.
+TLS-layer checks are typically handled by standard libraries or meshes; applications should not reimplement chain validation. If a proxy verifies the client certificate and forwards identity via headers, the receiver must guarantee external clients cannot reach it directly to forge headers. A safer pattern reads the principal from an authentication context/API managed by trusted middleware with a clear trust boundary.
 
-Với HTTP/2/gRPC, connection có thể được tái sử dụng nhiều request. Principal của kênh mTLS vẫn cần được gắn đúng với request; token ứng dụng có thể thay đổi trên từng request nên không thể suy user identity chỉ từ connection.
+With HTTP/2 and gRPC, connections can be reused across many requests. The mTLS channel principal must still be bound accurately to each request; application tokens may vary per request, so user identity cannot be inferred from connection state alone.
 
-## 18. Observability: theo dõi danh tính và lỗi xác thực
+## 18. Observability: Tracking Identities and Authentication Failures
 
-Đo cả bảo mật và vận hành:
+Measure both security and operational health:
 
-| Tín hiệu | Câu hỏi trả lời |
+| Signal | Questions Answered |
 |---|---|
-| TLS handshake failures | Có cert hết hạn, sai CA, mismatch SAN hoặc protocol không tương thích không? |
-| Peer identity / principal | Service nào đang thực sự gọi service nào? |
-| Authorization denied | API bị từ chối theo policy nào, trên operation nào? |
-| Token validation error | Sai issuer, audience, signature, exp/nbf hay JWKS refresh? |
-| Cert rotation / issuance | Credential được xoay vòng đúng hạn không? |
-| Certificate expiry margin | Bao lâu nữa cert hoặc trust bundle quan trọng hết hạn? |
-| mTLS coverage | Bao nhiêu traffic giữa các workload bảo vệ bằng mTLS? |
-| Sidecar/issuer availability | Việc cấp danh tính hoặc xác thực có trở thành điểm lỗi tập trung không? |
+| TLS handshake failures | Expired certs, wrong CA, SAN mismatch, or protocol incompatibility? |
+| Peer identity / principal | Which services are actually calling which services? |
+| Authorization denied | Which policy denied which API on which operation? |
+| Token validation errors | Wrong issuer, audience, signature, `exp`/`nbf`, or JWKS refresh issues? |
+| Cert rotation / issuance | Are credentials rotating on schedule? |
+| Certificate expiry margin | How soon do critical certs or trust bundles expire? |
+| mTLS coverage | What share of inter-workload traffic is mTLS-protected? |
+| Sidecar/issuer availability | Is identity issuance or validation becoming a single point of failure? |
 
-Trong distributed tracing, có thể ghi **service principal đã xác minh** tại boundary cần audit, nhưng cần giới hạn dữ liệu và cardinality. Không đưa access token, private key, session ticket, nội dung certificate nhạy cảm hoặc Authorization header vào log/traces. Có thể tham chiếu service, namespace, policy ID, route và kết quả allow/deny.
+In distributed tracing, record the **verified service principal** at auditable boundaries while bounding data size and cardinality. Never include access tokens, private keys, session tickets, sensitive certificate payloads, or `Authorization` headers in logs or traces. Reference service, namespace, policy ID, route, and allow/deny outcome instead.
 
-Một mTLS handshake thất bại có thể kết thúc **trước khi HTTP request vào ứng dụng**, nên cần thu thập log/metric từ proxy, ingress và TLS library; chỉ nhìn ứng dụng sẽ không đủ.
+An mTLS handshake failure can terminate **before any HTTP request reaches the application**, so collect logs and metrics from proxies, ingress, and TLS libraries; looking solely at app logs misses handshake failures.
 
-Phân biệt các lỗi:
+Distinguish failure categories:
 
-- **Authentication failure:** không chứng minh được danh tính (invalid cert/token), thường bị chặn ở TLS/proxy hoặc phản hồi 401 ở HTTP auth layer.
-- **Authorization failure:** identity hợp lệ nhưng thiếu quyền, thường là 403 ở HTTP layer.
-- **Business failure:** identity và quyền gọi API hợp lệ nhưng đơn hàng/trạng thái nghiệp vụ không cho phép; ánh xạ lỗi theo contract.
-- **Infrastructure failure:** issuer/JWKS/agent không khả dụng, lỗi rotation hoặc handshake, cần theo dõi nguyên nhân riêng thay vì gom toàn bộ vào “403”.
+- **Authentication failure:** inability to prove identity (invalid cert/token), typically blocked at TLS/proxy or returned as 401 in HTTP auth layers.
+- **Authorization failure:** valid identity lacking permission, typically 403 at HTTP layers.
+- **Business failure:** valid identity and API permission, yet order/business state disallows the action; map errors per contract.
+- **Infrastructure failure:** issuer/JWKS/agent unavailable, rotation errors, or handshake faults; track separately rather than lumping everything into "403".
 
-## 19. Chiến lược triển khai dần trên hệ thống đang chạy
+## 19. Incremental Rollout Strategy on a Running System
 
-Đổi toàn bộ traffic thành STRICT mTLS trong một bước có thể làm hỏng health probes, legacy service, batch job hoặc client ngoài mesh. Một lộ trình thực tế:
+Flipping all traffic to STRICT mTLS in one step can break health probes, legacy services, batch jobs, or external clients. A practical roadmap:
 
-**Bước 1 — Kiểm kê lời gọi:** lập bảng caller → callee, protocol, environment, route, method, nguồn credential và nơi TLS bị terminate.
+**Step 1 — Inventory calls:** tabulate caller → callee, protocol, environment, route, method, credential source, and TLS termination points.
 
-**Bước 2 — Chọn identity model:** quyết định identity gắn với service account/workload nào, trust domain, CA/issuer, lifecycle và boundary.
+**Step 2 — Select identity model:** decide how identities map to service accounts/workloads, trust domains, CAs/issuers, lifecycles, and boundaries.
 
-**Bước 3 — Thiết lập cấp credential:** triển khai workload attestation, cert/token issuance, refresh, rotation và giám sát hết hạn.
+**Step 3 — Set up credential issuance:** implement workload attestation, cert/token issuance, refresh, rotation, and expiry monitoring.
 
-**Bước 4 — Bật xác thực trong vùng thử nghiệm:** kiểm tra client/server identity, handshake, chain, SAN và latency/CPU overhead; không tắt verification để vượt lỗi.
+**Step 4 — Enable authentication in staging/canary:** verify client/server identity, handshakes, chains, SANs, and latency/CPU overhead; never disable verification to work around errors.
 
-**Bước 5 — Ghi nhận quan hệ thực:** đo principal nào gọi API nào; chuyển thành allowlist cụ thể, review với owner của mỗi service.
+**Step 5 — Record real call relationships:** measure which principals call which APIs; turn findings into explicit allowlists reviewed with each service owner.
 
-**Bước 6 — Áp authorization theo vùng:** ưu tiên endpoint nhạy cảm, default deny có chủ đích, kiểm thử rollout và có cơ chế rollback policy được kiểm soát.
+**Step 6 — Apply authorization incrementally:** prioritize sensitive endpoints, enforce intentional default deny, test rollouts, and keep controlled policy rollback paths.
 
-**Bước 7 — Tắt plaintext/credential cũ:** sau khi mọi caller hợp lệ đã di chuyển và được quan sát, khóa đường bypass; loại bỏ shared key không còn cần thiết.
+**Step 7 — Disable plaintext/legacy credentials:** once all valid callers have migrated and been observed, close bypass routes and retire obsolete shared keys.
 
-**Bước 8 — Vận hành lâu dài:** diễn tập rotation, trust-root change, issuer outage, compromised workload, cert expiration và failover.
+**Step 8 — Ongoing operations:** rehearse rotation, trust-root changes, issuer outages, compromised workloads, cert expiration, and failovers.
 
-Trong giai đoạn chuyển đổi có thể dùng chế độ permissive để đo coverage trước khi áp STRICT, nhưng phải có thời điểm kết thúc rõ ràng. Không xem chế độ cho phép cả plaintext là trạng thái bảo mật cuối.
+During transition, permissive mode can measure coverage before enforcing STRICT, yet must have a clear end date. Never treat a mode allowing plaintext as the final security posture.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-1. **Tin private network là đủ:** nội bộ vẫn có workload bị xâm nhập. Cần identity xác minh được.
-2. **Cho mọi service cùng một credential:** rò rỉ một key mở quyền nhiều service. Dùng credential và principal riêng.
-3. **Chỉ kiểm tra CA hợp lệ:** mọi service được CA cấp cert có thể gọi nhau. Cần identity matching và authorization.
-4. **Tin header X-Service-Name từ client:** header dễ giả mạo. Chỉ tin principal do verifier/proxy đáng tin cung cấp.
-5. **Tắt hostname/SAN validation vì khó cấu hình:** tạo đường MITM dù TLS có mã hóa. Sửa identity và trust configuration.
-6. **Dùng token sai audience:** token cấp cho một API bị dùng ở API khác. Verifier phải kiểm tra `aud`.
-7. **Dùng token/cert dài hạn không rotation:** tăng thiệt hại khi lộ. Dùng credential ngắn hạn, rotation chủ động.
-8. **Cho rằng Kubernetes RBAC bảo vệ mọi API service:** RBAC Kubernetes không thay cho application/mesh AuthZ.
-9. **Bật mesh mTLS nhưng để đường bypass:** app vẫn có thể bị gọi qua port khác hoặc tin header giả. Khóa đường bypass.
-10. **Đưa user token xuống tất cả service:** sai audience và tăng phạm vi phơi nhiễm. Dùng delegated token đúng mục tiêu.
-11. **Coi timeout handshake là lỗi nghiệp vụ:** cần quan sát lỗi TLS, certificate, issuer riêng để xử lý đúng.
-12. **Khi issuer lỗi thì fail open:** bỏ xác thực đúng lúc hệ thống mất tín hiệu tin cậy. Thiết kế fallback chỉ dùng credential còn hiệu lực và policy rõ ràng.
-13. **Tin mTLS giải quyết mọi quyền:** kết nối mTLS hợp lệ vẫn có thể truy cập sai endpoint nếu AuthZ quá rộng.
-14. **Không kiểm chứng rotation:** hệ thống chạy tốt tới ngày cert hết hạn, sau đó đồng loạt gián đoạn. Thử nghiệm rotation và cảnh báo sớm.
+1. **Believing a private network is enough:** internal hosts can still contain compromised workloads. Verifiable identity is needed.
+2. **Giving every service the same credential:** leaking one key opens access across many services. Use separate credentials and principals.
+3. **Checking only for a valid CA:** every service signed by that CA can call every other service. Enforce identity matching and authorization.
+4. **Trusting `X-Service-Name` headers from clients:** headers are easily spoofed. Trust only principals asserted by verified verifiers/proxies.
+5. **Disabling hostname/SAN validation because setup is hard:** opens MITM paths despite TLS encryption. Fix identity and trust configuration instead.
+6. **Using tokens with the wrong audience:** a token issued for one API is accepted by another. Verifiers must enforce `aud`.
+7. **Using long-lived unrotated tokens/certs:** widens leak damage. Use short-lived credentials with active rotation.
+8. **Assuming Kubernetes RBAC protects service APIs:** Kubernetes RBAC does not replace application/mesh AuthZ.
+9. **Enabling mesh mTLS while leaving bypass paths open:** apps can still be reached on raw ports or accept spoofed headers. Lock down bypasses.
+10. **Passing user tokens down to every service:** wrong audience and excessive exposure. Use targeted delegated tokens.
+11. **Treating handshake timeouts as business errors:** monitor TLS, certificate, and issuer failures separately for accurate remediation.
+12. **Failing open when the issuer fails:** drops authentication right when trust signals vanish. Design fallbacks using only currently valid credentials and explicit policies.
+13. **Believing mTLS solves all permissions:** a valid mTLS connection can still hit the wrong endpoint if AuthZ is overly broad.
+14. **Never testing rotation:** systems run fine until certs expire, then suffer simultaneous outages. Test rotation and set early expiry alerts.
 
-## 21. Kiểm thử xác thực và ủy quyền
+## 21. Authentication and Authorization Testing
 
-Các tình huống kiểm thử cần bao phủ cả đường thành công và những điều kiện bị từ chối.
+Test scenarios must cover both valid paths and rejection cases.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Order có cert hợp lệ và được phép gọi Payment | Kết nối thành công, route đúng được cho phép. |
-| Không có client certificate trong mTLS bắt buộc | TLS handshake/connection bị từ chối. |
-| Client cert tự ký, CA không nằm trong trust bundle | Từ chối kết nối. |
-| Cert được CA tin cậy ký nhưng principal là Inventory | AuthN có thể thành công; AuthZ Payment charge phải từ chối. |
-| Cert hết hạn/chưa đến thời điểm hiệu lực | TLS validation thất bại. |
-| Server cert có identity không phải Payment mong đợi | Client phải từ chối server, không bypass validation. |
-| JWT có chữ ký hợp lệ nhưng `aud` sai | Từ chối token. |
-| JWT hết hạn hoặc issuer không được tin cậy | Từ chối token. |
-| Caller tự gửi `X-Verified-Service` nhưng không có chứng cứ | Không được cấp quyền. |
-| User có token hợp lệ nhưng không sở hữu order | Từ chối ở business authorization. |
-| Rotating cert giữa lúc có traffic | Kết nối mới xác thực bằng credential mới, hạn chế gián đoạn theo thiết kế. |
-| CA/issuer tạm unavailable | Không phát credential không được kiểm chứng; sự cố được quan sát và xử lý theo chính sách. |
-| Client ngoài mesh cố gọi port app trực tiếp | Bị chặn bằng topology/network enforcement hoặc app authentication. |
-| Cross-cluster principal ngoài allowlist | Dù liên miền được trust, operation vẫn bị từ chối. |
+| Order holds valid cert and is permitted to call Payment | Connection succeeds; allowed route succeeds. |
+| Missing client certificate when mTLS is required | TLS handshake/connection rejected. |
+| Self-signed client cert from CA outside trust bundle | Connection rejected. |
+| Cert signed by trusted CA, but principal is Inventory | AuthN may pass; Payment charge AuthZ must deny. |
+| Expired or not-yet-valid cert | TLS validation fails. |
+| Server cert identity does not match expected Payment identity | Client rejects server without bypassing validation. |
+| Validly signed JWT with wrong `aud` | Token rejected. |
+| Expired JWT or untrusted issuer | Token rejected. |
+| Caller sends `X-Verified-Service` without proof | No permissions granted. |
+| User holds valid token but does not own the order | Denied at business authorization. |
+| Cert rotation during live traffic | New connections authenticate with new credential with minimal disruption per design. |
+| CA/issuer temporarily unavailable | Unverified credentials are not minted; incident is observed and handled per policy. |
+| Client outside mesh attempts direct call to app port | Blocked by topology/network enforcement or app-level auth. |
+| Cross-cluster principal outside allowlist | Even with cross-domain trust, operation is denied. |
 
-Kiểm thử end-to-end phải dùng workload chạy trong môi trường giống production vì phần lớn lỗi xảy ra ở sidecar, certificate lifecycle, routing và network boundary. Unit test policy hữu ích, nhưng không chứng minh được traffic thực sự được mTLS bảo vệ.
+End-to-end tests must run workloads in production-like environments because most issues arise in sidecars, certificate lifecycles, routing, and network boundaries. Policy unit tests help, yet do not prove traffic is actually mTLS-protected.
 
-## 22. Ví dụ tình huống: service mới muốn gọi Payment
+## 22. Case Study: A New Service Wants to Call Payment
 
-Nhóm Reporting cần truy vấn trạng thái giao dịch từ Payment để tạo báo cáo. Payment đang cho Order gọi `POST /internal/charge` qua mTLS. Nhóm Reporting đề nghị “cho chúng tôi dùng chung certificate của Order để triển khai nhanh”.
+The Reporting team needs to query transaction statuses from Payment to build reports. Payment currently lets Order call `POST /internal/charge` over mTLS. Reporting asks: "Let us reuse Order's certificate so we can ship faster."
 
-**Cách xử lý:**
+**How to handle it:**
 
-1. Không cấp lại credential của Order cho Reporting. Xác lập identity riêng, ví dụ `spiffe://prod.example/ns/reporting/sa/reporting-api`.
-2. Làm rõ API cần thiết: `GET /internal/payments/summary` hay `GET /internal/payments/{id}`, bộ lọc tenant và quyền đọc dữ liệu nhạy cảm.
-3. Đảm bảo Reporting được issuer cấp cert riêng dựa trên service account của chính nó; bật rotation.
-4. Thêm policy chỉ cho identity Reporting được gọi các endpoint đọc được duyệt. Không cấp quyền charge/refund.
-5. Nếu request chứa ngữ cảnh người dùng hoặc tenant, áp business authorization tương ứng; không coi workload identity là toàn quyền xem dữ liệu.
-6. Viết thử nghiệm: Reporting đọc được summary hợp lệ; Reporting gọi charge bị từ chối; client giả danh Reporting không có cert hợp lệ bị chặn.
+1. Do not share Order's credentials with Reporting. Establish a distinct identity, e.g., `spiffe://prod.example/ns/reporting/sa/reporting-api`.
+2. Clarify required APIs: `GET /internal/payments/summary` or `GET /internal/payments/{id}`, tenant filters, and sensitive-data read rights.
+3. Provision Reporting with its own cert from the issuer bound to its own service account; enable rotation.
+4. Add a policy allowing only Reporting's identity to call approved read endpoints. Do not grant charge/refund rights.
+5. If requests carry user or tenant context, enforce corresponding business authorization; never treat workload identity as blanket data access.
+6. Write tests: Reporting reads valid summaries; Reporting calling charge is denied; an impostor lacking Reporting's valid cert is blocked.
 
-**Kết quả kiến trúc mong muốn:** credential bị lộ từ Reporting không trực tiếp mở quyền tạo thanh toán như Order; Payment có audit cho từng principal và operation.
+**Desired architectural outcome:** a credential leak in Reporting does not open payment-charging privileges like Order's; Payment retains per-principal, per-operation audit trails.
 
-## 23. Bài tập thực hành
+## 23. Applied Exercise
 
-Một cluster có bốn workload:
+A cluster hosts four workloads:
 
 ~~~text
 orders/orders-api
@@ -701,42 +701,42 @@ inventory/inventory-api
 analytics/reporting-api
 ~~~
 
-Payment cần quy tắc:
+Payment requires these rules:
 
-- Chỉ `orders/orders-api` gọi được `POST /internal/charge`.
-- Chỉ `analytics/reporting-api` gọi được `GET /internal/summary`.
-- `inventory/inventory-api` không được gọi bất kỳ endpoint Payment nào.
-- Mọi kết nối giữa service nội bộ phải có mTLS.
-- Không được chấp nhận request chỉ vì đi từ địa chỉ private.
+- Only `orders/orders-api` may call `POST /internal/charge`.
+- Only `analytics/reporting-api` may call `GET /internal/summary`.
+- `inventory/inventory-api` may not call any Payment endpoint.
+- All internal service-to-service connections must use mTLS.
+- Never accept requests merely because they arrive from private addresses.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Đặt workload identity rõ ràng cho cả bốn service trong một trust domain production.
-2. Nếu tất cả đều có cert hợp lệ từ cùng CA, Payment có thể chỉ kiểm tra CA rồi cho mọi request đi qua không?
-3. Request từ Reporting có mTLS hợp lệ nhưng gọi `POST /internal/charge` phải được xử lý ở bước nào?
-4. Một JWT có `sub=orders-api` nhưng `aud=inventory-api` có hợp lệ để gọi Payment không?
-5. Khi Payment thay CA hoặc certificate hết hạn, cần những kiểm tra vận hành nào để tránh downtime?
+1. Assign explicit workload identities to all four services within a production trust domain.
+2. If all four hold valid certs from the same CA, can Payment check only the CA and allow all requests through?
+3. If a request from Reporting has valid mTLS yet calls `POST /internal/charge`, at which step must it be handled?
+4. Is a JWT with `sub=orders-api` and `aud=inventory-api` valid to call Payment?
+5. When Payment rotates its CA or a certificate expires, what operational checks prevent downtime?
 
-**Gợi ý đối chiếu:**
+**Reference Hints:**
 
-- Mỗi service cần principal riêng được issuer gắn với workload attestation, ví dụ `spiffe://prod.example/ns/orders/sa/orders-api` và `spiffe://prod.example/ns/analytics/sa/reporting-api`.
-- Xác thực chứng chỉ hợp lệ mới chứng minh peer thuộc một identity tin cậy, chưa cấp quyền gọi operation.
-- Reporting gọi charge phải bị từ chối ở service authorization kể cả mTLS handshake thành công.
-- Audience của token không khớp Payment nên verifier phải từ chối.
-- Cần thử nghiệm trust bundle overlap, rotation client/server, certificate expiry alert và xác thực kết nối mới trong quá trình thay đổi.
+- Each service requires its own principal bound by the issuer via workload attestation, e.g., `spiffe://prod.example/ns/orders/sa/orders-api` and `spiffe://prod.example/ns/analytics/sa/reporting-api`.
+- Validating a certificate merely proves the peer holds a trusted identity; it grants no operation permissions.
+- Reporting calling charge must be denied at service authorization even if the mTLS handshake succeeds.
+- The token audience does not match Payment, so the verifier must reject it.
+- Verify trust bundle overlap, client/server rotation, certificate expiry alerts, and fresh connection validation during rollout.
 
-## 24. Nguyên tắc mang vào thiết kế thực tế
+## 24. Principles to Carry into Real Designs
 
-Khi thảo luận security architecture, hãy yêu cầu sơ đồ có đủ năm dữ kiện:
+When discussing security architecture, require diagrams to answer five items:
 
 ~~~text
-Caller identity  -> Credential được cấp bằng cách nào?
-Trust anchor     -> Ai được quyền cấp và xác minh identity?
-Transport        -> Kết nối được xác thực/mã hóa ở hop nào?
-Authorization    -> Principal nào được gọi API/action nào?
-Lifecycle        -> Credential được xoay vòng/thu hồi/quan sát ra sao?
+Caller identity  -> How are credentials issued?
+Trust anchor     -> Who is trusted to issue and verify identities?
+Transport        -> On which hops are connections authenticated/encrypted?
+Authorization    -> Which principal may call which APIs/actions?
+Lifecycle        -> How are credentials rotated, revoked, and observed?
 ~~~
 
-Nếu thiếu một trong các dữ kiện, thiết kế rất dễ biến thành “bật TLS cho xong” hoặc “service nào trong cluster cũng đáng tin”. Khi đầy đủ, nhóm phát triển có thể vận hành quyền truy cập service-to-service theo nguyên tắc có thể kiểm chứng, thu hẹp quyền khi có sự cố và bảo vệ cả dữ liệu trên đường truyền lẫn hành động nghiệp vụ.
+Missing any one item quickly reduces a design to "we turned on TLS" or "every service in the cluster is trusted". With all five in place, engineering teams can govern service-to-service access verifiably, narrow privileges during incidents, and protect both data in transit and business actions.
 
-**Thông điệp chính:** Xác thực giữa microservices phải dựa trên danh tính workload có bằng chứng mật mã, không dựa vào sự hiện diện trong mạng nội bộ. mTLS là một cơ chế mạnh để xác thực hai phía và bảo vệ kênh; token workload là lựa chọn phù hợp cho nhiều API/identity federation. Dù chọn cơ chế nào, vẫn cần **xác minh đúng principal, áp authorization tối thiểu, bảo vệ credential và vận hành rotation/cancellation of trust một cách có kiểm soát**.
+**Key message:** Authentication between microservices must rest on cryptographically proved workload identities, never mere presence on an internal network. mTLS is a strong mechanism for mutual authentication and channel protection; workload tokens suit many API and identity federation scenarios. Whichever mechanism you pick, always **verify the exact principal, enforce least-privilege authorization, protect credentials, and operate controlled rotation and trust revocation**.

@@ -1,82 +1,82 @@
-# Ba lô có số lượng giới hạn
+# Bounded Knapsack
 
-## 1. Phát biểu bài toán và ví dụ
+## 1. Problem Statement and Example
 
-Bài toán **ba lô có số lượng giới hạn (bounded knapsack)** cho n loại vật phẩm và sức chứa ba lô W. Loại i có trọng lượng nguyên wᵢ, giá trị vᵢ và số bản sao tối đa qᵢ. Cần chọn số bản sao nguyên xᵢ từ 0 đến qᵢ để tối đa tổng giá trị trong khi tổng trọng lượng không vượt W:
+The **bounded knapsack** problem gives n item types and a knapsack capacity W. Type i has an integer weight wᵢ, a value vᵢ, and a maximum available count qᵢ. We must choose integer copy counts xᵢ from 0 to qᵢ to maximize total value while keeping total weight at most W:
 
 ~~~text
 Maximize  Σ xᵢ · vᵢ
 Subject to Σ xᵢ · wᵢ ≤ W
            0 ≤ xᵢ ≤ qᵢ
-           xᵢ nguyên
+           xᵢ integer
 ~~~
 
-Ví dụ W=10:
+Example with W=10:
 
-| Loại | Trọng lượng | Giá trị | Số lượng có sẵn |
+| Type | Weight | Value | Available Quantity |
 | --- | ---: | ---: | ---: |
 | A | 3 | 6 | 2 |
 | B | 4 | 7 | 2 |
 | C | 2 | 3 | 3 |
 
-Chọn 2A+1B dùng 2·3+4=10 trọng lượng, thu giá trị 2·6+7=**19**. Đó là giá trị tối ưu cho ví dụ này. Không thể chọn 3A vì q_A=2; không thể chọn ba B dù còn muốn tăng điểm vì q_B=2.
+Choosing 2A+1B uses 2·3+4=10 weight and yields value 2·6+7=**19**. That is the optimal value for this example. We cannot take 3A because q_A=2; we cannot take three B's even if we wanted higher value because q_B=2.
 
-Đây là quy hoạch động theo **tài nguyên sức chứa**. Một trạng thái biểu diễn mức sức chứa cho phép, còn quyết định là chọn bao nhiêu bản sao một loại. Bài toán khác 0/1 knapsack (mỗi vật phẩm tối đa một bản sao) và complete/unbounded knapsack (cho phép chọn không giới hạn trong sức chứa).
+This is dynamic programming over the **capacity resource**. A state represents an allowed capacity level, and the decision is how many copies of a type to take. This differs from 0/1 knapsack (each item at most one copy) and complete/unbounded knapsack (unlimited copies within capacity).
 
-## 2. Hợp đồng và tiền điều kiện
+## 2. Contract and Preconditions
 
-Trong bài và chương trình Java 17:
+In this lesson and its Java 17 program:
 
-- W là số nguyên không âm; mỗi loại có wᵢ **nguyên dương**, qᵢ nguyên không âm.
-- Giá trị vᵢ có thể âm, bằng 0 hoặc dương.
-- Được phép chọn **tập rỗng** với trọng lượng 0, giá trị 0.
-- Chỉ yêu cầu **trọng lượng ≤ W**, không buộc dùng hết W.
-- Đầu ra gồm tổng giá trị lớn nhất; khi cần truy vết, trả thêm số bản sao mỗi loại và tổng trọng lượng thực tế.
-- Hai loại được phân biệt theo vị trí đầu vào, ngay cả khi trọng lượng/giá trị giống nhau.
-- Giữ nguyên danh sách đầu vào. Nếu W quá lớn để cấp phát bảng, bài toán cần phương án tài nguyên khác.
-- Khi giá trị trung gian vượt kiểu số đang sử dụng, phải báo lỗi hoặc dùng kiểu số lớn, không lặng lẽ để tràn.
+- W is a nonnegative integer; each type has **positive integer** wᵢ and nonnegative integer qᵢ.
+- Value vᵢ may be negative, zero, or positive.
+- Selecting the **empty set** with weight 0 and value 0 is allowed.
+- Only **weight ≤ W** is required; filling W completely is not mandatory.
+- Output includes the maximum total value; when reconstruction is needed, it also returns the copy count for each type and actual used weight.
+- Two types are distinguished by their input position, even if their weights and values match.
+- The input list is not modified. If W is too large to allocate a table, the problem requires a different resource approach.
+- When intermediate values exceed the numeric type used, an error must be raised or a wider numeric type used rather than overflowing silently.
 
-Bản triển khai **không hỗ trợ wᵢ=0**: nó cần phép chia W/wᵢ để cắt hạn mức hiệu dụng. Đối với bounded knapsack tổng quát, loại trọng lượng 0 có thể tiền xử lý riêng: nếu giá trị dương, chọn hết qᵢ bản sao; nếu không dương, bỏ khi cho phép chọn rỗng. Trọng lượng âm không thuộc mô hình tài nguyên chuẩn.
+This implementation **does not support wᵢ=0**: it relies on integer division W/wᵢ to cap the effective limit. For general bounded knapsack, weight-0 types can be preprocessed separately: if their value is positive, take all qᵢ copies; if nonpositive, skip them when the empty set is permitted. Negative weights do not belong to the standard resource model.
 
-Với mục tiêu ≤W, vật phẩm có vᵢ<0 không giúp ích: bỏ nó vẫn hợp lệ và cho giá trị tốt hơn. Vật phẩm vᵢ=0 cũng không làm tăng giá trị; ví dụ chọn quy ước **bỏ các loại có giá trị không dương**. Quy tắc đó không dùng được nếu yêu cầu **đúng W** hoặc phải chọn một số lượng tối thiểu.
+With the ≤W objective, items with vᵢ<0 do not help: skipping them stays valid and gives a better value. Items with vᵢ=0 also add no value; the example adopts the convention of **skipping types with nonpositive value**. That rule cannot be used if **exact fill W** or a minimum item count is required.
 
-## 3. Không nhầm với 0/1 và unbounded knapsack
+## 3. Do Not Confuse with 0/1 and Unbounded Knapsack
 
-| Bài toán | Số bản sao mỗi loại | Hướng cập nhật DP một chiều |
+| Problem | Copies per type | 1D DP update direction when looping items outer |
 | --- | --- | --- |
-| 0/1 | 0 hoặc 1 | Giảm dần sức chứa để không dùng lại |
-| Unbounded | Không hạn chế ngoài sức chứa | Tăng dần để cho phép dùng lại |
-| Bounded | 0 đến qᵢ | Xử lý hạn mức bằng số bản sao hoặc nhóm nhị phân |
+| 0/1 | 0 or 1 | Descending capacity to prevent reuse |
+| Unbounded | Unlimited except by capacity | Ascending capacity to allow reuse |
+| Bounded | 0 to qᵢ | Enforce limit via copy counts or binary-split bundles |
 
-Giả sử chỉ có một loại w=2, v=5, W=6:
+Suppose there is only one type with w=2, v=5, W=6:
 
-- Nếu 0/1, kết quả 5.
-- Nếu bounded với q=2, kết quả 10.
-- Nếu unbounded, kết quả 15.
+- Under 0/1, the answer is 5.
+- Under bounded with q=2, the answer is 10.
+- Under unbounded, the answer is 15.
 
-Dùng vòng cập nhật **tăng dần** như unbounded cho một loại bounded sẽ cho phép số bản sao vượt qᵢ. Đây là lỗi rất thường gặp.
+Using an **ascending** unbounded update loop for a bounded type allows copy counts to exceed qᵢ. This is a very common bug.
 
-## 4. Công thức DP theo loại và sức chứa
+## 4. DP Recurrence by Type and Capacity
 
-Đặt F[i][c] là tổng giá trị lớn nhất với **i loại đầu**, khi được phép dùng **không quá c đơn vị trọng lượng**. Trạng thái gốc:
+Let F[i][c] be the maximum total value using the **first i types**, when allowed to use **at most c units of weight**. Base case:
 
 ~~~text
-F[0][c] = 0, với 0 ≤ c ≤ W
+F[0][c] = 0, for 0 ≤ c ≤ W
 ~~~
 
-Bởi vì tập rỗng là một nghiệm hợp lệ ở mọi sức chứa.
+Because the empty set is a valid solution at every capacity.
 
-Với loại i có wᵢ>0, vᵢ, qᵢ:
+For type i with wᵢ>0, vᵢ, qᵢ:
 
 ~~~text
 F[i][c] =
     max ( F[i-1][c-k*wᵢ] + k*vᵢ )
-    với k = 0..min(qᵢ, floor(c/wᵢ))
+    over k = 0..min(qᵢ, floor(c/wᵢ))
 ~~~
 
-Chọn k=0 nghĩa là bỏ loại i. Chọn k>0 dùng k bản sao và để lại sức chứa c−k·wᵢ cho **những loại trước đó**. Vì công thức luôn tham chiếu F[i−1], nó không dùng lại loại i ngoài số k đã quyết định.
+Choosing k=0 means skipping type i. Choosing k>0 uses k copies and leaves capacity c−k·wᵢ for the **preceding types**. Since the formula always references F[i−1], it never reuses type i beyond the chosen k.
 
-Ví dụ loại A: w=3, v=6, q=2, tại c=7:
+Example for type A: w=3, v=6, q=2, at c=7:
 
 ~~~text
 F[i][7] = max(
@@ -86,79 +86,79 @@ F[i][7] = max(
 )
 ~~~
 
-Không được thử k=3. Không được truy cập sức chứa âm.
+We must not try k=3, nor access negative capacities.
 
-**Chứng minh truy hồi:** một nghiệm hợp lệ dùng một số k cụ thể trong khoảng đã cho. Cố định k thì phần vật phẩm còn lại chỉ lấy từ i−1 loại, với sức chứa c−k·wᵢ; theo định nghĩa F, lựa chọn tối ưu cho phần còn lại là F[i−1][c−k·wᵢ]. Lấy max trên tất cả k hợp lệ bao trùm mọi nghiệm và không tạo nghiệm không hợp lệ.
+**Proof of recurrence:** any valid solution uses some specific k within the stated range. Fixing k, the remaining items come solely from the first i−1 types with capacity c−k·wᵢ; by definition of F, the optimal value for that remainder is F[i−1][c−k·wᵢ]. Taking the max over all valid k covers every valid solution and creates no invalid ones.
 
-## 5. Giải trực tiếp và giới hạn hiệu dụng
+## 5. Direct Solution and Effective Limits
 
-Cách cài đặt rõ nhất là hai hàng previous/current; với mỗi i, c duyệt mọi k theo công thức trên. Có thể chỉ giữ hai hàng O(W) bộ nhớ khi cần mỗi giá trị tối ưu.
+The clearest implementation uses two rows `previous`/`current`; for each i and c, iterate over all k per the formula above. Only two rows of O(W) memory are needed when only the optimal value is required.
 
-Cận thời gian:
+Time bound:
 
 ~~~text
 O(W * Σᵢ (min(qᵢ, floor(W/wᵢ)) + 1))
 ~~~
 
-Nếu số bản sao nhiều, số lựa chọn k khiến giải thuật chậm. Ta có thể cắt giảm hạn mức trước:
+If copy limits are large, trying every k slows down the algorithm. We can cap the limit upfront:
 
 ~~~text
 effectiveᵢ = min(qᵢ, floor(W / wᵢ))
 ~~~
 
-Không nghiệm nào dùng quá W/wᵢ bản sao vì riêng trọng lượng loại đó đã vượt W. Vì vậy thay qᵢ bằng effectiveᵢ **không làm mất nghiệm khả thi**.
+No valid solution can use more than W/wᵢ copies because that type's weight alone would exceed W. Thus replacing qᵢ with effectiveᵢ **loses no feasible solutions**.
 
-Một cách đơn giản nữa là biến mỗi bản sao thành một vật phẩm 0/1 rồi dùng vòng cập nhật giảm dần. Nó đúng nhưng tốn O(W·Σ effectiveᵢ) thời gian. Với qᵢ=1.000.000.000 mà W=3, w=1, chỉ cần xét 3 bản sao hiệu dụng, không phải một tỷ; song khi W lớn vẫn nên dùng kỹ thuật nhanh hơn.
+Another simple approach expands each copy into a separate 0/1 item and runs descending updates. It is correct, but takes O(W·Σ effectiveᵢ) time. With qᵢ=1,000,000,000 while W=3, w=1, only 3 effective copies need consideration rather than a billion; yet when W is large, faster techniques are still preferable.
 
-## 6. Phân rã nhị phân để giảm về 0/1 knapsack
+## 6. Binary Splitting to Reduce to 0/1 Knapsack
 
-**Binary splitting** thay t bản sao hiệu dụng bằng các **nhóm** kích thước 1,2,4,8,… và một nhóm phần dư. Mỗi nhóm là một vật phẩm 0/1 độc lập:
+**Binary splitting** replaces t effective copies with **bundles** of sizes 1,2,4,8,… plus a remainder bundle. Each bundle acts as an independent 0/1 item:
 
 ~~~text
 groupWeight = copies * wᵢ
 groupValue  = copies * vᵢ
 ~~~
 
-Ví dụ t=13 được tách thành các nhóm có số bản sao [1,2,4,6]. Chọn/bỏ mỗi nhóm biểu diễn được **mọi số nguyên từ 0 tới 13**, không vượt 13 vì tổng kích thước nhóm bằng 13.
+For example, t=13 splits into bundles of sizes [1,2,4,6]. Taking or skipping each bundle represents **every integer from 0 to 13**, never exceeding 13 since the bundle sizes sum to 13.
 
-Giải thích: các nhóm 1,2,4,…,2^(h−1) biểu diễn được mọi số trong [0,2^h−1]. Nhóm dư r≤2^h bổ sung đoạn [r,r+2^h−1]; hai đoạn giao nhau hoặc nối tiếp nên phủ đủ [0,t].
+Explanation: powers 1,2,4,…,2^(h−1) represent every integer in [0,2^h−1]. The remainder bundle r≤2^h adds the interval [r,r+2^h−1]; the two intervals overlap or touch, covering [0,t] completely.
 
-Mỗi loại được tách thành O(log(t+1)) nhóm, thay cho t bản sao. Gọi K là tổng số nhóm của các loại có giá trị dương. Khi đó bài toán trở thành **0/1 knapsack trên K nhóm**.
+Each type splits into O(log(t+1)) bundles instead of t copies. Let K be the total number of bundles across types with positive value. The problem then becomes **0/1 knapsack over K bundles**.
 
-**Điểm rất quan trọng khi đếm số nghiệm:** biểu diễn các nhóm có thể không duy nhất. Với t=2, có hai nhóm [1,1]; chọn nhóm đầu hoặc nhóm sau đều là chọn **một bản sao của cùng loại**. Phân nhóm đúng để tối ưu giá trị, nhưng nếu đếm số cách chọn **số lượng từng loại**, không được áp dụng trực tiếp thuật toán đếm số nghiệm 0/1 trên các nhóm vì có thể đếm trùng nghiệm gốc.
+**Critical note when counting solutions:** bundle representations may not be unique. For t=2, the bundles are [1,1]; choosing the first bundle or the second both represent taking **one copy of the same type**. Splitting is valid for maximizing value, but if you need to count ways to choose **per-type quantities**, you must not directly apply 0/1 solution counting to the bundles because it can overcount the same original assignment.
 
-## 7. DP một chiều trên các nhóm
+## 7. One-Dimensional DP over Bundles
 
-Đặt dp[c] là giá trị tốt nhất khi trọng lượng không vượt c. Khởi tạo dp[c]=0 cho mọi c.
+Let dp[c] be the best value with weight at most c. Initialize dp[c]=0 for all c.
 
-Với nhóm g có trọng lượng gw>0, giá trị gv:
+For bundle g with weight gw>0 and value gv:
 
 ~~~text
 for c = W downTo gw:
     dp[c] = max(dp[c], dp[c-gw] + gv)
 ~~~
 
-Vòng duyệt **giảm dần** là bắt buộc. Khi cập nhật dp[c], dp[c−gw] vẫn là giá trị của **giai đoạn trước nhóm g**, vì c−gw<c chưa được cập nhật ở lượt này. Do đó nhóm g chỉ được lấy tối đa một lần.
+The **descending** loop is mandatory. When updating dp[c], dp[c−gw] still holds the value from **before bundle g**, because c−gw<c has not been updated in this pass. Thus bundle g can be taken at most once.
 
-Nếu duyệt **tăng dần**, cùng một nhóm có thể được dùng nhiều lần trong một lượt cập nhật; giới hạn số bản sao bị phá.
+If the loop runs **ascending**, the same bundle can be taken multiple times in one update pass, breaking the copy-count limit.
 
-Sau tất cả nhóm, đáp án là dp[W]. Vì dp[c] ứng với **trọng lượng không quá c**, ban đầu 0 cho phép nghiệm rỗng; không bắt buộc dùng đủ W. Đây là điểm khác với bài toán **exact-fill**.
+After all bundles are processed, the answer is dp[W]. Because dp[c] represents **weight at most c**, initializing to 0 allows the empty solution; filling W completely is not required. This distinguishes it from **exact-fill**.
 
-## 8. Truy vết một nghiệm tối ưu
+## 8. Reconstructing an Optimal Solution
 
-Để chỉ trả giá trị tối ưu, một mảng dp[W+1] đủ. Muốn biết mỗi loại đã lấy bao nhiêu bản sao, cần ghi lại quyết định **theo giai đoạn nhóm**.
+To return only the optimal value, a single `dp[W+1]` array suffices. To recover how many copies of each type were taken, record decisions **per bundle stage**.
 
-Cách dễ kiểm tra:
+An easy-to-verify approach:
 
-1. Tạo bảng boolean take[g][c] cho mỗi nhóm g và sức chứa c.
-2. Khi chọn nhóm g làm dp[c] **tăng nghiêm ngặt**, đánh dấu take[g][c]=true.
-3. Khi hai lựa chọn **hòa giá trị**, giữ phương án trước, take[g][c] vẫn false.
-4. Duyệt ngược g từ K−1 về 0, bắt đầu remaining=W.
-5. Nếu take[g][remaining] là true, cộng copies của nhóm vào số bản sao loại tương ứng và giảm remaining đi groupWeight.
+1. Create a boolean table `take[g][c]` for each bundle g and capacity c.
+2. When choosing bundle g **strictly increases** dp[c], set `take[g][c]=true`.
+3. On **ties**, keep the previous solution so `take[g][c]` remains false.
+4. Scan g backward from K−1 down to 0, starting at `remaining=W`.
+5. If `take[g][remaining]` is true, add the bundle's `copies` to the corresponding type's count and subtract `groupWeight` from `remaining`.
 
-Bảng take ghi lại lựa chọn của **mỗi giai đoạn**. Không được chỉ lưu một mảng parent[c] trỏ về những trạng thái dp tiếp tục bị ghi đè về sau: các con trỏ đó có thể trỏ tới phiên bản quyết định đã thay đổi, khiến truy vết ghép các lựa chọn không đồng thời tồn tại.
+The `take` table records choices at **each stage**. Do not merely maintain a single `parent[c]` array pointing into overwritten DP states: those pointers can point to decisions mutated in later stages, causing reconstruction to assemble incompatible choices.
 
-Đối với ví dụ A/B/C, truy vết đúng:
+For the A/B/C example, reconstruction accurately yields:
 
 ~~~text
 Counts [A, B, C] = [2, 1, 0]
@@ -166,18 +166,18 @@ Used weight     = 2*3 + 1*4 = 10
 Best value      = 2*6 + 1*7 = 19
 ~~~
 
-Bảng quyết định tốn O(KW) boolean; **phiên bản có truy vết không còn dùng O(W) bộ nhớ**.
+The decision table uses O(KW) booleans; **the reconstruction version no longer runs in O(W) memory**.
 
-## 9. Java 17: chương trình chạy độc lập
+## 9. Java 17: Standalone Runnable Program
 
-Mỗi loại là Item(name, weight, value, limit). Chương trình có hai phương thức:
+Each type is `Item(name, weight, value, limit)`. The program provides two methods:
 
-- bestValueOnly: chỉ tối ưu giá trị, sử dụng mảng dp một chiều.
-- solve: tối ưu và truy vết số lượng theo thứ tự loại đầu vào.
+- `bestValueOnly`: optimizes value only using a 1D `dp` array.
+- `solve`: optimizes and reconstructs counts in the input type order.
 
-Cả hai sử dụng cùng phân rã nhị phân. Số lượng âm, trọng lượng bằng 0 hoặc âm, capacity âm bị từ chối; đầu vào null bị từ chối. Dùng Math.addExact/Math.multiplyExact để tránh tràn giá trị âm thầm. capacity=0 hợp lệ.
+Both use the same binary splitting. Negative limits, zero or negative weights, and negative capacities are rejected; null inputs are rejected. `Math.addExact`/`Math.multiplyExact` prevent silent numeric overflow. `capacity=0` is valid.
 
-Lưu tệp **BoundedKnapsackExample.java**:
+Save as **`BoundedKnapsackExample.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -343,14 +343,14 @@ public final class BoundedKnapsackExample {
 }
 ~~~
 
-Chạy với JDK 17 trở lên:
+Run with JDK 17 or higher:
 
 ~~~bash
 javac -encoding UTF-8 BoundedKnapsackExample.java
 java BoundedKnapsackExample
 ~~~
 
-Stdout dự kiến chính xác:
+Exact expected stdout:
 
 ~~~text
 Best value: 19
@@ -364,46 +364,46 @@ Zero capacity: value=0, counts=[0, 0, 0]
 Zero weight: IllegalArgumentException
 ~~~
 
-Với Tie, lấy hai X cho giá trị 6 hoặc một Y cũng có giá trị 6. Vì code **không thay đổi quyết định khi hòa**, nó trả [2,0]; đây là một trong các nghiệm tối ưu, không phải cách duy nhất. Với Huge limit, sức chứa 3 khiến hạn mức một tỷ được giảm xuống chỉ còn 3 bản sao, không gây một tỷ vòng lặp.
+In Tie, taking two X's gives value 6 or one Y also gives value 6. Because the code **leaves decisions unchanged on ties**, it returns [2,0]; this is one optimal solution, not the only one. In Huge limit, capacity 3 caps the one-billion limit down to 3 copies, avoiding a billion loop iterations.
 
-## 10. Chứng minh tính đúng của thuật toán tối ưu hóa
+## 10. Proof of Optimization Correctness
 
-**Bước 1 — Tương đương số lượng:** mỗi nhóm nhị phân góp một số bản sao không âm; tổng tất cả nhóm bằng hạn mức hiệu dụng t. Do đó chọn một tập con nhóm không bao giờ vượt t. Ngược lại, mọi k∈[0,t] biểu diễn được bằng tập con nhóm, nên không mất bất kỳ số lượng nào có thể chọn trong bài toán gốc. Giá trị và trọng lượng của nhóm bằng tổng của đúng số bản sao ấy.
+**Step 1 — Quantity equivalence:** each binary bundle contributes a nonnegative copy count; the sum of all bundles equals the effective limit t. Thus selecting any subset of bundles never exceeds t. Conversely, every k∈[0,t] can be represented by a subset of bundles, so no feasible copy count from the original problem is lost. Each bundle's weight and value equal the totals for those exact copies.
 
-**Bước 2 — DP 0/1 đúng:** trước nhóm đầu tiên, nghiệm rỗng tối ưu với mọi sức chứa và dp[c]=0. Giả sử dp cũ đúng. Với nhóm g, mọi nghiệm hợp lệ hoặc không lấy g (giá trị dp_old[c]), hoặc lấy đúng một g (giá trị dp_old[c−gw]+gv). Vòng giảm dần bảo đảm tham chiếu tới dp_old. Chọn max của hai trường hợp cho đúng dp mới. Quy nạp theo số nhóm chứng minh dp[W] tối ưu.
+**Step 2 — 0/1 DP correctness:** before the first bundle, the empty solution is optimal at all capacities and dp[c]=0. Assume the previous dp is correct. For bundle g, every valid solution either skips g (value dp_old[c]) or takes g once (value dp_old[c−gw]+gv). The descending loop ensures reads come from dp_old. Taking the max of both cases yields the true new dp. Induction over bundles proves dp[W] is optimal.
 
-**Bước 3 — Truy vết đúng:** take[g][c] ghi việc lựa chọn nhóm g đã cải thiện nghiệm của giai đoạn ấy dựa trên giai đoạn trước. Đi từ nhóm cuối về nhóm đầu giữ đúng trạng thái sức chứa tương ứng, và mỗi nhóm được xét tối đa một lần. Số bản sao theo loại là tổng copies của các nhóm được lấy, không vượt qᵢ; tổng trọng lượng không vượt W, tổng giá trị bằng dp[W].
+**Step 3 — Reconstruction correctness:** `take[g][c]` records that selecting bundle g improved that stage's solution based on the prior stage. Walking backward from the last bundle to the first tracks the exact corresponding capacity, and each bundle is considered at most once. Each type's copy count sums the `copies` of taken bundles, never exceeding qᵢ; total weight is at most W, and total value equals dp[W].
 
-Khi hòa, giữ nghiệm cũ vẫn tối ưu; quy tắc này chỉ chọn một nghiệm xác định trong nhiều nghiệm. Lập luận trên không đòi tất cả giá trị phải dương, nhưng **bước bỏ các nhóm có giá trị không dương** chỉ hợp lệ vì cho phép nghiệm rỗng và ràng buộc ≤W.
+On ties, keeping the old solution stays optimal; this rule simply selects one deterministic solution among multiple optima. The above argument does not require all values to be positive, though **skipping nonpositive-value bundles** is valid only because empty selection is allowed and the constraint is ≤W.
 
-## 11. Độ phức tạp và chi phí lưu vết
+## 11. Complexity and Trace Storage Cost
 
-Gọi tᵢ=min(qᵢ, floor(W/wᵢ)), K là số nhóm từ các loại có giá trị dương.
+Let tᵢ=min(qᵢ, floor(W/wᵢ)), and let K be the number of bundles from types with positive value.
 
-| Phương pháp | Thời gian | Bộ nhớ phụ |
+| Method | Time | Auxiliary Space |
 | --- | --- | --- |
-| DP thử mọi số k | O(W·Σ(tᵢ+1)) | O(W) với hai hàng |
-| Tạo riêng từng bản sao 0/1 | O(W·Σtᵢ) | O(W) khi chỉ trả giá trị |
-| Phân rã nhị phân + dp 1D | O(WK) | O(W+K) |
-| Phân rã + truy vết take[K][W+1] | O(WK) | O(WK+W+K+n) |
-| Hàng đợi đơn điệu theo phần dư | O(nW), trong mô hình số học O(1) | O(W) hoặc hơn tùy truy vết |
+| DP trying every k | O(W·Σ(tᵢ+1)) | O(W) with two rows |
+| Expanding each copy into 0/1 items | O(W·Σtᵢ) | O(W) when returning value only |
+| Binary splitting + 1D dp | O(WK) | O(W+K) |
+| Binary splitting + `take[K][W+1]` trace | O(WK) | O(WK+W+K+n) |
+| Monotone queue per residue class | O(nW), under O(1) arithmetic | O(W) or more depending on trace |
 
-Thông thường K=O(Σ log(tᵢ+1)); nếu tᵢ=0 thì loại đó không tạo nhóm. Công đoạn sắp xếp **không bắt buộc** trong binary splitting, khác một số thuật toán tham lam.
+Typically K=O(Σ log(tᵢ+1)); if tᵢ=0, that type creates no bundles. Sorting is **not required** in binary splitting, unlike some greedy algorithms.
 
-Ngay cả khi W còn vừa kiểu int, không phải máy nào cũng cấp phát được dp[W+1], đặc biệt bảng take có K hàng. Đây là thuật toán **giả đa thức** theo W: nếu W được biểu diễn bằng b bit, W có thể lớn theo hàm mũ của b. Không nên gọi thời gian O(nW) là đa thức theo *độ dài bit đầu vào* mà không nêu mô hình.
+Even when W fits in an `int`, not every machine can allocate `dp[W+1]`, especially a `take` table with K rows. This algorithm is **pseudo-polynomial** in W: if W is encoded in b bits, W can be exponential in b. Do not describe O(nW) time as polynomial in *input bit-length* without stating the model.
 
-Nếu giá trị vượt phạm vi long, Math.addExact có thể báo ArithmeticException. Dùng BigInteger có thể khắc phục giới hạn biểu diễn nhưng làm chi phí phép cộng phụ thuộc độ dài số.
+If values exceed `long` range, `Math.addExact` throws `ArithmeticException`. Using `BigInteger` overcomes range limits, though addition cost then depends on digit length.
 
-## 12. Tối ưu O(nW) bằng hàng đợi đơn điệu: khi nào cần?
+## 12. O(nW) Optimization via Monotone Queue: When Is It Needed?
 
-Một cải tiến nâng cao tránh sinh K nhóm bằng cách xét **các sức chứa cùng phần dư modulo trọng lượng wᵢ**. Với một loại (w,v,q), từ hàng DP cũ:
+An advanced optimization avoids creating K bundles by grouping **capacities with the same remainder modulo weight wᵢ**. For a type (w,v,q), from the old DP row:
 
 ~~~text
 new[c] = max over k=0..min(q,floor(c/w)):
              old[c-k*w] + k*v
 ~~~
 
-Cố định phần dư r∈[0,w), viết c=r+jw, đặt t=j−k:
+Fix remainder r∈[0,w), write c=r+jw, and let t=j−k:
 
 ~~~text
 new[r+j*w] =
@@ -411,44 +411,44 @@ new[r+j*w] =
                 (old[r+t*w] - t*v)
 ~~~
 
-Biểu thức trong ngoặc là **giá trị cần lấy max trên một cửa sổ trượt** của chỉ số t. Duy trì một deque có giá trị giảm dần và loại các chỉ số quá cũ tạo O(1) khấu hao cho mỗi vị trí, tổng O(W) cho một loại và O(nW) cho n loại.
+The bracketed expression is a **sliding-window maximum** over index t. Maintaining a decreasing deque and popping indices that fall out of window gives amortized O(1) per position, O(W) per type, and O(nW) across n types.
 
-Đây là tối ưu hữu ích khi W tương đối nhỏ nhưng hạn mức nhiều, tuy nhiên code phức tạp hơn, nhất là lúc cần truy vết. Nó **không** có nghĩa bài toán mất yếu tố giả đa thức: vẫn cần xét nhiều trạng thái sức chứa theo W.
+This is useful when W is moderate yet limits are high, though the implementation is more complex, especially with reconstruction. It **does not** eliminate the pseudo-polynomial factor: you still iterate over W capacity states.
 
-## 13. Biến thể yêu cầu đúng sức chứa W
+## 13. Exact-Fill Capacity W Variant
 
-Bài toán **exact-fill bounded knapsack** khác bản trong Java:
+The **exact-fill bounded knapsack** differs from the Java implementation:
 
-- Bắt buộc Σxᵢwᵢ= W.
-- Nghiệm rỗng chỉ hợp lệ khi W=0.
-- Giá trị âm có thể phải chọn để lấp đủ trọng lượng.
-- Phải phân biệt trạng thái **không thể đạt** với trạng thái có điểm 0 hoặc âm.
+- Requires Σxᵢwᵢ= W.
+- The empty solution is valid only when W=0.
+- Negative values may have to be selected to meet the exact weight.
+- Must distinguish **unreachable** states from states with score 0 or negative.
 
-Khởi tạo 0/1 DP đúng sức chứa:
+Exact-fill 0/1 DP initialization:
 
 ~~~text
 reachable[0] = true,  dp[0] = 0
-reachable[c] = false với mọi c > 0
+reachable[c] = false for all c > 0
 
-Khi xét nhóm trọng lượng gw:
-    c duyệt giảm từ W xuống gw
-    chỉ chuyển nếu reachable[c-gw] == true
-    cập nhật best/reachable[c] khi có nghiệm tốt hơn
+When processing bundle of weight gw:
+    scan c descending from W down to gw
+    transition only if reachable[c-gw] == true
+    update best/reachable[c] when a better solution is found
 ~~~
 
-Không thể tái sử dụng nguyên si chương trình Java vì chương trình bỏ các loại giá trị âm và khởi tạo dp[c]=0 cho mọi c. Ví dụ W=3, chỉ có một loại w=3, v=−5, q=1: bài toán **≤W** chọn rỗng với giá trị 0, còn bài toán **đúng W** phải chọn bản sao ấy với giá trị −5.
+The Java program cannot be reused as-is because it skips negative-value types and initializes dp[c]=0 for all c. For instance, with W=3 and one type w=3, v=−5, q=1: the **≤W** variant picks empty for value 0, whereas the **exact W** variant must take that copy for value −5.
 
-Một biến thể khác yêu cầu chọn **chính xác T vật phẩm** hoặc đáp ứng hai tài nguyên đồng thời. Khi đó trạng thái có thể cần thêm chiều số vật phẩm hoặc tài nguyên; không tự suy ra kết quả từ DP một chiều hiện tại.
+Another variant requires choosing **exactly T items** or satisfying two resources simultaneously. Then the state needs an extra dimension for item count or the second resource; never infer its answer from the current 1D DP.
 
-## 14. Kiểm thử với oracle liệt kê toàn bộ
+## 14. Testing Against an Exhaustive Enumeration Oracle
 
-Với n và qᵢ nhỏ, tạo lời giải tham chiếu bằng đệ quy thử lần lượt mọi số bản sao k của từng loại:
+For small n and qᵢ, build a reference solver using recursion over every valid copy count k of each type:
 
 ~~~text
 brute(i, weight, value):
     if i == n:
-        nếu weight <= W:
-            cập nhật best
+        if weight <= W:
+            update best
         return
 
     for k = 0 .. qᵢ:
@@ -456,55 +456,55 @@ brute(i, weight, value):
             brute(i+1, weight+k*wᵢ, value+k*vᵢ)
 ~~~
 
-Số tổ hợp có thể là tích (qᵢ+1), nên đây **chỉ là oracle kiểm thử cho đầu vào nhỏ**, không phải thuật toán sản xuất.
+The number of combinations can reach the product ∏(qᵢ+1), so this is **strictly a test oracle for small inputs**, not a production algorithm.
 
-Các ca quan trọng:
+Key test cases:
 
-| Đầu vào | Kết quả cần xác nhận |
+| Input | Result to Verify |
 | --- | --- |
-| A(3,6,2), B(4,7,2), C(2,3,3), W=10 | Giá trị 19, có nghiệm [2,1,0] |
-| X(2,3,2), Y(4,6,1), W=4 | Giá trị 6, có thể có nhiều nghiệm |
-| D(2,−4,3), E(5,8,1), W=5 | Giá trị 8, không chọn D |
-| G(1,2,1.000.000.000), W=3 | Giá trị 6, chọn 3 |
-| W=0, mọi w>0 | Giá trị 0, số bản sao đều 0 |
-| Tất cả q=0 | Giá trị 0 |
-| Loại có w>W | Không thể chọn loại ấy |
-| Loại có v=0 | Có thể bỏ, không làm giảm tối ưu |
-| Trọng lượng 0 hoặc q âm | IllegalArgumentException |
-| Danh sách rỗng | Giá trị 0 |
+| A(3,6,2), B(4,7,2), C(2,3,3), W=10 | Value 19, solution [2,1,0] |
+| X(2,3,2), Y(4,6,1), W=4 | Value 6, multiple solutions possible |
+| D(2,−4,3), E(5,8,1), W=5 | Value 8, D not chosen |
+| G(1,2,1,000,000,000), W=3 | Value 6, 3 copies taken |
+| W=0, all w>0 | Value 0, all counts 0 |
+| All q=0 | Value 0 |
+| Type with w>W | Cannot be chosen |
+| Type with v=0 | Can be skipped without hurting optimum |
+| Weight 0 or negative q | IllegalArgumentException |
+| Empty list | Value 0 |
 
-Với kết quả có truy vết, cần kiểm tra **mọi ràng buộc**, không chỉ best: mỗi count[i] nguyên trong [0,qᵢ], tổng trọng lượng ≤W, tổng giá trị của counts bằng best và danh sách gốc không đổi.
+When results include reconstruction, verify **every constraint**, not just `best`: each count[i] is an integer in [0,qᵢ], total weight ≤W, total value of counts equals `best`, and the original list is unmodified.
 
-Vì một bài toán có thể có **nhiều nghiệm tối ưu**, oracle không nên buộc các vector counts trùng nhau. Nó nên so giá trị tối ưu và tính hợp lệ của nghiệm trả về.
+Because an instance may have **multiple optimal solutions**, the oracle should not enforce identical count vectors. It should compare the optimal value and validate the returned solution.
 
-## 15. Những lỗi thường gặp và checklist
+## 15. Common Bugs and Checklist
 
-Các lỗi phổ biến:
+Common bugs:
 
-1. **Dùng vòng tăng dần cho một nhóm 0/1:** nhóm bị dùng lại không giới hạn.
-2. **Không giới hạn theo qᵢ:** biến bounded thành unbounded.
-3. **Duyệt k rồi dùng ngay trạng thái cùng loại một cách tùy tiện:** có thể lặp bản sao ngoài k dự định.
-4. **Quên k=0:** ép chọn loại mới dù không có lợi.
-5. **Coi dp[c] là giá trị với đúng trọng lượng c** trong khi đã khởi tạo dp[c]=0 toàn bộ.
-6. **Bỏ vật phẩm âm trong bài toán exact-fill:** có thể bỏ nghiệm hợp lệ duy nhất.
-7. **Tính groupWeight/groupValue bằng kiểu quá nhỏ:** tràn trước khi DP chạy.
-8. **Chỉ lưu parent[c] trong DP ghi đè mà không lưu phiên bản:** dễ truy vết tổ hợp không hợp lệ.
-9. **Nhầm binary splitting tối ưu giá trị với đếm số nghiệm:** nhóm có thể có biểu diễn số lượng trùng nhau.
-10. **Không tính bảng take vào bộ nhớ:** bản có truy vết dùng O(KW), không phải O(W).
-11. **Cho rằng O(nW) luôn nhanh:** W là giá trị số có thể rất lớn.
-12. **Chỉ kiểm tra tổng điểm mà bỏ giới hạn số lượng và trọng lượng:** có thể trả điểm của một nghiệm không khả thi.
+1. **Using an ascending loop for a 0/1 bundle:** the bundle gets reused indefinitely.
+2. **Not capping by qᵢ:** turns bounded into unbounded.
+3. **Iterating k and reading same-type states carelessly:** can duplicate copies beyond intended k.
+4. **Forgetting k=0:** forces taking an unprofitable new type.
+5. **Treating dp[c] as exact weight c** while initializing dp[c]=0 everywhere.
+6. **Skipping negative items in exact-fill:** can discard the only valid solution.
+7. **Computing groupWeight/groupValue in too narrow a type:** overflows before DP runs.
+8. **Storing only parent[c] in an overwritten DP without versioning:** can reconstruct an invalid combination.
+9. **Confusing value-optimizing binary splitting with solution counting:** bundles can represent the same count in multiple ways.
+10. **Ignoring the `take` table in memory accounting:** the reconstruction version uses O(KW), not O(W).
+11. **Assuming O(nW) is always fast:** W is a numerical value that can be huge.
+12. **Checking only the total score without verifying count and weight limits:** can return the score of an infeasible plan.
 
-Checklist trước khi áp dụng:
+Checklist before applying:
 
-- [ ] Bài là 0/1, bounded hay unbounded?
-- [ ] Sức chứa cần dùng **không quá W** hay **đúng W**?
-- [ ] Nghiệm rỗng có hợp lệ không?
-- [ ] Đã xác định wᵢ>0, qᵢ≥0, cách xử lý giá trị âm và trọng lượng 0?
-- [ ] Đã cắt qᵢ thành min(qᵢ, floor(W/wᵢ))?
-- [ ] Nếu phân nhóm nhị phân, tổng copies các nhóm có đúng hạn mức hiệu dụng?
-- [ ] Mỗi nhóm 0/1 được cập nhật theo **chiều giảm dần**?
-- [ ] Nếu cần truy vết, đã lưu quyết định theo giai đoạn và tính đủ bộ nhớ?
-- [ ] Đã kiểm thử bằng brute force trên các trường hợp nhỏ?
-- [ ] Đã xử lý tràn số, W quá lớn và phân biệt tối ưu giá trị với đếm số nghiệm?
+- [ ] Is the problem 0/1, bounded, or unbounded?
+- [ ] Must capacity be **at most W** or **exactly W**?
+- [ ] Is the empty solution valid?
+- [ ] Are wᵢ>0, qᵢ≥0, and handling of negative values / zero weights specified?
+- [ ] Is qᵢ capped to min(qᵢ, floor(W/wᵢ))?
+- [ ] If binary splitting, do the bundle copy counts sum to the effective limit?
+- [ ] Is each 0/1 bundle updated in **descending** capacity order?
+- [ ] If reconstruction is needed, are decisions stored per stage and memory budgeted?
+- [ ] Has it been tested against brute force on small cases?
+- [ ] Are numeric overflow, huge W, and value optimization vs. solution counting addressed?
 
-**Kết luận:** ba lô có số lượng giới hạn là DP tối ưu theo sức chứa và hạn mức số bản sao. Công thức trực tiếp thử mọi k từ 0 đến qᵢ; **phân rã nhị phân** biến mỗi loại thành O(log qᵢ) nhóm 0/1 và cập nhật dp theo sức chứa **giảm dần**. Điều kiện ≤W, khả năng chọn rỗng, cách xử lý trọng số/giá trị không dương và yêu cầu truy vết phải được nêu rõ để tránh dùng đúng mã nhưng giải sai biến thể bài toán.
+**Conclusion:** Bounded knapsack is capacity-and-count-constrained DP. The direct recurrence tests all k from 0 to qᵢ; **binary splitting** turns each type into O(log qᵢ) 0/1 bundles and updates dp in **descending** capacity order. The ≤W condition, empty-solution validity, nonpositive weight/value handling, and reconstruction requirements must all be stated explicitly to avoid running valid code on the wrong problem variant.

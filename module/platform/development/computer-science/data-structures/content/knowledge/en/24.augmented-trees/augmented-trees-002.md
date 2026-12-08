@@ -1,43 +1,43 @@
-# Duy trì thông tin cây con sau chèn, xóa và quay
+# Maintaining Subtree Information After Insertion, Deletion, and Rotation
 
-> **Học phần:** COMPUTER_SCIENCE_DATA_STRUCTURES  
-> **Phạm vi:** Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Học bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán.  
-> **Chương:** Cây tăng cường
+> **Module:** COMPUTER_SCIENCE_DATA_STRUCTURES  
+> **Scope:** Build data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Learn invariants, operations, and time/space complexity to select the right structure for each problem.  
+> **Chapter:** Augmented Trees
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cây tăng cường (augmented tree) và bất biến metadata của cây con.
-2. Thiết kế phép tính lại metadata từ nút, cây con trái và cây con phải.
-3. Duy trì kích thước, tổng, min/max hoặc metadata tùy chỉnh sau chèn và xóa.
-4. Cập nhật đúng metadata khi thực hiện phép quay trái/phải trong cây cân bằng.
-5. Giải thích vì sao phải tính lại nút cũ trước, nút mới sau khi quay.
-6. Dùng subtree size để hỗ trợ rank và select trong order-statistic tree.
-7. Mô tả cách subtree max-endpoint hỗ trợ interval tree.
-8. Phân tích chi phí thời gian và bộ nhớ của cây tăng cường.
-9. Kiểm tra metadata bằng cách dựng lại giá trị kỳ vọng từ cấu trúc cây.
+1. Explain augmented trees and the subtree metadata invariant.
+2. Design metadata recomputation from the node, left subtree, and right subtree.
+3. Maintain size, sum, min/max, or custom metadata after insertion and deletion.
+4. Correctly update metadata when performing left/right rotations in balanced trees.
+5. Explain why the old node must be recomputed first and the new root second after a rotation.
+6. Use subtree size to support rank and select in an order-statistic tree.
+7. Describe how subtree max-endpoint supports an interval tree.
+8. Analyze the time and space costs of augmented trees.
+9. Verify metadata by reconstructing expected values from the tree structure.
 
-## 1. Vì sao cần tăng cường cây?
+## 1. Why augment trees?
 
-Một cây tìm kiếm nhị phân (BST) sắp xếp khóa theo thứ tự:
+A binary search tree (BST) orders keys as follows:
 
-- Mọi khóa ở cây con trái nhỏ hơn khóa tại nút.
-- Mọi khóa ở cây con phải lớn hơn khóa tại nút (với chính sách khóa trùng được quy định riêng).
+- Every key in the left subtree is smaller than the key at the node.
+- Every key in the right subtree is larger than the key at the node (with any duplicate-key policy defined separately).
 
-BST hỗ trợ tìm kiếm, chèn và xóa theo chiều cao h của cây. Nếu cây được cân bằng, h = O(log n). Tuy nhiên, một số truy vấn cần thông tin tổng hợp của cả cây con:
+A BST supports search, insertion, and deletion proportional to the tree height h. If the tree is balanced, h = O(log n). However, some queries require aggregate information over an entire subtree:
 
-- Có bao nhiêu phần tử nhỏ hơn hoặc bằng khóa x?
-- Phần tử đứng thứ k trong thứ tự tăng dần là gì?
-- Tổng các giá trị trong cây con là bao nhiêu?
-- Khoảng thời gian lớn nhất kết thúc ở đâu trong một cây con?
-- Có khoảng nào giao với truy vấn [a, b] không?
+- How many elements are less than or equal to key x?
+- What is the k-th element in ascending order?
+- What is the sum of values in a subtree?
+- Where does the latest-ending interval end in a subtree?
+- Does any interval intersect the query [a, b]?
 
-Nếu mỗi truy vấn phải duyệt cả cây con, chi phí có thể lên tới O(n). Ta có thể lưu thêm metadata ở mỗi nút để trả lời nhanh hơn.
+If every query had to traverse the entire subtree, the cost could reach O(n). We can store additional metadata at each node to answer faster.
 
-**Cây tăng cường (augmented tree)** là cây lưu thêm thông tin được suy ra từ nút và các cây con của nó. Metadata được duy trì như một phần của bất biến cấu trúc.
+An **augmented tree** is a tree that stores extra information derived from a node and its subtrees. Metadata is maintained as part of the structural invariant.
 
-Ví dụ, mỗi nút lưu số nút trong cây con:
+For example, each node stores the number of nodes in its subtree:
 
 ~~~text
           8 [size=7]
@@ -47,68 +47,68 @@ Ví dụ, mỗi nút lưu số nút trong cây con:
   1 [1] 6 [1]     10 [1] 14 [1]
 ~~~
 
-Số trong ngoặc vuông là kích thước cây con tính cả nút hiện tại. Từ metadata này, ta có thể tìm phần tử thứ k mà không duyệt mọi nút.
+The number in brackets is the subtree size including the current node. From this metadata, we can find the k-th element without traversing every node.
 
-## 2. Bất biến metadata của cây con
+## 2. Subtree metadata invariant
 
-Gọi x là một nút. Cây con gốc x gồm:
+Let x be a node. The subtree rooted at x consists of:
 
-- Cây con trái của x.
-- Chính nút x.
-- Cây con phải của x.
+- The left subtree of x.
+- Node x itself.
+- The right subtree of x.
 
-Một metadata thường được định nghĩa bằng hàm:
+Metadata is usually defined by a function:
 
 ~~~text
 M(x) = combine(M(left(x)), value(x), M(right(x)))
 ~~~
 
-Trong đó:
+Where:
 
-- M(x) là metadata tại nút x.
-- left(x), right(x) là hai nút con; cây rỗng có giá trị metadata cơ sở.
-- value(x) là dữ liệu tại nút.
-- combine là phép gộp thông tin từ hai cây con và nút hiện tại.
+- M(x) is the metadata at node x.
+- left(x), right(x) are the two child nodes; an empty tree has a base metadata value.
+- value(x) is the data at the node.
+- combine is the operation that merges information from the two subtrees and the current node.
 
-Ta gọi thao tác tính lại này là **pull**, **recompute** hoặc **update**.
+We call this recomputation operation **pull**, **recompute**, or **update**.
 
-### 2.1. Metadata phải được suy ra cục bộ
+### 2.1. Metadata must be derivable locally
 
-Một thiết kế tốt cho cây tăng cường cho phép tính M(x) chỉ từ:
+A good augmented tree design allows computing M(x) solely from:
 
-1. Metadata của con trái.
-2. Dữ liệu của x.
-3. Metadata của con phải.
+1. Metadata of the left child.
+2. Data of x.
+3. Metadata of the right child.
 
-Như vậy, sau khi một liên kết con thay đổi, ta chỉ cần tính lại các nút trên đường đi ngược về gốc.
+Thus, after a child link changes, we only need to recompute the nodes along the path back to the root.
 
-Nếu để tính M(x) phải duyệt toàn bộ cây con x, mỗi lần chèn/xóa có thể trở nên rất tốn kém và làm mất lợi ích của cây cân bằng.
+If computing M(x) requires traversing the entire subtree of x, each insertion/deletion can become very expensive and lose the benefit of a balanced tree.
 
-### 2.2. Ví dụ: subtree size
+### 2.2. Example: subtree size
 
-Kích thước cây con:
+Subtree size:
 
 ~~~text
 size(null) = 0
 size(x) = size(x.left) + 1 + size(x.right)
 ~~~
 
-Đây là phép gộp có chi phí O(1): chỉ cần đọc hai số nguyên và cộng.
+This is an O(1) combine operation: just read two integers and add.
 
-### 2.3. Ví dụ: subtree sum
+### 2.3. Example: subtree sum
 
-Nếu mỗi nút lưu một số value:
+If each node stores a numeric value:
 
 ~~~text
 sum(null) = 0
 sum(x) = sum(x.left) + x.value + sum(x.right)
 ~~~
 
-Khi thay đổi value của một nút, phải tính lại sum ở nút đó rồi truyền cập nhật lên các tổ tiên.
+When changing a node's value, sum must be recomputed at that node and propagated up to its ancestors.
 
-### 2.4. Ví dụ: subtree minimum và maximum
+### 2.4. Example: subtree minimum and maximum
 
-Với giá trị số:
+With numeric values:
 
 ~~~text
 min(null) = +infinity
@@ -118,11 +118,11 @@ max(null) = -infinity
 max(x) = max(max(x.left), x.value, max(x.right))
 ~~~
 
-Các giá trị cơ sở +infinity và -infinity giúp công thức không cần nhiều nhánh đặc biệt. Trong code, có thể dùng None và kiểm tra tường minh nếu miền dữ liệu không có vô cực.
+The base values +infinity and -infinity avoid needing many special-case branches in formulas. In code, None can be used with explicit checks if the data domain does not have infinity.
 
-## 3. Thiết kế phép pull
+## 3. Designing the pull operation
 
-Một hàm pull thường cập nhật tất cả metadata của một nút từ các con hiện tại:
+A pull function typically updates all metadata of a node from its current children:
 
 ~~~python
 def pull(node):
@@ -135,13 +135,13 @@ def pull(node):
     node.total = left_sum + node.value + right_sum
 ~~~
 
-Sau khi gọi pull(node), các trường size và total của node phải đúng với cấu trúc con đang gắn tại thời điểm đó.
+After calling pull(node), the node's size and total fields must match the child structure attached at that moment.
 
-### 3.1. Pull phải được gọi theo thứ tự nào?
+### 3.1. In what order must pull be called?
 
-Nếu một thao tác làm thay đổi cây con của x, hãy tính lại x sau khi các con của x đã đúng.
+If an operation modifies x's subtree, recompute x after x's children are already valid.
 
-Khi cập nhật cả đường từ một nút lên gốc, thứ tự là **từ dưới lên trên**:
+When updating an entire path from a node up to the root, the order is **bottom-up**:
 
 ~~~text
 changed node
@@ -156,68 +156,68 @@ grandparent
 root
 ~~~
 
-Nếu cập nhật cha trước con, cha sẽ đọc metadata cũ của con và lưu kết quả sai.
+If the parent is updated before the child, the parent will read the child's stale metadata and store an incorrect result.
 
-### 3.2. Nhiều metadata có thể dùng chung một lần pull
+### 3.2. Multiple metadata fields can share one pull
 
-Một nút có thể lưu:
+A node can store:
 
-- size: số nút trong cây con.
-- total: tổng value.
-- minimum: giá trị nhỏ nhất.
-- maximum: giá trị lớn nhất.
+- size: number of nodes in the subtree.
+- total: sum of values.
+- minimum: smallest value.
+- maximum: largest value.
 
-Một lần pull có thể tính lại tất cả. Chi phí vẫn O(1) nếu mỗi trường chỉ cần một số phép toán cố định.
+A single pull can recompute all of them. The cost remains O(1) if each field only requires a fixed number of operations.
 
-### 3.3. Metadata phụ thuộc vào thứ tự
+### 3.3. Order-dependent metadata
 
-Một số thông tin không chỉ là phép cộng hoặc min/max. Ví dụ, ta có thể lưu chuỗi hash của thứ tự inorder, số lần xuất hiện một màu, hoặc số đoạn giao với một vùng.
+Some information is not just addition or min/max. For example, we might store an inorder hash string, counts of occurrences of a color, or the number of segments intersecting a region.
 
-Phép gộp cần giữ đúng thứ tự:
+The combine operation must preserve the exact order:
 
 ~~~text
 M(x) = combine(M(left), value(x), M(right))
 ~~~
 
-Không được đổi chỗ trái và phải nếu combine không giao hoán. Cấu trúc cây có thể thay đổi hình dạng sau quay, nhưng thứ tự inorder của khóa vẫn phải được bảo toàn.
+Do not swap left and right if combine is not commutative. Tree shape can change after rotations, while the inorder sequence of keys must still be preserved.
 
-## 4. Khi nào metadata có thể cập nhật cục bộ?
+## 4. When can metadata be updated locally?
 
-Một metadata phù hợp để tăng cường cây tìm kiếm thường có các tính chất:
+Metadata suitable for augmenting a search tree usually has the following properties:
 
-1. Có thể tính từ metadata của con trái, dữ liệu nút và metadata của con phải.
-2. Phép tính có chi phí nhỏ, thường O(1).
-3. Khi thay đổi cấu trúc cục bộ, chỉ một số nút bị ảnh hưởng trực tiếp.
-4. Có thể tính lại các nút đó theo thứ tự phụ thuộc từ dưới lên.
+1. It can be computed from the left child's metadata, the node's data, and the right child's metadata.
+2. The computation has low cost, typically O(1).
+3. Under local structural changes, only a few nodes are directly affected.
+4. Those nodes can be recomputed in bottom-up dependency order.
 
-Ví dụ phù hợp:
+Suitable examples:
 
-| Metadata | Công thức tại x | Ứng dụng |
+| Metadata | Formula at x | Application |
 | --- | --- | --- |
 | size | size(L) + 1 + size(R) | rank, select |
-| sum | sum(L) + value(x) + sum(R) | Tổng theo thứ tự khóa |
-| min | min(min(L), value(x), min(R)) | Giá trị nhỏ nhất trong cây con |
-| max | max(max(L), value(x), max(R)) | Giá trị lớn nhất trong cây con |
-| height | 1 + max(height(L), height(R)) | Cân bằng AVL |
+| sum | sum(L) + value(x) + sum(R) | Sum in key order |
+| min | min(min(L), value(x), min(R)) | Minimum value in subtree |
+| max | max(max(L), value(x), max(R)) | Maximum value in subtree |
+| height | 1 + max(height(L), height(R)) | AVL balancing |
 | max_high | max(high(x), max_high(L), max_high(R)) | Interval tree |
 
-Không phải mọi metadata đều cập nhật O(1). Nếu metadata lưu danh sách tất cả phần tử trong cây con, việc gộp có thể tốn O(size(subtree)). Khi đó cần một thiết kế khác hoặc chấp nhận chi phí cao hơn.
+Not all metadata updates in O(1). If metadata stores a list of all elements in the subtree, combining can take O(size(subtree)). In that case, either a different design is needed or the higher cost must be accepted.
 
-## 5. Duy trì metadata khi chèn
+## 5. Maintaining metadata on insertion
 
-Khi chèn khóa mới vào BST:
+When inserting a new key into a BST:
 
-1. Tìm vị trí lá theo quy tắc BST.
-2. Tạo nút mới với metadata cơ sở.
-3. Gắn nút vào cha.
-4. Tính lại metadata của cha.
-5. Tiếp tục tính lại metadata của các tổ tiên tới gốc.
-6. Nếu cây cân bằng cần quay, cập nhật metadata tại các nút bị quay.
+1. Find the leaf position following BST rules.
+2. Create a new node with base metadata.
+3. Attach the node to its parent.
+4. Recompute the parent's metadata.
+5. Continue recomputing metadata for ancestors up to the root.
+6. If a balanced tree requires rotations, update metadata at the rotated nodes.
 
-Ví dụ chèn khóa 4:
+Example of inserting key 4:
 
 ~~~text
-Trước:              Sau:
+Before:             After:
       5                  5
      /                  /
     2                  2
@@ -225,11 +225,11 @@ Trước:              Sau:
                      1   4
 ~~~
 
-Sau khi gắn 4, size của nút 2 tăng từ 1 lên 3; size của nút 5 tăng tương ứng. Metadata ở các tổ tiên khác trên đường tìm kiếm cũng cần được tính lại.
+After attaching 4, node 2's size increases from 1 to 3; node 5's size increases accordingly. Metadata at other ancestors along the search path must also be recomputed.
 
-### 5.1. Metadata khởi tạo ở nút mới
+### 5.1. Initial metadata on a new node
 
-Với một nút lá:
+For a leaf node:
 
 ~~~text
 size = 1
@@ -239,33 +239,33 @@ max = value
 height = 1
 ~~~
 
-Nếu có trường metadata khác, phải xác định giá trị cơ sở tương ứng. Không được để trường chưa khởi tạo nhưng lại được pull ở cha.
+If there are other metadata fields, their corresponding base values must be defined. Do not leave fields uninitialized when they are pulled by the parent.
 
-### 5.2. Chèn trong cây cân bằng
+### 5.2. Insertion in balanced trees
 
-Trong AVL hoặc red-black tree, chèn có thể làm thay đổi cấu trúc qua một hoặc nhiều phép quay. Mỗi lần quay thay đổi quan hệ cha-con của một vùng nhỏ.
+In an AVL or red-black tree, insertion can alter structure via one or more rotations. Each rotation changes parent-child relationships in a small region.
 
-Ta phải:
+We must:
 
-- Tính lại metadata của các nút trong vùng quay.
-- Tiếp tục cập nhật các tổ tiên phía trên vùng quay nếu metadata của cây con tổng thể đã thay đổi.
+- Recompute metadata for nodes in the rotated region.
+- Continue updating ancestors above the rotated region if the overall subtree metadata changed.
 
-Các chi tiết thứ tự pull được trình bày ở phần 7.
+Details on pull ordering are covered in section 7.
 
-## 6. Duy trì metadata khi xóa
+## 6. Maintaining metadata on deletion
 
-Xóa nút trong BST có ba trường hợp:
+Deleting a node in a BST has three cases:
 
-1. Nút lá: bỏ liên kết từ cha.
-2. Nút có một con: nối cha trực tiếp với con.
-3. Nút có hai con: thay nút bằng successor (hoặc predecessor), rồi xóa successor ở vị trí cũ.
+1. Leaf node: remove the link from the parent.
+2. Node with one child: connect the parent directly to the child.
+3. Node with two children: replace the node with its successor (or predecessor), then delete the successor from its old position.
 
-Trong cả ba trường hợp, metadata của những nút có cây con thay đổi phải được tính lại từ dưới lên.
+In all three cases, metadata of nodes whose subtrees changed must be recomputed bottom-up.
 
-### 6.1. Xóa nút lá
+### 6.1. Deleting a leaf node
 
 ~~~text
-Trước:              Sau khi xóa 4:
+Before:             After deleting 4:
       5                    5
      /                    /
     2                    2
@@ -273,44 +273,44 @@ Trước:              Sau khi xóa 4:
   1   4                1
 ~~~
 
-Nút 2 và các tổ tiên của nó có metadata thay đổi. Nếu nút 2 là gốc, chỉ cần pull gốc.
+Node 2 and its ancestors have changed metadata. If node 2 is the root, only the root needs to be pulled.
 
-### 6.2. Xóa nút có một con
+### 6.2. Deleting a node with one child
 
-Nếu xóa x và x chỉ có con trái L:
+If deleting x and x only has left child L:
 
 ~~~text
 parent -> x -> L
 ~~~
 
-Ta nối parent trực tiếp với L. Metadata cần cập nhật bắt đầu ở parent và đi lên gốc. Nếu x là gốc, L trở thành gốc mới và metadata của L vốn đã đúng cho cây con của nó.
+We connect parent directly to L. Metadata updates start at parent and go up to the root. If x is the root, L becomes the new root and L's metadata is already valid for its subtree.
 
-### 6.3. Xóa nút có hai con
+### 6.3. Deleting a node with two children
 
-Giả sử x có hai con. Chọn successor s là nút nhỏ nhất trong cây con phải:
+Suppose x has two children. Choose successor s as the smallest node in the right subtree:
 
-1. Tìm s và cha cũ của s.
-2. Thay dữ liệu/khóa tại x bằng dữ liệu của s hoặc thay nút theo cách triển khai.
-3. Xóa s khỏi vị trí cũ; s có thể có con phải nhưng không có con trái.
-4. Tính lại metadata từ vị trí xóa s đi lên, bao gồm x.
+1. Find s and s's old parent.
+2. Replace the data/key at x with s's data, or replace the node depending on implementation.
+3. Delete s from its old position; s may have a right child but no left child.
+4. Recompute metadata from where s was removed going upward, including x.
 
-Điểm dễ sai: nếu chỉ sao chép khóa successor vào x mà quên cập nhật metadata trên đường từ cha cũ của successor lên x, các size/sum/min/max sẽ sai.
+Common pitfall: if you only copy the successor's key into x and forget to update metadata along the path from the successor's old parent up to x, size/sum/min/max will be wrong.
 
-Nếu successor là con phải trực tiếp của x, đường cập nhật bắt đầu ở x. Nếu successor nằm sâu hơn, phải cập nhật toàn bộ đường đi từ cha cũ của successor.
+If the successor is the direct right child of x, the update path starts at x. If the successor lies deeper, the entire path from the successor's old parent must be updated.
 
-### 6.4. Xóa trong cây cân bằng
+### 6.4. Deletion in balanced trees
 
-Xóa có thể làm cây mất cân bằng ở nhiều tổ tiên trên đường lên gốc. Mỗi lần cân bằng lại có thể thực hiện quay. Sau mỗi phép quay, metadata cục bộ phải được tính lại trước khi tiếp tục đi lên.
+Deletion can unbalance the tree at multiple ancestors along the path to the root. Each rebalancing step may perform rotations. After each rotation, local metadata must be recomputed before continuing upward.
 
-Vì vậy, một thao tác xóa trong AVL có thể cần cập nhật metadata và kiểm tra cân bằng tại O(log n) nút trên đường về gốc.
+Thus, a deletion in an AVL tree may require updating metadata and checking balance at O(log n) nodes on the path back to the root.
 
-## 7. Duy trì metadata khi quay cây
+## 7. Maintaining metadata on tree rotation
 
-Phép quay thay đổi quan hệ cha-con trong một vùng nhỏ nhưng giữ nguyên thứ tự inorder của các khóa. Đây là điểm quan trọng: metadata dựa trên **tập phần tử của cây con** có thể được tính lại cục bộ sau quay.
+Rotations change parent-child relationships in a small region while preserving the inorder ordering of keys. This is a crucial point: metadata based on the **set of elements in a subtree** can be recomputed locally after a rotation.
 
-### 7.1. Quay phải
+### 7.1. Right rotation
 
-Trước khi quay phải tại x:
+Before right rotation at x:
 
 ~~~text
         x
@@ -320,7 +320,7 @@ Trước khi quay phải tại x:
     A   B
 ~~~
 
-Sau khi quay phải:
+After right rotation:
 
 ~~~text
         y
@@ -330,16 +330,16 @@ Sau khi quay phải:
         B   C
 ~~~
 
-Các bước:
+Steps:
 
 1. y = x.left.
 2. B = y.right.
-3. Gắn y.right = x.
-4. Gắn x.left = B.
-5. Tính lại metadata của x.
-6. Tính lại metadata của y.
+3. Set y.right = x.
+4. Set x.left = B.
+5. Recompute x's metadata.
+6. Recompute y's metadata.
 
-**Phải pull x trước y** vì sau quay, x là con phải mới của y. Khi pull y, metadata của x phải đã đúng.
+**x must be pulled before y** because after rotation, x is the new right child of y. When pulling y, x's metadata must already be valid.
 
 ~~~python
 def rotate_right(x):
@@ -351,16 +351,16 @@ def rotate_right(x):
     y.right = x
     x.left = middle
 
-    pull(x)  # x đã nhận cây con trái mới
-    pull(y)  # y gộp metadata của A và cây con x mới
+    pull(x)  # x received a new left subtree
+    pull(y)  # y combines metadata of A and the new x subtree
     return y
 ~~~
 
-Hàm trả về gốc mới của vùng vừa quay. Caller phải gắn kết quả này vào liên kết của cha hoặc cập nhật root của toàn cây.
+The function returns the new root of the rotated region. The caller must attach this result to the parent link or update the root of the entire tree.
 
-### 7.2. Quay trái
+### 7.2. Left rotation
 
-Trước khi quay trái tại x:
+Before left rotation at x:
 
 ~~~text
       x
@@ -370,7 +370,7 @@ Trước khi quay trái tại x:
       B   C
 ~~~
 
-Sau khi quay trái:
+After left rotation:
 
 ~~~text
         y
@@ -380,14 +380,14 @@ Sau khi quay trái:
     A   B
 ~~~
 
-Ta thực hiện đối xứng:
+We perform the symmetric steps:
 
 1. y = x.right.
 2. B = y.left.
-3. Gắn y.left = x.
-4. Gắn x.right = B.
-5. Pull x trước.
-6. Pull y sau.
+3. Set y.left = x.
+4. Set x.right = B.
+5. Pull x first.
+6. Pull y second.
 
 ~~~python
 def rotate_left(x):
@@ -404,40 +404,40 @@ def rotate_left(x):
     return y
 ~~~
 
-### 7.3. Vì sao thứ tự pull quan trọng?
+### 7.3. Why does pull order matter?
 
-Sau quay trái, y là gốc mới còn x trở thành con trái của y. Công thức metadata của y đọc metadata của x:
+After a left rotation, y is the new root and x becomes y's left child. The metadata formula for y reads x's metadata:
 
 ~~~text
 M(y) = combine(M(x), value(y), M(C))
 ~~~
 
-Nếu pull y trước x, nó sẽ đọc metadata cũ của x, vốn được tính trên cây con phải cũ trước khi quay. Kết quả tại y có thể sai dù các con trỏ đã đúng.
+If y is pulled before x, it will read x's old metadata, which was computed over the old right subtree before the rotation. The result at y may be wrong even though the pointers are right.
 
-Quy tắc chung: tính lại các nút theo thứ tự **từ nút nằm thấp hơn trong cấu trúc mới lên nút nằm cao hơn**.
+General rule: recompute nodes in order **from the lower node in the new structure to the higher node**.
 
-### 7.4. Metadata nào giữ nguyên ở gốc vùng quay?
+### 7.4. Which metadata stays unchanged at the root of the rotated region?
 
-Với metadata là phép tổng hợp không phụ thuộc hình dạng, chẳng hạn:
+For shape-independent aggregate metadata, such as:
 
 - subtree size;
 - subtree sum;
 - subtree min/max;
-- tập hợp hoặc phép gộp có tính kết hợp theo thứ tự inorder;
+- sets or associative combinations in inorder sequence;
 
-toàn bộ các phần tử trong vùng quay không đổi. Vì vậy metadata của gốc vùng quay sau khi pull thường bằng metadata của gốc cũ trước quay. Nếu cha của vùng quay chỉ phụ thuộc vào metadata tổng hợp này, cha không nhất thiết phải tính lại chỉ vì phép quay.
+the overall set of elements in the rotated region does not change. Therefore, the metadata of the rotated region's root after pulling usually equals the metadata of the old root before rotation. If the rotated region's parent depends only on this aggregate metadata, the parent does not necessarily need recomputing just because of the rotation.
 
-Tuy nhiên, metadata phụ thuộc hình dạng như **height** có thể thay đổi. Cân bằng AVL cũng phụ thuộc height của cây con, vì vậy cần tiếp tục cập nhật các tổ tiên theo quy tắc của AVL.
+However, shape-dependent metadata like **height** can change. AVL balancing also depends on subtree height, so ancestors must continue to be updated according to AVL rules.
 
-Không nên kết luận rằng mọi metadata ở các tổ tiên đều giữ nguyên. Hãy xác định rõ metadata là hàm của nội dung cây con hay của hình dạng cây.
+Do not conclude that all metadata at ancestors stays unchanged. Clearly determine whether metadata is a function of subtree contents or of tree shape.
 
-## 8. Tăng cường cây AVL: size và sum
+## 8. Augmenting an AVL tree: size and sum
 
-Ta có thể kết hợp metadata nghiệp vụ với metadata phục vụ cân bằng:
+We can combine business metadata with balancing metadata:
 
-- height để duy trì AVL.
-- size để đếm số nút trong cây con.
-- total để tính tổng value trong cây con.
+- height to maintain AVL balance.
+- size to count nodes in the subtree.
+- total to compute the sum of values in the subtree.
 
 ~~~python
 class Node:
@@ -483,11 +483,11 @@ def balance_factor(node):
     return height(node.left) - height(node.right)
 ~~~
 
-Trong ví dụ này, khóa là duy nhất. Nếu hai bản ghi có cùng khóa, cần quy định cập nhật value, lưu danh sách value hoặc dùng khóa ghép.
+In this example, keys are unique. If two records share a key, you need a policy to update value, store a list of values, or use a composite key.
 
-### 8.1. Rebalance với metadata
+### 8.1. Rebalance with metadata
 
-Mọi nhánh rebalance phải gọi pull sau khi các liên kết con đã được cập nhật:
+Every rebalance branch must call pull after child links have been updated:
 
 ~~~python
 def rebalance(node):
@@ -510,9 +510,9 @@ def rebalance(node):
     return node
 ~~~
 
-Đoạn code này dùng các hàm rotate ở phần 7. Vì rotate cũng gọi pull, cả height, size và total đều được cập nhật sau mỗi phép quay.
+This code uses the rotate functions from section 7. Because rotate also calls pull, height, size, and total are all updated after each rotation.
 
-### 8.2. Chèn đệ quy và truyền gốc cây con trở lại
+### 8.2. Recursive insertion and returning the new subtree root
 
 ~~~python
 def insert(node, key, value):
@@ -524,15 +524,15 @@ def insert(node, key, value):
     elif key > node.key:
         node.right = insert(node.right, key, value)
     else:
-        # Chính sách khóa trùng: cập nhật value.
+        # Duplicate-key policy: update value.
         node.value = value
 
     return rebalance(node)
 ~~~
 
-Mỗi lời gọi trả về gốc mới của cây con. Khi một phép quay xảy ra, caller nhận gốc mới và gắn lại vào liên kết tương ứng.
+Each call returns the new root of the subtree. When a rotation happens, the caller receives the new root and reattaches it to the corresponding link.
 
-### 8.3. Xóa đệ quy và cập nhật từ successor
+### 8.3. Recursive deletion and updating from successor
 
 ~~~python
 def delete(node, key):
@@ -560,27 +560,27 @@ def delete(node, key):
     return rebalance(node)
 ~~~
 
-Với nút hai con, code sao chép key/value của successor rồi xóa successor khỏi cây con phải. Lời gọi đệ quy trả về cây con phải mới và rebalance từng nút trên đường trở lại, vì vậy metadata ở cha cũ của successor và nút đang xóa đều được cập nhật.
+For a node with two children, the code copies the successor's key/value and deletes the successor from the right subtree. The recursive call returns the new right subtree and rebalances each node on the way back, so metadata at the successor's old parent and at the deleted node are both updated.
 
-Với nút có 0 hoặc 1 con, trả trực tiếp cây con còn lại. Metadata của cây con đó vốn đã đúng; các tổ tiên sẽ được pull khi đệ quy quay về.
+For a node with 0 or 1 child, it directly returns the remaining subtree. That subtree's metadata is already valid; ancestors will be pulled as the recursion unwinds.
 
-## 9. Metadata và phép gộp kết hợp
+## 9. Metadata and associative combination
 
-Nhiều phép tăng cường dựa trên một phép gộp có tính kết hợp. Ví dụ tổng:
+Many augmentations rely on an associative combination operation. For example, addition:
 
 ~~~text
 (a + b) + c = a + (b + c)
 ~~~
 
-Do tính kết hợp, cách phân nhóm các phần tử thay đổi sau phép quay nhưng tổng toàn cây con vẫn như cũ.
+Due to associativity, the grouping of elements changes after rotations, but the sum of the entire subtree remains the same.
 
-Với dữ liệu theo thứ tự inorder, ta thường cần một phép gộp **kết hợp nhưng không nhất thiết giao hoán**. Ví dụ phép nối chuỗi:
+For data in inorder sequence, we often need an **associative but not necessarily commutative** operation. For example, string concatenation:
 
 ~~~text
 ("ab" + "c") = "a" + ("bc")
 ~~~
 
-Nhưng "ab" + "c" khác "c" + "ab". Vì vậy phải giữ thứ tự:
+However, "ab" + "c" differs from "c" + "ab". So the order must be kept:
 
 ~~~text
 aggregate(x) =
@@ -589,55 +589,55 @@ aggregate(x) =
     ⊗ aggregate(x.right)
 ~~~
 
-Nếu ⊗ kết hợp, có thể phân nhóm lại khi hình dạng cây thay đổi mà vẫn giữ thứ tự inorder. Nếu phép gộp không kết hợp, một phép quay có thể làm thay đổi kết quả tổng hợp dù tập khóa không đổi.
+If ⊗ is associative, elements can be regrouped when tree shape changes while preserving inorder order. If the combination operation is not associative, a rotation can alter the aggregate result even though the set of keys has not changed.
 
-### 9.1. Giá trị cơ sở của cây rỗng
+### 9.1. Base value of an empty tree
 
-Phép gộp thường cần một giá trị đơn vị e sao cho:
+The combination operation typically needs an identity value e such that:
 
 ~~~text
 e ⊗ x = x
 x ⊗ e = x
 ~~~
 
-Ví dụ:
+Examples:
 
-| Phép gộp | Giá trị cây rỗng |
+| Combination | Empty tree value |
 | --- | --- |
-| Tổng | 0 |
-| Tích | 1 |
+| Sum | 0 |
+| Product | 1 |
 | Min | +infinity |
 | Max | -infinity |
-| Nối chuỗi | Chuỗi rỗng |
-| Phép OR | False |
-| Phép AND | True |
+| String concatenation | Empty string |
+| Logical OR | False |
+| Logical AND | True |
 
-Chọn đúng giá trị cơ sở giúp công thức pull thống nhất cho nút có 0, 1 hoặc 2 con.
+Choosing the right base value keeps the pull formula uniform for nodes with 0, 1, or 2 children.
 
-## 10. Order-statistic tree: rank và select
+## 10. Order-statistic tree: rank and select
 
-Một **order-statistic tree** là cây tìm kiếm có thứ tự được tăng cường bằng subtree size.
+An **order-statistic tree** is an ordered search tree augmented with subtree size.
 
-Với mỗi nút x:
+For each node x:
 
 ~~~text
 size(x) = size(x.left) + 1 + size(x.right)
 ~~~
 
-Metadata này cho phép trả lời:
+This metadata allows answering:
 
-- **select(k):** tìm phần tử đứng thứ k trong thứ tự tăng dần.
-- **rank(key):** đếm có bao nhiêu khóa nhỏ hơn key.
+- **select(k):** find the k-th element in ascending order.
+- **rank(key):** count how many keys are smaller than key.
 
-Trong phần này, k của select được đánh số từ 1; rank trả số lượng khóa nhỏ hơn key và vì thế có miền từ 0 đến n.
+In this section, k in select is 1-indexed; rank returns the number of keys smaller than key and therefore has range 0 to n.
 
-### 10.1. Tìm phần tử thứ k
+### 10.1. Finding the k-th element
 
-Tại nút x, gọi L = size(x.left):
+At node x, let L = size(x.left):
 
-- Nếu k <= L, phần tử cần tìm nằm ở cây con trái.
-- Nếu k = L+1, chính x là phần tử thứ k.
-- Nếu k > L+1, đi sang cây con phải với chỉ số mới k-L-1.
+- If k <= L, the target element is in the left subtree.
+- If k = L+1, x itself is the k-th element.
+- If k > L+1, go to the right subtree with new index k-L-1.
 
 ~~~python
 def select(node, k):
@@ -658,18 +658,18 @@ def select(node, k):
     return None
 ~~~
 
-Mỗi bước đi xuống một tầng. Nếu cây cân bằng, thời gian O(log n).
+Each step descends one level. If the tree is balanced, time is O(log n).
 
-### 10.2. Tính rank của một khóa
+### 10.2. Computing the rank of a key
 
-Ta duyệt theo quy tắc BST và cộng số nút chắc chắn nhỏ hơn key:
+We traverse following BST rules and accumulate the sizes of nodes guaranteed to be smaller than key:
 
-- Nếu key <= node.key, đi trái; các nút bên phải và node hiện tại không nhỏ hơn key.
-- Nếu key > node.key, mọi nút trong cây con trái và node hiện tại đều nhỏ hơn key; cộng size(left)+1 rồi đi phải.
+- If key <= node.key, go left; nodes on the right and the current node are not smaller than key.
+- If key > node.key, all nodes in the left subtree and the current node are smaller than key; add size(left)+1 and go right.
 
 ~~~python
 def rank(node, key):
-    """Đếm số khóa nhỏ hơn key; key có thể không tồn tại."""
+    """Count keys smaller than key; key may not exist."""
     result = 0
 
     while node is not None:
@@ -682,11 +682,11 @@ def rank(node, key):
     return result
 ~~~
 
-Nếu key có tồn tại, rank(key) là vị trí 0-based của nó. Nếu không tồn tại, rank là vị trí mà key sẽ được chèn vào để giữ thứ tự.
+If key exists, rank(key) is its 0-based position. If it does not exist, rank is the position where key would be inserted to preserve order.
 
-### 10.3. Tổng các khóa nhỏ hơn một ngưỡng
+### 10.3. Sum of keys smaller than a threshold
 
-Nếu mỗi nút lưu total, ta có thể tính tổng value của các khóa nhỏ hơn key:
+If each node stores total, we can compute the sum of values of keys smaller than key:
 
 ~~~python
 def prefix_total_less_than(node, key):
@@ -702,7 +702,7 @@ def prefix_total_less_than(node, key):
     return result
 ~~~
 
-Với khóa duy nhất và thứ tự so sánh nhất quán, tổng trên đoạn khóa nửa mở [low, high) là:
+With unique keys and a consistent comparison order, the sum over the half-open key range [low, high) is:
 
 ~~~python
 def range_total(root, low, high):
@@ -714,9 +714,9 @@ def range_total(root, low, high):
     )
 ~~~
 
-Hai lần đi từ gốc xuống, mỗi lần O(h). Với cây cân bằng, truy vấn O(log n). Công thức vẫn đúng nếu value âm vì nó dùng phép trừ tổng tiền tố, không dựa vào tính đơn điệu.
+Two traversals from the root down, each O(h). With a balanced tree, the query is O(log n). The formula remains valid if values are negative because it uses prefix-sum subtraction, without relying on monotonicity.
 
-### 10.4. Ví dụ
+### 10.4. Example
 
 ~~~text
           8 [size=7]
@@ -726,73 +726,73 @@ Hai lần đi từ gốc xuống, mỗi lần O(h). Với cây cân bằng, truy
   1 [1] 6 [1]     10 [1] 14 [1]
 ~~~
 
-- select(1) trả 1.
-- select(4) trả 8.
-- select(6) trả 12.
-- rank(10) trả 4 vì có bốn khóa nhỏ hơn 10: 1, 3, 6, 8.
-- rank(11) cũng trả 5 vì có năm khóa nhỏ hơn 11.
+- select(1) returns 1.
+- select(4) returns 8.
+- select(6) returns 12.
+- rank(10) returns 4 because there are four keys smaller than 10: 1, 3, 6, 8.
+- rank(11) returns 5 because there are five keys smaller than 11.
 
-### 10.5. Khóa trùng trong order-statistic tree
+### 10.5. Duplicate keys in an order-statistic tree
 
-Công thức size ở trên giả định mỗi khóa xuất hiện một lần. Nếu cho phép nhiều bản ghi có cùng khóa, cần chọn một mô hình:
+The size formula above assumes each key appears once. If multiple records with the same key are allowed, a model must be chosen:
 
-- Mỗi khóa lưu một count; size đếm tổng số bản ghi, không chỉ số node.
-- Mỗi node lưu một bucket các value cùng khóa.
-- Dùng khóa ghép (key, unique_id) để tạo thứ tự toàn phần.
+- Each key stores a count; size counts total records, not just nodes.
+- Each node stores a bucket of values with the same key.
+- Use a composite key (key, unique_id) to create a total order.
 
-Nếu dùng count:
+If using count:
 
 ~~~text
 size(x) = size(left) + count(x) + size(right)
 ~~~
 
-select phải so sánh k với size(left) và size(left)+count(x). Không được giữ công thức size = left + 1 + right khi một node đại diện cho nhiều bản ghi.
+select must compare k against size(left) and size(left)+count(x). Do not keep size = left + 1 + right when one node represents multiple records.
 
-## 11. Interval tree: tăng cường bằng max endpoint
+## 11. Interval tree: augmenting with max endpoint
 
-Một **interval tree** lưu các khoảng [low, high] trong cây tìm kiếm, thường sắp xếp theo low. Mỗi nút lưu thêm:
+An **interval tree** stores intervals [low, high] in a search tree, usually ordered by low. Each node additionally stores:
 
 ~~~text
 max_high(x) =
     max(x.high, max_high(x.left), max_high(x.right))
 ~~~
 
-Với cây con rỗng, max_high là âm vô cực.
+For an empty subtree, max_high is negative infinity.
 
-Code minh họa dùng endpoint số để có thể dùng float("-inf") làm giá trị cơ sở. Nếu endpoint là ngày giờ hoặc một kiểu không so sánh được với float, hãy dùng sentinel phù hợp với miền dữ liệu hoặc biểu diễn trường rỗng bằng None và xử lý tường minh.
+The sample code uses numeric endpoints so that float("-inf") can serve as the base value. If endpoints are datetimes or a type not comparable with float, use a domain-appropriate sentinel or represent empty fields as None and handle them explicitly.
 
-Metadata max_high cho biết điểm cuối lớn nhất của mọi khoảng trong cây con. Nó giúp loại bỏ một nhánh nếu tất cả khoảng trong nhánh kết thúc trước truy vấn.
+The max_high metadata tells us the largest endpoint among all intervals in the subtree. It lets us prune a branch if all intervals in that branch end before the query.
 
-### 11.1. Điều kiện hai khoảng giao nhau
+### 11.1. Intersection condition for two intervals
 
-Với khoảng đóng [a, b] và [c, d], hai khoảng giao nhau khi:
+For closed intervals [a, b] and [c, d], the two intervals intersect when:
 
 ~~~text
 a <= d and c <= b
 ~~~
 
-Tương đương:
+Equivalently:
 
 ~~~text
 low <= q_high and q_low <= high
 ~~~
 
-Với khoảng lưu trong node là [low, high] và truy vấn [q_low, q_high], điều kiện là:
+With the node's interval [low, high] and query [q_low, q_high], the condition is:
 
 ~~~text
 low <= q_high and q_low <= high
 ~~~
 
-Nếu ứng dụng dùng khoảng nửa mở [low, high), điều kiện biên phải thay đổi; không trộn hai quy ước.
+If the application uses half-open intervals [low, high), the boundary conditions must change; do not mix the two conventions.
 
-### 11.2. Tìm một khoảng giao với truy vấn
+### 11.2. Finding an interval intersecting the query
 
-Giả sử BST được sắp theo low. Ta có thể tìm một khoảng giao với [q_low, q_high]:
+Assume the BST is ordered by low. We can find an interval intersecting [q_low, q_high]:
 
-1. Nếu khoảng tại node giao truy vấn, trả node.
-2. Nếu cây con trái tồn tại và left.max_high >= q_low, đi trái.
-3. Nếu không, đi phải.
-4. Nếu đi hết đường mà không gặp khoảng giao, trả None.
+1. If the interval at node intersects the query, return node.
+2. If the left subtree exists and left.max_high >= q_low, go left.
+3. Otherwise, go right.
+4. If the path ends without finding an intersecting interval, return None.
 
 ~~~python
 def overlaps(node, q_low, q_high):
@@ -822,9 +822,9 @@ def find_any_overlap(root, q_low, q_high):
     return None
 ~~~
 
-Với cây cân bằng, tìm một khoảng giao có thời gian O(log n) theo đường đi. max_high cho phép bỏ qua cây con trái khi mọi khoảng ở đó kết thúc trước q_low.
+With a balanced tree, finding an intersecting interval takes O(log n) time along the path. max_high allows skipping the left subtree when all intervals there end before q_low.
 
-Ví dụ:
+Example:
 
 ~~~python
 root = IntervalNode(20, 24, "interval-root")
@@ -835,11 +835,11 @@ match = find_any_overlap(root, 15, 19)
 assert match.interval_id == "interval-left"
 ~~~
 
-Khoảng tại root bắt đầu ở 20 nên không giao [15, 19]. Cây con trái có max_high = 18 >= 15, vì vậy ta đi trái và tìm thấy [10, 18].
+The interval at root starts at 20 and thus does not intersect [15, 19]. The left subtree has max_high = 18 >= 15, so we go left and find [10, 18].
 
-### 11.3. Cập nhật max_high sau thay đổi
+### 11.3. Updating max_high after changes
 
-Phép pull:
+The pull operation:
 
 ~~~python
 def pull_interval(node):
@@ -861,7 +861,7 @@ def pull_interval(node):
     )
 ~~~
 
-Một node interval có thể được khai báo:
+An interval node can be declared as:
 
 ~~~python
 class IntervalNode:
@@ -877,99 +877,99 @@ class IntervalNode:
         self.max_high = high
 ~~~
 
-Khóa BST nên là cặp (low, interval_id), vì nhiều khoảng có thể có cùng low. interval_id là thành phần phân biệt ổn định để tạo thứ tự toàn phần.
+The BST key should be the pair (low, interval_id), since multiple intervals can share the same low. interval_id is a stable tie-breaker to form a total order.
 
-Sau insert/delete, cập nhật max_high từ nút thay đổi lên các tổ tiên. Sau quay, pull nút cũ trước, rồi nút gốc mới, giống quy tắc ở phần 7.
+After insert/delete, update max_high from the modified node up to its ancestors. After rotation, pull the old node first, then the new root, following the rule in section 7.
 
-Nếu một khoảng được sửa low, high hoặc chuyển sang node khác, phải cập nhật cả khóa BST lẫn max_high. Đổi high chỉ cần cập nhật metadata trên đường lên; đổi low có thể làm vi phạm thứ tự BST nên cần xóa và chèn lại theo khóa mới.
+If an interval has its low or high modified or is moved to another node, both the BST key and max_high must be updated. Changing high only requires updating metadata along the path upward; changing low can violate BST ordering, so it requires deleting and reinserting under the new key.
 
-## 12. Cây tăng cường trong AVL và Red-black tree
+## 12. Augmented trees in AVL and Red-Black Trees
 
-Metadata là một lớp thông tin bổ sung; nó không thay thế cơ chế cân bằng.
+Metadata is an additional layer of information; it does not replace the balancing mechanism.
 
 ### 12.1. AVL
 
-AVL duy trì chênh lệch chiều cao hai cây con của mỗi nút trong một giới hạn nhỏ. Một node AVL tăng cường có thể lưu đồng thời:
+AVL maintains the height difference of the two subtrees of each node within a small bound. An augmented AVL node can simultaneously store:
 
-- height để kiểm tra cân bằng.
-- size để rank/select.
-- total để truy vấn tổng.
-- max_high nếu lưu interval.
+- height to check balance.
+- size for rank/select.
+- total for sum queries.
+- max_high if storing intervals.
 
-Sau insert/delete:
+After insert/delete:
 
-1. Cập nhật liên kết cây con.
-2. Pull node hiện tại.
-3. Tính balance factor.
-4. Nếu cần, thực hiện quay đơn hoặc quay kép.
-5. Mỗi phép quay pull các nút theo thứ tự cấu trúc mới.
-6. Tiếp tục lên các tổ tiên.
+1. Update subtree links.
+2. Pull the current node.
+3. Compute the balance factor.
+4. If needed, perform a single or double rotation.
+5. Each rotation pulls nodes in the order of the new structure.
+6. Continue up to ancestors.
 
-Chiều cao AVL là O(log n), nên cập nhật một metadata O(1) dọc đường đi có tổng chi phí O(log n).
+AVL height is O(log n), so updating O(1) metadata along the path has total cost O(log n).
 
-### 12.2. Red-black tree
+### 12.2. Red-Black Tree
 
-Red-black tree dùng màu đỏ/đen và các quy tắc màu để bảo đảm chiều cao O(log n). Cây tăng cường có thể lưu cùng loại metadata như AVL.
+A Red-Black Tree uses red/black colors and coloring rules to guarantee O(log n) height. An augmented tree can store the same kinds of metadata as AVL.
 
-Trong thao tác chèn/xóa:
+During insert/delete operations:
 
-- Tô lại màu (recolor) không làm thay đổi size/sum/min/max/max_high nếu metadata chỉ phụ thuộc các phần tử trong cây con.
-- Phép quay thay đổi quan hệ cha-con, nên phải pull các nút bị quay.
-- Nếu metadata phụ thuộc màu, ví dụ số nút đen trên đường đi, recolor cũng phải cập nhật metadata liên quan.
+- Recoloring does not alter size/sum/min/max/max_high if the metadata depends only on elements in the subtree.
+- Rotations change parent-child relationships, so rotated nodes must be pulled.
+- If metadata depends on color, such as the number of black nodes on a path, recoloring must also update the relevant metadata.
 
-### 12.3. Không nhầm metadata với thông tin cân bằng
+### 12.3. Do not confuse metadata with balancing information
 
-height hoặc balance factor là thông tin phục vụ cấu trúc AVL. subtree size, sum, min/max và max_high là metadata phục vụ truy vấn.
+height or balance factor is information serving the AVL structure. subtree size, sum, min/max, and max_high are metadata serving queries.
 
-Chúng có thể cùng nằm trong một node, nhưng mỗi trường có công thức và điều kiện cập nhật riêng. Một lần pull có thể cập nhật tất cả nếu chi phí từng phép tính là O(1).
+They can coexist in the same node, but each field has its own formula and update conditions. One pull can update all of them if each calculation costs O(1).
 
-## 13. Phân tích độ phức tạp
+## 13. Complexity analysis
 
-Gọi:
+Let:
 
-- n là số nút.
-- h là chiều cao cây.
-- C_pull là chi phí tính lại metadata của một nút.
+- n be the number of nodes.
+- h be the tree height.
+- C_pull be the cost of recomputing metadata for one node.
 
-Nếu C_pull = O(1), việc cập nhật metadata dọc một đường từ nút thay đổi lên gốc tốn O(h).
+If C_pull = O(1), updating metadata along a path from a modified node to the root takes O(h).
 
-| Thao tác | BST không cân bằng | Cây cân bằng (AVL/Red-black) |
+| Operation | Unbalanced BST | Balanced tree (AVL/Red-Black) |
 | --- | --- | --- |
-| Search theo khóa | O(h), worst-case O(n) | O(log n) |
-| Insert + cập nhật metadata | O(h) | O(log n) |
-| Delete + cập nhật metadata | O(h) | O(log n) |
-| Pull một nút | O(1) nếu công thức cục bộ | O(1) nếu công thức cục bộ |
-| Một phép quay và pull các nút bị ảnh hưởng | O(1) | O(1) |
-| Rank/select với subtree size | O(h) | O(log n) |
-| Prefix aggregate theo khóa | O(h) | O(log n) |
+| Search by key | O(h), worst-case O(n) | O(log n) |
+| Insert + metadata update | O(h) | O(log n) |
+| Delete + metadata update | O(h) | O(log n) |
+| Pull one node | O(1) if formula is local | O(1) if formula is local |
+| One rotation and pulling affected nodes | O(1) | O(1) |
+| Rank/select with subtree size | O(h) | O(log n) |
+| Prefix aggregate by key | O(h) | O(log n) |
 
-### 13.1. Chi phí phụ thuộc vào phép gộp
+### 13.1. Cost depends on the combination operation
 
-Các cận trên giả định metadata có thể tính lại trong O(1). Nếu một lần pull phải nối hai danh sách dài hoặc quét toàn bộ cây con, C_pull có thể lớn hơn O(1), và tổng chi phí cập nhật tăng theo:
+The bounds above assume metadata can be recomputed in O(1). If a pull has to concatenate two long lists or scan the entire subtree, C_pull can be larger than O(1), and the total update cost scales as:
 
 ~~~text
 O(h * C_pull)
 ~~~
 
-Với metadata kích thước cố định như size, sum, min, max hoặc max_high, C_pull thường là O(1).
+With fixed-size metadata like size, sum, min, max, or max_high, C_pull is usually O(1).
 
-### 13.2. Số lần pull sau quay
+### 13.2. Number of pulls after rotation
 
-Một phép quay đơn thay đổi cấu trúc của hai nút chính. Ta pull nút cũ trước (nay nằm thấp hơn), rồi pull gốc mới. Do đó chi phí metadata của một phép quay là O(1) nếu mỗi pull O(1).
+A single rotation changes the structure of two main nodes. We pull the old node first (which now sits lower), then pull the new root. Thus the metadata cost of one rotation is O(1) if each pull is O(1).
 
-Quay kép gồm hai phép quay đơn, vì vậy vẫn là O(1) lần pull. Cập nhật toàn bộ đường đi chèn/xóa trong cây cân bằng vẫn O(log n).
+A double rotation consists of two single rotations, so it is still O(1) pulls. Updating the entire insert/delete path in a balanced tree remains O(log n).
 
-### 13.3. Bộ nhớ
+### 13.3. Memory
 
-Mỗi trường metadata có kích thước cố định làm tăng O(1) bộ nhớ trên mỗi nút, tổng O(n). Nếu lưu một cấu trúc dữ liệu lớn như danh sách mọi phần tử của cây con, bộ nhớ có thể tăng tới O(n log n) hoặc O(n²), tùy cách sao chép và chia sẻ.
+Each fixed-size metadata field adds O(1) memory per node, for O(n) total. Storing a large data structure like a list of every element in the subtree can increase memory to O(n log n) or O(n²), depending on copying and sharing.
 
-## 14. Kiểm tra bất biến metadata
+## 14. Validating metadata invariants
 
-Đừng chỉ kiểm tra rằng các khóa vẫn được sắp xếp. Cây có thể đúng thứ tự nhưng size, sum hoặc height đã sai sau một phép quay.
+Do not only check that keys remain sorted. A tree can have valid ordering while size, sum, or height is already wrong after a rotation.
 
-Một validator nên dựng lại metadata từ lá lên gốc và so sánh với giá trị đang lưu.
+A validator should reconstruct metadata from leaves to root and compare against stored values.
 
-### 14.1. Validator cho AVL có size, total và height
+### 14.1. Validator for AVL with size, total, and height
 
 ~~~python
 def validate_augmented_avl(root):
@@ -1017,9 +1017,9 @@ def validate_augmented_avl(root):
     return True
 ~~~
 
-Validator giả định khóa duy nhất, value là số cộng được và cây cần thỏa bất biến AVL. Nó duyệt mỗi nút đúng một lần nên tốn O(n) thời gian và O(h) stack đệ quy.
+The validator assumes unique keys, addable numeric values, and that the tree must satisfy the AVL invariant. It visits each node once, taking O(n) time and O(h) recursion stack.
 
-### 14.2. Kiểm tra sau phép quay
+### 14.2. Checking after rotation
 
 ~~~python
 root = Node(3, 30)
@@ -1039,11 +1039,11 @@ assert root.left.key == 1
 assert root.right.key == 3
 ~~~
 
-Sau quay phải, gốc mới là 2. Tổng và số nút của toàn vùng quay giữ nguyên, còn metadata của hai nút được pull theo thứ tự đúng.
+After right rotation, the new root is 2. The total sum and node count of the entire rotated region remain unchanged, while the metadata of the two nodes are pulled in the proper order.
 
-### 14.3. Kiểm tra rank và select
+### 14.3. Checking rank and select
 
-Giả sử hàm insert ở phần 8 được dùng để tạo AVL:
+Suppose the insert function in section 8 is used to build an AVL tree:
 
 ~~~python
 root = None
@@ -1065,109 +1065,109 @@ assert select(root, 3).key == 8
 assert rank(root, 10) == 3
 ~~~
 
-Trong ví dụ, value bằng key nên tổng trên [10, 15) là 10 + 12 + 14 = 36:
+In the example, value equals key, so the sum on [10, 15) is 10 + 12 + 14 = 36:
 
 ~~~python
 assert range_total(root, 10, 15) == 36
 ~~~
 
-## 15. Quy trình thiết kế một cây tăng cường
+## 15. Design workflow for an augmented tree
 
-Khi muốn thêm metadata vào BST/AVL/Red-black tree, có thể làm theo quy trình:
+When adding metadata to a BST/AVL/Red-Black tree, you can follow this workflow:
 
-1. Xác định truy vấn mới cần trả lời.
-2. Xác định metadata tối thiểu đủ để trả lời truy vấn.
-3. Viết công thức metadata từ hai cây con và dữ liệu nút.
-4. Xác định giá trị cơ sở cho cây rỗng.
-5. Kiểm tra phép tính có O(1) hay không.
-6. Xác định các thao tác làm metadata thay đổi: insert, delete, update value, rotate, split/join.
-7. Viết pull duy nhất để tính lại mọi trường metadata.
-8. Gọi pull từ dưới lên sau khi thay đổi liên kết.
-9. Trong rotation, pull nút thấp trước rồi nút gốc mới.
-10. Viết validator dựng lại metadata độc lập từ cấu trúc.
+1. Identify the new query to be answered.
+2. Determine the minimal metadata sufficient to answer the query.
+3. Write the metadata formula from the two subtrees and node data.
+4. Define base values for an empty tree.
+5. Check whether the computation is O(1).
+6. Identify operations that change metadata: insert, delete, value update, rotate, split/join.
+7. Write a single pull function to recompute all metadata fields.
+8. Call pull bottom-up after changing links.
+9. In rotations, pull the lower node first, then the new root.
+10. Write a validator that reconstructs metadata independently from structure.
 
-Một thiết kế metadata tốt làm cho quy tắc cập nhật rõ ràng. Nếu mỗi thao tác phải có nhiều đoạn code sửa metadata theo cách riêng, nguy cơ quên một trường hoặc cập nhật sai thứ tự sẽ tăng.
+A good metadata design makes update rules clear. If each operation has separate snippets modifying metadata in ad-hoc ways, the risk of missing a field or updating in the wrong order increases.
 
-## 16. Những lỗi thường gặp
+## 16. Common mistakes
 
-1. **Quên cập nhật metadata trên đường lên gốc:** cây vẫn đúng thứ tự nhưng truy vấn rank/sum trả sai.
-2. **Pull cha trước con:** cha đọc metadata cũ của con.
-3. **Pull gốc mới trước nút cũ sau quay:** gốc mới đọc metadata sai của nút con mới.
-4. **Chỉ cập nhật tầng 0 của cây:** mọi nút tổ tiên có thể giữ size/total cũ.
-5. **Xóa nút hai con nhưng quên đường successor:** metadata ở vị trí successor cũ không được sửa.
-6. **Cho rằng mọi metadata giữ nguyên sau quay:** height hoặc metadata phụ thuộc hình dạng có thể đổi.
-7. **Cho rằng metadata luôn O(1):** phép gộp phải được phân tích riêng.
-8. **Dùng phép gộp không kết hợp nhưng kỳ vọng kết quả không đổi khi quay:** đổi cách nhóm có thể đổi kết quả.
-9. **Nhầm thứ tự inorder với phép gộp giao hoán:** phép nối chuỗi hoặc ma trận có thể không giao hoán.
-10. **Không định nghĩa giá trị cây rỗng:** min/max và phép gộp có thể sai ở nút thiếu con.
-11. **Quên chính sách khóa trùng:** subtree size có thể đếm node trong khi truy vấn muốn đếm bản ghi.
-12. **Dùng select với chỉ số 0-based nhưng code dùng 1-based:** lệch một vị trí.
-13. **Dùng max endpoint không đúng kiểu khoảng:** khoảng đóng và nửa mở có điều kiện giao nhau khác nhau.
-14. **Cập nhật interval low tại chỗ:** có thể phá thứ tự BST; nên xóa và chèn lại.
-15. **Chỉ kiểm tra BST order:** không phát hiện metadata sai hoặc AVL mất cân bằng.
-16. **Không cập nhật metadata phụ thuộc màu khi recolor:** nếu metadata có đếm màu/black height, tô lại màu cũng làm nó thay đổi.
+1. **Forgetting to update metadata on the path to the root:** the tree maintains valid key order, but rank/sum queries return wrong results.
+2. **Pulling parent before child:** the parent reads stale child metadata.
+3. **Pulling the new root before the old node after rotation:** the new root reads wrong metadata from its new child.
+4. **Updating only level 0 of the tree:** ancestor nodes can retain old size/total.
+5. **Deleting a node with two children but forgetting the successor path:** metadata at the successor's old location is not updated.
+6. **Assuming all metadata stays unchanged after rotation:** height or shape-dependent metadata can change.
+7. **Assuming metadata is always O(1):** the combination operation must be analyzed separately.
+8. **Using a non-associative combination operation while expecting results not to change under rotation:** changing grouping can change the result.
+9. **Confusing inorder order with commutative combination:** string or matrix operations may not be commutative.
+10. **Not defining empty-tree values:** min/max and combine can break at nodes missing a child.
+11. **Forgetting duplicate-key policy:** subtree size may count nodes when queries expect record counts.
+12. **Using 0-based select while code uses 1-based indexing:** off-by-one position error.
+13. **Using max endpoint with the wrong interval type:** closed and half-open intervals have different overlap conditions.
+14. **Updating interval low in place:** can break BST ordering; delete and reinsert instead.
+15. **Checking only BST order:** fails to detect corrupted metadata or AVL imbalance.
+16. **Not updating color-dependent metadata when recoloring:** if metadata counts colors/black height, recoloring changes it too.
 
-## 17. Bài tập tự luyện
+## 17. Practice exercises
 
-**Câu 1.** Cây tăng cường là gì?
+**Question 1.** What is an augmented tree?
 
-**Câu 2.** Phát biểu công thức subtree size.
+**Question 2.** State the subtree size formula.
 
-**Câu 3.** Vì sao pull thường được gọi từ dưới lên trên?
+**Question 3.** Why is pull usually called bottom-up?
 
-**Câu 4.** Với subtree sum, giá trị cơ sở của cây rỗng là gì?
+**Question 4.** For subtree sum, what is the base value of an empty tree?
 
-**Câu 5.** Sau quay phải tại x, vì sao phải pull x trước rồi pull y?
+**Question 5.** After a right rotation at x, why must x be pulled first and then y?
 
-**Câu 6.** Metadata nào thường không đổi ở gốc vùng quay nếu nó chỉ phụ thuộc tập phần tử của cây con?
+**Question 6.** What metadata usually stays unchanged at the root of a rotated region if it depends only on the set of elements in the subtree?
 
-**Câu 7.** Vì sao height có thể phải cập nhật ở các tổ tiên sau quay?
+**Question 7.** Why might height need to be updated at ancestors after a rotation?
 
-**Câu 8.** Trong order-statistic tree, select(k) so sánh k với đại lượng nào ở mỗi nút?
+**Question 8.** In an order-statistic tree, what quantity at each node does select(k) compare k against?
 
-**Câu 9.** rank(key) trả về gì trong bài này?
+**Question 9.** What does rank(key) return in this lesson?
 
-**Câu 10.** Nếu cho phép nhiều bản ghi cùng khóa, cần thay đổi công thức size thế nào khi mỗi node lưu count?
+**Question 10.** If multiple records with the same key are allowed, how should the size formula change when each node stores count?
 
-**Câu 11.** Interval tree lưu max_high để làm gì?
+**Question 11.** Why does an interval tree store max_high?
 
-**Câu 12.** Với khoảng đóng [low, high] và truy vấn [q_low, q_high], điều kiện giao nhau là gì?
+**Question 12.** For closed interval [low, high] and query [q_low, q_high], what is the intersection condition?
 
-**Câu 13.** Nếu đổi low của một interval, vì sao có thể phải xóa rồi chèn lại node?
+**Question 13.** If an interval's low changes, why might the node have to be deleted and reinserted?
 
-**Câu 14.** Recolor trong red-black tree có làm thay đổi subtree sum không?
+**Question 14.** Does recoloring in a red-black tree change subtree sum?
 
-**Câu 15.** Điều kiện nào giúp cập nhật một metadata trong O(1) tại một nút?
+**Question 15.** What condition enables updating metadata in O(1) at a node?
 
-**Câu 16.** Nếu pull tốn O(s) với s là kích thước cây con, chi phí cập nhật đường cao h có thể lên tới cận nào?
+**Question 16.** If pull takes O(s) where s is subtree size, what bound can updating a path of height h reach?
 
-**Câu 17.** Vì sao validator phải dựng lại metadata thay vì chỉ đọc các trường hiện có?
+**Question 17.** Why must a validator reconstruct metadata instead of just reading existing fields?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer hints</summary>
 
-1. Là cây lưu thêm metadata tại nút, được suy ra từ nút và các cây con để hỗ trợ truy vấn hiệu quả.
-2. size(x) = size(left) + 1 + size(right), với size(null)=0.
-3. Vì metadata của cha phụ thuộc metadata của con; con phải đúng trước khi pull cha.
+1. A tree that stores additional metadata at nodes, derived from the node and its subtrees to support efficient queries.
+2. size(x) = size(left) + 1 + size(right), with size(null)=0.
+3. Because a parent's metadata depends on its children's metadata; children must be valid before pulling the parent.
 4. 0.
-5. Sau quay phải, x là con phải mới của y; pull y cần đọc metadata đã cập nhật của x.
-6. size, sum, min/max hoặc phép gộp theo inorder nếu thứ tự phần tử trong vùng quay được giữ nguyên.
-7. Height phụ thuộc hình dạng cây con; quay thay đổi chiều cao của cây con.
-8. size của cây con trái.
-9. Số khóa nhỏ hơn key; key không cần tồn tại.
+5. After right rotation, x is the new right child of y; pulling y needs to read x's updated metadata.
+6. size, sum, min/max, or inorder combinations if element ordering in the rotated region is preserved.
+7. Height depends on subtree shape; rotation changes subtree heights.
+8. size of the left subtree.
+9. The number of keys smaller than key; key need not exist.
 10. size(x) = size(left) + count(x) + size(right).
-11. Để biết một cây con có thể chứa khoảng kết thúc đủ muộn để giao truy vấn hay không, từ đó prune nhánh.
-12. low <= q_high và q_low <= high.
-13. low là thành phần khóa BST; đổi nó tại chỗ có thể vi phạm thứ tự cây.
-14. Không, nếu subtree sum chỉ phụ thuộc value và cấu trúc chứa phần tử; recolor không đổi các value.
-15. Metadata phải tính được từ metadata hai con và dữ liệu nút bằng số phép toán cố định.
-16. O(h * C_pull); nếu pull tốn O(s), tổng có thể lớn hơn nhiều và có thể lên tới O(n) hoặc cao hơn tùy các cây con bị tính lại.
-17. Để phát hiện giá trị stale hoặc sai; đọc lại trường hiện tại không chứng minh nó khớp với cấu trúc.
+11. To tell whether a subtree can contain an interval ending late enough to intersect the query, enabling branch pruning.
+12. low <= q_high and q_low <= high.
+13. low is a BST key component; modifying it in place can violate tree ordering.
+14. No, if subtree sum depends only on values and the structure holding elements; recoloring does not change values.
+15. Metadata must be computable from the two children's metadata and the node's data using a fixed number of operations.
+16. O(h * C_pull); if pull takes O(s), the total can be much larger and can reach O(n) or higher depending on recomputed subtrees.
+17. To detect stale or wrong values; re-reading current fields does not prove they match the structure.
 
 </details>
 
-## Ghi nhớ
+## Summary
 
-Cây tăng cường lưu metadata tại mỗi nút theo một bất biến cục bộ: metadata của nút được tính từ metadata hai cây con và dữ liệu nút. Phép pull nên có chi phí O(1), được gọi từ dưới lên sau chèn/xóa hoặc thay đổi value.
+An augmented tree stores metadata at each node following a local invariant: a node's metadata is computed from its two subtrees' metadata and the node's data. The pull operation should cost O(1) and be called bottom-up after insertion, deletion, or value changes.
 
-Khi quay, hãy cập nhật nút cũ nằm thấp trước rồi mới cập nhật gốc mới. Metadata dựa trên nội dung cây con như size, sum, min/max thường giữ tổng hợp toàn vùng quay; metadata phụ thuộc hình dạng như height có thể thay đổi và cần truyền cập nhật lên tổ tiên. Subtree size hỗ trợ rank/select, max endpoint hỗ trợ interval tree. Với cây cân bằng và pull O(1), các thao tác cập nhật vẫn O(log n); validator độc lập giúp phát hiện metadata sai mà kiểm tra thứ tự BST đơn thuần không thể thấy.
+When rotating, update the lower-lying old node first, then the new root. Content-based metadata like size, sum, and min/max typically preserve the aggregate across the entire rotated region; shape-dependent metadata like height can change and must propagate updates to ancestors. Subtree size supports rank/select, and max endpoint supports interval trees. With a balanced tree and O(1) pull, update operations stay O(log n); an independent validator catches corrupted metadata that plain BST order checks cannot see.

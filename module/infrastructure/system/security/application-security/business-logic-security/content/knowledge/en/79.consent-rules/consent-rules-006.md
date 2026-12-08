@@ -1,25 +1,25 @@
-# Consent dependent feature: kiểm soát tính năng phụ thuộc vào sự đồng ý
+# Consent dependent feature: controlling features dependent on consent
 
-## 1. Tính năng phụ thuộc consent là gì?
+## 1. What is a consent dependent feature?
 
-Trong chương **Consent Rules**, *consent dependent feature* là tính năng chỉ được thực hiện một hoạt động cụ thể khi có sự đồng ý phù hợp của chủ thể dữ liệu. Điều kiện này phải được thực thi ở nơi hoạt động nghiệp vụ diễn ra, bao gồm API, tác vụ nền, lịch chạy và đường xuất dữ liệu.
+In the **Consent Rules** chapter, a *consent dependent feature* is a feature permitted to execute a specific activity only when appropriate consent from the data subject exists. This condition must be enforced wherever the business activity runs, including APIs, background jobs, scheduled runs, and data export paths.
 
-Ví dụ, một nền tảng mua sắm cung cấp gợi ý sản phẩm dựa trên lịch sử mua hàng. Người dùng có thể sử dụng tài khoản, đặt hàng và xem lịch sử của mình mà chưa bật gợi ý cá nhân hóa. Để xây dựng hồ sơ gợi ý từ lịch sử mua hàng, hệ thống yêu cầu consent cho mục đích `purchase-personalization`.
+For example, a shopping platform offers product recommendations based on purchase history. Users can use their accounts, place orders, and view their history without enabling personalized recommendations. To build recommendation profiles from purchase history, the system requires consent for the `purchase-personalization` purpose.
 
-Hai hành động sau cần được phân biệt:
+Two actions must be distinguished:
 
-- **Bật tùy chọn giao diện** thể hiện mong muốn sử dụng tính năng.
-- **Cấp consent** tạo quyết định có phạm vi xác định, được ghi nhận và có thể thu hồi.
+- **Enabling a UI preference** expresses a desire to use the feature.
+- **Granting consent** creates a scoped, recorded, and revocable decision.
 
-Một công tắc giao diện không tự chứng minh rằng hệ thống được phép đọc dữ liệu, tạo hồ sơ hoặc gửi dữ liệu cho đối tác. Ngược lại, consent đang có hiệu lực cũng không tự cấp quyền truy cập tài khoản hoặc đối tượng của người khác.
+A UI toggle does not by itself prove the system is allowed to read data, build profiles, or send data to partners. Conversely, active consent does not automatically grant permission to access someone else's account or objects.
 
-Mục tiêu bảo vệ logic nghiệp vụ là giữ được quy tắc: mọi đường thực thi cùng một hoạt động phải tuân theo cùng điều kiện consent, kể cả khi người gọi bỏ qua giao diện, đổi tham số, gửi lại yêu cầu hoặc kích hoạt một công việc đã xếp hàng từ trước.
+The business logic security goal is to uphold the rule: every execution path for the same activity must obey the same consent conditions, even when callers bypass the UI, alter parameters, resend requests, or trigger a previously queued job.
 
-## 2. Xác định bất biến trước khi thiết kế endpoint
+## 2. Define invariants before designing endpoints
 
-### 2.1. Quy tắc cho phép thực hiện
+### 2.1. Execution permission rules
 
-Giả sử tính năng cá nhân hóa sử dụng lịch sử mua hàng của một tài khoản. Tại điểm quyết định thực hiện một đơn vị xử lý, có thể biểu diễn điều kiện cho phép như sau:
+Suppose the personalization feature uses an account's purchase history. At the decision point for executing one unit of processing, the permission condition can be expressed as:
 
 ```text
 canExecute = authenticatedActor
@@ -32,68 +32,68 @@ canExecute = authenticatedActor
           AND consentIsNotExpiredAtDecisionTime
 ```
 
-Các điều kiện kết hợp bằng **AND**. Feature flag đang bật, gói thuê bao hợp lệ hoặc vai trò quản trị không thay thế điều kiện consent của hoạt động đã được thiết kế là phụ thuộc consent.
+Conditions combine with **AND**. An enabled feature flag, valid subscription tier, or admin role does not replace the consent requirement of an activity designed to depend on consent.
 
-`consentScopeMatchesOperation` phải so khớp các chiều thực sự ảnh hưởng đến quyết định: chủ thể, tenant, mục đích, nhóm dữ liệu và bên nhận nếu có. Không cần đưa mọi chiều thành chuỗi do client tự khai báo; máy chủ có thể ánh xạ hoạt động sang một scope đã định nghĩa.
+`consentScopeMatchesOperation` must match the dimensions that actually affect the decision: subject, tenant, purpose, data categories, and recipients if applicable. You do not need to expose every dimension as client-declared strings; the server can map an activity to a defined scope.
 
-Ví dụ:
+Example:
 
-| Trạng thái | Tạo gợi ý từ lịch sử mua hàng | Kết quả nghiệp vụ |
+| State | Generate recommendations from purchase history | Business outcome |
 |---|---|---|
-| Có quyền trên tài khoản, consent cá nhân hóa hợp lệ | Cho phép | Dùng đúng dữ liệu thuộc scope |
-| Có quyền trên tài khoản, chưa đồng ý | Không cho phép | Hiển thị gợi ý phổ biến không dùng lịch sử cá nhân |
-| Consent nhận thông báo hợp lệ, thiếu consent cá nhân hóa | Không cho phép | Hai mục đích không thay thế nhau |
-| Có consent, gọi API với tài khoản của người khác | Không cho phép | Kiểm tra quyền theo đối tượng thất bại |
-| Feature flag tắt, consent còn hiệu lực | Không chạy tính năng | Consent không buộc hệ thống phải cung cấp tính năng |
-| Kho consent lỗi hoặc trạng thái không xác định | Không chạy nhánh phụ thuộc consent | Có thể dùng nhánh cơ bản đã được phép |
+| Authorized on account, valid personalization consent | Allowed | Uses exact data within scope |
+| Authorized on account, not yet consented | Disallowed | Displays popular recommendations without using personal history |
+| Valid notification consent, missing personalization consent | Disallowed | Two purposes do not substitute for each other |
+| Has consent, calls API for someone else's account | Disallowed | Object-level authorization check fails |
+| Feature flag off, consent still valid | Does not run feature | Consent does not force the system to provide the feature |
+| Consent store error or indeterminate state | Does not run consent-dependent branch | Can use an already-permitted basic branch |
 
-Không được lấy fallback làm cách tiếp tục cùng một hoạt động bằng tên khác. Nếu gọi là “gợi ý phổ biến” nhưng vẫn đọc lịch sử mua hàng để sắp xếp kết quả, nhánh đó vẫn phụ thuộc consent cá nhân hóa.
+Do not use fallbacks as a way to continue the same activity under a different name. If something labeled "popular recommendations" still reads purchase history to rank results, that branch still depends on personalization consent.
 
-### 2.2. Một tính năng có nhiều hoạt động
+### 2.2. One feature can have multiple activities
 
-Tên tính năng thường rộng hơn phạm vi consent. Chia tính năng thành các hoạt động có điều kiện rõ ràng:
+Feature names are often broader than consent scopes. Split features into activities with explicit conditions:
 
 ```text
-Trang gợi ý
-├── Đọc danh mục sản phẩm công khai: không cần consent cá nhân hóa
-├── Xếp hạng bằng lịch sử mua hàng: cần purchase-personalization
-└── Gửi hồ sơ cho đối tác: cần scope cho bên nhận và mục đích tương ứng
+Recommendations page
+├── Read public product catalog: does not require personalization consent
+├── Rank using purchase history: requires purchase-personalization
+└── Send profile to partner: requires scope for corresponding recipient and purpose
 ```
 
-Nếu một hoạt động cần hai consent độc lập, cả hai phải hợp lệ. Nếu hai cách triển khai thay thế nhau, chọn nhánh đã thỏa điều kiện rồi chỉ dùng dữ liệu của nhánh đó. Không dùng quy tắc “có bất kỳ consent nào là đủ”.
+If an activity requires two independent consents, both must be valid. If two implementation paths are alternatives, pick the branch whose conditions are satisfied and use only that branch's data. Do not use an "any consent is enough" rule.
 
-Đặc tả cũng cần chỉ ra consent chi phối bước nào: thu thập dữ liệu mới, đọc dữ liệu đã lưu, tạo dữ liệu dẫn xuất, trả kết quả hay gửi ra ngoài. Kiểm tra lúc thu thập không tự cho phép mọi lần sử dụng về sau.
+Specifications must also state which steps consent governs: collecting new data, reading stored data, creating derived data, returning results, or sending externally. Checking at collection time does not automatically permit all subsequent uses.
 
-## 3. Những cách lạm dụng cần ngăn chặn
+## 3. Abuse vectors to prevent
 
-Một luồng bình thường có thể là mở trang cài đặt, đọc mô tả, đồng ý rồi bật gợi ý. Kẻ lạm dụng không bị ràng buộc bởi thứ tự giao diện đó.
+A normal flow might be opening settings, reading the description, consenting, and enabling recommendations. Abusers are not bound by that UI ordering.
 
-| Cách lạm dụng | Giả định sai trong hệ thống | Điều kiện cần giữ |
+| Abuse method | Flawed system assumption | Condition to uphold |
 |---|---|---|
-| Gọi thẳng API tạo hồ sơ, bỏ qua màn hình consent | Chỉ ai đi qua màn hình mới biết API | API tự xác minh consent |
-| Gửi `consentGranted: true` trong request | Boolean từ client là bằng chứng đồng ý | Chỉ dùng bản ghi có thẩm quyền của máy chủ |
-| Thay `subjectId` hoặc `tenantId` | Đăng nhập rồi được thao tác mọi đối tượng | Liên kết actor, đối tượng và consent đúng chủ thể |
-| Chọn `purpose` dễ được chấp nhận hơn | Client được quyết định mục đích xử lý | Mục đích bắt nguồn từ hoạt động do máy chủ định nghĩa |
-| Gửi lại request cũ sau khi thu hồi | Idempotency bảo đảm yêu cầu cũ vẫn được phép | Kiểm tra điều kiện hiện tại trước khi phục vụ hoạt động |
-| Gửi lại thông điệp hàng đợi | Đã được xếp hàng nghĩa là luôn được chạy | Worker kiểm tra lại consent và phiên bản quyết định |
-| Thu hồi rồi cấp lại để đánh thức job cũ | Chỉ cần trạng thái hiện tại là `GRANTED` | Job phải thuộc đúng lần consent có hiệu lực |
-| Dùng đường batch hoặc công cụ nội bộ | Chỉ endpoint công khai cần kiểm tra | Mọi đường vào đều giữ bất biến nghiệp vụ |
+| Call profile-building API directly, skipping consent screen | Only someone going through the screen knows the API | API verifies consent itself |
+| Send `consentGranted: true` in request | Boolean from client is proof of consent | Use only authoritative server records |
+| Change `subjectId` or `tenantId` | Logged-in user can act on any object | Bind actor, object, and consent to exact subject |
+| Pick an easier-to-satisfy `purpose` | Client gets to decide processing purpose | Purpose comes from server-defined activity |
+| Resend old request after revocation | Idempotency guarantees old requests remain permitted | Check current conditions before serving activity |
+| Requeue or resend queue message | Already queued means always runnable | Worker re-checks consent and decision version |
+| Revoke then re-grant to wake up old jobs | Current state being `GRANTED` is enough | Jobs must belong to exact active consent instance |
+| Use batch paths or internal tools | Only public endpoints need checks | All entry points preserve business invariants |
 
-Có thể dùng bảng này để xác định ranh giới tin cậy. Dữ liệu từ form, URL, cookie, token cũ và thông điệp hàng đợi đều không tự chứng minh consent hiện tại.
+Use this table to define trust boundaries. Data from forms, URLs, cookies, old tokens, and queue messages does not prove current consent on its own.
 
-## 4. Mô hình consent đủ để ra quyết định
+## 4. A consent model sufficient for decisions
 
-### 4.1. Bản ghi trạng thái hiện tại
+### 4.1. Current-state record
 
-Với ví dụ cá nhân hóa, một khóa consent có thể là:
+For the personalization example, a consent key might be:
 
 ```text
 ConsentKey = tenantId + subjectId + purpose + scopeId
 ```
 
-`scopeId` tham chiếu phạm vi được máy chủ quản lý, chẳng hạn nhóm dữ liệu lịch sử mua hàng cho dịch vụ gợi ý nội bộ. Nếu bên nhận hoặc nhóm dữ liệu thay đổi, cần xác định lại scope thay vì âm thầm mở rộng consent cũ.
+`scopeId` references a server-managed scope, such as the purchase history data group for the internal recommendation service. If recipients or data categories change, redefine the scope rather than silently expanding old consent.
 
-Một mô hình quan hệ tối giản:
+A minimal relational schema:
 
 ```sql
 CREATE TABLE consent_current (
@@ -121,22 +121,22 @@ CREATE TABLE consent_current (
 );
 ```
 
-Đây là schema minh họa cho quy tắc quyết định; triển khai thực tế còn cần ràng buộc liên kết chủ thể, tenant và lịch sử sự kiện. Khóa chính ngăn tạo hai trạng thái hiện tại khác nhau cho cùng một phạm vi consent.
+This is an illustrative schema for decision rules; real implementations also need foreign constraints linking subjects, tenants, and event history. The primary key prevents creating two different current states for the same consent scope.
 
-Hai loại phiên bản phục vụ hai việc khác nhau:
+Two version types serve two purposes:
 
-- `policy_version` cho biết nội dung và phạm vi mà người dùng đã đồng ý. Máy chủ quyết định phiên bản nào còn đáp ứng hoạt động hiện tại.
-- `revision` tăng đơn điệu mỗi khi quyết định thay đổi, kể cả thu hồi và cấp lại. Nó giúp nhận ra job hoặc kết quả thuộc một lần consent cũ.
+- `policy_version` indicates the content and scope the user agreed to. The server decides which versions still satisfy current activities.
+- `revision` increases monotonically whenever decisions change, including revocation and re-granting. It helps identify jobs or results belonging to an old consent instance.
 
-Không tái sử dụng revision khi xóa rồi tạo lại bản ghi. Nếu cần làm mới bản ghi, phải giữ thế hệ quyết định có thể phân biệt với mọi job cũ, ví dụ bằng một mã thế hệ mới do máy chủ cấp.
+Do not reuse revisions when deleting and recreating records. If records must be recreated, preserve a decision generation distinguishable from all old jobs, such as via a server-issued generation ID.
 
-`expires_at` có thể rỗng nếu sản phẩm không quy định hạn theo thời gian. Khi có hạn, dùng đồng hồ tin cậy phía máy chủ tại điểm kiểm tra; không dùng thời gian do client cung cấp. Job đang chờ phải tự kiểm tra hạn, không đợi một tác vụ quét đổi trạng thái.
+`expires_at` can be null if the product specifies no time-based expiration. When an expiration exists, use the trusted server clock at the checkpoint; do not use client-provided time. Pending jobs must check expiration themselves rather than waiting for a sweep task to flip state.
 
-Nếu không tìm thấy bản ghi, kết quả quyết định là chưa được phép. Không tự tạo trạng thái `GRANTED` để hoàn tất yêu cầu sử dụng tính năng.
+If no record is found, the decision outcome is not permitted. Do not auto-create a `GRANTED` state to fulfill a feature request.
 
-### 4.2. Bằng chứng quyết định và lịch sử
+### 4.2. Decision evidence and history
 
-Ngoài trạng thái hiện tại, ghi sự kiện grant/revoke cùng giao dịch để có thể giải thích quyết định:
+Alongside current state, record grant/revoke events in the same transaction so decisions remain explainable:
 
 ```text
 consent_event:
@@ -145,75 +145,75 @@ consent_event:
   policyVersion, actorId, recordedAt, interactionId
 ```
 
-`interactionId` có thể nối đến lượt xác nhận đã hiển thị nội dung đồng ý tương ứng. Server kiểm tra luồng xác nhận, quyền của actor và phiên bản nội dung; không nhận một chuỗi phiên bản tùy ý rồi coi đó là bằng chứng.
+`interactionId` can link to the confirmation session that displayed the corresponding consent text. The server verifies the confirmation flow, actor permissions, and content version; do not accept an arbitrary version string as proof.
 
-Nếu chấp nhận hình thức đại diện, phải mô hình hóa quyền đại diện và phạm vi của nó. Không mặc định quản trị viên có thể bấm đồng ý thay mọi người.
+If delegation is accepted, model delegation authority and its scope. Do not assume administrators can click agree on everyone's behalf.
 
-Chỉ lưu thông tin bằng chứng cần thiết. Tránh ghi nguyên lịch sử mua hàng, token đăng nhập hoặc nội dung nhạy cảm vào log quyết định consent.
+Store only necessary evidence data. Avoid logging full purchase histories, login tokens, or sensitive payloads in consent decision logs.
 
-## 5. State machine của consent và của tính năng
+## 5. Consent state machine vs. feature state machine
 
-### 5.1. Chuyển trạng thái consent
+### 5.1. Consent state transitions
 
-Có thể biểu diễn các quyết định chính như sau:
+Core decisions can be modeled as:
 
 ```mermaid
 stateDiagram-v2
     [*] --> NOT_GRANTED
-    NOT_GRANTED --> GRANTED: Xác nhận hợp lệ, ghi grant
-    GRANTED --> REVOKED: Thu hồi, tăng revision
-    REVOKED --> GRANTED: Xác nhận mới, tăng revision
-    GRANTED --> GRANTED: Gia hạn hoặc thay đổi được xác nhận
+    NOT_GRANTED --> GRANTED: Valid confirmation, grant recorded
+    GRANTED --> REVOKED: Revoked, revision incremented
+    REVOKED --> GRANTED: New confirmation, revision incremented
+    GRANTED --> GRANTED: Confirmed renewal or modification
 ```
 
-Nhánh `GRANTED → GRANTED` chỉ dành cho một quyết định mới có ý nghĩa đã được xác nhận. Retry của cùng một thao tác grant phải trả lại kết quả cũ, không tự tăng revision liên tục và làm vô hiệu mọi job đang chờ.
+The `GRANTED → GRANTED` branch is only for a meaningful new confirmed decision. Retries of the same grant operation must return the old result rather than continuously incrementing revision and invalidating pending jobs.
 
-Hết hạn hoặc phiên bản chính sách không còn được chấp nhận làm consent **không đủ điều kiện sử dụng**, ngay cả khi cột `state` vẫn là `GRANTED`. Có thể vật chất hóa trạng thái này để hỗ trợ giao diện, nhưng điểm thực thi vẫn phải kiểm tra thời gian và chính sách hiện tại.
+Expiration or policy versions no longer being accepted make consent **ineligible for use**, even if the `state` column remains `GRANTED`. You can materialize this state to assist UIs, but execution points must still check current time and current policy.
 
-Không phải mọi sửa câu chữ đều buộc xin lại consent. Cần xác định thay đổi nào làm khác mục đích, dữ liệu, bên nhận hoặc điều kiện sử dụng; từ đó máy chủ quyết định có cần xác nhận mới hay không. Không để client tự bỏ qua quyết định này.
+Not every wording edit forces re-prompting consent. Determine which changes alter purposes, data, recipients, or usage conditions; from there, the server decides whether new confirmation is needed. Do not let clients skip this decision.
 
-### 5.2. Trạng thái tính năng là trạng thái khác
+### 5.2. Feature state is a separate state
 
-Một người dùng có thể có consent hợp lệ nhưng chủ động tắt cá nhân hóa. Trạng thái tính năng và consent vì vậy không phải cùng một cột:
+A user may have valid consent yet actively turn off personalization. Feature state and consent are therefore not the same column:
 
 ```text
-featurePreference = ON hoặc OFF
-consentDecision   = được phép hoặc không được phép
+featurePreference = ON or OFF
+consentDecision   = allowed or disallowed
 
 featureEffective = featurePreference == ON
-                AND consentDecision == được phép
-                AND các điều kiện truy cập khác hợp lệ
+                AND consentDecision == allowed
+                AND other access conditions valid
 ```
 
-Khi thu hồi consent, trạng thái hiệu lực của tính năng phải tắt theo ranh giới thực thi đã công bố. Sản phẩm có thể giữ sở thích `ON` để giải thích lịch sử cài đặt, nhưng không được dùng nó để chạy tiếp hoặc tự cấp lại consent.
+When consent is revoked, the feature's effective state must turn off within the published execution boundary. The product may retain `featurePreference = ON` to explain settings history, but must not use it to continue running or auto-regrant consent.
 
-Khi người dùng cấp lại consent, nên xác định rõ có tự khôi phục tính năng hay cần bật lại. Trong mọi trường hợp, việc đó không làm job cũ thuộc revision trước tự sống lại.
+When the user re-grants consent, define clearly whether the feature auto-resumes or must be re-enabled. In all cases, doing so must not resurrect old jobs from an earlier revision.
 
-## 6. Đặt kiểm tra ở đúng điểm thực thi
+## 6. Place checks at the right execution points
 
-### 6.1. Trách nhiệm của từng lớp
+### 6.1. Responsibilities per layer
 
-| Vị trí | Trách nhiệm |
+| Layer | Responsibility |
 |---|---|
-| Giao diện | Hiển thị điều kiện, trạng thái và hành động xác nhận/thu hồi rõ ràng |
-| API sử dụng tính năng | Xác thực actor, quyền theo đối tượng, ánh xạ scope và kiểm tra consent |
-| Dịch vụ nghiệp vụ | Bảo vệ bất biến cho mọi đường gọi, kể cả batch hoặc công cụ nội bộ |
-| Worker | Kiểm tra lại trạng thái hiện tại, revision, quyền và hạn trước khi xử lý |
-| Đường đọc kết quả | Kiểm tra nếu việc cung cấp kết quả vẫn là hoạt động phụ thuộc consent |
-| Bộ gửi dữ liệu ra ngoài | Kiểm tra ở ranh giới gửi và tuân theo cơ chế thu hồi đã định nghĩa |
+| UI | Display conditions, state, and clear confirm/revoke actions |
+| Feature API | Authenticate actor, check object authorization, map scope, and check consent |
+| Business service | Enforce invariants across all call paths, including batches and internal tools |
+| Worker | Re-check current state, revision, permissions, and expiration before processing |
+| Result read path | Check if delivering results is still a consent-dependent activity |
+| External dispatcher | Check at dispatch boundary and obey defined revocation mechanisms |
 
-Middleware có thể hỗ trợ điều kiện chung, nhưng thường chưa biết đầy đủ chủ thể, đối tượng hay mục đích của một thao tác nghiệp vụ. Vì vậy, một annotation `@RequireConsent` chỉ có ích khi nó ánh xạ chính xác các thông tin đó và được gọi ở mọi đường thực thi liên quan.
+Middleware can handle generic conditions, but often lacks full knowledge of the subject, object, or purpose of a business operation. Therefore, an `@RequireConsent` annotation is only useful when it accurately maps those details and is invoked on all relevant execution paths.
 
-Một endpoint sử dụng tính năng có thể nhận:
+A feature API endpoint might receive:
 
 ```http
 POST /profiles/{profileId}/recommendations/refresh
 Idempotency-Key: <request-key>
 ```
 
-Máy chủ lấy tenant từ ngữ cảnh xác thực đã kiểm chứng, tra profile trong tenant đó, kiểm tra quyền thực hiện hành động và lấy chủ thể từ đối tượng đã xác minh. Mục đích và scope xuất phát từ định nghĩa nghiệp vụ `refresh recommendations`.
+The server obtains the tenant from verified authentication context, looks up the profile in that tenant, checks permission to perform the action, and derives the subject from the verified object. Purpose and scope originate from the `refresh recommendations` business definition.
 
-Endpoint sử dụng tính năng không cần nhận các trường có thẩm quyền như:
+Feature API endpoints do not need authoritative client-supplied fields like:
 
 ```json
 {
@@ -224,69 +224,69 @@ Endpoint sử dụng tính năng không cần nhận các trường có thẩm q
 }
 ```
 
-Một API cấp consent có thể cần nhận thông tin lựa chọn của người dùng, nhưng phải kiểm tra nó trong luồng xác nhận riêng. Không dùng việc gọi API tạo gợi ý làm hành động đồng ý ngầm.
+A consent-granting API may need user choice input, but must verify it within a dedicated confirmation flow. Do not treat calling a recommendation-generation API as implicit consent.
 
-### 6.2. Tách thao tác grant, revoke và sử dụng
+### 6.2. Separate grant, revoke, and use operations
 
-Ba thao tác có ý nghĩa nghiệp vụ khác nhau:
+Three operations carry distinct business meanings:
 
-1. **Grant:** kiểm tra actor, chủ thể, scope và lượt xác nhận; ghi quyết định cùng bằng chứng.
-2. **Revoke:** kiểm tra quyền thu hồi; ghi quyết định mới, tăng revision và phát tín hiệu dừng những hoạt động liên quan.
-3. **Use:** đọc quyết định có thẩm quyền và thực hiện đúng hoạt động đã được phép.
+1. **Grant:** verify actor, subject, scope, and confirmation attempt; write decision and evidence.
+2. **Revoke:** verify revocation authority; write new decision, increment revision, and signal related activities to stop.
+3. **Use:** read authoritative decision and execute only the permitted activity.
 
-Nếu sử dụng cookie làm phiên đăng nhập, endpoint thay đổi consent cũng cần cơ chế chống yêu cầu giả mạo phù hợp. Nếu luồng xác nhận gồm nhiều bước, yêu cầu xác nhận phải gắn với đúng người dùng, scope và phiên bản nội dung; không chấp nhận một mã xác nhận của phiên hoặc scope khác.
+If using cookies for login sessions, consent-modifying endpoints also need appropriate protections against forged requests. If confirmation spans multiple steps, confirmation requests must bind to the exact user, scope, and content version; do not accept a confirmation code from another session or scope.
 
-## 7. Transaction và cuộc đua với thu hồi consent
+## 7. Transactions and races with consent revocation
 
-### 7.1. Lỗ hổng kiểm tra rồi mới dùng
+### 7.1. Time-of-check to time-of-use vulnerability
 
-Đoạn logic sau có một khoảng trống:
-
-```text
-T1: API đọc consent = GRANTED
-T2: Người dùng thu hồi; hệ thống commit REVOKED
-T1: API đọc lịch sử mua hàng và ghi hồ sơ cá nhân hóa
-```
-
-Kiểm tra ở T1 đã đúng tại thời điểm đọc, nhưng không đủ để giữ quy tắc giữa kiểm tra và tác động. Chỉ đặt hai lệnh trong một transaction cũng chưa tự giải quyết mọi cuộc đua; cần cơ chế đồng bộ giữa đường sử dụng và đường thu hồi.
-
-Với đơn vị xử lý ngắn, cùng một cơ sở dữ liệu, có thể khóa hàng consent bằng `SELECT ... FOR UPDATE` và giữ khóa trong suốt transaction thực hiện tác động nội bộ. Đường revoke và grant phải dùng cùng cơ chế khóa.
+This logic has a gap:
 
 ```text
-Trường hợp worker lấy khóa trước:
-  Worker: khóa consent → kiểm tra → xử lý ngắn → commit
-  Revoke: chờ khóa → ghi REVOKED, tăng revision → commit
-
-Trường hợp revoke lấy khóa trước:
-  Revoke: khóa consent → ghi REVOKED, tăng revision → commit
-  Worker: lấy khóa → thấy không hợp lệ → hủy job, không xử lý
+T1: API reads consent = GRANTED
+T2: User revokes; system commits REVOKED
+T1: API reads purchase history and writes personalization profile
 ```
 
-Theo cách này, tác động nội bộ đã được tuần tự hóa trước hoặc sau quyết định thu hồi. Sau khi transaction thu hồi commit, một transaction mới không thể sử dụng consent cũ nếu mọi đường đều tuân thủ giao thức khóa đó.
+The check at T1 was right at read time, but insufficient to uphold the rule between check and effect. Putting both queries in one transaction does not resolve all races by itself; synchronization between the usage path and revocation path is required.
 
-Khi hàng consent chưa tồn tại, khóa một truy vấn không trả hàng không phải lúc nào cũng tạo điểm đồng bộ mong muốn. Có thể tạo hàng mặc định `NOT_GRANTED` theo khóa duy nhất khi khởi tạo chủ thể, hoặc dùng cơ chế tạo hàng an toàn trước khi khóa. Nhánh sử dụng thấy thiếu hàng chỉ cần từ chối; tuyệt đối không tự tạo grant.
+For short processing units within the same database, lock the consent row via `SELECT ... FOR UPDATE` and hold the lock throughout the transaction performing internal effects. Revoke and grant paths must use the same locking mechanism.
 
-### 7.2. Xác định ranh giới của lời hứa thu hồi
+```text
+Case where worker acquires lock first:
+  Worker: lock consent → check → short processing → commit
+  Revoke: waits for lock → write REVOKED, increment revision → commit
 
-Cần mô tả rõ một đơn vị xử lý là gì. Ví dụ, mỗi job xử lý một profile nhỏ trong một transaction. Thời hạn được đánh giá trước khi bắt đầu đơn vị đó; khi consent hết hạn, đơn vị tiếp theo phải dừng. Nếu yêu cầu sản phẩm là không được tiếp tục sau thời điểm hết hạn tuyệt đối, cần cơ chế giới hạn thời gian và ngắt phù hợp, không chỉ một lần kiểm tra đầu job.
+Case where revoke acquires lock first:
+  Revoke: lock consent → write REVOKED, increment revision → commit
+  Worker: acquires lock → sees invalid → cancel job, do not process
+```
 
-Với thuật toán chạy lâu hoặc lời gọi dịch vụ bên ngoài, không giữ khóa cơ sở dữ liệu hàng phút để tạo cảm giác nguyên tử. Chia công việc thành các đơn vị có điểm kiểm tra, thiết kế cơ chế hủy và định nghĩa phần đã được chấp nhận xử lý trước khi thu hồi.
+This way, internal effects are serialized either before or after the revocation decision. Once the revocation transaction commits, a new transaction cannot use the old consent if all paths obey that locking protocol.
 
-Kiểm tra lại trước khi lưu kết quả không làm cho việc đọc hoặc phân tích dữ liệu trước đó trở nên hợp lệ. Nếu hoạt động cần consent là chính bước phân tích, phải kiểm tra trước bước đó.
+When a consent row does not yet exist, locking a query returning zero rows does not always create the desired synchronization point. You can initialize a default `NOT_GRANTED` row under a unique key when creating the subject, or safely insert-if-absent before locking. Usage paths seeing a missing row simply deny; never auto-create a grant.
 
-## 8. Luồng tác vụ nền có revision và idempotency
+### 7.2. Define the boundaries of the revocation promise
 
-### 8.1. Khi nhận yêu cầu
+Clearly define what constitutes a unit of processing. For example, each job processes one small profile in one transaction. Expiration is evaluated before starting that unit; when consent expires, the next unit must stop. If product requirements forbid continuing past an absolute expiration timestamp, enforce appropriate time limits and interruption mechanisms rather than a single check at job start.
 
-Trong transaction nhận yêu cầu:
+For long-running algorithms or external service calls, do not hold database locks for minutes to create an illusion of atomicity. Split work into checkpointed units, design cancellation mechanisms, and define what is considered already accepted for processing prior to revocation.
 
-1. Xác minh actor được phép làm mới gợi ý cho profile thuộc đúng tenant và chủ thể.
-2. Khóa consent tương ứng, kiểm tra trạng thái, scope, chính sách và thời hạn.
-3. Xử lý idempotency key theo phạm vi actor, tenant, hành động và đối tượng.
-4. Tạo job chứa các định danh có thẩm quyền cùng `consentRevision` và `policyVersion` đã kiểm tra.
-5. Ghi outbox cùng transaction; commit rồi mới công bố thông điệp.
+Re-checking right before saving results does not make earlier reading or analysis of data valid. If the consent-requiring activity is the analysis step itself, check before that step.
 
-Payload nghiệp vụ do máy chủ tạo có thể là:
+## 8. Background job flow with revisions and idempotency
+
+### 8.1. On request ingestion
+
+Within the request ingestion transaction:
+
+1. Verify the actor is permitted to refresh recommendations for the profile in the right tenant and subject.
+2. Lock the corresponding consent and verify state, scope, policy, and expiration.
+3. Process the idempotency key scoped by actor, tenant, action, and object.
+4. Create a job containing authoritative identifiers along with checked `consentRevision` and `policyVersion`.
+5. Write to the outbox in the same transaction; publish messages only after commit.
+
+A server-generated business payload might be:
 
 ```json
 {
@@ -301,26 +301,26 @@ Payload nghiệp vụ do máy chủ tạo có thể là:
 }
 ```
 
-Các định danh ở đây là giá trị minh họa. Job được lưu bởi máy chủ sau khi kiểm tra quyền; worker không coi payload bất kỳ từ hàng đợi là bản ghi consent. Nếu thông điệp chỉ mang `jobId`, worker tra dữ liệu job từ kho có thẩm quyền.
+Identifiers here are illustrative values. The job is stored by the server after authorization checks; workers do not treat arbitrary queue payloads as consent records. If the message carries only `jobId`, the worker looks up job data from the authoritative store.
 
-Outbox giúp không mất sự kiện khi transaction đã commit nhưng tiến trình chết trước khi gửi. Nó không bảo đảm consent còn hợp lệ khi thông điệp được tiêu thụ, cũng không tự bảo đảm dịch vụ bên ngoài chỉ nhận một lần.
+The outbox prevents losing events if a process crashes after transaction commit before publishing. It does not guarantee consent remains valid when the message is consumed, nor does it guarantee an external service receives it only once.
 
-### 8.2. Khi worker thực hiện
+### 8.2. When the worker executes
 
-Mã giả theo phong cách Java dưới đây minh họa một đơn vị xử lý **ngắn, hoàn toàn trong cùng cơ sở dữ liệu**. Các repository và transaction là hợp đồng thiết kế, không phải mã có thể chép vào chạy ngay:
+The Java-style pseudocode below illustrates a **short processing unit entirely within the same database**. Repositories and transactions are design contracts, not code to copy and run directly:
 
 ```java
 @Transactional
 public void processRecommendationJob(UUID jobId) {
-    // Header được lưu bởi server và không thay đổi sau khi tạo job.
+    // Header is stored by the server and immutable after job creation.
     JobHeader header = jobs.readImmutableHeader(jobId);
 
-    // Mọi luồng grant/revoke/use khóa theo cùng ConsentKey.
+    // All grant/revoke/use paths lock on the same ConsentKey.
     Consent consent = consents.lockExisting(header.consentKey());
     RecommendationJob job = jobs.lock(jobId);
 
     if (job.isTerminal()) {
-        return; // Thông điệp trùng không tạo thêm tác động.
+        return; // Duplicate messages create no extra effects.
     }
 
     Instant decisionTime = databaseClock.currentTime();
@@ -342,7 +342,7 @@ public void processRecommendationJob(UUID jobId) {
     Profile profile = profiles.lockOwnedBy(
         job.tenantId(), job.subjectId(), job.profileId());
 
-    // Kiểm tra quyền thực hiện hiện tại; không chỉ tin kết quả lúc enqueue.
+    // Check current execution permission; do not rely solely on enqueue-time result.
     if (!jobAuthority.mayRefreshNow(job, profile)) {
         job.cancel("AUTHORITY_CHANGED");
         return;
@@ -353,7 +353,7 @@ public void processRecommendationJob(UUID jobId) {
         return;
     }
 
-    // Chỉ đọc dữ liệu cá nhân sau khi đã qua toàn bộ điều kiện.
+    // Read personal data only after passing all conditions.
     var purchases = purchasesRepository.readForSubject(
         job.tenantId(), job.subjectId());
     var recommendations = localRanker.rankSmallProfile(purchases);
@@ -365,112 +365,112 @@ public void processRecommendationJob(UUID jobId) {
 }
 ```
 
-Để mã giả giữ được bất biến:
+For this pseudocode to uphold invariants:
 
-- Khóa consent, job và đối tượng theo thứ tự thống nhất trên các đường liên quan để giảm nguy cơ deadlock.
-- `lockOwnedBy` không trả về profile thuộc tenant hoặc chủ thể khác; trường hợp thiếu hoặc lệch liên kết phải dừng an toàn.
-- `insertOnce` dựa trên ràng buộc duy nhất của cơ sở dữ liệu, chẳng hạn khóa duy nhất theo `job_id`; việc kiểm tra trong bộ nhớ không đủ chống hai consumer.
-- Ghi kết quả và `markCompleted` nằm trong cùng transaction. Khi rollback, cả hai cùng không có hiệu lực.
-- Consumer chỉ xác nhận thông điệp sau khi transaction commit. Nếu nhận lại thông điệp, trạng thái terminal hoặc ràng buộc duy nhất ngăn tạo tác động lặp.
-- Cấu hình chính sách và feature flag cần có ngữ nghĩa thay đổi được xác định. Nếu yêu cầu vô hiệu hóa tức thì giống revoke, một lần đọc cache cũ không đáp ứng yêu cầu đó.
+- Lock consent, job, and target object in a consistent order across related paths to reduce deadlock risk.
+- `lockOwnedBy` must not return profiles belonging to another tenant or subject; missing or mismatched links must stop safely.
+- `insertOnce` relies on a database unique constraint, such as a unique key on `job_id`; in-memory checks do not stop two consumers.
+- Writing results and `markCompleted` sit in the same transaction. On rollback, neither takes effect.
+- Consumers acknowledge messages only after transaction commit. On redelivery, terminal state or unique constraints prevent duplicate effects.
+- Policy configuration and feature flags need defined change semantics. If instant invalidation like revocation is required, reading a stale cache does not meet that requirement.
 
-Mã này không gọi API bên ngoài trong transaction. Nó cũng không áp dụng nguyên trạng cho mô hình cần lấy dữ liệu từ nhiều kho độc lập; trường hợp đó cần giao thức phối hợp riêng.
+This code does not call external APIs inside the transaction. Nor does it apply verbatim to models pulling data from multiple independent stores; those cases need dedicated coordination protocols.
 
-### 8.3. Thu hồi rồi cấp lại không khôi phục job cũ
+### 8.3. Revoking then re-granting does not revive old jobs
 
-Giả sử:
+Suppose:
 
 ```text
-10:00  Grant thành công, revision = 12
-10:01  Tạo job A, consentRevision = 12
-10:02  Revoke thành công, revision = 13
-10:03  Grant mới thành công, revision = 14
-10:04  Job A được giao lại cho worker
+10:00  Grant succeeds, revision = 12
+10:01  Create job A, consentRevision = 12
+10:02  Revoke succeeds, revision = 13
+10:03  New grant succeeds, revision = 14
+10:04  Job A redelivered to worker
 ```
 
-Ở 10:04, trạng thái hiện tại là `GRANTED`, nhưng job A vẫn phải bị hủy vì `12 != 14`. Nếu muốn xử lý theo quyết định mới, tạo job mới sau khi kiểm tra lại đầy đủ.
+At 10:04, current state is `GRANTED`, yet job A must still be canceled because `12 != 14`. To process under the new decision, create a new job after full re-verification.
 
-So sánh revision không thay thế kiểm tra trạng thái, scope và thời hạn. Nó chỉ bổ sung khả năng nhận ra một quyết định đã bị thay thế.
+Comparing revisions does not replace checking state, scope, and expiration. It adds the ability to detect a superseded decision.
 
-### 8.4. Idempotency không phải giấy phép tiếp tục
+### 8.4. Idempotency is not a license to continue
 
-Idempotency key ngăn một yêu cầu tạo nhiều tác động. Nó không mở rộng thời gian hay phạm vi consent.
+Idempotency keys prevent one request from creating multiple effects. They do not extend consent duration or scope.
 
-| Tình huống | Hành vi cần thiết |
+| Scenario | Required behavior |
 |---|---|
-| Cùng key, cùng payload, consent vẫn phù hợp | Trả cùng receipt hoặc trạng thái job, không tạo job trùng |
-| Cùng key, payload khác | Báo xung đột, không tái diễn giải thao tác cũ |
-| Cùng key sau revoke | Không tạo tác động mới và không phục vụ dữ liệu bị gate bằng kết quả cache cũ |
-| Cấp lại consent rồi gửi lại key của job đã hủy | Có thể trả receipt của job đã hủy; yêu cầu mới cần key mới |
-| Hai request đồng thời với cùng key | Ràng buộc duy nhất và transaction quyết định một thao tác duy nhất |
+| Same key, same payload, consent still valid | Return same receipt or job status; create no duplicate job |
+| Same key, different payload | Report conflict; do not reinterpret old operation |
+| Same key after revoke | Create no new effect and do not serve gated data from stale cache |
+| Re-grant consent then resend key of canceled job | May return canceled job's receipt; new request needs new key |
+| Two concurrent requests with same key | Unique constraint and transaction decide one single operation |
 
-Fingerprint phải bao gồm nội dung nghiệp vụ có ý nghĩa, không chỉ URL. Bản ghi idempotency cũng phải được bảo vệ theo tenant, actor và đối tượng; biết key không được quyền đọc kết quả của người khác.
+Fingerprints must cover meaningful business content, not just the URL. Idempotency records must also be protected by tenant, actor, and object; knowing a key must not grant access to read someone else's results.
 
-Một receipt chỉ chứa mã job và trạng thái có thể có chính sách đọc khác với kết quả cá nhân hóa. Đừng lưu chung toàn bộ dữ liệu nhạy cảm vào phản hồi idempotency rồi trả lại vô điều kiện sau khi thu hồi.
+A receipt containing only job ID and status may have a different read policy than personalized results. Do not bundle all sensitive data into an idempotency response and return it unconditionally after revocation.
 
-## 9. Cache, kết quả đã tạo và token cũ
+## 9. Caches, generated results, and stale tokens
 
-### 9.1. Cache quyết định consent
+### 9.1. Consent decision caches
 
-Cache một quyết định `GRANTED` quá lâu tạo khoảng thời gian tiếp tục xử lý sau thu hồi. Một sự kiện invalidation có thể bị chậm, trùng hoặc đến sai thứ tự.
+Caching a `GRANTED` decision for too long creates a window of continued processing after revocation. Invalidation events can be delayed, duplicated, or arrive out of order.
 
-Với yêu cầu chặn chặt tại ranh giới transaction, quyết định cho phép cần đến từ nguồn có thẩm quyền và cơ chế đồng bộ tương ứng. Đọc replica có độ trễ hoặc cache TTL đơn thuần không bảo đảm chặn ngay sau revoke commit.
+For strict blocking at transaction boundaries, allow decisions must come from the authoritative source and corresponding synchronization mechanisms. Reading lagged replicas or relying solely on cache TTLs does not guarantee immediate blocking after revoke commits.
 
-Nếu sản phẩm chấp nhận một độ trễ xác định, phải mô tả giới hạn đó và thiết kế toàn bộ luồng theo giới hạn. Không gắn nhãn “thu hồi tức thì” cho cache vẫn cho phép dùng kết quả dương cũ trong vài phút.
+If the product accepts a defined lag, document that bound and design the entire flow around it. Do not label a cache that permits stale positive decisions for several minutes as "instant revocation".
 
-Nếu dùng sự kiện cập nhật cache:
-
-```text
-Chỉ áp dụng sự kiện khi event.revision > cached.revision.
-Nếu không thể xác minh quyết định cho phép, không chạy hoạt động bị gate.
-```
-
-Revision ngăn sự kiện grant cũ ghi đè revoke mới, nhưng không tự khắc phục việc sự kiện revoke chưa đến. Cache quyết định từ chối cũ chủ yếu ảnh hưởng khả dụng; cache quyết định cho phép cũ có thể vi phạm bất biến bảo vệ.
-
-### 9.2. Cache kết quả cá nhân hóa
-
-Một cache key có thể gồm tenant, subject, feature và revision. Nhờ vậy, quyết định mới không vô tình dùng kết quả thuộc thế hệ cũ. Tuy nhiên, biết key hoặc tìm thấy bản ghi cache không đủ cho phép trả dữ liệu.
-
-Đường đọc vẫn cần kiểm tra quyền và consent nếu việc cung cấp kết quả thuộc hoạt động bị gate. Invalidation giúp thu dọn; gate khi đọc bảo vệ trường hợp xóa cache chưa kịp hoàn tất.
-
-Không đặt kết quả cá nhân hóa vào cache công khai hoặc URL tĩnh có thời gian sống dài nếu yêu cầu thu hồi đòi hỏi chặn truy cập sớm hơn. Một URL đã phát hành mà không đi qua điểm kiểm soát không thể được bảo vệ chỉ bằng việc sửa trạng thái consent trong cơ sở dữ liệu.
-
-### 9.3. Token chứa consent
-
-Một token đã ký có thể chứng minh token do máy chủ phát hành, nhưng claim `consent=true` không tự chứng minh quyết định vẫn còn hiệu lực. Token sống lâu có thể mang trạng thái trước khi thu hồi.
-
-Có thể dùng claim revision như dữ liệu hỗ trợ rồi kiểm tra với quyết định hiện tại. Nếu hệ thống chọn kiểm tra offline, thời gian sống token và cơ chế thu hồi trở thành giới hạn thực tế của lời hứa chặn. Không coi chữ ký hợp lệ là lý do bỏ qua sự thay đổi consent.
-
-## 10. Hoạt động liên dịch vụ và gửi dữ liệu ra ngoài
-
-Giả sử dịch vụ gợi ý gửi hồ sơ sang một bên nhận. Trước khi gửi cần xác minh consent cho đúng mục đích, dữ liệu và bên nhận. Consent cá nhân hóa nội bộ không mặc nhiên cho phép bước gửi này.
-
-Một thiết kế có thể ghi một tác vụ gửi cùng outbox, rồi kiểm tra lại tại dispatcher. Tuy nhiên, vẫn tồn tại ranh giới giữa kiểm tra ở dispatcher và việc dịch vụ bên ngoài tiếp nhận yêu cầu:
+If using events to update caches:
 
 ```text
-Dispatcher kiểm tra hợp lệ
-→ yêu cầu bắt đầu truyền ra ngoài
-→ người dùng thu hồi
-→ bên nhận xử lý yêu cầu đã được chấp nhận trước đó
+Apply event only when event.revision > cached.revision.
+If allow decision cannot be verified, do not run the gated activity.
 ```
 
-Transaction cơ sở dữ liệu cục bộ không thể thu hồi một gói tin đã gửi. Cần thống nhất hợp đồng nghiệp vụ: tại điểm nào thao tác được coi là đã được chấp nhận, cách hủy yêu cầu đang chờ, cách thông báo thu hồi và cách đối tác ngừng xử lý tiếp.
+Revisions prevent old grant events from overwriting newer revocations, but do not fix a revocation event that has not arrived yet. Stale deny caches mainly affect availability; stale allow caches can violate security invariants.
 
-Nếu cần một điểm phân xử chặt, có thể thiết kế dịch vụ cấp quyền thực hiện một lần hoặc giao thức đặt chỗ rồi xác nhận, với khả năng kiểm tra thu hồi ở bên nhận. Một token cấp trước rồi luôn được chấp nhận offline vẫn có cửa sổ hết hiệu lực riêng; tên gọi “one-time token” không tự giải quyết revoke.
+### 9.2. Personalization result caches
 
-Đối với chống trùng, gửi mã thao tác ổn định và dùng khả năng idempotency của bên nhận nếu có. Sau timeout, kết quả có thể chưa rõ: bên nhận đã xử lý nhưng phản hồi bị mất. Retry với mã mới có thể tạo tác động lần hai. Outbox và retry vì thế cần đi cùng cơ chế đối soát, không được diễn giải là bảo đảm exactly-once xuyên mọi dịch vụ.
+A cache key can include tenant, subject, feature, and revision. Thus, a new decision will not accidentally serve results from an old generation. However, knowing a key or finding a cache entry is insufficient to allow returning data.
 
-## 11. Trải nghiệm người dùng và hành vi khi bị từ chối
+Read paths still need authorization and consent checks if serving results is a gated activity. Invalidation cleans up; read-time gates protect cases where cache eviction has not finished yet.
 
-Giao diện cần phản ánh quyết định có thẩm quyền:
+Do not place personalized results into public caches or long-lived static URLs if revocation requirements demand blocking access sooner. An issued URL bypassing checkpoints cannot be protected merely by updating consent state in the database.
 
-- Cho biết hoạt động nào cần consent và dữ liệu nào liên quan trước khi xác nhận.
-- Phân biệt “chưa đồng ý”, “đã thu hồi”, “cần xác nhận lại” và “chưa kiểm tra được trạng thái”.
-- Hiển thị tính năng cơ bản nếu nhánh đó không sử dụng dữ liệu bị gate.
-- Sau revoke, ngừng cập nhật kết quả cá nhân hóa và xóa dữ liệu hiển thị trong bộ nhớ giao diện theo chính sách của tính năng.
-- Đồng bộ lại trạng thái khi tab cũ hoạt động trở lại; không tin công tắc còn bật từ phiên trước.
+### 9.3. Tokens containing consent
 
-Máy chủ có thể trả mã lỗi nghiệp vụ như:
+A signed token can prove the server issued the token, but a `consent=true` claim does not prove the decision remains valid. Long-lived tokens can carry pre-revocation state.
+
+Revision claims can serve as supporting data to verify against current decisions. If the system chooses offline validation, token lifetime and revocation mechanisms become the actual limits of the blocking promise. Do not treat a valid signature as reason to ignore consent changes.
+
+## 10. Cross-service operations and external data dispatch
+
+Suppose the recommendation service sends profiles to a recipient. Before sending, verify consent for the exact purpose, data, and recipient. Internal personalization consent does not implicitly permit this sending step.
+
+One design records a send task with an outbox, then re-checks at the dispatcher. However, a boundary remains between the dispatcher check and the external service accepting the request:
+
+```text
+Dispatcher verifies validity
+→ request begins outbound transmission
+→ user revokes
+→ recipient processes previously accepted request
+```
+
+Local database transactions cannot recall an already-sent packet. Agree on a business contract: at what point an operation counts as accepted, how pending requests are canceled, how revocations are communicated, and how partners stop further processing.
+
+If strict arbitration is needed, design a single-use authorization service or a reserve-then-confirm protocol with revocation checks at the recipient. A pre-issued token always accepted offline still carries its own validity window; calling it a "one-time token" does not solve revocation by itself.
+
+For deduplication, send stable operation IDs and use the recipient's idempotency capabilities if available. After a timeout, outcomes can be indeterminate: the recipient may have processed it while the response dropped. Retrying with a new ID can create a duplicate effect. Outboxes and retries therefore must accompany reconciliation mechanisms and must not be interpreted as guaranteeing exactly-once across all services.
+
+## 11. User experience and behavior when denied
+
+The UI must reflect authoritative decisions:
+
+- State which activity requires consent and which data is involved before confirmation.
+- Distinguish "not yet consented", "revoked", "needs re-confirmation", and "unable to verify status".
+- Display basic features when that branch does not use gated data.
+- After revoke, stop updating personalized results and clear displayed data from UI memory per feature policy.
+- Re-sync state when an old tab resumes activity; do not trust toggles left on from a prior session.
+
+The server can return business error codes such as:
 
 ```json
 {
@@ -481,56 +481,56 @@ Máy chủ có thể trả mã lỗi nghiệp vụ như:
 }
 ```
 
-Chọn HTTP status theo hợp đồng API, nhưng phía client phải dựa vào mã nghiệp vụ ổn định thay vì phân tích câu thông báo. Với lỗi không có quyền trên đối tượng, tránh tiết lộ trạng thái consent của chủ thể khác. Các thông tin chi tiết như revision hoặc bằng chứng xác nhận không cần đưa vào thông báo công khai.
+Choose HTTP statuses per API contract, while clients rely on stable business codes rather than parsing message prose. For lack of object authorization, avoid leaking another subject's consent state. Details like revisions or confirmation evidence need not appear in public messages.
 
-Không dùng việc không truy cập được kho consent làm lý do tự bật tính năng. Nếu có thể, cung cấp trải nghiệm cơ bản và cho phép thử kiểm tra lại sau.
+Do not use inability to reach the consent store as a reason to auto-enable the feature. Where possible, provide the basic experience and let the user retry verification later.
 
-## 12. Kiểm thử các tình huống tấn công logic
+## 12. Testing logic attack scenarios
 
-Kiểm thử nên quan sát tác động thật: có đọc dữ liệu bị gate không, có ghi hồ sơ không, có tạo job mới hoặc gửi dữ liệu ra ngoài không. Chỉ kiểm tra status code chưa đủ nếu tác động đã xảy ra trước khi trả lỗi.
+Tests should observe actual effects: was gated data read, was a profile written, was a new job created, or was data sent externally. Checking only status codes is insufficient if effects occurred before returning the error.
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Outcome to observe |
 |---|---|
-| Chủ thể hợp lệ, đúng scope, còn hạn | Tác động đúng một lần theo điều kiện đã cho phép |
-| Không có hàng consent | Từ chối; không tự tạo grant hoặc đọc lịch sử mua hàng |
-| Request gửi `consentGranted=true` | Không thay đổi quyết định máy chủ |
-| Consent cho mục đích khác | Không được dùng thay cho mục đích yêu cầu |
-| Thay profile hoặc tenant trong request | Không tiếp cận đối tượng hoặc consent của người khác |
-| Consent còn trạng thái `GRANTED` nhưng đã hết hạn | Từ chối dựa trên thời gian có thẩm quyền |
-| Phiên bản chính sách không còn đáp ứng hoạt động | Yêu cầu xác nhận phù hợp trước khi thực hiện |
-| Feature flag tắt nhưng consent hợp lệ | Không chạy tính năng |
-| Revoke sau enqueue, trước khi worker lấy khóa | Job bị hủy, không đọc dữ liệu bị gate |
-| Revoke rồi grant mới trước khi job cũ chạy | Job cũ bị hủy do lệch revision |
-| Hai consumer nhận cùng job | Chỉ có một kết quả hoặc tác động nội bộ |
-| Gửi lại idempotency key sau revoke | Không tạo lại tác động, không trả dữ liệu bị gate từ cache cũ |
-| Sự kiện grant cũ đến sau sự kiện revoke mới | Cache giữ quyết định có revision cao hơn |
-| Replica hoặc cache vẫn có grant cũ | Không vượt được điểm kiểm soát có thẩm quyền |
-| Kho consent lỗi | Nhánh bị gate dừng; nhánh cơ bản vẫn có thể phục vụ |
-| Quyền hoặc chủ sở hữu đối tượng đổi khi job đang chờ | Worker kiểm tra lại và dừng khi không còn được phép |
+| Valid subject, matching scope, unexpired | Effect occurs once under permitted conditions |
+| Missing consent row | Denied; does not auto-create grant or read purchase history |
+| Request sends `consentGranted=true` | Does not alter server decision |
+| Consent for another purpose | Cannot substitute for requested purpose |
+| Change profile or tenant in request | Cannot access another person's objects or consent |
+| Consent still `GRANTED` but expired | Denied based on authoritative clock |
+| Policy version no longer satisfies activity | Prompts appropriate confirmation before executing |
+| Feature flag off while consent valid | Feature does not run |
+| Revoke after enqueue, before worker acquires lock | Job canceled; gated data not read |
+| Revoke then new grant before old job runs | Old job canceled due to revision mismatch |
+| Two consumers receive same job | Only one internal result or effect |
+| Resend idempotency key after revoke | Creates no new effect; does not return gated data from stale cache |
+| Old grant event arrives after new revoke event | Cache retains decision with higher revision |
+| Replica or cache still holds old grant | Cannot bypass authoritative checkpoint |
+| Consent store errors | Gated branch halts; basic branch can still serve |
+| Object permission or owner changes while job pending | Worker re-checks and stops when no longer permitted |
 
-Với cuộc đua revoke/use, dùng latch hoặc barrier điều phối hai transaction thay vì dựa vào `sleep` để hy vọng tái hiện lỗi:
+For revoke/use races, use latches or barriers to coordinate two transactions instead of relying on `sleep` hoping to reproduce bugs:
 
 ```text
-Ca A:
-  1. Cho revoke giữ khóa consent.
-  2. Khởi động worker; worker phải chờ.
-  3. Commit revoke rồi cho worker tiếp tục.
-  4. Xác nhận job bị hủy và không có tác động được bảo vệ.
+Case A:
+  1. Let revoke hold consent lock.
+  2. Start worker; worker must wait.
+  3. Commit revoke then let worker proceed.
+  4. Verify job is canceled and no protected effect occurs.
 
-Ca B:
-  1. Cho worker giữ khóa và vượt qua gate hợp lệ.
-  2. Khởi động revoke; revoke phải chờ.
-  3. Cho worker commit tác động nội bộ.
-  4. Revoke mới được commit; mọi đơn vị xử lý tiếp theo phải bị chặn.
+Case B:
+  1. Let worker hold lock and pass gate validly.
+  2. Start revoke; revoke must wait.
+  3. Let worker commit internal effect.
+  4. Revoke then commits; all subsequent processing units must be blocked.
 ```
 
-Hai ca kiểm tra thứ tự thực thi đã cam kết, không giả định thu hồi có thể hoàn tác một hoạt động đã hoàn thành. Các nhánh batch, lịch chạy, retry và API nội bộ phải có ca kiểm tra tương ứng vì chúng thường bỏ qua controller của luồng thông thường.
+Both cases test committed execution order without assuming revocation can undo an already completed activity. Batch paths, scheduled jobs, retries, and internal APIs must have corresponding tests because they often bypass standard flow controllers.
 
-Đối với dữ liệu đã tạo trước revoke, cần kiểm thử theo chính sách riêng của sản phẩm: dừng sử dụng, ngừng hiển thị, xóa hoặc xử lý lưu giữ theo quy tắc đã xác định. Revoke không tự đồng nghĩa mọi dữ liệu phải bị xóa ngay, nhưng cũng không tự cho phép tiếp tục sử dụng chúng cho mục đích đã thu hồi.
+For data generated prior to revoke, test according to product-specific policies: stop using, stop displaying, delete, or handle retention per defined rules. Revoke does not mean all data must be deleted immediately, nor does it permit continuing to use it for the revoked purpose.
 
-## 13. Quan sát vận hành và giải thích quyết định
+## 13. Operational observability and decision explanation
 
-Một bản ghi quyết định nội bộ nên giúp trả lời: ai yêu cầu hoạt động gì, trên đối tượng nào, theo scope nào và vì sao được phép hoặc bị từ chối.
+An internal decision log should help answer: who requested which activity, on which object, under which scope, and why it was allowed or denied.
 
 ```text
 correlationId: req-801
@@ -546,21 +546,21 @@ decision: DENY
 reason: CONSENT_NOT_CURRENT
 ```
 
-Phân quyền đọc log và giới hạn thời gian lưu phù hợp vì chính các định danh này cũng có thể nhạy cảm. Dùng mã lý do nhất quán để phân biệt từ chối do thiếu consent, thay đổi quyền, hết hạn, lỗi kho trạng thái và job trùng.
+Restrict log-reading access and set appropriate retention periods because these identifiers themselves can be sensitive. Use consistent reason codes to distinguish denials due to missing consent, permission changes, expiration, state-store errors, and duplicate jobs.
 
-Các tín hiệu hữu ích gồm số job bị hủy do revision cũ, độ trễ xử lý sự kiện thu hồi, số lần từ chối vì không xác minh được trạng thái và số lần phát hiện truy cập sai chủ thể. Tăng đột biến có thể đến từ lỗi luồng sản phẩm, cache chậm hoặc hành vi lạm dụng; cần đối chiếu theo correlation ID thay vì chỉ nhìn tổng số lỗi.
+Useful signals include jobs canceled due to stale revision, revocation-event processing lag, denials from inability to verify state, and detected cross-subject access attempts. Spikes can stem from product flow bugs, slow caches, or abuse; correlate via correlation ID rather than looking only at total error counts.
 
-## 14. Tự đối chiếu thiết kế
+## 14. Design self-review
 
-Trước khi coi một tính năng là được bảo vệ bởi consent, cần trả lời được:
+Before considering a feature protected by consent, ensure you can answer:
 
-1. Hoạt động cụ thể nào phụ thuộc consent, và có fallback nào không dùng dữ liệu đó?
-2. Ai là actor, ai là chủ thể, đối tượng thuộc tenant nào và quyền theo đối tượng được kiểm tra ở đâu?
-3. Mục đích, phạm vi dữ liệu và bên nhận được máy chủ xác định như thế nào?
-4. Grant, revoke, hết hạn và thay đổi chính sách ảnh hưởng trạng thái hiệu lực ra sao?
-5. Điểm nào phân xử cuộc đua giữa sử dụng và thu hồi?
-6. Job, token, cache và idempotency có phân biệt được lần consent cũ với lần mới không?
-7. Khi một dependency không xác minh được quyết định, hoạt động bị gate có thực sự dừng không?
-8. Những tác động đã thực hiện được chứng minh, kiểm tra và giải thích bằng dữ liệu nào?
+1. Which specific activities depend on consent, and is there a fallback not using that data?
+2. Who is the actor, who is the subject, which tenant owns the object, and where is object-level authorization checked?
+3. How are purpose, data scope, and recipients determined by the server?
+4. How do grants, revokes, expirations, and policy changes affect effective state?
+5. Where is the race between usage and revocation arbitrated?
+6. Do jobs, tokens, caches, and idempotency distinguish old consent instances from new ones?
+7. When a dependency cannot verify a decision, do gated activities truly halt?
+8. Which data proves, verifies, and explains the effects that were executed?
 
-Một thiết kế đạt yêu cầu phải giữ được các điều kiện này cả khi người gọi không đi qua giao diện dự kiến. Sự đồng ý trở thành một bất biến được thực thi xuyên suốt vòng đời tính năng, từ yêu cầu ban đầu đến xử lý nền và cung cấp kết quả.
+A sound design must uphold these conditions even when callers do not go through the intended UI. Consent becomes an invariant enforced across the entire feature lifecycle, from initial request through background processing to result delivery.

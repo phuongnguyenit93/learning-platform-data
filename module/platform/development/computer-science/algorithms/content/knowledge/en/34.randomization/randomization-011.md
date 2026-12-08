@@ -1,113 +1,113 @@
-# Phân biệt đầu vào ngẫu nhiên với thuật toán dùng ngẫu nhiên
+# Distinguishing Random Input from a Randomized Algorithm
 
-Hai cụm từ **“đầu vào ngẫu nhiên”** và **“thuật toán dùng ngẫu nhiên”** có thể xuất hiện cùng nhau khi phân tích độ phức tạp, nhưng chúng nói về **hai nguồn xác suất khác nhau**:
+The two phrases **“random input”** and **“randomized algorithm”** can appear side by side in complexity analysis, yet they refer to **two different sources of probability**:
 
-- **Đầu vào ngẫu nhiên:** Dữ liệu `X` được lấy từ một phân phối xác suất `D`. Thuật toán xử lý có thể **hoàn toàn tất định**: với cùng một đầu vào, nó thực hiện cùng những bước như nhau.
-- **Thuật toán dùng ngẫu nhiên:** Đầu vào `x` được **giữ cố định**, còn thuật toán tự sử dụng những lựa chọn ngẫu nhiên `R`: chọn chốt (pivot), lấy mẫu, xáo trộn, chọn hàm hash, v.v. Với cùng một `x` nhưng những `R` khác nhau, thời gian hoặc kết quả có thể khác nhau.
+- **Random input:** Data `X` is drawn from a probability distribution `D`. The processing algorithm can be **completely deterministic**: given the same input, it executes the exact same steps.
+- **Randomized algorithm:** The input `x` is **held fixed**, while the algorithm itself makes internal random choices `R`: choosing a pivot, sampling, shuffling, picking a hash function, etc. For the same `x` under different `R`, running time or output can vary.
 
-Hai tình huống đôi khi cho **cùng kỳ vọng trong một mô hình đặc biệt**, nhưng đó là một định lý cần chứng minh, **không phải lý do để đánh đồng hai mô hình**. Bài thuộc nhóm **Ngẫu nhiên hóa** và dùng quicksort làm ví dụ chính: quicksort chọn chốt đầu tiên trên **hoán vị đầu vào ngẫu nhiên**, so với quicksort **chọn chốt ngẫu nhiên bên trong thuật toán** trên một đầu vào cố định. Toàn bộ ví dụ mã dùng **Java 17+**.
+The two situations sometimes yield the **same expectation in a special model**, yet that is a theorem to be proved, **not a reason to equate the two models**. This lesson belongs to the **Randomization** group and uses quicksort as its primary example: first-pivot quicksort on a **uniformly random input permutation**, versus quicksort **choosing pivots randomly inside the algorithm** on a fixed input. All code examples use **Java 17+**.
 
-Sau bài, bạn sẽ biết đặt đúng biến ngẫu nhiên, viết đúng kỳ vọng và lượng từ, nhận diện giả thiết phân phối đầu vào, phân tích đầu vào đối kháng, phân biệt kiểm thử thực nghiệm với chứng minh, hiểu hạt giống (seed), và không nhầm “dữ liệu nhìn ngẫu nhiên” với bảo đảm ngẫu nhiên hóa của thuật toán.
+After this lesson, you will know how to assign random variables properly, write expectations and quantifiers accurately, identify input-distribution assumptions, analyze adversarial inputs, separate empirical testing from mathematical proofs, understand seeds, and avoid confusing “random-looking data” with an algorithm’s randomization guarantees.
 
-## 1. Chốt mô hình: dữ liệu X và lựa chọn R
+## 1. Pinning down the model: data X and choices R
 
-Gọi:
+Let:
 
-- `X`: **biến ngẫu nhiên đầu vào**, nhận giá trị là một bộ dữ liệu cụ thể `x`.
-- `D`: **phân phối của X**, ví dụ phân phối đều trên mọi hoán vị của n khóa phân biệt.
-- `R`: **random coins** hoặc chuỗi lựa chọn ngẫu nhiên bên trong thuật toán, ví dụ những chỉ số pivot.
-- `A(x,r)`: phép chạy của thuật toán trên đầu vào `x` với lựa chọn `r`.
-- `T_A(x,r)`: chi phí của lần chạy, chẳng hạn số phép so sánh.
-- `f(x)`: đáp án toán học đúng.
+- `X`: the **input random variable**, taking as its value a concrete dataset `x`.
+- `D`: the **distribution of X**, e.g., uniform distribution over all permutations of n distinct keys.
+- `R`: the **random coins** or sequence of internal random choices made by the algorithm, e.g., pivot indices.
+- `A(x,r)`: an execution of the algorithm on input `x` with choices `r`.
+- `T_A(x,r)`: the cost of that execution, such as comparison count.
+- `f(x)`: the mathematically right answer.
 
-Một thuật toán tất định `A_det` không sử dụng R. Một thuật toán ngẫu nhiên `A_rand` có thể cho các quá trình chạy khác nhau trên cùng `x` khi R thay đổi.
+A deterministic algorithm `A_det` makes no use of R. A randomized algorithm `A_rand` can follow different execution paths on the same `x` when R varies.
 
-### 1.1. Kỳ vọng theo đầu vào
+### 1.1. Expectation over the input
 
-Với thuật toán tất định và dữ liệu lấy theo phân phối D:
+For a deterministic algorithm with data drawn from distribution D:
 
 ```text
 E_{X~D}[ T_det(X) ].
 ```
 
-Đây là **average-case complexity** tương ứng với **phân phối D đã cho**. Ví dụ:
+This is **average-case complexity** relative to the **given distribution D**. For example:
 
 ```text
-X = một hoán vị đều ngẫu nhiên của 40 khóa phân biệt
-A_det = quicksort luôn chọn phần tử đầu làm pivot.
+X = a uniformly random permutation of 40 distinct keys
+A_det = quicksort always choosing the first element as pivot.
 ```
 
-Một số input khiến `A_det` chậm, nhưng có thể **hiếm** dưới D. Thay D bằng phân phối khác có thể làm kỳ vọng đổi rất nhiều. **Không có một “average input” duy nhất** nếu chưa định nghĩa D.
+Some inputs make `A_det` slow, yet they may be **rare** under D. Replacing D with a different distribution can alter the expectation dramatically. **There is no single “average input”** until D is defined.
 
-### 1.2. Kỳ vọng theo đồng xu của thuật toán
+### 1.2. Expectation over the algorithm’s coins
 
-Với một đầu vào `x` đã cho và thuật toán tự chọn pivot ngẫu nhiên:
+For a given fixed input `x` and an algorithm that picks pivots randomly itself:
 
 ```text
 E_R[ T_rand(x,R) ].
 ```
 
-Đây là **expected runtime of a randomized algorithm on a fixed input**. Nếu ta chứng minh:
+This is the **expected runtime of a randomized algorithm on a fixed input**. If we prove:
 
 ```text
 For EVERY valid fixed x with n distinct keys:
     E_R[T_rand(x,R)] <= c*n*log(n)
 ```
 
-thì bảo đảm áp dụng cả khi `x` là dãy tăng, dãy giảm hoặc một hoán vị xấu mà đối thủ cố ý đưa vào, với điều kiện **lựa chọn R vẫn theo mô hình đã chứng minh**.
+then the guarantee holds even when `x` is ascending, descending, or a nasty permutation deliberately supplied by an adversary, provided **choices R still follow the proved model**.
 
-### 1.3. Nếu cả X và R đều ngẫu nhiên?
+### 1.3. What if both X and R are random?
 
-Khi hệ thống thực sự nhận dữ liệu `X~D` và thuật toán cũng dùng R độc lập với X, ta có:
+When a system actually receives data `X~D` and the algorithm also uses R independent of X, we have:
 
 ```text
 E_X E_R[T_rand(X,R)].
 ```
 
-Theo luật kỳ vọng lặp, đây là kỳ vọng tổng quát của chi phí trên cả hai nguồn ngẫu nhiên. Nhưng:
+By the law of iterated expectations, this is the overall expected cost across both randomness sources. However:
 
 ```text
 E_X E_R[T_rand(X,R)] = O(n log n)
 ```
 
-**không tự suy ra** một bảo đảm cho **mọi x cụ thể**. Nó có thể chỉ trung bình tốt vì D ít sinh những input khó. Muốn bảo đảm từng input, phải chứng minh riêng `E_R[T_rand(x,R)]` cho **mọi x**.
+**does not automatically imply** a guarantee for **every specific x**. It might only be good on average because D rarely generates hard inputs. To guarantee per-input behavior, one must prove `E_R[T_rand(x,R)]` separately for **every x**.
 
-### 1.4. Bảng ba phát biểu dễ nhầm
+### 1.4. Table of three easily confused statements
 
-| Câu nói | Viết đúng | Điều được bảo đảm |
+| Statement | Proper notation | What is guaranteed |
 | --- | --- | --- |
-| Thuật toán tất định nhanh trên dữ liệu ngẫu nhiên | `E_{X~D}[T_det(X)]` | Trung bình dưới **phân phối D** |
-| Thuật toán dùng random nhanh trên input bất kỳ | `forall x: E_R[T_rand(x,R)] <= g(n)` | Trung bình theo **R cho từng x** |
-| Hệ thống vừa nhận input random vừa dùng thuật toán random | `E_X E_R[T_rand(X,R)]` | Trung bình qua **cả X và R** |
+| Deterministic algorithm is fast on random data | `E_{X~D}[T_det(X)]` | Average under **distribution D** |
+| Randomized algorithm is fast on any input | `forall x: E_R[T_rand(x,R)] <= g(n)` | Average over **R for each x** |
+| System receives random input and runs randomized algorithm | `E_X E_R[T_rand(X,R)]` | Average over **both X and R** |
 
-Đổi thứ tự `E_X E_R` thường được phép khi các biến và chi phí thỏa điều kiện tích phân/kỳ vọng, nhưng dù tính được tổng kỳ vọng, **lượng từ “với mọi x” không tự xuất hiện**.
+Swapping `E_X E_R` is usually permitted when variables and costs satisfy integrability/expectation conditions, yet even after computing overall expectation, the **quantifier “for every x” does not appear automatically**.
 
-## 2. Thuật toán tất định trên đầu vào ngẫu nhiên
+## 2. Deterministic algorithm on random input
 
-Một thuật toán **tất định** luôn xử lý cùng một input theo cùng một quy trình. Nếu nó chạy nhiều lần trên dữ liệu **khác nhau** do bộ sinh dữ liệu tạo ra, thời gian quan sát vẫn có thể thay đổi.
+A **deterministic** algorithm always processes the same input with the exact same steps. If run many times on **different** data produced by a data generator, observed runtimes can still vary.
 
-Ví dụ dùng **quicksort chọn chốt đầu tiên**:
+For instance, **first-pivot quicksort**:
 
 ```text
 partition(A[l..r]):
     pivot = A[l]
-    phân hoạch phần tử nhỏ/lớn hơn pivot
-    quicksort trên hai phía
+    partition elements smaller/greater than pivot
+    quicksort both sides
 ```
 
-Không có `Random`, `nextInt`, seed, bốc thăm hoặc chọn mẫu nào trong thuật toán này. Tuy vậy, nếu input là hoán vị ngẫu nhiên, **vị trí/rank của phần tử đầu tiên có thể ngẫu nhiên** dưới mô hình D.
+There is no `Random`, `nextInt`, seed, coin flip, or sampling inside this algorithm. Yet if the input is a random permutation, **the rank of the first element can be random** under model D.
 
-### 2.1. Input tăng dần là tình huống xấu
+### 2.1. Ascending input is a bad case
 
-Với `n` khóa phân biệt:
+For `n` distinct keys:
 
 ```text
 A = [0,1,2,...,n-1]
 ```
 
-Chọn chốt đầu tiên khiến pivot luôn là phần tử nhỏ nhất của phần chưa xử lý; phân hoạch tạo một phần rỗng và phần còn lại có `n−1` phần tử.
+Choosing the first element as pivot makes the pivot always the smallest element in the unprocessed range; partitioning creates one empty side and another side with `n−1` elements.
 
-Số so sánh với pivot:
+Number of pivot comparisons:
 
 ```text
 C(n) = (n-1) + C(n-1)
@@ -116,69 +116,69 @@ C(1) = 0
 C(n) = n(n-1)/2 = Theta(n^2).
 ```
 
-Với `n=40`:
+With `n=40`:
 
 ```text
 C(40) = 40*39/2 = 780.
 ```
 
-**Không có xác suất nào trong tính toán này**: đầu vào cố định, thuật toán tất định, chi phí chắc chắn 780 theo đúng triển khai và bộ đếm minh họa.
+**There is zero probability in this calculation**: the input is fixed, the algorithm is deterministic, and cost is guaranteed to be 780 for this exact implementation and counter.
 
-### 2.2. Đầu vào là hoán vị đều ngẫu nhiên
+### 2.2. Input as a uniformly random permutation
 
-Bây giờ **đổi mô hình đầu vào**, không đổi mã quicksort:
+Now **change the input model** without changing a line of quicksort:
 
 ```text
 X ~ Uniform(all n! permutations of n distinct keys)
 A_det uses first pivot, without any internal random draws.
 ```
 
-Ở mỗi bước, pivot có thể mang các thứ hạng khác nhau do phân phối thứ tự input. Quicksort chọn chốt đầu tiên trong mô hình này có số so sánh kỳ vọng:
+At each step, the pivot takes varying ranks due to the input’s ordering distribution. First-pivot quicksort in this model has expected comparison count:
 
 ```text
 E_X[C_det(X)] = 2(n+1)H_n - 4n
 ```
 
-với:
+where:
 
 ```text
 H_n = 1 + 1/2 + 1/3 + ... + 1/n.
 ```
 
-Vì `H_n=Theta(log n)`, kỳ vọng là **Theta(n log n)**.
+Since `H_n=Theta(log n)`, the expectation is **Theta(n log n)**.
 
-Nhưng điều đó **chỉ đúng với phân phối D đã nói**: hoán vị đều ngẫu nhiên của các khóa phân biệt. Nếu D luôn trả mảng đã tăng dần, kỳ vọng trở lại `n(n−1)/2`.
+However, that **holds only for the stated distribution D**: uniformly random permutations of distinct keys. If D always emits an ascending array, expectation reverts to `n(n−1)/2`.
 
-### 2.3. “Dữ liệu nhìn lộn xộn” không phải chứng minh uniform
+### 2.3. “Messy-looking data” is not a proof of uniformity
 
-Một bộ dữ liệu sinh từ nguồn bên ngoài có thể trông không sắp xếp, nhưng không có nghĩa nó là **hoán vị đều**. Dữ liệu có thể thiên lệch, lặp nhiều khóa, gần có thứ tự, hoặc có tương quan ẩn.
+Data from an external source may look unsorted yet fail to be a **uniform permutation**. Data can be biased, contain many duplicate keys, be nearly sorted, or carry hidden correlations.
 
-Một sample benchmark trên vài input “random-looking” không cho phép khẳng định `E_X[T(X)] = O(n log n)` cho mọi phân phối D. Cần biết D hoặc nêu rõ đó chỉ là một **kết quả thực nghiệm trên tập mẫu**.
+A sample benchmark across a few “random-looking” inputs does not let you claim `E_X[T(X)] = O(n log n)` for arbitrary distributions D. You must know D or state clearly that it is only an **empirical result on a sample set**.
 
-## 3. Thuật toán tự dùng ngẫu nhiên trên đầu vào cố định
+## 3. Algorithm using randomness internally on a fixed input
 
-Giữ nguyên:
+Keep:
 
 ```text
 x = [0,1,2,...,39].
 ```
 
-Nhưng thay quy tắc pivot:
+Now change the pivot rule:
 
 ```text
 partition(A[l..r]):
     i = uniformly random index in [l,r]
     swap(A[l],A[i])
     pivot = A[l]
-    phân hoạch hai phía
-    quicksort đệ quy
+    two-way partition
+    recursive quicksort
 ```
 
-Thuật toán **rút một lựa chọn ngẫu nhiên bên trong chính nó** cho mỗi đoạn con. Người dùng có thể gửi input x cố định, nhưng pivot được rút lại theo R.
+The algorithm **draws a random choice internally** for each subarray. Users can send a fixed input x, while pivots are redrawn according to R.
 
-### 3.1. Kỳ vọng trên từng x
+### 3.1. Expectation per fixed x
 
-Với mọi x gồm **n khóa phân biệt**, mỗi pivot rank trong đoạn con xuất hiện với xác suất đều. Khi đó:
+For any x consisting of **n distinct keys**, each pivot rank in a subarray appears with uniform probability. Then:
 
 ```text
 For every fixed x with n distinct keys:
@@ -187,69 +187,69 @@ For every fixed x with n distinct keys:
       = Theta(n log n).
 ```
 
-Đây là bảo đảm **mạnh hơn theo phạm vi input** so với average-case của quicksort chọn pivot đầu tiên trên một D cụ thể. Nó bao gồm cả input tăng dần và giảm dần đã cố định.
+This is a **stronger guarantee over input scope** than the average-case of first-pivot quicksort on a single distribution D. It covers fixed ascending and descending inputs alike.
 
-### 3.2. Worst-case vẫn có thể lớn
+### 3.2. Worst-case can still be large
 
-Chọn pivot ngẫu nhiên không xóa những chuỗi chọn kém: vẫn có thể liên tục rút phần tử nhỏ nhất hoặc lớn nhất trong đoạn hiện tại, khiến chi phí đạt `Theta(n^2)`.
+Random pivot selection does not delete bad choice sequences: one can still repeatedly draw the smallest or largest element in the active segment, driving cost to `Theta(n^2)`.
 
 ```text
 E_R[T(x,R)] = O(n log n)
 ```
 
-**không** đồng nghĩa với:
+**is not** equivalent to:
 
 ```text
 for every R, T(x,R) = O(n log n).
 ```
 
-Điều kiện trước là **trung bình theo R**, điều kiện sau là **worst-case trên mọi chuỗi R**. Chúng là hai loại bảo đảm khác nhau.
+The former is an **average over R**, whereas the latter is a **worst-case over all tapes R**. They are two different guarantees.
 
-### 3.3. Ngẫu nhiên hóa không đồng nghĩa xác suất trả sai
+### 3.3. Randomization does not mean error probability
 
-Quicksort ngẫu nhiên vẫn tuân theo bất biến phân hoạch: khi kết thúc bình thường, kết quả là mảng đã sắp xếp. Pivot xấu khiến chi phí tăng chứ không tạo đáp án sai. Theo mô hình thuật toán toán học và cài đặt không lỗi:
+Randomized quicksort still obeys the partition invariant: upon normal termination, the result is the sorted array. Unlucky pivots increase cost rather than creating wrong answers. Under the mathematical algorithm model and a bug-free implementation:
 
 ```text
 Pr_R[output incorrect | fixed x] = 0.
 ```
 
-Đây là ví dụ **Las Vegas** (kết quả đúng, chi phí thay đổi). Monte Carlo lại có thể có xác suất kết quả sai, ví dụ một phép kiểm tra bằng nhau dựa trên fingerprint ngẫu nhiên có nguy cơ va chạm. **Xác suất lỗi** là biến cố khác với **xác suất chạy chậm** và khác cả hai loại kỳ vọng thời gian của bài.
+This is a **Las Vegas** example (correct output, varying cost). Monte Carlo, by contrast, can have a wrong-output probability, such as an equality check via random fingerprinting risking collisions. **Error probability** is a different event from **probability of running slowly**, and different from both runtime expectations in this lesson.
 
-## 4. Khi nào hai mô hình có cùng kết quả?
+## 4. When do the two models produce the same result?
 
-Với quicksort **chọn pivot đầu tiên** trên **hoán vị đều ngẫu nhiên** của n khóa phân biệt, và quicksort **chọn pivot đều ngẫu nhiên** trên **bất kỳ thứ tự cố định nào** của chính các khóa đó, hai mô hình cho cùng **phân phối thứ hạng pivot ở mỗi bước**.
+For **first-pivot** quicksort on a **uniformly random permutation** of n distinct keys, and quicksort **picking pivots uniformly at random** on **any fixed ordering** of those same keys, both models produce the exact same **pivot rank distribution at every step**.
 
-Đây là cơ chế đằng sau sự tương đồng:
+Here is the mechanism behind the equivalence:
 
-- Ở mô hình **X ngẫu nhiên**, pivot đầu tiên của một đoạn con có thứ hạng đều vì thứ tự tương đối của khóa trong đoạn con là ngẫu nhiên dưới giả thiết hoán vị đều.
-- Ở mô hình **R ngẫu nhiên**, pivot được chọn bằng một chỉ số đều trong đoạn con, nên rank của pivot cũng đều, dù thứ tự input ban đầu cố định.
-- Hai cách tạo pivot rank dẫn đến cùng **phân phối số phép so sánh** trong phân tích quicksort chuẩn với khóa phân biệt.
+- In the **random X** model, the first pivot of a subarray has uniform rank because the relative order of keys in the subarray is random under the uniform permutation assumption.
+- In the **random R** model, the pivot is chosen via a uniform index in the subarray, so pivot rank is likewise uniform even though initial input order is fixed.
+- Both ways of generating pivot ranks lead to the exact same **distribution of comparison counts** in standard distinct-key quicksort analysis.
 
-Bởi vậy, cả hai đều thỏa:
+Hence both satisfy:
 
 ```text
 2(n+1)H_n - 4n.
 ```
 
-**Nhưng không được đảo kết luận:** “trong ví dụ quicksort có cùng kỳ vọng” **không** có nghĩa **mọi thuật toán** trên input ngẫu nhiên tương đương một thuật toán random trên input tùy ý. Mô hình đầu vào D, cách thuật toán dùng R và thứ tự lượng từ vẫn khác nhau.
+**Never invert the conclusion:** “in the quicksort example both yield the same expectation” **does not** mean **every algorithm** on random input is equivalent to a randomized algorithm on arbitrary input. The input model D, how the algorithm consumes R, and quantifier order still differ.
 
-### 4.1. Chứng minh kỳ vọng bằng cặp khóa
+### 4.1. Proof of expectation via key pairs
 
-Sắp n khóa phân biệt theo thứ hạng `1,...,n`. Gọi `I_ij` là biến chỉ báo hai khóa hạng i<j được so sánh với nhau trong quicksort chuẩn.
+Order the n distinct keys by rank `1,...,n`. Let `I_ij` be the indicator variable for whether keys of ranks i<j are compared in standard quicksort.
 
-Chúng được so sánh khi pivot đầu tiên trong **nhóm hạng từ i đến j** là một trong hai đầu mút của nhóm. Trong hai mô hình ngẫu nhiên nêu trên, mỗi rank trong nhóm có cơ hội như nhau để được chọn đầu tiên, nên:
+They are compared if and only if the first pivot chosen within the **rank group i through j** is one of the two endpoints. In both random models above, every rank in that group has an equal chance of being picked first, so:
 
 ```text
 Pr[I_ij = 1] = 2/(j-i+1).
 ```
 
-Số so sánh:
+Total comparisons:
 
 ```text
 C = SUM_{1<=i<j<=n} I_ij.
 ```
 
-Dùng **tuyến tính của kỳ vọng**, không cần các `I_ij` độc lập:
+Using **linearity of expectation**, which does not require the `I_ij` to be independent:
 
 ```text
 E[C]
@@ -258,87 +258,87 @@ E[C]
   = 2(n+1)H_n - 4n.
 ```
 
-Cận bậc `Theta(n log n)` theo `H_n=Theta(log n)`. Định lý trên giả định **khóa phân biệt** và số so sánh của sơ đồ quicksort với chốt được phân hoạch như trong chương trình. Với nhiều khóa bằng nhau, một phiên bản phân hoạch hai phía có thể kém; cần phân hoạch **ba phía `<,=,>`** hoặc phân tích lại.
+The `Theta(n log n)` bound follows from `H_n=Theta(log n)`. This theorem assumes **distinct keys** and comparison counts of the pivot-partitioning quicksort scheme implemented in the program. With many equal keys, a two-way partition variant can degrade; **three-way partitioning `<,=,>`** or re-analysis is needed.
 
-## 5. Một ví dụ lập luận sai và cách sửa
+## 5. An example of flawed reasoning and how to fix it
 
-**Lập luận sai:**
+**Flawed reasoning:**
 
-> “Quicksort chọn chốt đầu tiên chạy O(n log n) trên input ngẫu nhiên, nên nó sẽ chạy expected O(n log n) trên bất kỳ dữ liệu nào mà người dùng đưa vào.”
+> “First-pivot quicksort runs in O(n log n) on random input, so it will run in expected O(n log n) on whatever data users pass in.”
 
-Thiếu giả thiết chính: **input người dùng có tuân theo phân phối hoán vị đều không?** Nếu người dùng đưa mảng tăng dần thì chi phí là `Theta(n²)`.
+Missing the core assumption: **does user input follow a uniform permutation distribution?** If users pass an ascending array, the cost is `Theta(n²)`.
 
-**Lập luận đúng 1:**
+**Valid statement 1:**
 
-> “Nếu input X được lấy đều từ mọi hoán vị n khóa phân biệt, quicksort chọn chốt đầu tiên có `E_X[T_det(X)]=Theta(n log n)`.”
+> “If input X is drawn uniformly from all permutations of n distinct keys, first-pivot quicksort has `E_X[T_det(X)]=Theta(n log n)`.”
 
-**Lập luận đúng 2:**
+**Valid statement 2:**
 
-> “Với mỗi input x cố định gồm n khóa phân biệt, quicksort chọn pivot đều ngẫu nhiên trong từng đoạn con có `E_R[T_rand(x,R)]=Theta(n log n)`.”
+> “For every fixed input x of n distinct keys, quicksort choosing pivots uniformly at random within each subarray has `E_R[T_rand(x,R)]=Theta(n log n)`.”
 
-Lập luận thứ hai vẫn phụ thuộc **R thực sự được rút theo phân phối giả định**, không bị đối thủ đoán/kiểm soát trước khi cố định input.
+The second statement still depends on **R genuinely being drawn per the assumed distribution**, rather than being guessed/controlled by an adversary prior to fixing input.
 
-## 6. Ai kiểm soát ngẫu nhiên, và vào thời điểm nào?
+## 6. Who controls randomness, and when?
 
-Nguồn ngẫu nhiên có thể đến từ:
+Randomness can come from:
 
-| Nguồn | Được chọn bởi | Ví dụ | Kỳ vọng nào? |
+| Source | Chosen by | Example | Which expectation? |
 | --- | --- | --- | --- |
-| Phân phối input X | Bài toán/môi trường dữ liệu | Dữ liệu thực sự được lấy đều trên n! hoán vị | `E_X[T_det(X)]` |
-| Random coins R | Bản thân thuật toán | Pivot bằng `rng.nextInt(...)` | `E_R[T_rand(x,R)]` |
-| Trình tạo test | Hệ kiểm thử bên ngoài hàm | Sinh array và gọi deterministic sort | Đo **thực nghiệm** trên sample X |
-| Khâu tiền xử lý xáo trộn | Một thành phần pipeline | Shuffle trước khi gọi sort | Tính random của **toàn pipeline**, không phải của riêng hàm sort |
-| Cả X và R | Hai nguồn trong cùng hệ thống | Input ngẫu nhiên và pivot ngẫu nhiên | `E_X E_R[T_rand(X,R)]` |
+| Input distribution X | Problem / data environment | Data genuinely drawn uniformly over n! permutations | `E_X[T_det(X)]` |
+| Random coins R | Algorithm itself | Pivot via `rng.nextInt(...)` | `E_R[T_rand(x,R)]` |
+| Test generator | External test harness | Generating arrays and calling deterministic sort | Measuring **empirically** on sample X |
+| Pre-processing shuffle step | A pipeline component | Shuffling before calling sort | Count randomness of the **whole pipeline**, not sort alone |
+| Both X and R | Two sources in the same system | Random input and random pivot | `E_X E_R[T_rand(X,R)]` |
 
-### 6.1. Shuffling trước khi gọi hàm: trường hợp dễ nhập nhằng
+### 6.1. Shuffling before calling a function: a common source of confusion
 
-Nếu dữ liệu gốc x cố định, nhưng chương trình tự chạy **Fisher–Yates shuffle** rồi gọi quicksort chọn chốt đầu tiên, thì hàm quicksort sau shuffle vẫn là **tất định**. Tuy nhiên **pipeline gồm shuffle + sort** là **thuật toán ngẫu nhiên hóa trên x cố định**, vì shuffle dùng R.
+If original data x is fixed, yet the program itself runs **Fisher–Yates shuffle** before calling first-pivot quicksort, then the sort step after shuffling remains **deterministic**. However, the **pipeline of shuffle + sort** is a **randomized algorithm on fixed x**, because the shuffle uses R.
 
-Phân biệt cấp độ:
+Separate the levels:
 
 ```text
 pipeline(x):
-    y = randomShuffle(x)  // dùng R
-    deterministicSort(y)  // tự thân không dùng R
+    y = randomShuffle(x)  // uses R
+    deterministicSort(y)  // uses no R itself
 ```
 
-Khi phân tích pipeline, phải **tính cả chi phí O(n) của shuffle** và chứng minh Fisher–Yates tạo phân phối đều trên hoán vị dưới mô hình rút số đều. Đừng đẩy phần random vào “đầu vào ngẫu nhiên” rồi quên chi phí tiền xử lý hoặc quên xác định ai kiểm soát shuffle.
+When analyzing the pipeline, you must **include the O(n) cost of shuffling** and prove Fisher–Yates produces a uniform permutation distribution under uniform draws. Do not push the randomness onto “random input” and then forget preprocessing cost or who controls the shuffle.
 
-### 6.2. Bộ test ngẫu nhiên không biến code thành randomized algorithm
+### 6.2. A random test suite does not turn code into a randomized algorithm
 
-Ví dụ:
+Example:
 
 ```java
 int[] data = generateRandomPermutation();
 deterministicSort(data);
 ```
 
-Bộ sinh chỉ nằm trong **harness**. Nếu người dùng tự gọi `deterministicSort(sortedArray)`, hàm không thể tự lựa pivot ngẫu nhiên. **Random test input** mô tả cách thử nghiệm, không phải một bảo đảm của API.
+The generator lives only in the **harness**. If a user calls `deterministicSort(sortedArray)` directly, the function cannot magically pick random pivots. **Random test inputs** describe how testing is done, not an API guarantee.
 
-### 6.3. Seed cố định và tính tái lập
+### 6.3. Fixed seeds and reproducibility
 
-Trong Java, một PRNG có thể được tạo bằng:
+In Java, a PRNG can be created with:
 
 ```java
 new SplittableRandom(20261110L)
 ```
 
-Với cùng seed và cùng chuỗi lời gọi, kết quả thực nghiệm có thể tái lập. Đây là **đặc tính giúp debug/QA**, không biến bằng chứng trung bình trên pseudo-random thành một chứng minh. Từ góc nhìn toán học, tính ngẫu nhiên nằm ở phân phối seed và các random coins dự kiến; sau khi seed bị cố định, **một lần chạy cụ thể** lại tất định.
+With the same seed and same call sequence, experimental outputs are reproducible. This is a **property aiding debugging/QA**, not turning empirical averages over pseudorandom draws into a mathematical proof. Mathematically, randomness resides in the seed distribution and intended random coins; once a seed is fixed, **any single concrete run** is deterministic.
 
-**Lưu ý đối kháng:** Nếu đối thủ nhìn thấy seed hoặc tất cả random choices **trước khi chọn x**, họ có thể chọn input phụ thuộc R. Chứng minh `forall x fixed before R: E_R[T(x,R)]<=g(n)` không tự bảo đảm cùng kết luận cho `x=x(R)` do đối thủ xây sau khi thấy R. Cần định nghĩa mô hình đối thủ và thứ tự chọn input/random rõ ràng. `SplittableRandom` không được thiết kế để chống dự đoán mật mã.
+**Adversarial note:** If an adversary sees the seed or all random choices **before choosing x**, they can pick an input depending on R. Proving `forall x fixed before R: E_R[T(x,R)]<=g(n)` does not automatically guarantee the same bound for `x=x(R)` constructed after observing R. Adversarial models and input/randomness timing must be stated explicitly. `SplittableRandom` is not designed to resist cryptographic prediction.
 
-## 7. Đổi phân phối đầu vào thì average-case đổi theo
+## 7. Changing the input distribution changes average-case
 
-Lấy thuật toán quicksort chọn chốt đầu tiên `A_det` và n=40:
+Take first-pivot quicksort `A_det` and n=40:
 
-**Phân phối D1:** Luôn chọn mảng `[0,1,...,39]`.
+**Distribution D1:** Always picks array `[0,1,...,39]`.
 
 ```text
 Pr_D1[X=sorted] = 1.
 E_{X~D1}[C_det(X)] = 780.
 ```
 
-**Phân phối D2:** Chọn đều trên 40! hoán vị.
+**Distribution D2:** Picks uniformly over 40! permutations.
 
 ```text
 E_{X~D2}[C_det(X)]
@@ -346,34 +346,34 @@ E_{X~D2}[C_det(X)]
   ≈ 190.841.
 ```
 
-Hai kỳ vọng đều đúng vì **D1 và D2 khác nhau**. Không có mâu thuẫn. Đầu vào sorted là trường hợp rất hiếm dưới D2 (xác suất `1/40!`) nhưng là trường hợp chắc chắn dưới D1.
+Both expectations are true because **D1 and D2 differ**. There is no contradiction. Sorted input is ultra-rare under D2 (probability `1/40!`) yet certain under D1.
 
-**Thuật toán pivot ngẫu nhiên**, khi giữ input sorted cố định, có:
+The **random-pivot algorithm**, holding the sorted input fixed, has:
 
 ```text
 E_R[C_rand(sorted,R)] ≈ 190.841.
 ```
 
-Đây là cốt lõi của ý tưởng **bảo vệ phân tích khỏi hình dạng input** bằng lựa chọn pivot nội bộ (trên khóa phân biệt). Tuy nhiên input có nhiều khóa bằng nhau vẫn có thể làm phiên bản phân hoạch **hai phía** gặp `Theta(n²)` bất kể pivot; random pivot không tự chữa mọi thiết kế phân hoạch.
+This is the core idea of **insulating the analysis from input shape** via internal pivot selection (on distinct keys). However, inputs with many equal keys can still cause **two-way** partitioning to hit `Theta(n²)` regardless of pivots; random pivots do not automatically fix every partitioning design.
 
-## 8. Kiểm thử và chứng minh: không thay nhau được
+## 8. Testing and proving: neither replaces the other
 
-Ta có thể chạy quicksort 5.000 lần trên các input được shuffle, đo trung bình, sau đó chạy 5.000 lần random pivot trên input sorted và đo trung bình. Hai số có thể gần kỳ vọng lý thuyết.
+We can run quicksort 5,000 times on shuffled inputs and take the mean, then run 5,000 times with random pivots on sorted input and take the mean. Both numbers can lie close to theoretical expectation.
 
-Nhưng cần tách:
+Yet we must separate:
 
-1. **Chứng minh toán học:** Dùng sự phân bố đều của rank pivot và tuyến tính kỳ vọng cho công thức `2(n+1)H_n−4n`.
-2. **Kiểm thử/benchmark:** Chạy nhiều seed để phát hiện lỗi lập trình, so stdout, theo dõi trung bình mẫu và kiểm tra các trường hợp biên.
-3. **Tính tin cậy của nguồn random:** PRNG sinh các giá trị xác định theo seed, trong khi phân tích lý thuyết thường giả định lựa chọn đồng đều và độc lập theo mô hình lý tưởng.
-4. **Chi phí được đo:** Đếm số so sánh khác với đo wall-clock; wall-clock còn phụ thuộc JVM, GC, bộ nhớ, hệ điều hành và máy chạy.
+1. **Mathematical proof:** Uses uniform pivot rank distribution and linearity of expectation to derive `2(n+1)H_n−4n`.
+2. **Testing / benchmarking:** Runs multiple seeds to catch programming bugs, compare stdout, track sample means, and test boundary cases.
+3. **Reliability of the random source:** PRNGs produce seed-deterministic values, whereas theoretical analysis usually assumes ideal uniform independent choices.
+4. **Measured cost:** Counting comparisons differs from measuring wall-clock time; wall-clock time also depends on JVM, GC, memory, OS, and hardware.
 
-Không thể chứng minh `E[T]=190.841` từ một kết quả thực nghiệm `mean=190.864`. Ngược lại, công thức đúng về mặt toán học không có nghĩa cài đặt Java chắc chắn không có bug; vì vậy chương trình có cả kiểm thử.
+You cannot prove `E[T]=190.841` from an empirical result `mean=190.864`. Conversely, a valid mathematical formula does not guarantee the Java code is bug-free; that is why the program includes tests too.
 
-## 9. Đầu vào đối kháng: chọn x trước hay sau R?
+## 9. Adversarial inputs: is x chosen before or after R?
 
-### 9.1. Đối thủ cố định input trước khi thuật toán rút R
+### 9.1. Adversary fixes input before the algorithm draws R
 
-Mô hình quen thuộc của một randomized algorithm:
+Standard model of a randomized algorithm:
 
 ```text
 Adversary chooses fixed x.
@@ -381,42 +381,42 @@ Algorithm privately samples R.
 Algorithm runs on (x,R).
 ```
 
-Nếu chứng minh `forall x, E_R[T(x,R)]<=g(n)`, đối thủ có thể chọn input rất xấu cho thuật toán tất định, nhưng không làm hỏng bảo đảm kỳ vọng khi R được rút sau và độc lập với x.
+If we prove `forall x, E_R[T(x,R)]<=g(n)`, an adversary can pick a terrible input for the deterministic algorithm, yet cannot defeat the expected guarantee when R is drawn afterward and independently of x.
 
-### 9.2. Đối thủ thấy R trước khi chọn input
+### 9.2. Adversary sees R before choosing input
 
-Nếu:
+If:
 
 ```text
 Algorithm's random seed/pivot choices are revealed.
 Adversary chooses x based on R.
 ```
 
-thì R và x **không còn độc lập**. Phân tích theo một x cố định có thể không áp dụng. Chẳng hạn khi pivot order có thể dự đoán, đối thủ cố tạo thứ tự khóa khiến các pivot liên tục cực lệch.
+then R and x are **no longer independent**. Analysis for a fixed x may no longer apply. For instance, if pivot order is predictable, an adversary can deliberately craft a key ordering making pivots repeatedly maximally skewed.
 
-Không được tuyên bố một thuật toán random là “bất khả đánh bại” mà không mô tả mô hình đối thủ, tính riêng tư của randomness và thời điểm chọn input.
+Never claim a randomized algorithm is “unbeatable” without describing the adversarial model, privacy of randomness, and timing of input selection.
 
-### 9.3. Đầu vào có phân phối thật khác giả định
+### 9.3. Real-world inputs differing from assumed distributions
 
-Ứng dụng thực tế có thể gặp dữ liệu có thời gian thay đổi, sinh bởi hành vi người dùng, chứa khóa trùng nhiều, hoặc được tạo có chủ đích để phá phân hoạch. Câu “trong dữ liệu bình thường quicksort nhanh” là nhận xét kinh nghiệm, **không phải cận kỳ vọng đã định nghĩa** nếu không có mô hình D.
+Real applications encounter data changing over time, generated by user behavior, containing many duplicate keys, or intentionally crafted to break partitioning. Saying “quicksort is fast on normal data” is an empirical observation, **not a defined expected bound** without a model D.
 
-Nếu không muốn giả định D, có thể thiết kế **randomized pivot** hoặc dùng thuật toán **worst-case O(n log n)** như heapsort; đối với dữ liệu có nhiều khóa trùng, ưu tiên phân hoạch ba phía khi thích hợp.
+If you do not want to assume D, design with **randomized pivots** or use a **worst-case O(n log n)** algorithm like heapsort; for duplicate-heavy data, prefer three-way partitioning when appropriate.
 
-## 10. Java 17+ minh họa hai thí nghiệm khác nhau
+## 10. Java 17+ demonstrating two distinct experiments
 
-Tệp: **RandomInputVsRandomAlgorithmDemo.java**.
+File: **RandomInputVsRandomAlgorithmDemo.java**.
 
-Chương trình dùng **cùng một phép phân hoạch hai phía** để so sánh công bằng:
+The program uses **the exact same two-way partition** for a fair comparison:
 
-- `deterministicSort(a)`: luôn chọn **đầu đoạn** làm pivot; không nhận `Random`.
-- `randomizedSort(a,rng)`: rút pivot index bên trong mỗi lần phân hoạch.
-- `shuffle(a,rng)`: Fisher–Yates chỉ dùng **để sinh input cho thí nghiệm đầu tiên**, không nằm trong hàm deterministicSort.
-- `ascending(n)`: sinh input **tăng dần, cố định**.
-- `Stats`: ghi số so sánh trung bình, nhỏ nhất và lớn nhất qua các lần thử.
-- `enumerate`: duyệt **tất cả 7! = 5040 hoán vị** đầu vào, mỗi hoán vị gọi **thuật toán tất định**, kiểm tra kết quả đúng và so kỳ vọng thực nghiệm chính xác với công thức.
-- Một ca **toàn khóa bằng nhau** cho thấy phiên bản phân hoạch hai phía có nhược điểm không được khắc phục bởi pivot ngẫu nhiên.
+- `deterministicSort(a)`: always chooses the **start of the segment** as pivot; takes no `Random`.
+- `randomizedSort(a,rng)`: draws a pivot index internally at each partition.
+- `shuffle(a,rng)`: Fisher–Yates used **solely to generate inputs for the first experiment**, outside `deterministicSort`.
+- `ascending(n)`: generates a **fixed ascending** input.
+- `Stats`: records mean, min, and max comparisons across trials.
+- `enumerate`: iterates **all 7! = 5040 input permutations**, calling the **deterministic algorithm** on each, checking correctness and comparing exact empirical mean against the formula.
+- An **all-equal-keys** case showing the two-way partition’s weakness unfixed by random pivots.
 
-**Ranh giới quan trọng:** Mã không dùng `Arrays.sort` bên trong thuật toán; nó chỉ dùng mảng mong đợi để kiểm tra correctness. So sánh được đếm **mỗi lần so một phần tử với pivot** trong vòng phân hoạch, không bao gồm các phép so phụ của framework.
+**Important boundary:** The code never uses `Arrays.sort` inside the algorithms; it uses expected arrays only to check correctness. Comparisons are counted **every time an element is compared against the pivot** in the partition loop, excluding harness overhead.
 
 ```java
 import java.util.*;
@@ -620,16 +620,16 @@ public class RandomInputVsRandomAlgorithmDemo {
 }
 ```
 
-### 10.1. Lệnh biên dịch và chạy
+### 10.1. Compile and run commands
 
-Dùng JDK 17 trở lên:
+Use JDK 17 or later:
 
 ```bash
 javac RandomInputVsRandomAlgorithmDemo.java
 java RandomInputVsRandomAlgorithmDemo
 ```
 
-**Stdout chính xác với các seed trong mã:**
+**Exact stdout with the seeds in the code:**
 
 ```text
 Fixed sorted input, first pivot: comparisons=780, correct=true
@@ -643,31 +643,31 @@ All-equal keys, 2-way quicksort: comparisons=10, correct=true
 QA: PASS (5000 trials each, all 5040 permutations)
 ```
 
-### 10.2. Đọc từng dòng theo đúng mô hình
+### 10.2. Reading each line under the right model
 
-**Fixed sorted input, first pivot:** Dãy tăng đã cố định và thuật toán tất định → đúng **780 so sánh**, không có lấy mẫu.
+**Fixed sorted input, first pivot:** Fixed ascending sequence and deterministic algorithm → exact **780 comparisons**, zero sampling.
 
-**Same fixed input:** Cùng một mảng 7 phần tử, hai kiểu chọn pivot có số so sánh khác nhau (15 và 11). Cả hai sắp xếp chính xác, nên **sự khác biệt chi phí không phải lỗi đáp án**.
+**Same fixed input:** Same 7-element array, two pivot strategies yield differing comparison counts (15 and 11). Both sort accurately, so **cost difference is not an answer error**.
 
-**Random INPUT, deterministic algorithm:** Mỗi thử tạo một **hoán vị mới** bằng Fisher–Yates ở phía **harness**, rồi đưa vào **cùng hàm deterministicSort không có RNG**. Trung bình 5.000 thử là **190.864**.
+**Random INPUT, deterministic algorithm:** Each trial creates a **new permutation** via Fisher–Yates in the **harness**, passing it to the **same RNG-free deterministicSort**. Mean of 5,000 trials is **190.864**.
 
-**Fixed INPUT, randomized algorithm:** Mỗi thử bắt đầu từ cùng dãy tăng `[0..39]`, rồi thuật toán **tự rút pivot**. Trung bình 5.000 thử là **190.837**.
+**Fixed INPUT, randomized algorithm:** Each trial starts from the same ascending `[0..39]`, and the algorithm **draws pivots internally**. Mean of 5,000 trials is **190.837**.
 
-**Theoretical E[comparisons]:** Định lý cho giá trị khoảng **190.841**, nằm gần hai trung bình đo được. Các trung bình mẫu khác nhau nhẹ là điều bình thường; chúng **không phải hai giá trị kỳ vọng toán học khác nhau**.
+**Theoretical E[comparisons]:** The theorem gives about **190.841**, sitting close to both measured means. Slight differences between sample means are normal; they are **not two different mathematical expectations**.
 
-**All 7! input permutations:** Với n=7, chương trình kiểm tra **đầy đủ 5040 hoán vị**, so chi phí trung bình đúng `13.485714` với công thức cũng cho `13.485714` sau khi in 6 chữ số sau dấu phẩy. Đây là một đối chiếu hữu ích để phát hiện sai công thức/triển khai, dù chứng minh với n tùy ý vẫn dựa trên lý luận cặp khóa.
+**All 7! input permutations:** For n=7, the program checks **all 5,040 permutations**, comparing the exact average `13.485714` with the formula also giving `13.485714` to 6 decimal places. This is a useful cross-check catching formula/implementation bugs, while the proof for general n still relies on the key-pair argument.
 
-**All-equal keys:** Mảng toàn 5 vẫn được sort đúng, nhưng phân hoạch hai phía của mã có số so sánh bằng `5*4/2=10`. Nếu tăng n, cấu hình toàn khóa bằng nhau tạo `Theta(n²)` ngay cả với pivot ngẫu nhiên; **bảo đảm n log n đã nói yêu cầu khóa phân biệt**. Muốn xử lý duplicate hiệu quả, nên xem xét 3-way partition.
+**All-equal keys:** An all-5 array still sorts properly, yet the code’s two-way partition incurs `5*4/2=10` comparisons. As n grows, all-equal inputs produce `Theta(n²)` even with random pivots; the **n log n guarantee stated earlier requires distinct keys**. For duplicates, consider 3-way partitioning.
 
-**QA PASS:** 5.000 lượt test cho mỗi mô hình và toàn bộ 7! hoán vị được thực thi không phát hiện lỗi, mọi mảng sau sort đều đúng.
+**QA PASS:** 5,000 trials per model and all 7! permutations ran with zero bugs, and every output array was sorted properly.
 
-## 11. Chứng minh tính đúng của quicksort và công thức kỳ vọng
+## 11. Proving quicksort correctness and the expectation formula
 
-### 11.1. Correctness không phụ thuộc pivot chọn thế nào
+### 11.1. Correctness does not depend on how the pivot is picked
 
-Ở một lần partition, thuật toán lấy pivot và duyệt các phần tử còn lại; phần nhỏ hơn pivot được đưa về bên trái, phần không nhỏ hơn ở bên phải. Sau đó pivot được đặt đúng ở giữa hai nhóm.
+In one partition pass, the algorithm takes the pivot and scans remaining elements; those smaller than the pivot move left, those not smaller move right. The pivot is then placed between the two groups.
 
-Bất biến sau partition:
+Post-partition invariant:
 
 ```text
 a[left..split-1] < pivot
@@ -675,11 +675,11 @@ a[split] == pivot
 a[split+1..right] >= pivot.
 ```
 
-Hai nhánh có kích thước nhỏ hơn đoạn ban đầu, nên quy nạp theo độ dài đoạn: sau khi sort hai nhánh, toàn đoạn được sort. Lựa chọn pivot bằng đầu đoạn hay index ngẫu nhiên đều **không ảnh hưởng** kết luận về thứ tự cuối cùng.
+Both branches are smaller than the original range, so by induction on segment length: sorting both branches leaves the entire segment sorted. Picking the pivot from the start or from a random index has **no effect** on the final ordering conclusion.
 
-### 11.2. Worst-case của first-pivot trên dãy tăng
+### 11.2. Worst-case of first-pivot on ascending sequences
 
-Với n khóa phân biệt đã tăng dần, pivot đầu tiên luôn nhỏ nhất; mỗi lần phải so n−1 phần tử còn lại. Tổng:
+For n distinct ascending keys, the first pivot is always minimal; each pass must compare against n−1 remaining elements. Total:
 
 ```text
 C(n) = SUM_{k=1..n} (k-1)
@@ -687,23 +687,23 @@ C(n) = SUM_{k=1..n} (k-1)
      = Theta(n^2).
 ```
 
-Trong mã n=40 nên `C=780`, một giá trị **tất định** của input sorted.
+In the code n=40 gives `C=780`, a **deterministic** value for sorted input.
 
-### 11.3. Kỳ vọng với pivot rank đồng đều
+### 11.3. Expectation with uniform pivot rank
 
-Đặt các khóa theo rank từ 1 đến n. Hai khóa rank i<j được so sánh trong quicksort tiêu chuẩn khi khóa đầu tiên được chọn làm pivot trong tập rank `[i..j]` là một trong hai đầu mút; xác suất:
+Label keys by rank 1 through n. Two keys of ranks i<j are compared in standard quicksort when the first key chosen as pivot in rank set `[i..j]` is one of the two endpoints; probability:
 
 ```text
 p_ij = 2/(j-i+1).
 ```
 
-Gọi `I_ij` là 1 nếu hai khóa được so sánh, 0 nếu không. Tổng số so sánh là:
+Let `I_ij` be 1 if the two keys are compared, 0 otherwise. Total comparisons:
 
 ```text
 C = SUM_{i<j} I_ij.
 ```
 
-Tuyến tính kỳ vọng:
+Linearity of expectation:
 
 ```text
 E[C]
@@ -712,249 +712,249 @@ E[C]
   = 2(n+1)H_n - 4n.
 ```
 
-**Không cần các biến chỉ báo độc lập** để dùng tuyến tính kỳ vọng. Sự đồng đều của pivot rank có thể đến từ **input hoán vị đều** khi thuật toán tất định lấy first pivot, hoặc đến từ **R** khi thuật toán lấy pivot đều trên đoạn con với input cố định. Đó là điểm hai mô hình gặp nhau **trong bài toán này**.
+**Indicator variables need not be independent** to apply linearity of expectation. Uniformity of pivot rank can come from a **uniformly permuted input** when a deterministic algorithm takes the first pivot, or from **R** when the algorithm picks pivots uniformly per subarray on a fixed input. That is where the two models meet **in this problem**.
 
-## 12. Bảo đảm phân tích: hãy viết lượng từ cho đúng
+## 12. Analysis guarantees: write the quantifiers properly
 
-Xem ba phát biểu:
+Compare three statements:
 
-**A. Average-case phụ thuộc D:**
+**A. Average-case depending on D:**
 
 ```text
 Given D = uniform permutations:
     E_{X~D}[T_det(X)] = Theta(n log n).
 ```
 
-**B. Randomized expected theo từng đầu vào:**
+**B. Randomized expected per input:**
 
 ```text
 For every fixed x with n distinct keys:
     E_R[T_rand(x,R)] = Theta(n log n).
 ```
 
-**C. Worst-case trên mọi lựa chọn random:**
+**C. Worst-case over all random choices:**
 
 ```text
 For every fixed x and every random tape R:
     T_rand(x,R) <= O(n log n).
 ```
 
-Trong quicksort chuẩn, A và B đúng dưới giả thiết đã cho; C sai vì tồn tại những chuỗi pivot cực lệch.
+In standard quicksort, A and B hold under their stated assumptions; C is false because maximally skewed pivot sequences exist.
 
-**A không kéo theo B:** Một thuật toán tất định có thể rất tốt dưới D nhưng cực chậm trên một x nằm ngoài vùng phổ biến của D.
+**A does not imply B:** A deterministic algorithm can perform great under D yet horribly on a specific x outside D’s typical region.
 
-**B không kéo theo C:** Kỳ vọng tốt vẫn cho phép một số lựa chọn R cực chậm.
+**B does not imply C:** Good expectation still allows some choices of R to be very slow.
 
-**B là khẳng định trên từng x; C là worst-case mạnh hơn:** Chúng không chỉ khác ở chữ expected mà còn khác ở lượng từ `E_R` và `for every R`.
+**B holds per x; C is a stronger worst-case:** They differ not only in the word “expected” but also in the quantifiers `E_R` and `for every R`.
 
-### 12.1. Cận đuôi thời gian là một câu hỏi thứ ba
+### 12.1. Runtime tail bounds are a third question
 
-Với biến chi phí không âm `T`, bất đẳng thức Markov cho:
+For a nonnegative cost variable `T`, Markov’s inequality gives:
 
 ```text
 Pr[T >= a] <= E[T]/a, a>0.
 ```
 
-Ví dụ nếu `E[T]=200`, thì:
+For instance, if `E[T]=200`, then:
 
 ```text
 Pr[T >= 2000] <= 0.1.
 ```
 
-Đây là **cận trên**, không phải xác suất trễ chính xác. Khi mục tiêu là deadline, phải nghiên cứu **tail probability** hoặc worst-case, chứ không lấy giá trị kỳ vọng làm giới hạn cứng. Xác suất vượt deadline vẫn **khác xác suất kết quả sai**.
+This is an **upper bound**, not an exact exceedance probability. When deadlines matter, study **tail probabilities** or worst-case bounds, rather than treating expectation as a hard limit. Exceeding a deadline remains **distinct from returning a wrong result**.
 
-## 13. Những lỗi thường gặp
+## 13. Common mistakes
 
-1. Coi bộ sinh **input random** trong test là một phần của hàm **sort tất định**.
-2. Chỉ vì dữ liệu “nhìn ngẫu nhiên” mà mặc định nó có phân phối đều trên hoán vị.
-3. Quên nêu phân phối D khi nói average-case.
-4. Lấy trung bình theo input X rồi tự đổi thành trung bình theo random coins R.
-5. Viết `E_X[T_det(X)]` nhưng kết luận trên **mọi x**.
-6. Đưa input sorted cho first-pivot quicksort và mong expected n log n chỉ vì thuật toán tên quicksort.
-7. Coi random pivot làm mất hoàn toàn worst-case quadratic.
-8. Coi một pivot xấu là một trường hợp **sai đáp án**.
-9. Coi dữ liệu được shuffle sẵn nhưng thuật toán không có RNG là “hàm sort tự ngẫu nhiên”.
-10. Coi pipeline có shuffle trước sort là hoàn toàn tất định; pipeline có randomness.
-11. Quên tính chi phí `O(n)` của shuffle khi phân tích pipeline.
-12. Lặp test với cùng seed, cùng chuỗi gọi mà gọi là phép thử độc lập.
-13. Dùng seed cố định để chứng minh phân phối runtime thay vì tái lập testcase.
-14. Cho rằng PRNG thông thường là nguồn ngẫu nhiên mật mã.
-15. Không xác định đối thủ chọn x trước hay sau khi biết R.
-16. Áp `forall fixed x` cho x phụ thuộc R mà không chứng minh lại.
-17. Bỏ giả thiết n khóa phân biệt trong công thức quicksort chuẩn.
-18. Coi pivot ngẫu nhiên tự khắc phục mọi input chứa nhiều khóa trùng.
-19. Không phân biệt thuật toán hai phía với ba phía khi phân tích duplicate.
-20. Nhầm độ phức tạp kỳ vọng O(n log n) với giới hạn thời gian mỗi lần chạy.
-21. Dùng một lần chạy nhanh để khẳng định mean runtime của cả phân phối.
-22. Dùng một lần chạy chậm để bác bỏ một cận kỳ vọng đúng.
-23. So hai trung bình mẫu hơi khác nhau rồi tuyên bố hai kỳ vọng toán học khác nhau.
-24. Coi `E_X E_R[T(X,R)]` luôn suy ra `forall x E_R[T(x,R)]`.
-25. Quên phân biệt kỳ vọng về số so sánh với thời gian thực tế wall-clock.
-26. Dùng `Math.random()` bên ngoài hàm để tạo testcase, rồi kết luận bản thân hàm có random.
-27. Không kiểm chứng đầu ra vẫn đúng khi pivot thay đổi.
-28. Bỏ ca input tăng/giảm, input rỗng/một phần tử và duplicate trong test.
-29. Dùng phân phối giả định của môi trường nhưng không có dữ liệu xác minh.
-30. Khẳng định xác suất lỗi của thuật toán chỉ từ phân phối thời gian.
-31. Dùng một giá trị seed bị lộ cho đầu vào đối kháng rồi áp định lý với R bí mật.
-32. Bỏ qua chi phí đệ quy sâu/stack overflow của một cài đặt quicksort trên dữ liệu rất lớn.
-33. Giả sử tuyến tính kỳ vọng đòi các biến chỉ báo độc lập; thực tế không cần.
-34. Tái sử dụng công thức expected comparisons của quicksort chuẩn cho mọi biến thể partition mà không kiểm tra.
-35. Không ghi rõ lượng từ “for every fixed input” trong lời giải randomized algorithm.
+1. Treating a **random input generator** in tests as part of a **deterministic sort** function.
+2. Assuming data follows a uniform permutation distribution merely because it “looks random”.
+3. Omitting distribution D when stating average-case complexity.
+4. Taking an average over input X and converting it directly into an average over random coins R.
+5. Writing `E_X[T_det(X)]` yet concluding a guarantee for **every x**.
+6. Feeding sorted input to first-pivot quicksort and expecting n log n simply because it is named quicksort.
+7. Thinking random pivots completely eliminate the quadratic worst case.
+8. Treating a bad pivot as a **wrong-answer** case.
+9. Calling pre-shuffled data fed to an RNG-free sort a “self-randomizing sort function”.
+10. Treating a pipeline that shuffles before sorting as completely deterministic; the pipeline contains randomness.
+11. Forgetting the `O(n)` shuffle cost when analyzing such a pipeline.
+12. Repeating tests with the same seed and call sequence and calling them independent trials.
+13. Using a fixed seed to prove a runtime distribution rather than to replay test cases.
+14. Assuming a standard PRNG is a cryptographic source of randomness.
+15. Failing to specify whether an adversary picks x before or after learning R.
+16. Applying `forall fixed x` to an x depending on R without re-proving.
+17. Omitting the distinct-keys assumption in the standard quicksort formula.
+18. Thinking random pivots automatically solve inputs with many duplicate keys.
+19. Failing to distinguish two-way from three-way partitioning when analyzing duplicates.
+20. Confusing expected O(n log n) complexity with a per-run time bound.
+21. Using one fast run to claim the mean runtime of the whole distribution.
+22. Using one slow run to refute a valid expected bound.
+23. Comparing two slightly different sample means and claiming two different mathematical expectations.
+24. Assuming `E_X E_R[T(X,R)]` always implies `forall x E_R[T(x,R)]`.
+25. Forgetting to distinguish expected comparison counts from actual wall-clock time.
+26. Using `Math.random()` outside a function to build test cases and concluding the function itself is randomized.
+27. Failing to verify output stays right when pivots change.
+28. Omitting sorted, reversed, empty, single-element, and duplicate cases in tests.
+29. Assuming an environment input distribution without supporting data.
+30. Claiming an algorithm’s error probability solely from its runtime distribution.
+31. Using an exposed seed against adversarial inputs and citing theorems requiring secret R.
+32. Ignoring deep-recursion/stack-overflow cost of quicksort on very large data.
+33. Assuming linearity of expectation requires independent indicator variables; it does not.
+34. Reusing standard quicksort’s expected comparisons formula for every partition variant without checking.
+35. Omitting the quantifier “for every fixed input” in randomized algorithm solutions.
 
-## 14. Bài tập có đáp án
+## 14. Exercises with answers
 
-**Bài 1.** Đầu vào X lấy từ D, hàm xử lý không có random. Kỳ vọng theo biến nào?
+**Exercise 1.** Input X is drawn from D, and the processing function uses no randomness. Expectation is over which variable?
 
-**Đáp án:** `E_{X~D}[T_det(X)]`.
+**Answer:** `E_{X~D}[T_det(X)]`.
 
-**Bài 2.** Input x cố định nhưng thuật toán chọn pivot ngẫu nhiên. Kỳ vọng theo biến nào?
+**Exercise 2.** Input x is fixed, while the algorithm picks pivots randomly. Expectation is over which variable?
 
-**Đáp án:** `E_R[T_rand(x,R)]`.
+**Answer:** `E_R[T_rand(x,R)]`.
 
-**Bài 3.** X và R đều ngẫu nhiên, độc lập, muốn trung bình toàn hệ thống thì viết gì?
+**Exercise 3.** Both X and R are random and independent; to express the system-wide average, what do you write?
 
-**Đáp án:** `E_X E_R[T_rand(X,R)]`.
+**Answer:** `E_X E_R[T_rand(X,R)]`.
 
-**Bài 4.** “Chạy nhanh trên đầu vào ngẫu nhiên” có nói input nào cũng nhanh không?
+**Exercise 4.** Does “fast on random input” mean fast on every input?
 
-**Đáp án:** Không; kết luận phụ thuộc phân phối đầu vào D.
+**Answer:** No; the conclusion depends on input distribution D.
 
-**Bài 5.** Quicksort first-pivot trên n khóa phân biệt tăng dần cần bao nhiêu so sánh?
+**Exercise 5.** How many comparisons does first-pivot quicksort take on n ascending distinct keys?
 
-**Đáp án:** `n(n−1)/2` theo triển khai đếm mỗi lần so với pivot.
+**Answer:** `n(n−1)/2` under the implementation counting each pivot comparison.
 
-**Bài 6.** Khi n=40, số so sánh ở bài 5?
+**Exercise 6.** For n=40, what is the comparison count in Exercise 5?
 
-**Đáp án:** `40*39/2=780`.
+**Answer:** `40*39/2=780`.
 
-**Bài 7.** Quicksort first-pivot trên hoán vị đều có expected comparisons bậc nào?
+**Exercise 7.** What order of expected comparisons does first-pivot quicksort have on uniform permutations?
 
-**Đáp án:** `Theta(n log n)` với khóa phân biệt.
+**Answer:** `Theta(n log n)` for distinct keys.
 
-**Bài 8.** Nêu công thức chính xác expected comparisons của quicksort chuẩn theo rank pivot đồng đều.
+**Exercise 8.** State the exact expected comparisons formula of standard quicksort with uniform pivot ranks.
 
-**Đáp án:** `2(n+1)H_n−4n`.
+**Answer:** `2(n+1)H_n−4n`.
 
-**Bài 9.** Quicksort random pivot trên input sorted cố định có expected comparisons bậc nào?
+**Exercise 9.** What order of expected comparisons does random-pivot quicksort have on a fixed sorted input?
 
-**Đáp án:** `Theta(n log n)` nếu n khóa phân biệt và pivot rank đều trên mỗi đoạn con.
+**Answer:** `Theta(n log n)` if keys are distinct and pivot rank is uniform per subarray.
 
-**Bài 10.** Random pivot có loại được worst-case quadratic trên mọi random tape không?
+**Exercise 10.** Does a random pivot eliminate the quadratic worst-case across all random tapes?
 
-**Đáp án:** Không; chuỗi pivot cực lệch vẫn có thể xảy ra.
+**Answer:** No; maximally skewed pivot sequences can still occur.
 
-**Bài 11.** Chọn pivot xấu có làm quicksort trả mảng sai không?
+**Exercise 11.** Does a bad pivot choice make quicksort return an unsorted array?
 
-**Đáp án:** Không, nếu triển khai đúng và thuật toán kết thúc bình thường; chỉ làm tăng chi phí.
+**Answer:** No, if implemented correctly and terminating normally; it only increases cost.
 
-**Bài 12.** Bộ sinh random permutation nằm bên ngoài `deterministicSort`. Hàm sort có phải thuật toán random không?
+**Exercise 12.** The random permutation generator lives outside `deterministicSort`. Is the sort function a randomized algorithm?
 
-**Đáp án:** Không; bản thân hàm vẫn tất định, dù harness cấp dữ liệu ngẫu nhiên.
+**Answer:** No; the function itself remains deterministic, even though the harness supplies random data.
 
-**Bài 13.** Hệ thống tự shuffle input trước khi gọi deterministicSort. Toàn pipeline có random không?
+**Exercise 13.** A system shuffles input itself before calling `deterministicSort`. Is the full pipeline randomized?
 
-**Đáp án:** Có, vì bước shuffle rút R; khi tính chi phí phải tính cả shuffle.
+**Answer:** Yes, because the shuffle step draws R; cost analysis must include the shuffle.
 
-**Bài 14.** Nếu D luôn sinh mảng sorted n=40, expected first-pivot comparisons?
+**Exercise 14.** If D always emits a sorted n=40 array, what is expected first-pivot comparisons?
 
-**Đáp án:** 780, vì phân phối tập trung trên một input.
+**Answer:** 780, because the distribution concentrates on one input.
 
-**Bài 15.** Nếu D uniform over n! permutations, expected comparisons theo D là gì?
+**Exercise 15.** If D is uniform over n! permutations, what is expected comparisons under D?
 
-**Đáp án:** `2(n+1)H_n−4n`.
+**Answer:** `2(n+1)H_n−4n`.
 
-**Bài 16.** Vì sao hai mô hình quicksort có cùng kỳ vọng trong ví dụ?
+**Exercise 16.** Why do the two quicksort models share the same expectation in this example?
 
-**Đáp án:** Vì rank pivot ở mỗi đoạn con có phân phối đều trong cả hai mô hình dưới các giả thiết khác nhau.
+**Answer:** Because pivot rank in every subarray is uniformly distributed in both models under their respective assumptions.
 
-**Bài 17.** Với hai khóa rank i<j, xác suất chúng được so sánh khi rank pivot đều?
+**Exercise 17.** For two keys of ranks i<j, what is the probability they are compared under uniform pivot ranks?
 
-**Đáp án:** `2/(j−i+1)`.
+**Answer:** `2/(j−i+1)`.
 
-**Bài 18.** Có cần các biến chỉ báo cặp khóa độc lập mới cộng được kỳ vọng không?
+**Exercise 18.** Do key-pair indicator variables need to be independent to sum their expectations?
 
-**Đáp án:** Không, dùng tính tuyến tính kỳ vọng.
+**Answer:** No, linearity of expectation applies regardless.
 
-**Bài 19.** Mẫu 5.000 lần random INPUT được mean=190.864 chứng minh giá trị lý thuyết chính xác là 190.864 không?
+**Exercise 19.** Does sampling random INPUT 5,000 times and getting mean=190.864 prove the exact theoretical value is 190.864?
 
-**Đáp án:** Không; đó là trung bình mẫu, còn lý thuyết với n=40 là khoảng 190.841.
+**Answer:** No; that is a sample mean, while theory for n=40 is around 190.841.
 
-**Bài 20.** Mẫu 5.000 lần random PIVOT trên x fixed được mean=190.837 chứng minh mọi lần đều dưới 300 phép so sánh không?
+**Exercise 20.** Does sampling random PIVOT 5,000 times on fixed x and getting mean=190.837 prove every run takes fewer than 300 comparisons?
 
-**Đáp án:** Không; max=304 trong mẫu và vẫn có thể có lựa chọn R chậm hơn nữa.
+**Answer:** No; max=304 in the sample, and even slower choices of R remain possible.
 
-**Bài 21.** Vì sao 7! = 5040 hoán vị giúp QA ví dụ n=7?
+**Exercise 21.** Why does 7! = 5040 permutations help QA the n=7 example?
 
-**Đáp án:** Có thể kiểm tra toàn bộ miền hoán vị và so mean thực nghiệm chính xác với công thức cho n=7.
+**Answer:** The entire permutation domain can be checked and its exact empirical mean compared to the formula for n=7.
 
-**Bài 22.** Quicksort hai phía trên n khóa bằng nhau có thể đạt bậc chi phí nào?
+**Exercise 22.** What cost order can two-way quicksort reach on n equal keys?
 
-**Đáp án:** `Theta(n²)`, ngay cả khi random pivot, vì không tạo được phân hoạch cân bằng nếu cùng khóa đi hết một phía.
+**Answer:** `Theta(n²)`, even with random pivots, since balanced splits fail when equal keys all go to one side.
 
-**Bài 23.** Cải thiện partition khi có nhiều khóa trùng?
+**Exercise 23.** How do you improve partitioning when many duplicate keys exist?
 
-**Đáp án:** Dùng phân hoạch ba phía `<pivot`, `=pivot`, `>pivot` hoặc thuật toán khác có bảo đảm thích hợp.
+**Answer:** Use three-way partitioning `<pivot`, `=pivot`, `>pivot`, or another algorithm with suitable guarantees.
 
-**Bài 24.** Seed cố định có giúp tái lập bug không?
+**Exercise 24.** Does a fixed seed help reproduce bugs?
 
-**Đáp án:** Có, với cùng seed và thứ tự gọi PRNG.
+**Answer:** Yes, given the same seed and PRNG call sequence.
 
-**Bài 25.** Seed cố định có chứng minh độc lập xác suất của các phép chọn không?
+**Exercise 25.** Does a fixed seed prove probabilistic independence of choices?
 
-**Đáp án:** Không; nó tạo một chuỗi giả ngẫu nhiên xác định và chỉ giúp thử nghiệm tái lập.
+**Answer:** No; it generates a deterministic pseudorandom sequence and only aids reproducible testing.
 
-**Bài 26.** Nếu đối thủ thấy R rồi chọn x phụ thuộc R, có thể áp trực tiếp định lý cho x fixed không?
+**Exercise 26.** If an adversary observes R and then picks x depending on R, can you directly apply the fixed-x theorem?
 
-**Đáp án:** Không; phải phân tích lại mô hình đối thủ/thứ tự lựa chọn.
+**Answer:** No; you must re-analyze the adversarial/choice-order model.
 
-**Bài 27.** Nếu `E[T]=200`, Markov cho `Pr[T>=2000]` cận trên bao nhiêu?
+**Exercise 27.** If `E[T]=200`, what upper bound does Markov give for `Pr[T>=2000]`?
 
-**Đáp án:** `<=0.1` vì T không âm.
+**Answer:** `<=0.1` because T is nonnegative.
 
-**Bài 28.** Cận Markov trên là xác suất trễ chính xác hay cận?
+**Exercise 28.** Is Markov’s bound above an exact exceedance probability or a bound?
 
-**Đáp án:** Chỉ là cận trên, có thể lỏng.
+**Answer:** Only an upper bound, possibly loose.
 
-**Bài 29.** Nếu kết quả sort chính xác nhưng đôi khi chậm, xác suất trả sai có phải xác suất chạy chậm không?
+**Exercise 29.** If sort results are accurate yet occasionally slow, is wrong-answer probability equal to slow-run probability?
 
-**Đáp án:** Không; đó là hai biến cố khác nhau. Với quicksort đúng, xác suất sai là 0.
+**Answer:** No; those are two distinct events. For correct quicksort, error probability is 0.
 
-**Bài 30.** Nêu cách trình bày ngắn gọn đúng hai mô hình trong báo cáo.
+**Exercise 30.** State how to present both models concisely in a report.
 
-**Đáp án:** Với average-case ghi `X~D` và `E_X[T_det(X)]`; với randomized runtime ghi `for every fixed x` và `E_R[T_rand(x,R)]`, kèm giả thiết ngẫu nhiên của R.
+**Answer:** For average-case write `X~D` and `E_X[T_det(X)]`; for randomized runtime write `for every fixed x` and `E_R[T_rand(x,R)]`, with randomness assumptions on R.
 
-## 15. Checklist trước khi sử dụng phân tích xác suất
+## 15. Checklist before using probability analysis
 
-- [ ] Đã xác định biến ngẫu nhiên là **X đầu vào**, **R của thuật toán** hay cả hai?
-- [ ] Nếu X ngẫu nhiên, đã nêu phân phối D và tính hợp lý của nó?
-- [ ] Nếu R ngẫu nhiên, đầu vào x có cố định trước khi rút R?
-- [ ] Đã phân biệt `E_X` và `E_R` trong công thức?
-- [ ] Khẳng định đúng lượng từ: **trung bình dưới D** hay **mọi x cố định**?
-- [ ] Nếu có shuffle tiền xử lý, đã tính chi phí và phân phối hoán vị?
-- [ ] Nếu dùng quicksort, khóa phân biệt hay có thể trùng?
-- [ ] Đã kiểm tra worst-case trên x và trên R tách biệt khỏi expected?
-- [ ] Có phân biệt xác suất chạy lâu với xác suất kết quả sai?
-- [ ] Đã kiểm tra correctness độc lập với lựa chọn pivot?
-- [ ] Seed cố định chỉ dùng cho tái lập thí nghiệm, không thay chứng minh?
-- [ ] Benchmark có nêu số mẫu, kích thước n, nguồn sinh và đơn vị chi phí?
-- [ ] Có ca sorted, reversed, all-equal, rỗng, và một phần tử?
-- [ ] Nếu đối kháng, đã làm rõ đối thủ có nhìn thấy random coins không?
-- [ ] Nếu viện dẫn cùng kỳ vọng giữa hai mô hình, đã nêu điều kiện làm chúng tương đương?
+- [ ] Have you identified whether the random variable is **input X**, **algorithm’s R**, or both?
+- [ ] If X is random, have you stated distribution D and its plausibility?
+- [ ] If R is random, is input x fixed before drawing R?
+- [ ] Have you distinguished `E_X` and `E_R` in formulas?
+- [ ] Do claims use the right quantifier: **average under D** vs. **every fixed x**?
+- [ ] If preprocessing shuffles, have you counted its cost and permutation distribution?
+- [ ] If using quicksort, are keys distinct or can duplicates occur?
+- [ ] Have worst-case bounds over x and over R been checked separately from expectations?
+- [ ] Have you separated slow-run probability from wrong-output probability?
+- [ ] Have you verified correctness independent of pivot choices?
+- [ ] Are fixed seeds used solely for experiment replay, not as proofs?
+- [ ] Do benchmarks state sample count, size n, generator source, and cost unit?
+- [ ] Are sorted, reversed, all-equal, empty, and single-element cases tested?
+- [ ] In adversarial settings, is it clear whether the adversary observes random coins?
+- [ ] If citing equal expectations across models, have you stated the conditions making them equivalent?
 
-## Kết luận
+## Conclusion
 
-**Đầu vào ngẫu nhiên** là xác suất nằm trong **dữ liệu X**:
+**Random input** puts probability in the **data X**:
 
 ```text
 E_{X~D}[T_det(X)].
 ```
 
-**Thuật toán dùng ngẫu nhiên** là xác suất nằm trong **lựa chọn R của chính thuật toán** khi **x đã cố định**:
+A **randomized algorithm** puts probability in the **algorithm’s own choices R** while **x is fixed**:
 
 ```text
 E_R[T_rand(x,R)].
 ```
 
-Chúng có thể tạo cùng công thức `2(n+1)H_n−4n` ở hai biến thể quicksort với khóa phân biệt, nhưng **phạm vi bảo đảm khác nhau**: thuật toán tất định cần **giả thiết phân phối input**, trong khi pivot ngẫu nhiên cung cấp cận kỳ vọng trên **từng input cố định** dưới mô hình random coins phù hợp.
+They can yield the exact same `2(n+1)H_n−4n` formula in two quicksort variants with distinct keys, yet their **scopes of guarantee differ**: the deterministic algorithm needs an **input distribution assumption**, whereas random pivots provide an expected bound on **every fixed input** under a suitable random-coin model.
 
-Hãy luôn chỉ rõ **ai sinh ngẫu nhiên**, **ngẫu nhiên xảy ra trước hay sau khi input được chọn**, và **kỳ vọng được lấy theo biến nào**. Ba câu hỏi đó giúp tránh nhầm average-case với randomized expected-case, tránh đánh đồng chạy chậm với trả sai, và viết phân tích thuật toán ngẫu nhiên hóa có thể kiểm chứng.
+Always specify **who generates the randomness**, **whether randomness occurs before or after the input is chosen**, and **which variable expectations are taken over**. Those three questions prevent confusing average-case with randomized expected-case, conflating slow runs with wrong answers, and help write verifiable randomized algorithm analyses.

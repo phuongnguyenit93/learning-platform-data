@@ -1,371 +1,371 @@
-# Hồ sơ CPU, bộ nhớ, I/O và phân biệt thời gian chạy với thời gian bị chặn
+# Profiling CPU, Memory, and I/O, and Separating Execution Time from Blocked Time
 
-Khi một chương trình phản hồi chậm, nhìn vào một chỉ số như CPU usage hoặc dung lượng RAM thường chưa đủ để tìm nguyên nhân. Chương trình có thể dùng hết CPU để tính toán, chờ ổ đĩa đọc dữ liệu, đợi phản hồi từ mạng, bị chặn bởi mutex hoặc bị hệ điều hành trì hoãn vì thiếu thời gian CPU. Các trường hợp này đều làm thời gian hoàn tất tăng, nhưng cần cách đo và cách xử lý khác nhau.
+When a program responds slowly, glancing at a single metric like CPU usage or RAM consumption is rarely enough to pinpoint the cause. The program might be saturating CPU on computation, waiting for disk reads, waiting for network responses, blocked on a mutex, or delayed by the operating system due to CPU starvation. All of these lengthen completion time, yet each requires different measurements and fixes.
 
-Bài học này thuộc module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, nơi người học kết nối CPU, bộ nhớ, hệ điều hành, lưu trữ và mạng để giải thích vấn đề hiệu năng và độ tin cậy. Ta sẽ tìm hiểu cách lập hồ sơ (*profiling*) CPU, bộ nhớ và I/O; phân biệt thời gian thực đã trôi qua với thời gian CPU thực sự chạy; và nhận diện khoảng thời gian chương trình bị chặn hoặc chờ được lập lịch.
+This lesson belongs to the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, where you connect CPUs, memory, operating systems, storage, and networking to diagnose performance and reliability issues. We will explore how to profile CPU, memory, and I/O; distinguish wall-clock elapsed time from actual CPU execution time; and recognize periods when a program is blocked or waiting to be scheduled.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt wall-clock time, CPU time, user time, system time, runnable wait và blocked time.
-- Giải thích vì sao CPU profile thông thường có thể bỏ sót thời gian chờ.
-- Chọn công cụ phù hợp để lập hồ sơ CPU, cấp phát bộ nhớ, system call và I/O.
-- Đọc các chỉ số như CPU utilization, allocation rate, RSS, page fault, I/O throughput, latency và queue depth.
-- Phân biệt chương trình tính toán nhiều, cấp phát quá nhiều, chờ I/O và bị chặn do đồng bộ.
-- Xây dựng quy trình đo lường có thể lặp lại, xác định nút thắt và kiểm chứng hiệu quả sau tối ưu.
+- Distinguish wall-clock time, CPU time, user time, system time, runnable wait, and blocked time.
+- Explain why standard CPU profiles can miss waiting time.
+- Choose appropriate tools to profile CPU, memory allocations, system calls, and I/O.
+- Interpret metrics such as CPU utilization, allocation rate, RSS, page faults, I/O throughput, latency, and queue depth.
+- Distinguish compute-heavy programs from over-allocating, I/O-bound, and synchronization-blocked programs.
+- Build a repeatable measurement workflow, identify bottlenecks, and verify optimization gains.
 
-## 1. Profiling dùng để trả lời câu hỏi nào?
+## 1. What Questions Does Profiling Answer?
 
-**Profiling** là quá trình thu thập dữ liệu về hành vi thực thi của chương trình trong một khoảng thời gian hoặc khi chạy một kịch bản cụ thể. Mục tiêu là xác định phần nào tiêu thụ tài nguyên, phần nào đóng góp vào độ trễ và hệ thống đang bị giới hạn bởi thành phần nào.
+**Profiling** is the process of collecting data on a program's execution behavior over a time window or specific scenario. The goal is to find which parts consume resources, which parts contribute to latency, and which component limits the system.
 
-Profiling khác với việc chỉ kiểm tra chương trình có chạy đúng hay không. Một chương trình có thể cho kết quả chính xác nhưng chậm vì thuật toán tốn CPU, truy cập bộ nhớ không hiệu quả, gọi system call quá nhiều, đọc ghi nhỏ lẻ hoặc chờ một dịch vụ bên ngoài.
+Profiling differs from checking correctness. A program can return completely correct answers while running slowly due to CPU-heavy algorithms, inefficient memory access, excessive system calls, tiny unbuffered reads/writes, or waiting on external services.
 
-Các câu hỏi profiling thường cần trả lời:
+Common profiling questions include:
 
-- CPU đang dành phần lớn thời gian cho hàm hoặc đường gọi nào?
-- Chương trình có dùng CPU liên tục hay phần lớn thời gian đang chờ?
-- Có quá nhiều lần cấp phát bộ nhớ, giữ quá nhiều đối tượng hay tăng RSS bất thường không?
-- I/O bị giới hạn bởi dung lượng truyền, độ trễ từng thao tác hay hàng đợi thiết bị?
-- Luồng đang chờ vì I/O, mutex, condition variable, sleep hay vì chưa được scheduler cấp CPU?
-- Sau khi thay đổi mã hoặc cấu hình, hiệu năng có cải thiện trong cùng điều kiện đo không?
+- Which functions or call paths consume most CPU time?
+- Is the program continuously using CPU, or spending most of its time waiting?
+- Are there excessive allocations, retained objects, or unexpected RSS growth?
+- Is I/O limited by transfer bandwidth, per-operation latency, or device queues?
+- Are threads waiting on I/O, mutexes, condition variables, sleep, or CPU scheduling?
+- After changing code or configuration, did performance improve under identical test conditions?
 
-Một hồ sơ có ý nghĩa cần gắn với workload cụ thể. Kết quả đo một lần chạy thử nhỏ có thể không đại diện cho hệ thống thật với dữ liệu lớn, nhiều luồng hoặc tải đồng thời.
+A profile is meaningful only when tied to a concrete workload. Measuring a tiny test run may not represent production behavior with large datasets, multiple threads, or concurrent load.
 
-## 2. Wall-clock time và CPU time
+## 2. Wall-Clock Time vs. CPU Time
 
-Hai khái niệm nền tảng khi phân tích hiệu năng là **wall-clock time** và **CPU time**.
+Two foundational concepts in performance analysis are **wall-clock time** and **CPU time**.
 
-**Wall-clock time** (*thời gian thực đã trôi qua*) là khoảng thời gian từ lúc bắt đầu đến khi kết thúc một thao tác, đo theo đồng hồ. Nó bao gồm thời gian chương trình chạy trên CPU, chờ I/O, chờ khóa, ngủ, chờ scheduler và các khoảng chờ khác.
+**Wall-clock time** (*elapsed time*) is the duration from start to finish of an operation as measured by an external clock. It includes CPU execution, I/O waits, lock waits, sleep intervals, scheduler delays, and other waits.
 
-**CPU time** là tổng thời gian CPU thực sự thực thi mã thay mặt cho tiến trình hoặc luồng được đo. CPU time thường được chia thành:
+**CPU time** is the total time CPUs actually spend executing code on behalf of the measured process or threads. CPU time is typically divided into:
 
-- **User time:** thời gian CPU chạy mã ở chế độ người dùng, chẳng hạn mã ứng dụng và thư viện thông thường.
-- **System time:** thời gian CPU chạy mã kernel thay mặt cho tiến trình, chẳng hạn xử lý system call, quản lý bộ nhớ hoặc thao tác I/O trong kernel.
+- **User time:** time the CPU spends executing user-mode code, such as application logic and standard libraries.
+- **System time:** time the CPU spends executing kernel code on behalf of the process, such as servicing system calls, memory management, or kernel-side I/O handling.
 
-Với một tiến trình đơn luồng chạy trên một CPU, CPU time thường nhỏ hơn hoặc bằng wall-clock time. Nếu tiến trình có nhiều luồng chạy đồng thời trên nhiều lõi, tổng CPU time của các luồng có thể lớn hơn wall-clock time.
+For a single-threaded process on one CPU, CPU time is generally less than or equal to wall-clock time. If a process has multiple threads running concurrently across multiple cores, total CPU time across threads can exceed wall-clock time.
 
-Ví dụ, một yêu cầu mất 5 giây theo đồng hồ. Trong thời gian đó, tiến trình tiêu thụ 0,8 giây user CPU và 0,2 giây system CPU. Tổng CPU time là 1 giây; phần còn lại của wall-clock time không phải thời gian CPU thực thi tiến trình. Nó có thể bao gồm thời gian chờ I/O, chờ khóa, chờ phản hồi mạng hoặc chờ được lập lịch. Chỉ lấy phép trừ 5 - 1 không đủ để biết chính xác từng loại chờ chiếm bao lâu.
+For example, a request takes 5 seconds on the clock. Meanwhile, the process consumes 0.8 seconds of user CPU and 0.2 seconds of system CPU. Total CPU time is 1 second; the remaining wall-clock time is not CPU execution for that process. It may consist of I/O waits, lock waits, network waits, or scheduler wait time. Simply subtracting `5 - 1` cannot tell you how long each wait category lasted.
 
-| Chỉ số | Đo điều gì? | Ví dụ diễn giải |
+| Metric | What It Measures | Interpretation Example |
 |---|---|---|
-| Wall-clock time | Thời gian hoàn tất quan sát từ bên ngoài. | API mất 5 giây mới trả lời. |
-| User CPU time | CPU chạy mã người dùng. | Thuật toán nén dữ liệu tiêu thụ 0,8 giây CPU. |
-| System CPU time | CPU chạy mã kernel thay mặt tiến trình. | Nhiều system call hoặc xử lý bộ nhớ tiêu thụ 0,2 giây CPU. |
-| Total CPU time | Tổng user và system CPU time. | Tiến trình tiêu thụ 1 giây CPU. |
-| Blocked time | Thời gian luồng không thể tiếp tục vì đang chờ một sự kiện hoặc tài nguyên. | Chờ đọc socket, chờ đĩa hoặc chờ mutex được mở khóa. |
-| Runnable wait | Thời gian luồng đã sẵn sàng chạy nhưng chưa được scheduler cấp CPU. | CPU bão hòa khiến luồng phải chờ đến lượt. |
+| Wall-clock time | Completion duration observed externally. | The API took 5 seconds to respond. |
+| User CPU time | CPU executing user-mode code. | Compression logic consumed 0.8 seconds of CPU. |
+| System CPU time | CPU executing kernel code for the process. | Heavy syscalls or memory handling consumed 0.2 seconds of CPU. |
+| Total CPU time | Sum of user and system CPU time. | The process consumed 1 second of CPU. |
+| Blocked time | Time a thread cannot proceed while waiting on an event or resource. | Waiting on socket read, disk, or mutex unlock. |
+| Runnable wait | Time a thread is ready to run but waiting for the scheduler to assign a CPU. | CPU saturation forces threads to wait their turn. |
 
-### Công thức sử dụng CPU
+### CPU Utilization Formula
 
-Với một tiến trình, tỷ lệ CPU tương đối so với một lõi trong khoảng đo có thể ước lượng bằng:
+For a process, relative CPU usage normalized to one core over a measurement window can be estimated as:
 
 \[
 CPU\ utilization \approx \frac{CPU\ time}{Wall\ time} \times 100\%
 \]
 
-Nếu một tiến trình dùng tổng cộng 2 giây CPU trong 1 giây wall-clock time, tỷ lệ theo cách tính một lõi là 200%, nghĩa là trung bình nó đã dùng tương đương hai lõi trong khoảng đo. Một số công cụ hiển thị CPU theo tổng năng lực máy, một số hiển thị theo một lõi; cần đọc quy ước của công cụ trước khi so sánh.
+If a process uses 2 seconds of total CPU within 1 second of wall-clock time, single-core normalized usage is 200%, meaning it used the equivalent of two cores on average over that interval. Some tools report CPU against total machine capacity, while others report relative to a single core; check your tool's convention before comparing numbers.
 
-### Đo thời gian bằng đồng hồ phù hợp
+### Timing with the Right Clock
 
-Khi đo thời lượng, nên dùng đồng hồ đơn điệu (*monotonic clock*) vì giá trị của nó không nhảy lùi hoặc tiến do đồng bộ thời gian hệ thống. Đồng hồ lịch (*wall clock*) hữu ích để ghi thời điểm theo ngày giờ, nhưng có thể bị điều chỉnh. Tên gọi wall-clock time trong phân tích hiệu năng nói đến thời gian trôi qua của một phép đo, không nhất thiết có nghĩa phải dùng đồng hồ lịch có thể thay đổi.
+When measuring durations, use a **monotonic clock**, whose values never jump backward or forward due to system clock synchronization. Calendar clocks (*wall clocks*) are useful for recording date/time timestamps, yet can be adjusted. The term "wall-clock time" in performance analysis refers to elapsed real-world duration, not necessarily reading an adjustable calendar clock.
 
-## 3. Luồng chạy, luồng sẵn sàng và luồng bị chặn
+## 3. Running, Runnable, and Blocked Threads
 
-Để hiểu phần thời gian không tiêu thụ CPU, cần quan sát trạng thái của luồng (*thread*). Ở mức khái quát, một luồng có thể ở các trạng thái:
+To understand non-CPU time, inspect **thread states**. Conceptually, a thread can be in one of these states:
 
-1. **Running:** đang được CPU thực thi.
-2. **Runnable/Ready:** đã đủ điều kiện chạy nhưng đang chờ scheduler cấp CPU.
-3. **Blocked/Waiting:** không thể tiếp tục cho đến khi một sự kiện xảy ra, chẳng hạn I/O hoàn tất, khóa được mở hoặc timer hết hạn.
+1. **Running:** actively executing on a CPU.
+2. **Runnable/Ready:** eligible to run, waiting for the scheduler to grant CPU time.
+3. **Blocked/Waiting:** unable to proceed until an event occurs, such as I/O completion, lock release, or timer expiration.
 
-Sơ đồ trạng thái đơn giản:
+Simplified state diagram:
 
 ```text
-             Được tạo / đánh thức
+             Created / woken up
                       |
                       v
-                 RUNNABLE
+                  RUNNABLE
                       |
-               Scheduler cấp CPU
+             Scheduler grants CPU
                       |
                       v
                    RUNNING
                   /   |   \
-       Hết quantum   |    Chờ I/O/khóa/sự kiện
-             |       |            |
-             v       |            v
-          RUNNABLE   |         BLOCKED
-                     |            |
-                     |      Sự kiện hoàn tất
-                     |            |
-                     +<-----------+
+    Quantum ends /    |    Waits on I/O/lock/event
+             |        |            |
+             v        |            v
+          RUNNABLE    |         BLOCKED
+                      |            |
+                      |      Event completes
+                      |            |
+                      +<-----------+
 ```
 
-Khi luồng ở trạng thái runnable, nó muốn chạy nhưng chưa được cấp CPU. Khi luồng blocked, chạy thêm CPU không làm điều kiện chờ biến mất; cần sự kiện tương ứng xảy ra. Phân biệt hai trường hợp giúp chọn giải pháp đúng: tăng năng lực CPU hoặc giảm tranh chấp có thể giúp runnable wait, trong khi tối ưu I/O, khóa hoặc giao thức mới giúp blocked time.
+When a thread is runnable, it wants to execute but lacks CPU time. When blocked, adding CPU power will not clear the wait condition; the awaited event itself must complete. Distinguishing these two guides your fix: adding CPU capacity or reducing contention eases runnable wait, while optimizing I/O, locks, or protocols reduces blocked time.
 
-### Những nguyên nhân làm luồng bị chặn
+### Reasons a Thread Blocks
 
-- **I/O wait:** chờ đĩa, socket, pipe hoặc thiết bị hoàn thành thao tác.
-- **Lock contention:** chờ mutex, read-write lock hoặc một cơ chế đồng bộ khác.
-- **Condition wait:** chờ condition variable, semaphore, event hoặc message.
-- **Sleep/timer:** chủ động ngủ hoặc chờ thời điểm được hẹn.
-- **Page fault:** chờ hệ điều hành xử lý lỗi trang; page fault có thể được xử lý nhanh nếu trang đã ở RAM hoặc lâu hơn nếu cần đọc dữ liệu từ lưu trữ.
-- **Network wait:** chờ dữ liệu hoặc phản hồi từ peer; đây thường là dạng I/O wait ở cấp tiến trình.
+- **I/O wait:** waiting for disk, socket, pipe, or device completion.
+- **Lock contention:** waiting for a mutex, read-write lock, or synchronization primitive.
+- **Condition wait:** waiting on a condition variable, semaphore, event, or message.
+- **Sleep/timer:** intentionally sleeping or awaiting a scheduled time.
+- **Page fault:** waiting for the OS to resolve a fault; fast if the page sits in RAM, slower if fetched from storage.
+- **Network wait:** waiting for peer data or responses; generally manifests as I/O wait at the process level.
 
-Không phải mọi thời gian không chạy CPU đều là blocked time. Luồng có thể đang runnable nhưng không được chạy vì CPU bận. Ngoài ra, một luồng có thể đang chờ trong thư viện hoặc runtime mà trạng thái hệ điều hành quan sát được phụ thuộc cách thư viện triển khai.
+Not all non-CPU time is blocked time. A thread might be runnable yet starved of CPU because cores are busy. Moreover, a thread waiting inside a library or runtime may exhibit OS-visible states depending on how that library is implemented.
 
-## 4. CPU profiling: tìm nơi tiêu thụ thời gian xử lý
+## 4. CPU Profiling: Finding Where Processing Time Goes
 
-CPU profiling giúp xác định phần mã nào đang sử dụng CPU. Hai cách thu thập thường gặp là sampling và instrumentation.
+CPU profiling pinpoints which code consumes CPU cycles. Two primary collection techniques are sampling and instrumentation.
 
-### Sampling profiler
+### Sampling Profilers
 
-Sampling profiler định kỳ lấy mẫu trạng thái chương trình, thường ghi instruction pointer hoặc stack trace tại thời điểm lấy mẫu. Sau đủ nhiều mẫu, phần mã xuất hiện thường xuyên hơn có thể được xem là nơi tiêu thụ nhiều CPU hơn.
+Sampling profilers periodically snapshot program state, typically recording the instruction pointer or stack trace at each sample. After enough samples, code appearing more frequently accounts for greater CPU usage.
 
-Ưu điểm của sampling là thường có overhead thấp hơn so với ghi lại mọi lần gọi hàm. Nó phù hợp để khảo sát chương trình đang chạy lâu hoặc workload lớn. Hạn chế là kết quả mang tính thống kê; đoạn mã rất ngắn hoặc hiếm khi chạy có thể không xuất hiện trong mẫu.
+Sampling advantages include lower overhead than logging every function call, making it practical for long-running processes or heavy workloads. Limitations are statistical: very brief or rare functions may evade sampling.
 
-Các công cụ thường gặp:
+Common tools:
 
-- `perf` trên Linux để lấy mẫu CPU, stack và một số sự kiện phần cứng.
-- CPU profiler tích hợp trong IDE hoặc runtime, chẳng hạn profiler của Java, .NET hoặc trình duyệt.
-- Công cụ tạo flame graph từ stack samples để quan sát cây lời gọi.
+- `perf` on Linux to sample CPU, call stacks, and hardware events.
+- Built-in IDE or runtime CPU profilers, such as those for Java, .NET, or browsers.
+- Tools generating flame graphs from stack samples to visualize call trees.
 
-### Instrumentation profiler
+### Instrumentation Profilers
 
-Instrumentation profiler chèn hoặc sử dụng mã đo tại các điểm vào/ra hàm, method hoặc sự kiện. Nó có thể ghi số lần gọi, thời lượng và quan hệ gọi hàm chính xác hơn đối với những điểm đã được instrument.
+Instrumentation profilers inject measurement hooks at function, method, or event boundaries. They record exact call counts, durations, and call relationships for instrumented points.
 
-Ưu điểm là có thể đo chi tiết một hàm hoặc đường đi nghiệp vụ. Hạn chế là chi phí đo có thể lớn, làm thay đổi timing và gây sai lệch đối với workload nhạy với độ trễ. Nên chỉ instrument phạm vi cần thiết và kiểm tra overhead.
+They provide fine-grained measurements of specific functions or business flows. The drawback is potentially high overhead that alters timing and distorts latency-sensitive workloads. Instrument only narrow scopes and verify overhead.
 
-### Đọc flame graph
+### Reading Flame Graphs
 
-Flame graph biểu diễn các stack trace được lấy mẫu. Trục ngang thể hiện số mẫu hoặc trọng số tương đối của các stack; chiều rộng một khung thường biểu thị phần mẫu liên quan đến hàm đó. Chiều dọc thể hiện các tầng gọi hàm. Một khung rộng cho thấy hàm xuất hiện trong nhiều mẫu, nhưng không nhất thiết chứng minh hàm đó tự tiêu thụ toàn bộ thời gian; nó có thể chứa các hàm con bên dưới.
+Flame graphs visualize sampled call stacks. The horizontal axis shows sample counts or relative weight across stacks; frame width indicates the share of samples involving that function. The vertical axis shows call stack depth. A wide frame means the function appeared in many samples, not necessarily that it burned all that time itself—much of it may belong to child calls stacked above it.
 
-Khi đọc flame graph, hãy tìm:
+When reading a flame graph, look for:
 
-- Các khung rộng ở tầng thấp: ứng viên tiêu thụ CPU trực tiếp.
-- Các nhánh rộng lặp lại: một đường gọi được thực hiện rất nhiều lần.
-- Hàm cấp phát, copy hoặc parse xuất hiện rộng: có thể có chi phí dữ liệu trung gian.
-- Hàm khóa hoặc scheduler: có thể gợi ý tranh chấp, nhưng cần profile off-CPU hoặc lock contention để xác nhận thời gian chờ.
+- Wide plateaus near the top of stacks (or bottom depending on orientation): direct CPU consumers.
+- Wide, repeated branches: a hot call path invoked very frequently.
+- Wide allocation, copy, or parsing frames: potential intermediate-data overhead.
+- Lock or scheduler frames: hints of contention, though off-CPU or lock-contention profiling is needed to measure wait duration.
 
-CPU sampling thông thường chủ yếu ghi nhận thời điểm luồng đang chạy trên CPU. Nó có thể bỏ qua thời gian luồng bị block. Vì vậy, một hàm chờ socket 4 giây có thể chỉ xuất hiện trong CPU profile vài micro giây khi gọi `recv`, dù nó đóng góp phần lớn vào wall-clock latency.
+Standard CPU sampling mainly captures threads actively running on CPUs and skips blocked time. Hence, a function waiting 4 seconds on a socket might show up for only microseconds inside `recv` in a CPU profile, despite dominating wall-clock latency.
 
-### Ví dụ dùng perf trên Linux
+### Example Using `perf` on Linux
 
-Đo tổng quan các bộ đếm cho một lệnh:
+Collect aggregate counters for a command:
 
 ```bash
 perf stat -- ./my_program --input data.bin
 ```
 
-Lấy mẫu CPU và stack trace trong lúc chạy:
+Sample CPU and call stacks during execution:
 
 ```bash
 perf record -g -- ./my_program --input data.bin
 perf report
 ```
 
-Nếu chương trình đã chạy, có thể lấy mẫu theo PID:
+Sample an already running process by PID:
 
 ```bash
 perf record -g -p 1234 -- sleep 30
 perf report
 ```
 
-Các lệnh minh họa cho Linux. Quyền truy cập `perf`, cấu hình `perf_event_paranoid`, symbol và frame pointer có thể ảnh hưởng dữ liệu. Nếu thiếu symbol debug hoặc stack unwind không đầy đủ, cây gọi có thể bị rút ngắn hoặc không hiện tên hàm. Không nên suy luận từ một profile thiếu stack mà chưa kiểm tra chất lượng dữ liệu.
+These commands illustrate Linux usage. `perf` permissions, `perf_event_paranoid`, debug symbols, and frame pointers affect output quality. Missing debug symbols or broken stack unwinding can truncate call trees or omit function names. Never draw conclusions from incomplete stacks without checking data quality first.
 
-## 5. Off-CPU profiling: tìm thời gian chờ
+## 5. Off-CPU Profiling: Finding Waiting Time
 
-**Off-CPU profiling** ghi nhận khoảng thời gian luồng không chạy trên CPU và có thể phân loại nguyên nhân chờ nếu công cụ thu thập được sự kiện phù hợp. Nó bổ sung cho CPU profile bằng cách trả lời: luồng đã ở đâu trong lúc không chạy?
+**Off-CPU profiling** records intervals when a thread is not running on a CPU and can classify wait causes if appropriate events are traced. It complements CPU profiles by answering: where was the thread while it wasn't running?
 
-Các cách thu thập có thể gồm:
+Collection methods include:
 
-- Theo dõi thời điểm scheduler chuyển luồng ra khỏi CPU và khi nó chạy lại.
-- Ghi nhận trạng thái ngủ/chờ và stack trace tại thời điểm luồng bị chuyển ra.
-- Theo dõi thời gian chờ mutex hoặc các primitive đồng bộ.
-- Quan sát system call như `read`, `write`, `poll`, `epoll_wait`, `futex` và thời lượng của chúng.
+- Tracing when the scheduler swaps a thread off a CPU and back on.
+- Capturing sleep/wait states and stack traces at context-switch-out points.
+- Tracing mutex or synchronization primitive wait durations.
+- Observing syscalls such as `read`, `write`, `poll`, `epoll_wait`, and `futex` along with their durations.
 
-Một số công cụ Linux dùng eBPF hoặc tracepoint để xây dựng off-CPU profile. Việc sử dụng phụ thuộc kernel, quyền và công cụ được cài đặt. Khi phân tích, cần phân biệt thời gian blocked với thời gian runnable wait: cả hai đều không phải CPU time, nhưng nguyên nhân và biện pháp xử lý khác nhau.
+Some Linux tools build off-CPU profiles using eBPF or tracepoints, depending on kernel version, privileges, and installed tooling. When analyzing, separate blocked time from runnable wait: neither consumes CPU time, yet their root causes and remedies differ completely.
 
-### Ví dụ phân loại một yêu cầu chậm
+### Example Breakdown of a Slow Request
 
-Giả sử một API mất 4 giây theo đồng hồ:
+Suppose an API request takes 4 seconds wall-clock time:
 
-| Thành phần thời gian | Thời lượng minh họa | Diễn giải |
+| Time Component | Illustrative Duration | Interpretation |
 |---|---:|---|
-| CPU chạy mã ứng dụng | 0,35 s | Parse request, xử lý logic và đóng gói phản hồi. |
-| CPU chạy trong kernel | 0,05 s | System call và hoạt động kernel liên quan. |
-| Chờ phản hồi database | 2,50 s | Luồng bị chặn chờ I/O mạng/phản hồi. |
-| Chờ mutex | 0,70 s | Luồng chờ một luồng khác nhả khóa. |
-| Runnable wait và lịch trình khác | 0,40 s | Luồng sẵn sàng nhưng chưa được chạy hoặc các khoảng chờ khác. |
-| **Tổng wall-clock** | **4,00 s** | Thời gian người gọi quan sát. |
+| CPU running app code | 0.35 s | Parsing request, running logic, serializing response. |
+| CPU running in kernel | 0.05 s | Syscalls and kernel-level work. |
+| Waiting for DB response | 2.50 s | Thread blocked on network I/O / response. |
+| Waiting for mutex | 0.70 s | Thread waiting for another thread to unlock. |
+| Runnable wait and scheduling | 0.40 s | Thread ready to run but waiting on CPU or other gaps. |
+| **Total wall-clock** | **4.00 s** | Duration observed by caller. |
 
-Các số trên chỉ minh họa một phép phân rã đơn luồng. Trên hệ thống nhiều luồng, các khoảng thời gian có thể chồng lấp; tổng CPU time của nhiều luồng không nhất thiết cộng trực tiếp thành latency của một request. Cần gắn trace hoặc request ID với từng đường đi nếu muốn phân tích thời gian đầu cuối chính xác.
+These numbers illustrate a single-threaded breakdown. In multithreaded systems, durations can overlap; summing CPU time across threads does not directly yield single-request latency. Correlate traces or request IDs across execution paths to analyze end-to-end timing accurately.
 
-## 6. Memory profiling: cấp phát, giữ lại và bộ nhớ cư trú
+## 6. Memory Profiling: Allocation, Retention, and Resident Memory
 
-Memory profiling giúp hiểu chương trình xin bộ nhớ khi nào, giữ đối tượng nào, giải phóng ra sao và phần bộ nhớ nào làm tăng mức sử dụng. Không nên chỉ nhìn tổng RAM mà bỏ qua sự khác nhau giữa cấp phát, dung lượng đối tượng còn sống và bộ nhớ vật lý đang cư trú.
+Memory profiling reveals when a program allocates memory, which objects it retains, how it frees memory, and what drives usage growth. Never stare at total RAM alone while ignoring the distinction between allocation rate, live objects, and physical resident memory.
 
-### Các khái niệm bộ nhớ cần phân biệt
+### Memory Concepts to Distinguish
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Allocation count | Số lần cấp phát trong khoảng đo. |
-| Allocation rate | Số byte được cấp phát mỗi giây hoặc theo đơn vị workload. |
-| Live/retained heap | Bộ nhớ của các đối tượng còn sống hoặc còn được giữ tham chiếu tại thời điểm đo. |
-| Peak memory | Mức bộ nhớ cao nhất trong một giai đoạn. |
-| RSS | Các trang của tiến trình hiện đang cư trú trong RAM theo cách hệ điều hành báo cáo. |
-| Virtual size | Không gian địa chỉ ảo mà tiến trình đã ánh xạ hoặc dành chỗ. |
-| Page faults | Số lỗi trang; cần phân biệt minor fault và major fault theo hệ điều hành. |
+| Allocation count | Number of allocations within the measured interval. |
+| Allocation rate | Bytes allocated per second or per workload unit. |
+| Live/retained heap | Memory of objects still alive or reachable via references at measurement time. |
+| Peak memory | Highest memory consumption reached during a phase. |
+| RSS | Process pages currently resident in physical RAM as reported by the OS. |
+| Virtual size | Virtual address space mapped or reserved by the process. |
+| Page faults | Page-fault count; distinguish minor faults from major faults per OS rules. |
 
-Một chương trình có allocation rate cao nhưng live heap ổn định có thể đang tạo và hủy rất nhiều đối tượng ngắn hạn. Đây là **allocation churn**: nó có thể làm tăng CPU, áp lực garbage collection hoặc chi phí allocator dù không nhất thiết là memory leak.
+A program with a high allocation rate yet stable live heap is rapidly creating and discarding short-lived objects. This is **allocation churn**: it inflates CPU usage, garbage collection pressure, or allocator overhead without necessarily indicating a memory leak.
 
-Ngược lại, nếu live heap tăng liên tục sau mỗi chu kỳ workload và các đối tượng cũ vẫn được giữ tham chiếu, chương trình có thể bị rò rỉ bộ nhớ hoặc cache không có giới hạn. RSS tăng cũng có thể do allocator giữ vùng đã giải phóng để tái sử dụng, do thư viện native, do stack hoặc do trang đã được chạm vào; RSS không đồng nghĩa với kích thước heap của runtime.
+Conversely, if live heap climbs steadily across workload cycles because old objects remain referenced, the program may have a memory leak or an unbounded cache. RSS growth can also occur when allocators retain freed arenas for reuse, or from native libraries, stacks, or newly touched pages; RSS does not equal managed runtime heap size.
 
-### Heap snapshot và allocation profile
+### Heap Snapshots vs. Allocation Profiles
 
-**Heap snapshot** chụp trạng thái đối tượng còn sống tại một thời điểm. Nó giúp tìm loại đối tượng chiếm nhiều bộ nhớ và đường tham chiếu khiến đối tượng được giữ lại.
+A **heap snapshot** captures live objects at a moment in time. It reveals which object types hold the most memory and which reference paths keep them alive.
 
-**Allocation profile** ghi nhận nơi đối tượng được tạo ra, số byte hoặc số lần cấp phát theo call site. Nó giúp tìm đường mã tạo ra quá nhiều đối tượng, kể cả khi các đối tượng đó sau này được giải phóng.
+An **allocation profile** records where objects are created, logging bytes or counts per call site. It reveals code paths churning out excessive allocations, even if those objects are promptly freed.
 
-Hai loại profile trả lời hai câu hỏi khác nhau:
+These two answer different questions:
 
-- Heap snapshot: “Bộ nhớ đang được giữ bởi những đối tượng nào và ai giữ tham chiếu đến chúng?”
-- Allocation profile: “Mã nào đang tạo ra nhiều đối tượng hoặc cấp phát nhiều byte?”
+- Heap snapshot: "What objects are currently holding memory, and who keeps references to them?"
+- Allocation profile: "Which code paths are creating lots of objects or allocating lots of bytes?"
 
-Với ngôn ngữ có garbage collector, snapshot có thể giúp phát hiện object retention và đường tham chiếu gốc. Với C/C++ hoặc ứng dụng dùng native allocation, các công cụ như heap profiler, allocator statistics hoặc AddressSanitizer/LeakSanitizer có thể giúp tìm lỗi cấp phát và vòng đời. Sanitizer chủ yếu phục vụ phát hiện lỗi; overhead có thể lớn và kết quả không đại diện cho hiệu năng production.
+In garbage-collected languages, snapshots uncover object retention and GC root paths. In C/C++ or native allocations, heap profilers, allocator stats, or AddressSanitizer/LeakSanitizer detect allocation bugs and lifetime issues. Sanitizers target correctness debugging; their overhead can be substantial and does not represent production speed.
 
-### Page fault và áp lực bộ nhớ
+### Page Faults and Memory Pressure
 
-Khi chương trình truy cập một trang ảo chưa có ánh xạ vật lý phù hợp, CPU phát sinh page fault để kernel xử lý. Page fault không phải lúc nào cũng là lỗi nghiêm trọng:
+When a program touches a virtual page lacking a valid physical mapping, the CPU triggers a page fault for the kernel to resolve. Page faults are not automatically severe bugs:
 
-- **Minor/soft fault:** có thể được xử lý mà không cần đọc dữ liệu từ thiết bị lưu trữ, chẳng hạn ánh xạ một trang đã có sẵn trong RAM hoặc cấp trang zero-fill.
-- **Major/hard fault:** cần hoạt động I/O để nạp nội dung trang, ví dụ đọc từ file mapping hoặc swap trên hệ thống hỗ trợ.
+- **Minor/soft faults:** resolved without reading from storage—such as mapping a page already in RAM or providing a zero-filled page.
+- **Major/hard faults:** require I/O to load page contents, such as reading from a memory-mapped file or swap space where configured.
 
-Số page fault tăng có thể phản ánh chương trình lần đầu chạm nhiều trang, thay đổi working set, truy cập bộ nhớ kém locality hoặc bị áp lực RAM. Cần xem cùng major fault, I/O latency, RSS và hành vi paging để hiểu tác động.
+Rising page faults may reflect a process touching pages for the first time, shifting working sets, poor memory locality, or RAM pressure. Inspect major faults alongside I/O latency, RSS, and paging activity to gauge real impact.
 
-### Công cụ quan sát bộ nhớ trên Linux
+### Linux Tools for Observing Memory
 
 ```bash
 /usr/bin/time -v ./my_program --input data.bin
 ```
 
-Lệnh trên báo cáo một số thống kê như thời gian CPU, wall time và maximum resident set size trong quá trình chạy.
+This reports summary statistics including CPU time, wall time, and maximum resident set size during execution.
 
 ```bash
 pidstat -r -p 1234 1
 ```
 
-Lệnh `pidstat` có thể hiển thị thống kê bộ nhớ của tiến trình theo chu kỳ, tùy phiên bản sysstat.
+`pidstat` displays periodic per-process memory stats, depending on the `sysstat` version.
 
-Với ứng dụng managed runtime, hãy dùng profiler phù hợp với runtime để lấy heap snapshot, allocation profile và GC events. Với ứng dụng native, cần chọn công cụ có thể theo dõi allocator mà chương trình thực sự sử dụng. Một số allocator có arena hoặc cache riêng khiến thống kê từ một công cụ không bao quát toàn bộ bộ nhớ native.
+For managed runtimes, use runtime-specific profilers to inspect heap snapshots, allocation profiles, and GC events. For native applications, pick tools capable of tracking the allocator actually in use; custom arenas or thread-local caches can leave general-purpose hooks blind to native memory usage.
 
-## 7. I/O profiling: tìm thời gian chờ thiết bị và dịch vụ
+## 7. I/O Profiling: Finding Device and Service Wait Times
 
-I/O profiling phân tích cách chương trình đọc, ghi hoặc trao đổi dữ liệu. I/O có thể liên quan đến ổ đĩa, filesystem, socket mạng, pipe, thiết bị hoặc dịch vụ bên ngoài.
+I/O profiling examines how a program reads, writes, or exchanges data across disks, filesystems, network sockets, pipes, devices, or external services.
 
-Một thao tác I/O có thể được đánh giá qua nhiều khía cạnh:
+I/O operations can be assessed along several dimensions:
 
-- **Throughput:** số byte truyền trong một đơn vị thời gian.
-- **IOPS:** số thao tác I/O mỗi giây.
-- **Latency:** thời gian hoàn tất một thao tác hoặc một yêu cầu.
-- **Queue depth:** số thao tác đang chờ hoặc đang được xử lý đồng thời.
-- **System call rate:** số lần chương trình gọi các hàm kernel liên quan đến I/O.
-- **Blocking duration:** thời gian luồng bị chặn trong khi chờ thao tác.
+- **Throughput:** bytes transferred per unit of time.
+- **IOPS:** I/O operations completed per second.
+- **Latency:** time to complete a single operation or request.
+- **Queue depth:** operations queued or concurrently active.
+- **System call rate:** kernel I/O call frequency.
+- **Blocking duration:** time threads spend blocked waiting on operations.
 
-Thông lượng cao không đồng nghĩa với độ trễ thấp. Một thiết bị có thể truyền tổng cộng nhiều GB mỗi giây nhưng một yêu cầu nhỏ vẫn chờ lâu do hàng đợi hoặc truy cập ngẫu nhiên. Ngược lại, workload có nhiều thao tác nhỏ có thể đạt IOPS cao nhưng throughput thấp.
+High throughput does not imply low latency. A device can move gigabytes per second overall while individual small requests wait long due to deep queues or random access. Conversely, tiny-operation workloads can drive high IOPS at low byte throughput.
 
-### Buffering, batching và kích thước thao tác
+### Buffering, Batching, and Operation Size
 
-Gọi `write` cho từng byte hoặc từng bản ghi nhỏ có thể tạo nhiều system call và chi phí chuyển chế độ. Gom dữ liệu thành batch có thể giảm số lần gọi và tăng throughput. Tuy nhiên, batch quá lớn có thể tăng bộ nhớ, độ trễ chờ gom đủ dữ liệu và thời gian xử lý mỗi lần.
+Calling `write` for every byte or tiny record produces excessive system calls and mode-switch overhead. Batching writes into buffers lowers call frequency and raises throughput. Yet oversized batches inflate memory usage, batch accumulation wait times, and per-call processing time.
 
-Buffering cũng ảnh hưởng cách đo. Một lời gọi `write` thành công có thể chỉ sao chép dữ liệu vào page cache, chưa có nghĩa dữ liệu đã được ghi bền vững xuống thiết bị. Nếu ứng dụng cần bảo đảm độ bền, các thao tác như `fsync` hoặc cơ chế tương đương có thể làm thay đổi latency đáng kể.
+Buffering also affects measurement semantics. A successful `write` may simply copy bytes into the OS page cache rather than persisting them durably to hardware. If durability matters, operations like `fsync` or equivalents can shift latency dramatically.
 
-Với network I/O, một lần `send` thành công không có nghĩa ứng dụng phía nhận đã xử lý dữ liệu. Nó thường chỉ cho biết dữ liệu đã được chấp nhận vào buffer của tầng socket hoặc hệ điều hành. Để đo thời gian nghiệp vụ đầu cuối, cần theo dõi phản hồi ở tầng ứng dụng.
+For network I/O, a successful `send` does not mean the receiving application processed the message. It usually only confirms data entered OS socket buffers. To measure end-to-end business timing, track responses at the application layer.
 
-### Công cụ quan sát I/O trên Linux
+### Linux Tools for Observing I/O
 
 ```bash
 iostat -xz 1
 ```
 
-Lệnh này hiển thị thống kê thiết bị I/O theo chu kỳ, gồm thông lượng, số thao tác, độ trễ và một số chỉ số hàng đợi tùy phiên bản.
+Displays periodic storage device stats including throughput, IOPS, latency, and queue metrics depending on version.
 
 ```bash
 pidstat -d -p 1234 1
 ```
 
-Lệnh này theo dõi hoạt động I/O của tiến trình theo chu kỳ nếu phiên bản công cụ và kernel hỗ trợ các bộ đếm tương ứng.
+Monitors per-process I/O activity periodically where supported by tool and kernel counters.
 
 ```bash
 strace -f -ttT -p 1234
 ```
 
-Lệnh này theo dõi system call và thời lượng của chúng. Nó hữu ích để nhận diện lời gọi như `read`, `write`, `poll`, `epoll_wait`, `connect` hoặc `fsync` mất nhiều thời gian. Tuy nhiên, `strace` có overhead và có thể làm thay đổi timing; không nên để tracing chi tiết chạy lâu trên dịch vụ nhạy với độ trễ nếu chưa đánh giá tác động.
+Traces system calls and their durations. Helpful for spotting slow `read`, `write`, `poll`, `epoll_wait`, `connect`, or `fsync` calls. However, `strace` adds heavy overhead and perturbs timing; avoid running detailed tracing long-term on latency-sensitive production services without assessing impact.
 
-Các chỉ số thiết bị như `%util` cần được diễn giải theo loại thiết bị và kernel. Với thiết bị lưu trữ có khả năng xử lý song song cao, `%util` gần 100% không phải lúc nào cũng đồng nghĩa với toàn bộ năng lực thiết bị đã cạn. Hãy xem cùng latency, queue depth, throughput và giới hạn phần cứng.
+Device metrics like `%util` must be interpreted based on device type and kernel behavior. On highly parallel storage devices, `%util` near 100% does not always mean total device capacity is exhausted. Always read latency, queue depth, throughput, and hardware limits together.
 
-## 8. Phân biệt CPU-bound, I/O-bound và synchronization-bound
+## 8. Distinguishing CPU-Bound, I/O-Bound, and Synchronization-Bound Workloads
 
-Một cách phân loại hữu ích là xác định loại tài nguyên đang giới hạn tốc độ:
+A useful classification identifies which resource caps speed:
 
-| Loại workload | Dấu hiệu thường gặp | Hướng điều tra |
+| Workload Type | Common Signals | Investigation Path |
 |---|---|---|
-| CPU-bound | CPU usage cao, CPU time gần wall time trên một luồng hoặc tổng CPU time cao trên nhiều luồng. | CPU profile, flame graph, thuật toán, vectorization, locality và số luồng. |
-| Memory-bound | CPU không nhất thiết bão hòa nhưng hiệu năng nhạy với cache miss, bandwidth RAM hoặc page fault. | Cache miss, memory bandwidth, access pattern, allocation profile và page fault. |
-| I/O-bound | CPU usage thấp hoặc vừa phải, nhiều thời gian chờ I/O, latency/queue depth tăng. | I/O profile, syscall duration, thiết bị, network latency và batching. |
-| Lock/synchronization-bound | Nhiều luồng chờ mutex, futex hoặc barrier; CPU có thể không cao dù throughput thấp. | Lock contention profile, critical section, thứ tự khóa và thiết kế chia sẻ dữ liệu. |
-| Scheduler-bound | Luồng runnable nhiều nhưng phải chờ được cấp CPU; CPU hoặc quota có thể bão hòa. | Run queue, context switch, CPU throttling, affinity và giới hạn container. |
-| Dependency-bound | Thời gian chờ tập trung ở lời gọi dịch vụ ngoài hoặc database. | Distributed tracing, request timeline, connection pool và timeout của dependency. |
+| CPU-bound | High CPU usage; CPU time near wall time on one thread, or high aggregate CPU time across threads. | CPU profiles, flame graphs, algorithms, vectorization, locality, thread counts. |
+| Memory-bound | CPU not necessarily saturated, yet performance hinges on cache misses, RAM bandwidth, or page faults. | Cache misses, memory bandwidth, access patterns, allocation profiles, page faults. |
+| I/O-bound | Low or moderate CPU usage, heavy I/O wait, rising latency/queue depth. | I/O profiles, syscall durations, device stats, network latency, batching. |
+| Lock/synchronization-bound | Many threads waiting on mutexes, futexes, or barriers; CPU stays modest despite low throughput. | Lock contention profiles, critical sections, lock ordering, shared-state design. |
+| Scheduler-bound | Many runnable threads waiting for CPU grants; CPUs or quotas may be saturated. | Run queues, context switches, CPU throttling, affinity, container limits. |
+| Dependency-bound | Wait time concentrated in external service or database calls. | Distributed tracing, request timelines, connection pools, dependency timeouts. |
 
-Các loại này có thể cùng tồn tại. Ví dụ, một dịch vụ có thể vừa CPU-bound khi nén dữ liệu vừa I/O-bound khi ghi kết quả. Cần phân tích từng giai đoạn hoặc từng request thay vì gán một nhãn cho toàn bộ chương trình.
+Categories frequently overlap. A service can be CPU-bound compressing data and I/O-bound flushing output. Analyze per stage or per request rather than stamping a single label onto an entire application.
 
-### Ví dụ so sánh hai chương trình cùng mất 3 giây
+### Comparing Two Programs That Both Take 3 Seconds
 
-**Chương trình A:** wall time 3 giây, CPU time 2,8 giây, CPU usage cao. Khả năng lớn là chương trình dành phần lớn thời gian để tính toán. CPU profile sẽ giúp tìm hàm tốn nhiều mẫu nhất.
+**Program A:** 3 s wall time, 2.8 s CPU time, high CPU usage. Most time is likely spent computing. A CPU profile will spotlight the hottest functions.
 
-**Chương trình B:** wall time 3 giây, CPU time 0,2 giây, phần lớn thời gian chờ phản hồi database. Tối ưu vòng lặp CPU có thể không làm request nhanh hơn đáng kể; cần xem query, network, connection pool và thời gian chờ.
+**Program B:** 3 s wall time, 0.2 s CPU time, mostly waiting on database responses. Tuning local CPU loops will barely speed up requests; inspect queries, networking, connection pools, and wait times.
 
-Hai chương trình có cùng wall time nhưng nút thắt khác nhau. Đo CPU time cùng wall time là bước phân loại ban đầu rất hữu ích.
+Both programs share identical wall time yet suffer entirely different bottlenecks. Pairing CPU time with wall time provides a rapid initial triage step.
 
-## 9. Quy trình profiling có thể lặp lại
+## 9. Repeatable Profiling Workflow
 
-Một quy trình đo tốt nên có giả thuyết rõ, workload đại diện và cách so sánh trước/sau nhất quán.
+A sound measurement workflow relies on clear hypotheses, representative workloads, and consistent before/after comparisons.
 
-1. **Xác định mục tiêu.** Chẳng hạn giảm P95 latency, tăng throughput, giảm RSS hoặc giảm thời gian xử lý một batch.
-2. **Chọn workload đại diện.** Dùng dữ liệu, số người dùng đồng thời và cấu hình gần với tình huống cần cải thiện.
-3. **Đo baseline.** Ghi wall time, CPU time, memory, I/O, latency percentile và tỷ lệ lỗi.
-4. **Phân loại nút thắt.** Dùng CPU profile, memory profile, off-CPU profile hoặc I/O profile tùy dấu hiệu.
-5. **Đặt giả thuyết.** Ví dụ: một hàm parse chiếm 40% CPU; một query chờ 1,5 giây; hoặc allocation churn làm GC thường xuyên.
-6. **Thay đổi một yếu tố chính.** Giữ các điều kiện khác ổn định để có thể quy kết kết quả.
-7. **Đo lại cùng workload.** So sánh cùng đơn vị, cùng môi trường và cùng thời gian warm-up.
-8. **Kiểm tra đánh đổi.** Một thay đổi có thể giảm latency nhưng tăng RAM, hoặc tăng throughput nhưng làm P99 xấu đi.
-9. **Lưu dữ liệu và bối cảnh.** Ghi phiên bản mã, cấu hình, dữ liệu đầu vào, tải nền và cách thu thập profile.
+1. **Define the goal.** For instance, cut p95 latency, raise throughput, lower RSS, or shorten batch runtime.
+2. **Choose a representative workload.** Match data, concurrency, and configs to the scenario needing improvement.
+3. **Measure baseline.** Record wall time, CPU time, memory, I/O, latency percentiles, and error rate.
+4. **Classify the bottleneck.** Pick CPU, memory, off-CPU, or I/O profiling based on observed signals.
+5. **Form a hypothesis.** E.g., one parser takes 40% CPU, a query stalls 1.5 s, or allocation churn triggers frequent GC.
+6. **Change one primary variable.** Hold other conditions steady so differences can be attributed cleanly.
+7. **Re-measure the same workload.** Compare using identical units, environment, and warm-up duration.
+8. **Check trade-offs.** A change might cut latency at the expense of RAM, or lift throughput while hurting p99.
+9. **Archive data and context.** Record code revision, config, input dataset, background load, and profiling method.
 
-### Vì sao cần nhiều lần đo?
+### Why Measure Multiple Times?
 
-Hiệu năng chịu ảnh hưởng của trạng thái cache, JIT warm-up, garbage collection, tải nền, tần số CPU, nhiệt độ, trạng thái thiết bị lưu trữ và mạng. Một lần chạy có thể bị lệch bởi nhiễu. Nên thực hiện nhiều lần, so sánh phân bố và báo cáo các percentile hoặc khoảng dao động thay vì chỉ chọn kết quả tốt nhất.
+Performance shifts with cache state, JIT warm-up, garbage collection, background load, CPU clock speed, thermals, storage housekeeping, and network jitter. Single runs suffer noise. Run multiple iterations, inspect distributions, and report percentiles or variance rather than cherry-picking the best run.
 
-Khi benchmark dịch vụ, nên tách thời gian warm-up khỏi thời gian đo nếu runtime có JIT hoặc cache cần khởi tạo. Cần tránh chạy nhiều benchmark cạnh tranh cùng tài nguyên trên một máy nếu mục tiêu là so sánh chính xác.
+When benchmarking services, exclude warm-up from steady-state measurements if JIT or caches need initialization. Avoid running competing benchmarks on the same host when seeking clean comparisons.
 
-### Hiểu overhead của profiler
+### Understand Profiler Overhead
 
-Profiler cũng tiêu thụ CPU, bộ nhớ và I/O. Instrumentation quá chi tiết có thể làm chương trình chậm đáng kể; tracing mọi system call có thể tạo lượng dữ liệu lớn; heap snapshot có thể tạm dừng runtime hoặc tăng bộ nhớ. Chọn mức thu thập đủ trả lời câu hỏi, kiểm tra overhead và cân nhắc lấy mẫu khi quan sát hệ thống production.
+Profilers consume CPU, memory, and I/O too. Heavy instrumentation can slow execution markedly; tracing every syscall dumps massive logs; heap snapshots can pause runtimes or spike memory. Pick the lightest collection needed to answer your question, verify its overhead, and favor sampling on live systems.
 
-## 10. Một số công cụ tổng quan trên Linux
+## 10. Overview of Common Linux Tools
 
-Các lệnh sau giúp thu thập dấu hiệu ban đầu. Chúng không thay thế profile chuyên sâu và đầu ra phụ thuộc kernel, quyền, phiên bản công cụ cùng cấu hình máy.
+These commands gather initial clues. They do not replace deep profiling, and outputs vary with kernel versions, privileges, tool versions, and hardware.
 
-| Công cụ/lệnh | Mục đích chính |
+| Tool / Command | Primary Purpose |
 |---|---|
-| `top` hoặc `htop` | Quan sát CPU, memory và tiến trình theo thời gian. |
-| `pidstat -u -p PID 1` | Theo dõi CPU user/system của tiến trình theo chu kỳ. |
-| `vmstat 1` | Quan sát run queue, bộ nhớ, swap, block I/O và CPU ở mức hệ thống. |
-| `iostat -xz 1` | Theo dõi thông lượng, IOPS, latency và hàng đợi thiết bị. |
-| `perf stat` | Thu thập bộ đếm hiệu năng cho một workload. |
-| `perf record -g` | Lấy mẫu CPU và stack trace. |
-| `strace -T` | Theo dõi system call và thời lượng. |
-| `/usr/bin/time -v` | Đo thời gian, CPU time và một số thống kê tài nguyên của lệnh. |
-| `ss -ti` | Quan sát trạng thái và thông tin TCP của socket. |
+| `top` or `htop` | Observe CPU, memory, and processes in real time. |
+| `pidstat -u -p PID 1` | Track periodic per-process user/system CPU usage. |
+| `vmstat 1` | Observe system-wide run queue, memory, swap, block I/O, and CPU. |
+| `iostat -xz 1` | Track device throughput, IOPS, latency, and queues. |
+| `perf stat` | Collect performance counters for a workload. |
+| `perf record -g` | Sample CPU and call stacks. |
+| `strace -T` | Trace system calls and their durations. |
+| `/usr/bin/time -v` | Measure command elapsed time, CPU time, and resource summary stats. |
+| `ss -ti` | Inspect socket states and TCP diagnostics. |
 
-Ví dụ kết hợp quan sát tiến trình và hệ thống:
+Example combining process-level and system-wide observation:
 
 ```bash
 pidstat -u -r -d -p 1234 1
@@ -373,48 +373,48 @@ vmstat 1
 iostat -xz 1
 ```
 
-Các lệnh có thể chạy trong những terminal riêng để quan sát cùng một workload. Cần ghi rõ thời điểm bắt đầu/kết thúc và tránh để công cụ giám sát tạo tải đáng kể.
+Run these in separate terminals while driving a single workload. Record exact start/end windows and verify monitoring tools do not impose noticeable load.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| “Wall time trừ CPU time chính là I/O wait.” | Phần chênh lệch còn gồm blocked time, runnable wait, sleep, lock wait và các khoảng chờ khác. |
-| “CPU profile không thấy hàm nào tốn thời gian nghĩa là chương trình không có nút thắt.” | CPU sampling chủ yếu thấy thời gian on-CPU; cần off-CPU, I/O hoặc tracing để tìm thời gian chờ. |
-| “CPU time của tiến trình luôn nhỏ hơn wall time.” | Tổng CPU time của nhiều luồng chạy song song có thể lớn hơn wall time. |
-| “RSS chính là kích thước heap.” | RSS gồm các trang đang cư trú của tiến trình, có thể chứa heap, stack, thư viện và mapping khác. |
-| “Allocation rate cao chắc chắn là memory leak.” | Có thể là allocation churn; cần xem live/retained heap và đường tham chiếu. |
-| “Nhiều page fault luôn là lỗi.” | Minor fault thường được xử lý không cần đọc từ thiết bị lưu trữ; cần xem loại fault và tác động. |
-| “I/O throughput cao nghĩa là mọi thao tác nhanh.” | Throughput, IOPS, latency và queue depth đo các khía cạnh khác nhau. |
-| “Một lần benchmark nhanh hơn chứng minh tối ưu đã thành công.” | Nhiễu và trạng thái hệ thống có thể ảnh hưởng kết quả; cần đo lặp lại cùng workload và so sánh phân bố. |
-| “Càng bật nhiều profiler càng tìm ra nguyên nhân nhanh.” | Công cụ có overhead; thu thập không đúng câu hỏi có thể làm nhiễu và tạo quá nhiều dữ liệu. |
+| "Wall time minus CPU time equals I/O wait." | The gap also covers blocked time, runnable wait, sleep, lock waits, and other waits. |
+| "CPU profile shows no hot functions, so there is no bottleneck." | CPU sampling mainly captures on-CPU time; use off-CPU, I/O, or tracing to spot waits. |
+| "Process CPU time is always less than wall time." | Total CPU time across parallel threads can exceed wall-clock time. |
+| "RSS equals heap size." | RSS counts all resident pages of the process: heap, stacks, libraries, and other mappings. |
+| "High allocation rate always means a memory leak." | It can be allocation churn; inspect live/retained heap and retention paths. |
+| "Many page faults always mean errors." | Minor faults resolve without storage I/O; check fault type and impact. |
+| "High I/O throughput means every operation is fast." | Throughput, IOPS, latency, and queue depth measure distinct aspects. |
+| "One faster benchmark run proves the optimization worked." | Noise and system state sway single runs; repeat with the same workload and compare distributions. |
+| "Enabling every profiler at once finds root causes faster." | Tools impose overhead; unfocused tracing adds noise and floods output. |
 
-## 12. Tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Một request mất 4 giây wall time nhưng chỉ tiêu thụ 0,5 giây CPU time. Có thể kết luận ngay 3,5 giây còn lại là I/O wait không?
+**Question 1.** A request takes 4 seconds wall time yet uses only 0.5 seconds CPU time. Can we immediately conclude the remaining 3.5 seconds were I/O wait?
 
-**Gợi ý:** Không. Phần chênh lệch có thể gồm I/O wait, lock wait, sleep, runnable wait và các khoảng chờ khác. Cần off-CPU profile hoặc trace để phân loại.
+**Hint:** No. The gap can include I/O wait, lock wait, sleep, runnable wait, and other waits. Use off-CPU profiling or tracing to classify them.
 
-**Câu 2.** Một tiến trình có 4 luồng, mỗi luồng chạy CPU trung bình 0,8 giây trong một khoảng wall time 1 giây. Tổng CPU time có thể là bao nhiêu?
+**Question 2.** A process has 4 threads, each burning an average of 0.8 seconds of CPU within a 1-second wall-clock interval. What could total CPU time be?
 
-**Gợi ý:** Có thể xấp xỉ 3,2 giây CPU time, tương đương sử dụng trung bình 3,2 lõi trong khoảng đo nếu các luồng thực sự chạy song song.
+**Hint:** Roughly 3.2 seconds of CPU time, equivalent to utilizing ~3.2 cores on average over that interval if threads run in parallel.
 
-**Câu 3.** CPU profile cho thấy hàm `recv` hầu như không xuất hiện, nhưng request mất nhiều giây chờ server khác. Vì sao?
+**Question 3.** A CPU profile shows `recv` barely appearing, yet requests spend seconds waiting on another server. Why?
 
-**Gợi ý:** CPU profiler lấy mẫu khi luồng đang chạy. Khi `recv` chặn luồng, thời gian chờ không tiêu thụ CPU nên không xuất hiện nhiều trong CPU profile.
+**Hint:** CPU profilers sample running threads. While `recv` blocks the thread, it consumes no CPU and rarely shows up in CPU samples.
 
-**Câu 4.** Allocation rate tăng mạnh nhưng live heap ổn định có thể chỉ ra điều gì?
+**Question 4.** Allocation rate climbs sharply while live heap stays steady. What might this indicate?
 
-**Gợi ý:** Chương trình tạo và giải phóng nhiều đối tượng ngắn hạn, gây allocation churn. Cần kiểm tra allocation profile và chi phí GC/allocator.
+**Hint:** The program allocates and discards many short-lived objects, causing allocation churn. Inspect allocation profiles and GC/allocator overhead.
 
-**Câu 5.** Vì sao I/O throughput cao vẫn có thể đi kèm P99 latency cao?
+**Question 5.** Why can high I/O throughput coexist with high p99 latency?
 
-**Gợi ý:** Một số thao tác có thể phải chờ hàng đợi dài hoặc truy cập chậm, dù tổng dữ liệu truyền trong một giây vẫn lớn. Cần xem latency phân vị và queue depth.
+**Hint:** Individual operations may wait behind deep queues or hit slow random accesses even when aggregate bytes transferred per second is large. Check latency percentiles and queue depth.
 
-**Câu 6.** Nếu nhiều luồng ở trạng thái runnable nhưng CPU quota của container đã bị dùng hết trong chu kỳ, cần điều tra chỉ số nào?
+**Question 6.** If many threads sit runnable while a container's CPU quota is exhausted for the period, which metrics should you investigate?
 
-**Gợi ý:** Kiểm tra CPU throttling, quota cgroup, run queue và thời gian chờ scheduler. Tối ưu I/O không giải quyết trực tiếp tình trạng chưa được cấp CPU.
+**Hint:** Check CPU throttling, cgroup quotas, run queues, and scheduler wait time. Optimizing I/O will not directly solve CPU starvation.
 
-## Kết luận
+## Conclusion
 
-Profiling hiệu quả bắt đầu bằng việc phân biệt thời gian hoàn tất với thời gian CPU thực sự chạy. CPU profile cho biết mã nào tiêu thụ CPU; off-CPU profile giúp tìm thời gian chờ; memory profile phân tích cấp phát và đối tượng được giữ; I/O profile làm rõ throughput, latency và hàng đợi. Wall-clock time trừ CPU time không tự động bằng I/O wait vì còn nhiều trạng thái chờ khác. Khi kết hợp các phép đo theo workload đại diện, người phát triển có thể xác định đúng nút thắt, chọn thay đổi phù hợp và kiểm chứng kết quả mà không tối ưu nhầm thành phần.
+Effective profiling starts by separating elapsed completion time from actual CPU execution time. CPU profiles identify code burning CPU; off-CPU profiles uncover waiting time; memory profiles examine allocations and retained objects; I/O profiles clarify throughput, latency, and queues. Wall-clock time minus CPU time does not automatically equal I/O wait, because many other wait states exist. Combining these measurements against representative workloads lets developers isolate real bottlenecks, pick targeted fixes, and verify results without optimizing the wrong component.

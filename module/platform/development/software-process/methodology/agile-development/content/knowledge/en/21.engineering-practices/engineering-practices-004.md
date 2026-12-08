@@ -1,408 +1,408 @@
-# BDD và trao đổi hành vi bằng ví dụ nghiệp vụ
+# BDD and Communicating Behavior Through Business Examples
 
-Một yêu cầu có thể nghe rất rõ khi được phát biểu bằng một câu: “Hệ thống phải lưu tiến độ học tập của học viên”. Nhưng khi bắt đầu phát triển, mỗi người lại hiểu khác nhau. Người làm nghiệp vụ cho rằng “đã lưu” nghĩa là dữ liệu sẽ được khôi phục khi quay lại. Developer giao diện nghĩ chỉ cần gửi yêu cầu lưu thành công. Developer backend tính đến trường hợp dữ liệu cũ đến muộn. Người kiểm thử đặt câu hỏi về mạng chập chờn và học viên đăng nhập trên hai thiết bị.
+A requirement can sound crystal clear when stated in a single sentence: "The system must save the learner's study progress." Yet once development begins, everyone interprets it differently. Business stakeholders assume "saved" means data will be restored upon returning. The frontend Developer thinks it just means sending a save request successfully. The backend Developer accounts for stale data arriving late. The tester asks about flaky networks and learners logged in on two devices.
 
-Nếu những khác biệt này chỉ được phát hiện vào cuối Sprint, nhóm có thể đã xây một chức năng **đúng theo một cách hiểu nhưng sai đối với nhu cầu thực tế**. Một phương pháp hữu ích để giảm rủi ro ấy là **Behavior-Driven Development (BDD)**: cùng mô tả, khám phá và kiểm chứng **hành vi quan sát được của hệ thống** bằng những ví dụ cụ thể, trước và trong khi phát triển.
+If these discrepancies are only discovered at the end of the Sprint, the team may have built a feature that is **right under one interpretation yet wrong for real needs**. A useful method to reduce that risk is **Behavior-Driven Development (BDD)**: collaboratively describing, exploring, and verifying **observable system behavior** using concrete examples, before and during development.
 
-BDD không đơn giản là “viết kiểm thử bằng Given–When–Then”. Giá trị cốt lõi là **tạo hiểu biết chung giữa những người nhìn sản phẩm từ góc độ nghiệp vụ, phát triển và kiểm thử**, rồi dùng các ví dụ làm điểm tựa cho thiết kế, kiểm chứng và phản hồi. Những ví dụ phù hợp có thể được tự động hóa thành đặc tả có thể thực thi, nhưng **công cụ không thay thế cuộc trao đổi**.
+BDD is not simply "writing tests in Given–When–Then." Its core value is **building shared understanding among people viewing the product from business, development, and testing perspectives**, then using examples as anchors for design, verification, and feedback. Appropriate examples can be automated into executable specifications, yet **tools do not replace conversation**.
 
-Bài học thuộc chương **Thực hành kỹ thuật** của mô-đun **AGILE_DEVELOPMENT**. Nội dung liên hệ với Agile qua phản hồi sớm, bàn giao sản phẩm tăng dần, cải tiến liên tục, user story, Product Backlog, Scrum, Kanban, XP và đo lường dòng công việc.
+This lesson belongs to the **Engineering Practices** chapter of the **AGILE_DEVELOPMENT** module. Its content connects to Agile via early feedback, incremental product delivery, continuous improvement, user stories, Product Backlog, Scrum, Kanban, XP, and workflow measurement.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you can:**
 
-- Giải thích BDD là cách **khám phá và diễn đạt hành vi mong đợi**, không chỉ là framework kiểm thử.
-- Chuyển một yêu cầu mơ hồ thành **quy tắc nghiệp vụ, ví dụ điển hình, trường hợp biên và câu hỏi còn mở**.
-- Tổ chức trao đổi theo các góc nhìn **nghiệp vụ – phát triển – kiểm thử** (thường gọi là *Three Amigos*).
-- Viết kịch bản **Given–When–Then** và Gherkin tập trung vào hành vi quan sát được.
-- Phân biệt BDD với TDD, ATDD, acceptance criteria, Definition of Done và kiểm thử end-to-end.
-- Chọn mức tự động hóa phù hợp, quản lý dữ liệu thử và tránh tạo bộ kiểm thử dễ vỡ.
-- Dùng phản hồi từ ví dụ để chia nhỏ Product Backlog Item, làm rõ phạm vi và giao Increment có giá trị.
+- Explain BDD as a way to **discover and express expected behavior**, not just a testing framework.
+- Turn a vague requirement into **business rules, typical examples, boundary cases, and open questions**.
+- Facilitate discussions across **business – development – testing** perspectives (often called *Three Amigos*).
+- Write **Given–When–Then** and Gherkin scenarios focused on observable behavior.
+- Distinguish BDD from TDD, ATDD, acceptance criteria, Definition of Done, and end-to-end testing.
+- Choose an appropriate level of automation, manage test data, and avoid building brittle test suites.
+- Use feedback from examples to split Product Backlog Items, clarify scope, and deliver valuable Increments.
 
-## 1. BDD là gì và giải quyết vấn đề nào?
+## 1. What Is BDD and What Problem Does It Solve?
 
-**Behavior-Driven Development** là cách phát triển chú trọng vào **hành vi phần mềm cần thể hiện để đáp ứng nhu cầu**, được hình thành thông qua trao đổi bằng ngôn ngữ chung và các ví dụ cụ thể. Thay vì bắt đầu với danh sách lớp, API hoặc màn hình phải xây, nhóm đặt câu hỏi:
+**Behavior-Driven Development** is a development approach focusing on **the software behavior needed to fulfill a requirement**, shaped through conversation in a shared language and concrete examples. Rather than starting with a list of classes, APIs, or screens to build, the team asks:
 
-> “Trong hoàn cảnh nào, khi người dùng hoặc hệ thống thực hiện một hành động, kết quả nghiệp vụ nào phải quan sát được?”
+> "Under what circumstances, when a user or system performs an action, what business outcome must be observed?"
 
-Ví dụ, “Lưu tiến độ” là tên một chức năng; “Khi dịch vụ chưa xác nhận lưu, người học không được thấy thông báo ‘Đã lưu’” là **một hành vi có thể kiểm chứng**.
+For example, "Save progress" is a feature name; "When the service has not confirmed saving, the learner must not see a 'Saved' message" is **a verifiable behavior**.
 
-### Ba hoạt động liên kết với nhau
+### Three Interconnected Activities
 
-Một cách diễn giải BDD thực dụng gồm ba hoạt động có thể lặp lại:
+A pragmatic interpretation of BDD consists of three repeatable activities:
 
-1. **Discovery — Khám phá:** Cùng trao đổi mục tiêu, quy tắc, ví dụ, trường hợp ngoại lệ và điều chưa biết.
-2. **Formulation — Diễn đạt:** Chọn những ví dụ quan trọng, viết thành ngôn ngữ đủ rõ để cả nhóm cùng hiểu; có thể dùng Given–When–Then.
-3. **Automation — Tự động kiểm chứng:** Khi hợp lý, biến các ví dụ thành kiểm thử thực thi để phần mềm thường xuyên cho phản hồi về hành vi đã thống nhất.
+1. **Discovery:** Jointly explore goals, rules, examples, edge cases, and unknowns.
+2. **Formulation:** Select important examples and write them clearly enough for the whole team to understand; Given–When–Then may be used.
+3. **Automation:** Where sensible, turn examples into executable tests so software regularly provides feedback on agreed behavior.
 
 ~~~mermaid
 flowchart LR
-    A["Nhu cầu / Product Goal"] --> B["Discovery: trao đổi quy tắc và ví dụ"]
-    B --> C["Formulation: hành vi quan sát được"]
-    C --> D["Automation: kiểm chứng bằng phần mềm"]
-    D --> E["Phản hồi về kết quả và cách hiểu"]
+    A["Need / Product Goal"] --> B["Discovery: discuss rules and examples"]
+    B --> C["Formulation: observable behavior"]
+    C --> D["Automation: verify with software"]
+    D --> E["Feedback on outcomes and understanding"]
     E --> B
-    E --> F["Increment hữu ích / thích ứng backlog"]
+    E --> F["Useful Increment / backlog adaptation"]
 ~~~
 
-**Automation không phải điểm khởi đầu bắt buộc và cũng không phải mục tiêu duy nhất.** Một ví dụ chưa đủ rõ, chưa được nghiệp vụ xác nhận mà được tự động hóa rất nhanh có thể biến **sự hiểu sai thành một kiểm thử luôn xanh**.
+**Automation is neither the mandatory starting point nor the sole goal.** An unclear example not yet confirmed by the business that gets automated rapidly can turn **a misunderstanding into an always-green test**.
 
-### BDD giúp giảm những khoảng cách nào?
+### Which Gaps Does BDD Help Narrow?
 
-| Khoảng cách | Biểu hiện thường gặp | BDD hỗ trợ thế nào? |
+| Gap | Common Symptom | How BDD Helps |
 | --- | --- | --- |
-| **Nghiệp vụ – kỹ thuật** | “Lưu thành công” được hiểu khác nhau | Dùng một ví dụ cụ thể để xác nhận ý nghĩa |
-| **Yêu cầu – kiểm thử** | Kiểm thử chỉ dựa trên suy đoán riêng của tester | Cùng thống nhất kết quả mong đợi trước khi triển khai |
-| **Thiết kế – giá trị** | Mọi người tranh luận cấu trúc API nhưng quên vấn đề học viên | Bắt đầu từ hành vi và kết quả người dùng cần |
-| **Kế hoạch – phản hồi** | Chỉ biết yêu cầu sai khi demo cuối Sprint | Kiểm chứng những giả định quan trọng sớm hơn |
-| **Kiến thức – bảo trì** | Người mới không biết vì sao một điều kiện tồn tại | Ví dụ và kiểm thử rõ giúp giải thích quy tắc |
+| **Business – engineering** | "Saved successfully" is interpreted differently | Uses a concrete example to confirm meaning |
+| **Requirements – testing** | Testing relies solely on the tester's private guesses | Aligns on expected outcomes before implementation |
+| **Design – value** | People debate API structure while forgetting the learner's problem | Starts from user-needed behavior and outcomes |
+| **Planning – feedback** | Wrong requirement only noticed at Sprint-end demo | Verifies key assumptions earlier |
+| **Knowledge – maintenance** | Newcomers do not know why a condition exists | Clear examples and tests explain the rule |
 
-BDD không loại bỏ hoàn toàn sự mơ hồ; nó tạo **một cách thường xuyên làm lộ và xử lý sự mơ hồ** trước khi chi phí sửa sai trở nên lớn.
+BDD does not eliminate ambiguity completely; it establishes **a regular way to surface and resolve ambiguity** before correction costs grow large.
 
-## 2. Từ câu yêu cầu mơ hồ đến hành vi quan sát được
+## 2. From a Vague Requirement to Observable Behavior
 
-Hãy xem ba cách mô tả cùng một nhu cầu:
+Compare three ways of describing the same need:
 
-| Mức diễn đạt | Nội dung | Vấn đề hoặc lợi ích |
+| Expression Level | Content | Problem or Benefit |
 | --- | --- | --- |
-| **Tên tính năng** | “Lưu tiến độ học” | Quá rộng; chưa nói thành công là gì |
-| **User story** | “Là học viên học dở, tôi muốn tiếp tục từ vị trí đã lưu để không phải học lại.” | Làm rõ ai và vì sao, nhưng vẫn thiếu quy tắc cụ thể |
-| **Ví dụ nghiệp vụ** | “Học viên đã hoàn thành bước 4 và hệ thống xác nhận lưu; khi quay lại bài, học viên tiếp tục ở bước 4.” | Có bối cảnh, hành động và kết quả có thể kiểm chứng |
+| **Feature name** | "Save study progress" | Too broad; does not state what success means |
+| **User story** | "As an in-progress learner, I want to resume from saved progress so I don't have to repeat lessons." | Clarifies who and why, yet still lacks concrete rules |
+| **Business example** | "The learner finished step 4 and the system confirmed saving; upon returning to the lesson, the learner resumes at step 4." | Has context, action, and a verifiable outcome |
 
-User story là **đầu mối hội thoại**, không phải tài liệu hoàn chỉnh của mọi yêu cầu. BDD giúp hội thoại ấy đi sâu đến các trường hợp có thể làm thay đổi thiết kế hoặc sự hài lòng của người dùng.
+A user story is a **placeholder for conversation**, not complete documentation of every requirement. BDD helps that conversation go deep enough to uncover cases that affect design or user satisfaction.
 
-### Năm câu hỏi làm rõ hữu ích
+### Five Helpful Clarifying Questions
 
-1. **Ai** được hưởng lợi hoặc chịu tác động?
-2. **Điều kiện ban đầu** nào quan trọng để hiểu hành vi?
-3. **Sự kiện/hành động** nào kích hoạt quy tắc?
-4. **Kết quả nào quan sát được** ở góc nhìn người dùng hoặc hệ thống liên quan?
-5. **Ngoại lệ và ranh giới** nào có thể thay đổi câu trả lời?
+1. **Who** benefits or is affected?
+2. Which **initial conditions** matter for understanding behavior?
+3. Which **event/action** triggers the rule?
+4. What **observable outcome** occurs from the perspective of the user or related system?
+5. What **exceptions and boundaries** could change the answer?
 
-Ví dụ:
+Example:
 
-> **Cho trước:** Học viên đã hoàn thành bước 4 và dịch vụ xác nhận đã lưu tiến độ đó.
+> **Given:** The learner completed step 4 and the service confirmed that progress was saved.
 >
-> **Khi:** Học viên đóng rồi mở lại bài trên cùng thiết bị, với cùng tài khoản.
+> **When:** The learner closes and reopens the lesson on the same device, with the same account.
 >
-> **Thì:** Học viên được đưa về bước 4 theo quy tắc khôi phục đã thống nhất.
+> **Then:** The learner is taken to step 4 according to the agreed restoration rule.
 
-Kịch bản trên đủ cụ thể để thảo luận, nhưng vẫn cần kiểm tra “đưa về bước 4” nghĩa là **điểm bắt đầu bước 4 hay vị trí sau khi hoàn thành bước 4**. Những chi tiết nhỏ có thể làm lộ quy tắc bị bỏ quên.
+The scenario above is concrete enough to discuss, yet still prompts checking whether "taken to step 4" means **the start of step 4 or the point after finishing step 4**. Small details often uncover forgotten rules.
 
-### Ngôn ngữ chung là tài sản của nhóm
+### Shared Language Is a Team Asset
 
-Nếu người kinh doanh dùng “tiến độ đã lưu”, backend dùng “request accepted” và UI dùng “success”, cần phân biệt:
+If business says "saved progress," backend says "request accepted," and UI says "success," we must distinguish:
 
-| Thuật ngữ | Định nghĩa nghiệp vụ cần thống nhất |
+| Term | Business Definition to Align On |
 | --- | --- |
-| **Đang lưu** | Yêu cầu đã gửi nhưng chưa có bằng chứng xác nhận thành công |
-| **Đã lưu thành công** | Dịch vụ đã xác nhận dữ liệu đạt điều kiện lưu theo hợp đồng đã thống nhất |
-| **Lưu thất bại** | Hệ thống xác định thao tác không hoàn tất thành công |
-| **Không biết kết quả** | Ví dụ timeout: yêu cầu có thể đã xử lý nhưng bên gọi chưa nhận xác nhận |
-| **Tiến độ được khôi phục** | Học viên nhìn thấy trạng thái phù hợp với dữ liệu đã được lưu |
+| **Saving** | Request has been sent, without confirmation evidence yet |
+| **Saved successfully** | Service has confirmed data met save conditions per agreed contract |
+| **Save failed** | System determined the operation did not complete successfully |
+| **Unknown outcome** | E.g., timeout: request may have processed, but caller received no confirmation |
+| **Progress restored** | Learner sees state matching the persisted data |
 
-**Không tự đồng nhất timeout với chắc chắn lưu thất bại.** Một request có thể thành công ở máy chủ nhưng phản hồi thất lạc. Cách hiển thị, retry và tránh ghi đè cần được nghiệp vụ và kỹ thuật thảo luận riêng.
+**Do not automatically equate a timeout with definitely failing to save.** A request may succeed on the server while the response is lost. Display, retries, and overwrite protection require separate business and technical discussion.
 
-## 3. Những người cần tham gia trao đổi: Three Amigos
+## 3. Who Needs to Join the Discussion: Three Amigos
 
-Trong BDD, thuật ngữ **Three Amigos** thường diễn tả ba **góc nhìn cộng tác**, không bắt buộc đúng ba người hay ba chức danh:
+In BDD, **Three Amigos** usually denotes three **collaborative perspectives**, not necessarily strictly three individuals or three job titles:
 
-- **Nghiệp vụ/sản phẩm:** Người hiểu vấn đề, giá trị, ưu tiên và quy tắc nghiệp vụ. Có thể là Product Owner, chuyên gia nghiệp vụ hoặc đại diện người dùng.
-- **Phát triển/kỹ thuật:** Người hiểu tính khả thi, kiến trúc, dữ liệu, tích hợp, bảo mật và chi phí thay đổi.
-- **Kiểm thử/chất lượng:** Người chủ động tìm ví dụ phản chứng, trường hợp biên, trạng thái bất thường và cách quan sát kết quả.
+- **Business/product:** Someone understanding the problem, value, priorities, and business rules. Could be the Product Owner, business analyst, or user representative.
+- **Development/engineering:** Someone understanding feasibility, architecture, data, integration, security, and cost of change.
+- **Testing/quality:** Someone proactively seeking counterexamples, boundary cases, abnormal states, and ways to observe outcomes.
 
-Một Developer có thể đưa ra góc nhìn kiểm thử; một người kiểm thử có thể hiểu nghiệp vụ rất sâu. Điều cốt lõi là **không có góc nhìn quan trọng bị vắng mặt**, chứ không phải kiểm đủ ba chức danh trên lịch họp.
+A Developer may contribute a testing perspective; a tester may deeply understand the business domain. The essence is **no critical perspective is missing**, not checking off three job titles on a meeting invite.
 
-### Ví dụ hội thoại ngắn
+### Short Conversation Example
 
-**Product Owner:** “Học viên phải tiếp tục được ở chỗ đã học.”
+**Product Owner:** "Learners must be able to resume right where they left off."
 
-**Developer:** “Nếu ứng dụng gửi yêu cầu lưu nhưng kết nối đứt trước khi nhận phản hồi, chúng ta có thể chưa biết máy chủ đã ghi dữ liệu hay chưa.”
+**Developer:** "If the app sends a save request and the connection drops before receiving a response, we may not know whether the server wrote the data."
 
-**Tester:** “Vậy có được hiện ‘Đã lưu’ ngay khi bấm nút không? Nếu người học đóng trang trong lúc trạng thái chưa chắc chắn thì sao?”
+**Tester:** "Then can we show 'Saved' right when the button is clicked? What if the learner closes the page while status is uncertain?"
 
-**Product Owner:** “Không được khẳng định đã lưu khi chưa có xác nhận. Học viên cần hiểu rằng tiến độ có thể chưa được đồng bộ và có lựa chọn phù hợp để kiểm tra lại.”
+**Product Owner:** "We must not claim it is saved without confirmation. The learner needs to understand progress may not be synced yet and have an appropriate way to check again."
 
-Cuộc trao đổi tạo ra **quy tắc mới và một tình huống kiểm thử**, không chỉ làm rõ từ ngữ. Đây chính là giá trị của BDD trước khi viết nhiều mã.
+The exchange generates **a new rule and a test scenario**, rather than merely polishing wording. That is BDD's value before writing lots of code.
 
-### Cách điều phối một phiên trao đổi hiệu quả
+### How to Facilitate an Effective Discussion Session
 
-1. Chọn **một Product Backlog Item hoặc lát cắt** đủ nhỏ.
-2. Nhắc lại **người dùng và kết quả mong muốn**, tránh bắt đầu bằng giải pháp kỹ thuật.
-3. Đưa ra **một ví dụ bình thường**, rồi những tình huống thay đổi kết quả.
-4. Hỏi “Điều kiện nào làm ví dụ này không còn đúng?”.
-5. Ghi **quy tắc, ví dụ, câu hỏi còn mở và quyết định về phạm vi**.
-6. Kết thúc khi đã đủ hiểu để chọn bước tiếp: làm tiếp, chia nhỏ, hỏi nghiệp vụ, thử kỹ thuật hoặc hoãn hạng mục.
+1. Pick **one Product Backlog Item or slice** that is small enough.
+2. Restate **the user and desired outcome**, avoiding starting with technical solutions.
+3. Walk through **one normal example**, then situations that alter the outcome.
+4. Ask "What condition would make this example no longer true?"
+5. Record **rules, examples, open questions, and scope decisions**.
+6. Finish once understanding suffices to choose the next step: proceed, split, ask the business, run a technical spike, or defer the item.
 
-Không cần biến mỗi buổi Three Amigos thành cuộc họp dài cố định. Nếu mọi người đã hiểu và không có bất định quan trọng, trao đổi có thể rất ngắn. Nếu phát hiện phụ thuộc lớn, việc hữu ích có thể là **một phép thử hoặc quyết định ngoài cuộc họp**, không phải tranh luận thêm về câu chữ.
+Do not turn every Three Amigos session into a rigid, long standing meeting. If everyone already understands and no major uncertainty exists, the conversation can be brief. If a major dependency surfaces, the useful step may be **an experiment or decision outside the meeting**, not further wordsmithing.
 
-## 4. Example Mapping: đưa quy tắc, ví dụ và câu hỏi lên cùng một bàn
+## 4. Example Mapping: Putting Rules, Examples, and Questions on One Table
 
-**Example Mapping** là một kỹ thuật trao đổi nhẹ thường được dùng trong BDD để cấu trúc hiểu biết. Một cách trình bày phổ biến dùng bốn loại thẻ:
+**Example Mapping** is a lightweight conversation technique commonly used in BDD to structure understanding. A common layout uses four card types:
 
-| Loại thẻ | Nội dung | Ví dụ |
+| Card Type | Content | Example |
 | --- | --- | --- |
-| **Story** | Hạng mục hoặc mục tiêu cần trao đổi | “Tiếp tục bài học từ tiến độ đã lưu” |
-| **Rule (quy tắc)** | Điều hệ thống phải tuân theo trong một ngữ cảnh | “Không khẳng định lưu thành công khi chưa có xác nhận” |
-| **Example (ví dụ)** | Một tình huống cụ thể chứng minh quy tắc | “Yêu cầu lưu đang pending → hiển thị đang đồng bộ” |
-| **Question (câu hỏi)** | Điều chưa được quyết định hoặc chưa biết | “Nếu response thất lạc nhưng máy chủ đã lưu, thông báo gì?” |
+| **Story** | Item or goal under discussion | "Resume lesson from saved progress" |
+| **Rule** | Something the system must obey in a context | "Only claim save succeeded once confirmed" |
+| **Example** | A concrete scenario illustrating a rule | "Save request pending → display syncing" |
+| **Question** | Something not yet decided or unknown | "If response is lost yet server saved, what is shown?" |
 
-Không nhất thiết dùng giấy màu hoặc phần mềm chuyên dụng. Có thể viết trên bảng, Markdown hay công cụ cộng tác, miễn dễ nhìn và dễ chỉnh.
+Colored index cards or specialized software are not required. A whiteboard, Markdown, or collaboration tool works fine as long as it is easy to view and edit.
 
-### Example Mapping cho chức năng lưu tiến độ
+### Example Mapping for the Save-Progress Feature
 
 ~~~text
-STORY: Học viên tiếp tục được từ tiến độ đã lưu
+STORY: Learner resumes from saved progress
 
-RULE R1: Chỉ xác nhận lưu thành công khi dịch vụ đã xác nhận
-  EXAMPLE E1: Xác nhận thành công -> hiển thị "Đã lưu"
-  EXAMPLE E2: Chưa nhận xác nhận -> không hiển thị "Đã lưu"
-  EXAMPLE E3: Lưu bị từ chối -> hiển thị trạng thái chưa lưu
+RULE R1: Only confirm save success when service has confirmed
+  EXAMPLE E1: Confirmed success -> display "Saved"
+  EXAMPLE E2: Confirmation not received -> do not display "Saved"
+  EXAMPLE E3: Save rejected -> display unsaved status
 
-RULE R2: Khôi phục theo dữ liệu đã được lưu hợp lệ
-  EXAMPLE E4: Đã lưu bước 4 -> mở lại hiển thị vị trí phù hợp bước 4
-  EXAMPLE E5: Chưa có dữ liệu -> mở theo hành vi mặc định đã thống nhất
+RULE R2: Restore according to validly persisted data
+  EXAMPLE E4: Step 4 saved -> reopening displays position matching step 4
+  EXAMPLE E5: No data -> open per agreed default behavior
 
-QUESTION Q1: Timeout khác lỗi xác nhận như thế nào?
-QUESTION Q2: Dữ liệu cũ từ thiết bị khác có thể ghi đè dữ liệu mới không?
-QUESTION Q3: Nếu học viên chủ động học lại bài cũ thì quy tắc là gì?
+QUESTION Q1: How does a timeout differ from a confirmed failure?
+QUESTION Q2: Can stale data from another device overwrite newer data?
+QUESTION Q3: If a learner intentionally replays an earlier lesson, what is the rule?
 ~~~
 
-**R1 và R2 liên quan nhưng có thể cần các lát cắt khác nhau.** R1 nói về thông báo trạng thái, R2 nói về khôi phục. Q2 và Q3 có thể làm thay đổi thiết kế đồng bộ đa thiết bị. Nhóm không nên ép mọi câu hỏi vào một story chỉ vì chúng đều thuộc “tiến độ học”.
+**R1 and R2 are related yet may warrant different slices.** R1 concerns status messaging; R2 concerns restoration. Q2 and Q3 could change multi-device synchronization design. The team should not cram every question into one story simply because all relate to "study progress."
 
-### Khi nào cần chia story?
+### When Should You Split a Story?
 
-Dấu hiệu:
+Signs:
 
-- Một story chứa nhiều quy tắc ít phụ thuộc nhau và không thể hoàn tất trong thời gian phù hợp.
-- Mỗi quy tắc đòi hỏi đối tượng sử dụng, quyết định hoặc dữ liệu khác nhau.
-- Một câu hỏi chưa rõ có thể thay đổi đáng kể kiến trúc hoặc phạm vi.
-- Một số ví dụ đã đủ rõ để bàn giao có giá trị, phần còn lại cần nghiên cứu thêm.
+- A story contains multiple loosely coupled rules that cannot finish within a reasonable timeframe.
+- Each rule involves different user roles, decisions, or data.
+- An unresolved question could substantially alter architecture or scope.
+- Some examples are already clear enough to deliver value while others require further investigation.
 
-Kết quả của Example Mapping có thể là **tách hạng mục hoặc điều chỉnh thứ tự Product Backlog**, không chỉ tạo thêm kiểm thử.
+The output of Example Mapping can be **splitting items or reordering the Product Backlog**, not solely producing more tests.
 
-## 5. Given–When–Then: cú pháp đơn giản, tư duy phải chính xác
+## 5. Given–When–Then: Simple Syntax, Precise Thinking
 
-**Given–When–Then** là một cấu trúc phổ biến để diễn đạt ví dụ:
+**Given–When–Then** is a common structure for expressing examples:
 
-- **Given (Cho trước):** Bối cảnh hoặc trạng thái cần thiết.
-- **When (Khi):** Hành động hoặc sự kiện làm hành vi được kích hoạt.
-- **Then (Thì):** Kết quả quan sát được hoặc quy tắc cần được thỏa mãn.
+- **Given:** Necessary context or initial state.
+- **When:** Action or event triggering the behavior.
+- **Then:** Observable outcome or rule that must hold.
 
-Đọc thành một câu chuyện dễ hiểu:
+Read as a clear story:
 
-> **Given** học viên đã được xác nhận lưu tiến độ ở bước 4.
+> **Given** the learner has confirmed saved progress at step 4.
 >
-> **When** học viên quay lại bài học với cùng tài khoản.
+> **When** the learner returns to the lesson using the same account.
 >
-> **Then** hệ thống khôi phục tiến độ tương ứng với bước 4.
+> **Then** the system restores progress corresponding to step 4.
 
-### Phân biệt đầu vào, kích hoạt và kết quả
+### Distinguishing Inputs, Triggers, and Outcomes
 
-| Thành phần | Nên mô tả | Tránh lạm dụng |
+| Element | What to Describe | What to Avoid Overusing |
 | --- | --- | --- |
-| **Given** | Dữ liệu và bối cảnh quan trọng đối với quy tắc | Hàng chục thao tác kỹ thuật để khởi tạo database |
-| **When** | Một sự kiện/hành động có ý nghĩa | Mỗi cú click, chờ animation, gọi từng method nội bộ |
-| **Then** | Kết quả có thể quan sát và kiểm chứng | “Hàm private X được gọi ba lần” khi nghiệp vụ không yêu cầu |
+| **Given** | Data and context relevant to the rule | Dozens of technical steps initializing database tables |
+| **When** | A meaningful event/action | Every mouse click, animation wait, internal method call |
+| **Then** | Observable, verifiable outcome | "Private function X was called three times" when business does not require it |
 
-Không phải mọi hành vi đều cần tác nhân người dùng trực tiếp. Một **sự kiện hệ thống** (ví dụ phản hồi xác nhận lưu) cũng có thể là When. Điều quan trọng là **mối liên hệ nguyên nhân–kết quả được phát biểu rõ**.
+Not every behavior needs a direct human actor. A **system event** (such as a save-confirmation response) can also be a When. What matters is stating **the cause-and-effect link clearly**.
 
-### Một kịch bản tốt không cần kể lại tất cả chi tiết giao diện
+### A Good Scenario Does Not Narrate Every UI Detail
 
-Ví dụ chưa tốt:
+Weak example:
 
 ~~~text
-Given tôi mở Chrome
-And tôi nhấp vào nút có CSS selector "#save-button"
-And tôi đợi 1500 mili giây
-When tôi bấm vào phần tử thứ ba trên màn hình
-Then div có class ".success-green" được hiển thị
+Given I open Chrome
+And I click the button with CSS selector "#save-button"
+And I wait 1500 milliseconds
+When I click the third element on screen
+Then a div with class ".success-green" is displayed
 ~~~
 
-Kịch bản quá phụ thuộc DOM, màu sắc và thời gian cố định; dễ vỡ khi đổi UI dù hành vi nghiệp vụ vẫn đúng.
+This scenario is overly tied to DOM, colors, and fixed waits; it breaks easily on UI changes even when business behavior remains right.
 
-Ví dụ rõ hơn:
+Clearer example:
 
 ~~~gherkin
-Scenario: Thông báo khi chưa nhận xác nhận lưu
-  Given học viên đã hoàn thành một bước học
-  And dịch vụ lưu tiến độ chưa xác nhận thành công
-  When học viên xem trạng thái lưu
-  Then hệ thống không thông báo tiến độ đã được lưu thành công
-  And học viên thấy trạng thái đang chờ xác nhận phù hợp
+Scenario: Notification when save confirmation has not arrived
+  Given the learner completed a study step
+  And the progress-save service has not confirmed success
+  When the learner views save status
+  Then the system does not report progress was saved successfully
+  And the learner sees an appropriate pending-confirmation status
 ~~~
 
-Ví dụ thứ hai **độc lập hơn với cách hiện thực**, nhưng vẫn cần cặp phát triển/kiểm thử quyết định cách điều khiển phản hồi dịch vụ để kiểm thử có thể lặp lại.
+The second example is **more independent of implementation**, though the developer/tester pair still must decide how to control service responses so tests remain repeatable.
 
-## 6. Gherkin là ngôn ngữ diễn đạt kịch bản, không phải toàn bộ BDD
+## 6. Gherkin Is a Scenario Notation, Not All of BDD
 
-**Gherkin** là cú pháp văn bản có cấu trúc thường dùng với các công cụ như Cucumber. Các từ khóa phổ biến gồm:
+**Gherkin** is a structured text syntax commonly used with tools like Cucumber. Common keywords include:
 
-- **Feature:** Năng lực hoặc nhóm hành vi được mô tả.
-- **Rule:** Một quy tắc nghiệp vụ cần được thực hiện (khi công cụ hỗ trợ cú pháp này).
-- **Scenario:** Một ví dụ cụ thể.
-- **Given / When / Then:** Bối cảnh, kích hoạt và kết quả.
-- **And / But:** Nối thêm điều kiện cùng vai trò.
-- **Scenario Outline / Examples:** Biểu diễn cùng một mẫu hành vi với nhiều bộ dữ liệu.
-- **Background:** Bối cảnh chung phù hợp cho nhiều kịch bản trong cùng phạm vi.
+- **Feature:** Capability or group of behaviors described.
+- **Rule:** A business rule to satisfy (when tooling supports this keyword).
+- **Scenario:** One concrete example.
+- **Given / When / Then:** Context, trigger, and outcome.
+- **And / But:** Connects additional conditions in the same role.
+- **Scenario Outline / Examples:** Expresses the same behavioral pattern across multiple data sets.
+- **Background:** Shared context applicable to multiple scenarios in the same scope.
 
-Trong các ví dụ sau, ta dùng **từ khóa tiếng Anh** để thuận tiện với nhiều bộ công cụ Gherkin; **nội dung từng bước bằng tiếng Việt**. Việc dùng từ khóa theo ngôn ngữ khác tùy hỗ trợ và cấu hình của công cụ. Không cần Gherkin để thực hành BDD: một bảng ví dụ rõ ràng cũng có thể hỗ trợ hội thoại rất tốt.
+In the examples below, **English keywords** are used to match standard Gherkin tooling. Using localized keywords depends on tool support and configuration. Gherkin is not required to practice BDD: a clear table of examples can support conversations very effectively.
 
-### Feature và các kịch bản đầu tiên
+### Feature and Initial Scenarios
 
 ~~~gherkin
-Feature: Thông báo trạng thái lưu tiến độ học
-  Để không hiểu nhầm rằng tiến độ đã được bảo toàn
-  Là một học viên đang học dở
-  Tôi muốn biết khi nào việc lưu thực sự thành công
+Feature: Study progress save status notification
+  In order not to mistakenly think progress is preserved
+  As an in-progress learner
+  I want to know when saving actually succeeds
 
-  Scenario: Dịch vụ xác nhận lưu thành công
-    Given học viên đã hoàn thành bước 4 của bài học
-    And dịch vụ xác nhận tiến độ bước 4 đã được lưu
-    When học viên kiểm tra trạng thái lưu
-    Then học viên thấy thông báo "Đã lưu tiến độ"
+  Scenario: Service confirms save succeeded
+    Given the learner completed step 4 of the lesson
+    And the service confirmed step 4 progress was saved
+    When the learner checks save status
+    Then the learner sees the message "Progress saved"
 
-  Scenario: Chưa nhận được xác nhận
-    Given học viên đã hoàn thành bước 4 của bài học
-    And dịch vụ chưa xác nhận tiến độ được lưu
-    When học viên kiểm tra trạng thái lưu
-    Then học viên không thấy thông báo "Đã lưu tiến độ"
-    And học viên được thông báo việc lưu chưa được xác nhận
+  Scenario: Confirmation not yet received
+    Given the learner completed step 4 of the lesson
+    And the service has not confirmed progress was saved
+    When the learner checks save status
+    Then the learner does not see the message "Progress saved"
+    And the learner is informed the save is not yet confirmed
 
-  Scenario: Dịch vụ từ chối lưu
-    Given học viên đã hoàn thành bước 4 của bài học
-    And dịch vụ xác nhận thao tác lưu không thành công
-    When học viên kiểm tra trạng thái lưu
-    Then học viên được thông báo chưa thể lưu tiến độ
-    And hệ thống không khẳng định dữ liệu đã được bảo toàn
+  Scenario: Service rejects save
+    Given the learner completed step 4 of the lesson
+    And the service confirmed the save operation failed
+    When the learner checks save status
+    Then the learner is informed progress could not be saved yet
+    And the system does not claim data has been preserved
 ~~~
 
-Các kịch bản này mô tả **hành vi quan sát được**. Chúng chưa tự giải thích cách máy chủ phát trạng thái xác nhận; nhóm cần làm rõ hợp đồng API và các kiểm thử tích hợp riêng.
+These scenarios describe **observable behavior**. They do not themselves explain how the server emits confirmation states; the team must separately clarify API contracts and integration tests.
 
-### Kịch bản được chọn cần minh họa quy tắc, không lập lại mọi biến thể
+### Chosen Scenarios Should Illustrate Rules, Not Repeat Every Variant
 
-Nếu có 200 giá trị đầu vào nhưng chỉ ba nhóm kết quả nghiệp vụ, viết 200 kịch bản gần giống nhau có thể làm đặc tả khó đọc. Hãy chọn các trường hợp **đại diện, biên, ngoại lệ và rủi ro cao**. Những tổ hợp dữ liệu kỹ thuật bổ sung có thể kiểm tra bằng unit test hoặc kiểm thử dữ liệu theo lớp thích hợp.
+If there are 200 input values yielding only three business outcome groups, writing 200 nearly identical scenarios makes specifications hard to read. Select **representative, boundary, exception, and high-risk** cases. Extra technical data combinations can be checked using unit tests or appropriate data-driven tests.
 
-## 7. Scenario Outline và bảng ví dụ
+## 7. Scenario Outline and Example Tables
 
-**Scenario Outline** hữu ích khi **cùng một quy tắc** được kiểm tra với vài giá trị khác nhau. Ví dụ:
+**Scenario Outline** is helpful when **the same rule** is tested across several distinct values. Example:
 
 ~~~gherkin
-Feature: Hiển thị trạng thái lưu tiến độ
+Feature: Displaying progress save status
 
-  Scenario Outline: Thông điệp phản ánh kết quả lưu
-    Given dịch vụ lưu tiến độ có trạng thái "<trang_thai>"
-    When học viên xem thông điệp lưu
-    Then thông điệp hiển thị là "<thong_diep>"
+  Scenario Outline: Message reflects save outcome
+    Given the progress-save service has status "<status>"
+    When the learner views the save message
+    Then the displayed message is "<message>"
 
     Examples:
-      | trang_thai | thong_diep                         |
-      | CONFIRMED  | Đã lưu tiến độ                    |
-      | PENDING    | Đang đồng bộ, chưa xác nhận lưu   |
-      | REJECTED   | Chưa thể lưu tiến độ              |
+      | status    | message                               |
+      | CONFIRMED | Progress saved                        |
+      | PENDING   | Syncing, save not yet confirmed       |
+      | REJECTED  | Unable to save progress               |
 ~~~
 
-Đây là một **bảng ví dụ minh họa hợp đồng hiển thị**, không phải tuyên bố rằng mọi trạng thái lưu của hệ thống thực chỉ có ba giá trị này. Trong thực tế, nhóm cần làm rõ timeout, lỗi xác thực, yêu cầu bị hủy hoặc cập nhật đến muộn.
+This is an **illustrative table of a display contract**, not a claim that the real system only has these three statuses. In reality, the team must clarify timeouts, authentication errors, cancelled requests, or late updates.
 
-### Khi nào không nên dùng Scenario Outline?
+### When Not to Use Scenario Outline?
 
-Không nên gộp những hành vi có **quy tắc và lý do khác nhau** vào một bảng khổng lồ chỉ để giảm số dòng. Ví dụ xác thực quyền truy cập, xử lý xung đột tiến độ và nội dung thông báo có thể cần **những ví dụ độc lập**, vì mỗi nhóm giải thích một quyết định nghiệp vụ khác nhau.
+Do not merge behaviors with **different rules and reasons** into one giant table just to save lines. For example, access-permission validation, progress-conflict resolution, and status messaging may need **separate examples**, because each group explains a distinct business decision.
 
-### Một số kỹ thuật chọn ví dụ
+### Selected Example-Selection Techniques
 
-| Kỹ thuật | Câu hỏi | Ví dụ |
+| Technique | Question | Example |
 | --- | --- | --- |
-| **Phân lớp tương đương** | Những đầu vào nào dẫn đến cùng quy tắc? | CONFIRMED, PENDING, REJECTED |
-| **Giá trị biên** | Ở ranh giới nào kết quả đổi? | Hoàn thành bước cuối cùng so với chưa hoàn thành |
-| **Chuyển trạng thái** | Hệ thống có thể chuyển từ trạng thái nào sang trạng thái nào? | PENDING → CONFIRMED, PENDING → REJECTED |
-| **Ngoại lệ** | Khi không có quyền hoặc dữ liệu không hợp lệ thì sao? | Học viên truy cập tiến độ của người khác |
-| **Trình tự sự kiện** | Điều gì xảy ra nếu sự kiện đến muộn hoặc lặp? | Xác nhận của yêu cầu cũ đến sau yêu cầu mới |
-| **Ví dụ phản chứng** | Tình huống nào chứng minh quy tắc hiện tại sai? | UI báo thành công ngay khi chỉ mới gửi request |
+| **Equivalence partitioning** | Which inputs lead to the same rule? | CONFIRMED, PENDING, REJECTED |
+| **Boundary values** | At which threshold does the outcome change? | Completing the final step vs. not yet completing it |
+| **State transitions** | From which state to which state can the system move? | PENDING → CONFIRMED, PENDING → REJECTED |
+| **Exceptions** | What if unauthorized or invalid data occurs? | Learner accesses another person's progress |
+| **Event ordering** | What happens if events arrive late or repeat? | Confirmation of an older request arrives after a newer request |
+| **Counterexamples** | Which scenario proves the current rule wrong? | UI shows success right after merely sending the request |
 
-Không cần dùng tất cả kỹ thuật trong mỗi story. Hãy ưu tiên những ví dụ có **khả năng thay đổi thiết kế, độ tin cậy hoặc quyết định sản phẩm**.
+There is no need to apply every technique to every story. Prioritize examples with **potential to change design, reliability, or product decisions**.
 
-## 8. Từ quy tắc nghiệp vụ đến dữ liệu thử đáng tin cậy
+## 8. From Business Rules to Reliable Test Data
 
-Một ví dụ đúng về ngữ nghĩa vẫn có thể trở thành kiểm thử không ổn định nếu **dữ liệu thử hoặc thời điểm quan sát** không được kiểm soát.
+A semantically right example can still turn into an unstable test if **test data or observation timing** is uncontrolled.
 
-### Dữ liệu cần có ý nghĩa nghiệp vụ
+### Data Needs Business Meaning
 
-Ví dụ:
+Example:
 
 ~~~text
-Học viên: H1, đang đăng nhập hợp lệ
-Bài học: L1
-Tiến độ đã xác nhận trước đó: bước 3
-Hành động: hoàn thành bước 4
-Kết quả dịch vụ lưu:
-  Chưa xác nhận -> PENDING
-  Đã xác nhận lưu bước 4 -> CONFIRMED
-Kết quả mong đợi:
-  Chỉ sau xác nhận mới hiển thị "Đã lưu tiến độ".
+Learner: H1, validly logged in
+Lesson: L1
+Previously confirmed progress: step 3
+Action: complete step 4
+Save service result:
+  Not yet confirmed -> PENDING
+  Confirmed step 4 saved -> CONFIRMED
+Expected outcome:
+  Display "Progress saved" only after confirmation.
 ~~~
 
-Nếu API chỉ nhận request nhưng chưa ghi dữ liệu, nhóm **không được mô phỏng trạng thái CONFIRMED** rồi dùng kiểm thử UI để tuyên bố toàn bộ luồng lưu là đúng. Kiểm thử UI có thể kiểm tra thông điệp; kiểm thử tích hợp phải kiểm chứng ngữ nghĩa xác nhận và việc khôi phục.
+If the API merely accepts the request without persisting data, the team **must not simulate CONFIRMED** and use UI tests to claim the entire save flow works. UI tests can verify messaging; integration tests must verify confirmation semantics and restoration.
 
-### Những nguồn kiểm thử không ổn định
+### Sources of Unstable Tests
 
-- Phụ thuộc trực tiếp vào môi trường dùng chung đang thay đổi.
-- Dùng dữ liệu thật không được kiểm soát hoặc dữ liệu cá nhân nhạy cảm.
-- Giả định thao tác mạng hoàn tất trong một khoảng chờ cố định.
-- Dùng thứ tự thực thi test để chuẩn bị trạng thái của test sau.
-- Không làm sạch dữ liệu, khiến chạy lại ra kết quả khác.
-- Mô phỏng toàn bộ hệ thống tới mức không còn kiểm chứng tích hợp thực tế.
+- Direct reliance on a changing shared environment.
+- Using uncontrolled real data or sensitive personal data.
+- Assuming network operations finish within a fixed wait duration.
+- Relying on test execution order to prepare state for a subsequent test.
+- Failing to clean up data, causing reruns to yield different results.
+- Mocking the entire system to the point real integration is no longer verified.
 
-**Giải pháp:** Thiết lập dữ liệu thử độc lập, sử dụng clock/stub/fake có kiểm soát khi hợp lý, tạo cơ chế chờ theo điều kiện quan sát được và có những kiểm thử tích hợp với thành phần thực tại các ranh giới quan trọng.
+**Solution:** Establish independent test data, use controlled clocks/stubs/fakes where sensible, wait on observable conditions, and maintain integration tests with real components at critical boundaries.
 
-### BDD không cho phép bỏ ràng buộc an toàn
+### BDD Does Not Permit Bypassing Safety Constraints
 
-Khi kịch bản liên quan tài khoản học viên, không được dùng dữ liệu thật không có quyền hoặc bỏ qua xác thực để “test dễ hơn”. Nên dùng **dữ liệu tổng hợp, tài khoản thử, quyền tối thiểu** và kiểm tra điều kiện bảo vệ dữ liệu theo quy định.
+When scenarios involve learner accounts, do not use unauthorized real data or bypass authentication to "make testing easier." Use **synthetic data, test accounts, least privilege**, and verify data-protection conditions per policy.
 
-## 9. Khi nhiều ví dụ liên quan nhau: trạng thái và chuỗi sự kiện
+## 9. When Multiple Examples Relate: States and Event Sequences
 
-Những hệ thống bất đồng bộ thường có quy tắc phức tạp hơn một đầu vào đơn.
+Asynchronous systems often have rules more complex than a single input.
 
-### Một sơ đồ trạng thái minh họa
+### An Illustrative State Diagram
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Idle
-    Idle --> Pending: Học viên hoàn thành bước
-    Pending --> Confirmed: Nhận xác nhận lưu hợp lệ
-    Pending --> Rejected: Nhận kết quả từ chối lưu
-    Pending --> Unknown: Hết thời gian chờ nhưng chưa biết kết quả
-    Unknown --> Confirmed: Kiểm tra thấy đã lưu
-    Unknown --> Rejected: Xác minh chắc chắn chưa lưu
-    Confirmed --> Pending: Có thay đổi tiến độ mới
-    Rejected --> Pending: Thử lưu lại theo chính sách
+    Idle --> Pending: Learner completes step
+    Pending --> Confirmed: Valid save confirmation received
+    Pending --> Rejected: Save rejection result received
+    Pending --> Unknown: Wait timed out without known result
+    Unknown --> Confirmed: Check shows already saved
+    Unknown --> Rejected: Confirmed definitely not saved
+    Confirmed --> Pending: New progress change occurs
+    Rejected --> Pending: Retry save per policy
 ~~~
 
-**Sơ đồ chỉ là một mô hình ví dụ**, không phải máy trạng thái chuẩn cho mọi ứng dụng. Nhóm cần xác nhận liệu “Unknown” có phải trạng thái nghiệp vụ cần hiển thị, hệ thống kiểm tra lại ra sao và khi nào được phép thử lại.
+**The diagram is only an example model**, not a standard state machine for every application. The team must confirm whether "Unknown" is a business state to display, how the system rechecks, and when retries are allowed.
 
-### Ba tình huống nên tách để thảo luận
+### Three Scenarios Worth Separating for Discussion
 
-1. **Mất phản hồi:** Server đã lưu nhưng client không biết. Không được mặc định “thất bại” nếu chưa có bằng chứng.
-2. **Yêu cầu lặp:** Người học bấm lưu nhiều lần hoặc client retry. Hệ thống cần quy tắc chống tác động lặp ngoài ý muốn, thường liên quan idempotency.
-3. **Phản hồi cũ đến muộn:** Yêu cầu lưu tiến độ cũ hoàn tất sau yêu cầu mới. Cần quyết định thế nào là cập nhật hợp lệ; không tự mặc định “lấy số bước lớn nhất” nếu người học có thể chủ động học lại.
+1. **Lost response:** Server saved, yet client does not know. Must not assume "failed" without evidence.
+2. **Duplicate requests:** Learner clicks save multiple times or client retries. System needs rules preventing unintended duplicate effects, often involving idempotency.
+3. **Late stale response:** An older progress-save request finishes after a newer one. Must decide what constitutes a valid update; do not blindly assume "take the highest step number" if learners can intentionally revisit earlier lessons.
 
-Những câu hỏi này có thể là **hạng mục riêng hoặc spike kỹ thuật** trước khi mở rộng đa thiết bị. BDD giúp làm lộ rủi ro sớm, không bảo đảm mọi bài toán khó đều được giải bằng vài dòng Gherkin.
+These questions may merit **separate items or technical spikes** before expanding to multi-device support. BDD surfaces risks early; it does not guarantee every hard problem is solved with a few lines of Gherkin.
 
-## 10. Tự động hóa ví dụ: chọn đúng lớp kiểm chứng
+## 10. Automating Examples: Choosing the Right Verification Layer
 
-Trong thực tế, tự động hóa kiểm thử BDD có thể diễn ra ở **nhiều lớp**:
+In practice, automating BDD checks can happen across **multiple layers**:
 
-| Lớp | Ví dụ cần chứng minh | Lợi ích | Giới hạn |
+| Layer | Example to Prove | Benefit | Limitation |
 | --- | --- | --- | --- |
-| **Domain / unit** | Với PENDING, không được tạo thông điệp “Đã lưu” | Nhanh, ít phụ thuộc, dễ xác định lỗi | Không chứng minh API đã lưu dữ liệu thật |
-| **Service / API** | Gửi yêu cầu lưu, đọc lại tiến độ theo hợp đồng | Kiểm chứng luồng dịch vụ và dữ liệu | Chưa chứng minh hiển thị và thao tác người dùng |
-| **Contract** | Client/server thống nhất trạng thái và ý nghĩa response | Phát hiện hợp đồng không tương thích | Không tự xác nhận kết quả nghiệp vụ end-to-end |
-| **UI / end-to-end** | Học viên thao tác và nhìn đúng trạng thái khôi phục | Gần hành trình sử dụng thực tế | Thường chậm và dễ phụ thuộc môi trường |
-| **Quan sát sau phát hành** | Học viên có ít mất tiến độ và ít hiểu nhầm hơn không? | Kiểm tra giá trị thực, độ tin cậy trong vận hành | Không thay thế kiểm thử trước phát hành |
+| **Domain / unit** | With PENDING, never produce "Saved" message | Fast, few dependencies, easy to localize errors | Does not prove API actually saved real data |
+| **Service / API** | Send save request, read progress back per contract | Verifies service and data flow | Does not prove UI display or user interaction |
+| **Contract** | Client/server agree on statuses and response semantics | Catches incompatible contracts | Does not verify entire end-to-end journey |
+| **UI / end-to-end** | Learner interacts and sees accurate restored status | Close to actual user journey | Often slow and sensitive to environment |
+| **Post-release observation** | Do learners lose progress and get confused less often? | Checks real value and operational reliability | Does not replace pre-release testing |
 
-**Không phải kịch bản nghiệp vụ nào cũng cần chạy qua trình duyệt.** Nếu một quy tắc có thể được kiểm chứng ở domain/service với tín hiệu rõ, chạy toàn bộ qua UI có thể làm tăng chi phí, thời gian chờ và test flakiness. Những hành trình trọng yếu vẫn cần một số kiểm chứng end-to-end có chọn lọc.
+**Not every business scenario needs to run through a browser.** If a rule can be verified at domain/service level with clear signals, running everything through the UI raises cost, wait time, and test flakiness. Critical journeys still warrant selective end-to-end verification.
 
-### Ví dụ Java/JUnit: kiểm chứng quy tắc hiển thị
+### Java/JUnit Example: Verifying Display Rules
 
-Ta dùng một hàm thuần nhỏ để minh họa một quy tắc đã thống nhất. **Mã chỉ mô tả cách hiển thị trạng thái**, không triển khai cơ chế lưu dữ liệu thật.
+We use a small pure function to illustrate an agreed rule. **The code only models status display**, without implementing real persistence.
 
 ~~~java
 enum SaveState {
@@ -416,15 +416,15 @@ final class SaveStatusText {
 
     static String from(SaveState state) {
         return switch (state) {
-            case CONFIRMED -> "Đã lưu tiến độ";
-            case PENDING -> "Đang đồng bộ, chưa xác nhận lưu";
-            case REJECTED -> "Chưa thể lưu tiến độ";
+            case CONFIRMED -> "Progress saved";
+            case PENDING -> "Syncing, save not yet confirmed";
+            case REJECTED -> "Unable to save progress";
         };
     }
 }
 ~~~
 
-Kiểm thử tương ứng bằng JUnit Jupiter:
+Corresponding tests in JUnit Jupiter:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -434,7 +434,7 @@ class SaveStatusTextTest {
     @Test
     void pendingMustNotClaimSaved() {
         assertEquals(
-            "Đang đồng bộ, chưa xác nhận lưu",
+            "Syncing, save not yet confirmed",
             SaveStatusText.from(SaveState.PENDING)
         );
     }
@@ -442,7 +442,7 @@ class SaveStatusTextTest {
     @Test
     void confirmedCanBeShownAsSaved() {
         assertEquals(
-            "Đã lưu tiến độ",
+            "Progress saved",
             SaveStatusText.from(SaveState.CONFIRMED)
         );
     }
@@ -450,343 +450,343 @@ class SaveStatusTextTest {
     @Test
     void rejectedMustNotClaimSaved() {
         assertEquals(
-            "Chưa thể lưu tiến độ",
+            "Unable to save progress",
             SaveStatusText.from(SaveState.REJECTED)
         );
     }
 }
 ~~~
 
-Ví dụ dùng **switch expression của Java hiện đại** và cú pháp JUnit 5. Để chạy thật cần có dự án Java, dependency JUnit phù hợp và cấu hình test. Kiểm thử xanh chỉ chứng minh **hàm chuyển trạng thái theo đầu vào đã cho**; một kiểm thử tích hợp cần xác minh dịch vụ chỉ phát CONFIRMED theo quy tắc lưu thực.
+The example uses **modern Java switch expressions** and JUnit 5 syntax. Running it requires a Java project, appropriate JUnit dependencies, and test configuration. Green tests only prove **the state-mapping function for given inputs**; an integration test must verify the service emits CONFIRMED only per real persistence rules.
 
-### Gherkin và step definitions
+### Gherkin and Step Definitions
 
-Trong công cụ như Cucumber, mỗi bước Gherkin được **liên kết với mã thực thi (step definition)**. Đoạn mã này có thể chuẩn bị dữ liệu, gọi hệ thống và kiểm tra kết quả. Nên tránh:
+In tools like Cucumber, each Gherkin step is **bound to executable code (step definitions)**. That code can prepare data, invoke the system, and assert outcomes. Avoid:
 
-- Viết step definition chỉ in ra “pass” mà không kiểm chứng hành vi.
-- Nhét toàn bộ nghiệp vụ vào mã bước Gherkin khiến người kỹ thuật không thể tái sử dụng.
-- Tạo một bước chung quá mơ hồ (“hệ thống hoạt động đúng”) che giấu điều được quan sát.
-- Dùng mỗi bước để thao tác từng phần tử DOM thay vì nói ngôn ngữ nghiệp vụ.
+- Writing step definitions that merely print "pass" without verifying behavior.
+- Stuffing all business logic into Gherkin step code so engineers cannot reuse it.
+- Creating overly vague generic steps ("the system works properly") that hide what is observed.
+- Using each step to manipulate individual DOM elements instead of speaking business language.
 
-**Đặc tả có thể thực thi phải kiểm chứng đúng hành vi**; số dòng Gherkin không tự bảo đảm điều đó.
+**Executable specifications must verify real behavior**; line counts of Gherkin do not guarantee that on their own.
 
-## 11. BDD, TDD và ATDD: liên quan nhưng không đồng nhất
+## 11. BDD, TDD, and ATDD: Related but Not Identical
 
-| Cách tiếp cận | Điểm nhấn | Một dạng câu hỏi |
+| Approach | Emphasis | Typical Question |
 | --- | --- | --- |
-| **BDD** | Cùng khám phá và diễn đạt hành vi có ý nghĩa bằng ví dụ, có thể tự động kiểm chứng | “Trong tình huống này, người học phải quan sát điều gì?” |
-| **TDD** | Chu trình phát triển test-first ở mức kỹ thuật, thường Red–Green–Refactor | “Kiểm thử nhỏ nhất nào dẫn ta tới thiết kế và hành vi đúng?” |
-| **ATDD (Acceptance Test-Driven Development)** | Đồng thuận tiêu chí chấp nhận và kiểm thử trước hoặc song hành với triển khai | “Làm sao biết hạng mục đáp ứng kỳ vọng chấp nhận?” |
-| **Specification by Example** | Sử dụng các ví dụ cụ thể để tạo và duy trì đặc tả chung | “Ví dụ nào làm sáng tỏ quy tắc, ngoại lệ và phạm vi?” |
+| **BDD** | Collaboratively discovering and expressing meaningful behavior via examples, optionally automated | "In this situation, what must the learner observe?" |
+| **TDD** | Technical test-first development cycle, typically Red–Green–Refactor | "What smallest test guides us to the right design and behavior?" |
+| **ATDD (Acceptance Test-Driven Development)** | Agreeing on acceptance criteria and tests before or alongside implementation | "How do we know the item meets acceptance expectations?" |
+| **Specification by Example** | Using concrete examples to create and maintain shared specifications | "Which examples clarify rules, exceptions, and scope?" |
 
-Các cách tiếp cận **có phần giao nhau**. Một nhóm có thể dùng BDD để làm rõ hành vi, viết tiêu chí chấp nhận theo ATDD, rồi dùng TDD để phát triển hàm hoặc dịch vụ bảo vệ hành vi ấy. Không cần tranh luận một kịch bản “thuộc phương pháp nào” nhiều hơn giá trị của nó cho việc ra quyết định.
+These approaches **overlap**. A team may use BDD to clarify behavior, write acceptance criteria via ATDD, and use TDD to develop functions or services upholding those behaviors. Do not debate "which method a scenario belongs to" more than its value for decision-making.
 
-### BDD không đồng nghĩa “viết Gherkin trước rồi thôi”
+### BDD Does Not Mean "Just Write Gherkin First"
 
-Nếu Product Owner không tham gia làm rõ quy tắc, Developer suy đoán kết quả, tester tự động hóa và mọi người chỉ nhìn báo cáo xanh, nhóm có thể có **nhiều test BDD nhưng ít hiểu biết chung**.
+If the Product Owner does not help clarify rules, Developers guess outcomes, testers automate, and everyone only watches green reports, the team can have **many BDD tests yet little shared understanding**.
 
-Ngược lại, một nhóm có thể thực hành BDD hiệu quả bằng các bảng ví dụ và cuộc trao đổi rõ ràng dù chưa triển khai Cucumber. Tự động hóa thích hợp sẽ làm quy tắc được kiểm tra lặp lại, nhưng **không quyết định bản chất cuộc trao đổi**.
+Conversely, a team can practice BDD effectively using example tables and clear discussions even without adopting Cucumber. Proper automation keeps rules checked repeatably, yet **does not define the essence of the conversation**.
 
-## 12. Acceptance criteria, Definition of Done và ví dụ BDD
+## 12. Acceptance Criteria, Definition of Done, and BDD Examples
 
-Ba khái niệm bổ trợ nhau nhưng không thay thế nhau.
+Three concepts complement each other without replacing one another.
 
-| Khái niệm | Trả lời | Ví dụ |
+| Concept | Answers | Example |
 | --- | --- | --- |
-| **Acceptance criteria** | Hành vi hoặc điều kiện riêng của Product Backlog Item là gì? | “Khi dịch vụ chưa xác nhận lưu, không hiển thị trạng thái đã lưu thành công.” |
-| **Ví dụ BDD** | Một tình huống cụ thể minh họa quy tắc và kết quả | “Học viên hoàn thành bước 4; phản hồi lưu còn pending; UI hiển thị đang đồng bộ.” |
-| **Definition of Done (Scrum)** | Increment phải đáp ứng tiêu chuẩn chất lượng nào để được coi hoàn thành? | Kiểm thử phù hợp, tích hợp, tuân thủ kiểm soát dữ liệu và chất lượng theo tiêu chuẩn nhóm/tổ chức |
+| **Acceptance criteria** | What are the specific behaviors or conditions of a Product Backlog Item? | "When the service has not confirmed saving, do not display a saved-successfully status." |
+| **BDD example** | A concrete situation illustrating a rule and outcome | "Learner completes step 4; save response still pending; UI shows syncing." |
+| **Definition of Done (Scrum)** | What quality standard must an Increment meet to be considered complete? | Appropriate tests, integration, data controls, and quality meeting team/org standards |
 
-Một Product Backlog Item có thể đáp ứng ba kịch bản BDD nhưng **chưa đạt Definition of Done** nếu chưa kiểm thử tích hợp thiết yếu hoặc chưa đáp ứng tiêu chuẩn bảo mật. Ngược lại, một quy trình kỹ thuật tốt không bảo đảm nhóm đã chọn **đúng hành vi đem lại giá trị**.
+A Product Backlog Item can pass three BDD scenarios yet **still fail the Definition of Done** if essential integration tests or security standards are unmet. Conversely, a clean technical pipeline does not guarantee the team chose **the right value-creating behavior**.
 
-### Có cần “Definition of Ready” không?
+### Is a "Definition of Ready" Needed?
 
-Một số nhóm dùng những tiêu chí làm rõ PBI trước khi chọn làm, nhưng **Definition of Ready không phải commitment chính thức của Scrum Guide**. BDD và Example Mapping giúp nhóm đánh giá mức hiểu biết và bất định, không nên bị biến thành cổng phê duyệt cứng khiến mọi học hỏi phải hoàn tất trước Sprint.
+Some teams use criteria to refine PBIs before selecting them, yet **Definition of Ready is not an official commitment of the Scrum Guide**. BDD and Example Mapping help the team assess understanding and uncertainty; they should not become rigid approval gates forcing all learning to happen before the Sprint.
 
-### Ví dụ chấp nhận không phải hợp đồng bất biến
+### Acceptance Examples Are Not Immutable Contracts
 
-Khi người dùng hoặc nhóm tìm được bằng chứng mới, Product Owner và Developers có thể trao đổi, điều chỉnh phạm vi hoặc ví dụ phù hợp. Những thay đổi cần **minh bạch, giải thích lý do và bảo vệ mục tiêu chung**, không âm thầm sửa kiểm thử chỉ để hệ thống xanh.
+When users or the team uncover new evidence, the Product Owner and Developers can discuss and adjust scope or examples appropriately. Changes must be **transparent, explain their rationale, and protect shared goals**, never silently tweaking tests just to make the build green.
 
-## 13. Những giới hạn của BDD và trách nhiệm kiểm chứng bổ sung
+## 13. Limitations of BDD and Additional Verification Responsibilities
 
-BDD giúp mô tả hành vi nhưng **không tự bao phủ mọi thuộc tính chất lượng**:
+BDD helps describe behavior, yet **does not automatically cover every quality attribute**:
 
-- **Hiệu năng:** Thời gian phản hồi khi nhiều học viên học đồng thời.
-- **Bảo mật:** Chỉ đúng tài khoản có quyền mới xem hoặc thay đổi tiến độ.
-- **Khả năng phục hồi:** Dịch vụ tiếp tục hoặc khôi phục sau lỗi hạ tầng.
-- **Khả năng tiếp cận:** Thông báo trạng thái có thể được người dùng dùng công nghệ hỗ trợ nhận biết.
-- **Tính nhất quán dữ liệu:** Không ghi đè tiến độ sai khi có nhiều cập nhật.
-- **Khả năng quan sát:** Có log, metric và tín hiệu để phát hiện lỗi thật.
-- **Quy định/tuân thủ:** Dữ liệu cá nhân được xử lý theo chính sách thích hợp.
+- **Performance:** Response times when many learners study concurrently.
+- **Security:** Only authorized accounts may view or modify progress.
+- **Resilience:** Service continues or recovers after infrastructure failures.
+- **Accessibility:** Status notices can be perceived by users relying on assistive technologies.
+- **Data consistency:** Progress is not overwritten wrongly under multiple updates.
+- **Observability:** Logs, metrics, and signals exist to catch real errors.
+- **Regulation/compliance:** Personal data is processed per applicable policy.
 
-Một số điều kiện có thể được nêu bằng ví dụ BDD, nhưng thường cần **kiểm thử chuyên biệt, phân tích rủi ro, quan sát vận hành và chính sách kỹ thuật**. Không nên ép mọi yêu cầu phi chức năng vào một kịch bản Gherkin dài.
+Some conditions can be framed as BDD examples, yet generally require **specialized testing, risk analysis, operational observability, and engineering policies**. Do not cram every non-functional requirement into a long Gherkin scenario.
 
-### Ghi rõ giới hạn phạm vi ví dụ
+### Explicitly Document Example Scope Boundaries
 
-Ví dụ “khôi phục tiến độ sau tải lại trên cùng thiết bị” **không tự chứng minh** “đồng bộ offline trên mọi thiết bị”. Khi chưa có quy tắc cho dữ liệu xung đột, hãy ghi là **câu hỏi mở** thay vì dùng kết quả mặc định của code để lấp chỗ trống.
+An example "restore progress after reload on the same device" **does not prove** "offline sync across all devices." When conflict-resolution rules do not yet exist, record them as **open questions** instead of letting default code behavior fill the gap.
 
-### Kịch bản xanh chưa chứng minh outcome
+### Green Scenarios Do Not Prove Outcomes
 
-Ngay cả khi mọi kiểm thử chấp nhận đều đạt, người học vẫn có thể khó hiểu từ “đang đồng bộ”. Cần quan sát phản hồi và hành vi sử dụng thật; BDD cung cấp một **vòng phản hồi về tính đúng**, không thay thế hoàn toàn **vòng phản hồi về giá trị**.
+Even when all acceptance tests pass, learners might still misunderstand the phrase "syncing." Real feedback and usage behavior must be observed; BDD provides a **feedback loop on correctness**, not a full substitute for **the feedback loop on value**.
 
-## 14. Tình huống xuyên suốt: làm rõ chức năng tiến độ qua ba vòng BDD
+## 14. End-to-End Scenario: Clarifying the Progress Feature Across Three BDD Cycles
 
-**Bối cảnh giả định:** Nền tảng học trực tuyến nhận phản ánh người học mất tiến độ hoặc hiểu lầm đã lưu thành công. Product Goal là giúp học viên tiếp tục học đáng tin cậy. Product Owner chọn một lát cắt nhỏ: thông báo đúng trạng thái lưu và khôi phục tiến độ đã xác nhận trên cùng tài khoản, trong phạm vi có kết nối.
+**Hypothetical context:** An online learning platform receives reports of learners losing progress or mistakenly believing saves succeeded. The Product Goal is helping learners resume study reliably. The Product Owner picks a small slice: accurately reporting save status and restoring confirmed progress on the same account when online.
 
-### Vòng 1 — Khám phá nhu cầu thực
+### Cycle 1 — Discovering the Real Need
 
-Một yêu cầu ban đầu:
+An initial request:
 
-> “Bổ sung thông báo lưu tiến độ khi học viên hoàn thành bước.”
+> "Add a save-progress notification when the learner finishes a step."
 
-Nhóm thảo luận và ghi:
+The team discusses and records:
 
-| Phát hiện | Loại | Tác động |
+| Finding | Type | Impact |
 | --- | --- | --- |
-| Học viên chỉ cần tin rằng phần đã hoàn thành sẽ không mất | **Mục tiêu** | Tập trung tính đáng tin cậy, không chỉ giao diện đẹp |
-| UI đang báo thành công khi request vừa được gửi | **Giả định sai có rủi ro** | Cần phân biệt gửi yêu cầu và xác nhận lưu |
-| Dịch vụ có thể trả phản hồi trễ | **Bất định kỹ thuật** | Cần làm rõ trạng thái chưa xác nhận |
-| Học viên muốn được biết khi nào nên thử lại | **Nhu cầu** | Thiết kế thông điệp và hành động phù hợp |
-| Quy tắc đồng bộ đa thiết bị chưa rõ | **Câu hỏi ngoài lát cắt đầu** | Ghi nhận và xem xét riêng |
+| Learners only need confidence finished work won't be lost | **Goal** | Focus on reliability, not just pretty UI |
+| UI currently reports success right when the request is sent | **Risky wrong assumption** | Must distinguish sending a request from save confirmation |
+| Service may respond slowly | **Technical uncertainty** | Need to clarify unconfirmed state |
+| Learners want to know when to retry | **Need** | Design clear messaging and appropriate actions |
+| Multi-device sync rules unclear | **Out-of-first-slice question** | Record and review separately |
 
-Đầu ra quan trọng không phải số lượng tài liệu mà là **một quy tắc được thống nhất**:
+The most important output is not document count, but **an agreed rule**:
 
-> Chỉ được khẳng định “Đã lưu” khi hệ thống đã có xác nhận lưu hợp lệ; khi chưa biết kết quả phải thông báo trung thực, không giả định thành công.
+> Only state "Saved" once the system has valid save confirmation; when outcome is unknown, communicate honestly without assuming success.
 
-### Vòng 2 — Diễn đạt ví dụ và chia nhỏ
+### Cycle 2 — Formulating Examples and Splitting
 
-Nhóm xây ba ví dụ điển hình:
+The team creates three typical examples:
 
-| Tình huống | Kết quả được xác nhận | Điều không được làm |
+| Scenario | Confirmed Outcome | What Must Not Happen |
 | --- | --- | --- |
-| Dịch vụ xác nhận lưu | Hiển thị “Đã lưu tiến độ” | Không duy trì trạng thái pending sai |
-| Yêu cầu còn chờ/không biết kết quả | Thông báo chưa xác nhận | Không khẳng định đã lưu |
-| Dịch vụ xác nhận từ chối | Thông báo chưa thể lưu và hướng xử lý phù hợp | Không để người dùng nghĩ dữ liệu đã bảo toàn |
+| Service confirms save | Display "Progress saved" | Do not keep showing a false pending state |
+| Request pending / unknown outcome | Indicate not yet confirmed | Do not claim it is saved |
+| Service confirms rejection | Indicate unable to save yet and appropriate next steps | Do not let users think data is preserved |
 
-Sau trao đổi, nhóm nhận ra một số câu hỏi thuộc **đồng bộ nhiều thiết bị** có thể làm sau. Lát cắt đầu vẫn phải giữ tính đúng đắn của thông báo và bảo vệ dữ liệu liên quan. Product Owner cập nhật Product Backlog, Developers xác định cách kiểm thử.
+After discussion, the team realizes several **multi-device sync** questions can wait. The first slice must still maintain accurate notifications and protect related data. The Product Owner updates the Product Backlog, and Developers identify how to test.
 
-### Vòng 3 — Tự động kiểm chứng và nhận phản hồi
+### Cycle 3 — Automating Verification and Gathering Feedback
 
-Developers cùng tester:
+Developers and testers:
 
-1. Viết kiểm thử domain cho cách hiển thị trạng thái.
-2. Viết kiểm thử hợp đồng để phân biệt trạng thái máy chủ.
-3. Kiểm thử tích hợp lưu/đọc lại dữ liệu trên cùng tài khoản.
-4. Kiểm thử trường hợp timeout, mất mạng hoặc phản hồi trễ trong môi trường có thể kiểm soát.
-5. Chọn một hoặc vài kiểm thử UI end-to-end cho hành trình quan trọng.
-6. Tích hợp thay đổi theo CI và đánh giá theo Definition of Done.
+1. Write domain tests for status display rules.
+2. Write contract tests distinguishing server statuses.
+3. Run integration tests saving/reading data on the same account.
+4. Test timeout, network loss, or delayed responses in a controlled environment.
+5. Select one or a few end-to-end UI tests for the critical journey.
+6. Integrate changes via CI and evaluate against the Definition of Done.
 
-Khi Increment đáp ứng tiêu chuẩn chất lượng, nhóm có thể đưa đến phạm vi thí điểm phù hợp theo quy trình phát hành. Trong Sprint Review, stakeholder thử các tình huống. Một người học phản hồi: “Tôi vẫn không biết trạng thái đang đồng bộ có an toàn để đóng trang chưa.” Nhóm ghi lại, làm rõ và cân nhắc một ví dụ nghiệp vụ mới.
+Once the Increment meets quality standards, the team can roll it out to a suitable pilot scope per release procedures. In Sprint Review, stakeholders try the scenarios. A learner remarks: "I still don't know if 'syncing' means it's safe to close the page." The team records this, clarifies, and considers a new business example.
 
-### Điều đã thay đổi qua ba vòng
+### What Changed Across the Three Cycles
 
-| Trước khi trao đổi | Sau khi làm rõ bằng ví dụ |
+| Before Discussion | After Example-Based Clarification |
 | --- | --- |
-| “Thông báo lưu tiến độ” là tên tính năng chung chung | Có quy tắc xác nhận và ba trường hợp cụ thể |
-| Frontend và backend tự suy đoán ý nghĩa “thành công” | Hai bên dùng một hợp đồng trạng thái được kiểm chứng |
-| Kiểm thử chỉ kiểm tra thông báo xuất hiện | Kiểm thử xác minh thông báo **đúng với kết quả lưu** |
-| Mọi khả năng bị gộp vào epic tiến độ lớn | Có lát cắt đầu và những câu hỏi cần xem xét sau |
-| Phản hồi chủ yếu đến khi người học phàn nàn | Có phản hồi trong trao đổi, tự động kiểm chứng và sau thí điểm |
+| "Progress save notification" was a vague feature name | Has a confirmation rule and three concrete cases |
+| Frontend and backend guessed what "success" meant | Both use a verified status contract |
+| Tests only checked that a notice appeared | Tests verify the notice **matches actual save outcome** |
+| All capabilities lumped into one huge progress epic | Has an initial slice and deferred questions |
+| Feedback mostly arrived when learners complained | Feedback arrives in conversation, automated checks, and pilot trials |
 
-**Giá trị BDD nằm ở chuỗi trao đổi → làm rõ → kiểm chứng → học thêm**, không phải số lượng kịch bản Gherkin đã tạo.
+**BDD's value lies in the chain conversation → clarification → verification → further learning**, not the number of Gherkin scenarios created.
 
-## 15. Tích hợp BDD với Scrum
+## 15. Integrating BDD with Scrum
 
-Trong Scrum, BDD có thể là cách làm giúp Scrum Team **biến Product Backlog Item thành Increment đúng hành vi**, nhưng không thay thế các accountability hoặc event của Scrum.
+In Scrum, BDD can help the Scrum Team **turn Product Backlog Items into behaviorally accurate Increments**, without replacing Scrum's accountabilities or events.
 
-### Product Backlog refinement
+### Product Backlog Refinement
 
-Product Owner và Developers có thể trao đổi cùng người hiểu nghiệp vụ/kiểm thử để:
+The Product Owner and Developers can collaborate with domain/testing perspectives to:
 
-- Làm rõ giá trị và quy tắc của PBI ưu tiên.
-- Chọn ví dụ điển hình cùng tình huống có rủi ro cao.
-- Xác định bất định làm thay đổi ước lượng hoặc thứ tự.
-- Chia hạng mục thành lát cắt có thể hoàn thành, kiểm chứng và bàn giao.
+- Clarify the value and rules of priority PBIs.
+- Pick typical examples plus high-risk scenarios.
+- Identify uncertainties affecting estimates or ordering.
+- Split items into slices that can be completed, verified, and delivered.
 
-Product Backlog refinement là hoạt động diễn ra khi cần, **không phải một Scrum event chính thức** theo Scrum Guide 2020.
+Product Backlog refinement is an ongoing activity as needed, **not an official Scrum event** in the Scrum Guide 2020.
 
 ### Sprint Planning
 
-Scrum Team xác định **vì sao Sprint có giá trị**, chọn hạng mục phù hợp và Developers lập kế hoạch thực hiện. Những ví dụ BDD giúp đánh giá liệu một lát cắt đã đủ hiểu để bắt đầu và làm thế nào chứng minh nó hoàn thành. Tuy nhiên, **Sprint Goal không phải tổng số kịch bản Gherkin**.
+The Scrum Team defines **why the Sprint is valuable**, selects suitable items, and Developers plan execution. BDD examples help assess whether a slice is understood well enough to start and how completion will be proved. However, **the Sprint Goal is not a total count of Gherkin scenarios**.
 
-### Trong Sprint
+### During the Sprint
 
-Developers dùng ví dụ để thiết kế, viết kiểm thử, tích hợp và điều chỉnh kế hoạch khi phát hiện điều chưa rõ. Daily Scrum kiểm tra tiến độ hướng tới Sprint Goal; **không phải cuộc họp để đọc số kịch bản đã viết cho Scrum Master**.
+Developers use examples to design, write tests, integrate, and adjust plans when unknowns arise. Daily Scrum inspects progress toward the Sprint Goal; it is **not a status meeting to read scenario counts to the Scrum Master**.
 
-### Sprint Review và Retrospective
+### Sprint Review and Retrospective
 
-**Sprint Review:** Scrum Team và stakeholder kiểm tra Increment thực, xem kết quả nghiệp vụ và điều chỉnh Product Backlog. Các ví dụ BDD giúp trình bày những tình huống đã hỗ trợ nhưng không nên biến Review thành buổi chạy hàng loạt test mà thiếu trao đổi giá trị.
+**Sprint Review:** The Scrum Team and stakeholders inspect the actual Increment, examine business outcomes, and adapt the Product Backlog. BDD examples help demonstrate supported scenarios, yet Review should not become a marathon test-runner demo devoid of value discussion.
 
-**Sprint Retrospective:** Nhóm đánh giá BDD có giảm hiểu sai, giảm làm lại và rút ngắn thời gian làm rõ không, sau đó thử cải tiến cách phối hợp.
+**Sprint Retrospective:** The team evaluates whether BDD reduced misunderstandings, rework, and clarification waits, then tries improvements to collaboration.
 
-**Product Owner** vẫn chịu trách nhiệm quản lý giá trị và Product Backlog; **Developers** chịu trách nhiệm tạo Increment và chất lượng; **Scrum Master** hỗ trợ Scrum Team hiệu quả. BDD là **thực hành cộng tác và kỹ thuật**, không tạo thêm một chức danh có quyền quyết định thay các accountability này.
+The **Product Owner** remains accountable for value and Product Backlog management; **Developers** for creating the Increment and quality; the **Scrum Master** for Scrum Team effectiveness. BDD is a **collaborative and engineering practice**, creating no new role with authority over these accountabilities.
 
-## 16. BDD kết hợp với Kanban, Lean và XP
+## 16. Combining BDD with Kanban, Lean, and XP
 
-### Kanban và Lean: làm rõ sớm để công việc không nằm chờ
+### Kanban and Lean: Clarifying Early So Work Does Not Sit Waiting
 
-Một Kanban workflow có thể gồm “Sẵn sàng → Đang phát triển → Chờ review → Đang kiểm thử → Done”. Nếu nhiều thẻ bị chặn vì quy tắc nghiệp vụ chưa rõ, BDD giúp làm lộ và xử lý **nguồn chờ đợi** trước khi công việc đi sâu vào phát triển.
+A Kanban workflow might look like "Ready → In Progress → Review → Testing → Done." If many cards block due to unclear business rules, BDD surfaces and resolves **wait sources** before work goes deep into development.
 
-Điều này không nghĩa nhóm phải viết **mọi ví dụ cho toàn bộ dự án từ đầu**. Theo Lean, hãy làm rõ **đúng lúc, vừa đủ cho lát cắt có giá trị**, nhận phản hồi rồi thích ứng; tránh lãng phí do đặc tả chi tiết cho những hạng mục có thể sẽ không được làm.
+This does not mean the team must write **every example for the entire project upfront**. Per Lean, clarify **just in time, just enough for a valuable slice**, gather feedback, and adapt; avoid waste from detailing specifications for items that may never be built.
 
-### XP và TDD: vòng phản hồi từ nghiệp vụ đến mã
+### XP and TDD: A Feedback Loop from Business to Code
 
-BDD có thể giúp cả nhóm chọn **hành vi cần có**. TDD giúp Developers triển khai từng bước nhỏ và bảo vệ thiết kế bằng kiểm thử. Pair programming hỗ trợ thảo luận quy tắc và trường hợp biên ngay khi viết mã. Continuous Integration bảo đảm những kiểm chứng được chạy thường xuyên.
+BDD helps the whole team pick **needed behaviors**. TDD helps Developers implement small steps and protect design with tests. Pair programming supports discussing rules and boundary cases right while coding. Continuous Integration ensures checks run regularly.
 
 ~~~mermaid
 flowchart LR
-    A["Ví dụ nghiệp vụ thống nhất"] --> B["Kiểm thử chấp nhận / quy tắc"]
-    B --> C["TDD và phát triển lát cắt nhỏ"]
-    C --> D["CI + kiểm tra chất lượng"]
-    D --> E["Increment có thể sử dụng"]
-    E --> F["Phản hồi người dùng / vận hành"]
+    A["Agreed business examples"] --> B["Acceptance / rule checks"]
+    B --> C["TDD and small-slice development"]
+    C --> D["CI + quality checks"]
+    D --> E["Usable Increment"]
+    E --> F["User / operational feedback"]
     F --> A
 ~~~
 
-### Không tạo nút thắt mới vì tự động hóa
+### Do Not Create a New Bottleneck Out of Automation
 
-Nếu viết một kịch bản Gherkin phải qua ba lớp phê duyệt, cần một môi trường UI đắt đỏ và chạy 30 phút cho mọi thay đổi nhỏ, bộ kiểm thử có thể **làm chậm vòng phản hồi**. Hãy xem thử:
+If writing one Gherkin scenario requires three layers of approval, an expensive UI environment, and 30 minutes per tiny change, the suite can **slow the feedback loop**. Ask:
 
-- Quy tắc có thể kiểm chứng ở lớp domain/service nhanh hơn không?
-- Có cần UI end-to-end cho mọi tổ hợp dữ liệu không?
-- Những ví dụ nào thực sự có giá trị lâu dài để giữ?
-- Có thể quản lý test data và môi trường hiệu quả hơn không?
+- Can the rule be verified faster at the domain/service layer?
+- Is browser end-to-end needed for every data combination?
+- Which examples carry long-term value worth keeping?
+- Can test data and environments be managed more efficiently?
 
-BDD hiệu quả là **đúng hành vi, phản hồi kịp thời và chi phí duy trì hợp lý**.
+Effective BDD means **right behavior, timely feedback, and reasonable maintenance cost**.
 
-## 17. Quản lý đặc tả và kiểm thử khi yêu cầu thay đổi
+## 17. Managing Specifications and Tests When Requirements Change
 
-Ví dụ nghiệp vụ nên phản ánh **hiểu biết hiện tại đã được thống nhất**, không phải tài liệu bất biến. Khi Product Owner điều chỉnh phạm vi hoặc người dùng phản hồi cách hiểu cũ chưa đúng, nhóm cần cập nhật cả kịch bản và mã kiểm chứng.
+Business examples should reflect **current agreed understanding**, not immutable documents. When the Product Owner adjusts scope or users reveal an old assumption was wrong, the team must update both scenarios and test code.
 
-### Một quy trình sửa đặc tả minh bạch
+### A Transparent Specification-Update Process
 
-1. Xác nhận **bằng chứng hoặc lý do** yêu cầu đổi quy tắc.
-2. Phân biệt **hành vi cũ sai** với **hành vi mới được bổ sung**.
-3. Thảo luận ví dụ minh họa mới với các góc nhìn liên quan.
-4. Cập nhật acceptance criteria và kịch bản có thể thực thi.
-5. Cập nhật sản phẩm và kiểm thử ở lớp thích hợp.
-6. Chạy lại kiểm chứng hồi quy, xác nhận không phá các quy tắc còn hiệu lực.
-7. Ghi quyết định quan trọng hoặc tác động cần truyền đạt cho stakeholder.
+1. Confirm the **evidence or rationale** for changing a rule.
+2. Separate **wrong old behavior** from **newly added behavior**.
+3. Discuss new illustrative examples with relevant perspectives.
+4. Update acceptance criteria and executable scenarios.
+5. Update product and tests at appropriate layers.
+6. Rerun regression checks, ensuring still-valid rules remain intact.
+7. Record key decisions or impacts to communicate to stakeholders.
 
-### Đừng sửa test chỉ để pipeline xanh
+### Do Not Edit Tests Just to Make the Pipeline Green
 
-Khi kiểm thử BDD thất bại, có ít nhất ba khả năng:
+When a BDD check fails, at least three possibilities exist:
 
-- **Sản phẩm sai** so với hành vi đã thống nhất.
-- **Đặc tả lỗi thời** vì quy tắc đã thay đổi có chủ đích.
-- **Kiểm thử hỏng** do môi trường, dữ liệu hoặc cách tự động hóa.
+- **Product is wrong** relative to agreed behavior.
+- **Specification is outdated** because rules intentionally changed.
+- **Test is broken** due to environment, data, or automation issues.
 
-Nhóm cần xác định nguyên nhân. Xóa hoặc làm lỏng assertion chỉ để build xanh có thể che một lỗi sản phẩm thật. Ngược lại, giữ một kịch bản không còn phù hợp cũng gây lãng phí và thông tin sai.
+The team must find the root cause. Deleting or loosening assertions just to get a green build can hide a real product defect. Conversely, keeping outdated scenarios creates waste and misleading information.
 
-### Ví dụ cần được tổ chức để người mới đọc được
+### Keep Examples Organized So Newcomers Can Read Them
 
-Tránh một kho hàng nghìn kịch bản trùng lặp. Nhóm có thể:
+Avoid a repository of thousands of duplicate scenarios. The team can:
 
-- Nhóm kịch bản theo **quy tắc hoặc khả năng sản phẩm**.
-- Dùng tên kịch bản mô tả hành vi, không chỉ mã ticket.
-- Giữ phần Given ngắn, chỉ chứa ngữ cảnh cần thiết.
-- Dùng Scenario Outline khi cùng một quy tắc áp dụng cho nhiều dữ liệu.
-- Chuyển các tổ hợp kỹ thuật chi tiết xuống unit/integration tests.
-- Loại bỏ ví dụ trùng ý nghĩa khi không còn cung cấp tín hiệu mới.
+- Group scenarios by **rule or product capability**.
+- Name scenarios after behaviors, not merely ticket IDs.
+- Keep Given sections short, containing only necessary context.
+- Use Scenario Outline when one rule applies across multiple data sets.
+- Push detailed technical combinations down to unit/integration tests.
+- Retire redundant examples that no longer provide new signal.
 
-Tập đặc tả chất lượng tốt là **dễ hiểu, có liên hệ với nghiệp vụ và đáng tin khi chạy**, không nhất thiết là tập có nhiều file nhất.
+A high-quality specification suite is **easy to understand, linked to business intent, and reliable when run**, not necessarily the one with the most files.
 
-## 18. Phản mẫu thường gặp khi áp dụng BDD
+## 18. Common Anti-Patterns When Applying BDD
 
-| Phản mẫu | Vì sao gây hại? | Cách cải thiện |
+| Anti-Pattern | Why Harmful? | How to Improve |
 | --- | --- | --- |
-| **BDD = mua công cụ Gherkin** | Có syntax nhưng không có hiểu biết chung | Bắt đầu từ trao đổi quy tắc và ví dụ |
-| **Tester viết mọi kịch bản một mình** | Thiếu góc nhìn nghiệp vụ và kỹ thuật | Mời đủ góc nhìn đúng lúc |
-| **Viết scenario sau khi code xong chỉ để hợp thức hóa** | Bỏ lỡ cơ hội phát hiện hiểu sai sớm | Trao đổi ví dụ trước hoặc song hành phát triển |
-| **Given–When–Then mô tả click/selector** | Kịch bản dễ vỡ khi đổi UI | Viết bằng ngôn ngữ hành vi quan sát được |
-| **Một kịch bản chứa toàn bộ hành trình nhiều tháng** | Khó hiểu, khó chẩn đoán và chậm chạy | Chia theo quy tắc và lát cắt có giá trị |
-| **Hàng trăm ví dụ gần giống nhau** | Tăng chi phí duy trì, tín hiệu nhiễu | Chọn đại diện, biên và rủi ro cao |
-| **Mọi ví dụ đều chạy qua UI** | Bộ test chậm và không ổn định | Dùng lớp domain/API/contract phù hợp |
-| **Mock mọi thứ, không có kiểm thử tích hợp** | Test xanh nhưng hợp đồng thực sai | Kiểm chứng các ranh giới quan trọng |
-| **Suy diễn quy tắc nghiệp vụ từ code hiện có** | Có thể tự động hóa hành vi sai | Xác nhận hành vi mong đợi với đúng người |
-| **Timeout bị coi chắc chắn lưu thất bại** | Có thể báo sai trạng thái dữ liệu | Tách “không biết kết quả” và quy tắc xác minh |
-| **Chỉ chạy ví dụ đẹp, bỏ ngoại lệ** | Lỗi chỉ lộ khi sử dụng thực tế | Tìm trường hợp phản chứng, trạng thái và phụ thuộc |
-| **Gherkin được coi là toàn bộ Definition of Done** | Bỏ qua bảo mật, hiệu năng, tích hợp và chất lượng | Kết hợp tiêu chí riêng với DoD |
-| **Sửa kịch bản để che kiểm thử thất bại** | Mất bằng chứng lỗi và sự minh bạch | Xác định sản phẩm sai, đặc tả cũ hay test hỏng |
-| **Bắt mọi PBI phải có cuộc họp BDD dài** | Tăng hàng chờ và chi phí trao đổi | Chọn cách trao đổi vừa đủ theo bất định và rủi ro |
-| **Chỉ đo số lượng scenario** | Khuyến khích viết nhiều test hình thức | Đánh giá hiểu biết, thời gian phản hồi và chất lượng |
+| **BDD = buying a Gherkin tool** | Syntax without shared understanding | Start from discussing rules and examples |
+| **Tester writes all scenarios alone** | Lacks business and engineering perspectives | Involve needed perspectives at the right time |
+| **Writing scenarios after coding just to legitimize it** | Misses chance to catch misunderstandings early | Discuss examples before or alongside development |
+| **Given–When–Then describes clicks/selectors** | Scenarios break easily on UI edits | Write in terms of observable behavior |
+| **One scenario spans a multi-month journey** | Hard to read, diagnose, and slow to run | Split by rule and valuable slice |
+| **Hundreds of nearly identical examples** | Raises maintenance cost and noise | Pick representative, boundary, and high-risk cases |
+| **Every example runs through the UI** | Slow and unstable suite | Use appropriate domain/API/contract layers |
+| **Mock everything, zero integration tests** | Green tests while real contracts fail | Verify critical boundaries |
+| **Reverse-engineering business rules from existing code** | Risks automating buggy behavior | Confirm expected behavior with authorized people |
+| **Timeout assumed to mean save failed** | Can misreport data state | Separate "unknown outcome" and verification rules |
+| **Running only happy-path examples, skipping exceptions** | Bugs surface only in real usage | Hunt counterexamples, states, and dependencies |
+| **Treating Gherkin as the entire Definition of Done** | Skips security, performance, integration, and quality | Combine specific criteria with DoD |
+| **Editing scenarios to mask failing tests** | Loses bug evidence and transparency | Identify wrong product, stale spec, or broken test |
+| **Forcing long BDD meetings for every PBI** | Increases queues and coordination overhead | Scale conversation to uncertainty and risk |
+| **Measuring only scenario count** | Encourages ceremonial tests | Evaluate shared understanding, feedback speed, and quality |
 
-## 19. Đo lường hiệu quả trao đổi hành vi và vòng phản hồi
+## 19. Measuring Effectiveness of Behavior Communication and Feedback Loops
 
-BDD nên được đánh giá bằng khả năng **giảm hiểu sai và tạo phản hồi đáng tin cậy**, không bằng số file feature.
+BDD should be evaluated by its ability to **reduce misunderstandings and generate reliable feedback**, not by feature file count.
 
-| Tín hiệu | Câu hỏi cần trả lời | Cẩn trọng |
+| Signal | Question to Answer | Caution |
 | --- | --- | --- |
-| **Thời gian chờ làm rõ yêu cầu** | PBI bị chặn do thiếu quy tắc bao lâu? | Không ép đóng câu hỏi khi chưa có quyết định |
-| **Lỗi do hiểu sai nghiệp vụ** | Có giảm các lỗi hành vi bị phát hiện muộn? | Phân loại lỗi phải nhất quán |
-| **Làm lại sau kiểm thử/chấp nhận** | Ví dụ sớm có giúp giảm thay đổi muộn? | Không quy mọi thay đổi cho thiếu BDD |
-| **Thời gian phản hồi của pipeline** | Kiểm chứng có đủ nhanh để dùng thường xuyên? | Nhanh nhưng test thiếu chất lượng là vô ích |
-| **Độ ổn định của test** | Kịch bản thất bại có thực sự chỉ ra vấn đề? | Flaky test dễ khiến mọi người bỏ qua cảnh báo |
-| **Khả năng đọc hiểu** | Product Owner, tester, Developer có giải thích được quy tắc? | Không đo chỉ bằng số trang tài liệu |
-| **Cycle time, WIP** | Công việc có ít bị chặn và nhanh tới Done? | Chú ý độ lớn hạng mục và rủi ro khác nhau |
-| **Outcome người dùng** | Hành vi xây dựng có giải quyết nhu cầu không? | Kết quả có nhiều yếu tố tác động |
+| **Requirement clarification wait time** | How long are PBIs blocked waiting on missing rules? | Do not force-close questions before decisions exist |
+| **Defects from business misunderstandings** | Are late-discovered behavioral bugs decreasing? | Defect classification must remain consistent |
+| **Rework after testing/acceptance** | Do early examples reduce late changes? | Do not blame every change on lacking BDD |
+| **Pipeline feedback time** | Is verification fast enough to use frequently? | Fast yet low-quality tests are useless |
+| **Test stability** | Do failing scenarios genuinely signal issues? | Flaky tests lead people to ignore warnings |
+| **Readability** | Can Product Owner, tester, and Developer explain the rules? | Do not measure merely by page counts |
+| **Cycle time, WIP** | Does work block less and reach Done faster? | Account for differing item sizes and risks |
+| **User outcomes** | Does the built behavior solve the need? | Outcomes are influenced by multiple factors |
 
-### Một thử nghiệm cải tiến có điều kiện
+### A Conditional Improvement Experiment
 
-Nhóm nhận thấy nhiều lỗi chỉ được phát hiện sau khi UI và API tích hợp. Họ thử **trao đổi Example Mapping ngắn cho những PBI có quy tắc trạng thái phức tạp** trong hai Sprint.
+The team notices many defects are discovered only after UI and API integration. They pilot **short Example Mapping sessions for PBIs with complex state rules** for two Sprints.
 
 ~~~text
-Giả thuyết:
-  Làm rõ quy tắc và ví dụ có rủi ro sớm
-  sẽ giảm chờ quyết định và lỗi hiểu sai khi tích hợp.
+Hypothesis:
+  Clarifying risky rules and examples early
+  will reduce decision waits and integration misunderstanding bugs.
 
-Phạm vi:
-  Chọn 3-5 PBI có nhiều trạng thái/ngoại lệ;
-  không bắt buộc áp dụng nghi thức dài cho mọi task.
+Scope:
+  Select 3-5 PBIs with multiple states/exceptions;
+  do not force long rituals onto every task.
 
-Thay đổi:
-  Cùng trao đổi góc nhìn nghiệp vụ, phát triển, kiểm thử;
-  ghi quy tắc, ví dụ và câu hỏi;
-  tự động hóa ví dụ quan trọng ở lớp phù hợp.
+Change:
+  Discuss business, development, and testing perspectives together;
+  record rules, examples, and questions;
+  automate key examples at suitable layers.
 
-Quan sát:
-  Số lần phải hỏi lại nghiệp vụ,
-  thời gian bị chặn, lỗi hành vi,
-  thời gian chạy và độ ổn định kiểm thử,
-  phản hồi sau bàn giao.
+Observation:
+  Frequency of re-asking business rules,
+  blocked duration, behavioral defects,
+  test duration and stability,
+  post-delivery feedback.
 
-Xem lại:
-  Cuối từng Sprint và sau hai Sprint;
-  tiếp tục, điều chỉnh hoặc dừng theo bằng chứng.
+Review:
+  End of each Sprint and after two Sprints;
+  keep, adjust, or stop based on evidence.
 ~~~
 
-Không thể chắc chắn toàn bộ cải thiện do BDD: việc chia story tốt hơn, môi trường ổn định hoặc nhân sự có kinh nghiệm cũng ảnh hưởng. Hãy **ghi bối cảnh và quan sát nhiều vòng**.
+One cannot be certain all improvement came from BDD: better story slicing, stable environments, or experienced staff also influence results. **Record context and observe across multiple cycles**.
 
-## 20. Bài thực hành: từ yêu cầu mơ hồ tới đặc tả có thể kiểm chứng
+## 20. Practice Exercises: From Vague Requirements to Verifiable Specifications
 
-**Bối cảnh:** Nền tảng học trực tuyến cần hỗ trợ học viên tiếp tục học từ tiến độ đã lưu; hiện có lỗi thông báo “Đã lưu” xuất hiện trước khi hệ thống xác nhận.
+**Context:** An online learning platform must help learners resume from saved progress; currently, a bug displays "Saved" before system confirmation.
 
-### Bài 1 — Tìm các câu hỏi nghiệp vụ
+### Exercise 1 — Finding Business Questions
 
-Yêu cầu ban đầu:
+Initial requirement:
 
-> “Sau khi người học hoàn thành một bước, hệ thống tự động lưu tiến độ và hiển thị thông báo.”
+> "After a learner finishes a step, the system automatically saves progress and displays a notification."
 
-Hãy liệt kê ít nhất **sáu câu hỏi**. Gợi ý:
+List at least **six questions**. Hints:
 
-1. “Hoàn thành bước” được xác định ở thời điểm nào?
-2. Khi nào được dùng từ “Đã lưu”?
-3. Nếu mạng mất ngay sau thao tác, điều gì hiển thị?
-4. Nếu server xử lý xong nhưng response thất lạc, hệ thống biết kết quả cách nào?
-5. Nếu người dùng tải lại trang khi đang pending, trạng thái nào được khôi phục?
-6. Nếu có yêu cầu cũ đến muộn, hệ thống tránh ghi đè thế nào?
-7. Quyền xem/sửa tiến độ của tài khoản khác được bảo vệ ra sao?
-8. Có cần hỗ trợ offline hoặc đa thiết bị trong lát cắt đầu không?
+1. At what exact moment is "finishing a step" determined?
+2. When is the word "Saved" allowed?
+3. If the network drops right after the action, what is displayed?
+4. If the server finishes processing yet the response is lost, how does the system learn the outcome?
+5. If the user reloads the page while pending, which state is restored?
+6. If an old request arrives late, how does the system prevent overwriting newer progress?
+7. How are permissions protected against viewing/editing another account's progress?
+8. Does the first slice need offline or multi-device support?
 
-**Đáp án mở:** Câu hỏi tốt là câu có thể thay đổi hành vi, phạm vi, rủi ro hoặc tiêu chí kiểm chứng, không nhất thiết có một bộ đúng duy nhất.
+**Open answer:** Good questions are those capable of changing behavior, scope, risk, or verification criteria—there is no single fixed set.
 
-### Bài 2 — Tạo Example Mapping
+### Exercise 2 — Creating an Example Map
 
-Điền bảng:
+Fill in the table:
 
-| Thẻ | Nội dung cần điền |
+| Card | Content to Fill |
 | --- | --- |
-| **Story** | Học viên biết tiến độ đã lưu hay chưa và quay lại an toàn |
+| **Story** | Learner knows whether progress is saved and resumes safely |
 | **Rule 1** | ... |
 | **Example 1** | ... |
 | **Example 2** | ... |
@@ -795,96 +795,96 @@ Hãy liệt kê ít nhất **sáu câu hỏi**. Gợi ý:
 | **Question 1** | ... |
 | **Question 2** | ... |
 
-**Gợi ý:** Rule 1 có thể là “chỉ báo thành công khi có xác nhận”. Rule 2 có thể là “khôi phục đúng dữ liệu đã được lưu”. Câu hỏi mở có thể liên quan timeout hoặc xung đột; không cần tự tạo câu trả lời nếu nghiệp vụ chưa quyết định.
+**Hint:** Rule 1 could be "report success only upon confirmation." Rule 2 could be "restore accurately from saved data." Open questions can involve timeouts or conflicts; do not invent answers if the business has not decided.
 
-### Bài 3 — Viết kịch bản Given–When–Then
+### Exercise 3 — Writing Given–When–Then Scenarios
 
-Hãy viết ba kịch bản với những tình huống:
+Write three scenarios covering:
 
-- Dịch vụ xác nhận lưu thành công.
-- Yêu cầu đang pending.
-- Dịch vụ xác nhận từ chối lưu.
+- Service confirms save succeeded.
+- Request is currently pending.
+- Service confirms save rejected.
 
-Mỗi kịch bản cần rõ **Given, When, Then** và không phụ thuộc CSS selector hoặc việc chờ cố định. Sau đó trao đổi với người hiểu nghiệp vụ xem thông điệp nào đã được xác nhận.
+Each scenario needs clear **Given, When, Then** and must avoid CSS selectors or fixed waits. Then discuss with a domain expert which exact messages are approved.
 
-### Bài 4 — Thử tìm phản chứng
+### Exercise 4 — Looking for Counterexamples
 
-Một người đề xuất quy tắc:
+Someone proposes the rule:
 
-> “Nếu request lưu trả HTTP 200 thì luôn hiển thị ‘Đã lưu’.”
+> "If the save request returns HTTP 200, always show 'Saved'."
 
-Hãy hỏi:
+Ask:
 
-1. HTTP 200 xác nhận điều gì theo hợp đồng API: nhận yêu cầu hay lưu bền vững?
-2. Nếu phản hồi bị mất nhưng máy chủ đã lưu, UI nên xử lý thế nào?
-3. Nếu một request cũ nhận response sau request mới, trạng thái nào đúng?
-4. Kiểm thử ở **lớp nào** chứng minh được hợp đồng API thực sự phù hợp?
-5. Có cần hỏi Product Owner về quy tắc nghiệp vụ trước khi quyết định không?
+1. Per the API contract, what does HTTP 200 confirm: request accepted or durable save?
+2. If the response is lost yet the server saved, how should the UI handle it?
+3. If an older request receives its response after a newer one, which status is right?
+4. At **which layer** do tests prove the API contract truly holds?
+5. Should the Product Owner be consulted on the business rule before deciding?
 
-**Điểm quan trọng:** Kịch bản BDD không thể tự thay thế việc xác định hợp đồng và nguồn sự thật của dữ liệu.
+**Key point:** BDD scenarios cannot substitute for defining contracts and data sources of truth.
 
-### Bài 5 — Phân loại lớp kiểm thử
+### Exercise 5 — Classifying Test Layers
 
-| Điều cần chứng minh | Lớp đề xuất | Vì sao? |
+| What Needs Proof | Suggested Layer | Why? |
 | --- | --- | --- |
-| PENDING không tạo thông điệp “Đã lưu” | **Unit/domain** | Quy tắc hiển thị có thể kiểm chứng nhanh |
-| API chỉ xác nhận theo đúng ngữ nghĩa lưu | **Service/API + tích hợp** | Cần kiểm tra nguồn dữ liệu và xử lý lưu |
-| Client/server cùng hiểu mã trạng thái | **Contract** | Phát hiện sai lệch hợp đồng |
-| Học viên tải lại và được khôi phục đúng tiến độ | **End-to-end chọn lọc** | Hành trình gồm nhiều thành phần |
-| Người học hiểu trạng thái “đang đồng bộ” | **Thử khả dụng/phản hồi thực** | Kiểm thử tự động không đo đầy đủ sự hiểu của người dùng |
+| PENDING does not generate a "Saved" message | **Unit/domain** | Display rule can be verified fast |
+| API confirms only per real save semantics | **Service/API + integration** | Must verify data source and persistence |
+| Client/server share status codes | **Contract** | Catches contract mismatches |
+| Learner reloads and restores exact progress | **Selective end-to-end** | Journey spans multiple components |
+| Learners understand "syncing" status | **Usability check / real feedback** | Automated tests do not fully measure user comprehension |
 
-Hãy giải thích tại sao **không nên dùng test UI cho tất cả tổ hợp dữ liệu**, và cũng không nên chỉ mock mọi tầng.
+Explain why **you should not run UI tests for every data combination**, nor mock every layer.
 
-### Bài 6 — Thiết kế một cải tiến hai Sprint
+### Exercise 6 — Designing a Two-Sprint Improvement
 
-Giả sử trong ba Sprint gần đây, nhóm phải sửa nhiều logic lưu tiến độ vì hiểu khác quy tắc giữa PO, backend và frontend. Thiết kế một thử nghiệm BDD:
+Suppose over three recent Sprints, the team had to rework save-progress logic repeatedly due to mismatched rule understanding among PO, backend, and frontend. Design a BDD experiment:
 
-- Chọn các PBI có trạng thái hoặc ngoại lệ phức tạp.
-- Mời đủ góc nhìn nghiệp vụ, phát triển và kiểm thử.
-- Dùng Example Mapping ghi quy tắc, ví dụ và câu hỏi.
-- Tự động hóa ít kịch bản có giá trị cao ở lớp phù hợp.
-- Đo thời gian chờ làm rõ, lỗi hành vi, làm lại và tính ổn định test.
-- Xem kết quả tại Retrospective và quyết định tiếp tục hay điều chỉnh.
+- Select PBIs with complex states or exceptions.
+- Invite business, development, and testing perspectives.
+- Use Example Mapping to record rules, examples, and questions.
+- Automate a few high-value scenarios at appropriate layers.
+- Measure clarification wait time, behavioral bugs, rework, and test stability.
+- Review outcomes at Retrospective and decide whether to continue or adjust.
 
-**Thành công không phải viết được nhiều kịch bản**, mà là đội hiểu cùng hành vi, phát hiện sai sớm và giao Increment có chất lượng hơn.
+**Success is not writing many scenarios**, but the team sharing behavioral understanding, catching errors early, and delivering higher-quality Increments.
 
-## 21. Checklist trao đổi hành vi bằng ví dụ nghiệp vụ
+## 21. Checklist for Communicating Behavior with Business Examples
 
-- [ ] Bắt đầu từ **người dùng, giá trị và vấn đề**, không chỉ từ danh sách thành phần cần xây.
-- [ ] Có đủ **góc nhìn nghiệp vụ, phát triển và kiểm thử** cho những quy tắc quan trọng.
-- [ ] Phân biệt **mục tiêu, quy tắc, ví dụ, giả định và câu hỏi còn mở**.
-- [ ] Mỗi ví dụ có **bối cảnh, sự kiện và kết quả quan sát được**.
-- [ ] Kịch bản diễn đạt **ngôn ngữ nghiệp vụ**, không phụ thuộc chi tiết DOM hoặc method nội bộ nếu không cần.
-- [ ] Có ví dụ **điển hình, biên và ngoại lệ** tương xứng với rủi ro.
-- [ ] Câu hỏi chưa quyết được được **giao đúng người có thẩm quyền**, không âm thầm tự đoán.
-- [ ] Phạm vi và phần **chưa bao gồm** của lát cắt được nêu rõ.
-- [ ] Acceptance criteria và các ví dụ hỗ trợ **thỏa thuận hành vi**, không thay Definition of Done.
-- [ ] Các ví dụ cần tự động hóa được đặt ở **lớp kiểm thử phù hợp**, tránh dồn mọi thứ qua UI.
-- [ ] Kiểm thử có dữ liệu đáng tin, độc lập và **không làm lộ thông tin nhạy cảm**.
-- [ ] Test xanh được hiểu đúng phạm vi chứng minh; có kiểm chứng tích hợp ở ranh giới cần thiết.
-- [ ] Khi quy tắc thay đổi, **đặc tả và kiểm thử** được cập nhật có lý do.
-- [ ] Nhóm không xóa assertion để che lỗi hoặc giữ vô hạn ví dụ đã lỗi thời.
-- [ ] Kết quả được đánh giá bằng **hiểu biết chung, thời gian phản hồi, chất lượng và outcome**, không bằng số kịch bản.
+- [ ] Start from **users, value, and problems**, not just a list of components to build.
+- [ ] Include **business, development, and testing perspectives** for important rules.
+- [ ] Distinguish **goals, rules, examples, assumptions, and open questions**.
+- [ ] Every example has **context, event, and observable outcome**.
+- [ ] Scenarios use **business language**, avoiding DOM details or internal methods unless needed.
+- [ ] Include **typical, boundary, and exception** examples proportional to risk.
+- [ ] Unresolved questions are **assigned to authorized decision-makers**, never silently guessed.
+- [ ] Scope and what is **excluded** from the slice are stated explicitly.
+- [ ] Acceptance criteria and examples support **behavioral alignment**, not replace Definition of Done.
+- [ ] Automated examples sit at the **appropriate test layer**, avoiding pushing everything through UI.
+- [ ] Tests use trustworthy, independent data and **do not expose sensitive information**.
+- [ ] Passing tests are understood within their scope of proof; integration checks exist at required boundaries.
+- [ ] When rules change, **specifications and tests** are updated with rationale.
+- [ ] Team does not delete assertions to hide defects or retain stale examples forever.
+- [ ] Outcomes are evaluated via **shared understanding, feedback time, quality, and user outcomes**, not scenario counts.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. BDD giải quyết vấn đề nào trước khi Developer bắt đầu viết mã?
-2. Vì sao BDD không đồng nghĩa với việc sử dụng Cucumber hay Gherkin?
-3. Ba hoạt động discovery, formulation và automation liên hệ thế nào?
-4. Three Amigos là ba chức danh bắt buộc hay ba góc nhìn? Những góc nhìn đó là gì?
-5. Example Mapping giúp phân biệt những loại thông tin nào?
-6. Một user story có giá trị khác một ví dụ Given–When–Then ở điểm nào?
-7. Given, When, Then nên mô tả gì và tránh phụ thuộc điều gì?
-8. Khi nào Scenario Outline phù hợp và khi nào nên tách kịch bản?
-9. Vì sao timeout không thể tự động được coi là chắc chắn lưu thất bại?
-10. Những ví dụ nào cần kiểm tra khi có phản hồi cũ đến muộn hoặc thao tác lặp?
-11. Unit test cho thông điệp CONFIRMED có chứng minh máy chủ thực sự lưu bền vững không? Vì sao?
-12. BDD, TDD và ATDD khác nhau ở trọng tâm nào?
-13. Acceptance criteria khác Definition of Done thế nào?
-14. Vì sao một kịch bản BDD đi qua UI có thể dễ vỡ và chậm hơn kiểm thử domain/API?
-15. Làm sao nhận biết một đặc tả đã lỗi thời, một kiểm thử bị hỏng và một lỗi sản phẩm?
-16. BDD có thể hỗ trợ Product Backlog refinement, Sprint Planning và Sprint Review bằng cơ chế nào?
-17. Khi nào một câu hỏi mở nên được tách thành hạng mục nghiên cứu hoặc spike?
-18. Những tín hiệu nào có ích hơn số file Gherkin để đánh giá hiệu quả BDD?
+1. What problem does BDD solve before a Developer starts writing code?
+2. Why is BDD not synonymous with using Cucumber or Gherkin?
+3. How do discovery, formulation, and automation relate?
+4. Is Three Amigos three mandatory job titles or three perspectives? What are they?
+5. What types of information does Example Mapping help distinguish?
+6. How does a valuable user story differ from a Given–When–Then example?
+7. What should Given, When, and Then describe, and what dependencies should they avoid?
+8. When is Scenario Outline appropriate, and when should scenarios be split?
+9. Why cannot a timeout automatically be treated as a guaranteed save failure?
+10. Which examples need testing when stale responses arrive late or actions repeat?
+11. Does a unit test for the CONFIRMED message prove the server durably persisted data? Why or why not?
+12. How do BDD, TDD, and ATDD differ in emphasis?
+13. How do acceptance criteria differ from Definition of Done?
+14. Why can a BDD scenario running through the UI be slower and more brittle than domain/API checks?
+15. How do you distinguish an outdated specification, a broken test, and a product defect?
+16. Through which mechanisms can BDD support Product Backlog refinement, Sprint Planning, and Sprint Review?
+17. When should an open question be split into a research item or spike?
+18. Which signals are more useful than Gherkin file counts for evaluating BDD effectiveness?
 
-**Ghi nhớ:** **BDD là hoạt động cộng tác để khám phá và thống nhất hành vi mong đợi bằng ví dụ nghiệp vụ**, không chỉ là một cú pháp hay bộ công cụ kiểm thử. Những người hiểu sản phẩm, phát triển và chất lượng cùng tìm **quy tắc, tình huống điển hình, ngoại lệ và điều chưa biết**; diễn đạt chúng thành ví dụ quan sát được; rồi tự động hóa những ví dụ phù hợp để nhận phản hồi sớm. Hãy dùng BDD để **làm rõ user story, giảm hiểu sai, tạo Increment đáng tin cậy và thích ứng từ kết quả thực**, không để biến nhu cầu người dùng thành hàng trăm kịch bản khó hiểu hoặc một báo cáo kiểm thử xanh nhưng sai ngữ nghĩa.
+**Takeaway:** **BDD is a collaborative activity to discover and agree on expected behavior through business examples**, not merely a syntax or testing toolset. People who understand product, development, and quality jointly identify **rules, typical scenarios, exceptions, and unknowns**; express them as observable examples; and automate suitable examples for early feedback. Use BDD to **clarify user stories, reduce misunderstandings, build reliable Increments, and adapt from real outcomes**—not to turn user needs into hundreds of unreadable scenarios or a green test report that is semantically wrong.

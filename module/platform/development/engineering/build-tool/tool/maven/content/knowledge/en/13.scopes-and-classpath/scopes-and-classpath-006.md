@@ -1,8 +1,8 @@
-# Maven scope system, đường dẫn máy cục bộ và hạn chế khả chuyển
+# Maven `system` scope, local machine paths, and portability limitations
 
-Trong Maven, **`scope=system`** là một cách khai báo dependency đặc biệt: thay vì yêu cầu Maven tìm artifact theo tọa độ từ local/remote repository, bạn cung cấp **đường dẫn tới một tệp JAR có sẵn trên máy đang build** thông qua `<systemPath>`. Cách này từng được dùng với thư viện thương mại, SDK cài sẵn hoặc một JAR mà nhóm chưa đưa vào repository.
+In Maven, **`scope=system`** is a special way of declaring a dependency: instead of asking Maven to find an artifact by coordinates from local/remote repositories, you provide the **path to an existing JAR file on the machine running the build** via `<systemPath>`. This used to be common with commercial libraries, pre-installed SDKs, or a JAR that a team had not yet published to a repository.
 
-Ví dụ rút gọn:
+Condensed example:
 
 ```xml
 <dependency>
@@ -14,32 +14,32 @@ Ví dụ rút gọn:
 </dependency>
 ```
 
-**Đây là đoạn XML trong `<dependencies>` của một POM**, không phải toàn bộ POM. Maven chỉ dùng tệp ở đường dẫn sau khi nội suy; nó **không tải JAR này từ Maven Central hay repository manager**, kể cả khi `groupId:artifactId:version` trông như tọa độ Maven bình thường.
+**This is an XML snippet inside `<dependencies>` of a POM**, not an entire POM. Maven simply uses the file at the interpolated path; it **does not download this JAR from Maven Central or a repository manager**, even though `groupId:artifactId:version` looks like normal Maven coordinates.
 
-Apache Maven vẫn mô tả phạm vi `system` trong tài liệu, nhưng **không khuyến nghị sử dụng** vì nó khóa build vào một đường dẫn cục bộ, làm giảm tính khả chuyển và khó quản lý artifact. Hướng tốt hơn cho dự án lâu dài là **đưa thư viện có quyền phân phối vào Maven repository được quản lý**, rồi khai báo dependency `compile`, `provided`, `runtime` hoặc `test` đúng mục đích.
+Apache Maven still documents `system` scope, yet **discourages using it** because it locks the build to a local path, reduces portability, and makes artifact management difficult. A better long-term approach is to **place properly licensed libraries into a managed Maven repository**, then declare the dependency as `compile`, `provided`, `runtime`, or `test` as appropriate.
 
-Mục tiêu bài này là hiểu chính xác cơ chế `system`, thử một ví dụ Java 17 có thể biên dịch và chạy, nhận biết các tình huống build hỏng trên CI/Windows/Linux/container, và biết cách chuyển khỏi `systemPath` mà không làm rơi mất dependency quan trọng.
+This lesson aims to explain the exact mechanics of `system`, walk through a Java 17 example that compiles and runs, identify how builds break across CI/Windows/Linux/containers, and show how to migrate away from `systemPath` without dropping critical dependencies.
 
-## 1. Scope quyết định điều gì?
+## 1. What does scope determine?
 
-Maven dependency có các thông tin như `groupId`, `artifactId`, `version`, `type`, `classifier` và `scope`. Scope xác định cách dependency tham gia những classpath và liệu nó có được truyền theo quan hệ phụ thuộc bắc cầu hay không.
+A Maven dependency carries metadata such as `groupId`, `artifactId`, `version`, `type`, `classifier`, and `scope`. Scope determines how the dependency participates in classpaths and whether it propagates along transitive dependency relationships.
 
-| Scope | Ý nghĩa chính | Cần nguồn JAR như thế nào? |
+| Scope | Core meaning | How is the JAR sourced? |
 | --- | --- | --- |
-| `compile` (mặc định) | Thường cần khi compile và chạy; có thể truyền bắc cầu. | Maven giải quyết artifact từ repository/reactor. |
-| `provided` | Cần lúc compile/test nhưng kỳ vọng JDK/container cung cấp ở runtime; không truyền bắc cầu. | Thường vẫn giải quyết artifact theo tọa độ repository. |
-| `runtime` | Không cần cho main compile, nhưng cần khi chạy hoặc test. | Maven giải quyết theo tọa độ repository. |
-| `test` | Dành cho test compile/test execution; không truyền tiếp tới consumer. | Maven giải quyết theo tọa độ repository. |
-| **`system`** | Dùng tệp cục bộ được chỉ định, phù hợp cho tình huống di sản đặc biệt; không dựa vào repository. | **Chính xác tệp ở `systemPath`.** |
-| `import` | Chỉ dùng cho POM kiểu BOM trong `dependencyManagement`. | Nhập danh sách managed dependencies, không phải một JAR thông thường. |
+| `compile` (default) | Usually needed at compile time and runtime; can propagate transitively. | Maven resolves the artifact from repositories/reactor. |
+| `provided` | Needed at compile/test time, while the JDK/container is expected to supply it at runtime; does not propagate transitively. | Normally still resolves the artifact by repository coordinates. |
+| `runtime` | Not needed for main compile, yet needed when running or testing. | Maven resolves by repository coordinates. |
+| `test` | For test compile/test execution; not propagated to consumers. | Maven resolves by repository coordinates. |
+| **`system`** | Uses a specified local file, intended for special legacy scenarios; does not rely on repositories. | **The exact file at `systemPath`.** |
+| `import` | Used only for `bom`-style POMs inside `dependencyManagement`. | Imports a list of managed dependencies, not a regular JAR. |
 
-Một số tài liệu Maven diễn giải `system` gần với `provided` về vai trò dependency không được phân phối theo cách thông thường; tài liệu cơ chế dependency cũng mô tả thư viện system có thể cần cho biên dịch và thực thi. Đừng suy ra rằng Maven sẽ **tự sao chép hoặc đóng gói** JAR đó vào sản phẩm. Thực tế cần kiểm tra classpath của plugin và cách đóng gói/khởi chạy ứng dụng; phần thực hành bên dưới đưa tệp JAR vào lệnh `java -cp` một cách tường minh.
+Some Maven documentation describes `system` as close to `provided` in that the dependency is not distributed in the usual way; dependency mechanism documentation also notes that system libraries may be required for compilation and execution. Do not infer that Maven will **automatically copy or bundle** that JAR into the product. In practice, check plugin classpaths and how the application is packaged/launched; the hands-on section below explicitly passes the JAR to `java -cp`.
 
-**Định nghĩa chính xác của `system` là lựa chọn nguồn artifact cục bộ và cách scope tham gia quá trình giải quyết dependency**, chứ không phải lệnh “nhúng JAR vào file ứng dụng”. Nếu bạn muốn tạo fat JAR, WAR hoặc distribution, cần cấu hình plugin đóng gói thích hợp và kiểm tra nội dung đầu ra.
+**The exact definition of `system` is selecting a local artifact source and defining how the scope participates in dependency resolution**, not an instruction to "embed the JAR into the app file." If you want a fat JAR, WAR, or distribution, configure an appropriate packaging plugin and inspect the output contents.
 
-## 2. Bốn thành phần của một dependency system
+## 2. Four parts of a `system` dependency
 
-Trong Maven POM, một dependency system thường có:
+In a Maven POM, a system dependency normally has:
 
 ```xml
 <dependency>
@@ -51,52 +51,52 @@ Trong Maven POM, một dependency system thường có:
 </dependency>
 ```
 
-- **`groupId` và `artifactId`**: tên logic dùng để định danh dependency trong mô hình Maven.
-- **`version`**: phiên bản bạn gắn cho dependency; nó **không biến đường dẫn thành một artifact repository** và không giúp Maven tải JAR từ mạng.
-- **`scope=system`**: bảo Maven sử dụng đường dẫn tệp thay vì cơ chế repository resolution thông thường.
-- **`systemPath`**: đường dẫn đến JAR được cung cấp trước. Maven kiểm tra đường dẫn và tệp tương ứng; tệp thiếu sẽ làm build/đánh giá mô hình không đạt yêu cầu.
+- **`groupId` and `artifactId`**: logical names identifying the dependency in the Maven model.
+- **`version`**: the version label you attach to the dependency; it **does not turn the path into a repository artifact** and does not make Maven download the JAR over the network.
+- **`scope=system`**: instructs Maven to use a file path instead of standard repository resolution.
+- **`systemPath`**: path to the pre-supplied JAR. Maven validates the path and target file; a missing file causes build/model validation failure.
 
-Đối với dependency hệ thống, **`<systemPath>` chỉ hợp lệ khi scope là `system`**. Đừng giữ `systemPath` sau khi chuyển scope sang `compile` hay `provided`: hãy bỏ phần tử này.
+For system dependencies, **`<systemPath>` is only valid when scope is `system`**. Do not leave `systemPath` behind after switching scope to `compile` or `provided`: remove that element.
 
-Đường dẫn `systemPath` **phải là đường dẫn tuyệt đối sau khi nội suy**. Ví dụ:
+The `systemPath` **must resolve to an absolute path after interpolation**. For example:
 
 ```xml
 <systemPath>C:/sdk/vendor/vendor-sdk.jar</systemPath>
 ```
 
-có thể là đường dẫn tuyệt đối trên một máy Windows, nhưng không tồn tại trên Linux/macOS. Dạng:
+may be an absolute path on one Windows machine, yet does not exist on Linux/macOS. The form:
 
 ```xml
 <systemPath>${project.basedir}/../vendor-lib/vendor-sdk.jar</systemPath>
 ```
 
-sử dụng `project.basedir` (thư mục dự án Maven chứa POM hiện tại) để hình thành đường dẫn tuyệt đối trên máy chạy. Điều đó **giảm việc ghi cứng ổ đĩa hoặc username**, nhưng **không làm dependency khả chuyển theo nghĩa đầy đủ**: tệp vẫn phải tồn tại đúng cấu trúc và phải được cấp cho mọi máy/runner.
+uses `project.basedir` (the Maven project directory containing the current POM) to form an absolute path on the build machine. That **avoids hardcoding drive letters or usernames**, yet **does not make the dependency fully portable**: the file must still exist in the exact relative layout and be provisioned to every machine/runner.
 
-### Điều gì xảy ra nếu JAR không ở đường dẫn đó?
+### What happens if the JAR is not at that path?
 
-Maven **không tự thay thế bằng JAR ở `~/.m2/repository`**, không tự thử Maven Central và không suy ra nơi khác dựa vào tên `vendor-sdk`. Lỗi thường biểu hiện như “tệp ở systemPath không tồn tại hoặc không hợp lệ”, “systemPath must specify an absolute path” hoặc cảnh báo trong quá trình validation, tùy phiên bản Maven và dạng sai.
+Maven **does not fall back to a JAR in `~/.m2/repository`**, does not query Maven Central, and does not search elsewhere by the name `vendor-sdk`. Errors typically report things like "file at systemPath does not exist or is invalid", "systemPath must specify an absolute path", or validation warnings, depending on the Maven version and mistake.
 
-Ngược lại, với scope thông thường, Maven có thể tìm artifact theo tọa độ ở reactor, local repository rồi remote repositories được cấu hình, theo quy tắc của Maven Resolver.
+By contrast, with normal scopes, Maven resolves artifacts by coordinates across the reactor, local repository, and configured remote repositories according to Maven Resolver rules.
 
-## 3. Vì sao groupId/version không cứu được tính khả chuyển?
+## 3. Why `groupId`/`version` cannot rescue portability
 
-Hãy so hai máy:
+Compare two machines:
 
 ```text
-Máy A:
+Machine A:
     /workspace/legacy-system-demo/
         app/pom.xml
-        vendor-lib/vendor-sdk.jar    <-- có
-    Kết quả: Maven đọc JAR tại chỗ
+        vendor-lib/vendor-sdk.jar    <-- present
+    Result: Maven reads the JAR in place
 
-Máy B/CI:
+Machine B/CI:
     /workspace/legacy-system-demo/
         app/pom.xml
-        vendor-lib/                  <-- trống
-    Kết quả: Maven không tìm thấy tệp được yêu cầu
+        vendor-lib/                  <-- empty
+    Result: Maven cannot find the required file
 ```
 
-Ngay cả khi:
+Even if:
 
 ```xml
 <groupId>org.example.vendor</groupId>
@@ -104,43 +104,43 @@ Ngay cả khi:
 <version>1.0.0</version>
 ```
 
-trùng với tọa độ của một JAR từng được cài trong cache Maven, `system` vẫn chỉ định **đường dẫn cục bộ**. Vì vậy, “đã từng tải được trên máy tôi” không chứng minh CI sẽ build được.
+matches the coordinates of a JAR previously installed in the Maven cache, `system` still mandates **the local path**. Therefore, "it worked on my machine" does not prove CI can build it.
 
-Một mặt khác là **kiểm soát phiên bản**. Nếu người A và B đều có tệp tên `vendor-sdk.jar` nhưng nội dung bytecode khác nhau, cùng POM có thể biên dịch hoặc chạy ra kết quả khác nhau dù version trong XML không đổi. Maven không tự dùng repository checksum/metadata để bảo đảm tính nhất quán cho tệp được khai báo bằng `systemPath`.
+Another facet is **version control**. If developers A and B both have a file named `vendor-sdk.jar` with different bytecode contents, the same POM can compile or behave differently even though the XML version never changed. Maven does not automatically use repository checksums/metadata to ensure consistency for files declared via `systemPath`.
 
-Tính khả chuyển ở đây có ít nhất ba tầng:
+Portability here has at least three layers:
 
-1. **Đường dẫn:** file có tồn tại ở đúng chỗ trên máy build?
-2. **Nội dung:** file có đúng phiên bản, checksum, giấy phép và API tương thích?
-3. **Phân phối:** file có được chuyển tới nơi chạy ứng dụng hoặc hệ thống đóng gói một cách hợp lệ?
+1. **Path:** does the file exist at the exact location on the build machine?
+2. **Contents:** does the file have the exact version, checksum, license, and compatible API?
+3. **Distribution:** is the file delivered validly to where the application runs or gets packaged?
 
-Sửa được tầng thứ nhất bằng `${project.basedir}` chưa giải quyết được hai tầng còn lại.
+Fixing the first layer with `${project.basedir}` does not solve the remaining two layers.
 
-## 4. Ví dụ chạy được: tạo một JAR cục bộ và khai báo system
+## 4. Runnable example: creating a local JAR and declaring `system`
 
-Ví dụ dùng **JDK 17 trở lên** để tạo một thư viện JAR nhỏ, sau đó viết ứng dụng Maven phụ thuộc vào nó bằng `system`. Mọi giá trị trong bài là giả lập, không chứa SDK thương mại hay bí mật thật.
+This example uses **JDK 17 or newer** to build a small JAR library, then writes a Maven application depending on it via `system`. All values in the lesson are simulated and contain no proprietary SDKs or real secrets.
 
-### 4.1. Cấu trúc thư mục
+### 4.1. Directory layout
 
 ```text
 legacy-system-demo/
 ├── vendor-src/
 │   └── org/example/vendor/
 │       └── VendorGreeting.java
-├── vendor-classes/              (được javac tạo)
+├── vendor-classes/              (created by javac)
 ├── vendor-lib/
-│   └── vendor-sdk.jar           (được jar tạo)
+│   └── vendor-sdk.jar           (created by jar)
 └── app/
     ├── pom.xml
     └── src/main/java/org/example/app/
         └── App.java
 ```
 
-Tệp `vendor-sdk.jar` được đặt **bên ngoài dự án Maven `app`**, để tránh một trường hợp cảnh báo thường gặp khi `systemPath` trỏ trực tiếp tới một JAR bên trong chính thư mục dự án. Cách bố trí này **chỉ phục vụ học tập**, không phải giải pháp lâu dài: tệp ngoài module vẫn có thể thiếu khi checkout riêng module hoặc chạy CI.
+`vendor-sdk.jar` is placed **outside the `app` Maven project**, avoiding a common warning when `systemPath` points directly to a JAR inside the project directory itself. This layout is **strictly for learning**, not a long-term solution: an external sibling file can still be missing when checking out only the module or running CI.
 
-### 4.2. Tạo thư mục
+### 4.2. Creating directories
 
-Linux/macOS, đứng tại thư mục muốn tạo ví dụ:
+Linux/macOS, from the parent directory where you want to create the example:
 
 ```bash
 mkdir -p legacy-system-demo/vendor-src/org/example/vendor
@@ -150,7 +150,7 @@ mkdir -p legacy-system-demo/app/src/main/java/org/example/app
 cd legacy-system-demo
 ```
 
-Windows PowerShell, đứng tại thư mục muốn tạo ví dụ:
+Windows PowerShell, from the parent directory where you want to create the example:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path "legacy-system-demo/vendor-src/org/example/vendor" | Out-Null
@@ -160,11 +160,11 @@ New-Item -ItemType Directory -Force -Path "legacy-system-demo/app/src/main/java/
 Set-Location legacy-system-demo
 ```
 
-Các thư mục `vendor-classes` và `vendor-lib` có thể rỗng ban đầu. Lệnh `jar` sẽ tạo JAR sau khi mã nguồn vendor được biên dịch.
+`vendor-classes` and `vendor-lib` start empty. The `jar` command will create the JAR after compiling the vendor source.
 
-### 4.3. Viết mã của thư viện ngoài Maven
+### 4.3. Writing the external non-Maven library code
 
-Tệp `vendor-src/org/example/vendor/VendorGreeting.java`:
+File `vendor-src/org/example/vendor/VendorGreeting.java`:
 
 ```java
 package org.example.vendor;
@@ -179,26 +179,26 @@ public final class VendorGreeting {
 }
 ```
 
-Đây là class Java 17+ có thể biên dịch độc lập, không cần dependency ngoài JDK.
+This is a Java 17+ class that compiles standalone with no dependencies outside the JDK.
 
-Từ thư mục `legacy-system-demo`, biên dịch class và tạo JAR:
+From `legacy-system-demo`, compile the class and create the JAR:
 
 ```bash
 javac -d vendor-classes vendor-src/org/example/vendor/VendorGreeting.java
 jar --create --file vendor-lib/vendor-sdk.jar -C vendor-classes .
 ```
 
-Lệnh trên hoạt động tương tự trong PowerShell khi `javac` và `jar` có trong `PATH`. Sau khi thành công, JAR chứa class `org/example/vendor/VendorGreeting.class`. Có thể kiểm tra bằng:
+These commands work similarly in PowerShell when `javac` and `jar` are on `PATH`. Once successful, the JAR contains `org/example/vendor/VendorGreeting.class`. You can verify with:
 
 ```bash
 jar --list --file vendor-lib/vendor-sdk.jar
 ```
 
-Kết quả của `jar --list` có thể gồm manifest và các thư mục; không cần dự đoán toàn bộ thứ tự dòng. Điều quan trọng là có entry `org/example/vendor/VendorGreeting.class`.
+The output of `jar --list` may include a manifest and directory entries; do not assume a fixed line order. What matters is the `org/example/vendor/VendorGreeting.class` entry.
 
-Nếu dùng một SDK thật, không tự build lại JAR hoặc thay đổi file do nhà cung cấp cung cấp nếu giấy phép/kiểm soát integrity không cho phép. Ví dụ này tự tạo class giả để người học có thể thực hành mà không phụ thuộc file riêng của công ty nào.
+When working with a real SDK, do not rebuild the JAR or alter vendor-provided files if licensing or integrity controls forbid it. This example creates a dummy class so learners can practice without relying on any company's proprietary files.
 
-### 4.4. POM ứng dụng: `app/pom.xml`
+### 4.4. Application POM: `app/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -240,18 +240,18 @@ Nếu dùng một SDK thật, không tự build lại JAR hoặc thay đổi fil
 </project>
 ```
 
-Phân tích:
+Breakdown:
 
-- Dự án gốc Maven của ví dụ là **`app`**, không phải thư mục `legacy-system-demo`. Dùng `mvn -f app/pom.xml ...` khi đứng ở root để chọn đúng POM.
-- `${project.basedir}` trở thành đường dẫn tuyệt đối tới `legacy-system-demo/app`.
-- Phần `/../vendor-lib/vendor-sdk.jar` tìm JAR ở thư mục cùng cấp với `app`.
-- Maven nhận dependency `org.example.vendor:vendor-sdk:1.0.0` từ **file tại systemPath**, không giải quyết từ repository.
-- Plugin compiler có thể dùng class `VendorGreeting` khi biên dịch `App.java`.
-- `<packaging>jar</packaging>` là loại đóng gói của ứng dụng, **không có nghĩa JAR của vendor được nhúng vào JAR ứng dụng**.
+- The Maven project root in this example is **`app`**, not `legacy-system-demo`. Use `mvn -f app/pom.xml ...` when running from the parent root to select the right POM.
+- `${project.basedir}` resolves to the absolute path of `legacy-system-demo/app`.
+- `/../vendor-lib/vendor-sdk.jar` locates the JAR in the sibling directory next to `app`.
+- Maven obtains `org.example.vendor:vendor-sdk:1.0.0` from **the file at `systemPath`**, without resolving it from repositories.
+- The compiler plugin can use `VendorGreeting` when compiling `App.java`.
+- `<packaging>jar</packaging>` is the application's packaging type; **it does not mean the vendor JAR is embedded inside the application JAR**.
 
-Maven có thể đưa ra cảnh báo về dependency `system` hoặc đường dẫn tùy phiên bản và bố cục. Đó là tín hiệu nên thay đổi cách quản lý artifact trong dự án thực tế; đừng bỏ qua cảnh báo chỉ vì compile thành công.
+Maven may emit warnings about `system` dependencies or paths depending on Maven version and layout. That is a signal to change how artifacts are managed in a real project; do not ignore warnings merely because compilation succeeds.
 
-### 4.5. Mã ứng dụng: `app/src/main/java/org/example/app/App.java`
+### 4.5. Application code: `app/src/main/java/org/example/app/App.java`
 
 ```java
 package org.example.app;
@@ -268,20 +268,20 @@ public final class App {
 }
 ```
 
-Dòng `import org.example.vendor.VendorGreeting` cho thấy mã nguồn app **trực tiếp dùng API** của JAR vendor. Compiler phải tìm thấy class đó trong compile classpath. Không có classpath phù hợp sẽ phát sinh lỗi như `package org.example.vendor does not exist`.
+The line `import org.example.vendor.VendorGreeting` shows the app source **directly uses the API** from the vendor JAR. The compiler must find that class on the compile classpath. Without an appropriate classpath, errors like `package org.example.vendor does not exist` will occur.
 
-### 4.6. Build và chạy ứng dụng
+### 4.6. Building and running the application
 
-Đứng tại thư mục `legacy-system-demo` (đã chứa JAR vendor được tạo ở mục 4.3):
+From `legacy-system-demo` (which already contains the vendor JAR built in section 4.3):
 
 ```bash
 mvn -version
 mvn -B -ntp -f app/pom.xml clean package
 ```
 
-Nếu máy có JDK/Maven phù hợp và tải được các Maven plugins cần thiết, lệnh build thành công, tạo JAR ứng dụng trong `app/target`. **Toàn bộ log Maven** phụ thuộc phiên bản plugin, cache và môi trường nên không dự đoán cố định.
+If the machine has a compatible JDK/Maven and can download required Maven plugins, the build succeeds and creates the app JAR in `app/target`. **Full Maven logs** depend on plugin versions, caches, and environment, so do not expect a fixed verbatim log.
 
-Chạy chương trình bằng cách **đưa cả thư mục class ứng dụng và JAR vendor vào runtime classpath**.
+Run the program by **putting both the application's class directory and the vendor JAR on the runtime classpath**.
 
 Linux/macOS:
 
@@ -295,33 +295,33 @@ Windows PowerShell:
 java -cp "app\target\classes;vendor-lib\vendor-sdk.jar" org.example.app.App
 ```
 
-**Stdout chính xác của chương trình Java** sau khi chạy đúng:
+**Exact stdout of the Java program** after running properly:
 
 ```text
 Hello, Maven (vendor)!
 ```
 
-Dấu phân cách các entry classpath trên Linux/macOS là `:`, còn trên Windows là `;`. Khi chạy ứng dụng thực tế từ JAR, bạn cần chuẩn bị manifest/launcher/classpath hoặc cách đóng gói phù hợp. Ví dụ này dùng `target/classes` và một JAR rời để tránh nhầm rằng `mvn package` mặc định đã đưa mọi dependency vào `system-scope-app-1.0.0.jar`.
+The classpath entry separator on Linux/macOS is `:`, while on Windows it is `;`. When running a real app from its JAR, prepare an appropriate manifest/launcher/classpath or packaging setup. This example uses `target/classes` and a separate JAR to avoid the misconception that `mvn package` automatically packs every dependency into `system-scope-app-1.0.0.jar`.
 
-## 5. Điều gì xảy ra khi di chuyển hoặc xóa tệp JAR?
+## 5. What happens when the JAR is moved or deleted?
 
-Giả sử JAR có tại:
+Suppose the JAR lives at:
 
 ```text
 legacy-system-demo/vendor-lib/vendor-sdk.jar
 ```
 
-Sau đó bạn đổi tên folder `vendor-lib`, chỉ checkout `app` trên máy khác hoặc CI không tạo `vendor-sdk.jar`. Khi chạy:
+Then you rename `vendor-lib`, check out only `app` on another machine, or CI fails to create `vendor-sdk.jar`. When you run:
 
 ```bash
 mvn -B -ntp -f app/pom.xml clean package
 ```
 
-Maven không thể dùng dependency system vì tệp ở đường dẫn đã cấu hình không tồn tại. Lỗi có thể xuất hiện ngay khi xác thực mô hình, kiểm tra dependency hoặc biên dịch, tùy trường hợp; **đừng khẳng định rằng Maven sẽ tự tải bản khác từ Maven Central**.
+Maven cannot use the system dependency because the file at the configured path does not exist. The error may surface during model validation, dependency checks, or compilation depending on the case; **never expect Maven to automatically download another copy from Maven Central**.
 
-Kiểm tra bằng công cụ hệ điều hành trước khi build.
+Check with OS tools before building.
 
-Linux/macOS, từ thư mục `legacy-system-demo`:
+Linux/macOS, from `legacy-system-demo`:
 
 ```bash
 test -f vendor-lib/vendor-sdk.jar && echo 'JAR exists'
@@ -333,13 +333,13 @@ PowerShell:
 Test-Path -LiteralPath "vendor-lib/vendor-sdk.jar" -PathType Leaf
 ```
 
-Nếu file không tồn tại, hãy kiểm tra quy trình cung cấp file, chứ không chỉ chạy lại `mvn -U`. Tùy chọn cập nhật repository metadata không thể tạo ra một JAR cục bộ thiếu ở `systemPath`.
+If the file does not exist, fix the file-provisioning process rather than just re-running `mvn -U`. Updating repository metadata cannot generate a local JAR missing from `systemPath`.
 
-Đừng trông đợi `mvn clean` hay `mvn install` của ứng dụng sẽ tự sinh JAR vendor không có trong nguồn dự án. Trong ví dụ, JAR vendor được tạo **bằng `javac` và `jar` riêng** trước khi Maven build ứng dụng.
+Do not expect `mvn clean` or `mvn install` on the application to magically build a vendor JAR outside the project sources. In this example, the vendor JAR was created **separately with `javac` and `jar`** before Maven built the application.
 
-## 6. Cách Maven sử dụng tọa độ và classpath với system
+## 6. How Maven uses coordinates and classpaths with `system`
 
-Đây là điểm dễ hiểu nhầm:
+This is an easy point to misunderstand:
 
 ```xml
 <groupId>org.example.vendor</groupId>
@@ -349,25 +349,25 @@ Nếu file không tồn tại, hãy kiểm tra quy trình cung cấp file, chứ
 <systemPath>${project.basedir}/../vendor-lib/vendor-sdk.jar</systemPath>
 ```
 
-Maven vẫn giữ `groupId:artifactId:version` trong mô hình dependency, và các công cụ có thể hiển thị tọa độ đó. Nhưng **nguồn bytecode mà compiler dùng là file được `systemPath` chỉ ra**, không phải artifact repository mang tọa độ ấy.
+Maven keeps `groupId:artifactId:version` in the dependency model, and tools can display those coordinates. However, **the bytecode source used by the compiler is the file pointed to by `systemPath`**, not a repository artifact bearing those coordinates.
 
-Bản chất điều này gây ra những hạn chế:
+By nature, this imposes several limitations:
 
-- **Không tự giải quyết dependency bắc cầu:** tệp JAR rời không được Maven tìm POM metadata qua repository để xây dựng đầy đủ graph dependency của chính thư viện.
-- **Không tự trở thành dependency truyền tiếp đáng tin cậy:** một dự án khác dùng JAR ứng dụng từ repository không thể mặc định nhận tệp system từ đường dẫn trên máy bạn.
-- **Không tự publish:** việc `mvn install` hoặc `mvn deploy` chạy với ứng dụng không đồng nghĩa JAR vendor ở `systemPath` được upload thành artifact Maven độc lập.
-- **Không tự package:** JAR mặc định của ứng dụng thường chỉ chứa bytecode và resources của ứng dụng; các dependency rời phải được cấp/đóng gói theo cơ chế khác.
-- **Tọa độ không xác thực bytecode:** Maven không dùng version để kiểm tra rằng file cục bộ đúng là vendor SDK 1.0.0. Nếu ai đó thay file mà giữ tên, rủi ro khác biệt build tăng.
+- **No automatic transitive dependency resolution:** a standalone JAR file does not cause Maven to look up POM metadata in a repository to construct the library's own full dependency graph.
+- **Not a reliable transitive dependency for consumers:** another project using the app's JAR from a repository cannot by default resolve a system file located at a path on your machine.
+- **Not automatically published:** running `mvn install` or `mvn deploy` on the application does not mean the vendor JAR at `systemPath` is uploaded as an independent Maven artifact.
+- **Not automatically packaged:** the default application JAR normally contains only the app's own bytecode and resources; external dependencies must be supplied/packaged via another mechanism.
+- **Coordinates do not validate bytecode:** Maven does not use `version` to verify that the local file is truly vendor SDK 1.0.0. If someone swaps the file while keeping the name, the risk of divergent builds rises.
 
-Trong các dự án lớn, hệ quả có thể là **build trên máy phát triển thành công nhưng deployment gặp `NoClassDefFoundError`**, vì quá trình đóng gói hoặc launch script không đưa JAR vendor vào runtime classpath.
+In large projects, the consequence can be **builds succeeding on a developer machine while deployment fails with `NoClassDefFoundError`**, because the packaging process or launch script omitted the vendor JAR from the runtime classpath.
 
-Một scope được hỗ trợ trong Maven không đồng nghĩa phương thức quản lý artifact đó nên được chọn cho ứng dụng cần build tái lập.
+That a scope is supported in Maven does not mean that artifact-management pattern should be chosen for an application needing reproducible builds.
 
-## 7. So sánh system, provided, compile và test qua tình huống
+## 7. Comparing `system`, `provided`, `compile`, and `test` through scenarios
 
-### 7.1. `system`: tệp chỉ có trên một máy
+### 7.1. `system`: file present only on a specific machine
 
-Một SDK nằm trên ổ đĩa do chương trình cài đặt bên ngoài tạo:
+An SDK residing on disk created by an external installer:
 
 ```xml
 <dependency>
@@ -379,13 +379,13 @@ Một SDK nằm trên ổ đĩa do chương trình cài đặt bên ngoài tạo
 </dependency>
 ```
 
-Ở đây `VENDOR_HOME` là biến môi trường được đặt **trước khi Maven chạy**. Nếu biến không có giá trị, đường dẫn sau nội suy có thể không hợp lệ. Trường hợp này giúp tránh hardcode đường dẫn, nhưng buộc mọi máy/CI phải cài SDK và cấu hình biến tương ứng.
+Here `VENDOR_HOME` is an environment variable set **before Maven runs**. If the variable is unset, the interpolated path may be invalid. This avoids hardcoding an absolute path, yet forces every machine/CI runner to install the SDK and configure the matching variable.
 
-Lưu ý: `${env.VENDOR_HOME}` chỉ đọc biến môi trường; nó **không tải SDK**, không xác nhận nội dung tệp và không đảm bảo Maven đã hiểu được giá trị nếu môi trường chưa đặt biến.
+Note: `${env.VENDOR_HOME}` only reads the environment variable; it **does not download the SDK**, verify file contents, or guarantee Maven resolved a valid value when the variable is unset.
 
-### 7.2. `provided`: artifact vẫn lấy qua repository, runtime do nền tảng cấp
+### 7.2. `provided`: artifact still fetched via repository, runtime supplied by platform
 
-Ví dụ một API mà container được kỳ vọng cung cấp:
+For example, an API expected to be supplied by a container:
 
 ```xml
 <dependency>
@@ -396,11 +396,11 @@ Ví dụ một API mà container được kỳ vọng cung cấp:
 </dependency>
 ```
 
-Tọa độ chỉ mang tính minh họa. Maven giải quyết API theo repository; ứng dụng compile được nhờ artifact đó, nhưng khi chạy trên container, container phải thực sự cung cấp API phù hợp.
+Coordinates are illustrative only. Maven resolves the API from a repository; the app compiles against that artifact, while when running on the container, the container must supply a compatible API.
 
-**Không dùng `system` chỉ vì một thư viện “được máy chủ cung cấp”.** Nếu thư viện có thể được xuất bản trong repository cho mục đích biên dịch, `provided` thường mô tả kỳ vọng runtime tốt hơn.
+**Do not use `system` simply because a library is "provided by the server."** If the library can be published to a repository for compilation, `provided` usually models the runtime expectation much better.
 
-### 7.3. `compile`: thư viện thông thường
+### 7.3. `compile`: regular library
 
 ```xml
 <dependency>
@@ -410,9 +410,9 @@ Tọa độ chỉ mang tính minh họa. Maven giải quyết API theo repositor
 </dependency>
 ```
 
-Không có `scope` nghĩa là `compile` theo mặc định. Với thư viện thật được publish vào repository, đây thường là lựa chọn khi ứng dụng dùng API lúc compile và cần mã lúc chạy.
+Omitting `scope` means `compile` by default. For real libraries published to a repository, this is usually the right choice when the application uses the API at compile time and needs the code at runtime.
 
-### 7.4. `test`: thư viện chỉ dùng trong test
+### 7.4. `test`: library used only in tests
 
 ```xml
 <dependency>
@@ -423,104 +423,104 @@ Không có `scope` nghĩa là `compile` theo mặc định. Với thư viện th
 </dependency>
 ```
 
-Nếu chỉ unit tests cần `test-helper`, scope test tránh đưa nó thành dependency chính của ứng dụng.
+If only unit tests need `test-helper`, `test` scope keeps it out of the main application dependencies.
 
-**Chú ý:** thay `system` bằng `test` hoặc `provided` chỉ để loại bỏ cảnh báo **không đảm bảo đúng ngữ nghĩa**. Hãy xác định thư viện thực sự cần ở giai đoạn nào, ai cung cấp tại runtime và nó đã được publish ra repository hay chưa.
+**Caution:** replacing `system` with `test` or `provided` just to silence a warning **does not guarantee correct semantics**. Determine which stage actually needs the library, who supplies it at runtime, and whether it has been published to a repository.
 
-## 8. Những điểm khiến systemPath phụ thuộc máy
+## 8. Things that make `systemPath` machine-dependent
 
-### 8.1. Đường dẫn tuyệt đối ghi cứng
+### 8.1. Hardcoded absolute paths
 
-Ví dụ:
+For example:
 
 ```xml
 <systemPath>C:/Users/alice/Desktop/sdk/vendor-sdk.jar</systemPath>
 ```
 
-Đường dẫn trên chỉ có ý nghĩa trên máy hoặc ổ đĩa tương ứng. Máy đồng nghiệp thường khác username, ổ đĩa, folder hoặc quyền. Trên Linux/macOS, dạng đường dẫn Windows không có ý nghĩa như một absolute path hợp lệ.
+That path is meaningful only on that specific machine or drive. Teammates have different usernames, drives, folders, or permissions. On Linux/macOS, a Windows path syntax is not a valid local absolute path.
 
-Dùng `${project.basedir}` hoặc `${env.VENDOR_HOME}` giúp **mô tả đường dẫn theo ngữ cảnh**, nhưng tất cả máy vẫn phải cung cấp file có đúng bytecode.
+Using `${project.basedir}` or `${env.VENDOR_HOME}` **describes the path contextually**, yet every machine must still provide the file with identical bytecode.
 
-### 8.2. Đường dẫn tương đối không được nội suy thành tuyệt đối
+### 8.2. Relative paths not interpolated to absolute
 
-Ví dụ:
+For example:
 
 ```xml
 <systemPath>lib/vendor-sdk.jar</systemPath>
 ```
 
-Lỗi: Maven yêu cầu `systemPath` là đường dẫn tuyệt đối sau nội suy. Không nên dựa vào thư mục hiện hành của terminal để giải thích một chuỗi tương đối. Có thể viết `${project.basedir}/lib/vendor-sdk.jar` cho ví dụ học tập, nhưng Maven có thể cảnh báo khi system dependency nằm **bên trong thư mục project**, vì POM đó khó giải quyết được ở dự án tiêu thụ khác.
+Error: Maven requires `systemPath` to be an absolute path after interpolation. Do not rely on the terminal's current working directory to interpret a relative string. You can write `${project.basedir}/lib/vendor-sdk.jar` for a learning example, though Maven may warn when a system dependency sits **inside the project directory** because that POM is hard to resolve for other consuming projects.
 
-### 8.3. JAR nằm trong repository Git
+### 8.3. JAR committed in a Git repository
 
-Một số dự án giữ `lib/vendor-sdk.jar` trong Git rồi dùng:
+Some projects keep `lib/vendor-sdk.jar` inside Git and write:
 
 ```xml
 <systemPath>${project.basedir}/lib/vendor-sdk.jar</systemPath>
 ```
 
-Cách này có thể làm checkout chạy được hơn, nhưng **không loại bỏ bản chất không khả chuyển** của system scope. Maven có thể cảnh báo rằng path trỏ vào thư mục dự án và sẽ không giải quyết được cho dự án khác phụ thuộc artifact này. Ngoài ra còn có các rủi ro về dung lượng Git, bản quyền phân phối, kiểm tra checksum, cập nhật bảo mật và SBOM.
+This can make a checkout more runnable, yet **does not eliminate the non-portable nature** of `system` scope. Maven may warn that the path points inside the project directory and cannot be resolved for other projects depending on this artifact. There are also risks around Git repository bloat, redistribution licensing, checksum verification, security updates, and SBOMs.
 
-Nếu thư viện được phép phân phối trong tổ chức, **private Maven repository** thường là nơi phù hợp hơn để quản lý binary artifact. Nếu giấy phép cấm upload hoặc phân phối lại, cần hỏi bên quản lý giấy phép và thiết kế quy trình cài đặt SDK trước khi chọn kiến trúc khác.
+If the library is licensed for internal distribution, a **private Maven repository** is usually a much better place to manage binary artifacts. If the license prohibits uploading or redistributing, consult licensing governance and design an SDK installation workflow before picking another architecture.
 
-### 8.4. Đường dẫn của IDE khác đường dẫn của Maven
+### 8.4. IDE paths differing from Maven paths
 
-IDE có thể tự thêm một JAR trong cấu hình dự án, khiến người lập trình thấy code compile được trong IDE. Nhưng build Maven CLI/CI dùng **POM và môi trường của phiên Maven**. Nếu IDE classpath khác Maven classpath, kết quả sẽ khác nhau.
+An IDE might add a JAR directly in project settings, letting a developer compile code inside the IDE. However, Maven CLI/CI builds use **the POM and the Maven session's environment**. When the IDE classpath differs from the Maven classpath, results diverge.
 
-Nên đối chiếu:
+Cross-check:
 
-- JDK mà IDE dùng.
-- JDK mà `mvn -version` hiển thị.
-- `systemPath` sau nội suy.
-- File thực trên disk.
-- POM/module thực sự được CLI chọn bằng `-f`.
-- Classpath mà plugin compile/test/launcher sử dụng.
+- The JDK used by the IDE.
+- The JDK shown by `mvn -version`.
+- `systemPath` after interpolation.
+- The actual file on disk.
+- The actual POM/module selected on the CLI via `-f`.
+- The classpath used by compile/test/launcher plugins.
 
-Không sửa IDE classpath như một giải pháp thay cho một POM sai nếu dự án phải được build bởi CI.
+Do not patch the IDE classpath as a workaround for a broken POM if the project must be built by CI.
 
-### 8.5. Docker/container và CI ephemeral runner
+### 8.5. Docker/containers and ephemeral CI runners
 
-Một Docker image hoặc runner mới có filesystem riêng. File ở `C:/sdk` trên máy người dùng hoặc `/opt/vendor` trên host **không tự xuất hiện** bên trong container. Nếu mount volume hoặc copy file, cần kiểm tra quyền, kiến trúc, phiên bản và chính sách phân phối.
+A fresh Docker image or runner has its own filesystem. A file at `C:/sdk` on a developer's laptop or `/opt/vendor` on the host **does not automatically exist** inside the container. When mounting volumes or copying files, verify permissions, architecture, version, and distribution policy.
 
-Đừng đưa secret hoặc binary có giấy phép hạn chế vào Docker build context công khai để “chữa” lỗi systemPath. Một dependency quản lý qua repository có thể cho phép pipeline kiểm soát quyền tải, phiên bản và cache tốt hơn.
+Do not bake secrets or license-restricted binaries into public Docker build contexts to "fix" a `systemPath` error. Managing dependencies via a repository allows pipelines to control download permissions, versions, and caching cleanly.
 
-## 9. Quan sát Maven đang dùng systemPath bằng công cụ nào?
+## 9. Which tools show how Maven is using `systemPath`?
 
-### 9.1. Kiểm tra effective POM
+### 9.1. Inspecting the effective POM
 
 ```bash
 mvn -f app/pom.xml help:effective-pom
 ```
 
-Maven Help Plugin tạo mô hình POM có hiệu lực. Tìm dependency có `<scope>system</scope>` và `<systemPath>`; kiểm tra path được nội suy có đúng thư mục app và tên file không.
+Maven Help Plugin prints the effective POM model. Locate the dependency with `<scope>system</scope>` and `<systemPath>`; verify that the interpolated path matches the right `app` directory and filename.
 
-Không mặc định mọi placeholder đều đã được thay trong mọi ngữ cảnh plugin; với vấn đề filesystem, **kiểm tra trực tiếp file tồn tại** vẫn rất quan trọng.
+Do not assume every placeholder is evaluated identically in every plugin context; for filesystem issues, **directly checking file existence** remains critical.
 
-### 9.2. Xem dependency tree của app
+### 9.2. Viewing the app's dependency tree
 
 ```bash
 mvn -f app/pom.xml dependency:tree
 ```
 
-Cây có thể hiển thị dependency `org.example.vendor:vendor-sdk:jar:1.0.0:system` (format có thể thay đổi theo phiên bản plugin). Điều này giúp biết dependency được khai báo trong graph của app, **nhưng không xác nhận**:
-- JAR có được publish vào repository không;
-- JAR có nằm trong artifact ứng dụng sau package không;
-- Một máy khác có cùng file ở cùng đường dẫn không;
-- File chứa đúng version thật hay không.
+The tree can display `org.example.vendor:vendor-sdk:jar:1.0.0:system` (formatting varies by plugin version). This confirms the dependency is registered in the app's graph, **yet does not prove**:
+- Whether the JAR is published to a repository;
+- Whether the JAR is inside the packaged application artifact;
+- Whether another machine has the same file at the same path;
+- Whether the file actually contains the labeled version.
 
-Goal `dependency:tree` có thể cần tải Maven Dependency Plugin lần đầu. Đừng nhầm lỗi tải **plugin Maven** từ repository với việc Maven cố tải **system dependency**.
+`dependency:tree` may need to download Maven Dependency Plugin on its first run. Do not confuse an error downloading a **Maven plugin** from a repository with Maven trying to download a **system dependency**.
 
-### 9.3. Kiểm tra class bên trong JAR
+### 9.3. Inspecting classes inside the JAR
 
-Từ root ví dụ:
+From the example root:
 
 ```bash
 jar --list --file vendor-lib/vendor-sdk.jar
 ```
 
-Kết quả cần có entry `org/example/vendor/VendorGreeting.class`. Nếu thiếu class, bạn có thể đã trỏ đến JAR sai dù file có tồn tại.
+The output should contain `org/example/vendor/VendorGreeting.class`. If the class is missing, you may be pointing to the wrong JAR even though the file exists.
 
-Để kiểm tra JDK, dùng:
+To inspect the JDK, run:
 
 ```bash
 java -version
@@ -528,11 +528,11 @@ javac -version
 mvn -version
 ```
 
-Trên Java 17+, `java` và `javac` phải phù hợp với bytecode của thư viện. File tồn tại không bảo đảm binary tương thích JDK/kiến trúc hoặc API mà code cần.
+On Java 17+, `java` and `javac` must match the library's bytecode target. File existence alone does not guarantee binary compatibility with the JDK/architecture or the API expected by code.
 
-## 10. Hướng thay thế 1: cài JAR vào local Maven repository
+## 10. Alternative 1: installing the JAR into the local Maven repository
 
-Nếu bạn có JAR và cần thử nhanh trên **một máy**, Maven Install Plugin cho phép gán tọa độ và cài tệp vào local repository:
+If you have a JAR and need a quick test on **one machine**, Maven Install Plugin lets you assign coordinates and install the file into the local repository:
 
 ```bash
 mvn org.apache.maven.plugins:maven-install-plugin:3.2.0:install-file \
@@ -543,15 +543,15 @@ mvn org.apache.maven.plugins:maven-install-plugin:3.2.0:install-file \
   -Dpackaging=jar
 ```
 
-Lệnh này được viết theo cú pháp dòng nối `\` của Bash trên Linux/macOS, chạy từ thư mục `legacy-system-demo`. Trong Windows PowerShell, viết **một dòng** để không nhầm cách xuống dòng của shell:
+This command uses `\` line continuation for Bash on Linux/macOS, run from `legacy-system-demo`. In Windows PowerShell, write it on **one line** to avoid shell line-continuation mismatches:
 
 ```powershell
 mvn org.apache.maven.plugins:maven-install-plugin:3.2.0:install-file -Dfile=vendor-lib/vendor-sdk.jar -DgroupId=org.example.vendor -DartifactId=vendor-sdk -Dversion=1.0.0 -Dpackaging=jar
 ```
 
-Maven Install Plugin đọc JAR thật từ `vendor-lib/vendor-sdk.jar` và cài artifact/POM metadata phù hợp vào **local repository của người đang chạy Maven**. Vị trí local repository có thể được cấu hình qua settings, không nhất thiết luôn là `~/.m2/repository`.
+Maven Install Plugin reads the real JAR from `vendor-lib/vendor-sdk.jar` and installs the artifact/POM metadata into the **local repository of the user running Maven**. The local repository path may be customized in settings, not always `~/.m2/repository`.
 
-Sau khi install-file thành công, thay dependency của app bằng:
+After `install-file` succeeds, replace the app dependency with:
 
 ```xml
 <dependency>
@@ -561,38 +561,38 @@ Sau khi install-file thành công, thay dependency của app bằng:
 </dependency>
 ```
 
-**Đã bỏ cả `scope=system` và `systemPath`.** Không khai báo scope nên Maven dùng `compile` mặc định. Compiler sẽ tìm dependency theo tọa độ trong repository; không còn cần `systemPath` của POM app.
+**Both `scope=system` and `systemPath` are removed.** Omitting scope lets Maven default to `compile`. The compiler looks up the dependency by coordinates in the repository; the app POM no longer relies on `systemPath`.
 
-**Nhưng đây chưa phải giải pháp đủ cho team hoặc CI.** Install-file chỉ cài vào cache của **máy đã chạy lệnh**. Một developer khác hoặc CI runner sạch chưa có artifact này. Bạn phải cung cấp một quy trình cài riêng cho từng máy hoặc tốt hơn là publish artifact vào một repository dùng chung theo quyền và giấy phép cho phép.
+**However, this is not yet a complete solution for teams or CI.** `install-file` only populates the cache of **the machine that ran the command**. Another developer or clean CI runner still lacks this artifact. You must provide a separate installation step per machine, or better yet, publish the artifact to a shared repository where permissions and licensing allow.
 
-### Ưu điểm của bước trung gian
+### Pros of the intermediate step
 
-- POM app trở nên gần với khai báo Maven chuẩn hơn.
-- Có thể dùng các scope thông thường.
-- Dễ thử nghiệm việc đổi dependency mà không cần thay code ứng dụng.
-- Có thể dùng `dependency:tree` và các công cụ Maven khác theo tọa độ.
+- The app POM conforms much more closely to standard Maven declarations.
+- Normal scopes can be used.
+- Easy to test changing dependencies without modifying application code.
+- `dependency:tree` and other Maven tools can inspect it by coordinates.
 
-### Giới hạn của bước trung gian
+### Limitations of the intermediate step
 
-- Local repository **không tự đồng bộ** giữa developer và runner.
-- Nếu người khác tự cài một file khác dưới cùng tọa độ, chất lượng build vẫn không được bảo đảm.
-- POM metadata tối thiểu được tạo khi cài JAR rời có thể không mô tả chính xác các dependency bắc cầu của SDK thật. Nếu nhà cung cấp có POM đi kèm, cần sử dụng metadata hợp lệ thay vì giả định thư viện không có dependency nào.
-- Không được cài/redistribute một thư viện trái giấy phép hoặc chính sách bảo mật chỉ vì công cụ Maven hỗ trợ.
+- Local repositories **do not sync automatically** across developers and runners.
+- If someone else manually installs a different file under the same coordinates, build integrity is still unverified.
+- Minimal POM metadata generated when installing a standalone JAR may not accurately describe transitive dependencies of a real SDK. If the vendor provides an accompanying POM, use valid metadata instead of assuming the library has zero dependencies.
+- Never install/redistribute a library in violation of licenses or security policies simply because Maven tools permit it.
 
-Đây là **cách chuyển tiếp để kiểm tra** chứ không phải giải pháp quản trị artifact ở quy mô tổ chức.
+This is a **transitional step for verification**, not an enterprise-scale artifact management solution.
 
-## 11. Hướng thay thế 2: dùng private Maven repository
+## 11. Alternative 2: using a private Maven repository
 
-Khi dự án cần nhiều developer và CI, **repository quản lý artifact nội bộ** là lựa chọn thường được Apache Maven khuyến nghị thay vì `system`.
+When a project involves multiple developers and CI, an **internal artifact repository manager** is the standard recommendation from Apache Maven instead of `system`.
 
-Mô hình:
+Model:
 
 ```text
-Nhà cung cấp / artifact được phê duyệt
+Vendor / approved artifact
                    |
                    v
-       Kiểm tra license, checksum,
-       provenance và phiên bản
+       Verify license, checksum,
+       provenance, and version
                    |
                    v
       Private Maven repository
@@ -606,10 +606,10 @@ Nhà cung cấp / artifact được phê duyệt
  Developer A                 CI runner
  mvn package                 mvn verify
        |                       |
-       +------- cùng GAV -------+
+       +------- same GAV ------+
 ```
 
-Khi có quyền phân phối hợp lệ, nhóm quản trị có thể publish JAR và POM metadata đúng vào repository được phép truy cập. Project dùng dependency Maven thông thường:
+Where distribution rights allow, administrators can publish the JAR and proper POM metadata to an access-controlled repository. The project uses a standard Maven dependency:
 
 ```xml
 <dependency>
@@ -619,25 +619,25 @@ Khi có quyền phân phối hợp lệ, nhóm quản trị có thể publish JA
 </dependency>
 ```
 
-Maven cấu hình repository hoặc mirror, credentials theo thiết lập phù hợp của tổ chức. Nếu build có mạng và quyền truy cập, các máy có thể giải quyết cùng tọa độ thay vì tự biết đường dẫn JAR cục bộ.
+Maven configures repositories or mirrors and credentials per organization standards. Any machine with network access and permissions can resolve the exact same coordinates instead of needing local JAR paths.
 
-Điều cần quản lý:
+What must be governed:
 
-1. **GAV và version ổn định:** không thay nội dung JAR đã publish ở cùng một release coordinate.
-2. **POM metadata chính xác:** nếu SDK có dependency bắc cầu, khai báo đúng để Maven Resolution hoạt động.
-3. **Quyền truy cập:** credentials trong settings/CI secret store, không hardcode password trong POM.
-4. **Nguồn gốc:** xác minh checksum/chữ ký/phê duyệt nhà cung cấp nếu có.
-5. **Giấy phép:** chỉ upload và phân phối lại khi có quyền.
-6. **Quét bảo mật/SBOM:** đảm bảo artifact được nhận diện, đánh giá và cập nhật.
-7. **Vòng đời:** có quy trình nâng cấp, thu hồi hoặc thay thế phiên bản nếu phát hiện lỗi.
+1. **Stable GAV and version:** never overwrite the JAR contents already published under a release coordinate.
+2. **Accurate POM metadata:** if the SDK has transitive dependencies, declare them accurately so Maven resolution works.
+3. **Access control:** keep credentials in settings/CI secret stores; never hardcode passwords in POMs.
+4. **Provenance:** verify checksums/signatures/vendor approvals where available.
+5. **Licensing:** only upload and redistribute when authorized.
+6. **Security/SBOM scanning:** ensure the artifact is tracked, assessed, and updated.
+7. **Lifecycle:** maintain a process to upgrade, revoke, or replace versions when bugs are found.
 
-Lợi ích không chỉ là “build chạy được trên mọi máy”; một artifact được quản lý tốt giúp truy vết dependency, cập nhật phiên bản và áp dụng chính sách nhất quán hơn.
+The benefit goes beyond "builds run on every machine"; a well-managed artifact improves dependency traceability, version upgrades, and consistent policy enforcement.
 
-## 12. Hướng thay thế 3: nếu có mã nguồn, tạo module Maven
+## 12. Alternative 3: if you have the source code, create a Maven module
 
-Nếu team **sở hữu mã nguồn** của thư viện và có quyền build nó, có thể tạo một module Maven thay vì đóng JAR bằng tay.
+If the team **owns the library source code** and has permission to build it, you can create a Maven module instead of building a JAR manually.
 
-Ví dụ:
+For example:
 
 ```text
 multi-module/
@@ -650,15 +650,15 @@ multi-module/
     └── src/main/java/...
 ```
 
-POM aggregator có `<modules>` cho hai module; POM `app` khai báo dependency theo tọa độ của `vendor-adapter`, scope bình thường. Maven reactor xử lý thứ tự build và có thể cung cấp artifact của module upstream trong cùng invocation.
+The aggregator POM lists `<modules>` for both modules; `app`'s POM declares a dependency on `vendor-adapter`'s coordinates with a normal scope. Maven reactor orders the build and can supply the upstream module's artifact within the same invocation.
 
-**Đừng nhầm aggregation với dependency**: chỉ đưa module vào `<modules>` không tự đặt classes của nó vào classpath `app`. App vẫn phải khai báo `<dependency>` đúng tọa độ.
+**Do not confuse aggregation with dependency**: merely listing a module in `<modules>` does not put its classes onto `app`'s classpath. `app` must still declare `<dependency>` with the right coordinates.
 
-Phương án này phù hợp khi bạn thật sự quản lý source và muốn dùng build/release Maven thống nhất. Nó không giải quyết quyền phân phối của một SDK thương mại mà bạn không có mã nguồn hay giấy phép chia sẻ.
+This option fits when you truly maintain the source and want a unified Maven build/release. It does not solve distribution rights for a commercial SDK whose source or redistribution license you lack.
 
-## 13. Tại sao system không thay thế dependency management?
+## 13. Why `system` does not replace `dependencyManagement`
 
-Một số POM có `dependencyManagement`:
+Some POMs have `dependencyManagement`:
 
 ```xml
 <dependencyManagement>
@@ -672,17 +672,17 @@ Một số POM có `dependencyManagement`:
 </dependencyManagement>
 ```
 
-`dependencyManagement` giúp quản lý version và metadata dependency khi chúng được tham chiếu phù hợp, **không tự tạo file JAR** và không đưa một dependency mới vào classpath nếu không có khai báo/đường dẫn dependency tương ứng.
+`dependencyManagement` manages versions and dependency metadata when referenced appropriately; **it does not create JAR files** and does not put a new dependency onto any classpath without a matching declaration or dependency path.
 
-Nếu app tiếp tục dùng `scope=system` và `systemPath`, quản lý version trong parent **không khiến Maven tải JAR từ repository**. Muốn bỏ ràng buộc tệp cục bộ, phải chuyển dependency sang cơ chế repository bình thường hoặc thiết kế khác được quản trị hợp lệ.
+If the app keeps using `scope=system` and `systemPath`, managing the version in the parent **does not make Maven download the JAR from a repository**. To drop the local-file constraint, migrate the dependency to normal repository resolution or another properly governed design.
 
-Tương tự, `repositories`, `mirrors` và `settings.xml` không thay thế cơ chế systemPath. Những thiết lập đó điều khiển resolution của repository artifacts, **không quyết định một thư viện system sẽ tự xuất hiện ở filesystem**.
+Likewise, `repositories`, `mirrors`, and `settings.xml` do not replace `systemPath`. Those settings govern resolution of repository artifacts, **not whether a `system` library magically appears on the filesystem**.
 
-## 14. Cơ chế classpath và rủi ro sau khi đóng gói
+## 14. Classpath mechanics and post-packaging risks
 
-Trong Java, **compile classpath** giúp compiler tìm class và API lúc tạo `.class`; **runtime classpath** giúp JVM nạp class khi ứng dụng chạy.
+In Java, the **compile classpath** helps the compiler locate classes and APIs when producing `.class` files; the **runtime classpath** lets the JVM load classes when the application runs.
 
-Với ví dụ:
+In our example:
 
 ```text
 app/src/main/java/org/example/app/App.java
@@ -692,150 +692,150 @@ app/src/main/java/org/example/app/App.java
 vendor-lib/vendor-sdk.jar
 ```
 
-Khi Maven compile, dependency system có thể cấp bytecode `VendorGreeting` cho compiler. Nhưng sau khi `mvn package` tạo file:
+During Maven compilation, the `system` dependency can supply `VendorGreeting` bytecode to the compiler. However, after `mvn package` builds:
 
 ```text
 app/target/system-scope-app-1.0.0.jar
 ```
 
-JAR ứng dụng thông thường **không tự chứa thư viện vendor**. Nếu chạy bằng một launcher không có JAR vendor trong classpath, ứng dụng có thể thất bại khi gọi class của vendor.
+a plain application JAR **does not automatically contain the vendor library**. Running with a launcher that lacks the vendor JAR on its classpath can fail when invoking vendor classes.
 
-Những điều cần kiểm tra khi phát hành:
-- Runtime JVM có được cung cấp đúng JAR vendor hay không?
-- Launcher, container, WAR hoặc distribution có đặt JAR đúng chỗ không?
-- Bản vendor JAR có tương thích với JDK và ứng dụng không?
-- Khi tạo fat JAR hoặc container image, plugin có thực sự đóng gói dependency này theo chính sách không?
-- Máy chạy có giấy phép dùng SDK/driver thương mại không?
+Items to verify at release time:
+- Is the runtime JVM supplied with the exact vendor JAR?
+- Does the launcher, container, WAR, or distribution place the JAR in the right spot?
+- Is that vendor JAR version compatible with the JDK and application?
+- When creating a fat JAR or container image, does the plugin actually package this dependency per policy?
+- Does the target host have a valid license to run the commercial SDK/driver?
 
-**Một build thành công không tự chứng minh sản phẩm có thể triển khai ở nơi khác.** Đây là rủi ro chung của việc phụ thuộc vào tệp cục bộ mà không có quy trình phân phối và kiểm chứng.
+**A successful build does not automatically prove the product can deploy elsewhere.** That is the inherent risk of relying on local files without a verified distribution process.
 
-## 15. Lỗi thường gặp và cách sửa
+## 15. Common errors and fixes
 
-### Lỗi 1 — `systemPath` là đường dẫn tương đối
+### Error 1 — `systemPath` is a relative path
 
 ```xml
 <systemPath>lib/vendor-sdk.jar</systemPath>
 ```
 
-Maven yêu cầu absolute path sau nội suy. Dùng một thuộc tính đường dẫn hợp lệ như `${project.basedir}` nếu chỉ cần chẩn đoán/duy trì một ví dụ cục bộ; với dự án thật, ưu tiên bỏ `system`.
+Maven requires an absolute path after interpolation. Use an appropriate path property like `${project.basedir}` if maintaining or diagnosing a local example; for real projects, prefer eliminating `system`.
 
-### Lỗi 2 — Nhầm `project.basedir` với thư mục chạy terminal
+### Error 2 — Confusing `project.basedir` with the terminal's working directory
 
-Nếu bạn ở root `legacy-system-demo` nhưng dùng `-f app/pom.xml`, `project.basedir` vẫn tham chiếu thư mục Maven project `app`. Đường dẫn `../vendor-lib` đi từ `app` lên thư mục cha, không đi từ current working directory tùy ý.
+If you stand at `legacy-system-demo` root and pass `-f app/pom.xml`, `project.basedir` still refers to the `app` Maven project directory. `../vendor-lib` navigates up from `app`, not from an arbitrary current working directory.
 
-### Lỗi 3 — Cài JAR vào `~/.m2` nhưng POM vẫn là `system`
+### Error 3 — Installing the JAR into `~/.m2` while keeping `system` in the POM
 
-Maven vẫn đi theo `systemPath`. Không tự chuyển sang repository chỉ vì bản tương ứng xuất hiện trong local Maven repository. Để sử dụng artifact đã cài, xóa `systemPath`, đổi sang dependency scope bình thường và kiểm tra tọa độ.
+Maven still follows `systemPath`. It does not switch to the repository merely because a matching artifact appears in the local Maven repository. To use the installed artifact, remove `systemPath`, switch to a normal dependency scope, and verify coordinates.
 
-### Lỗi 4 — Sao chép đường dẫn Windows sang Linux
+### Error 4 — Copying Windows paths onto Linux
 
-Một đường dẫn `C:/...` không giải quyết được trên Linux. Ngay cả đường dẫn cục bộ có vẻ tương đối “đa nền tảng” vẫn cần JAR thật tồn tại trên máy và đúng quyền truy cập.
+A path like `C:/...` cannot resolve on Linux. Even a seemingly "cross-platform" local path still requires the real JAR to exist on disk with read permissions.
 
-### Lỗi 5 — Chỉ commit POM, quên cấp file JAR cho CI
+### Error 5 — Committing only the POM and forgetting to provision the JAR in CI
 
-Một fresh checkout không có các tệp SDK cục bộ ngoài Git. Nếu không có cơ chế lấy được SDK theo giấy phép, CI có thể thất bại trước compile. Hãy chuẩn hóa nguồn cấp artifact bằng repository hoặc quy trình cài đặt SDK được phép.
+A fresh checkout lacks local SDK files stored outside Git. Without an authorized mechanism to fetch the SDK, CI fails before compilation. Standardize artifact provisioning via a repository or an authorized SDK setup step.
 
-### Lỗi 6 — Đổi tên JAR nhưng không đổi `systemPath`
+### Error 6 — Renaming the JAR without updating `systemPath`
 
-Maven tìm đúng đường dẫn đã khai báo, không quét thư mục rồi đoán file có cùng API. Cần kiểm tra tên thực, đường dẫn và quyền đọc.
+Maven checks the exact declared path; it does not scan a directory guessing which file shares the API. Verify the actual filename, path, and read permissions.
 
-### Lỗi 7 — Ghi version 2.0 nhưng tệp vẫn là bytecode 1.0
+### Error 7 — Writing version 2.0 while the file still holds 1.0 bytecode
 
-`version` trong POM system không xác minh nội dung JAR được chỉ định. Việc đổi tag version có thể tạo cảm giác an toàn giả. Dùng checksum và provenance để quản lý binary.
+`version` in a `system` POM does not validate the contents of the referenced JAR. Editing the version tag creates a false sense of security. Use checksums and provenance to manage binaries.
 
-### Lỗi 8 — Cho rằng system dependency tự truyền bắc cầu cho consumer
+### Error 8 — Assuming `system` dependencies propagate transitively to consumers
 
-Artifact app được publish sang repository không mang theo file JAR ở đường dẫn máy tạo build. Consumer khác có thể không giải quyết được dependency đó. Không dùng system như một hợp đồng phân phối thư viện.
+An app artifact published to a repository does not carry along the JAR from a path on the build machine. Downstream consumers may fail to resolve that dependency. Do not use `system` as a library distribution contract.
 
-### Lỗi 9 — Dùng `mvn -U` để sửa lỗi thiếu system JAR
+### Error 9 — Running `mvn -U` to fix a missing `system` JAR
 
-`-U` ảnh hưởng một số kiểm tra cập nhật liên quan repository; nó không có khả năng sinh/tải file chỉ định ở systemPath. Cần sửa nguồn cung cấp JAR hoặc chuyển sang dependency repository.
+`-U` affects certain repository update checks; it cannot generate or download a file specified in `systemPath`. Fix the JAR provisioning source or migrate to a repository dependency.
 
-### Lỗi 10 — Dùng `system` thay cho `provided` với API có trong repository
+### Error 10 — Using `system` instead of `provided` for APIs available in repositories
 
-Nếu một API do servlet container cung cấp nhưng có artifact được publish, khai báo `provided` thường phù hợp hơn. System chỉ làm build phụ thuộc vào một file cục bộ không cần thiết.
+If an API is supplied by a servlet container and has a published artifact, `provided` is usually far more appropriate. `system` unnecessarily binds the build to a local file.
 
-### Lỗi 11 — Đóng gói JAR ứng dụng rồi tin rằng đã có JAR vendor bên trong
+### Error 11 — Packaging the app JAR and assuming the vendor JAR is inside
 
-Maven JAR Plugin mặc định không tạo uber JAR. Kiểm tra file artifact, manifest, runtime classpath và cơ chế đóng gói. Trong ví dụ dùng `java -cp` để đưa JAR vendor vào rõ ràng.
+The default Maven JAR Plugin does not build an uber JAR. Inspect the artifact contents, manifest, runtime classpath, and packaging setup. The example uses `java -cp` to pass the vendor JAR explicitly.
 
-### Lỗi 12 — Đưa binary có giấy phép hạn chế vào Git hoặc container image công khai
+### Error 12 — Committing restricted binaries into Git or public container images
 
-Maven chạy được không đồng nghĩa tổ chức có quyền phân phối lại SDK. Xem license và quy trình kiểm duyệt nội bộ trước khi upload lên repository, Git hoặc image registry.
+That Maven works technically does not grant the organization rights to redistribute an SDK. Check licenses and internal review policies before uploading to repositories, Git, or image registries.
 
-### Lỗi 13 — Dùng shell command tạo JAR nhưng không kiểm tra exit code
+### Error 13 — Using shell commands to build a JAR without checking exit codes
 
-Nếu lệnh `javac` thất bại mà script vẫn chạy `jar` với thư mục classes cũ, có thể tạo ra binary không đúng. Trong CI, dừng khi bước biên dịch/thao tác sinh artifact báo lỗi; nếu cần, xóa thư mục output cũ trước khi build.
+If `javac` fails and a script still runs `jar` against a stale classes directory, it can produce a broken binary. In CI, stop when compilation or artifact generation fails; clear old output directories before building when needed.
 
-### Lỗi 14 — Chỉ so tên file mà bỏ qua SHA-256/checksum
+### Error 14 — Comparing only filenames while ignoring SHA-256/checksums
 
-Hai file cùng tên có thể khác bytecode. Khi phải xử lý binary vendor, lập danh mục version/checksum, nguồn cung cấp và giấy phép. Việc kiểm tra checksum không thay thế kiểm chứng chữ ký/nguồn gốc nếu chính sách yêu cầu cao hơn.
+Two files with the same name can hold different bytecode. When forced to handle vendor binaries, catalog version/checksum, provenance, and license. Checksum verification does not replace signature/origin verification if policy demands stronger assurance.
 
-## 16. Checklist chuyển từ system sang repository dependency
+## 16. Checklist for migrating from `system` to repository dependencies
 
-Đối với một dự án đang dùng `scope=system`, quy trình chuyển đổi nên bao gồm:
+For a project currently using `scope=system`, a migration workflow should include:
 
-1. **Liệt kê các dependency system** trong POM hiện tại và parent, kiểm tra effective POM ở đúng module.
-2. **Xác định tệp và quyền sử dụng**: tên nhà cung cấp, phiên bản, nguồn cấp, license, checksum, lớp Java mà ứng dụng cần.
-3. **Kiểm tra có artifact tương ứng trong Maven repository hay không**, nhưng không thay bằng dependency có tên giống nhau mà chưa xác minh API.
-4. Nếu chỉ cần thử trên một máy, dùng `install:install-file` để kiểm chứng tọa độ và cấu hình mới.
-5. Nếu cần team/CI, **publish lên private repository** theo quy trình được cấp phép, kèm metadata phù hợp.
-6. **Đổi POM** từ system sang scope đúng: bỏ `<scope>system</scope>` và `<systemPath>`; thêm scope thích hợp nếu không dùng mặc định compile.
-7. **Kiểm tra dependency graph/classpath** của đúng module bằng `dependency:tree` và goal cần thiết.
-8. **Chạy build trên môi trường sạch** để xác minh không dựa vào tệp máy cá nhân hoặc cache được cài thủ công.
-9. **Kiểm tra runtime/packaging**, vì compile thành công không có nghĩa mọi binary cần thiết đã được phân phối.
-10. **Đánh giá CI, bảo mật và giấy phép** trước khi chuyển pipeline phát hành sang dùng repository mới.
+1. **List all `system` dependencies** in current and parent POMs, checking the effective POM of the right module.
+2. **Identify files and usage rights**: vendor name, version, source, license, checksum, and Java classes needed by the app.
+3. **Check whether a matching artifact exists in a Maven repository**, without substituting a similarly named dependency before verifying its API.
+4. To test quickly on one machine, use `install:install-file` to validate coordinates and the updated configuration.
+5. For teams/CI, **publish to a private repository** via authorized processes along with proper metadata.
+6. **Update the POM** from `system` to the proper scope: remove `<scope>system</scope>` and `<systemPath>`; add the appropriate scope if not defaulting to `compile`.
+7. **Inspect the dependency graph/classpath** of the right module using `dependency:tree` and relevant goals.
+8. **Run builds in a clean environment** to ensure no reliance on personal local files or manually populated caches.
+9. **Verify runtime/packaging**, because compile success does not guarantee every required binary is distributed.
+10. **Review CI, security, and licensing** before switching release pipelines to the new repository source.
 
-Nếu thư viện bị ràng buộc bởi installer hoặc chính sách không được upload, có thể vẫn cần một bước cài đặt SDK trên runner/host. Nhưng khi đó nên xem đây là **ràng buộc hệ thống được mô tả và quản lý**, với bước kiểm tra tồn tại/phiên bản/checksum, không coi `systemPath` là thay thế cho quản trị dependency chuẩn.
+If a library is tied to an installer or policy prohibiting uploads, an SDK installation step on runners/hosts may still be necessary. Treat that as a **documented, managed system constraint** with existence/version/checksum checks, rather than treating `systemPath` as a substitute for standard dependency governance.
 
-## 17. Bài tập kiểm tra kiến thức
+## 17. Knowledge-check exercises
 
-**Câu 1.** POM khai báo `org.example.vendor:vendor-sdk:1.0.0` với `scope=system`. Local Maven repository đã có tọa độ này, nhưng `systemPath` trỏ đến JAR không tồn tại. Maven có tự dùng bản từ repository không?
+**Q1.** The POM declares `org.example.vendor:vendor-sdk:1.0.0` with `scope=system`. The local Maven repository already has those coordinates, while `systemPath` points to a non-existent JAR. Will Maven automatically fall back to the repository copy?
 
-**Đáp án:** Không theo cơ chế system scope. Maven vẫn kỳ vọng tệp ở đường dẫn đã chỉ định; cần cấp đúng file hoặc chuyển sang dependency scope repository thông thường.
+**Answer:** No, not under `system` scope mechanics. Maven still expects the file at the specified path; you must either provide the file or switch to a standard repository dependency scope.
 
-**Câu 2.** Vì sao `${project.basedir}/lib/vendor-sdk.jar` có thể khiến build chạy trên hai máy nhưng vẫn không được xem là phương pháp portable tốt?
+**Q2.** Why can `${project.basedir}/lib/vendor-sdk.jar` build on two machines yet still not be considered good portable practice?
 
-**Đáp án:** Hai máy vẫn phải có cùng file đúng nội dung, giấy phép và cấu trúc; hệ thống build không quản lý việc phân phối JAR bằng repository resolution. Maven cũng có thể cảnh báo khi dependency system nằm ngay trong thư mục project.
+**Answer:** Both machines must still provision the exact file with the right contents, license, and layout; the build system does not manage JAR distribution via repository resolution. Maven may also warn when a system dependency resides inside the project directory.
 
-**Câu 3.** Khi app được đóng gói thành JAR, có chắc JAR vendor được chép vào file đó không?
+**Q3.** When the app is packaged into a JAR, is the vendor JAR guaranteed to be copied inside that file?
 
-**Đáp án:** Không. Đóng gói `jar` mặc định không tạo fat/uber JAR. Cần kiểm tra launcher/runtime classpath hoặc plugin đóng gói thực tế.
+**Answer:** No. Default `jar` packaging does not build a fat/uber JAR. Check the launcher/runtime classpath or the actual packaging plugin.
 
-**Câu 4.** Scope `system` và `provided` khác nhau ở điểm nguồn artifact nào?
+**Q4.** How do `system` and `provided` differ regarding artifact source?
 
-**Đáp án:** `system` yêu cầu tệp ở `systemPath` và không tải từ repository; `provided` thường vẫn giải quyết artifact theo tọa độ Maven nhưng giả định nền tảng sẽ cung cấp API ở runtime.
+**Answer:** `system` requires a file at `systemPath` and does not download from repositories; `provided` normally still resolves artifacts by Maven coordinates while assuming the platform supplies the API at runtime.
 
-**Câu 5.** Nếu một máy dùng `/opt/sdk/vendor-sdk.jar` và một máy khác dùng `D:/sdk/vendor-sdk.jar`, khai báo absolute path cố định có vấn đề gì?
+**Q5.** If one machine uses `/opt/sdk/vendor-sdk.jar` and another uses `D:/sdk/vendor-sdk.jar`, what is wrong with hardcoding an absolute path?
 
-**Đáp án:** Đường dẫn phụ thuộc máy/OS. Dùng property hoặc biến môi trường có thể giảm hardcode, nhưng để build tái lập tốt hơn cần quản lý artifact/phiên bản qua repository hoặc một quy trình cung cấp SDK thống nhất.
+**Answer:** The path is machine/OS-dependent. Properties or environment variables can reduce hardcoding, yet for better reproducibility artifacts/versions should be managed via a repository or a standardized SDK provisioning flow.
 
-**Câu 6.** Dùng `mvn install:install-file` có làm JAR xuất hiện trên mọi máy CI không?
+**Q6.** Does running `mvn install:install-file` make the JAR available on every CI machine?
 
-**Đáp án:** Không. Nó cài artifact vào local repository của máy chạy lệnh. CI khác cần cài riêng hoặc lấy artifact từ remote repository được quản lý.
+**Answer:** No. It installs the artifact into the local repository of the machine running the command. CI machines need their own installation step or to fetch the artifact from a managed remote repository.
 
-**Câu 7.** Sau khi chuyển dependency từ system sang compile trong POM, bạn có được giữ `<systemPath>` để “dự phòng” không?
+**Q7.** After migrating a dependency from `system` to `compile` in the POM, may you keep `<systemPath>` as a "fallback"?
 
-**Đáp án:** Không. `systemPath` chỉ hợp lệ trong dependency system; với dependency repository thông thường phải bỏ nó.
+**Answer:** No. `systemPath` is only valid on `system` dependencies; it must be removed for normal repository dependencies.
 
-**Câu 8.** Một SDK không được phân phối lại theo giấy phép. Bạn có nên upload nó lên Maven Central hoặc public Git chỉ để CI chạy được không?
+**Q8.** An SDK's license forbids redistribution. Should you upload it to Maven Central or public Git just so CI passes?
 
-**Đáp án:** Không. Cần tuân thủ giấy phép và chính sách tổ chức; cân nhắc quy trình cung cấp SDK được cấp phép trên runner hoặc repository hạn chế có quyền phù hợp nếu được phép.
+**Answer:** No. Comply with licensing and organizational policy; consider an authorized SDK setup step on runners or a restricted repository with proper access controls if permitted.
 
-**Câu 9.** Nếu app source có `import org.example.vendor.VendorGreeting;` nhưng Maven báo không tìm thấy package, bạn sẽ kiểm tra gì trước?
+**Q9.** If app source has `import org.example.vendor.VendorGreeting;` yet Maven reports the package cannot be found, what should you check first?
 
-**Đáp án:** Kiểm tra systemPath sau nội suy, file có tồn tại không, JAR có class đúng package không, JDK/compiler có phù hợp không và lệnh Maven có đang chọn đúng POM không.
+**Answer:** Check `systemPath` after interpolation, whether the file exists, whether the JAR contains the class in the right package, whether the JDK/compiler matches, and whether the Maven command targets the right POM.
 
-**Câu 10.** Vì sao một dependency `system` có version trong POM vẫn cần kiểm tra checksum tệp?
+**Q10.** Why does a `system` dependency with a version in the POM still require file checksum verification?
 
-**Đáp án:** Maven không dùng version của tọa độ để xác minh binary nằm ở đường dẫn hệ thống. Tệp có thể bị thay dù giữ nguyên tên/version.
+**Answer:** Maven does not use the coordinate's version to verify the binary at a system path. The file can be swapped while keeping the same filename and POM version.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Apache Maven – Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): các scope; mục *System Dependencies* giải thích cách dùng systemPath và vì sao Apache Maven không khuyến nghị.
-- [Apache Maven – POM Reference](https://maven.apache.org/pom.html): `scope`, `systemPath`, yêu cầu absolute path và cách Maven kiểm tra tệp.
-- [Apache Maven – Dependencies](https://maven.apache.org/repositories/dependencies): khái niệm dependency, scope và classpath.
-- [Apache Maven Install Plugin – Installing 3rd party JARs](https://maven.apache.org/guides/mini/guide-3rd-party-jars-local.html): cách đưa JAR ngoài Maven vào local repository.
-- [Apache Maven Install Plugin – install:install-file](https://maven.apache.org/plugins/maven-install-plugin/install-file-mojo.html): các tham số file, groupId, artifactId, version và packaging.
-- [Apache Maven Dependency Plugin – dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): quan sát dependency graph theo module.
-- [Apache Maven – Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): aggregation, reactor và quan hệ module.
+- [Apache Maven – Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): scopes; the *System Dependencies* section explains `systemPath` usage and why Apache Maven discourages it.
+- [Apache Maven – POM Reference](https://maven.apache.org/pom.html): `scope`, `systemPath`, absolute path requirements, and how Maven validates files.
+- [Apache Maven – Dependencies](https://maven.apache.org/repositories/dependencies): concepts of dependency, scope, and classpath.
+- [Apache Maven Install Plugin – Installing 3rd party JARs](https://maven.apache.org/guides/mini/guide-3rd-party-jars-local.html): placing non-Maven JARs into the local repository.
+- [Apache Maven Install Plugin – install:install-file](https://maven.apache.org/plugins/maven-install-plugin/install-file-mojo.html): parameters for file, groupId, artifactId, version, and packaging.
+- [Apache Maven Dependency Plugin – dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): inspecting the dependency graph per module.
+- [Apache Maven – Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): aggregation, reactor, and module relationships.

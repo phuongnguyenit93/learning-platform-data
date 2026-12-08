@@ -1,12 +1,12 @@
-# Vai trò Spring Data Elasticsearch và ma trận tương thích
+# Role of Spring Data Elasticsearch and Compatibility Matrix
 
-Spring Data Elasticsearch là lớp tích hợp giúp ứng dụng Spring làm việc với Elasticsearch bằng mô hình quen thuộc của Spring Data: ánh xạ Java object thành document JSON, thao tác qua Repository hoặc `ElasticsearchOperations`, quản lý index và chuyển lỗi về hệ thống `DataAccessException` của Spring. Nó sử dụng Elasticsearch client ở bên dưới và gửi request đến cluster; việc phân tích, lập chỉ mục, lưu trữ và thực thi Query DSL vẫn do Elasticsearch đảm nhiệm.
+Spring Data Elasticsearch is the integration layer that helps Spring applications work with Elasticsearch using the familiar Spring Data model: mapping Java objects to JSON documents, operating via Repository or `ElasticsearchOperations`, managing indices, and translating errors to Spring's `DataAccessException` hierarchy. It uses an Elasticsearch client underneath and sends requests to the cluster; analysis, indexing, storage, and Query DSL execution remain handled by Elasticsearch.
 
-Khi đưa Spring Data Elasticsearch vào một ứng dụng, cần xác định rõ ba lựa chọn: abstraction nào phù hợp với nghiệp vụ, client nào thực sự được dùng ở bên dưới và phiên bản của Spring Boot, Spring Data, Spring Framework, Elasticsearch Java Client cùng Elasticsearch server có tương thích hay không. Việc chọn đúng starter nhưng trộn sai major version của client có thể khiến ứng dụng lỗi ngay khi khởi động hoặc gặp lỗi API khi chạy.
+When introducing Spring Data Elasticsearch into an application, three choices must be clearly determined: which abstraction fits the business logic, which client is actually used underneath, and whether the versions of Spring Boot, Spring Data, Spring Framework, Elasticsearch Java Client, and Elasticsearch server are compatible. Choosing the right starter while mixing incompatible major client versions can cause the application to fail at startup or encounter API errors at runtime.
 
-## 1. Spring Data Elasticsearch đứng ở đâu trong kiến trúc?
+## 1. Where does Spring Data Elasticsearch sit in the architecture?
 
-Spring Data Elasticsearch nằm giữa mã nghiệp vụ của ứng dụng Spring và Elasticsearch Java Client. Nó cung cấp metadata mapping, repository proxy, template/operations và cơ chế chuyển đổi lỗi. Các abstraction này dùng chung một client/transport được cấu hình trong Spring context.
+Spring Data Elasticsearch sits between the Spring application's business code and the Elasticsearch Java Client. It provides metadata mapping, repository proxies, template/operations, and an error translation mechanism. These abstractions share a single client/transport configured in the Spring context.
 
 ```mermaid
 flowchart TD
@@ -20,60 +20,60 @@ flowchart TD
     G --> F
 ```
 
-Ở luồng ghi, `MappingElasticsearchConverter` chuyển entity thành document JSON theo metadata và custom converters. Client gửi request index/update/bulk. Ở luồng đọc, response JSON được chuyển ngược thành object Java. Repository và `ElasticsearchOperations` là hai cách gọi cùng lớp hạ tầng; không cần tạo một HTTP client riêng cho từng repository.
+On the write path, `MappingElasticsearchConverter` converts entities into JSON documents according to metadata and custom converters. The client sends index/update/bulk requests. On the read path, JSON responses are converted back into Java objects. Repository and `ElasticsearchOperations` are two ways to invoke the same underlying infrastructure layer; there is no need to create a separate HTTP client for each repository.
 
-Spring Data Elasticsearch cung cấp các khả năng chính:
+Spring Data Elasticsearch provides the following core capabilities:
 
-- Cấu hình và tích hợp các Elasticsearch client trong Spring context.
-- Mapping giữa POJO và document JSON qua `MappingElasticsearchConverter`, annotations và Spring Conversion Service.
-- Repository imperative và reactive, gồm CRUD, query method theo tên và custom query.
-- `ElasticsearchOperations`/`ElasticsearchTemplate` cho document, search, query, bulk và index operations.
-- Java query, criteria và update DSL để xây dựng request mà không phải tự nối JSON.
-- Exception translation sang hệ thống lỗi truy cập dữ liệu của Spring.
-- Entity callbacks, auditing, custom conversions và observation/metrics theo khả năng của phiên bản.
+- Configuring and integrating Elasticsearch clients in the Spring context.
+- Mapping between POJOs and JSON documents via `MappingElasticsearchConverter`, annotations, and the Spring Conversion Service.
+- Imperative and reactive repositories, including CRUD, derived query methods by name, and custom queries.
+- `ElasticsearchOperations`/`ElasticsearchTemplate` for document, search, query, bulk, and index operations.
+- Java query, criteria, and update DSLs to build requests without manually concatenating JSON.
+- Exception translation to Spring's data access exception hierarchy.
+- Entity callbacks, auditing, custom conversions, and observation/metrics depending on version capabilities.
 
-Spring Data không thay thế Elasticsearch server và không biến Elasticsearch thành cơ sở dữ liệu quan hệ. Các đặc tính như mapping, analyzer, refresh, shard routing, relevance score, giới hạn bulk và tính nhất quán vẫn tuân theo hành vi của Elasticsearch.
+Spring Data does not replace the Elasticsearch server and does not turn Elasticsearch into a relational database. Characteristics such as mappings, analyzers, refresh, shard routing, relevance scores, bulk limits, and consistency still follow Elasticsearch's behavior.
 
-## 2. Phân biệt ba mức abstraction
+## 2. Distinguishing the three levels of abstraction
 
-Không phải mọi thao tác đều cần một repository. Chọn abstraction theo mức kiểm soát mà use case yêu cầu:
+Not every operation needs a repository. Choose the abstraction based on the level of control required by the use case:
 
-| Mức | API | Phù hợp khi | Ví dụ |
+| Level | API | Suitable when | Example |
 | --- | --- | --- | --- |
-| Repository | `ElasticsearchRepository<T, ID>`, `ReactiveElasticsearchRepository<T, ID>` | CRUD và truy vấn theo domain, query method có thể diễn đạt bằng tên hoặc `@Query` | Lấy sản phẩm theo ID, tìm đơn hàng theo trạng thái |
-| Operations/Template | `ElasticsearchOperations`, `ElasticsearchTemplate`, `ReactiveElasticsearchOperations` | Cần điều khiển query, aggregation, bulk, index, alias, mapping hoặc thao tác nhiều kiểu document | Tìm kiếm có highlight, tạo index, chạy bulk có giới hạn |
-| Java API Client | `ElasticsearchClient`, `ReactiveElasticsearchClient` | Cần API mới hoặc request chuyên biệt chưa được Spring Data abstraction bao phủ | Gọi endpoint Elasticsearch cụ thể, dùng request/response generated types |
+| Repository | `ElasticsearchRepository<T, ID>`, `ReactiveElasticsearchRepository<T, ID>` | Domain-driven CRUD and queries where query methods can be expressed by name or `@Query` | Fetch a product by ID, find orders by status |
+| Operations/Template | `ElasticsearchOperations`, `ElasticsearchTemplate`, `ReactiveElasticsearchOperations` | Control over queries, aggregations, bulk, indices, aliases, mappings, or operating across multiple document types is needed | Search with highlighting, create an index, run bounded bulk operations |
+| Java API Client | `ElasticsearchClient`, `ReactiveElasticsearchClient` | Newer APIs or specialized requests not yet covered by Spring Data abstractions are needed | Call a specific Elasticsearch endpoint, use generated request/response types |
 
-Repository phù hợp với luồng nghiệp vụ đơn giản. Khi cần query phức tạp, dùng `ElasticsearchOperations` để kiểm soát request và nhận kết quả dạng `SearchHits<T>`. Khi cần một endpoint mới hoặc tham số chưa có trong Spring Data, có thể inject `ElasticsearchClient` mà Spring Boot/Spring Data đã cấu hình để gọi trực tiếp.
+Repositories fit simple business flows. When complex queries are needed, use `ElasticsearchOperations` to control the request and receive results as `SearchHits<T>`. When a new endpoint or parameter not yet present in Spring Data is needed, you can inject the `ElasticsearchClient` configured by Spring Boot/Spring Data to call it directly.
 
-Trong Spring Data Elasticsearch hiện hành, repository dùng `ElasticsearchOperations` ở bên dưới. Vì vậy, một ứng dụng có thể dùng Repository cho phần lớn CRUD và dùng Operations cho những truy vấn chuyên biệt mà không phải tạo hai connection pool khác nhau.
+In current Spring Data Elasticsearch, repositories use `ElasticsearchOperations` underneath. Therefore, an application can use Repositories for most CRUD operations and Operations for specialized queries without creating two separate connection pools.
 
-### 2.1. Repository không phải JPA Repository
+### 2.1. A Repository is not a JPA Repository
 
-Tên và cách khai báo repository khá giống Spring Data JPA, nhưng ngữ nghĩa lưu trữ khác nhau:
+Repository names and declarations look quite similar to Spring Data JPA, but the storage semantics differ:
 
-- Một entity thường được ánh xạ thành một Elasticsearch document trong một index hoặc data stream.
-- Derived query method được chuyển thành truy vấn Elasticsearch theo khả năng hỗ trợ của repository query derivation.
-- Không có quan hệ khóa ngoại và join quan hệ như trong relational database. Có thể dùng nested/object hoặc parent-child theo mô hình Elasticsearch, mỗi kiểu có giới hạn riêng.
-- Không có transaction ACID bao trùm nhiều document/index. Bulk request có thể thành công một phần; ứng dụng phải xử lý item failure, retry và idempotency.
-- `save()` không đồng nghĩa document đã xuất hiện ngay trong mọi search request. Khả năng đọc sau ghi chịu ảnh hưởng của refresh policy và cấu hình Elasticsearch.
+- An entity is typically mapped to an Elasticsearch document in an index or data stream.
+- Derived query methods are translated into Elasticsearch queries according to repository query derivation support.
+- There are no foreign key constraints or relational joins as in a relational database. Nested/object or parent-child structures can be used according to the Elasticsearch model, each with its own limitations.
+- There are no ACID transactions spanning multiple documents/indices. Bulk requests can partially succeed; the application must handle item failures, retries, and idempotency.
+- `save()` does not mean the document is immediately visible in every search request. Read-after-write visibility is affected by the refresh policy and Elasticsearch configuration.
 
-Hãy thiết kế document theo nhu cầu truy vấn, thường dùng denormalization có chủ đích. Không nên tái sử dụng nguyên trạng một mô hình entity quan hệ nhiều bảng nếu document cần một cấu trúc khác để search hiệu quả.
+Design documents according to query requirements, often using intentional denormalization. Do not reuse a multi-table relational entity model as-is if the document needs a different structure for efficient searching.
 
-## 3. Mapping giữa Java object và Elasticsearch document
+## 3. Mapping between Java objects and Elasticsearch documents
 
-`MappingElasticsearchConverter` đọc metadata từ class và property annotations để chuyển object thành JSON. Những annotation thường gặp:
+`MappingElasticsearchConverter` reads metadata from class and property annotations to convert objects to JSON. Common annotations include:
 
-| Annotation | Vai trò |
+| Annotation | Role |
 | --- | --- |
-| `@Document` | Đánh dấu class là document; khai báo `indexName`, tùy chọn `createIndex` và metadata liên quan |
-| `@Id` | Đánh dấu property được dùng làm Elasticsearch document ID |
-| `@Field` | Khai báo tên field, kiểu mapping, analyzer, normalizer, date format và thuộc tính field |
-| `@Setting` | Khai báo index settings như shard, replica hoặc analyzer settings theo khả năng hỗ trợ |
-| `@Transient` | Không ghi property vào document và không populate property đó khi đọc |
-| `@ReadOnlyProperty` / `@WriteOnlyProperty` | Chỉ đọc hoặc chỉ ghi property trong những trường hợp phù hợp |
+| `@Document` | Marks a class as a document; declares `indexName`, optional `createIndex`, and related metadata |
+| `@Id` | Marks the property used as the Elasticsearch document ID |
+| `@Field` | Declares field name, mapping type, analyzer, normalizer, date format, and field attributes |
+| `@Setting` | Declares index settings such as shard, replica, or analyzer settings as supported |
+| `@Transient` | Excludes the property from being written to the document and from being populated when read |
+| `@ReadOnlyProperty` / `@WriteOnlyProperty` | Marks a property as read-only or write-only in appropriate cases |
 
-Ví dụ entity sản phẩm:
+Example product entity:
 
 ```java
 import java.time.Instant;
@@ -102,21 +102,21 @@ public class Product {
 }
 ```
 
-`Text` phù hợp với nội dung cần phân tích bằng analyzer; `Keyword` phù hợp với giá trị cần exact match, sort hoặc aggregation; `Date` mô tả field thời gian. `@Field` không chỉ đổi tên property: nó có thể điều khiển mapping type, analyzer, search analyzer, normalizer và date format.
+`Text` fits content that needs to be analyzed by an analyzer; `Keyword` fits values requiring exact matching, sorting, or aggregation; `Date` describes time fields. `@Field` does not only rename a property: it can control the mapping type, analyzer, search analyzer, normalizer, and date format.
 
-Nếu không khai báo `@Field(type = ...)`, metadata mặc định có thể để Elasticsearch tạo mapping bằng dynamic mapping khi document đầu tiên được ghi. Điều này tiện cho thử nghiệm nhưng có thể gây sai kiểu dữ liệu khi dữ liệu đầu vào không đồng nhất. Với index production, hãy thiết kế mapping rõ ràng, đặc biệt cho text/keyword, numeric, date và nested data.
+If `@Field(type = ...)` is omitted, the default metadata may let Elasticsearch create the mapping via dynamic mapping when the first document is written. This is convenient for prototyping but can cause incorrect data types when input data is inconsistent. For production indices, design explicit mappings, especially for text/keyword, numeric, date, and nested data.
 
-### 3.1. Tạo index tự động và quản lý index có chủ đích
+### 3.1. Automatic index creation and intentional index management
 
-`@Document` có thuộc tính `createIndex`, mặc định là `true`. Khi repository support khởi tạo, Spring Data kiểm tra index được khai báo; nếu index chưa tồn tại, nó có thể tạo index và ghi mapping được suy ra từ annotations. Có thể đặt `@Setting` để mô tả thêm index settings.
+`@Document` has a `createIndex` attribute, which defaults to `true`. When repository support initializes, Spring Data checks the declared index; if the index does not exist yet, it can create the index and write the mapping derived from annotations. `@Setting` can be placed to specify additional index settings.
 
-Tự động tạo index hữu ích trong demo và môi trường phát triển. Với production có index template, component template, analyzer tùy chỉnh, ILM hoặc alias, nên quản lý schema bằng quy trình hạ tầng/migration có kiểm soát và cân nhắc `createIndex = false` để ứng dụng không tự tạo index sai cấu hình.
+Automatic index creation is useful in demos and development environments. For production environments with index templates, component templates, custom analyzers, ILM, or aliases, schema should be managed via controlled infrastructure/migration processes, and setting `createIndex = false` should be considered so the application does not automatically create misconfigured indices.
 
-`ElasticsearchOperations` cung cấp `indexOps(Product.class)` để thao tác index, mapping, settings và alias. Các thao tác index này không tự chạy chỉ vì đã inject Operations; ứng dụng phải gọi API tương ứng khi muốn tạo hoặc cập nhật index.
+`ElasticsearchOperations` provides `indexOps(Product.class)` to operate on indices, mappings, settings, and aliases. These index operations do not run automatically just because Operations is injected; the application must invoke the corresponding API when it wants to create or update an index.
 
-## 4. Repository cho CRUD và query method
+## 4. Repositories for CRUD and query methods
 
-Ví dụ repository imperative:
+Example imperative repository:
 
 ```java
 import java.util.List;
@@ -130,7 +130,7 @@ public interface ProductRepository
 }
 ```
 
-Spring Data tạo implementation cho repository interface trong lúc khởi tạo application context. Service có thể inject interface bằng constructor:
+Spring Data generates the implementation for the repository interface during application context initialization. A service can inject the interface via constructor:
 
 ```java
 import java.util.List;
@@ -156,20 +156,20 @@ public class ProductService {
 }
 ```
 
-Repository hỗ trợ các thao tác chuẩn như `save`, `findById`, `findAll` và `deleteById`, cùng query methods được suy ra từ tên. Khi cần điều khiển highlight, source filtering, custom query hoặc kiểu kết quả có metadata search, có thể dùng annotations như `@Query`, `@Highlight`, `@SourceFilters` hoặc chuyển sang `ElasticsearchOperations`.
+Repositories support standard operations like `save`, `findById`, `findAll`, and `deleteById`, along with query methods derived from their names. When you need control over highlighting, source filtering, custom queries, or result types with search metadata, you can use annotations such as `@Query`, `@Highlight`, `@SourceFilters`, or switch to `ElasticsearchOperations`.
 
-Không nên đặt mọi truy vấn vào tên method dài. Nếu query có nhiều bool clause, nested query, aggregation, scoring hoặc vector retrieval, Operations/Java API Client thường thể hiện ý định rõ hơn.
+Do not cram every query into a long method name. If a query has multiple bool clauses, nested queries, aggregations, scoring, or vector retrieval, Operations/Java API Client usually expresses the intent more clearly.
 
-## 5. ElasticsearchOperations và ElasticsearchTemplate
+## 5. ElasticsearchOperations and ElasticsearchTemplate
 
-`ElasticsearchOperations` kết hợp các API document và search. Các interface chuyên biệt gồm:
+`ElasticsearchOperations` combines document and search APIs. The specialized interfaces include:
 
-- `IndexOperations`: tạo/xóa/kiểm tra index, cập nhật mapping/settings và thao tác template/alias.
-- `DocumentOperations`: lưu, cập nhật, lấy và xóa entity theo ID.
-- `SearchOperations`: thực hiện truy vấn và trả về search hits.
-- `ElasticsearchOperations`: kết hợp thao tác document và search, là abstraction nên ưu tiên cho code nghiệp vụ cần làm việc trực tiếp với Spring Data.
+- `IndexOperations`: create/delete/check indices, update mappings/settings, and work with templates/aliases.
+- `DocumentOperations`: save, update, retrieve, and delete entities by ID.
+- `SearchOperations`: execute queries and return search hits.
+- `ElasticsearchOperations`: combines document and search operations, and is the preferred abstraction for business code that needs to work directly with Spring Data.
 
-Ví dụ lưu và lấy một document qua Operations:
+Example of saving and retrieving a document via Operations:
 
 ```java
 import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
@@ -194,26 +194,26 @@ public class ProductIndexService {
 }
 ```
 
-Operations phù hợp khi service cần tạo `Query`, `CriteriaQuery` hoặc `NativeQuery`, thực hiện search và đọc `SearchHits<T>` để lấy score/highlight/metadata. Nó cũng hỗ trợ bulk operations. Với batch lớn, cần giới hạn số operation hoặc byte trong mỗi request; một lần gọi bulk có thể lưu thành công một phần và không tự rollback các document đã ghi thành công.
+Operations fits well when a service needs to construct a `Query`, `CriteriaQuery`, or `NativeQuery`, execute a search, and read `SearchHits<T>` to extract scores/highlights/metadata. It also supports bulk operations. For large batches, limit the number of operations or bytes per request; a single bulk call can partially succeed and does not automatically roll back documents that were already written successfully.
 
-Khi cần API Elasticsearch mà Spring Data chưa expose, có thể inject `ElasticsearchClient` từ cùng cấu hình client. Hãy giữ một nguồn cấu hình transport, timeout, TLS và authentication nhất quán để tránh hai client có hành vi khác nhau trong cùng ứng dụng.
+When an Elasticsearch API not yet exposed by Spring Data is needed, `ElasticsearchClient` can be injected from the same client configuration. Maintain a single source of configuration for transport, timeouts, TLS, and authentication to avoid two clients behaving differently within the same application.
 
-## 6. Imperative và reactive
+## 6. Imperative and reactive
 
-Spring Data Elasticsearch cung cấp cả API blocking và reactive:
+Spring Data Elasticsearch provides both blocking and reactive APIs:
 
-| Kiểu | Abstraction chính | Khi nên dùng |
+| Style | Main abstraction | When to use |
 | --- | --- | --- |
-| Imperative | `ElasticsearchRepository`, `ElasticsearchOperations`, `ElasticsearchTemplate` | Ứng dụng Spring MVC hoặc service dùng thread-per-request/blocking I/O |
-| Reactive | `ReactiveElasticsearchRepository`, `ReactiveElasticsearchOperations`, `ReactiveElasticsearchTemplate` | Ứng dụng WebFlux/Reactor cần xử lý bất đồng bộ xuyên suốt request pipeline |
+| Imperative | `ElasticsearchRepository`, `ElasticsearchOperations`, `ElasticsearchTemplate` | Spring MVC applications or services using thread-per-request/blocking I/O |
+| Reactive | `ReactiveElasticsearchRepository`, `ReactiveElasticsearchOperations`, `ReactiveElasticsearchTemplate` | WebFlux/Reactor applications requiring asynchronous processing throughout the request pipeline |
 
-Reactive stack dùng `ReactiveElasticsearchClient` và Reactor. Spring Boot có thể auto-configure reactive client/template khi Spring Data Elasticsearch và Reactor có trên classpath. Không nên gọi `.block()` tùy tiện trong reactive pipeline hoặc bọc API blocking trong `Mono` rồi xem đó là non-blocking. Chỉ chọn reactive khi các tầng upstream/downstream cũng được thiết kế theo mô hình này.
+The reactive stack uses `ReactiveElasticsearchClient` and Reactor. Spring Boot can auto-configure the reactive client/template when Spring Data Elasticsearch and Reactor are on the classpath. Do not call `.block()` arbitrarily inside a reactive pipeline or wrap a blocking API in `Mono` and treat it as non-blocking. Choose reactive only when upstream and downstream layers are also designed around this model.
 
-## 7. Spring Boot auto-configuration và dependency
+## 7. Spring Boot auto-configuration and dependencies
 
-Với ứng dụng Spring Boot cần Repository, cách đơn giản là thêm `spring-boot-starter-data-elasticsearch`. Spring Boot cấu hình client và các bean liên quan theo dependency có trên classpath; mặc định endpoint là `localhost:9200`. Repository và document được scan từ package ứng dụng theo quy tắc auto-configuration. Có thể dùng `@EnableElasticsearchRepositories` nếu cần chỉ định package riêng.
+For a Spring Boot application that needs Repositories, the simplest approach is to add `spring-boot-starter-data-elasticsearch`. Spring Boot configures the client and related beans based on dependencies on the classpath; the default endpoint is `localhost:9200`. Repositories and documents are scanned from the application package according to auto-configuration rules. `@EnableElasticsearchRepositories` can be used if specific packages need to be targeted.
 
-Ví dụ Maven cho Spring Boot 4.2.0:
+Maven example for Spring Boot 4.2.0:
 
 ```xml
 <parent>
@@ -231,9 +231,9 @@ Ví dụ Maven cho Spring Boot 4.2.0:
 </dependencies>
 ```
 
-Khi dùng Spring Boot BOM, không khai báo version riêng cho starter, Spring Data Elasticsearch hoặc Elasticsearch Java Client. BOM quản lý các dependency tương thích với nhau.
+When using the Spring Boot BOM, do not declare separate versions for the starter, Spring Data Elasticsearch, or Elasticsearch Java Client. The BOM manages compatible dependency versions together.
 
-Ví dụ cấu hình endpoint:
+Endpoint configuration example:
 
 ```yaml
 spring:
@@ -244,11 +244,11 @@ spring:
     socket-timeout: 10s
 ```
 
-Không lưu mật khẩu thật trong `application.yml` được commit vào Git. Dùng environment variables, secret manager hoặc cơ chế secret của nền tảng triển khai. Với HTTPS, certificate chain và hostname phải được xác minh; không tắt kiểm tra TLS để xử lý lỗi certificate.
+Do not store real passwords in `application.yml` committed to Git. Use environment variables, a secret manager, or your deployment platform's secret mechanism. For HTTPS, the certificate chain and hostname must be verified; do not disable TLS verification to work around certificate errors.
 
-Nếu chỉ cần official Java API Client mà không cần Spring Data repositories/object mapping, Spring Boot 4.x còn có starter `spring-boot-starter-elasticsearch`. Khi dùng Spring Data, `spring-boot-starter-data-elasticsearch` là starter phù hợp. Kiểm tra tài liệu của đúng nhánh Spring Boot vì tên artifact và cách chia module có thể thay đổi giữa major versions.
+If only the official Java API Client is needed without Spring Data repositories/object mapping, Spring Boot 4.x also provides the `spring-boot-starter-elasticsearch` starter. When using Spring Data, `spring-boot-starter-data-elasticsearch` is the right starter. Check the documentation for the exact Spring Boot branch because artifact names and module splits can change across major versions.
 
-Có thể tắt repository scanning khi ứng dụng chỉ dùng client/Operations:
+Repository scanning can be disabled when an application only uses the client/Operations:
 
 ```yaml
 spring:
@@ -258,15 +258,15 @@ spring:
         enabled: false
 ```
 
-Nếu cần tự cấu hình client thay cho Boot auto-configuration, Spring Data cung cấp `ElasticsearchConfiguration` và `ClientConfiguration`. Cấu hình này cho phép đặt nhiều node endpoint, SSL, proxy, connect/socket timeout, headers và authentication.
+If custom client configuration is needed instead of Boot auto-configuration, Spring Data provides `ElasticsearchConfiguration` and `ClientConfiguration`. This configuration allows setting multiple node endpoints, SSL, proxy, connect/socket timeouts, headers, and authentication.
 
-## 8. Ma trận tương thích Spring Data Elasticsearch
+## 8. Spring Data Elasticsearch compatibility matrix
 
-Spring Data Elasticsearch, Spring Data Commons, Spring Framework, Spring Boot và Elasticsearch Java Client có chu kỳ version riêng. Không suy ra phiên bản tương thích bằng cách nhìn số major giống nhau. Hãy dùng Spring Data Release Train BOM hoặc Spring Boot dependency management.
+Spring Data Elasticsearch, Spring Data Commons, Spring Framework, Spring Boot, and Elasticsearch Java Client have separate version lifecycles. Do not infer version compatibility merely by matching major version numbers. Use the Spring Data Release Train BOM or Spring Boot dependency management.
 
-Ma trận release train hiện hành của Spring Data tại ngày 29-11-2026:
+Current Spring Data release train matrix as of November 29, 2026:
 
-| Spring Data release train | Spring Data Elasticsearch | Elasticsearch baseline trong train | Spring Framework |
+| Spring Data release train | Spring Data Elasticsearch | Elasticsearch baseline in train | Spring Framework |
 | --- | --- | --- | --- |
 | 2026.1 | 6.2.x | 9.5.6 | 7.1.x |
 | 2026.0 | 6.1.x | 9.4.2 | 7.0.x |
@@ -276,23 +276,23 @@ Ma trận release train hiện hành của Spring Data tại ngày 29-11-2026:
 | 2024.0 | 5.3.x | 8.13.4 | 6.1.x |
 | 2023.1 | 5.2.x | 8.11.1 | 6.1.x |
 
-Spring Data release train dùng CalVer dạng `YYYY.MINOR.MICRO`. Mỗi train gom các phiên bản module đã được kiểm thử cùng nhau. Bảng này là baseline được Spring Data công bố cho release train, không phải cam kết rằng mọi patch version khác đều không tương thích. Tài liệu ghi nhận khả năng tương thích với Elasticsearch sắp phát hành và khuyến nghị dùng `ElasticsearchOperations` làm abstraction khi cần khả năng tương thích rộng hơn.
+The Spring Data release train uses CalVer in the form `YYYY.MINOR.MICRO`. Each train groups module versions that have been tested together. This table shows the baseline published by Spring Data for each release train, not a guarantee that every other patch version is incompatible. The documentation notes compatibility with upcoming Elasticsearch releases and recommends using `ElasticsearchOperations` as the abstraction when broader compatibility is needed.
 
-### 8.1. Spring Boot quản lý phiên bản nào?
+### 8.1. Which versions does Spring Boot manage?
 
-Spring Boot BOM chọn sẵn Spring Data Elasticsearch và Elasticsearch client tương ứng. Một số mốc managed dependencies hiện hành:
+The Spring Boot BOM preselects matching Spring Data Elasticsearch and Elasticsearch client versions. Some current managed dependency milestones:
 
-| Spring Boot | Spring Data Elasticsearch do Boot quản lý | Elasticsearch Java Client do Boot quản lý | REST transport |
+| Spring Boot | Spring Data Elasticsearch managed by Boot | Elasticsearch Java Client managed by Boot | REST transport |
 | --- | --- | --- | --- |
 | 4.2.0 | 6.2.0 | 9.5.6 | `elasticsearch-rest5-client` 9.5.6 |
 | 4.0.10 | 6.0.9 | 9.2.9 | `elasticsearch-rest5-client` 9.2.9 |
 | 3.5.16 | 5.5.13 | 8.18.8 | `elasticsearch-rest-client` 8.18.8 |
 
-Các dòng Spring Data 5.5.x và cũ hơn được trang version hiện hành đánh dấu out of maintenance. Việc một phiên bản còn xuất hiện trong Boot dependency management không đồng nghĩa module đó vẫn nhận bảo trì độc lập. Với dự án mới, ưu tiên một release train còn được duy trì và tương thích với Spring Boot/Elasticsearch server mà tổ chức đang vận hành.
+Spring Data 5.5.x and older lines are marked out of maintenance on the current versions page. The fact that a version still appears in Boot dependency management does not mean that module still receives independent maintenance. For new projects, prefer a release train that is still maintained and compatible with the Spring Boot/Elasticsearch server operated by your organization.
 
-### 8.2. Dự án không dùng Spring Boot
+### 8.2. Projects not using Spring Boot
 
-Nếu tự quản lý dependency, import Spring Data BOM để chọn các module cùng release train:
+If managing dependencies manually, import the Spring Data BOM to select modules from the same release train:
 
 ```xml
 <dependencyManagement>
@@ -315,31 +315,31 @@ Nếu tự quản lý dependency, import Spring Data BOM để chọn các modul
 </dependencies>
 ```
 
-Không tự nâng riêng `elasticsearch-java` hoặc REST transport lên một major khác nếu chưa xác minh Spring Data release train hỗ trợ. Việc override dependency có thể tạo `NoSuchMethodError`, `ClassNotFoundException`, lỗi serialization hoặc lỗi runtime khi gọi API.
+Do not independently upgrade `elasticsearch-java` or the REST transport to another major version without verifying that the Spring Data release train supports it. Overriding dependencies can produce `NoSuchMethodError`, `ClassNotFoundException`, serialization failures, or runtime errors when calling APIs.
 
-## 9. Điểm chuyển lớn từ Spring Data Elasticsearch 5.x sang 6.x
+## 9. Major breaking changes from Spring Data Elasticsearch 5.x to 6.x
 
-Spring Data Elasticsearch 6.0 chuyển sang Elasticsearch 9 libraries. Đây là ranh giới major cần rà soát kỹ khi nâng cấp từ 5.5.x:
+Spring Data Elasticsearch 6.0 moves to Elasticsearch 9 libraries. This is a major boundary that must be carefully reviewed when upgrading from 5.5.x:
 
-- Client mặc định imperative chuyển sang `Rest5Client` của Elasticsearch Java Client 9.
-- `RestClient` cũ vẫn có thể cấu hình trong giai đoạn chuyển đổi nhưng đã deprecated từ Spring Data 6.0; code cũ được chuyển sang package `rest_client`.
-- Các callback cấu hình cho client cũ chuyển sang package `org.springframework.data.elasticsearch.client.elc.rest_client.RestClients`.
-- `UpdateQuery.ifSeqNo` và `ifPrimaryTerm` đổi kiểu từ `Integer` sang `Long`.
-- `ScriptType` enum bị loại bỏ; dùng `ScriptData` để phân biệt inline script và stored script.
-- Một số API như `unfreeze` bị loại bỏ vì Elasticsearch Client 9 không còn hỗ trợ.
+- The default imperative client switches to `Rest5Client` from Elasticsearch Java Client 9.
+- The legacy `RestClient` can still be configured during the transition period, but is deprecated as of Spring Data 6.0; legacy code has been moved to the `rest_client` package.
+- Configuration callbacks for the legacy client moved to the `org.springframework.data.elasticsearch.client.elc.rest_client.RestClients` package.
+- `UpdateQuery.ifSeqNo` and `ifPrimaryTerm` changed type from `Integer` to `Long`.
+- The `ScriptType` enum was removed; use `ScriptData` to distinguish inline scripts from stored scripts.
+- Some APIs such as `unfreeze` were removed because Elasticsearch Client 9 no longer supports them.
 
-Khi nâng cấp, kiểm tra migration guide đúng phiên bản, compile lại toàn bộ code custom client configuration, kiểm tra import package, chạy integration test và xác nhận server Elasticsearch đích tương thích. Không chỉ thay version trong `pom.xml` rồi coi là hoàn tất.
+When upgrading, check the migration guide for the exact version, recompile all custom client configuration code, verify package imports, run integration tests, and confirm the target Elasticsearch server is compatible. Do not just change the version in `pom.xml` and consider it done.
 
-## 10. Cách kiểm tra dependency thực tế của dự án
+## 10. How to inspect actual project dependencies
 
-Kiểm tra dependency tree sau khi build để phát hiện version bị override hoặc nhiều client cùng xuất hiện:
+Inspect the dependency tree after building to detect overridden versions or multiple clients appearing together:
 
 ```bash
 mvn dependency:tree \
   -Dincludes=org.springframework.data:spring-data-elasticsearch,co.elastic.clients:elasticsearch-java,co.elastic.clients:elasticsearch-rest5-client,org.elasticsearch.client:elasticsearch-rest-client
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -351,60 +351,60 @@ Với Gradle:
   --configuration runtimeClasspath
 ```
 
-Khi ứng dụng kết nối tới cluster, gọi root endpoint hoặc API version tương ứng để xác định server version thực tế. Dependency tree chỉ cho biết client ở phía ứng dụng; nó không chứng minh server đang chạy cùng phiên bản.
+When the application connects to the cluster, call the root endpoint or corresponding version API to determine the actual server version. The dependency tree only reveals the client on the application side; it does not prove the server is running the same version.
 
-Một quy trình kiểm tra có thể thực hiện theo thứ tự:
+A verification workflow can be carried out in this order:
 
-1. Xác định Spring Boot và Spring Framework version.
-2. Xác định Spring Data release train mà Boot BOM đang quản lý.
-3. Xác định Spring Data Elasticsearch và Spring Data Commons trong runtime classpath.
-4. Xác định Elasticsearch Java Client và REST transport được kéo vào.
-5. Kiểm tra Elasticsearch server version, bao gồm mọi cluster remote nếu ứng dụng dùng cross-cluster.
-6. Đối chiếu release train matrix và migration guide.
-7. Chạy test khởi động, mapping, CRUD, search, bulk và các query đặc thù trên môi trường staging.
+1. Identify the Spring Boot and Spring Framework versions.
+2. Identify the Spring Data release train managed by the Boot BOM.
+3. Identify Spring Data Elasticsearch and Spring Data Commons on the runtime classpath.
+4. Identify the Elasticsearch Java Client and REST transport pulled in.
+5. Check the Elasticsearch server version, including any remote clusters if the application uses cross-cluster capabilities.
+6. Cross-reference the release train matrix and migration guide.
+7. Run startup, mapping, CRUD, search, bulk, and specialized query tests in a staging environment.
 
-## 11. Các lỗi tương thích thường gặp
+## 11. Common compatibility errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `NoSuchMethodError` hoặc `NoClassDefFoundError` | Spring Data và Elasticsearch client bị override lệch major/minor | Xem dependency tree, bỏ version override và dùng BOM phù hợp |
-| Không tìm thấy `Rest5Client` hoặc package `rest5_client` | Đang dùng Spring Data 5.x hoặc import theo API của 6.x | Đối chiếu version thật và dùng migration guide đúng major |
-| Ứng dụng không tạo repository bean | Thiếu starter, repository package không được scan hoặc repository auto-config bị tắt | Kiểm tra dependency, package scan và `spring.data.elasticsearch.repositories.enabled` |
-| Index được tạo với mapping không mong muốn | Dynamic mapping hoặc `createIndex=true` tạo mapping từ entity metadata | Kiểm tra `@Field`, index template và cân nhắc quản lý index bằng IaC/migration |
-| Date serialization/deserialization lỗi | `TemporalAccessor` chưa được khai báo `FieldType.Date` hoặc thiếu converter | Khai báo `@Field(type = FieldType.Date)` hoặc custom converter |
-| Request đến `localhost:9200` | Chưa cấu hình `spring.elasticsearch.uris` hoặc cấu hình không được load | Kiểm tra active profile, environment và auto-configuration report |
-| TLS handshake hoặc authentication thất bại | Certificate, trust chain, hostname hoặc credential sai | Kiểm tra CA/certificate, secret và SSL configuration; không tắt TLS verification |
-| Search result không thấy document vừa ghi | Refresh policy và visibility semantics của Elasticsearch | Kiểm tra refresh behavior; tránh dùng refresh immediate cho mọi thao tác production |
-| Bulk ném exception nhưng một phần document đã ghi | Bulk item failure không có transaction rollback toàn request | Đọc item-level failures, retry idempotent và đối soát kết quả |
+| `NoSuchMethodError` or `NoClassDefFoundError` | Spring Data and Elasticsearch client overridden to mismatched major/minor versions | Check the dependency tree, remove version overrides, and use the appropriate BOM |
+| `Rest5Client` or `rest5_client` package not found | Using Spring Data 5.x or importing APIs meant for 6.x | Verify the actual version and follow the migration guide for the right major version |
+| Application does not create repository beans | Missing starter, repository package not scanned, or repository auto-config disabled | Check dependencies, package scan, and `spring.data.elasticsearch.repositories.enabled` |
+| Index created with unintended mapping | Dynamic mapping or `createIndex=true` creates mappings from entity metadata | Check `@Field`, index templates, and consider managing indices via IaC/migrations |
+| Date serialization/deserialization error | `TemporalAccessor` lacks `FieldType.Date` or missing converter | Declare `@Field(type = FieldType.Date)` or a custom converter |
+| Requests go to `localhost:9200` | `spring.elasticsearch.uris` not configured or configuration not loaded | Check active profiles, environment, and the auto-configuration report |
+| TLS handshake or authentication failure | Incorrect certificate, trust chain, hostname, or credentials | Check CA/certificates, secrets, and SSL configuration; do not disable TLS verification |
+| Search results do not show newly written document | Elasticsearch refresh policy and visibility semantics | Check refresh behavior; avoid forcing immediate refresh on every production operation |
+| Bulk throws exception while some documents were written | Bulk item failures have no request-wide transaction rollback | Read item-level failures, perform idempotent retries, and reconcile results |
 
-## 12. Nguyên tắc thiết kế khi đưa Spring Data vào production
+## 12. Design principles for taking Spring Data to production
 
-- Dùng BOM để đồng bộ Spring Boot, Spring Data, Spring Framework và Elasticsearch client.
-- Chọn Repository cho CRUD/query method đơn giản; dùng Operations cho query/index/bulk cần kiểm soát; chỉ dùng Java API Client trực tiếp cho API cần thiết.
-- Thiết kế mapping rõ ràng, tránh phụ thuộc dynamic mapping cho các field quan trọng.
-- Quyết định ai sở hữu index lifecycle: ứng dụng, platform/IaC hay quy trình migration.
-- Dùng alias/data stream và index template khi cần rollover hoặc đổi schema; không xem `@Document` là công cụ migration mapping đầy đủ.
-- Cấu hình timeout, TLS, authentication và connection pool theo môi trường.
-- Dùng service account có quyền tối thiểu trên các index cần thiết.
-- Xử lý bulk theo item, giới hạn batch size và concurrency, dùng retry có backoff cho lỗi tạm thời.
-- Đo query latency, bulk latency, rejection, refresh và lỗi serialization ở cấp ứng dụng.
-- Kiểm thử với đúng cặp Spring Data/client/server trước khi nâng cấp major version.
+- Use a BOM to synchronize Spring Boot, Spring Data, Spring Framework, and the Elasticsearch client.
+- Choose Repository for simple CRUD/query methods; use Operations for queries/indices/bulk requiring control; use Java API Client directly only for necessary APIs.
+- Design mappings explicitly, avoiding reliance on dynamic mapping for critical fields.
+- Decide who owns the index lifecycle: the application, platform/IaC, or a migration pipeline.
+- Use aliases/data streams and index templates when rollover or schema changes are needed; do not treat `@Document` as a full mapping migration tool.
+- Configure timeouts, TLS, authentication, and connection pools per environment.
+- Use a service account with least privilege on the required indices.
+- Handle bulk operations per item, bound batch size and concurrency, and use retry with backoff for transient errors.
+- Measure query latency, bulk latency, rejections, refreshes, and serialization errors at the application level.
+- Test with the exact Spring Data/client/server combination before upgrading major versions.
 
-## 13. Checklist chọn phiên bản và abstraction
+## 13. Version and abstraction selection checklist
 
-- [ ] Đã xác định Spring Boot, Spring Framework và Java runtime đang dùng.
-- [ ] Đã xác định Spring Data release train và phiên bản Spring Data Elasticsearch.
-- [ ] Đã xác định Elasticsearch Java Client cùng REST transport thực tế trong runtime classpath.
-- [ ] Đã kiểm tra Elasticsearch server version và đối chiếu compatibility matrix.
-- [ ] Đã dùng Spring Boot BOM hoặc Spring Data BOM thay vì pin version rời rạc.
-- [ ] Đã rà soát breaking changes khi chuyển từ 5.x sang 6.x.
-- [ ] Đã chọn Repository, Operations hay Java API Client theo độ phức tạp của use case.
-- [ ] Đã xác định rõ index mapping, index lifecycle và cách tạo index khi ứng dụng khởi động.
-- [ ] Đã xác minh `spring.elasticsearch.*`, TLS, credentials và quyền của service account.
-- [ ] Đã kiểm thử CRUD, query, bulk partial failure và refresh visibility trên staging.
-- [ ] Đã có kế hoạch nâng cấp client/server và kiểm tra dependency tree trong CI.
+- [ ] Identified the Spring Boot, Spring Framework, and Java runtime versions in use.
+- [ ] Identified the Spring Data release train and Spring Data Elasticsearch version.
+- [ ] Identified the actual Elasticsearch Java Client and REST transport on the runtime classpath.
+- [ ] Checked the Elasticsearch server version and cross-referenced the compatibility matrix.
+- [ ] Used the Spring Boot BOM or Spring Data BOM instead of pinning individual versions.
+- [ ] Reviewed breaking changes when moving from 5.x to 6.x.
+- [ ] Chosen Repository, Operations, or Java API Client based on use-case complexity.
+- [ ] Clearly defined index mappings, index lifecycle, and index creation behavior on application startup.
+- [ ] Verified `spring.elasticsearch.*`, TLS, credentials, and service account permissions.
+- [ ] Tested CRUD, queries, bulk partial failures, and refresh visibility on staging.
+- [ ] Established an upgrade plan for client/server and dependency tree checks in CI.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Elasticsearch Reference](https://docs.spring.io/spring-data/elasticsearch/reference/)
 - [Spring Data Elasticsearch version compatibility matrix](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/versions.html)
@@ -418,4 +418,4 @@ Một quy trình kiểm tra có thể thực hiện theo thứ tự:
 - [Spring Boot: Working with Elasticsearch](https://docs.spring.io/spring-boot/reference/data/nosql.html)
 - [Spring Boot managed dependency coordinates](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html)
 
-Spring Data Elasticsearch cung cấp lớp mapping và truy cập dữ liệu nhất quán cho ứng dụng Spring, còn Elasticsearch vẫn quyết định ngữ nghĩa truy vấn và lưu trữ. Hãy bắt đầu bằng đúng release train/BOM, chọn abstraction theo nhu cầu và kiểm tra cặp phiên bản client-server trước khi triển khai.
+Spring Data Elasticsearch provides a consistent mapping and data access layer for Spring applications, while Elasticsearch continues to govern query and storage semantics. Start with the right release train/BOM, select the abstraction based on your needs, and verify the client-server version pair before deploying.

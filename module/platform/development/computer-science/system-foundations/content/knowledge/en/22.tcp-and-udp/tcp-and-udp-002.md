@@ -1,56 +1,56 @@
-# UDP: datagram, bảo toàn ranh giới và trách nhiệm của ứng dụng
+# UDP: Datagrams, Boundary Preservation, and Application Responsibilities
 
-Trong module **Computer Science System Foundations**, mạng máy tính giúp các chương trình trao đổi dữ liệu qua những máy tính độc lập. Ở tầng vận chuyển, TCP và UDP cung cấp hai cách giao tiếp khác nhau. TCP cung cấp luồng byte tin cậy, có thứ tự; UDP gửi các thông điệp độc lập dưới dạng **datagram**. UDP có cấu trúc gọn và giữ ranh giới từng thông điệp, nhưng không tự bảo đảm thông điệp sẽ đến nơi, đến đúng thứ tự hoặc chỉ đến một lần.
+In the **Computer Science System Foundations** module, computer networking enables programs to exchange data across independent machines. At the transport layer, TCP and UDP provide two different ways to communicate. TCP provides a reliable, ordered byte stream; UDP sends independent messages in the form of **datagrams**. UDP has a compact structure and preserves individual message boundaries, but it does not automatically guarantee that messages will arrive, arrive in order, or arrive only once.
 
-Vì vậy, hiểu UDP đòi hỏi nhìn rõ cả hai phía: giao thức cung cấp những gì và ứng dụng phải tự chịu trách nhiệm cho những gì. Bài học tập trung vào datagram, ranh giới thông điệp, header UDP, giới hạn kích thước, cách sử dụng socket và những cơ chế ứng dụng cần bổ sung khi yêu cầu độ tin cậy.
+Therefore, understanding UDP requires looking clearly at both sides: what the protocol provides and what the application must take responsibility for itself. This lesson focuses on datagrams, message boundaries, the UDP header, size limits, socket usage, and the mechanisms an application must add when reliability is required.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích UDP là giao thức vận chuyển không kết nối và hướng thông điệp.
-- Mô tả cấu trúc header UDP và vai trò của cổng nguồn, cổng đích, độ dài và checksum.
-- Giải thích cách UDP bảo toàn ranh giới datagram qua giao diện socket.
-- Phân biệt bảo toàn ranh giới thông điệp với bảo đảm giao hàng tin cậy.
-- Nhận biết các tình huống mất gói, đảo thứ tự, trùng lặp, tràn bộ đệm và phân mảnh IP.
-- Xác định trách nhiệm của ứng dụng về xác nhận, truyền lại, thứ tự, kiểm soát tắc nghẽn và bảo mật.
-- Viết chương trình gửi và nhận datagram UDP đơn giản.
-- Đánh giá khi nào UDP phù hợp và khi nào nên dùng TCP hoặc giao thức cấp cao hơn như QUIC.
+- Explain UDP as a connectionless and message-oriented transport protocol.
+- Describe the UDP header structure and the roles of source port, destination port, length, and checksum.
+- Explain how UDP preserves datagram boundaries across the socket interface.
+- Distinguish message boundary preservation from reliable delivery guarantees.
+- Recognize scenarios of packet loss, reordering, duplication, buffer overflow, and IP fragmentation.
+- Identify application responsibilities for acknowledgments, retransmission, ordering, congestion control, and security.
+- Write a simple program to send and receive UDP datagrams.
+- Evaluate when UDP is appropriate and when TCP or a higher-level protocol such as QUIC should be used.
 
-## 1. UDP là gì?
+## 1. What Is UDP?
 
-**UDP** (*User Datagram Protocol*) là giao thức tầng vận chuyển cung cấp cơ chế gửi các thông điệp độc lập giữa các ứng dụng. UDP hoạt động trên IP và dùng số cổng để đưa datagram đến đúng socket hoặc tiến trình đích trên máy nhận.
+**UDP** (*User Datagram Protocol*) is a transport-layer protocol that provides a mechanism for sending independent messages between applications. UDP operates on top of IP and uses port numbers to deliver datagrams to the appropriate destination socket or process on the receiving machine.
 
-UDP được gọi là giao thức **không kết nối** (*connectionless*) vì hai đầu không cần thực hiện một quá trình bắt tay để thiết lập kết nối trước khi gửi dữ liệu. Mỗi datagram được gửi độc lập và mang thông tin cần thiết để IP chuyển nó đến địa chỉ đích. Việc gửi một datagram không đồng nghĩa bên nhận đã nhận được hoặc ứng dụng bên nhận đã xử lý nó.
+UDP is called a **connectionless** protocol because the two endpoints do not need to perform a handshake to establish a connection before sending data. Each datagram is sent independently and carries the information needed for IP to deliver it to the destination address. Sending a datagram does not mean the receiver has received it or that the receiving application has processed it.
 
-UDP cung cấp một số chức năng cơ bản:
+UDP provides several basic functions:
 
-- Phân biệt các ứng dụng bằng số cổng nguồn và cổng đích.
-- Đóng gói dữ liệu ứng dụng thành datagram có header riêng.
-- Giữ ranh giới giữa các thông điệp mà ứng dụng gửi.
-- Cung cấp checksum để phát hiện lỗi trong header và dữ liệu, theo quy tắc của IPv4 hoặc IPv6.
+- Distinguishing applications using source and destination port numbers.
+- Encapsulating application data into datagrams with their own header.
+- Preserving boundaries between messages sent by the application.
+- Providing a checksum to detect errors in the header and data, according to IPv4 or IPv6 rules.
 
-UDP không tự cung cấp xác nhận giao hàng, truyền lại, sắp xếp lại thông điệp, loại bỏ bản sao, kiểm soát luồng hoặc kiểm soát tắc nghẽn. Đây là khác biệt quan trọng giữa UDP và TCP.
+UDP does not natively provide delivery acknowledgments, retransmission, message reordering, duplicate elimination, flow control, or congestion control. This is a crucial difference between UDP and TCP.
 
-### Không kết nối không có nghĩa là ứng dụng không có phiên
+### Connectionless Does Not Mean the Application Has No Session
 
-Một ứng dụng vẫn có thể duy trì trạng thái phiên, đăng nhập, trao đổi khóa hoặc theo dõi nhiều thông điệp UDP thuộc cùng một cuộc giao tiếp. Khái niệm *connectionless* chỉ nói rằng bản thân UDP không thiết lập và quản lý kết nối vận chuyển như TCP.
+An application can still maintain session state, login state, key exchange, or track multiple UDP messages belonging to the same communication session. The *connectionless* concept only states that UDP itself does not establish and manage a transport connection the way TCP does.
 
-Một số API socket cho phép gọi `connect()` trên socket UDP. Với UDP, thao tác này thường chỉ gắn socket với một địa chỉ và cổng peer mặc định để gửi/nhận thuận tiện hoặc lọc datagram từ peer đó. Nó không thực hiện bắt tay TCP và không tạo bảo đảm giao hàng tin cậy.
+Some socket APIs allow calling `connect()` on a UDP socket. With UDP, this operation typically only binds the socket to a default peer address and port for convenient sending/receiving or filtering datagrams from that peer. It does not perform a TCP handshake and creates no reliable delivery guarantee.
 
-## 2. Datagram và ranh giới thông điệp
+## 2. Datagrams and Message Boundaries
 
-**Datagram** là một đơn vị thông điệp độc lập được gửi qua UDP. Khi ứng dụng gửi một thông điệp bằng socket kiểu datagram, hệ điều hành tạo một UDP datagram cho thông điệp đó. Ở phía nhận, một lần nhận thông thường lấy một datagram; dữ liệu của datagram không được ghép nối thành một luồng byte liên tục như TCP.
+A **datagram** is an independent message unit sent over UDP. When an application sends a message using a datagram socket, the operating system creates one UDP datagram for that message. On the receiving side, a typical receive call retrieves one datagram; datagram data is not merged into a continuous byte stream like in TCP.
 
-Ví dụ, ứng dụng gửi ba thông điệp:
+For example, an application sends three messages:
 
 ```text
-Lần gửi 1: "HELLO"
-Lần gửi 2: "WORLD"
-Lần gửi 3: "BYE"
+Send 1: "HELLO"
+Send 2: "WORLD"
+Send 3: "BYE"
 ```
 
-Với UDP, phía nhận quan sát các datagram riêng:
+With UDP, the receiving side observes separate datagrams:
 
 ```text
 Datagram A: HELLO
@@ -58,30 +58,30 @@ Datagram B: WORLD
 Datagram C: BYE
 ```
 
-Nếu cả ba datagram đến nơi, ứng dụng nhận có thể đọc từng thông điệp riêng. Nếu datagram thứ hai bị mất, ứng dụng có thể nhận `HELLO` rồi `BYE`; UDP không tự gửi lại `WORLD`. Nếu datagram đến theo thứ tự khác, ứng dụng có thể nhận `WORLD`, `HELLO`, `BYE`. Ranh giới thông điệp vẫn được giữ, nhưng thứ tự gửi không được bảo đảm.
+If all three datagrams arrive, the receiving application can read each message individually. If the second datagram is lost, the application might receive `HELLO` and then `BYE`; UDP does not automatically resend `WORLD`. If the datagrams arrive in a different order, the application might receive `WORLD`, `HELLO`, `BYE`. Message boundaries are still preserved, but transmission order is not guaranteed.
 
-### UDP và TCP khác nhau ở cách biểu diễn dữ liệu
+### UDP and TCP Differ in How They Represent Data
 
-| Đặc điểm | UDP | TCP |
+| Characteristic | UDP | TCP |
 |---|---|---|
-| Mô hình dữ liệu | Datagram, hướng thông điệp | Luồng byte liên tục |
-| Ranh giới thông điệp | Được bảo toàn ở tầng UDP | Ứng dụng phải tự xác định ranh giới |
-| Thiết lập kết nối vận chuyển | Không cần bắt tay | Có quá trình thiết lập kết nối |
-| Giao hàng tin cậy | Không tự bảo đảm | Có xác nhận và truyền lại |
-| Thứ tự dữ liệu | Không bảo đảm thứ tự datagram | Cung cấp luồng byte theo thứ tự |
-| Kiểm soát luồng và tắc nghẽn | Ứng dụng hoặc giao thức cấp cao hơn phải xử lý | Được TCP cung cấp |
+| Data model | Datagrams, message-oriented | Continuous byte stream |
+| Message boundaries | Preserved at the UDP layer | Application must determine boundaries itself |
+| Transport connection setup | No handshake needed | Connection establishment process required |
+| Reliable delivery | Not guaranteed natively | Acknowledgments and retransmission provided |
+| Data ordering | Datagram order not guaranteed | Provides an ordered byte stream |
+| Flow and congestion control | Application or higher-level protocol must handle | Provided by TCP |
 
-Với TCP, nếu ứng dụng gửi `HELLO` rồi `WORLD`, phía nhận có thể đọc `HELLOWORLD` trong một lần đọc hoặc đọc thành nhiều phần như `HE`, `LLOW`, `ORLD`. Ứng dụng phải dùng độ dài, dấu phân cách hoặc framing riêng để xác định thông điệp. UDP giữ ranh giới datagram, nhưng đổi lại ứng dụng phải tự xử lý những yêu cầu về tin cậy nếu cần.
+With TCP, if an application sends `HELLO` and then `WORLD`, the receiving side might read `HELLOWORLD` in a single read or read it in pieces such as `HE`, `LLOW`, `ORLD`. The application must use lengths, delimiters, or its own framing to identify messages. UDP preserves datagram boundaries, but in return the application must handle reliability requirements itself if needed.
 
-### Điều gì xảy ra khi bộ đệm nhận quá nhỏ?
+### What Happens When the Receive Buffer Is Too Small?
 
-Một datagram được nhận như một đơn vị. Nếu bộ đệm của ứng dụng nhỏ hơn datagram đến, phần dữ liệu vượt quá có thể bị cắt bỏ; phần còn lại không được lấy tiếp bằng lần gọi `recvfrom()` tiếp theo như cách đọc luồng TCP. Cách API báo việc cắt cụt phụ thuộc nền tảng, chẳng hạn cờ `MSG_TRUNC` hoặc lỗi tương ứng.
+A datagram is received as a single unit. If the application's buffer is smaller than the incoming datagram, the excess data may be truncated; the remaining portion cannot be fetched in a subsequent `recvfrom()` call like reading a TCP stream. How the API reports truncation depends on the platform, such as the `MSG_TRUNC` flag or a corresponding error.
 
-Do đó, ứng dụng cần chọn kích thước bộ đệm phù hợp với kích thước thông điệp dự kiến và kiểm tra kết quả nhận. Nếu giao thức ứng dụng cho phép thông điệp lớn, cần có cách phát hiện và xử lý datagram bị cắt cụt.
+Therefore, the application must choose a buffer size suitable for the expected message size and check the receive result. If the application protocol allows large messages, there must be a way to detect and handle truncated datagrams.
 
-## 3. Cấu trúc header UDP
+## 3. UDP Header Structure
 
-Header UDP có kích thước cố định **8 byte**. Nó gồm bốn trường, mỗi trường dài 16 bit:
+The UDP header has a fixed size of **8 bytes**. It consists of four fields, each 16 bits long:
 
 ```text
   0               15 16              31
@@ -91,134 +91,134 @@ Header UDP có kích thước cố định **8 byte**. Nó gồm bốn trường
  | Length          | Checksum        |
  +-----------------+-----------------+
  |                 Payload           |
- |              (nếu có)              |
+ |                (if any)           |
  +-----------------------------------+
 ```
 
-| Trường | Kích thước | Ý nghĩa |
+| Field | Size | Meaning |
 |---|---:|---|
-| Source Port | 16 bit | Cổng của ứng dụng gửi; có thể bằng 0 khi ứng dụng không dùng cổng nguồn |
-| Destination Port | 16 bit | Cổng ứng dụng đích mà datagram hướng đến |
-| Length | 16 bit | Độ dài toàn bộ UDP datagram, gồm header và dữ liệu; giá trị tối thiểu là 8 byte |
-| Checksum | 16 bit | Giá trị kiểm tra lỗi cho header và dữ liệu UDP cùng pseudo-header IP theo quy định giao thức |
+| Source Port | 16 bits | Port of the sending application; may be 0 when the application does not use a source port |
+| Destination Port | 16 bits | Destination application port the datagram is addressed to |
+| Length | 16 bits | Length of the entire UDP datagram, including header and data; minimum value is 8 bytes |
+| Checksum | 16 bits | Error-checking value for the UDP header and data along with the IP pseudo-header as specified by the protocol |
 
-### Cổng nguồn và cổng đích
+### Source Port and Destination Port
 
-Địa chỉ IP xác định máy hoặc giao diện mạng đích ở tầng IP; số cổng giúp phân phối dữ liệu đến ứng dụng hoặc socket phù hợp trên máy đó. Ví dụ, một máy chủ DNS thường nhận truy vấn UDP trên cổng 53. Cổng nguồn cho phép ứng dụng nhận biết nơi gửi phản hồi, dù chi tiết quản lý socket và NAT có thể làm thay đổi cách nhìn thấy địa chỉ/cổng trên đường đi.
+An IP address identifies the destination machine or network interface at the IP layer; port numbers deliver data to the appropriate application or socket on that machine. For example, a DNS server typically receives UDP queries on port 53. The source port lets the receiving application know where to send replies, although socket management details and NAT can alter the addresses/ports observed along the path.
 
-Số cổng UDP nằm trong khoảng 0 đến 65535. Các cổng được phân thành nhóm cổng hệ thống, cổng đăng ký và cổng động/riêng theo quy ước IANA. Một ứng dụng thường yêu cầu hệ điều hành gắn socket với một cổng cục bộ; hệ điều hành có thể cấp cổng tạm thời (*ephemeral port*) nếu ứng dụng không chỉ định.
+UDP port numbers range from 0 to 65535. Ports are divided into system ports, registered ports, and dynamic/private ports by IANA convention. An application typically asks the operating system to bind a socket to a local port; the operating system can assign an *ephemeral port* if the application does not specify one.
 
-### Độ dài
+### Length
 
-Trường `Length` tính cả 8 byte header UDP và phần payload. Vì thế, datagram không có payload vẫn có độ dài 8 byte. Độ dài này cho phép bộ nhận xác định kích thước thông điệp UDP trong gói IP.
+The `Length` field counts both the 8-byte UDP header and the payload. Thus, a datagram with no payload still has a length of 8 bytes. This length allows the receiver to determine the size of the UDP message inside the IP packet.
 
 ### Checksum
 
-Checksum UDP giúp phát hiện một số lỗi trong quá trình truyền. Phép tính bao gồm header UDP, payload và một **pseudo-header** lấy một số thông tin từ header IP, như địa chỉ IP nguồn, địa chỉ IP đích, số giao thức và độ dài UDP. Pseudo-header giúp phát hiện trường hợp dữ liệu được chuyển nhầm giữa các địa chỉ hoặc giao thức.
+The UDP checksum helps detect certain transmission errors. The calculation includes the UDP header, payload, and a **pseudo-header** drawn from certain IP header information, such as source IP address, destination IP address, protocol number, and UDP length. The pseudo-header helps detect cases where data was misdelivered between addresses or protocols.
 
-Với UDP trên IPv4, checksum có thể được bỏ qua; giá trị trường checksum bằng 0 biểu thị không sử dụng checksum. Với UDP trên IPv6, checksum được yêu cầu trong hoạt động thông thường của giao thức. Checksum chỉ hỗ trợ phát hiện lỗi ngẫu nhiên, không phải mã xác thực mật mã và không chứng minh người gửi là đáng tin cậy.
+For UDP over IPv4, the checksum can be omitted; a checksum field value of 0 indicates no checksum is used. For UDP over IPv6, the checksum is required in normal protocol operation. The checksum only assists in detecting accidental errors; it is not a cryptographic authentication code and does not prove the sender is trustworthy.
 
-## 4. UDP hoạt động cùng IP như thế nào?
+## 4. How Does UDP Work Together with IP?
 
-UDP không tự định tuyến datagram qua mạng. UDP tạo header vận chuyển và chuyển datagram xuống IP. IP chịu trách nhiệm chuyển gói qua các mạng đến địa chỉ IP đích. Ở máy nhận, IP chuyển payload của giao thức UDP đến ngăn xếp UDP; UDP dùng cổng đích để phân phối dữ liệu đến socket thích hợp.
+UDP does not route datagrams across the network itself. UDP creates the transport header and passes the datagram down to IP. IP is responsible for forwarding the packet across networks to the destination IP address. On the receiving machine, IP delivers the UDP protocol payload to the UDP stack; UDP uses the destination port to deliver the data to the appropriate socket.
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng gửi] --> U1[UDP: thêm header]
-    U1 --> I1[IP: thêm địa chỉ IP]
-    I1 --> N[Mạng và các router]
-    N --> I2[IP tại máy nhận]
-    I2 --> U2[UDP: kiểm tra và phân phối theo cổng]
-    U2 --> B[Socket / ứng dụng nhận]
+    A[Sending application] --> U1[UDP: add header]
+    U1 --> I1[IP: add IP addresses]
+    I1 --> N[Network and routers]
+    N --> I2[IP at receiver]
+    I2 --> U2[UDP: verify and deliver by port]
+    U2 --> B[Socket / receiving application]
 ```
 
-Một UDP datagram được đặt bên trong một gói IP. Tại máy nhận, IP xử lý gói trước, sau đó UDP kiểm tra thông tin của mình và chuyển dữ liệu đến ứng dụng. Nếu checksum không hợp lệ, datagram thường bị loại bỏ. UDP không gửi thông báo xác nhận về cho bên gửi khi datagram bị loại bỏ.
+A UDP datagram is placed inside an IP packet. At the receiving machine, IP processes the packet first, then UDP checks its information and delivers the data to the application. If the checksum is invalid, the datagram is typically discarded. UDP does not send an acknowledgment back to the sender when a datagram is discarded.
 
-### Địa chỉ và socket
+### Addressing and Sockets
 
-Một socket UDP thường được xác định bởi giao thức, địa chỉ IP cục bộ và cổng cục bộ; khi cần, còn có thông tin peer đã được gắn. Một máy chủ có thể lắng nghe trên một cổng UDP và nhận datagram từ nhiều địa chỉ nguồn khác nhau. Mỗi datagram mang địa chỉ và cổng nguồn để ứng dụng có thể phản hồi đến peer tương ứng.
+A UDP socket is usually identified by protocol, local IP address, and local port; when applicable, it also has bound peer information. A server can listen on a UDP port and receive datagrams from many different source addresses. Each datagram carries a source address and port so the application can reply to the corresponding peer.
 
-Ví dụ, máy chủ có thể nhận một truy vấn từ `192.0.2.10:53000` và gửi phản hồi đến địa chỉ/cổng nguồn đó. Datagram tiếp theo từ cùng máy có thể dùng cổng nguồn khác, và UDP không xem chúng là một kết nối đã được thiết lập.
+For example, a server may receive a query from `192.0.2.10:53000` and send a reply to that source address/port. The next datagram from the same machine might use a different source port, and UDP does not treat them as an established connection.
 
-## 5. UDP không bảo đảm giao hàng, thứ tự hoặc loại bỏ trùng lặp
+## 5. UDP Does Not Guarantee Delivery, Order, or Deduplication
 
-UDP thường được mô tả là giao thức **best-effort**. Nó cố gắng chuyển datagram qua IP, nhưng không cam kết datagram sẽ đến ứng dụng đích. Một số tình huống có thể làm datagram không đến nơi:
+UDP is often described as a **best-effort** protocol. It attempts to deliver datagrams over IP, but makes no commitment that a datagram will reach the destination application. Several situations can prevent a datagram from arriving:
 
-- Router hoặc switch loại bỏ gói khi hàng đợi bị đầy.
-- Liên kết không dây bị nhiễu hoặc mất tín hiệu.
-- Firewall hoặc NAT chặn datagram theo chính sách.
-- Datagram bị hỏng checksum và bị loại bỏ.
-- Bộ đệm nhận của máy đích đầy nên hệ điều hành không thể giữ thêm datagram.
-- Tiến trình nhận chưa chạy hoặc không có socket phù hợp với cổng đích.
+- A router or switch drops the packet when its queue is full.
+- A wireless link suffers interference or signal loss.
+- A firewall or NAT blocks the datagram according to policy.
+- The datagram fails checksum verification and is discarded.
+- The destination machine's receive buffer is full so the OS cannot keep additional datagrams.
+- The receiving process is not running or there is no socket matching the destination port.
 
-UDP cũng không tự sắp xếp datagram theo thứ tự gửi. Nếu ứng dụng gửi thông điệp có số thứ tự 1, 2, 3, phía nhận có thể nhận 1, 3, 2. Mạng cũng có thể tạo ra bản sao datagram trong một số tình huống; UDP không cung cấp số thứ tự hoặc cơ chế loại bỏ bản sao ở tầng giao thức.
+UDP also does not automatically order datagrams in sending sequence. If an application sends messages numbered 1, 2, 3, the receiver may receive 1, 3, 2. The network can also produce duplicate datagrams in certain scenarios; UDP provides no sequence numbers or duplicate elimination at the protocol layer.
 
-Vì vậy, ứng dụng không được suy luận rằng “đã gọi `sendto()` thành công” đồng nghĩa “máy nhận đã xử lý thông điệp”. Kết quả gửi thành công thường chỉ cho biết hệ điều hành đã chấp nhận dữ liệu để gửi.
+Therefore, an application must not infer that "calling `sendto()` succeeded" means "the receiver processed the message." A successful send result usually only indicates that the operating system accepted the data for transmission.
 
-## 6. Giới hạn kích thước, MTU và phân mảnh IP
+## 6. Size Limits, MTU, and IP Fragmentation
 
-Trường độ dài UDP có 16 bit, nhưng kích thước datagram thực tế còn bị giới hạn bởi IP và **MTU** (*Maximum Transmission Unit*) của đường truyền. Một datagram quá lớn có thể khiến gói IP bị phân mảnh hoặc bị loại bỏ nếu không thể phân mảnh theo cấu hình mạng.
+The UDP length field is 16 bits, but practical datagram size is further constrained by IP and the path **MTU** (*Maximum Transmission Unit*). An overly large datagram can cause the IP packet to be fragmented or dropped if fragmentation is disallowed by network configuration.
 
-Ví dụ, với MTU IP 1500 byte trên Ethernet thông thường:
+For example, with a typical Ethernet IP MTU of 1500 bytes:
 
-- IPv4 không có tùy chọn: phần payload UDP tối đa để tránh phân mảnh là khoảng `1500 - 20 - 8 = 1472` byte.
-- IPv6 không có extension header: phần payload UDP tối đa để vừa trong MTU là khoảng `1500 - 40 - 8 = 1452` byte.
+- IPv4 without options: the maximum UDP payload to avoid fragmentation is about `1500 - 20 - 8 = 1472` bytes.
+- IPv6 without extension headers: the maximum UDP payload to fit within the MTU is about `1500 - 40 - 8 = 1452` bytes.
 
-Đây là ví dụ minh họa cho MTU 1500; MTU thực tế có thể nhỏ hơn do VPN, tunnel, PPPoE hoặc công nghệ mạng khác. Phần header IP và UDP đều chiếm dung lượng trong gói.
+These are illustrative examples for a 1500-byte MTU; actual MTUs may be smaller due to VPNs, tunnels, PPPoE, or other networking technologies. Both the IP and UDP headers occupy space within the packet.
 
-### Hệ quả của phân mảnh
+### Consequences of Fragmentation
 
-IP có thể chia một gói lớn thành nhiều mảnh để truyền qua liên kết có giới hạn MTU. Máy nhận phải có đủ các mảnh để tái lắp thành gói IP ban đầu rồi mới chuyển payload UDP lên tầng vận chuyển. Nếu thiếu một mảnh, toàn bộ gói IP không thể được tái lắp và datagram UDP tương ứng bị mất.
+IP can split a large packet into multiple fragments to traverse a link with an MTU limit. The receiver must receive all fragments to reassemble the original IP packet before passing the UDP payload up to the transport layer. If a single fragment is missing, the entire IP packet cannot be reassembled and the corresponding UDP datagram is lost.
 
-Trong IPv4, router có thể phân mảnh gói nếu các cờ và chính sách cho phép. Trong IPv6, router trên đường đi không phân mảnh gói; việc phân mảnh, nếu cần, do nút nguồn thực hiện. Vì phân mảnh làm tăng chi phí và khiến một mảnh mất có thể làm mất cả datagram, ứng dụng Internet thường nên tránh gửi datagram lớn hơn kích thước an toàn theo path MTU.
+In IPv4, routers can fragment packets if flags and policies permit. In IPv6, routers along the path do not fragment packets; fragmentation, if needed, is performed by the source node. Because fragmentation adds overhead and losing one fragment loses the entire datagram, Internet applications should generally avoid sending datagrams larger than a safe size according to path MTU.
 
-Khi thiết kế giao thức ứng dụng, hãy:
+When designing an application protocol:
 
-- Giữ datagram nhỏ vừa với MTU đường đi dự kiến.
-- Cân nhắc Path MTU Discovery hoặc cơ chế tương ứng của nền tảng.
-- Có cách phát hiện lỗi khi thông điệp bị cắt cụt hoặc quá lớn.
-- Nếu phải chia thông điệp thành nhiều datagram, bổ sung số thứ tự, mã định danh thông điệp và cơ chế tái lắp ở tầng ứng dụng.
+- Keep datagrams small enough to fit the expected path MTU.
+- Consider Path MTU Discovery or platform-equivalent mechanisms.
+- Include a way to detect errors when messages are truncated or too large.
+- If a message must be split across multiple datagrams, add sequence numbers, message IDs, and reassembly mechanisms at the application layer.
 
-Không nên mặc định rằng một datagram UDP có thể mang tùy ý một tệp lớn chỉ vì trường `Length` có 16 bit.
+You should not assume a single UDP datagram can carry an arbitrarily large file simply because the `Length` field is 16 bits.
 
-## 7. Trách nhiệm của ứng dụng khi dùng UDP
+## 7. Application Responsibilities When Using UDP
 
-UDP cung cấp datagram và phân phối theo cổng. Ứng dụng cần tự xác định những bảo đảm bổ sung nào cần thiết cho bài toán.
+UDP provides datagrams and port-based demultiplexing. The application must determine what additional guarantees are needed for the problem at hand.
 
-### Xác nhận và truyền lại
+### Acknowledgments and Retransmission
 
-Nếu thông điệp bắt buộc phải đến nơi, ứng dụng có thể dùng thông điệp xác nhận (*acknowledgment*, ACK). Bên gửi khởi động bộ đếm thời gian; nếu không nhận ACK trước deadline, ứng dụng có thể gửi lại. Cần thiết kế timeout dựa trên độ trễ mạng thực tế và có thể điều chỉnh theo quan sát, thay vì dùng một giá trị cố định không phù hợp.
+If a message must reach its destination, the application can use acknowledgment messages (*acknowledgment*, ACK). The sender starts a timer; if no ACK arrives before the deadline, the application can resend. Timeouts should be designed based on actual network latency and adapted to observations, rather than using an inappropriate fixed value.
 
-Truyền lại tạo ra khả năng bên nhận thấy cùng một yêu cầu nhiều lần: phản hồi ACK có thể bị mất dù thao tác ban đầu đã được xử lý. Do đó, giao thức ứng dụng thường cần mã định danh yêu cầu và cơ chế loại bỏ hoặc xử lý an toàn bản sao (*duplicate suppression*). Với thao tác có tác dụng phụ, cần thiết kế idempotency hoặc lưu trạng thái xử lý để tránh thực hiện lặp.
+Retransmission introduces the possibility of the receiver seeing the same request multiple times: an ACK response might be lost even though the original operation was already processed. Consequently, application protocols often need request identifiers and duplicate handling or safe processing (*duplicate suppression*). For operations with side effects, design idempotency or store processing state to avoid repeated execution.
 
-### Số thứ tự và tái sắp xếp
+### Sequence Numbers and Reordering
 
-Nếu ứng dụng cần xử lý theo thứ tự, mỗi thông điệp có thể mang số thứ tự hoặc số phiên bản. Bên nhận có thể:
+If the application needs in-order processing, each message can carry a sequence number or version number. The receiver can:
 
-- Xử lý ngay nếu thông điệp độc lập và thứ tự không quan trọng.
-- Giữ tạm thông điệp đến sớm hơn thứ tự dự kiến.
-- Yêu cầu gửi lại thông điệp bị thiếu.
-- Loại bỏ thông điệp quá cũ hoặc đã xử lý.
+- Process immediately if messages are independent and order does not matter.
+- Temporarily buffer messages arriving earlier than expected.
+- Request retransmission of missing messages.
+- Discard messages that are too old or already processed.
 
-Việc chờ đủ thứ tự có thể làm tăng độ trễ. Với âm thanh, video hoặc trò chơi thời gian thực, ứng dụng có thể chọn bỏ qua dữ liệu đã quá hạn thay vì chờ truyền lại.
+Waiting for complete ordering can increase latency. For real-time audio, video, or gaming, the application may choose to skip expired data rather than wait for retransmission.
 
-### Kiểm soát luồng và tắc nghẽn
+### Flow and Congestion Control
 
-UDP không có cơ chế kiểm soát luồng và kiểm soát tắc nghẽn tích hợp như TCP. Ứng dụng gửi quá nhanh có thể làm đầy hàng đợi ở máy nhận hoặc router, gây mất gói và ảnh hưởng đến các luồng lưu lượng khác.
+UDP has no built-in flow control or congestion control like TCP. An application sending too fast can fill queues on the receiving machine or routers, causing packet loss and affecting other traffic flows.
 
-Ứng dụng chạy trên Internet cần có chính sách giới hạn tốc độ, phản ứng khi mất gói hoặc tăng độ trễ, và điều chỉnh tốc độ gửi theo tình trạng mạng. Không nên hiểu UDP là cách bỏ qua kiểm soát tắc nghẽn. Nếu giao thức ứng dụng cần gửi liên tục, phải thiết kế thuật toán kiểm soát tắc nghẽn phù hợp hoặc sử dụng một giao thức cấp cao đã cung cấp chức năng này.
+Applications running over the Internet need rate-limiting policies, reactions to packet loss or rising latency, and send-rate adjustments based on network conditions. UDP should not be viewed as a way to bypass congestion control. If an application protocol needs continuous transmission, it must design a suitable congestion control algorithm or use a higher-level protocol that already provides this functionality.
 
-### Bảo mật và xác thực
+### Security and Authentication
 
-UDP không mã hóa dữ liệu và không xác thực danh tính peer. Địa chỉ IP nguồn có thể bị giả mạo trong một số môi trường. Checksum UDP chỉ phát hiện lỗi truyền ngẫu nhiên, không chống giả mạo hoặc sửa đổi có chủ ý.
+UDP does not encrypt data and does not authenticate peer identities. Source IP addresses can be spoofed in some environments. The UDP checksum only detects accidental transmission errors, not intentional spoofing or tampering.
 
-Ứng dụng nhạy cảm cần dùng cơ chế xác thực và mã hóa phù hợp, chẳng hạn DTLS hoặc một giao thức cấp cao an toàn. Máy chủ UDP cũng cần giới hạn tốc độ, kiểm tra kích thước thông điệp và tránh phản hồi lớn cho yêu cầu nhỏ chưa được xác thực, nhằm giảm nguy cơ bị lợi dụng trong tấn công khuếch đại (*amplification attack*).
+Sensitive applications need appropriate authentication and encryption mechanisms, such as DTLS or a secure higher-level protocol. UDP servers must also enforce rate limiting, check message sizes, and avoid sending large responses to small unauthenticated requests, reducing the risk of being exploited in *amplification attacks*.
 
-## 8. Ví dụ gửi và nhận UDP bằng Python
+## 8. Python Example of Sending and Receiving UDP
 
-Socket kiểu `SOCK_DGRAM` cung cấp giao diện datagram. Máy chủ gắn socket vào một cổng rồi nhận từng thông điệp bằng `recvfrom()`. Hàm này trả về dữ liệu và địa chỉ peer gửi datagram.
+`SOCK_DGRAM` sockets provide a datagram interface. A server binds the socket to a port and then receives individual messages with `recvfrom()`. This function returns the data and the peer address that sent the datagram.
 
-Ví dụ máy chủ:
+Server example:
 
 ```python
 import socket
@@ -237,7 +237,7 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
         server.sendto(b"ACK", peer)
 ```
 
-Ví dụ máy khách:
+Client example:
 
 ```python
 import socket
@@ -255,55 +255,55 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
         print("No reply before timeout")
 ```
 
-Mỗi lần `sendto()` gửi một datagram. Phía máy chủ nhận từng datagram bằng một lần `recvfrom()` và có thể phản hồi đến địa chỉ nguồn. Timeout trong ví dụ chỉ giúp máy khách ngừng chờ vô hạn; nó chưa tạo cơ chế truyền lại hoặc bảo đảm yêu cầu chỉ được xử lý một lần. Nếu máy khách gửi lại khi timeout, máy chủ có thể đã xử lý yêu cầu trước đó nhưng ACK bị mất.
+Each `sendto()` sends one datagram. The server receives one datagram per `recvfrom()` call and can reply to the source address. The timeout in the example only prevents the client from waiting indefinitely; it does not yet implement retransmission or ensure a request is processed only once. If the client resends on timeout, the server may have already processed the earlier request whose ACK was lost.
 
-Kích thước `BUFFER_SIZE` cần phù hợp với giao thức ứng dụng. Nếu datagram lớn hơn bộ đệm nhận, dữ liệu có thể bị cắt cụt tùy API và nền tảng; ví dụ trên chỉ minh họa cho các thông điệp nhỏ.
+`BUFFER_SIZE` must match the application protocol. If a datagram is larger than the receive buffer, data may be truncated depending on the API and platform; the example above is only meant to illustrate small messages.
 
-## 9. Những ứng dụng thường dùng UDP
+## 9. Applications That Commonly Use UDP
 
-UDP phù hợp với nhiều ứng dụng cần trao đổi thông điệp ngắn, độ trễ thấp hoặc có cơ chế riêng ở tầng ứng dụng:
+UDP suits many applications that need short message exchanges, low latency, or custom application-layer mechanisms:
 
-| Ứng dụng/giao thức | Vì sao dùng UDP | Trách nhiệm bổ sung có thể có |
+| Application / Protocol | Why UDP Is Used | Possible Additional Responsibilities |
 |---|---|---|
-| DNS | Truy vấn và phản hồi thường nhỏ, trao đổi theo từng thông điệp | Timeout, thử lại, kiểm tra phản hồi; một số trường hợp chuyển sang TCP |
-| DHCP | Trao đổi thông điệp cấu hình khi máy chưa có địa chỉ IP hoàn chỉnh | Quy trình trạng thái, retry và timeout ở cấp giao thức |
-| VoIP và truyền thông thời gian thực | Dữ liệu đến muộn có thể ít giá trị hơn dữ liệu mới | Jitter buffer, số thứ tự, xử lý mất gói, mã hóa và kiểm soát tốc độ |
-| Trò chơi trực tuyến | Cập nhật trạng thái thường xuyên, có thể ưu tiên trạng thái mới nhất | Số thứ tự, lọc bản cũ, dự đoán và đồng bộ trạng thái |
-| NTP | Trao đổi thông điệp thời gian nhỏ | Tính toán độ lệch, độ trễ và chọn nguồn thời gian |
-| QUIC | Dùng UDP làm lớp vận chuyển datagram bên dưới | QUIC tự cung cấp cơ chế tin cậy, kiểm soát tắc nghẽn, mã hóa và stream ở tầng cao hơn |
+| DNS | Queries and responses are usually small, message-by-message exchanges | Timeouts, retries, response validation; some cases fall back to TCP |
+| DHCP | Exchanges configuration messages before a machine has a complete IP address | Protocol-level state machines, retries, and timeouts |
+| VoIP and real-time media | Late data may be less valuable than newer data | Jitter buffers, sequence numbers, loss handling, encryption, and rate control |
+| Online gaming | Frequent state updates, often prioritizing the latest state | Sequence numbers, filtering stale updates, prediction, and state sync |
+| NTP | Small time-synchronization message exchanges | Calculating offsets, delays, and selecting time sources |
+| QUIC | Uses UDP as the underlying datagram transport layer | QUIC provides reliability, congestion control, encryption, and streams at a higher layer |
 
-QUIC là ví dụ quan trọng: ứng dụng sử dụng UDP ở bên dưới nhưng vẫn có thể có luồng dữ liệu tin cậy và kiểm soát tắc nghẽn do QUIC thực hiện. Không nên kết luận rằng một ứng dụng dùng UDP thì toàn bộ giao tiếp của nó nhất thiết không tin cậy.
+QUIC is an important example: an application uses UDP underneath yet can still have reliable data streams and congestion control implemented by QUIC. One should not conclude that an application using UDP necessarily has completely unreliable communication.
 
-## 10. Khi nào nên chọn UDP?
+## 10. When Should You Choose UDP?
 
-UDP thường phù hợp khi:
+UDP is generally suitable when:
 
-- Ứng dụng cần bảo toàn ranh giới từng thông điệp.
-- Mỗi thông điệp độc lập và có thể xử lý riêng.
-- Ứng dụng có thể chấp nhận mất hoặc đảo thứ tự một số thông điệp.
-- Ứng dụng cần tự kiểm soát cách xác nhận, truyền lại hoặc bỏ qua dữ liệu quá hạn.
-- Giao thức cấp cao hơn sẽ bổ sung các chức năng tin cậy cần thiết.
+- The application needs to preserve individual message boundaries.
+- Each message is independent and can be processed separately.
+- The application can tolerate losing or reordering some messages.
+- The application needs direct control over how acknowledgments, retransmissions, or stale data are handled.
+- A higher-level protocol will supply the required reliability features.
 
-TCP thường phù hợp hơn khi ứng dụng cần luồng byte tin cậy, có thứ tự và không muốn tự xây dựng cơ chế truyền lại, sắp xếp lại, kiểm soát luồng. Nếu cần cả đặc tính thông điệp và tin cậy, hãy cân nhắc giao thức cấp cao phù hợp thay vì tự thêm các cơ chế rời rạc mà không phân tích đầy đủ.
+TCP is usually more appropriate when an application needs a reliable, ordered byte stream and does not want to build its own retransmission, reordering, and flow control mechanisms. If you need both message semantics and reliability, consider an appropriate higher-level protocol rather than piecing together ad-hoc mechanisms without thorough analysis.
 
-UDP không mặc nhiên nhanh hơn TCP trong mọi tình huống. UDP có header vận chuyển nhỏ và không phải duy trì trạng thái kết nối TCP, nhưng hiệu năng đầu-cuối còn phụ thuộc kích thước thông điệp, mất gói, xử lý ứng dụng, tắc nghẽn và chất lượng đường truyền. Nếu ứng dụng phải tự truyền lại, sắp xếp và kiểm soát tắc nghẽn, phần chi phí đó cũng cần được tính đến.
+UDP is not inherently faster than TCP in every situation. UDP has a smaller transport header and does not maintain TCP connection state, but end-to-end performance also depends on message size, packet loss, application processing, congestion, and link quality. If the application has to implement its own retransmission, ordering, and congestion control, that overhead must also be factored in.
 
-## 11. Quy trình thiết kế giao thức ứng dụng trên UDP
+## 11. Checklist for Designing an Application Protocol over UDP
 
-Trước khi dùng UDP cho một tính năng, hãy trả lời các câu hỏi sau:
+Before choosing UDP for a feature, answer these questions:
 
-1. **Ranh giới thông điệp:** một datagram đại diện cho một yêu cầu, một bản cập nhật hay một phần của thông điệp lớn?
-2. **Kích thước:** datagram có vừa với MTU an toàn của đường đi không? Nếu phải chia nhỏ, ứng dụng tái lắp thế nào?
-3. **Mất gói:** thông điệp có thể mất mà hệ thống vẫn hoạt động đúng không? Nếu không, ACK và truyền lại được thiết kế ra sao?
-4. **Trùng lặp:** nếu yêu cầu được gửi lại, máy chủ làm sao nhận ra yêu cầu đã xử lý?
-5. **Thứ tự:** thông điệp có phụ thuộc thứ tự không? Có cần sequence number hoặc cơ chế loại bỏ dữ liệu cũ?
-6. **Tắc nghẽn:** ứng dụng điều chỉnh tốc độ gửi thế nào khi mạng bị nghẽn hoặc mất gói tăng?
-7. **Timeout:** deadline và retry được tính bằng đồng hồ đơn điệu ra sao?
-8. **Bảo mật:** peer được xác thực thế nào, dữ liệu được mã hóa ra sao và máy chủ chống giả mạo/khuếch đại như thế nào?
-9. **Khả năng quan sát:** log và metric nào giúp phát hiện mất gói, trùng lặp, trễ, cắt cụt và lỗi xử lý?
+1. **Message boundaries:** Does one datagram represent a request, an update, or part of a larger message?
+2. **Size:** Do datagrams fit safely within the path MTU? If splitting is necessary, how does the application reassemble them?
+3. **Packet loss:** Can messages be lost while the system still operates correctly? If not, how are ACKs and retransmissions designed?
+4. **Duplicates:** If a request is resent, how does the server recognize an already-processed request?
+5. **Ordering:** Do messages depend on order? Are sequence numbers or stale-data filtering needed?
+6. **Congestion:** How does the application adjust its send rate when the network is congested or packet loss rises?
+7. **Timeouts:** How are deadlines and retries calculated using a monotonic clock?
+8. **Security:** How are peers authenticated, how is data encrypted, and how does the server defend against spoofing/amplification?
+9. **Observability:** Which logs and metrics reveal packet loss, duplicates, latency, truncation, and processing errors?
 
-Một giao thức UDP tốt phải xác định rõ những gì có thể mất, những gì phải được khôi phục và ai chịu trách nhiệm cho từng bảo đảm. Đó là cơ sở để cân bằng độ trễ, độ tin cậy, băng thông và độ phức tạp.
+A good UDP protocol clearly defines what may be lost, what must be recovered, and who is responsible for each guarantee. That forms the basis for balancing latency, reliability, bandwidth, and complexity.
 
-## Ghi nhớ
+## Key Takeaways
 
-UDP gửi các thông điệp độc lập dưới dạng datagram và bảo toàn ranh giới thông điệp ở tầng vận chuyển. Header UDP chỉ có 8 byte, chứa cổng nguồn, cổng đích, độ dài và checksum. UDP không tự bảo đảm giao hàng, thứ tự, loại bỏ trùng lặp, kiểm soát luồng hay kiểm soát tắc nghẽn. Kích thước datagram còn bị giới hạn bởi MTU và phân mảnh IP. Ứng dụng phải quyết định có cần ACK, truyền lại, số thứ tự, loại bỏ bản sao, điều chỉnh tốc độ, xác thực và mã hóa hay không. Chọn UDP khi mô hình datagram phù hợp với yêu cầu ứng dụng và các trách nhiệm bổ sung đã được thiết kế rõ ràng.
+UDP sends independent messages as datagrams and preserves message boundaries at the transport layer. The UDP header is only 8 bytes, containing source port, destination port, length, and checksum. UDP does not natively guarantee delivery, ordering, deduplication, flow control, or congestion control. Datagram size is further limited by MTU and IP fragmentation. Applications must decide whether they need ACKs, retransmission, sequence numbers, duplicate suppression, rate pacing, authentication, and encryption. Choose UDP when the datagram model fits the application's requirements and the additional responsibilities are clearly designed.

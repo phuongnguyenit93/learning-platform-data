@@ -1,69 +1,69 @@
-# Đo thời gian của từng chặng xử lý MVC
+# Timing Each MVC Processing Stage
 
-## 1. Vì sao cần đo từng chặng?
+## 1. Why Measure Each Stage?
 
-Trong ứng dụng Model–View–Controller, một request đi qua nhiều thành phần: bộ lọc bảo mật, binding dữ liệu, Controller, Service, Model, Repository, cơ sở dữ liệu và bước render View hoặc serialize response. Người dùng chỉ nhìn thấy tổng thời gian chờ, nhưng nguyên nhân chậm có thể nằm ở bất kỳ chặng nào.
+In a Model–View–Controller application, a request passes through multiple components: security filters, data binding, Controller, Service, Model, Repository, the database, and View rendering or response serialization. Users only observe the total wait time, yet the cause of slowness can lie in any stage.
 
-Ví dụ, trang danh sách sách mất 1,8 giây để hiển thị. Nếu chỉ đo tổng thời gian, nhóm phát triển chưa biết nên xem lại truy vấn SQL, gọi dịch vụ bên ngoài, xử lý trong Service hay render template. Đo từng chặng giúp trả lời:
+For example, a book list page takes 1.8 seconds to display. If you only measure total duration, the development team still does not know whether to examine SQL queries, external service calls, Service processing, or template rendering. Measuring each stage helps answer:
 
-- Thời gian nằm chủ yếu ở tầng nào?
-- Chặng nào có độ trễ tăng khi tải cao?
-- Có request nào chậm bất thường dù thời gian trung bình vẫn tốt?
-- Một thay đổi tối ưu có thực sự cải thiện trải nghiệm hay chỉ chuyển chi phí sang chặng khác?
+- Which layer takes most of the time?
+- Which stage's latency increases under high load?
+- Are there unusually slow requests even when the average time looks good?
+- Does an optimization change actually improve the experience, or does it merely shift the cost to another stage?
 
-Đo thời gian là nền tảng của tối ưu hiệu năng. Hãy xác định ranh giới đo trước, dùng đồng hồ phù hợp, thu thập số liệu ở mức đủ chi tiết và so sánh trên cùng điều kiện tải.
+Timing is the foundation of performance optimization. Define measurement boundaries first, use an appropriate clock, collect metrics at sufficient granularity, and compare under the same load conditions.
 
-## 2. Bản đồ các chặng của một request MVC
+## 2. Map of Stages in an MVC Request
 
-Một request HTML phía máy chủ có thể được chia thành các chặng sau:
+A server-side HTML request can be broken down into the following stages:
 
 ~~~mermaid
 flowchart TD
-    A[Browser gửi request] --> B[Web server / Filter chain]
+    A[Browser sends request] --> B[Web server / Filter chain]
     B --> C[Security: authentication, authorization, CSRF]
-    C --> D[DispatcherServlet và Handler Mapping]
-    D --> E[Binding và validation]
+    C --> D[DispatcherServlet and Handler Mapping]
+    D --> E[Binding and validation]
     E --> F[Controller]
     F --> G[Application Service / Domain]
     G --> H[Repository]
-    H --> I[Connection pool và Database]
+    H --> I[Connection pool and Database]
     I --> H
     H --> G
     G --> F
     F --> J[View rendering / JSON serialization]
-    J --> K[Response được gửi về Browser]
-    K --> L[Browser parse, layout và paint]
+    J --> K[Response sent back to Browser]
+    K --> L[Browser parse, layout, and paint]
 ~~~
 
-Không phải mọi request đều đi qua tất cả các chặng. Một request bị từ chối ở security filter có thể chưa đến Controller; một API JSON không render template HTML; một trang có thể gọi thêm dịch vụ bên ngoài hoặc tải dữ liệu bất đồng bộ.
+Not every request passes through every stage. A request rejected by a security filter may never reach the Controller; a JSON API does not render HTML templates; a page may call external services or load data asynchronously.
 
-| Chặng | Nội dung có thể tiêu tốn thời gian |
+| Stage | Potential Time-Consuming Work |
 |---|---|
-| Web server và filter | Nhận request, TLS termination ở proxy, filter, session, logging, security |
-| Routing và binding | Tìm handler, chuyển kiểu, validate request |
-| Controller | Điều phối, chuyển DTO, chọn response |
-| Service và Model | Quy tắc nghiệp vụ, tính toán, điều phối use case |
-| Repository | Mapping, tạo truy vấn, quản lý persistence context |
-| Connection pool và database | Chờ connection, thực thi SQL, lock, đọc dữ liệu và truyền kết quả |
-| Dịch vụ bên ngoài | DNS, kết nối, timeout, xử lý và phản hồi từ API khác |
-| View/serialization | Render template, format dữ liệu, serialize JSON |
-| Network và browser | Truyền response, tải tài nguyên, parse HTML, layout, paint và chạy JavaScript |
+| Web server and filters | Receiving request, TLS termination at proxy, filters, session, logging, security |
+| Routing and binding | Finding handler, type conversion, request validation |
+| Controller | Orchestration, DTO mapping, response selection |
+| Service and Model | Business rules, computation, use case orchestration |
+| Repository | Mapping, query generation, persistence context management |
+| Connection pool and database | Waiting for connection, SQL execution, locks, reading data and transferring results |
+| External services | DNS, connection, timeouts, processing and responses from other APIs |
+| View/serialization | Template rendering, data formatting, JSON serialization |
+| Network and browser | Response transfer, loading assets, HTML parsing, layout, paint, and running JavaScript |
 
-Ranh giới đo phải được ghi rõ. Ví dụ, “thời gian repository” có thể bao gồm chờ connection, thực thi SQL và ánh xạ Entity; nó không đồng nghĩa với thời gian database chạy câu SQL.
+Measurement boundaries must be documented explicitly. For example, "repository time" may include waiting for a connection, executing SQL, and mapping Entities; it is not synonymous with database SQL execution time.
 
-## 3. Phân biệt thời gian phía server và thời gian người dùng cảm nhận
+## 3. Distinguishing Server-Side Time from Client-Perceived Time
 
-**Server-side latency** đo thời gian request được xử lý trong phạm vi server hoặc ứng dụng. Có thể bắt đầu ở servlet filter và kết thúc khi xử lý servlet hoàn tất.
+**Server-side latency** measures how long a request is processed within the server or application boundary. It may start at a servlet filter and end when servlet processing completes.
 
-**Client-perceived latency** đo từ lúc trình duyệt bắt đầu thao tác đến khi nội dung quan trọng có thể sử dụng. Nó còn bao gồm DNS, TCP/TLS, network, thời gian chờ server, tải tài nguyên tĩnh, JavaScript, layout và paint.
+**Client-perceived latency** measures from the moment the browser starts the action until meaningful content is usable. It also includes DNS, TCP/TLS, network, server wait time, static asset loading, JavaScript, layout, and paint.
 
-Do đó, server trả response trong 150 ms không bảo đảm trang hiển thị trong 150 ms. Một trang có thể tải nhiều ảnh hoặc script, hoặc JavaScript chặn main thread sau khi HTML đã về.
+Therefore, the server returning a response in 150 ms does not guarantee the page displays in 150 ms. A page might load many images or scripts, or JavaScript might block the main thread after the HTML arrives.
 
-Đối với API, client có thể đo thời gian từ lúc gửi request đến khi đọc xong response. Đối với trang web, có thể kết hợp browser Performance API và các chỉ số trải nghiệm như Largest Contentful Paint (LCP), Interaction to Next Paint (INP) và Cumulative Layout Shift (CLS). Các chỉ số trình duyệt bổ sung cho metrics phía server, không thay thế chúng.
+For APIs, the client can measure from sending the request until finishing reading the response. For web pages, you can combine the browser Performance API with experience metrics such as Largest Contentful Paint (LCP), Interaction to Next Paint (INP), and Cumulative Layout Shift (CLS). Browser metrics complement server-side metrics; they do not replace them.
 
-## 4. Đo thời lượng bằng đồng hồ monotonic
+## 4. Measuring Duration with a Monotonic Clock
 
-Trong Java, dùng `System.nanoTime()` để đo khoảng thời gian đã trôi qua. Đây là đồng hồ đơn điệu phù hợp cho duration; giá trị của nó không phải thời gian lịch và không dùng để hiển thị ngày giờ.
+In Java, use `System.nanoTime()` to measure elapsed time. It is a monotonic clock suitable for durations; its value is not wall-clock calendar time and is not used to display dates or times.
 
 ~~~java
 long startedAt = System.nanoTime();
@@ -76,15 +76,15 @@ try {
 }
 ~~~
 
-`finally` bảo đảm thời lượng vẫn được ghi nhận khi thao tác phát sinh exception. Chỉ log duration khi cần chẩn đoán chi tiết; với hệ thống có lưu lượng lớn, metrics và tracing thường phù hợp hơn việc ghi một log cho mọi chặng của mọi request.
+`finally` ensures the duration is still recorded when the operation throws an exception. Only log durations when detailed diagnostics are needed; for high-traffic systems, metrics and tracing are usually more appropriate than writing a log entry for every stage of every request.
 
-Không dùng `System.currentTimeMillis()` để đo duration vì đồng hồ hệ thống có thể được điều chỉnh. Cũng không lấy thời gian bắt đầu và kết thúc từ hai máy khác nhau rồi trừ trực tiếp nếu chưa xử lý sai lệch đồng hồ.
+Do not use `System.currentTimeMillis()` to measure durations because the system clock can be adjusted. Also do not take start and end timestamps from two different machines and subtract them directly without handling clock skew.
 
-## 5. Đo tổng thời gian xử lý request trong Spring MVC
+## 5. Measuring Total Request Processing Time in Spring MVC
 
-### Đo quanh servlet bằng Filter
+### Measuring Around the Servlet with a Filter
 
-Servlet Filter có thể bao quanh chuỗi xử lý servlet. Đây là vị trí phù hợp để đo thời gian server-side từ lúc request đi vào filter đến khi chuỗi xử lý trả quyền điều khiển:
+A Servlet Filter can wrap the servlet processing chain. This is an appropriate place to measure server-side time from when the request enters the filter until the processing chain returns control:
 
 ~~~java
 import jakarta.servlet.FilterChain;
@@ -124,15 +124,15 @@ public class RequestTimingFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Đoạn mã cần các import `Logger` và `LoggerFactory` từ SLF4J. Filter bao gồm các filter đứng sau nó và phần xử lý servlet được gọi trong `filterChain.doFilter`. Vị trí đăng ký filter trong chain ảnh hưởng đến phạm vi đo; hãy xác định rõ filter đang đứng trước hay sau Spring Security và các filter khác.
+The snippet requires `Logger` and `LoggerFactory` imports from SLF4J. The filter covers filters after it and the servlet processing invoked within `filterChain.doFilter`. Where the filter is registered in the chain affects the measurement scope; clearly determine whether the filter runs before or after Spring Security and other filters.
 
-Đối với request xử lý bất đồng bộ, `doFilterInternal` có thể kết thúc khi request chuyển sang async, trong khi công việc thực tế vẫn tiếp tục. Khi đó, duration trong `finally` chỉ phản ánh lần dispatch ban đầu. Cần dùng async listener hoặc instrumentation tương thích với async lifecycle để đo đến khi hoàn tất; không xem thời gian ban đầu là toàn bộ latency.
+For asynchronously processed requests, `doFilterInternal` may return when the request switches to async while the actual work continues. In that case, the duration in `finally` only reflects the initial dispatch. Use an async listener or instrumentation compatible with the async lifecycle to measure until completion; do not treat the initial duration as the entire latency.
 
-Filter cũng không đo được thời gian trình duyệt nhận đủ byte, parse HTML hay paint. Nếu có reverse proxy hoặc load balancer, cần xem thêm metrics ở các lớp đó để tách thời gian queueing và network.
+A filter also cannot measure the time for the browser to receive all bytes, parse HTML, or paint. If there is a reverse proxy or load balancer, also inspect metrics at those layers to separate queueing and network time.
 
-### Đo phần xử lý MVC bằng HandlerInterceptor
+### Measuring MVC Processing with a HandlerInterceptor
 
-Spring MVC `HandlerInterceptor` có thể đo từ trước khi gọi handler đến sau khi View được render. `preHandle` lưu mốc bắt đầu; `afterCompletion` tính thời lượng:
+Spring MVC `HandlerInterceptor` can measure from before the handler is invoked until after the View is rendered. `preHandle` stores the start timestamp; `afterCompletion` computes the duration:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -185,9 +185,9 @@ public class MvcTimingInterceptor implements HandlerInterceptor {
 }
 ~~~
 
-Để đăng ký interceptor, thêm nó vào `WebMvcConfigurer#addInterceptors`. Ví dụ cần các import Micrometer `MeterRegistry`, `Timer` và `TimeUnit` từ `java.util.concurrent`. Đoạn này tính từ sau khi Spring MVC đã chọn handler đến sau khi xử lý handler và View hoàn tất; nó không bao gồm filter chạy trước `DispatcherServlet` hoặc thời gian chờ trước khi request đến interceptor.
+To register the interceptor, add it in `WebMvcConfigurer#addInterceptors`. The example requires Micrometer imports `MeterRegistry`, `Timer`, and `TimeUnit` from `java.util.concurrent`. This spans from after Spring MVC selects the handler until handler execution and View rendering complete; it does not include filters running before `DispatcherServlet` or wait time before the request reaches the interceptor.
 
-Ví dụ cấu hình đăng ký:
+Example registration configuration:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -209,15 +209,15 @@ public class MvcTimingConfiguration implements WebMvcConfigurer {
 }
 ~~~
 
-`afterCompletion` được gọi cho quá trình xử lý đồng bộ sau khi handler hoàn tất, kể cả khi có exception được xử lý theo pipeline MVC. Với async request, vòng đời có thể gồm nhiều dispatch; cần đo async completion riêng và tránh ghi nhận hai lần cho cùng một logical request.
+`afterCompletion` is called for synchronous processing after the handler finishes, including when exceptions are handled by the MVC pipeline. For async requests, the lifecycle can involve multiple dispatches; measure async completion separately and avoid recording twice for the same logical request.
 
-## 6. Đo riêng Controller, Service và Repository
+## 6. Measuring Controller, Service, and Repository Separately
 
-Để tìm bottleneck, tổng thời gian request là chưa đủ. Hãy đặt mốc ở các ranh giới có ý nghĩa. Không nhất thiết đo mọi dòng code; đo những thao tác có khả năng tốn thời gian hoặc có phụ thuộc bên ngoài.
+To find bottlenecks, total request time is not enough. Place markers at meaningful boundaries. You do not need to measure every line of code; measure operations that are likely to be expensive or have external dependencies.
 
-### Đo thời gian một use case bằng Micrometer Timer
+### Timing a Use Case with Micrometer Timer
 
-Spring Boot thường tích hợp Micrometer. `Timer` ghi nhận số lần thực hiện và thời lượng, từ đó có thể quan sát tổng thời gian, thời gian tối đa và phân phối duration khi cấu hình histogram phù hợp.
+Spring Boot typically integrates Micrometer. `Timer` records invocation counts and durations, enabling observation of total time, maximum time, and duration distribution when an appropriate histogram is configured.
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -251,60 +251,60 @@ public class TimedBookQueryService {
 }
 ~~~
 
-Ví dụ cần import `List` và các kiểu `Book`, `BookRepository`. `Timer.Sample` được dừng trong `finally`, vì vậy cả lần gọi thành công và lần gọi phát sinh exception đều được tính. `operation` là tên cố định do ứng dụng định nghĩa; không đưa từ khóa tìm kiếm, email, user ID hoặc URL chứa ID vào tag.
+The example requires importing `List` and the types `Book`, `BookRepository`. `Timer.Sample` is stopped in `finally`, so both successful calls and calls that throw an exception are counted. `operation` is a fixed application-defined name; do not put search keywords, emails, user IDs, or URLs containing IDs into tags.
 
-Để đo Repository riêng, đặt một Timer quanh lời gọi repository hoặc dùng instrumentation ở tầng JDBC/JPA. Nếu Service timer bao trùm Repository timer, hai số đo là các khoảng thời gian lồng nhau. Không cộng chúng lại để tính tổng request vì như vậy sẽ đếm trùng thời gian.
+To measure the Repository separately, place a Timer around the repository call or use instrumentation at the JDBC/JPA layer. If a Service timer wraps a Repository timer, the two measurements are nested intervals. Do not sum them to compute total request time, as that would double-count time.
 
-### Phân biệt thời gian Repository và thời gian SQL
+### Distinguishing Repository Time from SQL Time
 
-Thời gian của một lời gọi repository có thể gồm:
+The time of a repository call can consist of:
 
-1. Chờ lấy connection từ pool.
-2. Chuẩn bị statement và bind tham số.
-3. Database thực thi câu SQL, chờ lock hoặc đọc dữ liệu.
-4. Truyền kết quả qua mạng.
-5. ORM ánh xạ kết quả thành Entity/DTO.
-6. Tải quan hệ lazy hoặc thực hiện thêm truy vấn phụ.
+1. Waiting to acquire a connection from the pool.
+2. Preparing statements and binding parameters.
+3. Database executing the SQL statement, waiting for locks, or reading data.
+4. Transferring results over the network.
+5. ORM mapping results into Entities/DTOs.
+6. Loading lazy relationships or executing additional secondary queries.
 
-Để biết database thực sự chậm ở đâu, cần quan sát SQL duration ở phía driver/database, connection pool wait, số lượng query và thời gian mapping. Một phương thức repository có thể chậm do N+1 queries dù từng câu SQL riêng lẻ đều nhanh.
+To see where the database is actually slow, inspect driver/database-side SQL duration, connection pool wait, query count, and mapping time. A repository method can be slow due to N+1 queries even when each individual SQL statement is fast.
 
-Với JPA, SQL có thể được thực thi muộn khi flush hoặc khi truy cập quan hệ lazy. Đo quanh `save()` hoặc `findById()` không phải lúc nào cũng bao phủ mọi câu SQL phát sinh trong transaction. Dùng tracing/instrumentation JDBC và kiểm tra query thực tế để hiểu đầy đủ.
+With JPA, SQL may be executed lazily at flush time or when accessing lazy relationships. Measuring around `save()` or `findById()` does not always cover every SQL statement emitted in a transaction. Use JDBC tracing/instrumentation and inspect actual queries to understand the full picture.
 
-## 7. Đo thời gian render View và serialize response
+## 7. Measuring View Rendering and Response Serialization
 
-Trong ứng dụng MVC render phía máy chủ, View rendering diễn ra sau khi Controller trả về tên View hoặc `ModelAndView`. Nếu đo ở `HandlerInterceptor#afterCompletion`, thời gian thường bao gồm xử lý handler và render View, nhưng không tách riêng hai phần.
+In a server-rendered MVC application, View rendering occurs after the Controller returns a View name or `ModelAndView`. If measured in `HandlerInterceptor#afterCompletion`, the time typically includes both handler processing and View rendering, without separating the two.
 
-Muốn tách riêng, có thể instrument template engine, view resolver hoặc bước render cụ thể tùy framework. Trước khi thêm instrumentation tùy biến, hãy kiểm tra các metrics/traces framework đã cung cấp để tránh đo trùng.
+To separate them, you can instrument the template engine, view resolver, or specific rendering step depending on the framework. Before adding custom instrumentation, check what metrics/traces the framework already provides to avoid duplicate measurements.
 
-Đối với REST API, response serialization có thể tốn thời gian nếu DTO lớn, có cấu trúc lồng sâu hoặc cần format nhiều trường. Có thể đo riêng converter/serialization nếu số liệu cho thấy đây là bottleneck. Đừng giả định thời gian Controller kết thúc là response đã được serialize và gửi xong.
+For REST APIs, response serialization can be expensive if DTOs are large, deeply nested, or require formatting many fields. You can measure the converter/serialization separately if data shows it is a bottleneck. Do not assume that when the Controller finishes, the response has already been serialized and sent.
 
-Render chậm có thể do:
+Slow rendering can be caused by:
 
-- Template có nhiều fragment hoặc biểu thức gọi phương thức lặp lại.
-- Lazy loading phát sinh thêm truy vấn trong lúc render.
-- Chuyển đổi định dạng ngày, tiền tệ hoặc nội dung lớn.
-- Serialize một object graph quá sâu hoặc có quá nhiều phần tử.
-- Nén response hoặc ghi response qua mạng chậm.
+- Templates with many fragments or expressions calling methods repeatedly.
+- Lazy loading triggering additional queries during rendering.
+- Formatting dates, currencies, or large content.
+- Serializing a very deep object graph or one with too many elements.
+- Compressing the response or writing the response over a slow network.
 
-View Model nhỏ và rõ ràng giúp hạn chế việc template vô tình truy cập dữ liệu persistence hoặc kéo theo truy vấn bổ sung.
+Small, clear View Models help prevent templates from accidentally accessing persistence data or triggering extra queries.
 
-## 8. Metrics, logs và distributed tracing
+## 8. Metrics, Logs, and Distributed Tracing
 
-Ba loại dữ liệu quan sát có mục đích khác nhau:
+These three observability signals serve different purposes:
 
-| Công cụ | Trả lời câu hỏi | Ví dụ |
+| Tool | Question Answered | Example |
 |---|---|---|
-| Metrics | Hệ thống đang hoạt động ra sao theo thời gian? | p95 request latency, số request/giây, lỗi theo status |
-| Logs | Một sự kiện hoặc request cụ thể đã xảy ra điều gì? | Request ID, lỗi nghiệp vụ, timeout database |
-| Traces | Một request đi qua các thành phần nào và mỗi chặng mất bao lâu? | HTTP server → Service → JDBC → HTTP client |
+| Metrics | How is the system behaving over time? | p95 request latency, requests/second, errors by status |
+| Logs | What happened for a specific event or request? | Request ID, business error, database timeout |
+| Traces | Which components did a request pass through and how long did each take? | HTTP server → Service → JDBC → HTTP client |
 
-Metrics phù hợp để phát hiện xu hướng và cảnh báo. Logs cung cấp ngữ cảnh cho một sự kiện. Traces cho thấy các span lồng nhau và quan hệ giữa các dịch vụ trong cùng một request.
+Metrics are suited for detecting trends and alerting. Logs provide context for a specific event. Traces show nested spans and relationships across services within the same request.
 
-### Metrics mặc định của Spring Boot
+### Default Spring Boot Metrics
 
-Khi ứng dụng có Spring Boot Actuator và Micrometer registry phù hợp, Spring Boot có thể cung cấp HTTP server request metrics, thường được đặt tên `http.server.requests`. Timer này hỗ trợ phân tích số lượng và thời lượng request theo các tag như method, status, outcome và URI template tùy phiên bản/cấu hình.
+When an application has Spring Boot Actuator and an appropriate Micrometer registry, Spring Boot can provide HTTP server request metrics, typically named `http.server.requests`. This timer supports analyzing request counts and durations by tags such as method, status, outcome, and URI template depending on version/configuration.
 
-Để xem phân phối latency, cấu hình histogram hoặc percentile phù hợp với backend metrics. Ví dụ cấu hình percentile histogram cho timer MVC tùy chỉnh:
+To view latency distributions, configure a histogram or percentiles suited to your metrics backend. Example configuring a percentile histogram for a custom MVC timer:
 
 ~~~java
 Timer.builder("mvc.stage.duration")
@@ -314,52 +314,52 @@ Timer.builder("mvc.stage.duration")
         .register(registry);
 ~~~
 
-Histogram tạo thêm chuỗi thời gian và chi phí lưu trữ. Chỉ bật cho các metric cần phân tích phân phối, giữ tập tag nhỏ và đặt chính sách retention phù hợp.
+Histograms generate additional time series and storage costs. Enable them only for metrics requiring distribution analysis, keep the tag set small, and configure appropriate retention policies.
 
-### Distributed tracing
+### Distributed Tracing
 
-Trong hệ thống gọi nhiều dịch vụ, một request có thể đi qua gateway, MVC application, database và dịch vụ bên ngoài. Distributed tracing gắn các span với trace context để xem toàn bộ hành trình.
+In systems calling multiple services, a request may traverse a gateway, MVC application, database, and external services. Distributed tracing attaches spans to a trace context to view the entire journey.
 
-Ví dụ trace có thể cho thấy:
+An example trace might show:
 
 - HTTP server span: 900 ms.
 - Service span: 820 ms.
 - Database span: 120 ms.
 - External API span: 650 ms.
-- Phần còn lại: xử lý trong ứng dụng và serialization.
+- Remainder: in-application processing and serialization.
 
-Các span có thể lồng nhau hoặc chạy song song; không cộng duration của mọi span để suy ra tổng latency. Dùng trace timeline và quan hệ parent-child để hiểu phần thời gian nào nằm bên trong phần nào.
+Spans can be nested or run in parallel; do not add durations of all spans to infer total latency. Use the trace timeline and parent-child relationships to understand which time sits inside which span.
 
-Spring Boot có thể tích hợp Micrometer Observation và tracing bridge phù hợp để truyền trace context. Với tác vụ bất đồng bộ, cần truyền context qua executor hoặc dùng cơ chế context propagation; nếu mất trace context, span của task có thể tách khỏi request ban đầu.
+Spring Boot can integrate Micrometer Observation and an appropriate tracing bridge to propagate trace context. For asynchronous tasks, propagate context across executors or use a context propagation mechanism; if trace context is lost, the task's span can become detached from the original request.
 
-## 9. Đọc số liệu: trung bình, p50, p95 và p99
+## 9. Reading Numbers: Average, p50, p95, and p99
 
-Thời gian trung bình (average) hữu ích để xem xu hướng tổng thể nhưng có thể che giấu request chậm. Nếu 99 request mất 50 ms và một request mất 5 giây, trung bình vẫn có thể trông chấp nhận được trong khi một số người dùng gặp trải nghiệm rất tệ.
+Average time is useful for viewing overall trends but can hide slow requests. If 99 requests take 50 ms and one request takes 5 seconds, the average can still look acceptable while some users experience a very poor response.
 
-- **p50 (median):** một nửa số request nhanh hơn hoặc bằng giá trị này.
-- **p95:** 95% request nhanh hơn hoặc bằng giá trị này; 5% chậm hơn.
-- **p99:** 99% request nhanh hơn hoặc bằng giá trị này; 1% chậm hơn.
-- **Maximum:** giá trị lớn nhất quan sát được trong khoảng thời gian đo; nhạy với outlier và số lượng mẫu.
+- **p50 (median):** half of the requests are faster than or equal to this value.
+- **p95:** 95% of requests are faster than or equal to this value; 5% are slower.
+- **p99:** 99% of requests are faster than or equal to this value; 1% are slower.
+- **Maximum:** the largest value observed during the measurement window; sensitive to outliers and sample size.
 
-Ví dụ:
+Example:
 
-| Chỉ số | Trước tối ưu | Sau tối ưu |
+| Metric | Before Optimization | After Optimization |
 |---|---:|---:|
 | p50 | 90 ms | 75 ms |
 | p95 | 850 ms | 260 ms |
-| p99 | 2.400 ms | 900 ms |
+| p99 | 2,400 ms | 900 ms |
 
-Trong ví dụ, cải thiện p95 và p99 lớn hơn cải thiện p50. Điều này có thể cho thấy tối ưu đã giảm những trường hợp chậm ở đuôi phân phối. Đây chỉ là số minh họa; khi so sánh thực tế, cần dùng cùng workload, thời lượng quan sát và điều kiện môi trường.
+In the example, p95 and p99 improved more than p50. This may indicate the optimization reduced slow cases in the tail of the distribution. These are illustrative numbers only; in real comparisons, use the same workload, observation window, and environmental conditions.
 
-Không so sánh percentile được tính từ các nhóm mẫu quá nhỏ hoặc cửa sổ thời gian khác nhau. Với histogram metrics, percentile phía backend có thể được ước lượng từ bucket; độ chính xác phụ thuộc cấu hình bucket.
+Do not compare percentiles computed from overly small sample sizes or different time windows. With histogram metrics, backend-side percentiles may be estimated from buckets; accuracy depends on bucket configuration.
 
-## 10. Cardinality và chi phí của instrumentation
+## 10. Cardinality and Cost of Instrumentation
 
-Metrics có tag giúp phân tích theo nhóm, nhưng mỗi tổ hợp tag có thể tạo một time series. Nếu tag chứa giá trị thay đổi liên tục như user ID, email, order ID, search query hoặc raw URL, cardinality có thể tăng rất lớn.
+Tagged metrics enable grouped analysis, but each tag combination can create a time series. If a tag contains continuously changing values such as user ID, email, order ID, search query, or raw URL, cardinality can grow very large.
 
-Tag nên dùng các giá trị có tập hữu hạn hoặc giới hạn:
+Tags should use bounded or finite sets of values:
 
-| Tag tốt | Tag rủi ro cao |
+| Good Tag | High-Risk Tag |
 |---|---|
 | `method=GET` | `user_id=...` |
 | `status=200` | `email=...` |
@@ -367,69 +367,69 @@ Tag nên dùng các giá trị có tập hữu hạn hoặc giới hạn:
 | `stage=repository` | `sql_parameter=...` |
 | `operation=book_search` | `query=java+architecture...` |
 
-Không đưa dữ liệu cá nhân hoặc bí mật vào metric tag. Nếu cần điều tra một request cụ thể, dùng trace ID hoặc correlation ID trong log/tracing với chính sách kiểm soát truy cập và retention phù hợp.
+Do not put personal data or secrets into metric tags. If you need to investigate a specific request, use a trace ID or correlation ID in logs/tracing with appropriate access controls and retention policies.
 
-Instrumentation cũng có chi phí CPU, bộ nhớ, allocation và network export. Đo quá nhiều đoạn nhỏ hoặc tạo metric động trong vòng lặp có thể làm thay đổi chính hiệu năng đang đo. Hãy đo ở các ranh giới có giá trị, lấy mẫu tracing khi lưu lượng lớn và kiểm tra overhead trước khi triển khai rộng.
+Instrumentation also carries CPU, memory, allocation, and network export costs. Measuring too many tiny blocks or creating metrics dynamically inside loops can alter the very performance being measured. Measure at valuable boundaries, sample tracing under high traffic, and verify overhead before broad rollout.
 
-## 11. Tìm bottleneck từ kết quả đo
+## 11. Finding Bottlenecks from Measurements
 
-Giả sử request danh sách sách có các số đo:
+Suppose a book list request has these measurements:
 
-| Chặng | Thời lượng ví dụ |
+| Stage | Example Duration |
 |---|---:|
-| Filter và security | 18 ms |
-| Binding và Controller | 12 ms |
+| Filter and security | 18 ms |
+| Binding and Controller | 12 ms |
 | Service | 35 ms |
-| Repository và database | 420 ms |
-| Render template | 65 ms |
-| Tổng server-side | 550 ms |
+| Repository and database | 420 ms |
+| Template rendering | 65 ms |
+| Total server-side | 550 ms |
 
-Trong ví dụ, Repository/database chiếm phần lớn thời gian. Hãy xem query plan, index, số lượng query, connection pool và N+1 trước khi tối ưu template hoặc Controller.
+In this example, Repository/database accounts for most of the time. Inspect query plans, indexes, query counts, connection pool, and N+1 before optimizing templates or Controllers.
 
-Nếu database chỉ mất 30 ms nhưng Service mất 500 ms, hãy xem tính toán, vòng lặp gọi API, lock trong ứng dụng hoặc chờ tài nguyên. Nếu server-side chỉ 100 ms nhưng LCP của trình duyệt là 3 giây, hãy kiểm tra ảnh, CSS, JavaScript, font, CDN và render blocking.
+If the database takes only 30 ms but Service takes 500 ms, check computations, API call loops, in-application locks, or resource waits. If server-side is only 100 ms but browser LCP is 3 seconds, inspect images, CSS, JavaScript, fonts, CDN, and render blocking.
 
-Không tối ưu dựa trên cảm giác hoặc một request đơn lẻ. Quy trình hợp lý:
+Do not optimize based on gut feeling or a single request. A sound workflow:
 
-1. Xác định endpoint và hành vi người dùng đang chậm.
-2. Thu thập baseline ở môi trường và workload đại diện.
-3. Dùng trace để xác định chặng chiếm thời gian hoặc có biến động lớn.
-4. Đo sâu hơn ở chặng nghi vấn: query, connection wait, external API, render hoặc serialization.
-5. Thay đổi một nguyên nhân có bằng chứng.
-6. Chạy lại cùng workload và so sánh p50/p95/p99, throughput và error rate.
-7. Theo dõi sau triển khai để xác minh cải thiện trong môi trường thật.
+1. Identify the slow endpoint and user behavior.
+2. Collect a baseline in a representative environment and workload.
+3. Use traces to identify the stage taking the most time or showing high variance.
+4. Measure deeper in the suspect stage: queries, connection wait, external API, rendering, or serialization.
+5. Change one cause backed by evidence.
+6. Re-run the same workload and compare p50/p95/p99, throughput, and error rate.
+7. Monitor after deployment to verify the improvement in production.
 
-## 12. Đo trong môi trường phát triển và tải thực tế
+## 12. Measuring in Development Environments vs. Realistic Load
 
-Đo trên máy cá nhân hữu ích để phát hiện lỗi rõ ràng, nhưng không đại diện đầy đủ cho production. JIT warm-up, cache lạnh, dữ liệu nhỏ, connection pool chưa bão hòa và số request thấp có thể tạo kết quả khác xa tải thực.
+Measuring on a personal machine is useful for catching obvious bugs, but it does not fully represent production. JIT warm-up, cold caches, small datasets, unsaturated connection pools, and low request counts can produce results far from real load.
 
-Khi benchmark hoặc load test:
+When benchmarking or load testing:
 
-- Dùng dữ liệu có kích thước và phân bố gần thực tế.
-- Khởi động ứng dụng và chạy warm-up trước khi lấy mẫu.
-- Tăng concurrency theo từng mức để thấy thời điểm throughput không tăng nhưng latency tăng.
-- Đo cả throughput, error rate, CPU, heap/GC, thread pool và connection pool.
-- Giữ cùng phiên bản code, cấu hình, database và workload khi so sánh trước/sau.
-- Chạy đủ lâu để quan sát cache, GC và pool dưới tải ổn định.
-- Không chạy benchmark nặng trực tiếp trên production nếu chưa có kế hoạch kiểm soát tác động.
+- Use data sizes and distributions close to reality.
+- Start the application and run warm-up before taking samples.
+- Increase concurrency in steps to see where throughput stops rising while latency increases.
+- Measure throughput, error rate, CPU, heap/GC, thread pool, and connection pool together.
+- Keep the same code version, configuration, database, and workload when comparing before/after.
+- Run long enough to observe caches, GC, and pools under steady load.
+- Do not run heavy benchmarks directly against production without an impact control plan.
 
-Load test cho biết hành vi hệ thống dưới tải tổng hợp; production metrics/traces cho biết hành vi thật với phân bố request và dữ liệu thật. Cần kết hợp cả hai.
+Load tests reveal system behavior under synthetic load; production metrics/traces reveal real behavior with real request distributions and data. Both must be combined.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-- **Chỉ đo tổng request:** không chỉ ra chặng gây chậm.
-- **Dùng đồng hồ lịch để đo duration:** đồng hồ có thể thay đổi, làm kết quả không ổn định.
-- **Cộng các timer lồng nhau:** đếm trùng thời gian Service, Repository và SQL.
-- **Gọi thời gian repository là thời gian SQL:** bỏ qua connection pool, mapping và truy vấn phát sinh muộn.
-- **Đo `afterCompletion` rồi coi là toàn bộ client latency:** chưa bao gồm network và browser rendering.
-- **Bỏ qua async lifecycle:** timer có thể dừng khi task nền vẫn chạy.
-- **Chỉ nhìn average:** không phát hiện tail latency ở p95/p99.
-- **Tag metric bằng ID hoặc URL thực:** tạo cardinality cao và có thể làm lộ dữ liệu.
-- **Ghi log mọi đoạn nhỏ ở mức INFO:** tăng I/O và làm nhiễu log.
-- **Tối ưu trước khi có baseline:** khó chứng minh thay đổi có ích.
-- **Benchmark với dữ liệu quá nhỏ hoặc không warm-up:** kết quả không đại diện cho tải thực.
+- **Measuring only total request time:** does not pinpoint the slow stage.
+- **Using a wall-clock calendar timer for durations:** the clock can shift, making results unstable.
+- **Summing nested timers:** double-counts Service, Repository, and SQL time.
+- **Calling repository time SQL time:** ignores connection pool, mapping, and lazily triggered queries.
+- **Measuring `afterCompletion` and treating it as total client latency:** excludes network and browser rendering.
+- **Ignoring the async lifecycle:** the timer may stop while background work is still running.
+- **Looking only at averages:** misses tail latency at p95/p99.
+- **Tagging metrics with IDs or raw URLs:** creates high cardinality and can leak data.
+- **Logging every small block at INFO level:** increases I/O and creates log noise.
+- **Optimizing before establishing a baseline:** makes it hard to prove a change helped.
+- **Benchmarking with tiny datasets or without warm-up:** results do not represent real load.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Đo thời gian từng chặng MVC giúp xác định request chậm ở filter/security, binding, Controller, Service, Repository, database, dịch vụ ngoài hay View. Dùng `System.nanoTime()` cho duration trong Java; dùng Filter để quan sát phạm vi servlet và HandlerInterceptor để quan sát handler cùng render trong MVC đồng bộ; dùng Micrometer Timer và distributed tracing để theo dõi theo thời gian và xuyên nhiều thành phần.
+Timing each MVC stage helps identify whether a request is slow in filters/security, binding, Controller, Service, Repository, database, external services, or View. Use `System.nanoTime()` for durations in Java; use a Filter to observe servlet scope and a HandlerInterceptor to observe handler and rendering in synchronous MVC; use Micrometer Timers and distributed tracing to track over time and across components.
 
-Khi phân tích, hãy phân biệt server latency với trải nghiệm trình duyệt, không cộng các khoảng đo lồng nhau, theo dõi p50/p95/p99 và giữ metric tag có cardinality thấp. Baseline, trace và kiểm thử tải giúp quyết định tối ưu dựa trên bằng chứng và xác minh thay đổi có cải thiện hành vi thực tế hay không.
+When analyzing, distinguish server latency from browser experience, never sum nested intervals, track p50/p95/p99, and keep metric tags low-cardinality. Baselines, traces, and load testing support evidence-based optimization decisions and verify whether changes improve actual behavior.

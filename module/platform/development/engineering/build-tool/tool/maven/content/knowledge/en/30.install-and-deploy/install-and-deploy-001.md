@@ -1,92 +1,92 @@
-# install: đưa artifact và POM vào kho cục bộ
+# `install`: Putting the Artifact and POM into the Local Repository
 
-## 1. Học xong bài này, bạn làm được gì?
+## 1. What will you be able to do after this lesson?
 
-Khi xây dựng một thư viện Java bằng Maven, lệnh `mvn package` thường tạo JAR trong `target/`. Nhưng một project Maven **khác** không tự động biết JAR đó nằm ở đâu. Nếu bạn muốn project thứ hai khai báo thư viện vừa xây bằng Maven dependency coordinates, thư viện cần xuất hiện trong một repository mà Maven Resolver có thể truy cập.
+When building a Java library with Maven, the `mvn package` command typically creates a JAR in `target/`. However, **another** Maven project does not automatically know where that JAR is located. If you want the second project to declare the newly built library using Maven dependency coordinates, the library needs to appear in a repository that Maven Resolver can access.
 
-Phase `install` giải quyết nhu cầu phát triển cục bộ:
+The `install` phase addresses this local development need:
 
 ~~~bash
 mvn clean install
 ~~~
 
-Với project có `<packaging>jar</packaging>`, Maven thông thường biên dịch, kiểm thử, đóng JAR, rồi cài **JAR chính và POM tương ứng** vào **local Maven repository**. Sau đó một project khác có thể dùng cặp coordinates `groupId:artifactId:version` trong `pom.xml` để Maven resolve JAR, không cần chỉ định đường dẫn thủ công tới `target/foo.jar`.
+For a project with `<packaging>jar</packaging>`, Maven normally compiles, tests, packages the JAR, and then installs **the main JAR and its corresponding POM** into the **local Maven repository**. Afterward, another project can use the `groupId:artifactId:version` coordinates in `pom.xml` so that Maven resolves the JAR, without manually specifying a path to `target/foo.jar`.
 
-Sau bài này bạn sẽ:
+After this lesson, you will:
 
-1. Hiểu local repository là gì và vai trò khác nhau của **artifact file** và **POM metadata**.
-2. Phân biệt `package`, `verify`, `install` và `deploy` trong default lifecycle.
-3. Biết goal `maven-install-plugin:install` được gọi vào thời điểm nào.
-4. Dự đoán chính xác đường dẫn artifact/POM trong local repository theo Maven coordinates.
-5. Build một thư viện Java 17, dùng `mvn clean install`, rồi **tiêu thụ nó ở một project Java 17 độc lập**.
-6. Biết khi nào cần `install:install-file` cho JAR tạo ngoài Maven.
-7. Cấu hình local repository bằng Maven settings hoặc `-Dmaven.repo.local`.
-8. Hiểu tác động của `-N`, multi-module reactor, classifiers, SNAPSHOT, local cache và CI.
-9. Chẩn đoán lỗi artifact not found, sai version, stale JAR, POM thiếu dependencies và repository khác dự kiến.
+1. Understand what a local repository is and the distinct roles of the **artifact file** and **POM metadata**.
+2. Distinguish `package`, `verify`, `install`, and `deploy` in the default lifecycle.
+3. Know when the `maven-install-plugin:install` goal is invoked.
+4. Accurately predict the artifact/POM path in the local repository from Maven coordinates.
+5. Build a Java 17 library, run `mvn clean install`, and then **consume it in an independent Java 17 project**.
+6. Know when `install:install-file` is needed for JARs created outside Maven.
+7. Configure the local repository using Maven settings or `-Dmaven.repo.local`.
+8. Understand the effects of `-N`, multi-module reactor, classifiers, SNAPSHOT, local cache, and CI.
+9. Diagnose artifact not found errors, wrong versions, stale JARs, POMs missing dependencies, and unexpected repository locations.
 
-Các ví dụ dùng **Java 17+**, Maven 3.9.x tương thích và Maven Install Plugin **3.1.4**. Các phiên bản được ghim để học/tái lập hành vi; không khẳng định đây luôn là phiên bản mới nhất.
+The examples use **Java 17+**, compatible Maven 3.9.x, and Maven Install Plugin **3.1.4**. These versions are pinned for learning and reproducing behavior; this does not claim they are always the latest versions.
 
-## 2. Local repository là gì?
+## 2. What is the local repository?
 
-Maven dùng hệ thống repositories để tìm POM, artifacts và plugin dependencies. Có ba khái niệm cần phân biệt:
+Maven uses a system of repositories to find POMs, artifacts, and plugin dependencies. There are three concepts to distinguish:
 
-- **Local repository:** kho trên máy (hoặc filesystem/container của runner) mà Maven sử dụng để lưu/cached artifacts đã tải, và artifacts do bạn `install`.
-- **Remote repository:** kho Maven có thể truy cập qua mạng hoặc transport được hỗ trợ, ví dụ Maven Central, Nexus hoặc Artifactory.
-- **Reactor artifacts:** artifacts từ các module tham gia **cùng một Maven reactor build**; một module có thể dùng artifact của module khác mà không nhất thiết cần install trước.
+- **Local repository:** a repository on the machine (or runner filesystem/container) that Maven uses to store/cache downloaded artifacts as well as artifacts you `install`.
+- **Remote repository:** a Maven repository accessible over the network or a supported transport, such as Maven Central, Nexus, or Artifactory.
+- **Reactor artifacts:** artifacts from modules participating in **the same Maven reactor build**; one module can use another module's artifact without necessarily installing it first.
 
-Theo cấu hình phổ biến, local repository nằm ở:
+Under common configurations, the local repository is located at:
 
 ~~~text
 ~/.m2/repository
 ~~~
 
-Trên Unix-like, dấu `~` thường đại diện home directory. Trên Windows, repository mặc định thường nằm dưới:
+On Unix-like systems, `~` typically represents the home directory. On Windows, the default repository is usually located under:
 
 ~~~text
 C:\Users\<username>\.m2\repository
 ~~~
 
-Đây là các **đường dẫn minh họa**. Maven settings hoặc CLI option có thể đổi local repository, nên không thể suy ra đường dẫn thật chỉ từ hệ điều hành.
+These are **illustrative paths**. Maven settings or CLI options can change the local repository, so the actual path cannot be inferred solely from the operating system.
 
-**Local repository không phải `target/`.** `target/` thuộc một project build cụ thể; local repository là vùng lưu trữ dùng lại giữa nhiều project/invocation.
+**The local repository is not `target/`.** `target/` belongs to a specific project build; the local repository is a shared storage area reused across multiple projects and invocations.
 
-## 3. Artifact không chỉ là file JAR
+## 3. An artifact is not just a JAR file
 
-Một Maven dependency có các tọa độ nhận diện:
+A Maven dependency has identifying coordinates:
 
 ~~~text
 groupId : artifactId : version
 ~~~
 
-Ví dụ:
+For example:
 
 ~~~text
 dev.learning.local : message-core : 1.0.0
 ~~~
 
-Trong trường hợp thông thường:
+In the usual case:
 
-- `groupId=dev.learning.local`: không gian tên.
-- `artifactId=message-core`: tên artifact.
-- `version=1.0.0`: phiên bản được phát hành/cài.
-- `packaging=jar` ở POM: Maven tạo JAR main artifact.
-- `type=jar` nếu khai báo dependency mặc định: biểu thị loại artifact cần resolve.
-- `classifier`, khi có, phân biệt artifacts phụ như `sources`, `javadoc` hoặc `tests`.
+- `groupId=dev.learning.local`: namespace.
+- `artifactId=message-core`: artifact name.
+- `version=1.0.0`: released/installed version.
+- `packaging=jar` in the POM: Maven produces a JAR main artifact.
+- `type=jar` when declaring a default dependency: indicates the type of artifact to resolve.
+- `classifier`, when present, distinguishes secondary artifacts such as `sources`, `javadoc`, or `tests`.
 
-Khi Maven cài artifact JAR, thông thường có ít nhất hai file có vai trò khác nhau:
+When Maven installs a JAR artifact, there are usually at least two files with different roles:
 
 ~~~text
 message-core-1.0.0.jar
 message-core-1.0.0.pom
 ~~~
 
-**JAR** chứa Java classes/resources của thư viện. **POM** chứa Maven project model và thông tin dependency cần thiết để các consumer project biết cách resolve các dependencies bắc cầu theo cơ chế Maven.
+The **JAR** contains the library's Java classes/resources. The **POM** contains the Maven project model and dependency information needed for consumer projects to know how to resolve transitive dependencies according to Maven's mechanism.
 
-Nếu thiếu POM phù hợp, việc resolve một JAR không đồng nghĩa Maven biết đầy đủ các dependencies mà thư viện cần ở runtime.
+Without a suitable POM, resolving a JAR does not mean Maven knows all the dependencies that the library requires at runtime.
 
-## 4. Local repository layout theo Maven coordinates
+## 4. Local repository layout by Maven coordinates
 
-Maven chuyển các dấu chấm trong `groupId` thành thư mục:
+Maven converts dots in `groupId` into directories:
 
 ~~~text
 groupId:    dev.learning.local
@@ -95,7 +95,7 @@ version:    1.0.0
 packaging:  jar
 ~~~
 
-Đường dẫn mặc định tương ứng:
+The corresponding default path is:
 
 ~~~text
 ~/.m2/repository/
@@ -108,29 +108,29 @@ packaging:  jar
                     └── message-core-1.0.0.pom
 ~~~
 
-Đây là những file **chính** bạn cần nhận diện. Maven có thể tạo thêm repository metadata, tracking files và cache markers tùy resolver/version; không giả định directory chỉ có đúng hai files.
+These are the **main** files you need to recognize. Maven may create additional repository metadata, tracking files, and cache markers depending on the resolver/version; do not assume the directory contains only two files.
 
-Hệ quả:
+Consequences:
 
-1. Đổi `groupId` làm thay đổi đường dẫn group.
-2. Đổi `artifactId` làm thay đổi artifact directory và filename.
-3. Đổi `version` tạo đường dẫn version khác.
-4. Hai bản source khác nhau cùng GAV không phải hai artifacts được Maven phân biệt theo source commit; Maven nhìn vào **coordinates**.
-5. Nếu file được đặt ở đường dẫn khác cấu trúc repository, Maven không tự coi nó là một dependency có coordinates hợp lệ.
+1. Changing `groupId` changes the group path.
+2. Changing `artifactId` changes the artifact directory and filename.
+3. Changing `version` creates a different version path.
+4. Two different sources with the same GAV are not treated by Maven as two artifacts distinguished by source commit; Maven looks at **coordinates**.
+5. If a file is placed at a path outside the repository structure, Maven does not automatically treat it as a dependency with valid coordinates.
 
-**Không copy JAR bằng tay vào `~/.m2/repository/...`** để thay `install`: thao tác đó dễ để lại POM/metadata không khớp. Maven Install Plugin là cách được hỗ trợ để cài các artifacts.
+**Do not manually copy a JAR into `~/.m2/repository/...`** to replace `install`: doing so easily leaves mismatched POM/metadata. The Maven Install Plugin is the supported way to install artifacts.
 
-## 5. install nằm ở đâu trong Maven default lifecycle?
+## 5. Where does `install` sit in the Maven default lifecycle?
 
-Khi chạy:
+When you run:
 
 ~~~bash
 mvn install
 ~~~
 
-Maven chạy các phase cần thiết trước đó của **default lifecycle**, không chỉ mỗi goal `install:install`.
+Maven runs the required preceding phases of the **default lifecycle**, not just the `install:install` goal alone.
 
-Một sơ đồ các phase quan trọng:
+A diagram of the key phases:
 
 ~~~text
 validate
@@ -148,75 +148,75 @@ install
 deploy
 ~~~
 
-Trong thực tế còn nhiều phase trung gian như `process-resources`, `test-compile`, `pre-integration-test`, `integration-test` và `post-integration-test`. Sơ đồ trên được rút gọn để thấy thứ tự.
+In practice, there are many intermediate phases such as `process-resources`, `test-compile`, `pre-integration-test`, `integration-test`, and `post-integration-test`. The diagram above is simplified to show the order.
 
-| Lệnh | Kết quả chính |
+| Command | Main result |
 | --- | --- |
-| `mvn compile` | Biên dịch source vào output directory |
-| `mvn test` | Chạy các kiểm thử đơn vị được cấu hình |
-| `mvn package` | Tạo JAR/WAR hoặc artifact theo packaging |
-| `mvn verify` | Chạy các kiểm tra tới phase verify |
-| `mvn install` | Chạy các phase trước, rồi cài artifact/POM vào local repository |
-| `mvn deploy` | Chạy lifecycle tới deploy và có bước đưa artifact/POM lên **remote repository** nếu được cấu hình |
+| `mvn compile` | Compiles sources into the output directory |
+| `mvn test` | Runs configured unit tests |
+| `mvn package` | Creates the JAR/WAR or artifact according to packaging |
+| `mvn verify` | Runs checks up to the verify phase |
+| `mvn install` | Runs preceding phases, then installs the artifact/POM into the local repository |
+| `mvn deploy` | Runs the lifecycle up to deploy and includes uploading the artifact/POM to a **remote repository** if configured |
 
-**`install` không phải `deploy`**. Install là bước local; deploy là bước chia sẻ lên remote repository. Chạy `mvn install` không tự upload JAR cho đồng đội hoặc Maven Central.
+**`install` is not `deploy`.** Install is a local step; deploy is a step for sharing to a remote repository. Running `mvn install` does not automatically upload the JAR for teammates or to Maven Central.
 
-### Vì sao nên dùng clean install?
+### Why use `clean install`?
 
 ~~~bash
 mvn -B -ntp clean install
 ~~~
 
-`clean` thuộc clean lifecycle, thường xóa output trong `target/` trước khi build. `install` thuộc default lifecycle, làm các bước build/testing/packaging rồi cài vào repository. Ghép hai lifecycle giúp giảm nguy cơ cài một JAR được tạo từ classes/resources cũ.
+`clean` belongs to the clean lifecycle and typically deletes outputs in `target/` before building. `install` belongs to the default lifecycle, performing build/testing/packaging steps and then installing into the repository. Combining the two lifecycles reduces the risk of installing a JAR built from stale classes/resources.
 
-**Không phải mỗi lần cài đều buộc phải clean**; nhưng để học, kiểm tra release candidate hoặc điều tra lỗi stale output, `clean install` là lựa chọn dễ kiểm soát.
+**Not every installation requires `clean`**; however, for learning, verifying a release candidate, or investigating stale output bugs, `clean install` is an easy-to-control choice.
 
-## 6. Maven Install Plugin: goal install:install
+## 6. Maven Install Plugin: the `install:install` goal
 
-Maven Install Plugin xử lý bước đưa project artifacts vào local repository.
+The Maven Install Plugin handles placing project artifacts into the local repository.
 
-Full goal có dạng:
+The full goal has the form:
 
 ~~~text
 org.apache.maven.plugins:maven-install-plugin:3.1.4:install
 ~~~
 
-Với packaging `jar`, default lifecycle thông thường bind goal này vào phase `install`. Bạn chỉ cần:
+For `jar` packaging, the default lifecycle normally binds this goal to the `install` phase. You only need:
 
 ~~~bash
 mvn install
 ~~~
 
-nếu project/lifecycle đã cấu hình đúng.
+if the project/lifecycle is configured properly.
 
-Theo tài liệu chính thức, `install:install` cài:
+According to the official documentation, `install:install` installs:
 
-- **Main artifact** của project, như JAR/WAR/EAR, khi packaging có artifact tương ứng.
-- **POM** của project.
-- Các **attached artifacts** nếu plugin khác đã tạo/attach trong lifecycle, ví dụ source JAR hoặc javadoc JAR.
+- The project's **main artifact**, such as JAR/WAR/EAR, when the packaging has a corresponding artifact.
+- The project's **POM**.
+- **Attached artifacts** if other plugins created/attached them during the lifecycle, such as a source JAR or javadoc JAR.
 
-Không nên mặc định mọi dependency JAR của project sẽ được **copy** vào cùng directory của artifact bạn vừa install. Dependencies đã được resolve vẫn nằm ở **tọa độ riêng** của chúng trong repository.
+You should not assume that every dependency JAR of the project will be **copied** into the same directory as the artifact you just installed. Resolved dependencies remain at their **own coordinates** in the repository.
 
-### Một số parameters quan trọng
+### Important parameters
 
-- `maven.install.skip`: nếu true, bỏ qua installation cho project tương ứng.
-- `installAtEnd`: có thể hoãn installation đến cuối multi-module build; nếu build fail, tránh partial installs theo cơ chế hỗ trợ của plugin. Tính năng được tài liệu đánh dấu là thử nghiệm.
-- `allowIncompleteProjects`: cho phép một số dạng project không có main artifact; mặc định false trong Plugin 3.1.4, nên cần thiết kế packaging đúng thay vì bật bừa.
+- `maven.install.skip`: if true, skips installation for the corresponding project.
+- `installAtEnd`: can defer installation until the end of a multi-module build; if the build fails, avoids partial installs according to the plugin's supported mechanism. This feature is marked as experimental in the documentation.
+- `allowIncompleteProjects`: allows certain project types without a main artifact; defaults to false in Plugin 3.1.4, so design packaging properly rather than enabling it indiscriminately.
 
-**Cẩn thận:** Trong Maven Install Plugin 3.x, option cũ `createChecksum` không còn là cách được hỗ trợ để yêu cầu plugin tạo checksums. Nếu cần kiểm tra integrity, dùng công cụ checksum hoặc cơ chế release/provenance chuyên biệt.
+**Caution:** In Maven Install Plugin 3.x, the legacy `createChecksum` option is no longer a supported way to ask the plugin to generate checksums. If integrity checks are needed, use checksum tools or dedicated release/provenance mechanisms.
 
-## 7. Bài lab: hai project độc lập, không có reactor chung
+## 7. Lab: two independent projects without a shared reactor
 
-Để thấy rõ tác dụng của local repository, chúng ta **không tạo root aggregator POM**. Có hai Maven projects độc lập đặt cạnh nhau:
+To clearly see the effect of the local repository, we **do not create a root aggregator POM**. There are two independent Maven projects placed side by side:
 
-1. `message-core` là thư viện Java 17.
-2. `message-cli` là ứng dụng Java 17 phụ thuộc `message-core:1.0.0`.
+1. `message-core` is a Java 17 library.
+2. `message-cli` is a Java 17 application depending on `message-core:1.0.0`.
 
-Nếu build message-cli trước khi library được install và local/remote repositories chưa có artifact ấy, Maven không thể resolve dependency.
+If you build `message-cli` before the library is installed and the local/remote repositories do not yet contain that artifact, Maven cannot resolve the dependency.
 
-Nếu cài message-core rồi build message-cli, Maven sẽ resolve từ local repository mà không cần khai báo systemPath tới file JAR.
+If you install `message-core` and then build `message-cli`, Maven resolves it from the local repository without needing to declare a `systemPath` to the JAR file.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 install-local-lab/
@@ -232,9 +232,9 @@ install-local-lab/
         └── test/java/dev/learning/cli/MainTest.java
 ~~~
 
-**Điểm kiểm chứng:** hai POM **không có `<parent>` trỏ vào nhau**, không có `<modules>` và không build cùng reactor. Sau khi library `install`, consumer dùng chính Maven repository resolution.
+**Verification point:** the two POMs **do not have a `<parent>` pointing to each other**, have no `<modules>`, and do not build in the same reactor. After the library runs `install`, the consumer uses Maven's repository resolution directly.
 
-### 7.1. Thư viện: message-core/pom.xml
+### 7.1. Library: `message-core/pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -288,16 +288,16 @@ install-local-lab/
 </project>
 ~~~
 
-Những điểm cần hiểu:
+Points to understand:
 
-- `groupId:artifactId:version` tạo coordinates `dev.learning.local:message-core:1.0.0`.
-- `packaging=jar` khiến phase package tạo JAR.
-- Compiler Plugin dùng Java 17.
-- Surefire chạy test JUnit Jupiter; test dependency không tự nằm trong main JAR.
-- Install Plugin được ghim version cho lab; bạn không phải gọi trực tiếp `install:install` khi chạy `mvn install`.
-- POM này không khai báo external runtime dependencies. Consumer chỉ cần message-core JAR và JDK để chạy code ví dụ.
+- `groupId:artifactId:version` forms the coordinates `dev.learning.local:message-core:1.0.0`.
+- `packaging=jar` causes the `package` phase to create a JAR.
+- Compiler Plugin targets Java 17.
+- Surefire runs JUnit Jupiter tests; the test dependency is not automatically included in the main JAR.
+- Install Plugin has its version pinned for the lab; you do not have to invoke `install:install` directly when running `mvn install`.
+- This POM declares no external runtime dependencies. The consumer only needs the `message-core` JAR and a JDK to run the example code.
 
-### 7.2. message-core/src/main/java/dev/learning/core/MessageService.java
+### 7.2. `message-core/src/main/java/dev/learning/core/MessageService.java`
 
 ~~~java
 package dev.learning.core;
@@ -317,9 +317,9 @@ public final class MessageService {
 }
 ~~~
 
-Code sử dụng `String.isBlank()` và `String.strip()`, đều có trong Java 17. Nó không phụ thuộc thư viện runtime bên ngoài.
+The code uses `String.isBlank()` and `String.strip()`, both available in Java 17. It has no external runtime library dependencies.
 
-### 7.3. message-core/src/test/java/dev/learning/core/MessageServiceTest.java
+### 7.3. `message-core/src/test/java/dev/learning/core/MessageServiceTest.java`
 
 ~~~java
 package dev.learning.core;
@@ -347,13 +347,13 @@ class MessageServiceTest {
 }
 ~~~
 
-Hai tests xác nhận cả output chuẩn và cách xử lý input trống. Đừng đưa test class này vào thư viện main JAR để tiêu thụ như API chính.
+The two tests verify both standard output and blank input handling. Do not put this test class into the main library JAR to be consumed as the main API.
 
-## 8. Project tiêu thụ: message-cli
+## 8. Consumer project: `message-cli`
 
-Consumer là một project **độc lập**. Nó không biết source tree của message-core, chỉ biết dependency coordinates trong POM.
+The consumer is an **independent** project. It has no knowledge of `message-core`'s source tree, only its dependency coordinates in the POM.
 
-### 8.1. message-cli/pom.xml
+### 8.1. `message-cli/pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -408,11 +408,11 @@ Consumer là một project **độc lập**. Nó không biết source tree của
 </project>
 ~~~
 
-Maven cần tìm `dev.learning.local:message-core:jar:1.0.0` trong local repository hoặc repository được cấu hình. Khi library vừa được install, local repository có artifact để Maven dùng.
+Maven needs to find `dev.learning.local:message-core:jar:1.0.0` in the local repository or a configured repository. Once the library has been installed, the local repository contains the artifact for Maven to use.
 
-**Không dùng `<scope>system</scope>` và `<systemPath>...target/message-core.jar</systemPath>`.** Đó là cách gắn dependency vào đường dẫn máy cục bộ, không phù hợp với Maven repository-based dependency management và làm project khó tái lập.
+**Do not use `<scope>system</scope>` and `<systemPath>...target/message-core.jar</systemPath>`.** That couples the dependency to a local machine path, does not fit Maven repository-based dependency management, and makes the project hard to reproduce.
 
-### 8.2. message-cli/src/main/java/dev/learning/cli/Main.java
+### 8.2. `message-cli/src/main/java/dev/learning/cli/Main.java`
 
 ~~~java
 package dev.learning.cli;
@@ -434,9 +434,9 @@ public final class Main {
 }
 ~~~
 
-Class này import `MessageService` từ dependency JAR. Nếu dependency thiếu, compiler không tìm được package; nếu có đúng JAR và Java classpath, class chạy được.
+This class imports `MessageService` from the dependency JAR. If the dependency is missing, the compiler cannot find the package; with the right JAR and Java classpath, the class runs.
 
-### 8.3. message-cli/src/test/java/dev/learning/cli/MainTest.java
+### 8.3. `message-cli/src/test/java/dev/learning/cli/MainTest.java`
 
 ~~~java
 package dev.learning.cli;
@@ -456,98 +456,98 @@ class MainTest {
 }
 ~~~
 
-Test của consumer sử dụng class từ thư viện, nên việc test PASS sau cài đặt là một minh chứng hữu ích rằng dependency đã được Maven resolve và đưa vào test classpath.
+The consumer test uses the class from the library, so passing the test after installation is useful evidence that the dependency has been resolved by Maven and placed on the test classpath.
 
-## 9. Chạy lab theo đúng thứ tự
+## 9. Running the lab in the right order
 
-Từ thư mục cha `install-local-lab`, kiểm tra toolchain:
+From the parent directory `install-local-lab`, check the toolchain:
 
 ~~~bash
 mvn -version
 java -version
 ~~~
 
-### Bước 1 — Build và install thư viện
+### Step 1 — Build and install the library
 
 ~~~bash
 mvn -B -ntp -f message-core/pom.xml clean install
 ~~~
 
-Nếu Maven có quyền ghi local repository, plugins/dependencies resolve được và tests PASS, lệnh kết thúc:
+If Maven has write permission to the local repository, plugins/dependencies resolve, and tests PASS, the command ends with:
 
 ~~~text
 BUILD SUCCESS
 ~~~
 
-Trong log, bạn nên thấy các goals như compiler, surefire, jar và install. Install Plugin có thể in thông điệp với ý nghĩa:
+In the logs, you should see goals such as compiler, surefire, jar, and install. The Install Plugin may print messages with the meaning:
 
 ~~~text
 Installing .../message-core/pom.xml to .../repository/dev/learning/local/message-core/1.0.0/message-core-1.0.0.pom
 Installing .../message-core/target/message-core-1.0.0.jar to .../repository/dev/learning/local/message-core/1.0.0/message-core-1.0.0.jar
 ~~~
 
-Đây là **dòng log minh họa nội dung**, không phải transcript đã chạy thật; ký hiệu `...` thay cho absolute paths trên máy.
+These are **illustrative log lines**, not an actual run transcript; `...` stands for absolute paths on the machine.
 
-### Bước 2 — Xác nhận hai file chính
+### Step 2 — Verify the two main files
 
-Ở local repository mặc định, tìm:
+In the default local repository, look for:
 
 ~~~text
 ~/.m2/repository/dev/learning/local/message-core/1.0.0/message-core-1.0.0.jar
 ~/.m2/repository/dev/learning/local/message-core/1.0.0/message-core-1.0.0.pom
 ~~~
 
-Đường dẫn thực tế phải điều chỉnh nếu dùng custom local repository. Các file metadata khác có thể xuất hiện và là bình thường.
+The actual path must be adjusted if a custom local repository is used. Other metadata files may appear and are normal.
 
-Kiểm tra nội dung JAR bằng JDK:
+Inspect the JAR contents using the JDK:
 
 ~~~bash
 jar tf message-core/target/message-core-1.0.0.jar
 ~~~
 
-Bạn cần thấy entry:
+You should see the entry:
 
 ~~~text
 dev/learning/core/MessageService.class
 ~~~
 
-Main JAR **không nên** có `MessageServiceTest.class`, vì tests nằm ở `target/test-classes`. Và JAR được install thường có nội dung tương ứng artifact đã package, không phải source files.
+The main JAR **should not** contain `MessageServiceTest.class`, because tests reside in `target/test-classes`. And the installed JAR normally has contents matching the packaged artifact, not source files.
 
-### Bước 3 — Build consumer
+### Step 3 — Build the consumer
 
 ~~~bash
 mvn -B -ntp -f message-cli/pom.xml clean verify
 ~~~
 
-Nếu `message-core:1.0.0` đã cài vào cùng local repository mà consumer sử dụng:
+If `message-core:1.0.0` has been installed into the same local repository that the consumer uses:
 
-- Maven resolve dependency theo coordinates.
-- Compiler của message-cli tìm được `MessageService`.
-- `MainTest` PASS.
-- Consumer JAR `message-cli/target/message-cli-1.0.0.jar` được tạo.
-- Maven có thể báo `BUILD SUCCESS`.
+- Maven resolves the dependency by coordinates.
+- The `message-cli` compiler finds `MessageService`.
+- `MainTest` PASSES.
+- The consumer JAR `message-cli/target/message-cli-1.0.0.jar` is created.
+- Maven can report `BUILD SUCCESS`.
 
-Nếu bước này fail vì artifact not found, kiểm tra tọa độ, đường dẫn local repository và kết quả install của bước 1; đừng chỉ đọc tên JAR trong thư mục `target` của thư viện.
+If this step fails with artifact not found, check the coordinates, local repository path, and the install result from Step 1; do not just inspect the JAR filename in the library's `target` directory.
 
-### Bước 4 — Chạy Java qua Maven dependency classpath
+### Step 4 — Run Java via the Maven dependency classpath
 
 ~~~bash
 mvn -B -ntp -f message-cli/pom.xml org.codehaus.mojo:exec-maven-plugin:3.5.0:java -Dexec.mainClass=dev.learning.cli.Main
 ~~~
 
-Exec Maven Plugin dùng classpath của project/dependencies để chạy Java main. Dòng do **ứng dụng** in chính xác:
+The Exec Maven Plugin uses the project/dependencies classpath to run the Java main class. The exact line printed by the **application** is:
 
 ~~~text
 Hello, Maven from message-core
 ~~~
 
-Maven/Exec Plugin có thể in thêm log khác; dòng trên là stdout của `System.out.println` chứ không phải toàn bộ transcript của goal.
+Maven/Exec Plugin may print additional logs; the line above is the stdout of `System.out.println`, not the full goal transcript.
 
-**Điểm quan trọng:** consumer không hề chỉ định đường dẫn đến `message-core/target/`. Maven đã resolve thư viện qua repository theo GAV.
+**Key point:** the consumer never specifies a path to `message-core/target/`. Maven resolved the library via the repository by GAV.
 
-## 10. Chạy bằng java -cp để thấy artifact cục bộ
+## 10. Running with `java -cp` to observe the local artifact
 
-Nếu local repository vẫn ở đường dẫn mặc định và bạn đứng tại `install-local-lab`, có thể dùng Java launcher trực tiếp để chạy consumer:
+If the local repository is still at the default path and you are in `install-local-lab`, you can use the Java launcher directly to run the consumer:
 
 Linux/macOS:
 
@@ -561,73 +561,73 @@ Windows PowerShell:
 java -cp "message-cli\target\message-cli-1.0.0.jar;$HOME\.m2\repository\dev\learning\local\message-core\1.0.0\message-core-1.0.0.jar" dev.learning.cli.Main
 ~~~
 
-Output chính xác:
+Exact output:
 
 ~~~text
 Hello, Maven from message-core
 ~~~
 
-Phân biệt classpath separator: `:` trên Unix-like, `;` trên Windows.
+Distinguish the classpath separator: `:` on Unix-like systems, `;` on Windows.
 
-**Cảnh báo:** Với custom `<localRepository>`, lệnh cần dùng đường dẫn khác. Trong production, không nên viết script deploy phụ thuộc trực tiếp vào home Maven cache của developer; hãy tạo distribution/startup script hoặc executable packaging theo yêu cầu.
+**Warning:** With a custom `<localRepository>`, the command needs a different path. In production, do not write deployment scripts that directly depend on a developer's home Maven cache; create a distribution/startup script or executable packaging as required.
 
-### Vì sao không chạy java -jar consumer.jar?
+### Why not run `java -jar consumer.jar`?
 
-`message-cli` trong lab được đóng thành **plain JAR** và chưa cấu hình `Main-Class`. Ngoài ra, plain JAR **không tự nhúng** dependency `message-core`. Vì vậy:
+`message-cli` in the lab is packaged as a **plain JAR** and has no `Main-Class` configured. Furthermore, a plain JAR **does not embed** the `message-core` dependency. Therefore:
 
 ~~~bash
 java -jar message-cli/target/message-cli-1.0.0.jar
 ~~~
 
-không phải lệnh thực thi hợp lệ theo thiết kế hiện tại. Muốn dùng `java -jar`, cần manifest entry point và một chiến lược cung cấp runtime dependencies (các JAR cạnh nhau cùng manifest Class-Path, launcher script, Maven Shade Plugin hoặc packaging khác).
+is not a valid execution command under the current design. To use `java -jar`, you need a manifest entry point and a strategy for providing runtime dependencies (sibling JARs with manifest `Class-Path`, a launcher script, Maven Shade Plugin, or another packaging).
 
-**Maven install chỉ phục vụ resolution/local reuse, không biến main JAR thành fat JAR.**
+**Maven `install` only serves resolution and local reuse; it does not turn the main JAR into a fat JAR.**
 
-## 11. install được chứng minh bằng consumer khác, không phải bằng JAR trong target
+## 11. `install` is proven by another consumer, not by a JAR in `target`
 
-Một nhầm lẫn phổ biến là nghĩ:
+A common misconception is thinking:
 
-> “Tôi thấy `target/message-core-1.0.0.jar`, vậy project khác dùng được dependency rồi.”
+> “I see `target/message-core-1.0.0.jar`, so other projects can already use the dependency.”
 
-Điều đó **chưa đủ**.
+That is **not enough**.
 
-Maven có thể build JAR thành công ở `package`, nhưng GAV chưa xuất hiện trong local repository. Consumer resolve theo coordinates, không tự scan các thư mục `target` kế bên.
+Maven can build the JAR successfully at `package`, yet the GAV is not in the local repository. Consumers resolve by coordinates; they do not automatically scan neighboring `target` directories.
 
-Để chứng minh install:
+To prove `install`:
 
-1. Library có `pom.xml` xác định GAV.
-2. `mvn clean install` thành công.
-3. Local repository chứa **main artifact và POM** ở đường dẫn GAV.
-4. Project **độc lập** có dependency coordinates đúng.
-5. Maven consumer resolve, compile và test thành công.
-6. Dùng dependency tree hoặc diagnostic log khi cần để biết chính xác dependency đã chọn.
+1. The library has a `pom.xml` defining its GAV.
+2. `mvn clean install` succeeds.
+3. The local repository contains **the main artifact and POM** at the GAV path.
+4. An **independent** project has the right dependency coordinates.
+5. Maven on the consumer resolves, compiles, and tests successfully.
+6. Use dependency tree or diagnostic logs when needed to see the exact resolved dependency.
 
-Chỉ có project trong **cùng reactor** là ngoại lệ quan trọng: Maven Reactor có thể đáp ứng dependency từ sibling modules mà **chưa cần install**. Đó là lý do lab cố tình làm hai project độc lập.
+Only projects in the **same reactor** are an important exception: the Maven Reactor can satisfy dependencies from sibling modules without **needing to install first**. That is why the lab deliberately uses two independent projects.
 
-## 12. Xem dependency đã được resolve
+## 12. Inspecting the resolved dependency
 
-Chạy từ thư mục cha:
+Run from the parent directory:
 
 ~~~bash
 mvn -B -ntp -f message-cli/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -Dincludes=dev.learning.local
 ~~~
 
-Trích output dự kiến:
+Expected output excerpt:
 
 ~~~text
 dev.learning.local:message-cli:jar:1.0.0
 \- dev.learning.local:message-core:jar:1.0.0:compile
 ~~~
 
-Đây là **đoạn tree rút gọn**; output thực tế có thêm goal/report headers, các dependencies test và plugin version information.
+This is a **truncated tree excerpt**; actual output includes goal/report headers, test dependencies, and plugin version information.
 
-Lệnh này chứng minh Maven nhìn thấy `message-core` trong resolved dependency graph của consumer. Nếu muốn biết file cụ thể được dùng, xem debug output/CLI goal phù hợp với Maven Resolver, hoặc kiểm tra local repository của Maven session.
+This command proves Maven sees `message-core` in the consumer's resolved dependency graph. If you want to know the specific file used, inspect debug output/appropriate CLI goals for Maven Resolver, or check the Maven session's local repository.
 
-**Giới hạn:** dependency:tree không chứng minh main JAR được xây từ source commit mới nhất. Nó chỉ phản ánh graph đã resolve theo repository/session hiện hành.
+**Limitation:** `dependency:tree` does not prove the main JAR was built from the latest source commit. It only reflects the graph resolved for the current repository/session.
 
-## 13. Mối liên hệ giữa JAR và POM được install
+## 13. Relationship between the installed JAR and POM
 
-Maven Install Plugin lưu **POM project model** cùng artifact. Khi một consumer khai báo:
+The Maven Install Plugin saves the **POM project model** alongside the artifact. When a consumer declares:
 
 ~~~xml
 <dependency>
@@ -637,9 +637,9 @@ Maven Install Plugin lưu **POM project model** cùng artifact. Khi một consum
 </dependency>
 ~~~
 
-Maven cần artifact metadata để xác định packaging và các dependencies bắc cầu.
+Maven needs the artifact metadata to determine packaging and transitive dependencies.
 
-Giả sử một library khác khai báo:
+Suppose another library declares:
 
 ~~~xml
 <dependencies>
@@ -651,13 +651,13 @@ Giả sử một library khác khai báo:
 </dependencies>
 ~~~
 
-Đây là **đoạn minh họa**, không thuộc POM message-core trong lab. Nếu library này được install với POM phù hợp, consumer sẽ có thông tin để resolve Commons Lang như dependency bắc cầu theo Maven scope/optional/exclusions rules.
+This is an **illustrative snippet**, not part of the `message-core` POM in the lab. If this library is installed with a proper POM, consumers will have the information needed to resolve Commons Lang as a transitive dependency according to Maven scope/optional/exclusions rules.
 
-Nếu chỉ cung cấp binary JAR mà không có POM thật, consumer có thể thiếu thông tin các thư viện cần thiết. Chạy được một testcase đơn giản không bảo đảm mọi runtime classpath đúng.
+If you provide only a binary JAR without a real POM, consumers may lack information about required libraries. Passing a simple test case does not guarantee the entire runtime classpath is correct.
 
-### Parent POM có cần có trong repository không?
+### Does a parent POM need to exist in the repository?
 
-Khi POM đã install tham chiếu một parent:
+When an installed POM references a parent:
 
 ~~~xml
 <parent>
@@ -667,51 +667,51 @@ Khi POM đã install tham chiếu một parent:
 </parent>
 ~~~
 
-Consumer/Maven Resolver có thể cần parent model để tạo effective dependencies/metadata. Nếu parent POM chưa có trong repository có thể truy cập và `relativePath` local không áp dụng trong môi trường tiêu thụ, dependency resolution có thể lỗi.
+The consumer/Maven Resolver may need the parent model to build effective dependencies/metadata. If the parent POM is not yet in an accessible repository and local `relativePath` does not apply in the consumer environment, dependency resolution may fail.
 
-**Vì thế:** khi phát hành hoặc install artifact có parent POM riêng, cần bảo đảm **parent POM cũng được resolve được** (install/deploy parent theo quy trình phù hợp). Không chỉ copy child JAR.
+**Therefore:** when publishing or installing an artifact with a separate parent POM, ensure **the parent POM is also resolvable** (install/deploy the parent via the appropriate process). Do not copy only the child JAR.
 
-## 14. Khi packaging là pom: install cái gì?
+## 14. When packaging is `pom`: what gets installed?
 
-Một project aggregator/parent thường có:
+An aggregator/parent project typically has:
 
 ~~~xml
 <packaging>pom</packaging>
 ~~~
 
-Project này **không cần tạo main JAR**. Khi chạy:
+This project **does not need to produce a main JAR**. When running:
 
 ~~~bash
 mvn -N install
 ~~~
 
-từ một root aggregator POM trong multi-module repo, Maven có thể cài chính **POM artifact** của starting root vào local repository mà không build child modules.
+from a root aggregator POM in a multi-module repo, Maven can install just the **POM artifact** of the starting root into the local repository without building child modules.
 
-Ví dụ coordinates:
+For example, coordinates:
 
 ~~~text
 dev.example:build-parent:pom:1.0.0
 ~~~
 
-thì local repository sẽ có:
+result in the local repository containing:
 
 ~~~text
 ~/.m2/repository/dev/example/build-parent/1.0.0/build-parent-1.0.0.pom
 ~~~
 
-**Không diễn giải:** `-N install` ở root tự cài mọi child JAR; `-N` là non-recursive.
+**Do not interpret:** `-N install` at the root automatically installs all child JARs; `-N` means non-recursive.
 
-Với full multi-module build:
+With a full multi-module build:
 
 ~~~bash
 mvn clean install
 ~~~
 
-Maven chạy install phase trên những reactor projects được chọn, theo thứ tự build phù hợp. Khi root/children hợp lệ, root POM và child artifacts có thể cùng được install.
+Maven runs the `install` phase across the selected reactor projects in the appropriate build order. When root/children are valid, the root POM and child artifacts can all be installed together.
 
-## 15. Maven multi-module: khi nào không cần install trước?
+## 15. Multi-module Maven: when is pre-installing unnecessary?
 
-Trong một reactor:
+In a reactor:
 
 ~~~text
 multi-project/
@@ -719,31 +719,31 @@ multi-project/
 ├── library/
 │   └── pom.xml              (jar)
 └── app/
-    └── pom.xml              (jar, dependency library)
+    └── pom.xml              (jar, depends on library)
 ~~~
 
-Nếu root khai báo modules và app khai báo dependency library cùng coordinates/version phù hợp, chạy:
+If root declares modules and `app` declares the `library` dependency with matching coordinates/version, running:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-thường đủ để Maven resolve library qua **reactor**, ngay cả khi library chưa được install vào local repository.
+is normally sufficient for Maven to resolve `library` via the **reactor**, even when `library` has not been installed into the local repository.
 
-Maven sắp thứ tự library trước app. Điều này khác bài lab độc lập ở mục 7, nơi consumer không tham gia cùng reactor với library.
+Maven orders `library` before `app`. This differs from the independent lab in section 7, where the consumer does not participate in the same reactor as the library.
 
-### Vì sao vẫn cần install?
+### Why is `install` still needed?
 
-- Khi muốn **project độc lập ngoài reactor** resolve thư viện.
-- Khi cần parent POM trong local repository để project khác kế thừa.
-- Khi có một tool/build process riêng tiêu thụ Maven coordinates từ repository.
-- Khi chuẩn bị artifacts cho những bước tiếp theo nhưng vẫn ở cùng môi trường phát triển.
+- When you want an **independent project outside the reactor** to resolve the library.
+- When a parent POM is needed in the local repository for another project to inherit from.
+- When a separate tool/build process consumes Maven coordinates from the repository.
+- When preparing artifacts for subsequent steps within the same development environment.
 
-Trong CI monorepo, `-pl :app -am verify` thường tốt hơn việc install siblings thủ công từng cái để tránh dùng library bản cũ. `install` không thay thế thiết kế reactor dependency graph.
+In monorepo CI, `-pl :app -am verify` is often better than manually installing siblings one by one to avoid using a stale library build. `install` is no substitute for proper reactor dependency graph design.
 
-## 16. installAtEnd: tránh partial local installs trong reactor
+## 16. `installAtEnd`: avoiding partial local installs in a reactor
 
-Maven Install Plugin 3.1.4 có tham số `installAtEnd`:
+Maven Install Plugin 3.1.4 provides the `installAtEnd` parameter:
 
 ~~~xml
 <plugin>
@@ -756,128 +756,128 @@ Maven Install Plugin 3.1.4 có tham số `installAtEnd`:
 </plugin>
 ~~~
 
-Đây là **đoạn plugin configuration minh họa**, không phải POM độc lập. Khi được áp dụng đúng trong multi-module build, plugin có thể hoãn việc cài các artifacts cho đến cuối reactor; nếu một project fail, mục tiêu là tránh các project đã build thành công sớm bị cài một phần.
+This is an **illustrative plugin configuration snippet**, not a standalone POM. When applied properly in a multi-module build, the plugin can defer installing artifacts until the end of the reactor; if a project fails, the goal is to avoid partially installing projects that built successfully earlier.
 
-Lưu ý:
+Notes:
 
-- Tài liệu plugin mô tả tính năng này là **experimental**.
-- Mặc định `installAtEnd=false`, nên có thể thấy một vài modules đã được install trước khi một module sau fail.
-- `installAtEnd` không tự tạo transaction ACID hoặc rollback mọi filesystem modification ở repository theo mọi tình huống.
-- Nếu CI yêu cầu atomic publish cho team, cần thiết kế remote repository/staging/release riêng; không coi local cache là bản phân phối chính thức.
+- The plugin documentation describes this feature as **experimental**.
+- By default `installAtEnd=false`, so some modules may already be installed before a later module fails.
+- `installAtEnd` does not create an ACID transaction or roll back all filesystem modifications in the repository in every scenario.
+- If CI requires atomic publishing for a team, design a separate remote repository/staging/release workflow; do not treat the local cache as an official distribution channel.
 
-## 17. Bỏ qua bước install có chủ đích
+## 17. Intentionally skipping the `install` step
 
-Plugin có option:
+The plugin has the option:
 
 ~~~bash
 mvn -B -ntp install -Dmaven.install.skip=true
 ~~~
 
-Khi `maven.install.skip=true` được plugin nhận, goal install có thể bỏ qua việc cài artifact. Những phase trước như compile/test/package **vẫn có thể đã chạy**.
+When `maven.install.skip=true` is recognized by the plugin, the `install` goal can skip installing the artifact. Preceding phases such as compile/test/package **may still have run**.
 
-Điều này hữu ích trong một số workflow kiểm thử, nhưng trong lab, nếu bạn dùng cờ skip thì consumer project không nên kỳ vọng artifact mới xuất hiện trong local repository.
+This is useful in some testing workflows, but in the lab, if you use the skip flag, the consumer project should not expect a new artifact to appear in the local repository.
 
-**Cảnh báo CI:** Một pipeline in `BUILD SUCCESS` sau lệnh có skip-install có thể chưa cài artifact. Hãy đọc install goal log và xác nhận đúng file ở local repository.
+**CI warning:** A pipeline printing `BUILD SUCCESS` after a command with skip-install may not have installed the artifact. Read the install goal log and verify the exact files in the local repository.
 
-Không dùng skip-install để che lỗi thiếu main artifact hoặc thiết kế packaging sai.
+Do not use skip-install to mask missing main artifact errors or broken packaging design.
 
-## 18. install không đẩy artifact lên remote repository
+## 18. `install` does not push artifacts to a remote repository
 
-So sánh chính xác:
+Exact comparison:
 
-| Hoạt động | Local repository | Remote repository |
+| Operation | Local repository | Remote repository |
 | --- | --- | --- |
-| `mvn package` | Không bắt buộc cài project artifact | Không tự upload |
-| `mvn install` | Cài project artifacts/POM | Không tự upload |
-| `mvn deploy` | Thường chạy cả các phase trước, gồm install, theo lifecycle | Cố gắng upload artifact/POM lên remote theo cấu hình deploy |
-| `mvn install:install-file` | Cài một external artifact | Không tự upload |
-| `mvn deploy:deploy-file` | Có thể có hoạt động local theo goal/runtime | Upload external artifact tới remote được chỉ định |
+| `mvn package` | Does not necessarily install project artifact | Does not auto-upload |
+| `mvn install` | Installs project artifacts/POM | Does not auto-upload |
+| `mvn deploy` | Usually runs preceding phases, including install, per lifecycle | Attempts to upload artifact/POM to remote per deploy configuration |
+| `mvn install:install-file` | Installs an external artifact | Does not auto-upload |
+| `mvn deploy:deploy-file` | May have local activity depending on goal/runtime | Uploads external artifact to specified remote |
 
-Remote deploy cần cấu hình tương ứng (ví dụ `distributionManagement`, Maven Deploy Plugin, repository URL và credential mapping trong `settings.xml`).
+Remote deploy requires corresponding configuration (such as `distributionManagement`, Maven Deploy Plugin, repository URL, and credential mapping in `settings.xml`).
 
-**Không được suy luận rằng đồng đội có thể tải dependency chỉ vì bạn đã chạy `mvn install` trên laptop.** Local repo thường thuộc người dùng/máy hoặc runner cụ thể.
+**Do not infer that teammates can download a dependency just because you ran `mvn install` on your laptop.** The local repo belongs to a specific user/machine or runner.
 
-Nếu team cần chia sẻ một version, dùng internal Maven repository được quản lý hoặc quy trình release/deploy hợp lệ.
+If a team needs to share a version, use a managed internal Maven repository or a proper release/deploy workflow.
 
-## 19. Cài JAR được tạo ngoài Maven: install:install-file
+## 19. Installing a JAR created outside Maven: `install:install-file`
 
-Đôi khi bạn có một JAR không được tạo trong Maven project: thư viện nội bộ cũ hoặc binary vendor chỉ được phân phối qua file. Maven Install Plugin có goal:
+Sometimes you have a JAR not created in a Maven project: a legacy internal library or a vendor binary distributed only as a file. The Maven Install Plugin provides the goal:
 
 ~~~text
 install:install-file
 ~~~
 
-Đây là **goal khác** với lifecycle `install:install`. Nó được thiết kế để install một file có sẵn vào local repository.
+This is a **different goal** from the lifecycle `install:install`. It is designed to install an existing file into the local repository.
 
-### Ví dụ dùng coordinates từ CLI
+### Example using coordinates from the CLI
 
-Giả sử có file thật:
+Suppose an actual file exists:
 
 ~~~text
 artifacts/vendor-utils-1.0.jar
 ~~~
 
-và bạn chọn coordinates nội bộ:
+and you choose internal coordinates:
 
 ~~~text
 dev.vendor:vendor-utils:1.0.0
 ~~~
 
-Từ working directory có file đó, gọi:
+From the working directory containing that file, invoke:
 
 ~~~bash
 mvn org.apache.maven.plugins:maven-install-plugin:3.1.4:install-file -Dfile=artifacts/vendor-utils-1.0.jar -DgroupId=dev.vendor -DartifactId=vendor-utils -Dversion=1.0.0 -Dpackaging=jar -DgeneratePom=true
 ~~~
 
-Đây là **lệnh mẫu có điều kiện**: phải có file `artifacts/vendor-utils-1.0.jar` thật. Trong bài lab Java 17 ở mục 7, chúng ta không tạo file vendor này, nên lệnh không thuộc quy trình build runnable chính.
+This is a **conditional sample command**: the file `artifacts/vendor-utils-1.0.jar` must actually exist. In the Java 17 lab in section 7, we do not create this vendor file, so this command is not part of the main runnable build process.
 
-Nếu không có POM thật, `generatePom=true` tạo một POM tối thiểu; nó **không thể tự suy ra đầy đủ** các third-party dependencies mà binary JAR cần.
+Without a real POM, `generatePom=true` creates a minimal POM; it **cannot automatically infer all third-party dependencies** that the binary JAR requires.
 
-### Khi vendor cung cấp POM
+### When the vendor provides a POM
 
-Nếu có:
+If you have:
 
 ~~~text
 artifacts/vendor-utils-1.0.jar
 artifacts/vendor-utils.pom
 ~~~
 
-nên dùng:
+you should use:
 
 ~~~bash
 mvn org.apache.maven.plugins:maven-install-plugin:3.1.4:install-file -Dfile=artifacts/vendor-utils-1.0.jar -DpomFile=artifacts/vendor-utils.pom
 ~~~
 
-Goal lấy coordinates và metadata từ POM khi hợp lệ. Đây là lựa chọn tốt hơn so với tự tạo minimal POM nếu vendor POM mô tả chính xác dependency graph.
+The goal reads coordinates and metadata from the POM when valid. This is a better choice than generating a minimal POM if the vendor POM accurately describes the dependency graph.
 
-### Tránh nhầm lẫn
+### Avoiding confusion
 
-- `install:install`: được gọi cho Maven **project artifact** sau lifecycle packaging.
-- `install:install-file`: cài **file bên ngoài** vào repository theo coordinates/POM.
-- Không nên chạy `install-file` trên output JAR của một Maven project bình thường nếu có thể chạy `mvn install`: goal project install giữ quan hệ artifact/POM/attached artifacts thống nhất hơn.
-- Không tự dựng một POM giả có dependency sai để làm Maven hết báo lỗi; consumer có thể gặp runtime failures.
+- `install:install`: invoked for a Maven **project artifact** after lifecycle packaging.
+- `install:install-file`: installs an **external file** into the repository using coordinates/POM.
+- You should not run `install-file` on the output JAR of a normal Maven project if you can run `mvn install`: the project `install` goal keeps artifact/POM/attached artifacts relationships more consistent.
+- Do not fabricate a fake POM with wrong dependencies just to silence Maven errors; consumers may encounter runtime failures.
 
-## 20. Nếu install-file cần kho cục bộ riêng
+## 20. When `install-file` needs a separate local repository
 
-Install Plugin hỗ trợ parameter `localRepositoryPath` cho `install-file`. Ví dụ:
+The Install Plugin supports the `localRepositoryPath` parameter for `install-file`. For example:
 
 ~~~bash
 mvn org.apache.maven.plugins:maven-install-plugin:3.1.4:install-file -Dfile=artifacts/vendor-utils-1.0.jar -DgroupId=dev.vendor -DartifactId=vendor-utils -Dversion=1.0.0 -Dpackaging=jar -DlocalRepositoryPath=/tmp/maven-vendor-cache
 ~~~
 
-Đây là ví dụ **Unix-like** và cũng yêu cầu vendor file thật. Option này điều khiển location **cho goal install-file**. Nếu project tiêu thụ lại dùng local repository khác, artifact mới cài có thể không được tìm thấy.
+This is a **Unix-like** example and also requires a real vendor file. This option controls the location **for the `install-file` goal**. If the consuming project uses a different local repository, the newly installed artifact may not be found.
 
-Khi muốn **toàn Maven invocation** dùng một local repository độc lập, dùng:
+When you want an **entire Maven invocation** to use an independent local repository, use:
 
 ~~~bash
 mvn -Dmaven.repo.local=/tmp/maven-lab-repository clean install
 ~~~
 
-Đường dẫn thực tế phải là path ghi được và phù hợp OS. Trong CI, việc cô lập repository giúp xác nhận project không vô tình dùng artifact cũ từ developer cache; lần đầu vẫn cần resolve plugins/dependencies từ remote nếu chưa cached.
+The actual path must be writable and OS-appropriate. In CI, isolating the repository helps verify the project does not accidentally use stale artifacts from a developer cache; on the first run it will still need to resolve plugins/dependencies from remote if not yet cached.
 
-## 21. Tùy chỉnh local repository qua settings.xml
+## 21. Customizing the local repository via `settings.xml`
 
-Maven Settings có thể định nghĩa:
+Maven Settings can define:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -885,45 +885,45 @@ Maven Settings có thể định nghĩa:
 </settings>
 ~~~
 
-Đây là **cấu hình minh họa** cho một môi trường Unix-like; đường dẫn phải tồn tại/ghi được hoặc Maven phải có khả năng tạo ra nó. File cấu hình người dùng thường ở:
+This is an **illustrative configuration** for a Unix-like environment; the path must exist/be writable or Maven must be able to create it. The user configuration file is typically at:
 
 ~~~text
 ~/.m2/settings.xml
 ~~~
 
-Ngoài ra, Maven có thể dùng global settings và cho phép lựa chọn settings file khác:
+Additionally, Maven can use global settings and allows selecting a different settings file:
 
 ~~~bash
 mvn -s path/to/settings.xml clean install
 ~~~
 
-Trong quá trình chẩn đoán, dùng Maven Help Plugin để xem effective settings, ví dụ:
+During diagnosis, use the Maven Help Plugin to inspect effective settings, for example:
 
 ~~~bash
 mvn -B -ntp -f message-core/pom.xml help:effective-settings
 ~~~
 
-**Cẩn thận:** settings có thể chứa thông tin server credentials hoặc thông tin nội bộ. Không đăng toàn bộ effective settings lên issue công khai; nếu cần chia sẻ, phải redact secrets/tokens/URL nhạy cảm.
+**Caution:** settings may contain server credentials or internal details. Do not post full effective settings on public issues; if sharing is necessary, redact secrets/tokens/sensitive URLs.
 
-### CLI override cho một lần build
+### CLI override for a single build
 
 ~~~bash
 mvn -B -ntp -Dmaven.repo.local=/tmp/isolated-m2 -f message-core/pom.xml clean install
 ~~~
 
-Nếu consumer chạy lại với default repository `~/.m2/repository`, nó sẽ **không tự biết** artifact đã được cài ở `/tmp/isolated-m2`.
+If the consumer runs again with the default repository `~/.m2/repository`, it will **not automatically know** the artifact was installed at `/tmp/isolated-m2`.
 
-Do đó consumer phải dùng cùng option:
+Therefore, the consumer must use the same option:
 
 ~~~bash
 mvn -B -ntp -Dmaven.repo.local=/tmp/isolated-m2 -f message-cli/pom.xml clean verify
 ~~~
 
-**Bài học:** Khi debug “tôi đã install nhưng Maven vẫn không thấy”, phải xác định chính xác local repository của **cả build tạo artifact và build tiêu thụ**.
+**Lesson:** When debugging “I installed it but Maven still can't find it,” identify the exact local repository of **both the producer build and the consumer build**.
 
-## 22. Kiểm tra local repository bằng filesystem
+## 22. Checking the local repository via the filesystem
 
-Khi dùng repository mặc định, có thể kiểm tra file bằng hệ điều hành:
+When using the default repository, you can inspect files via the OS:
 
 Linux/macOS:
 
@@ -937,39 +937,39 @@ Windows PowerShell:
 Get-ChildItem "$HOME\.m2\repository\dev\learning\local\message-core\1.0.0"
 ~~~
 
-Kỳ vọng có ít nhất:
+Expect at least:
 
 ~~~text
 message-core-1.0.0.jar
 message-core-1.0.0.pom
 ~~~
 
-Đây là hai file cốt lõi; các metadata files bổ sung không phải lỗi.
+These are the two core files; additional metadata files are not an error.
 
-Bạn có thể đọc POM đã install để kiểm tra đúng coordinates và dependency declarations. Không tự chỉnh trực tiếp POM trong local repository để “vá” một build; thay POM gốc rồi `install` lại hoặc phát hành một version được kiểm soát.
+You can read the installed POM to verify the coordinates and dependency declarations. Do not manually edit the POM in the local repository to “patch” a build; change the source POM and re-`install` or publish a controlled version.
 
-### Xác minh cùng một version
+### Verifying the exact same version
 
-Nếu `message-core-1.0.0.jar` trong repository khác với `message-core/target/message-core-1.0.0.jar` ở local build, có thể build/install vào repository khác, build thất bại trước phase install hoặc artifact được cài từ lần trước.
+If `message-core-1.0.0.jar` in the repository differs from `message-core/target/message-core-1.0.0.jar` in the local build, perhaps the build/install went to a different repository, the build failed before the `install` phase, or the artifact was installed from an earlier run.
 
-So sánh checksum là một bước hỗ trợ, ví dụ Linux:
+Comparing checksums is a helpful step, e.g., on Linux:
 
 ~~~bash
 sha256sum message-core/target/message-core-1.0.0.jar
 sha256sum "$HOME/.m2/repository/dev/learning/local/message-core/1.0.0/message-core-1.0.0.jar"
 ~~~
 
-Nếu nội dung bằng nhau, SHA-256 bằng nhau. Nhưng checksum không thay thế thông tin build provenance; file có thể thuộc source revision nào đó mà không có metadata xác minh thêm.
+If the contents are identical, the SHA-256 hashes match. However, checksums do not replace build provenance; a file can belong to some source revision without further verification metadata.
 
-## 23. Version không đúng khiến artifact “biến mất”
+## 23. Wrong version makes the artifact “disappear”
 
-Library được cài theo:
+The library is installed as:
 
 ~~~text
 dev.learning.local:message-core:1.0.0
 ~~~
 
-Nhưng consumer khai báo:
+But the consumer declares:
 
 ~~~xml
 <dependency>
@@ -979,42 +979,42 @@ Nhưng consumer khai báo:
 </dependency>
 ~~~
 
-thì Maven sẽ tìm **version 1.0.1**, không tự dùng `1.0.0` chỉ vì tên artifact gần giống.
+Then Maven will look for **version 1.0.1**, and will not automatically use `1.0.0` just because the artifact name looks similar.
 
-Cần kiểm tra đủ:
+Verify all of the following:
 
-- `groupId` chính xác, kể cả dấu chấm.
-- `artifactId` chính xác, kể cả dấu gạch nối.
-- `version` chính xác.
-- `type/packaging` phù hợp.
-- `classifier` khi được khai báo.
-- Local/remote repository đang được dùng.
+- Exact `groupId`, including dots.
+- Exact `artifactId`, including hyphens.
+- Exact `version`.
+- Appropriate `type/packaging`.
+- `classifier` when declared.
+- The local/remote repository being used.
 
-**Đừng sửa bằng cách đổi filename JAR trong repository** nhưng không đổi POM/coordinates. Hãy nhất quán version trong producer và consumer.
+**Do not fix this by renaming the JAR filename in the repository** without changing the POM/coordinates. Keep versions consistent between producer and consumer.
 
-## 24. SNAPSHOT so với release version
+## 24. SNAPSHOT vs. release version
 
-Trong quá trình phát triển, version có thể là:
+During development, the version may be:
 
 ~~~xml
 <version>1.0.1-SNAPSHOT</version>
 ~~~
 
-`-SNAPSHOT` biểu thị một version đang phát triển, có thể thay đổi qua các lần build/install. Maven local repository lưu artifacts và metadata SNAPSHOT theo quy tắc resolver/repository type.
+`-SNAPSHOT` denotes a version under development that can change across builds/installs. The Maven local repository stores SNAPSHOT artifacts and metadata according to resolver/repository-type rules.
 
-Một vài quy tắc:
+A few rules:
 
-- Chạy `install` nhiều lần cùng `1.0.1-SNAPSHOT` có thể cập nhật local snapshot artifact.
-- Với release version như `1.0.0`, build lại cùng GAV rồi install lên local repo có thể **thay thế** artifact cục bộ; điều này không phải release management đáng tin cậy cho team.
-- Không nên tái sử dụng release GAV để đại diện những binaries khác nhau trong môi trường chia sẻ.
-- Nếu consumer chạy với local artifact stale, build outcome có thể khác máy/CI dù POM ghi cùng version.
-- `-U` liên quan chính sách kiểm tra cập nhật snapshot/remote metadata, **không phải lệnh “cài lại project”**. Nếu producer source đổi, hãy build/install producer đúng cách hoặc build cùng reactor.
+- Running `install` multiple times with `1.0.1-SNAPSHOT` can update the local snapshot artifact.
+- With a release version like `1.0.0`, rebuilding with the same GAV and installing to the local repo can **replace** the local artifact; this is not reliable release management for a team.
+- Do not reuse a release GAV to represent different binaries in shared environments.
+- If a consumer runs with a stale local artifact, build outcomes can differ between machines/CI even when POMs specify the same version.
+- `-U` relates to the policy for checking snapshot/remote metadata updates, **not a command to “reinstall the project”**. If producer sources change, build/install the producer properly or build in the same reactor.
 
-Khi project có nhiều developer, thông thường nên có internal remote repository để công bố snapshots/releases theo chính sách, thay vì mỗi người chia sẻ thư mục `.m2` cá nhân.
+When a project has multiple developers, there should normally be an internal remote repository to publish snapshots/releases by policy, rather than everyone sharing personal `.m2` directories.
 
-## 25. install và attached artifacts: sources, javadoc, classifier
+## 25. `install` and attached artifacts: sources, javadoc, classifier
 
-Maven project có thể tạo thêm artifacts gắn classifier:
+A Maven project can produce additional artifacts with classifiers:
 
 ~~~text
 message-core-1.0.0.jar
@@ -1022,11 +1022,11 @@ message-core-1.0.0-sources.jar
 message-core-1.0.0-javadoc.jar
 ~~~
 
-Những attached artifacts thường được tạo bởi Maven Source/Javadoc Plugins và **được attach vào project** trong lifecycle. Khi install phase chạy, Maven Install Plugin có thể cài cả main artifact, POM và attached artifacts.
+These attached artifacts are typically created by Maven Source/Javadoc Plugins and **attached to the project** during the lifecycle. When the `install` phase runs, the Maven Install Plugin can install the main artifact, POM, and attached artifacts.
 
-**Không phải cứ chạy install là chắc chắn có sources.jar hoặc javadoc.jar.** Phải cấu hình các plugin/executions tạo và attach chúng trước phase install.
+**Running `install` does not guarantee `sources.jar` or `javadoc.jar` will exist.** You must configure the plugins/executions that generate and attach them before the `install` phase.
 
-Consumer muốn dùng source JAR để IDE hiển thị source code, không phải thay classpath runtime:
+A consumer wanting to use the source JAR so an IDE can display source code does not change the runtime classpath:
 
 ~~~xml
 <dependency>
@@ -1036,29 +1036,29 @@ Consumer muốn dùng source JAR để IDE hiển thị source code, không ph�
 </dependency>
 ~~~
 
-Maven/IDE vẫn dùng main JAR cho bytecode, và có thể tải classifier `sources`/`javadoc` khi artifacts ấy tồn tại.
+Maven/IDEs still use the main JAR for bytecode, and can download `sources`/`javadoc` classifiers when those artifacts exist.
 
-Nếu artifact sử dụng classifier `tests`, `all` hoặc `exec`, consumer phải khai báo đúng classifier/type nếu muốn resolve artifact đó. Đừng mặc định thư viện dưới classifier có layout như main JAR.
+If an artifact uses a `tests`, `all`, or `exec` classifier, the consumer must declare the exact classifier/type to resolve that artifact. Do not assume a classified artifact has the same layout as the main JAR.
 
-## 26. Dependency scopes và POM được install
+## 26. Dependency scopes and the installed POM
 
-Khi install POM, các dependency declarations giữ những scopes đã khai báo:
+When installing the POM, dependency declarations preserve their declared scopes:
 
-- `compile`: API/library cần cho compilation và thường runtime.
-- `runtime`: chỉ cần lúc chạy nhưng không nhất thiết compile.
-- `provided`: môi trường dự kiến cung cấp ở runtime, thường không transitive như compile.
-- `test`: chỉ áp dụng test của chính project theo Maven rules.
-- `optional`: yêu cầu consumer quyết định có khai báo dependency ấy trực tiếp không.
+- `compile`: API/library needed for compilation and usually runtime.
+- `runtime`: needed only at runtime, not necessarily for compile.
+- `provided`: expected to be provided by the environment at runtime, usually not transitive like `compile`.
+- `test`: applies only to the project's own tests per Maven rules.
+- `optional`: requires consumers to decide whether to declare that dependency directly.
 
-Maven Resolver quyết định transitivity dựa vào POM, dependency graph, scopes, exclusions và dependencyManagement. Không phải mọi dependency từng tải khi build producer đều được “kèm” sang consumer.
+Maven Resolver determines transitivity based on the POM, dependency graph, scopes, exclusions, and `dependencyManagement`. Not every dependency downloaded while building the producer is “bundled along” to the consumer.
 
-Trong lab, JUnit có `<scope>test</scope>` nên consumer **không tự nhận** JUnit chỉ vì message-core được install; consumer khai báo JUnit riêng để chạy `MainTest`.
+In the lab, JUnit has `<scope>test</scope>`, so the consumer **does not automatically receive** JUnit just because `message-core` was installed; the consumer declares JUnit separately to run `MainTest`.
 
-**Local repository chứa binary và metadata, không thay thế quy tắc transitivity của Maven.**
+**The local repository stores binaries and metadata; it does not replace Maven's transitivity rules.**
 
-## 27. Tại sao không nên dùng system scope?
+## 27. Why shouldn't you use `system` scope?
 
-Một đoạn cấu hình không nên dùng cho lab:
+A configuration snippet you should not use for the lab:
 
 ~~~xml
 <dependency>
@@ -1070,262 +1070,262 @@ Một đoạn cấu hình không nên dùng cho lab:
 </dependency>
 ~~~
 
-Đây là **phản ví dụ**, không phải cấu hình khuyến nghị.
+This is an **anti-example**, not a recommended configuration.
 
-Nhược điểm:
+Drawbacks:
 
-- Phụ thuộc filesystem path của một máy.
-- Không dùng Maven repository metadata/normal resolution.
-- Khó tái lập trên CI/Windows/team.
-- POM consumer không nói đúng cách library được quản lý/phát hành.
-- Không giải quyết đầy đủ transitive dependencies.
+- Depends on a single machine's filesystem path.
+- Bypasses Maven repository metadata and normal resolution.
+- Hard to reproduce on CI/Windows/teams.
+- Consumer POM does not accurately state how the library is managed/published.
+- Does not properly resolve transitive dependencies.
 
-Cách đúng trong trường hợp producer là Maven project: chạy `mvn install` ở producer, khai báo dependency coordinates thông thường ở consumer, hoặc build cả hai trong một reactor.
+The proper approach when the producer is a Maven project: run `mvn install` on the producer, declare normal dependency coordinates in the consumer, or build both in a single reactor.
 
-## 28. Khi nào phải dùng install:install-file thay cho install?
+## 28. When should you use `install:install-file` instead of `install`?
 
-| Tình huống | Cách làm |
+| Situation | Approach |
 | --- | --- |
-| Project Maven có POM và lifecycle chuẩn | `mvn clean install` |
-| JAR vendor được tạo ngoài Maven, không có POM | `install:install-file` cùng GAV và POM tối thiểu có kiểm soát |
-| JAR vendor có POM chính xác | `install:install-file -DpomFile=...` |
-| Cần build hai modules có source chung | Reactor `mvn -pl ... -am verify/install` |
-| Cần chia sẻ JAR cho đồng đội | Deploy lên remote repository, không chỉ local install |
-| Cần tạo executable CLI một file | Packaging/manifest/dependency distribution; install không tự giải quyết |
-| Cần kiểm tra transitive deps | POM có dependency metadata đúng và `dependency:tree` |
+| Maven project with standard POM and lifecycle | `mvn clean install` |
+| Vendor JAR built outside Maven, no POM | `install:install-file` with GAV and controlled minimal POM |
+| Vendor JAR with an accurate POM | `install:install-file -DpomFile=...` |
+| Need to build two modules with shared source | Reactor `mvn -pl ... -am verify/install` |
+| Need to share JAR with teammates | Deploy to a remote repository, not just local install |
+| Need to create a single-file executable CLI | Packaging/manifest/dependency distribution; `install` does not solve this |
+| Need to verify transitive deps | POM with accurate dependency metadata and `dependency:tree` |
 
-**Lưu ý:** Một số JAR do Maven tạo chứa embedded POM dưới `META-INF/maven/...`. Phiên bản Install Plugin và options có thể lấy metadata ấy cho `install-file` khi thích hợp. Tuy nhiên với một project Maven đầy đủ, dùng `mvn install` vẫn đơn giản và ít rủi ro POM lệch hơn.
+**Note:** Some JARs created by Maven contain an embedded POM under `META-INF/maven/...`. Depending on the Install Plugin version and options, `install-file` can extract that metadata when appropriate. However, for a full Maven project, using `mvn install` remains simpler with less risk of POM drift.
 
-## 29. Những lỗi phổ biến và cách xử lý
+## 29. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/sửa |
+| Symptom | Possible cause | How to check/fix |
 | --- | --- | --- |
-| `message-cli` báo Could not find artifact | Library chưa install, GAV sai hoặc repo khác | Đối chiếu producer POM, consumer POM, local repo path |
-| `message-core.jar` tồn tại ở target nhưng consumer fail | Chỉ package, chưa install | Chạy producer `clean install` |
-| Consumer vẫn dùng code/library cũ | Local repo có artifact GAV cũ | Rebuild/install producer, so checksum và GAV |
-| File JAR có nhưng POM thiếu | Install thủ công/corrupt repository | Dùng Install Plugin và POM đúng, không chép tay |
-| Parent POM could not be resolved | Parent chưa có trong repository của consumer | Install/deploy parent hoặc sửa parent resolution |
-| Offline build không tìm được plugin | `-o` nhưng plugin/dependency chưa cached | Populate cache từ kho hợp lệ trước |
-| `mvn install` báo success nhưng không có artifact như mong đợi | Skip install, packaging pom, classifier hoặc repo khác | Xem plugin logs, `maven.install.skip`, POM packaging |
-| Chạy `install:install` trực tiếp báo missing main artifact | Chưa qua package phase | Dùng lifecycle `mvn install` thay vì chỉ goal |
-| `install-file` tạo POM nhưng consumer lỗi runtime | Minimal POM không mô tả transitive dependencies | Dùng vendor POM thật hoặc bổ sung metadata phù hợp |
-| Maven không ghi được repository | File permission, disk full, security software | Xem đường dẫn/ownership/quota thực tế, không tự đoán |
-| Artifact có classifier nhưng dependency không thấy | Consumer đang yêu cầu main artifact | Khai báo classifier/type đúng |
-| CI khác local | Different JDK/Maven/settings/local cache | Pin toolchain, log Maven version, isolate local repo |
-| Rebuild release version nhưng consumer khác máy vẫn cũ | Local install không publish remote | Đổi version và deploy chính thức |
-| `-N install` chỉ có parent POM | Non-recursive bỏ children | Chạy full reactor install nếu cần child artifacts |
-| JAR resolve được nhưng Java launcher lỗi | Runtime classpath thiếu dependency | Dùng classpath/distribution phù hợp, không đổ lỗi install |
-| Dependency tree hiển thị version ngoài ý muốn | Dependency mediation/management | Xem tree, effective POM và exclusions |
+| `message-cli` reports Could not find artifact | Library not installed, wrong GAV, or different repo | Compare producer POM, consumer POM, local repo path |
+| `message-core.jar` exists in `target` but consumer fails | Only ran `package`, not `install` | Run producer `clean install` |
+| Consumer still uses old code/library | Local repo has an old artifact with the same GAV | Rebuild/install producer, compare checksum and GAV |
+| JAR file exists but POM is missing | Manual install / corrupted repository | Use Install Plugin and proper POM, do not copy manually |
+| Parent POM could not be resolved | Parent not yet in consumer's repository | Install/deploy parent or fix parent resolution |
+| Offline build cannot find plugin | `-o` used but plugin/dependency not cached yet | Populate cache from a valid repo first |
+| `mvn install` reports success but expected artifact is missing | Install skipped, `pom` packaging, classifier, or different repo | Check plugin logs, `maven.install.skip`, POM packaging |
+| Running `install:install` directly reports missing main artifact | Did not run `package` phase first | Use lifecycle `mvn install` instead of goal alone |
+| `install-file` generates POM but consumer fails at runtime | Minimal POM does not describe transitive dependencies | Use real vendor POM or add appropriate metadata |
+| Maven cannot write to repository | File permissions, full disk, security software | Check actual path/ownership/quota, do not guess |
+| Artifact has a classifier but dependency doesn't see it | Consumer is requesting the main artifact | Declare the proper classifier/type |
+| CI differs from local | Different JDK/Maven/settings/local cache | Pin toolchain, log Maven version, isolate local repo |
+| Rebuilt release version but consumer on another machine still gets old one | Local install does not publish remotely | Change version and officially deploy |
+| `-N install` produces only parent POM | Non-recursive skips children | Run full reactor install if child artifacts are needed |
+| JAR resolves but Java launcher fails | Runtime classpath missing dependency | Use proper classpath/distribution, do not blame `install` |
+| Dependency tree displays unexpected version | Dependency mediation/management | Inspect tree, effective POM, and exclusions |
 
-## 30. Quy trình chẩn đoán “đã install nhưng không thấy”
+## 30. Diagnostic workflow for “installed it, but Maven can't find it”
 
-Khi gặp lỗi:
+When encountering the error:
 
 ~~~text
 Could not find artifact dev.learning.local:message-core:jar:1.0.0
 ~~~
 
-làm theo thứ tự:
+follow these steps in order:
 
-1. Kiểm tra producer: `message-core/pom.xml` có đúng groupId/artifactId/version/packaging không?
-2. Xem lệnh producer đã chạy tới phase `install` chưa, hay dừng ở `package`/`verify`?
-3. Xem build log có `install:install` và dòng “Installing ... to ...” hay skip/fail?
-4. Xác định local repo thật của producer: default path, `settings.xml` hay `-Dmaven.repo.local`?
-5. Tìm cả `message-core-1.0.0.jar` **và** `message-core-1.0.0.pom` ở GAV path.
-6. Xác định local repo của **consumer**, so có trùng producer repo không.
-7. Kiểm tra dependency coordinates và classifier/type của consumer.
-8. Nếu project đang offline, xác nhận cả plugins và transitive dependencies đã cached.
-9. Chạy `dependency:tree` trên consumer để thấy graph sau resolution.
-10. Nếu library có parent POM riêng, bảo đảm parent resolvable.
-11. Nếu local artifact nghi stale, build producer sạch, install lại đúng GAV rồi so JAR checksum.
-12. Nếu CI cần isolation, dùng một local repository riêng cho lab thay vì chỉnh repository toàn máy.
+1. Check the producer: does `message-core/pom.xml` have the right `groupId`/`artifactId`/`version`/`packaging`?
+2. Check whether the producer command ran up to the `install` phase, or stopped at `package`/`verify`?
+3. Check the build log for `install:install` and “Installing ... to ...” lines or skip/fail messages?
+4. Determine the producer's actual local repo: default path, `settings.xml`, or `-Dmaven.repo.local`?
+5. Look for both `message-core-1.0.0.jar` **and** `message-core-1.0.0.pom` at the GAV path.
+6. Determine the **consumer's** local repo, and compare whether it matches the producer repo.
+7. Check the consumer's dependency coordinates and classifier/type.
+8. If the project is offline, verify both plugins and transitive dependencies are cached.
+9. Run `dependency:tree` on the consumer to see the resolved graph.
+10. If the library has a separate parent POM, ensure the parent is resolvable.
+11. If the local artifact is suspected stale, clean build the producer, reinstall with the right GAV, and compare JAR checksums.
+12. If CI requires isolation, use a dedicated local repository for the lab rather than modifying the machine-wide repository.
 
-**Không xóa bừa `~/.m2/repository`** để “sửa Maven”: nó có thể rất lớn và chứa nhiều artifacts đang được project khác dùng. Nếu thật sự cần điều tra cache hỏng, cô lập repository hoặc xử lý đúng đường dẫn artifact sau khi đã xác minh nguyên nhân.
+**Do not indiscriminately delete `~/.m2/repository`** to “fix Maven”: it can be huge and contain many artifacts used by other projects. If you genuinely need to investigate a corrupted cache, isolate a repository or handle the specific artifact path after verifying the root cause.
 
-## 31. CI: khi nào local install là cần thiết?
+## 31. CI: when is local `install` necessary?
 
-Trong một pipeline multi-module, Maven reactor có thể tự resolve dependencies giữa modules, nên full reactor `verify` không cần “install từng module rồi build module tiếp” chỉ để compiler thấy sibling artifacts.
+In a multi-module pipeline, the Maven reactor can resolve dependencies between modules automatically, so a full reactor `verify` does not need to “install each module then build the next module” just for the compiler to see sibling artifacts.
 
-Ngược lại, nếu CI có các **jobs tách rời**, local repository mỗi job có thể là filesystem/container khác nhau. Chạy `mvn install` trong job A **không tự chuyển** artifact sang job B.
+Conversely, if CI has **separate jobs**, each job's local repository may be a different filesystem/container. Running `mvn install` in job A **does not automatically transfer** artifacts to job B.
 
-Các lựa chọn có chủ đích:
+Intentional options:
 
-1. Build/test tất cả modules trong một Maven reactor.
-2. Truyền artifacts giữa jobs bằng hệ thống artifact storage chính thức của CI.
-3. Deploy version đã kiểm thử lên một remote Maven repository nội bộ và để downstream jobs resolve.
-4. Dùng cùng persistent cache nếu policy cho phép, nhưng không coi cache là release artifact.
-5. Tránh những lệnh copy file không có metadata POM, khiến consumer không resolve đúng graph.
+1. Build/test all modules in a single Maven reactor.
+2. Pass artifacts between jobs using the CI's official artifact storage system.
+3. Deploy the tested version to an internal remote Maven repository and let downstream jobs resolve it.
+4. Use a shared persistent cache if policy allows, without treating the cache as a release artifact.
+5. Avoid file-copy commands without POM metadata, which prevent consumers from resolving the graph properly.
 
-Khi xây pipeline release, cần tách rõ mục tiêu **cache**, **artifact transfer** và **publication**. Local Maven repository chủ yếu phục vụ resolution trong môi trường build, không phải hệ thống phát hành có kiểm soát cho cả tổ chức.
+When building a release pipeline, clearly separate **cache**, **artifact transfer**, and **publication** goals. The local Maven repository primarily serves resolution within a build environment, not a controlled organization-wide release system.
 
-## 32. Lệnh hữu ích trong quá trình làm việc
+## 32. Useful commands during work
 
-| Lệnh | Tác dụng |
+| Command | Effect |
 | --- | --- |
-| `mvn -version` | Xem Maven/JDK đang thực thi |
-| `mvn -B -ntp clean package` | Tạo artifact trong target |
-| `mvn -B -ntp clean verify` | Kiểm tra build tới verify, chưa cài artifact dự án |
-| `mvn -B -ntp clean install` | Build/test/package rồi cài artifact/POM local |
-| `mvn -B -ntp install -Dmaven.install.skip=true` | Đi qua install nhưng skip installation goal theo plugin policy |
-| `mvn -B -ntp -N install` | Với aggregator POM, cài starting POM mà không build child modules |
-| `mvn -B -ntp help:effective-settings` | Kiểm tra Maven settings; cần bảo vệ secrets |
-| `mvn -B -ntp help:effective-pom` | Kiểm tra POM hiệu lực |
-| `mvn -B -ntp dependency:tree` | Xem dependency graph của project |
-| `mvn -B -ntp -Dmaven.repo.local=/tmp/new-repo clean install` | Dùng local repo cô lập, ví dụ Unix-like |
-| `mvn install:install-file ...` | Cài một file artifact ngoài Maven build |
+| `mvn -version` | Inspect the executing Maven/JDK |
+| `mvn -B -ntp clean package` | Create artifact in `target` |
+| `mvn -B -ntp clean verify` | Check build up to `verify`, without installing project artifact |
+| `mvn -B -ntp clean install` | Build/test/package then install artifact/POM locally |
+| `mvn -B -ntp install -Dmaven.install.skip=true` | Run through `install` but skip installation goal per plugin policy |
+| `mvn -B -ntp -N install` | On an aggregator POM, install starting POM without building child modules |
+| `mvn -B -ntp help:effective-settings` | Inspect Maven settings; protect secrets |
+| `mvn -B -ntp help:effective-pom` | Inspect effective POM |
+| `mvn -B -ntp dependency:tree` | View the project's dependency graph |
+| `mvn -B -ntp -Dmaven.repo.local=/tmp/new-repo clean install` | Use an isolated local repo, Unix-like example |
+| `mvn install:install-file ...` | Install an artifact file outside a Maven build |
 
-Cảnh báo về dòng cuối: `...` là ký hiệu rút gọn, **không phải tham số CLI thực**. Mẫu lệnh `install-file` đầy đủ có ở mục 19.
+Warning on the last row: `...` is shorthand notation, **not an actual CLI argument**. The complete `install-file` command template is in section 19.
 
-## 33. Bài tập kiểm tra kiến thức có đáp án
+## 33. Knowledge check exercises with answers
 
-1. **`mvn install` có khác `mvn package` không?**  
-   **Đáp án:** Có. Install chạy tiếp tới phase install và cài artifact/POM vào local repo.
+1. **Does `mvn install` differ from `mvn package`?**  
+   **Answer:** Yes. `install` continues to the `install` phase and installs the artifact/POM into the local repo.
 
-2. **Local Maven repository mặc định thường ở đâu?**  
-   **Đáp án:** `~/.m2/repository`, trừ khi cấu hình khác.
+2. **Where is the default local Maven repository usually located?**  
+   **Answer:** `~/.m2/repository`, unless configured otherwise.
 
-3. **Cặp file chính của library JAR sau install là gì?**  
-   **Đáp án:** JAR và POM tương ứng cùng GAV.
+3. **What is the main pair of files for a library JAR after `install`?**  
+   **Answer:** The JAR and corresponding POM with the same GAV.
 
-4. **GAV `dev.learning.local:message-core:1.0.0` map path thế nào?**  
-   **Đáp án:** `dev/learning/local/message-core/1.0.0/`.
+4. **How does the GAV `dev.learning.local:message-core:1.0.0` map to a path?**  
+   **Answer:** `dev/learning/local/message-core/1.0.0/`.
 
-5. **Consumer Maven có tự đọc `../message-core/target/*.jar` không?**  
-   **Đáp án:** Không; nó resolve dependency theo repository/reactor.
+5. **Does a Maven consumer automatically read `../message-core/target/*.jar`?**  
+   **Answer:** No; it resolves dependencies via repository/reactor.
 
-6. **Tại sao bài lab dùng hai project độc lập?**  
-   **Đáp án:** Để chứng minh consumer cần library từ repository thay vì reactor.
+6. **Why does the lab use two independent projects?**  
+   **Answer:** To prove the consumer needs the library from the repository rather than the reactor.
 
-7. **Gọi `mvn clean install` có chạy tests không?**  
-   **Đáp án:** Có, theo default lifecycle và plugins đã cấu hình, trừ khi được skip hoặc cấu hình khác.
+7. **Does invoking `mvn clean install` run tests?**  
+   **Answer:** Yes, per the default lifecycle and configured plugins, unless skipped or configured otherwise.
 
-8. **JAR đã install có tự chứa JUnit test dependencies không?**  
-   **Đáp án:** Không. Plain JAR không tự nhúng dependencies.
+8. **Does the installed JAR automatically contain JUnit test dependencies?**  
+   **Answer:** No. A plain JAR does not automatically embed dependencies.
 
-9. **POM được install giúp consumer việc gì?**  
-   **Đáp án:** Resolve metadata/packaging và transitive dependencies theo rules.
+9. **What does the installed POM help the consumer do?**  
+   **Answer:** Resolve metadata/packaging and transitive dependencies according to Maven rules.
 
-10. **Local install có upload JAR lên Maven Central không?**  
-    **Đáp án:** Không.
+10. **Does local `install` upload the JAR to Maven Central?**  
+    **Answer:** No.
 
-11. **Muốn đưa artifact lên remote repository theo workflow Maven dùng phase nào?**  
-    **Đáp án:** `deploy` với cấu hình remote repository phù hợp.
+11. **Which phase should you use to push an artifact to a remote repository in a Maven workflow?**  
+    **Answer:** `deploy` with proper remote repository configuration.
 
-12. **Goal chính của Maven Install Plugin là gì?**  
-    **Đáp án:** `install:install`.
+12. **What is the main goal of the Maven Install Plugin?**  
+    **Answer:** `install:install`.
 
-13. **Lệnh nào dùng cho vendor JAR không thuộc Maven project?**  
-    **Đáp án:** `install:install-file`.
+13. **Which command is used for a vendor JAR that is not part of a Maven project?**  
+    **Answer:** `install:install-file`.
 
-14. **Nếu vendor có POM, nên truyền option nào?**  
-    **Đáp án:** `-DpomFile=...`.
+14. **If the vendor provides a POM, which option should be passed?**  
+    **Answer:** `-DpomFile=...`.
 
-15. **Minimal generated POM có tự mô tả đầy đủ third-party dependencies không?**  
-    **Đáp án:** Không.
+15. **Does a minimal generated POM automatically describe all third-party dependencies?**  
+    **Answer:** No.
 
-16. **Vì sao không copy JAR bằng tay vào `.m2/repository`?**  
-    **Đáp án:** Dễ sai POM/metadata/repository consistency.
+16. **Why shouldn't you manually copy a JAR into `.m2/repository`?**  
+    **Answer:** It easily breaks POM/metadata/repository consistency.
 
-17. **Project packaging `pom` sau install thường có file chính nào?**  
-    **Đáp án:** POM artifact, không nhất thiết có JAR.
+17. **What main file does a project with `pom` packaging usually have after `install`?**  
+    **Answer:** A POM artifact, not necessarily a JAR.
 
-18. **`mvn -N install` tại aggregator POM có install child JARs không?**  
-    **Đáp án:** Không, non-recursive chỉ xử lý starting project.
+18. **Does `mvn -N install` on an aggregator POM install child JARs?**  
+    **Answer:** No, non-recursive only processes the starting project.
 
-19. **Reactor có thể resolve sibling dependencies khi chưa install không?**  
-    **Đáp án:** Có, trong multi-module build phù hợp.
+19. **Can the reactor resolve sibling dependencies when they have not been installed yet?**  
+    **Answer:** Yes, in a proper multi-module build.
 
-20. **Nếu consumer dùng version 1.0.1 nhưng producer cài 1.0.0 thì sao?**  
-    **Đáp án:** Maven tìm 1.0.1; không tự coi 1.0.0 là tương đương.
+20. **What happens if the consumer uses version `1.0.1` while the producer installed `1.0.0`?**  
+    **Answer:** Maven looks for `1.0.1`; it does not automatically treat `1.0.0` as equivalent.
 
-21. **Cách đổi local repository cho một Maven invocation?**  
-    **Đáp án:** `-Dmaven.repo.local=<path>`.
+21. **How do you change the local repository for a single Maven invocation?**  
+    **Answer:** `-Dmaven.repo.local=<path>`.
 
-22. **Cách cấu hình local repository qua settings?**  
-    **Đáp án:** `<localRepository>absolute/path</localRepository>`.
+22. **How do you configure the local repository via settings?**  
+    **Answer:** `<localRepository>absolute/path</localRepository>`.
 
-23. **Nếu producer và consumer dùng hai repository paths khác nhau?**  
-    **Đáp án:** Consumer có thể không thấy artifact vừa install.
+23. **What if the producer and consumer use two different repository paths?**  
+    **Answer:** The consumer may not see the newly installed artifact.
 
-24. **`installAtEnd` nhằm giải quyết vấn đề gì?**  
-    **Đáp án:** Hoãn installation trong reactor để hạn chế partial installs khi build fail.
+24. **What problem does `installAtEnd` aim to solve?**  
+    **Answer:** Defers installation in a reactor to limit partial installs when a build fails.
 
-25. **`maven.install.skip=true` ảnh hưởng gì?**  
-    **Đáp án:** Bỏ bước cài artifact khi plugin nhận option, không nhất thiết bỏ compile/test/package.
+25. **What does `maven.install.skip=true` affect?**  
+    **Answer:** Skips the artifact installation step when the plugin receives the option; it does not necessarily skip compile/test/package.
 
-26. **Một JAR sources có được install mặc định ở mọi project không?**  
-    **Đáp án:** Không; cần attached artifact được tạo bởi plugin tương ứng.
+26. **Is a `sources` JAR installed by default in every project?**  
+    **Answer:** No; an attached artifact created by the corresponding plugin is required.
 
-27. **Classifier ảnh hưởng việc resolve thế nào?**  
-    **Đáp án:** Phân biệt artifacts phụ với main artifact, consumer phải yêu cầu đúng loại.
+27. **How does a classifier affect resolution?**  
+    **Answer:** It distinguishes secondary artifacts from the main artifact; the consumer must request the exact type.
 
-28. **Vì sao `java -jar message-cli.jar` không phải lệnh demo chính?**  
-    **Đáp án:** Lab tạo plain JAR chưa có Main-Class và không nhúng message-core dependency.
+28. **Why is `java -jar message-cli.jar` not the main demo command?**  
+    **Answer:** The lab creates a plain JAR without a `Main-Class` and does not embed the `message-core` dependency.
 
-29. **Consumer Java class in dòng gì trong lab?**  
-    **Đáp án:** `Hello, Maven from message-core`.
+29. **What line does the consumer Java class print in the lab?**  
+    **Answer:** `Hello, Maven from message-core`.
 
-30. **Sau khi install, nên kiểm tra những gì trước khi kết luận thành công?**  
-    **Đáp án:** Lệnh install và log, đúng GAV, đúng local repo, JAR + POM và consumer resolution.
+30. **After installing, what should you verify before concluding success?**  
+    **Answer:** The install command and log, correct GAV, correct local repo, JAR + POM, and consumer resolution.
 
-31. **Version SNAPSHOT khác release ở điểm nào quan trọng với local install?**  
-    **Đáp án:** SNAPSHOT là bản đang phát triển; cùng coordinates có thể được cài lại, dễ xuất hiện stale artifact nếu quản lý kém.
+31. **How does a SNAPSHOT version differ from a release in a way that matters for local install?**  
+    **Answer:** SNAPSHOT is an under-development version; the same coordinates can be reinstalled, easily producing stale artifacts if poorly managed.
 
-32. **Có nên coi local repo là công cụ phân phối bản release cho team?**  
-    **Đáp án:** Không; nên dùng remote repository/CI artifact publication có kiểm soát.
+32. **Should the local repo be treated as a release distribution tool for a team?**  
+    **Answer:** No; use a controlled remote repository / CI artifact publication workflow.
 
-33. **Một parent POM chưa resolve được có thể ảnh hưởng consumer không?**  
-    **Đáp án:** Có, nếu consumer cần model metadata của artifact tham chiếu parent đó.
+33. **Can an unresolvable parent POM affect a consumer?**  
+    **Answer:** Yes, if the consumer needs model metadata from the artifact referencing that parent.
 
-34. **Maven install có tạo checksum theo option createChecksum từ plugin 3.x không?**  
-    **Đáp án:** Không; option cũ đã bị loại khỏi Install Plugin 3.x.
+34. **Does Maven install generate checksums via the `createChecksum` option as of plugin 3.x?**  
+    **Answer:** No; that legacy option was removed from Install Plugin 3.x.
 
-35. **Khi build CI ở container khác, library được install trên laptop có sẵn không?**  
-    **Đáp án:** Không mặc nhiên; cần repository/artifact transfer được cấu hình.
+35. **When building CI in another container, is a library installed on a laptop available?**  
+    **Answer:** Not automatically; configured repository/artifact transfer is required.
 
-## 34. Checklist trước khi dùng install trong dự án thật
+## 34. Checklist before using `install` in real projects
 
-- [ ] Ghim Maven/JDK/plugin versions phù hợp hoặc dùng Maven Wrapper.
-- [ ] Producer POM có groupId/artifactId/version/packaging đúng.
-- [ ] Build và tests đã đạt trước phase install.
-- [ ] Dùng `mvn clean install` khi cần tránh stale build outputs.
-- [ ] Xác nhận goal `install:install` thực sự chạy, không bị skip.
-- [ ] Xác nhận JAR (hoặc loại artifact khác) và POM được cài đúng path.
-- [ ] Biết local repository thực đang ở đâu; xem settings/CLI overrides.
-- [ ] Không sửa JAR/POM metadata trực tiếp trong local repository.
-- [ ] Consumer dùng tọa độ dependency đúng, không hard-code systemPath.
-- [ ] Consumer resolve artifact thành công từ repository đúng.
-- [ ] Nếu producer có parent POM riêng, bảo đảm parent cũng resolvable.
-- [ ] Với module cùng reactor, cân nhắc `-am` thay vì install sibling thủ công.
-- [ ] Không nhầm install với deploy/chia sẻ artifact cho đồng đội.
-- [ ] Không nhầm Maven repository resolution với Java runtime classpath.
-- [ ] Kiểm tra transitive dependencies/scope/optional/exclusions đúng theo POM.
-- [ ] Có chiến lược versioning, tránh tái sử dụng release GAV cho binaries khác.
-- [ ] Khi cần sources/javadoc, bảo đảm attached artifacts được tạo trước install.
-- [ ] Nếu dùng `install-file`, ưu tiên original vendor POM khi có.
-- [ ] Không coi minimal generated POM là mô tả đầy đủ runtime dependencies.
-- [ ] Với CI nhiều jobs, dùng artifact storage hoặc remote Maven repository rõ ràng.
-- [ ] Không dựa vào persistent local cache như bằng chứng release provenance.
-- [ ] Không xóa toàn bộ `.m2/repository` khi chưa xác định lỗi.
-- [ ] Khi repo thiếu artifact, kiểm tra producer/consumer dùng cùng repository path.
-- [ ] Khi build thất bại, đọc lỗi Maven/plugin thật; không suy đoán quyền hoặc firewall.
-- [ ] Lưu lệnh build, Maven version, artifact coordinates và kết quả kiểm tra để tái lập.
+- [ ] Pin appropriate Maven/JDK/plugin versions or use Maven Wrapper.
+- [ ] Producer POM has valid `groupId`/`artifactId`/`version`/`packaging`.
+- [ ] Build and tests pass before the `install` phase.
+- [ ] Use `mvn clean install` when stale build outputs must be avoided.
+- [ ] Confirm the `install:install` goal actually runs and is not skipped.
+- [ ] Confirm the JAR (or other artifact type) and POM are installed at the right path.
+- [ ] Know where the actual local repository is; check settings/CLI overrides.
+- [ ] Do not manually edit JAR/POM metadata directly inside the local repository.
+- [ ] Consumer uses valid dependency coordinates, without hard-coded `systemPath`.
+- [ ] Consumer resolves the artifact successfully from the right repository.
+- [ ] If the producer has a separate parent POM, ensure the parent is also resolvable.
+- [ ] For modules in the same reactor, consider `-am` instead of manually installing siblings.
+- [ ] Do not confuse `install` with `deploy`/sharing artifacts with teammates.
+- [ ] Do not confuse Maven repository resolution with the Java runtime classpath.
+- [ ] Verify transitive dependencies/scope/optional/exclusions match the POM.
+- [ ] Have a versioning strategy; avoid reusing release GAVs for different binaries.
+- [ ] When sources/javadoc are needed, ensure attached artifacts are generated before `install`.
+- [ ] If using `install-file`, prefer the original vendor POM when available.
+- [ ] Do not treat a minimal generated POM as a complete description of runtime dependencies.
+- [ ] For multi-job CI, use artifact storage or an explicit remote Maven repository.
+- [ ] Do not rely on a persistent local cache as proof of release provenance.
+- [ ] Do not delete the entire `.m2/repository` before identifying the error.
+- [ ] When the repo is missing an artifact, check that producer and consumer use the same repository path.
+- [ ] When a build fails, read the actual Maven/plugin error; do not guess permissions or firewalls.
+- [ ] Record the build command, Maven version, artifact coordinates, and verification results for reproducibility.
 
-## 35. Tài liệu chính thức
+## 35. Official documentation
 
-- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phase `package`, `verify`, `install` và `deploy`.
-- [Apache Maven — Install Plugin Introduction](https://maven.apache.org/plugins/maven-install-plugin/): mục đích local installation, goals và mặc định repository path.
-- [Apache Maven — install:install Goal](https://maven.apache.org/plugins/maven-install-plugin/install-mojo.html): project main artifact, POM, attached artifacts, `installAtEnd` và skip.
-- [Apache Maven — install:install-file Goal](https://maven.apache.org/plugins/maven-install-plugin/install-file-mojo.html): external file, pomFile, coordinates và localRepositoryPath.
-- [Apache Maven — Installing a Custom POM](https://maven.apache.org/plugins/maven-install-plugin/examples/custom-pom-installation.html): sử dụng POM được cung cấp khi cài file.
-- [Apache Maven — Installing an Artifact to a Specific Local Repository](https://maven.apache.org/plugins/maven-install-plugin/examples/specific-local-repo.html): localRepositoryPath.
-- [Apache Maven — Guide to Installing 3rd Party JARs](https://maven.apache.org/guides/mini/guide-3rd-party-jars-local.html): install-file và lý do không chép JAR thủ công.
-- [Apache Maven — Maven Settings Reference](https://maven.apache.org/settings.html): localRepository và settings configuration.
-- [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html): repository resolution và local/remote repositories.
-- [Apache Maven — Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): transitive dependencies, scopes và dependency management.
-- [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): reactor và module dependencies.
-- [Apache Maven — Deploy Plugin](https://maven.apache.org/plugins/maven-deploy-plugin/): đối chiếu install local với deploy remote.
-- [Apache Maven — Dependency Plugin: tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): kiểm tra resolved dependency graph.
-- [MojoHaus — Exec Maven Plugin](https://www.mojohaus.org/exec-maven-plugin/): chạy Java main từ Maven project classpath.
+- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): `package`, `verify`, `install`, and `deploy` phases.
+- [Apache Maven — Install Plugin Introduction](https://maven.apache.org/plugins/maven-install-plugin/): purpose of local installation, goals, and default repository path.
+- [Apache Maven — install:install Goal](https://maven.apache.org/plugins/maven-install-plugin/install-mojo.html): project main artifact, POM, attached artifacts, `installAtEnd`, and skip.
+- [Apache Maven — install:install-file Goal](https://maven.apache.org/plugins/maven-install-plugin/install-file-mojo.html): external file, `pomFile`, coordinates, and `localRepositoryPath`.
+- [Apache Maven — Installing a Custom POM](https://maven.apache.org/plugins/maven-install-plugin/examples/custom-pom-installation.html): using a provided POM when installing a file.
+- [Apache Maven — Installing an Artifact to a Specific Local Repository](https://maven.apache.org/plugins/maven-install-plugin/examples/specific-local-repo.html): `localRepositoryPath`.
+- [Apache Maven — Guide to Installing 3rd Party JARs](https://maven.apache.org/guides/mini/guide-3rd-party-jars-local.html): `install-file` and why not to copy JARs manually.
+- [Apache Maven — Maven Settings Reference](https://maven.apache.org/settings.html): `localRepository` and settings configuration.
+- [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html): repository resolution and local/remote repositories.
+- [Apache Maven — Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): transitive dependencies, scopes, and dependency management.
+- [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): reactor and module dependencies.
+- [Apache Maven — Deploy Plugin](https://maven.apache.org/plugins/maven-deploy-plugin/): comparing local install with remote deploy.
+- [Apache Maven — Dependency Plugin: tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): inspecting the resolved dependency graph.
+- [MojoHaus — Exec Maven Plugin](https://www.mojohaus.org/exec-maven-plugin/): running a Java main from the Maven project classpath.
 
-**Kết luận:** `install` đưa **artifact và POM của project** vào Maven local repository theo coordinates để project khác có thể resolve dependency. Nó **khác** với `package` chỉ tạo artifact trong target và `deploy` chia sẻ artifact qua remote repository. Hãy xác nhận đúng JAR, POM, GAV và local repository path, rồi thử một consumer project độc lập để kiểm chứng việc cài đã thực sự có tác dụng.
+**Conclusion:** `install` places **the project's artifact and POM** into the Maven local repository by coordinates so other projects can resolve the dependency. It **differs** from `package`, which only creates the artifact in `target`, and `deploy`, which shares the artifact via a remote repository. Verify the right JAR, POM, GAV, and local repository path, then test with an independent consumer project to prove that the installation truly works.

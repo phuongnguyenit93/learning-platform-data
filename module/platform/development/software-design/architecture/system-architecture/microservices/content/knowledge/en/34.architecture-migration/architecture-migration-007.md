@@ -1,159 +1,159 @@
-# Di chuyển dữ liệu, đối chiếu kết quả và kiểm soát giai đoạn song song
+# Data Migration, Reconciliation, and Controlling the Parallel Run Phase
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices → Chuyển đổi kiến trúc.  
-> **Mục tiêu:** thiết kế migration dữ liệu từ hệ thống cũ sang microservices có thể kiểm chứng và phục hồi; hiểu backfill, CDC, dual-run, dual-write, reconciliation, cutover và rollback; giữ đúng dữ liệu nghiệp vụ trong suốt giai đoạn hai hệ thống cùng tồn tại.
+> **Topic:** Software Design Architecture → System Architecture → Microservices → Architecture Modernization.  
+> **Goal:** design verifiable and recoverable data migrations from legacy systems to microservices; understand backfills, CDC, dual-run, dual-write, reconciliation, cutover, and rollback; and preserve business data accuracy throughout the period both systems coexist.
 
-## 1. Bài toán: chuyển ứng dụng dễ hơn chuyển dữ liệu
+## 1. The Problem: Moving Applications Is Easier Than Moving Data
 
-Một doanh nghiệp có monolith thương mại điện tử. Customer, Order, Payment, Inventory và Shipping cùng nằm trong một relational database. Doanh nghiệp muốn tách thành các microservices có database riêng.
+An enterprise runs an e-commerce monolith. Customer, Order, Payment, Inventory, and Shipping all reside in a single relational database. The enterprise wants to split them into microservices with separate databases.
 
-API mới có thể được triển khai dần, nhưng dữ liệu cũ không tự chuyển sang service mới. Trong giai đoạn chuyển đổi, monolith vẫn nhận đơn hàng, một số request đã được route sang service mới, còn batch jobs và webhook vẫn chạy theo đường cũ. Nếu không có cơ chế đồng bộ và đối chiếu, hệ thống mới có thể thiếu record, đọc trạng thái cũ, tạo giao dịch trùng hoặc tính tổng khác hệ thống cũ.
+New APIs can be deployed incrementally, yet legacy data does not move automatically to new services. During transition, the monolith still accepts orders, some requests route to new services, and batch jobs and webhooks still follow old paths. Without synchronization and reconciliation mechanisms, the new system may miss records, read stale states, create duplicate transactions, or compute totals different from the old system.
 
-Ví dụ:
+Examples:
 
-- Backfill đã copy bảng Orders nhưng một đơn mới được tạo ngay sau khi worker đọc đến cuối bảng.
-- CDC phát lại event khi consumer restart; projection mới đếm doanh thu hai lần.
-- Monolith cập nhật địa chỉ Customer trong khi Customer Service cũng ghi phiên bản mới.
-- Dual-write ghi thành công database cũ nhưng thất bại database mới.
-- Hai hệ thống dùng quy tắc rounding khác nhau nên tổng tiền lệch.
-- Cutover chuyển 100% traffic nhưng webhook, batch job và reporting vẫn đọc nguồn cũ.
-- Rollback ứng dụng về monolith nhưng schema mới đã nhận dữ liệu mà schema cũ không thể biểu diễn.
+- Backfill finishes copying the Orders table, yet a new order is created right after the worker reads the end of the table.
+- CDC replays events when a consumer restarts; the new projection double-counts revenue.
+- The monolith updates a Customer address while Customer Service also writes a new version.
+- Dual-write succeeds on the old database yet fails on the new database.
+- The two systems apply different rounding rules, causing totals to diverge.
+- Cutover shifts 100% of traffic, yet webhooks, batch jobs, and reporting still read from the old source.
+- Application rolls back to the monolith, yet the new schema already accepted data that the old schema cannot represent.
 
-**Di chuyển dữ liệu là thay đổi về quyền sở hữu, hợp đồng, consistency và vận hành**, không chỉ là copy rows từ database này sang database khác.
+**Data migration is a change in ownership, contracts, consistency, and operations**, not merely copying rows from one database to another.
 
-## 2. Các khái niệm cần phân biệt
+## 2. Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Mục đích |
+| Concept | Meaning | Purpose |
 | --- | --- | --- |
-| **Backfill** | Đọc dữ liệu lịch sử và nạp vào đích | Đưa dữ liệu hiện có sang hệ thống mới |
-| **CDC** | Ghi nhận thay đổi phát sinh sau một mốc log/transaction | Bắt kịp source trong lúc backfill |
-| **Initial snapshot** | Ảnh chụp dữ liệu tại thời điểm nhất quán | Tạo baseline có thể đối chiếu |
-| **Dual-run** | Chạy hai implementation trong cùng giai đoạn | So sánh behavior trước cutover |
-| **Shadow traffic** | Sao chép request sang hệ mới nhưng không dùng response mới cho user | Quan sát hệ mới an toàn |
-| **Dual-write** | Một logical operation ghi vào hai nơi | Giữ hai store nhận thay đổi, nhưng có partial failure |
-| **Dual-read** | Đọc hai nguồn để so sánh hoặc fallback | Phát hiện sai khác/chuyển nguồn đọc |
-| **Reconciliation** | Đối chiếu trạng thái theo quy tắc nghiệp vụ | Phát hiện và phân loại sai khác |
-| **Cutover** | Chuyển quyền phục vụ hoặc ghi sang hệ thống mới | Hoàn tất một giai đoạn migration |
-| **Rollback** | Quay lại phiên bản/nguồn phục vụ trước | Phục hồi khi thay đổi không đạt điều kiện |
-| **Roll-forward** | Sửa hệ thống mới và tiếp tục tiến lên | Tránh rollback khi dữ liệu mới không thể biểu diễn ở hệ cũ |
-| **Source of truth** | Nguồn có thẩm quyền cho một dữ liệu/nghiệp vụ | Tránh nhiều nơi cùng tự quyết định |
-| **Watermark/checkpoint** | Vị trí đã đọc/xử lý an toàn trong stream hoặc log | Resume mà không bỏ sót |
+| **Backfill** | Reading historical data and loading it into the target | Moving existing data to the new system |
+| **CDC** | Capturing changes occurring after a log/transaction point | Catching up with the source during backfill |
+| **Initial snapshot** | Point-in-time consistent data capture | Establishing a reconcilable baseline |
+| **Dual-run** | Running two implementations in the same period | Comparing behavior prior to cutover |
+| **Shadow traffic** | Copying requests to the new system without returning its responses to users | Safely observing the new system |
+| **Dual-write** | One logical operation writing to two stores | Keeping two stores updated, at the risk of partial failure |
+| **Dual-read** | Reading two sources to compare or fall back | Detecting divergence or shifting read sources |
+| **Reconciliation** | Comparing state against business rules | Detecting and classifying discrepancies |
+| **Cutover** | Transferring serving or write authority to the new system | Completing a migration phase |
+| **Rollback** | Reverting to the previous version/serving source | Recovering when changes fail criteria |
+| **Roll-forward** | Fixing the new system and moving forward | Avoiding rollback when new data cannot be represented in the old system |
+| **Source of truth** | The authoritative source for a piece of data/business logic | Preventing multiple places from deciding independently |
+| **Watermark/checkpoint** | Safely read/processed position in a stream or log | Resuming without gaps |
 
-Không dùng các thuật ngữ này thay thế nhau. **Dual-run không đồng nghĩa dual-write**: có thể chạy implementation mới để so sánh nhưng chỉ một nơi có quyền ghi. Đây thường là cách giảm rủi ro hơn.
+Do not use these terms interchangeably. **Dual-run does not mean dual-write**: you can run the new implementation for comparison while only one side holds write authority. That is usually a lower-risk approach.
 
-## 3. Xác định ownership và bất biến nghiệp vụ
+## 3. Defining Ownership and Business Invariants
 
-Trước khi chọn công cụ, cần xác định domain nào thuộc service nào.
+Before choosing tools, define which domain belongs to which service.
 
-| Data domain | Owner sau chuyển đổi | Ví dụ dữ liệu | Ai được quyền ghi |
+| Data domain | Post-migration owner | Example data | Who may write |
 | --- | --- | --- | --- |
-| Customer | Customer Service | Profile, address, contact preference | Customer Service |
+| Customer | Customer Service | Profile, address, contact preferences | Customer Service |
 | Order | Order Service | Order, line items, order state | Order Service |
 | Payment | Payment Service | Payment attempt, capture, refund, ledger reference | Payment Service |
-| Inventory | Inventory Service | Stock balance, reservation, movement | Inventory Service |
+| Inventory | Inventory Service | Stock balance, reservations, movements | Inventory Service |
 | Shipping | Shipping Service | Shipment, label, tracking state | Shipping Service |
 
-Bảng là ví dụ; hệ thống thật có thể chia nhỏ ownership theo aggregate hoặc subdomain.
+This table is illustrative; real systems may subdivide ownership by aggregate or subdomain.
 
-### 3.1. Source of truth thay đổi theo giai đoạn
+### 3.1. Source of Truth Evolves by Phase
 
-- **Trước migration:** monolith/database cũ là nguồn có thẩm quyền.
-- **Backfill:** database cũ vẫn là nguồn chính; đích nhận bản sao.
-- **Shadow/dual-run:** nguồn cũ quyết định response; hệ mới chỉ tính kết quả đối chiếu.
-- **Write cutover:** service mới nhận quyền ghi cho domain đã chuyển.
-- **Post-cutover:** service mới là authority; nguồn cũ chỉ còn read/archive theo policy.
-- **Retirement:** loại bỏ đường ghi cũ sau khi hết phụ thuộc và retention.
+- **Before migration:** the monolith/old database is the authoritative source.
+- **Backfill:** the old database remains primary; the target receives copies.
+- **Shadow/dual-run:** the old source decides responses; the new system computes results for comparison only.
+- **Write cutover:** the new service receives write authority for the migrated domain.
+- **Post-cutover:** the new service is authoritative; the old source becomes read-only/archived per policy.
+- **Retirement:** remove old write paths after dependencies and retention periods end.
 
-Không để một domain có hai authority không được điều phối. Nếu tạm thời dual-write, phải có giao thức xác định commit, retry, deduplication và xử lý partial failure.
+Never let one domain have two uncoordinated authorities. If temporarily dual-writing, enforce a protocol specifying commits, retries, deduplication, and partial-failure handling.
 
-### 3.2. Ghi rõ business invariants
+### 3.2. Explicitly Document Business Invariants
 
-Ví dụ:
+Examples:
 
-- Một orderId xác định một đơn hàng duy nhất.
-- Tổng tiền order bằng tổng line items, discount, tax và shipping theo quy tắc được công bố.
-- Một payment capture không được ghi nhận hai lần cho cùng logical operation.
-- Available stock không âm nếu nghiệp vụ không cho phép oversell.
-- Reservation chỉ được release một lần.
-- Shipment không chuyển sang trạng thái lùi bất hợp lệ.
-- Customer thuộc đúng tenant và không rò sang tenant khác.
+- One `orderId` identifies one unique order.
+- Order total equals the sum of line items, discounts, taxes, and shipping per published rules.
+- One payment capture must not be recorded twice for the same logical operation.
+- Available stock cannot go negative unless business rules allow overselling.
+- A reservation can be released only once.
+- A shipment cannot transition backward illegally.
+- Customers belong strictly to their tenant and never leak across tenants.
 
-Reconciliation phải kiểm tra **invariants**, không chỉ so sánh số lượng rows.
+Reconciliation must verify **invariants**, not merely compare row counts.
 
-## 4. Lựa chọn chiến lược migration
+## 4. Choosing a Migration Strategy
 
-### 4.1. Big-bang migration
+### 4.1. Big-Bang Migration
 
-Dừng writes ở hệ cũ, copy dữ liệu, xác minh rồi mở hệ mới.
+Stop writes on the old system, copy data, verify, then open the new system.
 
-Ưu điểm là consistency dễ hiểu hơn vì có cửa sổ freeze writes. Nhược điểm là downtime có thể dài; cần dữ liệu, index, sequence và external dependencies sẵn sàng; rollback khó nếu hệ mới đã nhận writes.
+Pros: consistency is simpler to reason about because of the write-freeze window. Cons: downtime can be long; requires data, indexes, sequences, and external dependencies ready; rollback is hard once the new system accepts writes.
 
-Phù hợp khi dataset nhỏ, downtime chấp nhận được và quy trình freeze/restore đã được diễn tập.
+Fits when datasets are small, downtime is acceptable, and freeze/restore procedures are rehearsed.
 
-### 4.2. Trickle migration
+### 4.2. Trickle Migration
 
-Chuyển từng nhóm dữ liệu, tenant hoặc partition trong khi hệ thống vẫn hoạt động.
+Migrate groups of data, tenants, or partitions while the system remains live.
 
-Ưu điểm là blast radius nhỏ, có thể học từ từng đợt. Nhược điểm là cần ownership/routing rõ, duy trì hai đường dữ liệu lâu và reconciliation phức tạp.
+Pros: smaller blast radius, ability to learn from each wave. Cons: requires clear ownership/routing, maintaining two data paths longer, and complex reconciliation.
 
-Phù hợp khi có ranh giới partition/tenant tương đối độc lập.
+Fits when partition/tenant boundaries are relatively independent.
 
-### 4.3. Strangler pattern
+### 4.3. Strangler Pattern
 
-Từng capability được chuyển khỏi monolith. Gateway hoặc routing layer gửi request đến service mới khi capability sẵn sàng; phần còn lại tiếp tục ở monolith.
+Capabilities migrate off the monolith one by one. A gateway or routing layer directs requests to the new service once a capability is ready; the rest stays on the monolith.
 
-Ưu điểm là thay đổi dần, không cần thay toàn bộ ứng dụng một lần. Nhược điểm là giai đoạn trung gian có nhiều route, adapter, dữ liệu trùng và coupling.
+Pros: incremental change without replacing the whole app at once. Cons: intermediate phases introduce extra routes, adapters, duplicated data, and coupling.
 
-Cần định nghĩa request nào thuộc service mới, request nào còn ở monolith và dữ liệu được ghi ở đâu.
+Clearly define which requests belong to the new service, which remain on the monolith, and where data is written.
 
-### 4.4. Expand–migrate–contract
+### 4.4. Expand–Migrate–Contract
 
-Thích hợp cho schema và contract:
+Suitable for schemas and contracts:
 
-1. **Expand:** thêm cột/table/field mới nhưng giữ đường cũ.
-2. **Migrate:** backfill và cập nhật consumer để hiểu cả định dạng cũ/mới.
-3. **Contract:** ngừng dùng cấu trúc cũ rồi mới xóa sau support window.
+1. **Expand:** add new columns/tables/fields while keeping old paths.
+2. **Migrate:** backfill and update consumers to understand both old and new formats.
+3. **Contract:** stop using old structures and remove them only after the support window closes.
 
-Cách này giảm nguy cơ một deploy làm app cũ không đọc được schema mới.
+This reduces the risk of a deployment breaking old application instances that cannot read the new schema.
 
-### 4.5. Chuyển theo domain hoặc tenant
+### 4.5. Migrating by Domain or Tenant
 
-Có thể chuyển Customer trước, sau đó Order, rồi Payment/Inventory khi dependency sẵn sàng. Một nhóm tenant có thể được route sang service mới qua feature flag.
+You can migrate Customer first, then Order, then Payment/Inventory as dependencies become ready. A tenant cohort can route to the new service via feature flags.
 
-Tránh chuyển một phần aggregate trong khi monolith vẫn ghi phần còn lại theo quy tắc cũ. Chọn partition sao cho giao dịch xuyên ranh giới có thể xử lý được.
+Avoid migrating half of an aggregate while the monolith still writes the other half under old rules. Choose partitions such that cross-boundary transactions remain manageable.
 
-## 5. Snapshot và CDC phải có mốc liên hệ
+## 5. Snapshots and CDC Must Share a Correlated Reference Point
 
-Một chiến lược phổ biến là snapshot kết hợp CDC:
+A common strategy combines snapshots with CDC:
 
 ~~~text
-1. Chọn snapshot hoặc consistent point S.
-2. Bắt đầu giữ CDC từ log position L0 tương ứng.
-3. Backfill dữ liệu lịch sử tại S sang target.
-4. Đọc CDC từ L0 và apply thay đổi sau snapshot.
-5. Theo dõi lag đến khi target bắt kịp source.
-6. Reconcile theo key, range và domain.
-7. Chỉ cutover khi các điều kiện chấp nhận đạt.
+1. Select snapshot or consistent point S.
+2. Start retaining CDC from corresponding log position L0.
+3. Backfill historical data at S to target.
+4. Read CDC from L0 and apply changes after the snapshot.
+5. Monitor lag until target catches up to source.
+6. Reconcile by key, range, and domain.
+7. Cut over only when acceptance criteria pass.
 ~~~
 
-Thứ tự khởi tạo snapshot và CDC phụ thuộc công cụ. Nếu bắt CDC quá muộn, thay đổi trong khoảng giữa có thể bị mất. Nếu bắt CDC trước snapshot nhưng không có transaction boundary rõ, event cũ có thể được áp dụng sai thứ tự.
+The order of initializing snapshot vs. CDC depends on the tooling. Starting CDC too late drops changes in the gap. Starting CDC before the snapshot without clear transaction boundaries may apply older events out of order.
 
-Cần ghi lại:
+Record:
 
-- Snapshot identifier hoặc transaction boundary.
-- CDC start position: LSN, binlog position, offset hoặc tương đương.
+- Snapshot identifier or transaction boundary.
+- CDC start position: LSN, binlog position, offset, or equivalent.
 - Backfill range/checkpoint.
-- Consumer checkpoint đã commit.
+- Committed consumer checkpoints.
 - Transform version.
 - Target schema version.
-- Số bản ghi đọc, ghi, bỏ qua và lỗi.
-- Thời điểm dữ liệu đạt consistency condition.
+- Counts of records read, written, skipped, and errored.
+- Timestamp when data reached consistency criteria.
 
-Không chỉ ghi timestamp bắt đầu migration. Phải có mốc nối snapshot với stream changes theo semantics của database/CDC tool.
+Do not record only the migration start timestamp. Link the snapshot to the change stream using the exact semantics of your database/CDC tool.
 
-## 6. Backfill theo batch có thể resume
+## 6. Resumable Batched Backfills
 
-Với bảng lớn, không đọc toàn bảng vào memory. Dùng batch theo key ổn định:
+For large tables, do not load the entire table into memory. Batch by a stable key:
 
 ~~~sql
 SELECT id, customer_id, status, total_minor, updated_at
@@ -163,83 +163,83 @@ ORDER BY id
 LIMIT :batch_size;
 ~~~
 
-Đây là ví dụ cho primary key tăng dần. Không dùng offset pagination trên bảng lớn nếu offset ngày càng tốn kém hoặc rows thay đổi làm page bị lệch.
+This example assumes a monotonically increasing primary key. Avoid offset pagination on large tables where offsets become increasingly expensive or row mutations shift pages.
 
-### 6.1. Chọn cursor
+### 6.1. Choosing a Cursor
 
-Cursor tốt nên có thứ tự ổn định và duy nhất, không thay đổi trong lúc scan, có index, ghi được checkpoint và không bỏ qua record khi insert/update.
+A good cursor has a stable, unique ordering, does not mutate during scanning, is indexed, is checkpointable, and avoids skipping records during inserts/updates.
 
-Nếu key không tăng đơn điệu hoặc dùng composite key, dùng tuple cursor như (created_at, id) với điều kiện so sánh tương ứng. Không chỉ dùng updated_at nếu timestamp có thể trùng và thiếu tie-breaker.
+If keys are not monotonic or are composite, use a tuple cursor such as `(created_at, id)` with matching comparison predicates. Never rely solely on `updated_at` if timestamps can collide without a tie-breaker.
 
-### 6.2. Checkpoint đúng thứ tự
+### 6.2. Checkpointing in the Right Order
 
-Sau mỗi batch:
+After each batch:
 
-1. Đọc range.
-2. Transform và validate.
-3. Upsert vào target theo idempotent key.
-4. Xác minh đầu ra batch theo policy.
-5. Chỉ sau khi target commit thành công mới lưu checkpoint tiến lên.
+1. Read range.
+2. Transform and validate.
+3. Upsert into target using an idempotent key.
+4. Verify batch output per policy.
+5. Advance the stored checkpoint only after the target commit succeeds.
 
-Nếu checkpoint commit trước target data, process crash có thể làm mất batch. Nếu target commit xong nhưng checkpoint chưa ghi, batch chạy lại; vì vậy upsert phải idempotent.
+If checkpoints commit before target data, a process crash loses the batch. If target commits before checkpoints save, the batch reruns—so upserts must be idempotent.
 
-### 6.3. Batch size và throughput
+### 6.3. Batch Size and Throughput
 
-Batch lớn tăng throughput nhưng có thể gây transaction dài, lock lâu, memory pressure, WAL backlog, throttling database nguồn và retry tốn kém. Batch nhỏ giảm blast radius nhưng tăng round trips.
+Large batches raise throughput yet risk long transactions, prolonged locks, memory pressure, WAL backlogs, source DB throttling, and costly retries. Small batches shrink blast radius yet increase round trips.
 
-Chọn bằng load test và giới hạn nguồn; theo dõi latency/lag. Không lấy batch size từ ví dụ làm chuẩn production.
+Choose via load tests and source limits; watch latency/lag. Never copy an example batch size straight into production.
 
-## 7. CDC bắt thay đổi trong lúc backfill
+## 7. CDC Captures Changes During Backfill
 
-CDC có thể đọc transaction log hoặc cơ chế capture tương đương để phát insert/update/delete. So với polling theo timestamp, log-based CDC thường giữ được nhiều metadata transaction và delete hơn, tùy công nghệ.
+CDC reads transaction logs or equivalent capture mechanisms to emit inserts, updates, and deletes. Compared to timestamp polling, log-based CDC generally preserves richer transaction metadata and deletes, depending on technology.
 
-Các nguồn CDC có thể gồm:
+CDC sources may include:
 
 - PostgreSQL logical decoding/WAL.
 - MySQL binlog.
 - SQL Server Change Data Capture.
-- Debezium hoặc connector tương đương.
-- Database provider change stream.
-- Outbox table do ứng dụng chủ động ghi.
+- Debezium or equivalent connectors.
+- Cloud database provider change streams.
+- Application-written outbox tables.
 
-Mỗi nguồn có semantics riêng về transaction boundary, ordering, snapshot mode, tombstone, schema evolution, retention và delivery guarantee.
+Each source carries distinct semantics for transaction boundaries, ordering, snapshot modes, tombstones, schema evolution, retention, and delivery guarantees.
 
-CDC không tự tạo ra một bản sao đúng. Phải xác định:
+CDC does not automatically guarantee an accurate replica. Determine:
 
-- Event đại diện row change hay business event?
-- Thứ tự được bảo đảm trong phạm vi nào?
-- Delete được biểu diễn ra sao?
-- Snapshot event phân biệt với live event thế nào?
-- Consumer restart có replay event không?
-- Schema thay đổi trong lúc capture xử lý thế nào?
-- Log retention đủ cho thời gian backfill/recovery không?
-- Connector mất vị trí có thể resume hay phải snapshot lại?
+- Do events represent row changes or business events?
+- Within what scope is ordering guaranteed?
+- How are deletes represented?
+- How are snapshot events distinguished from live events?
+- Will consumer restarts replay events?
+- How are schema changes during capture handled?
+- Does log retention exceed backfill/recovery duration?
+- If the connector loses its position, can it resume or must it re-snapshot?
 
-CDC row-level phản ánh thay đổi database; nó không tự có ý nghĩa nghiệp vụ đầy đủ.
+Row-level CDC reflects database mutations; it does not carry complete business semantics on its own.
 
-## 8. Tránh snapshot cũ ghi đè CDC mới
+## 8. Preventing Old Snapshots from Overwriting Newer CDC Events
 
-Ví dụ:
+Example:
 
-1. Snapshot đọc Order O1 ở version 10.
-2. Source cập nhật O1 lên version 11.
-3. CDC phát version 11.
-4. Backfill chậm hơn và ghi snapshot version 10 sau CDC.
-5. Target quay về trạng thái cũ.
+1. Snapshot reads Order O1 at version 10.
+2. Source updates O1 to version 11.
+3. CDC emits version 11.
+4. Slower backfill writes snapshot version 10 after CDC applied 11.
+5. Target regresses to an older state.
 
-Cần snapshot watermark và record version:
+Use snapshot watermarks and record versions:
 
-- Snapshot có mốc transaction/LSN nhất quán.
-- CDC bắt đầu từ vị trí gắn với snapshot.
-- Target apply thay đổi theo version/sequence.
-- Nếu snapshot và CDC chạy song song, conditional upsert ngăn dữ liệu cũ ghi đè mới.
-- Có thể stage snapshot rồi merge theo thứ tự đã xác định.
+- Snapshots tie to a consistent transaction/LSN point.
+- CDC starts from the position linked to the snapshot.
+- Target applies changes ordered by version/sequence.
+- When snapshot and CDC run concurrently, conditional upserts stop older data from overwriting newer data.
+- Or stage the snapshot and merge in deterministic order.
 
-Không dùng updated_at đơn thuần làm version nếu timestamp lệch, trùng hoặc không đơn điệu. Tốt hơn dùng transaction sequence/row version có semantics rõ.
+Never rely solely on `updated_at` as a version if clocks skew, collide, or lack monotonicity. Prefer transaction sequences or row versions with explicit semantics.
 
-## 9. Idempotency: giả định event có thể được xử lý lại
+## 9. Idempotency: Assume Events Can Be Reprocessed
 
-CDC hoặc broker có thể replay event. Consumer cần chịu được duplicate:
+CDC or brokers can replay events. Consumers must tolerate duplicates:
 
 ~~~text
 Event E-100 arrives -> apply
@@ -247,16 +247,16 @@ Consumer crashes before checkpoint
 Event E-100 arrives again -> apply safely
 ~~~
 
-Các cách:
+Techniques:
 
-- Event có ID duy nhất.
-- Lưu processed-event ID hoặc inbox record.
-- Upsert theo source primary key và version.
-- Conditional update chỉ áp dụng version mới hơn.
-- Business operation có idempotency key.
-- Transaction gộp inbox/checkpoint và target mutation khi công nghệ hỗ trợ.
+- Globally unique event IDs.
+- Recording processed-event IDs or inbox rows.
+- Upserts keyed by source primary key and version.
+- Conditional updates applying only strictly newer versions.
+- Business operations carrying idempotency keys.
+- Single transactions combining inbox/checkpoint and target mutation where supported.
 
-Ví dụ khái niệm PostgreSQL:
+Conceptual PostgreSQL example:
 
 ~~~sql
 INSERT INTO target_orders(id, status, source_version)
@@ -267,75 +267,75 @@ SET status = EXCLUDED.status,
 WHERE target_orders.source_version < EXCLUDED.source_version;
 ~~~
 
-Cần định nghĩa tie-breaker nếu nhiều event cùng version và bảo đảm version phản ánh thứ tự authoritative. Idempotent upsert không giải quyết event sai thứ tự nếu version không đáng tin.
+Define tie-breakers if multiple events share a version and ensure versions reflect authoritative order. Idempotent upserts cannot fix out-of-order events if versions are unreliable.
 
-## 10. Delete, tombstone và retention
+## 10. Deletes, Tombstones, and Retention
 
-Backfill thường chỉ đọc rows còn tồn tại trong source. Nếu record bị xóa sau snapshot, CDC phải truyền delete hoặc tombstone; nếu không target giữ record cũ mãi mãi.
+Backfills usually scan only rows still present in the source. If a record is deleted post-snapshot, CDC must propagate deletes or tombstones; otherwise the target keeps deleted records forever.
 
-Phân biệt:
+Distinguish:
 
-- **Hard delete:** record biến mất khỏi source.
-- **Soft delete:** cờ deleted/status được cập nhật.
-- **Tombstone:** event biểu diễn key không còn tồn tại.
-- **Retention delete:** xóa theo policy lưu trữ, có thể cần archive/audit.
-- **Business cancellation:** trạng thái nghiệp vụ vẫn cần giữ lịch sử.
+- **Hard delete:** record disappears from the source.
+- **Soft delete:** a deleted flag/status updates.
+- **Tombstone:** an event signifying a key no longer exists.
+- **Retention delete:** removal under storage policies, possibly needing archives/audits.
+- **Business cancellation:** a business state whose history must remain.
 
-Không biến mọi loại delete thành hard delete ở target nếu service mới cần audit hoặc legal retention. Transform phải giữ semantics của dữ liệu.
+Do not convert every delete into a hard delete at the target if the new service requires audit trails or legal retention. Transformations must preserve data semantics.
 
-## 11. Schema mapping và transform
+## 11. Schema Mapping and Transformations
 
-Giữa hệ cũ và service mới, schema thường khác nhau:
+Old systems and new services typically have differing schemas:
 
-- Monolith lưu customer_name trong Order row; service mới tham chiếu customer_id.
-- Cột status cũ có 12 giá trị, service mới dùng state machine khác.
-- Tiền cũ lưu decimal, service mới lưu integer minor units.
-- Timestamp cũ không có timezone rõ.
-- Một bảng cũ chứa cả địa chỉ giao hàng và địa chỉ hiện tại.
-- Nullable fields được hiểu khác nhau.
+- Monolith stores `customer_name` in Order rows; new service references `customer_id`.
+- Legacy status column has 12 values; new service uses a different state machine.
+- Legacy money uses decimals; new service uses integer minor units.
+- Legacy timestamps lack explicit timezones.
+- One legacy table mixes shipping address and current address.
+- Nullable fields carry differing interpretations.
 
-Mỗi transform cần mô tả:
+Every transformation should specify:
 
-1. Source field và type.
-2. Target field và type.
-3. Mapping enum/status.
+1. Source field and type.
+2. Target field and type.
+3. Enum/status mappings.
 4. Default/null semantics.
-5. Rounding/timezone/encoding.
+5. Rounding/timezone/encoding rules.
 6. Validation constraints.
 7. Transform version.
-8. Xử lý record lỗi.
-9. Reversibility và dữ liệu không thể biểu diễn ngược.
+8. Error-record handling.
+9. Reversibility and non-invertible fields.
 
-| Source | Target | Quy tắc |
+| Source | Target | Rule |
 | --- | --- | --- |
-| legacy_order_id | order_id | Giữ stable ID hoặc mapping table |
-| total_decimal | total_minor | Convert theo currency scale và rounding policy |
-| status = P | PAYMENT_PENDING | Mapping enum có version |
-| deleted_at | deleted_at/tombstone | Không làm mất audit |
-| created_local | UTC timestamp | Chỉ chuyển khi timezone nguồn xác định |
+| legacy_order_id | order_id | Preserve stable ID or mapping table |
+| total_decimal | total_minor | Convert by currency scale and rounding policy |
+| status = P | PAYMENT_PENDING | Versioned enum mapping |
+| deleted_at | deleted_at/tombstone | Preserve audit history |
+| created_local | UTC timestamp | Convert only when source timezone is verified |
 
-Không suy diễn timezone từ vị trí máy chủ hoặc locale hiện tại nếu dữ liệu lịch sử không ghi timezone.
+Never guess timezones from server location or current locale if historical data omitted timezone metadata.
 
-## 12. Ownership và database-per-service
+## 12. Ownership and Database-per-Service
 
-Khi tách monolith, có thể có giai đoạn service mới đọc database cũ. Đây có thể là bước chuyển tiếp, nhưng cần kế hoạch chấm dứt phụ thuộc.
+When splitting a monolith, a transitional phase may allow the new service to read the old database. That can serve as a stepping stone, provided there is a plan to end the dependency.
 
-1. Xác định bảng/aggregate thuộc domain nào.
-2. Xác định write owner trong từng giai đoạn.
-3. Tạo API hoặc event contract cho consumer.
-4. Backfill domain data sang store mới.
-5. Đồng bộ changes bằng CDC/outbox.
-6. Chuyển reads theo cohort.
-7. Chuyển writes sang service owner.
-8. Ngăn monolith ghi trực tiếp vào dữ liệu đã chuyển.
-9. Giữ compatibility adapter trong thời gian cần.
-10. Gỡ quyền/đường truy cập cũ sau khi xác nhận không còn consumer.
+1. Assign tables/aggregates to domains.
+2. Designate write owners for each phase.
+3. Define API or event contracts for consumers.
+4. Backfill domain data into the new store.
+5. Sync changes via CDC/outbox.
+6. Shift reads by cohort.
+7. Transfer write authority to the owning service.
+8. Block the monolith from directly writing migrated data.
+9. Retain compatibility adapters as long as needed.
+10. Revoke old access paths/grants once verified zero consumers remain.
 
-Không để microservices cùng dùng chung một database schema lâu dài rồi gọi đó là database-per-service. Có thể dùng chung database server, nhưng **ownership và quyền thao tác dữ liệu** phải rõ.
+Never let microservices share a single database schema indefinitely and call it database-per-service. Sharing a database server is fine, provided **ownership and data access privileges** are strictly separated.
 
-## 13. Dual-run và shadow traffic
+## 13. Dual-Run and Shadow Traffic
 
-Shadow traffic sao chép request sang hệ thống mới nhưng không dùng response mới cho user và không cho phép side effects:
+Shadow traffic copies requests to the new system without returning new responses to users and without permitting side effects:
 
 ~~~text
 Client -> Gateway -> Legacy implementation -> User response
@@ -345,46 +345,46 @@ Client -> Gateway -> Legacy implementation -> User response
                                         Compare/log metrics
 ~~~
 
-Ưu điểm: kiểm tra production-like traffic, serializer, query, latency và error mapping mà chưa chuyển quyền phục vụ.
+Benefits: exercises production-like traffic, serializers, queries, latencies, and error mappings before shifting serving authority.
 
-Rủi ro:
+Risks:
 
-- Shadow request tiêu thụ CPU/database/network.
-- Nếu không chặn side effects, có thể gửi email, charge tiền hoặc ghi event hai lần.
-- Dữ liệu nhạy cảm có thể bị copy sang vùng chưa được cấp quyền.
-- Replay request không tái tạo đúng state tại thời điểm gốc.
-- So sánh có thể sai nếu hai implementation đọc snapshot khác nhau.
+- Shadow requests consume CPU/database/network capacity.
+- Unblocked side effects can double-send emails, double-charge payments, or double-emit events.
+- Sensitive data may copy into unauthorized scopes.
+- Replayed requests may not reproduce exact state at original execution time.
+- Comparisons fail if both implementations read differing snapshots.
 
-Shadow phải read-only hoặc dùng side-effect sandbox. Không gửi lặp request production tới payment provider chỉ để so sánh response.
+Shadow traffic must be read-only or use side-effect sandboxes. Never forward production requests to payment providers twice just to compare responses.
 
-Có thể chọn sample theo tỷ lệ request, tenant nội bộ, SKU, operation ít rủi ro hoặc chỉ GET/read trước. Giữ correlation ID để đối chiếu nhưng không đưa PII/secret vào log.
+Sample by request ratio, internal tenants, SKUs, low-risk operations, or GET/read endpoints first. Keep correlation IDs for matching without logging PII/secrets.
 
-## 14. Dual-write: hai lệnh ghi không phải một transaction
+## 14. Dual-Write: Two Writes Are Not One Transaction
 
-Ví dụ code ngây thơ:
+Naive example:
 
 ~~~java
 legacyRepository.save(order);
 newOrderRepository.save(order);
 ~~~
 
-Nếu lần đầu commit thành công nhưng lần hai timeout, hai nguồn lệch. Nếu retry toàn method, lần đầu có thể bị ghi lại hoặc side effect trùng. Hai database độc lập không có transaction ACID chung chỉ vì hai lệnh nằm trong cùng method Java.
+If the first commits and the second times out, the two stores diverge. If the whole method retries, the first may rewrite or duplicate side effects. Two separate databases do not gain an ACID transaction simply because both calls sit inside one Java method.
 
 Failure modes:
 
-1. Legacy commit, target fail.
-2. Target commit, legacy fail.
-3. Cả hai commit nhưng caller mất response.
-4. Một bên timeout nhưng thực tế đã commit.
-5. Retry tạo side effect lần nữa.
-6. Hai nơi có validation/default khác nhau.
-7. Một bên rollback local nhưng bên kia đã commit.
+1. Legacy commits, target fails.
+2. Target commits, legacy fails.
+3. Both commit yet caller loses response.
+4. One side times out despite having committed.
+5. Retries duplicate side effects.
+6. Both sides apply different validation/defaults.
+7. One side rolls back locally after the other already committed.
 
-**Dual-write không tự atomic.**
+**Dual-write is never automatically atomic.**
 
-### 14.1. Transactional outbox
+### 14.1. Transactional Outbox
 
-Nếu ứng dụng sở hữu database nguồn, có thể ghi business mutation và outbox record trong cùng transaction:
+If the application owns the source database, write the business mutation and outbox row inside one transaction:
 
 ~~~sql
 BEGIN;
@@ -399,45 +399,45 @@ VALUES (:event_id, :order_id, 'OrderConfirmed', :payload);
 COMMIT;
 ~~~
 
-Publisher đọc outbox và gửi message. Nếu publisher crash sau publish nhưng trước khi đánh dấu sent, event có thể được gửi lại; consumer phải deduplicate.
+A publisher reads the outbox and sends messages. If the publisher crashes after sending yet before marking sent, events redeliver; consumers must deduplicate.
 
-Outbox bảo đảm **business mutation và ý định phát event** cùng commit trong database nguồn. Nó không tự làm broker, target DB và external side effects cùng commit một transaction.
+Outbox guarantees **the business mutation and intent to emit an event** commit together in the source database. It does not automatically bind brokers, target DBs, and external side effects into one transaction.
 
-### 14.2. Khi nào chọn CDC, outbox hay application dual-write?
+### 14.2. When to Pick CDC, Outbox, or Application Dual-Write?
 
-| Cách | Phù hợp | Hạn chế |
+| Approach | Best fit | Limitations |
 | --- | --- | --- |
-| Log-based CDC | Copy changes từ DB cũ, ít sửa application | Row-level semantics, connector/retention/schema dependency |
-| Transactional outbox | Phát domain events từ application owner | Cần thay đổi app và vận hành publisher |
-| Application dual-write | Một số migration nhỏ có kiểm soát | Partial commit, retry và ordering phức tạp |
-| Polling updated_at | Hệ cũ đơn giản, volume thấp | Miss delete, timestamp/ordering, polling load |
-| Database replication | Chuyển cả database hoặc read replica | Không tự giải quyết domain ownership |
-| Batch export/import | Dataset nhỏ hoặc downtime cho phép | Không bắt changes sau export nếu không có cơ chế bổ sung |
+| Log-based CDC | Copying changes from legacy DB with minimal app edits | Row-level semantics, connector/retention/schema coupling |
+| Transactional outbox | Emitting domain events from owning apps | Requires app changes and operating a publisher |
+| Application dual-write | Select small, tightly controlled migrations | Partial commits, retries, and ordering complexity |
+| Polling `updated_at` | Simple legacy systems with low volume | Misses deletes, timestamp/ordering issues, polling load |
+| Database replication | Moving an entire database or read replicas | Does not resolve domain ownership on its own |
+| Batch export/import | Small datasets or allowed downtime | Misses post-export changes without extra sync |
 
-Ưu tiên single write owner kết hợp outbox/CDC khi phù hợp. Chỉ dual-write trực tiếp khi consistency protocol, reconciliation và rollback plan được kiểm chứng.
+Prefer a single write owner paired with outbox/CDC when suitable. Use direct dual-write only when consistency protocols, reconciliation, and rollback plans are thoroughly verified.
 
-## 15. Reconciliation: đối chiếu theo nhiều lớp
+## 15. Reconciliation: Multi-Layered Verification
 
-Reconciliation có thể chạy sau mỗi batch, liên tục trong CDC, trước cutover, trong canary, sau cutover hoặc sau incident.
+Reconciliation can run after each batch, continuously during CDC, pre-cutover, during canary, post-cutover, or after incidents.
 
-Các lớp đối chiếu:
+Verification layers:
 
-1. **Count:** tổng số record theo table/domain/partition.
-2. **Key coverage:** key có ở source thì target có không.
-3. **Field comparison:** trường quan trọng có cùng giá trị sau transform không.
-4. **Aggregate:** tổng tiền, số lượng trạng thái, stock totals.
-5. **Business invariants:** order total, payment capture uniqueness, inventory non-negative.
-6. **Referential integrity:** liên kết giữa domain có tồn tại không.
-7. **Event consistency:** outbox/event IDs đã được apply chưa.
-8. **Freshness:** target theo kịp đến watermark nào.
-9. **Security/tenant:** dữ liệu thuộc đúng tenant và access boundary.
-10. **Behavioral comparison:** response legacy và new khác nhau ở đâu.
+1. **Counts:** total records by table/domain/partition.
+2. **Key coverage:** every key in source exists in target.
+3. **Field comparisons:** key fields match post-transformation.
+4. **Aggregates:** total amounts, status counts, stock balances.
+5. **Business invariants:** order totals, unique payment captures, non-negative stock.
+6. **Referential integrity:** cross-domain links exist.
+7. **Event consistency:** outbox/event IDs applied.
+8. **Freshness:** watermark target has caught up to.
+9. **Security/tenancy:** records belong to the right tenants and access boundaries.
+10. **Behavioral comparisons:** differences between legacy and new responses.
 
-**Count khớp không chứng minh dữ liệu đúng.** Hai hệ thống có thể cùng một triệu rows nhưng một số rows sai key hoặc amount.
+**Matching row counts does not prove data is right.** Two systems can hold 1 million rows while keys or amounts differ.
 
-## 16. Hash và đối chiếu theo partition
+## 16. Partitioned Hashing and Reconciliation
 
-Với bảng lớn, chia dữ liệu thành partition theo key/range rồi tạo digest:
+For large tables, split data into key/range partitions and compute digests:
 
 ~~~text
 Partition 0000-0999:
@@ -453,420 +453,420 @@ Partition 1000-1999:
   target checksum
 ~~~
 
-Hash chỉ hữu ích nếu canonicalization nhất quán:
+Hashes work only with consistent canonicalization:
 
-- Chuẩn hóa field order.
-- Phân biệt null và empty.
-- Quy định encoding.
-- Chuẩn hóa decimal/rounding.
-- Chuẩn hóa timestamp/timezone.
-- Loại field volatile chỉ khi policy cho phép.
-- Không hash secret/plaintext credential.
-- Version hóa thuật toán và field set.
+- Standardize field ordering.
+- Distinguish null from empty.
+- Specify encoding.
+- Normalize decimals/rounding.
+- Normalize timestamps/timezones.
+- Exclude volatile fields only per policy.
+- Never hash secrets/plaintext credentials.
+- Version the hashing algorithm and field set.
 
-Hash partition lệch cho biết có khác biệt; cần drill down theo key để tìm record. Không dùng checksum tổng nếu không thể khoanh vùng lỗi.
+Divergent partition hashes flag differences; drill down by key to pinpoint records. Never rely on a global checksum if you cannot narrow down mismatches.
 
-Một bản ghi Order có thể chuẩn hóa thành JSON gồm orderId, customerId, currency, totalMinor, status và lineItems. Thứ tự line items chỉ được sort nếu thứ tự không mang ý nghĩa nghiệp vụ.
+An Order record might canonicalize to JSON containing `orderId`, `customerId`, `currency`, `totalMinor`, `status`, and `lineItems`. Sort line items only if line order carries no business meaning.
 
-## 17. Đối chiếu tiền và trạng thái
+## 17. Reconciling Money and Statuses
 
-Tiền là nguồn sai lệch phổ biến:
+Money is a frequent source of drift:
 
-- Legacy dùng decimal scale 2.
-- Target dùng integer minor units.
-- Currency có số chữ số thập phân khác nhau.
-- Discount được làm tròn theo line hay order?
-- Tax tính trước hay sau discount?
-- Shipping fee có nằm trong total?
-- Null amount là 0 hay unknown?
+- Legacy uses decimal scale 2.
+- Target uses integer minor units.
+- Different currencies have different decimal places.
+- Are discounts rounded per line or per order?
+- Is tax calculated before or after discounts?
+- Is shipping included in totals?
+- Does null amount mean 0 or unknown?
 
-Không luôn nhân 100 để đổi sang minor units. Phải xác định currency scale, rounding, overflow và thứ tự tính toán; báo cáo chênh lệch theo từng currency.
+Do not always multiply by 100 to convert to minor units. Define currency scales, rounding, overflow limits, and calculation order; report discrepancies per currency.
 
-Legacy status cũng có thể khác target state machine. Ví dụ status P có thể map thành PAYMENT_PENDING, nhưng cần xét lịch sử chuyển trạng thái và các giao dịch liên quan. Order CANCELLED nhưng Payment đã CAPTURED chưa refund không thể được coi là một mapping đơn giản.
+Legacy statuses may also differ from the target state machine. Status `P` may map to `PAYMENT_PENDING`, yet transition history and related transactions matter. An `Order CANCELLED` with a `Payment CAPTURED` not yet refunded cannot be treated as a trivial single-field mapping.
 
-Reconciliation nên đối chiếu **cross-domain state**, ví dụ Order–Payment–Inventory, không chỉ status từng bảng.
+Reconciliation should verify **cross-domain state**, such as Order–Payment–Inventory, not just single-table statuses.
 
-## 18. Phân loại discrepancy và xử lý
+## 18. Classifying and Handling Discrepancies
 
-| Loại | Ví dụ | Hướng xử lý |
+| Type | Example | Handling |
 | --- | --- | --- |
-| Expected transform | Legacy enum P thành PAYMENT_PENDING | Đánh dấu mapping hợp lệ |
-| Missing target record | Source có order, target không có | Replay/backfill theo key |
-| Stale target | Target có version cũ | Apply CDC mới hơn |
-| Duplicate target | Hai records cùng logical ID | Deduplicate theo rule và lineage |
-| Unexpected target only | Target có record không có source | Xác minh nguồn phát sinh, không tự xóa |
-| Semantic mismatch | Total/status khác | Điều tra business rule/transform |
-| Referential gap | Order trỏ customer không tồn tại | Sửa dependency hoặc quarantine |
-| Unauthorized data | Record thuộc tenant sai | Cô lập và xử lý như incident bảo mật |
-| Legacy ambiguity | Không xác định timezone/status cũ | Manual review/business decision |
+| Expected transform | Legacy enum `P` maps to `PAYMENT_PENDING` | Mark mapping valid |
+| Missing target record | Order exists in source, absent in target | Replay/backfill by key |
+| Stale target | Target holds an older version | Apply newer CDC event |
+| Duplicate target | Two records share one logical ID | Deduplicate per rules and lineage |
+| Unexpected target-only | Target holds record absent from source | Investigate origin; never auto-delete |
+| Semantic mismatch | Totals/statuses differ | Investigate business rules/transforms |
+| Referential gap | Order points to nonexistent customer | Fix dependency or quarantine |
+| Unauthorized data | Record belongs to wrong tenant | Isolate and treat as a security incident |
+| Legacy ambiguity | Unclear legacy timezone/status | Manual review/business decision |
 
-Mỗi discrepancy nên có stable key, source/target version, field khác biệt, severity, owner, action/reason, retry count, checkpoint và audit trail.
+Every discrepancy needs a stable key, source/target versions, differing fields, severity, owner, action/reason, retry count, checkpoint, and audit trail.
 
-Không dùng job copy source đè target cho mọi trường hợp. Sau cutover, source cũ thường không còn là authority; copy mù có thể ghi đè write hợp lệ ở target.
+Never run a blind job overwriting target from source across all cases. Post-cutover, the old source is usually no longer authoritative; blind copies can overwrite valid target writes.
 
-## 19. CDC lag, watermark và cutover readiness
+## 19. CDC Lag, Watermarks, and Cutover Readiness
 
-Theo dõi:
+Monitor:
 
 - Source log position.
-- Position đã đọc.
-- Position đã apply vào target.
-- Tuổi event cũ nhất chưa xử lý.
+- Read position.
+- Applied position in target.
+- Age of oldest unprocessed event.
 - Queue depth/backlog.
-- Retry, dead-letter và poison records.
-- Schema version và transform version.
-- Connector restart/rebalance.
-- Log retention còn lại ở source.
+- Retries, dead-letter queues, and poison records.
+- Schema versions and transform versions.
+- Connector restarts/rebalances.
+- Remaining log retention at the source.
 
-Lag theo giây có thể gây hiểu nhầm nếu traffic không đều; bổ sung log position và age of oldest unapplied event.
+Lag measured purely in seconds can mislead under uneven traffic; pair it with log positions and oldest unapplied event age.
 
-Trước cutover có thể yêu cầu:
+Pre-cutover requirements may include:
 
-- Backfill hoàn tất mọi partition.
-- CDC apply tới watermark đã xác định.
-- Không còn poison event chưa phân loại trong phạm vi bắt buộc.
-- Reconciliation không còn discrepancy nghiêm trọng.
-- Target đạt freshness threshold.
-- Soak window không phát sinh sai lệch mới.
+- All backfill partitions complete.
+- CDC applied up to a designated watermark.
+- Zero unclassified poison events within critical scope.
+- Reconciliation free of severe discrepancies.
+- Target within freshness thresholds.
+- Soak window producing zero new drift.
 
-Watermark phải có nghĩa kỹ thuật và tái tạo được. Đừng chỉ nói CDC gần realtime mà không đo lag.
+Watermarks must have concrete technical meaning and reproducibility. Never simply say "CDC is near real-time" without measuring lag.
 
-## 20. Dual-read và fallback
+## 20. Dual-Read and Fallbacks
 
-Có ba kiểu:
+Three patterns:
 
-1. **Compare-only:** trả kết quả source chính, đọc target nền để so sánh.
-2. **Canary read:** một cohort nhận response từ target.
-3. **Fallback read:** target lỗi thì đọc source cũ nếu dữ liệu và semantics cho phép.
+1. **Compare-only:** return primary source result while reading target in the background for comparison.
+2. **Canary read:** a cohort receives responses from the target.
+3. **Fallback read:** if target fails, read old source when data and semantics allow.
 
-Rủi ro gồm tăng tải, snapshot khác nhau, stale fallback sau khi target nhận write mới, cache freshness khác và authorization khác.
+Risks include higher load, mismatched snapshots, stale fallbacks after target accepts new writes, differing cache freshness, and differing authorization.
 
-Khi so sánh, nên dùng cùng source version/watermark hoặc chỉ đánh giá record ổn định trước mốc. Nếu không, mismatch rate có thể phản ánh replication lag hợp lệ thay vì lỗi transform.
+When comparing, align on identical source versions/watermarks or evaluate records stable prior to a cutoff. Otherwise mismatch rates reflect normal replication lag rather than transformation bugs.
 
-Fallback phải nói rõ response là stale hay unavailable. Không dùng legacy read để xác nhận payment chưa diễn ra nếu legacy không còn là authority.
+Fallbacks must clearly signal whether responses may be stale or unavailable. Never read legacy to verify a payment did not happen if legacy is no longer authoritative.
 
-## 21. Dual-write có kiểm soát
+## 21. Controlled Dual-Write
 
-Nếu bắt buộc ghi cả hai hệ thống trong giai đoạn chuyển tiếp:
+When writing to both systems during transition is unavoidable:
 
-- Chỉ định một primary write owner.
-- Ghi mutation và outbox trong cùng transaction tại owner.
-- Replicate sang target bằng event có ID/version.
-- Consumer idempotent.
-- Reconciliation liên tục.
-- Không để target tự phát side effect lần hai.
-- Có retry/dead-letter và replay runbook.
-- Theo dõi partial success.
-- Xác định thời điểm ngừng ghi source cũ.
+- Designate one primary write owner.
+- Persist mutations and outbox rows in one transaction at the owner.
+- Replicate to target via events carrying IDs/versions.
+- Keep consumers idempotent.
+- Reconcile continuously.
+- Prevent the target from firing side effects a second time.
+- Maintain retries/dead-letter queues and replay runbooks.
+- Monitor partial successes.
+- Set a firm cutoff to stop writing to the old source.
 
-Vận hành có thể theo dõi trạng thái:
+Operations can track internal states:
 
-- **COMMITTED_AT_SOURCE:** source transaction đã commit.
-- **PENDING_REPLICATION:** event chưa được target apply.
-- **APPLIED_AT_TARGET:** target đã apply event/version.
-- **RECONCILIATION_REQUIRED:** hai nơi khác nhau ngoài policy.
-- **FAILED_PERMANENT:** cần can thiệp.
+- **COMMITTED_AT_SOURCE:** source transaction committed.
+- **PENDING_REPLICATION:** event not yet applied to target.
+- **APPLIED_AT_TARGET:** target applied event/version.
+- **RECONCILIATION_REQUIRED:** both sides diverge outside policy.
+- **FAILED_PERMANENT:** requires intervention.
 
-Đây là trạng thái nội bộ để quan sát, không nhất thiết là business API contract.
+These are internal observability states, not necessarily public business API contracts.
 
-## 22. Cutover: chuyển quyền đọc và ghi theo điều kiện
+## 22. Cutover: Condition-Gated Switching of Reads and Writes
 
-Cutover nên là một state machine có điều kiện:
+Cutover should operate as a gated state machine:
 
-1. **Pre-check:** backfill hoàn tất, CDC lag trong ngưỡng, target đủ capacity.
-2. **Freeze risky changes:** hạn chế schema/behavior changes trong cửa sổ cutover.
-3. **Drain:** xử lý request/transaction đang chạy ở source theo policy.
-4. **Final sync:** chờ CDC tới watermark cuối.
-5. **Reconcile:** kiểm tra key coverage, aggregates, invariants và discrepancy quan trọng.
-6. **Switch reads:** chuyển cohort đọc sang target.
-7. **Observe:** theo dõi latency, errors, mismatch và business metrics.
-8. **Switch writes:** chuyển owner ghi theo giao thức; không để hai authority.
-9. **Stop old writers:** thu hồi quyền ghi cũ và xác minh.
-10. **Post-cutover reconcile:** tiếp tục đối chiếu trong soak window.
-11. **Retire old path:** chỉ sau khi hết consumer, retention và rollback dependencies.
+1. **Pre-check:** backfill complete, CDC lag within limits, target capacity ready.
+2. **Freeze risky changes:** restrict schema/behavior changes during the cutover window.
+3. **Drain:** finish in-flight source requests/transactions per policy.
+4. **Final sync:** wait for CDC to reach the final watermark.
+5. **Reconcile:** verify key coverage, aggregates, invariants, and critical discrepancies.
+6. **Switch reads:** move read cohorts to target.
+7. **Observe:** monitor latency, errors, mismatches, and business metrics.
+8. **Switch writes:** transfer write authority per protocol; prevent dual authorities.
+9. **Stop old writers:** revoke old write privileges and verify.
+10. **Post-cutover reconcile:** continue reconciling through the soak window.
+11. **Retire old path:** only after consumers, retention, and rollback dependencies expire.
 
-Có thể chuyển read theo 1%, 5%, 10%, 25%, 50%, rồi 100%. Nhưng **write canary khó hơn read canary**: không được ngẫu nhiên gửi cùng aggregate đến hai writer. Cần partition ownership hoặc một authority rõ ràng.
+Reads can shift 1%, 5%, 10%, 25%, 50%, then 100%. Yet **write canaries are harder than read canaries**: never randomly split the same aggregate across two writers. Enforce partition ownership or a single clear authority.
 
-## 23. Rollback và roll-forward
+## 23. Rollback and Roll-Forward
 
-Rollback ứng dụng không nhất thiết rollback dữ liệu. Trước khi quay lại, cần biết:
+Rolling back an application does not automatically roll back data. Before reverting, check:
 
-- Schema mới có field/table mà code cũ không hiểu?
-- Target đã nhận writes chưa?
-- Những writes đó có được đồng bộ ngược source?
-- Source còn quyền ghi không?
-- Event consumers đã tạo external side effects chưa?
-- Có thể map target state về source mà không mất semantics?
-- Có migration destructive hoặc một chiều không?
+- Does the new schema hold fields/tables unknown to old code?
+- Has the target accepted writes yet?
+- Were those writes synced back to the source?
+- Does the source still hold write privileges?
+- Have event consumers triggered external side effects?
+- Can target states map back to source without losing semantics?
+- Were destructive or one-way migrations executed?
 
-### 23.1. Trước write cutover
+### 23.1. Before Write Cutover
 
-Nếu hệ mới chỉ chạy shadow/read compare và chưa nhận authoritative writes, có thể tắt shadow, giữ source làm chính và sửa lỗi tương đối đơn giản.
+If the new system only ran shadow/read comparisons without accepting authoritative writes, disabling shadow and keeping source primary is relatively straightforward.
 
-### 23.2. Sau write cutover
+### 23.2. After Write Cutover
 
-Có thể cần:
+Options may require:
 
-- Replicate/translate target writes về source trong compatibility window.
-- Dừng writes, export và reconcile trước khi đưa source trở lại.
-- Giữ target làm source of truth nhưng rollback application version tương thích target.
-- Roll-forward sửa lỗi thay vì chuyển dữ liệu ngược.
-- Restore backup/PITR nếu dữ liệu hỏng rồi reconcile external side effects.
+- Replicating/translating target writes back to source within a compatibility window.
+- Freezing writes, exporting, and reconciling before restoring source authority.
+- Keeping target as source of truth while rolling back application versions compatible with target.
+- Rolling forward with a fix instead of moving data backward.
+- Restoring backups/PITR if data corrupted, then reconciling external side effects.
 
-**Không tự động đổi route về legacy khi target đã có dữ liệu mới mà legacy không có.** Điều đó có thể làm mất đơn hoặc lặp thanh toán.
+**Never automatically route traffic back to legacy once target holds new data absent from legacy.** That can lose orders or duplicate payments.
 
-### 23.3. Roll-forward
+### 23.3. Roll-Forward
 
-Roll-forward thường an toàn hơn khi schema/data format đã thay đổi không đảo ngược. Có thể deploy bản sửa, repair dữ liệu có checkpoint và giữ authority tại target. Quyết định rollback/roll-forward phải có runbook trước cutover.
+Roll-forward is often safer once schemas/data formats changed irreversibly. Deploy fixes, run checkpointed data repairs, and keep authority at target. Rollback vs. roll-forward decisions need runbooks prepared before cutover.
 
-## 24. Expand–migrate–contract khi hai phiên bản cùng chạy
+## 24. Expand–Migrate–Contract While Two Versions Coexist
 
 ~~~text
 Expand:
-  Thêm field/table mới, giữ field cũ.
-  Application cũ vẫn chạy.
+  Add new fields/tables while keeping old fields.
+  Old applications keep running.
 
 Migrate:
-  Backfill sang cấu trúc mới.
-  Consumer mới hiểu old + new.
-  Đồng bộ thay đổi bằng CDC/outbox.
+  Backfill into new structures.
+  New consumers understand old + new.
+  Sync ongoing changes via CDC/outbox.
 
 Contract:
-  Chuyển hết consumer.
-  Ngừng ghi field cũ.
-  Xác minh không còn read path cũ.
-  Sau support window mới xóa field/table.
+  Migrate all consumers.
+  Stop writing old fields.
+  Verify zero old read paths remain.
+  Drop old fields/tables only after support window.
 ~~~
 
-Không thêm NOT NULL column không có default rồi deploy khi code cũ chưa cung cấp giá trị. Không drop/rename cột trước khi mọi consumer cũ đã rời khỏi.
+Never add a `NOT NULL` column without a default and deploy while old code omits that column. Never drop/rename columns before every old consumer has moved off.
 
-Compatibility window cần xét app version, event/schema cũ còn trong queue, CDC backlog, backup restore và khả năng rollback image đọc data mới.
+Compatibility windows must account for app versions, old events/schemas still queued, CDC backlogs, backup restores, and rollback images reading new data.
 
-## 25. Transaction boundaries và thứ tự dependency
+## 25. Transaction Boundaries and Dependency Ordering
 
-Một transaction legacy có thể cập nhật nhiều bảng. CDC row-level có thể phát các thay đổi riêng; nếu target xử lý một phần trước phần còn lại, có thể thấy trạng thái trung gian.
+A single legacy transaction may update multiple tables. Row-level CDC may emit separate row events; if target processes some before others, intermediate inconsistent states can surface.
 
-Cần xem connector có giữ transaction metadata và ordering không. Nếu domain cần atomic aggregate, có thể:
+Check whether connectors preserve transaction metadata and ordering. If domains require atomic aggregates:
 
-- Gộp thay đổi theo transaction boundary.
-- Dùng outbox domain event trong cùng transaction.
-- Stage rồi apply nguyên lô.
-- Chỉ expose target record khi aggregate đủ dữ liệu.
-- Có trạng thái migration-incomplete và không phục vụ read sớm.
+- Group changes by transaction boundary.
+- Emit outbox domain events inside the same transaction.
+- Stage and apply atomically in batches.
+- Expose target records only once aggregates are complete.
+- Mark incomplete migration states so premature reads are blocked.
 
-Thứ tự backfill theo dependency graph có thể là Customer/reference data, Inventory baseline, Order, Payment references, Shipping rồi read models. Đây là ví dụ; một số domain cần snapshot đồng bộ tại cùng mốc.
+A dependency-ordered backfill might run Customer/reference data, Inventory baselines, Orders, Payment references, Shipping, then read models. This is illustrative; some domains need synchronized snapshots at a single point in time.
 
-Nếu có cyclic references, cân nhắc staged import, placeholder có kiểm soát hoặc tách aggregate reference; không bỏ integrity checks vĩnh viễn.
+For cyclic references, consider staged imports, controlled placeholders, or splitting aggregate references; never permanently disable integrity checks.
 
-## 26. Identity mapping và khóa dữ liệu
+## 26. Identity Mapping and Data Keys
 
-Nếu source và target dùng key khác nhau, cần mapping ổn định:
+If source and target use different keys, build stable mappings:
 
-- Legacy numeric ID sang UUID mới.
-- Customer ID cũ sang service-owned ID.
-- Composite key sang stable external key.
-- Tenant namespace.
-- Foreign key sang reference qua API/event.
+- Legacy numeric IDs to new UUIDs.
+- Old customer IDs to service-owned IDs.
+- Composite keys to stable external keys.
+- Tenant namespaces.
+- Foreign keys to API/event references.
 
-Mapping table nên có legacy key, target key, domain, batch, status và audit. Cần uniqueness constraint, backup và cơ chế resume.
+Mapping tables should track legacy key, target key, domain, batch, status, and audit info. Enforce uniqueness constraints, backups, and resume support.
 
-Không tái sử dụng ID theo cách có thể nhầm record mới với record cũ. Nếu giữ nguyên ID, vẫn cần kiểm tra namespace, tenant và collision khi service mới tạo record trong lúc backfill.
+Never reuse IDs in ways that confuse new records with old ones. Even when keeping identical IDs, verify namespaces, tenants, and collisions when the new service creates records during backfill.
 
-## 27. Performance và bảo vệ database nguồn
+## 27. Performance and Protecting the Source Database
 
-Backfill có thể làm source database quá tải:
+Backfills can overload source databases:
 
-- Full table scans cạnh tranh với OLTP.
-- CDC đọc WAL/binlog tăng I/O.
-- Target writes tạo network/CPU pressure.
-- Reconciliation hash đọc lại dữ liệu.
-- Index build làm tăng disk usage.
-- Retry batch lặp lại load.
+- Full table scans competing with OLTP.
+- CDC reading WAL/binlogs increasing I/O.
+- Target writes creating network/CPU pressure.
+- Reconciliation hashing re-reading data.
+- Index builds consuming disk and I/O.
+- Retried batches repeating load.
 
-Biện pháp:
+Safeguards:
 
-- Giới hạn QPS/concurrency theo nguồn.
-- Chia batch và pause/resume.
-- Ưu tiên workload production.
-- Dùng read replica nếu semantics snapshot phù hợp.
-- Theo dõi CPU, IOPS, locks, replication lag và WAL retention.
-- Chạy reconciliation ngoài peak hoặc theo partition.
-- Có kill switch cho migration worker.
-- Không để backlog vượt log retention CDC.
+- Rate-limit QPS/concurrency against the source.
+- Batch and support pause/resume.
+- Prioritize production workloads.
+- Use read replicas when snapshot semantics permit.
+- Monitor CPU, IOPS, locks, replication lag, and WAL retention.
+- Run reconciliation off-peak or by partition.
+- Include a kill switch for migration workers.
+- Prevent backlogs from outrunning CDC log retention.
 
-Worker nhanh nhưng làm latency production tăng gấp ba không phải migration thành công.
+A fast worker that triples production latency is not a successful migration.
 
-## 28. Observability và dashboard migration
+## 28. Observability and Migration Dashboards
 
-| Nhóm | Metric | Ý nghĩa |
+| Group | Metric | Meaning |
 | --- | --- | --- |
-| Backfill | Rows scanned/applied/failed | Tiến độ và lỗi |
-| Checkpoint | Last key/partition completed | Resume và coverage |
-| CDC | Source position, applied position, lag | Độ bắt kịp |
-| Errors | Retry, poison records, dead-letter | Thay đổi chưa xử lý |
-| Reconciliation | Match/mismatch by type/severity | Tính đúng đắn |
-| Target | Write latency, DB CPU, index growth | Khả năng tiếp nhận |
-| Source | Query latency, locks, WAL/binlog retention | Ảnh hưởng hệ cũ |
-| Cutover | Traffic share, read/write owner | Trạng thái chuyển |
-| Business | Orders, captures, stock, refunds | Kết quả nghiệp vụ |
-| Security | Tenant violations, unexpected access | Bảo vệ dữ liệu |
+| Backfill | Rows scanned/applied/failed | Progress and errors |
+| Checkpoint | Last completed key/partition | Resume state and coverage |
+| CDC | Source position, applied position, lag | Catch-up status |
+| Errors | Retries, poison records, dead-letter | Unprocessed changes |
+| Reconciliation | Match/mismatch by type/severity | Correctness |
+| Target | Write latency, DB CPU, index growth | Ingestion health |
+| Source | Query latency, locks, WAL/binlog retention | Impact on legacy |
+| Cutover | Traffic share, read/write owner | Transition status |
+| Business | Orders, captures, stock, refunds | Business outcomes |
+| Security | Tenant violations, unexpected accesses | Data protection |
 
-Dashboard không chỉ báo số rows migrated. Cần coverage theo domain, severity, aggregate và business invariants. 99,9% rows migrated vẫn có thể bỏ sót một payment quan trọng.
+Dashboards must show more than row counts migrated. Track coverage by domain, severity, aggregate, and business invariants. 99.9% rows migrated can still miss one critical payment.
 
-Tránh raw customerId/orderId hoặc secret trong high-cardinality metrics labels. Dùng trace/audit có kiểm soát để điều tra record cụ thể.
+Avoid raw `customerId`/`orderId` or secrets in high-cardinality metric labels. Use access-controlled traces/audits to investigate specific records.
 
-## 29. Data quality và quarantine
+## 29. Data Quality and Quarantine
 
-Record lỗi transform không nên âm thầm bị skip. Quarantine record nên lưu:
+Records failing transformation should never be silently skipped. Quarantine records should store:
 
-- Source key và source version.
+- Source key and source version.
 - Batch/event ID.
 - Transform version.
 - Error category.
-- Diagnostic đã loại PII/secret không cần thiết.
+- Diagnostics stripped of unnecessary PII/secrets.
 - Retryability.
-- Owner và status.
-- Timestamp và audit.
-- Quyết định sửa dữ liệu hoặc chấp nhận ngoại lệ.
+- Owner and status.
+- Timestamps and audit trail.
+- Resolution decision (repair data vs. accept exception).
 
-Phân biệt lỗi tạm thời với lỗi dữ liệu:
+Distinguish transient failures from data defects:
 
-- **Transient:** timeout, rate limit, network reset; retry bounded.
-- **Permanent mapping:** enum chưa có mapping; cần sửa transform hoặc quyết định nghiệp vụ.
-- **Constraint violation:** duplicate key, missing parent; điều tra source/ordering.
-- **Security violation:** tenant mismatch; dừng và raise incident.
-- **Schema mismatch:** producer version không tương thích; cập nhật consumer/contract.
+- **Transient:** timeouts, rate limits, network resets; bounded retries.
+- **Permanent mapping:** unmapped enum; fix transforms or make business decisions.
+- **Constraint violations:** duplicate keys, missing parents; inspect source/ordering.
+- **Security violations:** tenant mismatches; halt and raise incidents.
+- **Schema mismatches:** incompatible producer versions; update consumers/contracts.
 
-Không retry vô hạn permanent errors; nó tạo backlog và che lỗi gốc.
+Never infinitely retry permanent errors; they bloat backlogs and mask root causes.
 
-## 30. Security và privacy trong migration
+## 30. Security and Privacy During Migration
 
-Dữ liệu migration thường có PII, payment references và thông tin nhạy cảm. Cần:
+Migrated data often contains PII, payment references, and sensitive information. Enforce:
 
-- Xác định data classification và allowed destination.
-- Encryption in transit và at rest.
-- Least privilege cho source reader, target writer và operator.
-- Tách credential migration khỏi credential runtime.
-- Mask/tokenize dữ liệu trong môi trường test.
-- Không copy secret, password hash hoặc payment data nếu không cần.
-- Audit ai đọc, export, transform, restore và xóa.
-- Retention của export files, staging tables và quarantine.
-- Data residency và tenant boundaries.
-- Secure deletion sau khi nguồn cũ hết retention và có phê duyệt.
+- Data classification and allowed destinations.
+- Encryption in transit and at rest.
+- Least privilege for source readers, target writers, and operators.
+- Separate migration credentials from runtime credentials.
+- Masking/tokenization in test environments.
+- Never copy secrets, password hashes, or payment data unnecessarily.
+- Audit who reads, exports, transforms, restores, and deletes.
+- Retention policies on export files, staging tables, and quarantine.
+- Data residency and tenant boundaries.
+- Secure deletion once legacy retention expires with approval.
 
-Shadow traffic và CDC có thể sao chép dữ liệu sang nhiều nơi hơn dự kiến. Kiểm tra privacy/access policy trước khi bật.
+Shadow traffic and CDC can copy data into more places than expected. Verify privacy/access policies before enabling them.
 
-## 31. Kiểm thử migration trước production
+## 31. Testing Migrations Before Production
 
-Một bài test có ý nghĩa cần dataset và failure modes đại diện:
+Meaningful tests require representative datasets and failure modes:
 
-1. Functional mapping: enum, null, timezone, money, IDs.
-2. Volume test: kích thước gần production.
-3. Backfill resume: kill worker giữa batch rồi resume.
-4. CDC replay: duplicate, out-of-order, restart, schema change.
-5. Delete handling: hard delete, soft delete, tombstone.
-6. Concurrent updates: source thay đổi trong lúc backfill.
-7. Dual-run compare: cùng input và snapshot/version.
-8. Reconciliation: count, hash, totals và invariants.
-9. Cutover drill: switch reads/writes trong môi trường gần thật.
-10. Rollback drill sau khi target đã có writes.
-11. Performance: ảnh hưởng source, target và CDC lag.
-12. Security: tenant isolation, access, logs và secret handling.
+1. Functional mappings: enums, nulls, timezones, money, IDs.
+2. Volume tests: near-production scale.
+3. Backfill resume: kill workers mid-batch and resume.
+4. CDC replays: duplicates, out-of-order events, restarts, schema changes.
+5. Delete handling: hard deletes, soft deletes, tombstones.
+6. Concurrent updates: source mutating during backfill.
+7. Dual-run comparisons: identical inputs and snapshots/versions.
+8. Reconciliation: counts, hashes, totals, and invariants.
+9. Cutover drills: switching reads/writes in a production-like environment.
+10. Rollback drills after target accepted writes.
+11. Performance: impact on source, target, and CDC lag.
+12. Security: tenant isolation, access controls, logs, and secret handling.
 
-Không chỉ test happy path với vài chục rows. Cần thử process crash, timeout sau commit, duplicate event và target unavailable.
+Do not test only happy paths on a few dozen rows. Exercise process crashes, post-commit timeouts, duplicate events, and unavailable targets.
 
-## 32. Runbook theo giai đoạn
+## 32. Phase-by-Phase Runbook
 
-### A. Discovery và thiết kế
+### A. Discovery and Design
 
-- Kiểm kê bảng, volume, indexes, constraints và consumers.
-- Chọn domain ownership.
-- Định nghĩa source of truth từng phase.
-- Ghi schema mapping và business invariants.
-- Xác định snapshot/CDC semantics.
-- Chốt freshness, rollback và cutover conditions.
-- Định danh owner/escalation.
+- Inventory tables, volumes, indexes, constraints, and consumers.
+- Assign domain ownership.
+- Define source of truth per phase.
+- Document schema mappings and business invariants.
+- Clarify snapshot/CDC semantics.
+- Finalize freshness, rollback, and cutover criteria.
+- Identify owners/escalation contacts.
 
-### B. Prepare target
+### B. Prepare Target
 
-- Tạo schema/indexes và access policy.
-- Tạo mapping tables/checkpoints.
-- Thiết lập CDC/outbox connector.
-- Test target capacity, permissions và encryption.
-- Deploy consumer idempotent và quarantine.
-- Đặt dashboards/alerts và kill switch.
+- Create schemas/indexes and access policies.
+- Create mapping tables/checkpoints.
+- Set up CDC/outbox connectors.
+- Test target capacity, permissions, and encryption.
+- Deploy idempotent consumers and quarantine.
+- Configure dashboards/alerts and kill switches.
 
-### C. Snapshot/backfill
+### C. Snapshot/Backfill
 
-- Chọn consistent snapshot và CDC start position.
-- Chạy batch theo key/partition.
-- Upsert idempotent, checkpoint sau target commit.
+- Select consistent snapshot and CDC start position.
+- Run batches by key/partition.
+- Idempotent upserts; advance checkpoints post-commit.
 - Track rows/errors/lag.
-- Pause khi source bị ảnh hưởng.
-- Re-run failed batches có kiểm soát.
+- Pause if source degrades.
+- Re-run failed batches under control.
 
-### D. Catch-up/reconciliation
+### D. Catch-Up/Reconciliation
 
-- Apply CDC liên tục.
-- Theo dõi watermark và log retention.
-- Reconcile theo partition/key/aggregate.
-- Điều tra mismatch và repair có audit.
-- So sánh behavior shadow với cùng input.
-- Chờ soak window đạt điều kiện.
+- Continuously apply CDC.
+- Monitor watermarks and log retention.
+- Reconcile by partition/key/aggregate.
+- Investigate mismatches and repair with audits.
+- Compare shadow behaviors on identical inputs.
+- Wait for soak window criteria to pass.
 
 ### E. Cutover
 
 - Freeze risky schema/behavior changes.
-- Drain source writes theo policy.
-- Chờ final CDC watermark.
-- Xác minh reconciliation và invariants.
-- Chuyển reads rồi writes theo state machine.
-- Thu hồi old write path.
-- Theo dõi business/technical metrics.
+- Drain source writes per policy.
+- Wait for final CDC watermark.
+- Verify reconciliation and invariants.
+- Switch reads then writes via the gated state machine.
+- Revoke old write paths.
+- Monitor business/technical metrics.
 
-### F. Stabilize/retire
+### F. Stabilize/Retire
 
-- Tiếp tục reconciliation.
-- Theo dõi error, latency, duplicate và stale read.
-- Xử lý consumer còn đọc nguồn cũ.
-- Archive/retain nguồn cũ theo chính sách.
-- Chỉ xóa dữ liệu cũ khi có approval và restore evidence.
-- Cập nhật runbook và ownership.
+- Continue reconciliation.
+- Monitor errors, latency, duplicates, and stale reads.
+- Migrate consumers still reading old sources.
+- Archive/retain old sources per policy.
+- Delete old data only with approvals and restore evidence.
+- Update runbooks and ownership.
 
-## 33. Cutover gates
+## 33. Cutover Gates
 
-| Gate | Điều kiện minh họa | Bằng chứng |
+| Gate | Illustrative condition | Evidence |
 | --- | --- | --- |
-| Backfill | Tất cả partitions hoàn tất | Checkpoint và batch manifest |
-| CDC | Lag dưới ngưỡng trong soak window | Source/target positions |
-| Data coverage | Key coverage đạt yêu cầu | Reconciliation report |
-| Critical invariants | Không còn mismatch nghiêm trọng | Business validation |
-| Performance | Target đáp ứng SLO | Load/canary metrics |
-| Security | Quyền và tenant isolation đã test | Audit/security checks |
-| Rollback | Đường rollback/roll-forward đã diễn tập | Drill record |
-| Ownership | Một writer owner được xác định | Authority/config/audit |
-| Dependencies | Consumer, webhook, jobs đã route đúng | Inventory và telemetry |
-| Operations | On-call/runbook/alerts sẵn sàng | Readiness sign-off |
+| Backfill | All partitions completed | Checkpoints and batch manifests |
+| CDC | Lag below threshold across soak window | Source/target positions |
+| Data coverage | Key coverage meets targets | Reconciliation reports |
+| Critical invariants | Zero severe mismatches | Business validation |
+| Performance | Target meets SLOs | Load/canary metrics |
+| Security | Permissions and tenant isolation tested | Audit/security checks |
+| Rollback | Rollback/roll-forward paths rehearsed | Drill records |
+| Ownership | Single write owner established | Authority/config/audits |
+| Dependencies | Consumers, webhooks, jobs routed properly | Inventory and telemetry |
+| Operations | On-call/runbooks/alerts ready | Readiness sign-offs |
 
-Ngưỡng số phải do owner xác định. Không đặt “99,99% rows match” mà bỏ qua payment mismatch nghiêm trọng.
+Thresholds must be set by owners. Never declare "99.99% rows match" while ignoring severe payment mismatches.
 
-## 34. Xử lý discrepancy sau cutover
+## 34. Handling Discrepancies Post-Cutover
 
-Nếu phát hiện sai khác sau khi target đã là source of truth:
+If divergence surfaces after target became source of truth:
 
-1. Xác định key/domain và source version.
-2. Kiểm tra target đã nhận writes mới chưa.
-3. Không tự copy source cũ đè target.
-4. Phân loại discrepancy và đánh giá ảnh hưởng.
-5. Xác định authoritative record theo owner hiện tại.
-6. Tạo correction command/event có idempotency.
-7. Chạy repair có checkpoint và audit.
-8. Đối chiếu lại invariant.
-9. Ghi nguyên nhân và thêm test ngăn tái diễn.
+1. Identify key/domain and source version.
+2. Check whether target already received newer writes.
+3. Never overwrite target from the old source.
+4. Classify discrepancies and assess impact.
+5. Determine authoritative records per current owner.
+6. Generate idempotent correction commands/events.
+7. Run checkpointed, audited repairs.
+8. Re-verify invariants.
+9. Record root cause and add regression tests.
 
-Sau cutover, legacy data thường là snapshot hoặc record lịch sử, không còn là authority. Reconciliation phải biết hướng sửa dựa trên owner hiện tại.
+Post-cutover, legacy data is usually a snapshot or historical record, no longer authoritative. Reconciliation must know repair direction based on current ownership.
 
-## 35. Ví dụ Java: consumer CDC idempotent theo version
+## 35. Java Example: Version-Based Idempotent CDC Consumer
 
 ~~~java
 public record OrderChange(
@@ -917,147 +917,147 @@ public final class OrderChangeHandler {
 }
 ~~~
 
-Đây là skeleton minh họa, chưa bảo đảm atomicity giữa target upsert và processed-event record. Nếu process crash sau upsert nhưng trước markProcessed, event replay. Upsert theo version có thể an toàn trong điều kiện version đúng; nếu mutation tạo side effect khác, cần transaction/inbox/outbox thích hợp.
+This is an illustrative skeleton and does not guarantee atomicity between target upsert and processed-event recording. If the process crashes after upsert yet before `markProcessed`, the event replays. Versioned upserts remain safe if versions are sound; if mutations cause other side effects, use appropriate transactions/inbox/outbox.
 
-Trong production:
+In production:
 
-- Gộp dedup và target mutation trong cùng transaction nếu cùng database.
-- Nếu khác store, dùng inbox/outbox, idempotent state transition và reconciliation.
-- Duplicate event ID với payload khác là lỗi dữ liệu, không bỏ qua mù.
-- Kiểm soát ordering và sourceVersion.
+- Combine deduplication and target mutations in one transaction if sharing a database.
+- Across separate stores, use inbox/outbox, idempotent state transitions, and reconciliation.
+- Duplicate event IDs with differing payloads indicate data corruption—do not silently ignore them.
+- Guard ordering and `sourceVersion`.
 - Quarantine poison messages.
-- Chỉ commit offset/checkpoint khi durable processing theo contract.
+- Commit offsets/checkpoints only after durable processing per contract.
 
-## 36. Ví dụ đối chiếu tổng tiền
+## 36. Example Total-Amount Reconciliation
 
-Giả sử có 100.000 orders. Báo cáo theo currency:
+Suppose there are 100,000 orders. Report by currency:
 
-| Currency | Source count | Target count | Source total | Target total | Chênh lệch |
+| Currency | Source count | Target count | Source total | Target total | Variance |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| VND | 80.000 | 80.000 | 120.000.000.000 | 120.000.000.000 | 0 |
-| USD | 15.000 | 15.000 | 2.500.000 | 2.499.950 | -50 |
-| JPY | 5.000 | 5.000 | 40.000.000 | 40.000.000 | 0 |
+| VND | 80,000 | 80,000 | 120,000,000,000 | 120,000,000,000 | 0 |
+| USD | 15,000 | 15,000 | 2,500,000 | 2,499,950 | -50 |
+| JPY | 5,000 | 5,000 | 40,000,000 | 40,000,000 | 0 |
 
-Số liệu minh họa. Count khớp nhưng USD total lệch 50 đơn vị; cần drill down theo order/line, kiểm tra rounding, discount, currency scale và refund/cancel. Không bù chênh lệch bằng update tổng chung; cần tìm record và quy tắc gây ra.
+Illustrative figures. Counts match yet USD totals differ by 50 units; drill down by order/line to inspect rounding, discounts, currency scales, and refunds/cancellations. Never patch the discrepancy by updating aggregate totals; locate the exact records and rules responsible.
 
-Báo cáo nên có count by status/tenant/currency/date, distinct keys, null/invalid fields, duplicate IDs, orphan references, CDC watermark, lag, severity và owner.
+Reports should include counts by status/tenant/currency/date, distinct keys, null/invalid fields, duplicate IDs, orphan references, CDC watermarks, lag, severity, and owners.
 
-## 37. Những anti-pattern thường gặp
+## 37. Common Anti-Patterns
 
-1. Copy toàn bộ bảng một lần trong giờ cao điểm.
-2. Backfill xong mới bật CDC, làm mất khoảng thay đổi giữa hai bước.
-3. Dùng updated_at không có tie-breaker để poll.
-4. Commit checkpoint trước khi target ghi bền.
-5. CDC consumer không idempotent.
-6. Không xử lý delete/tombstone.
-7. Snapshot cũ ghi đè CDC mới.
-8. Không version hóa transform.
-9. Mapping enum bằng default chung làm sai state.
-10. Đổi decimal sang minor units bằng cách luôn nhân 100.
-11. Dual-write hai repository tuần tự và giả định atomic.
-12. Shadow traffic vẫn gọi external side effects.
-13. So sánh source/target ở hai snapshot khác nhau.
-14. Chỉ đối chiếu row count.
-15. Chỉ báo match rate, không phân loại severity.
-16. Sửa discrepancy bằng cách copy source đè target sau cutover.
-17. Cutover khi CDC lag vẫn tăng.
-18. Chuyển reads/writes mà không xác định owner.
-19. Rollback app nhưng quên target đã nhận dữ liệu mới.
-20. Giữ monolith quyền ghi sau khi service mới nhận quyền.
-21. Quên jobs, webhooks, reports và partner consumers.
-22. Không đo ảnh hưởng backfill đến database nguồn.
-23. Retry poison record vô hạn.
-24. Ghi PII/secret vào quarantine/log.
-25. Xóa database cũ trước retention/restore window.
-26. Không diễn tập cutover/rollback trên dữ liệu đại diện.
+1. Copying entire tables at once during peak hours.
+2. Enabling CDC only after backfill finishes, dropping changes in between.
+3. Polling by `updated_at` without a tie-breaker.
+4. Advancing checkpoints before target persists durably.
+5. Non-idempotent CDC consumers.
+6. Ignoring deletes/tombstones.
+7. Allowing old snapshots to overwrite newer CDC events.
+8. Failing to version transformations.
+9. Mapping enums with a catch-all default that corrupts state.
+10. Converting decimals to minor units by always multiplying by 100.
+11. Dual-writing two repositories sequentially assuming atomicity.
+12. Allowing shadow traffic to fire external side effects.
+13. Comparing source and target at different snapshots.
+14. Reconciling row counts alone.
+15. Reporting match rates without severity classification.
+16. Fixing discrepancies post-cutover by overwriting target from source.
+17. Cutting over while CDC lag keeps growing.
+18. Shifting reads/writes without defining ownership.
+19. Rolling back the app while forgetting target accepted new data.
+20. Letting the monolith keep write access after the new service takes over.
+21. Forgetting jobs, webhooks, reports, and partner consumers.
+22. Neglecting backfill impact on the source database.
+23. Infinitely retrying poison records.
+24. Logging PII/secrets in quarantine/logs.
+25. Deleting the old database before retention/restore windows expire.
+26. Skipping cutover/rollback drills on representative data.
 
-## 38. Checklist triển khai
+## 38. Implementation Checklist
 
-### Thiết kế và ownership
+### Design and Ownership
 
-- [ ] Có owner cho từng domain/table/aggregate.
-- [ ] Có source of truth theo từng migration phase.
-- [ ] Có business invariants và mapping rules.
-- [ ] Có stable keys/ID mapping và tenant boundaries.
-- [ ] Schema/transform được version hóa.
-- [ ] Có compatibility window và deprecation plan.
+- [ ] Owner assigned per domain/table/aggregate.
+- [ ] Source of truth defined for every migration phase.
+- [ ] Business invariants and mapping rules documented.
+- [ ] Stable keys/ID mappings and tenant boundaries defined.
+- [ ] Schemas/transforms versioned.
+- [ ] Compatibility windows and deprecation plans defined.
 
-### Backfill và CDC
+### Backfill and CDC
 
-- [ ] Snapshot và CDC start position có liên hệ rõ.
-- [ ] Backfill dùng keyset pagination/batch.
-- [ ] Checkpoint chỉ tiến sau target commit.
-- [ ] Consumer idempotent và xử lý out-of-order.
-- [ ] Delete/tombstone và schema changes được xử lý.
-- [ ] Lag, backlog, log retention và poison events có dashboard.
-- [ ] Có pause/resume/kill switch và quarantine.
+- [ ] Snapshot and CDC start position explicitly correlated.
+- [ ] Backfill uses keyset pagination/batching.
+- [ ] Checkpoints advance only after target commits.
+- [ ] Consumers are idempotent and handle out-of-order events.
+- [ ] Deletes/tombstones and schema changes handled.
+- [ ] Lag, backlogs, log retention, and poison events monitored on dashboards.
+- [ ] Pause/resume/kill switch and quarantine implemented.
 
-### Dual-run và reconciliation
+### Dual-Run and Reconciliation
 
-- [ ] Shadow requests không tạo side effects.
-- [ ] So sánh cùng input/snapshot/watermark.
-- [ ] Có count, key, field, aggregate và invariant checks.
-- [ ] Sai khác có severity/owner/action.
-- [ ] Không chỉ dựa vào row count/hash tổng.
-- [ ] Có cross-domain reconciliation cho Order/Payment/Inventory.
+- [ ] Shadow requests trigger zero side effects.
+- [ ] Comparisons align on identical inputs/snapshots/watermarks.
+- [ ] Count, key, field, aggregate, and invariant checks active.
+- [ ] Discrepancies have severities/owners/actions.
+- [ ] Checks go beyond row counts/global hashes.
+- [ ] Cross-domain reconciliation exists for Order/Payment/Inventory.
 
-### Cutover và recovery
+### Cutover and Recovery
 
-- [ ] Có cutover gates và soak window.
-- [ ] Có một write owner rõ ràng.
-- [ ] Old write path được thu hồi và xác minh.
-- [ ] Rollback/roll-forward đã diễn tập sau khi target có writes.
-- [ ] Không xóa nguồn cũ trước retention/restore sign-off.
-- [ ] Có audit, on-call và runbook cho discrepancy.
+- [ ] Cutover gates and soak windows defined.
+- [ ] Single clear write owner enforced.
+- [ ] Old write paths revoked and verified.
+- [ ] Rollback/roll-forward rehearsed after target took writes.
+- [ ] Old sources retained until retention/restore sign-off.
+- [ ] Audits, on-call coverage, and discrepancy runbooks ready.
 
-## 39. Câu hỏi tự kiểm tra
+## 39. Self-Check Questions
 
-**1. Backfill và CDC khác nhau thế nào?**  
-Backfill chuyển dữ liệu lịch sử; CDC bắt thay đổi phát sinh sau mốc log/transaction để target bắt kịp source.
+**1. How do backfill and CDC differ?**  
+Backfill moves historical data; CDC captures changes after a log/transaction point so the target catches up to the source.
 
-**2. Vì sao phải liên kết snapshot với CDC starting position?**  
-Để không bỏ sót changes giữa snapshot và lúc capture bắt đầu, cũng không áp dụng event cũ sai thứ tự.
+**2. Why link the snapshot to a CDC starting position?**  
+To avoid dropping changes between the snapshot and capture start, and to avoid applying older events out of order.
 
-**3. Vì sao backfill cần idempotent upsert?**  
-Batch có thể chạy lại sau crash; upsert an toàn giúp không tạo duplicates hoặc lùi dữ liệu.
+**3. Why does backfill need idempotent upserts?**  
+Batches can rerun after crashes; safe upserts prevent duplicates or state regression.
 
-**4. Dual-run có bắt buộc dual-write không?**  
-Không. Có thể shadow implementation mới và chỉ dùng một write owner.
+**4. Does dual-run require dual-write?**  
+No. You can shadow the new implementation while keeping a single write owner.
 
-**5. Vì sao dual-write hai database không atomic?**  
-Một commit có thể thành công còn commit kia thất bại/timeout; không có transaction chung tự động.
+**5. Why is dual-writing two databases not atomic?**  
+One commit may succeed while the other fails or times out; no automatic shared transaction spans them.
 
-**6. Outbox giải quyết vấn đề gì?**  
-Ghi business mutation và ý định phát event trong cùng transaction nguồn; publisher retry và consumer deduplicate.
+**6. What problem does an outbox solve?**  
+Committing business mutations and intent to publish events in the same source transaction; publishers retry and consumers deduplicate.
 
-**7. Count khớp có chứng minh migration đúng?**  
-Không. Field values, keys, aggregates, relationships và business invariants vẫn có thể sai.
+**7. Do matching row counts prove a migration is correct?**  
+No. Field values, keys, aggregates, relationships, and business invariants can still be wrong.
 
-**8. Vì sao phải xử lý delete/tombstone?**  
-Nếu chỉ insert/update, target giữ record đã bị xóa ở source.
+**8. Why handle deletes/tombstones?**  
+Handling only inserts/updates leaves deleted source records lingering in the target.
 
-**9. Vì sao updated_at đơn thuần có thể không đủ làm cursor?**  
-Timestamp có thể trùng, lệch hoặc không đơn điệu; cần tie-breaker/version/transaction position đáng tin.
+**9. Why can `updated_at` alone fail as a cursor?**  
+Timestamps can collide, skew, or lack monotonicity; reliable tie-breakers/versions/transaction positions are needed.
 
-**10. Khi nào rollback về monolith nguy hiểm?**  
-Khi target đã nhận writes hoặc schema/state mới mà legacy không thể biểu diễn hoặc chưa được đồng bộ ngược.
+**10. When is rolling back to the monolith dangerous?**  
+When the target accepted new writes or schemas/states that legacy cannot represent or has not synced back.
 
-**11. Vì sao shadow traffic cần chặn side effects?**  
-Request lặp có thể charge tiền, gửi email hoặc tạo order lần thứ hai.
+**11. Why block side effects on shadow traffic?**  
+Duplicate requests could charge money, send emails, or create orders twice.
 
-**12. Reconciliation sau cutover nên sửa theo hướng nào?**  
-Theo source of truth hiện tại của domain, có phân loại, idempotency, checkpoint và audit.
+**12. In which direction should post-cutover reconciliation repair data?**  
+According to the domain's current source of truth, with classification, idempotency, checkpoints, and audits.
 
-**13. Vì sao phải đối chiếu tiền theo currency?**  
-Currency có scale và rounding khác nhau; cộng chung hoặc luôn nhân 100 có thể sai.
+**13. Why reconcile money per currency?**  
+Currencies differ in scales and rounding; summing across currencies or always multiplying by 100 introduces errors.
 
-**14. CDC lag bằng 0 trong metric có đủ để cutover?**  
-Chưa; cần watermark thực, backlog/poison events, snapshot coverage và business invariants.
+**14. Is zero CDC lag in metrics enough to cut over?**  
+Not alone; verify concrete watermarks, backlogs/poison events, snapshot coverage, and business invariants.
 
-**15. Khi nào có thể retire database cũ?**  
-Khi không còn consumer/write path cần nó, retention/backup/legal requirements được đáp ứng và rollback/recovery window được phê duyệt.
+**15. When can the old database be retired?**  
+When zero consumers/write paths need it, retention/backup/legal requirements are satisfied, and rollback/recovery windows are approved closed.
 
-## 40. Tài liệu tham khảo
+## 40. References
 
 - Martin Fowler — Strangler Fig Application: https://martinfowler.com/bliki/StranglerFigApplication.html
 - Martin Fowler — Parallel Change: https://martinfowler.com/bliki/ParallelChange.html
@@ -1072,4 +1072,4 @@ Khi không còn consumer/write path cần nó, retention/backup/legal requiremen
 - Apache Kafka — Documentation: https://kafka.apache.org/documentation/
 - OpenTelemetry — Observability concepts: https://opentelemetry.io/docs/concepts/
 
-**Ghi nhớ:** Migration dữ liệu an toàn cần một **nguồn có thẩm quyền rõ theo từng giai đoạn**, snapshot và CDC có watermark, backfill idempotent, dual-run không tạo side effect, reconciliation theo cả dữ liệu lẫn bất biến nghiệp vụ, và cutover/rollback được diễn tập. Chỉ khi target đã bắt kịp, sai khác quan trọng được xử lý và quyền ghi cũ được kiểm soát thì mới nên coi việc chuyển đổi là hoàn tất.
+**Key takeaway:** Safe data migration requires a **clear authoritative source per phase**, watermarked snapshots and CDC, idempotent backfills, side-effect-free dual-runs, reconciliation of both data and business invariants, and rehearsed cutovers/rollbacks. Only once the target catches up, critical discrepancies are resolved, and old write paths are locked down should the migration be considered complete.

@@ -1,22 +1,22 @@
-﻿# Thiết lập classpath, sourcepath và includeAntRuntime
+﻿# Configuring classpath, sourcepath, and includeAntRuntime
 
-## Mục tiêu
+## Objective
 
-Khi biên dịch Java bằng task `javac` của Apache Ant, compiler cần biết nơi tìm các lớp phụ thuộc và các tệp nguồn liên quan. Ant cung cấp ba cấu hình thường gặp:
+When compiling Java with Apache Ant's `javac` task, the compiler needs to know where to find dependent classes and related source files. Ant provides three common configurations:
 
-- **classpath** chỉ định các lớp đã biên dịch và thư viện mà mã nguồn cần tham chiếu.
-- **sourcepath** chỉ định nơi compiler có thể tìm thêm mã nguồn Java khi cần phân giải một kiểu chưa được cung cấp dưới dạng lớp đã biên dịch.
-- **includeAntRuntime** quyết định có thêm các thư viện runtime của chính Ant vào classpath biên dịch hay không.
+- **classpath** specifies the compiled classes and libraries that the source code needs to reference.
+- **sourcepath** specifies where the compiler can search for additional Java source code when resolving a type that has not yet been provided as a compiled class.
+- **includeAntRuntime** determines whether Ant's own runtime libraries are added to the compilation classpath.
 
-Ba cấu hình này có liên quan nhưng không thay thế cho nhau. Một buildfile có thể tìm thấy mã nguồn trong `srcdir` nhưng vẫn không biên dịch được vì thiếu thư viện trên classpath. Tương tự, có thể biên dịch thành công trên máy phát triển nhờ Ant runtime được thêm ngầm vào classpath, nhưng thất bại ở môi trường khác khi cấu hình hoặc phiên bản Ant thay đổi.
+These three configurations are related but not interchangeable. A buildfile may find source code in `srcdir` yet still fail to compile because a library is missing from the classpath. Similarly, a build might succeed on a development machine because the Ant runtime was implicitly added to the classpath, yet fail in another environment when the configuration or Ant version changes.
 
-Bài này giải thích cách phân biệt từng đường dẫn, cách khai báo chúng bằng Path để tái sử dụng, và cách kiểm soát Ant runtime để build dễ tái lập.
+This article explains how to distinguish each path, how to declare them using Path for reuse, and how to control the Ant runtime so builds are reproducible.
 
-## 1. Bối cảnh: task javac biên dịch từ đâu?
+## 1. Context: Where Does the javac Task Compile From?
 
-Task `javac` nhận các tệp nguồn, gọi Java compiler và ghi các tệp `.class` vào thư mục đích.
+The `javac` task takes source files, invokes the Java compiler, and writes `.class` files to the destination directory.
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ~~~xml
 <project name="compile-demo" default="compile" basedir=".">
@@ -35,31 +35,31 @@ Ví dụ tối thiểu:
 </project>
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `srcdir` là nơi Ant tìm các tệp nguồn cần biên dịch.
-- `destdir` là nơi ghi các lớp đã biên dịch.
-- `includeantruntime="false"` yêu cầu Ant không tự thêm thư viện runtime của Ant vào classpath của lần biên dịch.
+- `srcdir` is where Ant searches for source files to compile.
+- `destdir` is where compiled classes are written.
+- `includeantruntime="false"` tells Ant not to automatically add Ant's runtime libraries to the compilation's classpath.
 
-Nếu mã nguồn chỉ dùng các lớp thuộc Java platform và các lớp khác trong cùng đợt biên dịch, cấu hình này có thể đủ. Khi mã nguồn phụ thuộc vào thư viện bên ngoài hoặc mã nguồn ở một vị trí khác, cần cấu hình thêm classpath hoặc sourcepath.
+If the source code only uses classes from the Java platform and other classes within the same compilation pass, this configuration may suffice. When source code depends on external libraries or source code in another location, classpath or sourcepath must also be configured.
 
-## 2. Classpath: nơi tìm lớp và thư viện phụ thuộc
+## 2. Classpath: Where to Find Dependent Classes and Libraries
 
-### 2.1. Classpath chứa gì?
+### 2.1. What Does the Classpath Contain?
 
-Classpath là danh sách các vị trí mà Java compiler tìm các lớp đã biên dịch và thư viện cần thiết để kiểm tra kiểu, phương thức và trường được tham chiếu từ mã nguồn.
+The classpath is the list of locations where the Java compiler searches for compiled classes and libraries needed to verify types, methods, and fields referenced from source code.
 
-Các phần tử phổ biến gồm:
+Common elements include:
 
-- Thư mục chứa các tệp `.class` đã biên dịch.
-- Tệp JAR chứa các lớp thư viện.
-- Các thư mục đầu ra của module khác mà module hiện tại phụ thuộc.
+- Directories containing compiled `.class` files.
+- JAR files containing library classes.
+- Output directories of other modules on which the current module depends.
 
-Ví dụ, mã nguồn sử dụng một lớp trong `lib/logging-api.jar`. Compiler cần tìm được JAR đó trong classpath, nếu không sẽ báo lỗi như `package ... does not exist` hoặc `cannot find symbol`.
+For example, source code uses a class in `lib/logging-api.jar`. The compiler must find that JAR in the classpath; otherwise, it will report errors such as `package ... does not exist` or `cannot find symbol`.
 
-### 2.2. Khai báo classpath trực tiếp trong javac
+### 2.2. Declaring Classpath Directly in javac
 
-Có thể khai báo thuộc tính `classpath`:
+The `classpath` attribute can be declared:
 
 ~~~xml
 <javac srcdir="src"
@@ -68,13 +68,13 @@ Có thể khai báo thuộc tính `classpath`:
        includeantruntime="false"/>
 ~~~
 
-Khi có nhiều phần tử, thuộc tính classpath dùng chuỗi đường dẫn phân cách theo hệ điều hành. Dấu phân cách thường là dấu chấm phẩy trên Windows và dấu hai chấm trên Unix-like.
+When there are multiple elements, the classpath attribute uses a path string separated according to the operating system. The separator is typically a semicolon on Windows and a colon on Unix-like systems.
 
-Không nên tự ghép chuỗi bằng dấu phân cách cố định nếu buildfile cần chạy trên nhiều hệ điều hành. Path của Ant xử lý việc phân cách theo nền tảng và dễ tái sử dụng hơn.
+Avoid manually concatenating strings with a fixed separator if the buildfile needs to run on multiple operating systems. Ant's Path handles platform-specific separation and is easier to reuse.
 
-### 2.3. Khai báo bằng Path
+### 2.3. Declaring with Path
 
-Có thể định nghĩa một Path có ID rồi tham chiếu bằng `classpathref` hoặc nested element:
+You can define a Path with an ID and then reference it via `classpathref` or a nested element:
 
 ~~~xml
 <path id="compile.classpath">
@@ -89,7 +89,7 @@ Có thể định nghĩa một Path có ID rồi tham chiếu bằng `classpathr
        includeantruntime="false"/>
 ~~~
 
-Path cho phép kết hợp nhiều loại phần tử. Ví dụ, có thể dùng FileSet để lấy tất cả JAR trong một thư mục:
+Path allows combining multiple element types. For example, a FileSet can be used to include all JARs in a directory:
 
 ~~~xml
 <path id="compile.classpath">
@@ -100,9 +100,9 @@ Path cho phép kết hợp nhiều loại phần tử. Ví dụ, có thể dùng
 </path>
 ~~~
 
-Cách này tự động đưa các JAR phù hợp vào classpath mà không cần liệt kê từng tệp.
+This approach automatically includes matching JARs in the classpath without listing each file individually.
 
-Cũng có thể viết nested element trong javac:
+You can also write a nested element inside javac:
 
 ~~~xml
 <javac srcdir="src"
@@ -117,41 +117,41 @@ Cũng có thể viết nested element trong javac:
 </javac>
 ~~~
 
-Dùng `classpathref` khi Path đã được khai báo ở nơi khác và cần chia sẻ giữa nhiều target. Dùng nested `classpath` khi danh sách phụ thuộc chỉ phục vụ một task và muốn giữ cấu hình tại chỗ.
+Use `classpathref` when the Path is declared elsewhere and needs to be shared across multiple targets. Use a nested `classpath` when the dependency list serves only one task and you want to keep the configuration inline.
 
-### 2.4. Thứ tự phần tử trong classpath
+### 2.4. Order of Elements in the Classpath
 
-Classpath là một danh sách có thứ tự. Khi có nhiều vị trí cùng chứa một lớp với cùng tên đầy đủ, vị trí xuất hiện trước có thể được compiler hoặc class loader ưu tiên tùy ngữ cảnh.
+The classpath is an ordered list. When multiple locations contain a class with the same fully qualified name, the location appearing earlier may take precedence by the compiler or class loader depending on context.
 
-Ví dụ, nếu cả `lib/old-api.jar` và `lib/new-api.jar` cùng chứa một lớp có tên giống nhau, việc đưa cả hai vào classpath có thể làm kết quả phụ thuộc thứ tự. Tránh giữ nhiều phiên bản của cùng thư viện trong một classpath nếu không có chủ đích.
+For example, if both `lib/old-api.jar` and `lib/new-api.jar` contain a class with the same name, putting both in the classpath can make the result order-dependent. Avoid keeping multiple versions of the same library in one classpath unless intentional.
 
-Hãy kiểm tra các JAR trùng hoặc thư mục lớp cũ khi gặp lỗi liên quan đến API không tương thích, phương thức không tồn tại hoặc kiểu được nạp từ một phiên bản khác dự kiến.
+Check for duplicate JARs or old class directories when encountering errors related to incompatible APIs, missing methods, or types loaded from a different version than expected.
 
-### 2.5. Classpath biên dịch khác classpath chạy ứng dụng
+### 2.5. Compile Classpath Differs from Application Runtime Classpath
 
-Classpath dùng khi biên dịch phải chứa các thư viện cần để compiler hiểu mã nguồn. Classpath khi chạy ứng dụng phải chứa các lớp cần thiết lúc JVM thực thi.
+The classpath used during compilation must contain the libraries needed for the compiler to understand the source code. The classpath when running the application must contain the classes needed when the JVM executes.
 
-Hai danh sách thường có phần giao nhau nhưng không bắt buộc giống nhau:
+The two lists often overlap, but they do not have to be identical:
 
-- Một thư viện chỉ dùng trong quá trình biên dịch hoặc xử lý annotation có thể không cần trong runtime.
-- Một thư viện được tải động khi chạy có thể không được mã nguồn tham chiếu trực tiếp.
-- Các lớp đầu ra của module khác thường cần có trên classpath khi biên dịch module hiện tại.
+- A library used only during compilation or annotation processing may not be needed at runtime.
+- A library loaded dynamically at runtime may not be referenced directly by source code.
+- Output classes of other modules are often needed on the classpath when compiling the current module.
 
-Vì vậy, nên đặt tên rõ như `compile.classpath` và `runtime.classpath` thay vì dùng một Path chung cho mọi mục đích.
+Therefore, use clear names like `compile.classpath` and `runtime.classpath` instead of sharing a single Path for all purposes.
 
-## 3. Sourcepath: nơi tìm thêm mã nguồn Java
+## 3. Sourcepath: Where to Search for Additional Java Source Code
 
-### 3.1. Sourcepath khác srcdir như thế nào?
+### 3.1. How Does Sourcepath Differ from srcdir?
 
-Hai thuộc tính này thường bị nhầm lẫn:
+These two attributes are often confused:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `srcdir` | Các thư mục nguồn mà task javac quét để xác định các tệp cần biên dịch |
-| `sourcepath` | Các thư mục mà Java compiler có thể tìm thêm tệp nguồn khi phân giải kiểu cần thiết |
-| `classpath` | Các thư mục lớp và thư viện đã biên dịch mà compiler cần tham chiếu |
+| `srcdir` | Source directories scanned by the javac task to determine which files to compile |
+| `sourcepath` | Directories where the Java compiler can search for additional source files when resolving required types |
+| `classpath` | Directories of compiled classes and libraries that the compiler needs to reference |
 
-Ví dụ, project có cấu trúc:
+For example, a project has the structure:
 
 ~~~text
 project/
@@ -166,13 +166,13 @@ project/
 └── build/
 ~~~
 
-Main.java sử dụng `common.TextUtil`. Nếu `TextUtil` chưa được biên dịch thành `.class`, compiler cần biết nơi tìm tệp nguồn `TextUtil.java`. Đó là vai trò của sourcepath.
+Main.java uses `common.TextUtil`. If `TextUtil` has not been compiled to `.class`, the compiler needs to know where to find the `TextUtil.java` source file. That is the role of sourcepath.
 
-Nếu `TextUtil` đã được biên dịch thành lớp trong một thư mục output, thư mục đó có thể được đưa vào classpath thay vì tìm lại mã nguồn.
+If `TextUtil` has already been compiled into classes in an output directory, that directory can be added to the classpath instead of searching for source code again.
 
-### 3.2. Khai báo sourcepath
+### 3.2. Declaring sourcepath
 
-Task javac hỗ trợ thuộc tính `sourcepath` và tham chiếu Path tương ứng. Ví dụ:
+The javac task supports the `sourcepath` attribute and the corresponding Path reference. For example:
 
 ~~~xml
 <javac srcdir="src"
@@ -181,7 +181,7 @@ Task javac hỗ trợ thuộc tính `sourcepath` và tham chiếu Path tương �
        includeantruntime="false"/>
 ~~~
 
-Khi cần nhiều thư mục nguồn, có thể khai báo Path:
+When multiple source directories are needed, a Path can be declared:
 
 ~~~xml
 <path id="compile.sourcepath">
@@ -196,40 +196,40 @@ Khi cần nhiều thư mục nguồn, có thể khai báo Path:
        includeantruntime="false"/>
 ~~~
 
-Sourcepath có thể bao gồm thư mục nguồn chính, thư mục nguồn dùng chung hoặc mã nguồn được sinh tự động. Hãy đưa vào đúng những vị trí mà compiler cần tìm nguồn bổ sung.
+Sourcepath may include the main source directory, shared source directories, or generated source code. Include exactly the locations where the compiler needs to look up supplemental sources.
 
-### 3.3. Sourcepath không phải classpath
+### 3.3. Sourcepath Is Not Classpath
 
-Không nên đưa mọi thư mục nguồn vào classpath chỉ vì compiler cần tìm một lớp. Classpath được thiết kế để tìm các lớp đã biên dịch và thư viện; sourcepath được dùng để tìm mã nguồn.
+Do not put every source directory onto the classpath just because the compiler needs to find a class. The classpath is designed to find compiled classes and libraries; the sourcepath is used to find source code.
 
-Giả sử project có:
+Suppose a project has:
 
 - `shared-src/common/TextUtil.java`
 - `build/shared-classes/common/TextUtil.class`
 
-Nếu muốn compiler dùng lớp đã biên dịch, thêm `build/shared-classes` vào classpath. Nếu muốn compiler tìm và biên dịch nguồn khi cần, thêm `shared-src` vào sourcepath.
+If you want the compiler to use the compiled class, add `build/shared-classes` to the classpath. If you want the compiler to find and compile source when needed, add `shared-src` to the sourcepath.
 
-Chọn một cách theo quy trình build. Nếu cùng một lớp tồn tại ở cả sourcepath và classpath với phiên bản khác nhau, có thể xảy ra nhầm lẫn về phiên bản được dùng.
+Choose one approach according to your build process. If the same class exists in both sourcepath and classpath with different versions, confusion may arise over which version is used.
 
-### 3.4. Sourcepath và biên dịch ngầm
+### 3.4. Sourcepath and Implicit Compilation
 
-Java compiler có thể tìm mã nguồn của kiểu phụ thuộc qua sourcepath và biên dịch nguồn đó khi cần, tùy tùy chọn và hành vi của compiler. Điều này có thể tiện trong dự án nhỏ, nhưng làm cho phạm vi biên dịch khó nhìn thấy hơn nếu build không quản lý nguồn rõ ràng.
+The Java compiler can locate source code for dependent types via sourcepath and compile that source when needed, depending on compiler options and behavior. This can be convenient in small projects, but it makes compilation scope harder to see if the build does not manage sources explicitly.
 
-Với build lớn, thường dễ dự đoán hơn khi liệt kê các thư mục nguồn cần biên dịch trong cấu hình Ant và quản lý các module phụ thuộc theo target riêng. Sourcepath khi đó phục vụ đúng mục đích tìm nguồn bổ sung, không trở thành một cách thay thế cho cấu trúc compile target.
+For larger builds, it is usually more predictable to list the source directories to compile in the Ant configuration and manage dependent modules via separate targets. Sourcepath then serves its proper purpose of finding supplemental sources rather than becoming a replacement for compile target structure.
 
-### 3.5. Giá trị mặc định và khi nào nên khai báo rõ
+### 3.5. Default Value and When to Declare Explicitly
 
-Nếu không đặt sourcepath, task và compiler sử dụng cấu hình mặc định của chúng; trong nhiều cấu hình Ant, mặc định này gắn với các thư mục nguồn đã chỉ định bằng srcdir. Tuy nhiên, khi dự án có thư mục nguồn dùng chung hoặc generated source nằm ngoài srcdir, hãy khai báo sourcepath rõ ràng để tránh phụ thuộc vào mặc định.
+If sourcepath is not set, the task and compiler use their default configuration; in many Ant configurations, this default is tied to the source directories specified via srcdir. However, when the project has shared source directories or generated sources outside srcdir, declare sourcepath explicitly to avoid relying on defaults.
 
-## 4. includeAntRuntime: có đưa thư viện Ant vào classpath không?
+## 4. includeAntRuntime: Whether to Include Ant Libraries in the Classpath
 
-### 4.1. Ý nghĩa thuộc tính
+### 4.1. Meaning of the Attribute
 
-Task javac có thuộc tính `includeAntRuntime`. Thuộc tính này điều khiển việc các thư viện runtime của Ant có được thêm vào classpath dùng để biên dịch hay không.
+The javac task has the `includeAntRuntime` attribute. This attribute controls whether Ant's runtime libraries are added to the classpath used for compilation.
 
-Giá trị mặc định của thuộc tính này là `true`. Nghĩa là nếu không chỉ định, Ant có thể thêm các thư viện runtime của chính nó vào classpath biên dịch.
+The default value of this attribute is `true`. That means if unspecified, Ant may add its own runtime libraries to the compilation classpath.
 
-Ví dụ:
+For example:
 
 ~~~xml
 <javac srcdir="src"
@@ -237,19 +237,19 @@ Ví dụ:
        includeantruntime="true"/>
 ~~~
 
-Khi đó, mã nguồn có thể tham chiếu các lớp của Ant mà không cần khai báo chúng trực tiếp trong classpath.
+In that case, source code can reference Ant classes without declaring them directly in the classpath.
 
-### 4.2. Vì sao nên cân nhắc đặt false?
+### 4.2. Why Consider Setting It to false?
 
-Với ứng dụng Java thông thường, mã nguồn thường chỉ nên phụ thuộc vào:
+For typical Java applications, source code should usually depend only on:
 
-- Java platform hoặc JDK tương ứng.
-- Các thư viện ứng dụng đã khai báo rõ trong classpath.
-- Các module nội bộ mà build đã biên dịch trước.
+- The Java platform or corresponding JDK.
+- Application libraries explicitly declared in the classpath.
+- Internal modules previously compiled by the build.
 
-Nếu để `includeAntRuntime="true"`, ứng dụng có thể vô tình biên dịch được nhờ một lớp nằm trong Ant runtime dù buildfile không khai báo dependency đó. Máy khác dùng phiên bản Ant khác có thể có thư viện hoặc phiên bản lớp khác, khiến kết quả biên dịch không nhất quán.
+If `includeAntRuntime="true"` is left on, the application might accidentally compile thanks to a class present in the Ant runtime even though the buildfile did not declare that dependency. Another machine using a different Ant version might have different libraries or class versions, causing inconsistent compilation results.
 
-Vì vậy, với ứng dụng thông thường, thường nên dùng:
+Therefore, for typical applications, it is usually best to use:
 
 ~~~xml
 <javac srcdir="src"
@@ -258,11 +258,11 @@ Vì vậy, với ứng dụng thông thường, thường nên dùng:
        includeantruntime="false"/>
 ~~~
 
-Khi đặt false, các dependency cần thiết phải được khai báo rõ ràng trong classpath. Điều này giúp build minh bạch và dễ tái lập hơn.
+When set to false, required dependencies must be declared explicitly in the classpath. This makes the build more transparent and reproducible.
 
-### 4.3. Khi nào cần includeAntRuntime=true?
+### 4.3. When Is includeAntRuntime=true Needed?
 
-Một trường hợp hợp lý là khi đang biên dịch mã nguồn cho một custom Ant task hoặc một thành phần trực tiếp sử dụng API của Ant, ví dụ lớp kế thừa `org.apache.tools.ant.Task`.
+A valid case is when compiling source code for a custom Ant task or a component that directly uses Ant's API, such as a class extending `org.apache.tools.ant.Task`.
 
 ~~~java
 package example.ant;
@@ -277,7 +277,7 @@ public class HelloTask extends Task {
 }
 ~~~
 
-Mã nguồn này cần tìm lớp `org.apache.tools.ant.Task`. Có thể để Ant runtime được thêm vào classpath:
+This source code needs to find the `org.apache.tools.ant.Task` class. You can allow the Ant runtime to be added to the classpath:
 
 ~~~xml
 <javac srcdir="src"
@@ -285,7 +285,7 @@ Mã nguồn này cần tìm lớp `org.apache.tools.ant.Task`. Có thể để A
        includeantruntime="true"/>
 ~~~
 
-Hoặc tắt includeAntRuntime rồi khai báo API Ant một cách tường minh:
+Or disable includeAntRuntime and declare the Ant API explicitly:
 
 ~~~xml
 <path id="custom-task.classpath">
@@ -298,26 +298,26 @@ Hoặc tắt includeAntRuntime rồi khai báo API Ant một cách tường minh
        includeantruntime="false"/>
 ~~~
 
-Cách thứ hai giúp buildfile thể hiện rõ dependency trực tiếp của custom task. Tùy phiên bản Ant và API được dùng, custom task có thể cần thêm thư viện Ant khác; hãy khai báo đúng các thư viện mà mã nguồn thực sự tham chiếu.
+The second approach lets the buildfile show the direct dependency of the custom task clearly. Depending on the Ant version and APIs used, custom tasks may need additional Ant libraries; declare the exact libraries that the source code actually references.
 
-### 4.4. Phân biệt includeAntRuntime và includeJavaRuntime
+### 4.4. Distinguishing includeAntRuntime and includeJavaRuntime
 
-Hai thuộc tính có tên gần giống nhưng điều khiển hai nhóm thư viện khác nhau:
+These two attributes have similar names but control two different groups of libraries:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `includeAntRuntime` | Thêm hoặc không thêm các thư viện runtime của Ant vào classpath biên dịch |
-| `includeJavaRuntime` | Có đưa các thư viện runtime của Java đang chạy vào classpath hay không |
+| `includeAntRuntime` | Whether to add Ant's runtime libraries to the compilation classpath |
+| `includeJavaRuntime` | Whether to include the runtime libraries of the currently running Java in the classpath |
 
-`includeJavaRuntime` mặc định là false. Với Java compiler hiện đại, các lớp nền tảng được cung cấp theo cơ chế của JDK/toolchain, nên không nên bật thuộc tính này chỉ để “cho chắc”.
+`includeJavaRuntime` defaults to false. With modern Java compilers, platform classes are provided via the JDK/toolchain mechanism, so do not enable this attribute "just to be safe".
 
-Nếu cần biên dịch cho một Java platform cụ thể, hãy cấu hình đúng JDK và các tùy chọn tương thích như source, target hoặc release theo phiên bản Ant và compiler đang dùng. Không dùng includeJavaRuntime để thay thế cấu hình toolchain.
+If you need to compile for a specific Java platform, configure the proper JDK and compatibility options such as source, target, or release according to the Ant and compiler versions in use. Do not use includeJavaRuntime to replace toolchain configuration.
 
-## 5. Khai báo Path để quản lý classpath và sourcepath
+## 5. Declaring Path to Manage classpath and sourcepath
 
-### 5.1. Tách các Path theo mục đích
+### 5.1. Separating Paths by Purpose
 
-Một buildfile dễ bảo trì thường định nghĩa các Path có tên theo mục đích:
+A maintainable buildfile usually defines Paths named by purpose:
 
 ~~~xml
 <project name="path-configuration" default="compile" basedir=".">
@@ -353,16 +353,16 @@ Một buildfile dễ bảo trì thường định nghĩa các Path có tên theo
 </project>
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `compile.classpath` chứa JAR và thư mục lớp đã biên dịch.
-- `compile.sourcepath` chứa các thư mục có mã nguồn bổ sung.
-- `src.dir` xác định các nguồn chính mà Ant đưa vào lần biên dịch.
-- `includeantruntime="false"` ngăn Ant runtime trở thành dependency ngầm của ứng dụng.
+- `compile.classpath` contains JARs and compiled class directories.
+- `compile.sourcepath` contains directories with supplemental source code.
+- `src.dir` specifies the main sources Ant passes into the compilation.
+- `includeantruntime="false"` prevents the Ant runtime from becoming an implicit dependency of the application.
 
-### 5.2. Dùng classpathref cho nhiều target
+### 5.2. Using classpathref for Multiple Targets
 
-Nếu nhiều target cần cùng dependency, Path có ID giúp tái sử dụng:
+If multiple targets need the same dependencies, a Path with an ID enables reuse:
 
 ~~~xml
 <path id="compile.classpath">
@@ -391,11 +391,11 @@ Nếu nhiều target cần cùng dependency, Path có ID giúp tái sử dụng:
 </target>
 ~~~
 
-Ở ví dụ này, test code dùng các thư viện ngoài trong `compile.classpath` và cần thêm lớp ứng dụng đã biên dịch trong `build/classes`. Path `test.classpath` ghép hai nhóm này thành classpath riêng cho bước biên dịch test.
+In this example, test code uses external libraries in `compile.classpath` and also needs compiled application classes in `build/classes`. The `test.classpath` Path combines both groups into a dedicated classpath for test compilation.
 
-### 5.3. Classpath cho nhiều module
+### 5.3. Classpath for Multiple Modules
 
-Khi module B phụ thuộc module A, thư mục output của A cần có trong classpath khi biên dịch B:
+When module B depends on module A, A's output directory needs to be on the classpath when compiling B:
 
 ~~~xml
 <path id="module-b.classpath">
@@ -414,11 +414,11 @@ Khi module B phụ thuộc module A, thư mục output của A cần có trong c
 </target>
 ~~~
 
-Dependency của target bảo đảm module A được biên dịch trước. Classpath sau đó trỏ đến output đã tạo của A. Nếu bỏ dependency hoặc chỉ định sai thư mục output, compiler có thể báo không tìm thấy các kiểu thuộc module A.
+The target dependency ensures module A is compiled first. The classpath then points to A's generated output. If the dependency is omitted or the wrong output directory is specified, the compiler may report that types belonging to module A cannot be found.
 
-## 6. Một ví dụ đầy đủ với srcdir, classpath, sourcepath và includeAntRuntime
+## 6. Complete Example with srcdir, classpath, sourcepath, and includeAntRuntime
 
-Giả sử project có cấu trúc:
+Suppose a project has the structure:
 
 ~~~text
 project/
@@ -437,7 +437,7 @@ project/
         └── sources/
 ~~~
 
-Mã nguồn Main.java dùng một thư viện ngoài và một lớp từ shared-src.
+Main.java source code uses an external library and a class from shared-src.
 
 Buildfile:
 
@@ -478,48 +478,48 @@ Buildfile:
 </project>
 ~~~
 
-Luồng xử lý:
+Processing flow:
 
-1. Ant tìm các tệp nguồn chính trong src.
-2. javac dùng compile.classpath để tìm thư viện ngoài.
-3. javac dùng compile.sourcepath để tìm thêm mã nguồn cần thiết.
-4. Ant không tự thêm thư viện runtime của Ant hoặc Java vào classpath biên dịch theo hai thuộc tính include tương ứng.
-5. Các lớp biên dịch được ghi vào build/classes.
+1. Ant finds main source files in src.
+2. javac uses compile.classpath to locate external libraries.
+3. javac uses compile.sourcepath to search for additional required source code.
+4. Ant does not automatically add Ant or Java runtime libraries to the compilation classpath per the two corresponding include attributes.
+5. Compiled classes are written to build/classes.
 
-Nếu shared-src được biên dịch trong một target riêng và tạo ra các lớp trong thư mục output, có thể chuyển thư mục output đó từ sourcepath sang classpath. Cách tổ chức này làm rõ ranh giới giữa mã nguồn cần biên dịch và lớp đã có sẵn.
+If shared-src is compiled in a separate target and produces classes in an output directory, that output directory can be moved from sourcepath to classpath. This organization clarifies the boundary between source code to compile and existing compiled classes.
 
-## 7. Lưu ý với Java module và JDK hiện đại
+## 7. Notes on Java Modules and Modern JDKs
 
-Với dự án Java không dùng module, classpath vẫn là cách phổ biến để khai báo thư viện. Nhưng nếu dự án sử dụng Java Platform Module System, một số thư viện có thể phải được đặt trên module path thay vì classpath.
+For Java projects not using modules, the classpath remains the standard way to declare libraries. However, if the project uses the Java Platform Module System, some libraries may need to be placed on the module path instead of the classpath.
 
-Ant có hỗ trợ các thuộc tính module path trong các phiên bản và compiler phù hợp. Không nên đặt tất cả thư viện vào classpath nếu build đang biên dịch các named module và cần quy tắc module resolution.
+Ant supports module path attributes in appropriate versions and compilers. Do not put all libraries on the classpath if the build is compiling named modules and requires module resolution rules.
 
-Cần phân biệt:
+Distinguish between:
 
-- classpath: các lớp và thư viện trên classpath truyền thống.
-- module path: các module được Java module system nhận diện.
-- sourcepath: các tệp nguồn Java mà compiler có thể tìm khi phân giải kiểu.
-- module source path: cấu trúc nguồn của các module khi dùng cơ chế biên dịch module tương ứng.
+- classpath: classes and libraries on the traditional classpath.
+- module path: modules recognized by the Java module system.
+- sourcepath: Java source files the compiler can search when resolving types.
+- module source path: source structure of modules when using the corresponding module compilation mechanism.
 
-Hãy kiểm tra phiên bản Ant, JDK và cú pháp javac mà dự án sử dụng trước khi thêm module path. Với build chưa dùng Java modules, không cần bổ sung cấu hình này.
+Check the Ant version, JDK, and javac syntax used by your project before adding module path configuration. For builds not yet using Java modules, this configuration does not need to be added.
 
-## 8. Các lỗi thường gặp và cách xử lý
+## 8. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `package ... does not exist` | Thiếu JAR hoặc thư mục lớp trong classpath | Kiểm tra compile.classpath và đường dẫn dependency |
-| `cannot find symbol` | Thiếu lớp phụ thuộc, sai phiên bản thư viện hoặc sourcepath không chứa mã nguồn cần thiết | Xác định kiểu bị thiếu rồi bổ sung đúng classpath hoặc sourcepath |
-| Build chạy được trên máy này nhưng lỗi trên máy khác | Phụ thuộc ngầm vào Ant runtime hoặc thư viện cài cục bộ | Đặt includeAntRuntime=false và khai báo dependency rõ |
-| Mã nguồn dùng lớp từ thư mục khác nhưng compiler không tìm thấy | Sourcepath không trỏ đến thư mục nguồn đó | Thêm thư mục vào sourcepath hoặc tổ chức target biên dịch riêng |
-| Dùng nhầm lớp cũ | Classpath có nhiều bản thư viện hoặc output cũ đứng trước bản đúng | Loại bỏ JAR trùng và kiểm tra thứ tự Path |
-| Không tạo được thư mục output | destdir chưa tồn tại | Dùng mkdir trong target phụ thuộc trước javac |
-| Tạo classpath không tương thích giữa Windows và Linux | Tự nối chuỗi đường dẫn với dấu phân cách cố định | Dùng Path và pathelement của Ant |
-| Biên dịch custom Ant task báo thiếu org.apache.tools.ant | Ant runtime không có trong classpath | Bật includeAntRuntime hoặc thêm ant.jar tường minh |
-| Dự án module không phân giải được module | Đặt module dependency trên classpath thay vì module path | Cấu hình modulepath theo phiên bản Ant/JDK |
+| `package ... does not exist` | Missing JAR or class directory in classpath | Check compile.classpath and dependency paths |
+| `cannot find symbol` | Missing dependent class, wrong library version, or sourcepath does not contain required source code | Identify missing type and add the proper classpath or sourcepath |
+| Build works on one machine but fails on another | Implicit dependency on Ant runtime or locally installed library | Set includeAntRuntime=false and declare dependencies explicitly |
+| Source uses a class from another directory but compiler cannot find it | Sourcepath does not point to that source directory | Add directory to sourcepath or organize a separate compile target |
+| Wrong old class used | Classpath has duplicate libraries or old output precedes the right version | Remove duplicate JARs and check Path order |
+| Output directory cannot be created | destdir does not exist yet | Use mkdir in a dependent target before javac |
+| Classpath incompatible between Windows and Linux | Manually concatenated path string with fixed separator | Use Ant's Path and pathelement |
+| Compiling custom Ant task reports missing org.apache.tools.ant | Ant runtime not in classpath | Enable includeAntRuntime or add ant.jar explicitly |
+| Module project cannot resolve module | Module dependency placed on classpath instead of module path | Configure modulepath according to Ant/JDK version |
 
-### 8.1. Kiểm tra classpath thực tế
+### 8.1. Inspecting the Actual Classpath
 
-Có thể chuyển Path thành chuỗi để xem các phần tử đã cấu hình:
+You can convert a Path into a string to view the configured elements:
 
 ~~~xml
 <pathconvert property="compile.classpath.text"
@@ -528,11 +528,11 @@ Có thể chuyển Path thành chuỗi để xem các phần tử đã cấu hì
 <echo message="Compile classpath: ${compile.classpath.text}"/>
 ~~~
 
-Đặt các task này trong target chẩn đoán hoặc trước javac khi cần tìm nguyên nhân. Đảm bảo ID được tham chiếu đã khai báo.
+Place these tasks in a diagnostic target or before javac when troubleshooting. Ensure the referenced ID has been declared.
 
-### 8.2. Kiểm tra sourcepath
+### 8.2. Inspecting the sourcepath
 
-In giá trị sourcepath nếu đã tạo Path có ID:
+Print the sourcepath value if a Path with an ID has been created:
 
 ~~~xml
 <pathconvert property="compile.sourcepath.text"
@@ -541,42 +541,42 @@ In giá trị sourcepath nếu đã tạo Path có ID:
 <echo message="Compile sourcepath: ${compile.sourcepath.text}"/>
 ~~~
 
-Nếu thư mục nguồn cần thiết không xuất hiện, kiểm tra property, đường dẫn tương đối và cấu trúc thư mục.
+If a required source directory does not appear, check properties, relative paths, and directory structure.
 
-### 8.3. Kiểm tra phụ thuộc Ant runtime
+### 8.3. Checking Ant Runtime Dependencies
 
-Nếu ứng dụng thông thường chỉ biên dịch được khi `includeantruntime="true"`, có khả năng mã nguồn đang vô tình dùng một lớp thuộc Ant runtime. Đặt false sẽ giúp phát hiện dependency đó.
+If a standard application only compiles when `includeantruntime="true"`, the source code may accidentally be using a class from the Ant runtime. Setting it to false will help surface that dependency.
 
-Sau khi xác định lớp bị thiếu, hãy quyết định rõ dependency có thực sự cần thiết không. Nếu là thư viện của ứng dụng, thêm nó vào classpath dự án. Nếu là custom Ant task, khai báo API Ant cần thiết một cách tường minh hoặc giữ includeAntRuntime theo chủ đích.
+After identifying the missing class, decide explicitly whether the dependency is actually needed. If it is an application library, add it to the project classpath. If it is a custom Ant task, declare the needed Ant API explicitly or keep includeAntRuntime intentionally.
 
-## 9. Thực hành tốt
+## 9. Best Practices
 
-- Dùng Path có ID để khai báo classpath và sourcepath có thể tái sử dụng.
-- Đặt tên Path theo mục đích như compile.classpath, test.classpath và compile.sourcepath.
-- Chỉ đưa JAR và thư mục lớp cần thiết vào classpath.
-- Dùng sourcepath cho các thư mục mã nguồn cần compiler tìm thêm; không nhầm nó với nơi lưu lớp đã biên dịch.
-- Giữ srcdir rõ ràng để Ant xác định tập nguồn chính cần biên dịch.
-- Với ứng dụng thông thường, đặt includeAntRuntime=false để tránh phụ thuộc ngầm vào thư viện Ant.
-- Nếu biên dịch custom Ant task, khai báo Ant API mà mã nguồn cần.
-- Không giữ nhiều phiên bản cùng một thư viện trong classpath nếu không có chủ đích.
-- Tạo destdir trước khi chạy javac.
-- Dùng Path thay vì tự nối chuỗi đường dẫn có dấu phân cách phụ thuộc hệ điều hành.
-- Tách compile classpath và runtime classpath khi hai mục đích có dependency khác nhau.
-- Với dự án Java module, phân biệt classpath và module path.
+- Use Paths with IDs to declare reusable classpaths and sourcepaths.
+- Name Paths by purpose such as compile.classpath, test.classpath, and compile.sourcepath.
+- Only include necessary JARs and class directories in the classpath.
+- Use sourcepath for source directories the compiler needs to search additionally; do not confuse it with where compiled classes are stored.
+- Keep srcdir clear so Ant identifies the primary source set to compile.
+- For typical applications, set includeAntRuntime=false to avoid implicit dependencies on Ant libraries.
+- When compiling custom Ant tasks, declare the Ant APIs needed by the source code.
+- Do not keep multiple versions of the same library in the classpath unless intentional.
+- Create destdir before running javac.
+- Use Path instead of manually concatenating path strings with OS-dependent separators.
+- Separate compile classpath and runtime classpath when the two purposes have different dependencies.
+- For Java module projects, distinguish classpath and module path.
 
-## 10. Tự kiểm tra cấu hình biên dịch
+## 10. Self-Check for Compilation Configuration
 
-Trước khi chạy target javac, hãy tự trả lời:
+Before running a javac target, ask yourself:
 
-1. srcdir có trỏ đến các thư mục nguồn chính cần biên dịch không?
-2. destdir đã được tạo và đúng vị trí chưa?
-3. Classpath có đủ JAR và thư mục lớp mà mã nguồn tham chiếu không?
-4. Có JAR trùng phiên bản hoặc output cũ trong classpath không?
-5. Sourcepath có chứa các thư mục mã nguồn bổ sung cần tìm không?
-6. Có đang nhầm sourcepath với classpath hoặc srcdir không?
-7. includeAntRuntime có nên là false đối với ứng dụng thông thường không?
-8. Nếu mã nguồn dùng Ant API, dependency Ant đã được khai báo có chủ đích chưa?
-9. Có đang biên dịch named module cần module path thay vì classpath không?
-10. Cấu hình có hoạt động giống nhau trên máy phát triển và CI không?
+1. Does srcdir point to the main source directories to compile?
+2. Has destdir been created and is it in the right location?
+3. Does the classpath include all JARs and class directories referenced by source code?
+4. Are there duplicate JAR versions or stale outputs in the classpath?
+5. Does sourcepath contain any supplemental source directories that need to be searched?
+6. Is sourcepath being confused with classpath or srcdir?
+7. Should includeAntRuntime be false for a standard application?
+8. If source uses the Ant API, is the Ant dependency declared intentionally?
+9. Are named modules being compiled that need module path instead of classpath?
+10. Does the configuration behave identically on development machines and CI?
 
-Classpath xác định các lớp đã biên dịch và thư viện mà compiler cần; sourcepath xác định nơi tìm thêm mã nguồn; includeAntRuntime kiểm soát việc Ant runtime có tham gia classpath hay không. Khi ba phần này được khai báo theo đúng vai trò, task javac sẽ có môi trường biên dịch rõ ràng và ít phụ thuộc vào cấu hình ngầm của máy chạy build.
+Classpath specifies compiled classes and libraries the compiler needs; sourcepath specifies where to search for additional source code; includeAntRuntime controls whether the Ant runtime participates in the classpath. When these three parts are declared according to their proper roles, the javac task has a clear compilation environment with minimal reliance on implicit build machine configuration.

@@ -1,55 +1,55 @@
-# Băm hoàn hảo tối thiểu và đánh đổi khi tập khóa thay đổi
+# Minimal Perfect Hashing and Trade-offs When the Key Set Changes
 
-> **Học phần:** COMPUTER_SCIENCE_DATA_STRUCTURES  
-> **Phạm vi:** Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Học bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán.  
-> **Chương:** Biến thể bảng băm
+> **Module:** COMPUTER_SCIENCE_DATA_STRUCTURES  
+> **Scope:** Building data structure foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Learning invariants, operations, and time/space complexity to choose the right structure for each problem.  
+> **Chapter:** Hash Table Variants
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa **băm hoàn hảo (perfect hashing)** và **băm hoàn hảo tối thiểu (minimal perfect hashing, MPHF)** trên một tập khóa đã biết.
-2. Phân biệt **không va chạm trên tập khóa S** với **kiểm tra một khóa bất kỳ có thuộc S**, và phân biệt “minimal” với “tốn ít bit nhất”.
-3. Giải thích pha **xây chỉ mục tĩnh**, ánh xạ khóa tới vị trí, lưu payload và xác minh thành viên.
-4. Phân tích hậu quả khi **thêm, xóa, đổi khóa** hoặc **chỉ cập nhật giá trị**, đặc biệt nguy cơ thay đổi chỉ số sau rebuild.
-5. Thiết kế **MPHF nền tĩnh + bảng delta**, hợp nhất theo đợt và chuyển phiên bản nhất quán.
-6. Chọn MPHF, bảng băm động, cây tìm kiếm hoặc mảng sắp xếp theo chi phí thời gian, bộ nhớ và đặc tính workload.
+1. Define **perfect hashing** and **minimal perfect hashing (MPHF)** over a known key set.
+2. Distinguish **collision-freedom on key set S** from **testing whether an arbitrary key belongs to S**, and distinguish "minimal" from "using the fewest bits".
+3. Explain the **static index build** phase, mapping keys to slots, storing payloads, and verifying membership.
+4. Analyze the consequences of **inserting, deleting, renaming keys**, or **updating only values**, especially the risk of index changes after a rebuild.
+5. Design a **static base MPHF + delta table**, batch merging, and atomic version switching.
+6. Choose among an MPHF, dynamic hash table, search tree, or sorted array based on time cost, space, and workload characteristics.
 
-## 1. Vì sao cần băm hoàn hảo tối thiểu?
+## 1. Why Do We Need Minimal Perfect Hashing?
 
-Giả sử một chương trình được phát hành cùng bộ từ điển gồm hàng triệu tên trường, mã thuật ngữ hoặc khóa cấu hình hợp lệ. Chương trình tra cứu hàng triệu lần, nhưng **tập tên hợp lệ gần như không đổi** cho đến khi có phiên bản từ điển mới.
+Suppose a program ships with a dictionary of millions of valid field names, terminology codes, or configuration keys. The program performs millions of lookups, while the **valid name set remains nearly unchanged** until a new dictionary version is released.
 
-Một hash map thông thường có thể tra cứu O(1) trung bình, song phải dự phòng dung lượng, xử lý va chạm và cập nhật cấu trúc khi khóa thay đổi. Với **tập khóa cố định và biết trước**, ta có thể làm nhiều việc hơn ở **pha xây dựng** để tạo một ánh xạ không va chạm trên chính tập khóa đó.
+An ordinary hash map can offer O(1) average lookup, yet must reserve spare capacity, handle collisions, and update its structure when keys change. With a **fixed, known-in-advance key set**, we can do more work during the **build phase** to create a collision-free mapping specifically on that key set.
 
-Mục tiêu điển hình:
+Typical goals:
 
-- Mỗi khóa hợp lệ có một vị trí tra cứu **riêng**, không trùng khóa khác.
-- Có thể đặt các giá trị tương ứng trong một **mảng n phần tử**.
-- Sau khi xây, truy vấn có thể tính chỉ số rất nhanh.
-- Metadata của hàm băm có thể được nén gọn bằng thuật toán thích hợp.
+- Every valid key gets its **own** lookup slot, shared with no other key.
+- Corresponding values can be stored in an **n-element array**.
+- Once built, queries can compute indices very quickly.
+- The hash function's metadata can be tightly compressed using suitable algorithms.
 
-**Đánh đổi trung tâm:** MPHF hợp với tập khóa **tĩnh**. Khi tập khóa thêm/xóa thường xuyên, xây lại toàn bộ hoặc duy trì cấu trúc thay đổi bên cạnh có thể làm mất một phần lợi ích.
+**Core trade-off:** An MPHF suits **static** key sets. When keys are inserted or deleted frequently, rebuilding everything or maintaining a mutable overlay alongside it can erode some of the benefits.
 
-## 2. Định nghĩa perfect và minimal perfect
+## 2. Defining Perfect and Minimal Perfect
 
-Cho **S** là một tập gồm **n khóa phân biệt**:
+Let **S** be a set of **n distinct keys**:
 
 ~~~text
 S = {k0, k1, ..., k(n-1)}
 n = |S|
-h(k) = vị trí nguyên mà hàm băm gán cho khóa k
+h(k) = integer position assigned by the hash function to key k
 ~~~
 
-### 2.1. Perfect hashing
+### 2.1. Perfect Hashing
 
-Hàm h là **perfect** trên S nếu hai khóa khác nhau trong S **không nhận cùng vị trí**:
+Function h is **perfect** on S if distinct keys in S **never receive the same position**:
 
 ~~~text
-Với mọi x, y thuộc S:
+For all x, y in S:
     x != y  =>  h(x) != h(y)
 ~~~
 
-Đây là tính **đơn ánh (injective)**. Nếu dùng miền chỉ số **0..m−1**, cần ít nhất **m ≥ n** để lưu n khóa mà không va chạm.
+This is **injectivity**. If the index range is **0..m − 1**, we need at least **m ≥ n** to store n keys without collisions.
 
 ~~~text
 S = {cam, tao, le, xoai}; n = 4
@@ -59,25 +59,25 @@ h(tao)  = 3
 h(le)   = 5
 h(xoai) = 6
 
-Miền 0..6 có m = 7 vị trí:
+Range 0..6 has m = 7 slots:
 
-Vị trí:  0    1    2    3    4    5    6
+Index:   0    1    2    3    4    5    6
          .   cam   .   tao   .    le  xoai
 ~~~
 
-Hàm trên **perfect** đối với S vì bốn khóa có bốn vị trí khác nhau. Nó chưa minimal vì có nhiều vị trí dư.
+The function above is **perfect** for S because four keys receive four distinct slots. It is not minimal because there are unused slots.
 
-### 2.2. Minimal perfect hashing
+### 2.2. Minimal Perfect Hashing
 
-Hàm băm hoàn hảo **tối thiểu** đưa S vào đúng **n vị trí**, thường là **0..n−1**:
+A **minimal** perfect hash function maps S into exactly **n positions**, typically **0..n − 1**:
 
 ~~~text
 h : S -> {0, 1, ..., n-1}
 
-x != y trong S => h(x) != h(y)
+x != y in S => h(x) != h(y)
 ~~~
 
-Vì có n khóa và n vị trí, tính đơn ánh còn kéo theo **song ánh (bijective)** giữa S và miền kết quả: mỗi vị trí được dùng đúng một lần.
+Since there are n keys and n slots, injectivity implies a **bijection** between S and the output range: every slot is used exactly once.
 
 ~~~text
 S = {cam, tao, le, xoai}; n = 4
@@ -87,43 +87,43 @@ h(tao)  = 0
 h(le)   = 3
 h(xoai) = 1
 
-Vị trí:    0      1      2      3
-Mảng:     tao    xoai    cam     le
+Index:     0      1      2      3
+Array:    tao    xoai   cam     le
 ~~~
 
-**Thứ tự chỉ số không phải thứ tự chèn hay thứ tự từ điển.** Không có yêu cầu rằng khóa “cam” phải đứng trước “tao”.
+**Index order is neither insertion order nor lexicographic order.** There is no requirement that key `"cam"` precede `"tao"`.
 
-### 2.3. Từ “minimal” nói về miền kết quả, không phải toàn bộ bộ nhớ
+### 2.3. "Minimal" Refers to the Output Range, Not Total Memory
 
-Phân biệt:
+Distinguish:
 
-1. **Minimal perfect:** Chỉ có đúng n vị trí đích cho n khóa.
-2. **Succinct/compact representation:** Mô tả hàm h chiếm ít **bit**.
+1. **Minimal perfect:** Only n target slots exist for n keys.
+2. **Succinct/compact representation:** The description of function h occupies few **bits**.
 
-Một MPHF có thể được ghi thành bảng tra cứu tường minh rất lớn và vẫn minimal theo định nghĩa. Các phương pháp MPHF chuyên dụng có thể nén **metadata của hàm** xuống vài bit/khóa, nhưng **payload, khóa xác minh, dữ liệu tạm khi xây và chi phí runtime** là các khoản khác.
+An MPHF could be written as a huge explicit lookup table and still be minimal by definition. Specialized MPHF methods can compress **function metadata** down to a few bits per key, yet **payloads, verification keys, build-time temporary data, and runtime overhead** are separate costs.
 
-## 3. Perfect trên S không đồng nghĩa nhận biết khóa ngoài S
+## 3. Perfect on S Does Not Mean Recognizing Keys Outside S
 
-Hãy nhớ định nghĩa chỉ xét **hai khóa đều thuộc S**. Nó **không bảo đảm** hàm h sẽ báo lỗi nếu người dùng hỏi một khóa không có trong tập xây dựng.
+Remember that the definition only considers **two keys that are both in S**. It **does not guarantee** that h will report an error if a user queries a key absent from the build set.
 
 ~~~text
-Tập xây dựng:
+Build set:
     S = {cam, tao, le, xoai}
 
 MPHF:
     h(cam)=2, h(tao)=0, h(le)=3, h(xoai)=1
 
-Một khóa ngoài S:
-    h(chuoi) có thể vẫn trả 0, 1, 2 hoặc 3.
+A key outside S:
+    h(chuoi) may still return 0, 1, 2, or 3.
 ~~~
 
-Nếu h(chuoi) = 2 và chương trình trả ngay **values[2]**, nó có thể trả **giá trị của cam** cho chuoi, dù chuoi không hợp lệ.
+If h(chuoi) = 2 and the program immediately returns **values[2]**, it may return **cam's value** for chuoi even though chuoi is invalid.
 
-> **MPHF là cơ chế gán vị trí không va chạm trên tập đã biết; chỉ số h(k) tự nó không chứng minh khóa k thuộc tập.**
+> **An MPHF is a mechanism for assigning collision-free slots on a known set; the index h(k) alone does not prove key k belongs to the set.**
 
-### 3.1. Xác minh bằng khóa lưu
+### 3.1. Verifying with Stored Keys
 
-Một cách xây từ điển tra cứu **chính xác**:
+One way to build an **exact** lookup dictionary:
 
 ~~~text
 i = h(query)
@@ -132,98 +132,98 @@ if stored_keys[i] == query:
 return NOT_FOUND
 ~~~
 
-Cách này cần lưu các khóa hoặc thông tin có khả năng xác minh chính xác, nên tổng bộ nhớ **không chỉ** là số bit để mô tả MPHF.
+This approach requires storing the keys or exact verification information, so total memory is **not just** the bits describing the MPHF.
 
-### 3.2. Kiểm tra bằng fingerprint
+### 3.2. Checking with a Fingerprint
 
-Một số cấu trúc lưu **fingerprint f bit** thay vì toàn bộ khóa để giảm chi phí. Nếu khóa ngoài S trùng fingerprint của khóa tại h(query), hệ thống có thể **dương tính giả**.
+Some structures store an **f-bit fingerprint** instead of the full key to reduce cost. If an out-of-set key matches the fingerprint of the key at h(query), the system can suffer a **false positive**.
 
-Trong giả định về hash gần đồng đều, xác suất trùng fingerprint của một lần kiểm tra có thể cỡ **2^(-f)**. Đó không phải bảo đảm bằng 0; phân bố thực tế và đầu vào đối kháng có thể thay đổi rủi ro.
+Under near-uniform hash assumptions, the probability of fingerprint collision on a single check may be around **2^(-f)**. That is not a zero-error guarantee; real distributions and adversarial inputs can alter the risk.
 
-Với khóa nhạy cảm về tính đúng hoặc quyền truy cập, cần cơ chế xác minh thành viên **không cho phép trả nhầm**. Nếu tầng trước **bảo đảm query thuộc S**, có thể không cần kiểm tra thêm, nhưng tiền điều kiện phải được nêu rõ.
+For keys sensitive to correctness or access control, a membership check **that forbids false returns** is required. If an upstream layer **guarantees query belongs to S**, extra checking might be omitted, provided that precondition is explicitly stated.
 
-## 4. Phân biệt pha xây với pha truy vấn
+## 4. Separating the Build Phase from the Query Phase
 
 ~~~text
-         PHA XÂY (ít lần hoặc offline)
+         BUILD PHASE (infrequent or offline)
 
-Tập khóa S
+Key set S
     |
     v
-Loại trùng và thống nhất cách biểu diễn khóa
+Deduplicate and canonicalize key representation
     |
     v
-Thuật toán dựng MPHF
+MPHF construction algorithm
     |
-    +----> seed/metadata/đồ thị phụ của hàm h
-    |
-    v
-Gắn payload đúng vị trí h(k)
+    +----> seed/metadata/auxiliary graph of function h
     |
     v
-Đóng gói phiên bản chỉ mục và dữ liệu
+Place payload at slot h(k)
+    |
+    v
+Package versioned index and data
 
-         PHA TRUY VẤN (nhiều lần)
+         QUERY PHASE (frequent)
 
-query -> h(query) -> index -> kiểm tra thành viên -> value
+query -> h(query) -> index -> verify membership -> value
 ~~~
 
-**Pha xây** phải xem xét tất cả khóa, tìm cấu hình không va chạm, lưu metadata và sắp payload vào các vị trí đã chọn. Có thể cần nhiều bộ nhớ tạm hoặc thử nhiều cấu hình.
+The **build phase** must inspect all keys, find a collision-free configuration, store metadata, and arrange payloads into their chosen positions. It may need substantial temporary memory or try multiple configurations.
 
-**Pha truy vấn** thường rất gọn: nhiều thiết kế MPHF cho phép tính vị trí với **O(1) phép tính/truy cập theo số khóa n**. Tuy vậy, nếu khóa dài L byte thì việc **đọc/băm khóa có thể mất O(L)**, và xác minh khóa chính xác cũng có thể mất O(L).
+The **query phase** is typically very lean: many MPHF designs compute the position in **O(1) operations/accesses in the number of keys n**. Even so, if a key is L bytes long, **reading/hashing the key can take O(L)**, and exact key verification can also take O(L).
 
-Nói “truy vấn MPHF O(1)” cần hiểu rõ: **hằng số theo n với mô hình xử lý khóa/so sánh đã nêu**, không phải không mất thời gian đọc khóa.
+Saying "MPHF query is O(1)" must be understood precisely: **constant in n under the stated key-processing/comparison model**, not zero time to read the key.
 
-## 5. Trực giác xây MPHF và giới hạn của thử seed toàn cục
+## 5. Intuition Behind MPHF Construction and the Limits of Global Seed Search
 
-Các họ thuật toán chuyên dụng có thể dùng **chia bucket**, **đồ thị**, các hàm băm phụ và quy tắc gán chỉ số để tạo MPHF. Chúng đánh đổi thời gian xây, số bit/khóa, locality, khả năng chia nhóm và độ nhanh khi đánh giá.
+Specialized algorithm families can use **bucketing**, **graphs**, auxiliary hash functions, and index-assignment rules to build an MPHF. They trade off build time, bits per key, locality, partitionability, and evaluation speed.
 
-### 5.1. Ví dụ thử seed cho tập nhỏ
+### 5.1. Global Seed Search Example for Small Sets
 
-Một cách dễ hiểu, nhưng **không phù hợp ở quy mô lớn**, là thử seed cho hàm băm:
+An easy-to-understand approach—though **unsuitable at large scale**—is searching for a hash seed:
 
 ~~~text
 h_seed(k) = hash(seed, k) mod n
 
 for seed = 0, 1, 2, ...:
-    tính n vị trí ứng viên của tất cả khóa trong S
-    nếu mọi vị trí đều khác nhau:
-        chọn seed và dừng
+    compute n candidate positions for all keys in S
+    if all positions are distinct:
+        pick seed and stop
 ~~~
 
-Nếu n khóa rơi độc lập và gần đồng đều vào n ô, xác suất tất cả khác nhau trong **một lần thử** là:
+If n keys fall independently and nearly uniformly into n slots, the probability that all are distinct in **one trial** is:
 
 ~~~text
-P(không va chạm) = n! / n^n
+P(no collision) = n! / n^n
 ~~~
 
-Giá trị này giảm rất nhanh khi n lớn, nên tìm một **seed toàn cục** bằng vét cạn không phải chiến lược thực tế cho hàng triệu khóa.
+This value drops precipitously as n grows, so finding a **global seed** by brute force is not a practical strategy for millions of keys.
 
-### 5.2. Các thuật toán thực tế tránh bài toán “may mắn toàn cục”
+### 5.2. Practical Algorithms Avoid "Global Luck"
 
-Một ý tưởng là **chia nhỏ tập khóa thành bucket**, tìm cấu hình cho từng bucket rồi phối hợp để các vùng chỉ số không chồng lên nhau. Hướng khác dùng cấu trúc đồ thị/hypergraph và các phép gán dựa trên cạnh để khôi phục chỉ số.
+One idea is to **partition the key set into buckets**, find configurations per bucket, and coordinate them so index ranges do not overlap. Another approach uses graph/hypergraph structures and edge-based assignments to recover indices.
 
-Không có một thuật toán hoặc cận thời gian xây áp dụng cho mọi MPHF. Một số họ thuật toán có thể xây **thời gian kỳ vọng gần O(n)** với giả định phù hợp; phương án khác dành thêm thời gian để giảm bộ nhớ mô tả hàm.
+There is no single algorithm or build-time bound covering every MPHF. Some families can build in **expected time near O(n)** under appropriate assumptions; others spend extra build time to shrink function metadata size.
 
-### 5.3. Những điều phải đo khi chọn thư viện
+### 5.3. Metrics to Measure When Choosing a Library
 
-- Số khóa n và kích thước byte trung bình của một khóa.
-- Bộ nhớ **đỉnh trong pha xây** và kích thước metadata sau xây.
-- Thời gian xây và thời gian đánh giá h.
-- Đầu vào có cần được chuẩn hóa hoặc sắp xếp trước không.
-- Khả năng cố định seed để tái lập kết quả.
-- Khả năng xây hàng loạt khi tập khóa đổi phiên bản.
+- Key count n and average byte size of a key.
+- **Peak memory during build** and metadata size after build.
+- Build time and evaluation time of h.
+- Whether input needs pre-canonicalization or pre-sorting.
+- Ability to fix a seed for reproducibility.
+- Ability to batch-build when the key set changes versions.
 
-## 6. Python minh họa MPHF trên tập khóa nhỏ
+## 6. Python Illustration of MPHF on a Small Key Set
 
-Lớp sau cố tình dùng phương án **thử seed toàn cục** để kiểm tra trực tiếp tính đơn ánh/minimal. Đây là **mô hình giáo dục**, không cạnh tranh hiệu năng hay bộ nhớ với thư viện MPHF chuyên dụng.
+The class below intentionally uses **global seed search** to directly verify injectivity and minimality. This is an **educational model**, not competing in speed or space with dedicated MPHF libraries.
 
 ~~~python
 import hashlib
 
 
 class TinyStaticMPH:
-    """Ví dụ cho tập rất nhỏ gồm các khóa str."""
+    """Example for a very small set of str keys."""
 
     MAX_SEEDS = 50_000
 
@@ -269,7 +269,7 @@ class TinyStaticMPH:
         return self._position(key, self._seed, self._n)
 
     def lookup(self, key):
-        """Trả (found, value): value có thể là None."""
+        """Returns (found, value): value may be None."""
         index = self.index_for(key)
         if self._keys[index] == key:
             return True, self._values[index]
@@ -291,60 +291,60 @@ assert catalogue.lookup("xoai") == (True, 8)
 assert catalogue.lookup("chuoi") == (False, None)
 ~~~
 
-### Đọc kết quả đúng cách
+### Reading the Output Properly
 
-Lớp này tìm một seed cho ánh xạ bốn khóa tới **bốn vị trí phân biệt**, nên thỏa định nghĩa MPHF cho tập khóa đã xây. Tuy nhiên:
+This class finds a seed mapping four keys to **four distinct positions**, satisfying the MPHF definition for the constructed key set. However:
 
-- **_keys** lưu toàn bộ khóa để kiểm tra thành viên, không phải metadata súc tích.
-- Truy vấn khóa lạ vẫn có **index_for** hợp lệ nhưng **lookup** phải kiểm tra khóa ở ô đó.
-- Vòng tìm seed có thể thất bại ở tập lớn, đúng như phân tích xác suất.
-- **hashlib.blake2b** được dùng để mô phỏng hash ổn định trong ví dụ; nó không biến phương pháp vét cạn thành thuật toán MPHF production.
+- **_keys** stores full keys for membership verification, not succinct metadata.
+- Querying an unknown key still produces a valid **index_for**, so **lookup** must check the key in that slot.
+- The seed-search loop will fail on large sets, matching the probabilistic analysis.
+- **hashlib.blake2b** is used to simulate a deterministic hash in the example; it does not turn brute-force search into a production MPHF algorithm.
 
-Nếu giá trị thực của khóa là **None**, việc trả kết quả **(True, None)** vẫn khác **(False, None)**. Hợp đồng này tránh đánh đồng giá trị None với trạng thái không tìm thấy.
+If a key's true value is **None**, returning **(True, None)** still differs from **(False, None)**. This contract avoids conflating a None value with not-found.
 
-## 7. Chi phí phải được đánh giá trên toàn bộ từ điển
+## 7. Cost Must Be Evaluated Across the Entire Dictionary
 
-Một ứng dụng dùng MPHF thường có ít nhất bốn khoản chi phí:
+An application using an MPHF typically has at least four cost components:
 
-| Thành phần | Cần lưu/triển khai gì? | Câu hỏi đánh giá |
+| Component | What Must Be Stored/Implemented? | Evaluation Question |
 | --- | --- | --- |
-| **Dựng MPHF** | Thuật toán xây h từ toàn bộ tập S | Thời gian và RAM tạm có chấp nhận được? |
-| **Metadata của h** | Seed, bảng phụ hoặc biểu diễn đồ thị | Mất bao nhiêu bit trên mỗi khóa? |
-| **Payload** | Mảng values tại vị trí h(k) | Mỗi giá trị chiếm bao nhiêu byte? |
-| **Kiểm tra membership** | Khóa gốc, fingerprint hoặc cơ chế khác | Cần chính xác tuyệt đối hay chấp nhận xác suất sai? |
+| **MPHF construction** | Algorithm building h from all of S | Are build time and temporary RAM acceptable? |
+| **Metadata of h** | Seeds, auxiliary tables, or graph representation | How many bits per key does it take? |
+| **Payload** | Array of values at index h(k) | How many bytes does each value occupy? |
+| **Membership check** | Original keys, fingerprints, or other check | Is strict exactness needed, or is probabilistic error acceptable? |
 
-Một số thư viện tạo MPHF với **vài bit metadata trên mỗi khóa**, nhưng con số đó **không bao gồm toàn bộ payload**. Ví dụ nếu có 1 triệu giá trị, mỗi giá trị 8 byte, mảng payload riêng đã cần xấp xỉ **8.000.000 byte** (khoảng 7,63 MiB), chưa kể metadata và dữ liệu dùng để xác minh khóa.
+Some libraries construct MPHFs with **a few bits of metadata per key**, yet that figure **excludes the full payload**. For instance, with 1 million 8-byte values, the payload array alone already needs roughly **8,000,000 bytes** (about 7.63 MiB), before counting metadata and key-verification data.
 
-### Chi phí xây dựng
+### Build Cost
 
-Nếu một thuật toán có thời gian dựng O(n) kỳ vọng trên một lớp đầu vào, điều ấy **không suy ra** mọi thuật toán MPHF đều O(n), và cũng không suy ra chi phí pha xây bằng chi phí của **một lookup**.
+If an algorithm has O(n) expected build time on a class of inputs, that **does not imply** every MPHF algorithm is O(n), nor that build-phase cost equals the cost of **one lookup**.
 
-Khi build, bộ nhớ đỉnh có thể bao gồm:
+During build, peak memory may include:
 
 ~~~text
-Tập khóa đầu vào
-    + workspace của thuật toán
-    + seed/metadata MPHF đang xây
-    + payload được sắp theo h mới
-    + bản chỉ mục cũ nếu vẫn phục vụ truy vấn
+Input key set
+    + algorithm workspace
+    + MPHF seed/metadata under construction
+    + payloads arranged under new h
+    + old index version if still serving queries
 ~~~
 
-Chi phí bộ nhớ lúc build có thể lớn hơn nhiều so với kích thước MPHF cuối cùng.
+Peak memory at build time can be much larger than the final MPHF size.
 
-### Chi phí truy vấn
+### Query Cost
 
-Với nhiều thiết kế, số bước tính index có thể O(1) **theo n**. Tuy nhiên, băm một khóa dài L byte có thể mất O(L); so sánh khóa đầy đủ với khóa lưu cũng có thể mất O(L). Đầu ra cuối cùng phụ thuộc cả:
+In many designs, the steps to compute the index can be O(1) **in n**. However, hashing an L-byte key can take O(L); comparing a full key against a stored key can also take O(L). End-to-end latency depends on all parts:
 
 ~~~text
 T_lookup = T_hash(key) + T_evaluate_MPHF
          + T_verify_membership + T_read_payload
 ~~~
 
-Nếu đầu vào đã được một tầng khác bảo đảm thuộc S, phép xác minh có thể được loại bỏ theo hợp đồng riêng. Nếu nhận đầu vào tùy ý, đừng bỏ bước xác minh rồi coi kết quả vẫn là dictionary chính xác.
+If another layer guarantees the input belongs to S, verification can be omitted under an explicit contract. If accepting arbitrary input, do not drop verification and still treat the result as an exact dictionary.
 
-## 8. Thêm, xóa, đổi khóa và sửa giá trị có cùng tác động không?
+## 8. Do Insert, Delete, Rename Key, and Edit Value Have the Same Impact?
 
-Giả sử MPHF ban đầu:
+Suppose the initial MPHF is:
 
 ~~~text
 S0 = {A, B, C}
@@ -352,159 +352,159 @@ h0(A) = 1
 h0(B) = 2
 h0(C) = 0
 
-Miền kết quả: {0, 1, 2}
+Output range: {0, 1, 2}
 ~~~
 
-### 8.1. Thêm một khóa mới D
+### 8.1. Inserting a New Key D
 
-Sau khi thêm D, tập khóa có **4 phần tử phân biệt**, nhưng hàm h0 vẫn trả về chỉ số trong **3 ô**.
+After adding D, the key set has **4 distinct elements**, whereas function h0 still returns indices in **3 slots**.
 
-**Nguyên lý Dirichlet (pigeonhole principle):** Không thể gán 4 khóa phân biệt vào 3 vị trí mà mọi khóa đều có vị trí riêng.
+**Pigeonhole principle:** You cannot assign 4 distinct keys into 3 slots so that every key has its own slot.
 
 ~~~text
 S1 = {A, B, C, D}
 |S1| = 4
 
-Nếu vẫn chỉ có 3 vị trí 0, 1, 2:
-    Ít nhất một cặp khóa trùng vị trí.
+If only 3 slots 0, 1, 2 remain:
+    At least one pair of keys shares a slot.
 ~~~
 
-Muốn có MPHF trên S1, phải **mở rộng miền kết quả và thiết kế một ánh xạ phù hợp**, hoặc giữ h0 làm chỉ mục nền và đặt D vào một **cấu trúc bổ sung**. Không thể coi h0 nguyên trạng vẫn là MPHF cho cả bốn khóa.
+To obtain an MPHF on S1, you must **expand the output range and build a new mapping**, or keep h0 as a base index and place D into an **auxiliary structure**. You cannot assume h0 as-is remains an MPHF for all four keys.
 
-### 8.2. Xóa khóa C
+### 8.2. Deleting Key C
 
-Nếu chỉ giữ A và B, h0 vẫn **đơn ánh trên tập con**, vì không khóa nào đổi vị trí hay va chạm:
+If only A and B remain, h0 is still **injective on the subset**, because no key changes position or collides:
 
 ~~~text
 h0(A) = 1
 h0(B) = 2
 ~~~
 
-Nhưng tập mới có **2 khóa** và miền mới của một MPHF chuẩn sẽ là **0..1**. Hàm cũ đang dùng vị trí 2, nên **không minimal theo miền mới**.
+However, the new set has **2 keys** and the standard range for an MPHF would be **0..1**. The old function still uses slot 2, so it is **not minimal on the new range**.
 
-Đừng khái quát thành “mọi lần xóa chắc chắn làm mất tính minimal”: nếu chỉ xóa phần tử được gán chỉ số cuối n−1, ảnh của tập còn lại có thể tình cờ là 0..n−2. Kết luận tổng quát là **xóa không bảo đảm giữ tính tối thiểu**, dù vẫn giữ tính đơn ánh trên tập con.
+Do not overgeneralize to "every deletion necessarily breaks minimality": if you delete only the element assigned the last index n − 1, the image of the remaining set happens to be 0..n − 2. The general conclusion is that **deletion is not guaranteed to preserve minimality**, even though it preserves injectivity on the subset.
 
-### 8.3. Đổi tên khóa C thành D
+### 8.3. Renaming Key C to D
 
-Đổi bytes/biểu diễn của khóa là thay đổi **tập S**. h0 có thể tình cờ đưa D vào vị trí cũ của C, nhưng **không có bảo đảm perfect cho tập mới** nếu chưa xây hoặc kiểm tra lại. Các quy tắc chuẩn hóa Unicode, phân biệt chữ hoa/chữ thường và định nghĩa khóa bằng nhau cũng phải nhất quán.
+Changing the bytes/representation of a key changes **set S**. h0 might happen to map D to C's old slot, but there is **no perfection guarantee for the new set** without rebuilding or re-verifying. Unicode normalization rules, case sensitivity, and key equality definitions must also stay consistent.
 
-### 8.4. Chỉ cập nhật payload
+### 8.4. Updating Only the Payload
 
-Nếu **không đổi tập khóa**, h0 vẫn là MPHF:
+If the **key set does not change**, h0 remains an MPHF:
 
 ~~~text
-Trước: values[h0(A)] = 10
-Sau:   values[h0(A)] = 99
+Before: values[h0(A)] = 10
+After:  values[h0(A)] = 99
 ~~~
 
-Không cần xây lại hàm chỉ vì giá trị thay đổi. Đây là khác biệt quan trọng giữa **khóa** và **payload**. Trong hệ thống có nhiều người đọc/ghi đồng thời, phải bảo đảm việc thay giá trị tuân thủ chính sách nhất quán; MPHF không tự giải quyết transaction.
+There is no need to rebuild the function merely because a value changes. This is a vital distinction between **key** and **payload**. In systems with concurrent readers/writers, value updates must follow a consistency policy; an MPHF does not provide transactions by itself.
 
-### Tóm tắt tác động
+### Summary of Impacts
 
-| Thay đổi | Bảo đảm không va chạm trên tập sống | Còn minimal không? | Cách xử lý thông dụng |
+| Change | Collision-Free on Live Set? | Still Minimal? | Common Handling |
 | --- | --- | --- | --- |
-| Chỉ sửa value của khóa cũ | Vẫn giữ | Vẫn giữ | Cập nhật payload đúng ô |
-| Thêm khóa mới | Hàm cũ không thể bao quát tập mới nếu miền vẫn n ô | Không | Rebuild hoặc delta |
-| Xóa khóa | Hạn chế h cũ vẫn đơn ánh | Không bảo đảm | Đánh dấu xóa, rebuild theo đợt |
-| Đổi khóa | Không được bảo đảm trên tập mới | Không được bảo đảm | Coi là xóa + thêm |
+| Edit only value of existing key | Preserved | Preserved | Update payload at slot |
+| Insert new key | Old function cannot cover new set if range stays n slots | No | Rebuild or delta |
+| Delete key | Restriction of old h remains injective | Not guaranteed | Mark deleted, batch rebuild |
+| Rename key | Not guaranteed on new set | Not guaranteed | Treat as delete + insert |
 
-## 9. Cảnh báo: chỉ số MPHF không phải ID bền vững
+## 9. Warning: MPHF Indices Are Not Durable IDs
 
-Một MPHF mới xây trên tập S khác có thể **gán lại vị trí của mọi khóa cũ**, ngay cả khi không làm thay đổi giá trị nghiệp vụ.
+A newly built MPHF on a changed set S can **reassign the positions of every old key**, even when business values did not change.
 
 ~~~text
-Phiên bản v1 với {A,B,C}:
+Version v1 with {A,B,C}:
     A -> 1, B -> 2, C -> 0
 
-Phiên bản v2 với {A,B,C,D}:
+Version v2 with {A,B,C,D}:
     A -> 3, B -> 0, C -> 2, D -> 1
 ~~~
 
-Cả hai phiên bản đều có thể là MPHF hợp lệ. Nhưng **h_v1(A) != h_v2(A)**.
+Both versions can be valid MPHFs. Yet **h_v1(A) != h_v2(A)**.
 
-### Ba khái niệm cần tách biệt
+### Three Concepts to Keep Separate
 
-- **Khóa nghiệp vụ:** Ví dụ mã sản phẩm A, ổn định theo hợp đồng của ứng dụng.
-- **ID công khai:** Nếu cần, được cấp và quản lý theo quy tắc riêng, không phụ thuộc tình cờ vào vị trí nội bộ.
-- **Chỉ số MPHF:** Một vị trí tra cứu trong **phiên bản chỉ mục hiện tại**.
+- **Business key:** e.g., product code A, stable by application contract.
+- **Public ID:** if needed, assigned and managed under its own rules, not tied accidentally to internal slot positions.
+- **MPHF index:** a lookup slot within the **current index version**.
 
-Nếu tệp bên ngoài lưu “ID của A là 1” vì h_v1(A)=1, sau khi rebuild thông tin ấy có thể trở thành sai. Nếu thật sự cần ID bền vững, có thể lưu ID làm **payload tại values[h(k)]**; index chỉ phục vụ truy cập đến ID.
+If an external file stores "A's ID is 1" because h_v1(A) = 1, that information can become wrong after a rebuild. If a durable ID is genuinely needed, store the ID as **payload at values[h(k)]**; the index merely locates that ID.
 
-### Không chỉ xây lại h, phải sắp lại values
+### Do Not Rebuild Only h; Reorder values Too
 
-Giả sử mảng values của phiên bản v1 được sắp theo h_v1. Khi đổi sang h_v2:
+Suppose v1's values array was arranged according to h_v1. When switching to h_v2:
 
 ~~~text
-Với mỗi khóa k còn sống:
+For each live key k:
     new_values[h_v2(k)] = value_of(k)
 ~~~
 
-Nếu chỉ cập nhật hàm băm mà giữ nguyên mảng values, lookup có thể tính đúng vị trí mới nhưng **đọc nhầm giá trị của khóa khác**.
+If you update only the hash function while keeping the old values array, lookups will compute the right new slot yet **read another key's value by mistake**.
 
-Tập giá trị, dữ liệu xác minh thành viên và metadata MPHF cần được xem như **một phiên bản nhất quán**.
+The value array, membership verification data, and MPHF metadata must be treated as **one consistent version**.
 
-## 10. Ba cách thích ứng với tập khóa động
+## 10. Three Ways to Adapt to Dynamic Key Sets
 
-| Chiến lược | Ý tưởng | Lợi ích | Chi phí / giới hạn |
+| Strategy | Idea | Benefit | Cost / Limitation |
 | --- | --- | --- | --- |
-| **Rebuild toàn bộ** | Tạo MPHF mới trên tập sống mới | Giữ chỉ mục tĩnh gọn, không cần overlay dài hạn | Tốn build, RAM tạm, có thể đổi mọi chỉ số |
-| **MPHF nền + bảng delta** | Dùng MPHF cho phần bất biến, hash map cho các thay đổi | Cập nhật nhỏ nhanh, trì hoãn rebuild | Tra thêm tầng, quản lý xóa và đồng bộ phiên bản |
-| **Dùng cấu trúc động** | Hash map, cây tìm kiếm hoặc cấu trúc khác | Thêm/xóa tự nhiên theo hợp đồng | Có thể tốn metadata/dung lượng hơn MPHF tĩnh |
+| **Full rebuild** | Create a new MPHF over the new live set | Keeps static index compact, no long-term overlay | Build cost, temporary RAM, every index can change |
+| **Base MPHF + delta table** | Use MPHF for immutable base, hash map for changes | Fast small updates, defers rebuild | Extra lookup layer, deletion tracking, and version sync |
+| **Fully dynamic structure** | Hash map, search tree, or other structure | Supports inserts/deletes naturally per contract | May consume more metadata/memory than static MPHF |
 
-### 10.1. Xây lại theo đợt
+### 10.1. Batch Rebuilding
 
-Phù hợp với dữ liệu phát hành theo phiên bản:
+Suited for data published in versions:
 
 ~~~text
-Tập khóa mới S_new
+New key set S_new
     |
     v
-Xây h_new không va chạm trên S_new
+Build collision-free h_new on S_new
     |
     v
-Đặt lại payload theo h_new
+Reposition payloads according to h_new
     |
     v
-Xác minh và công bố phiên bản mới
+Verify and publish new version
 ~~~
 
-Không nhất thiết phải ngừng toàn bộ truy vấn trong lúc build: hệ thống có thể tiếp tục phục vụ bằng bản cũ nếu thiết kế cho phép. Tuy nhiên, cần **chuyển cả hàm băm và mảng dữ liệu đồng thời** khi bản mới sẵn sàng.
+Queries do not necessarily have to stop during the build: the system can keep serving from the old version if designed to do so. However, you must **switch both the hash function and the data array atomically** when the new version is ready.
 
-### 10.2. MPHF nền + delta
+### 10.2. Base MPHF + Delta
 
-Phù hợp khi hầu hết khóa giữ nguyên và chỉ một phần nhỏ thay đổi:
+Suited when most keys remain unchanged and only a small fraction change:
 
 ~~~text
                    lookup(k)
                        |
                        v
-                 Có trong updates?
-                   /          \
-                 Có          Không
-                 |             |
-                 v             v
-             Giá trị mới    Có trong deleted?
-                              /          \
-                            Có          Không
-                            |             |
-                            v             v
-                        NOT_FOUND      Base MPHF
-                                          |
-                                          v
-                                  Xác minh khóa và đọc value
+                  In updates?
+                   /        \
+                 Yes         No
+                 |            |
+                 v            v
+             New value    In deleted?
+                           /        \
+                         Yes         No
+                         |            |
+                         v            v
+                     NOT_FOUND    Base MPHF
+                                      |
+                                      v
+                            Verify key and read value
 ~~~
 
-**Updates** có thể chứa khóa mới và giá trị ghi đè cho khóa nền. **Deleted** ghi nhận các khóa ở base đã bị xóa về mặt logic, để lookup không nhìn thấy bản cũ.
+**Updates** can hold new keys and overriding values for base keys. **Deleted** records base keys that have been logically deleted so lookups do not see stale base entries.
 
-### 10.3. Cấu trúc động hoàn toàn
+### 10.3. Fully Dynamic Structure
 
-Nếu rất nhiều khóa đến rồi biến mất mỗi giây, MPHF tĩnh có thể không thích hợp làm cấu trúc chính. Một **hash map động** có thể hỗ trợ thêm/xóa O(1) kỳ vọng với tải được kiểm soát. **Cây cân bằng** thuận lợi nếu cần thứ tự theo khóa. **Trie** có thể thích hợp cho truy vấn tiền tố.
+If many keys arrive and disappear every second, a static MPHF may be unsuitable as the primary structure. A **dynamic hash map** can support expected O(1) inserts/deletes with controlled load. **Balanced trees** help if key ordering is needed. **Tries** can suit prefix queries.
 
-Các thiết kế **dynamic perfect hashing** là một lĩnh vực riêng và có thể hỗ trợ cập nhật với những bảo đảm/đánh đổi cụ thể. Điều đó **không có nghĩa** mọi MPHF tĩnh tự hỗ trợ insert/delete mà không đổi miền chỉ số hoặc metadata.
+**Dynamic perfect hashing** designs are a specialized field supporting updates with specific guarantees/trade-offs. That **does not mean** any static MPHF automatically supports inserts/deletes without changing index ranges or metadata.
 
-## 11. Thiết kế overlay: xử lý đúng upsert, delete và lookup
+## 11. Overlay Design: Handling Upsert, Delete, and Lookup Correctly
 
-Giả sử:
+Suppose:
 
 ~~~text
 base:
@@ -512,8 +512,8 @@ base:
     B -> 20
     C -> 30
 
-updates = {}        # Key -> value mới, kể cả khóa chỉ có trong delta.
-deleted = set()     # Các khóa base bị che khỏi góc nhìn logic.
+updates = {}        # Key -> new value, including delta-only keys.
+deleted = set()     # Base keys masked from the logical view.
 ~~~
 
 ### Lookup
@@ -527,7 +527,7 @@ lookup(k):
     return base.lookup_exact(k)
 ~~~
 
-Không dùng biểu thức kiểu **updates.get(k) is None** để xác định k vắng mặt: **None có thể là giá trị hợp lệ**. Cần dùng membership hoặc kiểu kết quả tách **found** và **value**.
+Do not use an expression like **updates.get(k) is None** to determine if k is absent: **None can be a valid value**. Use membership tests or a result type separating **found** and **value**.
 
 ### Upsert
 
@@ -537,26 +537,26 @@ upsert(k, value):
     updates[k] = value
 ~~~
 
-Nếu k là khóa mới, nó chỉ nằm trong delta. Nếu k đã có ở base, updates sẽ **ghi đè** giá trị. Nếu k vừa bị xóa, thao tác này **phục hồi** k.
+If k is a new key, it lives only in the delta. If k exists in base, `updates` **overrides** its value. If k was previously deleted, this operation **restores** k.
 
 ### Delete
 
 ~~~text
 delete(k):
-    nếu k không tồn tại theo góc nhìn logic:
-        báo NOT_FOUND hoặc bỏ qua theo hợp đồng
+    if k does not exist in logical view:
+        report NOT_FOUND or ignore per contract
 
-    updates.pop(k, nếu có)
+    updates.pop(k, if present)
 
-    nếu base có k:
+    if base has k:
         deleted.add(k)
-    ngược lại:
+    else:
         deleted.discard(k)
 ~~~
 
-Nếu k chỉ từng có trong updates mà **không có ở base**, xóa khỏi updates là đủ. Nếu k có trong base, cần tombstone **deleted** để lần lookup sau không thấy lại bản nền.
+If k existed only in `updates` and **not in base**, removing it from `updates` suffices. If k exists in base, a tombstone in **deleted** is required so subsequent lookups do not fall back to the base record.
 
-### Theo dõi ví dụ
+### Tracing an Example
 
 ~~~text
 Base:
@@ -564,13 +564,13 @@ Base:
     B -> 20
     C -> 30
 
-Thao tác:
+Operations:
     upsert(D, 40)
     upsert(B, 99)
     delete(C)
     delete(D)
 
-Sau đó:
+Afterward:
     updates = {B: 99}
     deleted = {C}
 
@@ -580,273 +580,273 @@ lookup(C) -> NOT_FOUND
 lookup(D) -> NOT_FOUND
 ~~~
 
-Đây là mô hình đơn luồng, một lớp overlay. Với hệ thống thực tế, phải bổ sung chính sách đồng thời, lưu bền, lỗi ghi, phiên bản dữ liệu và cách hợp nhất.
+This is a single-threaded, single-overlay model. Production systems must add concurrency policies, durability, write-failure handling, data versioning, and compaction/merge strategies.
 
-## 12. Tái xây khi nào và hợp nhất thế nào cho an toàn?
+## 12. When to Rebuild and How to Merge Safely
 
-Một số tín hiệu để rebuild:
+Signals for rebuilding:
 
-- **Số khóa trong updates/deleted** hoặc tỷ lệ delta so với tập nền vượt ngưỡng đã đo.
-- **Số tầng overlay** khiến một lookup phải kiểm tra nhiều nguồn.
-- **Chi phí bộ nhớ** của delta lớn, hoặc cần đóng gói phiên bản mới.
-- **Thời gian từ lần build trước** và lịch phát hành dữ liệu.
-- **Yêu cầu độ trễ** và khả năng dành tài nguyên cho xây chỉ mục mới.
+- **Number of keys in updates/deleted** or delta ratio relative to base exceeds a measured threshold.
+- **Number of overlay layers** forces a lookup to check many sources.
+- **Memory cost** of the delta grows large, or a new release version needs packaging.
+- **Time since last build** and data publication schedule.
+- **Latency requirements** and available capacity for building a new index.
 
-Ví dụ base có **1.000.000 khóa** và delta có **20.000 mục thay đổi**, tỷ lệ là **2%**. Con số ấy **không tự chứng minh** phải rebuild: lựa chọn phụ thuộc thời gian build, khả năng lưu hai bản, tần suất cập nhật và đặc tính tra cứu.
+For example, with 1,000,000 base keys and 20,000 delta entries, the ratio is **2%**. That number **does not prove by itself** that a rebuild is needed: the choice depends on build time, capacity to hold two versions, update frequency, and query characteristics.
 
-### Quy trình hợp nhất
+### Merge Procedure
 
-1. **Chụp snapshot nhất quán** của base và delta tại một phiên bản hoặc thời điểm xác định.
-2. Xây **tập khóa sống**: lấy các khóa base chưa bị xóa, áp dụng updates và loại những khóa deleted.
-3. Dựng **MPHF mới h_new** trên tập khóa phân biệt của snapshot.
-4. **Sắp lại mảng payload** theo h_new, tạo dữ liệu kiểm tra membership tương ứng.
-5. **Xác minh**: mỗi khóa hợp lệ có một chỉ số riêng và đúng giá trị; khóa xóa/khóa lạ không bị nhận nhầm.
-6. Công bố **h_new + values mới + dữ liệu xác minh** như **một phiên bản thống nhất**, tránh ghép file của hai bản.
-7. Các ghi xảy ra **trong lúc build** phải được giữ trong delta mới hoặc phát lại theo log/version; không được làm mất thay đổi sau snapshot.
-8. Chỉ thu hồi bản cũ khi **không còn truy vấn** cần dùng nó.
+1. **Take a consistent snapshot** of base and delta at a defined version or point in time.
+2. Construct the **live key set**: take base keys not deleted, apply updates, and exclude deleted keys.
+3. Build a **new MPHF h_new** over the distinct keys of the snapshot.
+4. **Reorder the payload array** according to h_new, and generate matching membership verification data.
+5. **Verify**: every valid key gets a unique index and right value; deleted/unseen keys are not falsely matched.
+6. Publish **h_new + new values + verification data** as **one unified version**, avoiding mixing files from two versions.
+7. Writes occurring **during the build** must be retained in a new delta or replayed from a log/version; never lose post-snapshot changes.
+8. Reclaim the old version only when **no active queries** still use it.
 
-### Chi phí thời gian và bộ nhớ lúc chuyển phiên bản
+### Time and Space Costs During Version Transition
 
-Một lần hợp nhất có thể cần:
+A merge may temporarily require:
 
 ~~~text
-Chỉ mục nền cũ đang chạy
-  + bảng delta
-  + khóa và workspace dùng xây
-  + chỉ mục mới và mảng values mới
+Old running base index
+  + delta table
+  + keys and build workspace
+  + new index and new values array
 ~~~
 
-Vì vậy, hệ thống có thể dùng MPHF rất gọn trong trạng thái ổn định nhưng vẫn cần **RAM đỉnh lớn** khi rebuild.
+Thus a system can have a very compact MPHF in steady state while still requiring **high peak RAM** during rebuilds.
 
-## 13. Tính tái lập, chuẩn hóa khóa và khả năng dùng chỉ mục qua phiên bản
+## 13. Reproducibility, Key Canonicalization, and Cross-Version Index Usage
 
-Khi lưu MPHF ra tệp hoặc nạp trong nhiều tiến trình, **tập khóa logic** và **biểu diễn byte** phải thống nhất.
+When saving an MPHF to disk or loading it across processes, **logical keys** and **byte representations** must agree.
 
-### 13.1. Khóa giống nhau về hiển thị chưa chắc giống nhau về byte
+### 13.1. Visually Identical Keys May Differ in Bytes
 
-Ví dụ ký tự có dấu có thể được mã hóa thành:
+For instance, an accented character can be encoded as:
 
 ~~~text
 "é" = U+00E9
 "é" = U+0065 + U+0301
 ~~~
 
-Hai chuỗi có thể trông giống nhau nhưng khác dãy code point/byte nếu chưa chuẩn hóa Unicode. Nếu một hệ thống xây chỉ mục với biểu diễn A, còn truy vấn chuyển sang biểu diễn B, h có thể trả vị trí khác.
+Two strings can look alike yet differ in code-point/byte sequence without Unicode normalization. If a system builds the index using representation A while a query passes representation B, h can return a different slot.
 
-**Cần xác định trước khi xây:**
+**Define before building:**
 
-- Mã hóa chuỗi (chẳng hạn UTF-8).
-- Có chuẩn hóa Unicode NFC/NFD hay không.
-- Chữ hoa và chữ thường có được xem là cùng khóa?
-- Khoảng trắng đầu/cuối, dấu phân cách và các ký tự đặc biệt được giữ hay chuẩn hóa?
-- Một khóa có thể đổi trong quá trình lưu không?
+- String encoding (such as UTF-8).
+- Whether Unicode NFC/NFD normalization is applied.
+- Whether uppercase and lowercase are treated as the same key.
+- Whether leading/trailing whitespace, separators, and special characters are preserved or normalized.
+- Whether a key can mutate while stored.
 
-### 13.2. Metadata và seed là thành phần của phiên bản
+### 13.2. Metadata and Seed Are Part of the Version
 
-Một số runtime sử dụng hash được ngẫu nhiên hóa giữa các tiến trình. Không nên dùng kết quả **hash() nội bộ không cam kết ổn định** làm định dạng lưu trữ mà không có quy tắc cụ thể.
+Some runtimes randomize internal hashes across processes. You should not use **internal `hash()` outputs lacking stability guarantees** as a storage format without explicit rules.
 
-Gói chỉ mục cần đủ thông tin để cùng một khóa cho cùng kết quả khi nạp lại: thuật toán hash, seed, metadata MPHF và phiên bản định dạng.
+An index package needs enough information so the same key gives the same output upon reload: hash algorithm, seed, MPHF metadata, and format version.
 
-### 13.3. Khả năng tái lập build
+### 13.3. Build Reproducibility
 
-Ngay cả khi **tập S không đổi**, hai lần chạy thuật toán xây ngẫu nhiên hóa có thể tạo **hai MPHF khác nhau**, đều đúng. Nếu yêu cầu file kết quả giống từng byte hoặc chỉ số của khóa không đổi giữa hai build, cần cố định quy trình, thứ tự/chuẩn hóa đầu vào, seed, phiên bản công cụ và các tham số liên quan.
+Even when **set S is unchanged**, two runs of a randomized build algorithm can yield **two different MPHFs**, both valid. If output files must be byte-for-byte identical or key indices must not change across two builds, you must fix the pipeline, input ordering/canonicalization, seed, tool version, and relevant parameters.
 
-Quan trọng hơn, nếu không cần chỉ số nội bộ ổn định, chỉ cần **mỗi gói h + values luôn đi đôi** và được nạp như một phiên bản nhất quán.
+More importantly, if stable internal indices are unnecessary, you only need **each h + values pair to travel together** and load as a consistent version.
 
-## 14. So sánh MPHF với các cấu trúc dữ liệu khác
+## 14. Comparing MPHF with Other Data Structures
 
-Gọi **n** là số khóa và **L** là độ dài khóa. Các cận trong bảng là mô hình thường gặp; chi phí xử lý byte của khóa và chất lượng hash có thể làm thay đổi kết quả thực tế.
+Let **n** be the number of keys and **L** be key length. Bounds in the table reflect typical models; key byte-processing cost and hash quality can alter real-world results.
 
-| Cấu trúc | Lookup | Thêm/xóa khóa | Thứ tự duyệt | Tình huống hợp lý |
+| Structure | Lookup | Key Insert/Delete | Iteration Order | Reasonable Use Case |
 | --- | --- | --- | --- | --- |
-| **MPHF tĩnh + mảng** | Thường O(1) theo n để tính index; thêm chi phí băm/xác minh khóa | Không hỗ trợ trực tiếp bằng h cũ trong miền n ô | Không tự bảo đảm | Tập khóa cố định, rất nhiều lookup |
-| **Hash map động** | O(1) kỳ vọng với hash tốt/tải hợp lý | O(1) kỳ vọng; có lần rehash đắt | Tùy container | Tập khóa thay đổi thường xuyên |
-| **Cây tìm kiếm cân bằng** | O(log n) phép so sánh | O(log n) phép so sánh | Theo comparator | Tra cứu cùng truy vấn khóa có thứ tự |
-| **Mảng khóa sắp xếp** | O(log n) so sánh với binary search | Thường O(n) do dịch chuyển | Tăng/giảm theo khóa | Tập tĩnh, cần thứ tự, tối ưu locality |
-| **Trie/cây tiền tố** | Thường phụ thuộc độ dài khóa/biểu diễn | Có thể cập nhật theo nhánh | Hỗ trợ bài toán tiền tố | Autocomplete, tra tiền tố |
+| **Static MPHF + array** | Often O(1) in n to compute index; plus key hashing/verification cost | Not directly supported under old h in n slots | Not guaranteed | Fixed key set, very heavy lookups |
+| **Dynamic hash map** | O(1) expected with good hash/load | O(1) expected; occasional expensive rehash | Container-dependent | Key set changes frequently |
+| **Balanced search tree** | O(log n) comparisons | O(log n) comparisons | By comparator | Lookups together with ordered key queries |
+| **Sorted key array** | O(log n) comparisons via binary search | Often O(n) due to shifting | Ascending/descending by key | Static set, ordering needed, locality optimized |
+| **Trie / prefix tree** | Usually depends on key length/alphabet | Updatable along branches | Supports prefix queries | Autocomplete, prefix lookup |
 
-Nếu mỗi lần so sánh chuỗi tốn tới O(L), binary search có thể tốn tới **O(L log n)** trong trường hợp chung. MPHF cũng cần băm khóa và có thể so sánh chuỗi ở bước xác minh: cần tính đầy đủ chi phí, không nhìn riêng số phép truy cập metadata.
+If each string comparison takes up to O(L), binary search can take up to **O(L log n)** in general. An MPHF also needs to hash the key and may compare strings during verification: count total cost rather than looking solely at metadata accesses.
 
-### MPHF có bảo đảm tính thành viên hơn hash map thường không?
+### Does an MPHF Guarantee Membership Better Than an Ordinary Hash Map?
 
-Không tự động. **Hash map thông thường** dùng cả hash và so sánh khóa để xác định thành viên. **MPHF trần** đưa một khóa bất kỳ tới một index và chỉ bảo đảm không va chạm với các khóa thuộc S; nếu muốn dictionary chính xác thì cần lưu hoặc suy ra bằng chứng thành viên.
+Not automatically. An **ordinary hash map** uses both hash and key comparison to verify membership. A **bare MPHF** maps any key to an index and only guarantees no collisions among keys in S; to get an exact dictionary, you must store or derive proof of membership.
 
-### MPHF có cho duyệt khóa theo thứ tự tăng dần không?
+### Does an MPHF Let You Iterate Keys in Ascending Order?
 
-Không. Chỉ số MPHF có thể là một hoán vị tùy ý của 0..n−1. Nếu cần duyệt khóa tăng dần thường xuyên, **cây tìm kiếm có thứ tự** hoặc **mảng khóa đã sắp xếp** có thể dễ đáp ứng hơn. Có thể dùng MPHF để lookup và một cấu trúc khác để xuất có thứ tự, đổi lại bộ nhớ và công duy trì.
+No. MPHF indices can be an arbitrary permutation of 0..n − 1. If frequent sorted key iteration is needed, an **ordered search tree** or **sorted key array** may serve better. You can use an MPHF for lookups and a separate structure for ordered output, trading off memory and maintenance.
 
-## 15. Tình huống lựa chọn thực tế
+## 15. Practical Selection Scenarios
 
-### 15.1. Danh mục từ khóa đóng gói cùng phần mềm
+### 15.1. Keyword Catalog Packaged with Software
 
-Một công cụ phân tích cú pháp nhận một tập tên lệnh có định nghĩa cố định theo phiên bản. Tập khóa rất ít thay đổi, nhưng thao tác tra cứu diễn ra thường xuyên.
+A parser receives a set of command names fixed per release. The key set rarely changes, while lookups happen continuously.
 
-**Phương án:** Xây MPHF offline, lưu mảng thông tin lệnh theo h(k), nạp read-only khi chạy. Nếu đầu vào đến từ người dùng, vẫn cần kiểm tra khóa hợp lệ hoặc bảo đảm membership ở tầng phân tích.
+**Approach:** Build an MPHF offline, store the command info array by h(k), and load read-only at runtime. If inputs come from users, still verify valid keys or guarantee membership at the parsing layer.
 
-### 15.2. Từ điển sản phẩm phát hành hằng tuần
+### 15.2. Product Dictionary Released Weekly
 
-Có vài triệu mã sản phẩm, mỗi tuần thay đổi 1% tập khóa và tra cứu rất nhiều. Nếu xây MPHF mới vào đêm cuối tuần là chấp nhận được, **rebuild theo phiên bản** có thể phù hợp.
+There are millions of product codes, 1% of keys change weekly, and lookups are heavy. If rebuilding a new MPHF on weekend nights is acceptable, **versioned rebuilds** can fit well.
 
-Nếu cập nhật cần thấy ngay, có thể đặt thay đổi trong **hash map delta** rồi hợp nhất ở kỳ tiếp theo.
+If updates must appear immediately, place changes in a **delta hash map** and compact in the next cycle.
 
-### 15.3. Tài khoản người dùng thay đổi liên tục
+### 15.3. User Accounts Changing Continuously
 
-Tài khoản được tạo, đổi tên và xóa mỗi giây. Độ đúng của lookup và cập nhật quan trọng hơn việc giảm vài bit metadata cho tập khóa tĩnh.
+Accounts are created, renamed, and deleted every second. Lookup and update correctness matter far more than saving a few bits of static metadata.
 
-**Phương án:** Hash map động hoặc hệ thống chỉ mục phục vụ cập nhật trực tiếp thường là lựa chọn thực tế hơn một MPHF phải rebuild liên tục.
+**Approach:** A dynamic hash map or mutable indexing system is usually far more practical than an MPHF needing constant rebuilds.
 
-### 15.4. Bảng mã có khóa tĩnh nhưng giá trị thay đổi
+### 15.4. Code Table with Static Keys but Mutable Values
 
-Các khóa mã nghiệp vụ đã cố định, nhưng giá trị đi kèm là số đếm truy cập được cập nhật liên tục.
+Business keys are fixed, while associated values are hit counters updated continuously.
 
-**Phương án:** MPHF giữ nguyên để xác định vị trí mảng đếm. Chỉ cập nhật **values[h(k)]**; nếu đa luồng, cần cơ chế cập nhật nguyên tử hoặc đồng bộ theo hợp đồng.
+**Approach:** Keep the MPHF to locate positions in the counter array. Only update **values[h(k)]**; if multithreaded, use atomic updates or synchronization per contract.
 
-### 15.5. Cần duyệt dải khóa hoặc truy vấn tiền tố
+### 15.5. Range Scans or Prefix Queries Needed
 
-Bài toán yêu cầu “liệt kê tất cả mã từ A đến M” hoặc “tìm mọi khóa bắt đầu bằng abc”.
+Requirements ask to "list all codes from A to M" or "find all keys starting with `abc`."
 
-**Phương án:** Cân nhắc mảng có thứ tự, cây cân bằng hoặc trie, vì MPHF không tự tổ chức dữ liệu theo thứ tự từ điển hay tiền tố.
+**Approach:** Consider sorted arrays, balanced trees, or tries, because an MPHF does not organize data by lexicographic or prefix order.
 
-## 16. Những ngộ nhận thường gặp
+## 16. Common Misconceptions
 
-1. **“Perfect nghĩa là không bao giờ có va chạm với bất kỳ khóa nào.”** Sai: bảo đảm chỉ trên tập S được dùng để xây.
-2. **“Minimal nghĩa là toàn bộ từ điển dùng ít bit nhất có thể.”** Sai: minimal nói về miền vị trí đúng n ô.
-3. **“Một MPHF tự động cho biết khóa có thuộc S không.”** Sai: khóa lạ vẫn có thể nhận một chỉ số hợp lệ.
-4. **“Đã có MPHF thì không cần lưu giá trị.”** Sai nếu ứng dụng phải trả payload; mảng values vẫn cần được lưu.
-5. **“MPHF tra nhanh nên chắc chắn xây cũng nhanh.”** Sai: chi phí build phụ thuộc thuật toán, dữ liệu và cấu hình.
-6. **“Chỉ cần thử một seed toàn cục cho hàng triệu khóa.”** Không thực tế trong mô hình thử ngẫu nhiên vào đúng n ô.
-7. **“Thêm khóa thứ n+1 vẫn không va chạm khi chỉ có n vị trí.”** Sai theo nguyên lý Dirichlet.
-8. **“Xóa một khóa nhất định phá tính perfect.”** Sai: h vẫn đơn ánh trên tập con, nhưng không còn bảo đảm minimal.
-9. **“Thay value của khóa cũ buộc phải rebuild.”** Sai: tập khóa không đổi thì h vẫn hợp lệ.
-10. **“Chỉ số của khóa cũ chắc chắn giữ nguyên sau rebuild.”** Sai: h mới có thể là hoán vị khác.
-11. **“Có thể đổi metadata MPHF trước rồi đổi values sau.”** Nguy hiểm: lookup có thể đọc giá trị sai khóa giữa hai phiên bản.
-12. **“Dùng delta thì không cần dấu xóa.”** Sai: xóa khóa nền phải được che khỏi base lookup.
-13. **“Fingerprint không thể va chạm.”** Sai: nó có thể tạo dương tính giả theo xác suất.
-14. **“O(1) lookup nghĩa là không tốn công đọc khóa dài.”** Sai: băm và xác minh có thể phụ thuộc L.
-15. **“MPHF luôn tốt hơn cây hoặc hash map động.”** Sai: còn phụ thuộc tần suất thay đổi khóa, thứ tự duyệt, tiền tố, build time và RAM đỉnh.
-16. **“Cùng S thì hai lần build ra cùng h.”** Không nhất thiết, nếu thuật toán/seed không được cố định.
+1. **"Perfect means zero collisions for any key ever."** False: the guarantee holds only on the set S used for construction.
+2. **"Minimal means the entire dictionary uses as few bits as possible."** False: minimal refers to the output slot range of size n.
+3. **"An MPHF automatically tells whether a key belongs to S."** False: unknown keys can still receive a valid index.
+4. **"With an MPHF, you don't need to store values."** False if the application must return payloads; the values array still needs storage.
+5. **"Because MPHF lookups are fast, building must also be fast."** False: build cost depends on the algorithm, data, and configuration.
+6. **"Just search for one global seed for millions of keys."** Impractical in a model randomly mapping into exactly n slots.
+7. **"Adding key n + 1 still stays collision-free within n slots."** False by the pigeonhole principle.
+8. **"Deleting a key automatically breaks perfection."** False: h remains injective on the subset, though minimality is no longer guaranteed.
+9. **"Changing an existing key's value requires a rebuild."** False: if the key set is unchanged, h remains valid.
+10. **"Old keys are guaranteed to keep the same indices after a rebuild."** False: the new h can be a different permutation.
+11. **"You can swap MPHF metadata first and swap values later."** Dangerous: lookups can read the wrong key's value across versions.
+12. **"With a delta, tombstones are unnecessary."** False: deleted base keys must be masked from base lookups.
+13. **"Fingerprints cannot collide."** False: they can produce probabilistic false positives.
+14. **"O(1) lookup means reading long keys is free."** False: hashing and verification can depend on L.
+15. **"MPHF is always better than trees or dynamic hash maps."** False: it depends on key churn, ordering, prefixes, build time, and peak RAM.
+16. **"The same S always builds the exact same h."** Not necessarily, unless the algorithm and seed are fixed.
 
-## 17. Kiểm thử và checklist triển khai
+## 17. Testing and Implementation Checklist
 
-### 17.1. Bất biến cần kiểm tra
+### 17.1. Invariants to Verify
 
-Với một bản MPHF cho tập S:
+For an MPHF built on set S:
 
 ~~~text
-1. n = số khóa PHÂN BIỆT.
-2. Với mọi k trong S: 0 <= h(k) < n.
-3. Với mọi x != y trong S: h(x) != h(y).
-4. Ảnh của S là đầy đủ {0, ..., n-1}.
-5. Với mọi k trong S: values[h(k)] thuộc đúng k.
-6. Khóa không thuộc S không được trả nhầm nếu API cam kết lookup chính xác.
-7. Metadata, values, khóa/fingerprint xác minh thuộc cùng phiên bản.
+1. n = number of DISTINCT keys.
+2. For all k in S: 0 <= h(k) < n.
+3. For all x != y in S: h(x) != h(y).
+4. The image of S covers all of {0, ..., n-1}.
+5. For all k in S: values[h(k)] belongs to k.
+6. Keys not in S must not falsely return matches if the API promises exact lookup.
+7. Metadata, values, and verification keys/fingerprints belong to the same version.
 ~~~
 
-### 17.2. Bộ kiểm thử nhỏ
+### 17.2. Minimal Test Suite
 
-**Kiểm thử xây:**
+**Build tests:**
 
-- Tập một khóa: h(k) phải là 0.
-- Nhiều khóa phân biệt: mọi vị trí 0..n−1 xuất hiện đúng một lần.
-- Khóa trùng ở đầu vào: phải quy định loại trùng hay báo lỗi trước khi xây.
-- Tập rỗng: đặc tả rõ trường hợp không có khóa; lớp Python minh họa ở phần 6 chọn báo lỗi.
-- Khóa Unicode có biểu diễn khác nhau: kiểm tra chuẩn hóa nhất quán.
+- Single-key set: h(k) must be 0.
+- Multiple distinct keys: every index 0..n − 1 appears exactly once.
+- Duplicate keys in input: must specify deduplication or error before building.
+- Empty set: specify behavior clearly; the Python class in Section 6 raises an error.
+- Unicode keys with different representations: verify consistent canonicalization.
 
-**Kiểm thử truy vấn:**
+**Query tests:**
 
-- Mọi khóa hợp lệ trả đúng value.
-- Khóa lạ không được nhận nhầm như khóa hợp lệ.
-- Value bằng None vẫn phân biệt được với NOT_FOUND.
-- Khóa dài được băm và so sánh đúng.
+- Every valid key returns the right value.
+- Unknown keys must not be mistaken for valid keys.
+- Value `None` remains distinguishable from `NOT_FOUND`.
+- Long keys are hashed and compared accurately.
 
-**Kiểm thử thay đổi và phiên bản:**
+**Mutation and versioning tests:**
 
-- Sửa value khi giữ nguyên S không làm đổi kết quả h.
-- Thêm khóa mới bằng delta vẫn tra được.
-- Xóa khóa chỉ có trong delta làm khóa biến mất.
-- Xóa khóa nằm trong base được che đúng, không “hiện lại”.
-- Xóa rồi thêm lại khóa ở base cho giá trị mới.
-- Rebuild trên snapshot mới cho ánh xạ không va chạm và payload đúng vị trí.
-- Truy vấn trong lúc chuyển bản không bị dùng metadata của phiên bản này với values của phiên bản khác.
+- Editing a value while keeping S unchanged does not alter h outputs.
+- Adding a new key via delta makes it queryable.
+- Deleting a delta-only key removes it cleanly.
+- Deleting a base key masks it properly without "reappearing."
+- Deleting and re-adding a base key yields the new value.
+- Rebuilding on a new snapshot produces a collision-free mapping and aligned payloads.
+- Queries during version cutover never mix metadata from one version with values from another.
 
-### 17.3. Tại sao kiểm thử chỉ số không đủ?
+### 17.3. Why Testing Indices Alone Is Insufficient
 
-Nếu chỉ assert mỗi khóa có index khác nhau, chương trình vẫn có thể **trả sai payload** do dùng mảng values của lần build cũ. Vì vậy, phải xác minh **toàn bộ cặp khóa–giá trị**, không chỉ tập chỉ số.
+If you only assert that each key gets a distinct index, the program can still **return wrong payloads** by reading from a stale values array. Always verify **full key–value pairs**, not just the index set.
 
-### 17.4. Checklist quyết định
+### 17.4. Decision Checklist
 
-1. **Tập khóa ổn định đến mức nào?** Nhiều giờ, nhiều tháng hay thay đổi mỗi giây?
-2. **Truy vấn là thành viên chắc chắn hay khóa tùy ý?** Có cần xác minh exact membership?
-3. **Chỉ số có được lộ ra ngoài không?** Nếu có, cần cơ chế ID ổn định riêng.
-4. **Payload và phần mô tả hàm chiếm bao nhiêu RAM?** Có đủ RAM xây và giữ hai phiên bản không?
-5. **Có thể xây offline hay theo đợt không?** Nếu không, cân nhắc cấu trúc động.
-6. **Có cần thứ tự/tìm khoảng/tìm tiền tố không?** Nếu có, MPHF thuần có thể không đủ.
-7. **Có thể chuyển bản mới nhất quán không?** Ghi trong lúc build sẽ được áp dụng lại thế nào?
+1. **How stable is the key set?** Hours, months, or changing every second?
+2. **Are queries guaranteed members or arbitrary keys?** Is exact membership verification required?
+3. **Are indices exposed externally?** If so, use a separate stable ID mechanism.
+4. **How much RAM do payloads and function descriptions take?** Is there enough RAM for building and holding two versions?
+5. **Can builds run offline or in batches?** If not, consider dynamic structures.
+6. **Are ordering, range queries, or prefix searches needed?** If so, a pure MPHF may not suffice.
+7. **Can new versions be published atomically?** How will writes occurring during the build be replayed?
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-**Câu 1.** Cho S = {A, B, C}, h(A)=1, h(B)=3, h(C)=4 trên miền 0..4. Hàm này perfect không? Minimal không?
+**Question 1.** Given S = {A, B, C}, h(A)=1, h(B)=3, h(C)=4 over range 0..4. Is this function perfect? Is it minimal?
 
-**Câu 2.** Nếu S có n=5 khóa, miền kết quả chuẩn của MPHF 0-based là gì?
+**Question 2.** If S has n = 5 keys, what is the standard 0-based MPHF output range?
 
-**Câu 3.** Tại sao h(k) trả về chỉ số hợp lệ không chứng minh k thuộc S?
+**Question 3.** Why does h(k) returning a valid index not prove k belongs to S?
 
-**Câu 4.** Nếu h(cam)=2 và h(chuoi)=2, nhưng chuoi không thuộc S, điều đó có vi phạm perfect hashing trên S không?
+**Question 4.** If h(cam)=2 and h(chuoi)=2, yet chuoi is not in S, does that violate perfect hashing on S?
 
-**Câu 5.** Ngoài metadata MPHF, nêu hai loại dữ liệu có thể cần lưu để tạo dictionary tra cứu chính xác.
+**Question 5.** Besides MPHF metadata, name two types of data that may need to be stored to build an exact lookup dictionary.
 
-**Câu 6.** Vì sao thử nhiều seed toàn cục với hash(seed,k) mod n không phải phương án hiệu quả cho n lớn?
+**Question 6.** Why is trying multiple global seeds with `hash(seed,k) mod n` ineffective for large n?
 
-**Câu 7.** MPHF có miền 0..99 trên 100 khóa. Có thể ánh xạ không va chạm cho 101 khóa bằng đúng hàm và miền cũ không?
+**Question 7.** An MPHF has range 0..99 on 100 keys. Can it map 101 keys without collisions using the exact same function and range?
 
-**Câu 8.** Sau khi xóa một khóa, h cũ có còn đơn ánh trên tập còn lại không? Có chắc minimal không?
+**Question 8.** After deleting a key, is the old h still injective on the remaining set? Is it guaranteed minimal?
 
-**Câu 9.** Chỉ cập nhật value của một khóa đã tồn tại có cần xây lại h không?
+**Question 9.** Does updating only the value of an existing key require rebuilding h?
 
-**Câu 10.** Xây lại MPHF có thể đổi điều gì ở các khóa cũ? Mảng values cần làm gì?
+**Question 10.** What can rebuilding an MPHF change for old keys? What must happen to the `values` array?
 
-**Câu 11.** Tại sao xóa khóa B của base cần tombstone trong overlay dù đã xóa B khỏi updates?
+**Question 11.** Why does deleting base key B require a tombstone in the overlay even after removing B from `updates`?
 
-**Câu 12.** Tại sao xóa khóa D chỉ tồn tại trong delta có thể không cần tombstone?
+**Question 12.** Why might deleting delta-only key D not require a tombstone?
 
-**Câu 13.** Vì sao ứng dụng tra cứu bộ mã chuẩn bất biến rất thường xuyên có thể hưởng lợi từ MPHF?
+**Question 13.** Why can an application that frequently looks up an immutable standard code table benefit from an MPHF?
 
-**Câu 14.** Một hệ thống thêm/xóa tài khoản liên tục không thể rebuild. Lựa chọn thay thế nào phù hợp?
+**Question 14.** A system continuously adds and deletes accounts and cannot rebuild. Which alternative is suitable?
 
-**Câu 15.** Tại sao metadata MPHF và values phải được công bố như cùng một phiên bản?
+**Question 15.** Why must MPHF metadata and `values` be published as the same version?
 
-**Câu 16.** Phát biểu “lookup MPHF O(1)” có thể bỏ qua tham số đầu vào quan trọng nào?
+**Question 16.** Which important input parameter can the statement "MPHF lookup is O(1)" overlook?
 
-**Câu 17.** Fingerprint f bit có bảo đảm phát hiện tuyệt đối mọi khóa ngoài S không?
+**Question 17.** Does an f-bit fingerprint guarantee absolute detection of every key outside S?
 
-**Câu 18.** Khi cần duyệt khóa theo thứ tự tăng dần thường xuyên, cấu trúc nào có thể thuận lợi hơn MPHF thuần?
+**Question 18.** When frequent ascending key iteration is required, which structure may be more suitable than a pure MPHF?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. **Perfect** vì ba khóa có ba vị trí khác nhau; **không minimal** trên miền năm vị trí.
-2. Các vị trí **0, 1, 2, 3, 4**, mỗi vị trí ứng với đúng một khóa.
-3. Bảo đảm chỉ áp dụng cho **khóa thuộc S**; khóa khác vẫn có thể nhận index 0..n−1.
-4. **Không**, vì chuoi không thuộc tập khóa mà perfect được định nghĩa trên đó.
-5. **Payload** và **khóa/fingerprint để xác minh thành viên**, bên cạnh metadata/runtime.
-6. Xác suất không va chạm là **n!/n^n** trong mô hình băm đều, rất nhỏ khi n lớn.
-7. **Không**; 101 khóa phân biệt vào 100 vị trí phải có va chạm.
-8. H vẫn **đơn ánh trên tập con**; không chắc **minimal** trên tập mới.
-9. **Không**, miễn tập khóa và quy tắc đánh giá h không đổi.
-10. **Vị trí của khóa cũ có thể đổi**; phải gán lại payload theo **h_new(k)**.
-11. Nếu không che, lookup sẽ rơi xuống base và tìm lại bản ghi B đã xóa.
-12. Vì D chưa nằm trong base; xóa khỏi updates là đủ để không còn bản ghi sống.
-13. Chi phí xây một lần được phân bổ trên nhiều lookup, metadata của hàm có thể gọn.
-14. **Hash map động** là lựa chọn đơn giản thường phù hợp.
-15. Dùng h_new với values cũ có thể trả **giá trị của khóa khác**.
-16. **Độ dài khóa L** và chi phí băm/so sánh các byte.
-17. **Không**; fingerprint có thể trùng, dẫn đến dương tính giả.
-18. **Cây tìm kiếm cân bằng theo comparator** hoặc **mảng khóa sắp xếp** có thể thích hợp hơn.
+1. **Perfect** because three keys get three distinct positions; **not minimal** over a five-slot range.
+2. Positions **0, 1, 2, 3, 4**, each corresponding to exactly one key.
+3. The guarantee applies only to **keys in S**; other keys can still receive an index in 0..n − 1.
+4. **No**, because chuoi is not in the key set on which perfection was defined.
+5. **Payloads** and **keys/fingerprints for membership verification**, alongside metadata/runtime overhead.
+6. The collision-free probability is **n!/n^n** under uniform hashing, which is tiny when n is large.
+7. **No**; 101 distinct keys in 100 slots must collide.
+8. h remains **injective on the subset**; not guaranteed **minimal** on the new set.
+9. **No**, provided the key set and evaluation rule of h stay unchanged.
+10. **Positions of old keys can change**; payloads must be reassigned by **h_new(k)**.
+11. Without masking, lookup falls through to base and finds the deleted record B again.
+12. Because D is not in base; removing it from `updates` suffices to leave no live record.
+13. One-time build cost is amortized across many lookups, and function metadata can be compact.
+14. A **dynamic hash map** is a simple, commonly suitable choice.
+15. Using h_new with old values can return **another key's value**.
+16. **Key length L** and the cost of hashing/comparing bytes.
+17. **No**; fingerprints can collide, causing false positives.
+18. A **comparator-based balanced search tree** or **sorted key array** may be more suitable.
 
 </details>
 
-## Ghi nhớ
+## Summary
 
-**Perfect hashing** bảo đảm **không va chạm trên một tập khóa đã biết**; **minimal perfect hashing (MPHF)** gán n khóa phân biệt vào đúng n vị trí 0..n−1, là song ánh trên tập khóa. Từ “minimal” chỉ nói về **miền vị trí**, không đồng nghĩa mô tả hàm có kích thước bit nhỏ nhất; **một chỉ số h(k) hợp lệ cũng không chứng minh k thuộc tập**.
+**Perfect hashing** guarantees **no collisions on a known key set**; **minimal perfect hashing (MPHF)** assigns n distinct keys to exactly n slots 0..n − 1, forming a bijection on the key set. "Minimal" refers only to the **slot range**, not to minimum bit size for the function description; **a valid index h(k) also does not prove k belongs to the set**.
 
-MPHF phù hợp khi **tập khóa tĩnh, số lần lookup lớn và chấp nhận chi phí xây offline**. Khi tập khóa thay đổi, cần xét **xây lại**, **overlay với bảng băm động**, hoặc chuyển sang **cấu trúc hỗ trợ cập nhật trực tiếp**. Luôn quản lý chính xác membership, payload, chỉ số thay đổi sau rebuild và sự nhất quán giữa các phiên bản; lựa chọn cấu trúc dựa vào yêu cầu thời gian, bộ nhớ và bất biến của toàn bộ vòng đời dữ liệu.
+MPHF fits when **the key set is static, lookup volume is high, and offline build cost is acceptable**. When keys change, evaluate **rebuilding**, **overlaying with a dynamic hash table**, or switching to a **directly updatable structure**. Always manage membership verification, payloads, index changes after rebuilds, and cross-version consistency accurately; choose structures based on time, space, and invariants across the full data lifecycle.

@@ -1,25 +1,25 @@
-# Sao chép dữ liệu, bản sao dẫn đầu và bản sao theo sau
+# Data Replication, Leader Replicas, and Follower Replicas
 
-## 1. Sao chép dữ liệu trong hệ phân tán
+## 1. Data Replication in Distributed Systems
 
-Một dịch vụ dữ liệu thường cần tiếp tục hoạt động khi máy chủ hỏng, bảo trì hoặc một vùng mạng gặp sự cố. Dịch vụ cũng có thể cần phục vụ nhiều truy vấn đọc hơn khả năng một máy chủ đơn lẻ đáp ứng. **Sao chép dữ liệu (data replication)** là kỹ thuật duy trì nhiều bản sao của cùng một tập dữ liệu trên các node khác nhau để cải thiện tính sẵn sàng, khả năng phục hồi và năng lực phục vụ.
+A critical data service often must keep operating when a server fails, undergoes maintenance, or a network zone experiences an outage. The service may also need to serve more read queries than a single server can handle. **Data replication** is the technique of maintaining multiple copies of the same dataset across different nodes to improve availability, resilience, and serving capacity.
 
-Trong mô hình **leader–follower** (còn gọi là primary–replica hoặc primary–standby):
+In the **leader–follower** model (also called primary–replica or primary–standby):
 
-- **Leader/primary:** node nhận và điều phối các thao tác ghi theo giao thức của hệ thống.
-- **Follower/replica:** node nhận luồng thay đổi từ leader, lưu hoặc áp dụng các thay đổi đó để duy trì bản sao.
-- **Replication log:** luồng bản ghi mô tả những thay đổi cần được chuyển tới follower.
-- **Replication position:** vị trí trong log cho biết follower đã nhận, lưu bền vững hoặc áp dụng tới đâu.
+- **Leader/primary:** the node that accepts and coordinates write operations according to the system's protocol.
+- **Follower/replica:** a node that receives the stream of changes from the leader and stores or applies those changes to maintain a copy.
+- **Replication log:** the stream of records describing changes to be transferred to followers.
+- **Replication position:** the position in the log indicating how far a follower has received, durably stored, or applied changes.
 
-Leader thường là điểm quyết định thứ tự commit của các thao tác ghi. Follower có thể phục vụ truy vấn đọc nếu ứng dụng chấp nhận độ trễ sao chép, hoặc được chọn làm leader mới khi node hiện tại gặp sự cố và quy trình failover cho phép.
+The leader typically decides the commit order of write operations. Followers can serve read queries if the application tolerates replication lag, or be promoted to the new leader when the current leader fails and failover procedures permit.
 
-Sao chép giúp duy trì nhiều bản sao, nhưng bản thân việc có nhiều bản sao không tự động bảo đảm không mất dữ liệu, không có split-brain hoặc mọi lần đọc đều thấy dữ liệu mới nhất. Các bảo đảm đó phụ thuộc vào chế độ đồng bộ, cách xác nhận ghi, giao thức bầu chọn leader và chính sách phục hồi.
+Replication maintains multiple copies, yet having multiple copies does not automatically guarantee zero data loss, absence of split-brain, or that every read sees the latest data. Those guarantees depend on synchronization mode, write acknowledgment rules, leader election protocols, and recovery policies.
 
-## 2. Mô hình leader–follower
+## 2. The Leader–Follower Model
 
-### 2.1. Đường đi của thao tác ghi
+### 2.1. Write Path
 
-Trong mô hình single-leader, client gửi thao tác ghi tới leader. Leader kiểm tra và thực hiện transaction, ghi thông tin thay đổi vào log, rồi truyền log tới follower.
+In the single-leader model, clients send write operations to the leader. The leader validates and executes the transaction, records change details in its log, and streams the log to followers.
 
     Client
        |
@@ -37,84 +37,84 @@ Trong mô hình single-leader, client gửi thao tác ghi tới leader. Leader k
     Follower A             Follower B
     receive/apply          receive/apply
 
-Leader là nguồn điều phối ghi trong mô hình này. Follower không tự ý nhận một ghi độc lập vào cùng dữ liệu chính nếu không có giao thức multi-leader được thiết kế riêng.
+The leader is the source coordinating writes in this model. Followers do not independently accept writes to the same primary data without a purpose-built multi-leader protocol.
 
-### 2.2. Đường đi của thao tác đọc
+### 2.2. Read Path
 
-Ứng dụng có thể gửi truy vấn đọc tới leader hoặc follower:
+Applications can send read queries to the leader or to followers:
 
-- Đọc từ leader thường cho góc nhìn mới nhất theo trạng thái mà leader đã commit.
-- Đọc từ follower có thể giảm tải leader và tận dụng tài nguyên của replica.
-- Đọc từ follower có thể trả về dữ liệu cũ hơn vì log chưa được nhận hoặc chưa áp dụng xong.
+- Reading from the leader typically reflects the latest view committed by the leader.
+- Reading from followers can offload the leader and utilize replica resources.
+- Reading from followers can return stale data because the log has not yet been received or applied.
 
-Việc chọn node đọc là một quyết định về consistency và latency. Không nên tự động chuyển mọi truy vấn đọc sang follower nếu nghiệp vụ yêu cầu read-your-writes hoặc dữ liệu mới nhất.
+Choosing which node to read from is a consistency and latency decision. Read queries should not be routed indiscriminately to followers if business logic requires read-your-writes or the freshest data.
 
-### 2.3. Các vai trò không đồng nghĩa với máy chủ vật lý
+### 2.3. Roles Do Not Equate to Physical Servers
 
-Leader và follower là vai trò logic trong một topology. Chúng có thể chạy trên máy vật lý, VM, container hoặc node cloud khác nhau. Một máy chủ có thể chứa nhiều tiến trình database, nhưng các bản sao cần được bố trí ở failure domain khác nhau nếu mục tiêu là chịu lỗi máy, rack hoặc vùng.
+Leader and follower are logical roles in a topology. They may run on physical servers, VMs, containers, or distinct cloud nodes. A single host can run multiple database processes, yet replicas should be placed across separate failure domains if the goal is surviving host, rack, or zone failures.
 
-Nếu tất cả replica cùng nằm trên một máy hoặc cùng một storage failure domain, một sự cố tại đó có thể làm mất mọi bản sao cùng lúc.
+If all replicas sit on the same machine or share the same storage failure domain, a single outage there can wipe out every copy simultaneously.
 
-## 3. Luồng sao chép và replication log
+## 3. Replication Streams and Replication Logs
 
-### 3.1. Vì sao cần log?
+### 3.1. Why Are Logs Needed?
 
-Thay vì gửi toàn bộ database sau mỗi cập nhật, leader thường ghi lại thay đổi theo một luồng log tuần tự. Follower đọc log theo thứ tự và tái tạo trạng thái tương ứng.
+Rather than sending the entire database after every update, the leader typically records changes in an append-only sequential log stream. Followers read the log in order and reconstruct the corresponding state.
 
-Các thuật ngữ thường gặp:
+Common terms:
 
-- **WAL (Write-Ahead Log):** log ghi trước, mô tả thay đổi cần được ghi bền vững hoặc phục hồi.
-- **Transaction log:** bản ghi về thao tác và ranh giới transaction.
-- **LSN/Log Sequence Number:** vị trí hoặc số thứ tự trong log.
-- **Commit record:** bản ghi xác nhận transaction đã commit theo quy tắc của engine.
-- **Replay/apply:** follower thực thi hoặc áp dụng các thay đổi từ log vào bản sao.
+- **WAL (Write-Ahead Log):** a log written ahead of changes, describing modifications needed for durability or recovery.
+- **Transaction log:** records of operations and transaction boundaries.
+- **LSN / Log Sequence Number:** position or sequence identifier within the log.
+- **Commit record:** a record confirming a transaction has committed according to engine rules.
+- **Replay/apply:** the follower executing or applying changes from the log to its replica.
 
-WAL là thuật ngữ phổ biến trong nhiều hệ quản trị, nhưng định dạng, thứ tự ghi và semantics xác nhận phụ thuộc engine. Không phải mọi hệ thống đều dùng cùng một loại log.
+WAL is a widespread term across engines, though exact formats, write order, and acknowledgment semantics vary by engine. Not every system uses the same log structure.
 
-### 3.2. Nhận log khác với áp dụng log
+### 3.2. Receiving Logs Differs from Applying Logs
 
-Follower có thể trải qua nhiều mốc:
+A follower passes through multiple milestones:
 
-1. Nhận dữ liệu log từ leader qua mạng.
-2. Ghi log vào bộ đệm hoặc file cục bộ.
-3. Flush log xuống storage bền vững.
-4. Replay/apply thay đổi vào các cấu trúc dữ liệu có thể truy vấn.
+1. Receive log data from the leader over the network.
+2. Write the log into a local buffer or file.
+3. Flush the log to durable storage.
+4. Replay/apply changes into queryable data structures.
 
-Một hệ thống có thể gửi acknowledgement ở một mốc cụ thể. Vì thế, câu “replica đã nhận thay đổi” chưa đủ để kết luận thay đổi đã được lưu bền vững hoặc đã nhìn thấy trong truy vấn đọc.
+A system may send an acknowledgment at a specific milestone. Therefore, "the replica received the change" is insufficient to conclude the change is durably stored or visible to read queries.
 
-Khi đánh giá bảo đảm dữ liệu, cần hỏi acknowledgement được gửi sau bước nào: nhận qua mạng, ghi vào bộ đệm, flush log hay apply transaction.
+When evaluating data guarantees, ask after which step an acknowledgment is sent: network receipt, local buffer write, log flush, or transaction apply.
 
-| Mốc xác nhận | Điều đã xảy ra | Điều chưa chắc chắn |
+| Acknowledgment Milestone | What Has Happened | What Remains Uncertain |
 |---|---|---|
-| Receive | Replica đã nhận byte/log record | Dữ liệu có thể vẫn chỉ ở bộ nhớ volatile |
-| Write to local buffer/file | Replica đã chuyển log vào vùng ghi cục bộ | Chưa chắc đã flush qua cache tới storage bền vững |
-| Flush/fsync | Log đã được yêu cầu ghi bền vững theo semantics của storage/OS | Thay đổi có thể chưa được apply để truy vấn đọc nhìn thấy |
-| Apply/replay | Replica đã áp dụng thay đổi vào trạng thái có thể đọc theo engine | Độ bền sau mất điện vẫn phụ thuộc log/data flush policy |
+| Receive | Replica received bytes/log records | Data may still reside only in volatile memory |
+| Write to local buffer/file | Replica moved log into local write area | May not yet be flushed past caches to durable storage |
+| Flush/fsync | Log was requested written durably per storage/OS semantics | Changes may not yet be applied to be visible to read queries |
+| Apply/replay | Replica applied changes to engine-readable state | Power-loss durability still depends on log/data flush policy |
 
-Các mốc này là mô hình khái niệm. Một hệ quản trị có thể gộp hoặc định nghĩa khác một số bước; cần đọc chính xác semantics của acknowledgement mà sản phẩm cung cấp.
+These milestones form a conceptual model. A DBMS may combine or define some steps differently; always read the exact acknowledgment semantics documented for the product.
 
-### 3.3. Sao chép vật lý và sao chép logic
+### 3.3. Physical vs. Logical Replication
 
-Hai cách triển khai thường gặp:
+Two common implementations:
 
-- **Physical replication:** truyền thay đổi ở mức page, block hoặc log nội bộ để follower tái tạo trạng thái storage tương thích. Cách này thường gắn chặt với phiên bản, định dạng lưu trữ và engine.
-- **Logical replication:** truyền thay đổi ở mức bảng, hàng, sự kiện hoặc thao tác logic. Follower áp dụng thay đổi thông qua một lớp diễn giải.
+- **Physical replication:** transfers changes at the page, block, or internal log level so followers reconstruct a compatible storage state. This is usually tightly coupled to engine version, storage format, and engine internals.
+- **Logical replication:** transfers changes at the table, row, event, or logical operation level. Followers apply changes through an interpretation layer.
 
-| Tiêu chí | Physical replication | Logical replication |
+| Criterion | Physical Replication | Logical Replication |
 |---|---|---|
-| Đơn vị thay đổi | Log/page/block theo định dạng engine | Row change, table change hoặc event |
-| Phụ thuộc engine | Thường cao | Có thể linh hoạt hơn |
-| Chọn lọc dữ liệu | Thường sao chép phạm vi storage rộng | Có thể chọn bảng hoặc tập dữ liệu |
-| Dùng cho | Standby, HA, bản sao gần giống node nguồn | Tích hợp, phân phối dữ liệu, nâng cấp hoặc đồng bộ chọn lọc |
-| Rủi ro | Phụ thuộc tương thích định dạng và phiên bản | Cần xử lý schema, thứ tự, khóa và xung đột logic |
+| Unit of change | Engine-format logs/pages/blocks | Row changes, table changes, or events |
+| Engine coupling | Usually high | Can be more flexible |
+| Data filtering | Usually replicates broad storage scope | Can select specific tables or datasets |
+| Common uses | Standby, HA, near-identical copies of source node | Integration, data distribution, upgrades, selective sync |
+| Risks | Depends on format and version compatibility | Must handle schemas, ordering, keys, and logical conflicts |
 
-Không thể coi logical replication là một bản sao byte-for-byte. Một số thay đổi như sequence, DDL, large object hoặc metadata có thể cần xử lý riêng tùy hệ quản trị.
+Logical replication cannot be assumed to be a byte-for-byte copy. Elements such as sequences, DDL, large objects, or metadata may require special handling depending on the DBMS.
 
-### 3.4. Khởi tạo replica và bắt kịp log
+### 3.4. Initializing Replicas and Catching Up
 
-Replica mới thường cần một bản sao nền (base snapshot/backup) nhất quán. Sau khi khôi phục snapshot, replica tiếp tục nhận log từ vị trí tương ứng để bắt kịp leader.
+A new replica typically starts from a consistent base snapshot/backup. After restoring the snapshot, the replica streams logs from the corresponding position to catch up to the leader.
 
-Quy trình khái niệm:
+Conceptual workflow:
 
     Base snapshot at position P
                 |
@@ -130,212 +130,212 @@ Quy trình khái niệm:
                 v
        Follower catches up
 
-Nếu log cần thiết đã bị xóa trước khi follower bắt kịp, replica có thể phải lấy snapshot mới và khởi tạo lại. Vì vậy, retention của log phải đủ cho thời gian gián đoạn dự kiến và tốc độ truyền/áp dụng của replica.
+If required logs are purged before the follower catches up, the replica may have to take a fresh snapshot and re-initialize. Therefore, log retention must cover expected outages and replica transfer/apply speeds.
 
-## 4. Đồng bộ và không đồng bộ
+## 4. Synchronous and Asynchronous Replication
 
-### 4.1. Asynchronous replication
+### 4.1. Asynchronous Replication
 
-Với **sao chép không đồng bộ (asynchronous replication)**, leader có thể xác nhận commit cho client trước khi follower nhận hoặc lưu log tương ứng.
+With **asynchronous replication**, the leader can confirm commit to the client before followers receive or store the corresponding log.
 
-Ưu điểm:
+Advantages:
 
-- Độ trễ ghi thấp hơn vì client không phải chờ replica.
-- Leader vẫn có thể tiếp tục ghi khi follower chậm hoặc tạm mất kết nối.
-- Phù hợp khi ưu tiên throughput và chấp nhận một cửa sổ mất dữ liệu khi failover.
+- Lower write latency because the client does not wait for replicas.
+- The leader can continue accepting writes when followers are slow or temporarily disconnected.
+- Fits workloads prioritizing throughput and accepting a data-loss window on failover.
 
-Đánh đổi: nếu leader hỏng ngay sau khi xác nhận ghi nhưng trước khi follower nhận và lưu log, bản ghi đã được client thấy là thành công có thể không tồn tại trên replica được promote.
+Trade-off: if the leader fails right after acknowledging a write but before followers receive and persist the log, a record the client saw as succeeded may be absent on the promoted replica.
 
-### 4.2. Synchronous replication
+### 4.2. Synchronous Replication
 
-Với **sao chép đồng bộ (synchronous replication)**, leader chờ acknowledgement từ một hoặc nhiều follower trước khi xác nhận commit cho client, theo chính sách đã cấu hình.
+With **synchronous replication**, the leader waits for acknowledgment from one or more followers before confirming commit to the client, according to configured policy.
 
-Điều này có thể giảm hoặc loại bỏ mất dữ liệu đã xác nhận trong một số mô hình failover, nhưng cần hiểu rõ acknowledgement được gửi ở mốc nào. Chờ follower chỉ nhận log trong RAM không giống chờ follower flush log xuống storage bền vững; chờ apply cũng khác với chờ flush.
+This can reduce or eliminate loss of acknowledged writes under certain failover models, though one must verify at which milestone acknowledgments are sent. Waiting for a follower merely to receive log bytes into RAM is very different from waiting for the follower to flush logs to durable storage; waiting for apply differs again from waiting for flush.
 
-Đổi lại, ghi có thể chậm hơn và availability giảm khi follower hoặc đường mạng không phản hồi. Nếu hệ thống yêu cầu đủ replica mới cho commit, sự cố mạng có thể khiến giao dịch ghi bị chờ hoặc thất bại.
+In return, writes can be slower and availability drops if a follower or network path is unresponsive. If the system requires enough replicas to commit, network issues can block or fail write transactions.
 
-### 4.3. Semi-synchronous replication
+### 4.3. Semi-Synchronous Replication
 
-Một số hệ thống có chế độ **bán đồng bộ (semi-synchronous)**: leader chờ ít nhất một replica xác nhận một mốc nhất định, nhưng không nhất thiết chờ tất cả replica hoặc chờ apply hoàn chỉnh.
+Some systems offer a **semi-synchronous** mode: the leader waits for at least one replica to confirm a defined milestone, without necessarily waiting for all replicas or full apply.
 
-Mục tiêu là giảm cửa sổ mất dữ liệu so với asynchronous mà không phải chờ mọi follower. Tuy nhiên, semantics khác nhau theo sản phẩm: acknowledgement có thể đại diện cho việc nhận log, ghi log hoặc một trạng thái khác.
+The goal is narrowing the data-loss window compared to asynchronous mode without waiting on every follower. However, semantics vary by product: acknowledgment may represent log receipt, log write, or another state.
 
-Không nên dựa vào tên semi-synchronous để suy ra chính xác RPO. Phải đọc cấu hình và tài liệu của engine.
+Do not infer exact RPO from the name semi-synchronous alone. Always read the engine's configuration and documentation.
 
-### 4.4. Bảng so sánh
+### 4.4. Comparison Table
 
-| Đặc điểm | Asynchronous | Synchronous | Semi-synchronous |
+| Characteristic | Asynchronous | Synchronous | Semi-Synchronous |
 |---|---|---|---|
-| Leader chờ replica trước khi ACK client | Không | Có, theo quorum/replica cấu hình | Có, thường chỉ một số replica |
-| Latency ghi | Thường thấp | Thường cao hơn | Nằm giữa tùy cấu hình |
-| Khả năng mất ghi khi failover | Có cửa sổ mất dữ liệu | Có thể rất thấp nếu ACK và failover cùng bảo đảm durability | Phụ thuộc mốc ACK và replica được promote |
-| Phụ thuộc mạng | Ít ảnh hưởng trực tiếp tới ACK ghi | Ảnh hưởng trực tiếp | Ảnh hưởng theo chính sách ACK |
-| Khi replica chậm | Lag tăng | Ghi có thể bị chặn | Có thể chờ hoặc fallback tùy engine |
+| Leader waits for replica before client ACK | No | Yes, per configured quorum/replicas | Yes, typically a subset of replicas |
+| Write latency | Usually low | Usually higher | In between depending on configuration |
+| Write loss risk on failover | Has a data-loss window | Can be very low if ACK and failover both preserve durability | Depends on ACK milestone and promoted replica |
+| Network impact | Little direct impact on write ACK | Direct impact | Impact depends on ACK policy |
+| When a replica slows down | Lag grows | Writes may block | May wait or fall back depending on engine |
 
-### 4.5. Không có bảo đảm nếu bỏ qua cấu hình fallback
+### 4.5. No Guarantee If Fallbacks Are Ignored
 
-Một số hệ thống có thể chuyển từ synchronous sang asynchronous khi replica không đáp ứng, hoặc cho phép commit sau timeout. Cấu hình đó cải thiện availability nhưng làm thay đổi bảo đảm mất dữ liệu.
+Some systems fall back from synchronous to asynchronous when replicas stop responding, or allow commits after a timeout. Such configurations improve availability but change data-loss guarantees.
 
-Nếu mục tiêu là không mất các ghi đã xác nhận, phải bảo đảm:
+If the goal is zero loss of acknowledged writes, ensure:
 
-- Ghi chỉ được xác nhận sau khi đủ bản sao đạt durability cần thiết.
-- Replica được chọn khi failover có chứa mọi commit đã xác nhận theo chính sách.
-- Replica đó được phục hồi đúng và log không bị bỏ qua.
-- Không có cơ chế timeout/fallback âm thầm làm suy yếu guarantee.
+- Writes are acknowledged only after enough copies reach required durability.
+- The replica chosen on failover contains all acknowledged commits per policy.
+- That replica recovers cleanly without skipping logs.
+- No silent timeout/fallback mechanism weakens the guarantee.
 
-Synchronous replication không tự động có nghĩa RPO bằng 0 trong mọi kịch bản. Guarantee phải bao gồm cả commit policy, durability của storage, failover selection và fencing.
+Synchronous replication does not automatically imply RPO equals zero in every scenario. The guarantee must encompass commit policy, storage durability, failover selection, and fencing.
 
-## 5. Nhất quán khi đọc từ follower
+## 5. Consistency When Reading from Followers
 
-### 5.1. Replication lag tạo dữ liệu cũ
+### 5.1. Replication Lag Produces Stale Reads
 
-Giả sử client cập nhật địa chỉ giao hàng trên leader. Ngay sau đó, ứng dụng đọc địa chỉ từ follower chưa apply log mới. Ứng dụng có thể nhận địa chỉ cũ dù câu UPDATE đã thành công.
+Suppose a client updates a delivery address on the leader. Immediately afterward, the application reads the address from a follower that has not yet applied the new log. The application may read the old address even though the `UPDATE` succeeded.
 
-Đây là **stale read**. Nó thường xuất hiện trong asynchronous replication hoặc khi follower đang chậm hơn leader.
+This is a **stale read**. It commonly arises in asynchronous replication or when a follower lags behind the leader.
 
-### 5.2. Read-your-writes
+### 5.2. Read-Your-Writes
 
-**Read-your-writes consistency** yêu cầu một client nhìn thấy các cập nhật của chính nó trong những lần đọc tiếp theo.
+**Read-your-writes consistency** requires a client to see its own updates on subsequent reads.
 
-Một số cách thực hiện:
+Implementation approaches:
 
-- Sau khi ghi, định tuyến các lần đọc liên quan tới leader trong một khoảng thời gian.
-- Trả về replication position/commit token từ lần ghi và chỉ đọc follower đã apply tới vị trí đó.
-- Giữ session affinity tới node có đủ trạng thái mới.
-- Dùng một cơ chế consistency token mà hệ thống database hỗ trợ.
+- After writing, route related reads to the leader for a time window.
+- Return a replication position/commit token from the write and read only from followers that have applied up to that position.
+- Maintain session affinity to a node with sufficiently fresh state.
+- Use a consistency token supported by the database system.
 
-Chỉ dùng sticky session không đủ nếu follower vẫn lag hoặc session chuyển sang replica khác. Cần xác minh vị trí apply trước khi phục vụ truy vấn đòi hỏi read-your-writes.
+Sticky sessions alone are insufficient if the follower lags or the session shifts to another replica. Apply position must be verified before serving queries that require read-your-writes.
 
-### 5.3. Monotonic reads và causal consistency
+### 5.3. Monotonic Reads and Causal Consistency
 
-- **Monotonic reads:** một client không bị lùi về snapshot cũ hơn so với dữ liệu nó đã quan sát trước đó.
-- **Causal consistency:** nếu một thao tác phụ thuộc vào thao tác trước, các client liên quan nhìn thấy thứ tự nhân quả đó.
+- **Monotonic reads:** a client does not move backward to an older snapshot than data it has already observed.
+- **Causal consistency:** if one operation depends on a prior operation, relevant clients observe that causal ordering.
 
-Một ứng dụng có thể ghi lên leader rồi đọc từ follower A, sau đó chuyển sang follower B đang chậm hơn và thấy dữ liệu cũ hơn. Điều này vi phạm kỳ vọng monotonic reads dù từng follower riêng lẻ vẫn áp dụng log theo thứ tự.
+An application might write to the leader, read from follower A, and then switch to a slower follower B and observe older data. This violates monotonic read expectations even though each individual follower applies logs in order.
 
-Các chính sách định tuyến theo session, token vị trí hoặc chọn replica có độ trễ phù hợp có thể giảm hiện tượng này.
+Session-based routing, position tokens, or selecting replicas within acceptable lag bounds can mitigate this behavior.
 
-### 5.4. Đọc mới nhất và đọc gần nhất
+### 5.4. Latest Reads vs. Near-Latest Reads
 
-Không phải mọi truy vấn đều cần dữ liệu mới nhất. Dashboard phân tích hoặc thống kê có thể chấp nhận trễ vài giây; kiểm tra quyền, số dư hoặc trạng thái thanh toán có thể cần đọc từ leader hoặc dùng một cơ chế consistency mạnh hơn.
+Not every query requires the absolute latest data. Analytics dashboards or statistics may tolerate a few seconds of lag; permission checks, balances, or payment status may require reading from the leader or a stronger consistency mechanism.
 
-Hãy phân loại truy vấn theo yêu cầu:
+Classify queries by requirement:
 
-| Loại truy vấn | Chính sách đọc có thể phù hợp |
+| Query Type | Suitable Read Policy |
 |---|---|
-| Hiển thị lịch sử có thể trễ ngắn | Follower nếu lag nằm trong ngưỡng |
-| Đọc sau khi người dùng vừa cập nhật | Leader hoặc follower có token xác nhận apply |
-| Kiểm tra tồn kho trước khi bán | Transaction/locking logic trên leader |
-| Báo cáo tổng hợp | Follower hoặc kho phân tích có freshness SLA |
-| Kiểm tra trạng thái giao dịch vừa commit | Leader hoặc cơ chế read-after-write |
+| Historical display tolerating brief delay | Follower if lag is within threshold |
+| Reading immediately after user update | Leader or follower with apply-position confirmation token |
+| Checking inventory before purchase | Transaction/locking logic on the leader |
+| Aggregate reports | Follower or analytics store with freshness SLA |
+| Checking status of a recently committed transaction | Leader or read-after-write mechanism |
 
-## 6. Replication lag
+## 6. Replication Lag
 
-### 6.1. Độ trễ sao chép là gì?
+### 6.1. What Is Replication Lag?
 
-**Replication lag** là khoảng cách giữa trạng thái log hoặc dữ liệu của leader và follower. Có thể đo bằng thời gian, số byte log, số sequence/LSN hoặc khoảng cách apply.
+**Replication lag** is the gap between the leader's log or data state and a follower's state. It can be measured in time, log bytes, sequence/LSN offset, or apply backlog.
 
-Một follower có thể:
+A follower may:
 
-- Chưa nhận đủ log.
-- Đã nhận nhưng chưa flush.
-- Đã flush nhưng chưa apply.
-- Đang apply nhưng còn tồn backlog.
+- Have not yet received all logs.
+- Have received but not yet flushed logs.
+- Have flushed but not yet applied logs.
+- Be applying with a growing backlog.
 
-Vì vậy, một con số lag đơn lẻ có thể không đủ. Cần biết đang đo receive lag, durable/flush lag hay apply/replay lag.
+Thus, a single lag figure may be misleading. Clarify whether measurements reflect receive lag, durable/flush lag, or apply/replay lag.
 
-### 6.2. Nguyên nhân thường gặp
+### 6.2. Common Causes
 
-- Băng thông mạng giữa leader và follower không đủ.
-- Mất packet, retransmission hoặc latency liên vùng cao.
-- Leader tạo log nhanh hơn tốc độ follower có thể nhận/apply.
-- Follower thiếu CPU, RAM hoặc I/O.
-- Truy vấn đọc nặng cạnh tranh tài nguyên với quá trình apply.
-- Transaction lớn tạo lượng log lớn hoặc giữ snapshot lâu.
-- DDL, index build hoặc thay đổi schema gây backlog.
-- Replica tạm dừng, storage đầy hoặc tiến trình replication gặp lỗi.
+- Insufficient network bandwidth between leader and follower.
+- Packet loss, retransmissions, or high cross-region latency.
+- Leader generating logs faster than followers can receive/apply them.
+- Follower short on CPU, RAM, or I/O.
+- Heavy read queries competing for resources with log replay.
+- Large transactions producing huge logs or holding long snapshots.
+- DDL, index builds, or schema changes creating backlogs.
+- Paused replicas, full storage, or replication process errors.
 
-### 6.3. Hậu quả
+### 6.3. Consequences
 
-Lag có thể gây stale read, tăng thời gian failover, làm replica không đủ mới để promote và tăng nguy cơ mất dữ liệu khi leader hỏng. Nếu log retention không đủ, follower có thể không bắt kịp từ vị trí cũ và phải seed lại.
+Lag can cause stale reads, longer failover times, replicas insufficiently up to date for promotion, and higher data-loss risk if the leader fails. If log retention is insufficient, a follower may be unable to catch up from its old position and require re-seeding.
 
-### 6.4. Xử lý lag
+### 6.4. Handling Lag
 
-- Theo dõi receive, flush và apply position riêng.
-- Kiểm tra CPU, disk I/O, network throughput và backlog.
-- Tránh truy vấn nặng trên replica có vai trò HA nếu nó ảnh hưởng apply.
-- Tăng năng lực hoặc điều chỉnh cấu hình replica.
-- Giới hạn transaction quá lớn khi phù hợp nghiệp vụ.
-- Bảo đảm log retention đủ dài.
-- Đặt ngưỡng lag cho routing đọc và điều kiện promote.
-- Cảnh báo khi lag tăng liên tục thay vì chỉ khi vượt một ngưỡng tức thời.
+- Track receive, flush, and apply positions separately.
+- Inspect CPU, disk I/O, network throughput, and backlog.
+- Avoid heavy analytical queries on HA-designated replicas if they hurt apply speed.
+- Scale capacity or tune replica configuration.
+- Bound overly large transactions where business logic allows.
+- Ensure sufficient log retention duration.
+- Set lag thresholds for read routing and promotion eligibility.
+- Alert on steadily growing lag rather than only instantaneous threshold breaches.
 
-Không nên chỉ tăng timeout hoặc giảm tần suất cảnh báo. Cần tìm bottleneck nằm ở mạng, ghi log, storage hay apply.
+Do not simply raise timeouts or silence alerts. Locate whether the bottleneck is in the network, log writing, storage, or replay.
 
-## 7. Failover: chuyển vai trò khi leader gặp sự cố
+## 7. Failover: Switching Roles When the Leader Fails
 
-### 7.1. Failover là gì?
+### 7.1. What Is Failover?
 
-**Failover** là quy trình chuyển dịch vụ ghi từ leader hiện tại sang một follower đủ điều kiện khi leader hỏng hoặc không còn được xem là an toàn.
+**Failover** is the procedure of transferring write service from the current leader to an eligible follower when the leader fails or is no longer considered safe.
 
-Các bước khái quát:
+General steps:
 
-1. Phát hiện leader không còn đáp ứng.
-2. Xác định node nào có quyền quyết định vai trò leader.
-3. Chặn hoặc fence leader cũ để nó không tiếp tục ghi.
-4. Chọn follower phù hợp dựa trên vị trí log và chính sách durability.
-5. Promote follower thành leader.
-6. Cập nhật routing/service discovery để client ghi vào leader mới.
-7. Khi node cũ quay lại, đồng bộ lại như follower hoặc khởi tạo lại từ snapshot.
+1. Detect that the leader is no longer responsive.
+2. Determine which node has authority to decide the leader role.
+3. Block or fence the old leader so it cannot keep writing.
+4. Select an appropriate follower based on log position and durability policy.
+5. Promote the follower to leader.
+6. Update routing/service discovery so clients write to the new leader.
+7. When the old node returns, resynchronize it as a follower or re-initialize from a snapshot.
 
-Phát hiện timeout không đồng nghĩa node đã chết. Một node có thể vẫn chạy nhưng bị cô lập mạng hoặc quá tải.
+Detecting a timeout does not prove the node is dead. A node may still be alive yet network-isolated or overloaded.
 
-### 7.2. Chọn follower để promote
+### 7.2. Choosing a Follower to Promote
 
-Với asynchronous replication, các follower có thể ở những vị trí log khác nhau. Nên chọn replica có dữ liệu mới nhất trong tập node đủ tin cậy, nhưng cần cân nhắc durability của log và các commit đã ACK.
+With asynchronous replication, followers may be at different log positions. Pick the replica with the newest data among trustworthy nodes, while accounting for log durability and acknowledged commits.
 
-Nếu promote một follower chậm hơn, các giao dịch đã được xác nhận trên leader cũ nhưng chưa tới follower đó có thể bị mất. Sau failover, các client có thể đã thấy kết quả thành công nhưng không còn thấy dữ liệu tương ứng.
+Promoting a slower follower can lose transactions acknowledged on the old leader that never reached that follower. After failover, clients may have seen success responses for data that is no longer present.
 
-### 7.3. Thời gian phục hồi và dữ liệu mất
+### 7.3. Recovery Time and Data Loss
 
-Hai chỉ số thường dùng:
+Two common metrics:
 
-- **RTO (Recovery Time Objective):** thời gian mục tiêu để khôi phục dịch vụ.
-- **RPO (Recovery Point Objective):** lượng dữ liệu hoặc khoảng thời gian dữ liệu có thể mất mà nghiệp vụ chấp nhận.
+- **RTO (Recovery Time Objective):** target time to restore service.
+- **RPO (Recovery Point Objective):** amount or time span of data loss tolerated by the business.
 
-Failover nhanh không đồng nghĩa không mất dữ liệu. Một replica có thể được promote rất nhanh nhưng còn thiếu log. Ngược lại, chờ replica đồng bộ đủ dữ liệu có thể giảm RPO nhưng làm tăng RTO.
+Fast failover does not mean zero data loss. A replica can be promoted very quickly while missing logs. Conversely, waiting for replicas to sync fully may lower RPO while increasing RTO.
 
-### 7.4. Manual và automatic failover
+### 7.4. Manual vs. Automatic Failover
 
-- **Manual failover:** người vận hành xác minh trạng thái, chọn replica và thực hiện promote. Chậm hơn nhưng có thể phù hợp với hệ thống có rủi ro split-brain cao hoặc cần quyết định nghiệp vụ.
-- **Automatic failover:** hệ thống điều phối phát hiện lỗi và tự promote. RTO thấp hơn, nhưng đòi hỏi health check, quorum/lease, fencing và routing được thiết kế chắc chắn.
+- **Manual failover:** operators verify status, pick a replica, and execute promotion. Slower, but can suit systems with high split-brain risk or requiring business judgment.
+- **Automatic failover:** an orchestration system detects failure and promotes automatically. Lower RTO, but demands robustly designed health checks, quorum/leases, fencing, and routing.
 
-Tự động hóa không loại bỏ nhu cầu kiểm soát. Một thuật toán phát hiện lỗi sai có thể tạo ra hai leader cùng hoạt động.
+Automation does not remove the need for safeguards. A flawed failure detector can create two active leaders simultaneously.
 
-## 8. Split-brain và fencing
+## 8. Split-Brain and Fencing
 
-### 8.1. Split-brain là gì?
+### 8.1. What Is Split-Brain?
 
-Split-brain xảy ra khi hai node cùng tin rằng mình là leader và cùng chấp nhận ghi cho một tập dữ liệu logic. Ví dụ, mạng bị chia đôi: leader cũ không liên lạc được với control plane nhưng vẫn phục vụ một số client; một follower ở phía mạng còn lại được promote.
+Split-brain occurs when two nodes simultaneously believe they are the leader and both accept writes for the same logical dataset. For instance, the network splits: the old leader loses contact with the control plane yet continues serving some clients, while a follower on the other side is promoted.
 
-Hai nhánh có thể tạo ra các lịch sử ghi khác nhau. Khi mạng phục hồi, hệ thống không thể luôn tự động hợp nhất các thay đổi mà không có xung đột hoặc mất dữ liệu.
+The two branches can produce diverging write histories. When the network recovers, the system cannot always merge changes automatically without conflicts or data loss.
 
-### 8.2. Vì sao timeout không đủ?
+### 8.2. Why Are Timeouts Insufficient?
 
-Timeout chỉ là bằng chứng rằng node không phản hồi trong khoảng thời gian quan sát. Nó không chứng minh node đã tắt hoặc không thể ghi.
+A timeout only evidences that a node did not respond during the observation window. It does not prove the node shut down or stopped writing.
 
-Một node chậm, bị pause bởi hypervisor hoặc bị cô lập mạng có thể tiếp tục chạy sau khi node khác đã được promote. Nếu leader cũ vẫn có quyền ghi storage hoặc trả lời client, split-brain có thể xảy ra.
+A slow node, a node paused by a hypervisor, or a network-isolated node can resume running after another node was promoted. If the old leader retains write access to storage or answers clients, split-brain can happen.
 
 ### 8.3. Fencing
 
-**Fencing** ngăn leader cũ tiếp tục thực hiện ghi sau khi quyền leader đã chuyển đi. Một số cơ chế:
+**Fencing** prevents an old leader from performing further writes after leadership has transferred. Mechanisms include:
 
-- Tắt hoặc cách ly node cũ qua hạ tầng quản trị (STONITH/power fencing).
-- Thu hồi quyền truy cập storage hoặc network của node cũ.
-- Dùng lease có thời hạn và kiểm tra quyền sở hữu trước khi ghi.
-- Dùng epoch/term/fencing token tăng đơn điệu; storage hoặc service chỉ chấp nhận ghi từ token hiện hành.
+- Shutting down or isolating the old node via infrastructure control (STONITH/power fencing).
+- Revoking storage or network access from the old node.
+- Using time-bounded leases and validating ownership before writing.
+- Using monotonically increasing epoch/term/fencing tokens; storage or services accept writes only from the active token.
 
-Ví dụ logic:
+Logical example:
 
     Leader A holds term 12
              |
@@ -349,19 +349,19 @@ Ví dụ logic:
              |
     Storage rejects A's writes
 
-Fencing token chỉ hữu ích nếu thành phần thực sự bảo vệ dữ liệu kiểm tra token. Chỉ tăng số term trong bộ nhớ của coordinator mà storage không kiểm tra thì chưa ngăn được leader cũ ghi.
+Fencing tokens work only if the component actually protecting the data checks the token. Incrementing a term number in the coordinator's memory without storage validation will not stop an old leader from writing.
 
-### 8.4. Quorum và leader election
+### 8.4. Quorum and Leader Election
 
-Nhiều hệ thống dùng quorum hoặc giao thức consensus như Raft/Paxos để quyết định leader và thứ tự log. Trong cấu hình majority-based, một nhóm node chỉ có thể commit khi đạt quorum theo quy tắc giao thức.
+Many systems use quorums or consensus protocols like Raft/Paxos to decide leadership and log order. In majority-based configurations, a group of nodes can commit only when achieving quorum per protocol rules.
 
-Quorum giúp tránh hai phía của một partition cùng có đủ quyền quyết định, nhưng không phải mọi hệ thống leader–follower đều dùng cùng một thuật toán. Có hệ thống dựa trên control plane, lease hoặc orchestrator riêng. Phải hiểu quorum của hệ thống áp dụng cho việc bầu leader, commit log hay cả hai.
+Quorums prevent two sides of a partition from both having decision authority, though not every leader–follower system uses the same algorithm. Some rely on control planes, leases, or custom orchestrators. Understand whether a system's quorum applies to leader election, log commit, or both.
 
-## 9. Topology sao chép
+## 9. Replication Topologies
 
-### 9.1. Một leader, nhiều follower
+### 9.1. Single Leader, Multiple Followers
 
-Mô hình phổ biến có một leader và nhiều follower:
+A common layout has one leader and multiple followers:
 
     Clients
        |
@@ -375,173 +375,173 @@ Mô hình phổ biến có một leader và nhiều follower:
       v
     Follower C (optional downstream)
 
-Ưu điểm là luồng ghi có một thứ tự chính và dễ giải thích conflict. Nhược điểm là leader có thể trở thành bottleneck cho ghi và một điểm cần failover. Các follower có thể phân bố theo vùng để phục vụ đọc gần client hoặc tăng khả năng phục hồi.
+Advantages are a single primary write order and easier conflict reasoning. Disadvantages are that the leader can become a write bottleneck and a failover dependency. Followers can be placed across regions to serve reads closer to clients or increase resilience.
 
-### 9.2. Cascading replication
+### 9.2. Cascading Replication
 
-Một follower có thể chuyển tiếp log tới follower khác thay vì tất cả cùng kết nối trực tiếp leader. Cách này giảm số kết nối hoặc băng thông outbound của leader, nhưng tạo thêm tầng lag và dependency. Nếu node trung gian hỏng, các replica downstream có thể mất nguồn log cho tới khi được cấu hình lại.
+A follower can forward logs to another follower instead of all followers connecting directly to the leader. This reduces leader connection count and outbound bandwidth, but adds another layer of lag and dependency. If the intermediate node fails, downstream replicas lose their log source until reconfigured.
 
-### 9.3. Cross-region replication
+### 9.3. Cross-Region Replication
 
-Sao chép giữa các vùng địa lý giúp phục hồi khi một vùng gặp sự cố và có thể phục vụ đọc gần người dùng. Đổi lại, latency mạng liên vùng thường cao hơn. Nếu yêu cầu commit đồng bộ qua vùng xa, thời gian ghi có thể tăng đáng kể.
+Replicating across geographic regions enables recovery during regional outages and local read serving. In return, cross-region network latency is usually higher. Requiring synchronous commits across distant regions can increase write latency substantially.
 
-Một thiết kế thường dùng ghi đồng bộ trong vùng chính và sao chép bất đồng bộ sang vùng dự phòng. Cách này cải thiện latency nhưng có thể có RPO lớn hơn 0 khi mất toàn bộ vùng chính. Đây là quyết định đánh đổi cần được chấp thuận theo yêu cầu nghiệp vụ.
+A common design uses synchronous writes within the primary region and asynchronous replication to a disaster-recovery region. This improves latency while accepting a non-zero RPO if the entire primary region is lost. That trade-off must be approved against business requirements.
 
-### 9.4. Single-leader khác multi-leader
+### 9.4. Single-Leader vs. Multi-Leader
 
-Trong single-leader, một leader điều phối ghi cho dữ liệu được sao chép. Trong multi-leader, nhiều node có thể nhận ghi độc lập và hệ thống phải xử lý xung đột giữa các nhánh.
+In single-leader, one leader coordinates writes for replicated data. In multi-leader, multiple nodes accept writes independently and the system must resolve conflicts between branches.
 
-Multi-leader có thể hữu ích khi nhiều vùng cần nhận ghi cục bộ, nhưng phức tạp hơn về conflict resolution, thứ tự và consistency. Không nên thêm multi-leader chỉ để giảm latency nếu nghiệp vụ chưa có quy tắc hợp nhất xung đột rõ ràng.
+Multi-leader can help when multiple regions need local writes, but adds complexity in conflict resolution, ordering, and consistency. Do not adopt multi-leader solely to reduce latency unless business rules clearly define conflict merging.
 
-## 10. Sao chép, tính sẵn sàng và backup
+## 10. Replication, Availability, and Backups
 
-Replication và backup giải quyết các vấn đề khác nhau.
+Replication and backups solve different problems.
 
-| Cơ chế | Mục tiêu | Có thể chống xóa nhầm đã được replicate? |
+| Mechanism | Goal | Protects Against Accidental Deletes That Replicate? |
 |---|---|---|
-| Replication | Có bản sao cập nhật để phục vụ/khôi phục node | Thường không; lệnh xóa cũng được sao chép |
-| Backup | Lưu bản chụp có thể phục hồi | Có, nếu còn bản backup trước sự cố |
-| Point-in-time recovery | Khôi phục về thời điểm trước một lỗi | Có, nếu có backup và log cần thiết |
-| Archive/immutable backup | Giữ bản sao khó sửa/xóa | Có thể giúp chống ransomware hoặc phá hoại |
+| Replication | Maintain live copies for serving/node recovery | Usually no; delete commands replicate too |
+| Backup | Store recoverable snapshots | Yes, if a backup predating the incident exists |
+| Point-in-time recovery | Restore to a moment before an error | Yes, given required backups and logs |
+| Archive/immutable backup | Keep tamper/delete-resistant copies | Can help protect against ransomware or sabotage |
 
-Nếu người dùng chạy lệnh xóa toàn bộ bảng trên leader, follower thường cũng áp dụng lệnh xóa. Replication có thể làm lỗi lan nhanh hơn tới các bản sao.
+If a user runs a command deleting an entire table on the leader, followers usually apply the delete as well. Replication can propagate errors rapidly across copies.
 
-Một chiến lược bảo vệ dữ liệu cần có backup độc lập, kiểm tra restore định kỳ, retention phù hợp và quyền xóa tách biệt. Không nên coi follower là bản backup duy nhất.
+A data protection strategy requires independent backups, regular restore testing, proper retention, and separated deletion permissions. Never treat followers as the sole backup.
 
-## 11. Transaction và thứ tự thay đổi
+## 11. Transactions and Change Ordering
 
-### 11.1. Giữ ranh giới transaction
+### 11.1. Preserving Transaction Boundaries
 
-Replication log thường bảo toàn thứ tự thay đổi và ranh giới commit theo semantics của engine. Follower không nên để một transaction chỉ hiển thị một phần nếu engine yêu cầu tính nguyên tử ở cấp transaction.
+Replication logs usually preserve change order and commit boundaries according to engine semantics. Followers should not expose partial transactions if the engine requires transaction-level atomicity.
 
-Một follower có thể nhận các record trước khi transaction commit nhưng chỉ công bố thay đổi sau khi commit record và điều kiện visibility phù hợp đã được đáp ứng.
+A follower may receive records before a transaction commits, but should make changes visible only after the commit record and visibility conditions are satisfied.
 
-### 11.2. DDL và schema change
+### 11.2. DDL and Schema Changes
 
-Thay đổi schema cần được phối hợp với replication. Trong logical replication, publisher và subscriber có thể cần schema tương thích; DDL không phải lúc nào cũng được tự động replicate. Trong physical replication, thay đổi storage/metadata thường đi theo log nội bộ, nhưng vẫn có yêu cầu tương thích phiên bản.
+Schema changes must be coordinated with replication. In logical replication, publishers and subscribers may require compatible schemas; DDL is not always replicated automatically. In physical replication, storage/metadata changes follow internal logs, yet version compatibility rules still apply.
 
-Khi triển khai migration:
+When rolling out migrations:
 
-1. Xác định DDL có được replicate tự động hay không.
-2. Kiểm tra tương thích giữa phiên bản leader và follower.
-3. Dùng chiến lược expand-and-contract khi cần rolling upgrade.
-4. Theo dõi lag trong lúc migration.
-5. Tránh thay đổi phá vỡ reader cũ trước khi ứng dụng đã chuyển phiên bản.
+1. Determine whether DDL replicates automatically.
+2. Check compatibility between leader and follower versions.
+3. Use expand-and-contract strategies for rolling upgrades.
+4. Monitor lag during migration.
+5. Avoid breaking old readers before applications finish upgrading.
 
-### 11.3. External side effects
+### 11.3. External Side Effects
 
-Replication của database không tự sao chép email đã gửi, thanh toán qua cổng ngoài hoặc message đã publish tới broker. Nếu transaction database và side effect bên ngoài không được phối hợp, retry/failover có thể tạo thao tác lặp hoặc thiếu.
+Database replication does not replicate sent emails, external gateway payments, or messages published to a broker. If database transactions and external side effects are not coordinated, retries or failovers can cause duplicate or missing actions.
 
-Có thể dùng transactional outbox: ghi event cần phát trong cùng transaction database, rồi worker publish event với idempotency key. Replication giữ bản ghi outbox cùng dữ liệu; hệ thống gửi event phải xử lý retry và deduplication.
+Transactional outbox can help: record events to emit inside the same database transaction, then have a worker publish events with idempotency keys. Replication preserves the outbox records with data; the event-dispatch system handles retries and deduplication.
 
-## 12. Định tuyến truy vấn và cân bằng tải
+## 12. Query Routing and Load Balancing
 
-### 12.1. Tách read/write
+### 12.1. Read/Write Splitting
 
-Ứng dụng hoặc proxy có thể định tuyến:
+Applications or proxies can route:
 
-- INSERT/UPDATE/DELETE tới leader.
-- Truy vấn cần dữ liệu mới nhất tới leader.
-- Truy vấn đọc chấp nhận lag tới follower đủ khỏe.
-- Truy vấn phân tích nặng tới replica chuyên dụng hoặc warehouse.
+- `INSERT`/`UPDATE`/`DELETE` to the leader.
+- Queries requiring freshest data to the leader.
+- Read queries tolerating lag to healthy followers.
+- Heavy analytical queries to dedicated replicas or warehouses.
 
-Không nên chỉ phân loại theo từ khóa SQL. Một stored procedure hoặc truy vấn có side effect có thể trông giống câu SELECT; ứng dụng cần hiểu semantics và quyền truy cập thực tế.
+Do not classify solely by SQL keyword. A stored procedure or function with side effects can look like a `SELECT`; the application must understand actual semantics and permissions.
 
-### 12.2. Replica không phải lúc nào cũng tăng throughput tuyến tính
+### 12.2. Replicas Do Not Always Scale Throughput Linearly
 
-Thêm follower có thể tăng năng lực đọc nếu workload phù hợp. Nhưng nó cũng tiêu thụ network, storage và CPU để nhận/apply log. Một số truy vấn đọc nặng có thể làm replica apply chậm, khiến lag tăng.
+Adding followers can raise read capacity for suitable workloads. However, followers also consume network, storage, and CPU to receive/apply logs. Heavy read queries can slow replica replay and raise lag.
 
-Cần tách nhóm replica theo vai trò nếu cần: replica ưu tiên HA, replica phục vụ đọc tương tác, replica cho báo cáo. Không phải mọi hệ thống đều cần topology phức tạp; đo bottleneck trước khi mở rộng.
+Separate replica pools by role if needed: HA-focused replicas, interactive-read replicas, and reporting replicas. Not every system needs complex topologies; measure bottlenecks before scaling out.
 
-### 12.3. Health check và routing
+### 12.3. Health Checks and Routing
 
-Một follower chỉ nên nhận truy vấn nếu:
+A follower should receive queries only if:
 
-- Nó đang ở trạng thái healthy.
-- Replication stream không bị lỗi.
-- Lag nằm trong ngưỡng của loại truy vấn.
-- Nó không đang được promote hoặc re-seed.
-- Nó có schema/permission tương thích.
+- It is in a healthy state.
+- Its replication stream has no errors.
+- Lag is within the threshold for that query class.
+- It is not currently being promoted or re-seeded.
+- It has compatible schema/permissions.
 
-Nếu follower vượt ngưỡng lag, router có thể ngừng gửi truy vấn freshness-sensitive tới node đó và chuyển sang leader hoặc replica khác.
+If a follower exceeds the lag threshold, the router can stop sending freshness-sensitive queries there and shift to the leader or another replica.
 
-## 13. Bảo mật cho kênh replication
+## 13. Securing the Replication Channel
 
-Replication stream mang dữ liệu nhạy cảm và metadata transaction. Cần bảo vệ:
+Replication streams carry sensitive data and transaction metadata. Protect them by:
 
-- Mã hóa kết nối bằng TLS khi đi qua mạng không tin cậy.
-- Xác thực node và giới hạn quyền của replication account.
-- Chỉ cho phép follower hợp lệ kết nối tới leader.
-- Quản lý certificate/secret và rotation.
-- Giới hạn network path/firewall theo topology.
-- Bảo vệ log, snapshot và storage của follower tương đương dữ liệu chính.
-- Theo dõi thay đổi cấu hình replication và quyền promote.
-- Tránh để endpoint quản trị failover công khai hoặc dùng credential dùng chung không kiểm soát.
+- Encrypting connections with TLS across untrusted networks.
+- Authenticating nodes and restricting replication account privileges.
+- Allowing only authorized followers to connect to the leader.
+- Managing certificates/secrets and rotation.
+- Restricting network paths/firewalls by topology.
+- Protecting follower logs, snapshots, and storage equivalently to primary data.
+- Auditing replication configuration changes and promotion permissions.
+- Avoiding public failover admin endpoints or uncontrolled shared credentials.
 
-Replica thường chứa gần như toàn bộ dữ liệu của leader. Quyền truy cập replica phải được bảo vệ như quyền truy cập dữ liệu chính, kể cả khi replica chỉ phục vụ đọc.
+A replica typically holds nearly all data from the leader. Replica access must be protected just as strictly as primary data access, even when replicas are read-only.
 
-## 14. Quan sát và vận hành replication
+## 14. Observing and Operating Replication
 
-### 14.1. Chỉ số cần theo dõi
+### 14.1. Metrics to Monitor
 
-| Nhóm | Chỉ số | Ý nghĩa |
+| Category | Metrics | Meaning |
 |---|---|---|
-| Log generation | Log bytes/second, commit rate | Leader tạo log nhanh đến đâu |
-| Transport | Send/receive position, network throughput | Log có tới follower kịp không |
-| Durability | Flush position, durable lag | Log đã được lưu bền vững tới đâu |
-| Apply | Replay/apply position, apply lag | Dữ liệu đã sẵn sàng cho truy vấn tới đâu |
-| Freshness | Lag theo thời gian và vị trí | Follower có đủ mới cho workload không |
-| Availability | Replica health, reconnect count | Kênh sao chép có ổn định không |
-| Failover | Promotion time, election/lease state | Chuyển vai trò mất bao lâu |
-| Storage | Log retention, disk free, version/segment growth | Có nguy cơ hết đĩa hoặc mất log cần thiết không |
+| Log generation | Log bytes/second, commit rate | How fast the leader produces logs |
+| Transport | Send/receive position, network throughput | Whether logs reach followers in time |
+| Durability | Flush position, durable lag | How far logs are durably saved |
+| Apply | Replay/apply position, apply lag | How far data is query-ready |
+| Freshness | Lag by time and position | Whether followers are fresh enough for workloads |
+| Availability | Replica health, reconnect count | Whether replication channels are stable |
+| Failover | Promotion time, election/lease state | How long role transitions take |
+| Storage | Log retention, disk free, version/segment growth | Risk of running out of disk or losing needed logs |
 
-Đo lag theo thời gian có thể bị ảnh hưởng bởi clock skew nếu lấy timestamp từ hai máy. Vị trí log hoặc sequence thường hữu ích hơn để xác định chính xác khoảng cách; timestamp vẫn có ích khi được đồng bộ và diễn giải đúng.
+Time-based lag measurements can be skewed by clock skew across machines. Log position or sequence offsets are usually more reliable for measuring exact distance; timestamps remain useful when synchronized and interpreted properly.
 
-### 14.2. Cảnh báo hữu ích
+### 14.2. Useful Alerts
 
-- Follower lag tăng liên tục.
-- Replica không nhận log hoặc mất kết nối.
-- Log retention sắp không đủ cho follower chậm.
-- Disk gần đầy ở leader hoặc follower.
-- Replica không thể apply do lỗi schema hoặc dữ liệu.
-- Synchronous replica không đáp ứng ACK policy.
-- Có transaction đã commit trên leader nhưng chưa đạt durability mục tiêu ở replica.
-- Có nhiều node cùng báo trạng thái leader.
-- Thời gian failover vượt RTO.
+- Follower lag growing continuously.
+- Replica failing to receive logs or losing connection.
+- Log retention about to become insufficient for a lagging follower.
+- Disk nearly full on leader or follower.
+- Replica unable to apply due to schema or data errors.
+- Synchronous replica failing to satisfy ACK policy.
+- Transactions committed on leader without meeting target replica durability.
+- Multiple nodes simultaneously reporting leader status.
+- Failover duration exceeding RTO.
 
-Cảnh báo nên gắn với hành động cụ thể, ví dụ ngừng routing đọc từ follower quá lag hoặc mở rộng dung lượng log trước khi replica cần seed lại.
+Alerts should tie to concrete actions, such as stopping read routing to an overly lagging follower or expanding log storage before a replica requires re-seeding.
 
-### 14.3. Diễn tập failover và restore
+### 14.3. Rehearsing Failover and Restore
 
-Không thể đánh giá HA chỉ từ trạng thái dashboard xanh. Cần kiểm thử định kỳ:
+HA cannot be validated solely by green dashboard indicators. Periodically test:
 
-1. Ngắt một follower và đo khả năng reconnect/catch-up.
-2. Dừng leader theo kịch bản có kiểm soát.
-3. Kiểm tra fencing trước khi promote.
-4. Xác minh node mới chứa các commit được xác nhận theo chính sách.
-5. Kiểm tra client reconnect và retry.
-6. Đưa node cũ trở lại làm follower.
-7. Kiểm tra backup restore độc lập.
+1. Disconnecting a follower and measuring reconnect/catch-up.
+2. Stopping the leader under a controlled scenario.
+3. Verifying fencing before promotion.
+4. Verifying the new node contains acknowledged commits per policy.
+5. Testing client reconnection and retries.
+6. Reintroducing the old node as a follower.
+7. Testing independent backup restores.
 
-Ghi lại RTO, RPO quan sát được và các thao tác thủ công cần thiết. Diễn tập phải có kế hoạch rollback và giới hạn phạm vi ảnh hưởng.
+Record observed RTO, RPO, and required manual steps. Drills must include rollback plans and blast-radius limits.
 
-## 15. Tình huống thực tế: phục vụ đọc từ replica
+## 15. Practical Scenario: Serving Reads from Replicas
 
-Giả sử một ứng dụng thương mại điện tử có một leader và hai follower. Người dùng cập nhật địa chỉ nhận hàng, sau đó mở trang chi tiết đơn hàng.
+Suppose an e-commerce application has one leader and two followers. A user updates their delivery address and then opens the order detail page.
 
-Nếu lần đọc thứ hai được gửi tới follower chưa apply thay đổi, người dùng thấy địa chỉ cũ. Có thể xử lý bằng một trong các chính sách:
+If the second read hits a follower that has not applied the change, the user sees the old address. This can be handled by one of these policies:
 
-- Sau khi cập nhật, đọc trang chi tiết từ leader.
-- Lấy commit position từ lần ghi và chờ follower đạt vị trí đó.
-- Dùng session consistency token để router chọn replica đủ mới.
-- Chấp nhận stale read nếu trang chỉ là dữ liệu tham khảo và hiển thị freshness phù hợp.
+- After updating, read the detail page from the leader.
+- Obtain the commit position from the write and wait for a follower to reach that position.
+- Use a session consistency token so the router picks a sufficiently fresh replica.
+- Accept stale reads if the page is informational and display appropriate freshness.
 
-Một hệ thống tốt không cần mọi truy vấn đều đọc từ leader. Nó cần biết truy vấn nào đòi hỏi freshness và truy vấn nào có thể đánh đổi freshness lấy latency hoặc throughput.
+A well-designed system does not force every query onto the leader. It knows which queries demand freshness and which can trade freshness for latency or throughput.
 
-Ví dụ minh họa cách ứng dụng tách đường ghi và đường đọc:
+Example illustrating how an application separates write and read paths:
 
 ~~~sql
--- Gửi transaction ghi tới leader.
+-- Send write transaction to the leader.
 BEGIN;
 
 UPDATE customer_order
@@ -550,70 +550,69 @@ WHERE order_id = 501;
 
 COMMIT;
 
--- Truy vấn sau commit có thể được định tuyến tới leader,
--- hoặc tới follower sau khi follower đạt commit position cần thiết.
+-- Subsequent query may be routed to the leader,
+-- or to a follower once the follower reaches the required commit position.
 SELECT delivery_address
 FROM customer_order
 WHERE order_id = 501;
 ~~~
 
-Đoạn SQL không tự bảo đảm read-your-writes. Bộ định tuyến hoặc ứng dụng phải biết câu SELECT đang chạy trên node nào và có kiểm tra freshness/replication position nếu dùng follower.
+The SQL snippet alone does not guarantee read-your-writes. The router or application must know which node runs the `SELECT` and check freshness/replication position when using followers.
 
-## 16. Checklist thiết kế leader–follower
+## 16. Leader–Follower Design Checklist
 
-Trước khi triển khai, hãy trả lời:
+Before deploying, answer:
 
-1. Node nào là nguồn điều phối ghi?
-2. Log được sao chép ở mức physical hay logical?
-3. Acknowledgement được gửi sau receive, flush hay apply?
-4. Có bao nhiêu replica cần ACK cho một commit?
-5. Điều gì xảy ra nếu replica không phản hồi hoặc timeout?
-6. Độ trễ đọc tối đa mà từng loại truy vấn chấp nhận là bao nhiêu?
-7. Cách bảo đảm read-your-writes và monotonic reads là gì?
-8. Replica nào đủ điều kiện được promote?
-9. Cơ chế fencing nào ngăn leader cũ tiếp tục ghi?
-10. Ai hoặc giao thức nào có quyền bầu leader?
-11. RPO và RTO mục tiêu là bao nhiêu?
-12. Log retention có đủ cho thời gian replica gián đoạn không?
-13. Backup và point-in-time recovery được kiểm thử thế nào?
-14. DDL, schema migration và external side effect được phối hợp ra sao?
-15. Metrics, alert và failover drill nào chứng minh hệ thống hoạt động đúng?
+1. Which node coordinates writes?
+2. Are logs replicated physically or logically?
+3. Are acknowledgments sent after receive, flush, or apply?
+4. How many replicas must ACK a commit?
+5. What happens if a replica stops responding or times out?
+6. What is the maximum read lag tolerated per query class?
+7. How are read-your-writes and monotonic reads guaranteed?
+8. Which replicas are eligible for promotion?
+9. Which fencing mechanism stops an old leader from writing?
+10. Who or which protocol holds authority to elect a leader?
+11. What are the target RPO and RTO?
+12. Is log retention long enough for expected replica outages?
+13. How are backups and point-in-time recovery tested?
+14. How are DDL, schema migrations, and external side effects coordinated?
+15. Which metrics, alerts, and failover drills prove the system behaves correctly?
 
-Các câu trả lời phải nhất quán. Ví dụ, không thể vừa yêu cầu RPO bằng 0 cho mọi commit vừa cho phép leader ACK trước khi bất kỳ replica bền vững nào nhận log, rồi promote một follower bất kỳ khi failover.
+Answers must be consistent. For instance, one cannot demand RPO = 0 for all commits while letting the leader ACK before any durable replica receives the log and then promoting an arbitrary follower on failover.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common Misconceptions
 
-**“Có ba replica thì dữ liệu chắc chắn an toàn.”** Không. Các replica có thể cùng failure domain, cùng nhận một lệnh xóa nhầm hoặc chưa lưu bền vững commit mới nhất.
+**"Having three replicas means data is definitely safe."** No. Replicas might share a failure domain, receive the same accidental delete, or not yet durably persist the latest commit.
 
-**“Follower luôn có dữ liệu mới nhất.”** Không. Follower có thể đang nhận hoặc apply log và bị lag.
+**"Followers always have the latest data."** No. Followers may be receiving or applying logs and lag behind.
 
-**“Synchronous replication luôn có RPO bằng 0.”** Chỉ khi ACK, durability, lựa chọn replica và failover policy cùng bảo đảm không bỏ mất commit đã xác nhận.
+**"Synchronous replication always yields RPO = 0."** Only if ACKs, durability, replica selection, and failover policy jointly guarantee no acknowledged commit is dropped.
 
-**“Asynchronous replication chỉ ảnh hưởng truy vấn đọc.”** Không. Lag còn ảnh hưởng failover, khả năng phục hồi và dữ liệu có thể mất khi promote follower.
+**"Asynchronous replication affects only read queries."** No. Lag also impacts failover, recovery, and potential data loss when promoting a follower.
 
-**“Timeout chứng minh leader đã chết.”** Không. Node có thể bị partition hoặc pause nhưng vẫn hoạt động. Cần fencing/quorum/lease để tránh split-brain.
+**"A timeout proves the leader is dead."** No. The node may be partitioned or paused yet still running. Fencing/quorum/leases are required to prevent split-brain.
 
-**“Failover chỉ là đổi DNS.”** Không. Cần xác định replica hợp lệ, fence leader cũ, promote, cập nhật routing và xử lý node cũ khi nó quay lại.
+**"Failover is just changing DNS."** No. It requires identifying a valid replica, fencing the old leader, promoting, updating routing, and handling the old node upon return.
 
-**“Replica là backup.”** Không. Lệnh xóa hoặc dữ liệu hỏng logic có thể được replicate. Cần backup độc lập và kiểm tra restore.
+**"Replicas are backups."** No. Deletes or logical corruption replicate too. Independent backups and restore tests are required.
 
-**“Thêm follower sẽ tăng throughput ghi.”** Không. Trong single-leader, leader vẫn điều phối ghi; follower chủ yếu mở rộng đọc và khả năng phục hồi.
+**"Adding followers increases write throughput."** No. In single-leader replication, the leader still coordinates writes; followers mainly scale reads and resilience.
 
-**“Mọi replica có thể phục vụ mọi truy vấn đọc.”** Không. Cần xét lag, trạng thái health, schema, consistency và tải apply.
+**"Every replica can serve every read query."** No. Lag, health, schema, consistency, and apply load must be evaluated.
 
-**“Replication tự đồng bộ email hoặc thanh toán ngoài database.”** Không. Side effect bên ngoài cần giao thức riêng như transactional outbox, idempotency và retry.
+**"Replication automatically syncs emails or external payments outside the database."** No. External side effects require dedicated mechanisms like transactional outbox, idempotency, and retries.
 
-## 18. Kết nối với nền tảng hệ thống máy tính
+## 18. Connecting to Computer System Foundations
 
-Sao chép dữ liệu kết nối nhiều lớp của hệ thống:
+Data replication connects multiple system layers:
 
-- **Lưu trữ:** WAL, transaction log, flush và durability quyết định thời điểm một thay đổi được bảo vệ.
-- **Mạng:** bandwidth, latency, packet loss và partition ảnh hưởng tốc độ truyền log và khả năng đồng bộ.
-- **Hệ điều hành:** process health, scheduler, disk I/O và filesystem ảnh hưởng nhận/apply log.
-- **Đồng thời:** transaction order, commit record, snapshot và locking xác định dữ liệu nào được quan sát.
-- **Hệ phân tán:** leader election, quorum, lease, fencing và failure detector điều phối vai trò trong môi trường có lỗi.
-- **Độ tin cậy:** RPO, RTO, backup, restore và failover drill đo khả năng phục hồi thực tế.
-- **Bảo mật:** TLS, authentication, authorization và quản lý secret bảo vệ luồng dữ liệu giữa các node.
+- **Storage:** WAL, transaction logs, flushing, and durability determine when a change is protected.
+- **Networking:** bandwidth, latency, packet loss, and partitions affect log transfer speed and synchronization capability.
+- **Operating systems:** process health, scheduling, disk I/O, and filesystems impact log receiving and apply.
+- **Concurrency:** transaction ordering, commit records, snapshots, and locking determine what data is observed.
+- **Distributed systems:** leader election, quorums, leases, fencing, and failure detectors coordinate roles under failure.
+- **Reliability:** RPO, RTO, backups, restores, and failover drills measure actual recoverability.
+- **Security:** TLS, authentication, authorization, and secret management protect inter-node data streams.
 
-Khi đánh giá một hệ thống leader–follower, hãy theo dõi thay đổi từ lúc leader commit, qua các mốc receive/flush/apply của follower, tới thời điểm client đọc được dữ liệu và thời điểm một replica đủ điều kiện được promote. Chuỗi mốc này cho biết hệ thống đang đánh đổi latency, consistency, availability và durability như thế nào.
-
+When evaluating a leader–follower system, trace a change from leader commit through follower receive/flush/apply milestones to client read visibility and replica promotion eligibility. That chain of milestones reveals how the system trades off latency, consistency, availability, and durability.

@@ -1,28 +1,28 @@
-# Profile là gì và khi nào cần biến thể cấu hình build trong Maven?
+# What Is a Profile and When Are Build Configuration Variants Needed in Maven?
 
-## 1. Khái niệm Profile và mục đích
+## 1. Concept of a Profile and Its Purpose
 
-**Maven Build Profile** là một tập cấu hình có tên, được Maven kích hoạt theo yêu cầu hoặc theo điều kiện. Khi profile được kích hoạt, những cấu hình của nó được hợp nhất vào **effective POM**, từ đó ảnh hưởng cách Maven phân giải dependency, thực thi plugin, xử lý resource, biên dịch, kiểm thử hoặc đóng gói.
+A **Maven Build Profile** is a named set of configurations activated by Maven on demand or based on conditions. When a profile is activated, its configurations are merged into the **effective POM**, thereby affecting how Maven resolves dependencies, executes plugins, processes resources, compiles, tests, or packages.
 
-Một POM có thể chứa nhiều profile như **dev**, **prod**, **integration-tests** hoặc **quality**. Chúng không phải những dự án khác nhau: vẫn là cùng Maven project, nhưng **có biến thể cấu hình build**.
+A POM can contain multiple profiles such as **dev**, **prod**, **integration-tests**, or **quality**. They are not separate projects: it is still the same Maven project, but **with build configuration variants**.
 
-Ba khái niệm cần tách biệt:
+Three concepts need to be separated:
 
-- **Lifecycle/phase**: thứ tự công việc của Maven, chẳng hạn validate, compile, test, package, verify.
-- **Plugin goal**: hành động thực tế, ví dụ compiler:compile hoặc resources:resources.
-- **Profile**: lựa chọn cấu hình sẽ có hiệu lực khi chạy lifecycle/goals đó.
+- **Lifecycle/phase**: Maven's order of work, such as validate, compile, test, package, verify.
+- **Plugin goal**: the actual action, for example compiler:compile or resources:resources.
+- **Profile**: the selection of configuration that takes effect when running those lifecycles/goals.
 
-Ví dụ, profile **prod** có thể đặt một property phục vụ Maven Resources Plugin; nếu không có plugin hoặc resource nào dùng property, việc chọn profile này không tự thay đổi output. Profile **không tự có nghĩa triển khai lên production**. Deploy là một công việc riêng có pipeline, permissions và đích triển khai.
+For example, a **prod** profile might set a property for the Maven Resources Plugin; if no plugin or resource uses that property, selecting this profile does not automatically change the output. A profile **does not automatically mean deploying to production**. Deployment is a separate task with its own pipeline, permissions, and deployment targets.
 
-**Khi nào cần profile?** Khi cùng source/POM nền tảng phải tạo các kết quả build có khác biệt hợp lý và được kiểm soát: bật plugin check chỉ trong một job, sinh bộ tài nguyên khác, chọn generator phù hợp, thêm integration checks, hoặc xử lý khác biệt JDK/OS đáng kể.
+**When is a profile needed?** When the same base source/POM must produce reasonably distinct and controlled build outputs: enabling a check plugin only in a specific job, generating a different set of resources, choosing an appropriate generator, adding integration checks, or handling significant JDK/OS differences.
 
-**Khi nào không cần?** Nếu ứng dụng chỉ cần URL database, token, log level hoặc số worker khác nhau khi *chạy*, thường nên quản lý cấu hình runtime. Một artifact bất biến build một lần rồi deploy nhiều nơi thường dễ kiểm soát hơn việc tạo các JAR khác nhau chỉ để đổi endpoint.
+**When is it not needed?** If an application only needs a different database URL, token, log level, or worker count at *runtime*, it is usually better to manage runtime configuration. Building an immutable artifact once and deploying it to multiple places is generally easier to control than producing different JARs just to change an endpoint.
 
-## 2. Một Profile được khai báo như thế nào?
+## 2. How Is a Profile Declared?
 
-Trong **pom.xml**, profile nằm trong phần tử **<profiles>**. Mỗi **<profile>** có **<id>** làm tên nhận diện, có thể có **<activation>** và những phần cấu hình được phép.
+In **pom.xml**, profiles reside inside the **<profiles>** element. Each **<profile>** has an **<id>** as its identifier, and may contain **<activation>** and allowed configuration sections.
 
-Ví dụ (mảnh POM, cần đặt bên trong **<project>**):
+Example (a POM fragment, which must be placed inside **<project>**):
 
 ~~~xml
 <profiles>
@@ -41,63 +41,63 @@ Ví dụ (mảnh POM, cần đặt bên trong **<project>**):
 </profiles>
 ~~~
 
-Chọn một profile bằng tùy chọn Maven **-P**:
+Select a profile using the Maven **-P** option:
 
 ~~~bash
 mvn -Pdev clean package
 mvn -Pprod clean package
 ~~~
 
-Khi **dev** active, property **build.mode** được cung cấp với giá trị **development**. Khi **prod** active, giá trị là **production**. Cấu hình thực sự được sử dụng bởi các plugin trong quá trình build; một Java program không tự đọc được giá trị Maven property chỉ vì POM khai báo nó.
+When **dev** is active, the **build.mode** property is provided with the value **development**. When **prod** is active, the value is **production**. The configuration is actually used by plugins during the build process; a Java program cannot automatically read a Maven property value just because the POM declares it.
 
-Các thành phần thường có thể khai báo trong POM profile:
+Elements commonly declared in a POM profile:
 
-| Phần tử | Ý nghĩa khi profile active |
+| Element | Meaning when profile is active |
 | --- | --- |
-| **id** | Tên profile để chọn/quan sát |
-| **activation** | Điều kiện tự kích hoạt |
-| **properties** | Thêm hoặc ghi đè project properties |
-| **dependencies** | Bổ sung dependency khi cần |
-| **dependencyManagement** | Quản lý version/scope/exclusions cho dependency |
-| **build** | Điều chỉnh resources, plugins, executions và phần build hỗ trợ |
-| **repositories** | Bổ sung nguồn phân giải artifacts |
-| **pluginRepositories** | Bổ sung nguồn tải Maven plugins |
-| **reporting** | Thay đổi cấu hình reporting theo phạm vi model hỗ trợ |
+| **id** | Profile name for selection/observation |
+| **activation** | Condition for automatic activation |
+| **properties** | Add or override project properties |
+| **dependencies** | Add dependencies when needed |
+| **dependencyManagement** | Manage version/scope/exclusions for dependencies |
+| **build** | Adjust resources, plugins, executions, and supporting build sections |
+| **repositories** | Add artifact resolution sources |
+| **pluginRepositories** | Add Maven plugin download sources |
+| **reporting** | Modify reporting configuration within the supported model scope |
 
-**Không đặt tùy ý toàn bộ cấu trúc project bên trong profile.** Profiles hỗ trợ một tập con của POM; chẳng hạn cấu trúc module aggregation và tọa độ artifact không nên coi là những trường được đổi trực tiếp trong profile theo cách tùy tiện.
+**Do not arbitrarily place the entire project structure inside a profile.** Profiles support a subset of the POM; for example, module aggregation structure and artifact coordinates should not be treated as fields to be changed directly inside a profile arbitrarily.
 
-## 3. Ba nơi định nghĩa Profile
+## 3. Three Places to Define Profiles
 
 ### 3.1. Project POM: pom.xml
 
-Profile khai báo trực tiếp trong **pom.xml** được lưu cùng source trong version control. Đây là nơi phù hợp cho những khác biệt **có ý nghĩa về build** mà đồng đội và CI đều cần nhìn thấy.
+Profiles declared directly in **pom.xml** are stored with the source code in version control. This is the right place for **build-meaningful** differences that both teammates and CI need to see.
 
-Ví dụ:
-- Chọn cách resource filtering cho môi trường build cụ thể.
-- Bật test/plugin checks không cần trong local feedback loop.
-- Thêm goal để generate code khi có bộ generator/tool tương ứng.
+Examples:
+- Choosing resource filtering behavior for a specific build environment.
+- Enabling tests/plugin checks that are unnecessary in the local feedback loop.
+- Adding a goal to generate code when the corresponding generator/tool is available.
 
 ### 3.2. User settings: ~/.m2/settings.xml
 
-Profile của người dùng trong **settings.xml** có phạm vi và khả năng khác profile trong POM. Phù hợp nhất cho những thông tin phụ thuộc máy/người dùng, như **repository**, **pluginRepository**, và **properties** theo cách Maven settings cho phép.
+User profiles in **settings.xml** have a different scope and capability than POM profiles. They are best suited for machine/user-dependent information, such as **repository**, **pluginRepository**, and **properties** as permitted by Maven settings.
 
-**Settings profile không hỗ trợ tùy ý build/plugins hoặc dependencies như POM profile.** Các phần như servers, mirrors, proxies và credentials cũng có cấu trúc settings riêng, không biến chúng thành child elements của POM profile.
+**Settings profiles do not support arbitrary build/plugins or dependencies like POM profiles.** Sections such as servers, mirrors, proxies, and credentials also have their own settings structure; do not turn them into child elements of a POM profile.
 
 ### 3.3. Maven installation settings
 
-Global Maven settings thường ở thư mục **conf/settings.xml** của Maven distribution. Các profile ở đó có thể áp dụng theo chính sách hệ thống/CI. Chúng có thể khiến build khác giữa máy cá nhân và runner dù POM Git giống hệt.
+Global Maven settings are typically located in the **conf/settings.xml** directory of the Maven distribution. Profiles there may apply according to system/CI policy. They can cause builds to differ between a personal machine and a runner even if the Git POM is identical.
 
-| Nơi khai báo | Ưu điểm | Rủi ro |
+| Declaration location | Advantages | Risks |
 | --- | --- | --- |
-| **pom.xml** | Dễ chia sẻ, version-control, dễ review | Có thể khiến POM phức tạp |
-| **~/.m2/settings.xml** | Thích hợp cấu hình riêng của developer/CI | Build khác nhau giữa máy nếu không quản lý |
-| **Global settings** | Cấu hình theo máy/Maven installation | Dễ có trạng thái ngầm, khó tái hiện nếu thiếu tài liệu |
+| **pom.xml** | Easy to share, version-controlled, easy to review | Can make the POM complex |
+| **~/.m2/settings.xml** | Suitable for developer/CI-specific configuration | Builds differ across machines if unmanaged |
+| **Global settings** | Machine/Maven installation-level configuration | Prone to implicit state, hard to reproduce if undocumented |
 
-**Không lưu secret vào pom.xml hoặc filtered resource.** Repository credentials nên được quản lý bằng settings.xml/secret manager của CI, với quyền truy cập và cơ chế redaction phù hợp.
+**Do not store secrets in pom.xml or filtered resources.** Repository credentials should be managed via settings.xml or a CI secret manager, with appropriate access controls and redaction mechanisms.
 
-## 4. Các cách kích hoạt Profile
+## 4. Ways to Activate a Profile
 
-### 4.1. Kích hoạt tường minh bằng Maven -P
+### 4.1. Explicit activation using Maven -P
 
 ~~~bash
 mvn -Pdev test
@@ -105,9 +105,9 @@ mvn -Pprod clean package
 mvn -Pprod,quality verify
 ~~~
 
-**-P** nhận ID của profile; có thể chọn nhiều profile bằng danh sách dấu phẩy. Nếu kích hoạt nhiều profiles cùng ghi một property, Maven có quy tắc hợp nhất; đừng nghĩ chỉ cần viết profile nào cuối trong danh sách **-P** thì nó tự có ưu tiên cao hơn.
+**-P** takes profile IDs; multiple profiles can be selected using a comma-separated list. If multiple active profiles write to the same property, Maven follows merge rules; do not assume that placing a profile last in the **-P** list automatically gives it higher precedence.
 
-Với CI, dùng **-P** thường dễ audit hơn điều kiện máy tính ngầm. Hãy dùng **help:active-profiles** để xác minh profile thực sự được chọn; Maven version khác nhau có thể xử lý profile ID không tồn tại theo cách khác nhau.
+For CI, using **-P** is usually easier to audit than implicit machine conditions. Use **help:active-profiles** to verify which profiles are actually selected; different Maven versions may handle nonexistent profile IDs differently.
 
 ### 4.2. activeByDefault
 
@@ -123,11 +123,11 @@ Với CI, dùng **-P** thường dễ audit hơn điều kiện máy tính ngầ
 </profile>
 ~~~
 
-**activeByDefault** có nghĩa profile có thể active khi không có profile khác được kích hoạt trong **cùng POM** theo những cơ chế phù hợp. Khi một profile khác trong POM được kích hoạt, profile đang activeByDefault ở POM đó **bị vô hiệu**. Đây là điểm dễ bỏ sót khi sau này thêm một profile mới như **quality**.
+**activeByDefault** means the profile can be active when no other profile is activated in the **same POM** through the applicable mechanisms. When another profile in that POM is activated, the activeByDefault profile in that POM is **deactivated**. This is an easy point to overlook when adding a new profile such as **quality** later.
 
-Không nên dùng activeByDefault làm điều kiện bảo vệ duy nhất cho release production: nếu cấu hình ở nhiều profiles cùng POM phát triển phức tạp, rất dễ xảy ra trường hợp default mất tác dụng.
+Do not use activeByDefault as the sole safeguard for production releases: as configurations across multiple profiles in the same POM grow complex, the default can easily lose effect.
 
-### 4.3. Kích hoạt bằng property
+### 4.3. Property-based activation
 
 ~~~xml
 <profile>
@@ -144,15 +144,15 @@ Không nên dùng activeByDefault làm điều kiện bảo vệ duy nhất cho 
 </profile>
 ~~~
 
-Lệnh:
+The command:
 
 ~~~bash
 mvn -DrunQuality=true verify
 ~~~
 
-làm điều kiện activation khớp. Nhưng **quality.level=strict** chỉ là property; nếu muốn kiểm tra chất lượng thực tế thì cần plugin goal đọc property hoặc execution được profile kích hoạt.
+matches the activation condition. However, **quality.level=strict** is only a property; to actually run quality checks, a plugin goal must read the property or an execution must be activated by the profile.
 
-### 4.4. Kích hoạt theo JDK
+### 4.4. JDK-based activation
 
 ~~~xml
 <activation>
@@ -160,9 +160,9 @@ làm điều kiện activation khớp. Nhưng **quality.level=strict** chỉ là
 </activation>
 ~~~
 
-Điều kiện này dựa trên JDK dùng **để chạy Maven**, không đương nhiên là bytecode target. Đặt **maven.compiler.release** hoặc cấu hình Compiler Plugin/Toolchains thích hợp nếu yêu cầu artifact biên dịch cho một phiên bản Java cố định.
+This condition is based on the JDK used **to run Maven**, not necessarily the target bytecode. Set **maven.compiler.release** or configure the Compiler Plugin/Toolchains appropriately if artifacts must be compiled for a fixed Java version.
 
-### 4.5. Kích hoạt theo OS
+### 4.5. OS-based activation
 
 ~~~xml
 <activation>
@@ -172,9 +172,9 @@ làm điều kiện activation khớp. Nhưng **quality.level=strict** chỉ là
 </activation>
 ~~~
 
-Chỉ dùng khi công cụ thật sự cần path/tool chuyên biệt. Nếu không, output khác nhau giữa Windows laptop và Linux CI làm mất tính reproducible.
+Use this only when a tool genuinely needs OS-specific paths/tools. Otherwise, differing outputs between a Windows laptop and Linux CI undermine reproducibility.
 
-### 4.6. Kích hoạt theo file hiện diện
+### 4.6. File-presence activation
 
 ~~~xml
 <activation>
@@ -184,11 +184,11 @@ Chỉ dùng khi công cụ thật sự cần path/tool chuyên biệt. Nếu kh�
 </activation>
 ~~~
 
-Có thể dùng để lựa chọn tooling cục bộ, nhưng nếu file ngoài Git tồn tại ngẫu nhiên trên một máy, developer có thể nhận build khác CI mà không hay biết.
+This can be used to select local tooling, but if an untracked file happens to exist on one machine, a developer may get a different build from CI without realizing it.
 
-### 4.7. Kích hoạt qua settings.xml
+### 4.7. Activation via settings.xml
 
-Profile trong settings có thể được đưa vào danh sách **activeProfiles**:
+Profiles in settings can be listed under **activeProfiles**:
 
 ~~~xml
 <activeProfiles>
@@ -196,28 +196,28 @@ Profile trong settings có thể được đưa vào danh sách **activeProfiles
 </activeProfiles>
 ~~~
 
-Đây là **mảnh settings.xml** chứ không phải thành phần của pom.xml. Khi dùng cơ chế này, hãy kiểm tra profile được định nghĩa đúng nơi và settings đang được Maven sử dụng.
+This is a **settings.xml fragment**, not an element of pom.xml. When using this mechanism, verify that the profile is defined in the right place and that the settings file is actually being used by Maven.
 
-## 5. Những trường hợp biến thể build có giá trị thực tế
+## 5. Practical Cases Where Build Variants Add Value
 
-| Tình huống | Profile có thể làm gì? | Ranh giới |
+| Scenario | What can a profile do? | Boundary |
 | --- | --- | --- |
-| Demo và release cần metadata/resource khác nhau | Đặt property để filter một resource văn bản | Artifact khác nhau, cần phân biệt biến thể |
-| CI yêu cầu static checks bổ sung | Kích hoạt check plugin execution | Nếu check bắt buộc, nên bảo đảm CI không thể bỏ qua |
-| Chạy integration tests cần thêm service/container | Bật cấu hình plugin cho pha verify | Không dùng profile để thay thế unit tests |
-| Hệ điều hành cần công cụ riêng | Điều chỉnh plugin/tool phù hợp OS | Cần tránh phụ thuộc máy để build được |
-| Cần sinh Java từ schema ở một loại packaging | Bật generator và đăng ký source root | Source sinh phải sẵn trước compile |
-| Chỉ trong mạng công ty có private repository | Bật profile trong settings | Không cất token/password trong Git |
-| Build tài liệu/site tùy chọn | Thêm plugin report hoặc execution chuyên biệt | Không phải lý do tách riêng toàn bộ POM |
-| Một tham số runtime khác theo server | Thường **không cần** Maven profile | Ưu tiên environment/runtime config |
+| Demo and release need different metadata/resources | Set a property to filter a text resource | Artifacts differ, so variants must be distinguished |
+| CI requires additional static checks | Activate a check plugin execution | If checks are mandatory, ensure CI cannot skip them |
+| Running integration tests requires extra services/containers | Enable plugin configuration for the verify phase | Do not use profiles to replace unit tests |
+| OS requires specific tools | Adjust OS-appropriate plugins/tools | Avoid machine dependencies just to make the build work |
+| Need to generate Java from a schema for one packaging type | Enable generator and register source root | Generated sources must be ready before compile |
+| Only corporate network has a private repository | Enable profile in settings | Do not store tokens/passwords in Git |
+| Optional documentation/site build | Add report plugin or specialized execution | Not a reason to duplicate the entire POM |
+| A runtime parameter differs per server | Usually **no** Maven profile needed | Prefer environment/runtime config |
 
-Mỗi profile cần có **mục đích cụ thể** và **khác biệt được kiểm chứng**. Nếu dự án có mười profile nhưng không ai biết profile nào được dùng trong CI, thiết kế đó khó bảo trì hơn một POM có phần chung rõ ràng và vài profile đặc thù.
+Each profile should have a **specific purpose** and **verifiable differences**. If a project has ten profiles and nobody knows which ones CI uses, that design is harder to maintain than a POM with a clear common baseline and a few focused profiles.
 
-## 6. Ví dụ độc lập Java 17: build dev và prod từ cùng mã nguồn
+## 6. Standalone Java 17 Example: Building dev and prod from the Same Source Code
 
-Ví dụ này cho thấy profile **thay đổi dữ liệu được đóng gói**, bằng Maven Resources Plugin. Mã Java đọc resource đã lọc trong JAR. Với cấu hình thật, có thể chạy trên Maven 3.9+ và JDK 17+ sau khi các plugin/dependency có thể tải từ repository.
+This example demonstrates a profile **changing the packaged data** via the Maven Resources Plugin. Java code reads the filtered resource from the JAR. With a real setup, it can run on Maven 3.9+ and JDK 17+ once plugins/dependencies can be downloaded from a repository.
 
-### 6.1. Cấu trúc dự án
+### 6.1. Project Structure
 
 ~~~text
 profile-build-demo/
@@ -311,43 +311,43 @@ profile-build-demo/
 </project>
 ~~~
 
-**Đọc POM:**
+**Reading the POM:**
 
-1. **groupId:artifactId:version** của cả hai build vẫn là **com.example:profile-build-demo:1.0.0**.
-2. **maven.compiler.release=17** giữ việc biên dịch phù hợp Java 17, bất kể chọn dev/prod.
-3. **junit-jupiter** thuộc test scope, không trở thành dependency runtime của JAR thông thường.
-4. **build/resources** lọc file văn bản **build-info.properties**, không lọc tùy tiện file nhị phân.
-5. **dev** có activeByDefault, nên khi không chọn profile khác từ cùng POM trong ví dụ, property **build.mode=development**.
-6. **prod** kích hoạt bằng -Pprod và cung cấp **build.mode=production**, đồng thời tắt dev activeByDefault.
-7. Những plugin build chính được pin version để ví dụ ổn định hơn; JAR cuối không tự có manifest Main-Class.
+1. The **groupId:artifactId:version** of both builds remains **com.example:profile-build-demo:1.0.0**.
+2. **maven.compiler.release=17** keeps compilation targeting Java 17 regardless of whether dev or prod is selected.
+3. **junit-jupiter** is in test scope and does not become a runtime dependency of the regular JAR.
+4. **build/resources** filters the text file **build-info.properties** rather than arbitrarily filtering binary files.
+5. **dev** has activeByDefault, so when no other profile from the same POM is selected in the example, the property is **build.mode=development**.
+6. **prod** is activated with -Pprod and provides **build.mode=production**, while deactivating dev's activeByDefault.
+7. Core build plugins have pinned versions so the example is more stable; the final JAR does not automatically include a Main-Class manifest entry.
 
-### 6.3. Resource được filter
+### 6.3. Filtered Resource
 
-Tạo **src/main/resources/build-info.properties** với **đúng nội dung**:
+Create **src/main/resources/build-info.properties** with the **exact content**:
 
 ~~~properties
 mode=${build.mode}
 ~~~
 
-Trong Maven Resources Plugin, **filtering=true** thay placeholder có dạng **${...}** (thực chất là cú pháp Maven với ký hiệu dollar trước dấu ngoặc nhọn) bằng property tương ứng. Ở file thực tế vừa nêu, placeholder là **${build.mode}** và được thay bởi profile khi build.
+In the Maven Resources Plugin, **filtering=true** replaces placeholders of the form **${...}** (Maven syntax with a dollar sign before curly braces) with the corresponding property. In the actual file just shown, the placeholder is **${build.mode}** and is replaced by the profile during the build.
 
-Sau build dev, tài nguyên đầu ra dưới **target/classes/build-info.properties** là:
+After the dev build, the output resource under **target/classes/build-info.properties** is:
 
 ~~~properties
 mode=development
 ~~~
 
-Sau build prod:
+After the prod build:
 
 ~~~properties
 mode=production
 ~~~
 
-**Chỉ file nguồn là placeholder; file trong target/classes/JAR mới chứa giá trị đã lọc.** Nếu filtering chưa bật, placeholder sẽ còn nguyên. Đối với image hoặc file nhị phân, không nên bật filtering do có thể làm hỏng nội dung.
+**Only the source file keeps the placeholder; the file in target/classes/JAR contains the filtered value.** If filtering is not enabled, the placeholder remains untouched. For images or binary files, filtering should not be enabled as it can corrupt their contents.
 
-### 6.4. Java 17 đọc giá trị từ classpath
+### 6.4. Java 17 Reading the Value from the Classpath
 
-Tạo **src/main/java/com/example/profile/App.java**:
+Create **src/main/java/com/example/profile/App.java**:
 
 ~~~java
 package com.example.profile;
@@ -382,11 +382,11 @@ public final class App {
 }
 ~~~
 
-**Class.getResourceAsStream("/build-info.properties")** lấy dữ liệu từ gốc classpath. Code dùng Java chuẩn, không cần thư viện khác ở runtime. Properties.load(InputStream) dùng quy tắc encoding của Java Properties, nhưng ví dụ chỉ chứa ASCII nên không phát sinh khác biệt chữ tiếng Việt.
+**Class.getResourceAsStream("/build-info.properties")** loads data from the classpath root. The code uses standard Java and requires no external libraries at runtime. Properties.load(InputStream) uses Java Properties encoding rules, though the example only contains ASCII so no character encoding issues arise.
 
-### 6.5. Test JUnit cho hai biến thể
+### 6.5. JUnit Test for Both Variants
 
-Tạo **src/test/java/com/example/profile/AppTest.java**:
+Create **src/test/java/com/example/profile/AppTest.java**:
 
 ~~~java
 package com.example.profile;
@@ -408,11 +408,11 @@ class AppTest {
 }
 ~~~
 
-Test chấp nhận hai giá trị hợp lệ để dùng chung cho dev/prod. Nó không đảm bảo một release job đã chọn đúng prod; nhiệm vụ kiểm tra variant chính xác cần thêm assert/cổng kiểm tra ở CI, hoặc đọc effective POM và artifact.
+The test accepts both valid values so it can be shared between dev and prod. It does not guarantee that a release job actually selected prod; verifying the exact variant requires additional CI assertions/gates, or inspecting the effective POM and artifact.
 
-### 6.6. Build dev: không chỉ định -P
+### 6.6. Dev Build: Without Specifying -P
 
-Từ thư mục **profile-build-demo**:
+From the **profile-build-demo** directory:
 
 ~~~bash
 mvn -version
@@ -420,15 +420,15 @@ mvn clean package
 java -cp target/profile-build-demo-1.0.0.jar com.example.profile.App
 ~~~
 
-Khi dev activeByDefault theo POM ví dụ và không có activation xung đột, test pass và chương trình in stdout:
+When dev is activeByDefault as in the example POM and there are no conflicting activations, the test passes and the program prints to stdout:
 
 ~~~text
 Mode: development
 ~~~
 
-Chạy Maven trong thư mục đúng chứa pom.xml; nếu plugin/dependency chưa cache, cần repository có thể truy cập được.
+Run Maven in the directory containing pom.xml; if plugins/dependencies are not yet cached, an accessible repository is required.
 
-### 6.7. Build prod: chọn -Pprod
+### 6.7. Prod Build: Selecting -Pprod
 
 ~~~bash
 mvn -Pprod clean package
@@ -441,73 +441,73 @@ Stdout:
 Mode: production
 ~~~
 
-**-Pprod** chọn profile Maven; nó không tự deploy JAR. **clean** loại dữ liệu dev cũ khỏi target trước khi tạo artifact mới. Bản build mới có thể dùng **cùng tên file JAR** nhưng chứa **resource khác**, nên phải quản lý variant/metadata nếu đưa vào artifact repository.
+**-Pprod** selects the Maven profile; it does not automatically deploy the JAR. **clean** removes old dev data from target before creating the new artifact. The new build may use the **same JAR filename** while containing **different resources**, so variant/metadata must be managed if published to an artifact repository.
 
-Lệnh **java -cp ... com.example.profile.App** chạy được vì JAR có class App và resource. Ví dụ chưa thêm Main-Class vào manifest, nên không mặc định dùng **java -jar**.
+The command **java -cp ... com.example.profile.App** works because the JAR contains the App class and the resource. The example does not add Main-Class to the manifest, so **java -jar** is not used by default.
 
-### 6.8. Kiểm tra artifact thay vì suy đoán
+### 6.8. Inspecting the Artifact Instead of Guessing
 
 ~~~bash
 jar tf target/profile-build-demo-1.0.0.jar
 ~~~
 
-Trong danh sách phải có:
+The listing must include:
 
 ~~~text
 build-info.properties
 com/example/profile/App.class
 ~~~
 
-Kết quả **jar tf** còn có các entry META-INF và thư mục; hai dòng trên chỉ minh họa những mục cần hiện diện. Muốn xác nhận giá trị cụ thể, chạy App như trên hoặc đọc file resource bên trong archive bằng công cụ ZIP/JAR thích hợp.
+The **jar tf** output also includes META-INF entries and directories; those two lines simply illustrate the items that must be present. To confirm the specific value, run App as above or inspect the resource file inside the archive using an appropriate ZIP/JAR tool.
 
-**Kết luận của ví dụ:** profile thực sự thay dữ liệu trong artifact qua resource filtering. Điều này rất phù hợp để minh họa nguyên lý, nhưng không phải lúc nào cũng là cách tối ưu để chuyển môi trường runtime.
+**Example takeaway:** a profile actually changes data inside the artifact via resource filtering. This is great for illustrating the mechanism, though it is not always the optimal way to switch runtime environments.
 
-## 7. Quan sát profile nào đang active
+## 7. Observing Which Profiles Are Active
 
-Maven Help Plugin hỗ trợ các lệnh sau:
+The Maven Help Plugin provides the following commands:
 
 ~~~bash
 mvn help:active-profiles
 mvn -Pprod help:active-profiles
 ~~~
 
-Với POM ví dụ và không có profile khác ảnh hưởng:
+With the example POM and no other interfering profiles:
 
-- Lệnh đầu dự kiến hiển thị profile **dev** (source: pom).
-- Lệnh sau dự kiến hiển thị profile **prod** (source: pom).
+- The first command is expected to show profile **dev** (source: pom).
+- The second command is expected to show profile **prod** (source: pom).
 
-Đầu ra thật có thể có thêm thông tin từ settings hoặc module khác; không nên sao chép cứng log làm điều kiện kiểm tra.
+Actual output may include extra information from settings or other modules; do not hardcode log output as an assertion.
 
-Kiểm tra giá trị property:
+Inspect a property value:
 
 ~~~bash
 mvn help:evaluate -Dexpression=build.mode -q -DforceStdout
 mvn -Pprod help:evaluate -Dexpression=build.mode -q -DforceStdout
 ~~~
 
-Giá trị kỳ vọng **theo từng lệnh**:
+Expected values **for each command**:
 
 ~~~text
 development
 production
 ~~~
 
-Sinh effective POM để xem cấu hình cuối:
+Generate the effective POM to inspect the final configuration:
 
 ~~~bash
 mvn help:effective-pom -Doutput=effective-dev.xml
 mvn -Pprod help:effective-pom -Doutput=effective-prod.xml
 ~~~
 
-Đây là file **chẩn đoán được sinh ra**, không phải nguồn chính cần chỉnh sửa. Hãy tìm **build.mode**, resources filtering và plugin configuration; sau đó kiểm tra output thực tế trong **target/classes** hoặc JAR.
+These are **generated diagnostic files**, not primary sources to edit. Look for **build.mode**, resource filtering, and plugin configuration; then verify the actual output in **target/classes** or the JAR.
 
-Nếu dùng Maven nhiều module, phải biết lệnh đang xét project/module nào, vì mỗi module có POM và profile container riêng.
+In a multi-module Maven project, be sure which project/module the command is inspecting, as each module has its own POM and profile container.
 
-## 8. Profile và quyền ưu tiên khi nhiều profile active
+## 8. Profiles and Precedence When Multiple Profiles Are Active
 
-Profiles active sửa effective POM thông qua merge/override. Với **nhiều profiles active được khai báo trong cùng một POM**, profile khai báo **phía sau** có thể ưu tiên khi cùng ghi vào một trường đơn; danh sách hoặc plugin configurations có thể hợp nhất theo các quy tắc tương ứng.
+Active profiles modify the effective POM via merging/overriding. For **multiple active profiles declared in the same POM**, a profile declared **later** can take precedence when writing to the same single-valued field; lists or plugin configurations may merge according to their respective rules.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~xml
 <profiles>
@@ -526,29 +526,29 @@ Ví dụ minh họa:
 </profiles>
 ~~~
 
-Nếu cả first và second active trong cùng POM, **feature.level=strict** là giá trị từ profile khai báo sau trong ví dụ. **Không nên suy ra priority chỉ từ thứ tự nhập IDs trong -P**.
+If both first and second are active in the same POM, **feature.level=strict** is the value from the profile declared later in the example. **Do not infer priority solely from the order of IDs passed to -P.**
 
-Nếu dev và prod là **hai biến thể loại trừ nhau**, hãy thiết kế command CI để chỉ chọn một. Các profile độc lập khác như quality hoặc docs nên có cấu hình không ghi đè nhầm property dành riêng cho môi trường.
+If dev and prod are **mutually exclusive variants**, design CI commands to select only one. Other independent profiles like quality or docs should avoid accidentally overriding environment-specific properties.
 
-Maven user properties từ **-Dkey=value**, settings profiles và các giá trị hiệu lực khác cũng có thể ảnh hưởng đến kết quả. Khi có xung đột, đối chiếu **help:active-profiles**, **help:effective-pom**, kết quả build thật và đúng phiên bản Maven.
+Maven user properties from **-Dkey=value**, settings profiles, and other effective values can also affect the outcome. When conflicts occur, cross-check **help:active-profiles**, **help:effective-pom**, actual build results, and the exact Maven version.
 
-## 9. Lưu ý inheritance và multi-module
+## 9. Inheritance and Multi-Module Notes
 
-**Parent POM** và **profile** là hai cơ chế khác nhau:
+**Parent POMs** and **profiles** are two different mechanisms:
 
-- POM con chỉ rõ parent bằng **<parent>** để nhận các phần cấu hình có thể kế thừa.
-- Aggregator liệt kê **<modules>** để gom dự án trong reactor.
-- Profile chọn biến thể cấu hình khi dựng project model.
+- A child POM specifies its parent using **<parent>** to inherit inheritable configuration sections.
+- An aggregator lists **<modules>** to group projects in the reactor.
+- A profile selects a configuration variant when constructing the project model.
 
-**Định nghĩa profile không tự được kế thừa** vào POM con như một danh sách profiles. Maven xử lý profiles sớm; **chỉ hiệu ứng của những profile đã active ở parent** có thể đi vào cấu hình con thông qua cơ chế kế thừa.
+**Profile definitions are not automatically inherited** into child POMs as a list of profiles. Maven processes profiles early; **only the effects of profiles already active in the parent** can enter child configurations through standard inheritance.
 
-Không được kết luận rằng vì parent có profile tên **integration**, mọi child đều có một profile integration riêng có thể tự kích hoạt theo điều kiện ngầm giống hệt. Activation theo JDK, property, OS hoặc file thuộc profile container thích hợp; hãy kiểm tra active profiles và effective POM của **đúng module**.
+Do not conclude that because a parent has a profile named **integration**, every child has its own integration profile that implicitly activates under identical conditions. Activation by JDK, property, OS, or file belongs to the respective profile container; inspect active profiles and the effective POM of the **exact module**.
 
-Nếu nhiều modules cần cùng Java release, compiler version hoặc dependency version, những giá trị **mặc định bắt buộc** thường nên đặt ở parent POM / pluginManagement / dependencyManagement, không cần tạo profile cho mỗi module nếu không có biến thể thực sự.
+If multiple modules need the same Java release, compiler version, or dependency version, **mandatory default values** should generally be placed in the parent POM / pluginManagement / dependencyManagement rather than creating profiles per module without a real variant.
 
-## 10. Cấu hình repository bằng settings profile
+## 10. Configuring Repositories Using a Settings Profile
 
-Đối với môi trường công ty cần repository nội bộ, có thể dùng settings.xml như sau (mẫu định hướng, không phải repository hoạt động):
+For corporate environments requiring an internal repository, settings.xml can be configured as follows (illustrative template, not a live repository):
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -569,21 +569,21 @@ Nếu nhiều modules cần cùng Java release, compiler version hoặc dependen
 </settings>
 ~~~
 
-**example.invalid** là domain mẫu, không thể dùng như repository thực tế. Hãy thay endpoint bằng địa chỉ được đơn vị sở hữu cung cấp và cấu hình credentials trong settings/secret manager theo policy. Ví dụ này chỉ nêu cơ chế, không bảo đảm toàn bộ repository/mirror policies đã được đáp ứng.
+**example.invalid** is a placeholder domain and cannot be used as an actual repository. Replace the endpoint with the address provided by your organization and configure credentials in settings/secret manager according to policy. This example only illustrates the mechanism and does not guarantee all repository/mirror policies are satisfied.
 
-**Settings profile hỗ trợ subset hạn chế.** Không nên đặt một Java compiler plugin execution vào settings profile rồi coi như nó sẽ chạy. Cấu hình build/plugin phải được khai báo trong POM hoặc một cơ chế Maven được hỗ trợ phù hợp.
+**Settings profiles support a restricted subset.** Do not put a Java compiler plugin execution inside a settings profile expecting it to run. Build/plugin configurations must be declared in the POM or an appropriately supported Maven mechanism.
 
-## 11. Bẫy activeByDefault trong POM nhiều profiles
+## 11. The activeByDefault Trap in Multi-Profile POMs
 
-Khi ban đầu chỉ có dev và prod, dev activeByDefault có vẻ đơn giản. Nhưng sau đó thêm **quality** rồi chạy:
+When there are initially only dev and prod, dev as activeByDefault seems simple. Later, adding **quality** and running:
 
 ~~~bash
 mvn -Pquality package
 ~~~
 
-Nếu quality thuộc **cùng POM** với dev, profile dev activeByDefault bị tắt. Property **build.mode** có thể không còn được cung cấp, trừ khi có nguồn mặc định khác. File resource đang dùng **${build.mode}** có thể không được lọc như mong muốn.
+If quality belongs to the **same POM** as dev, dev's activeByDefault profile is disabled. The **build.mode** property may no longer be supplied unless another default source exists. Resource files using **${build.mode}** may fail to filter as expected.
 
-Một giải pháp tốt là đặt **fallback property ngoài profiles**:
+A good solution is to place a **fallback property outside profiles**:
 
 ~~~xml
 <properties>
@@ -599,94 +599,94 @@ Một giải pháp tốt là đặt **fallback property ngoài profiles**:
 </profiles>
 ~~~
 
-Với cách này, development là giá trị chung; **-Pprod** mới ghi đè. Một cách khác là buộc pipeline **luôn** chọn chính xác một profile môi trường và kiểm tra property thiếu bằng plugin/rule thích hợp.
+With this approach, development is the baseline value; **-Pprod** overrides it. Another approach is to require pipelines to **always** select an explicit environment profile and check for missing properties using an appropriate plugin/rule.
 
-Cần thiết kế **bộ profiles hoàn chỉnh** thay vì một tập từng phần rời rạc. Profile quality độc lập không nên vô tình vô hiệu cấu hình môi trường bắt buộc.
+Design a **complete set of profiles** rather than disjointed pieces. An independent quality profile should not accidentally disable required environment configurations.
 
-## 12. Phân biệt build-time config và runtime config
+## 12. Distinguishing Build-Time Config from Runtime Config
 
-Trong bài học, **build.mode** được filter vào JAR. Do đó dev và prod tạo **hai nội dung artifact khác nhau** mặc dù mã Java và tọa độ Maven giống nhau. Đây là khác biệt cần ghi nhận.
+In this lesson, **build.mode** is filtered into the JAR. Consequently, dev and prod produce **different artifact contents** despite having identical Java code and Maven coordinates. This is an important distinction to note.
 
-Nhiều hệ thống hiện đại muốn **build once, deploy many**:
+Many modern systems aim for **build once, deploy many**:
 
-- Maven tạo artifact đã kiểm thử, có checksum và metadata phát hành.
-- Pipeline deploy cùng artifact đến staging/production.
-- Application đọc URL/service credential, runtime toggles hoặc log configuration từ môi trường, secrets/config server hoặc deployment descriptor.
-- Không cần rebuild JAR chỉ để đổi database URL hoặc token.
+- Maven produces a tested artifact with checksums and release metadata.
+- The pipeline deploys the same artifact to staging/production.
+- The application reads service URLs/credentials, runtime toggles, or log configurations from the environment, a secrets/config server, or a deployment descriptor.
+- There is no need to rebuild the JAR just to change a database URL or token.
 
-Profile vẫn có ích cho **đúng những biến thể build cần thiết**, như bật generator cho một artifact subtype hoặc chạy checks chuyên biệt. Nhưng không nên lạm dụng profile để nhúng dữ liệu nhạy cảm hay thay thế configuration management của môi trường chạy.
+Profiles remain useful for **genuinely needed build variants**, such as enabling a generator for an artifact subtype or running specialized checks. However, profiles should not be misused to embed sensitive data or replace runtime configuration management.
 
-**Không đưa password/token/secret thật vào POM profile, resource filtering hoặc CI command line**; chúng có thể bị lưu trong Git, JAR, logs, artifact registry và build cache.
+**Do not put real passwords/tokens/secrets into POM profiles, resource filtering, or CI command lines**; they can end up stored in Git, JARs, logs, artifact registries, and build caches.
 
-## 13. Các lỗi thường gặp và cách khắc phục
+## 13. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Chạy **-Pprod** nhưng resource vẫn ghi dev | Profile không active, property bị override, output cũ | help:active-profiles, help:evaluate, clean package |
-| Plugin không chạy dù thấy trong profile | Profile không active hoặc goal/execution không được bind | Effective POM và log plugin |
-| Maven có profile trên máy A mà không có trên máy B | Profile nằm trong settings riêng hoặc parent khác | Xem settings, parent, active profiles |
-| Resource còn placeholder | Filtering chưa bật, property thiếu hoặc file không nằm trong resource root | build/resources, target/classes |
-| Binary resource bị hỏng | Filtering áp dụng cho file nhị phân | Filter text resource riêng, không filter ảnh/JAR |
-| Profile quality làm dev mất tác dụng | dev activeByDefault bị profile khác kích hoạt trong cùng POM | Dùng fallback property hoặc profile môi trường tường minh |
-| Artifact dev và prod lẫn nội dung | Đổi -P nhưng không clean, cached files | mvn clean package cho từng variant |
-| Test bị skip không chủ đích | Profile ghi đè plugin/test configuration | Kiểm tra Surefire/Failsafe report và effective POM |
-| CI build khác laptop | JDK/OS activation, settings, env properties khác | Cố định tool versions và log active profiles |
-| Profile có tên prod nhưng không deploy | -P chỉ đổi build model | Chạy deploy pipeline/goal độc lập đúng quyền |
-| Parent có profile nhưng child không có cùng definition | Profile definitions không được kế thừa như XML thường | Xem active parent effect, effective child model |
-| Secret bị lưu trong JAR | Filtering từ property chứa credential | Dùng runtime secrets, không đóng gói secret |
-| Cùng lúc bật dev và prod | Hai biến thể cạnh tranh | Chọn profile độc quyền, kiểm tra merge order |
-| Profile trong settings khai báo plugin nhưng không áp dụng | settings profile không cho phép build/plugins tùy ý | Đưa plugin config vào POM |
+| Running **-Pprod** still writes dev in resources | Profile not active, property overridden, stale output | help:active-profiles, help:evaluate, clean package |
+| Plugin does not run even though seen in profile | Profile not active or goal/execution unbound | Effective POM and plugin logs |
+| Maven has profile on machine A but not B | Profile is in local settings or different parent | Check settings, parent, active profiles |
+| Resource still contains placeholder | Filtering not enabled, missing property, or file outside resource root | build/resources, target/classes |
+| Binary resource corrupted | Filtering applied to binary files | Filter text resources separately; do not filter images/JARs |
+| Quality profile disables dev | dev activeByDefault deactivated by another profile in same POM | Use fallback property or explicit environment profile |
+| Dev and prod artifacts have mixed contents | Switched -P without clean, cached files | mvn clean package per variant |
+| Tests skipped unintentionally | Profile overrides plugin/test configuration | Check Surefire/Failsafe reports and effective POM |
+| CI build differs from laptop | Different JDK/OS activation, settings, env properties | Pin tool versions and log active profiles |
+| Profile named prod does not deploy | -P only changes the build model | Run separate deploy pipeline/goal with proper permissions |
+| Parent has profile but child lacks the same definition | Profile definitions are not inherited like plain XML | Inspect active parent effects and effective child model |
+| Secret stored inside JAR | Filtering from a property holding credentials | Use runtime secrets; do not package secrets |
+| Both dev and prod enabled simultaneously | Competing variants | Select mutually exclusive profiles; check merge order |
+| Profile in settings declares plugin but it does not apply | settings profiles do not allow arbitrary build/plugins | Move plugin config into the POM |
 
-Apache Maven khuyến nghị chú ý **clean** khi chuyển giữa các biến thể profile vì resources plugin và những tác vụ copy có thể dùng logic thời điểm sửa file; không nên để output của môi trường trước lọt vào artifact mới.
+Apache Maven recommends paying attention to **clean** when switching between profile variants because the resources plugin and copy tasks may rely on file modification timestamp logic; avoid letting outputs from a previous environment leak into a new artifact.
 
-## 14. Quy trình đưa profile vào dự án thật
+## 14. Process for Introducing Profiles into a Real Project
 
-1. Xác định **cái gì thật sự khác nhau ở build time**, không nhầm với runtime values.
-2. Đặt phần cấu hình chung ở POM nền hoặc parent; chỉ để khác biệt trong profiles.
-3. Đặt profiles vào đúng nơi: POM cho build behavior, settings cho repository/machine-specific settings.
-4. Đặt tên profile mô tả rõ ý nghĩa, không phụ thuộc vào thành viên cụ thể.
-5. Chọn activation minh bạch: **-P** trong CI/release, dùng ngầm theo JDK/OS/file khi thật sự cần.
-6. Tránh nhiều profiles cạnh tranh cùng key; đừng để quality vô tình tắt default của variant.
-7. Đưa giới hạn versions, compiler release, plugin versions chung vào cấu hình xác định.
-8. Dùng **help:active-profiles** và **help:effective-pom** để kiểm tra mô hình được chọn.
-9. Dùng **mvn clean verify** hoặc phase phù hợp cho từng variant và kiểm tra test counts.
-10. Kiểm tra file đầu ra trong **target/classes** và archive thật, không chỉ tin vào tên profile.
-11. Ghi nhận artifact variant/checksum khi nội dung JAR phụ thuộc profile.
-12. Tránh secrets và side effects không được kiểm soát.
-13. Tài liệu hóa lệnh chuẩn cho developer/CI để build lặp lại được.
-14. Khi cần một artifact chung để deploy nhiều nơi, ưu tiên cấu hình runtime hơn build profiles.
+1. Identify **what genuinely differs at build time**, without confusing it with runtime values.
+2. Put shared configuration in the base POM or parent; keep only differences inside profiles.
+3. Place profiles in the right location: POM for build behavior, settings for repository/machine-specific settings.
+4. Name profiles clearly to describe their meaning, not tied to specific team members.
+5. Choose transparent activation: **-P** in CI/releases, implicit JDK/OS/file activation only when truly needed.
+6. Avoid multiple profiles competing on the same key; do not let quality accidentally turn off a variant's default.
+7. Put version constraints, compiler release, and shared plugin versions in deterministic configuration.
+8. Use **help:active-profiles** and **help:effective-pom** to inspect the resolved model.
+9. Run **mvn clean verify** or the appropriate phase for each variant and inspect test counts.
+10. Verify output files in **target/classes** and the actual archive, rather than trusting the profile name alone.
+11. Record artifact variants/checksums when JAR contents depend on profiles.
+12. Avoid secrets and uncontrolled side effects.
+13. Document standard commands for developers/CI so builds remain reproducible.
+14. When a single shared artifact must be deployed across multiple environments, prefer runtime configuration over build profiles.
 
-## 15. Bài tập củng cố
+## 15. Reinforcement Exercises
 
-**Câu 1.** Một POM có dev activeByDefault và prod khai báo riêng. Khi chạy **mvn -Pprod package**, cả hai cùng active?
+**Question 1.** A POM has dev with activeByDefault and prod declared separately. When running **mvn -Pprod package**, are both active together?
 
-**Trả lời:** Không trong cơ chế default thông thường của cùng POM: profile dev activeByDefault bị tắt khi prod được kích hoạt.
+**Answer:** No, under normal default behavior in the same POM: dev's activeByDefault profile is disabled when prod is activated.
 
-**Câu 2.** Chạy **mvn -Pprod package** có tự deploy ứng dụng lên production server?
+**Question 2.** Does running **mvn -Pprod package** automatically deploy the application to the production server?
 
-**Trả lời:** Không. -P lựa chọn biến thể build; deploy là công việc khác.
+**Answer:** No. -P selects a build variant; deployment is a separate task.
 
-**Câu 3.** Một POM chỉ có property **build.mode** trong profile, Java code không đọc property và Maven không filter file. Chương trình có tự thay đổi kết quả không?
+**Question 3.** A POM only sets the **build.mode** property in a profile; Java code does not read the property and Maven does not filter any file. Will the program's output automatically change?
 
-**Trả lời:** Không. Property phải được plugin hoặc resource consumer phù hợp sử dụng.
+**Answer:** No. The property must be consumed by an appropriate plugin or resource consumer.
 
-**Câu 4.** Ứng dụng dùng một JAR nhưng URL database khác giữa test và prod. Có bắt buộc build hai JAR qua Maven profiles?
+**Question 4.** An application uses one JAR, but the database URL differs between test and prod. Is it mandatory to build two JARs via Maven profiles?
 
-**Trả lời:** Không. Thường nên truyền URL từ runtime configuration và sử dụng cùng artifact đã kiểm thử.
+**Answer:** No. Usually you should pass the URL via runtime configuration and use the same tested artifact.
 
-**Câu 5.** Profile được khai báo trong parent; child có tự nhận định nghĩa profile ấy?
+**Question 5.** A profile is declared in the parent; does the child automatically inherit that profile definition?
 
-**Trả lời:** Không. Maven không kế thừa profile definition như các POM elements thông thường; chỉ tác động của active profile ở parent có thể đi vào model child.
+**Answer:** No. Maven does not inherit profile definitions like normal POM elements; only the effects of an active profile in the parent can enter the child model.
 
-**Câu 6.** Tại sao build dev xong chạy prod mà không clean có thể sai?
+**Question 6.** Why can building dev and then running prod without clean produce wrong results?
 
-**Trả lời:** Output/resources còn sót hoặc logic copy/filter không tái xử lý như mong đợi. Clean build rồi kiểm tra artifact.
+**Answer:** Leftover outputs/resources or copy/filter timestamp logic may not reprocess as expected. Run a clean build and inspect the artifact.
 
-**Câu 7.** Khi chọn profile cần kiểm tra bằng lệnh nào?
+**Question 7.** Which commands should be used to verify when selecting a profile?
 
-**Trả lời:** **mvn help:active-profiles** xác nhận profiles hoạt động, **mvn help:effective-pom** kiểm tra model, **mvn help:evaluate -Dexpression=...** kiểm tra property, còn output thật xác nhận behavior.
+**Answer:** **mvn help:active-profiles** confirms active profiles, **mvn help:effective-pom** checks the model, **mvn help:evaluate -Dexpression=...** inspects properties, and actual outputs confirm behavior.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Maven — Introduction to Build Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html)
 - [Apache Maven — Building For Different Environments](https://maven.apache.org/guides/mini/guide-building-for-different-environments.html)

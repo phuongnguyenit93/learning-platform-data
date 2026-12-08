@@ -1,33 +1,33 @@
-# Truyền system property, biến môi trường và thư mục làm việc
+# Passing System Properties, Environment Variables, and Working Directory
 
-Khi Apache Ant chạy một chương trình Java, build file thường cần truyền cấu hình vào JVM, cung cấp biến môi trường và chọn thư mục mà chương trình xem là thư mục hiện hành. Ba việc này liên quan đến ba cơ chế khác nhau: Java system property, operating-system environment variable và working directory.
+When Apache Ant runs a Java program, the build file often needs to pass configuration into the JVM, supply environment variables, and select the directory the program treats as its current directory. These three tasks correspond to three distinct mechanisms: Java system properties, operating-system environment variables, and the working directory.
 
-Trong Ant, cách cấu hình phụ thuộc vào việc dùng task `<java>` để chạy lớp Java hay dùng `<exec>` để gọi lệnh `java` như một chương trình bên ngoài. Hiểu đúng ranh giới này giúp tránh trường hợp build file đã khai báo property nhưng ứng dụng không đọc được, hoặc đường dẫn tương đối trỏ đến sai nơi.
+In Ant, the configuration syntax depends on whether you use the `<java>` task to run a Java class or `<exec>` to invoke the `java` command as an external program. Understanding this boundary prevents cases where the build file declares a property but the application cannot read it, or where relative paths point to the wrong location.
 
-## 1. Phân biệt ba loại cấu hình
+## 1. Distinguishing the Three Configuration Types
 
-Trước khi viết task, hãy xác định giá trị cần truyền thuộc loại nào:
+Before writing the task, determine which type the value you need to pass belongs to:
 
-| Loại | Mục đích | Cách ứng dụng Java đọc |
+| Type | Purpose | How the Java Application Reads It |
 |---|---|---|
-| Ant property | Giá trị cấu hình được dùng trong build file, ví dụ `${app.profile}` | Không tự xuất hiện trong ứng dụng; phải chuyển tiếp rõ ràng |
-| Java system property | Cấu hình thuộc JVM, ví dụ `app.profile=development` | `System.getProperty("app.profile")` |
-| Environment variable | Cấu hình thuộc môi trường của tiến trình, ví dụ `APP_PROFILE` | `System.getenv("APP_PROFILE")` |
-| Working directory | Thư mục hiện hành của tiến trình, dùng để phân giải đường dẫn tương đối | `Path.of(".").toAbsolutePath()` hoặc `user.dir` để quan sát |
+| Ant property | Configuration value used within the build file, e.g., `${app.profile}` | Does not automatically appear in the application; must be forwarded explicitly |
+| Java system property | Configuration belonging to the JVM, e.g., `app.profile=development` | `System.getProperty("app.profile")` |
+| Environment variable | Configuration belonging to the process environment, e.g., `APP_PROFILE` | `System.getenv("APP_PROFILE")` |
+| Working directory | Current directory of the process, used to resolve relative paths | `Path.of(".").toAbsolutePath()` or `user.dir` for inspection |
 
-Ant property và Java system property có tên gọi gần giống nhau nhưng không phải cùng một kho dữ liệu. Ví dụ, khai báo:
+Ant properties and Java system properties share similar names, but they are not the same data store. For example, declaring:
 
 ```xml
 <property name="app.profile" value="development"/>
 ```
 
-chỉ giúp Ant thay thế `${app.profile}` trong build file. Ứng dụng Java không tự nhìn thấy property đó. Muốn ứng dụng đọc được bằng `System.getProperty`, phải truyền nó vào JVM bằng `<sysproperty>` hoặc tham số `-D`.
+only allows Ant to substitute `${app.profile}` inside the build file. The Java application does not automatically see that property. To make it readable via `System.getProperty`, it must be passed to the JVM with `<sysproperty>` or a `-D` argument.
 
-Tương tự, environment variable không tự trở thành Java system property. Ứng dụng phải đọc đúng API `System.getenv`. Working directory lại là trạng thái của tiến trình ở cấp hệ điều hành, không phải một loại property có thể thay thế tùy ý.
+Similarly, environment variables do not automatically become Java system properties. The application must call the `System.getenv` API. Meanwhile, the working directory is an OS-level process state, not a property type that can be substituted arbitrarily.
 
-## 2. Truyền Java system property bằng `<sysproperty>`
+## 2. Passing Java System Properties with `<sysproperty>`
 
-Khi dùng task `<java>`, phần tử lồng `<sysproperty>` truyền một cặp key/value vào JVM chạy chương trình. `key` là tên system property; `value` là giá trị được Ant thay thế từ build file.
+When using the `<java>` task, the nested `<sysproperty>` element passes a key/value pair to the JVM running the program. `key` is the system property name; `value` is the value substituted by Ant from the build file.
 
 ```xml
 <project name="run-with-system-properties" default="run">
@@ -50,7 +50,7 @@ Khi dùng task `<java>`, phần tử lồng `<sysproperty>` truyền một cặp
 </project>
 ```
 
-Trong ví dụ này, Ant thay `${app.profile}` và `${app.config}` trước khi khởi chạy chương trình. JVM con nhận được hai system property tương ứng. Ứng dụng đọc chúng như sau:
+In this example, Ant substitutes `${app.profile}` and `${app.config}` before launching the program. The child JVM receives the two corresponding system properties. The application reads them as follows:
 
 ```java
 public class Main {
@@ -64,17 +64,17 @@ public class Main {
 }
 ```
 
-Nếu property không được truyền vào JVM và cũng không có giá trị mặc định trong ứng dụng, `System.getProperty("app.profile")` trả về `null`. Có thể chỉ định giá trị mặc định ngay khi đọc:
+If the property is not passed to the JVM and no default is supplied in the application, `System.getProperty("app.profile")` returns `null`. You can specify a default value when reading:
 
 ```java
 String profile = System.getProperty("app.profile", "local");
 ```
 
-`fork="true"` tạo JVM riêng để chạy chương trình. Đây là lựa chọn phù hợp khi cần môi trường chạy tách biệt, truyền environment variable hoặc đặt working directory cho tiến trình Java. Task `<java>` mặc định chạy không fork; khi không fork, mã Java chạy trong JVM của Ant nên không có một tiến trình con riêng để cô lập cấu hình.
+`fork="true"` creates a separate JVM to run the program. This is the right choice when you need an isolated execution environment, need to pass environment variables, or need to set a working directory for the Java process. The `<java>` task runs non-forked by default; when not forked, Java code runs in Ant's JVM, so there is no separate child process to isolate configuration.
 
-### Truyền nhiều property
+### Passing Multiple Properties
 
-Có thể khai báo nhiều `<sysproperty>` trong cùng một task. Mỗi phần tử tương ứng với một cặp tên và giá trị:
+You can declare multiple `<sysproperty>` elements in the same task. Each element corresponds to one name-value pair:
 
 ```xml
 <java classname="com.example.Main" fork="true" failonerror="true">
@@ -84,11 +84,11 @@ Có thể khai báo nhiều `<sysproperty>` trong cùng một task. Mỗi phần
 </java>
 ```
 
-Các property này được truy cập riêng qua `System.getProperty`. Chúng không làm thay đổi các Ant property ban đầu và cũng không tự ghi ngược giá trị từ ứng dụng về build file.
+These properties are accessed individually via `System.getProperty`. They do not modify the original Ant properties, nor do they automatically write values back from the application to the build file.
 
-## 3. Truyền environment variable bằng `<env>`
+## 3. Passing Environment Variables with `<env>`
 
-Environment variable thuộc môi trường của tiến trình. Trong task `<java>` chạy forked JVM, dùng phần tử lồng `<env>` để đặt biến mà chương trình con sẽ nhận được.
+Environment variables belong to the process environment. Inside a `<java>` task running a forked JVM, use the nested `<env>` element to set variables that the child program will receive.
 
 ```xml
 <project name="run-with-environment" default="run">
@@ -110,28 +110,28 @@ Environment variable thuộc môi trường của tiến trình. Trong task `<ja
 </project>
 ```
 
-Ứng dụng Java đọc các biến này bằng `System.getenv`:
+The Java application reads these variables using `System.getenv`:
 
 ```java
 String profile = System.getenv("APP_PROFILE");
 String appHome = System.getenv("APP_HOME");
 ```
 
-Nếu biến không tồn tại trong môi trường tiến trình, `System.getenv("APP_PROFILE")` trả về `null`. Tên environment variable thường được viết hoa và phân tách từ bằng dấu gạch dưới, nhưng tên biến và cách phân biệt chữ hoa/chữ thường phụ thuộc hệ điều hành.
+If the variable does not exist in the process environment, `System.getenv("APP_PROFILE")` returns `null`. Environment variable names are conventionally uppercase with words separated by underscores, though variable naming and case sensitivity depend on the operating system.
 
-### Đọc environment variable có sẵn trên máy chạy Ant
+### Reading Existing Environment Variables on the Machine Running Ant
 
-Nếu build file cần đọc biến môi trường hiện có để tạo cấu hình, có thể nhập chúng thành Ant property bằng thuộc tính `environment` của task `<property>`:
+If the build file needs to read existing environment variables to construct configuration, you can import them as Ant properties using the `environment` attribute of the `<property>` task:
 
 ```xml
 <property environment="env"/>
 
 <target name="show-path">
-    <echo message="PATH của máy chạy Ant: ${env.PATH}"/>
+    <echo message="PATH on Ant host: ${env.PATH}"/>
 </target>
 ```
 
-Với prefix `env`, Ant tạo các property như `${env.PATH}` hoặc `${env.HOME}` từ môi trường hiện tại. Việc nhập này chỉ giúp build file đọc được giá trị. Nếu muốn chuyển một giá trị sang tiến trình Java con, vẫn phải khai báo `<env>` trong task:
+With the `env` prefix, Ant creates properties such as `${env.PATH}` or `${env.HOME}` from the current environment. This import only lets the build file read the values. If you want to forward a value to the child Java process, you still must declare `<env>` inside the task:
 
 ```xml
 <property environment="env"/>
@@ -141,13 +141,13 @@ Với prefix `env`, Ant tạo các property như `${env.PATH}` hoặc `${env.HOM
 </java>
 ```
 
-Không nhầm `<property environment="env"/>` với `<env .../>`: phần tử thứ nhất đọc môi trường của tiến trình Ant vào build property; phần tử thứ hai thiết lập môi trường cho tiến trình được task khởi chạy.
+Do not confuse `<property environment="env"/>` with `<env .../>`: the first reads the Ant process's environment into build properties; the second sets environment variables for the process launched by the task.
 
-## 4. Đặt working directory bằng `dir`
+## 4. Setting the Working Directory with `dir`
 
-Working directory là thư mục hiện hành của tiến trình. Khi ứng dụng mở một file bằng đường dẫn tương đối, đường dẫn đó được phân giải dựa trên working directory của tiến trình, không tự động dựa trên vị trí của file `build.xml`.
+The working directory is the current directory of the process. When an application opens a file using a relative path, that path is resolved relative to the process's working directory, not automatically relative to the location of `build.xml`.
 
-Với task `<java>`, đặt thuộc tính `dir` để chọn thư mục chạy cho JVM được fork:
+With the `<java>` task, set the `dir` attribute to choose the execution directory for the forked JVM:
 
 ```xml
 <project name="run-from-runtime-directory" default="run">
@@ -168,27 +168,27 @@ Với task `<java>`, đặt thuộc tính `dir` để chọn thư mục chạy c
 </project>
 ```
 
-Giả sử ứng dụng chạy đoạn mã:
+Suppose the application runs:
 
 ```java
 Path config = Path.of("config", "app.properties");
 System.out.println(config.toAbsolutePath());
 ```
 
-Với working directory là `${basedir}/runtime`, đường dẫn tương đối `config/app.properties` được hiểu là file bên dưới thư mục `runtime`. Nếu muốn tham chiếu file theo vị trí dự án, hãy truyền đường dẫn tuyệt đối bằng một property như `${basedir}` hoặc `${app.config}` thay vì phụ thuộc vào thư mục hiện hành.
+With the working directory set to `${basedir}/runtime`, the relative path `config/app.properties` is resolved as a file beneath the `runtime` directory. If you want to reference files relative to the project location, pass an absolute path using a property like `${basedir}` or `${app.config}` instead of relying on the current directory.
 
-### `dir` và `${basedir}` giải quyết hai việc khác nhau
+### `dir` and `${basedir}` Solve Two Different Problems
 
-- `${basedir}` là Ant property đại diện cho thư mục cơ sở của project build. Dùng nó để tạo đường dẫn ổn định tới file trong dự án.
-- `dir` trên task chạy tiến trình con đặt working directory của tiến trình đó. Nó ảnh hưởng đến cách tiến trình con phân giải đường dẫn tương đối.
+- `${basedir}` is an Ant property representing the project build's base directory. Use it to construct stable paths to files within the project.
+- `dir` on a child-process task sets the working directory of that process. It affects how the child process resolves relative paths.
 
-Ví dụ, dù task Java chạy từ thư mục `runtime`, Ant vẫn có thể dùng `${basedir}/config/app.properties` để tham chiếu file cấu hình tại thư mục gốc dự án. Đặt `dir` không thay đổi `basedir` của project Ant và cũng không đổi thư mục hiện hành của tiến trình Ant đang chạy build.
+For example, even if the Java task runs from the `runtime` directory, Ant can still use `${basedir}/config/app.properties` to reference a configuration file at the project root. Setting `dir` does not change the Ant project's `basedir`, nor does it change the current working directory of the Ant process running the build.
 
-`dir` có ý nghĩa khi task chạy forked process. Nếu `<java>` chạy không fork, mã ứng dụng dùng chung JVM với Ant và không thể có working directory riêng được thiết lập bởi task. Hãy dùng `fork="true"` nếu ứng dụng cần một thư mục làm việc độc lập.
+`dir` is meaningful when the task runs a forked process. If `<java>` runs non-forked, application code shares Ant's JVM and cannot have a separate working directory set by the task. Use `fork="true"` if the application needs an independent working directory.
 
-## 5. Kết hợp system property, environment variable và working directory
+## 5. Combining System Properties, Environment Variables, and Working Directory
 
-Trong thực tế, một ứng dụng có thể dùng system property để chọn profile, environment variable để xác định thư mục dữ liệu và working directory để đọc file tương đối. Có thể cấu hình cả ba trong một task:
+In practice, an application may use a system property to select a profile, an environment variable to identify a data directory, and the working directory to read relative files. All three can be configured in a single task:
 
 ```xml
 <project name="configured-java-application" default="run">
@@ -208,11 +208,11 @@ Trong thực tế, một ứng dụng có thể dùng system property để ch�
                 <pathelement location="${basedir}/lib/application.jar"/>
             </classpath>
 
-            <!-- Cấu hình thuộc JVM. -->
+            <!-- JVM configuration. -->
             <sysproperty key="app.profile" value="${app.profile}"/>
             <sysproperty key="app.config" value="${app.config}"/>
 
-            <!-- Cấu hình thuộc môi trường tiến trình. -->
+            <!-- Process environment configuration. -->
             <env key="APP_PROFILE" value="${app.profile}"/>
             <env key="APP_DATA_DIR" value="${runtime.dir}/data"/>
 
@@ -222,7 +222,7 @@ Trong thực tế, một ứng dụng có thể dùng system property để ch�
 </project>
 ```
 
-Trong ứng dụng:
+Inside the application:
 
 ```java
 String profileProperty = System.getProperty("app.profile");
@@ -235,11 +235,11 @@ Path relativeLog = Path.of("logs", "application.log");
 Path absoluteLog = relativeLog.toAbsolutePath();
 ```
 
-Ở ví dụ này, `app.profile` và `app.config` là system property; `APP_PROFILE` và `APP_DATA_DIR` là environment variable; còn `relativeLog` được phân giải từ working directory `${basedir}/runtime`. Việc truyền cùng một profile qua cả system property lẫn environment variable chỉ cần thiết nếu ứng dụng hoặc thư viện sử dụng cả hai cơ chế. Nếu ứng dụng chỉ đọc một loại, chỉ cấu hình loại đó để tránh có hai nguồn giá trị dễ lệch nhau.
+In this example, `app.profile` and `app.config` are system properties; `APP_PROFILE` and `APP_DATA_DIR` are environment variables; and `relativeLog` is resolved from the working directory `${basedir}/runtime`. Passing the same profile via both a system property and an environment variable is only necessary if the application or libraries use both mechanisms. If the application reads only one type, configure only that type to avoid two sources of truth that can drift apart.
 
-## 6. Khi gọi Java thông qua task `<exec>`
+## 6. When Invoking Java via the `<exec>` Task
 
-Task `<exec>` chạy một chương trình bên ngoài. Nếu executable là `java`, Ant không xử lý lệnh này như task `<java>`. Vì vậy, system property phải được truyền dưới dạng đối số JVM `-Dkey=value`, environment variable dùng phần tử `<env>`, còn working directory dùng thuộc tính `dir` của `<exec>`.
+The `<exec>` task runs an external program. If the executable is `java`, Ant does not treat the command like the `<java>` task. Therefore, system properties must be passed as `-Dkey=value` JVM arguments, environment variables use `<env>`, and the working directory uses the `dir` attribute of `<exec>`.
 
 ```xml
 <project name="execute-java-command" default="run">
@@ -252,7 +252,7 @@ Task `<exec>` chạy một chương trình bên ngoài. Nếu executable là `ja
         <exec executable="java"
               dir="${runtime.dir}"
               failonerror="true">
-            <!-- Các đối số JVM phải đứng trước tên class hoặc -jar. -->
+            <!-- JVM arguments must appear before the class name or -jar. -->
             <arg value="-Dapp.profile=${app.profile}"/>
             <arg value="-Dapp.config=${basedir}/config/app.properties"/>
             <arg value="-cp"/>
@@ -266,21 +266,21 @@ Task `<exec>` chạy một chương trình bên ngoài. Nếu executable là `ja
 </project>
 ```
 
-Nếu chạy file JAR, thứ tự lệnh tương ứng là `java -Dapp.profile=development -jar application.jar`. Các tùy chọn `-D` phải nằm trước `-jar` hoặc tên lớp chính; đặt chúng sau tên lớp sẽ biến chúng thành tham số của ứng dụng, không còn là tùy chọn JVM.
+When running a JAR file, the corresponding command order is `java -Dapp.profile=development -jar application.jar`. `-D` options must precede `-jar` or the main class name; placing them after the class name turns them into application arguments rather than JVM options.
 
-| Nhu cầu | Task `<java>` | Task `<exec>` gọi `java` |
+| Requirement | `<java>` Task | `<exec>` Task Invoking `java` |
 |---|---|---|
 | System property | `<sysproperty key="..." value="..."/>` | `<arg value="-Dkey=value"/>` |
 | Environment variable | `<env key="..." value="..."/>` | `<env key="..." value="..."/>` |
 | Working directory | `dir="..."` | `dir="..."` |
-| Tham số ứng dụng | `<arg value="..."/>` | `<arg value="..."/>` |
-| Báo build thất bại khi chương trình trả mã lỗi | `failonerror="true"` | `failonerror="true"` |
+| Application arguments | `<arg value="..."/>` | `<arg value="..."/>` |
+| Fail build when program returns error code | `failonerror="true"` | `failonerror="true"` |
 
-Hãy chọn `<java>` khi mục đích chính là chạy một Java class hoặc JAR và muốn Ant cung cấp cấu hình JVM trực tiếp. Dùng `<exec>` khi cần gọi một executable bên ngoài theo cách tổng quát, hoặc muốn mô tả đầy đủ command line như khi chạy từ terminal.
+Choose `<java>` when the main purpose is to run a Java class or JAR and you want Ant to provide JVM configuration directly. Use `<exec>` when you need to invoke an external executable in a general way or want to describe the full command line just as run from a terminal.
 
-## 7. Quan sát giá trị trong ứng dụng và chẩn đoán lỗi
+## 7. Observing Values in the Application and Troubleshooting
 
-Khi ứng dụng đọc sai cấu hình, hãy in riêng từng nguồn để biết giá trị được truyền tới đâu:
+When the application reads the wrong configuration, print each source separately to see how far the value was propagated:
 
 ```java
 System.out.println("app.profile property = "
@@ -291,32 +291,32 @@ System.out.println("user.dir = " + System.getProperty("user.dir"));
 System.out.println("current path = " + Path.of(".").toAbsolutePath());
 ```
 
-Một số lỗi thường gặp:
+Common mistakes:
 
-1. **Khai báo Ant property nhưng ứng dụng nhận `null`.** Ant property chỉ được dùng trong build file. Hãy truyền nó qua `<sysproperty>` hoặc `<env>` tùy API mà ứng dụng đọc.
-2. **Dùng `System.getProperty` để đọc environment variable.** Dùng `System.getenv("NAME")` cho biến môi trường; dùng `System.getProperty("name")` cho Java system property.
-3. **Đặt `<env>` nhưng không fork JVM.** Environment variable thuộc môi trường tiến trình. Hãy dùng `fork="true"` khi chạy bằng `<java>` và cần thiết lập môi trường cho tiến trình Java con.
-4. **Đặt `dir` nhưng đường dẫn vẫn không đổi.** Kiểm tra task có chạy fork hay không, và kiểm tra chính xác tiến trình nào đang thực hiện thao tác file. `dir` của task con không thay đổi thư mục hiện hành của Ant.
-5. **Dùng đường dẫn tương đối với giả định sai.** Đường dẫn tương đối được phân giải theo working directory của tiến trình. Dùng `${basedir}` hoặc property được tạo bằng `location` khi cần đường dẫn ổn định trong dự án.
-6. **Cố đổi working directory bằng `-Duser.dir`.** `user.dir` là system property thường phản ánh thư mục làm việc khi JVM khởi động; đặt giá trị này không phải cách đáng tin cậy để đổi working directory ở cấp hệ điều hành. Hãy dùng `dir` trên task tạo tiến trình.
-7. **Đặt `-D` sai vị trí khi dùng `<exec>`.** Các tùy chọn JVM phải đứng trước tên class hoặc `-jar`. Sau tên class, chúng được chuyển thành tham số ứng dụng.
-8. **Thư mục làm việc chưa tồn tại.** Thuộc tính `dir` chọn thư mục cho tiến trình; nó không thay thế bước tạo thư mục. Dùng `<mkdir>` trước khi chạy nếu build cần tạo thư mục đó.
+1. **Declaring an Ant property but the application receives `null`.** Ant properties are only used inside the build file. Forward them via `<sysproperty>` or `<env>` depending on which API the application calls.
+2. **Using `System.getProperty` to read an environment variable.** Use `System.getenv("NAME")` for environment variables; use `System.getProperty("name")` for Java system properties.
+3. **Setting `<env>` without forking the JVM.** Environment variables belong to the process environment. Use `fork="true"` when running with `<java>` and needing to configure the child Java process's environment.
+4. **Setting `dir` but paths still do not change.** Check whether the task is running forked, and verify which process is performing the file operation. A child task's `dir` does not change Ant's current directory.
+5. **Using relative paths with incorrect assumptions.** Relative paths are resolved against the process's working directory. Use `${basedir}` or a property created with `location` when you need stable paths within the project.
+6. **Trying to change the working directory via `-Duser.dir`.** `user.dir` is a system property that typically reflects the working directory when the JVM started; setting this value is not a reliable way to change the OS-level working directory. Use `dir` on the process-launching task.
+7. **Placing `-D` in the wrong position when using `<exec>`.** JVM options must appear before the class name or `-jar`. After the class name, they are passed as application arguments.
+8. **Working directory does not exist yet.** The `dir` attribute selects the directory for the process; it does not replace creating the directory. Use `<mkdir>` before running if the build needs to create that directory.
 
-## 8. Quy trình lựa chọn
+## 8. Selection Workflow
 
-Khi cấu hình một lần chạy Java, có thể đi theo trình tự sau:
+When configuring a Java execution, you can follow this sequence:
 
-1. Xác định ứng dụng đọc giá trị bằng `System.getProperty` hay `System.getenv`.
-2. Khai báo giá trị nguồn trong Ant property nếu cần tái sử dụng trong build file.
-3. Chọn `<java>` hoặc `<exec>` theo cách chạy chương trình; truyền system property bằng `<sysproperty>` hoặc `-D` tương ứng.
-4. Truyền environment variable bằng `<env>` nếu ứng dụng cần đọc từ môi trường tiến trình.
-5. Chọn working directory bằng `dir` khi ứng dụng dùng đường dẫn tương đối; dùng `${basedir}` hoặc `location` cho các file cần tham chiếu ổn định.
-6. Dùng `fork="true"` với `<java>` khi cần tiến trình JVM riêng, environment variable riêng hoặc working directory riêng.
-7. In các giá trị quan sát được từ ứng dụng trong lúc chẩn đoán để xác nhận từng cơ chế đã nhận đúng dữ liệu.
+1. Determine whether the application reads the value using `System.getProperty` or `System.getenv`.
+2. Declare the source value in an Ant property if it needs to be reused in the build file.
+3. Choose `<java>` or `<exec>` according to how the program is run; pass system properties via `<sysproperty>` or `-D` respectively.
+4. Pass environment variables with `<env>` if the application reads from the process environment.
+5. Set the working directory with `dir` when the application uses relative paths; use `${basedir}` or `location` for files requiring stable references.
+6. Use `fork="true"` with `<java>` when you need a separate JVM process, isolated environment variables, or a separate working directory.
+7. Print the observed values from the application during troubleshooting to confirm each mechanism received the right data.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Ant Manual — Java Task](https://ant.apache.org/manual/Tasks/java.html): thuộc tính `fork`, `dir`, phần tử `sysproperty`, `env`, `arg` và cách chạy Java class/JAR.
-- [Apache Ant Manual — Exec Task](https://ant.apache.org/manual/Tasks/exec.html): cách gọi chương trình ngoài, thiết lập working directory và environment variable.
-- [Apache Ant Manual — Properties](https://ant.apache.org/manual/properties.html): Ant property và cách nhập environment variable bằng thuộc tính `environment`.
-- [Java API — System](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html): `getProperty`, `getenv` và thông tin hệ thống của JVM.
+- [Apache Ant Manual — Java Task](https://ant.apache.org/manual/Tasks/java.html): `fork` and `dir` attributes, `sysproperty`, `env`, and `arg` elements, and running Java classes/JARs.
+- [Apache Ant Manual — Exec Task](https://ant.apache.org/manual/Tasks/exec.html): invoking external programs, setting the working directory, and environment variables.
+- [Apache Ant Manual — Properties](https://ant.apache.org/manual/properties.html): Ant properties and importing environment variables using the `environment` attribute.
+- [Java API — System](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html): `getProperty`, `getenv`, and JVM system information.

@@ -1,162 +1,162 @@
-# Đánh giá lỗ hổng image và quy trình xử lý bản vá
+# Container Image Vulnerability Assessment and Patching Workflow
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong mô-đun **CLOUD_PROVIDERS_ALIBABA**, người học triển khai ứng dụng trên Alibaba Cloud thông qua RAM, VPC, ECS, ACR, ACK, OSS, cơ sở dữ liệu và các dịch vụ quan sát. Ở chương **Bảo vệ hạ tầng và ứng dụng**, một rủi ro quan trọng là **container image chứa phần mềm dễ bị khai thác** hoặc bí mật, cấu hình thiếu an toàn và mã độc, ngay cả khi ứng dụng chạy bình thường.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners deploy applications on Alibaba Cloud using RAM, VPC, ECS, ACR, ACK, OSS, databases, and observability services. In the **Infrastructure and Application Protection** chapter, a key risk is **container images containing exploitable software**, secrets, insecure configurations, or malware, even when the application appears to run normally.
 
-Ví dụ xuyên suốt: một dịch vụ `orders-api` viết bằng Java/Spring Boot được đóng gói thành OCI image, đẩy lên **Alibaba Cloud Container Registry (ACR)** rồi chạy trên **Container Service for Kubernetes (ACK)**. Image có thể chứa JDK/JRE, thư viện hệ điều hành, các dependency Maven và mã của ứng dụng. Nếu phát hiện CVE trong một thư viện nền tảng, **sửa mã nguồn Java thôi chưa đủ**; cần biết CVE nằm ở lớp nào, có ảnh hưởng tới dịch vụ thật không, làm sao tạo image mới, và có thể chứng minh các Pod đang chạy đúng bản đã sửa hay không.
+Running example: an `orders-api` service written in Java/Spring Boot is packaged as an OCI image, pushed to **Alibaba Cloud Container Registry (ACR)**, and run on **Container Service for Kubernetes (ACK)**. The image may include a JDK/JRE, OS libraries, Maven dependencies, and application code. If a CVE is discovered in an underlying library, **fixing Java source code alone is not enough**; you must know which layer contains the CVE, whether it affects the live service, how to build a clean new image, and how to prove Pods are running the patched version.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Hiểu các lớp tạo nên image, khác biệt giữa **lỗ hổng đã biết (CVE)**, cấu hình sai, secret bị lộ và hành vi độc hại.
-- Lập danh mục image theo **digest**, liên kết image trong registry với workload thực tế trên ACK và chủ sở hữu dịch vụ.
-- Quét image qua **ACR Enterprise Edition**, **Security Center** hoặc công cụ CI phù hợp, biết điều kiện edition/region và giới hạn từng kiểu quét.
-- Đánh giá phát hiện bằng **severity, khả năng khai thác, mức phơi bày, phạm vi ảnh hưởng và tính sẵn có của bản vá**, thay vì đếm CVE đơn thuần.
-- Thực hiện vòng đời **phát hiện → ưu tiên → khắc phục trong nguồn build → rebuild → scan lại → ký → triển khai → xác minh runtime → theo dõi**.
-- Thiết kế chính sách chặn image chưa đạt chuẩn trong pipeline/admission, quản lý ngoại lệ có thời hạn và xử lý bản vá khẩn cấp.
-- Vận hành quy trình có bằng chứng audit, không làm lộ credentials, không tự ý sửa container đang chạy và không phát hành image mới chỉ vì quét một lần thấy ít CVE.
+- Understand the layers composing an image and distinguish **known vulnerabilities (CVEs)**, misconfigurations, leaked secrets, and malicious behavior.
+- Maintain an image inventory by **digest**, linking registry images to live ACK workloads and service owners.
+- Scan images via **ACR Enterprise Edition**, **Security Center**, or suitable CI tools, understanding edition/region prerequisites and each scanner's limits.
+- Triage findings by **severity, exploitability, exposure, blast radius, and patch availability**, rather than counting CVEs blindly.
+- Execute the full lifecycle: **detect → prioritize → fix in build source → rebuild → rescan → sign → deploy → verify runtime → monitor**.
+- Design gates blocking non-compliant images in pipelines/admission, manage time-bound exceptions, and handle emergency patches.
+- Operate an auditable process without leaking credentials, manually patching running containers, or shipping new images merely because a single scan showed few CVEs.
 
-**Phạm vi:** kiến trúc dùng Alibaba Cloud ACR/ACK/Security Center và ví dụ Java 21. Những tính năng ACR/Security Center tùy thuộc edition, region, cấu hình và quyền; mọi ví dụ về CLI, SLA và chính sách là **mẫu học tập**, không phải chính sách bắt buộc của Alibaba Cloud.
+**Scope:** architecture uses Alibaba Cloud ACR/ACK/Security Center and Java 21 examples. ACR/Security Center capabilities depend on edition, region, configuration, and permissions; all CLI, SLA, and policy examples are **learning templates**, not mandatory Alibaba Cloud policies.
 
-## 2. Những gì thật sự nằm trong container image
+## 2. What Actually Lives Inside a Container Image
 
-Một OCI/container image thường gồm các **layer bất biến**, manifest, metadata và tham chiếu tới base image. Khi chạy Pod, container runtime tạo một writable layer bên trên image, nhưng layer đó **không** làm thay đổi image gốc được lưu trong ACR.
+An OCI/container image typically consists of **immutable layers**, a manifest, metadata, and a reference to a base image. When a Pod runs, the container runtime adds a writable layer on top of the image, but that layer **does not** modify the underlying image stored in ACR.
 
 ```mermaid
 flowchart TB
-    S["Mã nguồn Java + pom.xml<br/>Dockerfile + build config"] --> B["Build CI/CD"]
+    S["Java source + pom.xml<br/>Dockerfile + build config"] --> B["CI/CD Build"]
     O["Base image JRE + OS packages"] --> B
-    B --> I["OCI image theo digest sha256:..."]
+    B --> I["OCI image by digest sha256:..."]
     I --> A["ACR Enterprise registry"]
-    A --> SC["Quét CVE / secrets / baseline / malware"]
-    SC --> G{"Đạt policy?"}
-    G -->|Không| F["Ticket, triage, patch và rebuild"]
+    A --> SC["Scan CVE / secrets / baseline / malware"]
+    SC --> G{"Meets policy?"}
+    G -->|No| F["Ticket, triage, patch, and rebuild"]
     F --> B
-    G -->|Có| K["Ký và phát hành image digest"]
+    G -->|Yes| K["Sign and release image digest"]
     K --> D["ACK admission + Deployment"]
     D --> P["Pod / container runtime"]
-    P --> R["Giám sát và quét liên tục<br/>khi CVE mới được công bố"]
+    P --> R["Monitor and rescan continuously<br/>as new CVEs are published"]
 ```
 
-### 2.1. Các lớp rủi ro
+### 2.1. Risk Layers
 
-| Thành phần | Ví dụ | Cách khắc phục thường gặp |
+| Component | Examples | Common Remediation |
 | --- | --- | --- |
-| **Base image/OS packages** | `glibc`, `openssl`, `zlib`, distro package, JRE native libraries | Chọn base image được duy trì, cập nhật tag/digest và rebuild; kiểm tra bản vá backport của distro. |
-| **JVM và Java runtime** | JRE/JDK lỗi thời hoặc có security fix mới | Nâng JDK patch version được hỗ trợ, cập nhật runtime image. |
-| **Dependencies của ứng dụng** | `spring-web`, `jackson-databind`, thư viện transitive Maven/Gradle | Sửa BOM/dependency version, loại thư viện không cần, build lại artifact. |
-| **Binaries và thư viện bên thứ ba** | CLI thêm vào image, thư viện native, agent giám sát | Nâng phiên bản hoặc loại bỏ, xác minh nguồn cung cấp và chữ ký. |
-| **Dockerfile/build instruction** | `USER` thiếu, `COPY` quá rộng, secret trong `ARG`/`ENV`, file nhạy cảm | Sửa Dockerfile và build context, dùng BuildKit secrets, rebuild và kiểm tra layers. |
-| **Malware hoặc file nhạy cảm** | Webshell, khóa riêng, token, `.env` được đưa vào layer | Cách ly artifact, điều tra sự cố, thu hồi/rotate secret, làm sạch nguồn và rebuild. |
-| **Cấu hình runtime/cluster** | Pod đặc quyền, hostPath, egress mở, RAM role quá rộng | Sửa manifest, Pod Security Admission/RBAC/NetworkPolicy; **quét image không thay thế kiểm tra runtime**. |
+| **Base image / OS packages** | `glibc`, `openssl`, `zlib`, distro packages, JRE native libraries | Choose a maintained base image, update tag/digest and rebuild; check distro backported patches. |
+| **JVM and Java runtime** | Outdated JRE/JDK or missing security fixes | Upgrade to a supported JDK patch version and update the runtime image. |
+| **Application dependencies** | `spring-web`, `jackson-databind`, transitive Maven/Gradle libraries | Update BOM/dependency versions, remove unused libraries, rebuild the artifact. |
+| **Third-party binaries and libraries** | Extra CLIs baked into the image, native libs, monitoring agents | Upgrade or remove them; verify vendor provenance and signatures. |
+| **Dockerfile / build instructions** | Missing `USER`, overly broad `COPY`, secrets in `ARG`/`ENV`, sensitive files | Fix Dockerfile and build context, use BuildKit secrets, rebuild and inspect layers. |
+| **Malware or sensitive files** | Webshells, private keys, tokens, `.env` baked into layers | Quarantine artifact, investigate incident, revoke/rotate secrets, clean source and rebuild. |
+| **Runtime / cluster config** | Privileged Pods, hostPath, open egress, overly broad RAM roles | Fix manifests, Pod Security Admission/RBAC/NetworkPolicy; **image scanning does not replace runtime checks**. |
 
-**Đừng nhầm "image scan PASS" với "hệ thống đã an toàn".** Scanner có thể không phát hiện zero-day, lỗi logic nghiệp vụ hoặc một dependency tải động sau lúc container khởi động. Ngược lại một kết quả `HIGH` có thể cần kiểm tra phạm vi sử dụng, bản vá của nhà phân phối và mức phơi bày trước khi quyết định thứ tự xử lý.
+**Do not confuse "image scan PASS" with "the system is secure."** Scanners may miss zero-days, business-logic flaws, or dependencies dynamically loaded at startup. Conversely, a `HIGH` finding may warrant checking actual usage, distro backports, and exposure before setting remediation priority.
 
-### 2.2. Tag và digest không giống nhau
+### 2.2. Tags and Digests Are Not the Same
 
-- `registry.example.invalid/team/orders-api:1.4.2` là **tag**; có thể bị ghi đè nếu không có immutable tag policy.
-- `registry.example.invalid/team/orders-api@sha256:<digest>` xác định nội dung manifest image (thực tế còn phụ thuộc nền tảng/manifest list và architecture).
-- Hai tag khác nhau có thể trỏ tới cùng một digest; cùng một tag theo thời gian có thể trỏ sang digest khác.
-- Kết quả quét, bản kê thành phần (SBOM), chữ ký, kết quả test và bằng chứng phát hành nên gắn vào **digest cụ thể** để tránh rủi ro tag thay đổi sau khi duyệt.
+- `registry.example.invalid/team/orders-api:1.4.2` is a **tag**; it can be overwritten unless an immutable tag policy is enforced.
+- `registry.example.invalid/team/orders-api@sha256:<digest>` identifies the exact image manifest content (in practice, also accounting for multi-platform manifest lists and architecture).
+- Two different tags can point to the same digest; the same tag can point to different digests over time.
+- Scan results, Software Bills of Materials (SBOMs), signatures, test results, and release evidence should be bound to a **specific digest** to avoid tag mutation after approval.
 
-Không lấy tên tag `latest` hoặc số phiên bản Java trong Dockerfile làm bằng chứng rằng Pod đã chạy bản an toàn. Cần kiểm tra **imageID/digest của container đang chạy**.
+Never use the `latest` tag or the Java version string in a Dockerfile as proof that running Pods are patched. Always inspect the **`imageID`/digest of running containers**.
 
-## 3. Tổng quan công cụ trên Alibaba Cloud
+## 3. Overview of Tools on Alibaba Cloud
 
-### 3.1. ACR Enterprise Edition: quét ngay tại registry
+### 3.1. ACR Enterprise Edition: Scanning at the Registry
 
-Trong **Container Registry Enterprise Edition**, vào **Instances → chọn instance → Security and Trust → Image Scanning** hoặc repository → Image Version → Security Scan (tên menu tùy giao diện). Tài liệu ACR công bố hai loại scan engine:
+In **Container Registry Enterprise Edition**, navigate to **Instances → select instance → Security and Trust → Image Scanning** or repository → Image Version → Security Scan (menu labels vary by UI). ACR documentation describes two scan engines:
 
-| ACR scan engine | Phạm vi chính | Lưu ý |
+| ACR Scan Engine | Primary Scope | Notes |
 | --- | --- | --- |
-| **Trivy Scan Engine** | Lỗ hổng OS packages và application dependencies | Cơ sở dữ liệu lỗ hổng được cập nhật; không hỗ trợ tính năng **Fix** cho system vulnerability trong ACR. |
-| **Security Center Scan Engine** | System/application vulnerabilities, baseline risks, malicious samples | Có hướng dẫn và tính năng **Fix** với các system vulnerabilities được hỗ trợ; cần kích hoạt/quyền dịch vụ liên quan. |
+| **Trivy Scan Engine** | OS package and application dependency vulnerabilities | Regularly updated vulnerability database; does not support the **Fix** feature for system vulnerabilities in ACR. |
+| **Security Center Scan Engine** | System/application vulnerabilities, baseline risks, malicious samples | Provides fix guidance and the **Fix** feature for supported system vulnerabilities; requires enabling related service authorizations. |
 
-ACR có **scan rule** khi push, quét thủ công và tích hợp delivery chain để chặn artifacts không đạt chính sách. **Không mặc định mọi registry hoặc mọi image đều được quét tự động**: phải kiểm tra đã bật rule/policy, edition, scan quota và trạng thái task. Tài liệu ACR có giới hạn đáng chú ý: Trivy engine có thể thất bại nếu **một layer vượt 3 GiB**; khi đó dùng engine khác hoặc giảm kích thước layer.
+ACR provides **scan rules** on push, manual scans, and delivery chain integration to block artifacts that fail policy. **Do not assume every registry or image is scanned automatically**: verify enabled rules/policies, edition, scan quotas, and task status. ACR documentation notes an important limitation: the Trivy engine can fail if **a single layer exceeds 3 GiB**; in that case, use the other engine or reduce layer size.
 
-Sau scan, xem `CVE number`, severity, package, installed version, fixed version (nếu có), layer/location và trạng thái. Một bản quét cũ có thể đã mất giá trị khi có CVE mới; cần quét lại theo lịch và sau thay đổi digest.
+After scanning, inspect `CVE number`, severity, package, installed version, fixed version (if any), layer/location, and status. An old scan may become stale as new CVEs are disclosed; rescan on a schedule and whenever the digest changes.
 
-### 3.2. Security Center: nhiều loại rủi ro và ảnh hưởng tới runtime
+### 3.2. Security Center: Broad Risk Categories and Runtime Context
 
-**Security Center → Protection Configuration → Container Protection → Container Image Scan** giúp quản lý scan/rủi ro image. Theo tài liệu năm 2026, các nhóm bao gồm:
+**Security Center → Protection Configuration → Container Protection → Container Image Scan** manages image scanning and risks. Per 2026 documentation, categories include:
 
-1. **System Vulnerability**: OS/library lỗ hổng; một số trường hợp có quick fix.
-2. **Application Vulnerability**: phụ thuộc/middleware ứng dụng; thường cần thay đổi version/config và rebuild.
-3. **Image Baseline Check**: Dockerfile hoặc cài đặt bảo mật không đáp ứng baseline.
-4. **Malicious Image Sample**: mã/file độc hại; cần điều tra nguồn gốc trước khi sử dụng.
-5. **Sensitive Image File**: cấu hình hoặc file chứa credential/khóa riêng/thông tin nhạy cảm.
-6. **Image Build Command Risks**: lệnh build có nguy cơ, ví dụ không khai báo `USER` hoặc đưa secret vào `ENV`.
+1. **System Vulnerability**: OS/library vulnerabilities; some have quick fixes.
+2. **Application Vulnerability**: application dependencies/middleware; typically requires version/config updates and rebuilding.
+3. **Image Baseline Check**: Dockerfile or security settings failing baseline rules.
+4. **Malicious Image Sample**: malicious code/files; investigate origin before any use.
+5. **Sensitive Image File**: configurations or files containing credentials, private keys, or sensitive data.
+6. **Image Build Command Risks**: risky build commands, such as omitting `USER` or placing secrets in `ENV`.
 
-**Điều kiện cấp phép quan trọng:** image scan là add-on của Security Center; bản tài liệu hiện hành nêu các edition có thể mua tính năng này gồm **Advanced, Enterprise, Ultimate và Value-added Plan**. Security Center có thể đồng bộ thông tin repository của **ACR Enterprise** và **Personal**, nhưng **scan image ACR thông qua tính năng này chỉ hỗ trợ ACR Enterprise Edition**. Đừng đồng nhất việc “thấy repository trên giao diện” với “được phép scan”.
+**Critical licensing prerequisite:** container image scanning is a Security Center add-on; current documentation lists eligible editions for purchase as **Advanced, Enterprise, Ultimate, and Value-added Plan**. Security Center can synchronize repository metadata from both **ACR Enterprise** and **Personal**, but **scanning ACR images via this feature only supports ACR Enterprise Edition**. Never equate "seeing the repository in the UI" with "authorized to scan."
 
-Chi phí/quota theo loại dịch vụ và billing mode; không dùng mặc định một mức giá cố định. Trước khi bật scan rộng cho hàng nghìn digests, kiểm tra quota, region, thời hạn và bảng giá hiện tại.
+Costs and quotas depend on service tier and billing mode; do not assume a fixed flat rate. Before enabling wide scans across thousands of digests, verify quotas, regions, terms, and current pricing.
 
-> **Phân biệt nguồn:** ACR Image Scanning và Security Center Container Image Scan có thể dùng liên kết scan engine, nhưng là các luồng thao tác/quyền/tính phí và giao diện khác nhau. Nếu tổ chức đã có pipeline scan bằng Trivy/SCA riêng, cần thống nhất nguồn kết quả và trách nhiệm triage, tránh hiểu ba báo cáo trùng CVE là ba lỗ hổng riêng.
+> **Source distinction:** ACR Image Scanning and Security Center Container Image Scan may share underlying scan engines, yet they differ in workflows, permissions, billing, and UI. If your organization also runs Trivy/SCA in CI pipelines, standardize the source of truth and triage ownership so duplicate CVE reports across tools are not mistaken for separate vulnerabilities.
 
-### 3.3. ACK: chặn khi triển khai, giám sát lúc chạy
+### 3.3. ACK: Blocking at Deployment, Monitoring at Runtime
 
-Tại giai đoạn **deploy**, ACK có thể áp **validating admission webhook/image security policy** để từ chối workload dùng image không đạt điều kiện như chưa quét, severity vượt ngưỡng hoặc chữ ký không hợp lệ; hình thức chi tiết phụ thuộc addon/controller và edition có sẵn. Tài liệu ACK mô tả **kritis-validation-hook** để xác minh image signature tích hợp ACR/KMS. **Ký image giúp xác minh tính toàn vẹn và nguồn phát hành, không chứng minh image không có CVE.**
+At **deployment** time, ACK can enforce **validating admission webhooks / image security policies** to reject workloads using non-compliant images (unscanned, severity above threshold, or invalid signatures); exact enforcement depends on available add-ons/controllers and editions. ACK documentation describes **kritis-validation-hook** for verifying image signatures integrated with ACR/KMS. **Image signing verifies integrity and publisher authenticity; it does not prove an image has zero CVEs.**
 
-Ở **runtime**, Security Center có tính năng theo dõi image/container đang chạy và rủi ro phát sinh; kernel/node patching, kiểm soát đặc quyền và RBAC/NetworkPolicy là những lớp bảo vệ riêng. Scanner tĩnh không thay thế runtime detection, host vulnerability scanning và cập nhật node ACK.
+At **runtime**, Security Center provides capabilities to monitor running images/containers and emerging risks; kernel/node patching, privilege restrictions, and RBAC/NetworkPolicy remain separate defense layers. Static scanners do not replace runtime detection, host vulnerability scanning, and ACK node updates.
 
-### 3.4. Công cụ nên dùng ở đâu?
+### 3.4. Where to Use Which Tools
 
-| Giai đoạn | Công cụ/phương thức | Câu hỏi cần trả lời |
+| Stage | Tool / Method | Questions to Answer |
 | --- | --- | --- |
-| Trước build | Maven/Gradle dependency scanning, secret scanning, SCA | Thư viện transitive nào có rủi ro? Build context có secret? |
-| Ngay sau build | Local/CI Trivy/Grype, SBOM generator, container lint | Final image chứa gói gì và có CVE nào? |
-| Sau push tới ACR | ACR Image Scanning, Security Center scan (theo edition) | Digest được lưu ở registry có đạt policy, task scan đã hoàn tất? |
-| Trước triển khai | CI/CD gate, signing, admission verification | Artifact vừa được duyệt có đúng digest và signer không? |
-| Sau triển khai | ACK inventory, Security Center/runtime, monitoring | Pod có dùng digest mới không? Có CVE mới xuất hiện? |
+| Pre-build | Maven/Gradle dependency scanning, secret scanning, SCA | Which transitive libraries are risky? Does the build context contain secrets? |
+| Post-build | Local/CI Trivy/Grype, SBOM generator, container linter | What packages and CVEs are in the final image? |
+| After push to ACR | ACR Image Scanning, Security Center scan (per edition) | Does the stored registry digest pass policy, and has the scan task completed? |
+| Pre-deployment | CI/CD gate, signing, admission verification | Does the approved artifact match the exact digest and signer? |
+| Post-deployment | ACK inventory, Security Center/runtime, monitoring | Are Pods running the new digest? Have new CVEs emerged? |
 
-## 4. Xây danh mục image theo digest
+## 4. Building an Image Inventory by Digest
 
-Một chương trình patch không thể vận hành nếu chỉ có danh sách CVE mà không biết **image nào đang chạy ở đâu**. Danh mục tối thiểu nên lưu:
+A patch program cannot operate with only a CVE list if it lacks visibility into **which images are running where**. A minimal inventory should track:
 
-| Trường | Ví dụ | Công dụng |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| Service/owner | `orders-api / team-orders` | Tìm người phải xử lý và phê duyệt. |
-| Environment, region, cluster, namespace | `prod / Singapore / ack-prod / orders` | Nhận diện mức phơi bày và tài nguyên liên quan. |
-| Registry/repository + digest | `.../orders-api@sha256:...` | Định danh artifact bất biến. |
-| Build commit, release timestamp | `git commit`, build ID | Truy tìm nguồn, reproducible build và rollback. |
-| Base image và Java dependency BOM | `JRE 21`, `Spring Boot BOM` | Xác định nguồn phát sinh rủi ro. |
-| SBOM và scan timestamp | Link CycloneDX/SPDX, scanner/version/DB update | Đánh giá chất lượng và độ mới của bằng chứng. |
-| Lỗ hổng mở, mức ưu tiên, ticket/SLA | CVE, severity, owner, due date | Điều phối xử lý và báo cáo. |
-| Runtime status | số Pod và `imageID` | Chứng minh bản vá đã đi tới production. |
+| Service / owner | `orders-api / team-orders` | Identify who must remediate and approve. |
+| Environment, region, cluster, namespace | `prod / Singapore / ack-prod / orders` | Identify exposure and affected infrastructure. |
+| Registry/repository + digest | `.../orders-api@sha256:...` | Immutable artifact identifier. |
+| Build commit, release timestamp | `git commit`, build ID | Trace origin, reproducible builds, and rollbacks. |
+| Base image and Java dependency BOM | `JRE 21`, `Spring Boot BOM` | Pinpoint risk origin. |
+| SBOM and scan timestamp | CycloneDX/SPDX link, scanner/version/DB update | Evaluate evidence quality and freshness. |
+| Open vulnerabilities, priority, ticket/SLA | CVE, severity, owner, due date | Coordinate remediation and reporting. |
+| Runtime status | Pod count and `imageID` | Prove patches reached production. |
 
-Đối với namespace có Deployment, StatefulSet, DaemonSet, Job/CronJob và init container, **đừng chỉ lấy danh sách Deployment**. Sidecar được inject bởi service mesh hoặc agent cũng là image cần kiểm soát; việc chúng được nhà cung cấp quản lý không có nghĩa không cần theo dõi CVE.
+For namespaces containing Deployments, StatefulSets, DaemonSets, Jobs/CronJobs, and init containers, **do not list only Deployments**. Sidecars injected by service meshes or agents are also images that require tracking; being vendor-managed does not exempt them from CVE monitoring.
 
-### 4.1. Kiểm tra image trên ACK
+### 4.1. Inspecting Running Images on ACK
 
 ```bash
-# Liệt kê image reference đã khai báo trong PodSpec.
+# List image references declared in PodSpec.
 kubectl -n orders get pods \
   -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.containers[*].image}{"\n"}{end}'
 
-# Kiểm tra imageID/digest mà container runtime thực sự sử dụng.
+# Inspect the imageID/digest actually used by the container runtime.
 kubectl -n orders get pod <orders-api-pod> \
   -o jsonpath='{range .status.containerStatuses[*]}{.name}{"\t"}{.imageID}{"\n"}{end}'
 
-# Gồm cả init containers nếu workload có:
+# Include init containers if the workload defines any:
 kubectl -n orders get pod <orders-api-pod> \
   -o jsonpath='{range .status.initContainerStatuses[*]}{.name}{"\t"}{.imageID}{"\n"}{end}'
 ```
 
-Các lệnh dùng cú pháp `jsonpath` của `kubectl` và Pod mẫu; phải thay tên/namespace thật. Trường `imageID` có thể chứa tiền tố tùy container runtime; đối chiếu digest với ACR repository và kiến trúc CPU của image. Khi kiểm tra toàn cluster cần quyền chỉ đọc đủ rộng; không cấp `cluster-admin` chỉ để inventory.
+These commands use `kubectl` `jsonpath` syntax with sample Pod names; substitute real names/namespaces. The `imageID` field may include runtime-specific prefixes; cross-check the digest against the ACR repository and CPU architecture. When auditing cluster-wide, grant appropriately scoped read-only permissions rather than `cluster-admin`.
 
-### 4.2. Vì sao push tag đã sửa mà Pod vẫn dễ bị ảnh hưởng?
+### 4.2. Why Pushing a Patched Tag Leaves Pods Vulnerable
 
-Nếu Pod đang chạy từ digest cũ, push một image mới dưới **cùng tag** không tự làm process tải lại layer mới. Kubernetes Deployment cũng có thể không rollout nếu Pod template không thay đổi. Giải pháp đáng tin cậy:
+If Pods are running an old digest, pushing a new image under the **same tag** does not cause running processes to reload layers. Kubernetes Deployments may also skip rolling out if the Pod template has not changed. Reliable workflow:
 
-1. Phát hành **tag phiên bản mới** và ghi nhận digest mới.
-2. Cập nhật manifest/Helm/GitOps sang digest được duyệt.
-3. Cho rollout theo chính sách rolling update/canary.
-4. Xác minh `imageID` của **tất cả Pod Ready** và kiểm tra workload khác còn dùng digest cũ không.
-5. Chỉ kết thúc ticket khi rủi ro của **runtime assets** đã giảm, không chỉ khi ACR có image mới.
+1. Release a **new version tag** and record the new digest.
+2. Update manifests/Helm/GitOps to reference the approved digest.
+3. Roll out via rolling update or canary policy.
+4. Verify `imageID` across **all Ready Pods** and check whether other workloads still reference the old digest.
+5. Close the ticket only when risk on **runtime assets** is reduced, not merely when ACR receives a new image.
 
-## 5. Đọc kết quả scan đúng cách
+## 5. Reading Scan Results Correctly
 
-Các trường thường gặp trong một finding:
+Common fields in a finding:
 
 ```json
 {
@@ -172,111 +172,111 @@ Các trường thường gặp trong một finding:
 }
 ```
 
-**Đây là bản ghi giả định**, `CVE-EXAMPLE-0001` không phải CVE thật; schema của Trivy, ACR và Security Center khác nhau. Đọc từng field:
+**This is a hypothetical record**; `CVE-EXAMPLE-0001` is not a real CVE, and schemas vary across Trivy, ACR, and Security Center. Read each field carefully:
 
-- **CVE/advisory ID:** tra mô tả, ảnh hưởng, phương thức khai thác và nhà cung cấp.
-- **Severity:** mức độ kỹ thuật; không đủ để quyết định ưu tiên nếu chưa biết ứng dụng có dùng code path liên quan.
-- **Package/installedVersion/fixedVersion:** bằng chứng gói có trong image; fixed version có thể chưa công bố hoặc đã được nhà phân phối **backport patch** mà version number nhìn có vẻ cũ.
-- **Location/layer:** nơi scanner thấy gói; một gói build tool chỉ xuất hiện ở **build stage** có thể không nằm trong final image, nhưng vẫn là rủi ro với CI build environment.
-- **Image digest và scan time:** để nối kết quả với artifact triển khai; scan cũ thiếu CVE mới được công bố.
-- **Status:** OPEN/FIXED/ACCEPTED/FALSE_POSITIVE phải có **bằng chứng** và audit; không tự đóng chỉ vì đã đăng ticket.
+- **CVE/advisory ID:** look up description, impact, exploit vector, and vendor advisory.
+- **Severity:** technical rating; insufficient alone for prioritization without knowing whether the application reaches the vulnerable code path.
+- **Package/installedVersion/fixedVersion:** evidence of package presence; `fixedVersion` may be unavailable or already **backported** by the distro while the version string looks older.
+- **Location/layer:** where the scanner found the package; a build tool present only in a **build stage** may not exist in the final image, though it still poses risk to the CI build environment.
+- **Image digest and scan time:** binds results to the deployed artifact; stale scans miss newly disclosed CVEs.
+- **Status:** OPEN/FIXED/ACCEPTED/FALSE_POSITIVE must carry **evidence** and audit trail; never close merely because a ticket was filed.
 
-### 5.1. CVE severity không phải risk của tổ chức
+### 5.1. CVE Severity Is Not Organizational Risk
 
-Khi triage, kết hợp:
+During triage, combine:
 
-| Yếu tố | Câu hỏi |
+| Factor | Question |
 | --- | --- |
-| Khả năng khai thác | Có exploit public, đang bị khai thác thực tế hoặc nằm trong **CISA KEV** không? |
-| Xác suất khai thác | **EPSS** gợi ý xác suất khai thác trong 30 ngày, nhưng không biết context riêng của doanh nghiệp. |
-| Mức phơi bày | Image chạy API public qua ALB hay job nội bộ không nhận dữ liệu không tin cậy? |
-| Quyền của process | Container chạy root/privileged, có mount socket host hay secret có quyền rộng không? |
-| Lộ trình tấn công | Input từ bên ngoài có tới component/code path dễ bị ảnh hưởng không? |
-| Mức ảnh hưởng | Có thể đọc dữ liệu khách hàng, chiếm tài khoản RAM, thoát container, làm gián đoạn dịch vụ không? |
-| Bản vá | Có fixed version, mitigation hay vendor advisory xác nhận backport chưa? |
-| Tính trọng yếu dịch vụ | Production thanh toán/đặt hàng hay môi trường thử nghiệm tách biệt? |
+| Exploitability | Is there a public exploit, active exploitation in the wild, or listing in **CISA KEV**? |
+| Exploitation probability | **EPSS** estimates 30-day exploitation probability, without knowing your company's specific context. |
+| Exposure | Does the image run a public API behind ALB, or an internal batch job without untrusted input? |
+| Process privileges | Does the container run as root/privileged, mount a host socket, or hold broad secrets? |
+| Attack path | Can external input reach the vulnerable component/code path? |
+| Impact | Could it expose customer data, compromise RAM credentials, escape the container, or disrupt service? |
+| Patch availability | Is there a fixed version, mitigation, or vendor advisory confirming a backport? |
+| Service criticality | Production payment/order processing or an isolated test environment? |
 
-**CISA Known Exploited Vulnerabilities (KEV)** là nguồn tín hiệu về lỗ hổng đã được quan sát khai thác; **EPSS** của FIRST là ước tính xác suất có khai thác ngoài thực tế trong 30 ngày, **không phải** đánh giá tác động lên riêng công ty. Dùng chúng cùng CVSS, phạm vi phơi bày và asset importance, không thay thế triage kỹ thuật.
+**CISA Known Exploited Vulnerabilities (KEV)** signals vulnerabilities observed being exploited in the wild; FIRST's **EPSS** estimates the probability of wild exploitation within 30 days, **not** the impact on your specific company. Use them alongside CVSS, exposure, and asset criticality—never as a substitute for technical triage.
 
-### 5.2. Một ví dụ ưu tiên xử lý
+### 5.2. Prioritization Example
 
-Giả sử scanner báo ba phát hiện:
+Suppose a scanner reports three findings:
 
-| Finding giả định | Bối cảnh | Độ ưu tiên đề xuất |
+| Hypothetical Finding | Context | Suggested Priority |
 | --- | --- | --- |
-| A: Critical, có bằng chứng khai thác thực tế, image đang ở backend public và có quyền đọc secrets | Có đường tấn công rõ, ảnh hưởng dữ liệu nghiêm trọng | **Khẩn cấp:** cô lập/giảm phơi bày ngay; vá và kiểm tra khả năng bị xâm nhập. |
-| B: High ở thư viện Java transitive, service chỉ chạy batch nội bộ; chưa xác định code path | Chưa có dữ liệu cho thấy bị khai thác, có fixed version | **Cao:** lập kế hoạch nâng dependency, test và scan lại; tiếp tục rà soát điều kiện thực thi. |
-| C: Medium trong base distro, vendor thông báo bản package đã backport fix | Scanner có thể so semver thô và báo sai | **Xác minh:** kiểm tra advisory distro, đánh dấu false positive/accepted với tài liệu và ngày review. |
+| A: Critical, evidence of active exploitation, image runs in public backend with secret access | Clear attack path, severe data impact | **Urgent:** isolate/reduce exposure immediately; patch and check for compromise. |
+| B: High in a transitive Java library, service only runs internal batch jobs; code path unconfirmed | No active exploitation observed, fixed version available | **High:** schedule dependency upgrade, test, and rescan; continue reviewing execution conditions. |
+| C: Medium in base distro; vendor advisory confirms package backported the fix | Scanner may use naive semver comparison and report a false positive | **Verify:** check distro advisory, mark false positive/accepted with documentation and review date. |
 
-Đây là phân loại **minh họa**, không phải kết luận mặc định cho mọi CVE. Không biến "code path chưa tìm thấy" thành lý do vô thời hạn bỏ qua một lỗ hổng dễ bị khai thác.
+These classifications are **illustrative**, not default conclusions for all CVEs. Never turn "code path not yet confirmed" into an indefinite excuse to ignore an easily exploitable vulnerability.
 
-### 5.3. SLA tham khảo cho tổ chức
+### 5.3. Reference Internal SLAs
 
-Một ma trận SLA nội bộ có thể bắt đầu như sau rồi điều chỉnh theo threat model, ngành và yêu cầu pháp lý:
+An internal SLA matrix might start as follows and adapt to your threat model, industry, and regulatory obligations:
 
-| Mức ưu tiên theo rủi ro thực tế | Bắt đầu triage | Mục tiêu khắc phục |
+| Actual-Risk Priority | Triage Start | Remediation Target |
 | --- | --- | --- |
-| **P0**: đang bị khai thác, rủi ro chiếm quyền dữ liệu/hạ tầng | Ngay khi phát hiện | Mitigate ngay; phát hành bản vá nhanh nhất theo incident response. |
-| **P1**: high/critical có đường khai thác tin cậy | Trong ngày | Khoảng 1–3 ngày làm việc theo khả năng thay đổi an toàn. |
-| **P2**: high/medium có bản vá, ảnh hưởng hạn chế | Theo vòng quản lý lỗ hổng | Khoảng 7–30 ngày. |
-| **P3**: low hoặc chưa có fix | Tại kỳ review | Theo chu kỳ release hoặc review định kỳ và threat intel. |
+| **P0**: actively exploited, risk of data/infrastructure takeover | Immediately upon detection | Mitigate immediately; ship patch fastest via incident response. |
+| **P1**: high/critical with credible exploit path | Same day | Around 1–3 business days depending on safe change window. |
+| **P2**: high/medium with patch, limited impact | Within vulnerability cycle | Around 7–30 days. |
+| **P3**: low or no fix available | At periodic review | Next release cycle or periodic review with threat intel. |
 
-**Không dùng số ngày trên làm cam kết của Alibaba Cloud hoặc chuẩn pháp lý.** Một số lỗ hổng cần emergency change nhanh hơn; một số bản vá phức tạp cần mitigation và ngoại lệ được phê duyệt có thời hạn.
+**Do not treat the day counts above as an Alibaba Cloud SLA or legal standard.** Some vulnerabilities require faster emergency changes; complex patches may require mitigations and time-bound approved exceptions.
 
-## 6. Quy trình xử lý bản vá end-to-end
+## 6. End-to-End Patching Workflow
 
 ```mermaid
 flowchart TD
-    A["ACR/Security Center/CI phát hiện finding"] --> B["Gắn digest, owner, runtime assets"]
+    A["ACR/Security Center/CI detects finding"] --> B["Link digest, owner, runtime assets"]
     B --> C["Triage: severity + KEV/EPSS + exposure + fixed version"]
-    C --> D{"Có đường khắc phục an toàn?"}
-    D -->|Có| E["Sửa source/BOM/Dockerfile/base image"]
-    D -->|Chưa| X["Mitigation + exception có hạn + theo dõi"]
-    E --> F["Rebuild artifact và final image digest mới"]
-    F --> G["Unit/integration tests + SBOM + scan lại"]
-    G --> H{"Qua policy?"}
-    H -->|Không| C
-    H -->|Có| I["Ký image, promote digest, deploy canary"]
-    I --> J["Rollout ACK + verify imageID/metrics"]
+    C --> D{"Safe remediation path?"}
+    D -->|Yes| E["Fix source/BOM/Dockerfile/base image"]
+    D -->|Not yet| X["Mitigation + time-bound exception + monitor"]
+    E --> F["Rebuild artifact and new final image digest"]
+    F --> G["Unit/integration tests + SBOM + rescan"]
+    G --> H{"Passes policy?"}
+    H -->|No| C
+    H -->|Yes| I["Sign image, promote digest, deploy canary"]
+    I --> J["ACK rollout + verify imageID/metrics"]
     J --> K{"SLO & security OK?"}
-    K -->|Không| L["Rollback/contain và điều tra"]
-    K -->|Có| M["Đóng ticket, lưu audit, rescan định kỳ"]
+    K -->|No| L["Rollback/contain and investigate"]
+    K -->|Yes| M["Close ticket, store audit, periodic rescan"]
     X --> M
 ```
 
-### Bước 1 — Phát hiện và định danh đúng đối tượng
+### Step 1 — Detect and Accurately Identify Scope
 
-1. Lấy kết quả scan với timestamp và engine/version/digest; không xử lý chỉ từ screenshot thiếu metadata.
-2. Tìm image digest xuất hiện trong các workload ACK, namespace/region và những service owner có liên quan.
-3. Tra nhà cung cấp gói và upstream advisory. Xác minh finding là OS, JDK, Java dependency, binary tự chép, config, malware hay secret.
-4. Xác nhận có **fixed version** hoặc vendor mitigation, xem image có bị ảnh hưởng ở runtime (khác với build-only tool).
-5. Mở ticket gắn **CVE + image digest + workload + owner + due date**; có thể một CVE ảnh hưởng nhiều image, một image chứa nhiều CVE.
+1. Retrieve scan output with timestamp, engine/version, and digest; never act solely on screenshots missing metadata.
+2. Locate where the image digest runs across ACK workloads, namespaces/regions, and associated service owners.
+3. Check package vendor and upstream advisories. Verify whether the finding is in OS, JDK, Java dependency, custom binary, config, malware, or secret.
+4. Confirm a **fixed version** or vendor mitigation, and check whether the image is affected at runtime (distinct from build-only tools).
+5. Open a ticket binding **CVE + image digest + workload + owner + due date**; one CVE may affect many images, and one image may contain many CVEs.
 
-### Bước 2 — Mitigate rủi ro trước khi có bản vá nếu cần
+### Step 2 — Mitigate Risk Before Patching if Needed
 
-Với CVE bị khai thác, ưu tiên giảm nguy cơ **ngay khi triage**, ví dụ hạn chế public ingress, siết security group/NetworkPolicy, tắt tính năng dễ bị ảnh hưởng, chặn đường input độc hại, giảm quyền RAM/Pod, cô lập container nghi nhiễm. Mitigation **không** đồng nghĩa đã vá. Khi có dấu hiệu xâm nhập, đưa vào quy trình incident response: lưu bằng chứng, rotate secrets, rà soát access logs và bảo đảm môi trường sạch trước khi rollout.
+For actively exploited CVEs, reduce risk **immediately during triage**, such as restricting public ingress, tightening Security Groups/NetworkPolicies, disabling vulnerable features, blocking malicious input paths, reducing RAM/Pod privileges, or isolating suspect containers. Mitigation does **not** equal patched. If compromise is suspected, enter incident response: preserve evidence, rotate secrets, review access logs, and ensure a clean environment before rolling out.
 
-Đừng sửa trực tiếp thư viện trong container đang chạy bằng `kubectl exec`: thay đổi sẽ mất khi Pod restart, không thể tái lập, làm lệch digest so với artifact đã kiểm tra và có thể không xử lý các replica khác.
+Never patch libraries directly inside a running container via `kubectl exec`: changes vanish on Pod restart, are non-reproducible, drift from the tested digest, and miss other replicas.
 
-### Bước 3 — Sửa đúng nguồn tạo image
+### Step 3 — Fix at the Right Image Build Source
 
-Các tình huống:
+Common cases:
 
-- **Base image lỗi thời:** chuyển sang image/vendor được duy trì và bản patch mới hơn; pin digest đã phê duyệt trong Dockerfile hoặc quy trình build.
-- **JDK/JRE vulnerability:** nâng Java LTS patch release và xác nhận runtime thật sự đi kèm image mới; không chỉ đổi biến `JAVA_VERSION` không được Dockerfile sử dụng.
-- **Java dependency:** thay version/BOM trong `pom.xml`/`build.gradle`, kiểm tra transitive dependency, viết compatibility tests, tránh ép version gây lỗi ABI/API.
-- **OS package:** cập nhật qua base image được nhà phân phối vá hoặc package manager trong build stage phù hợp; ưu tiên bản vá của distro thay vì tải binary không xác minh từ Internet.
-- **Dockerfile baseline:** chuyển sang non-root, giảm build context, bỏ tools không cần ở runtime, hạn chế quyền file và kiểm tra cấu hình TLS.
-- **Secret lộ trong image:** xóa khỏi cả **nguồn và các image layers**, revoke/rotate secret và rebuild; `RUN rm secret` ở layer sau **không xóa** nội dung secret đã được lưu ở layer trước.
-- **Malware hoặc artifact không tin cậy:** không chỉ xóa file rồi tiếp tục dùng image cũ; tìm nguồn xâm nhập build/CI, kho package hoặc registry, sau đó xây dựng từ nguồn tin cậy.
+- **Outdated base image:** switch to a maintained image/vendor and newer patch release; pin the approved digest in the Dockerfile or build process.
+- **JDK/JRE vulnerability:** upgrade to a newer Java LTS patch release and confirm the runtime actually packaged in the new image; do not merely update an unused `JAVA_VERSION` variable.
+- **Java dependency:** update the version/BOM in `pom.xml`/`build.gradle`, inspect transitive dependencies, write compatibility tests, and avoid forcing versions that break ABI/API.
+- **OS package:** update via a vendor-patched base image or package manager in the appropriate build stage; prefer distro patches over downloading unverified binaries from the Internet.
+- **Dockerfile baseline:** switch to non-root, minimize build context, strip unnecessary runtime tools, tighten file permissions, and check TLS config.
+- **Secret leaked in image:** remove it from both **source and image layers**, revoke/rotate the secret, and rebuild; `RUN rm secret` in a later layer **does not erase** secret contents committed to an earlier layer.
+- **Malware or untrusted artifact:** do not merely delete the file and keep using the old image; investigate build/CI, package repo, or registry compromise, then rebuild from trusted sources.
 
-### Bước 4 — Rebuild từ nguồn kiểm soát
+### Step 4 — Rebuild from Controlled Sources
 
-Một Dockerfile Java mẫu **multi-stage**, tách Maven build tool khỏi image runtime và chạy bằng user thường. Ví dụ giả định Maven tạo file `target/orders-api.jar`:
+Sample **multi-stage** Java Dockerfile separating Maven build tools from the runtime image and running as a non-root user. Example assumes Maven outputs `target/orders-api.jar`:
 
 ```dockerfile
-# Chọn và phê duyệt bản base image cụ thể theo policy nội bộ.
-# Với môi trường production, pin digest đã được scan/duyệt.
+# Select and approve specific base images per internal policy.
+# For production, pin a scanned/approved digest.
 FROM maven:3.9-eclipse-temurin-21 AS builder
 WORKDIR /src
 COPY pom.xml .
@@ -292,66 +292,66 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-**Lưu ý cho ví dụ:** tag `maven:3.9-eclipse-temurin-21` và `eclipse-temurin:21-jre` là lựa chọn minh họa; tại môi trường thực cần lấy digest trusted từ registry được phép, xác minh signature/provenance và phiên bản hỗ trợ. `-DskipTests` chỉ minh họa bỏ test trong bước **package image** vì unit/integration tests phải chạy riêng và PASS trước đó; không được coi bỏ test là tiêu chuẩn CI. Maven phải có cấu hình tạo đúng `orders-api.jar` và giải quyết dependencies từ nguồn tin cậy.
+**Notes on the example:** tags `maven:3.9-eclipse-temurin-21` and `eclipse-temurin:21-jre` are illustrative; in real environments, pull trusted digests from an approved registry, verify signatures/provenance, and use supported versions. `-DskipTests` only illustrates skipping tests during the **image packaging** step because unit/integration tests must run separately and PASS beforehand; skipping tests must never become the CI norm. Maven must be configured to produce `orders-api.jar` and resolve dependencies from trusted repositories.
 
-Một số điểm tăng bảo mật:
+Additional hardening tips:
 
-1. Dùng `.dockerignore` để loại `.git`, `.env`, khóa riêng, output thừa; cấu hình `COPY` chọn lọc.
-2. Không dùng `ARG ACCESS_KEY_SECRET` hoặc `ENV PASSWORD=...` cho build credentials; với registry Maven private, dùng **BuildKit secret mount** hoặc cơ chế secret của CI, tránh in vào logs.
-3. Chạy image cuối bằng **non-root** và không đưa Maven/compiler vào runtime.
-4. Nếu base image đã có bản vá OS, rebuild để nhận bản vá; **không tin tag mutable** nếu chưa xác định digest thay đổi.
-5. Đừng tự động cập nhật `apt upgrade` khi runtime container khởi động; update phải nằm trong build pipeline, có test và artifact mới.
+1. Use `.dockerignore` to exclude `.git`, `.env`, private keys, and stray outputs; configure selective `COPY`.
+2. Never pass `ARG ACCESS_KEY_SECRET` or `ENV PASSWORD=...` for build credentials; for private Maven registries, use **BuildKit secret mounts** or CI secret injection without printing to logs.
+3. Run the final image as **non-root** and keep Maven/compilers out of runtime.
+4. When the base image receives OS patches, rebuild to pick them up; **do not trust mutable tags** without checking digest changes.
+5. Never run `apt upgrade` automatically at container startup; updates belong in the build pipeline with tests and a new artifact.
 
-### Bước 5 — Test, scan lại và tạo bằng chứng
+### Step 5 — Test, Rescan, and Generate Evidence
 
-Trước khi phát hành:
+Before release:
 
-- **Unit/integration tests:** xác nhận chức năng, API contract, kết nối RDS/PolarDB, ApsaraMQ và các đường lỗi.
-- **Smoke test:** image thực sự khởi động được trên architecture của ACK node, có readiness, chấp nhận traffic và shutdown đúng.
-- **Regression tests:** version Java/lib update không làm thay đổi serialization, TLS handshake, database migrations hoặc latency vượt SLO.
-- **Security scan:** quét **final digest** từ CI và ACR; có policy khi scan chưa hoàn tất/scan lỗi thì không cho deploy.
-- **SBOM:** lưu danh sách dependencies/packages (CycloneDX hoặc SPDX) gắn với digest/build ID; có thể so sánh trước–sau.
-- **Secret/malware/baseline scan:** không chỉ chạy quét CVE; kiểm tra image layers, cấu hình và file nhạy cảm.
-- **Scan evidence:** xuất báo cáo có scanner/database version, CVE, fixed version, thời điểm, digest và trạng thái policy.
+- **Unit/integration tests:** verify functionality, API contracts, RDS/PolarDB connectivity, ApsaraMQ, and error paths.
+- **Smoke test:** verify the image boots on the ACK node architecture, passes readiness, accepts traffic, and shuts down cleanly.
+- **Regression tests:** ensure Java/library updates do not break serialization, TLS handshakes, database migrations, or SLO latency.
+- **Security scan:** scan the **final digest** in CI and ACR; enforce a policy blocking deployment if the scan is incomplete or failed.
+- **SBOM:** store the dependency/package inventory (CycloneDX or SPDX) bound to the digest/build ID for before/after diffs.
+- **Secret/malware/baseline scan:** do not scan CVEs alone; inspect image layers, config, and sensitive files.
+- **Scan evidence:** export reports recording scanner/DB version, CVEs, fixed versions, timestamp, digest, and policy status.
 
-Ví dụ các lệnh **tham khảo tại máy build/lab được phép**:
+Example **reference commands in an authorized build/lab environment**:
 
 ```bash
-# Sản phẩm Maven đã được test và tên artifact đã xác minh.
+# Maven artifact has already been tested and verified.
 docker build -t registry.example.invalid/team/orders-api:1.4.3 .
 
-# Quét final image bằng Trivy nếu CI đã cài công cụ:
+# Scan the final image with Trivy if installed in CI:
 trivy image --scanners vuln,secret,misconfig \
   --severity HIGH,CRITICAL \
   registry.example.invalid/team/orders-api:1.4.3
 
-# Ví dụ tạo SBOM CycloneDX của image, nếu CLI hỗ trợ:
+# Example generating a CycloneDX SBOM of the image, if supported by CLI:
 trivy image --format cyclonedx --output sbom.cdx.json \
   registry.example.invalid/team/orders-api:1.4.3
 
-# Sau khi policy scan PASS mới push vào ACR được kiểm soát:
+# Push to controlled ACR only after scan policy PASSES:
 docker push registry.example.invalid/team/orders-api:1.4.3
 ```
 
-`registry.example.invalid` là hostname minh họa **không có thật**. Trivy CLI và bộ scan plugins có thể thay đổi giữa versions: kiểm tra `trivy --help` cho phiên bản đã pin, xác nhận scan có **exit code khác 0** khi vượt ngưỡng (nhiều CLI in findings nhưng mặc định trả exit code 0). Không mặc định scan trong CI là toàn bộ ACR/SC scan; sau push phải chờ task ACR hoàn tất và đối chiếu digest.
+`registry.example.invalid` is a **fictional placeholder hostname**. Trivy CLI flags and scanner plugins change across versions: check `trivy --help` for your pinned version and ensure the scan returns a **non-zero exit code** on policy breach (many CLIs print findings while exiting 0 by default). Do not assume CI scans cover everything ACR/Security Center checks; after pushing, wait for the ACR task to complete and reconcile by digest.
 
-### Bước 6 — Ký, promote và kiểm soát triển khai
+### Step 6 — Sign, Promote, and Enforce Deployment Controls
 
-Trong môi trường ACR Enterprise phù hợp, có thể dùng **image signing** tích hợp **Key Management Service (KMS)** và ACK signature verification. Tài liệu ACR quy định **Advanced Edition** cho image signing và signing rule áp dụng **cho image được push sau khi rule tạo**, không tự ký ngược những image trước đó.
+In eligible ACR Enterprise environments, you can use **image signing** integrated with **Key Management Service (KMS)** and ACK signature verification. ACR documentation specifies **Advanced Edition** for image signing, and signing rules apply **to images pushed after rule creation**, not retroactively to earlier images.
 
-Quy trình khuyến nghị:
+Recommended workflow:
 
-1. Build reproducible/traceable và scan image digest.
-2. Chỉ ký artifact **đã vượt qua gate** hoặc thiết kế policy để chữ ký gắn với kết quả duyệt cụ thể.
-3. Promote **đúng digest** từ staging lên production, dùng private ACR repository và RAM role có quyền tối thiểu.
-4. Admission policy kiểm tra digest/signature/scanning state theo quy tắc đã thống nhất; thử deny policy trên cluster test trước.
-5. Không dùng chữ ký cũ cho nội dung image mới; bản vá tạo digest mới cần scan/sign lại.
+1. Build reproducibly/traceably and scan the image digest.
+2. Sign only artifacts **that passed gates**, or design policies binding signatures to explicit approval results.
+3. Promote the **exact digest** from staging to production using private ACR repositories and least-privilege RAM roles.
+4. Admission policies verify digest/signature/scan state per agreed rules; test deny policies on a non-production cluster first.
+5. Never reuse old signatures for new image content; every patch produces a new digest requiring fresh scanning and signing.
 
-Chữ ký không ngăn một dependency có CVE bị ký nhầm nếu pipeline policy yếu. Ngược lại chính sách scan không ngăn image bị thay thế giữa build và deploy nếu pipeline vẫn dùng tag mutable. **Cần cả hai lớp bảo đảm**.
+Signing alone does not stop a vulnerable dependency from being signed if pipeline policies are weak. Conversely, scanning alone does not stop an image from being swapped between build and deploy if the pipeline uses mutable tags. **Both layers of assurance are required.**
 
-### Bước 7 — Rolling update trên ACK
+### Step 7 — Rolling Update on ACK
 
-Manifest mẫu tham chiếu **digest đã được duyệt**:
+Sample manifest referencing an **approved digest**:
 
 ```yaml
 apiVersion: apps/v1
@@ -396,40 +396,40 @@ spec:
               type: RuntimeDefault
 ```
 
-Đây là **template**, không phải manifest có thể áp dụng nguyên vẹn: thay registry/digest và kiểm tra ServiceAccount, security group, NetworkPolicy, resource requests/limits, writable paths, startup/liveness probes, PodDisruptionBudget và rollout chiến lược của ứng dụng. `imagePullPolicy: IfNotPresent` vẫn an toàn về nội dung khi **pin digest**, nhưng cần registry credentials/ACR private pull phù hợp.
+This is a **template**, not a copy-paste production manifest: substitute registry/digest and configure ServiceAccount, Security Groups, NetworkPolicy, resource requests/limits, writable paths, startup/liveness probes, PodDisruptionBudget, and rollout strategy. `imagePullPolicy: IfNotPresent` remains content-safe when **pinning by digest**, provided ACR private pull credentials are configured properly.
 
-Kiểm chứng sau deploy:
+Post-deploy verification:
 
 ```bash
 kubectl -n orders rollout status deployment/orders-api --timeout=5m
 kubectl -n orders get pods -l app=orders-api -o wide
 
-# Đối chiếu imageID Pod mới với approved digest ở ACR:
+# Verify new Pods' imageID against the approved digest in ACR:
 kubectl -n orders get pods -l app=orders-api \
   -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.containerStatuses[*].imageID}{"\n"}{end}'
 
-# Nếu rollout lỗi, xem events và log:
+# If rollout fails, inspect events and logs:
 kubectl -n orders describe deployment orders-api
 kubectl -n orders get events --sort-by=.lastTimestamp
 ```
 
-Theo dõi **p95/p99, 5xx, startup failures, CrashLoopBackOff/OOMKilled, RDS connection pool, MQ backlog** và image scan status. Khi rollback vì functional regression, không vô thức quay lại bản đã biết bị khai thác; có thể cần release hotfix từ branch sạch hoặc biện pháp cô lập tạm được security phê duyệt.
+Monitor **p95/p99, 5xx, startup failures, CrashLoopBackOff/OOMKilled, RDS connection pools, MQ backlogs**, and image scan status. When rolling back due to functional regression, avoid blindly reverting to an actively exploited version; ship a clean hotfix from a clean branch or apply security-approved temporary isolation.
 
-### Bước 8 — Đóng finding dựa trên runtime, không dựa trên file mới
+### Step 8 — Close Findings Based on Runtime, Not New Files
 
-Chỉ chuyển ticket sang `FIXED` khi:
+Mark a ticket `FIXED` only when:
 
-- Digest mới có scan mới nhất, đạt gate, SBOM/signature phù hợp.
-- Pod/Jobs/daemonsets/sidecars liên quan đã cập nhật, digest cũ không còn chạy tại môi trường trong phạm vi ticket.
-- Chức năng và SLO không suy giảm, monitoring/alert bình thường.
-- Kết quả scan Security Center đã refresh/verify và trạng thái phản ánh đúng tài sản.
-- Có link tới commit, image digest, scan result, deployment change, người phê duyệt và thời điểm kiểm tra.
+- The new digest has a fresh passing scan, SBOM, and valid signature.
+- Related Pods/Jobs/DaemonSets/sidecars are updated, and the old digest is no longer running anywhere in ticket scope.
+- Functionality and SLOs show no degradation, and monitoring/alerts are nominal.
+- Security Center scan/runtime results have refreshed and accurately reflect the assets.
+- Links to commit, image digest, scan result, deployment change, approver, and verification timestamp are recorded.
 
-Image cũ có thể còn trong ACR cho mục đích audit/rollback nhưng cần quarantine, hạn chế pull/không dùng để deploy và dọn theo retention policy có kiểm soát; không xóa vội bản duy nhất phục vụ điều tra incident.
+Old images may remain in ACR for audit/rollback, but should be quarantined, pull-restricted, blocked from deployment, and cleaned up under controlled retention policies; never prematurely delete the sole artifact needed for an active incident investigation.
 
-## 7. Quy trình CI/CD kiểm soát chất lượng image
+## 7. CI/CD Pipeline Image Quality Gates
 
-### 7.1. Pipeline đề xuất
+### 7.1. Recommended Pipeline
 
 ```mermaid
 flowchart LR
@@ -446,15 +446,15 @@ flowchart LR
     CA --> VD["Verify runtime digest + SLO"]
 ```
 
-Một pipeline build image cần chú ý **race condition**:
+An image build pipeline must guard against **race conditions**:
 
-- ACR scan sau push là tác vụ bất đồng bộ; **push thành công không có nghĩa scan PASS**.
-- Chờ scan trả `Completed` với kết quả được gắn **đúng digest**, không chỉ trùng tag hiển thị.
-- Nếu scan failed, timeout, DB nguồn chưa cập nhật hoặc không thể xác minh policy, **fail closed** cho production, có cơ chế retry thu thập kết quả theo giới hạn.
-- Không đưa image vào production trong khi ticket CVE đã mở mà chưa có đánh giá/ngoại lệ phù hợp.
-- Quyền **CI builder** và **production deployer** tách biệt: build không tự có quyền rộng tới cluster production.
+- ACR scanning after push is asynchronous; **push success does not mean scan PASS**.
+- Wait for the scan to return `Completed` bound to the **exact digest**, not just a matching display tag.
+- If the scan fails, times out, has a stale DB, or cannot verify policy, **fail closed** for production, with bounded retries to fetch results.
+- Never promote an image to production with open unassessed CVEs lacking valid exceptions.
+- Separate **CI builder** and **production deployer** permissions: build jobs should not hold broad production cluster privileges.
 
-### 7.2. Pseudocode điều kiện chất lượng
+### 7.2. Quality Gate Pseudocode
 
 ```text
 on release_candidate:
@@ -479,216 +479,216 @@ on release_candidate:
       complete rollout and archive evidence
 ```
 
-Pseudocode là **mẫu thiết kế**, không khẳng định có một CLI ACR duy nhất thực thi tất cả bước. Cần dùng API/delivery chain hoặc CI plugin được edition/region hỗ trợ, kiểm tra response và quyền thật. Các job scan và build phải có timeout/capacity để không làm nghẽn pipeline vô hạn.
+This pseudocode is a **design pattern**, not a claim that a single ACR CLI performs every step. Use APIs, delivery chains, or CI plugins supported in your edition/region, checking actual responses and permissions. Scan and build jobs must enforce timeouts and capacity limits so pipelines do not hang indefinitely.
 
-### 7.3. Chính sách minh họa ở production
+### 7.3. Illustrative Production Policy
 
-| Điều kiện | Cách xử lý |
+| Condition | Handling |
 | --- | --- |
-| Scan chưa chạy, lỗi hoặc quá cũ so với policy | **BLOCK** hoặc yêu cầu scan lại; không giả định an toàn. |
-| Known exploited/critical có ảnh hưởng production và chưa mitigated | **BLOCK** và kích hoạt xử lý khẩn cấp. |
-| High, có fixed version và asset reachable | **BLOCK** hoặc yêu cầu phê duyệt ngoại lệ theo quy trình. |
-| Medium/low chưa có fix, khó khai thác | Cho phép có điều kiện nếu được triage và theo dõi đến hạn. |
-| Secret/token trong layer hoặc malware xác nhận | **QUARANTINE**, xử lý incident và phát hành từ nguồn sạch. |
-| Image không có chữ ký/đúng provenance được phê duyệt | **BLOCK** khi admission signature policy đã áp dụng. |
-| Phát hiện false positive | Document vendor advisory, scan evidence, người phê duyệt và ngày xét lại. |
+| Scan unrun, failed, or stale per policy | **BLOCK** or require rescan; never assume safe. |
+| Known exploited / critical affecting production without mitigation | **BLOCK** and trigger emergency remediation. |
+| High with fixed version and reachable asset | **BLOCK** or require formal exception approval. |
+| Medium/low without fix, hard to exploit | Allow conditionally if triaged and tracked until due date. |
+| Secret/token in layer or confirmed malware | **QUARANTINE**, handle incident, rebuild from clean source. |
+| Image lacks approved signature/provenance | **BLOCK** when admission signature policy is active. |
+| False positive identified | Document vendor advisory, scan evidence, approver, and review date. |
 
-Mức chặn phụ thuộc risk appetite của tổ chức; tăng policy quá đột ngột có thể làm workloads quan trọng không thể rollout. Nên áp ở môi trường test, chạy mode cảnh báo/audit trước (nếu công cụ hỗ trợ), kiểm tra ngoại lệ chính đáng rồi chuyển sang enforce. Không loại trừ mãi mãi cả một namespace production chỉ để bỏ qua một vài CVE.
+Blocking thresholds depend on organizational risk appetite; tightening policies too abruptly can block critical workloads from rolling out. Test in non-production first, run in warn/audit mode (if supported), review legitimate exceptions, then enforce. Never permanently exempt an entire production namespace just to bypass a few CVEs.
 
-## 8. Baseline bảo vệ image và workload
+## 8. Image and Workload Hardening Baselines
 
-### 8.1. Build image nhỏ, tối thiểu đặc quyền
+### 8.1. Minimal, Least-Privilege Image Builds
 
-- Dùng **multi-stage** để build tools và cache không có mặt trong final image.
-- Chọn base image đã duy trì, theo dõi security advisory và update cadence; image quá cũ có thể không còn bản vá.
-- Chạy process bằng **UID không phải root**; bỏ capability không cần, chặn privilege escalation.
-- Dùng filesystem chỉ đọc khi ứng dụng cho phép; nếu cần tệp tạm, tạo mount ghi riêng với dung lượng được giới hạn.
-- Chỉ copy artifact runtime cần thiết, không copy source secrets/credentials, không dùng package manager để tự cập nhật trong lúc container khởi động.
-- Có `.dockerignore`; quản lý build cache và private Maven credentials an toàn.
-- Tối ưu architecture Linux/amd64, Linux/arm64 tương ứng ACK node; multi-arch image cần scan từng manifest/platform thích hợp nếu công cụ scan chỉ chọn một platform mặc định.
+- Use **multi-stage builds** so compilers, build tools, and caches never enter the final image.
+- Choose maintained base images, monitoring security advisories and update cadences; outdated images may no longer receive patches.
+- Run processes as a **non-root UID**; drop unnecessary capabilities and disable privilege escalation.
+- Use a read-only root filesystem when supported; mount bounded writable volumes for temporary files.
+- Copy only required runtime artifacts; never copy source secrets/credentials or run package managers at container startup.
+- Maintain `.dockerignore`; secure build caches and private Maven credentials.
+- Target Linux/amd64 and Linux/arm64 matching ACK nodes; scan each manifest/platform in multi-arch images if scanners default to one architecture.
 
-### 8.2. Runtime policy trên ACK
+### 8.2. Runtime Policies on ACK
 
-Ngoài quét image, cần thiết kế:
+Beyond image scanning, design:
 
-- **Pod Security Standards**: `restricted` khi khả thi; `seccompProfile: RuntimeDefault`, `runAsNonRoot`, `allowPrivilegeEscalation: false`, hạn chế hostPath/privileged.
-- **ServiceAccount/RAM**: sử dụng quyền thấp nhất; không nhúng Alibaba Cloud AccessKey vào image.
-- **NetworkPolicy/VPC**: chỉ cho egress tới RDS/OSS/ApsaraMQ cần thiết; dùng private endpoints và security groups.
-- **Image pull**: ACR private repository, credential-free pull hoặc auth integration đúng edition; hạn chế quyền push/retag.
-- **Node/ECS patching**: cập nhật ACK node OS/kernel/container runtime theo quy trình riêng; bản vá ở image **không** tự vá kernel của node.
-- **Runtime monitoring**: Security Center, logs/traces, phát hiện hành vi lạ, Pod restarts, image drift và truy cập bất thường.
+- **Pod Security Standards**: `restricted` where feasible; `seccompProfile: RuntimeDefault`, `runAsNonRoot`, `allowPrivilegeEscalation: false`, avoiding `hostPath`/`privileged`.
+- **ServiceAccount/RAM**: least privilege; never embed Alibaba Cloud AccessKeys in images.
+- **NetworkPolicy/VPC**: restrict egress to required RDS/OSS/ApsaraMQ endpoints; use private endpoints and Security Groups.
+- **Image pull**: private ACR repositories, credential-free or edition-appropriate auth integration; restrict push/retag permissions.
+- **Node/ECS patching**: patch ACK node OS/kernel/container runtime via a separate process; patching an image **does not** patch the node kernel.
+- **Runtime monitoring**: Security Center, logs/traces, anomaly detection, Pod restarts, image drift, and unauthorized access alerts.
 
-Đối với môi trường có `readOnlyRootFilesystem: true`, phải biết Java/Spring Boot thường sử dụng `/tmp` hoặc tệp logs/agents; cấu hình mount/caches phù hợp trước khi enforce để tránh lỗi vận hành.
+When enforcing `readOnlyRootFilesystem: true`, remember Java/Spring Boot often writes to `/tmp`, logs, or agent files; configure writable mounts/caches before enforcement to prevent outages.
 
-### 8.3. Signing và admission là lớp chống thay thế artifact
+### 8.3. Signing and Admission Prevent Artifact Substitution
 
-ACR Advanced Edition hỗ trợ image signing tích hợp KMS với witness/signing rules; ở ACK có `kritis-validation-hook` để kiểm tra chữ ký. Chỉ bật enforcement khi đã ký các image nghiệp vụ và xử lý sidecar/agent được inject bởi platform; nếu không, những Pod quan trọng có thể bị từ chối tạo mới.
+ACR Advanced Edition supports KMS-integrated image signing with witness/signing rules; ACK provides `kritis-validation-hook` to verify signatures. Enable enforcement only after signing all business images and accounting for platform-injected sidecars/agents; otherwise critical Pods can be blocked from creation.
 
-Một signature hợp lệ chỉ trả lời **"artifact có được ký bởi thực thể tin cậy không, và có bị sửa không?"**. Để trả lời **"artifact này có an toàn để chạy không?"**, phải kiểm tra scan policy, provenance, SBOM, build attestation và runtime security.
+A valid signature only answers **"was this artifact signed by a trusted entity and left unmodified?"** To answer **"is this artifact safe to run?"**, evaluate scan policy, provenance, SBOM, build attestations, and runtime security.
 
-## 9. Xử lý tình huống đặc biệt
+## 9. Handling Special Cases
 
-### 9.1. Không có fixed version
+### 9.1. No Fixed Version Available
 
-Nếu vendor chưa có bản vá:
+When the vendor has not yet released a patch:
 
-1. Xác minh advisory, nguồn CVE và có package thật sự bị ảnh hưởng không.
-2. Chọn mitigation tạm: tắt feature, giảm phơi bày, WAF/network controls, hạn chế quyền process, chặn input nguy hiểm.
-3. Tạo **exception có thời hạn**: owner, lý do, bằng chứng rủi ro, phạm vi áp dụng, ngày review, kế hoạch update.
-4. Theo dõi advisory và threat intel để khắc phục ngay khi fixed version xuất hiện.
+1. Verify the advisory, CVE source, and whether the package is truly affected.
+2. Select temporary mitigations: disable the feature, reduce exposure, apply WAF/network controls, restrict process privileges, block malicious inputs.
+3. Create a **time-bound exception**: owner, rationale, risk evidence, scope, review date, and update plan.
+4. Track advisories and threat intel to patch as soon as a fixed version lands.
 
-Không thay một bản vá thật bằng WAF rule khi lỗ hổng có thể bị khai thác qua đường khác hoặc khi đã có dấu hiệu compromise.
+Never treat a WAF rule as a substitute for a real patch when the flaw can be reached through other paths or when compromise is suspected.
 
-### 9.2. Scanner báo CVE nhưng distro đã backport
+### 9.2. Scanner Flags a CVE That the Distro Backported
 
-Một số distro giữ version package gần như cũ nhưng đã backport security fix. Cần tra **vendor advisory**, package release/revision và proof từ nhà phân phối; không chỉ so chuỗi semantic version. Nếu xác nhận false positive, ghi tài liệu, liên kết advisory và thời hạn xét lại. Không bỏ qua mọi findings của cùng package trên tất cả image bằng một wildcard rộng.
+Some distributions preserve an older package version string while backporting security fixes. Check **vendor advisories**, package release/revision numbers, and distro proofs rather than comparing semantic version strings blindly. If confirmed as a false positive, document it with advisory links and a review deadline. Never ignore all findings for that package across all images with a broad wildcard.
 
-### 9.3. CVE chỉ nằm trong build stage
+### 9.3. CVE Exists Only in the Build Stage
 
-Với multi-stage Dockerfile, final image thường không chứa Maven build tools và các package trong builder. Tuy nhiên một CVE ở builder có thể tác động đến **sự an toàn của quá trình build** hoặc artifact tạo ra. Do đó tách hai loại scan:
+With multi-stage Dockerfiles, the final image omits Maven tools and builder packages. However, a CVE in the builder can compromise **build integrity** or generated artifacts. Separate two scan scopes:
 
-- **Runtime-image scan:** bảo vệ image đem đi chạy trên ACK.
-- **Build-environment scan:** bảo vệ CI workers, builder images, Maven plugin, artifact repository và supply chain.
+- **Runtime-image scan:** protects images deployed to ACK.
+- **Build-environment scan:** protects CI workers, builder images, Maven plugins, artifact repositories, and the supply chain.
 
-Không đơn giản xóa finding build-stage khỏi backlog; gán đúng owner và mức rủi ro riêng.
+Never simply delete build-stage findings from the backlog; assign appropriate owners and risk levels.
 
-### 9.4. Secret bị đưa vào image
+### 9.4. Secret Committed into an Image
 
-Nếu phát hiện Alibaba Cloud AccessKey, token DB, KMS key material hoặc private key:
+If an Alibaba Cloud AccessKey, DB token, KMS key material, or private key is found:
 
-1. Hạn chế pull/triển khai image, xác định ai đã truy cập.
-2. Revoke/rotate secret và rà soát usage/audit logs theo incident response.
-3. Xóa secret khỏi nguồn, image layers và build context; nếu đã được push, image cũ vẫn cần quarantine/xóa theo chính sách có xét forensic.
-4. Rebuild sạch với BuildKit secret mounts hoặc credential injection **lúc runtime**, scan secret lại và xác minh Pod dùng digest sạch.
-5. Rà soát phạm vi ảnh hưởng của các secret đã lộ; chỉ xóa file hoặc rotate sau khi sự cố kết thúc là không đủ.
+1. Restrict pulling/deploying the image and determine who accessed it.
+2. Revoke/rotate the secret and audit usage/access logs per incident response.
+3. Remove the secret from source, image layers, and build context; if already pushed, quarantine/delete old images under forensic-aware policy.
+4. Rebuild cleanly using BuildKit secret mounts or **runtime** credential injection, rescan for secrets, and verify Pods run the clean digest.
+5. Assess blast radius of leaked secrets; deleting the file or rotating after an incident without investigation is insufficient.
 
-### 9.5. Tính năng Fix image trong ACR/Security Center
+### 9.5. Image Fix Feature in ACR / Security Center
 
-ACR với Security Center scan engine có thể tạo image đã sửa cho **một số system vulnerabilities**; giao diện có thể cho lựa chọn overwrite/tạo image mới với hậu tố riêng. Đừng dựa vào chức năng này để kết luận các **Java dependencies, Dockerfile misconfigurations, secrets, malware** đều đã được vá. Trong production, ưu tiên lưu bản vá vào **Dockerfile/source/BOM và pipeline** để lần build sau không tạo lại CVE.
+ACR with the Security Center scan engine can generate patched images for **certain system vulnerabilities**; the UI may allow overwriting or creating a suffixed tag. Do not rely on this feature to conclude that **Java dependencies, Dockerfile misconfigurations, secrets, or malware** are patched. In production, persist fixes in **Dockerfile/source/BOM and the pipeline** so subsequent builds do not reintroduce the CVE.
 
-Nếu dùng automated fixing, cần ghi nhận digest mới, xác minh binary/application behavior, test và scan lại trước deploy. Không overwrite tag production đang được workload sử dụng nếu không có change control.
+If using automated fixing, record the new digest, verify binary/application behavior, test, and rescan before deploying. Never overwrite a production tag actively used by workloads without change control.
 
-## 10. Case study: image đã sửa nhưng production còn CVE
+## 10. Case Study: Image Patched Yet Production Still Vulnerable
 
-Giả sử ACR báo lỗi `HIGH` trong base OS package của `orders-api:1.8.0`:
+Suppose ACR reports a `HIGH` flaw in a base OS package of `orders-api:1.8.0`:
 
-1. Đội phát triển nâng JRE image lên patch mới, build `orders-api:1.8.1`, ACR scan trả kết quả PASS.
-2. Dashboard security vẫn báo 3 container đang chạy digest bị ảnh hưởng.
-3. Kiểm tra `kubectl get deployment` cho thấy manifest dùng `orders-api:1.8.0`. Một Pod đã được restart vì thiếu memory nhưng vẫn pull digest cũ.
-4. Đội phát triển cập nhật Deployment theo **digest** của `1.8.1`, canary một Pod, so p95/p99 và error rate, sau đó rollout hết.
-5. Kiểm tra `containerStatuses[*].imageID` ở 3 Pod Ready cho thấy digest mới; Security Center scan/runtime inventory được cập nhật.
-6. Ticket được đóng với bằng chứng scan result, commit fix, SBOM, digest và trạng thái rollout.
+1. The dev team upgrades the JRE base image, builds `orders-api:1.8.1`, and ACR scan returns PASS.
+2. The security dashboard still reports 3 containers running the vulnerable digest.
+3. Checking `kubectl get deployment` shows the manifest still specifies `orders-api:1.8.0`. One Pod restarted due to OOM and pulled the old digest again.
+4. The team updates the Deployment to the **digest** of `1.8.1`, canaries one Pod, compares p95/p99 and error rates, and rolls out fully.
+5. Checking `containerStatuses[*].imageID` across all 3 Ready Pods confirms the new digest; Security Center runtime inventory updates.
+6. The ticket closes with scan results, fix commit, SBOM, digest, and rollout evidence.
 
-**Kết luận:** "đã có image sạch trong registry" không bằng "production đã được vá". Mục tiêu thực sự là tất cả workload liên quan đang chạy artifact đã được đánh giá.
+**Takeaway:** "clean image in the registry" does not equal "production patched." The true goal is ensuring all relevant running workloads use the evaluated artifact.
 
-## 11. Giám sát chất lượng bản vá và báo cáo
+## 11. Monitoring Patch Quality and Reporting
 
-Tạo dashboard security theo **risk và coverage**, không chỉ tổng số CVE:
+Build a security dashboard centered on **risk and coverage**, not raw CVE totals:
 
-| KPI | Ý nghĩa |
+| KPI | Meaning |
 | --- | --- |
-| Tỷ lệ image digests có scan hợp lệ trong vòng chính sách | Kiểm tra coverage, tránh blind spots. |
-| Số digests đang chạy có finding P0/P1 | Ưu tiên rủi ro thực tế ở production. |
-| **MTTR patch** theo mức ưu tiên | Thời gian từ phát hiện đến runtime đã cập nhật và được xác minh. |
-| Tỷ lệ findings được khắc phục đúng hạn | Đánh giá compliance với SLA nội bộ. |
-| Số exceptions sắp hết hạn | Tránh bỏ qua CVE vô thời hạn. |
-| Số artifact unsigned hoặc policy bypass | Theo dõi tính toàn vẹn supply chain. |
-| Scan failures/missing results theo ngày | Phát hiện pipeline fail-open hoặc integration hỏng. |
-| Tỷ lệ rollout thất bại sau security patch | Đo an toàn thay đổi và cần cải thiện test/canary. |
+| Percentage of image digests with valid in-policy scans | Tracks coverage and avoids blind spots. |
+| Running digests with P0/P1 findings | Prioritizes actual production risk. |
+| **Patch MTTR** by priority | Time from detection to verified runtime update. |
+| On-time finding remediation rate | Evaluates compliance with internal SLAs. |
+| Expiring exceptions count | Prevents indefinite CVE exemptions. |
+| Unsigned artifacts or policy bypasses | Tracks supply chain integrity. |
+| Daily scan failures / missing results | Detects fail-open pipelines or broken integrations. |
+| Rollout failure rate after security patches | Measures change safety and test/canary gaps. |
 
-Không dùng chỉ số "CVE count" không chuẩn hóa để so các service khác nhau: image lớn có nhiều package sẽ có nhiều finding hơn, nhưng service nhỏ hơn vẫn có thể có rủi ro nặng hơn nếu public và đang bị khai thác.
+Never use unnormalized "CVE count" to compare services: larger images with more packages generate more findings, while a smaller public-facing service with an actively exploited flaw can pose far greater risk.
 
-Tài liệu audit cho mỗi security release nên chứa: image digest trước/sau, CVE/advisory, owner, threat assessment, patch version, scan engine/database timestamp, kết quả test, signature, change approval, deployment timestamp, runtime inventory và kiểm soát hậu triển khai. Tránh lưu credentials, tokens, nội dung khách hàng hoặc lộ thông tin chi tiết nhạy cảm vào ticket công khai.
+Audit records for each security release should include: before/after image digests, CVE/advisory, owner, threat assessment, patch version, scan engine/DB timestamp, test results, signature, change approval, deployment timestamp, runtime inventory, and post-deploy checks. Avoid placing credentials, tokens, customer content, or sensitive details into public tickets.
 
-### 11.1. Lịch vận hành đề xuất
+### 11.1. Recommended Operating Cadence
 
-- **Mỗi PR/release:** SCA, secret scan, image scan, quality gate, SBOM/provenance trước deploy.
-- **Khi có digest mới:** quét ở ACR, phát hành chỉ sau scan completed/PASS.
-- **Định kỳ:** rescan image đang chạy vì lỗ hổng mới được công bố dù digest không đổi; tần suất theo risk/quota/edition, kiểm tra hành vi thực của scanner.
-- **Khi có thông báo khai thác khẩn cấp:** tra ảnh hưởng theo inventory/SBOM, mở incident/patch workstream thay vì chờ release định kỳ.
-- **Hằng kỳ:** review exception, unsupported base images/JDK end-of-support, audit quyền registry và số liệu chi phí scan.
+- **Every PR/release:** SCA, secret scan, image scan, quality gate, SBOM/provenance before deploy.
+- **Every new digest:** scan in ACR; release only after scan completed/PASS.
+- **Periodic:** rescan running images because new CVEs emerge even when digests stay unchanged; tune frequency by risk/quota/edition and verify scanner behavior.
+- **Emergency exploit notices:** trace impact via inventory/SBOM and open an incident/patch workstream instead of waiting for scheduled releases.
+- **Regularly:** review exceptions, end-of-support base images/JDKs, registry permissions, and scan costs.
 
-## 12. Bài thực hành
+## 12. Hands-On Exercises
 
-Các bài tập dưới đây chỉ dùng **repository, ACR instance và ACK namespace thử nghiệm** mà người học được phép quản trị. Không dùng image chứa malware thật hoặc credentials thật để thử scan; nên dùng **scan findings giả lập** hoặc image demo an toàn đã được tổ chức phê duyệt. Kiểm tra phí ACR/Security Center trước khi chạy nhiều lượt quét.
+The exercises below use only **test repositories, ACR instances, and ACK namespaces** you are authorized to manage. Never use real malware or real credentials to test scanners; use **simulated scan findings** or approved safe demo images. Verify ACR/Security Center billing before running large scan batches.
 
-### Bài A — Inventory và scan một image Java
+### Exercise A — Inventory and Scan a Java Image
 
-1. Dựng image Spring Boot Java 21 bằng Dockerfile multi-stage, gắn tag `orders-api:lab-1` và đẩy lên ACR repository test.
-2. Trong ACR Enterprise Edition, chạy Image Scanning bằng Trivy engine nếu edition hỗ trợ. Ghi lại digest, thời điểm scan, severity và package/fixed version.
-3. Nếu đã bật Security Center image scan, xem cùng digest theo các nhóm system/application/baseline/secrets; ghi nhận các phần khác biệt so với Trivy.
-4. Tạo bảng inventory gồm owner, repository, digest, trạng thái scan và workload dự kiến; giải thích vì sao tag không đủ.
-5. Kiểm tra điều kiện scan của ACR Personal/Enterprise và Security Center trong tài khoản; **không** coi việc thấy repository là đã quét thành công.
+1. Build a Java 21 Spring Boot image with a multi-stage Dockerfile, tag it `orders-api:lab-1`, and push to a test ACR repository.
+2. In ACR Enterprise Edition, run Image Scanning with the Trivy engine if supported. Record digest, scan timestamp, severity, and package/fixed versions.
+3. If Security Center image scan is enabled, inspect the same digest across system/application/baseline/secrets; note differences from Trivy.
+4. Build an inventory table containing owner, repository, digest, scan status, and target workload; explain why tags alone are insufficient.
+5. Verify scanning prerequisites for ACR Personal/Enterprise and Security Center in your account; **do not** equate seeing a repository with successful scanning.
 
-### Bài B — Vá một dependency hoặc base image
+### Exercise B — Patch a Dependency or Base Image
 
-1. Chọn một finding **đã có fixed version và không cần khai thác thực tế** hoặc dùng một advisory giả lập trong bài tập.
-2. Xác định nằm trong OS/base image, JRE hay `pom.xml`; tra nhà cung cấp và fix version.
-3. Sửa Dockerfile hoặc Maven dependency, chạy unit/integration tests, build final image mới và so SBOM trước–sau.
-4. Quét lại image mới: giải thích số finding giảm, giữ nguyên hay tăng là do thành phần nào và thời điểm cập nhật vulnerability DB.
-5. Nêu tình huống scanner báo false positive vì package đã backport fix, cách chứng minh bằng advisory và cách lưu exception.
+1. Select a finding **with a fixed version that needs no real exploitation**, or use a simulated advisory in the exercise.
+2. Identify whether it resides in OS/base image, JRE, or `pom.xml`; check the vendor and fixed version.
+3. Update the Dockerfile or Maven dependency, run unit/integration tests, build a new final image, and diff before/after SBOMs.
+4. Rescan the new image: explain which component and DB update timestamp caused findings to drop, stay flat, or rise.
+5. Describe a scenario where a scanner flags a false positive on a distro-backported fix, how to prove it via advisory, and how to document the exception.
 
-### Bài C — Bảo đảm ACK dùng digest đã vá
+### Exercise C — Ensure ACK Runs the Patched Digest
 
-1. Triển khai `orders-api:lab-1` vào ACK test namespace; lấy `imageID` của Pod.
-2. Push `orders-api:lab-2` đã sửa, nhưng **chưa cập nhật Deployment**; kiểm tra Pod tiếp tục chạy digest cũ.
-3. Update manifest theo `@sha256:<approved-digest>`, rolling update/canary rồi so `imageID` ở Pod mới.
-4. Chạy smoke test, đo error rate/latency và xác nhận image không có secret. Ghi lại bằng chứng để đóng ticket.
-5. Diễn tập rollback an toàn: nếu bản đã vá gây lỗi chức năng thì chọn bản hotfix sạch, không tự động quay lại digest dễ bị khai thác mà không có mitigation.
+1. Deploy `orders-api:lab-1` into an ACK test namespace; record the Pod's `imageID`.
+2. Push the patched `orders-api:lab-2`, **without updating the Deployment**; verify Pods keep running the old digest.
+3. Update the manifest to `@sha256:<approved-digest>`, roll out via rolling update/canary, and verify `imageID` on new Pods.
+4. Run smoke tests, check error rate/latency, and confirm no secrets exist in the image. Archive evidence to close the ticket.
+5. Drill a safe rollback: if a patched version introduces functional bugs, ship a clean hotfix rather than blindly reverting to an actively exploited digest without mitigation.
 
-### Bài D — Thiết kế policy và xử lý ngoại lệ
+### Exercise D — Policy Design and Exception Handling
 
-1. Lập policy chặn known-exploited/critical ảnh hưởng production; mô tả khi nào cho phép high/medium và điều kiện exception.
-2. Thiết kế CI gate đợi ACR scan hoàn tất với timeout và digest matching; nêu cách fail closed khi scan không có kết quả.
-3. Thiết kế một exemption có owner, lý do, phạm vi CVE/digest, ngày hết hạn, reviewer, mitigation và điều kiện mở lại.
-4. Nếu có edition phù hợp, ký image ở ACR và thử admission verification trên ACK test; xác minh signed-but-vulnerable vẫn không được duyệt qua security gate.
-5. Tính chi phí scan theo số digest mới được tạo và lịch scan lại thực tế; không sử dụng một mức giá giả định để tính hóa đơn.
+1. Draft a policy blocking known-exploited/critical findings affecting production; define when high/medium are permitted and exception rules.
+2. Design a CI gate waiting for ACR scan completion with timeouts and digest matching; explain how to fail closed on missing results.
+3. Design an exemption containing owner, rationale, CVE/digest scope, expiration date, reviewer, mitigation, and re-open trigger.
+4. If your edition supports it, sign an image in ACR and test admission verification on ACK test; verify signed-but-vulnerable images still fail the security gate.
+5. Estimate scan costs from new digests created and actual rescan cadence; never use a made-up flat rate for budgeting.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Phân biệt image, tag, digest, layer, build stage và runtime workload.
-- [ ] Biết dùng ACR Image Scanning/Security Center phù hợp edition và xác nhận task scan **Completed**.
-- [ ] Có inventory liên kết digest với owner, môi trường, Pod/Deployment và scan timestamp.
-- [ ] Triage CVE dựa trên severity, KEV/EPSS, mức phơi bày, impact và fixed version; không bỏ qua false positive không có bằng chứng.
-- [ ] Bản vá được đưa vào source/BOM/Dockerfile, rebuild và test; không chỉ `kubectl exec` sửa container.
-- [ ] Image mới có digest, SBOM, scan result và signature/policy phù hợp; không lộ secrets.
-- [ ] Pipeline/admission không fail open khi scanner thiếu kết quả hoặc chữ ký không hợp lệ.
-- [ ] Runtime Pod dùng digest được duyệt và vẫn đạt SLO sau rollout.
-- [ ] Có owner, ticket, SLA/exception hết hạn, audit và kiểm tra các CVE mới định kỳ.
+- [ ] Distinguish image, tag, digest, layer, build stage, and runtime workload.
+- [ ] Use ACR Image Scanning / Security Center appropriately for your edition and confirm scan task **Completed**.
+- [ ] Maintain an inventory linking digests to owners, environments, Pods/Deployments, and scan timestamps.
+- [ ] Triage CVEs by severity, KEV/EPSS, exposure, impact, and fixed version; never dismiss false positives without evidence.
+- [ ] Apply patches in source/BOM/Dockerfile, rebuild, and test; never rely on `kubectl exec` container edits.
+- [ ] New images carry matching digests, SBOMs, scan results, and signatures/policies without leaked secrets.
+- [ ] Pipelines/admission never fail open when scanner results are missing or signatures are invalid.
+- [ ] Runtime Pods run the approved digest and meet SLOs post-rollout.
+- [ ] Owners, tickets, SLAs/expiring exceptions, audits, and periodic rescanning for new CVEs are established.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Một image `orders-api:latest` vừa được quét PASS. Vì sao không thể kết luận các Pod chạy `latest` đều an toàn?
-2. OS vulnerability và application dependency vulnerability thường cần những cách sửa khác nhau như thế nào?
-3. ACR Trivy Scan Engine và Security Center Scan Engine khác gì về phạm vi và khả năng Fix?
-4. Security Center thấy một repository ACR Personal Edition. Điều đó có chứng minh tính năng image scan của Security Center sẽ quét image ở repository này không?
-5. Khi scanner phát hiện một CVE Critical nhưng không có fixed version, những mitigation nào nên xem xét và bằng chứng nào phải ghi lại?
-6. Vì sao một CVE có EPSS thấp nhưng đang ảnh hưởng thành phần public quan trọng vẫn cần triage?
-7. Một Dockerfile `COPY secret.txt /app/secret.txt` rồi `RUN rm /app/secret.txt`. Vì sao secret vẫn có thể truy xuất từ image history/layers?
-8. Push image đã sửa vào ACR có tự thay đổi digest container đang chạy trên ACK không?
-9. Vì sao ký image không chứng minh image không có CVE và quét CVE không chứng minh image không bị thay thế?
-10. Sau khi update Java dependency, cần kiểm tra những regression nào trước khi cho production rollout?
-11. Khi CI không đọc được kết quả scan sau push, lựa chọn nào an toàn hơn cho production: cho phép deploy hay fail closed có xử lý ngoại lệ?
-12. Scanner đánh dấu một package cũ là vulnerable, nhưng vendor thông báo đã backport patch. Làm cách nào xác minh và ghi nhận?
-13. Vì sao security patch có thể yêu cầu cùng lúc cập nhật container image **và** ACK node OS/kernel?
-14. Khi cần rollback, điều gì khác biệt giữa rollback do regression thông thường và rollback từ một digest đã biết có lỗ hổng đang bị khai thác?
+1. An `orders-api:latest` image just passed scanning. Why can you not conclude all Pods running `latest` are safe?
+2. How do remediation workflows typically differ between OS vulnerabilities and application dependency vulnerabilities?
+3. How do ACR's Trivy Scan Engine and Security Center Scan Engine differ in scope and Fix support?
+4. Security Center displays an ACR Personal Edition repository. Does that prove Security Center image scanning will scan images in it?
+5. When a scanner detects a Critical CVE with no fixed version, what mitigations should be considered and what evidence recorded?
+6. Why must a CVE with low EPSS still be triaged if it affects a critical public component?
+7. A Dockerfile runs `COPY secret.txt /app/secret.txt` followed by `RUN rm /app/secret.txt`. Why can the secret still be extracted from image history/layers?
+8. Does pushing a patched image to ACR automatically update the digest running in ACK containers?
+9. Why does image signing not prove zero CVEs, and why does CVE scanning not prove the image was not tampered with?
+10. After updating a Java dependency, what regressions should be tested before production rollout?
+11. When CI cannot retrieve scan results after a push, which is safer for production: allowing deploy or failing closed with an exception workflow?
+12. A scanner flags an old package as vulnerable, but the vendor states the patch was backported. How do you verify and document this?
+13. Why might a security patch require updating both container images **and** ACK node OS/kernels?
+14. During rollback, what differentiates rolling back a routine functional regression from rolling back to a digest with an actively exploited vulnerability?
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-Các tài liệu dưới đây nên được đối chiếu lại theo **edition, region, phiên bản ACR/Security Center/ACK và thời điểm triển khai**:
+The following resources should be cross-checked against your **edition, region, ACR/Security Center/ACK version, and deployment date**:
 
-1. [Alibaba Cloud ACR — Container image security scanning](https://www.alibabacloud.com/help/en/acr/user-guide/scan-container-images) — quét image theo tag, scan engines, policy và kết quả.
-2. [Alibaba Cloud Security Center — Container image scan overview](https://www.alibabacloud.com/help/en/security-center/user-guide/overview-8) — phạm vi hệ thống/ứng dụng/baseline/malware/secrets và giới hạn.
-3. [Alibaba Cloud Security Center — Add image repositories](https://www.alibabacloud.com/help/en/security-center/add-image-repositories-to-security-center) — ACR Personal/Enterprise và điều kiện quét.
-4. [Alibaba Cloud Security Center — View and handle image risks](https://www.alibabacloud.com/help/en/security-center/user-guide/view-image-scan-results) — xác minh findings, fix guidance và rescan.
-5. [Alibaba Cloud Security Center — Enable container image scan](https://www.alibabacloud.com/help/en/security-center/user-guide/enable-container-image-scan) — editions, scan quota và billing.
-6. [Alibaba Cloud ACK — Software supply chain security](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/security-and-compliance/supply-chain-security) — build/registry/deploy/runtime controls, image scan và signing.
-7. [Alibaba Cloud ACR — Use container image signing](https://www.alibabacloud.com/help/en/acr/user-guide/use-container-image-to-sign) — KMS, Advanced Edition, signing rules và ACK verification.
-8. [Alibaba Cloud Security Center — Fix vulnerabilities](https://www.alibabacloud.com/help/en/security-center/use-cases/fix-vulnerabilities) — severity/urgency scoring và khuyến nghị xử lý.
-9. [OWASP — Docker Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet) — build secrets, images tối thiểu, non-root và runtime protection.
-10. [CISA — Known Exploited Vulnerabilities Catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) — CVE đã bị khai thác thực tế; ưu tiên xử lý theo rủi ro.
-11. [FIRST — Exploit Prediction Scoring System (EPSS)](https://www.first.org/epss/) — ước tính xác suất khai thác trong 30 ngày.
-12. [Kubernetes — Images](https://kubernetes.io/docs/concepts/containers/images/) — image references, pull policies và digests.
-13. [Kubernetes — Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/) — restricted baseline, non-root, capabilities và seccomp.
-14. [CycloneDX — SBOM Standard](https://cyclonedx.org/specification/overview/) — chuẩn kê khai thành phần phần mềm.
-15. [SPDX — Software Package Data Exchange](https://spdx.dev/) — chuẩn quản lý thông tin thành phần/pháp lý/supply chain.
+1. [Alibaba Cloud ACR — Container image security scanning](https://www.alibabacloud.com/help/en/acr/user-guide/scan-container-images) — tag scanning, scan engines, policies, and results.
+2. [Alibaba Cloud Security Center — Container image scan overview](https://www.alibabacloud.com/help/en/security-center/user-guide/overview-8) — system/app/baseline/malware/secrets scope and limits.
+3. [Alibaba Cloud Security Center — Add image repositories](https://www.alibabacloud.com/help/en/security-center/add-image-repositories-to-security-center) — ACR Personal/Enterprise and scan prerequisites.
+4. [Alibaba Cloud Security Center — View and handle image risks](https://www.alibabacloud.com/help/en/security-center/user-guide/view-image-scan-results) — verifying findings, fix guidance, and rescanning.
+5. [Alibaba Cloud Security Center — Enable container image scan](https://www.alibabacloud.com/help/en/security-center/user-guide/enable-container-image-scan) — editions, scan quotas, and billing.
+6. [Alibaba Cloud ACK — Software supply chain security](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/security-and-compliance/supply-chain-security) — build/registry/deploy/runtime controls, image scanning, and signing.
+7. [Alibaba Cloud ACR — Use container image signing](https://www.alibabacloud.com/help/en/acr/user-guide/use-container-image-to-sign) — KMS, Advanced Edition, signing rules, and ACK verification.
+8. [Alibaba Cloud Security Center — Fix vulnerabilities](https://www.alibabacloud.com/help/en/security-center/use-cases/fix-vulnerabilities) — severity/urgency scoring and remediation guidance.
+9. [OWASP — Docker Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet) — build secrets, minimal images, non-root, and runtime protection.
+10. [CISA — Known Exploited Vulnerabilities Catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) — actively exploited CVEs for risk-based prioritization.
+11. [FIRST — Exploit Prediction Scoring System (EPSS)](https://www.first.org/epss/) — 30-day exploitation probability estimation.
+12. [Kubernetes — Images](https://kubernetes.io/docs/concepts/containers/images/) — image references, pull policies, and digests.
+13. [Kubernetes — Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/) — restricted baseline, non-root, capabilities, and seccomp.
+14. [CycloneDX — SBOM Standard](https://cyclonedx.org/specification/overview/) — software component inventory standard.
+15. [SPDX — Software Package Data Exchange](https://spdx.dev/) — component/licensing/supply chain standard.

@@ -1,55 +1,55 @@
-# Xây dựng Application nhận GUIFactory và phối hợp các sản phẩm
+# Building `Application` to Accept `GUIFactory` and Coordinate Products
 
-Trong **Abstract Factory**, việc khai báo `GUIFactory` và hiện thực các `ConcreteFactory` mới giải quyết được phần **tạo đối tượng**. Bước tiếp theo là đưa chúng vào một ứng dụng thực tế: lớp `Application` cần một nút bấm (`Button`) và một ô chọn (`Checkbox`), phải làm cho chúng hoạt động cùng nhau, nhưng **không nên tự quyết định** dùng `WindowsButton`, `MacButton` hay các lớp cụ thể khác.
+In **Abstract Factory**, declaring `GUIFactory` and implementing `ConcreteFactory` classes only solves the **object creation** part. The next step is bringing them into a real application: the `Application` class needs a button (`Button`) and a checkbox (`Checkbox`), must make them work together, and **should not decide for itself** to use `WindowsButton`, `MacButton`, or other concrete classes.
 
-Cách triển khai là để `Application` **nhận một đối tượng `GUIFactory` từ bên ngoài**, gọi các phương thức tạo sản phẩm trên chính factory đó, rồi phối hợp những sản phẩm thông qua interface. Nơi khởi động ứng dụng chọn concrete factory phù hợp với cấu hình. Nhờ vậy, cùng một `Application` có thể phục vụ nhiều họ giao diện mà không phải viết lại logic điều phối.
+The approach is to let `Application` **receive a `GUIFactory` object from outside**, call the creation methods on that factory, and coordinate those products through their interfaces. The application's entry point selects the concrete factory matching the configuration. Consequently, the exact same `Application` can serve multiple UI families without rewriting orchestration logic.
 
-Bài thuộc chương **Hiện thực bằng Java** của module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY`, trong lộ trình **Học về abstract factory trong design pattern**. Trọng tâm là **xây dựng `Application` nhận `GUIFactory` và phối hợp các sản phẩm**, với ví dụ Java chạy độc lập, phân tích vòng đời và phương pháp kiểm thử.
+This lesson belongs to the **Java Implementation** chapter of the `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` module, in the **Learning Abstract Factory in Design Patterns** track. The focus is on **building `Application` to accept `GUIFactory` and coordinate products**, with a standalone runnable Java example, lifecycle analysis, and testing methodology.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Khai báo constructor `Application(GUIFactory factory)` và lưu/khai thác dependency theo abstraction.
-- Tạo `Button` và `Checkbox` từ **cùng một factory đã chọn**.
-- Gắn sự kiện của nút bấm với trạng thái ô chọn mà không biết các lớp cụ thể.
-- Đặt logic chọn Windows/macOS ở điểm khởi tạo (*composition root*).
-- Phân biệt trách nhiệm của `Application`, `GUIFactory`, concrete factory và concrete product.
-- Viết unit test cho hoạt động điều phối của `Application` bằng fake factory.
+- Declare an `Application(GUIFactory factory)` constructor and store/use the dependency via its abstraction.
+- Create `Button` and `Checkbox` from **the same selected factory**.
+- Wire button click events to checkbox state without knowing concrete classes.
+- Place Windows/macOS selection logic in the startup point (*composition root*).
+- Distinguish the responsibilities of `Application`, `GUIFactory`, concrete factories, and concrete products.
+- Write unit tests for `Application`'s coordination behavior using a fake factory.
 
-## 1. Xác định trách nhiệm của từng thành phần
+## 1. Defining each component's responsibility
 
-Giả sử ứng dụng có một nút “Toggle” và một ô chọn. Khi người dùng nhấn nút, trạng thái ô chọn đảo từ *chưa chọn* sang *đã chọn*, hoặc ngược lại. Ứng dụng chạy trên Windows hay macOS thì quy tắc tương tác này vẫn giống nhau; chỉ **cách hiển thị** các điều khiển là khác.
+Suppose the application has a "Toggle" button and a checkbox. When the user clicks the button, the checkbox state toggles from *unchecked* to *checked*, or vice versa. Whether the app runs on Windows or macOS, this interaction rule stays the same; only **how the controls are rendered** differs.
 
-| Thành phần | Trách nhiệm | Điều không cần biết |
+| Component | Responsibility | What it does not need to know |
 | --- | --- | --- |
-| `Application` | Yêu cầu các sản phẩm, gắn sự kiện và điều phối thao tác chung | Tên các lớp `WindowsButton`, `MacCheckbox`... |
-| `GUIFactory` | Khai báo cách yêu cầu `Button` và `Checkbox` | Chi tiết dựng từng sản phẩm |
-| `WindowsFactory` | Tạo `WindowsButton` và `WindowsCheckbox` | Luồng tương tác của `Application` |
-| `MacFactory` | Tạo `MacButton` và `MacCheckbox` | Luồng tương tác của `Application` |
-| `Button` | Khai báo thao tác với nút, bao gồm sự kiện nhấn | Cách một concrete factory chọn nền tảng |
-| `Checkbox` | Khai báo đọc/đổi trạng thái ô chọn | Cách một concrete factory chọn nền tảng |
-| `Demo.main()` | Chọn cấu hình nền tảng và cung cấp factory cho `Application` | Chi tiết điều phối button và checkbox |
+| `Application` | Requests products, wires events, and coordinates shared operations | Concrete class names like `WindowsButton`, `MacCheckbox`, etc. |
+| `GUIFactory` | Declares how to request `Button` and `Checkbox` | Details of constructing each product |
+| `WindowsFactory` | Creates `WindowsButton` and `WindowsCheckbox` | `Application`'s interaction flow |
+| `MacFactory` | Creates `MacButton` and `MacCheckbox` | `Application`'s interaction flow |
+| `Button` | Declares button operations, including click events | How a concrete factory selects a platform |
+| `Checkbox` | Declares reading/updating checkbox state | How a concrete factory selects a platform |
+| `Demo.main()` | Selects the platform configuration and supplies the factory to `Application` | Details of coordinating button and checkbox |
 
-Điểm quan trọng: **`Application` được phép phối hợp các đối tượng**, bởi đó là trách nhiệm của nó. Điều cần tránh là để `Application` **tự chọn constructor cụ thể theo nền tảng** mỗi khi cần tạo UI.
+Key point: **`Application` is allowed to coordinate objects**, because that is its job. What must be avoided is letting `Application` **choose concrete constructors by platform** whenever UI elements are needed.
 
 ~~~mermaid
 flowchart TD
-    P["Cấu hình nền tảng"] --> C["Composition root / Demo.main"]
+    P["Platform configuration"] --> C["Composition root / Demo.main"]
     C --> WF["WindowsFactory"]
     C --> MF["MacFactory"]
-    WF --> F["GUIFactory được chọn"]
+    WF --> F["Selected GUIFactory"]
     MF --> F
     F --> A["Application(GUIFactory)"]
     A --> B["createButton() → Button"]
     A --> X["createCheckbox() → Checkbox"]
-    B --> E["Sự kiện click"]
+    B --> E["Click event"]
     E --> X
 ~~~
 
-Sơ đồ thể hiện **một trong hai** concrete factory được chọn cho một instance `Application`. Nó không hàm ý cả Windows và macOS cùng được lắp ráp vào một instance.
+The diagram shows **one of the two** concrete factories being selected for an `Application` instance. It does not imply that both Windows and macOS are wired into a single instance together.
 
-## 2. Đoạn mã ban đầu: Application vừa chọn vừa điều phối
+## 2. Initial code: Application both selects and coordinates
 
-Một cách viết thường gặp là phân nhánh trực tiếp trong lớp ứng dụng:
+A common approach is branching directly inside the application class:
 
 ~~~java
 final class Application {
@@ -73,23 +73,23 @@ final class Application {
 }
 ~~~
 
-Đoạn mã rút gọn này cho thấy hai trách nhiệm bị đặt trong một constructor:
+This condensed snippet shows two responsibilities placed inside a single constructor:
 
-1. **Lựa chọn họ sản phẩm:** đọc `Platform` và dùng các lệnh `new` để quyết định hai implementation cụ thể.
-2. **Điều phối sản phẩm:** nối sự kiện của `Button` với trạng thái `Checkbox`.
+1. **Product family selection:** reading `Platform` and using `new` expressions to pick two concrete implementations.
+2. **Product coordination:** wiring `Button`'s click event to `Checkbox`'s state.
 
-Khi thêm Linux, nhánh khởi tạo của `Application` lại phải thay đổi dù quy tắc “nhấn nút thì đảo trạng thái ô chọn” giữ nguyên. Nếu có nhiều màn hình cùng cần những thành phần thuộc một nền tảng, logic chọn có thể xuất hiện ở nhiều nơi. Một lỗi ghép nhầm `WindowsButton` với `MacCheckbox` cũng không nhất thiết bị trình biên dịch phát hiện.
+When Linux is added, `Application`'s initialization branches must change even though the rule "clicking the button toggles the checkbox" remains unchanged. If multiple screens need components from one platform, selection logic can get duplicated in many places. Even mismatching `WindowsButton` with `MacCheckbox` would not necessarily be caught by the compiler.
 
-Trong Abstract Factory, ta chuyển **trách nhiệm thứ nhất** ra ngoài `Application` và giữ **trách nhiệm thứ hai** tại lớp điều phối.
+In Abstract Factory, we move the **first responsibility** outside `Application` and keep the **second responsibility** inside the coordinator class.
 
-## 3. Định nghĩa sản phẩm và hợp đồng factory
+## 3. Defining products and the factory contract
 
-Trước tiên, `Application` cần những hành vi nào từ sản phẩm?
+First, what behaviors does `Application` require from the products?
 
-- `Button` cho phép đăng ký xử lý sự kiện, mô phỏng một lần nhấn và hiển thị mô tả.
-- `Checkbox` cho phép đọc/đổi trạng thái đã chọn và hiển thị mô tả.
+- `Button` allows registering an event handler, simulating a click, and returning a display string.
+- `Checkbox` allows reading/setting its checked state and returning a display string.
 
-Hai product interface trong ví dụ:
+The two product interfaces in this example:
 
 ~~~java
 interface Button {
@@ -105,9 +105,9 @@ interface Checkbox {
 }
 ~~~
 
-`Runnable` là functional interface có sẵn trong Java. Đăng ký `Runnable` qua `onClick(...)` là cách mô phỏng một event handler gọn, không cần thư viện GUI. Trong Swing, JavaFX hoặc một framework khác, cách đăng ký và phát sự kiện sẽ theo API riêng của framework.
+`Runnable` is a standard built-in Java functional interface. Registering a `Runnable` via `onClick(...)` is a concise way to simulate an event handler without a GUI library. In Swing, JavaFX, or another framework, event registration and dispatch follow the framework's own API.
 
-Abstract Factory khai báo **hai phương thức tạo sản phẩm liên quan**:
+The Abstract Factory declares **two methods creating related products**:
 
 ~~~java
 interface GUIFactory {
@@ -116,13 +116,13 @@ interface GUIFactory {
 }
 ~~~
 
-Chữ ký `Button createButton()` có nghĩa: “Hãy cung cấp một đối tượng thực hiện `Button`”. Nó không nói sản phẩm phải là Windows hay macOS. Tương tự, `Checkbox createCheckbox()` không cho biết lớp cụ thể được tạo.
+The signature `Button createButton()` means: "Provide an object implementing `Button`." It does not say whether the product is Windows or macOS. Similarly, `Checkbox createCheckbox()` does not specify the concrete class created.
 
-Khi factory là `WindowsFactory`, cả hai phương thức cần tạo sản phẩm thuộc họ Windows; khi là `MacFactory`, cả hai phải tạo sản phẩm thuộc họ macOS. **Đây là cam kết của từng concrete factory**, không phải điều Java tự suy ra chỉ từ kiểu trả về `Button` và `Checkbox`.
+When the factory is `WindowsFactory`, both methods must create products from the Windows family; when it is `MacFactory`, both must create products from the macOS family. **This is a commitment of each concrete factory**, not something Java infers solely from the return types `Button` and `Checkbox`.
 
-## 4. Application chỉ nhận GUIFactory và lắp ráp tương tác
+## 4. Application only accepts GUIFactory and wires interactions
 
-Phần quan trọng nhất có thể viết độc lập với mọi lớp sản phẩm cụ thể:
+The most important part can be written completely independent of all concrete product classes:
 
 ~~~java
 import java.util.Objects;
@@ -147,26 +147,26 @@ final class Application {
         System.out.println(button.render());
         System.out.println(checkbox.render());
 
-        // Mô phỏng người dùng nhấn nút trong ví dụ console.
+        // Simulate a user clicking the button in the console example.
         button.click();
         System.out.println(checkbox.render());
     }
 }
 ~~~
 
-Constructor giải quyết **ba bước**:
+The constructor handles **three steps**:
 
-1. **Nhận factory:** `Application(GUIFactory factory)` thể hiện phụ thuộc qua interface và cho phép bên ngoài quyết định biến thể.
-2. **Lấy bộ sản phẩm:** cùng một `factory` tạo `button` và `checkbox`. `Application` chỉ giữ chúng dưới kiểu `Button`, `Checkbox`.
-3. **Phối hợp hành vi:** gắn handler `button.onClick(...)`; khi nút được nhấn, handler đọc trạng thái ô chọn rồi ghi lại trạng thái ngược lại.
+1. **Accept the factory:** `Application(GUIFactory factory)` expresses the dependency through an interface and lets external code decide the variant.
+2. **Obtain the product set:** the same `factory` creates both `button` and `checkbox`. `Application` holds them strictly as `Button` and `Checkbox`.
+3. **Coordinate behavior:** attaches the `button.onClick(...)` handler; when the button is clicked, the handler reads the checkbox state and writes back its inverse.
 
-Từ đoạn code trên có thể thấy `Application` **không nhập hay tham chiếu** `WindowsButton`, `WindowsCheckbox`, `MacButton`, `MacCheckbox`. Khi đổi họ sản phẩm, logic tương tác vẫn không thay đổi.
+From the code above, `Application` **never imports or references** `WindowsButton`, `WindowsCheckbox`, `MacButton`, or `MacCheckbox`. When the product family changes, the interaction logic remains untouched.
 
-Việc dùng `Objects.requireNonNull` giúp thất bại sớm nếu factory hoặc sản phẩm bị trả về `null`. Đây là kiểm tra phòng vệ được thêm vào `Application`, không phải bảo đảm mặc định của Abstract Factory.
+Using `Objects.requireNonNull` fails fast if a `null` factory or product is returned. This is a defensive check added in `Application`, not an automatic guarantee of Abstract Factory.
 
-### Vì sao tạo sản phẩm trong constructor?
+### Why create products inside the constructor?
 
-Ở ví dụ này, mỗi `Application` sở hữu một cặp button/checkbox cho toàn bộ vòng đời của nó. Vì vậy tạo trong constructor và lưu vào các trường `final` là dễ hiểu. Nếu ứng dụng quản lý **nhiều cửa sổ**, mỗi cửa sổ cần các điều khiển khác nhau, có thể giữ lại `GUIFactory` và gọi các phương thức tạo cho từng cửa sổ:
+In this example, each `Application` owns one button/checkbox pair for its entire lifetime. Therefore, creating them in the constructor and storing them in `final` fields is straightforward. If an application manages **multiple windows**, each needing distinct controls, it can retain the `GUIFactory` and call creation methods per window:
 
 ~~~java
 final class WindowBuilder {
@@ -179,16 +179,16 @@ final class WindowBuilder {
     void openNewWindow() {
         Button button = factory.createButton();
         Checkbox checkbox = factory.createCheckbox();
-        // Gắn hành vi và đưa sản phẩm vào cửa sổ mới.
+        // Wire behavior and place products into the new window.
     }
 }
 ~~~
 
-Đây là một **phương án vòng đời khác**, không thay thế code chạy chính. Abstract Factory không quy định sản phẩm phải được tạo một lần, tạo lại mỗi lần hay cache; quyết định này phụ thuộc vòng đời và hợp đồng của từng sản phẩm.
+This is an **alternative lifecycle option**, not a replacement for the main runnable code. Abstract Factory does not prescribe whether products are created once, recreated every time, or cached; that decision depends on each product's lifecycle and contract.
 
-## 5. Ví dụ Java hoàn chỉnh có thể chạy
+## 5. Complete runnable Java example
 
-Ví dụ sau ghép tất cả thành phần trong **một file** `src/main/java/example/abstractfactory/Demo.java`. Mã dùng Java 8+; không cần Swing/JavaFX để chạy vì `render()` trả chuỗi và `click()` mô phỏng sự kiện. Chỉ `Demo` được khai báo `public`, các kiểu còn lại có quyền truy cập trong package. Các đoạn code ở mục trước là phần giải thích và không được dán lặp thêm vào cùng file này.
+The following example puts all components into **one file** `src/main/java/example/abstractfactory/Demo.java`. The code uses Java 8+; neither Swing nor JavaFX is needed to run it because `render()` returns strings and `click()` simulates events. Only `Demo` is `public`; the other types have package-private visibility. The snippets in earlier sections are explanatory and should not be pasted redundantly into this same file.
 
 ~~~java
 package example.abstractfactory;
@@ -373,9 +373,9 @@ public final class Demo {
 }
 ~~~
 
-### Chạy ví dụ
+### Running the example
 
-Đặt file tại đường dẫn nói trên. Từ thư mục gốc của dự án ví dụ, bạn có thể biên dịch và chạy bằng JDK tương thích:
+Place the file at the path shown above. From the root directory of the example project, you can compile and run with a compatible JDK:
 
 ~~~bash
 javac -d out src/main/java/example/abstractfactory/Demo.java
@@ -383,9 +383,9 @@ java -cp out example.abstractfactory.Demo WINDOWS
 java -cp out example.abstractfactory.Demo MACOS
 ~~~
 
-Đây là **hướng dẫn thực hành**; không phải log từ một lần chạy đã được thực thi.
+These are **hands-on instructions**, not logs from an already-executed run.
 
-Với đối số `WINDOWS`, đầu ra dự kiến:
+With argument `WINDOWS`, expected output:
 
 ~~~text
 [Windows Button: Toggle]
@@ -393,7 +393,7 @@ Với đối số `WINDOWS`, đầu ra dự kiến:
 [Windows Checkbox: checked]
 ~~~
 
-Với `MACOS`, đầu ra dự kiến:
+With `MACOS`, expected output:
 
 ~~~text
 (macOS Button: Toggle)
@@ -401,9 +401,9 @@ Với `MACOS`, đầu ra dự kiến:
 (macOS Checkbox: checked)
 ~~~
 
-So sánh hai lần chạy: hai dòng `render()` phản ánh sản phẩm thuộc nền tảng khác nhau, nhưng **logic nút nhấn đảo trạng thái ô chọn vẫn là cùng một đoạn code trong `Application`**.
+Compare the two runs: the `render()` lines reflect products from different platforms, while **the logic where clicking the button toggles the checkbox state is the exact same code inside `Application`**.
 
-### Sự kiện được phối hợp như thế nào?
+### How are events coordinated?
 
 ~~~mermaid
 sequenceDiagram
@@ -420,17 +420,17 @@ sequenceDiagram
     A->>B: onClick(handler)
     M->>A: runDemo()
     A->>B: click()
-    B-->>A: Chạy handler đã đăng ký
+    B-->>A: Run registered handler
     A->>C: isChecked()
     C-->>A: false
     A->>C: setChecked(true)
 ~~~
 
-Sơ đồ tập trung vào một lần nhấn đầu tiên. Trong ví dụ, handler do `Application` đăng ký; nó truy cập `checkbox` qua interface và không cần biết checkbox được tạo bởi Windows hay macOS factory.
+The diagram focuses on the first click. In this example, the handler is registered by `Application`; it accesses `checkbox` through its interface and never needs to know whether the checkbox was created by the Windows or macOS factory.
 
-## 6. Composition root là nơi quyết định chọn concrete factory
+## 6. Composition root decides the concrete factory
 
-`GUIFactorySelector.forPlatform(...)` có thể dùng `switch` hoặc được thay bằng cấu hình dependency injection. Dù chọn cách nào, **phần chọn biến thể nên nằm ở nơi lắp ráp ứng dụng** thay vì lặp lại trong `Application`:
+`GUIFactorySelector.forPlatform(...)` can use a `switch` or be replaced by dependency injection configuration. Either way, **variant selection should sit at the application assembly boundary** rather than being repeated inside `Application`:
 
 ~~~java
 GUIFactory factory =
@@ -440,40 +440,40 @@ Application application = new Application(factory);
 application.runDemo();
 ~~~
 
-Trong ví dụ:
+In the example:
 
-1. `Demo.main()` biết nền tảng đang được yêu cầu.
-2. `GUIFactorySelector` biết ánh xạ từ nền tảng sang concrete factory.
-3. `Application` biết hợp đồng của factory và các sản phẩm, nhưng không biết ánh xạ trên.
+1. `Demo.main()` knows which platform was requested.
+2. `GUIFactorySelector` knows the mapping from platform to concrete factory.
+3. `Application` knows the contracts of the factory and products, but does not know that mapping.
 
-Điểm lắp ráp này thường được gọi là *composition root*. Việc dùng một lớp `GUIFactorySelector` riêng là lựa chọn tổ chức; nếu ứng dụng nhỏ, phép chọn trực tiếp trong `main()` cũng có thể rõ ràng. Không cần tạo thêm một abstraction cho mỗi lệnh `new`.
+This assembly point is often called the *composition root*. Using a separate `GUIFactorySelector` class is an organizational choice; for a small app, direct selection inside `main()` can also be clear. There is no need to add an extra abstraction around every `new`.
 
-### Vì sao không gọi `GUIFactorySelector` trong Application?
+### Why not call `GUIFactorySelector` inside Application?
 
-Nếu constructor là `Application(Platform platform)` rồi bên trong tự gọi `GUIFactorySelector.forPlatform(platform)`, lớp `Application` vẫn phải biết **nguồn chọn biến thể** và phải gọi đến thành phần lựa chọn. Điều đó hạn chế việc cấp một factory giả trong unit test và làm mờ ranh giới dependency.
+If the constructor were `Application(Platform platform)` and internally called `GUIFactorySelector.forPlatform(platform)`, `Application` would still have to know **the source of variant selection** and call the selector component. That limits passing a fake factory in unit tests and blurs dependency boundaries.
 
-Constructor `Application(GUIFactory factory)` thể hiện rõ nguyên tắc **Dependency Inversion**: mã điều phối phụ thuộc vào **abstraction**, và một thành phần bên ngoài quyết định cung cấp implementation nào.
+The constructor `Application(GUIFactory factory)` clearly expresses **Dependency Inversion**: coordination code depends on an **abstraction**, and an external component decides which implementation to provide.
 
-### Factory được chọn một lần hay theo từng màn hình?
+### Is the factory chosen once or per screen?
 
-Điều này phụ thuộc phạm vi hiệu lực của biến thể:
+This depends on the scope of the variant:
 
-- **Một nền tảng ổn định cho toàn ứng dụng:** có thể chọn factory một lần khi khởi động rồi cấp cho các màn hình.
-- **Một chủ đề giao diện thay đổi khi chạy:** có thể cần tạo lại sản phẩm hoặc xây dựng lại màn hình khi đổi theme; giữ nguyên factory cũ không tự cập nhật giao diện.
-- **Nhiều cửa sổ/phiên độc lập:** mỗi phiên có thể nhận factory tương ứng với cấu hình riêng.
+- **One stable platform for the whole app:** the factory can be chosen once at startup and passed to screens.
+- **A UI theme that changes at runtime:** products or screens may need to be recreated when switching themes; keeping the old factory does not update existing UI.
+- **Multiple independent windows/sessions:** each session can receive a factory matching its own configuration.
 
-Trong cả ba trường hợp, nguyên tắc giữ nguyên: **đối tượng điều phối nhận dependency phù hợp với phạm vi sống của nó**, không tự tái diễn các nhánh chọn biến thể ở mọi thao tác.
+In all three cases, the principle holds: **the coordinator receives dependencies matching its lifetime**, rather than repeating variant-selection branches on every operation.
 
-## 7. Điều phối sản phẩm và bảo toàn tính nhất quán của họ
+## 7. Coordinating products and preserving family consistency
 
-Mã `Application` lấy hai sản phẩm từ cùng một factory:
+`Application` obtains both products from the same factory:
 
 ~~~java
 Button button = factory.createButton();
 Checkbox checkbox = factory.createCheckbox();
 ~~~
 
-Đó là cách **giảm nguy cơ** ghép nhầm sản phẩm. Ví dụ `WindowsFactory` cần cung cấp cả `WindowsButton` và `WindowsCheckbox`. Nhưng Java chỉ kiểm tra rằng kiểu trả về tương thích với `Button` và `Checkbox`; **nó không ngăn** implementation sau:
+This is how we **reduce the risk** of mismatching products. For example, `WindowsFactory` must supply both `WindowsButton` and `WindowsCheckbox`. However, Java only checks that the return types are compatible with `Button` and `Checkbox`; **it does not prevent** the following implementation:
 
 ~~~java
 final class BrokenWindowsFactory implements GUIFactory {
@@ -484,29 +484,29 @@ final class BrokenWindowsFactory implements GUIFactory {
 
     @Override
     public Checkbox createCheckbox() {
-        return new MacCheckbox(); // Sai họ, vẫn có thể biên dịch
+        return new MacCheckbox(); // Wrong family, still compiles
     }
 }
 ~~~
 
-Để bảo vệ quy tắc cùng họ, cần test mỗi concrete factory hoặc dùng các hợp đồng thể hiện rõ thuộc tính tương thích trong hệ thống thật. `Application` không nên tự chữa lỗi này bằng những nhánh như `if (checkbox instanceof MacCheckbox)`; như vậy lớp điều phối lại phải biết các implementation cụ thể.
+To protect the same-family invariant, test every concrete factory or use contracts that explicitly verify compatibility in real systems. `Application` should not try to fix this with branches like `if (checkbox instanceof MacCheckbox)`, as that would pull concrete implementations back into the coordinator.
 
-### Không phải mọi phương thức của Application đều thuộc factory
+### Not every method in Application belongs in the factory
 
-Ví dụ handler:
+For example, the handler:
 
 ~~~java
 button.onClick(() ->
         checkbox.setChecked(!checkbox.isChecked()));
 ~~~
 
-Đây là **logic phối hợp giao diện**, không phải logic tạo sản phẩm. Đưa nó vào `WindowsFactory` và `MacFactory` sẽ khiến cùng một quy tắc tương tác bị lặp theo từng nền tảng. Hãy giữ nó tại `Application` hoặc một thành phần điều phối chung tương đương.
+This is **UI coordination logic**, not product creation logic. Putting it inside `WindowsFactory` and `MacFactory` would duplicate the exact same interaction rule per platform. Keep it in `Application` or an equivalent shared coordinator.
 
-Ngược lại, nếu mỗi nền tảng có cách tạo nút cần nhiều dependency nội bộ, phần đó thuộc concrete factory và implementation sản phẩm, không nên bị kéo vào `Application`.
+Conversely, if creating a button on a platform requires internal platform dependencies, that belongs in the concrete factory and product implementation, not pulled into `Application`.
 
-## 8. Unit test: kiểm tra Application bằng fake GUIFactory
+## 8. Unit testing: verifying Application with a fake GUIFactory
 
-Lợi ích lớn của constructor injection là có thể kiểm tra **cách `Application` lắp ráp tương tác** mà không cần tạo giao diện thực. Ta cung cấp một fake factory có thể quan sát được:
+A major benefit of constructor injection is testing **how `Application` wires interactions** without creating real UI components. We supply an observable fake factory:
 
 ~~~java
 package example.abstractfactory;
@@ -617,58 +617,58 @@ class ApplicationTest {
 }
 ~~~
 
-Đây là nội dung minh họa file `src/test/java/example/abstractfactory/ApplicationTest.java`. Test sử dụng JUnit Jupiter (JUnit 5); dự án cần cấu hình phụ thuộc JUnit và test engine tương ứng. Test không khởi động Windows hay macOS UI mà chỉ kiểm tra **trách nhiệm của `Application`**:
+This illustrates the contents of `src/test/java/example/abstractfactory/ApplicationTest.java`. The tests use JUnit Jupiter (JUnit 5); the project needs the corresponding JUnit dependency and test engine configured. The test never starts Windows or macOS UI—it only verifies **`Application`'s responsibilities**:
 
-1. Nó yêu cầu từng sản phẩm **một lần** trong constructor theo thiết kế ví dụ.
-2. Nó đã đăng ký sự kiện cho button.
-3. Khi button được click, trạng thái checkbox được đảo đúng.
-4. Nó không chấp nhận factory hoặc sản phẩm `null`.
+1. It requests each product **once** in the constructor per this example's design.
+2. It registers the click event on the button.
+3. When the button is clicked, the checkbox state toggles correctly.
+4. It rejects a `null` factory or `null` products.
 
-**Giới hạn của test trên:** số lần tạo sản phẩm “một lần” là **quyết định cụ thể của phiên bản `Application` đang học**, không phải luật chung của Abstract Factory. Nếu ứng dụng thật cần tạo sản phẩm cho từng cửa sổ, assertion về số lần gọi sẽ khác.
+**Limitation of this test:** creating products "once" is a **specific design choice of this `Application` version**, not a universal rule of Abstract Factory. If a real application creates products per window, the call-count assertions would differ.
 
-Ngoài `ApplicationTest`, cần một nhóm **test contract riêng cho concrete factory**: `WindowsFactory` phải tạo đúng họ Windows; `MacFactory` phải tạo đúng họ macOS. Unit test `Application` với fake factory **không thể thay thế** việc kiểm tra tính nhất quán của concrete factory thực.
+Beyond `ApplicationTest`, you need a separate set of **contract tests for each concrete factory**: `WindowsFactory` must create the Windows family; `MacFactory` must create the macOS family. Unit testing `Application` with a fake factory **cannot replace** testing the family consistency of real concrete factories.
 
-## 9. Những lỗi thường gặp khi Application sử dụng factory
+## 9. Common mistakes when Application uses a factory
 
-| Hiện tượng | Vấn đề | Hướng xử lý |
+| Symptom | Problem | Fix |
 | --- | --- | --- |
-| `Application` chứa `switch(platform)` và gọi constructor cụ thể | Lặp trách nhiệm chọn biến thể | Đưa lựa chọn ra composition root, truyền `GUIFactory` |
-| `Application` gọi `new WindowsFactory()` ngay trong constructor | Không thể đổi biến thể qua injection | Nhận `GUIFactory` qua tham số |
-| Button từ factory A, checkbox từ factory B | Có thể trộn hai họ | Lấy bộ sản phẩm từ **cùng factory đã chọn** |
-| `Application` ép kiểu `(WindowsButton) factory.createButton()` | Phụ thuộc lại vào implementation | Chỉ dùng API của `Button`; xem lại contract nếu thiếu hành vi |
-| Factory xử lý luôn sự kiện “click thì đảo checkbox” | Trộn khởi tạo với điều phối hành vi chung | Đặt wiring sự kiện tại `Application` hoặc controller |
-| Factory trả `null` | Crash tại nơi sử dụng | Ghi rõ hợp đồng và test; kiểm tra sớm nếu cần |
-| Một factory singleton cache checkbox có trạng thái cho nhiều cửa sổ | Dễ chia sẻ trạng thái ngoài ý muốn | Định nghĩa vòng đời sản phẩm và tránh dùng chung object mutable không phù hợp |
-| Đổi theme nhưng giữ lại sản phẩm cũ | Giao diện không nhất quán với cấu hình mới | Xác định điểm tái tạo hoặc cập nhật sản phẩm |
-| Test `Application` luôn tạo UI thật | Khó cô lập, chậm, phụ thuộc môi trường | Dùng fake factory; kiểm thử tích hợp UI ở tầng riêng |
+| `Application` contains `switch(platform)` calling concrete constructors | Duplicates variant-selection responsibility | Move selection to the composition root and inject `GUIFactory` |
+| `Application` calls `new WindowsFactory()` inside its constructor | Cannot swap variants via injection | Accept `GUIFactory` as a parameter |
+| Button from factory A, checkbox from factory B | Can mix two families | Obtain the product set from **the same selected factory** |
+| `Application` casts `(WindowsButton) factory.createButton()` | Reintroduces dependency on implementation | Use only the `Button` API; revisit the contract if behavior is missing |
+| Factory handles the "click toggles checkbox" event itself | Mixes instantiation with shared behavior coordination | Keep event wiring in `Application` or a controller |
+| Factory returns `null` | Crashes at usage site | Document and test the contract; validate early if needed |
+| A singleton factory caches a stateful checkbox across multiple windows | Risks unintended shared state | Define product lifecycles and avoid improperly sharing mutable objects |
+| Switching theme while keeping old products | UI is inconsistent with the new configuration | Define where products are recreated or updated |
+| Testing `Application` always spins up real UI | Hard to isolate, slow, environment-dependent | Use a fake factory; put UI integration tests in a separate layer |
 
-### Vì sao không truyền sẵn Button và Checkbox?
+### Why not pass Button and Checkbox directly?
 
-Một constructor `Application(Button button, Checkbox checkbox)` vẫn có thể là thiết kế hợp lý, đặc biệt nếu ứng dụng chỉ cần một cặp sản phẩm đã được lắp ráp sẵn. Nhưng khi `Application` cần **tự tạo thêm các thành phần thuộc cùng họ** hoặc kiểm soát thời điểm tạo, nhận `GUIFactory` sẽ thể hiện trách nhiệm đó rõ hơn.
+A constructor `Application(Button button, Checkbox checkbox)` can also be a sensible design, especially if the application only needs one pre-assembled product pair. However, when `Application` needs to **create additional components from the same family** or control creation timing, accepting `GUIFactory` expresses that responsibility more clearly.
 
-Ngược lại, nếu tất cả sản phẩm đã được tạo ở composition root và `Application` không cần tạo thêm đối tượng, việc tiêm trực tiếp sản phẩm có thể đơn giản hơn. Đừng bổ sung factory chỉ để tăng số lớp; chọn abstraction theo nhu cầu quản lý vòng đời và nhóm sản phẩm.
+Conversely, if all products are already created at the composition root and `Application` never creates more objects, injecting the products directly can be simpler. Do not add a factory just to add classes; choose the abstraction based on lifecycle management and product-grouping needs.
 
-### Vì sao không dùng một GUIFactory cho tất cả trường hợp?
+### Why not use one GUIFactory for everything?
 
-Abstract Factory không có nghĩa **mọi loại sản phẩm trong cả chương trình** phải nằm trong một interface. `GUIFactory` nên tập trung vào những sản phẩm liên quan cùng biến thể. Những đối tượng không liên quan, như cơ sở dữ liệu hoặc logger, có thể có dependency riêng. Nếu mọi factory phải implement hàng chục phương thức mà chỉ vài nền tảng hỗ trợ, hợp đồng có thể đang quá rộng.
+Abstract Factory does not mean **every product type in the entire program** belongs in a single interface. `GUIFactory` should focus on products that vary together as a family. Unrelated objects, such as a database or logger, can have their own dependencies. If every factory has to implement dozens of methods that only a few platforms support, the contract may be too broad.
 
-## 10. Mở rộng Application khi thêm biến thể hoặc sản phẩm
+## 10. Extending Application when adding variants or products
 
-**Thêm họ sản phẩm.** Giả sử thêm Linux với `LinuxButton` và `LinuxCheckbox`. Cần tạo `LinuxFactory implements GUIFactory` và cập nhật nơi chọn factory. Nếu các product interface không đổi và hai lớp mới tuân theo hợp đồng, **`Application` giữ nguyên**.
+**Adding a product family.** Suppose Linux is added with `LinuxButton` and `LinuxCheckbox`. You create `LinuxFactory implements GUIFactory` and update the factory selector. If product interfaces are unchanged and both new classes follow the contracts, **`Application` stays unchanged**.
 
-**Thêm loại sản phẩm.** Giả sử mọi nền tảng cần thêm `Slider`. Khi đó có thể bổ sung `Slider createSlider()` vào `GUIFactory`, hiện thực ở tất cả concrete factory và cập nhật `Application` nếu nó có nhiệm vụ điều phối slider. Đây là thay đổi **theo chiều loại sản phẩm** nên ảnh hưởng rộng hơn.
+**Adding a product type.** Suppose every platform needs a `Slider`. You add `Slider createSlider()` to `GUIFactory`, implement it in all concrete factories, and update `Application` if it is responsible for coordinating sliders. This is a change **along the product-type axis**, so its impact is broader.
 
-**Sản phẩm chỉ một vài họ hỗ trợ.** Nếu chỉ desktop cần `NativeMenuBar`, không nên mặc định thêm `createNativeMenuBar()` vào mọi `GUIFactory`, buộc Web phải trả `null`. Cân nhắc một interface năng lực riêng hoặc factory chuyên biệt; các client desktop yêu cầu dependency phù hợp.
+**Products supported by only a few families.** If only desktop needs `NativeMenuBar`, do not blindly add `createNativeMenuBar()` to every `GUIFactory` and force Web to return `null`. Consider a separate capability interface or specialized factory; desktop clients request the appropriate dependency.
 
-**Mở thêm nhiều cửa sổ.** Cân nhắc giữ `GUIFactory` làm field và tạo cặp `Button`/`Checkbox` mới khi mở cửa sổ. Mỗi cặp cần được gắn sự kiện riêng; đừng để một checkbox của cửa sổ A bị điều khiển bởi button của cửa sổ B.
+**Opening multiple windows.** Consider holding `GUIFactory` as a field and creating a fresh `Button`/`Checkbox` pair per window. Each pair needs its own event wiring; do not let a button in window B control the checkbox in window A.
 
-**Kết hợp dependency injection framework.** Framework DI có thể cấp `WindowsFactory` hoặc `MacFactory` dưới kiểu `GUIFactory` theo cấu hình. Điều này thay đổi **cách cấp dependency**, không thay đổi vai trò của `Application`. Cần xác định scope của factory và những sản phẩm được tạo, tránh chia sẻ sai đối tượng có trạng thái.
+**Integrating a dependency injection framework.** A DI framework can provide `WindowsFactory` or `MacFactory` bound to `GUIFactory` based on configuration. That changes **how the dependency is supplied**, not `Application`'s role. Define the scope of the factory and created products carefully to avoid wrongly sharing stateful objects.
 
-## 11. Bài tập thực hành
+## 11. Practice exercises
 
-### Bài tập 1 — Hoàn thiện constructor Application
+### Exercise 1 — Complete Application's constructor
 
-Điền các phần còn thiếu để `Application` không phụ thuộc lớp Windows/macOS:
+Fill in the missing parts so `Application` does not depend on Windows/macOS classes:
 
 ~~~java
 final class Application {
@@ -676,21 +676,21 @@ final class Application {
     private final Checkbox checkbox;
 
     Application(GUIFactory factory) {
-        // TODO: lấy button và checkbox từ factory
-        // TODO: khi nhấn button, đảo trạng thái checkbox
+        // TODO: obtain button and checkbox from factory
+        // TODO: when button is clicked, toggle checkbox state
     }
 }
 ~~~
 
-Gợi ý: dùng `factory.createButton()`, `factory.createCheckbox()` và `button.onClick(...)`. Nếu khai báo trường `final`, cả hai trường phải được gán trong constructor.
+Hint: use `factory.createButton()`, `factory.createCheckbox()`, and `button.onClick(...)`. With `final` fields, both fields must be assigned in the constructor.
 
-### Bài tập 2 — Thêm một biến thể
+### Exercise 2 — Add a variant
 
-Tạo `LinuxButton`, `LinuxCheckbox` và `LinuxFactory implements GUIFactory`. Bổ sung `LINUX` trong `Platform` và ánh xạ mới ở `GUIFactorySelector`. Dự đoán những dòng nào trong `Application` cần sửa: **không dòng nào**, nếu mọi hợp đồng và quy tắc tương tác đều giữ nguyên.
+Create `LinuxButton`, `LinuxCheckbox`, and `LinuxFactory implements GUIFactory`. Add `LINUX` to `Platform` and the new mapping in `GUIFactorySelector`. Predict which lines in `Application` need edits: **none**, provided all contracts and interaction rules remain unchanged.
 
-### Bài tập 3 — Tìm lỗi ghép họ
+### Exercise 3 — Spot a cross-family bug
 
-Factory Windows sau có lỗi gì?
+What is wrong with the following Windows factory?
 
 ~~~java
 final class WindowsFactory implements GUIFactory {
@@ -706,27 +706,27 @@ final class WindowsFactory implements GUIFactory {
 }
 ~~~
 
-Hãy giải thích vì sao Java có thể cho biên dịch và thiết kế một test phát hiện việc trả sản phẩm không cùng họ. Có thể quan sát hành vi `render()` trong ví dụ hoặc dùng thuộc tính/cơ chế kiểm thử phù hợp hơn trong sản phẩm thật.
+Explain why Java still compiles this and design a test that catches returning products from different families. You may observe `render()` behavior in this example or use a more suitable property/test mechanism in production code.
 
-### Bài tập 4 — Thay đổi vòng đời
+### Exercise 4 — Change the lifecycle
 
-Yêu cầu mới: một `Application` có thể mở ba cửa sổ, mỗi cửa sổ có checkbox độc lập. Việc lưu một checkbox duy nhất trong constructor còn phù hợp không? Hãy đề xuất cách sử dụng `GUIFactory` cho từng cửa sổ và kiểm tra rằng click ở cửa sổ này không ảnh hưởng cửa sổ khác.
+New requirement: an `Application` can open three windows, each with an independent checkbox. Is storing a single checkbox in the constructor still appropriate? Propose how to use `GUIFactory` per window and verify that clicking in one window does not affect another window.
 
-### Bài tập 5 — Test bằng fake
+### Exercise 5 — Testing with fakes
 
-Mở rộng `ApplicationTest` để ghi nhận **số lần** handler được gọi sau ba lần click hoặc để xác minh `Application` bỏ qua đầu vào không hợp lệ theo hợp đồng bạn chọn. Tránh làm test phụ thuộc vào chuỗi trang trí của từng nền tảng nếu mục tiêu chỉ là kiểm tra logic điều phối.
+Extend `ApplicationTest` to record **how many times** the handler is invoked after three clicks, or verify that `Application` rejects invalid inputs according to your chosen contract. Avoid making tests depend on platform-specific formatting strings when the goal is only to test coordination logic.
 
-## 12. Checklist trước khi hoàn thành Application
+## 12. Checklist before finishing Application
 
-- [ ] Constructor của `Application` nhận `GUIFactory` qua tham số hoặc một cơ chế injection tương đương.
-- [ ] `Application` không tạo trực tiếp `WindowsButton`, `MacButton` và các concrete product.
-- [ ] `Button` và `Checkbox` được lấy từ cùng factory phù hợp với một biến thể.
-- [ ] `Application` phối hợp sản phẩm bằng phương thức thuộc **product interface**.
-- [ ] Điểm khởi động ứng dụng là nơi chọn concrete factory theo cấu hình.
-- [ ] Đã xác định rõ factory/sản phẩm được tạo một lần hay cho từng cửa sổ, từng request.
-- [ ] Có quy tắc xử lý factory hoặc sản phẩm `null` nếu hợp đồng có khả năng gặp.
-- [ ] Đã tách unit test logic điều phối của `Application` khỏi test từng concrete factory.
-- [ ] Khi thêm một họ mới, có thể giữ nguyên logic trong `Application` nếu hợp đồng không đổi.
-- [ ] Khi thêm loại sản phẩm mới, đã đánh giá tác động lên interface factory và các concrete factory.
+- [ ] `Application`'s constructor receives `GUIFactory` as a parameter or through an equivalent injection mechanism.
+- [ ] `Application` does not directly instantiate `WindowsButton`, `MacButton`, or other concrete products.
+- [ ] `Button` and `Checkbox` are obtained from the same factory matching one variant.
+- [ ] `Application` coordinates products using methods on the **product interfaces**.
+- [ ] The application entry point is where the concrete factory is selected from configuration.
+- [ ] It is clear whether the factory/products are created once or per window/request.
+- [ ] There is a clear rule for handling a `null` factory or `null` products if the contract permits encountering them.
+- [ ] Unit tests for `Application`'s coordination logic are separated from tests for each concrete factory.
+- [ ] Adding a new family leaves `Application`'s logic intact when contracts do not change.
+- [ ] When adding a new product type, the impact on the factory interface and concrete factories is evaluated.
 
-**Ghi nhớ:** `Application` là **khách hàng của Abstract Factory**. Nó nhận `GUIFactory`, lấy các sản phẩm qua `createButton()` và `createCheckbox()`, rồi phối hợp chúng qua `Button` và `Checkbox`. Quyết định dùng Windows hay macOS thuộc **composition root và concrete factory**, nhờ vậy cùng một logic ứng dụng có thể làm việc với nhiều họ sản phẩm tương thích.
+**Remember:** `Application` is **the client of Abstract Factory**. It accepts `GUIFactory`, obtains products via `createButton()` and `createCheckbox()`, and coordinates them through `Button` and `Checkbox`. Deciding between Windows and macOS belongs to **the composition root and concrete factories**, enabling the same application logic to work with multiple compatible product families.

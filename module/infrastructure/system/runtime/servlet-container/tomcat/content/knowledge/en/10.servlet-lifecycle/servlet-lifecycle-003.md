@@ -1,14 +1,14 @@
-# Một Servlet nhận nhiều request đồng thời
+# One Servlet Handling Multiple Concurrent Requests
 
-Trong Apache Tomcat, một Servlet thường được khởi tạo khi web application được triển khai, sau đó được container dùng để xử lý nhiều HTTP request. Khi nhiều client gửi request cùng lúc, Tomcat có thể gọi phương thức service() của cùng một Servlet instance trên nhiều worker thread. Vì vậy, một Servlet không nên được viết với giả định rằng mỗi request có một object Servlet riêng.
+In Apache Tomcat, a Servlet is typically initialized when the web application is deployed and then used by the container to handle many HTTP requests. When multiple clients send requests simultaneously, Tomcat may invoke the `service()` method of the same Servlet instance across multiple worker threads. Therefore, a Servlet must never be written assuming each request gets its own Servlet object.
 
-Đây là điểm quan trọng của mô hình đồng thời trong Servlet: **request và response thuộc từng lần gọi, còn instance Servlet và các field của nó thường được chia sẻ giữa nhiều request**. Nếu một request ghi vào field trong khi request khác cũng đọc hoặc ghi field đó, ứng dụng có thể gặp race condition, mất cập nhật, dữ liệu người dùng bị lẫn hoặc trạng thái không nhất quán.
+This is a core principle of the Servlet concurrency model: **request and response objects belong to each invocation, whereas the Servlet instance and its fields are typically shared across multiple requests**. If one request writes to a field while another request reads or writes that same field, the application can suffer from race conditions, lost updates, mixed-up user data, or inconsistent state.
 
-Bài học này thuộc chương **Vòng đời Servlet** trong module học kiến trúc và vận hành Apache Tomcat như servlet container cho ứng dụng web Java. Mục tiêu là hiểu cách Tomcat phân phối request đồng thời, viết Servlet an toàn với nhiều thread, quản lý session và tài nguyên dùng chung, đồng thời chẩn đoán các vấn đề concurrency trong production.
+This lesson belongs to the **Servlet Lifecycle** chapter of the module covering Apache Tomcat architecture and operations as a servlet container for Java web applications. The goal is to understand how Tomcat dispatches concurrent requests, write thread-safe Servlets, manage sessions and shared resources, and diagnose concurrency issues in production.
 
-## 1. Một Servlet instance có thể phục vụ nhiều request
+## 1. One Servlet instance can serve multiple requests
 
-Với một servlet mapping thông thường, Tomcat tạo và quản lý Servlet instance trong Wrapper. Sau khi init() hoàn tất, nhiều request có thể đi vào cùng instance đó. Tomcat dùng các worker thread để thực thi các lần gọi service(); với HttpServlet, service() phân phối request tới doGet(), doPost() và các phương thức HTTP tương ứng.
+For a standard servlet mapping, Tomcat creates and manages a Servlet instance inside a Wrapper. Once `init()` finishes, many requests can enter that same instance. Tomcat uses worker threads to execute `service()` calls; in `HttpServlet`, `service()` dispatches requests to `doGet()`, `doPost()`, and corresponding HTTP methods.
 
 ~~~mermaid
 flowchart TD
@@ -29,19 +29,19 @@ flowchart TD
     S --> A3[Response C]
 ~~~
 
-Sơ đồ thể hiện mô hình phổ biến: nhiều thread cùng gọi một instance Servlet. Thứ tự request đến, thứ tự thread được chạy và thứ tự response hoàn tất không nhất thiết giống nhau. Một request xử lý database lâu có thể hoàn tất sau request đến muộn hơn.
+The diagram illustrates the common model: multiple threads calling a single Servlet instance concurrently. The arrival order of requests, thread execution order, and response completion order are not necessarily identical. A request performing slow database work may finish after a request that arrived later.
 
-Không nên hiểu sơ đồ là mọi Servlet trên Tomcat đều luôn chỉ có đúng một instance trong mọi hoàn cảnh. Container quản lý instance theo khai báo và cấu hình; một số cơ chế đặc biệt hoặc ứng dụng phân tán có thể có hành vi khác. Tuy nhiên, khi viết Servlet thông thường, phải giả định các lần gọi service() có thể chạy đồng thời trên cùng instance và thiết kế state sao cho thread-safe.
+Do not interpret this diagram as meaning every Servlet on Tomcat always has strictly one instance under all circumstances. The container manages instances according to declarations and configuration; special mechanisms or distributed applications may behave differently. However, when writing standard Servlets, you must assume `service()` calls can execute concurrently on the same instance and design state to be thread-safe.
 
-## 2. Vòng đời Servlet và điểm bắt đầu của concurrency
+## 2. Servlet lifecycle and where concurrency begins
 
-Vòng đời cơ bản của một Servlet gồm:
+The basic lifecycle of a Servlet consists of:
 
-1. Tomcat nạp class Servlet và tạo instance.
-2. Container tạo ServletConfig rồi gọi init().
-3. Sau khi khởi tạo thành công, Servlet sẵn sàng nhận request.
-4. Container gọi service() cho mỗi request; nhiều lần gọi có thể chạy đồng thời.
-5. Khi ứng dụng bị undeploy hoặc server dừng, container gọi destroy() để Servlet giải phóng tài nguyên.
+1. Tomcat loads the Servlet class and instantiates it.
+2. The container creates `ServletConfig` and calls `init()`.
+3. After initialization succeeds, the Servlet is ready to accept requests.
+4. The container invokes `service()` for each request; multiple invocations may run concurrently.
+5. When the application is undeployed or the server stops, the container calls `destroy()` so the Servlet can release resources.
 
 ~~~mermaid
 flowchart TD
@@ -57,24 +57,24 @@ flowchart TD
     D --> F[destroy]
 ~~~
 
-init() thường được gọi một lần cho mỗi instance Servlet trước khi instance nhận request. Đây là nơi phù hợp để đọc cấu hình bất biến hoặc chuẩn bị tài nguyên có vòng đời gắn với Servlet. service() là vùng có thể được gọi đồng thời. destroy() là nơi giải phóng tài nguyên mà Servlet sở hữu, chẳng hạn scheduler hoặc client pool do chính Servlet tạo.
+`init()` is typically called once per Servlet instance before the instance receives requests. It is the appropriate place to read immutable configuration or prepare resources tied to the Servlet lifecycle. `service()` is the region that can be called concurrently. `destroy()` is where resources owned by the Servlet—such as a scheduler or client pool created by the Servlet itself—are released.
 
-Không nên tạo dữ liệu riêng cho request trong init() rồi lưu vào field dùng chung. Ví dụ, không lưu HttpServletRequest, HttpServletResponse, người dùng hiện tại hoặc dữ liệu form vào field của Servlet. Các đối tượng đó chỉ có ý nghĩa trong vòng đời của request tương ứng.
+Do not create request-specific data in `init()` or store it in shared fields. For example, do not store `HttpServletRequest`, `HttpServletResponse`, the current user, or form data in Servlet fields. Those objects are only meaningful within the lifecycle of their respective request.
 
-## 3. Biến local và field instance khác nhau như thế nào?
+## 3. How do local variables and instance fields differ?
 
-Điểm phân biệt quan trọng nhất khi viết Servlet:
+The most important distinction when writing a Servlet:
 
-| Loại dữ liệu | Phạm vi | Có được chia sẻ giữa các lần gọi service()? |
+| Data type | Scope | Shared across `service()` calls? |
 |---|---|---|
-| Biến local trong doGet()/doPost() | Một lần gọi method | Không; mỗi lần gọi có stack frame riêng |
-| Tham số request và response | Một request | Không dùng chung cho request khác |
-| Field instance của Servlet | Servlet instance | Có; nhiều worker thread có thể cùng truy cập |
-| Field static | Class/classloader | Có thể được chia sẻ giữa các instance trong cùng classloader |
-| Object lưu trong ServletContext | Web application | Có thể được nhiều Servlet và request truy cập đồng thời |
-| Object lưu trong HttpSession | Một session người dùng | Có thể bị nhiều request/tab của cùng session truy cập đồng thời |
+| Local variable in `doGet()`/`doPost()` | Single method invocation | No; each invocation has its own stack frame |
+| `request` and `response` parameters | Single request | Not shared with other requests |
+| Servlet instance field | Servlet instance | Yes; multiple worker threads can access it concurrently |
+| Static field | Class/classloader | May be shared across instances within the same classloader |
+| Object stored in `ServletContext` | Web application | Can be accessed concurrently by multiple Servlets and requests |
+| Object stored in `HttpSession` | User session | Can be accessed concurrently by multiple requests/tabs in the same session |
 
-### 3.1. Biến local thường an toàn hơn
+### 3.1. Local variables are generally safer
 
 ~~~java
 import java.io.IOException;
@@ -93,23 +93,23 @@ public class GreetingServlet extends HttpServlet {
 
         String name = request.getParameter("name");
         if (name == null || name.isBlank()) {
-            name = "bạn";
+            name = "friend";
         }
 
-        String message = "Xin chào, " + name;
+        String message = "Hello, " + name;
         response.setContentType("text/plain; charset=UTF-8");
         response.getWriter().write(message);
     }
 }
 ~~~
 
-name và message là biến local của lần gọi doGet() hiện tại. Request A và request B có biến local riêng, nên giá trị của chúng không ghi đè lẫn nhau. request và response cũng là đối tượng gắn với từng lần gọi; không lưu chúng vào field để dùng sau.
+`name` and `message` are local variables of the current `doGet()` invocation. Request A and Request B have separate local variables, so their values do not overwrite one another. `request` and `response` are also bound to each invocation; do not store them in fields for later use.
 
-Biến local vẫn có thể trỏ tới object dùng chung. Ví dụ, nếu local variable nhận một List được lấy từ cache toàn cục, object List đó vẫn cần được bảo vệ theo quy tắc concurrency. Phạm vi biến local không tự làm object mà nó tham chiếu trở thành thread-safe.
+Local variables can still point to shared objects. For example, if a local variable holds a `List` retrieved from a global cache, that `List` object still needs protection under concurrency rules. Local variable scope does not automatically make the referenced object thread-safe.
 
-### 3.2. Field instance có nguy cơ race condition
+### 3.2. Instance fields risk race conditions
 
-Đoạn Servlet sau không an toàn:
+The following Servlet is unsafe:
 
 ~~~java
 import java.io.IOException;
@@ -134,11 +134,11 @@ public class UnsafeCounterServlet extends HttpServlet {
 }
 ~~~
 
-count++ không phải một thao tác nguyên tử. Nó tương đương về ý tưởng với đọc giá trị, cộng một rồi ghi lại. Hai thread có thể cùng đọc count = 10, cùng tính 11, rồi cùng ghi lại 11. Kết quả cuối chỉ tăng một dù đã xử lý hai request.
+`count++` is not an atomic operation. Conceptually, it equates to reading the value, adding one, and writing it back. Two threads can both read `count = 10`, both compute `11`, and both write back `11`. The final result increments by only one even though two requests were processed.
 
-Đây là **lost update**. Ngoài ra, nếu một thread ghi field và thread khác đọc mà không có cơ chế đồng bộ phù hợp, Java Memory Model không bảo đảm thread đọc sẽ quan sát được giá trị mới theo cách ứng dụng mong đợi.
+This is a **lost update**. Furthermore, if one thread writes to a field and another reads it without proper synchronization, the Java Memory Model does not guarantee the reading thread will observe the updated value as the application expects.
 
-### 3.3. Field chứa dữ liệu request gây rò rỉ chéo
+### 3.3. Fields holding request data cause cross-request leakage
 
 ~~~java
 @WebServlet("/profile")
@@ -156,15 +156,15 @@ public class UnsafeProfileServlet extends HttpServlet {
 }
 ~~~
 
-Giả sử request A đặt currentUser = "alice" rồi bị tạm dừng. Request B đặt field thành "bob". Khi request A tiếp tục, nó có thể trả dữ liệu của Bob. Đây là lỗi nghiêm trọng vì có thể làm lẫn dữ liệu giữa người dùng.
+Suppose Request A sets `currentUser = "alice"` and is paused. Request B sets the field to `"bob"`. When Request A resumes, it may return Bob's data. This is a severe bug because it mixes data across users.
 
-Giữ dữ liệu request trong biến local. Không lưu user hiện tại, token, request ID, locale, tenant hoặc dữ liệu authorization vào field Servlet dùng chung.
+Keep request data in local variables. Never store the current user, tokens, request IDs, locales, tenants, or authorization data in shared Servlet fields.
 
-## 4. Viết state dùng chung theo cách thread-safe
+## 4. Writing shared state in a thread-safe way
 
-Nếu Servlet thực sự cần state dùng chung, phải chọn cơ chế đồng bộ phù hợp với thao tác và mức tải. Các lựa chọn thường gặp là immutable object, atomic variable, concurrent collection, lock hoặc chuyển state sang một service có cơ chế quản lý rõ ràng.
+If a Servlet genuinely needs shared state, you must choose a synchronization mechanism suited to the operation and load level. Common options include immutable objects, atomic variables, concurrent collections, locks, or delegating state to a properly managed service.
 
-### 4.1. Ưu tiên dữ liệu bất biến
+### 4.1. Prefer immutable data
 
 ~~~java
 import java.time.format.DateTimeFormatter;
@@ -175,11 +175,11 @@ public class ReportServlet extends HttpServlet {
 }
 ~~~
 
-DateTimeFormatter là immutable và thread-safe. Ngược lại, SimpleDateFormat là mutable và không thread-safe; không nên chia sẻ một instance SimpleDateFormat qua nhiều request nếu không có bảo vệ phù hợp.
+`DateTimeFormatter` is immutable and thread-safe. Conversely, `SimpleDateFormat` is mutable and not thread-safe; a single `SimpleDateFormat` instance must not be shared across multiple requests without proper protection.
 
-final chỉ bảo đảm tham chiếu không bị gán lại sau khi khởi tạo. Nó không tự làm object mutable mà field trỏ tới trở thành thread-safe.
+`final` only ensures the reference is not reassigned after initialization. It does not automatically make a mutable object pointed to by that field thread-safe.
 
-### 4.2. Dùng AtomicLong cho bộ đếm đơn giản
+### 4.2. Use AtomicLong for simple counters
 
 ~~~java
 import java.io.IOException;
@@ -205,9 +205,9 @@ public class SafeCounterServlet extends HttpServlet {
 }
 ~~~
 
-incrementAndGet() là thao tác nguyên tử. Các thread không làm mất lần tăng của nhau. Tuy nhiên, bộ đếm này chỉ có ý nghĩa trong một JVM và sẽ về giá trị ban đầu khi Tomcat restart hoặc khi chạy nhiều instance sau load balancer. Nếu cần số liệu toàn hệ thống, dùng metrics backend hoặc kho dữ liệu tập trung.
+`incrementAndGet()` is atomic. Threads will not lose each other's increments. However, this counter is only meaningful within a single JVM and resets when Tomcat restarts or when running multiple instances behind a load balancer. For system-wide metrics, use a metrics backend or centralized data store.
 
-### 4.3. Dùng ConcurrentHashMap cho map chia sẻ
+### 4.3. Use ConcurrentHashMap for shared maps
 
 ~~~java
 private final ConcurrentMap<String, AtomicLong> counts =
@@ -220,11 +220,11 @@ private long increment(String key) {
 }
 ~~~
 
-ConcurrentHashMap hỗ trợ truy cập đồng thời và AtomicLong bảo đảm cập nhật bộ đếm nguyên tử. Dù vậy, cần giới hạn số key nếu key đến từ dữ liệu người dùng; map tăng vô hạn có thể gây memory leak hoặc làm heap tăng liên tục.
+`ConcurrentHashMap` supports concurrent access, and `AtomicLong` guarantees atomic counter updates. Even so, you must bound the number of keys if keys come from user input; an unbounded map can cause memory leaks or continuous heap growth.
 
-Concurrent collection chỉ bảo vệ các thao tác mà nó cung cấp. Nếu một nghiệp vụ cần kiểm tra nhiều điều kiện rồi cập nhật nhiều object như một transaction, cần thiết kế atomic operation, lock hoặc transaction ở tầng phù hợp.
+Concurrent collections only protect the individual operations they provide. If a business operation needs to check multiple conditions and update multiple objects as a single transaction, design an atomic operation, lock, or storage-layer transaction at the appropriate layer.
 
-### 4.4. Dùng synchronized khi cần thao tác ghép
+### 4.4. Use synchronized when compound operations are required
 
 ~~~java
 public class Inventory {
@@ -240,26 +240,26 @@ public class Inventory {
 }
 ~~~
 
-synchronized bảo đảm chỉ một thread tại một thời điểm thực thi vùng đồng bộ trên cùng monitor. Kiểm tra số lượng và trừ tồn kho nằm trong cùng critical section nên không có hai thread cùng đặt chỗ vượt quá số lượng hiện có.
+`synchronized` ensures only one thread at a time executes the synchronized region on the same monitor. Checking availability and deducting inventory occur within the same critical section, so two threads cannot reserve more than the available quantity.
 
-Trong ứng dụng thực tế, tồn kho thường nằm trong database và phải được cập nhật bằng transaction hoặc câu lệnh có điều kiện để bảo vệ giữa nhiều JVM. synchronized chỉ đồng bộ trong một process; nó không bảo vệ dữ liệu khi có nhiều Tomcat instance.
+In real-world applications, inventory usually lives in a database and must be updated using transactions or conditional statements to protect across multiple JVMs. `synchronized` only synchronizes within a single process; it does not protect data across multiple Tomcat instances.
 
-Không bọc toàn bộ doGet() hoặc doPost() bằng synchronized nếu không cần. Cách đó có thể biến một Servlet thành điểm tuần tự hóa, khiến mọi request phải chờ nhau và làm throughput giảm mạnh.
+Do not wrap the entire `doGet()` or `doPost()` in `synchronized` unnecessarily. Doing so turns a Servlet into a serialization bottleneck, forcing all requests to wait on each other and sharply degrading throughput.
 
-## 5. Tránh lock quá rộng và deadlock
+## 5. Avoiding overly broad locks and deadlocks
 
-Lock giúp bảo vệ invariant nhưng cũng tạo ra điểm nghẽn. Khi một thread giữ lock trong lúc gọi database hoặc HTTP service, mọi thread cần cùng lock phải chờ trong toàn bộ thời gian I/O.
+Locks protect invariants but also create bottlenecks. When a thread holds a lock while calling a database or HTTP service, every other thread needing that lock must wait for the entire I/O duration.
 
-Nguyên tắc:
+Principles:
 
-- Giữ critical section ngắn, chỉ bao quanh thao tác state cần bảo vệ.
-- Không thực hiện network I/O, database query hoặc sleep khi đang giữ lock.
-- Tránh gọi callback hoặc code bên ngoài khi giữ lock nếu không kiểm soát được hành vi.
-- Nếu cần nhiều lock, xác định thứ tự lấy lock nhất quán để giảm nguy cơ deadlock.
-- Dùng timeout hoặc cơ chế thử lấy lock khi nghiệp vụ cho phép.
-- Không đồng bộ toàn bộ Servlet chỉ để sửa một field đơn giản; dùng atomic hoặc object thread-safe phù hợp hơn.
+- Keep critical sections short, enclosing only the state operations that need protection.
+- Do not perform network I/O, database queries, or sleeps while holding a lock.
+- Avoid invoking callbacks or external code while holding a lock if you do not control their behavior.
+- If multiple locks are needed, define a consistent lock acquisition order to reduce deadlock risk.
+- Use timeouts or try-lock mechanisms when business logic allows.
+- Do not synchronize the entire Servlet just to modify a single simple field; use atomics or suitable thread-safe objects instead.
 
-Ví dụ nguy cơ deadlock:
+Example of deadlock risk:
 
 ~~~java
 // Thread 1
@@ -269,7 +269,7 @@ synchronized (accountA) {
     }
 }
 
-// Thread 2 có thể lấy lock theo thứ tự ngược
+// Thread 2 might acquire locks in reverse order
 synchronized (accountB) {
     synchronized (accountA) {
         transfer();
@@ -277,24 +277,24 @@ synchronized (accountB) {
 }
 ~~~
 
-Nếu thread 1 giữ accountA và chờ accountB, trong khi thread 2 giữ accountB và chờ accountA, cả hai có thể chờ vô hạn. Nếu cần khóa nhiều object, hãy lấy theo một thứ tự toàn cục nhất quán hoặc dùng transaction ở tầng lưu trữ.
+If Thread 1 holds `accountA` and waits for `accountB`, while Thread 2 holds `accountB` and waits for `accountA`, both can wait indefinitely. If locking multiple objects is necessary, acquire them in a consistent global order or use storage-layer transactions.
 
-## 6. HttpSession cũng có thể được truy cập đồng thời
+## 6. HttpSession can also be accessed concurrently
 
-Một người dùng có thể mở nhiều tab, gửi nhiều AJAX request hoặc tải song song nhiều tài nguyên. Các request này thường mang cùng session cookie và cùng truy cập một HttpSession.
+A user may open multiple tabs, fire multiple AJAX requests, or load multiple resources in parallel. These requests often carry the same session cookie and access the same `HttpSession`.
 
-Ví dụ, hai request cùng cập nhật giỏ hàng:
+For example, two requests updating a shopping cart concurrently:
 
 ~~~java
 Cart cart = (Cart) request.getSession().getAttribute("cart");
 cart.add(item);
 ~~~
 
-Container quản lý cấu trúc và vòng đời session, nhưng object Cart do ứng dụng lưu vào session không tự trở thành thread-safe. Nếu Cart là ArrayList hoặc object mutable khác, hai request có thể sửa đồng thời và gây race condition.
+The container manages the session structure and lifecycle, but the `Cart` object stored by the application in the session does not automatically become thread-safe. If `Cart` wraps an `ArrayList` or other mutable object, two requests can modify it simultaneously and cause race conditions.
 
-### 6.1. Cách bảo vệ object trong session
+### 6.1. How to protect objects in a session
 
-Với state nhỏ và thao tác ghép cần nguyên tử, có thể đồng bộ trên object sở hữu state:
+For small state and compound operations requiring atomicity, you can synchronize on the object owning the state:
 
 ~~~java
 Cart cart = (Cart) request.getSession().getAttribute("cart");
@@ -306,21 +306,21 @@ synchronized (cart) {
 }
 ~~~
 
-Ví dụ chỉ minh họa đồng bộ. Trong ứng dụng thật, không giữ lock session/cart khi thực hiện database query hoặc gọi dịch vụ ngoài. Nếu nhiều thao tác trên giỏ hàng phải nhất quán, nên đưa nghiệp vụ vào CartService và dùng cơ chế concurrency rõ ràng.
+This example only illustrates synchronization. In real applications, do not hold a session/cart lock while running database queries or external service calls. If multiple cart operations must stay consistent, encapsulate the logic in a `CartService` with explicit concurrency handling.
 
-Không phải mọi thao tác session đều cần synchronized. Nếu mỗi request chỉ đọc một giá trị immutable và không có cập nhật đồng thời, có thể không cần lock. Hãy bảo vệ đúng invariant, tránh đồng bộ toàn bộ session một cách máy móc.
+Not every session operation needs `synchronized`. If each request only reads an immutable value with no concurrent mutations, a lock may be unnecessary. Protect actual invariants rather than mechanically synchronizing the entire session.
 
-### 6.2. Không dùng session như kho dữ liệu lớn
+### 6.2. Do not use the session as a large data store
 
-Session thường được lưu trong heap của Tomcat hoặc được replicate/persist theo cấu hình. Lưu object lớn, object không serializable trong môi trường cần replication, hoặc cache không giới hạn vào session có thể làm tăng heap, thời gian replication và chi phí failover.
+Sessions are typically stored in Tomcat's heap or replicated/persisted per configuration. Storing large objects, non-serializable objects in environments requiring replication, or unbounded caches in the session can increase heap usage, replication time, and failover costs.
 
-Chỉ lưu dữ liệu cần thiết để duy trì trạng thái người dùng. Dữ liệu nghiệp vụ quan trọng nên nằm ở database hoặc store phù hợp; session giữ định danh hoặc tham chiếu cần thiết.
+Store only the data needed to maintain user session state. Critical business data belongs in a database or appropriate store; the session should keep necessary identifiers or references.
 
-## 7. ServletContext và object dùng chung toàn ứng dụng
+## 7. ServletContext and application-wide shared objects
 
-ServletContext là phạm vi chung của web application. Nhiều Servlet có thể đọc/ghi attributes trên cùng context. Việc container cung cấp API getAttribute/setAttribute không có nghĩa object được lưu vào attribute tự động thread-safe.
+`ServletContext` is shared across a web application. Multiple Servlets can read and write attributes on the same context. The fact that the container provides `getAttribute`/`setAttribute` APIs does not make the stored attribute objects thread-safe.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 List<String> recentUsers =
@@ -328,20 +328,20 @@ List<String> recentUsers =
 recentUsers.add(userName);
 ~~~
 
-Nếu nhiều request cùng thêm phần tử vào ArrayList, cấu trúc có thể bị hỏng hoặc mất cập nhật. Có thể dùng ConcurrentLinkedQueue, CopyOnWriteArrayList hoặc một service quản lý state tùy workload. Với danh sách chỉ đọc sau khi khởi tạo, tạo immutable snapshot rồi công bố an toàn.
+If multiple requests concurrently append elements to an `ArrayList`, its internal structure can be corrupted or updates can be lost. Use `ConcurrentLinkedQueue`, `CopyOnWriteArrayList`, or a state-managing service depending on workload. For read-only lists after initialization, build an immutable snapshot and publish it safely.
 
-Không dùng ServletContext attribute làm database tạm hoặc cache không giới hạn. Khi Tomcat chạy nhiều instance, mỗi instance có ServletContext riêng; dữ liệu không tự đồng bộ giữa các node.
+Do not use `ServletContext` attributes as a temporary database or unbounded cache. When running multiple Tomcat instances, each instance has its own `ServletContext`; data does not automatically sync across nodes.
 
-## 8. Filter, Listener và framework cũng chịu concurrency
+## 8. Filters, Listeners, and frameworks are also subject to concurrency
 
-Concurrency không chỉ áp dụng cho Servlet:
+Concurrency does not apply only to Servlets:
 
-- Một Filter instance thường được dùng để xử lý nhiều request đồng thời. Field mutable của Filter cũng cần thread-safe.
-- Listener có thể được gọi từ các thread khác nhau tùy loại sự kiện. Ví dụ request/session listener có thể chạy khi nhiều request/session hoạt động đồng thời.
-- Framework như Spring thường quản lý singleton bean. Singleton bean được chia sẻ giữa nhiều request; bean có field mutable chứa dữ liệu request có thể gây lỗi tương tự Servlet.
-- Một service được inject vào nhiều Servlet hoặc Controller cũng phải tuân thủ quy tắc thread safety.
+- A single `Filter` instance is typically used to handle multiple concurrent requests. Mutable fields in a `Filter` must also be thread-safe.
+- Listeners can be invoked from different threads depending on the event type. For example, request/session listeners can run while multiple requests/sessions are active simultaneously.
+- Frameworks like Spring commonly manage singleton beans. Singleton beans are shared across requests; a bean with mutable fields holding request data causes the same bugs as a Servlet.
+- A service injected into multiple Servlets or Controllers must also adhere to thread-safety rules.
 
-Ví dụ một Filter không an toàn:
+Example of an unsafe Filter:
 
 ~~~java
 public class UnsafeAuditFilter implements Filter {
@@ -359,13 +359,13 @@ public class UnsafeAuditFilter implements Filter {
 }
 ~~~
 
-Hai request có thể ghi đè currentRequestId của nhau. Hãy giữ request ID trong biến local và truyền qua logging MDC với cleanup đúng cách, hoặc đặt trong request attribute.
+Two requests can overwrite each other's `currentRequestId`. Keep the request ID in a local variable and pass it via logging MDC with proper cleanup, or store it in a request attribute.
 
-## 9. ThreadLocal và MDC: phải dọn dẹp sau mỗi request
+## 9. ThreadLocal and MDC: must be cleaned up after every request
 
-ThreadLocal đôi khi được dùng để gắn thông tin request vào worker thread, ví dụ correlation ID hoặc tenant context. Tuy nhiên, Tomcat tái sử dụng worker thread cho request khác. Nếu không xóa giá trị sau request, dữ liệu của request trước có thể rò sang request sau.
+`ThreadLocal` is sometimes used to attach request information to a worker thread, such as a correlation ID or tenant context. However, Tomcat reuses worker threads for other requests. If the value is not removed after a request, data from the previous request can leak into the next one.
 
-Ví dụ pattern an toàn:
+Safe pattern example:
 
 ~~~java
 private static final ThreadLocal<String> REQUEST_ID = new ThreadLocal<>();
@@ -384,26 +384,26 @@ public void doFilter(
 }
 ~~~
 
-Đoạn code là phần thân minh họa; cần đặt trong một Filter triển khai đầy đủ và import các kiểu tương ứng. Luôn dùng finally để cleanup ngay cả khi downstream ném exception.
+This snippet shows an illustrative method body; it must be placed inside a complete Filter implementation with corresponding imports. Always use `finally` to clean up even if downstream components throw exceptions.
 
-Nếu dùng SLF4J MDC, gọi MDC.clear() hoặc xóa đúng key trong finally theo cách ứng dụng quản lý context. Không chỉ gọi remove khi response thành công.
+If using SLF4J MDC, call `MDC.clear()` or remove the specific keys in `finally` according to how your application manages context. Do not call remove only when the response succeeds.
 
-ThreadLocal không phải nơi lưu dữ liệu cần tồn tại qua nhiều request hoặc qua async boundary. Với AsyncContext, callback có thể chạy trên thread khác; không giả định ThreadLocal từ thread ban đầu tự xuất hiện ở callback. Hãy truyền context tường minh hoặc dùng cơ chế context propagation của framework.
+`ThreadLocal` is not for storing data meant to persist across requests or across async boundaries. With `AsyncContext`, callbacks can run on different threads; do not assume a `ThreadLocal` from the initial thread automatically appears in the callback. Pass context explicitly or use a framework's context propagation mechanism.
 
-## 10. Async Servlet và concurrency
+## 10. Async Servlets and concurrency
 
-Với AsyncContext, request có thể tiếp tục xử lý sau khi phương thức Servlet ban đầu trả về. Tác vụ async có thể chạy trên thread do container quản lý hoặc executor của ứng dụng. Điều đó làm trạng thái request có thể được truy cập từ nhiều thread ở các thời điểm khác nhau.
+With `AsyncContext`, a request can continue processing after the initial Servlet method returns. Async tasks can execute on container-managed threads or an application executor. This means request state can be accessed from different threads at different times.
 
-Các nguyên tắc cần nhớ:
+Key principles to remember:
 
-- Chỉ giữ và sử dụng request/response trong phạm vi async còn hiệu lực.
-- Không gọi complete() rồi tiếp tục ghi response.
-- Đồng bộ trạng thái nếu callback, timeout và tác vụ nền có thể cùng kết thúc request.
-- Không giả định callback chạy trên cùng worker thread ban đầu.
-- Dọn ThreadLocal/MDC trên từng thread nơi ứng dụng thiết lập chúng.
-- Dừng producer và giải phóng tài nguyên khi client disconnect, timeout hoặc Context undeploy.
+- Only retain and use request/response while the async cycle remains valid.
+- Do not call `complete()` and then continue writing to the response.
+- Synchronize state if callbacks, timeouts, and background tasks could simultaneously finish the request.
+- Do not assume callbacks run on the original worker thread.
+- Clean up `ThreadLocal`/MDC on every thread where the application sets them.
+- Stop producers and release resources on client disconnect, timeout, or Context undeploy.
 
-Ví dụ, nếu timeout callback và tác vụ nền cùng gọi complete(), ứng dụng cần một trạng thái kết thúc nguyên tử để chỉ một nhánh thắng:
+For example, if a timeout callback and a background task both call `complete()`, the application needs an atomic completion state so only one branch wins:
 
 ~~~java
 private final AtomicBoolean completed = new AtomicBoolean();
@@ -415,13 +415,13 @@ private void completeOnce(AsyncContext async) {
 }
 ~~~
 
-Trong thực tế, trạng thái này phải thuộc về từng async request, không phải field dùng chung của Servlet. Hãy tạo một request state object riêng và gắn nó vào AsyncContext hoặc request attribute; nếu đặt completed thành field instance, các request khác nhau sẽ dùng chung một cờ và gây lỗi.
+In practice, this state must belong to each individual async request, not a shared Servlet field. Create a per-request state object and attach it to the `AsyncContext` or a request attribute; making `completed` an instance field causes different requests to share the same flag and break.
 
-## 11. Tài nguyên dùng chung: JDBC, HTTP client và cache
+## 11. Shared resources: JDBC, HTTP clients, and caches
 
-### 11.1. JDBC DataSource và Connection
+### 11.1. JDBC DataSource and Connection
 
-Một DataSource/pool do Tomcat hoặc framework quản lý được thiết kế để nhiều request mượn connection theo giới hạn pool. Mỗi request nên mượn connection trong phạm vi nghiệp vụ rồi trả lại bằng try-with-resources:
+A `DataSource`/pool managed by Tomcat or a framework is designed for many requests to borrow connections up to pool limits. Each request should borrow a connection within its business scope and return it using try-with-resources:
 
 ~~~java
 try (Connection connection = dataSource.getConnection();
@@ -430,114 +430,114 @@ try (Connection connection = dataSource.getConnection();
                      "SELECT id, name FROM orders WHERE id = ?")) {
     statement.setLong(1, orderId);
     try (ResultSet resultSet = statement.executeQuery()) {
-        // Đọc kết quả trong phạm vi request.
+        // Read results within request scope.
     }
 }
 ~~~
 
-Không lưu một Connection, Statement hoặc ResultSet vào field Servlet để dùng chung cho nhiều request. Những đối tượng này có trạng thái mutable và vòng đời gắn với thao tác database. Trả connection về pool càng sớm càng tốt sau khi hoàn tất transaction.
+Do not store a `Connection`, `Statement`, or `ResultSet` in a Servlet field to share across requests. These objects hold mutable state and lifecycles tied to database operations. Return connections to the pool as soon as the transaction completes.
 
-### 11.2. HTTP client và connection pool
+### 11.2. HTTP clients and connection pools
 
-HTTP client có thể được chia sẻ giữa các request nếu implementation hỗ trợ thread-safe và được cấu hình pool hợp lý. Không tạo một client/pool mới cho mỗi request nếu chi phí khởi tạo lớn. Đồng thời, không chia sẻ một request builder mutable giữa nhiều thread.
+An HTTP client can be shared across requests if its implementation is thread-safe and configured with an appropriate pool. Do not create a new client/pool per request if initialization overhead is high. At the same time, do not share a mutable request builder across multiple threads.
 
-Giới hạn connection pool, timeout và số request đồng thời tới downstream. Nếu Tomcat có 200 worker thread nhưng downstream chỉ cho phép 20 connection, các request còn lại có thể chờ ở pool; cần quan sát queue và timeout thay vì chỉ tăng maxThreads.
+Bound connection pools, timeouts, and concurrent downstream requests. If Tomcat has 200 worker threads but downstream only permits 20 connections, remaining requests will wait at the pool; monitor queues and timeouts instead of merely increasing `maxThreads`.
 
-### 11.3. Cache
+### 11.3. Caches
 
-Cache dùng chung cần xác định:
+Shared caches must define:
 
-- Cơ chế đọc/ghi đồng thời.
-- Chính sách hết hạn và eviction.
-- Giới hạn dung lượng.
-- Cách invalidation khi dữ liệu thay đổi.
-- Cache có cục bộ theo JVM hay chia sẻ giữa nhiều node.
+- Concurrent read/write mechanisms.
+- Expiration and eviction policies.
+- Capacity limits.
+- Invalidation strategies when data changes.
+- Whether the cache is JVM-local or shared across nodes.
 
-Một HashMap mutable được ghi từ nhiều request không phải cache thread-safe. Dùng thư viện cache phù hợp hoặc concurrent collection, nhưng vẫn phải thiết kế nhất quán dữ liệu và giới hạn memory.
+A mutable `HashMap` written to by multiple requests is not a thread-safe cache. Use an appropriate caching library or concurrent collection, while still designing for data consistency and memory bounds.
 
-## 12. Tomcat thread pool và mức độ đồng thời
+## 12. Tomcat thread pools and concurrency levels
 
-Tomcat Connector dùng Executor để thực thi các tác vụ request. Với cấu hình pool riêng, các thuộc tính như maxThreads, minSpareThreads và maxConnections ảnh hưởng khả năng xử lý đồng thời. Nếu Connector dùng shared Executor, giới hạn thread nằm ở Executor dùng chung.
+The Tomcat Connector uses an Executor to run request tasks. With a dedicated pool configuration, attributes such as `maxThreads`, `minSpareThreads`, and `maxConnections` affect concurrency capacity. If the Connector uses a shared Executor, thread limits reside on the shared Executor.
 
-Các khái niệm không giống nhau:
+These concepts are distinct:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| TCP connections | Số kết nối mạng đang mở hoặc được quản lý |
-| Concurrent requests | Số request đang được xử lý tại cùng thời điểm |
-| Worker threads | Số thread có thể thực thi tác vụ |
-| maxThreads | Giới hạn thread của pool liên quan tới Connector/Executor |
-| maxConnections | Giới hạn connection đồng thời theo Endpoint |
-| acceptCount | Hàng đợi kết nối chờ accept khi server đạt giới hạn hoặc chưa nhận kịp |
+| TCP connections | Number of open or managed network connections |
+| Concurrent requests | Number of requests actively being processed at the same time |
+| Worker threads | Number of threads available to execute tasks |
+| `maxThreads` | Thread limit of the pool associated with the Connector/Executor |
+| `maxConnections` | Concurrent connection limit at the Endpoint |
+| `acceptCount` | Queue of connections waiting to be accepted when the server reaches capacity or cannot accept fast enough |
 
-Một connection keep-alive đang idle có thể không chiếm worker thread liên tục. Nhưng khi Servlet xử lý request đồng bộ, worker thread thường bị giữ cho tới khi method hoàn tất. Nếu code thực hiện JDBC hoặc HTTP blocking, thread vẫn bị giữ trong thời gian chờ.
+An idle keep-alive connection does not continuously occupy a worker thread. However, when a Servlet processes a request synchronously, a worker thread is usually held until the method returns. If code performs blocking JDBC or HTTP calls, the thread stays occupied while waiting.
 
-Tăng maxThreads không phải giải pháp mặc định cho mọi tình trạng nghẽn. Nếu database hoặc dịch vụ ngoài đã quá tải, tăng concurrency có thể làm số request chờ downstream tăng và kéo dài latency.
+Increasing `maxThreads` is not a universal fix for bottlenecks. If the database or external service is already overloaded, increasing concurrency can increase waiting downstream requests and prolong latency.
 
-## 13. Lỗi concurrency thường gặp
+## 13. Common concurrency errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Bộ đếm thiếu giá trị | count++ trên field dùng chung không atomic | Dùng AtomicLong hoặc đồng bộ thao tác |
-| Người dùng thấy dữ liệu của người khác | Lưu user/request data vào field Servlet hoặc Filter | Chuyển dữ liệu sang biến local/request attribute |
-| Giỏ hàng mất item | Nhiều request cập nhật object session mutable đồng thời | Bảo vệ invariant trong service hoặc dùng cấu trúc thread-safe |
-| Request treo dù CPU thấp | Worker chờ lock, JDBC pool hoặc HTTP client pool | Thread dump, lock analysis và pool metrics |
-| Throughput giảm mạnh khi tăng tải | Critical section quá rộng hoặc synchronized toàn Servlet | Thu hẹp lock, dùng atomic/concurrent data structure |
-| Deadlock | Nhiều lock được lấy theo thứ tự khác nhau | Chuẩn hóa thứ tự lock, giảm số lock |
-| Dữ liệu request ID bị lẫn | ThreadLocal/MDC không cleanup hoặc field dùng chung | Dùng request-scoped context và finally cleanup |
-| Heap tăng sau redeploy | Thread nền, ThreadLocal hoặc static reference giữ WebappClassLoader | Dọn thread/executor/listener và tham chiếu khi undeploy |
-| Chỉ lỗi khi chạy nhiều Tomcat node | Dùng synchronized/Atomic để bảo vệ dữ liệu cần chia sẻ toàn cụm | Dùng database transaction, distributed lock hoặc shared store phù hợp |
+| Counter loses increments | Non-atomic `count++` on shared field | Use `AtomicLong` or synchronize the operation |
+| Users see other users' data | User/request data stored in Servlet or Filter field | Move data to local variables or request attributes |
+| Shopping cart drops items | Multiple requests mutate shared session object concurrently | Protect invariants in service or use thread-safe structures |
+| Requests hang despite low CPU | Workers waiting on locks, JDBC pool, or HTTP client pool | Analyze thread dumps, locks, and pool metrics |
+| Throughput drops sharply under load | Overly broad critical section or whole-Servlet `synchronized` | Narrow locks; use atomics or concurrent data structures |
+| Deadlock | Multiple locks acquired in inconsistent order | Standardize lock ordering; reduce lock count |
+| Request IDs get mixed up | `ThreadLocal`/MDC not cleaned up or shared field used | Use request-scoped context and `finally` cleanup |
+| Heap grows after redeploy | Background threads, `ThreadLocal`, or static references pinning `WebappClassLoader` | Clean up threads/executors/listeners and references on undeploy |
+| Bug only occurs with multiple Tomcat nodes | `synchronized`/Atomics used to protect cluster-wide shared data | Use database transactions, distributed locks, or an appropriate shared store |
 
-## 14. Kiểm thử Servlet với nhiều request đồng thời
+## 14. Testing Servlets with concurrent requests
 
-Một Servlet có thể chạy đúng khi thử tuần tự nhưng sai khi nhiều request đụng vào cùng state. Cần kiểm thử cả correctness lẫn khả năng chịu tải.
+A Servlet may work correctly under sequential testing yet fail when multiple requests touch the same state concurrently. Both correctness and load behavior need testing.
 
-### 14.1. Kiểm thử đồng thời bằng ApacheBench
+### 14.1. Concurrency testing with ApacheBench
 
-Trong môi trường test, có thể gửi 10.000 request với concurrency 100:
+In a test environment, you can send 10,000 requests at concurrency 100:
 
 ~~~bash
 ab -n 10000 -c 100 http://127.0.0.1:8080/counter
 ~~~
 
-Lệnh trên tạo tải đồng thời nhưng không tự xác nhận bộ đếm có đúng hay không. Nếu endpoint có side effect, cần ghi nhận kết quả cuối và so sánh với số thao tác thành công. Không chạy benchmark tải lớn trên production khi chưa có kế hoạch và giới hạn phù hợp.
+The command above generates concurrent load, though it does not verify counter accuracy by itself. If the endpoint has side effects, record the final state and compare it against the count of successful operations. Do not run heavy load benchmarks against production without proper planning and limits.
 
-### 14.2. Kiểm thử race condition
+### 14.2. Testing race conditions
 
-Với bộ đếm, gửi N request đồng thời và xác nhận giá trị cuối tăng đúng N nếu không có request lỗi. Với thao tác đặt chỗ, tạo số lượng request lớn hơn tồn kho và xác minh tổng reservation không vượt số lượng cho phép.
+For a counter, send N concurrent requests and verify the final value increases by exactly N when no requests fail. For reservations, send more requests than available inventory and verify total reservations never exceed the allowed limit.
 
-Với session, mở nhiều request đồng thời cùng cookie session để kiểm tra cập nhật giỏ hàng hoặc state. Với dữ liệu người dùng, gửi request từ nhiều tài khoản cùng lúc và xác minh không có response nào chứa dữ liệu của tài khoản khác.
+For sessions, send multiple concurrent requests sharing the same session cookie to test cart or state updates. For user data, send concurrent requests from multiple accounts and verify no response contains another account's data.
 
-### 14.3. Dùng thread dump khi lỗi chỉ xuất hiện dưới tải
+### 14.3. Using thread dumps when bugs only appear under load
 
-Khi latency tăng hoặc request treo:
+When latency spikes or requests hang:
 
-1. Lấy nhiều thread dump cách nhau vài giây.
-2. Tìm worker thread ở trạng thái BLOCKED, WAITING hoặc RUNNABLE kéo dài.
-3. Xác định chúng đang chờ monitor, JDBC connection, HTTP pool hay I/O.
-4. Đối chiếu busy threads, queue size, connection pool và latency downstream.
-5. Kiểm tra lock owner và deadlock report của JVM.
+1. Capture multiple thread dumps a few seconds apart.
+2. Look for worker threads in `BLOCKED`, `WAITING`, or prolonged `RUNNABLE` states.
+3. Identify whether they are waiting on monitors, JDBC connections, HTTP pools, or I/O.
+4. Correlate busy threads, queue size, connection pools, and downstream latency.
+5. Check lock owners and JVM deadlock reports.
 
-Một thread dump đơn lẻ chỉ là ảnh chụp tại một thời điểm. Nhiều bản dump giúp phân biệt chờ bình thường với trạng thái bị kẹt.
+A single thread dump is only a point-in-time snapshot. Multiple dumps help distinguish normal waiting from stuck states.
 
-## 15. Checklist viết Servlet an toàn với nhiều request
+## 15. Checklist for writing thread-safe Servlets
 
-- Không lưu HttpServletRequest, HttpServletResponse, user hiện tại hoặc dữ liệu request vào field instance/static.
-- Dùng biến local cho dữ liệu thuộc một lần gọi method.
-- Ưu tiên field final và object immutable cho cấu hình dùng chung.
-- Dùng AtomicLong, concurrent collection hoặc lock đúng phạm vi khi cần mutable shared state.
-- Không dựa vào volatile để thay thế thao tác compound atomic như check-then-act hoặc increment.
-- Không đồng bộ toàn bộ service() nếu không có lý do rõ ràng.
-- Bảo vệ object mutable trong HttpSession và ServletContext theo invariant thực tế.
-- Không chia sẻ JDBC Connection/Statement/ResultSet giữa các request.
-- Giới hạn pool và timeout cho database/HTTP client.
-- Dọn ThreadLocal và MDC trong finally.
-- Với AsyncContext, quản lý state theo từng request và xử lý complete/timeout/error idempotent.
-- Dừng executor, scheduler và thread nền khi Servlet hoặc Context bị destroy.
-- Kiểm thử nhiều request đồng thời và kiểm tra dữ liệu chéo giữa người dùng.
+- Never store `HttpServletRequest`, `HttpServletResponse`, current user, or request data in instance or static fields.
+- Use local variables for data belonging to a single method invocation.
+- Prefer `final` fields and immutable objects for shared configuration.
+- Use `AtomicLong`, concurrent collections, or properly scoped locks when mutable shared state is needed.
+- Never rely on `volatile` to replace compound atomic operations like check-then-act or increments.
+- Do not synchronize the entire `service()` method without a clear reason.
+- Protect mutable objects in `HttpSession` and `ServletContext` according to actual invariants.
+- Never share JDBC `Connection`/`Statement`/`ResultSet` objects across requests.
+- Enforce pool limits and timeouts for database/HTTP clients.
+- Clean up `ThreadLocal` and MDC inside `finally`.
+- For `AsyncContext`, manage state per request and handle complete/timeout/error idempotently.
+- Stop executors, schedulers, and background threads when the Servlet or Context is destroyed.
+- Test concurrent requests and verify no cross-user data leakage.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-Tomcat có thể dùng nhiều worker thread để gọi service() đồng thời trên cùng Servlet instance. Vì vậy, Servlet phải được thiết kế theo mô hình **một instance, nhiều lần gọi đồng thời**: biến local và request/response thuộc từng lần gọi; field instance, static field, ServletContext attribute và object trong HttpSession có thể được chia sẻ.
+Tomcat can use multiple worker threads to invoke `service()` concurrently on the same Servlet instance. Therefore, Servlets must follow the **one instance, many concurrent invocations** model: local variables and request/response objects belong to each call, while instance fields, static fields, `ServletContext` attributes, and objects in `HttpSession` may be shared.
 
-Không để state của request trong field dùng chung. Với state cần chia sẻ, chọn immutable object, atomic, concurrent collection, lock hoặc transaction ở tầng lưu trữ tùy invariant. Đồng thời, kiểm soát pool database/HTTP, cleanup ThreadLocal và tài nguyên nền, và kiểm thử nhiều request cùng lúc. Khi sự cố chỉ xuất hiện dưới tải, thread dump cùng metrics của Connector và downstream là bằng chứng quan trọng để tìm đúng điểm nghẽn.
+Never place request state in shared fields. For state that must be shared, choose immutable objects, atomics, concurrent collections, locks, or storage-layer transactions depending on the invariant. At the same time, control database/HTTP pools, clean up `ThreadLocal` and background resources, and test concurrent requests. When issues only emerge under load, thread dumps alongside Connector and downstream metrics provide essential evidence to pinpoint the bottleneck.

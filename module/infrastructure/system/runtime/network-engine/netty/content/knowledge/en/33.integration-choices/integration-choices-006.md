@@ -1,47 +1,47 @@
-# Nhúng TCP server Netty vào một ứng dụng Java
+# Embedding a Netty TCP Server into a Java Application
 
-Netty có thể chạy như một máy chủ TCP ngay bên trong tiến trình Java đang phục vụ nghiệp vụ. Ứng dụng giữ quyền sở hữu vòng đời máy chủ, còn Netty quản lý socket, các luồng I/O, pipeline và bộ đệm của từng kết nối. Cách tích hợp này phù hợp khi một ứng dụng cần mở thêm một giao thức TCP chuyên dụng bên cạnh API HTTP, hoặc cần giao tiếp nhị phân có độ trễ thấp mà vẫn dùng chung mô hình triển khai và dịch vụ nghiệp vụ hiện có.
+Netty can run as a TCP server directly inside the Java process serving business logic. The application owns the server lifecycle, while Netty manages sockets, I/O threads, pipelines, and per-connection buffers. This integration style fits when an application needs to expose a dedicated TCP protocol alongside HTTP APIs, or needs low-latency binary communication while sharing the same deployment unit and existing business services.
 
-Bài học xây dựng một TCP server có thể khởi động và dừng cùng ứng dụng, đưa yêu cầu từ pipeline sang lớp nghiệp vụ, xử lý lỗi và áp lực tải, đồng thời kiểm thử được cả pipeline lẫn socket thật. Ví dụ dùng Netty 4.1, Java 17 và giao thức minh họa có độ dài khung 4 byte đứng trước phần thân UTF-8. Giao thức này chỉ nhằm làm rõ cách tích hợp; hệ thống thực tế cần định nghĩa định dạng thông điệp và quy tắc tương thích riêng.
+This lesson builds a TCP server that starts and stops with the application, routes requests from the pipeline to the business layer, handles errors and load pressure, and is testable at both the pipeline and real-socket levels. Examples use Netty 4.1, Java 17, and an illustrative protocol with a 4-byte frame length preceding a UTF-8 body. This protocol is strictly for illustrating integration; real systems must define their own message formats and compatibility rules.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Quyết định khi nào nên nhúng Netty vào cùng JVM và khi nào nên tách thành dịch vụ riêng.
-- Quản lý EventLoopGroup, listening Channel và các kết nối con theo vòng đời ứng dụng.
-- Tổ chức pipeline có TLS, bộ giải mã khung, bộ mã hóa và handler nghiệp vụ đúng thứ tự.
-- Chuyển công việc có khả năng chặn sang executor có giới hạn, trả kết quả về EventLoop an toàn.
-- Kết hợp giới hạn hàng đợi, write buffer watermark và cơ chế đọc theo nhu cầu để kiểm soát tải.
-- Kiểm thử logic bằng EmbeddedChannel và xác minh bind, kết nối, shutdown bằng TCP loopback.
+- Decide when to embed Netty in the same JVM versus when to split it into a separate service.
+- Manage `EventLoopGroup`, the listening `Channel`, and child connections according to the application lifecycle.
+- Organize a pipeline with TLS, frame decoders, encoders, and business handlers in the right order.
+- Offload potentially blocking work to a bounded executor and return results safely to the EventLoop.
+- Combine queue bounds, write buffer watermarks, and demand-based reads to control load.
+- Test logic with `EmbeddedChannel` and verify bind, connect, and shutdown over TCP loopback.
 
-## 1. Chọn cách tích hợp phù hợp
+## 1. Choosing the Right Integration Style
 
-Nhúng Netty có nghĩa là TCP listener chạy trong cùng tiến trình và cùng vòng đời triển khai với ứng dụng Java. Nó không tự biến socket TCP thành một endpoint HTTP, cũng không thay thế web server mà framework đang dùng. Hai máy chủ có thể cùng tồn tại, thường trên hai cổng và hai giao thức riêng.
+Embedding Netty means the TCP listener runs in the same process and deployment lifecycle as the Java application. It does not automatically turn a TCP socket into an HTTP endpoint, nor does it replace the web server used by the framework. Both servers can coexist, typically on two separate ports and two distinct protocols.
 
-| Cách triển khai | Phù hợp khi | Đánh đổi chính |
+| Deployment Approach | When Appropriate | Main Trade-off |
 |---|---|---|
-| Nhúng Netty vào ứng dụng | TCP server cần gọi trực tiếp dịch vụ nghiệp vụ, dùng chung cấu hình và phát hành cùng ứng dụng | Lỗi tài nguyên hoặc quá tải của TCP server có thể ảnh hưởng các thành phần khác trong cùng JVM |
-| Chạy Netty thành dịch vụ riêng | Cần scale, deploy, giới hạn tài nguyên hoặc cô lập sự cố độc lập | Phải quản lý giao tiếp liên dịch vụ, xác thực nội bộ và vận hành thêm một đơn vị triển khai |
-| Dùng endpoint HTTP hiện có | Client và giao thức đã phù hợp với HTTP, không cần socket TCP chuyên dụng | Không đáp ứng được yêu cầu về giao thức nhị phân hoặc kết nối TCP dài hạn đặc thù |
+| Embed Netty in the application | TCP server needs to call business services directly, share configuration, and release together with the app | Resource bugs or TCP server overload can affect other components in the same JVM |
+| Run Netty as a separate service | Need independent scaling, deployment, resource limits, or fault isolation | Must manage inter-service communication, internal auth, and operate an extra deployment unit |
+| Use an existing HTTP endpoint | Clients and protocols already fit HTTP with no need for a dedicated TCP socket | Cannot meet requirements for custom binary protocols or specialized long-lived TCP connections |
 
-Nên nhúng khi lợi ích của việc dùng chung tiến trình lớn hơn nhu cầu cô lập. Nếu TCP server có tải rất khác phần HTTP, cần mở rộng độc lập hoặc có mức độ tin cậy khác, tách thành tiến trình riêng thường dễ kiểm soát hơn. Đừng chọn nhúng chỉ vì thao tác tạo một ServerBootstrap khá ngắn; chi phí thật nằm ở vòng đời, giới hạn tài nguyên và ảnh hưởng khi một giao thức gặp sự cố.
+Embed when the benefits of sharing a process outweigh the need for isolation. If the TCP server has a vastly different load profile from HTTP, needs independent scaling, or has different reliability requirements, splitting into a separate process is usually easier to manage. Do not choose embedding merely because creating a `ServerBootstrap` takes few lines; the real cost lies in lifecycle management, resource bounds, and blast radius when one protocol fails.
 
-## 2. Ranh giới kiến trúc trong cùng JVM
+## 2. Architectural Boundaries Within the Same JVM
 
-Một thiết kế rõ ràng chia trách nhiệm thành bốn lớp:
+A clean design divides responsibilities into four layers:
 
-1. **Application lifecycle** tạo cấu hình, khởi động TCP server, công bố trạng thái sẵn sàng và yêu cầu dừng khi ứng dụng đóng.
-2. **Netty transport** sở hữu EventLoopGroup, listening Channel và các Channel đại diện cho kết nối client.
-3. **Protocol pipeline** giải mã byte thành thông điệp, kiểm tra định dạng, chuyển thông điệp đến handler và mã hóa phản hồi.
-4. **Application service** thực hiện nghiệp vụ, truy cập kho dữ liệu hoặc gọi hệ thống khác. Lớp này không cần biết ByteBuf hay Channel nếu không có lý do cụ thể.
+1. **Application lifecycle** creates configuration, starts the TCP server, publishes readiness, and requests stop when the app shuts down.
+2. **Netty transport** owns `EventLoopGroup`, the listening `Channel`, and `Channel` instances representing client connections.
+3. **Protocol pipeline** decodes bytes into messages, validates format, dispatches messages to handlers, and encodes responses.
+4. **Application service** executes business logic, accesses data stores, or calls other systems. This layer does not need to know about `ByteBuf` or `Channel` without a specific reason.
 
-Luồng xử lý điển hình:
+Typical processing flow:
 
 ~~~mermaid
 flowchart LR
-    C[Client TCP] --> S[ServerSocketChannel]
+    C[TCP Client] --> S[ServerSocketChannel]
     S --> E[EventLoop]
-    E --> P[TLS và Pipeline]
-    P --> D[Decoder và Handler]
+    E --> P[TLS and Pipeline]
+    P --> D[Decoder and Handler]
     D --> A[Application Service]
     A --> D
     D --> P
@@ -49,13 +49,13 @@ flowchart LR
     E --> C
 ~~~
 
-Ứng dụng nên sở hữu một đối tượng quản lý Netty server. Đối tượng đó chịu trách nhiệm tạo và giải phóng tài nguyên. Mỗi kết nối có Channel và pipeline riêng; handler có trạng thái theo kết nối nên được tạo trong ChannelInitializer. Các dịch vụ nghiệp vụ dùng chung được truyền vào handler qua constructor hoặc một factory do dependency injection quản lý.
+The application should own a Netty server manager object. That object is responsible for creating and releasing resources. Each connection has its own `Channel` and pipeline; stateful per-connection handlers should be instantiated inside `ChannelInitializer`. Shared business services are passed into handlers via constructors or a dependency-injection-managed factory.
 
-Giữ ranh giới này giúp ứng dụng không phải đưa ChannelHandlerContext, ByteBuf hoặc ChannelFuture vào mọi lớp nghiệp vụ. Handler chuyển đổi giữa mô hình giao thức và lời gọi dịch vụ; dịch vụ trả về kết quả nghiệp vụ; handler quyết định cách gửi kết quả qua kết nối.
+Keeping this boundary prevents leaking `ChannelHandlerContext`, `ByteBuf`, or `ChannelFuture` into every business class. The handler translates between the protocol model and service calls; the service returns business results; the handler decides how to send results over the connection.
 
-## 3. Khai báo dependency và chọn transport
+## 3. Declaring Dependencies and Choosing a Transport
 
-Với Maven, có thể dùng Netty BOM để khóa cùng một phiên bản cho các module. Chọn phiên bản Netty 4.1.x đã được dự án phê duyệt và cập nhật bảo mật; không trộn các phiên bản module khác nhau.
+With Maven, use the Netty BOM to lock modules to the same version. Choose a Netty 4.1.x version approved by the project with security updates; never mix different module versions.
 
 ~~~xml
 <dependencyManagement>
@@ -86,27 +86,27 @@ Với Maven, có thể dùng Netty BOM để khóa cùng một phiên bản cho 
 </dependencies>
 ~~~
 
-Thuộc tính netty.version phải được định nghĩa ở phần properties hoặc parent POM của dự án bằng một phiên bản cụ thể. netty-transport cung cấp bootstrap, channel và event loop; netty-codec cung cấp các decoder, encoder; netty-handler cung cấp các handler như SSL/TLS. Những dependency khác chỉ nên được thêm khi ứng dụng thực sự dùng đến.
+The `netty.version` property must be defined in the project's properties or parent POM with a specific version. `netty-transport` provides bootstrap, channels, and event loops; `netty-codec` provides decoders and encoders; `netty-handler` provides handlers such as SSL/TLS. Other dependencies should only be added when actually used by the application.
 
-Ví dụ dưới đây dùng NIO với NioServerSocketChannel nên chạy trên JDK mà không cần thư viện native bổ sung. Netty còn có transport native như epoll trên Linux hoặc kqueue trên BSD/macOS. Chỉ chọn transport native khi dự án quản lý đúng artifact theo hệ điều hành và kiến trúc CPU, có kiểm thử trên môi trường đích và có đường fallback phù hợp. Đừng để một native transport tùy chọn trở thành điều kiện khởi động ngầm trên mọi máy.
+The examples below use NIO with `NioServerSocketChannel`, running on the JDK without extra native libraries. Netty also offers native transports such as epoll on Linux or kqueue on BSD/macOS. Only choose a native transport when the project manages exact OS and CPU architecture artifacts, tests on target environments, and has an appropriate fallback path. Never let an optional native transport become a hidden startup requirement across all machines.
 
-## 4. Định nghĩa framing trước khi viết handler
+## 4. Defining Framing Before Writing Handlers
 
-TCP là luồng byte có thứ tự. Một lần đọc từ socket có thể chứa một phần thông điệp, đúng một thông điệp hoặc nhiều thông điệp liền nhau. Ranh giới lần đọc không phải ranh giới thông điệp. Vì vậy, handler nghiệp vụ không được giả định mỗi sự kiện channelRead tương ứng với một request hoàn chỉnh.
+TCP is an ordered byte stream. A single socket read may contain part of a message, exactly one message, or multiple adjacent messages. Read boundaries are not message boundaries. Therefore, business handlers must never assume each `channelRead` event corresponds to one complete request.
 
-Ví dụ trong bài dùng định dạng:
+The example in this lesson uses this format:
 
-| Thành phần | Quy tắc |
+| Component | Rule |
 |---|---|
-| Header | Số nguyên unsigned theo quy ước giao thức, 4 byte, big-endian |
-| Length | Số byte của phần thân, không tính 4 byte header |
-| Body | Chuỗi UTF-8 trong ví dụ |
-| Giới hạn | Tối đa 64 KiB phần thân |
-| Phản hồi | Cùng framing, phần thân bắt đầu bằng chuỗi OK |
+| Header | Unsigned integer per protocol convention, 4 bytes, big-endian |
+| Length | Number of bytes in the body, excluding the 4-byte header |
+| Body | UTF-8 string in the example |
+| Limit | Maximum 64 KiB body |
+| Response | Same framing, body prefixed with the string `OK` |
 
-Giao thức thực tế cần định nghĩa thêm phiên bản, loại thông điệp, mã lỗi, timeout, xác thực, giới hạn kích thước và cách xử lý dữ liệu không hợp lệ. Cần thống nhất rõ length tính phần nào, byte order, charset và quy tắc tương thích giữa client với server. Hai phía phải dùng cùng một hợp đồng giao thức.
+Production protocols must also define versioning, message types, error codes, timeouts, authentication, size limits, and invalid-data handling. Length calculation scope, byte order, charset, and client-server compatibility rules must be agreed upon explicitly. Both sides must adhere to the same protocol contract.
 
-Netty cung cấp LengthFieldBasedFrameDecoder để ghép các mảnh TCP thành frame. Với header dài 4 byte nằm ở offset 0, chiều dài frame gồm header và body, và muốn bỏ header trước khi chuyển body cho decoder tiếp theo, cấu hình là:
+Netty provides `LengthFieldBasedFrameDecoder` to reassemble TCP chunks into frames. With a 4-byte header at offset 0, frame length covering header and body, and stripping the header before passing the body to the next decoder, the configuration is:
 
 ~~~java
 private static final int LENGTH_FIELD_BYTES = 4;
@@ -123,22 +123,22 @@ new LengthFieldBasedFrameDecoder(
 );
 ~~~
 
-Tham số cuối yêu cầu decoder bỏ 4 byte header khỏi frame đầu ra. Giới hạn MAX_FRAME_BYTES bao gồm cả header. Cấu hình giới hạn ngay tại decoder để một client không thể gửi length khổng lồ và buộc server tích lũy bộ nhớ vô hạn. Nếu giao thức dùng độ dài khác, offset khác hoặc header có phần mở rộng, phải tính lại các tham số thay vì sao chép nguyên ví dụ.
+The final argument tells the decoder to strip the 4-byte header from the output frame. `MAX_FRAME_BYTES` includes the header. Enforce the limit directly in the decoder so a client cannot send an enormous length and force the server to accumulate unbounded memory. If a protocol uses a different length size, offset, or extended header, recalculate the parameters rather than copying the example verbatim.
 
-## 5. Tổ chức pipeline inbound và outbound
+## 5. Organizing Inbound and Outbound Pipelines
 
-Pipeline có hai chiều xử lý. Sự kiện inbound đi từ đầu pipeline đến cuối pipeline. Sự kiện outbound đi ngược từ cuối về đầu. Thứ tự thêm handler do đó ảnh hưởng trực tiếp đến kết quả mã hóa.
+A pipeline has two processing directions. Inbound events flow from the head of the pipeline to the tail. Outbound events flow backward from the tail toward the head. Handler insertion order therefore directly affects encoding results.
 
-Với giao thức minh họa, pipeline theo thứ tự:
+For our illustrative protocol, the pipeline order is:
 
-1. TLS handler nếu bật TLS.
-2. LengthFieldBasedFrameDecoder để tách frame TCP.
-3. StringDecoder để chuyển body byte thành chuỗi UTF-8.
-4. LengthFieldPrepender để thêm header độ dài cho dữ liệu outbound.
-5. StringEncoder để mã hóa chuỗi thành UTF-8.
-6. Handler nghiệp vụ ở cuối pipeline.
+1. TLS handler if TLS is enabled.
+2. `LengthFieldBasedFrameDecoder` to split TCP frames.
+3. `StringDecoder` to convert body bytes into UTF-8 strings.
+4. `LengthFieldPrepender` to prepend the length header on outbound data.
+5. `StringEncoder` to encode strings as UTF-8.
+6. Business handler at the end of the pipeline.
 
-Khi nhận dữ liệu, TLS giải mã trước, frame decoder tách thông điệp, StringDecoder tạo chuỗi rồi handler nghiệp vụ xử lý. Khi handler gọi ctx.writeAndFlush với một chuỗi, luồng outbound đi ngược qua StringEncoder, LengthFieldPrepender, TLS rồi mới đến socket. Vì vậy, encoder được thêm trước handler nghiệp vụ trong danh sách pipeline.
+When receiving data, TLS decrypts first, the frame decoder splits messages, `StringDecoder` produces strings, and the business handler processes them. When the handler calls `ctx.writeAndFlush` with a string, the outbound flow traverses backward through `StringEncoder`, `LengthFieldPrepender`, TLS, and finally the socket. Thus, encoders are added before the business handler in pipeline registration order.
 
 ~~~mermaid
 flowchart LR
@@ -156,19 +156,19 @@ flowchart LR
     end
 ~~~
 
-Nếu handler gọi ctx.writeAndFlush, Netty bắt đầu tìm handler outbound từ context hiện tại đi về phía đầu pipeline. Nếu gọi channel.writeAndFlush, điểm bắt đầu là cuối pipeline. Hãy chọn API có chủ ý và kiểm tra thứ tự bằng một bài test pipeline; nhiều lỗi encoder không nằm ở bản thân encoder mà nằm ở vị trí handler hoặc điểm bắt đầu của sự kiện outbound.
+If a handler calls `ctx.writeAndFlush`, Netty starts searching for outbound handlers from the current context toward the head of the pipeline. If calling `channel.writeAndFlush`, the search starts from the tail of the pipeline. Choose the API intentionally and verify ordering with a pipeline test; many encoder bugs stem not from the encoder itself, but from handler placement or where the outbound event starts.
 
-Handler có trạng thái riêng cho từng client nên được khởi tạo trong ChannelInitializer. Chỉ đánh dấu một handler là Sharable khi nó thật sự không giữ trạng thái mutable theo kết nối và mọi dependency được dùng đồng thời đều thread-safe. Không chia sẻ một handler lưu buffer, sequence number hoặc trạng thái xác thực giữa các channel.
+Handlers with per-client state should be instantiated inside `ChannelInitializer`. Only mark a handler `@Sharable` when it truly holds no per-connection mutable state and all concurrent dependencies are thread-safe. Never share a handler holding buffers, sequence numbers, or authentication state across channels.
 
-### Quyền sở hữu ByteBuf trong pipeline
+### `ByteBuf` Ownership in the Pipeline
 
-ByteBuf là đối tượng reference-counted. Khi refCnt về 0, vùng nhớ mà buffer quản lý có thể được giải phóng hoặc tái sử dụng. Handler phải biết mình đang sở hữu buffer hay chỉ đang mượn nó. SimpleChannelInboundHandler mặc định tự release thông điệp inbound sau khi channelRead0 kết thúc; vì vậy không giữ ByteBuf nhận được trong field hoặc chuyển nó sang tác vụ bất đồng bộ sau khi callback trả về, trừ khi đã retain đúng cách. Trong ví dụ chính, StringDecoder chuyển ByteBuf thành String trước khi handler nghiệp vụ chạy, nên handler đó không phải quản lý vòng đời ByteBuf đầu vào.
+`ByteBuf` is a reference-counted object. When `refCnt` reaches 0, the memory managed by the buffer can be freed or returned to a pool. Handlers must know whether they own a buffer or merely borrow it. `SimpleChannelInboundHandler` automatically releases inbound messages after `channelRead0` returns; therefore, do not store received `ByteBuf` instances in fields or pass them to async tasks after the callback returns without properly retaining them. In the main example, `StringDecoder` converts `ByteBuf` to `String` before the business handler runs, sparing that handler from managing input `ByteBuf` lifecycles.
 
-ChannelInboundHandlerAdapter không tự động release thông điệp. Nếu handler tiêu thụ một ByteBuf mà không chuyển tiếp, nó phải release buffer. Nếu gọi fireChannelRead để chuyển thông điệp cho handler kế tiếp, quyền sở hữu được chuyển tiếp cùng thông điệp. Khi cần dùng buffer sau callback, có thể retain hoặc tạo retainedDuplicate; duplicate thông thường không tăng reference count. Với dữ liệu nhỏ, sao chép sang DTO bất biến thường dễ kiểm soát vòng đời hơn việc giữ một ByteBuf qua nhiều thread.
+`ChannelInboundHandlerAdapter` does not automatically release messages. If a handler consumes a `ByteBuf` without forwarding it, it must release the buffer. If calling `fireChannelRead` to pass the message to the next handler, ownership transfers along with the message. When needing a buffer after the callback, call `retain` or create a `retainedDuplicate`; a plain `duplicate` does not increment the reference count. For small payloads, copying into an immutable DTO is usually easier to manage than tracking `ByteBuf` ownership across multiple threads.
 
-## 6. Xây dựng TCP server tối thiểu có thể nhúng
+## 6. Building a Minimal Embeddable TCP Server
 
-Lớp dưới đây sở hữu hai nhóm event loop: một nhóm nhận kết nối và một nhóm xử lý I/O của các kết nối con. Một boss event loop thường đủ cho server TCP thông thường; worker group dùng cấu hình mặc định của Netty trong ví dụ. Hệ thống tải lớn nên đo đạc rồi cấu hình số worker theo CPU, kiểu workload và giới hạn tài nguyên.
+The class below owns two event loop groups: one group accepts connections and another handles I/O for child connections. A single boss event loop usually suffices for a typical TCP server; the worker group uses Netty's default sizing in the example. High-load systems should measure and configure worker counts based on CPU, workload type, and resource limits.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -309,28 +309,28 @@ public final class NettyTcpServer implements AutoCloseable {
         public void exceptionCaught(
                 ChannelHandlerContext context,
                 Throwable cause) {
-            // Trong ứng dụng thật, ghi log có cấu trúc và không log bí mật.
+            // In real applications, emit structured logs without logging secrets.
             context.close();
         }
     }
 }
 ~~~
 
-Một vài điểm trong ví dụ cần được hiểu đúng:
+Several points in the example must be clearly understood:
 
-- ServerBootstrap.bind tạo listening channel. Server channel nhận kết nối; mỗi client được Netty biểu diễn bằng một child channel có pipeline riêng.
-- SO_BACKLOG là gợi ý kích thước hàng đợi kết nối chờ ở tầng hệ điều hành; giá trị hiệu lực còn phụ thuộc giới hạn của hệ điều hành.
-- TCP_NODELAY tắt Nagle cho child channel, có thể giảm độ trễ với thông điệp nhỏ nhưng tăng số packet. Hãy đo theo workload.
-- SO_KEEPALIVE bật TCP keepalive ở hệ điều hành. Nó không thay thế heartbeat ở tầng giao thức hoặc timeout nghiệp vụ.
-- WRITE_BUFFER_WATER_MARK đặt ngưỡng báo trạng thái writable cho outbound buffer. Nó không tự giới hạn mọi hàng đợi do ứng dụng tạo.
-- start gọi sync để chỉ trả về sau khi bind thành công. Đây là thao tác chờ có chủ ý trên thread khởi động ứng dụng, không được gọi từ EventLoop.
-- close chờ giải phóng tài nguyên nên cũng phải được gọi từ thread quản lý vòng đời, không gọi bên trong handler hoặc EventLoop.
+- `ServerBootstrap.bind` creates the listening channel. The server channel accepts connections; each client is represented by Netty as a child channel with its own pipeline.
+- `SO_BACKLOG` is a hint for the OS pending-connection queue size; effective values depend on OS limits.
+- `TCP_NODELAY` disables Nagle's algorithm on child channels, which can reduce latency for small messages while increasing packet count. Measure against your workload.
+- `SO_KEEPALIVE` enables OS-level TCP keepalive. It does not replace protocol-level heartbeats or business timeouts.
+- `WRITE_BUFFER_WATER_MARK` sets thresholds for the writable state of the outbound buffer. It does not automatically bound all application-created queues.
+- `start` calls `sync` to return only after bind succeeds. This is an intentional wait on the application startup thread, never to be called from an EventLoop.
+- `close` waits for resource cleanup and must also be called from a lifecycle management thread, never inside a handler or EventLoop.
 
-Phương thức port hữu ích khi bind cổng 0 trong kiểm thử. Trong môi trường thật, cổng thường đến từ cấu hình. Nếu bind thất bại, chẳng hạn cổng đã được tiến trình khác sử dụng hoặc địa chỉ bind không tồn tại, start ném lỗi và giải phóng các event loop đã tạo. Ứng dụng phải coi lỗi bind là lỗi khởi động nếu TCP listener là thành phần bắt buộc.
+The `port` method is handy when binding port `0` in tests. In production, ports usually come from configuration. If bind fails—for instance, the port is already taken or the bind address does not exist—`start` throws an exception and shuts down the created event loops. Applications must treat bind failure as a startup failure if the TCP listener is mandatory.
 
-## 7. Gắn server vào vòng đời ứng dụng
+## 7. Integrating the Server into the Application Lifecycle
 
-Trong chương trình Java độc lập, đối tượng quản lý có thể được tạo lúc khởi động và đóng bằng shutdown hook:
+In a standalone Java program, the manager object can be created at startup and closed via a shutdown hook:
 
 ~~~java
 import java.net.InetSocketAddress;
@@ -347,21 +347,21 @@ public final class Application {
 }
 ~~~
 
-Địa chỉ 0.0.0.0 cho phép bind trên mọi interface IPv4 của máy. Chỉ dùng khi đó là chủ đích triển khai; nếu listener chỉ dành cho tiến trình cục bộ hoặc một interface riêng, hãy bind địa chỉ cụ thể. Trong container, cần cấu hình địa chỉ bind và publish cổng phù hợp với mạng của nền tảng.
+Binding `0.0.0.0` listens on all IPv4 interfaces on the host. Use it only when that is the deployment intent; if the listener is meant only for local processes or a specific interface, bind a specific address. In containers, configure the bind address and published ports to match the platform's networking.
 
-Trong ứng dụng Spring, một bean triển khai SmartLifecycle là một điểm tích hợp phù hợp. start đọc cấu hình, gọi server.start và chỉ đánh dấu running sau khi bind thành công. stop đóng server và chỉ gọi callback sau khi quá trình đóng đã hoàn tất. Chọn phase sao cho TCP server dừng trước các dịch vụ mà handler cần dùng trong giai đoạn drain. Nếu dùng @PreDestroy hoặc destroyMethod, bảo đảm đối tượng chỉ có một chủ sở hữu vòng đời và thao tác đóng có tính idempotent.
+In a Spring application, a bean implementing `SmartLifecycle` is a suitable integration point. `start` reads configuration, calls `server.start`, and marks running only after bind succeeds. `stop` closes the server and invokes the completion callback only after closing finishes. Choose a `phase` so the TCP server stops before services that handlers still need during draining. If using `@PreDestroy` or `destroyMethod`, ensure the object has a single lifecycle owner and closing is idempotent.
 
-Không khởi động Netty bằng một static initializer. Cách đó làm cho thứ tự khởi tạo khó kiểm soát, khó đưa cấu hình và dependency vào, và có thể tạo thread trước khi application context sẵn sàng. Cũng không tạo một EventLoopGroup mới cho mỗi kết nối; group được chia sẻ giữa nhiều channel và tồn tại trong suốt vòng đời server.
+Never start Netty inside a static initializer. That makes initialization order hard to control, makes injecting configuration and dependencies awkward, and can spawn threads before the application context is ready. Likewise, never create a new `EventLoopGroup` per connection; groups are shared across many channels and live for the server's lifetime.
 
-Trạng thái readiness chỉ nên chuyển sang sẵn sàng sau khi bind thành công và các dependency bắt buộc đã sẵn sàng. Khi dừng, chuyển readiness sang không sẵn sàng trước khi đóng listener để bộ điều phối có thời gian ngừng gửi traffic mới.
+Readiness should transition to ready only after bind succeeds and required dependencies are ready. During shutdown, transition readiness to not-ready before closing the listener so orchestrators have time to stop sending new traffic.
 
-## 8. Đưa dịch vụ nghiệp vụ vào handler
+## 8. Bringing Business Services into Handlers
 
-Handler nên làm công việc giao thức ngắn gọn: xác thực cấu trúc thông điệp, kiểm tra giới hạn, chuyển đổi dữ liệu, gọi dịch vụ và gửi phản hồi. Có thể truyền dịch vụ vào constructor của handler từ ChannelInitializer. Nếu service là singleton được dùng bởi nhiều EventLoop, nó phải hỗ trợ truy cập đồng thời hoặc tự quản lý đồng bộ.
+Handlers should keep protocol work concise: validate message structure, check limits, convert data, call services, and send responses. Services can be passed into handler constructors from `ChannelInitializer`. If a service is a singleton accessed by multiple EventLoops, it must support concurrent access or manage synchronization itself.
 
-Một handler xử lý request đơn giản có thể gọi dịch vụ trực tiếp nếu thao tác thực sự ngắn, không chặn và có thời gian thực thi dự đoán được. Truy vấn JDBC, đọc file, gọi HTTP đồng bộ, chờ lock lâu hoặc tính toán CPU nặng không nên chạy trên EventLoop. Một EventLoop thường phục vụ nhiều channel; một thao tác chặn có thể làm tất cả channel trên loop đó chậm theo.
+A simple request handler can invoke a service directly if the operation is genuinely short, non-blocking, and has predictable execution time. JDBC queries, file reads, synchronous HTTP calls, long lock waits, or heavy CPU computations should not run on the EventLoop. One EventLoop typically serves many channels; a blocking operation can stall all channels on that loop.
 
-Ví dụ tạo executor với số thread và hàng đợi hữu hạn:
+Example creating an executor with bounded threads and queue:
 
 ~~~java
 ThreadPoolExecutor businessExecutor = new ThreadPoolExecutor(
@@ -374,9 +374,9 @@ ThreadPoolExecutor businessExecutor = new ThreadPoolExecutor(
 );
 ~~~
 
-Đây chỉ là cấu hình minh họa. Kích thước pool và queue phải dựa trên thời gian xử lý, số kết nối, CPU, giới hạn dependency và mục tiêu latency. AbortPolicy làm cho tình trạng quá tải hiển thị thành RejectedExecutionException để handler có thể phản hồi có kiểm soát.
+This is an illustrative configuration only. Pool and queue sizes must be based on processing time, connection count, CPU, dependency limits, and latency targets. `AbortPolicy` surfaces overload as `RejectedExecutionException` so the handler can respond gracefully.
 
-Với công việc có khả năng chặn, chuyển sang executor có giới hạn:
+For potentially blocking work, offload to the bounded executor:
 
 ~~~java
 try {
@@ -395,7 +395,7 @@ try {
 }
 ~~~
 
-Hàm scheduleResponse đưa thao tác ghi về executor của channel:
+`scheduleResponse` dispatches the write back onto the channel's executor:
 
 ~~~java
 private static void scheduleResponse(
@@ -413,17 +413,17 @@ private static void scheduleResponse(
 }
 ~~~
 
-Đây là phần minh họa cho luồng xử lý, không phải một executor hoàn chỉnh. Trong ứng dụng thật, businessExecutor nên có số thread và hàng đợi hữu hạn, chính sách từ chối rõ ràng, tên thread dễ nhận biết và cơ chế shutdown. Khi executor từ chối tác vụ, handler cần phản hồi quá tải hoặc đóng kết nối theo hợp đồng giao thức. Không dùng hàng đợi không giới hạn để che giấu việc tốc độ request lớn hơn năng lực xử lý.
+This illustrates the execution flow rather than a complete executor implementation. In production, `businessExecutor` should have bounded threads and queue, a clear rejection policy, recognizable thread names, and a shutdown mechanism. When the executor rejects a task, the handler should reply with an overload error or close the connection per protocol contract. Never use an unbounded queue to mask request arrival rates exceeding processing capacity.
 
-Các đoạn mã executor cần những import java.util.concurrent tương ứng, gồm ArrayBlockingQueue, RejectedExecutionException, ThreadPoolExecutor và TimeUnit.
+The executor snippets require corresponding `java.util.concurrent` imports, including `ArrayBlockingQueue`, `RejectedExecutionException`, `ThreadPoolExecutor`, and `TimeUnit`.
 
-Nếu công việc có thể hoàn tất sau khi client đã đóng kết nối, kiểm tra channel còn active trước khi ghi. Nếu nghiệp vụ có side effect, việc client ngắt kết nối không có nghĩa side effect đã được hủy; cần deadline, idempotency key hoặc cơ chế hủy được thiết kế ở tầng nghiệp vụ.
+If work may finish after the client has closed the connection, check whether the channel is still active before writing. If the operation has side effects, a client disconnect does not automatically cancel those side effects; deadlines, idempotency keys, or cancellation mechanisms must be designed at the business layer.
 
-Offload nhiều request của cùng một kết nối sang pool chung có thể làm phản hồi về sai thứ tự vì tác vụ hoàn tất không theo thứ tự nhận. Nếu giao thức yêu cầu thứ tự, hãy xử lý tuần tự theo channel, dùng sequence number và bộ sắp xếp kết quả, hoặc yêu cầu client ghép request/response bằng correlation ID. Không giả định EventLoop tự khôi phục thứ tự sau khi công việc đã được phân tán sang nhiều thread.
+Offloading multiple requests from the same connection onto a shared pool can return responses out of order because tasks finish out of arrival order. If the protocol requires ordering, process sequentially per channel, use sequence numbers with reordering, or require clients to match requests/responses using correlation IDs. Never assume the EventLoop automatically restores order after work is scattered across multiple threads.
 
-## 9. Backpressure và giới hạn tài nguyên
+## 9. Backpressure and Resource Limits
 
-Khi client đọc chậm hoặc server tạo phản hồi nhanh hơn tốc độ mạng, outbound buffer tăng. Netty dùng write buffer watermark để thay đổi trạng thái Channel.isWritable. Handler có thể lắng nghe channelWritabilityChanged và giảm việc tạo dữ liệu mới khi channel không còn writable.
+When a client reads slowly or the server produces responses faster than the network rate, the outbound buffer grows. Netty uses write buffer watermarks to toggle `Channel.isWritable`. Handlers can listen to `channelWritabilityChanged` and throttle new data generation when the channel becomes non-writable.
 
 ~~~java
 @Override
@@ -437,21 +437,21 @@ public void channelWritabilityChanged(ChannelHandlerContext context) {
 }
 ~~~
 
-readGate trong ví dụ đại diện cho bộ điều phối trạng thái đọc của ứng dụng. Nó cần hợp nhất nhiều lý do tạm dừng, chẳng hạn outbound backlog, business executor đầy, đang drain hoặc dependency chưa sẵn sàng. Chỉ bật lại AUTO_READ khi tất cả lý do tạm dừng đã được gỡ. Nếu mỗi handler tự gọi setAutoRead(true) mà không biết trạng thái của handler khác, một lý do tạm dừng có thể bị xóa nhầm.
+`readGate` in the example represents the application's read-state coordinator. It needs to aggregate multiple pause reasons, such as outbound backlog, full business executor, draining state, or unavailable dependencies. Only re-enable `AUTO_READ` when every pause reason has cleared. If individual handlers call `setAutoRead(true)` unaware of other handlers' state, one pause reason can accidentally clear another.
 
-WRITE_BUFFER_WATER_MARK điều khiển tín hiệu dựa trên dữ liệu outbound đang chờ ghi. Nó không tự giới hạn hàng đợi businessExecutor, danh sách response đang chờ trong ứng dụng hoặc lượng dữ liệu client có thể gửi vào. Cần giới hạn từng lớp:
+`WRITE_BUFFER_WATER_MARK` governs signals based on pending outbound write data. It does not automatically limit `businessExecutor` queues, pending application response lists, or inbound data clients can send. Limits are needed at every layer:
 
-- Kích thước frame và tổng byte được phép tích lũy cho một kết nối.
-- Số request đang xử lý đồng thời trên mỗi kết nối và trên toàn server.
-- Số tác vụ và dung lượng hàng đợi của executor nghiệp vụ.
-- Số phản hồi hoặc byte outbound đang chờ ghi.
-- Thời gian xử lý, thời gian chờ và thời gian giữ kết nối.
+- Frame size and total bytes allowed to accumulate per connection.
+- Concurrent in-flight requests per connection and across the whole server.
+- Task count and queue capacity of the business executor.
+- Pending outbound responses or bytes.
+- Processing duration, wait timeouts, and connection lifetimes.
 
-Khi áp lực tăng, ứng dụng có thể tạm dừng đọc bằng AUTO_READ, chỉ gọi read theo nhu cầu, giới hạn số request đang bay, từ chối request mới hoặc đóng kết nối vi phạm giới hạn. Lựa chọn phải phù hợp với giao thức. Không chỉ tăng kích thước heap hoặc hàng đợi: việc đó có thể biến quá tải ngắn thành lỗi bộ nhớ kéo dài.
+Under rising pressure, the application can pause reading via `AUTO_READ`, call `read` only on demand, cap in-flight requests, reject new requests, or close connections violating limits. Choices must fit the protocol. Never simply grow heap or queue limits: doing so turns brief overload spikes into prolonged out-of-memory failures.
 
-## 10. Thêm TLS vào server TCP
+## 10. Adding TLS to the TCP Server
 
-Nếu dữ liệu đi qua mạng không tin cậy, cân nhắc TLS để bảo vệ tính bí mật, toàn vẹn và xác thực peer. Netty cung cấp SslContext và SslHandler. Tạo SslContext khi cấu hình server được nạp, sau đó tạo SslHandler riêng cho từng channel vì mỗi kết nối cần trạng thái handshake riêng.
+When data traverses untrusted networks, consider TLS to protect confidentiality, integrity, and peer authentication. Netty provides `SslContext` and `SslHandler`. Build `SslContext` when server configuration loads, then create a separate `SslHandler` for each channel because each connection maintains its own handshake state.
 
 ~~~java
 import io.netty.handler.ssl.SslContext;
@@ -478,15 +478,15 @@ channel.pipeline()
     .addLast("requestHandler", new RequestHandler());
 ~~~
 
-TLS handler đứng trước decoder trong thứ tự pipeline để dữ liệu inbound được giải mã trước khi xử lý framing. Với outbound, dữ liệu đi ngược pipeline và được TLS mã hóa trước khi ghi ra socket. Cấu hình handshake timeout, phiên bản TLS, cipher suite, xác thực client nếu cần và chính sách chứng thư. Không tạo SSL engine dùng chung giữa các kết nối, không ghi private key hoặc secret vào log, và không tắt xác thực chứng thư chỉ để làm cho kiểm thử chạy qua.
+The TLS handler sits before decoders in pipeline order so inbound bytes are decrypted before framing. Outbound, data flows backward through the pipeline and is encrypted by TLS before hitting the socket. Configure handshake timeouts, TLS versions, cipher suites, client authentication if needed, and certificate policies. Never share a single SSL engine across connections, never log private keys or secrets, and never disable certificate verification just to make tests pass.
 
-TLS handshake là một phần của vòng đời kết nối. Có thể cần giới hạn số handshake đồng thời, timeout và tốc độ tạo kết nối để giảm nguy cơ cạn tài nguyên. Khi xoay vòng chứng thư, cần chiến lược tạo context mới và cho các kết nối cũ kết thúc theo chính sách; không giả định một kết nối đã mở tự động dùng chứng thư mới.
+TLS handshake is part of the connection lifecycle. You may need to limit concurrent handshakes, handshake timeouts, and connection rates to reduce resource exhaustion risks. When rotating certificates, have a strategy to build a new context and let existing connections terminate per policy; do not assume already-open connections automatically pick up new certificates.
 
-## 11. Quản lý kết nối và graceful shutdown
+## 11. Connection Management and Graceful Shutdown
 
-Đóng listening channel ngăn server nhận kết nối mới nhưng không tự đóng các child channel đã được chấp nhận. Nếu ứng dụng cần shutdown có kiểm soát, hãy theo dõi child channel, đánh dấu hệ thống đang drain và chờ các request đang xử lý trong một khoảng thời gian hữu hạn.
+Closing the listening channel stops the server from accepting new connections, but does not automatically close already-accepted child channels. If the application requires controlled shutdown, track child channels, mark the system as draining, and wait for in-flight requests within a finite grace window.
 
-Có thể dùng ChannelGroup để quản lý tập hợp child channel:
+`ChannelGroup` can manage the set of child channels:
 
 ~~~java
 import io.netty.channel.group.ChannelGroup;
@@ -496,27 +496,27 @@ import io.netty.util.concurrent.GlobalEventExecutor;
 private final ChannelGroup childChannels =
     new DefaultChannelGroup(GlobalEventExecutor.INSTANCE);
 
-// Trong initChannel:
+// Inside initChannel:
 childChannels.add(channel);
 ~~~
 
-Một trình tự shutdown thực tế:
+A realistic shutdown sequence:
 
-1. Chuyển readiness sang không sẵn sàng để bộ điều phối ngừng gửi kết nối mới.
-2. Đánh dấu tầng nghiệp vụ đang drain; từ chối request mới hoặc trả mã busy theo giao thức.
-3. Đóng server channel để ngừng accept kết nối mới.
-4. Chờ số request đang xử lý giảm về 0 trong thời hạn đã cấu hình.
-5. Đóng các child channel còn lại khi hết thời hạn; gửi thông điệp đóng theo giao thức nếu giao thức hỗ trợ.
-6. Dừng business executor sau khi các tác vụ được xử lý hoặc hủy theo chính sách.
-7. Gọi shutdownGracefully trên boss và worker EventLoopGroup, rồi chờ hoàn tất từ thread quản lý vòng đời.
+1. Transition readiness to not-ready so orchestrators stop sending new connections.
+2. Mark the business layer as draining; reject new requests or return a busy code per protocol.
+3. Close the server channel to stop accepting new connections.
+4. Wait for in-flight request count to drop to 0 within the configured deadline.
+5. Close remaining child channels when the deadline expires; send a protocol close message if supported.
+6. Stop the business executor once tasks complete or are canceled per policy.
+7. Call `shutdownGracefully` on boss and worker `EventLoopGroup` instances, and wait for completion on a lifecycle management thread.
 
-ChannelGroup giúp tìm và đóng các kết nối còn lại, nhưng bản thân nó không biết request nào đang chạy hoặc khi nào nghiệp vụ đã drain xong. Muốn chờ đúng, ứng dụng phải theo dõi số request đang xử lý hoặc trạng thái tác vụ theo channel. Cần đặt deadline tổng thể để một client không hợp tác không thể giữ tiến trình sống vô hạn.
+`ChannelGroup` helps find and close remaining connections, but by itself does not know which requests are running or when business work has finished draining. To wait accurately, the application must track active request counts or per-channel task state. Set an overall deadline so an uncooperative client cannot keep the process alive indefinitely.
 
-Đóng tài nguyên theo đúng thứ tự rất quan trọng. Nếu dừng business executor trước khi channel đã ngừng nhận request, handler có thể liên tục bị từ chối. Nếu dừng EventLoopGroup quá sớm, callback hoàn tất nghiệp vụ có thể không còn event loop để gửi phản hồi. Tất cả thao tác chờ phải diễn ra ngoài EventLoop.
+Closing resources in the right order is crucial. Stopping the business executor before channels stop accepting requests causes handlers to fail with rejections continuously. Stopping `EventLoopGroup` too early leaves completion callbacks with no event loop to send responses. All waiting operations must happen off the EventLoop.
 
-## 12. Kiểm thử pipeline bằng EmbeddedChannel
+## 12. Testing the Pipeline with `EmbeddedChannel`
 
-EmbeddedChannel cho phép chạy handler và codec trong bộ nhớ, không cần mở cổng TCP. Nó phù hợp để kiểm tra framing, thứ tự pipeline, chuyển đổi dữ liệu, phản hồi và xử lý lỗi. Ví dụ dưới đây dùng cùng pipeline với server:
+`EmbeddedChannel` runs handlers and codecs in memory without opening TCP ports. It fits verifying framing, pipeline order, data conversion, responses, and error handling. The example below uses the same pipeline as the server:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -574,13 +574,13 @@ class RequestPipelineTest {
 }
 ~~~
 
-RequestHandler trong test phải là cùng handler logic với production hoặc một handler được inject qua factory dùng chung. Tránh sao chép một phiên bản đơn giản khác vào test vì test khi đó có thể xanh trong khi pipeline thật sai.
+`RequestHandler` in tests must be the same handler logic as production or injected via a shared factory. Avoid duplicating a simplified version into tests, which can pass while the real pipeline fails.
 
-Đặt test cùng package với NettyTcpServer để có thể truy cập RequestHandler package-private trong ví dụ; trong dự án lớn, có thể chuyển handler thành class riêng và inject qua factory.
+Place the test in the same package as `NettyTcpServer` to access the package-private `RequestHandler` in this example; in larger projects, extract the handler into its own class and inject it via a factory.
 
-Mở rộng test bằng cách chia header và body thành nhiều lần writeInbound để xác nhận decoder xử lý được frame bị phân mảnh. Gửi hai frame liên tiếp trong một lần ghi để xác nhận decoder tách được nhiều thông điệp. Thử length âm nếu giao thức biểu diễn signed length, length vượt giới hạn, frame rỗng, UTF-8 sai định dạng, kết nối đóng giữa frame và exception trong handler. Với ByteBuf, luôn xác định rõ bên nào sở hữu buffer và bên nào phải release.
+Expand tests by splitting headers and bodies across multiple `writeInbound` calls to verify fragmented frame handling. Send two consecutive frames in one write to verify the decoder separates multiple messages. Test negative lengths if your protocol uses signed lengths, oversized lengths, empty frames, invalid UTF-8, mid-frame disconnects, and handler exceptions. For `ByteBuf`, always verify who owns each buffer and who releases it.
 
-EmbeddedChannel không kiểm tra việc bind cổng, TCP handshake, kernel buffer, firewall, TLS certificate thật hoặc hành vi khi client ngắt kết nối ở cấp socket. Cần thêm integration test dùng cổng 0 trên loopback:
+`EmbeddedChannel` does not test port binding, TCP handshakes, kernel buffers, firewalls, real TLS certificates, or socket-level client disconnects. Add integration tests using port `0` on loopback:
 
 ~~~java
 import java.io.DataInputStream;
@@ -605,107 +605,107 @@ try (Socket socket = new Socket("127.0.0.1", server.port())) {
 
     int responseLength = input.readInt();
     byte[] response = input.readNBytes(responseLength);
-    // Xác nhận response bằng OK hello.
+    // Verify response equals OK hello.
 } finally {
     server.close();
 }
 ~~~
 
-Trong bộ test thực tế, dùng timeout đọc socket để test không treo vô hạn; bảo đảm server được đóng trong finally hoặc try-with-resources. Bổ sung test bind thất bại khi cổng đã được chiếm, server không nhận kết nối sau khi stop và child channel được đóng trong thời hạn shutdown.
+In real test suites, set socket read timeouts so tests cannot hang indefinitely; ensure the server closes inside `finally` or `try-with-resources`. Add tests for bind failure when the port is already occupied, server refusing connections after stop, and child channels closing within the shutdown deadline.
 
-## 13. Quan sát và vận hành trong môi trường thật
+## 13. Observability and Production Operations
 
-Một TCP listener có thể bind thành công nhưng vẫn không phục vụ được traffic nếu pipeline lỗi, executor đầy hoặc dependency nghiệp vụ không đáp ứng. Vì vậy, readiness nên phản ánh khả năng nhận request, không chỉ sự tồn tại của JVM.
+A TCP listener may bind successfully yet still fail to serve traffic if the pipeline is broken, the executor is full, or business dependencies are unresponsive. Readiness should therefore reflect the ability to accept requests, not merely JVM existence.
 
-Những chỉ số nên theo dõi gồm:
+Metrics to track include:
 
-- Trạng thái bind, địa chỉ và cổng đang lắng nghe.
-- Số kết nối đang hoạt động, số kết nối mới, số lần đóng và lý do đóng.
-- Số frame hợp lệ, frame quá lớn, thông điệp sai định dạng và lỗi giải mã.
-- Thời gian xử lý nghiệp vụ, thời gian chờ executor, số tác vụ bị từ chối và độ dài hàng đợi.
-- Số lần channel chuyển sang không writable, pending outbound bytes và thời gian duy trì trạng thái đó.
-- Số TLS handshake thành công/thất bại, timeout và lỗi xác thực chứng thư.
-- Độ trễ EventLoop, CPU, heap, direct memory và số buffer bị rò rỉ nếu bật leak detection trong môi trường phù hợp.
+- Bind status, bound address, and listening port.
+- Active connections, new connections, close counts, and close reasons.
+- Valid frames, oversized frames, malformed messages, and decode errors.
+- Business processing latency, executor queue wait time, rejected task counts, and queue depth.
+- Transitions to non-writable state, pending outbound bytes, and duration spent non-writable.
+- TLS handshake successes/failures, timeouts, and certificate validation errors.
+- EventLoop lag, CPU, heap, direct memory, and leaked buffers when leak detection is enabled in appropriate environments.
 
-Log nên có connection ID, loại sự kiện, mã lỗi và thời điểm; tránh ghi toàn bộ payload nếu có thể chứa thông tin xác thực hoặc dữ liệu cá nhân. Khi chẩn đoán một request chậm, phân biệt thời gian chờ trên EventLoop, thời gian chờ business executor, thời gian gọi dependency và thời gian ghi mạng. Một con số latency tổng không đủ để xác định điểm nghẽn.
+Logs should include connection ID, event type, error code, and timestamp; avoid logging full payloads when they may contain credentials or personal data. When diagnosing a slow request, separate EventLoop wait time, business executor wait time, dependency call duration, and network write time. A single total latency figure is insufficient to pinpoint bottlenecks.
 
-Trong container hoặc nền tảng điều phối, cấu hình cổng TCP riêng, network policy và health check tương ứng. Readiness phải chuyển trạng thái khi server bind thành công và khi bắt đầu drain. Liveness không nên thất bại chỉ vì một dependency tạm thời chậm nếu việc restart toàn tiến trình sẽ làm tình hình xấu hơn.
+In containers or orchestrators, configure dedicated TCP ports, network policies, and matching health checks. Readiness must flip when the server binds successfully and when draining starts. Liveness should not fail merely because a transient dependency slows down if restarting the whole process would make matters worse.
 
-## 14. Những lỗi tích hợp thường gặp
+## 14. Common Integration Mistakes
 
-| Biểu hiện | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Server khởi động nhưng client không kết nối được | Bind sai interface, cổng chưa được publish hoặc firewall chặn | Kiểm tra địa chỉ local, port mapping, route và network policy |
-| Request bị ghép hoặc tách sai | Giả định một lần đọc tương ứng một thông điệp | Thêm frame decoder với giới hạn rõ ràng |
-| Client gửi length rất lớn làm tăng bộ nhớ | Decoder không giới hạn frame hoặc ứng dụng tích lũy dữ liệu không giới hạn | Đặt max frame length và timeout đọc |
-| Nhiều kết nối cùng chậm khi một request nặng | Handler chặn EventLoop | Offload sang executor hữu hạn và đo EventLoop lag |
-| Bộ nhớ tăng khi client đọc chậm | Ghi outbound không kiểm soát hoặc hàng đợi ứng dụng không giới hạn | Theo dõi isWritable, watermark và giới hạn số byte chờ |
-| Phản hồi về sai thứ tự | Nhiều request cùng channel được offload chạy song song | Tuần tự hóa theo channel hoặc dùng correlation ID |
-| Ứng dụng không thoát sau khi đóng context | EventLoopGroup hoặc executor chưa shutdown | Xác định đúng chủ sở hữu và đóng mọi tài nguyên trong lifecycle |
-| Lỗi encoder hoặc dữ liệu thiếu header | Sai thứ tự pipeline hoặc dùng sai write context | Kiểm tra chiều inbound/outbound bằng EmbeddedChannel |
-| Rò rỉ direct memory | ByteBuf không được release hoặc retain không cân bằng | Kiểm tra quyền sở hữu buffer, dùng leak detection khi điều tra |
-| Shutdown làm mất request đang xử lý | Đóng child channel hoặc executor quá sớm | Drain có deadline, sau đó mới đóng kết nối và executor |
+| Server starts but clients cannot connect | Bound to wrong interface, port not published, or firewall blocking | Check local address, port mappings, routes, and network policies |
+| Requests merged or split improperly | Assuming one read equals one message | Add a frame decoder with explicit limits |
+| Client sending huge length spikes memory | Decoder lacks frame limit or app buffers unbounded data | Set max frame length and read timeouts |
+| Multiple connections slow down on one heavy request | Handler blocks the EventLoop | Offload to a bounded executor and measure EventLoop lag |
+| Memory grows when clients read slowly | Unthrottled outbound writes or unbounded application queues | Monitor `isWritable`, watermarks, and bound pending bytes |
+| Responses arrive out of order | Multiple requests on one channel offloaded concurrently | Serialize per channel or use correlation IDs |
+| App fails to exit after closing context | `EventLoopGroup` or executor not shut down | Identify clear owners and close all resources in lifecycle |
+| Encoder failure or missing headers | Wrong pipeline order or wrong write context | Verify inbound/outbound flow with `EmbeddedChannel` |
+| Direct memory leaks | `ByteBuf` not released or unbalanced retain | Audit buffer ownership; use leak detection when investigating |
+| Shutdown drops in-flight requests | Closing child channels or executor too early | Drain with a deadline before closing connections and executors |
 
-Một số ngoại lệ như ClosedChannelException có thể xuất hiện do client đóng kết nối đồng thời với lúc server gửi phản hồi. Không phải mọi lỗi ghi đều là lỗi hệ thống; cần phân loại theo trạng thái channel và giao thức. Ngược lại, không được nuốt mọi exception rồi tiếp tục giữ kết nối ở trạng thái không xác định.
+Exceptions such as `ClosedChannelException` can occur when a client disconnects concurrently with the server sending a response. Not every write failure is a system outage; classify errors by channel state and protocol. Conversely, never swallow all exceptions and keep a connection alive in an undefined state.
 
-## 15. Checklist trước khi đưa vào production
+## 15. Production Readiness Checklist
 
-- [ ] Cổng, bind address, backlog, worker count và giới hạn frame đến từ cấu hình có kiểm soát.
-- [ ] Giao thức quy định rõ framing, byte order, charset, message type, timeout và mã lỗi.
-- [ ] Decoder giới hạn kích thước và handler kiểm tra dữ liệu trước khi gọi nghiệp vụ.
-- [ ] Handler theo kết nối không bị chia sẻ ngoài ý muốn; shared service an toàn khi gọi đồng thời.
-- [ ] Công việc chặn được offload sang executor có giới hạn và chính sách từ chối.
-- [ ] Không có thao tác chờ Future, I/O đồng bộ hoặc lock dài trên EventLoop.
-- [ ] Hàng đợi inbound, outbound và business đều có giới hạn; backpressure có đường resume rõ ràng.
-- [ ] TLS, xác thực peer và quản lý certificate phù hợp với môi trường triển khai.
-- [ ] Readiness chỉ bật sau bind; shutdown ngừng accept, drain có deadline và đóng child channel.
-- [ ] EmbeddedChannel test framing và pipeline; integration test xác nhận socket, bind và shutdown.
-- [ ] Metrics phân biệt EventLoop, executor, dependency và network; log không làm lộ payload nhạy cảm.
+- [ ] Port, bind address, backlog, worker count, and frame limits come from validated configuration.
+- [ ] Protocol explicitly specifies framing, byte order, charset, message types, timeouts, and error codes.
+- [ ] Decoder caps size and handlers validate data before invoking business logic.
+- [ ] Per-connection handlers are never inadvertently shared; shared services are concurrency-safe.
+- [ ] Blocking work is offloaded to a bounded executor with a rejection policy.
+- [ ] No blocking `Future` waits, synchronous I/O, or long locks run on the EventLoop.
+- [ ] Inbound, outbound, and business queues are bounded; backpressure has a clear resume path.
+- [ ] TLS, peer authentication, and certificate management match the deployment environment.
+- [ ] Readiness enables only after bind; shutdown stops accepting, drains with a deadline, and closes child channels.
+- [ ] `EmbeddedChannel` tests framing and pipeline; integration tests verify sockets, bind, and shutdown.
+- [ ] Metrics distinguish EventLoop, executor, dependency, and network time; logs do not leak sensitive payloads.
 
-## 16. Bài tập thực hành
+## 16. Hands-on Exercises
 
-1. Thêm một trường message type vào body và tách handler theo loại thông điệp. Giữ nguyên framing bên ngoài.
-2. Thay StringDecoder bằng decoder riêng trả về một message object bất biến. Kiểm tra trường bắt buộc và giới hạn từng trường.
-3. Chuyển lời gọi nghiệp vụ sang ThreadPoolExecutor có hàng đợi hữu hạn. Khi đầy, trả mã busy và đo số lần từ chối.
-4. Viết read gate có nhiều pause reason để kết hợp outbound watermark với trạng thái quá tải của business executor.
-5. Bật TLS, thêm handshake timeout và viết integration test bằng chứng thư thử nghiệm.
-6. Theo dõi child channel và request đang chạy; mô phỏng shutdown trong khi một request chậm để xác nhận drain có giới hạn thời gian.
-7. Viết test gửi một frame thành nhiều mảnh và nhiều frame trong một lần ghi; xác minh nội dung phản hồi và không rò rỉ ByteBuf.
+1. Add a message type field to the body and dispatch handlers by message type while keeping outer framing unchanged.
+2. Replace `StringDecoder` with a custom decoder returning an immutable message object. Validate required fields and per-field limits.
+3. Offload business calls to a `ThreadPoolExecutor` with a bounded queue. When full, return a busy code and measure rejection counts.
+4. Implement a read gate supporting multiple pause reasons combining outbound watermarks with business executor overload state.
+5. Enable TLS, add a handshake timeout, and write an integration test using test certificates.
+6. Track child channels and in-flight requests; simulate shutdown during a slow request to verify bounded draining.
+7. Write tests sending one frame split into multiple chunks and multiple frames in one write; verify responses and zero `ByteBuf` leaks.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Vì sao không thể dùng mỗi lần channelRead làm một thông điệp?**
+**Why can't every `channelRead` be treated as one message?**
 
-Vì TCP chỉ cung cấp luồng byte. Ranh giới packet, lần đọc và thông điệp ứng dụng không nhất thiết trùng nhau. Cần framing ở pipeline trước khi gọi handler nghiệp vụ.
+Because TCP only provides a byte stream. Packet boundaries, read calls, and application messages do not necessarily align. Framing in the pipeline is required before invoking business handlers.
 
-**Vì sao server cần hai EventLoopGroup trong ServerBootstrap?**
+**Why does a server need two `EventLoopGroup` instances in `ServerBootstrap`?**
 
-Nhóm boss nhận kết nối mới và đăng ký child channel; nhóm worker xử lý I/O của các child channel. Tách vai trò giúp accept không bị lẫn với công việc I/O thường xuyên.
+The boss group accepts new connections and registers child channels; the worker group handles I/O for child channels. Separating roles keeps accept handling isolated from ongoing I/O work.
 
-**Vì sao không gọi truy vấn JDBC đồng bộ trong channelRead0?**
+**Why shouldn't synchronous JDBC queries run inside `channelRead0`?**
 
-Handler chạy trên EventLoop. Một truy vấn chậm có thể chặn xử lý của nhiều channel được gán cho cùng loop. Hãy offload sang executor hữu hạn và đưa kết quả về đúng channel.
+Handlers run on an EventLoop. A slow query can block processing for all channels assigned to that loop. Offload to a bounded executor and dispatch results back to the right channel.
 
-**Đóng server channel có đóng mọi client channel không?**
+**Does closing the server channel close every client channel?**
 
-Không. Server channel là listener nhận kết nối; các child channel đã accept có vòng đời riêng. Muốn drain và đóng chúng cần theo dõi child channel, chẳng hạn bằng ChannelGroup.
+No. The server channel is the accepting listener; accepted child channels have their own lifecycles. Draining and closing them requires tracking child channels, such as with `ChannelGroup`.
 
-**WRITE_BUFFER_WATER_MARK có giới hạn toàn bộ bộ nhớ của ứng dụng không?**
+**Does `WRITE_BUFFER_WATER_MARK` bound total application memory?**
 
-Không. Nó điều khiển ngưỡng writable dựa trên outbound buffer của channel. Hàng đợi executor, dữ liệu đang xử lý và buffer do ứng dụng giữ vẫn cần giới hạn riêng.
+No. It controls writability thresholds based on the channel's outbound buffer. Executor queues, in-flight data, and application-held buffers still need separate bounds.
 
-**EmbeddedChannel có thay thế được kiểm thử TCP thật không?**
+**Can `EmbeddedChannel` replace real TCP testing?**
 
-Không. Nó kiểm tra codec và handler trong bộ nhớ. Bind, socket handshake, TLS thực, network policy, timeout và hành vi khi peer ngắt kết nối cần integration test phù hợp.
+No. It tests codecs and handlers in memory. Binding, socket handshakes, real TLS, network policies, timeouts, and peer-disconnect behaviors require proper integration tests.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [Netty 4.x User Guide](https://netty.io/wiki/user-guide-for-4.x.html) — mô hình bootstrap, channel, pipeline và ví dụ client/server.
-- [ServerBootstrap API](https://netty.io/4.1/api/io/netty/bootstrap/ServerBootstrap.html) — cấu hình server channel, child handler và bind.
-- [EventLoopGroup API](https://netty.io/4.1/api/io/netty/channel/EventLoopGroup.html) — quản lý nhóm event loop và shutdown.
-- [ChannelPipeline API](https://netty.io/4.1/api/io/netty/channel/ChannelPipeline.html) — thứ tự handler và chiều sự kiện.
-- [LengthFieldBasedFrameDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html) — tách frame dựa trên trường độ dài.
-- [SslHandler API](https://netty.io/4.1/api/io/netty/handler/ssl/SslHandler.html) — tích hợp TLS vào pipeline.
-- [EmbeddedChannel API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — kiểm thử channel và pipeline trong bộ nhớ.
+- [Netty 4.x User Guide](https://netty.io/wiki/user-guide-for-4.x.html) — bootstrap, channel, pipeline models, and client/server examples.
+- [ServerBootstrap API](https://netty.io/4.1/api/io/netty/bootstrap/ServerBootstrap.html) — server channel, child handler, and bind configuration.
+- [EventLoopGroup API](https://netty.io/4.1/api/io/netty/channel/EventLoopGroup.html) — managing event loop groups and shutdown.
+- [ChannelPipeline API](https://netty.io/4.1/api/io/netty/channel/ChannelPipeline.html) — handler ordering and event flow directions.
+- [LengthFieldBasedFrameDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html) — splitting frames based on a length field.
+- [SslHandler API](https://netty.io/4.1/api/io/netty/handler/ssl/SslHandler.html) — integrating TLS into the pipeline.
+- [EmbeddedChannel API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — testing channels and pipelines in memory.
 
-Khi nâng cấp Netty, cần đối chiếu API với đúng phiên bản dependency của ứng dụng và chạy lại cả unit test lẫn integration test trên transport được triển khai. Việc compile thành công chưa chứng minh cấu hình socket, TLS, backpressure hoặc shutdown phù hợp với tải production.
+When upgrading Netty, verify APIs against your exact dependency version and re-run both unit and integration tests on the deployed transport. Compiling cleanly does not prove socket settings, TLS, backpressure, or shutdown behave properly under production load.

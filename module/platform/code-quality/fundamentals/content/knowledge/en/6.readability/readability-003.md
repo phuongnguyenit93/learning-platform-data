@@ -1,89 +1,89 @@
-# Từ vựng nhất quán giữa mã, dữ liệu và nghiệp vụ
+# Consistent Vocabulary Across Code, Data, and Domain
 
-Một lập trình viên đọc biến `total` trong dịch vụ tính tiền và cho rằng đó là **tổng tiền hàng**. Người viết API lại hiểu `total` là **số tiền khách phải thanh toán**. Trong cơ sở dữ liệu, cột `order_total` lưu số tiền **sau giảm giá**, còn giao diện hiển thị nhãn “Tổng tiền”. Cả bốn cách gọi đều có vẻ hợp lý khi đứng riêng lẻ, nhưng khi phối hợp chúng có thể khiến người sửa tính sai phí, viết nhầm báo cáo hoặc áp dụng chính sách khuyến mãi lên sai số tiền.
+A developer reads the variable `total` in a billing service and assumes it is the **merchandise subtotal**. The API author treats `total` as the **amount the customer must pay**. In the database, the `order_total` column stores the **post-discount amount**, while the UI displays the label “Total”. Each of those four usages looks reasonable in isolation, yet when combined they can cause a maintainer to miscalculate fees, write inaccurate reports, or apply a promotion policy to the wrong amount.
 
-Trong chương **Khả năng đọc** của module **CODE_QUALITY_FUNDAMENTALS**, chất lượng tên gọi không dừng ở việc đọc được một dòng mã. Mục tiêu là để người đọc nhận ra **cùng một khái niệm nghiệp vụ** khi nó đi qua tài liệu, Java, API, cơ sở dữ liệu, thông báo lỗi và giao diện; đồng thời nhận ra **hai khái niệm khác nhau** dù chúng có hình thức gần giống nhau. Điều đó góp phần làm mã nguồn đáng tin cậy, dễ hiểu và dễ thay đổi.
+In the **Readability** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, naming quality does not stop at reading a single line of code. The goal is for readers to recognize **the same business concept** as it flows across documentation, Java, APIs, databases, error messages, and UI; and at the same time recognize **two different concepts** even when they look similar on the surface. That contributes to making source code reliable, easy to understand, and easy to change.
 
-## 1. Nhất quán về nghĩa, không chỉ nhất quán về cách viết
+## 1. Consistency of Meaning, Not Just Spelling
 
-**Từ vựng miền nghiệp vụ** (*domain vocabulary*) là tập hợp các khái niệm dùng để mô tả hoạt động của hệ thống: đơn hàng, thanh toán, khoản giảm giá, số tiền cần thu, hoàn tiền, giao hàng, v.v.
+**Domain vocabulary** is the set of concepts used to describe how a system operates: orders, payments, discounts, amount due, refunds, deliveries, and so on.
 
-Một thuật ngữ tốt cần trả lời được hai câu hỏi:
+A good term should answer two questions:
 
-1. **Nó đại diện cho điều gì?** Có định nghĩa đủ rõ để phân biệt với những khái niệm gần đó không?
-2. **Nó xuất hiện ở đâu?** Khi sang các lớp kỹ thuật khác nhau, cách gọi có còn giữ nguyên ý nghĩa không?
+1. **What does it represent?** Is there a definition clear enough to distinguish it from nearby concepts?
+2. **Where does it appear?** As it crosses different technical layers, does the naming preserve the exact same meaning?
 
-Nhất quán **không** có nghĩa là mọi nơi phải dùng cùng chuỗi ký tự. Tài liệu nghiệp vụ và giao diện có thể viết tiếng Việt “Số tiền phải thanh toán”, Java dùng `amountDueVnd`, JSON dùng `amountDueVnd`, SQL dùng `amount_due_vnd`. Chúng tương ứng với **một khái niệm** và tuân thủ quy ước đặt tên của từng lớp.
+Consistency does **not** mean every layer must use the exact same character string. Business documentation and the UI may write in Vietnamese “Số tiền phải thanh toán” (Amount due), Java uses `amountDueVnd`, JSON uses `amountDueVnd`, and SQL uses `amount_due_vnd`. They map to **one concept** and follow each layer's naming conventions.
 
-Ngược lại, hai trường đều tên `total` chưa chắc cùng nghĩa. Một trường có thể là tổng giá hàng trước khuyến mãi; trường kia là số tiền còn nợ sau khi khách đã thanh toán một phần. **Giống chữ không đồng nghĩa giống nghiệp vụ.**
+Conversely, two fields both named `total` do not necessarily mean the same thing. One field might be total merchandise price before discounts; the other might be the remaining balance owed after partial payment. **Same word does not imply same domain meaning.**
 
-| Mức độ | Câu hỏi | Kết quả mong muốn |
+| Level | Question | Desired outcome |
 | --- | --- | --- |
-| **Ngữ nghĩa** | Các tên đang nói về cùng một sự vật và cùng quy tắc tính? | Một định nghĩa chung cho một khái niệm |
-| **Phân biệt** | Hai khái niệm có khác nhau về thời điểm, phạm vi hoặc đơn vị? | Tên đủ chính xác để không dùng nhầm |
-| **Cú pháp** | Tên đã tuân thủ quy ước Java, JSON, SQL và UI? | Người đọc đoán được tên tương ứng ở từng lớp |
-| **Truy vết** | Có biết trường dữ liệu này sinh ra từ quy tắc nào? | Dễ đi từ yêu cầu đến mã và dữ liệu, rồi trở lại |
+| **Semantics** | Do the names refer to the same thing and the same calculation rule? | One shared definition per concept |
+| **Distinction** | Do two concepts differ in timing, scope, or unit? | Names precise enough to prevent misuse |
+| **Syntax** | Do names follow Java, JSON, SQL, and UI conventions? | Readers can predict corresponding names across layers |
+| **Traceability** | Can we tell which rule produced this data field? | Easy to trace from requirements to code and data, and back |
 
-## 2. Ví dụ xuyên suốt: một đơn hàng có giảm giá và thanh toán một phần
+## 2. Running Example: An Order with Discount and Partial Payment
 
-Giả sử yêu cầu nghiệp vụ là:
+Suppose the business requirement is:
 
-> “Khách được giảm một khoản tiền trên giá hàng. Sau khi trừ giảm giá, khách có thể thanh toán một phần và tiếp tục thanh toán khoản còn lại.”
+> “A customer receives a discount amount off the merchandise price. After subtracting the discount, the customer may pay partially and later pay the remaining balance.”
 
-Chỉ riêng chữ **“tổng tiền”** đã không đủ để biểu diễn mọi số tiền của luồng này. Ta cần định nghĩa:
+The phrase **“total amount”** alone is no longer enough to represent every monetary amount in this flow. We need to define:
 
-| Thuật ngữ nghiệp vụ | Tên dùng trong Java/JSON | Ý nghĩa chính xác | Giá trị ví dụ |
+| Business term | Java/JSON name | Exact meaning | Example value |
 | --- | --- | --- | --- |
-| **Tiền hàng trước giảm giá** | `merchandiseSubtotalVnd` | Tổng giá hàng trước khi áp dụng khoản giảm, chưa xét phí vận chuyển và thuế trong ví dụ | 500.000 |
-| **Khoản giảm giá** | `discountAmountVnd` | Số tiền giảm được áp dụng lên tiền hàng | 50.000 |
-| **Số tiền phải thanh toán** | `amountDueVnd` | Nghĩa vụ thanh toán của đơn trong phạm vi ví dụ, sau giảm giá | 450.000 |
-| **Số tiền đã thanh toán** | `paidAmountVnd` | Số tiền khách đã trả và đã được ghi nhận | 200.000 |
-| **Số tiền còn phải thanh toán** | `outstandingAmountVnd` | Phần chưa thanh toán của nghĩa vụ hiện tại | 250.000 |
+| **Merchandise subtotal** | `merchandiseSubtotalVnd` | Total price of items before applying discount, excluding shipping and tax in this example | 500,000 |
+| **Discount amount** | `discountAmountVnd` | Discount applied to the merchandise price | 50,000 |
+| **Amount due** | `amountDueVnd` | Payment obligation of the order in this example scope, after discount | 450,000 |
+| **Paid amount** | `paidAmountVnd` | Amount the customer has already paid and recorded | 200,000 |
+| **Outstanding amount** | `outstandingAmountVnd` | Unpaid portion of the current payment obligation | 250,000 |
 
-Các quan hệ trong **mô hình minh họa**:
+Relationships in the **illustrative model**:
 
 ```text
 amountDueVnd = merchandiseSubtotalVnd - discountAmountVnd
 outstandingAmountVnd = amountDueVnd - paidAmountVnd
 ```
 
-Giả định `0 <= discountAmountVnd <= merchandiseSubtotalVnd` và `0 <= paidAmountVnd <= amountDueVnd`. Những công thức này chỉ áp dụng cho ví dụ **chưa xét thuế, phí, hoàn tiền, thanh toán vượt mức và việc thay đổi đơn sau thanh toán**. Nếu sản phẩm có các trường hợp đó, phải xác định thêm khái niệm và quy tắc tương ứng thay vì kéo dài ý nghĩa của tên cũ một cách âm thầm.
+Assume `0 <= discountAmountVnd <= merchandiseSubtotalVnd` and `0 <= paidAmountVnd <= amountDueVnd`. These formulas apply only to this example **without taxes, fees, refunds, overpayments, or post-payment order modifications**. If the product includes those cases, additional concepts and rules must be defined rather than silently stretching the meaning of existing names.
 
-**Điểm phân biệt quan trọng:** `amountDueVnd` và `outstandingAmountVnd` đều có thể được gọi trong hội thoại là “tiền khách cần trả”, nhưng một bên là **nghĩa vụ của đơn**, bên còn lại là **phần chưa được trả tại thời điểm hiện tại**. Sau khi khách thanh toán 200.000 đồng, hai số này khác nhau; dùng chung tên `total` hoặc `remaining` dễ che giấu sự khác biệt đó.
+**Key distinction:** `amountDueVnd` and `outstandingAmountVnd` might both be referred to in conversation as “what the customer has to pay”, yet one is the **order's total obligation** and the other is the **currently unpaid portion**. Once the customer pays 200,000 VND, these two figures differ; sharing the name `total` or `remaining` easily hides that difference.
 
-## 3. Hệ quả khi mỗi lớp dùng một từ khác nghĩa
+## 3. Consequences When Each Layer Uses a Different Meaning
 
-Ví dụ hệ thống đang có những tên sau:
+Suppose a system currently uses these names:
 
-| Nơi xuất hiện | Tên hiện tại | Người đọc có thể hiểu | Dữ liệu thực sự lưu |
+| Where it appears | Current name | How readers may interpret it | What data is actually stored |
 | --- | --- | --- | --- |
-| Tài liệu nghiệp vụ | “Tổng tiền” | Tổng giá trị của đơn | Chưa xác định |
-| Java | `total` | Tổng tiền hàng | Tiền hàng sau giảm giá |
-| API JSON | `balance` | Số dư hoặc số tiền còn nợ | Tiền hàng sau giảm giá |
-| SQL | `order_total` | Tiền của toàn đơn | Tiền hàng sau giảm giá |
-| Giao diện | “Còn phải trả” | Số tiền chưa được thanh toán | Tiền hàng sau giảm giá, chưa trừ khoản đã trả |
+| Business doc | “Total amount” | Total value of the order | Unspecified |
+| Java | `total` | Merchandise subtotal | Merchandise price after discount |
+| JSON API | `balance` | Account balance or amount still owed | Merchandise price after discount |
+| SQL | `order_total` | Total money for the whole order | Merchandise price after discount |
+| UI | “Remaining to pay” | Unpaid amount | Merchandise price after discount, without subtracting paid amount |
 
-Với đơn trong ví dụ, một báo cáo chọn `balance` và ghi “nợ phải thu 450.000 đồng” sẽ **không đúng với khoản nợ thực tế 250.000 đồng**. Lỗi bắt đầu từ cách hiểu dữ liệu, dù truy vấn SQL có thể hoàn toàn hợp lệ về cú pháp.
+For the order in our example, a report selecting `balance` and printing “accounts receivable 450,000 VND” will **disagree with the actual remaining debt of 250,000 VND**. The bug originates from misunderstanding the data, even though the SQL query is completely valid syntactically.
 
-### 3.1. Tên mơ hồ làm tăng chi phí nhận thức
+### 3.1. Ambiguous Names Increase Cognitive Load
 
-Khi gặp `total`, `value`, `data`, `result`, `flag` hoặc `status`, người đọc phải tìm nơi khai báo, đường truyền dữ liệu và logic tính để biết nghĩa. Nếu tên mang sẵn ý nghĩa và đơn vị, việc đọc và review thường trực tiếp hơn:
+When encountering `total`, `value`, `data`, `result`, `flag`, or `status`, readers have to search the declaration, data flow, and calculation logic to figure out what it means. When names carry meaning and units, reading and reviewing are much more direct:
 
 ```java
-// Khó xác định ý nghĩa:
+// Hard to determine meaning:
 long total = subtotal - discount;
 long remaining = total - paid;
 
-// Dễ nối với từ điển nghiệp vụ:
+// Easy to map to the domain glossary:
 long amountDueVnd = merchandiseSubtotalVnd - discountAmountVnd;
 long outstandingAmountVnd = amountDueVnd - paidAmountVnd;
 ```
 
-Đổi tên đơn thuần **không chứng minh** hệ thống đúng. Cần đối chiếu dữ liệu và công thức để chắc chắn tên mới phản ánh đúng nghĩa hiện có; nếu không, tên đẹp hơn có thể khiến người khác tin vào một giả định sai.
+Simply renaming **does not prove** the system is correct. Data and formulas must be cross-checked to confirm the new names match actual current semantics; otherwise, nicer names can make people trust a false assumption.
 
-### 3.2. Từ đồng nghĩa có thể che giấu quy tắc trùng lặp
+### 3.2. Synonyms Can Hide Duplicate Rules
 
-`netTotal`, `finalPrice`, `payable`, `billAmount` có thể cùng chỉ một khái niệm, hoặc mỗi tên chỉ một bước tính khác nhau. Khi chưa định nghĩa rõ, nhóm dễ viết nhiều hàm giống nhau nhưng xử lý giảm giá khác nhau:
+`netTotal`, `finalPrice`, `payable`, and `billAmount` might all refer to the same concept, or each might represent a different calculation step. Without clear definitions, a team easily writes multiple similar functions that apply discounts differently:
 
 ```java
 long calculateFinalTotal(...);
@@ -91,66 +91,66 @@ long computePayable(...);
 long getNetAmount(...);
 ```
 
-Đừng vội gộp ba hàm chỉ vì nghe giống nhau. Trước tiên hãy kiểm tra đầu vào, kết quả, thời điểm tính và các khoản phí được bao gồm. **Chỉ chuẩn hóa thành một tên** khi chúng thật sự đại diện cùng một khái niệm.
+Do not rush to merge three functions just because they sound alike. First inspect inputs, outputs, timing of calculation, and which charges are included. **Standardize to a single name only** when they truly represent the same concept.
 
-### 3.3. Một từ có nhiều nghĩa gây xung đột trạng thái
+### 3.3. One Word with Multiple Meanings Causes State Conflicts
 
-`completed` của đơn hàng có thể nghĩa là đã giao hàng; `completed` của thanh toán có thể nghĩa là đã thu tiền. Nếu cùng dùng cờ `isDone`, người đọc rất khó biết trạng thái nào đang được kiểm tra. Hai miền trạng thái nên được gọi riêng, chẳng hạn `paymentStatus` và `fulfillmentStatus`, với giá trị có định nghĩa.
+`completed` for an order might mean delivered; `completed` for a payment might mean funds were captured. If both use a flag `isDone`, readers can barely tell which status is being checked. Two state domains should be named separately, such as `paymentStatus` and `fulfillmentStatus`, with well-defined values.
 
-Ví dụ, trạng thái `SHIPPED` (đã bàn giao cho bên vận chuyển) khác `DELIVERED` (đã được giao đến người nhận); `PAID` khác `REFUNDED`. Tên gọi cần mô tả **sự kiện hoặc điều kiện nghiệp vụ**, không dựa vào việc hai giá trị nằm gần nhau trong quy trình.
+For example, `SHIPPED` (handed off to carrier) differs from `DELIVERED` (delivered to recipient); `PAID` differs from `REFUNDED`. Names should describe the **business event or condition**, not rely on two values sitting next to each other in a workflow.
 
-## 4. Xây dựng từ điển nghiệp vụ dùng chung
+## 4. Building a Shared Domain Glossary
 
-Một **glossary** (bảng thuật ngữ) là công cụ đơn giản để giảm tranh luận và suy đoán khi nhiều nhóm cùng làm việc. Từ điển cần được thảo luận với người am hiểu nghiệp vụ, không chỉ do lập trình viên tự đặt.
+A **glossary** is a simple tool to reduce debate and guesswork when multiple teams collaborate. The glossary should be discussed with domain experts, not invented by developers alone.
 
-Mỗi mục nên có tối thiểu:
+Each entry should include at minimum:
 
-| Thành phần | Câu hỏi cần trả lời | Minh họa cho `amountDueVnd` |
+| Component | Question to answer | Illustration for `amountDueVnd` |
 | --- | --- | --- |
-| Tên chuẩn | Gọi khái niệm này là gì? | Số tiền phải thanh toán |
-| Định nghĩa | Giá trị đại diện cho điều gì? | Nghĩa vụ thanh toán của đơn sau giảm giá trong phạm vi đã thống nhất |
-| Công thức/quy tắc | Tính từ dữ liệu nào? | Tiền hàng trước giảm trừ khoản giảm |
-| Đơn vị và kiểu | VND, cent, số nguyên hay số thập phân? | VND, lưu dưới dạng số nguyên `long` |
-| Thời điểm và phạm vi | Giá trị cố định hay thay đổi khi thanh toán? | Thuộc đơn, không giảm khi khách thanh toán một phần |
-| Những thứ không bao gồm | Dễ nhầm với điều gì? | Không phải số tiền còn nợ; không gồm phí/thuế trong ví dụ |
-| Tên tương ứng | Các tên trong Java, API, SQL, UI? | `amountDueVnd` / `amount_due_vnd` / “Số tiền phải thanh toán” |
-| Người chịu trách nhiệm | Ai có quyền chốt hoặc thay đổi ý nghĩa? | Người phụ trách nghiệp vụ thanh toán theo quy trình sản phẩm |
+| Canonical name | What is this concept called? | Amount due |
+| Definition | What does the value represent? | Payment obligation of the order after discount within the agreed scope |
+| Formula/rule | Calculated from what data? | Merchandise subtotal minus discount amount |
+| Unit and type | VND, cents, integer, or decimal? | VND, stored as `long` integer |
+| Timing and scope | Fixed or changes on payment? | Belongs to the order; does not decrease on partial payment |
+| Exclusions | Easily confused with what? | Not the unpaid balance; excludes fees/taxes in this example |
+| Layer mappings | Names in Java, API, SQL, UI? | `amountDueVnd` / `amount_due_vnd` / “Amount due” |
+| Owner | Who can finalize or change meaning? | Payment domain owner per product process |
 
-Một từ điển hữu ích có **ví dụ phân biệt**. Chẳng hạn: “Khi đã thanh toán 200.000 trong số 450.000 đồng, `amountDueVnd` vẫn là 450.000, còn `outstandingAmountVnd` là 250.000”. Ví dụ này ngăn cách hiểu sai hiệu quả hơn một định nghĩa chung chung.
+A helpful glossary includes **distinguishing examples**. For instance: “When 200,000 out of 450,000 VND has been paid, `amountDueVnd` remains 450,000, while `outstandingAmountVnd` is 250,000.” Such examples prevent misinterpretation far better than generic definitions.
 
-Không cần lập từ điển cho mọi biến cục bộ, chỉ cần tập trung vào các thuật ngữ quan trọng, dễ nhầm, được dùng qua nhiều lớp hoặc có rủi ro khi thay đổi. Tên biến đếm vòng lặp `i` trong phạm vi nhỏ thường không cần xuất hiện trong glossary.
+There is no need to catalog every local variable; focus on important, easily confused terms that cross multiple layers or carry high change risk. A loop counter `i` in a small scope normally does not belong in the glossary.
 
-### 4.1. Quy tắc đặt tên nhất quán theo từng lớp
+### 4.1. Consistent Naming Conventions Across Layers
 
-| Bối cảnh | Quy ước minh họa | Lưu ý |
+| Context | Illustrative convention | Notes |
 | --- | --- | --- |
-| Tài liệu và giao diện tiếng Việt | “Số tiền còn phải thanh toán” | Dùng ngôn ngữ người dùng hiểu và giữ đúng nghĩa |
-| Java | `outstandingAmountVnd` | `lowerCamelCase`, danh từ phản ánh giá trị, kèm đơn vị khi hữu ích |
-| Java method | `calculateAmountDueVnd(...)` | Động từ diễn đạt phép tính; không dùng tên `get...` nếu phép tính có nghiệp vụ đáng kể mà người đọc cần biết |
-| API JSON | `outstandingAmountVnd` | Áp dụng quy ước của API; không thay tên tùy ý vì ảnh hưởng client |
-| SQL | `outstanding_amount_vnd` | `snake_case` theo quy ước schema |
-| Biến Boolean | `isPaymentCompleted` hoặc `hasOutstandingBalance` | Tên có thể trả lời câu hỏi đúng/sai |
-| Enum | `PaymentStatus.PAID`, `FulfillmentStatus.DELIVERED` | Tên kiểu làm rõ miền giá trị |
+| Vietnamese docs & UI | “Số tiền còn phải thanh toán” | Use language users understand while keeping exact meaning |
+| Java | `outstandingAmountVnd` | `lowerCamelCase`, noun reflecting value, plus unit when helpful |
+| Java method | `calculateAmountDueVnd(...)` | Verb expresses calculation; avoid `get...` if significant business calculation is performed that readers should notice |
+| JSON API | `outstandingAmountVnd` | Follow API conventions; do not rename arbitrarily as it affects clients |
+| SQL | `outstanding_amount_vnd` | `snake_case` per schema convention |
+| Boolean variable | `isPaymentCompleted` or `hasOutstandingBalance` | Name can answer a true/false question |
+| Enum | `PaymentStatus.PAID`, `FulfillmentStatus.DELIVERED` | Type name clarifies the value domain |
 
-Không bắt buộc dùng `Vnd` trong mọi tên tiền tệ; nếu toàn bộ hệ thống đã có kiểu `Money` chứa đơn vị, hoặc quy ước thống nhất thể hiện đơn vị ở kiểu dữ liệu, có thể tránh lặp. Tuy nhiên, đối với trường số nguyên trần dễ đi qua API hay cơ sở dữ liệu, hậu tố đơn vị giúp giảm nhầm VND với các đơn vị tiền khác.
+Using `Vnd` in every monetary name is not mandatory; if the entire system uses a `Money` type carrying currency, or a consistent convention embeds units in the data type, repetition can be avoided. However, for bare integer fields crossing APIs or databases, unit suffixes help avoid confusing VND with other currencies.
 
-### 4.2. Tránh viết tắt và dịch máy móc
+### 4.2. Avoid Abbreviations and Literal Word-for-Word Translation
 
-Những tên như `amt`, `disc`, `bal`, `qty` đôi khi quen thuộc trong một nhóm nhưng có thể khó đoán với người mới hoặc người từ miền khác. Chỉ dùng viết tắt đã phổ biến và được thống nhất trong dự án. Ngược lại, không nên đặt tên quá dài chỉ để diễn đạt mọi điều kiện, chẳng hạn `amountDueAfterDiscountBeforeShippingAndTaxForNormalOrdersVnd`. Tên phù hợp cần có nghĩa rõ **trong đúng ngữ cảnh**; phần định nghĩa chi tiết nằm trong hợp đồng nghiệp vụ và kiểu dữ liệu.
+Names like `amt`, `disc`, `bal`, and `qty` may be familiar inside one team yet obscure to newcomers or people from another domain. Only use abbreviations that are common and agreed upon in the project. Conversely, do not make names overly long just to list every condition, such as `amountDueAfterDiscountBeforeShippingAndTaxForNormalOrdersVnd`. A good name should be clear **in the right context**; detailed definitions belong in the domain contract and data types.
 
-Khi dịch giữa tiếng Việt và tiếng Anh, ưu tiên **khái niệm**: “công nợ còn phải thu” có thể ánh xạ thành `outstandingReceivable` trong bối cảnh kế toán, trong khi “số tiền còn phải thanh toán” tại trang đặt hàng là `outstandingAmount`. Chọn từ gần nghĩa theo miền, không chỉ dịch từng chữ.
+When translating between Vietnamese and English, prioritize **the concept**: “công nợ còn phải thu” may map to `outstandingReceivable` in an accounting context, whereas “số tiền còn phải thanh toán” at checkout is `outstandingAmount`. Pick domain-appropriate terms rather than translating word by word.
 
-## 5. Ví dụ Java: đặt tên theo nghĩa đã xác nhận
+## 5. Java Example: Naming According to Confirmed Semantics
 
-Ta triển khai phép tính trong mô hình đơn hàng đơn giản ở phần 2. Quy tắc đã thống nhất:
+Let us implement the calculation from the simple order model in section 2. Agreed rules:
 
-1. Tiền hàng và giảm giá là số nguyên VND không âm.
-2. Giảm giá không vượt tiền hàng.
-3. Số tiền phải thanh toán bằng tiền hàng trừ giảm giá.
-4. Số tiền đã trả không âm và không vượt số tiền phải thanh toán.
-5. Số tiền còn phải thanh toán bằng số tiền phải thanh toán trừ số đã trả.
+1. Merchandise subtotal and discount are non-negative integer VND amounts.
+2. Discount does not exceed merchandise subtotal.
+3. Amount due equals merchandise subtotal minus discount.
+4. Paid amount is non-negative and does not exceed amount due.
+5. Outstanding amount equals amount due minus paid amount.
 
-### 5.1. Ví dụ khó đọc do thuật ngữ mơ hồ
+### 5.1. Hard-to-Read Example Due to Ambiguous Terms
 
 ```java
 static long getRemaining(long total, long off, long paid) {
@@ -159,16 +159,16 @@ static long getRemaining(long total, long off, long paid) {
 }
 ```
 
-Hàm này có thể cho kết quả đúng với dữ liệu phù hợp, nhưng tên `total`, `off` và `finalTotal` chưa cho biết tính trên khoản tiền nào, trước hay sau khuyến mãi, cùng đơn vị gì. Người gọi có thể truyền số tiền sau giảm giá vào `total` và khiến khoản giảm bị trừ hai lần.
+This method may return the right result for matching data, yet `total`, `off`, and `finalTotal` fail to clarify which amounts are included, whether pre- or post-discount, or what unit is used. Callers might pass the post-discount amount into `total` and cause the discount to be subtracted twice.
 
-### 5.2. Phiên bản thể hiện hợp đồng bằng tên
+### 5.2. Version Expressing the Contract Through Names
 
 ```java
 package com.example.orders;
 
 public final class OrderAmounts {
     private OrderAmounts() {
-        // Lớp tiện ích; không tạo instance.
+        // Utility class; do not instantiate.
     }
 
     public static long calculateAmountDueVnd(
@@ -197,11 +197,11 @@ public final class OrderAmounts {
 }
 ```
 
-Tên tham số xác định **vai trò** của từng số tiền ngay tại lời gọi. Hai phương thức tách riêng nghĩa vụ thanh toán với số còn nợ; người đọc không cần biết trước công thức mới hiểu được sự khác nhau. Việc kiểm tra đầu vào giúp các tên phản ánh miền dữ liệu hợp lệ, thay vì chỉ có tên đẹp trong khi nhận dữ liệu vô nghĩa.
+Parameter names identify the **role** of each monetary value right at the call site. Two methods separate the payment obligation from the remaining balance; readers do not need to know the formula beforehand to grasp the difference. Input validation ensures the names reflect valid data domains rather than having pretty names while accepting nonsensical inputs.
 
-Phép trừ `long` trong hai phương thức này an toàn với các điều kiện đầu vào đã kiểm tra: ta luôn trừ một giá trị nằm từ 0 đến số bị trừ không âm, nên kết quả không âm và không vượt `Long.MAX_VALUE`. Trong hệ thống thực tế có phí, thuế, hoàn tiền hoặc nhiều tiền tệ, hợp đồng và tên các thành phần phải được mở rộng tương ứng.
+`long` subtraction in both methods is safe given the validated input bounds: we always subtract a value between 0 and a non-negative minuend, so the result is non-negative and cannot overflow `Long.MAX_VALUE`. In a real system with fees, taxes, refunds, or multiple currencies, contracts and component names must be extended accordingly.
 
-### 5.3. Cách gọi làm lộ sai khác về ngữ nghĩa
+### 5.3. Call Sites Expose Semantic Mismatches
 
 ```java
 long merchandiseSubtotalVnd = 500_000L;
@@ -217,9 +217,9 @@ long outstandingAmountVnd = OrderAmounts.calculateOutstandingAmountVnd(
 // outstandingAmountVnd = 250_000
 ```
 
-Khi sửa chương trình tính công nợ, biến `outstandingAmountVnd` cho thấy ngay đây là khoản cần dùng; nếu dùng `amountDueVnd` thay thế, sự khác nhau dễ bị nhận ra trong code review.
+When modifying debt collection logic, `outstandingAmountVnd` makes clear it is the value to use; if `amountDueVnd` were substituted by mistake, the discrepancy would stand out in code review.
 
-### 5.4. Kiểm thử đặt tên theo hành vi nghiệp vụ
+### 5.4. Tests Named After Business Behavior
 
 ```java
 package com.example.orders;
@@ -270,13 +270,13 @@ class OrderAmountsTest {
 }
 ```
 
-Tên kiểm thử diễn đạt **quy tắc cần giữ**. Nếu sau này hệ thống hỗ trợ thanh toán vượt mức hoặc hoàn tiền, các tên kiểm thử giúp xác định rằng đó là thay đổi mô hình nghiệp vụ, chứ không chỉ là thay tên biến.
+Test names express the **rules to preserve**. If the system later supports overpayments or refunds, these test names make clear that doing so is a business-model change, not just a variable rename.
 
-Đây là ví dụ minh họa để học cách đặt tên và gắn hợp đồng; không phải báo cáo một lần chạy kiểm thử trong dự án.
+These are illustrative examples for learning naming and contract enforcement; they do not represent a test execution report from a project.
 
-## 6. Duy trì nghĩa khi đi từ Java sang API, cơ sở dữ liệu và UI
+## 6. Preserving Meaning Across Java, APIs, Databases, and UI
 
-Một API bán hàng có thể dùng các trường JSON sau:
+A sales API might return the following JSON fields:
 
 ```json
 {
@@ -288,143 +288,143 @@ Một API bán hàng có thể dùng các trường JSON sau:
 }
 ```
 
-Trong cơ sở dữ liệu, cùng nghĩa có thể được đặt ở các cột `merchandise_subtotal_vnd`, `discount_amount_vnd`, `amount_due_vnd`, `paid_amount_vnd` và `outstanding_amount_vnd`. Giao diện hiển thị “Tiền hàng trước giảm”, “Giảm giá”, “Phải thanh toán”, “Đã thanh toán”, “Còn phải thanh toán”.
+In the database, the same semantics can live in columns `merchandise_subtotal_vnd`, `discount_amount_vnd`, `amount_due_vnd`, `paid_amount_vnd`, and `outstanding_amount_vnd`. The UI displays “Merchandise subtotal”, “Discount”, “Amount due”, “Paid”, and “Remaining to pay”.
 
 ```mermaid
 flowchart LR
-    A["Nghiệp vụ: Số tiền còn phải thanh toán"] --> B["Java: outstandingAmountVnd"]
+    A["Domain: Outstanding amount"] --> B["Java: outstandingAmountVnd"]
     B --> C["JSON: outstandingAmountVnd"]
     B --> D["SQL: outstanding_amount_vnd"]
-    C --> E["UI: Còn phải thanh toán"]
-    D --> F["Báo cáo: Khoản chưa thanh toán"]
+    C --> E["UI: Remaining to pay"]
+    D --> F["Reports: Unpaid balance"]
 ```
 
-Sơ đồ không có nghĩa mỗi lớp phải tính lại cùng một công thức. Với giá trị dẫn xuất, nhóm cần xác định **nguồn dữ liệu chính**, nơi tính toán và cơ chế đồng bộ; nếu cùng một số được lưu ở nhiều chỗ thì phải bảo đảm chúng không lệch nhau. Từ vựng nhất quán giúp phát hiện sự lệch nghĩa, nhưng không thay thế thiết kế đồng bộ dữ liệu.
+This diagram does not mean each layer should recompute the same formula. For derived values, the team must establish the **source of truth**, where computation occurs, and the synchronization mechanism; if the same number is persisted in multiple places, consistency must be guaranteed. Consistent vocabulary helps detect semantic drift, but does not replace data synchronization design.
 
-### 6.1. Phân biệt khác biệt trình bày với khác biệt ý nghĩa
+### 6.1. Distinguish Presentation Differences from Semantic Differences
 
-| Hiện tượng | Cách xử lý |
+| Observation | How to handle |
 | --- | --- |
-| Java dùng `camelCase`, SQL dùng `snake_case` | Chỉ khác quy ước cú pháp; có thể ánh xạ trực tiếp |
-| UI tiếng Việt, API tiếng Anh | Đặt nhãn tiếng Việt tương ứng định nghĩa, không cần dịch từng chữ |
-| API lưu VND, giao diện hiển thị “450.000 đ” | Định dạng biểu diễn không làm đổi số tiền |
-| API trả `amountDueVnd`, UI ghi “Còn phải thanh toán” | Có thể **sai nghĩa** khi khách đã trả một phần; cần dùng `outstandingAmountVnd` |
-| Trường `balance` ở dịch vụ ví và ở dịch vụ công nợ | Có thể đại diện hai miền khác nhau; cần tên hoặc ngữ cảnh phân biệt |
+| Java uses `camelCase`, SQL uses `snake_case` | Purely syntactic convention difference; map directly |
+| UI in Vietnamese, API in English | Use Vietnamese labels matching the definition, no word-for-word translation needed |
+| API stores VND, UI renders “450.000 đ” | Display formatting does not change the monetary amount |
+| API returns `amountDueVnd`, UI labels it “Remaining to pay” | Likely **semantically wrong** after partial payment; use `outstandingAmountVnd` |
+| Field `balance` in wallet service vs. debt service | May represent two different domains; use distinct names or contexts |
 
-Tên và công thức nên được **truy vết** qua một bảng ánh xạ, hợp đồng API hoặc tài liệu schema, nhất là khi dữ liệu được nhiều nhóm sử dụng. Nếu có hai tên cùng tồn tại vì lý do tương thích, cần nói rõ tên nào là chuẩn và tên nào là bí danh cũ.
+Names and formulas should be **traceable** via a mapping table, API contract, or schema documentation, especially when data is shared across teams. If two names coexist for compatibility reasons, clearly document which is canonical and which is a legacy alias.
 
-### 6.2. Không đánh đổi tương thích dữ liệu chỉ để đổi tên
+### 6.2. Do Not Sacrifice Data Compatibility Just to Rename
 
-Đổi tên một biến cục bộ thường tương đối đơn giản. Đổi tên trường JSON, cột SQL hoặc sự kiện truyền giữa dịch vụ có thể **phá vỡ khách hàng đang sử dụng** dù nghĩa không thay đổi.
+Renaming a local variable is usually straightforward. Renaming a JSON field, SQL column, or inter-service event can **break active clients** even when semantics stay unchanged.
 
-Ví dụ, API cũ có `total` mà nhóm quyết định chuẩn hóa thành `amountDueVnd`. Một cách chuyển đổi có kiểm soát:
+For example, if an old API has `total` and the team decides to standardize on `amountDueVnd`, a controlled transition looks like this:
 
-1. **Xác minh nghĩa thật của `total`** ở dữ liệu và mọi nơi sử dụng; không giả định tên cũ đã đúng.
-2. **Chốt tên chuẩn**, định nghĩa và phạm vi hiệu lực; cập nhật tài liệu API và từ điển.
-3. **Hỗ trợ ánh xạ chuyển tiếp** ở ranh giới tương thích, chẳng hạn adapter nội bộ đọc `total` thành `amountDueVnd` nếu hai trường thực sự tương đương.
-4. **Chuyển từng client**, cập nhật truy vấn, báo cáo, hợp đồng schema và kiểm thử; theo dõi lưu lượng sử dụng tên cũ.
-5. **Loại bỏ bí danh cũ** theo chính sách phiên bản và thông báo thay đổi đã công bố.
+1. **Verify the true meaning of `total`** in stored data and all call sites; do not assume the old name was accurate.
+2. **Finalize the canonical name**, definition, and effective scope; update API docs and glossary.
+3. **Support transition mapping** at the compatibility boundary—for example, an internal adapter mapping `total` to `amountDueVnd` if the two fields are truly equivalent.
+4. **Migrate clients incrementally**, updating queries, reports, schema contracts, and tests; monitor traffic still using the old name.
+5. **Retire the legacy alias** according to the versioning policy and published deprecation notice.
 
-Không nên duy trì `total` và `amountDueVnd` như hai nguồn dữ liệu độc lập; chúng có thể lệch nhau. Nếu API trả đồng thời hai trường trong thời gian chuyển tiếp, phải quy định rõ một nguồn tính và cách bảo đảm hai giá trị khớp. Đừng thay tên cột hoặc thuộc tính công khai trực tiếp khi chưa kiểm tra các nơi phụ thuộc.
+Do not maintain `total` and `amountDueVnd` as two independent sources of truth; they can diverge. If an API returns both fields during transition, define a single computation source and ensure both values match. Never rename public columns or attributes directly without checking dependents.
 
-## 7. Khi nào nên dùng một từ, khi nào cần phân biệt?
+## 7. When to Use One Term vs. When to Separate Terms
 
-Nguyên tắc “một khái niệm, một tên chuẩn” có giới hạn: có những hệ thống chứa nhiều **ngữ cảnh nghiệp vụ** (*bounded contexts*) với cách hiểu khác nhau.
+The principle “one concept, one canonical name” has limits: systems can contain multiple **bounded contexts** with differing interpretations.
 
-Ví dụ:
+For example:
 
-- Với bộ phận giao vận, “đơn hoàn tất” có thể nghĩa là **đã giao đến người nhận**.
-- Với bộ phận kế toán, “đơn hoàn tất” có thể nghĩa là **đã thu đủ tiền và chốt chứng từ**.
-- Với bộ phận chăm sóc khách hàng, “đơn hoàn tất” có thể nghĩa là **đã kết thúc mọi yêu cầu hỗ trợ**.
+- For logistics, “order completed” may mean **delivered to the recipient**.
+- For accounting, “order completed” may mean **payment collected in full and documents finalized**.
+- For customer support, “order completed” may mean **all support tickets closed**.
 
-Nếu ba định nghĩa khác nhau, ép tất cả dùng một Boolean `completed` sẽ làm mất thông tin. Nên xác định các khái niệm như `deliveredAt`, `paymentSettledAt` hoặc `supportCaseClosedAt`, tùy sự kiện thực sự cần theo dõi.
+If those three definitions differ, forcing all of them into a single boolean `completed` loses information. Define concepts like `deliveredAt`, `paymentSettledAt`, or `supportCaseClosedAt`, depending on the actual event being tracked.
 
-Để quyết định hai tên có thể thống nhất hay không, hãy hỏi:
+To decide whether two names can be unified, ask:
 
-1. Hai giá trị có cùng **đối tượng** và **thời điểm** được đo không?
-2. Chúng có cùng **đơn vị**, **công thức**, **quy tắc điều kiện** và **đường lỗi** không?
-3. Nếu một giá trị thay đổi, giá trị kia có nhất thiết thay đổi cùng cách không?
-4. Chúng có cùng **vòng đời** và cùng người chịu trách nhiệm nghiệp vụ không?
+1. Do both values measure the same **entity** and **point in time**?
+2. Do they share the same **unit**, **formula**, **conditional rules**, and **error paths**?
+3. If one value changes, must the other change in the exact same way?
+4. Do they share the same **lifecycle** and business owner?
 
-Nếu có khác biệt quan trọng, hãy dùng hai tên; nếu cùng nghĩa, chọn một tên chuẩn và ánh xạ các biến thể cú pháp. “Nhất quán” không đồng nghĩa xóa bỏ những khác biệt nghiệp vụ thật sự.
+If important differences exist, keep two names; if they mean the same thing, pick one canonical name and map syntactic variants. “Consistency” does not mean erasing real business distinctions.
 
-## 8. Quy trình cải thiện từ vựng trong mã có sẵn
+## 8. Process for Improving Vocabulary in Existing Code
 
-Khi gặp hệ thống đã phát triển nhiều năm, không nên đổi hàng loạt tên theo cảm giác. Có thể dùng một vòng cải thiện nhỏ:
+When facing a codebase that has evolved over many years, avoid renaming wholesale based on gut feeling. Use a small improvement cycle:
 
 ```mermaid
 flowchart TD
-    A["Chọn luồng nghiệp vụ hoặc lỗi dễ nhầm"] --> B["Liệt kê tên ở tài liệu, Java, API, SQL, UI"]
-    B --> C["Đối chiếu dữ liệu và công thức thực tế"]
-    C --> D{"Tên khác nhau có cùng nghĩa?"}
-    D -- "Có" --> E["Chọn thuật ngữ chuẩn và bảng ánh xạ"]
-    D -- "Không hoặc chưa rõ" --> F["Hỏi người phụ trách, tách rõ các khái niệm"]
-    E --> G["Sửa theo phạm vi nhỏ và giữ tương thích"]
+    A["Pick a business flow or confusion-prone bug"] --> B["List names across docs, Java, API, SQL, UI"]
+    B --> C["Cross-check real data and formulas"]
+    C --> D{"Do different names mean the same thing?"}
+    D -- "Yes" --> E["Choose canonical term and mapping table"]
+    D -- "No or unclear" --> F["Ask domain owner, separate concepts"]
+    E --> G["Refactor in small scope while preserving compatibility"]
     F --> G
-    G --> H["Kiểm thử hành vi, schema và dữ liệu"]
-    H --> I["Review, cập nhật glossary và theo dõi"]
+    G --> H["Test behavior, schema, and data"]
+    H --> I["Review, update glossary, and monitor"]
 ```
 
-### Bước 1 — Thu thập các tên và ví dụ dữ liệu thật
+### Step 1 — Gather Names and Real Data Examples
 
-Bắt đầu với một luồng quan trọng, chẳng hạn “tính số tiền còn phải thanh toán”. Ghi lại tên từ tài liệu, câu chữ người dùng, hàm Java, trường JSON, cột SQL, cấu trúc báo cáo và các tên xuất hiện trong kiểm thử. Cùng lúc lấy **một vài trường hợp dữ liệu hợp lệ** đủ phân biệt những cách hiểu khác nhau, ví dụ đơn chưa trả tiền và đơn đã trả một phần.
+Start with an important flow, such as “calculating outstanding amount”. Record names from documentation, user-facing wording, Java methods, JSON fields, SQL columns, report structures, and test names. At the same time, collect **a few valid data cases** that distinguish interpretations—such as an unpaid order and a partially paid order.
 
-### Bước 2 — Chốt nghĩa và phạm vi
+### Step 2 — Confirm Meanings and Boundaries
 
-Đặt từng tên cạnh định nghĩa và công thức. Nếu `finalTotal` vừa chỉ “sau giảm giá” ở một nơi vừa chỉ “còn phải thu” ở nơi khác, tách thành `amountDueVnd` và `outstandingAmountVnd`. Nếu tên không thể xác minh từ tài liệu, cần trao đổi với người có trách nhiệm nghiệp vụ trước khi chuẩn hóa.
+Place each name next to its definition and formula. If `finalTotal` means “after discount” in one place and “still owed” in another, split them into `amountDueVnd` and `outstandingAmountVnd`. If a name cannot be verified from documentation, consult the domain owner before standardizing.
 
-### Bước 3 — Đổi tên theo độ rủi ro
+### Step 3 — Rename by Risk Level
 
-Ưu tiên các thay đổi ít gây tác động: tên biến nội bộ, tên tham số, phương thức dùng trong module, kiểm thử và tài liệu. Với API, schema SQL, sự kiện và báo cáo, cần đánh giá tương thích, dùng adapter hoặc phương án di trú theo phiên bản. Tránh gộp **đổi nghĩa** và **đổi tên** vào cùng một thay đổi khó kiểm soát.
+Prioritize low-impact changes: local variable names, parameter names, module-internal methods, tests, and docs. For APIs, SQL schemas, events, and reports, evaluate compatibility and use adapters or versioned migrations. Avoid mixing **semantic changes** and **renames** in the same hard-to-verify change.
 
-### Bước 4 — Kiểm chứng bằng hành vi và khả năng hiểu
+### Step 4 — Verify Behavior and Understandability
 
-Kiểm thử các giá trị trước/sau giảm giá, trước/sau thanh toán; đảm bảo các API contract, truy vấn và báo cáo vẫn dùng đúng số tiền. Trong code review, một người không viết thay đổi có thể nhận diện đúng nghĩa của tên mới không? Họ có thể liên kết tên với khái niệm trong từ điển không? Nếu không, tên vẫn chưa đủ tốt.
+Test values before/after discounts and before/after payments; ensure API contracts, queries, and reports still use the right monetary amounts. During code review, can someone who did not write the change recognize the new names' meaning? Can they link the names back to glossary concepts? If not, the names are not good enough yet.
 
-### Bước 5 — Duy trì từ điển khi nghiệp vụ đổi
+### Step 5 — Maintain the Glossary as the Domain Evolves
 
-Khi thêm thuế, phí giao hàng, hoàn tiền hoặc hình thức thanh toán mới, xem lại định nghĩa: “Số tiền phải thanh toán” có bao gồm thuế chưa? “Đã thanh toán” có trừ phần hoàn tiền không? **Thay đổi quy tắc thì phải cập nhật cả ý nghĩa tên, hợp đồng dữ liệu và kiểm thử.**
+When adding taxes, shipping fees, refunds, or new payment methods, revisit definitions: Does “Amount due” include tax yet? Does “Paid amount” deduct refunds? **When rules change, update name meanings, data contracts, and tests together.**
 
-## 9. Những ngộ nhận thường gặp
+## 9. Common Misconceptions
 
-| Ngộ nhận | Vì sao gây hại | Cách làm phù hợp |
+| Misconception | Why it is harmful | Appropriate approach |
 | --- | --- | --- |
-| “Tên ngắn luôn dễ đọc hơn.” | `total` ngắn nhưng giấu nghĩa và đơn vị | Chọn tên đủ diễn đạt khái niệm trong phạm vi sử dụng |
-| “Tên giống nhau nghĩa là cùng dữ liệu.” | Hai miền có thể định nghĩa “hoàn tất” khác nhau | Kiểm tra định nghĩa, thời điểm và quy tắc |
-| “Tên khác nhau thì là hai khái niệm.” | `amount_due_vnd` và `amountDueVnd` chỉ khác quy ước | Tạo ánh xạ một-một về ngữ nghĩa |
-| “Đổi tên là refactor vô hại.” | Đổi cột, JSON hoặc event có thể phá API/schema | Chia ranh giới, kiểm tra client và tương thích |
-| “Thuật ngữ kỹ thuật có thể thay yêu cầu.” | `balance` không cho biết số dư ví hay số còn nợ | Xác nhận với nghiệp vụ và ví dụ dữ liệu |
-| “Gom mọi trường `status` thành một enum.” | Trạng thái thanh toán khác giao vận | Tách thành các trạng thái có miền rõ ràng |
-| “Có glossary rồi thì không cần sửa code.” | Tên trong mã vẫn khiến người đọc suy diễn sai | Đồng bộ tên, tài liệu, dữ liệu và kiểm thử |
+| “Shorter names are always easier to read.” | `total` is short yet hides meaning and units | Pick names descriptive enough for their scope of use |
+| “Identical names mean identical data.” | Two contexts may define “completed” differently | Verify definitions, timing, and rules |
+| “Different names mean two concepts.” | `amount_due_vnd` and `amountDueVnd` differ only in convention | Maintain a 1-to-1 semantic mapping |
+| “Renaming is a harmless refactor.” | Renaming columns, JSON, or events can break APIs/schemas | Respect boundaries, check clients and compatibility |
+| “Technical terms can substitute for requirements.” | `balance` does not say wallet balance or debt owed | Confirm with business owners and concrete data examples |
+| “Merge every `status` field into one enum.” | Payment status differs from shipping status | Separate into statuses with clear domains |
+| “Having a glossary means no need to fix code.” | Names in code still cause readers to infer wrongly | Sync names, docs, data, and tests |
 
-## 10. Bài tập vận dụng
+## 10. Practice Exercise
 
-Một hệ thống đăng ký khóa học có dữ liệu:
+A course registration system has the following data:
 
 ```text
-Giá niêm yết: 2.000.000 VND
-Học bổng:       300.000 VND
-Đã nộp:         500.000 VND
+Listed tuition: 2,000,000 VND
+Scholarship:      300,000 VND
+Paid:             500,000 VND
 ```
 
-Trong mã có các tên `coursePrice`, `total`, `netFee`, `balance`. API trả `{"total":1700000,"paid":500000,"remaining":1200000}`. Giao diện lại hiển thị ba nhãn “Học phí”, “Đã nộp”, “Còn phải nộp”.
+The codebase contains names `coursePrice`, `total`, `netFee`, and `balance`. The API returns `{"total":1700000,"paid":500000,"remaining":1200000}`. Meanwhile, the UI displays three labels: “Tuition”, “Paid”, and “Remaining”.
 
-Hãy thực hiện:
+Complete the following tasks:
 
-1. Viết **năm mục từ điển**: giá niêm yết, học bổng được trừ, học phí phải nộp sau học bổng, số tiền đã nộp, số tiền còn phải nộp. Với mỗi mục, ghi định nghĩa, công thức nếu có, đơn vị và tên Java/JSON/SQL phù hợp.
-2. Xác định điểm mơ hồ của `total`, `netFee` và `balance`. Đề xuất tên phân biệt hai số 1.700.000 VND và 1.200.000 VND.
-3. Viết một phương thức Java trả về **số tiền còn phải nộp**, có kiểm tra học bổng không vượt học phí niêm yết và số tiền đã nộp không vượt học phí sau học bổng.
-4. Nêu ba ca kiểm thử để bảo đảm tên mới tương ứng với đúng dữ liệu: chưa nộp tiền, đã nộp một phần và đã nộp đủ.
-5. Giả sử client cũ vẫn dùng `total`, hãy đề xuất cách chuyển sang tên mới mà không phá ứng dụng đang sử dụng API.
+1. Write **five glossary entries**: listed tuition, scholarship deduction, tuition due after scholarship, paid amount, and outstanding tuition amount. For each entry, note the definition, formula if any, unit, and matching Java/JSON/SQL names.
+2. Identify the ambiguities in `total`, `netFee`, and `balance`. Propose names distinguishing 1,700,000 VND from 1,200,000 VND.
+3. Write a Java method returning the **outstanding tuition amount**, validating that the scholarship does not exceed listed tuition and the paid amount does not exceed tuition due after scholarship.
+4. List three test cases ensuring the new names correspond to the right data: unpaid, partially paid, and fully paid.
+5. Assuming legacy clients still rely on `total`, propose a migration approach to the new name without breaking existing API consumers.
 
-**Hướng tự đối chiếu:** Với dữ liệu trên, **học phí phải nộp sau học bổng = 1.700.000 VND**, **còn phải nộp = 1.200.000 VND**. Hai giá trị cần hai tên riêng. Tên ở lớp Java và SQL có thể khác kiểu chữ nhưng phải giữ nghĩa. Việc thay `total` công khai trong API cần một bước tương thích và kiểm thử client, không chỉ thay tên ở mã nguồn.
+**Self-check guide:** With the data above, **tuition due after scholarship = 1,700,000 VND**, and **outstanding tuition = 1,200,000 VND**. The two values require two separate names. Java and SQL layers can differ in casing while preserving meaning. Changing the public `total` field in the API requires a compatibility step and client testing, not just renaming inside source code.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- **Một khái niệm nghiệp vụ cần một nghĩa được thống nhất**; mỗi lớp kỹ thuật có thể biểu diễn bằng quy ước đặt tên riêng.
-- **Hai khái niệm khác nhau cần được phân biệt**, nhất là khi có khác biệt về thời điểm, đơn vị, trạng thái hoặc công thức.
-- **Từ điển gắn với ví dụ cụ thể** giúp phát hiện chỗ đồng nghĩa, đa nghĩa và quy tắc chưa rõ.
-- **Đổi tên không tự sửa lỗi tính toán**: phải xác minh dữ liệu, hợp đồng và các nơi dùng giá trị.
-- **Tên công khai là một phần của hợp đồng tích hợp**: thay đổi API hay schema cần kế hoạch tương thích.
+- **One business concept needs one agreed meaning**; each technical layer can represent it using its own naming convention.
+- **Two different concepts must be distinguished**, especially when they differ in timing, unit, state, or formula.
+- **A glossary paired with concrete examples** helps uncover synonyms, polysemy, and unclear rules.
+- **Renaming does not automatically fix calculation bugs**: verify data, contracts, and every call site using the value.
+- **Public names are part of integration contracts**: API or schema changes require a compatibility plan.
 
-Khi từ vựng trong tài liệu, Java, API, dữ liệu và giao diện cùng trỏ đến những định nghĩa rõ ràng, người phát triển có thể đọc đúng ý định nghiệp vụ mà không phải lần theo toàn bộ hệ thống. Đó là nền tảng quan trọng để giữ mã dễ hiểu và thay đổi một cách đáng tin cậy.
+When vocabulary across documentation, Java, APIs, data, and UI points to clear definitions, developers can read business intent accurately without tracing the entire system. That is a vital foundation for keeping code understandable and reliably changeable.

@@ -1,22 +1,22 @@
-# Delegated authorization: ủy quyền có phạm vi và có thể kiểm chứng
+# Delegated authorization: scoped and verifiable delegation
 
-Trong chương **Authorization Rules**, delegated authorization là việc cho phép một chủ thể thực hiện một số hành động bằng thẩm quyền được một chủ thể khác ủy quyền, trong phạm vi và điều kiện xác định. Người được ủy quyền không mặc nhiên trở thành người ủy quyền, cũng không được nhận toàn bộ quyền của người đó.
+In the **Authorization Rules** chapter, delegated authorization is allowing a subject to perform certain actions using authority delegated by another subject, within a defined scope and conditions. The delegate does not automatically become the delegator, nor receive all of the delegator's permissions.
 
-Trong module bảo vệ logic nghiệp vụ, cơ chế này cần ngăn các tình huống dùng ủy quyền để tự duyệt, vượt hạn mức, truy cập sai đối tượng hoặc tiếp tục thao tác sau khi quyền đã bị thu hồi. Các quyết định phải kết hợp danh tính thật, quyền theo đối tượng, trạng thái nghiệp vụ, transaction và idempotency.
+In the business logic security module, this mechanism must prevent using delegation for self-approval, exceeding limits, accessing wrong objects, or continuing to act after revocation. Decisions must combine real identity, object-level permissions, business state, transactions, and idempotency.
 
-Bài học dùng ví dụ trưởng bộ phận ủy quyền duyệt đề nghị chi cho một nhân sự khác. Các con số chỉ minh họa chính sách của hệ thống; phần quan trọng là cách ràng buộc và thực thi giới hạn.
+This lesson uses the example of a department head delegating expense-request approval to another staff member. The numbers merely illustrate system policy; the key part is how limits are bound and enforced.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt người thao tác, người cấp thẩm quyền, đối tượng tài nguyên và ứng dụng gọi API.
-- Thiết kế một bản ghi ủy quyền có phạm vi, hành động, hạn mức và thời hạn rõ ràng.
-- Kiểm tra quyền được sử dụng mà không bỏ qua quyền theo đối tượng hoặc phân tách trách nhiệm.
-- Xử lý thu hồi, ủy quyền tiếp, nhiều dịch vụ và tác vụ bất đồng bộ.
-- Kiểm thử quyền bị mở rộng, dùng sai đối tượng, yêu cầu lặp và tranh chấp hạn mức.
+- Distinguish the acting user, authority granter, target resource, and calling application.
+- Design a delegation record with explicit scope, actions, limits, and validity window.
+- Verify delegated permission in use without bypassing object-level permissions or separation of duties.
+- Handle revocation, sub-delegation, multiple services, and asynchronous tasks.
+- Test expanded permissions, wrong objects, duplicate requests, and limit contention.
 
-## 1. Vì sao chỉ thêm trường onBehalfOf là nguy hiểm?
+## 1. Why simply adding an onBehalfOf field is dangerous
 
-Giả sử Minh đăng nhập bằng tài khoản của mình rồi gửi:
+Suppose Minh logs into his own account and sends:
 
 ```http
 POST /expense-requests/er-123/approve
@@ -28,127 +28,127 @@ Content-Type: application/json
 }
 ```
 
-Nếu máy chủ đổi danh tính người xử lý thành Lan rồi chạy kiểm tra quyền thông thường của Lan, Minh có thể tự chọn người nhiều quyền hơn để hành động. Trường hợp có một bản ghi ủy quyền thật nhưng máy chủ bỏ qua phạm vi của bản ghi đó cũng nguy hiểm tương tự.
+If the server switches the actor's identity to Lan and runs Lan's normal permission checks, Minh can pick anyone with higher privileges to act through. Having a genuine delegation record while the server ignores that record's scope is equally dangerous.
 
-Ví dụ Lan chỉ ủy quyền duyệt tối đa 20 triệu đồng trong bộ phận A, nhưng API lại cho Minh dùng mọi quyền của Lan trên toàn tổ chức. Một cơ chế ban đầu phục vụ bàn giao công việc đã trở thành đường nâng quyền.
+For example, Lan delegated approval only up to 20 million VND in department A, yet the API lets Minh exercise all of Lan's permissions across the entire organization. A mechanism meant for task handover becomes a privilege-escalation path.
 
-Không nhận `onBehalfOf`, `X-Act-As-User` hoặc một ID người dùng từ client làm bằng chứng thẩm quyền. Client có thể chọn một bản ủy quyền để yêu cầu sử dụng, nhưng máy chủ phải xác minh bản ghi, các quan hệ và điều kiện áp dụng.
+Never accept `onBehalfOf`, `X-Act-As-User`, or a user ID from the client as proof of authority. A client may select a delegation record it wishes to invoke, but the server must verify the record, relationships, and applicable conditions.
 
-Việc chia sẻ mật khẩu của Lan cũng không tạo ra một thiết kế ủy quyền có thể kiểm chứng. Nó làm mất khả năng biết ai thực sự thao tác, khó thu hồi riêng và khó giới hạn hành động của Minh.
+Sharing Lan's password also fails to create a verifiable delegation design. It destroys attribution of who actually acted, makes individual revocation difficult, and cannot constrain Minh's actions.
 
-## 2. Bốn vai trò cần tách biệt
+## 2. Four roles to keep separate
 
-| Vai trò | Ý nghĩa | Ví dụ |
+| Role | Meaning | Example |
 | --- | --- | --- |
-| Người thực sự thao tác | Chủ thể được xác thực đang yêu cầu hành động | Minh |
-| Người cấp thẩm quyền | Chủ thể có quyền và đã cho phép sử dụng một phần quyền theo chính sách | Lan |
-| Chủ thể hoặc đối tượng tài nguyên | Người, tổ chức hoặc đối tượng mà hành động tác động tới | Đề nghị chi ER-123 của bộ phận A |
-| Ứng dụng hoặc dịch vụ gọi | Thành phần kỹ thuật chuyển hoặc thực hiện lời gọi | Web quản lý chi phí, dịch vụ phê duyệt |
+| Actual acting user | Authenticated subject requesting the action | Minh |
+| Authority granter | Subject holding rights who permitted scoped reuse per policy | Lan |
+| Target subject or resource | Person, org, or object affected by the action | Expense request ER-123 of department A |
+| Calling app or service | Technical component forwarding or making the call | Expense web app, approval service |
 
-Không nhất thiết bốn vai trò là bốn tài khoản. Điều cần thiết là hệ thống không làm mất các quan hệ này khi đi qua API, hàng đợi hoặc dịch vụ khác.
+The four roles need not be four separate accounts. What matters is that the system never drops these relationships as calls cross APIs, queues, or other services.
 
-Trong bài, dùng các tên nội bộ:
-
-```text
-actorPersonId      = người thực sự ra quyết định
-delegatorPersonId  = người cấp thẩm quyền
-delegationId       = bản ủy quyền được sử dụng
-clientId           = ứng dụng hoặc dịch vụ gửi yêu cầu
-resourceId         = đối tượng nghiệp vụ bị tác động
-```
-
-Đây là mô hình của ứng dụng, không phải khẳng định mọi giao thức token dùng cùng tên trường. Ý nghĩa của `subject` hoặc `sub` phải được hiểu theo loại token và hợp đồng của bên phát hành; không tự suy rằng nó luôn là người thao tác hoặc luôn là người được đại diện.
-
-Danh tính cá nhân cần được xác định từ nguồn tin cậy. Một người có tài khoản thường và tài khoản quản trị vẫn có thể là cùng một người khi kiểm tra tự duyệt hoặc phân tách trách nhiệm.
-
-## 3. Chính sách ví dụ: ủy quyền duyệt chi có giới hạn
-
-Giả sử Lan có quyền duyệt đề nghị chi trong bộ phận A với hạn mức hiện tại 100 triệu VND. Hệ thống cho phép Lan tạo bản ủy quyền D7 cho Minh:
-
-- Chỉ hành động `APPROVE_EXPENSE`.
-- Chỉ tenant T1 và bộ phận A.
-- Tối đa 20 triệu VND cho một quyết định duyệt.
-- Tổng giá trị được duyệt bằng D7 không vượt 50 triệu VND.
-- Có thời điểm bắt đầu và kết thúc cụ thể.
-- Không được ủy quyền tiếp.
-- Minh phải là nhân sự đủ điều kiện sử dụng ủy quyền trong tổ chức.
-- Không được dùng D7 để duyệt đề nghị do Minh hoặc Lan tạo, hoặc đề nghị mà một trong hai là người hưởng chi theo chính sách ví dụ.
-
-Chính sách của ví dụ còn yêu cầu Lan vẫn có thẩm quyền tương ứng tại thời điểm một quyết định mới được chấp nhận. Nếu hạn mức hiện tại của Lan giảm xuống 15 triệu, D7 không cho Minh tiếp tục duyệt một đề nghị 18 triệu chỉ vì bản ghi vẫn ghi 20 triệu.
-
-Không phải mọi mô hình ủy quyền đều chọn quy tắc hiệu lực như vậy. Một số hệ thống có hợp đồng ủy quyền độc lập hoặc quy tắc giữ hiệu lực khác. Điều bắt buộc là định nghĩa rõ cách quyền nguồn thay đổi ảnh hưởng đến quyền đã cấp, rồi thực thi nhất quán.
-
-Minh không cần vốn có đầy đủ quyền duyệt như Lan, vì mục đích của ủy quyền là cấp khả năng hành động có giới hạn. Tuy nhiên, Minh vẫn phải thỏa các điều kiện nền như tài khoản hoạt động, thuộc phạm vi được nhận ủy quyền và không vi phạm các chính sách bắt buộc.
-
-## 4. Quyền sử dụng là phần giao của các giới hạn
-
-Với chính sách trên, một hành động chỉ được chấp nhận khi:
+In this lesson, internal names are used:
 
 ```text
-danh tính actor và ứng dụng gọi đã được xác minh
-AND actor đủ điều kiện sử dụng ủy quyền
-AND bản ủy quyền đúng actor, đúng tenant, còn hiệu lực và chưa bị thu hồi
-AND hành động nằm trong tập được ủy quyền
-AND đối tượng nằm trong phạm vi được ủy quyền
-AND người cấp thẩm quyền hiện vẫn được phép với hành động và đối tượng đó
-AND không vi phạm phân tách trách nhiệm
-AND trạng thái và nội dung nghiệp vụ phù hợp
-AND hạn mức từng lần và hạn mức tích lũy còn đủ
-AND kiểm tra và ghi nhận được bảo vệ trước cập nhật đồng thời
+actorPersonId      = person actually making the decision
+delegatorPersonId  = person granting authority
+delegationId       = delegation record being used
+clientId           = application or service sending the request
+resourceId         = business object being acted upon
 ```
 
-Có thể hình dung quyền sử dụng D7 là phần giao giữa quyền nguồn còn hiệu lực, phạm vi của D7 và các chính sách bắt buộc của hệ thống. Không cộng dồn mọi quyền của Minh với mọi quyền của Lan rồi cho request chọn tổ hợp thuận lợi nhất.
+This is an application model, not a claim that every token protocol uses identical field names. The meaning of `subject` or `sub` must be interpreted by token type and issuer contract; never assume it is always the actor or always the represented person.
 
-Ví dụ:
+Individual identity must be determined from trusted sources. One person holding both a regular account and an admin account may still be the same individual when checking self-approval or separation of duties.
 
-| Yêu cầu | Kết quả theo D7 |
+## 3. Example policy: bounded expense-approval delegation
+
+Suppose Lan holds expense approval permission in department A with a current limit of 100 million VND. The system allows Lan to create delegation D7 for Minh:
+
+- Only action `APPROVE_EXPENSE`.
+- Only tenant T1 and department A.
+- At most 20 million VND per approval decision.
+- Total value approved via D7 cannot exceed 50 million VND.
+- Explicit start and end timestamps.
+- No further sub-delegation permitted.
+- Minh must be an employee eligible to use delegations in the organization.
+- D7 cannot be used to approve requests created by Minh or Lan, or where either is the payout beneficiary per the example policy.
+
+The example policy also requires Lan to still hold corresponding authority when a new decision is accepted. If Lan's current limit drops to 15 million, D7 does not let Minh continue approving an 18 million request merely because the record still reads 20 million.
+
+Not every delegation model chooses this validity rule. Some systems have independent delegation contracts or different persistence rules. What is mandatory is explicitly defining how source permission changes affect issued delegations, and enforcing it consistently.
+
+Minh does not need to already possess full approval rights like Lan, because delegation exists to grant bounded capability. Still, Minh must meet baseline conditions like an active account, eligibility to receive delegation, and compliance with mandatory policies.
+
+## 4. Usable permission is the intersection of constraints
+
+Under the policy above, an action is accepted only when:
+
+```text
+actor identity and calling app are verified
+AND actor is eligible to use delegation
+AND delegation matches actor, tenant, is active, and is unrevoked
+AND action is within delegated set
+AND object is within delegated scope
+AND delegator still currently holds permission for that action and object
+AND no separation-of-duties violation
+AND business state and content are valid
+AND per-decision and cumulative limits remain sufficient
+AND checking and recording are protected against concurrent updates
+```
+
+You can picture D7's usable rights as the intersection of active source rights, D7's scope, and mandatory system policies. Never combine all of Minh's rights with all of Lan's rights and let requests pick the most favorable combination.
+
+Examples:
+
+| Request | Outcome under D7 |
 | --- | --- |
-| Duyệt 12 triệu VND, bộ phận A, người khác tạo, còn đủ tổng hạn mức | Có thể được phép sau các kiểm tra còn lại |
-| Duyệt 25 triệu VND, bộ phận A | Vượt hạn mức mỗi lần |
-| Duyệt 10 triệu VND, bộ phận B | Ngoài phạm vi đối tượng |
-| Sửa tài khoản nhận tiền của ER-123 | Không thuộc hành động được ủy quyền |
-| Từ chối đề nghị khi D7 chỉ cho `APPROVE_EXPENSE` | Không tự được phép chỉ vì cùng thuộc nghiệp vụ duyệt |
-| Duyệt đề nghị do Minh tạo | Vi phạm phân tách trách nhiệm |
-| Duyệt sau khi Lan mất quyền nguồn | Bị chặn theo chính sách hiệu lực đã chọn |
+| Approve 12M VND, dept A, created by someone else, enough cumulative limit | Can be permitted after remaining checks |
+| Approve 25M VND, dept A | Exceeds per-decision limit |
+| Approve 10M VND, dept B | Outside object scope |
+| Edit payout account on ER-123 | Not in delegated actions |
+| Reject request when D7 only allows `APPROVE_EXPENSE` | Not implicitly permitted merely by belonging to approval flow |
+| Approve request created by Minh | Violates separation of duties |
+| Approve after Lan loses source permission | Blocked per chosen validity policy |
 
-Nếu Minh có một quyền độc lập khác, hệ thống có thể cung cấp đường hành động bằng quyền riêng theo chính sách. Không âm thầm chuyển từ một lệnh sử dụng D7 đã bị từ chối sang quyền khác, làm audit ghi sai căn cứ quyết định.
+If Minh holds separate independent rights, the system may offer a path using his own rights per policy. Never silently fall back from a rejected D7 command to another right, causing audits to misstate the decision basis.
 
-## 5. Thiết kế bản ghi ủy quyền
+## 5. Designing the delegation record
 
-Một mô hình có thể gồm:
+A model may include:
 
-| Dữ liệu | Mục đích |
+| Data | Purpose |
 | --- | --- |
-| `delegationId`, `tenantId` | Định danh và giới hạn phạm vi tổ chức |
-| `delegatorPersonId`, `delegatePersonId` | Xác định người cấp và người nhận thẩm quyền |
-| `allowedActions` | Tập hành động cụ thể, không mặc định là toàn bộ quyền |
-| Phạm vi tài nguyên | Chẳng hạn tập bộ phận, dự án hoặc nhóm đối tượng được phép |
-| Hạn mức và loại tiền | Giới hạn mỗi hành động và tổng tích lũy nếu có |
-| `startsAt`, `endsAt` | Khoảng thời gian sử dụng |
-| `state`, `revokedAt` | Hiệu lực và thu hồi |
-| `canRedelegate`, `parentDelegationId` | Quy tắc và liên kết ủy quyền tiếp nếu hỗ trợ |
-| `version`, phiên bản chính sách | Chống cập nhật cũ và giải thích quyết định |
-| Người tạo, lý do và audit | Truy vết nguồn gốc thay đổi |
+| `delegationId`, `tenantId` | Identification and organizational scope boundary |
+| `delegatorPersonId`, `delegatePersonId` | Identifies authority granter and recipient |
+| `allowedActions` | Explicit action set, never defaulting to all rights |
+| Resource scope | E.g., allowed departments, projects, or object groups |
+| Limits and currency | Per-action cap and cumulative total if applicable |
+| `startsAt`, `endsAt` | Active validity window |
+| `state`, `revokedAt` | Validity and revocation |
+| `canRedelegate`, `parentDelegationId` | Sub-delegation rules and parent link if supported |
+| `version`, policy version | Prevents stale updates and explains decisions |
+| Creator, reason, and audit | Provenance tracing of changes |
 
-Phạm vi nên dùng định danh chuẩn hoặc điều kiện do máy chủ quản lý. Không lưu một chuỗi điều kiện tùy ý mà client có thể biến thành truy vấn rộng hơn, hoặc dựa vào `departmentId` trong body của lệnh duyệt để chứng minh đối tượng thuộc bộ phận A.
+Scopes should use canonical identifiers or server-managed predicates. Never store an arbitrary condition string that clients might turn into broader queries, nor rely on `departmentId` in an approval body to prove the object belongs to department A.
 
-Một thay đổi làm rộng quyền cần được xử lý như thay đổi chính sách có thẩm quyền: tăng hạn mức, kéo dài thời gian, thêm bộ phận hoặc cho phép ủy quyền tiếp. Không coi đó là sửa ghi chú thông thường.
+Any edit widening permissions must be treated as an authoritative policy change: raising limits, extending end times, adding departments, or enabling sub-delegation. Never treat it like editing an ordinary note.
 
-Với hạn mức tích lũy, nên có dữ liệu sử dụng hoặc sổ ghi nhận đủ để giải thích từng khoản đã tiêu thụ. Chỉ có một trường tổng mà không liên kết được với quyết định sẽ khó xử lý retry, đối soát và đính chính.
+For cumulative limits, store usage records or a ledger sufficient to explain every consumed amount. A single total field unlinked to decisions makes retries, reconciliation, and corrections difficult.
 
-## 6. Cấp ủy quyền cũng là một hành động cần phân quyền
+## 6. Issuing a delegation is also an action requiring authorization
 
-Người có quyền duyệt không nhất thiết có quyền ủy quyền. Hệ thống cần một chính sách riêng quyết định ai được cấp loại quyền nào cho ai.
+Holding approval rights does not automatically grant delegation rights. The system needs a dedicated policy deciding who may delegate which rights to whom.
 
-Ví dụ khi Lan tạo D7, máy chủ kiểm tra:
+For instance, when Lan creates D7, the server checks:
 
-1. Lan được phép cấp ủy quyền duyệt chi trong phạm vi này.
-2. Phạm vi và hạn mức đề xuất không vượt phần quyền được phép chuyển giao.
-3. Minh là người nhận hợp lệ và không bị khóa hoặc loại khỏi phạm vi tổ chức.
-4. Khoảng thời gian hợp lệ, không vượt thời gian tối đa của chính sách.
-5. Không bật ủy quyền tiếp nếu Lan hoặc loại grant không cho phép.
-6. Không có quan hệ bị cấm theo chính sách phân tách trách nhiệm.
-7. Những thay đổi cần phê duyệt bổ sung đã đi qua quy trình tương ứng.
+1. Lan is permitted to delegate expense approval within this scope.
+2. Proposed scope and limits do not exceed the transferable portion of her authority.
+3. Minh is a valid recipient and is not locked or excluded from the organizational scope.
+4. Time window is valid and does not exceed policy maximum duration.
+5. Sub-delegation is not enabled if Lan or the grant type prohibits it.
+6. No prohibited relationships per separation-of-duties policy.
+7. Changes requiring additional approval have completed that workflow.
 
 ```http
 POST /delegations
@@ -166,11 +166,11 @@ Content-Type: application/json
 }
 ```
 
-Các trường này là đề xuất. Máy chủ lấy người cấp từ ngữ cảnh xác thực, xác minh từng giới hạn và lưu bản ghi có thẩm quyền. Nếu một quản trị viên tạo thay Lan, phải kiểm tra quyền tạo thay và lưu cả người thực sự thao tác lẫn người cấp thẩm quyền theo chính sách; không để body tự chọn một người có quyền cao hơn.
+These fields are proposals. The server takes the granter from authenticated context, verifies every bound, and persists an authoritative record. If an administrator creates on Lan's behalf, verify act-on-behalf creation rights and record both the actual actor and granter per policy; never let the body pick a higher-privileged person.
 
-## 7. Sử dụng ủy quyền trên một đối tượng cụ thể
+## 7. Using a delegation on a specific object
 
-Minh có thể gửi:
+Minh might send:
 
 ```http
 POST /expense-requests/er-123/approve
@@ -184,24 +184,24 @@ Content-Type: application/json
 }
 ```
 
-Máy chủ không đổi Minh thành Lan. Nó dựng ngữ cảnh gồm actor Minh, grant D7, người cấp Lan và ứng dụng gọi đã được xác minh.
+The server does not turn Minh into Lan. It builds a context containing actor Minh, grant D7, delegator Lan, and the verified calling application.
 
-Luồng tải dữ liệu cần kiểm tra:
+Data-loading checks must verify:
 
-- D7 thuộc tenant đang xử lý và được cấp cho Minh.
-- ER-123 được tải trong phạm vi phù hợp, không dựa vào tổ chức client tự khai.
-- Bộ phận, người tạo, người hưởng chi, số tiền và trạng thái lấy từ dữ liệu lưu trữ.
-- Nội dung đang xét khớp revision mà người dùng định duyệt.
-- Lan có thẩm quyền hiện tại đối với ER-123 và D7 không mở rộng thẩm quyền đó.
-- Các guard không tự duyệt áp dụng cho cả actor thực tế lẫn người được đại diện theo chính sách.
+- D7 belongs to the active tenant and was issued to Minh.
+- ER-123 is loaded within appropriate scope, never trusting client-declared organization.
+- Department, creator, beneficiary, amount, and state come from persisted data.
+- Content under review matches the revision the user intends to approve.
+- Lan has current authority over ER-123 and D7 does not widen that authority.
+- Anti-self-approval guards apply to both the actual actor and represented person per policy.
 
-Nếu chỉ kiểm tra `createdBy != delegatorPersonId`, Minh có thể duyệt đề nghị của chính mình bằng danh nghĩa Lan. Nếu chỉ kiểm tra `createdBy != actorPersonId`, Lan có thể nhờ Minh duyệt đề nghị do Lan tạo. Ví dụ này cố ý chặn cả hai.
+Checking only `createdBy != delegatorPersonId` allows Minh to approve his own request under Lan's name. Checking only `createdBy != actorPersonId` allows Lan to have Minh approve a request Lan created. This example intentionally blocks both.
 
-Quyết định lưu phải phản ánh “Minh thực hiện bằng D7 do Lan cấp”, thay vì chỉ ghi `approvedBy = Lan` và làm mất người ra quyết định thực tế.
+The persisted decision must reflect “Minh acted using D7 issued by Lan”, rather than recording only `approvedBy = Lan` and erasing the actual decision-maker.
 
-## 8. Minh họa Java: kiểm tra một ủy quyền duyệt chi
+## 8. Java illustration: checking an expense-approval delegation
 
-Đoạn mã dưới đây chỉ mô hình hóa hành động duyệt bằng VND. Các record được dựng từ dữ liệu đã xác thực phía máy chủ, không phải bằng chứng do client tự gửi. Ví dụ dùng record của Java 16 trở lên.
+The code below models only VND approval actions. Records are constructed from server-verified data, never client-supplied claims. The example uses Java 16+ records.
 
 ```java
 import java.time.Instant;
@@ -293,38 +293,38 @@ final class DelegatedApprovalPolicy {
 }
 ```
 
-`ApprovalDelegation` là kiểu đã được tầng tải dữ liệu xác định chỉ dành cho `APPROVE_EXPENSE`. Nếu dùng một grant tổng quát, phải kiểm tra tập hành động trước khi dựng hoặc dùng mô hình tương ứng. Không diễn giải mọi bản ủy quyền thành quyền duyệt.
+`ApprovalDelegation` is a type scoped by the data-loading layer exclusively for `APPROVE_EXPENSE`. If using a generic grant, check the allowed action set before constructing or applying the model. Never interpret every delegation as approval authority.
 
-Biến `delegatorMayApproveThisExpense` là kết quả kiểm tra quyền có thẩm quyền của máy chủ cho chính đối tượng, không phải cờ nhận từ body. Kiểm tra đó phải xét hạn mức hiện tại và các điều kiện quyền nguồn cần thiết.
+`delegatorMayApproveThisExpense` is the result of an authoritative server permission check on this exact object, not a body flag. That check must evaluate current limits and required source permission conditions.
 
-Đoạn mã chưa kiểm tra hạn mức tích lũy, version, revocation đồng thời hoặc nguồn danh tính. Các trường bắt buộc và dữ liệu VND phải được xác thực khi dựng mô hình; không đưa một số tiền loại tiền khác vào `amountVnd`. Service còn phải bảo vệ việc kiểm tra và ghi nhận bằng transaction phù hợp.
+The snippet does not yet check cumulative limits, versions, concurrent revocation, or identity provenance. Required fields and VND figures must be validated when constructing the model; never pass an amount in another currency into `amountVnd`. Services must also guard checks and writes with appropriate transactions.
 
-## 9. Transaction bảo vệ hạn mức và quyết định
+## 9. Transactions protecting limits and decisions
 
-Giả sử D7 còn tổng hạn mức 15 triệu, nhưng hai request cùng duyệt hai đề nghị 10 triệu. Nếu cả hai đọc hạn mức trước rồi cập nhật sau, tổng được duyệt có thể vượt giới hạn dù từng request đều dưới 20 triệu.
+Suppose D7 has 15 million cumulative limit remaining, and two requests simultaneously approve two 10 million requests. If both read the limit first and update later, total approved amount can exceed the limit even though each request is below 20 million.
 
-Luồng xử lý có thể là:
+Processing flow can be:
 
 ```text
 BEGIN TRANSACTION
-  nhận quyền xử lý idempotency key
-  nếu là cùng lệnh đã commit: kiểm tra quyền xem và trả kết quả cũ
+  claim idempotency key processing
+  if same already-committed command: check view permission and return old result
 
-  bảo vệ grant và dữ liệu hạn mức bằng giao thức khóa hoặc version
-  tải và bảo vệ đề nghị, vòng duyệt, snapshot liên quan
-  kiểm tra danh tính, quyền nguồn, hiệu lực và phạm vi grant
-  kiểm tra quyền trên đối tượng và phân tách trách nhiệm
-  kiểm tra version, revision, trạng thái và hạn mức từng lần
-  tiêu thụ hạn mức tổng nếu còn đủ
-  ghi quyết định cùng actor, delegator, grant và snapshot
-  cập nhật vòng duyệt và trạng thái đề nghị theo chính sách
-  ghi audit, outbox và kết quả idempotency
+  protect grant and limit data via lock or version protocol
+  load and protect request, approval round, and related snapshot
+  check identity, source rights, validity, and grant scope
+  check object permissions and separation of duties
+  check version, revision, state, and per-decision limit
+  consume cumulative limit if sufficient
+  record decision with actor, delegator, grant, and snapshot
+  update approval round and request state per policy
+  write audit, outbox, and idempotency result
 COMMIT
 ```
 
-Các đường thu hồi hoặc thay đổi grant phải tham gia cùng cơ chế nhất quán. Nếu chọn khóa, quy định thứ tự khóa thống nhất cho grant, hạn mức và đối tượng để hạn chế deadlock. Với nguồn quyền ở dịch vụ khác, cần xác định bằng chứng hiệu lực và ranh giới quyết định thay vì giả định một transaction cục bộ khóa được toàn hệ thống.
+Paths revoking or modifying grants must participate in the same consistency mechanism. If locking, define a consistent lock order for grant, limit, and object to reduce deadlocks. With permission sources in other services, define validity evidence and decision boundaries rather than assuming a local transaction locks the entire system.
 
-Ví dụ cập nhật hạn mức có điều kiện:
+Conditional limit update example:
 
 ```sql
 UPDATE delegation_budget
@@ -337,208 +337,208 @@ WHERE tenant_id = :authorized_tenant_id
   AND :amount_vnd <= total_limit_vnd - used_vnd;
 ```
 
-Phải có ràng buộc miền bảo đảm các giá trị tiền và hạn mức nằm trong khoảng hợp lệ. Chỉ khi cập nhật đúng một hàng mới tiếp tục; không có hàng bị cập nhật không phải duyệt thành công.
+Domain constraints must ensure monetary amounts and limits stay in valid ranges. Proceed only when exactly one row updates; zero updated rows does not constitute a successful approval.
 
-Việc tiêu thụ hạn mức, ghi sổ sử dụng và ghi quyết định nằm cùng transaction nếu cùng cơ sở dữ liệu. Nếu quyết định không ghi được, không để hạn mức bị trừ riêng. Mỗi lần sử dụng cần định danh để retry không bị tính thêm.
+Limit consumption, usage ledger entries, and decision persistence share the same transaction when in the same database. If the decision fails to persist, never let the limit stay deducted alone. Each consumption needs an identifier so retries do not double-count.
 
-Theo chính sách ví dụ, tổng hạn mức đếm giá trị các quyết định duyệt đã commit. Việc đề nghị bị xử lý lại hoặc một bước sau thất bại không tự hoàn lại hạn mức. Nếu doanh nghiệp cho phép hoàn hạn mức, đó phải là một quy tắc và bút toán có căn cứ, không xóa dấu vết sử dụng cũ.
+Under the example policy, cumulative limits count the value of committed approval decisions. Re-processing a request or failing a later step does not automatically refund the limit. If business rules allow limit restoration, that must be a grounded rule and ledger entry, never erasing old usage records.
 
-## 10. Token, scope và lời gọi giữa các dịch vụ
+## 10. Tokens, scopes, and inter-service calls
 
-Token hợp lệ có thể mang hoặc tham chiếu tới thông tin ủy quyền, nhưng chữ ký hợp lệ không thay thế toàn bộ quyết định nghiệp vụ.
+A valid token may carry or reference delegation information, yet a valid signature does not replace the full business decision.
 
-Điểm nhận cần kiểm chứng theo cơ chế của nền tảng:
+Receiving endpoints must verify per platform mechanisms:
 
-- Nguồn phát hành và tính xác thực của credential.
-- Đối tượng nhận hoặc API mà credential được dùng cho.
-- Thời hạn, loại token và các điều kiện hiệu lực cần thiết.
-- Danh tính actor, ứng dụng gọi và ngữ cảnh ủy quyền được tin cậy.
-- Scope hoặc quyền kỹ thuật cần thiết, kết hợp với bản ghi và policy nghiệp vụ.
+- Issuer and credential authenticity.
+- Intended audience or API for which the credential is used.
+- Expiration, token type, and required validity conditions.
+- Actor identity, calling app, and trusted delegation context.
+- Required technical scopes or permissions, combined with business records and policy.
 
-Một scope như `expense:approve` không tự cho biết có được duyệt ER-123 của tenant T1, số tiền bao nhiêu và có xung đột lợi ích hay không. Những điều kiện đó vẫn phải được đánh giá.
+A scope like `expense:approve` does not indicate whether ER-123 in tenant T1 may be approved, for what amount, or whether conflicts of interest exist. Those conditions must still be evaluated.
 
-Ứng dụng hoặc dịch vụ cũng có quyền riêng. Việc một client được đăng ký hoặc được phép gọi API không có nghĩa nó có thể sử dụng mọi quyền của mọi người dùng. Trường hợp dịch vụ hành động bằng quyền riêng và trường hợp hành động theo ủy quyền của người dùng cần được phân biệt trong policy và audit.
+Applications and services also have their own permissions. Being registered or allowed to call an API does not mean a client may exercise every permission of every user. Cases where a service acts under its own authority versus user delegation must be distinguished in policy and audit.
 
-Ví dụ nhiều chặng:
+Multi-hop example:
 
 ```mermaid
 sequenceDiagram
     participant M as Minh
-    participant W as Ứng dụng chi phí
-    participant A as Dịch vụ phê duyệt
-    participant P as Nguồn policy và grant
-    M->>W: Yêu cầu duyệt ER-123 bằng D7
-    W->>A: Lời gọi có credential đúng API và ngữ cảnh được xác minh
-    A->>P: Kiểm tra D7, actor, quyền nguồn và phạm vi
-    P-->>A: Quyết định và dữ liệu hiệu lực
-    A->>A: Kiểm tra nghiệp vụ, transaction, hạn mức
-    A-->>W: Kết quả đã commit
-    W-->>M: Hiển thị quyết định và căn cứ ủy quyền
+    participant W as Expense App
+    participant A as Approval Service
+    participant P as Policy and Grant Source
+    M->>W: Request approval of ER-123 via D7
+    W->>A: Call with API-scoped credential and verified context
+    A->>P: Check D7, actor, source authority, and scope
+    P-->>A: Decision and validity data
+    A->>A: Business checks, transaction, limit consumption
+    A-->>W: Committed outcome
+    W-->>M: Display decision and delegation basis
 ```
 
-Không chuyển tiếp vô điều kiện một token dành cho dịch vụ A sang dịch vụ B. Nếu nền tảng có cơ chế chuyển đổi token hoặc truyền thẩm quyền giữa các dịch vụ, việc đó phải được cấp phép, giới hạn đúng đối tượng nhận và giữ được nguồn gốc actor cùng phạm vi cần thiết.
+Never blindly forward a token intended for service A to service B. If the platform provides token exchange or cross-service authority propagation, it must be authorized, audience-restricted, and preserve actor provenance and required scope.
 
-Dịch vụ nhận không được tin header danh tính tùy ý từ một caller không có quyền xác nhận danh tính đó. Ranh giới xác thực giữa proxy, ứng dụng và API cần rõ ràng.
+Receiving services must never trust arbitrary identity headers from a caller lacking authority to assert that identity. Authentication boundaries across proxies, applications, and APIs must be explicit.
 
-## 11. Ủy quyền tiếp phải làm hẹp quyền
+## 11. Sub-delegation must narrow permissions
 
-Ví dụ D7 không cho ủy quyền tiếp, nên Minh không được tạo D8 dựa trên quyền nhận từ Lan. Việc có thể duyệt bằng D7 không tự cấp quyền tạo một grant khác.
+In the example, D7 forbids sub-delegation, so Minh cannot create D8 based on authority received from Lan. Being able to approve via D7 does not implicitly grant permission to issue another grant.
 
-Nếu sản phẩm hỗ trợ chuỗi ủy quyền, mỗi grant con phải bị ràng buộc bởi grant cha:
+If the product supports delegation chains, each child grant must be constrained by its parent grant:
 
 ```text
-hành động con không rộng hơn hành động cha
-phạm vi đối tượng con không rộng hơn phạm vi cha
-thời hạn con không vượt thời hạn cha
-hạn mức con không tạo thêm quyền vượt phần được cha cấp
-độ sâu và quan hệ ủy quyền tiếp tuân thủ chính sách
+child actions no broader than parent actions
+child object scope no broader than parent scope
+child duration does not exceed parent duration
+child limits create no authority beyond parent allocation
+sub-delegation depth and relationships comply with policy
 ```
 
-Hệ thống cần phát hiện chu trình, giới hạn độ sâu và kiểm tra các liên kết có thẩm quyền. Không nhận một danh sách ID do client gửi rồi coi đó là chuỗi quyền hợp lệ.
+The system must detect cycles, enforce depth limits, and verify authoritative links. Never accept a client-sent ID list and treat it as a valid authority chain.
 
-Hạn mức tổng đặc biệt dễ bị nhân lên. Một grant cha có tổng hạn mức 50 triệu không thể tạo hai grant con rồi cho mỗi grant tiêu thụ độc lập 50 triệu nếu invariant của grant cha vẫn là 50 triệu. Phải tính hoặc dành phần quyền sử dụng ở các cấp liên quan bằng cơ chế nhất quán.
+Cumulative limits are particularly prone to multiplication. A parent grant with a 50 million cumulative limit cannot spawn two child grants each independently consuming 50 million if the parent invariant remains 50 million. Consumption must be tracked or allocated across relevant levels via a consistent mechanism.
 
-Thu hồi grant cha hoặc mất thẩm quyền ở một liên kết phải có quy tắc ảnh hưởng đến grant con. Nếu yêu cầu thu hồi toàn chuỗi có hiệu lực tại quyết định mới, chỉ kiểm tra grant lá là không đủ.
+Revoking a parent grant or losing authority along a link must have defined rules affecting child grants. If chain-wide revocation must take effect on new decisions, checking only the leaf grant is insufficient.
 
-Không tự gom quyền từ nhiều nhánh không tương thích để thực hiện một hành động không grant nào thực sự cho phép. Nếu có chính sách phối hợp nhiều căn cứ quyền, cần định nghĩa rõ cách kết hợp và kiểm thử riêng.
+Never aggregate rights from incompatible branches to perform an action no single grant actually allows. If a policy combines multiple authority bases, define combination rules explicitly and test them separately.
 
-## 12. Thu hồi và các loại thời hạn có ý nghĩa khác nhau
+## 12. Revocation and distinct expiration semantics
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Đối tượng có thời hạn | Điều gì hết hiệu lực? |
+| Expiring entity | What ceases to be valid? |
 | --- | --- |
-| Credential hoặc access token | Khả năng dùng credential đó để gọi API theo giao thức |
-| Grant ủy quyền | Khả năng tạo hành động mới dựa trên grant theo chính sách |
-| Quyết định duyệt | Hiệu lực của một quyết định đã ghi theo quy trình nghiệp vụ |
-| Thao tác đang thực hiện | Quyền và nghĩa vụ xử lý một operation đã được nhận |
+| Credential or access token | Ability to use that credential to call APIs per protocol |
+| Delegation grant | Ability to initiate new actions based on the grant per policy |
+| Approval decision | Validity of a recorded decision under the business workflow |
+| In-flight operation | Authority and obligation to finish an already-accepted operation |
 
-Trong ví dụ, D7 hết hạn chặn việc nhận quyết định duyệt mới. Nó không tự xóa các quyết định hợp lệ đã commit trước đó. Việc những quyết định cũ còn đủ điều kiện cho bước chi tiền hay bị thu hồi cần do chính sách phê duyệt và cổng thực hiện xác định riêng.
+In the example, D7 expiring blocks accepting new approval decisions. It does not erase valid decisions already committed earlier. Whether prior decisions remain eligible for payout or get revoked must be determined separately by approval policy and the execution gate.
 
-Tương tự, Lan mất quyền sau một quyết định đã commit không tự biến lịch sử thành chưa từng được duyệt. Muốn thu hồi các quyết định đang có hiệu lực phải có quy tắc và hành động tương ứng.
+Likewise, Lan losing permissions after a committed decision does not rewrite history into never-approved. Revoking active decisions requires dedicated rules and actions.
 
-Khi thu hồi D7 đồng thời với một quyết định mới, cần một ranh giới có thẩm quyền xác định bên nào được chấp nhận trước. Kiểm tra grant rồi ghi quyết định ở một thời điểm không được bảo vệ có thể cho phép quyết định mới sau khi việc thu hồi đã có hiệu lực theo hợp đồng.
+When D7 is revoked concurrently with a new decision, an authoritative boundary must decide which is accepted first. Checking a grant and writing a decision at an unprotected point can allow a new decision after revocation took effect per contract.
 
-Token hoặc cache chứa thông tin D7 có thể vẫn tồn tại sau thu hồi. Nếu API chỉ xác thực token ngoại tuyến và không có cơ chế kiểm tra trạng thái hoặc vô hiệu hóa tương ứng, không thể mặc định có thu hồi tức thời. Hệ thống phải chọn và công bố đúng ngữ nghĩa hiệu lực, đồng thời thiết kế cache, version hoặc kiểm tra nguồn có thẩm quyền cho phù hợp.
+Tokens or caches holding D7 details may persist after revocation. If an API validates tokens offline without corresponding status checks or invalidation, instant revocation cannot be assumed. Systems must choose and publish accurate validity semantics, designing caches, versions, or authoritative source checks accordingly.
 
-Nếu không lấy được dữ liệu bắt buộc để xác lập thẩm quyền, chặn hành động mới hoặc trả lỗi có thể retry theo hợp đồng. Không dùng việc dịch vụ policy tạm ngừng làm lý do mặc định cho phép mọi grant đã từng thấy.
+When required authority data cannot be fetched, block new actions or return retryable errors per contract. Never treat a temporary policy-service outage as reason to default-permit previously seen grants.
 
-## 13. Tác vụ chạy nền không được làm mất actor ban đầu
+## 13. Background tasks must preserve the original actor
 
-Giả sử Minh gửi lệnh duyệt lúc D7 còn hạn nhưng ứng dụng chỉ ghi một message để worker xử lý sau. Có hai thiết kế khác nhau:
+Suppose Minh sends an approval command while D7 is valid, yet the app only enqueues a message for a worker to process later. Two designs exist:
 
-1. Transaction tiếp nhận đã xác lập và commit quyết định duyệt. Worker chỉ làm hiệu ứng tiếp theo như gửi thông báo.
-2. Transaction chỉ lưu ý định cần duyệt. Worker sau đó mới kiểm tra và tạo quyết định.
+1. The intake transaction already established and committed the approval decision. The worker only executes follow-up effects like notifications.
+2. The transaction only saved an approval intent. The worker later evaluates and creates the decision.
 
-Ở thiết kế thứ hai, việc message được tạo trước hạn không tự chứng minh worker được phép duyệt sau hạn. Cần kiểm tra tại ranh giới nhận quyết định theo chính sách, hoặc có một cơ chế nhận quyền thực hiện trước đó được định nghĩa rõ và giới hạn.
+In the second design, creating the message before expiration does not prove the worker may approve after expiration. Checks are needed at the decision-acceptance boundary per policy, or an explicit, bounded prior execution authorization mechanism must exist.
 
-Message nên tham chiếu actor, grant, đối tượng, snapshot hoặc revision và operation tương ứng qua dữ liệu bền vững. Không chỉ lưu `executeAs = Lan` rồi để worker dùng credential toàn quyền của dịch vụ để quyết định thay.
+Messages should reference actor, grant, object, snapshot or revision, and corresponding operation via durable data. Never store only `executeAs = Lan` and let the worker decide using full service credentials.
 
-Worker phải phân biệt quyền kỹ thuật của chính nó với thẩm quyền nghiệp vụ cần cho lệnh. Service account có thể được phép cập nhật bảng nhưng vẫn không có quyền bỏ qua grant hoặc phân tách trách nhiệm.
+Workers must separate their own technical privileges from business authority required for the command. A service account may be allowed to update tables yet still lack authority to bypass grants or separation of duties.
 
-Nếu thao tác có tác dụng ngoài cơ sở dữ liệu, ghi ý định và operation ổn định, rồi xử lý kết quả chưa rõ bằng đối soát. Thu hồi grant không tự hoàn tác một khoản tiền hoặc thay đổi đã được hệ thống ngoài áp dụng.
+If an operation causes effects outside the database, record the intent and a stable operation ID, then resolve unknown outcomes via reconciliation. Revoking a grant does not automatically undo funds or changes already applied by an external system.
 
-## 14. Ngăn confused deputy và các đường mở rộng quyền
+## 14. Preventing confused deputy and privilege-escalation paths
 
-Confused deputy xảy ra khi một thành phần có quyền mạnh thực hiện giúp caller một hành động mà caller không được phép yêu cầu trong ngữ cảnh đó.
+Confused deputy occurs when a highly privileged component performs an action for a caller that the caller is unauthorized to request in that context.
 
-Ví dụ dịch vụ phê duyệt có credential quản trị, nhận `expenseId` và `onBehalfOf` từ client rồi gọi backend như Lan. Nếu nó không kiểm tra D7 trên ER-123, quyền của dịch vụ đang che lấp việc Minh không có thẩm quyền phù hợp.
+For instance, an approval service holds admin credentials, accepts `expenseId` and `onBehalfOf` from a client, and calls the backend as Lan. If it omits checking D7 on ER-123, the service's privileges mask Minh's lack of authority.
 
-Các điểm cần bảo vệ:
+Points to protect:
 
-- API trực tiếp, API hàng loạt và công cụ quản trị đều kiểm tra cùng phạm vi ủy quyền.
-- Caller không được tự chọn danh tính nguồn hoặc tạo bằng chứng grant hợp lệ.
-- Các trường số tiền, bộ phận, người tạo và người hưởng chi lấy từ đối tượng có thẩm quyền.
-- API sửa grant không cho người nhận tự tăng hạn mức, kéo dài hạn hoặc bật ủy quyền tiếp.
-- Quyền tạo và sửa policy, mapping danh tính hoặc nhóm duyệt được kiểm soát tương xứng.
-- Một grant đọc dữ liệu không tự được dùng để ghi; một grant duyệt không tự được dùng để sửa nội dung đã duyệt.
+- Direct APIs, bulk APIs, and admin tools all check the same delegation scope.
+- Callers cannot self-select source identity or forge valid grant evidence.
+- Amount, department, creator, and beneficiary fields come from the authoritative object.
+- Grant-editing APIs prevent recipients from raising limits, extending dates, or enabling sub-delegation.
+- Permissions to create/edit policies, identity mappings, or approval groups are proportionally controlled.
+- A read grant cannot be used to write; an approval grant cannot be used to edit approved content.
 
-Ủy quyền cũng không tự cấp quyền đọc mọi trường của người ủy quyền. Minh có thể cần xem dữ liệu để xét ER-123, nhưng không vì vậy được xem lương, ghi chú điều tra hoặc dữ liệu khác mà Lan có quyền truy cập. Tập trường và tài liệu được đọc cần chính sách phù hợp với nhiệm vụ đã cấp.
+Delegation also does not grant permission to read all of the delegator's fields. Minh may need to inspect data to review ER-123, but not salaries, investigation notes, or other data Lan can access. Readable fields and documents need policies matching the assigned task.
 
-Lọc danh sách tài nguyên hoặc hiển thị “các đề nghị có thể xử lý bằng D7” hữu ích cho giao diện, nhưng API hành động vẫn phải kiểm tra lại từng đối tượng. Danh sách có thể cũ và caller có thể gửi ID không xuất hiện trong danh sách.
+Filtering resource lists or showing “requests actionable under D7” helps the UI, yet action APIs must still re-check every object. Lists can go stale and callers can submit IDs absent from the list.
 
-## 15. Idempotency và audit của quyết định ủy quyền
+## 15. Idempotency and auditing of delegated decisions
 
-Retry cùng một lệnh không được trừ hạn mức hoặc ghi phiếu nhiều lần. Dấu vân tay của lệnh nên ràng buộc với các dữ liệu có ý nghĩa:
+Retrying the same command must never deduct limits or record votes multiple times. Command fingerprints should bind meaningful data:
 
 ```text
-tenant và actor
+tenant and actor
 delegationId
-hành động
-đối tượng, vòng duyệt và snapshot hoặc revision
-nội dung quyết định cùng các điều kiện phiên bản của lệnh
+action
+object, approval round, and snapshot or revision
+decision content and command version preconditions
 ```
 
-Cùng key nhưng đổi grant hoặc đối tượng là một ý định khác và phải bị từ chối theo hợp đồng idempotency. Key khác cũng không được giúp vượt invariant “một quyết định cho nhiệm vụ hiện tại” hoặc làm tiêu thụ hạn mức trùng.
+Same key with a changed grant or object is a different intent and must be rejected per idempotency contract. Different keys must also not bypass the “one decision per current task” invariant or double-consume limits.
 
-Khi trả kết quả đã commit, xác thực lại và kiểm tra quyền xem kết quả hiện tại. Không cần thực hiện lại thao tác duyệt chỉ vì grant đã hết hạn sau lần thành công; nhưng bản ghi idempotency cũng không phải quyền đọc công khai.
+When returning committed outcomes, re-authenticate and check current permission to view the result. Re-executing approval just because the grant expired after success is unnecessary; yet an idempotency record is also not a public read permit.
 
-Audit nên trả lời được:
+Audits should answer:
 
-| Thông tin | Ý nghĩa |
+| Information | Meaning |
 | --- | --- |
-| Actor thực tế và tài khoản sử dụng | Ai thật sự gửi quyết định |
-| Delegator và delegation ID/version | Dựa trên thẩm quyền nào |
-| Ứng dụng hoặc chuỗi dịch vụ | Qua thành phần nào |
-| Đối tượng, snapshot, hành động và kết quả | Đã quyết định điều gì trên nội dung nào |
-| Giới hạn áp dụng và lượng đã tiêu thụ | Vì sao quyết định nằm trong phạm vi |
-| Phiên bản policy và thời điểm có thẩm quyền | Quy tắc nào được dùng |
-| Operation, idempotency và mã tương quan | Liên kết retry, sự kiện và hiệu ứng liên quan |
+| Actual actor and account used | Who truly submitted the decision |
+| Delegator and delegation ID/version | Under whose authority |
+| Calling app or service chain | Through which components |
+| Object, snapshot, action, and outcome | What was decided on which content |
+| Applied limits and consumed amount | Why the decision stayed in bounds |
+| Policy version and authoritative timestamp | Which rules were evaluated |
+| Operation, idempotency, and correlation IDs | Links retries, events, and related effects |
 
-Phân biệt lần cố dùng D7 bị từ chối với quyết định đã được chấp nhận. Không ghi `approvedBy = Lan` như thể Lan trực tiếp bấm duyệt. Không đưa token hoặc bí mật credential vào log để bù cho việc thiếu ngữ cảnh actor.
+Distinguish denied attempts to use D7 from accepted decisions. Never log `approvedBy = Lan` as if Lan clicked approve directly. Never dump tokens or credential secrets into logs to compensate for missing actor context.
 
-## 16. Kiểm thử phạm vi, phân tách trách nhiệm và thời gian
+## 16. Testing scope, separation of duties, and time
 
-| Ca kiểm thử | Kết quả cần giữ |
+| Test case | Expected result |
 | --- | --- |
-| Minh dùng D7 đúng hành động, bộ phận và hạn mức | Chỉ chấp nhận sau mọi guard còn lại |
-| Người khác biết ID D7 | Không sử dụng được grant của Minh |
-| Dùng D7 trên tenant hoặc bộ phận khác | Không ghi quyết định và không trừ hạn mức |
-| Đổi `onBehalfOf`, `approvedBy` hoặc bộ phận trong body | Không thay nguồn thẩm quyền hoặc dữ liệu đối tượng |
-| Lan có quyền nhưng không được phép chuyển giao | Không tạo grant hợp lệ |
-| Minh không đủ quyền duyệt riêng nhưng đủ điều kiện nhận D7 | Được xét theo grant, không đòi phải có toàn bộ quyền của Lan |
-| Minh hoặc Lan là người tạo hoặc người hưởng chi | Bị chặn theo chính sách phân tách trách nhiệm của ví dụ |
-| Cùng người dùng tài khoản khác để tránh tự duyệt | Vẫn bị phát hiện khi quan hệ danh tính thuộc phạm vi chính sách |
-| Hành động sửa nội dung hoặc từ chối bằng grant chỉ cho đồng ý | Không được mở rộng tập hành động |
-| Chưa tới `startsAt`, đúng tại `endsAt` hoặc đã thu hồi | Hành vi khớp quy tắc thời gian và hiệu lực đã định |
-| Lan giảm hạn mức xuống dưới số tiền cần duyệt | Chặn quyết định mới theo chính sách quyền nguồn hiện tại |
-| Minh tự bật `canRedelegate` hoặc tạo grant con trái phép | Không hình thành quyền ủy quyền tiếp |
+| Minh uses D7 with valid action, department, and limit | Accepted only after all remaining guards pass |
+| Another user knows D7's ID | Cannot use Minh's grant |
+| Uses D7 on another tenant or department | No decision recorded and no limit deducted |
+| Injects `onBehalfOf`, `approvedBy`, or department in body | Does not alter authority source or object data |
+| Lan holds permission but lacks delegation rights | Cannot create a valid grant |
+| Minh lacks standalone approval rights but qualifies for D7 | Evaluated under grant, not required to hold all of Lan's rights |
+| Minh or Lan is requester or beneficiary | Blocked per example's separation-of-duties policy |
+| Same person uses another account to bypass self-approval | Still caught when identity linkage falls under policy scope |
+| Edits content or rejects using an approve-only grant | Cannot expand action set |
+| Before `startsAt`, exactly at `endsAt`, or revoked | Behavior matches defined time and validity rules |
+| Lan's limit drops below amount to approve | Blocks new decision per current source-authority policy |
+| Minh enables `canRedelegate` or creates unauthorized child grant | No sub-delegation rights formed |
 
-Các ca chuỗi và token cần kiểm tra sai đối tượng nhận, nguồn phát hành không được tin cậy, chuỗi có vòng lặp, grant cha đã thu hồi và phạm vi con rộng hơn cha. Token hợp lệ về hình thức không được bỏ qua các lỗi nghiệp vụ đó.
+Chain and token cases must test wrong audience, untrusted issuer, cyclic chains, revoked parent grant, and child scope broader than parent. Syntactically valid tokens must never bypass these business errors.
 
-## 17. Kiểm thử cạnh tranh, tác vụ nền và sự cố
+## 17. Testing concurrency, background tasks, and failures
 
-| Kịch bản | Invariant hoặc hành vi cần giữ |
+| Scenario | Invariant or behavior to preserve |
 | --- | --- |
-| Hai quyết định cùng dùng phần tổng hạn mức còn lại | Tổng đã tiêu thụ không vượt giới hạn |
-| Thu hồi đồng thời với nhận quyết định | Kết quả tuân theo ranh giới hiệu lực đã thiết kế |
-| Giảm hạn mức đồng thời với sử dụng grant | Không cập nhật dựa trên một giới hạn cũ ngoài hợp đồng |
-| Crash sau tiêu thụ hạn mức nhưng trước ghi quyết định | Transaction không để lại việc trừ riêng |
-| Mất phản hồi sau commit rồi retry cùng key | Không trừ thêm hoặc ghi thêm phiếu |
-| Dùng key khác cho cùng nhiệm vụ đã quyết định | Không tạo tác dụng nghiệp vụ trùng |
-| Sửa snapshot đồng thời với duyệt | Không gắn quyết định vào nội dung mới chưa xét |
-| Worker xử lý ý định sau khi grant hết hạn | Kiểm tra theo ranh giới tạo quyết định, không chỉ thời gian enqueue |
-| Cache còn grant cũ sau thu hồi | Hành vi đúng bảo đảm thu hồi mà hệ thống công bố |
-| Dịch vụ policy không khả dụng | Không mặc định chuyển sang toàn quyền của delegator hoặc service |
-| Hai grant con cùng tiêu thụ hạn mức cha | Không nhân lên tổng quyền sử dụng |
-| Sự kiện cũ đến sau khi grant thay đổi | Không áp dụng nhầm vào phiên bản hoặc quyết định mới |
+| Two decisions compete for remaining cumulative limit | Total consumed never exceeds cap |
+| Revocation races with decision acceptance | Outcome obeys designed validity boundary |
+| Limit reduction races with grant usage | Never updates based on stale cap outside contract |
+| Crash after consuming limit but before writing decision | Transaction leaves no orphaned deduction |
+| Response lost after commit, retried with same key | No extra deduction or extra vote |
+| Different key for same already-decided task | No duplicate business effect |
+| Snapshot modified concurrently with approval | Decision never attaches to unreviewed new content |
+| Worker processes intent after grant expires | Checked at decision-creation boundary, not just enqueue time |
+| Cache retains stale grant after revocation | Behavior matches published revocation guarantee |
+| Policy service unavailable | Never falls back to full delegator or service authority |
+| Two child grants consume parent limit concurrently | Total usable rights never multiply |
+| Stale event arrives after grant modification | Never misapplied to new version or decision |
 
-Kiểm tra cả dữ liệu đề nghị, quyết định, sổ sử dụng, hạn mức, audit và outbox. Một phản hồi lỗi không chứng minh an toàn nếu số tiền đã được tính vào hạn mức hoặc một lệnh thực hiện đã được tạo trước đó.
+Inspect request data, decisions, usage ledgers, limits, audits, and outbox entries. An error response does not prove safety if the amount was already charged to the limit or an execution command was already created beforehand.
 
-Các kiểm thử transaction và tranh chấp cần sử dụng cơ chế lưu trữ, khóa hoặc version thực tế. Mock một kết quả “được phép” rồi gọi hai hàm tuần tự không chứng minh hệ thống giữ được giới hạn khi chạy đồng thời.
+Transaction and contention tests must use real storage, locking, or versioning mechanisms. Mocking an “allowed” result and invoking two functions sequentially does not prove the system preserves limits concurrently.
 
-Vận hành nên quan sát số lần dùng grant ngoài phạm vi, grant hết hạn còn được gọi, thay đổi hạn mức bất thường, retry xung đột và chênh lệch giữa sổ sử dụng với tổng đã tiêu thụ. Các tín hiệu phục vụ điều tra; quyết định cho phép vẫn phải được thực thi ngay trên đường xử lý.
+Operations should monitor out-of-scope grant attempts, expired grant calls, abnormal limit changes, conflicting retries, and discrepancies between usage ledgers and total consumed values. Signals aid investigation; authorization decisions must still be enforced inline during processing.
 
-## 18. Cách áp dụng delegated authorization vào hệ thống của bạn
+## 18. Applying delegated authorization to your system
 
-1. Xác định actor thực tế, người cấp thẩm quyền, ứng dụng gọi và đối tượng tài nguyên bằng dữ liệu đáng tin cậy.
-2. Định nghĩa ai được chuyển giao loại quyền nào, cho ai và có được ủy quyền tiếp hay không.
-3. Lưu grant với hành động, phạm vi, hạn mức, loại tiền, thời gian và phiên bản rõ ràng.
-4. Chọn ngữ nghĩa quyền nguồn thay đổi, thu hồi và quyết định đã commit; tránh trộn chúng thành một cờ hiệu lực chung.
-5. Kiểm tra từng đối tượng, trạng thái, nội dung và xung đột trách nhiệm cho cả actor lẫn người được đại diện theo chính sách.
-6. Bảo vệ hạn mức và nhận quyết định bằng transaction, cập nhật có điều kiện cùng dữ liệu chống trùng.
-7. Giữ ngữ cảnh ủy quyền qua dịch vụ và tác vụ nền mà không dùng quyền kỹ thuật rộng để bỏ qua quyền nghiệp vụ.
-8. Thiết kế token, cache, retry, chuỗi ủy quyền và audit theo đúng bảo đảm hiệu lực đã chọn.
-9. Kiểm thử sai người, sai phạm vi, hết hạn, thu hồi, request đồng thời và lỗi giữa các bước ghi.
+1. Identify actual actor, authority granter, calling application, and target resource from trusted data.
+2. Define who may delegate which rights, to whom, and whether sub-delegation is permitted.
+3. Store grants with explicit actions, scopes, limits, currencies, time bounds, and versions.
+4. Choose semantics for source-right changes, revocation, and committed decisions; avoid merging them into one generic active flag.
+5. Check each object, state, content, and conflict of duties for both actor and represented subject per policy.
+6. Protect limits and decision persistence with transactions, conditional updates, and deduplication data.
+7. Propagate delegation context across services and background jobs without using broad technical privileges to bypass business rules.
+8. Design tokens, caches, retries, delegation chains, and audits matching chosen validity guarantees.
+9. Test wrong person, wrong scope, expiration, revocation, concurrent requests, and mid-write failures.
 
-Ủy quyền an toàn cho phép một người làm việc bằng một phần thẩm quyền được giao mà vẫn giữ được danh tính thực tế và giới hạn nghiệp vụ. Mỗi quyết định cần chứng minh ai đã hành động, dựa vào grant nào, trên đối tượng nào và vì sao các điều kiện của grant còn đúng tại ranh giới được hệ thống chấp nhận.
+Safe delegation lets someone act with a bounded portion of assigned authority while preserving real attribution and business constraints. Every decision must prove who acted, under which grant, on which object, and why grant conditions still held at the system's acceptance boundary.

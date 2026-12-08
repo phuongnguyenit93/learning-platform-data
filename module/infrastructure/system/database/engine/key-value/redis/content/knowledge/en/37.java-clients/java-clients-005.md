@@ -1,31 +1,31 @@
-# Kết nối dùng chung, connection pool và lệnh chặn
+# Shared Connections, Connection Pools, and Blocking Commands
 
-Một ứng dụng Java có thể vừa đọc cache bằng `GET`, vừa cập nhật Hash, vừa chờ công việc bằng `BLPOP` hoặc `XREADGROUP BLOCK`. Các thao tác cùng dùng Redis nhưng không có cùng đặc điểm sử dụng kết nối. Nếu chúng bị ghép vào một đường kết nối không phù hợp, một lệnh chờ dữ liệu có thể làm request cache bị chậm dù bản thân `GET` rất nhanh.
+A Java application may simultaneously read cache with `GET`, update Hashes, and wait for work with `BLPOP` or `XREADGROUP BLOCK`. These operations all use Redis, yet they do not share the same connection-usage characteristics. If they are combined onto an unsuitable connection path, a data-waiting command can slow down cache requests even though `GET` itself is very fast.
 
-Lựa chọn kết nối dùng chung hay pool cần dựa trên hợp đồng thread safety của client, trạng thái theo connection, thời gian giữ tài nguyên và yêu cầu cô lập giữa các workload. Bài học tập trung vào những quyết định này trong Java với Lettuce và Jedis, cùng cách giới hạn tải, chọn timeout và xử lý shutdown cho các lệnh chặn.
+Choosing between a shared connection and a pool must be based on the client's thread-safety contract, connection-level state, resource hold duration, and isolation requirements between workloads. This lesson focuses on those decisions in Java with Lettuce and Jedis, along with bounding load, choosing timeouts, and handling shutdown for blocking commands.
 
-## 1. Bốn ý nghĩa khác nhau của việc bị chặn
+## 1. Four Different Meanings of Being Blocked
 
-Cần phân biệt các hiện tượng trước khi chọn giải pháp:
+Distinguish these phenomena before picking a solution:
 
-| Hiện tượng | Thành phần phải chờ | Ví dụ |
+| Phenomenon | Component Forced to Wait | Example |
 |---|---|---|
-| Gọi API Java đồng bộ | Thread gọi API chờ phản hồi | `sync.get(key)` |
-| Lệnh Redis chờ dữ liệu | Một client connection bị đặt vào trạng thái chờ | `BLPOP jobs 2`, `XREADGROUP BLOCK 2000` |
-| Lệnh Redis thực thi quá lâu | Redis node/shard bận thực thi | Một script hoặc thao tác dữ liệu quá nặng |
-| Callback làm nghẽn I/O | Thread hoàn tất I/O phía Java bị giữ | Gọi API HTTP đồng bộ trong callback |
+| Synchronous Java API call | Calling thread waits for the response | `sync.get(key)` |
+| Redis command waiting for data | A client connection is put into a waiting state | `BLPOP jobs 2`, `XREADGROUP BLOCK 2000` |
+| Redis command executing too long | Redis node/shard busy executing | A script or overly heavy data operation |
+| Callback stalling I/O | Java-side I/O completion thread is held | Synchronous HTTP API call inside a callback |
 
-`GET` là lệnh không chờ dữ liệu xuất hiện, nhưng gọi `GET` qua API đồng bộ vẫn làm thread Java đợi kết quả mạng. Ngược lại, `BLPOP` có thể chờ công việc mà không làm toàn bộ Redis server ngừng phục vụ mọi connection khác.
+`GET` is a command that does not wait for data to appear, yet calling `GET` via a synchronous API still makes the Java thread wait for the network result. Conversely, `BLPOP` can wait for work without halting the entire Redis server from serving other connections.
 
-Một lệnh blocking chờ trên connection A không đồng nghĩa mọi lệnh trên connection B cũng phải chờ cùng sự kiện. Tuy nhiên, nếu Redis đang bận thực thi một lệnh CPU rất nặng, việc mở connection khác không tự tạo thêm năng lực xử lý cho cùng node.
+A blocking command waiting on connection A does not mean every command on connection B must also wait for the same event. However, if Redis is busy executing a very CPU-heavy command, opening another connection does not create extra processing capacity for that same node.
 
-Giải pháp phải khớp nguyên nhân: tách connection cho lệnh blocking, giảm công việc trên thread I/O, giới hạn tải hoặc tối ưu lệnh nặng là những việc khác nhau.
+The fix must match the cause: separating connections for blocking commands, reducing work on I/O threads, bounding load, or optimizing heavy commands are different actions.
 
-## 2. Kết nối dùng chung có thể được dùng thế nào?
+## 2. How Can a Shared Connection Be Used?
 
-Lettuce hỗ trợ kết nối có thể được nhiều thread dùng cho các lệnh thông thường theo hợp đồng của client. Nó điều phối lệnh và phản hồi trên kết nối, giúp nhiều tác vụ không cần giữ một socket riêng cho từng thread.
+Lettuce supports connections that can be used by multiple threads for regular commands according to the client's contract. It multiplexes commands and responses over the connection, sparing many tasks from keeping a separate socket per thread.
 
-Một mẫu dùng chung phù hợp là nhiều request độc lập cùng gửi:
+A suitable sharing pattern is many independent requests sending:
 
 ```text
 GET product:815
@@ -34,124 +34,124 @@ SET session:abc ...
 ZADD ranking ...
 ```
 
-Ứng dụng cần giới hạn số lệnh đang bay và bảo đảm codec, callback, dữ liệu truyền vào phù hợp với concurrent use. Khả năng dùng chung không có nghĩa không giới hạn bộ nhớ hay không cần deadline.
+The application must limit in-flight commands and ensure codecs, callbacks, and input data are safe for concurrent use. Shareability does not mean unbounded memory or no need for deadlines.
 
-Đối với đối tượng `Jedis` trực tiếp, không nên cho nhiều thread đồng thời dùng một instance. Mẫu phổ biến là chia sẻ `JedisPool`, rồi mỗi tác vụ mượn một `Jedis` trong phạm vi ngắn. Những lớp quản lý cấp cao như `JedisPooled` hoặc `JedisCluster` có hợp đồng chia sẻ riêng; cần phân biệt chúng với một connection đang mượn.
+For direct `Jedis` objects, multiple threads should not concurrently use a single instance. The common pattern is sharing a `JedisPool`, with each task borrowing a `Jedis` for a short scope. High-level manager classes such as `JedisPooled` or `JedisCluster` have their own sharing contracts; distinguish them from a single borrowed connection.
 
-| Đối tượng | Cách chia sẻ thông thường |
+| Object | Typical Sharing |
 |---|---|
-| Lettuce client | Dùng chung theo cấu hình và vòng đời ứng dụng |
-| Lettuce connection cho lệnh độc lập | Có thể dùng chung theo hợp đồng API |
-| JedisPool | Dùng chung làm bộ quản lý tài nguyên |
-| Jedis đang mượn từ pool | Một chủ sở hữu trong thời gian mượn |
-| Kết nối blocking chuyên dụng | Thuộc vòng đọc hoặc thành phần được chỉ định |
+| Lettuce client | Shared per application configuration and lifecycle |
+| Lettuce connection for independent commands | Can be shared per API contract |
+| JedisPool | Shared as a resource manager |
+| `Jedis` borrowed from a pool | Single owner for the borrow duration |
+| Dedicated blocking connection | Belongs to a designated read loop or component |
 
-Thread safety chỉ nói rằng các lời gọi được thư viện xử lý an toàn ở mức đối tượng. Nó không biến một chuỗi nhiều lệnh nghiệp vụ thành transaction.
+Thread safety only means the library handles concurrent calls safely at the object level. It does not turn a sequence of multiple business commands into a transaction.
 
-## 3. Vì sao lệnh blocking cần được tách
+## 3. Why Blocking Commands Need Separation
 
-Giả sử một connection dùng cho cả cache và hàng đợi:
-
-```text
-t = 0 ms:    gửi BLPOP jobs:email 2
- t = 5 ms:   gửi GET product:815 trên cùng connection
- t = 2000 ms: BLPOP hết thời gian chờ vì không có job
-sau đó:      GET mới có cơ hội hoàn tất qua đường đó
-```
-
-Thời điểm cụ thể phụ thuộc client và cách gửi lệnh, nhưng vấn đề là các lệnh không liên quan cùng bị buộc vào một connection đang chờ. Tăng số thread Java không làm connection đó trở thành nhiều connection độc lập.
-
-Có thể dành:
+Suppose one connection is used for both cache and queues:
 
 ```text
-connection hoặc pool phục vụ request nhanh
-connection hoặc pool phục vụ vòng đọc blocking
-connection riêng khi cần transaction hoặc trạng thái đặc biệt
+t = 0 ms:    send BLPOP jobs:email 2
+t = 5 ms:    send GET product:815 on the same connection
+t = 2000 ms: BLPOP times out because there is no job
+afterward:   GET finally gets a chance to complete through that path
 ```
 
-Tách connection giúp cô lập việc chờ và luồng phản hồi. Nó không tạo cách ly tài nguyên Redis hoàn toàn: các workload vẫn có thể tranh CPU, bộ nhớ và mạng trên cùng server.
+Exact timing depends on the client and dispatch mechanics, but the issue is that unrelated commands are bound onto a waiting connection. Increasing Java thread counts does not turn that single connection into multiple independent connections.
 
-### 3.1. Không phải mọi consumer đều cần hai connection
-
-Nếu một worker chạy tuần tự:
+You can allocate:
 
 ```text
-đọc blocking
-nhận dữ liệu, lệnh đọc kết thúc
-xử lý và xác nhận
-bắt đầu lần đọc tiếp theo
+connection or pool serving fast requests
+connection or pool serving blocking read loops
+dedicated connection when transactions or special state are needed
 ```
 
-thì connection dành riêng cho worker có thể được dùng cho lệnh xác nhận giữa hai lần đọc, theo hợp đồng của client.
+Separating connections isolates waiting and response streams. It does not create complete Redis resource isolation: workloads can still contend for CPU, memory, and network on the same server.
 
-Nếu reader nhận xong rồi lập tức bắt đầu một lệnh blocking mới, trong khi các tác vụ xử lý song song cần gửi `XACK`, dùng chung đường đang bị chặn có thể làm xác nhận phải chờ. Khi đó nên có đường connection khác cho xác nhận và các lệnh ngắn.
+### 3.1. Not Every Consumer Needs Two Connections
 
-Số connection blocking cần tính theo số vòng đọc đồng thời, không nhất thiết theo số tác vụ nghiệp vụ. Một reader có thể cấp dữ liệu cho một executor 16 worker mà không cần 16 lệnh đọc blocking cùng lúc.
+If a worker runs sequentially:
 
-## 4. Đơn vị thời gian của các lệnh chặn
+```text
+blocking read
+receive data, read command finishes
+process and acknowledge
+start next read
+```
 
-Hai lệnh có cú pháp khác nhau:
+then the worker's dedicated connection can be used for the acknowledgment command between two reads, per the client's contract.
+
+If the reader receives data and immediately starts a new blocking command while parallel processing tasks need to send `XACK`, sharing the blocked path can force acknowledgments to wait. In that case, have a separate connection path for acknowledgments and short commands.
+
+The number of blocking connections should be sized by the number of concurrent read loops, not necessarily the number of business tasks. One reader can feed an executor of 16 workers without needing 16 simultaneous blocking read commands.
+
+## 4. Time Units of Blocking Commands
+
+The two commands have different syntax:
 
 ```redis
 BLPOP jobs:email 2
 XREADGROUP GROUP invoice-v1 invoice-worker-1 BLOCK 2000 COUNT 20 STREAMS orders:stream >
 ```
 
-Trong ví dụ, `BLPOP` dùng timeout tính bằng giây, còn `BLOCK` của `XREADGROUP` dùng mili giây. Cả hai đều minh họa thời gian chờ khoảng hai giây khi chưa có dữ liệu phù hợp.
+In the example, `BLPOP` takes a timeout in seconds, whereas `XREADGROUP`'s `BLOCK` takes milliseconds. Both illustrate a wait time of roughly two seconds when matching data is not yet available.
 
-Giá trị `0` tương ứng chờ không giới hạn ở phía lệnh blocking. Nếu dùng, cần cơ chế hủy hoặc đóng connection được sở hữu riêng khi dừng ứng dụng.
+A value of `0` corresponds to waiting indefinitely in the blocking command. If used, you need a mechanism to cancel or close the exclusively owned connection when stopping the application.
 
-Timeout phía Redis và timeout phía client không phải một thứ. Một cấu hình minh họa có thể là chờ dữ liệu hai giây và deadline lệnh phía client dài hơn khoảng đó để có dư địa cho mạng và xử lý. Giá trị đúng còn phụ thuộc client, topology và SLO.
+Redis-side timeout and client-side timeout are not the same thing. An illustrative setup might wait two seconds for data while the client-side command deadline is longer than that to leave headroom for network and processing. The right values also depend on the client, topology, and SLOs.
 
-Khi client timeout, không suy luận rằng Redis chưa xử lý lệnh. Với lệnh lấy công việc, mất phản hồi có thể dẫn tới trạng thái cần phục hồi.
+When the client times out, do not deduce that Redis has not processed the command. For job-fetching commands, a lost response can leave state that requires recovery.
 
-### 4.1. BLPOP và Streams có cam kết khác nhau
+### 4.1. `BLPOP` and Streams Have Different Guarantees
 
-`BLPOP` loại phần tử khỏi List khi lấy được nó. Nếu consumer chết sau đó, Redis không tự có một sổ xác nhận theo group để giao lại phần tử đó.
+`BLPOP` removes the element from the List when popping it. If the consumer crashes afterward, Redis has no built-in group acknowledgment ledger to redeliver that element.
 
-Nếu cần chuyển nguyên tử từ List nguồn sang một List đang xử lý, có thể xem xét `BLMOVE` ở phiên bản Redis hỗ trợ. Tuy nhiên, ứng dụng vẫn phải thiết kế theo dõi, hoàn tất và phục hồi danh sách đang xử lý.
+If you need to atomically move from a source List to a processing List, consider `BLMOVE` on supported Redis versions. Still, the application must design tracking, completion, and recovery for the processing list.
 
-Với `XREADGROUP` không dùng `NOACK`, Redis lưu mục pending để có thể claim lại. Một vòng đọc mới bằng `>` không tự thu hồi pending của consumer đã chết; cần cơ chế phục hồi riêng.
+With `XREADGROUP` without `NOACK`, Redis records pending entries so they can be claimed later. A new read loop using `>` does not automatically reclaim pending entries from dead consumers; a separate recovery mechanism is needed.
 
-Vì vậy, tách connection giải quyết vấn đề chờ và tài nguyên. Nó không tự làm mô hình hàng đợi có tính bền vững hoặc chống lặp.
+Therefore, separating connections solves waiting and resource issues. It does not by itself give a queue model durability or deduplication.
 
-## 5. Connection pool hoạt động như một giới hạn đồng thời
+## 5. Connection Pools Act as a Concurrency Limit
 
-Với pool, tác vụ phải mượn tài nguyên trước khi gửi lệnh. Khi mọi connection đã được giữ, tác vụ mới chờ hoặc bị từ chối theo cấu hình.
+With a pool, a task must borrow a resource before sending commands. When all connections are held, new tasks wait or are rejected according to configuration.
 
 ```mermaid
 flowchart LR
-    R[Request Java] --> A[Giới hạn nhận việc]
-    A --> P[Pool lệnh nhanh]
-    P --> C1[Connection ngắn hạn]
+    R[Java Request] --> A[Admission limit]
+    A --> P[Fast-command pool]
+    P --> C1[Short-lived connection]
     C1 --> D[Redis]
-    W[Vòng đọc công việc] --> B[Pool hoặc connection blocking riêng]
-    B --> C2[Connection chờ dữ liệu]
+    W[Work read loop] --> B[Separate blocking pool or connection]
+    B --> C2[Data-waiting connection]
     C2 --> D
 ```
 
-Các tham số quan trọng là số tài nguyên tối đa, số idle, thời gian chờ mượn, kiểm tra tài nguyên và cơ chế bảo trì. Tên API cấu hình thay đổi theo thư viện; cần ánh xạ đúng khái niệm thay vì coi mọi thuộc tính có chữ `timeout` là tương đương.
+Key parameters are max resources, idle counts, borrow wait time, resource validation, and maintenance mechanisms. Configuration API names vary by library; map the concepts accurately rather than treating every property containing `timeout` as equivalent.
 
-Pool vừa giúp tái sử dụng socket vừa đặt trần số lease đồng thời. Tuy nhiên, nếu hàng nghìn request được phép chờ pool không giới hạn, ứng dụng vẫn có thể cạn thread hoặc bộ nhớ. Cần giới hạn cả người chờ và tổng deadline.
+A pool both enables socket reuse and caps concurrent leases. However, if thousands of requests are allowed to wait on the pool without limit, the application can still exhaust threads or memory. Bound both waiters and total deadlines.
 
-### 5.1. Khi lệnh blocking chiếm hết pool
+### 5.1. When Blocking Commands Exhaust the Pool
 
-Giả sử pool có tối đa 8 connection. Có 8 reader gọi `BLPOP ... 0` và giữ cả 8 lease. Các request `GET` dùng chung pool không còn tài nguyên để mượn.
+Suppose a pool has at most 8 connections. Eight readers call `BLPOP ... 0` and hold all 8 leases. `GET` requests sharing the pool have no resources left to borrow.
 
-Trong tình huống này, Redis có thể còn rất ít tải CPU. Tăng tốc độ Redis không giải quyết việc mọi connection trong pool đã được một workload khác giữ vô hạn.
+In this situation, Redis may have very little CPU load. Speeding up Redis does not solve the fact that every connection in the pool is held indefinitely by another workload.
 
-Hai pool tách biệt với ngân sách rõ ràng giúp bảo vệ lệnh nhanh:
+Two separate pools with explicit budgets protect fast commands:
 
 ```text
-interactivePool: dành cho request ngắn
-blockingPool: dành cho số reader đã giới hạn
+interactivePool: for short requests
+blockingPool: for a bounded number of readers
 ```
 
-Đặt `minIdle` cho một pool dùng chung không tạo ra phần connection được dành riêng cho request nhanh. Nếu mọi tài nguyên đều thuộc cùng pool, workload blocking vẫn có thể mượn chúng tới giới hạn cho phép.
+Setting `minIdle` on a shared pool does not create a portion of connections reserved exclusively for fast requests. If all resources belong to the same pool, blocking workloads can still borrow them up to the configured cap.
 
-## 6. Mẫu Jedis: chia sẻ pool, giữ lease đúng phạm vi
+## 6. Jedis Pattern: Share the Pool, Scope Leases Properly
 
-Một service cache có thể dùng:
+A cache service can use:
 
 ```java
 import redis.clients.jedis.Jedis;
@@ -172,9 +172,9 @@ public final class ProductCache {
 }
 ```
 
-Pool được tạo ở vòng đời ứng dụng. `close()` trên tài nguyên mượn trả quyền sử dụng về pool theo cơ chế của thư viện. Service không đóng toàn bộ pool sau mỗi request.
+The pool is created at the application lifecycle level. `close()` on the borrowed resource returns usage rights to the pool via the library's mechanism. The service does not close the entire pool after each request.
 
-Một worker blocking nhận pool khác:
+A blocking worker receives a different pool:
 
 ```java
 import java.util.List;
@@ -201,13 +201,13 @@ public final class EmailJobReader {
 }
 ```
 
-Đây là ví dụ về phạm vi tài nguyên, không phải một hàng đợi email hoàn chỉnh có xác nhận. `BLPOP` đã loại công việc khỏi List; một ứng dụng cần bảo đảm phục hồi phải bổ sung thiết kế tương ứng.
+This is a resource-scoping example, not a complete email queue with acknowledgments. `BLPOP` already popped the job off the List; an application needing recovery guarantees must add the corresponding design.
 
-Sau mỗi lần chờ hữu hạn, vòng worker có thể kiểm tra tín hiệu dừng trước khi gọi tiếp. Số worker đọc phải phù hợp với trần của blocking pool và giới hạn toàn hệ thống.
+After each finite wait, the worker loop can check for a stop signal before calling again. The number of reading workers must align with the blocking pool cap and system-wide limits.
 
-### 6.1. Không trả lease trước khi tác vụ bất đồng bộ dùng xong
+### 6.1. Do Not Return a Lease Before an Async Task Finishes Using It
 
-Cách viết sau sai về vòng đời:
+The following way of writing has a lifecycle bug:
 
 ```java
 try (Jedis jedis = pool.getResource()) {
@@ -215,9 +215,9 @@ try (Jedis jedis = pool.getResource()) {
 }
 ```
 
-Khối `try` kết thúc ngay sau khi tạo future, trong khi lambda có thể chưa chạy. Connection đã được trả về pool và có thể đang thuộc tác vụ khác.
+The `try` block exits right after creating the future, while the lambda may not have run yet. The connection has already been returned to the pool and may now belong to another task.
 
-Nếu chủ động bọc API đồng bộ bằng executor, đặt phạm vi mượn bên trong tác vụ:
+If intentionally wrapping a synchronous API with an executor, place the borrow scope inside the task:
 
 ```java
 return CompletableFuture.supplyAsync(() -> {
@@ -227,11 +227,11 @@ return CompletableFuture.supplyAsync(() -> {
 }, executor);
 ```
 
-Executor vẫn cần giới hạn hàng đợi và xử lý từ chối tác vụ. Cách này không biến Jedis thành client multiplex; nó chỉ chuyển thread phải chờ sang executor được chọn.
+The executor still needs queue bounds and task rejection handling. This approach does not turn Jedis into a multiplexed client; it only moves the waiting thread to the chosen executor.
 
-## 7. Mẫu Lettuce: chia sẻ lệnh thường, tách đường blocking
+## 7. Lettuce Pattern: Share Regular Commands, Separate Blocking Paths
 
-Với Lettuce, có thể dùng cùng một `RedisClient` cấp ứng dụng để tạo các connection có vai trò khác nhau:
+With Lettuce, the same application-level `RedisClient` can create connections with different roles:
 
 ```java
 RedisClient client = RedisClient.create(redisUri);
@@ -239,182 +239,182 @@ try {
     try (StatefulRedisConnection<String, String> interactive = client.connect();
          StatefulRedisConnection<String, String> blocking = client.connect()) {
 
-        // interactive: được đưa cho service gửi các lệnh độc lập.
-        // blocking: được giao riêng cho vòng đọc chờ công việc.
-        // Hai connection được giữ suốt thời gian phục vụ tương ứng.
+        // interactive: passed to services sending independent commands.
+        // blocking: dedicated exclusively to the job-waiting read loop.
+        // Both connections are kept open for their respective serving lifetimes.
     }
 } finally {
     client.shutdown();
 }
 ```
 
-Đoạn mã là khung vòng đời; các lớp cần import từ Lettuce và phần chạy service được lược bỏ. Không đặt khung này bên trong mỗi request.
+This snippet is a lifecycle skeleton; Lettuce imports and service execution code are omitted. Do not place this skeleton inside each request.
 
-Việc gọi `interactive.sync()` hay `interactive.async()` không tự tạo connection độc lập. Hai facade vẫn thuộc connection tương ứng. Nếu cần cô lập một workflow, phải cô lập tài nguyên kết nối chứ không chỉ lấy thêm facade.
+Calling `interactive.sync()` or `interactive.async()` does not create independent connections. Both facades still belong to the corresponding connection. If a workflow needs isolation, isolate the connection resource, not just by obtaining another facade.
 
-Có thể cần nhiều connection hơn khi số vòng đọc tăng, nhưng cần đo và quản lý chúng. Không dùng pool cho mọi lệnh Lettuce chỉ vì ứng dụng có nhiều thread: multiplex phù hợp có thể xử lý nhiều lệnh độc lập trên một số connection nhỏ hơn.
+More connections may be needed as read loops grow, but they must be measured and managed. Do not pool every Lettuce command just because the application has many threads: appropriate multiplexing can handle many independent commands over a smaller number of connections.
 
-## 8. Trạng thái theo connection cần quyền sở hữu riêng
+## 8. Connection-Scoped State Requires Exclusive Ownership
 
-Một số thao tác làm thay đổi cách connection xử lý các lệnh tiếp theo:
+Some operations change how a connection processes subsequent commands:
 
-| Trạng thái | Rủi ro khi trộn request |
+| State | Risk When Mixing Requests |
 |---|---|
-| `WATCH` | Điều kiện theo dõi của workflow này ảnh hưởng workflow khác |
-| `MULTI` | Lệnh không liên quan có thể bị đưa vào transaction |
-| `SELECT` | Request có thể truy cập nhầm database |
-| Chế độ flush thủ công | Lệnh của request khác có thể chưa được gửi |
-| Subscription | Vòng đời và callback khó điều phối nếu ghép tùy tiện |
+| `WATCH` | Watch conditions of one workflow affect another workflow |
+| `MULTI` | Unrelated commands can be pulled into the transaction |
+| `SELECT` | Requests may access the wrong database |
+| Manual flush mode | Other requests' commands may remain unsent |
+| Subscription | Lifecycle and callbacks hard to coordinate if mixed arbitrarily |
 
-Một workflow `WATCH`/`MULTI`/`EXEC` cần giữ cùng connection trong toàn bộ bước kiểm tra và thực thi. Không mượn connection cho `WATCH`, trả lại, rồi mượn connection khác cho `EXEC`.
+A `WATCH`/`MULTI`/`EXEC` workflow needs to hold the same connection across all inspection and execution steps. Do not borrow a connection for `WATCH`, return it, and then borrow another connection for `EXEC`.
 
-Khi workflow bị lỗi, cần hủy hoặc làm sạch trạng thái theo hợp đồng client trước khi tái sử dụng. Nếu không thể biết connection còn sạch hay không, dùng cơ chế loại tài nguyên của pool thay vì trả nó như connection bình thường.
+When a workflow errors, abort or clean up state per the client contract before reusing. If you cannot tell whether the connection is still clean, use the pool's resource eviction mechanism rather than returning it as a normal connection.
 
-Ngay cả khi mỗi request có connection riêng, chuỗi `GET` rồi `SET` vẫn có thể bị lost update do request khác xen vào trên server. Connection riêng giải quyết quyền sở hữu trạng thái, không thay thế `INCR`, transaction có điều kiện hoặc Lua khi nghiệp vụ cần tính nguyên tử.
+Even when each request has its own connection, a `GET` followed by `SET` sequence can still suffer lost updates from another request interleaving on the server. A dedicated connection solves state ownership, not atomic requirements that call for `INCR`, conditional transactions, or Lua.
 
-## 9. Giới hạn số lệnh trên connection multiplex
+## 9. Limiting Commands on Multiplexed Connections
 
-Pool đặt trần lease, còn connection multiplex có thể nhận nhiều lệnh mà không mượn riêng cho từng tác vụ. Vì thế, ứng dụng cần một giới hạn khác cho số lệnh đang bay.
+A pool caps leases, while a multiplexed connection can accept many commands without individual borrowing per task. Therefore, the application needs a different limit for in-flight commands.
 
-Một cơ chế có thể dùng semaphore hoặc một bộ giới hạn concurrency:
-
-```text
-trước khi gửi lệnh:
-    xin một permit trong deadline hoặc từ chối có kiểm soát
-khi lệnh thực sự kết thúc theo cơ chế client:
-    trả permit
-```
-
-Phải phân biệt future trả cho caller với trạng thái lệnh bên trong client. Caller timeout hoặc cancel không chắc đã ngăn lệnh chạy trên Redis. Nếu trả permit ngay khi caller thôi chờ nhưng lệnh vẫn tích lũy trong client, giới hạn đó không còn phản ánh chính xác tải đang bay.
-
-Cần quy định cách quản lý các lệnh chưa rõ kết quả, giới hạn hàng đợi nội bộ của client và tổng deadline. Không dựa vào một danh sách future tăng vô hạn trong lúc mất kết nối.
-
-Với callback, giữ phần chạy trên thread I/O ngắn. Nếu callback phải gọi cơ sở dữ liệu đồng bộ hoặc xử lý CPU nặng, chuyển sang executor có giới hạn. Chặn thread hoàn tất I/O có thể làm nhiều lệnh không liên quan cùng bị chậm dù Redis đã trả lời.
-
-## 10. Ước lượng pool theo thời gian giữ tài nguyên
-
-Với pool cho lệnh ngắn, có thể bắt đầu từ:
+One mechanism can use a semaphore or concurrency limiter:
 
 ```text
-lease đồng thời trung bình
-    ≈ lượt mượn mỗi giây × thời gian giữ lease trung bình
+before sending a command:
+    acquire a permit within deadline or reject in a controlled way
+when the command actually finishes per client mechanism:
+    release the permit
 ```
 
-Ví dụ 6.000 lượt mượn/giây, mỗi lượt giữ 2 ms, cho mức trung bình khoảng 12 lease. Cần đo thêm độ trễ đuôi, biến động và lỗi trước khi chọn kích thước thực tế.
+Distinguish the future returned to the caller from the command state inside the client. Caller timeout or cancellation does not necessarily stop the command from running on Redis. If you release the permit right when the caller stops waiting while commands still accumulate in the client, that limit no longer reflects actual in-flight load.
 
-Nếu thời gian giữ tăng lên 20 ms do downstream hoặc logic Java nằm trong phạm vi mượn, cùng đầu vào đó có thể cần trung bình 120 lease. Thay vì lập tức tăng pool lên mức lớn, hãy tìm vì sao tài nguyên bị giữ lâu.
+Specify how unknown-outcome commands, internal client queue bounds, and total deadlines are managed. Do not rely on a list of futures growing unboundedly during a disconnect.
 
-Các yếu tố cần tính:
+For callbacks, keep work running on I/O threads brief. If a callback must call a synchronous database or do heavy CPU work, offload it to a bounded executor. Blocking I/O completion threads can slow down many unrelated commands even after Redis has replied.
 
-- Một lease chứa bao nhiêu lệnh và bao nhiêu bước chờ ngoài Redis.
-- Có pipeline hoặc transaction kéo dài hay không.
-- Có connection dành riêng cho blocking hoặc subscription không.
-- Số instance ứng dụng, kể cả giai đoạn rollout chồng lấn.
-- Pool áp dụng toàn cục hay theo từng node trong client Cluster.
-- Trần kết nối và bộ nhớ phía Redis.
+## 10. Estimating Pool Size from Resource Hold Time
 
-Tăng pool có thể đẩy hàng đợi sang Redis và làm độ trễ đuôi xấu hơn. Nó chỉ có ích khi điểm nghẽn thật sự là mức đồng thời phía client còn quá thấp và server còn năng lực.
-
-## 11. Chờ pool và timeout phải nằm trong deadline
-
-Một request có thể chậm trước khi Redis nhận được lệnh:
+For a short-command pool, you can start from:
 
 ```text
-chờ executor
-    -> chờ pool
-    -> tạo kết nối nếu cần
-    -> gửi lệnh
-    -> chờ phản hồi
-    -> xử lý kết quả
+average concurrent leases
+    ≈ borrows per second × average lease hold time
 ```
 
-Ví dụ một request có deadline 300 ms không nên được phép chờ pool 1 giây rồi mới có command timeout riêng. Ngân sách cần xét tổng thời gian, không chỉ giá trị timeout của từng lớp.
+For example, 6,000 borrows/second, each held for 2 ms, yields an average of about 12 leases. Measure tail latency, variance, and errors before choosing the actual size.
 
-Đối với lệnh blocking, thời gian chờ dữ liệu là một phần chức năng của worker. Nó thường không nên dùng cùng một deadline ngắn như request cache. Tách pool giúp tách cả chính sách chờ và timeout theo workload.
+If hold time rises to 20 ms due to downstream calls or Java logic inside the borrow scope, that same arrival rate can require an average of 120 leases. Instead of immediately raising the pool to a huge size, investigate why the resource is held so long.
 
-Khi cạn pool, cần lỗi có thể quan sát được và phản ứng rõ ràng: từ chối, fallback cache theo hợp đồng hoặc điều chỉnh tốc độ nhận việc. Chờ vô hạn dễ làm sự cố nhỏ lan thành cạn thread ứng dụng.
+Factors to consider:
 
-Không tự retry liên tục sau lỗi mượn pool. Những lần retry tức thời có thể tạo thêm cạnh tranh mà không tạo thêm connection sẵn sàng.
+- How many commands and how much non-Redis wait time a lease contains.
+- Whether there are long pipelines or transactions.
+- Whether dedicated connections exist for blocking or subscriptions.
+- Application instance count, including overlapping rollout phases.
+- Whether pooling applies globally or per node in Cluster clients.
+- Connection and memory ceilings on the Redis side.
 
-## 12. Lệnh lớn cũng có thể làm request nhỏ chậm
+Growing the pool can push queues to Redis and worsen tail latency. It only helps when the real bottleneck is client-side concurrency being too low while the server still has capacity.
 
-Ngay cả khi không có lệnh blocking, một connection dùng chung có thể bị ảnh hưởng bởi payload hoặc batch lớn. Phản hồi lớn cần thời gian truyền và giải mã; những phản hồi nhỏ cùng đường có thể phải chờ phía trước.
+## 11. Pool Wait and Timeouts Must Fit Within the Deadline
 
-Có thể tách luồng đọc bulk, export hoặc pipeline lớn khỏi luồng cache nhạy cảm với độ trễ. Giới hạn kích thước batch và payload cũng quan trọng như số connection.
+A request can become slow before Redis even receives the command:
 
-Tuy nhiên, tách connection chỉ giảm một số dạng tranh chấp và chờ trên đường truyền. Nếu một script dài giữ Redis node bận hoặc dữ liệu quá lớn làm cạn băng thông server, các connection khác vẫn bị ảnh hưởng. Khi yêu cầu cách ly tài nguyên nghiêm ngặt, cần xem cả bố trí instance hoặc shard và hình dạng workload.
+```text
+executor wait
+    -> pool wait
+    -> connect if needed
+    -> send command
+    -> wait for response
+    -> process result
+```
 
-## 13. Blocking trong Redis Cluster
+For example, a request with a 300 ms deadline should not be allowed to wait 1 second for the pool and then still have a separate command timeout. Budgeting must evaluate total elapsed time, not only individual layer timeouts.
 
-Client Cluster có thể duy trì nhiều connection tới các node. Một lời gọi API cấp cao không tương ứng đơn giản với đúng một socket trong mọi thời điểm.
+For blocking commands, data wait time is part of the worker's function. It typically should not share the same short deadline as cache requests. Separating pools also separates wait policies and timeouts by workload.
 
-Các lệnh nhiều khóa trên Cluster phải thỏa điều kiện cùng hash slot khi lệnh yêu cầu. Ví dụ chờ nhiều List bằng một `BLPOP` hoặc đọc nhiều Stream trong một lệnh không thể tùy ý gom các khóa ở nhiều slot.
+When a pool is exhausted, there must be observable errors and a clear reaction: reject, fall back per cache contract, or throttle intake. Infinite waiting easily turns a small incident into application thread exhaustion.
 
-Hash tag có thể giúp các khóa liên quan cùng slot, nhưng cũng gom tải vào slot đó. Nếu mục tiêu là phân tán tải theo phân vùng, thường cần các vòng đọc riêng theo phân vùng thay vì đưa mọi khóa về một tag để dùng một lệnh blocking.
+Do not retry continuously right after pool borrow failures. Immediate retries can increase contention without creating more available connections.
 
-Khi failover hoặc chuyển slot, client cần điều hướng và kết nối lại đúng cách. Không thay consumer identity, group hoặc tên khóa một cách tùy tiện chỉ để tránh một lỗi kết nối, vì điều đó có thể làm mất đường theo dõi pending hoặc tạo thêm luồng xử lý ngoài ý muốn.
+## 12. Large Commands Can Also Slow Down Small Requests
 
-## 14. Dừng vòng đọc và đóng tài nguyên
+Even without blocking commands, a shared connection can be impacted by large payloads or batches. Large responses take time to transmit and decode; small responses on the same path may have to wait behind them.
 
-Một kế hoạch shutdown nên là:
+You can separate bulk reads, exports, or large pipelines from latency-sensitive cache traffic. Bounding batch and payload sizes is just as important as connection counts.
 
-1. Ngừng nhận request mới và ngừng tạo tác vụ đọc mới.
-2. Báo các vòng đọc thoát sau timeout hữu hạn hoặc dùng cơ chế hủy được client hỗ trợ.
-3. Chờ các tác vụ đã nhận hoàn tất trong giới hạn.
-4. Xác nhận các công việc đã đủ điều kiện, giữ đường phục hồi cho phần còn lại.
-5. Đóng connection chuyên dụng, pool và client theo quyền sở hữu.
+However, separating connections only reduces certain forms of contention and head-of-line waiting. If a long script keeps the Redis node busy or huge data saturates server bandwidth, other connections are still affected. When strict resource isolation is required, examine instance/shard layout and workload shape as well.
 
-`Thread.interrupt()` không phải cam kết rằng mọi lời gọi socket blocking hoặc mọi client sẽ lập tức dừng. Cần dựa trên hợp đồng hủy của client, timeout hữu hạn hoặc đóng connection chuyên dụng.
+## 13. Blocking in Redis Cluster
 
-Không đóng connection dùng chung để hủy một tác vụ riêng nếu các request khác vẫn còn sử dụng nó. Khi dùng pool, cũng không để một thread đóng hoặc trả connection trong khi thread khác vẫn đang đọc trên tài nguyên đó.
+A Cluster client may maintain multiple connections across nodes. One high-level API call does not map simply to a single socket at all times.
 
-Với connection bị đóng để hủy một lần chờ, cần để pool hoặc client xử lý trạng thái hỏng theo cơ chế của chúng. Không tự đưa lại một tài nguyên đang ở trạng thái giao thức không rõ vào tập sẵn sàng.
+Multi-key commands on Cluster must satisfy the same-hash-slot requirement when mandated by the command. For instance, waiting on multiple Lists in one `BLPOP` or reading multiple Streams in one command cannot arbitrarily combine keys across different slots.
 
-## 15. Những số liệu giúp chọn đúng kiến trúc
+Hash tags can place related keys in the same slot, but they also concentrate load on that slot. If the goal is distributing load across partitions, separate read loops per partition are usually needed rather than forcing all keys under one tag just to use a single blocking command.
 
-Cần đo các lớp riêng:
+During failover or slot migration, the client must route and reconnect properly. Do not arbitrarily change consumer identity, group, or key names just to work around a connection error, as that can break pending tracking or create unintended processing streams.
 
-| Số liệu | Câu hỏi |
+## 14. Stopping Read Loops and Closing Resources
+
+A shutdown plan should be:
+
+1. Stop accepting new requests and stop starting new read tasks.
+2. Signal read loops to exit after a finite timeout or use client-supported cancellation.
+3. Wait for already-received tasks to complete within bounds.
+4. Acknowledge eligible work while preserving recovery paths for the rest.
+5. Close dedicated connections, pools, and clients according to ownership.
+
+`Thread.interrupt()` is not a guarantee that every blocking socket call or every client will stop immediately. Rely on client cancellation contracts, finite timeouts, or closing dedicated connections.
+
+Do not close a shared connection to cancel a single task if other requests are still using it. With pooling, also never let one thread close or return a connection while another thread is still reading on that resource.
+
+When a connection is closed to abort a wait, let the pool or client handle the broken state via its own mechanisms. Do not manually return a resource in an unknown protocol state to the ready pool.
+
+## 15. Metrics That Help Pick the Right Architecture
+
+Measure layers separately:
+
+| Metric | Question |
 |---|---|
-| Thời gian chờ pool | Request có bị giữ trước khi gửi lệnh không? |
-| Thời gian giữ lease | Tài nguyên có bị giữ qua công việc ngoài Redis không? |
-| Pool active, idle và số người chờ | Pool cạn vì tải thực hay vì lệnh blocking chiếm hết? |
-| Số lệnh đang bay và hàng đợi client | Multiplex có đang che một hàng đợi tăng vô hạn không? |
-| Số vòng đọc blocking | Có đúng số connection dành cho chúng không? |
-| Độ trễ lệnh theo loại workload | Cache có bị ảnh hưởng bởi bulk hoặc worker không? |
-| Reconnect và command timeout | Cấu hình chờ có tương thích và mạng có ổn định không? |
-| Kết nối toàn hệ thống | Mỗi pod hoặc pool có đang tạo quá nhiều socket không? |
+| Pool wait time | Are requests being held before sending commands? |
+| Lease hold time | Are resources held across non-Redis work? |
+| Pool active, idle, and waiter counts | Is the pool exhausted by real load or by blocking commands occupying everything? |
+| In-flight commands and client queue | Is multiplexing hiding an unboundedly growing queue? |
+| Blocking read loop count | Are there matching dedicated connections for them? |
+| Command latency by workload type | Is cache traffic affected by bulk jobs or workers? |
+| Reconnects and command timeouts | Are wait settings compatible and is the network stable? |
+| System-wide connections | Is each pod or pool creating too many sockets? |
 
-Slow log phía Redis không bao gồm toàn bộ thời gian chờ pool và executor ở Java. Một request mất 800 ms trong khi Redis thực thi `GET` rất nhanh là dấu hiệu cần xem phần trước và sau lệnh, không chỉ tối ưu server.
+Redis slow log does not include Java-side pool and executor wait times. A request taking 800 ms while Redis executes `GET` very quickly is a sign to inspect what happens before and after the command, not just optimize the server.
 
-Tránh dùng mỗi event ID làm label metric. Dùng log hoặc trace cho định danh từng công việc, còn metric dùng các nhãn có giới hạn như loại pool, workload, nhóm consumer và phân vùng.
+Avoid using every event ID as a metric label. Use logs or traces for per-item identifiers, while metrics use bounded labels such as pool type, workload, consumer group, and partition.
 
-## 16. Ma trận lựa chọn ban đầu
+## 16. Initial Selection Matrix
 
-| Workload | Thiết kế khởi đầu có thể phù hợp | Điều cần xác minh |
+| Workload | Potentially Suitable Starting Design | What to Verify |
 |---|---|---|
-| Nhiều lệnh GET/SET độc lập với Lettuce | Connection dùng chung, in-flight có giới hạn | Độ trễ đuôi, callback và tải payload |
-| API đồng bộ với Jedis | Pool dùng chung, lease ngắn | Pool wait, lease duration và giới hạn đồng thời |
-| Một vòng đọc BLPOP | Connection hoặc pool dành riêng | Timeout, shutdown và cam kết mất/giao lại công việc |
-| Nhiều reader Streams | Ngân sách connection blocking theo reader | Slot, pending, claim và đường xác nhận |
-| WATCH/MULTI/EXEC | Connection hoặc lease cô lập suốt workflow | Cleanup trạng thái khi lỗi |
-| Subscription | Tài nguyên chuyên cho subscription | Callback, reconnect và vòng đời |
-| Bulk hoặc pipeline lớn | Đường riêng khi cần bảo vệ độ trễ request nhỏ | Batch, payload và tải server chung |
+| Many independent GET/SET with Lettuce | Shared connection, bounded in-flight | Tail latency, callbacks, and payload load |
+| Synchronous API with Jedis | Shared pool, short leases | Pool wait, lease duration, and concurrency limit |
+| One `BLPOP` read loop | Dedicated connection or pool | Timeouts, shutdown, and job loss/redelivery guarantees |
+| Multiple Streams readers | Blocking connection budget per reader | Slots, pending, claiming, and acknowledgment path |
+| `WATCH`/`MULTI`/`EXEC` | Isolated connection or lease throughout workflow | State cleanup on error |
+| Subscription | Dedicated subscription resources | Callbacks, reconnect, and lifecycle |
+| Bulk or large pipelines | Separate path when protecting small-request latency | Batch size, payload, and shared server load |
 
-Đây là điểm bắt đầu để đo, không phải cấu hình cố định cho mọi ứng dụng. Quyết định cuối cùng cần dựa trên hợp đồng client và hành vi thực tế dưới tải.
+These are starting points for measurement, not fixed configs for every application. Final decisions must rest on client contracts and actual behavior under load.
 
-## 17. Các tình huống kiểm chứng
+## 17. Verification Scenarios
 
-Có thể dùng những tình huống sau để phát hiện lỗi thiết kế:
+You can use these scenarios to expose design flaws:
 
-- Chạy đủ reader blocking để chạm trần pool, rồi đo request cache: chúng có được bảo vệ theo kiến trúc đã chọn không?
-- Làm Redis không có job trong nhiều phút: timeout và shutdown của worker có hoạt động mà không quay vòng nóng không?
-- Cho một request ném lỗi sau khi mượn Jedis: tài nguyên có được trả hoặc loại đúng cách không?
-- Bọc thao tác bằng future: lease có còn thuộc tác vụ tới lúc thao tác kết thúc không?
-- Tạo nhiều lệnh async khi Redis chậm: bộ nhớ và số lệnh đang bay có bị giới hạn không?
-- Chạy transaction cùng lưu lượng thường: có lệnh không liên quan bị trộn vào trạng thái connection không?
-- Tăng payload hoặc kích thước pipeline: độ trễ của lệnh nhỏ có tăng trên cùng đường không?
-- Ngắt mạng khi đang lấy công việc: hệ thống có xử lý kết quả chưa rõ và phục hồi công việc phù hợp không?
-- Dừng ứng dụng trong lúc blocking: tài nguyên có được đóng mà không ảnh hưởng sai phạm vi không?
+- Run enough blocking readers to hit the pool cap, then measure cache requests: are they protected by the chosen architecture?
+- Leave Redis with no jobs for several minutes: do worker timeouts and shutdown operate without hot-spinning?
+- Make a request throw an error after borrowing a Jedis: is the resource returned or evicted properly?
+- Wrap an operation in a future: does the lease stay owned by the task until the operation ends?
+- Issue many async commands when Redis is slow: are memory and in-flight command counts bounded?
+- Run transactions alongside regular traffic: do unrelated commands leak into the connection state?
+- Increase payload or pipeline size: does small-command latency rise on the same path?
+- Disconnect the network while fetching jobs: does the system handle unknown outcomes and recover work appropriately?
+- Stop the application while blocking: are resources closed without breaking the wrong scopes?
 
-Kết nối dùng chung phù hợp cho những thao tác mà client cho phép multiplex; pool phù hợp khi cần quyền sử dụng riêng và giới hạn lease; connection chuyên dụng phù hợp với trạng thái hoặc thời gian chờ dài. Khi kết hợp ba cách này theo workload, ứng dụng Java có thể bảo vệ độ trễ request, kiểm soát tài nguyên và giữ đường phục hồi rõ ràng cho công việc chạy nền.
+Shared connections fit operations the client allows to multiplex; pools fit when exclusive usage and lease bounds are needed; dedicated connections fit stateful or long-waiting work. Combining these three approaches by workload lets Java applications protect request latency, control resources, and keep recovery paths clear for background work.

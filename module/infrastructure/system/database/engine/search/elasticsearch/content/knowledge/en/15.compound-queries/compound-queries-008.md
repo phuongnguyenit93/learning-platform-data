@@ -1,47 +1,47 @@
-# Named queries và xác định điều kiện đã khớp
+# Named queries and identifying matched conditions
 
-**Chương:** Truy vấn kết hợp  
+**Chapter:** Compound Queries  
 **Module:** DATABASE_ENGINE_SEARCH_ELASTICSEARCH  
-**Phạm vi:** Đặt tên cho các clause trong Query DSL bằng `_name`, đọc `matched_queries` trong từng search hit, phân biệt điều kiện đã khớp với điểm relevance, và dùng kết quả đó để giải thích vì sao document xuất hiện. Bài học tập trung vào bool query, filter, should, named query score, quy tắc đặt tên, REST API và tích hợp Java/Spring Data Elasticsearch.
+**Scope:** Naming clauses in Query DSL using `_name`, reading `matched_queries` in each search hit, distinguishing matched conditions from relevance scores, and using those results to explain why a document appeared. This lesson focuses on bool queries, `filter`, `should`, named query scores, naming conventions, REST APIs, and Java/Spring Data Elasticsearch integration.
 
-## 1. Bài toán: tìm thấy document rồi, nhưng vì sao nó được trả về?
+## 1. The problem: we found the document, but why was it returned?
 
-Một cổng kiến thức có thể tìm tài liệu theo nhiều điều kiện:
+A knowledge portal may search documents across multiple conditions:
 
-- Tiêu đề phải chứa `elasticsearch`.
-- Trạng thái phải là `published`.
-- Nội dung có thể nhắc đến `distributed search`.
-- Danh mục có thể là `database` hoặc `search`.
-- Tài liệu nội bộ phải bị loại khỏi kết quả.
+- The title must contain `elasticsearch`.
+- The status must be `published`.
+- The body may mention `distributed search`.
+- The category may be `database` or `search`.
+- Internal documents must be excluded from results.
 
-Một bool query có thể kết hợp các điều kiện này. Nhưng khi ứng dụng nhận một hit, chỉ nhìn `_source` và `_score` chưa chắc biết được **clause nào trong query đã khớp**. Điều này quan trọng khi:
+A bool query can combine these conditions. However, when an application receives a hit, looking only at `_source` and `_score` does not necessarily tell you **which clauses in the query matched**. This matters when you need to:
 
-- Hiển thị lý do tài liệu xuất hiện, ví dụ “khớp tiêu đề” hoặc “có nhãn Search”.
-- Điều tra vì sao một tài liệu không xuất hiện hoặc xếp hạng thấp.
-- Đánh giá các nhánh `should` có đóng góp vào kết quả hay không.
-- Ghi nhận tín hiệu phù hợp để tinh chỉnh ranking.
-- Debug một query được tạo động từ nhiều rule nghiệp vụ.
+- Display why a document appeared, such as "Matched title" or "Tagged Search".
+- Investigate why a document failed to appear or ranked low.
+- Evaluate whether `should` branches are contributing to results.
+- Record matching signals to refine ranking.
+- Debug a query dynamically assembled from multiple business rules.
 
-Elasticsearch hỗ trợ **named query**: đặt tên cho một query clause bằng thuộc tính `_name`. Với mỗi hit, response có thể chứa `matched_queries` để liệt kê những query có tên đã khớp document đó.
+Elasticsearch supports **named queries**: assigning a name to a query clause via the `_name` property. For each hit, the response can include `matched_queries` listing the named queries that matched that document.
 
-Named query là cơ chế **nhận diện clause đã khớp**, không phải một kiểu query mới, không tự tạo filter, không thay thế bool logic và không tự giải thích đầy đủ cách BM25 tính điểm.
+Named queries are a mechanism for **identifying matched clauses**—they are not a new query type, do not create filters on their own, do not replace bool logic, and do not fully explain how BM25 computes scores.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Gắn `_name` vào query clause trong Query DSL.
-- Đọc `matched_queries` trên từng hit và ánh xạ tên sang lý do hiển thị.
-- Phân biệt điều kiện bắt buộc `must`, điều kiện lọc `filter`, nhánh tùy chọn `should` và điều kiện loại trừ `must_not`.
-- Hiểu tại sao một named query có thể khớp nhưng không đóng góp điểm vào `_score`.
-- Dùng `include_named_queries_score` khi thực sự cần xem điểm từng named query.
-- Tránh trùng tên, tên không ổn định và việc dùng kết quả matched query làm cơ chế phân quyền.
-- Kết hợp named query với `_explain`, `profile`, analyzer và các query lồng nhau.
-- Thiết kế advanced search trong REST API và Java/Spring Data Elasticsearch.
+- Attach `_name` to query clauses in Query DSL.
+- Read `matched_queries` on each hit and map names to displayable reasons.
+- Distinguish mandatory `must`, filtering `filter`, optional `should`, and exclusion `must_not` conditions.
+- Understand why a named query can match without contributing points to `_score`.
+- Use `include_named_queries_score` when individual named query scores are genuinely needed.
+- Avoid duplicate names, unstable names, and misusing matched query results as an authorization mechanism.
+- Combine named queries with `_explain`, `profile`, analyzers, and nested queries.
+- Design advanced search in REST APIs and Java/Spring Data Elasticsearch.
 
-## 2. Named query là gì?
+## 2. What is a named query?
 
-Một query clause có thể được đặt tên bằng `_name`:
+A query clause can be named using `_name`:
 
 ~~~http
 GET /articles-named-lab/_search
@@ -57,7 +57,7 @@ GET /articles-named-lab/_search
 }
 ~~~
 
-Nếu document khớp clause trên, search hit có thể chứa:
+If a document matches the clause above, the search hit may contain:
 
 ~~~json
 {
@@ -71,11 +71,11 @@ Nếu document khớp clause trên, search hit có thể chứa:
 }
 ~~~
 
-Response được rút gọn để minh họa. Elasticsearch chỉ trả `matched_queries` khi hit khớp một hoặc nhiều named query. Nếu không có named query nào khớp, trường này có thể vắng mặt hoặc là danh sách rỗng tùy response/version/context.
+The response is abbreviated for illustration. Elasticsearch returns `matched_queries` only when a hit matches one or more named queries. If no named query matched, this field may be absent or an empty list depending on response/version/context.
 
-### 2.1. Tên query không thay đổi điều kiện truy vấn
+### 2.1. Naming a query does not change query conditions
 
-Hai query dưới đây có cùng điều kiện match:
+The two queries below have identical match conditions:
 
 ~~~json
 {
@@ -98,19 +98,19 @@ Hai query dưới đây có cùng điều kiện match:
 }
 ~~~
 
-Thêm `_name` không tự:
+Adding `_name` does not automatically:
 
-- Biến một query thành `must`, `filter` hay `should`.
-- Làm query trở nên bắt buộc hoặc tùy chọn.
-- Thay đổi analyzer hoặc mapping.
-- Tăng/giảm boost của clause.
-- Tạo quyền truy cập hoặc loại document.
+- Turn a query into `must`, `filter`, or `should`.
+- Make a query mandatory or optional.
+- Change analyzers or mappings.
+- Increase or decrease the clause's boost.
+- Enforce access control or exclude documents.
 
-Nó gắn một nhãn vào query để có thể nhận diện clause trong kết quả. Điều kiện match và điểm số vẫn phụ thuộc loại query, vị trí trong bool tree, mapping và dữ liệu.
+It attaches a label to the query so the clause can be identified in results. Match conditions and scores still depend on query type, position in the bool tree, mapping, and data.
 
-### 2.2. Có thể đặt tên ở nhiều cấp
+### 2.2. Names can be placed at multiple levels
 
-Có thể đặt `_name` cho một query con và cho cả query kết hợp:
+You can attach `_name` both to a child query and to the enclosing compound query:
 
 ~~~http
 GET /articles-named-lab/_search
@@ -143,22 +143,22 @@ GET /articles-named-lab/_search
 }
 ~~~
 
-Khi query bool và các clause con đều khớp, hit có thể có tên của query cha và query con trong `matched_queries`. Đây là cách đặt nhãn cho cả một rule tổng hợp lẫn từng tín hiệu thành phần. Nên thử trực tiếp trên phiên bản Elasticsearch đang sử dụng và đặt tên duy nhất cho từng query.
+When the bool query and its child clauses match, the hit can contain both the parent query's name and the child queries' names in `matched_queries`. This lets you label both a composite rule and individual component signals. Test directly on your Elasticsearch version and assign unique names to each query.
 
-## 3. Named queries trong bool query
+## 3. Named queries inside bool queries
 
-Bool query có bốn nhóm clause:
+A bool query has four clause groups:
 
-| Clause | Ngữ nghĩa | Đóng góp vào `_score`? |
+| Clause | Semantics | Contributes to `_score`? |
 |---|---|---|
-| `must` | Phải khớp | Có, theo scoring của query con |
-| `filter` | Phải khớp | Không; filter context không tính điểm |
-| `should` | Nhánh tùy chọn hoặc điều kiện cần thêm tùy `minimum_should_match` | Có, nếu query con thuộc scoring context |
-| `must_not` | Không được khớp | Không; dùng để loại document |
+| `must` | Must match | Yes, per the sub-query's scoring |
+| `filter` | Must match | No; filter context does not score |
+| `should` | Optional branch or extra requirement depending on `minimum_should_match` | Yes, if the sub-query is in scoring context |
+| `must_not` | Must not match | No; used to exclude documents |
 
-Có thể đặt `_name` ở bất kỳ query clause nào trong cây Query DSL phù hợp. Tên xuất hiện trong `matched_queries` cho biết query có tên đã match document trong quá trình đánh giá.
+`_name` can be placed on any applicable query clause in the Query DSL tree. A name appearing in `matched_queries` indicates that the named query matched the document during evaluation.
 
-### 3.1. Named query trong `must`
+### 3.1. Named query in `must`
 
 ~~~http
 GET /articles-named-lab/_search
@@ -180,9 +180,9 @@ GET /articles-named-lab/_search
 }
 ~~~
 
-Document chỉ được trả về nếu query title khớp. Vì clause nằm trong scoring context `must`, điểm của query con có thể góp vào `_score`.
+A document is returned only if the title query matches. Because the clause sits in the `must` scoring context, the sub-query's score can contribute to `_score`.
 
-### 3.2. Named query trong `filter`
+### 3.2. Named query in `filter`
 
 ~~~http
 GET /articles-named-lab/_search
@@ -211,11 +211,11 @@ GET /articles-named-lab/_search
 }
 ~~~
 
-Hit phải thỏa `status=published`. Nếu named filter khớp, `published_only` có thể xuất hiện trong `matched_queries`, nhưng filter **không cộng điểm relevance** vào `_score`.
+Hits must satisfy `status=published`. When the named filter matches, `published_only` can appear in `matched_queries`, yet the filter **adds no relevance points** to `_score`.
 
-Đây là một use case hữu ích: ứng dụng có thể biết document thỏa rule `published_only` mà không làm trạng thái xuất bản ảnh hưởng ranking.
+This is a useful pattern: the application can verify that a document satisfied the `published_only` rule without letting publication status influence ranking.
 
-### 3.3. Named query trong `should`
+### 3.3. Named query in `should`
 
 ~~~http
 GET /articles-named-lab/_search
@@ -255,11 +255,11 @@ GET /articles-named-lab/_search
 }
 ~~~
 
-Vì query bool có `must`, `should` mặc định không bắt buộc phải khớp. Ta ghi rõ `minimum_should_match: 0` để thể hiện chủ ý: title là điều kiện bắt buộc; body/category là tín hiệu bổ sung.
+Because the bool query has `must`, `should` is optional by default. We write `minimum_should_match: 0` explicitly to show intent: `title` is mandatory; `body`/`category` are bonus signals.
 
-Nếu document khớp body hoặc category, tên tương ứng xuất hiện trong `matched_queries`. Các nhánh `should` trong scoring context có thể đóng góp vào `_score`.
+If a document matches `body` or `category`, the corresponding name appears in `matched_queries`. `should` branches in scoring context can contribute to `_score`.
 
-### 3.4. Named query trong `must_not`
+### 3.4. Named query in `must_not`
 
 ~~~http
 GET /articles-named-lab/_search
@@ -288,20 +288,20 @@ GET /articles-named-lab/_search
 }
 ~~~
 
-Clause `must_not` loại document có `visibility=internal`. Đây là điều kiện phủ định, không phải tín hiệu tích cực để giải thích vì sao một hit được trả về. Document đã khớp điều kiện loại trừ sẽ không xuất hiện trong kết quả bình thường; do đó không thể dựa vào `matched_queries` của các hit còn lại để biết mọi document đã bị loại bởi rule nào.
+The `must_not` clause excludes documents with `visibility=internal`. This is a negative condition, not a positive signal explaining why a hit was returned. Documents matching the exclusion condition do not appear in normal results; therefore, you cannot rely on `matched_queries` of remaining hits to tell which documents were excluded by which rule.
 
-Nếu cần thống kê số document bị loại bởi một rule, hãy xây một truy vấn kiểm tra riêng hoặc một quy trình đánh giá/aggregation phù hợp; không cố suy ra từ danh sách hit sau khi đã loại.
+If you need counts of documents excluded by a rule, build a separate verification query or an appropriate evaluation/aggregation workflow rather than trying to infer from post-exclusion hits.
 
-## 4. Default `minimum_should_match` và ý nghĩa của tên query
+## 4. Default `minimum_should_match` and what query names mean
 
-Một điểm dễ gây nhầm lẫn là `should` có thể là điều kiện bắt buộc hoặc chỉ là tín hiệu tăng điểm tùy cấu trúc bool:
+A common source of confusion is that `should` can act as a mandatory condition or purely a score boost depending on bool structure:
 
-| Cấu trúc bool | Giá trị mặc định của `minimum_should_match` |
+| Bool structure | Default `minimum_should_match` |
 |---|---:|
-| Chỉ có `should`, không có `must` hoặc `filter` | 1 |
-| Có `must` hoặc `filter` cùng `should` | 0 |
+| Only `should`, no `must` or `filter` | 1 |
+| `must` or `filter` present alongside `should` | 0 |
 
-Ví dụ chỉ có `should`:
+Example with only `should`:
 
 ~~~http
 GET /articles-named-lab/_search
@@ -331,15 +331,15 @@ GET /articles-named-lab/_search
 }
 ~~~
 
-Ở đây tối thiểu một nhánh `should` phải khớp theo mặc định. Nếu thêm `filter` hoặc `must`, mặc định thay đổi thành 0. Vì vậy khi viết query production, nên khai báo `minimum_should_match` rõ ràng nếu ý định nghiệp vụ phụ thuộc nó.
+Here at least one `should` branch must match by default. If you add `filter` or `must`, the default switches to 0. Therefore, in production queries, declare `minimum_should_match` explicitly whenever business logic depends on it.
 
-**Named query không thay đổi quy tắc này.** Đặt tên cho một `should` không làm nó trở thành bắt buộc; đặt tên cho một `filter` không làm filter đóng góp score.
+**Named queries do not change this rule.** Naming a `should` clause does not make it mandatory; naming a `filter` clause does not make the filter contribute to score.
 
-## 5. Đọc `matched_queries` trong search response
+## 5. Reading `matched_queries` in the search response
 
-### 5.1. Mặc định: danh sách tên query khớp
+### 5.1. Default: list of matched query names
 
-Với một truy vấn có nhiều named clause:
+Given a query with multiple named clauses:
 
 ~~~http
 GET /articles-named-lab/_search
@@ -390,7 +390,7 @@ GET /articles-named-lab/_search
 }
 ~~~
 
-Một hit có thể chứa:
+A hit might contain:
 
 ~~~json
 {
@@ -409,22 +409,22 @@ Một hit có thể chứa:
 }
 ~~~
 
-Danh sách trên là response minh họa. Document phải thực sự khớp từng clause mới có tên tương ứng; kết quả cụ thể phụ thuộc dữ liệu lab.
+The list above is an illustrative response. A document must genuinely match each clause to receive the corresponding name; exact output depends on lab data.
 
-Ứng dụng có thể ánh xạ các tên sang nội dung hiển thị:
+An application can map these names to user-facing labels:
 
-| Tên kỹ thuật | Lý do thân thiện với người dùng |
+| Technical name | User-friendly reason |
 |---|---|
-| `title_required` | Khớp tiêu đề |
-| `published_only` | Đang được xuất bản |
-| `body_signal` | Nội dung có nhắc đến chủ đề |
-| `search_category` | Thuộc danh mục tìm kiếm |
+| `title_required` | Matched title |
+| `published_only` | Published |
+| `body_signal` | Body mentions topic |
+| `search_category` | In Search category |
 
-Tên kỹ thuật nên ổn định, dễ đọc trong log và có thể được ứng dụng ánh xạ sang thông điệp đa ngôn ngữ.
+Technical names should be stable, readable in logs, and easily mapped by the application to localized messages.
 
-### 5.2. Lấy score của từng named query
+### 5.2. Retrieving scores for each named query
 
-Có thể yêu cầu Elasticsearch trả score của từng named query bằng tham số search:
+You can ask Elasticsearch to return the score of each named query via a search parameter:
 
 ~~~http
 GET /articles-named-lab/_search?include_named_queries_score=true
@@ -467,7 +467,7 @@ GET /articles-named-lab/_search?include_named_queries_score=true
 }
 ~~~
 
-Khi bật `include_named_queries_score=true`, `matched_queries` được trả dưới dạng object ánh xạ tên query sang score, thay vì chỉ là danh sách tên:
+When `include_named_queries_score=true` is enabled, `matched_queries` is returned as an object mapping query names to scores rather than a plain list of names:
 
 ~~~json
 {
@@ -479,40 +479,40 @@ Khi bật `include_named_queries_score=true`, `matched_queries` được trả d
 }
 ~~~
 
-Các con số chỉ minh họa cấu trúc; score thực tế phụ thuộc corpus, shard, similarity, analyzer, query và dữ liệu. Named query trong filter context có thể có score bằng 0 vì filter không tính điểm.
+These numbers illustrate structure only; actual scores depend on the corpus, shards, similarity, analyzers, queries, and data. Named queries in filter context can report a score of 0 because filters do not compute scores.
 
-### 5.3. Score của named query không nhất thiết là phần đóng góp vào `_score`
+### 5.3. Named query scores are not necessarily exact contributions to `_score`
 
-Đây là một điểm quan trọng khi xây giao diện giải thích:
+This is an important distinction when building an explanation UI:
 
-- `_score` là điểm của toàn bộ query theo ngữ cảnh thực thi.
-- Score gắn với từng named query là điểm khi đánh giá query con trên document.
-- Query nằm trong `filter` không đóng góp vào `_score`, dù tên của nó có thể xuất hiện như một điều kiện đã khớp.
-- Query con có thể được đánh giá lại để tạo named-query score; score trả về không nhất thiết là phần cộng trực tiếp vào tổng score cuối cùng.
-- Các query nằm trong context phủ định không nên được diễn giải như tín hiệu relevance tích cực.
+- `_score` is the score of the entire query in its execution context.
+- Scores attached to individual named queries are scores from evaluating each sub-query against the document.
+- A query inside `filter` does not contribute to `_score`, even though its name can appear as a matched condition.
+- Sub-queries may be re-evaluated to produce named-query scores; returned scores are not guaranteed to be direct additive shares of the final total score.
+- Queries inside negative contexts should not be interpreted as positive relevance signals.
 
-Do đó không cộng thủ công các giá trị `matched_queries` để tái tạo `_score`, và không dùng chúng như bằng chứng duy nhất giải thích thứ hạng.
+Therefore, do not manually sum `matched_queries` scores to reconstruct `_score`, and do not treat them as sole proof explaining ranking.
 
-### 5.4. Chi phí của `include_named_queries_score`
+### 5.4. Cost of `include_named_queries_score`
 
-Để tính score từng named query, Elasticsearch có thể phải thực thi lại các query có tên trên từng hit. Điều này có thể tốn chi phí đáng kể nếu:
+To compute scores for each named query, Elasticsearch may have to re-run named queries against each hit. This can incur significant overhead if:
 
-- Có nhiều named query.
-- Query con chứa wildcard, fuzzy, regex hoặc nested logic đắt.
-- Search trả nhiều hit.
-- Nhiều request đồng thời đều bật tham số này.
+- There are many named queries.
+- Sub-queries involve expensive wildcards, fuzzy queries, regex, or nested logic.
+- The search returns many hits.
+- Many concurrent requests enable this parameter.
 
-Chỉ bật khi thực sự cần điểm của từng clause. Nếu UI chỉ cần lý do khớp, danh sách tên mặc định thường đủ nhẹ và đơn giản hơn.
+Enable it only when per-clause scores are genuinely needed. If the UI only needs match reasons, the default list of names is much lighter and simpler.
 
-## 6. Quy tắc đặt tên query
+## 6. Query naming conventions
 
-Tên query trở thành một phần hợp đồng giữa query builder, search response, log và UI. Hãy xem chúng như ID của rule.
+Query names become part of the contract between the query builder, search responses, logs, and UI. Treat them like rule IDs.
 
-### 6.1. Tên duy nhất trong một query tree
+### 6.1. Unique names within a query tree
 
-Mỗi named query trong một request nên có tên duy nhất. Dùng tên trùng lặp có thể dẫn đến kết quả `matched_queries` không rõ ràng hoặc ghi đè/khó phân biệt khi tổng hợp. Không đặt hai clause độc lập cùng tên chỉ vì chúng có cùng thông điệp hiển thị.
+Each named query in a request should have a unique name. Reusing names can lead to ambiguous `matched_queries` results or overwrites/confusion during aggregation. Do not give two independent clauses the same name merely because they map to the same display message.
 
-Không nên:
+Avoid:
 
 ~~~json
 {
@@ -539,7 +539,7 @@ Không nên:
 }
 ~~~
 
-Nên:
+Prefer:
 
 ~~~json
 {
@@ -566,9 +566,9 @@ Nên:
 }
 ~~~
 
-### 6.2. Dùng tên ổn định, không gắn dữ liệu người dùng
+### 6.2. Use stable names, free of user input
 
-Gợi ý:
+Suggestions:
 
 - `title_contains_query`
 - `body_contains_query`
@@ -577,24 +577,24 @@ Gợi ý:
 - `boost_recent_document`
 - `tag_match_java`
 
-Tránh đưa email, tên người dùng, token, tenant secret hoặc nội dung tìm kiếm thô vào `_name`. Tên có thể xuất hiện trong response, log hoặc trace; dùng ID rule không nhạy cảm.
+Avoid embedding emails, usernames, tokens, tenant secrets, or raw search text in `_name`. Names can appear in responses, logs, or traces; use non-sensitive rule IDs.
 
-### 6.3. Đặt tên theo ý nghĩa hay theo vị trí?
+### 6.3. Naming by semantics vs. positional index
 
-Tên theo ý nghĩa thường hữu ích hơn:
+Semantic names are much more useful:
 
-| Tên kém | Tên rõ nghĩa |
+| Poor name | Clear name |
 |---|---|
 | `q1` | `title_match` |
 | `filter2` | `published_only` |
 | `rule_a` | `category_database` |
 | `should_3` | `body_topic_signal` |
 
-Không nhúng số thứ tự sinh động vào tên nếu nó khiến UI không thể ánh xạ ổn định. Nếu query builder tạo nhiều rule cùng loại, có thể dùng ID rule đã được quản lý ở cấu hình ứng dụng.
+Do not embed dynamically generated sequence numbers into names if it prevents the UI from mapping them reliably. If a query builder creates multiple rules of the same type, use rule IDs managed in application configuration.
 
-## 7. Named queries trong các cấu trúc query khác
+## 7. Named queries in other query structures
 
-### 7.1. Named query với `constant_score`
+### 7.1. Named queries with `constant_score`
 
 ~~~http
 GET /articles-named-lab/_search
@@ -616,13 +616,13 @@ GET /articles-named-lab/_search
 }
 ~~~
 
-`constant_score` cho các document khớp cùng một điểm cố định. Named query ở filter con nhận diện điều kiện category; tên ở query cha nhận diện toàn bộ rule constant-score. Không nhầm điểm cố định của query cha với score của filter con.
+`constant_score` gives matching documents the same fixed score. The named query on the child filter identifies the category condition; the name on the parent query identifies the overall constant-score rule. Do not confuse the parent query's fixed score with the child filter's score.
 
-### 7.2. Named query trong `function_score`
+### 7.2. Named queries inside `function_score`
 
-Có thể đặt tên cho query con của `function_score` để nhận diện tập document thỏa query nền. Các function scoring có cấu hình riêng và không phải mọi function đều là một query clause có thể đặt tên theo cách giống `match`.
+You can name the base query inside `function_score` to identify documents matching the base query. Scoring functions have their own configurations, and not every function is a query clause that can be named the same way as `match`.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /articles-named-lab/_search
@@ -654,11 +654,11 @@ GET /articles-named-lab/_search
 }
 ~~~
 
-Trong ví dụ này `title_match` nhận diện query nền. Function filter có thể ảnh hưởng score thông qua weight nhưng không tự động trở thành named query; nếu cần giải thích riêng rule scoring, hãy đặt tên cho query clause tương ứng khi cấu trúc hỗ trợ và kiểm tra response thực tế. `_explain` vẫn là công cụ phù hợp hơn để hiểu chi tiết cách function score kết hợp.
+In this example, `title_match` identifies the base query. Function filters affect the score via `weight` without automatically becoming named queries; if you need to explain individual scoring rules, attach names to query clauses where the structure supports it and verify the actual response. `_explain` remains the right tool for inspecting how function scores combine in detail.
 
 ### 7.3. Nested query
 
-Với field mapping `nested`, query cần đặt trong `nested` query:
+For a `nested` field mapping, queries must be placed inside a `nested` query:
 
 ~~~http
 GET /orders-named-lab/_search
@@ -695,24 +695,24 @@ GET /orders-named-lab/_search
 }
 ~~~
 
-Query trên yêu cầu một nested item vừa có SKU phù hợp vừa có quantity từ 2 trở lên, vì hai điều kiện nằm trong cùng nested context. `_name` ở nested query và query con giúp nhận diện rule và điều kiện. `inner_hits` là cơ chế trả các nested object khớp; nó khác với `matched_queries`.
+The query above requires a single nested item to have both the matching SKU and quantity of at least 2, since both conditions sit inside the same nested context. `_name` on the nested query and child queries identifies both the rule and individual conditions. `inner_hits` returns the matching nested objects; it is distinct from `matched_queries`.
 
-Chỉ dùng ví dụ khi index có mapping `items` kiểu `nested`. Nếu `items` chỉ là object thông thường, semantics có thể khác và query cần được thiết kế theo mapping thực tế.
+Only run this example on an index whose `items` field is mapped as `nested`. If `items` is only a regular `object`, semantics differ and the query must match the actual mapping.
 
-### 7.4. Named query không thay thế `inner_hits`
+### 7.4. Named queries do not replace `inner_hits`
 
-Hai tính năng trả lời hai câu hỏi khác nhau:
+The two features answer different questions:
 
-| Tính năng | Câu hỏi |
+| Feature | Question |
 |---|---|
-| `matched_queries` | Những query clause có tên nào đã khớp document? |
-| `inner_hits` | Những nested/child document cụ thể nào khớp query? |
+| `matched_queries` | Which named query clauses matched the document? |
+| `inner_hits` | Which specific nested/child documents matched the query? |
 
-Nếu UI cần hiển thị sản phẩm con, dòng đơn hàng hoặc comment cụ thể khớp, `matched_queries` không đủ; cần `inner_hits` hoặc một truy vấn phù hợp khác.
+If the UI needs to display the exact matching sub-products, order line items, or comments, `matched_queries` is not enough; you need `inner_hits` or a dedicated query.
 
-## 8. Named query để giải thích kết quả tìm kiếm
+## 8. Using named queries to explain search results
 
-Một mô hình ứng dụng thường dùng:
+A common application pattern:
 
 ~~~mermaid
 flowchart LR
@@ -721,67 +721,67 @@ flowchart LR
     C --> D["Search hits"]
     D --> E["matched_queries"]
     E --> F["Rule ID mapping"]
-    F --> G["Lý do hiển thị trong UI"]
+    F --> G["Reasons displayed in UI"]
     D --> H["_score"]
-    H --> I["Thứ tự relevance"]
+    H --> I["Relevance ordering"]
 ~~~
 
-Ví dụ ánh xạ:
+Example mapping:
 
 ~~~json
 {
-  "title_match": "Khớp tiêu đề",
-  "body_match": "Khớp nội dung",
-  "published_only": "Đang xuất bản",
-  "category_database": "Thuộc chủ đề cơ sở dữ liệu"
+  "title_match": "Matched title",
+  "body_match": "Matched content",
+  "published_only": "Published",
+  "category_database": "In Database topic"
 }
 ~~~
 
-Object trên là cấu hình ứng dụng minh họa. Elasticsearch chỉ trả tên kỹ thuật; ứng dụng chịu trách nhiệm chuyển tên sang nội dung, ngôn ngữ và biểu tượng phù hợp.
+The object above is illustrative application configuration. Elasticsearch only returns technical names; the application is responsible for translating names into suitable wording, locale, and icons.
 
-### 8.1. Không hiển thị mọi matched query như nhau
+### 8.1. Do not display all matched queries the same way
 
-Một hit có thể khớp nhiều clause:
+A hit can match several clauses:
 
-- Điều kiện bắt buộc: document được phép xuất hiện trong tập kết quả.
-- Filter: document đáp ứng điều kiện nghiệp vụ.
-- Should: document có thêm tín hiệu phù hợp.
-- Query cha: một nhóm điều kiện tổng hợp đã khớp.
+- Mandatory conditions: the document is eligible to appear in results.
+- Filters: the document meets business criteria.
+- Should clauses: the document has additional matching signals.
+- Parent queries: a composite condition group matched.
 
-UI có thể chia lý do thành:
+The UI can categorize reasons into:
 
-1. **Điều kiện lọc:** trạng thái, danh mục, thời gian.
-2. **Tín hiệu relevance:** tiêu đề, nội dung, tag.
-3. **Rule tổng hợp:** ví dụ khớp nhóm chủ đề.
+1. **Filter criteria:** status, category, date range.
+2. **Relevance signals:** title, body, tags.
+3. **Composite rules:** e.g., matched topic group.
 
-Không nên hiển thị `published_only` như một lý do document "liên quan hơn" nếu đó chỉ là filter.
+Do not display `published_only` as a reason a document is "more relevant" when it is strictly a filter.
 
-### 8.2. Named query không phải lời giải thích tự nhiên
+### 8.2. Named queries are not natural-language explanations
 
-`matched_queries` không tự tạo câu văn kiểu “Tài liệu này phù hợp vì ...”. Nó chỉ trả tên query. Nếu muốn giải thích:
+`matched_queries` does not generate sentences like "This document is relevant because...". It only returns query names. To build explanations:
 
-- Định nghĩa metadata cho từng rule trong ứng dụng.
-- Ánh xạ tên sang thông điệp có thể dịch.
-- Chỉ hiển thị lý do phù hợp với loại clause.
-- Không suy diễn nội dung không được query chứng minh.
-- Khi cần giải thích score chi tiết, dùng `_explain` trên một document cụ thể.
+- Define metadata for each rule in the application.
+- Map names to localizable messages.
+- Display reasons suited to each clause type.
+- Do not infer claims not supported by the query.
+- When detailed score explanations are needed, run `_explain` on a specific document.
 
-### 8.3. Không dùng named query làm cơ chế authorization
+### 8.3. Do not use named queries as an authorization mechanism
 
-Tên query xuất hiện trong `matched_queries` không phải chứng nhận quyền. Một filter ACL có thể được gắn tên để debug, nhưng quyền truy cập phải được áp dụng từ server dựa trên danh tính đã xác thực và chính sách. Không để client tự gửi hoặc loại bỏ clause phân quyền.
+A query name appearing in `matched_queries` is not a permission check. An ACL filter can be named for debugging, yet access rights must be enforced server-side based on authenticated identity and policy. Never allow clients to supply or strip authorization clauses.
 
-## 9. Named query và các công cụ chẩn đoán relevance
+## 9. Named queries and relevance diagnostic tools
 
-### 9.1. Named query trả lời “clause nào khớp?”
+### 9.1. Named queries answer "which clauses matched?"
 
-Đây là cách nhanh để quan sát tín hiệu nào trong một query tree đã khớp từng hit. Nó phù hợp với:
+This is a fast way to see which signals in a query tree matched each hit. It suits:
 
-- Rule-based explanation.
-- Kiểm tra nhánh `should`.
-- Kiểm thử query builder.
-- Phân tích dữ liệu search response ở tầng ứng dụng.
+- Rule-based explanations.
+- Inspecting `should` branches.
+- Testing query builders.
+- Analyzing search responses at the application layer.
 
-### 9.2. `_explain` trả lời “vì sao document có score này?”
+### 9.2. `_explain` answers "why does this document have this score?"
 
 ~~~http
 GET /articles-named-lab/_explain/article-1
@@ -814,9 +814,9 @@ GET /articles-named-lab/_explain/article-1
 }
 ~~~
 
-`_explain` trả cấu trúc giải thích việc document match và cách tính score theo query. Nó có chi phí cao hơn một search thông thường và thường dùng để điều tra một vài document cụ thể.
+`_explain` returns a structured breakdown of document matching and score computation for the query. It is heavier than a normal search and is typically used to inspect a few specific documents.
 
-### 9.3. `profile` trả thông tin thực thi query
+### 9.3. `profile` returns query execution details
 
 ~~~http
 GET /articles-named-lab/_search
@@ -849,41 +849,41 @@ GET /articles-named-lab/_search
 }
 ~~~
 
-Profile giúp điều tra chi phí các phần query trên shard; nó không phải công cụ giải thích nghiệp vụ thân thiện với người dùng. Bật profile có overhead, nên không dùng cho mọi request production.
+Profile helps investigate shard-level cost of query parts; it is not a user-friendly business explanation tool. Profiling adds overhead, so do not enable it for all production requests.
 
-### 9.4. So sánh nhanh
+### 9.4. Quick comparison
 
-| Công cụ | Kết quả chính | Mục tiêu |
+| Tool | Primary output | Purpose |
 |---|---|---|
-| `matched_queries` | Tên các query đã khớp | Giải thích rule/clause |
-| `include_named_queries_score` | Tên và score từng named query | So sánh tín hiệu query con |
-| `_explain` | Cây tính score cho một document | Điều tra relevance của hit cụ thể |
-| `profile: true` | Thời gian thực thi từng phần query trên shard | Tối ưu hiệu năng |
-| `_analyze` | Token stream của analyzer | Điều tra tokenization |
+| `matched_queries` | Names of matching queries | Rule/clause explanation |
+| `include_named_queries_score` | Names and scores of each named query | Comparing sub-query signals |
+| `_explain` | Score calculation tree for one document | Investigating relevance of a specific hit |
+| `profile: true` | Execution timing of query parts per shard | Performance optimization |
+| `_analyze` | Analyzer token stream | Investigating tokenization |
 
-Không dùng một công cụ thay cho tất cả. Chọn theo câu hỏi cần trả lời.
+Do not use one tool for every question. Pick the tool matching the question you need answered.
 
-## 10. Tác động hiệu năng và các lưu ý vận hành
+## 10. Performance impact and operational notes
 
-### 10.1. Chỉ đặt tên không đồng nghĩa query đắt hơn đáng kể
+### 10.1. Naming alone does not make a query drastically more expensive
 
-Thuộc tính `_name` là nhãn metadata trên query clause; bản thân việc đặt tên không thay thế cấu trúc query hoặc thêm một phép tìm kiếm nghiệp vụ độc lập. Tuy nhiên, nếu có quá nhiều named clause, response `matched_queries` lớn hơn và query tree phức tạp hơn.
+The `_name` attribute is a metadata label on a query clause; naming itself does not alter query structure or add a separate business search. However, having very many named clauses enlarges the `matched_queries` response and complicates the query tree.
 
-Chi phí đáng chú ý nhất là khi bật `include_named_queries_score=true`: Elasticsearch có thể đánh giá lại các named query cho từng hit để thu thập score riêng. Với nhiều query đắt và nhiều hit, chi phí có thể tăng đáng kể.
+The most notable cost comes from enabling `include_named_queries_score=true`: Elasticsearch may re-evaluate named queries for each hit to gather individual scores. With many expensive queries and many hits, the overhead can grow substantially.
 
-### 10.2. Giới hạn số named query
+### 10.2. Limit the number of named queries
 
-Không có một con số tối ưu chung cho mọi ứng dụng. Hãy:
+There is no universal optimal count across all applications. Follow these practices:
 
-- Chỉ đặt tên cho các clause cần quan sát hoặc giải thích.
-- Tránh gắn tên cho hàng trăm clause sinh tự động nếu UI không sử dụng.
-- Giới hạn `size` của search response khi cần matched query details.
-- Chỉ bật named-query score trên endpoint/debug session cần thiết.
-- Đo latency và payload trước/sau khi bật.
+- Only name clauses that need observation or explanation.
+- Avoid naming hundreds of auto-generated clauses if the UI does not consume them.
+- Cap search `size` when collecting matched query details.
+- Enable named-query scores only on endpoints or debug sessions where needed.
+- Measure latency and payload size before and after enabling.
 
-### 10.3. Không dùng tên query động chứa input
+### 10.3. Do not use dynamic query names containing user input
 
-Tránh:
+Avoid:
 
 ~~~text
 {
@@ -891,22 +891,22 @@ Tránh:
 }
 ~~~
 
-Đây là pseudo-code không hợp lệ trong JSON. Tên query nên là ID rule do server định nghĩa, không nối chuỗi input tùy ý. Điều này giúp tránh lộ dữ liệu cá nhân trong response/log và tránh tên không ổn định.
+This is invalid pseudocode in JSON. Query names should be server-defined rule IDs, never concatenated arbitrary input. This prevents leaking personal data in responses/logs and avoids unstable names.
 
-### 10.4. Tránh dùng matched queries để suy ra query không khớp
+### 10.4. Avoid using matched queries to deduce why a query did not match
 
-Nếu một document không xuất hiện trong hits, không có `matched_queries` để giải thích các điều kiện đã khớp. Search response chỉ chứa những hit được trả về. Muốn phân tích document không được trả:
+If a document does not appear in hits, there is no `matched_queries` entry to explain which conditions succeeded. Search responses contain only returned hits. To analyze an excluded document:
 
-- Dùng `_explain` trên ID document nếu biết ID.
-- Chạy truy vấn riêng cho điều kiện đang điều tra.
-- Kiểm tra filter, mapping, analyzer và quyền.
-- Xem query có loại document ở `must_not` hay không.
+- Run `_explain` on the document ID if known.
+- Run targeted queries for the conditions under investigation.
+- Check filters, mappings, analyzers, and permissions.
+- Check whether `must_not` excluded the document.
 
-## 11. Lab thực hành: giải thích kết quả bằng named queries
+## 11. Hands-on lab: explaining results with named queries
 
-**Môi trường:** Elasticsearch development/staging có quyền tạo index và search. Dùng Kibana Dev Tools hoặc REST client. Không sử dụng tên index lab này cho dữ liệu production.
+**Environment:** development/staging Elasticsearch with permissions to create indices and search. Use Kibana Dev Tools or a REST client. Do not use this lab index name for production data.
 
-### Bước 1 — Tạo index
+### Step 1 — Create the index
 
 ~~~http
 PUT /articles-named-lab
@@ -938,7 +938,7 @@ PUT /articles-named-lab
 }
 ~~~
 
-### Bước 2 — Nạp document
+### Step 2 — Ingest documents
 
 ~~~http
 POST /articles-named-lab/_bulk
@@ -952,16 +952,16 @@ POST /articles-named-lab/_bulk
 {"title":"Lucene Fundamentals","body":"Understand indexing, distributed search and scoring.","category":"search","status":"published","visibility":"public","tags":["lucene","search"],"published_at":"2026-11-13T10:00:00Z"}
 ~~~
 
-Kiểm tra Bulk response, `errors` và từng item. Sau đó:
+Check the Bulk response, `errors`, and each item. Then run:
 
 ~~~http
 POST /articles-named-lab/_refresh
 GET /articles-named-lab/_count
 ~~~
 
-Kỳ vọng bốn document nếu tất cả item thành công.
+Expect four documents if all items succeeded.
 
-### Bước 3 — Tìm title bắt buộc, filter published và hai tín hiệu bổ sung
+### Step 3 — Required title, published filter, and two optional signals
 
 ~~~http
 GET /articles-named-lab/_search
@@ -1023,21 +1023,21 @@ GET /articles-named-lab/_search
 }
 ~~~
 
-Kỳ vọng document article-1 và article-2 được trả về vì title chứa Elasticsearch, trạng thái published và visibility không phải internal. Article-1 khớp thêm body (cả hai term distributed và search) cùng category; article-2 chỉ khớp điều kiện title và published.
+Expect `article-1` and `article-2` to be returned because their titles contain Elasticsearch, their status is `published`, and their visibility is not `internal`. `article-1` additionally matches `body` (both terms `distributed` and `search`) and `category`; `article-2` matches only the required `title` and `published` conditions.
 
-Article-3 có title match và status published nhưng bị loại bởi visibility internal. Article-4 không khớp điều kiện title bắt buộc.
+`article-3` matches `title` and `published` but is excluded due to `visibility: internal`. `article-4` does not match the mandatory `title` condition.
 
-Quan sát `matched_queries` của từng hit:
+Inspect `matched_queries` on each hit:
 
-- `title_required`: phải xuất hiện ở hit thỏa điều kiện title.
-- `published_only`: xuất hiện nếu filter status khớp.
-- `body_distributed_search`: chỉ xuất hiện nếu body match.
-- `category_search`: chỉ xuất hiện nếu category là search.
-- `exclude_internal`: document có visibility internal bị loại, nên tên này không xuất hiện trên các hit được trả về.
+- `title_required`: appears on hits satisfying the title condition.
+- `published_only`: appears when the status filter matches.
+- `body_distributed_search`: appears only if `body` matches.
+- `category_search`: appears only if `category` is `search`.
+- `exclude_internal`: documents with `visibility: internal` are excluded, so this name does not appear on returned hits.
 
-Không mong đợi tên của clause must_not xuất hiện như lý do tích cực của hit. Điều kiện đó được dùng để loại document.
+Do not expect a `must_not` clause's name to appear as a positive reason on a hit. That condition exists to exclude documents.
 
-### Bước 4 — Yêu cầu score của từng named query
+### Step 4 — Request scores for each named query
 
 ~~~http
 GET /articles-named-lab/_search?include_named_queries_score=true
@@ -1080,19 +1080,19 @@ GET /articles-named-lab/_search?include_named_queries_score=true
 }
 ~~~
 
-So sánh `matched_queries` khi bật/tắt tham số. Kiểm tra filter score bằng 0 và giải thích vì sao nó không làm tăng `_score`.
+Compare `matched_queries` with the parameter toggled on and off. Verify that the filter score is 0 and explain why it does not increase `_score`.
 
-### Bước 5 — Thử thay đổi `minimum_should_match`
+### Step 5 — Try changing `minimum_should_match`
 
-Chạy lại query ở bước 3 nhưng đặt:
+Re-run the query from step 3, but set:
 
 ~~~json
 "minimum_should_match": 1
 ~~~
 
-Khi đó ngoài title và published, document phải khớp ít nhất một trong hai nhánh body/category. So sánh số hit và `matched_queries`. Đây là minh họa rằng named query chỉ cho biết clause nào khớp; `minimum_should_match` mới quyết định bao nhiêu nhánh should là bắt buộc.
+Now, in addition to `title` and `published`, a document must match at least one of the `body`/`category` branches. Compare hit counts and `matched_queries`. This illustrates that named queries merely report which clauses matched; `minimum_should_match` is what enforces how many `should` branches are required.
 
-### Bước 6 — Thử đặt tên query cha và query con
+### Step 6 — Try naming both parent and child queries
 
 ~~~http
 GET /articles-named-lab/_search
@@ -1125,9 +1125,9 @@ GET /articles-named-lab/_search
 }
 ~~~
 
-Quan sát xem hit có cả tên rule cha và tên clause con. Đây là cách tạo mức giải thích tổng hợp và chi tiết.
+Observe whether the hit includes both the parent rule name and child clause names. This enables both high-level and granular explanation layers.
 
-### Bước 7 — Dùng Explain cho một document
+### Step 7 — Run Explain for a document
 
 ~~~http
 GET /articles-named-lab/_explain/article-1
@@ -1160,24 +1160,24 @@ GET /articles-named-lab/_explain/article-1
 }
 ~~~
 
-So sánh thông tin Explain với `matched_queries`: một bên cho biết clause có tên nào khớp, một bên giải thích quá trình tính score của document.
+Compare Explain details with `matched_queries`: one reports which named clauses matched, while the other explains the document's score calculation process.
 
-### Bước 8 — Dọn index lab
+### Step 8 — Clean up the lab index
 
 ~~~http
 DELETE /articles-named-lab
 ~~~
 
-Chỉ xóa index thử nghiệm do bạn tạo trong môi trường phát triển sau khi xác nhận không có dữ liệu cần giữ.
+Only delete test indices you created in a development environment after confirming no data needs to be kept.
 
-## 12. Tích hợp Java và Spring Data Elasticsearch
+## 12. Java and Spring Data Elasticsearch integration
 
-### 12.1. Tạo query có tên bằng Java API Client
+### 12.1. Creating named queries with the Java API Client
 
-Với Elasticsearch Java API Client, các query builder thường có thuộc tính `queryName` tương ứng với `_name` trong JSON DSL. Ví dụ cấu trúc:
+In the Elasticsearch Java API Client, query builders typically expose a `queryName` property corresponding to `_name` in JSON DSL. Structural example:
 
 ~~~java
-// PSEUDOCODE: minh họa cấu trúc, kiểm tra generated API theo version đang dùng.
+// PSEUDOCODE: illustrates structure; verify generated API for your exact version.
 Query titleQuery = MatchQuery.of(m -> m
     .field("title")
     .query("elasticsearch")
@@ -1201,14 +1201,14 @@ SearchRequest request = SearchRequest.of(s -> s
 );
 ~~~
 
-Đoạn code là pseudocode minh họa. Tên builder, cách gọi `_toQuery()`, generic type và overload có thể thay đổi theo phiên bản Java API Client. Cần đối chiếu dependency đang dùng và xác nhận JSON được serialize có trường `_name`.
+This snippet is illustrative pseudocode. Builder names, `_toQuery()` calls, generic types, and overloads may vary across Java API Client versions. Check your project dependencies and verify that the serialized JSON includes the `_name` field.
 
-### 12.2. Đọc `matched_queries` từ search hit
+### 12.2. Reading `matched_queries` from search hits
 
-Trong response REST, mỗi hit chứa `matched_queries`. Ứng dụng có thể chuyển nó thành tập ID rule:
+In the REST response, each hit contains `matched_queries`. The application can map this into a set of rule IDs:
 
 ~~~java
-// PSEUDOCODE: kiểu response tùy phiên bản Java API Client.
+// PSEUDOCODE: response type depends on the Java API Client version.
 for (SearchHit<ArticleDocument> hit : response.hits().hits()) {
     Set<String> matchedRuleIds = extractMatchedQueryNames(hit);
     List<String> explanations = matchedRuleIds.stream()
@@ -1220,13 +1220,13 @@ for (SearchHit<ArticleDocument> hit : response.hits().hits()) {
 }
 ~~~
 
-`extractMatchedQueryNames` và `ruleCatalog` là logic ứng dụng, không phải API có sẵn. Với client/version cụ thể, kiểm tra cách thư viện expose `matched_queries`; nếu abstraction không cung cấp field này, có thể dùng response JSON/raw transport phù hợp.
+`extractMatchedQueryNames` and `ruleCatalog` represent application logic rather than built-in APIs. For your specific client/version, check how the library exposes `matched_queries`; if the abstraction omits this field, inspect the raw JSON response or transport layer as appropriate.
 
 ### 12.3. Spring Data Elasticsearch
 
-Spring Data cung cấp repository, `ElasticsearchOperations` và `NativeQuery` để xây Query DSL. Với named query, có thể tạo query bằng builder của Elasticsearch Java API Client hoặc dùng JSON query template nếu phiên bản Spring Data hỗ trợ cấu trúc đó.
+Spring Data provides repositories, `ElasticsearchOperations`, and `NativeQuery` for building Query DSL. For named queries, build queries using the Elasticsearch Java API Client builders or a JSON query template if your Spring Data version supports it.
 
-Ví dụ JSON DSL trong một query template:
+Example JSON DSL inside a query template:
 
 ~~~json
 {
@@ -1255,11 +1255,11 @@ Ví dụ JSON DSL trong một query template:
 }
 ~~~
 
-Đây là phần query object để truyền vào cơ chế query tương ứng; nó không phải file cấu hình độc lập. Cần kiểm tra phiên bản Spring Data Elasticsearch/Java API Client và cách response hit expose `matched_queries`. Repository abstraction không tự tạo nội dung giải thích cho UI.
+This is a query object snippet passed into the corresponding query mechanism, not a standalone configuration file. Check your Spring Data Elasticsearch/Java API Client version and how response hits expose `matched_queries`. Repository abstractions do not automatically generate UI explanation text.
 
-### 12.4. Thiết kế rule catalog
+### 12.4. Designing a rule catalog
 
-Ứng dụng có thể quản lý:
+An application can maintain:
 
 ~~~json
 {
@@ -1282,65 +1282,65 @@ Ví dụ JSON DSL trong một query template:
 }
 ~~~
 
-Đây là metadata do ứng dụng quản lý. Có thể dịch `labelKey` theo locale và phân biệt loại filter/relevance để không trình bày sai ý nghĩa. Không gửi toàn bộ rule catalog cho client nếu có thông tin nội bộ.
+This is application-managed metadata. `labelKey` can be localized per locale, and distinguishing filter vs. relevance kinds prevents misrepresenting match meanings. Do not expose the entire rule catalog to clients if it contains internal details.
 
-## 13. Những lỗi thường gặp
+## 13. Common mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Không thấy `matched_queries` | Document không khớp named clause hoặc query chưa có `_name` | Kiểm tra query JSON và dữ liệu |
-| Chỉ thấy tên query cha | Clause con không khớp hoặc tên chưa được đặt ở con | Kiểm tra từng nhánh và analyzer |
-| Filter xuất hiện nhưng score bằng 0 | Filter context không tính điểm | Đây là hành vi đúng; không xem là lỗi |
-| `should` có tên nhưng document vẫn không bắt buộc khớp các nhánh khác | `minimum_should_match` mặc định là 0 khi có must/filter | Khai báo ngưỡng rõ ràng |
-| Hai clause cùng tên khó phân biệt | Named query name bị trùng | Dùng tên duy nhất |
-| `include_named_queries_score` làm query chậm | Elasticsearch phải tính score của named clause trên hit | Chỉ bật khi cần, giảm số named clause/hit |
-| UI nói “relevance cao” vì filter khớp | Nhầm filter match với score contribution | Phân loại tên rule theo FILTER/RELEVANCE |
-| Không giải thích được document bị loại | `matched_queries` chỉ có trong hits được trả về | Dùng query riêng hoặc `_explain` theo ID |
-| Dùng named query làm authorization | Tên query không phải cơ chế quyền | Áp dụng ACL/tenant filter ở server và kiểm thử quyền |
-| Mong thấy nested object từ `matched_queries` | Named query chỉ nêu clause; không trả nested hit | Dùng `inner_hits` |
-| Không đọc được tên query trong Java hit | Abstraction/client version không expose field | Kiểm tra raw response và API đúng version |
+| `matched_queries` is missing | Document didn't match any named clause or query lacks `_name` | Check query JSON and data |
+| Only parent query name appears | Child clauses didn't match or names weren't placed on children | Inspect each branch and analyzer |
+| Filter appears with score 0 | Filter context does not compute scores | Expected behavior; not a bug |
+| Named `should` clause matches without enforcing other branches | `minimum_should_match` defaults to 0 when `must`/`filter` is present | Declare threshold explicitly |
+| Two clauses share a name and are indistinguishable | Duplicate named query names | Use unique names |
+| `include_named_queries_score` slows down queries | Elasticsearch re-scores named clauses per hit | Enable only when needed; limit named clauses/hits |
+| UI claims "high relevance" because a filter matched | Confusing filter match with score contribution | Classify rule names by FILTER vs. RELEVANCE |
+| Cannot explain why a document was excluded | `matched_queries` appears only on returned hits | Run separate queries or `_explain` by ID |
+| Using named queries as authorization | Query names are not an access control mechanism | Enforce server-side ACL/tenant filters and test access control |
+| Expecting nested objects from `matched_queries` | Named queries only list clause names, not nested hits | Use `inner_hits` |
+| Cannot read query names from Java hit | Abstraction/client version does not expose the field | Inspect raw response and version-specific APIs |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. Named query được khai báo bằng thuộc tính nào trong Query DSL?
-2. `matched_queries` nằm ở cấp nào của search response?
-3. Thêm `_name` có làm thay đổi điều kiện match hoặc điểm relevance không?
-4. Phân biệt named query trong `must`, `filter` và `should`.
-5. Khi bool có `must` và `should`, `minimum_should_match` mặc định là bao nhiêu?
-6. Tại sao filter có thể xuất hiện trong `matched_queries` nhưng score là 0?
-7. `include_named_queries_score=true` thay đổi cấu trúc `matched_queries` như thế nào?
-8. Vì sao score của named query không nhất thiết bằng phần đóng góp vào tổng `_score`?
-9. Tại sao tên query nên duy nhất và ổn định?
-10. Nếu một document bị loại bởi `must_not`, vì sao danh sách hit còn lại không giải thích đầy đủ điều kiện loại?
-11. Named query khác `inner_hits` như thế nào?
-12. Khi nào cần dùng `_explain` thay vì chỉ đọc `matched_queries`?
-13. Vì sao không được dùng matched query name làm cơ chế phân quyền?
-14. Ứng dụng nên ánh xạ tên rule sang thông điệp UI ở tầng nào?
+1. Which property declares a named query in Query DSL?
+2. At what level in the search response does `matched_queries` appear?
+3. Does adding `_name` alter match conditions or relevance scores?
+4. Distinguish named queries inside `must`, `filter`, and `should`.
+5. When a bool has `must` and `should`, what is the default `minimum_should_match`?
+6. Why can a filter appear in `matched_queries` with a score of 0?
+7. How does `include_named_queries_score=true` change the structure of `matched_queries`?
+8. Why is a named query's score not necessarily equal to its contribution to total `_score`?
+9. Why should query names be unique and stable?
+10. If a document is excluded by `must_not`, why doesn't the remaining hit list fully explain exclusions?
+11. How do named queries differ from `inner_hits`?
+12. When should `_explain` be used instead of merely reading `matched_queries`?
+13. Why must matched query names never be used as an authorization mechanism?
+14. At which layer should an application map rule names to UI messages?
 
-### Bài tập tình huống
+### Scenario exercise
 
-Một cổng tìm kiếm tài liệu có ba nhóm rule: điều kiện truy cập (tenant, ACL, trạng thái xuất bản), tín hiệu relevance (title, body, tags) và tín hiệu bổ sung (độ mới, danh mục ưu tiên). Người dùng muốn thấy tối đa ba lý do ngắn gọn bên dưới mỗi kết quả.
+A document search portal has three groups of rules: access constraints (tenant, ACL, publication status), relevance signals (`title`, `body`, `tags`), and bonus signals (recency, preferred category). Users want to see at most three concise reasons beneath each result.
 
-Hãy thiết kế:
+Design:
 
-1. Một bool query có named clauses duy nhất cho từng rule.
-2. Cách tách filter bảo mật khỏi scoring query.
-3. Cấu hình `minimum_should_match` rõ ràng cho các nhánh relevance.
-4. Quy tắc ánh xạ `matched_queries` sang nhãn UI và cách ưu tiên tối đa ba lý do.
-5. Cách xử lý khi hit không có tên query hoặc chỉ khớp filter.
-6. Thử nghiệm `include_named_queries_score` để đánh giá chi phí.
-7. Quy trình điều tra khi document không xuất hiện bằng `_explain`, query riêng và kiểm tra ACL.
+1. A bool query with unique named clauses for each rule.
+2. How security filters are separated from scoring queries.
+3. Explicit `minimum_should_match` configuration for relevance branches.
+4. Mapping rules from `matched_queries` to UI labels and prioritizing up to three reasons.
+5. Handling cases where a hit has no query names or matched only filters.
+6. Testing `include_named_queries_score` to evaluate its cost.
+7. An investigation workflow when a document is missing using `_explain`, targeted queries, and ACL checks.
 
-Giải thích vì sao `matched_queries` chỉ là dấu hiệu clause đã khớp, không phải lời giải thích đầy đủ về relevance hoặc bằng chứng quyền truy cập.
+Explain why `matched_queries` is only an indicator of which clauses matched, rather than a full relevance explanation or proof of access authorization.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Named queries](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-named-queries) — thuộc tính `_name`, `matched_queries` và `include_named_queries_score`.
-- [Bool query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-bool-query) — must/filter/should/must_not và `minimum_should_match`.
-- [Match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query) — full-text query và analyzer.
-- [Term query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-term-query) — đối chiếu term chính xác.
-- [Explain API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-explain) — giải thích điểm của một document.
-- [Search profile](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile) — phân tích chi phí thực thi query.
-- [Inner hits](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/inner-hits) — lấy các nested/child hit cụ thể.
+- [Named queries](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-named-queries) — `_name` attribute, `matched_queries`, and `include_named_queries_score`.
+- [Bool query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-bool-query) — `must`/`filter`/`should`/`must_not` and `minimum_should_match`.
+- [Match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query) — full-text queries and analyzers.
+- [Term query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-term-query) — exact term matching.
+- [Explain API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-explain) — explaining a single document's score.
+- [Search profile](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile) — profiling query execution cost.
+- [Inner hits](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/inner-hits) — retrieving specific matched nested/child hits.
 
-**Tiêu chí hoàn thành:** Người học tự gắn tên cho query clause, đọc `matched_queries`, phân biệt named query match với scoring và filter semantics, thiết kế tên duy nhất, xây được REST lab và tích hợp response vào Java/Spring Data Elasticsearch. Hệ thống chỉ nên hiển thị lý do tìm thấy khi ứng dụng ánh xạ đúng rule và không nhầm thông tin match với quyền truy cập hoặc giải thích đầy đủ của BM25.
+**Completion criteria:** Learners can attach names to query clauses, read `matched_queries`, distinguish named query matches from scoring and filter semantics, design unique names, build the REST lab, and integrate responses into Java/Spring Data Elasticsearch. The system should display match reasons only when mapped properly by the application and never mistake match information for access permissions or a complete BM25 explanation.

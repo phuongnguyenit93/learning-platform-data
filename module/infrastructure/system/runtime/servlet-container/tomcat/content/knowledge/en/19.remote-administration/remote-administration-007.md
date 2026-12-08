@@ -1,72 +1,72 @@
-# JMX và các MBean quản lý Tomcat
+# JMX and MBeans for Managing Tomcat
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Apache Tomcat là một Servlet container chạy trong JVM. Bên cạnh Connector, Engine, Host, Context, Servlet, Manager và ThreadPool xử lý request, Tomcat còn công bố nhiều thông tin quản trị dưới dạng Java Management Extensions (JMX). Nhờ JMX, người vận hành có thể quan sát số request, thời gian xử lý, mức sử dụng thread, số session, bộ nhớ JVM và một số trạng thái cấu hình mà không phải thêm endpoint vào từng ứng dụng WAR.
+Apache Tomcat is a Servlet container running inside the JVM. Alongside the Connectors, Engine, Hosts, Contexts, Servlets, Managers, and ThreadPools that process requests, Tomcat also publishes extensive management data via Java Management Extensions (JMX). Using JMX, operators can inspect request counts, processing times, thread utilization, session counts, JVM memory, and certain configuration states without adding endpoints to every WAR application.
 
-Tuy nhiên, JMX không chỉ là kênh metrics. Một số MBean có thuộc tính có thể ghi hoặc operation có thể thay đổi trạng thái hệ thống. Vì vậy, **quyền kết nối JMX, đặc biệt quyền ghi/invoke, phải được xem là quyền quản trị nhạy cảm**, không phải quyền truy cập dashboard thông thường.
+However, JMX is not merely a metrics channel. Several MBeans expose writable attributes or operations that can alter system state. Therefore, **JMX connectivity—especially write/invoke privileges—must be treated as sensitive administrative access**, not ordinary dashboard viewing.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích JMX, MBean, MBeanServer, ObjectName, attribute và operation.
-- Phân biệt MBean chuẩn của JVM với MBean thuộc Catalina/Tomcat.
-- Truy vấn MBean của Connector, request processor, session Manager và JVM bằng công cụ phù hợp.
-- Hiểu các counter tích lũy, gauge và đơn vị đo để xây alert không gây hiểu nhầm.
-- Kết nối giám sát nội bộ bằng JConsole và nhận biết khi nào cần remote JMX/RMI.
-- Cấu hình JMX remote với xác thực, TLS, giới hạn mạng và hai cổng RMI.
-- Sử dụng JMX Proxy Servlet trong Tomcat Manager để đọc thông tin qua HTTP có kiểm soát.
-- Biết vì sao manager-jmx khác manager-status và vì sao JMX Proxy có rủi ro CSRF/quyền cao.
-- Viết chương trình Java truy vấn MBean qua JMXConnector theo hướng chỉ đọc.
-- Xử lý lỗi firewall/RMI stub, authentication, SSL trust và MBean không tồn tại.
-- Lập checklist giám sát, audit, rollback và bảo vệ management plane trong production.
+- Explain JMX, MBeans, `MBeanServer`, `ObjectName`, attributes, and operations.
+- Distinguish standard JVM MXBeans from Catalina/Tomcat MBeans.
+- Query Connector, request processor, session Manager, and JVM MBeans with appropriate tooling.
+- Understand cumulative counters, gauges, and units to build unambiguous alerts.
+- Connect locally for monitoring with JConsole and recognize when remote JMX/RMI is needed.
+- Configure remote JMX with authentication, TLS, network restrictions, and dual RMI ports.
+- Use the JMX Proxy Servlet in Tomcat Manager to read data over HTTP under controlled conditions.
+- Know why `manager-jmx` differs from `manager-status` and why JMX Proxy carries high privilege/CSRF risks.
+- Write a Java program to query MBeans via `JMXConnector` in read-only mode.
+- Troubleshoot firewall/RMI stub issues, authentication, SSL trust, and missing MBeans.
+- Build a checklist for monitoring, auditing, rollback, and securing the production management plane.
 
-Ví dụ áp dụng cho Tomcat 10.1 và JDK 17/21. Tên máy, cổng và ứng dụng trong bài chỉ là minh họa. Không sử dụng credential thật hoặc mở JMX ra Internet công cộng.
+Examples apply to Tomcat 10.1 and JDK 17/21. Hostnames, ports, and applications in this lesson are illustrative. Never use real credentials or expose JMX to the public Internet.
 
-## 2. JMX nằm ở đâu trong kiến trúc Tomcat?
+## 2. Where Does JMX Sit in Tomcat's Architecture?
 
-JMX là một tập API quản lý/giám sát của Java. Mỗi managed object có thể được biểu diễn thành **MBean (Managed Bean)**, đăng ký trong một **MBeanServer**. Một công cụ giám sát truy cập MBeanServer để lấy thông tin hoặc, nếu được cấp quyền, thực hiện operation.
+JMX is a standard Java management/monitoring API suite. Each managed object can be exposed as an **MBean (Managed Bean)** registered in an **MBeanServer**. Monitoring tools access the `MBeanServer` to read data or, if permitted, invoke operations.
 
 ~~~mermaid
 flowchart TB
-    subgraph JVM["JVM chạy Apache Tomcat"]
+    subgraph JVM["JVM running Apache Tomcat"]
         T["Tomcat components: Connector, Engine, Host, Context, Manager"]
         M["MBeanServer / Platform MBeanServer"]
         J["JVM MXBeans: Memory, Threads, GC, Runtime"]
-        T -->|"Đăng ký MBeans"| M
+        T -->|"Registers MBeans"| M
         J --> M
     end
-    JC["JConsole / JMX client"] -->|"JMX RMI hoặc local attach"| M
+    JC["JConsole / JMX client"] -->|"JMX RMI or local attach"| M
     EX["Monitoring collector / exporter"] -->|"Read attributes"| M
-    JP["Tomcat Manager JMXProxyServlet"] -->|"Truy vấn / thao tác MBeans"| M
+    JP["Tomcat Manager JMXProxyServlet"] -->|"Query / manipulate MBeans"| M
 ~~~
 
-Ở cấu hình JVM hiện đại, Tomcat đăng ký nhiều MBean trên platform MBeanServer, cùng môi trường với các MXBean chuẩn của JVM. Một công cụ JMX có thể hiển thị cả những đối tượng thuộc domain java.lang lẫn domain Catalina.
+In modern JVM configurations, Tomcat registers many MBeans on the platform `MBeanServer`, alongside standard JVM MXBeans. A JMX tool can browse both `java.lang` domain objects and `Catalina` domain objects.
 
-Những khái niệm không nên nhầm:
+Concepts not to confuse:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| MBean | Đối tượng được quản lý, cung cấp thuộc tính/operation/notification |
-| MXBean | Dạng MBean chuẩn hóa việc ánh xạ kiểu dữ liệu giữa client và server; nhiều JVM management bean là MXBean |
-| MBeanServer | Registry và điểm truy cập JMX MBeans bên trong JVM |
-| ObjectName | Danh tính của một MBean theo cú pháp domain:key=value,... |
-| Attribute | Dữ liệu đọc được, có thể ghi được nếu MBean cho phép |
-| Operation | Phương thức quản trị được công bố, có thể chỉ đọc hoặc có tác dụng thay đổi |
-| Notification | Sự kiện có thể được MBean phát ra cho listener |
-| JMXConnector | Kênh kết nối client tới MBeanServer, có thể dùng RMI |
-| JMXProxyServlet | HTTP interface trong Tomcat Manager, không phải JMX/RMI endpoint |
+| MBean | Managed object exposing attributes, operations, and notifications |
+| MXBean | Standardized MBean mapping types cleanly between client and server; many JVM management beans are MXBeans |
+| MBeanServer | In-JVM registry and access point for JMX MBeans |
+| ObjectName | Identifier of an MBean using syntax `domain:key=value,...` |
+| Attribute | Readable property, optionally writable if the MBean permits |
+| Operation | Exposed management method, either read-only or state-changing |
+| Notification | Event emitted by an MBean to registered listeners |
+| JMXConnector | Client connection channel to an `MBeanServer`, potentially over RMI |
+| JMXProxyServlet | HTTP interface inside Tomcat Manager, not a JMX/RMI endpoint |
 
-Tomcat cũng có ứng dụng Manager để deploy/reload WAR, và Host Manager để quản lý virtual Host. Các công cụ này có chức năng chồng lấp với một số MBean, nhưng **không đồng nhất** với JMX.
+Tomcat also includes Manager to deploy/reload WARs and Host Manager to manage virtual Hosts. These tools overlap in function with certain MBeans, but **are not identical** to JMX.
 
-## 3. ObjectName: cách nhận diện MBean
+## 3. `ObjectName`: How MBeans Are Identified
 
-Một ObjectName thường có dạng:
+An `ObjectName` typically looks like:
 
 ~~~text
 domain:key1=value1,key2=value2
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 java.lang:type=Memory
@@ -77,19 +77,19 @@ Catalina:type=GlobalRequestProcessor,name="http-nio-8080"
 Catalina:type=Manager,host=localhost,context=/shop
 ~~~
 
-**Domain** chỉ không gian đặt tên, không phải domain DNS. java.lang đại diện nhiều MBean chuẩn của JVM; Catalina là domain JMX phổ biến của Tomcat khi Engine/Service dùng tên mặc định Catalina.
+**Domain** is simply a namespace, not a DNS domain. `java.lang` represents standard JVM MBeans; `Catalina` is Tomcat's common JMX domain when the Engine/Service uses the default name `Catalina`.
 
-Các thuộc tính trong ObjectName như type, name, host, context được dùng để phân biệt từng đối tượng. Tên thực phụ thuộc:
+Key-value properties in `ObjectName` such as `type`, `name`, `host`, and `context` distinguish individual objects. Actual names depend on:
 
-- Tên Connector/protocol và port.
-- Tên Engine và Service.
-- Host, Context path và phiên bản web application.
-- Việc Connector dùng internal thread pool hay shared Executor.
-- Tomcat version, cấu hình MBean registry và tính năng được bật.
+- Connector/protocol name and port.
+- Engine and Service names.
+- Host, Context path, and web application version.
+- Whether the Connector uses an internal thread pool or a shared `Executor`.
+- Tomcat version, MBean registry config, and enabled features.
 
-### 3.1. Query theo pattern trước khi lấy attribute
+### 3.1. Query by Pattern Before Fetching Attributes
 
-Không hardcode một ObjectName duy nhất rồi mặc định nó tồn tại ở mọi Tomcat. Trước tiên khám phá:
+Do not hardcode a single `ObjectName` assuming it exists across every Tomcat instance. Discover first:
 
 ~~~text
 Catalina:type=ThreadPool,*
@@ -99,38 +99,38 @@ java.lang:type=GarbageCollector,*
 java.lang:type=MemoryPool,*
 ~~~
 
-JMX ObjectName hỗ trợ pattern với ký tự * trong vị trí hợp lệ. Khi truy vấn MBeanServer.queryNames, các pattern trên cho phép phát hiện các bean được đăng ký ở JVM đích.
+JMX `ObjectName` supports wildcard patterns with `*` in valid positions. When calling `MBeanServer.queryNames`, these patterns discover registered beans on the target JVM.
 
-Một số connector được đặt tên theo dạng http-nio-8080, https-jsse-nio-8443 hoặc tên khác tùy cấu hình. Nếu cần query một ObjectName đầy đủ có ký tự đặc biệt, sử dụng javax.management.ObjectName và quote đúng giá trị thay vì tự nối chuỗi tùy ý.
+Some connectors are named `http-nio-8080`, `https-jsse-nio-8443`, or custom names per configuration. When querying a full `ObjectName` containing special characters, construct `javax.management.ObjectName` and quote values properly instead of arbitrary string concatenation.
 
-### 3.2. MBeanInfo để khám phá attribute
+### 3.2. `MBeanInfo` to Discover Attributes
 
-Đừng đoán rằng bean có attribute nào chỉ từ tên. JMX hỗ trợ MBeanInfo cho biết:
+Do not guess a bean's attributes from its name alone. JMX provides `MBeanInfo`, revealing:
 
-- Danh sách attributes, kiểu dữ liệu, có readable/writeable hay không.
-- Danh sách operations, tham số và kiểu trả về.
-- Notifications được hỗ trợ.
-- Mô tả nếu được nhà cung cấp công bố.
+- Attribute list, data types, and whether each is readable/writable.
+- Operations list, parameters, and return types.
+- Supported notifications.
+- Vendor-published descriptions.
 
-Trước khi thay đổi một attribute, hãy kiểm tra chính xác writeable, kiểu dữ liệu, tác động và khả năng persistence. **Một thuộc tính ghi được qua JMX không đồng nghĩa thay đổi sẽ được ghi vào server.xml và tồn tại sau restart.**
+Before modifying an attribute, verify exact writability, type, side effects, and persistence behavior. **An attribute writable via JMX does not mean the change is written to `server.xml` or survives a restart.**
 
-## 4. Những MBean JVM nên biết
+## 4. Essential JVM MBeans
 
-JDK cung cấp các MXBean chuẩn để giám sát JVM độc lập với Tomcat:
+The JDK provides standard MXBeans for monitoring the JVM independently of Tomcat:
 
-| ObjectName / nhóm | Dữ liệu có thể quan sát | Tác dụng |
+| ObjectName / Group | Observable Data | Purpose |
 |---|---|---|
-| java.lang:type=Memory | HeapMemoryUsage, NonHeapMemoryUsage, ObjectPendingFinalizationCount | Nhìn mức sử dụng heap/non-heap |
-| java.lang:type=Threading | ThreadCount, PeakThreadCount, DaemonThreadCount, deadlock detection | Theo dõi thread của toàn JVM |
-| java.lang:type=Runtime | Uptime, StartTime, VmName, VmVersion | Nhận diện JVM và thời gian chạy |
-| java.lang:type=ClassLoading | LoadedClassCount, TotalLoadedClassCount, UnloadedClassCount | Theo dõi classloading |
-| java.lang:type=GarbageCollector,name=* | CollectionCount, CollectionTime | Theo dõi GC theo collector |
-| java.lang:type=MemoryPool,name=* | Usage, PeakUsage, CollectionUsage nếu có | Xem pool heap/metaspace tương ứng |
-| java.nio:type=BufferPool,name=* | Count, MemoryUsed, TotalCapacity | Theo dõi buffer pools như direct/mapped |
+| `java.lang:type=Memory` | `HeapMemoryUsage`, `NonHeapMemoryUsage`, `ObjectPendingFinalizationCount` | Inspect heap/non-heap usage |
+| `java.lang:type=Threading` | `ThreadCount`, `PeakThreadCount`, `DaemonThreadCount`, deadlock detection | Monitor JVM-wide threads |
+| `java.lang:type=Runtime` | `Uptime`, `StartTime`, `VmName`, `VmVersion` | Identify JVM and uptime |
+| `java.lang:type=ClassLoading` | `LoadedClassCount`, `TotalLoadedClassCount`, `UnloadedClassCount` | Track classloading |
+| `java.lang:type=GarbageCollector,name=*` | `CollectionCount`, `CollectionTime` | Monitor GC per collector |
+| `java.lang:type=MemoryPool,name=*` | `Usage`, `PeakUsage`, `CollectionUsage` if supported | Inspect heap/metaspace pools |
+| `java.nio:type=BufferPool,name=*` | `Count`, `MemoryUsed`, `TotalCapacity` | Track direct/mapped buffer pools |
 
-Đối với java.lang:type=Memory, HeapMemoryUsage là một CompositeData gồm các trường như init, used, committed và max. Mỗi giá trị thường là số byte, không phải phần trăm.
+For `java.lang:type=Memory`, `HeapMemoryUsage` is a `CompositeData` containing `init`, `used`, `committed`, and `max`. Values are normally byte counts, not percentages.
 
-Ví dụ:
+Example:
 
 ~~~text
 HeapMemoryUsage:
@@ -139,39 +139,39 @@ HeapMemoryUsage:
   max       = 2147483648
 ~~~
 
-Với ví dụ này, heap đang dùng 512 MiB, đã commit 768 MiB và giới hạn max 2048 MiB. Committed không đồng nghĩa tất cả là live objects; một lần GC có thể làm used giảm nhưng committed chưa giảm ngay.
+In this example, heap uses 512 MiB, has 768 MiB committed, and a 2048 MiB max limit. Committed does not mean all objects are live; a GC cycle can drop `used` while `committed` does not shrink immediately.
 
-### 4.1. Cần nhìn đồng thời JVM và Tomcat
+### 4.1. View JVM and Tomcat Together
 
-Nếu CPU cao hoặc latency tăng, chỉ nhìn heap là chưa đủ. Phối hợp:
+When CPU spikes or latency rises, looking at heap alone is insufficient. Correlate:
 
-- GC count/time và allocation pressure.
-- Thread count, blocked/waiting threads, deadlock.
-- Connector busy threads và request rate.
-- Session active và pool JDBC.
-- CPU toàn process và load của máy.
+- GC counts/times and allocation pressure.
+- Thread counts, blocked/waiting threads, and deadlocks.
+- Connector busy threads and request rates.
+- Active sessions and JDBC pools.
+- Process-wide CPU and host load.
 
-JMX hữu ích để nối các triệu chứng, nhưng không thay thế tracing, profiling hay log ứng dụng.
+JMX helps connect symptoms, though it does not replace tracing, profiling, or application logs.
 
-## 5. MBeans đặc trưng của Tomcat
+## 5. Tomcat-Specific MBeans
 
-Tomcat cung cấp MBean cho các thành phần Catalina và Coyote. Một số nhóm thường gặp:
+Tomcat exposes MBeans for Catalina and Coyote components. Common groups:
 
-| Nhóm ObjectName | Dữ liệu quan trọng | Cách đọc |
+| ObjectName Group | Key Data | How to Interpret |
 |---|---|---|
-| Catalina:type=ThreadPool,* | currentThreadCount, currentThreadsBusy, maxThreads khi Connector tự quản thread | Mức bận của Connector |
-| Catalina:type=GlobalRequestProcessor,* | requestCount, errorCount, processingTime, maxTime, bytesReceived, bytesSent | Tổng request và lỗi ở Connector |
-| Catalina:type=Manager,* | activeSessions và các counter session tùy implementation | Sức khỏe session manager của Context |
-| Catalina:type=Connector,* | Một số thuộc tính Connector, protocol/port/config | Kiểm tra cấu hình Connector |
-| Catalina:type=Executor,* | Thuộc tính shared Executor, nếu ứng dụng dùng | Thông số thread pool dùng chung |
-| Catalina:type=Context,* | State/configuration của web application theo MBean được đăng ký | Quan sát trạng thái Context |
-| Catalina:type=DataSource,* | Các chỉ số datasource/pool nếu MBean được công bố | Theo dõi JDBC pool, tùy implementation |
+| `Catalina:type=ThreadPool,*` | `currentThreadCount`, `currentThreadsBusy`, `maxThreads` when Connector manages its own pool | Connector saturation |
+| `Catalina:type=GlobalRequestProcessor,*` | `requestCount`, `errorCount`, `processingTime`, `maxTime`, `bytesReceived`, `bytesSent` | Cumulative Connector requests and errors |
+| `Catalina:type=Manager,*` | `activeSessions` and session counters per implementation | Context session manager health |
+| `Catalina:type=Connector,*` | Connector properties, protocol/port/config | Verify Connector config |
+| `Catalina:type=Executor,*` | Shared `Executor` attributes, if used | Shared thread pool metrics |
+| `Catalina:type=Context,*` | Web application state/configuration per registered MBean | Observe Context status |
+| `Catalina:type=DataSource,*` | Datasource/pool metrics if MBeans published | Track JDBC pools, implementation-dependent |
 
-Không phải mọi MBean này đều có trên mọi instance. Chẳng hạn, datasource sử dụng HikariCP, Tomcat JDBC Pool hay Commons DBCP có tên ObjectName và attributes khác nhau; một ứng dụng không triển khai JNDI DataSource có thể không có bean thuộc nhóm đó.
+Not all of these MBeans appear on every instance. For instance, datasources using HikariCP, Tomcat JDBC Pool, or Commons DBCP have distinct `ObjectName`s and attributes; an app without JNDI DataSources may lack that group entirely.
 
-### 5.1. ThreadPool: currentThreadsBusy và maxThreads
+### 5.1. `ThreadPool`: `currentThreadsBusy` and `maxThreads`
 
-Với Connector dùng thread pool nội bộ, có thể thấy:
+For a Connector using an internal thread pool, you may see:
 
 ~~~text
 ObjectName: Catalina:type=ThreadPool,name="http-nio-8080"
@@ -180,15 +180,15 @@ currentThreadsBusy = 45
 maxThreads         = 200
 ~~~
 
-Số busy threads là gauge tại thời điểm lấy mẫu. Tỷ lệ 45/200 cho thấy mức chiếm dụng thread theo giới hạn cấu hình tại thời điểm này; nó không tự phản ánh tất cả nguyên nhân làm request chậm.
+Busy threads is a point-in-time gauge. A 45/200 ratio shows thread occupancy against the configured limit at sample time; by itself it does not explain why requests are slow.
 
-**Ngoại lệ quan trọng:** Khi Connector cấu hình một shared Executor, thuộc tính maxThreads của Connector có thể được báo qua JMX là -1 vì cấu hình đó không còn được dùng. Lúc đó phải xem MBean của Executor thay vì lấy busy/-1 để tính phần trăm.
+**Important exception:** when a Connector uses a shared `Executor`, the Connector's `maxThreads` attribute may report `-1` via JMX because its internal pool config is inactive. In that case, read the `Executor` MBean rather than dividing `busy / -1` to calculate utilization.
 
-Ngoài số thread, một Connector còn có giới hạn kết nối, accept queue, keep-alive và các thuộc tính khác. Mức busy thấp không đảm bảo không có socket backlog hoặc upstream đang bị nghẽn.
+Beyond thread counts, Connectors have connection limits, accept queues, keep-alives, and other parameters. Low busy threads do not rule out socket backlogs or upstream stalls.
 
-### 5.2. GlobalRequestProcessor: counters tích lũy
+### 5.2. `GlobalRequestProcessor`: Cumulative Counters
 
-Giả sử một Connector có:
+Suppose a Connector reports:
 
 ~~~text
 requestCount    = 150000
@@ -198,9 +198,9 @@ maxTime         = 8000
 bytesSent       = 1250000000
 ~~~
 
-Các giá trị requestCount, errorCount, processingTime và bytes thường là counter tính từ khi processor/reset bắt đầu; maxTime là giá trị cao nhất đã thấy, tính bằng mili giây theo cài đặt phổ biến. **Không coi processingTime là thời gian của request hiện tại.**
+`requestCount`, `errorCount`, `processingTime`, and byte counts are typically cumulative counters since processor startup/reset; `maxTime` is the highest observed duration, in milliseconds in common configurations. **Never treat `processingTime` as the latency of the current request.**
 
-Để đo throughput trên khoảng 60 giây:
+To measure throughput over 60 seconds:
 
 ~~~text
 requestCount at t0 = 150000
@@ -209,111 +209,111 @@ delta              = 3600 requests
 request rate       = 3600 / 60 = 60 requests/second
 ~~~
 
-Error rate cùng khoảng thời gian cần tính từ delta(errorCount) chia delta(requestCount), không dùng luôn tổng errorCount / tổng requestCount như tỉ lệ tức thời.
+Error rate over the same interval should use `delta(errorCount) / delta(requestCount)`, not total `errorCount / total requestCount` as an instantaneous ratio.
 
-Nếu process restart hoặc counter bị reset, hiệu delta có thể âm. Dashboard phải phát hiện restart/reset và tránh tạo biểu đồ rate âm.
+If the process restarts or counters reset, deltas can become negative. Dashboards must detect resets and avoid plotting negative rates.
 
-### 5.3. Manager: activeSessions
+### 5.3. `Manager`: `activeSessions`
 
-Tomcat session Manager của mỗi Context có thể công bố các chỉ số như:
+Each Context's Tomcat session Manager can publish metrics like:
 
-- activeSessions: số session đang hoạt động được Manager theo dõi.
-- sessionCounter: số session đã tạo trong vòng đời/cửa sổ thống kê.
-- expiredSessions: số session đã hết hạn.
-- rejectedSessions: số session bị từ chối vì giới hạn hoặc policy tương ứng.
+- `activeSessions`: active sessions currently tracked by the Manager.
+- `sessionCounter`: total sessions created over lifecycle/statistics window.
+- `expiredSessions`: expired sessions.
+- `rejectedSessions`: sessions rejected due to limits or policy.
 
-ObjectName thường chứa host và context path. Với ứng dụng triển khai nhiều version song song, cần phân biệt context/version khi đọc số liệu; không gộp sai các MBean chỉ vì cùng base context path.
+The `ObjectName` typically contains `host` and `context` path. With parallel versioned deployments, distinguish context/version when reading metrics; do not mistakenly merge MBeans just because they share a base context path.
 
-**activeSessions không đồng nghĩa số người dùng đã đăng nhập**. Có thể có session vô danh, nhiều session của một người dùng, session hết hạn chưa được dọn ngay và các phiên ứng dụng không dùng HttpSession.
+**`activeSessions` does not equal logged-in users.** Sessions may be anonymous, one user may hold multiple sessions, expired sessions may not be swept immediately, and stateless apps may avoid `HttpSession`.
 
-### 5.4. DataSource: xác minh theo implementation
+### 5.4. `DataSource`: Verify per Implementation
 
-Nếu dùng Tomcat JDBC Pool, MBean có thể công bố active/idle connection và các counters liên quan. Nhưng tên JMX và attributes cần đọc từ MBeanInfo tương ứng.
+With Tomcat JDBC Pool, MBeans may publish active/idle connections and related counters. Always inspect exact JMX names and attributes via `MBeanInfo`.
 
-Khi database timeout tăng, phối hợp mức sử dụng connection pool với request latency và thread busy. Một pool đầy có thể làm nhiều worker thread chờ connection, trong khi heap vẫn bình thường.
+When database timeouts rise, correlate connection pool utilization with request latency and busy threads. An exhausted pool can stall many worker threads waiting for connections while JVM heap looks completely normal.
 
-## 6. JConsole: kết nối JMX nội bộ trước
+## 6. JConsole: Try Local JMX Connections First
 
-Nếu đang kiểm tra trực tiếp trên máy chạy Tomcat, phương án đơn giản nhất là kết nối JMX **local**, không mở cổng remote mới.
+When inspecting directly on the Tomcat host, the simplest method is a **local** JMX connection without opening new remote ports.
 
-Ví dụ với JDK đầy đủ cài sẵn:
+With a full JDK installed:
 
 ~~~sh
 jconsole
 ~~~
 
-Trong màn hình kết nối, chọn JVM có process Tomcat phù hợp. Nếu có nhiều Tomcat cùng chạy trên một máy, đối chiếu PID, command line, CATALINA_BASE và user hệ điều hành để tránh giám sát nhầm instance.
+In the connection screen, pick the JVM running the target Tomcat process. If multiple Tomcats share one host, verify PID, command line, `CATALINA_BASE`, and OS user to avoid inspecting the wrong instance.
 
-Trong JConsole:
+Inside JConsole:
 
-1. **Overview**: sơ đồ heap, threads, classes, CPU theo khả năng JVM.
-2. **Memory**: heap/non-heap và các memory pool.
-3. **Threads**: trạng thái thread, stack và deadlock detection nếu JVM hỗ trợ.
-4. **Classes**: số class loaded/unloaded.
-5. **VM Summary**: thông tin JVM, arguments và môi trường runtime.
-6. **MBeans**: danh sách java.lang, Catalina và những domain của thư viện ứng dụng.
+1. **Overview**: heap, threads, classes, and CPU charts per JVM support.
+2. **Memory**: heap/non-heap and individual memory pools.
+3. **Threads**: thread states, stacks, and deadlock detection if supported.
+4. **Classes**: loaded/unloaded class counts.
+5. **VM Summary**: JVM details, arguments, and runtime environment.
+6. **MBeans**: list of `java.lang`, `Catalina`, and library domains.
 
-Tại tab MBeans, chọn một ObjectName rồi đọc Attributes. Nếu một thuộc tính có thể ghi, JConsole có thể hỗ trợ thay đổi giá trị; **đừng sửa production chỉ vì ô nhập hiện ra**.
+In the MBeans tab, pick an `ObjectName` and view Attributes. If an attribute is writable, JConsole lets you edit the value; **never modify production values simply because an input box appears**.
 
-### 6.1. Local attach có điều kiện quyền
+### 6.1. Local Attach Permission Requirements
 
-JConsole thường phát hiện JVM local khi cùng tài khoản hệ điều hành hoặc được cho phép qua cơ chế attach/JMX của JVM. Nếu Tomcat chạy như service account còn JConsole chạy bằng một tài khoản khác, tiến trình có thể không xuất hiện hoặc attach không thành công.
+JConsole generally discovers local JVMs running under the same OS user or permitted via JVM attach/JMX mechanisms. If Tomcat runs under a service account and JConsole runs under a different account, the process may not appear or attach may fail.
 
-Thay vì mở JMX network ra Internet để khắc phục quyền attach local, hãy dùng đúng cơ chế quản trị OS/JDK, hoặc một collector được triển khai nội bộ với quyền hạn phù hợp.
+Instead of opening JMX to the network/Internet to work around local attach permissions, use proper OS/JDK administration mechanisms or deploy a local collector with appropriate privileges.
 
-Lưu ý JConsole có overhead; khi bật biểu đồ, thread inspector hoặc tính năng có tần suất lấy mẫu cao, lượng công việc của JVM tăng lên. Ở production, dùng công cụ quan sát có giới hạn và ưu tiên metrics collector lâu dài cho các lần đo định kỳ.
+Note that JConsole incurs overhead; enabling live charts, thread inspection, or high-frequency sampling increases JVM work. In production, keep interactive inspection brief and rely on dedicated metrics collectors for continuous sampling.
 
-### 6.2. Không nhầm JConsole với lệnh jcmd
+### 6.2. Do Not Confuse JConsole with `jcmd`
 
-- JConsole dùng JMX để quan sát MBeans và đôi khi thực hiện operations.
-- jcmd giao tiếp với JVM mục tiêu qua cơ chế chẩn đoán của JDK và có lệnh về thread dump, GC, JFR, VM.
-- jstat dùng các thống kê JVM, không phải một remote JMX client tổng quát.
-- Tomcat Manager /status hiển thị tập chỉ số status qua HTTP, không phải toàn bộ JMX MBean registry.
+- JConsole uses JMX to browse MBeans and optionally invoke operations.
+- `jcmd` talks to the target JVM via the JDK diagnostic framework for thread dumps, GC, JFR, and VM commands.
+- `jstat` reads JVM performance counters, not a general-purpose remote JMX client.
+- Tomcat Manager `/status` serves a subset of status metrics over HTTP, not the full JMX MBean registry.
 
-Chọn công cụ theo mục tiêu và độ nhạy của thông tin cần truy cập.
+Pick the tool matching your goal and the sensitivity of the data accessed.
 
-## 7. Khi nào cần JMX remote?
+## 7. When Is Remote JMX Needed?
 
-Remote JMX được dùng khi collector/JConsole ở máy khác cần truy cập MBeanServer của Tomcat. Trên các JDK phổ biến, agent quản lý tiêu chuẩn sử dụng **JMX over RMI**. Cách này không chạy cùng giao thức với HTTP Connector 8080 hay HTTPS Connector 8443.
+Remote JMX is used when a collector or JConsole on another host must query Tomcat's `MBeanServer`. On standard JDKs, the default management agent uses **JMX over RMI**. It does not run over the same protocol as HTTP Connector 8080 or HTTPS Connector 8443.
 
 ~~~mermaid
 flowchart LR
-    O["JConsole / collector trong management network"]
+    O["JConsole / collector in management network"]
     R["RMI registry: jmxrmi, port 9010"]
     C["RMI JMX connector: port 9011"]
     M["Tomcat JVM / MBeanServer"]
-    O -->|"Bước 1: lấy connector stub"| R
-    R -.->|"Stub chứa endpoint host:port"| O
-    O -->|"Bước 2: JMX operations"| C
+    O -->|"Step 1: fetch connector stub"| R
+    R -.->|"Stub contains endpoint host:port"| O
+    O -->|"Step 2: JMX operations"| C
     C --> M
 ~~~
 
-Thông thường có **hai endpoint RMI cần quan tâm**:
+There are typically **two RMI endpoints to manage**:
 
-1. com.sun.management.jmxremote.port: cổng RMI registry để lấy tên jmxrmi.
-2. com.sun.management.jmxremote.rmi.port: cổng RMI connector thực hiện giao tiếp JMX sau khi client lấy stub.
+1. `com.sun.management.jmxremote.port`: the RMI registry port used to look up `jmxrmi`.
+2. `com.sun.management.jmxremote.rmi.port`: the RMI connector port carrying actual JMX traffic after the client obtains the stub.
 
-Nếu không đặt rmi.port, JMX connector có thể chọn cổng ngẫu nhiên; điều này làm firewall khó cấu hình và có thể khiến client kết nối được bước đầu nhưng thất bại ở bước sau.
+If `rmi.port` is omitted, the JMX connector picks an ephemeral random port; this complicates firewalls and causes clients to succeed on the first step yet fail on the second.
 
-Ngoài hai endpoint remote, một số JDK có cổng local management connector/attach riêng. Không nhầm local port đó với cổng remote phải mở trong management network.
+Besides those two remote endpoints, some JDKs open a local management connector/attach port. Do not confuse that local port with the remote ports required in the management network.
 
-### 7.1. Bốn quyết định thiết kế trước khi mở cổng
+### 7.1. Four Design Decisions Before Opening Ports
 
-| Quyết định | Cần xác định |
+| Decision | What to Define |
 |---|---|
-| Ai được kết nối? | Monitoring service account, admin workstation, jump host nào |
-| Kết nối từ mạng nào? | Quản trị nội bộ/VPN, network ACL, deny Internet |
-| Xác thực, phân quyền thế nào? | Read-only hoặc read-write; TLS và client identity |
-| Remote endpoint và routing? | RMI registry port, connector port, bind IP, advertised hostname |
+| Who may connect? | Which monitoring service accounts, admin workstations, or jump hosts |
+| From which networks? | Internal management/VPN, network ACLs, deny Internet |
+| Authentication and authorization? | Read-only vs. read-write; TLS and client identity |
+| Remote endpoints and routing? | RMI registry port, connector port, bind IP, advertised hostname |
 
-Chỉ bật JMX remote khi có nhu cầu thật. Nếu collector có thể chạy trên cùng node và chỉ trích xuất vài metric cần thiết, phương án local exporter bị giới hạn mạng thường đơn giản hơn việc phân phối quyền RMI đến nhiều máy.
+Enable remote JMX only when genuinely needed. If a collector can run on the same node and export a few selected metrics, a network-restricted local exporter is often simpler than distributing RMI access across hosts.
 
-## 8. Ví dụ cấu hình remote JMX có TLS và xác thực
+## 8. Remote JMX Configuration Example with TLS and Authentication
 
-Ví dụ dưới đây minh họa **các thành phần cấu hình** trên một máy quản trị nội bộ. Thay địa chỉ, keystore/truststore, phương thức xác thực và tên host theo kiến trúc thật. Không sao chép nguyên cấu hình để đưa server ra Internet.
+The example below illustrates **configuration components** on an internal management host. Substitute addresses, keystores/truststores, authentication methods, and hostnames per your real architecture. Never copy verbatim to expose a server to the Internet.
 
 ~~~properties
-# JVM system properties, được truyền bằng -D khi khởi động Tomcat
+# JVM system properties passed via -D at Tomcat startup
 com.sun.management.jmxremote.port=9010
 com.sun.management.jmxremote.rmi.port=9011
 com.sun.management.jmxremote.host=10.0.20.15
@@ -330,31 +330,31 @@ javax.net.ssl.trustStore=/opt/tomcat/conf/jmx-trusted-clients.p12
 javax.net.ssl.trustStoreType=PKCS12
 ~~~
 
-Đây là bản liệt kê **tên và giá trị system properties**, không phải một file mà JVM tự đọc chỉ vì lưu dưới dạng .properties. Khi cấu hình startup, thêm tiền tố -D cho từng dòng và đặt qua CATALINA_OPTS, service configuration, environment/secret management hoặc cơ chế phù hợp.
+This is a listing of **system property names and values**, not a file the JVM reads automatically simply because it has a `.properties` extension. When configuring startup, prefix each with `-D` and pass them via `CATALINA_OPTS`, service configuration, environment/secret management, or an appropriate launcher mechanism.
 
-Các file keystore/truststore trên phải tồn tại, chứa chứng chỉ/CA đúng và được cấp password theo cơ chế bí mật được quản lý. Khi bật client certificate authentication, collector phải có certificate/private key của mình và tin server certificate. Một công cụ JMX không hỗ trợ registry TLS/mTLS cần được thay thế hoặc cấu hình thích hợp, không tắt TLS vì tiện kết nối.
+The keystore/truststore files must exist, contain valid certificates/CAs, and receive passwords via a managed secret mechanism. When client certificate authentication is enabled, the collector must hold its own certificate/private key and trust the server certificate. Any JMX client lacking registry TLS/mTLS support must be replaced or properly configured—never turn off TLS just for connection convenience.
 
-**Lưu ý về JMX RMI registry:** Java Management Agent có tùy chọn bảo vệ RMI registry bằng TLS. Khi dùng registry SSL và client certificate authentication, client phải hỗ trợ socket factory/SSL handshake tương ứng. Cần kiểm thử từ chính công cụ collector/JConsole trước khi rollout; không cho rằng mọi JMX client đều tự tương thích với mọi dạng TLS/RMI registry.
+**JMX RMI registry note:** the Java Management Agent includes an option to secure the RMI registry with TLS. When enabling registry SSL and client certificate auth, clients must support matching socket factories/SSL handshakes. Test directly from your collector/JConsole before rollout; do not assume every JMX client works automatically with every TLS/RMI registry configuration.
 
-### 8.1. Giải thích các system properties
+### 8.1. Explaining the System Properties
 
-| Thuộc tính | Chức năng |
+| Property | Function |
 |---|---|
-| com.sun.management.jmxremote.port | Mở registry cho remote JMX |
-| com.sun.management.jmxremote.rmi.port | Đặt cổng thực tế của JMX RMI connector |
-| com.sun.management.jmxremote.host | Bind agent vào địa chỉ network cụ thể khi JDK hỗ trợ |
-| java.rmi.server.hostname | Host/IP được đặt trong RMI stub để client kết nối ở bước hai |
-| com.sun.management.jmxremote.authenticate | Bật xác thực remote JMX |
-| com.sun.management.jmxremote.ssl | Bật SSL/TLS cho JMX connector |
-| com.sun.management.jmxremote.registry.ssl | Bảo vệ RMI registry bằng SSL/TLS |
-| com.sun.management.jmxremote.ssl.need.client.auth | Yêu cầu client certificate trong TLS |
-| com.sun.management.jmxremote.access.file | Định nghĩa quyền đọc/ghi của các user JMX file-based |
-| com.sun.management.jmxremote.password.file | File username/password của management agent |
-| javax.net.ssl.keyStore / trustStore | JSSE identity/trust material cho kết nối TLS |
+| `com.sun.management.jmxremote.port` | Opens the registry for remote JMX |
+| `com.sun.management.jmxremote.rmi.port` | Fixes the JMX RMI connector port |
+| `com.sun.management.jmxremote.host` | Binds the agent to a specific network address when supported by the JDK |
+| `java.rmi.server.hostname` | Host/IP embedded in the RMI stub for the client's second-step connection |
+| `com.sun.management.jmxremote.authenticate` | Enables remote JMX authentication |
+| `com.sun.management.jmxremote.ssl` | Enables SSL/TLS for the JMX connector |
+| `com.sun.management.jmxremote.registry.ssl` | Secures the RMI registry with SSL/TLS |
+| `com.sun.management.jmxremote.ssl.need.client.auth` | Requires a client certificate during TLS |
+| `com.sun.management.jmxremote.access.file` | Defines read/write roles for file-based JMX users |
+| `com.sun.management.jmxremote.password.file` | Username/password file for the management agent |
+| `javax.net.ssl.keyStore` / `trustStore` | JSSE identity/trust material for TLS connections |
 
-Tên Java system property phải được chuyển nguyên vẹn thành tham số -D; không viết như biến shell bất kỳ rồi kỳ vọng JVM tự nạp.
+Java system property names must be passed verbatim as `-D` flags; do not write them as arbitrary shell variables expecting the JVM to pick them up automatically.
 
-Ví dụ trong setenv.sh khi dịch vụ thật sự sử dụng script khởi động Tomcat:
+Example in `setenv.sh` when the service actually uses Tomcat's startup scripts:
 
 ~~~sh
 CATALINA_OPTS="$CATALINA_OPTS \
@@ -370,125 +370,125 @@ CATALINA_OPTS="$CATALINA_OPTS \
  -Dcom.sun.management.jmxremote.access.file=/opt/tomcat/conf/jmxremote.access"
 ~~~
 
-Đoạn này chỉ nêu các thuộc tính mạng/xác thực, **chưa cấu hình đủ keyStore/trustStore cho TLS** nên không dùng độc lập làm cấu hình production. Tùy chọn JVM cũng cần đặt đúng nơi service manager thực sự đọc: Windows service, systemd unit, Docker/Kubernetes hoặc CATALINA_OPTS. Đừng sửa setenv.sh rồi cho rằng cấu hình được áp dụng nếu Tomcat đang chạy bằng cơ chế khác.
+This snippet specifies network/auth properties only and **omits `keyStore`/`trustStore` configuration for TLS**, so it is not usable standalone in production. JVM options must also be placed wherever the service manager reads them: Windows Service, systemd unit, Docker/Kubernetes, or `CATALINA_OPTS`. Editing `setenv.sh` has no effect if Tomcat launches through a different mechanism.
 
-### 8.2. Đặt read-only và read-write khác nhau
+### 8.2. Separating Read-Only and Read-Write
 
-File jmxremote.access minh họa:
+Illustrative `jmxremote.access` file:
 
 ~~~text
 monitorRole readonly
 controlRole readwrite
 ~~~
 
-File jmxremote.password minh họa cú pháp, **không có password dùng được**:
+Illustrative `jmxremote.password` syntax, **containing no usable passwords**:
 
 ~~~text
 monitorRole REPLACE_WITH_A_UNIQUE_SECRET
 controlRole REPLACE_WITH_ANOTHER_UNIQUE_SECRET
 ~~~
 
-Các tên role chỉ là ví dụ. File password truyền thống chứa secret dạng clear text nên Oracle cảnh báo không lý tưởng cho production; ưu tiên quản lý danh tính mạnh hơn (như TLS client certificate authentication, JAAS/LDAP theo chính sách JVM và tổ chức) khi có thể. Nếu dùng file-based, chỉ cấp quyền đọc cho user dịch vụ Tomcat, không commit file vào Git và không xuất mật khẩu ra CLI/process listing.
+Role names are examples. Traditional password files store secrets in cleartext, which Oracle warns is not ideal for production; prefer stronger identity controls (such as TLS client certificate auth or JAAS/LDAP per JVM and organizational policy) whenever feasible. When file-based auth is used, restrict read access solely to the Tomcat service user, never commit files to Git, and never expose passwords on CLI/process listings.
 
-Read-only cho phép nhiều loại truy vấn, không biến mọi MBean thành dữ liệu không nhạy cảm. Read-write có thể thực hiện thay đổi mạnh và phải cấp cho rất ít tài khoản, sử dụng qua jump host/kênh quản trị riêng, có audit và quy trình thay đổi.
+`readonly` permits many queries, which does not make every MBean non-sensitive. `readwrite` allows powerful changes and must be restricted to very few accounts, used over jump hosts/dedicated admin channels with auditing and change processes.
 
-### 8.3. Hạn chế network: không chỉ dựa vào password
+### 8.3. Network Restrictions: Do Not Rely Solely on Passwords
 
-Nên:
+Best practices:
 
-- Bind listener vào interface quản trị nội bộ theo cơ chế JDK hỗ trợ.
-- Firewall allowlist chính xác source IP của collector/jump host.
-- Không public TCP 9010/9011 vào Internet; không mở dải cổng RMI rộng.
-- Dùng TLS, quản lý CA, hostname verification và certificate lifecycle.
-- Giám sát nỗ lực kết nối bất thường và account permissions.
-- Bật JMX remote chỉ ở các instance có nhu cầu; tắt khi không dùng.
+- Bind listeners to internal management interfaces as supported by the JDK.
+- Restrict firewall allowlists strictly to collector/jump-host source IPs.
+- Never expose TCP 9010/9011 to the Internet; never open broad RMI port ranges.
+- Use TLS with managed CAs, hostname verification, and certificate lifecycles.
+- Monitor abnormal connection attempts and account permissions.
+- Enable remote JMX only on instances that need it; disable when unused.
 
-Tomcat Security Considerations nhấn mạnh quyền JMX có thể tương đương quyền quản trị mức rất cao đối với JVM; các kiểm soát mạng và danh tính phải tương ứng.
+Tomcat Security Considerations emphasizes that JMX privileges can equal very high-level administrative control over the JVM; network and identity controls must match that sensitivity.
 
-## 9. RMI host, NAT và firewall: lỗi hai bước
+## 9. RMI Host, NAT, and Firewalls: The Two-Step Failure
 
-URL thường dùng cho JMX/RMI:
+Typical JMX/RMI URL:
 
 ~~~text
 service:jmx:rmi:///jndi/rmi://tomcat-mgmt.example.internal:9010/jmxrmi
 ~~~
 
-Đây là URL truy cập RMI registry ở port 9010. Sau khi lấy stub, client có thể kết nối cổng 9011 (theo cấu hình ở trên). Nếu registry trả một hostname/IP mà client không tới được, bước đầu thành công nhưng JMX vẫn thất bại.
+This URL reaches the RMI registry on port 9010. After fetching the stub, the client connects to port 9011 (per the config above). If the registry returns an unreachable hostname/IP, step one succeeds yet JMX fails.
 
-### 9.1. Các trường hợp hay gặp
+### 9.1. Common Scenarios
 
-| Biểu hiện | Nghi vấn chính |
+| Symptom | Primary Suspect |
 |---|---|
-| TCP 9010 mở nhưng JConsole báo Connection refused | RMI stub chứa host/port khác hoặc 9011 bị chặn |
-| Kết nối registry thành công, sau đó timeout | Firewall/NAT ngăn tới connector port |
-| Stub quảng bá 127.0.0.1 tới remote client | java.rmi.server.hostname đặt localhost trên server đích |
-| Registry trả IP private không route được qua jump host | Advertised hostname không phù hợp đường quản trị |
-| Lỗi TLS ngay khi lấy stub | Registry SSL/CA/client cert chưa khớp |
-| Authentication failed sau khi có kết nối | User/password hoặc JAAS/cert mapping không hợp lệ |
-| Local JConsole chạy được, remote không | Local attach không dùng cùng network endpoint/ACL |
+| TCP 9010 is open yet JConsole reports Connection refused | RMI stub contains a different host/port or 9011 is blocked |
+| Registry connection succeeds, then times out | Firewall/NAT blocks the connector port |
+| Stub advertises `127.0.0.1` to remote clients | `java.rmi.server.hostname` resolves to localhost on target server |
+| Registry returns a private IP unroutable via jump host | Advertised hostname mismatches the management path |
+| TLS error immediately when fetching stub | Registry SSL/CA/client cert mismatch |
+| Authentication failed after connecting | Invalid user/password or JAAS/cert mapping |
+| Local JConsole works, remote fails | Local attach uses a different transport/ACL than remote |
 
-### 9.2. Khác nhau giữa bind host và advertised hostname
+### 9.2. Bind Host vs. Advertised Hostname
 
-- com.sun.management.jmxremote.host tác động tới địa chỉ interface mà management agent lắng nghe.
-- java.rmi.server.hostname tác động tới địa chỉ được nhúng vào RMI stub để client quay lại kết nối.
+- `com.sun.management.jmxremote.host` controls which interface address the management agent listens on.
+- `java.rmi.server.hostname` controls the address embedded in the RMI stub for the client's callback connection.
 
-Hai giá trị có thể khác nhau trong một topology proxy/NAT, nhưng phải có route và chính sách bảo mật nhất quán. Đừng đổi bừa java.rmi.server.hostname thành 0.0.0.0: đây là địa chỉ lắng nghe, không phải hostname có thể sử dụng làm đích kết nối của client.
+These two values can differ in proxy/NAT topologies, provided routing and security policies remain aligned. Never set `java.rmi.server.hostname` to `0.0.0.0`: that is a wildcard listen address, not a client-routable destination hostname.
 
-### 9.3. SSH tunnel/VPN không tự sửa RMI stub
+### 9.3. SSH Tunnels/VPNs Do Not Automatically Rewrite RMI Stubs
 
-Nếu truy cập JMX qua SSH tunnel, cần tính tới cả registry port lẫn connector port và địa chỉ mà stub quảng bá. Một số cách tunnel chỉ forward registry port, nên JConsole sẽ thất bại ở bước thứ hai.
+When accessing JMX over an SSH tunnel, account for both the registry port and the connector port, plus the address advertised in the stub. Some tunnel setups forward only the registry port, causing JConsole to fail at step two.
 
-Khi không có quyền mở remote JMX qua mạng quản trị, phương án đơn giản hơn có thể là chạy JConsole tại jump host được phép, dùng local exporter và chỉ chuyển metrics ra ngoài, hoặc tạo cấu hình RMI/tunnel chuyên dụng đã kiểm thử. Không dùng JMX trên HTTP công khai không có xác thực làm “đường vòng” cho vấn đề firewall.
+When remote JMX cannot be opened across the management network, simpler alternatives include running JConsole from an approved jump host, using a local exporter to ship metrics out, or setting up a tested dual-port RMI/tunnel config. Never use unauthenticated JMX over public HTTP to "work around" a firewall.
 
 ## 10. Tomcat Manager JMX Proxy Servlet
 
-Tomcat Manager có thể cung cấp một giao diện HTTP tới JMX MBeanServer:
+Tomcat Manager can expose an HTTP interface to the JMX `MBeanServer`:
 
 ~~~text
 /manager/jmxproxy/
 ~~~
 
-JMX Proxy Servlet không sử dụng cùng giao thức với remote JMX/RMI. Nó chạy qua HTTP/HTTPS của Manager web application, nhận query parameters rồi đọc/ghi MBean hoặc thực thi operation theo chức năng Servlet hỗ trợ.
+The JMX Proxy Servlet does not use the same protocol as remote JMX/RMI. It runs over Manager's HTTP/HTTPS web application, accepting query parameters to read/write MBeans or invoke operations as supported by the Servlet.
 
-Các nhóm lệnh chính:
+Primary command groups:
 
-| Tham số chính | Chức năng | Mức rủi ro |
+| Main Parameter | Function | Risk Level |
 |---|---|---|
-| qry | Liệt kê ObjectName/MBeans theo pattern | Đọc nhưng có thể lộ nội bộ |
-| get + att + key tùy chọn | Đọc attribute, có thể đọc một key trong CompositeData | Đọc nhưng vẫn là dữ liệu nhạy cảm |
-| set + att + val | Thay đổi attribute có thể ghi | Có tác dụng thay đổi trạng thái |
-| invoke + op + ps | Gọi MBean operation | Có thể rất nguy hiểm, tùy operation |
+| `qry` | Lists ObjectNames/MBeans matching pattern | Read-only, yet exposes internals |
+| `get` + `att` + optional `key` | Reads an attribute or a key inside `CompositeData` | Read-only, still sensitive data |
+| `set` + `att` + `val` | Modifies a writable attribute | State-changing |
+| `invoke` + `op` + `ps` | Invokes an MBean operation | Potentially very dangerous depending on operation |
 
-### 10.1. Vai trò Manager: manager-jmx khác manager-status
+### 10.1. Manager Roles: `manager-jmx` vs. `manager-status`
 
-Tomcat Manager phân biệt những role:
+Tomcat Manager distinguishes these roles:
 
-| Role | Phạm vi thường có |
+| Role | Typical Scope |
 |---|---|
-| manager-gui | Giao diện HTML của Manager |
-| manager-status | Chỉ trang trạng thái server |
-| manager-script | Giao diện text dành cho automation và trang status |
-| manager-jmx | JMX Proxy Servlet và trang status |
+| `manager-gui` | Manager HTML interface |
+| `manager-status` | Server status page only |
+| `manager-script` | Automation text interface and status page |
+| `manager-jmx` | JMX Proxy Servlet and status page |
 
-**manager-jmx không phải một quyền metrics chỉ đọc.** JMX Proxy có thể gọi set/invoke; quyền này được Tomcat đánh giá gần như một giao diện quản trị cấp thấp rất mạnh. Không cấp manager-jmx cho các user chỉ cần xem dashboard. Nếu chỉ cần xem server status, cân nhắc manager-status hoặc một exporter chỉ công bố metrics đã được lựa chọn.
+**`manager-jmx` is not a read-only metrics privilege.** JMX Proxy can call `set`/`invoke`; Tomcat rates this privilege close to very powerful low-level administration. Never grant `manager-jmx` to users who only view dashboards. If server status suffices, prefer `manager-status` or an exporter exposing selected metrics.
 
-Manager app yêu cầu xác thực và các role tương ứng; Tomcat mặc định không tạo tài khoản Manager có sẵn các quyền này. Ngoài auth, nên giới hạn Manager bằng network allowlist, VPN và HTTPS.
+The Manager app requires authentication and corresponding roles; Tomcat does not ship default Manager accounts with these privileges enabled. Beyond auth, restrict Manager via network allowlists, VPN, and HTTPS.
 
-### 10.2. Rủi ro CSRF đối với interface script/JMX
+### 10.2. CSRF Risks on Script/JMX Interfaces
 
-Tài liệu Tomcat lưu ý giao diện text/JMX của Manager không có cùng lớp bảo vệ CSRF như giao diện HTML. Vì vậy:
+Tomcat documentation warns that Manager's text/JMX interfaces lack the HTML interface's CSRF protections. Therefore:
 
-- Dùng tài khoản riêng cho automation, không dùng chung với manager-gui.
-- Không dùng browser đăng nhập manager-jmx rồi tiếp tục duyệt Internet không tin cậy.
-- Đóng các cửa sổ browser sau khi phải kiểm tra giao diện text/JMX bằng browser; ưu tiên CLI được kiểm soát.
-- Không đưa Manager ra mạng công cộng.
-- Không nhúng credential Manager vào URL, script công khai hoặc tài khoản cá nhân dùng hằng ngày.
+- Use separate accounts for automation; never share with `manager-gui`.
+- Never log into `manager-jmx` in a browser and then browse untrusted websites.
+- Close all browser windows after testing text/JMX in a browser; prefer controlled CLIs.
+- Never expose Manager to public networks.
+- Never embed Manager credentials in URLs, public scripts, or everyday personal accounts.
 
-Việc URL có dạng HTTPS không loại bỏ CSRF và lạm dụng quyền: TLS bảo vệ đường truyền, không thay thế authorization và CSRF controls.
+Using an HTTPS URL does not eliminate CSRF or privilege abuse: TLS protects transport, not authorization or CSRF controls.
 
-### 10.3. Ví dụ query MBean chỉ đọc
+### 10.3. Read-Only MBean Query Example
 
-Trên một management endpoint được bảo vệ, với user có role manager-jmx:
+Against a protected management endpoint, using a user with `manager-jmx`:
 
 ~~~sh
 curl --user jmx-operator --get \
@@ -496,11 +496,11 @@ curl --user jmx-operator --get \
   'https://admin.example.internal/manager/jmxproxy/'
 ~~~
 
-Với cú pháp chỉ có username, curl có thể yêu cầu nhập password tương tác. Không truyền user:password trực tiếp trong command line, vì password có thể lộ qua history, process listing hoặc CI logs.
+Passing only the username lets curl prompt interactively for the password. Never pass `user:password` directly on the command line, where it can leak via shell history, process listings, or CI logs.
 
-Trong lệnh trên, --data-urlencode giúp mã hóa dấu hai chấm, dấu phẩy và ký tự wildcard trong query string. Việc query trống có thể liệt kê toàn bộ registry MBeans, làm lộ nhiều chi tiết nội bộ. Chỉ truy vấn nhóm thật sự cần.
+Here, `--data-urlencode` encodes colons, commas, and wildcards in the query string. An empty query can dump the entire MBean registry, exposing extensive internals. Query only the specific groups needed.
 
-Đọc heap memory used:
+Reading used heap memory:
 
 ~~~sh
 curl --user jmx-operator --get \
@@ -510,26 +510,26 @@ curl --user jmx-operator --get \
   'https://admin.example.internal/manager/jmxproxy/'
 ~~~
 
-Đây là ví dụ được Tomcat Manager hỗ trợ để lấy trường trong CompositeData. Khi chỉ đọc, nên ghi log danh mục ObjectName/attribute được phép nhưng không ghi credential.
+Tomcat Manager supports this syntax to extract fields from `CompositeData`. Even for read-only calls, log permitted `ObjectName`/attribute queries without logging credentials.
 
-### 10.4. Set và invoke phải được kiểm soát riêng
+### 10.4. `set` and `invoke` Must Be Separately Controlled
 
-Các tham số set hoặc invoke có thể làm thay đổi thuộc tính hoặc gọi operation trên MBean, chẳng hạn thao tác với Context, Connector, pool, logging hay những thành phần khác. Không chạy các thao tác này trên production như một phần bài kiểm thử read-only.
+`set` and `invoke` parameters can alter attributes or call operations on MBeans, affecting Contexts, Connectors, pools, logging, and other internals. Never run these operations in production as part of read-only checks.
 
-Trước khi sử dụng set/invoke trong runbook:
+Before using `set`/`invoke` in a runbook:
 
-1. Tìm ObjectName và MBeanInfo của bean thật ở instance đích.
-2. Xác định operation có idempotent không, có gây gián đoạn request/session không.
-3. Kiểm tra permission và thông qua quy trình change approval.
-4. Ghi nhận giá trị cũ, thời điểm thay đổi, phương án rollback.
-5. Thử trên staging rồi mới thực hiện trong maintenance window phù hợp.
-6. Kiểm tra trạng thái mới và log sau thao tác.
+1. Verify the exact `ObjectName` and `MBeanInfo` on the target instance.
+2. Confirm whether the operation is idempotent and whether it disrupts requests/sessions.
+3. Check permissions and pass change approval.
+4. Record the old value, change timestamp, and rollback plan.
+5. Test in staging first, then execute in an approved maintenance window.
+6. Verify new state and logs afterward.
 
-Không xem JMX set là cách tự động lưu cấu hình bền vững. Nhiều thuộc tính runtime có thể quay về giá trị cấu hình ban đầu sau restart.
+Do not treat JMX `set` as automatically persisting config. Many runtime attributes revert to configured defaults on restart.
 
-## 11. Nếu chỉ cần trạng thái: Manager /status
+## 11. When You Only Need Status: Manager `/status`
 
-Tomcat Manager còn có các endpoint trạng thái để xem JVM, request processor và thread pool mà không phải cấp manager-jmx:
+Tomcat Manager also provides status endpoints for JVM, request processors, and thread pools without granting `manager-jmx`:
 
 ~~~text
 /manager/status
@@ -537,23 +537,23 @@ Tomcat Manager còn có các endpoint trạng thái để xem JVM, request proce
 /manager/status/all?JSON=true
 ~~~
 
-Các endpoint này yêu cầu role Manager phù hợp, chẳng hạn manager-status, và quyền truy cập mạng an toàn.
+These endpoints require an appropriate Manager role, such as `manager-status`, and secure network access.
 
-So sánh:
+Comparison:
 
-| Nhu cầu | Lựa chọn phù hợp |
+| Need | Suitable Option |
 |---|---|
-| Xem trạng thái JVM/Connector tổng quan | Manager /status với manager-status hoặc metrics exporter |
-| Đọc một attribute chi tiết của MBean | JMX client chỉ đọc nếu có thể, hoặc JMX Proxy trong mạng quản trị |
-| Thu metrics định kỳ ở quy mô lớn | Local agent/exporter/pull collector, lưu chuỗi thời gian |
-| Thay đổi runtime parameter có kiểm soát | JMX write operation qua tài khoản quản trị riêng |
-| Deploy/reload WAR | Quản lý deployment theo pipeline/Manager, không cấp JMX tùy tiện |
+| Overview of JVM/Connector status | Manager `/status` with `manager-status` or a metrics exporter |
+| Read a detailed MBean attribute | Read-only JMX client if feasible, or JMX Proxy inside management network |
+| Collect metrics periodically at scale | Local agent/exporter/pull collector storing time series |
+| Controlled runtime parameter change | JMX write operation via dedicated admin account |
+| Deploy/reload WAR | Manage deployments via pipeline/Manager; never grant JMX lightly |
 
-Tomcat Manager JSON status có thể thuận tiện cho dashboard và ít quyền hơn JMX Proxy. Tuy nhiên, nó không thay thế toàn bộ JMX MBean registry và cần xác nhận tập chỉ số ở bản Tomcat đang chạy.
+Tomcat Manager JSON status can be convenient for dashboards with fewer privileges than JMX Proxy. However, it does not replace the full JMX MBean registry, and available fields should be verified against your Tomcat version.
 
-## 12. Ví dụ Java đọc MBean
+## 12. Java Example for Reading MBeans
 
-Trong một công cụ chạy **bên trong cùng JVM được cấp quyền phù hợp**, có thể dùng platform MBeanServer:
+Inside tooling running **within the same appropriately authorized JVM**, you can access the platform `MBeanServer`:
 
 ~~~java
 import java.lang.management.ManagementFactory;
@@ -596,24 +596,24 @@ public final class LocalMBeanInspector {
 }
 ~~~
 
-**Lưu ý:** Nếu biên dịch và chạy chương trình này như một Java process **độc lập**, nó sẽ đọc platform MBeanServer của process mới, **không tự kết nối vào Tomcat đang chạy**. Muốn đọc Tomcat mà không chạy code bên trong process đó, phải dùng remote JMX connector, local attach hoặc một agent/exporter đã được triển khai phù hợp.
+**Note:** compiling and running this program as a **standalone** Java process reads the new process's platform `MBeanServer`, **not a running Tomcat instance**. To inspect Tomcat from outside its process, you must use a remote JMX connector, local attach, or a properly deployed agent/exporter.
 
-Mã minh họa cơ chế queryNames/getMBeanInfo/getAttribute, không phải lời khuyên thêm một HTTP Servlet công khai để thực hiện tùy ý truy vấn JMX. Endpoint HTTP có quyền đọc mọi MBean có thể lộ configuration, credential hoặc thuộc tính nhạy cảm.
+This code illustrates `queryNames`/`getMBeanInfo`/`getAttribute`, not advice to expose a public HTTP Servlet for arbitrary JMX queries. An HTTP endpoint reading arbitrary MBeans can leak configs, credentials, or sensitive properties.
 
-### 12.1. Tại sao cần bắt AttributeNotFoundException?
+### 12.1. Why Catch `AttributeNotFoundException`?
 
-Một ObjectName pattern có thể trả nhiều MBean tương tự nhưng khác implementation. Một bean chỉ công bố một số attributes; cố lấy currentThreadsBusy trên bean không hỗ trợ sẽ gây lỗi.
+An `ObjectName` pattern can match multiple similar MBeans with differing implementations. A bean may publish only certain attributes; attempting to read `currentThreadsBusy` on a bean without it throws an exception.
 
-Ứng dụng giám sát nên:
+Monitoring code should:
 
-- Query danh sách MBean thật.
-- Kiểm tra attribute có tồn tại/readable.
-- Xử lý MBean biến mất sau redeploy/reconfigure.
-- Không coi Null/AttributeNotFoundException là metric bằng 0.
+- Query actual MBean lists.
+- Check attribute existence/readability.
+- Handle MBeans disappearing after redeploy/reconfiguration.
+- Never treat null/`AttributeNotFoundException` as a metric value of 0.
 
-### 12.2. Ví dụ remote Java JMX read-only client
+### 12.2. Remote Java Read-Only JMX Client Example
 
-Client chạy ở máy giám sát được phép có thể kết nối bằng JMXConnector:
+A client running on an authorized monitoring host can connect via `JMXConnector`:
 
 ~~~java
 import java.util.HashMap;
@@ -657,21 +657,21 @@ public final class RemoteJmxRead {
 }
 ~~~
 
-Ví dụ dùng environment variables để đơn giản hóa phần đọc credential; trong production, các secret trong environment cũng có thể bị lộ bởi người có quyền xem môi trường process. Ưu tiên giải pháp danh tính được tổ chức hỗ trợ, TLS/mTLS và secret manager; không hardcode user/password trong source. Client này cũng phải được cấu hình truststore/keystore thích hợp nếu JMX endpoint dùng TLS hoặc registry SSL. Khi endpoint yêu cầu xác thực bằng client certificate, chỉ username/password không đủ.
+This example reads credentials from environment variables for simplicity; in production, process environments can also be read by privileged users. Prefer organization-supported identity mechanisms, TLS/mTLS, and secret managers; never hardcode credentials in source. The client must also configure proper truststores/keystores if the JMX endpoint uses TLS or registry SSL. When client-certificate auth is required, username/password alone is insufficient.
 
-Với JMX remote URL, dạng thường gặp:
+Common remote JMX URL format:
 
 ~~~text
 service:jmx:rmi:///jndi/rmi://tomcat-mgmt.example.internal:9010/jmxrmi
 ~~~
 
-Chương trình trên không gọi bất kỳ setAttribute hay invoke nào. Tuy nhiên, read-only trong code không thay thế server-side authorization. Phải đặt quyền read-only ngay phía JMX server.
+The program above never calls `setAttribute` or `invoke`. Still, read-only client code does not replace server-side authorization. Always enforce `readonly` on the JMX server side.
 
-## 13. Thu thập metrics định kỳ và dashboard
+## 13. Periodic Metrics Collection and Dashboards
 
-JMX mạnh trong việc quan sát runtime nhưng không phải một hệ thống lưu metrics dài hạn. JMX attribute là một giá trị tại thời điểm đọc; muốn xem xu hướng một ngày, một tuần hoặc nhiều tháng, cần một collector và time-series backend.
+JMX excels at inspecting live runtime state, not long-term metric storage. JMX attributes are point-in-time values; viewing daily, weekly, or monthly trends requires a collector and time-series backend.
 
-Một pipeline điển hình:
+Typical pipeline:
 
 ~~~mermaid
 flowchart LR
@@ -679,44 +679,44 @@ flowchart LR
     E["JMX collector / exporter"]
     P["Metrics backend"]
     G["Dashboard / alerts"]
-    T -->|"Local JMX, RMI có kiểm soát hoặc agent"| E
+    T -->|"Local JMX, controlled RMI, or agent"| E
     E -->|"Selected metric samples"| P
     P --> G
 ~~~
 
-Một số giải pháp có Java agent JMX exporter chạy cùng JVM, ánh xạ MBean attributes thành metrics có nhãn; giải pháp khác dùng collector từ bên ngoài. Nếu exporter mở cổng HTTP /metrics, đây là **một endpoint mới cần bảo vệ**: giới hạn mạng, không lộ thông số nhạy cảm, quản lý certificate/credential tùy kiến trúc, tránh public Internet.
+Some setups run a Java-agent JMX exporter inside the JVM, mapping MBean attributes to labeled metrics; others use external collectors. If an exporter exposes an HTTP `/metrics` port, that becomes **a new endpoint to protect**: restrict network access, omit sensitive properties, manage certificates/credentials per architecture, and avoid exposing to the public Internet.
 
-### 13.1. Loại dữ liệu gauge và counter
+### 13.1. Gauges and Counters
 
-| MBean attribute minh họa | Loại thường dùng | Cách diễn giải |
+| Illustrative MBean Attribute | Common Type | How to Interpret |
 |---|---|---|
-| currentThreadsBusy | Gauge | Số thread bận tại thời điểm lấy mẫu |
-| currentThreadCount | Gauge | Số thread hiện hữu trong pool |
-| activeSessions | Gauge | Session đang được Manager quản lý |
-| HeapMemoryUsage.used | Gauge | Byte heap đang dùng |
-| requestCount | Counter | Tổng request được tính từ điểm khởi tạo/reset |
-| errorCount | Counter | Tổng lỗi theo định nghĩa request processor |
-| bytesSent | Counter | Tổng số byte gửi theo connector metrics |
-| processingTime | Counter/tổng thời gian tích lũy | Tổng xử lý request, cần delta theo kỳ |
-| maxTime | Max observed | Request processing time lớn nhất đã ghi nhận trong cửa sổ thống kê |
+| `currentThreadsBusy` | Gauge | Busy threads at sample time |
+| `currentThreadCount` | Gauge | Current threads in the pool |
+| `activeSessions` | Gauge | Sessions currently managed by Manager |
+| `HeapMemoryUsage.used` | Gauge | Heap bytes currently used |
+| `requestCount` | Counter | Total requests since startup/reset |
+| `errorCount` | Counter | Total errors per request processor definition |
+| `bytesSent` | Counter | Total bytes sent per connector metrics |
+| `processingTime` | Counter/cumulative time | Total request processing time; take interval deltas |
+| `maxTime` | Max observed | Largest request processing time recorded in the stats window |
 
-Giá trị processingTime trong Tomcat request processor thường đo bằng mili giây; khi chuyển sang hệ thống Prometheus convention có thể chuyển thành giây để dễ so sánh. Đừng trộn bytes, MiB, milliseconds và seconds trong cùng biểu đồ.
+`processingTime` in Tomcat's request processor is typically measured in milliseconds; when exporting to Prometheus conventions, you can convert to seconds for consistency. Never mix bytes, MiB, milliseconds, and seconds on the same chart.
 
-### 13.2. Ví dụ lấy mẫu và tính rate
+### 13.2. Sampling and Rate Calculation Example
 
-Giả sử collector lấy:
+Suppose the collector samples:
 
 ~~~text
 T0:
   requestCount = 100000
   errorCount   = 150
 
-T1 sau 60 giây:
+T1 after 60 seconds:
   requestCount = 103600
   errorCount   = 168
 ~~~
 
-Kết quả:
+Results:
 
 ~~~text
 requestDelta = 103600 - 100000 = 3600
@@ -725,166 +725,166 @@ RPS          = 3600 / 60       = 60
 errorRatio   = 18 / 3600       = 0.005 = 0.5%
 ~~~
 
-Tỷ lệ lỗi trong cửa sổ này là 0,5%. Tuy nhiên cần xem định nghĩa errorCount của đúng Connector/Tomcat version; không suy diễn rằng nó luôn chính xác bằng tổng HTTP 5xx từ access logs. Có thể tồn tại khác biệt với proxy errors, aborted requests và những tình huống HTTP mà Connector không ghi theo cách mong đợi.
+The error ratio in this window is 0.5%. However, check how `errorCount` is defined for your Connector/Tomcat version; do not assume it always equals total HTTP 5xx entries in access logs. Differences can arise with proxy errors, aborted requests, and HTTP edge cases.
 
-Khi process restart, counters trở về 0 hoặc MBean được tạo lại. Bộ tính rate cần phát hiện reset, không tạo giá trị âm hoặc spike khổng lồ.
+When the process restarts, counters reset to 0 or MBeans are recreated. Rate calculators must detect resets rather than producing negative values or huge spikes.
 
-### 13.3. Tránh độ lớn nhãn (label cardinality) quá cao
+### 13.3. Avoiding Excessive Label Cardinality
 
-ObjectName có thể chứa tên Connector, Context, Host, session manager và những khóa động. Nếu exporter biến mọi thành phần tên thành label và xuất mỗi RequestProcessor/thread, số chuỗi metric có thể tăng mạnh.
+`ObjectName`s can include Connector, Context, Host, session manager, and dynamic keys. Turning every name component into a metric label or exporting per-`RequestProcessor`/thread metrics can explode time-series counts.
 
-Khuyến nghị:
+Recommendations:
 
-- Chỉ xuất các MBean/attributes thực sự dùng để quan sát.
-- Dùng nhãn ổn định như instance, connector, host, context.
-- Không dùng session ID, username, request URI tùy ý hoặc email làm label.
-- Tách metric có giá trị cao khỏi thông tin quản trị nhạy cảm.
-- Giới hạn scrape interval và timeout để không tạo thêm tải đáng kể.
-- Thử lại khi redeploy app, thay đổi Connector hoặc restart.
+- Export only MBeans/attributes actively used for observability.
+- Use stable labels such as `instance`, `connector`, `host`, and `context`.
+- Never use session IDs, usernames, arbitrary request URIs, or emails as labels.
+- Keep high-value operational metrics separate from sensitive administrative metadata.
+- Bound scrape intervals and timeouts to avoid noticeable overhead.
+- Re-test during app redeploys, Connector changes, and restarts.
 
-### 13.4. Alert theo nhiều tín hiệu
+### 13.4. Multi-Signal Alerting
 
-Một alert chỉ nhìn currentThreadsBusy có thể gây false positive khi traffic tăng bình thường. Nên kết hợp:
+An alert watching only `currentThreadsBusy` can trigger false positives during normal traffic bursts. Combine signals:
 
-- Tỷ lệ busy/max trong khoảng nhiều phút **nếu** maxThreads đang có ý nghĩa.
-- Error ratio tăng.
-- Latency HTTP tăng từ instrumentation/proxy.
-- Connection pool bão hòa, queue backlog hoặc dropped connections.
-- JVM GC pause/heap pressure.
-- Request rate và thời gian xử lý tăng bất thường.
+- Busy/max ratio sustained over multiple minutes **when** `maxThreads` is meaningful.
+- Rising error ratio.
+- Rising HTTP latency from instrumentation/proxies.
+- Connection pool saturation, queue backlogs, or dropped connections.
+- JVM GC pauses/heap pressure.
+- Abnormal jumps in request rate or processing time.
 
-Nếu Connector dùng shared Executor, cần lấy giới hạn và busy threads từ đúng Executor MBean; maxThreads=-1 trên Connector không phải dấu hiệu số thread âm.
+If a Connector uses a shared `Executor`, read limits and busy threads from the `Executor` MBean; `maxThreads=-1` on the Connector does not mean negative thread capacity.
 
-## 14. MBean lifecycle và ứng dụng WAR
+## 14. MBean Lifecycles and WAR Applications
 
-Các MBean thuộc Tomcat có vòng đời gắn với component:
+Tomcat MBeans follow the lifecycle of their components:
 
-- Connector có thể được tạo/hủy khi cấu hình thay đổi hoặc Tomcat restart.
-- Context MBean xuất hiện khi ứng dụng deploy và có thể biến mất khi undeploy.
-- Session Manager gắn với Context và có thể được tạo mới khi reload.
-- Các Java Memory/GC MXBean thuộc JVM có vòng đời dài hơn nhưng tên/collector thay đổi theo JDK/GC algorithm.
+- Connectors can be created/destroyed on config changes or Tomcat restarts.
+- Context MBeans appear when apps deploy and vanish on undeploy.
+- Session Managers belong to Contexts and are recreated on reload.
+- JVM Memory/GC MXBeans live longer, though names/collectors depend on JDK/GC algorithm.
 
-### 14.1. Tại sao monitoring bị mất metric sau redeploy?
+### 14.1. Why Do Metrics Vanish After a Redeploy?
 
-Khi WAR được redeploy, bean cũ có thể unregister và bean mới có tên/context version khác. Một collector hardcode tên bean cũ sẽ báo InstanceNotFoundException hoặc không lấy được metric.
+When a WAR redeploys, the old bean may unregister and the new bean may carry a different name/context version. A collector hardcoding the old bean name will hit `InstanceNotFoundException` or drop metrics.
 
-Cách xử lý:
+Handling:
 
-1. Query lại ObjectName pattern thay vì giữ handle vĩnh viễn.
-2. Phân biệt metric tạm vắng mặt với giá trị 0.
-3. Gắn label phiên bản deployment nếu có nhu cầu, nhưng giới hạn cardinality.
-4. Cập nhật dashboard/alert để không báo sự cố giả trong khoảng ngắn redeploy đã được phê duyệt.
+1. Re-query `ObjectName` patterns instead of holding permanent handles.
+2. Distinguish temporarily absent metrics from zero values.
+3. Add a deployment version label if needed, while bounding cardinality.
+4. Configure dashboards/alerts not to fire false incidents during brief approved redeploys.
 
-### 14.2. Custom MBeans của ứng dụng
+### 14.2. Application Custom MBeans
 
-Ứng dụng có thể đăng ký MBean với platform MBeanServer để công bố số liệu nghiệp vụ hoặc trạng thái nội bộ. Tomcat cũng dùng các mbeans-descriptors.xml để mô tả MBean cho các thành phần Catalina.
+Applications can register custom MBeans with the platform `MBeanServer` to expose business metrics or internal state. Tomcat also uses `mbeans-descriptors.xml` to describe MBeans for Catalina components.
 
-Khi ứng dụng tự đăng ký MBean:
+When registering custom MBeans:
 
-- Chọn ObjectName có namespace/domain tránh trùng.
-- Công bố dữ liệu tối thiểu, không lộ secret hay dữ liệu cá nhân.
-- Đảm bảo read-only khi mục tiêu chỉ là quan sát.
-- Unregister MBean khi ServletContext dừng để tránh rò rỉ classloader.
-- Không dùng static registry ở classloader cấp container để giữ object của WAR đã undeploy.
+- Choose a distinct `ObjectName` namespace/domain to avoid collisions.
+- Expose minimal data; never leak secrets or PII.
+- Keep observation beans read-only.
+- Unregister MBeans when the `ServletContext` stops to prevent classloader leaks.
+- Never retain references to undeployed WAR objects in static container-level registries.
 
-Nếu custom MBean có operation thay đổi dữ liệu hoặc chạy shell command, việc cấp quyền remote JMX read-write có thể biến thành quyền rất lớn đối với ứng dụng. Thiết kế và review như một admin API thực thụ.
+If a custom MBean exposes operations that mutate data or run shell commands, granting remote JMX read-write effectively hands over deep application control. Design and review it like an admin API.
 
-## 15. Bảo mật JMX: một phần của management plane
+## 15. JMX Security: Part of the Management Plane
 
-JMX là giao diện mạnh. Tài liệu Security Considerations của Tomcat nêu mức độ nhạy cảm của JMX gần với quyền quản trị cục bộ, và lưu ý nhiều JRE không có lockout/audit login đầy đủ cho JMX remote.
+JMX is a powerful interface. Tomcat's Security Considerations notes that JMX sensitivity approaches local admin control, and warns that many JREs lack full login lockout or auditing for remote JMX.
 
-### 15.1. Những rủi ro chính
+### 15.1. Key Risks
 
-| Rủi ro | Tác động | Biện pháp |
+| Risk | Impact | Mitigation |
 |---|---|---|
-| Port JMX mở ra Internet | Brute force, dò cấu hình, chiếm quyền runtime | Network isolation, allowlist, mTLS, VPN |
-| authenticate=false | Bất kỳ client có đường mạng có thể truy cập JMX | Không dùng trên production |
-| ssl=false | Credential/data không được TLS bảo vệ | Bật TLS và xác minh endpoint |
-| RMI registry không bảo vệ | Có thể tạo rủi ro với stub giả mạo/tấn công registry | Registry SSL và client certificate theo hướng dẫn JDK |
-| Password file lộ | Credential có thể bị tái sử dụng | Secret management, quyền file chặt, rotation |
-| Cấp readwrite cho collector | Collector có thể sửa/invoke MBeans | Server-side read-only, phân tách quyền |
-| manager-jmx cấp cho user thường | Truy cập JMX Proxy low-level | Không cấp nếu chỉ cần status/metrics |
-| Proxy Servlet không có CSRF protections như GUI | Có thể bị lợi dụng qua phiên quản trị/browser | Không dùng browser cho script/JMX, tách account |
-| ObjectName/attribute lộ secret | Rò rỉ cấu hình và dữ liệu runtime | Lọc metrics, hạn chế truy vấn và audit |
-| Truststore/keystore cấu hình sai | Mất xác thực TLS hoặc kết nối thất bại | CA/trust chain, hostname, cert lifecycle |
+| JMX port exposed to Internet | Brute force, config enumeration, runtime compromise | Network isolation, allowlists, mTLS, VPN |
+| `authenticate=false` | Any network-reachable client can access JMX | Never use in production |
+| `ssl=false` | Credentials/data unprotected by TLS | Enable TLS and endpoint verification |
+| Unprotected RMI registry | Risks stub spoofing/registry attacks | Registry SSL and client certs per JDK guide |
+| Exposed password file | Credentials reused maliciously | Secret management, strict file permissions, rotation |
+| Granting `readwrite` to collectors | Collector can edit/invoke MBeans | Server-side read-only, privilege separation |
+| Granting `manager-jmx` to regular users | Low-level JMX Proxy access | Do not grant if status/metrics suffice |
+| Proxy Servlet lacks GUI-style CSRF protection | Exploitable via active browser sessions | Keep browsers off script/JMX; separate accounts |
+| ObjectNames/attributes leak secrets | Runtime data and config exposure | Filter metrics, restrict queries, audit |
+| Misconfigured truststore/keystore | Broken TLS verification or failed connections | Valid CA/trust chain, hostname, cert lifecycle |
 
-Một số hướng dẫn mẫu trên Internet cấu hình ssl=false và authenticate=false để thử nhanh JConsole. **Đó không phải cấu hình an toàn để mở cho remote production.** Ngay cả read-only vẫn có thể lộ thông số JVM và topology không nên công khai.
+Some online tutorials set `ssl=false` and `authenticate=false` to test JConsole quickly. **That is not safe for remote production.** Even read-only access can disclose JVM internals and topology that should stay private.
 
-### 15.2. Phân quyền theo mục tiêu
+### 15.2. Role Separation by Purpose
 
-Thiết kế ba nhóm quyền khác nhau:
+Design three distinct privilege tiers:
 
-1. **Monitoring reader:** chỉ cần các metrics đã chọn, ưu tiên exporter/Manager status hoặc JMX readonly.
-2. **Incident investigator:** cần xem MBeans chi tiết trong mạng quản trị, có danh tính riêng và logging phù hợp.
-3. **Administrator/change operator:** có thể ghi attribute hoặc invoke MBean operation, phải qua change approval và audit.
+1. **Monitoring reader:** needs selected metrics only; prefer an exporter/Manager status or JMX `readonly`.
+2. **Incident investigator:** inspects detailed MBeans over the management network using an individual identity and logging.
+3. **Administrator/change operator:** writes attributes or invokes MBean operations, gated by change approval and auditing.
 
-Không dùng tài khoản controlRole readwrite cho một dashboard chỉ cần heap, requestCount và currentThreadsBusy.
+Never give a `controlRole` `readwrite` account to a dashboard that only reads heap, `requestCount`, and `currentThreadsBusy`.
 
-### 15.3. Secrets và truy cập vào runtime
+### 15.3. Secrets and Runtime Access
 
-JMX có thể công bố runtime properties hoặc operation liên quan đến hệ thống. Cần thận trọng với:
+JMX can expose runtime properties or system operations. Watch out for:
 
-- JVM command line arguments có thể chứa sensitive system properties.
-- MBean của datasource hoặc application config có thể giữ URL/username/secret.
-- User-defined MBean có thể cung cấp object nhạy cảm qua attribute.
-- Log automation có thể in toàn bộ JMX query response và lộ thông tin không cần thiết.
+- JVM command-line arguments containing sensitive system properties.
+- Datasource or application config MBeans holding URLs/usernames/secrets.
+- User-defined MBeans returning sensitive objects via attributes.
+- Automation logs printing full JMX query responses and leaking unwanted details.
 
-Trước khi cấp quyền truy vấn mọi MBean cho monitoring vendor hoặc nhân sự mới, hãy đánh giá dữ liệu nào có thể đọc được và cơ chế lưu trữ/logging của client.
+Before granting broad MBean query access to a monitoring vendor or new staff, audit what data is readable and how the client stores/logs responses.
 
-## 16. Troubleshooting kết nối JMX
+## 16. Troubleshooting JMX Connections
 
-| Triệu chứng | Nguyên nhân cần xem | Cách xử lý |
+| Symptom | Causes to Check | Resolution |
 |---|---|---|
-| Local JConsole không thấy Tomcat | Khác user, quyền attach, thiếu JDK tools | Kiểm tra PID và user chạy JVM; dùng JDK/JConsole phù hợp |
-| java.rmi.ConnectException: Connection refused | Registry hoặc connector port chưa listen | Kiểm tra jmxremote.port, rmi.port và service |
-| Registry kết nối được nhưng JConsole vẫn timeout | Stub chứa hostname/port không tới được | Kiểm tra java.rmi.server.hostname, firewall/NAT và 2 port |
-| Host trong stub là localhost hoặc private IP sai | Advertised address sai | Đặt hostname có thể route từ collector |
-| Authentication failed | Credential sai, thiếu permission hoặc JAAS setup sai | Kiểm tra account/trust, quyền file và JMX authentication |
-| Access denied khi set/invoke | Account readonly hoặc policy chặn | Xác định có thật cần thao tác ghi không |
-| SSLHandshakeException: PKIX path building failed | Client không tin CA của JMX TLS endpoint | Sửa truststore của đúng client |
-| bad_certificate / certificate_required | mTLS client cert thiếu hoặc bị từ chối | Kiểm tra client keystore, EKU, CA và truststore |
-| RMI registry SSL lỗi | Client không hỗ trợ registry SSL hoặc cert config sai | Đối chiếu JMX TLS config và client socket factories |
-| InstanceNotFoundException | ObjectName sai hoặc bean đã unregister | QueryNames lại, kiểm tra Context/Connector đã redeploy |
-| AttributeNotFoundException | Tên attribute sai hoặc bean implementation khác | Xem MBeanInfo trước khi get |
-| MBean currentThreadsBusy không xuất hiện | Sai tên Connector/Executor hoặc không dùng pool như dự kiến | Query ThreadPool/Executor và cấu hình thực |
-| maxThreads=-1 | Connector dùng shared Executor | Lấy giới hạn thực từ Executor MBean |
-| activeSessions không khớp số user online | Session vô danh, nhiều session, clustering hoặc metric khác | Kiểm tra Session Manager và định nghĩa metric |
-| JMX Proxy trả 401/403 | Không có credential hoặc thiếu role manager-jmx | Kiểm tra Manager Realm/roles và network restrictions |
-| JMX Proxy trả lỗi khi get | ObjectName/att/key không khớp | Query trước, đọc MBeanInfo và CompositeData keys |
-| Metrics tăng đột biến sau restart | Collector tính sai delta counter reset | Detect restart và reset counter |
-| Thu metrics làm CPU tăng | Poll quá dày, queryNames rộng, dump quá nhiều MBeans | Giảm tần suất và tập MBean quan sát |
+| Local JConsole does not see Tomcat | Different user, attach permissions, missing JDK tools | Check JVM PID and OS user; use matching JDK/JConsole |
+| `java.rmi.ConnectException: Connection refused` | Registry or connector port not listening | Check `jmxremote.port`, `rmi.port`, and service |
+| Registry connects yet JConsole times out | Stub contains unreachable hostname/port | Check `java.rmi.server.hostname`, firewall/NAT, and both ports |
+| Host in stub is localhost or wrong private IP | Wrong advertised address | Set a hostname routable from the collector |
+| Authentication failed | Bad credentials, missing perms, or bad JAAS setup | Check account/trust, file permissions, and JMX auth |
+| Access denied on `set`/`invoke` | Read-only account or blocking policy | Verify whether write access is actually justified |
+| `SSLHandshakeException: PKIX path building failed` | Client does not trust JMX TLS endpoint CA | Fix the client's truststore |
+| `bad_certificate` / `certificate_required` | Missing or rejected mTLS client cert | Check client keystore, EKU, CA, and truststore |
+| RMI registry SSL error | Client lacks registry SSL support or bad cert config | Check JMX TLS config and client socket factories |
+| `InstanceNotFoundException` | Wrong `ObjectName` or bean unregistered | Re-run `queryNames`; check redeployed Context/Connector |
+| `AttributeNotFoundException` | Wrong attribute name or different bean impl | Inspect `MBeanInfo` before calling `get` |
+| `currentThreadsBusy` MBean missing | Wrong Connector/Executor name or unexpected pool setup | Query ThreadPool/Executor and actual config |
+| `maxThreads=-1` | Connector uses shared `Executor` | Read actual limit from `Executor` MBean |
+| `activeSessions` mismatches online users | Anonymous sessions, multi-sessions, clustering, or metric definition | Check Session Manager and metric definitions |
+| JMX Proxy returns 401/403 | Missing credentials or lacks `manager-jmx` role | Check Manager Realm/roles and network restrictions |
+| JMX Proxy errors on `get` | Mismatched `ObjectName`/`att`/`key` | Query first; inspect `MBeanInfo` and `CompositeData` keys |
+| Metrics spike after restart | Collector miscalculates counter resets | Detect restarts and handle counter resets |
+| Metric collection spikes CPU | Polling too frequently, broad `queryNames`, dumping too many MBeans | Reduce polling rate and narrow observed MBeans |
 
-### 16.1. Quy trình triage 10 bước
+### 16.1. 10-Step Triage Workflow
 
-1. Xác nhận Tomcat PID/instance/host và Java version đúng.
-2. Kiểm tra local JMX trước nếu có quyền vào host.
-3. Nếu dùng remote, xác định registry port và connector port.
-4. Kiểm tra bind IP, advertised hostname và đường route từ collector.
-5. Kiểm tra firewall ACL và chỉ những nguồn được cấp phép.
-6. Đối chiếu TLS/mTLS, truststore và authentication.
-7. Khi kết nối được, query ObjectName pattern thay vì đoán tên.
-8. Đọc MBeanInfo và attribute trước khi thiết lập dashboard/alert.
-9. Kiểm tra metric sau deploy/restart và theo thời gian.
-10. Tắt debug không cần thiết, rà soát log/secret và ghi lại root cause.
+1. Confirm correct Tomcat PID/instance/host and Java version.
+2. Check local JMX first if host access is authorized.
+3. If remote, identify both the registry port and connector port.
+4. Check bind IP, advertised hostname, and routing from collector.
+5. Check firewall ACLs and verify only authorized sources are permitted.
+6. Verify TLS/mTLS, truststores, and authentication.
+7. Once connected, query `ObjectName` patterns instead of guessing names.
+8. Read `MBeanInfo` and attributes before building dashboards/alerts.
+9. Verify metrics across deploys/restarts and over time.
+10. Turn off unnecessary debug flags, scrub logs/secrets, and document root cause.
 
-### 16.2. Nếu không có MBean cần tìm
+### 16.2. When an Expected MBean Is Missing
 
-Đừng tự kết luận Tomcat không có chức năng đó. Có thể:
+Do not assume Tomcat lacks that feature. Possible reasons:
 
-- Service/Engine domain không phải Catalina.
-- Connector dùng giao thức/tên khác.
-- Component chưa được kích hoạt.
-- MBean được đăng ký dưới type/name khác bởi phiên bản Tomcat.
-- App đã undeploy hoặc Context đã được đổi version.
-- JDBC pool dùng implementation khác không công bố MBean như bạn dự đoán.
+- Service/Engine domain is not `Catalina`.
+- Connector uses another protocol or name.
+- Component is not enabled.
+- Tomcat version registers the MBean under a different `type`/`name`.
+- App undeployed or Context version changed.
+- JDBC pool uses an implementation that does not publish the expected MBean.
 
-Dùng queryNames("*:*") trong một công cụ được kiểm soát để khám phá khi thật sự cần, nhưng tránh xuất toàn bộ kết quả ra HTTP/log công khai. Sau khi tìm đúng bean, thay bằng pattern cụ thể trong collector.
+Run `queryNames("*:*")` in a controlled tool when exploring if necessary, while avoiding dumping full output to public HTTP/logs. Once the bean is located, switch the collector to a narrow pattern.
 
-## 17. Ba tình huống thực hành
+## 17. Three Practical Scenarios
 
-### 17.1. Thread busy tăng và HTTP latency tăng
+### 17.1. Rising Busy Threads and HTTP Latency
 
-Giả sử dashboard hiển thị:
+Suppose a dashboard shows:
 
 ~~~text
 Connector: http-nio-8080
@@ -892,41 +892,41 @@ currentThreadsBusy: 180
 currentThreadCount: 200
 maxThreads: 200
 request rate: 40 request/s
-error ratio: tăng từ 0.2% lên 3%
+error ratio: rose from 0.2% to 3%
 ~~~
 
-Hãy:
+Steps:
 
-1. Xác nhận MBean ThreadPool đúng Connector và không sử dụng shared Executor.
-2. Kiểm tra busy threads theo nhiều mẫu liên tiếp để tránh nhiễu.
-3. So sánh request rate với thời gian xử lý; thread bận cao trong khi RPS thấp có thể là blocked I/O.
-4. Kiểm tra connection pool, database latency và các call tới dịch vụ ngoài.
-5. Lấy thread dump theo quy trình chẩn đoán được phép, tìm WAITING/BLOCKED/stack liên quan.
-6. Đọc lỗi HTTP cùng ứng dụng để nhận diện nguyên nhân.
+1. Verify the `ThreadPool` MBean matches the Connector and no shared `Executor` is used.
+2. Check busy threads across consecutive samples to rule out transient noise.
+3. Compare request rate against processing time; high busy threads at low RPS suggest blocked I/O.
+4. Inspect connection pools, database latency, and outbound service calls.
+5. Capture thread dumps per authorized diagnostic procedure to locate `WAITING`/`BLOCKED` stacks.
+6. Read HTTP errors alongside app logs to pinpoint the root cause.
 
-Không vội tăng maxThreads từ 200 lên 1000. Nếu nhiều request đang chờ database pool 20 connections, tăng số thread có thể làm queue dài hơn, tăng memory và giảm hiệu năng. JMX giúp nhìn thấy triệu chứng, không tự xác định được giải pháp tối ưu.
+Do not blindly bump `maxThreads` from 200 to 1000. If requests are queued behind a 20-connection database pool, adding threads only lengthens queues, increases memory usage, and degrades performance. JMX reveals symptoms, not automatically the optimal fix.
 
-### 17.2. Session tăng nhanh sau một đợt deploy
+### 17.2. Rapid Session Growth After a Deploy
 
-Giả sử Manager MBean của /shop hiển thị activeSessions tăng từ 1000 lên 5000 trong ít phút.
+Suppose the `/shop` Manager MBean shows `activeSessions` jumping from 1000 to 5000 within minutes.
 
-Các bước:
+Steps:
 
-1. Xác định đây là Context/version nào; có parallel deployment không?
-2. Kiểm tra sessionCounter và expiredSessions cùng activeSessions.
-3. Đối chiếu traffic/new clients, login errors và cookie policy.
-4. Kiểm tra ứng dụng có tạo session mới vô điều kiện qua request.getSession(true) ở mọi request không.
-5. Kiểm tra session cookie Path, Domain, Secure, SameSite và proxy headers nếu browser liên tục làm mất cookie.
-6. Đánh giá session timeout, session size và heap usage.
+1. Identify the exact Context/version; check for parallel deployment.
+2. Inspect `sessionCounter` and `expiredSessions` alongside `activeSessions`.
+3. Correlate with traffic/new clients, login errors, and cookie policies.
+4. Check if the app unconditionally creates new sessions via `request.getSession(true)` on every request.
+5. Check session cookie `Path`, `Domain`, `Secure`, `SameSite`, and proxy headers if browsers keep dropping cookies.
+6. Assess session timeout, session size, and heap consumption.
 
-Số session tăng không đồng nghĩa lượng người dùng thực tăng. Một bug tạo session mới trên mỗi request cũng có thể tạo đồ thị tương tự.
+Rising session counts do not guarantee rising real users. A bug creating a fresh session on every request produces the exact same graph.
 
-### 17.3. Remote JMX kết nối registry được nhưng không vào MBean
+### 17.3. Remote JMX Connects to Registry Yet Fails on MBeans
 
-Giả sử:
+Suppose:
 
 ~~~text
-JConsole -> tomcat-mgmt.example.internal:9010: OK tới registry
+JConsole -> tomcat-mgmt.example.internal:9010: OK to registry
 JConsole -> remote MBean server: timeout
 Tomcat startup options:
   jmxremote.port=9010
@@ -934,92 +934,92 @@ Tomcat startup options:
   java.rmi.server.hostname=127.0.0.1
 ~~~
 
-Nguyên nhân có khả năng cao: registry trả stub quảng bá 127.0.0.1:9011 cho remote client. Từ máy JConsole, 127.0.0.1 là chính máy JConsole, không phải Tomcat server.
+Most likely cause: the registry returns a stub advertising `127.0.0.1:9011` to the remote client. From JConsole's workstation, `127.0.0.1` refers to the workstation itself, not the Tomcat server.
 
-Hướng xử lý:
+Remediation:
 
-1. Xác nhận advertised host trong RMI stub.
-2. Chọn hostname/IP mà management client có thể route đến.
-3. Bind JMX vào interface nội bộ theo chính sách.
-4. Chỉ cho phép collector truy cập registry và connector ports cần thiết.
-5. Giữ TLS/auth/mTLS và kiểm tra lại toàn bộ hai bước.
+1. Check the advertised host in the RMI stub.
+2. Set a hostname/IP routable from the management client.
+3. Bind JMX to the internal interface per policy.
+4. Allow only the collector to reach the required registry and connector ports.
+5. Keep TLS/auth/mTLS enabled and re-test both steps end to end.
 
-Không đặt java.rmi.server.hostname thành địa chỉ public và mở firewall rộng chỉ để thử sửa timeout. Làm vậy biến management plane thành một bề mặt tấn công đáng kể.
+Never set `java.rmi.server.hostname` to a public IP and open broad firewall rules just to resolve a timeout. Doing so turns the management plane into a severe attack surface.
 
-## 18. Checklist trước khi triển khai JMX production
+## 18. Pre-Production JMX Deployment Checklist
 
-### 18.1. Phạm vi truy cập
+### 18.1. Access Scope
 
-1. Có lý do rõ ràng cần dùng JMX, thay vì chỉ dùng Manager status hoặc exporter tối giản.
-2. Đã xác định collector, jump host và nhóm vận hành được phép.
-3. Remote JMX chỉ listen trên mạng quản trị, không lộ ra Internet.
-4. Network ACL chỉ cho phép source IP cần thiết và các port RMI cần thiết.
-5. Không có cấu hình authenticate=false hoặc ssl=false cho remote production.
-6. Nếu dùng JMX Proxy, Manager được giới hạn IP/TLS và role manager-jmx chỉ dành cho quản trị được phê duyệt.
-7. User manager-jmx không dùng chung với manager-gui hoặc tài khoản duyệt web thường ngày.
+1. Clear justification exists for JMX rather than Manager status or a minimal exporter.
+2. Authorized collectors, jump hosts, and operator groups are identified.
+3. Remote JMX listens only on management networks, never exposed to the Internet.
+4. Network ACLs allow only required source IPs and necessary RMI ports.
+5. Neither `authenticate=false` nor `ssl=false` exists in remote production configs.
+6. If using JMX Proxy, Manager is restricted by IP/TLS and `manager-jmx` is limited to approved admins.
+7. `manager-jmx` users are never shared with `manager-gui` or everyday browsing accounts.
 
-### 18.2. Danh tính và bảo vệ TLS
+### 18.2. Identity and TLS Protection
 
-8. TLS certificate/CA đúng, client xác minh hostname và chain.
-9. Với mTLS, client key/certificate và server truststore phù hợp.
-10. RMI registry TLS được bảo vệ phù hợp và client hỗ trợ cấu hình đó.
-11. Password file nếu dùng có quyền chỉ service account đọc, không lưu trong Git; ưu tiên authentication mạnh hơn ở production.
-12. Phân tách quyền read-only cho collector và read-write cho admin.
-13. Có quy trình xoay credential, certificate và thu hồi quyền.
+8. TLS certificates/CAs are valid; clients verify hostnames and chains.
+9. For mTLS, client keys/certs and server truststores are properly configured.
+10. RMI registry TLS is secured appropriately and clients support that configuration.
+11. If password files are used, only the service account can read them and they stay out of Git; stronger auth is preferred in production.
+12. Read-only access for collectors is separated from read-write access for admins.
+13. Credential/certificate rotation and access revocation procedures exist.
 
-### 18.3. Thu thập và diễn giải metrics
+### 18.3. Metric Collection and Interpretation
 
-14. Đã khám phá ObjectName thật bằng queryNames/MBeanInfo, không hardcode tên không tồn tại.
-15. Đã phân biệt ThreadPool nội bộ với shared Executor.
-16. Đã xác định counter/gauge, đơn vị đo và reset behavior.
-17. Dashboard nhận diện restart, redeploy và Context version.
-18. Không xuất secret, token, username hay session ID ra metrics label.
-19. Scrape interval và query pattern không tạo overhead không cần thiết.
-20. Alert dựa trên nhiều tín hiệu và được kiểm thử với tình huống bão hòa thật.
+14. Real `ObjectName`s are discovered via `queryNames`/`MBeanInfo` instead of hardcoded guesses.
+15. Internal `ThreadPool`s are distinguished from shared `Executor`s.
+16. Counters vs. gauges, units, and reset behaviors are properly documented.
+17. Dashboards account for restarts, redeploys, and Context versions.
+18. Secrets, tokens, usernames, and session IDs are never exported as metric labels.
+19. Scrape intervals and query patterns avoid unnecessary overhead.
+20. Alerts combine multiple signals and are tested against real saturation scenarios.
 
-### 18.4. Vận hành và thay đổi
+### 18.4. Operations and Changes
 
-21. Không gọi set/invoke trong quy trình read-only check.
-22. Có tài liệu về operation được phép, hậu quả, maintenance window và rollback.
-23. Có audit/log theo khả năng của hệ thống và network monitoring bổ sung.
-24. Có runbook khi RMI registry port kết nối được nhưng connector port không được.
-25. Sau restart hoặc nâng cấp Tomcat/JDK, xác minh kết nối, ObjectName, attributes và exporter mapping.
+21. `set`/`invoke` are never executed during read-only checks.
+22. Approved operations, impacts, maintenance windows, and rollbacks are documented.
+23. Auditing/logging is enabled where supported alongside supplementary network monitoring.
+24. Runbooks cover failures where the registry port connects yet the connector port does not.
+25. After restarts or Tomcat/JDK upgrades, connections, `ObjectName`s, attributes, and exporter mappings are re-verified.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**Câu 1.** JConsole kết nối được port 9010 nhưng fail sau đó. Nguyên nhân có thể nằm ở đâu?
+**Question 1.** JConsole connects to port 9010 and then fails. Where could the cause lie?
 
-**Đáp án gợi ý:** JMX/RMI kết nối hai bước; port của RMI connector có thể bị firewall chặn hoặc java.rmi.server.hostname trong stub trỏ sai địa chỉ. Phải kiểm tra cả registry và connector port, bind host và advertised hostname.
+**Suggested answer:** JMX/RMI uses a two-step connection; the RMI connector port may be blocked by a firewall or `java.rmi.server.hostname` in the stub points to an unreachable address. Verify both registry and connector ports, bind host, and advertised hostname.
 
-**Câu 2.** Tại sao manager-jmx không phù hợp cho người chỉ cần dashboard requestCount?
+**Question 2.** Why is `manager-jmx` inappropriate for someone who only needs a `requestCount` dashboard?
 
-**Đáp án gợi ý:** Quyền manager-jmx cho phép truy cập JMX Proxy có thể set attribute và invoke MBean operation. Dùng manager-status hoặc metrics exporter chỉ đọc sẽ có phạm vi quyền hẹp hơn.
+**Suggested answer:** `manager-jmx` grants access to JMX Proxy, which can set attributes and invoke MBean operations. Using `manager-status` or a read-only metrics exporter provides a much narrower privilege scope.
 
-**Câu 3.** Nếu Connector maxThreads trong JMX bằng -1, có phải Tomcat bị lỗi không?
+**Question 3.** If a Connector's `maxThreads` in JMX equals `-1`, is Tomcat broken?
 
-**Đáp án gợi ý:** Không nhất thiết. Connector dùng shared Executor có thể báo maxThreads=-1 vì thuộc tính maxThreads nội bộ không còn hiệu lực. Hãy xem Executor MBean và cấu hình Connector.
+**Suggested answer:** Not necessarily. A Connector using a shared `Executor` can report `maxThreads=-1` because its internal `maxThreads` attribute is unused. Check the `Executor` MBean and Connector config.
 
-**Câu 4.** Một biểu đồ requestCount tăng từ 100000 lên 106000 trong 60 giây. RPS là bao nhiêu?
+**Question 4.** A chart shows `requestCount` rising from 100000 to 106000 over 60 seconds. What is the RPS?
 
-**Đáp án gợi ý:** Delta=6000, RPS=6000/60=100. Nếu process restart giữa hai mẫu, phải xử lý counter reset thay vì lấy hiệu bình thường.
+**Suggested answer:** Delta = 6000, RPS = 6000/60 = 100. If the process restarted between samples, counter resets must be handled rather than subtracting naively.
 
-**Câu 5.** Tại sao chạy LocalMBeanInspector bằng lệnh java ở một process mới không thấy Catalina MBeans của Tomcat?
+**Question 5.** Why does running `LocalMBeanInspector` with `java` in a new process fail to see Tomcat's `Catalina` MBeans?
 
-**Đáp án gợi ý:** ManagementFactory.getPlatformMBeanServer trả MBeanServer của JVM hiện tại. Muốn truy cập Tomcat khác process phải dùng JMXConnector/attach hoặc một agent/exporter đã chạy cùng Tomcat.
+**Suggested answer:** `ManagementFactory.getPlatformMBeanServer` returns the current JVM's `MBeanServer`. Inspecting a separate Tomcat process requires a `JMXConnector`/attach or an agent/exporter running inside Tomcat.
 
-**Câu 6.** JMX được bật SSL nhưng tài khoản dùng password file yếu. Có an toàn chưa?
+**Question 6.** JMX has SSL enabled, yet accounts use weak password files. Is it secure?
 
-**Đáp án gợi ý:** Chưa. TLS chỉ bảo vệ kênh truyền; còn cần authentication mạnh, quyền file, access control, network isolation, password rotation, registry SSL/mTLS và kiểm tra audit.
+**Suggested answer:** No. TLS protects only the transport channel; strong authentication, file permissions, access controls, network isolation, password rotation, registry SSL/mTLS, and auditing are still required.
 
-## 20. Kết luận
+## 20. Conclusion
 
-JMX cung cấp bức tranh chi tiết về JVM và nội bộ Tomcat thông qua các MBean. Những nhóm quan trọng gồm java.lang (Memory, Threading, Runtime, GC) và Catalina (ThreadPool, GlobalRequestProcessor, Manager, Connector, Executor). Đọc đúng ObjectName và attribute cho phép người vận hành phân tích thread saturation, request errors, session activity và trạng thái runtime.
+JMX provides a detailed view into the JVM and Tomcat internals via MBeans. Key groups include `java.lang` (Memory, Threading, Runtime, GC) and `Catalina` (ThreadPool, GlobalRequestProcessor, Manager, Connector, Executor). Reading the right `ObjectName`s and attributes lets operators analyze thread saturation, request errors, session activity, and runtime state.
 
-Remote JMX trên JVM thông thường dựa vào RMI registry và một RMI connector, nên cần cấu hình hai cổng, bind host, advertised hostname và firewall hợp lý. Không mở management interface ra Internet; phải dùng TLS, xác thực, phân quyền và mạng quản trị. JMX Proxy Servlet trong Manager thuận tiện qua HTTP nhưng có khả năng thao tác rất mạnh, vì vậy manager-jmx không thể được coi là quyền read-only.
+Remote JMX on standard JVMs relies on an RMI registry plus an RMI connector, requiring careful setup of both ports, bind host, advertised hostname, and firewalls. Never expose management interfaces to the Internet; apply TLS, authentication, authorization, and management-network isolation. While Manager's JMX Proxy Servlet is convenient over HTTP, its operational power means `manager-jmx` must never be treated as a read-only privilege.
 
-Khi xây giám sát, hãy đọc MBeanInfo thay vì đoán tên, phân biệt gauge/counter, phát hiện counter reset và giới hạn dữ liệu được xuất. **JMX giúp chẩn đoán và kiểm soát Tomcat; chính vì có thể kiểm soát được, nó phải được bảo vệ như một cổng quản trị quan trọng.**
+When building monitoring, inspect `MBeanInfo` instead of guessing names, distinguish gauges from counters, handle counter resets, and restrict exported data. **JMX empowers diagnostics and control over Tomcat; precisely because it grants control, it must be guarded like a critical administrative port.**
 
-## 21. Tài liệu tham khảo
+## 21. References
 
 - Apache Tomcat 10.1 - Monitoring and Managing Tomcat: https://tomcat.apache.org/tomcat-10.1-doc/monitoring.html
 - Apache Tomcat 10.1 - Manager App How-To, JMX Proxy Servlet: https://tomcat.apache.org/tomcat-10.1-doc/manager-howto.html
@@ -1029,6 +1029,6 @@ Khi xây giám sát, hãy đọc MBeanInfo thay vì đoán tên, phân biệt ga
 - Apache Tomcat 10.1 - The Manager Component (HTTP sessions): https://tomcat.apache.org/tomcat-10.1-doc/config/manager.html
 - Oracle Java 21 - Monitoring and Management Using JMX Technology: https://docs.oracle.com/en/java/javase/21/management/monitoring-and-management-using-jmx-technology.html
 - Oracle Java 21 - Java SE Monitoring and Management Guide: https://docs.oracle.com/en/java/javase/21/management/
-- Java SE - JMX API javax.management: https://docs.oracle.com/en/java/javase/21/docs/api/java.management/javax/management/package-summary.html
+- Java SE - JMX API `javax.management`: https://docs.oracle.com/en/java/javase/21/docs/api/java.management/javax/management/package-summary.html
 - Java SE - JMX Remote API: https://docs.oracle.com/en/java/javase/21/docs/api/java.management/javax/management/remote/package-summary.html
 - Prometheus JMX Exporter (upstream project): https://github.com/prometheus/jmx_exporter

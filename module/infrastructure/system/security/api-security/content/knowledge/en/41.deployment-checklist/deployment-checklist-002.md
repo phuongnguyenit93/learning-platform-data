@@ -1,486 +1,486 @@
-# Checklist authentication, token, key và secret
+# Authentication, token, key, and secret checklist
 
-Một API có thể chạy đúng chức năng nhưng vẫn chưa sẵn sàng production nếu credential được cấp quá rộng, token được xác minh thiếu claim, signing key nằm trong image, API key dùng chung nhiều service hoặc không thể thu hồi khi có sự cố. Authentication và secret management vì vậy cần được kiểm tra như một phần của release, từ thiết kế identity flow đến build pipeline, deployment, runtime và khả năng rotation/revocation.
+An API can work functionally yet still be unready for production if credentials are over-privileged, tokens are validated with missing claims, signing keys are baked into images, API keys are shared across services, or credentials cannot be revoked during an incident. Authentication and secret management must therefore be verified as part of every release, from identity flow design through the build pipeline, deployment, runtime, and rotation/revocation capability.
 
-Trong module `SECURITY_API_SECURITY`, bảo mật API được đánh giá theo endpoint, object, tenant và luồng nghiệp vụ. Checklist này giúp đội phát triển và vận hành xác nhận ai đang gọi API, token đại diện cho principal nào, service nào được phép gọi service nào, secret được lưu ở đâu, key được rotate ra sao và làm thế nào chứng minh credential cũ không còn được chấp nhận sau khi deploy.
+In the `SECURITY_API_SECURITY` module, API security is evaluated per endpoint, object, tenant, and business flow. This checklist helps development and operations teams verify who is calling the API, which principal a token represents, which services are allowed to call which services, where secrets are stored, how keys are rotated, and how to prove old credentials are no longer accepted after deployment.
 
-## Mục tiêu và cách sử dụng
+## Purpose and how to use
 
-Dùng checklist này trong design review, pre-production review, release readiness và sau khi thay đổi identity provider, signing key, API key policy hoặc secret store. Mỗi mục cần được đánh dấu bằng bằng chứng: config revision, test result, deployment reference hoặc owner xác nhận. Không đánh dấu đạt chỉ vì “đã cấu hình” nếu chưa kiểm tra hành vi thực tế.
+Use this checklist during design reviews, pre-production reviews, release readiness, and after changing identity providers, signing keys, API key policies, or secret stores. Every item should be backed by evidence: config revisions, test results, deployment references, or owner confirmation. Do not mark an item passed merely because it is "configured" without verifying actual runtime behavior.
 
-Trạng thái gợi ý cho từng mục:
+Suggested status values for each item:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| PASS | Có bằng chứng xác nhận kiểm soát hoạt động trong environment mục tiêu |
-| FAIL | Kiểm soát thiếu hoặc hành vi thực tế không đạt yêu cầu |
-| N/A | Không áp dụng; phải ghi lý do và người xác nhận |
-| BLOCKED | Chưa thể kiểm tra do thiếu quyền, dependency hoặc bằng chứng |
-| FOLLOW-UP | Có chấp nhận rủi ro tạm thời, owner và deadline rõ ràng |
+| PASS | Evidence confirms the control operates in the target environment |
+| FAIL | Control is missing or actual behavior fails to meet requirements |
+| N/A | Not applicable; rationale and verifier must be recorded |
+| BLOCKED | Cannot verify yet due to missing permissions, dependencies, or evidence |
+| FOLLOW-UP | Temporary risk acceptance with clear owner and deadline |
 
-Không để `N/A` hoặc `FOLLOW-UP` thay cho quyết định rủi ro. Các mục liên quan credential compromise, token validation, secret exposure và least privilege cần được coi là release blocker nếu chưa có biện pháp bù trừ được phê duyệt.
+Do not let `N/A` or `FOLLOW-UP` substitute for formal risk decisions. Items related to credential compromise, token validation, secret exposure, and least privilege must be treated as release blockers unless approved compensating controls are in place.
 
-## 1. Identity architecture và trust boundary
+## 1. Identity architecture and trust boundaries
 
-### 1.1. Xác định principal và loại client
+### 1.1. Identify principals and client types
 
-- [ ] Đã lập danh sách caller của từng API: browser, mobile app, partner, backend service, worker, scheduler và operator.
-- [ ] Đã phân biệt user identity, client/application identity và workload/service identity.
-- [ ] Mỗi loại caller dùng flow phù hợp; không dùng một shared credential cho user, partner và internal service.
-- [ ] Đã xác định issuer/identity provider, resource server/audience và owner của từng trust relationship.
-- [ ] Có sơ đồ trust boundary: Internet, edge/gateway, application, service mesh, queue/worker và external provider.
-- [ ] Không xem private network, CORS, source IP hoặc HTTPS là bằng chứng identity duy nhất.
-- [ ] Đã xác định service nào xác thực token và service nào chịu trách nhiệm authorization trên object/tenant.
-- [ ] Có inventory cho endpoint public, internal, admin, management và machine-to-machine.
+- [ ] Callers are listed for each API: browser, mobile app, partner, backend service, worker, scheduler, and operator.
+- [ ] User identity, client/application identity, and workload/service identity are distinguished.
+- [ ] Each caller type uses an appropriate flow; a single shared credential is not used across users, partners, and internal services.
+- [ ] Issuer/identity provider, resource server/audience, and owner of each trust relationship are defined.
+- [ ] A trust boundary diagram exists covering Internet, edge/gateway, application, service mesh, queue/worker, and external providers.
+- [ ] Private network, CORS, source IP, or HTTPS alone are not treated as sole proof of identity.
+- [ ] It is defined which service validates tokens and which service enforces object/tenant authorization.
+- [ ] An inventory exists for public, internal, admin, management, and machine-to-machine endpoints.
 
-### 1.2. Phân tách môi trường
+### 1.2. Environment separation
 
-- [ ] Development, test, staging và production dùng issuer/client registration/credential riêng khi phù hợp.
-- [ ] Token production không được chấp nhận ở staging và ngược lại, trừ trust federation được thiết kế rõ.
-- [ ] API key, client secret, signing key, certificate và webhook secret không được dùng chung giữa environment.
-- [ ] Test account và synthetic tenant không có quyền truy cập production data.
-- [ ] Secret của production không được mount vào developer workstation hoặc CI job không cần thiết.
-- [ ] DNS, callback URI, redirect URI và audience được khai báo riêng theo environment.
-- [ ] Không có default credential hoặc fallback secret dùng chung khi cấu hình environment bị thiếu.
+- [ ] Development, test, staging, and production use separate issuers/client registrations/credentials where appropriate.
+- [ ] Production tokens are rejected in staging and vice versa, unless explicit trust federation is designed.
+- [ ] API keys, client secrets, signing keys, certificates, and webhook secrets are not shared across environments.
+- [ ] Test accounts and synthetic tenants have no access to production data.
+- [ ] Production secrets are not mounted on developer workstations or unnecessary CI jobs.
+- [ ] DNS, callback URIs, redirect URIs, and audiences are declared separately per environment.
+- [ ] No default credentials or shared fallback secrets exist when environment configuration is missing.
 
-### 1.3. Authentication không thay authorization
+### 1.3. Authentication does not replace authorization
 
-- [ ] Mỗi endpoint yêu cầu authentication phù hợp với mức độ nhạy cảm.
-- [ ] Permission được kiểm tra theo action/function, object, tenant và property khi cần.
-- [ ] Token hợp lệ nhưng thiếu scope/role bị từ chối.
-- [ ] Caller có scope nhưng truy cập object ngoài tenant/owner scope vẫn bị từ chối.
-- [ ] Internal service identity không tự động có quyền admin hoặc quyền trên mọi tenant.
-- [ ] Authorization được thực hiện tại service sở hữu resource hoặc policy enforcement point có đủ context.
+- [ ] Each endpoint requires authentication matching its sensitivity level.
+- [ ] Permissions are checked at action/function, object, tenant, and property levels as needed.
+- [ ] Valid tokens lacking required scopes/roles are rejected.
+- [ ] Callers with valid scopes attempting to access objects outside their tenant/owner scope are still rejected.
+- [ ] Internal service identities do not automatically hold admin privileges or access across all tenants.
+- [ ] Authorization is enforced at the service owning the resource or a policy enforcement point with full context.
 
-## 2. OAuth 2.0 và OpenID Connect flow
+## 2. OAuth 2.0 and OpenID Connect flows
 
-### 2.1. Chọn grant phù hợp
+### 2.1. Choose the appropriate grant
 
-- [ ] Browser/mobile public client dùng Authorization Code Flow với PKCE theo khuyến nghị hiện hành.
-- [ ] Confidential backend client bảo vệ client authentication bằng secret/certificate hoặc workload identity.
-- [ ] Service-to-service dùng Client Credentials hoặc workload identity/federation phù hợp.
-- [ ] Không dùng Resource Owner Password Credentials grant cho hệ thống mới.
-- [ ] Không dùng Implicit Flow cho SPA/mobile mới; dùng Authorization Code + PKCE.
-- [ ] Device Authorization Grant chỉ dùng cho thiết bị phù hợp và có user code/rate limit/verification URI được bảo vệ.
-- [ ] Refresh token chỉ được cấp khi có nhu cầu và có rotation/reuse detection phù hợp.
-- [ ] Không tự thiết kế grant hoặc token exchange riêng nếu chưa có threat model và review.
+- [ ] Browser/mobile public clients use Authorization Code Flow with PKCE per current recommendations.
+- [ ] Confidential backend clients protect client authentication using secrets/certificates or workload identity.
+- [ ] Service-to-service calls use Client Credentials or appropriate workload identity/federation.
+- [ ] Resource Owner Password Credentials grant is not used for new systems.
+- [ ] Implicit Flow is not used for new SPAs/mobile apps; use Authorization Code + PKCE.
+- [ ] Device Authorization Grant is used only for suitable devices with protected user codes, rate limits, and verification URIs.
+- [ ] Refresh tokens are issued only when needed and include rotation/reuse detection as appropriate.
+- [ ] Custom grants or token exchanges are not invented without a threat model and review.
 
-### 2.2. Redirect URI và client registration
+### 2.2. Redirect URI and client registration
 
-- [ ] Redirect URI được allowlist chính xác; không dùng wildcard rộng hoặc prefix matching không an toàn.
-- [ ] Redirect URI production dùng HTTPS; custom URI scheme trên mobile được đăng ký và kiểm soát phù hợp.
-- [ ] `state` được tạo ngẫu nhiên, ràng buộc với browser session và kiểm tra khi callback.
-- [ ] OIDC flow dùng `nonce` và xác minh nonce trong ID token.
-- [ ] PKCE dùng `S256`; `code_verifier` được giữ bí mật trong client và không log.
-- [ ] Authorization code có thời hạn ngắn, dùng một lần và gắn với client/redirect URI.
-- [ ] Client secret không được nhúng vào SPA, mobile binary hoặc source map.
-- [ ] Client registration không cho phép user tự thêm redirect URI, scope hoặc grant ngoài policy.
+- [ ] Redirect URIs use exact allowlisting; broad wildcards or unsafe prefix matching are disallowed.
+- [ ] Production redirect URIs use HTTPS; mobile custom URI schemes are registered and controlled appropriately.
+- [ ] `state` is randomly generated, bound to the browser session, and verified on callback.
+- [ ] OIDC flows use `nonce` and verify the nonce inside the ID token.
+- [ ] PKCE uses `S256`; `code_verifier` is kept secret in the client and never logged.
+- [ ] Authorization codes are short-lived, single-use, and bound to the client and redirect URI.
+- [ ] Client secrets are never embedded in SPAs, mobile binaries, or source maps.
+- [ ] Client registration does not allow users to self-add redirect URIs, scopes, or grants outside policy.
 
-### 2.3. Phân biệt ID token và access token
+### 2.3. Distinguish ID tokens from access tokens
 
-- [ ] ID token chỉ được dùng để xác nhận authentication event cho client OIDC.
-- [ ] Access token được gửi tới resource server có audience phù hợp.
-- [ ] API không chấp nhận ID token thay access token.
-- [ ] Client không dùng access token như bằng chứng đăng nhập cho một client khác.
-- [ ] Claim `aud`, `iss`, `sub`, `exp`, `iat`, `nonce` và `azp` (khi áp dụng) được kiểm tra đúng ngữ cảnh.
-- [ ] Không đưa dữ liệu nhạy cảm hoặc permission động quá rộng vào ID token.
+- [ ] ID tokens are used solely to confirm an authentication event for the OIDC client.
+- [ ] Access tokens are sent to resource servers with the matching audience.
+- [ ] APIs reject ID tokens submitted in place of access tokens.
+- [ ] Clients do not use access tokens as proof of login to another client.
+- [ ] `aud`, `iss`, `sub`, `exp`, `iat`, `nonce`, and `azp` (where applicable) claims are validated in proper context.
+- [ ] Sensitive data or overly broad dynamic permissions are not placed inside ID tokens.
 
-## 3. Access token và JWT validation
+## 3. Access token and JWT validation
 
-### 3.1. Quy tắc xác minh JWT
+### 3.1. JWT verification rules
 
-- [ ] Chữ ký được xác minh bằng key thuộc issuer đã cấu hình tin cậy.
-- [ ] Algorithm được allowlist theo policy; không chọn thuật toán theo giá trị không tin cậy trong token.
-- [ ] Từ chối `alg=none` và algorithm downgrade ngoài policy.
-- [ ] `iss` khớp chính xác issuer được cấu hình.
-- [ ] `aud` chứa audience của API/resource server hiện tại.
-- [ ] `exp` và `nbf` được kiểm tra với clock skew giới hạn.
-- [ ] `iat` được kiểm tra khi policy cần giới hạn token quá cũ.
-- [ ] `sub`/`client_id` được diễn giải đúng loại principal; không nhầm user với client.
-- [ ] `scope`, role hoặc permission được map theo allowlist và action cụ thể.
-- [ ] `typ`/token profile được kiểm tra khi hệ thống dùng nhiều loại JWT để tránh token substitution.
-- [ ] `kid` chỉ được dùng để chọn key trong JWKS đã tin cậy; không lấy URL/key tùy ý từ token header.
-- [ ] Claim tùy chỉnh được validate về kiểu, format, issuer và semantics.
-- [ ] Token malformed, signature sai, issuer/audience sai, hết hạn hoặc chưa tới `nbf` đều bị từ chối.
+- [ ] Signatures are verified using keys belonging to the configured trusted issuer.
+- [ ] Allowed algorithms are allowlisted by policy; algorithms are never selected from untrusted token headers.
+- [ ] `alg=none` and out-of-policy algorithm downgrades are rejected.
+- [ ] `iss` matches the exact configured issuer.
+- [ ] `aud` contains the audience of the current API/resource server.
+- [ ] `exp` and `nbf` are checked with bounded clock skew.
+- [ ] `iat` is checked when policy requires rejecting overly old tokens.
+- [ ] `sub`/`client_id` are interpreted according to principal type; users are not confused with clients.
+- [ ] `scope`, roles, or permissions are mapped via allowlists and specific actions.
+- [ ] `typ`/token profile is checked when the system uses multiple JWT types to prevent token substitution.
+- [ ] `kid` is used only to select a key from a trusted JWKS; arbitrary URLs/keys from token headers are never fetched.
+- [ ] Custom claims are validated for type, format, issuer, and semantics.
+- [ ] Malformed tokens, invalid signatures, wrong issuer/audience, expired tokens, or tokens before `nbf` are rejected.
 
-Không chỉ decode JWT rồi đọc claim. Decode không xác minh chữ ký. Không gọi URL `jku`/`x5u` tùy ý từ token header để tải key; key discovery phải theo issuer configuration/JWKS URI đã tin cậy.
+Never merely decode a JWT and read its claims. Decoding does not verify the signature. Never fetch keys from arbitrary `jku`/`x5u` URLs in token headers; key discovery must rely on trusted issuer configuration/JWKS URIs.
 
-### 3.2. Lifetime và clock
+### 3.2. Lifetime and clocks
 
-- [ ] Access token có lifetime ngắn phù hợp rủi ro và trải nghiệm.
-- [ ] Clock của issuer, resource server và workload được đồng bộ.
-- [ ] Clock skew tolerance nhỏ, có lý do và được test.
-- [ ] Token expiry được kiểm tra tại mỗi request hoặc theo cơ chế cache có giới hạn.
-- [ ] Token không được lưu lâu hơn cần thiết trong browser storage, mobile storage, log hoặc crash report.
-- [ ] Không dùng `iat` hoặc `exp` do client tự gửi làm quyết định ngoài token đã xác minh.
+- [ ] Access tokens have short lifetimes aligned with risk and user experience.
+- [ ] Clocks on issuers, resource servers, and workloads are synchronized.
+- [ ] Clock skew tolerance is small, justified, and tested.
+- [ ] Token expiry is checked on every request or via bounded caching.
+- [ ] Tokens are not retained longer than necessary in browser storage, mobile storage, logs, or crash reports.
+- [ ] Client-submitted `iat` or `exp` values outside verified tokens are never trusted for decisions.
 
-### 3.3. Scope, audience và tenant context
+### 3.3. Scope, audience, and tenant context
 
-- [ ] Scope phản ánh action cụ thể như `invoice:read`, `invoice:create`, `file:download`.
-- [ ] Token không có wildcard/admin scope nếu use case không cần.
-- [ ] Audience giới hạn token cho API đích; token cấp cho service A không mặc nhiên dùng ở service B.
-- [ ] Tenant context lấy từ principal/authorization context đã xác minh, không tin `tenantId` trong body/query/header.
-- [ ] Service nhận kiểm tra delegation/actor context nếu service trung gian gọi thay user.
-- [ ] Scope không thay object-level authorization; resource ownership/relationship vẫn được kiểm tra.
+- [ ] Scopes reflect specific actions such as `invoice:read`, `invoice:create`, `file:download`.
+- [ ] Tokens do not carry wildcard/admin scopes unless required by the use case.
+- [ ] Audience restricts tokens to the target API; tokens issued for service A cannot be used at service B by default.
+- [ ] Tenant context comes from the verified principal/authorization context, never trusting `tenantId` in body/query/headers.
+- [ ] Receiving services verify delegation/actor context when an intermediary service calls on a user's behalf.
+- [ ] Scopes do not replace object-level authorization; resource ownership/relationships are still checked.
 
-### 3.4. Opaque token và introspection
+### 3.4. Opaque tokens and introspection
 
-- [ ] Resource server gọi introspection endpoint được cấu hình tin cậy và xác thực client.
-- [ ] Kiểm tra `active`, issuer, audience, scope, subject và expiry theo contract.
-- [ ] Introspection cache TTL phù hợp rủi ro revoke; cache invalidation đã được test.
-- [ ] Khi identity provider/introspection unavailable, behavior fail-open/closed được quyết định theo endpoint risk.
-- [ ] Không log raw opaque token hoặc gửi token tới dịch vụ debug bên ngoài.
+- [ ] Resource servers call a trusted configured introspection endpoint and authenticate as a client.
+- [ ] `active`, issuer, audience, scope, subject, and expiry are checked per contract.
+- [ ] Introspection cache TTL aligns with revocation risk; cache invalidation is tested.
+- [ ] When the identity provider/introspection endpoint is unavailable, fail-open/fail-closed behavior is decided based on endpoint risk.
+- [ ] Raw opaque tokens are never logged or sent to external debugging services.
 
-## 4. Refresh token, session và browser credential
+## 4. Refresh tokens, sessions, and browser credentials
 
-### 4.1. Refresh token
+### 4.1. Refresh tokens
 
-- [ ] Refresh token chỉ cấp cho client/flow cần duy trì session.
-- [ ] Refresh token được lưu trong nơi bảo vệ phù hợp với loại client.
-- [ ] Có refresh token rotation hoặc cơ chế tương đương.
-- [ ] Reuse detection/replay response được cấu hình và kiểm thử.
-- [ ] Revoke token family/session khi phát hiện refresh token reuse theo policy.
-- [ ] Refresh token có expiry, inactivity timeout và absolute lifetime phù hợp.
-- [ ] Logout/revoke behavior được mô tả; client xóa bản local và server invalidates theo cơ chế.
-- [ ] Không giả định đổi password tự động revoke mọi PAT/API key/service token.
+- [ ] Refresh tokens are issued only to clients/flows requiring session persistence.
+- [ ] Refresh tokens are stored in storage appropriate to the client type.
+- [ ] Refresh token rotation or an equivalent mechanism is implemented.
+- [ ] Reuse detection/replay response is configured and tested.
+- [ ] Token families/sessions are revoked upon detecting refresh token reuse per policy.
+- [ ] Refresh tokens have appropriate expiry, inactivity timeouts, and absolute lifetimes.
+- [ ] Logout/revocation behavior is documented; clients clear local copies and servers invalidate per mechanism.
+- [ ] Password changes are not assumed to automatically revoke all PATs, API keys, or service tokens.
 
-### 4.2. Cookie và browser session
+### 4.2. Cookies and browser sessions
 
-- [ ] Session cookie dùng `Secure`, `HttpOnly` và `SameSite` phù hợp.
-- [ ] Cookie `Domain`/`Path` được giới hạn; không chia sẻ parent-domain rộng không cần thiết.
-- [ ] Session ID được rotate sau login và privilege elevation.
-- [ ] CSRF protection được bật cho cookie-authenticated state-changing request.
-- [ ] Logout và session timeout invalidate server-side session khi kiến trúc yêu cầu.
-- [ ] Không lưu long-lived access/refresh token trong `localStorage` nếu threat model yêu cầu chống XSS token theft.
-- [ ] Error page, analytics, URL và browser history không làm lộ authorization code hoặc token.
+- [ ] Session cookies use `Secure`, `HttpOnly`, and appropriate `SameSite` attributes.
+- [ ] Cookie `Domain`/`Path` are scoped tightly; unnecessarily broad parent-domain sharing is avoided.
+- [ ] Session IDs are rotated after login and privilege elevation.
+- [ ] CSRF protection is enabled for cookie-authenticated state-changing requests.
+- [ ] Logout and session timeouts invalidate server-side sessions when required by the architecture.
+- [ ] Long-lived access/refresh tokens are not stored in `localStorage` if the threat model requires XSS token-theft protection.
+- [ ] Error pages, analytics, URLs, and browser history do not leak authorization codes or tokens.
 
-### 4.3. Mobile và native client
+### 4.3. Mobile and native clients
 
-- [ ] Dùng Authorization Code + PKCE và redirect URI đã đăng ký.
-- [ ] Token được lưu trong secure storage của platform (Keychain/Keystore) phù hợp.
-- [ ] Không nhúng client secret hoặc private signing key trong app binary.
-- [ ] Deep link/app link được xác minh ownership và chống interception theo platform.
-- [ ] Logout/account removal xử lý token và local cached data theo policy.
-- [ ] Crash reporting/analytics không thu thập token, cookie hoặc authorization header.
+- [ ] Authorization Code + PKCE and registered redirect URIs are used.
+- [ ] Tokens are stored in platform secure storage (Keychain/Keystore) as appropriate.
+- [ ] Client secrets or private signing keys are not embedded in app binaries.
+- [ ] Deep links/app links have verified ownership and platform interception protections.
+- [ ] Logout/account removal clears tokens and local cached data per policy.
+- [ ] Crash reporting/analytics do not collect tokens, cookies, or authorization headers.
 
-## 5. API key và credential của partner
+## 5. API keys and partner credentials
 
-### 5.1. Thiết kế API key
+### 5.1. API key design
 
-- [ ] API key đại diện cho client/integration, không được nhầm với user authentication.
-- [ ] Mỗi consumer có key riêng; không dùng một key chung cho nhiều partner/service.
-- [ ] Key có public identifier/key ID riêng để tra cứu và revoke.
-- [ ] Secret value đủ entropy, được tạo bằng CSPRNG và chỉ hiển thị khi cấp mới nếu mô hình yêu cầu.
-- [ ] Key được scope theo API, action, tenant, environment và quota cần thiết.
-- [ ] Có expiry/rotation policy và owner rõ ràng.
-- [ ] Có trạng thái active/disabled/revoked và last-used metadata.
-- [ ] Có thể revoke một key mà không phải tắt toàn bộ integration không liên quan.
+- [ ] API keys represent clients/integrations and are not confused with user authentication.
+- [ ] Each consumer has its own key; a single key is not shared across multiple partners/services.
+- [ ] Keys have a separate non-secret public identifier/key ID for lookup and revocation.
+- [ ] Secret values have sufficient entropy, are generated via CSPRNG, and are displayed only at issuance if the model requires.
+- [ ] Keys are scoped to required APIs, actions, tenants, environments, and quotas.
+- [ ] Expiry/rotation policy and clear ownership are established.
+- [ ] Status tracking (`active`/`disabled`/`revoked`) and last-used metadata are maintained.
+- [ ] A single key can be revoked without disabling unrelated integrations.
 
-### 5.2. Lưu trữ và xác minh API key
+### 5.2. API key storage and verification
 
-- [ ] Không lưu raw API key trong database nếu chỉ cần xác minh.
-- [ ] Dùng hash/HMAC phù hợp với entropy và kiến trúc; bảo vệ pepper/HMAC key trong KMS/secret manager.
-- [ ] So sánh secret theo cách tránh timing leak khi phù hợp.
-- [ ] Lookup bằng key ID/prefix không bí mật, sau đó verify secret value.
-- [ ] Không log key, query string chứa key hoặc header nguyên bản.
-- [ ] Key chỉ được gửi qua TLS và không xuất hiện trong URL.
-- [ ] Key không được nhúng trong JavaScript bundle, mobile app hoặc public repository.
-- [ ] API key authentication được kết hợp với authorization theo scope/resource/tenant.
+- [ ] Raw API keys are not stored in the database if only verification is needed.
+- [ ] Hashing/HMAC appropriate to entropy and architecture is used; peppers/HMAC keys are protected in KMS/secret manager.
+- [ ] Secrets are compared in a timing-safe manner where appropriate.
+- [ ] Lookup uses the non-secret key ID/prefix, followed by verifying the secret value.
+- [ ] Keys, query strings containing keys, or raw headers are never logged.
+- [ ] Keys are transmitted only over TLS and never appear in URLs.
+- [ ] Keys are not embedded in JavaScript bundles, mobile apps, or public repositories.
+- [ ] API key authentication is paired with scope/resource/tenant authorization.
 
-### 5.3. Partner onboarding và offboarding
+### 5.3. Partner onboarding and offboarding
 
-- [ ] Partner được xác minh owner và use case trước khi cấp credential.
-- [ ] Contract nêu audience, scope, quota, rate limit, support contact và rotation procedure.
-- [ ] Credential sandbox và production tách biệt.
-- [ ] Có quy trình thu hồi khi partner chấm dứt hợp đồng hoặc credential compromise.
-- [ ] Có alert cho key dùng ngoài baseline, route hoặc region bất thường.
-- [ ] Offboarding revoke key, token, webhook secret, certificate và access grant liên quan.
+- [ ] Partner owner and use case are verified prior to issuing credentials.
+- [ ] Contract specifies audience, scopes, quotas, rate limits, support contacts, and rotation procedures.
+- [ ] Sandbox and production credentials are separated.
+- [ ] A revocation procedure exists for contract termination or credential compromise.
+- [ ] Alerts exist for keys used outside baseline, unusual routes, or unusual regions.
+- [ ] Offboarding revokes related keys, tokens, webhook secrets, certificates, and access grants.
 
-## 6. Service-to-service và workload identity
+## 6. Service-to-service and workload identity
 
 ### 6.1. Workload identity
 
-- [ ] Mỗi service/worker/scheduler có identity riêng hoặc nhóm identity có cùng trust boundary rõ.
-- [ ] Ưu tiên workload identity/federation hoặc certificate ngắn hạn thay static shared secret khi nền tảng hỗ trợ.
-- [ ] Nếu dùng client credentials, client authentication và secret rotation có owner/runbook.
-- [ ] Token service-to-service có audience của service nhận và scope hẹp.
-- [ ] mTLS xác minh peer nhưng service nhận vẫn kiểm tra action/object/tenant authorization.
-- [ ] Service account không có quyền admin toàn hệ thống chỉ vì chạy trong cluster.
-- [ ] Identity và permission của worker khác với user/actor khởi tạo job được lưu tách biệt.
+- [ ] Each service/worker/scheduler has its own identity or identity group with a clear trust boundary.
+- [ ] Workload identity/federation or short-lived certificates are preferred over static shared secrets when supported by the platform.
+- [ ] If client credentials are used, client authentication and secret rotation have owners/runbooks.
+- [ ] Service-to-service tokens have the target service's audience and narrow scopes.
+- [ ] mTLS authenticates the peer, while the receiving service still enforces action/object/tenant authorization.
+- [ ] Service accounts do not receive cluster-wide admin privileges simply by running in the cluster.
+- [ ] Worker identity/permissions are kept distinct from the stored initiating user/actor identity.
 
 ### 6.2. Credential propagation
 
-- [ ] Không forward inbound user token tới mọi downstream service theo mặc định.
-- [ ] Token exchange/delegation dùng audience và scope phù hợp cho từng downstream.
-- [ ] Không truyền Authorization header tới redirect host hoặc callback ngoài trust boundary.
-- [ ] Không copy token vào queue message, log, trace baggage hoặc job payload.
-- [ ] Downstream xác minh token/identity độc lập theo trust contract.
-- [ ] Network policy và service mesh policy là lớp bổ sung, không thay authentication/authorization.
+- [ ] Inbound user tokens are not forwarded to all downstream services by default.
+- [ ] Token exchange/delegation uses audience and scopes tailored to each downstream service.
+- [ ] `Authorization` headers are not forwarded to redirect hosts or callbacks outside the trust boundary.
+- [ ] Tokens are not copied into queue messages, logs, trace baggage, or job payloads.
+- [ ] Downstreams verify tokens/identities independently per the trust contract.
+- [ ] Network policies and service mesh policies act as defense in depth, not replacements for authentication/authorization.
 
-## 7. Secret management, KMS và HSM
+## 7. Secret management, KMS, and HSM
 
-### 7.1. Nguồn lưu trữ secret
+### 7.1. Secret storage sources
 
-- [ ] Secret production được lưu trong secret manager/KMS/HSM hoặc cơ chế quản lý được phê duyệt.
-- [ ] Secret không hardcode trong source, Dockerfile, image layer, Helm values public, Terraform state không bảo vệ hoặc config repository.
-- [ ] Secret không nằm trong `.env` được commit, sample config có giá trị thật hoặc shell history.
-- [ ] Secret không được bake vào container image hoặc build artifact.
-- [ ] Secret được mount/inject khi runtime theo identity của workload.
-- [ ] Access policy giới hạn theo service, environment, secret path và operation (read/sign/rotate).
-- [ ] Quyền đọc secret tách khỏi quyền quản trị policy và quyền xóa audit log khi khả thi.
-- [ ] Secret manager audit logging được bật và có retention phù hợp.
+- [ ] Production secrets are stored in a secret manager/KMS/HSM or approved management mechanism.
+- [ ] Secrets are not hardcoded in source code, Dockerfiles, image layers, public Helm values, unprotected Terraform state, or config repositories.
+- [ ] Secrets are not in committed `.env` files, sample configs with real values, or shell history.
+- [ ] Secrets are not baked into container images or build artifacts.
+- [ ] Secrets are mounted/injected at runtime based on workload identity.
+- [ ] Access policies restrict by service, environment, secret path, and operation (read/sign/rotate).
+- [ ] Secret read permissions are separated from policy administration and audit log deletion permissions where feasible.
+- [ ] Secret manager audit logging is enabled with appropriate retention.
 
-### 7.2. Least privilege và separation of duties
+### 7.2. Least privilege and separation of duties
 
-- [ ] Developer không mặc nhiên đọc được production signing key hoặc database credential.
-- [ ] CI build job không có quyền đọc secret production nếu chỉ cần build artifact.
-- [ ] Deployment identity chỉ đọc secret cần cho workload/environment tương ứng.
-- [ ] Application runtime chỉ được đọc secret; không được export private key nếu có thể dùng KMS sign/decrypt API.
-- [ ] Quyền tạo key, ký token, rotate key và thay trust policy được phân tách phù hợp.
-- [ ] Break-glass access có approval, thời hạn, audit và review sau sử dụng.
+- [ ] Developers cannot read production signing keys or database credentials by default.
+- [ ] CI build jobs cannot read production secrets if they only need to build artifacts.
+- [ ] Deployment identities can read only secrets needed for their corresponding workload/environment.
+- [ ] Application runtimes can only read secrets; private keys cannot be exported if KMS sign/decrypt APIs can be used.
+- [ ] Permissions to create keys, sign tokens, rotate keys, and modify trust policies are appropriately separated.
+- [ ] Break-glass access requires approval, time limits, auditing, and post-use review.
 
-### 7.3. KMS/HSM và key material
+### 7.3. KMS/HSM and key material
 
-- [ ] Signing/encryption key được tạo và lưu trong KMS/HSM khi rủi ro yêu cầu.
-- [ ] Private key không được export nếu use case cho phép ký qua KMS/HSM.
-- [ ] Key policy giới hạn principal, operation, region và environment.
-- [ ] Key alias/version/owner/purpose/algorithm được inventory.
-- [ ] Backup, disaster recovery và key deletion có quy trình được kiểm soát.
-- [ ] Key rotation không phá khả năng decrypt dữ liệu cũ nếu encryption key được dùng cho data-at-rest; có re-encryption plan riêng.
-- [ ] Key deletion có retention/grace period phù hợp và không thể bị một operator đơn lẻ xóa ngoài policy.
+- [ ] Signing/encryption keys are generated and stored in KMS/HSM when risk requires.
+- [ ] Private keys are non-exportable if the use case supports signing via KMS/HSM.
+- [ ] Key policies restrict principals, operations, regions, and environments.
+- [ ] Key aliases/versions/owners/purposes/algorithms are inventoried.
+- [ ] Backup, disaster recovery, and key deletion follow controlled procedures.
+- [ ] Key rotation does not break decryption of old data if encryption keys are used for data-at-rest; a separate re-encryption plan exists.
+- [ ] Key deletion includes an appropriate retention/grace period and cannot be performed by a single operator outside policy.
 
-### 7.4. Secret format và metadata
+### 7.4. Secret format and metadata
 
-- [ ] Secret có owner, purpose, consumer, environment, created_at, last_rotated_at và expiry/rotation target.
-- [ ] Secret version được quản lý; workload đọc version rõ ràng hoặc alias theo rollout plan.
-- [ ] Không đặt secret value trong tên resource, label, annotation, tag hoặc metric.
-- [ ] Không dùng một secret cho nhiều mục đích không liên quan.
-- [ ] Secret không được copy vào support bundle, crash dump hoặc debug endpoint.
+- [ ] Secrets track owner, purpose, consumers, environment, `created_at`, `last_rotated_at`, and expiry/rotation target.
+- [ ] Secret versions are managed; workloads read explicit versions or aliases per the rollout plan.
+- [ ] Secret values are never placed in resource names, labels, annotations, tags, or metrics.
+- [ ] A single secret is not reused across unrelated purposes.
+- [ ] Secrets are never copied into support bundles, crash dumps, or debug endpoints.
 
-## 8. Rotation, revocation và emergency response
+## 8. Rotation, revocation, and emergency response
 
-### 8.1. Rotation thông thường
+### 8.1. Routine rotation
 
-- [ ] Có lịch rotation theo loại credential và mức độ rủi ro.
-- [ ] Có inventory consumer trước khi rotate.
-- [ ] Quy trình tạo credential mới, cập nhật consumer, xác minh và revoke credential cũ được tài liệu hóa.
-- [ ] Nếu cần overlap, thời gian overlap có giới hạn, owner và deadline.
-- [ ] Consumer được kiểm tra bằng key ID/version mới; không in raw secret để xác minh.
-- [ ] Credential cũ bị revoke sau khi migration hoàn tất.
-- [ ] Có test multi-region, replica, scheduled job và disaster recovery consumer.
+- [ ] A rotation schedule exists based on credential type and risk level.
+- [ ] Consumers are inventoried prior to rotation.
+- [ ] Procedures to create new credentials, update consumers, verify, and revoke old credentials are documented.
+- [ ] If overlap is required, the overlap window has a bounded duration, owner, and deadline.
+- [ ] Consumers are verified using the new key ID/version; raw secrets are never printed to verify.
+- [ ] Old credentials are revoked once migration completes.
+- [ ] Multi-region, replica, scheduled job, and disaster recovery consumers are tested.
 
 ### 8.2. Revocation behavior
 
-- [ ] Có cách revoke access token/opaque token/session theo kiến trúc.
-- [ ] Refresh token family/reuse behavior được định nghĩa.
-- [ ] JWT revocation strategy được nêu rõ: short expiry, denylist, session version, introspection hoặc key invalidation.
-- [ ] API key có endpoint/console/automation để disable theo key ID.
-- [ ] Certificate revocation và trust bundle update có quy trình.
-- [ ] Webhook signing secret có key version/overlap policy.
-- [ ] JWKS, introspection, session và gateway cache TTL được biết và kiểm thử.
-- [ ] Long-lived connections và background jobs có policy khi credential bị revoke.
+- [ ] Mechanisms exist to revoke access tokens/opaque tokens/sessions per the architecture.
+- [ ] Refresh token family/reuse behavior is defined.
+- [ ] JWT revocation strategy is explicitly stated: short expiry, denylist, session version, introspection, or key invalidation.
+- [ ] API keys have an endpoint/console/automation to disable by key ID.
+- [ ] Certificate revocation and trust bundle update procedures exist.
+- [ ] Webhook signing secrets have key versioning/overlap policies.
+- [ ] JWKS, introspection, session, and gateway cache TTLs are known and tested.
+- [ ] Long-lived connections and background jobs have policies for credential revocation.
 
 ### 8.3. Emergency rotation drill
 
-- [ ] Có runbook cho lộ API key, client secret, refresh token, signing key và certificate.
-- [ ] Incident commander/credential owner/platform owner được xác định.
-- [ ] Có quyền revoke khẩn cấp nhưng vẫn audit.
-- [ ] Có cách xác minh credential cũ bị từ chối ở mọi verifier/region.
-- [ ] Có kế hoạch xử lý outage nếu signing key hoặc shared client credential phải invalidate ngay.
-- [ ] Có quy trình tìm usage, data access và persistence trong exposure window.
-- [ ] Có diễn tập định kỳ bằng sentinel/test credential, không dùng secret production thật.
+- [ ] Runbooks exist for leaked API keys, client secrets, refresh tokens, signing keys, and certificates.
+- [ ] Incident commander, credential owner, and platform owner are identified.
+- [ ] Emergency revocation permissions exist and remain audited.
+- [ ] A method exists to verify old credentials are rejected across all verifiers/regions.
+- [ ] An outage plan exists if signing keys or shared client credentials must be invalidated immediately.
+- [ ] A procedure exists to query usage, data access, and persistence during the exposure window.
+- [ ] Periodic drills use sentinel/test credentials, never real production secrets.
 
-## 9. CI/CD và build pipeline
+## 9. CI/CD and build pipelines
 
-### 9.1. Source và dependency checks
+### 9.1. Source and dependency checks
 
-- [ ] Secret scanning chạy trên commit/PR và repository history theo policy.
-- [ ] Pipeline fail hoặc tạo approval gate khi phát hiện secret có khả năng hoạt động.
-- [ ] Không echo environment, credential file hoặc toàn bộ runtime config trong build log.
-- [ ] Shell tracing/debug mode bị tắt cho command có secret.
-- [ ] Test fixture dùng dummy credential; không dùng production token để chạy integration test.
-- [ ] Secret scan có test sentinel để xác minh scanner và masking hoạt động.
+- [ ] Secret scanning runs on commits/PRs and repository history per policy.
+- [ ] Pipelines fail or trigger an approval gate when potentially active secrets are detected.
+- [ ] Environment variables, credential files, or full runtime configs are not echoed in build logs.
+- [ ] Shell tracing/debug mode is disabled for commands handling secrets.
+- [ ] Test fixtures use dummy credentials; production tokens are never used to run integration tests.
+- [ ] Secret scanning includes sentinel tests to confirm scanners and masking work.
 
-### 9.2. Build artifact
+### 9.2. Build artifacts
 
-- [ ] Container image, source map, frontend bundle, package và debug symbol không chứa secret.
-- [ ] Build artifact không chứa `.env`, private key, service account JSON hoặc token cache.
-- [ ] Image layer history không còn secret bị xóa ở layer sau.
-- [ ] Artifact registry access được giới hạn và audit.
-- [ ] Build output và SBOM/provenance không chứa credential hoặc secret-bearing environment values.
+- [ ] Container images, source maps, frontend bundles, packages, and debug symbols contain no secrets.
+- [ ] Build artifacts contain no `.env` files, private keys, service account JSONs, or token caches.
+- [ ] Image layer history contains no secrets removed in subsequent layers.
+- [ ] Artifact registry access is restricted and audited.
+- [ ] Build outputs and SBOM/provenance contain no credentials or secret-bearing environment values.
 
 ### 9.3. Deployment identity
 
-- [ ] CI deploy dùng identity riêng và scope tối thiểu.
-- [ ] Ưu tiên OIDC/workload federation từ CI sang cloud thay static cloud access key dài hạn khi khả thi.
-- [ ] Token federation có issuer, subject/repository/branch/environment condition và audience giới hạn.
-- [ ] Pull request từ fork/untrusted branch không được đọc production secrets.
-- [ ] Production deploy có approval/branch protection phù hợp.
-- [ ] Rollback pipeline không cần tái sử dụng credential đã bị revoke hoặc secret cũ.
+- [ ] CI deployments use a dedicated identity with minimal scope.
+- [ ] OIDC/workload federation from CI to cloud is preferred over long-lived static cloud access keys where feasible.
+- [ ] Federated tokens restrict issuer, subject/repository/branch/environment conditions, and audience.
+- [ ] Pull requests from forks/untrusted branches cannot read production secrets.
+- [ ] Production deployments enforce appropriate approvals/branch protections.
+- [ ] Rollback pipelines do not require reusing revoked credentials or old secrets.
 
-## 10. Deployment configuration và startup behavior
+## 10. Deployment configuration and startup behavior
 
-### 10.1. Cấu hình resource server
+### 10.1. Resource server configuration
 
-- [ ] Issuer URI, audience, JWKS/introspection endpoint lấy từ config được quản lý, không từ request.
-- [ ] Allowed algorithms, clock skew và token profile được cấu hình tường minh.
-- [ ] TLS verification bật cho issuer, JWKS, introspection và secret manager.
-- [ ] Không có `permitAll` hoặc fallback authentication cho route production ngoài policy.
-- [ ] Startup/readiness fail nếu trust configuration bắt buộc bị thiếu hoặc sai.
-- [ ] Không in token, secret hoặc private config khi startup validation fail.
-- [ ] Key/JWKS refresh có timeout, retry/backoff và cache limit.
+- [ ] Issuer URI, audience, and JWKS/introspection endpoints come from managed config, never from requests.
+- [ ] Allowed algorithms, clock skew, and token profiles are explicitly configured.
+- [ ] TLS verification is enabled for issuer, JWKS, introspection, and secret manager connections.
+- [ ] No unintended `permitAll` or fallback authentication exists on production routes outside policy.
+- [ ] Startup/readiness fails if mandatory trust configuration is missing or invalid.
+- [ ] Tokens, secrets, or private configs are not printed when startup validation fails.
+- [ ] Key/JWKS refresh enforces timeouts, retry/backoff, and cache limits.
 
-### 10.2. Secret injection và rotation runtime
+### 10.2. Runtime secret injection and rotation
 
-- [ ] Workload nhận đúng secret version cho environment.
-- [ ] File mount/volume có permission tối thiểu; không world-readable.
-- [ ] Secret không được expose qua environment dump, actuator/config endpoint hoặc diagnostics.
-- [ ] Nếu secret rotation cần restart/reload, cơ chế và thời gian propagation được biết.
-- [ ] Application không giữ secret cũ vô thời hạn sau rotation.
-- [ ] Secret manager outage behavior được quyết định: startup fail, use cached version có TTL hay degrade theo risk.
-- [ ] Không ghi secret value trong health/readiness output.
+- [ ] Workloads receive the correct secret version for the environment.
+- [ ] File mounts/volumes have minimal permissions; never world-readable.
+- [ ] Secrets are not exposed via environment dumps, actuator/config endpoints, or diagnostics.
+- [ ] If secret rotation requires restart/reload, the mechanism and propagation time are known.
+- [ ] Applications do not retain old secrets indefinitely after rotation.
+- [ ] Secret manager outage behavior is decided: fail startup, use TTL-bounded cached version, or degrade per risk.
+- [ ] Secret values are never written in health/readiness output.
 
-### 10.3. Không có insecure fallback
+### 10.3. No insecure fallback
 
-- [ ] Không dùng development signing key hoặc default API key khi JWKS/secret manager không truy cập được.
-- [ ] Không tắt signature validation để khôi phục availability.
-- [ ] Không chấp nhận `alg=none`, token thiếu audience hoặc issuer unknown trong fallback mode.
-- [ ] Không chuyển từ mTLS sang plaintext hoặc anonymous service call khi certificate lỗi.
-- [ ] Fallback chỉ áp dụng cho endpoint/use case được phê duyệt, có giới hạn và alert.
+- [ ] Development signing keys or default API keys are never used when JWKS/secret manager is unreachable.
+- [ ] Signature validation is never disabled to restore availability.
+- [ ] `alg=none`, tokens missing audience, or unknown issuers are never accepted in fallback mode.
+- [ ] mTLS never falls back to plaintext or anonymous service calls when certificate errors occur.
+- [ ] Fallbacks apply only to approved endpoints/use cases, with strict bounds and alerts.
 
 ## 11. Pre-deployment verification
 
-### 11.1. Test authentication negative cases
+### 11.1. Authentication negative test cases
 
-- [ ] Không có credential: `401` hoặc response theo contract.
-- [ ] Credential malformed/empty: từ chối an toàn.
-- [ ] Token hết hạn hoặc chưa có hiệu lực: từ chối.
-- [ ] JWT signature sai hoặc key unknown: từ chối.
-- [ ] Issuer/audience sai: từ chối.
-- [ ] Token loại sai (ID token thay access token): từ chối.
-- [ ] Scope thiếu: từ chối theo contract.
-- [ ] API key revoked/expired: từ chối.
-- [ ] Refresh token reuse: kích hoạt policy phát hiện/revoke family.
-- [ ] Certificate expired/revoked/wrong SAN: handshake hoặc auth bị từ chối.
+- [ ] Missing credentials: `401` or contract-defined response.
+- [ ] Malformed/empty credentials: safely rejected.
+- [ ] Expired or not-yet-valid (`nbf`) tokens: rejected.
+- [ ] Invalid JWT signature or unknown key: rejected.
+- [ ] Wrong issuer/audience: rejected.
+- [ ] Wrong token type (ID token instead of access token): rejected.
+- [ ] Missing scope: rejected per contract.
+- [ ] Revoked/expired API key: rejected.
+- [ ] Refresh token reuse: triggers detection/family revocation policy.
+- [ ] Expired/revoked/wrong-SAN certificates: handshake or auth rejected.
 
-### 11.2. Test authorization và identity boundary
+### 11.2. Authorization and identity boundary tests
 
-- [ ] User đúng tenant truy cập resource của mình thành công.
-- [ ] User khác tenant không đọc/sửa object ngoài scope.
-- [ ] Service identity đúng nhưng thiếu action scope bị từ chối.
-- [ ] Service có scope nhưng resource/tenant không hợp lệ vẫn bị từ chối.
-- [ ] Header giả `X-User-Id`, `X-Tenant-Id`, `X-Internal-Caller` không thay principal.
-- [ ] Token cấp cho API A không dùng được tại API B.
-- [ ] Internal route không bypass auth khi gọi direct origin.
-- [ ] Admin action có permission riêng, audit và approval nếu cần.
+- [ ] User in the correct tenant accesses their own resources successfully.
+- [ ] User in a different tenant cannot read/modify out-of-scope objects.
+- [ ] Valid service identity missing action scope is rejected.
+- [ ] Service with scope but invalid resource/tenant is still rejected.
+- [ ] Spoofed `X-User-Id`, `X-Tenant-Id`, `X-Internal-Caller` headers do not change the principal.
+- [ ] Tokens issued for API A cannot be used at API B.
+- [ ] Internal routes do not bypass auth when called via direct origin.
+- [ ] Admin actions require dedicated permissions, audit logging, and approval where needed.
 
-### 11.3. Test rotation/revocation
+### 11.3. Rotation/revocation tests
 
-- [ ] Key mới được chấp nhận sau rollout.
-- [ ] Key cũ bị từ chối sau thời điểm revoke.
-- [ ] JWKS/cache ở mọi region cập nhật đúng.
-- [ ] Token ký bằng signing key cũ bị xử lý theo emergency policy.
-- [ ] Refresh token cũ không cấp access token mới sau revoke.
-- [ ] Consumer/worker/scheduler không còn dùng credential cũ.
-- [ ] Rotation không làm credential environment khác bị thay đổi.
+- [ ] New keys are accepted after rollout.
+- [ ] Old keys are rejected after the revocation point.
+- [ ] JWKS/caches across all regions update properly.
+- [ ] Tokens signed with old signing keys are handled per emergency policy.
+- [ ] Old refresh tokens cannot mint new access tokens after revocation.
+- [ ] Consumers/workers/schedulers no longer use old credentials.
+- [ ] Rotation does not alter credentials in other environments.
 
-### 11.4. Test secret exposure
+### 11.4. Secret exposure tests
 
-- [ ] Secret sentinel không xuất hiện trong application/gateway/CI logs.
-- [ ] Secret không xuất hiện trong container image, source map hoặc artifact.
-- [ ] Actuator/debug/health endpoint không trả secret/config nhạy cảm.
-- [ ] Exception, trace attribute, baggage và analytics không chứa token/cookie.
-- [ ] Support bundle/crash report không chứa credential ngoài policy.
+- [ ] Secret sentinels do not appear in application/gateway/CI logs.
+- [ ] Secrets do not appear in container images, source maps, or artifacts.
+- [ ] Actuator/debug/health endpoints do not return secrets/sensitive config.
+- [ ] Exceptions, trace attributes, baggage, and analytics contain no tokens/cookies.
+- [ ] Support bundles/crash reports contain no out-of-policy credentials.
 
-## 12. Rollout, canary và rollback
+## 12. Rollout, canary, and rollback
 
-### 12.1. Rollout theo đợt
+### 12.1. Phased rollout
 
-- [ ] Deploy trust configuration/key set mới trước khi chuyển issuer/consumer theo đúng protocol.
-- [ ] Canary xác minh token mới, route nhạy cảm và downstream service.
-- [ ] Theo dõi `401/403`, token validation error, JWKS refresh, secret fetch failure và latency.
-- [ ] Xác minh cả region/replica/worker và scheduled job.
-- [ ] Có owner và thời gian theo dõi sau rollout.
-- [ ] Revoke credential cũ đúng thời điểm, không để overlap không giới hạn.
+- [ ] Deploy new trust configurations/key sets before switching issuers/consumers per protocol order.
+- [ ] Canary verifies new tokens, sensitive routes, and downstream services.
+- [ ] Monitor `401/403`, token validation errors, JWKS refresh, secret fetch failures, and latency.
+- [ ] Verify all regions/replicas/workers and scheduled jobs.
+- [ ] Assign an owner and post-rollout observation window.
+- [ ] Revoke old credentials on schedule without leaving indefinite overlaps.
 
-### 12.2. Rollback an toàn
+### 12.2. Safe rollback
 
-- [ ] Rollback application không làm khôi phục secret đã compromise.
-- [ ] Rollback config không đưa signing key cũ trở lại trust set nếu key đã bị lộ.
-- [ ] Có kế hoạch tương thích token/key version giữa các release.
-- [ ] Nếu cần tạm chấp nhận key cũ trong migration bình thường, có deadline và approval; emergency compromise phải dùng policy khác.
-- [ ] Không rollback bằng cách tắt authentication, signature validation hoặc authorization.
-- [ ] Nếu không thể khôi phục an toàn, disable route/feature có rủi ro và thông báo owner.
+- [ ] Application rollback does not restore compromised secrets.
+- [ ] Config rollback does not reintroduce compromised signing keys into the trust set.
+- [ ] A token/key version compatibility plan exists across releases.
+- [ ] If old keys must be temporarily accepted during normal migration, an expiry and approval exist; emergency compromises must follow a separate policy.
+- [ ] Never roll back by disabling authentication, signature validation, or authorization.
+- [ ] If safe recovery is impossible, disable high-risk routes/features and notify owners.
 
-## 13. Runtime monitoring và alert
+## 13. Runtime monitoring and alerting
 
-- [ ] Theo dõi authentication success/failure theo route, client và credential ID.
-- [ ] Theo dõi token issuer/audience/scope mismatch.
-- [ ] Alert khi revoked key/token vẫn được thử hoặc còn request thành công sau revoke.
-- [ ] Theo dõi refresh token reuse, client secret failure và certificate revocation event.
-- [ ] Theo dõi secret manager/KMS read, sign, decrypt, policy change và unusual principal.
-- [ ] Alert khi tạo API key/client secret/service account ngoài workflow.
-- [ ] Theo dõi key rotation age, expiry sắp tới và certificate expiration.
-- [ ] Theo dõi auth failure spike, brute force, credential stuffing và unusual geography/network.
-- [ ] Theo dõi service-to-service call từ workload không nằm trong allowlist.
-- [ ] Log event có request ID/trace ID và credential ID; tuyệt đối không log raw secret.
-- [ ] Metrics không dùng token, user ID hoặc raw key làm label có cardinality vô hạn.
-- [ ] Có runbook gắn với alert và owner chịu trách nhiệm.
+- [ ] Track authentication successes/failures by route, client, and credential ID.
+- [ ] Track token issuer/audience/scope mismatches.
+- [ ] Alert when revoked keys/tokens are attempted or requests succeed after revocation.
+- [ ] Track refresh token reuse, client secret failures, and certificate revocation events.
+- [ ] Track secret manager/KMS reads, signs, decrypts, policy changes, and unusual principals.
+- [ ] Alert when API keys/client secrets/service accounts are created outside standard workflows.
+- [ ] Track key rotation age, upcoming expirations, and certificate expirations.
+- [ ] Track auth failure spikes, brute force, credential stuffing, and unusual geographies/networks.
+- [ ] Track service-to-service calls from workloads outside the allowlist.
+- [ ] Log events include request ID/trace ID and credential ID; never log raw secrets.
+- [ ] Metrics never use tokens, user IDs, or raw keys as unbounded-cardinality labels.
+- [ ] Runbooks and accountable owners are linked to alerts.
 
-## 14. Release evidence và ownership
+## 14. Release evidence and ownership
 
-Mỗi release nên lưu evidence tối thiểu:
+Each release should retain at minimum:
 
-| Evidence | Nội dung cần có |
+| Evidence | Required contents |
 |---|---|
-| Identity design | Principal/client/workload, issuer, audience, flow và trust boundary |
+| Identity design | Principals/clients/workloads, issuer, audience, flows, and trust boundaries |
 | Token validation tests | Positive/negative cases, algorithm/issuer/audience/scope/expiry |
-| Authorization tests | User/service, tenant/object/property và expected decision |
-| Secret inventory | Credential ID/alias, owner, consumer, environment, expiry/rotation target; không có value |
-| Rotation evidence | Key version cũ/mới, rollout time, revoke verification và cache propagation |
-| CI/CD scan | Secret scan result, artifact inspection và pipeline identity |
-| Deployment config | Revision/fingerprint và config validation result; không đính kèm secret |
-| Runtime smoke test | Authentication, authorization và downstream call sau deploy |
-| Monitoring | Dashboard/alert owner, test alert và runbook link |
-| Approval | Service owner/security/platform sign-off và risk exception nếu có |
+| Authorization tests | User/service, tenant/object/property, and expected decisions |
+| Secret inventory | Credential ID/alias, owner, consumers, environment, expiry/rotation target; no values |
+| Rotation evidence | Old/new key versions, rollout time, revocation verification, and cache propagation |
+| CI/CD scan | Secret scan results, artifact inspection, and pipeline identity |
+| Deployment config | Revision/fingerprint and config validation results; no secrets attached |
+| Runtime smoke test | Post-deploy authentication, authorization, and downstream calls |
+| Monitoring | Dashboard/alert owners, test alerts, and runbook links |
+| Approval | Service owner/security/platform sign-off and any risk exceptions |
 
-Đặt owner cụ thể cho mỗi follow-up, deadline và cách xác minh. Không lưu raw token/API key trong release evidence. Dùng key ID, secret version, certificate serial hoặc fingerprint an toàn.
+Assign specific owners, deadlines, and verification criteria for every follow-up. Never store raw tokens/API keys in release evidence. Use key IDs, secret versions, certificate serials, or safe fingerprints.
 
-## 15. Checklist nhanh trước khi bật production traffic
+## 15. Quick checklist before enabling production traffic
 
-- [ ] Trust boundary, caller inventory và identity owner đã rõ.
-- [ ] OAuth/OIDC flow đúng loại client; redirect URI, state, nonce và PKCE đã test.
-- [ ] Resource server xác minh chữ ký, issuer, audience, expiry, token type và scope.
-- [ ] API không chấp nhận ID token thay access token.
-- [ ] Access/refresh token lifetime, rotation và revocation có policy.
-- [ ] API key riêng theo consumer, scope hẹp, có key ID và revoke path.
-- [ ] Workload identity/service account riêng, không dùng shared admin secret.
-- [ ] Secret nằm trong secret manager/KMS/HSM, không nằm trong source/image/log/artifact.
-- [ ] CI/CD identity least privilege; untrusted PR không đọc production secret.
-- [ ] JWKS/introspection/cache/secret refresh behavior đã test.
-- [ ] Key rotation và emergency revoke đã có owner/runbook.
-- [ ] Negative authn/authz tests pass; cross-tenant và direct-origin đã được kiểm tra.
-- [ ] Secret sentinel không xuất hiện trong log/trace/CI artifact.
-- [ ] Canary rollout, monitoring và rollback plan đã sẵn sàng.
-- [ ] Credential cũ/temporary credential được revoke sau migration.
-- [ ] Release evidence và risk exception được lưu ở nơi có access control.
+- [ ] Trust boundaries, caller inventory, and identity owners are clear.
+- [ ] OAuth/OIDC flows match client types; redirect URIs, `state`, `nonce`, and PKCE are tested.
+- [ ] Resource servers verify signature, issuer, audience, expiry, token type, and scopes.
+- [ ] APIs reject ID tokens used as access tokens.
+- [ ] Access/refresh token lifetimes, rotation, and revocation have policies.
+- [ ] API keys are per-consumer, narrowly scoped, with key IDs and revocation paths.
+- [ ] Workload identities/service accounts are dedicated without shared admin secrets.
+- [ ] Secrets reside in secret manager/KMS/HSM, never in source/images/logs/artifacts.
+- [ ] CI/CD identities follow least privilege; untrusted PRs cannot read production secrets.
+- [ ] JWKS/introspection/cache/secret refresh behavior is tested.
+- [ ] Key rotation and emergency revocation have owners/runbooks.
+- [ ] Negative authn/authz tests pass; cross-tenant and direct-origin access are tested.
+- [ ] Secret sentinels do not appear in logs/traces/CI artifacts.
+- [ ] Canary rollout, monitoring, and rollback plans are ready.
+- [ ] Old/temporary credentials are revoked after migration.
+- [ ] Release evidence and risk exceptions are stored in an access-controlled location.
 
-## 16. Quyết định release
+## 16. Release decision
 
-Trước khi mở traffic production, người chịu trách nhiệm cần xác nhận:
+Before opening production traffic, the accountable person must confirm:
 
-| Câu hỏi | Điều kiện để chấp thuận |
+| Question | Approval condition |
 |---|---|
-| Ai có thể gọi API? | Principal và client identity được xác minh; không có shared credential ngoài thiết kế |
-| Token có dành cho API này? | Issuer, audience, signature, time và token profile được kiểm tra |
-| Caller được làm gì? | Scope/function/object/tenant authorization có test |
-| Secret được bảo vệ ra sao? | Secret store, least privilege, no source/image/log exposure |
-| Có thể rotate/revoke không? | Owner, runbook, cache propagation và verification đã rõ |
-| Nếu credential lộ thì sao? | Incident path, evidence, blast-radius query và recovery đã sẵn sàng |
-| Release có quan sát được không? | Logs/metrics/alerts có credential ID và request correlation nhưng không chứa secret |
+| Who can call the API? | Principal and client identities verified; no unapproved shared credentials |
+| Is the token meant for this API? | Issuer, audience, signature, time, and token profile verified |
+| What can the caller do? | Scope/function/object/tenant authorization tested |
+| How are secrets protected? | Secret store, least privilege, no source/image/log exposure |
+| Can they be rotated/revoked? | Owners, runbooks, cache propagation, and verification established |
+| What if a credential leaks? | Incident path, evidence, blast-radius queries, and recovery ready |
+| Is the release observable? | Logs/metrics/alerts include credential IDs and request correlation without secrets |
 
-Nếu câu trả lời chưa rõ, đánh dấu BLOCKED hoặc ghi risk exception có người phê duyệt, phạm vi, biện pháp bù trừ và hạn chót. Không coi việc deploy thành công là bằng chứng authentication và secret management an toàn.
+If any answer is unclear, mark it BLOCKED or record a risk exception with an approver, scope, compensating controls, and deadline. Do not treat a successful deployment as proof of secure authentication and secret management.
 
-## Kết luận
+## Conclusion
 
-Authentication, token, key và secret phải được kiểm tra xuyên suốt vòng đời triển khai: thiết kế flow, xác minh token, cấp scope, lưu secret, build artifact, inject runtime, rotate/revoke và giám sát sau deploy. Một release chỉ sẵn sàng khi credential có owner và scope rõ, verifier kiểm tra đúng issuer/audience/signature, secret không bị phát tán, credential cũ có thể bị vô hiệu hóa và các đường gọi thực tế đã được kiểm thử. Checklist này cần được lưu cùng release evidence để lần triển khai tiếp theo có thể xác minh lại thay vì dựa vào giả định.
+Authentication, tokens, keys, and secrets must be verified across the entire deployment lifecycle: flow design, token validation, scope issuance, secret storage, artifact building, runtime injection, rotation/revocation, and post-deploy monitoring. A release is ready only when credentials have clear owners and scopes, verifiers validate issuer/audience/signature properly, secrets are never leaked, old credentials can be invalidated, and actual call paths have been tested. Retain this checklist alongside release evidence so subsequent deployments can re-verify controls rather than relying on assumptions.

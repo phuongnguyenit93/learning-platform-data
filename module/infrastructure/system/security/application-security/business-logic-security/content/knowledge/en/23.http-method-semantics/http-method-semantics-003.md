@@ -1,22 +1,22 @@
-# Method override risks: rủi ro khi ghi đè phương thức HTTP
+# Method override risks: risks when overriding HTTP methods
 
-Trong chương **HTTP Method Semantics**, method override là cơ chế ứng dụng diễn giải một request được gửi bằng một phương thức thành một phương thức khác. Ví dụ một form gửi `POST` kèm `_method=DELETE`, sau đó middleware định tuyến nó như `DELETE`.
+In the **HTTP Method Semantics** chapter, method override is a mechanism where an application interprets a request sent with one method as another method. For example, a form sends `POST` with `_method=DELETE`, and middleware then routes it as `DELETE`.
 
-Trong module bảo vệ logic nghiệp vụ, rủi ro xuất hiện khi các lớp không thống nhất request đang yêu cầu hành động nào. Gateway có thể cho phép theo `POST`, lớp chống CSRF dùng một cách hiểu khác, còn handler cuối thực hiện thao tác xóa hoặc thay đổi dữ liệu với phương thức đã ghi đè.
+In the business logic security module, risk arises when layers disagree on what action the request is asking for. The gateway may allow it under `POST`, the anti-CSRF layer may use a different interpretation, while the final handler performs a delete or data-modifying operation under the overridden method.
 
-Các tên như `_method` hoặc `X-HTTP-Method-Override` là những quy ước có thể được thư viện hoặc ứng dụng hỗ trợ; không mặc định mọi framework đều xử lý chúng giống nhau. Bài học mô tả nguyên tắc và một hợp đồng minh họa, không khẳng định cấu hình mặc định của một sản phẩm cụ thể.
+Names such as `_method` or `X-HTTP-Method-Override` are conventions that libraries or applications may support; do not assume every framework handles them identically. This lesson describes principles and an illustrative contract, not the default configuration of any specific product.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt phương thức trên request nhận vào với phương thức có hiệu lực khi định tuyến.
-- Nhận diện điểm bất đồng giữa gateway, middleware, phân quyền, CSRF và handler.
-- Giới hạn nguồn, phương thức và route được phép override.
-- Thiết kế chuẩn hóa nhất quán mà vẫn giữ kiểm tra quyền theo hành động nghiệp vụ.
-- Kiểm thử request mâu thuẫn, tham số trùng và tác dụng phụ trước khi kết luận an toàn.
+- Distinguish the method on the incoming request from the effective method used during routing.
+- Identify points of disagreement among gateway, middleware, authorization, CSRF, and handler.
+- Restrict allowed override sources, methods, and routes.
+- Design consistent normalization while preserving permission checks per business action.
+- Test conflicting requests, duplicate parameters, and side effects before concluding safety.
 
-## 1. Vì sao ứng dụng có method override?
+## 1. Why do applications have method override?
 
-Một số client hoặc giao diện form cần gửi ý định cập nhật hay xóa qua một đường `POST`. Ứng dụng có thể thêm lớp tương thích:
+Some clients or form interfaces need to send an update or delete intent over a `POST` path. An application may add a compatibility layer:
 
 ```http
 POST /purchase-requests/pr-123
@@ -25,126 +25,126 @@ Content-Type: application/x-www-form-urlencoded
 _method=DELETE&expectedVersion=7&csrfToken=example-token
 ```
 
-Middleware đọc `_method`, xác định phương thức có hiệu lực là `DELETE`, rồi chuyển tới handler tương ứng.
+Middleware reads `_method`, determines the effective method is `DELETE`, and routes to the corresponding handler.
 
-Cần phân biệt:
+Distinguish:
 
 ```text
 wire method      = POST
 override source  = form parameter
 effective method = DELETE
-business action  = xóa bản nháp đề nghị mua hàng
+business action  = delete purchase request draft
 ```
 
-Phương thức trên đường truyền không tự thay đổi. Một hoặc nhiều thành phần đang chọn diễn giải request theo cơ chế của ứng dụng.
+The method on the wire does not change on its own. One or more components are choosing to interpret the request according to the application's mechanism.
 
-Cơ chế này có thể phục vụ nhu cầu tương thích hợp lệ. Nó vẫn phải giữ đúng quyền, trạng thái, tenant, đối tượng và các invariant của hành động cuối cùng.
+This mechanism can serve valid compatibility needs. It must still preserve permissions, state, tenant, object, and invariants of the final action.
 
-## 2. Một đường vượt kiểm tra hình thành như thế nào?
+## 2. How does a check-bypass path form?
 
-Giả sử một API cũ có các quy tắc:
+Suppose a legacy API has these rules:
 
-| Phương thức và route | Ý nghĩa trong ví dụ | Quyền cần thiết |
+| Method and route | Meaning in example | Required permission |
 | --- | --- | --- |
-| `GET /purchase-requests/{id}` | Đọc đề nghị | Quyền đọc đúng đối tượng |
-| `POST /purchase-requests/{id}` | Cập nhật ghi chú nháp qua đường tương thích cũ | Quyền sửa ghi chú |
-| `DELETE /purchase-requests/{id}` | Xóa bản nháp theo điều kiện nghiệp vụ | Quyền xóa và trạng thái cho phép |
+| `GET /purchase-requests/{id}` | Read request | Read permission on the exact object |
+| `POST /purchase-requests/{id}` | Update draft notes via legacy compatibility path | Edit notes permission |
+| `DELETE /purchase-requests/{id}` | Delete draft per business conditions | Delete permission and permitted state |
 
-Một chuỗi xử lý sai:
+A flawed processing chain:
 
 ```text
-gateway thấy POST → cho qua theo quyền sửa ghi chú
-middleware phía sau đọc _method=DELETE
-router chọn handler DELETE
-handler tin gateway đã kiểm tra đầy đủ → xóa bản nháp
+gateway sees POST → allows based on edit-notes permission
+downstream middleware reads _method=DELETE
+router selects DELETE handler
+handler trusts gateway checked everything → deletes draft
 ```
 
-Caller chỉ được sửa ghi chú đã đi vào thao tác cần quyền khác. Lỗ hổng hình thành từ việc các lớp sử dụng hai cách hiểu khác nhau, kết hợp với việc handler không thực thi quyền của hành động thật.
+A caller permitted only to edit notes entered an operation requiring a different permission. The vulnerability stems from layers using two different interpretations, combined with the handler not enforcing permissions for the real action.
 
-Ngay cả khi handler chặn được, bất đồng vẫn có thể làm sai quota, audit, chính sách cache hoặc báo cáo hành động. Do đó cần sửa cả hợp đồng phương thức lẫn kiểm tra nghiệp vụ tại điểm thực thi.
+Even if the handler blocks it, disagreement can still corrupt quotas, audits, caching policies, or action reporting. Therefore, both the method contract and business checks at the execution point must be fixed.
 
-## 3. Các nguồn override và điểm mơ hồ
+## 3. Override sources and points of ambiguity
 
-Ứng dụng có thể có một hoặc nhiều quy ước:
+An application may have one or more conventions:
 
-| Nguồn có thể được hỗ trợ | Ví dụ | Điều cần xác định |
+| Potentially supported source | Example | What must be defined |
 | --- | --- | --- |
-| Header | `X-HTTP-Method-Override: DELETE` | Ai được gửi, header nào được chấp nhận và các proxy có giữ nó không |
-| Form field | `_method=DELETE` | Chỉ content type nào được đọc và giá trị xuất hiện bao nhiêu lần |
-| Query parameter | `?_method=DELETE` | Có được phép không, đặc biệt với phương thức chỉ đọc |
-| Header hoặc tên khác do hệ thống tự quy định | Một alias nội bộ | Thành phần nào có thể diễn giải nó |
-| Metadata do gateway tạo | Phương thức đã chuẩn hóa | Cách xác thực nguồn và loại bỏ giá trị caller tự gửi |
+| Header | `X-HTTP-Method-Override: DELETE` | Who may send it, which headers are accepted, and whether proxies preserve it |
+| Form field | `_method=DELETE` | Which content types are parsed and how many values may appear |
+| Query parameter | `?_method=DELETE` | Whether it is allowed, especially with read-only methods |
+| Custom header or system-defined name | An internal alias | Which components can interpret it |
+| Gateway-generated metadata | Normalized method | How to authenticate the source and strip caller-supplied values |
 
-Không hỗ trợ một quy ước ở controller không có nghĩa thư viện hoặc proxy khác không đọc nó. Cần biết toàn bộ các thành phần có thể thay đổi cách định tuyến hoặc phân quyền.
+Not supporting a convention in the controller does not mean another library or proxy won't read it. All components capable of altering routing or authorization must be known.
 
-Một request có cả header chỉ `DELETE` và form chỉ `PATCH` không nên được các lớp tự chọn theo những thứ tự khác nhau. Quy tắc xử lý phải rõ và nhất quán; hợp đồng minh họa trong bài từ chối các nguồn mâu thuẫn hoặc không được hỗ trợ.
+A request carrying both a header specifying `DELETE` and a form field specifying `PATCH` should not be picked arbitrarily by layers in different orders. Processing rules must be clear and consistent; the illustrative contract in this lesson rejects conflicting or unsupported sources.
 
-Đừng hiểu một header tự đặt tên giống dữ liệu nội bộ là đáng tin. Nếu gateway phát một header phương thức có hiệu lực, nó phải loại bỏ hoặc ghi đè dữ liệu cùng tên do caller bên ngoài gửi, và backend cần có ranh giới tin cậy phù hợp với nguồn đó.
+Do not treat a self-named header resembling internal metadata as trustworthy. If the gateway emits an effective-method header, it must strip or overwrite same-named data sent by external callers, and the backend needs an appropriate trust boundary for that source.
 
-## 4. Phương thức chỉ đọc không được trở thành đường tạo hiệu ứng
+## 4. Read-only methods must not become effect-producing paths
 
-Cho phép request `GET` hoặc `HEAD` biến thành `DELETE` có thể làm một đường tưởng chỉ đọc tạo thay đổi dữ liệu.
+Allowing a `GET` or `HEAD` request to turn into `DELETE` can cause an ostensibly read-only path to mutate data.
 
-Ví dụ không nên được chấp nhận trong hợp đồng của bài:
+An example that should not be accepted under this lesson's contract:
 
 ```http
 GET /purchase-requests/pr-123?_method=DELETE
 ```
 
-Những thành phần như trình duyệt, công cụ xem trước hoặc crawler có thể xử lý đường GET theo ngữ nghĩa đọc. Nếu backend diễn giải lại thành hành động ghi, kỳ vọng an toàn của cả chuỗi bị phá vỡ.
+Components such as browsers, preview tools, or crawlers may treat GET paths under read semantics. If the backend reinterprets it as a write action, the safety expectation of the entire chain is broken.
 
-Tương tự, không cho một override thành `GET` được dùng để né bảo vệ của request có thể tạo hiệu ứng. Hợp đồng phải chỉ ra chính xác phương thức nguồn và tập đích được phép, không phải “nếu có một chuỗi method thì dùng chuỗi đó”.
+Similarly, do not allow an override into `GET` to bypass protections on a request capable of causing effects. The contract must specify exact allowed source methods and target sets, not "if there is a method string, use it."
 
-Nếu framework dùng chung một phần định tuyến giữa GET và HEAD, handler liên quan vẫn phải giữ tính chất không tạo thay đổi nghiệp vụ được yêu cầu bởi luồng đọc. Không đặt hành động duyệt, xóa hoặc nhận thanh toán vào một handler đọc chỉ vì nó tiện để mở bằng liên kết.
+If a framework shares routing parts between GET and HEAD, the associated handler must still maintain the property of not causing business mutations requested by a read flow. Do not place approve, delete, or receive-payment actions inside a read handler simply because it is convenient to open via a link.
 
-Header `Access-Control-Request-Method` của CORS preflight có mục đích riêng; nó không phải chỉ thị để thực hiện hành động nghiệp vụ trong request OPTIONS.
+CORS preflight's `Access-Control-Request-Method` header has its own purpose; it is not a directive to execute a business action within an OPTIONS request.
 
-## 5. Chuẩn hóa một lần trước các quyết định phụ thuộc phương thức
+## 5. Normalize once before method-dependent decisions
 
-Một pipeline rõ ràng có thể là:
+A clear pipeline can look like:
 
 ```mermaid
 flowchart TD
-    A["HTTP parser và giới hạn request"] --> B["Nhận diện route và hợp đồng override được phép"]
-    B --> C["Giải quyết phương thức có hiệu lực theo một quy tắc"]
-    C --> D["Xác thực và kiểm tra bảo vệ request phù hợp"]
-    D --> E["Phân quyền cho hành động thực tế"]
-    E --> F["Router và handler dùng cùng ngữ nghĩa"]
-    F --> G["Guard đối tượng, trạng thái, version và transaction"]
-    G --> H["Audit ghi cả phương thức nhận vào và có hiệu lực"]
+    A["HTTP parser and request limits"] --> B["Identify route and allowed override contract"]
+    B --> C["Resolve effective method by a single rule"]
+    C --> D["Authenticate and verify appropriate request protections"]
+    D --> E["Authorize for the actual action"]
+    E --> F["Router and handler share the same semantics"]
+    F --> G["Object, state, version, and transaction guards"]
+    G --> H["Audit records both wire and effective methods"]
 ```
 
-Xác thực danh tính có thể diễn ra ở vị trí phù hợp với kiến trúc. Điều quan trọng ở đây là những quyết định phụ thuộc phương thức không được dùng một cách hiểu rồi để một lớp phía sau đổi nó thành hành động khác.
+Identity authentication can occur at a position suited to the architecture. What matters here is that method-dependent decisions must not use one interpretation only for a downstream layer to change it into another action.
 
-Không để nhiều middleware độc lập override lại request. Sau chuẩn hóa, các lớp phải dùng một ngữ cảnh đã thống nhất; handler không đọc lại raw form để tự chọn một method thứ ba.
+Do not let multiple independent middleware layers re-override the request. After normalization, layers must use a unified context; the handler must not re-parse raw forms to pick a third method.
 
-Gateway có thể chặn sớm theo hợp đồng giới hạn, nhưng quyền nghiệp vụ cuối vẫn cần được thực thi ở nơi biết đối tượng và hành động. Không giả định gateway luôn có đủ dữ liệu về owner, tenant, trạng thái và bằng chứng phê duyệt.
+The gateway may block early under bounded contracts, yet final business permissions must still be enforced where object and action are known. Do not assume the gateway always has complete data about owner, tenant, state, and approval evidence.
 
-Việc phân tích form cũng phải có giới hạn kích thước, số lượng trường và tài nguyên phù hợp. Chuẩn hóa sớm không có nghĩa được bỏ mọi giới hạn trước khi đọc body.
+Form parsing must also have appropriate size, field-count, and resource limits. Early normalization does not mean skipping all bounds before reading the body.
 
-## 6. Hợp đồng minh họa: chỉ một cơ chế tương thích hẹp
+## 6. Illustrative contract: a narrow compatibility mechanism
 
-Trong ví dụ, ứng dụng chọn:
+In this example, the application chooses:
 
-- Chỉ nhận override qua form field `_method`.
-- Chỉ cho wire method `POST`.
-- Chỉ cho media type đã phân tích là `application/x-www-form-urlencoded`.
-- Chỉ bật trên các route đã được cấu hình rõ ràng.
-- Tập đích tối đa là `PUT`, `PATCH`, `DELETE`; từng route có thể cho ít hơn.
-- Một request chỉ có đúng một giá trị `_method` khi sử dụng cơ chế này.
-- Giá trị method dùng đúng token viết hoa trong hợp đồng, không có khoảng trắng thêm.
-- Header override và query override không được hỗ trợ và bị từ chối theo hợp đồng.
-- Không có override thì giữ nguyên phương thức nhận vào.
+- Accept overrides only via the `_method` form field.
+- Allow only wire method `POST`.
+- Allow only parsed media type `application/x-www-form-urlencoded`.
+- Enable only on explicitly configured routes.
+- Maximum target set is `PUT`, `PATCH`, `DELETE`; individual routes may permit fewer.
+- A request has exactly one `_method` value when using this mechanism.
+- Method values use exact uppercase tokens per the contract, without extra whitespace.
+- Header overrides and query overrides are unsupported and rejected per contract.
+- Without an override, keep the incoming method as-is.
 
-Đây là một lựa chọn thiết kế để minh họa cách giảm mơ hồ, không phải yêu cầu mọi hệ thống phải dùng form override. Một hệ thống chỉ cần phương thức native có thể không cần bật cơ chế này.
+This is a design choice illustrating how to reduce ambiguity, not a requirement that every system use form overrides. A system needing only native methods may leave this mechanism disabled.
 
-Phương thức HTTP là token phân biệt chữ hoa–thường. Nếu ứng dụng chọn quy tắc riêng cho giá trị override, phải công bố và áp dụng thống nhất. Không tự chuyển mọi phương thức nhận vào sang chữ hoa ở một lớp trong khi router hoặc gateway hiểu khác.
+HTTP methods are case-sensitive tokens. If an application chooses custom rules for override values, it must publish and apply them uniformly. Do not automatically uppercase every incoming method in one layer while the router or gateway interprets differently.
 
-Tham số trên URL không được dùng để mở tính năng hoặc mở rộng tập đích. Chính sách route đến từ cấu hình máy chủ có thẩm quyền.
+URL parameters must not be used to enable features or expand the target set. Route policy comes from authoritative server configuration.
 
-## 7. Minh họa Java: giải quyết phương thức theo hợp đồng
+## 7. Java illustration: resolving methods per contract
 
-Đoạn mã dùng record của Java 16 trở lên. Nó làm việc trên metadata do HTTP parser đáng tin cậy của máy chủ cung cấp. Media type đã được phân tích, không còn tham số như charset; danh sách form phải giữ được giá trị trùng trước khi binder rút gọn.
+The snippet uses Java 16+ records. It operates on metadata provided by the server's trusted HTTP parser. The media type is already parsed without parameters like charset; the form list must preserve duplicate values before a binder collapses them.
 
 ```java
 import java.util.List;
@@ -225,28 +225,28 @@ final class MethodOverrideResolver {
 }
 ```
 
-Theo hợp đồng đầu vào của ví dụ, danh sách rỗng nghĩa là không có form field; một field rỗng được biểu diễn bằng danh sách chứa chuỗi rỗng và sẽ không khớp tập đích. Parser cần phát hiện tham số trùng trước khi chuyển về một map chỉ có một giá trị cho mỗi tên.
+Under the example's input contract, an empty list means no form field; an empty field is represented by a list containing an empty string and will not match the target set. The parser must detect duplicate parameters before reducing them to a single-value-per-name map.
 
-`headerOverridePresent` phải phản ánh các tên hoặc alias mà hệ thống thực sự có thể diễn giải. Resolver không tự quét request hoặc vô hiệu hóa một thư viện phía sau. Cần cấu hình để không còn một lớp khác tiếp tục đọc header hoặc query override theo quy tắc riêng.
+`headerOverridePresent` must reflect the names or aliases the system can actually interpret. The resolver does not scan the request itself or disable a downstream library. Configuration is required so no other layer continues reading header or query overrides under its own rules.
 
-Kết quả `ResolvedMethod` không cấp quyền. Nó chỉ xác định ngữ nghĩa phương thức để các lớp định tuyến, bảo vệ request và phân quyền sử dụng thống nhất.
+The `ResolvedMethod` result does not grant permissions. It only determines method semantics for routing, request protection, and authorization layers to use consistently.
 
-## 8. Handler vẫn phải kiểm tra hành động nghiệp vụ thực tế
+## 8. The handler still must verify the actual business action
 
-Giả sử effective method là DELETE. Handler xóa bản nháp cần kiểm tra ít nhất:
+Suppose the effective method is DELETE. The draft-deletion handler must check at least:
 
 ```text
-actor được xác thực và được dùng tenant hiện tại
-đề nghị thuộc phạm vi đối tượng được phép
-actor có quyền xóa, không chỉ quyền đọc hoặc sửa ghi chú
-đề nghị đang ở trạng thái cho phép xóa
-version còn phù hợp
-không có nghĩa vụ hoặc operation làm việc xóa trở nên trái chính sách
+actor is authenticated and permitted to use the current tenant
+request belongs to the permitted object scope
+actor has delete permission, not just read or edit-notes permission
+request is in a state allowing deletion
+version still matches
+no obligations or operations make deletion violate policy
 ```
 
-Một DELETE được truyền trực tiếp và một DELETE qua cơ chế tương thích hợp lệ cần chịu cùng chính sách hành động.
+A directly sent DELETE and a DELETE through a valid compatibility mechanism must undergo the same action policy.
 
-Ví dụ SQL minh họa giới hạn cập nhật dữ liệu:
+SQL example illustrating data update bounds:
 
 ```sql
 DELETE FROM purchase_request
@@ -256,204 +256,204 @@ WHERE tenant_id = :authorized_tenant_id
   AND version = :expected_version;
 ```
 
-Câu lệnh không tự kiểm tra đầy đủ quyền actor và nghĩa vụ liên quan. Service phải thực thi các guard cần thiết, kiểm tra số hàng tác động và xử lý dữ liệu phụ trong ranh giới nhất quán.
+The statement does not by itself fully verify actor permissions and related obligations. The service must enforce necessary guards, check affected row counts, and handle auxiliary data within a consistent boundary.
 
-Nếu nghiệp vụ cần hủy thay vì xóa vật lý, dùng hành động hủy cùng state machine phù hợp. Method override không phải lý do bỏ qua sự khác nhau đó.
+If the domain requires cancellation instead of physical deletion, use the cancel action with the appropriate state machine. Method override is no reason to skip that distinction.
 
-Không cho một verb khác hoặc một tên route khác làm phát sinh trạng thái đích mà thiếu phê duyệt. Quyền theo phương thức chỉ hỗ trợ ánh xạ tới hành động; nó không thay business invariants.
+Do not let another verb or route name produce a target state without approval. Method-based permissions only help map to actions; they do not replace business invariants.
 
-## 9. CSRF phải áp dụng cho tác dụng thực tế của request
+## 9. CSRF must apply to the request's actual effect
 
-Một form khác nguồn có thể gửi POST trong những điều kiện cookie và chính sách trình duyệt tương ứng. Việc bên gửi không đọc được response không chứng minh dữ liệu chưa bị thay đổi.
+A cross-origin form can submit a POST under corresponding cookie and browser policy conditions. That the sender cannot read the response does not prove data was not altered.
 
-Nếu ứng dụng diễn giải form POST thành DELETE, cơ chế bảo vệ request cần bao phủ đường đó. Đặc biệt nguy hiểm khi lớp CSRF và lớp routing dùng hai cách hiểu khác nhau hoặc một lớp cho rằng request chỉ đọc trong khi handler tạo thay đổi.
+If the application interprets a form POST as DELETE, request protection mechanisms must cover that path. It is especially dangerous when the CSRF layer and routing layer use two different interpretations, or one layer assumes the request is read-only while the handler mutates.
 
-Các điểm cần thống nhất:
+Points to unify:
 
-- Những request nào có thể tạo hiệu ứng và cần bảo vệ theo mô hình xác thực.
-- Middleware CSRF nhìn thấy phương thức hoặc ngữ cảnh nào.
-- Override được giải quyết trước hay sau quyết định đó.
-- Nếu token được ràng buộc với hành động hoặc phương thức, bên tạo và bên kiểm tra dùng cùng ngữ nghĩa nào.
+- Which requests can produce effects and require protection per the authentication model.
+- Which method or context the CSRF middleware sees.
+- Whether override is resolved before or after that decision.
+- If tokens are bound to actions or methods, which shared semantics the issuer and verifier use.
 
-CSRF token hợp lệ vẫn không cấp quyền DELETE cho người chỉ được sửa ghi chú. Token phục vụ bảo vệ request; quyền hành động và quyền đối tượng là các điều kiện khác.
+A valid CSRF token still does not grant DELETE permission to someone only allowed to edit notes. Tokens serve request protection; action permissions and object permissions are separate conditions.
 
-CORS, SameSite và các tín hiệu nguồn request có mục đích bảo vệ riêng. Không dùng một cấu hình CORS như bằng chứng rằng mọi client đều chỉ có thể gọi đúng hành động dự kiến hoặc không thể gửi dữ liệu có tác dụng phụ.
+CORS, SameSite, and request-origin signals serve their own protection purposes. Do not use a CORS configuration as proof that all clients can only invoke expected actions or cannot submit data with side effects.
 
-## 10. Gateway, bộ lọc và chính sách theo method cần cùng hợp đồng
+## 10. Gateways, filters, and method policies need the same contract
 
-Một hệ thống có thể áp dụng các quy tắc ở nhiều nơi:
+A system may apply rules in multiple places:
 
-| Thành phần | Rủi ro khi hiểu method khác handler |
+| Component | Risk when interpreting method differently from handler |
 | --- | --- |
-| Gateway hoặc reverse proxy | Cho qua theo quyền của wire method yếu hơn |
-| Bộ lọc bảo mật | Bỏ kiểm tra hoặc áp dụng nhầm policy |
-| Rate limiter | Dùng hạn mức POST thay cho hạn mức của hành động xóa |
-| Cơ chế chống lặp | Tạo hai danh tính operation cho cùng hành động |
-| Access log | Ghi POST khiến điều tra không thấy hành động DELETE thực tế |
-| Router | Chọn handler ngoài tập dự kiến của lớp kiểm tra trước |
+| Gateway or reverse proxy | Lets request through under weaker wire-method permissions |
+| Security filter | Skips checks or applies the wrong policy |
+| Rate limiter | Applies POST limits instead of limits for the delete action |
+| Deduplication mechanism | Creates two operation identities for the same action |
+| Access log | Records POST, causing investigations to miss the actual DELETE action |
+| Router | Selects a handler outside the upstream check's expected set |
 
-Cần kiểm thử request đi qua cùng chuỗi thành phần như môi trường sử dụng thực tế. Một test gọi trực tiếp controller có thể không thấy lớp override hoặc policy ở gateway.
+Requests must be tested through the same chain of components as the real deployment environment. A test calling the controller directly may miss override layers or gateway policies.
 
-Nếu lớp ngoài không đủ thông tin để áp dụng quyền cuối cùng, nó có thể giữ vai trò giới hạn đầu vào và chặn sớm theo hợp đồng. Backend vẫn cần kiểm tra hành động thực tế, không mặc định mọi request tới được nó đều có đầy đủ thẩm quyền.
+If outer layers lack sufficient information to enforce final permissions, they can act as input bounds and block early per contract. The backend still must verify the actual action, rather than assuming every request reaching it is fully authorized.
 
-Các metadata nội bộ về phương thức chỉ đáng tin khi nguồn và đường truyền của chúng nằm trong ranh giới tin cậy. Không để caller tự gửi `effectiveMethod` rồi được coi như gateway đã xác nhận.
+Internal method metadata is only trustworthy when its source and transport sit inside a trust boundary. Never allow callers to send `effectiveMethod` themselves and treat it as gateway-verified.
 
-## 11. Tham số trùng và xung đột nguồn phải có kết quả xác định
+## 11. Duplicate parameters and conflicting sources must have deterministic outcomes
 
-Những request cần có trong kiểm thử:
+Requests to include in testing:
 
 ```text
 _method=DELETE&_method=PATCH
 header override = DELETE, form override = PATCH
 query override = DELETE, form override = PATCH
-giá trị override rỗng hoặc có khoảng trắng không được hợp đồng chấp nhận
+override value that is empty or contains whitespace not accepted by contract
 ```
 
-Một số lớp có thể ghép nhiều header thành một chuỗi, còn lớp khác chọn giá trị đầu hoặc cuối. Không tách một chuỗi mơ hồ rồi âm thầm chọn một token thuận lợi.
+Some layers concatenate multiple headers into one string, while others pick the first or last value. Do not split an ambiguous string and silently pick a convenient token.
 
-Trong hợp đồng ví dụ, nguồn không được hỗ trợ bị từ chối, field form chỉ có một giá trị và target phải khớp chính xác tập cho phép. Mọi thành phần tiêu thụ cùng kết quả, không tự phân tích lại.
+In the example contract, unsupported sources are rejected, the form field has only one value, and the target must exactly match the allowed set. Every component consumes the same result without re-parsing on its own.
 
-Với JSON có thuộc tính `_method`, không mặc định nó được diễn giải như form. Nếu schema không hỗ trợ trường đó thì xử lý theo schema; không để một binder khác vô tình mở một nguồn override mới.
+For JSON containing a `_method` property, do not assume it is interpreted like a form. If the schema does not support that field, handle it per schema; do not let another binder inadvertently open a new override source.
 
-Tên header có quy tắc so sánh riêng của HTTP, còn giá trị method có ngữ nghĩa khác. Dùng HTTP parser và cơ chế truy cập header phù hợp, không tự suy rằng việc viết tên header khác hoa–thường tạo một cơ chế độc lập được phép đi qua.
+Header names have their own HTTP comparison rules, whereas method values have different semantics. Use appropriate HTTP parsers and header-access mechanisms; do not assume varying header-name casing creates an independent mechanism allowed through.
 
-## 12. Cache và thành phần chỉ đọc có thể bị ảnh hưởng bởi bất đồng phương thức
+## 12. Caches and read-only components can be affected by method disagreement
 
-Rủi ro cache phụ thuộc cấu hình thực tế. Không nên kết luận mọi POST đều được cache hoặc mọi override chắc chắn gây cache poisoning.
+Cache risk depends on actual configuration. One should not conclude every POST is cached or every override necessarily causes cache poisoning.
 
-Điểm cần xem là liệu một lớp quyết định lưu hoặc trả kết quả theo wire method trong khi lớp khác tạo hiệu ứng theo effective method hay không. Ví dụ nếu cho GET chuyển thành thao tác ghi, một thành phần xử lý GET theo kỳ vọng đọc có thể hoạt động sai về cả tác dụng lẫn response.
+What to check is whether one layer decides caching or returning results based on the wire method while another layer creates effects based on the effective method. For example, if GET is allowed to turn into a write operation, a component treating GET under read expectations can behave wrongly in both effects and responses.
 
-Định nghĩa cache key hoặc chính sách lưu tùy chỉnh cũng có thể sai nếu bỏ các chiều ngữ nghĩa cần thiết. Phản hồi riêng tư còn cần tenant, actor hoặc ngữ cảnh quyền phù hợp; method thống nhất không tự giải quyết quyền đọc dữ liệu.
+Custom cache key definitions or storage policies can also be wrong if necessary semantic dimensions are omitted. Private responses also need matching tenant, actor, or permission context; unified methods do not by themselves solve data-reading permissions.
 
-Các lệnh tạo thay đổi không nên đi vào đường cache hoặc prefetch được thiết kế cho hoạt động đọc. Chính sách của route cần khớp hành động đã chuẩn hóa.
+Mutating commands should not enter cache or prefetch paths designed for read operations. Route policies must match the normalized action.
 
-HEAD, OPTIONS và các điểm kiểm tra chỉ đọc phải không âm thầm thực hiện thao tác thay đổi. Một status HTTP thành công ở các route đó không phải lý do để backend chạy hành động đặc quyền kèm theo.
+HEAD, OPTIONS, and read-only check endpoints must not silently execute mutating operations. A successful HTTP status on those routes is no reason for the backend to run accompanying privileged actions.
 
-## 13. Retry, idempotency và transaction không phụ thuộc hình thức tunneling
+## 13. Retries, idempotency, and transactions do not depend on tunneling form
 
-DELETE có ngữ nghĩa idempotent đối với hiệu ứng được yêu cầu lên tài nguyên, nhưng không có nghĩa mọi đoạn mã xóa đều tự chống được việc trả tài nguyên hoặc gửi thông báo nghiệp vụ nhiều lần. Kết quả HTTP của lần đầu và lần sau cũng có thể khác nhau.
+DELETE has idempotent semantics for the requested effect on a resource, but that does not mean every piece of deletion code prevents returning resources or sending business notifications multiple times. HTTP responses on the first and subsequent calls may also differ.
 
-PATCH không mặc nhiên idempotent; POST có thể được thiết kế chống lặp bằng hợp đồng riêng. Việc đổi nhãn effective method không tự tạo các bảo đảm lưu trữ đó.
+PATCH is not inherently idempotent; POST can be designed with anti-duplication via its own contract. Changing the effective method label does not automatically create those persistence guarantees.
 
-Nếu cùng một hành động được gọi bằng native DELETE và POST override hợp lệ, chúng không nên trở thành hai cơ hội thực hiện cùng hiệu ứng ngoài invariant. Cần nhận diện hành động, đối tượng và operation theo chính sách nghiệp vụ.
+If the same action is invoked via native DELETE and a valid POST override, they must not become two opportunities to execute the same effect outside invariants. Actions, objects, and operations must be identified per business policy.
 
-Ví dụ xóa bản nháp có phần giữ tài nguyên:
+Example deleting a draft that holds a resource reservation:
 
 ```text
 BEGIN TRANSACTION
-  tải đối tượng trong scope và bảo vệ version
-  kiểm tra quyền xóa và trạng thái
-  giải phóng đúng các reservation còn được giữ
-  xóa hoặc đóng bản nháp theo mô hình
-  ghi audit, outbox và kết quả chống lặp khi cần
+  load object within scope and guard version
+  check delete permission and state
+  release only reservations still held
+  delete or close draft per model
+  write audit, outbox, and deduplication result as needed
 COMMIT
 ```
 
-Không giải phóng cùng reservation lần nữa chỉ vì request đi qua một phương thức trên đường truyền khác. Nếu phải gọi hệ thống ngoài, dùng ý định bền vững và cơ chế đối soát phù hợp; transaction cục bộ không tự hoàn tác lời gọi đã gửi.
+Do not release the same reservation again simply because the request arrived over a different wire method. If external systems must be called, use durable intent and appropriate reconciliation mechanisms; local transactions do not automatically undo dispatched calls.
 
-## 14. Giới hạn tính năng và kiểm soát thay đổi cấu hình
+## 14. Limiting features and controlling configuration changes
 
-Trước khi bật method override, xác định client nào thực sự cần nó, route nào hỗ trợ và nguồn nào được phép. Nếu không có nhu cầu, không cần mở thêm một cách diễn giải request.
+Before enabling method override, determine which clients truly need it, which routes support it, and which sources are allowed. If there is no need, do not open an extra way to interpret requests.
 
-Khi phải giữ tương thích:
+When compatibility must be preserved:
 
-- Dùng một hợp đồng nguồn và target rõ ràng.
-- Chỉ bật trên phạm vi route cần thiết.
-- Tắt các bộ lọc hoặc alias khác có thể override lại.
-- Giữ cùng quyền và guard giữa đường native và đường tương thích.
-- Xử lý request không được hỗ trợ một cách rõ ràng, tránh âm thầm rơi sang một hành động khác.
-- Ghi nhận và kiểm thử thứ tự middleware khi thay đổi cấu hình.
+- Use an explicit source and target contract.
+- Enable only on the necessary route scope.
+- Disable other filters or aliases that could override again.
+- Maintain identical permissions and guards between native and compatibility paths.
+- Handle unsupported requests explicitly, avoiding silent fallback to another action.
+- Document and test middleware ordering when changing configuration.
 
-Không chỉ cấu hình ở frontend. Client khác hoặc một request được gửi trực tiếp có thể không dùng lớp giao diện đó.
+Do not configure only on the frontend. Other clients or directly sent requests may bypass that UI layer.
 
-Nếu thay đổi cơ chế tương thích, kiểm thử cả client đang dùng và backend phía sau proxy. Một chỉnh sửa thứ tự filter có thể đổi method mà lớp phân quyền nhìn thấy dù controller không thay đổi.
+If changing compatibility mechanisms, test both active clients and the backend behind the proxy. Adjusting filter order can alter the method seen by the authorization layer even if the controller did not change.
 
-Các thao tác quản trị hoặc ngoại lệ không nên dựa vào method override làm căn cứ tăng quyền. Chúng cần hành động, quyền và audit riêng giống các đường nghiệp vụ khác.
+Administrative or exception operations must not rely on method override as a basis for privilege escalation. They need dedicated actions, permissions, and audits like other business paths.
 
-## 15. Ma trận kiểm thử phương thức và nguồn override
+## 15. Testing matrix for methods and override sources
 
-Cần có fixture và ca đối chứng chứng minh hành động hợp lệ thực sự chạy được. Ví dụ chủ thể có quyền xóa xóa một bản nháp phù hợp, còn người chỉ được sửa ghi chú không xóa được cùng loại fixture.
+Include fixtures and positive controls proving valid actions actually work. For instance, a subject with delete permission deletes an eligible draft, whereas someone only permitted to edit notes cannot delete the same fixture type.
 
-| Request | Kết quả mong đợi theo hợp đồng minh họa |
+| Request | Expected outcome under illustrative contract |
 | --- | --- |
-| Native DELETE hợp lệ | Đi qua đầy đủ quyền xóa và guard nghiệp vụ |
-| POST form `_method=DELETE` ở route cho phép | Cùng chính sách hành động với native DELETE |
-| POST không có override | Giữ POST và đúng handler của nó |
-| GET hoặc HEAD có override | Không tạo hành động ghi; bị xử lý theo hợp đồng từ chối |
-| POST override thành GET hoặc OPTIONS | Không thuộc tập đích cho phép |
-| POST form ở route không bật override | Không tự mở khả năng tunneling |
-| Header hoặc query override | Bị từ chối trong hợp đồng chỉ hỗ trợ form |
-| Hai giá trị `_method` | Không chọn giá trị đầu hoặc cuối tùy lớp |
-| Header, query và form mâu thuẫn | Không có nhiều cách hiểu về hành động thực tế |
-| Target rỗng, khác case hoặc có khoảng trắng ngoài hợp đồng | Không tự suy thành một method hợp lệ khác |
-| JSON chứa `_method` | Không được biến thành nguồn override ngoài hợp đồng |
-| POST override DELETE nhưng actor chỉ có quyền sửa | Bị chặn theo quyền DELETE thực tế |
+| Valid native DELETE | Goes through full delete permissions and business guards |
+| POST form `_method=DELETE` on allowed route | Same action policy as native DELETE |
+| POST without override | Remains POST and reaches its proper handler |
+| GET or HEAD with override | Creates no write action; handled under rejection contract |
+| POST overridden to GET or OPTIONS | Not in allowed target set |
+| POST form on route with override disabled | Does not automatically enable tunneling |
+| Header or query override | Rejected under form-only contract |
+| Two `_method` values | Does not pick first or last arbitrarily across layers |
+| Conflicting header, query, and form | No multiple interpretations of actual action |
+| Empty target, wrong case, or out-of-contract whitespace | Not inferred as another valid method |
+| JSON containing `_method` | Not turned into an out-of-contract override source |
+| POST override DELETE while actor only has edit permission | Blocked under actual DELETE permissions |
 
-Kiểm tra cả route và handler đã được chọn trong instrumentation của môi trường test. Một response lỗi từ sai route chưa chứng minh policy của hành động đích đã hoạt động.
+Inspect both the selected route and handler in test environment instrumentation. An error response from the wrong route does not prove the target action's policy worked.
 
-Nếu API trả `405 Method Not Allowed` cho phương thức không được hỗ trợ ở tài nguyên, kiểm tra hợp đồng phản hồi và header liên quan như `Allow` khi áp dụng. Với dữ liệu override không hợp lệ, mã lỗi cụ thể cần nhất quán với thiết kế API; không chấp nhận mọi lỗi bất kỳ làm bằng chứng an toàn.
+If the API returns `405 Method Not Allowed` for methods unsupported on a resource, check the response contract and related headers such as `Allow` where applicable. For invalid override data, specific error codes must match API design; do not accept any arbitrary error as proof of safety.
 
-## 16. Kiểm thử CSRF, chuỗi middleware và hiệu ứng phụ
+## 16. Testing CSRF, middleware chains, and side effects
 
-Các ca tích hợp cần bao phủ:
+Integration cases to cover:
 
-- Request xác thực bằng cookie nhưng thiếu bằng chứng bảo vệ request mà đường đó yêu cầu.
-- Bằng chứng CSRF hợp lệ nhưng actor không có quyền cho effective method.
-- Gateway thấy POST còn backend giải quyết DELETE; hành động cuối vẫn được kiểm tra đúng.
-- Một middleware cũ cố override lần thứ hai bằng một nguồn khác.
-- Request qua proxy, route rewrite và backend có cùng cách hiểu về tài nguyên cùng phương thức.
-- Hai request native và tunneled chạy đồng thời trên cùng version.
-- Retry thao tác có phần giữ tài nguyên hoặc outbox.
-- HEAD, OPTIONS hoặc link đọc không tạo mutation.
+- Cookie-authenticated request missing the request-protection proof required by that path.
+- Valid CSRF proof but actor lacks permission for the effective method.
+- Gateway sees POST while backend resolves DELETE; final action is still checked properly.
+- A legacy middleware tries to override a second time using another source.
+- Request passing through proxy, route rewrite, and backend sharing the same understanding of resource and method.
+- Two requests—native and tunneled—running concurrently on the same version.
+- Retry of an operation involving resource holds or outbox.
+- HEAD, OPTIONS, or read links producing no mutations.
 
-Oracle cần kiểm tra:
+Oracles to verify:
 
 ```text
-đối tượng và version trước–sau
-reservation, quota hoặc liên kết bị tác động
-operation và outbox
-lời gọi tới fake provider nếu có biên ngoài
-audit thành công và nhật ký từ chối
-handler, wire method và effective method quan sát được
+object and version before–after
+affected reservations, quotas, or bindings
+operations and outbox
+calls to fake providers if external boundaries exist
+success audits and denial logs
+observed handler, wire method, and effective method
 ```
 
-Một response `403` hoặc `400` không đủ nếu một handler đã tạo hiệu ứng trước khi lớp sau báo lỗi. Tương tự, kiểm thử trực tiếp controller không thay thế kiểm thử pipeline có đúng thứ tự filter thực tế.
+A `403` or `400` response is insufficient if an earlier handler already produced effects before a later layer failed. Similarly, testing the controller directly does not replace testing the pipeline with actual filter ordering.
 
-Với contention và rollback, dùng điểm đồng bộ và cơ chế lưu trữ phù hợp để tạo đúng cửa sổ cần kiểm tra. Không chỉ đổi chuỗi method trong một unit test rồi kết luận toàn bộ hệ thống đã nhất quán.
+For contention and rollback, use synchronization points and appropriate storage to create the exact window under test. Do not merely swap method strings in a unit test and conclude the entire system is consistent.
 
-## 17. Audit để không mất dấu hành động thật
+## 17. Auditing to avoid losing track of the real action
 
-Một audit hoặc bản ghi điều tra nên liên kết được:
+An audit or investigation record should correlate:
 
 ```text
-actor, tenant và tài nguyên đã xác minh
+verified actor, tenant, and resource
 wire method
 effective method
-nguồn override hoặc không có override
-route và hành động nghiệp vụ thực tế
-version, operation hoặc idempotency liên quan
-kết quả đã commit hoặc lý do từ chối
-thời điểm máy chủ và mã tương quan
+override source or no override
+route and actual business action
+related version, operation, or idempotency
+committed outcome or denial reason
+server timestamp and correlation ID
 ```
 
-Không chỉ ghi POST rồi bỏ mất việc handler đã thực hiện DELETE. Cũng không ghi DELETE như thể caller gửi trực tiếp mà không giữ thông tin về cơ chế tương thích khi thông tin đó cần cho điều tra.
+Do not log only POST and lose the fact that the handler executed DELETE. Nor log DELETE as if the caller sent it directly without retaining compatibility-mechanism info when needed for investigation.
 
-Các lần dùng nguồn override không hỗ trợ, method mâu thuẫn hoặc target ngoài policy có thể là dấu hiệu lỗi client, lỗi cấu hình hoặc hành vi lạm dụng. Giữ dữ liệu đủ để phân biệt, không kết luận ý đồ chỉ từ một request lỗi.
+Uses of unsupported override sources, conflicting methods, or out-of-policy targets can signal client bugs, misconfigurations, or abuse. Retain enough data to distinguish without concluding intent from a single failed request.
 
-Không log toàn bộ body, cookie hay CSRF token để theo dõi override. Tên nguồn, các giá trị method phù hợp để ghi, route và định danh thường đủ cho phân tích này.
+Do not log full bodies, cookies, or CSRF tokens to trace overrides. Source name, log-safe method values, route, and identifiers are usually sufficient for this analysis.
 
-Method override là sự thay đổi ngữ nghĩa xử lý request, không đồng nghĩa một lỗi phân khung HTTP như request smuggling. Hai vấn đề có thể cùng cần kiểm tra ở hệ thống nhiều lớp, nhưng nguyên nhân và bằng chứng khắc phục phải được phân biệt.
+Method override is a change in request-handling semantics, not synonymous with HTTP framing bugs like request smuggling. Both issues may need checking in multi-layer systems, yet root causes and remediation evidence must be kept distinct.
 
-## 18. Cách đánh giá một luồng có method override
+## 18. How to evaluate a flow with method override
 
-1. Liệt kê những thành phần có thể đọc hoặc thay đổi phương thức, gồm gateway, filter, router và handler.
-2. Xác định rõ wire method, nguồn override, effective method và hành động nghiệp vụ cuối.
-3. Chọn một hợp đồng hẹp về nguồn, route, content type và target; từ chối input mơ hồ theo hợp đồng.
-4. Đặt việc chuẩn hóa trước các quyết định phụ thuộc method và không cho override lại ở lớp sau.
-5. Thực thi quyền đối tượng, tenant, trạng thái và invariant tại hành động thực tế.
-6. Kiểm tra CSRF, quota, cache và audit không dùng một cách hiểu khác với router.
-7. Giữ transaction và chống lặp nhất quán giữa đường native với đường tương thích.
-8. Kiểm thử qua đúng pipeline, có ca đối chứng, request mâu thuẫn và oracle hiệu ứng phụ.
-9. Rà soát lại khi đổi framework, thứ tự middleware, proxy hoặc client tương thích.
+1. List components capable of reading or altering the method, including gateway, filters, router, and handlers.
+2. Clearly identify wire method, override source, effective method, and final business action.
+3. Choose a narrow contract for sources, routes, content types, and targets; reject ambiguous input per contract.
+4. Place normalization before method-dependent decisions and prevent re-overriding in downstream layers.
+5. Enforce object permissions, tenant, state, and invariants at the actual action.
+6. Verify CSRF, quotas, caches, and audits do not use an interpretation different from the router.
+7. Keep transactions and anti-duplication consistent between native and compatibility paths.
+8. Test through the real pipeline with positive controls, conflicting requests, and side-effect oracles.
+9. Re-review whenever changing frameworks, middleware order, proxies, or compatibility clients.
 
-Method override chỉ nên đổi cách vận chuyển một ý định đã được định nghĩa, không làm thay đổi thẩm quyền cần cho ý định đó. Một phương thức có hiệu lực thống nhất và các guard nghiệp vụ đầy đủ giúp request không đi từ quyền của POST sang hiệu ứng của DELETE qua một khoảng trống giữa các lớp.
+Method override should only change how an already-defined intent is transported, not alter the authority required for that intent. A unified effective method and complete business guards prevent requests from traveling from POST permissions to DELETE effects through a gap between layers.

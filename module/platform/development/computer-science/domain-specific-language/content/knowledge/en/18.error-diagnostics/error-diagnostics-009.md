@@ -1,16 +1,16 @@
-# Mã lỗi và mức độ
+# Error Codes and Severity Levels
 
-Trong một DSL (*Domain-Specific Language* – ngôn ngữ chuyên biệt theo miền), công cụ thường phải thông báo khi chương trình có cú pháp sai, tham chiếu không hợp lệ, vi phạm quy tắc nghiệp vụ hoặc gặp vấn đề trong lúc thực thi. Những thông báo có cấu trúc này được gọi là **chẩn đoán** (*diagnostics*). Hai thông tin quan trọng trong một diagnostic là **mã lỗi** (*diagnostic/error code*) và **mức độ** (*severity*).
+In a DSL (*Domain-Specific Language*), tools routinely need to report when a program has invalid syntax, bad references, business-rule violations, or runtime issues. These structured notices are called **diagnostics**. Two central pieces of metadata in a diagnostic are its **error code** (*diagnostic/error code*) and **severity**.
 
-Mã lỗi định danh một loại vấn đề để người dùng, IDE, tài liệu và công cụ tự động có thể tham chiếu nhất quán. Mức độ cho biết vấn đề nghiêm trọng đến đâu và thường gợi ý người dùng cần xử lý như thế nào. Ví dụ, lỗi cú pháp khiến chương trình không thể phân tích thường có mức `error`, trong khi một cách viết cũ vẫn được hỗ trợ nhưng sắp bị loại bỏ có thể được báo ở mức `warning`.
+The error code identifies an issue category so users, IDEs, documentation, and automation can reference it consistently. Severity indicates how serious the issue is and typically implies how the user should respond. For instance, a syntax error blocking parsing usually has severity `error`, whereas a deprecated construct still supported for now might be reported as a `warning`.
 
-Mã lỗi và mức độ có quan hệ nhưng không thay thế nhau. Mã trả lời “đây là loại vấn đề nào?”, còn mức độ trả lời “vấn đề này ảnh hưởng đến việc sử dụng chương trình đến mức nào?”. Một mã có thể được dùng cho nhiều lần xuất hiện của cùng loại vấn đề, còn mức độ có thể được cấu hình theo chính sách của dự án nếu công cụ hỗ trợ.
+Error code and severity are related but not interchangeable. The code answers "What kind of issue is this?", while severity answers "How severely does this issue impact using the program?". One code can apply to many occurrences of the same problem, while severity may be configurable per project policy if the tool supports it.
 
-## 1. Diagnostic trong công cụ DSL
+## 1. Diagnostics in DSL tooling
 
-Một diagnostic là bản ghi có cấu trúc mô tả một vấn đề hoặc thông tin mà công cụ phát hiện trong mã nguồn. Nó có thể được tạo bởi lexer, parser, semantic analyzer, validator, compiler, formatter hoặc runtime.
+A diagnostic is a structured record describing an issue or informational note detected in source code. It can be emitted by the lexer, parser, semantic analyzer, validator, compiler, formatter, or runtime.
 
-Ví dụ, xét cấu hình DSL:
+For example, consider this DSL config:
 
 ```text
 service "catalog" {
@@ -19,31 +19,31 @@ service "catalog" {
 }
 ```
 
-Công cụ có thể phát hiện:
+The tool can detect:
 
-- `replicas` phải là số nguyên dương, nhưng giá trị là `0`.
-- `region` không thuộc danh sách vùng được hệ thống hỗ trợ.
+- `replicas` must be a positive integer, yet its value is `0`.
+- `region` is not in the list of supported system regions.
 
-Hai vấn đề này có thể có mã khác nhau vì chúng thuộc hai quy tắc miền khác nhau. Cả hai có thể cùng có severity `error` nếu chương trình không thể được triển khai với cấu hình đó.
+These two issues can have distinct codes because they belong to different domain rules. Both can share severity `error` if the program cannot be deployed with that configuration.
 
-Một diagnostic thường chứa những trường sau:
+A diagnostic typically holds the following fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `code` | Mã định danh ổn định của loại vấn đề |
-| `severity` | Mức độ nghiêm trọng hoặc mức độ cần chú ý |
-| `message` | Mô tả ngắn gọn vấn đề bằng ngôn ngữ người dùng |
-| `range` hoặc `span` | Vị trí nguồn cần đánh dấu |
-| `source` | Thành phần tạo diagnostic, ví dụ parser hoặc validator |
-| `relatedInformation` | Vị trí hoặc thông tin bổ sung liên quan |
-| `help` hoặc `suggestion` | Hướng xử lý hoặc cách sửa có thể áp dụng |
-| `tags` | Nhãn bổ sung như deprecated hoặc unnecessary |
+| `code` | Stable identifier of the issue category |
+| `severity` | Seriousness or attention level |
+| `message` | Concise user-facing description of the issue |
+| `range` or `span` | Source location to highlight |
+| `source` | Component emitting the diagnostic, e.g., parser or validator |
+| `relatedInformation` | Related positions or supplemental info |
+| `help` or `suggestion` | Remediation steps or applicable edits |
+| `tags` | Additional tags such as deprecated or unnecessary |
 
-Không phải công cụ nào cũng có tất cả trường này. Điều quan trọng là định dạng diagnostic phải đủ rõ để cả con người lẫn máy có thể sử dụng.
+Not every tool includes all of these fields. What matters is that the diagnostic format is clear enough for both humans and machines to consume.
 
-## 2. Mã lỗi là gì?
+## 2. What is an error code?
 
-Mã lỗi là một định danh ngắn gọn, ổn định cho một loại diagnostic. Ví dụ:
+An error code is a concise, stable identifier for a diagnostic category. Examples:
 
 ```text
 DSL1001: Unknown identifier 'customerId'
@@ -51,19 +51,19 @@ DSL2004: Expected closing brace '}'
 DSL3012: Property 'replicas' must be greater than zero
 ```
 
-Các mã trên chỉ là ví dụ minh họa. Một dự án cần tự định nghĩa dải mã, quy tắc đặt tên và ý nghĩa của từng mã.
+These codes are illustrative examples. Each project must define its own code ranges, naming conventions, and meanings.
 
-### 2.1. Mã giúp nhận diện loại vấn đề
+### 2.1. Codes identify the issue category
 
-Thông điệp văn bản có thể thay đổi theo phiên bản, ngôn ngữ hiển thị hoặc ngữ cảnh. Mã lỗi giúp công cụ nhận diện cùng một loại vấn đề mà không phải phân tích câu chữ.
+Message wording may evolve across versions, display languages, or contexts. Error codes let tools recognize the same issue category without parsing natural-language text.
 
-Ví dụ, IDE có thể biết `DSL3012` là quy tắc về giá trị thuộc tính `replicas`, từ đó cung cấp tài liệu hoặc quick fix tương ứng.
+For example, an IDE can recognize `DSL3012` as the rule governing `replicas` values and surface matching documentation or quick fixes.
 
-### 2.2. Mã không nên mã hóa toàn bộ thông điệp
+### 2.2. Codes should not encode the entire message
 
-Mã nên ngắn, ổn định và không phụ thuộc vào một câu thông báo cụ thể. Không nên tạo một mã mới cho mọi giá trị sai khác nhau nếu chúng cùng vi phạm một quy tắc.
+Codes should be short, stable, and independent of specific phrasing. Do not invent a new code for every distinct bad value if they violate the exact same rule.
 
-Ví dụ, các trường hợp sau có thể dùng cùng mã:
+For example, these cases can share one code:
 
 ```text
 replicas = 0
@@ -71,21 +71,21 @@ replicas = -1
 replicas = 2.5
 ```
 
-Nếu cả ba đều vi phạm quy tắc “replicas phải là số nguyên dương”, chúng có thể dùng chung mã `DSL3012`, trong khi message chứa giá trị thực tế và lý do cụ thể.
+If all three violate the rule "`replicas` must be a positive integer", they can share code `DSL3012`, while the message states the actual value and specific reason.
 
-### 2.3. Mã lỗi và mã định danh diagnostic
+### 2.3. Error codes vs. diagnostic instance IDs
 
-Một mã lỗi thường định danh **loại vấn đề**, không nhất thiết định danh duy nhất một lần xuất hiện. Một tệp có thể có nhiều diagnostic cùng mã nếu cùng quy tắc bị vi phạm ở nhiều vị trí.
+An error code typically identifies an **issue type**, not uniquely one specific occurrence. A single file may contain multiple diagnostics with the same code if the rule is violated at multiple spots.
 
-Nếu cần định danh từng lần xuất hiện để cập nhật trong IDE, công cụ có thể tạo một diagnostic ID riêng dựa trên tài liệu, vị trí, mã quy tắc hoặc trạng thái phân tích. ID đó có vòng đời khác với mã lỗi công khai.
+When tracking individual occurrences for IDE updates, a tool can compute a separate diagnostic instance ID from document, position, rule code, or analysis state. That ID has a different lifecycle from the public error code.
 
-## 3. Thiết kế hệ thống mã lỗi
+## 3. Designing an error code system
 
-Một hệ thống mã tốt giúp người dùng tra cứu nhanh và giúp đội phát triển duy trì công cụ trong thời gian dài.
+A well-designed coding scheme helps users look up rules quickly and helps maintainers support tools long-term.
 
-### 3.1. Chọn định dạng mã
+### 3.1. Choosing a code format
 
-Các định dạng phổ biến gồm:
+Common formats include:
 
 ```text
 DSL1001
@@ -94,13 +94,13 @@ SEM-012
 CFG203
 ```
 
-Một mã có thể gồm:
+A code can consist of:
 
-- Tiền tố sản phẩm hoặc ngôn ngữ, như `DSL`.
-- Nhóm chức năng, như `LEX`, `PARSE`, `TYPE`, `MODEL`.
-- Số thứ tự trong nhóm.
+- Product or language prefix, such as `DSL`.
+- Functional group, such as `LEX`, `PARSE`, `TYPE`, `MODEL`.
+- Sequential number within the group.
 
-Ví dụ:
+Examples:
 
 ```text
 DSL-PARSE-0042
@@ -108,69 +108,69 @@ DSL-TYPE-0017
 DSL-MODEL-0008
 ```
 
-Mã có cấu trúc giúp người đọc nhận biết nhóm vấn đề, nhưng không nên làm mã quá dài hoặc khiến việc phân loại trở nên cứng nhắc. Mã phải được tra cứu trong tài liệu hoặc registry chính thức.
+Structured codes let readers spot the issue area at a glance, though avoid making codes overly long or creating rigid classification boundaries. Every code must be documented in an official registry or guide.
 
-### 3.2. Phân nhóm mã theo giai đoạn xử lý
+### 3.2. Grouping codes by processing phase
 
-Một DSL có thể chia mã theo giai đoạn phát hiện:
+A DSL can partition codes by detection phase:
 
-| Nhóm | Ví dụ tiền tố | Loại vấn đề |
+| Group | Example prefix | Issue category |
 |---|---|---|
-| Phân tích từ vựng | `LEX` | Ký tự hoặc literal không hợp lệ |
-| Phân tích cú pháp | `PARSE` | Thiếu token, sai cấu trúc grammar |
-| Phân giải tên | `NAME` | Tên không tồn tại hoặc mơ hồ |
-| Kiểu dữ liệu | `TYPE` | Không tương thích kiểu hoặc toán tử |
-| Quy tắc miền | `RULE` | Vi phạm bất biến hoặc điều kiện nghiệp vụ |
-| Cấu hình | `CONFIG` | Giá trị cấu hình sai hoặc thiếu |
-| Deprecation | `DEPR` | Cú pháp hoặc API cũ sắp bị loại bỏ |
-| Runtime | `RUN` | Lỗi khi thực thi chương trình |
+| Lexical analysis | `LEX` | Invalid character or literal |
+| Parsing | `PARSE` | Missing token, invalid grammar structure |
+| Name resolution | `NAME` | Undefined or ambiguous name |
+| Data types | `TYPE` | Type or operator incompatibility |
+| Domain rules | `RULE` | Invariant or business condition violation |
+| Configuration | `CONFIG` | Wrong or missing config value |
+| Deprecation | `DEPR` | Legacy syntax or API scheduled for removal |
+| Runtime | `RUN` | Error during program execution |
 
-Đây là một cách tổ chức tham khảo. Dự án có thể chọn nhóm khác miễn là phạm vi và quyền sở hữu mã được xác định rõ.
+This is a reference layout. Projects may choose other groupings provided code scope and ownership are clear.
 
-### 3.3. Dải số và quyền sở hữu
+### 3.3. Number ranges and ownership
 
-Nếu dùng mã dạng số, nên dành các dải cho từng nhóm hoặc module. Ví dụ:
+When using numeric codes, reserve ranges per group or module. Example:
 
-| Dải mã giả định | Nhóm |
+| Hypothetical code range | Group |
 |---|---|
-| `1000–1999` | Lexer và token |
-| `2000–2999` | Parser và grammar |
-| `3000–3999` | Tên, kiểu và phân tích ngữ nghĩa |
-| `4000–4999` | Quy tắc miền và validation |
-| `5000–5999` | Runtime và tích hợp |
-| `6000–6999` | Cảnh báo tương thích và deprecation |
+| `1000–1999` | Lexer and tokens |
+| `2000–2999` | Parser and grammar |
+| `3000–3999` | Names, types, and semantic analysis |
+| `4000–4999` | Domain rules and validation |
+| `5000–5999` | Runtime and integration |
+| `6000–6999` | Compatibility and deprecation warnings |
 
-Không nên tái sử dụng mã đã công bố cho một ý nghĩa khác. Nếu quy tắc bị loại bỏ, có thể đánh dấu mã cũ là retired trong registry và giữ lịch sử tra cứu.
+Never reuse a published code for a different meaning. If a rule is retired, mark the old code retired in the registry and retain its lookup history.
 
-### 3.4. Mã ổn định qua phiên bản
+### 3.4. Codes stable across versions
 
-Mã lỗi có thể được sử dụng trong:
+Error codes may be referenced in:
 
-- Tài liệu hướng dẫn và FAQ.
-- Bộ lọc trong IDE.
-- Cấu hình nâng severity thành error.
-- Script CI phân loại vấn đề.
-- Báo cáo lỗi và telemetry.
-- Hệ thống hỗ trợ người dùng.
+- User guides and FAQs.
+- IDE filters.
+- Configurations promoting severity to error.
+- CI scripts categorizing failures.
+- Error reports and telemetry.
+- Support ticketing systems.
 
-Nếu cùng mã đổi ý nghĩa giữa các phiên bản, các tích hợp này có thể xử lý sai. Vì vậy, nên giữ ý nghĩa mã ổn định. Nếu bản chất quy tắc thay đổi đáng kể, cân nhắc tạo mã mới hoặc ghi rõ thay đổi trong lịch sử.
+If the same code changes meaning between versions, those integrations break or misclassify. Keep code meanings stable. If a rule changes fundamentally, issue a new code or clearly document the transition.
 
-## 4. Mức độ của diagnostic
+## 4. Diagnostic severity levels
 
-Severity mô tả mức độ nghiêm trọng hoặc mức độ cần chú ý của một diagnostic. Một bộ mức độ phổ biến có thể gồm:
+Severity describes how serious or actionable a diagnostic is. A standard set includes:
 
-1. `error` – lỗi làm chương trình hoặc một phần quan trọng không hợp lệ.
-2. `warning` – vấn đề có thể gây lỗi, hành vi không mong muốn hoặc rủi ro trong tương lai, nhưng công cụ vẫn có thể tiếp tục.
-3. `information` – thông tin hữu ích về cách công cụ hiểu hoặc xử lý chương trình.
-4. `hint` – gợi ý nhỏ về cách viết, cải thiện hoặc đơn giản hóa mã.
+1. `error` – defect making the program or an essential section invalid.
+2. `warning` – potential bug, unintended behavior, or future risk, though tools can still proceed.
+3. `information` – helpful info about how the tool interpreted or processed the program.
+4. `hint` – minor suggestion for style, clarity, or simplification.
 
-Một số hệ thống còn có `fatal`, `critical`, `note`, `debug` hoặc `off`. Những mức này không phải chuẩn thống nhất giữa mọi DSL; cần định nghĩa rõ thứ tự và hành vi của chúng.
+Some tools also define `fatal`, `critical`, `note`, `debug`, or `off`. These are not uniform across all DSLs; clearly define their ordering and semantics.
 
 ### 4.1. Error
 
-`error` được dùng khi công cụ xác định chương trình không hợp lệ theo quy tắc bắt buộc hoặc không thể tiếp tục một thao tác cần thiết.
+`error` is used when the tool determines the program violates a mandatory rule or cannot proceed with a required operation.
 
-Ví dụ:
+Example:
 
 ```text
 service "catalog" {
@@ -178,19 +178,19 @@ service "catalog" {
 }
 ```
 
-Nếu `replicas` phải là số nguyên, giá trị chuỗi khiến cấu hình không hợp lệ. Validator có thể phát:
+If `replicas` must be an integer, a string value invalidates the config. The validator can emit:
 
 ```text
 DSL-TYPE-0017 error: property 'replicas' expects Integer, found String
 ```
 
-Trong chế độ compiler nghiêm ngặt, error thường làm bước biên dịch hoặc xác thực thất bại. Tuy nhiên, một IDE vẫn có thể tiếp tục phân tích phần còn lại để hiển thị thêm diagnostic.
+In strict compiler mode, an error fails compilation or validation. However, an IDE can still keep analyzing remaining lines to report additional diagnostics.
 
 ### 4.2. Warning
 
-`warning` cảnh báo một vấn đề đáng chú ý nhưng chưa nhất thiết ngăn công cụ tiếp tục.
+`warning` highlights a noteworthy issue that does not necessarily stop processing.
 
-Ví dụ:
+Example:
 
 ```text
 service "catalog" {
@@ -198,78 +198,78 @@ service "catalog" {
 }
 ```
 
-Nếu `legacyNetworkMode` vẫn được hỗ trợ nhưng đã lỗi thời, công cụ có thể báo:
+If `legacyNetworkMode` still works yet is outdated, the tool can emit:
 
 ```text
 DSL-DEPR-0003 warning: 'legacyNetworkMode' is deprecated; use 'network.mode'
 ```
 
-Warning thường được dùng cho:
+Warnings are commonly used for:
 
-- API hoặc cú pháp sắp bị loại bỏ.
-- Giá trị có thể gây hành vi không mong muốn.
-- Cấu hình thiếu tối ưu nhưng vẫn hợp lệ.
-- Khai báo có khả năng không bao giờ được sử dụng.
-- Rủi ro tương thích hoặc bảo trì.
+- APIs or syntax slated for removal.
+- Values that can cause unintended behavior.
+- Suboptimal yet valid configurations.
+- Declarations likely never referenced.
+- Compatibility or maintenance risks.
 
-Warning cần được chọn lọc. Nếu quá nhiều cảnh báo không quan trọng, người dùng có thể bỏ qua cả những cảnh báo thực sự cần xử lý.
+Use warnings selectively. Too many unimportant warnings train users to ignore critical ones.
 
 ### 4.3. Information
 
-`information` cung cấp thông tin hữu ích nhưng không nhất thiết chỉ ra lỗi hoặc rủi ro.
+`information` provides helpful details without necessarily indicating an error or risk.
 
-Ví dụ:
+Example:
 
 ```text
 DSL-INFO-0002 information: module 'analytics' was resolved from dependency version 2.1
 ```
 
-Thông tin này có thể giúp người dùng hiểu công cụ đã chọn module hoặc cấu hình nào. Không nên dùng information để báo lỗi bắt buộc sửa.
+This helps users confirm which module or setting the tool selected. Never use `information` for mandatory errors.
 
 ### 4.4. Hint
 
-`hint` thường gợi ý cải thiện nhỏ, ví dụ dùng cú pháp ngắn hơn hoặc loại bỏ thành phần thừa.
+`hint` typically suggests minor improvements, such as shorter syntax or removing redundant elements.
 
-Ví dụ:
+Example:
 
 ```text
 DSL-STYLE-0010 hint: parentheses around this expression are unnecessary
 ```
 
-Hint có thể đi kèm quick fix. Người dùng thường có thể bỏ qua mà không ảnh hưởng tính hợp lệ của chương trình.
+Hints may pair with quick fixes. Users can safely ignore them without affecting program validity.
 
-### 4.5. Fatal hoặc critical
+### 4.5. Fatal or critical
 
-Một số công cụ dùng `fatal` hoặc `critical` cho lỗi nghiêm trọng khiến toàn bộ tiến trình không thể tiếp tục, ví dụ không đọc được tệp cấu hình khởi động hoặc không nạp được grammar cần thiết.
+Some tools use `fatal` or `critical` for severe failures halting the entire process, such as failing to read a startup config file or failing to load a required grammar.
 
-Nếu dùng `fatal`, cần phân biệt nó với `error` thông thường:
+If using `fatal`, distinguish it from normal `error`:
 
-- `error`: chương trình hoặc một phần đầu vào không hợp lệ; công cụ có thể tiếp tục phân tích để báo thêm lỗi.
-- `fatal`: công cụ không thể tiếp tục công việc hiện tại một cách có ý nghĩa.
+- `error`: the program or part of the input is invalid; the tool can continue analyzing to report more errors.
+- `fatal`: the tool cannot meaningfully continue its current task.
 
-Không nên tạo quá nhiều mức severity gần giống nhau nếu chúng không dẫn đến hành vi khác biệt rõ.
+Avoid defining too many similar severity levels unless they drive noticeably different behavior.
 
-## 5. Mức độ và hành vi của công cụ
+## 5. Severity levels and tool behavior
 
-Severity không chỉ là màu sắc hiển thị. Nó có thể ảnh hưởng đến exit code, quyết định triển khai, chính sách CI hoặc cách IDE hiển thị diagnostic.
+Severity is more than display color. It can govern exit codes, deployment gates, CI policies, or how IDEs render diagnostics.
 
-Một chính sách đơn giản:
+A simple policy:
 
-| Severity | Chương trình hợp lệ? | CI mặc định | Hiển thị thường gặp |
+| Severity | Valid program? | Default CI | Typical display |
 |---|---|---|---|
-| Fatal | Không thể tiếp tục | Thất bại | Thông báo lỗi nghiêm trọng |
-| Error | Không hợp lệ theo quy tắc bắt buộc | Thất bại | Đánh dấu lỗi |
-| Warning | Có thể tiếp tục nhưng có rủi ro | Tùy chính sách | Cảnh báo |
-| Information | Không phải lỗi | Thành công nếu không có lỗi khác | Thông tin |
-| Hint | Không phải lỗi | Thành công | Gợi ý |
+| Fatal | Cannot continue | Fails | Critical error notice |
+| Error | Invalid under mandatory rules | Fails | Error highlight |
+| Warning | Can continue with risk | Policy-dependent | Warning marker |
+| Information | Not an error | Succeeds if no other errors | Info notice |
+| Hint | Not an error | Succeeds | Subtle suggestion |
 
-Bảng này là chính sách ví dụ. Mỗi công cụ cần nói rõ severity nào làm bước kiểm tra thất bại.
+This table is an example policy. Every tool must document which severities fail validation.
 
-### 5.1. Severity không đồng nhất với exit code
+### 5.1. Severity is not synonymous with exit code
 
-Exit code là kết quả của một tiến trình hoặc lệnh CLI. Severity là thuộc tính của từng diagnostic. Một lần chạy có thể tạo nhiều diagnostic ở nhiều mức nhưng chỉ có một exit code tổng thể.
+An exit code is the outcome of a process or CLI command. Severity is a property of an individual diagnostic. One run can emit diagnostics across several severities while returning a single overall exit code.
 
-Ví dụ:
+Example:
 
 ```text
 DSL-TYPE-0017 error: invalid property type
@@ -279,11 +279,11 @@ DSL-STYLE-0010 hint: unnecessary parentheses
 Process exit code: 1
 ```
 
-Exit code `1` có thể biểu thị lần kiểm tra thất bại vì có error, dù vẫn có warning và hint. Công cụ cần định nghĩa quy tắc tổng hợp exit code rõ ràng.
+Exit code `1` indicates validation failed because an error occurred, even though warnings and hints were also present. Tools must define explicit exit-code aggregation rules.
 
-### 5.2. Warning có thể trở thành lỗi theo cấu hình
+### 5.2. Warnings can become errors via configuration
 
-Một dự án có thể chọn chế độ nghiêm ngặt, trong đó một số warning được nâng thành error. Ví dụ, nhóm phát triển có thể yêu cầu không còn cú pháp deprecated trong nhánh chuẩn bị phát hành.
+A project may opt into strict mode where certain warnings are promoted to errors. For example, a team may forbid deprecated syntax on release branches.
 
 ```text
 diagnostics {
@@ -291,11 +291,11 @@ diagnostics {
 }
 ```
 
-Đây là cú pháp giả định. Cần phân biệt severity gốc do analyzer phát ra với severity hiệu lực sau khi áp dụng chính sách cấu hình. Điều này giúp công cụ vẫn giữ được bản chất diagnostic trong khi cho phép từng dự án đặt ngưỡng chất lượng khác nhau.
+This syntax is hypothetical. Distinguish the original severity emitted by the analyzer from the effective severity after applying configuration policies. This preserves the diagnostic's intrinsic nature while letting projects enforce custom quality gates.
 
-### 5.3. Tắt hoặc lọc diagnostic
+### 5.3. Disabling or filtering diagnostics
 
-Một công cụ có thể cho phép bỏ qua một số mã:
+A tool may allow suppressing specific codes:
 
 ```text
 diagnostics {
@@ -303,55 +303,55 @@ diagnostics {
 }
 ```
 
-Việc tắt diagnostic nên được kiểm soát và có phạm vi rõ, chẳng hạn theo dự án, tệp, dòng hoặc khối. Nếu tắt quá rộng, người dùng có thể vô tình che mất vấn đề quan trọng.
+Suppression should be controlled and clearly scoped—by project, file, line, or block. Overly broad suppression risks masking real bugs.
 
-## 6. Phân biệt severity với loại vấn đề
+## 6. Distinguishing severity from issue category
 
-Severity trả lời mức độ nghiêm trọng. **Category** hoặc **kind** mô tả nhóm nội dung của diagnostic. Hai thuộc tính này nên được lưu riêng.
+Severity expresses seriousness. **Category** (or **kind**) describes the subject area of the diagnostic. Store these two attributes separately.
 
-Ví dụ:
+Examples:
 
 | Diagnostic | Category | Severity |
 |---|---|---|
-| Không nhận diện được ký tự `@` | Lexical | Error |
-| Tên `Customer` không tồn tại | Name resolution | Error |
-| Thuộc tính `legacyMode` đã deprecated | Compatibility | Warning |
-| Import không được sử dụng | Style/Usage | Hint hoặc Warning |
-| Đã chọn phiên bản dependency 2.1 | Build/Resolution | Information |
+| Unrecognized character `@` | Lexical | Error |
+| Name `Customer` does not exist | Name resolution | Error |
+| Property `legacyMode` is deprecated | Compatibility | Warning |
+| Unused import | Style/Usage | Hint or Warning |
+| Selected dependency version 2.1 | Build/Resolution | Information |
 
-Một category có thể chứa diagnostic ở nhiều mức độ. Ví dụ, một cảnh báo kiểu dữ liệu có thể là warning trong chế độ linh hoạt nhưng thành error trong chế độ nghiêm ngặt.
+One category can contain diagnostics of varying severities. For instance, a type warning might be a `warning` in lenient mode and an `error` in strict mode.
 
-## 7. Thiết kế thông điệp gắn với mã lỗi
+## 7. Designing messages tied to error codes
 
-Mã lỗi định danh quy tắc; message giải thích trường hợp cụ thể. Một thông báo tốt cần dễ hiểu, chỉ rõ đối tượng liên quan và tránh bắt người dùng phải suy luận quá nhiều.
+The error code identifies the rule; the message explains the concrete instance. A good message is clear, pinpoints the relevant element, and saves the user from guessing.
 
-Ví dụ thông báo kém:
+Poor message example:
 
 ```text
 Invalid value.
 ```
 
-Thông báo rõ hơn:
+Clearer message:
 
 ```text
 DSL-RULE-0042 error: property 'replicas' must be an integer greater than 0; found 0
 ```
 
-Thông báo thứ hai cho biết:
+The second message states:
 
-- Mã quy tắc: `DSL-RULE-0042`.
-- Mức độ: `error`.
-- Thành phần liên quan: `replicas`.
-- Điều kiện mong đợi: số nguyên lớn hơn 0.
-- Giá trị thực tế: `0`.
+- Rule code: `DSL-RULE-0042`.
+- Severity: `error`.
+- Target element: `replicas`.
+- Expected condition: integer greater than 0.
+- Actual value: `0`.
 
-### 7.1. Message nên mô tả vấn đề, không chỉ lặp mã
+### 7.1. Messages should describe the issue, not just repeat the code
 
-Không nên tạo message như `Error DSL1001` vì nó không giúp người dùng hiểu cần sửa gì. Mã dùng để tra cứu; message dùng để giải thích tại ngữ cảnh cụ thể.
+Avoid messages like `Error DSL1001` because they give no clue what to fix. Codes are for lookup; messages are for contextual explanation.
 
-### 7.2. Tách message template và tham số
+### 7.2. Separate message templates from arguments
 
-Một cách triển khai tốt là lưu message template cùng các tham số:
+A good design stores a message template alongside arguments:
 
 ```text
 code: DSL-RULE-0042
@@ -362,24 +362,24 @@ arguments:
   actual: 0
 ```
 
-Renderer có thể tạo message cho terminal, IDE hoặc tài liệu. Cách này hỗ trợ localization và giúp công cụ máy đọc dữ liệu mà không phải phân tích chuỗi message.
+Renderers generate messages for terminals, IDEs, or docs. This supports localization and lets machines inspect arguments without parsing formatted text.
 
-### 7.3. Hướng dẫn sửa và quick fix
+### 7.3. Remediation guidance and quick fixes
 
-Diagnostic có thể bổ sung `help` hoặc `suggestion`:
+Diagnostics can add `help` or `suggestion`:
 
 ```text
 DSL-DEPR-0003 warning: 'legacyNetworkMode' is deprecated
 Help: replace it with 'network.mode'
 ```
 
-Nếu có thể tạo sửa tự động an toàn, công cụ có thể cung cấp quick fix với vùng thay thế và văn bản mới. Không nên đề xuất sửa tự động khi công cụ chưa đủ thông tin để bảo đảm không đổi ý nghĩa chương trình.
+If a safe automatic fix exists, provide a quick fix with a replacement range and new text. Do not suggest auto-edits when the tool lacks confidence that program meaning stays intact.
 
-## 8. Vị trí nguồn và thông tin liên quan
+## 8. Source location and related information
 
-Một diagnostic hữu ích thường gắn với vị trí cụ thể trong mã nguồn. Công cụ có thể lưu một khoảng nguồn (*source span*) gồm tệp, offset bắt đầu và kết thúc, hoặc range theo dòng/cột.
+A helpful diagnostic usually attaches to a concrete source location. Tools can store a *source span* containing file, start/end offsets, or line/column ranges.
 
-Ví dụ:
+Example:
 
 ```text
 config.dsl:2:16: error DSL-RULE-0042: property 'replicas' must be greater than 0
@@ -387,32 +387,32 @@ config.dsl:2:16: error DSL-RULE-0042: property 'replicas' must be greater than 0
                ^
 ```
 
-Vị trí giúp IDE gạch chân đúng đoạn mã và người dùng tìm được nơi cần sửa.
+Locations let IDEs underline the right slice and help users find where to edit.
 
-### 8.1. Span chính
+### 8.1. Primary span
 
-Span chính chỉ vị trí quan trọng nhất của vấn đề. Với lỗi kiểu dữ liệu, có thể tô sáng giá trị sai. Với lỗi tên không tồn tại, có thể tô sáng tên định danh.
+The primary span identifies the focal point of the issue. For type errors, highlight the mismatched value. For undefined names, highlight the identifier.
 
-### 8.2. Thông tin liên quan
+### 8.2. Related information
 
-Một vấn đề có thể liên quan đến nhiều vị trí. Ví dụ, tên biến bị khai báo trùng:
+An issue can span multiple spots. For instance, duplicate variable declarations:
 
 ```text
 let region = "asia"
 let region = "europe"
 ```
 
-Diagnostic tại khai báo thứ hai có thể kèm vị trí khai báo đầu tiên để giải thích xung đột. Thông tin liên quan không nhất thiết là một diagnostic độc lập.
+The diagnostic at the second declaration can include the first declaration's location to explain the conflict. Related info does not have to be an independent diagnostic.
 
-### 8.3. Lỗi không có vị trí nguồn
+### 8.3. Errors without a source location
 
-Một số diagnostic phát sinh ngoài văn bản, ví dụ không tải được plugin hoặc không kết nối được dịch vụ. Khi không có span phù hợp, công cụ có thể gắn diagnostic với tệp cấu hình liên quan hoặc hiển thị ở cấp workspace/process. Không nên tạo một vị trí giả gây hiểu nhầm.
+Some diagnostics originate outside source text, such as failing to load a plugin or connect to a service. Without an appropriate span, attach the diagnostic to the relevant config file or surface it at workspace/process level. Never invent misleading dummy locations.
 
-## 9. Diagnostic có cấu trúc và định dạng máy đọc
+## 9. Structured diagnostics and machine-readable formats
 
-Terminal có thể hiển thị diagnostic dưới dạng văn bản, nhưng IDE và CI thường cần định dạng máy đọc được.
+Terminals render diagnostics as text, while IDEs and CI usually require machine-readable formats.
 
-Một cấu trúc JSON minh họa:
+An illustrative JSON representation:
 
 ```json
 {
@@ -429,25 +429,25 @@ Một cấu trúc JSON minh họa:
 }
 ```
 
-Tên trường và quy ước tọa độ phụ thuộc định dạng giao tiếp. Ví dụ trên minh họa dữ liệu có cấu trúc, không phải schema bắt buộc.
+Field names and coordinate conventions depend on the integration protocol. The snippet illustrates structured data, not a mandatory schema.
 
-### 9.1. Vì sao không nên chỉ xuất chuỗi văn bản?
+### 9.1. Why not output plain text strings only?
 
-Nếu CI phải phân loại lỗi bằng cách tìm từ `error` hoặc phân tích câu message, thay đổi ngôn ngữ hiển thị có thể làm script hỏng. Trường `code` và `severity` riêng giúp máy xử lý ổn định hơn.
+If CI classifies failures by grepping for `error` or scraping message sentences, changing display language breaks scripts. Separate `code` and `severity` fields allow stable automation.
 
-### 9.2. LSP và IDE
+### 9.2. LSP and IDEs
 
-Language Server Protocol (LSP) định nghĩa cách server gửi diagnostics đến editor. Diagnostic trong LSP có thể có range, severity, code, source, message, tags và related information.
+The Language Server Protocol (LSP) specifies how servers deliver diagnostics to editors. An LSP Diagnostic supports range, severity, code, source, message, tags, and related information.
 
-Một DSL server có thể gửi cùng mã lỗi cho nhiều editor. IDE quyết định cách tô màu, gạch chân và trình bày thông tin, còn server chịu trách nhiệm tạo diagnostic chính xác.
+One DSL server can deliver identical codes across many editors. Each IDE decides colors, underlines, and layout, while the server focuses on emitting accurate diagnostics.
 
-### 9.3. Định dạng cho CI
+### 9.3. Formats for CI
 
-CI có thể cần JSON, SARIF hoặc định dạng riêng để tổng hợp kết quả từ nhiều công cụ. Khi xuất, cần giữ code và severity riêng biệt, đồng thời giữ vị trí nguồn nếu có.
+CI pipelines may require JSON, SARIF, or custom formats to aggregate findings across tools. Preserve separate code, severity, and source locations when exporting.
 
-## 10. Severity trong các giai đoạn chẩn đoán
+## 10. Severity across diagnostic phases
 
-Mỗi giai đoạn của pipeline DSL có thể phát diagnostic với mã và mức độ khác nhau.
+Each phase of a DSL pipeline emits diagnostics with distinct codes and severities.
 
 ```text
 Source
@@ -469,26 +469,26 @@ Code generation / Runtime
      GEN-xxxx, RUN-xxxx
 ```
 
-Ví dụ:
+Examples:
 
-| Giai đoạn | Diagnostic | Severity thường gặp |
+| Phase | Diagnostic | Typical severity |
 |---|---|---|
-| Lexer | Ký tự không thuộc tập token | Error |
-| Parser | Thiếu dấu `}` | Error |
-| Name resolution | Tham chiếu đến tên chưa khai báo | Error |
-| Type checking | Truyền chuỗi vào tham số cần số nguyên | Error |
-| Validation | Thuộc tính deprecated | Warning |
-| Validation | Import không dùng | Hint hoặc Warning |
-| Code generation | Backend không hỗ trợ một tính năng tùy chọn | Error hoặc Warning tùy hợp đồng |
-| Runtime | Dịch vụ bên ngoài tạm thời không phản hồi | Error tại lần thực thi, có thể retry |
+| Lexer | Character outside token set | Error |
+| Parser | Missing `}` | Error |
+| Name resolution | Reference to undeclared name | Error |
+| Type checking | Passing string to integer parameter | Error |
+| Validation | Deprecated property | Warning |
+| Validation | Unused import | Hint or Warning |
+| Code generation | Backend lacks optional feature | Error or Warning per contract |
+| Runtime | External service temporarily unresponsive | Error for that run; possibly retriable |
 
-Severity không nên được quyết định chỉ bởi giai đoạn phát hiện. Một vấn đề parser thường là error, nhưng một thông báo runtime có thể là warning nếu đó chỉ là tình huống phục hồi được và chương trình tiếp tục đúng theo thiết kế.
+Severity should not be determined purely by detection phase. A parser issue is nearly always an error, whereas a runtime notice can be a warning if it is recoverable and execution continues properly as designed.
 
-## 11. Mã lỗi và mức độ trong CLI
+## 11. Error codes and severities in CLIs
 
-Một CLI cho DSL thường cần trình bày diagnostics rõ ràng và có thể lọc theo mức độ.
+A DSL CLI typically needs clear diagnostic presentation and severity filtering.
 
-Ví dụ:
+Example:
 
 ```text
 $ dsl check config.dsl
@@ -500,114 +500,114 @@ config.dsl:8:1: hint DSL-STYLE-0010: remove the unused declaration 'oldEndpoint'
 1 error, 1 warning, 1 hint
 ```
 
-### 11.1. Exit code
+### 11.1. Exit codes
 
-CLI cần quy định rõ khi nào trả exit code khác 0. Một chính sách thường gặp:
+The CLI must specify clearly when a non-zero exit code is returned. A typical policy:
 
-- Có ít nhất một error hoặc fatal: trả mã thất bại.
-- Chỉ có warning, information hoặc hint: trả thành công, trừ khi cấu hình yêu cầu warning làm thất bại.
-- Không có diagnostic: trả thành công.
+- At least one error or fatal: return failure code.
+- Only warnings, information, or hints: return success, unless configuration treats warnings as failures.
+- Zero diagnostics: return success.
 
-Không nên suy ra exit code từ số lượng diagnostic mà không có chính sách được công bố.
+Never derive exit codes arbitrarily from raw diagnostic counts without a documented policy.
 
-### 11.2. Lọc theo severity
+### 11.2. Filtering by severity
 
-CLI có thể cung cấp tùy chọn như:
+The CLI can provide options such as:
 
 ```text
 dsl check --min-severity warning config.dsl
 ```
 
-Lệnh có thể chỉ hiển thị warning và các mức nghiêm trọng hơn. Nếu hỗ trợ lọc, cần xác định việc lọc chỉ ảnh hưởng hiển thị hay còn ảnh hưởng kết quả kiểm tra và exit code.
+This can display warnings and higher severities only. When filtering is supported, clarify whether it affects display only or also validation checks and exit codes.
 
-### 11.3. Tắt một mã cụ thể
+### 11.3. Disabling specific codes
 
-Ví dụ:
+Example:
 
 ```text
 dsl check --disable DSL-STYLE-0010 config.dsl
 ```
 
-Tùy chọn này có thể hữu ích khi một hint không phù hợp với quy ước dự án. Tuy nhiên, công cụ nên hỗ trợ cấu hình có thể kiểm tra trong repository để các thành viên nhóm dùng cùng chính sách.
+This option is useful when a hint clashes with project conventions. Still, tools should support repository-checked config files so all team members enforce the same policy.
 
-## 12. Chính sách severity theo dự án
+## 12. Project-level severity policies
 
-Một quy tắc có thể có mức độ mặc định, nhưng dự án có thể muốn điều chỉnh theo môi trường.
+A rule has a default severity, yet projects may tune it per environment.
 
-Ví dụ:
+Example:
 
-| Diagnostic | Mặc định | Dự án phát triển | CI phát hành |
+| Diagnostic | Default | Dev project | Release CI |
 |---|---|---|---|
-| Cú pháp không hợp lệ | Error | Error | Error |
-| Tên không tồn tại | Error | Error | Error |
-| API deprecated | Warning | Warning | Error |
-| Import không dùng | Hint | Hint | Warning |
-| Định dạng không chuẩn | Information hoặc Hint | Hint | Warning nếu bắt buộc format |
+| Invalid syntax | Error | Error | Error |
+| Undefined name | Error | Error | Error |
+| Deprecated API | Warning | Warning | Error |
+| Unused import | Hint | Hint | Warning |
+| Non-standard formatting | Information or Hint | Hint | Warning if format enforced |
 
-Chính sách này giúp nhóm tăng dần mức nghiêm ngặt mà không buộc mọi dự án thay đổi cùng lúc.
+Such policies let teams tighten standards gradually without forcing immediate global rewrites.
 
-### 12.1. Cấu hình theo mã
+### 12.1. Per-code configuration
 
-Cho phép cấu hình severity theo mã cụ thể giúp tránh phải nâng tất cả warning thành error khi chỉ một số quy tắc quan trọng cần được bắt buộc.
+Allowing per-code severity tuning prevents forcing teams to promote every warning to an error when only specific high-impact rules must be strictly enforced.
 
-### 12.2. Cấu hình theo phạm vi
+### 12.2. Per-scope configuration
 
-Một số dự án cho phép ngoại lệ theo tệp hoặc đoạn mã. Nếu hỗ trợ, cần xác định thứ tự ưu tiên giữa cấu hình toàn cục, cấu hình module và suppression cục bộ.
+Some projects permit exemptions per file or snippet. If supported, define precedence across global config, module config, and local suppressions.
 
-### 12.3. Suppression có lý do
+### 12.3. Justified suppressions
 
-Nếu cho phép bỏ qua diagnostic trong mã nguồn, nên yêu cầu hoặc khuyến khích ghi lý do:
+When allowing inline diagnostic suppressions, require or encourage stating a reason:
 
 ```text
 // diagnostic-disable DSL-DEPR-0003: compatibility with partner schema v1
 legacyNetworkMode = true
 ```
 
-Đây là cú pháp giả định. Một suppression có lý do giúp người bảo trì hiểu vì sao ngoại lệ tồn tại và khi nào có thể gỡ bỏ.
+This syntax is illustrative. Documented reasons help maintainers understand why an exemption exists and when it can be removed.
 
-## 13. Vòng đời và quản lý phiên bản mã lỗi
+## 13. Error code lifecycle and versioning
 
-Hệ thống mã lỗi cần được quản lý như một phần của giao diện công cụ. Một khi mã xuất hiện trong tài liệu, script hoặc cấu hình, việc đổi mã có thể ảnh hưởng đến người dùng.
+Error codes must be governed as part of the tool's public interface. Once a code appears in docs, scripts, or configs, changing it impacts users.
 
-### 13.1. Registry mã lỗi
+### 13.1. Error code registry
 
-Một registry có thể lưu:
+A registry can track:
 
-- Mã.
-- Tên ngắn của quy tắc.
-- Mô tả dài.
-- Severity mặc định.
+- Code.
+- Short rule name.
+- Long description.
+- Default severity.
 - Category.
-- Thành phần sở hữu.
-- Phiên bản được giới thiệu.
-- Trạng thái active hoặc retired.
-- Liên kết tài liệu và hướng sửa.
+- Owning component.
+- Version introduced.
+- Active or retired status.
+- Documentation links and remediation guidance.
 
-Registry giúp tránh cấp trùng mã và tạo tài liệu tham khảo tự động.
+A registry prevents duplicate codes and enables automated reference documentation.
 
-### 13.2. Không tái sử dụng mã đã nghỉ
+### 13.2. Never reuse retired codes
 
-Nếu mã `DSL-RULE-0042` đã từng có nghĩa là “replicas phải lớn hơn 0”, không nên dùng lại mã đó cho một lỗi khác sau khi quy tắc cũ bị loại bỏ. Người dùng có thể còn lưu cấu hình suppression hoặc script nhận diện mã cũ.
+If `DSL-RULE-0042` once meant "`replicas` must be greater than 0", never reuse it for another error after removing the old rule. Users may still have suppressions or scripts matching the old code.
 
-### 13.3. Thay đổi message
+### 13.3. Changing messages
 
-Message có thể được cải thiện mà không cần đổi mã nếu ý nghĩa quy tắc không đổi. Ví dụ, câu thông báo có thể được viết rõ hơn hoặc dịch sang ngôn ngữ khác.
+Messages can be improved without changing codes if rule meaning stays intact. For instance, wording can be clarified or translated into another language.
 
-Nếu quy tắc thay đổi bản chất, cần cân nhắc mã mới hoặc ghi rõ trong tài liệu để tích hợp bên ngoài không hiểu sai.
+If a rule's fundamental meaning changes, consider allocating a new code or documenting the change clearly so external integrations do not misinterpret it.
 
-### 13.4. Thay đổi severity
+### 13.4. Changing severities
 
-Severity mặc định có thể thay đổi nếu mức rủi ro được đánh giá lại, nhưng thay đổi này có thể làm CI trước đây thành công nay thất bại hoặc ngược lại. Nên ghi chú trong release notes và cho dự án thời gian điều chỉnh.
+Default severity may shift if risk is reassessed, yet doing so can cause previously passing CI builds to fail or vice versa. Document changes in release notes and give projects migration notice.
 
-### 13.5. Retired và obsolete codes
+### 13.5. Retired and obsolete codes
 
-Mã đã nghỉ nên vẫn có trang tra cứu hoặc mục lịch sử, ghi rõ phiên bản cuối cùng còn sử dụng và mã thay thế nếu có. Điều này hữu ích khi người dùng gặp log cũ hoặc đọc tài liệu của phiên bản trước.
+Retired codes should retain a lookup entry or changelog note stating the last active version and replacement code if any. This helps users investigating historical logs or reading older docs.
 
-## 14. Localization và khả năng đọc của message
+## 14. Localization and message readability
 
-Mã lỗi nên ổn định và độc lập ngôn ngữ. Message có thể được dịch để phục vụ người dùng ở nhiều môi trường.
+Error codes should be stable and language-independent. Messages can be localized for users in various regions.
 
-Ví dụ cùng một diagnostic:
+Example of the same diagnostic:
 
 ```text
 code: DSL-RULE-0042
@@ -619,55 +619,55 @@ arguments:
   actual: 0
 ```
 
-Renderer tiếng Việt có thể hiển thị:
+A Vietnamese renderer can display:
 
 ```text
 Thuộc tính 'replicas' phải có giá trị ít nhất là 1; giá trị hiện tại là 0.
 ```
 
-Renderer tiếng Anh có thể hiển thị:
+An English renderer can display:
 
 ```text
 Property 'replicas' must be at least 1; found 0.
 ```
 
-Script và IDE nên dựa vào code, severity và dữ liệu có cấu trúc, không dựa vào câu message đã được dịch.
+Scripts and IDEs should rely on code, severity, and structured arguments—never translated message text.
 
-## 15. Bảo mật và thông tin nhạy cảm trong diagnostic
+## 15. Security and sensitive data in diagnostics
 
-Diagnostic có thể xuất hiện trong terminal, log CI, báo cáo hoặc hệ thống theo dõi lỗi. Vì vậy, message không nên vô tình tiết lộ bí mật.
+Diagnostics can surface in terminals, CI logs, build reports, or issue trackers. Messages must never accidentally leak secrets.
 
-Ví dụ không nên đưa trực tiếp vào message:
+Never include directly in messages:
 
-- Password hoặc access token.
-- Khóa API.
-- Nội dung dữ liệu cá nhân không cần thiết.
-- Đường dẫn nội bộ hoặc thông tin hạ tầng nhạy cảm nếu người nhận không được phép xem.
+- Passwords or access tokens.
+- API keys.
+- Unnecessary personal data.
+- Sensitive internal paths or infrastructure details when recipients lack clearance.
 
-Thay vì hiển thị toàn bộ giá trị bí mật, có thể chỉ ra tên thuộc tính hoặc dạng lỗi:
+Instead of printing a secret value, name the property or error category:
 
 ```text
 DSL-CONFIG-0012 error: credential 'database.password' is missing or invalid
 ```
 
-Nếu cần ghi log để điều tra, nên dùng cơ chế bảo vệ quyền truy cập và che dữ liệu nhạy cảm. Severity cao không phải lý do để in toàn bộ dữ liệu nguồn hoặc thông tin bí mật.
+If detailed logging is required for troubleshooting, enforce access controls and mask sensitive values. High severity is never an excuse to dump raw source or secret credentials.
 
-## 16. Ví dụ tổng hợp: thiết kế catalog diagnostic
+## 16. Comprehensive example: designing a diagnostic catalog
 
-Một DSL triển khai dịch vụ có thể định nghĩa registry như sau:
+A service deployment DSL can define a registry such as:
 
-| Code | Category | Severity mặc định | Ý nghĩa |
+| Code | Category | Default severity | Meaning |
 |---|---|---|---|
-| `DSL-LEX-0001` | Lexical | Error | Ký tự không hợp lệ |
-| `DSL-PARSE-0004` | Parsing | Error | Thiếu dấu đóng khối |
-| `DSL-NAME-0010` | Name resolution | Error | Không tìm thấy định danh |
-| `DSL-TYPE-0017` | Type checking | Error | Giá trị không đúng kiểu |
-| `DSL-RULE-0042` | Domain validation | Error | Số replica không hợp lệ |
-| `DSL-DEPR-0003` | Compatibility | Warning | Thuộc tính đã deprecated |
-| `DSL-STYLE-0010` | Style | Hint | Có thể bỏ khai báo không dùng |
-| `DSL-INFO-0002` | Resolution | Information | Đã chọn phiên bản dependency |
+| `DSL-LEX-0001` | Lexical | Error | Invalid character |
+| `DSL-PARSE-0004` | Parsing | Error | Missing block closing brace |
+| `DSL-NAME-0010` | Name resolution | Error | Identifier not found |
+| `DSL-TYPE-0017` | Type checking | Error | Property value type mismatch |
+| `DSL-RULE-0042` | Domain validation | Error | Invalid replica count |
+| `DSL-DEPR-0003` | Compatibility | Warning | Deprecated property |
+| `DSL-STYLE-0010` | Style | Hint | Unused declaration can be removed |
+| `DSL-INFO-0002` | Resolution | Information | Dependency version selected |
 
-Với tệp:
+Given file:
 
 ```text
 service "catalog" {
@@ -677,7 +677,7 @@ service "catalog" {
 }
 ```
 
-Công cụ có thể phát:
+The tool can emit:
 
 ```text
 config.dsl:2:16: error DSL-TYPE-0017: property 'replicas' expects Integer, found String
@@ -687,65 +687,65 @@ config.dsl:4:5: hint DSL-STYLE-0010: declaration 'unusedEndpoint' is not referen
 1 error, 1 warning, 1 hint
 ```
 
-Lần kiểm tra có thể trả exit code thất bại vì có error. Warning và hint vẫn được hiển thị để người dùng có thể xử lý thêm.
+Validation exits with failure because of the error, while warnings and hints still appear so the user can clean them up too.
 
-## 17. Hướng dẫn cho người dùng khi gặp mã lỗi
+## 17. Guide for users encountering error codes
 
-Khi gặp diagnostic, người dùng có thể thực hiện theo trình tự:
+When encountering a diagnostic, users can follow this sequence:
 
-1. Đọc severity để hiểu mức độ ảnh hưởng.
-2. Đọc message để biết thành phần và điều kiện bị vi phạm.
-3. Ghi lại code để tra tài liệu hoặc tìm kiếm trong hệ thống hỗ trợ.
-4. Xem vị trí nguồn và thông tin liên quan.
-5. Đọc hướng sửa hoặc áp dụng quick fix nếu có.
-6. Nếu chưa rõ, tra registry mã lỗi và ghi kèm phiên bản công cụ khi báo sự cố.
+1. Check severity to gauge impact.
+2. Read the message to identify the affected element and violated condition.
+3. Note the code to look up docs or search support resources.
+4. Inspect the source location and related information.
+5. Read remediation hints or apply a quick fix if available.
+6. If unclear, consult the error code registry and include the tool version when filing an issue.
 
-Khi gửi báo cáo lỗi, nên cung cấp mã, phiên bản DSL tool, đoạn mã tối thiểu có thể tái hiện và thông điệp đầy đủ. Không nên gửi bí mật hoặc dữ liệu nhạy cảm trong tệp cấu hình.
+When submitting bug reports, attach the code, DSL tool version, minimal reproducible snippet, and full diagnostic message. Never send secrets or sensitive data in config samples.
 
-## 18. Những sai lầm thường gặp
+## 18. Common mistakes
 
-**Dùng message làm định danh.** Message có thể thay đổi hoặc được dịch; công cụ tích hợp nên dùng mã ổn định.
+**Using messages as identifiers.** Messages evolve and get translated; tool integrations need stable codes.
 
-**Tạo mã mới cho mọi lần xuất hiện.** Mã nên định danh loại quy tắc, còn vị trí và tham số mô tả từng lần xuất hiện.
+**Minting new codes for every instance.** Codes identify rule types; locations and arguments describe individual occurrences.
 
-**Không định nghĩa severity nhất quán.** Nếu mỗi analyzer hiểu warning hoặc error khác nhau, người dùng không thể dự đoán kết quả CLI và CI.
+**Inconsistent severity definitions.** If analyzers disagree on warning vs. error, CLI and CI results become unpredictable.
 
-**Dùng warning cho mọi vấn đề.** Cảnh báo quá nhiều làm người dùng mất niềm tin và bỏ qua cả cảnh báo quan trọng.
+**Using warning for everything.** Excessive warnings erode user trust and cause real warnings to be ignored.
 
-**Đồng nhất severity với exit code.** Một lần chạy có thể chứa nhiều diagnostic; exit code là kết quả tổng hợp theo chính sách CLI.
+**Equating severity with exit code.** One run yields many diagnostics; exit codes are aggregated per CLI policy.
 
-**Tái sử dụng mã đã nghỉ.** Script hoặc cấu hình suppression cũ có thể áp dụng nhầm vào một quy tắc mới.
+**Reusing retired codes.** Old scripts or suppression rules may inadvertently match a newly introduced rule.
 
-**Không tách category và severity.** Nhóm vấn đề và mức độ nghiêm trọng là hai thuộc tính độc lập.
+**Failing to separate category and severity.** Issue subject and seriousness are orthogonal dimensions.
 
-**Chỉ xuất chuỗi văn bản.** IDE và CI cần code, severity, range và các trường có cấu trúc để xử lý ổn định.
+**Outputting plain strings only.** IDEs and CI need codes, severities, ranges, and structured fields for stable handling.
 
-**Đưa bí mật vào message.** Diagnostic có thể được lưu trong log hoặc gửi đến dịch vụ bên ngoài; cần che thông tin nhạy cảm.
+**Embedding secrets in messages.** Diagnostics get logged or shipped to external services; always mask sensitive data.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- Diagnostic là bản ghi có cấu trúc mô tả lỗi, cảnh báo hoặc thông tin do công cụ DSL phát hiện.
-- Mã lỗi định danh loại vấn đề; severity cho biết mức độ nghiêm trọng hoặc mức độ cần chú ý.
-- Mã nên ổn định, không phụ thuộc message và không được tái sử dụng cho ý nghĩa khác.
-- Một bộ mức độ phổ biến gồm fatal, error, warning, information và hint; ý nghĩa cụ thể phải được công cụ định nghĩa.
-- Severity có thể ảnh hưởng đến hiển thị, CI, exit code và chính sách triển khai, nhưng không đồng nhất với exit code.
-- Category mô tả nhóm vấn đề và nên được lưu riêng với severity.
-- Diagnostic hữu ích cần message rõ, vị trí nguồn, thông tin liên quan và hướng sửa khi có thể.
-- Định dạng máy đọc giúp IDE, LSP, CI và script xử lý diagnostic mà không phân tích câu message.
-- Registry và versioning giúp duy trì mã lỗi ổn định qua các phiên bản.
-- Message cần tránh tiết lộ password, token và dữ liệu nhạy cảm.
+- A diagnostic is a structured record describing an error, warning, or info reported by DSL tooling.
+- Error codes identify issue kinds; severity indicates seriousness or attention level.
+- Codes must be stable, independent of wording, and never reused for different meanings.
+- A common severity set is fatal, error, warning, information, and hint; exact semantics must be documented by the tool.
+- Severity influences display, CI, exit codes, and deployment gates, yet is distinct from exit codes.
+- Category describes the issue domain and should be stored separately from severity.
+- Useful diagnostics need clear messages, source locations, related info, and fix hints where possible.
+- Machine-readable formats let IDEs, LSPs, CI, and scripts process diagnostics without scraping prose.
+- Registries and versioning keep error codes reliable across releases.
+- Messages must avoid exposing passwords, tokens, and sensitive data.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-1. Mã lỗi và severity trả lời hai câu hỏi khác nhau nào?
-2. Vì sao mã lỗi nên ổn định trong khi message có thể thay đổi hoặc được dịch?
-3. Một diagnostic thường có những trường dữ liệu nào?
-4. Phân biệt error, warning, information và hint bằng ví dụ trong DSL.
-5. Vì sao severity không đồng nhất với exit code của CLI?
-6. Category khác severity như thế nào?
-7. Tại sao không nên tái sử dụng mã lỗi đã nghỉ cho một quy tắc mới?
-8. Một dự án có thể nâng warning thành error theo chính sách như thế nào?
-9. Vì sao IDE và CI cần diagnostic có cấu trúc thay vì chỉ nhận một chuỗi message?
-10. Khi một tên bị khai báo trùng, diagnostic có thể sử dụng span chính và related information ra sao?
-11. Những thông tin nào không nên xuất hiện trong message hoặc log diagnostic?
-12. Hãy đề xuất một hệ thống mã lỗi cho lexer, parser, type checker và validator của một DSL nhỏ.
+1. Which two distinct questions do error code and severity answer?
+2. Why should error codes stay stable while messages can be updated or translated?
+3. What data fields does a diagnostic typically carry?
+4. Distinguish `error`, `warning`, `information`, and `hint` with DSL examples.
+5. Why is severity not identical to CLI exit code?
+6. How does category differ from severity?
+7. Why should retired error codes never be reused for new rules?
+8. How can a project promote warnings to errors via policy?
+9. Why do IDEs and CI require structured diagnostics instead of plain message strings?
+10. When a name is declared twice, how can a diagnostic use primary spans and related information?
+11. What kinds of information should never appear in diagnostic messages or logs?
+12. Propose an error coding scheme for the lexer, parser, type checker, and validator of a small DSL.

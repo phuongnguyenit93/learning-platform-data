@@ -1,177 +1,177 @@
-# Vai trò của năng lực kỹ thuật đối với khả năng thích ứng
+# The Role of Engineering Capability in Adaptability
 
-## 1. Tại sao Agile không chỉ là lập kế hoạch linh hoạt?
+## 1. Why Is Agile Not Just Flexible Planning?
 
-Một nhóm phát triển nền tảng học trực tuyến nhận được phản hồi: người học thường bấm đăng ký khóa miễn phí nhiều lần vì không thấy thông báo xác nhận rõ ràng. Product Owner muốn cải thiện luồng đăng ký trong Sprint sắp tới. Nhóm nhanh chóng làm rõ user story, sắp thứ tự Product Backlog và thống nhất mục tiêu. Tuy nhiên, khi bắt đầu thay đổi, họ gặp ba khó khăn:
+A team developing an online learning platform receives feedback: learners often click to enroll in a free course multiple times because they do not see a clear confirmation message. The Product Owner wants to improve the enrollment flow in the upcoming Sprint. The team quickly refines the user story, orders the Product Backlog, and aligns on the goal. However, when they start making changes, they run into three difficulties:
 
-- Phần giao diện và API không có kiểm thử tích hợp; một thay đổi nhỏ về mã trạng thái làm thông báo thành công biến mất.
-- Mã xử lý đăng ký trùng nằm rải rác nhiều nơi; sửa một nhánh điều kiện lại làm hỏng việc hủy đăng ký.
-- Việc triển khai cần thao tác thủ công, thiếu giám sát và khó xác định lỗi sau phát hành.
+- The UI and API have no integration tests; a small change in status code causes the success message to disappear.
+- Duplicate-enrollment handling code is scattered across multiple places; fixing one conditional branch breaks enrollment cancellation.
+- Deployment requires manual steps, lacks monitoring, and makes post-release defects hard to pinpoint.
 
-Nhóm có thể tổ chức Daily Scrum đúng giờ, viết user story tốt và tiếp nhận phản hồi khách hàng liên tục, nhưng **vẫn không thể thích ứng nhanh** nếu mỗi lần đổi phần mềm đều gây lỗi khó dự đoán. Đó là lý do năng lực kỹ thuật (*engineering capability*) phải đồng hành với cách tổ chức Agile.
+A team can hold Daily Scrum on time, write good user stories, and continuously gather customer feedback, yet **still be unable to adapt quickly** if every software change introduces unpredictable defects. That is why *engineering capability* must go hand in hand with Agile organization.
 
-Tuyên ngôn Agile có nguyên tắc: **liên tục quan tâm đến sự xuất sắc kỹ thuật và thiết kế tốt sẽ nâng cao tính linh hoạt**. Ý nghĩa thực hành không phải chạy theo công nghệ mới hay xây kiến trúc cầu kỳ, mà là tạo đủ năng lực để:
+The Agile Manifesto includes the principle: **continuous attention to technical excellence and good design enhances agility**. In practice, this does not mean chasing new technologies or building overly elaborate architectures, but rather building enough capability to:
 
-1. **Hiểu nhanh** tác động của nhu cầu mới.
-2. **Thay đổi với phạm vi nhỏ** mà không kéo theo quá nhiều phần không liên quan.
-3. **Phát hiện lỗi sớm**, trước khi lỗi trở thành vấn đề của người dùng.
-4. **Tích hợp và giao Increment có chất lượng** theo nhịp bền vững.
-5. **Quan sát kết quả thật** và điều chỉnh tiếp dựa trên phản hồi.
+1. **Quickly understand** the impact of a new need.
+2. **Make changes in a small scope** without pulling in too many unrelated parts.
+3. **Detect defects early**, before they become user-facing problems.
+4. **Integrate and deliver a quality Increment** at a sustainable pace.
+5. **Observe real outcomes** and continue adjusting based on feedback.
 
-Chủ đề thuộc chương **Thực hành kỹ thuật** trong module **AGILE_DEVELOPMENT**, với phạm vi từ các giá trị/nguyên tắc Agile đến user story, backlog, Scrum, Kanban, XP và đo lường dòng công việc. Trọng tâm bài là giải thích **vì sao chất lượng kỹ thuật quyết định khả năng thích ứng**, cách phát triển năng lực đó và cách đánh giá hiệu quả thay vì chỉ đếm số công cụ đã cài.
+This topic belongs to the **Engineering Practices** chapter in the **AGILE_DEVELOPMENT** module, spanning from Agile values/principles to user stories, backlog, Scrum, Kanban, XP, and workflow metrics. The focus of this lesson is explaining **why technical quality determines adaptability**, how to develop that capability, and how to evaluate effectiveness rather than merely counting installed tools.
 
-**Thông điệp nền tảng:** *Agile giúp nhóm chọn điều cần thay đổi; năng lực kỹ thuật giúp nhóm thực hiện thay đổi ấy nhanh, an toàn và đủ thường xuyên để tiếp tục học hỏi.*
+**Core message:** *Agile helps the team choose what needs to change; engineering capability helps the team make that change quickly, safely, and frequently enough to keep learning.*
 
-## 2. “Năng lực kỹ thuật” bao gồm những gì?
+## 2. What Does "Engineering Capability" Include?
 
-Năng lực kỹ thuật không đồng nhất với tay nghề của một lập trình viên xuất sắc hoặc với số lượng công cụ DevOps. Đó là **khả năng của cả hệ thống phát triển** trong việc thiết kế, xây dựng, kiểm chứng, tích hợp, phát hành, vận hành và cải tiến phần mềm.
+Engineering capability is not identical to the craftsmanship of one outstanding programmer or the number of DevOps tools. It is **the capability of the entire development system** to design, build, verify, integrate, release, operate, and improve software.
 
-| Năng lực | Câu hỏi thực tế | Đóng góp vào thích ứng |
+| Capability | Practical Question | Contribution to Adaptability |
 | --- | --- | --- |
-| **Thiết kế có thể thay đổi** | Khi sửa một quy tắc, phải thay bao nhiêu nơi? | Giảm phạm vi tác động và chi phí đổi hướng |
-| **Kiểm thử đáng tin cậy** | Thay đổi có phá hành vi cũ hoặc ranh giới tích hợp không? | Phản hồi sớm về tính đúng đắn |
-| **Tích hợp liên tục (CI)** | Mã của nhiều người có được ghép và kiểm tra thường xuyên không? | Phát hiện xung đột gần thời điểm tạo ra |
-| **Tự động hóa giao hàng** | Có thể tạo artifact và triển khai lặp lại nhất quán không? | Giảm thao tác thủ công và rủi ro phát hành |
-| **Quan sát vận hành** | Sau khi giao, hệ thống có hoạt động đúng cho người dùng không? | Phát hiện sai lệch và học từ thực tế |
-| **An toàn, bảo mật, quyền dữ liệu** | Thay đổi có vi phạm những ranh giới bắt buộc không? | Thích ứng mà không đánh đổi an toàn |
-| **Hợp tác kỹ thuật** | Kiến thức và quyết định có bị khóa ở một người không? | Giảm chờ đợi, tăng khả năng hỗ trợ nhau |
-| **Quản lý nợ kỹ thuật** | Rủi ro và chi phí thay đổi có tích tụ không? | Giữ khả năng giao giá trị về lâu dài |
-| **Phản hồi từ sản phẩm** | Lát cắt được giao có giải quyết vấn đề người dùng không? | Hướng công sức kỹ thuật tới giá trị thật |
+| **Changeable design** | When modifying one rule, how many places must change? | Reduces blast radius and cost of changing direction |
+| **Reliable testing** | Does a change break existing behavior or integration boundaries? | Provides early feedback on correctness |
+| **Continuous Integration (CI)** | Is code from multiple people merged and verified frequently? | Detects conflicts close to the time they are created |
+| **Delivery automation** | Can artifacts be built and deployed consistently and repeatably? | Reduces manual steps and release risk |
+| **Operational observability** | After delivery, does the system work properly for users? | Detects deviations and enables learning from reality |
+| **Safety, security, data permissions** | Does a change violate mandatory boundaries? | Adapts without trading off safety |
+| **Technical collaboration** | Are knowledge and decisions locked inside one person? | Reduces waiting and increases mutual support |
+| **Technical debt management** | Are risks and change costs accumulating? | Preserves the ability to deliver value over the long term |
+| **Product feedback** | Does the delivered slice solve a user problem? | Directs engineering effort toward real value |
 
-Các năng lực này liên kết. Ví dụ, kiểm thử tự động tốt hỗ trợ refactoring; refactoring làm mã dễ thay đổi; thay đổi nhỏ giúp CI phát hiện xung đột sớm; CI đáng tin giúp phát hành ít rủi ro; quan sát sau phát hành giúp nhóm biết thay đổi có tạo ra outcome mong muốn không.
+These capabilities are interconnected. For example, good automated tests support refactoring; refactoring keeps code easy to change; small changes help CI detect conflicts early; reliable CI makes releases less risky; post-release observability helps the team know whether a change produced the desired outcome.
 
-### 2.1. Phân biệt kỹ năng cá nhân với năng lực tổ chức
+### 2.1. Distinguishing Individual Skill from Organizational Capability
 
-Một Developer có thể viết kiểm thử rất giỏi nhưng nếu repository không cho chạy kiểm thử trong pipeline, môi trường tích hợp thường xuyên lỗi hoặc review luôn chờ nhiều ngày thì hệ thống vẫn khó thích ứng.
+A Developer may write excellent tests, yet if the repository does not allow running tests in the pipeline, the integration environment frequently fails, or reviews always wait for days, the system still struggles to adapt.
 
-Ngược lại, mua công cụ CI hiện đại không tạo năng lực kỹ thuật nếu nhóm:
+Conversely, purchasing modern CI tools does not create engineering capability if the team:
 
-- Không thống nhất thế nào là kiểm thử có giá trị.
-- Để nhánh mã riêng kéo dài hàng tuần.
-- Không sửa khi build chung thất bại.
-- Không dành thời gian loại bỏ nút nghẽn.
-- Xem chất lượng chỉ là trách nhiệm của một người kiểm thử.
+- Does not agree on what makes a test valuable.
+- Leaves separate code branches open for weeks.
+- Does not fix a broken shared build.
+- Does not spend time removing bottlenecks.
+- Views quality as the sole responsibility of one tester.
 
-**Năng lực thực tế là hành vi và kết quả có thể quan sát**, không phải danh mục công cụ hoặc chức danh.
+**Actual capability is observable behavior and results**, not a list of tools or job titles.
 
-### 2.2. Chất lượng không phải một bước đặt ở cuối
+### 2.2. Quality Is Not a Step Placed at the End
 
-Trong phát triển thích ứng, chất lượng được tạo xuyên suốt việc làm rõ nhu cầu, thiết kế, kiểm thử, triển khai, tích hợp và vận hành. Đợi cuối Sprint mới phát hiện một quy tắc nghiệp vụ sai có thể khiến cả giao diện, API và dữ liệu phải sửa lại.
+In adaptive development, quality is built throughout requirement clarification, design, testing, implementation, integration, and operations. Waiting until the end of a Sprint to discover a wrong business rule can force changes across the UI, API, and data.
 
-Một nhịp giao hàng khỏe mạnh không nhất thiết có nhiều dòng mã hơn; nó có **ít việc làm lại không cần thiết, ít chờ đợi hơn và nhiều phần giá trị thật sự hoàn tất hơn**.
+A healthy delivery cadence does not necessarily have more lines of code; it has **less unnecessary rework, less waiting, and more genuinely finished value**.
 
-## 3. Cơ chế: kỹ thuật tốt làm giảm chi phí thay đổi thế nào?
+## 3. Mechanism: How Does Good Engineering Reduce the Cost of Change?
 
-Khi yêu cầu thay đổi, tổng chi phí không chỉ là số giờ viết thêm mã. Nhóm còn phải hiểu hệ thống, tìm vị trí sửa, đánh giá tác động, chạy kiểm thử, tích hợp, triển khai và theo dõi kết quả.
+When a requirement changes, total cost is not just the hours spent writing additional code. The team must also understand the system, locate where to edit, assess impact, run tests, integrate, deploy, and monitor results.
 
 \[
-\text{Chi phí thay đổi}
+\text{Cost of change}
 \approx
-\text{Hiểu vấn đề}
-+\text{Sửa giải pháp}
-+\text{Kiểm chứng}
-+\text{Tích hợp}
-+\text{Triển khai/khôi phục}
-+\text{Chi phí làm lại}
+\text{Understanding the problem}
++\text{Modifying the solution}
++\text{Verification}
++\text{Integration}
++\text{Deployment/rollback}
++\text{Rework cost}
 \]
 
-Đây là **mô hình tư duy**, không phải công thức dự báo chính xác có thể cộng đơn giản trong mọi hệ thống. Các hoạt động có thể song song và có hàng chờ, phụ thuộc hoặc rủi ro tác động khác nhau.
+This is a **mental model**, not an exact predictive formula that can simply be summed across every system. Activities can run in parallel and involve different queues, dependencies, or impact risks.
 
-Khi mã có ranh giới rõ, kiểm thử đáng tin và môi trường tích hợp ổn định, nhóm thường giảm được **thời gian tìm tác động, thời gian chờ phản hồi và phạm vi làm lại**.
+When code has clear boundaries, reliable tests, and a stable integration environment, the team generally reduces **impact-discovery time, feedback wait time, and rework scope**.
 
 ~~~mermaid
 flowchart TD
-    A["Phản hồi hoặc nhu cầu sản phẩm thay đổi"] --> B["Làm rõ hành vi và rủi ro"]
-    B --> C["Thay đổi nhỏ trong thiết kế có thể bảo trì"]
-    C --> D["Kiểm thử và tích hợp nhận phản hồi sớm"]
-    D --> E{"Đạt tiêu chuẩn chất lượng?"}
-    E -->|"Chưa"| F["Sửa khi phạm vi thay đổi còn nhỏ"]
+    A["Feedback or changing product need"] --> B["Clarify behavior and risks"]
+    B --> C["Small change in a maintainable design"]
+    C --> D["Test and integrate for early feedback"]
+    D --> E{"Meets quality standards?"}
+    E -->|"Not yet"| F["Fix while change scope is still small"]
     F --> C
-    E -->|"Có"| G["Tạo Increment có thể sử dụng"]
-    G --> H["Phát hành phù hợp, quan sát và học hỏi"]
+    E -->|"Yes"| G["Create a usable Increment"]
+    G --> H["Release appropriately, observe, and learn"]
     H --> A
 ~~~
 
-### 3.1. Tốc độ sửa nhanh khác tốc độ hoàn tất nhanh
+### 3.1. Fast Editing Speed Differs from Fast Completion Speed
 
-Một lập trình viên có thể sửa mã trong 30 phút nhưng pull request chờ review ba ngày và kiểm thử tích hợp chờ môi trường thêm hai ngày. Người dùng không nhận được giá trị sau 30 phút.
+A programmer can edit code in 30 minutes, yet the pull request waits three days for review and integration testing waits another two days for an environment. Users do not receive value in 30 minutes.
 
-Vì vậy, nên nhìn **dòng thời gian từ bắt đầu đến Done** và các hàng chờ, thay vì chỉ đo thời gian gõ mã. Những thực hành như CI, review ngắn, tự động hóa môi trường và giới hạn WIP thường giúp giảm độ trễ toàn hệ thống.
+Therefore, look at the **timeline from start to Done** and the queues, rather than only measuring typing time. Practices such as CI, short reviews, environment automation, and WIP limits often help reduce system-wide latency.
 
-### 3.2. Chất lượng bên trong tạo linh hoạt bên ngoài
+### 3.2. Internal Quality Creates External Flexibility
 
-Người dùng không nhìn thấy tất cả cấu trúc mã, nhưng có thể cảm nhận hậu quả: thay đổi nhanh hay chậm, lỗi lặp lại hay không, tính năng có ổn định khi mở rộng không. Khả năng chỉnh sửa cấu trúc an toàn là điều kiện để nhóm **phản hồi yêu cầu mới mà không phải viết lại toàn bộ sản phẩm**.
+Users do not see all of the code structure, but they can feel the consequences: whether changes are fast or slow, whether bugs recur, and whether features remain stable when extended. The ability to safely modify structure is a prerequisite for the team to **respond to new needs without rewriting the entire product**.
 
-Điều này không có nghĩa mọi cải thiện thiết kế đều lập tức tạo giá trị người dùng. Nhóm cần chọn cải tiến kỹ thuật giải quyết một **khó khăn, rủi ro hoặc chi phí thay đổi có thật**, không làm phức tạp sản phẩm vì muốn đạt một hình mẫu kiến trúc lý tưởng.
+This does not mean every design improvement immediately creates user value. The team needs to choose technical improvements that solve a **real difficulty, risk, or cost of change**, rather than complicating the product to chase an idealized architectural pattern.
 
-## 4. Vòng phản hồi ngắn là đòn bẩy kỹ thuật
+## 4. Short Feedback Loops Are an Engineering Lever
 
-Agile coi phản hồi sớm là nguồn học hỏi. Trong kỹ thuật phần mềm, phản hồi có nhiều cấp độ với độ nhanh và phạm vi khác nhau.
+Agile treats early feedback as a source of learning. In software engineering, feedback exists at multiple levels with different speeds and scopes.
 
-| Vòng phản hồi | Điều có thể học | Thực hành hỗ trợ | Giới hạn |
+| Feedback Loop | What Can Be Learned | Supporting Practices | Limitations |
 | --- | --- | --- | --- |
-| **Trong vài phút phát triển** | Logic nhỏ có hoạt động như mong muốn? | Unit test, kiểm tra kiểu, linter, thử ví dụ nhỏ | Không xác minh toàn hệ thống |
-| **Khi ghép thay đổi** | Các thành phần có còn tương thích? | CI, contract test, integration test, review | Chỉ phát hiện những gì đã kiểm chứng |
-| **Khi hoàn tất lát cắt** | Hành vi nghiệp vụ có đáp ứng acceptance criteria và DoD? | Kiểm thử chấp nhận, exploratory test, kiểm tra bảo mật phù hợp | Có thể chưa có dữ liệu dùng thật |
-| **Khi phát hành an toàn** | Sản phẩm có hoạt động trong môi trường thực? | Triển khai theo giai đoạn, log, metrics, tracing | Hoạt động đúng chưa chắc tạo giá trị |
-| **Khi người dùng sử dụng** | Giải pháp có cải thiện nhu cầu thật? | Usability test, phân tích hành vi, phỏng vấn, đo outcome | Cần tránh kết luận nhân quả vội vàng |
+| **Within minutes of development** | Does small logic work as expected? | Unit tests, type checking, linter, testing small examples | Does not verify the whole system |
+| **When merging changes** | Are components still compatible? | CI, contract tests, integration tests, review | Only catches what is verified |
+| **When finishing a slice** | Does business behavior meet acceptance criteria and DoD? | Acceptance testing, exploratory testing, appropriate security checks | May lack real usage data |
+| **Upon safe release** | Does the product work in the real environment? | Staged rollout, logs, metrics, tracing | Working properly does not guarantee value |
+| **When users use it** | Does the solution improve a real need? | Usability testing, behavior analysis, interviews, outcome measurement | Must avoid hasty causal conclusions |
 
-### 4.1. Vì sao phản hồi muộn làm tăng công làm lại?
+### 4.1. Why Does Late Feedback Increase Rework?
 
-Giả sử nhóm hiểu sai điều kiện “chỉ được đăng ký một lần” thành “không bao giờ được đăng ký lại”, trong khi nghiệp vụ thực tế cho phép đăng ký lại sau khi hủy. Nếu làm rõ ngay trong refinement với một ví dụ, việc sửa chỉ là thay điều kiện dự kiến. Nếu phát hiện sau khi xây API, giao diện, migration và các luồng kiểm thử dựa trên giả định cũ, nhiều phần phải sửa.
+Suppose a team misunderstands the condition "may only enroll once" as "may never re-enroll," whereas the actual business rule allows re-enrollment after cancellation. If clarified right during refinement with an example, the fix is merely changing the expected condition. If discovered after building the API, UI, migration, and test flows based on the old assumption, many parts must be reworked.
 
-**Tác động của phản hồi phụ thuộc thời điểm và khả năng hành động**, không phải cứ tăng số lượng kiểm thử là tự động cải thiện. Nhóm phải lựa chọn đúng ví dụ có nguy cơ và trao đổi với người có thẩm quyền nghiệp vụ.
+**The impact of feedback depends on timing and actionability**, not simply increasing test counts to automatically improve. The team must select the right risky examples and discuss them with someone who holds business authority.
 
-### 4.2. Phản hồi âm tính có giá trị khi đáng tin
+### 4.2. Negative Feedback Is Valuable When Reliable
 
-Một kiểm thử báo đỏ giúp phát hiện sai khác, nhưng nếu kiểm thử thường xuyên thất bại ngẫu nhiên (*flaky*) thì cả nhóm có thể mất lòng tin và bỏ qua cảnh báo. Năng lực kỹ thuật bao gồm **duy trì độ tin cậy của tín hiệu**, không chỉ tạo nhiều cảnh báo.
+A failing test helps catch discrepancies, but if tests fail randomly (*flaky*), the entire team may lose trust and ignore warnings. Engineering capability includes **maintaining signal reliability**, not merely generating many alerts.
 
-## 5. Kiểm thử tự động: lưới an toàn để thay đổi thường xuyên
+## 5. Automated Testing: A Safety Net for Frequent Change
 
-Kiểm thử tự động giúp bảo vệ những hành vi quan trọng khi nhóm liên tục bổ sung hoặc thay đổi mã. Nó là **phương tiện phản hồi**, không phải một con số chứng minh phần mềm không còn lỗi.
+Automated tests help protect important behaviors when the team continuously adds or modifies code. They are a **feedback mechanism**, not a number proving the software has zero defects.
 
-### 5.1. Chọn loại kiểm thử theo ranh giới rủi ro
+### 5.1. Choosing Test Types by Risk Boundary
 
-| Loại kiểm thử | Ranh giới kiểm tra | Ví dụ | Điều chưa bảo đảm |
+| Test Type | Boundary Checked | Example | What Is Not Yet Guaranteed |
 | --- | --- | --- | --- |
-| **Unit test** | Logic nhỏ, ít phụ thuộc ngoài | Quy tắc từ chối đăng ký trùng | UI và dữ liệu thật phối hợp đúng |
-| **Component test** | Một thành phần có phụ thuộc được kiểm soát | Dịch vụ đăng ký với dữ liệu test | Hợp đồng giữa mọi dịch vụ vẫn đúng |
-| **Contract test** | Thỏa thuận giao tiếp consumer–provider | Trường trạng thái API và kiểu lỗi | Mọi luồng xuyên hệ thống đều đúng |
-| **Integration test** | Nhiều thành phần kết hợp | API lưu thành công và dữ liệu có thể đọc lại | Toàn bộ trải nghiệm người dùng dễ hiểu |
-| **End-to-end test** | Luồng quan trọng qua nhiều lớp | Đăng nhập, đăng ký và thấy khóa đã đăng ký | Không có lỗi ở mọi tình huống hoặc tải cao |
-| **Security/performance test** | Rủi ro đặc thù | Quyền dữ liệu; đáp ứng giới hạn độ trễ | Không có bất kỳ lỗ hổng hay nút nghẽn nào |
-| **Exploratory test có chủ đích** | Trường hợp chưa mô tả đủ bằng script | Thao tác lặp, mất mạng, đầu vào bất thường | Không thay thế bộ kiểm thử lặp lại có giá trị |
+| **Unit test** | Small logic, few external dependencies | Rule rejecting duplicate enrollment | UI and real data work together properly |
+| **Component test** | One component with controlled dependencies | Enrollment service with test data | Contracts across all services remain valid |
+| **Contract test** | Consumer–provider communication agreement | API status field and error types | Every cross-system flow is correct |
+| **Integration test** | Multiple components combined | API saves successfully and data can be read back | Entire user experience is easy to understand |
+| **End-to-end test** | Critical flow across multiple layers | Sign in, enroll, and see the enrolled course | Zero defects in all scenarios or under high load |
+| **Security/performance test** | Specific risks | Data permissions; meeting latency limits | Zero vulnerabilities or bottlenecks exist |
+| **Purposeful exploratory test** | Cases insufficiently described by scripts | Repeated actions, network drop, unusual inputs | Does not replace valuable repeatable test suites |
 
-Kiểm thử phù hợp phụ thuộc sản phẩm và rủi ro. Không có tỷ lệ unit/integration/end-to-end cố định do Agile hay Scrum bắt buộc cho mọi hệ thống. Những luồng thanh toán, phân quyền và dữ liệu cá nhân có thể cần kiểm tra sâu ở những ranh giới khác nhau.
+Appropriate testing depends on the product and risk. There is no fixed unit/integration/end-to-end ratio mandated by Agile or Scrum for all systems. Payment, authorization, and personal-data flows may require deep checks at different boundaries.
 
-### 5.2. Kiểm thử đúng hành vi thay vì quá phụ thuộc cách cài đặt
+### 5.2. Testing Behavior Instead of Over-Depending on Implementation Details
 
-Một kiểm thử mong đợi đúng tên một hàm private hoặc số lần gọi nội bộ có thể thất bại khi Developer chỉ refactor mà không đổi hành vi người dùng. Những kiểm thử như vậy đôi khi cần cho một thiết kế cụ thể, nhưng nếu dùng khắp nơi, chúng khiến nhóm sợ thay đổi cấu trúc.
+A test expecting an exact private method name or internal call count can fail when a Developer merely refactors without changing user behavior. Such tests are occasionally needed for a specific design, but if used everywhere, they make the team afraid of changing structure.
 
-Khi có thể, ưu tiên mô tả **hành vi và bất biến có ý nghĩa**:
+When possible, prioritize describing **meaningful behaviors and invariants**:
 
-- Người học không tạo hai đăng ký đang có hiệu lực cho cùng khóa.
-- Trạng thái thất bại không được hiển thị như đã đăng ký thành công.
-- Một tài khoản không đọc được danh sách khóa riêng của tài khoản khác.
-- Khi đăng ký hợp lệ, kết quả có thể được truy xuất nhất quán.
+- A learner does not create two active enrollments for the same course.
+- A failure state must not be displayed as a successful enrollment.
+- One account cannot read another account's private course list.
+- When an enrollment is valid, the result can be retrieved consistently.
 
-Những điều này bền hơn việc kiểm tra từng bước cài đặt nội bộ.
+These are more durable than checking every internal implementation step.
 
-### 5.3. Kiểm thử tạo sự tự tin vừa đủ, không phải bảo đảm tuyệt đối
+### 5.3. Tests Create Sufficient Confidence, Not Absolute Certainty
 
-**Code coverage 100% không đồng nghĩa không có lỗi.** Nếu kiểm thử chỉ đi qua dòng lệnh mà không xác nhận hành vi có ý nghĩa, coverage cao vẫn có thể bỏ sót quy tắc nghiệp vụ sai. Mặt khác, coverage thấp ở các luồng rủi ro cao là tín hiệu nên xem xét.
+**100% code coverage does not mean zero defects.** If tests only execute lines of code without asserting meaningful behavior, high coverage can still miss wrong business rules. On the other hand, low coverage in high-risk flows is a signal worth examining.
 
-Không nên dùng coverage hoặc số test như KPI cá nhân. Đặt câu hỏi: **Thay đổi quan trọng nào nhóm còn sợ thực hiện vì không biết cách xác minh?**
+Do not use coverage or test counts as individual KPIs. Ask: **Which important change is the team still afraid to make because they do not know how to verify it?**
 
-## 6. Ví dụ mã: từ quy tắc nghiệp vụ tới kiểm thử có ích
+## 6. Code Example: From Business Rules to Useful Tests
 
-Giả sử cần quy tắc đăng ký khóa miễn phí:
+Suppose we need rules for free course enrollment:
 
-- Tài khoản phải đăng nhập.
-- Khóa phải đang cho phép đăng ký.
-- Một người không thể tạo thêm đăng ký đang có hiệu lực trùng nhau.
+- The account must be logged in.
+- The course must currently allow enrollment.
+- A person cannot create another active duplicate enrollment.
 
-Ta bắt đầu bằng một lớp chính sách nhỏ, tách logic ra khỏi HTTP, cơ sở dữ liệu và giao diện. **Ví dụ Java dưới đây giả định Java 17+** (dùng record) và chỉ minh họa quy tắc; nó không phải toàn bộ hệ thống đăng ký.
+We start with a small policy class, separating logic from HTTP, the database, and the UI. **The Java example below assumes Java 17+** (using a record) and only illustrates the rule; it is not an entire enrollment system.
 
 ~~~java
 public final class EnrollmentPolicy {
@@ -200,7 +200,7 @@ public final class EnrollmentPolicy {
 }
 ~~~
 
-Các kiểm thử minh họa dùng **JUnit Jupiter**; muốn thực thi cần dependency và cấu hình dự án tương ứng:
+The illustrative tests use **JUnit Jupiter**; running them requires the corresponding dependencies and project configuration:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -241,722 +241,722 @@ class EnrollmentPolicyTest {
 }
 ~~~
 
-Những kiểm thử này giúp nhóm nhanh chóng biết việc sửa **quy tắc thuần** có phá những hành vi đã thống nhất hay không. Khi Product Owner làm rõ rằng “đăng ký lại sau khi hủy được phép”, nhóm có thể điều chỉnh input từ cờ **alreadyEnrolled** sang trạng thái đăng ký phù hợp, viết thêm ví dụ rồi refactor mà vẫn nhìn rõ tác động.
+These tests help the team quickly know whether modifying the **pure rule** breaks agreed behaviors. When the Product Owner clarifies that "re-enrollment after cancellation is allowed," the team can adjust the input from the **alreadyEnrolled** flag to an appropriate enrollment status, add another example, and then refactor while still clearly seeing the impact.
 
-### 6.1. Giới hạn của ví dụ unit test
+### 6.1. Limitations of the Unit Test Example
 
-Nếu hai yêu cầu đăng ký tới **đồng thời**, cả hai có thể thấy **alreadyEnrolled = false** trước khi lưu, rồi cùng tạo bản ghi. Unit test ở trên **không bảo đảm tính nhất quán dữ liệu khi có cạnh tranh**.
+If two enrollment requests arrive **concurrently**, both may observe **alreadyEnrolled = false** before saving, and then both create records. The unit tests above **do not guarantee data consistency under contention**.
 
-Hệ thống thật có thể cần:
+A real system may need:
 
-- Ràng buộc duy nhất hoặc cơ chế nhất quán thích hợp ở tầng dữ liệu.
-- Xử lý giao dịch và lỗi trùng theo quy tắc nghiệp vụ.
-- Xử lý yêu cầu lặp (*idempotency*) ở điểm vào phù hợp.
-- Kiểm thử tích hợp cho hai yêu cầu song song nếu đây là rủi ro quan trọng.
+- A unique constraint or appropriate consistency mechanism at the data layer.
+- Transaction handling and duplicate-error handling according to business rules.
+- Repeated-request handling (*idempotency*) at the appropriate entry point.
+- Integration tests for two parallel requests if this is a critical risk.
 
-Đây là minh họa vì sao **thiết kế dễ kiểm thử và kiểm thử nhiều lớp bổ sung nhau**. Một lớp chính sách thuần dễ thay đổi giúp phản hồi nhanh; kiểm thử tích hợp bảo vệ các đặc tính mà unit test không mô phỏng đủ.
+This illustrates why **testable design and multi-layer testing complement each other**. A pure policy class that is easy to change provides fast feedback; integration tests protect properties that unit tests do not sufficiently simulate.
 
-### 6.2. TDD giúp phát triển khả năng đổi hướng như thế nào?
+### 6.2. How Does TDD Help Develop the Ability to Change Direction?
 
-Test-Driven Development (TDD) thường được mô tả bằng chu trình **Red → Green → Refactor**:
+Test-Driven Development (TDD) is often described by the **Red → Green → Refactor** cycle:
 
-1. Viết một ví dụ hành vi cần có và thấy kiểm thử thất bại vì chưa đáp ứng.
-2. Thực hiện lượng mã vừa đủ để kiểm thử đạt.
-3. Cải thiện cấu trúc mã khi có lưới kiểm thử bảo vệ.
-4. Lặp lại với một ví dụ nhỏ mới.
+1. Write an example of a desired behavior and observe the test fail because it is not yet met.
+2. Implement just enough code for the test to pass.
+3. Improve code structure with the safety net of tests protecting you.
+4. Repeat with a new small example.
 
 ~~~mermaid
 flowchart LR
-    A["Red: ví dụ hành vi chưa đạt"] --> B["Green: thực hiện tối thiểu"]
-    B --> C["Refactor: cải thiện thiết kế an toàn"]
-    C --> D["Chọn ví dụ tiếp theo"]
+    A["Red: behavior example not yet passing"] --> B["Green: minimal implementation"]
+    B --> C["Refactor: safely improve design"]
+    C --> D["Pick the next example"]
     D --> A
 ~~~
 
-TDD không bảo đảm thiết kế tốt hoặc đủ mọi kiểm thử, và không bắt buộc cho mọi thay đổi. Giá trị lớn nhất là **vòng phản hồi ngắn và áp lực làm rõ hành vi trước khi xây quá nhiều mã**.
+TDD does not guarantee good design or all necessary tests, and it is not mandatory for every change. Its greatest value is **a short feedback loop and the pressure to clarify behavior before building too much code**.
 
-## 7. Tích hợp liên tục giúp tránh chi phí ghép mã muộn
+## 7. Continuous Integration Helps Avoid Late Merge Costs
 
-**Continuous Integration (CI)** là thực hành thường xuyên tích hợp những thay đổi nhỏ vào dòng mã chung và kiểm chứng trạng thái tích hợp bằng các kiểm tra tự động có ý nghĩa.
+**Continuous Integration (CI)** is the practice of frequently integrating small changes into a shared mainline and verifying integration status with meaningful automated checks.
 
-Trong nhóm không có CI đáng tin, những thay đổi có thể chạy riêng trên máy từng Developer nhưng lỗi khi ghép:
+In a team without reliable CI, changes may work individually on each Developer's machine yet fail when combined:
 
-- Giao diện đang chờ trạng thái **success**, dịch vụ đổi thành **enrolled**.
-- Cơ sở dữ liệu thay cột nhưng một dịch vụ cũ vẫn dùng schema trước đó.
-- Hai thay đổi cùng sửa hành vi xử lý đơn hàng theo giả định khác nhau.
-- Thư viện hoặc cấu hình khác nhau khiến pipeline hoặc môi trường thật thất bại.
+- The UI expects status **success**, while the service changed to **enrolled**.
+- The database changes a column while an older service still uses the previous schema.
+- Two changes modify order-processing behavior under different assumptions.
+- Different libraries or configurations cause the pipeline or real environment to fail.
 
-**Không phải xung đột nào cũng là Git merge conflict.** Có xung đột về hành vi, hợp đồng API, dữ liệu và môi trường mà công cụ merge không thể thấy.
+**Not every conflict is a Git merge conflict.** There are conflicts in behavior, API contracts, data, and environments that merge tools cannot see.
 
-### 7.1. Dòng tích hợp gợi ý
+### 7.1. Suggested Integration Flow
 
 ~~~mermaid
 flowchart TD
-    A["Chọn lát cắt nhỏ"] --> B["Viết mã và kiểm thử liên quan"]
-    B --> C["Đồng bộ với mã chung"]
-    C --> D["Chạy kiểm tra nhanh"]
-    D --> E["Tạo thay đổi / PR theo chính sách"]
-    E --> F["CI: build, unit, contract, integration cần thiết"]
-    F --> G{"Đủ điều kiện hợp nhất?"}
-    G -->|"Chưa"| H["Điều tra và sửa sớm"]
+    A["Select a small slice"] --> B["Write code and related tests"]
+    B --> C["Sync with shared code"]
+    C --> D["Run fast checks"]
+    D --> E["Create change / PR per policy"]
+    E --> F["CI: build, unit, contract, required integration"]
+    F --> G{"Ready to merge?"}
+    G -->|"Not yet"| H["Investigate and fix early"]
     H --> B
-    G -->|"Có"| I["Hợp nhất, kiểm tra trạng thái chung"]
-    I --> J{"Mã chung vẫn đáng tin?"}
-    J -->|"Không"| K["Ưu tiên khôi phục hoặc revert phù hợp"]
+    G -->|"Yes"| I["Merge, verify shared state"]
+    I --> J{"Shared code still reliable?"}
+    J -->|"No"| K["Prioritize restoring or appropriate revert"]
     K --> I
-    J -->|"Có"| L["Tiếp tục lát cắt, nhận phản hồi"]
+    J -->|"Yes"| L["Continue slicing, gather feedback"]
     L --> A
 ~~~
 
-Một pull request tồn tại hai tuần, dù luôn chạy unit test, **vẫn tạo rủi ro tích hợp muộn**. Nhánh ngắn, review thường xuyên và kiểm chứng sau khi hợp nhất giúp giảm khoảng cách giữa các giả định kỹ thuật.
+A pull request that stays open for two weeks, even if it always runs unit tests, **still creates late-integration risk**. Short-lived branches, frequent reviews, and post-merge verification help narrow the gap between technical assumptions.
 
-### 7.2. Xanh trước merge không chắc xanh sau merge
+### 7.2. Green Before Merge Does Not Guarantee Green After Merge
 
-Hai pull request có thể đều pass trên cùng revision gốc nhưng khi hợp nhất lần lượt, chúng tương tác gây lỗi. Nhóm nên có chính sách kiểm tra **trạng thái tích hợp thực tế** hoặc dùng khả năng kiểm tra tổ hợp thay đổi trước merge nếu công cụ hỗ trợ.
+Two pull requests may both pass on the same base revision, yet when merged sequentially, they interact to cause an error. The team should have a policy to check the **actual integrated state** or use pre-merge combined-change verification if tooling supports it.
 
-Khi build chung đỏ, không nên tiếp tục hợp nhất nhiều thay đổi không liên quan. Tùy mức rủi ro, nhóm sửa, hoàn nguyên và chạy lại các kiểm tra cần thiết. Mục tiêu là khôi phục **tín hiệu kiểm chứng đáng tin**.
+When the shared build is red, do not continue merging unrelated changes. Depending on risk, the team fixes, reverts, and reruns necessary checks. The goal is to restore a **reliable verification signal**.
 
-### 7.3. CI, Continuous Delivery và Continuous Deployment
+### 7.3. CI, Continuous Delivery, and Continuous Deployment
 
-| Thuật ngữ | Mục tiêu | Điểm khác biệt |
+| Term | Goal | Key Distinction |
 | --- | --- | --- |
-| **CI** | Hợp nhất thường xuyên, phát hiện lỗi tích hợp nhanh | Không tự động phát hành tới người dùng |
-| **Continuous Delivery** | Có thể phát hành phiên bản được kiểm chứng bằng quy trình đáng tin khi quyết định | Quyết định phát hành có thể thủ công |
-| **Continuous Deployment** | Phiên bản qua các điều kiện chính sách tự động được triển khai tới môi trường đích | Cần kiểm soát và theo dõi rủi ro triển khai |
+| **CI** | Merge frequently, detect integration errors quickly | Does not automatically release to users |
+| **Continuous Delivery** | Can release a verified version via a reliable process when decided | The release decision can be manual |
+| **Continuous Deployment** | Versions passing policy conditions are automatically deployed to the target environment | Requires controlling and monitoring deployment risk |
 
-Một nhóm có CI tốt vẫn có thể phát hành theo lịch vì nghĩa vụ vận hành hoặc pháp lý. Không nên đánh đồng “đã merge” với “người dùng đã nhận giá trị”.
+A team with good CI may still release on a schedule due to operational or regulatory obligations. Do not equate "merged" with "users have received value."
 
-## 8. Refactoring giữ thiết kế dễ thay đổi
+## 8. Refactoring Keeps Design Easy to Change
 
-**Refactoring** là cải thiện cấu trúc bên trong của mã **mà không chủ định thay đổi hành vi bên ngoài đã được xác định**. Nó giúp nhóm tiếp tục sửa phần mềm khi nhu cầu mới xuất hiện, thay vì phải làm việc quanh những cấu trúc ngày càng khó hiểu.
+**Refactoring** is improving the internal structure of code **without intentionally changing its defined external behavior**. It enables the team to keep modifying software as new needs emerge, instead of working around increasingly obscure structures.
 
-### 8.1. Khi nào nên refactor?
+### 8.1. When Should You Refactor?
 
-- Khi một quy tắc bị sao chép ở nhiều nơi và dễ sửa không đồng nhất.
-- Khi một hàm quá lớn khiến không thể hiểu tác động của thay đổi.
-- Khi phụ thuộc vòng làm kiểm thử hoặc triển khai khó khăn.
-- Khi đổi một hành vi nhỏ liên tục đòi chỉnh nhiều thành phần không liên quan.
-- Khi code review cho thấy tên gọi, ranh giới trách nhiệm hoặc cấu trúc che giấu mục đích.
+- When a rule is duplicated in multiple places and easily edited inconsistently.
+- When a function is too large to understand the impact of a change.
+- When circular dependencies make testing or deployment difficult.
+- When changing a small behavior repeatedly requires editing many unrelated components.
+- When code review reveals that naming, responsibility boundaries, or structure hide intent.
 
-**Refactoring có kiểm soát** thường làm từng bước nhỏ, giữ kiểm thử chạy được và tích hợp sớm. Điều đó khác với một dự án viết lại toàn bộ vì sở thích kiến trúc mà chưa xác định giá trị hoặc rủi ro.
+**Controlled refactoring** is usually done in small steps, keeping tests passing and integrating early. That differs from a full-rewrite project driven by architectural preference without identified value or risk.
 
-### 8.2. Phân biệt ba loại thay đổi
+### 8.2. Distinguishing Three Types of Changes
 
-| Loại | Ví dụ | Cách kiểm chứng |
+| Type | Example | How to Verify |
 | --- | --- | --- |
-| **Thay đổi hành vi** | Cho phép đăng ký lại sau khi hủy | Làm rõ acceptance criteria, cập nhật kiểm thử hành vi |
-| **Refactoring** | Tách kiểm tra điều kiện đăng ký thành một lớp chính sách | Chứng minh hành vi cũ vẫn giữ nguyên |
-| **Thay đổi hạ tầng/kiến trúc** | Chuyển dữ liệu từ một dịch vụ sang dịch vụ khác | Kiểm tra tương thích, migration và rủi ro vận hành |
+| **Behavior change** | Allow re-enrollment after cancellation | Clarify acceptance criteria, update behavior tests |
+| **Refactoring** | Extract enrollment condition checks into a policy class | Prove existing behavior remains unchanged |
+| **Infrastructure/architecture change** | Move data from one service to another | Check compatibility, migration, and operational risk |
 
-Trong thực tế, thay đổi có thể chứa nhiều loại. Việc tách thành các bước reviewable giúp nhóm phân biệt lỗi do **đổi quy tắc** hay do **đổi cấu trúc**, từ đó sửa nhanh hơn.
+In practice, a change may contain multiple types. Separating them into reviewable steps helps the team distinguish defects caused by **rule changes** from those caused by **structural changes**, leading to faster fixes.
 
-### 8.3. Mã cũ thiếu kiểm thử thì làm sao?
+### 8.3. What If Legacy Code Lacks Tests?
 
-Không nên tự tin refactor vùng mã nhiều rủi ro khi chưa hiểu hành vi hiện tại. Có thể:
+Do not confidently refactor high-risk areas without understanding current behavior. You can:
 
-1. Khảo sát luồng sử dụng và các phụ thuộc quan trọng.
-2. Viết **characterization tests** ghi nhận hành vi hiện có ở những ranh giới cần bảo vệ.
-3. Làm rõ với Product Owner đâu là hành vi mong muốn, đâu là lỗi cần sửa.
-4. Tách thay đổi nhỏ và kiểm tra sau mỗi bước.
-5. Theo dõi kết quả khi tích hợp và phát hành phù hợp.
+1. Survey usage flows and critical dependencies.
+2. Write **characterization tests** capturing existing behavior at boundaries that need protection.
+3. Clarify with the Product Owner which behavior is desired and which is a defect to fix.
+4. Split changes into small steps and verify after each step.
+5. Monitor results during appropriate integration and release.
 
-Lưu ý: characterization test có thể ghi lại **cả hành vi sai cũ**; nó hỗ trợ phát hiện thay đổi, nhưng không tự khẳng định mọi hành vi đó cần được giữ mãi.
+Note: characterization tests may capture **old buggy behavior as well**; they help detect changes, but do not automatically assert that all such behavior should be kept forever.
 
-## 9. Thiết kế và kiến trúc hỗ trợ thay đổi có trách nhiệm
+## 9. Design and Architecture That Support Responsible Change
 
-Một sản phẩm Agile thường phải thay đổi hướng khi nhận phản hồi. Thiết kế tốt làm giảm việc **một thay đổi nhỏ lan sang quá nhiều nơi**.
+An Agile product often has to change direction upon receiving feedback. Good design reduces the chance that **a small change ripples across too many places**.
 
-### 9.1. Những đặc điểm hỗ trợ khả năng thích ứng
+### 9.1. Characteristics Supporting Adaptability
 
-| Đặc điểm | Ví dụ | Lợi ích |
+| Characteristic | Example | Benefit |
 | --- | --- | --- |
-| **Cohesion — trách nhiệm tập trung** | Quy tắc đăng ký nằm ở một mô-đun dễ tìm | Khi nghiệp vụ đổi, biết nơi cần sửa |
-| **Coupling có kiểm soát** | Giao diện dùng API/hợp đồng rõ thay vì phụ thuộc chi tiết DB | Dễ thay đổi thành phần mà ít tác động lan truyền |
-| **Ranh giới dữ liệu rõ** | Quyền tài khoản được kiểm tra ở dịch vụ | Tránh lỗi khi UI thay đổi |
-| **Hợp đồng có thể kiểm chứng** | Contract test cho trạng thái đăng ký | Phát hiện sai khác consumer/provider |
-| **Khả năng quan sát** | Log sự kiện đăng ký lỗi kèm correlation ID phù hợp | Chẩn đoán lỗi sau phát hành nhanh hơn |
-| **Đơn giản hóa có chủ đích** | Không tạo nhiều tầng trừu tượng chưa có nhu cầu | Giảm chi phí nhận thức và bảo trì |
-| **Đổi hướng có kiểm soát** | Feature flag hoặc cấu trúc thay thế dịch vụ khi có rủi ro thật | Giảm chi phí thử và khôi phục |
+| **Cohesion — focused responsibility** | Enrollment rules reside in one easy-to-find module | When business rules change, you know where to edit |
+| **Controlled coupling** | UI uses clear APIs/contracts instead of depending on DB details | Easy to change components with minimal ripple impact |
+| **Clear data boundaries** | Account permissions are checked in the service | Prevents defects when the UI changes |
+| **Verifiable contracts** | Contract tests for enrollment statuses | Detects consumer/provider discrepancies |
+| **Observability** | Logging enrollment failure events with an appropriate correlation ID | Faster post-release defect diagnosis |
+| **Intentional simplicity** | Avoiding extra abstraction layers without a real need | Reduces cognitive and maintenance cost |
+| **Controlled pivots** | Feature flags or replaceable service structures when real risk exists | Reduces cost of experimentation and recovery |
 
-### 9.2. “Simple design” không phải “thiết kế sơ sài”
+### 9.2. "Simple Design" Is Not "Sloppy Design"
 
-Thiết kế đơn giản nghĩa là chọn **cấu trúc ít phức tạp nhất vẫn đáp ứng nhu cầu và các ràng buộc đã biết**. Nó có thể bao gồm kiểm tra phân quyền, ràng buộc dữ liệu, mã dễ kiểm thử và quan sát lỗi — dù những việc đó làm thay đổi đầu tiên tốn công hơn.
+Simple design means choosing **the least complex structure that still satisfies known needs and constraints**. It can include authorization checks, data constraints, testable code, and error observability—even if those make the first change take more effort.
 
-Ngược lại, dựng hệ thống microservice cho một sản phẩm nhỏ chưa có nhu cầu độc lập triển khai có thể tăng độ phức tạp. Kiến trúc nguyên khối được mô-đun hóa tốt vẫn có thể thích ứng nhanh hơn một tập dịch vụ bị phụ thuộc chặt.
+Conversely, building a microservice system for a small product without independent deployment needs can increase complexity. A well-modularized monolith can still adapt faster than a set of tightly coupled services.
 
-**Không có kiến trúc “Agile chuẩn” duy nhất.** Quyết định phải dựa trên loại thay đổi dự kiến, rủi ro vận hành, năng lực nhóm và khả năng thu thập phản hồi.
+**There is no single "standard Agile" architecture.** Decisions must be based on expected types of change, operational risks, team capability, and feedback-gathering ability.
 
-### 9.3. Quyết định dễ đảo ngược và khó đảo ngược
+### 9.3. Reversible vs. Hard-to-Reverse Decisions
 
-Một màn hình thử nghiệm có thể thay nhanh; chọn mô hình dữ liệu cho lịch sử thanh toán hoặc chuyển dữ liệu cá nhân sang bên thứ ba thường khó đảo ngược hơn. Nhóm nên giữ các phương án ở những điểm rủi ro lớn, tạo spike hoặc thử nghiệm có giới hạn trước khi cam kết.
+An experimental screen can be changed quickly; choosing a data model for payment history or transferring personal data to a third party is usually harder to reverse. The team should keep options open at high-risk points and create spikes or bounded experiments before committing.
 
-Tuy nhiên, trì hoãn quá lâu cũng tạo chi phí. **Chọn muộn nhất có trách nhiệm** nghĩa là có đủ bằng chứng hoặc đến ngưỡng phải chốt để không đánh mất khả năng giao hàng an toàn.
+However, delaying too long also creates cost. **Deciding at the last responsible moment** means having enough evidence or reaching the threshold where a decision must be locked in so safe delivery is not lost.
 
-### 9.4. Migration dữ liệu cũng là vấn đề thích ứng
+### 9.4. Data Migration Is Also an Adaptability Issue
 
-Nếu cần đổi cấu trúc dữ liệu mà các phiên bản ứng dụng có thể cùng tồn tại, nhóm có thể dùng chiến lược **expand–migrate–contract**:
+If a data structure must change while multiple application versions coexist, the team can use the **expand–migrate–contract** strategy:
 
-1. Mở rộng schema theo cách tương thích khi cần.
-2. Chuyển dữ liệu và cập nhật các thành phần theo từng bước.
-3. Chỉ bỏ phần cũ khi các phụ thuộc đã hết và điều kiện an toàn được kiểm chứng.
+1. Expand the schema in a backward-compatible way when needed.
+2. Migrate data and update components step by step.
+3. Only remove old parts once dependencies are gone and safety conditions are verified.
 
-Đây là kỹ thuật tham khảo, không phải mỗi migration đều phải có ba đợt phát hành. Quan trọng là **không làm thay đổi một nơi khiến những phiên bản khác mất khả năng hoạt động**.
+This is a reference technique, not a rule that every migration needs three release waves. What matters is **not changing one place in a way that breaks other active versions**.
 
-## 10. Khả năng vận hành là một phần của năng lực thay đổi
+## 10. Operability Is Part of the Capability to Change
 
-Nếu nhóm giao một Increment nhưng không biết người dùng đang gặp lỗi gì, phản hồi thực tế bị chậm. Vì vậy năng lực thích ứng bao gồm cả việc **quan sát và hỗ trợ hệ thống sau khi triển khai**.
+If a team delivers an Increment without knowing what errors users are encountering, real-world feedback is delayed. Therefore, adaptability includes **observing and supporting the system after deployment**.
 
-### 10.1. Ba nguồn quan sát thường dùng
+### 10.1. Three Common Sources of Observation
 
-- **Logs:** Ghi sự kiện cần thiết để điều tra, hạn chế dữ liệu nhạy cảm và tránh ghi thông tin nhận dạng không cần thiết.
-- **Metrics:** Thể hiện xu hướng về tỷ lệ lỗi, độ trễ, lưu lượng, mức sử dụng tài nguyên và các chỉ số phù hợp với nhu cầu.
-- **Traces:** Hỗ trợ theo dõi một yêu cầu qua các thành phần phân tán khi kiến trúc có nhu cầu.
+- **Logs:** Record necessary events for investigation, limit sensitive data, and avoid logging unnecessary identifying information.
+- **Metrics:** Show trends in error rates, latency, traffic, resource usage, and indicators suited to needs.
+- **Traces:** Support following a request across distributed components when the architecture requires it.
 
-Ví dụ, trong luồng đăng ký khóa học, nhóm có thể theo dõi tỷ lệ đăng ký thất bại, độ trễ API, lỗi không đồng bộ trạng thái và số yêu cầu trùng theo định nghĩa an toàn. Các quan sát giúp phát hiện khi phiên bản mới làm tăng lỗi dù pipeline CI xanh.
+For example, in the course enrollment flow, the team can track enrollment failure rate, API latency, status-desynchronization errors, and duplicate requests under a safe definition. Observations help detect when a new version increases errors even if the CI pipeline is green.
 
-### 10.2. Quan sát kỹ thuật và quan sát kết quả sản phẩm
+### 10.2. Technical Observability and Product Outcome Observation
 
-| Câu hỏi | Tín hiệu thích hợp |
+| Question | Appropriate Signal |
 | --- | --- |
-| Hệ thống có xử lý yêu cầu đúng và ổn định không? | Lỗi, độ trễ, kiểm tra tính nhất quán |
-| Người học có hiểu kết quả đăng ký không? | Usability test, phản hồi và quan sát hành trình |
-| Người học có bắt đầu học sau đăng ký không? | Chỉ số outcome được định nghĩa và thu thập hợp lệ |
-| Khi lỗi xuất hiện, nhóm mất bao lâu để phát hiện/khôi phục? | Thời gian phát hiện và khôi phục, theo cách đo rõ |
+| Does the system process requests correctly and stably? | Errors, latency, consistency checks |
+| Do learners understand the enrollment result? | Usability tests, feedback, and journey observation |
+| Do learners start learning after enrolling? | Properly defined and validly collected outcome metrics |
+| When a failure occurs, how long does it take the team to detect/recover? | Time to detect and recover, measured clearly |
 
-**Hệ thống hoạt động đúng không đồng nghĩa tính năng có giá trị.** Agile cần cả kỹ thuật đáng tin và phản hồi về nhu cầu.
+**A system working correctly does not mean the feature has value.** Agile requires both reliable engineering and feedback on needs.
 
-### 10.3. Kế hoạch phát hành và khôi phục
+### 10.3. Release and Recovery Plans
 
-Với thay đổi có rủi ro, nhóm có thể cân nhắc phát hành theo đợt, feature flag, smoke test, theo dõi và phương án rollback. Không phải rollback nào cũng chỉ là chạy lại phiên bản mã cũ: với thay đổi dữ liệu có tính không đảo ngược, cần kế hoạch phục hồi riêng và đánh giá ảnh hưởng.
+For risky changes, the team can consider staged rollouts, feature flags, smoke tests, monitoring, and rollback plans. Not every rollback is just re-running an old code version: for irreversible data changes, a dedicated recovery plan and impact assessment are needed.
 
-Khi có sự cố, ưu tiên an toàn và quy trình ứng cứu được phê duyệt; không viện dẫn “thử nhanh” để bỏ qua quyền dữ liệu hoặc tiêu chuẩn vận hành bắt buộc.
+When an incident occurs, prioritize safety and approved incident-response procedures; do not cite "moving fast" to bypass data permissions or mandatory operational standards.
 
-## 11. Security và quyền riêng tư phải nằm trong dòng công việc
+## 11. Security and Privacy Must Be in the Workflow
 
-Một thay đổi có vẻ nhỏ như thêm gợi ý khóa học có thể đụng tới dữ liệu hành vi cá nhân. Nếu chỉ rà soát bảo mật vào cuối Sprint, nhóm có nguy cơ phải sửa lại kiến trúc hoặc thậm chí không được phép triển khai.
+A seemingly small change like adding course recommendations can touch personal behavioral data. If security is only reviewed at the end of a Sprint, the team risks reworking architecture or even not being allowed to deploy.
 
-**Shift left** trong bối cảnh này là xem rủi ro phù hợp **sớm hơn**, không phải đưa mọi trách nhiệm bảo mật cho Developers mà không có hỗ trợ chuyên môn.
+**Shift left** in this context means examining appropriate risks **earlier**, not dumping all security responsibilities onto Developers without specialist support.
 
-| Thời điểm | Câu hỏi an toàn cần cân nhắc |
+| Timing | Safety Questions to Consider |
 | --- | --- |
-| Làm rõ PBI | Dữ liệu nào được dùng, ai có quyền truy cập, có điều kiện pháp lý/hợp đồng nào? |
-| Thiết kế | Quyền được thực thi ở đâu, có ranh giới tin cậy nào, dữ liệu được giữ bao lâu? |
-| Phát triển | Có kiểm tra đầu vào, phân quyền và quản lý secret phù hợp không? |
-| CI | Có kiểm tra phụ thuộc, lộ secret, thay đổi cấu hình rủi ro theo chính sách không? |
-| Tích hợp | Hành vi từ nhiều thành phần có tạo đường truy cập ngoài ý muốn không? |
-| Phát hành | Có quyền phê duyệt và phương án xử lý sự cố theo yêu cầu? |
-| Vận hành | Có giám sát rủi ro và cơ chế khắc phục/làm sạch dữ liệu phù hợp không? |
+| PBI refinement | What data is used, who has access, and what legal/contractual conditions apply? |
+| Design | Where are permissions enforced, what trust boundaries exist, and how long is data retained? |
+| Development | Are input validation, authorization, and secret management handled properly? |
+| CI | Are there dependency checks, secret-leak checks, and risky configuration checks per policy? |
+| Integration | Does behavior across multiple components create unintended access paths? |
+| Release | Are required approvals and incident-handling plans in place? |
+| Operations | Are risk monitoring and appropriate data remediation/cleanup mechanisms present? |
 
-**Kỷ luật bảo mật tăng khả năng thích ứng dài hạn** vì giảm nguy cơ một lỗi nghiêm trọng khiến nhóm phải dừng mọi công việc để ứng cứu. Tuy nhiên, không nên áp mọi loại kiểm tra nặng như nhau cho thay đổi ít rủi ro; cần phân loại và đáp ứng đầy đủ những chuẩn bắt buộc.
+**Security discipline increases long-term adaptability** because it reduces the risk of a severe defect forcing the team to halt all work for emergency response. However, do not apply the same heavy checks to low-risk changes; classify appropriately and fully meet mandatory standards.
 
-## 12. Cộng tác kỹ thuật giúp nhóm không phụ thuộc một cá nhân
+## 12. Technical Collaboration Keeps the Team Independent of Any Single Individual
 
-Agile nhấn mạnh con người và tương tác; năng lực kỹ thuật cũng là năng lực cộng tác.
+Agile emphasizes individuals and interactions; engineering capability is also collaboration capability.
 
-### 12.1. Review hướng tới hiểu biết, không chỉ dấu xác nhận
+### 12.1. Reviews Aim for Understanding, Not Just Approval Checkmarks
 
-Code review có thể phát hiện lỗi, xác nhận quyết định thiết kế và chia sẻ kiến thức. Một review hữu ích nên hỏi:
+Code reviews can catch bugs, validate design decisions, and share knowledge. A useful review should ask:
 
-1. Thay đổi này phục vụ nhu cầu hoặc lỗi nào?
-2. Những điều kiện nghiệp vụ quan trọng đã được kiểm chứng?
-3. Có rủi ro tương thích, dữ liệu hoặc quyền truy cập nào?
-4. Cấu trúc mới có làm thay đổi tiếp theo dễ hơn hay khó hơn?
-5. Phạm vi PR có đủ nhỏ để hiểu và nhận phản hồi kịp thời?
+1. Which need or defect does this change serve?
+2. Have key business conditions been verified?
+3. Are there compatibility, data, or access-permission risks?
+4. Does the new structure make future changes easier or harder?
+5. Is the PR scope small enough to understand and get timely feedback?
 
-Review kéo dài nhiều ngày có thể trở thành nút nghẽn. Giảm kích thước PR, thời gian chờ và làm rõ tiêu chí review đôi khi quan trọng hơn thêm người phát triển tính năng.
+Reviews dragging on for days can become a bottleneck. Reducing PR size, wait time, and clarifying review criteria can sometimes matter more than adding more feature developers.
 
-### 12.2. Pair programming và mob/ensemble programming
+### 12.2. Pair Programming and Mob/Ensemble Programming
 
-Làm việc cặp hoặc nhóm có thể hữu ích khi:
+Working in pairs or groups can be helpful when:
 
-- Xử lý phần mã phức tạp hoặc ít người biết.
-- Thiết kế thử một ranh giới tích hợp.
-- Điều tra lỗi khó tái hiện.
-- Chuyển giao kiến thức cho người mới.
-- Thực hiện một thay đổi bảo mật cần nhiều góc nhìn.
+- Handling complex or unfamiliar code.
+- Designing and testing an integration boundary.
+- Investigating hard-to-reproduce bugs.
+- Transferring knowledge to newcomers.
+- Making a security change needing multiple perspectives.
 
-Những thực hành này không bắt buộc áp cho mọi tác vụ và không phải lúc nào cũng làm tăng throughput ngắn hạn. Giá trị có thể đến từ **ít lỗi hơn, phản hồi nhanh hơn, nhiều người có thể hỗ trợ và giảm phụ thuộc lâu dài**.
+These practices are not mandatory for every task and do not always boost short-term throughput. Value can come from **fewer defects, faster feedback, more people able to support, and reduced long-term dependency**.
 
-### 12.3. Trách nhiệm chất lượng thuộc về cả nhóm
+### 12.3. Quality Responsibility Belongs to the Whole Team
 
-Một Scrum Team có thể có nhiều chuyên môn, nhưng Developers cùng chịu trách nhiệm tạo Increment đạt DoD. Không nên coi “lập trình xong rồi chuyển cho QA” là ranh giới bàn giao làm mất trách nhiệm. Chuyên gia kiểm thử giúp nhóm nhìn rủi ro sâu hơn; chuyên gia vận hành giúp nhóm hiểu khả năng triển khai; những góc nhìn đó nên tham gia sớm khi cần.
+A Scrum Team may have multiple specialties, yet Developers are collectively accountable for creating an Increment that meets the DoD. Do not treat "finish coding and hand off to QA" as a handoff boundary that drops accountability. Testing specialists help the team see risks more deeply; operations specialists help the team understand deployability; those perspectives should engage early when needed.
 
-Ngược lại, không phải mọi thành viên có quyền thao tác trên production hoặc phê duyệt thay đổi dữ liệu nhạy cảm. Tự quản cần **quyền hạn rõ và cộng tác đúng chuyên môn**.
+Conversely, not every member has permission to operate in production or approve sensitive data changes. Self-management requires **clear authorities and domain-appropriate collaboration**.
 
-## 13. Definition of Done kết nối giá trị với chất lượng kỹ thuật
+## 13. Definition of Done Connects Value with Technical Quality
 
-Trong Scrum, **Definition of Done (DoD)** là commitment của **Increment**, mô tả trạng thái chất lượng mà một phần sản phẩm phải đạt để được coi là hoàn tất.
+In Scrum, the **Definition of Done (DoD)** is the commitment for the **Increment**, describing the quality state a part of the product must reach to be considered complete.
 
-Các thành phần thường được nhắc cùng DoD nhưng có vai trò khác nhau:
+Elements often mentioned alongside DoD serve different roles:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Sprint Goal** | Vì sao Sprint này có giá trị? | Người học đăng ký khóa miễn phí và thấy xác nhận đáng tin |
-| **Acceptance criteria** | Hành vi riêng của PBI cần đúng thế nào? | Đăng ký lặp không tạo bản ghi trùng |
-| **DoD** | Chuẩn chất lượng chung nào cần đạt để PBI thành phần của Increment? | Kiểm thử cần thiết đạt, tích hợp và bảo mật áp dụng được bảo đảm |
-| **Technical task** | Hoạt động nào cần thực hiện để đạt kết quả? | Thêm integration test và migration tương thích |
-| **CI check** | Bằng chứng tự động nào có thể kiểm chứng? | Build, unit/contract/integration test trên revision đã chọn |
+| **Sprint Goal** | Why is this Sprint valuable? | Learners enroll in a free course and see reliable confirmation |
+| **Acceptance criteria** | How must a specific PBI's behavior be correct? | Duplicate enrollment does not create duplicate records |
+| **DoD** | What shared quality standard must be met for a PBI to become part of the Increment? | Required tests pass, integration and applicable security are ensured |
+| **Technical task** | What activity must be performed to achieve the result? | Add integration tests and backward-compatible migration |
+| **CI check** | What automated evidence can be verified? | Build, unit/contract/integration tests on the selected revision |
 
-**DoD không phải danh sách kiểm tra do một công cụ CI tự sinh.** Một pipeline xanh có thể là bằng chứng cho một số điều kiện, nhưng có những điều còn cần review chuyên môn, kiểm thử khám phá hoặc xác nhận yêu cầu ngoài hệ thống.
+**The DoD is not a checklist auto-generated by a CI tool.** A green pipeline can serve as evidence for some conditions, but others still require specialist review, exploratory testing, or verification of out-of-system requirements.
 
-### 13.1. Một DoD minh họa cho nền tảng học trực tuyến
+### 13.1. An Illustrative DoD for an Online Learning Platform
 
-Nhóm có thể thống nhất những loại điều kiện phù hợp như:
+The team may agree on appropriate conditions such as:
 
-- Hành vi theo acceptance criteria được kiểm chứng.
-- Những kiểm thử tự động và kiểm tra thủ công cần thiết đã thực hiện.
-- Thay đổi được review, tích hợp và không phá chức năng quan trọng.
-- Quyền truy cập và bảo mật áp dụng được kiểm tra.
-- Các yêu cầu vận hành, cấu hình hoặc tài liệu cần thiết đã được đáp ứng.
-- Không còn vấn đề chất lượng ngăn phần sản phẩm được coi là có thể sử dụng.
+- Behavior per acceptance criteria is verified.
+- Necessary automated tests and manual checks have been executed.
+- Changes are reviewed, integrated, and do not break critical functionality.
+- Applicable access permissions and security are verified.
+- Necessary operational, configuration, or documentation requirements are met.
+- No quality issues remain that prevent the product portion from being considered usable.
 
-Đây là **ví dụ tham khảo**, không phải DoD bắt buộc cho mọi dự án. Nếu tổ chức có chuẩn áp dụng, Scrum Team phải đáp ứng chuẩn đó; nếu chưa có, Scrum Team cần tạo DoD phù hợp cho sản phẩm.
+This is a **reference example**, not a mandatory DoD for every project. If the organization has an applicable standard, the Scrum Team must meet it; if not, the Scrum Team must create a suitable DoD for the product.
 
-**Không được hạ DoD chỉ để giữ báo cáo tiến độ**. Công việc chưa đạt DoD không trở thành phần Increment đã hoàn tất, dù mã đã merge và giao diện có thể demo.
+**Do not lower the DoD just to preserve progress reports.** Work that does not meet the DoD does not become part of a completed Increment, even if code is merged and the UI can be demoed.
 
-### 13.2. Chất lượng được tính trong công việc, không để ngoài kế hoạch
+### 13.2. Quality Is Accounted for in the Work, Not Left Outside the Plan
 
-Nếu PBI “đăng ký khóa miễn phí” được ước lượng chỉ bằng thời gian viết UI và API, rồi kiểm thử và tích hợp được coi là phát sinh, dự báo hoàn tất sẽ sai ngay từ đầu. Developers cần xem **công việc tới Done**, bao gồm review, kiểm thử, xử lý lỗi và yêu cầu chất lượng.
+If the "free course enrollment" PBI is estimated using only UI and API coding time, and testing and integration are treated as unexpected extras, completion forecasts will be wrong from the start. Developers must consider **work to Done**, including review, testing, bug fixing, and quality requirements.
 
-Một phần năng lực có thể được dành riêng cho cải thiện pipeline, bảo trì hoặc giảm rủi ro kỹ thuật đã biết. Cần tránh đếm trùng nếu các hoạt động đó đã nằm trong ước lượng PBI.
+A portion of capacity can be dedicated to pipeline improvements, maintenance, or reducing known technical risks. Avoid double-counting if those activities are already included in PBI estimates.
 
-## 14. Công việc kỹ thuật được ưu tiên thế nào trong Product Backlog?
+## 14. How Is Technical Work Prioritized in the Product Backlog?
 
-Không phải mọi cải thiện kỹ thuật đều mang giá trị như nhau tại cùng thời điểm. Một việc không trực tiếp tạo màn hình mới vẫn có thể có giá trị lớn nếu giảm rủi ro mất dữ liệu hoặc loại nút nghẽn khiến mọi Sprint bị chậm.
+Not all technical improvements deliver equal value at the same time. Work that does not directly create a new screen can still be highly valuable if it reduces data-loss risk or removes a bottleneck slowing every Sprint.
 
-### 14.1. Mô tả “technical debt” bằng tác động thật
+### 14.1. Describing "Technical Debt" by Real Impact
 
-Thay vì chỉ ghi “refactor service đăng ký”, hãy làm rõ:
+Instead of merely writing "refactor enrollment service," clarify:
 
-> “Mỗi lần đổi quy tắc đăng ký, Developers phải sửa ba nơi và mất nhiều ngày kiểm tra hồi quy. Chúng ta muốn hợp nhất quy tắc nghiệp vụ tại một ranh giới được kiểm thử để giảm nguy cơ sai khác và giúp thay đổi tiếp theo an toàn hơn.”
+> "Every time an enrollment rule changes, Developers must edit three places and spend days on regression testing. We want to consolidate business rules at one tested boundary to reduce discrepancy risk and make subsequent changes safer."
 
-Thông tin hữu ích gồm:
+Useful details include:
 
-- **Vấn đề hiện tại:** Lỗi, chờ đợi, làm lại hay khó phát triển gì?
-- **Tác động:** Ai bị ảnh hưởng, mức rủi ro hoặc chi phí thay đổi?
-- **Kết quả mong muốn:** Giảm xung đột, phát hiện lỗi sớm, nâng khả năng vận hành?
-- **Bằng chứng hoàn tất:** Kiểm thử mới, thời gian chờ giảm, đường mã cũ được thay an toàn?
-- **Chi phí cơ hội:** Công việc nào bị hoãn khi đầu tư cải tiến này?
+- **Current problem:** What defects, waiting, rework, or development friction exist?
+- **Impact:** Who is affected, and what is the risk level or cost of change?
+- **Desired outcome:** Fewer conflicts, earlier defect detection, better operability?
+- **Evidence of completion:** New tests, reduced wait time, old code path safely replaced?
+- **Opportunity cost:** What work is deferred by investing in this improvement?
 
-### 14.2. Bốn cách xử lý nợ kỹ thuật
+### 14.2. Four Ways to Handle Technical Debt
 
-| Tình huống | Cách tiếp cận phù hợp |
+| Situation | Appropriate Approach |
 | --- | --- |
-| Rủi ro bảo mật hoặc dữ liệu nghiêm trọng, có nghĩa vụ bắt buộc | Xử lý theo mức khẩn và thẩm quyền |
-| Nợ kỹ thuật nằm đúng chỗ đang thay đổi | Refactor đủ mức cùng PBI, thêm kiểm thử bảo vệ |
-| Nút nghẽn CI gây ảnh hưởng nhiều hạng mục | Tạo công việc cải tiến rõ ràng, ưu tiên dựa trên tác động toàn luồng |
-| Mã ít thay đổi, rủi ro thấp và chi phí sửa cao | Có thể theo dõi, chưa ưu tiên ngay |
+| Severe security or data risk with mandatory obligations | Handle according to urgency and authority |
+| Technical debt sits directly in the area being changed | Refactor sufficiently alongside the PBI, add protective tests |
+| CI bottleneck affects many items | Create explicit improvement work, prioritize based on whole-flow impact |
+| Rarely changed, low-risk code with high fix cost | Can monitor, not prioritized immediately |
 
-Không nên dùng quy tắc “phải dành chính xác 20% năng lực cho nợ kỹ thuật” như luật Agile. Tỷ lệ cố định có thể là **thỏa thuận thử nghiệm** nếu nhóm có lý do, nhưng giá trị của từng công việc vẫn phải được xem xét.
+Do not treat a rule like "must allocate exactly 20% capacity to technical debt" as an Agile law. A fixed percentage can be an **experimental agreement** if the team has a reason, yet the value of each item must still be evaluated.
 
-### 14.3. Kết nối với Product Owner
+### 14.3. Connecting with the Product Owner
 
-Trong Scrum, Product Owner chịu trách nhiệm tối đa hóa giá trị và quản lý hiệu quả Product Backlog. Developers cung cấp bằng chứng về tác động kỹ thuật, chi phí và rủi ro. Hai bên nên cùng hiểu vì sao một đầu tư kỹ thuật có thể giúp phục vụ khách hàng nhanh hơn hoặc giảm nguy cơ nghiêm trọng.
+In Scrum, the Product Owner is accountable for maximizing value and effective Product Backlog management. Developers provide evidence on technical impact, cost, and risk. Both sides should share an understanding of why a technical investment helps serve customers faster or lowers severe risk.
 
-Không nên chỉ nói “đây là việc kỹ thuật nên Product Owner không cần biết”, cũng không nên để Product Owner tự chỉ định cách refactor cụ thể thay Developers. **Giá trị và phương án thực hiện cần được trao đổi ở đúng trách nhiệm**.
+Do not simply say "this is technical work so the Product Owner does not need to know," nor let the Product Owner dictate specific refactoring methods on behalf of Developers. **Value and implementation approach must be discussed within the proper accountabilities**.
 
-## 15. Ví dụ xuyên suốt: thay đổi quy tắc đăng ký khóa học
+## 15. End-to-End Example: Changing Course Enrollment Rules
 
-### 15.1. Bối cảnh và mục tiêu
+### 15.1. Context and Goal
 
-Sản phẩm hiện hỗ trợ đăng ký khóa miễn phí. Sau phản hồi người dùng, Product Owner yêu cầu:
+The product currently supports free course enrollment. After user feedback, the Product Owner requests:
 
-> “Người học đã hủy đăng ký một khóa có thể đăng ký lại khi khóa còn mở, nhưng không được tạo hai đăng ký đang có hiệu lực cùng lúc.”
+> "A learner who has cancelled enrollment in a course may re-enroll while the course is still open, but must not create two concurrently active enrollments."
 
-Nhóm nhận thấy hệ thống cũ có:
+The team observes that the existing system has:
 
-- Quy tắc trạng thái đăng ký sao chép ở giao diện và hai dịch vụ.
-- Kiểm thử chủ yếu kiểm tra trường hợp thành công.
-- Migration dữ liệu đăng ký chưa được thử với bản ghi cũ.
-- Một PR thường tồn tại nhiều ngày vì khó review.
-- Môi trường tích hợp không ổn định.
+- Enrollment status rules duplicated across the UI and two services.
+- Tests covering mostly the success path.
+- Enrollment data migration not yet tested against old records.
+- PRs often staying open for several days due to review difficulty.
+- An unstable integration environment.
 
-Nếu nhóm chỉ thêm một nhánh điều kiện ở giao diện, khả năng cao lỗi sẽ tái xuất ở API hoặc dữ liệu.
+If the team merely adds a conditional branch in the UI, defects will likely resurface in the API or data layer.
 
-### 15.2. Phân rã công việc theo rủi ro và giá trị
+### 15.2. Breaking Down Work by Risk and Value
 
-| Bước | Lát cắt hoặc hoạt động | Mục tiêu học hỏi/chất lượng |
+| Step | Slice or Activity | Learning / Quality Goal |
 | --- | --- | --- |
-| 1 | Làm rõ trạng thái Active, Cancelled và các ví dụ | Không hiểu sai nghiệp vụ đăng ký lại |
-| 2 | Viết kiểm thử hành vi cho trạng thái và quyền truy cập | Có lưới an toàn khi đổi logic |
-| 3 | Tách quy tắc đăng ký về ranh giới dễ kiểm chứng | Giảm sửa lặp giữa thành phần |
-| 4 | Kiểm tra ràng buộc dữ liệu và migration | Không tạo bản ghi Active trùng hoặc làm mất dữ liệu hợp lệ |
-| 5 | Tích hợp API với giao diện qua PR nhỏ | Phát hiện hợp đồng sai sớm |
-| 6 | Kiểm thử luồng xuyên hệ thống, quan sát và hoàn tất DoD | Increment đúng và an toàn |
-| 7 | Phát hành theo chính sách, theo dõi lỗi và phản hồi | Xác nhận kết quả thực tế |
+| 1 | Clarify Active and Cancelled statuses and examples | Avoid misunderstanding re-enrollment business rules |
+| 2 | Write behavior tests for statuses and access rights | Have a safety net when changing logic |
+| 3 | Isolate enrollment rules to a verifiable boundary | Reduce duplicate edits across components |
+| 4 | Verify data constraints and migration | Prevent duplicate Active records or loss of valid data |
+| 5 | Integrate API and UI via small PRs | Detect contract mismatches early |
+| 6 | Test cross-system flow, observe, and finish DoD | Accurate and safe Increment |
+| 7 | Release per policy, monitor errors and feedback | Confirm real-world results |
 
-Một số bước có thể chồng lắp, nhưng phải giữ **chuỗi phụ thuộc rủi ro** hợp lý. Ví dụ, nếu chưa rõ quy tắc hủy và đăng ký lại, xây migration dữ liệu vội có thể phải sửa lớn.
+Some steps can overlap, but a sensible **risk-dependency sequence** must be maintained. For example, if cancellation and re-enrollment rules are unclear, rushing to build data migrations may require major rework.
 
-### 15.3. Ví dụ acceptance criteria
+### 15.3. Acceptance Criteria Example
 
 ~~~gherkin
-Tính năng: Đăng ký lại khóa học miễn phí
+Feature: Re-enrollment in a free course
 
-  Tình huống: Đăng ký lần đầu
-    Cho trước người học đã đăng nhập
-    Và khóa "Java nhập môn" còn mở
-    Và người học chưa có đăng ký đang có hiệu lực cho khóa này
-    Khi người học yêu cầu đăng ký
-    Thì hệ thống tạo một đăng ký đang có hiệu lực
-    Và hiển thị trạng thái đăng ký thành công
+  Scenario: First-time enrollment
+    Given a logged-in learner
+    And the course "Intro to Java" is open
+    And the learner has no active enrollment for this course
+    When the learner requests enrollment
+    Then the system creates one active enrollment
+    And displays the enrollment success status
 
-  Tình huống: Đăng ký lại sau khi hủy
-    Cho trước người học đã hủy đăng ký "Java nhập môn"
-    Và khóa vẫn cho phép đăng ký
-    Khi người học yêu cầu đăng ký lại
-    Thì hệ thống có đúng một đăng ký đang có hiệu lực cho người học và khóa đó
-    Và kết quả được hiển thị đúng
+  Scenario: Re-enrollment after cancellation
+    Given the learner has cancelled enrollment in "Intro to Java"
+    And the course still allows enrollment
+    When the learner requests re-enrollment
+    Then the system has exactly one active enrollment for that learner and course
+    And the result is displayed accurately
 
-  Tình huống: Gửi hai yêu cầu gần đồng thời
-    Cho trước người học đã đăng nhập
-    Và khóa còn mở
-    Khi hai yêu cầu đăng ký cùng khóa được gửi gần đồng thời
-    Thì hệ thống không tạo hai đăng ký đang có hiệu lực trùng nhau
-    Và phản hồi của các yêu cầu tuân theo quy tắc nghiệp vụ đã thống nhất
+  Scenario: Sending two nearly concurrent requests
+    Given a logged-in learner
+    And the course is open
+    When two enrollment requests for the same course are sent nearly concurrently
+    Then the system does not create two duplicate active enrollments
+    And request responses follow agreed business rules
 
-  Tình huống: Dịch vụ ghi dữ liệu thất bại
-    Cho trước dịch vụ không thể xác nhận đã ghi đăng ký
-    Khi người học yêu cầu đăng ký
-    Thì giao diện không báo chắc chắn đăng ký thành công
-    Và hiển thị thông tin phù hợp để kiểm tra hoặc thử lại
+  Scenario: Data persistence service fails
+    Given the service cannot confirm the enrollment was recorded
+    When the learner requests enrollment
+    Then the UI does not definitively report enrollment success
+    And displays appropriate information to check or retry
 ~~~
 
-Các tình huống này **chưa tự trở thành test thực thi**. Nhóm cần chọn cách tự động hóa và kiểm chứng tích hợp phù hợp, cộng với điều kiện DoD và bảo mật.
+These scenarios **do not automatically become executable tests**. The team needs to choose appropriate automation and integration verification, plus DoD and security conditions.
 
-### 15.4. Một ví dụ thất bại trước và sau cải tiến
+### 15.4. An Example Failure Before and After Improvement
 
-**Trước cải tiến:** Backend đổi trạng thái trả về thành **ACTIVE**, frontend vẫn chờ **ENROLLED**. Unit test riêng hai phần vẫn xanh vì frontend dùng mock cũ. Sai khác chỉ bị phát hiện khi thử toàn bộ luồng vào cuối Sprint.
+**Before improvement:** The backend changed the returned status to **ACTIVE**, while the frontend still expected **ENROLLED**. Unit tests for both parts remained green because the frontend used old mocks. The mismatch was only discovered during end-to-end testing at the end of the Sprint.
 
-**Sau cải tiến:** Nhóm thống nhất hợp đồng rõ, bổ sung contract/integration test ở ranh giới UI–API và tích hợp PR nhỏ hơn. Khi backend định đổi status, kiểm thử phát hiện sớm; Developers cùng quyết định giữ tương thích hoặc cập nhật consumer có kiểm chứng.
+**After improvement:** The team agreed on a clear contract, added contract/integration tests at the UI–API boundary, and integrated smaller PRs. When the backend was about to change the status, tests caught it early; Developers jointly decided whether to preserve compatibility or update the consumer with verification.
 
-**Lợi ích:** Không phải hợp đồng API không bao giờ được đổi, mà là **nhóm có thể đổi hợp đồng một cách có chủ đích với thông tin về tác động**, thay vì phát hiện lỗi ngẫu nhiên sau nhiều ngày.
+**Benefit:** It is not that API contracts can never change, but that **the team can change contracts deliberately with impact visibility**, rather than discovering errors accidentally days later.
 
-## 16. Đo khả năng thích ứng bằng chỉ số hệ thống
+## 16. Measuring Adaptability with System Metrics
 
-Nhiều nhóm đánh giá kỹ thuật bằng số commit, story point hoặc phần trăm code coverage. Những chỉ số này có thể hỗ trợ một mục đích hẹp, nhưng **không trực tiếp đo khả năng giao giá trị an toàn**.
+Many teams evaluate engineering by commit counts, story points, or code coverage percentages. These metrics may support a narrow purpose, but **do not directly measure the ability to deliver value safely**.
 
-### 16.1. Kết hợp dòng công việc, chất lượng và kết quả sản phẩm
+### 16.1. Combining Workflow, Quality, and Product Outcomes
 
-| Tín hiệu | Câu hỏi | Rủi ro khi diễn giải |
+| Signal | Question | Interpretation Risk |
 | --- | --- | --- |
-| **Cycle time** | Từ lúc bắt đầu đến Done mất bao lâu? | Bị ảnh hưởng bởi cách chia item và ranh giới đo |
-| **Throughput** | Có bao nhiêu item Done trong một đơn vị thời gian? | Số item không đo trực tiếp giá trị |
-| **WIP / Work Item Age** | Công việc nào tồn lâu hoặc đang bị chặn? | Không được xem tuổi cao là lỗi cá nhân |
-| **Thời gian chờ PR/CI** | Phản hồi kỹ thuật bị chậm ở đâu? | Chỉ tối ưu thời gian chạy mà bỏ chất lượng kiểm tra |
-| **Lỗi sau phát hành** | Thay đổi có gây vấn đề cho người dùng? | Cần xem mức nghiêm trọng, khả năng phát hiện, lượng thay đổi |
-| **Khả năng khôi phục** | Khi lỗi xảy ra, nhóm phát hiện và phục hồi ra sao? | Không thể đánh giá qua một sự cố đơn lẻ |
-| **Sự ổn định kiểm thử** | Pipeline có đáng tin để ra quyết định? | Test xanh giả nếu bỏ kiểm tra quan trọng |
-| **Outcome người dùng** | Tính năng có giải quyết nhu cầu? | Tương quan không tự chứng minh nguyên nhân |
-| **Mức làm lại do lỗi kỹ thuật** | Có giảm việc sửa lặp lại hoặc thay đổi lan truyền? | Phải phân biệt làm lại do lỗi với thích ứng hợp lý theo phản hồi |
+| **Cycle time** | How long from start to Done? | Affected by item slicing and measurement boundaries |
+| **Throughput** | How many items reach Done per unit of time? | Item count does not directly measure value |
+| **WIP / Work Item Age** | Which work is sitting long or blocked? | High age must not be treated as an individual fault |
+| **PR/CI wait time** | Where is technical feedback delayed? | Optimizing run time alone by dropping check quality |
+| **Post-release defects** | Do changes cause user problems? | Must consider severity, detectability, and change volume |
+| **Recovery capability** | When defects occur, how do the team detect and recover? | Cannot be judged from a single incident |
+| **Test stability** | Is the pipeline trustworthy for decision-making? | False green tests if important checks are skipped |
+| **User outcome** | Does the feature solve a need? | Correlation does not prove causation |
+| **Rework from technical defects** | Are repeated fixes or ripple edits decreasing? | Must separate defect rework from valid feedback-driven adaptation |
 
-**Không có chỉ số duy nhất đủ để kết luận năng lực kỹ thuật mạnh.** Throughput tăng trong khi lỗi production tăng có thể là dấu hiệu nhóm đang đẩy rủi ro sang người dùng.
+**No single metric suffices to conclude strong engineering capability.** Rising throughput alongside rising production defects may signal the team is shifting risk onto users.
 
-### 16.2. Nhóm chỉ số giao hàng thường được nhắc tới
+### 16.2. Commonly Referenced Delivery Metrics
 
-Trong thực hành DevOps, các thước đo liên quan **tần suất triển khai, thời gian đưa thay đổi tới môi trường, tỷ lệ thay đổi gây thất bại và khả năng phục hồi sau sự cố** thường được sử dụng để hiểu hiệu quả giao hàng. Tùy mô hình đo và phiên bản hướng dẫn, định nghĩa có thể thay đổi; hãy công bố **cụ thể mốc đo và đối tượng đo**.
+In DevOps practice, measures related to **deployment frequency, lead time to get changes to an environment, change failure rate, and incident recovery capability** are often used to understand delivery effectiveness. Depending on the measurement model and guide version, definitions may vary; state **the exact measurement points and scope**.
 
-Điều quan trọng là **đọc tốc độ cùng độ ổn định**, không lấy một số để xếp hạng cá nhân hoặc đặt mục tiêu “deploy thật nhiều” mà không xét giá trị và chất lượng.
+What matters is **reading speed alongside stability**, rather than using one number to rank individuals or setting a target to "deploy a lot" without considering value and quality.
 
-### 16.3. Ví dụ đo một cải tiến kỹ thuật
+### 16.3. Example of Measuring an Engineering Improvement
 
-Giả sử nhóm đo **thời gian chờ từ khi PR sẵn sàng review đến khi bắt đầu review** trên những hạng mục tương đồng:
+Suppose the team measures **wait time from when a PR is ready for review until review starts** across comparable items:
 
-| Giai đoạn giả định | Trung vị thời gian chờ | Điều kiện bối cảnh |
+| Hypothetical Period | Median Wait Time | Context Conditions |
 | --- | --- | --- |
-| Trước khi thử quy tắc PR nhỏ và review hằng ngày | 18 giờ làm việc | Nhiều PR lớn, một người review chính |
-| Sau bốn tuần thử nghiệm | 7 giờ làm việc | PR nhỏ hơn, hai người có thể hỗ trợ review |
+| Before piloting small-PR and daily-review rules | 18 working hours | Many large PRs, one primary reviewer |
+| After four weeks of experimentation | 7 working hours | Smaller PRs, two people able to support reviews |
 
-Mức giảm trung vị minh họa là:
+The illustrative median reduction is:
 
 \[
-18-7=11\ \text{giờ làm việc}
+18-7=11\ \text{working hours}
 \]
 
-Nhưng muốn kết luận cải tiến **gây ra** kết quả, cần xem thêm kích thước mẫu, thay đổi loại công việc, mức WIP, lịch nghỉ và biến động bình thường. Quan trọng hơn, nhóm phải kiểm tra **cycle time tới Done, lỗi tích hợp và chất lượng review**: giảm thời gian chờ nhưng bỏ qua lỗi không phải cải tiến đúng mục tiêu.
+However, to conclude the improvement **caused** the result, one must also examine sample size, changes in work types, WIP levels, holidays, and normal variation. More importantly, the team must check **cycle time to Done, integration defects, and review quality**: reducing wait time while missing defects is not an improvement aligned with the goal.
 
-## 17. Scrum, Kanban, XP và Lean đóng góp những gì?
+## 17. What Do Scrum, Kanban, XP, and Lean Contribute?
 
-### 17.1. Scrum: định hướng giá trị và tiêu chuẩn hoàn tất
+### 17.1. Scrum: Guiding Value and Completion Standards
 
-Scrum đặt ra **Product Goal, Sprint Goal, Definition of Done**, các artifact, event và accountabilities. Developers tự quản cách tạo Increment, cùng chịu trách nhiệm chất lượng và điều chỉnh kế hoạch hướng tới Sprint Goal.
+Scrum establishes the **Product Goal, Sprint Goal, Definition of Done**, artifacts, events, and accountabilities. Developers self-manage how to create the Increment, share accountability for quality, and adapt their plan toward the Sprint Goal.
 
-Năng lực kỹ thuật hỗ trợ:
+Engineering capability supports:
 
-- **Sprint Planning:** Developers dự báo công việc có thể đạt DoD, không chỉ code xong.
-- **Daily Scrum:** Nhóm thấy build đỏ, review chờ, tích hợp nghẽn và thay đổi kế hoạch để bảo vệ Sprint Goal.
-- **Sprint Review:** Có Increment dùng được để kiểm tra với stakeholder.
-- **Sprint Retrospective:** Tìm nguyên nhân lặp lại của lỗi, chờ đợi và chọn cải tiến kỹ thuật có thể thử.
+- **Sprint Planning:** Developers forecast work that can reach DoD, not merely code completion.
+- **Daily Scrum:** The team sees red builds, waiting reviews, and integration bottlenecks, and adapts the plan to protect the Sprint Goal.
+- **Sprint Review:** Having a usable Increment to inspect with stakeholders.
+- **Sprint Retrospective:** Finding recurring causes of defects and delays, and selecting an engineering improvement to test.
 
-**Scrum không bắt buộc một công cụ CI, TDD, tỷ lệ coverage hay cấu trúc pipeline cụ thể.** Những kỹ thuật đó được chọn để giúp đạt chất lượng và khả năng giao giá trị.
+**Scrum does not mandate a specific CI tool, TDD, coverage ratio, or pipeline structure.** Those techniques are chosen to help achieve quality and value-delivery capability.
 
-### 17.2. Kanban: nhìn rõ sự chờ đợi trong luồng kỹ thuật
+### 17.2. Kanban: Making Waits Visible in the Engineering Flow
 
-Kanban giúp trực quan hóa công việc và quản lý WIP. Nếu nhiều item dừng tại cột **Review/CI**, nhóm nên xử lý nút nghẽn này thay vì mở thêm nhiều PBI mới.
+Kanban helps visualize work and manage WIP. If many items pile up in the **Review/CI** column, the team should address this bottleneck rather than starting more new PBIs.
 
-Những chỉ số **cycle time, throughput, work item age và WIP** giúp thấy trạng thái trước khi công việc hoàn tất. Một item đã chờ CI chín ngày không được xem là “90% Done” chỉ vì có nhiều mã; cần nhìn nguyên nhân chờ và điều kiện để đạt Done.
+Metrics such as **cycle time, throughput, work item age, and WIP** reveal status before work finishes. An item waiting nine days in CI must not be treated as "90% Done" just because it has lots of code; look at why it is waiting and what is needed to reach Done.
 
-### 17.3. XP: những thực hành kỹ thuật hỗ trợ nhịp Agile
+### 17.3. XP: Engineering Practices Supporting Agile Cadence
 
-Extreme Programming (XP) nhấn mạnh phản hồi nhanh và kỷ luật kỹ thuật qua những thực hành như:
+Extreme Programming (XP) emphasizes fast feedback and engineering discipline through practices such as:
 
-- TDD và kiểm thử tự động phù hợp.
+- TDD and appropriate automated testing.
 - Continuous Integration.
-- Refactoring và simple design.
-- Pair programming, chia sẻ kiến thức.
-- Small releases và cộng tác chặt với người hiểu nhu cầu.
+- Refactoring and simple design.
+- Pair programming and knowledge sharing.
+- Small releases and close collaboration with those who understand needs.
 
-Không phải mọi thực hành XP đều bắt buộc khi một nhóm tự nhận áp dụng Scrum, nhưng việc kết hợp hợp lý có thể giúp Scrum Team **đáp ứng DoD và thay đổi an toàn hơn**.
+Not every XP practice is required when a team adopts Scrum, but sensible combinations can help a Scrum Team **meet DoD and change more safely**.
 
-### 17.4. Lean: loại lãng phí và học hỏi sớm
+### 17.4. Lean: Eliminating Waste and Learning Early
 
-Lean khuyến khích giảm chờ đợi, công việc dở dang, làm lại và các hoạt động không tạo giá trị. Kiểm thử sớm giúp tránh làm lại; thiết kế đơn giản giảm độ phức tạp; phát hành nhỏ giúp kiểm chứng giả định trước khi đầu tư lớn.
+Lean encourages reducing waiting, work in progress, rework, and non-value-adding activities. Early testing helps avoid rework; simple design reduces complexity; small releases validate assumptions before major investment.
 
-**Không nên hiểu Lean là cắt bỏ mọi kiểm thử hoặc tài liệu.** Một hoạt động giúp giảm rủi ro và duy trì khả năng thay đổi có thể rất có giá trị dù không tạo màn hình mới ngay.
+**Lean should not be understood as cutting all testing or documentation.** An activity that reduces risk and preserves changeability can be very valuable even if it does not immediately create a new screen.
 
-| Cách tiếp cận | Câu hỏi cốt lõi | Năng lực kỹ thuật hỗ trợ |
+| Approach | Core Question | Supporting Engineering Capability |
 | --- | --- | --- |
-| **Scrum** | Sprint này tạo giá trị gì, đã đạt Done chưa? | Kiểm thử, tích hợp, DoD và Increment có thể dùng |
-| **Kanban** | Việc chảy qua đâu, đang nghẽn ở bước nào? | CI, review, giảm WIP, xử lý việc già |
-| **XP** | Làm sao đổi phần mềm thường xuyên mà vẫn giữ chất lượng? | TDD, CI, refactoring, design, cộng tác |
-| **Lean** | Hoạt động nào tạo học hỏi/giá trị, lãng phí nằm ở đâu? | Lát cắt nhỏ, tự động hóa, giảm làm lại và chờ đợi |
+| **Scrum** | What value does this Sprint create, and has it reached Done? | Testing, integration, DoD, and a usable Increment |
+| **Kanban** | Where is work flowing, and which step is blocked? | CI, review, WIP reduction, addressing aging items |
+| **XP** | How to change software frequently while keeping quality? | TDD, CI, refactoring, design, collaboration |
+| **Lean** | Which activities create learning/value, and where is waste? | Small slices, automation, reducing rework and waiting |
 
-## 18. Đánh đổi: bao nhiêu kỹ thuật là đủ?
+## 18. Trade-offs: How Much Engineering Is Enough?
 
-Kỹ thuật tốt không đồng nghĩa **càng nhiều trừu tượng, càng nhiều test hay càng nhiều dịch vụ càng tốt**. Mọi năng lực đều có chi phí tạo và bảo trì.
+Good engineering does not mean **the more abstractions, tests, or services, the better**. Every capability carries creation and maintenance costs.
 
-### 18.1. Khi đầu tư quá ít
+### 18.1. When Under-Investing
 
-- Không có kiểm thử cho quy tắc có rủi ro lớn.
-- Tích hợp vào cuối Sprint.
-- Không biết cách triển khai/khôi phục nhất quán.
-- Lỗi production lặp lại vì không có kiểm soát nguyên nhân.
-- Mỗi thay đổi nhỏ phải sửa nhiều nơi và mất nhiều ngày.
+- No tests for high-risk rules.
+- Integrating only at the end of the Sprint.
+- No consistent way to deploy or recover.
+- Recurring production defects because root causes are uncontrolled.
+- Every small change requires editing multiple places and takes days.
 
-Nhóm thường có vẻ nhanh lúc đầu nhưng tích lũy **chi phí thay đổi** và rủi ro, khiến phản hồi của người dùng ngày càng khó chuyển thành phần mềm đáng tin.
+The team often appears fast initially, yet accumulates **cost of change** and risk, making user feedback increasingly hard to turn into reliable software.
 
-### 18.2. Khi đầu tư quá mức
+### 18.2. When Over-Investing
 
-- Xây nhiều tầng kiến trúc trước khi có nhu cầu thật.
-- Duy trì quá nhiều test trùng lặp hoặc chập chờn.
-- Áp quy trình phê duyệt giống nhau cho sửa câu chữ và migration dữ liệu rủi ro cao.
-- Dành hàng tháng xây framework nội bộ thay vì học từ sản phẩm.
-- Chạy mọi kiểm thử nặng trước từng thao tác nhỏ mà không xem thời gian phản hồi.
+- Building many architectural layers before a real need exists.
+- Maintaining too many duplicate or flaky tests.
+- Applying the same approval process to copy edits and high-risk data migrations.
+- Spending months building internal frameworks instead of learning from the product.
+- Running all heavy tests before every tiny edit without watching feedback time.
 
-Điều này có thể làm feedback chậm, tăng WIP và giảm giá trị giao. Nhóm nên ưu tiên **năng lực giải quyết rủi ro có thật**.
+This can slow feedback, increase WIP, and reduce delivered value. The team should prioritize **capabilities that address real risks**.
 
-### 18.3. Nguyên tắc chọn đầu tư
+### 18.3. Principles for Choosing Investments
 
-1. **Tác động:** Lỗi hoặc chi phí thay đổi này ảnh hưởng người dùng/khả năng giao hàng ra sao?
-2. **Tần suất:** Phần mã hoặc hoạt động này có được thay đổi thường xuyên?
-3. **Độ khó phục hồi:** Nếu sai, sửa hoặc rollback có khó không?
-4. **Giá trị của kiểm tra sớm:** Một vòng feedback ngắn có tránh làm lại đáng kể?
-5. **Chi phí dài hạn:** Công cụ/test/kiến trúc mới cần bao nhiêu công bảo trì?
-6. **Bằng chứng:** Có cách thử nhỏ để biết đầu tư có hiệu quả?
+1. **Impact:** How does this defect or cost of change affect users or delivery capability?
+2. **Frequency:** Is this code or activity changed often?
+3. **Recovery difficulty:** If wrong, how hard is it to fix or roll back?
+4. **Value of early checking:** Does a short feedback loop prevent substantial rework?
+5. **Long-term cost:** How much maintenance does the new tool/test/architecture require?
+6. **Evidence:** Is there a small experiment to verify whether the investment works?
 
-**Chất lượng vừa đủ** không phải **chất lượng thấp nhất**. Các điều kiện an toàn, quyền dữ liệu và DoD bắt buộc phải được đáp ứng trước khi tuyên bố Done.
+**Just-enough quality** is not **lowest quality**. Mandatory safety, data-permission, and DoD conditions must be satisfied before declaring Done.
 
-## 19. Kế hoạch cải tiến năng lực kỹ thuật theo từng bước
+## 19. Step-by-Step Plan for Improving Engineering Capability
 
-Một nhóm không cần “cải tổ toàn bộ công nghệ” trước khi bắt đầu Agile. Họ có thể chọn một vấn đề có tác động rõ và cải thiện theo vòng ngắn.
+A team does not need to "overhaul all technology" before starting Agile. They can pick one problem with clear impact and improve in short cycles.
 
-### 19.1. Ví dụ lộ trình thử nghiệm bốn tuần
+### 19.1. Example Four-Week Experiment Roadmap
 
-| Tuần | Vấn đề tập trung | Thử nghiệm cải tiến | Bằng chứng cần quan sát |
+| Week | Focus Problem | Improvement Experiment | Evidence to Observe |
 | --- | --- | --- | --- |
-| **1** | Review chờ lâu | Chia PR nhỏ hơn và thống nhất thời điểm review | Tuổi PR, thời gian chờ, chất lượng review |
-| **2** | Thay đổi API hay phá UI | Thêm contract/integration test cho luồng đăng ký | Lỗi hợp đồng được phát hiện trước khi merge |
-| **3** | Build chung đỏ và khó tái hiện | Sửa test flaky, làm rõ cách khôi phục build | Tỷ lệ flaky, thời gian khôi phục, mức tin cậy CI |
-| **4** | Nghiệp vụ đăng ký khó thay đổi | Refactor ranh giới chính sách có kiểm thử bảo vệ | Phạm vi thay đổi, lỗi hồi quy, khả năng xử lý yêu cầu mới |
+| **1** | Long review waits | Split PRs smaller and agree on review windows | PR age, wait time, review quality |
+| **2** | API changes keep breaking UI | Add contract/integration tests for the enrollment flow | Contract errors caught before merge |
+| **3** | Shared build red and hard to reproduce | Fix flaky tests, clarify build recovery rules | Flaky rate, recovery time, CI trust level |
+| **4** | Enrollment business rules hard to change | Refactor policy boundary with protective tests | Change scope, regression defects, ability to handle new requests |
 
-Đây là **lộ trình minh họa**, không phải cam kết mỗi cải tiến phải xong chính xác trong một tuần. Nếu lỗi bảo mật khẩn cấp xuất hiện, ưu tiên có thể thay đổi theo rủi ro thực tế.
+This is an **illustrative roadmap**, not a commitment that each improvement must finish in exactly one week. If an urgent security flaw appears, priorities may shift according to actual risk.
 
-### 19.2. Chu trình cải tiến nhỏ
+### 19.2. Small Improvement Cycle
 
 ~~~mermaid
 flowchart TD
-    A["Quan sát một trở ngại kỹ thuật"] --> B["Nêu giả thuyết nguyên nhân và mục tiêu"]
-    B --> C["Chọn thay đổi nhỏ, có giới hạn"]
-    C --> D["Thực hiện cùng kiểm tra chất lượng"]
-    D --> E["Đo tác động lên dòng việc và lỗi"]
-    E --> F{"Kết quả có ích?"}
-    F -->|"Có"| G["Giữ và phổ biến thực hành"]
-    F -->|"Chưa"| H["Sửa giả thuyết hoặc đổi cách thử"]
+    A["Observe a technical impediment"] --> B["State cause hypothesis and goal"]
+    B --> C["Choose a small, bounded change"]
+    C --> D["Execute with quality checks"]
+    D --> E["Measure impact on workflow and defects"]
+    E --> F{"Useful result?"}
+    F -->|"Yes"| G["Keep and spread the practice"]
+    F -->|"Not yet"| H["Revise hypothesis or change experiment"]
     G --> A
     H --> B
 ~~~
 
-Một cải tiến nên có **người thúc đẩy, cách đánh giá và thời điểm nhìn lại**. Nếu nhóm chỉ ghi “cần nâng chất lượng code” trong Retrospective mà không thay đổi hành động, khả năng thích ứng không tự tăng.
+An improvement should have **an owner, an evaluation method, and a review point**. If the team only writes "need to improve code quality" in a Retrospective without changing actions, adaptability will not increase on its own.
 
-### 19.3. Lập kế hoạch cho năng lực thực tế
+### 19.3. Planning for Realistic Capacity
 
-Khi dự báo Sprint hoặc luồng công việc, cần tính năng lực cho:
+When forecasting a Sprint or workflow, account for capacity toward:
 
-- Công việc tạo chức năng mới **tới Done**, gồm kiểm thử và tích hợp.
-- Bảo trì đã biết hoặc giảm rủi ro cần được ưu tiên.
-- Hỗ trợ vận hành thường kỳ.
-- Một mức dự phòng hợp lý cho sự cố và công việc phát sinh.
-- Phối hợp, review và các hoạt động cải tiến cần thiết.
+- Work building new functionality **to Done**, including testing and integration.
+- Known maintenance or prioritized risk reduction.
+- Routine operational support.
+- A reasonable buffer for incidents and emergent work.
+- Necessary coordination, reviews, and improvement activities.
 
-Không có tỷ lệ dự phòng hay tỷ lệ “tech debt” cố định do Agile bắt buộc. Nhóm cần lấy dữ liệu tải công việc thực tế, tránh đếm trùng và điều chỉnh khi điều kiện thay đổi.
+There is no fixed buffer or "tech debt" percentage mandated by Agile. The team needs actual workload data, avoid double-counting, and adjust when conditions change.
 
-## 20. Những hiểu lầm thường gặp
+## 20. Common Misconceptions
 
-**1. “Agile chỉ cần họp đúng và viết user story.”** Không có năng lực kiểm thử, tích hợp và thiết kế, nhóm khó biến phản hồi thành phần mềm dùng được.
+**1. "Agile only requires punctual meetings and writing user stories."** Without testing, integration, and design capabilities, the team struggles to turn feedback into usable software.
 
-**2. “Technical excellence là dùng công nghệ mới nhất.”** Năng lực thực nằm ở khả năng giao thay đổi đúng, an toàn, bền vững và có phản hồi.
+**2. "Technical excellence means using the latest technology."** Real capability lies in delivering changes accurately, safely, sustainably, and with feedback.
 
-**3. “Tăng tốc nghĩa là bỏ bớt kiểm thử.”** Giảm kiểm chứng cần thiết có thể chuyển lỗi sang production và tăng thời gian làm lại.
+**3. "Moving faster means cutting back on testing."** Reducing necessary verification can shift defects into production and increase rework time.
 
-**4. “Coverage cao nghĩa là không có lỗi.”** Coverage chỉ nói kiểm thử đi qua mã, không chứng minh hành vi hay rủi ro đã được kiểm tra đầy đủ.
+**4. "High coverage means zero defects."** Coverage only shows tests executed the code; it does not prove behaviors or risks were thoroughly verified.
 
-**5. “Pipeline xanh đồng nghĩa đã đạt Definition of Done.”** DoD có thể còn điều kiện nghiệp vụ, bảo mật, vận hành và kiểm tra khác.
+**5. "A green pipeline equals meeting Definition of Done."** DoD may also require business, security, operational, and other checks.
 
-**6. “CI là chạy test trên mỗi nhánh rồi tích hợp cuối Sprint.”** CI nhấn mạnh tích hợp thường xuyên vào trạng thái chung và xử lý phản hồi sớm.
+**6. "CI means running tests on each branch and integrating at Sprint end."** CI emphasizes frequent integration into a shared state and handling feedback early.
 
-**7. “Merge được thì không còn xung đột.”** Hợp đồng API, dữ liệu và hành vi vẫn có thể sai dù Git không báo conflict.
+**7. "If it merges cleanly, there are no conflicts."** API contracts, data, and behavior can still be wrong even if Git reports no conflicts.
 
-**8. “Refactoring luôn là viết lại toàn bộ cho sạch.”** Refactoring có kiểm soát là thay cấu trúc theo bước nhỏ, giữ hành vi được kiểm chứng.
+**8. "Refactoring always means a clean full rewrite."** Controlled refactoring changes structure in small steps while preserving verified behavior.
 
-**9. “Kỹ thuật tốt nghĩa là kiến trúc càng nhiều lớp càng tốt.”** Trừu tượng hóa không có nhu cầu thật có thể tạo chi phí thay đổi lớn hơn.
+**9. "Good engineering means an architecture with as many layers as possible."** Abstractions without a real need can create higher costs of change.
 
-**10. “Một người giỏi có thể bù cho mọi quy trình yếu.”** Phụ thuộc vào một cá nhân tạo nút nghẽn và rủi ro khi người đó vắng.
+**10. "One strong person can compensate for every weak process."** Dependence on one individual creates bottlenecks and risk when that person is away.
 
-**11. “Kiểm thử là việc riêng của QA ở cuối.”** Các chuyên môn cùng chịu trách nhiệm chất lượng; trao đổi kiểm chứng cần bắt đầu sớm.
+**11. "Testing is solely QA's job at the end."** Specialties share responsibility for quality; verification discussions must start early.
 
-**12. “Feature flag biến mã chưa hoàn tất thành Done.”** Flag giúp kiểm soát khả năng hiển thị, không miễn các điều kiện DoD và kiểm thử.
+**12. "Feature flags turn unfinished code into Done."** Flags help control visibility, not exempt code from DoD and testing conditions.
 
-**13. “Deploy nhiều là sản phẩm chắc tốt hơn.”** Tần suất giao hàng phải đọc cùng lỗi, khôi phục, giá trị và sự phù hợp của nhu cầu.
+**13. "Frequent deployments guarantee a better product."** Delivery frequency must be read alongside defects, recovery, value, and fit to needs.
 
-**14. “Technical debt nào cũng cần sửa ngay.”** Ưu tiên dựa vào tác động, rủi ro, mức thay đổi và chi phí cơ hội.
+**14. "Every technical debt item must be fixed immediately."** Prioritize based on impact, risk, frequency of change, and opportunity cost.
 
-**15. “Không có thời gian cải thiện CI vì đang quá bận giao tính năng.”** Nếu CI là nút nghẽn lặp lại, bỏ qua nó có thể khiến các tính năng tiếp tục chậm và lỗi.
+**15. "There is no time to improve CI because we are too busy shipping features."** If CI is a recurring bottleneck, ignoring it can keep future features slow and buggy.
 
-**16. “Tăng WIP sẽ giúp nhiều người bận và giao nhanh hơn.”** Việc dở dang có thể làm hàng chờ review, kiểm thử và tích hợp tăng; cần nhìn throughput/cycle time thật.
+**16. "Increasing WIP keeps more people busy and delivers faster."** Work in progress can inflate review, testing, and integration queues; look at actual throughput and cycle time.
 
-**17. “Số commit hoặc story point đo năng suất cá nhân.”** Chúng dễ bị làm đẹp và không phản ánh trực tiếp giá trị, chất lượng hoặc cộng tác.
+**17. "Commit counts or story points measure individual productivity."** They are easy to game and do not directly reflect value, quality, or collaboration.
 
-**18. “Phát hành nhanh đồng nghĩa được thử mọi rủi ro trên người dùng.”** An toàn, bảo mật, quyền riêng tư và ràng buộc tổ chức luôn cần được tôn trọng.
+**18. "Fast releases mean testing any risk directly on users."** Safety, security, privacy, and organizational constraints must always be respected.
 
-**19. “Một cải tiến kỹ thuật phải lập tức tăng tốc mọi tính năng.”** Lợi ích có thể là giảm lỗi hiếm nhưng nghiêm trọng, giảm phụ thuộc hoặc tạo khả năng đổi hướng trong tương lai.
+**19. "A technical improvement must immediately speed up every feature."** Benefits may be reducing rare but severe defects, reducing dependencies, or enabling future pivots.
 
-**20. “Scrum bắt buộc TDD, CI hoặc một kiến trúc cố định.”** Scrum xác định những yếu tố và cam kết của framework; kỹ thuật cụ thể được chọn để hỗ trợ chất lượng và giá trị.
+**20. "Scrum mandates TDD, CI, or a fixed architecture."** Scrum defines the framework's elements and commitments; specific techniques are chosen to support quality and value.
 
-## 21. Bài tập tình huống: nhóm Agile không thể đổi nhanh
+## 21. Case Study Exercise: An Agile Team Unable to Change Quickly
 
-Một Scrum Team phát triển nền tảng học trực tuyến có Sprint dài hai tuần. **Sprint Goal** là:
+A Scrum Team developing an online learning platform runs two-week Sprints. The **Sprint Goal** is:
 
-> “Người học đã đăng nhập có thể đăng ký lại một khóa đã hủy và thấy trạng thái chính xác.”
+> "Logged-in learners can re-enroll in a cancelled course and see the accurate status."
 
-Product Owner đã làm rõ nhu cầu. Developers lựa chọn các PBI liên quan và bắt đầu thực hiện. Đến ngày thứ sáu:
+The Product Owner has clarified the need. Developers select related PBIs and begin work. By day six:
 
-1. Mỗi Developer có một nhánh mã riêng tồn tại năm ngày.
-2. API đổi giá trị status nhưng frontend mock vẫn dùng giá trị cũ; unit test cả hai nhánh đều xanh.
-3. Cơ sở dữ liệu có dữ liệu đăng ký trùng từ phiên bản cũ; migration thêm ràng buộc duy nhất chưa được thử trên dữ liệu tương đồng.
-4. Pull request chờ review trung bình ba ngày; chỉ một người có quyền phê duyệt.
-5. Bộ kiểm thử tích hợp bị flaky nên mọi người thường rerun đến khi xanh.
-6. Scrum Team báo “80% task hoàn tất”, nhưng luồng đăng ký lại chưa chạy được từ giao diện tới dữ liệu.
+1. Each Developer has a separate code branch that has existed for five days.
+2. The API changed a status value, but the frontend mock still uses the old value; unit tests on both branches are green.
+3. The database contains duplicate enrollment records from an old version; the migration adding a unique constraint has not been tested on comparable data.
+4. Pull requests wait an average of three days for review; only one person has approval authority.
+5. The integration test suite is flaky, so people usually rerun it until green.
+6. The Scrum Team reports "80% of tasks complete," yet the re-enrollment flow does not work from UI to data.
 
-### Câu hỏi
+### Questions
 
-1. Những vấn đề nào thuộc **chất lượng kỹ thuật**, vấn đề nào thuộc **dòng công việc và phối hợp**?
-2. Vì sao kiểm thử đơn vị xanh riêng lẻ chưa đủ bảo đảm Sprint Goal?
-3. Hãy chọn **ba hành động ưu tiên** trong hai ngày tới, giải thích vì sao.
-4. Những kiểm thử và bằng chứng nào cần có để thấy chức năng đăng ký lại đủ an toàn?
-5. Nên xử lý dữ liệu trùng trước migration thế nào cho đúng trách nhiệm?
-6. Developers và Product Owner cần trao đổi điều gì nếu phạm vi phải điều chỉnh?
-7. Chọn ít nhất **bốn tín hiệu** để đánh giá cải tiến ở những Sprint sau.
-8. Điều gì không nên làm chỉ để “kịp Sprint”?
+1. Which issues belong to **technical quality**, and which belong to **workflow and coordination**?
+2. Why are separately passing unit tests insufficient to secure the Sprint Goal?
+3. Select **three priority actions** for the next two days and explain why.
+4. What tests and evidence are needed to know the re-enrollment feature is safe enough?
+5. How should duplicate records be handled responsibly before migration?
+6. What must Developers and the Product Owner discuss if scope needs adjustment?
+7. Choose at least **four signals** to evaluate improvement in subsequent Sprints.
+8. What should not be done just to "make the Sprint deadline"?
 
-### Gợi ý lời giải
+### Suggested Solutions
 
-**Câu 1:** Nhánh tồn lâu, review nghẽn, CI flaky và cấu hình môi trường là vấn đề dòng công việc/kỹ thuật. Hợp đồng API sai, migration chưa thử với dữ liệu cũ và thiếu kiểm thử xuyên hệ thống là rủi ro chất lượng. Chúng liên hệ nhau; không thể phân loại thành vấn đề của riêng một cá nhân.
+**Question 1:** Long-lived branches, review bottlenecks, flaky CI, and environment configuration are workflow/technical issues. Mismatched API contracts, untested migrations against legacy data, and lack of cross-system testing are quality risks. They are interconnected and cannot be isolated as a single individual's problem.
 
-**Câu 2:** Frontend được kiểm thử với mock cũ, backend trả hợp đồng mới. Hai bộ test riêng đều có thể xanh nhưng hành vi phối hợp sai. Cần kiểm tra **contract** và luồng **end-to-end/integration** cho những ranh giới quan trọng.
+**Question 2:** The frontend was tested against old mocks while the backend returned the new contract. Both separate test suites can pass while combined behavior fails. **Contract** tests and **end-to-end/integration** flows are needed at critical boundaries.
 
-**Câu 3:** Có thể ưu tiên:
+**Question 3:** You can prioritize:
 
-- **Gỡ nút nghẽn tích hợp:** Thống nhất hợp đồng UI–API, ghép các thay đổi nhỏ tương thích và chạy kiểm tra trạng thái chung.
-- **Bảo vệ dữ liệu:** Xác định ý nghĩa bản ghi trùng, chuẩn bị kế hoạch migration có kiểm chứng; không xóa tùy tiện.
-- **Khôi phục tín hiệu CI/review:** Xử lý hoặc quản lý minh bạch test flaky quan trọng, chuyển người phù hợp sang review, giảm mở việc mới.
+- **Remove the integration bottleneck:** Align the UI–API contract, merge compatible small changes, and run checks on the shared state.
+- **Protect data:** Determine the meaning of duplicate records and prepare a verified migration plan; do not delete arbitrarily.
+- **Restore CI/review signals:** Fix or transparently manage critical flaky tests, shift qualified people to review, and reduce starting new work.
 
-Thứ tự cụ thể cần đánh giá rủi ro thật, nhưng mục tiêu là **có một lát cắt đăng ký lại thực sự đủ Done**, không tăng số task đóng.
+The exact order depends on real risk assessment, but the goal is **having a re-enrollment slice that genuinely reaches Done**, not increasing closed task counts.
 
-**Câu 4:** Ví dụ chấp nhận cho đăng ký lần đầu, đăng ký lại sau hủy, gửi yêu cầu lặp hoặc gần đồng thời, lỗi ghi dữ liệu, quyền tài khoản; unit test chính sách; contract test API; integration test dịch vụ và DB; kiểm thử migration trên dữ liệu đại diện; các điều kiện DoD và an toàn áp dụng. Không bắt buộc mọi test phải tự động theo cùng một cách, nhưng các rủi ro trọng yếu cần bằng chứng phù hợp.
+**Question 4:** Acceptance examples for first-time enrollment, re-enrollment after cancellation, repeated or nearly concurrent requests, data-write failure, and account permissions; policy unit tests; API contract tests; service and DB integration tests; migration testing on representative data; and applicable DoD and safety conditions. Not every test must be automated the same way, yet critical risks need appropriate evidence.
 
-**Câu 5:** Phân tích ý nghĩa dữ liệu, người có quyền quyết định, tác động người dùng và phương án di chuyển/khôi phục. Nếu bản ghi trùng có thông tin lịch sử hợp lệ, việc tự xóa để qua migration có thể gây mất dữ liệu.
+**Question 5:** Analyze the meaning of the data, authorized decision-makers, user impact, and migration/recovery options. If duplicate records contain valid historical information, deleting them casually to pass a migration can cause data loss.
 
-**Câu 6:** Developers trình bày khả năng hoàn tất, phụ thuộc và tác động tới Sprint Goal; cùng Product Owner làm rõ giá trị và thương lượng phạm vi khi cần. **Không giảm chất lượng hoặc âm thầm đổi mục tiêu** để hợp thức hóa việc đang trễ.
+**Question 6:** Developers present completion feasibility, dependencies, and impact on the Sprint Goal; together with the Product Owner, clarify value and negotiate scope if needed. **Do not lower quality or silently alter the goal** to legitimize delayed work.
 
-**Câu 7:** Có thể dùng thời gian chờ PR, tuổi nhánh, thời gian tới phản hồi CI, tỷ lệ flaky, cycle time tới Done, lỗi hợp đồng chỉ phát hiện ở staging, tỷ lệ phát hành có lỗi và thời gian phục hồi. Đọc chỉ số **cùng loại công việc và chất lượng**, không xếp hạng cá nhân.
+**Question 7:** Useful signals include PR wait time, branch age, time to CI feedback, flaky rate, cycle time to Done, contract defects caught only in staging, defective release rate, and recovery time. Read metrics **alongside work type and quality**, not for individual ranking.
 
-**Câu 8:** Không gọi phần chưa đạt DoD là Done; không bỏ kiểm thử tích hợp bắt buộc; không xóa dữ liệu thật tùy tiện; không lạm dụng feature flag để che lỗi; không bắt mọi người làm thêm giờ như giải pháp mặc định.
+**Question 8:** Do not call work that fails DoD "Done"; do not skip mandatory integration tests; do not arbitrarily delete real data; do not abuse feature flags to hide defects; and do not mandate overtime as the default solution.
 
-### Bài tập mở rộng: thiết kế một thử nghiệm cải tiến
+### Extension Exercise: Designing an Improvement Experiment
 
-Hãy đề xuất một thử nghiệm kéo dài hai Sprint với cấu trúc:
+Propose a two-Sprint experiment using this structure:
 
-| Trường | Câu trả lời mẫu |
+| Field | Sample Answer |
 | --- | --- |
-| **Vấn đề** | Review PR mất nhiều ngày, làm tăng tuổi công việc và tích hợp muộn |
-| **Giả thuyết** | Nếu chia PR thành thay đổi nhỏ và có lịch review ngắn, thời gian chờ giảm |
-| **Thay đổi thử** | Mô tả phạm vi PR rõ, ưu tiên review trước khi kéo thêm việc mới |
-| **Số liệu trước/sau** | Trung vị thời gian chờ, work item age, cycle time và lỗi review bỏ sót |
-| **Guardrail** | Không cắt bước kiểm thử quan trọng hoặc hạ DoD |
-| **Quyết định sau thử** | Giữ, điều chỉnh hoặc bỏ chính sách theo bằng chứng thu được |
+| **Problem** | PR reviews take days, increasing work item age and delaying integration |
+| **Hypothesis** | Splitting PRs into small changes and keeping short review schedules will reduce wait time |
+| **Trial change** | Clearly describe PR scope, prioritize reviewing before pulling new work |
+| **Before/after metrics** | Median wait time, work item age, cycle time, and defects missed in review |
+| **Guardrail** | Do not cut important test steps or lower DoD |
+| **Post-trial decision** | Keep, adjust, or drop the policy based on collected evidence |
 
-Không cần chứng minh một “công thức Agile tối ưu” cho mọi nhóm. Bài tập nhằm rèn khả năng **nhận diện rủi ro kỹ thuật, tạo cải tiến nhỏ và đánh giá tác động vào dòng giá trị**.
+There is no need to prove one "optimal Agile formula" for every team. The exercise builds the ability to **identify technical risks, create small improvements, and evaluate impact on the value stream**.
 
-## 22. Checklist phát triển năng lực kỹ thuật để thích ứng
+## 22. Checklist for Developing Engineering Capability for Adaptability
 
-### Khi làm rõ và chọn công việc
+### When Clarifying and Selecting Work
 
-1. **Mục tiêu giá trị:** Nhóm hiểu nhu cầu người dùng và kết quả cần kiểm chứng chưa?
-2. **Rủi ro kỹ thuật:** Những điểm nào có thể gây sai dữ liệu, hợp đồng hoặc quyền truy cập?
-3. **Lát cắt nhỏ:** Có thể giao/kiểm chứng một phần giá trị sớm thay vì xây riêng từng tầng đến cuối?
-4. **Cách kiểm thử:** Có ví dụ hành vi và kế hoạch kiểm chứng ở các ranh giới quan trọng chưa?
-5. **DoD:** Những yêu cầu chất lượng, bảo mật và tích hợp đã được tính trong năng lực thực hiện chưa?
+1. **Value goal:** Does the team understand user needs and outcomes to verify?
+2. **Technical risks:** Which points could cause data errors, contract mismatches, or access-permission issues?
+3. **Small slices:** Can a slice of value be delivered/verified early instead of building separate layers until the end?
+4. **Testing approach:** Are there behavioral examples and verification plans at critical boundaries?
+5. **DoD:** Are quality, security, and integration requirements factored into execution capacity?
 
-### Khi phát triển và tích hợp
+### When Developing and Integrating
 
-6. **Thiết kế:** Thay đổi mới có tạo phụ thuộc lan rộng hoặc trừu tượng hóa không cần thiết không?
-7. **Kiểm thử:** Có phản hồi nhanh và đáng tin khi sửa quy tắc?
-8. **Tích hợp:** Nhánh mã và PR có được hợp nhất thường xuyên, không tồn quá lâu?
-9. **Trạng thái chung:** Nếu build đỏ, nhóm có ưu tiên khôi phục theo chính sách?
-10. **Review:** Có chia sẻ hiểu biết và kiểm tra tác động, không chỉ nhận dấu xác nhận?
-11. **Dữ liệu:** Migration và các phiên bản đang chạy có được kiểm tra tương thích khi cần?
-12. **An toàn:** Secret, phân quyền và dữ liệu thử có được bảo vệ?
-13. **Công việc đang dở:** Có giảm WIP và ưu tiên hoàn tất thay vì mở thêm nhiều việc?
+6. **Design:** Does the new change create sprawling dependencies or unnecessary abstractions?
+7. **Testing:** Is there fast, reliable feedback when editing rules?
+8. **Integration:** Are branches and PRs merged frequently rather than staying open too long?
+9. **Shared state:** If the build turns red, does the team prioritize recovery per policy?
+10. **Review:** Does it share understanding and check impact, not just grant approval stamps?
+11. **Data:** Are migrations and running versions checked for compatibility when needed?
+12. **Safety:** Are secrets, authorization, and test data protected?
+13. **Work in progress:** Is WIP reduced and finishing prioritized over starting more items?
 
-### Khi giao và học hỏi
+### When Delivering and Learning
 
-14. **Increment:** Công việc đã thật sự đạt DoD hay mới “code xong”?
-15. **Phát hành:** Có quy trình triển khai, giám sát và khôi phục phù hợp rủi ro?
-16. **Quan sát:** Người dùng gặp lỗi gì, hệ thống phản ứng ra sao, dữ liệu được thu thập hợp lệ chưa?
-17. **Outcome:** Thay đổi có giúp người dùng đạt mục tiêu tốt hơn không?
-18. **Phản hồi:** Bằng chứng mới có được đưa vào Product Backlog và kế hoạch tiếp theo?
+14. **Increment:** Has the work genuinely met DoD, or is it merely "code complete"?
+15. **Release:** Are there deployment, monitoring, and recovery procedures suited to risk?
+16. **Observability:** What errors do users encounter, how does the system respond, and is data validly collected?
+17. **Outcome:** Does the change help users achieve their goals better?
+18. **Feedback:** Is new evidence fed back into the Product Backlog and subsequent plans?
 
-### Khi cải tiến dài hạn
+### When Improving Long Term
 
-19. **Nút nghẽn:** Review, CI, kiểm thử, môi trường hoặc kiến trúc đang cản dòng công việc ở đâu?
-20. **Nợ kỹ thuật:** Công việc cải tiến nào có tác động thực tế và cần ưu tiên?
-21. **Số liệu:** Có đọc tốc độ cùng chất lượng, WIP, work item age và lỗi sau phát hành?
-22. **Cộng tác:** Kiến thức có được chia sẻ để nhóm không phụ thuộc quá nhiều một người?
-23. **Đánh đổi:** Công cụ hay kiến trúc mới có lợi ích rõ lớn hơn chi phí bảo trì?
-24. **Bền vững:** Nhịp giao có bảo vệ thời gian học hỏi, chất lượng và năng lực ứng phó sự cố?
+19. **Bottlenecks:** Where are review, CI, testing, environments, or architecture slowing the flow?
+20. **Technical debt:** Which improvement work has real impact and needs priority?
+21. **Metrics:** Is speed read alongside quality, WIP, work item age, and post-release defects?
+2. **Collaboration:** Is knowledge shared so the team does not depend too heavily on one person?
+23. **Trade-offs:** Do new tools or architectures have clear benefits exceeding maintenance costs?
+24. **Sustainability:** Does the delivery pace protect learning time, quality, and incident-response capacity?
 
-## 23. Tổng kết: năng lực kỹ thuật biến phản hồi thành thay đổi an toàn
+## 23. Summary: Engineering Capability Turns Feedback into Safe Change
 
-Năng lực kỹ thuật tốt không thay thế việc hiểu nhu cầu người dùng, thứ tự ưu tiên sản phẩm hay cách cộng tác Agile. Nó giúp **những quyết định sản phẩm có thể trở thành phần mềm hoạt động** với chi phí thay đổi và rủi ro ở mức có thể kiểm soát.
+Good engineering capability does not replace understanding user needs, product prioritization, or Agile collaboration. It ensures **product decisions can become working software** with controllable change costs and risks.
 
-| Khi năng lực kỹ thuật yếu | Khi năng lực kỹ thuật được phát triển có chủ đích |
+| When Engineering Capability Is Weak | When Engineering Capability Is Intentionally Developed |
 | --- | --- |
-| Mỗi thay đổi nhỏ có thể làm hỏng phần không liên quan | Thiết kế và kiểm thử giúp nhìn rõ tác động |
-| Phản hồi lỗi đến khi gần hết Sprint | CI và kiểm chứng sớm giúp sửa trong phạm vi nhỏ |
-| Ghép mã và kiểm thử bị dồn cuối kỳ | Tích hợp và tạo Increment diễn ra liên tục |
-| “Code xong” được hiểu như giao xong | DoD và kiểm tra giá trị phản ánh kết quả thật |
-| Lỗi production khó phát hiện và khó phục hồi | Quan sát và quy trình vận hành hỗ trợ phản hồi nhanh |
-| Chỉ một người hiểu khu vực quan trọng | Cộng tác, review và chia sẻ kiến thức giảm phụ thuộc |
-| Công việc bảo trì luôn bị trì hoãn | Rủi ro kỹ thuật được ưu tiên theo tác động |
-| Số task đóng là thước đo thành công | Dòng giá trị, chất lượng và outcome định hướng cải tiến |
+| Every small change can break unrelated parts | Design and tests make impact visible |
+| Defect feedback arrives near the end of the Sprint | CI and early verification enable fixes within a small scope |
+| Code merging and testing pile up at the end of the cycle | Integration and Increment creation happen continuously |
+| "Code complete" is treated as delivered | DoD and value checks reflect actual results |
+| Production errors are hard to detect and recover | Observability and operational procedures support fast response |
+| Only one person understands critical areas | Collaboration, reviews, and knowledge sharing reduce dependency |
+| Maintenance work is perpetually deferred | Technical risks are prioritized by impact |
+| Closed task count is the measure of success | Value flow, quality, and outcomes guide improvement |
 
-**Ghi nhớ:** Khả năng thích ứng không đến từ việc “chấp nhận thay đổi” bằng lời nói, mà từ năng lực **thay đổi phần mềm thường xuyên, phát hiện sai sớm, bảo vệ chất lượng và học từ người dùng**. Kiểm thử có ích, tích hợp liên tục, refactoring, thiết kế đơn giản, vận hành đáng tin, bảo mật và cộng tác kỹ thuật tạo nền tảng cho điều đó. Khi kết hợp cùng backlog ưu tiên theo giá trị, Scrum, Kanban và XP, nhóm có thể giao Increment nhỏ, nhận phản hồi sớm và cải tiến liên tục mà không biến tốc độ thành lý do đánh đổi an toàn hoặc chất lượng.
+**Takeaway:** Adaptability does not come from verbally "embracing change," but from the capability to **change software frequently, detect mistakes early, protect quality, and learn from users**. Useful tests, continuous integration, refactoring, simple design, reliable operations, security, and technical collaboration form the foundation for that. When combined with a value-prioritized backlog, Scrum, Kanban, and XP, a team can deliver small Increments, receive early feedback, and improve continuously without turning speed into an excuse to trade off safety or quality.

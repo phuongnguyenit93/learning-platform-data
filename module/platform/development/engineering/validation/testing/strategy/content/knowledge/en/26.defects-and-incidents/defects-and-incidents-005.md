@@ -1,357 +1,357 @@
-# Liên kết lỗi với yêu cầu, rủi ro, bản build và bằng chứng
+# Linking Defects to Requirements, Risks, Builds, and Evidence
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một báo cáo lỗi chỉ có thể hỗ trợ sửa chữa và quyết định phát hành khi người đọc hiểu lỗi ảnh hưởng đến điều gì, trong điều kiện nào xảy ra, phiên bản nào bị ảnh hưởng và bằng chứng nào chứng minh hành vi sai. Nếu báo cáo chỉ có tiêu đề như “không lưu được dữ liệu” cùng một ảnh chụp màn hình, nhóm có thể tái hiện sai điều kiện, đánh giá sai mức độ nghiêm trọng hoặc không biết lỗi đã được sửa trong bản build nào.
+A defect report only supports fixing and release decisions when readers understand what the defect affects, under what conditions it occurs, which version is impacted, and what evidence proves the erroneous behavior. If a report has only a title like "cannot save data" and a screenshot, the team may reproduce the wrong conditions, misjudge severity, or not know which build contains the fix.
 
-Trong chiến lược VALIDATION_TESTING_STRATEGY, quản lý lỗi cần duy trì mối liên kết có thể truy vết giữa **lỗi, yêu cầu, rủi ro, bản build và bằng chứng**. Các liên kết này tạo thành chuỗi giải thích từ điều sản phẩm phải làm, điều có thể xảy ra sai, biểu hiện thực tế, phiên bản bị ảnh hưởng, đến kết quả xác minh sau sửa. Chúng giúp nhóm xác định phạm vi ảnh hưởng, ưu tiên xử lý, tái hiện lỗi, kiểm tra bản sửa và cung cấp căn cứ cho quyết định phát hành.
+In the VALIDATION_TESTING_STRATEGY strategy, defect management must maintain traceable links between **defects, requirements, risks, builds, and evidence**. These links form an explanatory chain from what the product must do, what could go wrong, actual symptoms, and affected versions, through to verification results after the fix. They help teams determine impact scope, prioritize remediation, reproduce defects, verify fixes, and provide grounds for release decisions.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của yêu cầu, rủi ro, defect, build và evidence trong quản lý lỗi.
-- Thiết kế quan hệ truy vết hai chiều giữa lỗi và yêu cầu hoặc rủi ro liên quan.
-- Ghi nhận build, commit, artifact, cấu hình và môi trường để xác định phạm vi bị ảnh hưởng.
-- Thu thập bằng chứng có thể tái lập, kiểm tra và bảo vệ thông tin nhạy cảm.
-- Phân biệt severity, priority, impact và mức độ khẩn cấp.
-- Theo dõi vòng đời lỗi từ phát hiện đến xác minh bản sửa và đóng lỗi.
-- Liên kết lỗi với test case, lần chạy, thay đổi mã và bản build đã xác minh.
-- Dùng dữ liệu truy vết để phân tích xu hướng, lỗi tái diễn và rủi ro còn lại.
+- Explain the roles of requirements, risks, defects, builds, and evidence in defect management.
+- Design bidirectional traceability between defects and related requirements or risks.
+- Record builds, commits, artifacts, configurations, and environments to determine affected scope.
+- Collect reproducible, verifiable evidence while protecting sensitive information.
+- Distinguish severity, priority, impact, and urgency.
+- Track the defect lifecycle from detection through fix verification to defect closure.
+- Link defects to test cases, test runs, code changes, and verified builds.
+- Use traceability data to analyze trends, recurring defects, and residual risks.
 
-## 1. Vì sao cần liên kết lỗi với các đối tượng khác?
+## 1. Why Link Defects to Other Artifacts?
 
-Một defect không tồn tại độc lập. Nó là biểu hiện cho thấy hành vi thực tế có thể khác với yêu cầu, hợp đồng hoặc bất biến mà sản phẩm cần đáp ứng. Một lỗi có thể ảnh hưởng đến nhiều yêu cầu; một yêu cầu có thể chịu tác động từ nhiều lỗi; một rủi ro có thể được biểu hiện qua nhiều defect; và một defect có thể xuất hiện ở nhiều build hoặc môi trường.
+A defect does not exist in isolation. It is a symptom showing that actual behavior may differ from a requirement, contract, or invariant the product must satisfy. One defect may affect multiple requirements; one requirement may be impacted by multiple defects; one risk may manifest across multiple defects; and one defect may appear across multiple builds or environments.
 
-Nếu các liên kết này không được lưu, nhóm dễ gặp các vấn đề:
+If these links are not maintained, teams easily encounter problems:
 
-- Không biết lỗi vi phạm yêu cầu nào hoặc hành vi nào cần được bảo vệ.
-- Không xác định được rủi ro nghiệp vụ, bảo mật hoặc dữ liệu mà lỗi có thể gây ra.
-- Không biết build nào chứa lỗi, build nào đã được sửa hoặc artifact nào đã triển khai.
-- Không thể tái hiện do thiếu môi trường, cấu hình, dữ liệu và phiên bản.
-- Không biết test nào phát hiện lỗi và test nào cần chạy lại sau khi sửa.
-- Đóng lỗi khi chỉ xác nhận một màn hình đã hoạt động, trong khi tác động dữ liệu vẫn còn.
-- Không chứng minh được một release đã xử lý các lỗi trọng yếu.
-- Khó phân tích lỗi tái diễn, thành phần có vấn đề hoặc khoảng trống kiểm thử.
+- Not knowing which requirement the defect violates or which behavior must be protected.
+- Failing to identify business, security, or data risks the defect could cause.
+- Not knowing which build contains the defect, which build is fixed, or which artifact was deployed.
+- Unable to reproduce due to missing environment, configuration, data, and version details.
+- Not knowing which test detected the defect or which tests must rerun after the fix.
+- Closing a defect after verifying one screen works while data side effects persist.
+- Unable to prove a release resolved critical defects.
+- Difficulty analyzing recurring defects, problematic components, or testing gaps.
 
-Liên kết truy vết giúp chuyển báo cáo lỗi từ một ghi chú đơn lẻ thành hồ sơ có thể điều tra và kiểm chứng. Khi có thay đổi, nhóm có thể đi từ yêu cầu đến test và build; khi phát hiện lỗi, nhóm có thể đi ngược từ bằng chứng đến yêu cầu, rủi ro và phạm vi phiên bản.
+Traceability links turn a defect report from an isolated note into an investigable, verifiable record. When changes happen, teams can trace from requirement to test and build; when a defect is found, teams can trace backward from evidence to requirement, risk, and version scope.
 
-## 2. Mô hình liên kết giữa lỗi, yêu cầu, rủi ro, build và bằng chứng
+## 2. Model Linking Defects, Requirements, Risks, Builds, and Evidence
 
-Một mô hình đơn giản có thể gồm các đối tượng:
+A simple model may include these objects:
 
-- **Requirement:** yêu cầu chức năng, phi chức năng, quy tắc nghiệp vụ hoặc tiêu chí chấp nhận.
-- **Risk:** hậu quả và khả năng xảy ra nếu yêu cầu không được đáp ứng.
-- **Defect:** hành vi sai hoặc sai lệch đã được ghi nhận.
-- **Build/Release:** phiên bản mã nguồn, artifact và gói triển khai liên quan.
-- **Test case/test run:** kịch bản phát hiện hoặc xác minh lỗi.
-- **Evidence:** log, ảnh, video, request/response, trace, dữ liệu và kết quả thực thi.
-- **Change:** commit, pull request, migration hoặc cấu hình được thay đổi để sửa lỗi.
-- **Environment:** môi trường, cấu hình và phụ thuộc nơi lỗi xảy ra hoặc được xác minh.
+- **Requirement:** functional/non-functional requirement, business rule, or acceptance criterion.
+- **Risk:** consequence and likelihood if the requirement is not met.
+- **Defect:** recorded incorrect behavior or deviation.
+- **Build/Release:** source code version, artifact, and related deployment package.
+- **Test case/test run:** scenario that detects or verifies the defect.
+- **Evidence:** logs, screenshots, videos, requests/responses, traces, data, and execution results.
+- **Change:** commit, pull request, migration, or configuration modified to fix the defect.
+- **Environment:** environment, configuration, and dependencies where the defect occurs or is verified.
 
-### 2.1. Sơ đồ truy vết khái quát
+### 2.1. High-Level Traceability Diagram
 
 ~~~mermaid
 flowchart TD
-    REQ[Yêu cầu / tiêu chí chấp nhận] --> RISK[Rủi ro liên quan]
+    REQ[Requirement / acceptance criteria] --> RISK[Related risk]
     REQ --> TEST[Test case / test objective]
     RISK --> DEF[Defect]
-    TEST -->|phát hiện| DEF
-    DEF --> EVID[Bằng chứng phát hiện]
-    DEF --> BUILD[Bản build bị ảnh hưởng]
-    DEF --> CHANGE[Thay đổi sửa lỗi]
-    CHANGE --> FIXBUILD[Bản build chứa bản sửa]
+    TEST -->|detects| DEF
+    DEF --> EVID[Detection evidence]
+    DEF --> BUILD[Affected build]
+    DEF --> CHANGE[Fix change]
+    CHANGE --> FIXBUILD[Fix candidate build]
     FIXBUILD --> RETEST[Retest / regression run]
-    RETEST --> FIXEVID[Bằng chứng xác minh]
-    BUILD --> ENV[Môi trường và cấu hình]
+    RETEST --> FIXEVID[Verification evidence]
+    BUILD --> ENV[Environment and configuration]
     EVID --> ENV
 ~~~
 
-Sơ đồ minh họa các liên kết quan trọng. Trong hệ thống thực tế, một defect có thể liên kết nhiều requirement, risk, test run, build và evidence. Không nên ép mọi quan hệ thành một-một nếu sản phẩm có nhiều thành phần hoặc nhiều phiên bản.
+The diagram illustrates key links. In real systems, one defect may link to multiple requirements, risks, test runs, builds, and evidence items. Do not force every relationship into one-to-one if the product spans multiple components or versions.
 
-### 2.2. Quan hệ truy vết cần duy trì
+### 2.2. Traceability Relationships to Maintain
 
-| Từ đối tượng | Đến đối tượng | Câu hỏi cần trả lời |
+| From Object | To Object | Question to Answer |
 |---|---|---|
-| Defect | Requirement | Hành vi nào không đáp ứng yêu cầu? |
-| Defect | Risk | Nếu lỗi xảy ra, hậu quả nào có thể phát sinh? |
-| Defect | Build | Phiên bản nào bị ảnh hưởng hoặc đã chứa bản sửa? |
-| Defect | Evidence | Bằng chứng nào xác nhận biểu hiện và điều kiện lỗi? |
-| Defect | Test case/test run | Test nào phát hiện, tái hiện hoặc xác minh lỗi? |
-| Defect | Change | Commit hoặc thay đổi nào được cho là sửa nguyên nhân? |
-| Build | Artifact | Gói triển khai chính xác nào được tạo từ mã nguồn nào? |
-| Test run | Environment | Kiểm tra chạy ở đâu, với cấu hình và dữ liệu nào? |
-| Requirement | Risk/Test | Yêu cầu được bảo vệ bởi rủi ro và kiểm tra nào? |
+| Defect | Requirement | Which behavior fails to meet the requirement? |
+| Defect | Risk | If the defect occurs, what consequences may arise? |
+| Defect | Build | Which version is affected or contains the fix? |
+| Defect | Evidence | What evidence confirms the symptoms and defect conditions? |
+| Defect | Test case/test run | Which test detected, reproduced, or verified the defect? |
+| Defect | Change | Which commit or change is claimed to fix the cause? |
+| Build | Artifact | Which exact deployment package was built from which source code? |
+| Test run | Environment | Where did the check run, with what configuration and data? |
+| Requirement | Risk/Test | Which risks and checks protect the requirement? |
 
-Mối liên kết phải có ý nghĩa. Việc gắn một defect vào hàng chục requirement chung chung không tạo ra truy vết tốt. Cần ghi rõ phần yêu cầu bị vi phạm và lý do rủi ro liên quan.
+Links must be meaningful. Attaching a defect to dozens of generic requirements does not create good traceability. Specify the violated requirement clause and why the risk applies.
 
-## 3. Liên kết defect với yêu cầu
+## 3. Linking Defects to Requirements
 
-Yêu cầu cung cấp căn cứ để xác định hành vi nào là đúng. Khi phát hiện lỗi, người báo cáo cần xác định yêu cầu hoặc tiêu chí chấp nhận bị vi phạm. Nếu yêu cầu chưa rõ, cần ghi nhận sự mơ hồ thay vì tự đặt ra kết quả mong đợi.
+Requirements provide the basis for determining what behavior is correct. When finding a defect, the reporter must identify the violated requirement or acceptance criterion. If the requirement is unclear, log the ambiguity rather than inventing expected outcomes.
 
-### 3.1. Các loại yêu cầu có thể liên quan
+### 3.1. Types of Requirements That May Apply
 
-- **Yêu cầu chức năng:** sản phẩm phải thực hiện một hành động hoặc quy trình.
-- **Quy tắc nghiệp vụ:** điều kiện, giới hạn, tính toán hoặc trạng thái cần được tuân thủ.
-- **Yêu cầu phi chức năng:** hiệu năng, độ sẵn sàng, bảo mật, khả năng sử dụng hoặc tương thích.
-- **Yêu cầu giao diện/hợp đồng:** schema API, mã lỗi, event format hoặc hành vi tích hợp.
-- **Yêu cầu dữ liệu:** tính toàn vẹn, lưu trữ, quyền truy cập, thời hạn và quy tắc chuyển đổi.
-- **Tiêu chí chấp nhận:** điều kiện cụ thể để xác nhận một tính năng hoặc thay đổi hoàn tất.
+- **Functional requirements:** the product must perform an action or workflow.
+- **Business rules:** conditions, limits, calculations, or states that must be enforced.
+- **Non-functional requirements:** performance, availability, security, usability, or compatibility.
+- **Interface/contract requirements:** API schemas, error codes, event formats, or integration behavior.
+- **Data requirements:** integrity, retention, access permissions, expiration, and transformation rules.
+- **Acceptance criteria:** specific conditions confirming a feature or change is complete.
 
-### 3.2. Ghi rõ phần yêu cầu bị vi phạm
+### 3.2. Specifying the Violated Clause
 
-Ví dụ, yêu cầu “người dùng chỉ được xem đơn hàng thuộc tenant đang hoạt động của mình” có thể được phân rã thành:
+For example, the requirement "users may only view orders belonging to their active tenant" can break down into:
 
-- Người dùng phải có tài khoản hợp lệ.
-- Membership trong tenant phải đang hoạt động.
-- Người dùng phải có quyền đọc đơn hàng.
-- Đơn hàng phải thuộc đúng tenant được chọn.
-- Truy vấn danh sách và truy vấn chi tiết phải áp dụng cùng ranh giới quyền.
+- The user must have a valid account.
+- Membership in the tenant must be active.
+- The user must have order-read permission.
+- The order must belong to the selected tenant.
+- List queries and detail queries must enforce the same permission boundary.
 
-Nếu defect chỉ xảy ra ở endpoint chi tiết, hãy liên kết đến tiêu chí về phạm vi tenant và quyền đọc tài nguyên. Không cần gắn mọi yêu cầu liên quan đến đăng nhập hoặc giao diện nếu chúng không bị ảnh hưởng.
+If the defect occurs only on the detail endpoint, link to the criteria for tenant scope and resource read permissions. There is no need to attach unrelated login or UI requirements if unaffected.
 
-### 3.3. Khi yêu cầu thay đổi hoặc mơ hồ
+### 3.3. When Requirements Change or Are Ambiguous
 
-Một số lỗi được báo cáo vì người kiểm thử hiểu hành vi khác với sản phẩm. Trước khi kết luận, cần xác định:
+Some defects are reported because the tester interprets behavior differently from the product. Before concluding, determine:
 
-- Yêu cầu có phiên bản hoặc ngày hiệu lực nào?
-- Quy tắc hiện tại đã được phê duyệt chưa?
-- Hành vi thực tế có nằm trong phạm vi hỗ trợ không?
-- Đây là lỗi triển khai, thiếu yêu cầu hay đề xuất cải tiến?
-- Có quyết định sản phẩm hoặc kiến trúc nào giải thích khác biệt không?
+- What version or effective date does the requirement have?
+- Was the current rule approved?
+- Is the actual behavior within supported scope?
+- Is this an implementation defect, a missing requirement, or an enhancement proposal?
+- Is there a product or architectural decision explaining the difference?
 
-Nếu chưa có căn cứ, defect có thể được đặt ở trạng thái cần làm rõ. Không nên tạo test hồi quy để bảo vệ một kỳ vọng chưa được thống nhất.
+If no basis exists yet, place the defect in a needs-clarification state. Do not build regression tests to guard an unagreed expectation.
 
-### 3.4. Truy vết hai chiều
+### 3.4. Bidirectional Traceability
 
-Truy vết xuôi từ requirement đến defect giúp biết yêu cầu nào có lỗi đang mở. Truy vết ngược từ defect về requirement giúp biết lỗi ảnh hưởng đến cam kết sản phẩm nào.
+Forward traceability from requirement to defect shows which requirements have open bugs. Backward traceability from defect to requirement shows which product commitments a bug threatens.
 
-Hai chiều này hữu ích khi:
+Both directions help when:
 
-- Đánh giá tác động của thay đổi yêu cầu.
-- Xác định các test cần chạy lại.
-- Chuẩn bị release readiness report.
-- Điều tra lỗi lọt qua.
-- Chứng minh một yêu cầu quan trọng đã được xử lý.
+- Assessing the impact of requirement changes.
+- Identifying tests to rerun.
+- Preparing release readiness reports.
+- Investigating escaped defects.
+- Proving a critical requirement has been addressed.
 
-## 4. Liên kết defect với rủi ro
+## 4. Linking Defects to Risks
 
-Yêu cầu cho biết sản phẩm cần làm gì; rủi ro mô tả hậu quả nếu hành vi đó sai hoặc không được đáp ứng. Hai defect có cùng biểu hiện kỹ thuật có thể có mức độ rủi ro khác nhau tùy dữ liệu, người dùng, giao dịch và phạm vi ảnh hưởng.
+Requirements state what the product must do; risks describe the consequences if that behavior is wrong or unmet. Two defects with identical technical symptoms can carry very different risk levels depending on data, users, transactions, and impact scope.
 
-### 4.1. Thông tin rủi ro cần ghi
+### 4.1. Risk Information to Record
 
-Một hồ sơ rủi ro có thể bao gồm:
+A risk record may include:
 
-- Tình huống gây ra rủi ro.
-- Tài sản, quy trình hoặc nhóm người dùng bị ảnh hưởng.
-- Hậu quả về nghiệp vụ, dữ liệu, tài chính, bảo mật hoặc vận hành.
-- Khả năng xảy ra và mức phơi nhiễm.
-- Biện pháp phòng ngừa hoặc phát hiện hiện có.
-- Chủ sở hữu rủi ro.
-- Mức chấp nhận và điều kiện escalation.
+- Scenario causing the risk.
+- Affected assets, processes, or user groups.
+- Business, data, financial, security, or operational consequences.
+- Likelihood and exposure level.
+- Existing preventive or detective controls.
+- Risk owner.
+- Acceptance level and escalation conditions.
 
-Defect nên liên kết đến rủi ro cụ thể mà nó làm tăng hoặc hiện thực hóa. Một lỗi hiển thị nhỏ có thể có tác động thấp; một lỗi tương tự ở màn hình xác nhận thanh toán có thể làm người dùng thực hiện giao dịch sai.
+A defect should link to the specific risk it increases or realizes. A minor display bug may have low impact; a similar bug on the payment confirmation screen could cause users to execute wrong transactions.
 
-### 4.2. Severity, priority và risk không giống nhau
+### 4.2. Severity, Priority, and Risk Are Not Identical
 
-| Khái niệm | Ý nghĩa | Ví dụ câu hỏi |
+| Concept | Meaning | Example Question |
 |---|---|---|
-| Severity | Mức độ nghiêm trọng của tác động do lỗi gây ra. | Lỗi có làm mất dữ liệu, lộ thông tin hoặc ngừng luồng cốt lõi không? |
-| Priority | Mức độ ưu tiên xử lý theo thời gian và nhu cầu kinh doanh. | Cần sửa trước release nào? |
-| Risk | Mức độ rủi ro tổng hợp từ khả năng xảy ra và hậu quả. | Tình huống này có thể xảy ra với ai và hậu quả là gì? |
-| Impact | Phạm vi hoặc mức tác động thực tế/tiềm tàng. | Bao nhiêu tenant, giao dịch hoặc người dùng bị ảnh hưởng? |
-| Urgency | Mức độ cần hành động ngay. | Có cần dừng release hoặc áp dụng giảm thiểu tức thời không? |
+| Severity | Seriousness of impact caused by the defect. | Does it cause data loss, info leak, or core flow outage? |
+| Priority | Handling priority by schedule and business need. | Before which release must it be fixed? |
+| Risk | Combined risk level from likelihood and consequence. | Who can hit this scenario and what is the consequence? |
+| Impact | Actual or potential scope or magnitude of effect. | How many tenants, transactions, or users are affected? |
+| Urgency | Need for immediate action. | Must we halt release or apply immediate mitigation? |
 
-Không nên tự động suy priority từ severity. Một lỗi severity cao trong tính năng chưa phát hành có thể cần xử lý theo kế hoạch; một lỗi severity trung bình đang ảnh hưởng diện rộng có thể cần ưu tiên khẩn cấp.
+Never automatically infer priority from severity. A high-severity bug in an unreleased feature may be scheduled normally; a medium-severity bug causing widespread impact may require urgent priority.
 
-### 4.3. Liên kết với risk register
+### 4.3. Linking to the Risk Register
 
-Khi tổ chức có risk register, defect nên tham chiếu ID rủi ro thay vì chép lại nội dung rủi ro ở nhiều nơi. Hồ sơ defect vẫn cần mô tả tác động cụ thể của lần phát hiện này.
+When the organization maintains a risk register, defects should reference the risk ID instead of duplicating risk text across multiple places. The defect record still needs to describe the specific impact of this occurrence.
 
-Nếu defect làm lộ một rủi ro chưa được ghi nhận, cần tạo hoặc cập nhật risk record theo quy trình. Không nên chỉ tăng severity của defect rồi cho rằng toàn bộ rủi ro đã được quản lý.
+If a defect exposes a previously unrecorded risk, create or update a risk record per process. Never merely raise the defect's severity and assume the entire risk is now managed.
 
-## 5. Liên kết defect với bản build, commit và artifact
+## 5. Linking Defects to Builds, Commits, and Artifacts
 
-Build provenance giúp trả lời phiên bản nào có lỗi, bản sửa nằm ở đâu và artifact nào đã được triển khai. Chỉ ghi “bản mới nhất” hoặc “staging hôm qua” là không đủ để tái hiện.
+Build provenance answers which version has the bug, where the fix lives, and which artifact was deployed. Recording only "latest" or "staging yesterday" is insufficient for reproduction.
 
-### 5.1. Thông tin phiên bản cần ghi
+### 5.1. Version Information to Record
 
-Tùy hệ thống, hồ sơ nên lưu:
+Depending on the system, records should capture:
 
-- Tên sản phẩm hoặc service.
+- Product or service name.
 - Version/build number.
-- Commit SHA hoặc revision.
-- Pull request/merge request liên quan.
-- Branch hoặc release branch.
-- Artifact ID, digest hoặc image tag bất biến.
-- Phiên bản dependency quan trọng.
+- Commit SHA or revision.
+- Related pull request/merge request.
+- Branch or release branch.
+- Immutable artifact ID, digest, or image tag.
+- Critical dependency versions.
 - Database schema/migration version.
-- Feature flag và cấu hình có ảnh hưởng.
-- Thời điểm build và triển khai.
+- Relevant feature flags and configuration.
+- Build and deployment timestamps.
 
-Không nên chỉ dùng tag có thể bị ghi đè như latest làm định danh artifact. Digest hoặc ID bất biến giúp xác định đúng gói đã chạy.
+Avoid using mutable tags like `latest` as artifact identifiers. Immutable digests or IDs pinpoint the exact running package.
 
-### 5.2. Phân biệt build phát hiện lỗi và build xác minh bản sửa
+### 5.2. Distinguishing Detection Build from Fix Verification Build
 
-Một defect có thể có nhiều mốc build:
+A defect may span multiple build milestones:
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 |---|---|
-| First affected build | Build đầu tiên được xác nhận có lỗi. |
-| Last known good build | Build gần nhất đã được xác minh không có lỗi. |
-| Detection build | Build mà kiểm thử hoặc người dùng phát hiện lỗi. |
-| Fix candidate build | Build chứa thay đổi được cho là sửa lỗi. |
-| Verified fixed build | Build đã chạy retest/regression và có bằng chứng đạt. |
-| Deployed build | Artifact thực tế đã được triển khai vào môi trường mục tiêu. |
+| First affected build | First build confirmed to contain the defect. |
+| Last known good build | Most recent build verified free of the defect. |
+| Detection build | Build in which testing or users found the defect. |
+| Fix candidate build | Build containing the change claimed to fix the defect. |
+| Verified fixed build | Build that ran retest/regression and has passing evidence. |
+| Deployed build | Actual artifact deployed to the target environment. |
 
-Các mốc này không phải lúc nào cũng trùng nhau. Lỗi có thể đã tồn tại nhiều phiên bản trước khi được phát hiện. Bản sửa có thể được merge nhưng chưa nằm trong artifact đã triển khai.
+These milestones do not always coincide. A defect may have existed across multiple prior versions before detection. A fix may be merged without yet being in the deployed artifact.
 
-### 5.3. Ghi phạm vi phiên bản bị ảnh hưởng
+### 5.3. Recording Affected Version Scope
 
-Nếu chưa biết build đầu tiên có lỗi, ghi rõ phạm vi chưa xác định. Có thể thu hẹp bằng:
+If the first defective build is unknown, explicitly record the range as undetermined. Narrow it down by:
 
-- So sánh build gần nhất đã đạt và build đầu tiên thất bại.
-- Kiểm tra commit hoặc migration thay đổi.
-- Chạy lại test trên các artifact đã lưu.
-- Đối chiếu cấu hình và feature flag.
-- Xác nhận các phiên bản đang được hỗ trợ có cùng hành vi không.
+- Comparing the last passing build and the first failing build.
+- Inspecting changed commits or migrations.
+- Rerunning tests on archived artifacts.
+- Comparing configuration and feature flags.
+- Checking whether other supported versions exhibit the same behavior.
 
-Không nên kết luận lỗi chỉ ảnh hưởng một build khi chưa kiểm tra các nhánh hoặc artifact có chung thành phần.
+Do not conclude a defect affects only one build without checking branches or artifacts sharing the same component.
 
-## 6. Liên kết defect với môi trường và cấu hình
+## 6. Linking Defects to Environments and Configurations
 
-Cùng một build có thể hoạt động khác nhau giữa local, integration, staging và production do cấu hình, dữ liệu, phụ thuộc hoặc topology.
+The same build can behave differently across local, integration, staging, and production due to configuration, data, dependencies, or topology.
 
-Thông tin môi trường có thể gồm:
+Environment details may include:
 
-- Environment ID và vùng triển khai.
-- Hệ điều hành, runtime, container image.
-- Phiên bản database, broker, cache và dịch vụ phụ thuộc.
-- Cấu hình ứng dụng có liên quan.
-- Feature flag, tenant plan và quyền tài khoản.
-- Locale, múi giờ và định dạng dữ liệu.
-- Tình trạng mạng, proxy, TLS và chứng thư.
-- Quy mô dữ liệu, tải và số instance.
-- Thời điểm chạy và trạng thái hệ thống.
+- Environment ID and deployment region.
+- Operating system, runtime, container image.
+- Database, broker, cache, and dependent service versions.
+- Relevant application configuration.
+- Feature flags, tenant plans, and account permissions.
+- Locale, timezone, and data formatting.
+- Network state, proxy, TLS, and certificates.
+- Data scale, load, and instance count.
+- Execution time and system state.
 
-### 6.1. Tách build khỏi environment
+### 6.1. Separating Build from Environment
 
-Build xác định mã và artifact; environment xác định điều kiện thực thi. Cùng một artifact có thể được triển khai vào nhiều môi trường. Nếu chỉ lưu environment mà không lưu build, nhóm không biết mã nào đã chạy. Nếu chỉ lưu build mà không lưu environment, nhóm không thể tái hiện khác biệt cấu hình.
+The build identifies code and artifacts; the environment identifies execution conditions. The same artifact can deploy to multiple environments. Recording only environment without build loses which code ran; recording only build without environment prevents reproducing configuration differences.
 
-### 6.2. Ghi cấu hình có liên quan, không sao chép bí mật
+### 6.2. Recording Relevant Config Without Copying Secrets
 
-Ghi tên feature flag, giá trị cấu hình, phiên bản policy hoặc mã định danh cấu hình cần thiết. Không ghi password, token, private key hoặc secret thật vào defect. Có thể dùng mã tham chiếu tới secret version hoặc hệ thống quản lý bí mật.
+Record feature flag names, configuration values, policy versions, or config identifiers needed. Never copy real passwords, tokens, private keys, or secrets into defects. Use reference IDs to secret versions or secret management systems.
 
-### 6.3. Ghi thời điểm và điều kiện dữ liệu
+### 6.3. Recording Time and Data Conditions
 
-Với lỗi liên quan đến thời gian, concurrency hoặc dữ liệu, cần lưu:
+For defects involving timing, concurrency, or data, capture:
 
-- Timestamp và múi giờ.
-- Mã tenant, user hoặc transaction đã được giả lập/ẩn danh.
-- Trạng thái dữ liệu trước khi thực hiện.
-- Các thao tác xảy ra đồng thời.
-- Correlation ID hoặc trace ID.
-- Cách reset hoặc tạo lại dữ liệu.
+- Timestamp and timezone.
+- Synthetic/anonymized tenant, user, or transaction IDs.
+- Data state before execution.
+- Concurrent operations.
+- Correlation ID or trace ID.
+- How to reset or recreate the data.
 
-Những thông tin này giúp phân biệt lỗi logic với lỗi do trạng thái cũ, race condition hoặc khác biệt môi trường.
+These details help distinguish logic bugs from stale state, race conditions, or environment differences.
 
-## 7. Thu thập và quản lý bằng chứng
+## 7. Collecting and Managing Evidence
 
-Evidence là căn cứ để người khác xác minh biểu hiện lỗi và đánh giá bản sửa. Bằng chứng tốt cần liên quan trực tiếp đến mục tiêu, có nguồn gốc rõ, đủ ngữ cảnh và có thể truy xuất.
+Evidence is the basis for others to verify defect symptoms and evaluate fixes. Good evidence is directly relevant to the objective, has clear provenance, sufficient context, and is traceable.
 
-### 7.1. Các loại bằng chứng
+### 7.1. Types of Evidence
 
-| Loại bằng chứng | Dùng để chứng minh | Lưu ý |
+| Evidence Type | Used to Prove | Notes |
 |---|---|---|
-| Steps to reproduce | Điều kiện và thao tác dẫn đến lỗi. | Ngắn gọn, có thể lặp lại. |
-| Screenshot/video | Biểu hiện giao diện hoặc trình tự thao tác. | Kèm phiên bản, thời điểm và trạng thái trước đó. |
-| Application log | Luồng xử lý và lỗi trong ứng dụng. | Có correlation ID, tránh dữ liệu nhạy cảm. |
-| Request/response | Hợp đồng API và dữ liệu trao đổi. | Loại bỏ token và thông tin cá nhân. |
-| Trace/span | Đường đi qua nhiều dịch vụ. | Giữ trace ID và thời gian. |
-| Database evidence | Trạng thái dữ liệu trước/sau. | Dùng dữ liệu test hoặc bản trích xuất đã kiểm soát. |
-| Test report | Test case, kết quả, assertion và lần chạy. | Liên kết đúng build và môi trường. |
-| Metrics/profile | Hiệu năng, tài nguyên và điểm nghẽn. | Ghi cấu hình tải và cách đo. |
-| Security finding | Điều kiện, tác động và bằng chứng kiểm tra bảo mật. | Lưu theo quyền truy cập hạn chế. |
+| Steps to reproduce | Conditions and actions leading to the defect. | Concise, repeatable. |
+| Screenshot/video | UI manifestation or action sequence. | Include version, timestamp, and prior state. |
+| Application log | Processing flow and errors inside the app. | Include correlation ID, avoid sensitive data. |
+| Request/response | API contract and exchanged payloads. | Strip tokens and personal data. |
+| Trace/span | Path across multiple services. | Keep trace ID and timestamps. |
+| Database evidence | Before/after data state. | Use test data or controlled extracts. |
+| Test report | Test case, result, assertions, and run. | Link exact build and environment. |
+| Metrics/profile | Performance, resources, and bottlenecks. | Record load config and measurement method. |
+| Security finding | Conditions, impact, and security test proof. | Store with restricted access. |
 
-### 7.2. Bằng chứng cần có ngữ cảnh
+### 7.2. Evidence Requires Context
 
-Một ảnh chụp màn hình không có phiên bản hoặc bước trước đó có thể không đủ để tái hiện. Một log exception không có request ID có thể không liên kết được với giao dịch. Một báo cáo test không ghi commit có thể thuộc build khác.
+A screenshot without version or prior steps may not suffice for reproduction. An exception log without a request ID cannot link to the transaction. A test report missing the commit may belong to a different build.
 
-Mỗi bằng chứng quan trọng nên liên kết với:
+Every key piece of evidence should link to:
 
 - Defect ID.
-- Build/commit hoặc artifact.
+- Build/commit or artifact.
 - Environment ID.
-- Test case và test run nếu có.
-- Thời điểm.
-- Người hoặc hệ thống thu thập.
-- Mô tả nội dung và mục đích.
-- Quyền truy cập và thời hạn lưu nếu cần.
+- Test case and test run if any.
+- Timestamp.
+- Collecting person or system.
+- Description of content and purpose.
+- Access permissions and retention period if needed.
 
-### 7.3. Bảo vệ dữ liệu và tính toàn vẹn
+### 7.3. Data Protection and Integrity
 
-Không đưa thông tin xác thực, dữ liệu cá nhân hoặc dữ liệu khách hàng thật vào ảnh, log hoặc attachment nếu không cần thiết. Dùng dữ liệu tổng hợp, ẩn danh hoặc mã tham chiếu. Với bằng chứng nhạy cảm, giới hạn người xem và tuân thủ chính sách lưu trữ.
+Never put credentials, personal data, or real customer data into screenshots, logs, or attachments unnecessarily. Use synthetic, anonymized, or reference data. Restrict viewers and follow retention policies for sensitive evidence.
 
-Nếu cần bảo đảm bằng chứng không bị thay đổi, có thể lưu digest, thời gian thu thập và vị trí lưu trữ được kiểm soát. Không cần biến mọi screenshot thành hồ sơ pháp chứng; mức bảo vệ nên tương xứng với loại lỗi và yêu cầu quản trị.
+When immutability is needed, store digests, collection timestamps, and controlled storage locations. Not every screenshot needs forensic-grade handling; protection should match defect type and governance needs.
 
-## 8. Ghi defect sao cho có thể tái hiện và truy vết
+## 8. Writing Traceable and Reproducible Defect Reports
 
-Một defect report cần giúp người tiếp nhận hiểu điều gì sai, căn cứ nào cho kết quả mong đợi và điều kiện nào tạo ra kết quả thực tế.
+A defect report must help the recipient understand what is wrong, the basis for expected results, and the conditions producing actual results.
 
-### 8.1. Cấu trúc báo cáo đề xuất
+### 8.1. Recommended Report Structure
 
 ~~~text
 Defect ID:
-Tiêu đề:
-Trạng thái:
+Title:
+Status:
 Severity:
 Priority:
-Requirement ID / tiêu chí chấp nhận:
+Requirement ID / acceptance criteria:
 Risk ID:
 Service/component:
 Affected build / commit / artifact:
-Environment / cấu hình:
+Environment / configuration:
 Test case / test run:
-Điều kiện ban đầu:
-Dữ liệu và trạng thái liên quan:
-Các bước tái hiện:
-Kết quả mong đợi:
-Kết quả thực tế:
-Tần suất tái hiện:
-Tác động và phạm vi ảnh hưởng:
-Bằng chứng / liên kết:
-Nguyên nhân (khi đã xác nhận):
-Change / pull request sửa lỗi:
+Preconditions:
+Relevant data and state:
+Steps to reproduce:
+Expected result:
+Actual result:
+Reproduction frequency:
+Impact and affected scope:
+Evidence / links:
+Root cause (once confirmed):
+Fixing change / pull request:
 Fix candidate build:
 Verified fixed build:
-Người sở hữu:
-Ghi chú rủi ro còn lại:
+Owner:
+Residual risk notes:
 ~~~
 
-Không phải mọi trường đều cần điền ngay lúc phát hiện. Nếu chưa biết nguyên nhân hoặc build đầu tiên có lỗi, ghi “chưa xác định” và giao người điều tra. Tránh suy đoán như thể đó là sự thật đã được xác nhận.
+Not every field must be filled at detection time. If root cause or first affected build is unknown, write "undetermined" and assign an investigator. Avoid presenting guesses as confirmed facts.
 
-### 8.2. Viết tiêu đề có thông tin
+### 8.2. Writing Informative Titles
 
-Tiêu đề nên mô tả đối tượng, điều kiện và biểu hiện. Ví dụ:
+Titles should state subject, condition, and symptom. Examples:
 
-- “API chi tiết đơn hàng trả dữ liệu tenant khác khi dùng ID hợp lệ”
-- “Migration không giữ trạng thái membership bị đình chỉ trên build 2.8.14”
-- “Retry thanh toán tạo giao dịch thứ hai khi phản hồi đầu tiên bị timeout”
+- "Order detail API returns another tenant's profile data when using a valid ID"
+- "Migration fails to preserve suspended membership status on build 2.8.14"
+- "Payment retry creates second transaction when first response times out"
 
-Tránh tiêu đề chung như “Không hoạt động”, “Lỗi nghiêm trọng” hoặc “Bug mới”. Mức severity và priority nên là trường riêng.
+Avoid vague titles like "Not working," "Critical bug," or "New bug." Severity and priority belong in dedicated fields.
 
-### 8.3. Phân biệt sự kiện, giả thuyết và kết luận
+### 8.3. Separating Facts, Hypotheses, and Conclusions
 
-Báo cáo cần tách:
+Reports must distinguish:
 
-- **Quan sát:** điều đã xảy ra và bằng chứng trực tiếp.
-- **Giả thuyết:** nguyên nhân có thể giải thích biểu hiện.
-- **Kết luận:** nguyên nhân đã được xác minh qua điều tra.
-- **Phạm vi chưa rõ:** điều chưa đủ bằng chứng để khẳng định.
+- **Observation:** what happened and direct evidence.
+- **Hypothesis:** possible cause explaining the symptom.
+- **Conclusion:** cause verified through investigation.
+- **Unknown scope:** what lacks sufficient evidence to assert.
 
-Ví dụ: “Response trả HTTP 500” là quan sát. “Có thể do connection pool cạn” là giả thuyết. Chỉ khi log và thử nghiệm xác nhận mới kết luận connection pool là nguyên nhân.
+Example: "Response returned HTTP 500" is an observation. "Maybe connection pool exhausted" is a hypothesis. Only after logs and experiments confirm it do you conclude connection pool exhaustion was the cause.
 
-## 9. Vòng đời defect và các điểm kiểm soát truy vết
+## 9. Defect Lifecycle and Traceability Checkpoints
 
-Tên trạng thái có thể khác giữa các công cụ, nhưng vòng đời cần thể hiện rõ trách nhiệm và điều kiện chuyển trạng thái.
+Status names vary across tools, but the lifecycle must clarify accountability and transition conditions.
 
 ~~~mermaid
 stateDiagram-v2
@@ -373,282 +373,282 @@ stateDiagram-v2
     Closed --> [*]
 ~~~
 
-### 9.1. New và triage
+### 9.1. New and Triage
 
-Khi tạo defect, kiểm tra tính đầy đủ, khả năng tái hiện, yêu cầu liên quan, build và bằng chứng. Triage xác định:
+When creating a defect, check completeness, reproducibility, related requirements, build, and evidence. Triage determines:
 
-- Đây có phải defect hợp lệ không?
-- Có trùng với defect đã tồn tại không?
-- Mức severity và priority là gì?
-- Requirement và risk nào bị ảnh hưởng?
-- Component owner và người xử lý là ai?
-- Có cần chặn release hoặc thông báo incident không?
+- Is this a valid defect?
+- Does it duplicate an existing defect?
+- What are severity and priority?
+- Which requirements and risks are affected?
+- Who is the component owner and assignee?
+- Must it block release or trigger an incident notification?
 
-### 9.2. Accepted và in progress
+### 9.2. Accepted and In Progress
 
-Khi defect được chấp nhận, gán owner và kế hoạch xử lý. Liên kết thay đổi mã, pull request hoặc migration khi bắt đầu sửa. Nếu nguyên nhân liên quan nhiều dịch vụ, cần ghi rõ các phần việc và người phối hợp.
+Once accepted, assign an owner and plan. Link code changes, pull requests, or migrations when fixing begins. If the cause spans multiple services, record the subtasks and collaborators clearly.
 
-### 9.3. Fixed và retest
+### 9.3. Fixed and Retest
 
-Trạng thái Fixed chỉ cho biết có thay đổi được cho là sửa lỗi. Nó chưa chứng minh lỗi đã biến mất. Cần xác định fix candidate build, test xác minh và môi trường phù hợp.
+Fixed status only means a change claimed to fix the bug exists. It does not prove the defect is gone. Identify the fix candidate build, verification test, and proper environment.
 
-Retest cần dùng điều kiện gây lỗi ban đầu hoặc một trường hợp tương đương. Nếu lỗi phụ thuộc dữ liệu, cần tạo lại trạng thái dữ liệu. Nếu lỗi phụ thuộc build, phải chạy đúng artifact có bản sửa.
+Retest must use the original failure conditions or an equivalent case. If data-dependent, recreate the data state. If build-dependent, run against the exact artifact containing the fix.
 
-### 9.4. Closed hoặc reopened
+### 9.4. Closed or Reopened
 
-Chỉ đóng khi:
+Close only when:
 
-- Test xác minh đạt.
-- Bằng chứng gắn với đúng build và môi trường.
-- Các tác động phụ quan trọng đã được kiểm tra.
-- Không còn điều kiện mở lại theo tiêu chí đã thống nhất.
-- Requirement và risk traceability được cập nhật.
+- Verification tests pass.
+- Evidence ties to the right build and environment.
+- Major side effects are checked.
+- No reopen conditions remain under agreed criteria.
+- Requirement and risk traceability are updated.
 
-Nếu lỗi vẫn xuất hiện, mở lại defect hoặc tạo defect liên quan theo quy trình. Không đóng chỉ vì commit đã merge hoặc trạng thái ticket được chuyển sang Fixed.
+If the defect still appears, reopen or file a linked defect per process. Never close merely because a commit merged or a ticket was moved to Fixed.
 
-### 9.5. Rejected, duplicate và deferred
+### 9.5. Rejected, Duplicate, and Deferred
 
-- **Rejected:** bằng chứng cho thấy đây không phải lỗi hoặc hành vi thực tế phù hợp yêu cầu.
-- **Duplicate:** đã có defect khác quản lý cùng một vấn đề; liên kết đến defect gốc và giữ bằng chứng mới nếu có giá trị.
-- **Deferred:** quyết định chưa sửa trong phiên bản hiện tại; cần ghi rủi ro, lý do, người chấp nhận và mốc xem xét.
+- **Rejected:** evidence shows it is not a defect or actual behavior meets requirements.
+- **Duplicate:** another defect tracks the same issue; link to the primary defect and preserve valuable new evidence.
+- **Deferred:** decision not to fix in the current version; record risk, rationale, acceptor, and review date.
 
-Các trạng thái này cần có lý do rõ ràng. “Không sửa” không đồng nghĩa “không có rủi ro”.
+These statuses require clear reasons. "Not fixing" does not mean "zero risk."
 
-## 10. Liên kết test case và test run với defect
+## 10. Linking Test Cases and Test Runs to Defects
 
-Test case mô tả cách kiểm tra; test run ghi nhận một lần thực thi cụ thể. Hai đối tượng này có vai trò khác nhau.
+A test case describes how to check; a test run records a specific execution. They play distinct roles:
 
-- Một test case có thể được chạy nhiều lần trên nhiều build.
-- Một test run có thể phát hiện một hoặc nhiều defect.
-- Một defect có thể được phát hiện bởi nhiều test case hoặc nhiều môi trường.
-- Một test có thể xác minh bản sửa của nhiều defect nếu các mục tiêu thực sự liên quan.
+- One test case may run many times across multiple builds.
+- One test run may uncover one or more defects.
+- One defect may be detected by multiple test cases or environments.
+- One test may verify fixes for multiple defects if objectives truly relate.
 
-Khi liên kết, cần lưu ID test case, run ID, kết quả, thời gian, build và environment. Không chỉ gắn tên suite chung chung.
+When linking, save test case ID, run ID, outcome, timestamp, build, and environment. Do not attach only a generic suite name.
 
-### 10.1. Phân biệt phát hiện, retest và regression
+### 10.1. Distinguishing Detection, Retest, and Regression
 
-- **Detection run:** lần chạy đầu tiên phát hiện lỗi.
-- **Retest run:** lần chạy xác minh lỗi cụ thể đã được sửa.
-- **Regression run:** lần chạy kiểm tra các hành vi liên quan không bị ảnh hưởng bởi thay đổi.
-- **Release verification:** lần chạy trên artifact hoặc môi trường release để xác nhận trạng thái trước/sau triển khai theo quy trình.
+- **Detection run:** initial run that uncovered the defect.
+- **Retest run:** run verifying the specific defect is fixed.
+- **Regression run:** run checking that related behaviors remain unbroken by the change.
+- **Release verification:** run on the release artifact or environment confirming pre/post-deployment status per process.
 
-Các lần chạy nên được liên kết riêng để biết test nào phát hiện, test nào xác minh bản sửa và test nào cung cấp bằng chứng hồi quy.
+Link runs separately so it is clear which test detected, which verified the fix, and which provided regression evidence.
 
-### 10.2. Tạo test hồi quy từ defect
+### 10.2. Creating Regression Tests from Defects
 
-Khi lỗi đã được xác nhận và có mục tiêu ổn định, nhóm nên đánh giá việc tạo hoặc cập nhật test hồi quy:
+Once a defect is confirmed with a stable objective, evaluate creating or updating regression tests:
 
-1. Xác định điều kiện tối thiểu gây lỗi.
-2. Viết assertion cho bất biến hoặc hành vi cần bảo vệ.
-3. Chọn tầng kiểm thử phù hợp với nguyên nhân.
-4. Xác nhận test thất bại trên phiên bản lỗi nếu có thể.
-5. Xác nhận test đạt trên bản sửa.
-6. Liên kết test với defect, requirement và risk.
-7. Đưa test vào pipeline phù hợp.
+1. Identify minimal failure-inducing conditions.
+2. Write assertions for the violated invariant or behavior.
+3. Choose the test layer matching the root cause.
+4. Confirm the test fails on the buggy version if feasible.
+5. Confirm the test passes on the fix.
+6. Link the test to the defect, requirement, and risk.
+7. Integrate the test into the appropriate pipeline.
 
-Không phải mọi defect đều cần tự động hóa. Một số lỗi cần kiểm tra thủ công, chuyên gia đánh giá hoặc giám sát vận hành; nhưng quyết định đó vẫn cần được ghi lại.
+Not every defect requires automation. Some bugs need manual verification, expert review, or operational monitoring; that decision should still be recorded.
 
-## 11. Liên kết thay đổi sửa lỗi và bản build xác minh
+## 11. Linking Fix Changes and Verification Builds
 
-Một defect có thể được sửa qua nhiều commit hoặc pull request. Cần duy trì liên kết để biết thay đổi nào giải quyết nguyên nhân và artifact nào đã được xác minh.
+A defect may be fixed across multiple commits or pull requests. Maintain links to know which changes resolved the cause and which artifact was verified.
 
-### 11.1. Change traceability
+### 11.1. Change Traceability
 
-Ghi nhận:
+Record:
 
-- Pull request hoặc change ID.
-- Commit SHA chứa bản sửa.
-- Thành phần và file hoặc migration liên quan.
-- Review và approval nếu có.
-- Test được thêm hoặc cập nhật.
-- Build được tạo từ commit.
-- Artifact digest hoặc package ID.
-- Release chứa bản sửa.
+- Pull request or change ID.
+- Commit SHA containing the fix.
+- Affected components, files, or migrations.
+- Reviews and approvals if applicable.
+- Added or updated tests.
+- Build generated from the commit.
+- Artifact digest or package ID.
+- Release containing the fix.
 
-Không nên liên kết defect với một pull request chỉ vì nó cùng thời điểm. Cần xác nhận thay đổi thực sự xử lý nguyên nhân hoặc có liên quan đến bản sửa.
+Do not link a defect to a pull request merely because of timing. Verify the change genuinely addresses the cause or belongs to the fix.
 
-### 11.2. Một lỗi có thể cần nhiều thay đổi
+### 11.2. One Defect May Require Multiple Changes
 
-Ví dụ, lỗi giao dịch trùng có thể cần:
+For example, a duplicate-transaction defect may require:
 
-- Thay đổi API để nhận idempotency key.
-- Thay đổi database constraint.
-- Thay đổi client retry behavior.
-- Thay đổi logging để ghi correlation ID.
-- Bổ sung integration test cho request đồng thời.
+- API change to accept an idempotency key.
+- Database constraint change.
+- Client retry behavior change.
+- Logging change to record correlation IDs.
+- Additional integration tests for concurrent requests.
 
-Liên kết tất cả thay đổi liên quan và ghi rõ vai trò của từng phần. Nếu một thay đổi chỉ giảm triệu chứng nhưng chưa xử lý nguyên nhân gốc, cần ghi nhận rủi ro còn lại.
+Link all relevant changes and clarify each part's role. If one change only mitigates symptoms without fixing the root cause, log the residual risk.
 
-### 11.3. Xác minh artifact thực tế
+### 11.3. Verifying the Actual Artifact
 
-Build thành công không tự chứng minh artifact được triển khai là artifact đã kiểm thử. Cần xác nhận:
+A successful build does not prove the deployed artifact is the tested artifact. Confirm:
 
-- Artifact được tạo từ commit có bản sửa.
-- Digest hoặc ID không bị thay đổi.
-- Release pipeline lấy đúng artifact.
-- Migrations và cấu hình tương ứng đã được áp dụng.
-- Smoke hoặc verification test chạy trên phiên bản đã triển khai.
-- Kết quả được liên kết với release ID.
+- Artifact was built from the commit containing the fix.
+- Digest or ID was not altered.
+- Release pipeline picked the right artifact.
+- Corresponding migrations and configs were applied.
+- Smoke or verification tests ran on the deployed version.
+- Results are linked to the release ID.
 
-## 12. Quản lý bằng chứng theo mức độ rủi ro
+## 12. Managing Evidence by Risk Level
 
-Không phải mọi defect cần cùng mức độ bằng chứng. Một lỗi hiển thị đơn giản có thể chỉ cần steps và screenshot; một lỗi mất dữ liệu hoặc truy cập trái phép cần bằng chứng có thể xác minh chặt chẽ hơn.
+Not every defect requires the same depth of evidence. A simple UI glitch may need only steps and a screenshot; data loss or unauthorized access requires more rigorous verifiable proof.
 
-### 12.1. Bằng chứng tối thiểu theo loại lỗi
+### 12.1. Minimum Evidence by Defect Type
 
-| Loại lỗi | Bằng chứng thường cần |
+| Defect Type | Typically Required Evidence |
 |---|---|
-| UI/rendering | Screenshot/video, viewport, browser/version, steps và expected result. |
-| API/contract | Request/response đã ẩn bí mật, schema/version, status và correlation ID. |
-| Data integrity | Trạng thái trước/sau, khóa định danh giả lập, transaction/log và truy vấn xác minh. |
-| Performance | Workload, cấu hình tài nguyên, percentile, throughput, error rate và thời gian đo. |
-| Security/access control | Vai trò, phạm vi quyền, tài nguyên thử nghiệm, request/response và tác động dữ liệu. |
-| Concurrency | Trình tự hoặc đồng bộ thao tác, số request, ID giao dịch, trạng thái cuối và trace. |
-| Deployment/configuration | Build/artifact, environment, cấu hình liên quan, rollout event và health check. |
+| UI/rendering | Screenshot/video, viewport, browser/version, steps, and expected result. |
+| API/contract | Secret-stripped request/response, schema/version, status, and correlation ID. |
+| Data integrity | Before/after state, synthetic IDs, transaction/logs, and verification queries. |
+| Performance | Workload, resource config, percentiles, throughput, error rate, and measurement window. |
+| Security/access control | Roles, permission scopes, test resources, request/response, and data impact. |
+| Concurrency | Operation sequence/synchronization, request counts, transaction IDs, final state, and trace. |
+| Deployment/configuration | Build/artifact, environment, relevant config, rollout event, and health check. |
 
-### 12.2. Giữ bằng chứng gốc và kết quả phân tích
+### 12.2. Keeping Raw Evidence and Analysis Results
 
-Khi có thể, giữ bản gốc không chỉnh sửa của log hoặc báo cáo trong hệ thống lưu trữ được kiểm soát. Nếu cần che thông tin nhạy cảm, lưu bản đã xử lý và ghi rõ việc biến đổi. Không sửa ảnh hoặc log theo cách làm thay đổi ý nghĩa sự kiện.
+When possible, retain unaltered originals of logs or reports in a controlled repository. If sensitive info must be masked, save the sanitized copy and note the transformation. Never alter screenshots or logs in ways that change event meaning.
 
-### 12.3. Thời hạn lưu và quyền truy cập
+### 12.3. Retention and Access Control
 
-Thời hạn lưu bằng chứng nên phù hợp với chính sách chất lượng, bảo mật và tuân thủ. Bằng chứng nhạy cảm cần quyền truy cập giới hạn. Khi defect đóng, không tự động xóa mọi evidence nếu vẫn cần cho audit, phân tích xu hướng hoặc điều tra tái diễn.
+Evidence retention should align with quality, security, and compliance policies. Sensitive evidence requires restricted access. When a defect closes, do not automatically purge all evidence if still needed for audits, trend analysis, or recurrence investigations.
 
-## 13. Phân tích phạm vi ảnh hưởng bằng truy vết
+## 13. Analyzing Impact Scope Using Traceability
 
-Khi defect được phát hiện, truy vết giúp xác định nơi cần kiểm tra thêm.
+When a defect is discovered, traceability shows where else to check.
 
-### 13.1. Từ defect đi đến thành phần và build
+### 13.1. From Defect to Components and Builds
 
-- Thành phần nào tạo ra hành vi sai?
-- Các service hoặc consumer nào phụ thuộc vào thành phần đó?
-- Những build hoặc release nào dùng cùng phiên bản?
-- Các môi trường nào đang chạy artifact bị ảnh hưởng?
-- Có feature flag hoặc cấu hình làm thay đổi mức phơi nhiễm không?
+- Which component produced the faulty behavior?
+- Which services or consumers depend on that component?
+- Which builds or releases share that version?
+- Which environments are running the affected artifact?
+- Do feature flags or configs alter exposure?
 
-### 13.2. Từ defect đi đến yêu cầu và rủi ro
+### 13.2. From Defect to Requirements and Risks
 
-- Yêu cầu nào bị vi phạm?
-- Có tiêu chí chấp nhận nào chưa được kiểm tra?
-- Rủi ro có ảnh hưởng đến dữ liệu, bảo mật hoặc giao dịch không?
-- Có nhóm người dùng hoặc tenant đặc biệt bị ảnh hưởng?
-- Có rủi ro liên quan nào cần đánh giá lại?
+- Which requirement is violated?
+- Are any acceptance criteria untested?
+- Does the risk impact data, security, or transactions?
+- Are specific user groups or tenants affected?
+- Do related risks need re-evaluation?
 
-### 13.3. Từ defect đi đến test và bằng chứng
+### 13.3. From Defect to Tests and Evidence
 
-- Test nào đã phát hiện lỗi?
-- Test nào cùng mục tiêu có thể bị ảnh hưởng?
-- Có test nào cần bổ sung hoặc sửa?
-- Test nào cần chạy trên các build liên quan?
-- Bằng chứng nào xác nhận bản sửa và không gây hồi quy?
+- Which test uncovered the defect?
+- Which tests sharing the same objective may be impacted?
+- Which tests need adding or updating?
+- Which tests must run across related builds?
+- What evidence confirms the fix and absence of regressions?
 
-Phân tích tác động cần tránh chạy mọi test một cách máy móc. Dựa trên quan hệ thành phần, rủi ro và yêu cầu để chọn phạm vi kiểm tra, đồng thời giữ các gate bắt buộc.
+Impact analysis should avoid blindly running every test. Use component, risk, and requirement links to scope checks while preserving mandatory gates.
 
-## 14. Ví dụ thực tế: lỗi truy cập chéo tenant
+## 14. Practical Example: Cross-Tenant Access Defect
 
-Một người dùng thuộc tenant Alpha gọi API chi tiết hồ sơ bằng ID của hồ sơ thuộc tenant Beta. API trả về dữ liệu thành công. Nhóm cần liên kết lỗi với các đối tượng liên quan.
+A user in tenant Alpha calls the profile detail API using the ID of a profile in tenant Beta. The API returns the data successfully. The team must link the defect to related objects.
 
-### 14.1. Hồ sơ truy vết
+### 14.1. Traceability Record
 
-| Đối tượng | Liên kết ví dụ |
+| Object | Example Link |
 |---|---|
-| Defect | DEF-4821 — API trả dữ liệu hồ sơ ngoài tenant. |
-| Requirement | REQ-SEC-014 — Người dùng chỉ truy cập tài nguyên thuộc tenant được cấp quyền. |
-| Risk | RISK-DATA-003 — Rò rỉ dữ liệu giữa khách hàng. |
-| Detection test | API-ACL-021 — Truy cập hồ sơ bằng user tenant Alpha và resource tenant Beta. |
-| Detection build | Build 5.14.2, commit a1b2c3d (giá trị minh họa). |
-| Environment | Staging, hai tenant dữ liệu tổng hợp, cấu hình policy tương ứng. |
-| Evidence | Request/response đã ẩn dữ liệu, trace ID, trạng thái hồ sơ trước/sau. |
-| Change | PR-917 — Bổ sung điều kiện tenant trong lớp truy vấn. |
-| Fix candidate | Build 5.14.3, artifact digest được ghi nhận. |
-| Retest | API-ACL-021 đạt trên build 5.14.3. |
-| Regression | Test danh sách, export và truy vấn chi tiết đều xác minh tenant boundary. |
+| Defect | DEF-4821 — API returns profile data outside user's tenant. |
+| Requirement | REQ-SEC-014 — Users may only access resources belonging to their authorized tenant. |
+| Risk | RISK-DATA-003 — Cross-customer data leakage. |
+| Detection test | API-ACL-021 — Access profile using tenant Alpha user and tenant Beta resource. |
+| Detection build | Build 5.14.2, commit a1b2c3d (illustrative values). |
+| Environment | Staging, two synthetic tenants, matching policy configuration. |
+| Evidence | Sanitized request/response, trace ID, before/after profile state. |
+| Change | PR-917 — Add tenant filter condition in query layer. |
+| Fix candidate | Build 5.14.3, recorded artifact digest. |
+| Retest | API-ACL-021 passes on build 5.14.3. |
+| Regression | List, export, and detail query tests all verify tenant boundaries. |
 
-Các mã và phiên bản trên chỉ minh họa cấu trúc hồ sơ. Một defect thực tế cần dùng ID và build có thật trong hệ thống quản lý dự án.
+The codes and versions above illustrate record structure only. Real defects must use actual project IDs and builds.
 
-### 14.2. Các bước xử lý
+### 14.2. Handling Steps
 
-1. Xác nhận yêu cầu và risk liên quan, đánh giá mức độ ảnh hưởng.
-2. Lưu request, response, trace và dữ liệu thử nghiệm để tái hiện.
-3. Xác định build và artifact có lỗi, kiểm tra các môi trường hoặc release dùng cùng thành phần.
-4. Điều tra nguyên nhân, xác nhận truy vấn thiếu điều kiện tenant.
-5. Liên kết PR và commit sửa lỗi.
-6. Tạo build mới và xác minh đúng artifact.
-7. Chạy retest cho endpoint chi tiết.
-8. Chạy regression cho danh sách, tìm kiếm, export và các đường truy cập liên quan.
-9. Cập nhật trạng thái defect sau khi bằng chứng đạt.
-10. Rà soát risk record và test coverage để ngăn lỗi tương tự.
+1. Confirm related requirement and risk; assess impact level.
+2. Save request, response, trace, and test data for reproduction.
+3. Identify defective build and artifact; check other environments or releases using the same component.
+4. Investigate cause; confirm query lacked tenant condition.
+5. Link fixing PR and commit.
+6. Build new artifact and verify exact artifact identity.
+7. Run retest for the detail endpoint.
+8. Run regression for list, search, export, and related access paths.
+9. Update defect status once evidence passes.
+10. Review risk record and test coverage to prevent similar bugs.
 
-### 14.3. Điều kiện đóng lỗi
+### 14.3. Closure Conditions
 
-Không đóng chỉ vì API trả 403 sau bản sửa. Cần xác minh response không chứa dữ liệu nhạy cảm, không có tác dụng phụ trái phép, các đường truy cập liên quan cũng được bảo vệ và bản build được xác minh là bản sẽ phát hành.
+Do not close merely because the API returns 403 after the fix. Verify the response leaks no sensitive info, no unauthorized side effects occur, related access paths are protected, and the verified build is the one slated for release.
 
-## 15. Báo cáo và truy vấn dữ liệu defect
+## 15. Reporting and Querying Defect Data
 
-Dữ liệu liên kết có thể hỗ trợ nhiều báo cáo:
+Linked data supports multiple reports:
 
-- Defect đang mở theo requirement hoặc risk.
-- Defect severity cao theo build hoặc release.
-- Build có defect chưa xác minh bản sửa.
-- Defect không có test run hoặc evidence.
-- Defect đã fixed nhưng chưa retest.
-- Defect reopened hoặc tái diễn.
-- Requirement có nhiều defect nhưng ít test bảo vệ.
-- Component có tỷ lệ defect cao.
-- Defect được phát hiện sau release.
-- Ngoại lệ hoặc deferred defect còn hiệu lực.
+- Open defects by requirement or risk.
+- High-severity defects by build or release.
+- Builds with unverified defect fixes.
+- Defects lacking test runs or evidence.
+- Defects marked fixed but not yet retested.
+- Reopened or recurring defects.
+- Requirements with many defects and few protective tests.
+- Components with high defect rates.
+- Defects discovered post-release.
+- Active exceptions or deferred defects.
 
-### 15.1. Kiểm tra chất lượng dữ liệu truy vết
+### 15.1. Auditing Traceability Data Quality
 
-Một báo cáo chỉ đáng tin khi dữ liệu đầu vào được duy trì:
+Reports are reliable only when underlying data is maintained:
 
-- ID liên kết tồn tại và không trỏ đến đối tượng đã xóa.
-- Trạng thái và thời gian cập nhật nhất quán.
-- Build và artifact được định danh bất biến.
-- Test run có kết quả và môi trường.
-- Evidence có quyền truy cập và vị trí lưu hợp lệ.
-- Defect duplicate liên kết đến bản ghi gốc.
-- Deferred defect có người chấp nhận rủi ro và ngày xem xét.
-- Closed defect có bằng chứng xác minh.
+- Linked IDs exist and do not point to deleted objects.
+- Statuses and update timestamps remain consistent.
+- Builds and artifacts have immutable identifiers.
+- Test runs record outcomes and environments.
+- Evidence has valid permissions and storage paths.
+- Duplicate defects link to the primary record.
+- Deferred defects list a risk acceptor and review date.
+- Closed defects contain verification evidence.
 
-Không nên đánh giá nhóm chỉ bằng số defect được đóng. Chất lượng truy vết, mức độ tái diễn và khả năng ngăn lỗi lọt qua cũng quan trọng.
+Never judge a team solely by closed defect counts. Traceability quality, recurrence rates, and escape prevention matter just as much.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-- **Chỉ ghi tiêu đề và ảnh chụp:** thiếu yêu cầu, build, môi trường và dữ liệu để tái hiện.
-- **Liên kết mọi defect với một yêu cầu chung:** không thể xác định phần hành vi thực sự bị vi phạm.
-- **Nhầm severity với priority:** ưu tiên xử lý không phản ánh đầy đủ hậu quả kỹ thuật.
-- **Ghi “bản mới nhất”:** không xác định được artifact chính xác.
-- **Không tách build phát hiện và build sửa:** không biết bản sửa đã được xác minh ở đâu.
-- **Chỉ lưu log không có correlation ID:** khó ghép sự kiện giữa nhiều dịch vụ.
-- **Không ghi cấu hình hoặc feature flag:** lỗi không tái hiện khi môi trường thay đổi.
-- **Đóng lỗi ngay sau merge:** chưa chứng minh artifact đã sửa và test đã đạt.
-- **Chỉ chạy retest, bỏ regression:** có thể sửa lỗi này nhưng làm hỏng hành vi lân cận.
-- **Đưa bí mật vào evidence:** tạo rủi ro bảo mật và quyền riêng tư.
-- **Không liên kết defect duplicate:** dữ liệu lỗi bị phân tán và báo cáo đếm trùng.
-- **Không ghi rủi ro của lỗi deferred:** quyết định trì hoãn mất khả năng truy vết.
-- **Dùng giả thuyết như nguyên nhân đã xác nhận:** hướng điều tra sai và báo cáo thiếu chính xác.
+- **Recording only title and screenshot:** misses requirements, build, environment, and reproduction data.
+- **Linking every defect to one generic requirement:** fails to pinpoint the violated behavior.
+- **Confusing severity with priority:** handling order fails to reflect technical consequences.
+- **Writing "latest build":** fails to identify the exact artifact.
+- **Failing to separate detection build and fix build:** unclear where the fix was verified.
+- **Saving logs without correlation IDs:** hard to stitch events across services.
+- **Omitting configuration or feature flags:** bugs fail to reproduce when environments shift.
+- **Closing right after merge:** fails to prove the fixed artifact and passing tests.
+- **Running retest only, skipping regression:** fixes one bug while breaking neighboring behavior.
+- **Putting secrets in evidence:** creates security and privacy risks.
+- **Not linking duplicate defects:** scatters defect data and double-counts reports.
+- **Omitting risks on deferred defects:** postponement decisions lose traceability.
+- **Treating hypotheses as confirmed root causes:** misdirects investigation and skews reports.
 
-## 17. Checklist liên kết lỗi và bằng chứng
+## 17. Defect and Evidence Traceability Checklist
 
-- [ ] Defect có ID, tiêu đề mô tả và người sở hữu.
-- [ ] Hành vi mong đợi có căn cứ từ requirement hoặc tiêu chí chấp nhận.
-- [ ] Requirement liên kết đúng phần bị vi phạm.
-- [ ] Risk liên quan và hậu quả được ghi nhận.
-- [ ] Severity, priority và impact được phân biệt.
-- [ ] Build, commit, artifact và phiên bản phụ thuộc được định danh.
-- [ ] Environment, cấu hình, feature flag và dữ liệu liên quan được ghi.
-- [ ] Steps to reproduce và tần suất tái hiện rõ ràng.
-- [ ] Evidence có thời điểm, nguồn, liên kết và ngữ cảnh.
-- [ ] Bí mật và dữ liệu nhạy cảm đã được loại bỏ hoặc bảo vệ.
-- [ ] Test case và detection run được liên kết.
-- [ ] Change/PR và fix candidate build được liên kết khi có.
-- [ ] Retest và regression run được ghi nhận riêng.
-- [ ] Verified fixed build và deployed build được phân biệt.
-- [ ] Defect chỉ được đóng khi tiêu chí xác minh đạt.
-- [ ] Deferred hoặc ngoại lệ có người chấp nhận rủi ro và thời hạn.
-- [ ] Truy vết hai chiều hỗ trợ phân tích tác động và release readiness.
+- [ ] Defect has ID, descriptive title, and owner.
+- [ ] Expected behavior is grounded in requirements or acceptance criteria.
+- [ ] Requirements link to the exact violated clause.
+- [ ] Related risks and consequences are recorded.
+- [ ] Severity, priority, and impact are distinguished.
+- [ ] Build, commit, artifact, and dependency versions are identified.
+- [ ] Environment, configuration, feature flags, and relevant data are recorded.
+- [ ] Steps to reproduce and reproduction frequency are clear.
+- [ ] Evidence includes timestamps, sources, links, and context.
+- [ ] Secrets and sensitive data are stripped or protected.
+- [ ] Test cases and detection runs are linked.
+- [ ] Fixing changes/PRs and fix candidate builds are linked when present.
+- [ ] Retest and regression runs are recorded separately.
+- [ ] Verified fixed builds and deployed builds are distinguished.
+- [ ] Defects close only when verification criteria pass.
+- [ ] Deferred items or exceptions list risk acceptors and deadlines.
+- [ ] Bidirectional traceability supports impact analysis and release readiness.
 
-## Kết luận
+## Conclusion
 
-Liên kết lỗi với yêu cầu, rủi ro, bản build và bằng chứng giúp nhóm hiểu chính xác hành vi nào sai, hậu quả nào có thể xảy ra, phiên bản nào bị ảnh hưởng và căn cứ nào xác nhận bản sửa. Một hồ sơ defect tốt cần truy vết được đến requirement, risk, test run, environment, change và artifact; đồng thời phân biệt rõ quan sát, giả thuyết và kết luận. Chỉ đóng lỗi sau khi retest và các kiểm tra hồi quy liên quan đã cung cấp bằng chứng trên đúng build. Khi các liên kết được duy trì xuyên suốt vòng đời, nhóm có thể ưu tiên xử lý dựa trên rủi ro, tái hiện sự cố, đánh giá phạm vi phát hành và học hỏi từ lỗi đã xảy ra.
+Linking defects to requirements, risks, builds, and evidence helps teams pinpoint exactly which behavior failed, what consequences may follow, which versions are affected, and what grounds confirm the fix. A strong defect record traces to requirements, risks, test runs, environments, changes, and artifacts while separating observations, hypotheses, and conclusions. Close defects only after retest and relevant regression checks produce evidence on the right build. When links are maintained across the lifecycle, teams prioritize by risk, reproduce incidents, assess release scope, and learn from failures.

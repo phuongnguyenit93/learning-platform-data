@@ -1,12 +1,12 @@
-# Service và quan hệ giữa Connector với Engine
+# Service and the Relationship Between Connector and Engine
 
-Trong Tomcat, `Service` là thành phần ghép một `Engine` với một hoặc nhiều `Connector`. Connector tiếp nhận kết nối mạng và xử lý giao thức như HTTP; Engine nhận request đã được chuyển vào container và định tuyến đến virtual host, web application rồi servlet tương ứng. Service giữ mối liên hệ giữa hai phía để một Engine có thể phục vụ ứng dụng qua nhiều cổng hoặc nhiều kiểu kết nối.
+In Tomcat, `Service` is the component that pairs an `Engine` with one or more `Connector` instances. A Connector accepts network connections and handles protocols such as HTTP; an Engine receives the request passed into the container and routes it to the corresponding virtual host, web application, and servlet. Service maintains the link between the two sides so that a single Engine can serve applications across multiple ports or connection types.
 
-Quan hệ này là nền tảng để đọc và thiết kế `server.xml`. Nếu hiểu nhầm Connector là nơi chọn servlet, hoặc nghĩ mỗi Connector cần một Engine riêng, cấu hình sẽ khó mở rộng và việc tìm lỗi thường bắt đầu sai tầng. Bài học thuộc module `RUNTIME_SERVLET_CONTAINER_TOMCAT`, nơi ta tìm hiểu kiến trúc và vận hành Tomcat từ connector, vòng đời servlet, classloader, WAR đến session, JNDI, TLS, logging, giám sát, hiệu năng và xử lý sự cố production.
+This relationship is fundamental for reading and designing `server.xml`. If someone mistakenly thinks the Connector selects the servlet, or believes every Connector requires its own Engine, the configuration becomes hard to scale and debugging often starts at the wrong layer. This lesson belongs to the `RUNTIME_SERVLET_CONTAINER_TOMCAT` module, where we explore Tomcat's architecture and operations from connectors, servlet lifecycle, classloaders, and WARs to sessions, JNDI, TLS, logging, monitoring, performance, and production troubleshooting.
 
-## 1. Nhìn tổng thể cây thành phần
+## 1. Overview of the Component Tree
 
-Tomcat tổ chức các thành phần chính theo cấu trúc phân cấp. Ở mức cần dùng để hiểu quan hệ Connector–Engine, cây cấu hình có dạng:
+Tomcat organizes its core components in a hierarchical structure. At the level needed to understand the Connector–Engine relationship, the configuration tree looks like this:
 
 ```text
 Server
@@ -22,32 +22,32 @@ Server
 │       └── Host "shop.example.test"
 │           └── Context "/"
 └── Service "Internal"
-    ├── Connector :9080 (HTTP nội bộ)
+    ├── Connector :9080 (Internal HTTP)
     └── Engine "InternalEngine"
         └── Host ...
 ```
 
-Sơ đồ minh họa một cấu hình có hai Service. Service `Catalina` có hai Connector cùng đưa request đến một Engine; Service `Internal` có Connector và Engine riêng. Tên, cổng và số lượng trong sơ đồ chỉ là ví dụ thiết kế.
+The diagram illustrates a configuration with two Services. Service `Catalina` has two Connectors both feeding requests to a single Engine; Service `Internal` has its own Connector and Engine. Names, ports, and counts in the diagram are design examples only.
 
-| Thành phần | Trách nhiệm chính | Không chịu trách nhiệm chính về |
+| Component | Primary Responsibility | Not Primarily Responsible For |
 |---|---|---|
-| `Server` | Gốc của cấu hình Tomcat; quản lý các Service và vòng đời tổng thể | Phân tích HTTP hoặc chọn servlet cho từng request |
-| `Service` | Ghép một Engine với các Connector thuộc Service đó | Tự phân tích URL hay thực thi servlet |
-| `Connector` | Mở endpoint mạng, xử lý giao thức và chuyển request vào container | Chọn web application và servlet cuối cùng |
-| `Engine` | Điểm vào cấp cao của Catalina; định tuyến request đến Host | Chấp nhận socket TCP và giải mã TLS |
-| `Host` | Đại diện virtual host, chọn Context theo host và context path | Quản lý listener mạng |
-| `Context` | Đại diện một web application | Lắng nghe cổng HTTP riêng |
-| `Wrapper` | Đại diện một servlet trong Context | Quản lý kết nối TCP |
+| `Server` | Root of the Tomcat configuration; manages Services and overall lifecycle | Parsing HTTP or selecting servlets for individual requests |
+| `Service` | Pairs an Engine with the Connectors belonging to that Service | Parsing URLs itself or executing servlets |
+| `Connector` | Opens network endpoints, handles protocols, and passes requests into the container | Selecting the final web application and servlet |
+| `Engine` | Top-level entry point of Catalina; routes requests to a Host | Accepting TCP sockets and decrypting TLS |
+| `Host` | Represents a virtual host; selects Context by host and context path | Managing network listeners |
+| `Context` | Represents a web application | Listening on its own HTTP port |
+| `Wrapper` | Represents a servlet inside a Context | Managing TCP connections |
 
-Trong cấu hình thông thường, một tiến trình Tomcat có một Server cấp cao và một hoặc nhiều Service. Một Service có đúng một Engine cùng một hoặc nhiều Connector. Các Connector trong cùng Service dùng chung Engine đó.
+In a typical configuration, one Tomcat process has one top-level Server and one or more Services. One Service has exactly one Engine along with one or more Connectors. Connectors within the same Service share that Engine.
 
-## 2. Server và Service: phạm vi quản lý
+## 2. Server and Service: Management Scope
 
-### 2.1. Server là gốc của một cấu hình Tomcat
+### 2.1. Server is the root of a Tomcat configuration
 
-`Server` là thành phần cấp cao nhất trong mô hình Catalina. Nó chứa các Service và quản lý vòng đời của chúng. Trong cài đặt Tomcat độc lập thông thường, cấu hình `server.xml` định nghĩa một Server cho instance đang chạy.
+`Server` is the highest-level component in the Catalina model. It contains Services and manages their lifecycles. In a standard standalone Tomcat installation, `server.xml` defines one Server for the running instance.
 
-Ví dụ phần tử gốc:
+Example root element:
 
 ```xml
 <Server port="8005" shutdown="SHUTDOWN">
@@ -55,21 +55,21 @@ Ví dụ phần tử gốc:
 </Server>
 ```
 
-Thuộc tính `port` trong ví dụ là cổng shutdown của cấu hình truyền thống, không phải cổng HTTP của ứng dụng. Nếu cổng shutdown được bật, cần bảo vệ nó khỏi truy cập mạng không tin cậy; tùy phiên bản và cách triển khai, tổ chức có thể cấu hình tắt cơ chế này. Không được nhầm cổng này với cổng `8080` của một HTTP Connector.
+The `port` attribute in the example is the traditional shutdown port, not an application HTTP port. If the shutdown port is enabled, it must be protected from untrusted network access; depending on the version and deployment method, an organization may configure Tomcat to disable this mechanism. Do not confuse this port with port `8080` of an HTTP Connector.
 
-Server cũng là nơi đặt một số thành phần có phạm vi toàn instance, chẳng hạn Listener hoặc `GlobalNamingResources`. Vì vậy, thay đổi ở cấp Server có thể tác động đến nhiều Service trong cùng instance.
+Server is also where certain instance-wide components are placed, such as Listeners or `GlobalNamingResources`. Consequently, changes at the Server level can affect multiple Services within the same instance.
 
-### 2.2. Service là ranh giới ghép Connector với Engine
+### 2.2. Service is the boundary pairing Connector with Engine
 
-Một Service nhóm các Connector có cùng điểm xử lý cấp container là một Engine. Service không tự tạo thêm một tầng định tuyến URL; nó xác định các đầu vào mạng nào sẽ đưa request đến Engine nào.
+A Service groups Connectors that share the same container-level processing entry point, which is a single Engine. Service does not create an extra URL routing layer of its own; it defines which network inputs deliver requests to which Engine.
 
-Có thể hình dung Service như một cụm đầu vào và bộ xử lý:
+You can picture a Service as a cluster of inputs feeding a processor:
 
 ```text
              Service "Catalina"
       ┌──────────────┼──────────────┐
       │              │              │
-  HTTP :8080    HTTPS :8443    HTTP/2 qua TLS
+  HTTP :8080    HTTPS :8443    HTTP/2 over TLS
       │              │              │
       └──────────────┴──────────────┘
                      │
@@ -78,25 +78,25 @@ Có thể hình dung Service như một cụm đầu vào và bộ xử lý:
              Host -> Context -> Servlet
 ```
 
-Hai Connector có thể khác cổng, giao thức, cấu hình TLS hoặc thuộc tính kết nối nhưng vẫn phục vụ cùng một tập web application thông qua Engine chung. Đây là lý do thường không cần tạo một Engine riêng chỉ để mở thêm cổng HTTPS cho ứng dụng đang chạy HTTP.
+Two Connectors may differ in port, protocol, TLS settings, or connection attributes while still serving the same set of web applications through the shared Engine. This is why you generally do not need to create a separate Engine just to open an HTTPS port for an application already running on HTTP.
 
-Service cũng quản lý vòng đời của Engine và Connector mà nó sở hữu. Khi Service khởi động, các thành phần của nó được khởi tạo theo trình tự để container sẵn sàng trước khi nhận request. Khi dừng, các điểm tiếp nhận kết nối được đóng và thành phần xử lý được dừng theo vòng đời của container.
+Service also manages the lifecycle of the Engine and Connectors it owns. When the Service starts, its components are initialized in sequence so the container is ready before accepting requests. When stopping, connection acceptors are closed and processing components are shut down according to the container lifecycle.
 
-## 3. Connector làm gì trước khi request đến Engine?
+## 3. What Does the Connector Do Before a Request Reaches the Engine?
 
-Connector là cầu nối giữa mạng và Catalina. Một Connector được cấu hình với cổng lắng nghe, giao thức, cách xử lý kết nối, timeout và các giới hạn tài nguyên. Ví dụ, HTTP Connector thường dùng một protocol handler của Coyote để xử lý HTTP/1.1; cấu hình HTTP/2 có thể bổ sung hỗ trợ HTTP/2 tùy phiên bản Tomcat và điều kiện TLS.
+The Connector is the bridge between the network and Catalina. A Connector is configured with a listening port, protocol, connection handling mode, timeouts, and resource limits. For instance, an HTTP Connector typically uses a Coyote protocol handler to process HTTP/1.1; HTTP/2 configuration can add HTTP/2 support depending on the Tomcat version and TLS conditions.
 
-### 3.1. Các bước xử lý ở phía Connector
+### 3.1. Processing steps on the Connector side
 
-Ở mức khái niệm, một request đi qua Connector theo các bước:
+Conceptually, a request passes through a Connector in these steps:
 
-1. Endpoint mở socket trên địa chỉ và cổng được cấu hình, sau đó chấp nhận kết nối từ client hoặc reverse proxy.
-2. Bộ xử lý giao thức đọc dữ liệu từ kết nối. Với HTTP, nó phân tích request line hoặc frame, header và phần body theo giao thức tương ứng.
-3. Cấu hình TLS, nếu có, thực hiện handshake và giải mã dữ liệu trước khi xử lý HTTP ở tầng trên.
-4. Connector/Coyote tạo biểu diễn request và response nội bộ.
-5. Adapter nối Coyote với Catalina, chuyển request vào Engine của Service chứa Connector.
+1. The Endpoint opens a socket on the configured address and port, then accepts connections from clients or reverse proxies.
+2. The protocol handler reads data from the connection. For HTTP, it parses the request line or frames, headers, and body according to the protocol.
+3. TLS configuration, if present, performs the handshake and decrypts data before HTTP processing at the upper layer.
+4. Connector/Coyote creates internal request and response representations.
+5. The Adapter connects Coyote to Catalina, passing the request into the Engine of the Service containing the Connector.
 
-Với NIO connector, Tomcat có thể dùng Acceptor để nhận kết nối và Poller để theo dõi trạng thái I/O không chặn. Các request sau đó được xử lý bởi luồng thực thi phù hợp. Chi tiết thread và endpoint thay đổi theo protocol handler, phiên bản Tomcat và cấu hình; không nên suy ra rằng mỗi kết nối luôn chiếm một thread trong suốt thời gian tồn tại.
+With the NIO connector, Tomcat can use an Acceptor to accept connections and a Poller to monitor non-blocking I/O state. Requests are then processed by appropriate execution threads. Exact thread and endpoint details vary by protocol handler, Tomcat version, and configuration; do not assume that each connection always occupies one thread for its entire lifetime.
 
 ```mermaid
 sequenceDiagram
@@ -107,19 +107,19 @@ sequenceDiagram
     participant Engine as Catalina Engine
     Client->>Endpoint: TCP connection
     Endpoint->>Coyote: Socket / byte stream
-    Coyote->>Coyote: TLS và phân tích HTTP
-    Coyote->>Adapter: Request / Response nội bộ
-    Adapter->>Engine: Chuyển request vào container
-    Engine-->>Adapter: Kết quả xử lý
+    Coyote->>Coyote: TLS and HTTP parsing
+    Coyote->>Adapter: Internal Request / Response
+    Adapter->>Engine: Pass request into container
+    Engine-->>Adapter: Processing result
     Adapter-->>Coyote: Response
     Coyote-->>Client: HTTP response
 ```
 
-Sơ đồ tập trung vào đường đi chính. Thực tế có thể có proxy, bộ lọc mạng, xử lý bất đồng bộ, nhiều lần đọc/ghi và các tầng Pipeline bên trong Catalina.
+The diagram focuses on the main path. In practice, there may be proxies, network filters, asynchronous processing, multiple reads/writes, and Pipeline layers inside Catalina.
 
-### 3.2. Cấu hình Connector thường gặp
+### 3.2. Common Connector configurations
 
-Ví dụ HTTP Connector:
+Example HTTP Connector:
 
 ```xml
 <Connector
@@ -129,27 +129,27 @@ Ví dụ HTTP Connector:
     redirectPort="8443" />
 ```
 
-Các thuộc tính đáng chú ý:
+Notable attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `port` | Cổng mà Connector lắng nghe; có thể dùng `address` để giới hạn địa chỉ bind |
-| `protocol` | Protocol handler, chẳng hạn HTTP/1.1 NIO hoặc cấu hình HTTP/2 phù hợp |
-| `connectionTimeout` | Thời gian chờ kết nối/đọc request theo ngữ nghĩa của Connector và phiên bản |
-| `redirectPort` | Cổng HTTPS đích được dùng khi ràng buộc bảo mật của ứng dụng yêu cầu transport guarantee |
-| `maxConnections` | Giới hạn kết nối được xử lý/giữ bởi endpoint |
-| `acceptCount` | Kích thước hàng đợi kết nối chờ khi giới hạn xử lý đã đạt |
-| `maxThreads` | Giới hạn luồng xử lý request khi Connector dùng executor nội bộ |
+| `port` | Port on which the Connector listens; `address` can be used to restrict the bind address |
+| `protocol` | Protocol handler, such as HTTP/1.1 NIO or an appropriate HTTP/2 configuration |
+| `connectionTimeout` | Wait time for connection/request reading according to Connector and version semantics |
+| `redirectPort` | Target HTTPS port used when an application's security constraint requires a transport guarantee |
+| `maxConnections` | Limit on connections handled/held by the endpoint |
+| `acceptCount` | Size of the queue for incoming connections waiting when the processing limit is reached |
+| `maxThreads` | Limit on request-processing threads when the Connector uses its internal executor |
 
-`redirectPort` không có nghĩa mọi request HTTP đều tự động được chuyển sang HTTPS. Nó được dùng trong xử lý ràng buộc bảo mật yêu cầu kênh truyền an toàn. Chuyển hướng toàn bộ HTTP sang HTTPS thường được cấu hình ở reverse proxy hoặc bằng chính sách phù hợp của ứng dụng.
+`redirectPort` does not mean every HTTP request is automatically redirected to HTTPS. It is used when processing security constraints that require a secure transport channel. Redirecting all HTTP traffic to HTTPS is usually configured at a reverse proxy or via an appropriate application policy.
 
-Các giá trị mặc định và thuộc tính được hỗ trợ có thể khác giữa các phiên bản Tomcat hoặc loại Connector. Cần kiểm tra tài liệu đúng phiên bản trước khi áp dụng cấu hình production.
+Default values and supported attributes can vary between Tomcat versions or Connector types. Check the documentation for your exact version before applying configurations to production.
 
-## 4. Engine nhận request và định tuyến đến Host
+## 4. Engine Receives Requests and Routes to Host
 
-Engine là điểm vào cao nhất của cây Container trong Catalina. Sau khi nhận request từ Connector qua Adapter, Engine dùng thông tin request để chọn Host phù hợp, thường dựa trên tên server trong HTTP `Host` header và cấu hình virtual host mặc định.
+Engine is the highest entry point of the Container tree in Catalina. After receiving a request from a Connector via the Adapter, Engine uses request information to pick the matching Host, usually based on the server name in the HTTP `Host` header and the default virtual host configuration.
 
-Ví dụ Engine:
+Example Engine:
 
 ```xml
 <Engine name="Catalina" defaultHost="localhost">
@@ -158,9 +158,9 @@ Ví dụ Engine:
 </Engine>
 ```
 
-Nếu request có Host là `shop.example.test`, Engine tìm Host tương ứng. Nếu không có Host phù hợp, Engine dùng `defaultHost` theo cấu hình. Sau đó Host chọn Context dựa trên context path; Context tiếp tục chọn Wrapper/servlet dựa trên servlet mapping.
+If a request has Host `shop.example.test`, Engine finds the corresponding Host. If no Host matches, Engine uses the configured `defaultHost`. Then Host selects Context based on context path; Context further selects Wrapper/servlet based on servlet mapping.
 
-Luồng định tuyến ở tầng container có thể tóm tắt:
+Container-layer routing flow can be summarized as:
 
 ```text
 Connector
@@ -178,24 +178,24 @@ Service -> Engine
           Wrapper (Servlet)
 ```
 
-Engine không mở cổng TCP và không tự giải mã TLS. Những việc đó thuộc về Connector và các thành phần mạng liên quan. Ngược lại, Connector không lựa chọn servlet dựa trên URL; việc chọn Host, Context và Wrapper thuộc cây Container của Catalina.
+Engine does not open TCP ports and does not decrypt TLS itself. Those tasks belong to the Connector and related network components. Conversely, the Connector does not choose a servlet based on URL; choosing Host, Context, and Wrapper belongs to Catalina's Container tree.
 
-### 4.1. Host header và TLS SNI là hai thời điểm khác nhau
+### 4.1. Host header and TLS SNI occur at two different moments
 
-Khi HTTPS được dùng, cần phân biệt lựa chọn chứng thư TLS và lựa chọn virtual host HTTP:
+When HTTPS is used, distinguish between TLS certificate selection and HTTP virtual host selection:
 
-- SNI (Server Name Indication) được gửi trong TLS handshake để phía server chọn cấu hình TLS/chứng thư phù hợp với tên miền trước khi HTTP request được giải mã.
-- HTTP `Host` header nằm trong request HTTP sau khi kết nối TLS được thiết lập; Engine dùng thông tin này để chọn Host trong cây Catalina.
+- SNI (Server Name Indication) is sent during the TLS handshake so the server selects the TLS configuration/certificate matching the domain name before the HTTP request is decrypted.
+- The HTTP `Host` header resides inside the HTTP request after the TLS connection is established; Engine uses this information to select the Host in the Catalina tree.
 
-Hai tên thường giống nhau nhưng phục vụ hai bước khác nhau. Cấu hình SSLHostConfig và cấu hình Host của Engine phải phù hợp với tên miền mà hệ thống phục vụ.
+The two names are usually identical but serve two different steps. Both `SSLHostConfig` and the Engine's Host configuration must align with the domains the system serves.
 
-## 5. Một Service với nhiều Connector: trường hợp sử dụng
+## 5. One Service with Multiple Connectors: Use Cases
 
-Đây là mô hình phổ biến khi một nhóm ứng dụng cần được truy cập qua nhiều cổng hoặc giao thức nhưng vẫn dùng chung một cây Engine/Host/Context.
+This is a common pattern when a group of applications needs to be accessed over multiple ports or protocols while still sharing a single Engine/Host/Context tree.
 
-### 5.1. HTTP và HTTPS phục vụ cùng ứng dụng
+### 5.1. HTTP and HTTPS serving the same applications
 
-Một Service có thể có Connector HTTP ở cổng 8080 và Connector HTTPS ở cổng 8443. Cả hai cùng chuyển request đến một Engine. Ứng dụng ở Context `/portal` vì vậy có thể được truy cập qua cả hai đường vào, tùy chính sách mạng và bảo mật.
+A Service can have an HTTP Connector on port 8080 and an HTTPS Connector on port 8443. Both pass requests to the same Engine. An application at Context `/portal` can thus be accessed through both entry points, depending on network and security policies.
 
 ```xml
 <Service name="Catalina">
@@ -222,24 +222,24 @@ Một Service có thể có Connector HTTP ở cổng 8080 và Connector HTTPS �
 </Service>
 ```
 
-Đây là ví dụ cấu trúc, không phải cấu hình hoàn chỉnh cho mọi phiên bản. Cách truyền secret trong thực tế cần dùng cơ chế quản lý secret của môi trường; không commit mật khẩu keystore vào `server.xml` hoặc repository. Cần kiểm tra cấu hình TLS, certificate chain, protocol và cipher suite theo chính sách bảo mật.
+This is a structural example, not a complete configuration for all versions. In practice, secrets must be supplied via the environment's secret management mechanism; never commit keystore passwords into `server.xml` or repositories. Verify TLS settings, certificate chains, protocols, and cipher suites against security policy.
 
-### 5.2. Connector nội bộ và Connector bên ngoài
+### 5.2. Internal Connector and External Connector
 
-Một ứng dụng có thể cần endpoint công khai qua reverse proxy và endpoint nội bộ dành cho kiểm tra sức khỏe hoặc traffic quản trị. Có thể cấu hình nhiều Connector trong cùng Service nếu các endpoint thực sự cần đi vào cùng Engine. Khi làm vậy:
+An application may require a public endpoint behind a reverse proxy and an internal endpoint for health checks or administrative traffic. Multiple Connectors can be configured in the same Service if both endpoints genuinely need to enter the same Engine. When doing so:
 
-- Dùng `address` hoặc network policy/firewall để giới hạn địa chỉ có thể kết nối.
-- Không xem một cổng khác là ranh giới bảo mật nếu nó vẫn chạy trong cùng process và dùng cùng cây ứng dụng.
-- Xác thực và phân quyền endpoint nội bộ ở tầng ứng dụng hoặc proxy.
-- Đảm bảo health check không vô tình phơi endpoint nhạy cảm ra mạng công khai.
+- Use `address` or network policies/firewalls to restrict which addresses can connect.
+- Do not treat a separate port as a security boundary if it still runs in the same process and shares the same application tree.
+- Authenticate and authorize internal endpoints at the application or proxy layer.
+- Ensure health checks do not inadvertently expose sensitive endpoints to the public network.
 
-Nếu mục tiêu là cô lập workload hoặc quyền truy cập mạnh, nên xem xét process hoặc container riêng thay vì chỉ thêm một Connector.
+If the goal is strong workload or access isolation, consider separate processes or containers instead of simply adding another Connector.
 
-## 6. Nhiều Service trong một Server
+## 6. Multiple Services in One Server
 
-Tomcat cho phép một Server chứa nhiều Service. Mỗi Service có Engine riêng và các Connector riêng. Mô hình này hữu ích khi một instance cần nhiều nhóm đầu vào với cấu hình định tuyến hoặc tập ứng dụng khác nhau.
+Tomcat allows a single Server to contain multiple Services. Each Service has its own Engine and its own Connectors. This pattern is useful when one instance needs multiple entry groups with distinct routing configurations or application sets.
 
-Ví dụ giản lược:
+Simplified example:
 
 ```xml
 <Server port="-1">
@@ -262,87 +262,87 @@ Ví dụ giản lược:
 </Server>
 ```
 
-Ví dụ này minh họa hai Service độc lập về liên kết Connector–Engine. Cổng `9080` được bind vào loopback để chỉ nhận kết nối nội bộ trên máy; trong production vẫn cần kiểm tra network namespace, proxy và các đường truy cập khác. `port="-1"` minh họa việc tắt cổng shutdown truyền thống ở Server; hãy kiểm tra khả năng và cách cấu hình theo phiên bản đang chạy.
+This example illustrates two Services that are independent in terms of Connector–Engine wiring. Port `9080` is bound to loopback to accept only local connections on the machine; in production, still check network namespaces, proxies, and other access paths. `port="-1"` illustrates disabling the traditional shutdown port on Server; check support and exact configuration for your running version.
 
-Nhiều Service trong một Server vẫn dùng chung tiến trình JVM và tài nguyên cấp process như CPU, heap, garbage collector và hệ điều hành. Một lỗi nghiêm trọng trong process có thể ảnh hưởng mọi Service. Vì vậy, Service giúp tổ chức các đường vào và cây Engine; nó không thay thế ranh giới cô lập ở cấp process/container.
+Multiple Services in one Server still share the same JVM process and process-level resources such as CPU, heap, garbage collector, and operating system. A critical failure in the process can affect every Service. Thus, Service organizes entry paths and Engine trees; it does not replace process/container-level isolation boundaries.
 
-## 7. Phân biệt ba cấu trúc cấu hình thường bị nhầm
+## 7. Distinguishing Three Commonly Confused Configuration Structures
 
-| Nhu cầu | Cấu trúc thường phù hợp | Lý do |
+| Requirement | Usually Suitable Structure | Reason |
 |---|---|---|
-| Cùng ứng dụng nhận HTTP và HTTPS | Một Service, nhiều Connector, một Engine | Nhiều đường vào dùng chung cây Host/Context |
-| Các nhóm endpoint cần cây ứng dụng/virtual host riêng | Một Server, nhiều Service; mỗi Service có Engine riêng | Tách liên kết Connector–Engine và phạm vi định tuyến |
-| Cần cô lập lỗi, tài nguyên hoặc lịch triển khai | Nhiều Tomcat instance/process/container | Service trong cùng Server vẫn chung JVM |
+| Same application accepting HTTP and HTTPS | One Service, multiple Connectors, one Engine | Multiple entry points share the same Host/Context tree |
+| Endpoint groups needing separate application/virtual host trees | One Server, multiple Services; each Service has its own Engine | Separates Connector–Engine wiring and routing scope |
+| Need isolation of failures, resources, or deployment schedules | Multiple Tomcat instances/processes/containers | Services in the same Server still share one JVM |
 
-Không cần tạo Service mới chỉ vì muốn thêm một cổng. Cũng không nên tạo Connector mới để cố tách ứng dụng nếu yêu cầu thực sự là cô lập tiến trình. Hãy bắt đầu từ câu hỏi: request cần đi vào cùng một cây ứng dụng hay một cây khác, và cần ranh giới cô lập ở cấp nào?
+You do not need to create a new Service just to add a port. Nor should you create a new Connector trying to separate applications if the real requirement is process isolation. Start from the question: do requests need to enter the same application tree or a different tree, and at what level is an isolation boundary required?
 
-## 8. Trình tự lần theo request khi debug
+## 8. Sequence for Tracing a Request When Debugging
 
-Khi một request không đến được ứng dụng hoặc vào nhầm web application, lần theo các tầng theo đúng thứ tự giúp thu hẹp phạm vi nhanh hơn.
+When a request fails to reach the application or hits the wrong web application, tracing the layers in order narrows down the scope faster.
 
-### Bước 1: Kiểm tra kết nối và Connector
+### Step 1: Check connection and Connector
 
-- Địa chỉ bind và cổng có đúng không? Connector có đang được khởi tạo thành công không?
-- Client kết nối trực tiếp hay qua proxy/load balancer?
-- Firewall, network policy, DNS và routing có cho phép kết nối không?
-- TLS handshake, chứng thư, SNI và giao thức có phù hợp không?
-- Log có lỗi bind port, lỗi protocol handler hoặc giới hạn connection không?
+- Are the bind address and port correct? Did the Connector initialize successfully?
+- Is the client connecting directly or through a proxy/load balancer?
+- Do firewalls, network policies, DNS, and routing allow the connection?
+- Are the TLS handshake, certificate, SNI, and protocol appropriate?
+- Are there port bind errors, protocol handler errors, or connection limit errors in the logs?
 
-Nếu không thiết lập được TCP, hãy bắt đầu ở mạng và Endpoint. Nếu TCP thành công nhưng TLS thất bại, tập trung vào TLS Connector và chứng thư. Nếu kết nối thành công nhưng HTTP trả lỗi trước khi vào ứng dụng, kiểm tra protocol handler, giới hạn kết nối và log của Tomcat.
+If TCP cannot be established, start at the network and Endpoint. If TCP succeeds but TLS fails, focus on the TLS Connector and certificate. If the connection succeeds but HTTP returns an error before entering the application, inspect the protocol handler, connection limits, and Tomcat logs.
 
-### Bước 2: Xác định đúng Service và Engine
+### Step 2: Identify the right Service and Engine
 
-Kiểm tra Connector nằm bên trong Service nào trong `server.xml`. Connector đó chỉ chuyển request đến Engine của chính Service ấy. Không thể giả định một Connector sẽ đi đến mọi Engine trong Server.
+Check which Service encloses the Connector in `server.xml`. That Connector only forwards requests to the Engine of that specific Service. You cannot assume a Connector can reach every Engine in the Server.
 
-Nếu request tới đúng cổng nhưng vào sai tập ứng dụng, kiểm tra quan hệ Service–Connector–Engine trước khi chỉnh servlet mapping.
+If a request arrives on the right port but reaches the wrong set of applications, check the Service–Connector–Engine wiring before editing servlet mappings.
 
-### Bước 3: Kiểm tra Host và Context
+### Step 3: Check Host and Context
 
-- `Host` header có đúng tên virtual host không?
-- Engine có `defaultHost` phù hợp không?
-- Host tương ứng có được khai báo và có appBase đúng không?
-- Context path của WAR hoặc Context có đúng không?
-- Ứng dụng có được deploy thành công không?
+- Does the `Host` header carry the right virtual host name?
+- Does the Engine have an appropriate `defaultHost`?
+- Is the corresponding Host declared and configured with the right `appBase`?
+- Is the context path of the WAR or Context correct?
+- Was the application deployed successfully?
 
-### Bước 4: Kiểm tra servlet mapping và ứng dụng
+### Step 4: Check servlet mapping and application
 
-Khi request đã vào đúng Context, kiểm tra URL mapping của servlet, filter, security constraint và logic ứng dụng. Lúc này lỗi thường nằm ở tầng Catalina thấp hơn hoặc trong ứng dụng, không phải ở Connector.
+Once the request has entered the right Context, inspect servlet URL mappings, filters, security constraints, and application logic. At this point, the fault usually lies in a lower Catalina layer or in the application itself, not in the Connector.
 
-### Bước 5: Đối chiếu log và metrics
+### Step 5: Cross-check logs and metrics
 
-Access log giúp xác nhận request đã đến Connector nào nếu log format và topology được thiết kế để phân biệt. Log container cho biết lỗi khởi tạo Service, Connector, Engine, Host hoặc Context. JMX/metrics hỗ trợ kiểm tra thread, connection, trạng thái request và tài nguyên. Hãy đối chiếu timestamp giữa proxy, Tomcat và ứng dụng để nhận diện request bị dừng ở tầng nào.
+Access logs help confirm which Connector received the request if the log format and topology are designed to distinguish them. Container logs show initialization errors for Service, Connector, Engine, Host, or Context. JMX/metrics help inspect threads, connections, request states, and resources. Correlate timestamps across the proxy, Tomcat, and the application to identify which layer stopped the request.
 
-## 9. Các lỗi cấu hình và hiểu nhầm phổ biến
+## 9. Common Configuration Mistakes and Misconceptions
 
-**Tạo hai Connector và kỳ vọng chúng tự động có hai bộ ứng dụng khác nhau.** Nếu cả hai nằm trong cùng Service, chúng cùng đưa request đến một Engine. Muốn có cây Engine khác, phải thiết kế Service tương ứng.
+**Creating two Connectors and expecting them to automatically serve two different sets of applications.** If both sit inside the same Service, they both route requests to the same Engine. To have a different Engine tree, you must design corresponding Services.
 
-**Tạo hai Service để có hai cổng HTTP/HTTPS cho cùng một ứng dụng.** Việc này thường không cần thiết; một Service với hai Connector là cấu trúc đơn giản hơn nếu cả hai đường vào dùng chung Engine.
+**Creating two Services just to get HTTP and HTTPS ports for the same application.** This is usually unnecessary; one Service with two Connectors is simpler if both entry points share an Engine.
 
-**Cho rằng Connector chọn servlet dựa trên URL.** Connector xử lý kết nối và giao thức. Engine, Host, Context và Wrapper mới thực hiện định tuyến ở tầng container.
+**Thinking the Connector selects the servlet based on the URL.** The Connector handles connections and protocols. Engine, Host, Context, and Wrapper perform container-level routing.
 
-**Cho rằng `redirectPort` tự chuyển mọi HTTP request sang HTTPS.** Thuộc tính này liên quan đến transport guarantee của security constraint. Redirect toàn bộ cần được cấu hình rõ ràng ở proxy hoặc ứng dụng.
+**Thinking `redirectPort` automatically redirects all HTTP requests to HTTPS.** This attribute relates to the transport guarantee of security constraints. Full HTTP-to-HTTPS redirection should be configured explicitly at the proxy or application.
 
-**Dùng nhiều Service như một cơ chế cách ly bảo mật.** Nhiều Service vẫn có chung JVM và tài nguyên process. Không dùng chúng thay cho container/process boundary khi cần cô lập mạnh.
+**Using multiple Services as a security isolation mechanism.** Multiple Services still share the JVM and process resources. Do not use them in place of a container/process boundary when strong isolation is required.
 
-**Sửa `server.xml` nhưng không kiểm tra cấu hình thực tế sau restart.** XML có thể sai cấu trúc, cổng có thể bị chiếm hoặc Connector không khởi tạo được. Luôn đọc log khởi động và thử request qua từng endpoint sau thay đổi.
+**Editing `server.xml` without verifying the actual configuration after restart.** XML may be malformed, a port may be occupied, or a Connector may fail to initialize. Always read startup logs and test requests against every endpoint after making changes.
 
-## 10. Checklist thiết kế Service và Connector
+## 10. Service and Connector Design Checklist
 
-Trước khi đưa cấu hình vào production, hãy xác nhận:
+Before moving a configuration to production, verify:
 
-- [ ] Mỗi Service có đúng một Engine và các Connector thuộc Service đã được xác định rõ.
-- [ ] Mỗi Connector được đặt trong đúng Service và dùng đúng protocol handler.
-- [ ] Đã xác định cổng, địa chỉ bind, TLS, proxy và các header chuyển tiếp.
-- [ ] `maxConnections`, `acceptCount`, thread/executor và timeout phù hợp với tải dự kiến.
-- [ ] `redirectPort` được hiểu đúng theo security constraint, không dùng thay cho chính sách redirect chung.
-- [ ] Engine có `defaultHost` và các Host tương ứng được cấu hình chính xác.
-- [ ] Context path và servlet mapping đã được kiểm tra qua từng Connector cần phục vụ.
-- [ ] Các cổng nội bộ và quản trị được giới hạn ở mạng đáng tin cậy.
-- [ ] Đã đọc log khởi động, xác nhận trạng thái Connector/Engine và thử nghiệm cả HTTP lẫn HTTPS.
-- [ ] Nếu cần cô lập mạnh, kiến trúc đã đánh giá nhiều process hoặc container thay vì chỉ thêm Service.
+- [ ] Each Service has exactly one Engine and its Connectors are clearly identified.
+- [ ] Each Connector is placed inside the right Service and uses the right protocol handler.
+- [ ] Ports, bind addresses, TLS, proxies, and forwarded headers are defined.
+- [ ] `maxConnections`, `acceptCount`, threads/executor, and timeouts match expected load.
+- [ ] `redirectPort` is properly understood for security constraints, not used in place of a global redirect policy.
+- [ ] Engine has `defaultHost` and corresponding Hosts configured accurately.
+- [ ] Context paths and servlet mappings have been tested across every Connector meant to serve them.
+- [ ] Internal and administrative ports are restricted to trusted networks.
+- [ ] Startup logs have been read, Connector/Engine status confirmed, and both HTTP and HTTPS tested.
+- [ ] If strong isolation is needed, the architecture evaluates multiple processes or containers instead of just adding Services.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Quan hệ quan trọng nhất cần nhớ là: **Service ghép một Engine với một hoặc nhiều Connector**. Connector nhận kết nối và xử lý giao thức; Engine nhận request từ Connector và đưa nó vào cây Catalina để chọn Host, Context và servlet. Nhờ đó, một Service có thể mở nhiều đường vào nhưng vẫn dùng chung một cây ứng dụng.
+The most important relationship to remember is: **Service pairs one Engine with one or more Connectors**. A Connector accepts connections and processes protocols; an Engine receives requests from Connectors and feeds them into the Catalina tree to select Host, Context, and servlet. Consequently, a single Service can expose multiple entry points while sharing one application tree.
 
-Khi cần phân chia các cây ứng dụng, có thể dùng nhiều Service với Engine riêng trong cùng Server. Khi cần cô lập tài nguyên, lỗi hoặc vòng đời triển khai, hãy đánh giá ranh giới process/container. Hiểu đúng ba mức lựa chọn này giúp cấu hình Tomcat dễ vận hành, dễ debug và phù hợp hơn với yêu cầu production.
+When application trees need to be separated, you can use multiple Services with separate Engines inside the same Server. When resource, fault, or deployment lifecycle isolation is needed, evaluate process/container boundaries. Understanding these three levels of choice makes Tomcat configurations easier to operate, easier to debug, and better suited for production requirements.

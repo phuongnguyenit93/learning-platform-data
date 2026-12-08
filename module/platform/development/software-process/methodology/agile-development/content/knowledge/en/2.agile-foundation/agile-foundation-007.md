@@ -1,285 +1,285 @@
-# Vai trò của kỹ năng con người, năng lực kỹ thuật và môi trường tổ chức
+# The Role of People Skills, Technical Capability, and Organizational Environment
 
-## 1. Agile là cách làm việc của cả một hệ thống
+## 1. Agile Is How an Entire System Works
 
-Một nhóm có thể tổ chức Sprint đều đặn, duy trì bảng Kanban và thường xuyên trình diễn phần mềm nhưng vẫn giao sản phẩm chậm, chất lượng thấp hoặc không giải quyết đúng nhu cầu người dùng. Nguyên nhân thường không nằm ở việc thiếu thêm một cuộc họp hay một mẫu biểu. Nhóm có thể thiếu kỹ năng trao đổi để làm rõ vấn đề, thiếu năng lực kỹ thuật để thay đổi phần mềm an toàn, hoặc làm việc trong một tổ chức có quá nhiều tầng phê duyệt và điểm bàn giao.
+A team can hold Sprints regularly, maintain a Kanban board, and demo software frequently, yet still deliver slowly, ship low quality, or miss real user needs. The root cause is rarely a missing meeting or template. The team may lack communication skills to clarify problems, lack technical capability to change software safely, or work inside an organization with too many approval layers and handoff points.
 
-Phát triển Agile hướng đến phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục. Muốn thực hiện được những điều đó, tổ chức cần phối hợp ba nhóm yếu tố:
+Agile development aims for early feedback, incremental delivery, and continuous improvement. Achieving these requires coordinating three groups of factors:
 
-- **Kỹ năng con người:** khả năng giao tiếp, cộng tác, lắng nghe, giải quyết bất đồng, học hỏi và cùng đưa ra quyết định.
-- **Năng lực kỹ thuật:** khả năng phân tích, thiết kế, xây dựng, kiểm thử, tích hợp, triển khai và vận hành phần mềm có chất lượng.
-- **Môi trường tổ chức:** mục tiêu, cơ cấu, quyền quyết định, nguồn lực, chính sách và văn hóa tạo điều kiện cho nhóm hoàn thành công việc.
+- **People skills:** ability to communicate, collaborate, listen, resolve disagreements, learn, and make decisions together.
+- **Technical capability:** ability to analyze, design, build, test, integrate, deploy, and operate quality software.
+- **Organizational environment:** goals, structure, decision rights, resources, policies, and culture that enable the team to complete work.
 
-Ba yếu tố này phụ thuộc lẫn nhau. Kỹ năng con người giúp nhóm hiểu đúng vấn đề và phối hợp. Năng lực kỹ thuật giúp nhóm biến hiểu biết đó thành phần mềm có thể kiểm chứng và thay đổi. Môi trường tổ chức quyết định nhóm có đủ quyền hạn, thông tin và điều kiện để làm việc hiệu quả hay không.
+These three factors depend on one another. People skills help the team understand problems accurately and collaborate. Technical capability turns that understanding into verifiable, modifiable software. The organizational environment determines whether the team has sufficient authority, information, and conditions to work effectively.
 
 ```mermaid
 flowchart TD
-    H[Kỹ năng con người] --> A[Nhóm cộng tác và học hỏi]
-    T[Năng lực kỹ thuật] --> B[Phần mềm có chất lượng và dễ thay đổi]
-    O[Môi trường tổ chức] --> C[Quyền quyết định, nguồn lực và hỗ trợ]
-    A --> D[Phản hồi sớm và giao giá trị tăng dần]
+    H[People skills] --> A[Team collaborates and learns]
+    T[Technical capability] --> B[Quality, modifiable software]
+    O[Organizational environment] --> C[Decision rights, resources, and support]
+    A --> D[Early feedback and incremental value delivery]
     B --> D
     C --> D
-    D --> E[Cải tiến sản phẩm và cách làm]
+    D --> E[Improve product and ways of working]
     E --> A
     E --> B
     E --> C
 ```
 
-Agile vì vậy không phải nỗ lực của riêng lập trình viên, Scrum Master, Product Owner hay một nhóm dự án. Đây là năng lực phối hợp của nhóm sản phẩm và tổ chức xung quanh nhóm.
+Agile is therefore not the sole effort of developers, a Scrum Master, a Product Owner, or an isolated project group. It is the combined capability of the product team and the organization around it.
 
-## 2. Kỹ năng con người giúp biến phản hồi thành hành động
+## 2. People Skills Turn Feedback into Action
 
-Phần mềm được xây dựng để giải quyết vấn đề của con người trong một bối cảnh cụ thể. Yêu cầu thường không hoàn toàn rõ ngay từ đầu; các bên liên quan có thể có mục tiêu khác nhau; và giải pháp kỹ thuật cần được diễn giải bằng ngôn ngữ mà người dùng hiểu. Vì vậy, kỹ năng con người là điều kiện quan trọng để vòng phản hồi Agile hoạt động.
+Software is built to solve human problems in a specific context. Requirements are rarely crystal clear upfront; stakeholders may hold competing goals; and technical solutions must be explained in language users understand. Thus, people skills are essential for Agile feedback loops to function.
 
-### 2.1. Giao tiếp rõ ràng và lắng nghe chủ động
+### 2.1. Clear Communication and Active Listening
 
-Giao tiếp trong nhóm Agile không chỉ là truyền đạt trạng thái công việc. Nhóm cần trao đổi để hiểu vấn đề, kiểm tra giả định, chia sẻ thông tin và thống nhất cách xác nhận kết quả.
+Communication in an Agile team goes beyond reporting task status. Teams must talk to understand problems, test assumptions, share information, and agree on how to verify outcomes.
 
-Lắng nghe chủ động bao gồm đặt câu hỏi mở, làm rõ thuật ngữ, nhắc lại điều đã hiểu và kiểm tra xem cách diễn giải có đúng với ý người nói hay không. Khi người dùng nói “tôi cần báo cáo nhanh hơn”, nhóm không nên lập tức coi đó là yêu cầu thêm nút xuất Excel. Cần tìm hiểu ai sử dụng báo cáo, họ đang chờ điều gì, quyết định nào bị chậm và thế nào là “nhanh hơn”.
+Active listening includes asking open questions, clarifying terminology, restating what was understood, and confirming whether your interpretation matches the speaker's intent. When a user says “I need faster reports,” the team should not immediately assume it means adding an Excel export button. Find out who uses the report, what they are waiting on, which decision is delayed, and what “faster” means.
 
-Giao tiếp rõ ràng còn giúp nhóm trình bày giới hạn và rủi ro bằng ngôn ngữ dễ hiểu. Thay vì nói “API đang có vấn đề”, kỹ sư có thể giải thích rằng hệ thống đối tác phản hồi không ổn định, khiến một số lượt đặt lịch chưa được xác nhận ngay, và nêu các phương án xử lý cùng tác động của từng phương án.
+Clear communication also helps teams explain limits and risks in accessible terms. Instead of saying “the API has an issue,” an engineer can explain that a partner system responds intermittently, causing some bookings not to confirm immediately, and present handling options along with each option's trade-offs.
 
-### 2.2. Cộng tác đa chức năng
+### 2.2. Cross-Functional Collaboration
 
-Một sản phẩm thường cần hiểu biết nghiệp vụ, thiết kế trải nghiệm, phát triển phần mềm, kiểm thử, bảo mật, dữ liệu và vận hành. Nếu những năng lực này chỉ làm việc nối tiếp qua các phòng ban riêng biệt, thông tin dễ bị mất và công việc phải chờ qua nhiều hàng đợi.
+A product typically requires business domain understanding, experience design, software development, testing, security, data, and operations. If these capabilities only operate sequentially across siloed departments, information gets lost and work waits in multiple queues.
 
-Nhóm đa chức năng tập hợp đủ kỹ năng cần thiết để cùng đưa một hạng mục từ nhu cầu đến kết quả có thể sử dụng hoặc đánh giá. Điều đó không có nghĩa mỗi thành viên phải biết làm mọi việc. Nhóm cần phối hợp năng lực chuyên môn, chia sẻ kiến thức và cùng chịu trách nhiệm về kết quả chung.
+A cross-functional team brings together the skills needed to take an item from need to a usable or evaluable outcome. That does not mean every member must know how to do every job. The team coordinates specialized skills, shares knowledge, and shares accountability for the overall result.
 
-Ví dụ, khi xây dựng chức năng đặt lịch khám, người phụ trách nghiệp vụ giải thích quy tắc lịch hẹn; nhà thiết kế kiểm tra cách bệnh nhân chọn thời gian; lập trình viên đánh giá cách tích hợp lịch của bác sĩ; kiểm thử viên tìm các tình huống xung đột; người phụ trách vận hành xác định cách theo dõi lỗi. Trao đổi từ sớm giúp các ràng buộc được phát hiện trước khi chức năng hoàn thiện.
+For example, when building an appointment-booking feature, a domain specialist explains scheduling rules; a designer checks how patients select times; a developer assesses clinic calendar integration; a tester explores conflict edge cases; and an operations engineer defines error monitoring. Early conversation surfaces constraints before the feature is finalized.
 
-### 2.3. Đưa và nhận phản hồi mang tính xây dựng
+### 2.3. Giving and Receiving Constructive Feedback
 
-Agile yêu cầu nhóm kiểm tra kết quả thường xuyên. Việc này chỉ có ích khi thành viên có thể nói về vấn đề cụ thể mà không biến phản hồi thành công kích cá nhân.
+Agile requires frequent inspection of results. This only helps when team members can address concrete issues without turning feedback into personal attacks.
 
-Phản hồi tốt tập trung vào hành vi hoặc kết quả quan sát được, tác động của nó và đề xuất cải thiện. Ví dụ: “Trong hai lần tích hợp gần đây, thay đổi được đưa lên nhánh chính khi bộ kiểm thử chưa chạy xong. Điều đó khiến nhóm phải tìm nguyên nhân lỗi muộn. Chúng ta có thể thiết lập điều kiện bắt buộc kiểm thử thành công trước khi hợp nhất không?” Cách trao đổi này cụ thể hơn nhận xét “nhóm lập trình thiếu cẩn thận”.
+Good feedback focuses on observable behavior or results, its impact, and a suggested improvement. For example: “In the last two integrations, changes were merged to the main branch before the test suite finished running. That forced us to hunt down failures late. Can we enforce passing tests before merging?” This is far more concrete than saying “developers are careless.”
 
-Người nhận phản hồi cũng cần biết đặt câu hỏi, kiểm tra dữ kiện và thống nhất hành động tiếp theo. Mục đích là cải thiện kết quả và cách làm việc, không phải tìm người để quy trách nhiệm cho mọi sai sót.
+Feedback recipients also need to ask clarifying questions, check facts, and agree on next steps. The purpose is improving outcomes and ways of working, not hunting for someone to blame for every mistake.
 
-### 2.4. Giải quyết bất đồng và thương lượng
+### 2.4. Resolving Disagreements and Negotiating
 
-Các bên liên quan có thể ưu tiên những điều khác nhau: người dùng muốn nhiều chức năng, bộ phận vận hành cần độ ổn định, bộ phận bảo mật cần kiểm soát rủi ro và nhóm phát triển cần thời gian xử lý nợ kỹ thuật. Bất đồng là bình thường khi các góc nhìn khác nhau cùng tham gia vào một quyết định.
+Stakeholders may prioritize different concerns: users want more features, operations needs stability, security needs risk control, and developers need time to address technical debt. Disagreement is normal when different perspectives contribute to a decision.
 
-Nhóm cần phân biệt bất đồng về dữ kiện, mục tiêu và phương án. Có thể làm rõ tiêu chí quyết định, dùng dữ liệu hoặc thử nghiệm nhỏ, nêu tác động và tìm phương án đáp ứng mục tiêu quan trọng nhất. Khi chưa thể thống nhất, cần biết ai có quyền quyết định và cách ghi nhận rủi ro còn lại.
+Teams should distinguish disagreements over facts, goals, and approaches. Clarify decision criteria, use data or small experiments, state trade-offs, and look for options serving the highest-priority goal. When consensus cannot be reached, make clear who holds decision authority and how remaining risks are logged.
 
-Thương lượng trong Agile cũng có nghĩa là điều chỉnh phạm vi, thứ tự và thời điểm bàn giao để bảo vệ mục tiêu. Nếu thời hạn không đổi, nhóm và bên liên quan có thể cùng xác định phần giá trị quan trọng nhất có thể hoàn thành với chất lượng chấp nhận được.
+Negotiation in Agile also means adjusting scope, ordering, and delivery timing to protect goals. If a deadline is fixed, the team and stakeholders can jointly identify the highest-value slice achievable at acceptable quality.
 
-### 2.5. Tự quản lý, trách nhiệm và học hỏi
+### 2.5. Self-Management, Accountability, and Learning
 
-Nhóm Agile cần chủ động sắp xếp công việc, nhận diện trở ngại và tìm cách cải thiện. Tự quản lý không đồng nghĩa mỗi người tự làm theo ý mình. Nhóm cần mục tiêu chung, quy tắc phối hợp, thông tin minh bạch và trách nhiệm rõ ràng.
+Agile teams must proactively organize work, spot obstacles, and find ways to improve. Self-management does not mean everyone goes off doing whatever they want. Teams need shared goals, coordination norms, transparent information, and clear ownership.
 
-Khả năng học hỏi thể hiện qua việc sẵn sàng thừa nhận giả định sai, chia sẻ bài học, thử thay đổi nhỏ và xem xét kết quả. Một buổi retrospective chỉ có giá trị khi nhóm chọn được hành động cụ thể, có người theo dõi và quay lại đánh giá tác động ở lần tiếp theo.
+Learning capability shows in willingness to admit wrong assumptions, share lessons, try small changes, and inspect outcomes. A retrospective only has value when the team picks a concrete action, assigns follow-through, and returns to evaluate its impact next time.
 
-### 2.6. Lãnh đạo và điều phối phục vụ nhóm
+### 2.6. Leadership and Facilitation Serving the Team
 
-Lãnh đạo trong môi trường Agile không chỉ giao việc và kiểm soát tiến độ. Người lãnh đạo cần làm rõ mục tiêu, tạo điều kiện tiếp cận khách hàng, xử lý trở ngại vượt thẩm quyền của nhóm, hỗ trợ phát triển năng lực và bảo vệ thời gian cần thiết cho chất lượng.
+Leadership in an Agile setting is not just assigning tasks and policing schedules. Leaders must clarify goals, enable customer access, remove obstacles beyond the team's authority, support capability growth, and protect time needed for quality.
 
-Product Owner cần trao đổi với bên liên quan để làm rõ giá trị và thứ tự ưu tiên. Scrum Master hoặc người điều phối Agile giúp nhóm cải thiện cách cộng tác và nhận diện trở ngại của hệ thống. Các vai trò quản lý khác cần phối hợp để giảm xung đột ưu tiên và tạo điều kiện cho nhóm chịu trách nhiệm về kết quả.
+The Product Owner engages stakeholders to clarify value and priority order. A Scrum Master or Agile facilitator helps the team improve collaboration and spot systemic impediments. Other management roles coordinate to reduce conflicting priorities and create conditions for teams to own outcomes.
 
-## 3. Năng lực kỹ thuật giúp giao hàng nhanh mà vẫn giữ chất lượng
+## 3. Technical Capability Enables Fast Delivery Without Compromising Quality
 
-Phản hồi sớm chỉ có ích khi nhóm có thể biến phản hồi thành thay đổi đáng tin cậy. Nếu mỗi lần sửa phần mềm đều có nguy cơ làm hỏng chức năng cũ, nhóm sẽ ngại thay đổi, thời gian phát hành kéo dài và chi phí bảo trì tăng. Năng lực kỹ thuật giúp duy trì khả năng thích ứng của sản phẩm.
+Early feedback only helps if the team can turn feedback into reliable changes. If every code edit risks breaking existing functionality, the team becomes afraid of change, release cycles drag out, and maintenance costs soar. Technical capability preserves a product's adaptability.
 
-### 3.1. Hiểu miền nghiệp vụ và khám phá giải pháp
+### 3.1. Domain Understanding and Solution Discovery
 
-Nhóm cần hiểu quy trình, thuật ngữ, quy tắc và ngoại lệ của lĩnh vực đang xây dựng phần mềm. Kiến thức miền nghiệp vụ giúp nhóm nhận ra yêu cầu mâu thuẫn, đặt câu hỏi đúng và thiết kế giải pháp phù hợp.
+Teams must understand the workflows, terminology, rules, and exceptions of the domain they are building for. Domain knowledge helps spot conflicting requirements, ask the right questions, and design fitting solutions.
 
-Khả năng khám phá sản phẩm bổ sung cho kỹ năng kỹ thuật. Nhóm có thể phỏng vấn người dùng, quan sát cách họ làm việc, dựng nguyên mẫu, kiểm tra khả năng sử dụng và thử nghiệm giả định. Mục tiêu là giảm rủi ro xây dựng đúng một chức năng nhưng sai vấn đề.
+Product discovery complements technical skill. Teams can interview users, observe workflows, build prototypes, run usability checks, and test assumptions. The goal is lowering the risk of building a feature right while solving the wrong problem.
 
-Ví dụ, trước khi xây dựng hệ thống nhắc lịch phức tạp, nhóm có thể kiểm tra với nhân viên phòng khám xem người dùng thường bỏ lỡ lịch vì quên, vì khó đổi lịch hay vì thông tin xác nhận không rõ. Kết quả khám phá giúp chọn vấn đề cần giải quyết trước.
+For example, before building an elaborate reminder system, the team can check with clinic staff whether patients miss appointments because they forget, struggle to reschedule, or receive unclear confirmations. Discovery findings help pick which problem to tackle first.
 
-### 3.2. Phân tích, thiết kế và kiến trúc phù hợp
+### 3.2. Sound Analysis, Design, and Architecture
 
-Nhóm cần khả năng chia nhỏ vấn đề, xác định ranh giới thành phần, mô hình hóa dữ liệu và lựa chọn kiến trúc phù hợp với yêu cầu hiện tại cùng hướng phát triển có thể dự đoán. Thiết kế tốt giúp thay đổi một chức năng ít gây ảnh hưởng ngoài dự kiến.
+Teams need the skill to break down problems, define component boundaries, model data, and choose an architecture suited to current requirements and predictable growth paths. Good design ensures changing one feature causes minimal unexpected side effects.
 
-Không phải mọi hệ thống đều cần kiến trúc phức tạp hoặc công nghệ mới nhất. Nhóm nên chọn giải pháp đơn giản đáp ứng yêu cầu về khả năng mở rộng, bảo mật, hiệu năng, độ tin cậy và chi phí vận hành. Khi có thêm bằng chứng, kiến trúc có thể được điều chỉnh theo cách có kiểm soát.
+Not every system needs complex architecture or the newest technology. Teams should choose simple solutions meeting scalability, security, performance, reliability, and operational cost requirements. As more evidence arrives, architecture can evolve in a controlled way.
 
-### 3.3. Kiểm thử liên tục và tự động hóa
+### 3.3. Continuous Testing and Automation
 
-Kiểm thử là trách nhiệm xuyên suốt quá trình phát triển. Nhóm có thể kết hợp kiểm thử đơn vị, kiểm thử tích hợp, kiểm thử API, kiểm thử giao diện, kiểm thử chấp nhận và kiểm thử phi chức năng tùy rủi ro của sản phẩm.
+Testing is a continuous responsibility throughout development. Teams can combine unit, integration, API, UI, acceptance, and non-functional testing depending on product risk.
 
-Kiểm thử tự động giúp chạy lại các tình huống quan trọng mỗi khi mã thay đổi. Tuy nhiên, tự động hóa không thay thế hoàn toàn việc khám phá thủ công, đánh giá trải nghiệm hoặc kiểm tra những tình huống mới chưa có kịch bản. Bộ kiểm thử cần được duy trì để kết quả đáng tin cậy và phản hồi đủ nhanh.
+Automated tests re-verify critical scenarios whenever code changes. However, automation does not fully replace manual exploration, UX evaluation, or checking novel unscripted situations. Test suites must be maintained so results stay trustworthy and feedback remains fast.
 
-### 3.4. Tích hợp liên tục và triển khai thường xuyên
+### 3.4. Continuous Integration and Frequent Deployment
 
-Tích hợp liên tục (Continuous Integration - CI) là thực hành đưa thay đổi mã vào nhánh tích hợp thường xuyên và tự động kiểm tra chúng. CI giúp phát hiện xung đột và lỗi sớm khi phạm vi thay đổi còn nhỏ.
+Continuous Integration (CI) is the practice of merging code changes into a shared branch frequently and verifying them automatically. CI catches conflicts and bugs early while change scope is small.
 
-Triển khai liên tục hoặc phát hành thường xuyên (Continuous Delivery/Deployment) yêu cầu quy trình xây dựng, kiểm thử, đóng gói và triển khai có thể lặp lại. Continuous Delivery duy trì khả năng phát hành khi tổ chức quyết định; Continuous Deployment tự động đưa thay đổi đạt điều kiện vào môi trường sản xuất. Hai khái niệm có mức tự động hóa khác nhau và cần được phân biệt.
+Continuous Delivery or Deployment requires repeatable build, test, packaging, and deployment pipelines. Continuous Delivery keeps the software ready to release whenever the organization decides; Continuous Deployment automatically promotes qualifying changes to production. These two concepts differ in automation level and should be distinguished.
 
-Nhóm không nhất thiết phải tự động hóa mọi bước ngay từ đầu. Có thể bắt đầu bằng việc tự động hóa kiểm tra có giá trị cao, làm cho bản dựng có thể tái tạo và giảm các thao tác triển khai thủ công dễ sai sót.
+Teams do not need to automate every step from day one. They can start by automating high-value checks, making builds reproducible, and cutting error-prone manual deployment steps.
 
-### 3.5. Tái cấu trúc và quản lý nợ kỹ thuật
+### 3.5. Refactoring and Technical Debt Management
 
-Tái cấu trúc (refactoring) là cải thiện cấu trúc bên trong của mã mà không làm thay đổi hành vi bên ngoài mong muốn. Thực hành này giúp mã dễ hiểu, dễ kiểm thử và dễ mở rộng hơn.
+Refactoring means improving internal code structure without changing intended external behavior. This keeps code easier to understand, test, and extend.
 
-Nợ kỹ thuật phát sinh khi nhóm chọn giải pháp tạm thời hoặc tích lũy cấu trúc khó bảo trì. Không phải mọi khoản nợ đều cần xử lý ngay, nhưng nhóm cần hiểu chi phí và rủi ro của chúng. Khi nợ kỹ thuật làm chậm phát triển, tăng lỗi hoặc cản trở thay đổi, cần đưa việc xử lý vào kế hoạch sản phẩm.
+Technical debt arises when teams pick shortcuts or accumulate hard-to-maintain structures. Not every debt item needs immediate repayment, yet teams must understand its cost and risk. When technical debt slows delivery, increases defects, or blocks change, addressing it belongs on the product plan.
 
-### 3.6. Bảo mật, độ tin cậy và khả năng vận hành
+### 3.6. Security, Reliability, and Operability
 
-Chất lượng phần mềm không chỉ là chức năng chạy đúng trên máy của lập trình viên. Nhóm cần xem xét quyền truy cập, bảo vệ dữ liệu, quản lý bí mật, cập nhật thư viện, ghi log, giám sát, sao lưu, phục hồi và khả năng xử lý sự cố.
+Software quality is more than a feature running on a developer's laptop. Teams must consider access control, data protection, secrets management, dependency updates, logging, monitoring, backups, recovery, and incident handling.
 
-Các yêu cầu này nên được đưa vào thiết kế, tiêu chí chấp nhận và điều kiện hoàn thành. Nếu chỉ kiểm tra bảo mật hoặc khả năng vận hành ở cuối dự án, chi phí khắc phục có thể lớn và ảnh hưởng đến lịch phát hành.
+These requirements belong in design, acceptance criteria, and completion standards. Checking security or operability only at the end of a project can make remediation costly and derail release schedules.
 
-### 3.7. Kỹ thuật là năng lực của cả nhóm
+### 3.7. Engineering Is a Team Capability
 
-Chất lượng không thể phụ thuộc vào một vài chuyên gia luôn phải sửa lỗi cho những người khác. Nhóm cần chia sẻ kiến thức qua rà soát mã, lập trình cặp, tài liệu kỹ thuật vừa đủ, phiên chia sẻ và luân phiên xử lý những phần phù hợp. Chuyên gia vẫn có vai trò quan trọng, nhưng cần giúp nâng năng lực chung và giảm điểm phụ thuộc đơn lẻ.
+Quality cannot depend on a couple of specialists constantly fixing everyone else's bugs. Teams should share knowledge via code reviews, pair programming, just-enough technical docs, knowledge-sharing sessions, and rotating ownership across appropriate areas. Specialists remain vital, yet should help raise collective capability and reduce single points of failure.
 
-## 4. Môi trường tổ chức tạo điều kiện hoặc cản trở Agile
+## 4. Organizational Environment Enables or Hinders Agile
 
-Ngay cả nhóm có kỹ năng tốt cũng khó làm việc linh hoạt nếu mọi quyết định nhỏ đều phải xin nhiều cấp phê duyệt, ngân sách bị chia theo dự án ngắn hạn hoặc các bộ phận bị đánh giá bằng những mục tiêu xung đột. Môi trường tổ chức định hình cách nhóm sử dụng kỹ năng và năng lực kỹ thuật.
+Even a skilled team struggles to work adaptively if every minor decision needs multi-tier sign-off, budgets are locked to short-term projects, or departments are evaluated on conflicting targets. The organizational environment shapes how teams apply their people skills and technical capabilities.
 
-### 4.1. Mục tiêu sản phẩm rõ ràng và ưu tiên ổn định
+### 4.1. Clear Product Goals and Stable Priorities
 
-Nhóm cần biết sản phẩm phục vụ ai, vấn đề nào cần giải quyết và kết quả nào được xem là thành công. Mục tiêu rõ ràng giúp nhóm tự quyết định cách làm và đánh giá đề xuất mới theo cùng một hướng.
+Teams need to know whom the product serves, which problems to solve, and what outcomes count as success. Clear goals empower teams to decide how to work and evaluate new proposals in a unified direction.
 
-Ưu tiên có thể thay đổi khi có bằng chứng mới, nhưng thay đổi liên tục mà không giải thích lý do sẽ làm nhóm mất tập trung. Lãnh đạo và Product Owner cần truyền đạt lý do thay đổi, điều chỉnh phạm vi và giúp các bên liên quan hiểu tác động đến kế hoạch.
+Priorities can change with new evidence, yet constant shifting without explanation destroys focus. Leaders and Product Owners must communicate rationale for changes, adjust scope, and help stakeholders grasp impacts on plans.
 
-### 4.2. Quyền tự chủ đi cùng ranh giới trách nhiệm
+### 4.2. Autonomy Paired with Clear Boundaries
 
-Nhóm cần quyền quyết định phù hợp về cách tổ chức công việc, thiết kế giải pháp và phối hợp chuyên môn. Quyền tự chủ giúp rút ngắn thời gian chờ và tăng trách nhiệm đối với kết quả.
+Teams need appropriate authority over how to organize work, design solutions, and coordinate specialties. Autonomy cuts wait times and strengthens ownership of outcomes.
 
-Tự chủ cần có ranh giới rõ: mục tiêu sản phẩm, ngân sách, yêu cầu pháp lý, tiêu chuẩn bảo mật, nguyên tắc kiến trúc và các cam kết vận hành. Những ranh giới này giúp nhóm ra quyết định nhanh trong phạm vi được giao và biết khi nào cần xin ý kiến hoặc nâng cấp vấn đề.
+Autonomy requires clear boundaries: product goals, budgets, legal rules, security standards, architectural principles, and operational commitments. These boundaries let teams decide quickly within their scope and know when to consult or escalate.
 
-### 4.3. Nhóm ổn định và đa chức năng
+### 4.3. Stable, Cross-Functional Teams
 
-Nhóm ổn định có thời gian xây dựng hiểu biết chung, tin cậy và kiến thức về sản phẩm. Khi thành viên liên tục bị điều chuyển giữa nhiều dự án, nhóm phải tốn công tái lập bối cảnh và khó duy trì trách nhiệm xuyên suốt.
+Stable teams have time to build shared understanding, trust, and product knowledge. When members are constantly shuffled across projects, teams waste effort rebuilding context and struggle to maintain end-to-end ownership.
 
-Tổ chức nên thiết kế nhóm quanh sản phẩm hoặc luồng giá trị khi có thể, với những năng lực cần thiết để hoàn thành phần việc. Các chuyên gia dùng chung vẫn có thể hỗ trợ nhiều nhóm, nhưng cần cơ chế ưu tiên và thời gian phản hồi rõ để tránh tạo hàng đợi vô hình.
+Organizations should structure teams around products or value streams where possible, equipped with the skills needed to finish work. Shared specialists can still support multiple teams, provided clear prioritization and turnaround expectations prevent invisible queues.
 
-### 4.4. Tiếp cận khách hàng và người ra quyết định
+### 4.4. Access to Customers and Decision-Makers
 
-Nhóm cần được trao đổi trực tiếp hoặc có kênh phản hồi đáng tin cậy từ người dùng, khách hàng và chuyên gia nghiệp vụ. Nếu mọi thông tin đều đi qua nhiều tầng trung gian, nhóm khó xác minh giả định và phản hồi có thể đến muộn.
+Teams need direct conversations or reliable feedback channels with users, customers, and domain experts. When all information passes through multiple middle layers, validating assumptions becomes hard and feedback arrives late.
 
-Tổ chức cần xác định ai có quyền làm rõ yêu cầu, ai quyết định ưu tiên và ai chấp nhận kết quả. Quyền quyết định rõ ràng giúp giảm vòng lặp chờ đợi và tránh tình trạng nhiều người đưa ra chỉ đạo trái ngược.
+Organizations must clarify who has authority to refine requirements, set priorities, and accept outcomes. Clear decision rights shrink waiting loops and prevent conflicting directives from multiple people.
 
-### 4.5. An toàn tâm lý và văn hóa minh bạch
+### 4.5. Psychological Safety and a Culture of Transparency
 
-An toàn tâm lý là điều kiện để thành viên có thể nêu vấn đề, đặt câu hỏi, thừa nhận sai sót và đề xuất ý tưởng mà không lo bị làm nhục hoặc trừng phạt tùy tiện. Điều đó không có nghĩa bỏ qua trách nhiệm hay hạ thấp tiêu chuẩn. Nhóm vẫn cần cam kết, tiêu chí chất lượng và hành động khắc phục rõ ràng.
+Psychological safety allows members to raise issues, ask questions, admit mistakes, and propose ideas without fear of humiliation or arbitrary punishment. That does not mean ignoring accountability or lowering standards. Teams still need commitments, quality bars, and clear corrective actions.
 
-Khi có sự cố, tổ chức nên tìm hiểu điều kiện hệ thống đã góp phần tạo ra sự cố, chẳng hạn quy trình kiểm tra thiếu bước, cảnh báo không đầy đủ hoặc quyền truy cập không rõ. Cách tiếp cận học hỏi giúp giảm nguy cơ lặp lại vấn đề và khuyến khích báo cáo sớm.
+When an incident happens, the organization should examine systemic conditions that contributed, such as missing check steps, inadequate alerts, or unclear access controls. A learning approach lowers repeat risks and encourages early reporting.
 
-### 4.6. Giảm rào cản giữa các phòng ban
+### 4.6. Reducing Silos Between Departments
 
-Các chỉ tiêu riêng lẻ có thể khiến từng bộ phận tối ưu phần việc của mình nhưng làm chậm kết quả chung. Ví dụ, nhóm phát triển được đánh giá theo số chức năng hoàn thành, kiểm thử theo số lỗi tìm thấy, vận hành theo số lần triển khai ít nhất. Những mục tiêu đó có thể tạo ra xung đột và hành vi chuyển trách nhiệm.
+Isolated departmental metrics can push each group to optimize its own slice while slowing overall outcomes. For example, developers measured by features finished, QA by bugs logged, and operations by fewest deployments create conflict and blame-shifting.
 
-Tổ chức nên khuyến khích các bộ phận cùng chịu trách nhiệm về kết quả sản phẩm, chất lượng và trải nghiệm người dùng. Quy trình bảo mật, pháp lý, mua sắm và vận hành cần được thiết kế để tham gia sớm, có tiêu chí rõ và thời gian phản hồi dự đoán được.
+Organizations should encourage departments to share accountability for product outcomes, quality, and user experience. Security, legal, procurement, and operations workflows should be designed for early involvement with clear criteria and predictable turnaround times.
 
-### 4.7. Đầu tư vào học tập và cải tiến
+### 4.7. Investing in Learning and Improvement
 
-Agile đòi hỏi nhóm học liên tục về sản phẩm, công nghệ và cách phối hợp. Tổ chức cần dành thời gian cho đào tạo, chia sẻ kiến thức, cải thiện công cụ, xử lý nợ kỹ thuật và xem xét quy trình.
+Agile requires continuous learning about the product, technology, and collaboration. Organizations must allocate time for training, knowledge sharing, tooling improvements, addressing technical debt, and process reviews.
 
-Nếu mọi năng lực đều bị tiêu thụ bởi các cam kết giao hàng ngắn hạn, nhóm sẽ không có thời gian sửa nguyên nhân gốc. Năng lực dài hạn suy giảm, khiến mỗi thay đổi về sau ngày càng tốn kém.
+If every ounce of capacity goes to short-term delivery commitments, teams have no time to fix root causes. Long-term capability erodes, making every future change increasingly expensive.
 
-## 5. Ba yếu tố bổ trợ nhau như thế nào?
+## 5. How the Three Factors Reinforce Each Other
 
-Ba nhóm yếu tố có thể được xem xét qua các tình huống thường gặp:
+These three groups of factors can be examined through common situations:
 
-| Tình huống | Thiếu hụt chính | Hệ quả | Hướng cải thiện |
+| Situation | Primary Gap | Consequence | Improvement Direction |
 |---|---|---|---|
-| Nhóm làm đúng yêu cầu đã ghi nhưng người dùng không thấy hữu ích | Kỹ năng khám phá, lắng nghe và kiểm chứng nhu cầu | Xây dựng giải pháp cho giả định chưa được xác nhận | Trao đổi trực tiếp với người dùng, thử nguyên mẫu và đưa phản hồi vào ưu tiên |
-| Nhóm hiểu đúng nhu cầu nhưng mỗi thay đổi gây lỗi hồi quy | Năng lực kiểm thử, thiết kế và tái cấu trúc | Nhóm ngại thay đổi, phát hành chậm | Xây dựng kiểm thử tự động, tích hợp liên tục và cải thiện cấu trúc mã |
-| Nhóm có kỹ năng và công cụ tốt nhưng phải chờ nhiều cấp phê duyệt | Môi trường tổ chức và quyền quyết định | Thời gian chờ dài, cơ hội phản hồi bị bỏ lỡ | Làm rõ quyền hạn, ranh giới kiểm soát và luồng phê duyệt |
-| Các phòng ban đều hoàn thành chỉ tiêu riêng nhưng sản phẩm thường trễ | Cộng tác và mục tiêu liên chức năng | Nhiều điểm bàn giao, tối ưu cục bộ | Nhóm ổn định quanh sản phẩm và đo kết quả chung |
-| Nhóm phát hành nhanh nhưng sự cố sản xuất tăng | Kết hợp năng lực kỹ thuật và môi trường ưu tiên | Tốc độ ngắn hạn làm giảm độ tin cậy | Đưa vận hành, bảo mật và độ tin cậy vào tiêu chí hoàn thành |
+| Team builds the written spec accurately, yet users find it unhelpful | Discovery, listening, and need-validation skills | Building solutions for unvalidated assumptions | Speak directly with users, test prototypes, feed learning into priorities |
+| Team understands needs well, yet every change causes regression bugs | Testing, design, and refactoring capability | Fear of change, slow releases | Invest in automated testing, continuous integration, and code structure |
+| Team has strong skills and tools, yet waits on multi-tier approvals | Organizational environment and decision rights | Long wait times, missed feedback windows | Clarify authority, control boundaries, and approval paths |
+| Departments hit individual targets, yet the product routinely ships late | Cross-functional collaboration and shared goals | Many handoffs, local optimization | Form stable product-aligned teams and measure shared outcomes |
+| Team releases fast, yet production incidents rise | Technical capability combined with priority environment | Short-term speed erodes reliability | Include operability, security, and reliability in completion criteria |
 
-Không nên quy mọi vấn đề cho thái độ của cá nhân. Một nhóm liên tục bỏ lỡ phản hồi có thể thiếu quyền tiếp cận khách hàng; nhóm thường xuyên phát hành lỗi có thể thiếu môi trường kiểm thử đáng tin cậy; nhóm không cải tiến có thể bị lấp đầy bởi công việc khẩn cấp và không có thời gian xử lý nguyên nhân gốc. Cần xem xét cả kỹ năng, công cụ, cơ cấu và chính sách liên quan.
+Avoid blaming every issue on individual attitude. A team constantly missing feedback may lack customer access; a team shipping bugs frequently may lack reliable test environments; a team not improving may be buried under urgent work with no time to fix root causes. Examine skills, tools, structure, and policies together.
 
-## 6. Ví dụ thực tế: cải thiện quy trình đặt lịch khám
+## 6. Practical Example: Improving a Medical Appointment Booking Flow
 
-Giả sử một tổ chức muốn xây dựng chức năng đặt lịch khám trực tuyến. Ban đầu, yêu cầu được mô tả đơn giản là “cho phép bệnh nhân chọn bác sĩ và đặt lịch”. Nhóm Agile có thể phối hợp ba yếu tố như sau.
+Suppose an organization wants to build an online medical appointment booking feature. Initially, the requirement is simply stated as “let patients pick a doctor and book a slot.” An Agile team can align the three factors as follows.
 
-### Kỹ năng con người
+### People Skills
 
-- Người phụ trách sản phẩm trao đổi với bệnh nhân và nhân viên tiếp nhận để hiểu cách họ tìm giờ khám, đổi lịch và xử lý trường hợp bác sĩ bận đột xuất.
-- Nhà thiết kế, lập trình viên và kiểm thử viên cùng phân tích các tình huống, làm rõ thuật ngữ và tiêu chí chấp nhận.
-- Nhóm thảo luận bất đồng về thứ tự ưu tiên bằng dữ liệu và mục tiêu: giảm thời gian đặt lịch và giảm số cuộc gọi xác nhận.
-- Sau khi thử nghiệm, nhóm tiếp nhận phản hồi mà không đổ lỗi cho người viết yêu cầu hoặc người triển khai.
+- The product owner talks with patients and reception staff to understand how they search times, reschedule, and handle sudden doctor unavailability.
+- Designers, developers, and testers analyze scenarios together, clarifying terminology and acceptance criteria.
+- The team settles priority disagreements using data and goals: cutting booking time and reducing confirmation phone calls.
+- After testing, the team absorbs feedback without blaming either the spec writer or implementer.
 
-### Năng lực kỹ thuật
+### Technical Capability
 
-- Nhóm thiết kế mô hình lịch hẹn có thể ngăn hai người đặt cùng một khung giờ.
-- Các kiểm thử tự động xác nhận quy tắc giữ chỗ, hết hạn và xác nhận lịch.
-- Tích hợp với hệ thống lịch của phòng khám được kiểm tra từ sớm bằng môi trường thử nghiệm.
-- Log và giám sát giúp phát hiện lỗi đồng bộ; quy trình khôi phục giúp nhân viên xử lý khi dịch vụ đối tác gián đoạn.
-- Nhóm phát hành từng phần nhỏ, chẳng hạn xem giờ trống trước, sau đó đặt lịch và cuối cùng thêm đổi lịch.
+- The team designs an appointment data model that prevents two people from booking the same slot.
+- Automated tests verify reservation holds, expiration, and confirmation rules.
+- Integration with the clinic's scheduling system is tested early in a staging environment.
+- Logging and monitoring detect sync failures; a fallback workflow lets staff handle partner service outages.
+- The team releases in small slices—viewing available slots first, then booking, and finally rescheduling.
 
-### Môi trường tổ chức
+### Organizational Environment
 
-- Nhóm có quyền trao đổi với nhân viên tiếp nhận và một nhóm bệnh nhân đại diện.
-- Product Owner có quyền sắp xếp ưu tiên và làm rõ quyết định nghiệp vụ.
-- Đại diện vận hành, bảo mật và tích hợp tham gia từ đầu để xác định ràng buộc.
-- Lãnh đạo thống nhất mục tiêu giảm thời gian đặt lịch, dành nguồn lực cho kiểm thử và xử lý các phụ thuộc liên phòng ban.
-- Nhóm có thời gian xem xét dữ liệu sử dụng và cải tiến sau mỗi đợt phát hành.
+- The team has permission to speak directly with receptionists and a representative group of patients.
+- The Product Owner holds authority to order priorities and clarify business decisions.
+- Operations, security, and integration representatives join early to set constraints.
+- Leadership aligns on the goal of cutting booking time, funds testing resources, and clears cross-department dependencies.
+- The team has dedicated time to inspect usage data and improve after each release.
 
-Nếu thiếu một yếu tố, kết quả sẽ bị giới hạn. Có kỹ năng giao tiếp nhưng thiếu kiểm thử, nhóm có thể hiểu đúng nhu cầu nhưng không dám thay đổi phần mềm. Có kỹ thuật tốt nhưng không tiếp cận người dùng, nhóm có thể tạo ra luồng đặt lịch ổn định nhưng khó sử dụng. Có cả hai nhưng mọi quyết định đều phải chờ nhiều tuần, nhóm vẫn không thể phản hồi kịp thời.
+If one factor is missing, results are constrained. Strong communication without tests lets the team grasp needs yet fear modifying software. Strong engineering without user access yields a stable booking flow that is hard to use. Having both while waiting weeks for every decision still prevents timely responsiveness.
 
-## 7. Đánh giá năng lực và chọn điểm cải tiến
+## 7. Assessing Capability and Choosing Improvement Points
 
-Đánh giá Agile nên tập trung vào khả năng tạo giá trị và học hỏi của hệ thống, không phải chấm điểm tính cách cá nhân hoặc đếm số nghi thức đã tổ chức.
+Agile assessment should focus on the system's capacity to create value and learn, not grading personalities or counting ceremonies held.
 
-### 7.1. Câu hỏi tự đánh giá
+### 7.1. Self-Assessment Questions
 
-**Kỹ năng con người**
+**People skills**
 
-- Nhóm có thể giải thích nhu cầu người dùng bằng ví dụ cụ thể không?
-- Thành viên có chia sẻ thông tin, nêu trở ngại và phản hồi một cách tôn trọng không?
-- Khi bất đồng, nhóm có làm rõ dữ kiện, mục tiêu và người ra quyết định không?
-- Các bên liên quan có tham gia đủ sớm để kiểm tra kết quả không?
+- Can the team explain user needs using concrete examples?
+- Do members share information, raise blockers, and give respectful feedback?
+- When disagreeing, does the team clarify facts, goals, and who makes the call?
+- Are stakeholders involved early enough to inspect results?
 
-**Năng lực kỹ thuật**
+**Technical capability**
 
-- Nhóm có thể hoàn thành, tích hợp và kiểm thử một phần chức năng trong thời gian ngắn không?
-- Thay đổi có được kiểm tra tự động ở mức phù hợp không?
-- Nhóm có thể triển khai và quan sát phần mềm một cách đáng tin cậy không?
-- Nợ kỹ thuật, bảo mật và khả năng vận hành có được nhìn thấy và xử lý không?
+- Can the team finish, integrate, and test a slice of functionality quickly?
+- Are changes automatically verified at appropriate levels?
+- Can the team deploy and observe software reliably?
+- Are technical debt, security, and operability visible and addressed?
 
-**Môi trường tổ chức**
+**Organizational environment**
 
-- Mục tiêu sản phẩm và quyền quyết định có rõ ràng không?
-- Nhóm có tiếp cận người dùng, dữ liệu và chuyên gia cần thiết không?
-- Các phòng ban có cùng chịu trách nhiệm về kết quả hay chỉ tối ưu chỉ tiêu riêng?
-- Có thời gian và nguồn lực cho học tập, cải tiến và chất lượng dài hạn không?
+- Are product goals and decision rights clear?
+- Does the team have access to needed users, data, and specialists?
+- Do departments share outcome accountability or only optimize local metrics?
+- Is there time and resourcing for learning, improvement, and long-term quality?
 
-### 7.2. Dùng bằng chứng thay cho cảm nhận đơn lẻ
+### 7.2. Using Evidence Over Isolated Gut Feel
 
-Nhóm có thể kết hợp phản hồi định tính với các dữ liệu như:
+Teams can combine qualitative feedback with metrics such as:
 
-- Thời gian từ khi yêu cầu được ghi nhận đến khi bàn giao (lead time) và thời gian xử lý sau khi bắt đầu (cycle time).
-- Số hạng mục hoàn thành trong một khoảng thời gian (throughput), lượng công việc đang làm (WIP) và số hạng mục bị chặn.
-- Tần suất phát hành, thời gian khôi phục sau sự cố và tỷ lệ thay đổi gây lỗi khi phù hợp với bối cảnh vận hành.
-- Lỗi sau phát hành, yêu cầu hỗ trợ, tỷ lệ hoàn thành tác vụ hoặc phản hồi người dùng.
-- Mức độ rõ ràng của mục tiêu, chất lượng phối hợp và các trở ngại được thành viên nêu trong retrospective.
+- Time from request logging to delivery (lead time) and active processing time once started (cycle time).
+- Items completed in a period (throughput), work in progress (WIP), and blocked items.
+- Release frequency, incident recovery time, and change failure rate when appropriate to operational context.
+- Post-release defects, support requests, task completion rates, or user feedback.
+- Clarity of goals, collaboration quality, and impediments raised by members in retrospectives.
 
-Không có chỉ số nào tự nó chứng minh một nhóm “Agile hơn” nhóm khác. Chẳng hạn, tăng tần suất phát hành mà số sự cố và thời gian khôi phục cũng tăng có thể không phải cải thiện. Các chỉ số cần được đọc cùng nhau, theo xu hướng và bối cảnh. Không dùng velocity, số dòng mã hay số thẻ hoàn thành để xếp hạng cá nhân.
+No single metric proves one team is “more Agile” than another. For instance, raising release frequency while incidents and recovery time also climb may not be an improvement. Metrics must be read together, over trends, and in context. Never use velocity, lines of code, or closed card counts to rank individuals.
 
-### 7.3. Cải tiến từng bước
+### 7.3. Step-by-Step Improvement
 
-Khi xác định được vấn đề, nhóm nên chọn một thay đổi nhỏ có thể kiểm chứng. Nếu công việc thường bị chờ kiểm thử, có thể cùng kiểm thử viên làm rõ tiêu chí sớm và tự động hóa một nhóm tình huống lặp lại. Nếu quyết định bị chậm, có thể làm rõ người có quyền quyết định và thống nhất thời gian phản hồi. Nếu thành viên ngại nêu rủi ro, người lãnh đạo có thể thay đổi cách tiếp nhận vấn đề và theo dõi xem việc báo cáo sớm có được khuyến khích hay không.
+Once an issue is identified, pick one small, verifiable change. If work routinely stalls waiting for QA, collaborate with testers earlier on criteria and automate one set of repetitive scenarios. If decisions lag, clarify decision rights and agree on response times. If members hesitate to flag risks, leaders can change how issues are received and observe whether early reporting becomes encouraged.
 
-Một chu trình cải tiến hữu ích gồm:
+A useful improvement cycle includes:
 
-1. Mô tả vấn đề bằng tình huống và dữ liệu quan sát được.
-2. Tìm nguyên nhân có thể kiểm chứng, bao gồm yếu tố con người, kỹ thuật và tổ chức.
-3. Chọn một hành động có phạm vi nhỏ, xác định người chịu trách nhiệm và kết quả mong đợi.
-4. Thử trong một khoảng thời gian phù hợp, quan sát tác động và thu thập phản hồi.
-5. Giữ lại, điều chỉnh hoặc dừng thay đổi dựa trên kết quả; chia sẻ bài học với những người liên quan.
+1. Describe the problem using observable scenarios and data.
+2. Identify verifiable causes across people, technical, and organizational dimensions.
+3. Pick a narrow-scope action, assign an owner, and state expected results.
+4. Trial it for an appropriate window, observe impact, and gather feedback.
+5. Keep, adjust, or stop the change based on results; share lessons with relevant people.
 
-## 8. Những cách áp dụng dễ gây hiểu sai
+## 8. Misapplications That Cause Confusion
 
-**Cho rằng Agile chỉ cần thái độ tích cực.** Tinh thần hợp tác rất cần thiết, nhưng không thể thay thế kiến thức nghiệp vụ, kỹ năng kỹ thuật, kiểm thử và năng lực vận hành.
+**Assuming Agile only needs a positive attitude.** A collaborative spirit is essential, yet cannot replace domain knowledge, engineering skill, testing, and operational capability.
 
-**Cho rằng nhóm tự quản lý thì tổ chức không cần hỗ trợ.** Nhóm vẫn phụ thuộc vào mục tiêu, nguồn lực, chính sách, hạ tầng và các quyết định vượt thẩm quyền. Tổ chức cần xử lý những trở ngại ở cấp hệ thống.
+**Assuming self-managing teams need no organizational support.** Teams still depend on goals, funding, policies, infrastructure, and decisions beyond their authority. The organization must resolve systemic impediments.
 
-**Cho rằng nhóm đa chức năng phải có mọi chuyên gia trong mọi thời điểm.** Điều cần thiết là nhóm có khả năng tiếp cận năng lực phù hợp và phối hợp đủ nhanh. Một số chuyên gia có thể phục vụ nhiều nhóm, miễn là cơ chế hỗ trợ và ưu tiên minh bạch.
+**Assuming cross-functional teams require every specialist full-time at all moments.** What matters is access to the right capabilities and fast enough coordination. Some specialists can serve multiple teams as long as support and priority rules remain transparent.
 
-**Cho rằng tự động hóa có thể giải quyết mọi vấn đề chất lượng.** Kiểm thử tự động giúp kiểm tra các hành vi đã biết; nhóm vẫn cần khám phá, đánh giá trải nghiệm, xem xét bảo mật và quan sát phần mềm trong vận hành.
+**Assuming automation solves every quality issue.** Automated tests check known behaviors; teams still need exploratory testing, UX reviews, security reviews, and production observability.
 
-**Cho rằng an toàn tâm lý nghĩa là không có tranh luận.** Nhóm cần tranh luận thẳng thắn về ý tưởng và dữ kiện, đồng thời tôn trọng con người. An toàn tâm lý hỗ trợ việc nói thật và nhận trách nhiệm.
+**Assuming psychological safety means avoiding debate.** Teams need candid debate over ideas and facts while respecting people. Psychological safety supports truth-telling and accountability.
 
-**Cho rằng cải tiến là việc riêng của retrospective.** Cải tiến diễn ra trong mọi hoạt động: khi rà soát mã, xử lý sự cố, trao đổi với người dùng, xem xét dữ liệu và điều chỉnh quy trình.
+**Assuming improvement belongs solely in retrospectives.** Improvement happens across all work: code reviews, incident handling, user conversations, data reviews, and process adjustments.
 
-## 9. Kết luận
+## 9. Conclusion
 
-Kỹ năng con người giúp nhóm hiểu nhu cầu, cộng tác và học từ phản hồi. Năng lực kỹ thuật giúp chuyển hiểu biết thành phần mềm có chất lượng, dễ kiểm thử, triển khai và thay đổi. Môi trường tổ chức cung cấp mục tiêu, quyền tự chủ, nguồn lực và cơ chế phối hợp để hai nhóm năng lực đó phát huy tác dụng.
+People skills help teams understand needs, collaborate, and learn from feedback. Technical capability turns insight into quality software that is easy to test, deploy, and modify. The organizational environment provides goals, autonomy, resources, and coordination mechanisms so those two capabilities can take effect.
 
-Ba yếu tố cần được phát triển đồng thời. Khi nhóm gặp khó khăn, hãy xem xét cả cách giao tiếp, thực hành kỹ thuật và điều kiện tổ chức thay vì chỉ yêu cầu cá nhân cố gắng hơn hoặc bổ sung thêm nghi thức Agile. Một môi trường có mục tiêu rõ, nhóm có năng lực phù hợp và vòng phản hồi đáng tin cậy sẽ giúp tổ chức giao giá trị sớm, thích ứng với thay đổi và cải tiến liên tục.
+All three factors must develop together. When a team struggles, inspect communication, engineering practices, and organizational conditions rather than merely telling individuals to try harder or adding more Agile ceremonies. An environment with clear goals, a capable team, and reliable feedback loops enables an organization to deliver value early, adapt to change, and improve continuously.

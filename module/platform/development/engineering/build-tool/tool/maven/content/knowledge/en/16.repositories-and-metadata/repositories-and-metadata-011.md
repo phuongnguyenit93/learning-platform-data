@@ -1,69 +1,69 @@
-# Chuẩn bị dependency:go-offline và kiểm chứng build ngoại tuyến với Maven
+# Preparing `dependency:go-offline` and Verifying Offline Builds with Maven
 
-## 1. Tại sao Maven cần chuẩn bị trước khi mất mạng?
+## 1. Why does Maven need preparation before going offline?
 
-Maven không chỉ dùng mã nguồn trong thư mục dự án. Trong lúc build, Maven có thể cần tải:
+Maven uses more than just the source code in the project directory. During a build, Maven may need to download:
 
-- **Dependencies của dự án**: JAR/POM dùng cho mã chính và mã kiểm thử, kể cả các dependencies bắc cầu.
-- **Maven plugins**: Clean, Resources, Compiler, Surefire, JAR, Dependency, Exec... và những dependencies của plugin.
-- **Parent POM, BOM và metadata**: thông tin để Maven xây dựng effective model và chọn phiên bản.
-- **Thành phần chỉ phát sinh ở một bước cụ thể**: ví dụ provider/engine kiểm thử, công cụ tạo source, plugin đóng gói hoặc dependency được một plugin nạp theo điều kiện.
+- **Project dependencies**: JARs/POMs for main and test code, including transitive dependencies.
+- **Maven plugins**: Clean, Resources, Compiler, Surefire, JAR, Dependency, Exec, etc., and plugin dependencies.
+- **Parent POMs, BOMs, and metadata**: information Maven needs to construct the effective model and select versions.
+- **Components triggered only at specific steps**: such as test engine/providers, code generators, packaging plugins, or dependencies loaded conditionally by a plugin.
 
-Những artifact đã tải thường được lưu trong **local Maven repository**, mặc định ở `~/.m2/repository`, nhưng có thể được đổi bằng `settings.xml` hoặc `-Dmaven.repo.local`. Khi máy mất mạng, Maven chỉ xây dựng được dự án nếu các thành phần cần thiết đã sẵn có tại local repository hoặc có thể tạo ra từ reactor hiện tại.
+Downloaded artifacts are normally stored in the **local Maven repository**, defaulting to `~/.m2/repository`, though it can be changed via `settings.xml` or `-Dmaven.repo.local`. When a machine loses network access, Maven can build the project only if all needed components already exist in the local repository or can be produced within the current reactor.
 
-Maven cung cấp hai công cụ có vai trò **khác nhau**:
+Maven provides two tools with **distinct roles**:
 
-- **`dependency:go-offline`**: goal của Maven Dependency Plugin, chủ động phân giải và chuẩn bị dependencies, plugins, report plugins cùng các dependencies liên quan trước khi mất mạng.
-- **`mvn -o ...`** (hoặc `--offline`): chuyển Maven sang chế độ offline, không lấy thêm artifact từ remote repositories bằng cơ chế giải quyết phụ thuộc thông thường.
+- **`dependency:go-offline`**: a Maven Dependency Plugin goal that proactively resolves and prepares dependencies, plugins, report plugins, and related dependencies before going offline.
+- **`mvn -o ...`** (or `--offline`): switches Maven to offline mode so it does not fetch additional artifacts from remote repositories via normal dependency resolution.
 
-**Mấu chốt:** chạy `dependency:go-offline` thành công **không tự chứng minh** toàn bộ build có thể chạy khi không có mạng. Cần thử chính lifecycle/goal của dự án với **`-o`**, cùng cấu hình và local repository mà bạn định sử dụng.
+**Key takeaway:** running `dependency:go-offline` successfully **does not prove by itself** that the entire build can run without network access. You must test the project's actual lifecycle/goals with **`-o`**, using the exact configuration and local repository you plan to use.
 
 ```text
 POM + active profiles + settings + JDK + Maven
                        |
-                 CÓ KẾT NỐI MẠNG
+                 NETWORK ONLINE
                        |
-        dependency:go-offline (chuẩn bị cache)
+        dependency:go-offline (prepare cache)
                        |
-     chạy đầy đủ lifecycle/goal thật để warm cache
+     run full real lifecycle/goals to warm cache
                        |
-                    NGẮT MẠNG
+                  DISCONNECT NET
                        |
               mvn -o clean verify
                        |
                  BUILD SUCCESS?
                   /          \
-               Có             Không
+               Yes             No
                |               |
-        Cache đủ cho      Đọc lỗi artifact,
-        lệnh đã thử       plugin, profile,
-                           repo, JDK và sửa
+       Cache sufficient   Inspect missing artifact,
+       for tested cmds     plugin, profile, repo,
+                            JDK error and fix
 ```
 
-Bài này hướng dẫn cơ chế, ví dụ Maven Java 17 với JUnit 5 chạy được, cách dùng kho cache cô lập, kiểm thử ngoại tuyến, các hạn chế của `go-offline` và phương pháp chẩn đoán build lỗi sau khi ngắt mạng.
+This lesson explains the mechanics, provides a runnable Maven Java 17 example with JUnit 5, shows how to use an isolated cache repository, verify offline builds, understand the limitations of `go-offline`, and diagnose builds failing after disconnecting.
 
-## 2. Phân biệt go-offline, offline flag và tải dependency thông thường
+## 2. Distinguishing `go-offline`, the offline flag, and normal dependency downloads
 
-| Lệnh/cơ chế | Nó làm gì? | Có chứng minh build offline thành công? |
+| Command/mechanism | What does it do? | Does it prove offline builds succeed? |
 | --- | --- | --- |
-| `mvn dependency:go-offline` | Phân giải dependencies của dự án, plugins, reports và các dependencies liên quan | **Chưa**; chỉ chuẩn bị cache theo mô hình mà goal nhận diện |
-| `mvn -o clean verify` | Yêu cầu Maven build tới `verify` nhưng không tải artifact từ remote repositories | **Có**, đối với chính lệnh, cấu hình và môi trường vừa thử nếu thành công |
-| `mvn clean verify` khi online | Xây dựng và chạy test đầy đủ, tải các thành phần phát sinh thật trong quá trình chạy | Giúp warm cache, nhưng bản thân lần chạy online chưa chứng minh offline |
-| `mvn -U clean verify` khi online | Ép Maven kiểm tra cập nhật SNAPSHOT và metadata liên quan theo chính sách | Không; `-U` không phải cờ offline |
-| `mvn dependency:tree` | Hiển thị graph dependencies của dự án | Không; thường không đủ để kiểm tra plugin/provider cần khi build |
-| `mvn -o package` | Build tới phase package bằng local cache | Chỉ chứng minh tới `package`, không nhất thiết chứng minh `verify`, `install` hay goal khác |
+| `mvn dependency:go-offline` | Resolves project dependencies, plugins, reports, and related dependencies | **Not yet**; prepares the cache per the model visible to the goal |
+| `mvn -o clean verify` | Runs Maven up to `verify` without downloading artifacts from remote repositories | **Yes**, for the exact command, config, and environment just tested if it succeeds |
+| `mvn clean verify` online | Builds and runs full tests, downloading components resolved dynamically during execution | Helps warm the cache, yet an online run alone does not prove offline readiness |
+| `mvn -U clean verify` online | Forces Maven to check SNAPSHOT and metadata updates per policy | No; `-U` is not an offline flag |
+| `mvn dependency:tree` | Displays the project's dependency graph | No; usually insufficient to verify plugins/providers needed at build time |
+| `mvn -o package` | Builds through `package` using the local cache | Proves only up to `package`, not necessarily `verify`, `install`, or other goals |
 
-**Không nhầm goal với phase:** `go-offline` là **goal** của Maven Dependency Plugin, không phải một phase trong default lifecycle. Chạy `mvn dependency:go-offline` không đồng nghĩa đã compile, test, package hay verify dự án.
+**Do not confuse a goal with a phase:** `go-offline` is a **goal** of Maven Dependency Plugin, not a phase in the default lifecycle. Running `mvn dependency:go-offline` does not compile, test, package, or verify the project.
 
-**Không nhầm `-o` với `go-offline`:** `mvn -o dependency:go-offline` trên cache rỗng thường thất bại. Muốn tải các artifact còn thiếu, lần chuẩn bị phải chạy trong môi trường có truy cập được repository phù hợp.
+**Do not confuse `-o` with `go-offline`:** `mvn -o dependency:go-offline` on an empty cache usually fails. To download missing artifacts, the preparation run must execute in an environment able to reach appropriate repositories.
 
-## 3. Maven cần cache những gì để build offline?
+## 3. What does Maven need cached to build offline?
 
-Một build Maven có nhiều lớp phân giải:
+A Maven build involves multiple resolution layers:
 
 ### 3.1. Project dependencies
 
-Ví dụ trong POM:
+Example in POM:
 
 ```xml
 <dependencies>
@@ -81,63 +81,63 @@ Ví dụ trong POM:
 </dependencies>
 ```
 
-Đây chỉ là **đoạn POM**, không phải POM hoàn chỉnh.
+This is only a **POM fragment**, not a complete POM.
 
-Maven không chỉ cần hai JAR trực tiếp: các POM và thư viện bắc cầu của JUnit cũng có thể cần cho test. Nếu chỉ chép một JAR từ internet về mà không có POM/transitive dependencies cần thiết, lần chạy offline có thể thất bại.
+Maven needs more than just those two direct JARs: JUnit's POMs and transitive libraries can also be required for testing. Simply copying a JAR from the Internet without the necessary POMs/transitive dependencies can cause offline runs to fail.
 
-### 3.2. Plugin và plugin dependencies
+### 3.2. Plugins and plugin dependencies
 
-Ngay cả khi không khai báo dependency nào, `mvn clean package` vẫn cần các Maven plugins gắn vào lifecycle: Clean, Resources, Compiler, Surefire, JAR... tùy packaging và cấu hình.
+Even with zero declared dependencies, `mvn clean package` still needs the Maven plugins bound to the lifecycle: Clean, Resources, Compiler, Surefire, JAR, etc., depending on packaging and config.
 
-Các plugin có **classpath riêng**. Plugin version có thể được quản lý bởi POM hoặc default lifecycle; plugin JAR và những dependencies của plugin cũng cần ở local cache. Vì vậy chỉ chạy `dependency:resolve` cho project dependencies **chưa tương đương** chuẩn bị một build đầy đủ.
+Plugins have their **own classpath**. Plugin versions can be managed by the POM or default lifecycle; plugin JARs and the plugin's own dependencies must also be in the local cache. Thus running `dependency:resolve` only for project dependencies **is not equivalent** to preparing a full build.
 
-### 3.3. Parent POM, imported BOM, extensions và metadata
+### 3.3. Parent POMs, imported BOMs, extensions, and metadata
 
-Nếu dự án kế thừa parent hoặc nhập BOM bằng `type=pom`, `scope=import`, Maven phải đọc những POM đó để tạo model. Build dùng core/build extensions, plugin prefix resolution, version range hay plugin được chọn động cũng có thể phát sinh nhu cầu metadata hoặc artifact.
+If a project inherits a parent or imports a BOM with `type=pom`, `scope=import`, Maven must read those POMs to construct the model. Builds using core/build extensions, plugin prefix resolution, version ranges, or dynamically chosen plugins can also require metadata or artifacts.
 
-Nếu thiếu **parent POM**, Maven có thể thất bại **trước khi** vào lifecycle, dù các JAR của mã Java đã có. Vì thế việc cache phải được chuẩn bị trên chính cấu hình dự án, không chỉ bằng danh sách thư viện ước lượng.
+If a **parent POM** is missing, Maven can fail **before** entering the lifecycle, even if all Java code JARs are already present. Hence caching must be prepared against the project's actual configuration rather than an estimated library list.
 
-### 3.4. Test provider, generated sources và công cụ nạp động
+### 3.4. Test providers, generated sources, and dynamically loaded tools
 
-Một số plugin chỉ phát hiện hoặc tải một thành phần khi goal thực sự chạy. Ví dụ, Maven Surefire có thể dùng provider theo test framework hiện diện; các plugin sinh mã hoặc kiểm thử tích hợp cũng có thể yêu cầu artifact phát sinh theo điều kiện môi trường.
+Some plugins discover or download components only when the goal actually executes. For instance, Maven Surefire can select a provider based on the test framework present; code-generation or integration-testing plugins may also require artifacts resolved conditionally at runtime.
 
-Do đó **`dependency:go-offline` là bước chuẩn bị quan trọng nhưng không phải bảo đảm tuyệt đối**. Sau khi chạy nó, cách chắc chắn hơn là **chạy một lượt build/test đầy đủ khi còn online**, sau đó **lặp lại chính những lệnh ấy với `-o`**.
+Therefore **`dependency:go-offline` is an important preparation step, not an absolute guarantee**. After running it, a more reliable approach is **running a full build/test while still online**, then **repeating those exact commands with `-o`**.
 
-## 4. Maven Dependency Plugin: goal go-offline hoạt động thế nào?
+## 4. Maven Dependency Plugin: how does `go-offline` work?
 
-Goal chuẩn:
+Standard goal:
 
 ```bash
 mvn dependency:go-offline
 ```
 
-Khi plugin được phân giải, Maven cố gắng tải các artifact cần cho dependency graph của dự án, các plugin và báo cáo theo mô hình đã biết. Tài liệu Maven mô tả mục tiêu này là giải quyết **project dependencies, plugins, reports và dependencies của chúng**.
+Once the plugin resolves, Maven tries to download artifacts required for the project's dependency graph, plugins, and reports per the known model. Maven documentation describes its aim as resolving **project dependencies, plugins, reports, and their dependencies**.
 
-Một cách gọi rõ version plugin, tránh phụ thuộc vào việc Maven chọn version goal prefix:
+An explicit-version invocation avoiding reliance on plugin prefix version selection:
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.9.0:go-offline
 ```
 
-Đây là cú pháp **groupId:artifactId:version:goal**. Version `3.9.0` được chọn để làm ví dụ nhất quán; không có nghĩa nó là phiên bản mới nhất. Khi POM đã ghim version của Maven Dependency Plugin, dạng `mvn dependency:go-offline` thường đủ rõ và thuận tiện.
+This uses **`groupId:artifactId:version:goal`** syntax. Version `3.9.0` is chosen for consistent examples and does not imply it is the newest version. When the POM already pins the Maven Dependency Plugin version, `mvn dependency:go-offline` is normally clear and convenient.
 
-### Phạm vi giải quyết và các tham số cần cân nhắc
+### Resolution scope and parameters to watch
 
-Theo tài liệu goal, mặc định nó nhắm tới project dependencies theo các phạm vi liên quan và cả plugin/report dependencies. Một số tham số lọc:
+Per goal documentation, by default it targets project dependencies across relevant scopes along with plugin/report dependencies. Notable filter parameters:
 
-- `includeScope` và `excludeScope`: lọc tập dependencies; ý nghĩa là **ngưỡng classpath**, không đơn giản so sánh chuỗi `scope` khai báo trong POM. Mặc định **không cần lọc**, nhất là khi cần chạy tests.
-- `excludeGroupIds`, `excludeArtifactIds`, `excludeTypes`: loại một nhóm artifact khỏi phần chuẩn bị; dùng thiếu hiểu biết có thể khiến offline build thất bại.
-- `excludeTransitive`: nếu bật sẽ bỏ qua dependencies bắc cầu trong phần lọc; không phù hợp với mục tiêu chuẩn bị đầy đủ.
-- `excludeReactor`: mặc định **`true`**; plugin không cố tải những artifact/plugin thuộc reactor hiện tại theo cách như artifact remote. Với multi-module, cần xét cả các module sẽ được xây dựng cùng nhau.
-- `skip`: có thể khiến goal không thực hiện; đừng đặt một cờ skip vô tình trong pipeline chuẩn bị cache.
+- `includeScope` and `excludeScope`: filter the dependency set; semantics follow **classpath thresholds**, not a plain string match against `<scope>` in the POM. By default **do not filter**, especially when tests must run.
+- `excludeGroupIds`, `excludeArtifactIds`, `excludeTypes`: exclude artifact subsets from preparation; misusing them can break offline builds.
+- `excludeTransitive`: when enabled, skips transitive dependencies in the filtered set; unsuitable for full offline preparation.
+- `excludeReactor`: defaults to **`true`**; the plugin does not attempt to fetch reactor-local artifacts/plugins as if they were remote artifacts. In multi-module builds, account for modules built together.
+- `skip`: prevents the goal from executing; avoid accidentally setting a skip flag in cache-prep pipelines.
 
-**Không nên thêm `-DincludeScope=compile` để “tối ưu cache” rồi hy vọng `mvn test` offline vẫn chạy.** Test scope và dependencies của kiểm thử có thể bị bỏ qua tùy lựa chọn; dùng mặc định hoặc cấu hình có lý do rồi thực hiện thử nghiệm offline thực tế.
+**Do not add `-DincludeScope=compile` to "optimize the cache" and expect `mvn test` offline to work.** Test scope and test dependencies can be skipped depending on options; keep defaults or configure deliberately, then run a real offline test.
 
-## 5. Ví dụ độc lập: Java 17, Commons Lang, JUnit 5
+## 5. Standalone example: Java 17, Commons Lang, JUnit 5
 
-Để quan sát rõ cache project dependencies **và plugins**, tạo một dự án nhỏ, có compile, unit test, JAR và goal chạy chương trình. Các plugin quan trọng được ghim version để giảm phụ thuộc vào cách chọn plugin mặc định giữa các máy.
+To clearly observe caching of both project dependencies **and plugins**, create a small project with compilation, unit tests, JAR packaging, and an execution goal. Key plugins are version-pinned to reduce differences across machines' default plugin selection.
 
-Cấu trúc:
+Structure:
 
 ```text
 offline-maven-lab/
@@ -152,9 +152,9 @@ offline-maven-lab/
             └── GreetingTest.java
 ```
 
-### 5.1. pom.xml hoàn chỉnh
+### 5.1. Complete `pom.xml`
 
-Tạo `offline-maven-lab/pom.xml`:
+Create `offline-maven-lab/pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -228,18 +228,18 @@ Tạo `offline-maven-lab/pom.xml`:
 </project>
 ```
 
-Lý do ghim version:
+Why pin versions:
 
-- **Clean Plugin** được chạy ở lifecycle `clean`.
-- **Resources/Compiler/Surefire/JAR Plugins** hỗ trợ build/test/package theo cấu trúc `jar`.
-- **Dependency Plugin** cung cấp goal `dependency:go-offline`.
-- **Exec Plugin** cho phép chạy chương trình với runtime classpath của Maven thay vì tự ghép JAR.
+- **Clean Plugin** runs during the `clean` lifecycle.
+- **Resources/Compiler/Surefire/JAR Plugins** handle building/testing/packaging for `jar` packaging.
+- **Dependency Plugin** provides the `dependency:go-offline` goal.
+- **Exec Plugin** runs the program using Maven's runtime classpath instead of assembling JARs manually.
 
-Các plugin trong POM **không phải dependencies của mã Java**. Ngược lại, JUnit `scope=test` không thuộc runtime classpath của ứng dụng thông thường. Khi chuẩn bị offline, phải xét cả hai loại artifact.
+Plugins in the POM **are not dependencies of Java code**. Conversely, `scope=test` JUnit does not enter the normal application runtime classpath. When preparing for offline use, both artifact kinds must be accounted for.
 
-### 5.2. Mã Java 17
+### 5.2. Java 17 code
 
-Tạo `src/main/java/dev/example/Greeting.java`:
+Create `src/main/java/dev/example/Greeting.java`:
 
 ```java
 package dev.example;
@@ -264,7 +264,7 @@ public final class Greeting {
 }
 ```
 
-Tạo `src/main/java/dev/example/App.java`:
+Create `src/main/java/dev/example/App.java`:
 
 ```java
 package dev.example;
@@ -279,11 +279,11 @@ public final class App {
 }
 ```
 
-Chương trình gọi `StringUtils.isBlank` và `StringUtils.capitalize` từ Commons Lang. JVM cần có Commons Lang trên runtime classpath; Exec Maven Plugin sẽ cấp classpath theo graph Maven khi chạy đúng cấu hình.
+The program calls `StringUtils.isBlank` and `StringUtils.capitalize` from Commons Lang. The JVM needs Commons Lang on the runtime classpath; Exec Maven Plugin supplies the classpath from Maven's graph when configured properly.
 
-### 5.3. Ba unit tests JUnit Jupiter
+### 5.3. Three JUnit Jupiter unit tests
 
-Tạo `src/test/java/dev/example/GreetingTest.java`:
+Create `src/test/java/dev/example/GreetingTest.java`:
 
 ```java
 package dev.example;
@@ -314,11 +314,11 @@ class GreetingTest {
 }
 ```
 
-Ba test độc lập, không truy cập mạng, file hoặc thời gian; chúng chỉ cần code chính, Commons Lang, JUnit và test runner phù hợp. Khi chạy qua Surefire, kết quả mong đợi là **3 tests thành công, không lỗi và không thất bại**.
+The three tests are self-contained, accessing neither network, files, nor time; they require only main code, Commons Lang, JUnit, and an appropriate test runner. When executed via Surefire, the expected result is **3 tests passing, 0 errors, and 0 failures**.
 
-### 5.4. Chạy chương trình bình thường
+### 5.4. Running the program normally
 
-Từ thư mục có `pom.xml`:
+From the directory containing `pom.xml`:
 
 ```bash
 mvn -version
@@ -326,7 +326,7 @@ mvn clean verify
 mvn -q -Dexec.mainClass=dev.example.App exec:java
 ```
 
-Khi dependencies/plugins có thể tải và JDK phù hợp, `verify` tạo các đầu ra thường gặp:
+When dependencies/plugins can download and JDK is compatible, `verify` produces typical outputs:
 
 ```text
 target/classes/dev/example/Greeting.class
@@ -336,23 +336,23 @@ target/surefire-reports/
 target/offline-maven-lab-1.0.0-SNAPSHOT.jar
 ```
 
-Stdout **do chương trình Java tạo ra** là chính xác:
+Exact stdout **produced by the Java program**:
 
 ```text
 Xin chào, Maven!
 ```
 
-Maven có thể in log riêng. Không coi một lần chạy `java -cp target/classes dev.example.App` bị lỗi thiếu Commons Lang là bằng chứng cache sai: lệnh JVM đó không tự đưa các JAR bên ngoài vào classpath. Dùng Exec Plugin hoặc runtime classpath được xây dựng đúng.
+Maven prints its own logs. Do not treat `java -cp target/classes dev.example.App` failing due to missing Commons Lang as evidence of a bad cache: that JVM command does not automatically add external JARs to the classpath. Use Exec Plugin or a properly constructed runtime classpath.
 
-## 6. Quy trình chuẩn bị cache riêng và xác minh offline
+## 6. Workflow for preparing an isolated cache and verifying offline
 
-Thí nghiệm nên dùng một **local repository riêng** để không nhầm thành công nhờ cache đã tích lũy của các dự án khác trên máy. Ta đặt cache tại `.maven-repo-lab/` bên trong thư mục dự án **chỉ cho mục đích thực hành**, và phải bỏ qua nó trong Git.
+The experiment should use a **separate local repository** so you do not mistake success from previously accumulated caches of other projects on the machine for a complete preparation. We place the cache at `.maven-repo-lab/` inside the project directory **for practice purposes only**, and it must be ignored in Git.
 
-**Không xóa hoặc làm sạch local repository dùng chung của người dùng.** Cache riêng giúp quan sát rõ Maven đã tải gì; nó có thể chiếm dung lượng lớn nhưng không ảnh hưởng tới `~/.m2/repository` mặc định.
+**Do not delete or wipe the user's shared local repository.** An isolated cache makes it clear what Maven downloaded; it can use substantial disk space, yet does not affect the default `~/.m2/repository`.
 
-### Bước 1 — Chọn một local repository riêng
+### Step 1 — Choose a separate local repository
 
-Bash/zsh trên Linux/macOS (chạy từ `offline-maven-lab`):
+Bash/zsh on Linux/macOS (run from `offline-maven-lab`):
 
 ```bash
 mvn -version
@@ -366,18 +366,18 @@ mvn -version
 $MAVEN_LAB_REPO = Join-Path (Get-Location).Path ".maven-repo-lab"
 ```
 
-Dùng cùng đường dẫn repository ở mọi lệnh tiếp theo. Trên Bash, đối số `"-Dmaven.repo.local=$MAVEN_LAB_REPO"` được quote nguyên khối để đường dẫn có khoảng trắng không bị tách.
+Use the same repository path for every subsequent command. In Bash, `"-Dmaven.repo.local=$MAVEN_LAB_REPO"` is quoted as a whole so paths containing spaces are not split.
 
-Thêm vào `.gitignore` của **dự án lab**:
+Add to `.gitignore` of the **lab project**:
 
 ```gitignore
 target/
 .maven-repo-lab/
 ```
 
-Đây là ví dụ nội dung file `.gitignore`, không phải lệnh shell. Không commit cache Maven, file metadata cục bộ hoặc artifact build.
+This is an example `.gitignore` file content, not a shell command. Never commit Maven caches, local metadata files, or build artifacts.
 
-### Bước 2 — Chuẩn bị với go-offline khi còn mạng
+### Step 2 — Prepare with `go-offline` while online
 
 Bash/zsh:
 
@@ -391,65 +391,65 @@ Windows PowerShell:
 mvn -B -ntp "-Dmaven.repo.local=$MAVEN_LAB_REPO" dependency:go-offline
 ```
 
-Với POM bài thực hành, version Dependency Plugin đã được ghim nên Maven biết goal plugin cần gọi. Nếu muốn gọi bằng tọa độ đầy đủ, tương đương là:
+With the practice POM, the Dependency Plugin version is already pinned so Maven knows which plugin goal to invoke. If calling with full coordinates, the equivalent is:
 
 ```bash
 mvn -B -ntp "-Dmaven.repo.local=$MAVEN_LAB_REPO" org.apache.maven.plugins:maven-dependency-plugin:3.9.0:go-offline
 ```
 
-Ý nghĩa cờ:
+Flag meanings:
 
-- `-B`: batch mode, thích hợp với CI.
-- `-ntp`: không in thanh tiến độ tải.
-- `-Dmaven.repo.local=...`: chỉ định local repository **cho chính lần chạy này**.
-- `dependency:go-offline`: chủ động phân giải dependencies/plugins/reports mà goal nhìn thấy.
+- `-B`: batch mode, suitable for CI.
+- `-ntp`: suppresses download progress bars.
+- `-Dmaven.repo.local=...`: specifies the local repository **for this invocation**.
+- `dependency:go-offline`: proactively resolves dependencies/plugins/reports visible to the goal.
 
-**Kết quả cần kiểm tra:** Maven báo `BUILD SUCCESS` khi goal hoàn tất. Nếu `Could not transfer artifact`, `PKIX path building failed`, timeout, unauthorized hoặc lỗi tương tự, cache có thể chưa đầy đủ. Hãy sửa kết nối/repository/settings trong pha online, **đừng coi lỗi đó là QA nội dung hoặc mặc định mọi artifact đã có đủ**.
+**Outcome to check:** Maven reports `BUILD SUCCESS` when the goal finishes. On `Could not transfer artifact`, `PKIX path building failed`, timeout, unauthorized, or similar errors, the cache may be incomplete. Fix connectivity/repositories/settings in the online phase; **do not dismiss the error or assume all artifacts are ready**.
 
-### Bước 3 — Warm cache bằng chính build thật khi còn online
+### Step 3 — Warm the cache with the real build while online
 
-Tiếp tục ở môi trường có mạng, dùng **đúng cùng repository**.
+Continue in the networked environment using the **exact same repository**.
 
-Bash/zsh và PowerShell đều dùng:
+Both Bash/zsh and PowerShell use:
 
 ```bash
 mvn -B -ntp "-Dmaven.repo.local=$MAVEN_LAB_REPO" clean verify
 mvn -q "-Dmaven.repo.local=$MAVEN_LAB_REPO" -Dexec.mainClass=dev.example.App exec:java
 ```
 
-Lệnh thứ nhất phải biên dịch và chạy cả ba test; lệnh thứ hai chạy App và in `Xin chào, Maven!`. Bước này cố ý bổ sung cho `go-offline` vì plugin có thể phân giải một số thành phần **chỉ khi execution thực tế chạy**, ví dụ provider kiểm thử hoặc công cụ phụ được chọn động.
+The first command must compile and run all three tests; the second runs `App` and prints `Xin chào, Maven!`. This step intentionally supplements `go-offline` because plugins can resolve some components **only when the execution actually runs**, such as test providers or dynamically selected helper tools.
 
-Nếu dự án thật có thêm `javadoc:javadoc`, `spotbugs:check`, code generation, Docker/build image, integration tests, deploy hay custom goals, cần chạy **đúng các goal cần dùng sau khi mất mạng** trong pha warm-up khi chúng có thể truy cập mạng. Tuy nhiên không thực hiện `deploy` vào môi trường production chỉ để warm cache; hãy thiết kế pipeline chuẩn bị an toàn hoặc dùng môi trường test được cấp quyền.
+If a real project additionally uses `javadoc:javadoc`, `spotbugs:check`, code generation, Docker/image building, integration tests, deploy, or custom goals, run **the exact goals needed after going offline** during the warm-up phase while network access is available. However, never run `deploy` to production environments merely to warm a cache; design safe preparation pipelines or use authorized test environments.
 
-### Bước 4 — Xác minh offline bằng Maven -o
+### Step 4 — Verify offline with Maven `-o`
 
-Khi pha online đã thành công, có thể **ngắt kết nối mạng** rồi thử:
+Once the online phase succeeds, you can **disconnect from the network** and run:
 
-Bash/zsh và PowerShell:
+Bash/zsh and PowerShell:
 
 ```bash
 mvn -B -ntp -o "-Dmaven.repo.local=$MAVEN_LAB_REPO" clean verify
 mvn -q -o "-Dmaven.repo.local=$MAVEN_LAB_REPO" -Dexec.mainClass=dev.example.App exec:java
 ```
 
-Đây mới là **phép kiểm chứng ngoại tuyến**.
+This is the actual **offline verification test**.
 
-Kết quả thành công mong đợi:
+Expected successful outcomes:
 
-1. Maven hoàn tất `clean verify` với trạng thái `BUILD SUCCESS` trong offline mode.
-2. Surefire chạy **3 tests**, tất cả pass.
-3. JAR chính có tại `target/offline-maven-lab-1.0.0-SNAPSHOT.jar`.
-4. Lệnh Exec Plugin offline chạy thành công và stdout từ Java là:
+1. Maven finishes `clean verify` with `BUILD SUCCESS` in offline mode.
+2. Surefire executes **3 tests**, all passing.
+3. The main JAR exists at `target/offline-maven-lab-1.0.0-SNAPSHOT.jar`.
+4. The offline Exec Plugin command succeeds and Java stdout is:
 
 ```text
 Xin chào, Maven!
 ```
 
-**Kết luận chính xác:** cache đang được kiểm tra **đủ cho hai lệnh này**, trên **Maven/JDK/settings/profiles/POM/local repository** hiện tại. Nó **không tự chứng minh** mọi goal khác, mọi profile khác hay một bản build từ mã nguồn đã đổi đều sẽ chạy offline.
+**Exact conclusion:** the tested cache is **sufficient for these two commands**, under the current **Maven/JDK/settings/profiles/POM/local repository**. It **does not automatically prove** other goals, other profiles, or a build after changing source/POM will run offline.
 
-### Bước 5 — Kiểm tra cache và tình huống lỗi có kiểm soát
+### Step 5 — Inspect the cache and controlled failure testing
 
-Tại thư mục dự án trên Bash:
+From the project directory in Bash:
 
 ```bash
 ls "$MAVEN_LAB_REPO/org/apache/commons/commons-lang3/3.17.0/"
@@ -457,7 +457,7 @@ ls "$MAVEN_LAB_REPO/org/junit/jupiter/junit-jupiter/5.11.4/"
 ls "$MAVEN_LAB_REPO/org/apache/maven/plugins/maven-surefire-plugin/3.5.2/"
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 Get-ChildItem (Join-Path $MAVEN_LAB_REPO "org/apache/commons/commons-lang3/3.17.0")
@@ -465,27 +465,27 @@ Get-ChildItem (Join-Path $MAVEN_LAB_REPO "org/junit/jupiter/junit-jupiter/5.11.4
 Get-ChildItem (Join-Path $MAVEN_LAB_REPO "org/apache/maven/plugins/maven-surefire-plugin/3.5.2")
 ```
 
-Cấu trúc thực tế có thể chứa JAR, POM và metadata khác. Thấy ba thư mục **không chứng minh cache đầy đủ**, vì các transitive/plugin dependencies khác vẫn có thể thiếu. Phép kiểm chứng quyết định vẫn là build ở `-o`.
+Actual directories may contain JARs, POMs, and other metadata. Seeing these three directories **does not prove the cache is complete**, because other transitive/plugin dependencies could still be missing. The decisive check remains building with `-o`.
 
-Để hiểu bản chất của thiếu cache, có thể tạo **một cache lab khác hoàn toàn trống** rồi chạy `mvn -o ... clean verify`. Lệnh này thường báo thiếu artifact/plugin khi cache mới chưa được chuẩn bị. **Không xóa cache đang dùng chung hoặc cache của lab vừa xác minh** chỉ để tạo lỗi. Hãy dùng đường dẫn mới, hoặc bỏ qua thử nghiệm phá vỡ nếu máy có dữ liệu quan trọng.
+To understand what a missing cache looks like, you can point to **another completely empty lab cache** and run `mvn -o ... clean verify`. That command will typically report missing artifacts/plugins since the fresh cache was never prepared. **Do not delete shared caches or the lab cache you just verified** merely to induce an error. Use a new path, or skip destructive tests if the machine holds important data.
 
-## 7. Vì sao go-offline có thể báo thành công nhưng mvn -o vẫn thất bại?
+## 7. Why can `go-offline` succeed while `mvn -o` still fails?
 
-Đây là giới hạn thực tế quan trọng nhất.
+This is the most important practical limitation.
 
-### 7.1. Plugin tải thành phần động khi goal chạy
+### 7.1. Plugins load components dynamically at goal execution time
 
-Một số plugin có lựa chọn dependency/provider dựa vào project classpath, cấu hình goal hoặc môi trường ở thời điểm chạy. `go-offline` có thể phân giải các dependencies tĩnh được khai báo nhưng không biết mọi thành phần được tải động trong tương lai.
+Some plugins pick dependencies/providers based on the project classpath, goal configuration, or runtime environment. `go-offline` can resolve statically declared dependencies, yet cannot know every component loaded dynamically later.
 
-**Ví dụ điển hình:** bộ chạy test Surefire có thể phải giải quyết một provider thích hợp trong lúc chạy test. Nếu provider chưa có trong local repository, `go-offline` có thể thành công nhưng `mvn -o test` sau đó vẫn lỗi.
+**Classic example:** Surefire test runner may resolve a suitable provider at test execution time. If that provider is absent from the local repository, `go-offline` can succeed while `mvn -o test` afterward still fails.
 
-**Khắc phục:** chạy online những phase/goal thật như `mvn clean verify` để warm cache, rồi kiểm chứng lại bằng `-o`. Tránh tuyên bố `go-offline` đảm bảo tuyệt đối cho mọi plugin/version.
+**Fix:** run real lifecycle phases/goals online such as `mvn clean verify` to warm the cache, then verify again with `-o`. Avoid claiming `go-offline` gives an absolute guarantee across all plugins/versions.
 
-### 7.2. Một profile khác thay đổi dependency graph
+### 7.2. A different profile changes the dependency graph
 
-Nếu chuẩn bị cache không có profile `integration` nhưng offline build lại chạy `mvn -P integration verify`, profile có thể bật dependencies, plugins hoặc repository khác chưa từng được tải.
+If you prepared the cache without the `integration` profile, yet the offline build runs `mvn -P integration verify`, the profile may activate different dependencies, plugins, or repositories that were never downloaded.
 
-Dùng cùng lựa chọn profile ở cả hai pha:
+Use the exact same profile flags in both phases:
 
 ```bash
 mvn -P integration dependency:go-offline
@@ -493,76 +493,76 @@ mvn -P integration clean verify
 mvn -o -P integration clean verify
 ```
 
-Đây là **mẫu quy trình**, chỉ chạy nguyên văn khi POM thật sự định nghĩa profile `integration`. Dự án bài thực hành ở mục 5 **không có profile này**, nên không chạy ba lệnh ấy trên POM mẫu.
+This is a **workflow pattern**; run verbatim only when the POM actually defines an `integration` profile. The demo project in section 5 **lacks this profile**, so do not run those three commands on the sample POM.
 
-### 7.3. Khác settings, mirror hoặc local repository
+### 7.3. Different settings, mirrors, or local repositories
 
-Hai lệnh Maven có thể dùng cache khác nhau vì:
+Two Maven commands can hit different caches because:
 
-- Một lệnh dùng `-s settings-ci.xml`, lệnh khác dùng `~/.m2/settings.xml`.
-- Một lệnh đặt `-Dmaven.repo.local=/cache/a`, lệnh khác đặt `/cache/b`.
-- Mirror/repository ID khác nhau khiến metadata về nguồn artifact khác và Maven không thể xác nhận artifact thích hợp có sẵn trong offline mode.
-- Một machine/CI worker có local repository trống dù máy lập trình viên đã warm.
+- One uses `-s settings-ci.xml`, while the other uses `~/.m2/settings.xml`.
+- One passes `-Dmaven.repo.local=/cache/a`, while the other passes `/cache/b`.
+- Different mirror/repository IDs produce different artifact origin metadata, and Maven cannot confirm eligibility in offline mode.
+- A machine/CI worker has an empty local repository even though a developer's laptop was warmed.
 
-Không đủ chỉ có thư mục tên `repository`; phải bảo đảm **đúng đường dẫn, đúng nguồn repository và đúng những artifact được phân giải cho build thực tế**.
+Having a folder named `repository` is not enough; ensure **exact path, exact repository origin, and exact artifacts resolved for the real build**.
 
-### 7.4. POM, plugin version hoặc JDK thay đổi
+### 7.4. POM, plugin versions, or JDK changed
 
-Nếu sau warm-up bạn đổi:
+If after warm-up you change:
 
-- Version của dependency, imported BOM hoặc parent POM.
-- Plugin version, packaging, profile hoặc bước chạy.
-- JDK/toolchain hay hệ điều hành theo cách kích hoạt dependencies/classifiers khác nhau.
-- Các mục cấu hình mở rộng plugin hoặc module được build.
+- Versions of dependencies, imported BOMs, or parent POMs.
+- Plugin versions, packaging, profiles, or build steps.
+- JDK/toolchain or OS in a way that triggers different OS/arch dependencies/classifiers.
+- Extended plugin configuration or modules built.
 
-thì cache cũ có thể không còn đủ. Một offline build đạt PASS hôm qua không chứng minh offline build ngày mai vẫn chạy sau khi đổi POM.
+the old cache may no longer suffice. An offline build passing yesterday does not guarantee tomorrow's offline build passes after editing the POM.
 
-### 7.5. Phiên bản SNAPSHOT và metadata
+### 7.5. SNAPSHOT versions and metadata
 
-Một `1.0.0-SNAPSHOT` có thể được xuất bản nhiều lần ở remote repository. Khi offline, Maven **không thể kiểm tra bản SNAPSHOT mới từ remote**, nên có thể dùng bản đã cache hoặc thất bại nếu thiếu artifact phù hợp.
+A `1.0.0-SNAPSHOT` can be published multiple times to a remote repository. While offline, Maven **cannot check for newer SNAPSHOTs on remotes**, so it may use the cached build or fail if suitable artifacts are missing.
 
-Khi chuẩn bị online, dùng chính sách cập nhật hợp lý (có thể dùng `-U` trong một lệnh online nếu cần kiểm tra SNAPSHOT mới). **Không ghép `-U` với `-o` rồi kỳ vọng Maven cập nhật từ xa trong offline mode.** Đối với build cần độ tái lập cao, ưu tiên các release versions bất biến và quản lý checksum/supply chain.
+During online preparation, use sensible update policies (optionally `-U` in an online command when needing the latest SNAPSHOT). **Do not combine `-U` with `-o` expecting Maven to fetch remote updates while offline.** For builds requiring high reproducibility, prefer immutable release versions and checksum/supply-chain controls.
 
-### 7.6. Test, báo cáo và tích hợp ngoài Maven Resolver
+### 7.6. Tests, reporting, and integrations outside Maven Resolver
 
-`-o` ngăn Maven thực hiện việc giải quyết artifact từ remote repository bằng cơ chế chuẩn. Nhưng một **plugin hoặc ứng dụng bên thứ ba tự gọi HTTP** có thể vẫn cố truy cập dịch vụ bên ngoài trong quá trình chạy goal; tính năng offline của Maven không phải firewall.
+`-o` prevents Maven from resolving artifacts from remote repositories via its standard mechanism. However, a **third-party plugin or application making its own HTTP calls** may still try reaching external services during goal execution; Maven's offline mode is not a firewall.
 
-Ví dụ integration tests gọi API thực, Docker image pull, plugin tải browser executable hoặc cơ chế code generation tự gọi endpoint. Khi muốn chứng minh **không cần mạng thật sự**, kiểm tra thêm dưới môi trường mạng bị ngắt/chặn theo chính sách, không chỉ nhìn trạng thái Maven `BUILD SUCCESS` với cờ `-o`.
+Examples include integration tests calling live APIs, Docker image pulls, plugins downloading browser executables, or code generators calling external endpoints. To prove **true zero network dependency**, also test in a genuinely disconnected or egress-blocked environment per policy, rather than relying solely on Maven's `BUILD SUCCESS` with `-o`.
 
-## 8. Tại sao cần phân biệt cache Maven với target/ và Git?
+## 8. Why distinguish Maven cache from `target/` and Git?
 
-| Thư mục | Nội dung | Vai trò offline |
+| Directory | Contents | Offline role |
 | --- | --- | --- |
-| `src/main/java`, `src/test/java`, `pom.xml` | Mã nguồn và mô hình dự án | Đầu vào cần có; thường được version control |
-| `target/` | Class, test reports và JAR do build tạo | Có thể xóa bằng `mvn clean`; không phải cache artifact Maven |
-| `~/.m2/repository` hoặc kho chọn bằng `maven.repo.local` | Dependencies, plugins, POM, metadata đã phân giải | Nguồn artifact cục bộ để Maven chạy khi offline |
-| `.mvn/wrapper/` và `mvnw` nếu có | File cấu hình/script Maven Wrapper | Giúp chọn Maven version, nhưng bản phân phối Maven Wrapper cần sẵn trên máy |
-| `.maven-repo-lab/` trong bài thực hành | Local repository riêng để thử | Không commit; chỉ là cache của lab |
+| `src/main/java`, `src/test/java`, `pom.xml` | Source code and project model | Required inputs; normally under version control |
+| `target/` | Compiled classes, test reports, and built JARs | Cleared by `mvn clean`; not the Maven artifact cache |
+| `~/.m2/repository` or path via `maven.repo.local` | Resolved dependencies, plugins, POMs, metadata | Local artifact source allowing Maven to run offline |
+| `.mvn/wrapper/` and `mvnw` if present | Maven Wrapper config/scripts | Selects Maven version, yet the wrapper's Maven distribution must already exist on disk |
+| `.maven-repo-lab/` in this exercise | Isolated local repository for testing | Never commit; lab cache only |
 
-Khi chạy `mvn clean verify`, Maven xóa `target/` rồi tạo lại class và reports. Nó **không mặc định xóa toàn bộ local repository**. Do đó một cache được warm đúng vẫn có thể build offline sau `clean`.
+When running `mvn clean verify`, Maven deletes `target/` and rebuilds classes and reports. It **does not by default delete the local repository**. Thus a properly warmed cache still builds offline after `clean`.
 
-Không commit toàn bộ `~/.m2/repository` vào Git như giải pháp lâu dài. Cache có thể rất lớn, chứa artifact không thuộc dự án và metadata gắn với repository khác. Trong CI, việc cache artifact phải được kiểm soát theo độ tin cậy của nguồn và checksum; không được xem cache là thư viện nguồn đáng tin chỉ vì nó tồn tại trên đĩa.
+Do not commit the entire `~/.m2/repository` to Git as a long-term solution. The cache can be huge, hold unrelated artifacts, and contain metadata tied to other repositories. In CI, cached artifacts should be governed by source trustworthiness and checksums; never treat a cache as a trusted source library merely because it sits on disk.
 
-## 9. Maven Wrapper và JDK cũng phải có trước khi offline
+## 9. Maven Wrapper and JDK must also be present before going offline
 
-Nếu dự án dùng Maven Wrapper (`./mvnw` trên Linux/macOS hoặc `mvnw.cmd` trên Windows), cần phân biệt:
+If a project uses Maven Wrapper (`./mvnw` on Linux/macOS or `mvnw.cmd` on Windows), distinguish:
 
-1. **Maven distribution** mà wrapper chỉ tới (có thể phải tải ở lần chạy đầu).
-2. **Maven local repository** chứa artifact mà Maven dùng.
-3. **JDK/toolchain** để biên dịch mã nguồn.
+1. **Maven distribution** referenced by the wrapper (may need downloading on first run).
+2. **Maven local repository** storing artifacts Maven uses.
+3. **JDK/toolchain** for compiling source code.
 
-`dependency:go-offline` tập trung vào **dependencies/plugins của dự án Maven**, không đảm bảo bạn đã tải Maven distribution của wrapper hoặc cài JDK vào máy. Một laptop chưa từng chạy wrapper có thể thất bại offline **trước khi Maven bắt đầu**.
+`dependency:go-offline` focuses on **dependencies/plugins of the Maven project**, and does not guarantee you have downloaded the wrapper's Maven distribution or installed the JDK. A laptop that has never run the wrapper can fail offline **before Maven even starts**.
 
-Khi chuẩn bị một máy chạy offline:
+When preparing an offline machine:
 
-- Chạy wrapper online ít nhất một lần để Maven distribution đã được chuẩn bị, hoặc dùng bản Maven được provision trước.
-- Xác nhận `mvn -version` hoặc `./mvnw -version` cho đúng Maven và JDK.
-- Nếu sử dụng toolchain, annotation processor hoặc generator đặc biệt, đảm bảo các thành phần đó cũng sẵn có.
-- Không giả định cùng cache giữa Linux và Windows khi có dependencies phân loại theo OS/architecture.
+- Run the wrapper online at least once so the Maven distribution is ready, or pre-provision Maven.
+- Confirm `mvn -version` or `./mvnw -version` reports the right Maven and JDK.
+- If using toolchains, annotation processors, or custom generators, ensure those components are ready too.
+- Do not assume identical caches across Linux and Windows when OS/architecture-qualified dependencies exist.
 
-## 10. Dự án nhiều module (reactor) và offline build
+## 10. Multi-module projects (reactor) and offline builds
 
-Một dự án multi-module có thể có cấu trúc:
+A multi-module project can have the layout:
 
 ```text
 parent/
@@ -573,51 +573,51 @@ parent/
     └── pom.xml
 ```
 
-Module `api` có thể phụ thuộc module `common` cùng version SNAPSHOT. Khi build toàn reactor, Maven có thể giải quyết dependency giữa các module từ kết quả đang được xây dựng trong reactor, **không cần tải module common từ remote repository**.
+Module `api` may depend on module `common` at the same SNAPSHOT version. When building the full reactor, Maven can resolve inter-module dependencies from outputs built inside the reactor, **without downloading `common` from a remote repository**.
 
-Với Maven Dependency Plugin `go-offline`, tham số `excludeReactor` mặc định `true` nghĩa là không cố phân giải những artifact thuộc reactor hiện tại như dependency cần tải từ remote. Đây thường là hành vi phù hợp để warm những thứ bên ngoài reactor.
+In Maven Dependency Plugin `go-offline`, `excludeReactor` defaults to `true`, meaning it does not try resolving artifacts belonging to the current reactor as remote dependencies. This is usually the right behavior to warm external dependencies.
 
-Nhưng nếu lúc offline chỉ build module `api` và bỏ `common`, dependency nội bộ đó có thể không còn trong reactor. Khi ấy cần:
+However, if offline you build only module `api` and skip `common`, that internal dependency is no longer in the reactor. Then you must:
 
-- Build các module phụ thuộc cùng nhau (ví dụ dùng `-pl api -am` từ root).
-- Hoặc đã cài/xuất bản artifact của module `common` vào một local repository phù hợp trước đó.
+- Build dependent modules together (e.g. `-pl api -am` from root).
+- Or have previously installed/published `common`'s artifact into a suitable local repository.
 
-Ví dụ **chỉ dành cho dự án multi-module có module `api` thật**:
+Example **exclusively for a multi-module project that actually has an `api` module**:
 
 ```bash
 mvn -pl api -am clean verify
 mvn -o -pl api -am clean verify
 ```
 
-`-pl` chọn module; `-am` yêu cầu Maven build thêm các module mà module được chọn phụ thuộc. Dự án demo mục 5 là **single-module**, không có `api`; không chạy những lệnh này trên nó.
+`-pl` selects the module; `-am` tells Maven to also build modules the selected module depends on. The demo project in section 5 is **single-module** and has no `api`; do not run these commands on it.
 
-**Lỗi thường gặp:** cache chỉ chứa dependencies bên ngoài, nhưng không có module nội bộ cần khi build riêng. `go-offline` không thể thay thế việc chọn đúng reactor hoặc cài/xuất bản module tự viết.
+**Common pitfall:** the cache holds external dependencies, yet lacks internal modules needed when building selectively. `go-offline` cannot replace proper reactor selection or installing/publishing internal modules.
 
-## 11. Chuẩn bị cache cho CI hoặc môi trường không có mạng
+## 11. Preparing caches for CI or air-gapped environments
 
-Một pipeline có thể tách thành hai pha:
+A pipeline can split into two phases:
 
-### Pha A: có mạng và được phép truy cập repository
+### Phase A: online with repository access
 
-- Checkout đúng commit, dùng đúng Maven/JDK/settings/profiles.
-- Chạy `dependency:go-offline`.
-- Chạy lifecycle thật (ví dụ `clean verify`) và những plugin goals cần sau này để warm các thành phần động.
-- Lưu cache local Maven repository phù hợp vào kho cache của CI nếu chính sách nền tảng cho phép.
-- Kiểm soát quyền truy cập, nguồn repository, checksum, cỡ cache và vòng đời lưu trữ.
+- Check out the exact commit and use the exact Maven/JDK/settings/profiles.
+- Run `dependency:go-offline`.
+- Run the real lifecycle (e.g. `clean verify`) plus any plugin goals needed later to warm dynamic downloads.
+- Store the appropriate local Maven repository cache in CI's cache store if platform policy permits.
+- Control access permissions, repository sources, checksums, cache size, and retention lifecycle.
 
-### Pha B: môi trường offline
+### Phase B: offline environment
 
-- Dùng cùng commit/POM và cấu hình tương thích.
-- Phục hồi cache vào **đúng local repository** được Maven chỉ định.
-- Xác nhận Maven/JDK/toolchains và những công cụ ngoài Maven đã được provision.
-- Chạy `mvn -o clean verify` hoặc lệnh tương ứng, không tự thêm goals chưa warm.
-- Báo lỗi đúng artifact/plugin thiếu; không tự bí mật bật network để “chữa” offline build.
+- Use the exact same commit/POM and compatible configuration.
+- Restore the cache into the **exact local repository** specified to Maven.
+- Verify Maven/JDK/toolchains and external tools are provisioned.
+- Run `mvn -o clean verify` or matching commands without adding unwarmed goals.
+- Report exact missing artifacts/plugins on failure; never secretly enable network access to "fix" an offline build.
 
-**Lưu ý:** cache CI đôi khi dùng key theo POM, lock version của wrapper/JDK/OS; key quá rộng có thể chứa artifact lỗi thời hoặc artifact từ repo không đáng tin. Cache không thay thế một artifact repository nội bộ và không thay thế việc kiểm soát phiên bản dependencies.
+**Note:** CI caches often key on POMs and lockfile/wrapper/JDK/OS versions; overly broad keys can harbor stale artifacts or artifacts from untrusted repos. Caches do not replace an internal artifact repository or dependency version governance.
 
-### Ví dụ skeleton Bash cho hai giai đoạn
+### Two-stage Bash skeleton example
 
-Giả định repository ở `$PWD/.maven-repo-lab` và pipeline thật đã có Maven/JDK:
+Assuming the repository sits at `$PWD/.maven-repo-lab` and the real pipeline already provides Maven/JDK:
 
 ```bash
 # Online preparation
@@ -625,92 +625,92 @@ REPO="$PWD/.maven-repo-lab"
 mvn -B -ntp "-Dmaven.repo.local=$REPO" dependency:go-offline
 mvn -B -ntp "-Dmaven.repo.local=$REPO" clean verify
 
-# Sau khi cache duoc mang sang moi truong offline:
+# After transferring the cache to the offline environment:
 mvn -B -ntp -o "-Dmaven.repo.local=$REPO" clean verify
 ```
 
-Đây là **mẫu logic**, không phải cấu hình cho một nhà cung cấp CI cụ thể. Bước copy/cache giữa các môi trường cần làm theo chính sách pipeline. Không dùng đường dẫn tuyệt đối có tên máy cá nhân trong artifact cache, vì chúng không tự phù hợp với runner mới.
+This is a **logical template**, not a provider-specific CI config. Copying/caching across environments must follow pipeline policy. Never embed absolute paths containing personal machine usernames inside cached artifacts, as they will not match new runners.
 
-## 12. Các thông báo lỗi khi build offline và cách xử lý
+## 12. Error messages in offline builds and how to handle them
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `Cannot access ... in offline mode` | Maven cần artifact từ một remote repository nhưng cache phù hợp chưa có | Quay lại pha online với cùng settings/repo, warm artifact rồi thử lại |
-| `Plugin ... has not been downloaded from it before` | Plugin hoặc metadata cần thiết không ở cache tương ứng | Ghim plugin version, chạy goal/lifecycle online rồi xác minh offline |
-| `No plugin found for prefix ...` | Plugin prefix/metadata chưa được giải quyết, plugin chưa khai báo rõ | Khai báo plugin trong POM hoặc gọi full coordinates và warm online |
-| `Could not resolve dependencies` khi chạy test | Thiếu JUnit/transitive/provider hoặc profile test khác pha chuẩn bị | Warm `clean verify` online đúng profile, kiểm tra dependency tree |
-| `Non-resolvable parent POM` | Thiếu parent hoặc repository chứa parent | Kiểm tra parent coordinates, offline cache và `relativePath` nếu thích hợp |
-| `Could not find artifact ... SNAPSHOT` | Snapshot chưa cache, đổi version hoặc metadata nguồn khác | Tải đúng SNAPSHOT online với repo/settings tương ứng |
-| `go-offline` thành công nhưng `verify` offline thất bại | Plugin giải quyết thêm artifact lúc thực thi | Chạy đủ lifecycle online để warm rồi xác minh `-o` |
-| Offline thành công trên laptop nhưng lỗi CI | CI có cache trống, settings/mirror khác, JDK/OS khác | So sánh cache path, POM, profiles, settings, wrapper/JDK |
-| Maven Wrapper thất bại trước khi load POM | Bản Maven distribution chưa có trên máy | Provision/warm wrapper khi online |
-| `mvn -o clean verify` pass nhưng test HTTP vẫn lỗi | Test/plugin tự truy cập dịch vụ ngoài Maven Resolver | Mock/service stub hoặc provision service offline |
-| Một số mục ở `~/.m2/repository` mà Maven vẫn đòi tải | Metadata theo repository, local repo path khác hoặc artifact thiếu POM/JAR | Xem effective settings và lỗi đầy đủ; không chép JAR ngẫu nhiên |
-| `mvn dependency:go-offline` offline thất bại ngay | Chạy goal chuẩn bị trong khi cache còn thiếu | Chuyển sang pha có quyền tải trước khi thử `-o` |
-| Chỉ `package` offline pass nhưng `verify` fail | Goal ở giai đoạn verify/report/integration test cần artifact khác | Warm đúng phase/goal theo yêu cầu |
-| `mvn clean` xóa `target` nhưng cache vẫn còn | `clean` không xóa local Maven repository | Đây là hành vi bình thường |
+| `Cannot access ... in offline mode` | Maven needs an artifact from a remote repository missing from the applicable cache | Return to online phase with same settings/repos, warm the artifact, and retry |
+| `Plugin ... has not been downloaded from it before` | Required plugin or metadata is missing from that cache | Pin plugin version, run goal/lifecycle online, then verify offline |
+| `No plugin found for prefix ...` | Plugin prefix/metadata unresolved or plugin not explicitly declared | Declare plugin in POM or invoke full coordinates and warm online |
+| `Could not resolve dependencies` during tests | Missing JUnit/transitives/provider or test profile differed during prep | Warm `clean verify` online with right profile; inspect dependency tree |
+| `Non-resolvable parent POM` | Missing parent or repository holding parent | Check parent coordinates, offline cache, and `relativePath` if applicable |
+| `Could not find artifact ... SNAPSHOT` | Snapshot uncached, version changed, or source metadata differed | Download matching SNAPSHOT online with corresponding repo/settings |
+| `go-offline` passes yet offline `verify` fails | Plugin resolves additional artifacts during execution | Run full lifecycle online to warm, then verify with `-o` |
+| Offline passes on laptop yet fails on CI | CI has empty cache, different settings/mirror, or different JDK/OS | Compare cache paths, POMs, profiles, settings, wrapper/JDK |
+| Maven Wrapper fails before loading POM | Maven distribution not yet on machine | Provision/warm wrapper while online |
+| `mvn -o clean verify` passes yet HTTP tests fail | Tests/plugins call external services outside Maven Resolver | Mock/stub services or provision offline test services |
+| Entries exist in `~/.m2/repository` yet Maven demands download | Repository-scoped metadata, different local repo path, or missing POM/JAR | Check effective settings and full error; do not copy JARs randomly |
+| Offline `mvn dependency:go-offline` fails immediately | Running preparation goal while cache is still incomplete | Run in a download-permitted phase before switching to `-o` |
+| Only offline `package` passes while `verify` fails | Goals in verify/reporting/integration tests need extra artifacts | Warm the exact required phases/goals |
+| `mvn clean` deletes `target` yet cache remains | `clean` does not delete the local Maven repository | Expected normal behavior |
 
-Khi phân tích lỗi, hãy đọc **tọa độ artifact/plugin thiếu**, **repository ID/URL liên quan**, **phase/goal gây lỗi** và **local repository thật**. Lỗi offline thường là thiếu một đầu vào, chứ không phải do câu lệnh `-o` “không hoạt động”.
+When analyzing errors, read the **missing artifact/plugin coordinates**, **relevant repository ID/URL**, **failing phase/goal**, and **actual local repository**. Offline errors usually indicate a missing input, not a broken `-o` flag.
 
-**Không làm việc sau đây**: xóa toàn bộ `~/.m2/repository` trên máy làm việc chung để “refresh” khi còn chưa biết vấn đề; ghi đè các artifact release bằng JAR tải từ nguồn không rõ; chuyển tạm `-o` thành build online trong CI mà không báo; hoặc tắt test chỉ để đạt trạng thái BUILD SUCCESS.
+**Never do the following:** wipe all of `~/.m2/repository` on a shared work machine to "refresh" before diagnosing; overwrite release artifacts with JARs downloaded from unknown sites; secretly switch `-o` back to online builds in CI without reporting; or skip tests just to achieve `BUILD SUCCESS`.
 
-## 13. Offline build có đồng nghĩa reproducible hoặc hermetic build?
+## 13. Does offline build equal reproducible or hermetic build?
 
-Ba khái niệm liên quan nhưng không đồng nhất:
+Three related yet distinct concepts:
 
-- **Offline build:** Maven không phải lấy thêm artifact từ repository từ xa theo cơ chế giải quyết thông thường và vẫn chạy được với các đầu vào đã sẵn có.
-- **Reproducible build:** với đầu vào và công cụ tương đương, nội dung artifact tạo ra có thể được tạo lại một cách nhất quán; còn phụ thuộc cấu hình timestamp, encoding, toolchain, filesystem và plugin.
-- **Hermetic build:** kiểm soát toàn bộ các đầu vào và chặn phụ thuộc không khai báo vào môi trường ngoài; `-o` chỉ tác động tới Maven Resolver nên chưa đủ để đảm bảo hermetic.
+- **Offline build:** Maven does not need to fetch more artifacts from remote repositories via normal resolution and still builds from already-present inputs.
+- **Reproducible build:** given equivalent inputs and tooling, generated artifact contents can be recreated consistently; also depends on timestamps, encoding, toolchain, filesystem, and plugin configuration.
+- **Hermetic build:** controls all inputs and blocks undeclared external dependencies; `-o` affects only Maven Resolver and is insufficient by itself to guarantee hermeticity.
 
-Một bài lab có thể chứng minh `mvn -o clean verify` đạt PASS nhưng chưa chứng minh JAR bit-for-bit giống nhau giữa máy. Tương tự, `mvn -o` không chặn plugin tự gửi HTTP request tới dịch vụ ngoài Maven.
+A lab run can prove `mvn -o clean verify` passes without proving JARs are bit-for-bit identical across machines. Likewise, `mvn -o` does not stop a plugin from opening HTTP requests to services outside Maven.
 
-Nếu tổ chức cần build tái lập và bảo mật cao, nên kết hợp ghim versions, repository mirror được kiểm soát, kiểm tra checksum, toolchain rõ ràng, kiểm soát biến môi trường, tách secret và một môi trường build hạn chế network thật sự.
+If an organization requires reproducible and high-assurance builds, combine version pinning, controlled repository mirrors, checksum verification, explicit toolchains, environment variable control, secret isolation, and a genuinely network-restricted build environment.
 
-## 14. Checklist kiểm chứng go-offline có đáng tin không?
+## 14. Checklist to verify `go-offline` reliability
 
-Trước khi kết luận dự án hỗ trợ offline build, kiểm tra:
+Before concluding a project supports offline builds, verify:
 
-1. Đã dùng **đúng POM/commit/branch** sẽ dùng ở môi trường offline.
-2. **Maven và JDK** đã được cài hoặc wrapper distribution đã được chuẩn bị.
-3. POM ghim versions của dependencies và plugins quan trọng; parent/BOM có thể phân giải.
-4. **Cùng settings, mirror, active profiles và local repository** được sử dụng trong cả pha chuẩn bị và pha offline.
-5. `dependency:go-offline` đã chạy **online thành công** mà không vô tình loại scope/test/transitive cần thiết.
-6. Đã chạy **toàn bộ lifecycle/goal cần dùng** khi online để warm phần tải động.
-7. Cache có POM/JAR/plugin và metadata phù hợp với repository đã phân giải.
-8. Đã chạy **`mvn -o clean verify`** với cùng cấu hình; không chỉ chạy `compile` hoặc `package` nếu CI cần verify.
-9. Đã thử **các custom goals** hoặc integration tests cần dùng với `-o`.
-10. Nếu yêu cầu **thực sự không có mạng**, đã thử ở môi trường ngắt mạng/chặn egress phù hợp.
-11. Nếu dùng multi-module, đã chọn đúng reactor và nội bộ module có sẵn.
-12. Đã ghi lại phạm vi chứng minh: **lệnh nào, profile nào, JDK/Maven nào, cache nào** đã PASS.
+1. Using the **exact POM/commit/branch** that will run offline.
+2. **Maven and JDK** are installed or the wrapper distribution is prepared.
+3. POM pins versions of critical dependencies and plugins; parents/BOMs resolve.
+4. **Identical settings, mirrors, active profiles, and local repository** are used in both prep and offline phases.
+5. `dependency:go-offline` succeeded **online** without accidentally excluding needed scopes/tests/transitives.
+6. Executed the **entire required lifecycle/goals** online to warm dynamic downloads.
+7. Cache holds POMs/JARs/plugins and metadata matching the resolved repositories.
+8. Executed **`mvn -o clean verify`** with the same config; not merely `compile` or `package` if CI runs `verify`.
+9. Tested **custom goals** or integration tests needed offline with `-o`.
+10. If **true zero network** is required, tested in a network-disconnected or egress-blocked environment.
+11. For multi-module builds, selected the proper reactor and ensured internal modules are available.
+12. Documented the proven scope: **which commands, profiles, JDK/Maven, and cache** passed.
 
-## 15. Bài tập và câu hỏi tự kiểm tra
+## 15. Exercises and self-check questions
 
-1. Giải thích sự khác nhau giữa `dependency:go-offline` và `mvn -o clean verify`. Lệnh nào chủ yếu **chuẩn bị**, lệnh nào **kiểm chứng**?
-2. Tạo dự án `offline-maven-lab`, chọn cache `.maven-repo-lab/` và chạy goal `go-offline` trong lúc có mạng.
-3. Chạy `mvn clean verify` online với **cùng local repository**, xác nhận ba test đều PASS. Tại sao warm cả goal test quan trọng hơn chỉ đọc danh sách dependencies?
-4. Ngắt mạng hoặc hạn chế truy cập repository, chạy `mvn -o clean verify` và `mvn -o exec:java`. Ghi lại stdout `Xin chào, Maven!`.
-5. Chọn một local repository **khác và trống**, thử `mvn -o clean verify`. Dự đoán kiểu lỗi và giải thích tại sao cache trước đó không tự đi theo sang đường dẫn mới.
-6. Trong một dự án khác, chỉ chạy `go-offline` mà không warm test. Nếu Surefire cần provider phát sinh khi chạy, điều gì có thể xảy ra offline?
-7. Tạo profile test (trong một POM riêng để thử), chỉ bật khi chạy `-P integration`. Vì sao chuẩn bị không bật profile ấy có thể bỏ sót dependencies?
-8. Tại sao `mvn dependency:tree` không thay thế việc kiểm chứng đầy đủ cả Maven plugins và custom goals?
-9. Trong dự án multi-module có `common` và `api`, vì sao nên dùng `-pl api -am` khi chỉ chọn module api để build offline?
-10. Phân biệt lỗi thiếu parent POM, thiếu plugin, thiếu test provider, JDK chưa được provision và lỗi HTTP do test tự gọi dịch vụ ngoài.
-11. Nếu có SNAPSHOT dependency mới vừa được publish, `-o` có tự lấy bản mới không? Tại sao?
-12. Một nhóm muốn tuyên bố “hermetic build” chỉ vì `mvn -o clean verify` pass. Cần những điều kiện nào khác để lời tuyên bố đó chính xác?
+1. Explain the difference between `dependency:go-offline` and `mvn -o clean verify`. Which command mainly **prepares**, and which **verifies**?
+2. Create the `offline-maven-lab` project, choose `.maven-repo-lab/` as the cache, and run `go-offline` while online.
+3. Run `mvn clean verify` online against the **same local repository**, confirming all three tests PASS. Why is warming the test goal more thorough than reading a dependency list?
+4. Disconnect from the network or block repository access, run `mvn -o clean verify` and `mvn -o exec:java`. Verify stdout `Xin chào, Maven!`.
+5. Pick a **different, empty** local repository and try `mvn -o clean verify`. Predict the error class and explain why the earlier cache did not follow to the new path.
+6. In another project, run only `go-offline` without warming tests. If Surefire needs a provider resolved at test runtime, what can happen offline?
+7. Create a test profile (in a separate test POM) enabled only via `-P integration`. Why can preparing without that profile miss dependencies?
+8. Why does `mvn dependency:tree` not replace full verification covering Maven plugins and custom goals?
+9. In a multi-module project with `common` and `api`, why use `-pl api -am` when selecting only `api` for an offline build?
+10. Distinguish missing parent POM, missing plugin, missing test provider, unprovisioned JDK, and HTTP failures from tests calling external services.
+11. If a new SNAPSHOT dependency was just published, will `-o` automatically pick up the new build? Why?
+12. A team wants to claim "hermetic builds" merely because `mvn -o clean verify` passes. What other conditions are required for that claim to be accurate?
 
-## 16. Kết luận
+## 16. Conclusion
 
-**`dependency:go-offline` là bước chuẩn bị, `mvn -o` là cơ chế xây dựng ngoại tuyến và phép kiểm chứng phù hợp phải chạy đúng workflow thực tế.** Maven cần nhiều thứ hơn các JAR của mã chính: parent POM, BOM, plugins, transitive dependencies, test provider và đôi khi những thành phần phát sinh động.
+**`dependency:go-offline` is a preparation step, `mvn -o` is the offline execution mode, and proper verification must run the real workflow.** Maven needs more than main-code JARs: parent POMs, BOMs, plugins, transitive dependencies, test providers, and sometimes dynamically resolved components.
 
-Cách học và áp dụng đáng tin nhất:
+Most reliable workflow to learn and apply:
 
-1. Dùng một local repository rõ ràng, không nhầm với `target/`.
-2. Chạy `dependency:go-offline` khi còn mạng.
-3. Warm đầy đủ lifecycle/goal khi online.
-4. Chạy lại cùng workflow với `-o` trên cùng cache, tốt nhất trong môi trường đã ngắt mạng nếu mục tiêu yêu cầu.
-5. Khi lỗi, sửa thiếu artifact/plugin hoặc khác biệt cấu hình **theo bằng chứng**, không xóa cache bừa hoặc bỏ test.
+1. Use an explicit local repository, never confusing it with `target/`.
+2. Run `dependency:go-offline` while online.
+3. Warm the full lifecycle/goals while online.
+4. Re-run the exact workflow with `-o` against the same cache, ideally in a disconnected environment when required.
+5. On failure, fix missing artifacts/plugins or configuration mismatches **based on evidence**, without wiping caches blindly or skipping tests.
 
-## 17. Tài liệu chính thức
+## 17. Official documentation
 
 - [Apache Maven Dependency Plugin — dependency:go-offline](https://maven.apache.org/components/plugins/maven-dependency-plugin/go-offline-mojo.html)
 - [Apache Maven Dependency Plugin — Overview](https://maven.apache.org/plugins/maven-dependency-plugin/)

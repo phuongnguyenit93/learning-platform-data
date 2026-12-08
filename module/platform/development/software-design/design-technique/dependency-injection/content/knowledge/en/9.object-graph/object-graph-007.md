@@ -1,30 +1,30 @@
-# Phá vòng bằng tách trách nhiệm hoặc thay đổi hướng phối hợp
+# Breaking Cycles by Separating Responsibilities or Reversing Coordination Direction
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhìn một **đồ thị đối tượng (object graph)** và nhận diện vòng phụ thuộc giữa các thành phần, thay vì chỉ nhìn thấy một lỗi khởi tạo.
-- Phân biệt **vòng tham chiếu/phụ thuộc** với **gọi đệ quy vô hạn**; một vòng trong đồ thị chưa chắc làm chương trình lặp vô hạn, nhưng có thể gây khó khăn khi lắp ghép, kiểm thử và quản lý vòng đời.
-- Phá vòng bằng cách **tách trách nhiệm điều phối**, **đưa khả năng chung sang một thành phần độc lập** hoặc **đổi hướng trao đổi thông tin**.
-- Giải thích vì sao chỉ thêm interface, đổi sang setter injection hoặc trì hoãn việc tạo đối tượng có thể **không loại bỏ** vòng phụ thuộc thực tế.
-- Lắp ghép một đồ thị không vòng bằng **constructor injection** trong Java thuần, rồi kiểm thử bằng các đối tượng giả trước khi sử dụng DI container.
+- Look at an **object graph** and identify dependency cycles between components rather than seeing only a startup error.
+- Distinguish **reference/dependency cycles** from **infinite recursion**; a cycle in a graph does not necessarily make a program loop forever, yet it can make wiring, testing, and lifecycle management difficult.
+- Break cycles by **extracting orchestration responsibility**, **moving shared capabilities into an independent component**, or **reversing the direction of information exchange**.
+- Explain why merely adding an interface, switching to setter injection, or deferring object creation may **fail to eliminate** the actual dependency cycle.
+- Wire an acyclic graph using **constructor injection** in plain Java, then test it with fakes before using a DI container.
 
-Bài thuộc chương **Đồ thị đối tượng** của chủ đề **Dependency Injection (DI)** và **Inversion of Control (IoC)**. Tư tưởng xuyên suốt là tách việc **sử dụng** dependency khỏi việc **tạo và lắp ghép** chúng. Khi gặp một vòng phụ thuộc, cần xem lại quan hệ trách nhiệm giữa các đối tượng, thay vì chỉ tìm mẹo khiến container khởi tạo được chúng.
+This lesson belongs to the **Object Graph** chapter under **Dependency Injection (DI)** and **Inversion of Control (IoC)**. The central idea is separating **using** dependencies from **creating and wiring** them. When encountering a dependency cycle, re-examine the responsibility relationships among objects rather than just looking for tricks to make a container initialize them.
 
-## 1. Vòng phụ thuộc xuất hiện như thế nào?
+## 1. How Do Dependency Cycles Arise?
 
-Theo quy ước trong bài, cạnh `A → B` có nghĩa **A cần/sử dụng B**. Một vòng xuất hiện khi đi theo các cạnh phụ thuộc và quay về đỉnh ban đầu:
+By convention in this lesson, an edge `A → B` means **A needs/uses B**. A cycle occurs when following dependency edges brings you back to the starting vertex:
 
 ```mermaid
 flowchart LR
-    A["OrderService"] -->|"cần xử lý thanh toán"| B["PaymentService"]
-    B -->|"cần cập nhật đơn hàng"| A
+    A["OrderService"] -->|"needs payment processing"| B["PaymentService"]
+    B -->|"needs order update"| A
 ```
 
-Giả sử `OrderService` gọi `PaymentService.pay(...)`, còn `PaymentService` lại gọi `OrderService.markPaid(...)` khi đã thanh toán. Hai service đang có lý do để giữ tham chiếu đến nhau.
+Suppose `OrderService` calls `PaymentService.pay(...)`, while `PaymentService` calls `OrderService.markPaid(...)` once payment succeeds. Both services now have a reason to hold references to each other.
 
-Một phiên bản mã rút gọn có thể trông như sau (đây là **minh họa cấu trúc**, chưa phải chương trình Java hoàn chỉnh):
+A condensed code version might look like this (this is a **structural illustration**, not a complete Java program):
 
 ```java
 final class OrderService {
@@ -39,7 +39,7 @@ final class OrderService {
     }
 
     void markPaid(String orderId) {
-        // Cập nhật trạng thái đơn hàng.
+        // Update order status.
     }
 }
 
@@ -51,73 +51,73 @@ final class PaymentService {
     }
 
     void pay(Order order) {
-        // Nếu thanh toán thành công:
+        // If payment succeeds:
         orders.markPaid(order.id);
     }
 }
 ```
 
-Ở mức **kiểu**, ta đã có hai cạnh `OrderService → PaymentService` và `PaymentService → OrderService`. Nếu cả hai dependency đều bắt buộc trong constructor và không có instance được dựng sẵn, ta không thể lắp ghép hai đối tượng này một cách trực tiếp bằng các lời gọi `new` thông thường: tạo `OrderService` cần `PaymentService`, nhưng tạo `PaymentService` lại cần `OrderService`.
+At the **type** level, we already have two edges `OrderService → PaymentService` and `PaymentService → OrderService`. If both dependencies are required in constructors and neither instance already exists, we cannot wire these two objects directly with ordinary `new` calls: creating `OrderService` requires `PaymentService`, yet creating `PaymentService` requires `OrderService`.
 
-Một DI container có thể phát hiện chu trình và báo lỗi, hoặc một số framework có cơ chế proxy/lazy reference để xử lý một vài trường hợp. Việc framework khởi tạo được **không chứng minh rằng trách nhiệm giữa hai service đã được phân chia hợp lý**.
+A DI container may detect the cycle and fail, or some frameworks provide proxies/lazy references to handle certain cases. The fact that a framework can instantiate them **does not prove that responsibilities between the two services are well separated**.
 
-### Ba loại quan hệ không nên trộn lẫn
+### Three Relationships Not to Conflate
 
-| Quan hệ | Câu hỏi | Ví dụ |
+| Relationship | Question | Example |
 | --- | --- | --- |
-| **Phụ thuộc theo kiểu** | Lớp A phải biết hợp đồng hay kiểu B nào? | `OrderService` có field `PaymentService`. |
-| **Tham chiếu giữa instance lúc chạy** | Đối tượng cụ thể A đang giữ tham chiếu đến instance nào? | `orders` giữ `payments`, còn `payments` giữ `orders`. |
-| **Thứ tự lời gọi** | Khi chạy một thao tác, phương thức nào gọi phương thức nào? | `checkout()` gọi `pay()`, rồi `pay()` gọi `markPaid()`. |
+| **Type-level dependency** | Which contract or type B must class A know? | `OrderService` has a `PaymentService` field. |
+| **Runtime instance reference** | Which concrete instance does object A hold a reference to? | `orders` holds `payments`, and `payments` holds `orders`. |
+| **Call order** | When running an operation, which method calls which method? | `checkout()` calls `pay()`, then `pay()` calls `markPaid()`. |
 
-Một vòng tham chiếu **không đồng nghĩa** với đệ quy vô hạn: `markPaid()` có thể chỉ cập nhật trạng thái rồi trả về. Ngược lại, một phương thức có thể gọi đệ quy vô hạn ngay cả khi không có hai instance tham chiếu vòng. Ta đang xử lý **vòng trong đồ thị phụ thuộc và cách lắp ghép**, không mặc định rằng có lỗi `StackOverflowError`.
+A reference cycle **is not the same as** infinite recursion: `markPaid()` might simply update state and return. Conversely, a method can recurse infinitely even without two mutually referencing instances. We are addressing **cycles in the dependency graph and wiring**, not assuming a `StackOverflowError`.
 
-## 2. Đọc vòng theo trách nhiệm: vì sao hai phía cần nhau?
+## 2. Reading the Cycle by Responsibility: Why Do Both Sides Need Each Other?
 
-Trước khi sửa mã, hãy trả lời hai câu hỏi:
+Before editing code, answer two questions:
 
-1. `OrderService` cần **khả năng thanh toán** để hoàn tất quy trình checkout.
-2. `PaymentService` thật sự cần **toàn bộ OrderService**, hay chỉ cần **báo kết quả thanh toán** để một thành phần khác cập nhật trạng thái đơn?
+1. `OrderService` needs a **payment capability** to complete the checkout process.
+2. Does `PaymentService` truly need the **entire OrderService**, or does it only need to **report the payment outcome** so another component updates order status?
 
-Thông thường, việc gọi cổng thanh toán và việc lưu trạng thái đơn là **hai trách nhiệm khác nhau**. `PaymentService` không nhất thiết phải biết cách quản lý đơn hàng. Vòng phụ thuộc cho thấy trách nhiệm **điều phối trình tự nghiệp vụ** đang bị chia cho cả hai service.
+Ordinarily, calling a payment gateway and saving order state are **two distinct responsibilities**. `PaymentService` does not need to know how orders are managed. The dependency cycle shows that responsibility for **orchestrating the business sequence** is split across both services.
 
-Có thể chia hệ thống thành ba năng lực:
+We can divide the system into three capabilities:
 
-- `OrderRepository`: đọc đơn và cập nhật trạng thái thanh toán.
-- `PaymentGateway`: thử thanh toán và trả kết quả.
-- `ReceiptSender`: gửi thông báo xác nhận khi đơn đã thanh toán.
+- `OrderRepository`: reads orders and updates payment status.
+- `PaymentGateway`: attempts payment and returns the result.
+- `ReceiptSender`: sends a confirmation notification once the order is paid.
 
-Sau đó giao **một nơi điều phối** là `CheckoutWorkflow` quyết định thứ tự gọi ba khả năng này. Trong phạm vi ví dụ, việc gửi xác nhận là tùy thuộc vào thanh toán thành công.
+Then assign **a single orchestrator**, `CheckoutWorkflow`, to decide the call order across these three capabilities. Within this example, sending the receipt depends on payment succeeding.
 
 ```mermaid
 flowchart TB
-    W["CheckoutWorkflow<br/>(điều phối)"] -->|"tìm và cập nhật đơn"| R["OrderRepository"]
-    W -->|"thử thanh toán"| P["PaymentGateway"]
-    W -->|"gửi xác nhận"| N["ReceiptSender"]
+    W["CheckoutWorkflow<br/>(orchestration)"] -->|"find and update order"| R["OrderRepository"]
+    W -->|"attempt payment"| P["PaymentGateway"]
+    W -->|"send confirmation"| N["ReceiptSender"]
 ```
 
-Đồ thị mới **không có đường phụ thuộc quay ngược về `CheckoutWorkflow`**. Ba thành phần ở dưới không phải gọi nhau để điều phối. `CheckoutWorkflow` không cần biết chúng được tạo bằng cách nào; constructor của nó chỉ nhận các khả năng cần dùng.
+The new graph **has no dependency paths pointing back to `CheckoutWorkflow`**. The three lower components do not call one another for orchestration. `CheckoutWorkflow` does not care how they are created; its constructor simply accepts the capabilities it needs.
 
-### Điều gì đã thay đổi?
+### What Changed?
 
-| Trước | Sau |
+| Before | After |
 | --- | --- |
-| `OrderService` gọi `PaymentService`. | `CheckoutWorkflow` gọi `PaymentGateway`. |
-| `PaymentService` gọi ngược `OrderService.markPaid(...)`. | `PaymentGateway` **trả kết quả** cho `CheckoutWorkflow`. |
-| Hai service cùng tham gia quyết định tiến trình. | Một workflow quyết định khi nào cập nhật đơn và gửi xác nhận. |
-| Hai constructor có thể cần nhau. | Các dependency được tạo trước, workflow được tạo sau. |
+| `OrderService` calls `PaymentService`. | `CheckoutWorkflow` calls `PaymentGateway`. |
+| `PaymentService` calls back `OrderService.markPaid(...)`. | `PaymentGateway` **returns a result** to `CheckoutWorkflow`. |
+| Both services participate in driving the process. | One workflow decides when to update the order and send confirmation. |
+| Both constructors can need each other. | Dependencies are created first; the workflow is created afterward. |
 
-Đây là cách **tách trách nhiệm điều phối** kết hợp **đổi hướng trao đổi kết quả**: cổng thanh toán trả về dữ liệu, còn thành phần điều phối quyết định bước kế tiếp.
+This combines **extracting orchestration responsibility** with **reversing result exchange**: the payment gateway returns data, and the orchestrating component decides the next step.
 
-## 3. Ví dụ Java hoàn chỉnh: từ vòng phụ thuộc sang đồ thị không vòng
+## 3. Complete Java Example: From Dependency Cycle to Acyclic Graph
 
-Chương trình dưới đây dùng **Java thuần**, mô phỏng kho đơn trong bộ nhớ, thanh toán thành công và gửi xác nhận qua console. Nó không kết nối hệ thống thanh toán hay email thật. Lưu toàn bộ mã vào **`Main.java`**:
+The program below uses **plain Java**, simulating an in-memory order store, successful payment, and console confirmation. It does not connect to real payment or email systems. Save the entire code to **`Main.java`**:
 
 ```java
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
-// Dữ liệu đơn được truyền giữa các thành phần.
+// Order data passed between components.
 final class Order {
     final String id;
     final String email;
@@ -133,7 +133,7 @@ final class Order {
     }
 }
 
-// Ba hợp đồng tách biệt, không tham chiếu ngược đến workflow.
+// Three separate contracts, with no back-reference to the workflow.
 interface OrderRepository {
     Order findById(String orderId);
     void markPaid(String orderId);
@@ -162,7 +162,7 @@ final class CheckoutWorkflow {
     boolean checkout(String orderId) {
         Order order = orders.findById(orderId);
         if (order == null) {
-            throw new IllegalArgumentException("Không tìm thấy đơn " + orderId);
+            throw new IllegalArgumentException("Order not found: " + orderId);
         }
 
         boolean paid = payments.charge(order.id, order.amountVnd);
@@ -176,7 +176,7 @@ final class CheckoutWorkflow {
     }
 }
 
-// Implementation demo: giữ dữ liệu trong bộ nhớ.
+// Demo implementation: keeps data in memory.
 final class InMemoryOrderRepository implements OrderRepository {
     private final Map<String, Order> orders = new HashMap<>();
     private final Map<String, Boolean> paid = new HashMap<>();
@@ -194,10 +194,10 @@ final class InMemoryOrderRepository implements OrderRepository {
     @Override
     public void markPaid(String orderId) {
         if (!orders.containsKey(orderId)) {
-            throw new IllegalArgumentException("Không tìm thấy đơn " + orderId);
+            throw new IllegalArgumentException("Order not found: " + orderId);
         }
         paid.put(orderId, true);
-        System.out.println("[DEMO] Đã ghi trạng thái PAID cho " + orderId);
+        System.out.println("[DEMO] Recorded PAID status for " + orderId);
     }
 
     boolean isPaid(String orderId) {
@@ -208,8 +208,8 @@ final class InMemoryOrderRepository implements OrderRepository {
 final class DemoPaymentGateway implements PaymentGateway {
     @Override
     public boolean charge(String orderId, long amountVnd) {
-        System.out.println("[DEMO] Thanh toán " + amountVnd
-                + " VND cho " + orderId);
+        System.out.println("[DEMO] Charged " + amountVnd
+                + " VND for " + orderId);
         return true;
     }
 }
@@ -217,58 +217,58 @@ final class DemoPaymentGateway implements PaymentGateway {
 final class ConsoleReceiptSender implements ReceiptSender {
     @Override
     public void send(String email, String orderId) {
-        System.out.println("[DEMO] Xác nhận đơn " + orderId
-                + " đến " + email);
+        System.out.println("[DEMO] Confirmation for order " + orderId
+                + " sent to " + email);
     }
 }
 
-// Composition root: tạo các thành phần và lắp ghép chúng.
+// Composition root: create components and wire them together.
 public class Main {
     public static void main(String[] args) {
         InMemoryOrderRepository repository = new InMemoryOrderRepository();
-        repository.add(new Order("DH-07", "khach@example.com", 120_000L));
+        repository.add(new Order("DH-07", "customer@example.com", 120_000L));
 
         PaymentGateway gateway = new DemoPaymentGateway();
         ReceiptSender sender = new ConsoleReceiptSender();
         CheckoutWorkflow workflow = new CheckoutWorkflow(repository, gateway, sender);
 
         boolean success = workflow.checkout("DH-07");
-        System.out.println("Thanh toán thành công: " + success);
-        System.out.println("Đơn đã PAID: " + repository.isPaid("DH-07"));
+        System.out.println("Payment succeeded: " + success);
+        System.out.println("Order is PAID: " + repository.isPaid("DH-07"));
     }
 }
 ```
 
-Chạy bằng JDK:
+Run with the JDK:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-[DEMO] Thanh toán 120000 VND cho DH-07
-[DEMO] Đã ghi trạng thái PAID cho DH-07
-[DEMO] Xác nhận đơn DH-07 đến khach@example.com
-Thanh toán thành công: true
-Đơn đã PAID: true
+[DEMO] Charged 120000 VND for DH-07
+[DEMO] Recorded PAID status for DH-07
+[DEMO] Confirmation for order DH-07 sent to customer@example.com
+Payment succeeded: true
+Order is PAID: true
 ```
 
-### Theo dõi các bước lắp ghép
+### Tracing the Wiring Steps
 
-| Thứ tự | Mã trong `Main` | Vai trò |
+| Order | Code in `Main` | Role |
 | --- | --- | --- |
-| 1 | `new InMemoryOrderRepository()` | Tạo kho đơn, chưa cần workflow. |
-| 2 | `new DemoPaymentGateway()` | Tạo provider thực thi `PaymentGateway`. |
-| 3 | `new ConsoleReceiptSender()` | Tạo provider thực thi `ReceiptSender`. |
-| 4 | `new CheckoutWorkflow(repository, gateway, sender)` | **Constructor injection**: ghép ba dependency vào consumer. |
-| 5 | `workflow.checkout("DH-07")` | Thực hiện nghiệp vụ trên đồ thị đã hoàn tất. |
+| 1 | `new InMemoryOrderRepository()` | Creates the order store, needing no workflow. |
+| 2 | `new DemoPaymentGateway()` | Creates the provider implementing `PaymentGateway`. |
+| 3 | `new ConsoleReceiptSender()` | Creates the provider implementing `ReceiptSender`. |
+| 4 | `new CheckoutWorkflow(repository, gateway, sender)` | **Constructor injection**: wires the three dependencies into the consumer. |
+| 5 | `workflow.checkout("DH-07")` | Runs business logic on the completed graph. |
 
-`CheckoutWorkflow` không gọi `new DemoPaymentGateway()` hay tự tìm dependency trong container. Điều này giữ rõ ranh giới giữa **sử dụng** và **tạo/lắp ghép**, đồng thời cho phép thay từng provider ở composition root.
+`CheckoutWorkflow` never calls `new DemoPaymentGateway()` or looks up dependencies in a container. This keeps a crisp boundary between **use** and **creation/wiring**, while letting each provider be swapped at the composition root.
 
-Đồ thị ở mức instance cho lần chạy này:
+Instance-level graph for this run:
 
 ```mermaid
 flowchart LR
@@ -277,13 +277,13 @@ flowchart LR
     W --> S["sender : ConsoleReceiptSender"]
 ```
 
-**Giới hạn của ví dụ:** nếu thanh toán thành công nhưng `markPaid(...)` hoặc `send(...)` thất bại, hệ thống thật cần thiết kế việc thử lại, idempotency, lưu trạng thái trung gian hoặc bù trừ. Phá vòng phụ thuộc **không tự giải quyết** tính nhất quán giữa các tác vụ có tác động phụ.
+**Limitations of the example:** if payment succeeds but `markPaid(...)` or `send(...)` fails, a real system must design retries, idempotency, intermediate state persistence, or compensation. Breaking a dependency cycle **does not automatically solve** consistency across operations with side effects.
 
-## 4. Cách thứ hai: đổi hướng phối hợp bằng cách truyền dữ liệu cần thiết
+## 4. Second Approach: Reversing Coordination Direction by Passing Required Data
 
-Không phải vòng nào cũng đòi hỏi một workflow mới. Đôi khi hai service tham chiếu nhau vì một service **truy vấn ngược** để lấy dữ liệu mà caller đã có.
+Not every cycle demands a new workflow. Sometimes two services reference each other because one service **queries back** for data the caller already possesses.
 
-Ví dụ, `AccountService` cần gửi email chào mừng, nên giữ `WelcomeSender`. Nhưng `WelcomeSender` lại giữ `AccountService` chỉ để gọi `accountService.findEmail(userId)`:
+For example, `AccountService` needs to send a welcome email, so it holds `WelcomeSender`. But `WelcomeSender` holds `AccountService` solely to call `accountService.findEmail(userId)`:
 
 ```mermaid
 flowchart LR
@@ -291,7 +291,7 @@ flowchart LR
     W -->|"findEmail(userId)"| A
 ```
 
-Nếu `AccountService` đã có địa chỉ email sau khi tạo tài khoản, `WelcomeSender` **không cần biết** `AccountService`. Ta đổi contract để caller chuyển dữ liệu cần thiết:
+If `AccountService` already has the email address after creating the account, `WelcomeSender` **does not need to know** `AccountService`. We adjust the contract so the caller passes the needed data:
 
 ```java
 interface WelcomeSender {
@@ -318,7 +318,7 @@ interface UserRepository {
 }
 ```
 
-Đây là đoạn **minh họa API** độc lập với chương trình `Main.java` ở mục 3. `WelcomeSender` chỉ cần email để gửi, còn `AccountService` chịu trách nhiệm tạo tài khoản. Hai dependency hiện là:
+This is an **API illustration** independent of `Main.java` in section 3. `WelcomeSender` only needs the email to send, while `AccountService` is responsible for account creation. The two dependencies are now:
 
 ```mermaid
 flowchart LR
@@ -326,89 +326,89 @@ flowchart LR
     A --> W["WelcomeSender"]
 ```
 
-Ta đã loại cạnh `WelcomeSender → AccountService` bằng cách **đẩy dữ liệu cần thiết qua tham số**. Việc đổi hướng thông tin này là hợp lý khi email là dữ liệu của **một lần gọi**. Không nên đẩy cả `AccountService` hay một `ApplicationContext` vào sender chỉ để nó truy cập một giá trị.
+We removed the edge `WelcomeSender → AccountService` by **pushing required data through parameters**. Reversing information flow this way makes sense when the email is data for **a single call**. Do not pass the entire `AccountService` or an `ApplicationContext` into the sender just so it can access one value.
 
-Nếu sender cần nhiều dữ liệu liên quan, có thể truyền một DTO nhỏ như `WelcomeMessage(userId, email, locale)` thay vì rất nhiều tham số rời rạc. DTO phải chỉ chứa dữ liệu cần thiết; không nên biến nó thành túi chứa các service hoặc container tổng quát.
+If the sender needs several related pieces of data, pass a small DTO such as `WelcomeMessage(userId, email, locale)` instead of many scattered parameters. The DTO should hold only required data; never turn it into a bag of services or a general-purpose container.
 
-## 5. Cách thứ ba: tách khả năng dùng chung ra một thành phần độc lập
+## 5. Third Approach: Extracting Shared Capability into an Independent Component
 
-Một tình huống khác: hai service cần qua lại vì cùng nắm một phần logic được tái sử dụng. Ví dụ:
+Another situation: two services go back and forth because both hold part of a reusable rule. For example:
 
-- `InvoiceService` gọi `ShippingService` để tính phí giao hàng.
-- `ShippingService` gọi `InvoiceService` để lấy quy tắc ưu đãi/thuế dùng khi tính phí.
+- `InvoiceService` calls `ShippingService` to calculate shipping fees.
+- `ShippingService` calls `InvoiceService` to retrieve discount/tax rules used in calculating shipping.
 
-Nếu quy tắc tính toán đó không thực sự thuộc quyền sở hữu riêng của `InvoiceService`, có thể tách nó thành một `PricingPolicy` độc lập. Khi đó mỗi service phụ thuộc **trực tiếp vào điều mình cần**:
+If that calculation rule does not truly belong exclusively to `InvoiceService`, extract it into an independent `PricingPolicy`. Each service then depends **directly on what it needs**:
 
 ```mermaid
 flowchart TB
     I["InvoiceService"] --> P["PricingPolicy"]
     S["ShippingService"] --> P
-    I -->|"nếu thực sự cần kết quả vận chuyển"| S
+    I -->|"if shipping result is genuinely needed"| S
 ```
 
-Đồ thị này không có cạnh `ShippingService → InvoiceService`. Sự tách biệt làm rõ rằng hai bên đang dùng **một quy tắc chung**, thay vì bắt một service làm nơi chứa mọi tiện ích cho service còn lại.
+This graph has no `ShippingService → InvoiceService` edge. The separation makes clear that both sides use **a shared rule**, rather than forcing one service to act as a utility bucket for the other.
 
-Tuy nhiên, **không nên tách lớp chỉ để làm mất mũi tên trên sơ đồ**. `PricingPolicy` phải có trách nhiệm nghiệp vụ có nghĩa, hợp đồng rõ và có thể kiểm thử độc lập. Nếu lớp mới chỉ gọi vòng qua các service cũ, vòng thực tế vẫn có thể tồn tại ở cấp độ instance hoặc lời gọi.
+However, **do not extract a class merely to erase an arrow from a diagram**. `PricingPolicy` must carry a meaningful business responsibility, a clear contract, and be independently testable. If the new class simply calls around through the old services, the actual cycle may still exist at the instance or call level.
 
-## 6. Những cách tưởng đã phá vòng nhưng thực ra chưa
+## 6. Approaches That Look Like They Broke the Cycle but Actually Haven't
 
-### 6.1. Chỉ thêm interface
+### 6.1. Merely Adding an Interface
 
-Giả sử sửa `OrderService` để phụ thuộc vào `PaymentPort` thay vì `PaymentService`:
+Suppose `OrderService` is changed to depend on `PaymentPort` instead of `PaymentService`:
 
 ```java
 interface PaymentPort {
     void pay(Order order);
 }
 
-// OrderService giữ PaymentPort, nhưng implementation của PaymentPort
-// vẫn giữ một tham chiếu tới OrderService để gọi markPaid(...).
+// OrderService holds PaymentPort, yet the PaymentPort implementation
+// still holds a reference to OrderService to call markPaid(...).
 ```
 
-Nếu runtime vẫn nối `orders → paymentsImplementation → orders`, **vòng tham chiếu vẫn còn**. Interface có thể giúp đảo chiều phụ thuộc **mã nguồn**, nhưng không tự thay đổi cách hai instance cần và giữ nhau. Hãy vẽ **cả đồ thị kiểu và đồ thị instance**, rồi hỏi xem mũi tên nào thực sự biến mất.
+If runtime still wires `orders → paymentsImplementation → orders`, **the reference cycle remains**. An interface can invert **source-code** dependency direction, but it does not automatically change how two instances need and retain each other. Draw **both the type graph and the instance graph**, then ask which arrow truly disappeared.
 
-### 6.2. Đổi sang setter injection để tạo lần lượt
+### 6.2. Switching to Setter Injection to Instantiate Sequentially
 
-Một cách đối phó thường thấy là tạo `A` chưa có `B`, tạo `B` tham chiếu `A`, rồi gọi `A.setB(b)`. Cách đó có thể làm bước khởi tạo chạy được, nhưng:
+A common workaround is creating `A` without `B`, creating `B` referencing `A`, then calling `A.setB(b)`. That can let initialization run, but:
 
-- Đồ thị cuối vẫn có `A → B → A`.
-- Có khoảng thời gian `A` chưa hợp lệ hoặc chưa được cấu hình.
-- Việc thiết lập thứ tự, kiểm thử và an toàn đồng thời có thể phức tạp hơn.
+- The final graph still has `A → B → A`.
+- There is an interval where `A` is invalid or unconfigured.
+- Ordering, testing, and thread safety become harder.
 
-Setter injection có chỗ dùng cho dependency **tùy chọn hoặc có lý do thay đổi**, nhưng không nên là cách mặc định để che một vòng giữa các dependency bắt buộc.
+Setter injection has its place for **optional or legitimately mutable** dependencies, but it should not be the default way to mask a cycle among required dependencies.
 
-### 6.3. Dùng `Supplier`, lazy proxy hay `Provider<T>`
+### 6.3. Using `Supplier`, Lazy Proxies, or `Provider<T>`
 
-Tiêm một factory/lazy reference có thể **trì hoãn** việc lấy `B` cho tới lúc gọi phương thức của `A`. Điều đó đôi khi hợp lý khi đối tượng **ngắn hạn** hoặc **được chọn theo ngữ cảnh**, nhưng nếu tại lúc chạy `A` vẫn cần `B` và `B` vẫn cần `A`, phần trách nhiệm trùng lặp chưa biến mất.
+Injecting a factory/lazy reference can **defer** fetching `B` until a method on `A` is invoked. That can be appropriate when an object is **short-lived** or **contextually selected**, yet if at runtime `A` still needs `B` and `B` still needs `A`, the overlapping responsibility has not disappeared.
 
-Tương tự, việc chuyển mọi `new` vào DI container hoặc gọi `container.getBean(...)` từ service chỉ đổi cơ chế tra cứu. **Container không thay thế việc quyết định ai điều phối ai.**
+Similarly, moving all `new` calls into a DI container or calling `container.getBean(...)` from a service only changes the lookup mechanism. **A container does not replace deciding who orchestrates whom.**
 
-### 6.4. Đổi sang sự kiện chỉ để tránh constructor cycle
+### 6.4. Switching to Events Just to Avoid a Constructor Cycle
 
-Event/callback có thể phù hợp nếu nghiệp vụ thực sự cần xử lý **sau khi** một sự kiện xảy ra, không đòi hỏi kết quả tức thời. Chẳng hạn, thanh toán phát `PaymentAccepted` và một handler độc lập cập nhật thông tin theo mô hình eventual consistency.
+Events/callbacks can fit if business logic genuinely needs processing **after** an event occurs without requiring an immediate result. For instance, payment publishes `PaymentAccepted` and an independent handler updates information under eventual consistency.
 
-Tuy nhiên, một event bus có thể vẫn giữ tham chiếu đến handler; hãy vẽ cả đồ thị **runtime** của bus, publisher, handler và các dependency con. Đừng mặc định việc dùng sự kiện tự động loại bỏ mọi chu trình. Ngoài ra cần xác định thứ tự xử lý, giao dịch, lỗi, retry, idempotency và thời điểm kết quả được xem là hoàn thành. Nếu nghiệp vụ cần cập nhật đơn **đồng bộ trước khi trả kết quả**, một workflow trả kết quả trực tiếp thường dễ hiểu hơn sự kiện bất đồng bộ.
+However, an event bus may still hold references to handlers; draw the full **runtime** graph of the bus, publishers, handlers, and sub-dependencies. Never assume events automatically eliminate all cycles. You must also define ordering, transactions, failures, retries, idempotency, and when the outcome is considered complete. If business logic must update the order **synchronously before returning**, a workflow that returns a direct result is usually easier to reason about than asynchronous events.
 
-## 7. Scope và vòng đời cũng có thể làm lộ vòng phụ thuộc
+## 7. Scope and Lifecycle Can Also Expose Dependency Cycles
 
-Một đồ thị không vòng vẫn phải quản lý đúng **scope**. Ví dụ, `CheckoutWorkflow` được tạo một lần và dùng lại cho nhiều request, còn thông tin khách hiện tại là dữ liệu theo **mỗi lời gọi**. Không được lưu `currentCustomer` trong field thay đổi của workflow dùng chung chỉ để tránh truyền tham số.
+Even an acyclic graph must manage **scope** properly. For example, `CheckoutWorkflow` is created once and reused across requests, while current customer details are **per-call** data. Never store `currentCustomer` in a mutable field on a shared workflow just to avoid passing parameters.
 
-| Thành phần | Vòng đời có thể phù hợp | Lưu ý |
+| Component | Suitable lifecycle | Notes |
 | --- | --- | --- |
-| `CheckoutWorkflow` | Một instance tái sử dụng nếu không giữ trạng thái request | Constructor nhận các dependency ổn định. |
-| `PaymentGateway` | Client dùng chung nếu implementation an toàn luồng | Nơi tạo quản lý cấu hình và tài nguyên dùng chung. |
-| `Order` | Dữ liệu của một lần xử lý | Truyền hoặc tải theo thao tác; không cần đưa vào container. |
-| Transaction/session có khả năng đóng | Một thao tác hoặc request | Tiêm một factory hẹp nếu phải mở phiên mới; quy định ai đóng. |
+| `CheckoutWorkflow` | One reusable instance if holding no request state | Constructor receives stable dependencies. |
+| `PaymentGateway` | Shared client if implementation is thread-safe | Creator manages configuration and shared resources. |
+| `Order` | Single-operation data | Passed or loaded per operation; does not belong in a container. |
+| Closeable transaction/session | Single operation or request | Inject a narrow factory if a new session must be opened; specify who closes it. |
 
-Một số DI container còn báo lỗi khi một dependency có scope ngắn bị inject trực tiếp vào một consumer sống lâu. Cách xử lý là điều chỉnh đúng ranh giới vòng đời, không dùng một tham chiếu lazy để che mọi vấn đề.
+Some DI containers even fail when a short-scoped dependency is injected directly into a long-lived consumer. The fix is aligning lifecycle boundaries properly, not hiding everything behind a lazy reference.
 
-Trong Java thuần, nếu cần tạo một phiên thanh toán riêng mỗi lần gọi, có thể tiêm `PaymentSessionFactory` vào workflow rồi mở/đóng session trong phương thức xử lý. Factory chỉ nên cấp **đúng loại tài nguyên cần thiết**; tránh đưa nguyên `Container` vào workflow. **Factory không phải phép phá vòng tự động**: nếu factory lại giữ workflow để gọi ngược, cần tiếp tục xem lại đồ thị.
+In plain Java, if a separate payment session must be created per call, inject a `PaymentSessionFactory` into the workflow and open/close the session inside the handling method. The factory should provide **only the exact resource type needed**; avoid passing the entire `Container` into the workflow. **A factory is not an automatic cycle breaker**: if the factory holds the workflow to call back into it, revisit the graph.
 
-## 8. Kiểm thử đồ thị sau khi phá vòng bằng Java thuần
+## 8. Testing the Graph After Breaking the Cycle in Plain Java
 
-Không cần DI container để kiểm tra việc `CheckoutWorkflow` chỉ điều phối ba dependency theo hợp đồng. Tạo đối tượng giả ghi nhận lời gọi, sau đó thử cả đường **thành công** và **thanh toán bị từ chối**.
+No DI container is needed to verify that `CheckoutWorkflow` coordinates its three dependencies per contract. Create fakes that record invocations, then test both the **success** and **payment rejected** paths.
 
-Lưu **`CheckoutWorkflowCheck.java`** cạnh `Main.java`:
+Save **`CheckoutWorkflowCheck.java`** alongside `Main.java`:
 
 ```java
 public class CheckoutWorkflowCheck {
@@ -464,72 +464,72 @@ public class CheckoutWorkflowCheck {
                 || payments.charges != 1 || payments.lastAmount != 70_000L
                 || receipts.sends != 1
                 || !"test@example.com".equals(receipts.lastEmail)) {
-            throw new AssertionError("Đường thành công không đúng");
+            throw new AssertionError("Success path is incorrect");
         }
 
-        // Dùng lại workflow, nhưng gateway từ chối thanh toán lần thứ hai.
+        // Reuse workflow, but the gateway rejects the second payment.
         payments.approved = false;
         boolean failed = workflow.checkout("DH-T");
         if (failed || orders.finds != 2 || orders.marks != 1
                 || payments.charges != 2 || receipts.sends != 1) {
-            throw new AssertionError("Không được cập nhật/gửi khi thanh toán thất bại");
+            throw new AssertionError("Must not update/send when payment fails");
         }
 
-        System.out.println("PASS: workflow điều phối đúng các dependency");
+        System.out.println("PASS: workflow coordinates dependencies properly");
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java CheckoutWorkflowCheck.java
 java CheckoutWorkflowCheck
 ```
 
-Phép kiểm tra chỉ cần **ba fake**, vì constructor của `CheckoutWorkflow` công khai đầy đủ những collaborator bắt buộc. Không phải dựng `OrderService`, `PaymentService` thành cặp phụ thuộc vòng, và không cần chạy container hay khởi động hạ tầng. Nó kiểm tra quan hệ phối hợp; những ràng buộc giao dịch và lỗi mạng cần thêm bài kiểm thử integration ở bước phát triển thực tế.
+The test needs only **three fakes**, because `CheckoutWorkflow`'s constructor openly declares all required collaborators. There is no need to wire `OrderService` and `PaymentService` into a circular pair, and no container or infrastructure startup is required. It verifies coordination relationships; transactional guarantees and network failures require integration tests in real development.
 
-## 9. Quy trình nhận diện và phá vòng trong một codebase
+## 9. Process for Identifying and Breaking Cycles in a Codebase
 
-1. **Vẽ cạnh đúng chiều:** với mỗi lớp, ghi `consumer → dependency` từ constructor/field và các lời gọi. Đừng nhầm thứ tự thực thi với chiều phụ thuộc.
-2. **Tìm chu trình:** bắt đầu ở một service và đi theo các cạnh; nếu quay về đỉnh đã nằm trên đường hiện tại, có vòng. Với đồ thị lớn, thuật toán DFS hoặc tìm **thành phần liên thông mạnh (SCC)** có thể giúp xác định nhóm thành phần cùng tham gia chu trình.
-3. **Kiểm tra từng cạnh trong vòng:** vì sao `A` cần `B`? Nó cần toàn bộ service hay chỉ một giá trị, sự kiện hoặc khả năng cụ thể?
-4. **Tìm nơi đặt trách nhiệm điều phối:** nếu hai service gọi ngược nhau để nối các bước nghiệp vụ, cân nhắc workflow/coordinator riêng; các bước con nên trả kết quả qua hợp đồng.
-5. **Tách logic dùng chung nếu có:** nếu hai service chỉ cần một quy tắc chung, tách thành một thành phần độc lập có trách nhiệm rõ.
-6. **Thay việc truy vấn ngược bằng dữ liệu đầu vào:** nếu đối tượng được gọi chỉ cần dữ liệu caller đã biết, chuyển dữ liệu qua tham số hoặc DTO nhỏ.
-7. **Vẽ lại đồ thị kiểu và đồ thị instance:** kiểm tra cạnh nào đã thực sự mất; đừng chỉ dựa vào việc chương trình biên dịch hay container khởi động được.
-8. **Lắp ghép từ đỉnh lá tại composition root:** tạo repository/gateway/sender trước, consumer điều phối sau; xác nhận scope và quyền sở hữu tài nguyên.
-9. **Kiểm thử độc lập:** thay từng dependency bằng fake, kiểm tra đường thành công/thất bại và tránh các lời gọi ngược không cần thiết.
+1. **Draw edges in the right direction:** for each class, write `consumer → dependency` from constructors/fields and calls. Do not confuse execution sequence with dependency direction.
+2. **Find cycles:** start at a service and follow edges; if you return to a vertex already on the current path, there is a cycle. In large graphs, DFS or finding **strongly connected components (SCC)** helps identify groups of components participating in cycles.
+3. **Inspect each edge in the cycle:** why does `A` need `B`? Does it need the entire service or just a value, event, or specific capability?
+4. **Locate orchestration responsibility:** if two services call back into each other to chain business steps, consider a dedicated workflow/coordinator; sub-steps should return results through their contracts.
+5. **Extract shared logic if present:** if two services just need a common rule, extract it into an independent component with a clear responsibility.
+6. **Replace back-queries with input data:** if the callee only needs data the caller already has, pass it via parameters or a small DTO.
+7. **Redraw both type and instance graphs:** verify which edges actually vanished; do not rely merely on whether the program compiles or a container boots.
+8. **Wire from leaf nodes at the composition root:** create repository/gateway/sender first, orchestrating consumers afterward; verify scopes and resource ownership.
+9. **Test independently:** replace each dependency with a fake, verify success/failure paths, and avoid unnecessary reverse calls.
 
-### Những ngộ nhận thường gặp
+### Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Vòng phụ thuộc luôn gây `StackOverflowError`.” | Vòng tham chiếu và gọi đệ quy vô hạn là hai hiện tượng khác nhau. |
-| “Chỉ cần đổi một bên sang interface là hết vòng.” | Phải xem đồ thị **instance**; implementation có thể vẫn giữ tham chiếu quay lại consumer. |
-| “Setter injection/lazy reference đã phá vòng.” | Có thể chỉ giúp khởi tạo, trong khi đồ thị sử dụng cuối cùng vẫn có chu trình. |
-| “Đưa toàn bộ logic sang một lớp lớn là tốt nhất.” | Workflow chỉ nên điều phối; từng dependency giữ trách nhiệm chuyên biệt và kiểm thử được. |
-| “Tạo event bus là hết coupling.” | Cần xem đồ thị đăng ký handler và ngữ nghĩa đồng bộ/bất đồng bộ, lỗi và nhất quán. |
-| “DI container sẽ tự giải quyết thiết kế vòng.” | Container lắp ghép theo mô hình đã thiết kế; ranh giới trách nhiệm vẫn do lập trình viên quyết định. |
+| "Dependency cycles always cause `StackOverflowError`." | Reference cycles and infinite recursion are two different phenomena. |
+| "Just turning one side into an interface removes the cycle." | Check the **instance** graph; the implementation may still hold a reference back to the consumer. |
+| "Setter injection / lazy references already broke the cycle." | They may only enable construction while the final usage graph remains cyclic. |
+| "Putting all logic into one huge class is best." | A workflow should only orchestrate; each dependency keeps its specialized, testable responsibility. |
+| "Creating an event bus eliminates all coupling." | Inspect the handler registration graph along with sync/async semantics, errors, and consistency. |
+| "The DI container will resolve cyclic design automatically." | Containers wire according to the designed model; responsibility boundaries remain the developer's job. |
 
-## 10. Bài tập vận dụng
+## 10. Applied Exercise
 
-Xét hai service:
+Consider two services:
 
 ```text
 ReservationService → BillingService
 BillingService → ReservationService
 ```
 
-`ReservationService.reserve(...)` gọi tính phí. `BillingService` lại gọi `ReservationService.confirm(...)` sau khi thu phí.
+`ReservationService.reserve(...)` calls billing. `BillingService` then calls `ReservationService.confirm(...)` after collecting payment.
 
-Hãy tự trả lời:
+Answer for yourself:
 
-1. Vòng nằm ở đồ thị kiểu, đồ thị instance hay cả hai nếu mỗi service giữ tham chiếu tới service còn lại?
-2. Nếu `BillingService` chỉ cần trả `PaymentResult`, thành phần nào nên nhận kết quả rồi gọi `ReservationRepository.confirm(...)`?
-3. Nếu `BillingService` gọi ngược chỉ để lấy `currency` mà caller đã biết, thay đổi hợp đồng nào sẽ bỏ được cạnh đó?
-4. Nếu sử dụng `Provider<ReservationService>` bên trong billing, điều gì **chưa được giải quyết** ở mức trách nhiệm?
+1. Is the cycle in the type graph, the instance graph, or both if each service holds a reference to the other?
+2. If `BillingService` only needs to return `PaymentResult`, which component should receive the result and call `ReservationRepository.confirm(...)`?
+3. If `BillingService` calls back only to fetch `currency` that the caller already knows, what contract change eliminates that edge?
+4. If `Provider<ReservationService>` is used inside billing, what remains **unresolved** at the responsibility level?
 
-**Gợi ý:** (1) Cả hai, nếu hai instance thực sự giữ tham chiếu quay lại nhau. (2) Một `ReservationWorkflow` hoặc coordinator chịu trách nhiệm gọi billing rồi cập nhật đặt chỗ; billing chỉ thực hiện nhiệm vụ thanh toán. (3) Truyền `currency` vào lời gọi phù hợp hoặc DTO yêu cầu thanh toán, thay vì gọi ngược reservation service. (4) Provider có thể trì hoãn việc tạo/lấy instance nhưng billing vẫn biết và cần reservation service; vòng trách nhiệm còn nguyên.
+**Hints:** (1) Both, if the two instances actually retain references back to each other. (2) A `ReservationWorkflow` or coordinator responsible for calling billing and then updating the reservation; billing only handles payment. (3) Pass `currency` in the relevant call or payment request DTO instead of calling back into the reservation service. (4) A provider can defer creating/fetching the instance, yet billing still knows and needs the reservation service; the responsibility cycle remains intact.
 
-Một đồ thị tốt không nhất thiết có ít lớp nhất; điều quan trọng là mỗi cạnh có **lý do nghiệp vụ rõ ràng**, các phụ thuộc bắt buộc được thể hiện minh bạch và **việc điều phối có hướng nhất quán**. Khi chuyển sang DI container, nguyên tắc phá vòng này vẫn giữ nguyên: hãy thiết kế và lắp ghép các đối tượng sao cho chúng có thể cộng tác qua hợp đồng cụ thể mà không phải tạo hoặc tra cứu ngược lẫn nhau.
+A good graph does not necessarily have the fewest classes; what matters is that every edge has a **clear business reason**, required dependencies are explicit, and **orchestration flows in a consistent direction**. When adopting a DI container, these cycle-breaking principles stay the same: design and wire objects so they collaborate through concrete contracts without having to instantiate or look up each other in reverse.

@@ -1,16 +1,16 @@
-# Đánh giá ảnh hưởng của việc nâng cấp hoặc hạ phiên bản thư viện
+# Evaluating the Impact of Upgrading or Downgrading Library Versions
 
-Một dự án Java thường phụ thuộc vào nhiều thư viện bên ngoài. Khi nâng phiên bản thư viện, nhóm có thể nhận được bản sửa lỗi, tính năng mới hoặc bản vá bảo mật. Tuy nhiên, phiên bản mới cũng có thể thay đổi API, hành vi, dependency bắc cầu, yêu cầu JDK hoặc cách cấu hình. Hạ phiên bản đôi khi giúp xử lý một lỗi tương thích, nhưng cũng có thể làm mất bản vá bảo mật hoặc đưa dự án trở lại một hành vi đã lỗi thời.
+A Java project typically depends on many external libraries. When upgrading a library version, a team can gain bug fixes, new features, or security patches. However, a new version can also change APIs, behavior, transitive dependencies, JDK requirements, or configuration. Downgrading sometimes helps work around a compatibility issue, yet it can remove security patches or reintroduce outdated behavior.
 
-Vì vậy, thay đổi phiên bản thư viện cần được xem là một thay đổi kỹ thuật có ảnh hưởng đến toàn bộ ứng dụng. Cần xác định phần nào đang sử dụng thư viện, phiên bản mới hoặc cũ thay đổi điều gì, dependency graph được phân giải ra sao và những kiểm thử nào đủ để xác nhận kết quả.
+Therefore, changing a library version should be treated as an engineering change affecting the entire application. You must identify which parts use the library, what the new or old version changes, how the dependency graph resolves, and which tests suffice to verify the outcome.
 
-Bài học này trình bày cách đánh giá tác động của việc nâng cấp và hạ cấp thư viện, cách kiểm tra dependency graph trong Maven và Gradle, các loại tương thích cần xem xét và một quy trình thay đổi có kiểm soát.
+This lesson explains how to evaluate the impact of upgrading and downgrading libraries, how to inspect the dependency graph in Maven and Gradle, which types of compatibility to consider, and a controlled workflow for applying version changes.
 
-## 1. Vì sao thay đổi phiên bản thư viện có thể ảnh hưởng đến ứng dụng?
+## 1. Why can changing a library version affect the application?
 
-Một thư viện không chỉ là một file JAR. Nó cung cấp lớp, interface, phương thức, kiểu dữ liệu, tài nguyên và có thể kéo theo nhiều dependency khác. Mã nguồn ứng dụng có thể gọi trực tiếp API của thư viện, còn các thành phần khác có thể phụ thuộc vào hành vi hoặc phiên bản của nó.
+A library is more than a single JAR file. It provides classes, interfaces, methods, data types, and resources, and may pull in many other dependencies. Application code may call the library's API directly, while other components may rely on its behavior or version.
 
-Ví dụ, ứng dụng khai báo:
+For example, the application declares:
 
 ```groovy
 dependencies {
@@ -18,126 +18,126 @@ dependencies {
 }
 ```
 
-Ứng dụng sử dụng Jackson để đọc và ghi JSON. Khi đổi sang phiên bản mới hơn, có thể xảy ra các thay đổi:
+The application uses Jackson to read and write JSON. Switching to a newer version can introduce changes such as:
 
-- Một API cũ bị deprecated hoặc bị loại bỏ.
-- Hành vi xử lý JSON thay đổi.
-- Dependency bắc cầu được nâng lên phiên bản khác.
-- Yêu cầu Java tối thiểu tăng.
-- Cách cấu hình hoặc mặc định của thư viện thay đổi.
-- Một lỗi bảo mật được sửa.
-- Một lỗi mới hoặc vấn đề hiệu năng xuất hiện.
+- An older API is deprecated or removed.
+- JSON processing behavior changes.
+- Transitive dependencies are upgraded to different versions.
+- Minimum Java version requirement increases.
+- Library configuration or defaults change.
+- A security vulnerability is fixed.
+- A new bug or performance issue appears.
 
-Tác động không chỉ giới hạn ở mã nguồn import thư viện. Một dependency khác có thể cũng sử dụng thư viện đó. Vì thế, thay đổi một phiên bản có thể ảnh hưởng đến nhiều module trong dependency graph.
+The impact is not confined to source files importing the library. Another dependency may also use that library. Consequently, changing one version can affect multiple modules in the dependency graph.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng"] --> B["Thư viện A"]
-    A --> C["Thư viện B"]
-    B --> D["Thư viện dùng chung"]
+    A["Application"] --> B["Library A"]
+    A --> C["Library B"]
+    B --> D["Shared library"]
     C --> D
-    D --> E["Dependency bắc cầu"]
+    D --> E["Transitive dependency"]
 ```
 
-Nếu thay đổi phiên bản thư viện dùng chung, cả nhánh A và B có thể chịu ảnh hưởng dù mã nguồn của chúng không thay đổi.
+If the shared library's version changes, both branches A and B can be affected even though their own source code did not change.
 
-## 2. Nâng cấp và hạ cấp có mục tiêu khác nhau
+## 2. Upgrades and downgrades have different goals
 
-### 2.1. Nâng cấp (upgrade)
+### 2.1. Upgrade
 
-Nâng cấp là chuyển từ phiên bản đang dùng sang phiên bản mới hơn.
+Upgrading moves from the currently used version to a newer version.
 
-Những lý do phổ biến:
+Common reasons include:
 
-- Sửa lỗi đã biết.
-- Vá lỗ hổng bảo mật.
-- Hỗ trợ JDK hoặc framework mới.
-- Nhận tính năng mới.
-- Cải thiện hiệu năng hoặc khả năng mở rộng.
-- Thay đổi API để phù hợp kiến trúc mới.
-- Dùng phiên bản còn được nhà phát hành hỗ trợ.
+- Fixing known bugs.
+- Patching security vulnerabilities.
+- Supporting newer JDKs or frameworks.
+- Gaining new features.
+- Improving performance or scalability.
+- Updating APIs to fit new architecture.
+- Staying on a vendor-supported release.
 
-Nâng cấp có thể nhỏ, chẳng hạn từ 2.4.1 lên 2.4.2, hoặc lớn, chẳng hạn từ 2.x lên 3.x. Mức rủi ro phụ thuộc quy tắc versioning của nhà phát hành và nội dung thay đổi thực tế.
+An upgrade may be small, such as `2.4.1` to `2.4.2`, or large, such as `2.x` to `3.x`. Risk levels depend on the publisher's versioning practices and actual change contents.
 
-### 2.2. Hạ cấp (downgrade)
+### 2.2. Downgrade
 
-Hạ cấp là chuyển từ phiên bản đang dùng sang phiên bản cũ hơn.
+Downgrading moves from the currently used version to an older version.
 
-Những lý do có thể gặp:
+Reasons that may arise include:
 
-- Phiên bản mới gây lỗi runtime.
-- Một plugin hoặc framework chưa tương thích.
-- Có regression ảnh hưởng đến chức năng quan trọng.
-- Phiên bản mới yêu cầu JDK cao hơn môi trường triển khai.
-- Cần khôi phục hành vi ổn định trong thời gian điều tra lỗi.
+- A new version causes runtime failures.
+- A plugin or framework is not yet compatible.
+- A regression affects critical functionality.
+- A new version requires a higher JDK than the deployment environment provides.
+- Restoring stable behavior temporarily while investigating a bug.
 
-Hạ cấp có thể giúp khôi phục hoạt động trong ngắn hạn, nhưng cần đánh giá những gì bị mất:
+Downgrading can restore service in the short term, yet you must assess what is lost:
 
-- Bản vá bảo mật có thể bị mất.
-- Một lỗi đã được sửa ở phiên bản mới có thể xuất hiện trở lại.
-- API hoặc tính năng mà mã nguồn đang sử dụng có thể không còn.
-- Dependency bắc cầu có thể quay về phiên bản cũ.
-- Phiên bản cũ có thể không còn được hỗ trợ.
+- Security patches may be lost.
+- A bug fixed in the newer version may reappear.
+- APIs or features the source code already uses may no longer exist.
+- Transitive dependencies may revert to older versions.
+- The older version may no longer be supported.
 
-Hạ cấp nên có lý do rõ ràng, phạm vi ảnh hưởng được xác định và kế hoạch quay lại phiên bản được hỗ trợ.
+A downgrade should have an explicit rationale, a bounded impact scope, and a plan to return to a supported version.
 
-## 3. Hiểu version number trước khi thay đổi
+## 3. Understanding version numbers before changing them
 
-Nhiều thư viện Java sử dụng quy ước gần với Semantic Versioning (SemVer), thường có dạng:
+Many Java libraries follow conventions close to Semantic Versioning (SemVer), commonly formatted as:
 
 ```text
 MAJOR.MINOR.PATCH
 ```
 
-Theo SemVer:
+Under SemVer:
 
-- MAJOR: thay đổi không tương thích với API công khai trước đó.
-- MINOR: bổ sung chức năng theo cách tương thích ngược.
-- PATCH: sửa lỗi theo cách tương thích ngược.
+- MAJOR: incompatible changes to the prior public API.
+- MINOR: new functionality added in a backward-compatible manner.
+- PATCH: backward-compatible bug fixes.
 
-Ví dụ, với thư viện tuân thủ SemVer:
+For example, for a library adhering to SemVer:
 
-| Thay đổi | Ví dụ | Kỳ vọng theo SemVer |
+| Change | Example | SemVer expectation |
 |---|---|---|
-| Patch | 2.4.1 → 2.4.2 | Sửa lỗi, giữ tương thích |
-| Minor | 2.4.1 → 2.5.0 | Thêm chức năng tương thích ngược |
-| Major | 2.4.1 → 3.0.0 | Có thể có thay đổi không tương thích |
+| Patch | 2.4.1 → 2.4.2 | Bug fixes, preserves compatibility |
+| Minor | 2.4.1 → 2.5.0 | Adds backward-compatible features |
+| Major | 2.4.1 → 3.0.0 | May contain incompatible changes |
 
-Tuy nhiên, **không phải mọi thư viện Java đều tuân thủ SemVer nghiêm ngặt**. Một số dự án có quy ước version riêng; phiên bản có thể chứa hậu tố như alpha, beta, rc, SNAPSHOT hoặc build metadata. Một số thư viện cũng thay đổi hành vi trong bản minor hoặc patch.
+However, **not every Java library strictly follows SemVer**. Some projects use custom versioning schemes; versions can carry suffixes such as `alpha`, `beta`, `rc`, `SNAPSHOT`, or build metadata. Some libraries also change behavior in minor or patch releases.
 
-Do đó, không nên quyết định mức độ an toàn chỉ dựa trên số phiên bản. Luôn đọc release notes, changelog, migration guide và chính sách tương thích của nhà phát hành.
+Therefore, do not judge safety based solely on version numbers. Always read release notes, changelogs, migration guides, and publisher compatibility policies.
 
-### 3.1. Phiên bản mới hơn không tự động tốt hơn trong mọi tình huống
+### 3.1. A newer version is not automatically better in every situation
 
-Một phiên bản mới có thể sửa nhiều lỗi nhưng đồng thời:
+A new version can fix many bugs while simultaneously:
 
-- Bỏ hỗ trợ JDK cũ.
-- Đổi API.
-- Thay đổi mặc định.
-- Nâng phiên bản dependency bắc cầu.
-- Yêu cầu cập nhật cấu hình.
-- Có regression trong một trường hợp sử dụng cụ thể.
+- Dropping support for older JDKs.
+- Changing APIs.
+- Altering defaults.
+- Upgrading transitive dependency versions.
+- Requiring configuration updates.
+- Introducing a regression in a specific usage scenario.
 
-Tương tự, một phiên bản cũ có thể ổn định trong môi trường hiện tại nhưng không còn được vá bảo mật. Cần cân nhắc lợi ích, rủi ro và yêu cầu vận hành thay vì chỉ chọn số phiên bản lớn nhất.
+Likewise, an older version may be stable in the current environment yet lack security patches. Weigh benefits, risks, and operational requirements rather than blindly picking the highest version number.
 
-## 4. Những loại tương thích cần đánh giá
+## 4. Types of compatibility to evaluate
 
-Một thư viện có thể tương thích ở một khía cạnh nhưng không tương thích ở khía cạnh khác. Nên đánh giá ít nhất các loại sau.
+A library can be compatible in one dimension while incompatible in another. Evaluate at least the following categories.
 
-### 4.1. Tương thích mã nguồn (source compatibility)
+### 4.1. Source compatibility
 
-Source compatibility trả lời câu hỏi: mã nguồn hiện tại có còn biên dịch khi dùng phiên bản thư viện mới hay không?
+Source compatibility answers the question: does existing source code still compile against the new library version?
 
-Một thay đổi có thể làm mã nguồn không biên dịch được:
+Changes that can break source compilation include:
 
-- Xóa hoặc đổi tên class, method hay field.
-- Thay đổi kiểu tham số hoặc kiểu trả về.
-- Thay đổi generic type.
-- Đổi visibility từ public sang protected hoặc private.
-- Thêm method abstract vào interface mà implementation hiện tại chưa cung cấp.
-- Thay đổi package hoặc module export.
+- Deleting or renaming a class, method, or field.
+- Changing parameter types or return types.
+- Changing generic types.
+- Narrowing visibility from `public` to `protected` or `private`.
+- Adding an abstract method to an interface that existing implementations do not implement.
+- Changing packages or module exports.
 
-Ví dụ, phiên bản cũ có:
+For example, the old version has:
 
 ```java
 public class ReportClient {
@@ -147,7 +147,7 @@ public class ReportClient {
 }
 ```
 
-Phiên bản mới đổi tên method thành getReport:
+The new version renames the method to `getReport`:
 
 ```java
 public class ReportClient {
@@ -157,169 +157,169 @@ public class ReportClient {
 }
 ```
 
-Mã nguồn đang gọi fetchReport sẽ không biên dịch với phiên bản mới cho đến khi được cập nhật.
+Source code calling `fetchReport` will not compile against the new version until updated.
 
-### 4.2. Tương thích nhị phân (binary compatibility)
+### 4.2. Binary compatibility
 
-Binary compatibility trả lời câu hỏi: bytecode đã biên dịch trước đó có tiếp tục liên kết được với phiên bản thư viện mới không?
+Binary compatibility answers the question: does previously compiled bytecode continue to link cleanly against the new library version?
 
-Có trường hợp mã nguồn ứng dụng vẫn biên dịch sau khi cập nhật, nhưng một module khác hoặc một plugin đã được biên dịch từ trước lại không chạy được.
+Sometimes application source code compiles after an update, yet another precompiled module or plugin fails at runtime.
 
-Các lỗi runtime thường gặp:
+Common runtime errors include:
 
-| Lỗi | Ý nghĩa thường gặp |
+| Error | Typical meaning |
 |---|---|
-| NoSuchMethodError | Bytecode gọi một method không tồn tại trong phiên bản đang nạp |
-| NoSuchFieldError | Field mà bytecode tham chiếu không còn hoặc không tương thích |
-| AbstractMethodError | Một implementation không cung cấp method abstract mà runtime yêu cầu |
-| IncompatibleClassChangeError | Cấu trúc class/interface thay đổi theo cách không tương thích |
-| NoClassDefFoundError | JVM không thể nạp class cần thiết khi chạy |
+| `NoSuchMethodError` | Bytecode invokes a method that does not exist in the loaded version |
+| `NoSuchFieldError` | A field referenced by bytecode is missing or incompatible |
+| `AbstractMethodError` | An implementation lacks an abstract method required at runtime |
+| `IncompatibleClassChangeError` | Class/interface structure changed in an incompatible way |
+| `NoClassDefFoundError` | The JVM cannot load a required class at runtime |
 
-Ví dụ, một module đã biên dịch với method cũ. Nếu chỉ thay JAR thư viện bằng bản mới mà không biên dịch lại module, runtime có thể báo NoSuchMethodError.
+For example, a module was compiled against an old method. Swapping in the new library JAR without recompiling that module can trigger `NoSuchMethodError` at runtime.
 
-Vì vậy, khi nâng thư viện, nên build lại toàn bộ các module phụ thuộc và kiểm tra artifact cuối cùng.
+Therefore, when upgrading a library, rebuild all dependent modules and verify the final artifacts.
 
-### 4.3. Tương thích hành vi (behavioral compatibility)
+### 4.3. Behavioral compatibility
 
-Một thư viện có thể giữ nguyên tên method và chữ ký nhưng thay đổi kết quả hoặc hành vi.
+A library can preserve method names and signatures while changing outputs or behavior.
 
-Ví dụ:
+Examples:
 
-- Timeout mặc định thay đổi.
-- Cách xử lý giá trị null thay đổi.
-- Thứ tự phần tử trong kết quả không còn được bảo đảm.
-- Parser trở nên nghiêm ngặt hơn.
-- Retry được bật mặc định.
-- Encoding hoặc timezone mặc định thay đổi.
-- Exception được ném trong trường hợp trước đây trả về giá trị rỗng.
+- Default timeouts change.
+- Handling of `null` values changes.
+- Element ordering in results is no longer guaranteed.
+- Parsers become stricter.
+- Retries become enabled by default.
+- Default encoding or timezone changes.
+- An exception is thrown where an empty value used to be returned.
 
-Mã nguồn có thể biên dịch và ứng dụng vẫn khởi động, nhưng kết quả nghiệp vụ khác trước. Đây là lý do cần test theo hành vi mà ứng dụng thực sự phụ thuộc, không chỉ kiểm tra compile thành công.
+Code may compile and the application may start, yet business results differ. This is why tests must cover the behavior the application actually relies on, not just verify compilation succeeds.
 
-### 4.4. Tương thích runtime và JDK
+### 4.4. Runtime and JDK compatibility
 
-Phiên bản thư viện mới có thể yêu cầu Java release cao hơn.
+A newer library version may require a higher Java release.
 
-Ví dụ, ứng dụng đang chạy trên Java 11 nhưng thư viện mới chỉ hỗ trợ Java 17. Dù mã nguồn ứng dụng không thay đổi, runtime Java 11 có thể không nạp được class file hoặc thiếu API cần thiết.
+For instance, an application runs on Java 11, yet a new library version supports only Java 17. Even if application source code does not change, a Java 11 runtime may be unable to load class files or may lack required APIs.
 
-Cần kiểm tra:
+Check:
 
-- Java version tối thiểu của thư viện.
+- Minimum Java version of the library.
 - Class file major version.
-- API Java SE được sử dụng.
-- JDK/toolchain dùng để build.
-- Runtime thật sự ở môi trường triển khai.
+- Java SE APIs used.
+- JDK/toolchain used for building.
+- Actual runtime in deployment environments.
 
-### 4.5. Tương thích cấu hình và tích hợp
+### 4.5. Configuration and integration compatibility
 
-Thư viện có thể đổi tên thuộc tính, format file cấu hình, default value, protocol hoặc cách khởi tạo.
+A library can rename properties, configuration file formats, default values, protocols, or initialization patterns.
 
-Ví dụ:
+Examples:
 
-- Đổi tên thuộc tính trong application properties.
-- Thay đổi cách cấu hình TLS.
-- Thay đổi endpoint mặc định.
-- Đổi tên package trong module system.
-- Thay đổi schema hoặc format dữ liệu.
-- Thay đổi cách tích hợp với framework.
+- Property renames in application properties.
+- Changes in TLS configuration.
+- Changes in default endpoints.
+- Package renames in the module system.
+- Schema or data format changes.
+- Changes in framework integration.
 
-Cần đọc migration guide và xác định file cấu hình, script triển khai hoặc code khởi tạo nào cần cập nhật.
+Read the migration guide and identify which config files, deployment scripts, or initialization code must be updated.
 
-### 4.6. Tương thích hiệu năng và tài nguyên
+### 4.6. Performance and resource compatibility
 
-Phiên bản mới có thể cải thiện hiệu năng nhưng cũng có thể tăng mức sử dụng bộ nhớ, số thread, số kết nối hoặc thời gian khởi động.
+A new version can improve performance yet also increase memory usage, thread counts, connection counts, or startup time.
 
-Đối với thư viện nằm trên đường xử lý chính, nên kiểm tra:
+For libraries on critical execution paths, evaluate:
 
-- CPU và memory.
-- Allocation và garbage collection.
-- Latency p95/p99.
-- Connection pool.
+- CPU and memory.
+- Allocations and garbage collection.
+- p95/p99 latency.
+- Connection pools.
 - Thread usage.
 - Throughput.
-- Thời gian khởi động.
+- Startup time.
 
-Không nên coi benchmark của nhà phát hành là bằng chứng đầy đủ cho workload của ứng dụng. Hãy đo trên kịch bản gần với môi trường thật.
+Do not treat publisher benchmarks as sufficient proof for your application's workload. Measure under scenarios resembling production.
 
-### 4.7. Bảo mật và giấy phép
+### 4.7. Security and licensing
 
-Nâng cấp có thể sửa CVE hoặc bổ sung cơ chế bảo vệ. Hạ cấp có thể đưa một lỗ hổng đã được vá trở lại.
+Upgrades can fix CVEs or add protections. Downgrades can reintroduce patched vulnerabilities.
 
-Ngoài bảo mật, phiên bản mới có thể thay đổi license hoặc thêm dependency với license khác. Khi phát hành sản phẩm, cần xem xét cả dependency trực tiếp và bắc cầu.
+Beyond security, a new version can change its license or add dependencies with different licenses. When releasing a product, review both direct and transitive dependencies.
 
-## 5. Tác động đến dependency graph
+## 5. Impact on the dependency graph
 
-Một thay đổi version có thể làm thay đổi nhiều hơn một JAR.
+A version change can alter more than a single JAR.
 
-Giả sử ứng dụng có hai dependency:
+Suppose the application has two dependencies:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng"] --> B["client-library 1.8"]
+    A["Application"] --> B["client-library 1.8"]
     A --> C["report-library 3.2"]
     B --> D["http-core 4.9"]
     C --> E["http-core 5.1"]
 ```
 
-Hai thư viện yêu cầu các phiên bản khác nhau của http-core. Build tool phải giải quyết conflict theo quy tắc của nó.
+Two libraries request different versions of `http-core`. The build tool must resolve the conflict using its rules.
 
-Khi nâng client-library lên 2.0, dependency graph có thể trở thành:
+When upgrading `client-library` to `2.0`, the dependency graph may become:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng"] --> B["client-library 2.0"]
+    A["Application"] --> B["client-library 2.0"]
     A --> C["report-library 3.2"]
     B --> D["http-core 5.1"]
     C --> D
 ```
 
-Phiên bản http-core được chọn có thể thay đổi dù ứng dụng không sửa khai báo trực tiếp của http-core.
+The selected version of `http-core` can change even though the application did not alter its direct declarations for `http-core`.
 
-Tác động có thể gồm:
+Impacts can include:
 
-- Thay đổi API của dependency bắc cầu.
-- Thay đổi phiên bản được chọn do conflict resolution.
-- Thêm hoặc bỏ dependency.
-- Thay đổi runtime classpath.
-- Xung đột giữa các thư viện cùng đóng gói một API.
-- Thay đổi license hoặc cảnh báo bảo mật.
+- API changes in transitive dependencies.
+- Changes in selected versions due to conflict resolution.
+- Added or removed dependencies.
+- Changes to the runtime classpath.
+- Conflicts between libraries bundling the same API.
+- Changes in licenses or security advisories.
 
-Vì vậy, sau khi thay đổi một dependency, hãy xem lại dependency graph chứ không chỉ nhìn dòng version đã sửa.
+Therefore, after changing a dependency, re-inspect the dependency graph rather than looking solely at the edited version line.
 
-## 6. Cách kiểm tra dependency graph trong Maven
+## 6. How to inspect the dependency graph in Maven
 
-Maven dùng dependency mediation để chọn phiên bản khi một artifact được yêu cầu qua nhiều nhánh. Quy tắc nearest definition thường được áp dụng; khi khoảng cách bằng nhau, thứ tự khai báo có thể ảnh hưởng kết quả. DependencyManagement hoặc BOM cũng có thể điều khiển phiên bản.
+Maven uses dependency mediation to choose a version when an artifact is requested along multiple branches. The nearest definition rule generally applies; at equal distance, declaration order can affect the result. `dependencyManagement` or BOMs can also govern versions.
 
-### 6.1. Xem toàn bộ dependency tree
+### 6.1. Viewing the entire dependency tree
 
-Chạy:
+Run:
 
 ```bash
 ./mvnw dependency:tree
 ```
 
-Lệnh này giúp thấy dependency trực tiếp và các dependency bắc cầu. Sau khi nâng hoặc hạ version, so sánh output trước và sau để nhận ra thư viện nào thay đổi.
+This command reveals direct and transitive dependencies. After upgrading or downgrading a version, compare before-and-after outputs to spot which libraries changed.
 
-### 6.2. Lọc một dependency cụ thể
+### 6.2. Filtering for a specific dependency
 
 ```bash
 ./mvnw dependency:tree -Dincludes=org.example:client-library
 ```
 
-Có thể dùng groupId và artifactId để tập trung vào một module hoặc thư viện cụ thể.
+You can use `groupId` and `artifactId` to focus on a specific module or library.
 
-### 6.3. Xem effective POM
+### 6.3. Viewing the effective POM
 
 ```bash
 ./mvnw help:effective-pom
 ```
 
-Effective POM cho biết cấu hình cuối cùng sau khi kế thừa parent POM, profile và dependencyManagement. Điều này hữu ích khi phiên bản được quản lý tập trung hoặc bị ghi đè ở module cha.
+The effective POM displays the final configuration after inheriting parent POMs, profiles, and `dependencyManagement`. This helps when versions are centrally managed or overridden in a parent module.
 
-### 6.4. Phát hiện dependency không hội tụ
+### 6.4. Detecting non-convergent dependencies
 
-Maven Enforcer Plugin có thể dùng rule dependencyConvergence để phát hiện một dependency xuất hiện với nhiều phiên bản trong graph.
+The Maven Enforcer Plugin can use the `dependencyConvergence` rule to detect when a dependency appears at multiple versions in the graph.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```xml
 <plugin>
@@ -342,15 +342,15 @@ Ví dụ cấu hình:
 </plugin>
 ```
 
-Rule này giúp phát hiện sự không nhất quán. Nó không tự chứng minh phiên bản được chọn là tương thích về hành vi; nhóm vẫn cần kiểm thử.
+This rule detects inconsistencies. It does not by itself prove the selected version is behaviorally compatible; the team still needs to test.
 
-## 7. Cách kiểm tra dependency graph trong Gradle
+## 7. How to inspect the dependency graph in Gradle
 
-Gradle có task dependencies và dependencyInsight để giải thích phiên bản được chọn.
+Gradle provides the `dependencies` and `dependencyInsight` tasks to explain selected versions.
 
-### 7.1. Xem dependency của configuration
+### 7.1. Viewing dependencies of a configuration
 
-Ví dụ runtime classpath:
+Runtime classpath example:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -368,27 +368,27 @@ Test runtime:
 ./gradlew dependencies --configuration testRuntimeClasspath
 ```
 
-Các configuration khác nhau có thể có graph khác nhau. Một thư viện chỉ dùng lúc test có thể không xuất hiện trong runtimeClasspath.
+Different configurations can have different graphs. A test-only library may not appear in `runtimeClasspath`.
 
-### 7.2. Xem lý do phiên bản được chọn
+### 7.2. Seeing why a version was selected
 
 ```bash
 ./gradlew dependencyInsight --dependency client-library --configuration runtimeClasspath
 ```
 
-Output giúp xác định:
+Output helps determine:
 
-- Dependency được yêu cầu từ nhánh nào.
-- Phiên bản nào được chọn.
-- Có conflict resolution hay constraint không.
-- Dependency được chọn do rule nào.
-- Module nào đang kéo dependency vào graph.
+- Which branch requested the dependency.
+- Which version was selected.
+- Whether conflict resolution or constraints applied.
+- Which rule selected the dependency.
+- Which module pulls the dependency into the graph.
 
-Đây là công cụ hữu ích khi nâng cấp một thư viện nhưng phiên bản thực tế không giống version đã khai báo.
+This tool is helpful when upgrading a library yet the actual version does not match the declared version.
 
-### 7.3. Kiểm tra sau khi cập nhật
+### 7.3. Checking after an update
 
-Sau khi đổi version:
+After changing a version:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -396,224 +396,224 @@ Sau khi đổi version:
 ./gradlew test
 ```
 
-Nếu dự án bật dependency locking, cần cập nhật lock state có chủ đích và review file lock:
+If the project enables dependency locking, intentionally update lock state and review the lockfile:
 
 ```bash
 ./gradlew build --write-locks
 git diff -- gradle.lockfile
 ```
 
-Không nên cập nhật lockfile mà không xem xét những dependency bắc cầu đã thay đổi.
+Do not update a lockfile without inspecting which transitive dependencies changed.
 
-## 8. Đọc release notes và migration guide
+## 8. Reading release notes and migration guides
 
-Trước khi thay đổi version, hãy tìm thông tin từ nguồn chính thức của thư viện.
+Before changing versions, gather information from the library's official sources.
 
-Các tài liệu nên xem:
+Documents to review include:
 
-- Release notes cho từng phiên bản liên quan.
-- Changelog.
-- Migration guide.
+- Release notes for every relevant release.
+- Changelogs.
+- Migration guides.
 - Breaking changes.
-- Danh sách CVE đã sửa hoặc còn ảnh hưởng.
-- Java version requirement.
-- Compatibility matrix với framework hoặc plugin.
-- Known issues và issue tracker của nhà phát hành.
+- List of fixed or remaining CVEs.
+- Java version requirements.
+- Compatibility matrices with frameworks or plugins.
+- Known issues and the publisher's issue tracker.
 
-Đừng chỉ đọc ghi chú của phiên bản đích. Nếu nhảy qua nhiều major version, có thể cần đọc migration guide của từng major ở giữa.
+Do not read only the target version's notes. When jumping across multiple major versions, you may need to read migration guides for each intermediate major version.
 
-Ví dụ, chuyển từ 1.x lên 4.x có thể bao gồm thay đổi ở 2.x, 3.x và 4.x. Một số bước migration bắt buộc có thể được giới thiệu ở phiên bản trung gian.
+For example, moving from `1.x` to `4.x` can span changes in `2.x`, `3.x`, and `4.x`. Mandatory migration steps may have been introduced in intermediate releases.
 
-Một bảng đánh giá thay đổi có thể dùng:
+A change assessment checklist table can be helpful:
 
-| Câu hỏi | Điều cần xác định |
+| Question | What to determine |
 |---|---|
-| Có breaking change không? | API, package, method, interface, behavior |
-| Java baseline có đổi không? | JDK tối thiểu và class file version |
-| Dependency bắc cầu có đổi không? | Module thêm, bỏ hoặc đổi phiên bản |
-| Cấu hình có đổi không? | Tên property, default, format, protocol |
-| Có bản vá bảo mật không? | CVE, advisory, mitigation |
-| Có migration bắt buộc không? | Schema, data format, initialization |
-| Có known issue không? | Regression, memory leak, deadlock, compatibility |
+| Are there breaking changes? | APIs, packages, methods, interfaces, behavior |
+| Did the Java baseline change? | Minimum JDK and class file version |
+| Did transitive dependencies change? | Added, removed, or re-versioned modules |
+| Did configuration change? | Property names, defaults, formats, protocols |
+| Are there security patches? | CVEs, advisories, mitigations |
+| Are migrations required? | Schemas, data formats, initialization |
+| Are there known issues? | Regressions, memory leaks, deadlocks, compatibility |
 
-Nếu tài liệu không rõ, hãy thử nghiệm trên nhánh riêng hoặc một module nhỏ trước khi thay đổi diện rộng.
+If documentation is unclear, experiment on a separate branch or small module before making broad changes.
 
-## 9. Quy trình đánh giá trước khi nâng cấp
+## 9. Evaluation workflow before upgrading
 
-Một thay đổi version nên bắt đầu bằng việc xác định phạm vi.
+A version change should begin by defining scope.
 
-### Bước 1: Xác định lý do thay đổi
+### Step 1: Identify the reason for changing
 
-Ghi rõ mục tiêu:
+Document the goal clearly:
 
-- Sửa lỗi nào?
-- Vá lỗ hổng nào?
-- Cần tính năng gì?
-- Có yêu cầu hỗ trợ JDK mới không?
-- Có dependency nào đã hết hỗ trợ không?
+- Which bug is being fixed?
+- Which vulnerability is being patched?
+- Which feature is needed?
+- Is new JDK support required?
+- Has a dependency reached end of support?
 
-Nếu không có lý do cụ thể, khó đánh giá lợi ích của thay đổi so với rủi ro.
+Without a concrete goal, it is hard to weigh the change's benefits against its risks.
 
-### Bước 2: Xác định nơi dependency được khai báo
+### Step 2: Locate where the dependency is declared
 
-Dependency có thể nằm trong:
+The dependency may reside in:
 
-- Build file của module.
-- Parent POM hoặc dependencyManagement.
-- Maven BOM.
-- Gradle version catalog.
-- Gradle platform hoặc constraint.
-- Plugin hoặc build logic.
-- Dependency bắc cầu từ một thư viện khác.
+- A module's build file.
+- A parent POM or `dependencyManagement`.
+- A Maven BOM.
+- A Gradle version catalog.
+- A Gradle platform or constraint.
+- A plugin or build logic.
+- A transitive dependency from another library.
 
-Tìm nơi quản lý phiên bản trước khi sửa. Nếu phiên bản đến từ BOM, sửa dòng dependency ở module có thể không thay đổi version như mong đợi.
+Find where the version is managed before editing. If the version comes from a BOM, editing a dependency line in a module may not change the version as expected.
 
-### Bước 3: Xác định phạm vi sử dụng
+### Step 3: Determine scope of usage
 
-Tìm nơi mã nguồn gọi API, test sử dụng thư viện và module nào phụ thuộc nó.
+Locate where source code calls the API, where tests use the library, and which modules depend on it.
 
-Cần phân biệt:
+Distinguish:
 
 - Direct dependency.
 - Transitive dependency.
 - Compile-time dependency.
 - Runtime dependency.
 - Test-only dependency.
-- Dependency được phơi bày qua public API của thư viện.
+- Dependency exposed through a library's public API.
 
-Điều này giúp xác định module và classpath nào cần kiểm thử.
+This identifies which modules and classpaths need testing.
 
-### Bước 4: Đọc thay đổi giữa phiên bản hiện tại và phiên bản đích
+### Step 4: Read changes between current and target versions
 
-Đánh giá breaking changes, migration steps, JDK baseline, security fixes và dependency graph.
+Assess breaking changes, migration steps, JDK baseline, security fixes, and the dependency graph.
 
-### Bước 5: Thay đổi ở phạm vi nhỏ
+### Step 5: Keep changes narrow in scope
 
-Nếu có thể, nâng một thư viện hoặc một nhóm thư viện có liên quan trong một thay đổi riêng. Tránh trộn nhiều nâng cấp không liên quan vào cùng một commit vì sẽ khó xác định nguyên nhân khi test thất bại.
+When possible, upgrade one library or one cohesive group of related libraries in a separate change. Avoid mixing unrelated upgrades in a single commit, as that makes isolating test failure causes harder.
 
-### Bước 6: Kiểm tra dependency graph
+### Step 6: Inspect the dependency graph
 
-Dùng dependency:tree của Maven hoặc dependencies/dependencyInsight của Gradle. Xác nhận version thực tế, dependency bắc cầu và conflict resolution.
+Use Maven `dependency:tree` or Gradle `dependencies`/`dependencyInsight`. Verify actual versions, transitive dependencies, and conflict resolution.
 
-### Bước 7: Build và test
+### Step 7: Build and test
 
-Chạy compile, unit test, integration test, packaging và các kiểm thử liên quan đến API hoặc hành vi đã thay đổi.
+Run compilation, unit tests, integration tests, packaging, and tests covering changed APIs or behaviors.
 
-### Bước 8: Review artifact và môi trường
+### Step 8: Review artifacts and environment
 
-Kiểm tra JAR, runtime classpath, Java baseline, cấu hình và các bước triển khai có bị ảnh hưởng không.
+Verify whether JARs, runtime classpaths, Java baseline, configuration, or deployment steps are impacted.
 
-## 10. Chiến lược kiểm thử sau khi nâng hoặc hạ version
+## 10. Testing strategy after upgrading or downgrading versions
 
-Không phải mọi thư viện đều cần cùng một mức kiểm thử. Hãy tập trung vào cách ứng dụng sử dụng nó và mức độ ảnh hưởng nếu hành vi thay đổi.
+Not every library requires the same level of testing. Focus on how the application uses it and the impact if behavior changes.
 
-### 10.1. Compile test
+### 10.1. Compile tests
 
-Xác nhận mã nguồn còn biên dịch với API mới hoặc cũ. Đây là bước phát hiện source incompatibility.
+Verify that source code still compiles against the new or old API. This step detects source incompatibilities.
 
-### 10.2. Unit test
+### 10.2. Unit tests
 
-Kiểm tra các hàm hoặc lớp trực tiếp gọi thư viện. Bổ sung test cho các trường hợp biên như null, dữ liệu rỗng, timeout, exception hoặc giá trị không hợp lệ.
+Test functions or classes that directly call the library. Add tests for edge cases such as nulls, empty inputs, timeouts, exceptions, or invalid values.
 
-### 10.3. Integration test
+### 10.3. Integration tests
 
-Kiểm tra tương tác với hệ thống thật hoặc môi trường gần thật:
+Verify interactions with real systems or production-like environments:
 
-- Database.
-- HTTP service.
-- Message broker.
-- File system.
-- Authentication provider.
+- Databases.
+- HTTP services.
+- Message brokers.
+- File systems.
+- Authentication providers.
 - Serialization/deserialization.
 
-Đây là nơi nhiều thay đổi hành vi hoặc protocol được phát hiện.
+This is where many behavioral or protocol shifts are caught.
 
-### 10.4. Contract test
+### 10.4. Contract tests
 
-Nếu thư viện giao tiếp với dịch vụ hoặc API khác, kiểm tra hợp đồng request/response, schema, status code, headers và cách xử lý lỗi.
+If the library communicates with external services or APIs, verify request/response contracts, schemas, status codes, headers, and error handling.
 
-### 10.5. Regression test
+### 10.5. Regression tests
 
-Chạy lại các test quan trọng trước đó để xác nhận chức năng cũ vẫn hoạt động. Không chỉ test tính năng mới mà phiên bản thư viện cung cấp.
+Re-run existing critical tests to confirm legacy functionality still works. Do not test only the new features introduced by the library release.
 
-### 10.6. Performance test
+### 10.6. Performance tests
 
-Với thư viện ảnh hưởng tới đường xử lý chính, so sánh throughput, latency, memory và CPU trước/sau.
+For libraries affecting critical execution paths, compare throughput, latency, memory, and CPU before and after.
 
-### 10.7. Kiểm thử trên runtime tối thiểu
+### 10.7. Testing on the minimum supported runtime
 
-Nếu phiên bản mới yêu cầu JDK khác hoặc thay đổi class file, hãy chạy ứng dụng trên Java release thấp nhất mà sản phẩm hỗ trợ.
+If the new version requires a different JDK or alters class files, run the application on the lowest Java release supported by the product.
 
-Một lần build thành công trên JDK mới không bảo đảm artifact chạy được trên runtime cũ.
+A build succeeding on a newer JDK does not guarantee the artifact runs on an older runtime.
 
-## 11. Đánh giá ảnh hưởng của việc hạ phiên bản
+## 11. Evaluating the impact of downgrading
 
-Hạ cấp thường được dùng như biện pháp xử lý tạm thời khi phiên bản mới gây regression. Tuy nhiên, cần kiểm tra kỹ hơn việc chỉ đổi lại con số version.
+Downgrading is often used as a temporary mitigation when a new version causes a regression. However, it requires more careful inspection than simply reverting a version number.
 
-### 11.1. Kiểm tra API mà mã nguồn đang sử dụng
+### 11.1. Check APIs used by source code
 
-Nếu mã nguồn đã được cập nhật để dùng API mới, phiên bản cũ có thể không còn cung cấp API đó. Khi đó cần:
+If source code was updated to use new APIs, the older version may no longer provide them. You will need to:
 
-- Hoàn nguyên thay đổi mã nguồn liên quan.
-- Dùng API tương thích với phiên bản cũ.
-- Hoặc chọn một phiên bản trung gian hỗ trợ cả nhu cầu hiện tại.
+- Revert related source code changes.
+- Use APIs compatible with the older version.
+- Or choose an intermediate version supporting current needs.
 
-### 11.2. Kiểm tra dependency bắc cầu
+### 11.2. Check transitive dependencies
 
-Phiên bản cũ có thể kéo về các dependency bắc cầu cũ hơn. Một số dependency đó có thể:
+An older version may pull in older transitive dependencies. Some of those dependencies might:
 
-- Có lỗ hổng đã được công bố.
-- Không còn tương thích với JDK hiện tại.
-- Không tương thích với phiên bản thư viện khác.
-- Bị loại bỏ khỏi repository nội bộ.
+- Have publicly disclosed vulnerabilities.
+- Be incompatible with the current JDK.
+- Be incompatible with other library versions.
+- Have been removed from internal repositories.
 
-Hãy kiểm tra lại toàn bộ graph sau khi downgrade.
+Re-inspect the entire graph after downgrading.
 
-### 11.3. Kiểm tra dữ liệu đã được ghi bởi phiên bản mới
+### 11.3. Check data already written by the newer version
 
-Một số thư viện thay đổi format serialization, schema hoặc cấu trúc dữ liệu. Nếu phiên bản mới đã ghi dữ liệu theo format mới, phiên bản cũ có thể không đọc được.
+Some libraries change serialization formats, schemas, or data structures. If the newer version already wrote data in the new format, the older version may fail to read it.
 
-Ví dụ cần xem xét:
+Examples to review:
 
-- Database migration.
-- JSON/XML schema.
-- Cache format.
+- Database migrations.
+- JSON/XML schemas.
+- Cache formats.
 - Serialized Java objects.
-- File index hoặc metadata.
-- Message format trong queue.
+- Index or metadata files.
+- Queue message formats.
 
-Downgrade code không tự đảo ngược thay đổi dữ liệu. Cần biết dữ liệu hiện tại có còn tương thích với phiên bản cũ hay không.
+Downgrading code does not automatically reverse data changes. Confirm whether existing data remains compatible with the older version.
 
-### 11.4. Kiểm tra bảo mật và hỗ trợ
+### 11.4. Check security and support
 
-Nếu hạ xuống phiên bản cũ để né lỗi, cần ghi rõ:
+If downgrading to avoid a bug, document clearly:
 
-- Lý do downgrade.
-- Lỗ hổng hoặc bản vá nào bị ảnh hưởng.
-- Biện pháp giảm thiểu.
-- Người chịu trách nhiệm theo dõi.
-- Điều kiện để nâng cấp trở lại.
-- Thời hạn xem xét lại.
+- Reason for downgrading.
+- Which vulnerabilities or patches are affected.
+- Mitigations in place.
+- Owner responsible for follow-up.
+- Criteria for upgrading back.
+- Review deadline.
 
-Không nên giữ một phiên bản có lỗ hổng đã biết chỉ vì nó build được mà không có quyết định rủi ro rõ ràng.
+Never keep a version with known vulnerabilities solely because it builds without an explicit risk decision.
 
-## 12. SemVer không thay thế kiểm thử
+## 12. SemVer does not replace testing
 
-Giả sử nhà phát hành tuân thủ SemVer và phát hành 2.4.2 để sửa lỗi. Điều đó cho ta một kỳ vọng tương thích, nhưng không chứng minh ứng dụng cụ thể sẽ không bị ảnh hưởng.
+Suppose a publisher follows SemVer and releases `2.4.2` as a bug fix. That sets an expectation of compatibility, yet does not prove a specific application will be unaffected.
 
-Một bản patch vẫn có thể thay đổi kết quả trong trường hợp trước đây xử lý sai. Ví dụ, parser sửa lỗi có thể từ chối dữ liệu không hợp lệ mà ứng dụng trước đó vô tình chấp nhận.
+A patch release can still change outcomes in cases previously handled incorrectly. For instance, a parser bug fix might reject malformed data that the application previously accepted by accident.
 
-Tương tự, một bản minor có thể bổ sung API nhưng thay đổi default hoặc xử lý edge case.
+Similarly, a minor release can add APIs while altering defaults or edge-case handling.
 
-Hãy coi SemVer là tín hiệu giúp định hướng đánh giá, không phải giấy bảo đảm thay thế test.
+Treat SemVer as a signal guiding evaluation, not a guarantee that replaces testing.
 
-## 13. Quản lý version tập trung bằng BOM và version catalog
+## 13. Centralizing versions with BOMs and version catalogs
 
-Khi nhiều module dùng chung thư viện, nên tránh khai báo phiên bản rải rác.
+When multiple modules share libraries, avoid scattering version declarations.
 
 ### 13.1. Maven BOM
 
-Maven có thể import BOM trong dependencyManagement:
+Maven can import a BOM inside `dependencyManagement`:
 
 ```xml
 <dependencyManagement>
@@ -629,11 +629,11 @@ Maven có thể import BOM trong dependencyManagement:
 </dependencyManagement>
 ```
 
-Các module khai báo dependency Jackson mà không phải lặp version. Khi nâng BOM, nhóm cần kiểm tra các module sử dụng những thành phần thuộc BOM vì nhiều dependency có thể đổi phiên bản cùng lúc.
+Modules declare Jackson dependencies without repeating versions. When upgrading the BOM, test all modules using components from the BOM because multiple dependencies can change versions together.
 
 ### 13.2. Gradle Version Catalog
 
-Trong libs.versions.toml:
+In `libs.versions.toml`:
 
 ```toml
 [versions]
@@ -643,7 +643,7 @@ jackson = "2.18.3"
 jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version.ref = "jackson" }
 ```
 
-Trong build.gradle.kts:
+In `build.gradle.kts`:
 
 ```kotlin
 dependencies {
@@ -651,13 +651,13 @@ dependencies {
 }
 ```
 
-Version catalog giúp tập trung version và alias. Khi sửa version trong catalog, mọi module dùng alias tương ứng có thể bị ảnh hưởng. Hãy xem xét toàn bộ consumer, không chỉ module đang sửa.
+A version catalog centralizes versions and aliases. When editing a version in the catalog, every module referencing the corresponding alias can be affected. Inspect all consumers, not just the module you are editing.
 
-## 14. Dependency locking và kiểm soát phiên bản đã resolve
+## 14. Dependency locking and controlling resolved versions
 
-Một dự án Gradle có thể dùng dependency locking để giữ phiên bản đã được chọn cho những configuration được khóa.
+A Gradle project can use dependency locking to keep selected versions fixed for locked configurations.
 
-Bật locking:
+Enable locking:
 
 ```groovy
 dependencyLocking {
@@ -665,153 +665,152 @@ dependencyLocking {
 }
 ```
 
-Ghi lock state sau khi chủ động cập nhật:
+Write lock state after an intentional update:
 
 ```bash
 ./gradlew build --write-locks
 ```
 
-Khi nâng một dependency, cần review cả build file và gradle.lockfile. Lockfile có thể cho thấy dependency bắc cầu đã thay đổi dù dòng khai báo trực tiếp không đổi.
+When upgrading a dependency, review both build files and `gradle.lockfile`. The lockfile can reveal transitive dependency shifts even when direct declaration lines remain unchanged.
 
-Dependency locking giúp giữ phiên bản đã resolve; nó không chứng minh phiên bản đó an toàn hoặc tương thích. Vẫn cần đọc release notes, kiểm tra bảo mật và chạy test.
+Dependency locking preserves resolved versions; it does not prove those versions are safe or compatible. You still need to read release notes, check security advisories, and run tests.
 
-Với Maven, có thể dùng dependencyManagement/BOM, Enforcer rules và dependency tree để quản lý và phát hiện xung đột. Những công cụ này không hoàn toàn tương đương Gradle lockfile.
+In Maven, use `dependencyManagement`/BOMs, Enforcer rules, and `dependency:tree` to manage and detect conflicts. Those tools are not wholly equivalent to a Gradle lockfile.
 
-## 15. Xử lý conflict khi nâng dependency
+## 15. Handling conflicts when upgrading dependencies
 
-Khi hai dependency yêu cầu các phiên bản khác nhau của cùng một module, build tool phải chọn phiên bản hoặc báo lỗi tùy quy tắc.
+When two dependencies request different versions of the same module, the build tool must select a version or fail according to its rules.
 
-Ví dụ:
+For example:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng"] --> B["library-A"]
+    A["Application"] --> B["library-A"]
     A --> C["library-B"]
     B --> D["common-core 1.8"]
     C --> E["common-core 2.1"]
 ```
 
-Không nên thêm exclusion hoặc force version một cách tùy tiện chỉ để build qua. Hãy xác định:
+Do not add exclusions or forced versions arbitrarily just to get the build passing. Determine:
 
-- Hai thư viện có tương thích với cùng một phiên bản common-core không?
-- Phiên bản nào được nhà phát hành khuyến nghị?
-- Có BOM hoặc platform chính thức không?
-- Có cần nâng cả library-A và library-B không?
-- Có test tích hợp cho các đường gọi chung không?
+- Are both libraries compatible with the same version of `common-core`?
+- Which version does the publisher recommend?
+- Is there an official BOM or platform?
+- Do both `library-A` and `library-B` need to be upgraded?
+- Are there integration tests covering shared call paths?
 
-Trong Gradle, dependencyInsight giúp giải thích phiên bản được chọn. Trong Maven, dependency:tree giúp thấy đường dẫn dependency và mediation.
+In Gradle, `dependencyInsight` explains the selected version. In Maven, `dependency:tree` reveals dependency paths and mediation.
 
-## 16. Quy trình triển khai thay đổi version an toàn
+## 16. Safe rollout workflow for version changes
 
-Một quy trình có thể áp dụng:
+A practical workflow to follow:
 
 ```mermaid
 flowchart TD
-    A["Xác định lý do thay đổi version"] --> B["Đọc release notes và migration guide"]
-    B --> C["Xác định module và API đang sử dụng"]
-    C --> D["Thay đổi version trong cấu hình quản lý"]
-    D --> E["Kiểm tra dependency graph"]
-    E --> F["Compile và chạy test"]
-    F --> G["Integration, regression và performance test"]
-    G --> H{"Kết quả đạt?"}
-    H -->|Không| I["Điều tra, điều chỉnh hoặc rollback"]
-    H -->|Đạt| J["Review artifact và triển khai theo giai đoạn"]
-    J --> K["Theo dõi sau triển khai"]
+    A["Identify reason for version change"] --> B["Read release notes and migration guide"]
+    B --> C["Identify affected modules and used APIs"]
+    C --> D["Update version in management config"]
+    D --> E["Inspect dependency graph"]
+    E --> F["Compile and run tests"]
+    F --> G["Integration, regression, and performance tests"]
+    G --> H{"Results pass?"}
+    H -->|No| I["Investigate, adjust, or roll back"]
+    H -->|Yes| J["Review artifact and roll out in stages"]
+    J --> K["Monitor post-deployment"]
 ```
 
-Nên giữ thay đổi version trong một commit hoặc pull request có phạm vi rõ ràng. Ghi lại:
+Keep version changes in a clearly scoped commit or pull request. Record:
 
-- Phiên bản cũ và mới.
-- Lý do thay đổi.
-- Release notes hoặc advisory liên quan.
-- Dependency bắc cầu thay đổi.
-- Kết quả kiểm thử.
-- Rủi ro còn lại.
-- Kế hoạch rollback nếu có sự cố.
+- Old and new versions.
+- Reason for the change.
+- Relevant release notes or advisories.
+- Changed transitive dependencies.
+- Test results.
+- Remaining risks.
+- Rollback plan in case of issues.
 
-Với hệ thống quan trọng, có thể triển khai theo giai đoạn hoặc canary để quan sát hành vi trước khi áp dụng rộng.
+For critical systems, roll out in stages or via canary to observe behavior before broad deployment.
 
-## 17. Rollback khi phiên bản mới gây lỗi
+## 17. Rolling back when a new version causes errors
 
-Nếu phiên bản mới gây sự cố, rollback cần khôi phục cả dependency graph và cấu hình liên quan.
+If a new version causes an incident, rollback must restore both the dependency graph and related configuration.
 
-Các bước:
+Steps:
 
-1. Xác định lỗi có liên quan đến thư viện mới hay không bằng log, stack trace và khả năng tái hiện.
-2. Xác định phiên bản ổn định gần nhất và dependency graph tương ứng.
-3. Khôi phục version trong BOM, version catalog, build file hoặc constraint.
-4. Cập nhật lockfile nếu dự án sử dụng locking.
-5. Build lại toàn bộ module phụ thuộc.
-6. Chạy test tối thiểu và smoke test.
-7. Kiểm tra dữ liệu hoặc schema có bị thay đổi bởi phiên bản mới hay không.
-8. Triển khai lại artifact đã xác minh.
-9. Ghi nhận nguyên nhân và kế hoạch xử lý lâu dài.
+1. Confirm whether the error relates to the new library via logs, stack traces, and reproduction.
+2. Identify the most recent stable version and its dependency graph.
+3. Restore the version in the BOM, version catalog, build file, or constraint.
+4. Update the lockfile if the project uses locking.
+5. Rebuild all dependent modules.
+6. Run minimum test suites and smoke tests.
+7. Check whether data or schemas were modified by the new version.
+8. Redeploy the verified artifact.
+9. Record the root cause and long-term remediation plan.
 
-Rollback không phải lúc nào cũng chỉ là đổi version về con số cũ. Nếu phiên bản mới đã thực hiện migration dữ liệu hoặc ghi dữ liệu theo format mới, cần kiểm tra khả năng tương thích dữ liệu trước khi khôi phục.
+Rollback is not always as simple as changing the version number back. If the newer version ran data migrations or wrote data in a new format, verify data compatibility before restoring.
 
-## 18. Những lỗi thường gặp
+## 18. Common issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Compile lỗi sau khi nâng major version | API đã đổi hoặc bị loại bỏ | Đọc migration guide và cập nhật code |
-| Ứng dụng chạy lỗi NoSuchMethodError | Binary incompatibility hoặc runtime nạp nhầm phiên bản | Kiểm tra runtime classpath và dependency graph |
-| Test pass nhưng production lỗi | Thiếu integration test hoặc khác biệt cấu hình/runtime | Bổ sung test gần môi trường thật và kiểm tra rollout |
-| Nâng một thư viện làm nhiều thư viện khác đổi version | Dependency bắc cầu hoặc conflict resolution thay đổi | So sánh dependency tree/dependencyInsight |
-| Hạ version làm mất bản vá bảo mật | Phiên bản cũ có CVE đã được sửa | Đánh giá rủi ro, tìm bản vá tương thích hoặc biện pháp giảm thiểu |
-| Build lỗi trên JDK cũ | Phiên bản thư viện mới tăng Java baseline | Chọn bản tương thích hoặc nâng runtime theo kế hoạch |
-| Version đã sửa nhưng build vẫn chọn bản khác | BOM, constraint, lockfile hoặc dependency mediation chi phối | Kiểm tra effective POM hoặc dependencyInsight |
-| Downgrade nhưng runtime vẫn lỗi | API mới còn được mã nguồn sử dụng hoặc dữ liệu đã đổi format | Hoàn nguyên code/migration tương ứng và kiểm tra dữ liệu |
-| Patch update vẫn làm thay đổi hành vi | SemVer không bảo đảm mọi edge case của ứng dụng | Chạy regression test theo cách sử dụng thực tế |
-| Lockfile thay đổi quá nhiều | Nâng dependency cha làm thay đổi graph rộng | Review từng thay đổi và chia nhỏ đợt nâng cấp |
+| Compile fails after major version upgrade | APIs changed or were removed | Read migration guide and update code |
+| Runtime fails with `NoSuchMethodError` | Binary incompatibility or runtime loaded wrong version | Check runtime classpath and dependency graph |
+| Tests pass yet production fails | Missing integration tests or config/runtime differences | Add production-like tests and check rollout |
+| Upgrading one library changes several other library versions | Transitive dependencies or conflict resolution changed | Compare `dependency:tree`/`dependencyInsight` |
+| Downgrading drops security patches | Older version contains fixed CVEs | Assess risk, find compatible patch or mitigation |
+| Build fails on older JDK | New library version raised Java baseline | Pick compatible version or upgrade runtime per plan |
+| Version edited yet build picks another version | BOM, constraint, lockfile, or dependency mediation overrides | Check effective POM or `dependencyInsight` |
+| Runtime still fails after downgrade | New APIs still used in source or data format changed | Revert code/migrations accordingly and inspect data |
+| Patch update changes behavior | SemVer does not guarantee all application edge cases | Run regression tests matching actual usage |
+| Lockfile changes extensively | Upgrading parent dependency shifted graph broadly | Review each change and split upgrades into smaller batches |
 
-## 19. Checklist kỹ thuật cho một thay đổi version
+## 19. Technical checklist for a version change
 
-Trước khi merge thay đổi dependency, có thể xác nhận:
+Before merging a dependency change, verify:
 
-- [ ] Có lý do cụ thể cho việc nâng hoặc hạ version.
-- [ ] Đã đọc release notes và migration guide.
-- [ ] Đã xác định các module trực tiếp sử dụng thư viện.
-- [ ] Đã kiểm tra yêu cầu JDK và class file version.
-- [ ] Đã xem dependency graph trước và sau.
-- [ ] Đã kiểm tra version được chọn thực tế.
-- [ ] Đã đánh giá API, binary, behavior và configuration compatibility.
-- [ ] Đã kiểm tra CVE và license liên quan.
-- [ ] Đã chạy compile, unit test và integration test phù hợp.
-- [ ] Đã kiểm tra artifact và runtime classpath.
-- [ ] Đã cập nhật lockfile hoặc BOM/version catalog nếu cần.
-- [ ] Có kế hoạch rollback và theo dõi sau triển khai.
+- [ ] There is a concrete reason for the upgrade or downgrade.
+- [ ] Release notes and migration guides have been read.
+- [ ] Modules directly using the library have been identified.
+- [ ] JDK and class file version requirements have been checked.
+- [ ] Before-and-after dependency graphs have been inspected.
+- [ ] Actual selected versions have been verified.
+- [ ] API, binary, behavioral, and configuration compatibility have been evaluated.
+- [ ] Relevant CVEs and licenses have been checked.
+- [ ] Compilation, unit tests, and appropriate integration tests have passed.
+- [ ] Artifacts and runtime classpath have been verified.
+- [ ] Lockfiles or BOMs/version catalogs have been updated if needed.
+- [ ] A rollback and post-deployment monitoring plan is in place.
 
-Checklist này hỗ trợ review, không thay thế việc hiểu cụ thể thư viện và chức năng mà ứng dụng sử dụng.
+This checklist supports review and does not replace understanding the specific library and the features your application relies on.
 
-## 20. Ghi nhớ
+## 20. Key takeaways
 
-- Nâng version có thể mang lại bản vá, tính năng và cải thiện nhưng cũng có thể đổi API, hành vi, dependency graph hoặc JDK tối thiểu.
-- Hạ version có thể khôi phục tương thích nhưng có nguy cơ mất bản vá bảo mật và tính năng.
-- SemVer là quy ước hữu ích khi nhà phát hành tuân thủ, không phải bảo đảm tuyệt đối.
-- Cần đánh giá source, binary, behavioral, runtime, configuration, performance và security compatibility.
-- Một thay đổi direct dependency có thể làm nhiều transitive dependency đổi theo.
-- Maven dependency:tree và effective-pom giúp hiểu graph và cấu hình cuối cùng.
-- Gradle dependencies và dependencyInsight giúp xem graph và lý do phiên bản được chọn.
-- Release notes và migration guide là nguồn quan trọng trước khi nâng major version.
-- Test compile, unit, integration, contract, regression và performance tùy mức ảnh hưởng.
-- BOM, version catalog, constraints và lockfile giúp quản lý phiên bản nhưng không thay thế kiểm thử.
-- Downgrade cần kiểm tra API, dependency bắc cầu, bảo mật và khả năng tương thích dữ liệu.
-- Rollback phải khôi phục cả dependency graph và các thay đổi cấu hình hoặc dữ liệu liên quan.
+- Upgrading versions can deliver patches, features, and improvements, yet can also alter APIs, behavior, dependency graphs, or minimum JDK requirements.
+- Downgrading versions can restore compatibility, yet risks losing security patches and features.
+- SemVer is a useful convention when followed by publishers, not an absolute guarantee.
+- Evaluate source, binary, behavioral, runtime, configuration, performance, and security compatibility.
+- Changing one direct dependency can cause multiple transitive dependencies to change.
+- Maven `dependency:tree` and `effective-pom` reveal the graph and final configuration.
+- Gradle `dependencies` and `dependencyInsight` show the graph and why versions were chosen.
+- Release notes and migration guides are essential sources before major version upgrades.
+- Test compilation, unit, integration, contract, regression, and performance aspects according to impact.
+- BOMs, version catalogs, constraints, and lockfiles help manage versions but do not replace testing.
+- Downgrades require checking APIs, transitive dependencies, security, and data compatibility.
+- Rollback must restore both the dependency graph and any related configuration or data changes.
 
-## 21. Tự kiểm tra
+## 21. Self-check
 
-1. Vì sao nâng một dependency trực tiếp có thể làm thay đổi nhiều dependency bắc cầu?
-2. Source compatibility và binary compatibility khác nhau như thế nào?
-3. NoSuchMethodError thường chỉ ra loại vấn đề nào?
-4. Vì sao API giữ nguyên nhưng hành vi vẫn có thể thay đổi?
-5. SemVer giúp đánh giá rủi ro nâng version như thế nào và có giới hạn gì?
-6. Cần kiểm tra những gì khi phiên bản mới tăng Java baseline?
-7. Maven dependency:tree và Gradle dependencyInsight giúp ích gì?
-8. Vì sao không nên downgrade chỉ để làm build pass mà không đánh giá bảo mật?
-9. Tại sao cần chạy integration test sau khi nâng thư viện xử lý database hoặc HTTP?
-10. Rollback có thể phức tạp hơn đổi lại version trong build file ở trường hợp nào?
-11. BOM và version catalog giúp quản lý thay đổi version ra sao?
-12. Những thông tin nào nên được ghi trong pull request nâng cấp dependency?
+1. Why can upgrading one direct dependency alter multiple transitive dependencies?
+2. How do source compatibility and binary compatibility differ?
+3. What kind of problem does `NoSuchMethodError` typically indicate?
+4. Why can behavior change even when APIs remain unchanged?
+5. How does SemVer help assess upgrade risk, and what are its limitations?
+6. What should be checked when a new version raises the Java baseline?
+7. How do Maven `dependency:tree` and Gradle `dependencyInsight` help?
+8. Why should you not downgrade merely to make a build pass without evaluating security?
+9. Why run integration tests after upgrading database or HTTP libraries?
+10. In what situations can rollback be more complex than reverting a version in the build file?
+11. How do BOMs and version catalogs help manage version changes?
+12. What information should be included in a dependency upgrade pull request?
 
-Khi có thể xác định lý do thay đổi, dự đoán ảnh hưởng đến API và dependency graph, kiểm thử đúng phạm vi và chuẩn bị rollback, bạn đã nắm được cách đánh giá việc nâng cấp hoặc hạ phiên bản thư viện trong dự án Java.
-
+When you can state the reason for a change, predict its impact on APIs and the dependency graph, test at the right scope, and prepare a rollback plan, you have mastered how to evaluate library upgrades and downgrades in Java projects.

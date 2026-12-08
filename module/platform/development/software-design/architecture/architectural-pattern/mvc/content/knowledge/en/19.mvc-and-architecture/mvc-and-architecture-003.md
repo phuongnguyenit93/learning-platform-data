@@ -1,52 +1,52 @@
-# MVC tại ranh giới của một dịch vụ
+# MVC at the Boundary of a Service
 
-MVC thường được giới thiệu như cách tổ chức một ứng dụng web: Model biểu diễn dữ liệu và quy tắc, View trình bày, Controller tiếp nhận tương tác. Khi nhìn ở cấp kiến trúc hệ thống, MVC còn có một vai trò quan trọng hơn: nó tạo ra một ranh giới giao tiếp giữa bên ngoài và một dịch vụ. Controller nhận request từ HTTP, chuyển dữ liệu bên ngoài thành lệnh mà ứng dụng hiểu, gọi ca sử dụng, rồi chuyển kết quả thành HTML hoặc response API.
+MVC is often introduced as a way to organize a web application: Model represents data and rules, View presents, and Controller receives interaction. When viewed at the system architecture level, MVC plays an even more important role: it forms a communication boundary between the outside world and a service. The Controller receives an HTTP request, translates external data into a command the application understands, invokes a use case, and transforms the result into HTML or an API response.
 
-Ranh giới này giúp dịch vụ giữ quyền kiểm soát đối với dữ liệu và quy tắc của mình. Client chỉ biết hợp đồng HTTP đã công bố; nó không cần biết Entity, Repository, cấu trúc package hoặc cách dịch vụ lưu dữ liệu. Bên trong, application service điều phối ca sử dụng, domain model bảo vệ bất biến, còn các adapter hạ tầng thực hiện truy cập database hoặc dịch vụ khác.
+This boundary helps a service retain control over its data and rules. Clients only know the published HTTP contract; they do not need to know about Entities, Repositories, package structures, or how the service stores data. Internally, application services orchestrate use cases, the domain model protects invariants, and infrastructure adapters access databases or other services.
 
-Cần phân biệt hai cách dùng từ “service”: một dịch vụ có thể là một ứng dụng được triển khai độc lập (ví dụ Order Service), còn application service là thành phần bên trong ứng dụng thực hiện một ca sử dụng. MVC nằm ở ranh giới giao tiếp của ứng dụng; Controller không thay thế application service và cũng không quyết định toàn bộ kiến trúc triển khai.
+It is important to distinguish two uses of the word "service": a service can be an independently deployed application (e.g., Order Service), whereas an application service is an internal component inside an application executing a use case. MVC sits at the communication boundary of the application; the Controller does not replace the application service nor determine the entire deployment architecture.
 
-## 1. MVC ở cấp giao diện và ở cấp kiến trúc
+## 1. MVC at the UI level and at the architectural level
 
-Ở cấp giao diện, MVC giúp phân chia trách nhiệm trình bày:
+At the UI level, MVC helps separate presentation responsibilities:
 
-- **Model:** dữ liệu và trạng thái mà màn hình cần.
-- **View:** HTML hoặc giao diện được tạo từ dữ liệu đó.
-- **Controller:** nhận thao tác, gọi xử lý và chọn View phù hợp.
+- **Model:** the data and state a screen needs.
+- **View:** the HTML or UI generated from that data.
+- **Controller:** receives actions, invokes processing, and selects the appropriate View.
 
-Ở cấp kiến trúc dịch vụ, có thể nhìn MVC như một adapter đầu vào và một cơ chế trình bày đầu ra:
+At the service architecture level, MVC can be seen as an inbound adapter and an outbound presentation mechanism:
 
-- Controller là điểm tiếp nhận request từ bên ngoài.
-- Request DTO là hợp đồng dữ liệu đầu vào.
-- Application service thực thi ca sử dụng.
-- Response DTO hoặc ViewModel là hợp đồng dữ liệu đầu ra.
-- View hoặc message converter tạo representation gửi về client.
+- The Controller is the entry point receiving external requests.
+- Request DTOs are the inbound data contract.
+- Application services execute use cases.
+- Response DTOs or ViewModels are the outbound data contract.
+- Views or message converters produce the representation sent back to the client.
 
-Vì vậy, Controller thuộc lớp giao tiếp (delivery/web adapter). Nó không nên trở thành nơi chứa toàn bộ quy tắc nghiệp vụ hoặc truy cập trực tiếp mọi chi tiết hạ tầng.
+Therefore, the Controller belongs to the communication layer (delivery/web adapter). It should not become the place holding all business rules or directly accessing every infrastructure detail.
 
-### 1.1. MVC không đồng nghĩa với kiến trúc microservice
+### 1.1. MVC does not equate to microservices architecture
 
-MVC là mẫu tổ chức phần giao tiếp và trình bày. Microservice là một lựa chọn kiến trúc triển khai, trong đó một dịch vụ có ranh giới trách nhiệm và vòng đời triển khai riêng.
+MVC is a pattern for organizing communication and presentation. Microservices is a deployment architecture choice in which a service has its own responsibility boundaries and deployment lifecycle.
 
-Một ứng dụng monolith có thể dùng MVC. Một microservice cũng có thể dùng MVC để cung cấp HTTP API hoặc giao diện quản trị. Ngược lại, một service chạy nền chỉ nhận message có thể không có View hoặc Controller MVC theo nghĩa web.
+A monolithic application can use MVC. A microservice can also use MVC to expose an HTTP API or an admin interface. Conversely, a background service that only consumes messages might have no web View or MVC Controller in the web sense.
 
-Điều quan trọng là xác định ranh giới của service trước, rồi dùng MVC làm một adapter phù hợp để cung cấp giao diện HTTP cho ranh giới đó.
+What matters is defining the service boundary first, then using MVC as an appropriate adapter to expose an HTTP interface for that boundary.
 
-### 1.2. Các ranh giới cần phân biệt
+### 1.2. Boundaries to distinguish
 
-| Ranh giới | Câu hỏi chính | Trách nhiệm điển hình |
+| Boundary | Key question | Typical responsibilities |
 |---|---|---|
-| HTTP/web | Request nào được chấp nhận và phản hồi có dạng gì? | Routing, binding, authentication, HTTP status, serialization |
-| Application | Ca sử dụng nào được thực thi? | Điều phối, transaction, gọi domain và port |
-| Domain | Quy tắc nào phải luôn đúng? | Entity, value object, invariant, domain service |
-| Infrastructure | Dữ liệu và dịch vụ ngoài được truy cập ra sao? | Repository adapter, database, message broker, HTTP client |
-| Deployment/service | Thành phần nào có thể triển khai và vận hành độc lập? | API công khai, dữ liệu sở hữu, cấu hình, scale, observability |
+| HTTP/web | Which requests are accepted and what shape do responses have? | Routing, binding, authentication, HTTP status, serialization |
+| Application | Which use case is executed? | Orchestration, transactions, invoking domain and ports |
+| Domain | Which rules must always hold? | Entities, value objects, invariants, domain services |
+| Infrastructure | How are external data and services accessed? | Repository adapters, databases, message brokers, HTTP clients |
+| Deployment/service | Which component can be deployed and operated independently? | Public API, owned data, configuration, scaling, observability |
 
-Không nên gộp tất cả các ranh giới này vào một lớp Controller hoặc một package mang tên service. Mỗi ranh giới giải quyết một loại thay đổi khác nhau.
+Do not collapse all these boundaries into one Controller class or a package named `service`. Each boundary handles a different axis of change.
 
-## 2. Luồng request qua ranh giới của một dịch vụ
+## 2. Request flow across a service boundary
 
-Giả sử một ứng dụng Order Service cung cấp endpoint tạo đơn hàng. Client gửi HTTP request; ứng dụng cần xác thực người gọi, kiểm tra dữ liệu đầu vào, thực thi quy tắc tạo đơn, lưu dữ liệu và trả kết quả.
+Suppose an Order Service exposes an order creation endpoint. A client sends an HTTP request; the application needs to authenticate the caller, validate input data, execute order creation rules, persist data, and return the result.
 
 ~~~mermaid
 sequenceDiagram
@@ -58,51 +58,51 @@ sequenceDiagram
     participant DB as Database Adapter
 
     Client->>HTTP: POST /api/orders
-    HTTP->>HTTP: Xác thực, bind và validate request
+    HTTP->>HTTP: Authenticate, bind, and validate request
     HTTP->>App: CreateOrderCommand
-    App->>Domain: Tạo và kiểm tra Order
-    Domain-->>App: Order hợp lệ
-    App->>Port: Lưu đơn hàng
+    App->>Domain: Create and validate Order
+    Domain-->>App: Valid Order
+    App->>Port: Save order
     Port->>DB: INSERT / transaction
-    DB-->>Port: Kết quả lưu
-    Port-->>App: Order đã lưu
+    DB-->>Port: Save result
+    Port-->>App: Saved Order
     App-->>HTTP: OrderResult
-    HTTP->>HTTP: Map response và HTTP status
+    HTTP->>HTTP: Map response and HTTP status
     HTTP-->>Client: 201 Created + JSON
 ~~~
 
-Luồng trên thể hiện một cách tổ chức phổ biến. Một số ứng dụng có thể đặt bước kiểm tra quyền trong application service, security filter hoặc policy; điều quan trọng là request không được phép bỏ qua kiểm soát truy cập. Transaction thường do application boundary điều phối để bao trùm những thay đổi cần tính nguyên tử.
+The flow above shows a common organization. Some applications place authorization checks in the application service, security filters, or policies; what matters is that requests cannot bypass access control. Transactions are typically coordinated at the application boundary to cover changes requiring atomicity.
 
-### 2.1. Controller là adapter, không phải nơi thực thi toàn bộ use case
+### 2.1. Controller is an adapter, not where the whole use case executes
 
-Controller nên làm những việc sát với giao thức:
+The Controller should perform protocol-adjacent tasks:
 
-- Khai báo route và HTTP method.
-- Bind path variable, query parameter, header và request body.
-- Kích hoạt validation ở cấp đầu vào.
-- Lấy danh tính đã xác thực từ security context.
-- Chuyển request DTO thành command/query.
-- Gọi application service.
-- Chuyển kết quả thành View, response DTO, redirect và status code.
+- Declare routes and HTTP methods.
+- Bind path variables, query parameters, headers, and request bodies.
+- Trigger input-level validation.
+- Extract the authenticated identity from the security context.
+- Convert Request DTOs into commands/queries.
+- Invoke the application service.
+- Convert the result into a View, response DTO, redirect, and status code.
 
-Controller không nên:
+The Controller should not:
 
-- Tự viết truy vấn SQL hoặc thao tác EntityManager.
-- Chứa quy trình nghiệp vụ nhiều bước.
-- Tự quyết định các bất biến của domain.
-- Gọi trực tiếp nhiều hệ thống ngoài rồi tự điều phối transaction.
-- Trả Entity nội bộ như một hợp đồng API.
-- Tự tạo thông điệp lỗi kỹ thuật chứa stack trace cho client.
+- Write SQL queries or manipulate `EntityManager` directly.
+- Contain multi-step business workflows.
+- Decide domain invariants itself.
+- Call multiple external systems directly and coordinate transactions itself.
+- Return internal Entities as an API contract.
+- Build technical error messages containing stack traces for the client.
 
-Khi Controller mỏng, cùng một ca sử dụng có thể được gọi từ một HTTP endpoint khác, một message handler hoặc một tác vụ nền mà không phải sao chép nghiệp vụ.
+When the Controller is thin, the same use case can be invoked from another HTTP endpoint, a message handler, or a background job without duplicating business logic.
 
-### 2.2. Application service sở hữu ca sử dụng
+### 2.2. Application service owns the use case
 
-Application service điều phối một hành động mà hệ thống cung cấp, ví dụ tạo đơn, hủy đơn hoặc xem chi tiết. Nó có thể kiểm tra quyền ở cấp use case, tải domain object qua repository port, gọi hành vi domain và lưu thay đổi.
+An application service orchestrates an action the system provides, such as creating an order, cancelling an order, or viewing details. It can check use-case-level permissions, load domain objects via repository ports, invoke domain behaviors, and save changes.
 
-Application service không nhất thiết phải là một lớp Spring có annotation @Service. Annotation chỉ là cơ chế wiring. Điều quan trọng là hợp đồng và trách nhiệm của ca sử dụng độc lập với HTTP.
+An application service does not have to be a Spring class annotated with `@Service`. The annotation is just a wiring mechanism. What matters is that the use case contract and responsibility are independent of HTTP.
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface CreateOrderUseCase {
@@ -110,7 +110,7 @@ public interface CreateOrderUseCase {
 }
 ~~~
 
-Command là dữ liệu đầu vào của ca sử dụng, không phải request object gắn với HTTP:
+The command is the input data of the use case, not a request object coupled to HTTP:
 
 ~~~java
 public record CreateOrderCommand(
@@ -125,15 +125,15 @@ public record OrderLineCommand(
 ) {}
 ~~~
 
-Nếu sau này có một message handler cần tạo đơn, nó có thể chuyển message thành cùng command và gọi use case. Domain không cần biết request ban đầu đến từ trình duyệt hay message broker.
+If a message handler later needs to create an order, it can translate the message into the same command and invoke the use case. The domain does not need to know whether the original request came from a browser or a message broker.
 
-## 3. Thiết kế hợp đồng ở ranh giới HTTP
+## 3. Designing contracts at the HTTP boundary
 
-HTTP API là hợp đồng giữa service và client. Hợp đồng cần mô tả rõ dữ liệu đầu vào, dữ liệu đầu ra, lỗi, xác thực, phân trang và quy tắc tương thích.
+An HTTP API is a contract between a service and its clients. The contract must clearly describe input data, output data, errors, authentication, pagination, and compatibility rules.
 
-### 3.1. Request DTO là hợp đồng bên ngoài
+### 3.1. Request DTO is the external contract
 
-Ví dụ request tạo đơn:
+Example order creation request:
 
 ~~~java
 public record CreateOrderRequest(
@@ -147,22 +147,22 @@ public record OrderLineRequest(
 ) {}
 ~~~
 
-Request DTO phản ánh dữ liệu client được phép gửi. Nó không nên là Entity JPA hoặc domain object vì client không được phép quyết định mọi trường nội bộ.
+The Request DTO reflects the data the client is allowed to send. It should not be a JPA Entity or domain object because the client must not be allowed to dictate every internal field.
 
-Ví dụ, client không nên gửi:
+For instance, the client should not send:
 
-- Trạng thái đơn hàng cuối cùng.
-- Người tạo được tin cậy.
-- Tổng tiền do client tự tính.
-- Thời điểm duyệt.
-- Cờ bỏ qua kiểm tra tồn kho.
-- Trường version nội bộ nếu API không công bố cơ chế đó.
+- The final order status.
+- The trusted creator.
+- A client-computed total amount.
+- Approval timestamps.
+- Flags to bypass inventory checks.
+- Internal version fields if the API does not publish that mechanism.
 
-Máy chủ cần tự xác định những dữ liệu có thẩm quyền như người dùng hiện tại, giá được áp dụng, trạng thái ban đầu và quyền thao tác.
+The server must determine authoritative data such as the current user, applicable prices, initial status, and permissions.
 
-### 3.2. Response DTO không làm lộ mô hình nội bộ
+### 3.2. Response DTO does not leak the internal model
 
-Ví dụ:
+Example:
 
 ~~~java
 public record OrderResponse(
@@ -174,13 +174,13 @@ public record OrderResponse(
 ) {}
 ~~~
 
-Response chỉ công bố các trường cần cho client. Khi Entity đổi cấu trúc, hợp đồng bên ngoài vẫn có thể giữ nguyên bằng mapper.
+The response exposes only fields needed by the client. When an Entity changes structure, the external contract can remain unchanged through a mapper.
 
-Không nên trả trực tiếp Entity từ Controller. Điều đó có thể làm lộ trường nội bộ, kéo theo quan hệ lazy, tạo vòng lặp serialization hoặc khiến client phụ thuộc vào cấu trúc persistence.
+Never return an Entity directly from a Controller. Doing so can expose internal fields, pull in lazy relationships, cause serialization cycles, or couple clients to persistence structures.
 
-### 3.3. Mapper đặt ở ranh giới
+### 3.3. Mapper placed at the boundary
 
-Mapper chuyển request DTO thành command và kết quả application thành response DTO:
+A mapper converts a Request DTO into a command and an application result into a Response DTO:
 
 ~~~java
 @Component
@@ -216,11 +216,11 @@ public class OrderHttpMapper {
 }
 ~~~
 
-Mapper không nên chứa quy tắc như “khách hàng có được mua sản phẩm này không” hoặc “đơn hàng có được chuyển sang trạng thái đã xác nhận không”. Đó là trách nhiệm của application/domain. Mapper chỉ chuyển đổi cấu trúc và kiểu dữ liệu giữa các ranh giới.
+A mapper should not contain rules such as "whether the customer is allowed to buy this product" or "whether the order can transition to confirmed". Those belong to application/domain. The mapper only converts structures and data types across boundaries.
 
-## 4. Ví dụ Controller tại ranh giới của Order Service
+## 4. Example Controller at the boundary of Order Service
 
-Controller nhận request HTTP, dùng principal đã xác thực để xác định người thực hiện, chuyển request thành command và trả response.
+The Controller receives the HTTP request, uses the authenticated principal to identify the actor, converts the request into a command, and returns a response.
 
 ~~~java
 @RestController
@@ -258,40 +258,40 @@ public class OrderController {
 }
 ~~~
 
-Ví dụ tập trung vào luồng thành công. Trong ứng dụng thật, use case có thể trả Result hoặc ném exception theo quy ước xử lý lỗi; ControllerAdvice hoặc một mapper lỗi ở HTTP boundary sẽ chuyển kết quả đó thành status code và error body.
+The example focuses on the happy path. In a real application, the use case may return a `Result` or throw exceptions following error-handling conventions; `ControllerAdvice` or an error mapper at the HTTP boundary translates that outcome into a status code and error body.
 
-Điểm quan trọng là Controller không truyền Authentication object vào domain. Nó lấy danh tính đã được xác thực rồi chuyển thành UserId hoặc kiểu định danh của ứng dụng. Domain không cần phụ thuộc Spring Security.
+Importantly, the Controller does not pass the `Authentication` object into the domain. It extracts the authenticated identity and converts it to `UserId` or an application identifier type. The domain does not need to depend on Spring Security.
 
-### 4.1. Đường đi của dữ liệu
+### 4.1. Data path
 
-| Dữ liệu | Nơi tạo/chuyển đổi | Mục đích |
+| Data | Where created/converted | Purpose |
 |---|---|---|
-| HTTP body | Client | Dữ liệu bên ngoài gửi đến |
-| CreateOrderRequest | Web adapter | Bind và validate payload |
-| CreateOrderCommand | Mapper | Hợp đồng ca sử dụng |
-| Order / value objects | Domain | Trạng thái và quy tắc nghiệp vụ |
-| OrderResult | Application | Kết quả của use case |
-| OrderResponse | Web adapter | Hợp đồng HTTP gửi ra |
+| HTTP body | Client | External payload sent in |
+| `CreateOrderRequest` | Web adapter | Bind and validate payload |
+| `CreateOrderCommand` | Mapper | Use case contract |
+| `Order` / value objects | Domain | State and business rules |
+| `OrderResult` | Application | Use case outcome |
+| `OrderResponse` | Web adapter | Outbound HTTP contract |
 
-Mỗi kiểu có một lý do tồn tại. Không cần tạo thêm kiểu trung gian nếu nó không bảo vệ một ranh giới hoặc diễn đạt một ý nghĩa khác.
+Each type has a reason to exist. Do not create extra intermediate types if they do not protect a boundary or express a distinct meaning.
 
-## 5. Một dịch vụ có thể có nhiều adapter đầu vào
+## 5. A service can have multiple inbound adapters
 
-Một service có thể nhận yêu cầu từ nhiều loại client:
+A service can receive requests from multiple types of clients:
 
-- Trình duyệt qua MVC HTML Controller.
-- Ứng dụng mobile qua REST Controller.
-- Service khác qua HTTP API.
-- Message broker qua message listener.
-- Tác vụ quản trị qua command line hoặc job scheduler.
+- Browsers via an MVC HTML Controller.
+- Mobile apps via a REST Controller.
+- Other services via an HTTP API.
+- Message brokers via a message listener.
+- Admin tasks via command line or job scheduler.
 
-Các adapter này có giao thức và hợp đồng khác nhau nhưng có thể dùng chung application use case nếu ý nghĩa nghiệp vụ giống nhau.
+These adapters have different protocols and contracts but can share the same application use case when the business meaning is identical.
 
 ~~~mermaid
 flowchart LR
-    Browser[Trình duyệt] --> HTML[HTML Controller]
-    Mobile[Ứng dụng mobile] --> REST[REST Controller]
-    Partner[Service đối tác] --> API[API Adapter]
+    Browser[Browser] --> HTML[HTML Controller]
+    Mobile[Mobile App] --> REST[REST Controller]
+    Partner[Partner Service] --> API[API Adapter]
     Broker[Message Broker] --> Listener[Message Listener]
 
     HTML --> UseCase[Application Use Cases]
@@ -305,9 +305,9 @@ flowchart LR
     Ports --> External[External Service Adapter]
 ~~~
 
-### 5.1. HTML Controller và REST Controller
+### 5.1. HTML Controller and REST Controller
 
-HTML Controller có thể trả tên View và đưa ViewModel vào Model. REST Controller thường trả DTO để framework serialize thành JSON.
+An HTML Controller can return a View name and put a ViewModel into `Model`. A REST Controller typically returns a DTO for the framework to serialize into JSON.
 
 ~~~java
 @Controller
@@ -330,7 +330,7 @@ public class OrderPageController {
 }
 ~~~
 
-REST Controller có thể gọi cùng use case nhưng trả representation khác:
+A REST Controller can call the same use case while returning a different representation:
 
 ~~~java
 @RestController
@@ -348,41 +348,41 @@ public class OrderQueryController {
 }
 ~~~
 
-Hai adapter có thể dùng chung application service vì cùng yêu cầu dữ liệu chi tiết. Tuy nhiên, ViewModel HTML và API response không bắt buộc giống nhau. Trang HTML có thể cần nhãn đã dịch và cờ hiển thị nút; API có thể cần mã trạng thái ổn định và kiểu dữ liệu có thể tích hợp.
+Two adapters can share the same application service because both request detail data. However, the HTML ViewModel and the API response do not have to be identical. An HTML page may need localized labels and button-visibility flags; an API may need stable status codes and integration-friendly data types.
 
-### 5.2. Không nhân bản use case trong từng Controller
+### 5.2. Do not duplicate use cases inside each Controller
 
-Nếu HTML Controller và REST Controller đều tự kiểm tra quyền, cập nhật trạng thái và ghi repository, quy tắc nghiệp vụ sẽ bị nhân đôi. Khi thay đổi chính sách, các adapter có thể hành xử khác nhau.
+If both the HTML Controller and the REST Controller perform their own permission checks, state updates, and repository writes, business rules are duplicated. When policies change, the adapters may behave differently.
 
-Đưa quy tắc vào application/domain, để adapter chỉ chuyển đổi giao thức. Nếu hai luồng thực sự có ngữ nghĩa nghiệp vụ khác nhau, hãy biểu diễn thành hai use case riêng thay vì ép chúng vào một phương thức chung quá nhiều tham số.
+Put rules into application/domain so adapters only translate protocols. If two flows truly have different business semantics, model them as two separate use cases instead of forcing them into one shared method with too many parameters.
 
-## 6. Một service không có nghĩa mọi thứ phải nằm trong một Controller
+## 6. One service does not mean everything goes into one Controller
 
-Một ứng dụng có thể có nhiều Controller theo tài nguyên hoặc nhóm use case:
+An application can have multiple Controllers organized by resource or use case group:
 
-- OrderQueryController cho đọc dữ liệu.
-- OrderCommandController cho thao tác thay đổi.
-- OrderPageController cho HTML.
-- AdminOrderController cho chức năng quản trị.
+- `OrderQueryController` for read operations.
+- `OrderCommandController` for mutating operations.
+- `OrderPageController` for HTML.
+- `AdminOrderController` for administrative features.
 
-Chia Controller theo trách nhiệm giúp route và hợp đồng rõ ràng. Tuy nhiên, không cần tạo một Controller cho mỗi phương thức Service. Cách phân chia nên phản ánh nhóm endpoint và client, không phản chiếu máy móc cấu trúc class bên trong.
+Splitting Controllers by responsibility keeps routes and contracts clear. However, you do not need one Controller per Service method. The split should reflect endpoint groups and clients, not mechanically mirror internal class structure.
 
-Controller có thể được chia theo bounded context hoặc module nghiệp vụ. Nếu một service có nhiều module nội bộ, hãy giữ các adapter gần module mà chúng phục vụ và kiểm soát phụ thuộc giữa các module.
+Controllers can be organized by bounded context or business module. If a service has multiple internal modules, keep adapters close to the modules they serve and control dependencies across modules.
 
-## 7. MVC và kiến trúc Ports and Adapters
+## 7. MVC and Ports and Adapters architecture
 
-Trong kiến trúc Hexagonal (Ports and Adapters), ứng dụng có lõi bên trong và các adapter bên ngoài:
+In Hexagonal Architecture (Ports and Adapters), the application has an inner core and outer adapters:
 
-- Inbound adapter chuyển yêu cầu bên ngoài thành lệnh/query của ứng dụng.
-- Application port mô tả ca sử dụng mà adapter có thể gọi.
-- Outbound port mô tả khả năng mà ứng dụng cần từ bên ngoài.
-- Outbound adapter triển khai port bằng database, message broker hoặc HTTP client.
+- Inbound adapters translate external requests into application commands/queries.
+- Application ports describe use cases that adapters can invoke.
+- Outbound ports describe capabilities the application needs from the outside.
+- Outbound adapters implement ports using databases, message brokers, or HTTP clients.
 
-MVC web Controller là một inbound adapter. View hoặc response mapper là phần trình bày của adapter đó. Repository interface có thể là outbound port; implementation JPA là outbound adapter.
+An MVC web Controller is an inbound adapter. The View or response mapper is the presentation part of that adapter. A repository interface can be an outbound port; the JPA implementation is an outbound adapter.
 
 ~~~mermaid
 flowchart TB
-    subgraph Outside[Thế giới bên ngoài]
+    subgraph Outside[Outside World]
         Browser[Browser / API Client]
         Database[(Database)]
         Payment[Payment Provider]
@@ -415,38 +415,38 @@ flowchart TB
     Http --> Payment
 ~~~
 
-Sơ đồ chỉ ra hướng phụ thuộc quan trọng: lõi ứng dụng định nghĩa những gì nó cần; adapter bên ngoài triển khai các hợp đồng đó. Controller có thể phụ thuộc vào application port, nhưng domain không nên phụ thuộc vào Spring MVC, Servlet API hoặc template engine.
+The diagram highlights the crucial dependency direction: the application core defines what it needs; external adapters implement those contracts. Controllers may depend on application ports, while the domain should not depend on Spring MVC, Servlet API, or template engines.
 
-### 7.1. MVC không phải là toàn bộ kiến trúc
+### 7.1. MVC is not the entire architecture
 
-MVC trả lời cách xử lý request và trình bày kết quả. Nó không tự quyết định:
+MVC answers how requests are handled and results presented. It does not by itself decide:
 
-- Service có sở hữu database riêng hay không.
-- Module có được triển khai độc lập hay không.
-- Giao tiếp giữa các service dùng HTTP hay message.
-- Transaction phân tán được điều phối thế nào.
-- Domain được chia thành bounded context ra sao.
-- Hệ thống quan sát và mở rộng quy mô như thế nào.
+- Whether the service owns its own database.
+- Whether modules are deployed independently.
+- Whether inter-service communication uses HTTP or messaging.
+- How distributed transactions are coordinated.
+- How the domain is partitioned into bounded contexts.
+- How the system is observed and scaled.
 
-Những câu hỏi này thuộc phạm vi kiến trúc ứng dụng và hệ thống. MVC cần được đặt đúng vị trí trong bức tranh lớn hơn.
+These questions belong to application and system architecture. MVC needs to be positioned properly within the larger picture.
 
-## 8. Ranh giới service và quyền sở hữu dữ liệu
+## 8. Service boundaries and data ownership
 
-Nếu một ứng dụng được chia thành nhiều service, mỗi service cần có trách nhiệm và quyền sở hữu dữ liệu rõ ràng. Controller của service chỉ nên cung cấp những thao tác được công bố qua hợp đồng.
+If an application is divided into multiple services, each service needs clear responsibilities and data ownership. A service's Controller should only expose operations published via its contract.
 
-Ví dụ, Order Service có thể sở hữu:
+For example, Order Service may own:
 
-- Đơn hàng và dòng đơn hàng.
-- Trạng thái đơn hàng.
-- Quy tắc xác nhận hoặc hủy đơn.
-- Tổng tiền theo chính sách giá đã áp dụng.
-- Lịch sử thay đổi trạng thái.
+- Orders and order lines.
+- Order status.
+- Rules for confirming or cancelling orders.
+- Totals under applied pricing policies.
+- Status change history.
 
-Inventory Service có thể sở hữu số lượng tồn kho và quy tắc giữ hàng. Order Service không nên truy vấn trực tiếp bảng nội bộ của Inventory Service chỉ vì hai service cùng dùng một loại database.
+Inventory Service may own stock counts and reservation rules. Order Service should not directly query Inventory Service's internal tables merely because both services use the same database engine.
 
-### 8.1. Gọi service khác qua hợp đồng
+### 8.1. Calling another service through a contract
 
-Application service có thể phụ thuộc vào một port:
+An application service can depend on a port:
 
 ~~~java
 public interface InventoryReservationPort {
@@ -454,198 +454,197 @@ public interface InventoryReservationPort {
 }
 ~~~
 
-Một adapter triển khai port bằng HTTP client hoặc message. Domain/application không cần biết endpoint URL, header xác thực hoặc thư viện HTTP cụ thể.
+An adapter implements the port using an HTTP client or messaging. Domain/application does not need to know endpoint URLs, auth headers, or the specific HTTP library.
 
-Khi gọi service khác, cần thiết kế rõ:
+When calling another service, design explicitly for:
 
-- Timeout và giới hạn retry.
-- Xử lý lỗi không khả dụng.
-- Idempotency cho thao tác có thể gửi lại.
-- Correlation ID để truy vết.
-- Version của hợp đồng.
-- Cách xử lý kết quả một phần hoặc bù trừ.
+- Timeouts and retry limits.
+- Handling unavailability errors.
+- Idempotency for retryable operations.
+- Correlation IDs for tracing.
+- Contract versioning.
+- Handling partial results or compensation.
 
-Không nên giữ database transaction của Order Service mở trong khi chờ một HTTP request kéo dài nếu không cần thiết. Transaction cục bộ không tự bao trùm transaction của service khác. Quy trình nhiều service có thể cần saga hoặc trạng thái trung gian.
+Do not hold Order Service's database transaction open while waiting on a long-running HTTP request unnecessarily. Local transactions do not automatically span another service's transaction. Cross-service workflows may require sagas or intermediate states.
 
-### 8.2. Không để HTTP contract rò rỉ mô hình nội bộ
+### 8.2. Do not let HTTP contracts leak internal models
 
-Không công bố tên bảng, Entity class hoặc cấu trúc repository như hợp đồng API. Những chi tiết này có thể thay đổi theo cách lưu trữ mà không nên buộc client thay đổi theo.
+Do not expose table names, Entity classes, or repository structures as the API contract. Those details can change with storage optimizations without forcing clients to change alongside them.
 
-Một API tốt công bố ngữ nghĩa nghiệp vụ: tạo đơn, xem đơn, hủy đơn, lấy danh sách. Nó không yêu cầu client biết hệ thống lưu Order trong bao nhiêu bảng hoặc dùng ORM nào.
+A good API publishes business semantics: create order, view order, cancel order, list orders. It does not require clients to know how many tables the system uses to store an `Order` or which ORM it uses.
 
-## 9. Validation, xác thực và phân quyền ở ranh giới
+## 9. Validation, authentication, and authorization at the boundary
 
-Ranh giới HTTP là nơi dữ liệu không đáng tin cậy đi vào hệ thống. MVC cần phối hợp validation và bảo mật theo nhiều lớp.
+The HTTP boundary is where untrusted data enters the system. MVC needs to coordinate validation and security across multiple layers.
 
-### 9.1. Validation ở adapter
+### 9.1. Validation at the adapter
 
-Controller có thể dùng Bean Validation để kiểm tra cấu trúc và giới hạn đầu vào:
+The Controller can use Bean Validation to check input structure and bounds:
 
-- Trường bắt buộc.
-- Định dạng UUID/email.
-- Số lượng dương.
-- Danh sách không rỗng.
-- Kích thước payload và độ dài chuỗi.
+- Required fields.
+- UUID/email formatting.
+- Positive quantities.
+- Non-empty lists.
+- Payload sizes and string lengths.
 
-Validation ở adapter giúp từ chối request sai cấu trúc sớm. Nó không thay thế quy tắc domain. Ví dụ quantity lớn hơn 0 chưa chứng minh sản phẩm còn hàng hoặc người mua được phép đặt số lượng đó.
+Adapter validation rejects malformed requests early. It does not replace domain rules. For example, quantity > 0 does not prove the product is in stock or the buyer is permitted to order that quantity.
 
-### 9.2. Xác thực và phân quyền
+### 9.2. Authentication and authorization
 
-Authentication xác định ai đang gọi. Authorization xác định người đó có được phép thực hiện hành động trên tài nguyên cụ thể không.
+Authentication identifies who is calling. Authorization determines whether that caller is allowed to perform an action on a specific resource.
 
-Có thể cấu hình quyền route bằng Spring Security, nhưng quyền ở cấp đối tượng và quy tắc nghiệp vụ thường cần được kiểm tra trong application service hoặc policy. Không tin user ID, tenant ID hoặc role do client gửi trong body nếu chúng phải đến từ danh tính đã xác thực.
+Route-level permissions can be configured with Spring Security, while object-level permissions and business rules typically need to be checked in the application service or policy. Do not trust user IDs, tenant IDs, or roles sent by the client in the request body if they must come from the authenticated identity.
 
-### 9.3. CSRF, CORS và cookie
+### 9.3. CSRF, CORS, and cookies
 
-Nếu MVC dùng session cookie, các request thay đổi trạng thái cần CSRF protection. CORS kiểm soát việc trình duyệt cho phép JavaScript từ origin khác đọc response; nó không phải cơ chế xác thực hoặc phân quyền.
+If MVC uses session cookies, state-changing requests require CSRF protection. CORS controls whether browsers allow JavaScript from another origin to read responses; it is not an authentication or authorization mechanism.
 
-Với API dùng bearer token, cần bảo vệ token, giới hạn scope và kiểm tra issuer/audience/expiry theo cơ chế xác thực. Cách bảo vệ phụ thuộc phương thức xác thực, không chỉ phụ thuộc Controller trả JSON hay HTML.
+For APIs using bearer tokens, tokens must be protected, scopes restricted, and issuer/audience/expiry verified according to the authentication mechanism. Protection measures depend on the authentication scheme, not merely whether the Controller returns JSON or HTML.
 
-## 10. Lỗi ở ranh giới dịch vụ
+## 10. Errors at the service boundary
 
-Application/domain có thể biểu diễn lỗi bằng Result hoặc exception. HTTP adapter chịu trách nhiệm chuyển lỗi đó thành status và cấu trúc response phù hợp.
+Application/domain can represent errors via `Result` objects or exceptions. The HTTP adapter is responsible for translating those errors into appropriate status codes and response structures.
 
-Ví dụ quy ước:
+Example conventions:
 
-| Loại kết quả | HTTP status thường dùng | Ý nghĩa |
+| Outcome type | Common HTTP status | Meaning |
 |---|---:|---|
-| Tạo tài nguyên thành công | 201 | Có tài nguyên mới, có thể kèm Location |
-| Request không hợp lệ | 400/422 | Payload hoặc dữ liệu không đạt hợp đồng |
-| Chưa xác thực | 401 | Cần xác thực |
-| Không đủ quyền | 403 | Đã xác thực nhưng bị từ chối |
-| Không tìm thấy | 404 | Tài nguyên không tồn tại hoặc bị che theo chính sách |
-| Xung đột trạng thái | 409 | Trạng thái hiện tại không cho phép thao tác |
-| Precondition không đạt | 412 | ETag/version condition không khớp |
-| Lỗi tạm thời | 503 | Dịch vụ hiện không sẵn sàng |
-| Lỗi không dự kiến | 500 | Lỗi máy chủ |
+| Resource created | 201 | New resource created, optionally with `Location` |
+| Invalid request | 400/422 | Payload or data violates contract |
+| Unauthenticated | 401 | Authentication required |
+| Forbidden | 403 | Authenticated but denied |
+| Not found | 404 | Resource does not exist or is hidden by policy |
+| State conflict | 409 | Current state does not permit the operation |
+| Precondition failed | 412 | ETag/version condition mismatch |
+| Transient failure | 503 | Service currently unavailable |
+| Unexpected error | 500 | Server error |
 
-Dùng một error code ổn định trong response để client có thể xử lý mà không phụ thuộc thông điệp đã dịch. Không trả stack trace, SQL hoặc chi tiết nội bộ qua HTTP.
+Use a stable error code in responses so clients can handle errors without depending on localized messages. Never return stack traces, SQL, or internal details over HTTP.
 
-### 10.1. Xử lý lỗi tập trung
+### 10.1. Centralized error handling
 
-Trong Spring MVC, ControllerAdvice có thể ánh xạ các exception đã biết thành response API hoặc trang HTML. Nên giữ một quy tắc nhất quán cho toàn service và cho phép module cung cấp xử lý chuyên biệt khi cần.
+In Spring MVC, `ControllerAdvice` can map known exceptions to API responses or HTML error pages. Maintain a consistent convention across the service while allowing modules to provide specialized handling when needed.
 
-Không catch mọi Exception trong Controller rồi trả 400. Lỗi database, timeout và bug không phải lỗi đầu vào của client. Cần giữ log/cause ở phía server và chỉ trả thông tin an toàn.
+Do not catch every `Exception` in a Controller and return `400`. Database errors, timeouts, and bugs are not client input errors. Keep logs/causes on the server side and return only safe information.
 
-## 11. Hợp đồng, versioning và khả năng tương thích
+## 11. Contracts, versioning, and compatibility
 
-Service có thể có nhiều client với chu kỳ phát hành khác nhau. Thay đổi response có thể làm hỏng client cũ ngay cả khi code service vẫn chạy.
+A service can have multiple clients on different release cycles. Changing a response can break older clients even if the service code still compiles and runs.
 
-Những nguyên tắc quan trọng:
+Key principles:
 
-- Giữ ngữ nghĩa của trường đã công bố.
-- Thêm trường tùy chọn theo cách client cũ có thể bỏ qua.
-- Không đổi đơn vị, timezone hoặc ý nghĩa enum mà không có kế hoạch.
-- Quy định rõ null, field vắng mặt và giá trị mặc định.
-- Version hóa khi thay đổi phá vỡ tương thích.
-- Công bố mã lỗi, pagination và quy tắc retry.
-- Không dùng class nội bộ làm schema công khai.
+- Preserve the semantics of published fields.
+- Add optional fields in ways older clients can ignore.
+- Do not change units, timezones, or enum meanings without a plan.
+- Specify nullability, absent fields, and default values clearly.
+- Version when making breaking changes.
+- Document error codes, pagination, and retry rules.
+- Do not use internal classes as public schemas.
 
-Có thể quản lý schema bằng OpenAPI hoặc một định dạng hợp đồng tương đương. Hợp đồng nên được review cùng code vì nó ảnh hưởng trực tiếp đến người tiêu thụ API.
+Schemas can be managed with OpenAPI or an equivalent contract format. Contracts should be reviewed alongside code because they directly affect API consumers.
 
 ### 11.1. Consumer contract testing
 
-Khi một service được nhiều client sử dụng, contract test có thể xác nhận provider vẫn đáp ứng những kỳ vọng đã công bố của consumer. Kiểm thử này hữu ích cho tên field, status code, header và cấu trúc lỗi.
+When a service is used by many clients, contract tests can verify that the provider still satisfies the published expectations of consumers. Such tests are useful for field names, status codes, headers, and error structures.
 
-Contract test không thay thế integration test cho database hoặc kiểm thử nghiệp vụ. Nó kiểm tra sự tương thích giữa bên cung cấp và bên tiêu thụ ở ranh giới giao tiếp.
+Contract tests do not replace database integration tests or business logic tests. They verify compatibility between provider and consumer at the communication boundary.
 
-## 12. Transaction và tính nhất quán ở cấp service
+## 12. Transactions and consistency at the service level
 
-Application service thường là nơi điều phối transaction cục bộ cho một ca sử dụng. Controller không nên mở transaction kéo dài quanh toàn bộ request nếu không có lý do rõ ràng.
+The application service is typically where the local transaction for a use case is coordinated. The Controller should not keep a long-running transaction open across the entire request without a clear reason.
 
-Ví dụ, tạo đơn có thể cần lưu đơn và các dòng đơn trong cùng transaction. Nếu phát sinh lỗi trước commit, dữ liệu phải rollback theo chính sách. Nhưng nếu cần gọi Inventory Service hoặc Payment Service, transaction database cục bộ không thể tự rollback thay đổi đã được service kia commit.
+For example, order creation may need to save the order and order lines in the same transaction. If an error occurs before commit, data rolls back according to policy. However, if Inventory Service or Payment Service must be called, a local database transaction cannot automatically roll back changes already committed by another service.
 
-Với quy trình nhiều bước:
+For multi-step workflows:
 
-1. Xác định trạng thái của quy trình.
-2. Ghi nhận command hoặc sự kiện cần xử lý.
-3. Gọi service khác với timeout và idempotency phù hợp.
-4. Lưu kết quả từng bước.
-5. Khi thất bại, retry có kiểm soát hoặc chạy hành động bù trừ.
-6. Cung cấp trạng thái nhất quán cho client.
+1. Identify the workflow state.
+2. Record the command or event to process.
+3. Call other services with appropriate timeouts and idempotency.
+4. Persist step outcomes.
+5. On failure, perform controlled retries or run compensating actions.
+6. Provide a consistent status to the client.
 
-Đây có thể là một quy trình saga. Không nên giả định HTTP request đồng bộ cùng một transaction ACID xuyên qua nhiều service.
+This may be implemented as a saga. Do not assume synchronous HTTP requests share a single ACID transaction across multiple services.
 
-## 13. Kiểm thử MVC tại ranh giới service
+## 13. Testing MVC at the service boundary
 
-Cần kiểm thử cả adapter HTTP và application use case. Mỗi lớp kiểm thử xác nhận một loại hợp đồng.
+Both the HTTP adapter and application use cases need testing. Each test layer verifies a different contract.
 
-| Tầng kiểm thử | Nội dung | Công cụ/cách làm |
+| Test layer | Scope | Tools / approach |
 |---|---|---|
-| Controller unit/standalone | Route, binding, View/status, mapper | MockMvc standalone, Mockito |
-| Application service | Quy tắc điều phối, quyền, transaction intent | JUnit, fake ports |
-| Domain | Invariant và chuyển trạng thái | Unit test |
-| MVC integration | Filter, security, resolver, serialization | SpringBootTest + MockMvc |
-| Persistence integration | Repository, transaction, locking | Testcontainers hoặc database test |
+| Controller unit/standalone | Routes, binding, View/status, mappers | MockMvc standalone, Mockito |
+| Application service | Orchestration rules, permissions, transaction intent | JUnit, fake ports |
+| Domain | Invariants and state transitions | Unit tests |
+| MVC integration | Filters, security, resolvers, serialization | `SpringBootTest` + `MockMvc` |
+| Persistence integration | Repositories, transactions, locking | Testcontainers or database tests |
 | API contract | Schema, status, headers, compatibility | OpenAPI/contract tests |
-| End-to-end | Hành trình client qua service | Browser/API E2E |
+| End-to-end | Client journey through the service | Browser/API E2E |
 
-### 13.1. Kiểm thử Controller không cần database
+### 13.1. Testing Controllers without a database
 
-Mock application port để kiểm tra Controller chuyển đúng request thành command và phản hồi đúng status. Test này nên tập trung vào adapter, không cần khởi động toàn bộ hạ tầng.
+Mock application ports to verify that the Controller translates requests into commands and responds with the right statuses. These tests should focus on the adapter without booting the entire infrastructure.
 
-### 13.2. Kiểm thử application service không cần HTTP
+### 13.2. Testing application services without HTTP
 
-Gọi trực tiếp use case với fake repository hoặc fake outbound port. Điều này xác nhận nghiệp vụ không phụ thuộc vào Servlet request, HTTP status hoặc template engine.
+Call use cases directly with fake repositories or fake outbound ports. This confirms business logic does not depend on Servlet requests, HTTP statuses, or template engines.
 
-### 13.3. Kiểm thử tích hợp ở ranh giới thật
+### 13.3. Integration testing at the real boundary
 
-Dùng MockMvc với ApplicationContext để kiểm tra filter, authentication, exception mapping và serialization. Nếu service cung cấp HTML, cần kiểm tra ViewResolver và template engine. Nếu service cung cấp JSON, kiểm tra schema và Content-Type.
+Use `MockMvc` with `ApplicationContext` to verify filters, authentication, exception mapping, and serialization. If the service serves HTML, verify `ViewResolver` and template engines. If the service serves JSON, verify schemas and `Content-Type`.
 
-### 13.4. Kiểm thử lỗi khi service khác không khả dụng
+### 13.4. Testing failure when other services are unavailable
 
-Với outbound adapter, cần kiểm tra timeout, retry, circuit breaker nếu có, và mapping lỗi về kết quả application. Không để exception của thư viện HTTP rò trực tiếp qua API công khai.
+For outbound adapters, verify timeouts, retries, circuit breakers if present, and error mapping back to application outcomes. Do not let HTTP client library exceptions leak directly through public APIs.
 
-## 14. Quan sát và vận hành tại ranh giới
+## 14. Observability and operations at the boundary
 
-Ranh giới dịch vụ là vị trí tốt để gắn thông tin quan sát xuyên suốt request:
+The service boundary is an ideal place to attach end-to-end observability information across a request:
 
-- Request ID hoặc correlation ID.
-- HTTP method, route template và status.
-- Thời gian xử lý tổng.
-- Kết quả use case ở mức mã ổn định.
-- Trace context khi gọi service khác.
-- Thông tin xác thực ở mức định danh phù hợp, không ghi credential.
+- Request ID or correlation ID.
+- HTTP method, route template, and status.
+- Total processing duration.
+- Use case outcome as a stable code.
+- Trace context when calling other services.
+- Authentication info at an appropriate identifier level, without logging credentials.
 
-Không ghi session ID, access token, password hoặc toàn bộ request body nhạy cảm vào log. Cần tránh log dữ liệu cá nhân vượt mức cần thiết.
+Do not log session IDs, access tokens, passwords, or full sensitive request bodies. Avoid logging personal data beyond what is necessary.
 
-Metric nên dùng route template thay vì URL có ID cụ thể để tránh cardinality quá cao. Trace giúp theo dõi request qua nhiều service, nhưng không nên chứa dữ liệu nhạy cảm trong span attribute.
+Metrics should use route templates rather than URLs containing concrete IDs to avoid excessive cardinality. Traces help follow requests across services, but should not place sensitive data in span attributes.
 
-## 15. Những dấu hiệu ranh giới MVC và service bị trộn lẫn
+## 15. Signs that MVC and service boundaries are mixed
 
-Một số dấu hiệu thường gặp:
+Common symptoms include:
 
-- Controller chứa hàng trăm dòng quy tắc nghiệp vụ.
-- Controller gọi Repository trực tiếp cho mọi thao tác.
-- Entity JPA được trả trực tiếp cho client.
-- Domain import Spring MVC hoặc Servlet API.
-- Application service nhận HttpServletRequest hoặc ResponseEntity.
-- Client cần biết tên bảng hoặc trạng thái persistence nội bộ.
-- Nhiều Controller lặp lại cùng quy tắc quyền và chuyển trạng thái.
-- Service A truy cập database nội bộ của Service B.
-- Lỗi kỹ thuật bị chuyển thành 400 hoặc thông báo chung không có mã.
-- Một thay đổi nội bộ buộc tất cả client phải thay đổi cùng lúc.
+- Controllers containing hundreds of lines of business rules.
+- Controllers calling Repositories directly for every operation.
+- JPA Entities returned directly to clients.
+- Domain importing Spring MVC or Servlet APIs.
+- Application services accepting `HttpServletRequest` or `ResponseEntity`.
+- Clients needing to know internal table names or persistence states.
+- Multiple Controllers duplicating the same permission and state-transition rules.
+- Service A accessing Service B's internal database.
+- Technical errors turned into `400` or generic messages with no error codes.
+- An internal change forcing all clients to change simultaneously.
 
-Khi thấy những dấu hiệu này, hãy xác định phần nào thuộc giao thức, phần nào thuộc ca sử dụng, phần nào thuộc domain và phần nào thuộc hạ tầng. Di chuyển trách nhiệm về đúng ranh giới và giữ hợp đồng giữa chúng nhỏ, rõ ràng.
+When you see these signs, identify what belongs to protocol, what belongs to use cases, what belongs to domain, and what belongs to infrastructure. Move responsibilities back to their proper boundaries and keep contracts between them small and explicit.
 
-## 16. Quy trình thiết kế một MVC adapter cho service
+## 16. Workflow for designing an MVC adapter for a service
 
-1. Xác định service sở hữu năng lực nghiệp vụ nào và dữ liệu nào.
-2. Xác định client và giao thức mà service cần hỗ trợ.
-3. Định nghĩa request/response DTO và error contract.
-4. Tạo Controller làm inbound adapter, chỉ xử lý HTTP và mapping.
-5. Định nghĩa application use case độc lập với framework web.
-6. Đặt quy tắc và invariant trong domain model hoặc domain service.
-7. Định nghĩa outbound port cho database và dịch vụ ngoài.
-8. Triển khai adapter hạ tầng theo port.
-9. Đặt authentication, authorization và validation đúng ranh giới.
-10. Xác định transaction và hành vi khi service phụ thuộc không khả dụng.
-11. Kiểm thử từng lớp và kiểm thử hợp đồng HTTP.
-12. Theo dõi request bằng log, metric và trace an toàn.
+1. Identify which business capabilities and data the service owns.
+2. Identify the clients and protocols the service must support.
+3. Define request/response DTOs and error contracts.
+4. Create the Controller as an inbound adapter handling only HTTP and mapping.
+5. Define application use cases independent of the web framework.
+6. Place rules and invariants in the domain model or domain services.
+7. Define outbound ports for databases and external services.
+8. Implement infrastructure adapters according to the ports.
+9. Place authentication, authorization, and validation at the proper boundaries.
+10. Define transaction behavior and behavior when dependent services are unavailable.
+11. Test each layer and test HTTP contracts.
+12. Monitor requests using safe logs, metrics, and traces.
 
-Không cần áp dụng đầy đủ mọi tầng cho một CRUD nhỏ. Nhưng khi service có nhiều client, nhiều quy tắc hoặc nhiều tích hợp, ranh giới rõ ràng sẽ giúp thay đổi từng phần mà không làm lan rộng phụ thuộc.
+You do not need to apply every layer for a small CRUD service. However, when a service has multiple clients, many rules, or multiple integrations, clear boundaries let you change parts independently without spreading dependencies.
 
-## Kết luận
+## Conclusion
 
-MVC tại ranh giới của một dịch vụ là cách tổ chức adapter HTTP để chuyển request bên ngoài thành command/query của ứng dụng và chuyển kết quả thành HTML hoặc response API. Controller chịu trách nhiệm giao thức và trình bày; application service điều phối ca sử dụng; domain model bảo vệ quy tắc; outbound adapter kết nối database và hệ thống khác. MVC không đồng nghĩa với microservice và không thay thế kiến trúc tổng thể. Khi hợp đồng HTTP ổn định, dữ liệu nội bộ không bị lộ và phụ thuộc hướng vào lõi ứng dụng, một service có thể phục vụ nhiều loại client mà vẫn giữ được quyền sở hữu nghiệp vụ và khả năng thay đổi độc lập.
-
+MVC at the boundary of a service is a way to organize the HTTP adapter so external requests are translated into application commands/queries and results are converted into HTML or API responses. Controllers handle protocol and presentation; application services orchestrate use cases; domain models protect rules; outbound adapters connect databases and external systems. MVC does not mean microservices and does not replace overall architecture. When HTTP contracts are stable, internal data is not leaked, and dependencies point inward toward the application core, a service can serve multiple client types while preserving business ownership and independent evolvability.

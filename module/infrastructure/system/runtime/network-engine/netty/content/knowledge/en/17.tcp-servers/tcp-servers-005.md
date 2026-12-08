@@ -1,53 +1,53 @@
-# Phân biệt một chiều, request–response và server push
+# Distinguishing One-Way, Request–Response, and Server Push
 
-## 1. Một kết nối TCP có thể phục vụ nhiều kiểu trao đổi
+## 1. One TCP Connection Can Serve Multiple Interaction Styles
 
-Một ứng dụng chat hoặc hệ thống giám sát thường có ba nhu cầu cùng lúc:
+A chat application or monitoring system often has three needs simultaneously:
 
-- Thiết bị gửi telemetry lên server và không cần chờ một phản hồi nghiệp vụ cho từng bản tin.
-- Client gửi lệnh và cần nhận kết quả tương ứng.
-- Server chủ động gửi cảnh báo hoặc trạng thái mới xuống client khi có sự kiện.
+- Devices send telemetry to the server without needing a business reply for every single message.
+- Clients send commands and need to receive corresponding results.
+- The server proactively pushes alerts or updated state down to clients when events occur.
 
-Đó là ba **mẫu tương tác ở tầng ứng dụng**: one-way, request–response và server push. Chúng mô tả ai khởi tạo message và message có cần phản hồi nghiệp vụ hay không.
+Those are three **application-layer interaction patterns**: one-way, request–response, and server push. They describe who initiates a message and whether the message requires a business-level reply.
 
-Điểm dễ nhầm là TCP không phải giao thức một chiều. Một kết nối TCP đã thiết lập là một byte stream **full-duplex**: hai đầu đều có thể gửi và nhận dữ liệu độc lập. Ứng dụng có thể chọn chỉ dùng một hướng, dùng request–response hoặc cho server push trên chính kết nối đó.
+A common misconception is that TCP is a one-way protocol. An established TCP connection is a **full-duplex** byte stream: both ends can send and receive data independently. An application can choose to use only one direction, use request–response, or let the server push over that very same connection.
 
-Bài **“Phân biệt một chiều, request–response và server push”** thuộc chương **TCP server** của mô-đun **RUNTIME_NETWORK_ENGINE_NETTY**. Mô-đun học cách xây dựng client/server bất đồng bộ với Netty, hiểu EventLoop, Channel, pipeline handler, codec và TCP/UDP; đồng thời rèn quản lý ByteBuf, reference counting, backpressure, TLS, EmbeddedChannel và tránh chặn event loop.
+The lesson **"Distinguishing One-Way, Request–Response, and Server Push"** belongs to the **TCP server** chapter of module **RUNTIME_NETWORK_ENGINE_NETTY**. The module teaches how to build asynchronous clients/servers with Netty, understanding EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP; while practicing ByteBuf management, reference counting, backpressure, TLS, EmbeddedChannel, and avoiding blocking the event loop.
 
-**Điều cần phân biệt:** TCP ACK xác nhận dữ liệu ở tầng transport đã được TCP peer nhận theo cơ chế TCP. Nó không chứng minh ứng dụng peer đã parse message, ghi dữ liệu vào database hoặc hoàn tất nghiệp vụ. Nếu nghiệp vụ cần xác nhận, protocol phải định nghĩa application-level acknowledgment.
+**Key distinction:** A TCP ACK confirms at the transport layer that bytes were received by the peer's TCP stack per TCP semantics. It does not prove the peer application parsed the message, wrote data to a database, or completed business processing. If the business logic needs confirmation, the protocol must define an application-level acknowledgment.
 
-## 2. Ba mẫu tương tác ở tầng ứng dụng
+## 2. Three Application-Layer Interaction Patterns
 
 ```mermaid
 flowchart TB
-    subgraph O["One-way — gửi một chiều"]
+    subgraph O["One-way — unidirectional send"]
       O1["Sender"] -->|"Event / telemetry"| O2["Receiver"]
     end
-    subgraph R["Request–response — yêu cầu và kết quả"]
+    subgraph R["Request–response — request and result"]
       R1["Client"] -->|"Request + requestId"| R2["Server"]
-      R2 -->|"Response + cùng requestId"| R1
+      R2 -->|"Response + same requestId"| R1
     end
-    subgraph P["Server push — server chủ động gửi"]
-      P1["Client đăng ký subscription"] --> P2["Server"]
-      P2 -->|"Event khi có thay đổi"| P1
+    subgraph P["Server push — server initiates send"]
+      P1["Client registers subscription"] --> P2["Server"]
+      P2 -->|"Event on change"| P1
     end
 ```
 
-| Mẫu | Ai thường khởi tạo? | Có phản hồi nghiệp vụ? | Ví dụ |
+| Pattern | Who usually initiates? | Business reply expected? | Example |
 | --- | --- | --- | --- |
-| **One-way** | Một phía gửi | Không bắt buộc cho từng message | Telemetry, log, event ingest |
-| **Request–response** | Client gửi request | Có response tương ứng | Đăng nhập, truy vấn, tạo đơn |
-| **Server push** | Server gửi sau subscription hoặc theo sự kiện | Không cần request mới ngay trước mỗi event | Chat notification, giá realtime, cảnh báo |
+| **One-way** | One side sends | Not required per message | Telemetry, logs, event ingest |
+| **Request–response** | Client sends request | Has a matching response | Login, query, order creation |
+| **Server push** | Server sends after subscription or on events | No new request needed right before each event | Chat notifications, real-time prices, alerts |
 
-Các mẫu này có thể cùng tồn tại trên một Channel. Ví dụ client gửi SUBSCRIBE, sau đó gửi request GET_STATUS, trong lúc server đẩy ALERT bất kỳ lúc nào.
+These patterns can coexist on a single Channel. For instance, a client sends SUBSCRIBE, then sends a GET_STATUS request, while the server pushes ALERT at any time.
 
-### 2.1. Đây là contract của application protocol
+### 2.1. This Is an Application Protocol Contract
 
-TCP chỉ cung cấp luồng byte có thứ tự trên một kết nối. Nó không biết PING là request, ALERT là push hay METRIC là telemetry. Các ý nghĩa đó phải được định nghĩa trong wire protocol: message type, request ID, event ID, version, payload và quy tắc lỗi.
+TCP only provides an ordered byte stream on a connection. It does not know that PING is a request, ALERT is a push, or METRIC is telemetry. Those meanings must be defined in the wire protocol: message type, request ID, event ID, version, payload, and error rules.
 
-## 3. TCP full-duplex và vai trò của Netty Channel
+## 3. Full-Duplex TCP and the Role of Netty Channel
 
-Sau khi TCP handshake hoàn tất, hai đầu có thể gửi dữ liệu đồng thời. Một Channel Netty đại diện cho kết nối hoặc endpoint I/O và cung cấp API bất đồng bộ để đọc, ghi, đóng kết nối và truy cập pipeline.
+Once the TCP handshake completes, both sides can transmit data concurrently. A Netty Channel represents a connection or I/O endpoint and provides asynchronous APIs to read, write, close the connection, and access the pipeline.
 
 ```text
 Client process                         Server process
@@ -62,7 +62,7 @@ Client process                         Server process
     |<========== full-duplex ==============>|
 ```
 
-Ở phía server, ServerChannel lắng nghe kết nối mới. Mỗi kết nối được accept tạo một child Channel riêng, có pipeline và lifecycle riêng. Nhiều child channel có thể được phân phối lên một số EventLoop hữu hạn.
+On the server side, ServerChannel listens for new connections. Each accepted connection creates a dedicated child Channel with its own pipeline and lifecycle. Multiple child channels can be distributed across a finite set of EventLoops.
 
 ```java
 ServerBootstrap bootstrap = new ServerBootstrap()
@@ -73,17 +73,17 @@ ServerBootstrap bootstrap = new ServerBootstrap()
 Channel serverChannel = bootstrap.bind(port).sync().channel();
 ```
 
-`sync()` ở đây minh họa đoạn bootstrap trong main thread. Không gọi `sync()` hoặc `await()` để chờ I/O trong handler chạy trên EventLoop.
+`sync()` here illustrates the bootstrap snippet in the main thread. Do not call `sync()` or `await()` to wait for I/O inside handlers running on an EventLoop.
 
-### 3.1. Một kết nối không đồng nghĩa một thread
+### 3.1. One Connection Does Not Mean One Thread
 
-Netty thường dùng event loop để phục vụ nhiều channel. Handler nhận callback khi có dữ liệu, ghi xong, channel writable thay đổi hoặc channel đóng. Không tạo một thread riêng cho mỗi message và không chặn EventLoop chờ response.
+Netty normally uses event loops to serve many channels. Handlers receive callbacks when data arrives, writes finish, channel writability changes, or the channel closes. Do not create a dedicated thread per message and do not block the EventLoop waiting for responses.
 
-## 4. One-way: gửi message không chờ phản hồi nghiệp vụ
+## 4. One-Way: Sending Messages Without Waiting for Business Replies
 
-Trong mẫu one-way, sender gửi một message và tiếp tục công việc. Receiver xử lý message theo contract, nhưng không gửi response cho từng message.
+In the one-way pattern, the sender sends a message and moves on. The receiver processes the message according to contract, without sending a response per message.
 
-Ví dụ thiết bị gửi telemetry:
+Example of a device sending telemetry:
 
 ```text
 DEVICE → SERVER
@@ -93,41 +93,41 @@ sequence = 8201
 payload = temperature=24150 milli-C
 ```
 
-Server có thể parse, validate, đưa vào queue hoặc lưu trữ. Client không đợi một TelemetryResponse cho từng bản tin.
+The server can parse, validate, enqueue, or persist it. The client does not wait for a TelemetryResponse for every message.
 
-### 4.1. One-way không có nghĩa fire-and-forget chắc chắn thành công
+### 4.1. One-Way Does Not Mean Fire-and-Forget Is Guaranteed to Succeed
 
-Sau khi gọi:
+After calling:
 
 ```java
 ChannelFuture writeFuture = channel.writeAndFlush(message);
 ```
 
-future báo kết quả của thao tác ghi trong pipeline/transport theo contract Netty. Nếu future thành công, điều đó không chứng minh business handler phía server đã xử lý hoặc dữ liệu đã commit vào database.
+the future reports the result of the write operation within the pipeline/transport per Netty's contract. If the future succeeds, that does not prove the server-side business handler processed it or that data was committed to a database.
 
-| Mức | Điều có thể kết luận |
+| Level | What can be concluded |
 | --- | --- |
-| writeAndFlush future thành công | Netty hoàn tất thao tác write theo contract của channel |
-| TCP ACK | TCP peer xác nhận nhận byte theo TCP |
-| Application ACK | Ứng dụng peer đã nhận/xác nhận message theo protocol |
-| Durable ACK | Hệ thống đã xác nhận lưu bền vững theo contract cụ thể |
-| Business result | Nghiệp vụ đã hoàn tất và có kết quả |
+| writeAndFlush future succeeds | Netty completed the write operation per the channel's contract |
+| TCP ACK | Peer TCP stack acknowledged byte receipt per TCP |
+| Application ACK | Peer application received/acknowledged the message per protocol |
+| Durable ACK | System confirmed durable storage per a specific contract |
+| Business result | Business action completed and produced a result |
 
-Đừng đặt tên metric messages_processed chỉ dựa trên số write future thành công.
+Do not name a metric `messages_processed` based solely on successful write futures.
 
-### 4.2. Khi nào one-way phù hợp?
+### 4.2. When Is One-Way Appropriate?
 
-- Telemetry có thể tổng hợp hoặc lấy mẫu.
-- Log/event có thể được gửi tới hệ thống ingest riêng.
-- Notification không yêu cầu người gửi chờ kết quả ngay.
-- Dữ liệu có thể được retry theo batch hoặc reconcile sau.
-- Tần suất cao và sender cần tránh round trip cho từng message.
+- Telemetry that can be aggregated or sampled.
+- Logs/events sent to a dedicated ingest system.
+- Notifications that do not require the sender to wait immediately for results.
+- Data that can be retried in batches or reconciled later.
+- High-frequency traffic where the sender needs to avoid a round trip per message.
 
-Không phù hợp nếu sender cần biết kết quả xử lý chính xác trước khi tiếp tục, hoặc thao tác có rủi ro cao mà không có cơ chế xác nhận, retry và idempotency.
+It is unsuitable if the sender needs to know the exact processing outcome before continuing, or for high-risk operations lacking confirmation, retry, and idempotency mechanisms.
 
-### 4.3. Application acknowledgment theo batch
+### 4.3. Batched Application Acknowledgments
 
-One-way có thể được bổ sung ACK theo batch hoặc theo sequence window:
+One-way can be augmented with batched or sequence-window ACKs:
 
 ```text
 Sender                         Receiver
@@ -137,11 +137,11 @@ Sender                         Receiver
   |<-- ACK through seq 3 --------|
 ```
 
-ACK này không còn là one-way thuần túy cho từng message, nhưng giảm round trip so với ACK từng event. Contract cần xác định ACK là đã nhận, đã validate hay đã ghi bền vững.
+This ACK is no longer purely one-way per message, yet reduces round trips compared to per-event ACKs. The contract must define whether ACK means received, validated, or durably persisted.
 
-## 5. Request–response: ghép request với kết quả
+## 5. Request–Response: Matching Requests with Results
 
-Trong request–response, client gửi một request và server gửi response tương ứng. Một request nên có định danh để client biết response nào thuộc về thao tác nào.
+In request–response, the client sends a request and the server sends a corresponding response. A request should carry an identifier so the client knows which operation a response belongs to.
 
 ```text
 Client → Server
@@ -156,9 +156,9 @@ status: ONLINE
 lastSeen: ...
 ```
 
-requestId là correlation ID ở tầng protocol. Nó đặc biệt quan trọng khi client gửi nhiều request mà không chờ từng response một.
+`requestId` is a protocol-level correlation ID. It is especially crucial when the client sends multiple requests without waiting for responses one by one.
 
-### 5.1. Request–response tuần tự
+### 5.1. Sequential Request–Response
 
 ```mermaid
 sequenceDiagram
@@ -170,9 +170,9 @@ sequenceDiagram
     S-->>C: Response 2
 ```
 
-Cách đơn giản nhất là gửi một request, chờ response, rồi mới gửi request tiếp theo. Ưu điểm là dễ quản lý state và thứ tự. Nhược điểm là round-trip latency nối tiếp nhau có thể giới hạn throughput.
+The simplest way is to send one request, wait for the response, and then send the next request. The advantage is simple state and ordering management. The drawback is that serialized round-trip latency can limit throughput.
 
-### 5.2. Multiplex nhiều request đồng thời
+### 5.2. Multiplexing Multiple Concurrent Requests
 
 ```mermaid
 sequenceDiagram
@@ -186,22 +186,22 @@ sequenceDiagram
     S-->>C: Response id=101
 ```
 
-Response có thể về khác thứ tự nếu server xử lý bất đồng bộ. Client dùng requestId để hoàn tất đúng future. Nếu protocol bắt buộc response theo thứ tự request, server hoặc client phải có cơ chế tuần tự/reorder rõ ràng.
+Responses may return out of order if the server processes asynchronously. The client uses `requestId` to complete the matching future. If the protocol mandates responses in request order, either the server or client must enforce explicit serialization/reordering.
 
-### 5.3. Correlation ID không phải idempotency key
+### 5.3. Correlation ID Is Not an Idempotency Key
 
-- requestId dùng để ghép response với request đang chờ.
-- idempotencyKey giúp server nhận diện lần retry của cùng một thao tác nghiệp vụ.
-- eventId định danh một event được phát.
-- sequence xác định vị trí event trong một stream.
+- `requestId` matches responses to pending requests.
+- `idempotencyKey` helps the server recognize retries of the same business operation.
+- `eventId` identifies an emitted event.
+- `sequence` determines an event's position in a stream.
 
-Một ID có thể dùng chung nhiều vai trò nếu protocol định nghĩa rõ, nhưng không nên mặc định chúng thay thế nhau.
+One ID can serve multiple roles if clearly defined by the protocol, but they should not be assumed interchangeable by default.
 
-## 6. Pending request map ở client
+## 6. Pending Request Map on the Client
 
-Client bất đồng bộ thường giữ map từ requestId tới promise/future đang chờ. Khi response tới, handler tìm đúng entry, hoàn tất promise rồi xóa entry. Khi timeout hoặc write thất bại, entry cũng phải được xóa.
+An asynchronous client typically maintains a map from `requestId` to the pending promise/future. When a response arrives, the handler looks up the matching entry, completes the promise, and removes the entry. On timeout or write failure, the entry must also be removed.
 
-Một thiết kế đơn giản giữ state trên EventLoop của channel:
+A clean design keeps state on the channel's EventLoop:
 
 ```java
 import io.netty.util.concurrent.Promise;
@@ -219,7 +219,7 @@ public final class PendingRequest {
 }
 ```
 
-Handler minh họa:
+Illustrative handler:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -284,7 +284,7 @@ public final class ClientResponseHandler
             ChannelHandlerContext ctx, Response response) {
         PendingRequest entry = pending.remove(response.requestId());
         if (entry == null) {
-            // Response trễ, trùng hoặc request đã timeout/cancel.
+            // Late, duplicate, or already timed-out/canceled response.
             recordUnexpectedResponse(response);
             return;
         }
@@ -305,13 +305,13 @@ public final class ClientResponseHandler
 }
 ```
 
-Đây là ví dụ minh họa cấu trúc; các kiểu Request, Response, TimeoutException, recordUnexpectedResponse cần được cung cấp trong ứng dụng. HashMap an toàn trong ví dụ vì mọi thao tác được ràng buộc trên cùng EventLoop. Nếu gọi từ thread khác, hãy schedule thao tác lên ctx.executor() thay vì truy cập map trực tiếp.
+This is a structural example; `Request`, `Response`, `TimeoutException`, and `recordUnexpectedResponse` must be supplied by the application. `HashMap` is safe here because all operations are confined to the same EventLoop. If invoked from another thread, schedule the operation onto `ctx.executor()` instead of accessing the map directly.
 
-Trong implementation production, cần xử lý cả handlerRemoved, cancellation từ caller, request ID wraparound, giới hạn số pending request, timeout policy và shutdown. Không để map tăng không giới hạn khi peer không phản hồi.
+In production implementations, you also need to handle `handlerRemoved`, caller cancellation, request ID wraparound, max pending request limits, timeout policies, and shutdown. Do not allow the map to grow unbounded when the peer stops responding.
 
-## 7. Timeout, retry và idempotency
+## 7. Timeouts, Retries, and Idempotency
 
-Timeout có nghĩa client không nhận response trong khoảng thời gian quy định. Nó **không chứng minh** server chưa thực hiện thao tác.
+A timeout means the client did not receive a response within the specified window. It **does not prove** the server failed to execute the operation.
 
 ```text
 Client                 Server
@@ -322,31 +322,31 @@ Client                 Server
   |--- retry ------------>|
 ```
 
-Nếu server xử lý retry như lệnh mới, có thể tạo hai đơn hàng. Với thao tác có side effect, dùng idempotency key và lưu kết quả theo key trong phạm vi phù hợp.
+If the server treats the retry as a brand-new command, it may create two orders. For operations with side effects, use an idempotency key and store results by key within an appropriate scope.
 
-Quy tắc:
+Rules:
 
-- Timeout theo SLA và loại request.
-- Retry có backoff và jitter; không retry vô hạn.
-- Chỉ retry thao tác an toàn hoặc có idempotency contract.
-- Giới hạn retry budget theo request và toàn client.
-- Phân biệt lỗi kết nối, lỗi tạm thời và lỗi nghiệp vụ không retry được.
-- Response trễ sau timeout được xử lý như response không còn waiter.
-- Server deduplicate idempotency key trong thời gian lưu giữ đã định nghĩa.
+- Set timeouts according to SLA and request type.
+- Retry with backoff and jitter; never retry infinitely.
+- Only retry safe operations or ones with an idempotency contract.
+- Bound the retry budget per request and across the client.
+- Distinguish connection errors, transient errors, and non-retryable business errors.
+- Handle late responses arriving after timeout as responses with no waiter.
+- Server deduplicates idempotency keys within a defined retention window.
 
-### 7.1. Request cancellation
+### 7.1. Request Cancellation
 
-Caller có thể hủy request khi không còn cần kết quả. Hủy promise phía client không tự dừng công việc ở server. Nếu protocol cần hủy thật, định nghĩa message CANCEL với request ID, đồng thời server chỉ hủy nếu operation còn có thể dừng an toàn.
+Callers may cancel a request when they no longer need the result. Canceling the client-side promise does not automatically stop server-side work. If the protocol needs true cancellation, define a CANCEL message with request ID, and have the server cancel only if the operation can still be stopped safely.
 
-## 8. Server push: server gửi dữ liệu không cần request mới
+## 8. Server Push: Server Sends Data Without a New Request
 
-Server push là mẫu server chủ động phát event xuống client đã kết nối, thường sau khi client đăng ký nhận một loại dữ liệu.
+Server push is a pattern where the server proactively emits events down to a connected client, typically after the client subscribes to a data stream.
 
 ```text
 Client → Server: SUBSCRIBE topic="device/sensor-17"
 Server → Client: SUBSCRIBED subscriptionId="sub-91"
 
-... một lúc sau ...
+... a moment later ...
 
 Server → Client: EVENT
   subscriptionId="sub-91"
@@ -355,28 +355,28 @@ Server → Client: EVENT
   payload={ "temperatureMilliC": 24150 }
 ```
 
-Client không cần gửi request ngay trước mỗi EVENT. Server có thể gửi notification khi trạng thái thay đổi.
+The client does not need to send a request immediately before each EVENT. The server can send notifications whenever state changes.
 
-### 8.1. Push cần subscription contract
+### 8.1. Push Needs a Subscription Contract
 
-Một protocol push cần định nghĩa:
+A push protocol must define:
 
-- Client đăng ký và hủy đăng ký như thế nào?
-- Một channel có thể có nhiều subscription không?
-- Subscription có phạm vi theo user, tenant hay resource?
-- Event nào được phép gửi tới client nào?
-- Có sequence number hoặc event ID không?
-- Event có thể bị lặp hoặc bỏ lỡ không?
-- Client reconnect có replay event cũ không?
-- Subscription có hết hạn khi channel đóng không?
+- How clients subscribe and unsubscribe?
+- Can one channel hold multiple subscriptions?
+- Are subscriptions scoped per user, tenant, or resource?
+- Which events are allowed to be sent to which clients?
+- Are there sequence numbers or event IDs?
+- Can events be duplicated or missed?
+- Does client reconnect replay old events?
+- Do subscriptions expire when the channel closes?
 
-Không gửi push chỉ dựa trên một Channel còn active. Server phải kiểm tra authorization và quyền subscribe của principal.
+Do not push data solely because a Channel is active. The server must verify authorization and the principal's subscribe permissions.
 
-### 8.2. Push không đồng nghĩa broadcast cho mọi client
+### 8.2. Push Does Not Mean Broadcasting to Every Client
 
-Server có thể có hàng nghìn kết nối, nhưng mỗi event chỉ thuộc một nhóm subscriber. Cần quản lý membership theo topic/tenant/user, loại bỏ channel inactive và giới hạn fan-out.
+A server may hold thousands of connections, yet each event belongs only to a subset of subscribers. You must manage membership per topic/tenant/user, remove inactive channels, and limit fan-out.
 
-Ví dụ đơn giản dùng ChannelGroup:
+Simple example using ChannelGroup:
 
 ```java
 import io.netty.channel.group.ChannelGroup;
@@ -386,20 +386,20 @@ import io.netty.util.concurrent.GlobalEventExecutor;
 ChannelGroup subscribers =
     new DefaultChannelGroup(GlobalEventExecutor.INSTANCE);
 
-// Khi client subscribe sau khi đã được authorize:
+// When a client subscribes after authorization:
 subscribers.add(ctx.channel());
 
-// Khi phát một event tới nhóm:
+// When publishing an event to the group:
 subscribers.writeAndFlush(event);
 ```
 
-Đây chỉ là ví dụ quản lý nhóm. Production cần nhiều group theo topic, xác thực quyền, cleanup khi unsubscribe/channelInactive, giới hạn fan-out và chính sách khi subscriber chậm. Không dùng một group toàn cục cho mọi loại event nếu điều đó làm lộ dữ liệu giữa tenant.
+This is only a group-management snippet. Production requires separate groups per topic, permission verification, cleanup on unsubscribe/channelInactive, fan-out limits, and policies for slow subscribers. Do not use one global group for all event types if doing so could leak data across tenants.
 
-Event dùng để broadcast nên là dữ liệu immutable trong suốt thời gian encode/ghi. Nếu payload chứa mảng byte hoặc collection mutable, không sửa nội dung sau khi phát; hãy tạo snapshot hoặc một message immutable phù hợp với serializer.
+Events used for broadcasting should remain immutable throughout encoding/writing. If the payload contains a byte array or mutable collection, do not modify it after publishing; create a snapshot or an immutable message suited for the serializer.
 
-## 9. Một Channel có thể mang cả response và push
+## 9. One Channel Can Carry Both Responses and Pushes
 
-Khi request–response và push dùng chung TCP connection, client cần phân biệt loại message. Ví dụ envelope:
+When request–response and push share a TCP connection, the client needs to distinguish message types. Example envelope:
 
 ```json
 {
@@ -421,22 +421,22 @@ Khi request–response và push dùng chung TCP connection, client cần phân b
 }
 ```
 
-Client dispatcher phân luồng:
+Client dispatcher routing:
 
-- RESPONSE: tìm pending request theo requestId.
-- EVENT: tìm subscription theo subscriptionId, đưa tới consumer.
-- ERROR: xử lý lỗi protocol/nghiệp vụ theo request ID nếu có.
-- PING/PONG: heartbeat theo contract.
+- RESPONSE: look up pending request by `requestId`.
+- EVENT: look up subscription by `subscriptionId`, deliver to consumer.
+- ERROR: handle protocol/business error by request ID if present.
+- PING/PONG: heartbeat per contract.
 
-Không dựa vào “message đầu tiên là response, message tiếp theo là push”. Khi server có thể gửi push bất kỳ lúc nào, thứ tự xen kẽ là bình thường.
+Do not rely on "first message is response, next message is push." When the server can push at any time, interleaved ordering is normal.
 
-### 9.1. Push có thể đến trước response
+### 9.1. Push May Arrive Before Response
 
-Ví dụ client gửi SUBSCRIBE, server xác nhận subscription và ngay sau đó event mới được phát. Protocol cần quy định response SUBSCRIBED phải được ghi trước event đầu tiên hoặc event mang sequence/replay token để client xử lý race.
+For example, the client sends SUBSCRIBE, the server confirms the subscription, and immediately a new event is published. The protocol must specify either that the SUBSCRIBED response is written before the first event or that events carry sequence/replay tokens so the client handles the race.
 
-Một thiết kế dễ hiểu là server hoàn tất đăng ký và gửi SUBSCRIBED trước, sau đó mới cho phép publisher gửi event cho subscription đó trên cùng channel event loop.
+An easy-to-reason-about design has the server finish registration and write SUBSCRIBED first, then permit the publisher to send events for that subscription on the same channel event loop.
 
-## 10. One-way, request–response và push có thể kết hợp
+## 10. One-Way, Request–Response, and Push Can Be Combined
 
 ```mermaid
 sequenceDiagram
@@ -453,13 +453,13 @@ sequenceDiagram
     S-->>C: PONG responseId=12
 ```
 
-Ở đây telemetry không có ACK riêng; status và ping có request–response; alert là server push, nhưng application có thể gửi ACK event nếu cần xác nhận đã xử lý.
+Here, telemetry has no per-message ACK; status and ping use request–response; alert is a server push, though the application can still send an ACK event if processing confirmation is required.
 
-Đừng gắn một kiểu giao tiếp cố định với một socket. Hãy xác định semantics theo từng message type.
+Do not hardwire a single communication style to a socket. Define semantics per message type.
 
-## 11. Xây dựng message envelope
+## 11. Building a Message Envelope
 
-Một envelope thống nhất giúp dispatcher phân biệt message type và correlation:
+A unified envelope helps the dispatcher distinguish message types and correlation:
 
 ```java
 public enum MessageType {
@@ -483,22 +483,22 @@ public record Envelope(
 ) {}
 ```
 
-Đây là model minh họa. Protocol thật cần định nghĩa field nào có mặt cho từng type, độ dài tối đa, cách encode payload, byte order nếu binary và quy tắc unknown type.
+This is an illustrative model. A real protocol must define which fields are present for each type, maximum lengths, payload encoding, byte order if binary, and rules for unknown types.
 
-| Type | Field bắt buộc | Mục đích |
+| Type | Required fields | Purpose |
 | --- | --- | --- |
-| REQUEST | requestId, payload | Yêu cầu server thực hiện |
-| RESPONSE | requestId, payload hoặc error | Trả kết quả request |
+| REQUEST | requestId, payload | Requests server execution |
+| RESPONSE | requestId, payload or error | Returns request result |
 | EVENT | eventId, subscriptionId, sequence, payload | Server push |
-| ACK | eventId hoặc sequence | Xác nhận event theo contract |
-| ERROR | code, message, requestId nếu liên quan | Báo lỗi |
-| PING/PONG | nonce hoặc requestId | Kiểm tra liveness |
+| ACK | eventId or sequence | Confirms event per contract |
+| ERROR | code, message, requestId if applicable | Reports errors |
+| PING/PONG | nonce or requestId | Checks liveness |
 
-Không dùng một field id không phân biệt cho request, event, subscription và sequence nếu semantics không rõ.
+Do not use an undifferentiated `id` field for request, event, subscription, and sequence if semantics are unclear.
 
-## 12. Pipeline Netty cho protocol hai chiều
+## 12. Netty Pipeline for a Bidirectional Protocol
 
-Một pipeline TCP có thể gồm:
+A TCP pipeline may look like:
 
 ```java
 ch.pipeline().addLast(
@@ -514,45 +514,45 @@ ch.pipeline().addLast(
 
 Inbound:
 
-1. SslHandler giải mã TLS record thành plaintext bytes.
-2. LengthFieldBasedFrameDecoder tách một frame hoàn chỉnh.
-3. EnvelopeDecoder deserialize payload thành envelope.
-4. ApplicationDispatcher phân luồng REQUEST/RESPONSE/EVENT.
+1. SslHandler decrypts TLS records into plaintext bytes.
+2. LengthFieldBasedFrameDecoder extracts a complete frame.
+3. EnvelopeDecoder deserializes the payload into an envelope.
+4. ApplicationDispatcher routes REQUEST/RESPONSE/EVENT.
 
-Outbound đi ngược từ dispatcher:
+Outbound flows backward from the dispatcher:
 
-1. EnvelopeEncoder mã hóa envelope thành bytes.
-2. LengthFieldPrepender thêm length prefix.
-3. SslHandler mã hóa TLS.
-4. Transport gửi bytes.
+1. EnvelopeEncoder encodes the envelope into bytes.
+2. LengthFieldPrepender adds the length prefix.
+3. SslHandler applies TLS encryption.
+4. Transport sends bytes.
 
-Thứ tự trên giả định encoder nhận object Envelope, tạo ByteBuf payload, và prepender thêm prefix. Đảm bảo MAX_FRAME_LENGTH khớp kích thước prefix/payload theo contract; kiểm tra phiên bản và cấu hình codec cụ thể.
+This ordering assumes the encoder takes an Envelope object and produces a payload ByteBuf, and the prepender adds the prefix. Ensure `MAX_FRAME_LENGTH` matches prefix/payload limits per contract; verify your specific Netty version and codec configuration.
 
-### 12.1. Dispatcher không nên làm nghiệp vụ nặng trên EventLoop
+### 12.1. Dispatcher Should Not Do Heavy Business Work on the EventLoop
 
-Dispatcher chỉ nên phân loại message, validate envelope cơ bản và chuyển tác vụ nặng sang executor có giới hạn. Khi worker hoàn tất, cập nhật state/write response trên EventLoop của channel.
+The dispatcher should only classify messages, run basic envelope validation, and offload heavy tasks to a bounded executor. When the worker finishes, update state/write responses on the channel's EventLoop.
 
-Không gọi database đồng bộ, Future.get(), sync() hoặc sleep trong callback. Một handler chậm có thể làm trễ mọi channel cùng EventLoop.
+Do not run synchronous database calls, `Future.get()`, `sync()`, or sleep inside callbacks. One slow handler can delay all channels on the same EventLoop.
 
-## 13. Response và push cần chung quy tắc ordering
+## 13. Responses and Pushes Need Shared Ordering Rules
 
-Trên một TCP connection, byte được gửi theo thứ tự đã ghi vào outbound stream. Nhưng nếu nhiều thread cùng gọi write, thứ tự nghiệp vụ có thể không giống thứ tự sự kiện phát sinh.
+On a TCP connection, bytes are sent in the order written to the outbound stream. Yet if multiple threads call write simultaneously, business order may diverge from the order events occurred.
 
-Để đảm bảo ordering cần:
+To preserve ordering:
 
-- Quy mọi thao tác ghi qua EventLoop của channel.
-- Gán sequence number tại nơi có thẩm quyền thứ tự.
-- Nếu response phải đi trước event, thực hiện cả hai thao tác theo cùng event-loop task.
-- Không giả định completion của worker future theo thứ tự request.
-- Với fan-out, định nghĩa thứ tự theo từng subscriber thay vì toàn hệ thống.
+- Funnel all writes through the channel's EventLoop.
+- Assign sequence numbers at the ordering authority.
+- If a response must precede an event, perform both operations within the same event-loop task.
+- Do not assume worker futures complete in request order.
+- For fan-out, define ordering per subscriber rather than globally across the system.
 
-Một event push không được chèn giữa hai byte của một frame khác nếu framing/encoder được dùng đúng; outbound pipeline phát các frame như các message byte liên tục. Tuy nhiên, các frame có thể xen kẽ theo thứ tự enqueue giữa nhiều producer. Đừng tự ghép header và payload thành nhiều lần ghi không đồng bộ nếu cần atomic framing; hãy tạo một frame hoàn chỉnh rồi ghi.
+A push event will not interleave between two bytes of another frame when framing/encoders are used properly; the outbound pipeline emits frames as contiguous byte messages. However, frames can interleave in enqueue order across multiple producers. Do not split header and payload into separate unsynchronized writes if atomic framing is needed; construct a complete frame and write it.
 
-## 14. Backpressure: client chậm thì server push phải làm gì?
+## 14. Backpressure: What Should Server Push Do When Clients Are Slow?
 
-Server push có thể tạo lượng dữ liệu lớn hơn tốc độ client đọc. Nếu server cứ gọi writeAndFlush() cho mọi event, outbound buffer và pending queue có thể tăng tới khi cạn bộ nhớ.
+Server push can generate data faster than a client reads. If the server blindly calls `writeAndFlush()` for every event, outbound buffers and pending queues can grow until memory runs out.
 
-Theo dõi channel.isWritable() và cấu hình write buffer watermark:
+Monitor `channel.isWritable()` and configure write buffer watermarks:
 
 ```java
 bootstrap.childOption(
@@ -561,7 +561,7 @@ bootstrap.childOption(
 );
 ```
 
-Handler có thể phản ứng:
+The handler can react:
 
 ```java
 @Override
@@ -575,51 +575,51 @@ public void channelWritabilityChanged(ChannelHandlerContext ctx) {
 }
 ```
 
-resumePush/pausePush là logic ứng dụng. Khi channel không writable, có thể:
+`resumePush`/`pausePush` are application logic. When a channel is non-writable, you can:
 
-- Tạm dừng producer cho subscriber.
-- Gộp event có thể coalesce, ví dụ chỉ giữ trạng thái mới nhất.
-- Drop event telemetry có thể mất theo contract.
-- Đẩy event vào bounded durable queue nếu cần replay.
-- Ngắt subscriber quá chậm theo policy.
-- Giảm tốc độ publisher bằng flow-control ở tầng ứng dụng.
+- Pause the producer for that subscriber.
+- Coalesce events that can be merged, e.g., keeping only the latest state.
+- Drop expendable telemetry events per contract.
+- Push events into a bounded durable queue if replay is required.
+- Disconnect overly slow subscribers per policy.
+- Throttle the publisher via application-layer flow control.
 
-Không phải event nào cũng được phép drop. Alert tài chính hoặc command audit có thể cần lưu bền vững/replay; telemetry trạng thái mới nhất có thể chỉ cần coalesce.
+Not every event can be dropped. Financial alerts or audit commands may need durable persistence/replay; latest-state telemetry may simply coalesce.
 
-### 14.1. Quota theo channel và toàn server
+### 14.1. Per-Channel and Server-Wide Quotas
 
-Ngoài watermark, đặt giới hạn số request đang chờ response, số event pending mỗi subscription, tổng bytes pending outbound mỗi channel, tổng bytes pending trên toàn server, kích thước queue và tuổi event tối đa, số subscription trên một principal, retry/replay rate.
+Beyond watermarks, cap in-flight requests awaiting response, pending events per subscription, total pending outbound bytes per channel, total pending outbound bytes server-wide, queue sizes and max event age, subscriptions per principal, and retry/replay rates.
 
-Watermark là tín hiệu writability, không phải ngân sách memory toàn hệ thống.
+Watermarks are writability signals, not a system-wide memory budget.
 
-## 15. Heartbeat, liveness và channel lifecycle
+## 15. Heartbeats, Liveness, and Channel Lifecycle
 
-Kết nối TCP có thể tồn tại khi ứng dụng peer không còn phản hồi. Heartbeat ở tầng ứng dụng giúp phát hiện liveness theo contract:
+A TCP connection can stay alive while the peer application is unresponsive. Application-layer heartbeats detect liveness per contract:
 
 ```text
 Client → Server: PING nonce=abc
 Server → Client: PONG nonce=abc
 ```
 
-Hoặc server chủ động ping client nếu protocol yêu cầu. Đặt timeout dựa trên network latency, scheduling và idle policy. Đừng coi TCP keepalive, heartbeat và application response là cùng một thứ.
+Or the server proactively pings the client if the protocol requires. Set timeouts based on network latency, scheduling, and idle policies. Do not treat TCP keepalive, heartbeats, and application responses as the same thing.
 
-Các event Netty thường cần xử lý:
+Netty events commonly handled:
 
-- channelActive: kết nối đã active, thiết lập session state.
-- channelInactive: kết nối đóng, xóa pending requests/subscriptions.
-- exceptionCaught: xử lý lỗi và quyết định close/forward.
-- channelWritabilityChanged: pause/resume producer.
-- handlerAdded/handlerRemoved: quản lý tài nguyên gắn với handler.
+- `channelActive`: connection active, set up session state.
+- `channelInactive`: connection closed, clean up pending requests/subscriptions.
+- `exceptionCaught`: handle errors and decide close/forward.
+- `channelWritabilityChanged`: pause/resume producer.
+- `handlerAdded`/`handlerRemoved`: manage resources bound to the handler.
 
-Khi channel đóng, phải fail pending request, hủy timeout, unregister subscription, giải phóng retained buffers/queue và tránh giữ reference tới channel lâu hơn cần thiết.
+When a channel closes, fail pending requests, cancel timeouts, unregister subscriptions, release retained buffers/queues, and avoid holding references to the channel longer than necessary.
 
-## 16. Server push và reconnect: sequence, replay, resync
+## 16. Server Push and Reconnect: Sequence, Replay, Resync
 
-TCP connection mất thì state trong bộ nhớ của channel không tự khôi phục. Khi client reconnect, server và client cần quy định subscription có được tạo lại và event bị lỡ được xử lý thế nào.
+When a TCP connection drops, in-memory channel state does not recover automatically. On client reconnect, server and client must specify how subscriptions are recreated and how missed events are handled.
 
-Một event có thể chứa eventId định danh duy nhất, sequence số thứ tự trong stream, subscriptionId, cursor vị trí client đã xác nhận và occurredAt nếu timestamp semantics được định nghĩa.
+An event can contain a unique `eventId`, a `sequence` number in the stream, a `subscriptionId`, a `cursor` marking the client's confirmed position, and `occurredAt` if timestamp semantics are defined.
 
-Ví dụ:
+Example:
 
 ```text
 Client reconnect:
@@ -634,34 +634,34 @@ Server:
   EVENT sequence=825
 ```
 
-Đây là replay contract. Server phải lưu event đủ lâu hoặc có cơ chế snapshot/resync. Nếu không có dữ liệu lịch sử, hãy gửi snapshot trạng thái hiện tại và chỉ rõ client không nhận được mọi event trong khoảng mất kết nối.
+This is a replay contract. The server must retain events long enough or provide a snapshot/resync mechanism. If historical data is unavailable, send a current state snapshot and explicitly indicate that the client missed events during the disconnect window.
 
-### 16.1. At-most-once, at-least-once và effectively-once
+### 16.1. At-Most-Once, At-Least-Once, and Effectively-Once
 
-- **At-most-once:** event có thể mất nhưng không được phát lại; phù hợp một số telemetry không quan trọng.
-- **At-least-once:** retry/replay để giảm mất dữ liệu, client có thể nhận trùng.
-- **Effectively-once:** dùng event ID, deduplication và xử lý idempotent để đạt hiệu quả gần một lần trong phạm vi được định nghĩa.
+- **At-most-once:** events may be lost but are never redelivered; suitable for non-critical telemetry.
+- **At-least-once:** retry/replay to reduce data loss; clients may receive duplicates.
+- **Effectively-once:** uses event IDs, deduplication, and idempotent processing to achieve near-once semantics within a defined scope.
 
-Không hứa exactly-once end-to-end chỉ vì TCP đảm bảo thứ tự byte trong một connection. Reconnect, retry, crash và commit nghiệp vụ tạo ra bài toán khác.
+Do not promise end-to-end exactly-once just because TCP guarantees byte ordering on a single connection. Reconnects, retries, crashes, and business commits create a different problem.
 
-## 17. Bảo mật subscription và phân quyền push
+## 17. Subscription Security and Push Authorization
 
-Server push là đường server chủ động gửi dữ liệu; lỗi phân quyền có thể làm rò rỉ dữ liệu giữa user hoặc tenant.
+Server push is a path where the server actively sends data; authorization bugs can leak data across users or tenants.
 
-- Xác thực peer trước khi nhận subscription.
-- Authorize từng topic/resource theo principal.
-- Ràng buộc subscription với tenant/user session.
-- Khi token/session hết hạn hoặc quyền thay đổi, thu hồi subscription.
-- Giới hạn số topic và tốc độ đăng ký.
-- Không tin subscriptionId do client tự đoán để nhận dữ liệu.
-- Không gửi event nhạy cảm tới channel chỉ vì channel còn active.
-- Log subscribe/unsubscribe và quyết định authorization mà không ghi token hoặc payload bí mật.
+- Authenticate peers before accepting subscriptions.
+- Authorize every topic/resource per principal.
+- Bind subscriptions to the tenant/user session.
+- When tokens/sessions expire or permissions change, revoke subscriptions.
+- Limit topic counts and subscription rates.
+- Never trust a client-guessed `subscriptionId` to deliver data.
+- Never send sensitive events to a channel merely because it is active.
+- Log subscribe/unsubscribe and authorization decisions without recording tokens or secret payloads.
 
-TLS bảo vệ kết nối, nhưng không tự quyết định client có quyền subscribe topic nào.
+TLS secures the transport connection, but does not determine which topics a client is authorized to subscribe to.
 
-## 18. Kiểm thử bằng EmbeddedChannel
+## 18. Testing with EmbeddedChannel
 
-EmbeddedChannel giúp kiểm tra dispatcher và handler logic không cần socket thật. Ví dụ minh họa handler nhận response và event trên cùng pipeline.
+EmbeddedChannel lets you verify dispatcher and handler logic without real sockets. The example illustrates a handler receiving both responses and events on the same pipeline.
 
 ```java
 public final class InboundDispatcher
@@ -689,9 +689,9 @@ public final class InboundDispatcher
 }
 ```
 
-Envelope ở đây là object Java không reference-counted. Nếu envelope giữ ByteBuf hoặc một ReferenceCounted payload, phải quy định ownership khi dispatch/forward.
+`Envelope` here is a non-reference-counted Java object. If the envelope holds a `ByteBuf` or any `ReferenceCounted` payload, ownership rules must be defined when dispatching/forwarding.
 
-### 18.1. Response và push được phân luồng riêng
+### 18.1. Responses and Pushes Are Routed Separately
 
 ```java
 @Test
@@ -718,125 +718,125 @@ void dispatchesResponseAndEventOnSameChannel() {
 }
 ```
 
-Các factory Envelope.response(...) và Envelope.event(...) là method do model ứng dụng định nghĩa. Test minh họa routing theo message type.
+The `Envelope.response(...)` and `Envelope.event(...)` factory methods are defined by the application model. The test demonstrates routing by message type.
 
-### 18.2. Test pending request timeout và cleanup
+### 18.2. Testing Pending Request Timeouts and Cleanup
 
-Khi kiểm thử pending request handler, cần xác minh:
+When testing the pending request handler, verify:
 
-- Request ID được thêm vào map trước khi write.
-- Response đúng ID hoàn tất đúng promise.
-- Response ID không tồn tại được ghi nhận là late/unexpected.
-- Timeout loại entry khỏi map và fail promise.
-- Write failure dọn entry và timeout task.
-- channelInactive fail tất cả request còn pending.
-- Duplicate request ID bị từ chối.
-- Pending request quota chặn client gửi quá nhiều request.
+- Request ID is inserted into the map before writing.
+- Matching response ID completes the right promise.
+- Unknown response ID is recorded as late/unexpected.
+- Timeout removes the entry from the map and fails the promise.
+- Write failure cleans up the entry and cancels the timeout task.
+- `channelInactive` fails all remaining pending requests.
+- Duplicate request IDs are rejected.
+- Pending request quota blocks a client from sending too many requests.
 
-Dùng EmbeddedChannel và executor/scheduler phù hợp của test; nếu dùng scheduled task, chạy pending tasks theo API của EmbeddedChannel thay vì sleep thực tế.
+Use `EmbeddedChannel` and an appropriate test executor/scheduler; if using scheduled tasks, drive pending tasks via EmbeddedChannel's API instead of real sleeps.
 
-### 18.3. Test server push
+### 18.3. Testing Server Push
 
-Kiểm thử:
+Test:
 
-- Client subscribe sau khi authorization thành công.
-- Event chỉ đến đúng subscriber.
-- Unsubscribe ngăn event tiếp theo.
-- Channel inactive tự unregister.
-- Event sequence tăng đúng.
-- Reconnect với cursor được replay hoặc yêu cầu snapshot.
-- Channel không writable làm producer pause/coalesce/drop theo policy.
-- Queue vượt quota có hành vi rõ ràng.
+- Client subscribes after successful authorization.
+- Events arrive only at the right subscribers.
+- Unsubscribing prevents subsequent events.
+- `channelInactive` unregisters automatically.
+- Event sequence increments properly.
+- Reconnect with a cursor triggers replay or snapshot request.
+- Non-writable channel causes the producer to pause/coalesce/drop per policy.
+- Exceeding queue quota produces explicit behavior.
 
-EmbeddedChannel kiểm tra handler và pipeline. Nó không mô phỏng đầy đủ TCP disconnect, TLS handshake, network partition, nhiều process server hoặc tốc độ client thật; các trường hợp đó cần integration/load test.
+EmbeddedChannel tests handlers and pipelines. It does not fully simulate TCP disconnects, TLS handshakes, network partitions, multi-process servers, or real client speeds; those cases require integration/load tests.
 
-## 19. Ma trận lựa chọn mẫu tương tác
+## 19. Interaction Pattern Selection Matrix
 
-| Tiêu chí | One-way | Request–response | Server push |
+| Criterion | One-way | Request–response | Server push |
 | --- | --- | --- | --- |
-| Latency sender chờ | Không chờ business response từng message | Chờ hoặc nhận future sau | Không có request ngay trước event |
-| Correlation ID | Có thể không cần, event ID hữu ích | Thường bắt buộc | Event ID/sequence hữu ích |
-| Timeout | Write/transport và ACK nếu có | Timeout request rõ ràng | Subscription/heartbeat/idle timeout |
-| Retry | Batch/replay theo contract | Idempotency và retry budget | Replay theo cursor/sequence |
-| Backpressure | Giới hạn ingest queue | Giới hạn pending requests | Giới hạn event queue/fan-out |
-| Ordering | Sequence nếu cần | Request ID; response có thể out-of-order | Sequence theo subscription |
-| Reconnect | Reconcile/batch resend | Retry an toàn theo idempotency | Resubscribe/replay/snapshot |
-| Use case | Telemetry, log | Command/query | Notification, realtime feed |
+| Latency sender waits | Does not wait for per-message business reply | Waits or receives future later | No request immediately preceding event |
+| Correlation ID | May be omitted; event ID helpful | Usually required | Event ID/sequence helpful |
+| Timeout | Write/transport and ACK if present | Explicit request timeout | Subscription/heartbeat/idle timeout |
+| Retry | Batch/replay per contract | Idempotency and retry budget | Replay by cursor/sequence |
+| Backpressure | Bound ingest queue | Bound pending requests | Bound event queue/fan-out |
+| Ordering | Sequence if needed | Request ID; responses may be out-of-order | Sequence per subscription |
+| Reconnect | Reconcile/batch resend | Safe retry via idempotency | Resubscribe/replay/snapshot |
+| Use case | Telemetry, logs | Commands/queries | Notifications, real-time feeds |
 
-Không chọn pattern chỉ vì ít code hơn. Chọn theo semantics cần bảo đảm khi timeout, mất kết nối, retry, client chậm và server restart.
+Do not choose a pattern merely because it takes less code. Choose based on the semantics that must hold under timeouts, disconnects, retries, slow clients, and server restarts.
 
-## 20. Những lỗi thường gặp
+## 20. Common Mistakes
 
-**Lỗi 1 — Nghĩ TCP ACK nghĩa là nghiệp vụ đã xử lý.** ACK ở transport không phải application ACK hay durable commit.
+**Mistake 1 — Thinking TCP ACK means business logic processed it.** Transport ACK is neither an application ACK nor a durable commit.
 
-**Lỗi 2 — Nghĩ TCP connection chỉ truyền một chiều.** TCP là full-duplex; ứng dụng chọn pattern tương tác.
+**Mistake 2 — Thinking a TCP connection only transmits in one direction.** TCP is full-duplex; the application selects the interaction pattern.
 
-**Lỗi 3 — Dùng thứ tự response để ghép request.** Dùng request ID, vì response có thể out-of-order.
+**Mistake 3 — Using response order to match requests.** Use request IDs, because responses can arrive out of order.
 
-**Lỗi 4 — Dùng request ID thay idempotency key.** Correlation và deduplication có mục tiêu khác nhau.
+**Mistake 4 — Using request ID in place of an idempotency key.** Correlation and deduplication serve different purposes.
 
-**Lỗi 5 — Retry thao tác tạo side effect mà không idempotent.** Có thể tạo kết quả trùng.
+**Mistake 5 — Retrying side-effecting operations without idempotency.** This can create duplicate outcomes.
 
-**Lỗi 6 — Coi server push như response không có request ID.** Push cần event ID, subscription và sequence semantics riêng.
+**Mistake 6 — Treating server push as a response without a request ID.** Push needs its own event ID, subscription, and sequence semantics.
 
-**Lỗi 7 — Cho push và response chung connection nhưng không có message type.** Client không thể phân luồng đáng tin cậy.
+**Mistake 7 — Sharing push and responses on one connection without a message type.** The client cannot reliably demultiplex them.
 
-**Lỗi 8 — Không cleanup pending request khi channelInactive.** Promise và map giữ memory hoặc treo caller.
+**Mistake 8 — Failing to clean up pending requests on channelInactive.** Promises and maps leak memory or hang callers.
 
-**Lỗi 9 — Broadcast tới mọi Channel đang active.** Có nguy cơ rò dữ liệu và fan-out không kiểm soát.
+**Mistake 9 — Broadcasting to all active Channels.** Risks data leaks and uncontrolled fan-out.
 
-**Lỗi 10 — Không xử lý client chậm.** Push queue và outbound buffer có thể tăng không giới hạn.
+**Mistake 10 — Ignoring slow clients.** Push queues and outbound buffers can grow without bound.
 
-**Lỗi 11 — Gọi database đồng bộ trên EventLoop.** Một channel chậm có thể làm trễ nhiều channel cùng loop.
+**Mistake 11 — Calling synchronous databases on the EventLoop.** One slow channel stalls many channels on the same loop.
 
-**Lỗi 12 — Nghĩ reconnect tự khôi phục event đã mất.** Cần cursor, replay, snapshot hoặc chấp nhận gap.
+**Mistake 12 — Assuming reconnect automatically recovers lost events.** You need cursors, replay, snapshots, or explicit gap acceptance.
 
-**Lỗi 13 — Đảm bảo exactly-once chỉ bằng TCP.** Retry, crash và commit nghiệp vụ cần deduplication/idempotency.
+**Mistake 13 — Promising exactly-once using TCP alone.** Retries, crashes, and business commits require deduplication/idempotency.
 
-**Lỗi 14 — Giữ Channel hoặc ByteBuf trong static collection không cleanup.** Có thể giữ tài nguyên sau khi client đã đóng.
+**Mistake 14 — Holding Channels or ByteBufs in static collections without cleanup.** Keeps resources alive after clients close.
 
-## 21. Checklist thiết kế protocol tương tác
+## 21. Interaction Protocol Design Checklist
 
-Trước khi triển khai, trả lời:
+Before implementing, answer:
 
-1. Message nào one-way, message nào request–response, message nào server push?
-2. TCP connection có dùng hai chiều đồng thời không?
-3. Envelope có type, requestId, eventId, subscriptionId, sequence phù hợp không?
-4. Application ACK xác nhận nhận, xử lý hay lưu bền vững?
-5. Timeout, cancellation và retry được định nghĩa thế nào?
-6. Thao tác có side effect có idempotency key không?
-7. Response được phép out-of-order không?
-8. Push cần subscription, authorization và unsubscribe ra sao?
-9. Reconnect có replay, cursor hay snapshot không?
-10. Client chậm thì pause, coalesce, drop, persist hay disconnect?
-11. Pending requests, subscriptions, event queue và outbound bytes có quota không?
-12. Channel inactive dọn promise, timeout, subscription và buffer nào?
-13. TLS/authentication/authorization được kiểm tra ở đâu?
-14. Test có bao phủ response/push xen kẽ, timeout, retry, duplicate và reconnect không?
+1. Which messages are one-way, which are request–response, and which are server push?
+2. Does the TCP connection use both directions simultaneously?
+3. Does the envelope include appropriate `type`, `requestId`, `eventId`, `subscriptionId`, and `sequence`?
+4. Does application ACK confirm receipt, processing, or durable storage?
+5. How are timeouts, cancellation, and retries defined?
+6. Do side-effecting operations carry an idempotency key?
+7. Are out-of-order responses permitted?
+8. How does push handle subscriptions, authorization, and unsubscribing?
+9. Does reconnect use replay, cursors, or snapshots?
+10. For slow clients, do you pause, coalesce, drop, persist, or disconnect?
+11. Do pending requests, subscriptions, event queues, and outbound bytes have quotas?
+12. Which promises, timeouts, subscriptions, and buffers does `channelInactive` clean up?
+13. Where are TLS/authentication/authorization enforced?
+14. Do tests cover interleaved responses/pushes, timeouts, retries, duplicates, and reconnects?
 
-## 22. Câu hỏi tự kiểm tra và bài tập
+## 22. Self-Check Questions and Exercises
 
-1. Vì sao TCP full-duplex không có nghĩa ứng dụng bắt buộc phải dùng hai chiều?
-2. TCP ACK khác application ACK và durable ACK thế nào?
-3. One-way phù hợp với telemetry trong điều kiện nào? Khi nào cần ACK theo batch?
-4. Request ID có nhiệm vụ gì? Nó khác idempotency key thế nào?
-5. Vì sao response có thể về khác thứ tự request?
-6. Pending request map cần cleanup ở timeout, write failure và channelInactive ra sao?
-7. Timeout có chứng minh server chưa thực hiện command không?
-8. Retry CREATE_ORDER cần cơ chế gì để tránh tạo đơn trùng?
-9. Server push cần những field nào để hỗ trợ subscription và replay?
-10. Vì sao push và response chung TCP connection phải có message type?
-11. Làm sao bảo đảm SUBSCRIBED được gửi trước event đầu tiên?
-12. ChannelGroup có đủ để làm authorization và quản lý tenant không?
-13. Khi channel không writable, producer push nên phản ứng thế nào?
-14. Vì sao watermark không thay thế quota toàn server?
-15. TCP reconnect có khôi phục event đã mất không?
-16. At-most-once và at-least-once khác nhau ra sao?
-17. EventLoop cần xử lý phần nào của dispatcher; phần nào nên offload?
-18. EmbeddedChannel test được những gì và cần integration test cho phần nào?
+1. Why does full-duplex TCP not force an application to use both directions?
+2. How does a TCP ACK differ from an application ACK and a durable ACK?
+3. Under what conditions is one-way suitable for telemetry? When are batched ACKs needed?
+4. What is the job of a request ID? How does it differ from an idempotency key?
+5. Why can responses arrive in a different order than requests?
+6. How must a pending request map clean up on timeout, write failure, and `channelInactive`?
+7. Does a timeout prove the server never executed the command?
+8. What mechanism does retrying `CREATE_ORDER` need to prevent duplicate orders?
+9. Which fields does server push need to support subscriptions and replay?
+10. Why must push and responses sharing a TCP connection carry a message type?
+11. How do you guarantee `SUBSCRIBED` is sent before the first event?
+12. Is `ChannelGroup` sufficient for authorization and tenant isolation?
+13. When a channel becomes non-writable, how should a push producer react?
+14. Why do watermarks not replace server-wide quotas?
+15. Does TCP reconnect restore missed events?
+16. How do at-most-once and at-least-once differ?
+17. Which parts of the dispatcher should the EventLoop handle, and which should be offloaded?
+18. What can `EmbeddedChannel` test, and what requires integration tests?
 
-**Bài tập thực hành:** xây dựng một TCP server Netty có ba message type: TELEMETRY (one-way), GET_STATUS/STATUS (request–response có request ID) và SUBSCRIBE/EVENT (server push). Dùng một envelope và framing length-prefix. Viết client có pending request map, timeout và cleanup khi channel đóng; thêm subscriber registry có authorization, sequence và unsubscribe. Dùng EmbeddedChannel kiểm tra response/event xen kẽ, response out-of-order, timeout, duplicate request ID, event push và ByteBuf ownership. Sau đó chạy integration test với client đọc chậm, reconnect giữa event stream và TLS; đo pending bytes, event loop latency và queue size.
+**Practical exercise:** build a Netty TCP server with three message types: TELEMETRY (one-way), GET_STATUS/STATUS (request–response with request ID), and SUBSCRIBE/EVENT (server push). Use one envelope and length-prefix framing. Write a client with a pending request map, timeouts, and cleanup on channel close; add a subscriber registry with authorization, sequencing, and unsubscribe. Use `EmbeddedChannel` to test interleaved responses/events, out-of-order responses, timeouts, duplicate request IDs, event pushes, and ByteBuf ownership. Then run integration tests with slow-reading clients, mid-stream reconnects, and TLS; measure pending bytes, event loop latency, and queue sizes.
 
-## 23. Ghi nhớ
+## 23. Takeaways
 
-**One-way, request–response và server push là ba mẫu tương tác ở tầng ứng dụng chạy trên transport TCP full-duplex.** One-way không mặc định bảo đảm nghiệp vụ đã xử lý; request–response cần correlation ID, timeout, cleanup và idempotency khi retry; server push cần subscription, authorization, event ID/sequence, replay và backpressure. Một TCP Channel có thể mang cả response lẫn event, vì vậy envelope và dispatcher phải phân biệt message type rõ ràng. Trong Netty, quản lý state theo EventLoop, không chặn callback, giới hạn pending request/queue/outbound bytes và dọn toàn bộ tài nguyên khi channel đóng. Dùng EmbeddedChannel kiểm tra routing/lifecycle, rồi xác minh reconnect, TLS, client chậm và ordering bằng integration test.
+**One-way, request–response, and server push are three application-layer interaction patterns running over full-duplex TCP transport.** One-way does not inherently guarantee business processing; request–response requires correlation IDs, timeouts, cleanup, and idempotency on retry; server push needs subscriptions, authorization, event IDs/sequences, replay, and backpressure. One TCP Channel can carry both responses and events, so envelopes and dispatchers must clearly distinguish message types. In Netty, manage state per EventLoop, never block callbacks, bound pending requests/queues/outbound bytes, and clean up all resources when the channel closes. Use `EmbeddedChannel` to verify routing/lifecycle, then validate reconnects, TLS, slow clients, and ordering with integration tests.

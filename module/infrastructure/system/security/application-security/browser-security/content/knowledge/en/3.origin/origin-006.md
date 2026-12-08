@@ -1,10 +1,10 @@
-# Origin serialization: biểu diễn origin trong trình duyệt và HTTP
+# Origin Serialization: Representing Origins in the Browser and HTTP
 
-## 1. Origin serialization là gì?
+## 1. What Is Origin Serialization?
 
-Trong mô hình bảo mật web, **origin** là danh tính dùng để quyết định các tài liệu và script có được truy cập lẫn nhau hay không. Khi trình duyệt cần hiển thị origin ở một thuộc tính JavaScript, truyền origin trong HTTP header hoặc giao tiếp giữa các cửa sổ, nó phải chuyển giá trị origin nội bộ thành một chuỗi. Quá trình này gọi là **origin serialization** (tuần tự hóa origin).
+In the web security model, an **origin** is the identity used to decide whether documents and scripts may access each other. When the browser needs to expose an origin on a JavaScript property, transmit an origin in an HTTP header, or communicate between windows, it must convert the internal origin value into a string. This process is called **origin serialization**.
 
-Với origin thông thường từ HTTP(S), chuỗi đó có dạng:
+For a standard origin from HTTP(S), that string has the form:
 
 ```text
 <scheme>://<host>[:<non-default-port>]
@@ -14,65 +14,65 @@ https://app.example.com:8443
 http://localhost:3000
 ```
 
-Với **opaque origin** (origin không thể biểu diễn bằng bộ scheme/host/port thông thường), kết quả serialization là chuỗi ký tự **`"null"`**.
+For an **opaque origin** (an origin that cannot be represented as a standard scheme/host/port tuple), the serialization result is the literal string **`"null"`**.
 
-> **Điểm mấu chốt:** Serialization là cách biểu diễn origin để trao đổi hoặc quan sát. Chuỗi biểu diễn không phải toàn bộ trạng thái bảo mật của một tài liệu. Đặc biệt, `"null"` không nhận diện duy nhất một opaque origin và không có nghĩa là JavaScript `null`.
+> **Key takeaway:** Serialization is a representation of an origin for exchange or observation. The string representation is not the complete security state of a document. In particular, `"null"` does not uniquely identify a single opaque origin and does not mean JavaScript `null`.
 
-Bài này thuộc chương **Origin** của module **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**. Kiến thức serialization giúp phân tích chính xác ranh giới trình duyệt–origin–cookie–ứng dụng web, từ đó thiết kế CORS, bảo vệ SOP, kiểm tra thông điệp `postMessage` và đánh giá rủi ro CSRF, XSS, clickjacking cùng những cơ chế như CSP, Trusted Types, security headers.
+This lesson belongs to the **Origin** chapter of the **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** module. Understanding serialization helps accurately analyze the browser–origin–cookie–web application boundary, enabling proper CORS design, SOP protection, `postMessage` validation, and risk assessment for CSRF, XSS, clickjacking, and mechanisms like CSP, Trusted Types, and security headers.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự khác nhau giữa **tuple origin**, **opaque origin** và chuỗi serialized origin.
-- Tự xác định kết quả serialization từ các URL HTTP(S), port mặc định, URL `blob:`, `data:` và một số ngữ cảnh đặc biệt.
-- Phân biệt `URL.origin`, origin thực tế của một `Document`, HTTP `Origin` header và `MessageEvent.origin`.
-- Viết allowlist origin an toàn cho CORS/`postMessage`, hiểu lý do không nên cấp quyền cho `Origin: null`.
-- Thực hành kiểm chứng các trường hợp bằng DevTools và một server cục bộ.
+- Explain the difference between a **tuple origin**, an **opaque origin**, and a serialized origin string.
+- Determine serialization outputs yourself for HTTP(S) URLs, default ports, `blob:` URLs, `data:` URLs, and several special contexts.
+- Distinguish `URL.origin`, the actual origin of a `Document`, the HTTP `Origin` header, and `MessageEvent.origin`.
+- Write safe origin allowlists for CORS/`postMessage`, and understand why `Origin: null` should not be granted access.
+- Verify cases hands-on using DevTools and a local server.
 
-## 2. Origin nội bộ không nhất thiết là một chuỗi
+## 2. An Internal Origin Is Not Necessarily a String
 
-Theo HTML Standard, origin có hai dạng chính:
+According to the HTML Standard, origins have two main forms:
 
-| Dạng origin | Bản chất | Khi serialize |
+| Origin Type | Nature | When Serialized |
 |---|---|---|
-| **Tuple origin** | Bộ gồm scheme, host, port và một thành phần domain liên quan cơ chế `document.domain` cũ | `scheme://host` và `:port` nếu port không phải `null` trong tuple |
-| **Opaque origin** | Danh tính nội bộ đặc biệt, không thể tạo lại bằng cách phân tích một chuỗi URL | Chính xác chuỗi `"null"` |
+| **Tuple origin** | A tuple consisting of scheme, host, port, and a domain component tied to the legacy `document.domain` mechanism | `scheme://host`, plus `:port` if port is not `null` in the tuple |
+| **Opaque origin** | A special internal identity that cannot be reconstructed by parsing a URL string | Literally the string `"null"` |
 
-### 2.1. Tuple origin: scheme + host + port
+### 2.1. Tuple Origin: Scheme + Host + Port
 
-Đối với URL HTTP(S) thông thường, ba thành phần nhận diện origin là:
+For standard HTTP(S) URLs, the three origin-identifying components are:
 
-- **Scheme:** `http` và `https` là hai giá trị khác nhau.
-- **Host:** tên miền hoặc địa chỉ IP đã được URL parser chuẩn hóa; subdomain khác nhau thường có origin khác nhau.
-- **Port:** cổng kết nối; khi port đúng giá trị mặc định của scheme, URL parser thường biểu diễn nó là `null` ở trạng thái URL chuẩn hóa.
+- **Scheme:** `http` and `https` are two distinct values.
+- **Host:** domain name or IP address normalized by the URL parser; different subdomains typically produce different origins.
+- **Port:** connection port; when the port matches the scheme's default, the URL parser typically represents it as `null` in the normalized URL state.
 
-Ví dụ:
+Example:
 
 ```text
 URL:       https://user:pass@SHOP.example.com:443/orders?id=5#top
 Origin:    https://shop.example.com
 
-Không bao gồm:
+Excluded:
 - username/password
 - path: /orders
 - query: ?id=5
 - fragment: #top
-- dấu / kết thúc sau hostname
+- trailing / after hostname
 ```
 
-Các thành phần bị bỏ qua trong serialized origin không góp phần tạo nên sự khác biệt về origin. Tuy vậy, chúng vẫn có vai trò riêng trong routing, logging, truy cập tài nguyên và bảo mật ứng dụng.
+Components omitted from the serialized origin do not contribute to origin differences. Still, they play their own roles in routing, logging, resource access, and application security.
 
-### 2.2. Opaque origin: một danh tính không tái tạo từ chuỗi
+### 2.2. Opaque Origin: An Identity Not Reconstructed from a String
 
-Một số tài liệu có **opaque origin**, thường gặp với tài liệu `data:` hoặc iframe được sandbox mà không có `allow-same-origin`. Trình duyệt quản lý danh tính opaque origin ở bên trong. Khi serialize:
+Some documents have an **opaque origin**, commonly seen with `data:` documents or iframes sandboxed without `allow-same-origin`. The browser manages opaque origin identities internally. When serialized:
 
 ```text
 Opaque origin A ──serialize──> "null"
 Opaque origin B ──serialize──> "null"
 ```
 
-A và B có thể là **hai opaque origin hoàn toàn khác nhau**, dù chuỗi nhận được đều là `"null"`. So sánh serialized string vì vậy không đủ để kết luận chúng cùng origin. Một opaque origin cũng không tự nhiên "cùng origin" với tuple origin nào.
+A and B can be **two completely different opaque origins**, even though the resulting string is `"null"` for both. Comparing serialized strings is therefore insufficient to conclude they are same-origin. Nor is an opaque origin inherently "same-origin" with any tuple origin.
 
-Cần phân biệt ba giá trị sau:
+Distinguish these three values carefully:
 
 ```js
 const serialized = new URL("data:text/plain,hello").origin;
@@ -83,71 +83,71 @@ console.log(serialized === "null"); // true
 console.log(serialized === null);   // false
 ```
 
-`"null"` là **một chuỗi gồm bốn ký tự**, khác hoàn toàn với `null` (giá trị thiếu/vắng mặt trong JavaScript).
+`"null"` is **a four-character string**, completely different from `null` (JavaScript's absent/missing value).
 
-## 3. Thuật toán serialization theo HTML Standard
+## 3. Serialization Algorithm per HTML Standard
 
-Có thể mô tả thuật toán ở mức khái niệm như sau:
+Conceptually, the algorithm can be described as follows:
 
-1. Nếu đầu vào là opaque origin, trả về **`"null"`**.
-2. Nếu đầu vào là tuple origin, bắt đầu với **scheme**.
-3. Nối chuỗi **`"://"`**.
-4. Nối **host đã serialize**.
-5. Nếu **port không phải `null`** trong tuple, nối dấu **`":"`** và số port.
-6. Trả về kết quả.
+1. If the input is an opaque origin, return **`"null"`**.
+2. If the input is a tuple origin, start with **scheme**.
+3. Append **`"://"`**.
+4. Append the **serialized host**.
+5. If **port is not `null`** in the tuple, append **`":"`** and the port number.
+6. Return the result.
 
 ```mermaid
 flowchart TD
-    A["Origin nội bộ"] --> B{"Opaque origin?"}
-    B -- Có --> N["Chuỗi 'null'"]
-    B -- Không --> T["Tuple origin"]
+    A["Internal origin"] --> B{"Opaque origin?"}
+    B -- Yes --> N["String 'null'"]
+    B -- No --> T["Tuple origin"]
     T --> H["scheme + '://' + serialized host"]
-    H --> P{"port khác null?"}
-    P -- Có --> C["Thêm ':' + port"]
-    P -- Không --> R["Trả về chuỗi"]
+    H --> P{"port != null?"}
+    P -- Yes --> C["Append ':' + port"]
+    P -- No --> R["Return string"]
     C --> R
 ```
 
-**Điểm tinh tế:** Quy tắc *bỏ port mặc định* chủ yếu xuất phát từ bước **phân tích/chuẩn hóa URL** trước khi hình thành origin. Bản thân bước serialization ở trên chỉ cần kiểm tra port trong tuple có phải `null` hay không. Thành phần `domain` của tuple origin (liên quan API `document.domain` đã lỗi thời) **không được chèn vào chuỗi serialization**.
+**Subtlety:** The rule of *omitting default ports* largely comes from the **URL parsing/normalization** step before the origin is formed. The serialization step itself only checks whether port in the tuple is `null`. The `domain` component of a tuple origin (related to the deprecated `document.domain` API) **is not inserted into the serialization string**.
 
-### 3.1. Những thành phần thường được chuẩn hóa
+### 3.1. Components Typically Normalized
 
-Khi dùng `new URL(...)`, nền tảng web phân tích và chuẩn hóa URL trước khi bạn đọc `.origin`:
+When calling `new URL(...)`, the web platform parses and normalizes the URL before you read `.origin`:
 
-- Scheme và tên host DNS thường được chuyển thành chữ thường.
-- Cổng mặc định được loại khỏi dạng URL chuẩn hóa: `http:80` và `https:443`.
-- Tên miền quốc tế có thể được biểu diễn bằng ASCII/Punycode.
-- Địa chỉ IPv6 được giữ trong ngoặc vuông khi xuất hiện trong host.
-- Path, query, fragment và userinfo không xuất hiện trong serialized origin.
+- Scheme and DNS hostnames are typically lowercased.
+- Default ports are stripped from the normalized URL form: `http:80` and `https:443`.
+- Internationalized domain names may be represented in ASCII/Punycode.
+- IPv6 addresses retain square brackets when appearing in the host.
+- Path, query, fragment, and userinfo do not appear in the serialized origin.
 
-Không nên tự xây chuỗi origin bằng cách ghép `protocol + "//" + hostname` một cách tùy ý, vì dễ bỏ sót port, cách chuẩn hóa host và các scheme đặc biệt.
+Do not construct origin strings manually by concatenating `protocol + "//" + hostname` arbitrarily, as it is easy to miss ports, host normalization, and special schemes.
 
-## 4. Bảng ví dụ: URL và serialized origin
+## 4. Example Table: URLs and Serialized Origins
 
-Bảng dưới đây minh họa giá trị của `new URL(input).origin` trong trình duyệt hiện đại đối với các trường hợp thông thường.
+The table below illustrates `new URL(input).origin` values in modern browsers for common cases.
 
-| URL đầu vào | `URL.origin` | Giải thích |
+| Input URL | `URL.origin` | Explanation |
 |---|---|---|
-| `https://shop.example.com/orders?id=1#top` | `https://shop.example.com` | Bỏ path, query, fragment |
-| `https://SHOP.example.com:443/a` | `https://shop.example.com` | Chuẩn hóa host; HTTPS dùng port mặc định |
-| `http://shop.example.com:80/a` | `http://shop.example.com` | HTTP dùng port mặc định 80 |
-| `https://shop.example.com:8443/a` | `https://shop.example.com:8443` | Giữ port không mặc định |
-| `http://shop.example.com/a` | `http://shop.example.com` | Scheme khác HTTPS nên khác origin |
-| `https://user:pass@shop.example.com/private` | `https://shop.example.com` | Không đưa userinfo vào origin |
-| `https://api.example.com` | `https://api.example.com` | Subdomain khác tạo host khác |
-| `https://[2001:db8::1]:8443/a` | `https://[2001:db8::1]:8443` | IPv6 giữ ngoặc vuông |
-| `data:text/html,Hello` | `null` | Opaque origin, kết quả **string** `"null"` |
-| `blob:https://shop.example.com/1234` | `https://shop.example.com` | `blob:` có thể lấy origin từ phần URL bên trong |
+| `https://shop.example.com/orders?id=1#top` | `https://shop.example.com` | Drops path, query, fragment |
+| `https://SHOP.example.com:443/a` | `https://shop.example.com` | Normalizes host; HTTPS uses default port |
+| `http://shop.example.com:80/a` | `http://shop.example.com` | HTTP uses default port 80 |
+| `https://shop.example.com:8443/a` | `https://shop.example.com:8443` | Preserves non-default port |
+| `http://shop.example.com/a` | `http://shop.example.com` | Scheme differs from HTTPS, so different origin |
+| `https://user:pass@shop.example.com/private` | `https://shop.example.com` | Excludes userinfo from origin |
+| `https://api.example.com` | `https://api.example.com` | Different subdomain produces different host |
+| `https://[2001:db8::1]:8443/a` | `https://[2001:db8::1]:8443` | IPv6 preserves square brackets |
+| `data:text/html,Hello` | `null` | Opaque origin, result is **string** `"null"` |
+| `blob:https://shop.example.com/1234` | `https://shop.example.com` | `blob:` can derive origin from its inner URL |
 
-**Ngoại lệ cần ghi nhớ:**
+**Exceptions to remember:**
 
-- `file:` có quy tắc origin phụ thuộc trình duyệt/triển khai; nhiều trình duyệt dùng opaque origin. Không lấy giá trị quan sát được trên một máy làm đảm bảo chung cho mọi trình duyệt.
-- `blob:` không mặc định là opaque: một blob URL được tạo từ tài liệu HTTP(S) thường gắn với origin của môi trường tạo nó. Blob URL từ ngữ cảnh opaque có thể serialize thành `"null"`.
-- `about:blank` hoặc `about:srcdoc` đòi hỏi phân biệt **origin của một URL độc lập** với **origin thực sự của tài liệu** được tạo trong ngữ cảnh có parent/creator.
+- `file:` has browser/implementation-dependent origin rules; many browsers use an opaque origin. Do not treat a value observed on one machine as a universal guarantee across all browsers.
+- `blob:` is not opaque by default: a blob URL created from an HTTP(S) document typically binds to the origin of the environment that created it. A blob URL from an opaque context can serialize to `"null"`.
+- `about:blank` or `about:srcdoc` requires distinguishing the **origin of a standalone URL** from the **actual origin of a document** created within a parent/creator context.
 
-### 4.1. Chạy trực tiếp trong DevTools
+### 4.1. Run Directly in DevTools
 
-Mở trang bất kỳ qua HTTP(S), chọn DevTools → **Console** và chạy:
+Open any page over HTTP(S), go to DevTools → **Console**, and run:
 
 ```js
 const cases = [
@@ -168,44 +168,44 @@ console.table(cases.map((input) => ({
 })));
 ```
 
-Quan sát `about:blank` trong bảng: khi bạn tạo riêng đối tượng `URL` từ chuỗi đó, `.origin` thường là `"null"`. Tuy nhiên, một **tài liệu iframe about:blank** được tạo bởi trang cha thông thường có thể **thừa hưởng origin của parent**. Vì vậy, đọc origin của một `URL` chưa đủ để suy ra chính xác origin bảo mật của mọi `Document`.
+Observe `about:blank` in the table: when you construct a standalone `URL` object from that string, `.origin` is typically `"null"`. However, an **`about:blank` iframe document** created by a normal parent page can **inherit the parent's origin**. Therefore, reading the origin of a `URL` is not enough to deduce the exact security origin of every `Document`.
 
-## 5. Phân biệt bốn nơi thường thấy serialized origin
+## 5. Distinguishing Four Common Places Serialized Origins Appear
 
-Một giá trị trông như `https://app.example.com` có thể xuất hiện ở nhiều ngữ cảnh, nhưng ý nghĩa và bên chịu trách nhiệm kiểm tra khác nhau.
+A value looking like `https://app.example.com` can appear in several contexts, but its meaning and the party responsible for verifying it differ.
 
-| Nơi quan sát | Giá trị biểu diễn cái gì? | Đặc điểm |
+| Where Observed | What the Value Represents | Characteristics |
 |---|---|---|
-| `new URL(text).origin` | Origin được tính từ **URL đã parse** | Không nhất thiết phản ánh origin thực tế của một Document được tạo đặc biệt |
-| `location.origin` | Giá trị origin được giao diện `Location` biểu diễn trong ngữ cảnh đang xét | Khi xét tài liệu đặc biệt, cần hiểu origin kế thừa và sandbox, không chỉ nhìn địa chỉ |
-| HTTP request `Origin` header | Origin/ngữ cảnh khởi phát request theo quy tắc Fetch và bảo vệ riêng tư | Có thể thiếu hoặc là `null`; không phải header gửi trên mọi request |
-| `MessageEvent.origin` | Origin đã serialize của bên gửi `postMessage` tại thời điểm gửi | Có thể là `"null"`; cần kiểm tra thêm `source` và nội dung thông điệp |
+| `new URL(text).origin` | Origin computed from the **parsed URL** | Does not necessarily reflect the actual origin of a specially created Document |
+| `location.origin` | Origin value represented by the `Location` interface in the current context | For special documents, you must understand inherited origins and sandboxing, not just look at the address |
+| HTTP request `Origin` header | Initiating origin/context of the request per Fetch rules and privacy protections | May be absent or `null`; not sent on every request |
+| `MessageEvent.origin` | Serialized origin of the `postMessage` sender at the time of sending | May be `"null"`; must also check `source` and message content |
 
-### 5.1. URL origin khác document origin trong các ngữ cảnh kế thừa
+### 5.1. URL Origin Differs from Document Origin in Inherited Contexts
 
-Ví dụ một trang `https://app.example.com` tạo iframe chưa có URL điều hướng riêng:
+For example, a page at `https://app.example.com` creates an iframe without its own navigated URL yet:
 
 ```html
 <iframe id="child"></iframe>
 <script>
   const child = document.getElementById("child");
 
-  // Tài liệu about:blank ban đầu thường kế thừa origin của cha.
+  // The initial about:blank document typically inherits the parent's origin.
   child.contentWindow.document.body.textContent =
-    "Trang cha có thể sửa DOM của iframe này";
+    "The parent page can edit this iframe's DOM";
 
-  // Đây chỉ là origin được tính từ chuỗi URL about:blank.
+  // This is only the origin computed from the about:blank URL string.
   console.log(new URL("about:blank").origin); // "null"
 </script>
 ```
 
-Thao tác đọc/ghi DOM thành công ở ví dụ là do **ngữ cảnh kế thừa origin**, không phải vì hai chuỗi URL có cùng host. Nếu iframe được áp sandbox không cho phép same-origin, kết quả sẽ khác.
+The DOM read/write succeeds in this example because of **origin inheritance from context**, not because two URL strings share the same host. If the iframe has a sandbox that disallows same-origin, the outcome will differ.
 
-Không nên suy luận "tài liệu about:blank luôn có origin null" hoặc "URL có host A thì document chắc chắn có origin A". Khi cần kiểm soát quyền truy cập, phải tính cả quy tắc tạo tài liệu, sandbox, redirect và ngữ cảnh hiện hành.
+Do not conclude "an about:blank document always has origin null" or "a URL with host A guarantees the document has origin A." When controlling access, you must account for document creation rules, sandboxing, redirects, and the current context.
 
-### 5.2. HTTP `Origin` header
+### 5.2. HTTP `Origin` Header
 
-Một request từ trang `https://shop.example.com/cart` đến API có thể mang header:
+A request from `https://shop.example.com/cart` to an API may carry the header:
 
 ```http
 GET /account HTTP/1.1
@@ -213,21 +213,21 @@ Host: api.example.com
 Origin: https://shop.example.com
 ```
 
-`Origin` không chứa `/cart`, query hay fragment, vì nó cho biết **origin của môi trường gửi**, không phải đường dẫn trang đang đứng. Trình duyệt đặt header này theo quy tắc Fetch; script frontend không được tự do đặt `Origin` bằng `fetch`.
+`Origin` excludes `/cart`, query, and fragment because it indicates the **origin of the sending environment**, not the path of the page the user is on. The browser sets this header according to Fetch rules; frontend scripts cannot freely set `Origin` using `fetch`.
 
-Một số trường hợp có thể khiến giá trị header là:
+Some scenarios can produce the header value:
 
 ```http
 Origin: null
 ```
 
-Điều này có thể do nguồn khởi phát opaque (ví dụ tài liệu `data:` hoặc sandbox) hoặc quy tắc bảo vệ riêng tư/ngữ cảnh request. **Không suy ra rằng tất cả các request có `Origin: null` đều đến từ cùng một nơi hoặc cùng một quyền hạn.**
+This can result from an opaque initiating source (such as a `data:` document or sandbox) or privacy/request-context rules. **Do not assume all requests with `Origin: null` come from the same place or hold the same privileges.**
 
-`Origin` không nhất thiết xuất hiện với mọi request: phương thức, mode (`cors`/`no-cors`), chính sách và một số trường hợp đặc biệt ảnh hưởng việc gửi header. Việc không có header phải được xử lý như một trạng thái riêng; nó khác với chuỗi `"null"`.
+`Origin` is not necessarily present on every request: method, mode (`cors`/`no-cors`), policies, and special cases affect whether the header is sent. Absence of the header must be handled as a separate state; it is different from the string `"null"`.
 
-### 5.3. `MessageEvent.origin` khi nhận `postMessage`
+### 5.3. `MessageEvent.origin` When Receiving `postMessage`
 
-`postMessage` truyền dữ liệu giữa window/frame theo cơ chế cho phép của web platform. Bên nhận thấy:
+`postMessage` passes data between windows/frames under web platform rules. The receiver sees:
 
 ```js
 window.addEventListener("message", (event) => {
@@ -237,58 +237,58 @@ window.addEventListener("message", (event) => {
 });
 ```
 
-Nếu bên gửi là tuple origin thông thường, `event.origin` có thể là `"https://pay.example.com"`. Nếu bên gửi có opaque origin, `event.origin` có thể là `"null"`.
+If the sender is a normal tuple origin, `event.origin` might be `"https://pay.example.com"`. If the sender has an opaque origin, `event.origin` might be `"null"`.
 
-**Đừng dùng mỗi `event.origin === "null"` để cấp quyền cho iframe.** Nhiều nguồn không tin cậy có thể tạo tài liệu opaque và xuất hiện cùng chuỗi đó. Ngay cả khi `event.origin` là chuỗi cụ thể được cho phép, vẫn cần đối chiếu `event.source`, cấu trúc `event.data` và quyền nghiệp vụ.
+**Do not grant permissions to an iframe based solely on `event.origin === "null"`.** Many untrusted sources can create opaque documents and produce that same string. Even when `event.origin` is a specific permitted string, you still need to check `event.source`, `event.data` structure, and business permissions.
 
-## 6. Vì sao serialized `"null"` có ý nghĩa bảo mật đặc biệt?
+## 6. Why Serialized `"null"` Has Special Security Significance
 
-### 6.1. Nhiều nguồn khác nhau dùng chung biểu diễn `"null"`
+### 6.1. Multiple Different Sources Share the `"null"` Representation
 
-Ví dụ:
+For example:
 
 ```text
 data:text/html,...                ─┐
 iframe sandbox="allow-scripts"  ──┼──serialize──> "null"
-một số ngữ cảnh file:           ─┘
+some file: contexts               ─┘
 ```
 
-Cách biểu diễn trùng nhau **không phải bằng chứng cùng origin**.
+Matching representations **are not proof of being same-origin**.
 
-Một iframe sandbox có `allow-scripts` nhưng **không có `allow-same-origin`** có thể thực thi script trong origin opaque. Script đó vẫn có thể phát `postMessage` hoặc thử yêu cầu mạng theo các giới hạn áp dụng. Nếu một API cho phép tất cả `Origin: null`, một trang độc hại có thể thử lợi dụng đặc điểm này.
+A sandboxed iframe with `allow-scripts` but **without `allow-same-origin`** can execute scripts in an opaque origin. Those scripts can still fire `postMessage` or attempt network requests within applicable restrictions. If an API allows all `Origin: null`, a malicious page can try to exploit this behavior.
 
-### 6.2. Cấu hình CORS nguy hiểm với `Access-Control-Allow-Origin: null`
+### 6.2. Dangerous CORS Configuration with `Access-Control-Allow-Origin: null`
 
-Ví dụ response:
+Example response:
 
 ```http
 Access-Control-Allow-Origin: null
 Access-Control-Allow-Credentials: true
 ```
 
-Cấu hình này có thể cho phép JavaScript từ các ngữ cảnh có serialized origin `"null"` đọc response nếu các điều kiện CORS/credential liên quan được đáp ứng. Đối với dữ liệu nhạy cảm, đây là **rủi ro lớn**: nguồn tấn công có thể cố tạo một tài liệu opaque.
+This configuration can allow JavaScript from contexts with serialized origin `"null"` to read responses if the related CORS/credential conditions are met. For sensitive data, this is a **major risk**: an attacker can easily spin up an opaque document.
 
-**Không đưa chuỗi `"null"` vào allowlist CORS cho dữ liệu riêng tư.** Nếu hệ thống phải hỗ trợ các ứng dụng chạy từ `file:` hay sandbox, nên thiết kế luồng xác thực và phân phối riêng, thường ưu tiên phục vụ ứng dụng qua origin HTTPS cụ thể thay vì nới quyền CORS đến mọi opaque origin.
+**Do not include `"null"` in a CORS allowlist for private data.** If a system must support apps running from `file:` or sandboxes, design dedicated authentication and distribution flows, generally preferring to serve the app from a specific HTTPS origin rather than widening CORS permissions to all opaque origins.
 
-### 6.3. `"null"` không phải wildcard và cũng không phải một domain
+### 6.3. `"null"` Is Neither a Wildcard Nor a Domain
 
-Ba response sau có nghĩa khác nhau:
+These three responses have different meanings:
 
-| Header | Ý nghĩa |
+| Header | Meaning |
 |---|---|
-| `Access-Control-Allow-Origin: https://app.example.com` | Cho phép JavaScript từ serialized origin cụ thể đọc response theo quy tắc CORS |
-| `Access-Control-Allow-Origin: *` | Cho phép các origin nói chung đọc response trong trường hợp **không dùng credential** theo CORS |
-| `Access-Control-Allow-Origin: null` | Cho phép nguồn có serialized origin `"null"`; **không nên dùng cho dữ liệu nhạy cảm** |
+| `Access-Control-Allow-Origin: https://app.example.com` | Allows JavaScript from a specific serialized origin to read the response per CORS rules |
+| `Access-Control-Allow-Origin: *` | Allows origins in general to read the response in **non-credentialed** cases per CORS |
+| `Access-Control-Allow-Origin: null` | Allows sources with serialized origin `"null"`; **should not be used for sensitive data** |
 
-Đừng đặt thêm dấu ngoặc kép vào giá trị HTTP header, ví dụ `Access-Control-Allow-Origin: "null"` hoặc `Access-Control-Allow-Origin: "https://app.example.com"`; cú pháp CORS sử dụng giá trị token/origin, không phải chuỗi JSON có dấu ngoặc.
+Do not add quotation marks inside HTTP header values, such as `Access-Control-Allow-Origin: "null"` or `Access-Control-Allow-Origin: "https://app.example.com"`; CORS syntax uses unquoted token/origin values, not quoted JSON strings.
 
-## 7. CORS: so khớp serialized origin đúng cách
+## 7. CORS: Matching Serialized Origins Properly
 
-CORS là chính sách cho phép script từ origin khác đọc HTTP response khi server chủ động cấp quyền. Khi dùng allowlist, server có thể so sánh **giá trị `Origin` mà trình duyệt đã serialize** với một tập origin hợp lệ.
+CORS is a policy that lets scripts from other origins read HTTP responses when the server actively grants permission. When using an allowlist, the server can compare the **serialized `Origin` value sent by the browser** against a set of valid origins.
 
-### 7.1. Ví dụ allowlist phía server
+### 7.1. Server-Side Allowlist Example
 
-Đoạn sau dùng Node.js HTTP module, không phụ thuộc framework:
+The following snippet uses the Node.js HTTP module with no framework dependencies:
 
 ```js
 import http from "node:http";
@@ -301,7 +301,7 @@ const allowedOrigins = new Set([
 http.createServer((req, res) => {
   const requestOrigin = req.headers.origin;
 
-  // Response CORS thay đổi theo Origin => cần chỉ dẫn cache phù hợp.
+  // CORS response varies by Origin => signal caches appropriately.
   res.setHeader("Vary", "Origin");
 
   if (
@@ -309,58 +309,58 @@ http.createServer((req, res) => {
     allowedOrigins.has(requestOrigin)
   ) {
     res.setHeader("Access-Control-Allow-Origin", requestOrigin);
-    // Chỉ bật dòng dưới nếu API thực sự cần request có credential:
+    // Only enable the line below if the API genuinely needs credentialed requests:
     // res.setHeader("Access-Control-Allow-Credentials", "true");
   }
 
   res.setHeader("Content-Type", "application/json; charset=utf-8");
-  res.end(JSON.stringify({ message: "Ví dụ CORS" }));
+  res.end(JSON.stringify({ message: "CORS example" }));
 }).listen(8001, "127.0.0.1");
 ```
 
-Giải thích:
+Explanation:
 
-- Tập allowlist chứa các **origin đầy đủ** (scheme/host/port), không phải URL có path.
-- So sánh chính xác sẽ không nhận nhầm `https://app.example.com.attacker.test`.
-- `"null"` không được cấp quyền; request thiếu header `Origin` cũng không được cấp CORS.
-- `Vary: Origin` giúp các cache hiểu response phụ thuộc request origin.
-- `Access-Control-Allow-Credentials: true` chỉ cần nếu hỗ trợ đọc response kèm credential; khi bật phải dùng origin cụ thể được phép, không dùng `*`. Cách cookie được gửi còn phụ thuộc `SameSite`, `Secure`, cấu hình request và chính sách trình duyệt.
+- The allowlist contains **full origins** (scheme/host/port), not URLs with paths.
+- Exact matching will not accidentally accept `https://app.example.com.attacker.test`.
+- `"null"` is not granted access; requests missing an `Origin` header also receive no CORS grant.
+- `Vary: Origin` helps caches understand that responses depend on the request origin.
+- `Access-Control-Allow-Credentials: true` is only needed if supporting credentialed response reads; when enabled, a specific allowed origin must be used, never `*`. How cookies are sent also depends on `SameSite`, `Secure`, request configuration, and browser policy.
 
-Đây là ví dụ tối giản cho **đọc response GET đơn giản**. API thực tế có thể cần xử lý `OPTIONS` preflight, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, cache, lỗi, xác thực và phân quyền. CORS **không phải cơ chế xác thực**; client ngoài trình duyệt có thể tự tạo HTTP header, nên server vẫn phải kiểm tra quyền riêng.
+This is a minimal example for **simple GET response reading**. Real APIs may need to handle `OPTIONS` preflight, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, caching, errors, authentication, and authorization. CORS **is not an authentication mechanism**; non-browser clients can craft arbitrary HTTP headers, so the server must still check permissions separately.
 
-### 7.2. Những phép kiểm tra không an toàn
+### 7.2. Unsafe Checks
 
 ```js
-// SAI: chấp nhận attacker.example.com hoặc host nối thêm tiền tố.
+// WRONG: accepts attacker.example.com or hosts with prepended prefixes.
 origin.endsWith("example.com");
 
-// SAI: "https://app.example.com.attacker.test" có cùng tiền tố.
+// WRONG: "https://app.example.com.attacker.test" shares the same prefix.
 origin.startsWith("https://app.example.com");
 
-// SAI: origin opaque không nhận diện nguồn tin cậy.
+// WRONG: opaque origins do not identify a trusted source.
 origin === "null";
 
-// SAI: phản chiếu bất kỳ Origin nào cùng với credentials.
+// WRONG: reflecting any Origin alongside credentials.
 response.setHeader("Access-Control-Allow-Origin", origin);
 response.setHeader("Access-Control-Allow-Credentials", "true");
 ```
 
-Nếu thật sự cần cho phép nhiều subdomain, phải có chính sách đăng ký/kiểm soát subdomain riêng, phân tích URL cẩn thận, đánh giá khả năng takeover và cấp quyền chỉ cho các subdomain cần thiết. Cách dễ kiểm tra nhất với tập nhỏ là **allowlist origin chính xác**.
+If you genuinely need to permit multiple subdomains, you must have dedicated subdomain registration/control policies, parse URLs carefully, assess takeover risks, and grant permissions only to the necessary subdomains. For a small set, the easiest approach to audit is an **exact origin allowlist**.
 
-### 7.3. Vì sao không thể thay CSRF token bằng CORS?
+### 7.3. Why Cannot CORS Replace CSRF Tokens?
 
-Giả sử trình duyệt đang đăng nhập `https://bank.example.com` và một trang độc khiến nó gửi request chuyển tiền. CORS có thể ngăn script của trang độc **đọc response**, nhưng một số request cross-origin vẫn có thể **được gửi**. Vì vậy:
+Suppose a browser is logged into `https://bank.example.com` and a malicious page causes it to send a money-transfer request. CORS can stop the malicious page's script from **reading the response**, yet certain cross-origin requests can still **be sent**. Therefore:
 
-- Đối với thao tác thay đổi trạng thái: dùng **CSRF token được kiểm tra phía server**, kiểm tra `Origin`/`Referer` theo chính sách, và cookie `SameSite` phù hợp.
-- Không xem `Origin` là một cơ chế xác thực người dùng: header có thể vắng mặt ở một số request và có thể bị giả mạo bởi client không phải trình duyệt.
-- Không cấp quyền chỉ vì `Origin: null`; đây không phải một danh tính đáng tin cậy.
-- Có thể bổ sung kiểm tra Fetch Metadata như `Sec-Fetch-Site` để tăng phòng vệ.
+- For state-changing operations: use a **server-validated CSRF token**, check `Origin`/`Referer` per policy, and configure appropriate `SameSite` cookies.
+- Do not treat `Origin` as user authentication: the header can be absent on some requests and spoofed by non-browser clients.
+- Do not grant access just for `Origin: null`; this is not a trusted identity.
+- You can add Fetch Metadata checks such as `Sec-Fetch-Site` to strengthen defense.
 
-## 8. postMessage: dùng origin serialization để kiểm tra nguồn gửi
+## 8. `postMessage`: Using Origin Serialization to Verify the Sender
 
-Xét trang `https://shop.example.com` nhúng iframe thanh toán từ `https://pay.example.net`.
+Consider `https://shop.example.com` embedding a payment iframe from `https://pay.example.net`.
 
-**Bên iframe** gửi thông điệp đến origin cụ thể của trang cha:
+**The iframe side** sends a message to the parent's specific origin:
 
 ```js
 window.parent.postMessage(
@@ -369,7 +369,7 @@ window.parent.postMessage(
 );
 ```
 
-**Bên trang cha** xác minh trước khi xử lý:
+**The parent page** verifies before processing:
 
 ```js
 const paymentFrame = document.getElementById("payment-frame");
@@ -387,70 +387,70 @@ window.addEventListener("message", (event) => {
     return;
   }
 
-  console.log("Khung thanh toán đã sẵn sàng");
+  console.log("Payment frame is ready");
 });
 ```
 
-**Quy tắc:** phía gửi dùng `targetOrigin` cụ thể; phía nhận kiểm tra `event.origin` và `event.source`, xác thực cấu trúc dữ liệu và thực thi kiểm soát nghiệp vụ. Không dùng `*` cho thông điệp bí mật khi đã biết chính xác origin đích.
+**Rule:** the sender specifies an exact `targetOrigin`; the receiver checks `event.origin` and `event.source`, validates data structure, and enforces business controls. Do not use `*` for confidential messages when the exact destination origin is known.
 
-Nếu frame có opaque origin, không thể nhận diện nguồn duy nhất bằng serialized `"null"`. Với những trường hợp buộc phải giao tiếp, cần kiểm tra đối tượng cửa sổ, giao thức trao đổi được thiết kế trước, nonce/capability và giới hạn dữ liệu chia sẻ; tránh truyền bí mật qua wildcard `targetOrigin`.
+If a frame has an opaque origin, a unique source cannot be identified using serialized `"null"`. When communication is unavoidable, verify the window object, use a pre-designed exchange protocol, nonces/capabilities, and limit shared data; avoid sending secrets via a wildcard `targetOrigin`.
 
-**Lưu ý về điều hướng:** `event.origin` phản ánh origin của bên gửi tại thời điểm gửi. Một window có thể điều hướng sau đó, nên không dùng kết quả kiểm tra một thông điệp để mặc nhiên tin tưởng tất cả thông điệp hoặc trạng thái tương lai.
+**Navigation note:** `event.origin` reflects the sender's origin at the time of sending. A window can navigate afterward, so do not use a single message check to blindly trust all future messages or state.
 
-## 9. Origin serialization khác cookie scope và same-site
+## 9. Origin Serialization Differs from Cookie Scope and Same-Site
 
-Hai URL sau **khác origin** vì port:
+The following two URLs are **cross-origin** due to port:
 
 ```text
 http://app.example.com:3000
 http://app.example.com:4000
 ```
 
-Nhưng cookie không dùng port làm ranh giới scope giống SOP: các cookie thích hợp cho cùng hostname/path/scheme có thể được gửi ở cả hai port, tùy thuộc thuộc tính cookie và chính sách trình duyệt. Vì vậy **khác serialized origin không đồng nghĩa cookie được cách ly theo port**.
+However, cookies do not use port as a scope boundary like SOP does: matching cookies for the same hostname/path/scheme can be sent on both ports depending on cookie attributes and browser policies. Therefore, **different serialized origins do not mean cookies are isolated by port**.
 
-Tương tự:
+Similarly:
 
 ```text
 https://shop.example.com
 https://api.example.com
 ```
 
-Hai URL **khác origin**, nhưng có thể **cùng schemeful site** vì đều dùng HTTPS và có registrable domain `example.com`. Một cookie có `Domain=example.com` (nếu hợp lệ) có thể áp dụng cho nhiều subdomain; cookie host-only chỉ gắn với host đã đặt. Quy tắc cookie, `SameSite`, `Secure`, `HttpOnly`, `Path`, Partitioned cookies và hạn chế theo browser đều cần đánh giá riêng.
+These two URLs are **cross-origin**, yet can be **same schemeful site** because both use HTTPS and have the registrable domain `example.com`. A cookie with `Domain=example.com` (if valid) can apply across multiple subdomains; a host-only cookie binds only to the host that set it. Cookie rules, `SameSite`, `Secure`, `HttpOnly`, `Path`, Partitioned cookies, and browser-specific restrictions all require separate evaluation.
 
-| Câu hỏi | Khái niệm/cơ chế cần dùng |
+| Question | Concept/Mechanism Needed |
 |---|---|
-| Script có thể đọc DOM hoặc response của tài liệu khác không? | Origin, SOP, CORS |
-| Hai URL được xem là cùng site trong chính sách cookie không? | Schemeful site và eTLD+1 |
-| Cookie có được gửi trong request không? | Domain/host-only, Path, Secure, SameSite, partitioning, chính sách browser |
-| Một iframe có được nhúng trang nhạy cảm không? | CSP `frame-ancestors` và/hoặc `X-Frame-Options` |
-| Dữ liệu không tin cậy có thể gây XSS không? | Output encoding, sanitization, CSP, Trusted Types |
-| Hai tài liệu có cùng renderer process không? | Chính sách phân bổ tiến trình và Site Isolation của trình duyệt |
+| Can a script read another document's DOM or response? | Origin, SOP, CORS |
+| Are two URLs considered same-site in cookie policies? | Schemeful site and eTLD+1 |
+| Will a cookie be sent in a request? | Domain/host-only, Path, Secure, SameSite, partitioning, browser policies |
+| May an iframe embed a sensitive page? | CSP `frame-ancestors` and/or `X-Frame-Options` |
+| Can untrusted data cause XSS? | Output encoding, sanitization, CSP, Trusted Types |
+| Do two documents share a renderer process? | Browser process-allocation policy and Site Isolation |
 
-Origin serialization thường xuất hiện trong kiểm tra các chính sách này, nhưng **không thay thế** các quy tắc xác thực, cookie, sandbox, phân quyền và kiểm soát dữ liệu riêng.
+Origin serialization frequently appears in checks for these policies, yet it **does not replace** separate rules for authentication, cookies, sandboxing, authorization, and data validation.
 
-## 10. Thực hành kiểm chứng trong trình duyệt
+## 10. Hands-On Verification in the Browser
 
-### Bài A — Quan sát chuẩn hóa và serialized `"null"`
+### Exercise A — Observing Normalization and Serialized `"null"`
 
-Trong DevTools → Console chạy đoạn mã ở mục 4.1. Trả lời:
+In DevTools → Console, run the snippet from Section 4.1. Answer:
 
-1. Vì sao URL có `:443` và không có `:443` cùng cho chuỗi origin HTTPS?
-2. Vì sao `https://shop.example.com` khác `http://shop.example.com`?
-3. `new URL("data:text/html,Hello").origin` trả về kiểu `string` hay giá trị JavaScript `null`?
-4. `blob:https://shop.example.com/1234` có bắt buộc trả về `"null"` không?
+1. Why do URLs with `:443` and without `:443` produce the same HTTPS origin string?
+2. Why does `https://shop.example.com` differ from `http://shop.example.com`?
+3. Does `new URL("data:text/html,Hello").origin` return type `string` or JavaScript `null`?
+4. Must `blob:https://shop.example.com/1234` necessarily return `"null"`?
 
-**Kết quả mong đợi:** Hai URL HTTPS tương đương sau chuẩn hóa port mặc định; HTTP/HTTPS khác scheme; opaque origin được serialize thành string `"null"`; blob URL gắn với tuple origin HTTP(S) có thể serialize thành tuple origin tương ứng.
+**Expected results:** Both HTTPS URLs are equivalent after default-port normalization; HTTP/HTTPS differ in scheme; opaque origins serialize to the string `"null"`; a blob URL bound to an HTTP(S) tuple origin can serialize to the corresponding tuple origin.
 
-### Bài B — Opaque origin trong sandbox iframe
+### Exercise B — Opaque Origin in a Sandboxed Iframe
 
-Tạo `sandbox-origin.html` với nội dung:
+Create `sandbox-origin.html` with the following contents:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Quan sát opaque origin</title>
+  <title>Observe opaque origin</title>
 </head>
 <body>
   <h1>Parent document</h1>
@@ -474,21 +474,21 @@ Tạo `sandbox-origin.html` với nội dung:
 </html>
 ```
 
-Chạy HTTP server trong thư mục chứa file:
+Run an HTTP server in the directory containing the file:
 
 ```bash
 python -m http.server 8000 --bind 127.0.0.1
 ```
 
-Mở `http://127.0.0.1:8000/sandbox-origin.html` và DevTools → Console. Thông điệp từ iframe dự kiến có `event.origin === "null"` dù URL của trang cha là HTTP.
+Open `http://127.0.0.1:8000/sandbox-origin.html` and DevTools → Console. The message from the iframe is expected to have `event.origin === "null"` even though the parent page's URL is HTTP.
 
-**Giải thích:** Iframe có `sandbox="allow-scripts"` nên script được phép thực thi; vì không có `allow-same-origin`, tài liệu trong iframe bị đặt vào opaque origin. Nếu thêm `allow-same-origin` vào sandbox thì hành vi thay đổi; tránh kết hợp `allow-scripts` và `allow-same-origin` một cách tùy tiện với nội dung nhúng cùng origin, vì có thể làm giảm hiệu quả sandbox.
+**Explanation:** Because the iframe has `sandbox="allow-scripts"`, scripts are permitted to execute; without `allow-same-origin`, the document inside the iframe is placed in an opaque origin. Adding `allow-same-origin` to the sandbox changes that behavior; avoid combining `allow-scripts` and `allow-same-origin` arbitrarily with same-origin embedded content, as it can weaken sandbox effectiveness.
 
-Quan sát này chỉ kiểm chứng **serialization của opaque origin**. Nó không chứng minh iframe là cùng hoặc khác OS process so với trang cha.
+This observation only verifies **serialization of an opaque origin**. It does not prove whether the iframe shares or does not share an OS process with the parent page.
 
-### Bài C — CORS allowlist với hai port
+### Exercise C — CORS Allowlist with Two Ports
 
-Tạo `cors-server.mjs`:
+Create `cors-server.mjs`:
 
 ```js
 import http from "node:http";
@@ -514,13 +514,13 @@ http.createServer((req, res) => {
 });
 ```
 
-Trong terminal thứ hai, chạy:
+In a second terminal, run:
 
 ```bash
 node cors-server.mjs
 ```
 
-Trong Console của trang `http://127.0.0.1:8000/sandbox-origin.html` (chọn **ngữ cảnh trang cha**, không phải iframe), chạy:
+In the Console of `http://127.0.0.1:8000/sandbox-origin.html` (selecting the **parent page context**, not the iframe), run:
 
 ```js
 fetch("http://127.0.0.1:8001/api")
@@ -529,62 +529,62 @@ fetch("http://127.0.0.1:8001/api")
   .catch(console.error);
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-- Request có `Origin: http://127.0.0.1:8000` (trang cha); server nhận đúng chuỗi này.
-- Server trả `Access-Control-Allow-Origin: http://127.0.0.1:8000` nên script có thể đọc response.
-- Đổi `allowedOrigins` thành tập rỗng và khởi động lại server, rồi chạy `fetch` một lần nữa: request mạng có thể hoàn tất nhưng **JavaScript bị chặn đọc response** bởi CORS.
-- Nếu thử request từ **ngữ cảnh iframe opaque**, `Origin` có thể là `null`. Server không cấp CORS cho `null`. Lưu ý công cụ Console có thể cho chọn frame hiện hành; hãy xác định đúng context đang chạy script.
+- The request carries `Origin: http://127.0.0.1:8000` (the parent page); the server receives that exact string.
+- The server returns `Access-Control-Allow-Origin: http://127.0.0.1:8000`, so the script can read the response.
+- Change `allowedOrigins` to an empty set, restart the server, and run `fetch` again: the network request can complete, yet **JavaScript is blocked from reading the response** by CORS.
+- If you try the request from the **opaque iframe context**, `Origin` may be `null`. The server does not grant CORS to `null`. Note that the Console tool lets you choose the active frame; verify which context your script is running in.
 
-Dừng hai server khi hoàn tất. Ví dụ minh họa kiểm tra origin khi đọc response; nếu mở rộng sang request có credential hoặc request không đơn giản, cần thêm xử lý tương ứng.
+Stop both servers when finished. This example demonstrates origin checking when reading responses; expanding to credentialed or non-simple requests requires corresponding handling.
 
-## 11. Các lỗi phổ biến cần tránh
+## 11. Common Mistakes to Avoid
 
-| Hiểu sai / cấu hình sai | Cách hiểu và cách sửa |
+| Misconception / Misconfiguration | Accurate Understanding and Fix |
 |---|---|
-| "Origin chính là URL đầy đủ." | Origin thường chỉ là scheme + host + port; path/query/fragment không được serialize. |
-| "`https://example.com/` là giá trị allowlist giống `https://example.com`." | Serialized origin không có dấu slash cuối; cấu hình đúng dạng origin. |
-| "Port không quan trọng vì hostname đã giống nhau." | SOP tính port; chỉ port **mặc định** được chuẩn hóa thành không hiển thị. |
-| "`null` nghĩa là không có origin nên đáng tin." | `"null"` là chuỗi biểu diễn opaque origin hoặc một số trường hợp riêng tư; không dùng để cấp quyền. |
-| "Hai serialized origin cùng bằng `null` thì cùng origin." | Các opaque origin khác nhau có thể serialize trùng nhau nhưng không cùng danh tính. |
-| "Có thể lấy `new URL("about:blank").origin` để biết chắc origin của mọi iframe about:blank." | Origin document có thể kế thừa từ creator/parent; còn chịu ảnh hưởng sandbox. |
-| "`Origin` luôn có trên mọi HTTP request." | Header chỉ xuất hiện theo quy tắc request và chính sách cụ thể; thiếu header và `Origin: null` khác nhau. |
-| "CORS chặn mọi CSRF." | CORS chủ yếu quản lý quyền đọc response; CSRF cần bảo vệ phía server. |
-| "Có thể tin `event.origin === "null"`." | Phải xác minh nguồn cửa sổ, giao thức và payload; không cấp quyền vì chuỗi này. |
-| "Cookie, SOP và Site Isolation dùng cùng một ranh giới origin." | Cookie có scope riêng; SOP dùng origin; Site Isolation dùng chính sách triển khai trình duyệt. |
+| "The origin is the full URL." | Origin is typically just scheme + host + port; path/query/fragment are not serialized. |
+| "`https://example.com/` is the same allowlist value as `https://example.com`." | Serialized origins have no trailing slash; configure the exact origin format. |
+| "Port does not matter because the hostname is the same." | SOP checks port; only **default** ports are normalized away from display. |
+| "`null` means no origin and is therefore trustworthy." | `"null"` is a serialized representation of an opaque origin or certain privacy cases; do not use it to grant access. |
+| "Two serialized origins both equal to `null` are same-origin." | Distinct opaque origins can serialize identically yet do not share an identity. |
+| "You can use `new URL("about:blank").origin` to know the origin of every about:blank iframe." | Document origin can be inherited from creator/parent; also affected by sandboxing. |
+| "`Origin` is always present on every HTTP request." | The header appears only per specific request rules and policies; a missing header differs from `Origin: null`. |
+| "CORS stops all CSRF." | CORS primarily governs response read access; CSRF requires server-side protection. |
+| "You can trust `event.origin === "null"`." | You must validate the source window, protocol, and payload; never trust solely on this string. |
+| "Cookies, SOP, and Site Isolation use the same origin boundary." | Cookies have their own scope; SOP uses origin; Site Isolation uses browser implementation policies. |
 
-## 12. Checklist bảo mật khi sử dụng serialized origin
+## 12. Security Checklist When Using Serialized Origins
 
-1. **Xác định đúng đầu vào:** Bạn đang so sánh origin nội bộ, `URL.origin`, HTTP `Origin`, hay `event.origin`? Mỗi ngữ cảnh có quy tắc riêng.
-2. **Dùng origin chính xác:** Allowlist gồm scheme + host + port khi cần; không thêm path, wildcard host thiếu kiểm soát, dấu slash cuối hoặc tiền tố không đáng tin.
-3. **Xử lý `"null"` thận trọng:** Không xem như danh tính duy nhất; tránh cho phép `Access-Control-Allow-Origin: null` với dữ liệu nhạy cảm.
-4. **Phân biệt thiếu header:** Không đánh đồng `Origin` bị thiếu với chuỗi `"null"`, và không dùng duy nhất Origin làm xác thực.
-5. **Áp CORS đúng:** So khớp allowlist, đặt `Vary: Origin` khi phản hồi thay đổi theo origin; xử lý credential và preflight riêng nếu cần.
-6. **Bảo vệ message:** Chỉ định `targetOrigin` cụ thể khi có thể; kiểm tra `event.origin`, `event.source`, schema và quyền nghiệp vụ.
-7. **Không bỏ sót phòng vệ khác:** CSRF token và SameSite cookie cho CSRF, kiểm soát DOM injection/CSP/Trusted Types cho XSS, `frame-ancestors` cho clickjacking.
-8. **Kiểm chứng thực tế:** Xem Network → Request Headers/Response Headers, Console và môi trường frame đang chọn; thử URL port mặc định, port tùy biến, sandbox, `data:` và iframe.
+1. **Identify the exact input:** Are you comparing an internal origin, `URL.origin`, the HTTP `Origin`, or `event.origin`? Each context has its own rules.
+2. **Use exact origins:** Allowlists include scheme + host + port where needed; do not include paths, unchecked host wildcards, trailing slashes, or untrusted prefixes.
+3. **Handle `"null"` cautiously:** Do not treat it as a unique identity; avoid permitting `Access-Control-Allow-Origin: null` for sensitive data.
+4. **Distinguish missing headers:** Do not equate a missing `Origin` with the string `"null"`, and do not rely solely on `Origin` as authentication.
+5. **Apply CORS properly:** Match against an allowlist, set `Vary: Origin` when responses vary by origin; handle credentials and preflight separately when needed.
+6. **Protect messages:** Specify an exact `targetOrigin` whenever possible; validate `event.origin`, `event.source`, schema, and business permissions.
+7. **Do not omit other defenses:** CSRF tokens and SameSite cookies for CSRF, DOM injection controls/CSP/Trusted Types for XSS, and `frame-ancestors` for clickjacking.
+8. **Verify empirically:** Inspect Network → Request Headers/Response Headers, Console, and the selected frame context; test default-port URLs, custom ports, sandboxes, `data:`, and iframes.
 
-## 13. Câu hỏi ôn tập
+## 13. Review Questions
 
-1. Origin serialization nhằm giải quyết vấn đề gì? Vì sao không thể dùng chuỗi đó để tái dựng một opaque origin?
-2. `new URL("https://APP.example.com:443/cart?q=1").origin` trả về gì? Tại sao?
-3. So sánh `https://app.example.com` và `https://app.example.com:8443`: chúng có cùng origin không?
-4. Hai iframe sandbox khác nhau đều phát `event.origin === "null"`; điều này có chứng minh chúng cùng origin không?
-5. Khác biệt giữa `new URL("about:blank").origin` và origin thực tế của một iframe about:blank được tạo từ trang cha là gì?
-6. Vì sao `Access-Control-Allow-Origin: null` có thể nguy hiểm với API chứa dữ liệu cá nhân?
-7. Vì sao một `Origin` hợp lệ không thể thay thế xác thực, phân quyền và CSRF token?
-8. Cookie cho cùng hostname nhưng khác port có nhất thiết được cô lập như SOP không?
+1. What problem does origin serialization solve? Why cannot the resulting string reconstruct an opaque origin?
+2. What does `new URL("https://APP.example.com:443/cart?q=1").origin` return? Why?
+3. Compare `https://app.example.com` and `https://app.example.com:8443`: are they same-origin?
+4. Two different sandboxed iframes both emit `event.origin === "null"`; does this prove they are same-origin?
+5. What is the difference between `new URL("about:blank").origin` and the actual origin of an about:blank iframe created from a parent page?
+6. Why can `Access-Control-Allow-Origin: null` be dangerous for an API containing personal data?
+7. Why cannot a valid `Origin` header replace authentication, authorization, and CSRF tokens?
+8. Are cookies for the same hostname on different ports necessarily isolated like SOP?
 
-**Đáp án định hướng:** (1) Chuyển origin nội bộ thành chuỗi; opaque origin không thể tái tạo từ `"null"`. (2) `https://app.example.com` do chuẩn hóa chữ thường, port mặc định và bỏ path/query. (3) Không, port khác. (4) Không. (5) Origin của document có thể được kế thừa; URL text độc lập không chứa thông tin đó. (6) Kẻ tấn công có thể tạo ngữ cảnh có opaque origin và thử đọc response được CORS cấp cho `null`. (7) Header là tín hiệu ngữ cảnh browser, không phải chứng thực danh tính của client hoặc quyền người dùng. (8) Không; cookie matching không dùng port giống SOP.
+**Guided answers:** (1) Converts an internal origin into a string; an opaque origin cannot be reconstructed from `"null"`. (2) `https://app.example.com` due to lowercase normalization, default port normalization, and omitting path/query. (3) No, different ports. (4) No. (5) A document's origin can be inherited; standalone URL text lacks that context. (6) An attacker can create an opaque-origin context and try reading responses granted by CORS to `null`. (7) The header is a browser context signal, not proof of client identity or user authorization. (8) No; cookie matching does not use port the way SOP does.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [WHATWG HTML Standard — Origins](https://html.spec.whatwg.org/multipage/browsers.html#origin): Định nghĩa tuple/opaque origin, phép so sánh origin và thuật toán serialization.
-- [MDN — URL: origin property](https://developer.mozilla.org/en-US/docs/Web/API/URL/origin): Ví dụ chuẩn hóa URL, blob URL và trường hợp `file:`.
-- [MDN — Origin HTTP header](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Origin): Cú pháp `Origin` và những trường hợp giá trị `null` hoặc header bị thiếu.
-- [MDN — Access-Control-Allow-Origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Allow-Origin): Cách allowlist origin, cảnh báo với `null` và `Vary: Origin`.
-- [MDN — Same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy): SOP, origin kế thừa và tương tác giữa các tài liệu.
-- [MDN — Window.postMessage](https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage): Kiểm tra `targetOrigin`, `event.origin` và nguồn thông điệp.
-- [OWASP — Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html) và [CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): Phòng vệ phía ứng dụng song song với chính sách trình duyệt.
+- [WHATWG HTML Standard — Origins](https://html.spec.whatwg.org/multipage/browsers.html#origin): Definitions of tuple/opaque origins, origin comparison, and the serialization algorithm.
+- [MDN — URL: origin property](https://developer.mozilla.org/en-US/docs/Web/API/URL/origin): Examples of URL normalization, blob URLs, and `file:` cases.
+- [MDN — Origin HTTP header](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Origin): `Origin` syntax and cases with `null` or missing headers.
+- [MDN — Access-Control-Allow-Origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Allow-Origin): How to allowlist origins, warnings about `null`, and `Vary: Origin`.
+- [MDN — Same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy): SOP, inherited origins, and cross-document interactions.
+- [MDN — Window.postMessage](https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage): Validating `targetOrigin`, `event.origin`, and message sources.
+- [OWASP — Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html) and [CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): Application-side defenses alongside browser policies.
 
-**Kết luận:** Origin serialization tạo ra biểu diễn chuẩn cho danh tính origin trong JavaScript, HTTP và giao tiếp frame. Với tuple origin, biểu diễn dùng scheme/host/port đã chuẩn hóa; với opaque origin, kết quả `"null"` không chứa danh tính đủ để xác thực nguồn. Áp dụng đúng nguyên tắc này là điều kiện cần để cấu hình CORS an toàn, kiểm tra `postMessage` và tránh nhầm lẫn giữa các ranh giới origin, site, cookie và tiến trình trình duyệt.
+**Conclusion:** Origin serialization provides a standard representation of origin identity in JavaScript, HTTP, and frame messaging. For tuple origins, the representation uses normalized scheme/host/port; for opaque origins, the `"null"` result carries no identity sufficient to authenticate a source. Applying these principles properly is essential for configuring CORS safely, validating `postMessage`, and avoiding confusion among origin, site, cookie, and browser process boundaries.

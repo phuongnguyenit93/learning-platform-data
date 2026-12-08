@@ -1,10 +1,10 @@
-# Property-based test
+# Property-Based Testing
 
-Khi xây dựng một ngôn ngữ miền đặc thù (Domain-Specific Language — DSL), kiểm thử bằng một vài ví dụ cố định thường chưa đủ để phát hiện các lỗi phát sinh từ tổ hợp cú pháp, dữ liệu, kiểu và trạng thái thực thi. Một biểu thức có thể hoạt động với số nguyên dương nhưng sai với số âm; parser có thể đọc đúng chương trình ngắn nhưng lỗi ở nesting sâu; serializer có thể giữ nguyên object đơn giản nhưng làm mất thông tin khi có optional field hoặc Unicode; optimizer có thể tạo kết quả khác interpreter ở một nhóm input hiếm.
+When building a Domain-Specific Language (DSL), testing with a few fixed examples is often insufficient to uncover bugs arising from combinations of syntax, data, types, and execution state. An expression may work on positive integers yet fail on negative numbers; a parser may read short programs properly yet fail on deep nesting; a serializer may preserve simple objects yet lose data when optional fields or Unicode appear; an optimizer may produce results differing from the interpreter on a rare subset of inputs.
 
-**Property-based testing** (kiểm thử dựa trên thuộc tính) là phương pháp kiểm thử trong đó người viết mô tả những tính chất phải đúng với nhiều input được sinh tự động. Thay vì chỉ viết một input và một expected output, ta định nghĩa generator tạo dữ liệu thuộc miền cần kiểm tra, rồi định nghĩa property/invariant để xác nhận hành vi. Framework thực hiện property nhiều lần với các input khác nhau và thường cố gắng thu nhỏ input gây lỗi thành một trường hợp phản ví dụ đơn giản.
+**Property-based testing** is a testing methodology where the author describes properties that must hold across many automatically generated inputs. Instead of writing only one input and one expected output, you define generators that produce data belonging to the domain under test, and then define properties/invariants to verify behavior. The framework executes the property repeatedly with varied inputs and typically attempts to shrink any failing input down to a simpler counterexample.
 
-Ví dụ với một DSL biểu thức số học, property có thể phát biểu: parse một biểu thức hợp lệ rồi format và parse lại phải giữ nguyên cấu trúc/ngữ nghĩa; hoặc đánh giá biểu thức bằng interpreter và compiled evaluator phải cho cùng kết quả. Generator có thể tạo AST gồm literal, phép cộng, nhân và ngoặc; serializer chuyển AST thành source text; parser đọc lại; evaluator so sánh kết quả.
+For instance, with an arithmetic expression DSL, a property might state: parsing a valid expression, formatting it, and reparsing it must preserve structure/semantics; or evaluating an expression with the interpreter and the compiled evaluator must yield the same result. A generator can build ASTs containing literals, addition, multiplication, and parentheses; a serializer converts the AST to source text; the parser reads it back; the evaluator compares results.
 
 ~~~mermaid
 flowchart TD
@@ -18,13 +18,13 @@ flowchart TD
     G --> H[Reproduce and diagnose]
 ~~~
 
-Property-based testing đặc biệt hữu ích với DSL vì không gian input thường rất lớn: nhiều grammar production, expression tree, kiểu dữ liệu, biến thể optional, import graph, rule combination và execution state. Phương pháp này không thay thế hoàn toàn example-based test; hai cách bổ sung cho nhau. Example test diễn tả trường hợp nghiệp vụ cụ thể, còn property test tìm lỗi trong nhiều trường hợp mà người viết test khó liệt kê hết.
+Property-based testing is particularly well suited for DSLs because the input space is vast: numerous grammar productions, expression trees, data types, optional variants, import graphs, rule combinations, and execution states. This approach does not completely replace example-based tests; the two complement each other. Example tests express specific business scenarios, whereas property tests uncover bugs across wide combinations that test authors can hardly enumerate exhaustively.
 
-## 1. Property-based testing là gì?
+## 1. What Is Property-Based Testing?
 
-Một property là phát biểu tổng quát về hành vi của hệ thống. Nó mô tả điều phải đúng với mọi input thuộc một miền xác định, hoặc với mọi input thỏa điều kiện tiền đề.
+A property is a general statement about system behavior. It describes what must hold for every input in a defined domain, or for every input satisfying preconditions.
 
-Một property thường có dạng:
+A property typically takes the form:
 
 ~~~text
 for every input x in Domain:
@@ -32,72 +32,72 @@ for every input x in Domain:
         assert Invariant(Operation(x))
 ~~~
 
-Ví dụ:
-- Với mọi AST hợp lệ, serialize rồi parse lại phải bảo toàn cấu trúc theo canonical form.
-- Với mọi expression được hỗ trợ, interpreter và compiler phải cho kết quả tương đương.
-- Với mọi schema hợp lệ, payload do generator tạo theo schema phải pass validator.
-- Với mọi invalid input, parser phải trả diagnostic có source span hợp lệ và không crash.
-- Với mọi sequence command hợp lệ, state machine không được chuyển sang trạng thái terminal trái phép.
+Examples:
+- For every valid AST, serializing then reparsing must preserve structure under canonical form.
+- For every supported expression, the interpreter and compiler must yield equivalent results.
+- For every valid schema, payloads generated according to the schema must pass the validator.
+- For every invalid input, the parser must return diagnostics with valid source spans and not crash.
+- For every valid command sequence, the state machine must never transition into an illegal terminal state.
 
-### Generator
+### Generators
 
-Generator là thành phần tạo input theo một phân phối hoặc cấu trúc nhất định. Với DSL, generator có thể tạo source text, token stream, AST, schema, module graph, input data hoặc sequence thao tác.
+A generator is the component that constructs inputs following a specific distribution or structure. For a DSL, generators can produce source text, token streams, ASTs, schemas, module graphs, input data, or operation sequences.
 
 ### Shrinking
 
-Khi một input làm property thất bại, shrinking tìm input nhỏ hơn vẫn tái hiện lỗi. Ví dụ một workflow 80 step được thu nhỏ còn hai step và một nhánh gây lỗi, giúp tìm nguyên nhân dễ hơn.
+When an input causes a property to fail, shrinking searches for a smaller input that still reproduces the failure. For example, an 80-step workflow shrinks down to two steps and one failing branch, making root-cause analysis much easier.
 
-### Seed và reproducibility
+### Seeds and reproducibility
 
-Framework thường dùng random seed để sinh input. Khi test fail, seed và counterexample cần được lưu để chạy lại chính xác. Không nên chỉ ghi “property failed after 342 tries” mà thiếu dữ liệu tái hiện.
+Frameworks typically use a random seed to generate inputs. When a test fails, the seed and counterexample must be saved for exact replay. Never merely log "property failed after 342 tries" without reproduction data.
 
 ### Statistical exploration
 
-Property test không chứng minh đúng với mọi input vô hạn. Nó tăng độ bao phủ bằng cách khám phá nhiều input được sinh theo generator. Chất lượng phụ thuộc vào property, generator, distribution, shrinker và số lần chạy.
+Property tests do not prove correctness over an infinite input space. They raise coverage by exploring diverse inputs sampled from generators. Quality depends on the property, generator, distribution, shrinker, and trial count.
 
-## 2. Vì sao DSL phù hợp với property-based testing?
+## 2. Why Are DSLs Well Suited to Property-Based Testing?
 
-DSL thường có một grammar định nghĩa tập chương trình hợp lệ và semantics xác định cách chương trình hoạt động. Đây là nền tảng tốt để sinh input có cấu trúc và kiểm tra các quan hệ tổng quát.
+DSLs typically have a grammar defining the set of valid programs and semantics defining how programs behave. This provides a strong foundation for generating structured inputs and checking general relationships.
 
-### Không gian cú pháp lớn
+### Large syntactic space
 
-Một grammar có thể kết hợp declaration, statement, expression, type, annotation, import và nested block. Test thủ công khó bao phủ mọi tổ hợp.
+A grammar can combine declarations, statements, expressions, types, annotations, imports, and nested blocks. Manual tests struggle to cover every combination.
 
-### Tổ hợp kiểu và giá trị
+### Type and value combinations
 
-Một expression có thể chứa Integer, Decimal, String, Boolean, date/time, collection, nullability và function call. Các lỗi thường chỉ xuất hiện ở ranh giới kiểu hoặc tổ hợp lồng nhau.
+An expression may combine `Integer`, `Decimal`, `String`, `Boolean`, date/time, collections, nullability, and function calls. Bugs often surface only at type boundaries or in nested combinations.
 
-### Nhiều implementation cần tương đương
+### Multiple implementations requiring equivalence
 
-DSL có thể có interpreter, compiler, optimizer, evaluator, serializer và code generator. Có thể kiểm tra các implementation độc lập bằng cùng input và so sánh semantics.
+A DSL may have an interpreter, compiler, optimizer, evaluator, serializer, and code generator. Independent implementations can be tested on the same inputs and compared semantically.
 
-### Round-trip tự nhiên
+### Natural round-trips
 
-Parser và formatter/serializer có quan hệ thuận nghịch. Một AST được format rồi parse lại nên tương đương với AST ban đầu theo định nghĩa canonicalization.
+The parser and formatter/serializer have an inverse relationship. An AST formatted and then reparsed should be equivalent to the original AST under canonicalization rules.
 
-### State transition phong phú
+### Rich state transitions
 
-Workflow/rule engine có trạng thái, retry, timeout, branch, event và cancellation. Model-based property có thể tạo sequence hành động và xác nhận invariant xuyên suốt.
+Workflow/rule engines have states, retries, timeouts, branches, events, and cancellations. Model-based properties can generate action sequences and verify invariants throughout.
 
-### Regression từ lỗi cũ
+### Regressions from past failures
 
-Khi phát hiện một counterexample, có thể lưu nó thành regression example. Property test tiếp tục tìm lỗi mới, còn corpus giữ lỗi cũ không tái xuất hiện.
+Once a counterexample is found, it can be saved as a regression example. Property tests keep searching for new bugs while the regression corpus prevents old ones from returning.
 
-## 3. Example-based testing và property-based testing
+## 3. Example-Based Testing vs. Property-Based Testing
 
-Hai phương pháp giải quyết những câu hỏi khác nhau.
+The two approaches answer different questions.
 
-| Tiêu chí | Example-based | Property-based |
+| Criterion | Example-based | Property-based |
 |---|---|---|
-| Input | Do người viết chọn. | Generator tạo tự động. |
-| Expected result | Thường là giá trị cụ thể. | Là invariant hoặc quan hệ tổng quát. |
-| Mục tiêu | Kiểm tra tình huống nghiệp vụ đã biết. | Khám phá nhiều trường hợp và tổ hợp. |
-| Debug | Thường dễ hiểu ngay. | Cần shrink để đơn giản hóa. |
-| Coverage | Phụ thuộc danh sách ví dụ. | Phụ thuộc generator và distribution. |
-| Reproducibility | Input cố định. | Seed/counterexample phải được lưu. |
-| Vai trò | Regression, acceptance và edge case cụ thể. | Invariant, algebraic law và differential testing. |
+| Inputs | Chosen by the author. | Generated automatically. |
+| Expected results | Usually concrete values. | Invariants or general relations. |
+| Goal | Verify known business scenarios. | Explore diverse cases and combinations. |
+| Debugging | Usually immediately clear. | Requires shrinking to simplify. |
+| Coverage | Depends on the example list. | Depends on generators and distribution. |
+| Reproducibility | Fixed inputs. | Seeds/counterexamples must be saved. |
+| Role | Regressions, acceptance, and specific edge cases. | Invariants, algebraic laws, and differential testing. |
 
-Ví dụ test cố định:
+Fixed example test:
 
 ~~~java
 @Test
@@ -106,7 +106,7 @@ void addsTwoNumbers() {
 }
 ~~~
 
-Property tổng quát:
+General property:
 
 ~~~java
 @Property
@@ -118,76 +118,76 @@ void additionIsCommutative(@ForAll int a, @ForAll int b) {
 }
 ~~~
 
-Ví dụ trên chỉ hợp lệ nếu DSL định nghĩa phép cộng trên miền số nguyên và không có overflow semantics khác biệt. Với string concatenation hoặc Decimal rounding, commutativity có thể có semantics riêng. Property phải phản ánh language specification, không được áp một quy luật toán học ngoài miền hỗ trợ.
+The example above holds only if the DSL defines addition over integers without differing overflow semantics. With string concatenation or `Decimal` rounding, commutativity may have distinct semantics. Properties must reflect the language specification rather than applying mathematical laws outside the supported domain.
 
-## 4. Xác định property tốt
+## 4. Defining Strong Properties
 
-Property phải đủ chính xác để phân biệt đúng/sai, có miền input rõ và tránh giả định sai.
+Properties must be precise enough to distinguish valid from faulty behavior, have clear input domains, and avoid false assumptions.
 
-### Invariant
+### Invariants
 
-Invariant là điều kiện luôn phải đúng trong một phạm vi. Ví dụ:
-- Mọi node AST có source span nằm trong giới hạn source.
-- Mọi reference đã resolve đều trỏ đến symbol tồn tại.
-- Mọi process instance terminal không tự quay về RUNNING.
-- Tổng số item trong collection sau serialize/parse không thay đổi.
+An invariant is a condition that must always hold within a scope. Examples:
+- Every AST node has a source span within source bounds.
+- Every resolved reference points to an existing symbol.
+- No terminal process instance reverts to `RUNNING`.
+- Item count in a collection remains unchanged across serialize/parse.
 
-### Algebraic law
+### Algebraic laws
 
-Một số operation có các luật đại số:
-- Cộng số nguyên có tính kết hợp trong miền không overflow.
-- Sort hai lần cho kết quả như sort một lần.
-- Normalize một giá trị nhiều lần cho kết quả như normalize một lần (idempotence).
-- Parse/format có canonicalization ổn định.
+Some operations obey algebraic laws:
+- Integer addition is associative within non-overflowing bounds.
+- Sorting twice gives the same result as sorting once.
+- Normalizing a value multiple times yields the same result as normalizing once (idempotence).
+- Parse/format exhibits stable canonicalization.
 
-### Metamorphic relation
+### Metamorphic relations
 
-Khi không dễ biết expected output tuyệt đối, tạo một biến đổi input mà output phải thay đổi hoặc giữ nguyên theo quy luật. Ví dụ thêm comment không ảnh hưởng evaluation result; đổi whitespace không ảnh hưởng AST; đổi tên biến đồng bộ ở declaration và reference phải giữ semantics.
+When absolute expected outputs are hard to know, apply an input transformation whose effect on output follows a known law. For example, adding comments does not change evaluation results; altering whitespace does not change the AST; consistently renaming a variable at its declaration and references preserves semantics.
 
-### Differential property
+### Differential properties
 
-Chạy cùng input qua hai implementation độc lập rồi so sánh: interpreter và compiler, parser A và parser B, old runtime và new runtime. Cần tránh dùng chung code path khiến cả hai cùng mắc một lỗi.
+Run the same input through two independent implementations and compare: interpreter and compiler, parser A and parser B, old runtime and new runtime. Avoid sharing code paths that could cause both to exhibit the same bug.
 
-### Round-trip property
+### Round-trip properties
 
-Kiểm tra một chuỗi chuyển đổi như AST → source → AST, object → JSON → object hoặc schema → generated model → schema. So sánh theo semantics/canonical representation phù hợp.
+Verify transformation chains such as `AST -> source -> AST`, `object -> JSON -> object`, or `schema -> generated model -> schema`. Compare using an appropriate semantic/canonical representation.
 
-### Domain property
+### Domain properties
 
-Một DSL nghiệp vụ có thể cần property riêng: tổng tiền không âm, allocation không vượt capacity, approval threshold tuân theo policy, workflow không phát event sau cancellation. Các property này cần chủ domain xác nhận.
+A business DSL may need domain-specific properties: totals are non-negative, allocations do not exceed capacity, approval thresholds obey policy, workflows emit no events after cancellation. These properties must be confirmed by domain owners.
 
-### Tránh property tautology
+### Avoiding tautological properties
 
-Property không nên gọi cùng hàm để tạo expected và actual. Nếu formatter và parser cùng dùng chung một implementation lỗi, round-trip có thể pass dù semantics sai. Nên dùng oracle độc lập hoặc luật có thể kiểm chứng từ mô hình khác.
+Properties should not call the same function to compute both expected and actual results. If the formatter and parser share a buggy implementation, round-tripping might pass even though semantics are broken. Use independent oracles or laws verifiable from another model.
 
-## 5. Generator cho DSL
+## 5. Generators for DSLs
 
-Generator quyết định input nào được khám phá. Generator tốt cần tạo nhiều input hợp lệ, phân phối có chủ đích và có thể shrink.
+Generators determine which inputs get explored. Good generators produce rich valid inputs with deliberate distributions and shrink cleanly.
 
-Có nhiều cấp generator:
+There are multiple generator levels:
 
-| Cấp | Input sinh ra | Dùng để kiểm tra |
+| Level | Generated input | Used to test |
 |---|---|---|
-| Character | Ký tự, Unicode, whitespace. | Lexer và encoding. |
-| Token | Token sequence. | Parser token handling. |
-| AST | Expression/declaration tree. | Serializer, compiler và evaluator. |
-| Source | Văn bản DSL. | End-to-end parser và diagnostics. |
-| Semantic model | Type, symbol, module graph. | Resolver và type checker. |
-| Runtime data | Input/variables/context. | Evaluation và execution. |
-| Command sequence | Start, signal, retry, cancel. | State machine và workflow runtime. |
-| Environment | Config, plugin, dependency versions. | Integration và lifecycle. |
+| Character | Characters, Unicode, whitespace. | Lexer and encoding. |
+| Token | Token sequences. | Parser token handling. |
+| AST | Expression/declaration trees. | Serializer, compiler, and evaluator. |
+| Source | DSL text. | End-to-end parser and diagnostics. |
+| Semantic model | Types, symbols, module graphs. | Resolver and type checker. |
+| Runtime data | Inputs/variables/contexts. | Evaluation and execution. |
+| Command sequences | Start, signal, retry, cancel. | State machines and workflow runtimes. |
+| Environment | Configs, plugins, dependency versions. | Integration and lifecycle. |
 
-### Sinh AST trước rồi serialize thành source
+### Generating ASTs then serializing to source
 
-Với property cần source hợp lệ, sinh AST thường đáng tin cậy hơn sinh text ngẫu nhiên. Generator hiểu grammar và có thể tạo node đúng cấu trúc. Sau đó serializer tạo source để kiểm tra parser.
+For properties requiring valid sources, generating ASTs is usually more reliable than generating random text. The generator understands the grammar and builds well-formed nodes. A serializer then emits source to test the parser.
 
-### Sinh source text trực tiếp
+### Generating source text directly
 
-Text generator hữu ích cho lexer, malformed syntax, error recovery và fuzzing. Nhưng nếu chỉ tạo ký tự ngẫu nhiên, phần lớn input có thể sai cú pháp ngay đầu file và không khám phá sâu parser.
+Text generators are useful for lexers, malformed syntax, error recovery, and fuzzing. However, purely random characters usually fail syntax checks right at the start of the file and never explore deeper parser logic.
 
-### Recursive generator
+### Recursive generators
 
-Expression grammar có thể đệ quy:
+Expression grammars can be recursive:
 
 ~~~text
 Expr
@@ -199,25 +199,25 @@ Expr
   | Group(Expr)
 ~~~
 
-Generator phải giới hạn depth/size để tránh sinh cây quá sâu hoặc quá lớn.
+Generators must cap depth/size to prevent overly deep or huge trees.
 
-### Weighted choice
+### Weighted choices
 
-Phân phối generator nên ưu tiên cấu trúc thường gặp nhưng vẫn dành tỷ lệ cho edge case. Ví dụ 50% expression đơn giản, 30% binary/nested, 10% function call và 10% boundary form. Tỷ lệ thực tế nên dựa trên grammar/workload của DSL.
+Generator distributions should favor common constructs while reserving percentages for edge cases. For instance, 50% simple expressions, 30% binary/nested, 10% function calls, and 10% boundary forms. Actual ratios should reflect the DSL's grammar and workload.
 
 ### Recursive size control
 
-Một generator recursive cần giảm size budget khi đi xuống nhánh con. Nếu không, nó có thể tạo cây quá lớn hoặc đệ quy vô hạn.
+Recursive generators must decrement their size budget when descending into child branches. Otherwise, they can create huge trees or infinite recursion.
 
-### Generate valid và invalid riêng
+### Separating valid and invalid generation
 
-Generator hợp lệ dùng để kiểm tra semantics. Generator invalid tạo lỗi có chủ đích như missing delimiter, wrong type hoặc unresolved reference. Không nên trộn hai mục tiêu mà không phân loại expected behavior.
+Valid generators test semantics. Invalid generators inject deliberate errors like missing delimiters, wrong types, or unresolved references. Do not mix both goals without classifying expected behavior.
 
-## 6. Generator có nhận thức grammar
+## 6. Grammar-Aware Generators
 
-Grammar-aware generator hiểu production và sinh node theo cấu trúc hợp lệ.
+Grammar-aware generators understand productions and construct structurally valid nodes.
 
-Ví dụ grammar expression:
+Example expression grammar:
 
 ~~~text
 Expression
@@ -228,37 +228,37 @@ Expression
     | Identifier "(" Arguments ")"
 ~~~
 
-Generator có thể chọn production, tạo child expression rồi build AST. Để tránh ambiguity, AST serializer phải thêm ngoặc cần thiết theo precedence.
+The generator selects a production, builds child expressions, and constructs the AST. To avoid ambiguity, the AST serializer must insert necessary parentheses according to precedence.
 
-### Depth budget
+### Depth budgets
 
-Đặt giới hạn depth để tránh tree quá sâu. Có thể giảm xác suất recursive branch khi gần chạm giới hạn.
+Set depth limits to avoid overly deep trees. Decrease the probability of recursive branches as depth approaches the limit.
 
-### Node budget
+### Node budgets
 
-Depth thấp vẫn có thể tạo tree rất rộng. Node budget giới hạn tổng số AST node.
+Even shallow trees can become very wide. Node budgets limit the total number of AST nodes.
 
 ### Production coverage
 
-Theo dõi số lần mỗi production được chọn. Nếu generator hiếm khi tạo lambda hoặc generic type, property test có thể bỏ qua phần grammar quan trọng.
+Track how often each production is selected. If the generator rarely produces lambdas or generic types, property tests may miss critical parts of the grammar.
 
 ### Semantic-aware generation
 
-Một AST cú pháp có thể không type-check. Generator semantic-aware có thể duy trì environment/symbol table để tạo variable đúng scope, function đúng arity và type-compatible expression.
+A syntactically valid AST may fail type checking. A semantic-aware generator maintains an environment/symbol table to generate in-scope variables, arity-matching function calls, and type-compatible expressions.
 
 ### Scope-aware variable generation
 
-Khi sinh block, generator cần biết variable đã khai báo trong scope nào, variable nào được capture và shadowing hợp lệ ra sao. Cách này giúp tạo nhiều chương trình semantic-valid thay vì chỉ syntactic-valid.
+When generating blocks, the generator tracks which variables are declared in each scope, which are captured, and how shadowing applies. This produces many semantically valid programs rather than only syntactically valid ones.
 
 ### Module-aware generation
 
-Với import, generator tạo module graph không cycle hoặc cycle theo policy. Reference được sinh dựa trên symbol export thật để resolver có thể chạy đến sâu.
+With imports, the generator constructs module dependency graphs without cycles—or with cycles per policy. References are generated from genuinely exported symbols so the resolver executes deeply.
 
-## 7. Generator cho expression và type system
+## 7. Generators for Expressions and Type Systems
 
-Expression generator nên gắn type mong muốn để kiểm soát tính hợp lệ.
+Expression generators should accept a target type to constrain validity.
 
-Ví dụ một generator có thể nhận expected type:
+For example, a generator can take an expected type:
 
 ~~~text
 generateExpression(expectedType, depth):
@@ -275,33 +275,33 @@ generateExpression(expectedType, depth):
 
 ### Typed generation
 
-Nếu expected type là Boolean, generator có thể tạo comparison, logical operator hoặc Boolean literal. Nếu expected type là Decimal, nó tạo literal và operator phù hợp.
+If the expected type is `Boolean`, the generator produces comparisons, logical operators, or Boolean literals. If `Decimal`, it emits appropriate literals and operators.
 
-### Type boundary
+### Type boundaries
 
-Sinh giá trị tại min/max, zero, negative, empty string, maximum precision, scale boundary, null và optional absence. Boundary values thường phát hiện lỗi nhiều hơn phân phối random đều.
+Generate values at min/max, zero, negative, empty strings, maximum precision, scale boundaries, `null`, and optional absence. Boundary values find bugs far more often than uniform random distributions.
 
 ### Numeric overflow
 
-Nếu DSL dùng fixed-width integer, generator cần sinh quanh MIN_VALUE/MAX_VALUE và kiểm tra overflow semantics. Không giả định Java overflow và DSL overflow luôn giống nhau.
+If the DSL uses fixed-width integers, generators should sample around `MIN_VALUE`/`MAX_VALUE` and verify overflow semantics. Never assume Java overflow and DSL overflow always match.
 
 ### Decimal precision
 
-Sinh Decimal ở scale tối đa, precision tối đa, số âm, zero và giá trị gần rounding boundary. So sánh theo contract về scale và rounding mode.
+Generate `Decimal`s at maximum scale, maximum precision, negative values, zero, and values near rounding boundaries. Compare according to scale and rounding mode contracts.
 
 ### Temporal values
 
-Sinh Instant quanh epoch, leap day, timezone offset, DST transition và boundary của supported date range. Nếu DSL dùng local time, kiểm tra ambiguous/nonexistent local times.
+Generate `Instant`s around the epoch, leap days, timezone offsets, DST transitions, and supported date range boundaries. If the DSL uses local time, test ambiguous/nonexistent local times.
 
-### Nullability và optionality
+### Nullability and optionality
 
-Sinh ba trạng thái khi schema cho phép: field missing, explicit null và present value. Chúng cần được giữ riêng nếu API/DSL phân biệt.
+Generate all three states when allowed by schema: missing field, explicit null, and present value. Keep them distinct if the API/DSL distinguishes them.
 
-## 8. Shrinking: thu nhỏ phản ví dụ
+## 8. Shrinking: Minimizing Counterexamples
 
-Shrinking là điểm mạnh quan trọng của property-based testing. Khi input lớn gây lỗi, framework thử giảm input mà vẫn giữ property fail.
+Shrinking is a major strength of property-based testing. When a large input fails, the framework tries reducing the input while keeping the property failing.
 
-Ví dụ input lỗi:
+Example failing input:
 
 ~~~text
 process Fulfill {
@@ -316,310 +316,310 @@ process Fulfill {
 }
 ~~~
 
-Shrinker có thể loại declaration không liên quan, bỏ branch, rút expression và giảm literal để tạo trường hợp nhỏ hơn.
+The shrinker can strip unrelated declarations, remove branches, simplify expressions, and reduce literals to produce a smaller case.
 
-### Shrink AST
+### Shrinking ASTs
 
-Các phép shrink phổ biến:
-- Thay subtree bằng child.
-- Thay expression bằng literal cùng type.
-- Bỏ statement không cần thiết.
-- Rút danh sách về ít phần tử hơn.
-- Giảm nesting depth.
-- Giảm số declaration.
-- Rút string/number về giá trị đơn giản.
-- Xóa annotation không ảnh hưởng lỗi.
+Common shrinking operations:
+- Replace a subtree with one of its children.
+- Replace an expression with a literal of the same type.
+- Remove unnecessary statements.
+- Shorten lists to fewer elements.
+- Reduce nesting depth.
+- Reduce declaration count.
+- Simplify strings/numbers to simpler values.
+- Remove annotations unrelated to the failure.
 
-### Preserve validity
+### Preserving validity
 
-Nếu property chỉ áp dụng cho chương trình type-correct, shrinker cần giữ chương trình hợp lệ. Xóa một declaration có thể làm reference unresolved; thay expression có thể đổi type. Shrinker grammar-aware và type-aware giúp counterexample vẫn có ý nghĩa.
+If a property applies only to type-correct programs, the shrinker must keep the program valid. Removing a declaration might leave a reference unresolved; replacing an expression might alter its type. Grammar-aware and type-aware shrinkers keep counterexamples meaningful.
 
-### Shrink invalid input
+### Shrinking invalid inputs
 
-Với property kiểm tra parser error recovery, shrinker có thể cần giữ lỗi cú pháp cụ thể. Ví dụ luôn giữ token thiếu hoặc delimiter sai, đồng thời bỏ phần source không liên quan.
+For properties testing parser error recovery, the shrinker may need to preserve a specific syntax error. For instance, always keep the missing token or malformed delimiter while stripping unrelated source.
 
-### Local minimum
+### Local minima
 
-Shrinking thường tìm input nhỏ theo các phép biến đổi đã định nghĩa, không bảo đảm tìm input nhỏ nhất toàn cục. Chất lượng shrinker phụ thuộc cách mô hình hóa cấu trúc.
+Shrinking typically finds a smaller input under defined reduction steps without guaranteeing a global minimum. Shrinker quality depends on how structures are modeled.
 
-### Shrinking không được che lỗi
+### Shrinking must not mask bugs
 
-Nếu shrinker biến input thành một trường hợp mà property không còn áp dụng, framework có thể báo kết quả khó hiểu. Cần dùng precondition/assumption hợp lý và xác nhận candidate shrink vẫn thuộc miền test.
+If shrinking turns an input into a case where the property no longer applies, the framework may report confusing results. Use sensible preconditions/assumptions and ensure shrink candidates remain inside the test domain.
 
-## 9. Property cho lexer và tokenizer
+## 9. Properties for Lexers and Tokenizers
 
-Lexer có thể được kiểm tra bằng nhiều luật tổng quát.
+Lexers can be verified using general laws.
 
-### Token span hợp lệ
+### Valid token spans
 
-Mọi token phải có start/end offset hợp lệ, start không âm, end không vượt source length và end không nhỏ hơn start.
+Every token must have valid start/end offsets: `start` is non-negative, `end` does not exceed source length, and `end >= start`.
 
 ### Token ordering
 
-Token stream phải được sắp theo source position, không overlap trừ khi lexer có channel/overlap semantics được định nghĩa.
+The token stream must be ordered by source position, without overlaps unless the lexer defines channel/overlap semantics.
 
 ### Concatenation/coverage
 
-Nếu lexer giữ trivia, ghép lexeme của token và trivia theo thứ tự phải tái tạo source theo quy tắc encoding/normalization. Nếu whitespace bị bỏ, source reconstruction cần dùng source buffer và offset.
+If the lexer preserves trivia, concatenating token and trivia lexemes in order must reconstruct the source per encoding/normalization rules. If whitespace is dropped, source reconstruction must use the source buffer and offsets.
 
-### Keyword và identifier
+### Keywords and identifiers
 
-Keyword phải được nhận đúng token type; identifier dài hơn keyword như ifReady không được token hóa thành IF rồi IDENTIFIER nếu grammar yêu cầu longest match.
+Keywords must receive the right token type; identifiers longer than keywords such as `ifReady` must not tokenize as `IF` followed by `IDENTIFIER` if the grammar requires longest match.
 
 ### Unicode stability
 
-Lexer phải xử lý đúng surrogate pair, combining marks và ký tự ngoài BMP theo language specification.
+The lexer must handle surrogate pairs, combining marks, and non-BMP characters per language specification.
 
-### Invalid character
+### Invalid characters
 
-Ký tự không được phép phải tạo diagnostic với source span đúng, không treo hoặc bỏ qua âm thầm.
+Disallowed characters must emit diagnostics with accurate source spans, without hanging or silently skipping them.
 
 ### Metamorphic whitespace property
 
-Thêm whitespace ở vị trí grammar cho phép không làm thay đổi token sequence có ý nghĩa hoặc AST. Comment cũng có thể được chèn ở vị trí hợp lệ mà không đổi semantics.
+Inserting whitespace at grammar-permitted positions does not change the meaningful token sequence or AST. Comments can likewise be inserted at valid positions without altering semantics.
 
-## 10. Property cho parser và AST
+## 10. Properties for Parsers and ASTs
 
-Parser là nơi property-based testing có thể khám phá nhiều cấu trúc grammar.
+The parser is an area where property-based testing explores broad grammar structures.
 
 ### Parse-format-parse
 
-Với AST hợp lệ A:
+For any valid AST `A`:
 
-1. Format A thành source S.
-2. Parse S thành AST B.
-3. So sánh A và B theo canonical AST equivalence.
+1. Format `A` into source `S`.
+2. Parse `S` into AST `B`.
+3. Compare `A` and `B` under canonical AST equivalence.
 
-Không nên so sánh object identity hoặc source formatting nếu format được phép chuẩn hóa.
+Do not compare object identity or source formatting if the formatter is allowed to normalize.
 
-### AST source span
+### AST source spans
 
-Mỗi node có source span nằm trong source và child span nằm trong phạm vi parent theo grammar rule. Node synthetic cần có semantics riêng.
+Each node has a source span inside the source, and child spans lie within parent bounds per grammar rules. Synthetic nodes need explicit semantics.
 
 ### Deterministic parsing
 
-Cùng source và cùng language version phải tạo AST/diagnostic tương đương. Không để hash iteration order hoặc global mutable state làm kết quả thay đổi.
+Identical source and language version must yield equivalent ASTs and diagnostics. Do not let hash iteration order or global mutable state alter results.
 
 ### Whitespace/comment invariance
 
-Biến đổi whitespace/comment hợp lệ không được đổi semantic AST. Nếu CST lưu trivia, so sánh semantic projection thay vì toàn bộ tree.
+Valid whitespace/comment transformations must not alter the semantic AST. If a CST stores trivia, compare a semantic projection instead of the full tree.
 
-### Parentheses relation
+### Parentheses relations
 
-Thêm ngoặc quanh expression theo grammar cho phép có thể giữ evaluation result, nhưng AST shape có thể khác. Property nên so sánh semantic equivalence hoặc normalized AST.
+Wrapping expressions in grammar-permitted parentheses preserves evaluation results, though AST shapes may differ. Properties should compare semantic equivalence or normalized ASTs.
 
-### Error recovery property
+### Error recovery properties
 
-Parser không được crash với source arbitrary trong giới hạn tài nguyên. Diagnostic span phải hợp lệ và recovery phải tiến triển để tránh infinite loop.
+The parser must not crash on arbitrary source within resource limits. Diagnostic spans must be valid, and recovery must make progress to avoid infinite loops.
 
-### Prefix property
+### Prefix properties
 
-Với grammar hỗ trợ incomplete parse, prefix của valid source có thể tạo partial tree hoặc incomplete diagnostic. Không giả định mọi prefix đều parse thành công.
+For grammars supporting incomplete parses, prefixes of valid sources may yield partial trees or incomplete diagnostics. Do not assume every prefix parses cleanly.
 
-## 11. Property cho formatter và pretty printer
+## 11. Properties for Formatters and Pretty-Printers
 
-Formatter thường có tính chất ổn định và bảo toàn semantics.
+Formatters typically possess stability and semantic-preservation properties.
 
 ### Idempotence
 
-Format một source đã format lần nữa phải cho kết quả không đổi:
+Formatting an already-formatted source again must yield unchanged output:
 
 ~~~text
 format(format(source)) == format(source)
 ~~~
 
-Property này cần xác định formatter có giữ comment, line ending và trivia hay không.
+This property must clarify whether the formatter preserves comments, line endings, and trivia.
 
 ### Semantic preservation
 
-Parse source ban đầu và source sau format phải tương đương về AST semantics.
+Parsing the original source and the formatted source must yield equivalent AST semantics.
 
 ### Stable output
 
-Cùng AST và formatting configuration phải tạo cùng output. Không phụ thuộc locale hoặc platform newline nếu contract yêu cầu canonical output.
+The same AST and formatting configuration must produce identical output. Avoid depending on locale or platform newlines when the contract specifies canonical output.
 
 ### Width constraints
 
-Nếu formatter có line width, các line nên tuân thủ quy tắc đã công bố, ngoại trừ literal/token không thể ngắt.
+If the formatter enforces a line width, lines should obey documented rules except for unsplittable literals/tokens.
 
 ### Comment preservation
 
-Nếu comment là thành phần có ý nghĩa cho documentation hoặc directive, formatter không được làm mất hoặc đổi vị trí sai.
+If comments carry meaning for documentation or directives, the formatter must not lose or misplace them.
 
 ### Unicode and escaping
 
-Format/parse round-trip phải giữ đúng string value, escape sequence và Unicode normalization theo contract.
+Format/parse round-trips must preserve exact string values, escape sequences, and Unicode normalization per contract.
 
-## 12. Property cho interpreter, compiler và optimizer
+## 12. Properties for Interpreters, Compilers, and Optimizers
 
-Một DSL có thể có nhiều cách thực thi. Đây là cơ hội cho differential testing.
+A DSL may have multiple execution engines, creating opportunities for differential testing.
 
 ### Interpreter/compiler equivalence
 
-Với mọi program P và input X thuộc miền được hỗ trợ:
+For every program `P` and input `X` in the supported domain:
 
 ~~~text
 evaluateInterpreter(P, X)
     == evaluateCompiled(P, X)
 ~~~
 
-Cần chuẩn hóa exception, decimal scale, ordering và side effect observation trước khi so sánh.
+Normalize exceptions, decimal scales, ordering, and observed side effects before comparing.
 
 ### Optimizer preservation
 
-Với optimizer O:
+For optimizer `O`:
 
 ~~~text
 evaluate(P, X) == evaluate(O(P), X)
 ~~~
 
-Property cần tránh chương trình có undefined behavior hoặc nondeterministic function nếu chưa định nghĩa semantics.
+Properties should avoid programs with undefined behavior or nondeterministic functions unless semantics are specified.
 
 ### Constant folding
 
-Thay biểu thức hằng bằng giá trị tính trước phải giữ kết quả. Ví dụ 2 * 3 có thể fold thành 6, nhưng cần tôn trọng overflow, decimal rounding và evaluation error.
+Replacing constant expressions with precomputed values must preserve results. For example, `2 * 3` can fold to `6`, while respecting overflow, decimal rounding, and evaluation errors.
 
 ### Short-circuit semantics
 
-Với AND/OR, expression bên phải có thể không được đánh giá nếu vế trái quyết định kết quả. Property cần kiểm tra cả giá trị và side effect/call count nếu DSL cho phép function có side effect.
+For `AND`/`OR`, the right-hand expression may not evaluate when the left side determines the result. Properties must inspect both values and side effects/call counts if the DSL permits side-effecting functions.
 
 ### Evaluation order
 
-Nếu DSL định nghĩa thứ tự evaluate argument hoặc operand, property có thể sinh trace để xác nhận thứ tự đó. Không giả định toán tử giao hoán nếu có side effect.
+If the DSL defines argument or operand evaluation order, properties can record execution traces to confirm that order. Never assume operators are commutative when side effects exist.
 
 ### Exception equivalence
 
-Interpreter và compiler cần phân loại lỗi tương đương theo contract: divide-by-zero, unresolved variable, type error, timeout. Message có thể khác nhưng error code/semantic category cần khớp.
+The interpreter and compiler must classify errors equivalently per contract: divide-by-zero, unresolved variable, type error, timeout. Messages may vary, but error codes/semantic categories must match.
 
 ### State equivalence
 
-Với workflow engine, so sánh final state và event trace giữa hai runtime version trên cùng generated workflow/input, nếu semantics được kỳ vọng giống nhau.
+For workflow engines, compare final states and event traces across two runtime versions on the same generated workflow/inputs when identical semantics are expected.
 
-## 13. Metamorphic testing cho DSL
+## 13. Metamorphic Testing for DSLs
 
-Metamorphic testing kiểm tra quan hệ giữa input và output sau một biến đổi được biết trước.
+Metamorphic testing checks relationships between inputs and outputs under known transformations.
 
-Các metamorphic relation hữu ích:
+Useful metamorphic relations:
 
-| Biến đổi input | Quan hệ kỳ vọng |
+| Input transformation | Expected relation |
 |---|---|
-| Thêm whitespace hợp lệ | AST semantics không đổi. |
-| Thêm comment không ảnh hưởng | Evaluation result không đổi. |
-| Format rồi parse | AST tương đương. |
-| Rename biến nhất quán | Result không đổi nếu binding được giữ. |
-| Reorder declaration độc lập | Semantics không đổi nếu language cho phép. |
-| Thêm ngoặc dư hợp lệ | Evaluation result không đổi. |
-| Serialize rồi deserialize | Model tương đương. |
-| Chạy optimizer | Result không đổi. |
-| Evaluate cùng input hai lần trong pure DSL | Result giống nhau. |
-| Thêm unused declaration | Semantics phần đang xét không đổi nếu không có side effect khi load. |
+| Add valid whitespace | AST semantics unchanged. |
+| Add non-directive comments | Evaluation result unchanged. |
+| Format then parse | Equivalent AST. |
+| Consistently rename variables | Result unchanged when bindings stay intact. |
+| Reorder independent declarations | Semantics unchanged if permitted by language. |
+| Add valid redundant parentheses | Evaluation result unchanged. |
+| Serialize then deserialize | Equivalent model. |
+| Run optimizer | Result unchanged. |
+| Evaluate same input twice in pure DSL | Identical result. |
+| Add unused declaration | Semantics of target portion unchanged if loading has no side effects. |
 
-### Cẩn trọng với giả định
+### Caution with assumptions
 
-Reorder declaration chỉ an toàn nếu declaration order không mang semantics. Thêm comment có thể không an toàn nếu DSL dùng comment directive. Rename variable cần cập nhật mọi reference và không được capture/shadow một symbol khác.
+Reordering declarations is safe only if declaration order carries no semantics. Adding comments may be unsafe if the DSL uses comment directives. Variable renaming must update all references and avoid capturing/shadowing another symbol.
 
-### Relation có điều kiện
+### Conditional relations
 
-Mỗi metamorphic property cần precondition. Ví dụ thêm ngoặc chỉ hợp lệ quanh expression không tạo thay đổi parsing do generic/type syntax.
+Every metamorphic property needs preconditions. For example, adding parentheses is valid only around expressions where parentheses do not alter generic/type parsing.
 
-### Chuỗi biến đổi
+### Transformation chains
 
-Có thể áp nhiều biến đổi liên tiếp: format, add comments, rename symbols, reorder independent declarations. Sau mỗi bước so sánh canonical semantics để tìm nơi behavior lệch.
+Multiple transformations can be applied sequentially: format, insert comments, rename symbols, reorder independent declarations. Compare canonical semantics after each step to locate where behavior diverges.
 
-## 14. Property cho schema và serialization
+## 14. Properties for Schemas and Serialization
 
-DSL schema thường có nhiều combination field, type và constraint.
+DSL schemas often feature diverse combinations of fields, types, and constraints.
 
 ### Generated payload validity
 
-Với schema S, generator tạo payload P theo S. Validator phải chấp nhận P.
+Given schema `S`, a generator produces payload `P` conforming to `S`. The validator must accept `P`.
 
 ### Mutation invalidation
 
-Tạo P hợp lệ rồi mutate một field theo cách vi phạm constraint. Validator phải từ chối với error path tương ứng.
+Generate valid `P`, then mutate one field in a way that violates a constraint. The validator must reject it with the corresponding error path.
 
 ### Serialize-deserialize round-trip
 
-Object O → bytes/text → O2. So sánh O và O2 theo semantics của type, đặc biệt Decimal, timestamp, null, collection và enum.
+`Object O -> bytes/text -> O2`. Compare `O` and `O2` per type semantics, especially `Decimal`, timestamps, `null`, collections, and enums.
 
 ### Schema compatibility
 
-Với schema version cũ và mới, kiểm tra compatibility checker trả kết quả đúng với các biến đổi đã mô tả. Có thể sinh schema mutation: add optional field, remove field, change type, tighten range, add enum value.
+Given old and new schema versions, verify the compatibility checker returns accurate outcomes for documented changes. Generate schema mutations: add optional field, remove field, change type, tighten range, add enum value.
 
 ### Default behavior
 
-Payload thiếu field có default phải tạo model theo default policy. Explicit null phải được xử lý riêng nếu schema cho phép null.
+Payloads omitting fields with defaults must construct models per default policy. Explicit `null` must be handled distinctly if the schema permits nullability.
 
 ### Unknown fields
 
-Property kiểm tra strict/permissive/preserve mode: strict từ chối; permissive bỏ qua; preserve giữ field qua parse-serialize theo contract.
+Properties test strict/permissive/preserve modes: strict rejects; permissive ignores; preserve retains fields across parse-serialize per contract.
 
 ### Reference resolution
 
-Generator tạo schema graph có reference hợp lệ và invalid. Resolver phải resolve đúng version, phát hiện missing dependency và cycle theo policy.
+Generators construct schema graphs with valid and invalid references. The resolver must resolve exact versions, detect missing dependencies, and report cycles per policy.
 
 ### Constraint consistency
 
-Generator có thể tạo constraint kết hợp, sau đó tìm payload thỏa hoặc vi phạm. Cần kiểm tra validator không chấp nhận dữ liệu ngoài domain.
+Generators can combine constraints and then seek payloads satisfying or violating them. Verify the validator never accepts out-of-domain data.
 
-## 15. Property cho rule engine
+## 15. Properties for Rule Engines
 
-Rule DSL thường có condition, priority, agenda, action và conflict resolution.
+Rule DSLs typically involve conditions, priorities, agendas, actions, and conflict resolution.
 
 ### Evaluation determinism
 
-Nếu rule set và input không đổi, decision result phải ổn định khi semantics yêu cầu deterministic execution.
+Given unchanged rule set and input, decision results must be stable when semantics require deterministic execution.
 
 ### Rule order invariance
 
-Nếu policy nói thứ tự declaration không ảnh hưởng, hoán vị rule declaration không được đổi kết quả. Nếu rule order là tie-breaker, property phải giữ thứ tự hoặc kiểm tra policy cụ thể.
+If policy states declaration order has no effect, permuting rule declarations must not alter results. If rule order acts as a tie-breaker, properties must respect order or test that specific policy.
 
-### Non-matching rule
+### Non-matching rules
 
-Thêm một rule có condition luôn false không được đổi decision result, trừ khi engine có observable audit/reporting semantics được định nghĩa.
+Adding a rule whose condition is always false must not change decision results, unless the engine defines observable audit/reporting semantics.
 
-### Duplicate rule
+### Duplicate rules
 
-Thêm duplicate rule có thể:
-- Không đổi outcome nhưng tăng activation count.
-- Bị validator từ chối.
-- Tạo nhiều action nếu semantics cho phép.
+Adding a duplicate rule may:
+- Leave outcome unchanged while increasing activation count.
+- Be rejected by the validator.
+- Trigger multiple actions if allowed by semantics.
 
-Property phải dựa trên rule engine contract, không mặc định duplicate là harmless.
+Properties must reflect the rule engine contract rather than assuming duplicates are harmless.
 
 ### Priority
 
-Nếu một rule có priority cao hơn và policy chỉ fire highest-priority rule, thêm rule thấp hơn không được đổi winner. Nếu engine fire all, cần kiểm tra agenda order.
+If a higher-priority rule fires under a policy that executes only the highest-priority rule, adding lower-priority rules must not change the winner. If the engine fires all matching rules, test agenda ordering.
 
 ### Conflict resolution
 
-Sinh tập rule xung đột và kiểm tra winner theo priority, salience, specificity hoặc configured policy. Có thể so với một reference resolver đơn giản.
+Generate conflicting rule sets and check winners by priority, salience, specificity, or configured policy. A simple reference resolver can serve for comparison.
 
-### Action trace
+### Action traces
 
-Record action calls và thứ tự. Property kiểm tra action không chạy khi rule condition false, action không chạy hai lần nếu idempotency policy yêu cầu, và failed action được phản ánh đúng.
+Record action calls and their order. Properties verify actions do not run when rule conditions are false, actions do not execute twice if idempotency is required, and failed actions are reflected accurately.
 
-## 16. Property cho workflow và state machine DSL
+## 16. Properties for Workflow and State Machine DSLs
 
-Workflow DSL thường cần kiểm thử cả một chuỗi hành động, không chỉ một input đơn lẻ.
+Workflow DSLs typically require testing sequences of actions rather than single inputs.
 
 ### State invariants
 
-Ví dụ:
-- Completed process không có active task.
-- Cancelled process không dispatch task mới.
-- Một task chỉ có một owner active tại một thời điểm nếu contract yêu cầu.
-- Join-all chỉ complete khi mọi branch bắt buộc đã kết thúc.
-- Retry count không vượt max attempts.
-- Timer đã cancel không được kích hoạt lại.
+Examples:
+- Completed processes have no active tasks.
+- Cancelled processes dispatch no new tasks.
+- A task has at most one active owner at a time if required by contract.
+- Join-all completes only after all mandatory branches finish.
+- Retry counts never exceed max attempts.
+- Cancelled timers never fire.
 
 ### Model-based testing
 
-Xây một model state machine nhỏ độc lập với implementation. Generator tạo command sequence như start, signal, advance time, retry, cancel và resume. Sau mỗi command, so sánh model state với engine state.
+Build a small state machine model independent of the implementation. A generator produces command sequences like `start`, `signal`, `advance time`, `retry`, `cancel`, and `resume`. Compare model state with engine state after each command.
 
 ### Sequence generation
 
-Một sequence có thể là:
+A sequence might be:
 1. Start instance.
 2. Complete first task.
 3. Advance virtual clock.
@@ -627,57 +627,57 @@ Một sequence có thể là:
 5. Trigger retry.
 6. Cancel instance.
 
-Generator cần biết command nào hợp lệ ở state hiện tại hoặc chủ động sinh invalid command để kiểm tra rejection.
+The generator must know which commands are valid in the current state or deliberately generate invalid commands to verify rejection.
 
 ### Virtual time
 
-Dùng clock giả lập thay vì sleep thật để test timeout, schedule và retry. Điều này làm test nhanh và reproducible.
+Use a simulated clock instead of real sleeps to test timeouts, schedules, and retries. This keeps tests fast and reproducible.
 
-### Parallel branch
+### Parallel branches
 
-Sinh nhiều branch hoàn tất theo các thứ tự khác nhau. Final state phải tuân theo join policy bất kể scheduling interleaving hợp lệ.
+Generate multiple branches completing in varied orders. Final states must obey join policies regardless of valid scheduling interleavings.
 
 ### Event duplication and ordering
 
-Sinh duplicate, delayed hoặc reordered event nếu runtime hỗ trợ. Kiểm tra idempotency, sequence handling và final state.
+Generate duplicate, delayed, or reordered events if supported by the runtime. Verify idempotency, sequence handling, and final state.
 
 ### Compensation
 
-Nếu một step fail sau side effect, property có thể xác nhận compensation chạy đúng thứ tự và state cuối phù hợp với saga contract.
+If a step fails after side effects, properties can confirm compensations run in the right order and final state complies with the saga contract.
 
-## 17. Generator và shrinker cho workflow
+## 17. Generators and Shrinkers for Workflows
 
-Workflow AST có cấu trúc phức tạp hơn expression.
+Workflow ASTs are structurally more complex than expressions.
 
-### Generate valid workflow graph
+### Generating valid workflow graphs
 
-Bắt đầu từ graph acyclic hoặc flow model được hỗ trợ. Sinh node start, task, gateway, join và terminal; sau đó tạo edge thỏa reachability/dependency constraints.
+Start from an acyclic graph or supported flow model. Generate start, task, gateway, join, and terminal nodes; then add edges satisfying reachability/dependency constraints.
 
-### Ensure terminal path
+### Ensuring terminal paths
 
-Nếu DSL yêu cầu mọi path kết thúc, generator cần bảo đảm từ mỗi branch có đường tới terminal. Nếu mục tiêu là negative testing, tạo graph không có terminal path có chủ đích.
+If the DSL requires every path to terminate, the generator must ensure each branch has a path to a terminal node. For negative testing, deliberately generate graphs lacking terminal paths.
 
-### Generate parallelism
+### Generating parallelism
 
-Sinh parallel split và join tương thích. Join-all phải có đủ branch; race gateway có thể có policy cancellation.
+Generate compatible parallel splits and joins. Join-all requires all branches; race gateways may apply cancellation policies.
 
-### Generate loops
+### Generating loops
 
-Nếu DSL hỗ trợ loop, giới hạn số iteration trong test và dùng virtual execution budget để tránh infinite execution.
+If the DSL supports loops, cap iteration counts in tests and use virtual execution budgets to prevent infinite execution.
 
-### Shrink graph
+### Shrinking graphs
 
-Có thể bỏ branch không liên quan, rút subprocess, loại node trung gian, giảm loop count và đơn giản hóa condition. Shrinker phải giữ đường đi tái hiện lỗi.
+Remove unrelated branches, collapse subprocesses, drop intermediate nodes, lower loop counts, and simplify conditions. The shrinker must preserve the execution path reproducing the bug.
 
-### Preserve causal sequence
+### Preserving causal sequences
 
-Với command sequence, khi shrink cần giữ những command tiền đề cần thiết. Nếu bỏ start hoặc task completion thì command cancel sau đó có thể không còn test cùng lỗi.
+For command sequences, shrinking must retain prerequisite commands. Dropping `start` or task completion might prevent a later `cancel` command from testing the same failure.
 
-## 18. Property-based testing trong Java với jqwik
+## 18. Property-Based Testing in Java with jqwik
 
-jqwik là một framework property-based testing phổ biến cho Java và tích hợp với JUnit Platform.
+jqwik is a popular property-based testing framework for Java that integrates with the JUnit Platform.
 
-Ví dụ property:
+Example property:
 
 ~~~java
 import net.jqwik.api.ForAll;
@@ -698,9 +698,9 @@ class ArithmeticProperties {
 }
 ~~~
 
-Ví dụ dùng long để tránh int overflow trong chính property. Nếu kiểm tra semantics integer của DSL, cần thay oracle theo overflow rule của language.
+The example uses `long` to avoid `int` overflow in the property itself. When testing DSL integer semantics, align the oracle with the language's overflow rules.
 
-### Generator cơ bản
+### Basic generators
 
 ~~~java
 import net.jqwik.api.Arbitraries;
@@ -711,7 +711,7 @@ Arbitrary<Integer> smallIntegers() {
 }
 ~~~
 
-### Generator AST
+### AST generators
 
 ~~~java
 Arbitrary<Expr> literals() {
@@ -733,9 +733,9 @@ Arbitrary<Expr> expressions() {
 }
 ~~~
 
-Đây là ví dụ minh họa; cần kiểm soát depth/size, type compatibility và operator domain. Một phép chia có thể sinh divisor zero; điều đó phù hợp nếu đang kiểm tra error semantics nhưng cần loại khỏi property yêu cầu kết quả số hữu hạn.
+This is an illustrative example; control depth/size, type compatibility, and operator domains. Division can generate a zero divisor; that suits error-semantics testing but must be excluded from properties requiring finite numeric results.
 
-### Property parse-format-parse
+### Parse-format-parse property
 
 ~~~java
 @Property
@@ -750,7 +750,7 @@ void formattingPreservesAst(@ForAll("validExpressions") Expr expression) {
 }
 ~~~
 
-### Property interpreter/compiler equivalence
+### Interpreter/compiler equivalence property
 
 ~~~java
 @Property
@@ -767,13 +767,13 @@ void compiledAndInterpretedResultsMatch(
 
 ### Reproducibility
 
-Khi jqwik tìm counterexample, giữ seed/report và thêm trường hợp thu nhỏ vào regression corpus nếu đó là bug thật. Không nên xóa counterexample chỉ vì test pass trên máy developer sau một lần chạy.
+When jqwik finds a counterexample, save the seed/report and add the shrunk case to the regression corpus if it is a real bug. Never discard a counterexample simply because a single rerun on a developer machine passed.
 
-## 19. Property-based testing với QuickTheories
+## 19. Property-Based Testing with QuickTheories
 
-QuickTheories là một lựa chọn khác trong Java, cung cấp generator và property assertion.
+QuickTheories is another Java option providing generators and property assertions.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~java
 qt()
@@ -785,389 +785,389 @@ qt()
     });
 ~~~
 
-Cú pháp cụ thể phụ thuộc version/library. Khi chọn framework, cân nhắc:
-- Khả năng tạo recursive Arbitrary.
-- Shrinking tùy chỉnh.
-- Seed và replay.
-- Tích hợp JUnit/Gradle.
-- Diagnostic khi fail.
-- Hiệu năng generator.
-- API để phân loại/distribute sample.
+Exact syntax depends on library version. When choosing a framework, consider:
+- Support for recursive `Arbitrary` construction.
+- Custom shrinking.
+- Seeds and replay.
+- JUnit/Gradle integration.
+- Failure diagnostics.
+- Generator performance.
+- APIs for sample classification/distribution.
 
-Không nên chọn framework chỉ vì cú pháp ngắn. Với DSL, generator và shrinker tùy chỉnh thường quan trọng hơn.
+Do not pick a framework purely for concise syntax. For DSLs, custom generators and shrinkers usually matter more.
 
-## 20. Tách generator khỏi production parser
+## 20. Decoupling Generators from the Production Parser
 
-Generator không nên gọi parser production để quyết định mọi thứ về input hợp lệ rồi dùng chính parser làm oracle. Nếu generator chỉ chấp nhận AST mà parser đã chấp nhận, có thể bỏ sót bug parser ở một production.
+Generators must not invoke the production parser to decide everything about valid inputs and then use that same parser as the oracle. If the generator accepts only ASTs accepted by the parser, parser bugs on a production rule may go unnoticed.
 
-### AST constructor độc lập
+### Independent AST constructors
 
-Có thể tạo AST bằng constructor/model builder và kiểm tra invariants độc lập. Sau đó serializer tạo source.
+Build ASTs via constructors/model builders and check invariants independently. Then serialize into source.
 
-### Grammar model
+### Grammar models
 
-Nếu grammar được định nghĩa bằng metadata, generator có thể dùng grammar model nhưng vẫn cần test parser implementation độc lập.
+If the grammar is defined as metadata, the generator can use the grammar model while still testing the parser implementation independently.
 
-### Reference implementation
+### Reference implementations
 
-Với một subset DSL, có thể xây parser/evaluator đơn giản, chậm nhưng rõ ràng để làm oracle. So sánh với production implementation.
+For a DSL subset, build a simple, slower, crystal-clear parser/evaluator as an oracle. Compare it against the production implementation.
 
-### Golden corpus
+### Golden corpora
 
-Lưu AST hoặc semantic result chuẩn cho các chương trình đại diện. Property test có thể bổ sung random input, còn golden corpus giữ các contract quan trọng.
+Store canonical ASTs or semantic results for representative programs. Property tests add randomized inputs while the golden corpus protects core contracts.
 
-### Tránh shared bug
+### Avoiding shared bugs
 
-Nếu generator và parser dùng chung precedence table bị sai, cả hai có thể đồng ý với semantics sai. Một oracle độc lập hoặc metamorphic law giúp giảm nguy cơ này.
+If the generator and parser share a broken precedence table, both may agree on wrong semantics. An independent oracle or metamorphic law reduces this risk.
 
-## 21. Distribution, coverage và classification
+## 21. Distribution, Coverage, and Classification
 
-Số lần chạy lớn không đảm bảo generator khám phá tốt. Cần hiểu input được phân phối ra sao.
+High trial counts do not guarantee good exploration. Understand how inputs are distributed.
 
-### Uniform distribution
+### Uniform distributions
 
-Chọn đều giữa các giá trị có thể khiến boundary hiếm khi xuất hiện. Với số nguyên 32-bit, random uniform gần như không tạo đúng MIN/MAX.
+Sampling uniformly across values causes boundaries to appear rarely. Across 32-bit integers, uniform sampling almost never hits `MIN`/`MAX`.
 
 ### Boundary-biased generation
 
-Chủ động tăng xác suất:
+Deliberately increase probabilities for:
 - Zero, one, minus one.
-- Min/max integer.
-- Empty và singleton collection.
-- String rỗng, string dài, Unicode.
-- Nesting gần giới hạn.
-- Optional missing/null/present.
-- Duplicate key và duplicate declaration.
-- Date/time ở ranh giới.
+- Min/max integers.
+- Empty and singleton collections.
+- Empty strings, long strings, Unicode.
+- Near-limit nesting.
+- Optional missing/null/present states.
+- Duplicate keys and duplicate declarations.
+- Boundary dates/times.
 
-### Classify và collect
+### Classify and collect
 
-Framework có thể phân loại sample theo production, depth, type, operator hoặc branch. Nếu 90% sample là literal, test chưa khám phá binary expression dù số tries cao.
+Frameworks can classify samples by production, depth, type, operator, or branch. If 90% of samples are literals, tests are not exploring binary expressions despite high trial counts.
 
-### Coverage target
+### Coverage targets
 
-Có thể đặt kỳ vọng tối thiểu cho từng production hoặc category. Nếu generator không đạt, cần điều chỉnh distribution.
+Set minimum targets for each production or category. If generators fall short, adjust distributions.
 
-### Pairwise và combinatorial coverage
+### Pairwise and combinatorial coverage
 
-Một số bug xuất hiện khi hai yếu tố kết hợp, ví dụ nullable Decimal trong nested collection hoặc Unicode identifier trong imported module. Pairwise/combinatorial strategy có thể bổ sung random generation.
+Some bugs occur when two factors combine, such as nullable `Decimal`s inside nested collections or Unicode identifiers in imported modules. Pairwise/combinatorial strategies complement random generation.
 
-### Rare path
+### Rare paths
 
-Một nhánh grammar rất hiếm có thể cần dedicated generator hoặc explicit example test. Không nên kỳ vọng random test tự tìm mọi path.
+Very rare grammar branches may require dedicated generators or explicit example tests. Do not expect random testing to discover every path automatically.
 
-## 22. Precondition và assumptions
+## 22. Preconditions and Assumptions
 
-Property có thể chỉ đúng trên một miền con của input.
+Properties may hold only on a subdomain of inputs.
 
-Ví dụ cộng có tính giao hoán nếu không có side effect và overflow semantics không phá quy luật. Nếu dùng int với wraparound, cộng vẫn giao hoán modulo 2^32; nhưng nếu DSL trap overflow, operation có thể fail tùy operand. Property phải mô tả đúng.
-
-### Precondition
-
-Precondition xác định input hợp lệ. Generator có thể tạo input hợp lệ ngay từ đầu, giảm việc discard sample.
-
-### Assumption
-
-Một số framework hỗ trợ assume/filter để bỏ sample không phù hợp. Nếu filter quá nhiều, test có thể mất thời gian và thực tế chạy ít case.
-
-### Generate by construction
-
-Tốt hơn việc tạo input tùy ý rồi discard phần lớn. Ví dụ sinh divisor khác zero bằng generator range loại zero thay vì filter sau.
-
-### Negative property
-
-Đối với input invalid, property phải phát biểu expected rejection/diagnostic. Không dùng assumption để loại toàn bộ input sai nếu mục tiêu đang kiểm tra validator.
-
-### Undefined behavior
-
-Nếu language specification không định nghĩa một trường hợp, property không nên khẳng định một output cụ thể. Có thể kiểm tra engine trả một category rõ hoặc từ chối input theo policy.
-
-## 23. Determinism, randomness và flaky test
-
-Property-based test dùng random nhưng cần tái hiện được.
-
-### Seed logging
-
-Khi fail, ghi seed, số lần thử, shrunk counterexample, generator version và DSL language version.
-
-### Fixed seed trong regression
-
-Có thể chạy seed cố định để tái hiện bug cũ, nhưng không nên chỉ dùng một seed cố định cho toàn bộ property suite. Điều đó làm giảm khả năng khám phá.
-
-### Random seed trong CI
-
-Có thể dùng seed mới mỗi build hoặc một lịch seed đã định. Khi fail, CI phải xuất đủ thông tin để replay.
-
-### Nondeterministic runtime
-
-Nếu DSL có concurrency, timer hoặc random function, test cần inject deterministic clock/random source và control scheduler. Nếu không, failure có thể không tái hiện.
-
-### Stable ordering
-
-Không so sánh collection theo thứ tự nếu contract không bảo đảm order. Chuẩn hóa result hoặc so sánh theo key.
-
-### Environment dependencies
-
-Locale, timezone, default charset, file system order và system clock có thể làm property flaky. Inject config/environment rõ ràng.
-
-## 24. Stateful property và model-based testing
-
-Một property đơn lẻ thường kiểm tra một operation. Với engine có state, cần kiểm tra sequence operation.
-
-### Model state
-
-Tạo model đơn giản biểu diễn trạng thái kỳ vọng, ví dụ process status, active tasks, retry count và completed branches.
-
-### Commands
-
-Command là thao tác như start, complete task, signal, advance time, retry, pause, resume hoặc cancel.
+For instance, addition is commutative when there are no side effects and overflow semantics do not break the law. Under wraparound `int`s, addition remains commutative modulo $2^{32}$; if the DSL traps overflow, the operation may fail depending on operands. The property must reflect this accurately.
 
 ### Preconditions
 
-Mỗi command có điều kiện hợp lệ. Ví dụ complete task chỉ hợp lệ khi task đang active; resume chỉ hợp lệ khi instance suspended.
+Preconditions define valid inputs. Generators should construct valid inputs upfront, reducing discarded samples.
+
+### Assumptions
+
+Some frameworks offer `assume`/filters to skip unsuitable samples. Over-filtering wastes time and runs far fewer actual cases.
+
+### Generate by construction
+
+Prefer constructing valid inputs directly over generating arbitrary inputs and discarding most of them. For instance, generate non-zero divisors via range exclusions rather than post-filtering.
+
+### Negative properties
+
+For invalid inputs, properties should state expected rejections/diagnostics. Do not use assumptions to filter out invalid inputs when the goal is testing the validator.
+
+### Undefined behavior
+
+If the language specification leaves a case undefined, properties should not assert one specific output. Verify that the engine returns a clear category or rejects the input per policy.
+
+## 23. Determinism, Randomness, and Flaky Tests
+
+Property-based tests use randomness yet must remain reproducible.
+
+### Seed logging
+
+Upon failure, log the seed, trial count, shrunk counterexample, generator version, and DSL language version.
+
+### Fixed seeds in regressions
+
+Use fixed seeds to replay past bugs, but avoid locking the entire property suite to one static seed. That reduces exploration.
+
+### Random seeds in CI
+
+Use fresh seeds per build or a scheduled seed rotation. On failure, CI must output full details needed for replay.
+
+### Nondeterministic runtimes
+
+If the DSL includes concurrency, timers, or random functions, tests must inject deterministic clocks/random sources and control schedulers. Otherwise failures cannot be reproduced.
+
+### Stable ordering
+
+Do not compare collections by order unless guaranteed by contract. Canonicalize results or compare by key.
+
+### Environment dependencies
+
+Locales, timezones, default charsets, filesystem ordering, and system clocks can make properties flaky. Inject explicit configurations/environments.
+
+## 24. Stateful Properties and Model-Based Testing
+
+Single properties typically verify single operations. Stateful engines require testing operation sequences.
+
+### Model state
+
+Create a lightweight model representing expected state, such as process status, active tasks, retry counts, and completed branches.
+
+### Commands
+
+Commands are actions like `start`, `complete task`, `signal`, `advance time`, `retry`, `pause`, `resume`, or `cancel`.
+
+### Preconditions
+
+Each command has validity preconditions. For example, completing a task is valid only while the task is active; resuming is valid only when the instance is suspended.
 
 ### Postconditions
 
-Sau command, so sánh model với implementation. Nếu command invalid, engine phải từ chối theo contract và không làm thay đổi state trái phép.
+After each command, compare the model against the implementation. For invalid commands, the engine must reject per contract without illegal state changes.
 
 ### Sequence shrinking
 
-Khi sequence fail, shrinker bỏ command không liên quan và rút input của command để tạo chuỗi ngắn hơn.
+When a sequence fails, the shrinker strips unrelated commands and shrinks command arguments to produce a shorter sequence.
 
-### Persistence/restart
+### Persistence/restarts
 
-Model-based test có thể chèn restart giữa sequence. Sau recovery, state của engine phải tương đương model và không lặp side effect.
+Model-based tests can inject restarts mid-sequence. After recovery, engine state must match the model without duplicating side effects.
 
 ### Parallel schedules
 
-Có thể sinh interleaving của event/worker completion. Cần dùng deterministic scheduler để kiểm soát thứ tự và replay failure.
+Generate interleavings of event/worker completions. Use a deterministic scheduler to control ordering and replay failures.
 
-## 25. Fuzzing và property-based testing
+## 25. Fuzzing and Property-Based Testing
 
-Hai kỹ thuật có quan hệ gần nhưng không giống nhau.
+These two techniques are closely related yet distinct.
 
-| Kỹ thuật | Cách tạo input | Mục tiêu chính |
+| Technique | Input generation | Primary goal |
 |---|---|---|
-| Property-based testing | Generator có cấu trúc và property rõ. | Kiểm tra invariant/semantics. |
-| Grammar-based fuzzing | Generator theo grammar. | Khám phá parser/runtime bằng nhiều source. |
-| Mutation fuzzing | Biến đổi corpus seed. | Tìm crash và edge case. |
-| Coverage-guided fuzzing | Chọn input dựa trên code coverage. | Mở rộng đường thực thi. |
-| Differential fuzzing | So sánh nhiều implementation. | Tìm bất đồng semantics. |
+| Property-based testing | Structured generators and explicit properties. | Verify invariants/semantics. |
+| Grammar-based fuzzing | Grammar-driven generators. | Explore parser/runtime across diverse sources. |
+| Mutation fuzzing | Mutate seed corpus. | Find crashes and edge cases. |
+| Coverage-guided fuzzing | Select inputs via code coverage. | Expand execution paths. |
+| Differential fuzzing | Compare multiple implementations. | Find semantic disagreements. |
 
 ### Grammar-based fuzzing
 
-Tạo source hợp lệ theo grammar, sau đó mutate delimiter, keyword, literal hoặc nesting để kiểm tra parser và recovery.
+Generate valid source per grammar, then mutate delimiters, keywords, literals, or nesting to test the parser and recovery.
 
 ### Mutation fuzzing
 
-Lấy source đã biết rồi xóa, lặp, thay token, chèn Unicode hoặc đổi độ dài literal.
+Start from known sources and delete, repeat, swap tokens, insert Unicode, or change literal lengths.
 
 ### Coverage guidance
 
-Coverage-guided fuzzer có thể tìm input đi sâu vào parser branch chưa được khám phá. Cần giới hạn resource và lọc crash/hang.
+Coverage-guided fuzzers discover inputs reaching unexplored parser branches. Enforce resource limits and triage crashes/hangs.
 
-### Property oracle
+### Property oracles
 
-Fuzzing cần oracle để biết output có sai hay không. Property như parser không crash, interpreter/compiler tương đương hoặc round-trip semantics có thể làm oracle.
+Fuzzing needs an oracle to tell whether output is wrong. Properties such as parser crash freedom, interpreter/compiler equivalence, or round-trip semantics serve as oracles.
 
-### Regression corpus
+### Regression corpora
 
-Mọi crash hoặc semantic mismatch được phát hiện nên được lưu lại, giảm thành test case nhỏ và chạy trong regression suite.
+Every discovered crash or semantic mismatch should be saved, minimized into a small test case, and run in the regression suite.
 
-## 26. Kiểm thử parser với source arbitrary
+## 26. Testing the Parser with Arbitrary Source
 
-Không phải mọi source đều hợp lệ. Parser phải xử lý input tùy ý trong giới hạn tài nguyên.
+Not every input is valid. The parser must handle arbitrary inputs within resource bounds.
 
-Các property hữu ích:
-- Parser không crash với bất kỳ byte/text input nào trong giới hạn.
-- Parse luôn kết thúc trong budget xác định.
-- Mọi diagnostic span nằm trong source.
-- Error recovery luôn tiến triển hoặc dừng.
-- Parser không tạo node có child reference null trái contract.
-- Reparse cùng source/version cho kết quả ổn định.
-- Input quá lớn/nesting quá sâu bị từ chối có kiểm soát.
+Useful properties:
+- Parser does not crash on any byte/text input within bounds.
+- Parsing always finishes within a defined budget.
+- Every diagnostic span lies within the source.
+- Error recovery always makes progress or terminates.
+- Parser produces no nodes with null child references violating contract.
+- Reparsing the same source/version yields stable results.
+- Oversized or overly deeply nested inputs are rejected cleanly.
 
 ### Invalid UTF-8
 
-Nếu API nhận bytes, generator có thể tạo byte sequence không hợp lệ. Decoder phải trả lỗi phù hợp, không silently replace nếu contract yêu cầu strict decoding.
+If APIs accept bytes, generators can produce malformed byte sequences. Decoders must report appropriate errors rather than silently replacing bytes if the contract mandates strict decoding.
 
-### Unterminated literal/comment
+### Unterminated literals/comments
 
-Sinh string chưa đóng, block comment chưa đóng và escape dang dở. Kiểm tra diagnostic location và recovery.
+Generate unclosed strings, unclosed block comments, and incomplete escapes. Check diagnostic locations and recovery.
 
-### Token boundary
+### Token boundaries
 
-Sinh operator bị cắt, identifier dài, number exponent không hoàn chỉnh và Unicode surrogate lỗi.
+Generate truncated operators, long identifiers, incomplete number exponents, and malformed Unicode surrogates.
 
 ### Resource exhaustion
 
-Sinh nesting sâu, token cực dài và grammar pattern gây backtracking. Xác nhận parser áp dụng budget.
+Generate deep nesting, giant tokens, and backtracking-heavy grammar patterns. Confirm the parser enforces budgets.
 
-### Crash-only property chưa đủ
+### Crash-only properties are insufficient
 
-Parser không crash nhưng có thể tạo AST sai. Cần kết hợp structural invariant, differential parsing và round-trip property.
+A parser may avoid crashing while building a wrong AST. Combine with structural invariants, differential parsing, and round-trip properties.
 
-## 27. Property cho name resolution và type checking
+## 27. Properties for Name Resolution and Type Checking
 
-Resolver/type checker thường có state scope và dependency.
+Resolvers/type checkers manage scope and dependency state.
 
 ### Scope visibility
 
-Variable khai báo trong inner scope không được truy cập ngoài scope nếu language không hỗ trợ escape.
+Variables declared in an inner scope must not be accessible outside that scope unless the language supports escaping.
 
 ### Shadowing
 
-Khai báo variable cùng tên trong inner scope phải tuân theo shadowing rule. Sau khi rời scope, binding outer phải được khôi phục.
+Declaring a same-named variable in an inner scope must follow shadowing rules. Upon exiting the scope, the outer binding must be restored.
 
 ### Alpha-renaming
 
-Đổi tên một variable và tất cả reference tương ứng sang tên mới không xung đột phải giữ semantics. Đây là metamorphic property hữu ích cho symbol binding.
+Renaming a variable and all its references to a non-conflicting name must preserve semantics. This is a useful metamorphic property for symbol binding.
 
 ### Reference resolution
 
-Mọi resolved reference phải trỏ đến declaration hợp lệ. Missing reference phải tạo diagnostic, không trả symbol null rồi crash ở phase sau.
+Every resolved reference must point to a valid declaration. Missing references must emit diagnostics instead of returning null symbols that crash later passes.
 
 ### Type soundness relation
 
-Nếu type checker chấp nhận expression có type T, evaluator phải trả value thuộc domain T theo semantics. Property có thể sinh well-typed expression rồi evaluate.
+If the type checker accepts an expression of type `T`, the evaluator must return a value in domain `T` per semantics. Properties can generate well-typed expressions and evaluate them.
 
 ### Generic substitution
 
-Sinh generic type và substitution hợp lệ, kiểm tra type inference/substitution không đổi kết quả khi áp dụng tương đương.
+Generate valid generic types and substitutions, verifying type inference/substitution preserves results under equivalent applications.
 
-### Import graph
+### Import graphs
 
-Sinh module dependency graph có version và cycle. Resolver phải resolve đúng dependency và phát hiện cycle theo policy.
+Generate module dependency graphs with versions and cycles. The resolver must resolve dependencies accurately and detect cycles per policy.
 
-## 28. Property cho optimizer và code generator
+## 28. Properties for Optimizers and Code Generators
 
-Code generation là một nơi khác để dùng differential/property testing.
+Code generation is another prime area for differential/property testing.
 
 ### Generated code compiles
 
-Với mọi schema/program thuộc supported subset, generated Java code phải compile thành công.
+For every schema/program in the supported subset, generated Java code must compile cleanly.
 
 ### Generated behavior equivalence
 
-Generated adapter/validator phải có behavior tương đương reference runtime validator.
+Generated adapters/validators must behave equivalently to reference runtime validators.
 
 ### Naming stability
 
-Cùng schema identity/version phải sinh tên type/field ổn định theo naming policy.
+Identical schema identities/versions must generate stable type/field names per naming policy.
 
 ### Round-trip schema generation
 
-Schema DSL → JSON Schema/OpenAPI → import lại DSL có thể giữ semantics của supported subset. Không đòi round-trip tuyệt đối nếu target format không biểu diễn được metadata nguồn; cần định nghĩa loss boundary.
+`Schema DSL -> JSON Schema/OpenAPI -> re-import into DSL` should preserve semantics for the supported subset. Do not demand lossless round-trips when target formats cannot express source metadata; define loss boundaries explicitly.
 
 ### Optimization equivalence
 
-Code generator có thể áp dụng constant folding, dead-code elimination hoặc inline. Property so sánh output với reference interpreter.
+Code generators may perform constant folding, dead-code elimination, or inlining. Properties compare outputs against a reference interpreter.
 
-### Deterministic artifact
+### Deterministic artifacts
 
-Cùng input và tool version phải tạo artifact byte-for-byte ổn định nếu build reproducibility là requirement. Nếu metadata như timestamp được chèn, cần loại bỏ hoặc chuẩn hóa.
+Identical inputs and tool versions must yield byte-for-byte stable artifacts when build reproducibility is required. If metadata like timestamps are injected, strip or normalize them.
 
-## 29. Kiểm soát side effect trong property tests
+## 29. Controlling Side Effects in Property Tests
 
-Một property chạy hàng trăm lần có thể tạo file, gửi message hoặc cập nhật database. Nếu không cô lập, test sẽ chậm và không tái hiện.
+A property running hundreds of times could create files, send messages, or mutate databases. Without isolation, tests become slow and non-reproducible.
 
-### Pure function first
+### Pure functions first
 
-Tách parsing/evaluation thuần khỏi adapter I/O khi có thể. Property trên pure core nhanh và dễ shrink.
+Separate pure parsing/evaluation from I/O adapters whenever possible. Properties over a pure core are fast and shrink cleanly.
 
-### Fake service
+### Fake services
 
-Inject fake clock, repository, message publisher và external client. Ghi trace side effect để so sánh.
+Inject fake clocks, repositories, message publishers, and external clients. Record side-effect traces for comparison.
 
-### Transaction rollback
+### Transaction rollbacks
 
-Nếu dùng database test, mỗi sample có thể chạy trong transaction được rollback, nhưng cần lưu ý asynchronous worker có thể chạy ngoài transaction.
+When using a test database, each trial can run in a rolled-back transaction, bearing in mind asynchronous workers may execute outside the transaction.
 
-### Unique test namespace
+### Unique test namespaces
 
-Mỗi sample cần correlation/idempotency key riêng để tránh trùng dữ liệu.
+Each trial needs distinct correlation/idempotency keys to avoid data collisions.
 
 ### Cleanup
 
-Generator/test harness cần cleanup resource dù property fail hoặc shrink. Không để test case trước ảnh hưởng case sau.
+Generators/test harnesses must clean up resources even when properties fail or shrink. Prevent earlier trials from affecting later ones.
 
 ### Side-effect equivalence
 
-So sánh trace các operation, không chỉ final result. Hai implementation có thể trả cùng output nhưng phát message khác số lần.
+Compare operation traces rather than only final outputs. Two implementations may return the same value while emitting different message counts.
 
-## 30. Tổ chức property suite trong CI
+## 30. Organizing Property Suites in CI
 
-Property test có thể tốn thời gian hơn unit test cố định. Nên chia profile.
+Property tests can take longer than fixed unit tests. Split into profiles.
 
 ### Fast suite
 
-Chạy số tries vừa phải, generator nhỏ, seed ổn định và subset property quan trọng trong mỗi pull request.
+Run moderate trial counts, small generators, stable seeds, and core properties on every pull request.
 
 ### Extended suite
 
-Chạy nhiều tries, large input, deep nesting, fuzz corpus và concurrency trong nightly hoặc scheduled pipeline.
+Run high trial counts, large inputs, deep nesting, fuzz corpora, and concurrency in nightly or scheduled pipelines.
 
 ### Regression suite
 
-Chứa mọi counterexample đã từng tìm được, test cố định và minimized source. Nên chạy thường xuyên vì chi phí thường thấp.
+Retain every discovered counterexample, fixed tests, and minimized sources. Run frequently since cost is usually low.
 
 ### Performance suite
 
-Đo thời gian generator/property riêng với parser runtime. Không dùng benchmark timing như assertion cứng trong unit test vì môi trường CI biến động.
+Measure generator/property timing separately from parser runtime. Avoid rigid timing assertions in unit tests due to noisy CI environments.
 
-### Failure artifact
+### Failure artifacts
 
-CI nên lưu:
+CI should save:
 - Seed.
 - Shrunk counterexample.
-- Source DSL hoặc AST serialization.
+- DSL source or AST serialization.
 - Generator parameters/version.
 - DSL language version.
 - Engine/compiler version.
 - Relevant runtime configuration.
-- Trace/log đã redacted.
+- Redacted traces/logs.
 
 ### Flaky triage
 
-Nếu property chỉ fail khi chạy song song, xem shared state, random seed, static cache, test resource và scheduler. Không giải quyết bằng cách retry test vô hạn vì có thể che race condition.
+If a property fails only under parallel execution, inspect shared state, random seeds, static caches, test resources, and schedulers. Never mask race conditions with infinite test retries.
 
-## 31. Đánh giá chất lượng generator
+## 31. Evaluating Generator Quality
 
-Một generator tốt không chỉ tạo nhiều input; nó phải tạo input có giá trị kiểm thử.
+A good generator does not merely create many inputs; it creates inputs with high testing value.
 
 ### Validity rate
 
-Với generator valid, phần lớn sample phải hợp lệ theo mục tiêu. Nếu 99% sample bị type checker từ chối, generator chưa khám phá semantics.
+For valid-input generators, most samples must be valid for the target stage. If 99% of samples are rejected by the type checker, the generator is not exploring semantics.
 
 ### Structural diversity
 
-Theo dõi depth, node count, production distribution, operator frequency, type combination và scope size.
+Track depth, node counts, production distributions, operator frequencies, type combinations, and scope sizes.
 
 ### Boundary frequency
 
-Đảm bảo min/max, empty, singleton, null, duplicate, deep nesting và long literal xuất hiện đủ thường xuyên.
+Ensure min/max, empty, singleton, null, duplicates, deep nesting, and long literals appear frequently enough.
 
 ### Shrink quality
 
-Counterexample sau shrink có dễ hiểu không? Có giữ nguyên bug không? Có bị shrink quá chậm không?
+Are shrunk counterexamples easy to understand? Do they preserve the bug? Does shrinking finish fast enough?
 
 ### Mutation sensitivity
 
-Một property tốt cần fail khi cố ý chèn một lỗi đại diện vào implementation. Mutation testing có thể đánh giá property có khả năng phát hiện bug hay không.
+A strong property should fail when representative bugs are injected into the implementation. Mutation testing evaluates whether properties actually catch bugs.
 
-### Independent oracle
+### Independent oracles
 
-Đánh giá generator/oracle có phụ thuộc cùng implementation với code đang test hay không.
+Assess whether generators/oracles depend on the same implementation under test.
 
 ### Seed diversity
 
-Chạy nhiều seed nhưng lưu seed fail. Có thể luân phiên seed theo commit/build ID, đồng thời giữ một tập seed cố định cho regression.
+Run varied seeds while saving failing ones. Rotate seeds by commit/build ID while keeping a fixed seed set for regressions.
 
-## 32. Ví dụ tổng hợp: test parser và evaluator của DSL
+## 32. Comprehensive Example: Testing a DSL Parser and Evaluator
 
-Giả sử DSL hỗ trợ integer literal, unary minus, cộng, trừ, nhân và ngoặc. Ta muốn xác nhận parser và evaluator nhất quán.
+Suppose the DSL supports integer literals, unary minus, addition, subtraction, multiplication, and parentheses. We want to confirm parser and evaluator consistency.
 
-Mô hình AST:
+AST model:
 
 ~~~java
 sealed interface Expr permits IntLiteral, UnaryExpr, BinaryExpr {}
@@ -1179,7 +1179,7 @@ record UnaryExpr(char operator, Expr operand) implements Expr {}
 record BinaryExpr(char operator, Expr left, Expr right) implements Expr {}
 ~~~
 
-Generator có thể tạo AST với depth giới hạn, serializer thêm ngoặc theo precedence, rồi parser đọc source.
+Generators construct depth-bounded ASTs, a serializer adds parentheses per precedence, and the parser parses the source.
 
 ~~~java
 @Property(tries = 500)
@@ -1196,7 +1196,7 @@ void parseFormatPreservesExpression(
 }
 ~~~
 
-Một property khác so sánh evaluator với reference evaluator:
+Another property compares the evaluator against a reference evaluator:
 
 ~~~java
 @Property(tries = 500)
@@ -1210,98 +1210,97 @@ void optimizedEvaluatorMatchesReference(
 }
 ~~~
 
-Generator safeExpressions cần tránh phép chia cho zero nếu grammar có division, và xử lý overflow theo semantics đã định nghĩa. Nếu muốn kiểm tra lỗi divide-by-zero, tạo property riêng cho exception/error code.
+The `safeExpressions` generator should avoid division by zero if division exists in the grammar, and handle overflow per defined semantics. To test divide-by-zero errors, write a separate property for exceptions/error codes.
 
-### Vì sao cần hai property?
+### Why two properties?
 
-Property round-trip kiểm tra parser/formatter bảo toàn AST. Property differential evaluator kiểm tra runtime semantics. Một property có thể pass trong khi property kia fail; tách chúng giúp định vị lỗi.
+The round-trip property checks that the parser/formatter preserves the AST. The differential evaluator property checks runtime semantics. One property can pass while the other fails; separating them helps localize bugs.
 
-### Thêm metamorphic relation
+### Adding metamorphic relations
 
-Có thể chèn whitespace/comment hợp lệ vào source rồi parse lại và so canonical AST. Có thể thêm ngoặc quanh expression rồi xác nhận evaluation result không đổi.
+Valid whitespace/comments can be inserted into source, reparsed, and compared against canonical ASTs. Parentheses can be added around expressions to confirm evaluation results remain unchanged.
 
-## 33. Những lỗi thường gặp khi viết property-based test
+## 33. Common Mistakes When Writing Property-Based Tests
 
-**Property quá yếu.** Chỉ kiểm tra parser không crash sẽ bỏ sót AST sai. Bổ sung invariant, differential test hoặc round-trip.
+**Overly weak properties.** Checking only that the parser does not crash misses wrong ASTs. Add invariants, differential tests, or round-trips.
 
-**Generator chỉ sinh input đơn giản.** Test không chạm nested expression, import, enum hoặc boundary. Theo dõi distribution và thêm weighted production.
+**Generators producing only trivial inputs.** Tests never touch nested expressions, imports, enums, or boundaries. Monitor distributions and weight productions.
 
-**Generator tạo quá nhiều input invalid.** Property semantics không chạy được vì sample bị reject sớm. Sinh valid input by construction.
+**Generators creating too many invalid inputs.** Semantic properties never execute because samples are rejected early. Generate valid inputs by construction.
 
-**Không có shrinker phù hợp.** Failure source hàng nghìn dòng khó debug. Shrink AST, graph hoặc command sequence theo cấu trúc.
+**Lack of suitable shrinkers.** Thousand-line failing sources are hard to debug. Shrink ASTs, graphs, or command sequences structurally.
 
-**Assumption lọc quá nhiều sample.** Test báo ít lần thử hữu ích và chạy lâu. Thiết kế generator đúng miền thay vì filter liên tục.
+**Assumptions filtering too many samples.** Tests execute few useful trials and run slowly. Design generators for the right domain instead of heavy filtering.
 
-**Dùng cùng implementation làm oracle.** Hai đường code cùng chia sẻ bug. Xây reference model độc lập hoặc dùng metamorphic law.
+**Using the same implementation as the oracle.** Both paths share the same bugs. Build an independent reference model or use metamorphic laws.
 
-**Bỏ qua overflow và undefined behavior.** Property toán học không khớp semantics của DSL. Xác định miền và arithmetic policy rõ.
+**Ignoring overflow and undefined behavior.** Mathematical properties mismatch DSL semantics. Specify domains and arithmetic policies clearly.
 
-**So sánh kết quả không chuẩn hóa.** Collection order, Decimal scale hoặc diagnostic message khác nhau gây false failure. Chuẩn hóa theo contract, không xóa khác biệt có ý nghĩa.
+**Comparing unnormalized results.** Collection ordering, `Decimal` scale, or diagnostic wording causes false failures. Normalize per contract without erasing meaningful differences.
 
-**Random test không replay được.** Thiếu seed hoặc counterexample. Lưu đầy đủ reproduction metadata.
+**Non-replayable random tests.** Missing seeds or counterexamples. Save complete reproduction metadata.
 
-**Chạy quá nhiều tries mà không có coverage.** Số lượng sample lớn không bảo đảm khám phá production hiếm. Classify và đo distribution.
+**Running high trial counts without coverage checks.** Large sample counts do not guarantee rare productions are reached. Classify and measure distributions.
 
-**Property có side effect không cô lập.** Sample này ảnh hưởng sample khác. Dùng fake service, isolated namespace và cleanup.
+**Properties with unisolated side effects.** One trial pollutes another. Use fake services, isolated namespaces, and cleanup.
 
-**Không giữ regression counterexample.** Bug cũ có thể tái xuất hiện sau khi generator đổi. Lưu minimized input thành regression fixture.
+**Not keeping regression counterexamples.** Old bugs reappear after generator updates. Save minimized inputs as regression fixtures.
 
-**Chỉ chạy property test nightly.** Bug quan trọng có thể lọt qua PR. Giữ fast property suite trong CI thường xuyên.
+**Running property tests only nightly.** Serious bugs slip past PRs. Keep a fast property suite in regular CI.
 
-## 34. Quy trình áp dụng property-based testing cho DSL
+## 34. Workflow for Applying Property-Based Testing to DSLs
 
-Một quy trình triển khai có thể gồm:
+An adoption workflow can include:
 
-1. **Chọn contract:** xác định parser, formatter, evaluator, schema validator, rule engine hay workflow runtime cần kiểm tra.
-2. **Viết property:** mô tả invariant, algebraic law, metamorphic relation hoặc equivalence.
-3. **Xác định miền:** phân biệt valid, invalid, undefined và unsupported input.
-4. **Thiết kế model:** AST, schema, workflow graph, runtime state hoặc command model.
-5. **Xây generator:** grammar-aware, type-aware, scope-aware và boundary-biased.
-6. **Xây shrinker:** thu nhỏ tree, source, graph và command sequence mà vẫn giữ điều kiện test.
-7. **Chọn oracle:** expected model, reference interpreter, canonical form hoặc differential implementation.
-8. **Đặt distribution:** production coverage, depth, size, edge values và rare branch.
-9. **Thiết lập reproducibility:** seed, generator version, DSL version và counterexample artifact.
-10. **Tích hợp CI:** fast suite, regression suite và extended suite.
-11. **Phân tích failure:** replay, shrink, xác định root cause và thêm regression test.
-12. **Theo dõi quality:** mutation sensitivity, coverage distribution, shrink time và flaky rate.
+1. **Select contracts:** identify whether the parser, formatter, evaluator, schema validator, rule engine, or workflow runtime is under test.
+2. **Write properties:** state invariants, algebraic laws, metamorphic relations, or equivalences.
+3. **Define domains:** distinguish valid, invalid, undefined, and unsupported inputs.
+4. **Design models:** ASTs, schemas, workflow graphs, runtime state, or command models.
+5. **Build generators:** grammar-aware, type-aware, scope-aware, and boundary-biased.
+6. **Build shrinkers:** reduce trees, sources, graphs, and command sequences while preserving test conditions.
+7. **Choose oracles:** expected models, reference interpreters, canonical forms, or differential implementations.
+8. **Tune distributions:** production coverage, depth, size, edge values, and rare branches.
+9. **Establish reproducibility:** seeds, generator versions, DSL versions, and counterexample artifacts.
+10. **Integrate with CI:** fast suite, regression suite, and extended suite.
+11. **Analyze failures:** replay, shrink, identify root cause, and add regression tests.
+12. **Track quality:** mutation sensitivity, coverage distributions, shrink times, and flaky rates.
 
-## 35. Checklist cho một property test đáng tin cậy
+## 35. Checklist for Reliable Property Tests
 
-Trước khi đưa property vào CI, cần xác nhận:
+Before promoting a property to CI, confirm:
 
-- Property phát biểu một invariant có ý nghĩa theo language specification không?
-- Precondition và miền input có được xác định không?
-- Generator tạo đúng loại input mà test cần không?
-- Generator có kiểm soát depth, size và resource không?
-- Có boundary values và rare grammar production không?
-- Sample có được phân loại để biết distribution không?
-- Shrinker có giữ nguyên điều kiện cần thiết để tái hiện lỗi không?
-- Oracle có độc lập với implementation đang kiểm thử không?
-- Kết quả được chuẩn hóa đúng semantics không?
-- Random seed và counterexample có thể replay không?
-- Test có cô lập side effect và shared state không?
-- Có test invalid input và error recovery khi phù hợp không?
-- Có regression corpus cho lỗi đã phát hiện không?
-- CI có fast suite và extended suite phù hợp không?
-- Có lưu generator version, DSL version và engine version khi fail không?
-- Có theo dõi flaky rate và mutation sensitivity không?
+- Does the property state a meaningful invariant per the language specification?
+- Are preconditions and input domains defined?
+- Does the generator produce the right kind of inputs needed by the test?
+- Does the generator bound depth, size, and resources?
+- Are boundary values and rare grammar productions included?
+- Are samples classified to track distribution?
+- Does the shrinker preserve conditions needed to reproduce the bug?
+- Is the oracle independent of the implementation under test?
+- Are results normalized per semantics?
+- Can random seeds and counterexamples be replayed?
+- Do tests isolate side effects and shared state?
+- Are invalid inputs and error recovery tested where appropriate?
+- Is there a regression corpus for discovered bugs?
+- Does CI balance fast and extended suites appropriately?
+- Are generator versions, DSL versions, and engine versions saved on failure?
+- Are flaky rates and mutation sensitivity monitored?
 
-## 36. Kết quả cần có sau khi thiết kế property-based testing
+## 36. Deliverables After Designing Property-Based Testing
 
-Một chiến lược property-based testing hoàn chỉnh cho DSL thường cung cấp:
+A complete DSL property-based testing strategy typically provides:
 
-- **Property catalog:** invariant, algebraic law, metamorphic relation và differential equivalence.
-- **Input model:** character, token, AST, source, schema, workflow graph, runtime data và command sequence.
-- **Generator library:** grammar-aware, type-aware, scope-aware, boundary-biased và invalid-input generator.
-- **Shrinker library:** AST, source, schema, graph và stateful sequence shrinker.
-- **Oracle strategy:** reference implementation, canonical form, model state và semantic comparison.
-- **Parser properties:** token span, deterministic parse, round-trip, whitespace invariance và error recovery.
-- **Runtime properties:** interpreter/compiler equivalence, optimizer preservation, evaluation order và state invariants.
-- **Schema properties:** generated payload validation, serialization round-trip, default/null behavior và compatibility.
-- **Rule/workflow properties:** conflict resolution, branch/join, retry, cancellation, timeout và compensation.
-- **Reproducibility:** seed, counterexample, source version, generator version và runtime configuration.
-- **CI profiles:** fast, regression, extended, fuzzing và performance runs.
-- **Quality metrics:** production coverage, distribution, shrink quality, mutation sensitivity và flaky rate.
+- **Property catalog:** invariants, algebraic laws, metamorphic relations, and differential equivalences.
+- **Input models:** characters, tokens, ASTs, sources, schemas, workflow graphs, runtime data, and command sequences.
+- **Generator library:** grammar-aware, type-aware, scope-aware, boundary-biased, and invalid-input generators.
+- **Shrinker library:** AST, source, schema, graph, and stateful sequence shrinkers.
+- **Oracle strategy:** reference implementations, canonical forms, model states, and semantic comparisons.
+- **Parser properties:** token spans, deterministic parsing, round-trips, whitespace invariance, and error recovery.
+- **Runtime properties:** interpreter/compiler equivalence, optimizer preservation, evaluation order, and state invariants.
+- **Schema properties:** generated payload validation, serialization round-trips, default/null behavior, and compatibility.
+- **Rule/workflow properties:** conflict resolution, branch/join, retries, cancellations, timeouts, and compensation.
+- **Reproducibility:** seeds, counterexamples, source versions, generator versions, and runtime configurations.
+- **CI profiles:** fast, regression, extended, fuzzing, and performance runs.
+- **Quality metrics:** production coverage, distribution, shrink quality, mutation sensitivity, and flaky rates.
 
-Property-based testing giúp mở rộng phạm vi kiểm thử DSL bằng cách kiểm tra các quy luật trên nhiều input được sinh có chủ đích. Giá trị của phương pháp không nằm ở số lần chạy ngẫu nhiên đơn thuần, mà ở sự kết hợp giữa property chính xác, generator hiểu grammar và semantics, shrinker tạo phản ví dụ nhỏ, cùng oracle độc lập và khả năng replay. Với DSL, có thể áp dụng nó cho lexer/parser, formatter, type checker, interpreter/compiler, optimizer, schema serializer, rule engine và workflow state machine. Khi counterexample được lưu thành regression test và generator được theo dõi distribution, property-based testing trở thành một nguồn phát hiện lỗi liên tục, bổ sung cho các ví dụ nghiệp vụ và kiểm thử tích hợp.
-
+Property-based testing expands DSL test coverage by verifying laws across purposefully generated inputs. Its value lies not in sheer random trial counts, but in combining precise properties, grammar- and semantics-aware generators, shrinkers yielding minimal counterexamples, independent oracles, and full replayability. For DSLs, it applies across lexers/parsers, formatters, type checkers, interpreters/compilers, optimizers, schema serializers, rule engines, and workflow state machines. When counterexamples become regression tests and generator distributions are monitored, property-based testing becomes a continuous bug-finding engine complementing business examples and integration tests.

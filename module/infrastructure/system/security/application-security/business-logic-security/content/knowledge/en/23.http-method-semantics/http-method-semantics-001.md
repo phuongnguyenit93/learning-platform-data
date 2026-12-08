@@ -1,105 +1,105 @@
-# Safe method assumptions: hiểu đúng giả định an toàn của HTTP method
+# Safe method assumptions: understanding HTTP method safety assumptions correctly
 
-## 1. Một đường dẫn đọc dữ liệu có thể vô tình thực hiện nghiệp vụ
+## 1. A data-reading path can inadvertently execute business logic
 
-Một ứng dụng dùng liên kết sau để phê duyệt đề nghị chi trả:
+An application uses the following link to approve a payment request:
 
 ```http
 GET /expense-requests/expense-17/approve
 ```
 
-Người phát triển nghĩ rằng chỉ người có quyền mới nhìn thấy nút nên liên kết sẽ chỉ được gọi khi người đó muốn duyệt. Nhưng trình duyệt, công cụ xem trước, bộ quét liên kết hoặc một trang khác có thể làm request được gửi trong những điều kiện mà người dùng chưa chủ động xác nhận hành động.
+The developer assumes that only authorized users can see the button, so the link will only be called when that user intends to approve. However, browsers, preview tools, link scanners, or another page can cause the request to be sent under conditions where the user has not actively confirmed the action.
 
-Nếu server thực hiện phê duyệt bằng GET, nó đã đặt một hành động thay đổi nghiệp vụ vào method mà các thành phần HTTP có lý do để xử lý như một thao tác an toàn.
+If the server performs the approval via GET, it has placed a business-mutating action on a method that HTTP components have reason to treat as a safe operation.
 
-Trong HTTP, **safe method** mô tả ngữ nghĩa của yêu cầu: client không yêu cầu một thay đổi trạng thái có tác dụng gây biến đổi như hành động nghiệp vụ đó. Khái niệm này không có nghĩa response công khai, request không tốn tài nguyên hoặc server tuyệt đối không ghi dữ liệu nào.
+In HTTP, a **safe method** describes the semantics of the request: the client is not requesting a state change with mutating effects like that business action. This concept does not mean the response is public, the request consumes no resources, or the server absolutely writes no data at all.
 
-Trong bảo vệ logic nghiệp vụ, điều quan trọng là không để các giả định quanh method làm mất các bất biến như không tự duyệt, không thu tiền ngoài ý định, không tiêu thụ quyền một lần khi chỉ mở liên kết và không bỏ qua authorization.
+In business logic security, what matters is not letting assumptions around methods break invariants such as no self-approval, no unintended charges, no consuming a one-time entitlement merely by opening a link, and no bypassing authorization.
 
-## 2. Phân biệt safe, idempotent và authorized
+## 2. Distinguishing safe, idempotent, and authorized
 
-Ba thuộc tính trả lời ba câu hỏi khác nhau:
+Three properties answer three different questions:
 
-| Thuộc tính | Câu hỏi | Ví dụ |
+| Property | Question | Example |
 |---|---|---|
-| Safe | Request có yêu cầu một hành động làm thay đổi trạng thái theo nghĩa đó không? | Đọc chi tiết hồ sơ khác với phê duyệt hồ sơ |
-| Idempotent | Lặp cùng request có cùng tác động được chủ ý lên trạng thái như một lần không? | Xóa cùng một tài nguyên không có nghĩa tạo thêm một lần xóa nghiệp vụ |
-| Authorized | Chủ thể có được thực hiện thao tác trên đối tượng này không? | Được xem hồ sơ của phòng mình nhưng không được xem tenant khác |
+| Safe | Does the request ask for an action that changes state in that sense? | Reading record details differs from approving a record |
+| Idempotent | Does repeating the same request have the same intended effect on state as doing it once? | Deleting the same resource does not mean creating another business deletion |
+| Authorized | Is the subject permitted to perform the operation on this object? | Allowed to view records of one's own department, not another tenant |
 
-### 2.1. Safe không có nghĩa không tồn tại mọi tác dụng phụ
+### 2.1. Safe does not mean no side effects exist at all
 
-Server có thể ghi access log, cập nhật metrics hoặc tạo cache phục vụ biểu diễn được yêu cầu. Những tác dụng phụ phụ trợ đó không tự biến một truy vấn đọc thành một lệnh nghiệp vụ không an toàn.
+The server may write access logs, update metrics, or populate a cache serving the requested representation. Those auxiliary side effects do not by themselves turn a read query into an unsafe business command.
 
-Điều cần phân biệt là tác dụng được client yêu cầu theo hợp đồng. Phê duyệt, chuyển tiền, hủy đơn, đổi owner hoặc tiêu thụ một quyền lợi không thể được ngụy trang thành “chỉ ghi log khi mở trang”.
+What must be distinguished is the effect requested by the client under the contract. Approving, transferring money, canceling an order, changing an owner, or consuming an entitlement cannot be disguised as "just logging when opening a page".
 
-Nếu “đã xem” là một xác nhận nghiệp vụ có hệ quả, như xác nhận đã kiểm tra chứng từ, cần lệnh rõ ràng cho ý định đó. Không dùng access log của một GET để thay chữ chấp nhận của người có trách nhiệm.
+If "viewed" is a consequential business confirmation, such as confirming that vouchers were inspected, an explicit command is needed for that intent. Do not use the access log of a GET as a substitute for the responsible person's sign-off.
 
-### 2.2. Idempotent không có nghĩa safe
+### 2.2. Idempotent does not mean safe
 
-Một lệnh hủy có thể được thiết kế sao cho gọi lại không tạo thêm tác động. Nó vẫn là yêu cầu thay đổi trạng thái và không trở thành thao tác đọc.
+A cancel command can be designed so that calling it again produces no additional effect. It is still a request to change state and does not become a read operation.
 
-Tương tự, thêm idempotency key cho một lệnh thanh toán giúp kiểm soát gửi lại, không biến lệnh thanh toán thành safe.
+Similarly, adding an idempotency key to a payment command helps control retries; it does not turn the payment command into a safe method.
 
-### 2.3. Safe không có nghĩa không cần phân quyền
+### 2.3. Safe does not mean authorization is unnecessary
 
-Đọc số dư, hồ sơ nhân sự hoặc tài liệu phê duyệt có thể không đổi trạng thái nghiệp vụ nhưng vẫn làm lộ dữ liệu nhạy cảm. GET cần authentication/authorization phù hợp như mọi đường đọc khác.
+Reading a balance, personnel record, or approval document may not change business state, yet still exposes sensitive data. GET requires appropriate authentication/authorization like any other read path.
 
-Không được đặt quy tắc “method là GET thì bỏ kiểm tra tenant/owner”. Tính an toàn về tác động và quyền được biết thông tin là hai ranh giới độc lập.
+Never set a rule such as "if the method is GET, skip tenant/owner checks." Safety with respect to effects and permission to know information are two independent boundaries.
 
-## 3. Ngữ nghĩa của các method thường gặp
+## 3. Semantics of common methods
 
-| Method | Safe theo ngữ nghĩa HTTP | Idempotent theo ngữ nghĩa method | Lưu ý khi bảo vệ nghiệp vụ |
+| Method | Safe under HTTP semantics | Idempotent under method semantics | Notes for protecting business logic |
 |---|---|---|---|
-| `GET` | Có | Có | Không gắn lệnh duyệt, mua, hủy hoặc thay quyền vào đường đọc |
-| `HEAD` | Có | Có | Không có response body không chứng minh không có mutation |
-| `OPTIONS` | Có | Có | Khám phá khả năng/giao thức không được thực thi lệnh nghiệp vụ |
-| `TRACE` | Có | Có | Chức năng chẩn đoán không đồng nghĩa phải được bật trong mọi hệ thống |
-| `PUT` | Không | Có | Vẫn là thay đổi tài nguyên, cần quyền và guards |
-| `DELETE` | Không | Có | Tác động chủ ý có thể idempotent dù response lần sau khác |
-| `POST` | Không | Không được mặc định | Có thể xây idempotency ở ứng dụng nhưng vẫn là lệnh có khả năng thay đổi |
-| `PATCH` | Không | Không được mặc định | Tính idempotent phụ thuộc nội dung patch và hợp đồng |
+| `GET` | Yes | Yes | Do not attach approve, purchase, cancel, or permission-change commands to a read path |
+| `HEAD` | Yes | Yes | Having no response body does not prove there is no mutation |
+| `OPTIONS` | Yes | Yes | Capability/protocol discovery must not execute business commands |
+| `TRACE` | Yes | Yes | Being diagnostic does not mean it must be enabled in every system |
+| `PUT` | No | Yes | Still mutates a resource; requires permissions and guards |
+| `DELETE` | No | Yes | Intended effect can be idempotent even if subsequent responses differ |
+| `POST` | No | Not by default | Idempotency can be built at the application level, but it remains a potentially mutating command |
+| `PATCH` | No | Not by default | Idempotency depends on the patch content and contract |
 
-Bảng mô tả ngữ nghĩa, không khẳng định mọi triển khai đã tuân thủ. Một handler GET sửa trạng thái không làm GET đổi định nghĩa; nó tạo ra một ứng dụng mà các thành phần khác không thể dùng đúng giả định về method.
+The table describes semantics; it does not assert that every implementation complies. A GET handler that modifies state does not change the definition of GET; it creates an application in which other components cannot rely on method assumptions.
 
-### 3.1. Response không cần giống nhau qua các lần gọi
+### 3.1. Responses do not need to be identical across calls
 
-GET có thể trả dữ liệu mới khi tài nguyên đã được thay đổi bởi hoạt động khác. DELETE lần đầu có thể thành công, lần sau báo không còn tài nguyên. Idempotency nói về tác động chủ ý của việc lặp request, không yêu cầu response luôn giống từng byte.
+GET can return new data when the resource has been modified by another activity. The first DELETE may succeed while the next reports that the resource no longer exists. Idempotency refers to the intended effect of repeating a request, not requiring byte-for-byte identical responses.
 
-Ghi một access log cho mỗi lần gọi cũng không có nghĩa mọi method lập tức mất tính idempotent theo ngữ nghĩa HTTP.
+Writing an access log on each call also does not mean every method immediately loses idempotency under HTTP semantics.
 
-### 3.2. Một POST chỉ đọc không đổi phân loại mặc định của method
+### 3.2. A read-only POST does not change the method's default classification
 
-Ứng dụng có thể chọn POST cho một truy vấn phức tạp. Handler đó có thể chỉ đọc dữ liệu, nhưng không vì vậy mà các thành phần HTTP được mặc định đối xử mọi POST như safe.
+An application may choose POST for a complex query. That handler may only read data, but HTTP components cannot therefore treat every POST as safe by default.
 
-Ngược lại, tên đường dẫn `/view`, `/preview` hoặc `/status` không chứng minh handler là safe nếu bên trong nó phát lệnh nghiệp vụ.
+Conversely, path names like `/view`, `/preview`, or `/status` do not prove a handler is safe if it issues a business command inside.
 
-## 4. Vì sao hệ thống khác có thể gọi safe method ngoài dự kiến?
+## 4. Why can other systems call safe methods unexpectedly?
 
-### 4.1. Điều hướng, xem trước và tự động hóa
+### 4.1. Navigation, previews, and automation
 
-Client có thể theo liên kết, tải trước nội dung, xem trước tài liệu hoặc kiểm tra khả dụng. Công cụ quét liên kết email cũng có thể mở URL trước người nhận.
+Clients may follow links, prefetch content, preview documents, or check availability. Email link scanners may also open URLs before the recipient does.
 
-Nếu URL chứa capability đủ để thực hiện một hành động, việc không có cookie người dùng chưa chắc ngăn được tác động. Không thiết kế liên kết phê duyệt theo cách chỉ cần một lần tải GET là quyết định được ghi.
+If a URL contains enough capability to perform an action, the absence of user cookies may not prevent the effect. Do not design approval links such that a single GET load records the decision.
 
-Không phải mọi công cụ tự động đều có credential hoặc chạy giống trình duyệt. Điều cần bảo vệ là request safe không được thực hiện hành động nguy hiểm ngay cả khi nó đến trong một ngữ cảnh đã được phép đọc.
+Not every automated tool carries credentials or runs like a browser. What must be protected is that a safe request must not perform a dangerous action even when it arrives in a context already authorized to read.
 
-### 4.2. Retry, cache và các lớp trung gian
+### 4.2. Retries, caches, and intermediary layers
 
-Các thành phần có thể dựa trên tính safe/idempotent để xử lý việc lặp, lưu hoặc lấy biểu diễn mà không hỏi lại người dùng theo cách một giao diện thanh toán cần hỏi.
+Components may rely on safe/idempotent semantics to handle repetition, caching, or fetching representations without prompting the user the way a payment interface must.
 
-Nếu GET tạo payment operation, lặp request hoặc một cache miss có thể làm lệnh phát sinh thêm. Cache hit lại có thể khiến handler không chạy, làm client tưởng hành động đã được thực hiện trong khi thực tế chỉ nhận một response cũ.
+If a GET creates a payment operation, repeating the request or a cache miss can cause additional commands to be issued. Conversely, a cache hit can prevent the handler from running, making the client believe the action was performed when it actually received a stale response.
 
-Không dùng cơ chế cache để quyết định một lệnh phải chạy hay không. Idempotency và trạng thái nghiệp vụ phải nằm ở đường command thích hợp.
+Do not use caching mechanisms to decide whether a command must run. Idempotency and business state must reside on the appropriate command path.
 
-### 4.3. Kiểm tra sức khỏe và công cụ quan sát
+### 4.3. Health checks and observability tools
 
-Một script vận hành có thể gọi URL để kiểm tra trạng thái. Nếu endpoint mang tên đọc nhưng có nhánh `autoApprove`, `getOrCreatePayment` hoặc hủy công việc quá hạn, script có thể gây tác động không chủ ý.
+An operational script may call a URL to check status. If an endpoint has a read-like name but contains branches like `autoApprove`, `getOrCreatePayment`, or canceling overdue jobs, the script can trigger unintended effects.
 
-Rà soát hành vi thực tế của handler và dependency, không chỉ tên endpoint hoặc mô tả trên UI.
+Review the actual behavior of handlers and dependencies, not just the endpoint name or UI description.
 
-## 5. Những mẫu thiết kế vi phạm giả định safe
+## 5. Design patterns that violate the safe assumption
 
-### 5.1. Tham số query biến GET thành command
+### 5.1. Query parameters turning GET into a command
 
 ```http
 GET /orders/order-17?action=cancel
@@ -107,98 +107,98 @@ GET /expense-requests/expense-81?approve=true
 GET /users/user-9?role=ADMIN&save=true
 ```
 
-Thêm cờ vào query không làm mutation phù hợp với safe method. Handler cần từ chối hoặc không hỗ trợ các hành động đó trên GET theo hợp đồng; không dispatch chúng như lệnh đặc quyền.
+Adding flags to the query does not make a mutation appropriate for a safe method. The handler must reject or not support those actions on GET per the contract; do not dispatch them as privileged commands.
 
-Một bộ lọc tìm kiếm trong query có thể hoàn toàn hợp lệ. Khác biệt nằm ở ý nghĩa được thực hiện, không phải việc URL có dấu hỏi hay không.
+A search filter in the query can be completely valid. The difference lies in the semantics being executed, not whether the URL contains a question mark.
 
-### 5.2. Body của GET chứa lệnh
+### 5.2. GET body containing a command
 
-Không dùng body của GET làm nơi giấu state, giá hoặc command. Nội dung GET không có ngữ nghĩa ứng dụng chung để mọi thành phần HTTP có thể suy ra lệnh đó, và các lớp có thể xử lý khác nhau.
+Do not use a GET body to hide state, price, or commands. A GET payload has no universal application semantics for all HTTP components to infer that command, and different layers may handle it differently.
 
-Quan trọng hơn, đặt payload trong body không biến yêu cầu thay đổi nghiệp vụ thành thao tác safe. Dùng hợp đồng method và command rõ ràng.
+More importantly, putting the payload in the body does not turn a business-mutating request into a safe operation. Use an explicit method and command contract.
 
-### 5.3. Read handler tự sửa trạng thái có ý nghĩa
+### 5.3. Read handlers modifying meaningful state on their own
 
-Các ví dụ cần xem xét:
+Examples to examine:
 
-- Đọc hồ sơ thì đánh dấu đã phê duyệt hoặc đã kiểm tra đầy đủ.
-- Đọc checkout thì tự giữ tiền, tiêu thụ coupon hoặc tạo lệnh thanh toán.
-- Đọc lời mời thì dùng hết token và cấp quyền.
-- Xem trạng thái job thì tự khởi động một operation mới.
+- Reading a record marks it as approved or fully inspected.
+- Reading checkout reserves funds, consumes a coupon, or creates a payment command.
+- Reading an invitation consumes the token and grants permissions.
+- Viewing job status automatically starts a new operation.
 
-Việc tạo cache biểu diễn hoặc tính toán một báo cáo đọc không tự là sai. Nếu có hành động tạo job/operation nghiệp vụ hoặc tiêu thụ một quyền có ý nghĩa, cần tách đúng ý định và hợp đồng.
+Generating a presentation cache or computing a read report is not inherently wrong. If there is an action that creates a business job/operation or consumes a meaningful entitlement, intent and contract must be properly separated.
 
-### 5.4. Tiến trình thời gian không nên phụ thuộc vào việc ai mở trang
+### 5.4. Time-based progression should not depend on who opens the page
 
-Nếu quote hoặc reservation hết hạn, đường sử dụng phải kiểm tra deadline theo nguồn thời gian phù hợp. Không chờ một GET ngẫu nhiên mới quyết định quyền còn hiệu lực hay không.
+If a quote or reservation expires, the consumption path must check the deadline against an appropriate time source. Do not wait for a random GET to decide whether the entitlement is still valid.
 
-Một view có thể biểu diễn trạng thái hết hạn dựa trên deadline mà không tự phát tác động bên ngoài. Các cập nhật vòng đời hoặc giải phóng tài nguyên cần workflow/job được kiểm soát, không là nhánh mutation bất ngờ của đường xem.
+A view can render an expired status based on the deadline without triggering external effects. Lifecycle updates or resource releases require controlled workflows/jobs, not unexpected mutation branches on a view path.
 
-## 6. HEAD, OPTIONS và method override
+## 6. HEAD, OPTIONS, and method override
 
-### 6.1. HEAD có thể đi qua logic gần GET
+### 6.1. HEAD may traverse logic close to GET
 
-Một số stack triển khai HEAD bằng cách dùng đường xử lý tương ứng GET rồi không gửi body. Nếu GET có mutation, HEAD có thể kích hoạt cùng tác động dù response không chứa nội dung.
+Some stacks implement HEAD by running the corresponding GET handling path and omitting the body. If GET performs a mutation, HEAD can trigger the same effect even though the response contains no content.
 
-Không kiểm thử HEAD chỉ bằng assertion body rỗng. Kiểm tra state, operation và event liên quan cũng không bị thay đổi trái ngữ nghĩa.
+Do not test HEAD merely by asserting an empty body. Verify that related state, operations, and events are also not altered contrary to semantics.
 
-### 6.2. OPTIONS không phải bước xác nhận nghiệp vụ
+### 6.2. OPTIONS is not a business confirmation step
 
-OPTIONS có thể phục vụ khám phá khả năng hoặc cơ chế giao thức như preflight. Không được dựa vào việc nó chạy để tạo order, tiêu thụ nonce phê duyệt hoặc xác nhận người dùng đã đồng ý.
+OPTIONS may serve capability discovery or protocol mechanisms such as preflight. Relying on it running must not create an order, consume an approval nonce, or confirm that the user agreed.
 
-Cấu hình route chung không nên đưa mọi method vào cùng một handler mutation. Danh sách method hỗ trợ cần đúng với hành vi thực tế của tài nguyên.
+Generic route configurations should not funnel all methods into the same mutation handler. The list of supported methods must match the actual behavior of the resource.
 
-### 6.3. Override phải được xử lý nhất quán và có giới hạn
+### 6.3. Overrides must be handled consistently and with limits
 
-Nếu hệ thống hỗ trợ `_method` hoặc header override, cần biết method nào được phép override và các lớp router, authorization, CSRF, audit hiểu request ra sao.
+If the system supports `_method` or an override header, it must be clear which methods are allowed to be overridden and how the router, authorization, CSRF, and audit layers interpret the request.
 
-Không cho một request dùng safe method biến thành mutation qua override. Nếu có luồng POST biểu đạt một method khác theo hợp đồng, các lớp kiểm soát phải cùng dùng cách diễn giải đã được xác minh đó.
+Do not allow a request using a safe method to turn into a mutation via an override. If there is a POST flow expressing another method per the contract, control layers must all use that same verified interpretation.
 
-Một lỗi điển hình là security middleware coi request là GET nên bỏ qua kiểm soát, trong khi controller đọc override và thực hiện DELETE. Sửa riêng policy ở controller chưa đủ nếu ngữ nghĩa method vẫn mâu thuẫn giữa các lớp.
+A typical bug is security middleware treating the request as GET and skipping controls, while the controller reads the override and executes DELETE. Fixing the policy in the controller alone is insufficient if method semantics still conflict across layers.
 
-### 6.4. Từ chối method không hỗ trợ
+### 6.4. Rejecting unsupported methods
 
-Một route command chỉ hỗ trợ POST không nên rơi về một GET handler có cùng khả năng mutation. Với method được hiểu nhưng không hỗ trợ tại tài nguyên, API thường dùng `405 Method Not Allowed` và thông tin `Allow` phù hợp.
+A command route that only supports POST must not fall back to a GET handler with the same mutation capability. For a method that is understood but unsupported on the resource, APIs typically use `405 Method Not Allowed` and appropriate `Allow` metadata.
 
-Chỉ liệt kê các method thực sự hỗ trợ theo hợp đồng. Không trả thành công giả hoặc chuyển sang một đường ít kiểm soát hơn để “giúp client chạy tiếp”.
+Only list methods actually supported under the contract. Do not return fake success or fall back to a less-controlled path to "help the client keep running."
 
-## 7. Authentication, CSRF và quyền theo đối tượng vẫn cần riêng
+## 7. Authentication, CSRF, and object-level authorization are still needed separately
 
-### 7.1. Cookie có thể đi cùng request không xuất phát từ nút của ứng dụng
+### 7.1. Cookies can accompany requests not originating from application buttons
 
-Trong những ngữ cảnh mà trình duyệt tự gửi credential, một request không cần do mã frontend hợp lệ tạo ra mới có danh tính phiên. Nếu GET làm mutation, việc chỉ kiểm tra đã đăng nhập không chứng minh ý định của người dùng.
+In contexts where the browser automatically sends credentials, a request does not need to be crafted by legitimate frontend code to carry a session identity. If GET mutates state, merely checking that the user is logged in does not prove user intent.
 
-Các chính sách cookie có thể hạn chế một số ngữ cảnh, nhưng không thay authorization, ngữ nghĩa method và cơ chế chống yêu cầu giả mạo phù hợp mô hình xác thực.
+Cookie policies can restrict certain contexts, but they do not replace authorization, method semantics, and anti-forgery protections appropriate to the authentication model.
 
-### 7.2. CORS không phải bằng chứng không có request
+### 7.2. CORS is not proof that no request occurs
 
-Hạn chế đọc response xuyên origin không đồng nghĩa mọi request có tác động đều bị ngăn trước khi gửi. Nếu mutation đã xảy ra, người tạo request không cần đọc response mới gây được hậu quả.
+Restricting cross-origin response reading does not mean all requests with side effects are blocked before being sent. If the mutation has already occurred, the requester does not need to read the response to cause consequences.
 
-Không dùng CORS làm hàng rào duy nhất cho một command xác thực bằng credential mà browser có thể tự gửi.
+Do not rely on CORS as the sole barrier for a command authenticated by credentials that the browser can send automatically.
 
-### 7.3. Đổi GET sang POST là cần thiết cho ngữ nghĩa nhưng chưa đủ
+### 7.3. Changing GET to POST is necessary for semantics but insufficient
 
-POST vẫn cần kiểm tra:
+POST still needs to verify:
 
-- Danh tính, tenant và quyền trên đối tượng cụ thể.
-- Những bảo vệ chống request giả mạo phù hợp cơ chế credential.
-- DTO/allowlist, nguồn giá và dữ liệu có thẩm quyền.
-- Trạng thái nguồn, approval, ownership và các bất biến.
-- Version, transaction và idempotency khi cần.
+- Identity, tenant, and permissions on the specific object.
+- Anti-forgery protections appropriate to the credential mechanism.
+- DTO/allowlist, authoritative pricing sources, and authoritative data.
+- Source state, approval, ownership, and invariants.
+- Version, transaction, and idempotency when required.
 
-Một POST có `isApproved = true` do client khai vẫn có thể bỏ qua workflow. Method đúng chỉ làm rõ hợp đồng, không tự thực thi toàn bộ nghiệp vụ.
+A POST with client-declared `isApproved = true` can still bypass the workflow. The right method only clarifies the contract; it does not enforce the entire business logic by itself.
 
-### 7.4. Safe read vẫn cần bảo vệ dữ liệu riêng tư
+### 7.4. Safe reads still need to protect private data
 
-Trước khi trả dữ liệu, HEAD, response có điều kiện như `304`, hoặc redirect tải tài liệu, kiểm tra quyền tương ứng. ETag hay URL khó đoán không thay quyền owner/tenant.
+Before returning data, HEAD, conditional responses such as `304`, or document download redirects, check the corresponding permissions. An ETag or hard-to-guess URL does not replace owner/tenant permissions.
 
-Cache response phải đúng phạm vi người gọi. Không trả biểu diễn riêng tư của A cho B chỉ vì cùng đường dẫn hoặc cùng ETag.
+Cached responses must be scoped to the caller. Do not return A's private representation to B simply because of the same path or same ETag.
 
-## 8. Tách query và command: ví dụ Java
+## 8. Separating queries and commands: Java example
 
-Ví dụ sau dùng đơn nháp chưa phát sinh tác động tài chính. Hủy đơn đã thanh toán cần workflow điều kiện và bù trừ riêng. Các dependency là hợp đồng minh họa của ứng dụng.
+The following example uses a draft order with no financial impact yet. Canceling a paid order requires a separate conditional and compensating workflow. Dependencies are illustrative application contracts.
 
-### 8.1. Đọc đơn không quyết định hủy hoặc duyệt
+### 8.1. Reading an order does not decide cancellation or approval
 
 ```java
 OrderView getOrder(UUID tenantId, UUID orderId) {
@@ -213,11 +213,11 @@ OrderView getOrder(UUID tenantId, UUID orderId) {
 }
 ```
 
-Presenter có thể tính dữ liệu hiển thị được phép từ snapshot/deadline. Nó không gọi payment, tạo approval, thay owner hoặc chuyển trạng thái nghiệp vụ như tác dụng phụ của việc dựng view.
+The presenter can compute permitted display data from the snapshot/deadline. It does not call payment, create approvals, change the owner, or transition business state as a side effect of building the view.
 
-Ghi access log hoặc metrics phù hợp là một vấn đề khác với các command trên. Một cờ “read only” của framework không tự chứng minh toàn bộ dependency không phát tác động; cần rà soát và kiểm thử hành vi thật.
+Writing appropriate access logs or metrics is a separate matter from the commands above. A framework "read only" flag does not by itself prove all dependencies produce no effects; actual behavior must be reviewed and tested.
 
-### 8.2. Hủy bản nháp là command rõ ràng
+### 8.2. Canceling a draft is an explicit command
 
 ```http
 POST /tenants/{tenantId}/orders/{orderId}/cancel-draft
@@ -226,11 +226,11 @@ Idempotency-Key: client-command-key
 
 {
   "expectedVersion": 12,
-  "reason": "Không tiếp tục đặt hàng"
+  "reason": "No longer proceeding with order"
 }
 ```
 
-Ví dụ phần xử lý lệnh mới:
+Example of the new command handler:
 
 ```java
 CancelReceipt cancelDraft(
@@ -269,24 +269,24 @@ CancelReceipt cancelDraft(
 }
 ```
 
-Các hợp đồng cần được thực thi:
+Contracts that must be enforced:
 
-- Query và command được route bằng method đúng, không có GET alias để hủy.
-- Actor/tenant và quyền đối tượng được xác minh phía server.
-- Cập nhật giữ trạng thái nguồn, version và tenant trong điều kiện, đồng thời kiểm tra số dòng thay đổi.
-- Các ghi bắt buộc cùng transaction và rollback khi lỗi theo hợp đồng.
-- Nhánh idempotency xử lý gửi lại trước khi thực hiện một lệnh mới theo thiết kế, không tạo thêm nghĩa vụ.
-- Outbox ghi ý định sau quyết định hợp lệ; không có lời gọi tác động bên ngoài trước kiểm tra.
+- Queries and commands are routed using the proper methods, with no GET alias to cancel.
+- Actor/tenant and object permissions are verified server-side.
+- Updates include source state, version, and tenant in the condition, and check the affected row count.
+- Mandatory writes share the same transaction and roll back on error per the contract.
+- The idempotency branch handles retries before executing a new command by design, creating no additional obligations.
+- The outbox records intent after a valid decision; there are no external effect calls before checks.
 
-Đổi method mà vẫn dùng một service “đọc và tự sửa” cho cả hai route sẽ không đạt sự tách biệt này.
+Changing the method while still using a "read and auto-modify" service for both routes will not achieve this separation.
 
-## 9. Liên kết một lần, màn hình xác nhận và tác vụ tạo báo cáo
+## 9. One-time links, confirmation screens, and report-generation jobs
 
-### 9.1. GET mở màn hình không nên dùng hết quyền xác nhận
+### 9.1. A GET opening a screen should not consume the confirmation capability
 
-Liên kết email có thể mang token để người dùng mở một trang xác nhận. Nếu việc GET dùng luôn token và phê duyệt, trình quét link có thể tiêu thụ quyết định trước chủ thể.
+An email link may carry a token for the user to open a confirmation page. If the GET immediately consumes the token and approves, link scanners can consume the decision before the subject does.
 
-Một luồng có thể là:
+A flow can be:
 
 ```mermaid
 flowchart LR
@@ -297,102 +297,102 @@ flowchart LR
     E --> F[Check current guards and consume atomically]
 ```
 
-Trang GET không được tiết lộ vượt phạm vi token/danh tính được phép. Token cần đúng mục đích, đối tượng, thời hạn và quy tắc dùng lại; việc có token không tự cho mọi khả năng.
+The GET page must not disclose beyond what the token/identity is permitted to see. The token must match the purpose, object, expiration, and reuse rules; possessing a token does not automatically grant all capabilities.
 
-### 9.2. Tự POST khi trang vừa tải vẫn không chứng minh ý định
+### 9.2. Auto-POSTing on page load still does not prove intent
 
-Nếu trang GET lập tức chạy JavaScript gửi POST mutation mà không có bước xác nhận phù hợp, vấn đề tác động ngoài ý định có thể vẫn còn. Tách hai method về mặt cú pháp chưa đủ.
+If the GET page immediately runs JavaScript to send a mutating POST without an appropriate confirmation step, the unintended-effect issue can persist. Separating the two methods syntactically is not enough.
 
-Thiết kế cần thể hiện hành động mà người dùng thực sự chấp nhận và kiểm tra căn cứ khi command thực hiện. Không dựa vào “trang đã được mở” để suy ra mọi chấp thuận.
+The design needs to represent the action the user actually accepts and verify the basis when the command executes. Do not rely on "the page was opened" to infer full consent.
 
-### 9.3. Render biểu diễn khác với tạo một job nghiệp vụ
+### 9.3. Rendering a representation differs from creating a business job
 
-GET có thể tính hoặc cache một biểu diễn, kể cả tính toán tốn chi phí. Điều đó không tự yêu cầu mọi trang động phải chuyển sang POST.
+GET can compute or cache a representation, even an expensive computation. That does not automatically require every dynamic page to switch to POST.
 
-Nhưng nếu người dùng yêu cầu tạo một export job có vòng đời, artifact riêng, giới hạn hoặc thông báo, có thể tách thành POST tạo job và GET đọc trạng thái/tải kết quả theo quyền.
+However, if the user requests creating an export job with a lifecycle, separate artifact, limits, or notifications, it can be split into POST to create the job and GET to read status/download results according to permissions.
 
-Tính safe không loại bỏ nhu cầu giới hạn tài nguyên. Một truy vấn đọc đắt vẫn cần kiểm soát chi phí và lạm dụng phù hợp.
+Safety does not eliminate the need for resource limits. An expensive read query still needs appropriate cost and abuse controls.
 
-## 10. Retry, idempotency và trạng thái chưa rõ kết quả
+## 10. Retries, idempotency, and ambiguous outcomes
 
-### 10.1. Method idempotent không thay bất biến domain
+### 10.1. An idempotent method does not replace domain invariants
 
-PUT hoặc DELETE có ngữ nghĩa idempotent không cho phép bỏ authorization, sai tenant hoặc gây thêm khoản thu mỗi lần handler chạy.
+PUT or DELETE having idempotent semantics does not permit skipping authorization, wrong-tenant access, or creating extra charges each time the handler runs.
 
-Với lệnh ứng dụng cần chống gửi lại, idempotency key phải có scope và fingerprint phù hợp. Key không phải credential và không tự cấp quyền nhận response cũ.
+For application commands requiring retry protection, the idempotency key must have an appropriate scope and fingerprint. The key is not a credential and does not automatically grant permission to receive the old response.
 
-### 10.2. Không dùng GET như nút retry một command
+### 10.2. Do not use GET as a retry button for a command
 
-Sau timeout thanh toán, một GET trạng thái nên trả kết quả được phép biết từ operation, hoặc cho biết đang chờ/đối soát. Không âm thầm tạo payment mới mỗi lần client hỏi.
+After a payment timeout, a status GET should return the result permitted to be known from the operation, or indicate that it is pending/reconciling. Do not silently create a new payment every time the client queries.
 
-Nếu cần retry hoặc bắt đầu một lần xử lý mới, dùng command rõ và kiểm tra trạng thái operation cũ. Timeout không chứng minh tác động ngoài hệ thống đã thất bại.
+If a retry or a new processing attempt is needed, use an explicit command and check the previous operation's state. A timeout does not prove the external effect failed.
 
-### 10.3. Trạng thái trả về có thể thay đổi mà không có mutation do query
+### 10.3. Returned status can change without mutation caused by the query
 
-Một GET lần đầu trả `PENDING`, lần sau trả `SUCCEEDED` vì worker đã xử lý. Điều đó không làm GET mất tính safe.
+A GET first returns `PENDING`, and next time returns `SUCCEEDED` because a worker processed it. That does not make GET lose its safe property.
 
-Ngược lại, một GET luôn trả cùng body nhưng mỗi lần đều phát một lệnh thu tiền không phải safe chỉ vì response ổn định.
+Conversely, a GET that always returns the same body yet issues a charge command each time is not safe just because the response is stable.
 
-### 10.4. Không bù trừ tác động bằng nhánh đọc
+### 10.4. Do not compensate effects in a read branch
 
-Khi phát hiện dữ liệu không khớp hoặc operation mắc kẹt, GET không nên tự hoàn tiền, cấp lại quyền hoặc xóa lịch sử để “sửa trạng thái”. Các hành động đó cần workflow có quyền và kiểm soát riêng.
+When detecting mismatched data or a stuck operation, GET should not automatically refund, re-grant entitlements, or delete history to "fix state." Those actions require workflows with dedicated permissions and controls.
 
-Query có thể hiển thị trạng thái cần xử lý trong phạm vi được phép. Việc khắc phục phải được thực hiện bởi chủ thể có thẩm quyền và được truy vết đúng bản chất.
+A query can display the status needing attention within permitted scope. Remediation must be performed by an authorized principal and traced accurately according to its true nature.
 
-## 11. Kiểm thử các giả định quanh safe method
+## 11. Testing assumptions around safe methods
 
-### 11.1. Kiểm thử bằng chủ thể có đủ quyền
+### 11.1. Test with an actor holding sufficient permissions
 
-Để chứng minh GET không phê duyệt, dùng một actor vốn được phép duyệt bằng command hợp lệ. Nếu test chỉ dùng người không có role, request có thể bị chặn vì thiếu quyền trong khi handler GET mutation vẫn tồn tại.
+To prove GET does not approve, use an actor who is actually allowed to approve via the valid command. If the test only uses an unprivileged user, the request may be blocked for lacking permission while the mutating GET handler still exists.
 
-Tương tự, kiểm tra HEAD/OPTIONS dưới ngữ cảnh có thể đi tới handler thực tế, không chỉ một request bị middleware từ chối sớm vì fixture sai.
+Similarly, test HEAD/OPTIONS under contexts that can reach the actual handler, not just a request rejected early by middleware due to bad fixtures.
 
-### 11.2. Ma trận tình huống
+### 11.2. Scenario matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| GET vào route command chỉ hỗ trợ POST | Không mutation; lỗi method theo hợp đồng |
-| GET có `approve=true`, `action=cancel` hoặc body chứa command | Không dispatch hành động không safe qua GET |
-| HEAD tới đường đọc có logic gần GET | Không chuyển trạng thái/tạo operation dù body rỗng |
-| OPTIONS/preflight vào route nghiệp vụ | Không tiêu thụ token hoặc thực hiện command |
-| Override cố biến safe method thành mutation | Bị chặn, không có khác biệt diễn giải giữa các lớp |
-| Lặp GET do tải trước/xem trước/retry | Chỉ đọc theo hợp đồng, không phát tác động nghiệp vụ mới |
-| GET liên kết phê duyệt một lần trước khi người dùng xác nhận | Không dùng hết quyền xác nhận như một command |
-| Trang xác nhận được mở tự động | Không coi việc mở trang là sự chấp thuận nghiệp vụ |
-| GET riêng tư từ sai owner/tenant | Không lộ dữ liệu dù method là safe |
-| HEAD, ETag hoặc conditional request từ người không được xem | Không bỏ authorization trước response hoặc 304 |
-| GET trạng thái khi operation chưa rõ kết quả | Không tự tạo operation thay thế |
-| POST command hợp lệ | Thành công với đúng quyền, guards và version |
-| Gửi lại command đã commit sau mất response | Không thêm tác động cho cùng ý định trái contract |
-| Access log/metrics được ghi khi đọc | Không nhầm ghi quan sát với mutation nghiệp vụ |
+| GET to a command route supporting only POST | No mutation; method error per contract |
+| GET with `approve=true`, `action=cancel`, or a body containing a command | Do not dispatch unsafe actions via GET |
+| HEAD to a read path with logic close to GET | No state transition/operation creation despite empty body |
+| OPTIONS/preflight to a business route | Do not consume tokens or execute commands |
+| Override attempting to turn a safe method into a mutation | Blocked, with no interpretation discrepancy across layers |
+| Repeated GETs from prefetch/preview/retry | Read-only per contract; emit no new business effects |
+| GET on a one-time approval link before user confirmation | Do not consume confirmation entitlement as a command |
+| Confirmation page opened automatically | Do not treat opening the page as business consent |
+| Private GET from wrong owner/tenant | No data leakage even though the method is safe |
+| HEAD, ETag, or conditional request from unauthorized viewer | Do not skip authorization before response or 304 |
+| Status GET when operation outcome is ambiguous | Do not automatically create a replacement operation |
+| Valid POST command | Succeeds with proper permissions, guards, and version |
+| Re-sending a committed command after lost response | No additional effects for the same intent contrary to contract |
+| Access logs/metrics written during read | Do not confuse observability writes with business mutation |
 
-### 11.3. Kiểm tra business projection và cổng tác động
+### 11.3. Verify business projections and effect gateways
 
-Với safe request, kiểm tra trạng thái, owner, approval, quyền lợi, operation và outbox nghiệp vụ không bị thay đổi ngoài ngữ nghĩa được phép. Có thể vẫn có log hoặc cache phụ trợ hợp lệ.
+For safe requests, verify that state, owner, approval, entitlements, operations, and business outbox are not modified outside permitted semantics. Auxiliary logs or valid caches may still exist.
 
-Quan sát các cổng gọi payment, cấp quyền hoặc gửi lệnh thực thi để phát hiện tác động đã xảy ra dù DB không đổi hoặc body không có nội dung.
+Observe gateways calling payments, granting entitlements, or dispatching execution commands to detect effects that occurred even if the DB did not change or the body is empty.
 
-Không chỉ assert HTTP status hay method annotation. Một middleware hoặc helper dùng chung có thể tạo tác động trước khi handler trả kết quả.
+Do not assert only HTTP status or method annotations. Shared middleware or helpers can cause effects before the handler returns a result.
 
-### 11.4. Không yêu cầu response đọc giống hệt mọi lần
+### 11.4. Do not require read responses to be identical every time
 
-Cho một worker hợp lệ cập nhật trạng thái giữa hai GET và xác nhận query vẫn phản ánh dữ liệu đúng quyền. Test không nên đánh đồng safe/idempotent với nội dung bất biến.
+Allow a legitimate worker to update state between two GETs and verify the query still reflects data according to permissions. Tests should not equate safe/idempotent with immutable content.
 
-Với command, kiểm thử transaction và race bằng lịch chạy có điều khiển. Với route, HEAD fallback và method override, kiểm thử qua HTTP stack thật của ứng dụng thay vì chỉ gọi trực tiếp hàm service.
+For commands, test transactions and races using controlled execution schedules. For routes, HEAD fallback, and method overrides, test through the application's real HTTP stack rather than calling service methods directly.
 
-## 12. Tự rà soát safe method assumptions
+## 12. Self-review of safe method assumptions
 
-Trước khi cho một route được xử lý như safe, hãy trả lời:
+Before treating a route as safe, answer:
 
-1. Hành động client yêu cầu thực sự chỉ đọc, hay có một quyết định/thay đổi nghiệp vụ bên trong?
-2. Có query flag, body, override hoặc helper nào biến đường đọc thành command không?
-3. HEAD và OPTIONS có thể đi qua logic mutation hoặc tiêu thụ capability không?
-4. Tải trước, quét liên kết và retry có tạo tác động ngoài ý định không?
-5. Authentication, tenant/owner authorization và quyền tiết lộ có được giữ cho đường đọc không?
-6. Các bảo vệ request giả mạo có dựa trên giả định method safe nhưng handler lại thay đổi trạng thái không?
-7. Liên kết một lần có cần màn hình và bước xác nhận chủ động trước mutation không?
-8. Command đã tách có đủ validation, state guards, transaction và idempotency cần thiết không?
-9. GET trạng thái có vô tình retry, bù trừ hoặc tạo operation mới không?
-10. Test có kiểm tra tác động thực tế bằng actor đủ quyền, thay vì chỉ kiểm tra response không có body hoặc trả lỗi không?
+1. Is the action requested by the client genuinely read-only, or is there a business decision/change inside?
+2. Is there any query flag, body, override, or helper that turns a read path into a command?
+3. Can HEAD and OPTIONS pass through mutation logic or consume capabilities?
+4. Do prefetching, link scanning, and retries cause unintended effects?
+5. Are authentication, tenant/owner authorization, and disclosure permissions enforced on the read path?
+6. Do anti-forgery protections rely on assuming a method is safe while the handler mutates state?
+7. Do one-time links require a screen and active confirmation step before mutation?
+8. Does the separated command have sufficient validation, state guards, transaction, and idempotency?
+9. Does a status GET inadvertently retry, compensate, or create a new operation?
+10. Do tests check actual effects using a sufficiently privileged actor, instead of merely checking for an empty body or error response?
 
-Giả định safe chỉ có giá trị khi hành vi của route giữ đúng ý nghĩa đó. Đường đọc không được âm thầm thay người dùng đưa ra quyết định nghiệp vụ; còn đường command phải thể hiện rõ ý định và thực thi đầy đủ các điều kiện bảo vệ của nó.
+The safe assumption is only valid when the route's behavior preserves that meaning. Read paths must not silently make business decisions on the user's behalf; command paths must explicitly express intent and enforce all of their protective conditions.

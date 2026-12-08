@@ -1,126 +1,126 @@
-# Lựa chọn Lettuce hoặc Jedis theo mô hình ứng dụng
+# Choosing Lettuce or Jedis Based on Application Model
 
-## 1. Bắt đầu từ cách ứng dụng chờ I/O
+## 1. Starting from How the Application Waits on I/O
 
-Lettuce và Jedis đều là thư viện Java dùng để giao tiếp với Redis. Cả hai có thể phục vụ những nhu cầu thông dụng như String, Hash, Set, Sorted Set, Streams, TTL, scripting và kết nối tới các mô hình triển khai Redis. Điểm quyết định thường không nằm ở việc thư viện nào có phương thức `get()`, mà ở cách ứng dụng quản lý luồng, kết nối, công việc đang chờ và lỗi.
+Lettuce and Jedis are both Java libraries used to communicate with Redis. Both can serve common needs such as Strings, Hashes, Sets, Sorted Sets, Streams, TTL, scripting, and connecting to Redis deployment models. The deciding factor usually lies not in which library has a `get()` method, but in how the application manages threads, connections, pending work, and errors.
 
-Một định hướng ban đầu:
+An initial guideline:
 
-- Ứng dụng cần API bất đồng bộ hoặc reactive tích hợp trực tiếp: ưu tiên đánh giá Lettuce.
-- Ứng dụng viết theo luồng đồng bộ, muốn cách gọi tuần tự và quản lý kết nối qua pool: Jedis là lựa chọn phù hợp để đánh giá.
-- Ứng dụng đang dùng Lettuce đồng bộ ổn định: không cần đổi sang Jedis chỉ vì mã nghiệp vụ là đồng bộ.
-- Ứng dụng đã có framework và bộ phiên bản quản lý sẵn: kiểm tra connector, phiên bản và tính năng framework thực sự hỗ trợ trước.
+- Applications needing built-in asynchronous or reactive APIs: evaluate Lettuce first.
+- Applications written with synchronous flows, wanting sequential calls and pool-based connection management: Jedis is a suitable option to evaluate.
+- Applications already using synchronous Lettuce stably: there is no need to switch to Jedis just because the business code is synchronous.
+- Applications that already have a framework and managed version set: check the connector, versions, and features the framework actually supports first.
 
-Tài liệu Redis mô tả Jedis là client đồng bộ và Lettuce có các API đồng bộ, bất đồng bộ, reactive. Đây là khác biệt về mô hình API, không phải một bảng xếp hạng tốc độ cho mọi tình huống. Tham khảo [hướng dẫn Jedis](https://redis.io/docs/latest/develop/clients/jedis/) và [hướng dẫn Lettuce](https://redis.io/docs/latest/develop/clients/lettuce/).
+Redis documentation describes Jedis as a synchronous client and Lettuce as having synchronous, asynchronous, and reactive APIs. This is a difference in API model, not a speed ranking for every scenario. Refer to the [Jedis guide](https://redis.io/docs/latest/develop/clients/jedis/) and [Lettuce guide](https://redis.io/docs/latest/develop/clients/lettuce/).
 
-Sau bài này, người học có thể chọn client theo kiểu xử lý của ứng dụng, phân biệt client với kết nối, nhận ra thao tác cần kết nối riêng và xây dựng phép đo để kiểm chứng lựa chọn.
+After this lesson, learners can choose a client according to their application's execution style, distinguish a client from a connection, recognize operations that require a dedicated connection, and build measurements to validate the choice.
 
-## 2. Phân biệt bốn đối tượng thường bị gọi chung là “kết nối Redis”
+## 2. Distinguishing Four Objects Commonly Called a "Redis Connection"
 
-| Đối tượng | Ý nghĩa | Vòng đời thường gặp |
+| Object | Meaning | Typical Lifecycle |
 | --- | --- | --- |
-| Client cấp cao | Quản lý cấu hình, tài nguyên và cách kết nối Redis | Sống cùng ứng dụng hoặc một thành phần lớn |
-| Kết nối vật lý | Một đường TCP/TLS tới một Redis endpoint | Được tái sử dụng, có thể bị ngắt và tạo lại |
-| Pool | Giữ một tập kết nối để các tác vụ mượn dùng | Sống cùng thành phần sử dụng pool |
-| Command interface/context | API gửi lệnh hoặc giữ trạng thái pipeline/transaction | Có thể là facade dùng lâu hoặc context có phạm vi ngắn |
+| High-level client | Manages configuration, resources, and how to connect to Redis | Lives with the application or a major component |
+| Physical connection | A TCP/TLS channel to a Redis endpoint | Reused; may be disconnected and recreated |
+| Pool | Holds a set of connections for tasks to borrow | Lives with the component using the pool |
+| Command interface/context | API for sending commands or holding pipeline/transaction state | May be a long-lived facade or a short-scoped context |
 
-Một client thread-safe không có nghĩa mọi đối tượng lấy ra từ client đều được chia sẻ tùy ý. Một logical connection trong Cluster cũng không có nghĩa chỉ tồn tại một socket cho toàn bộ cụm.
+A thread-safe client does not mean every object obtained from the client can be shared arbitrarily. A logical connection in Cluster also does not mean only a single socket exists for the entire cluster.
 
-Các câu hỏi cần hỏi chính xác là:
+The exact questions to ask are:
 
-1. Đối tượng nào được nhiều luồng gọi đồng thời?
-2. Lệnh nào làm caller phải chờ?
-3. Lệnh nào làm **kết nối ở phía Redis** bị giữ lại?
-4. Có trạng thái liên tiếp phải nằm trên cùng một kết nối không?
-5. Khi không còn tài nguyên, yêu cầu mới chờ ở đâu và chờ tối đa bao lâu?
+1. Which object is called concurrently by multiple threads?
+2. Which command makes the caller wait?
+3. Which command causes the **connection on the Redis side** to be held?
+4. Is there sequential state that must stay on the same connection?
+5. When resources are exhausted, where do new requests wait and for how long at most?
 
-Nếu không phân biệt các lớp này, rất dễ mở pool quá lớn cho Lettuce hoặc chia sẻ một kết nối Jedis thô cho toàn bộ request.
+Without distinguishing these layers, it is very easy to open an overly large pool for Lettuce or share a raw Jedis connection across all requests.
 
-## 3. Lettuce: I/O bất đồng bộ, nhiều facade lập trình
+## 3. Lettuce: Asynchronous I/O, Multiple Programming Facades
 
-Lettuce xây dựng trên Netty và cung cấp các facade đồng bộ, bất đồng bộ và reactive. Với lệnh thông thường, nhiều luồng có thể chia sẻ `StatefulRedisConnection` và gửi nhiều lệnh đang chờ qua kết nối đó. Các kết quả được ghép với lệnh tương ứng; caller dùng facade đồng bộ vẫn phải chờ kết quả của lời gọi. Xem [mô hình Async API của Lettuce](https://redis.github.io/lettuce/user-guide/async-api/).
+Lettuce is built on Netty and provides synchronous, asynchronous, and reactive facades. For regular commands, multiple threads can share a `StatefulRedisConnection` and send multiple in-flight commands over that connection. Results are matched with their corresponding commands; callers using the synchronous facade still wait for the result of the call. See [Lettuce Async API model](https://redis.github.io/lettuce/user-guide/async-api/).
 
 ```text
-Luồng request A ─┐
-Luồng request B ─┼→ kết nối dùng chung → Redis
-Luồng request C ─┘         ↓
-                  kết quả về từng lời gọi/future
+Request thread A ─┐
+Request thread B ─┼→ shared connection → Redis
+Request C thread ─┘         ↓
+                  results return to each call/future
 ```
 
-Việc dùng chung này phù hợp với các lệnh ngắn, độc lập, không giữ trạng thái đặc biệt của kết nối. Nó giúp tránh nhu cầu “mỗi luồng phải có một socket” trong những trường hợp đó.
+This sharing is well suited for short, independent commands that do not hold special connection state. It helps avoid the need for "one socket per thread" in those cases.
 
-Tuy nhiên, multiplexing không tạo thêm năng lực xử lý vô hạn. Nếu gửi future không giới hạn, ứng dụng có thể tích lũy quá nhiều lệnh và dữ liệu chờ. Một response lớn hoặc lệnh chậm cũng có thể gây độ trễ cho các lệnh khác đi chung đường xử lý.
+However, multiplexing does not create unlimited processing capacity. If futures are sent without bounds, the application can accumulate too many pending commands and queued data. A large response or a slow command can also cause latency for other commands sharing the same processing path.
 
-### 3.1. Facade đồng bộ vẫn hợp lệ
+### 3.1. The Synchronous Facade Is Still Valid
 
-Dùng Lettuce không buộc phải viết reactive. Với một ứng dụng MVC hoặc tác vụ quản trị, facade `sync()` có thể phù hợp và dễ đọc.
+Using Lettuce does not force you to write reactive code. For an MVC application or administrative task, the `sync()` facade can be suitable and easy to read.
 
 ```java
 String value = connection.sync().get("profile:{42}:display-name");
 ```
 
-Lời gọi chờ trên luồng hiện tại. Nền tảng I/O của thư viện là bất đồng bộ không biến dòng mã này thành non-blocking đối với caller.
+The call waits on the current thread. The library's asynchronous I/O foundation does not turn this line of code into non-blocking for the caller.
 
-### 3.2. Khi cần async hoặc reactive
+### 3.2. When Async or Reactive Is Needed
 
-API bất đồng bộ trả handle kết quả để ứng dụng tiếp tục xử lý và ghép bước tiếp theo. API reactive hỗ trợ kết hợp với các luồng `Mono`/`Flux` và giao thức nhu cầu của Reactive Streams.
+The asynchronous API returns a result handle so the application can continue processing and compose the next step. The reactive API supports composing with `Mono`/`Flux` streams and the Reactive Streams demand protocol.
 
-Điều đó hữu ích khi luồng xử lý HTTP hoặc pipeline ứng dụng đã vận hành theo mô hình không chặn. Nó giảm nhu cầu giữ một luồng chờ riêng cho mỗi lần I/O, nhưng cần người phát triển xử lý rõ timeout, lỗi, cancellation và giới hạn số tác vụ đồng thời.
+This is useful when the HTTP processing flow or application pipeline already operates in a non-blocking model. It reduces the need to hold a separate waiting thread for each I/O operation, but requires the developer to explicitly handle timeouts, errors, cancellation, and concurrency limits.
 
-## 4. Jedis: lời gọi đồng bộ với cơ chế pool phù hợp
+## 4. Jedis: Synchronous Calls with a Suitable Pooling Mechanism
 
-Với Jedis, cách đọc thường là gọi một lệnh rồi nhận kết quả trước khi đi tiếp. Mô hình này phù hợp với mã xử lý theo trình tự, dịch vụ đồng bộ, worker và batch có mức song song được kiểm soát.
+With Jedis, the typical reading pattern is to invoke a command and receive the result before proceeding. This model fits sequential processing code, synchronous services, workers, and batches with controlled parallelism.
 
-Cần đọc tài liệu theo đúng phiên bản. Từ Jedis 7.2, API mới có `redis.clients.jedis.RedisClient` tích hợp connection pool. Các ví dụ cũ dùng `JedisPool`, `JedisPooled` hoặc khởi tạo `UnifiedJedis` không nên được sao chép máy móc sang phiên bản mới; Jedis 8.0 đã loại bỏ một số API cũ. Các thay đổi được ghi trong [hướng dẫn API Jedis](https://redis.io/docs/latest/develop/clients/jedis/).
+You need to read the documentation matching your exact version. Starting in Jedis 7.2, the new API includes `redis.clients.jedis.RedisClient` with an integrated connection pool. Older examples using `JedisPool`, `JedisPooled`, or instantiating `UnifiedJedis` should not be copied mechanically to newer versions; Jedis 8.0 removed some older APIs. The changes are documented in the [Jedis API guide](https://redis.io/docs/latest/develop/clients/jedis/).
 
 ```text
-Request A → mượn kết nối 1 → gọi Redis → trả kết nối
-Request B → mượn kết nối 2 → gọi Redis → trả kết nối
-Request C → chờ có giới hạn nếu pool hết chỗ
+Request A → borrow connection 1 → call Redis → return connection
+Request B → borrow connection 2 → call Redis → return connection
+Request C → bounded wait if the pool is full
 ```
 
-Phân biệt hai trường hợp:
+Distinguish two cases:
 
-| Đối tượng Jedis | Cách sử dụng |
+| Jedis Object | Usage |
 | --- | --- |
-| Pooled client như `RedisClient` ở API mới | Có thể làm thành phần dùng chung để phục vụ các lời gọi theo thiết kế của pool |
-| Một đối tượng `Jedis` kết nối thô | Không chia sẻ đồng thời cho nhiều luồng; phải quản lý độc quyền kết nối |
+| Pooled client such as `RedisClient` in the new API | Can serve as a shared component to handle calls according to the pool's design |
+| A raw `Jedis` connection object | Do not share concurrently across multiple threads; must manage exclusive ownership of the connection |
 
-Lớp `Jedis` thô dùng một kết nối không có pool; tài liệu mã nguồn hướng dẫn dùng pooled client cho truy cập đồng thời. Xem [mô tả lớp Jedis](https://github.com/redis/jedis/blob/master/src/main/java/redis/clients/jedis/Jedis.java).
+The raw `Jedis` class uses a single unpooled connection; the source code documentation instructs using a pooled client for concurrent access. See the [Jedis class description](https://github.com/redis/jedis/blob/master/src/main/java/redis/clients/jedis/Jedis.java).
 
-Pool tạo ra một ranh giới tài nguyên dễ quan sát: số kết nối đang dùng, thời gian chờ mượn, số kết nối nhàn rỗi và lỗi khi hết chỗ. Nhưng pool quá lớn cũng có thể đẩy quá nhiều công việc xuống Redis, còn pool quá nhỏ tạo thêm thời gian chờ.
+A pool creates an observable resource boundary: active connection count, borrow wait time, idle connection count, and pool exhaustion errors. However, an overly large pool can also push too much work down to Redis, while an overly small pool adds wait time.
 
-## 5. Bảng lựa chọn theo tình huống
+## 5. Scenario-Based Selection Table
 
-| Mô hình ứng dụng | Điểm cần ưu tiên | Hướng đánh giá |
+| Application Model | Priority | Evaluation Direction |
 | --- | --- | --- |
-| HTTP reactive chạy trên event loop | Không chặn luồng I/O, ghép publisher | Lettuce reactive |
-| Dịch vụ MVC theo luồng request | Mã đồng bộ, timeout và tài nguyên dễ kiểm soát | Jedis pooled hoặc Lettuce sync |
-| Ứng dụng dùng `CompletionStage` cho nhiều I/O | Ghép bước bất đồng bộ | Lettuce async |
-| Batch ghi/đọc theo lô | Giới hạn batch, pipeline, dung lượng response | Cả hai; đo với cùng workload |
-| Worker đọc `BLPOP` hoặc `XREAD ... BLOCK` | Một số kết nối bị giữ lâu | Cả hai; tách kết nối/pool cho luồng blocking |
-| Nhiều giao dịch `WATCH`/`MULTI`/`EXEC` | Cùng kết nối, không bị lời gọi khác xen vào | Cả hai; dùng context/kết nối riêng |
-| Hệ thống đã chuẩn hóa một client | Chi phí thay đổi, vận hành, hỗ trợ | Giữ lựa chọn nếu đáp ứng yêu cầu đã đo |
-| Spring Data Redis reactive | Khả năng của connector framework | Lettuce theo hỗ trợ của Spring Data |
+| Reactive HTTP running on an event loop | Avoid blocking I/O threads, compose publishers | Lettuce reactive |
+| Request-per-thread MVC service | Synchronous code, easy-to-control timeouts and resources | Pooled Jedis or Lettuce sync |
+| Application using `CompletionStage` for multiple I/O operations | Composing asynchronous steps | Lettuce async |
+| Batch reads/writes | Batch limits, pipelining, response size | Both; measure with the same workload |
+| Worker reading `BLPOP` or `XREAD ... BLOCK` | Some connections held for a long time | Both; separate connection/pool for blocking loops |
+| Multiple `WATCH`/`MULTI`/`EXEC` transactions | Same connection, not interleaved by other calls | Both; use a dedicated context/connection |
+| System already standardized on one client | Switching cost, operations, support | Keep current choice if measured requirements are met |
+| Spring Data Redis reactive | Framework connector capabilities | Lettuce as supported by Spring Data |
 
-Đây là các điểm bắt đầu, không phải luật “MVC phải dùng Jedis” hay “nhiều request phải dùng Lettuce”. Cả hai có thể hoạt động tốt trong ứng dụng đồng bộ nếu mô hình tài nguyên đúng.
+These are starting points, not rules like "MVC must use Jedis" or "high request volume must use Lettuce." Both can work well in a synchronous application if the resource model is right.
 
-Ví dụ, 300 request đồng thời nhưng chỉ một phần nhỏ đang gọi Redis có nhu cầu khác với 300 request cùng chờ một response Redis lớn. Số luồng HTTP không đủ để quyết định số kết nối hoặc loại client.
+For example, 300 concurrent requests where only a small fraction call Redis have different needs from 300 requests simultaneously waiting on a large Redis response. The HTTP thread count alone is not enough to decide the number of connections or client type.
 
-## 6. Ví dụ thao tác String và TTL bằng hai client
+## 6. String and TTL Operation Examples with Both Clients
 
-Các ví dụ dưới đây dành cho Java 17 và Redis standalone. Chúng minh họa API, không phải cấu hình triển khai đầy đủ. Cần thêm đúng dependency và chọn phiên bản tương thích với JDK, framework và Redis đang dùng.
+The examples below are for Java 17 and standalone Redis. They illustrate the API, not a complete deployment configuration. You must add the right dependency and choose a version compatible with your JDK, framework, and Redis version.
 
 | Client | Dependency |
 | --- | --- |
 | Lettuce | `io.lettuce:lettuce-core` |
 | Jedis | `redis.clients:jedis` |
 
-Nếu framework quản lý dependency bằng BOM, dùng phiên bản tương thích trong bộ đó trừ khi có lý do nâng cấp đã được kiểm chứng. Không trộn một đoạn mã API mới với một dependency cũ chỉ vì tên thư viện giống nhau.
+If your framework manages dependencies via a BOM, use the compatible version from that BOM unless there is a verified reason to upgrade. Do not mix a new API snippet with an old dependency just because the library name is the same.
 
-Cả hai thư viện đều có lớp tên `RedisClient` ở package khác nhau. Các ví dụ là hai chương trình riêng; không import cả hai bằng cùng tên đơn trong một file Java.
+Both libraries have a class named `RedisClient` in different packages. The examples are two separate programs; do not import both using the same simple name in one Java file.
 
-### 6.1. Lettuce đồng bộ
+### 6.1. Synchronous Lettuce
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -148,9 +148,9 @@ public final class LettuceStringDemo {
 }
 ```
 
-Khóa sống 30 giây nếu không có lệnh khác thay đổi nó. Kết nối và client được đóng vì chương trình demo kết thúc. Trong dịch vụ chạy lâu, thường tạo client lúc khởi động và tái sử dụng các kết nối được phân công, thay vì tạo rồi đóng cho từng request.
+The key lives for 30 seconds unless modified by another command. The connection and client are closed because the demo program exits. In a long-running service, you typically create the client at startup and reuse assigned connections, rather than creating and closing them per request.
 
-### 6.2. Jedis với pooled client ở API mới
+### 6.2. Jedis with the Pooled Client in the New API
 
 ```java
 import redis.clients.jedis.RedisClient;
@@ -172,20 +172,20 @@ public final class JedisStringDemo {
 }
 ```
 
-Ví dụ Jedis dùng lớp `RedisClient` có từ 7.2 trở lên. Pool thuộc về client; đóng client lúc ứng dụng kết thúc khác với việc trả một kết nối mượn riêng về pool. Cách tạo client qua URL và quản lý pool được mô tả trong [tài liệu kết nối Jedis](https://redis.io/docs/latest/develop/clients/jedis/connect/).
+The Jedis example uses the `RedisClient` class available from 7.2 onward. The pool belongs to the client; closing the client when the application shuts down is different from returning a separately borrowed connection to the pool. Creating a client via URL and managing pools is described in the [Jedis connection documentation](https://redis.io/docs/latest/develop/clients/jedis/connect/).
 
-URI có thể chứa thông tin xác thực; không in nguyên URI vào log. Với TLS, cấu hình endpoint, chứng chỉ và xác minh tên máy theo môi trường. Không tắt xác minh TLS chỉ để làm đoạn demo kết nối được.
+A URI may contain credentials; do not log the raw URI. For TLS, configure endpoints, certificates, and hostname verification according to your environment. Do not disable TLS verification just to make a demo snippet connect.
 
-## 7. Ghép lệnh bằng async hoặc reactive phải giữ đúng thứ tự
+## 7. Composing Commands with Async or Reactive Must Preserve Ordering
 
-Với Lettuce async, nếu cần đọc sau khi ghi, hãy ghép theo kết quả của bước ghi:
+With Lettuce async, if you need to read after writing, chain on the result of the write step:
 
 ```java
 import io.lettuce.core.SetArgs;
 import io.lettuce.core.api.async.RedisAsyncCommands;
 import java.util.concurrent.CompletionStage;
 
-// connection là kết nối thuộc vòng đời ứng dụng và còn mở.
+// connection is an application-scoped connection that remains open.
 RedisAsyncCommands<String, String> commands = connection.async();
 String key = "demo:async:status";
 
@@ -202,9 +202,9 @@ flow.whenComplete((value, error) -> {
 });
 ```
 
-Không đóng kết nối ngay sau khi tạo future nếu công việc chưa hoàn tất. Không gọi `join()` hoặc `get()` trên event loop rồi coi toàn bộ luồng là non-blocking. Callback nặng hoặc I/O chặn cần được chuyển sang executor có giới hạn phù hợp.
+Do not close the connection immediately after creating a future if the work is not yet complete. Do not call `join()` or `get()` on an event loop and then treat the whole flow as non-blocking. Heavy callbacks or blocking I/O must be offloaded to an appropriately bounded executor.
 
-Với reactive, một phương thức có thể trả publisher cho tầng gọi tiếp tục kết hợp:
+With reactive, a method can return a publisher for the calling layer to compose further:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -216,215 +216,215 @@ Mono<String> readStatus(String key) {
 }
 ```
 
-`missing` là giá trị minh họa cho cache miss, không phải cách biến lỗi mạng thành cache miss. Các command publisher thông thường của Lettuce chỉ thực hiện I/O khi được subscribe; tạo `Mono` rồi bỏ đi không làm lệnh chạy. Cách biểu diễn thiếu giá trị cũng khác: lời gọi String đồng bộ có thể trả `null`, còn reactive `GET` thiếu khóa hoàn tất rỗng. Xem [Reactive API của Lettuce](https://redis.github.io/lettuce/user-guide/reactive-api/).
+`missing` is an illustrative value for a cache miss, not a way to turn network errors into a cache miss. Lettuce's regular command publishers only perform I/O when subscribed to; creating a `Mono` and discarding it does not execute the command. Missing value representation also differs: a synchronous String call may return `null`, whereas a reactive `GET` on a missing key completes empty. See [Lettuce Reactive API](https://redis.github.io/lettuce/user-guide/reactive-api/).
 
-Reactive không tự giới hạn mọi nguồn tải. Khi dùng `flatMap` hoặc phát sinh nhiều publisher, phải chọn mức đồng thời và kích thước buffer phù hợp. Một triệu publisher đang chờ không trở nên miễn phí chỉ vì không có một triệu thread.
+Reactive does not automatically bound all load sources. When using `flatMap` or spawning many publishers, you must choose appropriate concurrency and buffer sizes. A million pending publishers do not become free just because there are not a million threads.
 
-## 8. Thread-safe không có nghĩa có thể trộn mọi thao tác
+## 8. Thread-Safe Does Not Mean All Operations Can Be Mixed
 
-### 8.1. Transaction là trạng thái trên kết nối
+### 8.1. Transactions Are Connection-Level State
 
-`WATCH`, `MULTI`, `EXEC`, `DISCARD` có liên quan tới trạng thái của kết nối. Nếu nhiều luồng dùng chung một kết nối và một luồng vào transaction, các lệnh của luồng khác có thể rơi vào phạm vi không mong muốn.
-
-```text
-Luồng A: MULTI
-Luồng B: SET cache:x value
-Luồng A: EXEC
-```
-
-Một kết nối thread-safe vẫn có thể gửi đúng từng lệnh trong ví dụ trên, trong khi ý nghĩa nghiệp vụ của chuỗi lệnh đã sai. Với transaction, cần dùng kết nối/context riêng hoặc cơ chế tuần tự hóa phù hợp. Lettuce không tự đồng bộ toàn bộ block transaction với lệnh thường. Xem [Transactions/Multi](https://redis.github.io/lettuce/user-guide/transactions-multi/).
-
-Với pooled client, cũng không giả định các lời gọi độc lập được mượn ngẫu nhiên từ pool sẽ tự dùng cùng một socket cho `WATCH` tới `EXEC`. Phải sử dụng API/context transaction mà phiên bản thư viện cung cấp và giữ đúng phạm vi sở hữu kết nối.
-
-### 8.2. Lệnh blocking ở Redis cần đường riêng
-
-`BLPOP` hoặc `XREAD BLOCK` giữ kết nối tại Redis trong lúc chờ. Nếu gửi chúng trên kết nối Lettuce dùng chung với `GET`/`SET` phục vụ HTTP, các lệnh đến sau trên kết nối đó có thể phải chờ.
-
-Chuyển từ `sync()` sang `async()` không làm lệnh Redis đang blocking thôi giữ kết nối. Nó chỉ thay đổi cách caller chờ kết quả. Tách kết nối cho consumer blocking và đặt timeout phù hợp với chu kỳ chờ.
-
-Với Jedis pooled, một worker chờ dài sẽ chiếm một kết nối trong pool. Nếu nhiều worker dùng hết pool HTTP, request HTTP không còn kết nối để mượn. Có thể tách pool theo vai trò hoặc dự trù ngân sách rõ ràng.
-
-### 8.3. Pipeline và cấu hình kết nối cũng có phạm vi
-
-Pipeline là nhóm lệnh để giảm chi phí đi lại, không phải một transaction nghiệp vụ. Jedis có context pipeline cần đóng và giải phóng tài nguyên sau khi đồng bộ kết quả; hướng dẫn có tại [Jedis pipelines and transactions](https://redis.io/docs/latest/develop/clients/jedis/transpipe/).
-
-Với Lettuce, việc tắt auto-flush để gom lệnh tác động ở cấp kết nối. Không tùy ý đổi cờ đó trên kết nối đang được nhiều luồng sử dụng. `SELECT`, subscription và các trạng thái kết nối khác cũng cần được xem xét theo phạm vi của chúng.
-
-## 9. Pool và multiplexing là hai cách phân phối tài nguyên
-
-### 9.1. Pool không phải một hằng số chọn theo số CPU
-
-Giả sử một dịch vụ thực hiện 5.000 thao tác Redis mỗi giây. Nếu mỗi thao tác chiếm độc quyền một kết nối trung bình 4 mili giây, mức sử dụng kết nối đồng thời trung bình xấp xỉ:
+`WATCH`, `MULTI`, `EXEC`, and `DISCARD` are tied to connection state. If multiple threads share one connection and one thread enters a transaction, commands from other threads can fall into an unintended scope.
 
 ```text
-5.000 × 0,004 = 20 kết nối
+Thread A: MULTI
+Thread B: SET unrelated:key value
+Thread A: EXEC
 ```
 
-Con số này chỉ là điểm tham chiếu của mô hình đang giả định. Độ trễ đuôi, burst, transaction dài, thời gian giữ kết nối ngoài lệnh và thao tác blocking có thể làm nhu cầu khác đi. Không lấy 20 làm cấu hình cuối mà chưa đo.
+A thread-safe connection can still send each command in the example above properly, while the business meaning of the command sequence is already broken. For transactions, you need a dedicated connection/context or an appropriate serialization mechanism. Lettuce does not automatically synchronize an entire transaction block against regular commands. See [Transactions/Multi](https://redis.github.io/lettuce/user-guide/transactions-multi/).
 
-Các giới hạn cần quan tâm gồm số kết nối tối đa, số nhàn rỗi, thời gian chờ mượn và chính sách khi hết pool. Chờ mượn vô hạn sẽ biến lỗi thiếu tài nguyên thành request treo. Ngược lại, mở rất nhiều kết nối có thể tăng áp lực Redis và làm p99 xấu hơn.
+With a pooled client, do not assume independent calls borrowed randomly from the pool will automatically use the same socket from `WATCH` to `EXEC`. You must use the transaction API/context provided by your library version and maintain proper connection ownership scope.
 
-### 9.2. Một kết nối Lettuce không phải một quota công việc
+### 8.2. Blocking Commands on Redis Need a Separate Path
 
-Kết nối dùng chung có thể tiếp nhận nhiều lệnh đồng thời, nhưng cần giới hạn số lệnh đang chờ, byte buffer và request của ứng dụng. Khi Redis chậm hoặc mất kết nối, những hàng chờ này đặc biệt quan trọng.
+`BLPOP` or `XREAD BLOCK` holds the connection on the Redis side while waiting. If sent on a Lettuce connection shared with `GET`/`SET` serving HTTP, subsequent commands on that connection may have to wait.
 
-Lettuce không cần pool cho nhiều trường hợp lệnh thường; pool có ích khi cần các kết nối riêng cho transaction hoặc thao tác blocking. Tài liệu chính thức trình bày sự khác biệt này tại [Connection Pooling](https://redis.github.io/lettuce/advanced-usage/connection-pooling/).
+Switching from `sync()` to `async()` does not stop a blocking Redis command from holding the connection. It only changes how the caller waits for the result. Separate connections for blocking consumers and set timeouts matching the wait cycle.
 
-Tăng số kết nối có thể giúp tách một số loại công việc, nhưng không làm một lệnh tốn CPU trên Redis biến thành rẻ hơn. Tách kết nối cho bulk và request nhanh cũng không tạo sự cô lập hoàn toàn về CPU/RAM của cùng một Redis server.
+With pooled Jedis, a long-waiting worker occupies a connection in the pool. If many workers exhaust the HTTP pool, HTTP requests have no connections left to borrow. You can separate pools by role or allocate explicit connection budgets.
 
-### 9.3. Tính ngân sách trên toàn bộ số instance
+### 8.3. Pipelines and Connection Configuration Also Have Scope
 
-Một pool tối đa 50 kết nối trên 100 instance đã tạo tiềm năng 5.000 kết nối, chưa tính worker, Pub/Sub, kết nối giám sát và các node của Cluster. Nên tính ngân sách theo cả hệ thống, không chỉ nhìn một JVM chạy thử.
+A pipeline batches commands to reduce round-trip overhead, not to form a business transaction. Jedis has a pipeline context that must be closed and released after synchronizing results; guidance is available at [Jedis pipelines and transactions](https://redis.io/docs/latest/develop/clients/jedis/transpipe/).
 
-Với Redis Cluster, client có thể quản lý nhiều kết nối hoặc pool theo node. Số seed endpoint không phải tổng số kết nối cuối cùng. Cần quan sát số kết nối thực và hành vi khi topology thay đổi.
+With Lettuce, disabling auto-flush to batch commands affects the connection level. Do not arbitrarily toggle that flag on a connection shared by multiple threads. `SELECT`, subscriptions, and other connection states must also be managed according to their scope.
 
-## 10. Chọn client trong ứng dụng dùng Spring
+## 9. Pooling and Multiplexing Are Two Ways of Distributing Resources
 
-Spring Data Redis có lớp trừu tượng kết nối và các template để ứng dụng không phải gọi trực tiếp từng API native. Tuy nhiên, sự trừu tượng này không làm mọi connector có cùng khả năng hay cùng mô hình vận hành.
+### 9.1. Pool Size Is Not a Constant Chosen by CPU Count
 
-Cần kiểm tra:
-
-- Phiên bản Spring Data và các dependency mà framework quản lý.
-- Có dùng API imperative hay reactive.
-- Transaction, pipeline, replica reads, Cluster và Sentinel đi qua connector ra sao.
-- Các bean nào được framework quản lý vòng đời, bean nào do ứng dụng tự tạo.
-
-Spring Data Redis phân biệt rõ native Lettuce connection có thể thread-safe với wrapper `RedisConnection` của Spring vốn không được chia sẻ tùy ý giữa các luồng. `RedisTemplate` quản lý thao tác/kết nối theo thiết kế của nó; không suy thread safety của wrapper từ native driver. Hỗ trợ reactive và những khác biệt connector được liệt kê trong [tài liệu Spring Data Redis về drivers](https://docs.spring.io/spring-data/redis/reference/redis/drivers.html).
-
-Đổi driver có thể không đòi hỏi đổi mọi lời gọi template, nhưng vẫn cần kiểm tra serialization, timeout, transaction, null/empty, thứ tự, metrics và phục hồi kết nối. Cùng tên phương thức ở tầng abstraction không bảo đảm mọi cấu hình vận hành đang được giữ nguyên.
-
-## 11. Timeout, reconnect và retry là tiêu chí lựa chọn thật sự
-
-Một request có thể tiêu tốn thời gian ở nhiều chỗ:
+Suppose a service performs 5,000 Redis operations per second. If each operation exclusively occupies a connection for an average of 4 milliseconds, the average concurrent connection usage is approximately:
 
 ```text
-chờ tài nguyên client/pool
-    + kết nối hoặc bắt tay TLS
-    + chờ lệnh/response
-    + retry và điều phối của ứng dụng
+5,000 × 0.004 = 20 connections
 ```
 
-Cần đặt ngân sách cho từng phần phù hợp với deadline của request. Timeout mở kết nối khác timeout lệnh và khác thời gian chờ mượn pool. Worker dùng `BLOCK 5000` cũng cần timeout I/O tương thích; một timeout quá ngắn có thể khiến vòng đọc lỗi liên tục.
+This number is only a reference point for the assumed model. Tail latency, bursts, long transactions, time holding the connection outside commands, and blocking operations can alter demand. Do not take 20 as the final configuration without measuring.
 
-Jedis cung cấp cấu hình kết nối/socket timeout và có hướng dẫn chuẩn bị cho môi trường sản xuất tại [Jedis production usage](https://redis.io/docs/latest/develop/clients/jedis/produsage/). Với từng client, cần đọc đúng phiên bản API cấu hình thay vì chuyển nguyên tên thuộc tính từ ví dụ của thư viện kia.
+Limits to pay attention to include max connections, idle count, borrow wait time, and pool-exhaustion policy. Infinite borrow waits turn resource exhaustion errors into hung requests. Conversely, opening too many connections can increase pressure on Redis and worsen p99.
 
-Lettuce có cơ chế reconnect và hàng chờ/replay tùy cấu hình. Một lệnh có thể đã được Redis thực hiện trước khi response bị mất; gửi lại lệnh đó có thể tạo tác dụng phụ lần nữa. Mặc định reconnect không phải cam kết “mỗi lệnh nghiệp vụ đúng một lần”. Các giới hạn được trình bày trong [Command execution reliability](https://github.com/redis/lettuce/blob/main/docs/advanced-usage/command-execution-reliability.md).
+### 9.2. One Lettuce Connection Is Not a Work Quota
 
-Ví dụ:
+A shared connection can accept many concurrent commands, but you must limit in-flight commands, buffer bytes, and application requests. When Redis is slow or disconnected, these queues become especially critical.
 
-- Đọc `GET` lại thường không tạo thêm tác dụng phụ, nhưng có thể đọc một giá trị mới hơn.
-- Gửi lại `INCR` có thể tăng hai lần nếu lần đầu đã chạy.
-- Gửi lại `SET` có TTL tương đối có thể kéo dài thời gian sống so với lần ghi đầu.
-- Retry một giao dịch có tác dụng phụ cần dựa vào định danh nghiệp vụ và cơ chế đối soát.
+Lettuce does not need a pool for many regular command cases; pooling is useful when dedicated connections are needed for transactions or blocking operations. The official documentation explains this distinction at [Connection Pooling](https://redis.github.io/lettuce/advanced-usage/connection-pooling/).
 
-Cần kiểm tra cả retry ở client, framework và mã ứng dụng. Nhiều tầng cùng retry có thể nhân số lần gửi và vượt deadline. Một client có reconnect tiện lợi vẫn đòi hỏi thiết kế idempotency đúng.
+Increasing the number of connections can help separate certain types of work, but it does not make a CPU-heavy command on Redis any cheaper. Separating connections for bulk and fast requests also does not create complete CPU/RAM isolation on the same Redis server.
 
-## 12. Serialization và topology có thể quyết định trước cả mô hình I/O
+### 9.3. Budget Across All Instances
 
-### 12.1. Chọn codec/serializer như một hợp đồng dữ liệu
+A pool of at most 50 connections across 100 instances already creates a potential 5,000 connections, not counting workers, Pub/Sub, monitoring connections, and Cluster nodes. You should budget across the entire system, not just look at a single test JVM.
 
-Redis lưu dữ liệu theo byte; việc hai thư viện đều có API String không chứng minh chúng đọc được mọi dữ liệu mà framework trước đó đã ghi. Cần thống nhất encoding khóa, định dạng value, schema và cách xử lý dữ liệu thiếu.
+With Redis Cluster, the client may manage multiple connections or pools per node. The number of seed endpoints is not the final total connection count. You need to observe actual connection counts and behavior during topology changes.
 
-Khi chuyển client, hãy kiểm tra trên byte và dữ liệu mẫu thực tế: một khóa String UTF-8 khác một khóa đã qua serializer nhị phân. TTL và tên khóa cũng phải giữ đúng ý nghĩa. Đừng để một thay đổi client vô tình tạo một không gian khóa song song mà ứng dụng cũ không đọc được.
+## 10. Choosing a Client in Spring Applications
 
-### 12.2. Cluster và Sentinel phải đúng loại client
+Spring Data Redis provides connection abstractions and templates so applications do not have to call native APIs directly. However, this abstraction does not give every connector the same capabilities or the same operational model.
 
-Một client standalone không tự trở thành client Cluster chỉ vì URL trỏ tới một node của cụm. Cần dùng cấu hình/topology tương ứng, xử lý redirect và xác minh các endpoint mà ứng dụng thực sự truy cập được.
+You need to check:
 
-Cả hai thư viện có hỗ trợ các topology phổ biến, nhưng chi tiết API và hỗ trợ của framework thay đổi theo phiên bản. Trước khi chọn, xác định nhu cầu TLS, ACL, topology refresh, replica reads, DNS và cơ chế failover của dịch vụ triển khai.
+- The Spring Data version and dependencies managed by the framework.
+- Whether imperative or reactive APIs are used.
+- How transactions, pipelines, replica reads, Cluster, and Sentinel behave through the connector.
+- Which beans have their lifecycle managed by the framework, and which are created by the application itself.
 
-Một script hoặc transaction nhiều khóa vẫn chịu ràng buộc slot của Redis Cluster. Đổi Lettuce sang Jedis hoặc ngược lại không loại bỏ ràng buộc đó. Đọc replica cũng không tự có cùng độ mới với primary; đây là quyết định nhất quán dữ liệu của ứng dụng.
+Spring Data Redis clearly distinguishes between a native Lettuce connection, which can be thread-safe, and Spring's `RedisConnection` wrapper, which must not be shared arbitrarily across threads. `RedisTemplate` manages operations/connections according to its design; do not infer thread safety of a wrapper from the native driver. Reactive support and connector differences are listed in the [Spring Data Redis drivers documentation](https://docs.spring.io/spring-data/redis/reference/redis/drivers.html).
 
-## 13. Virtual threads không xóa giới hạn kết nối
+Switching drivers may not require changing every template call, but you still need to check serialization, timeouts, transactions, null/empty handling, ordering, metrics, and connection recovery. Having the same method names at the abstraction layer does not guarantee that all operational settings are preserved.
 
-Với Java có virtual threads, mã đồng bộ có thể phù hợp cho lượng lớn tác vụ đang chờ I/O mà không cần một platform thread cho mỗi tác vụ. Điều này làm mô hình đồng bộ của Jedis hoặc Lettuce sync đáng được đánh giá trong nhiều ứng dụng.
+## 11. Timeouts, Reconnects, and Retries Are the Real Selection Criteria
 
-Tuy nhiên, virtual threads không tạo thêm socket miễn phí, không tăng năng lực Redis và không thay thế quota. Khi pool hết kết nối, nhiều virtual thread vẫn có thể chờ; khi gửi quá nhiều lệnh async, nhiều future vẫn có thể chờ. Cả hai trường hợp đều cần deadline và giới hạn công việc đang bay.
+A request can spend time in multiple places:
 
-Không kết luận chỉ từ mô hình thread rằng một client chắc chắn nhanh hơn. Cần đo trên JDK, phiên bản thư viện, TLS, workload và cơ chế giới hạn tài nguyên thật sự sẽ triển khai.
+```text
+waiting for client/pool resource
+    + connecting or TLS handshake
+    + waiting for command/response
+    + retries and application coordination
+```
 
-## 14. Kiểm chứng bằng workload của ứng dụng
+You need to budget each part to fit the request deadline. Connection open timeout is different from command timeout and different from pool borrow wait time. A worker using `BLOCK 5000` also needs a compatible I/O timeout; a timeout that is too short can cause the read loop to error continuously.
 
-Một benchmark chỉ có `PING` hoặc `GET` của một khóa rất nhỏ không đại diện cho mọi ứng dụng. Một phép so sánh hữu ích nên giữ tương đồng về:
+Jedis provides connection/socket timeout settings and has a production readiness guide at [Jedis production usage](https://redis.io/docs/latest/develop/clients/jedis/produsage/). For each client, read the exact API version configuration rather than copying property names directly from the other library's examples.
 
-| Thành phần | Điều cần cố định hoặc báo cáo |
+Lettuce has configurable reconnect and queue/replay mechanisms. A command may have already been executed by Redis before the response was lost; resending that command can cause side effects a second time. Default reconnect is not an "exactly-once per business command" guarantee. The limitations are presented in [Command execution reliability](https://github.com/redis/lettuce/blob/main/docs/advanced-usage/command-execution-reliability.md).
+
+For example:
+
+- Retrying a `GET` read usually causes no extra side effects, though it may read a newer value.
+- Resending `INCR` can increment twice if the first attempt already ran.
+- Resending `SET` with a relative TTL can extend the lifetime compared to the first write.
+- Retrying an operation with side effects needs to rely on business identifiers and reconciliation mechanisms.
+
+You need to check retries across the client, framework, and application code. Multiple layers retrying together can multiply send attempts and exceed deadlines. A client with convenient reconnect still requires proper idempotency design.
+
+## 12. Serialization and Topology Can Decide Before the I/O Model Does
+
+### 12.1. Treat Codec/Serializer Choice as a Data Contract
+
+Redis stores data as bytes; the fact that both libraries have a String API does not prove they can read all data written by a previous framework. You must align on key encoding, value format, schema, and missing data handling.
+
+When switching clients, inspect actual bytes and sample data: a UTF-8 String key differs from a key passed through a binary serializer. TTLs and key names must also preserve their meaning. Do not let a client change accidentally create a parallel keyspace that the old application cannot read.
+
+### 12.2. Cluster and Sentinel Must Use the Right Client Type
+
+A standalone client does not automatically become a Cluster client just because the URL points to a node in the cluster. You must use the corresponding configuration/topology, handle redirects, and verify the endpoints the application can actually reach.
+
+Both libraries support common topologies, but API details and framework support vary by version. Before choosing, identify TLS, ACL, topology refresh, replica reads, DNS, and failover requirements of the deployment.
+
+A multi-key script or transaction is still subject to Redis Cluster slot constraints. Switching from Lettuce to Jedis or vice versa does not remove that constraint. Replica reads also do not automatically have the same freshness as the primary; this is an application data-consistency decision.
+
+## 13. Virtual Threads Do Not Remove Connection Limits
+
+With Java virtual threads, synchronous code can suit large numbers of tasks waiting on I/O without needing a platform thread per task. This makes Jedis's synchronous model or Lettuce sync worth evaluating in many applications.
+
+However, virtual threads do not create free sockets, do not increase Redis capacity, and do not replace quotas. When a pool runs out of connections, many virtual threads can still wait; when too many async commands are sent, many futures can still wait. Both cases require deadlines and limits on in-flight work.
+
+Do not conclude from the thread model alone that one client is definitely faster. You must measure on the actual JDK, library version, TLS setup, workload, and resource-limiting mechanisms to be deployed.
+
+## 14. Validating with the Application's Workload
+
+A benchmark consisting only of `PING` or `GET` on a tiny key does not represent every application. A useful comparison should keep the following consistent:
+
+| Component | What to Fix or Report |
 | --- | --- |
-| Dữ liệu | Kích thước, encoding, phân bố key, tỷ lệ cache miss |
-| Lệnh | Tỷ lệ GET/SET/Hash/Sorted Set/Streams và kích thước response |
-| Triển khai | Standalone/Cluster, RTT, TLS, tài nguyên server |
-| Ứng dụng | JDK, warm-up, serializer, GC, deadline |
-| Tải | Tốc độ đến và mức đồng thời, burst, kích thước batch |
-| Client | Phiên bản, pool/kết nối, giới hạn in-flight, retry, caching |
-| Lỗi | Mất kết nối, failover, Redis chậm, pool hoặc queue đầy |
+| Data | Size, encoding, key distribution, cache miss rate |
+| Commands | Ratio of GET/SET/Hash/Sorted Set/Streams and response sizes |
+| Deployment | Standalone/Cluster, RTT, TLS, server resources |
+| Application | JDK, warm-up, serializer, GC, deadlines |
+| Load | Arrival rate and concurrency, bursts, batch size |
+| Client | Version, pool/connections, in-flight limits, retries, caching |
+| Failures | Disconnects, failover, slow Redis, full pool or queue |
 
-Đo thời gian từ khi ứng dụng bắt đầu cần Redis tới khi có kết quả usable, gồm cả chờ mượn và xếp hàng. Theo dõi p50, p95, p99, throughput hoàn tất, CPU, heap, GC, số kết nối và lỗi/timeout. Một cấu hình đạt throughput cao nhờ tích lũy hàng chờ rất lớn có thể không đáp ứng SLO.
+Measure the time from when the application first needs Redis until it has a usable result, including borrow waiting and queueing. Track p50, p95, p99, completion throughput, CPU, heap, GC, connection count, and errors/timeouts. A configuration achieving high throughput by accumulating huge queues may fail to meet SLOs.
 
-Nếu công cụ phát tải luôn đợi response trước khi gửi tiếp, khi hệ thống chậm thì tốc độ đến tự giảm. Cần hiểu giới hạn đó khi đánh giá quá tải, hoặc dùng mô hình tốc độ đến được kiểm soát để thấy độ dài hàng chờ và mức từ chối thật sự.
+If the load generator always waits for a response before sending the next request, the arrival rate drops automatically when the system slows down. Understand that limitation when evaluating overload, or use a controlled arrival-rate model to observe true queue lengths and rejection rates.
 
-Những tình huống đặc biệt nên có trong phép thử:
+Specific scenarios to include in tests:
 
-1. Lệnh ngắn thông thường với kết nối tái sử dụng.
-2. Response lớn chạy cùng các request nhỏ.
-3. Một consumer blocking hoạt động cùng HTTP.
-4. Nhiều transaction đồng thời.
-5. Redis không phản hồi trong một khoảng ngắn rồi phục hồi.
-6. Shutdown khi vẫn còn future, publisher hoặc transaction đang chạy.
+1. Regular short commands with reused connections.
+2. Large responses running alongside small requests.
+3. A blocking consumer operating alongside HTTP.
+4. Multiple concurrent transactions.
+5. Redis becoming unresponsive briefly and then recovering.
+6. Shutdown while futures, publishers, or transactions are still running.
 
-Mục tiêu là kiểm chứng rằng cách quản lý tài nguyên và lỗi phù hợp, không chỉ chọn cột có số ops/giây lớn nhất.
+The goal is to verify that resource and error management are appropriate, not just to pick the column with the highest ops/sec number.
 
-## 15. Ba quyết định mẫu có lý do
+## 15. Three Sample Decisions with Rationale
 
-### 15.1. API MVC đọc cache và trả dữ liệu
+### 15.1. MVC API Reading Cache and Returning Data
 
-Ứng dụng xử lý theo request đồng bộ, số lệnh ít và nhóm đã vận hành Jedis tốt. Có thể dùng pooled `RedisClient`, giới hạn thời gian chờ pool và lệnh, rồi đo p99. Nếu ứng dụng đang dùng Lettuce sync ổn định, mô hình đó cũng hợp lý; việc có API reactive không bắt buộc phải chuyển luồng xử lý sang reactive.
+The application handles synchronous requests, runs few commands, and the team already operates Jedis well. You can use pooled `RedisClient`, bound pool wait and command timeouts, and measure p99. If the application is already using Lettuce sync stably, that model is also reasonable; having a reactive API available does not force converting the processing flow to reactive.
 
-### 15.2. API reactive kết hợp nhiều nguồn I/O
+### 15.2. Reactive API Combining Multiple I/O Sources
 
-Ứng dụng trả `Mono`/`Flux` và chạy handler trên event loop. Lettuce reactive cho phép ghép Redis trong luồng xử lý. Tránh gọi Jedis đồng bộ trực tiếp trong handler. Nếu phải bọc thư viện blocking, dùng scheduler có giới hạn và tính cả tài nguyên của lớp cầu nối; lớp bọc không biến socket blocking thành I/O non-blocking native.
+The application returns `Mono`/`Flux` and runs handlers on an event loop. Lettuce reactive lets you compose Redis inside the processing pipeline. Avoid calling synchronous Jedis directly inside handlers. If you must wrap a blocking library, use a bounded scheduler and account for the bridge layer's resources; a wrapper does not turn a blocking socket into native non-blocking I/O.
 
-### 15.3. Worker Streams với lệnh đọc chờ dài
+### 15.3. Streams Worker with Long-Waiting Read Commands
 
-Worker có các vòng `XREADGROUP ... BLOCK`. Cả hai client có thể đáp ứng, nhưng cần tách tài nguyên đọc blocking khỏi lệnh HTTP/ghi kết quả. Giới hạn số worker và thông điệp đang xử lý, đặt timeout phù hợp và kiểm thử recovery. Không chọn client chỉ vì nhìn thấy phương thức async rồi dùng cùng một kết nối cho mọi vai trò.
+The worker runs `XREADGROUP ... BLOCK` loops. Both clients can handle this, but you must separate blocking read resources from HTTP/result-writing commands. Bound the number of workers and in-flight messages, set appropriate timeouts, and test recovery. Do not pick a client just because you see an async method and then share one connection across every role.
 
-## 16. Vòng đời và quyết định cần ghi lại
+## 16. Lifecycle and Decisions to Document
 
-Một vòng đời rõ ràng:
+A clear lifecycle:
 
 ```text
-Khởi động → tạo client và tài nguyên dùng chung
-          → mở các kết nối/pool theo vai trò
-Phục vụ   → tái sử dụng, giới hạn tải, quan sát lỗi
-Dừng      → ngừng nhận việc mới
-          → hoàn tất/hủy có kiểm soát công việc đang chờ
-          → đóng kết nối/context
-          → đóng client và tài nguyên do mình sở hữu
+Startup   → create client and shared resources
+          → open connections/pools by role
+Serving   → reuse, limit load, observe errors
+Shutdown  → stop accepting new work
+          → complete/cancel in-flight work in a controlled way
+          → close connections/contexts
+          → close the client and owned resources
 ```
 
-Nếu chia sẻ tài nguyên Netty hoặc executor giữa nhiều client, chỉ thành phần sở hữu mới đóng tài nguyên dùng chung. Không để một request hoặc một bean phụ đóng client mà các thành phần khác vẫn dùng.
+If Netty resources or executors are shared across multiple clients, only the owning component should close the shared resources. Do not let a single request or a secondary bean close a client that other components still use.
 
-Có thể ghi quyết định lựa chọn ngắn gọn theo mẫu:
+You can document the selection decision concisely using this template:
 
 ```text
-Mô hình xử lý: đồng bộ / async / reactive
-JDK, framework và phiên bản client: ...
-Topology Redis: ...
-Thao tác blocking/transaction cần tài nguyên riêng: ...
-Giới hạn kết nối hoặc in-flight: ...
-Ngân sách timeout và chính sách retry: ...
+Execution model: sync / async / reactive
+JDK, framework, and client version: ...
+Redis topology: ...
+Blocking/transaction operations needing dedicated resources: ...
+Connection or in-flight limits: ...
+Timeout budget and retry policy: ...
 Codec/serializer: ...
-Kết quả đo và các kịch bản lỗi đã kiểm chứng: ...
-Lý do chọn và điều kiện cần đánh giá lại: ...
+Measurement results and verified failure scenarios: ...
+Rationale and conditions for re-evaluation: ...
 ```
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao một ứng dụng đồng bộ vẫn có thể dùng Lettuce phù hợp?
-2. Pooled `RedisClient` của Jedis khác một đối tượng `Jedis` thô ở đâu khi có nhiều luồng?
-3. `StatefulRedisConnection` thread-safe có bảo đảm hai luồng được tự do trộn `MULTI` và lệnh thường không?
-4. Gọi `BLPOP` qua API async có làm kết nối Redis không còn bị giữ trong lúc chờ không?
-5. Vì sao một `Mono` được tạo rồi bỏ đi có thể chưa thực hiện lệnh Redis?
-6. Nếu đổi client nhưng giữ nguyên phương thức `get()`, những hợp đồng dữ liệu nào vẫn phải kiểm tra?
-7. Tại sao retry `INCR` sau timeout cần thận trọng hơn retry một phép đọc?
-8. Vì sao virtual threads hoặc một kết nối multiplexing vẫn cần giới hạn công việc đồng thời?
+1. Why can a synchronous application still use Lettuce appropriately?
+2. How does Jedis's pooled `RedisClient` differ from a raw `Jedis` object when multiple threads are present?
+3. Does a thread-safe `StatefulRedisConnection` guarantee two threads can freely mix `MULTI` and regular commands?
+4. Does calling `BLPOP` via the async API prevent the Redis connection from being held while waiting?
+5. Why might a `Mono` that is created and discarded never execute a Redis command?
+6. If you switch clients while keeping the `get()` method name, what data contracts still need to be checked?
+7. Why does retrying `INCR` after a timeout require more caution than retrying a read?
+8. Why do virtual threads or a multiplexed connection still need concurrency limits?
 
-Lựa chọn tốt là lựa chọn phù hợp với cách ứng dụng thực thi, giữ tài nguyên trong giới hạn và xử lý lỗi có ý nghĩa. Lettuce cung cấp nhiều mô hình API; Jedis cung cấp cách gọi đồng bộ với cơ chế pool ở client hiện đại. Cả hai cần phạm vi kết nối đúng, cấu hình phiên bản tương thích và bằng chứng từ workload thực tế.
+A good choice is one that matches how the application executes, keeps resources bounded, and handles errors meaningfully. Lettuce offers multiple API models; Jedis offers synchronous calls with a pooling mechanism in its modern client. Both require proper connection scoping, compatible version configuration, and evidence from real workloads.

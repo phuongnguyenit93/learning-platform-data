@@ -1,64 +1,64 @@
-# Tạo hai View cùng phản ánh một Model
+# Creating Two Views Reflecting the Same Model
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Trong bài thực hành này, bạn sẽ xây dựng một ứng dụng quản lý danh mục sách bằng Spring MVC và Thymeleaf. Cùng một nguồn dữ liệu danh mục sẽ được trình bày qua hai View khác nhau:
+In this hands-on exercise, you will build a book catalog management application using Spring MVC and Thymeleaf. The same catalog data source will be presented through two different Views:
 
-- **View danh sách** hiển thị từng cuốn sách và biểu mẫu cập nhật số bản có sẵn.
-- **View tổng quan** hiển thị số đầu sách, tổng số bản có sẵn và danh sách rút gọn.
+- **List View** displays each book along with a form to update the number of available copies.
+- **Summary View** displays the total number of titles, total available copies, and a condensed list.
 
-Khi số bản có sẵn của một cuốn sách được cập nhật, cả hai View phải phản ánh giá trị mới sau khi tải lại. Bài tập giúp bạn quan sát cách Model cung cấp dữ liệu cho nhiều View mà không nhân đôi nguồn dữ liệu hoặc quy tắc nghiệp vụ.
+When a book's available copies are updated, both Views must reflect the new value upon reload. This exercise helps you observe how a Model supplies data to multiple Views without duplicating the data source or business rules.
 
-Ứng dụng sử dụng Java 17+, Spring Boot 3.x, Spring MVC và Thymeleaf. Dữ liệu được lưu trong repository giả lập bằng bộ nhớ để bạn tập trung vào luồng MVC; khi hoàn thành, bạn có thể thay repository này bằng database mà không phải viết lại hai template.
+The application uses Java 17+, Spring Boot 3.x, Spring MVC, and Thymeleaf. Data is stored in an in-memory mock repository so you can focus on the MVC flow; once finished, you can replace this repository with a database without rewriting either template.
 
-Sau khi hoàn thành, bạn có thể:
+After completion, you will be able to:
 
-- Phân biệt domain Model, Spring MVC Model và View Model.
-- Tạo một nguồn dữ liệu danh mục dùng chung.
-- Dùng Controller đưa cùng một View Model vào hai template.
-- Render cùng dữ liệu theo hai cách trình bày khác nhau.
-- Cập nhật dữ liệu qua POST và điều hướng theo Post/Redirect/Get.
-- Viết kiểm thử xác nhận cả hai View phản ánh cùng trạng thái mới.
+- Distinguish between Domain Model, Spring MVC Model, and View Model.
+- Create a shared catalog data source.
+- Use a Controller to pass the same View Model to two templates.
+- Render the same data in two different presentation formats.
+- Update data via POST and redirect following Post/Redirect/Get.
+- Write tests verifying that both Views reflect the same updated state.
 
-## 1. Bài toán
+## 1. Problem Statement
 
-Một thư viện nhỏ cần trang quản lý danh mục sách. Nhân viên có hai cách xem dữ liệu:
+A small library needs a book catalog management page. Staff have two ways to view the data:
 
-1. Trang danh sách để xem từng sách và cập nhật số bản có sẵn.
-2. Trang tổng quan để xem số lượng đầu sách và tổng số bản có sẵn.
+1. A list page to view each book and update its available copies.
+2. A summary page to view the number of titles and total available copies.
 
-Dữ liệu mẫu ban đầu:
+Initial sample data:
 
-| ID | Tên sách | Tác giả | Số bản có sẵn |
+| ID | Book Title | Author | Available Copies |
 |---:|---|---|---:|
-| 1 | Java căn bản | Nguyễn An | 3 |
-| 2 | Thiết kế ứng dụng web | Trần Bình | 5 |
+| 1 | Java Fundamentals | Nguyen An | 3 |
+| 2 | Web Application Design | Tran Binh | 5 |
 
-Vì vậy, tổng số đầu sách là 2 và tổng số bản có sẵn là 8.
+Therefore, the total number of titles is 2 and the total available copies is 8.
 
-Nhân viên cập nhật sách có ID 1 từ 3 bản thành 7 bản. Sau khi lưu:
+A staff member updates book ID 1 from 3 copies to 7 copies. After saving:
 
-- Trang danh sách phải hiển thị sách Java căn bản có 7 bản.
-- Trang tổng quan phải hiển thị tổng số bản có sẵn là 12.
-- Cả hai trang phải lấy dữ liệu từ cùng một nguồn trạng thái.
+- The list page must show Java Fundamentals with 7 copies.
+- The summary page must show a total of 12 available copies.
+- Both pages must fetch data from the same state source.
 
-## 2. Phân biệt ba khái niệm Model
+## 2. Distinguishing Three Model Concepts
 
-Trong bài này, từ Model có thể chỉ ba thứ liên quan nhưng không đồng nhất:
+In this exercise, the word Model can refer to three related but distinct things:
 
-| Khái niệm | Vai trò trong bài |
+| Concept | Role in this exercise |
 |---|---|
-| Domain Model | Book biểu diễn một cuốn sách và trạng thái nghiệp vụ của nó |
-| Spring MVC Model | Đối tượng theo từng request, dùng để chuyển thuộc tính từ Controller sang View |
-| View Model | BookCatalogViewModel là dữ liệu đã được chuẩn bị cho nhu cầu trình bày |
+| Domain Model | Book represents a book and its business state |
+| Spring MVC Model | Per-request object used to pass attributes from Controller to View |
+| View Model | BookCatalogViewModel is data prepared for presentation needs |
 
-Hai request HTTP không chia sẻ cùng một đối tượng org.springframework.ui.Model. Mỗi request có Model container riêng. Điều được chia sẻ là nguồn dữ liệu danh mục và hợp đồng View Model: cả hai Controller method đều lấy trạng thái từ cùng service rồi đưa thuộc tính tên catalog vào Model của request tương ứng.
+Two HTTP requests do not share the same org.springframework.ui.Model instance. Each request has its own Model container. What is shared is the catalog data source and the View Model contract: both Controller methods retrieve state from the same service and place an attribute named catalog into their respective request's Model.
 
-Phân biệt này giúp tránh một cách hiểu sai: không nên lưu một Spring Model mutable toàn cục để nhiều người dùng cùng truy cập. Trạng thái dùng chung thuộc repository/service; Spring Model chỉ là túi dữ liệu trình bày của một request.
+This distinction helps avoid a misconception: you should not store a global mutable Spring Model for multiple users to access simultaneously. Shared state belongs to the repository/service; the Spring Model is merely a presentation data bag for a single request.
 
-## 3. Chuẩn bị dự án
+## 3. Preparing the Project
 
-Tạo một dự án Spring Boot với Java 17 trở lên và Maven. Thêm các dependency sau vào pom.xml:
+Create a Spring Boot project with Java 17 or later and Maven. Add the following dependencies to pom.xml:
 
     <project xmlns="http://maven.apache.org/POM/4.0.0"
              xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -109,7 +109,7 @@ Tạo một dự án Spring Boot với Java 17 trở lên và Maven. Thêm các 
         </build>
     </project>
 
-Cấu trúc thư mục:
+Directory structure:
 
     src/
       main/
@@ -135,11 +135,11 @@ Cấu trúc thư mục:
         java/com/example/mvctwoviews/
           BookViewsIntegrationTest.java
 
-Nếu dùng Spring Initializr, chọn Spring Web, Thymeleaf và Spring Boot Starter Test. Giữ các package con bên dưới package chứa class ứng dụng để component scanning tìm thấy Controller, Service và Repository.
+If using Spring Initializr, select Spring Web, Thymeleaf, and Spring Boot Starter Test. Keep subpackages beneath the package containing the application class so component scanning finds the Controller, Service, and Repository.
 
-## 4. Tạo class khởi động ứng dụng
+## 4. Creating the Application Startup Class
 
-Tạo file MvcTwoViewsApplication.java:
+Create MvcTwoViewsApplication.java:
 
     package com.example.mvctwoviews;
 
@@ -154,11 +154,11 @@ Tạo file MvcTwoViewsApplication.java:
         }
     }
 
-@SpringBootApplication bật auto-configuration và component scanning cho package ứng dụng cùng các package con.
+@SpringBootApplication enables auto-configuration and component scanning for the application package and its subpackages.
 
-## 5. Tạo Domain Model Book
+## 5. Creating the Domain Model Book
 
-Tạo file model/Book.java:
+Create model/Book.java:
 
     package com.example.mvctwoviews.model;
 
@@ -171,18 +171,18 @@ Tạo file model/Book.java:
         public Book {
             if (availableCopies < 0) {
                 throw new IllegalArgumentException(
-                        "Số bản có sẵn không được âm");
+                        "Available copies must not be negative");
             }
         }
     }
 
-Book biểu diễn dữ liệu nghiệp vụ của một cuốn sách. Record giúp tạo object bất biến: khi số bản thay đổi, repository sẽ lưu một Book mới thay cho việc sửa trực tiếp object hiện có.
+Book represents the business data of a book. Using a record creates an immutable object: when the number of copies changes, the repository stores a new Book instead of mutating the existing object directly.
 
-Quy tắc số bản không âm được bảo vệ ngay trong constructor. Như vậy, mọi nơi tạo Book đều phải tuân theo bất biến này, không chỉ form trên giao diện.
+The non-negative copy count rule is protected right in the constructor. Thus, anywhere a Book is constructed must satisfy this invariant, not just the UI form.
 
-## 6. Tạo repository dùng chung
+## 6. Creating the Shared Repository
 
-Tạo file repository/InMemoryBookRepository.java:
+Create repository/InMemoryBookRepository.java:
 
     package com.example.mvctwoviews.repository;
 
@@ -203,10 +203,10 @@ Tạo file repository/InMemoryBookRepository.java:
 
         public InMemoryBookRepository() {
             books.put(1L, new Book(
-                    1L, "Java căn bản", "Nguyễn An", 3));
+                    1L, "Java Fundamentals", "Nguyen An", 3));
 
             books.put(2L, new Book(
-                    2L, "Thiết kế ứng dụng web", "Trần Bình", 5));
+                    2L, "Web Application Design", "Tran Binh", 5));
         }
 
         public List<Book> findAll() {
@@ -232,13 +232,13 @@ Tạo file repository/InMemoryBookRepository.java:
         }
     }
 
-Repository là một Spring singleton bean, nên các request trong cùng một instance ứng dụng truy cập cùng map books. ConcurrentHashMap hỗ trợ thao tác cập nhật an toàn hơn khi có nhiều request đồng thời; computeIfPresent thay giá trị cho một ID theo một thao tác nguyên tử trên key đó.
+The Repository is a Spring singleton bean, so requests within the same application instance access the same books map. ConcurrentHashMap supports safer updates when concurrent requests occur; computeIfPresent replaces the value for an ID as an atomic operation on that key.
 
-Đây chỉ là repository minh họa. Dữ liệu trong bộ nhớ sẽ mất khi ứng dụng khởi động lại và không được chia sẻ giữa nhiều instance chạy độc lập. Khi triển khai thực tế, thay bằng database hoặc một kho lưu trữ dùng chung.
+This is only an illustrative repository. In-memory data is lost when the application restarts and is not shared across independently running instances. In real deployments, replace it with a database or shared data store.
 
-## 7. Tạo View Model dùng cho cả hai View
+## 7. Creating the View Model Used by Both Views
 
-Tạo file viewmodel/BookItemView.java:
+Create viewmodel/BookItemView.java:
 
     package com.example.mvctwoviews.viewmodel;
 
@@ -249,7 +249,7 @@ Tạo file viewmodel/BookItemView.java:
             int availableCopies) {
     }
 
-Tạo file viewmodel/BookCatalogViewModel.java:
+Create viewmodel/BookCatalogViewModel.java:
 
     package com.example.mvctwoviews.viewmodel;
 
@@ -265,13 +265,13 @@ Tạo file viewmodel/BookCatalogViewModel.java:
         }
     }
 
-BookItemView chỉ chứa những trường cần hiển thị. BookCatalogViewModel gom danh sách và các số liệu tổng hợp để View không phải tự tính toán.
+BookItemView contains only the fields needed for display. BookCatalogViewModel bundles the list and aggregate metrics so the View does not have to perform calculations itself.
 
-Cả trang danh sách và trang tổng quan sẽ dùng cùng kiểu BookCatalogViewModel, cùng tên thuộc tính catalog và cùng các trường. Nhờ đó, hai template có thể chọn cách trình bày khác nhau mà không tự truy cập repository.
+Both the list page and the summary page will use the same BookCatalogViewModel type, the same catalog attribute name, and the same fields. As a result, both templates can choose different presentation layouts without accessing the repository directly.
 
-## 8. Tạo service cung cấp Model cho View
+## 8. Creating the Service Providing the Model for Views
 
-Tạo file service/BookCatalogService.java:
+Create service/BookCatalogService.java:
 
     package com.example.mvctwoviews.service;
 
@@ -315,7 +315,7 @@ Tạo file service/BookCatalogService.java:
 
             if (availableCopies < 0) {
                 throw new IllegalArgumentException(
-                        "Số bản có sẵn không được âm");
+                        "Available copies must not be negative");
             }
 
             return repository.updateAvailableCopies(
@@ -332,13 +332,13 @@ Tạo file service/BookCatalogService.java:
         }
     }
 
-getCatalog() luôn đọc trạng thái hiện tại từ repository và tạo một View Model mới. Hai request gọi method này sẽ nhận hai object View Model riêng, nhưng chúng được tạo từ cùng nguồn dữ liệu.
+getCatalog() always reads the current state from the repository and builds a new View Model. Two requests calling this method receive two separate View Model objects, yet they are built from the same data source.
 
-updateAvailableCopies() thay đổi nguồn dữ liệu. Request kế tiếp gọi getCatalog() sẽ nhận trạng thái mới. Service là nơi điều phối thao tác cập nhật; Controller không cần biết map được lưu như thế nào.
+updateAvailableCopies() modifies the data source. The next request calling getCatalog() will receive the updated state. The Service coordinates the update operation; the Controller does not need to know how the map is stored.
 
-## 9. Tạo Controller với hai endpoint View
+## 9. Creating the Controller with Two View Endpoints
 
-Tạo file web/BookController.java:
+Create web/BookController.java:
 
     package com.example.mvctwoviews.web;
 
@@ -391,7 +391,7 @@ Tạo file web/BookController.java:
             if (availableCopies < 0) {
                 redirectAttributes.addFlashAttribute(
                         "errorMessage",
-                        "Số bản có sẵn phải lớn hơn hoặc bằng 0.");
+                        "Available copies must be greater than or equal to 0.");
 
                 return "redirect:/books";
             }
@@ -403,48 +403,48 @@ Tạo file web/BookController.java:
             if (!updated) {
                 throw new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
-                        "Không tìm thấy sách");
+                        "Book not found");
             }
 
             redirectAttributes.addFlashAttribute(
                     "successMessage",
-                    "Đã cập nhật số bản có sẵn.");
+                    "Available copies updated.");
 
             return "redirect:/books";
         }
     }
 
-Hai method GET khác nhau về View được trả về, nhưng cùng gọi catalogService.getCatalog() và cùng thêm thuộc tính catalog vào Spring Model. Hai template sẽ nhận cùng cấu trúc dữ liệu.
+The two GET methods differ in the View they return, but both call catalogService.getCatalog() and both add the catalog attribute to the Spring Model. Both templates will receive the same data structure.
 
-POST cập nhật dữ liệu rồi redirect về /books. Đây là mẫu Post/Redirect/Get: sau khi POST thành công, browser nhận redirect và tải lại trang bằng GET. Người dùng refresh trang sẽ không vô tình gửi lại POST vừa thực hiện.
+POST updates the data and then redirects to /books. This is the Post/Redirect/Get pattern: after a successful POST, the browser receives a redirect and reloads the page with GET. Refreshing the page will not accidentally resubmit the previous POST.
 
-Nếu ID không tồn tại, Controller trả 404. Giá trị âm bị từ chối và hiển thị thông báo. Giá trị không chuyển đổi được thành số nguyên sẽ gặp lỗi binding/conversion của Spring MVC.
+If the ID does not exist, the Controller returns 404. Negative values are rejected and display a message. Values that cannot be converted to an integer will encounter a Spring MVC binding/conversion error.
 
-## 10. Tạo View thứ nhất: trang danh sách
+## 10. Creating the First View: List Page
 
-Tạo file resources/templates/books/list.html:
+Create resources/templates/books/list.html:
 
     <!DOCTYPE html>
-    <html lang="vi" xmlns:th="http://www.thymeleaf.org">
+    <html lang="en" xmlns:th="http://www.thymeleaf.org">
     <head>
         <meta charset="UTF-8">
-        <title>Danh sách sách</title>
+        <title>Book List</title>
     </head>
     <body>
         <header>
-            <h1>Danh sách sách</h1>
+            <h1>Book List</h1>
             <nav>
-                <a th:href="@{/books/summary}">Xem tổng quan</a>
+                <a th:href="@{/books/summary}">View summary</a>
             </nav>
         </header>
 
         <p>
-            Tổng số đầu sách:
+            Total book titles:
             <strong th:text="${catalog.totalBooks}">0</strong>
         </p>
 
         <p>
-            Tổng số bản có sẵn:
+            Total available copies:
             <strong th:text="${catalog.totalAvailableCopies}">0</strong>
         </p>
 
@@ -460,24 +460,24 @@ Tạo file resources/templates/books/list.html:
             <thead>
                 <tr>
                     <th>ID</th>
-                    <th>Tên sách</th>
-                    <th>Tác giả</th>
-                    <th>Số bản có sẵn</th>
-                    <th>Cập nhật</th>
+                    <th>Book Title</th>
+                    <th>Author</th>
+                    <th>Available Copies</th>
+                    <th>Update</th>
                 </tr>
             </thead>
             <tbody>
                 <tr th:each="book : ${catalog.books}">
                     <td th:text="${book.id}">1</td>
-                    <td th:text="${book.title}">Java căn bản</td>
-                    <td th:text="${book.author}">Nguyễn An</td>
+                    <td th:text="${book.title}">Java Fundamentals</td>
+                    <td th:text="${book.author}">Nguyen An</td>
                     <td th:text="${book.availableCopies}">3</td>
                     <td>
                         <form
                             th:action="@{/books/{id}/copies(id=${book.id})}"
                             method="post">
                             <label>
-                                Số bản mới
+                                New copies
                                 <input
                                     type="number"
                                     name="availableCopies"
@@ -485,7 +485,7 @@ Tạo file resources/templates/books/list.html:
                                     required
                                     th:value="${book.availableCopies}">
                             </label>
-                            <button type="submit">Lưu</button>
+                            <button type="submit">Save</button>
                         </form>
                     </td>
                 </tr>
@@ -494,104 +494,104 @@ Tạo file resources/templates/books/list.html:
     </body>
     </html>
 
-Trang này dùng catalog.books để lặp qua danh sách. Mỗi dòng hiển thị thông tin sách và có form gửi số bản mới đến endpoint POST.
+This page uses catalog.books to iterate through the list. Each row displays book information and includes a form that submits the new copy count to the POST endpoint.
 
-Các số liệu tổng hợp cũng được lấy từ catalog; template chỉ hiển thị dữ liệu, không tự truy vấn repository hoặc tính tổng từ database.
+Aggregate metrics are also read from catalog; the template only displays data, without querying the repository or summing from the database itself.
 
-## 11. Tạo View thứ hai: trang tổng quan
+## 11. Creating the Second View: Summary Page
 
-Tạo file resources/templates/books/summary.html:
+Create resources/templates/books/summary.html:
 
     <!DOCTYPE html>
-    <html lang="vi" xmlns:th="http://www.thymeleaf.org">
+    <html lang="en" xmlns:th="http://www.thymeleaf.org">
     <head>
         <meta charset="UTF-8">
-        <title>Tổng quan danh mục</title>
+        <title>Catalog Summary</title>
     </head>
     <body>
         <header>
-            <h1>Tổng quan danh mục sách</h1>
+            <h1>Book Catalog Summary</h1>
             <nav>
-                <a th:href="@{/books}">Quay lại danh sách</a>
+                <a th:href="@{/books}">Back to list</a>
             </nav>
         </header>
 
         <section>
-            <h2>Chỉ số danh mục</h2>
+            <h2>Catalog Metrics</h2>
 
             <p>
-                Số đầu sách:
+                Number of titles:
                 <strong th:text="${catalog.totalBooks}">0</strong>
             </p>
 
             <p>
-                Tổng số bản có sẵn:
+                Total available copies:
                 <strong th:text="${catalog.totalAvailableCopies}">0</strong>
             </p>
         </section>
 
         <section>
-            <h2>Sách trong danh mục</h2>
+            <h2>Books in Catalog</h2>
             <ul>
                 <li th:each="book : ${catalog.books}">
-                    <strong th:text="${book.title}">Java căn bản</strong>
+                    <strong th:text="${book.title}">Java Fundamentals</strong>
                     <span> — </span>
                     <span th:text="${book.availableCopies}">3</span>
-                    <span> bản có sẵn</span>
+                    <span> available copies</span>
                 </li>
             </ul>
         </section>
     </body>
     </html>
 
-Trang tổng quan dùng cùng catalog nhưng trình bày dữ liệu theo dạng chỉ số và danh sách rút gọn. Template không cần biết dữ liệu được lưu trong ConcurrentHashMap, database hay một dịch vụ bên ngoài.
+The summary page uses the same catalog but presents the data as metrics and a condensed list. The template does not need to know whether data is stored in a ConcurrentHashMap, a database, or an external service.
 
-## 12. Chạy ứng dụng và kiểm tra bằng trình duyệt
+## 12. Running the Application and Verifying in the Browser
 
-Tại thư mục dự án, chạy:
+From the project directory, run:
 
     mvnw.cmd spring-boot:run
 
-Nếu đã cài Maven, có thể dùng:
+If Maven is installed, you can use:
 
     mvn spring-boot:run
 
-Mở hai URL:
+Open the two URLs:
 
-- http://localhost:8080/books — trang danh sách.
-- http://localhost:8080/books/summary — trang tổng quan.
+- http://localhost:8080/books — the list page.
+- http://localhost:8080/books/summary — the summary page.
 
-### Kết quả ban đầu mong đợi
+### Expected Initial Results
 
-| Chỉ số | Giá trị |
+| Metric | Value |
 |---|---:|
-| Số đầu sách | 2 |
-| Tổng số bản có sẵn | 8 |
+| Number of titles | 2 |
+| Total available copies | 8 |
 
-| Sách | Số bản |
+| Book | Copies |
 |---|---:|
-| Java căn bản | 3 |
-| Thiết kế ứng dụng web | 5 |
+| Java Fundamentals | 3 |
+| Web Application Design | 5 |
 
-Thử cập nhật Java căn bản từ 3 lên 7 tại trang danh sách. Sau khi nhấn Lưu, ứng dụng redirect về /books. Mở trang tổng quan hoặc tải lại trang đó.
+Try updating Java Fundamentals from 3 to 7 on the list page. After clicking Save, the application redirects to /books. Open the summary page or reload it.
 
-### Kết quả sau khi cập nhật
+### Results After Update
 
-| Chỉ số | Giá trị |
+| Metric | Value |
 |---|---:|
-| Số đầu sách | 2 |
-| Tổng số bản có sẵn | 12 |
+| Number of titles | 2 |
+| Total available copies | 12 |
 
-| Sách | Số bản |
+| Book | Copies |
 |---|---:|
-| Java căn bản | 7 |
-| Thiết kế ứng dụng web | 5 |
+| Java Fundamentals | 7 |
+| Web Application Design | 5 |
 
-Nếu trang danh sách hiển thị 7 nhưng trang tổng quan vẫn hiển thị 8, hãy kiểm tra xem hai Controller method có gọi cùng BookCatalogService và service có đọc cùng repository bean hay không.
+If the list page shows 7 while the summary page still shows 8, check whether both Controller methods call the same BookCatalogService and whether the service reads from the same repository bean.
 
-## 13. Kiểm thử hai View cùng phản ánh dữ liệu
+## 13. Testing That Both Views Reflect the Same Data
 
-Tạo file src/test/java/com/example/mvctwoviews/BookViewsIntegrationTest.java:
+Create src/test/java/com/example/mvctwoviews/BookViewsIntegrationTest.java:
 
     package com.example.mvctwoviews;
 
@@ -677,92 +677,92 @@ Tạo file src/test/java/com/example/mvctwoviews/BookViewsIntegrationTest.java:
         }
     }
 
-Test này xác nhận:
+This test verifies:
 
-1. GET /books chọn View books/list và cung cấp thuộc tính catalog.
-2. GET /books/summary chọn View books/summary và cũng cung cấp catalog.
-3. Hai View Model có cùng giá trị ban đầu.
-4. POST cập nhật số bản sách thành công và redirect.
-5. HTML danh sách phản ánh số bản mới là 7.
-6. HTML tổng quan phản ánh tổng số mới là 12.
+1. GET /books selects the books/list View and provides the catalog attribute.
+2. GET /books/summary selects the books/summary View and also provides catalog.
+3. Both View Models have equal initial values.
+4. POST updates the book copy count successfully and redirects.
+5. The list HTML reflects the new copy count of 7.
+6. The summary HTML reflects the new total of 12.
 
-assertEquals so sánh giá trị của hai record View Model, không yêu cầu hai request dùng cùng một object Spring Model. Đây là điều mong muốn: request có container riêng nhưng đọc cùng trạng thái nghiệp vụ.
+assertEquals compares the values of the two View Model records rather than requiring the two requests to share the same Spring Model object. This is the desired behavior: each request has its own container while reading the same business state.
 
-Chạy kiểm thử:
+Run the tests:
 
     mvnw.cmd test
 
-Nếu dùng Maven đã cài:
+If using an installed Maven:
 
     mvn test
 
-## 14. Kiểm tra các trường hợp biên
+## 14. Testing Edge Cases
 
-Sau khi luồng chính hoạt động, bổ sung kiểm thử cho các trường hợp:
+Once the main flow works, add tests for the following cases:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Cập nhật số bản thành 0 | Chấp nhận; cả hai View hiển thị 0 và tổng mới |
-| Cập nhật số bản âm | Redirect về danh sách với thông báo lỗi; dữ liệu không đổi |
-| ID sách không tồn tại | Trả 404 |
-| Giá trị không phải số nguyên | Spring MVC trả lỗi binding/conversion phù hợp |
-| Tải lại trang tổng quan sau cập nhật | Hiển thị dữ liệu mới từ repository |
-| Mở danh sách và tổng quan trên hai tab | Mỗi request mới đọc trạng thái hiện tại |
+| Update copies to 0 | Accepted; both Views show 0 and the updated total |
+| Update with negative copies | Redirects to the list with an error message; data unchanged |
+| Non-existent book ID | Returns 404 |
+| Non-integer value | Spring MVC returns an appropriate binding/conversion error |
+| Reload summary page after update | Displays updated data from the repository |
+| Open list and summary in two tabs | Each new request reads the current state |
 
-Trong ví dụ, form HTML có min="0" để hỗ trợ người dùng, nhưng kiểm tra ở Controller và bất biến trong Book mới bảo vệ phía server. Client có thể bỏ qua thuộc tính HTML và gửi request trực tiếp.
+In the example, the HTML form has min="0" to assist users, but validation in the Controller and the invariant in Book provide server-side protection. Clients can bypass HTML attributes and send requests directly.
 
-Ứng dụng hiện chưa bật Spring Security. Nếu bổ sung session authentication, hãy bật CSRF protection và bảo đảm form POST có CSRF token theo cấu hình Spring Security. Không tắt CSRF chỉ để làm cho form hoạt động.
+Spring Security is not currently enabled in this application. If you add session authentication, enable CSRF protection and ensure POST forms include a CSRF token as configured by Spring Security. Do not disable CSRF just to make forms work.
 
-## 15. Bài tập mở rộng
+## 15. Extension Exercises
 
-### Mở rộng 1: Thêm View thứ ba
+### Extension 1: Add a Third View
 
-Tạo trang /books/available chỉ liệt kê sách có ít nhất một bản có sẵn. View mới vẫn phải lấy dữ liệu từ BookCatalogService, không tạo repository hoặc danh sách riêng.
+Create a /books/available page that lists only books with at least one available copy. The new View must still retrieve data from BookCatalogService without creating a separate repository or list.
 
-### Mở rộng 2: Thêm tìm kiếm
+### Extension 2: Add Search
 
-Thêm query parameter q cho trang danh sách. Kết quả tìm kiếm phải được tạo từ cùng nguồn dữ liệu. Xác định rõ tổng số sách trong toàn danh mục và số kết quả sau lọc là hai chỉ số khác nhau.
+Add a query parameter q to the list page. Search results must be produced from the same data source. Clearly distinguish between total books in the entire catalog and the count of filtered results as two separate metrics.
 
-### Mở rộng 3: Thêm validation bằng Bean Validation
+### Extension 3: Add Validation with Bean Validation
 
-Tạo request/form DTO với @Min(0) và dùng @Valid cùng BindingResult. Khi validation thất bại, render lại form với lỗi phù hợp. Bảo đảm không cập nhật repository khi dữ liệu không hợp lệ.
+Create a request/form DTO with @Min(0) and use @Valid along with BindingResult. When validation fails, re-render the form with appropriate errors. Ensure the repository is not updated when data is invalid.
 
-### Mở rộng 4: Thay repository bằng database
+### Extension 4: Replace the Repository with a Database
 
-Thay InMemoryBookRepository bằng Spring Data JPA repository. Giữ nguyên BookCatalogService, BookCatalogViewModel và hai template nếu hợp đồng dữ liệu không đổi. Đây là cách kiểm tra mức độ tách biệt giữa persistence và presentation.
+Replace InMemoryBookRepository with a Spring Data JPA repository. Keep BookCatalogService, BookCatalogViewModel, and both templates unchanged if the data contract remains the same. This tests the degree of separation between persistence and presentation.
 
-### Mở rộng 5: Dùng fragment chung
+### Extension 5: Use a Shared Fragment
 
-Tạo Thymeleaf fragment cho thanh điều hướng hoặc phần chỉ số danh mục. Cả hai View có thể include fragment nhưng vẫn giữ bố cục riêng. Không chuyển truy vấn dữ liệu vào fragment.
+Create a Thymeleaf fragment for the navigation bar or the catalog metrics section. Both Views can include the fragment while keeping their own layouts. Do not move data queries into the fragment.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-1. Hai endpoint GET dùng cùng dữ liệu nhưng trả hai tên View khác nhau ở đâu trong Controller?
-2. Vì sao không nên lưu một đối tượng Spring Model toàn cục cho hai request?
-3. BookCatalogViewModel khác Book ở điểm nào?
-4. Nếu hai template cùng tự truy vấn repository, vấn đề thiết kế nào có thể xuất hiện?
-5. Vì sao POST cập nhật xong nên redirect thay vì render trực tiếp trang danh sách?
-6. Nếu thay repository bằng database, những thành phần nào có thể giữ nguyên?
-7. Làm thế nào kiểm tra rằng cả hai View thật sự phản ánh cùng trạng thái sau cập nhật?
-8. Nếu ứng dụng chạy nhiều instance, repository in-memory hiện tại có còn bảo đảm hai instance nhìn thấy cùng dữ liệu không? Vì sao?
+1. Where in the Controller do the two GET endpoints use the same data yet return two different View names?
+2. Why should a single global Spring Model object not be stored for two requests?
+3. How does BookCatalogViewModel differ from Book?
+4. If both templates queried the repository themselves, what design problems could arise?
+5. Why should a successful update POST redirect instead of directly rendering the list page?
+6. If the repository is replaced by a database, which components can remain unchanged?
+7. How can you verify that both Views genuinely reflect the same state after an update?
+8. If the application runs multiple instances, does the current in-memory repository still guarantee that two instances see the same data? Why or why not?
 
-## 17. Tiêu chí hoàn thành
+## 17. Completion Criteria
 
-Bài thực hành được xem là hoàn thành khi:
+The hands-on exercise is considered complete when:
 
-- Ứng dụng khởi động được.
-- /books render đúng View danh sách.
-- /books/summary render đúng View tổng quan.
-- Cả hai endpoint dùng cùng BookCatalogService.
-- Cả hai đưa thuộc tính catalog vào Spring Model.
-- Cả hai template dùng cùng hợp đồng BookCatalogViewModel.
-- Cập nhật số bản qua POST làm thay đổi nguồn dữ liệu dùng chung.
-- Sau redirect và tải lại, cả hai View hiển thị giá trị mới.
-- Giá trị âm bị từ chối và ID không tồn tại được xử lý phù hợp.
-- Integration test xác nhận hai View phản ánh cùng dữ liệu.
+- The application starts up cleanly.
+- /books renders the list View correctly.
+- /books/summary renders the summary View correctly.
+- Both endpoints use the same BookCatalogService.
+- Both place the catalog attribute into the Spring Model.
+- Both templates use the same BookCatalogViewModel contract.
+- Updating copy counts via POST modifies the shared data source.
+- After redirecting and reloading, both Views display the new values.
+- Negative values are rejected and non-existent IDs are handled appropriately.
+- Integration tests confirm that both Views reflect the same data.
 
-## Kết luận
+## Conclusion
 
-Hai View có thể trình bày cùng một Model theo những cách khác nhau mà không cần nhân đôi dữ liệu hoặc logic truy cập. Trong bài thực hành, BookCatalogService đọc một nguồn danh mục và tạo BookCatalogViewModel; Controller đưa thuộc tính catalog vào request Model rồi chọn template danh sách hoặc tổng quan. Khi thao tác POST cập nhật repository, request tiếp theo của cả hai View đều đọc trạng thái mới.
+Two Views can present the same Model in different ways without duplicating data or access logic. In this exercise, BookCatalogService reads a single catalog source and creates a BookCatalogViewModel; the Controller places the catalog attribute into the request Model and selects either the list or summary template. When a POST action updates the repository, subsequent requests for both Views read the new state.
 
-Điểm cốt lõi là phân biệt nguồn trạng thái nghiệp vụ với Spring MVC Model dùng để chuyển dữ liệu cho một request. Mỗi request có Model container riêng, nhưng các View có thể cùng phản ánh một nguồn dữ liệu và một hợp đồng View Model. Cách tổ chức này giữ Controller mỏng, View tập trung trình bày và dữ liệu nhất quán giữa nhiều cách nhìn.
+The key takeaway is distinguishing the business state source from the Spring MVC Model used to pass data for a single request. Each request has its own Model container, yet Views can still reflect a single data source and a single View Model contract. This organization keeps Controllers thin, Views focused on presentation, and data consistent across multiple perspectives.

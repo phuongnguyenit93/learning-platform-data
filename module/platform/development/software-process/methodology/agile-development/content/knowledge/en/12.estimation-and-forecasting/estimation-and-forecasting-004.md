@@ -1,393 +1,393 @@
-# Thảo luận ước lượng theo nhóm bằng Planning Poker
+# Group Estimation Discussions Using Planning Poker
 
-## 1. Vì sao ước lượng cần một cuộc thảo luận?
+## 1. Why Does Estimation Need a Discussion?
 
-Trong phát triển phần mềm, hai người đọc cùng một user story có thể hình dung hai phạm vi khác nhau. Lập trình viên giao diện nghĩ chỉ cần thêm nút; người làm backend nghĩ phải sửa phân quyền; người kiểm thử nhớ đến tình huống gửi yêu cầu lặp; người vận hành biết rằng triển khai có thể ảnh hưởng dữ liệu cũ. Nếu một người kết luận “ba ngày là xong” ngay lập tức, nhóm có thể tưởng đã thống nhất dù **chưa thống nhất điều thực sự cần hoàn thành**.
+In software development, two people reading the same user story can picture two very different scopes. A frontend developer thinks only a button is needed; a backend engineer thinks permissions must change; a tester remembers duplicate request retries; an operations engineer knows deployment could affect legacy data. If someone immediately concludes "three days and it's done," the team may think they agree when they **have not agreed on what actually needs to be finished**.
 
-**Planning Poker** là kỹ thuật ước lượng cộng tác: mỗi người suy nghĩ **độc lập**, mọi người tiết lộ lựa chọn cùng lúc, rồi thảo luận vì sao các lựa chọn khác nhau. Kết quả quan trọng nhất là **hiểu biết chung về phạm vi, độ phức tạp, công sức và bất định**. Một giá trị ước lượng có ích chỉ xuất hiện sau khi nhóm cùng hiểu story.
+**Planning Poker** is a collaborative estimation technique: each person thinks **independently**, everyone reveals choices simultaneously, and then the group discusses why estimates differ. The most important result is **shared understanding of scope, complexity, effort, and uncertainty**. A useful estimate value emerges only after the team understands the story together.
 
-Ví dụ, nền tảng học trực tuyến cần story:
+For example, an e-learning platform needs a story:
 
-> Là học viên đã đăng nhập, tôi muốn tiếp tục học từ vị trí đang dở để không phải tìm lại bài học.
+> As a logged-in learner, I want to resume studying from where I left off so I do not have to search for the lesson again.
 
-Một người chọn 3 điểm vì nghĩ chỉ cần điều hướng đến liên kết cũ. Người khác chọn 13 điểm vì nghĩ phải đồng bộ tiến độ video giữa nhiều thiết bị. Chênh lệch này không đơn giản là “ai chấm đúng”, mà là tín hiệu cho câu hỏi **“Vị trí đang dở” có nghĩa gì trong nghiệp vụ?** Nếu chỉ lấy trung bình các con số, nhóm sẽ bỏ lỡ câu hỏi quyết định phạm vi.
+One person picks 3 points thinking it just redirects to the old link. Another picks 13 points thinking video timestamps must sync across multiple devices. This gap is not simply "who scored accurately," but a signal pointing to the question: **What does "where I left off" mean in business terms?** Simply averaging the numbers misses the scope-defining question.
 
-Trong Agile, việc thảo luận user story và Product Backlog hỗ trợ giao sản phẩm tăng dần, nhận phản hồi sớm và cải tiến liên tục. Planning Poker có thể dùng khi nhóm làm Scrum, Kanban hoặc một cách phối hợp khác. **Scrum không bắt buộc Planning Poker hay story point**; đây là kỹ thuật tùy chọn phục vụ trao đổi và lập kế hoạch.
+In Agile, discussing user stories and the Product Backlog supports incremental delivery, early feedback, and continuous improvement. Planning Poker works whether a team uses Scrum, Kanban, or another coordination method. **Scrum does not require Planning Poker or story points**; it is an optional technique supporting conversation and planning.
 
-> **Ý chính:** Planning Poker hữu ích vì giúp phát hiện khác biệt trong cách hiểu công việc, không phải vì bộ thẻ có khả năng dự đoán tương lai.
+> **Key idea:** Planning Poker is useful because it exposes differences in how people understand the work, not because a deck of cards predicts the future.
 
-## 2. Planning Poker giúp gì và không làm được gì?
+## 2. What Planning Poker Helps With and What It Cannot Do
 
-| Planning Poker hữu ích để | Planning Poker không tự bảo đảm |
+| Planning Poker is useful for | Planning Poker does not guarantee |
 | --- | --- |
-| Làm rõ những điều còn mơ hồ trong user story và tiêu chí chấp nhận | Mọi yêu cầu đã đầy đủ hoặc không thay đổi |
-| Bộc lộ rủi ro kỹ thuật, kiểm thử, tích hợp và phụ thuộc | Mọi rủi ro được phát hiện đúng và đủ |
-| So sánh kích thước tương đối của hạng mục theo quy ước nhóm | Một điểm tương ứng số giờ/ngày cố định |
-| Nhận biết story quá lớn hoặc cần nghiên cứu thêm | Con số ước lượng là sự thật khách quan |
-| Tạo căn cứ giao tiếp khi lập kế hoạch và dự báo | Ngày bàn giao chắc chắn chỉ dựa trên điểm story |
+| Clarifying ambiguities in user stories and acceptance criteria | Requirements are complete or will never change |
+| Exposing technical, testing, integration, and dependency risks | Every risk is spotted accurately and completely |
+| Comparing relative item size under team conventions | One point equals a fixed number of hours/days |
+| Recognizing oversized stories or items needing discovery | Estimated numbers are objective facts |
+| Creating a communication baseline for planning and forecasting | Certain delivery dates from story points alone |
 
-Đừng dùng Planning Poker để thi xem ai đoán đúng, để xếp hạng nhân viên hoặc để quản lý áp một con số lên nhóm. **Điểm ước lượng không đo giá trị kinh doanh**: story 8 điểm chưa chắc đáng làm trước story 3 điểm. Giá trị, rủi ro, mức khẩn cấp và mục tiêu sản phẩm quyết định thứ tự ưu tiên.
+Never use Planning Poker to compete over who guesses right, rank employees, or let management force a number onto the team. **Estimate points do not measure business value**: an 8-point story is not necessarily more worth doing before a 3-point story. Value, risk, urgency, and product goals determine priority order.
 
-Phân biệt bốn hoạt động:
+Distinguish four activities:
 
-1. **Làm rõ nhu cầu:** hiểu ai hưởng lợi, những hành vi nào phải đúng và phạm vi nào được chọn.
-2. **Ước lượng:** đánh giá tương đối mức lớn/nhỏ hoặc độ bất định của hạng mục.
-3. **Dự báo:** dùng dữ liệu quá khứ, năng lực, điều kiện hiện tại để suy xét khả năng hoàn tất nhiều hạng mục.
-4. **Cam kết và lập kế hoạch:** lựa chọn mục tiêu, công việc và cách phối hợp phù hợp với trách nhiệm của nhóm.
+1. **Clarifying needs:** understanding who benefits, what behaviors must hold, and what scope is chosen.
+2. **Estimating:** relatively assessing item size or uncertainty.
+3. **Forecasting:** using historical data, capacity, and current conditions to assess likelihood of completing multiple items.
+4. **Committing and planning:** selecting goals, work, and coordination approaches matching team accountability.
 
-Khi stakeholder hỏi “Story 5 điểm bao giờ xong?”, câu trả lời cần dựa trên lịch sử hoàn tất, WIP, phụ thuộc, năng lực và độ bất định. Không có quy tắc Agile “một story point bằng một ngày”.
+When a stakeholder asks "When will this 5-point story finish?", the answer should draw on completion history, WIP, dependencies, capacity, and uncertainty. There is no Agile rule stating "one story point equals one day."
 
-## 3. Các lá bài và cách hiểu story point
+## 3. The Cards and How to Interpret Story Points
 
-Nhiều nhóm dùng dãy số gần Fibonacci như **0, 1, 2, 3, 5, 8, 13, 21**, hoặc **0, 1, 2, 3, 5, 8, 13, 20, 40, 100**. Khoảng cách lớn dần phản ánh việc phân biệt 13 với 14 “đơn vị” thường không có ích khi công việc lớn và bất định cao.
+Many teams use a near-Fibonacci sequence such as **0, 1, 2, 3, 5, 8, 13, 21**, or **0, 1, 2, 3, 5, 8, 13, 20, 40, 100**. Widening gaps reflect that distinguishing 13 from 14 "units" rarely helps when work is large and uncertainty is high.
 
-| Thẻ | Cách dùng thường gặp | Lưu ý |
+| Card | Common usage | Note |
 | --- | --- | --- |
-| **0** | Gần như không phát sinh công việc hoặc vấn đề đã được giải quyết | Không được bỏ qua kiểm thử/triển khai bắt buộc |
-| **1–3** | Tương đối nhỏ so với mốc tham chiếu của nhóm | Vẫn phải đạt các tiêu chí chất lượng |
-| **5–8** | Lớn hơn do có nhiều biến thể, tích hợp hoặc kiểm thử | Không quy đổi tự động sang ngày |
-| **13 trở lên** | Lớn hoặc còn nhiều điều chưa rõ so với story quen thuộc | Cân nhắc chia nhỏ, làm rõ, tạo spike |
-| **?** | Chưa có đủ thông tin để chọn một giá trị có ý nghĩa | Ghi câu hỏi cần xác nhận |
-| **☕** | Cần nghỉ ngắn để duy trì chất lượng thảo luận | Không phải cách thay thế quyết định |
+| **0** | Virtually no new work or the issue is already solved | Mandatory testing/deployment cannot be skipped |
+| **1–3** | Relatively small compared to team benchmarks | Must still meet quality criteria |
+| **5–8** | Larger due to multiple variants, integration, or testing | Do not auto-convert into days |
+| **13 and up** | Large or still filled with unknowns compared to familiar stories | Consider splitting, clarifying, or running a spike |
+| **?** | Insufficient information to pick a meaningful value | Record questions needing confirmation |
+| **☕** | Short break needed to preserve discussion quality | Not a substitute for making a decision |
 
-**Story point** thường là một cách biểu thị kích thước tương đối, cân nhắc công sức, độ phức tạp và bất định theo quy ước nhóm. Nó **không phải đơn vị đo chuẩn hóa**, không phải giờ công và không phải giá trị mang lại cho người dùng. Một nhóm khác có thể chọn dãy số, cỡ áo S/M/L hoặc thời gian lý tưởng. Cơ chế tiết lộ đồng thời và trao đổi giả định vẫn hữu ích khi dùng thước đo khác.
+**Story points** typically express relative size, weighing effort, complexity, and uncertainty per team convention. They are **not a standardized unit**, not person-hours, and not user value. Another team might pick a different sequence, T-shirt sizes S/M/L, or ideal time. Simultaneous reveal and assumption discussion remain helpful with other measures too.
 
-Ngưỡng “từ 13 điểm phải tách” nếu có chỉ là **chính sách nội bộ**. Trong thực tế, nhóm cần xem story có thể hoàn tất, kiểm thử và bàn giao trong nhịp phù hợp hay không; kích thước thẻ chỉ giúp tạo tín hiệu để trao đổi.
+A rule like "split anything 13 points or up," if used, is only an **internal policy**. In practice, the team must check whether a story can be completed, tested, and delivered at a fitting cadence; card size simply acts as a conversation trigger.
 
-### Vì sao cần mốc tham chiếu?
+### Why Are Reference Benchmarks Needed?
 
-Thay vì hỏi “Story này mất mấy ngày?”, nhóm so sánh với những story đã hoàn tất:
+Instead of asking "How many days will this story take?", the team compares against completed stories:
 
-| Story tham chiếu của một nhóm giả định | Điểm nội bộ | Lý do |
+| Reference story of a hypothetical team | Internal points | Reason |
 | --- | ---: | --- |
-| Hiển thị trạng thái đã ghi danh từ API có sẵn | 2 | Luồng đơn giản, ít biến thể |
-| Xem danh sách các khóa của tôi với phân quyền hiện có | 3 | UI, API và kiểm thử cơ bản |
-| Ghi danh một khóa miễn phí, tránh bản ghi trùng | 5 | Có xử lý ghi dữ liệu, quy tắc và retry |
-| Tích hợp một phương thức thanh toán có hợp đồng rõ | 8 | Nhiều trạng thái, hệ thống ngoài, kiểm thử phức tạp |
+| Display enrollment status from an existing API | 2 | Simple flow, few variants |
+| View "My Courses" list with existing authorization | 3 | Basic UI, API, and testing |
+| Enroll in a free course, preventing duplicate records | 5 | Includes data writes, business rules, and retries |
+| Integrate a payment method with a clear contract | 8 | Multiple states, external system, complex testing |
 
-Những con số này **chỉ minh họa** và phải được hiệu chỉnh theo công việc đã Done của nhóm thực tế. Mốc tham chiếu nên bao gồm toàn bộ mức chất lượng cần có. Khi kiến trúc hoặc thành phần nhóm thay đổi nhiều, cần xem lại cách dùng mốc; không trộn quy ước mới với dữ liệu cũ như cùng một thước đo.
+These numbers are **illustrative only** and must be calibrated against the real team's Done work. Reference benchmarks should include the full required quality level. When architecture or team composition shifts markedly, revisit benchmarks; do not mix old and new conventions as if they were the same yardstick.
 
-## 4. Chuẩn bị trước buổi Planning Poker
+## 4. Preparing Before a Planning Poker Session
 
-Một buổi ước lượng không hiệu quả khi Product Backlog chỉ có tiêu đề “Làm quản lý học viên”. Mỗi người sẽ tự tưởng tượng một hệ thống khác nhau. Trước khi mở thẻ, nên có:
+An estimation session fails when the Product Backlog only has a title like "Build learner management." Everyone imagines a different system. Before drawing cards, prepare:
 
-- **Ai và vì sao:** người hưởng lợi, vấn đề và kết quả cần đạt.
-- **Phạm vi:** những biến thể nào thuộc story hiện tại, điều gì để sau.
-- **Tiêu chí chấp nhận:** luồng chính, ngoại lệ quan trọng và cách biết đã làm đúng.
-- **Definition of Done (DoD):** tiêu chuẩn chất lượng chung khi review, kiểm thử, tích hợp và vận hành.
-- **Phụ thuộc:** dữ liệu, hệ thống, nhóm, quyết định nghiệp vụ hoặc nhà cung cấp bên ngoài.
-- **Tham chiếu:** vài story quen thuộc đã hoàn tất với kích thước khác nhau.
+- **Who and why:** beneficiary, problem, and target outcome.
+- **Scope:** which variants belong in this story and what waits for later.
+- **Acceptance criteria:** main flow, key edge cases, and how to know it works.
+- **Definition of Done (DoD):** shared quality standards for review, testing, integration, and operations.
+- **Dependencies:** data, systems, teams, business decisions, or external vendors.
+- **References:** a few familiar completed stories of varying sizes.
 
-Không cần viết đầy đủ đặc tả trước buổi họp. Một phần giá trị của Planning Poker là tìm được câu hỏi còn thiếu; nếu câu trả lời có thể làm thay đổi hẳn phạm vi, hãy làm rõ **trước khi ép nhóm gán số**.
+You do not need full specifications before the meeting. Part of Planning Poker's value is spotting missing questions; if an answer could drastically change scope, clarify **before forcing the group to pick numbers**.
 
-### Ai nên tham gia?
+### Who Should Participate?
 
-Những người trực tiếp tạo increment và chịu trách nhiệm chất lượng cần có tiếng nói. Đó có thể là lập trình viên, người kiểm thử, chuyên gia trải nghiệm, dữ liệu hoặc vận hành tùy công việc và cấu trúc nhóm. Trong **Scrum**, Developers chịu trách nhiệm ước lượng/kích thước hóa Product Backlog Items; Product Owner làm rõ giá trị và phạm vi, Scrum Master có thể hỗ trợ sự phối hợp.
+Those who directly build the increment and share responsibility for quality need a voice. That may include developers, testers, UX designers, data engineers, or operations depending on the work and team structure. In **Scrum**, Developers are responsible for sizing Product Backlog Items; the Product Owner clarifies value and scope, and the Scrum Master can facilitate collaboration.
 
-Người có quyền quản lý nên tránh công bố một con số trước và yêu cầu mọi người giải thích vì sao “không theo”. Với nhóm làm việc từ xa, có thể dùng công cụ số để chọn thẻ riêng và lật cùng lúc. Mục đích là nghe được các quan điểm khác nhau trước khi mọi người bị ảnh hưởng bởi lựa chọn đầu tiên.
+Managers should avoid announcing a number first and demanding others explain why they "disagree." For remote teams, use digital tools to select cards privately and reveal together. The aim is hearing diverse views before anyone is anchored by the first choice.
 
-### Quy ước cần thống nhất
+### Conventions to Align On
 
-Nhóm nên biết mình chấm theo **kích thước toàn bộ story đạt DoD** hay theo một đơn vị khác, có dùng thẻ hỏi chấm hay không, khi nào tách story, cách ghi giả định và giới hạn thời gian thảo luận cho một hạng mục. Các quy tắc này phục vụ phối hợp, không phải bộ quy định cứng áp cho mọi nhóm Agile.
+The team should know whether they are sizing **the entire story to DoD** or another unit, whether the `?` card is used, when to split a story, how to capture assumptions, and timeboxes per item. These rules serve coordination, not rigid mandates for every Agile team.
 
-## 5. Quy trình một vòng Planning Poker
+## 5. Process for One Round of Planning Poker
 
-Một quy trình thực hành có thể gồm tám bước:
+A practical workflow can follow eight steps:
 
-1. **Giới thiệu story.** Product Owner hoặc người hiểu nghiệp vụ nêu nhu cầu, giá trị, điều kiện chính và phạm vi.
-2. **Đặt câu hỏi.** Nhóm làm rõ hành vi, dữ liệu, phân quyền, kiểm thử, tích hợp và các giả định có thể ảnh hưởng kích thước.
-3. **Chọn thẻ độc lập.** Mỗi người so sánh với mốc tham chiếu mà chưa nói điểm của mình.
-4. **Lật thẻ cùng lúc.** Ghi nhận giá trị cao/thấp và độ phân tán.
-5. **Nghe lý do chênh lệch.** Người chọn thấp và cao giải thích điều họ đã tính đến hoặc loại khỏi phạm vi.
-6. **Cập nhật hiểu biết.** Làm rõ quy tắc, ghi rủi ro, điều chỉnh acceptance criteria hoặc đề xuất chia lát.
-7. **Bỏ phiếu lại nếu cần.** Khi đã có hiểu biết mới, mọi người chấm lại theo cùng phạm vi.
-8. **Ghi kết quả.** Lưu ước lượng mà nhóm chấp nhận cùng các giả định; nếu chưa đủ thông tin thì giữ trạng thái chưa ước lượng.
+1. **Introduce the story.** The Product Owner or domain expert states the need, value, main conditions, and scope.
+2. **Ask questions.** The team clarifies behavior, data, authorization, testing, integration, and assumptions affecting size.
+3. **Select cards independently.** Each person compares against benchmarks without speaking their number.
+4. **Reveal simultaneously.** Note the high/low values and spread.
+5. **Hear reasons for divergence.** High and low voters explain what they included or excluded from scope.
+6. **Update shared understanding.** Clarify rules, log risks, adjust acceptance criteria, or propose slicing.
+7. **Re-vote if needed.** With new understanding, everyone votes again on the same scope.
+8. **Record results.** Save the accepted estimate along with assumptions; if information is still lacking, leave it unestimated.
 
 ~~~mermaid
 flowchart TD
-    A["Story được ưu tiên"] --> B["Làm rõ giá trị, phạm vi, DoD"]
-    B --> C["Chọn thẻ độc lập"]
-    C --> D["Lật cùng lúc"]
-    D --> E{"Chênh lệch cần thảo luận?"}
-    E -->|"Không"| F["Ghi ước lượng + giả định"]
-    E -->|"Có"| G["Nghe lý do thấp/cao"]
-    G --> H{"Đã đủ rõ và đủ nhỏ?"}
-    H -->|"Có"| C
-    H -->|"Chưa"| I["Làm rõ / chia story / spike"]
-    I --> J["Ước lượng lại sau khi có thông tin"]
+    A["Prioritized story"] --> B["Clarify value, scope, DoD"]
+    B --> C["Select cards independently"]
+    C --> D["Reveal simultaneously"]
+    D --> E{"Spread needs discussion?"}
+    E -->|"No"| F["Record estimate + assumptions"]
+    E -->|"Yes"| G["Hear low/high rationales"]
+    G --> H{"Clear enough and small enough?"}
+    H -->|"Yes"| C
+    H -->|"Not yet"| I["Clarify / split story / spike"]
+    I --> J["Re-estimate after new info"]
 ~~~
 
-**Người điều phối** có thể hỏi:
+The **facilitator** can ask:
 
-- “Bạn chọn 3 vì giả định đã có sẵn API hay đã có dữ liệu?”
-- “Người chọn 13 đang tính đến tình huống nào mà cả nhóm bỏ sót?”
-- “Nếu phần đồng bộ đa thiết bị không thuộc story này, kích thước thay đổi ra sao?”
-- “Đã tính công việc kiểm thử, phân quyền và xử lý lỗi theo DoD chưa?”
-- “Điều chưa biết có thể được trả lời bằng một cuộc trao đổi nghiệp vụ hay cần spike?”
+- "Did you pick 3 assuming the API and data already exist?"
+- "What scenario is the 13 voter considering that the rest of us missed?"
+- "If multi-device sync is out of scope for this story, how does the size change?"
+- "Did we include testing, authorization, and error handling per DoD?"
+- "Can this unknown be answered in a business chat, or does it need a spike?"
 
-Thảo luận nên tập trung vào **bằng chứng và giả định**, không công kích năng lực cá nhân. Người mới trong nhóm có thể nhầm cách tính, nhưng cũng có thể phát hiện điều nguy hiểm mà người quen hệ thống bỏ sót.
+Discussion should focus on **evidence and assumptions**, never attacking personal capability. A newer member might misjudge calculation conventions, yet also spot a dangerous gap veterans overlooked.
 
-## 6. Ví dụ đầy đủ: story “Tiếp tục học”
+## 6. Full Example: The "Resume Learning" Story
 
-### 6.1. Story ban đầu
+### 6.1. Initial Story
 
-> Là học viên đã có quyền học, tôi muốn nhấn “Tiếp tục học” để quay lại phần học phù hợp khi mở trang khóa.
+> As a learner with course access, I want to click "Resume learning" to return to the right lesson when opening the course page.
 
-Hệ thống đã có trang khóa học và lưu tiến độ cơ bản. Chưa rõ “tiếp tục” nghĩa là mở bài tiếp theo, tiếp tục đúng giây trong video hay đồng bộ trạng thái theo thời gian thực trên nhiều thiết bị.
+The system already has a course page and basic progress saving. It is unclear whether "resume" means opening the next lesson, jumping to the exact video second, or syncing state in real time across devices.
 
-### 6.2. Vòng bỏ phiếu đầu
+### 6.2. First Voting Round
 
-| Thành viên | Chọn | Lý do |
+| Member | Pick | Reason |
 | --- | ---: | --- |
-| Người làm UI | 3 | Chỉ thêm nút và điều hướng bằng API tiến độ sẵn có |
-| Người làm backend | 8 | Cần quy tắc trạng thái hoàn tất và kiểm tra quyền học |
-| Người kiểm thử | 13 | Lo đồng bộ hai thiết bị, lỗi mạng và xung đột tiến độ |
-| Người tích hợp | 5 | Luồng chính đơn giản nhưng cần hồi quy và xử lý dữ liệu cũ |
+| UI developer | 3 | Just add a button and navigate using existing progress API |
+| Backend developer | 8 | Needs completion-state rules and access-permission checks |
+| Tester | 13 | Worried about two-device sync, network drops, and progress conflicts |
+| Integration engineer | 5 | Main flow is simple, yet needs regression and legacy-data handling |
 
-Lấy trung bình rồi làm tròn không giải quyết vấn đề: **bốn người đang ước lượng bốn phiên bản khác nhau của cùng một câu mô tả**.
+Averaging and rounding solves nothing: **four people are estimating four different versions of the same sentence**.
 
-### 6.3. Cuộc trao đổi làm rõ
+### 6.3. Clarification Conversation
 
-Nhóm hỏi Product Owner và người hiểu nghiệp vụ:
+The team asks the Product Owner and domain owner:
 
-- **Bài cần mở là bài nào?** Bài sau bài đã hoàn thành cuối cùng theo quy tắc của khóa.
-- **Có tiếp tục đúng giây trong video không?** Chưa nằm trong lát đầu.
-- **Đồng bộ tiến độ đa thiết bị thì sao?** Chỉ dùng nguồn tiến độ đang lưu; nâng cấp đồng bộ chính xác là nhu cầu khác cần xem xét.
-- **Nếu học viên đã học xong bài cuối?** Hiển thị trạng thái hoàn thành, không mở đường dẫn không tồn tại.
-- **Nếu học viên không còn quyền truy cập?** Không cấp quyền dù có liên kết trực tiếp.
-- **Dữ liệu cũ có trường hợp thiếu trạng thái?** Có; phải thống nhất fallback và kiểm thử.
+- **Which lesson should open?** The lesson right after the last completed one per course rules.
+- **Should it resume to the exact video second?** Not in the first slice.
+- **What about multi-device progress sync?** Only use the currently stored progress source; exact sync upgrades are a separate need to review later.
+- **What if the learner finished the final lesson?** Show completed state; do not open a nonexistent link.
+- **What if the learner lost course access?** Deny access even via direct link.
+- **Do legacy records sometimes lack status?** Yes; agree on a fallback and test it.
 
-Nhóm viết lại story và tiêu chí chấp nhận để giới hạn phạm vi:
+The team rewrites the story and acceptance criteria to bound scope:
 
-> “Học viên có quyền truy cập và tiến độ hợp lệ có thể mở bài tiếp theo từ trang khóa; trường hợp chưa bắt đầu, đã hoàn tất và dữ liệu thiếu trạng thái được xử lý rõ. Chưa bao gồm đồng bộ vị trí xem video giữa các thiết bị.”
+> "Learners with valid access and valid progress can open the next lesson from the course page; unstarted, completed, and missing-status cases are handled explicitly. Excludes syncing video playback position across devices."
 
-Đây là **thay đổi cách hiểu**, không phải thao túng điểm xuống thấp.
+This is a **change in shared understanding**, not gaming the points downward.
 
-### 6.4. Vòng bỏ phiếu tiếp
+### 6.4. Next Voting Round
 
-Sau trao đổi, nhóm chọn lần lượt **5, 5, 8, 5**. Người chọn 8 nêu nguy cơ fallback cho dữ liệu cũ. Nhóm kiểm tra thêm trường hợp đó và điều chỉnh tiêu chí chấp nhận. Cuối cùng, giả sử cả nhóm **chấp nhận 5 điểm** theo mốc nội bộ, với ghi chú các giả định về dữ liệu tiến độ; hoặc vẫn có thể chọn 8 nếu rủi ro không giảm. **Không có quy tắc phải lấy số đông.**
+After discussion, the team picks **5, 5, 8, 5**. The 8 voter flags fallback risk for legacy data. The team inspects that case further and refines acceptance criteria. Finally, suppose the group **accepts 5 points** on their internal scale while logging progress-data assumptions—or keeps 8 if risk remains high. **There is no rule requiring majority vote.**
 
-Kết quả tốt của phiên không phải “đã tìm ra con số chính xác”. Đó là: phạm vi rõ ràng hơn, rủi ro được nêu đúng, khả năng chia story dễ hơn và ước lượng phản ánh **một hiểu biết chung**.
+A good session outcome is not "we found the exact number." It is: clearer scope, properly named risks, easier story splitting, and an estimate reflecting **one shared understanding**.
 
-### 6.5. Acceptance criteria minh họa sau khi làm rõ
+### 6.5. Illustrative Acceptance Criteria After Clarification
 
 ~~~gherkin
-Feature: Tiếp tục học từ trang khóa
+Feature: Resume learning from course page
 
-  Scenario: Học viên có bài tiếp theo
-    Given học viên đã đăng nhập và có quyền truy cập khóa
-    And có bài học đã hoàn thành theo quy tắc
-    When học viên mở trang khóa
-    Then hệ thống hiển thị hành động "Tiếp tục học"
-    And hành động mở đúng bài tiếp theo được phép học
+  Scenario: Learner has a next lesson
+    Given the learner is logged in and has course access
+    And has a lesson completed according to the rule
+    When the learner opens the course page
+    Then the system displays the "Resume learning" action
+    And the action opens the exact next allowed lesson
 
-  Scenario: Học viên đã hoàn thành bài cuối
-    Given học viên có quyền học và đã hoàn tất bài cuối
-    When học viên mở trang khóa
-    Then hệ thống hiển thị trạng thái hoàn thành
-    And không dẫn đến bài học không tồn tại
+  Scenario: Learner completed the final lesson
+    Given the learner has access and completed the final lesson
+    When the learner opens the course page
+    Then the system displays a completed state
+    And does not navigate to a nonexistent lesson
 
-  Scenario: Người dùng không có quyền học
-    Given người dùng không có quyền truy cập khóa
-    When người dùng yêu cầu mở liên kết trực tiếp đến bài
-    Then hệ thống từ chối truy cập nội dung bị hạn chế
+  Scenario: User lacks course access
+    Given a user without course access permission
+    When the user requests a direct link to the lesson
+    Then the system denies access to restricted content
 ~~~
 
-Các tiêu chí trên là ví dụ theo một quy tắc giả định. Trong dự án thật phải xác nhận khái niệm “hoàn thành bài” với người có thẩm quyền. Planning Poker có thể làm lộ điểm mơ hồ, nhưng **không được dùng để tự sáng tác chính sách nghiệp vụ**.
+These criteria illustrate one assumed rule. In a real project, confirm what "lesson completion" means with an authorized owner. Planning Poker surfaces ambiguity, yet **must never be used to invent business policy on the spot**.
 
-## 7. Khi chưa thể đồng thuận: làm rõ, chia nhỏ hoặc spike
+## 7. When Consensus Fails: Clarify, Split, or Spike
 
-Không đồng thuận ngay không phải thất bại. Ép số cho đủ biểu mẫu khi vấn đề cốt lõi chưa rõ mới làm ước lượng vô nghĩa.
+Not agreeing immediately is not a failure. Forcing a number onto a form when core issues remain murky makes estimation meaningless.
 
-| Tình huống | Hành động hợp lý | Cần tránh |
+| Situation | Reasonable action | What to avoid |
 | --- | --- | --- |
-| Có người biết hạn chế của hệ thống cũ | Nghe giải thích và kiểm tra bằng chứng | Loại ý kiến vì “đa số chọn thấp” |
-| Thiếu quy tắc nghiệp vụ có thể đổi phạm vi | Ghi câu hỏi, xác nhận với người có thẩm quyền | Tự suy rồi cam kết |
-| Story quá lớn, gồm nhiều biến thể có giá trị | Chia theo hành vi người dùng hoặc trường hợp nghiệp vụ | Tách thành các story riêng “database/API/UI” |
-| Rủi ro kỹ thuật chưa đo được | Thực hiện spike có câu hỏi và giới hạn | Chọn ước lượng rất lớn thay cho tìm hiểu |
-| Chỉ còn khác biệt nhỏ về cách nhìn, phạm vi đã hiểu chung | Dùng quy tắc chấp nhận điểm của nhóm, kết thúc buổi | Cãi lâu về chênh lệch không ảnh hưởng quyết định |
-| Chưa biết story có còn đáng làm | Quay lại ưu tiên và giả thuyết giá trị | Ước lượng chi tiết ý tưởng chưa có nhu cầu |
+| Someone knows a legacy system limitation | Listen to the explanation and check evidence | Overruling them because "the majority voted low" |
+| Missing business rule that changes scope | Log question, confirm with authorized owner | Guessing and committing |
+| Story is huge with multiple valuable variants | Split by user behavior or business scenario | Splitting into separate "database/API/UI" stories |
+| Unmeasured technical risk | Run a spike with a clear question and timebox | Picking a huge estimate instead of investigating |
+| Only minor perception gap remains; scope is shared | Apply team's acceptance rule and move on | Arguing endlessly over differences that affect no decision |
+| Unsure if story is even worth building | Revisit priority and value hypothesis | Estimating untested ideas in detail |
 
-**Spike** là việc học hỏi có câu hỏi và timebox. Ví dụ: “Trong tối đa một ngày, thử khả năng nhận callback thanh toán gửi lặp của dịch vụ trên môi trường sandbox và viết khuyến nghị idempotency”. Đầu ra là **bằng chứng để quyết định**, chưa phải một tính năng production đã đạt Definition of Done.
+A **spike** is timeboxed learning with a specific question. Example: "Spend at most one day testing duplicate payment-callback handling in the sandbox and write an idempotency recommendation." The output is **evidence for a decision**, not a production feature meeting the Definition of Done.
 
-Nếu có mã thử từ spike, chỉ đưa vào sản phẩm thật sau khi xem xét thiết kế, chất lượng, kiểm thử và yêu cầu an toàn. Khi spike hoàn tất, nhóm có thể ước lượng lại story theo thông tin mới.
+Any exploratory code from a spike enters the real product only after design, quality, testing, and safety review. Once the spike finishes, the team can re-estimate the story with new facts.
 
-### Đồng thuận không có nghĩa ai cũng phải chọn giống từ vòng đầu
+### Consensus Does Not Mean Everyone Picks the Same Card Round One
 
-Đồng thuận nghĩa là nhóm **hiểu cùng một phạm vi** và có thể chấp nhận giá trị như giả định lập kế hoạch. Không nên xem im lặng là đồng ý hoặc bắt người chọn điểm cao xin lỗi vì làm con số lớn hơn. Nhóm có thể thống nhất trước chính sách khi chênh lệch nhỏ, nhưng cần đặc biệt lắng nghe tiếng nói nêu nguy cơ về dữ liệu, bảo mật và chất lượng.
+Consensus means the team **understands the same scope** and accepts the value as a planning assumption. Never treat silence as agreement or make high voters apologize for raising the number. Teams can pre-agree on a tie-breaker for minor gaps, yet must listen closely to voices raising data, security, and quality risks.
 
-## 8. Ước lượng toàn bộ story, không chỉ công việc viết mã
+## 8. Estimate the Whole Story, Not Just Coding
 
-Khi dùng story point cho story tạo ra increment, hãy ước lượng **công việc cần để đáp ứng tiêu chí chấp nhận và DoD**, gồm thiết kế cần thiết, lập trình, kiểm thử, tích hợp, review và yêu cầu vận hành liên quan.
+When using story points for an increment-building story, estimate **the work needed to satisfy acceptance criteria and DoD**, including necessary design, coding, testing, integration, review, and related operational requirements.
 
-Những câu hỏi nên kiểm tra:
+Checklist of questions:
 
-- Luồng chính và tình huống biên đã được diễn đạt rõ?
-- Có xác thực, phân quyền, bảo mật hoặc tính toàn vẹn dữ liệu cần xử lý?
-- Có thay đổi schema, dữ liệu cũ hoặc cách triển khai nhiều phiên bản?
-- Có tích hợp hệ thống ngoài, hợp đồng API và tình huống retry?
-- Kiểm thử đơn vị, tích hợp và hồi quy cần ở mức nào?
-- Có yêu cầu quan sát lỗi, triển khai giới hạn hoặc phương án khôi phục?
-- Phụ thuộc vào nhóm khác có chắc chắn và có thể kiểm soát?
-- Có một điều chưa biết đủ lớn để thay đổi hẳn phương án không?
+- Are main flow and edge cases clearly expressed?
+- Is there authentication, authorization, security, or data integrity to handle?
+- Are there schema changes, legacy data, or multi-version deployment steps?
+- Are there external integrations, API contracts, and retry cases?
+- What level of unit, integration, and regression testing is required?
+- Are error observability, limited rollout, or rollback plans needed?
+- Are cross-team dependencies reliable and controllable?
+- Is there a major unknown that could completely change the design?
 
-Các thành viên không nên chỉ chấm điểm **phần việc của chuyên môn mình** rồi cộng cơ học điểm các task. Story tạo giá trị là kết quả hoàn chỉnh từ góc nhìn người dùng; việc tích hợp và kiểm thử giữa các phần cũng là công việc.
+Members should not score **only their own specialty's portion** and mechanically add task points together. A value-creating story is a complete user-facing outcome; integration and testing between parts are real work too.
 
-**Đừng thổi phồng điểm vì một cá nhân nghỉ phép hoặc bận việc khác.** Kích thước tương đối được hiểu theo cách làm bình thường của nhóm; năng lực hiện tại, việc đột xuất và lịch nghỉ được tính khi dự báo/lập kế hoạch. Nếu nhóm chọn một cách ước lượng khác, cần thống nhất định nghĩa để không trộn điểm với lịch.
+**Never inflate points because someone is on leave or busy elsewhere.** Relative size reflects the team's normal way of working; current capacity, interruptions, and leave belong in forecasting and planning. If a team chooses a different convention, agree on the definition so points and calendars do not mix.
 
-Không được cắt bỏ yêu cầu bắt buộc về bảo mật, dữ liệu và an toàn chỉ để giảm số điểm. Có thể thu hẹp **biến thể nghiệp vụ** hoặc **nhóm người dùng thử**, nhưng increment vẫn phải đủ chất lượng khi bàn giao.
+Never cut mandatory security, data, or safety requirements just to shrink points. You may narrow **business variants** or the **pilot user group**, yet the delivered increment must still meet quality standards.
 
-## 9. Sử dụng Planning Poker trong Scrum, Kanban và XP
+## 9. Using Planning Poker in Scrum, Kanban, and XP
 
 ### Scrum
 
-Planning Poker thường xuất hiện khi **refine Product Backlog Items** hoặc chuẩn bị Sprint Planning. Refinement giúp làm rõ, chia nhỏ và ước lượng công việc; nó là **hoạt động liên tục**, không phải một sự kiện Scrum có timebox riêng được quy định bắt buộc.
+Planning Poker often appears during **Product Backlog refinement** or Sprint Planning prep. Refinement clarifies, splits, and sizes work; it is an **ongoing activity**, not a mandatory timeboxed Scrum event.
 
-Trong Scrum, **Developers chịu trách nhiệm kích thước/ước lượng PBI**, Product Owner hỗ trợ giải thích giá trị và phạm vi, Scrum Master có thể giúp nhóm làm việc hiệu quả. Chọn PBI cho Sprint cần dựa trên Sprint Goal, mức ưu tiên, năng lực và hiểu biết công việc, **không chỉ dựa trên cộng tổng điểm**.
+In Scrum, **Developers are accountable for sizing PBIs**, the Product Owner helps explain value and scope, and the Scrum Master can help the team collaborate effectively. Selecting PBIs for a Sprint relies on the Sprint Goal, priority, capacity, and understanding of the work—**not merely summing points**.
 
-Khi bắt đầu làm story, nhóm vẫn có thể phát hiện điều mới. Developers thích ứng Sprint Backlog khi cần hướng tới Sprint Goal; chất lượng theo DoD phải được giữ. Không nên coi “đã nhận 20 điểm” là lý do bỏ kiểm thử hoặc giảm tiêu chuẩn để báo cáo đúng số.
+Once work starts, teams still discover new details. Developers adapt the Sprint Backlog as needed toward the Sprint Goal; quality per DoD must hold. Never treat "we pulled 20 points" as an excuse to skip testing or lower standards to make reports look right.
 
 ### Kanban
 
-Nhóm dùng Kanban có thể áp dụng Planning Poker để làm rõ những hạng mục nhiều bất định, nhưng không bắt buộc chấm mọi ticket. Khi các hạng mục đủ nhỏ và nhất quán, dữ liệu **throughput, cycle time, WIP, work item age** có thể hỗ trợ dự báo trực tiếp. Quan trọng là chính sách luồng rõ, hạn chế việc đang làm dở và khả năng nhìn thấy blocker.
+A Kanban team may apply Planning Poker to clarify high-uncertainty items, without scoring every ticket. When items are small and consistent enough, **throughput, cycle time, WIP, and work item age** support direct forecasting. What matters are explicit flow policies, limiting WIP, and making blockers visible.
 
 ### XP
 
-Thực hành kỹ thuật XP như kiểm thử tự động, tích hợp liên tục, refactoring và phối hợp sát giữa các thành viên giúp giảm bất định khi xây dựng. Từ đó, nhóm có thể hoàn tất story nhỏ và đổi hướng an toàn hơn khi có phản hồi người dùng. Kỹ thuật tốt không biến Planning Poker thành phép đo chính xác tuyệt đối; nó làm **việc giao phần mềm đã ước lượng đáng tin hơn**.
+XP technical practices such as automated testing, continuous integration, refactoring, and close collaboration reduce uncertainty during construction. Consequently, completing small stories and pivoting safely on user feedback gets easier. Good engineering does not make Planning Poker exact; it makes **delivering estimated software more reliable**.
 
-## 10. Từ ước lượng đến dự báo: hai phép tính khác nhau
+## 10. From Estimation to Forecasting: Two Different Calculations
 
-Ước lượng story là một đánh giá tương đối. Dự báo lịch bàn giao phải xét **dữ liệu hoàn tất thực tế**, bối cảnh và mức bất định. Nếu nhóm dùng story point, một ví dụ có thể là:
+Estimating a story is a relative assessment. Forecasting a delivery schedule requires **actual completion data**, context, and uncertainty levels. If a team uses story points, an example might look like:
 
-| Sprint đã hoàn tất | Điểm của các story đạt DoD |
+| Completed Sprint | Points of stories meeting DoD |
 | --- | ---: |
 | Sprint 1 | 18 |
 | Sprint 2 | 22 |
 | Sprint 3 | 16 |
 | Sprint 4 | 20 |
 
-Trung bình lịch sử bằng:
+Historical average:
 
 ~~~text
-(18 + 22 + 16 + 20) / 4 = 19 điểm mỗi Sprint
+(18 + 22 + 16 + 20) / 4 = 19 points per Sprint
 ~~~
 
-Nếu backlog gần có 57 điểm với cùng quy ước và phạm vi tương tự, phép chia sơ bộ:
+If the near-term backlog holds 57 points under the same convention and similar scope, a preliminary division gives:
 
 ~~~text
-57 / 19 = 3 Sprint
+57 / 19 = 3 Sprints
 ~~~
 
-**Ba Sprint chỉ là một dự báo thô trong ví dụ giả định**, không phải cam kết ngày hoàn thành. Số điểm thực tế có thể biến động vì độ lớn story, lỗi khẩn, phụ thuộc, thành viên nghỉ, yêu cầu mới hoặc thay đổi DoD. Dùng thêm dữ liệu dao động qua nhiều Sprint có thể đưa ra khoảng dự báo thực tế hơn; không tự gán mức xác suất tin cậy khi chưa có phương pháp và dữ liệu phù hợp.
+**Three Sprints is only a rough forecast in a hypothetical example**, not a promised finish date. Actual points can fluctuate due to story size, urgent bugs, dependencies, leave, new requirements, or DoD shifts. Using variance across more Sprints yields more realistic forecast ranges; never invent confidence percentages without proper methods and data.
 
-Nếu story 8 điểm chỉ mới hoàn thành phần API mà chưa tích hợp và đạt DoD, không nên ghi nhận như một increment Done. Quy tắc đếm phải nhất quán để dữ liệu có ý nghĩa.
+If an 8-point story has only its API finished without integration and DoD, do not count it as a Done increment. Counting rules must stay consistent for data to mean anything.
 
-### Dự báo không dùng điểm
+### Forecasting Without Points
 
-Một nhóm Kanban có throughput tương đối ổn định của các hạng mục nhỏ có thể dự báo bằng **số hạng mục hoàn tất theo thời gian**. Với dữ liệu đủ dài, phân phối throughput hoặc cycle time có thể dùng cho mô phỏng Monte Carlo hoặc dự báo theo phân vị, kèm các giả định rõ ràng. Planning Poker vẫn có ích để **làm rõ công việc khó**, dù nhóm không dùng story point cho dự báo.
+A Kanban team with fairly steady throughput of small items can forecast using **completed items over time**. With enough history, throughput or cycle time distributions can power Monte Carlo simulations or percentile forecasts alongside clear assumptions. Planning Poker still helps **clarify tricky work**, even when points are not used for forecasting.
 
-### Những điều không được suy từ story point
+### What Must Never Be Inferred from Story Points
 
-- **Không có phép đổi cố định:** 5 điểm không tương đương 5 ngày.
-- **Không có chuẩn so nhóm:** 20 điểm của nhóm A không “nhiều hơn” 15 điểm của nhóm B.
-- **Không dùng để xếp hạng cá nhân:** năng suất không thể đo bằng số điểm do chính người làm chọn.
-- **Không chứng minh giá trị sản phẩm:** hoàn tất nhiều điểm không có nghĩa học viên học tốt hơn.
-- **Không thay thế dữ liệu chất lượng:** story Done phải đáp ứng DoD và kết quả người dùng.
+- **No fixed conversion:** 5 points does not equal 5 days.
+- **No cross-team benchmark:** 20 points for Team A is not "more" than 15 points for Team B.
+- **No individual ranking:** productivity cannot be measured by points chosen by the doers themselves.
+- **No proof of product value:** finishing many points does not mean learners learn better.
+- **No substitute for quality data:** a Done story must satisfy DoD and user outcomes.
 
-## 11. Khi nào nên dùng Planning Poker, khi nào không cần?
+## 11. When to Use Planning Poker and When Not To
 
-| Bối cảnh | Lựa chọn hữu ích |
+| Context | Useful option |
 | --- | --- |
-| Story mới có nhiều quy tắc nghiệp vụ và tích hợp | Planning Poker để bộc lộ giả định |
-| Story nhỏ lặp lại, giống mốc tham chiếu đã Done | Xác nhận nhanh hoặc cách định cỡ thường lệ |
-| Epic quá lớn, chưa biết lát đầu nào có giá trị | Khám phá nhu cầu và story mapping trước |
-| Chưa biết nguyên nhân lỗi sau phát hành | Triage/điều tra, có thể spike, rồi mới ước lượng sửa |
-| Tích hợp nhà cung cấp mới chưa rõ hợp đồng | Spike để giảm rủi ro kỹ thuật |
-| Nhóm có nhiều ticket nhỏ tương tự nhau và dữ liệu ổn định | Dùng throughput/cycle time cho dự báo |
-| Stakeholder cần quyết định làm gì trước | Xem giá trị, mức khẩn cấp, rủi ro; điểm không thay thế ưu tiên |
+| New story with complex business rules and integrations | Planning Poker to expose assumptions |
+| Small repetitive story resembling a Done benchmark | Quick confirmation or routine sizing |
+| Huge epic with unclear valuable first slice | Need discovery and story mapping first |
+| Unknown root cause of post-release bug | Triage/investigate, possibly spike, before estimating the fix |
+| New vendor integration with unclear contract | Spike to reduce technical risk |
+| Team has many similar small tickets and steady data | Use throughput/cycle time for forecasting |
+| Stakeholder needs to decide what comes first | Weigh value, urgency, risk; points do not replace priority |
 
-Ước lượng chi tiết cả roadmap nhiều tháng khi các giả thuyết còn thay đổi có thể gây lãng phí. Nên ưu tiên làm rõ hạng mục **sắp có khả năng được thực hiện**, rồi cập nhật khi có phản hồi.
+Estimating an entire multi-month roadmap in detail when hypotheses are still shifting creates waste. Focus on clarifying items **likely to be worked on soon**, then update on feedback.
 
-## 12. Phản mẫu phổ biến cần tránh
+## 12. Common Anti-Patterns to Avoid
 
-| Phản mẫu | Tác hại | Cách cải thiện |
+| Anti-pattern | Harm | Improvement |
 | --- | --- | --- |
-| Người quản lý công bố điểm trước | Neo suy nghĩ, giảm ý kiến độc lập | Chọn riêng rồi lật đồng thời |
-| Lấy trung bình khi điểm chênh lệch | Che giấu giả định khác nhau | Nghe lý do thấp/cao, làm rõ và bỏ phiếu lại |
-| Luôn chọn điểm cao nhất “cho chắc” | Điểm phình lên mà rủi ro chưa rõ | Nêu rủi ro, chia story hoặc spike |
-| Ép mọi người chọn cùng điểm quản lý muốn | Tạo đồng thuận giả | Để nhóm tự đánh giá và cho phép chọn dấu hỏi |
-| Chấm story chưa có tiêu chí chấp nhận | Mỗi người tưởng tượng một yêu cầu | Làm rõ nhu cầu và ranh giới trước |
-| Chỉ tính thời gian lập trình | Bỏ sót tích hợp, kiểm thử, bảo mật | Xét toàn bộ công việc đạt DoD |
-| Cộng điểm task thành điểm story | Đếm trùng và bỏ qua tích hợp | Ước lượng story hoàn chỉnh theo mốc tương đối |
-| Coi spike là tính năng đã giao | Nhầm học hỏi với sản phẩm vận hành | Ghi rõ đầu ra nghiên cứu và công việc delivery tiếp theo |
-| Dùng velocity thưởng/phạt | Khuyến khích thổi phồng điểm | Dùng số liệu để dự báo và cải tiến nội bộ |
-| Tranh luận rất lâu về 5 hay 8 khi chưa rõ chính sách | Tốn thời gian nhưng không giảm rủi ro | Hỏi người có thẩm quyền, timebox rồi ước lượng lại |
+| Manager announces points first | Anchors thinking, suppresses independent views | Vote privately and reveal together |
+| Averaging divergent votes | Hides differing assumptions | Hear low/high reasons, clarify, and re-vote |
+| Always picking the highest card "just to be safe" | Inflates points while risks stay vague | Name risks, split story, or spike |
+| Pressuring everyone to pick the manager's preferred card | Creates fake consensus | Let the team assess and allow `?` cards |
+| Scoring stories lacking acceptance criteria | Everyone imagines a different requirement | Clarify needs and boundaries first |
+| Counting coding time only | Omits integration, testing, security | Consider full work to meet DoD |
+| Summing task points into story points | Double-counts and misses integration | Estimate the whole story against relative benchmarks |
+| Treating a spike as a delivered feature | Confuses learning with production value | Define research outputs and follow-up delivery work |
+| Using velocity for rewards/punishment | Incentivizes point inflation | Use metrics internally for forecasting and improvement |
+| Arguing endlessly over 5 vs. 8 when policy is unclear | Wastes time without reducing risk | Ask the owner, timebox, then re-estimate |
 
-Một môi trường Agile tốt cho phép người phát hiện rủi ro nói thẳng, ngay cả khi nó khiến ước lượng lớn hơn hoặc phải xem lại kế hoạch. Nếu số điểm càng thấp càng được khen, mọi người dễ che giấu việc khó; nếu điểm càng cao càng được coi là làm nhiều, mọi người dễ thổi phồng. Cả hai đều làm mất khả năng dự báo trung thực.
+A healthy Agile environment lets whoever spots a risk speak up candidly, even if it raises estimates or forces plan adjustments. If low points get praised, people hide difficulty; if high points look like high output, people inflate them. Both destroy honest forecasting.
 
-## 13. Bài thực hành: điều phối một vòng Planning Poker
+## 13. Practice Exercise: Facilitating a Planning Poker Round
 
-**Tình huống:** Nền tảng học trực tuyến có story:
+**Scenario:** An e-learning platform has the story:
 
-> “Là giảng viên phụ trách khóa, tôi muốn xem danh sách học viên chưa bắt đầu bài đầu để có thể hỗ trợ đúng lúc.”
+> "As a course instructor, I want to view the list of learners who have not started the first lesson so I can support them in time."
 
-Hệ thống lưu đăng ký và lượt mở bài, nhưng chưa có quy tắc rõ cho tài khoản đang chờ duyệt và trường hợp học viên đã mở bài nhưng chưa hoàn thành. Ba thành viên chọn các thẻ **3, 8, 13**.
+The system stores enrollments and lesson-open events, yet lacks clear rules for pending-approval accounts and learners who opened the lesson without finishing it. Three members choose cards **3, 8, and 13**.
 
-### Nhiệm vụ cho người học
+### Learner Tasks
 
-1. Nêu năm câu hỏi làm rõ trước khi chấm: ai được xem, “chưa bắt đầu” nghĩa gì, tính theo thời gian nào, học viên chờ ghi danh có nằm trong danh sách không, dữ liệu được cập nhật ra sao?
-2. Đề xuất giả định khiến mỗi người chọn 3, 8 hoặc 13 thay vì chọn điểm trung bình.
-3. Chọn một lát giá trị nhỏ đủ để giảng viên sử dụng, có phân quyền.
-4. Viết ba tiêu chí chấp nhận cho luồng chính, dữ liệu thiếu và quyền xem.
-5. Quyết định khi nào bỏ phiếu lại, khi nào tách story, khi nào cần spike.
-6. Giải thích vì sao “Story 5 điểm chắc chắn xong trong 5 ngày” là kết luận không hợp lệ.
+1. List five clarifying questions before scoring: who can view it, what "not started" means, which time window applies, whether pending enrollments appear, and how data refreshes?
+2. Propose assumptions explaining why each person picked 3, 8, or 13 instead of averaging.
+3. Choose a small, usable valuable slice with proper authorization.
+4. Write three acceptance criteria for the main flow, missing data, and view permissions.
+5. Decide when to re-vote, when to split the story, and when a spike is needed.
+6. Explain why concluding "a 5-point story definitely finishes in 5 days" is invalid.
 
-### Một phương án tham khảo
+### One Reference Approach
 
-**Làm rõ:** Tạm giả định “chưa bắt đầu” là học viên **đã ghi danh có hiệu lực nhưng chưa có sự kiện mở bài đầu**. Cần xác nhận với người hiểu nghiệp vụ; học viên đã mở nhưng chưa hoàn thành có thể không thuộc nhóm “chưa bắt đầu”. Giảng viên chỉ được xem học viên của khóa mình được phân công.
+**Clarification:** Tentatively assume "not started" means learners **with an active enrollment and zero lesson-open events for the first lesson**. Confirm with the domain owner; learners who opened but did not finish may fall outside "not started." Instructors may view only learners in courses assigned to them.
 
-**Lý do chênh lệch:** Người chọn 3 cho rằng chỉ lọc dữ liệu có sẵn; người chọn 8 tính thêm phân quyền và quy tắc chờ duyệt; người chọn 13 giả định cần đồng bộ nhiều hệ thống và gửi nhắc học tự động. Nhóm cần phân biệt phạm vi trước khi chọn điểm.
+**Reasons for divergence:** The 3 voter assumes simply filtering existing data; the 8 voter adds authorization and pending-approval rules; the 13 voter assumes multi-system sync and automated reminder emails. The team must separate scope before voting.
 
-**Lát đầu:** Giảng viên đã đăng nhập và có quyền quản lý khóa xem được các học viên ghi danh hiệu lực nhưng chưa mở bài đầu tính tại thời điểm truy vấn. Chức năng gửi nhắc tự động, biểu đồ xu hướng và phân tích dự đoán để sau.
+**First slice:** Logged-in instructors with course management rights view learners with active enrollment who have not opened the first lesson as of query time. Automated reminders, trend charts, and predictive analytics wait for later.
 
-**Tiêu chí chấp nhận minh họa:**
+**Illustrative acceptance criteria:**
 
 ~~~gherkin
-Feature: Danh sách học viên chưa bắt đầu bài đầu
+Feature: List of learners who have not started the first lesson
 
-  Scenario: Giảng viên có quyền xem khóa
-    Given giảng viên đã đăng nhập và phụ trách khóa
-    And có học viên ghi danh hiệu lực nhưng chưa mở bài đầu
-    When giảng viên mở danh sách chưa bắt đầu
-    Then hệ thống liệt kê các học viên đủ điều kiện theo quy tắc
+  Scenario: Instructor has permission for the course
+    Given the instructor is logged in and assigned to the course
+    And there are learners with active enrollment who have not opened lesson one
+    When the instructor opens the not-started list
+    Then the system lists eligible learners per the agreed rule
 
-  Scenario: Học viên chưa có sự kiện mở bài
-    Given học viên đã ghi danh hợp lệ và chưa có sự kiện mở bài đầu
-    When hệ thống tạo danh sách
-    Then trạng thái được diễn giải theo quy tắc "chưa bắt đầu" đã thống nhất
+  Scenario: Learner has no lesson-open event
+    Given the learner has a valid enrollment and no lesson-open event for lesson one
+    When the system builds the list
+    Then their status is interpreted per the agreed "not started" rule
 
-  Scenario: Người không có quyền
-    Given người dùng không có quyền quản lý khóa
-    When người dùng yêu cầu danh sách học viên của khóa
-    Then hệ thống từ chối truy cập thông tin học viên
+  Scenario: Unauthorized user
+    Given a user without course management permission
+    When the user requests the course's learner list
+    Then the system denies access to learner information
 ~~~
 
-Khi các câu hỏi đã được trả lời và mọi người chấm **cùng phạm vi**, nhóm bỏ phiếu lại. Nếu phần nhắc học tự động lớn, tách thành story khác. Nếu chưa biết độ tin cậy của sự kiện mở bài, cân nhắc spike để kiểm tra dữ liệu; không tự gọi nghiên cứu đó là increment đã hoàn thành.
+Once questions are answered and everyone scores **the same scope**, the team re-votes. If automated reminders are large, split them into another story. If lesson-open event reliability is unknown, consider a spike to inspect the data; never call that research a completed increment.
 
-**Về thời hạn:** 5 điểm phản ánh kích thước tương đối theo mốc của nhóm. Dự báo ngày hoàn thành còn cần lịch sử delivery, năng lực hiện tại, WIP, phụ thuộc, rủi ro và DoD.
+**Regarding deadlines:** 5 points reflects relative size on the team's scale. Forecasting a completion date still requires delivery history, current capacity, WIP, dependencies, risks, and DoD.
 
-## 14. Checklist cho nhóm trước khi kết thúc phiên
+## 14. Pre-Session Wrap-Up Checklist
 
-- [ ] Story có **người hưởng lợi, giá trị, phạm vi và tiêu chí chấp nhận** đủ rõ để cùng thảo luận?
-- [ ] Nhóm thống nhất **đơn vị/ý nghĩa thẻ** và có mốc tham chiếu phù hợp?
-- [ ] Người trực tiếp thực hiện và bảo đảm chất lượng đều có cơ hội đóng góp?
-- [ ] Thẻ được chọn **độc lập** rồi **lật đồng thời**?
-- [ ] Chênh lệch được dùng để tìm **giả định, rủi ro và phụ thuộc**, không để phán xét?
-- [ ] Nhóm biết khi nào cần **hỏi thêm, chia story, tạo spike hoặc chưa ước lượng**?
-- [ ] Ước lượng đã bao gồm công việc cần đạt **acceptance criteria và Definition of Done**?
-- [ ] Kết quả được ghi cùng **giả định quan trọng và giới hạn hiểu biết**?
-- [ ] Điểm được dùng để hỗ trợ dự báo có điều kiện, **không chuyển thành số ngày cố định**?
-- [ ] Không dùng story point/velocity để so sánh năng suất cá nhân hoặc các nhóm khác?
-- [ ] Sau khi bàn giao, nhóm có dùng dữ liệu thực tế để cải thiện cách chia story, làm rõ và dự báo?
+- [ ] Does the story have a clear **beneficiary, value, scope, and acceptance criteria** for discussion?
+- [ ] Does the team agree on **card units/meaning** and have fitting reference benchmarks?
+- [ ] Do the people directly building and assuring quality have a chance to contribute?
+- [ ] Are cards chosen **independently** and **revealed simultaneously**?
+- [ ] Is divergence used to uncover **assumptions, risks, and dependencies** rather than judge people?
+- [ ] Does the team know when to **ask more, split stories, run a spike, or defer estimating**?
+- [ ] Does the estimate cover all work to meet **acceptance criteria and Definition of Done**?
+- [ ] Are results logged with **key assumptions and limits of knowledge**?
+- [ ] Are points used to support conditional forecasts, **not converted into fixed day counts**?
+- [ ] Are story points/velocity kept out of individual or cross-team performance comparisons?
+- [ ] After delivery, does the team use real data to improve splitting, clarification, and forecasting?
 
-**Ghi nhớ:** Planning Poker tạo giá trị ở **cuộc thảo luận xung quanh các lá bài**. Khi một story được hiểu cùng cách, nhóm có thể chọn ước lượng tương đối có ích, nhận diện phần cần chia nhỏ và tránh cam kết dựa trên giả định giấu kín. Kết hợp kỹ thuật này với phản hồi người dùng, số liệu luồng công việc và thực hành Scrum, Kanban, XP giúp Agile **bàn giao giá trị tăng dần, dự báo thận trọng và cải tiến liên tục**.
+**Remember:** Planning Poker creates value in **the conversation around the cards**. When a story is understood the same way, the team can pick a helpful relative estimate, spot parts to split, and avoid commitments built on hidden assumptions. Combining this technique with user feedback, workflow metrics, and Scrum, Kanban, and XP practices helps Agile **deliver incremental value, forecast cautiously, and improve continuously**.

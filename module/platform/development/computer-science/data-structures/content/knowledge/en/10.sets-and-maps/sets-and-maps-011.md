@@ -1,45 +1,45 @@
-# Khung nhìn khóa, giá trị, cặp khóa–giá trị và thay đổi trên cấu trúc gốc
+# Key Views, Value Views, Key–Value Pair Views, and Mutations on the Underlying Structure
 
-Một **ánh xạ (map/dictionary)** liên kết mỗi khóa với một giá trị. Khi làm việc với ánh xạ, đôi lúc ta chỉ cần xem **tập khóa**, đôi lúc cần duyệt **các giá trị**, và đôi lúc phải xử lý **từng cặp khóa–giá trị**. Nhiều ngôn ngữ cung cấp những giao diện gọi là **khung nhìn (view)** cho ba nhu cầu ấy.
+A **map (dictionary)** associates each key with a value. When working with a map, sometimes we only need to inspect the **key set**, sometimes traverse the **values**, and sometimes process **each key–value pair**. Many languages provide interfaces called **views** for those three needs.
 
-Điểm quan trọng: một khung nhìn thường **không phải bản sao độc lập**. Trong Python, `d.keys()`, `d.values()` và `d.items()` trả về các **dictionary view objects** phản ánh trạng thái **hiện tại** của cùng dictionary `d`. Nếu chương trình thêm khóa mới, xóa khóa cũ hoặc gán lại giá trị trong dictionary gốc, khung nhìn sẽ thể hiện thay đổi ở lần đọc tiếp theo. Điều này tiện cho việc quan sát dữ liệu, nhưng cũng tạo ra bẫy khi duyệt và sửa cùng một ánh xạ.
+Crucially, a view is usually **not an independent copy**. In Python, `d.keys()`, `d.values()`, and `d.items()` return **dictionary view objects** reflecting the **current** state of the same dictionary `d`. If the program adds a new key, deletes an old key, or reassigns a value in the underlying dictionary, the view reflects that change on subsequent reads. This is convenient for observing live data, yet creates traps when iterating and mutating the same map.
 
-Bài thuộc chương **Tập hợp và ánh xạ** trong mô-đun **COMPUTER_SCIENCE_DATA_STRUCTURES**. Mô-đun xây dựng nền tảng qua **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**, tập trung vào bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này làm rõ **khung nhìn khóa, giá trị, cặp khóa–giá trị và mối liên hệ của chúng với cấu trúc gốc**, lấy Python `dict` làm mô hình chính, rồi đối chiếu với các cách dùng set/map trong thiết kế dữ liệu.
+This lesson belongs to the **Sets and Maps** chapter in the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**, focusing on invariants, operations, and time/space complexity to select suitable structures. This lesson clarifies **key views, value views, key–value item views, and their relationship to the underlying structure**, using Python `dict` as the primary model and contrasting set/map usage in data design.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **set** lưu phần tử duy nhất với **map** lưu ánh xạ từ khóa duy nhất sang giá trị; nhận ra giá trị của map được phép trùng.
-2. Nêu ý nghĩa của `keys()`, `values()`, `items()` và giải thích chúng là **view động**, không phải danh sách đã sao chép.
-3. Dự đoán chính xác khung nhìn sẽ thể hiện gì sau khi **thêm khóa**, **xóa khóa**, **gán lại giá trị** hoặc **thay đổi nội dung một đối tượng giá trị**.
-4. Phân biệt **view**, **iterator**, **snapshot**, **bản sao nông** và **bản sao sâu**.
-5. Sử dụng phép thuộc `in`, phép toán tập hợp trên key view và item view khi thích hợp; không xem value view là set.
-6. Nhận biết trường hợp **không an toàn khi thay đổi kích thước dictionary trong lúc đang duyệt**, và áp dụng các cách thay thế.
-7. Phân tích chi phí tạo view, duyệt, tra cứu, sao chép và kết hợp hai khung nhìn.
-8. Chọn giữa quan sát trực tiếp và chụp ảnh trạng thái cho các tình huống thống kê, đồng bộ cấu hình, so sánh dữ liệu và kiểm toán.
+1. Distinguish a **set** storing unique elements from a **map** storing mappings from unique keys to values; recognize that map values are allowed to duplicate.
+2. State the meaning of `keys()`, `values()`, and `items()`, and explain that they are **dynamic (live) views**, not copied lists.
+3. Predict accurately what a view reflects after **adding a key**, **deleting a key**, **reassigning a value**, or **mutating the contents of a value object**.
+4. Distinguish **view**, **iterator**, **snapshot**, **shallow copy**, and **deep copy**.
+5. Use membership `in` and set-like operations on key views and item views where appropriate; never treat a value view as a set.
+6. Recognize cases where it is **unsafe to change dictionary size during iteration**, and apply safe alternatives.
+7. Analyze costs of creating views, iterating, looking up, copying, and combining two views.
+8. Choose between live observation and state snapshots for statistics, configuration sync, data diffing, and auditing.
 
-## 2. Từ set và map tới các khung nhìn
+## 2. From Sets and Maps to Views
 
-### 2.1. Set chỉ giữ các phần tử phân biệt
+### 2.1. Sets Keep Only Distinct Elements
 
-**Tập hợp (set)** mô hình hóa một tập phần tử không trùng theo quan hệ bằng nhau đã định nghĩa:
+A **set** models a collection of elements without duplicates under a defined equality relation:
 
 ~~~python
-topics = {"mảng", "heap", "mảng", "cây"}
+topics = {"array", "heap", "array", "tree"}
 
-assert topics == {"mảng", "heap", "cây"}
+assert topics == {"array", "heap", "tree"}
 assert "heap" in topics
 assert len(topics) == 3
 ~~~
 
-Mỗi phần tử chỉ xuất hiện một lần về mặt ngữ nghĩa tập hợp. Set hữu ích cho câu hỏi **“x có thuộc tập không?”**, loại trùng, giao/hợp/hiệu các tập, và theo dõi các đối tượng đã thăm trong thuật toán đồ thị.
+Each element appears once in set semantics. Sets are useful for **"does x belong to the collection?"**, deduplication, set union/intersection/difference, and tracking visited items in graph algorithms.
 
-Trong Python, phần tử của `set` cần **hashable**. Không nên suy ra từ đó rằng set có thứ tự chỉ số như mảng; một `set` thông thường không hỗ trợ `set[0]`.
+In Python, `set` elements must be **hashable**. Do not infer from this that sets have array-like positional indices; an ordinary `set` does not support `set[0]`.
 
-### 2.2. Map lưu cặp khóa–giá trị
+### 2.2. Maps Store Key–Value Pairs
 
-**Map/dictionary** liên kết mỗi khóa duy nhất với một giá trị:
+A **map/dictionary** associates each unique key with a value:
 
 ~~~python
 scores = {
@@ -53,14 +53,14 @@ assert scores["Chi"] == 8
 assert len(scores) == 3
 ~~~
 
-Khóa `"An"`, `"Bình"`, `"Chi"` là duy nhất trong dictionary; **giá trị 8 xuất hiện hai lần là hoàn toàn hợp lệ**. Nếu gán lại `scores["An"] = 10`, đó là **thay giá trị của khóa đang có**, không phải thêm một cặp với khóa An lần thứ hai.
+Keys `"An"`, `"Bình"`, `"Chi"` are unique in the dictionary; **the value 8 appearing twice is completely valid**. Reassigning `scores["An"] = 10` **replaces the value of the existing key**, rather than inserting a second pair for key An.
 
-Cấu trúc logic:
+Logical structure:
 
 ~~~text
 Map scores
 +-----------+---------+
-| Khóa      | Giá trị |
+| Key       | Value   |
 +-----------+---------+
 | "An"      |   8     |
 | "Bình"    |   9     |
@@ -72,27 +72,27 @@ values ->   8,     9,     8
 items  -> ("An",8), ("Bình",9), ("Chi",8)
 ~~~
 
-Với `dict` Python, khóa phải hashable và thỏa tính nhất quán giữa phép bằng nhau và giá trị hash. Giá trị có thể là số, chuỗi, danh sách, dictionary khác hoặc đối tượng tùy ý.
+In Python `dict`, keys must be hashable and satisfy consistency between equality and hash values. Values can be numbers, strings, lists, other dictionaries, or arbitrary objects.
 
-### 2.3. Một ánh xạ, ba cách quan sát
+### 2.3. One Mapping, Three Perspectives
 
-Khung nhìn cho phép chương trình nhìn vào **cùng trạng thái map** dưới những góc độ khác nhau:
+Views let a program inspect the **same map state** from different angles:
 
-| Góc nhìn | Python | Phần tử nhận được khi duyệt | Nhu cầu thường gặp |
+| Perspective | Python | Elements yielded on iteration | Common use cases |
 | --- | --- | --- | --- |
-| Khóa | `d.keys()` | Từng khóa `k` | Kiểm tra khóa tồn tại, đối chiếu tập ID |
-| Giá trị | `d.values()` | Từng giá trị `v` | Tính tổng, thống kê, lọc theo thuộc tính |
-| Cặp khóa–giá trị | `d.items()` | Từng bộ `(k, v)` | Xử lý đồng thời định danh và dữ liệu |
+| Keys | `d.keys()` | Individual key `k` | Check key existence, compare ID sets |
+| Values | `d.values()` | Individual value `v` | Summing, statistics, filtering by attribute |
+| Key–value pairs | `d.items()` | Tuple `(k, v)` | Processing identifier and data together |
 
-Đừng đồng nhất “khung nhìn khóa” với “tạo một set mới”, hay “khung nhìn giá trị” với “tạo một list mới”. Hai nhóm phép toán có vẻ giống nhau khi in hoặc duyệt, nhưng khác về **bộ nhớ, tính cập nhật và cách sửa đổi**.
+Do not equate "key view" with "creating a new set", or "value view" with "creating a new list". The two groups may look alike when printed or iterated, yet differ in **memory, live updates, and mutability**.
 
-## 3. Ba view của Python dict
+## 3. The Three Views of a Python `dict`
 
-### 3.1. keys(), values(), items() không materialize toàn bộ dữ liệu
+### 3.1. `keys()`, `values()`, `items()` Do Not Materialize All Data
 
 ~~~python
 courses = {
-    "DS-01": "Mảng",
+    "DS-01": "Array",
     "DS-02": "Stack",
     "DS-03": "Queue",
 }
@@ -102,21 +102,21 @@ value_view = courses.values()
 item_view = courses.items()
 
 assert list(key_view) == ["DS-01", "DS-02", "DS-03"]
-assert list(value_view) == ["Mảng", "Stack", "Queue"]
+assert list(value_view) == ["Array", "Stack", "Queue"]
 assert list(item_view) == [
-    ("DS-01", "Mảng"),
+    ("DS-01", "Array"),
     ("DS-02", "Stack"),
     ("DS-03", "Queue"),
 ]
 ~~~
 
-Trong Python 3.7 trở lên, thứ tự chèn khóa vào `dict` là một phần của đặc tả ngôn ngữ. Vì thế, việc duyệt ba view trên cùng dictionary không bị sửa trong lúc duyệt sẽ phản ánh thứ tự khóa đang lưu. **Tính có thứ tự theo chèn không đồng nghĩa sắp xếp theo khóa hay giá trị**; `dict` không tự sắp theo chữ cái hay theo số.
+In Python 3.7+, key insertion order in `dict` is part of the language specification. Thus, iterating the three views on an unmodified dictionary reflects the stored key order. **Insertion order is not sorted key or value order**; `dict` does not automatically sort alphabetically or numerically.
 
-Các lệnh `list(key_view)`, `list(value_view)`, `list(item_view)` ở ví dụ mới thực sự tạo các **danh sách độc lập ở tầng ngoài** để tiện quan sát. Bản thân ba view không phải những danh sách đã sao chép.
+The calls `list(key_view)`, `list(value_view)`, and `list(item_view)` above are what actually build **independent outer-level lists** for easy observation. The three views themselves are not copied lists.
 
-### 3.2. View không hỗ trợ truy cập vị trí như list
+### 3.2. Views Do Not Support Positional Indexing Like Lists
 
-Một key view có thể duyệt và kiểm tra thành viên, nhưng không có ý nghĩa “phần tử thứ i” như mảng:
+A key view supports iteration and membership checks, yet has no concept of "the i-th element" like an array:
 
 ~~~python
 d = {"x": 1, "y": 2}
@@ -125,55 +125,55 @@ keys = d.keys()
 assert "x" in keys
 assert len(keys) == 2
 
-# Không hợp lệ:
-# first = keys[0]  # TypeError: dict_keys không hỗ trợ indexing.
+# Invalid:
+# first = keys[0]  # TypeError: dict_keys does not support indexing.
 
-# Nếu thật sự cần một danh sách có chỉ số:
+# If an indexed list is truly needed:
 key_list = list(keys)
 assert key_list[0] == "x"
 ~~~
 
-Không nên chuyển sang list chỉ để hỏi một khóa có tồn tại không; hãy dùng `key in d` hoặc `key in d.keys()`. Việc chuyển view sang list cần đi qua **toàn bộ n phần tử** và tốn O(n) thời gian/bộ nhớ.
+Do not convert to a list merely to ask whether a key exists; use `key in d` or `key in d.keys()`. Converting a view to a list traverses **all n elements** and costs O(n) time and space.
 
-### 3.3. View không phải một iterator dùng một lần
+### 3.3. A View Is Not a Single-Use Iterator
 
 ~~~python
 d = {"a": 1, "b": 2}
 keys = d.keys()
 
 assert list(keys) == ["a", "b"]
-assert list(keys) == ["a", "b"]  # Có thể duyệt lại view.
+assert list(keys) == ["a", "b"]  # The view can be iterated again.
 
 it = iter(keys)
 assert next(it) == "a"
 assert next(it) == "b"
 ~~~
 
-`keys` là **view có thể được dùng để tạo iterator mới**. Còn `it = iter(keys)` là **iterator đang đi qua một lượt duyệt cụ thể**. Khi dictionary gốc thay đổi trong lúc iterator đang hoạt động, lần duyệt ấy có thể không an toàn. Tính “live” của view **không** có nghĩa iterator cũ tự thích nghi hoàn hảo với mọi biến đổi.
+`keys` is a **view that can create new iterators**. By contrast, `it = iter(keys)` is an **iterator advancing through one specific traversal**. When the underlying dictionary changes while an iterator is active, that traversal may be unsafe. The "live" nature of a view does **not** mean an old iterator adapts safely to every mutation.
 
-## 4. Khung nhìn động: sửa dictionary gốc thì điều gì thay đổi?
+## 4. Dynamic Views: What Changes When the Underlying Dictionary Is Modified?
 
-### 4.1. Thêm khóa mới
+### 4.1. Adding a New Key
 
 ~~~python
-lessons = {"DS-01": "Mảng"}
+lessons = {"DS-01": "Array"}
 keys = lessons.keys()
 values = lessons.values()
 items = lessons.items()
 
-lessons["DS-02"] = "Danh sách liên kết"
+lessons["DS-02"] = "Linked List"
 
 assert list(keys) == ["DS-01", "DS-02"]
-assert list(values) == ["Mảng", "Danh sách liên kết"]
+assert list(values) == ["Array", "Linked List"]
 assert list(items) == [
-    ("DS-01", "Mảng"),
-    ("DS-02", "Danh sách liên kết"),
+    ("DS-01", "Array"),
+    ("DS-02", "Linked List"),
 ]
 ~~~
 
-Ba view được tạo **trước khi** thêm `"DS-02"`. Tuy nhiên, khi duyệt view **sau thao tác thêm**, ta nhận được khóa mới, giá trị mới và cặp mới. Không cần gọi lại `lessons.keys()` để lấy một view cập nhật.
+The three views were created **before** `"DS-02"` was added. Yet when iterating the views **after the insertion**, we see the new key, new value, and new pair. There is no need to call `lessons.keys()` again to get an updated view.
 
-### 4.2. Gán lại giá trị của khóa đã tồn tại
+### 4.2. Reassigning the Value of an Existing Key
 
 ~~~python
 d = {"x": 10, "y": 20}
@@ -190,9 +190,9 @@ assert list(items) == [("x", 99), ("y", 20)]
 assert len(keys) == 2
 ~~~
 
-**Tập khóa và số phần tử không đổi**, nhưng value view và item view phản ánh giá trị mới. Điều này khác với việc thêm một khóa mới: cập nhật giá trị không làm thay đổi `len(d)`, và trong Python cũng không thay vị trí chèn của khóa `"x"`.
+**The key set and entry count remain unchanged**, while the value view and item view reflect the new value. This differs from adding a new key: updating a value does not change `len(d)`, and in Python it does not alter the insertion position of key `"x"`.
 
-### 4.3. Xóa khóa và clear
+### 4.3. Deleting a Key and Clearing
 
 ~~~python
 d = {"a": 1, "b": 2, "c": 3}
@@ -213,34 +213,34 @@ assert list(values) == []
 assert list(items) == []
 ~~~
 
-Xóa một khóa làm **cặp khóa–giá trị** của nó không còn thuộc map. Vì value view là view của map, giá trị tương ứng cũng không còn xuất hiện **ở vị trí của khóa đã xóa**. Nhưng nếu một khóa khác có cùng giá trị, giá trị đó vẫn có thể xuất hiện qua khóa khác.
+Deleting a key removes its **key–value pair** from the map. Because the value view is a view of the map, the corresponding value disappears **from the deleted key's slot**. However, if another key shares the same value, that value still appears through the other key.
 
-### 4.4. View gắn với đúng đối tượng map, không gắn với tên biến
+### 4.4. A View Is Tied to the Exact Map Object, Not the Variable Name
 
-Một điểm tinh tế là **gán lại biến `d` sang một dictionary khác** không làm view cũ chuyển sang đối tượng mới:
+A subtle point is that **rebinding variable `d` to a different dictionary** does not switch old views to the new object:
 
 ~~~python
 d = {"old": 1}
 keys = d.keys()
 
-d = {"new": 2}  # Biến d tham chiếu tới dict khác.
+d = {"new": 2}  # Variable d now references a different dict.
 
 assert list(keys) == ["old"]
 assert list(d.keys()) == ["new"]
 ~~~
 
-Khung nhìn `keys` vẫn gắn với **dictionary ban đầu**. Nó phản ánh **thay đổi trên đối tượng ban đầu**, không phản ánh việc một biến Python tình cờ mang tên `d` được gán sang đối tượng khác.
+The `keys` view remains bound to the **original dictionary**. It reflects **mutations on the original object**, not the fact that a Python variable named `d` was rebound to another object.
 
-## 5. Sơ đồ tham chiếu: view, bản gốc và bản sao
+## 5. Reference Diagram: View, Original, and Copy
 
-Dùng sơ đồ tham chiếu để hình dung:
+Use a reference diagram to visualize:
 
 ~~~text
-Biến d ------------------+
+Variable d --------------+
                          |
                          v
                   +---------------+
-                  | dict gốc      |
+                  | original dict |
                   | a -> 1        |
                   | b -> 2        |
                   +---------------+
@@ -250,10 +250,10 @@ Biến d ------------------+
                           |
                     values view
 
-list(d.keys()) -> ["a", "b"]  (danh sách mới ở tầng ngoài)
+list(d.keys()) -> ["a", "b"]  (new outer-level list)
 ~~~
 
-Khi thêm `"c":3` vào dict gốc, các view nhìn thấy phần tử mới khi duyệt sau đó; danh sách đã tạo bởi `list(d.keys())` **không tự dài thêm**.
+When `"c":3` is added to the original dict, views see the new element on subsequent traversals; the list created by `list(d.keys())` **does not grow automatically**.
 
 ~~~python
 d = {"a": 1, "b": 2}
@@ -269,13 +269,13 @@ assert len(key_view) == 3
 assert len(key_snapshot) == 2
 ~~~
 
-Điểm quan trọng: **snapshot ở tầng ngoài** không nhất thiết là bản sao sâu của toàn bộ giá trị lồng nhau. Phần sau sẽ phân biệt rõ.
+Important note: an **outer-level snapshot** is not necessarily a deep copy of all nested values. The following sections make this distinction clear.
 
-## 6. View khóa gần với set, nhưng không phải set độc lập
+## 6. Key Views Are Set-Like, Not Independent Sets
 
-### 6.1. Khóa có tính duy nhất
+### 6.1. Keys Are Unique
 
-Mỗi khóa trong dictionary chỉ xuất hiện một lần theo quan hệ bằng nhau và hash:
+Each key in a dictionary appears only once under equality and hashing:
 
 ~~~python
 d = {"a": 10, "b": 20}
@@ -285,31 +285,31 @@ assert "a" in d.keys()
 assert "z" not in d
 ~~~
 
-Trong Python, `k in d` **kiểm tra khóa**, không kiểm tra giá trị:
+In Python, `k in d` **checks keys**, not values:
 
 ~~~python
 d = {"a": 10}
 
 assert "a" in d
-assert 10 not in d        # 10 không phải khóa.
-assert 10 in d.values()   # 10 là giá trị.
+assert 10 not in d        # 10 is not a key.
+assert 10 in d.values()   # 10 is a value.
 ~~~
 
-Nếu bài toán yêu cầu tìm bằng giá trị, đừng dùng trực tiếp phép `in` với dictionary rồi mặc định nó tìm trong cột giá trị.
+If a problem requires searching by value, do not apply `in` directly to the dictionary assuming it searches the value column.
 
-### 6.2. Phép toán set-like trên keys view
+### 6.2. Set-Like Operations on Key Views
 
-Các key view của Python hỗ trợ những phép toán tập hợp như **giao**, **hợp**, **hiệu**, **hiệu đối xứng**:
+Python key views support set operations such as **intersection**, **union**, **difference**, and **symmetric difference**:
 
 ~~~python
 before = {
-    "DS-01": "Mảng",
+    "DS-01": "Array",
     "DS-02": "Stack",
     "DS-03": "Queue",
 }
 
 after = {
-    "DS-02": "Ngăn xếp",
+    "DS-02": "Stack (updated)",
     "DS-03": "Queue",
     "DS-04": "Heap",
 }
@@ -325,36 +325,36 @@ assert common == {"DS-02", "DS-03"}
 assert all_ids == {"DS-01", "DS-02", "DS-03", "DS-04"}
 ~~~
 
-Các kết quả `removed`, `added`, `common`, `all_ids` ở trên là **các set mới**, không phải những view tiếp tục phản ánh thay đổi của `before` hoặc `after`.
+The results `removed`, `added`, `common`, and `all_ids` above are **new sets**, not views that continue to reflect changes to `before` or `after`.
 
 ~~~python
-after["DS-05"] = "Đồ thị"
+after["DS-05"] = "Graph"
 
 assert "DS-05" in after.keys()
-assert "DS-05" not in added  # added là kết quả đã tính trước đó.
+assert "DS-05" not in added  # added is an earlier computed result.
 ~~~
 
-Muốn có tập hiệu **mới nhất**, phải tính lại phép toán sau khi map thay đổi.
+To get the **latest** difference set, recompute the operation after the map changes.
 
-### 6.3. Set-like không đồng nghĩa có thể thêm/xóa trực tiếp qua key view
+### 6.3. Set-Like Does Not Mean Direct Add/Remove Through the Key View
 
 ~~~python
 d = {"a": 1}
 keys = d.keys()
 
-# Không hợp lệ:
+# Invalid:
 # keys.add("b")
 # keys.remove("a")
 
-d["b"] = 2  # Sửa map gốc theo API của dictionary.
+d["b"] = 2  # Mutate the underlying map via dictionary API.
 assert "b" in keys
 ~~~
 
-Key view cho phép **đọc/duyệt và các phép toán tập hợp** nhưng **không phải một set có thể thay đổi độc lập**. Muốn thay đổi ánh xạ Python, hãy sửa chính `d` hoặc một API quản lý map có kiểm soát.
+A key view allows **reading/iterating and set operations** yet is **not an independently mutable set**. To modify a Python mapping, modify `d` itself or go through a controlled map-management API.
 
-## 7. Value view không phải set
+## 7. Value Views Are Not Sets
 
-Map có thể gán cùng một giá trị cho nhiều khóa:
+A map can assign the same value to multiple keys:
 
 ~~~python
 statuses = {
@@ -370,7 +370,7 @@ assert len(values) == 3
 assert list(values).count("published") == 2
 ~~~
 
-Một `set(values)` sẽ loại trùng:
+A `set(values)` deduplicates them:
 
 ~~~python
 unique_statuses = set(statuses.values())
@@ -379,7 +379,7 @@ assert unique_statuses == {"draft", "published"}
 assert len(unique_statuses) == 2
 ~~~
 
-Nhưng `set(values)` là **tập mới** được tạo tại thời điểm đó, không phải value view ban đầu. Nếu sau này thêm trạng thái `"archived"`:
+However, `set(values)` is a **new set** created at that instant, not the original value view. If status `"archived"` is added later:
 
 ~~~python
 statuses["DS-04"] = "archived"
@@ -388,7 +388,7 @@ assert "archived" in values
 assert "archived" not in unique_statuses
 ~~~
 
-Value view **không hỗ trợ đầy đủ phép toán set-like** bởi các giá trị có thể trùng và có thể **không hashable**, như `list` hoặc `dict`.
+Value views **do not support full set-like operations** because values can duplicate and can be **unhashable**, such as `list` or `dict`.
 
 ~~~python
 records = {
@@ -399,13 +399,13 @@ records = {
 assert len(records.values()) == 2
 assert list(records.values()) == [[1, 2], [1, 2]]
 
-# Không thể tạo set trực tiếp từ các list:
+# Cannot create a set directly from lists:
 # set(records.values())  # TypeError: unhashable type: 'list'
 ~~~
 
-Nếu muốn lấy danh sách giá trị không trùng, trước hết phải xác định **quy tắc bằng nhau** và chọn một cách biểu diễn khóa phù hợp, thay vì mặc định mọi giá trị đều cho vào set được.
+If you want a list of unique values, first define the **equality rule** and choose a suitable key representation instead of assuming every value can go into a set.
 
-### 7.1. Tìm một giá trị thường khác tìm một khóa
+### 7.1. Finding a Value Differs from Finding a Key
 
 ~~~python
 d = {
@@ -414,18 +414,18 @@ d = {
     "Chi": 8,
 }
 
-assert "An" in d              # Kiểm tra khóa.
-assert 8 in d.values()         # Tìm trong các giá trị.
-assert ("An", 8) in d.items()  # Kiểm tra cặp.
+assert "An" in d              # Key check.
+assert 8 in d.values()         # Search among values.
+assert ("An", 8) in d.items()  # Pair check.
 ~~~
 
-Trong `dict` được triển khai bằng bảng băm, kiểm tra **khóa** có chi phí O(1) kỳ vọng dưới giả định hash và so sánh khóa tốn O(1) trung bình. Nhưng tìm **một giá trị bất kỳ** qua `d.values()` có thể phải quét n giá trị, nên O(n) ở trường hợp xấu nhất.
+In a hash-table-backed `dict`, checking a **key** takes O(1) expected time assuming O(1) average key hashing and comparison. However, searching for **an arbitrary value** via `d.values()` may scan all n values, hence O(n) worst-case.
 
-Khi hệ thống cần tìm hàng nghìn lần theo giá trị, có thể xây **chỉ mục ngược** từ giá trị/thuộc tính sang tập khóa. Chỉ mục đó đổi lấy O(n) hoặc nhiều hơn bộ nhớ, thời gian xây dựng và công duy trì đồng bộ khi map thay đổi.
+When a system performs thousands of lookups by value, build a **reverse index** from value/attribute to key set. That index trades O(n) or more memory, build time, and synchronization work whenever the map changes.
 
-## 8. Item view: khung nhìn của các cặp khóa–giá trị
+## 8. Item View: View of Key–Value Pairs
 
-### 8.1. Duyệt đồng thời khóa và giá trị
+### 8.1. Iterating Keys and Values Together
 
 ~~~python
 scores = {
@@ -438,9 +438,9 @@ for name, score in scores.items():
     print(name, score)
 ~~~
 
-Mỗi lượt duyệt nhận một **bộ hai phần tử `(key, value)`**. Phần tử đầu của bộ là khóa, phần tử thứ hai là giá trị ứng với khóa tại thời điểm lượt duyệt đọc mục đó.
+Each iteration yields a **two-element tuple `(key, value)`**. The first element is the key, and the second is the value corresponding to that key at the moment the loop reads that entry.
 
-Không nhầm `dict.items()` với **tập các giá trị**. Nó mô tả **quan hệ ghép cặp**:
+Do not confuse `dict.items()` with **the set of values**. It describes the **pairing relation**:
 
 ~~~python
 d = {"a": 1, "b": 1}
@@ -449,9 +449,9 @@ assert list(d.items()) == [("a", 1), ("b", 1)]
 assert len(d.items()) == 2
 ~~~
 
-Hai giá trị bằng nhau không khiến hai cặp trở thành một cặp duy nhất, vì **khóa khác nhau**.
+Two equal values do not collapse two pairs into a single pair, because the **keys differ**.
 
-### 8.2. Item view cũng là live view
+### 8.2. Item Views Are Also Live Views
 
 ~~~python
 d = {"a": 1}
@@ -466,11 +466,11 @@ del d["a"]
 assert list(items) == [("b", 2)]
 ~~~
 
-Item view nhìn lại ánh xạ mới nhất khi được duyệt. Nó không giữ một bản danh sách cặp bất biến từ lúc gọi `d.items()`.
+An item view inspects the latest mapping when iterated. It does not keep an immutable pair list from when `d.items()` was called.
 
-### 8.3. Phép toán tập hợp của item view có điều kiện
+### 8.3. Conditional Set Operations on Item Views
 
-Nếu **các cặp `(key, value)` hashable**, item view có thể được dùng cho các phép toán set-like:
+If **`(key, value)` pairs are hashable**, item views can be used in set-like operations:
 
 ~~~python
 previous = {"a": 1, "b": 2}
@@ -480,9 +480,9 @@ unchanged_pairs = previous.items() & current.items()
 assert unchanged_pairs == {("a", 1)}
 ~~~
 
-Một cặp `("a", [1, 2])` lại **không hashable** vì giá trị là `list`. Các phép toán set-like cần hash phần tử có thể gây `TypeError` trong trường hợp như vậy; không được mặc định `items()` luôn chuyển được thành set.
+A pair `("a", [1, 2])`, by contrast, is **unhashable** because the value is a `list`. Set-like operations requiring element hashing can raise `TypeError` in such cases; never assume `items()` can always be turned into a set.
 
-Ngay cả khi hai map có cùng khóa, item view chỉ coi một cặp là chung nếu **cả khóa lẫn giá trị tương ứng** cùng bằng nhau theo phép so sánh liên quan. Nếu muốn tìm khóa thay đổi giá trị, có thể so sánh trên **giao hai key view**, rồi xét giá trị:
+Even when two maps share keys, an item view considers a pair common only if **both key and corresponding value** are equal under comparison. To find keys whose values changed, compare over the **intersection of key views** and inspect values:
 
 ~~~python
 old = {"a": 1, "b": 2, "c": 3}
@@ -497,29 +497,29 @@ changed = {
 assert changed == {"b"}
 ~~~
 
-Cách này cũng hoạt động với nhiều kiểu giá trị không hashable, miễn phép `!=` có ngữ nghĩa phù hợp.
+This approach also works with many unhashable value types, provided `!=` has appropriate semantics.
 
-## 9. Có ba loại “thay đổi dữ liệu” cần phân biệt
+## 9. Three Kinds of "Data Mutation" to Distinguish
 
-Các view đều gắn với map gốc, nhưng điều xảy ra trong mã còn phụ thuộc loại thay đổi.
+Views are bound to the underlying map, yet what happens in code depends on the kind of mutation.
 
-### 9.1. Thay đổi cấu trúc ánh xạ: thêm hoặc xóa khóa
+### 9.1. Structural Mapping Changes: Adding or Deleting Keys
 
 ~~~python
 d = {"A": 1, "B": 2}
 keys = d.keys()
 items = d.items()
 
-d["C"] = 3   # Thêm khóa.
-del d["A"]   # Xóa khóa.
+d["C"] = 3   # Add key.
+del d["A"]   # Delete key.
 
 assert list(keys) == ["B", "C"]
 assert list(items) == [("B", 2), ("C", 3)]
 ~~~
 
-Cả **số mục** và **tập khóa** đã đổi. Những iterator đang hoạt động trên dictionary lúc đó có thể bị ảnh hưởng; không nên vừa duyệt vừa thay đổi kích thước map.
+Both **entry count** and the **key set** changed. Active iterators on the dictionary at that time can be affected; do not mutate map size while iterating.
 
-### 9.2. Gán lại giá trị của khóa có sẵn
+### 9.2. Reassigning the Value of an Existing Key
 
 ~~~python
 d = {"A": 1, "B": 2}
@@ -532,46 +532,46 @@ assert list(keys) == ["A", "B"]
 assert list(items) == [("A", 99), ("B", 2)]
 ~~~
 
-Tập khóa và `len(d)` không đổi. Với Python `dict`, cập nhật giá trị ở một khóa đang có **không đưa khóa ấy xuống cuối thứ tự chèn**. Đây là khác biệt với xóa khóa rồi thêm lại nó.
+The key set and `len(d)` stay unchanged. With Python `dict`, updating the value of an existing key **does not move that key to the end of insertion order**. This differs from deleting a key and re-inserting it.
 
-### 9.3. Sửa đối tượng giá trị có thể thay đổi
+### 9.3. Mutating a Mutable Value Object
 
-Một map có thể chứa **tham chiếu tới đối tượng mutable**, như list:
+A map can hold **references to mutable objects**, such as lists:
 
 ~~~python
-d = {"An": ["mảng"]}
+d = {"An": ["array"]}
 values = d.values()
 items = d.items()
 
 d["An"].append("stack")
 
-assert list(values) == [["mảng", "stack"]]
-assert list(items) == [("An", ["mảng", "stack"])]
+assert list(values) == [["array", "stack"]]
+assert list(items) == [("An", ["array", "stack"])]
 ~~~
 
-Ở đây ta **không thay mapping của khóa An**. `d["An"]` vẫn trỏ tới cùng list, nhưng nội dung của list đã đổi. Value view và item view nhìn thấy nội dung mới vì chúng tham chiếu tới chính các đối tượng giá trị.
+Here we **did not change the mapping for key An**. `d["An"]` still points to the same list, yet the list's contents changed. The value view and item view see the new contents because they reference those exact value objects.
 
-Điều đó không có nghĩa mọi khung nhìn tự theo dõi “sự kiện thay đổi” hoặc tự phát notification. Live view chỉ bảo đảm **khi truy cập/duyệt lại, nó phản ánh dữ liệu hiện tại** theo cơ chế của map.
+That does not mean views track "change events" or emit notifications. A live view merely guarantees that **when accessed/iterated again, it reflects current data** per the map's mechanism.
 
-## 10. View, iterator, snapshot, shallow copy và deep copy
+## 10. View, Iterator, Snapshot, Shallow Copy, and Deep Copy
 
-Đây là phần quan trọng nhất khi dùng khung nhìn trong ứng dụng có dữ liệu biến đổi.
+This is the most important part when using views in applications with mutable data.
 
-### 10.1. Bảng phân biệt
+### 10.1. Comparison Table
 
-| Cách tạo | Bản chất | Nếu thêm khóa vào dict gốc sau đó? | Nếu sửa đối tượng giá trị lồng nhau? |
+| Creation method | Nature | If a key is added to original dict later? | If a nested value object is mutated? |
 | --- | --- | --- | --- |
-| `d.keys()` | Live key view | Khóa mới xuất hiện khi duyệt lại | Không trực tiếp hiển thị giá trị |
-| `d.values()` | Live value view | Giá trị mới xuất hiện khi duyệt lại | Có thể thấy nội dung giá trị đã sửa |
-| `d.items()` | Live item view | Cặp mới xuất hiện khi duyệt lại | Có thể thấy đối tượng giá trị đã sửa |
-| `iter(d.items())` | Iterator của một lượt duyệt | Không bảo đảm an toàn nếu đổi kích thước trong lúc duyệt | Tùy thời điểm đọc từng mục |
-| `list(d.items())` | List mới chứa các cặp được tạo tại thời điểm đó | Không tự thêm cặp mới | Giá trị mutable trong cặp vẫn có thể được chia sẻ |
-| `dict(d)` hoặc `d.copy()` | Bản sao nông của mapping | Không tự thêm khóa mới | Đối tượng giá trị mutable thường vẫn được chia sẻ |
-| `copy.deepcopy(d)` | Sao chép sâu theo quy tắc của Python | Không tự thêm khóa mới | Nhiều đối tượng mutable lồng nhau được tạo bản sao riêng; có ngoại lệ theo kiểu |
+| `d.keys()` | Live key view | New key appears when iterated again | Does not directly display values |
+| `d.values()` | Live value view | New value appears when iterated again | Can see mutated value contents |
+| `d.items()` | Live item view | New pair appears when iterated again | Can see mutated value object |
+| `iter(d.items())` | Iterator of a single traversal | Not guaranteed safe if size changes during traversal | Depends on when each entry is read |
+| `list(d.items())` | New list containing pairs created at that time | Does not automatically add new pairs | Mutable values inside pairs may still be shared |
+| `dict(d)` or `d.copy()` | Shallow copy of mapping | Does not automatically add new keys | Mutable value objects are usually still shared |
+| `copy.deepcopy(d)` | Deep copy per Python's rules | Does not automatically add new keys | Many nested mutable objects get separate copies; type exceptions exist |
 
-**Không nên nhầm “đã sao chép container” với “đã sao chép đệ quy toàn bộ object graph”.** Hai mức độc lập ấy là hai yêu cầu khác nhau.
+**Do not confuse "copied the container" with "recursively copied the entire object graph".** Those two levels of independence are distinct requirements.
 
-### 10.2. Snapshot của khóa và cặp
+### 10.2. Snapshot of Keys and Pairs
 
 ~~~python
 d = {"a": 1, "b": 2}
@@ -588,9 +588,9 @@ assert keys_snapshot == ["a", "b"]
 assert items_snapshot == [("a", 1), ("b", 2)]
 ~~~
 
-`items_snapshot` ở đây chứa các bộ `(key, value)` được tạo từ **giá trị số nguyên bất biến** tại thời điểm snapshot. Vì vậy gán lại `d["a"] = 99` không làm bộ `("a", 1)` đã có đổi thành `("a", 99)`.
+`items_snapshot` here holds `(key, value)` tuples built from **immutable integer values** at snapshot time. Therefore reassigning `d["a"] = 99` does not turn the existing tuple `("a", 1)` into `("a", 99)`.
 
-### 10.3. Snapshot nông vẫn chia sẻ các giá trị mutable
+### 10.3. Shallow Snapshots Still Share Mutable Values
 
 ~~~python
 d = {"a": [1]}
@@ -609,12 +609,12 @@ assert items_snapshot[0][1] == [1, 2]
 assert mapping_copy["a"] == [1, 2]
 ~~~
 
-Giải thích theo hai thao tác:
+Explanation across the two operations:
 
-1. `d["a"].append(2)` sửa **cùng list** mà bản gốc, snapshot và bản sao nông đang tham chiếu, nên tất cả nhìn thấy `[1,2]`.
-2. `d["a"] = [9]` gán khóa a sang **list mới**, nên chỉ mapping gốc đổi liên kết; snapshot cặp và shallow copy tiếp tục giữ tham chiếu tới list cũ `[1,2]`.
+1. `d["a"].append(2)` mutates the **same list** referenced by the original, snapshot, and shallow copy, so all see `[1,2]`.
+2. `d["a"] = [9]` rebinds key `a` to a **new list**, so only the original mapping changes its link; the pair snapshot and shallow copy keep referencing the old list `[1,2]`.
 
-### 10.4. Khi nào dùng deepcopy?
+### 10.4. When to Use `deepcopy`?
 
 ~~~python
 from copy import deepcopy
@@ -628,28 +628,28 @@ assert original["A"]["tags"] == ["intro", "data"]
 assert independent["A"]["tags"] == ["intro"]
 ~~~
 
-`deepcopy` thích hợp khi cần snapshot tương đối độc lập với các đối tượng mutable lồng nhau mà cơ chế sao chép kiểu dữ liệu hỗ trợ. Nó có thể tốn thời gian/bộ nhớ theo **kích thước đồ thị đối tượng reachable**, có xử lý cho các kiểu đặc biệt và không phải giải pháp mặc định cho mọi dữ liệu lớn. Nếu yêu cầu snapshot cho kiểm toán hoặc giao dịch, đôi khi cần **serialization**, cơ sở dữ liệu có snapshot isolation hoặc cơ chế versioning, không chỉ `deepcopy`.
+`deepcopy` is appropriate when needing a relatively independent snapshot of nested mutable objects whose types support copying. It can cost time/space proportional to the **reachable object graph size**, has special-case handling for specific types, and is not a default solution for all large datasets. If snapshots are needed for auditing or transactions, sometimes **serialization**, snapshot-isolation databases, or versioning mechanisms are needed rather than just `deepcopy`.
 
-## 11. Duyệt view trong lúc sửa dictionary: trường hợp nguy hiểm
+## 11. Iterating a View While Modifying the Dictionary: Dangerous Cases
 
-### 11.1. Thêm/xóa khóa trong vòng lặp
+### 11.1. Adding/Deleting Keys Inside a Loop
 
-Đây là mẫu mã không an toàn:
+This is an unsafe pattern:
 
 ~~~python
 d = {"a": 1, "b": 2, "c": 3}
 
-# KHÔNG dùng mẫu này:
+# DO NOT use this pattern:
 # for key in d.keys():
 #     if d[key] % 2 == 0:
 #         del d[key]
 ~~~
 
-Thao tác `del d[key]` **làm thay đổi kích thước dictionary** trong lúc iterator của `d.keys()` đang chạy. Trên Python, điều này có thể gây `RuntimeError: dictionary changed size during iteration` hoặc dẫn tới hành vi duyệt không như mong đợi trong các biến thể thay đổi cấu trúc. Đừng thiết kế logic dựa vào việc vòng lặp “có vẻ chạy được” ở một tình huống cụ thể.
+`del d[key]` **changes the dictionary's size** while the `d.keys()` iterator is running. In Python, this can raise `RuntimeError: dictionary changed size during iteration` or lead to unexpected traversal behavior in structural-change variants. Never build logic around a loop "happening to work" in one particular case.
 
-View phản ánh map mới sau thay đổi **không có nghĩa là iterator đang chạy được phép thay đổi cấu trúc map tùy ý**.
+That a view reflects updates afterwards **does not mean an active iterator permits arbitrary structural changes to the map**.
 
-### 11.2. Cách 1: duyệt snapshot khóa rồi xóa trên map gốc
+### 11.2. Approach 1: Iterate a Key Snapshot Then Delete from the Original Map
 
 ~~~python
 d = {"a": 1, "b": 2, "c": 3, "d": 4}
@@ -661,9 +661,9 @@ for key in list(d.keys()):
 assert d == {"a": 1, "c": 3}
 ~~~
 
-`list(d.keys())` tạo danh sách khóa độc lập ở tầng ngoài. Vì vòng lặp duyệt **list**, việc xóa khỏi dict không thay đổi container đang được duyệt. Tuy nhiên, nếu có một luồng khác đồng thời xóa khóa đang duyệt, việc truy cập `d[key]` vẫn có thể gặp `KeyError`; snapshot không tự giải quyết bài toán đồng bộ đa luồng.
+`list(d.keys())` creates an independent outer-level list of keys. Because the loop iterates over the **list**, deleting from the dict does not mutate the container being iterated. However, if another thread concurrently deletes a key being iterated, accessing `d[key]` can still hit `KeyError`; a snapshot does not solve multi-threaded synchronization.
 
-### 11.3. Cách 2: tạo dictionary mới bằng comprehension
+### 11.3. Approach 2: Create a New Dictionary via Comprehension
 
 ~~~python
 d = {"a": 1, "b": 2, "c": 3, "d": 4}
@@ -678,11 +678,11 @@ assert filtered == {"a": 1, "c": 3}
 assert len(d) == 4
 ~~~
 
-Phương án này **không sửa map gốc** và tạo một dictionary mới, nên có bộ nhớ bổ sung O(n) theo số phần tử được xây. Nếu cần thay toàn bộ map, có thể gán biến sang dict mới sau khi tạo xong, với lưu ý các view cũ vẫn tham chiếu tới **dict gốc**, như đã phân tích ở mục 4.4.
+This approach **does not mutate the original map** and creates a new dictionary, taking O(n) extra space in the constructed elements. If the whole map needs replacement, you can rebind the variable to the new dict afterward, bearing in mind old views still reference the **original dict**, as analyzed in Section 4.4.
 
-### 11.4. Thay giá trị của khóa đã có khi đang duyệt
+### 11.4. Changing Values of Existing Keys While Iterating
 
-Khi chỉ **cập nhật giá trị** mà không thêm/xóa khóa, ta có thể viết:
+When only **updating values** without adding/deleting keys, you can write:
 
 ~~~python
 scores = {"An": 5, "Bình": 7, "Chi": 8}
@@ -693,25 +693,25 @@ for name in scores:
 assert scores == {"An": 6, "Bình": 8, "Chi": 9}
 ~~~
 
-Ở đây tập khóa không đổi và thứ tự khóa không bị sắp xếp lại. Tuy vậy, nếu đang duyệt `items()` và thay đổi giá trị, hãy hiểu rõ **giá trị nào được lấy tại thời điểm nào**; một iterator không cung cấp snapshot nhất quán cho các thay đổi phức tạp, đặc biệt khi có thread khác cùng sửa map.
+Here the key set does not change and key order is not re-sorted. Even so, when iterating `items()` and mutating values, be clear about **which value is read at what time**; an iterator does not provide a consistent snapshot across complex mutations, especially if another thread mutates the map concurrently.
 
-### 11.5. Muốn đọc nhất quán khi có cập nhật đồng thời?
+### 11.5. Need Consistent Reads Under Concurrent Updates?
 
-Một live view không phải cơ chế **transaction**, **lock** hay **snapshot isolation**. Nếu hai luồng cùng truy cập và sửa một map, các bước “kiểm tra rồi sửa” hoặc “lấy danh sách khóa rồi dùng các khóa” có thể chứng kiến trạng thái khác nhau giữa các lệnh. Cần thiết kế đồng bộ riêng, ví dụ dùng lock bảo vệ toàn bộ thao tác liên quan, bản sao trạng thái được phát hành theo phiên bản hoặc cấu trúc concurrent thích hợp.
+A live view is not a **transaction**, **lock**, or **snapshot isolation** mechanism. If two threads access and mutate a map simultaneously, "check then modify" or "grab key list then use keys" can witness different states between statements. Separate synchronization design is needed—such as locks guarding all related operations, version-published state copies, or appropriate concurrent structures.
 
-## 12. Thứ tự chèn: view thay đổi thế nào theo cập nhật?
+## 12. Insertion Order: How Do Views Reflect Updates?
 
-Python `dict` bảo toàn **thứ tự chèn**. Điều này ảnh hưởng cả ba view:
+Python `dict` preserves **insertion order**. This affects all three views:
 
 ~~~python
 d = {"a": 1, "b": 2, "c": 3}
 keys = d.keys()
 
-d["b"] = 99   # Gán lại giá trị, không đổi thứ tự.
+d["b"] = 99   # Reassign value, does not change order.
 assert list(keys) == ["a", "b", "c"]
 
 del d["a"]
-d["a"] = 11   # Xóa rồi thêm lại -> a xuất hiện cuối.
+d["a"] = 11   # Delete then re-insert -> a appears last.
 
 assert list(keys) == ["b", "c", "a"]
 assert list(d.values()) == [99, 3, 11]
@@ -722,7 +722,7 @@ assert list(d.items()) == [
 ]
 ~~~
 
-Đây là thứ tự **đã chèn vào dictionary**, không phải **thứ tự sắp xếp**. Nếu cần sắp theo khóa, phải tạo thứ tự mới:
+This is **dictionary insertion order**, not **sorted order**. If sorting by key is required, produce a new order:
 
 ~~~python
 d = {"b": 2, "a": 1}
@@ -730,16 +730,16 @@ d = {"b": 2, "a": 1}
 sorted_keys = sorted(d.keys())
 assert sorted_keys == ["a", "b"]
 
-# sorted_keys là list đã tạo, không phải view live.
+# sorted_keys is a newly created list, not a live view.
 d["c"] = 3
 assert sorted_keys == ["a", "b"]
 ~~~
 
-Sắp xếp thường tốn O(n log n) thời gian với mô hình so sánh thông dụng. Không nên mặc định việc duyệt keys view được sắp theo giá trị khóa.
+Sorting typically takes O(n log n) time under standard comparison models. Do not assume iterating a key view is sorted by key value.
 
-## 13. Read-only view không biến map gốc thành bất biến
+## 13. A Read-Only View Does Not Make the Underlying Map Immutable
 
-Tạo `keys()` không cung cấp phương thức `add` hoặc `remove`, nhưng **dictionary gốc vẫn thay đổi được**. Ngoài ra, Python có thể tạo **read-only mapping proxy** để hạn chế chỉnh sửa map qua một đường truy cập cụ thể.
+Creating `keys()` exposes no `add` or `remove` methods, yet the **underlying dictionary remains mutable**. In addition, Python can create a **read-only mapping proxy** to restrict map edits through a particular access path.
 
 ~~~python
 from types import MappingProxyType
@@ -753,22 +753,22 @@ proxy = MappingProxyType(source)
 
 assert proxy["version"] == 1
 
-# Không được sửa mapping qua proxy:
+# Cannot modify mapping through proxy:
 # proxy["version"] = 2  # TypeError
 
 source["version"] = 2
-assert proxy["version"] == 2  # Proxy cũng là góc nhìn động.
+assert proxy["version"] == 2  # Proxy is also a dynamic view.
 
 proxy["tags"].append("active")
 assert source["tags"] == ["new", "active"]
 ~~~
 
-Có hai mức “không được sửa” khác nhau:
+There are two distinct levels of "cannot be modified":
 
-- **Read-only mapping**: không thể thêm/xóa/gán mục qua proxy, nhưng dictionary nguồn vẫn có thể đổi.
-- **Bất biến sâu của dữ liệu**: kể cả các đối tượng giá trị lồng nhau cũng không được sửa. Read-only proxy **không tự cung cấp** điều này.
+- **Read-only mapping**: cannot add/delete/assign entries via the proxy, yet the source dictionary can still change.
+- **Deep immutability of data**: even nested value objects cannot be modified. A read-only proxy **does not provide this automatically**.
 
-Trong Python hiện đại, các dictionary view có thuộc tính `mapping` trả về một proxy chỉ đọc của map bên dưới:
+In modern Python, dictionary views have a `mapping` attribute returning a read-only proxy of the underlying map:
 
 ~~~python
 d = {"x": 1}
@@ -780,47 +780,47 @@ d["y"] = 2
 assert proxy["y"] == 2
 ~~~
 
-Đừng hiểu `mapping` là snapshot; nó cho phép **đọc ánh xạ hiện tại** nhưng không cấp quyền sửa qua proxy. Nếu yêu cầu dữ liệu không đổi theo thời gian, phải bảo vệ cả nguồn gốc và các tham chiếu khác, hoặc xây một biểu diễn snapshot thích hợp.
+Do not mistake `mapping` for a snapshot; it permits **reading the current mapping** while denying write permission through the proxy. If data must stay unchanged over time, protect the original source and other references, or build an appropriate snapshot representation.
 
-## 14. Độ phức tạp thời gian và bộ nhớ
+## 14. Time and Space Complexity
 
-Gọi n là số cặp khóa–giá trị trong map. Bảng dưới giả định `dict` Python triển khai kiểu bảng băm, tính hash/so sánh khóa có chi phí cơ bản hợp lý, và phân biệt **kỳ vọng** với **trường hợp xấu nhất**.
+Let n be the number of key–value pairs in the map. The table below assumes Python `dict` uses a hash-table-style implementation with reasonable basic key hashing/comparison costs, distinguishing **expected** from **worst-case**.
 
-| Thao tác | Thời gian điển hình | Bộ nhớ phụ | Ghi chú |
+| Operation | Typical time | Auxiliary space | Notes |
 | --- | --- | --- | --- |
-| Tạo `d.keys()`, `d.values()`, `d.items()` | **O(1)** | **O(1)** cho mỗi view | Không sao chép n phần tử |
-| `len(d.keys())` hoặc `len(d.items())` | **O(1)** | **O(1)** | Lấy kích thước map |
-| `k in d` hoặc `k in d.keys()` | **O(1) kỳ vọng** | **O(1)** | Tra khóa qua hash, có thể chậm hơn ở trường hợp xấu nhất |
-| `v in d.values()` | **O(n)** trường hợp xấu nhất | **O(1)** | Có thể phải kiểm tra từng giá trị |
-| `(k,v) in d.items()` | **O(1) kỳ vọng** khi hash khóa và so sánh giá trị O(1) | **O(1)** | Tra cặp dựa trên khóa rồi so giá trị; không cần quét hết map |
-| Duyệt toàn bộ một view | **O(n)** | **O(1)** ngoài iterator và dữ liệu trả ra | Không tự tạo list n mục |
-| `list(d.keys())` / `list(d.values())` | **O(n)** | **O(n)** | Tạo list snapshot tầng ngoài |
-| `list(d.items())` | **O(n)** | **O(n)** | Tạo list và cặp tuple, giá trị mutable vẫn có thể được chia sẻ |
-| `d.copy()` hoặc `dict(d)` | **O(n)** | **O(n)** | Sao chép n liên kết khóa→giá trị, không deep-copy đối tượng |
-| `copy.deepcopy(d)` | Phụ thuộc kích thước và cấu trúc object graph | Phụ thuộc dữ liệu | Không thể chặn bằng O(n) chỉ theo số khóa nếu giá trị lớn |
-| `a.keys() & b.keys()` | **O(n+m) kỳ vọng** | Tối đa O(min(n,m)) cho giao, tùy cách cài | Tạo set kết quả, n và m là kích thước hai map |
-| Gán thêm hoặc cập nhật `d[k]=v` | **O(1) kỳ vọng/khấu hao** | Tùy cấp phát/tái băm | Có thể có lần mở rộng bảng O(n) |
-| Xóa `del d[k]` | **O(1) kỳ vọng** | **O(1)** | Giả định key hợp lệ và thao tác hash/so sánh đơn giản |
+| Create `d.keys()`, `d.values()`, `d.items()` | **O(1)** | **O(1)** per view | Does not copy n elements |
+| `len(d.keys())` or `len(d.items())` | **O(1)** | **O(1)** | Reads map size |
+| `k in d` or `k in d.keys()` | **O(1) expected** | **O(1)** | Key lookup via hash, can be slower in worst case |
+| `v in d.values()` | **O(n)** worst-case | **O(1)** | May need to check every value |
+| `(k,v) in d.items()` | **O(1) expected** when key hash and value equality are O(1) | **O(1)** | Looks up by key then compares value; no full scan needed |
+| Iterate entire view | **O(n)** | **O(1)** beyond iterator and yielded items | Does not create an n-element list |
+| `list(d.keys())` / `list(d.values())` | **O(n)** | **O(n)** | Builds outer-level list snapshot |
+| `list(d.items())` | **O(n)** | **O(n)** | Builds list and tuples; mutable values may still be shared |
+| `d.copy()` or `dict(d)` | **O(n)** | **O(n)** | Copies n key→value links, does not deep-copy objects |
+| `copy.deepcopy(d)` | Depends on object graph size and structure | Depends on data | Cannot be bounded by O(n) in key count alone if values are large |
+| `a.keys() & b.keys()` | **O(n+m) expected** | Up to O(min(n,m)) for intersection, implementation-dependent | Creates result set; n and m are sizes of the two maps |
+| Insert or update `d[k]=v` | **O(1) expected/amortized** | Depends on allocation/rehashing | May trigger an O(n) table resize |
+| Delete `del d[k]` | **O(1) expected** | **O(1)** | Assumes valid key and simple hash/comparison |
 
-Phép `in` trên value view có thể dừng sớm khi gặp giá trị cần tìm; nhưng **trường hợp xấu nhất** vẫn O(n). Phép `(k,v) in d.items()` phụ thuộc cả chi phí so sánh `v`; với một giá trị là danh sách dài, một phép so sánh `==` có thể không còn O(1).
+`in` on a value view can short-circuit as soon as the target value is found; however, **worst-case** remains O(n). `(k,v) in d.items()` also depends on the comparison cost of `v`; if a value is a long list, a single `==` check may no longer be O(1).
 
-**Khung nhìn động không làm thuật toán tự nhanh hơn.** Nó giảm việc sao chép dữ liệu **để có một giao diện quan sát**, còn thao tác trên từng phần tử vẫn có chi phí riêng. Nếu cần tính tổng mọi giá trị, dù dùng `sum(d.values())` vẫn cần duyệt n giá trị, tức O(n).
+**Dynamic views do not make algorithms faster automatically.** They avoid copying data **to provide an observation interface**, while operations on individual elements still have their own cost. Summing all values via `sum(d.values())` still traverses n values, i.e., O(n).
 
-## 15. Ứng dụng: đồng bộ danh mục bài học
+## 15. Application: Synchronizing a Lesson Catalog
 
-Giả sử một nền tảng học tập lưu bài theo ID:
+Suppose a learning platform stores lessons by ID:
 
 ~~~python
 lessons = {
-    "DS-001": {"title": "Mảng", "state": "ready"},
+    "DS-001": {"title": "Array", "state": "ready"},
     "DS-002": {"title": "Stack", "state": "draft"},
     "DS-003": {"title": "Queue", "state": "ready"},
 }
 ~~~
 
-### 15.1. Hiển thị các ID hiện tại
+### 15.1. Displaying Current IDs
 
-Nếu giao diện cần xem **các ID đang tồn tại**, key view cho phép quan sát trực tiếp:
+If the UI needs to inspect **existing IDs**, the key view provides live observation:
 
 ~~~python
 ids = lessons.keys()
@@ -831,9 +831,9 @@ lessons["DS-004"] = {"title": "Heap", "state": "draft"}
 assert "DS-004" in ids
 ~~~
 
-Khung nhìn `ids` vẫn phản ánh dictionary gốc. Nếu một phần khác của chương trình sửa `lessons` giữa các bước hiển thị, những lần đọc khác nhau có thể cho trạng thái khác nhau. Do đó với một **bản xuất ổn định**, nên chọn snapshot có thời điểm rõ ràng.
+The `ids` view still reflects the underlying dictionary. If another part of the program edits `lessons` between display steps, different reads may observe different states. Hence for a **stable export**, choose a snapshot at a well-defined point in time.
 
-### 15.2. Tính thống kê trạng thái
+### 15.2. Computing Status Statistics
 
 ~~~python
 from collections import Counter
@@ -849,13 +849,13 @@ assert state_counts == {
 }
 ~~~
 
-`lessons.values()` ở đây dùng để duyệt dữ liệu, không tạo một set vì nhiều bài cùng trạng thái `"ready"` hoặc `"draft"`. `Counter` tạo **thống kê tại thời điểm duyệt**, không tự cập nhật nếu `lessons` thay đổi sau đó.
+`lessons.values()` here iterates the data without creating a set because multiple lessons share status `"ready"` or `"draft"`. `Counter` produces **statistics as of iteration time** and does not auto-update if `lessons` changes later.
 
-### 15.3. So sánh danh mục cũ và mới
+### 15.3. Comparing Old and New Catalogs
 
 ~~~python
 before = {
-    "DS-001": {"title": "Mảng"},
+    "DS-001": {"title": "Array"},
     "DS-002": {"title": "Stack"},
 }
 
@@ -871,15 +871,15 @@ assert added_ids == {"DS-003"}
 assert removed_ids == {"DS-001"}
 ~~~
 
-Các set kết quả là **snapshot của phép tính hiệu tại thời điểm đó**, khác với hai key view động. Nếu muốn danh sách bài **đã thay tiêu đề**, phải so sánh các giá trị trên phần giao khóa, không chỉ hiệu tập khóa:
+The resulting sets are **snapshots of the set difference at that moment**, unlike the two live key views. To find lessons **whose titles changed**, compare values over the key intersection rather than taking only key-set differences:
 
 ~~~python
 old = {
-    "DS-001": {"title": "Mảng"},
+    "DS-001": {"title": "Array"},
     "DS-002": {"title": "Stack"},
 }
 new = {
-    "DS-001": {"title": "Mảng động"},
+    "DS-001": {"title": "Dynamic Array"},
     "DS-002": {"title": "Stack"},
 }
 
@@ -892,23 +892,23 @@ changed_titles = {
 assert changed_titles == {"DS-001"}
 ~~~
 
-### 15.4. Bất biến và tránh việc sửa ngoài ý muốn
+### 15.4. Invariants and Avoiding Unintended Mutations
 
-Một map `lesson_id → record` nên duy trì:
+A `lesson_id → record` map should maintain:
 
-1. **Khóa định danh** mỗi bài là duy nhất, ổn định và hashable.
-2. Mỗi `record` có cấu trúc cần thiết; ví dụ có trường `title` và `state`.
-3. Nếu có các chỉ mục phụ như `state → set(lesson_id)`, chúng phải đồng bộ với map gốc sau khi thay đổi trạng thái.
-4. Nếu một giao diện trả view cho các thành phần khác, phải hiểu **view sẽ phản ánh sửa đổi**; nếu cần đọc bất biến theo phiên bản, phải cung cấp snapshot hoặc API kiểm soát phiên bản.
-5. Khi dùng iterator đang chạy, không thêm/xóa khóa trên map một cách tùy ý.
+1. **Identifier keys** for each lesson are unique, stable, and hashable.
+2. Each `record` has required structure; e.g., `title` and `state` fields.
+3. If secondary indexes exist such as `state → set(lesson_id)`, they must stay synchronized with the primary map after status changes.
+4. If an interface returns a view to other components, remember **the view reflects mutations**; if immutable per-version reads are needed, return a snapshot or version-controlled API.
+5. While an iterator is active, do not arbitrarily add/delete keys in the map.
 
-Những bất biến này không do `keys()/values()/items()` tự bảo đảm. View chỉ đưa ra một cách **quan sát** mapping hiện tại.
+These invariants are not enforced automatically by `keys()/values()/items()`. Views merely provide a way to **observe** the current mapping.
 
-## 16. Đối chiếu với một số ngôn ngữ và cấu trúc khác
+## 16. Comparison with Other Languages and Structures
 
-### 16.1. View của Java Map là khung nhìn được “backed” bởi map
+### 16.1. Java Map Views Are Backed by the Map
 
-Trong Java, `Map<K,V>` có các phương thức `keySet()`, `values()`, `entrySet()`. Chúng cũng là những khung nhìn **gắn với map gốc**, nhưng **quy tắc sửa qua view có thể khác Python**.
+In Java, `Map<K,V>` has `keySet()`, `values()`, and `entrySet()`. They are also views **backed by the underlying map**, yet **mutation rules through views can differ from Python**.
 
 ~~~java
 import java.util.HashMap;
@@ -925,57 +925,57 @@ public class MapViewsDemo {
         scores.put("Binh", 9);
         assert keys.contains("Binh");
 
-        keys.remove("An");  // Với HashMap, xóa qua keySet làm đổi map.
+        keys.remove("An");  // With HashMap, removing via keySet modifies the map.
         assert !scores.containsKey("An");
     }
 }
 ~~~
 
-Trong Python, `d.keys()` **không có** `remove` để xóa khóa; trong Java, `keySet().remove` của map có hỗ trợ có thể xóa cặp khỏi map gốc. Vì vậy, không chuyển nguyên xi API và quyền sửa từ một ngôn ngữ sang ngôn ngữ khác.
+In Python, `d.keys()` **has no** `remove` to delete keys; in Java, `keySet().remove` on a supporting map can delete the entry from the underlying map. Therefore, never carry over APIs and mutation rights verbatim from one language to another.
 
-Một số iterator của Java map có cơ chế **fail-fast** khi map bị sửa cấu trúc trái hợp đồng trong lúc duyệt, nhưng đó là biện pháp phát hiện lỗi **best-effort**, không phải bảo đảm đồng bộ luồng. Tương tự Python, cần thiết kế cách sửa trong lúc duyệt dựa trên tài liệu của **chính loại map** đang sử dụng.
+Some Java map iterators use a **fail-fast** mechanism when structurally modified against contract during iteration, though that is a **best-effort** bug detector, not a thread-synchronization guarantee. Just as in Python, design in-iteration modifications based on the documentation of **the exact map type** in use.
 
-### 16.2. Hash map khác ordered map
+### 16.2. Hash Maps Differ from Ordered Maps
 
-Map trong các thư viện có thể được triển khai bằng bảng băm, cây cân bằng hoặc cấu trúc khác:
+Maps in libraries can be implemented with hash tables, balanced trees, or other structures:
 
-- **Hash map** ưu tiên tra theo khóa O(1) kỳ vọng, nhưng thứ tự duyệt tùy hợp đồng ngôn ngữ/thư viện. Python `dict` có thứ tự chèn; Java `HashMap` không hứa giữ thứ tự chèn.
-- **Balanced tree map** có thể tra/chèn/xóa O(log n), đồng thời cung cấp thứ tự khóa và truy vấn khoảng.
-- **Array of pairs** có thể biểu diễn các cặp đơn giản nhưng tìm khóa thường O(n) nếu chưa sắp/chưa có chỉ mục.
+- **Hash maps** prioritize expected O(1) lookup by key, while iteration order depends on the language/library contract. Python `dict` preserves insertion order; Java `HashMap` does not promise insertion order.
+- **Balanced tree maps** offer O(log n) search/insert/delete while providing key order and range queries.
+- **Arrays of pairs** can represent simple pairs, though key search is typically O(n) when unsorted/unindexed.
 
-Khung nhìn `keys/values/items` là **góc nhìn của ADT map**; hiệu năng và quy tắc duyệt vẫn phụ thuộc cấu trúc bên dưới. Không được suy ra rằng mọi map dùng bảng băm, hay mọi key view luôn có cùng độ phức tạp.
+The `keys/values/items` views are **perspectives on the Map ADT**; performance and iteration rules still depend on the underlying structure. Do not infer that every map uses a hash table or that every key view has identical complexity.
 
-## 17. Lỗi tư duy phổ biến
+## 17. Common Mental Pitfalls
 
-**Lỗi 1 — “Gọi `keys()` là tạo ra một set riêng.”** Với Python `dict`, đó là live view; kết quả phép toán set-like mới thường là set mới.
+**Mistake 1 — "Calling `keys()` creates an independent set."** For Python `dict`, it is a live view; only set-like operation results usually create new sets.
 
-**Lỗi 2 — “Khung nhìn không đổi khi map gốc sửa.”** Thêm/xóa khóa và gán lại giá trị được phản ánh khi duyệt lại view của đúng dict gốc.
+**Mistake 2 — "Views do not change when the underlying map changes."** Key additions/deletions and value reassignments are reflected when iterating the view of that original dict again.
 
-**Lỗi 3 — “Một view sẽ theo biến `d` sang dict mới.”** View gắn với **đối tượng dictionary ban đầu**, không theo tên biến khi biến được gán lại.
+**Mistake 3 — "A view follows variable `d` to a new dict."** The view stays bound to the **original dictionary object**, not the variable name when rebound.
 
-**Lỗi 4 — “`x in d` kiểm tra cả giá trị.”** Trong Python, `x in d` chỉ kiểm tra **khóa**. Tìm giá trị phải dùng `d.values()` hoặc chỉ mục phụ.
+**Mistake 4 — "`x in d` checks values too."** In Python, `x in d` checks only **keys**. Value search requires `d.values()` or a secondary index.
 
-**Lỗi 5 — “Value view là set vì nhìn giống một tập các giá trị.”** Giá trị có thể trùng và không hashable; `values()` không cung cấp cùng các phép toán tập hợp như key view.
+**Mistake 5 — "A value view is a set because it looks like a collection of values."** Values can duplicate and be unhashable; `values()` does not provide the same set operations as a key view.
 
-**Lỗi 6 — “Item view là một bảng cặp đã chụp.”** `d.items()` động; `list(d.items())` mới tạo snapshot tầng ngoài.
+**Mistake 6 — "An item view is a captured table of pairs."** `d.items()` is live; `list(d.items())` is what creates an outer-level snapshot.
 
-**Lỗi 7 — “Snapshot list/dict copy là bất biến sâu.”** Danh sách/đối tượng mutable lồng nhau có thể vẫn được chia sẻ giữa bản sao và nguồn.
+**Mistake 7 — "A list/dict snapshot copy is deeply immutable."** Nested mutable lists/objects can still be shared between the copy and the source.
 
-**Lỗi 8 — “View động nên được phép xóa khóa trong vòng lặp trên view.”** Thay đổi cấu trúc map trong lúc iterator hoạt động có thể gây lỗi hoặc hành vi không mong đợi.
+**Mistake 8 — "Because views are live, deleting keys inside a loop over a view is allowed."** Modifying map structure while an iterator runs can raise errors or cause unexpected behavior.
 
-**Lỗi 9 — “Hai giá trị giống nhau phải bị loại bớt.”** Map yêu cầu **khóa duy nhất**, không yêu cầu **giá trị duy nhất**.
+**Mistake 9 — "Two identical values must be deduplicated."** A map requires **unique keys**, not **unique values**.
 
-**Lỗi 10 — “Thứ tự duyệt dictionary luôn là thứ tự khóa được sắp.”** Python `dict` duy trì thứ tự chèn, không tự sắp xếp; các loại map khác có hợp đồng khác.
+**Mistake 10 — "Dictionary iteration order is always sorted key order."** Python `dict` maintains insertion order, not automatic sorting; other map types have different contracts.
 
-**Lỗi 11 — “Read-only proxy làm mọi dữ liệu lồng nhau bất biến.”** Proxy chỉ hạn chế sửa mục qua proxy, không tự đóng băng các đối tượng giá trị.
+**Mistake 11 — "A read-only proxy makes all nested data immutable."** The proxy only blocks entry edits through the proxy; it does not freeze value objects.
 
-**Lỗi 12 — “Tạo view O(1) thì kiểm tra giá trị hoặc tính tổng cũng O(1).”** Tạo view O(1), nhưng quét n giá trị vẫn là O(n).
+**Mistake 12 — "Since creating a view is O(1), checking a value or summing is O(1) too."** Creating the view is O(1), yet scanning n values remains O(n).
 
-## 18. Bài tập vận dụng có đáp án
+## 18. Practice Exercises with Answers
 
-### Bài 1 — Dự đoán thay đổi của live view
+### Exercise 1 — Predicting Live View Changes
 
-Cho:
+Given:
 
 ~~~python
 d = {"a": 1, "b": 2}
@@ -987,32 +987,32 @@ d["a"] = 10
 del d["b"]
 ~~~
 
-Hãy cho biết `list(keys)` và `list(values)` sau các thao tác.
+What are `list(keys)` and `list(values)` after these operations?
 
-**Đáp án:** `list(keys) == ["a", "c"]`, `list(values) == [10, 3]`. Khung nhìn phản ánh bản gốc, không chụp trạng thái tại lúc tạo.
+**Answer:** `list(keys) == ["a", "c"]`, `list(values) == [10, 3]`. Views reflect the original map, not a snapshot at creation time.
 
-### Bài 2 — Set và value view
+### Exercise 2 — Sets and Value Views
 
-Cho `d={"A":5, "B":5, "C":7}`. Hãy giải thích tại sao `len(d.values()) == 3`, nhưng `len(set(d.values())) == 2`.
+Given `d={"A":5, "B":5, "C":7}`. Explain why `len(d.values()) == 3`, whereas `len(set(d.values())) == 2`.
 
-**Đáp án:** value view có một giá trị ứng với **mỗi khóa** nên giữ ba lượt xuất hiện `[5,5,7]`. Set loại trùng nên chỉ còn `{5,7}`. Phần tử map được phân biệt theo **khóa**, không theo giá trị.
+**Answer:** The value view has one value per **key**, keeping all three occurrences `[5,5,7]`. A set removes duplicates leaving only `{5,7}`. Map entries are distinguished by **key**, not by value.
 
-### Bài 3 — Giao khóa và giao cặp
+### Exercise 3 — Key Intersection vs. Pair Intersection
 
-Cho:
+Given:
 
 ~~~python
 a = {"x": 1, "y": 2}
 b = {"x": 1, "y": 9}
 ~~~
 
-Tính `a.keys() & b.keys()` và `a.items() & b.items()`.
+Compute `a.keys() & b.keys()` and `a.items() & b.items()`.
 
-**Đáp án:** giao khóa là `{"x","y"}`. Giao cặp là `{("x",1)}` vì khóa `"y"` ở hai map có giá trị khác nhau.
+**Answer:** Key intersection is `{"x","y"}`. Pair intersection is `{("x",1)}` because key `"y"` has different values in the two maps.
 
-### Bài 4 — View khác snapshot
+### Exercise 4 — View vs. Snapshot
 
-Cho:
+Given:
 
 ~~~python
 d = {"a": 1}
@@ -1021,13 +1021,13 @@ snapshot = list(v)
 d["b"] = 2
 ~~~
 
-`"b" in v` và `"b" in snapshot` lần lượt là gì?
+What are `"b" in v` and `"b" in snapshot` respectively?
 
-**Đáp án:** `True` và `False`. Khung nhìn động phản ánh map gốc, còn snapshot list chỉ chứa các khóa ở thời điểm được tạo.
+**Answer:** `True` and `False`. The live view reflects the original map, whereas the list snapshot holds only the keys present when it was created.
 
-### Bài 5 — Sửa map khi đang duyệt
+### Exercise 5 — Mutating Map While Iterating
 
-Vì sao không nên viết:
+Why should you not write:
 
 ~~~python
 for key in d:
@@ -1035,11 +1035,11 @@ for key in d:
         del d[key]
 ~~~
 
-Hãy nêu hai cách sửa.
+State two ways to fix it.
 
-**Gợi ý đáp án:** thay đổi số khóa trong lúc iterator đang chạy có thể gây `RuntimeError` hoặc làm vòng duyệt không đúng. Có thể `for key in list(d): ... del d[key]` hoặc tạo `filtered = {k:v for k,v in d.items() if ...}` rồi dùng dict mới.
+**Answer hint:** Changing the number of keys while an iterator runs can raise `RuntimeError` or break traversal. You can use `for key in list(d): ... del d[key]` or build `filtered = {k:v for k,v in d.items() if ...}` and use the new dict.
 
-### Bài 6 — Snapshot nông và nested list
+### Exercise 6 — Shallow Snapshot and Nested Lists
 
 ~~~python
 d = {"A": [1]}
@@ -1049,17 +1049,17 @@ d["A"].append(2)
 d["A"] = [9]
 ~~~
 
-Sau đó `snapshot[0][1]` là gì?
+What is `snapshot[0][1]` afterwards?
 
-**Đáp án:** `[1,2]`. Snapshot giữ tham chiếu tới **list cũ**; thao tác append sửa list ấy, nhưng gán lại `d["A"]` không làm cặp đã tạo trỏ sang list mới.
+**Answer:** `[1,2]`. The snapshot holds a reference to the **old list**; `append` mutates that list, whereas reassigning `d["A"]` does not point the existing tuple to the new list.
 
-### Bài 7 — Truy cập theo khóa và theo giá trị
+### Exercise 7 — Access by Key vs. by Value
 
-Map có n khóa, các phép hash và so sánh cơ bản O(1). So sánh độ phức tạp của `key in d` với `target in d.values()` trên dictionary bảng băm.
+A map has n keys, with O(1) basic hashing and comparison. Compare the complexity of `key in d` and `target in d.values()` on a hash-table dictionary.
 
-**Đáp án:** kiểm tra khóa O(1) kỳ vọng; kiểm tra giá trị có thể phải quét n mục, O(n) trường hợp xấu nhất. Nếu truy vấn theo giá trị rất nhiều, cân nhắc chỉ mục ngược.
+**Answer:** Key check is O(1) expected; value check may scan n entries, O(n) worst-case. If queries by value are heavy, consider a reverse index.
 
-### Bài 8 — Read-only không phải snapshot
+### Exercise 8 — Read-Only Is Not a Snapshot
 
 ~~~python
 from types import MappingProxyType
@@ -1069,22 +1069,22 @@ proxy = MappingProxyType(source)
 source["tags"].append("active")
 ~~~
 
-`proxy["tags"]` chứa gì? Có thể kết luận dữ liệu là immutable sâu không?
+What does `proxy["tags"]` contain? Can we conclude the data is deeply immutable?
 
-**Đáp án:** `["new","active"]`. Proxy hạn chế gán/xóa qua nó nhưng vẫn nhìn dữ liệu nguồn và đối tượng mutable lồng nhau; không phải bất biến sâu.
+**Answer:** `["new","active"]`. The proxy restricts assignments/deletions through itself yet still views the source data and nested mutable objects; it is not deeply immutable.
 
-### Bài 9 — Cần so sánh danh mục cũ và mới
+### Exercise 9 — Comparing Old and New Catalogs
 
-Cho:
+Given:
 
 ~~~python
 old = {"A": 1, "B": 2, "C": 3}
 new = {"B": 20, "C": 3, "D": 4}
 ~~~
 
-Hãy tìm ba tập: khóa **thêm**, khóa **xóa**, khóa **giữ nguyên tên nhưng đổi giá trị**.
+Find three sets: **added** keys, **removed** keys, and **keys keeping the same name whose value changed**.
 
-**Đáp án:**
+**Answer:**
 
 ~~~python
 added = new.keys() - old.keys()
@@ -1099,20 +1099,20 @@ assert removed == {"A"}
 assert changed == {"B"}
 ~~~
 
-### Bài 10 — Giữ nguyên thứ tự hay sắp xếp?
+### Exercise 10 — Keep Order or Sort?
 
-Cho `d={"b":2,"a":1}`. `list(d.keys())` và `sorted(d.keys())` khác gì? Sau `d["c"]=3`, danh sách đã tạo bằng `sorted` có cập nhật không?
+Given `d={"b":2,"a":1}`. How do `list(d.keys())` and `sorted(d.keys())` differ? After `d["c"]=3`, does the list created by `sorted` update?
 
-**Đáp án:** `list(d.keys()) == ["b","a"]` theo thứ tự chèn; `sorted(d.keys()) == ["a","b"]`. Kết quả `sorted` là list mới, không tự thêm `"c"`.
+**Answer:** `list(d.keys()) == ["b","a"]` in insertion order; `sorted(d.keys()) == ["a","b"]`. The `sorted` result is a new list and does not automatically add `"c"`.
 
-## 19. Tổng kết
+## 19. Summary
 
-Các khung nhìn `keys()`, `values()` và `items()` của Python là **ba giao diện quan sát cùng một dictionary gốc**:
+Python's `keys()`, `values()`, and `items()` views are **three observation interfaces onto the same underlying dictionary**:
 
-- **Key view:** các khóa duy nhất, hỗ trợ tra thành viên và các phép toán set-like; không phải set mutable độc lập.
-- **Value view:** các giá trị theo từng khóa, **có thể trùng** và không nhất thiết hashable; không có đầy đủ các phép toán tập hợp.
-- **Item view:** các cặp `(key,value)`, phù hợp để duyệt và so sánh nội dung mapping; phép toán set-like có điều kiện liên quan đến khả năng hash của các cặp.
+- **Key view:** unique keys supporting membership checks and set-like operations; not an independently mutable set.
+- **Value view:** values per key, **which may duplicate** and need not be hashable; lacks full set operations.
+- **Item view:** `(key,value)` pairs suited for iterating and comparing mapping contents; conditional set-like operations depending on pair hashability.
 
-**View là động**: sửa trực tiếp dictionary gốc làm nội dung quan sát ở những lần duyệt sau thay đổi. Nhưng **view không phải snapshot** và cũng không bảo đảm iterator an toàn trước việc thêm/xóa khóa trong lúc đang duyệt. Khi cần dữ liệu cố định tại một thời điểm, hãy chụp snapshot thích hợp; khi giá trị là mutable, cần phân biệt bản sao nông với bản sao sâu.
+**Views are dynamic**: mutating the underlying dictionary directly alters what subsequent traversals of the view observe. Yet **a view is not a snapshot** and does not make iterators safe against adding/deleting keys during traversal. When fixed point-in-time data is needed, take an appropriate snapshot; when values are mutable, distinguish shallow copies from deep copies.
 
-Để chọn đúng cách xử lý ánh xạ, hãy tự hỏi: **đang làm việc với khóa, giá trị hay cặp**, **cần trạng thái mới nhất hay ảnh chụp ổn định**, **có sửa map trong lúc duyệt không**, **giá trị có trùng hoặc mutable không**, và **chi phí tra/sao chép của dữ liệu là bao nhiêu**. Hiểu rõ các bất biến và ranh giới giữa **view**, **bản gốc** và **bản sao** giúp dùng set/map hiệu quả mà không gây lỗi dữ liệu khó phát hiện.
+To choose the right way to handle mappings, ask: **are we working with keys, values, or pairs**, **do we need live state or a stable snapshot**, **will the map be mutated during iteration**, **can values duplicate or mutate**, and **what are the lookup/copying costs of the data**. Understanding invariants and boundaries between **views**, **originals**, and **copies** helps use sets/maps effectively without subtle data bugs.

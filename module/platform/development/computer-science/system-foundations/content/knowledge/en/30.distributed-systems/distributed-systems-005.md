@@ -1,25 +1,25 @@
-# Khám phá dịch vụ, định danh nút và thay đổi thành viên
+# Service Discovery, Node Identity, and Membership Changes
 
-Trong một hệ thống phân tán, một dịch vụ có thể chạy trên nhiều máy hoặc nhiều container. Các instance có thể được tạo mới, khởi động lại, chuyển máy, mở rộng theo tải hoặc bị loại bỏ khi triển khai phiên bản mới. Client cần biết nên gửi yêu cầu đến địa chỉ nào; các node trong cụm cũng cần biết ai đang tham gia, ai có quyền giữ dữ liệu hoặc bỏ phiếu, và cách cập nhật danh sách thành viên khi cụm thay đổi.
+In a distributed system, a service can run across multiple machines or multiple containers. Instances can be newly created, restarted, migrated to another machine, scaled with load, or removed during new version rollouts. Clients need to know which addresses to send requests to; nodes in a cluster also need to know who is participating, who has authority to hold data or vote, and how to update the membership list when the cluster changes.
 
-Hai cơ chế thường xuất hiện cùng nhau:
+Two mechanisms often appear together:
 
-- **Service discovery (khám phá dịch vụ):** tìm các endpoint hiện có của một dịch vụ logic để client hoặc proxy có thể định tuyến yêu cầu.
-- **Membership (thành viên cụm):** quản lý tập node tham gia một cụm, vai trò của chúng và các thay đổi đối với tập node đó.
+- **Service discovery:** finding the currently available endpoints of a logical service so a client or proxy can route requests.
+- **Membership (cluster membership):** managing the set of nodes participating in a cluster, their roles, and changes to that set of nodes.
 
-Chúng có quan hệ nhưng không đồng nhất. Một endpoint xuất hiện trong service registry chưa chắc là thành viên có quyền bỏ phiếu trong cụm consensus. Ngược lại, một node có thể là thành viên của cụm lưu trữ nhưng không trực tiếp nhận lưu lượng HTTP từ client. Phân biệt hai lớp này giúp hệ thống mở rộng, thay thế node và phục hồi sau lỗi an toàn.
+They are related but not identical. An endpoint appearing in a service registry is not necessarily a voting member in a consensus cluster. Conversely, a node may be a member of a storage cluster without directly receiving HTTP traffic from clients. Separating these two layers allows the system to scale, replace nodes, and recover from failures safely.
 
-## 1. Dịch vụ, instance và node
+## 1. Service, Instance, and Node
 
-Trước khi khám phá một dịch vụ, cần phân biệt tên logic với nơi chương trình thực sự chạy.
+Before discovering a service, distinguish the logical name from where the program actually runs.
 
-- **Service (dịch vụ):** chức năng logic mà hệ thống cung cấp, ví dụ `payment-service` hoặc `inventory-service`.
-- **Service instance:** một tiến trình hoặc workload cụ thể đang cung cấp dịch vụ đó.
-- **Endpoint:** địa chỉ và cổng mà client có thể kết nối, thường gồm IP/hostname, port và đôi khi cả protocol hoặc metadata.
-- **Node:** máy ảo, máy vật lý, container host hoặc đơn vị hạ tầng tham gia một cụm.
-- **Cluster:** tập node phối hợp để cung cấp một chức năng như lưu trữ, xử lý hoặc điều phối.
+- **Service:** a logical capability that the system provides, such as `payment-service` or `inventory-service`.
+- **Service instance:** a specific running process or workload providing that service.
+- **Endpoint:** the address and port a client can connect to, typically including IP/hostname, port, and sometimes protocol or metadata.
+- **Node:** a virtual machine, physical machine, container host, or infrastructure unit participating in a cluster.
+- **Cluster:** a group of nodes collaborating to provide a function such as storage, processing, or coordination.
 
-Một service có thể có nhiều instance:
+A service can have multiple instances:
 
 ~~~text
                   payment-service
@@ -31,75 +31,75 @@ Một service có thể có nhiều instance:
        port 8080      port 8080      port 8080
 ~~~
 
-Client thường muốn gọi tên ổn định `payment-service` thay vì phải biết trước từng địa chỉ IP. Service discovery chuyển tên logic thành danh sách endpoint có thể sử dụng.
+Clients typically want to call the stable name `payment-service` rather than knowing every IP address in advance. Service discovery resolves the logical name into a list of usable endpoints.
 
-### Vì sao địa chỉ không nên được nhúng cố định vào client?
+### Why Should Addresses Not Be Hardcoded in Clients?
 
-Địa chỉ của instance có thể thay đổi vì:
+Instance addresses can change because:
 
-- Container hoặc máy ảo được tạo lại và nhận IP mới.
-- Instance bị lỗi hoặc bị dừng để bảo trì.
-- Hệ thống tăng/giảm số instance theo tải.
-- Một phiên bản mới được triển khai song song với phiên bản cũ.
-- Workload được chuyển sang node hoặc vùng mạng khác.
-- Cấu hình định tuyến thay đổi theo vùng, tenant hoặc chính sách.
+- A container or virtual machine is recreated and receives a new IP.
+- An instance fails or is stopped for maintenance.
+- The system scales instances up or down according to load.
+- A new version is deployed alongside the old version.
+- Workloads are moved to another node or network zone.
+- Routing configuration changes by region, tenant, or policy.
 
-Nếu client lưu cứng địa chỉ của một instance, cấu hình sẽ nhanh chóng lỗi thời. Mỗi thay đổi hạ tầng buộc phải cập nhật và triển khai lại nhiều client. Discovery tách tên dịch vụ khỏi địa chỉ thực tế.
+If a client hardcodes an instance's address, the configuration quickly becomes stale. Every infrastructure change forces updating and redeploying many clients. Discovery decouples the service name from actual network addresses.
 
-## 2. Service discovery hoạt động thế nào?
+## 2. How Does Service Discovery Work?
 
-Service discovery trả lời câu hỏi: **hiện có endpoint nào cung cấp dịch vụ mà tôi cần gọi?**
+Service discovery answers the question: **which endpoints currently provide the service I need to call?**
 
-Một luồng tổng quát:
+A general flow:
 
-1. Service instance khởi động.
-2. Instance đăng ký tên dịch vụ, endpoint và metadata vào một registry, hoặc hệ thống hạ tầng tự quan sát workload.
-3. Registry hoặc control plane kiểm tra trạng thái instance.
-4. Client, load balancer hoặc proxy truy vấn danh sách endpoint.
-5. Request được định tuyến đến một endpoint phù hợp.
-6. Khi instance dừng hoặc không còn sẵn sàng, endpoint được loại khỏi danh sách có thể nhận traffic.
+1. A service instance starts up.
+2. The instance registers its service name, endpoint, and metadata into a registry, or the infrastructure platform observes the workload automatically.
+3. The registry or control plane checks instance health.
+4. A client, load balancer, or proxy queries the endpoint list.
+5. Requests are routed to an appropriate endpoint.
+6. When an instance stops or is no longer ready, its endpoint is removed from the list eligible to receive traffic.
 
 ~~~mermaid
 sequenceDiagram
     participant I as Service instance
     participant R as Service registry
     participant C as Client / proxy
-    I->>R: Đăng ký service, endpoint, metadata
-    loop Kiểm tra trạng thái
-        I->>R: Heartbeat / gia hạn lease
-        R->>I: Trạng thái lease hoặc health check
+    I->>R: Register service, endpoint, metadata
+    loop Health checking
+        I->>R: Heartbeat / lease renewal
+        R->>I: Lease status or health check
     end
-    C->>R: Tìm endpoint của service
-    R-->>C: Danh sách endpoint hợp lệ
-    C->>I: Gửi request
+    C->>R: Look up service endpoints
+    R-->>C: Valid endpoint list
+    C->>I: Send request
     I-->>C: Response
 ~~~
 
-Registry có thể là một thành phần riêng, một phần của nền tảng điều phối hoặc được triển khai bằng DNS. Không có một cách duy nhất phù hợp với mọi hệ thống.
+A registry can be a standalone component, part of an orchestration platform, or implemented via DNS. There is no single approach suitable for all systems.
 
-### Service registry lưu gì?
+### What Does a Service Registry Store?
 
-Một bản ghi registry thường có các thông tin:
+A registry record typically contains:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| Service name | Tên logic, ví dụ `payment-service`. |
-| Instance ID | Định danh một lần chạy cụ thể. |
-| Host/IP và port | Địa chỉ kết nối đến instance. |
-| Protocol | HTTP, gRPC, TCP hoặc giao thức khác. |
-| Health/readiness | Instance có đủ điều kiện nhận request không. |
-| Zone/region | Vị trí triển khai để định tuyến gần hoặc tuân thủ chính sách. |
-| Version | Phiên bản phần mềm hoặc API. |
-| Tags/metadata | Vai trò, năng lực, nhóm triển khai hoặc thuộc tính lọc. |
-| Lease/expiry | Thời điểm đăng ký cần được gia hạn hoặc hết hiệu lực. |
+| Service name | Logical name, e.g., `payment-service`. |
+| Instance ID | Identifier for a specific running instance. |
+| Host/IP and port | Connection address for the instance. |
+| Protocol | HTTP, gRPC, TCP, or another protocol. |
+| Health/readiness | Whether the instance is eligible to receive requests. |
+| Zone/region | Deployment location for locality routing or policy compliance. |
+| Version | Software or API version. |
+| Tags/metadata | Role, capacity, deployment group, or filtering attributes. |
+| Lease/expiry | Time by which the registration must be renewed or expires. |
 
-Metadata nên được giới hạn ở thông tin định tuyến và lựa chọn endpoint. Không nên biến registry thành kho cấu hình tùy ý hoặc nơi chứa bí mật.
+Metadata should be limited to routing and endpoint selection information. The registry should not become an arbitrary configuration store or a place for secrets.
 
-## 3. Các mô hình service discovery
+## 3. Service Discovery Models
 
-### Cấu hình tĩnh
+### Static Configuration
 
-Danh sách địa chỉ được khai báo trong cấu hình:
+The list of addresses is declared in configuration:
 
 ~~~yaml
 services:
@@ -111,71 +111,71 @@ services:
         port: 8080
 ~~~
 
-Ưu điểm là đơn giản, dễ hiểu và không cần registry động. Nhược điểm là danh sách phải được cập nhật khi instance thay đổi; cấu hình có thể lỗi thời hoặc khác nhau giữa các client.
+The advantages are simplicity, clarity, and no need for a dynamic registry. The disadvantage is that the list must be updated whenever instances change; configurations can become stale or inconsistent across clients.
 
-Mô hình này phù hợp với hệ thống nhỏ, môi trường thử nghiệm hoặc tập node ít thay đổi. Khi số lượng instance và tần suất thay đổi tăng, việc duy trì thủ công trở nên khó khăn.
+This model suits small systems, test environments, or node sets that rarely change. As instance count and change frequency grow, manual maintenance becomes difficult.
 
-### DNS-based discovery
+### DNS-Based Discovery
 
-DNS có thể ánh xạ tên dịch vụ sang địa chỉ IP. Client truy vấn tên như `payment.internal.example` và nhận một hoặc nhiều bản ghi A/AAAA. Bản ghi SRV có thể cung cấp thêm port và thông tin dịch vụ.
+DNS can map a service name to IP addresses. A client queries a name such as `payment.internal.example` and receives one or more A/AAAA records. SRV records can provide additional port and service details.
 
-Ví dụ truy vấn khái niệm:
+Conceptual query example:
 
 ~~~text
 payment.internal.example.  30  IN  A  10.0.1.12
 payment.internal.example.  30  IN  A  10.0.2.18
 ~~~
 
-TTL cho biết thời gian cache được khuyến nghị của bản ghi. TTL ngắn giúp thay đổi endpoint lan truyền nhanh hơn nhưng làm tăng số truy vấn DNS. TTL dài giảm tải DNS nhưng client có thể tiếp tục dùng địa chỉ cũ lâu hơn.
+TTL indicates the recommended cache duration for the record. Short TTLs help endpoint changes propagate faster but increase DNS query load. Long TTLs reduce DNS load, but clients may continue using old addresses longer.
 
-DNS discovery đơn giản và tích hợp rộng, nhưng cần hiểu hành vi cache của resolver, runtime và ứng dụng. Một số client chỉ phân giải DNS một lần khi khởi động; thay đổi TTL không tự buộc các client đó phân giải lại.
+DNS discovery is simple and widely integrated, though one must understand caching behavior in resolvers, runtimes, and applications. Some clients resolve DNS only once at startup; changing TTL does not automatically force those clients to re-resolve.
 
-### Registry trung tâm
+### Central Registry
 
-Instance đăng ký vào một kho dùng chung. Client truy vấn registry trực tiếp hoặc nhận danh sách cập nhật từ một agent.
+Instances register into a shared store. Clients query the registry directly or receive updates from an agent.
 
-Registry có thể hỗ trợ:
+A registry can support:
 
-- Đăng ký và hủy đăng ký instance.
-- Heartbeat hoặc lease.
+- Registering and deregistering instances.
+- Heartbeats or leases.
 - Health status.
-- Lọc endpoint theo tag, version, zone hoặc protocol.
-- Watch/subscribe để nhận thay đổi.
-- Phân quyền ai được đăng ký dịch vụ nào.
+- Filtering endpoints by tag, version, zone, or protocol.
+- Watch/subscribe notifications for changes.
+- Access control over who may register which service.
 
-Registry trở thành thành phần quan trọng của control plane. Nó cần được triển khai có khả năng chịu lỗi, sao lưu trạng thái cần thiết và giới hạn quyền ghi để tránh một instance giả mạo làm sai danh sách endpoint.
+The registry becomes a critical control plane component. It must be deployed with fault tolerance, necessary state persistence, and restricted write permissions to prevent a rogue instance from corrupting the endpoint list.
 
-### Client-side discovery
+### Client-Side Discovery
 
-Client truy vấn registry, nhận danh sách endpoint và tự chọn nơi gửi request:
+The client queries the registry, receives the endpoint list, and chooses where to send requests itself:
 
 ~~~mermaid
 flowchart TD
-    A["Client cần gọi service"] --> B["Truy vấn registry"]
-    B --> C["Nhận danh sách endpoint"]
-    C --> D["Chọn endpoint theo policy"]
-    D --> E["Gửi request trực tiếp"]
-    E --> F{"Request thành công?"}
-    F -->|Có| G["Xử lý response"]
-    F -->|Không| H["Đánh dấu lỗi tạm thời / chọn endpoint khác"]
+    A["Client needs to call service"] --> B["Query registry"]
+    B --> C["Receive endpoint list"]
+    C --> D["Select endpoint by policy"]
+    D --> E["Send request directly"]
+    E --> F{"Request succeeded?"}
+    F -->|Yes| G["Process response"]
+    F -->|No| H["Mark temporary error / pick another endpoint"]
     H --> D
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Client có thể áp dụng load balancing theo latency, vùng hoặc năng lực.
-- Không cần một proxy trung gian cho mọi request.
-- Client có thể giữ cache endpoint để giảm truy vấn registry.
+- Clients can apply load balancing based on latency, zone, or capacity.
+- No intermediary proxy is needed for every request.
+- Clients can cache endpoints to reduce registry queries.
 
-Hạn chế:
+Limitations:
 
-- Mỗi loại client cần thư viện hoặc logic discovery.
-- Cache cũ có thể giữ endpoint đã dừng.
-- Retry, circuit breaker, timeout và load balancing cần được triển khai nhất quán ở nhiều client.
+- Every client type needs discovery libraries or logic.
+- Stale caches may retain stopped endpoints.
+- Retries, circuit breakers, timeouts, and load balancing must be implemented consistently across many clients.
 
-### Server-side discovery
+### Server-Side Discovery
 
-Client gửi request đến một load balancer hoặc proxy có địa chỉ ổn định. Thành phần này tra cứu endpoint và chuyển tiếp request:
+Clients send requests to a load balancer or proxy with a stable address. That component looks up endpoints and forwards requests:
 
 ~~~mermaid
 flowchart LR
@@ -187,167 +187,167 @@ flowchart LR
     L --> D["Instance C"]
 ~~~
 
-Ưu điểm là client đơn giản hơn và chính sách định tuyến tập trung. Hạn chế là proxy/load balancer cần được mở rộng và chịu lỗi; nó cũng thêm một bước mạng và có thể trở thành điểm nghẽn nếu thiết kế không phù hợp.
+Advantages are simpler clients and centralized routing policies. Limitations are that the proxy/load balancer must scale and be fault-tolerant; it also adds a network hop and can become a bottleneck if poorly designed.
 
-### Service mesh và sidecar
+### Service Mesh and Sidecar
 
-Trong một số kiến trúc, sidecar proxy nằm cạnh workload. Proxy nhận cấu hình endpoint và chính sách định tuyến từ control plane, sau đó xử lý kết nối, cân bằng tải, retry, timeout và telemetry.
+In some architectures, a sidecar proxy runs alongside each workload. The proxy receives endpoint configurations and routing policies from the control plane, then handles connections, load balancing, retries, timeouts, and telemetry.
 
-Service mesh có thể chuẩn hóa giao tiếp giữa nhiều dịch vụ, nhưng tăng số thành phần vận hành và độ phức tạp. Discovery vẫn cần nguồn dữ liệu đáng tin cậy; proxy không thể tự làm endpoint lỗi thời trở nên khỏe mạnh.
+A service mesh can standardize communication across many services, but increases operational components and complexity. Discovery still needs a reliable source of truth; a proxy cannot make a stale endpoint healthy.
 
-## 4. Đăng ký, heartbeat, health check và lease
+## 4. Registration, Heartbeats, Health Checks, and Leases
 
-Registry cần xác định instance còn hoạt động và có thể nhận traffic hay không. Chỉ nhìn thấy một bản ghi đăng ký chưa đủ để kết luận instance khỏe.
+A registry must determine whether an instance is alive and eligible to receive traffic. Seeing a registration entry alone is not enough to conclude an instance is healthy.
 
-### Đăng ký và hủy đăng ký
+### Registration and Deregistration
 
-Một instance có thể đăng ký khi khởi động và hủy đăng ký trước khi dừng:
+An instance can register on startup and deregister before shutting down:
 
-1. Khởi tạo cấu hình và kết nối phụ thuộc.
-2. Khởi động listener.
-3. Hoàn thành startup checks.
-4. Đăng ký hoặc chuyển readiness thành sẵn sàng.
-5. Nhận request trong thời gian hoạt động.
-6. Khi shutdown, chuyển sang không nhận request mới.
-7. Hủy đăng ký hoặc chờ lease hết hạn.
-8. Hoàn tất request đang xử lý và đóng listener.
+1. Initialize configuration and dependency connections.
+2. Start the listener.
+3. Complete startup checks.
+4. Register or transition readiness to ready.
+5. Serve requests while active.
+6. On shutdown, stop accepting new requests.
+7. Deregister or wait for lease expiration.
+8. Complete in-flight requests and close the listener.
 
-Hủy đăng ký trước khi dừng giúp giảm request mới đến instance đang kết thúc. Tuy nhiên, deregistration không thể xóa ngay mọi bản cache ở client hoặc proxy; quá trình drain vẫn cần xử lý request đang bay và endpoint stale.
+Deregistering before stopping reduces new requests hitting a terminating instance. However, deregistration cannot instantly clear every cache in clients or proxies; draining still needs to handle in-flight requests and stale endpoints.
 
 ### Heartbeat
 
-Instance có thể gửi heartbeat định kỳ để chứng minh nó vẫn có thể liên lạc với registry. Nếu registry không nhận heartbeat trong thời hạn, nó có thể đánh dấu instance là nghi ngờ hoặc hết lease.
+An instance can send periodic heartbeats to prove it can still reach the registry. If the registry misses heartbeats within a timeout, it may mark the instance as suspected or expire its lease.
 
-Heartbeat không chứng minh toàn bộ chức năng ứng dụng hoạt động đúng. Một tiến trình vẫn có thể gửi heartbeat trong khi database phụ thuộc bị lỗi, thread pool cạn hoặc endpoint không xử lý request.
+Heartbeats do not prove full application functionality is working properly. A process can keep sending heartbeats while a dependent database has failed, thread pools are exhausted, or an endpoint cannot process requests.
 
-### Liveness, readiness và startup
+### Liveness, Readiness, and Startup
 
-Ba khái niệm health thường có mục tiêu khác nhau:
+Three health concepts typically serve different purposes:
 
-- **Liveness:** tiến trình có còn sống và có khả năng tự phục hồi không? Nếu thất bại liên tục, nền tảng có thể khởi động lại instance.
-- **Readiness:** instance đã sẵn sàng nhận request chưa? Nếu không, cần loại nó khỏi traffic nhưng chưa chắc phải khởi động lại.
-- **Startup:** ứng dụng đã hoàn tất khởi tạo chưa? Kiểm tra này tránh áp dụng liveness quá sớm trong lúc khởi động chậm.
+- **Liveness:** is the process still alive and capable of recovering? If it fails repeatedly, the platform may restart the instance.
+- **Readiness:** is the instance ready to accept requests? If not, remove it from traffic without necessarily restarting it.
+- **Startup:** has the application finished initializing? This check prevents applying liveness too early during slow startups.
 
-Ví dụ: service vừa khởi động nhưng đang nạp cache có thể chưa readiness, dù tiến trình vẫn sống. Nếu dùng readiness thất bại để liên tục restart, hệ thống có thể không bao giờ hoàn tất khởi động.
+For example, a freshly started service loading a cache may not be ready yet, even though the process is alive. Using readiness failures to continuously restart the instance can trap the system in a startup loop.
 
-Health check nên phản ánh đúng mục tiêu. Không nên để một dependency tạm thời làm liveness fail nếu restart tiến trình không thể sửa dependency đó; điều này có thể tạo vòng lặp restart.
+Health checks should reflect their true purpose. A transient dependency outage should not fail liveness if restarting the process cannot fix that dependency; doing so can trigger restart loops.
 
-### Lease và TTL
+### Leases and TTL
 
-**Lease** là quyền hoặc đăng ký có hiệu lực trong một khoảng thời gian. Instance phải gia hạn trước khi lease hết hạn. Nếu instance chết hoặc mất kết nối, lease cuối cùng sẽ hết hạn và registry có thể loại bản ghi.
+A **lease** is a right or registration valid for a bounded duration. The instance must renew before the lease expires. If the instance dies or loses connectivity, the lease eventually expires and the registry can remove the record.
 
-Lease giúp tránh bản ghi tồn tại vĩnh viễn sau khi instance chết, nhưng có một giới hạn: một instance chậm hoặc bị cô lập mạng có thể vẫn đang chạy khi registry đã hết lease. Vì vậy, hết lease không chứng minh tiến trình đã dừng; nó chỉ nói rằng registry không còn bằng chứng hợp lệ về quyền tham gia theo thời hạn.
+Leases prevent records from persisting forever after an instance dies, though with a limitation: a slow or network-isolated instance may still be running after the registry has expired its lease. Thus, lease expiration does not prove the process stopped; it only states that the registry no longer has valid proof of time-bounded participation.
 
-Với tác vụ có thể gây ghi dữ liệu hoặc giữ quyền lãnh đạo, lease nên đi cùng epoch/fencing token ở tài nguyên đích để một instance cũ không tiếp tục ghi sau khi quyền đã chuyển.
+For tasks capable of writing data or holding leadership, leases should pair with an epoch/fencing token at the target resource so an old instance cannot continue writing after authority transfers.
 
-### Chu kỳ heartbeat và timeout
+### Heartbeat Interval and Timeout
 
-Nếu heartbeat quá thường xuyên, hệ thống tạo thêm tải mạng và tải registry. Nếu quá thưa, phát hiện lỗi chậm. Timeout quá ngắn dễ tạo false positive khi mạng chậm; timeout quá dài làm endpoint lỗi tồn tại lâu.
+If heartbeats are too frequent, the system adds network and registry load. If too sparse, failure detection slows down. Too short a timeout risks false positives during network slowness; too long a timeout leaves dead endpoints around too long.
 
-Chọn chu kỳ và timeout dựa trên latency thực tế, mức biến động mạng, thời gian khởi động, quy mô cụm và mục tiêu phục hồi. Có thể dùng backoff hoặc jitter để tránh mọi instance heartbeat cùng lúc.
+Choose intervals and timeouts based on observed latency, network variability, startup times, cluster size, and recovery objectives. Backoff or jitter can be used to avoid all instances sending heartbeats simultaneously.
 
-## 5. Định danh dịch vụ và định danh node
+## 5. Service Identity and Node Identity
 
-Service discovery cần tên dịch vụ ổn định, còn membership cần định danh chính xác từng thành viên. Hai loại định danh phục vụ hai mục đích.
+Service discovery needs stable service names, whereas membership needs precise identification of each member. The two types of identifiers serve different purposes.
 
-### Service name
+### Service Name
 
-Service name mô tả chức năng logic, ví dụ `catalog-service`. Tên này tồn tại lâu hơn một instance và có thể trỏ đến nhiều endpoint. Client thường phụ thuộc vào tên dịch vụ, không phụ thuộc vào ID của từng instance.
+Service name describes a logical function, such as `catalog-service`. This name outlives individual instances and can point to multiple endpoints. Clients generally depend on the service name rather than individual instance IDs.
 
 ### Instance ID
 
-Instance ID định danh một lần chạy cụ thể. Khi một container bị xóa và tạo lại, instance mới nên có ID mới dù nó cung cấp cùng service name. ID có thể là UUID hoặc mã được nền tảng cấp.
+Instance ID identifies a specific running incarnation. When a container is deleted and recreated, the new instance should receive a new ID even though it serves the same service name. The ID can be a UUID or a platform-assigned identifier.
 
 ### Node ID
 
-Node ID định danh một thành viên của cụm. Trong cụm lưu trữ hoặc consensus, ID này có thể xuất hiện trong log, cấu hình replication, metadata phân vùng hoặc danh sách bỏ phiếu. Node ID cần có quy tắc duy nhất trong phạm vi cụm.
+Node ID identifies a cluster member. In a storage or consensus cluster, this ID may appear in logs, replication configurations, partition metadata, or voting lists. Node IDs must have uniqueness rules within the cluster scope.
 
-### Phân biệt định danh
+### Distinguishing Identifiers
 
-| Định danh | Phạm vi | Ví dụ | Vòng đời |
+| Identifier | Scope | Example | Lifecycle |
 |---|---|---|---|
-| Service name | Chức năng logic | `payment-service` | Thường ổn định lâu dài. |
-| Instance ID | Một lần chạy | UUID của container | Thường thay đổi khi instance được tạo lại. |
-| Node ID | Thành viên cụm | `storage-node-07` | Có thể ổn định qua restart nếu node được tái gia nhập đúng danh tính. |
-| Incarnation/epoch | Thế hệ của node hoặc quyền sở hữu | `epoch=18` | Tăng khi node khởi động lại hoặc quyền được cấp lại theo giao thức. |
-| Network address | Địa chỉ liên lạc | `10.0.2.18:8080` | Có thể thay đổi bất cứ lúc nào. |
+| Service name | Logical capability | `payment-service` | Usually long-lived and stable. |
+| Instance ID | A single run | Container UUID | Usually changes when the instance is recreated. |
+| Node ID | Cluster member | `storage-node-07` | Can remain stable across restarts if the node rejoins with proper identity. |
+| Incarnation/epoch | Node generation or ownership | `epoch=18` | Increments when a node restarts or authority is reassigned per protocol. |
+| Network address | Contact address | `10.0.2.18:8080` | Can change at any time. |
 
-Không nên dùng IP làm node ID nếu IP có thể được cấp lại. Cũng không nên coi hostname là định danh an toàn nếu hostname có thể trùng hoặc thay đổi. Định danh cần có quy tắc cấp phát và lưu giữ rõ ràng.
+Do not use an IP address as a node ID if IPs can be reassigned. Nor should a hostname be treated as a secure identity if hostnames can collide or change. Identifiers need clear allocation and retention rules.
 
-### Danh tính ổn định và thế hệ khởi động
+### Stable Identity and Startup Generation
 
-Một node có thể giữ Node ID qua lần khởi động lại nhưng phải có incarnation/epoch mới. Điều này giúp các thành viên khác phân biệt thông điệp cũ từ thế hệ trước với thông điệp mới.
+A node may keep its Node ID across restarts while getting a new incarnation/epoch. This helps other members distinguish stale messages from a previous generation from new messages.
 
-Ví dụ:
+For example:
 
-1. Node `N7` đang chạy với incarnation 12.
-2. Node bị mất điện và khởi động lại.
-3. Nó tái gia nhập với cùng Node ID `N7` nhưng incarnation 13.
-4. Thành viên nhận được incarnation 13 sẽ không để thông điệp trạng thái cũ của incarnation 12 ghi đè trạng thái mới.
+1. Node `N7` is running with incarnation 12.
+2. The node loses power and restarts.
+3. It rejoins with the same Node ID `N7` but incarnation 13.
+4. Members receiving incarnation 13 will not allow old state messages from incarnation 12 to overwrite new state.
 
-Một số giao thức tăng incarnation counter trên node; hệ thống khác dùng term, generation hoặc epoch do control plane cấp. Cơ chế cụ thể tùy giao thức.
+Some protocols increment a local incarnation counter on the node; other systems use terms, generations, or epochs issued by a control plane. Exact mechanisms depend on the protocol.
 
-### ID tái sử dụng và fencing
+### Reused IDs and Fencing
 
-Nếu một Node ID được gán cho máy mới trong khi máy cũ vẫn còn chạy do network partition, hai tiến trình có thể cùng tin rằng chúng là node đó. Điều này nguy hiểm với quyền ghi hoặc bỏ phiếu.
+If a Node ID is assigned to a new machine while the old machine is still running due to a network partition, two processes may both believe they are that node. This is dangerous for write authority or voting.
 
-Fencing token là một số thế hệ tăng đơn điệu. Tài nguyên đích chỉ chấp nhận thao tác từ token hiện hành hoặc token mới hơn. Khi quyền chuyển từ node cũ sang node mới, thao tác từ token cũ bị từ chối.
+A fencing token is a monotonically increasing generation number. The target resource accepts operations only from the current token or newer tokens. When authority transfers from an old node to a new node, operations with the old token are rejected.
 
-Fencing chỉ hiệu quả nếu storage hoặc dịch vụ đích kiểm tra token. Chỉ phát một epoch trong metadata mà không kiểm tra tại nơi ghi không ngăn được node cũ tiếp tục tác động.
+Fencing is effective only if the storage or target service validates the token. Simply emitting an epoch in metadata without checking it at write time does not stop an old node from continuing to mutate state.
 
-## 6. Phát hiện lỗi không giống chứng minh node đã chết
+## 6. Failure Detection Is Not Proof a Node Is Dead
 
-Trong hệ thống phân tán, một node không phản hồi có thể:
+In a distributed system, an unresponsive node might:
 
-- Đã crash hoặc mất điện.
-- Bị treo hoặc quá tải.
-- Bị pause dài do garbage collection hoặc scheduler.
-- Mất đường mạng đến một số node nhưng vẫn hoạt động với node khác.
-- Bị firewall hoặc routing chặn.
-- Đang xử lý chậm hơn timeout.
+- Have crashed or lost power.
+- Be hung or overloaded.
+- Experience a long pause due to garbage collection or scheduler delays.
+- Have lost network paths to some nodes while still communicating with others.
+- Be blocked by a firewall or routing rule.
+- Be processing slower than the timeout.
 
-Một node khác không thể chỉ dựa vào timeout để biết chắc nguyên nhân. Trong mô hình mạng bất đồng bộ, độ trễ không có giới hạn đã biết; một node chậm có thể trông giống node đã chết.
+Another node cannot rely solely on a timeout to know the exact cause. In an asynchronous network model, latency has no known bound; a slow node can appear indistinguishable from a dead node.
 
-### Failure detector
+### Failure Detectors
 
-Failure detector sử dụng heartbeat, timeout, probe hoặc thống kê thời gian phản hồi để đưa ra phán đoán. Kết quả thường là **suspect (nghi ngờ)** hoặc **unreachable (không liên lạc được)**, không nhất thiết là bằng chứng vật lý rằng node đã dừng.
+A failure detector uses heartbeats, timeouts, probes, or response-time statistics to make a judgment. The output is typically **suspect** or **unreachable**, not necessarily physical proof that the node stopped.
 
-Một số hệ thống dùng phi accrual failure detector: thay vì chỉ đưa ra alive/dead, nó tính điểm nghi ngờ dựa trên phân phối độ trễ heartbeat. Ứng dụng chọn ngưỡng tùy mức nhạy với false positive và false negative.
+Some systems use a phi accrual failure detector: instead of a binary alive/dead output, it computes a suspicion score based on the heartbeat latency distribution. The application chooses thresholds based on sensitivity to false positives and false negatives.
 
-### False positive và false negative
+### False Positives and False Negatives
 
-- **False positive:** node còn hoạt động nhưng bị đánh dấu lỗi. Hệ thống có thể loại node khỏi traffic, chuyển quyền hoặc tạo bản sao thừa.
-- **False negative:** node đã lỗi nhưng hệ thống vẫn coi là khỏe. Request tiếp tục được gửi đến endpoint không hoạt động hoặc cụm chờ quá lâu.
+- **False positive:** a live node is marked failed. The system may remove the node from traffic, transfer authority, or create unnecessary replicas.
+- **False negative:** a failed node is still treated as healthy. Requests keep going to a broken endpoint or the cluster waits too long.
 
-Timeout ngắn giảm thời gian phát hiện nhưng tăng nguy cơ false positive. Timeout dài giảm báo lỗi nhầm nhưng làm phục hồi chậm. Đây là trade-off cần đo bằng dữ liệu vận hành.
+Short timeouts reduce detection time but increase the risk of false positives. Long timeouts reduce false failure reports but slow recovery. This is a trade-off that must be measured using operational data.
 
-### Suspect trước khi loại bỏ
+### Suspect Before Removal
 
-Giao thức membership có thể chuyển node qua các trạng thái:
+A membership protocol may transition nodes through states:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> JOINING
-    JOINING --> ALIVE: xác minh gia nhập
+    JOINING --> ALIVE: verify join
     ALIVE --> SUSPECT: probe / heartbeat timeout
-    SUSPECT --> ALIVE: node phản hồi, tăng incarnation
-    SUSPECT --> DEAD: hết thời hạn nghi ngờ
-    DEAD --> LEFT: xác nhận rời cụm / loại bỏ
-    ALIVE --> LEFT: rời cụm có phối hợp
+    SUSPECT --> ALIVE: node responds, increment incarnation
+    SUSPECT --> DEAD: suspicion timeout expired
+    DEAD --> LEFT: confirm leave / remove
+    ALIVE --> LEFT: graceful leave
     LEFT --> [*]
 ~~~
 
-Trạng thái `SUSPECT` cho phép các node thu thập thêm bằng chứng trước khi thay đổi membership. Node bị nghi ngờ có thể gửi thông điệp refutation với incarnation cao hơn để khẳng định trạng thái mới.
+The `SUSPECT` state gives nodes time to gather more evidence before changing membership. A suspected node can broadcast a refutation message with a higher incarnation to assert its live state.
 
-Không phải giao thức nào cũng dùng đúng các tên trạng thái này. Đây là mô hình khái niệm để phân biệt node đang hoạt động, bị nghi ngờ, được xác định không còn tham gia và rời cụm có phối hợp.
+Not every protocol uses these exact state names. This is a conceptual model distinguishing active nodes, suspected nodes, nodes confirmed no longer participating, and coordinated leaves.
 
-## 7. Gossip và membership phân tán
+## 7. Gossip and Decentralized Membership
 
-Một registry trung tâm dễ truy vấn nhưng có thể trở thành phụ thuộc quan trọng. Trong cụm lớn, các node có thể trao đổi membership trực tiếp qua gossip.
+A central registry is easy to query, but can become a critical dependency. In large clusters, nodes can exchange membership directly via gossip.
 
-### Gossip dissemination
+### Gossip Dissemination
 
-Mỗi node định kỳ chọn một số peer và gửi thông tin trạng thái. Peer nhận thông tin mới rồi lan truyền tiếp. Qua nhiều vòng, các node hội tụ về một membership view gần giống nhau.
+Each node periodically selects a few peers and sends state information. Peers receive new information and propagate it onward. Over multiple rounds, nodes converge toward a similar membership view.
 
 ~~~mermaid
 flowchart LR
@@ -359,66 +359,66 @@ flowchart LR
     E --> A
 ~~~
 
-Gossip có các đặc điểm:
+Gossip characteristics:
 
-- Không cần một node duy nhất gửi mọi cập nhật đến toàn cụm.
-- Thông tin lan truyền dần, không nhất thiết đồng thời ở mọi node.
-- Có thể chịu được một số node hoặc liên kết bị lỗi.
-- Chi phí lan truyền thường tăng theo số vòng và kích thước metadata thay vì phải broadcast đầy đủ mọi thay đổi đến tất cả node ngay lập tức.
+- No single node needs to send every update to the entire cluster.
+- Information spreads gradually, not necessarily simultaneously to all nodes.
+- Can tolerate some failed nodes or links.
+- Dissemination overhead typically scales with rounds and metadata size rather than immediately broadcasting every change to every node.
 
-Đổi lại, các node có thể tạm thời có membership view khác nhau. Ứng dụng không được giả định mọi node đã nhìn thấy cùng một thay đổi tại cùng một thời điểm.
+In return, nodes may temporarily hold different membership views. Applications must not assume every node has seen the same change at the exact same moment.
 
-### SWIM ở mức khái niệm
+### SWIM Conceptually
 
-SWIM (Scalable Weakly-consistent Infection-style Process Group Membership Protocol) là một họ giao thức membership dùng probe và gossip:
+SWIM (Scalable Weakly-consistent Infection-style Process Group Membership Protocol) is a family of membership protocols using probes and gossip:
 
-1. Node chọn một peer để ping trực tiếp.
-2. Nếu không nhận phản hồi, nó có thể nhờ một số peer khác ping hộ (indirect probe).
-3. Nếu vẫn không liên lạc được, node chuyển peer sang trạng thái suspect.
-4. Sau thời gian nghi ngờ, peer có thể bị đánh dấu failed/dead.
-5. Membership update được lan truyền bằng gossip.
-6. Node bị nghi ngờ có thể refute bằng incarnation number cao hơn.
+1. A node picks a peer to ping directly.
+2. If no response arrives, it asks several other peers to ping on its behalf (indirect probe).
+3. If still unreachable, the node marks the peer as suspect.
+4. After a suspicion window, the peer may be marked failed/dead.
+5. Membership updates are disseminated via gossip.
+6. A suspected node can refute using a higher incarnation number.
 
-Mục tiêu là mở rộng phát hiện lỗi và phân phối membership mà không yêu cầu mọi node ping mọi node khác trong mỗi chu kỳ.
+The goal is scaling failure detection and membership distribution without requiring every node to ping every other node in each period.
 
-SWIM không tự cung cấp consensus cho mọi quyết định dữ liệu. Một membership view được lan truyền bằng gossip có thể đủ cho định tuyến hoặc quan sát, nhưng không tự đủ để quyết định ai có quyền commit một cấu hình consensus mới.
+SWIM does not itself provide consensus for all data decisions. A membership view spread by gossip may suffice for routing or monitoring, but is not sufficient on its own to decide who has authority to commit a new consensus configuration.
 
-### Incarnation number và cập nhật trạng thái
+### Incarnation Numbers and State Updates
 
-Giả sử node A nhận thông điệp rằng node B ở trạng thái suspect với incarnation 8. Nếu B đang hoạt động, nó có thể phát thông điệp refutation với incarnation 9. Các node nhận incarnation cao hơn sẽ ưu tiên trạng thái mới theo quy tắc giao thức.
+Suppose node A receives a message saying node B is suspect at incarnation 8. If B is alive, it can emit a refutation message with incarnation 9. Nodes receiving the higher incarnation prefer the newer state per protocol rules.
 
-Số thế hệ giúp xử lý thông điệp đến trễ hoặc bị phát lại. Nếu chỉ dùng timestamp từ các máy có đồng hồ không đồng bộ, việc so sánh trạng thái có thể sai do clock skew. Sequence number hoặc epoch do giao thức kiểm soát thường đáng tin cậy hơn.
+Generation numbers help handle late or replayed messages. Using only timestamps from machines with unsynchronized clocks can misorder state comparisons due to clock skew. Protocol-controlled sequence numbers or epochs are generally more reliable.
 
-### Tombstone và xóa thành viên
+### Tombstones and Member Removal
 
-Khi một thành viên bị loại, hệ thống có thể giữ một tombstone hoặc record trạng thái `LEFT/DEAD` trong một khoảng thời gian để ngăn gossip cũ làm node xuất hiện trở lại. Nếu xóa ngay toàn bộ thông tin, một thông điệp cũ có thể khiến thành viên khác phục hồi bản ghi đã lỗi thời.
+When a member is removed, the system may retain a tombstone or `LEFT/DEAD` state record for a window of time to prevent old gossip from resurrecting the node. Deleting all information immediately allows stale messages to trick another member into restoring an outdated record.
 
-Thời gian giữ tombstone cần đủ cho cửa sổ lan truyền và đồng bộ. Sau đó có thể compact hoặc loại bỏ theo quy tắc của giao thức.
+Tombstone retention must cover the dissemination and synchronization window. Afterward, records can be compacted or purged according to protocol rules.
 
-## 8. Membership view và consensus configuration
+## 8. Membership View and Consensus Configuration
 
-Một membership view là danh sách node mà một thành phần hiện biết. Trong khi đó, **consensus configuration** là tập node được giao thức consensus công nhận để bỏ phiếu và quyết định thứ tự log.
+A membership view is the list of nodes a component currently knows about. By contrast, a **consensus configuration** is the set of nodes recognized by the consensus protocol to vote and decide log ordering.
 
-Hai danh sách có thể khác nhau:
+The two lists can differ:
 
-- Registry có thể chứa mọi instance HTTP đang phục vụ.
-- Gossip membership có thể chứa các peer đang trao đổi trạng thái.
-- Consensus configuration chỉ chứa node có quyền tham gia quorum.
-- Storage topology có thể chứa node lưu replica hoặc shard với vai trò cụ thể.
+- A registry may contain every HTTP instance serving traffic.
+- Gossip membership may contain peers exchanging status.
+- Consensus configuration contains only nodes permitted to participate in quorum.
+- Storage topology may contain nodes storing replicas or shards with specific roles.
 
-Không được tự động thêm mọi endpoint trong registry vào quorum. Việc thay đổi thành viên consensus phải tuân theo giao thức reconfiguration của cụm.
+Never automatically add every endpoint in a registry to a quorum. Changing consensus membership must follow the cluster's reconfiguration protocol.
 
-### Quorum và đa số
+### Quorum and Majority
 
-Trong một cụm consensus kiểu majority quorum, quyết định cần đủ phiếu từ một đa số thành viên theo cấu hình hiện hành. Với N thành viên, đa số là:
+In a majority-quorum consensus cluster, decisions require enough votes from a majority of members in the active configuration. With N members, the majority is:
 
 \[
 quorum = \lfloor N/2 \rfloor + 1
 \]
 
-Ví dụ:
+Examples:
 
-| Số thành viên | Số phiếu tối thiểu |
+| Members | Minimum Votes |
 |---:|---:|
 | 1 | 1 |
 | 3 | 2 |
@@ -426,125 +426,125 @@ Ví dụ:
 | 5 | 3 |
 | 6 | 4 |
 
-Một cụm 3 node thường chịu được 1 node lỗi mà vẫn có đa số; cụm 5 node thường chịu được 2 node lỗi. Đây là tính toán cho quorum majority của một cấu hình ổn định; không thay thế phân tích lỗi mạng, cấu hình chuyển tiếp hoặc hỏng đồng thời theo miền lỗi.
+A 3-node cluster generally tolerates 1 node failure while keeping a majority; a 5-node cluster generally tolerates 2 node failures. This is the calculation for a majority quorum in a stable configuration; it does not replace analysis of network failures, transitional configurations, or correlated failures within the same failure domain.
 
-### Vì sao thêm hoặc xóa node phải có phối hợp?
+### Why Must Adding or Removing Nodes Be Coordinated?
 
-Giả sử cụm cũ có các node A, B, C và cụm mới có B, C, D. Nếu một số node dùng quorum cũ còn số khác dùng quorum mới, có thể xuất hiện hai nhóm tin rằng chúng có đủ quyền quyết định. Reconfiguration cần bảo đảm các cấu hình chuyển tiếp có giao nhau theo quy tắc consensus.
+Suppose the old cluster has nodes A, B, C and the new cluster has B, C, D. If some nodes use the old quorum while others use the new quorum, two groups could both believe they hold enough authority to decide. Reconfiguration must guarantee overlapping transitional configurations according to consensus rules.
 
-### Joint consensus trong Raft
+### Joint Consensus in Raft
 
-Một cách reconfiguration phổ biến trong Raft là **joint consensus**:
+A common reconfiguration approach in Raft is **joint consensus**:
 
-1. Cụm bắt đầu từ cấu hình cũ `C_old`.
-2. Ghi cấu hình chuyển tiếp chứa cả `C_old` và `C_new`.
-3. Trong giai đoạn joint, quyết định cần đa số của cả cấu hình cũ và cấu hình mới theo quy tắc giao thức.
-4. Sau khi cấu hình chuyển tiếp được commit, ghi cấu hình mới `C_new`.
-5. Khi cấu hình mới được commit, cụm vận hành theo thành viên mới.
+1. The cluster starts from the old configuration `C_old`.
+2. Record a transitional configuration containing both `C_old` and `C_new`.
+3. During the joint phase, decisions require majorities from both the old and new configurations per protocol rules.
+4. Once the transitional configuration is committed, record the new configuration `C_new`.
+5. Once the new configuration is committed, the cluster operates under the new membership.
 
 ~~~mermaid
 flowchart TD
-    A["Cấu hình cũ C_old"] --> B["Commit joint configuration"]
-    B --> C["Joint: cần quorum của C_old và C_new"]
-    C --> D["Commit cấu hình mới C_new"]
-    D --> E["Hoạt động theo C_new"]
+    A["Old configuration C_old"] --> B["Commit joint configuration"]
+    B --> C["Joint: require quorums of C_old and C_new"]
+    C --> D["Commit new configuration C_new"]
+    D --> E["Operate under C_new"]
 ~~~
 
-Chi tiết reconfiguration phụ thuộc triển khai Raft và giao thức consensus. Không nên tự thay danh sách node trong file cấu hình hoặc registry rồi giả định mọi node tự đồng bộ an toàn.
+Reconfiguration details depend on the Raft implementation and consensus protocol. Never manually edit node lists in config files or registries and assume all nodes will synchronize safely on their own.
 
-## 9. Thay đổi thành viên trong một cụm
+## 9. Membership Changes in a Cluster
 
-Thay đổi thành viên có thể là:
+Membership changes can include:
 
-- **Scale out:** thêm node để tăng năng lực hoặc khả năng chịu lỗi.
-- **Scale in:** loại node để giảm tài nguyên.
-- **Replacement:** thay node hỏng bằng node mới.
-- **Rolling upgrade:** thay phiên bản từng node theo đợt.
-- **Rebalance:** chuyển dữ liệu hoặc shard giữa các node.
-- **Role change:** chuyển vai trò leader, follower, voter, learner hoặc replica.
+- **Scale out:** adding nodes to increase capacity or fault tolerance.
+- **Scale in:** removing nodes to reduce resource usage.
+- **Replacement:** replacing a failed node with a new node.
+- **Rolling upgrade:** replacing software versions node by node in waves.
+- **Rebalance:** moving data or shards between nodes.
+- **Role change:** transitioning roles among leader, follower, voter, learner, or replica.
 
-### Thêm node mới
+### Adding a New Node
 
-Một quy trình tổng quát:
+A general workflow:
 
-1. Cấp hạ tầng và danh tính node mới.
-2. Xác thực node với control plane hoặc cluster bootstrap.
-3. Gán vai trò ban đầu, có thể là learner/non-voting member.
-4. Đồng bộ cấu hình và dữ liệu cần thiết.
-5. Kiểm tra node đã catch up và đủ khỏe.
-6. Thực hiện reconfiguration để node trở thành thành viên chính thức nếu giao thức yêu cầu.
-7. Cập nhật service discovery và cho phép traffic phù hợp.
+1. Provision infrastructure and new node identity.
+2. Authenticate the node with the control plane or cluster bootstrap.
+3. Assign an initial role, potentially learner/non-voting member.
+4. Synchronize necessary configuration and data.
+5. Verify the node has caught up and is healthy.
+6. Execute reconfiguration so the node becomes a full member if required by the protocol.
+7. Update service discovery and allow appropriate traffic.
 
-Không nên đưa node vào quorum bỏ phiếu trước khi nó đồng bộ đủ trạng thái. Một node mới chưa có log hoặc dữ liệu cần thiết có thể làm thay đổi quorum mà không tăng khả năng phục vụ thực tế.
+Do not admit a node into the voting quorum before it has synchronized enough state. A fresh node lacking necessary logs or data can alter quorum size without increasing actual service resilience.
 
-### Loại node
+### Removing a Node
 
-1. Đánh dấu node không nhận công việc mới.
-2. Chuyển dữ liệu, shard hoặc replica sang node khác nếu cần.
-3. Đợi request, job và replication đang chạy hoàn tất hoặc được chuyển giao.
-4. Thực hiện thay đổi consensus configuration nếu node là voter.
-5. Xác nhận quorum mới vẫn hoạt động.
-6. Hủy đăng ký endpoint và thu hồi quyền/danh tính của node.
-7. Tắt hạ tầng sau khi không còn vai trò cần thiết.
+1. Mark the node not to accept new work.
+2. Migrate data, shards, or replicas to other nodes if needed.
+3. Wait for in-flight requests, jobs, and replication to finish or transfer.
+4. Execute consensus configuration change if the node is a voter.
+5. Verify the new quorum remains operational.
+6. Deregister endpoints and revoke node permissions/credentials.
+7. Decommission infrastructure once no roles remain.
 
-Nếu node là leader, cần chuyển leadership hoặc để giao thức bầu leader mới theo cách an toàn. Không nên tắt leader trước khi hiểu tác động đến quorum và tiến trình reconfiguration.
+If the node is the leader, transfer leadership or let the protocol elect a new leader safely. Do not shut down the leader before understanding the impact on quorum and ongoing reconfiguration.
 
-### Learner và voter
+### Learner and Voter
 
-Một số giao thức cho phép thêm node ở vai trò learner hoặc non-voting member. Node này nhận log hoặc dữ liệu để bắt kịp nhưng chưa tham gia bỏ phiếu. Khi đạt điều kiện catch-up, control plane có thể promote thành voter.
+Some protocols allow adding nodes in a learner or non-voting member role. This node receives logs or data to catch up without participating in votes. Once catch-up conditions are met, the control plane can promote it to voter.
 
-Phân tách hai bước giúp giảm nguy cơ một node mới chưa đồng bộ làm ảnh hưởng quorum. Tên vai trò và điều kiện promote tùy hệ thống.
+Separating these two steps reduces the risk of an unsynchronized new node disrupting quorum. Role names and promotion conditions vary by system.
 
-### Rebalancing dữ liệu
+### Rebalancing Data
 
-Thêm hoặc xóa node lưu trữ có thể yêu cầu di chuyển partition, shard hoặc replica. Quá trình này tiêu thụ băng thông, CPU và I/O; nếu diễn ra quá nhanh có thể ảnh hưởng traffic đang chạy.
+Adding or removing storage nodes may require moving partitions, shards, or replicas. This consumes bandwidth, CPU, and I/O; running too aggressively can degrade live traffic.
 
-Một chiến lược rebalance cần:
+A rebalance strategy should:
 
-- Giới hạn tốc độ chuyển dữ liệu.
-- Duy trì replication factor hoặc số bản sao tối thiểu trong quá trình chuyển.
-- Theo dõi tiến độ và lỗi của từng partition.
-- Có thể tiếp tục hoặc rollback bước chuyển khi node lỗi.
-- Chỉ xóa bản sao cũ sau khi bản sao mới được xác minh.
-- Tránh chuyển đồng loạt quá nhiều shard làm quá tải mạng và ổ đĩa.
+- Throttle data transfer rates.
+- Maintain the replication factor or minimum copy count during migration.
+- Track progress and errors per partition.
+- Support resuming or rolling back a move if a node fails.
+- Delete old copies only after new copies are verified.
+- Avoid moving too many shards simultaneously and overloading network and disk.
 
-Membership thay đổi và data placement có liên quan nhưng là hai bước khác nhau. Thêm node vào cụm không tự động có nghĩa dữ liệu đã được phân phối cân bằng sang node đó.
+Membership changes and data placement are related but distinct steps. Adding a node to a cluster does not automatically mean data has been evenly distributed onto that node.
 
-## 10. Cập nhật service discovery khi triển khai và shutdown
+## 10. Updating Service Discovery During Deployments and Shutdown
 
-Một triển khai rolling update có thể chạy phiên bản cũ và mới cùng lúc. Discovery và routing cần xử lý giai đoạn chuyển tiếp:
+A rolling update may run old and new versions simultaneously. Discovery and routing must handle the transition phase:
 
-1. Khởi chạy instance mới.
-2. Chờ startup hoàn tất.
-3. Chạy readiness check.
-4. Đưa endpoint mới vào registry hoặc cập nhật routing.
-5. Chuyển dần traffic theo chính sách.
-6. Đánh dấu instance cũ không còn nhận request mới.
-7. Drain request đang chạy và kết thúc background job an toàn.
-8. Hủy đăng ký instance cũ.
-9. Dừng tiến trình cũ.
+1. Start the new instance.
+2. Wait for startup to complete.
+3. Run readiness checks.
+4. Add the new endpoint to the registry or update routing.
+5. Shift traffic gradually according to policy.
+6. Mark the old instance not to receive new requests.
+7. Drain in-flight requests and finish background jobs safely.
+8. Deregister the old instance.
+9. Stop the old process.
 
-### Connection draining
+### Connection Draining
 
-Loại endpoint khỏi danh sách không làm các kết nối đang mở biến mất ngay. Proxy có thể giữ connection pool, HTTP keep-alive hoặc stream đang hoạt động. Instance cần có thời gian drain và giới hạn shutdown hợp lý.
+Removing an endpoint from a list does not immediately close open connections. Proxies may hold connection pools, HTTP keep-alive connections, or active streams. Instances need a drain window and a reasonable shutdown deadline.
 
-Nếu dừng ngay listener, request đang xử lý có thể bị ngắt. Nếu chờ vô hạn, triển khai có thể bị treo bởi một request không kết thúc. Cần deadline, timeout và cơ chế hủy công việc có kiểm soát.
+Stopping the listener immediately can abort in-flight requests. Waiting forever can hang deployments on a stalled request. Deadlines, timeouts, and controlled work cancellation are needed.
 
-### Endpoint stale
+### Stale Endpoints
 
-Client có thể giữ danh sách endpoint cũ trong cache. Khi request đến endpoint đã dừng:
+Clients may keep old endpoint lists in cache. When a request hits a stopped endpoint:
 
-- Dùng timeout hữu hạn.
-- Đánh dấu endpoint lỗi tạm thời và làm mới discovery.
-- Retry sang endpoint khác nếu thao tác có thể retry an toàn.
-- Áp dụng circuit breaker để tránh liên tục gọi endpoint lỗi.
-- Không retry vô hạn hoặc retry đồng loạt không có backoff.
+- Use bounded timeouts.
+- Mark the endpoint temporarily unhealthy and refresh discovery.
+- Retry against another endpoint if the operation is safe to retry.
+- Apply circuit breakers to avoid repeatedly calling failing endpoints.
+- Do not retry infinitely or retry in lockstep without backoff.
 
-Đối với thao tác ghi, retry có thể tạo tác dụng phụ trùng nếu server đã xử lý nhưng response mất. Cần idempotency key hoặc hợp đồng retry rõ ràng; discovery không tự giải quyết vấn đề này.
+For write operations, retries can cause duplicate side effects if the server processed the request but the response was lost. Idempotency keys or clear retry contracts are required; discovery does not solve this on its own.
 
-## 11. Ví dụ: đăng ký service và định tuyến
+## 11. Example: Service Registration and Routing
 
-Một bản ghi service có thể được biểu diễn khái niệm như sau:
+A service record can be represented conceptually as:
 
 ~~~json
 {
@@ -564,157 +564,157 @@ Một bản ghi service có thể được biểu diễn khái niệm như sau:
 }
 ~~~
 
-Đây là ví dụ dữ liệu minh họa, không phải schema bắt buộc của một registry cụ thể.
+This is an illustrative data example, not a mandatory schema for any specific registry.
 
-Client muốn gọi catalog có thể:
+A client calling catalog can:
 
-1. Tra cứu `catalog-service`.
-2. Lọc endpoint có readiness phù hợp.
-3. Ưu tiên endpoint cùng zone nếu chính sách cho phép.
-4. Chọn một endpoint theo round-robin, weighted round-robin, least-connections hoặc latency-aware policy.
-5. Gửi request với timeout.
-6. Nếu lỗi kết nối, làm mới endpoint và thử endpoint khác theo chính sách retry.
+1. Look up `catalog-service`.
+2. Filter endpoints with appropriate readiness.
+3. Prefer endpoints in the same zone if policy allows.
+4. Select an endpoint using round-robin, weighted round-robin, least-connections, or latency-aware policy.
+5. Send the request with a timeout.
+6. On connection error, refresh endpoints and try another endpoint per retry policy.
 
-### Lựa chọn endpoint
+### Endpoint Selection
 
-| Chính sách | Cách hoạt động | Điểm cần cân nhắc |
+| Policy | How It Works | Considerations |
 |---|---|---|
-| Round robin | Chọn lần lượt các endpoint. | Đơn giản; không xét năng lực hoặc latency. |
-| Weighted round robin | Endpoint có trọng số cao nhận nhiều request hơn. | Cần cập nhật trọng số khi năng lực thay đổi. |
-| Least connections | Ưu tiên endpoint có ít kết nối đang mở. | Cần số liệu kết nối đủ chính xác. |
-| Latency-aware | Ưu tiên endpoint có độ trễ thấp. | Dễ dao động nếu đo ngắn hạn và phản ứng quá nhanh. |
-| Locality-aware | Ưu tiên zone/region gần client hoặc dữ liệu. | Cần fallback khi zone cục bộ không còn endpoint khỏe. |
+| Round robin | Cycles through endpoints sequentially. | Simple; ignores capacity or latency. |
+| Weighted round robin | Higher-weight endpoints receive more requests. | Weights must be updated when capacity changes. |
+| Least connections | Prefers endpoints with fewer open connections. | Requires sufficiently accurate connection counts. |
+| Latency-aware | Prefers endpoints with lower latency. | Can oscillate if measured over short windows and reacted to too quickly. |
+| Locality-aware | Prefers zones/regions close to client or data. | Needs fallback when the local zone has no healthy endpoints. |
 
-Không có thuật toán cân bằng tải tốt nhất cho mọi workload. Ví dụ, request ngắn và đồng đều có thể dùng round robin; request dài hoặc chi phí không đồng đều có thể cần least-connections hoặc thông tin tải.
+No single load-balancing algorithm is best for every workload. Short, uniform requests may work well with round robin; long-running or uneven-cost requests may benefit from least-connections or load-aware signals.
 
-## 12. Bảo mật danh tính và registry
+## 12. Identity and Registry Security
 
-Service discovery là một phần của control plane và có thể ảnh hưởng đến nơi dữ liệu nhạy cảm được gửi. Nếu kẻ tấn công có thể đăng ký endpoint giả hoặc sửa metadata, client có thể bị chuyển hướng đến dịch vụ độc hại.
+Service discovery is part of the control plane and can influence where sensitive data is sent. If an attacker can register rogue endpoints or tamper with metadata, clients may be redirected to malicious services.
 
-Các nguyên tắc bảo vệ:
+Protection principles:
 
-- Chỉ workload hoặc node đã xác thực mới được đăng ký.
-- Phân quyền theo service name, tenant và vai trò.
-- Dùng TLS để bảo vệ kết nối registry và các kênh điều khiển.
-- Dùng mTLS hoặc workload identity để xác thực service-to-service khi phù hợp.
-- Không dùng IP hoặc hostname làm bằng chứng duy nhất về danh tính.
-- Bảo vệ khóa/certificate và có quy trình cấp mới, thu hồi, xoay vòng.
-- Ghi audit cho thao tác thêm/xóa node, thay đổi role và sửa endpoint.
-- Giới hạn ai có thể thay đổi consensus configuration.
-- Kiểm tra metadata đầu vào; không cho phép endpoint tùy ý trỏ vào mạng nội bộ nhạy cảm.
+- Only authenticated workloads or nodes may register.
+- Enforce authorization by service name, tenant, and role.
+- Use TLS to protect registry connections and control channels.
+- Use mTLS or workload identities for service-to-service authentication where appropriate.
+- Do not use IP addresses or hostnames as sole proof of identity.
+- Protect keys/certificates and establish issuance, revocation, and rotation processes.
+- Audit log node additions/removals, role changes, and endpoint updates.
+- Restrict who can modify consensus configuration.
+- Validate metadata inputs; forbid arbitrary endpoints pointing into sensitive internal networks.
 
-Danh tính của node cần tách khỏi địa chỉ mạng. Một node có thể đổi IP nhưng vẫn là cùng thành viên; một địa chỉ IP có thể được tái sử dụng bởi workload khác. Certificate hoặc credential gắn với danh tính workload có thể giúp xác thực chủ thể, nhưng vẫn cần kiểm tra quyền tham gia cụm.
+A node's identity must be decoupled from its network address. A node may change IPs while remaining the same member; an IP address may be reused by a different workload. Certificates or credentials bound to workload identity help authenticate principals, while cluster authorization checks remain necessary.
 
-### Bootstrap trust
+### Bootstrap Trust
 
-Khi node mới chưa có credential, hệ thống cần một quy trình bootstrap an toàn để cấp danh tính ban đầu. Ví dụ, control plane cấp token dùng một lần hoặc xác minh thông qua hạ tầng tin cậy, sau đó cấp certificate ngắn hạn. Không nên dùng một secret dùng chung lâu dài cho mọi node nếu có thể cấp danh tính riêng.
+When a new node lacks credentials, the system needs a secure bootstrap process to issue its initial identity. For example, the control plane issues a one-time token or verifies through trusted infrastructure, then issues short-lived certificates. Avoid sharing one long-lived secret across all nodes when individual identities can be issued.
 
-Khi loại node, cần thu hồi hoặc làm hết hiệu lực credential theo chính sách. Chỉ xóa bản ghi khỏi registry không ngăn node cũ tiếp tục gọi các dịch vụ khác nếu credential của nó vẫn hợp lệ.
+When removing a node, revoke or invalidate its credentials per policy. Simply deleting a registry entry does not prevent an old node from calling other services if its credentials remain valid.
 
-## 13. Các tình huống lỗi thường gặp
+## 13. Common Failure Scenarios
 
-### Registry không truy cập được
+### Registry Unreachable
 
-Client có thể tiếp tục dùng cache endpoint trong một khoảng thời gian nếu chính sách cho phép. Nhưng endpoint mới sẽ không được phát hiện và endpoint cũ có thể không còn hợp lệ. Registry cần được triển khai có khả năng chịu lỗi; client cần timeout, cache có giới hạn và cơ chế fallback rõ ràng.
+Clients may continue using cached endpoints for a bounded period if policy permits. However, new endpoints will not be discovered and old endpoints may become invalid. Registries should be deployed fault-tolerantly; clients need timeouts, bounded caches, and explicit fallback policies.
 
-### Instance chết nhưng chưa hết TTL
+### Instance Dead Before Lease/TTL Expires
 
-Endpoint lỗi vẫn có thể nằm trong registry cho đến khi health check hoặc lease phát hiện. Client có thể gặp lỗi kết nối. TTL quá dài làm phát hiện chậm; quá ngắn dễ loại nhầm instance khi mạng chậm.
+A failed endpoint can remain in the registry until health checks or leases detect it. Clients may encounter connection errors. Too long a TTL slows detection; too short a TTL risks wrongly evicting instances during network slowness.
 
-### Network partition
+### Network Partition
 
-Hai nhóm node có thể không liên lạc được với nhau và hình thành membership view khác nhau. Gossip có thể hội tụ khi mạng phục hồi, nhưng không nên dùng membership view tạm thời làm quyền ghi độc quyền nếu chưa có consensus hoặc fencing.
+Two groups of nodes cannot communicate and form diverging membership views. Gossip can converge once the network recovers, but temporary membership views must not grant exclusive write authority without consensus or fencing.
 
-### Node cũ quay lại sau khi bị loại
+### Old Node Returns After Removal
 
-Node có thể giữ trạng thái hoặc log cũ. Khi tái gia nhập, nó phải xác minh incarnation/epoch, đồng bộ dữ liệu và tuân theo quy trình catch-up. Không nên tự động cho node cũ trở lại làm voter hoặc leader chỉ vì hostname và Node ID khớp.
+A node may retain stale state or logs. Upon rejoining, it must verify incarnation/epoch, synchronize data, and follow catch-up procedures. Never automatically restore an old node as a voter or leader solely because hostname and Node ID match.
 
-### Hai node dùng cùng Node ID
+### Two Nodes Using the Same Node ID
 
-Trùng định danh có thể làm log, membership và quyền sở hữu dữ liệu bị nhầm lẫn. Registry hoặc control plane cần ràng buộc duy nhất, xác thực credential và từ chối node mới nếu danh tính đã được cấp cho một chủ thể khác mà chưa có quy trình thay thế.
+Duplicate identifiers can corrupt logs, membership, and data ownership. The registry or control plane needs uniqueness constraints, credential verification, and rejection of a new node if the identity is already held by another active principal without a replacement workflow.
 
-### Thay đổi quorum quá sớm
+### Changing Quorum Too Early
 
-Thêm node chưa catch up hoặc xóa nhiều voter cùng lúc có thể khiến cụm không còn đa số. Cần thay đổi từng bước theo giao thức, xác minh trạng thái và giữ đủ quorum trong suốt quá trình.
+Adding un-caught-up nodes or removing multiple voters simultaneously can cost the cluster its majority. Changes must proceed step by step per protocol, verifying state and preserving quorum throughout.
 
-### DNS cache hoặc client cache lỗi thời
+### Stale DNS Cache or Client Cache
 
-Client có thể tiếp tục gọi IP cũ sau khi DNS hoặc registry đã cập nhật. Cần giới hạn cache, hỗ trợ refresh và xử lý lỗi kết nối. TTL chỉ là một phần của chính sách; runtime và thư viện client có thể có cache riêng.
+Clients may keep calling old IPs after DNS or the registry updates. Bounding caches, supporting refresh, and handling connection failures are necessary. TTL is only part of the policy; runtimes and client libraries may maintain separate caches.
 
-## 14. Quan sát và vận hành membership
+## 14. Observability and Membership Operations
 
-Để vận hành discovery và membership, cần theo dõi cả trạng thái dịch vụ lẫn trạng thái cụm.
+Operating discovery and membership requires monitoring both service status and cluster state.
 
-Metric và sự kiện hữu ích:
+Useful metrics and events:
 
-- Số endpoint đăng ký theo service, zone và version.
-- Số instance `READY`, `NOT_READY`, `SUSPECT` và `DEAD`.
-- Tuổi heartbeat gần nhất và số lần lease gia hạn thất bại.
-- Thời gian từ khi instance khởi động đến khi readiness thành công.
-- Số request đến endpoint đã stale và tỷ lệ lỗi kết nối.
-- Tỷ lệ cache hit/miss của discovery.
-- Độ trễ lan truyền membership update.
-- Số lần node bị nghi ngờ rồi phục hồi (false suspicion).
-- Số lần leader election, quorum loss và reconfiguration.
-- Tiến độ catch-up và rebalance của từng node.
-- Tuổi tombstone và số bản ghi membership chưa hội tụ.
+- Registered endpoints by service, zone, and version.
+- Count of `READY`, `NOT_READY`, `SUSPECT`, and `DEAD` instances.
+- Age of latest heartbeat and failed lease renewal counts.
+- Time from instance startup to readiness success.
+- Requests hitting stale endpoints and connection error rates.
+- Discovery cache hit/miss rates.
+- Membership update propagation latency.
+- False suspicion counts (nodes marked suspect and then recovering).
+- Leader elections, quorum losses, and reconfigurations.
+- Catch-up and rebalance progress per node.
+- Tombstone ages and unconverged membership records.
 
-Log nên có service name, instance ID, node ID, incarnation/epoch, zone, phiên bản và correlation ID. Không ghi credential, token bootstrap hoặc private key vào log.
+Logs should include service name, instance ID, node ID, incarnation/epoch, zone, version, and correlation ID. Never log credentials, bootstrap tokens, or private keys.
 
-Các cảnh báo cần chú ý:
+Alerts to watch for:
 
-- Nhiều endpoint của cùng dịch vụ đồng thời mất readiness.
-- Registry có số endpoint giảm đột ngột.
-- Heartbeat timeout tăng trên một zone.
-- Node liên tục chuyển giữa `ALIVE` và `SUSPECT`.
-- Membership view không hội tụ sau thời gian dự kiến.
-- Quorum tiến sát ngưỡng tối thiểu.
-- Rebalance kéo dài hoặc replication lag tăng.
-- Node cũ vẫn gửi request sau khi đã bị loại.
+- Multiple endpoints of the same service losing readiness simultaneously.
+- Sudden drop in registered endpoints in the registry.
+- Rising heartbeat timeouts within a zone.
+- Nodes flapping between `ALIVE` and `SUSPECT`.
+- Membership views failing to converge within expected windows.
+- Quorum approaching minimum thresholds.
+- Prolonged rebalances or rising replication lag.
+- Old nodes still sending requests after removal.
 
-## 15. Quy trình xử lý một thay đổi thành viên
+## 15. Checklist for Handling a Membership Change
 
-Khi cần thay một node trong cụm lưu trữ, có thể dùng checklist sau:
+When replacing a node in a storage cluster, use this checklist:
 
-1. **Xác định vai trò:** node là service endpoint, replica, learner, voter hay leader?
-2. **Kiểm tra sức khỏe cụm:** quorum hiện tại có đủ không? Có node nào đang lỗi hoặc catch-up không?
-3. **Cấp danh tính mới:** tạo Node ID/Instance ID phù hợp và credential riêng.
-4. **Gia nhập:** xác thực node, thêm vào membership theo giao thức và cấp vai trò ban đầu.
-5. **Đồng bộ:** để node mới nhận cấu hình, log, dữ liệu hoặc shard cần thiết.
-6. **Xác minh:** kiểm tra readiness, replication lag, catch-up và khả năng phục vụ.
-7. **Promote:** chỉ chuyển thành voter hoặc nhận vai trò chính thức khi đủ điều kiện.
-8. **Drain node cũ:** dừng nhận công việc mới, chuyển request và dữ liệu đang xử lý.
-9. **Reconfigure:** loại node cũ khỏi consensus configuration theo đúng thủ tục.
-10. **Thu hồi:** hủy đăng ký, thu hồi credential và giải phóng hạ tầng sau khi xác minh.
-11. **Theo dõi:** kiểm tra quorum, error rate, latency và replication sau thay đổi.
+1. **Identify role:** is the node a service endpoint, replica, learner, voter, or leader?
+2. **Check cluster health:** is current quorum healthy? Are any nodes failing or catching up?
+3. **Provision new identity:** create appropriate Node ID/Instance ID and dedicated credentials.
+4. **Join:** authenticate the node, add it to membership per protocol, and assign initial role.
+5. **Synchronize:** let the new node receive required configuration, logs, data, or shards.
+6. **Verify:** check readiness, replication lag, catch-up, and serving capability.
+7. **Promote:** transition to voter or full role only when criteria are met.
+8. **Drain old node:** stop accepting new work, transfer in-flight requests and data.
+9. **Reconfigure:** remove the old node from consensus configuration using the proper procedure.
+10. **Revoke:** deregister, revoke credentials, and release infrastructure after verification.
+11. **Monitor:** inspect quorum, error rates, latency, and replication after the change.
 
-Không phải mọi service stateless cần quy trình consensus membership. Với một nhóm HTTP instance không giữ trạng thái, có thể chỉ cần readiness, registry và load balancing. Với cụm lưu trữ hoặc consensus, thay đổi membership ảnh hưởng quorum và dữ liệu nên cần quy trình chặt chẽ hơn.
+Not every stateless service needs a consensus membership process. A group of stateless HTTP instances may only need readiness checks, a registry, and load balancing. For storage or consensus clusters, membership changes affect quorum and data, requiring stricter procedures.
 
-## 16. Tự kiểm tra mức độ hiểu
+## 16. Self-Check
 
-1. Service name khác instance ID và Node ID ở điểm nào?
-2. Vì sao địa chỉ IP không phải lúc nào cũng là định danh node phù hợp?
-3. Service discovery trả lời câu hỏi gì? Membership trả lời câu hỏi gì?
-4. Client-side discovery khác server-side discovery ra sao?
-5. DNS TTL ngắn và dài có những trade-off nào?
-6. Heartbeat có chứng minh instance sẵn sàng nhận request không?
-7. Phân biệt liveness, readiness và startup check.
-8. Vì sao timeout không chứng minh node đã chết?
-9. False positive có thể gây hậu quả gì khi node bị đánh dấu lỗi nhầm?
-10. Gossip giúp membership lan truyền như thế nào? Vì sao các node có thể tạm thời có view khác nhau?
-11. Incarnation number giúp xử lý thông điệp cũ ra sao?
-12. Vì sao membership view không tự động là consensus configuration?
-13. Quorum majority của cụm 5 node cần bao nhiêu phiếu?
-14. Joint consensus giúp thay đổi cấu hình Raft an toàn như thế nào?
-15. Vì sao node mới thường cần catch up trước khi trở thành voter?
-16. Connection draining giải quyết vấn đề gì khi scale in hoặc rolling update?
-17. Vì sao cần fencing token khi node cũ có thể tiếp tục chạy sau network partition?
-18. Khi registry không truy cập được, client có thể sử dụng cache trong điều kiện nào?
+1. How do service name, instance ID, and Node ID differ?
+2. Why is an IP address not always a suitable node identifier?
+3. What question does service discovery answer? What question does membership answer?
+4. How does client-side discovery differ from server-side discovery?
+5. What are the trade-offs between short and long DNS TTLs?
+6. Does a heartbeat prove an instance is ready to accept requests?
+7. Distinguish liveness, readiness, and startup checks.
+8. Why does a timeout not prove a node is dead?
+9. What consequences can false positives cause when a healthy node is marked failed?
+10. How does gossip disseminate membership? Why can nodes temporarily hold different views?
+11. How do incarnation numbers handle stale messages?
+12. Why is a membership view not automatically a consensus configuration?
+13. How many votes does a majority quorum need in a 5-node cluster?
+14. How does joint consensus make Raft configuration changes safe?
+15. Why do new nodes usually need to catch up before becoming voters?
+16. What problem does connection draining solve during scale-in or rolling updates?
+17. Why are fencing tokens needed when an old node can keep running after a network partition?
+18. When the registry is unreachable, under what conditions can clients use cached endpoints?
 
-Nếu có thể giải thích cách tên dịch vụ ánh xạ tới endpoint, cách định danh node qua nhiều lần khởi động, cách phát hiện lỗi trong mạng không đáng tin cậy và cách thay đổi quorum theo giao thức, bạn đã nắm được nền tảng để vận hành membership và service discovery trong hệ thống phân tán.
+If you can explain how service names map to endpoints, how nodes are identified across restarts, how failures are detected in unreliable networks, and how quorums change according to protocol, you have the foundation needed to operate membership and service discovery in distributed systems.
 
-## Kết luận
+## Conclusion
 
-Service discovery tách tên dịch vụ logic khỏi endpoint động, giúp client và proxy tìm instance phù hợp khi hệ thống mở rộng, triển khai hoặc phục hồi. Registry, DNS, client-side discovery, server-side discovery và service mesh là những cách triển khai khác nhau; mỗi cách có trade-off về cache, độ trễ, khả năng chịu lỗi và độ phức tạp.
+Service discovery decouples logical service names from dynamic endpoints, helping clients and proxies locate suitable instances as systems scale, deploy, or recover. Registries, DNS, client-side discovery, server-side discovery, and service meshes are different implementation approaches, each with trade-offs in caching, latency, fault tolerance, and complexity.
 
-Membership quản lý node tham gia một cụm và vai trò của chúng. Định danh node cần phân biệt với instance ID và địa chỉ mạng; incarnation, epoch và fencing giúp phân biệt thế hệ cũ với quyền sở hữu mới. Heartbeat và timeout chỉ tạo ra phán đoán về lỗi, còn gossip giúp membership hội tụ dần. Với cụm consensus, thay đổi voter phải theo quy trình reconfiguration có phối hợp, bảo vệ quorum và đồng bộ dữ liệu. Khi vận hành, cần kết hợp readiness, draining, catch-up, bảo mật danh tính và quan sát để thay đổi thành viên mà không làm gián đoạn hoặc chia tách cụm.
+Membership manages cluster-participating nodes and their roles. Node identities must be separated from instance IDs and network addresses; incarnation, epoch, and fencing distinguish old generations from new ownership. Heartbeats and timeouts yield only failure suspicions, while gossip helps membership converge over time. For consensus clusters, changing voters must follow coordinated reconfiguration protocols that preserve quorum and synchronize data. In operations, combine readiness, draining, catch-up, identity security, and observability to change membership without disrupting or splitting the cluster.

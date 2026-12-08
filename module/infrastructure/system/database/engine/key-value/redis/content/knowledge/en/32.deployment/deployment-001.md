@@ -1,95 +1,95 @@
-# Lựa chọn máy ảo, container hoặc dịch vụ được quản lý để triển khai Redis
+# Choosing Virtual Machines, Containers, or Managed Services for Deploying Redis
 
-Redis là hệ thống dữ liệu khóa–giá trị trong bộ nhớ, hỗ trợ String, Hash, Set, Sorted Set, Streams, TTL, replication và Redis Cluster. Các khả năng này có thể phục vụ cache, session, bảng xếp hạng, giới hạn tốc độ truy cập hoặc xử lý sự kiện. Tuy nhiên, cách triển khai Redis ảnh hưởng trực tiếp đến độ trễ, khả năng khôi phục dữ liệu, độ sẵn sàng, chi phí và trách nhiệm vận hành.
+Redis is an in-memory key-value data system supporting String, Hash, Set, Sorted Set, Streams, TTL, replication, and Redis Cluster. These capabilities can serve caching, sessions, leaderboards, rate limiting, or event processing. However, how Redis is deployed directly affects latency, data recovery capability, availability, cost, and operational responsibility.
 
-Ba phương án phổ biến là **tự vận hành trên máy ảo (VM)**, **chạy trong container** và **sử dụng dịch vụ Redis được quản lý (managed service)**. Không có phương án tốt nhất cho mọi hệ thống. Cần lựa chọn dựa trên vai trò của dữ liệu, yêu cầu vận hành và năng lực của đội ngũ.
+Three common options are **self-managing on virtual machines (VMs)**, **running in containers**, and **using a managed Redis service**. There is no single best option for every system. The choice should be based on the role of the data, operational requirements, and team capabilities.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **môi trường chạy Redis**, **mô hình dự phòng/phân mảnh dữ liệu** và **cơ chế lưu bền**.
-- So sánh VM, container và managed service theo độ linh hoạt, HA, bảo mật, sao lưu, chi phí và công sức vận hành.
-- Thiết kế hướng triển khai cho cache có TTL, session, Sorted Set leaderboard hoặc Streams theo yêu cầu RPO/RTO.
-- Lập checklist triển khai, kiểm thử failover, theo dõi hiệu năng và kết nối từ ứng dụng Java.
+- Distinguish between **Redis runtime environment**, **high-availability/sharding topology**, and **persistence mechanisms**.
+- Compare VMs, containers, and managed services in terms of flexibility, HA, security, backups, cost, and operational effort.
+- Design a deployment approach for TTL caches, sessions, Sorted Set leaderboards, or Streams according to RPO/RTO requirements.
+- Build a checklist for deployment, failover testing, performance monitoring, and connecting from Java applications.
 
-## 1. Trước khi chọn môi trường: Redis đang giữ loại dữ liệu nào?
+## 1. Before Choosing an Environment: What Type of Data Is Redis Holding?
 
-Mức độ quan trọng của dữ liệu thường quyết định phương án triển khai nhiều hơn việc hệ thống đang dùng VM hay Kubernetes.
+The criticality of the data usually drives the deployment option more than whether the system is using VMs or Kubernetes.
 
-| Vai trò của Redis | Ví dụ với các cấu trúc dữ liệu | Khi Redis gặp sự cố | Yêu cầu cần làm rõ |
+| Role of Redis | Examples with data structures | When Redis fails | Requirements to clarify |
 |---|---|---|---|
-| Cache có thể tạo lại | String lưu kết quả truy vấn với TTL, Hash lưu thông tin sản phẩm tạm thời | Tăng tải xuống cơ sở dữ liệu gốc, cache miss tăng | Độ trễ chấp nhận được khi cache lạnh, chính sách eviction, tránh cache stampede |
-| Dữ liệu phiên/tạm thời có giá trị nghiệp vụ | String/Hash chứa session hoặc token trạng thái với TTL | Người dùng có thể phải đăng nhập lại, gián đoạn trải nghiệm | Thời gian gián đoạn, mức mất session chấp nhận được, chính sách TTL |
-| Trạng thái cần bảo toàn | Sorted Set giữ điểm bảng xếp hạng, Set quản lý thành viên | Có thể mất thay đổi gần nhất nếu không có nguồn phục hồi | Nguồn dữ liệu chuẩn, cách tái tạo, RPO/RTO |
-| Luồng sự kiện/công việc | Streams và consumer group | Có nguy cơ trễ xử lý, phát lại hoặc mất sự kiện chưa được lưu bền | Đảm bảo giao hàng, idempotency, backup, theo dõi pending entries |
+| Reconstructible cache | String storing query results with TTL, Hash storing temporary product information | Increased load on the primary database, increased cache misses | Acceptable latency during cold cache, eviction policy, preventing cache stampede |
+| Session/ephemeral data with business value | String/Hash containing sessions or state tokens with TTL | Users may have to log in again, degraded experience | Disconnection duration, acceptable session loss level, TTL policy |
+| State that must be preserved | Sorted Set holding leaderboard scores, Set managing membership | Most recent changes may be lost if there is no recovery source | Source of truth, how to rebuild, RPO/RTO |
+| Event/job streams | Streams and consumer groups | Risk of processing delays, replays, or losing unpersisted events | Delivery guarantees, idempotency, backup, monitoring pending entries |
 
-**Câu hỏi nền tảng:** Redis là **bản sao có thể tái tạo** hay đang giữ **dữ liệu mà hệ thống không thể mất**? Nếu Redis chỉ là cache, có thể giảm độ phức tạp bằng cách không yêu cầu khôi phục toàn bộ key. Nếu Redis giữ dữ liệu quan trọng, cần phân tích giới hạn của snapshot RDB, AOF, replication bất đồng bộ và bản sao lưu độc lập. Chỉ bật persistence không đủ để bảo đảm không mất dữ liệu.
+**Fundamental question:** Is Redis a **reconstructible copy** or is it holding **data the system cannot afford to lose**? If Redis is only a cache, complexity can be reduced by not requiring full key recovery. If Redis holds critical data, you must analyze the limitations of RDB snapshots, AOF, asynchronous replication, and independent backups. Enabling persistence alone is not enough to guarantee zero data loss.
 
-Ba khái niệm phải được đánh giá riêng:
+Three concepts must be evaluated separately:
 
-1. **Môi trường triển khai:** VM, container trên một máy, Kubernetes hoặc managed service; trả lời *ai quản lý hạ tầng và vòng đời tiến trình?*
-2. **Topology Redis:** một node, primary–replica kết hợp Sentinel, hoặc Redis Cluster; trả lời *khi node lỗi, dịch vụ tiếp tục thế nào và dữ liệu có được chia shard không?*
-3. **Lưu bền và phục hồi:** RDB, AOF, backup, bản sao tại vùng khác; trả lời *khi mất dữ liệu hoặc thao tác nhầm, khôi phục đến thời điểm nào?*
+1. **Deployment environment:** VM, single-host container, Kubernetes, or managed service; answers *who manages the infrastructure and process lifecycle?*
+2. **Redis topology:** single node, primary–replica with Sentinel, or Redis Cluster; answers *when a node fails, how does the service continue and is data sharded?*
+3. **Persistence and recovery:** RDB, AOF, backups, cross-region copies; answers *when data is lost or deleted by mistake, to what point in time can it be restored?*
 
-VM hay container **không tự tạo HA**; có replica **không thay cho backup**; dịch vụ được quản lý **không mặc nhiên đáp ứng RPO bằng 0**. Cần kiểm tra cấu hình cụ thể của từng phương án.
+A VM or container **does not automatically create HA**; having a replica **does not replace backups**; a managed service **does not implicitly meet an RPO of 0**. You must verify the specific configuration of each option.
 
-## 2. Các tiêu chí kỹ thuật và vận hành
+## 2. Technical and Operational Criteria
 
-Trước khi chọn nền tảng, ghi ra các yêu cầu có thể kiểm thử.
+Before choosing a platform, write down testable requirements.
 
-| Tiêu chí | Câu hỏi cần trả lời | Tác động đến quyết định |
+| Criterion | Questions to answer | Impact on decision |
 |---|---|---|
-| Độ sẵn sàng | Mục tiêu SLO/SLA nội bộ là bao nhiêu? Mất một VM, một AZ thì có cần phục vụ tiếp? | Quyết định số failure domain, cơ chế failover và khả năng multi-AZ |
-| Mất dữ liệu và phục hồi | **RPO** (chấp nhận mất tối đa bao nhiêu dữ liệu gần nhất) và **RTO** (phục hồi trong bao lâu) là gì? | Quyết định AOF/RDB, lịch backup, kiểm thử restore và topology |
-| Bộ nhớ và tăng trưởng | Số key, giá trị trung bình, `used_memory_peak`, TTL, tỉ lệ ghi, tốc độ tăng? | Chọn dung lượng RAM, giới hạn `maxmemory` và mức dự phòng |
-| Độ trễ | P95/P99 từ ứng dụng đến Redis, lưu lượng đỉnh, vị trí đặt ứng dụng? | Cần đặt gần ứng dụng, đo đường mạng và kiểm soát độ trễ lưu trữ khi persistence |
-| Bảo mật | Yêu cầu mạng riêng, TLS, ACL, quản lý secret, mã hóa backup và audit? | Hạn chế những sản phẩm hoặc mô hình không đáp ứng kiểm soát bắt buộc |
-| Tính năng và phiên bản | Cần Redis Cluster, Streams, Lua/functions, module mở rộng hay cấu hình đặc biệt? | Một số managed service giới hạn lệnh, module, cấu hình hoặc quy trình nâng cấp |
-| Năng lực vận hành | Có đội xử lý cảnh báo, nâng cấp, failover và khôi phục ngoài giờ không? | Thiếu nhân lực trực vận hành thường nghiêng về managed service |
-| Tổng chi phí | RAM, replica, lưu trữ, backup, băng thông liên AZ, giám sát, nhân công? | So sánh tổng chi phí sở hữu, không chỉ giá một node |
+| Availability | What is the internal SLO/SLA target? If one VM or one AZ is lost, must service continue? | Determines number of failure domains, failover mechanism, and multi-AZ capability |
+| Data loss and recovery | What are the **RPO** (maximum acceptable loss of recent data) and **RTO** (how fast recovery must take)? | Determines AOF/RDB, backup schedule, restore testing, and topology |
+| Memory and growth | Number of keys, average value size, `used_memory_peak`, TTL, write rate, growth rate? | Choosing RAM capacity, `maxmemory` limit, and headroom level |
+| Latency | P95/P99 from application to Redis, peak traffic, application placement? | Must place close to application, measure network path, and control storage latency during persistence |
+| Security | Private network requirements, TLS, ACL, secret management, backup encryption, and audit? | Eliminates products or models that do not meet mandatory controls |
+| Features and versions | Do you need Redis Cluster, Streams, Lua/functions, extension modules, or special configurations? | Some managed services restrict commands, modules, configuration, or upgrade processes |
+| Operational capability | Is there an on-call team to handle alerts, upgrades, failover, and after-hours recovery? | Lack of operations staffing usually favors a managed service |
+| Total cost | RAM, replicas, storage, backups, cross-AZ bandwidth, monitoring, labor? | Compare total cost of ownership, not just the price of a single node |
 
-**Ví dụ về định cỡ:** một tập dữ liệu đo được là 8 GiB trong Redis không có nghĩa chỉ cần VM 8 GiB RAM. Ngoài dữ liệu còn có overhead của key/object, client buffer, replication backlog, phân mảnh bộ nhớ, hệ điều hành và phần bộ nhớ tăng thêm khi tiến trình fork để tạo RDB hoặc rewrite AOF. Hãy chạy thử với tập dữ liệu và tỉ lệ ghi gần thực tế, ghi nhận `used_memory`, `used_memory_rss`, `used_memory_peak` và các đỉnh trong lúc backup. Giữ khoảng dự phòng được xác định qua đo đạc, thay vì áp dụng một hệ số cố định cho mọi workload.
+**Sizing example:** a dataset measured at 8 GiB in Redis does not mean you only need an 8 GiB RAM VM. Beyond the data itself, there is key/object overhead, client buffers, replication backlog, memory fragmentation, the operating system, and extra memory usage when the process forks to create an RDB or rewrite the AOF. Run tests with a realistic dataset and write rate, recording `used_memory`, `used_memory_rss`, `used_memory_peak`, and peaks during backups. Keep headroom determined through measurement rather than applying a fixed multiplier to every workload.
 
-## 3. Phương án A: Redis trên máy ảo (VM)
+## 3. Option A: Redis on Virtual Machines (VMs)
 
-Với VM, đội vận hành cài Redis và quản lý hệ điều hành, ổ đĩa, mạng, cấu hình, bản vá, giám sát, backup và quy trình nâng cấp. VM có thể ở trung tâm dữ liệu riêng hoặc trên nền tảng IaaS.
+With VMs, the operations team installs Redis and manages the operating system, disks, networking, configuration, patches, monitoring, backups, and upgrade procedures. VMs can be in a private data center or on an IaaS platform.
 
-**Điểm mạnh**
+**Strengths**
 
-- Có quyền kiểm soát hệ điều hành, cấu hình Redis, lịch nâng cấp, vị trí file RDB/AOF và các công cụ chẩn đoán.
-- Dễ tích hợp các quy định nội bộ, mạng riêng, hệ thống log và backup sẵn có.
-- Phù hợp khi cần phiên bản, module hoặc cấu hình mà dịch vụ quản lý không hỗ trợ.
+- Full control over the operating system, Redis configuration, upgrade schedule, RDB/AOF file locations, and diagnostic tools.
+- Easy to integrate with internal regulations, private networks, and existing logging and backup systems.
+- Suitable when specific versions, modules, or configurations not supported by managed services are required.
 
-**Chi phí kỹ thuật**
+**Engineering costs**
 
-- Đội vận hành phải chịu trách nhiệm phát hiện lỗi, thay node, bảo mật, vá hệ điều hành, kiểm thử khôi phục và xử lý sự cố ban đêm.
-- Nếu chỉ có một VM, đây vẫn là **điểm lỗi đơn** dù VM lớn hoặc có ổ đĩa bền.
-- Nếu VM hỏng hoàn toàn, dữ liệu trên ổ cục bộ có thể mất; cần xác định loại block storage, snapshot, nơi lưu backup và khả năng phục hồi ở failure domain khác.
+- The operations team is responsible for failure detection, node replacement, security, OS patching, recovery testing, and night-time incident response.
+- If there is only one VM, it remains a **single point of failure** regardless of how large the VM is or whether it has durable disks.
+- If the VM fails completely, data on local disks may be lost; you must define block storage type, snapshots, backup storage location, and recovery capability in another failure domain.
 
-### 3.1. Một VM, replica/Sentinel hay Cluster?
+### 3.1. Single VM, Replica/Sentinel, or Cluster?
 
-- **Standalone:** một Redis node; dễ hiểu và rẻ, thích hợp phát triển, staging nhỏ hoặc cache chấp nhận downtime. Khôi phục phụ thuộc vào backup hoặc khả năng nạp lại dữ liệu.
-- **Primary–replica + Sentinel:** replication để có bản sao và Sentinel để giám sát, bầu chọn primary mới khi lỗi. Sentinel cần đủ thành viên/quorum đặt ở các miền lỗi thích hợp. Phương án này hỗ trợ HA nhưng **không chia shard** và replication vẫn là bất đồng bộ; một số ghi gần thời điểm failover có thể mất.
-- **Redis Cluster:** dữ liệu được chia theo hash slot giữa các primary; có thể kết hợp replica để failover. Phù hợp khi cần mở rộng dung lượng hoặc thông lượng qua nhiều shard, đổi lại phức tạp hơn về vận hành và client. Lệnh nhiều key và transaction trên Cluster phải tuân thủ ràng buộc cùng hash slot khi áp dụng.
+- **Standalone:** a single Redis node; easy to understand and inexpensive, suitable for development, small staging, or caches that tolerate downtime. Recovery depends on backups or the ability to repopulate data.
+- **Primary–replica + Sentinel:** replication for copies and Sentinel for monitoring and electing a new primary on failure. Sentinel requires enough members/quorum placed across appropriate failure domains. This option supports HA but **does not shard data**, and replication remains asynchronous; some writes near the time of failover may be lost.
+- **Redis Cluster:** data is partitioned by hash slots across primaries; can be combined with replicas for failover. Suitable when capacity or throughput must scale across multiple shards, at the cost of higher operational and client complexity. Multi-key commands and transactions in Cluster must adhere to same-hash-slot constraints where applicable.
 
-Không nên mặc định dùng Redis Cluster chỉ vì muốn HA. Nếu dung lượng và throughput vừa trong một primary, mô hình replica/Sentinel có thể đơn giản hơn. Ngược lại, tăng RAM của một máy không giải quyết mãi bài toán mở rộng theo chiều ngang.
+Do not default to Redis Cluster just to get HA. If capacity and throughput fit within a single primary, a replica/Sentinel model can be simpler. Conversely, adding RAM to a single machine will not solve horizontal scaling indefinitely.
 
-### 3.2. Những việc phải quản lý khi tự chạy VM
+### 3.2. What Must Be Managed When Self-Hosting on VMs
 
-1. Dùng subnet riêng, firewall giới hạn kết nối đến cổng Redis; không công khai trực tiếp cổng `6379` trên Internet.
-2. Cấp tài nguyên CPU/RAM và ổ đĩa có IOPS phù hợp; theo dõi swap, áp lực bộ nhớ, dung lượng đĩa, file descriptor và độ trễ I/O.
-3. Cấu hình ACL, TLS khi phù hợp, secret rotation và quyền đọc file RDB/AOF. Redis và hệ điều hành phải được cập nhật bản vá theo quy trình thử nghiệm.
-4. Xác định chế độ `appendonly`, `appendfsync`, `save`, `maxmemory` và `maxmemory-policy` theo vai trò dữ liệu; thử nghiệm restore trước khi đưa vào production.
-5. Chuẩn bị runbook: node mất kết nối, ghi AOF lỗi, ổ đĩa đầy, lệch replication, failover hoặc rollback sau nâng cấp.
+1. Use private subnets and firewalls to restrict connections to the Redis port; never expose port `6379` directly to the Internet.
+2. Provision CPU/RAM and disks with appropriate IOPS; monitor swap, memory pressure, disk space, file descriptors, and I/O latency.
+3. Configure ACLs, TLS where appropriate, secret rotation, and read permissions on RDB/AOF files. Redis and the OS must be patched following a tested process.
+4. Determine `appendonly`, `appendfsync`, `save`, `maxmemory`, and `maxmemory-policy` settings according to the data role; test restores before going to production.
+5. Prepare runbooks: unreachable node, AOF write error, disk full, replication drift, failover, or post-upgrade rollback.
 
-VM thường hợp lý khi tổ chức đã có đội quản trị Redis mạnh, yêu cầu kiểm soát sâu hoặc ràng buộc về nơi lưu dữ liệu.
+VMs are usually reasonable when the organization already has a strong Redis administration team, requires deep control, or has constraints on where data is stored.
 
-## 4. Phương án B: Redis trong container
+## 4. Option B: Redis in Containers
 
-Container đóng gói Redis cùng phiên bản và cấu hình khởi động, giúp tái lập môi trường giữa máy phát triển, CI, staging và production. Tuy nhiên, **container là phương thức đóng gói/vận hành tiến trình**, không phải một cơ chế lưu bền hoặc HA.
+Containers package Redis together with its version and startup configuration, helping reproduce environments across developer machines, CI, staging, and production. However, **containers are a packaging/process runtime mechanism**, not a persistence or HA mechanism.
 
-### 4.1. Chạy với Docker/Compose
+### 4.1. Running with Docker/Compose
 
-Ví dụ dưới đây tạo một Redis phục vụ **môi trường local hoặc thử nghiệm**. Dữ liệu đặt trên named volume, cổng chỉ ánh xạ ra loopback của máy chủ và bật AOF để quan sát hành vi sau khi container được tạo lại.
+The example below creates a Redis instance for **local or testing environments**. Data is stored on a named volume, the port is bound only to the host's loopback interface, and AOF is enabled to observe behavior after container recreation.
 
 ```yaml
 services:
@@ -120,7 +120,7 @@ volumes:
   redis_data:
 ```
 
-Khởi động và kiểm tra:
+Start and verify:
 
 ```bash
 docker compose up -d
@@ -130,151 +130,151 @@ docker compose exec redis redis-cli TTL demo:product:42
 docker compose exec redis redis-cli INFO persistence
 ```
 
-Với cấu hình này, `allkeys-lru` cho phép Redis loại bỏ key khi chạm `maxmemory`; điều đó hợp lý cho **cache có thể tái tạo** nhưng cần cân nhắc rất kỹ nếu Redis là nơi giữ trạng thái quan trọng. `appendfsync everysec` cũng không bảo đảm mọi thao tác ghi đều tồn tại sau sự cố. Volume giúp dữ liệu tồn tại khi thay container, nhưng không thay thế backup khi volume hỏng hay dữ liệu bị xóa nhầm.
+With this configuration, `allkeys-lru` allows Redis to evict keys when reaching `maxmemory`; that is reasonable for a **reconstructible cache** but requires very careful consideration if Redis holds critical state. `appendfsync everysec` also does not guarantee every write operation survives a crash. Volumes keep data when replacing a container, but do not replace backups if the volume is corrupted or data is deleted by mistake.
 
-Ví dụ cố ý chưa cấu hình ACL/TLS vì chỉ dùng tại máy phát triển với cổng bind loopback. Khi triển khai thật, cần mạng riêng, xác thực, mã hóa đường truyền theo yêu cầu, quản lý secret và version/digest image đã kiểm thử. Healthcheck `PING` chỉ chứng minh tiến trình trả lời, không xác nhận node đang giữ đúng vai trò primary hay có thể phục vụ đúng nghiệp vụ.
+The example intentionally omits ACL/TLS configuration because it is only for local development bound to loopback. In real deployments, you need private networking, authentication, transport encryption as required, secret management, and tested image versions/digests. A `PING` healthcheck only proves the process responds; it does not confirm the node holds the primary role or can serve business traffic properly.
 
-### 4.2. Chạy trên Kubernetes
+### 4.2. Running on Kubernetes
 
-Kubernetes phù hợp khi tổ chức đã dùng nền tảng orchestration, cần quản lý tài nguyên, lịch rollout, service discovery và quan sát tập trung. Với Redis có lưu bền, thường cần **StatefulSet + PersistentVolumeClaim (PVC)** và topology phù hợp. Một `Deployment` nhiều replica thông thường **không tự biến thành Redis replication hay Redis Cluster**; mỗi pod Redis riêng lẻ sẽ có trạng thái khác nhau nếu không được cấu hình quan hệ dữ liệu.
+Kubernetes is suitable when an organization already uses an orchestration platform and needs resource management, rollout scheduling, service discovery, and centralized observability. For persistent Redis, a **StatefulSet + PersistentVolumeClaim (PVC)** and appropriate topology are usually required. A standard multi-replica `Deployment` **does not automatically turn into Redis replication or Redis Cluster**; each individual Redis pod will have divergent state if data relationships are not configured.
 
-Những điểm phải thiết kế:
+Key aspects to design:
 
-- **Lưu trữ:** PVC cho dữ liệu cần giữ, loại storage và IOPS đáp ứng RDB/AOF; backup cần bản sao ngoài PVC/cluster.
-- **Ổn định mạng:** service discovery và endpoint phù hợp với primary/replica/Sentinel hoặc Redis Cluster; Java client cần hiểu cơ chế khám phá topology.
-- **HA thực sự:** phân tán pod giữa node/AZ, anti-affinity/topology spread, PodDisruptionBudget, quorum Sentinel hoặc cơ chế điều phối Cluster; đánh giá trường hợp AZ bị cô lập.
-- **Health probe:** liveness/restart không được biến lỗi mạng thoáng qua thành vòng lặp restart; readiness cần phản ánh liệu node có phục vụ được vai trò mong muốn hay không.
-- **Thay đổi phiên bản:** xác minh thứ tự restart, thời gian đồng bộ replica, khả năng tương thích dữ liệu và rollback; không giả định `kubectl scale` đồng nghĩa với mở rộng shard.
+- **Storage:** PVCs for data that must be retained, with storage classes and IOPS meeting RDB/AOF needs; backups require copies outside the PVC/cluster.
+- **Network stability:** service discovery and endpoints suited for primary/replica/Sentinel or Redis Cluster; the Java client must understand the topology discovery mechanism.
+- **True HA:** spread pods across nodes/AZs, anti-affinity/topology spread, PodDisruptionBudget, Sentinel quorum or Cluster orchestration; evaluate AZ isolation scenarios.
+- **Health probes:** liveness/restarts must not turn transient network glitches into restart loops; readiness must reflect whether the node can serve its intended role.
+- **Version changes:** verify restart ordering, replica sync duration, data compatibility, and rollback; do not assume `kubectl scale` equals adding shards.
 
-Nếu đội vận hành chỉ dùng Kubernetes để quản lý một Redis cache nhỏ, độ phức tạp PVC, failover và backup có thể lớn hơn lợi ích. Kubernetes phù hợp hơn khi đã có kinh nghiệm quản trị workload stateful và tiêu chuẩn vận hành rõ ràng.
+If an operations team only uses Kubernetes to manage a small Redis cache, the complexity of PVCs, failover, and backups may outweigh the benefits. Kubernetes is better suited when there is already experience operating stateful workloads and clear operational standards.
 
-## 5. Phương án C: Dịch vụ Redis được quản lý
+## 5. Option C: Managed Redis Services
 
-Managed service cung cấp Redis qua một dịch vụ của nhà cung cấp hạ tầng. Tùy sản phẩm và gói sử dụng, nhà cung cấp có thể quản lý máy chủ, thay node, cập nhật bản vá, cơ chế dự phòng, giám sát hạ tầng và một phần quy trình sao lưu/khôi phục.
+A managed service provides Redis through an infrastructure provider's offering. Depending on the product and tier, the provider may manage servers, node replacements, patching, failover mechanisms, infrastructure monitoring, and part of the backup/restore process.
 
-**Lợi ích thường gặp**
+**Common benefits**
 
-- Giảm công việc triển khai node, duy trì hệ điều hành và xử lý sự cố hạ tầng.
-- Dễ bổ sung replica, lựa chọn HA đa vùng sẵn có và tích hợp hệ thống giám sát của nhà cung cấp, nếu gói hỗ trợ.
-- Phù hợp với đội ứng dụng muốn tập trung vào thiết kế key, TTL, truy vấn, transaction và khả năng phục hồi ở tầng ứng dụng.
+- Reduces the work of provisioning nodes, maintaining the OS, and handling infrastructure incidents.
+- Easy to add replicas, choose built-in multi-AZ HA, and integrate with provider monitoring, if supported by the tier.
+- Suitable for application teams wanting to focus on key design, TTL, queries, transactions, and application-level resilience.
 
-**Những điều vẫn phải tự chịu trách nhiệm**
+**What you remain responsible for**
 
-- Thiết kế dữ liệu, `maxmemory`, eviction, TTL, kích thước key, hot key, độ trễ phía Java client và kiểm soát chi phí.
-- Kiểm tra rõ gói dịch vụ có hỗ trợ Redis Cluster, replica đa AZ, TLS, ACL, phiên bản/command/module cần thiết, backup và restore hay không.
-- Chọn RPO/RTO mong muốn và kiểm thử thực tế. Từ “managed” hoặc “HA” không đồng nghĩa giao dịch ghi không bao giờ mất.
-- Quản lý phân quyền truy cập, secret, private networking, quota, lịch bảo trì, cảnh báo và phương án xuất/di chuyển dữ liệu.
+- Data design, `maxmemory`, eviction, TTL, key sizes, hot keys, Java client latency, and cost control.
+- Verifying explicitly whether the service tier supports Redis Cluster, multi-AZ replicas, TLS, ACL, required versions/commands/modules, backups, and restores.
+- Choosing target RPO/RTO and testing them in practice. The words "managed" or "HA" do not mean writes are never lost.
+- Managing access permissions, secrets, private networking, quotas, maintenance windows, alerts, and data export/migration plans.
 
-**Điểm đánh đổi:** chi phí thuê dịch vụ có thể cao hơn chi phí VM thuần; một số cấu hình/lệnh bị giới hạn, có nguy cơ phụ thuộc vào nhà cung cấp, và phí mạng qua AZ/region hoặc backup có thể đáng kể. Khả năng TLS, ACL, import/export, loại Redis tương thích và chiến lược failover phụ thuộc từng sản phẩm. Phải kiểm tra tài liệu và gói dịch vụ định mua, không suy đoán từ tên sản phẩm.
+**Trade-offs:** service rental costs can be higher than raw VMs; some configurations/commands are restricted, there is a risk of vendor lock-in, and cross-AZ/region network or backup fees can be significant. TLS, ACL, import/export capabilities, Redis-compatible engine type, and failover strategies depend on each product. You must verify the documentation and exact service tier being purchased rather than guessing from the product name.
 
-Managed service thường là lựa chọn mặc định hợp lý cho **hệ thống production cần HA** nhưng chưa có đội chuyên quản trị Redis, với điều kiện nó đáp ứng yêu cầu tính năng, tuân thủ, độ trễ và ngân sách.
+A managed service is often a reasonable default choice for **production systems needing HA** without a dedicated Redis administration team, provided it meets feature, compliance, latency, and budget requirements.
 
-## 6. Bảng so sánh ba phương án
+## 6. Comparison Table of the Three Options
 
-| Khía cạnh | VM tự vận hành | Container (Docker/Kubernetes) | Managed service |
+| Aspect | Self-managed VM | Container (Docker/Kubernetes) | Managed service |
 |---|---|---|---|
-| Quyền kiểm soát | Cao: OS, tiến trình, bản vá, file, cấu hình | Cao ở Redis/image; giới hạn bởi host và orchestrator | Theo giao diện và tính năng nhà cung cấp |
-| Đưa môi trường lên ban đầu | Cài đặt và cấu hình thủ công hoặc tự động hóa | Nhanh khi đã có image và pipeline; Kubernetes cần hạ tầng | Thường nhanh qua console/API/IaC |
-| Lưu bền | Tự bố trí disk, RDB/AOF, snapshot và backup | Phải có volume/PVC và quy trình backup | Theo chính sách/gói được hỗ trợ; vẫn cần xác minh restore |
-| HA/failover | Tự lắp replica/Sentinel/Cluster | Tự tổ chức topology hoặc dùng operator đã kiểm chứng | Có thể là tính năng sẵn có theo tier |
-| Bảo mật hạ tầng | Tự vá OS, firewall, TLS/ACL, backup | Thêm bảo mật image, secret, node, orchestration | Nhà cung cấp lo phần hạ tầng; khách hàng lo quyền truy cập/dữ liệu |
-| Vận hành thường ngày | Nhiều công việc nhất | Ít thao tác lặp hơn nhưng phải quản lý stateful workload | Ít công việc hạ tầng nhất, vẫn phải theo dõi workload |
-| Khả năng tùy biến | Rộng nhất | Rộng với Redis, phụ thuộc cluster/runtime | Có thể hạn chế lệnh, module, cấu hình hoặc phiên bản |
-| Mở rộng | Đổi VM hoặc tự vận hành sharding | Scale hạ tầng thuận tiện, vẫn cần cấu hình Redis Cluster | Tùy loại node/cluster và giới hạn dịch vụ |
-| Chi phí cần tính | VM, RAM, disk, mạng, công vận hành | Node, PVC, orchestrator, backup, công vận hành | Phí dịch vụ, replica, backup, mạng, quota và gói hỗ trợ |
+| Control | High: OS, process, patches, files, config | High for Redis/image; constrained by host and orchestrator | Per provider interface and features |
+| Initial provisioning | Manual or automated installation and setup | Fast once images and pipelines exist; Kubernetes needs cluster infra | Usually fast via console/API/IaC |
+| Persistence | Self-managed disks, RDB/AOF, snapshots, and backups | Requires volumes/PVCs and backup workflows | Per supported policy/tier; restore still needs verification |
+| HA/failover | Self-assembled replica/Sentinel/Cluster | Self-organized topology or proven operator | May be built-in depending on tier |
+| Infrastructure security | Self-managed OS patches, firewall, TLS/ACL, backups | Adds image, secret, node, and orchestration security | Provider handles infra; customer handles access/data |
+| Day-to-day operations | Most operational work | Fewer repetitive tasks, but must manage stateful workloads | Least infrastructure work; still must monitor workload |
+| Customizability | Broadest | Broad for Redis, depends on cluster/runtime | May restrict commands, modules, configs, or versions |
+| Scaling | Resize VMs or self-operate sharding | Convenient infra scaling, still requires Redis Cluster config | Depends on node/cluster types and service limits |
+| Costs to account for | VMs, RAM, disks, network, operational labor | Nodes, PVCs, orchestrator, backups, operational labor | Service fees, replicas, backups, network, quotas, and support plans |
 
-Đừng dùng riêng tiêu chí “dễ triển khai” để chọn. Một Redis đơn node khởi động trong vài giây có thể mất nhiều giờ phục hồi nếu chưa từng kiểm thử backup; ngược lại, một dịch vụ managed đầy đủ tính năng có thể vượt ngân sách của một cache nhỏ dùng cho thử nghiệm.
+Do not choose based solely on "ease of deployment." A single-node Redis starts in seconds but can take hours to recover if backups have never been tested; conversely, a full-featured managed service may exceed the budget for a small testing cache.
 
-## 7. Cây quyết định chọn mô hình
+## 7. Decision Tree for Choosing a Model
 
 ```mermaid
 flowchart TD
-    A[Phân loại dữ liệu và xác định SLO, RPO, RTO] --> B{Có yêu cầu kiểm soát OS, module hoặc môi trường riêng?}
-    B -- Có --> C{Đã có hạ tầng container stateful vận hành ổn định?}
-    C -- Có --> D[Container/Kubernetes với PVC, topology và backup]
-    C -- Không --> E[VM tự quản lý với topology và backup]
-    B -- Không --> F{Managed service đáp ứng tính năng, tuân thủ và ngân sách?}
-    F -- Có --> G[Managed service với gói HA và backup phù hợp]
-    F -- Không --> H{Có năng lực vận hành stateful container?}
-    H -- Có --> D
-    H -- Không --> E
-    D --> I[Kiểm thử restore, failover, tải và ứng dụng Java]
+    A[Classify data and define SLO, RPO, RTO] --> B{Need control over OS, modules, or custom environment?}
+    B -- Yes --> C{Already have stable stateful container infrastructure?}
+    C -- Yes --> D[Container/Kubernetes with PVC, topology, and backups]
+    C -- No --> E[Self-managed VM with topology and backups]
+    B -- No --> F{Does managed service meet features, compliance, and budget?}
+    F -- Yes --> G[Managed service with suitable HA tier and backups]
+    F -- No --> H{Have capability to operate stateful containers?}
+    H -- Yes --> D
+    H -- No --> E
+    D --> I[Test restore, failover, load, and Java application]
     E --> I
     G --> I
 ```
 
-Cây trên chỉ hỗ trợ **chọn nơi vận hành**. Sau đó vẫn phải chọn standalone, Sentinel hay Cluster và thiết kế persistence tương ứng. Ví dụ Redis Cluster trên VM và Redis Cluster trong managed service có thể giống cách phân vùng key nhưng khác hoàn toàn về trách nhiệm backup, nâng cấp và ứng cứu sự cố.
+The tree above only helps **choose where to run**. Afterwards, you must still choose standalone, Sentinel, or Cluster and design persistence accordingly. For example, Redis Cluster on VMs and Redis Cluster in a managed service may share the same key partitioning approach while differing completely in backup, upgrade, and incident response responsibilities.
 
-### 7.1. Bốn tình huống tham khảo
+### 7.1. Four Reference Scenarios
 
-**Tình huống 1 — Cache thông tin sản phẩm:** ứng dụng Java dùng `SET cache:product:42 ... EX 300`; nguồn chuẩn là database. Chấp nhận mất toàn bộ cache và nạp lại khi cần. Một Redis container nhỏ hoặc managed tier cơ bản có thể phù hợp; ưu tiên giới hạn bộ nhớ, TTL, eviction, chống cache stampede và giám sát hit ratio. Không cần bật kiến trúc nhiều shard chỉ vì có nhiều key nếu một node vẫn đủ tải.
+**Scenario 1 — Product information cache:** Java application uses `SET cache:product:42 ... EX 300`; the source of truth is the database. Losing the entire cache and repopulating it as needed is acceptable. A small Redis container or basic managed tier may fit; prioritize memory limits, TTL, eviction, cache stampede protection, and hit-ratio monitoring. Do not enable a multi-shard architecture just because there are many keys if a single node handles the load.
 
-**Tình huống 2 — Session cho dịch vụ có nhiều người dùng:** session nằm trong String/Hash có TTL, việc mất Redis gây đăng xuất hàng loạt. Nên cân nhắc replica/failover qua Sentinel hoặc gói managed HA, đặt ứng dụng và Redis gần nhau, thiết kế reconnect và xác định mức mất session chấp nhận được. Replica bất đồng bộ giúp tăng tính sẵn sàng nhưng không cam kết giữ mọi lần ghi.
+**Scenario 2 — Sessions for a multi-user service:** sessions reside in String/Hash with TTL, and losing Redis causes mass logouts. Consider replica/failover via Sentinel or a managed HA tier, co-locate the application and Redis, design reconnect logic, and define acceptable session loss. Asynchronous replicas increase availability but do not guarantee preserving every write.
 
-**Tình huống 3 — Bảng xếp hạng dùng Sorted Set:** `ZADD`/`ZREVRANGE` có thể truy cập dày đặc và yêu cầu độ trễ thấp. Nếu điểm số được ghi bền ở hệ thống khác, Redis có thể tái tạo; nếu Redis là nơi ghi duy nhất, cần persistence, backup và kiểm thử phục hồi. Nếu phải chia nhiều shard bằng Cluster, xác định trước các thao tác nhiều key và hash slot liên quan.
+**Scenario 3 — Leaderboard using Sorted Set:** `ZADD`/`ZREVRANGE` can have heavy access and require low latency. If scores are durably stored in another system, Redis can rebuild them; if Redis is the sole write store, persistence, backups, and recovery testing are required. If you must shard across a Cluster, identify multi-key operations and related hash slots upfront.
 
-**Tình huống 4 — Xử lý sự kiện với Streams:** producer dùng `XADD`, worker đọc bằng consumer group. Cần xem xét độ bền dữ liệu, trùng lặp khi xử lý lại, `XACK`, pending entries, cách xử lý sự kiện lỗi và khả năng mất ghi khi failover. Một Redis managed có AOF/backup phù hợp hoặc hạ tầng tự quản lý được kiểm chứng có thể đáp ứng, nhưng nếu yêu cầu không mất bất kỳ sự kiện nào, phải đánh giá mô hình giao nhận và kho dữ liệu bền khác; Redis replication bất đồng bộ tự nó không bảo đảm điều này.
+**Scenario 4 — Event processing with Streams:** producers use `XADD`, workers read with consumer groups. Evaluate data durability, duplicates upon reprocessing, `XACK`, pending entries, dead-letter/error event handling, and potential write loss during failover. A managed Redis with suitable AOF/backups or proven self-managed infrastructure can work, but if zero event loss is required, you must evaluate the delivery model and another durable data store; asynchronous Redis replication alone does not guarantee this.
 
-## 8. Lưu bền, HA và backup: chọn theo mục tiêu kinh doanh
+## 8. Persistence, HA, and Backups: Choosing by Business Objective
 
-| Cơ chế | Giải quyết vấn đề | Giới hạn cần nhớ |
+| Mechanism | Problem solved | Limitations to remember |
 |---|---|---|
-| RDB snapshot | Có ảnh chụp trạng thái tại một thời điểm, thuận tiện cho một số quy trình backup/restore | Ghi sau snapshot gần nhất có thể mất; snapshot/fork gây áp lực I/O và bộ nhớ |
-| AOF | Ghi lại các thao tác thay đổi để khôi phục; chính sách fsync ảnh hưởng độ bền và độ trễ | Có cửa sổ mất dữ liệu tùy chế độ fsync và tình huống sự cố; cần theo dõi rewrite, dung lượng ổ và lỗi ghi |
-| Replication | Có bản sao, hỗ trợ đọc hoặc failover | Thông thường bất đồng bộ; xóa nhầm hoặc dữ liệu lỗi vẫn có thể lan sang replica |
-| Sentinel/Redis Cluster | Phát hiện lỗi, điều phối failover; Cluster còn chia shard | Không thay backup, phụ thuộc quorum và phân bố các failure domain |
-| Backup độc lập và kiểm thử restore | Phục hồi sau xóa nhầm, hỏng dữ liệu, sự cố diện rộng | Phải kiểm thử tính nhất quán, thời gian phục hồi và khả năng truy cập backup |
+| RDB snapshot | Point-in-time state snapshot, convenient for certain backup/restore workflows | Writes after the latest snapshot may be lost; snapshot/fork causes I/O and memory pressure |
+| AOF | Logs mutating operations for recovery; fsync policy affects durability and latency | Data loss window exists depending on fsync mode and crash scenario; must monitor rewrites, disk space, and write errors |
+| Replication | Provides copies, supports reads or failover | Usually asynchronous; accidental deletes or corrupt data still propagate to replicas |
+| Sentinel/Redis Cluster | Failure detection, failover orchestration; Cluster also shards data | Does not replace backups; depends on quorum and distribution across failure domains |
+| Independent backups and restore tests | Recovery from accidental deletion, data corruption, wide-scale outages | Must test consistency, recovery duration, and backup accessibility |
 
-Ví dụ, yêu cầu “RPO tối đa 5 phút, RTO tối đa 20 phút” phải được biến thành bài kiểm thử: ghi một tập key mẫu, tạo bản sao lưu, giả lập mất primary hoặc mất volume, khôi phục vào môi trường riêng và đo dữ liệu còn lại cùng thời gian ứng dụng hoạt động lại. Kết quả thực đo mới cho biết kiến trúc có đáp ứng mục tiêu hay không.
+For example, a requirement of "RPO max 5 minutes, RTO max 20 minutes" must be turned into a test: write a sample keyset, take a backup, simulate primary loss or volume loss, restore into an isolated environment, and measure remaining data along with time until the application operates again. Only measured results show whether the architecture meets the target.
 
-Hai cấu hình dễ gây hiểu lầm:
+Two easily misunderstood configurations:
 
-- `maxmemory-policy allkeys-lru` là cơ chế **eviction**, cho phép mất key khi thiếu RAM; không phù hợp nếu tất cả key đều phải được giữ cho tới khi nghiệp vụ xóa chúng.
-- `appendonly yes` và AOF `everysec` cải thiện khả năng khôi phục so với chỉ giữ RAM, nhưng không đồng nghĩa RPO bằng 0. Với dữ liệu quan trọng, cần phối hợp kiến trúc ứng dụng, đồng bộ, backup và kiểm thử sự cố.
+- `maxmemory-policy allkeys-lru` is an **eviction** mechanism that allows losing keys when RAM is tight; it is unsuitable if every key must be kept until business logic deletes it.
+- `appendonly yes` and AOF `everysec` improve recoverability compared to RAM-only operation, but do not equal RPO of 0. For critical data, combine application architecture, synchronization, backups, and failure testing.
 
-## 9. Triển khai production theo từng bước
+## 9. Step-by-Step Production Deployment
 
-### Bước 1: Xác định vai trò dữ liệu và yêu cầu dịch vụ
+### Step 1: Define Data Roles and Service Requirements
 
-Ghi các loại key (cache String/Hash, Set, Sorted Set, Streams), TTL, số lượng key, kích thước value, workload đọc/ghi, peak QPS, độ trễ mong muốn và mức mất dữ liệu chấp nhận được. Chọn rõ nơi giữ dữ liệu chuẩn và cách nạp lại cache.
+Document key types (cache String/Hash, Set, Sorted Set, Streams), TTLs, key counts, value sizes, read/write workload, peak QPS, target latency, and acceptable data loss. Clearly select the source of truth and how the cache is repopulated.
 
-### Bước 2: Chọn topology và môi trường
+### Step 2: Choose Topology and Environment
 
-Quyết định standalone, replication + Sentinel hay Cluster theo kích thước dữ liệu, khả năng mở rộng, failure domain và client Java. Sau đó chọn VM, container hoặc managed service theo bảng so sánh và ràng buộc vận hành. Nếu dùng dịch vụ managed, xác minh cụ thể tier HA, backup, giới hạn connection, tính năng Redis và network.
+Decide between standalone, replication + Sentinel, or Cluster based on data size, scalability, failure domains, and Java client support. Then choose VM, container, or managed service based on the comparison table and operational constraints. If using a managed service, verify specific HA tier, backups, connection limits, Redis features, and networking.
 
-### Bước 3: Thiết kế độ bền và bảo mật
+### Step 3: Design Durability and Security
 
-Xác định RDB/AOF, chính sách fsync, thời gian giữ backup, backup ngoài node, phương án khôi phục và lịch diễn tập. Cấu hình mạng riêng, firewall/security group, TLS, ACL, secret từ secret manager, logging và phân quyền vận hành tối thiểu. Không đưa mật khẩu Redis vào source code, Docker image, log hoặc repo.
+Define RDB/AOF, fsync policy, backup retention, off-node backups, recovery plan, and drill schedule. Configure private networking, firewalls/security groups, TLS, ACLs, secrets from a secret manager, logging, and least-privilege operational access. Never place Redis passwords in source code, Docker images, logs, or repositories.
 
-### Bước 4: Định cỡ và triển khai bằng mã cấu hình
+### Step 4: Size and Deploy via Infrastructure-as-Code
 
-Dùng dữ liệu thử gần thực tế để đo mức RAM cao nhất trong tình huống tải đỉnh và khi backup/rewrite AOF. Thiết lập `maxmemory`/eviction cho đúng vai trò dữ liệu; kiểm tra CPU, IOPS, băng thông và số connection. Quản lý cấu hình VM/Compose/Kubernetes/IaC bằng phiên bản, cho phép tái tạo và rollback có kiểm soát.
+Use realistic test data to measure peak RAM under peak load and during backups/AOF rewrites. Set `maxmemory`/eviction appropriately for the data role; verify CPU, IOPS, bandwidth, and connection counts. Manage VM/Compose/Kubernetes/IaC configurations with version control to enable reproducible builds and controlled rollbacks.
 
-### Bước 5: Kiểm thử tích hợp Java
+### Step 5: Java Integration Testing
 
-- Với Lettuce hoặc Jedis, dùng **kiểu client tương ứng topology**: standalone, Sentinel-aware hoặc Cluster-aware. Một endpoint trỏ tới primary hiện tại không tự giải quyết mọi vấn đề failover.
-- Cấu hình timeout, retry có giới hạn, reconnect, pool nếu phù hợp và TLS/ACL. Retry thao tác ghi có thể gây lặp tác dụng phụ; nghiệp vụ phải xem xét idempotency.
-- Khi dùng Redis Cluster, kiểm tra lệnh nhiều key, Lua/transaction và hash tag `{...}` để các key cần thực hiện cùng slot được đặt đúng chỗ.
-- Test từ ứng dụng đến Redis qua mạng thực, có tình huống đổi primary, restart, packet loss và Redis bị quá tải; đo P95/P99 phía client.
+- With Lettuce or Jedis, use the **client type matching the topology**: standalone, Sentinel-aware, or Cluster-aware. A single endpoint pointing to the current primary does not solve all failover issues.
+- Configure timeouts, bounded retries, reconnects, pooling where appropriate, and TLS/ACL. Retrying write operations can duplicate side effects; business logic must account for idempotency.
+- When using Redis Cluster, verify multi-key commands, Lua/transactions, and `{...}` hash tags so co-executed keys land in the same slot.
+- Test from the application to Redis over a real network, including primary switches, restarts, packet loss, and Redis overload; measure client-side P95/P99.
 
-### Bước 6: Diễn tập sự cố trước khi mở tải thật
+### Step 6: Run Failure Drills Before Production Traffic
 
-Thử ít nhất: mất node, mất AZ nếu yêu cầu HA, dừng container/pod, lỗi PVC/volume, cạn bộ nhớ, đầy ổ đĩa, thao tác xóa nhầm và lỗi truy cập backup. Đo RPO/RTO, xác nhận app có cơ chế giảm tải khi Redis không sẵn sàng và không tạo vòng lặp retry gây bão request. Chỉ đưa vào production sau khi các kịch bản quan trọng có runbook và kết quả chấp nhận được.
+Test at least: node loss, AZ loss if HA is required, container/pod termination, PVC/volume failure, memory exhaustion, disk full, accidental deletion, and backup access failure. Measure RPO/RTO, confirm the app sheds load gracefully when Redis is unavailable, and ensure retry loops do not cause a request storm. Only release to production once critical scenarios have runbooks and acceptable results.
 
-## 10. Theo dõi Redis sau triển khai
+## 10. Monitoring Redis After Deployment
 
-Theo dõi cả số liệu từ **Redis**, **hệ điều hành/container** và **ứng dụng Java**; tránh chỉ nhìn vào `PING` hoặc CPU trung bình.
+Monitor metrics from **Redis**, **the OS/container**, and **the Java application**; avoid looking only at `PING` or average CPU.
 
-| Nhóm chỉ số | Chỉ số/lệnh gợi ý | Dùng để nhận biết |
+| Metric group | Suggested metrics/commands | Used to detect |
 |---|---|---|
-| Bộ nhớ | `INFO memory`: `used_memory`, `used_memory_peak`, `used_memory_rss`; `maxmemory` | Đỉnh bộ nhớ, fragmentation, khoảng dự phòng, nguy cơ OOM |
-| Cache/TTL | `INFO stats`: `keyspace_hits`, `keyspace_misses`, `evicted_keys`, `expired_keys` | Hiệu quả cache, eviction bất thường, TTL hoặc sizing chưa hợp lý |
-| Tải và kết nối | `instantaneous_ops_per_sec`, `connected_clients`, `rejected_connections`, `blocked_clients` | Quá tải, hết connection, lệnh blocking |
-| Lưu bền | `INFO persistence`: trạng thái RDB/AOF, thời gian và lỗi gần nhất; log hệ thống | Backup/persistence thất bại, rewrite kéo dài, nghẽn I/O |
-| HA và replication | `INFO replication`, trạng thái Sentinel/`CLUSTER INFO` nếu dùng | Replica tụt sau, link đứt, cluster không đủ slot hoặc failover bất thường |
-| Độ trễ | P95/P99 phía client, `SLOWLOG`, `LATENCY DOCTOR` nếu có | Hot key, lệnh đắt, ảnh hưởng mạng, disk hoặc CPU |
+| Memory | `INFO memory`: `used_memory`, `used_memory_peak`, `used_memory_rss`; `maxmemory` | Memory peaks, fragmentation, headroom, OOM risk |
+| Cache/TTL | `INFO stats`: `keyspace_hits`, `keyspace_misses`, `evicted_keys`, `expired_keys` | Cache efficiency, unexpected evictions, mis-sized TTL or memory |
+| Load and connections | `instantaneous_ops_per_sec`, `connected_clients`, `rejected_connections`, `blocked_clients` | Overload, connection exhaustion, blocking commands |
+| Persistence | `INFO persistence`: RDB/AOF status, latest duration and errors; system logs | Backup/persistence failures, prolonged rewrites, I/O bottlenecks |
+| HA and replication | `INFO replication`, Sentinel status/`CLUSTER INFO` if used | Lagging replicas, broken links, missing cluster slots, or abnormal failover |
+| Latency | Client-side P95/P99, `SLOWLOG`, `LATENCY DOCTOR` if available | Hot keys, expensive commands, network, disk, or CPU impact |
 
-Ví dụ lệnh kiểm tra từ môi trường có quyền truy cập phù hợp:
+Example inspection commands from an environment with appropriate access:
 
 ```bash
 redis-cli INFO memory
@@ -284,62 +284,62 @@ redis-cli INFO stats
 redis-cli SLOWLOG GET 10
 ```
 
-Trong production có ACL/TLS, dùng phương thức kết nối bảo mật được cấu hình cho client; tránh in secret trên lịch sử shell. Các lệnh trên chủ yếu đọc thông tin vận hành, nhưng tần suất thu thập và quyền cần tuân thủ chính sách của hệ thống.
+In production with ACL/TLS, use the secure connection method configured for clients; avoid printing secrets in shell history. These commands primarily read operational info, but collection frequency and permissions must comply with system policies.
 
-Khi điều tra độ trễ, đối chiếu thời điểm tăng P99 với CPU throttling, disk latency, pause do fork, reconnect, failover và thay đổi lượng request. Với cache, theo dõi hit ratio cùng tải database gốc: hit ratio giảm có thể khiến hệ thống gốc quá tải dù Redis vẫn hoạt động bình thường.
+When investigating latency, correlate P99 spikes with CPU throttling, disk latency, fork pauses, reconnects, failovers, and traffic shifts. For caches, track hit ratio alongside primary database load: a drop in hit ratio can overload the origin system even while Redis looks healthy.
 
-## 11. Tính tổng chi phí sở hữu (TCO)
+## 11. Calculating Total Cost of Ownership (TCO)
 
-So sánh giá máy chủ đơn lẻ thường dẫn đến quyết định sai. Công thức tư duy:
+Comparing single-server prices often leads to wrong decisions. Mental formula:
 
-`TCO = compute/RAM + storage/backup + mạng + monitoring + vận hành/on-call + rủi ro downtime + phí dịch vụ/hỗ trợ`
+`TCO = compute/RAM + storage/backup + networking + monitoring + operations/on-call + downtime risk + service/support fees`
 
-Ví dụ: VM có giá thuê thấp nhưng cần ba node để đạt HA, thêm SSD, backup và người trực xử lý failover. Container có thể tận dụng Kubernetes hiện hữu nhưng vẫn tiêu thụ node, PVC, băng thông và thời gian quản lý stateful workload. Managed service có phí trực tiếp cao hơn nhưng giảm các công việc hạ tầng; đổi lại có thể phát sinh chi phí replica, đa AZ, cross-zone traffic, snapshot và gói hỗ trợ.
+For example: a VM has a low rental price, yet needs three nodes to achieve HA, plus SSDs, backups, and on-call engineers to handle failover. Containers can leverage existing Kubernetes clusters, yet still consume nodes, PVCs, bandwidth, and stateful workload management time. Managed services have higher direct fees while reducing infrastructure toil; in return, they may incur replica, multi-AZ, cross-zone traffic, snapshot, and support tier costs.
 
-Để so sánh công bằng, hãy tính **cùng dung lượng hữu dụng, cùng mục tiêu HA/RPO/RTO và cùng thời hạn vận hành**. Một Redis standalone trên VM không thể được đặt ngang hàng về chi phí với managed service có sẵn replica đa AZ và backup tự động mà bỏ qua chênh lệch khả năng phục hồi.
+For a fair comparison, calculate for the **same usable capacity, same HA/RPO/RTO targets, and same operational horizon**. A standalone Redis on a VM cannot be placed on equal footing in cost with a managed service providing multi-AZ replicas and automated backups while ignoring the difference in resilience.
 
-## 12. Ví dụ quyết định kiến trúc có thể kiểm chứng
+## 12. Verifiable Architecture Decision Example
 
-Giả sử một hệ thống thương mại điện tử Java có hai workload:
+Suppose a Java e-commerce system has two workloads:
 
-- **Cache trang sản phẩm:** 5 GiB dữ liệu có TTL từ 1 đến 30 phút, có thể tái tạo từ database, chấp nhận cache lạnh trong vài phút.
-- **Session đăng nhập:** 2 GiB, yêu cầu thời gian gián đoạn ngắn, mất session hàng loạt gây ảnh hưởng trải nghiệm; RTO và mức mất dữ liệu cần được chủ hệ thống xác nhận.
+- **Product page cache:** 5 GiB of data with TTL from 1 to 30 minutes, reconstructible from the database, tolerating cold cache for a few minutes.
+- **Login sessions:** 2 GiB, requiring short downtime; mass session loss degrades user experience; RTO and acceptable data loss must be confirmed by system owners.
 
-Nếu doanh nghiệp chưa có đội trực Redis, phương án khởi đầu có cơ sở là **managed service** với cấu hình HA phù hợp cho session; cache có thể dùng instance/tier riêng để chính sách eviction và tải đột biến không ảnh hưởng session. Nếu công ty đã có Kubernetes stateful chuẩn hóa cùng runbook và backup được diễn tập, container cũng là lựa chọn khả thi. Nếu yêu cầu tùy biến hệ điều hành hoặc đặt dữ liệu trong hạ tầng riêng, VM có thể phù hợp hơn.
+If the company lacks a dedicated Redis on-call team, a well-grounded starting option is a **managed service** with an HA configuration suited for sessions; the cache can use a separate instance/tier so eviction policies and traffic spikes do not impact sessions. If the company already has standardized stateful Kubernetes with drilled runbooks and backups, containers are also viable. If OS customization or keeping data on private infrastructure is required, VMs may fit better.
 
-Bản ghi quyết định nên chứa các giá trị đo được:
+The decision record should contain measurable values:
 
-| Mục | Quyết định/ví dụ bằng chứng |
+| Item | Decision/evidence example |
 |---|---|
-| Dữ liệu | Cache có nguồn tái tạo; session nhạy với failover; tách rủi ro hai workload |
-| Môi trường | Managed service HA cho session nếu tính năng, giá và ràng buộc đáp ứng |
-| Topology | Replica/failover theo gói; không dùng Cluster nếu một shard đủ tải |
-| Persistence và backup | Phù hợp RPO được duyệt; lịch restore drill và kết quả đo thực tế |
-| Security | VPC/subnet riêng, ACL/TLS, secrets rotation, quyền tối thiểu |
-| Hiệu năng | P99 phía Java, lượng key, `used_memory_peak`, hit ratio, peak traffic |
-| Tiêu chí nghiệm thu | Failover ứng dụng tiếp tục hoạt động; restore đạt RPO/RTO; không xuất hiện eviction ngoài dự kiến |
+| Data | Cache has a rebuild source; sessions are failover-sensitive; isolate risk across the two workloads |
+| Environment | Managed HA service for sessions if features, pricing, and constraints are satisfied |
+| Topology | Replica/failover per tier; avoid Cluster if one shard handles the load |
+| Persistence and backups | Matches approved RPO; restore drill schedule and measured test results |
+| Security | Private VPC/subnet, ACL/TLS, secret rotation, least privilege |
+| Performance | Java-side P99, key count, `used_memory_peak`, hit ratio, peak traffic |
+| Acceptance criteria | Application continues operating across failover; restore meets RPO/RTO; no unexpected evictions |
 
-Nếu sau thử nghiệm phát hiện session không đạt RPO hoặc Redis key quá lớn gây tăng P99, cần sửa kiến trúc lưu dữ liệu/khả năng khôi phục và workload trước khi tăng cấu hình hạ tầng. Chuyển từ VM sang managed service không tự giải quyết lỗi thiết kế key, hot key, TTL hay truy vấn tốn kém.
+If testing later reveals sessions fail RPO or overly large Redis keys inflate P99, fix the data storage/recovery architecture and workload before scaling up infrastructure. Moving from a VM to a managed service does not automatically fix poor key design, hot keys, TTLs, or expensive queries.
 
-## 13. Sai lầm phổ biến cần tránh
+## 13. Common Mistakes to Avoid
 
-1. **Đồng nhất container với tính sẵn sàng cao:** container khởi động lại nhanh nhưng vẫn có thể mất dữ liệu và downtime nếu thiếu PVC, replica/failover, backup.
-2. **Xem replica là backup:** replica thường đồng bộ cả lệnh xóa nhầm, lỗi ứng dụng và dữ liệu không hợp lệ.
-3. **Tin rằng managed service không cần vận hành:** đội ứng dụng vẫn phải đặt giới hạn bộ nhớ, chọn policy, cảnh báo, quản lý quyền truy cập và thử phục hồi.
-4. **Bật eviction cho dữ liệu bắt buộc giữ:** Redis có thể loại bỏ key để giải phóng RAM theo chính sách cấu hình, làm mất trạng thái nghiệp vụ.
-5. **Bỏ qua hành vi client khi failover:** DNS/endpoint có thể đổi, kết nối bị ngắt, ghi bất đồng bộ có thể mất và retry không kiểm soát gây lỗi kép.
-6. **Định cỡ theo dung lượng dữ liệu tĩnh:** fork khi snapshot/rewrite, client buffers, memory fragmentation và thay đổi traffic có thể làm vượt RAM.
-7. **Không diễn tập khôi phục:** tồn tại file backup không có nghĩa đọc được, nhất quán hoặc phục hồi đúng thời gian đã cam kết.
+1. **Equating containers with high availability:** containers restart quickly but can still suffer data loss and downtime without PVCs, replica/failover, and backups.
+2. **Treating replicas as backups:** replicas normally synchronize accidental deletes, application bugs, and corrupted data.
+3. **Believing managed services need no operations:** application teams still must set memory limits, choose policies, configure alerts, manage access, and test recovery.
+4. **Enabling eviction for mandatory persistent data:** Redis may evict keys to free RAM according to policy, losing business state.
+5. **Ignoring client behavior during failover:** DNS/endpoints may change, connections drop, async writes may be lost, and uncontrolled retries cause cascading failures.
+6. **Sizing based on static data volume:** forks during snapshots/rewrites, client buffers, memory fragmentation, and traffic shifts can exceed RAM.
+7. **Skipping recovery drills:** having a backup file does not mean it is readable, consistent, or recoverable within committed timelines.
 
-## 14. Checklist trước khi chốt phương án
+## 14. Pre-Selection Checklist
 
-- [ ] Đã xác định dữ liệu nào tái tạo được, dữ liệu nào cần lưu bền và nguồn dữ liệu chuẩn.
-- [ ] Có mục tiêu P95/P99, availability, RPO và RTO được thống nhất với bên sử dụng.
-- [ ] Đã chọn topology standalone/Sentinel/Cluster và kiểm chứng hỗ trợ từ Java client.
-- [ ] Đã thử peak load, tăng số key, eviction, failover và mức bộ nhớ khi RDB/AOF hoạt động.
-- [ ] Có cấu hình mạng riêng, TLS/ACL phù hợp, quản lý secret và backup được bảo vệ.
-- [ ] Đã kiểm thử restore độc lập, đo RPO/RTO, viết runbook và thiết lập cảnh báo.
-- [ ] Đã so sánh TCO theo cùng mức HA, cùng dung lượng và thời gian vận hành.
-- [ ] Có kế hoạch nâng cấp phiên bản, rollback, tăng/giảm công suất và theo dõi chi phí.
+- [ ] Identified which data is reconstructible, which must be persisted, and the source of truth.
+- [ ] P95/P99, availability, RPO, and RTO targets agreed upon with stakeholders.
+- [ ] Selected standalone/Sentinel/Cluster topology and verified Java client support.
+- [ ] Tested peak load, key growth, eviction, failover, and memory usage during RDB/AOF activity.
+- [ ] Configured private networking, appropriate TLS/ACL, secret management, and protected backups.
+- [ ] Tested independent restore, measured RPO/RTO, wrote runbooks, and configured alerts.
+- [ ] Compared TCO across equivalent HA levels, capacity, and operational duration.
+- [ ] Prepared a plan for version upgrades, rollbacks, capacity scaling, and cost tracking.
 
-**Nguyên tắc áp dụng:** chọn VM khi cần kiểm soát sâu và có năng lực vận hành; chọn container khi đã có nền tảng quản lý workload stateful đáng tin cậy; chọn managed service khi ưu tiên giảm gánh nặng hạ tầng và dịch vụ đáp ứng đầy đủ yêu cầu. Trong mọi trường hợp, phải kiểm chứng độ bền dữ liệu, failover và hiệu năng bằng thử nghiệm thực tế với workload Redis của ứng dụng.
+**Guiding principle:** choose VMs when deep control is needed and operational capability exists; choose containers when a reliable stateful workload platform is already in place; choose managed services when reducing infrastructure burden is the priority and the service meets all requirements. In all cases, verify data durability, failover, and performance through actual testing with the application's Redis workload.

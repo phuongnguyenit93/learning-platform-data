@@ -1,62 +1,62 @@
-# Phụ thuộc bất biến và phụ thuộc chứa trạng thái thay đổi
+# Immutable Dependencies vs. Mutable-State Dependencies
 
-Trong chương **Đồng thời và bất đồng bộ** của học phần **Dependency Injection (DI)**, một câu hỏi thường bị bỏ sót khi thiết kế constructor injection là: **dependency được truyền vào sẽ được bao nhiêu luồng hoặc tác vụ sử dụng, và bản thân nó có giữ trạng thái thay đổi hay không?**
+In the **Concurrency and Asynchrony** chapter of the **Dependency Injection (DI)** module, a question often overlooked when designing constructor injection is: **how many threads or tasks will use the injected dependency, and does it hold mutable state itself?**
 
-Hai đối tượng có cùng interface và đều có thể được inject vào service, nhưng mức an toàn khi chia sẻ rất khác nhau:
+Two objects can share the same interface and both be injected into a service, yet differ vastly in sharing safety:
 
-- Một `TaxPolicy` có cấu hình cố định, bất biến, có thể được nhiều luồng sử dụng mà không cần khóa nếu các thao tác của nó không truy cập trạng thái mutable bên ngoài.
-- Một `Counter` có trường `int count` được nhiều luồng cùng tăng có thể mất cập nhật.
-- Một `CartSession` giữ danh sách mặt hàng mutable có thể hoàn toàn hợp lệ nếu **mỗi tác vụ sở hữu một instance riêng**, không chia sẻ instance giữa các luồng.
-- Một `ExecutorService` là hạ tầng có vòng đời: có thể được nhiều consumer sử dụng theo hợp đồng, nhưng cần xác định ai tạo, ai ngừng nhận công việc và ai đóng.
+- A `TaxPolicy` with fixed, immutable configuration can be used by many threads without locking, provided its operations do not access external mutable state.
+- A `Counter` with an `int count` field incremented concurrently by multiple threads can lose updates.
+- A `CartSession` holding a mutable list of items can be completely valid if **each task owns a separate instance** and does not share it across threads.
+- An `ExecutorService` is infrastructure with a lifecycle: it may be used by multiple consumers under a contract, but you must define who creates it, who stops accepting work, and who closes it.
 
-**Dependency Injection (DI) và Inversion of Control (IoC)** giúp tách việc *sử dụng* khỏi *tạo và lắp ghép* các dependency. Tuy vậy, chỉ việc truyền một interface qua constructor **không tự làm dependency trở nên bất biến hoặc thread-safe**. **Composition root** vẫn phải chọn implementation, phạm vi chia sẻ (*scope*), cách khởi tạo an toàn, cùng chủ sở hữu tài nguyên. Bài này thực hành bằng Java thuần trước khi xét DI container.
+**Dependency Injection (DI) and Inversion of Control (IoC)** separate *using* dependencies from *creating and wiring* them. However, merely passing an interface via a constructor **does not make a dependency immutable or thread-safe**. The **composition root** still has to choose the implementation, sharing range (*scope*), safe initialization, and resource owner. This lesson practices in plain Java before examining DI containers.
 
-## 1. Phân biệt đối tượng bất biến, đối tượng có trạng thái và đối tượng an toàn luồng
+## 1. Distinguishing immutable, stateful, and thread-safe objects
 
-| Loại dependency | Ví dụ | Có trạng thái thay đổi? | Có thể chia sẻ giữa luồng? |
+| Dependency type | Example | Has mutable state? | Shareable across threads? |
 | --- | --- | --- | --- |
-| **Bất biến thực sự** | Policy có các trường `final` chứa giá trị bất biến | Không sau khi dựng | Thường có, nếu được công bố an toàn và không dùng cộng tác viên mutable không được bảo vệ |
-| **Không trạng thái** (*stateless*) | Validator chỉ tính toán từ đầu vào | Không giữ trạng thái riêng giữa các lần gọi | Thường có, nếu các dependency được gọi cũng phù hợp |
-| **Mutable nhưng thread-safe** | `AtomicInteger`, cache đồng bộ đúng cách | Có | Có, trong phạm vi hợp đồng an toàn luồng của nó |
-| **Mutable, không thread-safe** | `ArrayList`, `HashMap` thông thường, session tự viết | Có | Không nên chia sẻ để truy cập đồng thời nếu không có biện pháp đồng bộ |
-| **Có trạng thái gắn với tác vụ/request** | Giỏ hàng, transaction context, request accumulator | Có | Nên tạo và sử dụng trong phạm vi tác vụ/request theo hợp đồng |
-| **Có tài nguyên cần đóng** | Connection pool, file writer, HTTP client | Có thể có | Phải kiểm tra thread safety **và** vòng đời, không suy chỉ từ interface |
+| **Truly immutable** | Policy with `final` fields holding immutable values | Not after construction | Usually yes, if safely published and not using unprotected mutable collaborators |
+| **Stateless** | Validator computing strictly from inputs | Holds no per-call state | Usually yes, if called dependencies are also suitable |
+| **Mutable but thread-safe** | `AtomicInteger`, properly synchronized cache | Yes | Yes, within the bounds of its thread-safety contract |
+| **Mutable, not thread-safe** | Standard `ArrayList`, `HashMap`, custom session | Yes | Should not be shared for concurrent access without synchronization measures |
+| **Task/request-scoped stateful** | Shopping cart, transaction context, request accumulator | Yes | Should be created and used within the task/request scope per contract |
+| **Holds closeable resources** | Connection pool, file writer, HTTP client | Possibly | Must check both thread safety **and** lifecycle; do not infer from the interface alone |
 
-Ba khái niệm cần tách biệt:
+Three concepts must be separated:
 
-1. **Immutability (bất biến)**: trạng thái quan sát được của đối tượng không thay đổi sau khi xây dựng.
-2. **Thread safety (an toàn luồng)**: hành vi đúng theo hợp đồng khi nhiều luồng truy cập trong những điều kiện được hỗ trợ.
-3. **Scope và ownership**: instance được ai sử dụng, trong bao lâu, và ai chịu trách nhiệm đóng tài nguyên.
+1. **Immutability:** an object's observable state does not change after construction.
+2. **Thread safety:** correct behavior per contract when accessed by multiple threads under supported conditions.
+3. **Scope and ownership:** who uses the instance, for how long, and who is responsible for closing resources.
 
-Bất biến là một cách mạnh để đạt an toàn khi chia sẻ, nhưng **không phải cách duy nhất**. Một bộ đếm dùng `AtomicInteger` vẫn mutable nhưng có các thao tác tăng nguyên tử. Ngược lại, một đối tượng chỉ có trường `final` vẫn có thể **không bất biến** nếu trường đó trỏ đến một danh sách mutable.
+Immutability is a powerful way to achieve safe sharing, though **not the only way**. A counter using `AtomicInteger` is still mutable yet has atomic increment operations. Conversely, an object with only `final` fields can still **not be immutable** if a field points to a mutable list.
 
-### 1.1. `final` không có nghĩa là toàn bộ đối tượng bất biến
+### 1.1. `final` does not mean the whole object is immutable
 
 ```java
 final class UnsafeConfig {
     private final java.util.List<String> endpoints;
 
     UnsafeConfig(java.util.List<String> endpoints) {
-        this.endpoints = endpoints; // Giữ lại list có thể bị sửa từ ngoài.
+        this.endpoints = endpoints; // Retains a list that can be modified externally.
     }
 
     java.util.List<String> endpoints() {
-        return endpoints; // Trả trực tiếp list có thể bị sửa.
+        return endpoints; // Returns the mutable list directly.
     }
 }
 ```
 
-Dù field là `final`, bên gọi vẫn có thể thay đổi danh sách:
+Even though the field is `final`, the caller can still modify the list:
 
 ```java
 var source = new java.util.ArrayList<String>();
 source.add("server-a");
 
 var config = new UnsafeConfig(source);
-source.add("server-b"); // config đã quan sát trạng thái thay đổi.
+source.add("server-b"); // config now observes changed state.
 ```
 
-Để tạo một snapshot không thể thêm/xóa qua API của danh sách, có thể sao chép:
+To create a snapshot that cannot be added to or removed from via the list API, you can copy it:
 
 ```java
 final class EndpointConfig {
@@ -72,27 +72,27 @@ final class EndpointConfig {
 }
 ```
 
-`List.copyOf` là **sao chép nông**: phần tử trong danh sách cũng cần bất biến, hoặc phải có chính sách sao chép riêng, nếu muốn cả đồ thị dữ liệu bất biến. Với `String`, các phần tử vốn bất biến nên ví dụ này phù hợp.
+`List.copyOf` is a **shallow copy**: elements inside the list must also be immutable, or have their own copying policy, if you want the entire data graph immutable. With `String`, elements are inherently immutable, so this example works safely.
 
-### 1.2. Thread-safe không đồng nghĩa mọi thao tác phức hợp đều nguyên tử
+### 1.2. Thread-safe does not mean all compound operations are atomic
 
-`ConcurrentHashMap` hỗ trợ truy cập đồng thời theo hợp đồng của nó, nhưng chuỗi **kiểm tra rồi cập nhật** vẫn có thể cần một thao tác nguyên tử chuyên dụng:
+`ConcurrentHashMap` supports concurrent access per its contract, yet a **check-then-update** sequence can still need a dedicated atomic operation:
 
 ```java
-// Không đủ để bảo đảm "chỉ thêm nếu chưa tồn tại" một cách nguyên tử:
+// Insufficient to guarantee "insert only if absent" atomically:
 if (!map.containsKey(key)) {
     map.put(key, value);
 }
 
-// Cách diễn đạt rõ điều kiện thêm nguyên tử cho một key:
+// Clear way to express conditional atomic insert for a single key:
 map.putIfAbsent(key, value);
 ```
 
-Tương tự, `AtomicInteger.incrementAndGet()` tăng một bộ đếm nguyên tử, nhưng **không** biến quy trình “kiểm tra hạn mức → ghi database → gửi thông báo” thành một transaction. Những bất biến trải qua nhiều object hoặc hệ thống vẫn cần thiết kế đồng bộ, giao dịch hoặc idempotency phù hợp.
+Similarly, `AtomicInteger.incrementAndGet()` increments a counter atomically, yet **does not** turn a "check quota → write database → send notification" flow into a transaction. Invariants spanning multiple objects or systems still require appropriate synchronization, transactions, or idempotency design.
 
-## 2. DI quyết định phạm vi chia sẻ nhưng không tự bảo vệ trạng thái
+## 2. DI decides sharing scope, not state protection
 
-Một constructor như sau chỉ thể hiện **nhu cầu phụ thuộc**:
+A constructor like this only expresses **dependency needs**:
 
 ```java
 final class CheckoutService {
@@ -106,84 +106,84 @@ final class CheckoutService {
 }
 ```
 
-Nó không cho biết `PricePolicy` được dùng chung hay được tạo mới, hoặc `CartFactory` có an toàn khi hai luồng cùng gọi `open()` không. Những quyết định ấy nằm tại **composition root** hoặc cấu hình DI container.
+It does not tell you whether `PricePolicy` is shared or newly created, or whether `CartFactory` is safe when two threads call `open()` concurrently. Those decisions live at the **composition root** or in DI container configuration.
 
-Một thiết kế phù hợp cho nhiều tác vụ là:
+A suitable design for multiple tasks looks like:
 
 ```mermaid
 flowchart TD
     Root["Composition root"]
-    Service["CheckoutService<br/>dùng chung"]
-    Policy["ImmutablePricePolicy<br/>dùng chung"]
-    Factory["CartFactory<br/>an toàn khi tạo song song"]
+    Service["CheckoutService<br/>shared"]
+    Policy["ImmutablePricePolicy<br/>shared"]
+    Factory["CartFactory<br/>safe for parallel creation"]
     Metrics["CompletionMetrics<br/>AtomicInteger"]
-    Executor["ExecutorService<br/>root sở hữu"]
-    TaskA["Tác vụ A"]
-    TaskB["Tác vụ B"]
-    CartA["CartSession A<br/>mutable, dùng riêng"]
-    CartB["CartSession B<br/>mutable, dùng riêng"]
+    Executor["ExecutorService<br/>owned by root"]
+    TaskA["Task A"]
+    TaskB["Task B"]
+    CartA["CartSession A<br/>mutable, isolated"]
+    CartB["CartSession B<br/>mutable, isolated"]
 
-    Root -->|"tạo và inject"| Service
+    Root -->|"creates and injects"| Service
     Service -->|"final field"| Policy
     Service -->|"final field"| Factory
     Service -->|"final field"| Metrics
     Service -->|"final field"| Executor
-    Executor -->|"chạy"| TaskA
-    Executor -->|"chạy"| TaskB
-    TaskA -->|"tạo từ factory"| CartA
-    TaskB -->|"tạo từ factory"| CartB
-    TaskA -->|"dùng chung an toàn"| Policy
-    TaskB -->|"dùng chung an toàn"| Policy
+    Executor -->|"runs"| TaskA
+    Executor -->|"runs"| TaskB
+    TaskA -->|"created from factory"| CartA
+    TaskB -->|"created from factory"| CartB
+    TaskA -->|"safely shared"| Policy
+    TaskB -->|"safely shared"| Policy
 ```
 
-Ở đây:
+Here:
 
-- `CheckoutService` giữ các dependency **được thiết kế để sử dụng đồng thời**.
-- `ImmutablePricePolicy` có thể được chia sẻ nếu cấu hình bất biến và được công bố an toàn.
-- `CartFactory` được chia sẻ, nhưng **mỗi `open()` tạo một `CartSession` mới**.
-- Mỗi session mutable chỉ được sử dụng trong **một tác vụ**; không cần khóa cho mọi phép thêm phần tử.
-- `CompletionMetrics` sử dụng biến đếm nguyên tử cho trạng thái thực sự cần chia sẻ.
-- `ExecutorService` là một dependency hạ tầng được inject; **root sở hữu**, service không tùy tiện gọi `shutdown()`.
+- `CheckoutService` holds dependencies **designed for concurrent use**.
+- `ImmutablePricePolicy` can be shared if its configuration is immutable and safely published.
+- `CartFactory` is shared, yet **each `open()` creates a new `CartSession`**.
+- Each mutable session is used within **a single task**; no locking is needed on every item addition.
+- `CompletionMetrics` uses an atomic counter for state that genuinely needs sharing.
+- `ExecutorService` is an injected infrastructure dependency; **the root owns it**, and the service never arbitrarily calls `shutdown()`.
 
-**Quan trọng:** một instance service có thể được dùng đồng thời mà không có field mutable của chính nó. Nhưng tính an toàn của service vẫn phụ thuộc vào **các dependency được giữ** và cách service sử dụng chúng.
+**Important:** A service instance can be used concurrently without mutable fields of its own. Yet the service's safety still depends on **the dependencies it holds** and how it uses them.
 
-## 3. Java Memory Model: đối tượng được chia sẻ phải được công bố an toàn
+## 3. Java Memory Model: shared objects must be safely published
 
-*Safe publication* (công bố an toàn) là việc chuyển tham chiếu đến đối tượng sang luồng khác qua cơ chế có bảo đảm về khả năng nhìn thấy trạng thái đã khởi tạo.
+*Safe publication* is passing a reference to an object to another thread through a mechanism that guarantees visibility of its initialized state.
 
-Ví dụ sau không phải một cơ chế công bố an toàn đáng tin cậy:
+The following example is not a reliable safe publication mechanism:
 
 ```java
-// Minh họa vấn đề; không dùng làm mẫu cho chương trình đa luồng.
+// Illustrates the problem; do not use as a pattern in multithreaded programs.
 static SomeService shared;
 
 void create() {
     shared = new SomeService(...);
 }
 
-// Một luồng khác đọc shared mà không có đồng bộ phù hợp.
+// Another thread reads shared without proper synchronization.
 ```
 
-Java Memory Model quy định các quan hệ **happens-before** để biết khi nào phép ghi của luồng này được luồng kia nhìn thấy. Những cách công bố thường có bảo đảm thích hợp gồm:
+The Java Memory Model defines **happens-before** relationships to establish when writes by one thread are visible to another. Common publication approaches with proper guarantees include:
 
-- Đưa object vào cấu trúc đồng bộ, khóa hoặc biến `volatile` theo quy tắc Java Memory Model.
-- Sử dụng cơ chế thread-safe của `java.util.concurrent` như executor và blocking queue đúng hợp đồng.
-- Hoàn tất khởi tạo trước khi cấp object qua cấu hình/container có cơ chế công bố an toàn.
-- Dùng `final` cho trạng thái bất biến đã được khởi tạo đúng cách; **không để `this` thoát ra trước khi constructor hoàn tất**.
+- Placing the object into a synchronized construct, lock, or `volatile` variable per Java Memory Model rules.
+- Using thread-safe `java.util.concurrent` mechanisms such as executors and blocking queues according to their contracts.
+- Completing initialization before supplying the object via a configuration/container that provides safe publication.
+- Using `final` for properly initialized immutable state; **never let `this` escape before the constructor finishes**.
 
-Trường `final` đem lại những bảo đảm quan trọng về khả năng nhìn thấy giá trị đã gán trong constructor, nhưng không chữa được việc nội dung của một collection mutable bị sửa không đồng bộ sau đó. `volatile` hỗ trợ khả năng nhìn thấy và thứ tự của các thao tác thích hợp; nó **không biến phép `count++` thành nguyên tử**.
+`final` fields provide important visibility guarantees for values assigned in the constructor, yet cannot fix unsynchronized mutation of a mutable collection's contents afterward. `volatile` supports visibility and ordering of appropriate operations; it **does not make `count++` atomic**.
 
-Trong ví dụ chính, composition root tạo `CheckoutService` rồi nộp tác vụ bằng `ExecutorService`. Các cơ chế đồng bộ của executor và `CompletableFuture` giúp thiết lập việc chuyển công việc/kết quả giữa các luồng theo hợp đồng concurrency của Java. Mọi trạng thái mutable dùng chung vẫn phải có chính sách bảo vệ riêng.
+In the main example, the composition root constructs `CheckoutService` and submits tasks using `ExecutorService`. Synchronization mechanisms in the executor and `CompletableFuture` establish safe handoff of work/results across threads per Java's concurrency contracts. Any shared mutable state still requires its own protection policy.
 
-## 4. Ví dụ Java thuần: chính sách bất biến, session mutable riêng, metrics nguyên tử
+## 4. Plain Java example: immutable policy, isolated mutable sessions, atomic metrics
 
-Tạo file `ConcurrentDiDemo.java`. Ví dụ chạy được trên **JDK 11 trở lên**, không cần DI container. Nó xử lý hai báo giá bằng executor gồm hai worker và kiểm tra:
+Create `ConcurrentDiDemo.java`. The example runs on **JDK 11 or later** with no DI container required. It processes two quotes using a two-worker executor and verifies:
 
-1. Cùng một cấu hình giá bất biến được chia sẻ.
-2. Mỗi tác vụ nhận một `CartSession` khác nhau.
-3. Bộ đếm thành công được cập nhật qua `AtomicInteger`.
-4. Session được đóng cả khi tác vụ ném lỗi.
-5. `CompletableFuture` chuyển kết quả hoặc lỗi về phía caller.
+1. The same immutable pricing configuration is shared.
+2. Each task receives a different `CartSession`.
+3. The success counter is updated via `AtomicInteger`.
+4. Sessions are closed even when a task throws an error.
+5. `CompletableFuture` propagates results or errors back to the caller.
 
 ```java
 import java.util.ArrayList;
@@ -200,7 +200,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public class ConcurrentDiDemo {
 
-    // Dependency bất biến: chỉ chứa một giá trị đã kiểm tra.
+    // Immutable dependency: holds only a validated value.
     static final class PricePolicy {
         private final long taxBasisPoints;
 
@@ -221,7 +221,7 @@ public class ConcurrentDiDemo {
         }
     }
 
-    // Session mutable, KHÔNG thread-safe. Chỉ dùng trong một task.
+    // Mutable session, NOT thread-safe. Use within one task only.
     static final class CartSession implements AutoCloseable {
         private final List<Long> amounts = new ArrayList<>();
         private boolean closed;
@@ -268,12 +268,12 @@ public class ConcurrentDiDemo {
         }
     }
 
-    // Cổng factory để service không tự quyết định constructor/session.
+    // Factory port so the service does not hardcode session construction.
     interface CartFactory {
         CartSession open();
     }
 
-    // Factory chia sẻ được: queue và counter hỗ trợ truy cập đồng thời.
+    // Shareable factory: queue and counter support concurrent access.
     static final class TrackingCartFactory implements CartFactory {
         private final Queue<CartSession> created =
                 new ConcurrentLinkedQueue<>();
@@ -296,7 +296,7 @@ public class ConcurrentDiDemo {
         }
     }
 
-    // Trạng thái mutable nhưng có thao tác tăng an toàn khi dùng đồng thời.
+    // Mutable state with concurrency-safe increment operation.
     static final class CompletionMetrics {
         private final AtomicInteger successes = new AtomicInteger();
 
@@ -329,13 +329,13 @@ public class ConcurrentDiDemo {
         CompletableFuture<Long> quoteAsync(long... amountsCents) {
             Objects.requireNonNull(amountsCents, "amountsCents");
 
-            // Snapshot trước khi nộp task: caller sửa mảng sau đó
-            // không làm thay đổi dữ liệu mà task sẽ xử lý.
+            // Snapshot before submitting task: caller mutating the array later
+            // does not change the data the task will process.
             long[] snapshot = amountsCents.clone();
 
             return CompletableFuture.supplyAsync(() -> {
-                // Session chỉ tồn tại trong một task; task sở hữu
-                // resource trả về từ factory theo hợp đồng của ví dụ.
+                // Session exists only for one task; the task owns the
+                // resource returned from the factory under this example's contract.
                 try (CartSession cart = factory.open()) {
                     for (long amount : snapshot) {
                         cart.add(amount);
@@ -356,7 +356,7 @@ public class ConcurrentDiDemo {
     }
 
     public static void main(String[] args) {
-        // COMPOSITION ROOT: root sở hữu pool và lắp ghép dependency.
+        // COMPOSITION ROOT: root owns the pool and wires dependencies.
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
             PricePolicy sharedPolicy = new PricePolicy(1_000); // 10%
@@ -388,7 +388,7 @@ public class ConcurrentDiDemo {
             check(metrics.successCount() == 2,
                     "Two successful quotes expected");
 
-            // Lỗi trong task vẫn phải đóng session.
+            // Failure inside task must still close the session.
             boolean failedAsExpected = false;
             try {
                 service.quoteAsync(-1).join();
@@ -409,73 +409,73 @@ public class ConcurrentDiDemo {
             System.out.println(
                     "PASS: two quotes, isolated carts, safe metrics, cleanup");
         } finally {
-            // Root đóng executor sau khi đã join các future cần thiết.
+            // Root closes the executor after joining the required futures.
             pool.shutdown();
         }
     }
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac ConcurrentDiDemo.java
 java ConcurrentDiDemo
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS: two quotes, isolated carts, safe metrics, cleanup
 ```
 
-**Giới hạn của ví dụ:** đây là tính toán đơn giản trên RAM, không thực hiện I/O bất đồng bộ thật. `CompletableFuture.supplyAsync` đưa phép tính tới `Executor` được inject; task có thể chạy trên worker thread, còn caller chờ kết quả bằng `join()` để kiểm chứng. Việc dùng executor không có nghĩa các thao tác bên trong task tự động trở thành non-blocking I/O.
+**Limitation of this example:** This is simple in-memory arithmetic, not real asynchronous I/O. `CompletableFuture.supplyAsync` dispatches the computation to the injected `Executor`; the task may run on a worker thread, while the caller awaits the result via `join()` for verification. Using an executor does not automatically turn operations inside the task into non-blocking I/O.
 
-### 4.1. Vì sao `PricePolicy` có thể dùng chung?
+### 4.1. Why can `PricePolicy` be shared?
 
-`PricePolicy` có một field primitive `final long taxBasisPoints`, được kiểm tra tại constructor và không có phương thức sửa. `total` chỉ tính dựa trên tham số cùng giá trị bất biến; nó không ghi vào trạng thái chung. Vì vậy, cùng một instance có thể phục vụ cả hai task theo thiết kế này.
+`PricePolicy` has a primitive field `final long taxBasisPoints`, validated in the constructor with no mutating methods. `total` computes purely from its parameter and that immutable value; it writes to no shared state. Hence, the same instance can serve both tasks under this design.
 
-Một policy khác có thể giữ cache mutable, số lần gọi hoặc tham chiếu tới nguồn dữ liệu ngoài. Khi đó, **việc lớp tên là `PricePolicy` không bảo đảm nó thread-safe**. Cần xem lại toàn bộ trạng thái mà phương thức sử dụng.
+A different policy could hold a mutable cache, call counter, or reference to an external data source. In that case, **naming a class `PricePolicy` does not guarantee thread safety**. All state used by its methods must be reviewed.
 
-### 4.2. Vì sao `CartSession` không cần đồng bộ mọi phương thức?
+### 4.2. Why does `CartSession` not need every method synchronized?
 
-`CartSession` chứa `ArrayList` mutable cùng cờ `closed` bình thường. Nó **không phải class thread-safe**. Tuy nhiên, mỗi tác vụ nhận một instance mới từ `TrackingCartFactory.open()` và chỉ tác vụ đó dùng nó cho tới khi `try-with-resources` đóng.
+`CartSession` contains a mutable `ArrayList` and a plain `closed` flag. It is **not a thread-safe class**. However, each task receives a new instance from `TrackingCartFactory.open()` and only that task uses it until `try-with-resources` closes it.
 
-Đây là **thread confinement**: trạng thái mutable được giới hạn trong một luồng/tác vụ ở thời gian nó hoạt động. Việc factory lưu tham chiếu vào queue để quan sát khi test không có nghĩa những task khác đồng thời sửa session đó. Test chỉ đọc các session sau khi các future đã hoàn tất.
+This is **thread confinement**: mutable state is confined to a single thread/task during its active lifetime. The factory storing references in a queue for test observation does not mean other tasks concurrently mutate that session. The test only inspects the sessions after the futures have completed.
 
-Nếu chuyển `CartSession` thành dependency dùng chung trong singleton `CheckoutService`, hai task có thể thêm phần tử vào cùng một danh sách và trộn dữ liệu của hai yêu cầu. Khi đó cần thiết kế lại scope hoặc đồng bộ; tốt hơn là giữ session theo thao tác nếu đúng nghiệp vụ.
+If `CartSession` were turned into a shared dependency in a singleton `CheckoutService`, two tasks could add elements to the same list and mix data across two requests. In that situation, the scope or synchronization would have to be redesigned; keeping sessions per operation is better when it matches the domain.
 
-### 4.3. Vì sao factory phải an toàn khi gọi song song?
+### 4.3. Why must the factory be safe for concurrent calls?
 
-Nhiều task có thể cùng gọi `factory.open()`. Nếu factory dùng một `ArrayList` chung mà không có đồng bộ để lưu danh sách created, chính code theo dõi cũng có thể gây data race.
+Multiple tasks can call `factory.open()` concurrently. If the factory used a plain shared `ArrayList` without synchronization to record created instances, the tracking code itself could cause a data race.
 
-Ví dụ dùng:
+The example uses:
 
-- `ConcurrentLinkedQueue` để lưu các tham chiếu tạo mới từ nhiều worker.
-- `AtomicInteger` để đếm instance đã tạo.
-- Không chia sẻ nội dung mutable bên trong mỗi `CartSession` giữa các task.
+- `ConcurrentLinkedQueue` to store newly created references from multiple workers.
+- `AtomicInteger` to count created instances.
+- No sharing of mutable internals inside each `CartSession` across tasks.
 
-Đây là thiết kế phục vụ mô phỏng và kiểm thử. Trong sản phẩm thực, factory có thể chỉ tạo object mà không giữ danh sách mọi instance; việc giữ toàn bộ danh sách mãi có thể gây tăng bộ nhớ không mong muốn.
+This design serves simulation and testing. In real production code, a factory might simply create objects without retaining a list of every instance; holding the entire list forever could cause unwanted memory growth.
 
-### 4.4. Vì sao phải sao chép dữ liệu trước khi nộp task?
+### 4.4. Why copy input data before submitting the task?
 
-Một lời gọi như:
+Consider a call like:
 
 ```java
 long[] input = {10_000};
 CompletableFuture<Long> future = service.quoteAsync(input);
-input[0] = 1; // Caller sửa mảng sau khi nộp task.
+input[0] = 1; // Caller modifies the array after submitting the task.
 ```
 
-Nếu task sử dụng chính mảng `input`, kết quả sẽ phụ thuộc vào **thời điểm luồng worker đọc dữ liệu**. Đó là một dạng chia sẻ dữ liệu mutable xuyên ranh giới bất đồng bộ.
+If the task uses the `input` array itself, the result depends on **when the worker thread reads the data**. That is a form of sharing mutable data across an asynchronous boundary.
 
-Phương thức `quoteAsync` gọi `amountsCents.clone()` trước khi nộp task. Bởi vì các phần tử là primitive `long`, bản sao này tách hoàn toàn các giá trị cần dùng. Với mảng chứa các object mutable, `clone()` chỉ sao chép mảng tham chiếu, không tự sao chép sâu những object bên trong.
+The `quoteAsync` method calls `amountsCents.clone()` before submitting the task. Because the elements are primitive `long`s, this copy completely isolates the values used. For arrays containing mutable objects, `clone()` only copies the array of references and does not automatically deep-copy the objects inside.
 
-## 5. Kiểm thử bất đồng bộ một cách xác định
+## 5. Testing asynchrony deterministically
 
-Không nên dựa vào `Thread.sleep(100)` rồi đoán task nào đã chạy trước. Những test như vậy phụ thuộc tải CPU và dễ chập chờn. Vì `CheckoutService` nhận `Executor` qua constructor, ta có thể dùng **executor điều khiển được trong test**.
+Do not rely on `Thread.sleep(100)` and guess which task ran first. Such tests depend on CPU load and are flaky. Because `CheckoutService` receives `Executor` via constructor, we can use a **controllable executor in tests**.
 
-Tạo file `ConcurrentDiTest.java` trong cùng thư mục:
+Create `ConcurrentDiTest.java` in the same directory:
 
 ```java
 import java.util.ArrayList;
@@ -495,7 +495,7 @@ public class ConcurrentDiTest {
     static void testInputSnapshotAndLifecycle() {
         List<Runnable> pending = new ArrayList<>();
 
-        // Executor này GIỮ task lại, không chạy ngay.
+        // This Executor HOLDS tasks instead of running them immediately.
         Executor paused = pending::add;
         var factory = new ConcurrentDiDemo.TrackingCartFactory();
         var metrics = new ConcurrentDiDemo.CompletionMetrics();
@@ -512,7 +512,7 @@ public class ConcurrentDiTest {
         check(factory.createdCount() == 0,
                 "Cart must not be created before task starts");
 
-        input[0] = -99; // Thay đổi sau khi nộp task.
+        input[0] = -99; // Mutate after submitting the task.
         pending.remove(0).run();
 
         check(future.join() == 11_000,
@@ -528,7 +528,7 @@ public class ConcurrentDiTest {
     }
 
     static void testFailureStillClosesSession() {
-        // Executor chạy task ngay trên luồng gọi để test xác định.
+        // Executor runs the task immediately on the calling thread for deterministic testing.
         Executor direct = Runnable::run;
         var factory = new ConcurrentDiDemo.TrackingCartFactory();
         var metrics = new ConcurrentDiDemo.CompletionMetrics();
@@ -562,43 +562,43 @@ public class ConcurrentDiTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ConcurrentDiDemo.java ConcurrentDiTest.java
 java ConcurrentDiTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS: snapshot and async cleanup
 ```
 
-Trong test thứ nhất, thứ tự diễn ra chính xác:
+In the first test, the exact sequence is:
 
 ```text
-quoteAsync(input) -> chụp bản sao -> queue giữ Runnable
-caller sửa input
-test gọi Runnable.run() -> dùng bản sao -> trả future hoàn tất
-test kiểm tra kết quả, số tạo và close
+quoteAsync(input) -> capture snapshot -> queue holds Runnable
+caller modifies input
+test invokes Runnable.run() -> uses snapshot -> returns completed future
+test verifies result, creation count, and close
 ```
 
-Trong test thứ hai, `Runnable::run` khiến phần việc được thực hiện trực tiếp trên luồng test. Đây là một `Executor` hợp lệ cho mục đích mô phỏng deterministic; **nó không chứng minh service sẽ chạy trên luồng khác**. Test riêng với pool thật mới kiểm tra được tương tác giữa luồng, và những test đó nên có đồng bộ xác định thay vì dựa vào thời gian ngủ tùy ý.
+In the second test, `Runnable::run` executes the work directly on the test thread. This is a valid `Executor` for deterministic simulation; **it does not prove the service runs on a different thread**. Separate tests with a real pool verify inter-thread interaction, and those tests should use deterministic synchronization rather than arbitrary sleep durations.
 
-## 6. Vì sao bộ đếm mutable thông thường có thể sai?
+## 6. Why can a plain mutable counter go wrong?
 
-Một phương thức:
+A method:
 
 ```java
 void increment() {
-    count++; // Đọc, cộng và ghi: không phải một thao tác nguyên tử.
+    count++; // Read, add, and write: not a single atomic operation.
 }
 ```
 
-gồm nhiều bước logic. Hai worker có thể cùng đọc `0`, cùng tính `1`, rồi cùng ghi `1`. Lẽ ra hai lần tăng phải đưa giá trị lên `2`, nhưng kết quả có thể chỉ là `1`.
+consists of multiple logical steps. Two workers can both read `0`, both compute `1`, and both write `1`. Two increments should bring the value to `2`, yet the result can end up as `1`.
 
-Để **trình bày chắc chắn một lịch thực thi dẫn đến mất cập nhật**, ta có thể dùng hai `CountDownLatch` buộc cả hai task đọc giá trị cũ trước khi được phép ghi. Tạo file `LostUpdateDemo.java`:
+To **reliably demonstrate an execution schedule leading to a lost update**, we can use two `CountDownLatch` instances forcing both tasks to read the old value before either is permitted to write. Create `LostUpdateDemo.java`:
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -619,7 +619,7 @@ public class LostUpdateDemo {
 
         try {
             Runnable incrementFromSnapshot = () -> {
-                int snapshot = unsafe.count; // Cả hai đọc 0.
+                int snapshot = unsafe.count; // Both read 0.
                 bothRead.countDown();
 
                 try {
@@ -629,14 +629,14 @@ public class LostUpdateDemo {
                     throw new IllegalStateException(error);
                 }
 
-                unsafe.count = snapshot + 1; // Cả hai ghi 1.
+                unsafe.count = snapshot + 1; // Both write 1.
             };
 
             Future<?> first = executor.submit(incrementFromSnapshot);
             Future<?> second = executor.submit(incrementFromSnapshot);
 
-            bothRead.await();     // Chờ chắc chắn cả hai đã đọc.
-            allowWrite.countDown(); // Cho phép cả hai ghi.
+            bothRead.await();       // Ensure both have read.
+            allowWrite.countDown(); // Allow both to write.
 
             first.get();
             second.get();
@@ -653,15 +653,15 @@ public class LostUpdateDemo {
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 Lost update: expected 2, actual 1
 ```
 
-Đây là một **thí nghiệm cố ý tạo lỗi**: hai worker đã giữ giá trị đọc trong biến cục bộ trước khi ghi. Các latch tạo quan hệ đồng bộ để test không lệ thuộc vào việc scheduler có tình cờ tạo race hay không. Không dùng mẫu `PlainCounter` này làm bộ đếm chia sẻ trong production.
+This is an **experiment designed to force the bug**: both workers held the read value in a local variable before writing. The latches establish synchronization so the test does not depend on whether the scheduler happens to trigger a race. Never use this `PlainCounter` pattern as a shared counter in production.
 
-Cách sửa cho phép tăng nguyên tử:
+The fix for atomic increments:
 
 ```java
 java.util.concurrent.atomic.AtomicInteger count =
@@ -670,22 +670,22 @@ java.util.concurrent.atomic.AtomicInteger count =
 count.incrementAndGet();
 ```
 
-Với state phức tạp hơn một bộ đếm, có thể cần `synchronized`, `ReentrantLock`, cấu trúc concurrent chuyên dụng hoặc thiết kế **không chia sẻ mutable state**. Lựa chọn dựa trên bất biến cần giữ, không phải chỉ vì có nhiều thread.
+For state more complex than a counter, you may need `synchronized`, `ReentrantLock`, specialized concurrent structures, or a design that **does not share mutable state**. Base the choice on the invariant to preserve, not merely on the presence of multiple threads.
 
-### `volatile` có giải quyết `count++` không?
+### Does `volatile` solve `count++`?
 
-Không. Khai báo `volatile int count` giúp một số yêu cầu về khả năng nhìn thấy giá trị và thứ tự bộ nhớ, nhưng phép `count++` vẫn là chuỗi đọc–sửa–ghi, không trở thành nguyên tử. Dùng `AtomicInteger.incrementAndGet()` khi mục tiêu là tăng nguyên tử một biến đếm, hoặc khóa khi cần bảo vệ một bất biến phức hợp.
+No. Declaring `volatile int count` satisfies certain visibility and memory-ordering requirements, yet `count++` remains a read–modify–write sequence and does not become atomic. Use `AtomicInteger.incrementAndGet()` when the goal is atomically incrementing a counter, or locking when protecting a compound invariant.
 
-## 7. Async scope: tác vụ có thể sống lâu hơn lời gọi tạo ra nó
+## 7. Async scope: tasks can outlive the call that spawned them
 
-Một lỗi DI thường gặp khi thêm bất đồng bộ:
+A common DI bug when adding asynchrony:
 
-1. Request bắt đầu, root/request scope tạo một `RequestSession`.
-2. Handler khởi tạo một task chạy sau và truyền tham chiếu tới `RequestSession`.
-3. Handler kết thúc, scope đóng session.
-4. Task chạy muộn và sử dụng **session đã đóng**.
+1. A request starts, and the root/request scope creates a `RequestSession`.
+2. The handler spawns a task to run later and passes a reference to `RequestSession`.
+3. The handler finishes, and the scope closes the session.
+4. The task runs late and uses **the closed session**.
 
-Sơ đồ thời gian:
+Timeline diagram:
 
 ```mermaid
 sequenceDiagram
@@ -694,64 +694,64 @@ sequenceDiagram
     participant Pool as Executor
     participant Task as Async task
 
-    Request->>Scope: Tạo session
-    Request->>Pool: Submit task giữ session
-    Request-->>Scope: Kết thúc request
-    Scope->>Scope: Đóng session
-    Pool->>Task: Bắt đầu task muộn
-    Task->>Scope: Dùng session đã đóng
-    Note over Task,Scope: Lỗi vòng đời, dù tham chiếu vẫn khác null
+    Request->>Scope: Create session
+    Request->>Pool: Submit task holding session
+    Request-->>Scope: End request
+    Scope->>Scope: Close session
+    Pool->>Task: Start task late
+    Task->>Scope: Use closed session
+    Note over Task,Scope: Lifecycle error, even though reference is non-null
 ```
 
-**Không có DI container nào tự làm một tài nguyên đã đóng trở nên hợp lệ trở lại.** Cần chọn một trong các chiến lược phù hợp:
+**No DI container automatically makes a closed resource valid again.** You must choose an appropriate strategy:
 
-- Đợi tác vụ hoàn tất **trước khi đóng scope**, nếu yêu cầu xử lý đồng bộ về mặt vòng đời.
-- Chuyển dữ liệu cần thiết thành **snapshot bất biến**, rồi tạo dependency theo scope mới ở chính tác vụ.
-- Inject **factory/provider** để mỗi task mở tài nguyên của riêng nó và đóng tại điểm hoàn tất, như `CartSession` trong ví dụ chính.
-- Dùng cơ chế quản lý lifecycle của framework nếu nó có **scope propagation** rõ ràng và được kiểm chứng.
+- Wait for the task to complete **before closing the scope**, if synchronous lifecycle handling is required.
+- Convert required data into an **immutable snapshot**, then create dependencies in a new scope inside the task itself.
+- Inject a **factory/provider** so each task opens its own resource and closes it upon completion, like `CartSession` in the main example.
+- Use the framework's lifecycle management if it has explicit, verified **scope propagation**.
 
-Không nên mặc định `ThreadLocal` hoặc dữ liệu context của request tự lan sang `CompletableFuture`. Executor thường tái sử dụng thread; giá trị trong `ThreadLocal` có thể không xuất hiện ở thread xử lý hoặc bị giữ sót từ tác vụ trước. Nếu chủ động dùng `ThreadLocal`, cần thiết kế truyền context thích hợp và dọn bằng `remove()` ở ranh giới tác vụ.
+Do not assume `ThreadLocal` or request context data automatically propagates into `CompletableFuture`. Executors commonly reuse threads; values in `ThreadLocal` may be missing on the worker thread or left over from a previous task. If using `ThreadLocal` deliberately, design proper context propagation and clean up with `remove()` at task boundaries.
 
-## 8. Ai sở hữu executor, future và tài nguyên được tạo trong task?
+## 8. Who owns the executor, the future, and resources created inside a task?
 
-Trong ví dụ:
+In the example:
 
-| Đối tượng | Ai tạo? | Ai sử dụng? | Ai quản lý vòng đời? |
+| Object | Who creates? | Who uses? | Who manages lifecycle? |
 | --- | --- | --- | --- |
-| `PricePolicy` bất biến | Composition root | Nhiều task qua `CheckoutService` | Root/container theo phạm vi ứng dụng |
-| `TrackingCartFactory` | Composition root | Nhiều task | Root/container; factory chỉ tạo session |
-| `CompletionMetrics` | Composition root | Nhiều task | Root/container |
-| `ExecutorService` | Composition root | `CheckoutService` nộp task | **Root** quyết định `shutdown` |
-| `CartSession` mới từ `open()` | Factory tạo theo yêu cầu task | Một task | **Task** đóng bằng `try-with-resources` theo hợp đồng |
-| `CompletableFuture<Long>` | `quoteAsync` trả về | Caller quan sát kết quả | Caller quyết định chờ, xử lý lỗi, hủy theo API; không sở hữu pool chỉ vì có future |
+| Immutable `PricePolicy` | Composition root | Multiple tasks via `CheckoutService` | Root/container at application scope |
+| `TrackingCartFactory` | Composition root | Multiple tasks | Root/container; factory only creates sessions |
+| `CompletionMetrics` | Composition root | Multiple tasks | Root/container |
+| `ExecutorService` | Composition root | `CheckoutService` submits tasks | **Root** decides `shutdown` |
+| New `CartSession` from `open()` | Factory creates per task request | One task | **Task** closes via `try-with-resources` per contract |
+| `CompletableFuture<Long>` | Returned by `quoteAsync` | Caller observes result | Caller decides wait, error handling, cancellation per API; does not own the pool just by holding a future |
 
-`CheckoutService` không gọi `pool.shutdown()` sau từng tác vụ: làm vậy có thể khiến các caller khác không nộp được công việc. Ngược lại, root cũng không nên đóng pool hoặc tài nguyên dùng chung **khi còn task hợp lệ đang hoạt động**.
+`CheckoutService` does not call `pool.shutdown()` after each task: doing so could prevent other callers from submitting work. Conversely, the root should not close the pool or shared resources **while valid tasks are still active**.
 
-`CompletableFuture.join()` trả kết quả hoặc ném `CompletionException` khi phép tính thất bại. Ở đây lỗi đầu vào âm xuất hiện **trong task**, nên caller nhìn thấy thông qua future; `try-with-resources` vẫn đóng session trước khi future kết thúc bất thường. Với API khác, cần kiểm tra cách propagating cancellation, timeout và interrupt của chính API đó.
+`CompletableFuture.join()` returns the result or throws `CompletionException` when the computation fails. Here, the negative-input error occurs **inside the task**, so the caller observes it via the future; `try-with-resources` still closes the session before the future completes exceptionally. With other APIs, verify how each API handles propagating cancellation, timeouts, and interrupts.
 
-### 8.1. Hủy future không nhất thiết dừng công việc đang chạy
+### 8.1. Canceling a future does not necessarily stop running work
 
-`CompletableFuture.cancel(...)` không phải cam kết chung rằng body của task đã bị ngừng hoặc rằng thread được interrupt. Nếu resource do task sở hữu đang sử dụng, cần thiết kế **cooperative cancellation**, timeout tại các thao tác I/O, và cách chờ task kết thúc phù hợp.
+`CompletableFuture.cancel(...)` is not a general guarantee that the task body has stopped or that the thread was interrupted. If task-owned resources are in use, design **cooperative cancellation**, timeouts on I/O operations, and proper waiting for task termination.
 
-Đừng dùng `future.isCancelled()` làm bằng chứng rằng mọi resource đã được đóng. Để khẳng định cleanup, cần quan sát điểm hoàn tất thật của task hoặc các sự kiện quản lý vòng đời mà hệ thống cam kết.
+Do not use `future.isCancelled()` as proof that all resources have been closed. To confirm cleanup, observe the task's actual completion point or lifecycle events guaranteed by the system.
 
-### 8.2. Task bất đồng bộ không được tùy tiện giữ tham chiếu request-scoped
+### 8.2. Async tasks must not arbitrarily hold request-scoped references
 
-Ví dụ không nên làm:
+What not to do:
 
 ```java
-// Ví dụ minh họa: session do request sở hữu.
+// Illustrative example: session owned by the request.
 CompletableFuture.runAsync(
         () -> session.saveLater(),
         executor);
 
-// Request kết thúc và đóng session trước khi task chắc chắn chạy xong.
+// Request ends and closes the session before the task is guaranteed to finish.
 ```
 
-Thay bằng pattern trong đó task nhận **dữ liệu bất biến** cùng **factory/provider hợp lệ**, tự mở resource mới trong phạm vi tác vụ và tự đóng:
+Replace with a pattern where the task receives **immutable data** along with a **valid factory/provider**, opens a new resource within the task's scope, and closes it itself:
 
 ```java
-// Minh họa pattern: các kiểu là hợp đồng riêng của ứng dụng.
+// Pattern illustration: types represent application-specific contracts.
 final String idSnapshot = request.bookingId();
 
 CompletableFuture.runAsync(() -> {
@@ -761,94 +761,94 @@ CompletableFuture.runAsync(() -> {
 }, executor);
 ```
 
-*`BookingSession`, `sessionFactory` và `request` ở đoạn này là các kiểu/biến minh họa, không nằm trong chương trình `ConcurrentDiDemo.java`.*
+*`BookingSession`, `sessionFactory`, and `request` in this snippet are illustrative types/variables, not part of `ConcurrentDiDemo.java`.*
 
-Nếu phải bảo toàn giao dịch hoặc tính nhất quán giữa request và task, cần xem xét transaction boundary, outbox, queue và idempotency; việc mở một session mới chưa đủ để đảm bảo nghiệp vụ hoàn thành đúng một lần.
+If transactions or consistency must be preserved between the request and the task, consider transaction boundaries, outbox, queues, and idempotency; merely opening a new session is not enough to ensure the business operation completes exactly once.
 
-## 9. Scope của DI container và phụ thuộc có trạng thái
+## 9. DI container scopes and stateful dependencies
 
-Container có thể gọi một binding là `singleton`, `request`, `prototype`, `transient` hoặc tên tương đương, nhưng cách hiểu chính xác tùy framework. Đừng suy rằng:
+A container may call a binding `singleton`, `request`, `prototype`, `transient`, or equivalent names, though exact semantics depend on the framework. Do not infer that:
 
-- **Singleton** đồng nghĩa bất biến hoặc thread-safe.
-- **Prototype/transient** luôn được tự đóng bởi container sau mỗi lần dùng.
-- **Request-scoped** luôn có thể dùng an toàn trong tác vụ chạy sau request.
-- **Provider** luôn trả instance mới.
-- **Được inject qua constructor** nghĩa là đã xử lý đúng lifecycle.
+- **Singleton** means immutable or thread-safe.
+- **Prototype/transient** is always closed automatically by the container after each use.
+- **Request-scoped** is always safe to use in a task running after the request.
+- **Provider** always returns a new instance.
+- **Constructor-injected** means lifecycle has already been handled properly.
 
-Ví dụ, singleton `CheckoutService` chứa `PricePolicy` bất biến và `CompletionMetrics` dùng `AtomicInteger` có thể phù hợp. Nhưng nếu singleton giữ trực tiếp một `CartSession` mutable, mọi request có nguy cơ ghi vào cùng danh sách: một **captive dependency** hoặc thiết kế scope sai.
+For example, a singleton `CheckoutService` holding an immutable `PricePolicy` and a `CompletionMetrics` using `AtomicInteger` can be appropriate. Yet if the singleton directly holds a mutable `CartSession`, every request risks writing into the same list: a **captive dependency** or wrong scope design.
 
-Khi container inject proxy cho dependency sống ngắn, `==` trên proxy có thể trả đúng cho proxy dùng chung nhưng **không phản ánh identity của target** thực ở mỗi request. Muốn kiểm tra scope, hãy quan sát các instance target/hành vi trong các request khác nhau theo cơ chế container hỗ trợ.
+When a container injects a proxy for a short-lived dependency, `==` on the proxy may return true for the shared proxy while **not reflecting the identity of the actual target** per request. To verify scope, observe the target instances/behavior across distinct requests using mechanisms supported by the container.
 
-Vì vậy, trước khi quyết định scope cần hỏi:
+Therefore, before deciding scope, ask:
 
-1. Đối tượng có trạng thái mutable không?
-2. Những luồng/tác vụ nào có thể truy cập nó cùng lúc?
-3. Từng thao tác có cần cách ly trạng thái không?
-4. Đối tượng có tài nguyên cần đóng không?
-5. Có task nào còn chạy sau khi scope gốc kết thúc không?
-6. Nếu dùng chung, các operation có thread-safe và các bất biến kết hợp có được bảo toàn không?
+1. Does the object hold mutable state?
+2. Which threads/tasks can access it simultaneously?
+3. Does each operation need state isolation?
+4. Does the object hold resources that need closing?
+5. Can any task still run after the originating scope ends?
+6. If shared, are operations thread-safe and compound invariants preserved?
 
-## 10. Kiểm thử concurrency cho hệ thống dùng DI
+## 10. Concurrency testing for DI-based systems
 
-Không nên chỉ viết stress test rồi khẳng định “chạy 10.000 lần không lỗi là thread-safe”. Test concurrency cần bộc lộ **bất biến** và kiểm soát lịch thực thi ở mức có thể.
+Do not just write a stress test and claim "10,000 runs without error means it's thread-safe." Concurrency tests should expose **invariants** and control execution schedules where possible.
 
-| Mục tiêu | Phương pháp | Giới hạn |
+| Goal | Method | Limitation |
 | --- | --- | --- |
-| Bất biến dữ liệu vào async | Executor giữ task, sửa dữ liệu sau submit, rồi mới chạy | Kiểm tra snapshot, không chứng minh race bất kỳ |
-| Mỗi task có session riêng | Factory ghi identity, sau khi future hoàn tất kiểm tra `!=` | Không kiểm tra hạ tầng thật |
-| Metrics dùng chung không mất cập nhật | Nhiều task + `AtomicInteger`, xác minh tổng sau khi hoàn tất | Không chứng minh mọi nghiệp vụ phức hợp là nguyên tử |
-| Race đọc–sửa–ghi | Dùng `CountDownLatch` ép hai task đọc trước khi ghi | Minh họa lịch gây race, không phải bộ kiểm chứng mọi lịch |
-| Cleanup khi task lỗi | Cho fake session ném lỗi, kiểm tra `closeCount` và trace | Chưa bao quát thất bại của resource thật |
-| Đóng sau khi tất cả task kết thúc | Fake ghi `start/use/close` và barrier đồng bộ | Cần thêm kiểm tra shutdown khi có I/O thật |
-| Scope theo request | Dựng hai scope, so identity và trạng thái | Khi container dùng proxy phải quan sát đúng target |
+| Immutability of async input data | Executor holds task, mutate data after submit, then run | Verifies snapshot, does not prove arbitrary races absent |
+| Each task has its own session | Factory records identity, assert `!=` after futures complete | Does not test real infrastructure |
+| Shared metrics do not lose updates | Multiple tasks + `AtomicInteger`, verify sum upon completion | Does not prove compound business logic is atomic |
+| Read–modify–write race | Use `CountDownLatch` to force two tasks to read before writing | Demonstrates a racy schedule, not an exhaustive proof of all schedules |
+| Cleanup when task fails | Make fake session throw, verify `closeCount` and trace | Does not cover real resource failures |
+| Close after all tasks finish | Fake records `start/use/close` and synchronization barriers | Still requires shutdown checks with real I/O |
+| Per-request scope | Create two scopes, compare identity and state | When container uses proxies, inspect the actual target |
 
-Một phép thử mạnh nên phân biệt rõ:
+A strong test suite should clearly separate:
 
-- **Cấu trúc:** service được cấp dependency nào và mỗi task nhận object nào.
-- **Hành vi:** task xử lý dữ liệu riêng, không trộn state.
-- **An toàn concurrency:** thao tác chia sẻ dùng cơ chế đồng bộ đúng.
-- **Vòng đời:** không có resource bị đóng sớm hoặc bị quên đóng.
-- **Lỗi:** exception được truyền về caller và trạng thái cleanup vẫn hợp lệ.
+- **Structure:** which dependencies the service receives and which objects each task receives.
+- **Behavior:** tasks process isolated data without mixing state.
+- **Concurrency safety:** shared operations use proper synchronization.
+- **Lifecycle:** no resource is closed prematurely or leaked.
+- **Errors:** exceptions propagate to callers and cleanup state remains valid.
 
-Trong unit test, dùng fake hoặc executor điều khiển được; trong integration test, xác minh thêm cấu hình executor thật, connection pool, thời gian chờ và hợp đồng của adapter bên ngoài.
+In unit tests, use fakes or controllable executors; in integration tests, additionally verify real executor configuration, connection pools, timeouts, and external adapter contracts.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách điều chỉnh |
+| Symptom | Common cause | Adjustment |
 | --- | --- | --- |
-| Service singleton giữ `ArrayList` giao dịch của mọi request | Mutable state bị chia sẻ ngoài ý muốn | Tách state thành session theo request/task |
-| Dependency có field `final List` nên được coi là bất biến | `final` chỉ cố định tham chiếu | Sao chép phòng vệ, dùng phần tử bất biến |
-| Đổi `int count` thành `volatile int count` để sửa `count++` | Nhầm visibility với atomicity | `AtomicInteger` hoặc khóa đúng bất biến |
-| Task giữ `requestContext` sau khi request kết thúc | Dependency vượt scope hợp lệ | Snapshot dữ liệu và tạo resource trong task |
-| Chia sẻ `HashMap` rồi gọi đồng thời | Không có bảo vệ cho mutable state | `ConcurrentHashMap` hoặc confinement/đồng bộ phù hợp |
-| Đóng executor trong service sau mỗi lời gọi | Service không phải owner của pool | Root/container điều phối shutdown |
-| Nghĩ `cancel` đã đóng toàn bộ resource | Nhầm trạng thái future với trạng thái task | Cooperative cancellation và cleanup có kiểm chứng |
-| Dùng `ThreadLocal` trong pool mà không dọn | Thread được tái sử dụng giữa các request | Truyền context rõ ràng, `remove()` khi kết thúc |
-| Test phụ thuộc `Thread.sleep` | Phụ thuộc lịch scheduler và tải máy | Latch/barrier hoặc executor có thể điều khiển |
-| Bọc mọi exception bằng `Optional.empty()` trong async | Biến lỗi thành kết quả “không có” | Giữ ngữ nghĩa lỗi và nguyên nhân |
-| Dùng chung HTTP client không kiểm tra hợp đồng | “Singleton” không bảo đảm thread-safe | Xem tài liệu API, test và lifecycle cụ thể |
-| Factory trả session mới nhưng caller không đóng | Ownership không rõ | Hợp đồng rõ, `try-with-resources` trong scope dùng |
+| Singleton service holds an `ArrayList` of transactions for all requests | Mutable state unintentionally shared | Separate state into per-request/per-task sessions |
+| Dependency has a `final List` field and is treated as immutable | `final` only fixes the reference | Defensive copy, use immutable elements |
+| Changing `int count` to `volatile int count` to fix `count++` | Confusing visibility with atomicity | `AtomicInteger` or lock covering the invariant |
+| Task retains `requestContext` after the request ends | Dependency outlives its valid scope | Snapshot data and create resources inside the task |
+| Sharing a `HashMap` and calling it concurrently | No protection for mutable state | `ConcurrentHashMap` or proper confinement/synchronization |
+| Closing the executor inside the service after each call | Service is not the owner of the pool | Root/container coordinates shutdown |
+| Assuming `cancel` closed all resources | Confusing future state with task state | Cooperative cancellation and verified cleanup |
+| Using `ThreadLocal` in a pool without clearing | Threads are reused across requests | Pass context explicitly, `remove()` on completion |
+| Tests relying on `Thread.sleep` | Dependent on scheduler timing and machine load | Latches/barriers or controllable executors |
+| Swallowing every exception with `Optional.empty()` in async | Turns errors into "absent" results | Preserve error semantics and causes |
+| Sharing an HTTP client without checking its contract | "Singleton" does not guarantee thread safety | Read API docs, test, and check specific lifecycle |
+| Factory returns a new session but caller never closes it | Unclear ownership | Clear contract, `try-with-resources` in usage scope |
 
-Một thiết kế tốt không nhất thiết loại bỏ hoàn toàn trạng thái thay đổi. Điều cốt lõi là **đặt mutable state ở đúng phạm vi và dùng đúng cơ chế đồng bộ khi phải chia sẻ nó**.
+Good design does not necessarily eliminate all mutable state. The essence is **placing mutable state in the right scope and using the right synchronization mechanism when it must be shared**.
 
-## 12. Bài tập thực hành
+## 12. Practice exercises
 
-**Bài 1 — Phân loại dependency.** Với một service nhận `Clock` bất biến, `AtomicInteger` đếm thành công, `ArrayList<String>` dùng để gom log theo request và `ExecutorService`, hãy phân loại trạng thái, khả năng chia sẻ và owner của từng dependency. **Gợi ý:** `AtomicInteger` là mutable nhưng có thao tác nguyên tử; `ArrayList` nên được giới hạn trong scope request nếu không có đồng bộ.
+**Exercise 1 — Classify dependencies.** Given a service receiving an immutable `Clock`, an `AtomicInteger` counting successes, an `ArrayList<String>` collecting per-request logs, and an `ExecutorService`, classify the state, shareability, and owner of each dependency. **Hint:** `AtomicInteger` is mutable but has atomic operations; `ArrayList` should be confined to request scope if unsynchronized.
 
-**Bài 2 — Phá an toàn khi dùng chung.** Sửa `CheckoutService` để lưu một `CartSession` duy nhất trong field và dùng nó ở cả hai task. Vì sao `CartSession` không còn thread-confined? Hãy đề xuất kiểm thử xác minh hai yêu cầu không trộn số tiền và hai phiên có identity khác nhau.
+**Exercise 2 — Break sharing safety.** Modify `CheckoutService` to store a single `CartSession` in a field and use it across both tasks. Why is `CartSession` no longer thread-confined? Propose a test verifying two requests do not mix amounts and two sessions have distinct identities.
 
-**Bài 3 — Kiểm thử snapshot.** Bỏ `clone()` khỏi `quoteAsync`. Chạy `ConcurrentDiTest` với executor trì hoãn. Phép thử nào thất bại, và vì sao việc sửa mảng trước khi task chạy lại là bằng chứng tốt hơn `Thread.sleep`?
+**Exercise 3 — Test the snapshot.** Remove `clone()` from `quoteAsync`. Run `ConcurrentDiTest` with the pausing executor. Which check fails, and why is mutating the array before the task runs stronger evidence than `Thread.sleep`?
 
-**Bài 4 — Thay đồng bộ sai.** Viết `volatile int successes` và tăng bằng `successes++` trong nhiều task. Giải thích vì sao `volatile` không đảm bảo số lần tăng được bảo toàn; thay bằng `AtomicInteger.incrementAndGet()`.
+**Exercise 4 — Replace faulty synchronization.** Write `volatile int successes` and increment via `successes++` across multiple tasks. Explain why `volatile` does not preserve the increment count; replace it with `AtomicInteger.incrementAndGet()`.
 
-**Bài 5 — Scope bất đồng bộ.** Một handler inject `RequestSession`, rồi submit tác vụ chạy sau khi handler trả về. Vẽ timeline request, thời điểm đóng session và lúc task dùng nó. Thiết kế lại bằng factory mở session riêng trong task.
+**Exercise 5 — Async scope.** A handler injects `RequestSession`, then submits a task running after the handler returns. Draw a timeline of the request, when the session closes, and when the task uses it. Redesign using a factory that opens a separate session inside the task.
 
-**Bài 6 — Kiểm thử cleanup.** Sửa `CartSession.add` để ném lỗi trên một giá trị đầu vào. Xác minh số lần `close()` vẫn bằng một. Sau đó cho `CartFactory.open` ném lỗi **trước khi trả session**: task có resource nào để đóng không, và ai chịu trách nhiệm dọn trạng thái đã mở một phần trong factory?
+**Exercise 6 — Test cleanup.** Modify `CartSession.add` to throw on a specific input value. Verify `close()` count still equals one. Then make `CartFactory.open` throw **before returning a session**: does the task have any resource to close, and who is responsible for cleaning up partially opened state inside the factory?
 
-**Bài 7 — Identity và scope.** Dựng hai `CheckoutService` dùng chung một `PricePolicy` bất biến nhưng mỗi service có factory khác nhau. Phân biệt dependency nào nên `==`, những session nào nên `!=`, và khi nào sharing là một phần của hợp đồng thay vì chi tiết triển khai.
+**Exercise 7 — Identity and scope.** Wire two `CheckoutService` instances sharing one immutable `PricePolicy` while each service has a different factory. Distinguish which dependencies should be `==`, which sessions should be `!=`, and when sharing is part of the contract rather than an implementation detail.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-**Dependency bất biến** có thể dễ dàng chia sẻ giữa nhiều luồng nếu được xây dựng và công bố an toàn. **Dependency mutable** không nhất thiết sai: nó có thể được chia sẻ với đồng bộ đúng, hoặc tốt hơn được giới hạn trong một tác vụ/request khi trạng thái thuộc về riêng tác vụ đó.
+**Immutable dependencies** can be shared easily across threads if safely constructed and published. **Mutable dependencies** are not inherently wrong: they can be shared with proper synchronization, or better yet confined to a single task/request when state belongs exclusively to that task.
 
-Trong **DI và IoC**, service nêu rõ những cộng tác viên cần dùng qua constructor; **composition root** quyết định implementation, scope, sharing và owner của tài nguyên. Java thuần với `AtomicInteger`, `CompletableFuture`, executor được inject, `CountDownLatch` và `try-with-resources` đã đủ để thực hành các bất biến quan trọng về đồng thời và bất đồng bộ. DI container về sau giúp tự động hóa lắp ghép, **không thay thế trách nhiệm thiết kế thread safety, truyền context hay quản lý vòng đời**.
+In **DI and IoC**, services explicitly declare required collaborators via constructors; the **composition root** decides implementations, scopes, sharing, and resource ownership. Plain Java with `AtomicInteger`, `CompletableFuture`, injected executors, `CountDownLatch`, and `try-with-resources` suffices to practice key concurrency and asynchrony invariants. DI containers later automate wiring, **without replacing the responsibility for designing thread safety, context propagation, or lifecycle management**.

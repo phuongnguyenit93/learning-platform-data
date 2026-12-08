@@ -1,146 +1,146 @@
-# Sao lưu database nhất quán với nghiệp vụ trên Alibaba Cloud
+# Business-Consistent Database Backups on Alibaba Cloud
 
-## 1. Vì sao database khôi phục được chưa chắc nghiệp vụ khôi phục đúng?
+## 1. Why a Restorable Database Doesn't Guarantee Correct Business Recovery
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud từ VPC, ECS, OSS và cơ sở dữ liệu đến container, serverless, sự kiện, bảo mật và giám sát. Khi thiết kế **sao lưu và khôi phục**, mục tiêu cuối cùng không chỉ là tạo được tệp backup. Hệ thống phải khôi phục về một trạng thái mà **dữ liệu, quy tắc nghiệp vụ và các tác dụng phụ bên ngoài** vẫn có thể được kiểm tra và xử lý tiếp.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications on Alibaba Cloud across VPC, ECS, OSS, databases, containers, serverless, events, security, and monitoring. When designing **backup and recovery**, the ultimate goal is not merely producing a backup file. The system must recover to a state where **data, business rules, and external side effects** remain verifiable and safely continuable.
 
-Xét ứng dụng thương mại điện tử:
+Consider an e-commerce application:
 
-1. Khách hàng đặt một đơn trị giá 500.000 VND.
-2. Database ghi đơn hàng và trừ tồn kho.
-3. Hệ thống thanh toán xác nhận đã thu tiền.
-4. Ứng dụng phát sự kiện để gửi email và giao hàng.
-5. Tệp hóa đơn nằm trên **Object Storage Service (OSS)**, còn dữ liệu đơn hàng nằm trong **ApsaraDB RDS**.
+1. A customer places an order worth 500,000 VND.
+2. The database records the order and deducts inventory.
+3. The payment system confirms funds were captured.
+4. The application emits an event to send an email and ship the order.
+5. The invoice file sits in **Object Storage Service (OSS)** while order data resides in **ApsaraDB RDS**.
 
-Nếu chỉ khôi phục database về thời điểm trước bước 3 nhưng hệ thống thanh toán bên ngoài đã thu tiền, ứng dụng có thể hiển thị đơn hàng chưa thanh toán và thử thu tiền lần nữa. Ngược lại, nếu khôi phục database mà thiếu sự kiện giao hàng đã phát, đơn có thể được gửi hai lần hoặc không được gửi lần nào.
+If you restore only the database to before step 3 while the external payment gateway already captured funds, the app may show the order as unpaid and attempt to charge again. Conversely, restoring the database without shipped-order events could trigger duplicate shipments or none at all.
 
-Đó là lý do **sao lưu database nhất quán với nghiệp vụ (business-consistent backup and recovery)** phải liên kết bốn yếu tố:
+That is why **business-consistent backup and recovery** must connect four pillars:
 
-- **Nhất quán dữ liệu:** dữ liệu được sao lưu/khôi phục không vi phạm ranh giới giao dịch của database.
-- **Nhất quán nghiệp vụ:** bất biến về đơn hàng, thanh toán, tồn kho và sổ cái vẫn đúng hoặc có quy trình đối soát/bù trừ.
-- **Điểm khôi phục có thể xác định:** biết snapshot, bản ghi transaction log và sự kiện bên ngoài tương ứng với mốc nào.
-- **Khả năng vận hành lại:** ứng dụng, worker, event consumer, thông tin cấu hình, quyền và kết nối ngoài database được khôi phục an toàn.
+- **Data consistency:** backed-up/restored data does not violate database transaction boundaries.
+- **Business consistency:** invariants for orders, payments, inventory, and ledgers hold true or have reconciliation/compensation procedures.
+- **Identifiable recovery points:** knowing which timestamp/state snapshots, transaction logs, and external events correspond to.
+- **Operational readiness:** applications, workers, event consumers, configs, permissions, and external connections recover safely.
 
-Mục tiêu của bài học:
+Lesson objectives:
 
-1. Phân biệt backup crash-consistent, transaction-consistent, application-consistent và business-consistent.
-2. Xác định **RPO/RTO** theo mức độ quan trọng và quy định dữ liệu.
-3. Thiết kế backup cho **RDS MySQL/PostgreSQL** với snapshot/physical backup, logical backup và point-in-time recovery (PITR) tùy khả năng dịch vụ.
-4. Đồng bộ tính đúng đắn giữa database và hệ thống thanh toán, message queue, OSS và các dịch vụ phụ trợ.
-5. Lập runbook phục hồi, đối soát bất biến nghiệp vụ, bảo vệ backup và diễn tập định kỳ.
+1. Distinguish crash-consistent, transaction-consistent, application-consistent, and business-consistent backups.
+2. Define **RPO/RTO** based on criticality and data regulations.
+3. Design backups for **RDS MySQL/PostgreSQL** with snapshot/physical backups, logical backups, and point-in-time recovery (PITR) per service capability.
+4. Synchronize correctness between the database and payment systems, message queues, OSS, and supporting services.
+5. Build recovery runbooks, reconcile business invariants, protect backups, and run periodic drills.
 
-## 2. Các mức độ nhất quán cần phân biệt
+## 2. Consistency Levels to Distinguish
 
-### 2.1. Crash-consistent
+### 2.1. Crash-Consistent
 
-**Crash-consistent** mô tả trạng thái tương tự khi máy hoặc storage đột ngột mất điện tại một thời điểm. Database có cơ chế write-ahead log/redo log và recovery phù hợp có thể tự phục hồi trạng thái nội bộ sau khi bật lại, nhưng điều đó không chứng minh mọi thao tác nghiệp vụ đã hoàn thành.
+**Crash-consistent** describes a state equivalent to a machine or storage suddenly losing power at a point in time. Databases with write-ahead/redo logs and proper recovery logic can repair internal state upon restart, yet that does not prove every business operation completed cleanly.
 
-Ví dụ một snapshot disk được chụp khi database đang ghi: sau restore, database có thể cần replay/rollback transaction log. Nếu snapshot không nhất quán giữa các volume hoặc không bảo đảm cách lưu log/data, kết quả còn có thể không phục hồi được. Không coi mọi snapshot storage là bản sao database an toàn nếu chưa kiểm tra tính tương thích và cơ chế consistency của sản phẩm.
+For example, a disk snapshot taken while a database is actively writing: after restore, the DB may need to replay/roll back transaction logs. If snapshots are inconsistent across volumes or do not preserve log/data ordering guarantees, the result might not even be recoverable. Never treat arbitrary storage snapshots as safe DB backups without verifying compatibility and product consistency guarantees.
 
-### 2.2. Transaction-consistent
+### 2.2. Transaction-Consistent
 
-**Transaction-consistent** bảo đảm dữ liệu được nhìn thấy theo ranh giới giao dịch của database: transaction đã commit được phản ánh nhất quán, còn transaction chưa commit không xuất hiện như một phần kết quả hoàn tất. Với engine hỗ trợ MVCC như InnoDB, một logical dump có thể đọc từ snapshot nhất quán để không thấy nửa transaction.
+**Transaction-consistent** ensures data is observed along database transaction boundaries: committed transactions appear cleanly, while uncommitted transactions never appear partially completed. On MVCC engines like InnoDB, a logical dump can read from a consistent snapshot to avoid seeing half-committed transactions.
 
-Điều kiện này vẫn chỉ áp dụng trong **phạm vi engine và transaction** được bảo đảm. Một lần dump bảng InnoDB và một lần export dữ liệu khác vào thời điểm lệch nhau chưa chắc tạo thành bản sao nhất quán toàn hệ thống.
+This guarantee still applies only within the **supported engine and transaction scope**. Dumping InnoDB tables and exporting other data at slightly different times does not automatically produce a system-wide consistent backup.
 
-### 2.3. Application-consistent
+### 2.3. Application-Consistent
 
-**Application-consistent** xét cả ứng dụng khi thực hiện backup: tạm dừng/điều phối ghi, flush bộ đệm, đưa job về checkpoint và đảm bảo database/log/file có quan hệ xác định. Kỹ thuật cụ thể phụ thuộc database, kiến trúc và công cụ backup.
+**Application-consistent** accounts for the application during backup: pausing/coordinating writes, flushing buffers, bringing jobs to checkpoints, and ensuring deterministic relationships across databases/logs/files. Specific techniques depend on the database, architecture, and backup tool.
 
-Không phải lúc nào cũng cần dừng toàn bộ ứng dụng. Cơ chế snapshot transaction và change log phù hợp có thể cho phép backup trực tuyến mà vẫn nhất quán; ngược lại, tạm dừng ghi không đủ nếu các worker bên ngoài vẫn tiếp tục tạo tác dụng phụ.
+Stopping the entire application is not always required. Proper transaction snapshots and change logs can allow online consistent backups; conversely, pausing writes is insufficient if external workers continue causing side effects.
 
-### 2.4. Business-consistent
+### 2.4. Business-Consistent
 
-**Business-consistent** bao hàm trạng thái logic mà nghiệp vụ chấp nhận và có khả năng **đối soát/khôi phục** khi nhiều hệ thống không thể snapshot nguyên tử.
+**Business-consistent** encompasses a logical state accepted by the business with **reconciliation/recovery** paths when multiple systems cannot be atomically snapshotted together.
 
-Ví dụ:
+Examples:
 
-- Đơn đã **PAID** phải gắn với giao dịch thanh toán được xác thực hoặc một khoản phải đối soát.
-- Số lượng tồn kho không được âm do thao tác đặt hàng hoặc hoàn hàng.
-- Một giao dịch thanh toán chỉ được ghi sổ một lần nhờ khóa định danh/idempotency.
-- Sự kiện tạo shipment đã được ghi nhận thì consumer phải có khả năng xử lý lặp an toàn.
-- Hóa đơn trên OSS phải gắn với phiên bản/tên object hợp lệ, hoặc có thể được tạo lại từ dữ liệu nguồn.
+- Every **PAID** order must correspond to a verified payment transaction or an open reconciliation item.
+- Inventory counts must never go negative due to order placement or refunds.
+- A payment transaction is posted to the ledger only once via an identifier/idempotency key.
+- Once a shipment creation event is recorded, consumers must handle redelivery safely.
+- Invoices in OSS must correspond to valid object versions/keys, or be regenerable from source data.
 
-Business consistency không có nghĩa mọi hệ thống được snapshot tại cùng một mili giây. Với **RDS + OSS + payment gateway + message queue**, một giao dịch ACID duy nhất thường không bao trùm được tất cả. Phương án thực tế là **chọn mốc phục hồi, giữ lịch sử bên ngoài và thiết kế cơ chế reconciliation, idempotency, outbox hoặc bù trừ**.
+Business consistency does not mean every system is snapshotted at the exact same millisecond. Across **RDS + OSS + payment gateway + message queue**, a single ACID transaction rarely spans everything. The practical approach is **selecting a recovery point, retaining external history, and designing reconciliation, idempotency, outbox, or compensation mechanisms**.
 
-| Mức độ | Cần bảo đảm | Ví dụ |
+| Level | What Must Be Guaranteed | Example |
 | --- | --- | --- |
-| Crash-consistent | Filesystem/storage có trạng thái phục hồi như sau sự cố nguồn | Snapshot volume đang chạy |
-| Transaction-consistent | Không nhìn thấy dữ liệu nửa commit trong phạm vi database | InnoDB consistent snapshot |
-| Application-consistent | Database, log và các thành phần ứng dụng được điều phối | Tạm dừng worker + chụp/checkpoint |
-| Business-consistent | Các bất biến và tác dụng phụ liên hệ được hoặc đối soát được | Đơn hàng, tiền, kho, shipping |
+| Crash-consistent | Filesystem/storage is recoverable as after a power loss | Snapshot of a live volume |
+| Transaction-consistent | No half-committed data visible within DB scope | InnoDB consistent snapshot |
+| Application-consistent | Database, logs, and app components coordinated | Pause workers + capture/checkpoint |
+| Business-consistent | Cross-system invariants and side effects match or are reconcilable | Orders, money, inventory, shipping |
 
-**Điểm mấu chốt:** các mức độ không thể tự suy ra từ tên sản phẩm backup. Cần chứng minh bằng mô hình giao dịch, cấu hình và thử nghiệm restore.
+**Key point:** consistency levels cannot be inferred from a backup product's name. They must be proven via transaction design, configuration, and restore testing.
 
-## 3. RPO, RTO và những điều kiện quyết định chiến lược
+## 3. RPO, RTO, and Conditions Driving Strategy
 
 ### 3.1. Recovery Point Objective (RPO)
 
-**RPO** là lượng dữ liệu tối đa mà tổ chức chấp nhận mất, thường đo theo thời gian kể từ điểm dữ liệu có thể khôi phục đến lúc xảy ra sự cố.
+**RPO** is the maximum data loss an organization tolerates, typically measured in time from the newest recoverable data point to the incident.
 
-Ví dụ yêu cầu **RPO ≤ 5 phút** nghĩa là phương án backup/log/recovery phải có khả năng đưa hệ thống về một điểm mà dữ liệu bị mất không vượt khoảng thời gian quy định trong kịch bản đã đánh giá. Snapshot mỗi ngày một lần **không tự đạt** RPO 5 phút. Cần cơ chế log/PITR, replication hoặc chiến lược khác và đo hiệu quả thực tế.
+For example, **RPO ≤ 5 minutes** means the backup/log/recovery strategy must restore the system to a point where lost data does not exceed that interval in assessed scenarios. Once-daily snapshots **cannot inherently achieve** a 5-minute RPO. Log/PITR mechanisms, replication, or alternative strategies are required and must be measured in practice.
 
 ### 3.2. Recovery Time Objective (RTO)
 
-**RTO** là khoảng thời gian tối đa cho phép khôi phục dịch vụ đến mức hoạt động chấp nhận được sau sự cố. Nó gồm nhiều bước:
+**RTO** is the maximum allowed duration to restore service to an acceptable operating level after an incident. It comprises multiple steps:
 
 ~~~text
-RTO thực tế =
-  thời gian phát hiện và quyết định
-  + thời gian cấp phát tài nguyên đích
-  + thời gian restore/replay dữ liệu
-  + thời gian kiểm tra nhất quán và đối soát
-  + thời gian chuyển ứng dụng/traffic
-  + thời gian xác nhận SLO
+Actual RTO =
+  detection and decision time
+  + target resource provisioning time
+  + data restore/replay time
+  + consistency check and reconciliation time
+  + application/traffic cutover time
+  + SLO verification time
 ~~~
 
-Một bản sao database hoàn thành khôi phục sau 30 phút nhưng mất thêm 90 phút để đối soát thanh toán thì **RTO nghiệp vụ** không phải 30 phút.
+If a database finishes restoring in 30 minutes but payment reconciliation takes another 90 minutes, the **business RTO** is not 30 minutes.
 
-### 3.3. Ma trận mục tiêu minh họa
+### 3.3. Illustrative Target Matrix
 
-| Nhóm dữ liệu | Mục tiêu RPO giả định | Mục tiêu RTO giả định | Gợi ý chiến lược |
+| Data Group | Hypothetical RPO | Hypothetical RTO | Suggested Strategy |
 | --- | --- | --- | --- |
-| Thanh toán và sổ cái | 1–5 phút | 1 giờ | PITR/log liên tục, reconciliation với payment provider |
-| Đơn hàng/tồn kho | 5 phút | 2 giờ | Backup có PITR, transaction + outbox |
-| Dữ liệu danh mục ít thay đổi | 24 giờ | 8 giờ | Full backup định kỳ, có thể tái nhập dữ liệu |
-| Hóa đơn/tài liệu OSS | Theo quy định lưu giữ | Theo quy trình nghiệp vụ | Versioning/backup/replication và mapping DB |
-| Cache Redis có thể tái tạo | Theo khả năng rebuild | 30 phút | Khôi phục cache từ database nguồn, kiểm soát tải warming |
+| Payments and ledger | 1–5 minutes | 1 hour | Continuous PITR/logs, payment provider reconciliation |
+| Orders / inventory | 5 minutes | 2 hours | Backups with PITR, transactions + outbox |
+| Slowly changing catalog data | 24 hours | 8 hours | Periodic full backups, re-importable |
+| OSS invoices / documents | Per retention regulations | Per business workflow | Versioning/backups/replication + DB mapping |
+| Rebuildable Redis cache | Per rebuild capability | 30 minutes | Rebuild cache from source DB, throttle warming load |
 
-Các con số **chỉ là yêu cầu ví dụ**, không phải mức mặc định hoặc cam kết SLA của Alibaba Cloud. Phải chọn theo tổn thất nghiệp vụ, chi phí và kết quả diễn tập.
+These numbers are **example requirements only**, not Alibaba Cloud defaults or SLA guarantees. Choose them based on business loss, cost, and drill outcomes.
 
-### 3.4. Ranh giới sự cố cần bảo vệ
+### 3.4. Incident Boundaries to Protect Against
 
-Xác định các kịch bản:
+Identify scenarios:
 
-1. Xóa nhầm một bảng, hàng dữ liệu hoặc object.
-2. Schema migration sai gây thay đổi dữ liệu không tương thích.
-3. Lỗi ứng dụng ghi sai số tiền/tồn kho trong nhiều giờ.
-4. RDS instance, một zone hoặc một region gặp sự cố.
-5. Credential bị lộ và kẻ tấn công xóa/chỉnh sửa dữ liệu.
-6. Hệ thống thanh toán/queue bị ngắt kết nối trong khi database vẫn hoạt động.
-7. KMS key hoặc quyền truy cập backup bị mất, khiến bản backup không đọc được.
+1. Accidental deletion of a table, rows, or objects.
+2. Bad schema migration causing incompatible data mutations.
+3. App bug miswriting prices/inventory for several hours.
+4. Failure of an RDS instance, zone, or region.
+5. Compromised credentials used by an attacker to delete/alter data.
+6. Payment gateway/queue disconnected while the database stays up.
+7. Loss of KMS keys or backup access permissions, rendering backups unreadable.
 
-**Replication không thay thế backup**: xóa nhầm hoặc ghi sai có thể lan sang replica. **Backup không thay thế High Availability**: khôi phục từ bản sao thường cần thời gian, có thể không đáp ứng RTO rất thấp.
+**Replication does not replace backup**: accidental deletes or bad writes replicate to standbys. **Backup does not replace High Availability**: restoring from copies takes time and may miss very tight RTOs.
 
-## 4. Xác định ranh giới transaction trong ứng dụng
+## 4. Defining Transaction Boundaries in the Application
 
-### 4.1. Một transaction ACID cho dữ liệu cùng database
+### 4.1. Single ACID Transaction for Same-Database Data
 
-Với đơn hàng và tồn kho cùng RDS MySQL/InnoDB, nên ghi các thay đổi có liên quan trong **một transaction**:
+When orders and inventory share RDS MySQL/InnoDB, write related changes inside **one transaction**:
 
 ~~~sql
--- Ví dụ: các bảng orders, inventory, order_events
--- đã tồn tại và sử dụng engine transactional như InnoDB.
+-- Example: tables orders, inventory, order_events
+-- already exist and use a transactional engine like InnoDB.
 START TRANSACTION;
 
--- Giảm tồn kho có điều kiện, ngăn oversell trong ví dụ tối giản.
+-- Conditional inventory deduction to prevent overselling in a minimal example.
 UPDATE inventory
 SET available_quantity = available_quantity - 1
 WHERE sku = 'SKU-001'
   AND available_quantity >= 1;
 
--- Ứng dụng phải kiểm tra đúng 1 row affected.
--- Nếu 0 rows: ROLLBACK và trả lỗi hết hàng.
+-- Application must check that exactly 1 row was affected.
+-- If 0 rows: ROLLBACK and return out-of-stock error.
 
 INSERT INTO orders (order_id, sku, quantity, amount, status)
 VALUES ('ORDER-1001', 'SKU-001', 1, 500000, 'PENDING_PAYMENT');
@@ -157,13 +157,13 @@ VALUES (
 COMMIT;
 ~~~
 
-**Giả định:** primary key, unique constraints và schema được chuẩn bị thích hợp; ứng dụng kiểm tra lỗi SQL và số hàng bị cập nhật, rollback khi cần. Ví dụ không tự chạy được nếu thiếu bảng. Mục tiêu là chứng minh: **đơn hàng + trừ kho + outbox** cùng commit hoặc cùng rollback, tránh có đơn hàng nhưng thiếu bản ghi sự kiện nội bộ.
+**Assumptions:** primary keys, unique constraints, and schemas are properly defined; the app checks SQL errors and affected row counts, rolling back as needed. This snippet will not run standalone without tables. Its goal is proving **order + stock deduction + outbox** commit or roll back together, avoiding an order lacking its internal event record.
 
-Không gọi hệ thống thanh toán bên ngoài trong một transaction dài rồi cho rằng hành động thu tiền sẽ rollback cùng database. Một API call bên ngoài thường **không tham gia** transaction ACID của MySQL.
+Never invoke external payment APIs inside a long DB transaction expecting the charge to roll back with the database. An external API call normally **does not participate** in MySQL's ACID transaction.
 
-### 4.2. Transactional outbox
+### 4.2. Transactional Outbox
 
-Khi cần gửi sự kiện tới message queue, ghi **outbox event** cùng transaction với thay đổi nghiệp vụ. Một worker riêng đọc bản ghi chưa gửi và publish tới queue, sau đó đánh dấu trạng thái/tiến độ. Nếu worker bị ngắt giữa gửi và đánh dấu, sự kiện có thể được phát lại; consumer phải xử lý **idempotent**.
+When publishing events to a message queue, write an **outbox event** in the same transaction as the business update. A separate worker polls unpublished rows, publishes them to the queue, and updates status/checkpoints. If the worker crashes between publishing and marking published, the event may be re-emitted; consumers must be **idempotent**.
 
 ~~~mermaid
 sequenceDiagram
@@ -188,62 +188,62 @@ sequenceDiagram
     Worker->>DB: Mark published/checkpoint
 ~~~
 
-Một bản backup database nhất quán sẽ chứa **trạng thái đơn hàng và outbox tại cùng mốc transaction**. Tuy nhiên, vì MQ nằm ngoài database, vẫn cần reconciliation:
+A consistent database backup preserves **order state and outbox at the same transaction point**. Yet because MQ lives outside the DB, reconciliation is still required:
 
-- Outbox **PENDING** sau restore có thể đã được publish trước sự cố: publish lại phải an toàn.
-- Outbox **PUBLISHED** có thể tương ứng consumer chưa xử lý hoặc đã xử lý: consumer sử dụng khóa idempotency.
-- Nếu consumer đã gọi API giao hàng, cần kiểm tra trạng thái với nhà vận chuyển thay vì tự phát lại tác dụng phụ không kiểm soát.
+- An outbox row in **PENDING** after restore might already have been published before the crash: republishing must be safe.
+- An outbox row in **PUBLISHED** might correspond to a consumer that either processed or missed it: consumers rely on idempotency keys.
+- If a consumer already called a shipping API, check status with the carrier rather than blindly re-triggering side effects.
 
-### 4.3. Payment và bút toán không bị tạo trùng
+### 4.3. Payments and Avoiding Duplicate Ledger Entries
 
-Giả sử payment provider gửi webhook **payment_succeeded**. Ứng dụng phải xác thực chữ ký, kiểm tra trạng thái và có unique constraint trên **provider_transaction_id** hoặc idempotency key đáng tin trước khi ghi ledger.
+Suppose a payment provider sends a **payment_succeeded** webhook. The application must verify signatures, validate state, and enforce a unique constraint on **provider_transaction_id** or a reliable idempotency key before recording a ledger entry.
 
-Trong một transaction nội bộ, có thể cập nhật trạng thái đơn hàng, thêm bản ghi ledger và outbox. Nếu webhook đến lại, thao tác phải trả kết quả đã xử lý mà không cộng tiền/lặp xuất kho lần hai.
+Within an internal transaction, update order status, insert the ledger row, and insert an outbox event. If the webhook arrives again, return an already-processed result without double-crediting or double-shipping.
 
-Sau restore về một mốc trước webhook, provider bên ngoài vẫn có giao dịch đã thành công. **Không gọi charge lại chỉ vì database đang hiển thị PENDING**. Thay vào đó, chạy một tác vụ reconciliation đọc lịch sử provider/settlement có kiểm soát, phát hiện thiếu ledger và cập nhật theo quy tắc kế toán được phê duyệt.
+After restoring to a timestamp prior to the webhook, the external provider still holds the completed payment. **Never re-charge just because the restored DB shows PENDING.** Instead, run a controlled reconciliation job reading provider history/settlement reports, identify missing ledger entries, and post updates under approved accounting rules.
 
-### 4.4. Những bất biến cần được ghi thành yêu cầu
+### 4.4. Invariants That Must Be Documented as Requirements
 
-| Bất biến | Ràng buộc/kiểm soát | Kiểm tra sau restore |
+| Invariant | Constraint / Control | Post-Restore Check |
 | --- | --- | --- |
-| Số tiền không bị ghi hai lần | Unique provider transaction ID + idempotency | Không trùng giao dịch trong ledger |
-| Một đơn không có hai shipment cùng loại | Unique business key phía hệ thống shipping | Đối soát các sự kiện giao hàng đã gửi |
-| Tồn kho không âm | Transaction có điều kiện + ràng buộc dữ liệu | Tìm SKU có số lượng âm |
-| Tổng số tiền thanh toán đúng | Ledger rõ trạng thái + reconciliation | So ledger nội bộ với provider |
-| Đơn hàng có quan hệ dữ liệu đầy đủ | Foreign key/validation phù hợp | Kiểm tra orphan records |
-| Mỗi hóa đơn tra cứu được | Metadata OSS object + DB reference | Đối chiếu object tồn tại và đúng version |
+| Funds are not booked twice | Unique provider transaction ID + idempotency | No duplicate transactions in ledger |
+| One order has at most one shipment of a type | Unique business key on shipping side | Reconcile emitted shipping events |
+| Inventory never negative | Conditional transaction + data constraints | Query SKUs with negative quantity |
+| Total payment amount accurate | Clear ledger status + reconciliation | Compare internal ledger vs. provider |
+| Orders have complete relational data | Appropriate foreign keys/validation | Check for orphan records |
+| Every invoice is retrievable | OSS object metadata + DB reference | Verify object existence and exact version |
 
-Không phải mọi bất biến đều kiểm tra được bằng SQL; đặc biệt số tiền thực thu, email đã gửi và shipment đã đặt phải đối chiếu với **nguồn sự thật bên ngoài**.
+Not every invariant can be checked via SQL alone; captured amounts, sent emails, and booked shipments must be reconciled against **external sources of truth**.
 
-## 5. Lựa chọn phương pháp sao lưu cho database
+## 5. Choosing Database Backup Methods
 
-### 5.1. Physical backup và snapshot
+### 5.1. Physical Backups and Snapshots
 
-**Physical backup** và snapshot phù hợp cho việc khôi phục toàn instance/database với dữ liệu lớn, nhưng phải được tạo qua cơ chế **có hiểu biết về database engine** hoặc cơ chế snapshot đảm bảo tính nhất quán tương ứng. Không tự chụp riêng từng disk của một database đang ghi mà bỏ qua redo/binlog hoặc ranh giới đồng bộ.
+**Physical backups** and snapshots suit full-instance/database recovery for large datasets, provided they are created via a **database-engine-aware** mechanism or a snapshot mechanism guaranteeing appropriate consistency. Never snapshot individual disks of a live writing DB while ignoring redo/binlog ordering or synchronization boundaries.
 
-Ưu điểm thường gặp:
+Common advantages:
 
-- Khôi phục nhiều dữ liệu nhanh hơn so với import logic trong một số trường hợp.
-- Thường được hệ thống RDS quản lý theo chính sách backup của sản phẩm.
-- Có thể kết hợp transaction log để đạt điểm khôi phục chi tiết hơn nếu dịch vụ hỗ trợ.
+- Faster recovery of large volumes than logical imports in many cases.
+- Often managed directly by RDS according to product backup policies.
+- Can combine with transaction logs for finer recovery points when supported.
 
-Giới hạn:
+Limitations:
 
-- Khả năng khôi phục từng bảng hoặc một schema phụ thuộc dịch vụ/engine và tính năng.
-- Snapshot đúng ở cấp storage/database chưa bảo đảm business consistency với payment gateway hay OSS.
-- Thời gian restore, tính sẵn sàng vùng đích và chi phí phụ thuộc dung lượng, loại instance và chính sách retention.
+- Per-table or per-schema restore availability depends on service/engine and features.
+- Storage/database-level snapshot consistency does not guarantee business consistency with payment gateways or OSS.
+- Restore duration, target-region availability, and cost depend on size, instance class, and retention settings.
 
-### 5.2. Logical backup
+### 5.2. Logical Backups
 
-**Logical backup** xuất schema/data dưới dạng SQL hoặc format logic. Phù hợp cho migration, khôi phục chọn lọc và kiểm tra cấu trúc dữ liệu ở mức logic, nhưng có thể chậm với database rất lớn và thường cần xử lý riêng một số đối tượng như user, privilege, routine, trigger, event hoặc extension.
+**Logical backups** export schemas/data as SQL or logical formats. They suit migrations, selective recovery, and logical schema inspection, though they can be slow on massive databases and often require separate handling for users, privileges, routines, triggers, events, or extensions.
 
-Với MySQL/InnoDB, **mysqldump --single-transaction** có thể tạo consistent snapshot cho các bảng transactional trong một transaction đọc. Nó **không đảm bảo nhất quán** cho bảng non-transactional và có thể bị ảnh hưởng nếu DDL chạy song song; cần kiểm soát DDL trong lúc backup.
+For MySQL/InnoDB, **`mysqldump --single-transaction`** captures a consistent snapshot across transactional tables within one read transaction. It **does not guarantee consistency** for non-transactional tables and can be disrupted by concurrent DDL; control DDL during dumps.
 
-Ví dụ môi trường MySQL phù hợp, credential được cung cấp bằng **login path hoặc cơ chế bảo mật được phê duyệt**:
+Example in an appropriate MySQL environment with credentials supplied via **login paths or an approved secret mechanism**:
 
 ~~~bash
-# Tên host, user và database chỉ là placeholder.
-# Không nhúng password vào tham số CLI hoặc file công khai.
+# Host, user, and database names are placeholders only.
+# Never embed passwords in CLI arguments or public files.
 mysqldump \
   --host="<rds-mysql-private-endpoint>" \
   --user="<backup-read-user>" \
@@ -256,91 +256,91 @@ mysqldump \
   shopdb > shopdb-consistent.sql
 ~~~
 
-Lưu ý:
+Notes:
 
-1. Lệnh chỉ minh họa: quyền backup, phiên bản server/client, đặc điểm GTID, routine, events và cách lấy credential phải được điều chỉnh theo môi trường.
-2. Cần kiểm soát **schema changes (DDL)** trong suốt quá trình dump để tránh kết quả không nhất quán.
-3. Tệp dump chứa dữ liệu có thể rất nhạy cảm: mã hóa, đặt quyền, tránh ghi trực tiếp vào nơi công khai.
-4. Export này cho một **logical point-in-time snapshot** của các bảng hỗ trợ; nó không tự động cung cấp khả năng PITR tới mọi giây sau đó.
-5. Với database lớn, kiểm tra impact I/O, network, thời gian dump và khả năng phục hồi bằng restore test.
+1. Illustrative command only: backup privileges, server/client versions, GTID settings, routines, events, and credential handling must fit your environment.
+2. Control **schema changes (DDL)** throughout the dump to avoid inconsistent output.
+3. Dump files can contain highly sensitive data: encrypt, restrict permissions, and never write to public locations.
+4. This export yields a **logical point-in-time snapshot** of supported tables; it does not automatically provide second-by-second PITR afterward.
+5. For large databases, test I/O impact, network load, dump duration, and restorability via restore tests.
 
-Với PostgreSQL, **pg_dump** tạo snapshot nhất quán theo ngữ nghĩa database cho các đối tượng được export nhưng không thay thế backup/WAL archiving để PITR toàn cụm. Khi cần PITR, phải thiết kế physical backup và WAL theo cách môi trường được quản lý hỗ trợ.
+For PostgreSQL, **`pg_dump`** creates a database-semantically consistent snapshot of exported objects, yet does not replace physical backups/WAL archiving for cluster-wide PITR. When PITR is required, design physical backups and WAL per managed environment support.
 
-### 5.3. Backup transaction log và PITR
+### 5.3. Transaction Log Backups and PITR
 
-**Point-in-time recovery (PITR)** khôi phục database về thời điểm mong muốn bằng cách sử dụng bản sao nền và thông tin thay đổi phù hợp, ví dụ **binlog** của MySQL hoặc **WAL** của PostgreSQL. Trên RDS managed, tính năng và phạm vi PITR phụ thuộc engine, edition, backup policy, log retention và khả năng dịch vụ tại region.
+**Point-in-time recovery (PITR)** restores a database to a desired timestamp using a base backup plus change logs such as MySQL **binlogs** or PostgreSQL **WAL**. On managed RDS, PITR availability and scope depend on engine, edition, backup policy, log retention, and regional service support.
 
 ~~~mermaid
 flowchart LR
     F["Full/physical backup\n01:00"] --> L["Transaction logs\n01:00–09:56"]
-    L --> P["Chọn điểm khôi phục\n09:55:30"]
-    P --> R["Restore vào database mới"]
-    R --> V["Đối soát và kiểm thử"]
-    V --> C["Chuyển ứng dụng"]
+    L --> P["Select recovery point\n09:55:30"]
+    P --> R["Restore to new database"]
+    R --> V["Reconcile and test"]
+    V --> C["Cut over application"]
 ~~~
 
-Ví dụ giả định sự cố xóa nhầm bảng diễn ra lúc **09:56**. Backup nền lúc **01:00**, log còn đủ và có thể replay đến **09:55:30**. Việc khôi phục trước thao tác xóa có thể cứu dữ liệu, nhưng đồng thời **những transaction hợp lệ sau 09:55:30 không còn trong bản restored** nếu không được tái dựng/đối soát. Vì vậy phải so sánh với hệ thống thanh toán, queue và những dữ liệu phát sinh sau mốc khôi phục.
+Suppose an accidental table drop happens at **09:56**. With a **01:00** base backup and intact logs, you can replay to **09:55:30**. Restoring prior to the drop saves historical data, yet **valid transactions after 09:55:30 are absent from the restored DB** unless reconstructed/reconciled. You must therefore compare against payment systems, queues, and post-cutoff activity.
 
-Không giả định PITR luôn có độ phân giải một giây, không mất dữ liệu hoặc phục hồi toàn hệ thống tức thì; cần kiểm tra cửa sổ restore khả dụng và đo RPO/RTO thật.
+Do not assume PITR always has one-second granularity, zero data loss, or instant full-system restoration; inspect the usable restore window and measure actual RPO/RTO.
 
-### 5.4. So sánh phương án
+### 5.4. Method Comparison
 
-| Phương pháp | Tính nhất quán | Trường hợp phù hợp | Giới hạn |
+| Method | Consistency | Best Suited For | Limitations |
 | --- | --- | --- | --- |
-| Snapshot/storage crash-consistent | Cần recovery của engine và dữ liệu đồng bộ giữa volume | Backup hạ tầng nếu hỗ trợ đúng | Có thể không đủ an toàn cho DB đang ghi |
-| Managed RDS full/physical backup | Theo ngữ nghĩa backup của dịch vụ | Restore instance/database | Khả năng chọn lọc phụ thuộc engine và gói |
-| Logical dump transaction snapshot | Nhất quán transaction cho đối tượng/engine hỗ trợ | Migration, kiểm tra cấu trúc, restore chọn lọc | DDL/nontransactional tables, hiệu năng, không tự PITR |
-| Base backup + log/PITR | Có thể phục hồi tới điểm nằm trong retention hợp lệ | Xóa nhầm, lỗi ứng dụng được phát hiện muộn | Cần log đầy đủ và thử nghiệm restore |
-| Cross-region/cross-account backup | Khả năng phục hồi khi phạm vi sự cố lớn | Kế hoạch DR chống mất region/account | Chi phí, quyền, quy định dữ liệu và tính năng hỗ trợ |
+| Crash-consistent storage snapshot | Requires engine crash recovery and cross-volume sync | Infrastructure backups if properly supported | May be unsafe for live writing DBs |
+| Managed RDS full/physical backup | Per service backup semantics | Instance/database recovery | Selective granularity depends on engine and tier |
+| Logical dump transaction snapshot | Transaction-consistent for supported objects/engines | Migrations, schema inspection, selective restore | DDL/non-transactional tables, performance, no automatic PITR |
+| Base backup + logs/PITR | Recovers to timestamps within valid retention | Accidental deletes, late-detected app bugs | Needs intact logs and restore testing |
+| Cross-region/cross-account backup | Recovery for large-blast-radius outages | DR plans against region/account loss | Cost, permissions, data residency, feature support |
 
-## 6. Những dịch vụ Alibaba Cloud liên quan
+## 6. Relevant Alibaba Cloud Services
 
 ### 6.1. ApsaraDB RDS
 
-**ApsaraDB RDS** cung cấp các cơ chế backup/restore được quản lý tùy engine và edition. Khi thiết lập:
+**ApsaraDB RDS** provides managed backup/restore mechanisms depending on engine and edition. When configuring:
 
-1. Xác định **engine/version, instance type, region và edition**.
-2. Mở mục **backup/recovery** của RDS, đọc chính sách backup hiện tại.
-3. Kiểm tra full backup, thời gian backup, retention, log backup, khả năng PITR, vùng/instance đích được hỗ trợ.
-4. Tính toán dung lượng backup và ảnh hưởng tới chi phí, hiệu năng.
-5. Kiểm tra quyền RAM và khả năng tạo **instance khôi phục riêng** để diễn tập.
-6. Bật giám sát/cảnh báo trạng thái backup theo tính năng và quyền truy cập sẵn có.
+1. Identify **engine/version, instance type, region, and edition**.
+2. Open the RDS **backup/recovery** section and review active backup policies.
+3. Check full backups, backup windows, retention, log backups, PITR capability, and supported target regions/instances.
+4. Estimate backup storage usage and cost/performance impact.
+5. Verify RAM permissions and ability to provision a **separate restore instance** for drills.
+6. Enable backup status monitoring/alerts per available features and permissions.
 
-Không mặc định backup tự động có nghĩa là đã đủ thời hạn lưu trữ, có PITR hoặc có bản sao tại region khác. Khi đổi edition hoặc engine, cần kiểm tra lại các điều kiện này.
+Never assume automatic backups automatically mean adequate retention, PITR enabled, or copies in another region. Re-verify these conditions whenever changing editions or engines.
 
-### 6.2. Database Backup (DBS), Cloud Backup và OSS
+### 6.2. Database Backup (DBS), Cloud Backup, and OSS
 
-Alibaba Cloud cung cấp các sản phẩm sao lưu khác nhau, trong đó có **Database Backup (DBS)** và **Cloud Backup**, với khả năng sao lưu các nguồn dữ liệu được hỗ trợ. Chúng có thể bổ sung chiến lược RDS backup cho trường hợp cần chính sách tập trung, nguồn tự quản hoặc dạng lưu trữ riêng. Tuy nhiên:
+Alibaba Cloud offers dedicated backup products including **Database Backup (DBS)** and **Cloud Backup** for supported data sources. They can complement RDS backup strategies when centralized policies, self-managed sources, or separate storage formats are needed. However:
 
-- Không phải mọi DB engine, loại instance hay bản backup đều có hỗ trợ nhất quán và PITR giống nhau.
-- **OSS bucket lưu bản sao** chỉ là nơi giữ dữ liệu; OSS không tự biết transaction của MySQL.
-- Object versioning và replication có ích nhưng không thay thế hoàn toàn **backup độc lập** và thử nghiệm phục hồi.
-- Nếu dùng OSS chứa database dump, phải thiết kế encryption, access control, retention và kiểm tra khả năng restore.
-- Nếu cần tuân thủ hoặc chống ransomware, kiểm tra những cơ chế bất biến/WORM được dịch vụ và tài khoản hỗ trợ.
+- Consistency and PITR support differ across DB engines, instance types, and backup modes.
+- An **OSS bucket holding backups** is only object storage; OSS has no awareness of MySQL transactions.
+- Object versioning and replication help, yet do not completely replace **independent backups** and restore testing.
+- When storing database dumps in OSS, enforce encryption, access controls, retention, and restore verification.
+- For compliance or ransomware defense, inspect immutability/WORM features supported by the service and account.
 
-### 6.3. Các thành phần khác không được quên
+### 6.3. Other Components Not to Forget
 
-| Thành phần | Dữ liệu/trạng thái cần khôi phục | Công cụ/chiến lược khái quát |
+| Component | Data / State to Recover | High-Level Tool / Strategy |
 | --- | --- | --- |
-| ECS / ACK application | Cấu hình, image, network, deployment, secrets reference | IaC/GitOps, registry, KMS/secret management, backup nơi có trạng thái |
-| OSS hóa đơn | Object, version, metadata, quyền truy cập | OSS backup/versioning, inventory, object reconciliation |
-| Message queue | Sự kiện còn chờ, offset, deduplication state | Retention/replay theo dịch vụ; outbox và idempotent consumer |
-| Payment provider | Giao dịch thực tế đã ghi nhận | API reconciliation, settlement report, idempotency |
-| RDS | Data/schema, user/privileges, logs, backup | Managed backup + PITR khi được hỗ trợ; restore test |
-| RAM/KMS | Quyền truy cập, khóa mã hóa | Khôi phục quyền/khóa theo quy trình an toàn |
-| DNS/ALB | Routing/health check để chuyển sang hệ phục hồi | IaC, runbook, thử chuyển traffic |
+| ECS / ACK application | Config, images, network, deployments, secret refs | IaC/GitOps, registry, KMS/secret management, backup where stateful |
+| OSS invoices | Objects, versions, metadata, access permissions | OSS backup/versioning, inventory, object reconciliation |
+| Message queue | Pending events, offsets, deduplication state | Service-specific retention/replay; outbox and idempotent consumers |
+| Payment provider | Authoritative settled transactions | API reconciliation, settlement reports, idempotency |
+| RDS | Data/schemas, users/privileges, logs, backups | Managed backup + PITR where supported; restore tests |
+| RAM/KMS | Access permissions, encryption keys | Restore permissions/keys via secure workflows |
+| DNS/ALB | Routing/health checks to shift to recovered stack | IaC, runbooks, traffic cutover tests |
 
-**Đừng đưa private key hoặc mật khẩu database dạng rõ vào backup manifest hay repository**. Dữ liệu sao lưu mã hóa sẽ không sử dụng được nếu tổ chức không có phương án quản lý/khôi phục khóa KMS hợp lệ.
+**Never store plaintext private keys or database passwords inside backup manifests or repositories.** Encrypted backups become useless if the organization lacks valid KMS key management and recovery workflows.
 
-## 7. Thiết kế một điểm backup nhất quán với nghiệp vụ
+## 7. Designing a Business-Consistent Backup Point
 
-### 7.1. Xác định boundary và nguồn sự thật
+### 7.1. Defining Boundaries and Sources of Truth
 
-Trước khi chọn nút “Backup”, vẽ bản đồ dữ liệu:
+Before clicking "Backup," map the data flow:
 
 ~~~mermaid
 flowchart TD
-    A["Orders API trên ECS/ACK"] --> DB["RDS: orders,\ninventory, ledger, outbox"]
+    A["Orders API on ECS/ACK"] --> DB["RDS: orders,\ninventory, ledger, outbox"]
     A --> PG["Payment Provider"]
     DB --> W["Outbox Publisher"]
     W --> MQ["Message Queue"]
@@ -350,28 +350,28 @@ flowchart TD
     PG -. "payment IDs / settlement" .-> DB
 ~~~
 
-Ghi rõ **nguồn sự thật** cho từng thông tin:
+Explicitly record the **source of truth** for each record type:
 
-- Database RDS là nguồn chính cho đơn, tồn kho và ledger nội bộ.
-- Payment provider là nguồn đối soát tiền thực thu/hoàn ở hệ thống thanh toán bên ngoài.
-- Hệ thống shipping là nguồn đối soát vận đơn/giao hàng đã tạo.
-- OSS giữ nội dung file, còn database giữ khóa object/version và quan hệ với đơn.
-- Queue chỉ vận chuyển tác vụ; không được là nguồn duy nhất cho một giao dịch có tính tài chính nếu retention/replay không bảo đảm.
+- RDS database is authoritative for orders, inventory, and the internal ledger.
+- Payment provider is authoritative for captured/refunded funds externally.
+- Shipping system is authoritative for created waybills/shipments.
+- OSS stores file contents, while the DB stores object keys/versions and order links.
+- Queues only transport tasks; they must never serve as the sole record for financial transactions unless retention/replay guarantees hold.
 
-### 7.2. Điểm khôi phục an toàn cần gì?
+### 7.2. What Does a Safe Recovery Point Need?
 
-Một recovery point tốt có ít nhất:
+A solid recovery point includes at least:
 
-1. **Backup ID / snapshot ID** và engine/version.
-2. **Timestamp** theo giờ chuẩn với timezone rõ ràng, không trộn local time và UTC.
-3. **Log position/transaction sequence** khi công cụ hỗ trợ, đủ để xác định mốc khôi phục.
-4. **Application version/schema migration version** tương thích với dữ liệu.
-5. **High-water mark** của outbox/consumer hoặc checkpoint có thể tái dựng.
-6. **Object manifest** cho file không nằm trong DB transaction, kèm object key/version/checksum khi phù hợp.
-7. **Danh sách dependency**: payment transaction range, queue retention, KMS key, IAM policy.
-8. **Kết quả kiểm tra backup**: job status, checksum/độ tin cậy, người chịu trách nhiệm.
+1. **Backup ID / snapshot ID** and engine/version.
+2. **Timestamp** in a standard clock with explicit timezone, never mixing local time and UTC.
+3. **Log position/transaction sequence** where tool-supported, sufficient to anchor the restore point.
+4. **Application version/schema migration version** compatible with the data.
+5. **High-water mark** of outbox/consumers or a reconstructible checkpoint.
+6. **Object manifest** for files outside DB transactions, including keys/versions/checksums where helpful.
+7. **Dependency list**: payment transaction range, queue retention, KMS key, IAM policy.
+8. **Backup verification result**: job status, checksum/confidence, accountable owner.
 
-Một manifest ví dụ về metadata vận hành (không phải API chính thức của Alibaba Cloud):
+An example operational metadata manifest (not an official Alibaba Cloud API):
 
 ~~~yaml
 recovery_set_id: "shop-orders-2026-11-29T02:00Z"
@@ -394,109 +394,109 @@ verification:
   restore_test: "pending"
 ~~~
 
-Những trường trong ngoặc là **placeholder**. Không bịa log position hoặc checkpoint; nếu sản phẩm không cung cấp một marker nào đó, dùng phương thức theo dõi khác và ghi rõ giới hạn. Tệp manifest cần phân quyền, ký/xác thực toàn vẹn và gắn với một backup set cụ thể; việc một người tự nhập giá trị không làm chúng đáng tin.
+Bracketed fields are **placeholders**. Never fabricate log positions or checkpoints; if a product does not expose a marker, use another tracking method and document the limitation. Manifest files must be access-controlled, signed/integrity-checked, and tied to a specific backup set; manual human entry alone does not make them trustworthy.
 
-### 7.3. Có nên tạm dừng ghi khi backup?
+### 7.3. Should Writes Be Paused During Backup?
 
-Tùy mục tiêu RPO/RTO và khả năng engine:
+Depends on RPO/RTO targets and engine capabilities:
 
-| Cách | Khi dùng | Rủi ro/đánh đổi |
+| Approach | When Used | Risks / Trade-Offs |
 | --- | --- | --- |
-| Online consistent snapshot | Database hỗ trợ transaction-consistent backup | Cần kiểm tra log, DDL, các hệ thống ngoài DB |
-| Quiesce/maintenance window | Cần lấy checkpoint nhiều thành phần trong lúc traffic thấp | Gián đoạn ghi, cần kiểm soát worker và request đang chạy |
-| Outbox + reconciliation | Nhiều dịch vụ độc lập không có distributed transaction | Cần idempotency, reprocessing và đối soát |
-| Coordinated cut/checkpoint | Cần mốc đồng bộ rõ giữa DB, MQ và object store | Điều phối phức tạp, có thể tăng RTO/chi phí |
+| Online consistent snapshot | Database supports transaction-consistent online backup | Must track logs, DDL, and external systems |
+| Quiesce/maintenance window | Need multi-component checkpoint during low traffic | Write interruption; must drain workers and in-flight requests |
+| Outbox + reconciliation | Independent services without distributed transactions | Requires idempotency, reprocessing, and reconciliation |
+| Coordinated cut/checkpoint | Need sharp alignment across DB, MQ, and object store | Complex orchestration; can raise RTO/cost |
 
-Một phương án khả thi cho hệ thống đơn hàng là **online RDS backup + log retention + outbox + object manifest + reconciliation**. Không cần dừng mọi request mỗi ngày nếu thiết kế xử lý được sự lệch mốc, nhưng vẫn phải kiểm thử việc phục hồi sau sự cố thật.
+A viable architecture for an ordering system is **online RDS backups + log retention + outbox + object manifest + reconciliation**. Daily write pauses are unnecessary if the design handles timestamp skew, provided post-incident recovery is thoroughly tested.
 
-### 7.4. Phân biệt backup job hoàn thành và recovery set sẵn sàng
+### 7.4. Backup Job Completed vs. Recovery Set Ready
 
-Backup job báo thành công chỉ xác nhận một phần pipeline. Một recovery set chỉ nên được đánh dấu **ready** khi:
+A backup job reporting success confirms only one stage of the pipeline. Mark a recovery set **ready** only when:
 
-- Backup được xác nhận tồn tại, đúng engine/instance và nằm trong retention.
-- Log cần cho PITR còn đủ theo chính sách và độ trễ chuyển log được đo.
-- Có đủ metadata schema/release tương thích.
-- Các dữ liệu ngoài DB có manifest/khả năng reconciliation.
-- Quyền truy cập, khóa mã hóa và nguồn lực restore đã được kiểm tra.
-- Tối thiểu có kiểm tra tính hợp lệ của backup; diễn tập restore theo lịch vẫn là bắt buộc.
+- The backup is confirmed to exist, matches engine/instance, and lies within retention.
+- Logs needed for PITR are intact per policy and log-shipping lag is measured.
+- Compatible schema/release metadata is recorded.
+- Off-DB data has manifests/reconciliation paths.
+- Access permissions, encryption keys, and restore capacity are verified.
+- At minimum, backup validity checks ran; scheduled restore drills remain mandatory.
 
-## 8. Runbook khôi phục database nhất quán với nghiệp vụ
+## 8. Runbook for Business-Consistent Database Recovery
 
-### 8.1. Pha 0 — Chuẩn bị trước sự cố
+### 8.1. Phase 0 — Pre-Incident Preparation
 
-Chủ động chuẩn bị:
+Prepare proactively:
 
-- RPO/RTO và thứ tự ưu tiên cho từng ứng dụng.
-- Danh sách owners: SRE, DBA, security, đội payment, business operations.
-- Runbook restore theo engine, region, loại backup và nơi đặt khóa KMS.
-- Cách tạo RDS instance tạm để restore mà không ghi đè production.
-- Quyền RAM cho tài khoản DR, ngân sách và quota/capacity dự phòng.
-- Quy tắc kích hoạt chế độ read-only/maintenance để tránh dữ liệu mới đổ vào hệ thống đang bị lỗi.
-- Danh sách báo cáo đối soát và kịch bản kiểm thử nghiệp vụ.
+- RPO/RTO and recovery priority order per application.
+- Owner roster: SRE, DBA, security, payments team, business operations.
+- Restore runbooks per engine, region, backup type, and KMS key location.
+- Procedures to provision temporary RDS restore instances without overwriting production.
+- RAM access for DR accounts, budget approvals, and standby quotas/capacity.
+- Criteria for enabling read-only/maintenance mode to stop new data pouring into a broken system.
+- List of reconciliation reports and business test scripts.
 
-### 8.2. Pha 1 — Khoanh vùng và chọn điểm khôi phục
+### 8.2. Phase 1 — Containment and Recovery Point Selection
 
-Khi phát hiện dữ liệu sai hoặc bị xóa:
+Upon discovering corrupted or deleted data:
 
-1. **Dừng nguồn gây thay đổi sai**: rollback release, khóa quyền gây lỗi, tạm dừng job hoặc đưa API chịu ảnh hưởng vào maintenance theo phê duyệt.
-2. Bảo tồn **log, audit, binlog/WAL, sự kiện và dữ liệu provider** cho điều tra; không xóa bằng chứng.
-3. Xác định thời điểm bắt đầu lỗi bằng timeline đã đồng bộ UTC.
-4. Chọn recovery point trước lỗi và kiểm tra nó thuộc cửa sổ PITR khả dụng.
-5. Ước lượng lượng giao dịch hợp lệ phát sinh **sau recovery point**, chuẩn bị kế hoạch tái dựng/đối soát.
-6. Thông báo ảnh hưởng và xác nhận chủ thể ra quyết định trước khi thay dữ liệu production.
+1. **Stop the source of bad mutations**: roll back faulty releases, revoke offending credentials, pause jobs, or place affected APIs in approved maintenance mode.
+2. Preserve **logs, audits, binlogs/WAL, events, and provider records** for investigation; never destroy evidence.
+3. Pinpoint when corruption started on a UTC-synchronized timeline.
+4. Select a pre-fault recovery point and verify it lies inside the usable PITR window.
+5. Estimate valid transactions created **after the recovery point** and plan reconstruction/reconciliation.
+6. Communicate impact and obtain decision-maker approval before altering production data.
 
-**Ví dụ:** lỗi cập nhật giá xảy ra lúc **09:56:10**, người dùng vẫn tạo đơn hợp lệ lúc **09:56:30–10:05**. Nếu restore về **09:56:00**, mọi thay đổi sau mốc này cần được xem xét, không được coi là dữ liệu “chưa từng tồn tại”.
+**Example:** a pricing bug hits at **09:56:10**, while users place valid orders between **09:56:30 and 10:05**. Restoring to **09:56:00** requires handling every post-cutoff mutation rather than treating them as if they "never happened."
 
-### 8.3. Pha 2 — Khôi phục trong môi trường cô lập
+### 8.3. Phase 2 — Isolated Environment Restore
 
-Quy trình khái quát cho RDS:
+General RDS workflow:
 
-1. Chọn backup/PITR từ RDS Console/API theo khả năng engine và gói đang dùng.
-2. Ưu tiên **restore tới instance mới** hoặc môi trường cô lập để bảo toàn nguồn sự cố và tránh ghi đè vô thức.
-3. Xác minh VPC/vSwitch, security group, allowlist, TLS, RAM, KMS và quota.
-4. Không cho ứng dụng đang chạy tự động kết nối và **thực thi side effect** với dữ liệu khôi phục chưa kiểm tra.
-5. Kiểm tra engine/version, schema migrations, users/privileges, charset/timezone và các tùy chọn bảo mật cần thiết.
-6. Ghi lại thời gian restore thực tế, recovery point thực tế và các lỗi gặp phải.
+1. Select the backup/PITR target via RDS Console/API per supported engine and tier.
+2. Prefer **restoring to a new instance** or isolated environment to preserve incident forensics and prevent accidental overwrites.
+3. Verify VPC/vSwitch, security groups, allowlists, TLS, RAM, KMS, and quotas.
+4. Prevent live apps from connecting automatically and **executing side effects** against unverified restored data.
+5. Check engine/version, schema migrations, users/privileges, charset/timezone, and required security settings.
+6. Record actual restore duration, actual recovery point, and any encountered errors.
 
-Không mặc định cơ chế PITR khôi phục được cùng một cách trên mọi engine/edition; màn hình và thao tác chính xác phải bám theo hướng dẫn dịch vụ đang dùng.
+Never assume PITR behaves identically across all engines/editions; exact screens and operations must follow your active service documentation.
 
-### 8.4. Pha 3 — Kiểm tra tính toàn vẹn và bất biến
+### 8.4. Phase 3 — Integrity and Invariant Verification
 
-Trước khi cấp traffic, chạy các kiểm tra:
+Before routing traffic, run checks:
 
-**Kiểm tra cấu trúc:**
+**Structural checks:**
 
-- Schema, index, constraint, stored procedure, trigger, event/extension cần thiết có đủ không?
-- Migration version và application version có tương thích?
-- Row count, các tổng số kiểm chứng, bảng quan trọng và thời gian dữ liệu gần nhất có nằm trong phạm vi mong đợi?
-- Tài khoản/permission/secret reference cần thiết đã được khôi phục đúng mà không cấp quyền quá rộng?
+- Are all required schemas, indexes, constraints, stored procedures, triggers, and events/extensions present?
+- Are migration version and application version compatible?
+- Are row counts, control totals, key tables, and latest record timestamps within expectations?
+- Were needed accounts/permissions/secret references restored without granting excessive access?
 
-**Kiểm tra nghiệp vụ:**
+**Business checks:**
 
-- Không có đơn hàng thiếu bản ghi chi tiết hoặc tham chiếu khách hàng cần thiết.
-- Không có dòng ledger trùng provider transaction ID.
-- Tổng thu, hoàn, số dư nội bộ đối khớp với báo cáo provider.
-- Không có tồn kho âm ngoài quy tắc đã được phê duyệt.
-- Các outbox event ở trạng thái PENDING có thể phát lại an toàn.
-- Các object OSS mà database tham chiếu còn tồn tại hoặc có thể tái tạo.
+- No orders missing line items or required customer references.
+- No duplicate provider transaction IDs in the ledger.
+- Internal captured/refunded totals and balances reconcile with provider reports.
+- No negative inventory outside approved business rules.
+- `PENDING` outbox events can be replayed safely.
+- OSS objects referenced by the DB exist or can be regenerated.
 
-Một số truy vấn SQL minh họa, cần điều chỉnh theo schema thật:
+Illustrative SQL queries—adjust to your real schema:
 
 ~~~sql
--- 1. Phát hiện tồn kho âm.
+-- 1. Detect negative inventory.
 SELECT sku, available_quantity
 FROM inventory
 WHERE available_quantity < 0;
 
--- 2. Phát hiện trùng transaction ID trong sổ cái
--- (nên ngăn bằng UNIQUE constraint từ đầu).
+-- 2. Detect duplicate transaction IDs in ledger
+-- (should be prevented upfront by a UNIQUE constraint).
 SELECT provider_transaction_id, COUNT(*) AS occurrences
 FROM payment_ledger
 GROUP BY provider_transaction_id
 HAVING COUNT(*) > 1;
 
--- 3. Tìm đơn thiếu event tạo đơn trong bảng outbox,
--- chỉ là kiểm tra minh họa theo mô hình schema giả định.
+-- 3. Find orders missing an order-created event in outbox;
+-- illustrative check against a hypothetical schema.
 SELECT o.order_id
 FROM orders o
 LEFT JOIN order_events e
@@ -504,309 +504,309 @@ LEFT JOIN order_events e
  AND e.event_type = 'ORDER_CREATED'
 WHERE e.event_id IS NULL;
 
--- 4. Tổng hợp số tiền đã ghi nhận, cần đối soát
--- theo currency, trạng thái và logic kế toán thực.
+-- 4. Summarize settled amounts; reconcile by currency,
+-- status, and actual accounting logic.
 SELECT currency, SUM(amount) AS ledger_total
 FROM payment_ledger
 WHERE status = 'SETTLED'
 GROUP BY currency;
 ~~~
 
-Các truy vấn này không đủ để chứng minh nghiệp vụ an toàn. Ví dụ một giao dịch thanh toán đã xảy ra **bên ngoài** nhưng hoàn toàn thiếu trong database được restore sẽ không thể hiện thành một dòng trùng. Phải so **settlement report/payment provider** và xử lý chênh lệch.
+These queries alone cannot prove business safety. For instance, an **externally** completed payment completely absent from the restored DB will never show up as a duplicate row. You must cross-check **settlement reports/payment providers** and resolve discrepancies.
 
-### 8.5. Pha 4 — Reconciliation và phát lại sự kiện
+### 8.5. Phase 4 — Reconciliation and Event Replay
 
-Một quy trình có kiểm soát:
+A controlled process:
 
-1. Lấy các giao dịch payment/shipping từ nguồn bên ngoài trong cửa sổ chứa recovery point đến thời điểm hiện tại.
-2. So sánh bằng **business key ổn định**: order ID, provider transaction ID, shipment ID.
-3. Phân loại: có ở cả hai, chỉ có ở hệ thống ngoài, chỉ có trong DB, trạng thái không khớp.
-4. Với những giao dịch thiếu, tái dựng hoặc tạo bản ghi bù trừ theo quy trình nghiệp vụ **có audit**; không chạy UPDATE/INSERT hàng loạt tùy tiện.
-5. Phát lại outbox hoặc queue message qua **consumer idempotent**, có giới hạn rate, dry run khi phù hợp.
-6. Kiểm tra số liệu đối soát trước/sau, ghi người phê duyệt mọi quyết định can thiệp.
+1. Pull payment/shipping records from external providers covering the window from recovery point to present.
+2. Match using **stable business keys**: order ID, provider transaction ID, shipment ID.
+3. Classify into: present in both, external-only, DB-only, or status mismatch.
+4. For missing records, reconstruct or post compensating records via **audited** business workflows; never run ad-hoc bulk `UPDATE`/`INSERT` statements.
+5. Replay outbox or queue messages through **idempotent consumers** with rate limits and dry runs where helpful.
+6. Verify pre/post reconciliation figures and log approvers for every manual adjustment.
 
-Với giao dịch tài chính, nghiệp vụ quyết định cách bù trừ đúng; kỹ thuật không tự ý “đặt mọi đơn về PAID” chỉ vì payment provider có trạng thái success. Cần xét cả refund, chargeback, partial capture và các trạng thái trung gian.
+For financial transactions, business owners decide proper compensation; engineering must never blindly "set every order to PAID" solely because the payment provider shows success. Account for refunds, chargebacks, partial captures, and intermediate states.
 
-### 8.6. Pha 5 — Cutover và xác nhận dịch vụ
+### 8.6. Phase 5 — Cutover and Service Verification
 
-Khi dữ liệu đã đạt điều kiện vận hành:
+Once data meets operational readiness:
 
-1. Xác nhận ứng dụng dùng đúng endpoint DB mới và cấu hình schema phù hợp.
-2. Khởi động consumer/job theo thứ tự, kiểm tra không phát lại side effect trái quy tắc.
-3. Điều chỉnh DNS/ALB/config/secret reference theo runbook và có phê duyệt.
-4. Chuyển một phần traffic để kiểm tra khi kiến trúc cho phép; theo dõi error rate, latency, connection pool và thông số database.
-5. Kiểm tra luồng **đặt hàng → thanh toán test → ghi kho → hóa đơn → giao hàng test** trong hệ thống được phép.
-6. Mở rộng traffic dần, tiếp tục theo dõi số lượng giao dịch chưa đối soát và RTO thực tế.
-7. Khi kết thúc, lưu toàn bộ timeline, bằng chứng restore và quyết định kinh doanh.
+1. Confirm the application points to the new DB endpoint with compatible schema settings.
+2. Start consumers/jobs in order, verifying no unauthorized side effects replay.
+3. Update DNS/ALB/configs/secret references per approved runbook.
+4. Shift a canary slice of traffic where supported; monitor error rates, latency, connection pools, and DB metrics.
+5. Test the **place order → test payment → stock update → invoice → test shipment** flow in authorized scope.
+6. Ramp traffic gradually while tracking unreconciled transactions and actual RTO.
+7. Afterward, archive the complete timeline, restore evidence, and business sign-offs.
 
-Không xóa ngay instance nguồn hoặc backup cũ sau khi cutover; retention và kế hoạch dọn dẹp phải tuân theo yêu cầu điều tra, dữ liệu và chi phí.
+Do not delete the old source instance or prior backups immediately after cutover; retention and cleanup must follow forensics, data governance, and cost policies.
 
-## 9. Phục hồi đồng bộ với OSS và các hệ thống ngoài database
+## 9. Synchronized Recovery with OSS and External Systems
 
-### 9.1. OSS object không nằm trong transaction MySQL
+### 9.1. OSS Objects Outside MySQL Transactions
 
-Ứng dụng có thể ghi metadata hóa đơn vào RDS và upload PDF lên OSS. Hai hành động thường **không commit nguyên tử**.
+An application may write invoice metadata to RDS and upload a PDF to OSS. These two operations normally **do not commit atomically**.
 
-Một chiến lược thực dụng:
+A pragmatic strategy:
 
-- Dùng key có cấu trúc ổn định theo order ID/document version.
-- Upload object và kiểm tra kết quả qua checksum/ETag theo đặc tính upload thực tế; không suy ra checksum nội dung từ mọi ETag trong mọi hình thức upload.
-- Ghi trạng thái tài liệu **PENDING/AVAILABLE** trong DB, có retry và reconciliation.
-- Khi restore DB, đối chiếu object references bằng inventory/HEAD hoặc API được hỗ trợ.
-- Với object thiếu, tái tạo từ dữ liệu nguồn nếu hợp pháp và có đủ thông tin; với object thừa, đừng tự động xóa nếu chưa xác minh retention và tác động nghiệp vụ.
-- Nếu cần khôi phục phiên bản tài liệu theo thời điểm, sử dụng object versioning/backup với quyền và retention tương ứng.
+- Use deterministic key structures derived from order ID/document version.
+- Upload objects and check results via checksums/ETags per upload mechanics; never assume ETag equals content MD5 across all upload modes.
+- Record document status **PENDING/AVAILABLE** in the DB with retries and reconciliation.
+- Upon DB restore, verify object references via inventory/HEAD or supported APIs.
+- For missing objects, regenerate from source data if legal and sufficient data exists; for extra objects, never auto-delete before confirming retention and business impact.
+- If point-in-time document versions are required, use object versioning/backups with matching permissions and retention.
 
-### 9.2. Khi consumer đã xử lý một sự kiện trước backup
+### 9.2. When a Consumer Already Processed a Pre-Backup Event
 
-Giả sử database được restore về lúc 10:00 nhưng shipping consumer đã đặt đơn giao hàng lúc 10:03. Outbox được phục hồi có thể có trạng thái PENDING và phát lại event. Để tránh shipment kép:
+Suppose the database restores to 10:00, yet the shipping consumer already booked a shipment at 10:03. The restored outbox may still hold `PENDING` and re-emit the event. To prevent duplicate shipments:
 
-1. Dùng **event_id** cố định qua mọi lần retry.
-2. Consumer lưu bảng deduplication hoặc nghiệp vụ dùng unique idempotency key.
-3. Kiểm tra với shipping provider bằng order/shipment reference trước khi tạo mới.
-4. Ghi lại kết quả đối soát và xác nhận trạng thái cuối trong DB.
+1. Keep **event_id** stable across all retries.
+2. Maintain a consumer deduplication table or enforce a unique business idempotency key.
+3. Query the shipping provider by order/shipment reference before creating a new shipment.
+4. Log reconciliation outcomes and update final status in the DB.
 
-Một bảng deduplication tự nó cũng có thể bị rollback khi khôi phục database của consumer. Vì vậy, các side effect ngoài hệ thống cần cơ chế idempotency/cross-check ở đích và khả năng replay toàn tuyến, không phụ thuộc duy nhất vào một cờ đã xử lý trong DB vừa được restore.
+A deduplication table itself can be rolled back when the consumer's database is restored. Therefore, external side effects require idempotency/cross-checks at the target and full-pipeline replay safety rather than relying solely on a processed flag inside the restored DB.
 
-### 9.3. Nhiều database và microservices
+### 9.3. Multiple Databases and Microservices
 
-Nếu hệ thống có **orders DB**, **payment DB** và **inventory DB** riêng, mỗi backup có thể transaction-consistent nhưng các thời điểm khác nhau. Không thể khẳng định cả hệ thống business-consistent chỉ vì mọi backup job cùng báo success.
+When a system maintains separate **orders DB**, **payment DB**, and **inventory DB**, each backup may be transaction-consistent at a slightly different timestamp. Never declare the overall system business-consistent merely because every backup job succeeded.
 
-Các cách giải quyết:
+Solutions:
 
-- Thiết kế event log/outbox, idempotent consumers và compensation để đối soát khi khôi phục từng service.
-- Duy trì một **recovery cut** có mốc thời gian/checkpoint rõ ràng; điều phối tạm dừng ghi trong maintenance window nếu cần và khả thi.
-- Với nghiệp vụ yêu cầu chặt chẽ, định nghĩa thứ tự khôi phục service, phiên bản schema và các kịch bản xử lý replay.
-- Giữ dữ liệu các event trong khoảng rollback và quyền truy cập để lấy lịch sử từ hệ thống ngoài.
-- Chỉ gọi là “atomic snapshot toàn hệ thống” khi có cơ chế được chứng minh hỗ trợ và đã kiểm thử, không suy ra từ đồng hồ timestamp.
+- Use event logs/outbox, idempotent consumers, and compensation to reconcile across independently restored services.
+- Maintain a **recovery cut** with explicit timestamps/checkpoints; coordinate write pauses in a maintenance window when feasible and needed.
+- For strict domains, define service restore order, schema versions, and replay handling scenarios.
+- Retain event data across rollback windows and keep access to fetch external history.
+- Call something a "system-wide atomic snapshot" only when a proven mechanism exists and has been tested—never infer it from wall-clock timestamps.
 
-## 10. An toàn backup: bảo mật, bất biến và khả năng truy cập
+## 10. Backup Safety: Security, Immutability, and Accessibility
 
-### 10.1. Quyền hạn tối thiểu và tách biệt chức năng
+### 10.1. Least Privilege and Separation of Duties
 
-Không dùng chung một tài khoản RAM toàn quyền cho ứng dụng, job backup và nhân viên phục hồi. Tách:
+Do not share one full-admin RAM account across the application, backup jobs, and recovery operators. Separate:
 
-| Vai trò | Nhiệm vụ | Quyền nên giới hạn |
+| Role | Responsibilities | Permissions to Restrict |
 | --- | --- | --- |
-| Application runtime | Đọc/ghi dữ liệu nghiệp vụ bình thường | Không có quyền xóa backup hoặc thay retention |
-| Backup job/managed service | Thực hiện backup và ghi metadata | Chỉ nguồn/đích cần thiết theo cơ chế hỗ trợ |
-| Recovery operator | Tạo restore instance và thực hiện diễn tập | Quyền hạn được phê duyệt, không mặc nhiên được xóa nguồn |
-| Security/auditor | Kiểm tra cấu hình, truy cập và log | Ưu tiên read-only |
-| KMS/security admin | Quản lý key/policy theo mô hình phân quyền | Không tùy tiện sửa/xóa dữ liệu backup |
+| Application runtime | Normal business data reads/writes | Cannot delete backups or alter retention |
+| Backup job/managed service | Execute backups and write metadata | Scoped only to required sources/targets per mechanism |
+| Recovery operator | Provision restore instances and run drills | Approved scope only; cannot delete production sources by default |
+| Security/auditor | Inspect configs, access, and logs | Prefer read-only |
+| KMS/security admin | Manage keys/policies per governance | Cannot arbitrarily alter/delete backup data |
 
-Quyền RAM, key policy và tài khoản khác nhau cần được thiết kế phù hợp khả năng từng dịch vụ. Với dữ liệu nhạy cảm, nên có quy trình phê duyệt khi restore bản thật vào môi trường lab; ưu tiên masking hoặc dữ liệu tổng hợp khi diễn tập.
+Design RAM permissions, key policies, and account boundaries per service capabilities. Sensitive datasets require approval before restoring real data to lab environments; prefer masking or synthetic data in drills.
 
-### 10.2. Bảo vệ dữ liệu backup
+### 10.2. Protecting Backup Data
 
-- **Encryption at rest** theo khả năng dịch vụ; kiểm tra key mặc định hay customer-managed key đáp ứng yêu cầu.
-- **TLS/encryption in transit** cho chuyển dump/object giữa các môi trường.
-- **Access logs và audit** cho hành động tạo, đọc, thay đổi, xóa hoặc restore backup.
-- **Retention/immutability** phù hợp quy định; nếu có cơ chế Object Lock/WORM/immutable backup thì xác minh chức năng, edition và cách khóa chính sách trước khi áp dụng.
-- **Bản sao tách biệt** account/region hoặc phương án offline/isolated khi mô hình đe dọa yêu cầu. Replication đồng bộ xóa lỗi có thể không đủ để chống ransomware.
-- **Khôi phục khóa:** không chỉ bảo vệ ciphertext mà còn đảm bảo key vẫn được phép sử dụng khi cần restore.
-- **Kiểm soát dữ liệu cá nhân:** tránh dump dữ liệu thật ra laptop và không để log lộ password, token, thông tin thanh toán.
+- **Encryption at rest** per service capability; verify whether default keys or customer-managed keys satisfy requirements.
+- **TLS/encryption in transit** when transferring dumps/objects between environments.
+- **Access logs and auditing** for backup creation, reads, edits, deletions, or restores.
+- **Retention/immutability** matching regulations; if using Object Lock/WORM/immutable backups, verify feature support, edition, and policy locking before enabling.
+- **Separate copies** across accounts/regions or offline/isolated options when the threat model demands. Replication that propagates deletes is insufficient against ransomware.
+- **Key recovery:** protect not only ciphertext, but also ensure keys remain usable at restore time.
+- **Personal data controls:** avoid dumping real data to laptops and keep passwords, tokens, and payment details out of logs.
 
-Quy tắc **3-2-1** có thể dùng làm mục tiêu tư duy (nhiều bản sao, nhiều loại/phạm vi lưu trữ, một bản tách biệt), nhưng cách hiện thực trên cloud phải xét cost, compliance, encryption và nhu cầu restore.
+The **3-2-1** rule serves as a useful mental model (multiple copies, multiple storage types/scopes, one off-site copy), but cloud implementation must weigh cost, compliance, encryption, and restore needs.
 
-### 10.3. Retention không phải càng dài càng tốt
+### 10.3. Longer Retention Is Not Always Better
 
-Giữ log dài hơn có thể tăng cửa sổ PITR và chi phí; giữ quá ngắn có thể không cứu được lỗi dữ liệu chỉ phát hiện sau nhiều ngày. Chọn retention theo:
+Keeping logs longer extends the PITR window and increases cost; keeping them too short misses corruption discovered days later. Choose retention based on:
 
-1. Khoảng trễ tối đa phát hiện lỗi ứng dụng/nhầm lẫn của người dùng.
-2. RPO, loại dữ liệu và yêu cầu phục hồi từng thời điểm.
-3. Quy định pháp lý và lịch lưu hồ sơ.
-4. Chi phí storage, log, cross-region backup và egress.
-5. Khả năng thực hiện các nghĩa vụ bảo vệ và xóa dữ liệu khi có yêu cầu hợp lệ.
+1. Maximum detection delay for app bugs or user mistakes.
+2. RPO, data type, and point-in-time recovery requirements.
+3. Legal regulations and record-keeping schedules.
+4. Costs of storage, logs, cross-region backups, and egress.
+5. Ability to fulfill data protection and lawful erasure obligations.
 
-Backup đã hết hạn phải được dọn theo cơ chế được quản trị, không xóa tự phát khi còn yêu cầu giữ bằng chứng sự cố hoặc dữ liệu.
+Expired backups should be pruned through governed processes rather than ad-hoc deletion while incident evidence or retention holds apply.
 
-## 11. Giám sát chất lượng backup và cảnh báo
+## 11. Monitoring Backup Quality and Alerting
 
-### 11.1. Dashboard quan sát backup
+### 11.1. Backup Observability Dashboard
 
-| Tín hiệu | Ý nghĩa | Hành động |
+| Signal | Meaning | Action |
 | --- | --- | --- |
-| Last successful backup time | Tuổi của bản backup thành công gần nhất | Cảnh báo vượt lịch/retention mục tiêu |
-| Backup job failures | Backup thất bại hoặc không có bằng chứng hoàn thành | Kiểm tra API error, quyền, dung lượng |
-| Log backup/PITR available window | Khả năng phục hồi tới điểm cần thiết | Cảnh báo cửa sổ PITR không đáp ứng RPO |
-| Backup duration và size | Xu hướng thời gian/dung lượng | Dự báo chi phí và RTO |
-| Restore test success rate | Backup có thể thực sự sử dụng không | Diễn tập, sửa runbook |
-| Reconciliation discrepancies | Chênh lệch giữa DB và hệ thống ngoài | Phân loại và xử lý theo nghiệp vụ |
-| Key/credential health | Khả năng dùng key và quyền để restore | Kiểm tra KMS, RAM, rotation |
+| Last successful backup time | Age of newest successful backup | Alert if past target schedule/retention |
+| Backup job failures | Failed backups or missing completion evidence | Check API errors, permissions, capacity |
+| Log backup/PITR available window | Ability to recover to required timestamps | Alert when PITR window fails RPO |
+| Backup duration and size | Time and volume trends | Forecast cost and RTO |
+| Restore test success rate | Whether backups are actually usable | Run drills, fix runbooks |
+| Reconciliation discrepancies | Drift between DB and external systems | Triage and resolve per business rules |
+| Key/credential health | Ability to use keys and restore permissions | Check KMS, RAM, rotation |
 
-Trong Alibaba Cloud có thể kết hợp thông tin từ RDS/DBS, hệ thống audit, **CloudMonitor**, **Simple Log Service (SLS)** và các công cụ vận hành khác nếu đã tích hợp. Tên metric/alert tùy sản phẩm, không giả định có sẵn tất cả các chỉ số trong bảng.
+On Alibaba Cloud, combine signals from RDS/DBS, audit systems, **CloudMonitor**, **Simple Log Service (SLS)**, and existing operational tools where integrated. Exact metric/alert names depend on the product; do not assume every metric above exists out of the box.
 
-### 11.2. Ngưỡng cảnh báo minh họa
+### 11.2. Illustrative Alert Thresholds
 
-- Quá một chu kỳ backup dự kiến mà chưa có bản backup thành công: **warning hoặc critical** tùy RPO.
-- PITR window không chứa recovery point theo chính sách: **critical** cho dữ liệu tài chính.
-- Không restore test thành công trong kỳ bắt buộc: **cảnh báo tuân thủ**.
-- KMS key bị disabled hoặc quyền restore bị từ chối: **critical** cho khả năng khôi phục.
-- Tăng bất thường số transaction không đối soát được: **cảnh báo nghiệp vụ**, khác với lỗi backup thuần kỹ thuật.
+- More than one expected backup cycle without a successful backup: **warning or critical** per RPO.
+- PITR window fails to cover required recovery points: **critical** for financial data.
+- No successful restore test within mandatory period: **compliance warning**.
+- KMS key disabled or restore permission denied: **critical** for recoverability.
+- Abnormal spike in unreconcilable transactions: **business alert**, distinct from pure technical backup errors.
 
-Các ngưỡng này phải do owner đặt dựa trên mục tiêu và chi phí. Một job thành công không thể thay thế **restore drill**.
+Owners must calibrate thresholds around objectives and cost. A succeeded job never replaces a **restore drill**.
 
-## 12. Diễn tập khôi phục định kỳ
+## 12. Periodic Recovery Drills
 
-### 12.1. Vì sao phải restore thử?
+### 12.1. Why Run Restore Tests?
 
-Một bản backup có thể tồn tại nhưng không phục hồi được vì file hỏng, thiếu transaction log, sai phiên bản engine, thiếu KMS key, không đủ quota, thiếu network path hoặc thiếu quyền RAM. Một database có thể restore được nhưng ứng dụng không chạy vì schema/release không tương thích.
+A backup can exist yet fail to restore due to file corruption, missing transaction logs, engine version mismatch, missing KMS keys, insufficient quotas, broken network paths, or missing RAM permissions. A database may restore while the app fails to start due to schema/release incompatibility.
 
-Vì vậy, **restore test** là phép đo thật của RTO/RPO và business consistency, không chỉ là bằng chứng cho auditor.
+Thus **restore tests** are the real measurement of RTO/RPO and business consistency, not just an audit checkbox.
 
-### 12.2. Kịch bản drill
+### 12.2. Drill Scenarios
 
-Thiết kế ít nhất các tình huống:
+Include at least these scenarios:
 
-| Kịch bản | Mục tiêu | Dữ liệu cần đo |
+| Scenario | Objective | Measurements Needed |
 | --- | --- | --- |
-| Xóa nhầm một bảng | Phục hồi trước thao tác sai | Khả năng PITR và lượng giao dịch hợp lệ bị rollback |
-| Lỗi ghi sai dữ liệu trong 2 giờ | Tìm mốc an toàn và đối soát | Timeline, chênh lệch payment/order, recovery effort |
-| RDS instance mất khả dụng | Khôi phục sang instance mới | Thời gian cấp phát, network, cutover |
-| Một region không dùng được | Khôi phục từ bản sao vùng khác khi chính sách hỗ trợ | Dữ liệu còn, quyền KMS, DNS, cost/latency |
-| Outbox replay sau restore | Không tạo trùng side effect | Số event lặp, idempotency, trạng thái ngoài |
-| Backup bị xóa/đổi quyền | Xác minh khả năng chống thao túng | IAM, immutable copy, audit, alternate access |
+| Accidental table deletion | Recover to before bad action | PITR capability and volume of valid transactions rolled back |
+| Bad writes for 2 hours | Locate safe point and reconcile | Timeline, payment/order drift, recovery effort |
+| RDS instance unavailable | Recover to new instance | Provisioning time, networking, cutover |
+| Region unavailable | Recover from off-region copy if policy supports | Data intact, KMS rights, DNS, cost/latency |
+| Post-restore outbox replay | Zero duplicate side effects | Duplicate count, idempotency, external state |
+| Backup deletion/permission tampering | Verify tamper resistance | IAM, immutable copies, audits, alternate access |
 
-### 12.3. Quy trình drill tối thiểu
+### 12.3. Minimum Drill Procedure
 
-1. Chọn một backup set gần đây và lập **recovery point cụ thể**.
-2. Tạo môi trường restore cách ly, ngăn callback hoặc tác vụ thật gửi email/thu tiền.
-3. Restore database bằng cơ chế chính thức được hỗ trợ.
-4. Chạy kiểm tra schema, constraints, row count, query nghiệp vụ và giả lập luồng API.
-5. Đối soát với dữ liệu payment/shipping **được anonymize hoặc môi trường test**.
-6. Đo RPO thực tế, RTO kỹ thuật, RTO nghiệp vụ, chi phí và các bước cần can thiệp.
-7. Ghi nhận sự cố của drill và cập nhật runbook.
-8. Dọn môi trường test theo quy trình, bảo đảm không xóa bản backup gốc.
+1. Select a recent backup set and specify an exact **recovery point**.
+2. Create an isolated restore environment, blocking callbacks or live jobs from sending emails/charging cards.
+3. Restore the database via an official supported mechanism.
+4. Run schema, constraint, row count, business query, and simulated API flow checks.
+5. Reconcile against **anonymized or test-environment** payment/shipping data.
+6. Measure actual RPO, technical RTO, business RTO, cost, and manual intervention steps.
+7. Log drill issues and update runbooks.
+8. Clean up test environments cleanly without deleting source backups.
 
-Drill cần có người chịu trách nhiệm và thời gian lặp lại phù hợp tầm quan trọng. Nếu thay đổi engine/edition, schema lớn, KMS, region hoặc chiến lược backup, cần kiểm thử lại thay vì chờ lịch quý/năm tiếp theo.
+Drills need an owner and cadence proportional to criticality. Whenever changing engines/editions, major schemas, KMS, regions, or backup strategies, retest immediately rather than waiting for the next quarterly/annual schedule.
 
-## 13. Ví dụ bài thực hành: khôi phục đơn hàng về trước sự cố
+## 13. Practical Exercise Example: Recovering Orders Before an Incident
 
-### 13.1. Đề bài
+### 13.1. Scenario
 
-Một ứng dụng đơn hàng dùng **RDS MySQL**, **OSS** lưu PDF hóa đơn và message service để gửi nhiệm vụ giao hàng. Lúc **09:56 UTC**, một release lỗi cập nhật sai trạng thái một nhóm đơn. Đội vận hành phát hiện lúc **10:10 UTC**. Hệ thống còn backup nền trước đó và log/PITR khả dụng theo giả định bài lab.
+An ordering application uses **RDS MySQL**, **OSS** for PDF invoices, and a messaging service for shipping tasks. At **09:56 UTC**, a buggy release corrupts statuses across a batch of orders. Operations detects it at **10:10 UTC**. Prior base backups and PITR logs are available per lab assumptions.
 
-Giả sử mục tiêu:
+Assume objectives:
 
-- **RPO nghiệp vụ:** tối đa 5 phút dữ liệu không thể khôi phục/đối soát.
-- **RTO nghiệp vụ:** tối đa 2 giờ.
-- **Dữ liệu thanh toán** phải được đối chiếu với nhà cung cấp, không chủ động thu tiền lại.
-- **Sự kiện shipping** phải có cơ chế phát lại không tạo vận đơn kép.
+- **Business RPO:** at most 5 minutes of unrecoverable/unreconcilable data.
+- **Business RTO:** at most 2 hours.
+- **Payment data** must reconcile against the provider—never proactively re-charge.
+- **Shipping events** must replay safely without duplicate shipments.
 
-### 13.2. Bước 1 — Xác định mốc cần khôi phục
+### 13.2. Step 1 — Determine the Target Recovery Timestamp
 
-Chọn một mốc **trước 09:56 UTC**, có tính đến transaction bắt đầu trước nhưng commit sau mốc và độ chính xác thực tế của PITR. Không chọn mốc bằng cách đoán đơn thuần từ timestamp ứng dụng; cần đối chiếu database logs/audit và tính năng PITR.
+Pick a timestamp **before 09:56 UTC**, accounting for transactions started earlier that committed later and actual PITR granularity. Never guess solely from application timestamps; cross-check database logs/audits and PITR capabilities.
 
-Ví dụ mốc minh họa **09:55:30 UTC**:
+Illustrative target **09:55:30 UTC**:
 
 ~~~text
-09:55:30  Điểm dữ liệu cần phục hồi
-09:56:00  Release lỗi bắt đầu hoạt động
-09:56:10  Bản ghi sai đầu tiên theo audit
-10:10:00  Sự cố được phát hiện
+09:55:30  Target data recovery point
+09:56:00  Buggy release begins running
+09:56:10  First bad record per audit
+10:10:00  Incident detected
 ~~~
 
-Nếu dữ liệu giao dịch hợp lệ được ghi vào DB trong khoảng sau 09:55:30, cần kế hoạch tái dựng/đối soát. Dùng một điểm phục hồi trước lỗi **không có nghĩa giữ nguyên mọi giao dịch đến 10:10**.
+If valid transactions wrote to the DB after 09:55:30, prepare a reconstruction/reconciliation plan. Picking a pre-fault recovery point **does not preserve transactions up to 10:10**.
 
-### 13.3. Bước 2 — Restore ra instance lab cô lập
+### 13.3. Step 2 — Restore to an Isolated Lab Instance
 
-Trong RDS Console/API:
+In RDS Console/API:
 
-1. Xem backup/PITR window và engine/instance phù hợp.
-2. Tạo restore instance mới trong VPC/zone được phép.
-3. Dùng tài khoản/khóa có quyền phù hợp, ghi lại ID và thời gian khôi phục.
-4. Chặn mọi webhook, worker và kết nối production không cần thiết đến instance lab.
-5. Kiểm tra schema và dữ liệu trước khi chạy business validation.
+1. Check backup/PITR window and matching engine/instance settings.
+2. Provision a new restored instance in an authorized VPC/zone.
+3. Use appropriate accounts/keys; record the new ID and restore duration.
+4. Block all webhooks, workers, and unnecessary production connections to the lab instance.
+5. Verify schema and data before running business validation.
 
-Không đưa tài khoản test chạy với production payment credentials; nếu cần mô phỏng, dùng sandbox provider hoặc dữ liệu giả.
+Never configure test accounts with production payment credentials; use sandbox providers or dummy data for simulation.
 
-### 13.4. Bước 3 — Kiểm tra tính nhất quán transaction
+### 13.4. Step 3 — Verify Transaction Consistency
 
-Chạy những truy vấn kiểm tra **tồn kho âm**, **ledger trùng**, **đơn thiếu tham chiếu** như ở phần runbook. Kiểm tra số lượng đơn theo trạng thái và dữ liệu trước/sau khoảng lỗi, lấy mẫu thủ công một số đơn quan trọng.
+Run checks for **negative inventory**, **duplicate ledger entries**, and **missing order references** as shown in the runbook. Inspect order counts by status and records before/after the fault window, sampling key orders manually.
 
-### 13.5. Bước 4 — Đối soát với thế giới bên ngoài
+### 13.5. Step 4 — Reconcile with the Outside World
 
-Lập bảng:
+Build a table:
 
-| Order | Trạng thái trong RDS restored | Payment provider | Shipping provider | Hành động |
+| Order | State in Restored RDS | Payment Provider | Shipping Provider | Action |
 | --- | --- | --- | --- | --- |
-| A001 | PENDING_PAYMENT | Paid | Chưa tạo vận đơn | Reconcile payment, không charge lại |
-| A002 | PAID | Paid | Đã có vận đơn | Ghi nhận shipment ID, không tạo lại |
-| A003 | PENDING_PAYMENT | No payment | Chưa tạo vận đơn | Giữ pending hoặc xử lý theo quy tắc hủy |
-| A004 | Không tồn tại | Paid | Đã có vận đơn | Escalate, tái dựng theo audit/đối soát được phê duyệt |
+| A001 | PENDING_PAYMENT | Paid | No shipment created | Reconcile payment; do not re-charge |
+| A002 | PAID | Paid | Shipment exists | Record shipment ID; do not recreate |
+| A003 | PENDING_PAYMENT | No payment | No shipment created | Keep pending or follow cancellation rules |
+| A004 | Missing | Paid | Shipment exists | Escalate; reconstruct via approved audit/reconciliation |
 
-Tất cả mã và trạng thái trong bảng đều **giả định**. Với A004, không tự động tạo đơn từ payment record mà thiếu chi tiết hàng/khách hàng; cần phục hồi dữ liệu gốc hoặc quy trình nghiệp vụ xác minh.
+All IDs and statuses above are **hypothetical**. For A004, never auto-create an order from a payment record lacking item/customer details; recover original source data or follow an approved business verification workflow.
 
-### 13.6. Bước 5 — Replay outbox an toàn
+### 13.6. Step 5 — Replay Outbox Safely
 
-Chạy worker ở chế độ giới hạn tốc độ, với consumer có idempotency. Xác nhận **event ID ổn định**, đối chiếu shipment và theo dõi số sự kiện đã xử lý/bị bỏ qua/trùng lặp. Thử khởi động lại worker giữa chừng; kết quả cuối phải giữ bất biến.
+Run workers rate-limited with idempotent consumers. Confirm **stable event IDs**, cross-check shipments, and monitor processed/skipped/duplicate counts. Test restarting a worker mid-flight; final outcomes must preserve invariants.
 
-### 13.7. Bước 6 — Đánh giá RPO/RTO
+### 13.7. Step 6 — Evaluate RPO/RTO
 
-Tách kết quả:
+Break down results:
 
 ~~~text
-Technical restore time  = thời gian tạo DB và replay log
-Business validation     = thời gian kiểm tra dữ liệu và đối soát
-Cutover time            = thời gian chuyển ứng dụng và health check
-Observed business RTO   = tổng thời gian đến khi phục vụ an toàn
+Technical restore time  = DB provisioning + log replay time
+Business validation     = data verification + reconciliation time
+Cutover time            = app switch + health check time
+Observed business RTO   = total time until safe service resumes
 
-Unrecoverable data      = giao dịch không thể tái tạo/đối soát hợp lệ
-Observed RPO            = khoảng mất dữ liệu thực tế theo mục tiêu
+Unrecoverable data      = transactions impossible to validly reconstruct/reconcile
+Observed RPO            = actual data loss window per objective
 ~~~
 
-Không chỉ lấy khoảng cách giữa mốc PITR và thời điểm lỗi làm toàn bộ phép đo RPO, vì có thể tái dựng một phần giao dịch từ nguồn bên ngoài hoặc có dữ liệu không thể đối soát. Ghi rõ phương pháp đo và các giả định.
+Do not treat the gap between the PITR timestamp and fault time as the complete RPO metric, since some transactions may be reconstructible from external sources while others cannot be reconciled. Document methodology and assumptions clearly.
 
-### 13.8. Bằng chứng bàn giao
+### 13.8. Deliverable Evidence
 
-| Hạng mục | Bằng chứng |
+| Item | Evidence |
 | --- | --- |
-| Định nghĩa nghiệp vụ | Bất biến đơn, tiền, tồn kho, shipping |
-| Backup | Backup ID, thời gian, retention và phạm vi PITR |
-| Restore | Instance cô lập, kết quả khôi phục và thời gian |
-| Tính toàn vẹn | Schema, constraint và kết quả SQL checks |
-| Reconciliation | Chênh lệch so với payment/shipping/OSS và cách xử lý |
-| Idempotency | Bằng chứng replay không tạo side effect trùng |
-| RPO/RTO | Giá trị đo thực tế và so với mục tiêu |
-| Bảo mật | IAM, KMS, network, dữ liệu lab được bảo vệ |
-| Vận hành | Runbook, người phê duyệt, timeline, postmortem |
+| Business definition | Invariants for orders, funds, inventory, shipping |
+| Backup | Backup ID, timestamps, retention, and PITR range |
+| Restore | Isolated instance, restore outcome, and duration |
+| Integrity | Schema, constraints, and SQL check outputs |
+| Reconciliation | Drift vs. payment/shipping/OSS and remediation |
+| Idempotency | Proof replay caused zero duplicate side effects |
+| RPO/RTO | Measured values compared against targets |
+| Security | IAM, KMS, network, and protected lab data |
+| Operations | Runbook, approvers, timeline, postmortem |
 
-## 14. Lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-1. **“Đã có backup nên dữ liệu chắc chắn an toàn”:** chưa kiểm tra restore/PITR hoặc khả năng dùng key.
-2. **“Snapshot database đồng nghĩa toàn nghiệp vụ nhất quán”:** bỏ qua thanh toán và hệ thống ngoài DB.
-3. **“Replica là backup”:** replica có thể nhận cả lệnh xóa sai.
-4. **Không lưu transaction log đủ lâu:** không thể quay lại mốc trước lỗi phát hiện muộn.
-5. **Bỏ qua DDL khi logical dump:** snapshot transaction không bảo đảm nhất quán khi schema bị thay đổi song song.
-6. **Không lưu schema/release metadata:** database restored nhưng ứng dụng hiện tại không tương thích.
-7. **Khôi phục đè production ngay:** mất cơ hội điều tra và thử đối soát trong môi trường cô lập.
-8. **Phát lại event mà không có idempotency:** gửi email, giao hàng hoặc thu tiền trùng.
-9. **Không đối chiếu payment provider:** mất hoặc sai trạng thái tiền dù DB có thể query.
-10. **Tin vào ETag như checksum phổ quát:** không đúng với mọi cách upload/object trên OSS.
-11. **Không có quyền/khóa để restore:** bản backup mã hóa trở thành vô dụng.
-12. **Không thử failover vùng đích:** có backup vùng khác nhưng thiếu quota, DNS, network hoặc IAM.
-13. **Dọn bản sao ngay khi restore xong:** có thể mất bằng chứng cần thiết cho kiểm toán/sự cố.
-14. **Không cập nhật runbook sau thay đổi kiến trúc:** kế hoạch dựa trên endpoint hoặc engine cũ.
+1. **"We have backups, so data is safe":** without checking restore/PITR or key usability.
+2. **"A database snapshot equals full business consistency":** ignoring payments and external stores.
+3. **"A replica is a backup":** replicas absorb bad deletes too.
+4. **Too-short transaction log retention:** prevents rolling back prior to late-discovered bugs.
+5. **Ignoring DDL during logical dumps:** transaction snapshots lose consistency under concurrent schema changes.
+6. **Missing schema/release metadata:** DB restores, yet current app code is incompatible.
+7. **Overwriting production directly:** destroys forensics and rehearsal of reconciliation in isolation.
+8. **Replaying events without idempotency:** sends duplicate emails, shipments, or charges.
+9. **Not reconciling against the payment provider:** lost or skewed money states despite a queryable DB.
+10. **Treating ETag as a universal MD5 checksum:** untrue across all OSS upload modes/objects.
+11. **Missing restore permissions/keys:** encrypted backups become unusable.
+12. **Not testing failover in the target region:** off-region backups exist, yet quotas, DNS, networking, or IAM fail.
+13. **Deleting copies right after restore:** destroys audit/incident evidence.
+14. **Letting runbooks go stale after architecture changes:** procedures reference old endpoints or engines.
 
-## 15. Checklist trước khi đưa chiến lược backup vào production
+## 15. Checklist Before Taking a Backup Strategy to Production
 
-- [ ] Đã phân loại dữ liệu, quyền sở hữu và bất biến nghiệp vụ cốt lõi.
-- [ ] RPO/RTO được xác định theo kịch bản cụ thể và đã đo bằng restore test.
-- [ ] Cấu hình backup RDS/DBS/Cloud Backup phù hợp engine/edition/region thực tế.
-- [ ] Full backup, transaction log, PITR window và retention được kiểm tra.
-- [ ] Biết rõ backup nhất quán ở phạm vi transaction, application hay business nào.
-- [ ] Có transactional outbox và idempotency/reconciliation cho side effect ngoài DB nếu cần.
-- [ ] Có object manifest/backup cho file OSS và phương án kiểm tra object khi restore.
-- [ ] Có metadata source revision, schema version, backup ID, recovery point, UTC và checkpoint.
-- [ ] Backup được mã hóa, quyền RAM/KMS được giới hạn và có bảo vệ chống xóa/chỉnh sửa trái phép.
-- [ ] Khả năng tạo restore instance trong region/zone đích, network, quota và chi phí đã được kiểm tra.
-- [ ] Runbook dừng nguồn lỗi, khôi phục cô lập, đối soát, cutover và kiểm tra SLO đã được duyệt.
-- [ ] Các job backup, log availability và restore drill có cảnh báo/cơ chế theo dõi.
-- [ ] Không có quá trình restore lab nào được phép tự gọi payment/shipping production.
-- [ ] Đội vận hành có hồ sơ diễn tập, RPO/RTO đo được và kế hoạch cải tiến sau mỗi drill.
+- [ ] Data, ownership, and core business invariants are classified.
+- [ ] RPO/RTO are defined per concrete scenario and measured via restore tests.
+- [ ] RDS/DBS/Cloud Backup configs match actual engine/edition/region.
+- [ ] Full backups, transaction logs, PITR window, and retention are verified.
+- [ ] Clear scope of transaction, application, or business consistency achieved.
+- [ ] Transactional outbox and idempotency/reconciliation cover external side effects where needed.
+- [ ] Object manifests/backups protect OSS files with post-restore validation.
+- [ ] Metadata records source revision, schema version, backup ID, recovery point, UTC time, and checkpoints.
+- [ ] Backups are encrypted, RAM/KMS rights restricted, and deletion/tamper protections applied.
+- [ ] Target region/zone restore instance creation, networking, quotas, and costs verified.
+- [ ] Runbook covers stopping fault sources, isolated restore, reconciliation, cutover, and SLO checks.
+- [ ] Monitoring/alerts cover backup jobs, log availability, and restore drills.
+- [ ] No lab restore is permitted to invoke production payment/shipping endpoints.
+- [ ] Operations maintains drill records, measured RPO/RTO, and improvement plans after each drill.
 
-**Kết luận:** Sao lưu database nhất quán với nghiệp vụ trên Alibaba Cloud là thiết kế kết hợp **transaction đúng, backup và PITR khả dụng, metadata về điểm khôi phục, outbox/idempotency, đối soát hệ thống ngoài và diễn tập restore**. Chỉ khi người vận hành có thể chứng minh một đơn hàng, khoản tiền và sự kiện liên quan vẫn đúng hoặc có thể được bù trừ sau khôi phục, bản backup mới thực sự bảo vệ hoạt động kinh doanh.
+**Conclusion:** Business-consistent database backup on Alibaba Cloud combines **sound transactions, available backups and PITR, recovery-point metadata, outbox/idempotency, external reconciliation, and restore drills**. Only when operators can prove an order, its payment, and related events remain accurate or compensatable after recovery does a backup truly protect the business.
 
-## Tài liệu tham khảo để đối chiếu theo môi trường
+## References to Verify Against Your Environment
 
 - [Alibaba Cloud ApsaraDB RDS](https://www.alibabacloud.com/help/en/rds/)
 - [Alibaba Cloud Database Backup](https://www.alibabacloud.com/help/en/dbs/)
@@ -817,4 +817,4 @@ Không chỉ lấy khoảng cách giữa mốc PITR và thời điểm lỗi là
 - [MySQL: mysqldump](https://dev.mysql.com/doc/refman/8.0/en/mysqldump.html)
 - [PostgreSQL: Backup and Restore](https://www.postgresql.org/docs/current/backup.html)
 
-Các tính năng, giới hạn, retention và cách tính phí backup/PITR phải được xác minh với **engine, edition, region và thời điểm triển khai** đang dùng. Những mốc thời gian, số tiền và định danh trong bài đều là ví dụ giảng dạy, không phải cam kết của Alibaba Cloud.
+Backup/PITR features, limits, retention, and billing must be verified against your exact **engine, edition, region, and deployment time**. Timestamps, amounts, and identifiers in this lesson are teaching examples, not Alibaba Cloud commitments.

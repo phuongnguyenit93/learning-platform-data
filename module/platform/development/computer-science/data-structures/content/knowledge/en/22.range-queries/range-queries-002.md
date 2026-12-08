@@ -1,91 +1,91 @@
-# Tính kết hợp, phần tử đơn vị, phép nghịch đảo và tính lũy đẳng
+# Associativity, Identity, Inverse, and Idempotence
 
-Một cấu trúc dữ liệu truy vấn đoạn không chỉ phụ thuộc vào số phần tử và cách chia đoạn. Nó còn phụ thuộc vào **phép toán dùng để gộp các phần tử**. Tổng, tích, min, max, gcd, XOR và phép nối chuỗi có những tính chất đại số khác nhau; các tính chất đó quyết định ta có thể dùng prefix sums, Fenwick tree, segment tree hay sparse table.
+A range query data structure does not depend solely on the number of elements and how ranges are split. It also depends on **the operation used to combine elements**. Sum, product, min, max, gcd, XOR, and string concatenation have different algebraic properties; those properties determine whether we can use prefix sums, a Fenwick tree, a segment tree, or a sparse table.
 
-Bốn tính chất cần nhận biết là:
+The four properties to recognize are:
 
-- **Tính kết hợp (associativity):** có thể đổi cách đặt dấu ngoặc mà không đổi kết quả.
-- **Phần tử đơn vị (identity):** một giá trị trung hòa khi gộp với phần tử khác.
-- **Phép nghịch đảo (inverse):** có thể khử một phần đã gộp để lấy phần còn lại.
-- **Tính lũy đẳng (idempotence):** gộp một giá trị với chính nó vẫn giữ nguyên giá trị đó.
+- **Associativity:** parentheses can be regrouped without changing the result.
+- **Identity:** a neutral value when combined with any other element.
+- **Inverse:** can cancel out an already-combined portion to recover the remainder.
+- **Idempotence:** combining a value with itself leaves that value unchanged.
 
-Chúng không đồng nghĩa với nhau. Ví dụ, phép min có tính kết hợp, có phần tử đơn vị là \(+\infty\), có tính lũy đẳng nhưng không có phép nghịch đảo tổng quát. Phép cộng số nguyên có tính kết hợp, đơn vị 0 và nghịch đảo cộng, nhưng không lũy đẳng. Hiểu đúng khác biệt này giúp chọn cấu trúc vừa đúng vừa hiệu quả.
+They are not synonymous. For example, min is associative, has identity \(+\infty\), and is idempotent, but has no general inverse. Integer addition is associative, has identity 0 and additive inverse, but is not idempotent. Understanding these differences accurately helps choose a structure that is both correct and efficient.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Kiểm tra một phép gộp có tính kết hợp hay không.
-2. Xác định phần tử đơn vị và phép nghịch đảo nếu tồn tại.
-3. Phân biệt tính lũy đẳng với tính kết hợp và tính giao hoán.
-4. Giải thích vì sao prefix query cần inverse để trừ phần đầu.
-5. Chọn giữa prefix aggregate, Fenwick tree, segment tree và sparse table.
-6. Giữ đúng thứ tự khi phép gộp không giao hoán.
-7. Cài đặt segment tree tổng quát với phép gộp tùy chọn.
+1. Check whether a combine operation is associative.
+2. Identify the identity element and inverse if they exist.
+3. Distinguish idempotence from associativity and commutativity.
+4. Explain why prefix queries require an inverse to cancel the leading prefix.
+5. Choose among prefix aggregates, Fenwick trees, segment trees, and sparse tables.
+6. Preserve order when the combine operation is non-commutative.
+7. Implement a general segment tree with a custom combine operation.
 
-## 1. Mô hình một truy vấn đoạn
+## 1. Model of a Range Query
 
-Cho dãy:
+Given a sequence:
 
 \[
 A=[a_0,a_1,\ldots,a_{n-1}]
 \]
 
-Ta muốn tính kết quả gộp trên đoạn chỉ số. Bài học dùng đoạn nửa mở \([l,r)\), nghĩa là lấy các phần tử:
+We want to compute the combined result over an index range. This lesson uses the half-open range \([l,r)\), meaning it takes the elements:
 
 \[
 a_l,a_{l+1},\ldots,a_{r-1}
 \]
 
-Độ dài đoạn là \(r-l\). Đoạn rỗng có \(l=r\).
+The range length is \(r-l\). An empty range has \(l=r\).
 
-Gọi phép gộp là \(\otimes\). Kết quả truy vấn:
+Let the combine operation be \(\otimes\). The query result is:
 
 \[
 Q(l,r)=a_l\otimes a_{l+1}\otimes\cdots\otimes a_{r-1}.
 \]
 
-Ví dụ với phép cộng:
+For example, with addition:
 
 \[
 Q(1,4)=a_1+a_2+a_3.
 \]
 
-Với phép min:
+With min:
 
 \[
 Q(1,4)=\min(a_1,a_2,a_3).
 \]
 
-Khi dãy dài, tính lại từ đầu cho mỗi truy vấn có thể tốn O(r−l). Ta muốn tiền xử lý hoặc tổ chức dữ liệu để trả lời nhanh hơn. Khả năng tối ưu phụ thuộc vào đại số của \(\otimes\).
+When the sequence is long, recomputing from scratch for every query can cost O(r−l). We want to preprocess or organize the data to answer faster. The available optimizations depend on the algebra of \(\otimes\).
 
-### Phép gộp theo thứ tự
+### Ordered Combination
 
-Ta luôn hiểu kết quả theo thứ tự trái sang phải của dãy. Nếu phép toán không giao hoán, không được tùy tiện đổi vị trí các phần tử.
+We always interpret the result in left-to-right sequence order. If the operation is non-commutative, elements must not be arbitrarily reordered.
 
-Ví dụ phép nối chuỗi:
+For example, string concatenation:
 
 \[
 \operatorname{concat}(\text{ab},\text{CD})=\text{abCD}\ne\text{CDab}.
 \]
 
-Tính kết hợp cho phép đặt lại dấu ngoặc, nhưng không cho phép hoán vị các toán hạng.
+Associativity allows regrouping parentheses, not permuting operands.
 
-## 2. Tính kết hợp (associativity)
+## 2. Associativity
 
-Phép toán \(\otimes\) có tính kết hợp nếu với mọi giá trị hợp lệ x, y, z:
+An operation \(\otimes\) is associative if for all valid values x, y, z:
 
 \[
 (x\otimes y)\otimes z=x\otimes(y\otimes z).
 \]
 
-Ta có thể chia một đoạn thành các đoạn con, tính kết quả từng đoạn rồi gộp lại mà không thay đổi kết quả cuối.
+We can split a range into subranges, compute each subrange's result, and combine them without altering the final outcome.
 
-Ví dụ phép cộng:
+Example with addition:
 
 \[
 (2+5)+7=2+(5+7)=14.
 \]
 
-Ví dụ phép nối chuỗi:
+Example with string concatenation:
 
 \[
 \operatorname{concat}(\operatorname{concat}(\text{ab},\text{c}),\text{D})
@@ -93,64 +93,64 @@ Ví dụ phép nối chuỗi:
 =\text{abcD}.
 \]
 
-### Vì sao tính kết hợp quan trọng?
+### Why Does Associativity Matter?
 
-Segment tree chia dãy thành các đoạn con. Khi truy vấn, nó lấy kết quả của một số nút đại diện rồi gộp lại. Tính kết hợp bảo đảm kết quả không phụ thuộc vào cách cây nhóm các đoạn.
+A segment tree partitions the sequence into subranges. During a query, it takes the results of certain representative nodes and combines them. Associativity guarantees the result does not depend on how the tree groups the ranges.
 
-Sparse table cũng tiền xử lý kết quả các khối có độ dài lũy thừa của hai. Việc ghép kết quả các khối cần phép toán kết hợp.
+A sparse table also preprocesses results for power-of-two-length blocks. Combining block results requires an associative operation.
 
-### Những phép toán quen thuộc có tính kết hợp
+### Common Associative Operations
 
-| Phép toán | Kết hợp? | Ghi chú |
+| Operation | Associative? | Notes |
 | --- | --- | --- |
-| Cộng số nguyên | Có | \((a+b)+c=a+(b+c)\) |
-| Nhân số nguyên | Có | \((ab)c=a(bc)\) |
-| Min, max | Có | Có thể gộp theo nhóm bất kỳ |
-| GCD | Có | \(\gcd(\gcd(a,b),c)=\gcd(a,\gcd(b,c))\) |
-| XOR, AND, OR theo bit | Có | Các phép Boolean theo bit có tính kết hợp |
-| Nối chuỗi | Có | Nhưng không giao hoán |
-| Nhân ma trận | Có | Nhưng nói chung không giao hoán |
-| Trừ | Không | \((a-b)-c\) thường khác \(a-(b-c)\) |
-| Chia | Không | Cách đặt ngoặc làm thay đổi kết quả |
+| Integer addition | Yes | \((a+b)+c=a+(b+c)\) |
+| Integer multiplication | Yes | \((ab)c=a(bc)\) |
+| Min, max | Yes | Can be combined in any grouping |
+| GCD | Yes | \(\gcd(\gcd(a,b),c)=\gcd(a,\gcd(b,c))\) |
+| Bitwise XOR, AND, OR | Yes | Bitwise Boolean operations are associative |
+| String concatenation | Yes | But non-commutative |
+| Matrix multiplication | Yes | But generally non-commutative |
+| Subtraction | No | \((a-b)-c\) usually differs from \(a-(b-c)\) |
+| Division | No | Grouping changes the result |
 
-### Lưu ý về số thực dấu phẩy động
+### Note on Floating-Point Numbers
 
-Trong toán học, phép cộng là kết hợp. Nhưng máy tính biểu diễn số thực với độ chính xác hữu hạn; làm tròn sau mỗi phép toán có thể khiến:
+In mathematics, addition is associative. However, computers represent floating-point numbers with finite precision; rounding after each operation can cause:
 
 \[
 (a+b)+c\ne a+(b+c)
 \]
 
-trong một số trường hợp thực tế. Segment tree hoặc cách chia nhóm khác có thể cho sai khác nhỏ so với phép cộng tuần tự. Nếu cần kết quả tái lập hoặc độ chính xác nghiêm ngặt, phải chọn kiểu số và quy tắc cộng phù hợp, ví dụ số nguyên có giới hạn rõ, số thập phân chính xác hoặc thuật toán cộng bù.
+in some practical cases. A segment tree or another grouping may produce slight discrepancies compared to sequential addition. If reproducible results or strict accuracy are needed, choose an appropriate numeric type and summation rule, such as bounded integers, exact decimals, or compensated summation.
 
-## 3. Phần tử đơn vị (identity)
+## 3. Identity Element
 
-Phần tử đơn vị e của phép toán \(\otimes\) là giá trị thỏa:
+An identity element e for operation \(\otimes\) is a value satisfying:
 
 \[
 e\otimes x=x\otimes e=x
 \]
 
-với mọi x trong miền giá trị.
+for all x in the value domain.
 
-Ví dụ:
+Examples:
 
-| Phép gộp | Phần tử đơn vị | Vì sao? |
+| Combine operation | Identity element | Why? |
 | --- | --- | --- |
-| Cộng | 0 | \(0+x=x+0=x\) |
-| Nhân | 1 | \(1x=x1=x\) |
+| Addition | 0 | \(0+x=x+0=x\) |
+| Multiplication | 1 | \(1x=x1=x\) |
 | Min | \(+\infty\) | \(\min(x,+\infty)=x\) |
 | Max | \(-\infty\) | \(\max(x,-\infty)=x\) |
-| GCD trên số không âm | 0 | \(\gcd(x,0)=x\) |
-| Bitwise OR | 0 (mọi bit 0) | \(x\ OR\ 0=x\) |
-| Bitwise AND | Mask mọi bit 1 | \(x\ AND\ all\_ones=x\) |
+| GCD on non-negative integers | 0 | \(\gcd(x,0)=x\) |
+| Bitwise OR | 0 (all 0 bits) | \(x\ OR\ 0=x\) |
+| Bitwise AND | All-1s bitmask | \(x\ AND\ all\_ones=x\) |
 | XOR | 0 | \(x\ XOR\ 0=x\) |
-| Nối chuỗi | Chuỗi rỗng (epsilon) | concat(x, epsilon) = concat(epsilon, x) = x |
-| Nhân ma trận vuông | Ma trận đơn vị I | AI = IA = A |
+| String concatenation | Empty string (epsilon) | concat(x, epsilon) = concat(epsilon, x) = x |
+| Square matrix multiplication | Identity matrix I | AI = IA = A |
 
-### Identity dùng để làm gì?
+### What Is the Identity Used For?
 
-Identity cho phép xử lý đoạn rỗng và nút không có dữ liệu trong cấu trúc cây. Nó cũng là giá trị khởi tạo accumulator khi gộp kết quả:
+The identity handles empty ranges and nodes without data in tree structures. It is also the initial accumulator value when combining results:
 
 ~~~text
 result = identity
@@ -158,214 +158,214 @@ for each value in range:
     result = combine(result, value)
 ~~~
 
-Nếu đoạn rỗng được phép truy vấn, kết quả tự nhiên là identity.
+If empty ranges are allowed in queries, the natural result is the identity.
 
-### Semigroup và monoid
+### Semigroup and Monoid
 
-- **Semigroup:** tập giá trị cùng phép toán có tính kết hợp.
-- **Monoid:** semigroup có thêm phần tử đơn vị hai phía.
+- **Semigroup:** a set of values with an associative operation.
+- **Monoid:** a semigroup that also has a two-sided identity element.
 
-Ví dụ:
+Examples:
 
-- Chuỗi với phép nối và chuỗi rỗng tạo thành monoid.
-- Số nguyên với phép cộng và 0 tạo thành monoid.
-- Ma trận vuông cùng phép nhân và ma trận đơn vị tạo thành monoid.
+- Strings with concatenation and the empty string form a monoid.
+- Integers with addition and 0 form a monoid.
+- Square matrices with multiplication and the identity matrix form a monoid.
 
-Một segment tree tổng quát thường được mô tả bằng monoid: phép gộp kết hợp và có identity. Với truy vấn không bao giờ rỗng, một số cài đặt có thể làm việc trực tiếp với semigroup, nhưng identity giúp API và thuật toán rõ ràng hơn.
+A general segment tree is typically described by a monoid: an associative combine operation and an identity. If queries are never empty, some implementations can work directly with a semigroup, though an identity makes the API and algorithm cleaner.
 
-### Chọn identity đúng
+### Choosing the Right Identity
 
-Với min, dùng 0 làm giá trị trung hòa là sai vì:
+For min, using 0 as the neutral value is wrong because:
 
 \[
 \min(7,0)=0\ne7.
 \]
 
-Identity phải trung hòa phép toán, không phải giá trị “nhỏ” hay “lớn” theo trực giác. Với miền dữ liệu bị giới hạn, có thể dùng một sentinel đủ lớn/nhỏ; nếu không có giới hạn an toàn, nên biểu diễn identity bằng một giá trị riêng hoặc kiểu tùy chọn.
+The identity must be neutral with respect to the operation, not an intuitively "small" or "large" value. With a bounded data domain, a sufficiently large/small sentinel can be used; if there is no safe bound, represent the identity with a dedicated value or optional type.
 
-## 4. Phép nghịch đảo (inverse)
+## 4. Inverse Element
 
-Với phần tử x, một phần tử nghịch đảo \(x^{-1}\) thỏa:
+For an element x, an inverse element \(x^{-1}\) satisfies:
 
 \[
 x\otimes x^{-1}=x^{-1}\otimes x=e.
 \]
 
-Nghịch đảo cho phép khử một phần đã gộp. Đây là cơ sở để lấy aggregate của đoạn con từ hai prefix aggregate.
+An inverse allows canceling out an already-combined portion. This is the basis for extracting a subrange aggregate from two prefix aggregates.
 
-Ví dụ phép cộng:
+Example with addition:
 
-- Identity là 0.
-- Nghịch đảo của x là −x.
+- The identity is 0.
+- The inverse of x is −x.
 - \(x+(-x)=0\).
 
-Ví dụ XOR:
+Example with XOR:
 
-- Identity là 0.
-- Mỗi giá trị tự là nghịch đảo của nó vì \(x\ XOR\ x=0\).
+- The identity is 0.
+- Every value is its own inverse because \(x\ XOR\ x=0\).
 
-### Từ prefix aggregate tới range aggregate
+### From Prefix Aggregates to Range Aggregates
 
-Định nghĩa prefix:
+Define the prefix:
 
 \[
 P_0=e,\qquad
 P_k=a_0\otimes a_1\otimes\cdots\otimes a_{k-1}.
 \]
 
-Với phép toán kết hợp:
+For an associative operation:
 
 \[
 P_r=P_l\otimes Q(l,r).
 \]
 
-Nếu có nghịch đảo, ta khử \(P_l\) ở bên trái:
+If an inverse exists, we cancel \(P_l\) on the left:
 
 \[
 Q(l,r)=P_l^{-1}\otimes P_r.
 \]
 
-Với phép cộng, công thức trở thành:
+For addition, the formula becomes:
 
 \[
 sum(l,r)=P_r-P_l.
 \]
 
-Với XOR:
+For XOR:
 
 \[
 xor(l,r)=P_l\ XOR\ P_r.
 \]
 
-Đây là lý do prefix sums trả lời range sum O(1) sau O(n) tiền xử lý.
+This is why prefix sums answer range sums in O(1) after O(n) preprocessing.
 
-### Phép toán không giao hoán: thứ tự nghịch đảo rất quan trọng
+### Non-Commutative Operations: Inverse Order Matters
 
-Nếu phép toán kết hợp nhưng không giao hoán, vẫn có thể khử prefix bằng nghịch đảo, nhưng phải đặt nghịch đảo đúng phía:
+If the operation is associative but non-commutative, prefix cancellation via inverse still works, but the inverse must be placed on the correct side:
 
 \[
 P_r=P_l\otimes Q(l,r)
 \]
 
-nên:
+so:
 
 \[
 Q(l,r)=P_l^{-1}\otimes P_r.
 \]
 
-Không được tự đổi thành \(P_r\otimes P_l^{-1}\). Với phép nhân ma trận, thứ tự nhân nói chung không thể đổi.
+Do not change this to \(P_r\otimes P_l^{-1}\). For matrix multiplication, multiplication order generally cannot be swapped.
 
 ### Group
 
-Một **group** là monoid mà mỗi phần tử đều có nghịch đảo. Nếu phép toán còn giao hoán, đó là abelian group.
+A **group** is a monoid in which every element has an inverse. If the operation is also commutative, it is an abelian group.
 
-Các ví dụ:
+Examples:
 
-- Số nguyên với phép cộng tạo thành group.
-- Vector bit với XOR tạo thành group.
-- Số nguyên modulo m với phép cộng modulo m tạo thành group.
-- Các số khác 0 với phép nhân tạo thành group trên số thực khác 0.
-- Ma trận khả nghịch với phép nhân tạo thành group, nhưng phép nhân không giao hoán nói chung.
+- Integers under addition form a group.
+- Bit vectors under XOR form a group.
+- Integers modulo m under addition modulo m form a group.
+- Non-zero real numbers under multiplication form a group.
+- Invertible matrices under multiplication form a group, though multiplication is non-commutative in general.
 
-Không phải mọi phép toán có identity đều có inverse cho mọi phần tử. Ví dụ, phép nhân modulo m chỉ có nghịch đảo cho các phần tử nguyên tố cùng nhau với m.
+Not every operation with an identity has an inverse for every element. For example, multiplication modulo m only has inverses for elements coprime to m.
 
-## 5. Tính lũy đẳng (idempotence)
+## 5. Idempotence
 
-Phép toán \(\otimes\) có tính lũy đẳng nếu:
+An operation \(\otimes\) is idempotent if:
 
 \[
 x\otimes x=x
 \]
 
-với mọi x trong miền giá trị.
+for all x in the value domain.
 
-Ví dụ:
+Examples:
 
 - \(\min(x,x)=x\).
 - \(\max(x,x)=x\).
-- \(\gcd(x,x)=x\) với x không âm.
+- \(\gcd(x,x)=x\) for non-negative x.
 - \(x\ OR\ x=x\).
 - \(x\ AND\ x=x\).
-- Hợp hai tập với chính nó vẫn là tập đó.
+- Union of a set with itself remains the same set.
 
-Không lũy đẳng:
+Non-idempotent:
 
-- \(x+x=2x\), không bằng x nói chung.
-- \(x\ XOR\ x=0\), không bằng x nói chung.
-- \(x\times x=x^2\), không bằng x nói chung.
-- Nối chuỗi x với chính nó tạo chuỗi lặp hai lần.
+- \(x+x=2x\), not equal to x in general.
+- \(x\ XOR\ x=0\), not equal to x in general.
+- \(x\times x=x^2\), not equal to x in general.
+- Concatenating string x with itself doubles the string.
 
-### Tính lũy đẳng khác tính kết hợp
+### Idempotence Differs from Associativity
 
-Hai tính chất trả lời hai câu hỏi khác nhau:
+The two properties answer different questions:
 
-- Kết hợp: đổi cách đặt ngoặc có giữ kết quả không?
-- Lũy đẳng: gộp cùng một giá trị hai lần có giữ nguyên kết quả không?
+- Associativity: does changing parenthesization preserve the result?
+- Idempotence: does combining the same value twice preserve the result?
 
-Min vừa kết hợp vừa lũy đẳng. Cộng kết hợp nhưng không lũy đẳng. Phép toán lũy đẳng trong một cấu trúc vẫn cần được kiểm tra tính kết hợp riêng trước khi dùng các thuật toán truy vấn đoạn dựa trên việc chia khối.
+Min is both associative and idempotent. Addition is associative but not idempotent. An idempotent operation in a data structure still needs to be checked separately for associativity before using block-splitting range query algorithms.
 
-### Tính lũy đẳng khác tính giao hoán
+### Idempotence Differs from Commutativity
 
-Giao hoán có nghĩa:
+Commutativity means:
 
 \[
 x\otimes y=y\otimes x.
 \]
 
-Lũy đẳng có nghĩa:
+Idempotence means:
 
 \[
 x\otimes x=x.
 \]
 
-Min, max, GCD, AND và OR vừa giao hoán vừa lũy đẳng. Nhưng phép toán lũy đẳng không nhất thiết giao hoán trong mọi đại số; hai tính chất phải được xét độc lập.
+Min, max, GCD, AND, and OR are both commutative and idempotent. However, an idempotent operation is not necessarily commutative in every algebra; the two properties must be evaluated independently.
 
-## 6. Bốn tính chất qua các ví dụ
+## 6. The Four Properties Across Examples
 
-| Phép gộp | Kết hợp | Identity | Inverse cho mọi phần tử | Lũy đẳng | Giao hoán |
+| Combine operation | Associative | Identity | Inverse for all elements | Idempotent | Commutative |
 | --- | --- | --- | --- | --- | --- |
-| Cộng số nguyên | Có | 0 | Có, −x | Không | Có |
-| XOR | Có | 0 | Có, chính x | Không | Có |
-| Min | Có | +∞ | Không | Có | Có |
-| Max | Có | −∞ | Không | Có | Có |
-| GCD số không âm | Có | 0 | Không | Có | Có |
-| OR theo bit | Có | 0 | Không | Có | Có |
-| AND theo bit | Có | all-ones | Không | Có | Có |
-| Nối chuỗi | Có | Chuỗi rỗng | Không | Không | Không |
-| Nhân ma trận | Có | Ma trận I | Chỉ ma trận khả nghịch | Không nói chung | Không nói chung |
-| Trừ | Không | Không có identity hai phía | — | Không | Không |
+| Integer addition | Yes | 0 | Yes, −x | No | Yes |
+| XOR | Yes | 0 | Yes, x itself | No | Yes |
+| Min | Yes | +∞ | No | Yes | Yes |
+| Max | Yes | −∞ | No | Yes | Yes |
+| Non-negative GCD | Yes | 0 | No | Yes | Yes |
+| Bitwise OR | Yes | 0 | No | Yes | Yes |
+| Bitwise AND | Yes | all-ones | No | Yes | Yes |
+| String concatenation | Yes | Empty string | No | No | No |
+| Matrix multiplication | Yes | Matrix I | Invertible matrices only | Not in general | Not in general |
+| Subtraction | No | No two-sided identity | — | No | No |
 
-Bảng này giả định miền giá trị và phép toán được định nghĩa như mô tả. Ví dụ GCD dùng số nguyên không âm; identity AND phụ thuộc độ rộng bit hoặc mask đã chọn.
+This table assumes the value domains and operations are defined as described. For instance, GCD uses non-negative integers; the AND identity depends on the chosen bit width or mask.
 
-### Hai cặp dễ nhầm
+### Two Easily Confused Pairs
 
-**Sum và min**
+**Sum and min**
 
-- Sum có inverse nên prefix sum lấy range bằng hiệu hai prefix.
-- Min không có inverse tổng quát nên không thể “trừ min của prefix”.
-- Min lũy đẳng, vì vậy có thể dùng sparse table hai khối chồng lấp cho truy vấn tĩnh O(1).
+- Sum has an inverse, so prefix sums compute a range by taking the difference of two prefixes.
+- Min has no general inverse, so you cannot "subtract prefix mins."
+- Min is idempotent, so an overlapping two-block sparse table can answer static queries in O(1).
 
-**Sum và XOR**
+**Sum and XOR**
 
-- Cả hai đều kết hợp và có identity.
-- Cả hai có inverse, nên prefix aggregate hỗ trợ range query O(1).
-- XOR không lũy đẳng; không thể dùng mẹo sparse table hai khối chồng lấp như min.
+- Both are associative and have an identity.
+- Both have inverses, so prefix aggregates support O(1) range queries.
+- XOR is not idempotent; the overlapping two-block sparse table trick used for min cannot be applied.
 
-## 7. Prefix aggregate: khi có inverse
+## 7. Prefix Aggregates: When an Inverse Exists
 
-Với phép gộp kết hợp và có nghịch đảo, ta có thể tiền xử lý prefix aggregate:
+For an associative combine operation with inverses, we can preprocess prefix aggregates:
 
 \[
 P_0=e,\quad P_{i+1}=P_i\otimes a_i.
 \]
 
-Sau đó:
+Then:
 
 \[
 Q(l,r)=P_l^{-1}\otimes P_r.
 \]
 
-### Ví dụ: prefix sum
+### Example: Prefix Sum
 
 ~~~python
 def build_prefix_sum(values):
@@ -387,7 +387,7 @@ assert range_sum(prefix, 0, 5) == 17
 assert range_sum(prefix, 2, 2) == 0
 ~~~
 
-### Ví dụ: prefix XOR
+### Example: Prefix XOR
 
 ~~~python
 def build_prefix_xor(values):
@@ -406,99 +406,99 @@ prefix = build_prefix_xor(values)
 assert range_xor(prefix, 1, 4) == (2 ^ 7 ^ 3)
 ~~~
 
-### Độ phức tạp và giới hạn
+### Complexity and Limitations
 
-| Thao tác | Chi phí |
+| Operation | Cost |
 | --- | --- |
-| Xây prefix | O(n) |
-| Truy vấn đoạn | O(1) |
-| Cập nhật một phần tử | O(n) để sửa các prefix phía sau |
-| Bộ nhớ | O(n) |
+| Build prefix | O(n) |
+| Range query | O(1) |
+| Update one element | O(n) to fix subsequent prefixes |
+| Memory | O(n) |
 
-Prefix aggregate phù hợp khi dãy ít hoặc không cập nhật. Nếu có nhiều point updates, cần cấu trúc động như Fenwick tree hoặc segment tree.
+Prefix aggregates suit sequences with few or no updates. When there are many point updates, a dynamic structure such as a Fenwick tree or segment tree is needed.
 
-## 8. Fenwick tree và vai trò của inverse
+## 8. Fenwick Trees and the Role of the Inverse
 
-Fenwick tree (Binary Indexed Tree) lưu các tổng đoạn có cấu trúc để hỗ trợ:
+A Fenwick tree (Binary Indexed Tree) stores structured partial sums to support:
 
-- Cập nhật một phần tử.
-- Truy vấn prefix aggregate.
-- Truy vấn đoạn bằng cách kết hợp hai prefix với phép nghịch đảo.
+- Updating a single element.
+- Querying a prefix aggregate.
+- Querying a range by combining two prefixes using the inverse.
 
-Trong phiên bản chuẩn cho range sum, phép cộng số nguyên là một abelian group: có tính kết hợp, identity 0, inverse −x và giao hoán. Tính giao hoán giúp cấu trúc Fenwick đơn giản hóa việc gộp các khối theo thứ tự cập nhật.
+In the standard version for range sums, integer addition is an abelian group: associative, identity 0, inverse −x, and commutative. Commutativity allows the Fenwick structure to simplify merging blocks across updates.
 
-Với dãy số:
+For an array of numbers:
 
 - Point add: O(log n).
 - Prefix sum: O(log n).
-- Range sum: O(log n) bằng prefix(r) − prefix(l).
-- Bộ nhớ: O(n).
+- Range sum: O(log n) via prefix(r) − prefix(l).
+- Memory: O(n).
 
-Với phép cộng, Fenwick tree hỗ trợ point add trực tiếp. Khi cần gán một phần tử từ old thành new, ta chuyển phép gán thành delta = new − old rồi cộng delta vào vị trí đó. Đây là cách dùng inverse để biểu diễn cập nhật thay đổi như một phép cộng.
+For addition, a Fenwick tree directly supports point add. When assigning an element from old to new, we convert the assignment into delta = new − old and add delta at that position. This uses the inverse to express a replacement update as an addition.
 
-### Vì sao min không dùng được theo cách range-sum thông thường?
+### Why Can't Min Be Used in the Usual Range-Sum Way?
 
-Min có identity \(+\infty\) và tính lũy đẳng, nhưng không có inverse. Từ:
+Min has identity \(+\infty\) and idempotence, but no inverse. From:
 
 \[
 prefixMin(r)=\min(a_0,\ldots,a_{r-1})
 \]
 
-không thể khử prefixMin(l) để lấy min của đoạn [l,r). Nếu prefix trước đã chứa một giá trị rất nhỏ, nó che mất thông tin về các phần tử phía sau.
+you cannot cancel out prefixMin(l) to obtain the min of [l,r). If the earlier prefix already contains a very small value, it masks information about subsequent elements.
 
-Có một số biến thể Fenwick hỗ trợ prefix min hoặc các kiểu cập nhật bị giới hạn, chẳng hạn chỉ giảm giá trị. Nhưng đó không phải phiên bản tổng quát hỗ trợ tùy ý tăng/giảm và range min bằng hiệu hai prefix.
+There are Fenwick variants supporting prefix min or restricted updates, such as decrease-only updates. However, those are not general-purpose versions supporting arbitrary increases/decreases and range min via the difference of two prefixes.
 
-### Điều kiện cần nói rõ
+### Conditions to State Clearly
 
-Fenwick tree không phải chỉ cần “có tính kết hợp” là tự động hỗ trợ mọi phép toán và mọi loại cập nhật. Cần xét chính xác:
+A Fenwick tree does not automatically support every operation and every update type merely because the operation is "associative." Check specifically:
 
-- Cấu trúc cần prefix aggregate hay range aggregate?
-- Phép toán có inverse không?
-- Phép toán có giao hoán không?
-- Cập nhật là cộng thêm delta hay gán giá trị tùy ý?
-- Có cần truy vấn min/max sau cập nhật tăng và giảm không?
+- Does the structure need prefix aggregates or range aggregates?
+- Does the operation have an inverse?
+- Is the operation commutative?
+- Is the update adding a delta or assigning arbitrary values?
+- Do we need min/max queries after both increase and decrease updates?
 
-Với range sum và point assignment, ta tính delta = new − old rồi cập nhật Fenwick bằng delta. Điều này dựa vào cấu trúc đại số của phép cộng.
+For range sums and point assignments, we compute delta = new − old and update Fenwick with delta. This relies on the algebraic structure of addition.
 
-## 9. Segment tree: chỉ cần tính kết hợp và identity
+## 9. Segment Trees: Only Associativity and Identity Needed
 
-Segment tree chia dãy thành các đoạn, mỗi nút lưu aggregate của đoạn đó. Khi gộp hai nút con trái và phải:
+A segment tree splits the sequence into ranges, with each node storing that range's aggregate. When combining left and right children:
 
 \[
 tree[v]=tree[2v]\otimes tree[2v+1].
 \]
 
-Phép toán phải có tính kết hợp để kết quả không phụ thuộc cách cây chia đoạn. Identity được dùng cho nút ngoài phạm vi hoặc accumulator rỗng trong truy vấn.
+The operation must be associative so the result does not depend on how the tree partitions the ranges. The identity is used for out-of-range nodes or empty accumulators in queries.
 
-Khác với prefix aggregate, segment tree **không cần inverse**. Vì vậy nó xử lý được:
+Unlike prefix aggregates, a segment tree **does not need an inverse**. Thus it handles:
 
 - Range min/max.
 - Range gcd.
 - Range sum/product.
 - XOR, AND, OR.
-- Nối chuỗi hoặc phép gộp không giao hoán, miễn là kết hợp.
-- Nhân ma trận theo đúng thứ tự.
+- String concatenation or non-commutative combines, provided they are associative.
+- Matrix multiplication in order.
 
-Với monoid:
+For a monoid:
 
-| Thao tác | Chi phí |
+| Operation | Cost |
 | --- | --- |
 | Build | O(n) |
 | Range query | O(log n) |
 | Point update | O(log n) |
-| Bộ nhớ | O(n) |
+| Memory | O(n) |
 
-### Thứ tự khi phép gộp không giao hoán
+### Order When Combining Non-Commutative Operations
 
-Segment tree phải giữ thứ tự trái sang phải. Trong truy vấn iterative, thường dùng hai accumulator:
+A segment tree must preserve left-to-right order. In iterative queries, two accumulators are typically used:
 
-- Phần lấy từ phía trái được nối vào cuối accumulator trái.
-- Phần lấy từ phía phải được nối vào đầu accumulator phải.
-- Cuối cùng gộp accumulator trái với accumulator phải.
+- Pieces taken from the left side are appended to the end of the left accumulator.
+- Pieces taken from the right side are prepended to the start of the right accumulator.
+- Finally, combine the left accumulator with the right accumulator.
 
-Nếu gộp phần phải theo thứ tự lấy ra mà không prepend, phép nối chuỗi hoặc nhân ma trận có thể cho kết quả sai.
+If right-side pieces are combined in the order they are encountered without prepending, string concatenation or matrix multiplication can produce wrong results.
 
-### Ví dụ: segment tree tổng quát
+### Example: General Segment Tree
 
 ~~~python
 class SegmentTree:
@@ -522,7 +522,7 @@ class SegmentTree:
 
     def update(self, index, value):
         if not 0 <= index < self.n:
-            raise IndexError("index nằm ngoài dãy")
+            raise IndexError("index out of sequence bounds")
 
         node = self.size + index
         self.tree[node] = value
@@ -537,7 +537,7 @@ class SegmentTree:
 
     def query(self, left, right):
         if not (0 <= left <= right <= self.n):
-            raise IndexError("đoạn truy vấn không hợp lệ")
+            raise IndexError("invalid query range")
 
         left += self.size
         right += self.size
@@ -578,30 +578,30 @@ assert text_tree.query(0, 3) == "abCd"
 assert text_tree.query(1, 3) == "Cd"
 ~~~
 
-Trong code, đoạn truy vấn là nửa mở [left, right). Hai accumulator bảo toàn thứ tự ngay cả khi combine không giao hoán. Identity được dùng khi một phía chưa nhận đoạn nào.
+In the code, the query range is half-open [left, right). The two accumulators preserve order even when combine is non-commutative. The identity is used when one side has not picked up any segment.
 
-## 10. Sparse table: tính lũy đẳng cho phép khối chồng lấp
+## 10. Sparse Tables: Idempotence Allows Overlapping Blocks
 
-Sparse table thường dùng cho truy vấn tĩnh: sau khi xây dựng, không có cập nhật phần tử.
+A sparse table is typically used for static queries: after construction, there are no element updates.
 
-Ta tiền xử lý aggregate của các đoạn có độ dài \(2^k\). Với truy vấn [l,r), đặt:
+We preprocess aggregates of ranges of length \(2^k\). For query [l,r), set:
 
 \[
 k=\lfloor\log_2(r-l)\rfloor.
 \]
 
-Hai khối độ dài \(2^k\) ở hai đầu là:
+The two blocks of length \(2^k\) at the two ends are:
 
-- Khối trái bắt đầu tại l.
-- Khối phải kết thúc tại r.
+- Left block starting at l.
+- Right block ending at r.
 
-Chúng có thể chồng lấp. Nếu phép gộp lũy đẳng, phần giao bị tính hai lần nhưng không làm đổi kết quả:
+They may overlap. If the combine operation is idempotent, the overlap is counted twice without changing the result:
 
 \[
 x\otimes x=x.
 \]
 
-Có thể thấy điều này bằng cách gọi L là aggregate của phần chỉ nằm trong khối trái, M là aggregate của phần giao và R là aggregate của phần chỉ nằm trong khối phải. Nhờ tính kết hợp, kết quả ghép hai khối là:
+To see this, let L be the aggregate of the portion only in the left block, M be the aggregate of the intersection, and R be the aggregate of the portion only in the right block. By associativity, combining the two blocks gives:
 
 \[
 (L\otimes M)\otimes(M\otimes R)
@@ -609,42 +609,42 @@ Có thể thấy điều này bằng cách gọi L là aggregate của phần ch
 =L\otimes M\otimes R.
 \]
 
-Vì M cũng là một giá trị trong miền phép toán nên tính lũy đẳng cho \(M\otimes M=M\). Không cần tính giao hoán; chỉ cần kết hợp và lũy đẳng, đồng thời giữ đúng thứ tự khối trái rồi khối phải. Nếu phần chỉ nằm bên trái hoặc bên phải rỗng, bỏ phần đó khỏi biểu thức; nếu hai khối trùng nhau, kết quả vẫn đúng nhờ tính lũy đẳng.
+Since M is also a value in the operation's domain, idempotence gives \(M\otimes M=M\). Commutativity is not needed; associativity and idempotence suffice, provided the left block precedes the right block in order. If the left-only or right-only portion is empty, omit it from the expression; if the two blocks coincide, the result still holds by idempotence.
 
-Vì thế:
+Therefore:
 
 \[
 Q(l,r)=st[k][l]\otimes st[k][r-2^k].
 \]
 
-Với min, max, gcd, AND hoặc OR, truy vấn trả lời O(1) sau tiền xử lý O(n log n).
+For min, max, gcd, AND, or OR, queries are answered in O(1) after O(n log n) preprocessing.
 
-### Vì sao sum không dùng được cách này?
+### Why Can't Sum Use This Approach?
 
-Giả sử phần giao chứa giá trị 5. Khi ghép hai khối, tổng sẽ cộng 5 hai lần. Phép cộng không lũy đẳng:
+Suppose the intersection contains the value 5. When combining the two blocks, the sum would add 5 twice. Addition is not idempotent:
 
 \[
 5+5=10\ne5.
 \]
 
-Vì vậy sparse table chồng lấp hai khối không cho range sum đúng. Sum có inverse nên prefix sums là lựa chọn phù hợp hơn.
+Thus an overlapping two-block sparse table does not yield correct range sums. Sum has an inverse, so prefix sums are the better choice.
 
-### Độ phức tạp
+### Complexity
 
-| Thao tác | Chi phí |
+| Operation | Cost |
 | --- | --- |
 | Build | O(n log n) |
-| Range query với phép lũy đẳng | O(1) |
-| Cập nhật phần tử | Không hỗ trợ hiệu quả; thường phải build lại |
-| Bộ nhớ | O(n log n) |
+| Range query with idempotent operation | O(1) |
+| Element update | Not efficiently supported; usually must rebuild |
+| Memory | O(n log n) |
 
-### Ví dụ: sparse table cho range min
+### Example: Sparse Table for Range Min
 
 ~~~python
 class SparseTableMin:
     def __init__(self, values):
         if not values:
-            raise ValueError("cần ít nhất một phần tử")
+            raise ValueError("at least one element is required")
 
         self.n = len(values)
         self.logs = [0] * (self.n + 1)
@@ -666,7 +666,7 @@ class SparseTableMin:
 
     def query(self, left, right):
         if not (0 <= left < right <= self.n):
-            raise IndexError("cần đoạn không rỗng hợp lệ")
+            raise IndexError("a valid non-empty range is required")
 
         level = self.logs[right - left]
         block_length = 1 << level
@@ -682,185 +682,185 @@ assert table.query(1, 5) == 2
 assert table.query(0, 2) == 3
 ~~~
 
-Hai khối trong query có thể chồng lấp; điều này đúng vì min là lũy đẳng và kết hợp.
+The two blocks in query can overlap; this is valid because min is idempotent and associative.
 
-## 11. Không có idempotence vẫn có sparse table kiểu khác
+## 11. Without Idempotence, Other Sparse Tables Exist
 
-Idempotence là điều kiện để dùng **hai khối chồng lấp** trong sparse table thông thường với truy vấn O(1). Nó không phải điều kiện bắt buộc cho mọi cấu trúc sparse table.
+Idempotence is the condition for using **two overlapping blocks** in a standard sparse table with O(1) queries. It is not a prerequisite for every sparse table structure.
 
-**Disjoint sparse table** chia truy vấn thành hai khối không giao nhau, nên chỉ cần phép gộp kết hợp. Nó có thể hỗ trợ sum, nối chuỗi hoặc các phép toán kết hợp không lũy đẳng với:
+A **Disjoint Sparse Table** splits a query into two non-overlapping blocks, so it only requires an associative combine operation. It can support sum, string concatenation, or non-idempotent associative operations with:
 
-- Tiền xử lý: O(n log n).
-- Truy vấn: O(1).
-- Cập nhật: không phù hợp; thường phải xây lại.
-- Bộ nhớ: O(n log n).
+- Preprocessing: O(n log n).
+- Query: O(1).
+- Update: not suitable; usually requires rebuilding.
+- Memory: O(n log n).
 
-Các cận truy vấn O(1) ở đây áp dụng cho đoạn không rỗng. Nếu API cần truy vấn đoạn rỗng, phải quy định thêm identity hoặc xử lý riêng trường hợp đó. Đổi lại, cách xây và truy vấn phức tạp hơn sparse table cơ bản. Nếu cần cập nhật, segment tree thường phù hợp hơn.
+The O(1) query bound here applies to non-empty ranges. If the API needs to query empty ranges, define an identity or handle that case separately. In return, building and querying are more complex than a basic sparse table. If updates are needed, a segment tree is usually more suitable.
 
-## 12. Chọn cấu trúc từ tính chất đại số
+## 12. Choosing a Structure from Algebraic Properties
 
-| Tính chất của phép gộp | Cấu trúc thường phù hợp | Lý do |
+| Properties of combine | Typically suitable structure | Reason |
 | --- | --- | --- |
-| Kết hợp + inverse, dãy tĩnh | Prefix aggregate | Khử prefix trái trong O(1) |
-| Abelian group + point updates | Fenwick tree | Prefix query và inverse để lấy range |
-| Kết hợp + identity, có cập nhật | Segment tree | Chia đoạn và gộp kết quả con |
-| Kết hợp + lũy đẳng, tĩnh | Sparse table chồng lấp | Hai khối có thể giao nhau |
-| Kết hợp, không lũy đẳng, tĩnh | Disjoint sparse table | Ghép hai khối rời nhau |
-| Min/GCD có cập nhật tùy ý | Segment tree | Không cần inverse |
-| Nối chuỗi hoặc nhân ma trận theo thứ tự | Segment tree hoặc disjoint sparse table | Giữ thứ tự, không đòi giao hoán |
+| Associative + inverse, static sequence | Prefix aggregate | Cancel left prefix in O(1) |
+| Abelian group + point updates | Fenwick tree | Prefix query and inverse for range |
+| Associative + identity, with updates | Segment tree | Split range and merge child results |
+| Associative + idempotent, static | Overlapping sparse table | Two blocks may intersect |
+| Associative, non-idempotent, static | Disjoint sparse table | Combine two disjoint blocks |
+| Min/GCD with arbitrary updates | Segment tree | No inverse needed |
+| Ordered string concatenation or matrix multiplication | Segment tree or disjoint sparse table | Preserves order, does not require commutativity |
 
-### Cây quyết định nhanh
+### Quick Decision Tree
 
 ~~~text
-Phép gộp có tính kết hợp?
+Is the combine operation associative?
     |
-    +-- Không --> Không dùng các cấu trúc range aggregate dựa trên
-    |            việc chia nhóm như segment tree/sparse table chuẩn.
+    +-- No  --> Do not use grouping-based range aggregate structures
+    |           such as standard segment tree / sparse table.
     |
-    +-- Có
+    +-- Yes
          |
-         +-- Có inverse?
+         +-- Has inverse?
          |    |
-         |    +-- Dãy tĩnh --> Prefix aggregate
+         |    +-- Static sequence --> Prefix aggregate
          |    |
-         |    +-- Cập nhật điểm, phép toán giao hoán --> Fenwick
+         |    +-- Point updates, commutative operation --> Fenwick
          |    |
-         |    +-- Cập nhật phức tạp/thứ tự quan trọng --> Segment tree
+         |    +-- Complex updates / order matters --> Segment tree
          |
-         +-- Không có inverse
+         +-- No inverse
               |
-              +-- Có cập nhật --> Segment tree
+              +-- Has updates --> Segment tree
               |
-              +-- Tĩnh và lũy đẳng --> Sparse table
+              +-- Static and idempotent --> Sparse table
               |
-              +-- Tĩnh, chỉ kết hợp --> Disjoint sparse table
+              +-- Static, associative only --> Disjoint sparse table
 ~~~
 
-Đây là hướng dẫn lựa chọn phổ biến, không phải danh sách duy nhất. Kích thước dữ liệu, kiểu cập nhật và giới hạn bộ nhớ vẫn có thể làm thay đổi lựa chọn.
+This is a common selection guide, not an exhaustive list. Data size, update types, and memory constraints can still change the choice.
 
-## 13. Tính giao hoán, thứ tự và cập nhật
+## 13. Commutativity, Order, and Updates
 
-Một phép toán giao hoán thỏa:
+A commutative operation satisfies:
 
 \[
 x\otimes y=y\otimes x.
 \]
 
-Giao hoán không bắt buộc để xây segment tree. Điều cần thiết là kết hợp và identity; thứ tự trái-phải phải được bảo toàn.
+Commutativity is not required to build a segment tree. What is required is associativity and an identity; left-to-right order must be preserved.
 
-Ví dụ phép nối chuỗi kết hợp nhưng không giao hoán. Segment tree ở phần trước vẫn truy vấn đúng vì:
+For example, string concatenation is associative but non-commutative. The segment tree in the earlier section still queries correctly because:
 
-- Accumulator trái nối thêm khối mới vào bên phải.
-- Accumulator phải nhận khối mới ở bên trái.
-- Kết quả cuối là left_result nối right_result.
+- The left accumulator appends new blocks on the right.
+- The right accumulator prepends new blocks on the left.
+- The final result is left_result concatenated with right_result.
 
-### Phép gộp và phép cập nhật là hai vai trò khác nhau
+### Combine Operations and Update Operations Play Two Different Roles
 
-Trong segment tree có lazy propagation, một cập nhật đoạn phải biến đổi aggregate của nút theo cách tương thích với việc gộp các nút con. Ví dụ cộng x vào mọi phần tử của đoạn làm tổng thay đổi theo \(sum' = sum + x\cdot length\). Muốn hỗ trợ lazy update tổng quát, cần thêm quy luật tác động của update lên aggregate và cách kết hợp các update.
+In a segment tree with lazy propagation, a range update must transform a node's aggregate in a way compatible with combining child nodes. For instance, adding x to all elements of a range changes the sum as \(sum' = sum + x\cdot length\). To support general lazy updates, we also need rules for how updates act on aggregates and how updates compose.
 
-Chỉ biết phép gộp có tính kết hợp chưa đủ để suy ra mọi kiểu lazy update đều hợp lệ.
+Knowing only that the combine operation is associative is not enough to conclude every kind of lazy update is valid.
 
-### Ví dụ: range assignment và sum
+### Example: Range Assignment and Sum
 
-Nếu gán mọi phần tử trong đoạn thành c, tổng mới của đoạn là:
+If all elements in a range are assigned c, the new sum of the range is:
 
 \[
 sum'=c\cdot length.
 \]
 
-Nút phải lưu thêm độ dài đoạn để áp dụng cập nhật. Đây là thông tin ngoài identity và associativity của phép sum.
+The node must additionally store the range length to apply the update. This is extra information beyond the identity and associativity of sum.
 
-## 14. Lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Nhầm tính kết hợp với giao hoán | Tự ý đổi thứ tự phần tử | Associativity chỉ cho đổi ngoặc; không cho hoán vị |
-| Nghĩ mọi phép kết hợp đều có inverse | Dùng hiệu prefix cho min/gcd sai | Kiểm tra inverse tồn tại cho mọi phần tử |
-| Chọn identity không đúng | Truy vấn rỗng hoặc accumulator cho kết quả sai | Kiểm tra \(e\otimes x=x\otimes e=x\) |
-| Nhầm lũy đẳng với kết hợp | Dùng sparse table chồng lấp cho sum | Kiểm tra riêng \(x\otimes x=x\) |
-| Dùng min prefix để lấy range min bằng phép trừ | Không thể khử prefix nhỏ nhất | Dùng sparse table hoặc segment tree |
-| Dùng hai khối chồng lấp cho XOR | Phần giao bị XOR hai lần và triệt tiêu | Dùng prefix XOR hoặc disjoint sparse table |
-| Gộp accumulator phải sai thứ tự | Sai kết quả với nối chuỗi/ma trận | Prepend khối lấy từ phía phải |
-| Dùng Fenwick cho mọi monoid | Không hỗ trợ tổng quát nếu thiếu inverse | Xét nhóm phép toán và loại update |
-| Coi cộng số thực luôn kết hợp chính xác | Kết quả phụ thuộc cách nhóm | Xem xét sai số làm tròn và kiểu số |
-| Cho rằng associativity đủ cho lazy propagation | Update có thể không phân phối lên aggregate | Xác định action của update lên aggregate và độ dài đoạn |
-| Cập nhật prefix array như cập nhật cây | Sửa một điểm phải cập nhật nhiều prefix | Dùng Fenwick hoặc segment tree khi có nhiều update |
-| Dùng sparse table khi dữ liệu thường xuyên thay đổi | Phải xây lại bảng sau update | Dùng cấu trúc động |
+| Confusing associativity with commutativity | Arbitrarily reordering elements | Associativity only allows regrouping parentheses; not permuting |
+| Thinking every associative operation has an inverse | Incorrectly using prefix differences for min/gcd | Check that an inverse exists for all elements |
+| Choosing the wrong identity | Empty queries or accumulators return wrong results | Verify \(e\otimes x=x\otimes e=x\) |
+| Confusing idempotence with associativity | Using overlapping sparse table for sum | Separately check \(x\otimes x=x\) |
+| Using prefix min to get range min by subtraction | Cannot cancel the smallest prefix | Use a sparse table or segment tree |
+| Using two overlapping blocks for XOR | Intersection gets XORed twice and cancels out | Use prefix XOR or disjoint sparse table |
+| Merging right accumulator in wrong order | Wrong results for string concat / matrices | Prepend blocks taken from the right side |
+| Using Fenwick for every monoid | Not generally supported without an inverse | Check operation group and update types |
+| Assuming floating-point addition is always exact-associative | Results depend on grouping | Consider rounding error and numeric types |
+| Assuming associativity suffices for lazy propagation | Updates might not distribute over aggregate | Define the update's action on aggregate and range length |
+| Updating a prefix array like a tree | Point modification requires updating many prefixes | Use Fenwick or segment tree under frequent updates |
+| Using a sparse table on frequently changing data | Must rebuild table after updates | Use a dynamic structure |
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Bài 1 — Kiểm tra tính kết hợp
+### Exercise 1 — Check Associativity
 
-Phép trừ có tính kết hợp không? Hãy dùng a=10, b=3, c=2 để kiểm tra.
+Is subtraction associative? Use a=10, b=3, c=2 to check.
 
-**Đáp án:** Không. \((10-3)-2=5\), còn \(10-(3-2)=9\).
+**Answer:** No. \((10-3)-2=5\), while \(10-(3-2)=9\).
 
-### Bài 2 — Identity của min
+### Exercise 2 — Identity of Min
 
-Phần tử đơn vị của min trên số thực mở rộng là gì?
+What is the identity element of min over the extended real numbers?
 
-**Đáp án:** \(+\infty\), vì min(x,+∞)=min(+∞,x)=x.
+**Answer:** \(+\infty\), because min(x,+∞)=min(+∞,x)=x.
 
-### Bài 3 — Inverse của XOR
+### Exercise 3 — Inverse of XOR
 
-Inverse của x dưới phép XOR là gì?
+What is the inverse of x under XOR?
 
-**Đáp án:** Chính x, vì x XOR x = 0 và identity của XOR là 0.
+**Answer:** x itself, because x XOR x = 0 and the identity of XOR is 0.
 
-### Bài 4 — Min có inverse không?
+### Exercise 4 — Does Min Have an Inverse?
 
-Min có tính kết hợp, identity và idempotence. Có thể tìm một inverse tổng quát để khử prefix min không?
+Min is associative, has an identity, and is idempotent. Can we find a general inverse to cancel a prefix min?
 
-**Đáp án:** Không. Min không có inverse tổng quát; một prefix min nhỏ có thể che mất mọi giá trị phía sau.
+**Answer:** No. Min has no general inverse; a small prefix min can mask all subsequent values.
 
-### Bài 5 — Phân loại phép cộng
+### Exercise 5 — Classify Addition
 
-Phép cộng số nguyên có bốn tính chất nào trong bài?
+Which of the four properties in this lesson does integer addition have?
 
-**Đáp án:** Có associativity, identity 0 và inverse −x; không có idempotence.
+**Answer:** It has associativity, identity 0, and inverse −x; it does not have idempotence.
 
-### Bài 6 — Prefix sum
+### Exercise 6 — Prefix Sum
 
-Cho prefix [0, 4, 6, 13, 14]. Tổng đoạn [1,4) là bao nhiêu?
+Given prefix [0, 4, 6, 13, 14]. What is the sum of range [1,4)?
 
-**Đáp án:** prefix[4] − prefix[1] = 14 − 4 = 10.
+**Answer:** prefix[4] − prefix[1] = 14 − 4 = 10.
 
-### Bài 7 — Prefix XOR
+### Exercise 7 — Prefix XOR
 
-Với prefix XOR P, biểu thức lấy XOR đoạn [l,r) là gì?
+With prefix XOR P, what is the expression for the XOR of range [l,r)?
 
-**Đáp án:** P[l] XOR P[r], vì mỗi giá trị prefix trái xuất hiện hai lần và tự triệt tiêu.
+**Answer:** P[l] XOR P[r], because each value in the left prefix appears twice and cancels out.
 
-### Bài 8 — Sparse table
+### Exercise 8 — Sparse Table
 
-Vì sao sparse table min có thể dùng hai khối chồng lấp?
+Why can a min sparse table use two overlapping blocks?
 
-**Đáp án:** Min kết hợp và lũy đẳng. Phần giao bị tính hai lần nhưng min(x,x)=x nên kết quả không đổi.
+**Answer:** Min is associative and idempotent. The intersection is evaluated twice, but min(x,x)=x leaves the result unchanged.
 
-### Bài 9 — Sparse table cho sum
+### Exercise 9 — Sparse Table for Sum
 
-Vì sao không dùng hai khối chồng lấp để truy vấn sum?
+Why can't two overlapping blocks be used to query sum?
 
-**Đáp án:** Phần giao bị cộng hai lần; phép cộng không lũy đẳng.
+**Answer:** The intersection is added twice; addition is not idempotent.
 
-### Bài 10 — Segment tree nối chuỗi
+### Exercise 10 — Segment Tree for String Concatenation
 
-Phép nối chuỗi không giao hoán. Segment tree có thể truy vấn đúng không?
+String concatenation is non-commutative. Can a segment tree query it accurately?
 
-**Đáp án:** Có. Phép nối kết hợp và có identity là chuỗi rỗng; cài đặt phải giữ đúng thứ tự trái sang phải.
+**Answer:** Yes. Concatenation is associative and has the empty string as identity; the implementation must preserve left-to-right order.
 
-### Bài 11 — Chọn Fenwick hay segment tree
+### Exercise 11 — Choosing Fenwick or Segment Tree
 
-Dãy có point updates và range min tùy ý. Nên chọn Fenwick sum chuẩn hay segment tree?
+A sequence has point updates and arbitrary range min queries. Should we choose a standard sum Fenwick or a segment tree?
 
-**Đáp án:** Segment tree. Min không có inverse để lấy range từ hai prefix; Fenwick min thường chỉ hỗ trợ một số kiểu cập nhật bị giới hạn.
+**Answer:** Segment tree. Min has no inverse to extract a range from two prefixes; min Fenwicks generally support only restricted update types.
 
-### Bài 12 — Phân biệt các cấu trúc
+### Exercise 12 — Distinguishing Structures
 
-Phép gộp là kết hợp nhưng không có inverse và không lũy đẳng; dãy tĩnh, cần truy vấn O(1). Cấu trúc nào có thể phù hợp?
+A combine operation is associative but has no inverse and is not idempotent; the sequence is static, and O(1) queries are needed. Which structure may fit?
 
-**Đáp án:** Disjoint sparse table. Nó dùng hai khối rời nhau nên chỉ cần associativity, không cần inverse hay idempotence.
+**Answer:** Disjoint sparse table. It uses two disjoint blocks, so it only requires associativity, not an inverse or idempotence.
 
 ---
 
-**Ghi nhớ:** Associativity cho phép chia đoạn và đổi cách đặt ngoặc; identity xử lý đoạn rỗng; inverse cho phép khử prefix; idempotence cho phép một số cấu trúc gộp các khối chồng lấp. Prefix aggregate phù hợp với phép toán có inverse, Fenwick chuẩn thường dùng abelian group cho point updates và range query, segment tree cần monoid và hỗ trợ cả min/gcd hoặc phép gộp không giao hoán, còn sparse table chồng lấp cần associativity cùng idempotence. Luôn kiểm tra đúng tính chất của phép gộp và giữ thứ tự khi phép toán không giao hoán.
+**Takeaway:** Associativity enables splitting ranges and regrouping parentheses; identity handles empty ranges; an inverse allows canceling prefixes; idempotence allows certain structures to merge overlapping blocks. Prefix aggregates suit operations with inverses, standard Fenwick trees typically use an abelian group for point updates and range queries, segment trees require a monoid and support min/gcd or non-commutative combines, and overlapping sparse tables require associativity together with idempotence. Always verify the exact properties of the combine operation and preserve order when the operation is non-commutative.

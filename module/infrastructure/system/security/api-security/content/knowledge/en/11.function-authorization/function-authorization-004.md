@@ -1,24 +1,24 @@
-# Không dùng URL khó đoán làm kiểm soát
+# Do Not Use Hard-to-Guess URLs as Access Control
 
-Một hệ thống có thể đặt trang quản trị tại `/internal/console-9f81a7` hoặc tạo đường dẫn tải báo cáo bằng một chuỗi dài ngẫu nhiên. Những URL khó đoán có thể giảm khả năng người ngoài tìm thấy tài nguyên, nhưng chúng không chứng minh người truy cập có quyền sử dụng chức năng đó.
+A system might host an admin page at `/internal/console-9f81a7` or generate report download URLs using a long random string. Hard-to-guess URLs can reduce the likelihood of outsiders discovering a resource, but they do not prove that the visitor is authorized to use that function.
 
-Nếu API trả dữ liệu hoặc thực hiện thao tác chỉ vì caller biết đúng URL, hệ thống đang dựa vào bí mật của đường dẫn thay cho authorization. URL có thể bị chia sẻ, lưu trong lịch sử trình duyệt, ghi vào access log, gửi qua referrer, xuất hiện trong ảnh chụp màn hình hoặc bị lộ từ một nguồn khác. Một người đã đăng nhập cũng có thể tự gọi endpoint bằng `curl`, Postman hoặc một client khác mà không đi qua giao diện chính thức.
+If an API returns data or executes an operation simply because the caller knows the right URL, the system is relying on path secrecy instead of authorization. URLs can be shared, stored in browser history, recorded in access logs, sent via referrer headers, appear in screenshots, or leak from another source. A logged-in user can also invoke an endpoint directly with `curl`, Postman, or another client without going through the official UI.
 
-**Function-level authorization phải được kiểm tra ở phía máy chủ trên mỗi request:** principal đã xác thực có được phép gọi chức năng cụ thể này trong ngữ cảnh hiện tại hay không. Việc ẩn menu, đặt route khó đoán, dùng UUID hoặc chỉ công bố endpoint cho một số người không thay thế được kiểm tra đó.
+**Function-level authorization must be enforced on the server for every request:** whether the authenticated principal is permitted to invoke this specific function in the current context. Hiding menus, choosing obscure routes, using UUIDs, or disclosing endpoints only to select people cannot replace that check.
 
-## 1. URL xác định đích đến, không tự chứng minh quyền
+## 1. A URL identifies a destination, not proof of permission
 
-URL giúp client chỉ ra tài nguyên hoặc chức năng muốn truy cập. Một URL có thể chứa path, query, fragment và các thành phần định tuyến. Những thành phần này là dữ liệu định tuyến; bản thân chúng không phải bằng chứng rằng caller được phép thực hiện thao tác.
+A URL lets a client specify the resource or function it wants to access. A URL can contain a path, query, fragment, and routing segments. These components are routing data; by themselves, they are not evidence that the caller is authorized to perform the operation.
 
-Ví dụ:
+For example:
 
 ```http
 POST /admin/users/user-42/disable
 ```
 
-Đường dẫn `/admin/` cho biết endpoint có vẻ thuộc khu vực quản trị. Nó không cho biết người gửi có phải quản trị viên hay không. API cần xác minh principal và permission như `user:disable` trước khi vô hiệu hóa tài khoản.
+The `/admin/` path indicates that the endpoint appears to belong to an administrative area. It does not indicate whether the sender is an administrator. The API must verify the principal and a permission such as `user:disable` before disabling the account.
 
-Tương tự, các đường dẫn sau không tự tạo ra quyền:
+Similarly, the following paths do not inherently grant permission:
 
 ```text
 /secret-dashboard
@@ -27,70 +27,70 @@ Tương tự, các đường dẫn sau không tự tạo ra quyền:
 /ops/rotate-keys
 ```
 
-Ngay cả khi path chứa UUID, chuỗi ngẫu nhiên dài hoặc tên không được công bố, endpoint vẫn phải thực thi policy. Nếu một route có thể gây tác động quan trọng, giả định an toàn là người khác có thể tìm ra hoặc nhận được route đó.
+Even when a path contains a UUID, a long random string, or an unpublished name, the endpoint must still enforce policy. If a route can cause significant impact, the safe assumption is that others can discover or obtain that route.
 
-### 1.1. Security by obscurity không phải authorization
+### 1.1. Security by obscurity is not authorization
 
-Security by obscurity là dựa vào việc chi tiết triển khai khó biết hoặc khó đoán để kỳ vọng hệ thống an toàn. Việc không công khai URL quản trị có thể làm giảm lượng request dò tìm thông thường, nhưng không kiểm soát được người đã biết URL.
+Security by obscurity relies on keeping implementation details hard to know or guess in the expectation that the system will remain safe. Keeping admin URLs unpublished can reduce casual scanning noise, but it provides no control over anyone who already knows the URL.
 
-Một URL khó đoán có thể hữu ích như lớp giảm nhiễu hoặc giảm khả năng dò tìm. Tuy nhiên, nếu quyền truy cập biến mất ngay khi URL bị lộ, hệ thống chưa có authorization đúng nghĩa.
+A hard-to-guess URL may be useful as a noise-reduction or discovery-reduction layer. However, if access control vanishes the moment the URL is exposed, the system does not yet have true authorization.
 
-| Cách làm | Có thể giúp gì? | Có thay thế function authorization không? |
+| Practice | What can it help with? | Does it replace function authorization? |
 |---|---|---|
-| Đổi `/admin` thành `/hidden-admin-83x` | Giảm khả năng đoán route | Không |
-| Dùng UUID thay ID tuần tự | Giảm khả năng liệt kê ID | Không |
-| Ẩn nút quản trị trong UI | Giảm thao tác không phù hợp trong giao diện | Không |
-| Chặn menu bằng JavaScript | Cải thiện điều hướng | Không |
-| Không ghi endpoint trong tài liệu công khai | Giảm mức độ dễ khám phá | Không |
-| Kiểm tra permission ở server trên mỗi request | Xác định principal có quyền gọi chức năng | Có, đây là một phần cốt lõi của authorization |
+| Renaming `/admin` to `/hidden-admin-83x` | Reduces route guessability | No |
+| Using UUIDs instead of sequential IDs | Reduces ID enumeration | No |
+| Hiding admin buttons in the UI | Reduces inappropriate actions in the interface | No |
+| Blocking menus in JavaScript | Improves navigation | No |
+| Omitting endpoints from public docs | Reduces discoverability | No |
+| Checking permissions on the server per request | Determines whether the principal may invoke the function | Yes, this is a core part of authorization |
 
-Không cần bỏ các biện pháp giảm khả năng khám phá. Chỉ cần hiểu đúng vai trò của chúng và không xem chúng là ranh giới bảo mật.
+You do not need to discard discovery-reduction measures. Simply understand their proper role and do not treat them as security boundaries.
 
-## 2. Function-level authorization kiểm soát điều gì?
+## 2. What does function-level authorization control?
 
-Function-level authorization trả lời câu hỏi: **principal này có được phép thực hiện loại thao tác này không?** Nó áp dụng cho chức năng, hành động hoặc endpoint, ví dụ:
+Function-level authorization answers the question: **is this principal allowed to perform this type of operation?** It applies to functions, actions, or endpoints, such as:
 
-- Xem dashboard quản trị.
-- Tạo, khóa hoặc xóa tài khoản người dùng.
-- Hoàn tiền hoặc hủy giao dịch.
-- Xuất dữ liệu khách hàng.
-- Thay đổi cấu hình bảo mật hoặc API key.
-- Chạy tác vụ bảo trì, đồng bộ hoặc rebuild index.
-- Quản lý role, permission và thành viên tenant.
+- Viewing an administrative dashboard.
+- Creating, locking, or deleting user accounts.
+- Refunding or canceling transactions.
+- Exporting customer data.
+- Changing security configurations or API keys.
+- Running maintenance, synchronization, or index-rebuild tasks.
+- Managing roles, permissions, and tenant members.
 
-Ví dụ, chỉ người có permission `user:disable` mới được gọi endpoint vô hiệu hóa tài khoản. Một user đã đăng nhập nhưng chỉ có `profile:read` không được gọi chức năng này, dù họ biết URL chính xác.
+For example, only someone with the `user:disable` permission may call the account-disabling endpoint. A logged-in user holding only `profile:read` cannot call this function, even if they know the exact URL.
 
-### 2.1. Phân biệt function-level và object-level authorization
+### 2.1. Distinguishing function-level and object-level authorization
 
-Hai loại kiểm tra thường đi cùng nhau nhưng trả lời hai câu hỏi khác nhau:
+These two checks often appear together but answer different questions:
 
-| Loại kiểm soát | Câu hỏi | Ví dụ |
+| Control type | Question | Example |
 |---|---|---|
-| Function-level authorization | Principal có được gọi chức năng này không? | Nhân viên thường không được gọi `POST /admin/users/{id}/disable` |
-| Object-level authorization | Principal có được thao tác trên object cụ thể này không? | Quản trị viên tenant A không được khóa user thuộc tenant B |
-| Property-level authorization | Principal được đọc hoặc thay đổi những trường nào? | Người quản lý được đổi trạng thái nhưng không được sửa trường `isSuperAdmin` |
+| Function-level authorization | May the principal call this function? | Regular staff cannot call `POST /admin/users/{id}/disable` |
+| Object-level authorization | May the principal operate on this specific object? | Tenant A's admin cannot disable a user in Tenant B |
+| Property-level authorization | Which fields may the principal read or change? | A manager can change status but cannot edit `isSuperAdmin` |
 
-Chỉ kiểm tra role quản trị là chưa đủ nếu chức năng còn giới hạn theo tenant hoặc object. Ngược lại, chỉ kiểm tra object thuộc tenant hiện tại cũng chưa đủ nếu endpoint thực hiện chức năng chỉ dành cho nhóm vận hành đặc biệt.
+Checking an admin role alone is insufficient if the function is further constrained by tenant or object. Conversely, checking only that the object belongs to the current tenant is also insufficient if the endpoint performs a function restricted to a specialized operations team.
 
-Ví dụ, một người có thể được phép xem hồ sơ người dùng trong tenant nhưng không được gọi chức năng khóa tài khoản. Một tenant admin có thể khóa thành viên tenant mình nhưng không được gọi chức năng thay đổi cấu hình hệ thống toàn cục.
+For example, someone may be allowed to view user profiles within a tenant but not call the account-disable function. A tenant admin may disable members of their own tenant but not call a function that modifies global system configuration.
 
-## 3. Vì sao endpoint khó đoán vẫn có thể bị gọi?
+## 3. Why can hard-to-guess endpoints still be called?
 
-Có nhiều cách để một URL không được công bố đến tay người không có quyền:
+There are many ways an unpublished URL can reach unauthorized hands:
 
-- Một nhân viên gửi link quản trị cho đồng nghiệp hoặc vô tình dán vào kênh chat không phù hợp.
-- URL xuất hiện trong browser history, bookmark, proxy log, analytics, ticket hoặc ảnh chụp màn hình.
-- Một route bị lộ qua JavaScript bundle, source map, mobile application, tài liệu API hoặc thông báo lỗi.
-- Một tài khoản có quyền thấp truy cập được trang khác rồi suy ra endpoint từ network request.
-- Endpoint được tìm thấy qua route enumeration, crawler, cấu hình gateway hoặc response của một API khác.
-- Một endpoint cũ vẫn tồn tại sau khi UI đã bỏ liên kết đến nó.
-- Người dùng tự sửa request hoặc gọi endpoint trực tiếp mà không sử dụng giao diện.
+- An employee sends an admin link to a colleague or accidentally pastes it into an inappropriate chat channel.
+- The URL appears in browser history, bookmarks, proxy logs, analytics, tickets, or screenshots.
+- A route leaks via JavaScript bundles, source maps, mobile applications, API documentation, or error messages.
+- A low-privileged account accesses another page and infers the endpoint from network requests.
+- The endpoint is found via route enumeration, crawlers, gateway configs, or another API's response.
+- A legacy endpoint remains live after the UI removes links to it.
+- A user modifies requests or calls the endpoint directly without using the UI.
 
-Ngay cả khi URL chưa từng bị lộ, hệ thống vẫn không thể dựa vào giả định “không ai biết route”. Một endpoint có thể bị gọi bởi client hợp lệ nhưng đang bị chiếm quyền, hoặc bởi một người dùng nội bộ không có nhiệm vụ thực hiện chức năng đó.
+Even if a URL has never leaked, a system cannot rely on the assumption that “nobody knows the route.” An endpoint can be called by a legitimate client that has been compromised, or by an internal user who has no duty to perform that function.
 
-### 3.1. Ẩn UI chỉ thay đổi trải nghiệm
+### 3.1. Hiding UI elements only changes the user experience
 
-Giả sử menu quản trị chỉ hiển thị cho `ADMIN`:
+Suppose the admin menu is shown only to `ADMIN`:
 
 ```javascript
 if (currentUser.role === "ADMIN") {
@@ -98,46 +98,46 @@ if (currentUser.role === "ADMIN") {
 }
 ```
 
-Đoạn mã này chỉ kiểm soát những gì trình duyệt hiển thị. Người dùng có thể sửa JavaScript, tự nhập URL hoặc phát lại request đã quan sát từ một tài khoản khác. Vì vậy, API phải kiểm tra quyền độc lập:
+This code controls only what the browser renders. Users can edit JavaScript, enter URLs manually, or replay requests observed from another account. Therefore, the API must enforce permissions independently:
 
 ```http
 POST /api/admin/users/user-42/disable
 Authorization: Bearer <user-access-token>
 ```
 
-Nếu server chỉ dựa vào việc UI đã ẩn menu, người dùng thường vẫn có thể gọi chức năng bằng HTTP client.
+If the server relies only on the UI having hidden the menu, users can still typically invoke the function via an HTTP client.
 
-## 4. Kiểm tra permission ở phía máy chủ trên từng request
+## 4. Server-side permission checks on every request
 
-Một request nên được xử lý theo thứ tự rõ ràng:
+Requests should be processed in a clear sequence:
 
-1. Xác thực credential và tạo principal tin cậy.
-2. Xác định route, HTTP method và action nghiệp vụ thực tế.
-3. Kiểm tra principal có permission cho action đó trong context hiện tại không.
-4. Nếu thao tác nhắm đến object cụ thể, tiếp tục kiểm tra quyền trên object và tenant.
-5. Kiểm tra input, trạng thái nghiệp vụ và các điều kiện còn lại.
-6. Chỉ thực hiện side effect sau khi tất cả kiểm tra cần thiết thành công.
+1. Authenticate credentials and build a trusted principal.
+2. Determine the route, HTTP method, and actual business action.
+3. Verify the principal has permission for that action in the current context.
+4. If the operation targets a specific object, verify object and tenant permissions.
+5. Validate input, business state, and remaining conditions.
+6. Perform side effects only after all required checks succeed.
 
 ```mermaid
 flowchart TD
-    R[HTTP request] --> A{Authentication hợp lệ?}
-    A -->|Không| U[401 Unauthorized]
-    A -->|Có| P[Tạo principal]
-    P --> F{Có permission cho function/action?}
-    F -->|Không| D[403 hoặc 404 theo policy]
-    F -->|Có| O{Có object cụ thể?}
-    O -->|Có| OA[Kiểm tra object/tenant/relationship]
-    O -->|Không| V[Validation và business rules]
+    R[HTTP request] --> A{Valid authentication?}
+    A -->|No| U[401 Unauthorized]
+    A -->|Yes| P[Build principal]
+    P --> F{Permission for function/action?}
+    F -->|No| D[403 or 404 per policy]
+    F -->|Yes| O{Specific object?}
+    O -->|Yes| OA[Check object/tenant/relationship]
+    O -->|No| V[Validation and business rules]
     OA --> V
-    V -->|Không hợp lệ| X[Reject request]
-    V -->|Hợp lệ| S[Thực thi nghiệp vụ]
+    V -->|Invalid| X[Reject request]
+    V -->|Valid| S[Execute business logic]
 ```
 
-Điểm kiểm tra nên nằm ở nơi không thể bị bỏ qua khi có một đường gọi mới. Có thể đặt ở controller/middleware, policy layer hoặc service layer tùy kiến trúc. Với chức năng nhạy cảm, service nghiệp vụ cần bảo đảm mọi caller đều phải đi qua kiểm tra quyền, kể cả khi được gọi từ REST controller, GraphQL resolver, message consumer hoặc job nội bộ.
+The enforcement point should sit where it cannot be bypassed when a new call path is introduced. Depending on the architecture, this can be in controllers/middleware, a policy layer, or the service layer. For sensitive functions, the business service must ensure every caller passes through permission checks, whether invoked from a REST controller, GraphQL resolver, message consumer, or internal job.
 
 ### 4.1. Deny by default
 
-Nếu hệ thống không tìm thấy permission phù hợp, mặc định từ chối. Không nên mặc định cho phép rồi mới liệt kê một số role bị cấm.
+If the system finds no matching permission, deny by default. Do not allow by default and then enumerate a few prohibited roles.
 
 ```pseudo
 function authorizeFunction(principal, action, context):
@@ -149,11 +149,11 @@ function authorizeFunction(principal, action, context):
     return ALLOW
 ```
 
-Trong thực tế, policy có thể có thứ tự ưu tiên giữa deny và allow, kế thừa role hoặc điều kiện ABAC. Quy tắc cần được định nghĩa nhất quán; một lỗi không tải được policy hoặc không xác định được principal không nên biến thành allow.
+In practice, policies may have precedence rules between deny and allow, role inheritance, or ABAC conditions. Rules must be defined consistently; failing to load a policy or resolve a principal must never turn into an allow.
 
-### 4.2. Permission nên mô tả hành động cụ thể
+### 4.2. Permissions should describe specific actions
 
-Tên permission như `admin` hoặc `access` thường quá rộng. Nên mô tả hành động:
+Permission names like `admin` or `access` are often too broad. Describe the action instead:
 
 ```text
 user:read
@@ -165,19 +165,19 @@ security-policy:update
 maintenance:index-rebuild
 ```
 
-Điều này giúp phân biệt một người có thể xem dashboard với người được phép chạy tác vụ nguy hiểm. Có thể gán nhiều permission cho một role, nhưng policy của endpoint nên kiểm tra permission cụ thể mà chức năng cần.
+This distinguishes someone who can view a dashboard from someone allowed to run dangerous tasks. Multiple permissions can be assigned to one role, but the endpoint policy should verify the exact permission the function requires.
 
-## 5. Ví dụ: URL quản trị khó đoán nhưng thiếu function authorization
+## 5. Example: hard-to-guess admin URL lacking function authorization
 
-Giả sử một hệ thống có endpoint:
+Suppose a system exposes an endpoint:
 
 ```http
 POST /ops-console-7f3a/users/user-42/disable
 ```
 
-Đội phát triển nghĩ rằng URL này đủ an toàn vì không ai biết tên route. Server chỉ kiểm tra token hợp lệ rồi thực hiện thao tác.
+The development team assumes this URL is safe enough because nobody knows the route name. The server checks only for a valid token before executing the operation.
 
-### 5.1. Cách triển khai không an toàn
+### 5.1. Insecure implementation
 
 ```pseudo
 function disableUser(request):
@@ -194,9 +194,9 @@ function disableUser(request):
     return 200
 ```
 
-Đoạn xử lý chỉ xác thực caller. Bất kỳ user nào có token hợp lệ và biết URL đều có thể vô hiệu hóa tài khoản. Đổi URL thành một chuỗi dài hơn không thay đổi kết quả này.
+This handler only authenticates the caller. Any user with a valid token who knows the URL can disable an account. Changing the URL to a longer string does not alter this outcome.
 
-### 5.2. Cách triển khai có function authorization
+### 5.2. Implementation with function authorization
 
 ```pseudo
 function disableUser(request):
@@ -212,7 +212,7 @@ function disableUser(request):
         return 404
 
     if not authorization.can(principal, "user:disable", user, context):
-        return 404  // nếu policy cần che giấu object
+        return 404  // if policy requires hiding the object
 
     validateDisableTransition(user)
     user.status = DISABLED
@@ -221,13 +221,13 @@ function disableUser(request):
     return 200
 ```
 
-Trong ví dụ này có hai lớp quyền: principal phải được phép dùng chức năng vô hiệu hóa user; sau đó principal phải được phép thực hiện chức năng đó trên đúng user. Việc có `user:disable` toàn cục không tự cho phép vô hiệu hóa user ở mọi tenant.
+This example enforces two authorization layers: the principal must be allowed to use the user-disabling function; then the principal must be allowed to perform that function on the specific user. Holding a global `user:disable` permission does not automatically permit disabling users across all tenants.
 
-## 6. Bảo vệ mọi đường dẫn đến cùng một chức năng
+## 6. Protecting all paths to the same function
 
-Một chức năng có thể được phơi bày qua nhiều endpoint hoặc giao thức. Nếu chỉ bảo vệ một route, caller có thể tìm đường khác thực hiện cùng thao tác.
+A single function may be exposed through multiple endpoints or protocols. If only one route is protected, callers can find another path to perform the same action.
 
-Ví dụ chức năng xuất báo cáo có thể có:
+For example, a report export function might have:
 
 ```text
 POST /api/reports/export
@@ -236,30 +236,30 @@ POST /graphql  (mutation exportReport)
 POST /internal/jobs/report-export
 ```
 
-Các endpoint có thể khác nhau về transport nhưng vẫn phải tuân theo cùng policy nghiệp vụ. Hãy xác định action ở service/policy layer, sau đó gọi từ mọi entry point. Không nên sao chép một số điều kiện role vào controller rồi để một resolver hoặc background job bỏ qua.
+Endpoints may differ in transport, yet they must follow the same business policy. Define the action in the service/policy layer and invoke it from every entry point. Avoid duplicating a subset of role conditions in one controller while letting a resolver or background job skip them.
 
-### 6.1. HTTP method và method override
+### 6.1. HTTP methods and method override
 
-Không nên giả định chỉ một HTTP method mới có thể gây side effect. Cần kiểm tra các phương thức được route hỗ trợ và cấu hình method override của framework/proxy. Ví dụ, nếu endpoint cho phép `POST` và `DELETE`, policy phải bảo vệ cả hai. Nếu middleware chuyển `X-HTTP-Method-Override` thành method khác, authorization cần đánh giá method sau khi chuẩn hóa.
+Do not assume only one HTTP method can cause side effects. Inspect all methods supported by a route and any method-override configuration in the framework/proxy. For example, if an endpoint allows both `POST` and `DELETE`, the policy must protect both. If middleware translates `X-HTTP-Method-Override` into another method, authorization must evaluate the normalized method.
 
-Không dựa vào việc một đường dẫn thường được gọi bằng `GET` để cho phép bỏ kiểm tra quyền. `GET` cũng có thể trả dữ liệu nhạy cảm hoặc kích hoạt side effect nếu API thiết kế sai. Những thao tác thay đổi trạng thái nên dùng HTTP method và semantics phù hợp, đồng thời được bảo vệ như các action khác.
+Do not skip permission checks simply because a path is normally called with `GET`. `GET` can also return sensitive data or trigger side effects if the API is poorly designed. State-changing operations should use appropriate HTTP methods and semantics while receiving the same protection as other actions.
 
-### 6.2. Route alias, version cũ và endpoint nội bộ
+### 6.2. Route aliases, legacy versions, and internal endpoints
 
-Các alias, API version cũ, route debug, endpoint maintenance và internal endpoint cũng là bề mặt chức năng. Chúng cần cùng baseline authorization hoặc phải bị vô hiệu hóa nếu không còn sử dụng.
+Aliases, legacy API versions, debug routes, maintenance endpoints, and internal endpoints are also functional surfaces. They require the same baseline authorization or must be disabled if no longer used.
 
-Một route chỉ truy cập được từ mạng nội bộ vẫn có thể bị gọi bởi workload bị xâm nhập, người dùng có quyền truy cập mạng hoặc một proxy cấu hình sai. Network segmentation là một lớp bổ sung, không thay thế kiểm tra permission cho chức năng nhạy cảm.
+A route reachable only from the internal network can still be invoked by a compromised workload, a user with network access, or a misconfigured proxy. Network segmentation is a supplemental layer, not a replacement for permission checks on sensitive functions.
 
-## 7. Kết hợp role, scope và context
+## 7. Combining roles, scopes, and context
 
-Function authorization thường sử dụng role, permission hoặc scope từ principal đã xác thực. Tuy nhiên, cần hiểu đúng nguồn gốc và phạm vi của chúng.
+Function authorization commonly uses roles, permissions, or scopes from the authenticated principal. However, their origin and boundaries must be properly understood.
 
-- **Role:** nhóm trách nhiệm như `SUPPORT_AGENT`, `TENANT_ADMIN` hoặc `PLATFORM_OPERATOR`.
-- **Permission:** hành động cụ thể được cấp, như `report:export`.
-- **Scope:** quyền mà client/token được cấp trong một ngữ cảnh OAuth, ví dụ `reports.export`.
-- **Context:** tenant hiện tại, môi trường, mức xác thực, thời gian, trạng thái yêu cầu hoặc quan hệ với object.
+- **Role:** a group of responsibilities such as `SUPPORT_AGENT`, `TENANT_ADMIN`, or `PLATFORM_OPERATOR`.
+- **Permission:** a specific granted action, such as `report:export`.
+- **Scope:** privileges granted to a client/token within an OAuth context, such as `reports.export`.
+- **Context:** current tenant, environment, authentication assurance level, time, request state, or relationship to the object.
 
-Ví dụ policy:
+Policy example:
 
 ```pseudo
 allow report:export when:
@@ -269,133 +269,133 @@ allow report:export when:
     AND exportJob.size <= principal.exportLimit
 ```
 
-Scope trong access token cho biết token được cấp quyền ở mức nào; nó không tự thay thế policy nội bộ. API cần xác minh token trước, sau đó kiểm tra permission/scope cùng các điều kiện nghiệp vụ. Nếu endpoint yêu cầu `reports.export` mà token chỉ có `reports.read`, phải từ chối.
+Scopes in an access token indicate the privilege level granted to the token; they do not automatically replace internal policies. The API must verify the token first, then check permissions/scopes alongside business conditions. If an endpoint requires `reports.export` and the token holds only `reports.read`, deny the request.
 
-Không lấy role hoặc scope từ header do client tự khai báo. Chỉ sử dụng claims từ credential đã được xác minh và theo đúng issuer/audience/token profile.
+Do not read roles or scopes from self-declared client headers. Use only claims from verified credentials matching the configured issuer, audience, and token profile.
 
-## 8. Đặc biệt chú ý chức năng quản trị và chức năng nguy hiểm
+## 8. Paying special attention to administrative and dangerous functions
 
-Các chức năng quản trị thường có tác động rộng, nên permission cần tách nhỏ và có thể yêu cầu điều kiện bổ sung:
+Administrative functions typically carry broad impact, so permissions should be granular and may require additional conditions:
 
-| Chức năng | Permission ví dụ | Kiểm soát bổ sung có thể cần |
+| Function | Example permission | Additional controls possibly needed |
 |---|---|---|
-| Xem danh sách user | `user:list` | Giới hạn tenant và trường dữ liệu |
-| Khóa user | `user:disable` | Kiểm tra tenant, trạng thái và audit |
-| Gán role | `user:role:assign` | Chỉ được gán role trong phạm vi cho phép; không tự nâng quyền cao hơn |
-| Xuất dữ liệu | `data:export` | Step-up authentication, quota, phê duyệt hoặc audit |
-| Hoàn tiền | `payment:refund` | Kiểm tra giao dịch, hạn mức và trạng thái |
-| Xoay signing key | `security:key:rotate` | Quy trình change control, xác nhận mạnh và audit bất biến |
-| Chạy tác vụ bảo trì | `maintenance:execute` | Chỉ service/operator cụ thể, môi trường được phép và thời gian giới hạn |
+| List users | `user:list` | Tenant and data field restrictions |
+| Disable user | `user:disable` | Tenant, state, and audit checks |
+| Assign role | `user:role:assign` | Assign only within allowed scope; no self-escalation above own privileges |
+| Export data | `data:export` | Step-up authentication, quota, approval, or audit |
+| Refund payment | `payment:refund` | Transaction, limit, and state checks |
+| Rotate signing key | `security:key:rotate` | Change control workflow, strong confirmation, and immutable audit |
+| Run maintenance task | `maintenance:execute` | Specific service/operator only, allowed environments, and time limits |
 
-Với thao tác có rủi ro cao, có thể yêu cầu re-authentication, MFA/step-up, phê duyệt hai người hoặc quy trình break-glass. Những biện pháp này bổ sung điều kiện cho phép; chúng không thay thế permission cơ bản.
+High-risk operations may require re-authentication, MFA/step-up, two-person approval, or break-glass workflows. These measures add conditions for allowing access; they do not replace baseline permissions.
 
-## 9. URL token và signed URL là một trường hợp khác
+## 9. URL tokens and signed URLs are a different case
 
-Không phải mọi credential xuất hiện trong URL đều giống một path khó đoán. Một signed URL hoặc capability URL được thiết kế có chủ đích để người nắm giữ URL có thể thực hiện một hành động giới hạn. Ví dụ, sau khi kiểm tra quyền tải file, server tạo URL có chữ ký cho phép `GET` một object trong vài phút.
+Not every credential appearing in a URL is equivalent to a hard-to-guess path. A signed URL or capability URL is intentionally designed so the holder can perform a bounded action. For example, after verifying file download permissions, the server generates a signed URL allowing `GET` on an object for a few minutes.
 
-Đây là một **bearer capability**: quyền được biểu diễn bằng một token có entropy/chữ ký bảo mật, scope và thời hạn, chứ không chỉ bởi một đường dẫn bí mật. Tuy vậy, ai lấy được URL có thể sử dụng nó trong thời gian hiệu lực. Do đó:
+This is a **bearer capability**: authorization is represented by a token with cryptographic entropy/signature, scope, and expiration, rather than merely a secret path. Even so, anyone who obtains the URL can use it while valid. Therefore:
 
-- Server phải xác minh quyền trước khi phát hành signed URL.
-- Chữ ký phải được kiểm tra bằng cơ chế mật mã đúng, gắn với object key, HTTP method và các điều kiện cần thiết.
-- Giới hạn thời gian hiệu lực, quyền thao tác, phạm vi object và khả năng sử dụng lại.
-- Không tạo URL rộng hơn quyền của caller; không cho phép đổi object key hoặc method ngoài phạm vi ký.
-- Tránh ghi URL đầy đủ vào logs, analytics, ticket hoặc referrer; dùng `Referrer-Policy` phù hợp cho trang có link nhạy cảm.
-- Khi cần thu hồi ngay, hiểu rõ giới hạn của nhà cung cấp; có thể cần proxy download, xóa object, đổi signing key hoặc cơ chế thu hồi khác.
+- The server must verify permissions before issuing the signed URL.
+- The signature must be verified cryptographically and bound to the object key, HTTP method, and required conditions.
+- Constrain validity duration, permitted operations, object scope, and reusability.
+- Do not mint URLs broader than the caller's permissions; disallow altering the object key or method outside the signed scope.
+- Avoid logging full URLs in logs, analytics, tickets, or referrers; apply an appropriate `Referrer-Policy` on pages containing sensitive links.
+- When immediate revocation is needed, understand provider limitations; you may need proxied downloads, object deletion, signing key rotation, or another revocation mechanism.
 
-Signed URL vì thế là một credential có chủ đích và phải được quản lý như credential. Một URL `/private-file/8d92f...` không có chữ ký, không có xác minh quyền khi phát hành và chỉ an toàn vì khó đoán thì không tương đương với signed URL.
+A signed URL is thus an intentional credential and must be managed as a credential. An unsigned URL like `/private-file/8d92f...` without pre-issuance permission checks and relying only on being hard to guess is not equivalent to a signed URL.
 
-## 10. Không dùng CORS, IP hoặc mạng nội bộ làm quyền chức năng duy nhất
+## 10. Do not rely solely on CORS, IP, or internal networks for function access
 
-Một số hệ thống chỉ cho phép gọi endpoint quản trị từ origin hoặc IP cụ thể. Những hạn chế này có thể hữu ích để giảm bề mặt tấn công, nhưng không chứng minh principal có permission.
+Some systems only allow calling administrative endpoints from specific origins or IPs. Such restrictions help reduce attack surface, but they do not prove the principal holds permission.
 
-- **CORS** là cơ chế trình duyệt kiểm soát việc JavaScript từ origin khác đọc response. Client ngoài trình duyệt vẫn có thể gọi API trực tiếp; CORS không phải authentication hay authorization.
-- **IP allowlist** có thể giới hạn nguồn mạng nhưng IP có thể dùng chung, thay đổi hoặc bị chiếm quyền. Nó không xác định user nào đang gọi.
-- **VPN/private network** giới hạn khả năng tiếp cận mạng nhưng không đảm bảo mọi workload bên trong mạng đều được phép chạy mọi chức năng.
-- **UI route guard** cải thiện trải nghiệm điều hướng nhưng không bảo vệ API khỏi request tự tạo.
+- **CORS** is a browser mechanism controlling whether JavaScript from another origin can read responses. Non-browser clients can still call the API directly; CORS is neither authentication nor authorization.
+- **IP allowlists** restrict network sources, but IPs can be shared, changed, or spoofed/compromised. They do not identify which user is calling.
+- **VPN/private networks** restrict network reachability, but do not ensure every workload inside the network is authorized to run every function.
+- **UI route guards** improve navigation experience, but do not protect the API from crafted requests.
 
-Có thể kết hợp các lớp này với authentication và function authorization. Ví dụ, endpoint quản trị chỉ nhận request từ mạng vận hành và vẫn yêu cầu principal có `security-policy:update`.
+These layers can be combined with authentication and function authorization. For example, an administrative endpoint may accept requests only from the operations network while still requiring the principal to hold `security-policy:update`.
 
-## 11. Kiểm thử function authorization
+## 11. Testing function authorization
 
-Kiểm thử phải gọi trực tiếp API, không chỉ đi qua UI. Với mỗi chức năng, lập ma trận principal, permission, context và kết quả kỳ vọng.
+Tests must call the API directly rather than going only through the UI. For each function, create a matrix of principals, permissions, contexts, and expected results.
 
-| Principal | Permission | Endpoint | Kết quả mong đợi |
+| Principal | Permission | Endpoint | Expected result |
 |---|---|---|---|
-| Anonymous | Không có | `POST /admin/users/{id}/disable` | `401` |
-| User thường | `profile:read` | `POST /admin/users/{id}/disable` | Bị từ chối |
-| Support agent | `user:read` | `POST /admin/users/{id}/disable` | Bị từ chối |
-| Support agent được cấp `user:disable` | Đúng tenant và object | `POST /admin/users/{id}/disable` | Cho phép theo policy |
-| Tenant admin A | `user:disable` | Disable user thuộc tenant B | Bị từ chối ở object/tenant policy |
-| Platform operator | `security-policy:update` | Cập nhật policy trong môi trường được phép | Cho phép theo điều kiện vận hành |
-| Token thiếu scope | Chỉ `reports.read` | `POST /reports/export` | Bị từ chối |
+| Anonymous | None | `POST /admin/users/{id}/disable` | `401` |
+| Regular user | `profile:read` | `POST /admin/users/{id}/disable` | Denied |
+| Support agent | `user:read` | `POST /admin/users/{id}/disable` | Denied |
+| Support agent granted `user:disable` | Correct tenant and object | `POST /admin/users/{id}/disable` | Allowed per policy |
+| Tenant admin A | `user:disable` | Disable user in Tenant B | Denied by object/tenant policy |
+| Platform operator | `security-policy:update` | Update policy in allowed environment | Allowed per operational conditions |
+| Token missing scope | Only `reports.read` | `POST /reports/export` | Denied |
 
-Các nhóm test nên có:
+Recommended test groups:
 
-1. Gọi endpoint khi không có credential.
-2. Gọi bằng token hợp lệ nhưng thiếu permission hoặc scope.
-3. Gọi bằng role có quyền đọc nhưng không có quyền ghi hoặc quản trị.
-4. Gọi đúng URL khó đoán bằng principal không có quyền.
-5. Gọi cùng chức năng qua route alias, API version cũ, GraphQL hoặc RPC.
-6. Thử HTTP method khác, method override và các biến thể path được gateway chuẩn hóa.
-7. Thử thay đổi tenant/object để xác minh object authorization bổ sung.
-8. Kiểm tra khi policy service lỗi hoặc không tải được role: endpoint nhạy cảm phải fail closed.
-9. Kiểm tra chức năng nhạy cảm yêu cầu MFA/step-up hoặc approval nếu policy quy định.
-10. Xác minh request bị từ chối không tạo side effect, event, job hoặc thay đổi dữ liệu.
+1. Call the endpoint with no credentials.
+2. Call with a valid token lacking the required permission or scope.
+3. Call with a role having read access but no write or administrative permission.
+4. Call the exact hard-to-guess URL using an unauthorized principal.
+5. Call the same function via route aliases, legacy API versions, GraphQL, or RPC.
+6. Test different HTTP methods, method overrides, and path variants normalized by the gateway.
+7. Attempt changing the tenant/object to verify additional object authorization.
+8. Verify behavior when the policy service fails or roles fail to load: sensitive endpoints must fail closed.
+9. Verify sensitive functions require MFA/step-up or approval if mandated by policy.
+10. Verify rejected requests produce no side effects, events, jobs, or data changes.
 
-Đặc biệt, test cần chứng minh rằng biết URL không đủ. Giữ nguyên URL, thay principal từ người có quyền sang người không có quyền; request thứ hai phải bị từ chối. Sau đó thử lại qua endpoint thay thế để bảo đảm không có đường vòng.
+Specifically, tests must prove that knowing the URL is insufficient. Keep the URL constant while switching from an authorized principal to an unauthorized one; the second request must be rejected. Then repeat across alternative endpoints to confirm there is no bypass path.
 
-## 12. Log và giám sát truy cập chức năng
+## 12. Logging and monitoring function access
 
-Log nên ghi lại:
+Logs should record:
 
-- Principal đã xác thực và loại principal.
-- Action hoặc permission được yêu cầu.
-- Route template, HTTP method và API version.
-- Kết quả `ALLOW`/`DENY` cùng reason code.
-- Tenant/object context cần thiết cho điều tra, đã xử lý theo chính sách dữ liệu.
-- Request ID, trace ID, thời điểm và client.
+- Authenticated principal and principal type.
+- Requested action or permission.
+- Route template, HTTP method, and API version.
+- `ALLOW`/`DENY` outcome along with a reason code.
+- Tenant/object context needed for investigation, sanitized per data policy.
+- Request ID, trace ID, timestamp, and client.
 
-Không ghi access token, API key, session cookie hoặc signed URL đầy đủ. Log cần được bảo vệ khỏi sửa đổi, giới hạn người truy cập và có thời hạn lưu rõ ràng.
+Do not log access tokens, API keys, session cookies, or full signed URLs. Logs must be tamper-protected, access-restricted, and have defined retention periods.
 
-Một số tín hiệu có thể cảnh báo:
+Signals worth alerting on:
 
-- User thường gọi lặp các route `/admin`, `/ops`, `/internal` hoặc endpoint quản trị.
-- Nhiều lần `403` trên cùng một chức năng từ một principal hoặc client.
-- Một client gọi cùng action qua nhiều alias/version khác nhau.
-- Có request thành công trên endpoint nhạy cảm từ principal không thường thực hiện action đó.
-- Permission hoặc role thay đổi ngay trước một thao tác quản trị quan trọng.
-- Endpoint bí mật được gọi từ nguồn hoặc client chưa đăng ký.
+- Regular users repeatedly calling `/admin`, `/ops`, `/internal`, or administrative routes.
+- Repeated `403` errors on the same function from a principal or client.
+- A client invoking the same action across multiple aliases/versions.
+- Successful requests to sensitive endpoints from a principal that does not normally perform that action.
+- Permission or role changes immediately preceding an important administrative operation.
+- Unpublished endpoints called from unregistered sources or clients.
 
-URL không được công bố có thể là một tín hiệu để điều tra khi bị truy cập, nhưng không nên là căn cứ duy nhất để kết luận tấn công. Hãy đối chiếu principal, permission, nguồn gọi, lịch sử thay đổi và kết quả nghiệp vụ.
+Access to an unpublished URL can serve as an investigative signal, but it should not be the sole basis for concluding an attack occurred. Correlate principal, permission, call origin, change history, and business outcome.
 
-## 13. Checklist trước khi phát hành chức năng
+## 13. Pre-release feature checklist
 
-- [ ] Mỗi endpoint/action có permission cụ thể và owner nghiệp vụ rõ ràng.
-- [ ] Authentication tạo principal tin cậy trước khi authorization chạy.
-- [ ] Server kiểm tra permission trên mỗi request; không dựa vào menu, route guard hoặc URL khó đoán.
-- [ ] Policy mặc định deny khi không có rule phù hợp hoặc policy service gặp lỗi.
-- [ ] Object-level và property-level authorization được áp dụng thêm khi chức năng thao tác dữ liệu cụ thể.
-- [ ] Mọi alias, API version, GraphQL resolver, RPC, job và internal route đều dùng cùng policy.
-- [ ] Role, scope và context được lấy từ nguồn đã xác minh, không từ header/body tùy ý.
-- [ ] Chức năng quản trị/nguy hiểm có permission nhỏ, hạn mức và step-up/approval nếu cần.
-- [ ] Signed URL được xem như bearer capability, chỉ phát hành sau authorization và có scope/thời hạn phù hợp.
-- [ ] CORS, IP allowlist và private network chỉ là lớp bổ sung.
-- [ ] Có test gọi trực tiếp endpoint bằng principal không có quyền dù biết URL chính xác.
-- [ ] Test xác minh không có side effect khi request bị từ chối.
-- [ ] Log và alert ghi nhận được action, principal, route, kết quả và reason code mà không lộ credential.
+- [ ] Each endpoint/action has a specific permission and clear business owner.
+- [ ] Authentication establishes a trusted principal before authorization runs.
+- [ ] The server checks permissions on every request without relying on menus, route guards, or hard-to-guess URLs.
+- [ ] Policies default to deny when no matching rule exists or the policy service errors.
+- [ ] Object-level and property-level authorization are additionally enforced when functions act on specific data.
+- [ ] All aliases, API versions, GraphQL resolvers, RPCs, jobs, and internal routes enforce the same policy.
+- [ ] Roles, scopes, and contexts come from verified sources, never arbitrary headers/bodies.
+- [ ] Administrative/dangerous functions enforce granular permissions, limits, and step-up/approval if needed.
+- [ ] Signed URLs are treated as bearer capabilities, issued only after authorization with appropriate scope/expiration.
+- [ ] CORS, IP allowlists, and private networks serve only as supplemental layers.
+- [ ] Tests call endpoints directly using unauthorized principals who know the exact URL.
+- [ ] Tests confirm no side effects occur when requests are denied.
+- [ ] Logs and alerts capture action, principal, route, outcome, and reason code without exposing credentials.
 
-## 14. Nguyên tắc cần ghi nhớ
+## 14. Key takeaways
 
-URL chỉ cho biết client muốn đi tới đâu. URL khó đoán có thể giảm khả năng khám phá, nhưng không chứng minh caller có quyền gọi chức năng. Mọi endpoint cần xác thực principal và kiểm tra function permission ở server trên mỗi request, theo nguyên tắc deny by default.
+A URL only tells the server where the client wants to go. Hard-to-guess URLs may reduce discovery, but they do not prove the caller has permission to invoke a function. Every endpoint must authenticate the principal and check function permissions on the server for each request under a deny-by-default model.
 
-Ẩn nút, đổi tên route, dùng UUID, giới hạn CORS hoặc đặt endpoint trong mạng nội bộ không thay thế function-level authorization. Cần bảo vệ mọi đường gọi đến cùng chức năng, gồm route alias, version cũ, GraphQL, RPC và background job. Khi chức năng nhắm đến object cụ thể, tiếp tục kiểm tra object và tenant; khi trả về field nhạy cảm, kiểm tra property-level permission.
+Hiding buttons, renaming routes, using UUIDs, restricting CORS, or placing endpoints on an internal network cannot replace function-level authorization. Protect every path leading to the same function, including route aliases, legacy versions, GraphQL, RPC, and background jobs. When a function targets a specific object, verify object and tenant access; when returning sensitive fields, enforce property-level permissions.
 
-Signed URL là trường hợp riêng: nó có thể là bearer capability được bảo vệ bằng chữ ký, phạm vi và thời hạn, nhưng phải được phát hành sau khi server xác minh quyền. Một path ngẫu nhiên không có cơ chế xác thực mật mã và không có kiểm tra quyền không thể được xem là signed capability.
+Signed URLs are a distinct case: they can act as bearer capabilities protected by signatures, scope, and expiration, but they must be issued only after the server verifies permissions. A random path lacking cryptographic verification and permission checks cannot be considered a signed capability.
 
-## Tài liệu tham khảo
+## References
 
 - OWASP API Security Top 10 (2023) — API5:2023 Broken Function Level Authorization.
-- OWASP Authorization Cheat Sheet — deny by default và kiểm tra quyền ở phía server.
-- OWASP REST Security Cheat Sheet — kiểm soát truy cập và bảo vệ endpoint.
-- OWASP Access Control Cheat Sheet — thiết kế permission và kiểm thử access control.
-- RFC 9110 — HTTP Semantics: method và status code của HTTP.
+- OWASP Authorization Cheat Sheet — deny by default and server-side permission checks.
+- OWASP REST Security Cheat Sheet — access control and endpoint protection.
+- OWASP Access Control Cheat Sheet — permission design and access control testing.
+- RFC 9110 — HTTP Semantics: HTTP methods and status codes.

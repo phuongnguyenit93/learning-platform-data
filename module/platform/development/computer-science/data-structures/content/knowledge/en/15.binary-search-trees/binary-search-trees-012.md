@@ -1,17 +1,17 @@
-# Dựng BST cân đối từ dãy khóa đã sắp xếp
+# Building a Balanced BST from a Sorted Key Sequence
 
-> **Chương:** Cây tìm kiếm nhị phân  
-> **Học phần:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
+> **Chapter:** Binary Search Trees  
+> **Module:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
 
-Một cây tìm kiếm nhị phân (*Binary Search Tree — BST*) cho phép tìm khóa bằng cách so sánh tại nút hiện tại rồi đi sang trái hoặc phải. Nhưng BST không tự động nhanh: nếu chèn lần lượt các khóa đã tăng dần vào cây rỗng, mỗi khóa mới thường trở thành con phải của khóa trước, tạo thành một **chuỗi** có chiều cao gần bằng số nút. Khi đó tìm kiếm có thể mất `O(n)`.
+A Binary Search Tree (*BST*) allows searching for a key by comparing at the current node and going left or right. Yet a BST is not automatically fast: inserting ascending keys sequentially into an empty tree typically makes each new key the right child of the previous one, forming a **chain** whose height nearly equals the number of nodes. Searching can then take `O(n)`.
 
-Nếu đã có một dãy khóa **được sắp xếp**, ta có thể dựng BST cân đối ngay từ đầu bằng cách chọn **phần tử ở giữa làm gốc**, rồi áp dụng cùng cách làm cho nửa trái và nửa phải. Mỗi bước chia bài toán thành hai đoạn có kích thước gần bằng nhau; kết quả có chiều cao `O(log n)` và được dựng trong `O(n)` thời gian.
+When we already have a **sorted** sequence of keys, we can build a balanced BST right from the start by picking the **middle element as the root**, and applying the same procedure to the left half and right half. Each step splits the problem into two segments of nearly equal size; the resulting tree has height `O(log n)` and is constructed in `O(n)` time.
 
-Bài học trình bày điều kiện đầu vào, bất biến thứ tự BST, cách chọn median, chứng minh chiều cao, cách cài đặt bằng Python/C++, biến thể cho danh sách liên kết đã sắp xếp, và những giới hạn sau khi cây bắt đầu nhận thêm/xóa khóa. Đây là cách kết nối **mảng, danh sách liên kết, cây và độ phức tạp** trong phạm vi `COMPUTER_SCIENCE_DATA_STRUCTURES`.
+This lesson covers input preconditions, the BST ordering invariant, midpoint selection, height proof, Python/C++ implementations, the variant for a sorted linked list, and limitations once the tree starts accepting insertions or deletions. This connects **arrays, linked lists, trees, and complexity** within `COMPUTER_SCIENCE_DATA_STRUCTURES`.
 
-## 1. BST và bất biến thứ tự
+## 1. BST and the Ordering Invariant
 
-Với BST chứa các khóa phân biệt, tại mỗi nút `u`:
+For a BST containing distinct keys, at every node `u`:
 
 \[
 \forall x\in left(u): x.key < u.key
@@ -20,9 +20,9 @@ Với BST chứa các khóa phân biệt, tại mỗi nút `u`:
 \forall y\in right(u): y.key > u.key.
 \]
 
-Nghĩa là **mọi khóa** trong cây con trái nhỏ hơn khóa nút, và mọi khóa trong cây con phải lớn hơn khóa nút. Điều kiện chỉ so sánh hai con trực tiếp là chưa đủ.
+That means **every key** in the left subtree is smaller than the node's key, and every key in the right subtree is greater than the node's key. Checking only the two direct children is insufficient.
 
-Ví dụ:
+Example:
 
 ```text
              8
@@ -31,21 +31,21 @@ Ví dụ:
          / \    / \
         1   6  10  14
 
-Cây con trái của 8 chỉ chứa khóa < 8.
-Cây con phải của 8 chỉ chứa khóa > 8.
+The left subtree of 8 contains only keys < 8.
+The right subtree of 8 contains only keys > 8.
 ```
 
-Tính chất tìm kiếm:
+Search property:
 
-- Nếu khóa cần tìm bằng khóa nút hiện tại: tìm thấy.
-- Nếu nhỏ hơn: mọi vị trí hợp lệ chỉ có thể nằm trong cây con trái.
-- Nếu lớn hơn: mọi vị trí hợp lệ chỉ có thể nằm trong cây con phải.
+- If the target key equals the current node's key: found.
+- If smaller: any valid location can only lie in the left subtree.
+- If greater: any valid location can only lie in the right subtree.
 
-Vì vậy, tìm kiếm đi theo một đường từ gốc xuống, có thời gian `O(h)` với `h` là chiều cao cây. BST cân đối giữ `h=O(log n)`; BST lệch có thể có `h=O(n)`.
+Therefore, search follows a single path from the root downward, taking `O(h)` time where `h` is tree height. A balanced BST keeps `h=O(log n)`; a skewed BST can have `h=O(n)`.
 
-### 1.1. Duyệt inorder trả về khóa tăng dần
+### 1.1. Inorder Traversal Returns Ascending Keys
 
-Với BST có các khóa phân biệt, duyệt **inorder** (trái → nút → phải) trả về khóa theo thứ tự tăng dần:
+For a BST with distinct keys, **inorder** traversal (left → node → right) yields keys in ascending order:
 
 ```text
              8
@@ -57,54 +57,54 @@ Với BST có các khóa phân biệt, duyệt **inorder** (trái → nút → p
 Inorder: 1, 3, 6, 8, 10, 12, 14
 ```
 
-Đây là phép kiểm tra hữu ích sau khi dựng cây. Tuy nhiên, inorder tăng dần chỉ kiểm tra một phần biểu hiện của thứ tự; khi xác minh một BST tổng quát, nên dùng **giới hạn dưới/trên** cho từng nhánh để bắt lỗi nằm sâu trong cây.
+This is a useful check after building the tree. However, an ascending inorder sequence only checks one outward aspect of order; when validating a general BST, use **lower/upper bounds** on each branch to catch violations deep in the tree.
 
-## 2. Điều kiện của dãy đầu vào
+## 2. Preconditions on the Input Sequence
 
-Cách dựng đơn giản nhất nhận một dãy:
+The simplest builder accepts a sequence:
 
 \[
 A[0],A[1],\ldots,A[n-1]
 \]
 
-thỏa mãn **tăng nghiêm ngặt**:
+that is **strictly increasing**:
 
 \[
-A[i-1] < A[i]\quad \text{với mọi }1\le i<n.
+A[i-1] < A[i]\quad \text{for all }1\le i<n.
 \]
 
-Điều này bảo đảm mọi khóa phân biệt và có thứ tự toàn phần phù hợp với phép so sánh BST.
+This guarantees all keys are distinct and form a total order compatible with BST comparisons.
 
-### 2.1. Nếu dãy chưa được sắp xếp
+### 2.1. If the Sequence Is Not Yet Sorted
 
-Không thể chỉ lấy phần tử giữa theo chỉ số rồi giả định hai nửa thỏa bất biến BST. Trước tiên cần sắp xếp:
+You cannot pick the middle element by index and assume both halves satisfy the BST invariant. You must sort first:
 
-- Kiểm tra dãy đã tăng: `O(n)`.
-- Nếu chưa, sắp xếp: thường `O(n\log n)`.
-- Dựng cây từ dãy đã sắp xếp: `O(n)`.
+- Check if already increasing: `O(n)`.
+- If not, sort: typically `O(n\log n)`.
+- Build the tree from the sorted sequence: `O(n)`.
 
-Tổng thời gian khi cần sắp xếp vẫn là `O(n\log n)`. Nếu dữ liệu đã được sắp xếp từ nguồn trước đó, ta tránh được bước này.
+Total time when sorting is needed remains `O(n\log n)`. If the data is already sorted from an upstream source, we avoid that step.
 
-### 2.2. Nếu có khóa trùng
+### 2.2. If Duplicate Keys Exist
 
-Bài học dùng **BST nghiêm ngặt với khóa phân biệt**. Khi dữ liệu có khóa trùng, phải xác định hợp đồng trước khi dựng:
+This lesson uses a **strict BST with distinct keys**. When data has duplicate keys, establish the contract before building:
 
-1. **Map:** mỗi khóa chỉ có một nút; khóa trùng được gộp hoặc cập nhật giá trị.
-2. **Multiset:** một nút lưu `count` số lần xuất hiện của khóa; thứ tự cây vẫn nghiêm ngặt theo khóa.
-3. **Khóa ghép:** dùng cặp `(key, unique_id)` để tạo thứ tự toàn phần nếu mỗi bản ghi trùng khóa vẫn cần là mục riêng.
-4. **Quy tắc bằng nhau sang một phía:** có thể định nghĩa, nhưng cần áp dụng nhất quán trong tìm/chèn/xóa và có thể làm cây mất cân đối khi nhiều khóa bằng nhau.
+1. **Map:** each key has one node; duplicates merge or update values.
+2. **Multiset:** one node stores `count` occurrences of the key; tree order remains strict by key.
+3. **Composite key:** use `(key, unique_id)` pairs to form a total order if each duplicate-key record must remain a separate entry.
+4. **One-sided equality rule:** can be defined, yet must be applied consistently across search/insert/delete and can skew the tree when many keys are equal.
 
-Không nên âm thầm bỏ khóa trùng, cũng không nên chia một dãy toàn khóa giống nhau thành hai nửa rồi đặt chúng ở hai phía của gốc nếu hợp đồng yêu cầu `left < root < right`.
+Do not silently drop duplicate keys, and do not split an array of identical keys in half across both sides of the root if the contract requires `left < root < right`.
 
-## 3. Ý tưởng chọn median làm gốc
+## 3. Idea: Picking the Median as Root
 
-Cho đoạn đã sắp xếp theo chỉ số nửa mở `[lo, hi)`:
+Given a sorted slice expressed as a half-open index range `[lo, hi)`:
 
-- Nếu `lo=hi`, đoạn rỗng, trả cây con rỗng.
-- Chọn `mid = lo + (hi-lo)//2`.
-- Tạo nút mang khóa `A[mid]`.
-- Dựng cây trái từ `[lo, mid)`.
-- Dựng cây phải từ `[mid+1, hi)`.
+- If `lo=hi`, the range is empty; return an empty subtree.
+- Compute `mid = lo + (hi-lo)//2`.
+- Create a node with key `A[mid]`.
+- Build the left subtree from `[lo, mid)`.
+- Build the right subtree from `[mid+1, hi)`.
 
 ```text
 A = [1, 3, 6, 8, 10, 12, 14]
@@ -119,28 +119,28 @@ lo=0, hi=7, mid=3
     1   6          10  14
 ```
 
-Hai nửa đều có ba khóa, nên gốc 8 có hai cây con cùng kích thước. Mỗi cây con tiếp tục lấy median của đoạn riêng.
+Both halves have three keys, so root 8 has two subtrees of equal size. Each subtree recursively picks the median of its own segment.
 
-### 3.1. Chọn chỉ số giữa khi số phần tử chẵn
+### 3.1. Choosing the Middle Index for Even Counts
 
-Nếu đoạn có số phần tử chẵn, có **hai phần tử giữa**. Chọn phần tử giữa thấp hơn hoặc cao hơn đều có thể tạo cây cân đối.
+When a segment has an even number of elements, there are **two middle elements**. Picking either the lower median or upper median produces a balanced tree.
 
-Với đoạn `[0,4)` có bốn phần tử, công thức `lo + (hi-lo)//2` chọn **phần tử giữa phía trên**. Khi chọn giữa phía dưới, hai cây con vẫn chênh lệch tối đa một nút.
+For `[0,4)` with four elements, `lo + (hi-lo)//2` selects the **upper middle element** (index 2). Choosing the lower middle still leaves both subtrees differing by at most one node.
 
-Điều quan trọng không phải chọn đúng một median duy nhất, mà là giữ hai đoạn con có kích thước **gần bằng nhau** và không đưa khóa gốc vào lại một trong hai đoạn.
+What matters is not choosing one unique median, but keeping both subranges **nearly equal in size** and not re-including the root key in either subrange.
 
-### 3.2. Vì sao dùng đoạn nửa mở?
+### 3.2. Why Use a Half-Open Interval?
 
-Đoạn `[lo,hi)` gồm các chỉ số `lo, lo+1, ..., hi-1`:
+The interval `[lo,hi)` consists of indices `lo, lo+1, ..., hi-1`:
 
-- Kích thước đoạn là `hi-lo`.
-- Đoạn rỗng khi `lo=hi`.
-- Cây trái kết thúc tại `mid` nhưng không gồm `mid`.
-- Cây phải bắt đầu tại `mid+1`.
+- Interval length is `hi-lo`.
+- Interval is empty when `lo=hi`.
+- Left subtree ends at `mid` excluding `mid`.
+- Right subtree starts at `mid+1`.
 
-Quy ước này giúp tránh lỗi lệch một đơn vị ở biên và không cần tính `hi+1`. Khi tính median trong C/C++, biểu thức `lo + (hi - lo) / 2` cũng tránh rủi ro tràn số có thể có ở `(lo + hi) / 2`.
+This convention avoids off-by-one boundary bugs and avoids needing `hi+1`. In C/C++, computing `lo + (hi - lo) / 2` also avoids potential integer overflow in `(lo + hi) / 2`.
 
-## 4. Thuật toán dựng BST cân đối
+## 4. Balanced BST Construction Algorithm
 
 Pseudocode:
 
@@ -159,28 +159,28 @@ BUILD(A, lo, hi, parent):
     return node
 
 BUILD_BST(A):
-    yêu cầu A tăng nghiêm ngặt
+    require A strictly increasing
     return BUILD(A, 0, length(A), null)
 ```
 
-Mỗi phần tử trở thành đúng một nút. Cây trái chỉ nhận khóa trước median; cây phải chỉ nhận khóa sau median.
+Each element becomes exactly one node. The left subtree receives only keys before the median; the right subtree receives only keys after the median.
 
-### 4.1. Bất biến đúng đắn trong mỗi lời gọi
+### 4.1. Correctness Invariant per Call
 
-Với một lời gọi `BUILD(A, lo, hi, parent)`:
+For any call `BUILD(A, lo, hi, parent)`:
 
-1. Đoạn `A[lo:hi]` đã tăng nghiêm ngặt.
-2. Nếu đoạn không rỗng, gốc trả về có khóa `A[mid]`.
-3. Tất cả khóa của cây trái nằm trong `[lo, mid)` nên nhỏ hơn khóa gốc.
-4. Tất cả khóa của cây phải nằm trong `[mid+1, hi)` nên lớn hơn khóa gốc.
-5. Mọi nút trong cây con trả về đều có quan hệ cha–con đúng; gốc cây con có `parent` bằng nút gọi đã truyền vào.
-6. Mọi phần tử trong đoạn được dùng đúng một lần.
+1. Slice `A[lo:hi]` is strictly increasing.
+2. If non-empty, the returned root has key `A[mid]`.
+3. All keys in the left tree come from `[lo, mid)` and are therefore smaller than the root's key.
+4. All keys in the right tree come from `[mid+1, hi)` and are therefore greater than the root's key.
+5. Every node in the returned subtree has valid parent–child links; the subtree root's `parent` equals the passed-in caller node.
+6. Every element in the range is used exactly once.
 
-Từ đó, cây trả về thỏa bất biến BST nghiêm ngặt và chứa đúng tập khóa đầu vào.
+Thus, the returned tree satisfies the strict BST invariant and contains the exact input key set.
 
-## 5. Ví dụ Python: dựng cây từ list đã sắp xếp
+## 5. Python Example: Building from a Sorted List
 
-Ta dùng nút có `parent`, `left`, `right`. Trường `parent` không bắt buộc cho tìm kiếm BST, nhưng hữu ích khi cần đi ngược từ nút lên gốc hoặc cập nhật một nút đã tìm thấy.
+We use nodes with `parent`, `left`, and `right`. The `parent` field is optional for BST lookup, yet helpful when walking upward from a node to the root or updating a found node.
 
 ```python
 from __future__ import annotations
@@ -197,7 +197,7 @@ class BSTNode:
 
 
 def build_balanced_bst(keys: list[int]) -> BSTNode | None:
-    """Dựng BST cân đối từ dãy khóa tăng nghiêm ngặt."""
+    """Build a balanced BST from a strictly increasing key sequence."""
     for i in range(1, len(keys)):
         if keys[i - 1] >= keys[i]:
             raise ValueError("keys must be strictly increasing")
@@ -244,27 +244,27 @@ assert root.left is not None and root.left.parent is root
 assert root.right is not None and root.right.parent is root
 ```
 
-Hàm kiểm tra tăng nghiêm ngặt mất `O(n)` thời gian và `O(1)` bộ nhớ phụ. Phần dựng cây dùng chỉ số, **không tạo list con bằng slicing** ở mỗi lời gọi.
+Validating strict increase takes `O(n)` time and `O(1)` auxiliary space. Tree construction uses indices and **does not allocate sublists via slicing** in each call.
 
-### 5.1. Vì sao tránh slicing ở mỗi bước?
+### 5.1. Why Avoid Slicing at Every Step?
 
-Cách viết ngắn như:
+Writing concisely like:
 
 ```python
 left = build(keys[:mid])
 right = build(keys[mid + 1:])
 ```
 
-tạo các list mới. Ở mỗi mức, nhiều phần tử bị sao chép sang các list con; tổng số phần tử được copy qua các mức có thể lên `O(n\log n)`. Dùng hai chỉ số `lo`, `hi` giữ nguyên dãy đầu vào và chỉ tạo một nút cho mỗi khóa, nên thời gian dựng là `O(n)`.
+allocates new lists. At every level, many elements are copied into sublists; total elements copied across levels can reach `O(n\log n)`. Using two indices `lo`, `hi` keeps the input sequence intact and allocates one node per key, keeping build time `O(n)`.
 
-### 5.2. Đếm nút và chiều cao bằng duyệt lặp
+### 5.2. Counting Nodes and Height Iteratively
 
-Có thể xác nhận số nút và chiều cao mà không dùng đệ quy:
+We can verify node count and height without recursion:
 
 ```python
 def count_and_height(root: BSTNode | None) -> tuple[int, int]:
     if root is None:
-        return 0, -1  # chiều cao tính theo cạnh
+        return 0, -1  # height measured in edges
 
     count = 0
     height = -1
@@ -286,57 +286,57 @@ def count_and_height(root: BSTNode | None) -> tuple[int, int]:
 assert count_and_height(root) == (7, 2)
 ```
 
-Đoạn kiểm tra dùng stack các nút chờ. Vì BST là cây nhị phân, stack này có thể giữ tối đa một nhánh anh em cho mỗi mức nên bộ nhớ phụ là `O(h)`; với cây tổng quát có nhiều con, kiểu push toàn bộ con có thể lên `O(n)`. Nếu chỉ cần tính chiều cao của cây đã dựng cân đối, một phép đệ quy cũng chỉ sâu `O(log n)`; nếu kiểm tra cây bất kỳ có thể rất sâu, hãy chọn frame iterator hoặc duyệt lặp thích hợp.
+This check uses a stack of pending nodes. Since a BST is binary, this stack holds at most one sibling branch per level, keeping auxiliary space `O(h)`; for general trees with high branching factor, pushing all children can reach `O(n)`. If measuring only a newly built balanced tree, recursion is also only `O(log n)` deep; if inspecting arbitrary potentially very deep trees, use an explicit frame iterator or iterative traversal.
 
-## 6. Chứng minh cây cân đối và chiều cao logarit
+## 6. Proof of Balance and Logarithmic Height
 
-Gọi `n` là số khóa trong một lời gọi không rỗng. Khi chọn median, số khóa ở hai nhánh là:
+Let `n` be the number of keys in a non-empty call. Choosing the median gives subtree sizes:
 
 \[
 n_L=\left\lfloor\frac{n-1}{2}\right\rfloor,\qquad
 n_R=\left\lceil\frac{n-1}{2}\right\rceil.
 \]
 
-Do đó:
+Therefore:
 
 \[
 |n_L-n_R|\le 1.
 \]
 
-Mỗi cây con có nhiều nhất khoảng một nửa số khóa của cây hiện tại. Sau mỗi mức, kích thước bài toán giảm theo cấp số nhân:
+Each subtree holds at most roughly half the keys of the current tree. After each level, problem size shrinks exponentially:
 
 \[
 n,\ \frac n2,\ \frac n4,\ \frac n8,\ldots
 \]
 
-Số lần chia cho đến khi đoạn có kích thước 0 hoặc 1 là `O(log n)`. Vì vậy chiều cao:
+The number of splits until reaching size 0 or 1 is `O(log n)`. Thus height is:
 
 \[
 h=O(\log n).
 \]
 
-Với cách chọn median như trên, chiều cao theo số cạnh đạt mức tối thiểu có thể có cho số nút:
+With this median rule, edge-based height achieves the minimum possible for that node count:
 
 \[
 h\le \left\lceil\log_2(n+1)\right\rceil-1
 \quad (n\ge 1).
 \]
 
-Cận này nói về **chiều cao của cây vừa dựng**. Nó không tự đảm bảo chiều cao sẽ còn logarit sau một chuỗi cập nhật tùy ý.
+This bound applies to the **height of the newly built tree**. It does not automatically guarantee height remains logarithmic after an arbitrary sequence of updates.
 
-### 6.1. Số nút tối đa theo chiều cao
+### 6.1. Maximum Nodes for a Given Height
 
-Một cây nhị phân có chiều cao `h` (đếm cạnh) có tối đa:
+A binary tree of height `h` (counting edges) has at most:
 
 \[
 1+2+4+\cdots+2^h=2^{h+1}-1
 \]
 
-nút. Cây cân đối gần lấp đầy các mức nên cần chiều cao logarithm để chứa `n` nút.
+nodes. A balanced tree nearly fills each level, so logarithmic height suffices to hold `n` nodes.
 
-### 6.2. Cây cân đối không có nghĩa mọi mức đều đầy
+### 6.2. Balanced Does Not Mean Every Level Is Full
 
-Với `n=6`, cây có thể có dạng:
+For `n=6`, the tree can look like:
 
 ```text
              6
@@ -346,42 +346,42 @@ Với `n=6`, cây có thể có dạng:
         1   4  8
 ```
 
-Một số vị trí ở mức cuối trống. Điều cần thiết là kích thước hai cây con gần bằng nhau tại mỗi lần chia, không phải mọi nút lá đều ở cùng một mức trong mọi cây có số nút bất kỳ.
+Some slots on the last level are empty. What is required is that both subtrees have nearly equal size at every split, not that all leaves sit on the exact same level for every node count.
 
-## 7. Phân tích độ phức tạp
+## 7. Complexity Analysis
 
-Mỗi lời gọi xử lý một nút gốc và chia hai đoạn con. Có đúng `n` lời gọi tạo nút và mỗi khóa được đọc một lần.
+Each call processes one root node and splits two subranges. There are exactly `n` node-creating calls and each key is read once.
 
-| Thành phần | Độ phức tạp |
+| Component | Complexity |
 |---|---|
-| Kiểm tra dãy tăng nghiêm ngặt | `O(n)` thời gian, `O(1)` phụ |
-| Tạo các nút | `O(n)` thời gian |
-| Gắn hai liên kết con và parent | `O(1)` mỗi nút |
-| Tổng thời gian dựng | `O(n)` |
-| Số nút đầu ra | `O(n)` bộ nhớ |
-| Call stack của bản đệ quy | `O(log n)` |
-| Bộ nhớ phụ ngoài cây và đầu vào | `O(log n)` cho call stack |
+| Strict increase validation | `O(n)` time, `O(1)` auxiliary |
+| Creating nodes | `O(n)` time |
+| Attaching two child links and parent | `O(1)` per node |
+| Total build time | `O(n)` |
+| Output node count | `O(n)` memory |
+| Recursive call stack | `O(log n)` |
+| Auxiliary space beyond tree and input | `O(log n)` for call stack |
 
-Có thể viết recurrence:
+We can write the recurrence:
 
 \[
 T(n)=T(n_L)+T(n_R)+O(1)=O(n).
 \]
 
-Tổng các công việc ở mỗi nút là hằng số, và có đúng `n` nút.
+Work per node is constant, and there are exactly `n` nodes.
 
-**Đừng nhầm** `O(n)` bộ nhớ của cây kết quả với `O(log n)` bộ nhớ phụ. Cây phải chứa `n` nút; stack đệ quy chỉ chứa các lời gọi đang hoạt động trên một đường từ gốc tới lá.
+**Do not confuse** `O(n)` memory for the resulting tree with `O(log n)` auxiliary space. The tree itself must store `n` nodes; the recursion stack only holds active calls along one root-to-leaf path.
 
-## 8. Dựng BST từ danh sách liên kết đã sắp xếp
+## 8. Building a BST from a Sorted Linked List
 
-Nếu đầu vào là **mảng/list hỗ trợ truy cập theo chỉ số**, lấy median có thể thực hiện trong `O(1)` mỗi lời gọi. Với danh sách liên kết đơn, không thể nhảy thẳng tới nút giữa; nếu mỗi lời gọi quét từ đầu đoạn để tìm median, tổng chi phí có thể tăng lên `O(n\log n)`.
+When the input is an **array/list with O(1) indexed access**, picking the median takes `O(1)` per call. For a singly linked list, you cannot jump straight to the middle node; scanning from the start of the segment in every call raises total cost to `O(n\log n)`.
 
-Có cách dựng trong `O(n)` bằng cách mô phỏng inorder:
+There is an `O(n)` construction by simulating inorder traversal:
 
-1. Biết trước số nút `n`.
-2. Dựng cây trái với khoảng `n//2` nút.
-3. Dùng con trỏ `cursor` làm gốc hiện tại, rồi tiến `cursor` sang nút kế tiếp.
-4. Dựng cây phải với số nút còn lại.
+1. Know the node count `n` in advance.
+2. Build the left subtree with roughly `n//2` nodes.
+3. Use a `cursor` pointer as the current root, then advance `cursor` to the next node.
+4. Build the right subtree with the remaining nodes.
 
 ```text
 BUILD_FROM_LIST(size):
@@ -399,9 +399,9 @@ BUILD_FROM_LIST(size):
     return root
 ```
 
-Dù không tìm median bằng cách nhảy tới giữa, thứ tự inorder của cây được dựng sẽ trùng thứ tự danh sách. Stack đệ quy chỉ sâu `O(log n)` vì kích thước được chia đôi.
+Even without jumping directly to the middle, the inorder sequence of the built tree matches the list order. Call stack depth is only `O(log n)` because `size` halves at each level.
 
-### 8.1. Ví dụ Python cho danh sách liên kết
+### 8.1. Python Example for a Linked List
 
 ```python
 @dataclass(slots=True)
@@ -455,11 +455,11 @@ linked_bst = build_bst_from_sorted_linked_list(linked, 7)
 assert inorder(linked_bst) == [1, 3, 6, 8, 10, 12, 14]
 ```
 
-Hàm giả định danh sách hữu hạn, không có chu trình, đã được sắp xếp tăng nghiêm ngặt và `size` đúng bằng số nút. Kiểm tra `size` giúp phát hiện số lượng khai báo không khớp; nếu đầu vào không tin cậy, cần xác minh thứ tự và chu trình riêng. Cây kết quả có các nút mới; danh sách nguồn không bị thay đổi.
+This function assumes the list is finite, acyclic, strictly increasing, and `size` equals the exact node count. Checking `size` catches mismatched declared lengths; for untrusted inputs, verify ordering and acyclicity separately. The output tree allocates fresh nodes; the source list is not modified.
 
-## 9. Ví dụ C++: dựng BST bằng unique_ptr
+## 9. C++ Example: Building a BST with `unique_ptr`
 
-Với C++, `std::unique_ptr` thể hiện quyền sở hữu duy nhất của nút cha đối với các cây con. Con trỏ `parent` là liên kết ngược **không sở hữu**.
+In C++, `std::unique_ptr` expresses unique ownership of subtrees by their parent. The `parent` pointer is a **non-owning** back-link.
 
 ```cpp
 #include <cstddef>
@@ -512,7 +512,7 @@ std::unique_ptr<Node> build_balanced_bst(
 }
 ```
 
-Kiểm tra nhỏ:
+Small check:
 
 ```cpp
 #include <cassert>
@@ -530,15 +530,15 @@ int main() {
 }
 ```
 
-Trong C++, cần lưu ý:
+In C++, note:
 
-- `root_ptr` chỉ là con trỏ quan sát tạm tới đối tượng do `root` sở hữu; khi di chuyển `unique_ptr` vào một thành viên cha, địa chỉ đối tượng con không đổi.
-- Khi cây bị hủy, `unique_ptr` hủy cây con theo cấu trúc sở hữu. Cây được dựng cân đối có độ sâu hủy `O(log n)`, nhưng nếu cây sau này bị biến đổi thành chuỗi rất sâu thì cần xem lại chiến lược hủy.
-- Nếu muốn giữ iterator/tham chiếu tới nút qua thao tác tái cấu trúc, cần hiểu chính xác API và vòng đời đối tượng; không dùng con trỏ tới nút đã bị xóa.
+- `root_ptr` is merely a temporary observer pointer to the object owned by `root`; moving `unique_ptr` into a parent member does not change the child object's address.
+- When the tree is destroyed, `unique_ptr` destroys subtrees along ownership links. A balanced tree has `O(log n)` destruction depth, yet if the tree is later mutated into a very deep chain, revisit the destruction strategy.
+- To preserve iterators/references to nodes across restructuring, understand the API and object lifetimes precisely; never dereference pointers to deleted nodes.
 
-## 10. Kiểm tra BST sau khi dựng
+## 10. Validating the BST After Construction
 
-Duyệt inorder xác nhận dãy khóa tăng nghiêm ngặt:
+Inorder traversal verifies that the key sequence is strictly increasing:
 
 ```python
 def is_strict_bst(root: BSTNode | None) -> bool:
@@ -567,7 +567,7 @@ def is_strict_bst(root: BSTNode | None) -> bool:
 assert is_strict_bst(root)
 ```
 
-Một cách xác minh tổng quát hơn là duyệt với giới hạn:
+A more general verification traverses with bounds:
 
 ```python
 def validate_bst_bounds(root: BSTNode | None) -> bool:
@@ -602,11 +602,11 @@ def validate_bst_bounds(root: BSTNode | None) -> bool:
 assert validate_bst_bounds(root)
 ```
 
-Hàm thứ hai kiểm tra **cả bất biến BST toàn cục**, liên kết `parent` và việc một nút không xuất hiện lặp trong cây. Nếu khóa có thể là `None`, cần dùng sentinel riêng thay cho `None` làm giới hạn; ví dụ này dùng khóa số nguyên.
+The second function checks **the global BST invariant**, `parent` links, and that no node appears more than once in the tree. If `None` can be a valid key, use a dedicated sentinel instead of `None` for bounds; this example assumes integer keys.
 
-### 10.1. Kiểm tra cân bằng chiều cao
+### 10.1. Checking Height Balance
 
-BST đúng thứ tự chưa chắc cân đối. Có thể kiểm tra chênh lệch chiều cao hai cây con ở mọi nút bằng một lượt postorder:
+An order-valid BST need not be balanced. We can check the height difference between the two subtrees at every node in a postorder pass:
 
 ```python
 def is_height_balanced(root: BSTNode | None) -> bool:
@@ -640,13 +640,13 @@ def is_height_balanced(root: BSTNode | None) -> bool:
 assert is_height_balanced(root)
 ```
 
-Đây là điều kiện cân bằng kiểu AVL: chênh lệch chiều cao hai cây con tại **mọi nút** không vượt quá 1. Cây dựng từ median thỏa điều kiện này. Bảng `heights` dùng `O(n)` bộ nhớ phụ; có thể tối ưu nếu dùng frame mang kết quả chiều cao và không lưu toàn bộ từ điển.
+This is the AVL-style balance condition: the height difference between two subtrees at **every node** is at most 1. Trees built from medians satisfy this condition. The `heights` table uses `O(n)` auxiliary memory; this can be optimized with frames carrying height results instead of storing a full dictionary.
 
-## 11. Sau khi dựng: BST không tự cân bằng khi cập nhật
+## 11. After Construction: Plain BSTs Do Not Self-Balance on Updates
 
-Một BST dựng từ median có chiều cao `O(log n)` **tại thời điểm xây dựng**. Nếu sau đó chèn khóa mới mà không có phép xoay/cân bằng, chiều cao có thể tăng.
+A BST built from medians has height `O(log n)` **at build time**. If new keys are inserted later without rotations/rebalancing, height can grow.
 
-Ví dụ, bắt đầu từ:
+For example, starting from:
 
 ```text
       4
@@ -656,7 +656,7 @@ Ví dụ, bắt đầu từ:
   1  3 5  7
 ```
 
-Chèn lần lượt `8,9,10,11` theo quy tắc BST không cân bằng:
+Inserting `8,9,10,11` sequentially under plain BST rules:
 
 ```text
       4
@@ -674,136 +674,136 @@ Chèn lần lượt `8,9,10,11` theo quy tắc BST không cân bằng:
                     11
 ```
 
-Các nút mới tạo thành một nhánh phải dài. Tìm kiếm khóa ở cuối nhánh lại có chi phí gần `O(n)`.
+The new nodes form a long right branch. Searching for keys at the end of that branch approaches `O(n)` again.
 
-### 11.1. Ba lựa chọn khi có cập nhật
+### 11.1. Three Options When Updates Occur
 
-- **Dựng lại định kỳ:** lấy inorder, tạo dãy đã sắp xếp và dựng lại median. Chi phí một lần `O(n)`; phù hợp khi cập nhật theo đợt và chấp nhận thời gian rebuild.
-- **BST tự cân bằng:** AVL hoặc Red–Black Tree dùng phép xoay và quy tắc cân bằng để giữ chiều cao `O(log n)` sau insert/delete.
-- **Chấp nhận cây không cân bằng:** chỉ hợp lý nếu dữ liệu và thứ tự cập nhật được kiểm soát, hoặc số nút nhỏ.
+- **Periodic rebuild:** collect inorder into a sorted sequence and rebuild from medians. One-time cost `O(n)`; works well when updates arrive in batches and rebuild pauses are acceptable.
+- **Self-balancing BST:** AVL or Red–Black Trees use rotations and balance rules to preserve `O(log n)` height after insert/delete.
+- **Accept an unbalanced tree:** reasonable only if data and update order are controlled, or node count is small.
 
-Dựng cân đối một lần **không biến BST thành AVL hay Red–Black Tree**. Các cấu trúc tự cân bằng cần duy trì bất biến riêng sau mỗi thao tác.
+Building balanced once **does not turn a BST into an AVL or Red–Black Tree**. Self-balancing structures must enforce their own invariants after each operation.
 
-### 11.2. So sánh thao tác trên cây cân đối và cây lệch
+### 11.2. Comparing Operations on Initially Balanced vs. Skewed Chain Trees
 
-| Thao tác | BST cân đối ban đầu | BST lệch dạng chuỗi |
+| Operation | Initially balanced BST | Skewed chain BST |
 |---|---:|---:|
-| Tìm kiếm | `O(log n)` | `O(n)` |
-| Chèn khóa mới | `O(log n)` nếu cây chưa lệch | `O(n)` |
-| Xóa khóa | `O(log n)` nếu cây chưa lệch | `O(n)` |
-| Duyệt inorder | `O(n)` | `O(n)` |
-| Bộ nhớ stack tìm/duyệt đệ quy | `O(log n)` | `O(n)` |
+| Search | `O(log n)` | `O(n)` |
+| Insert new key | `O(log n)` if not yet skewed | `O(n)` |
+| Delete key | `O(log n)` if not yet skewed | `O(n)` |
+| Inorder traversal | `O(n)` | `O(n)` |
+| Recursive search/traversal stack | `O(log n)` | `O(n)` |
 
-Với BST tự cân bằng, tìm/chèn/xóa có cận `O(log n)` theo số nút trong các điều kiện chuẩn của cấu trúc. Đừng áp cột “cân đối ban đầu” cho mọi trạng thái sau cập nhật.
+For a self-balancing BST, search/insert/delete have `O(log n)` bounds in node count under standard conditions of the structure. Do not apply the "initially balanced" column to arbitrary states after updates.
 
-## 12. Những trường hợp biên và lỗi thường gặp
+## 12. Edge Cases and Common Mistakes
 
-| Trường hợp/lỗi | Cách xử lý |
+| Case / mistake | How to handle |
 |---|---|
-| Dãy rỗng | Trả cây rỗng (`None`/`nullptr`) |
-| Một khóa | Tạo một nút gốc, không có con |
-| Dãy giảm dần hoặc chưa sắp xếp | Từ chối hoặc sắp xếp trước; không dựng trực tiếp |
-| Dãy có khóa trùng | Chọn chính sách map/multiset/khóa ghép rõ ràng |
-| Chọn sai `mid`/ranh giới | Dùng đoạn nửa mở `[lo, hi)` và hai đoạn `[lo, mid)`, `[mid+1, hi)` |
-| Dùng slicing trong mỗi lần gọi | Có thể tăng thời gian copy lên `O(n log n)`; dùng chỉ số |
-| Quên `parent` | Đường đi ngược hoặc thao tác cần parent không đúng |
-| Gán `parent` sang nút nguồn | Liên kết sai khi dựng bản sao/cây mới |
-| Nhầm “cân đối” với “tự cân bằng” | Cập nhật sau đó vẫn có thể làm cây lệch |
-| Chỉ kiểm tra con trực tiếp | Có thể bỏ sót khóa vi phạm ở sâu trong cây con |
-| Tính `mid=(lo+hi)//2` trong kiểu số có thể tràn | Dùng `lo+(hi-lo)//2` |
-| Dùng BST khi cần thứ tự cập nhật động mà không có cân bằng | Cân nhắc AVL/Red–Black Tree hoặc cấu trúc khác |
+| Empty sequence | Return empty tree (`None`/`nullptr`) |
+| Single key | Create one root node with no children |
+| Descending or unsorted sequence | Reject or sort first; never build directly |
+| Sequence with duplicate keys | Pick clear map/multiset/composite-key policy |
+| Wrong `mid`/boundary | Use half-open `[lo, hi)` and subranges `[lo, mid)`, `[mid+1, hi)` |
+| Slicing in every call | Can increase copy time to `O(n log n)`; use indices |
+| Forgetting `parent` | Upward paths or parent-dependent operations break |
+| Assigning `parent` to source node | Wrong links when building a copy/new tree |
+| Confusing "balanced" with "self-balancing" | Later updates can still skew the tree |
+| Checking only direct children | Can miss out-of-order keys deep in subtrees |
+| Computing `mid=(lo+hi)//2` in overflow-prone integers | Use `lo+(hi-lo)//2` |
+| Using plain BST when dynamic ordered updates need balance | Consider AVL/Red–Black Tree or another structure |
 
-### 12.1. Kiểm tra đầu vào là một phần của hợp đồng
+### 12.1. Input Validation Is Part of the Contract
 
-Nếu dãy đầu vào đến từ file hoặc người dùng, đừng dựa vào lời hứa “đã sắp xếp” nếu chương trình không có ranh giới tin cậy rõ. Có thể:
+When the input sequence comes from a file or user, do not rely on a promise that it is "already sorted" if there is no clear trust boundary. You can:
 
-- Xác minh một lượt `O(n)` trước khi dựng.
-- Dùng kiểu dữ liệu hoặc API chỉ phát ra dãy đã sắp xếp.
-- Ghi rõ hàm dựng yêu cầu khóa tăng nghiêm ngặt và để caller chịu trách nhiệm tiền điều kiện.
+- Verify in one `O(n)` pass before building.
+- Use a data type or API that only produces sorted sequences.
+- Document that the builder requires strictly increasing keys and make the caller responsible for the precondition.
 
-Cũng cần xác định phép so sánh có **tính nhất quán** và tạo thứ tự toàn phần trên miền khóa. Với số thực có NaN, chẳng hạn, so sánh thông thường không thỏa tính chất thứ tự mong đợi; cần chính sách riêng.
+You must also ensure the comparison is **consistent** and forms a total order over the key domain. For floats with `NaN`, for instance, standard comparisons do not satisfy the expected ordering properties; a dedicated policy is needed.
 
-## 13. Khi nào nên dựng từ dãy đã sắp xếp?
+## 13. When Should You Build from a Sorted Sequence?
 
-**Phù hợp:**
+**Appropriate:**
 
-- Dữ liệu ban đầu đã được sắp xếp và cần tạo chỉ mục tìm kiếm.
-- Có một lô khóa tĩnh hoặc thay đổi theo đợt.
-- Muốn có BST chiều cao nhỏ ngay sau khi dựng.
-- Cần giữ thứ tự khóa và duyệt inorder tăng dần.
+- Initial data is already sorted and a search index is needed.
+- There is a static batch of keys or batch updates.
+- You want a low-height BST immediately after construction.
+- You need key ordering and ascending inorder traversal.
 
-**Cần cân nhắc cấu trúc khác:**
+**Consider another structure:**
 
-- Dữ liệu chèn/xóa liên tục và cần bảo đảm chiều cao sau mọi cập nhật: AVL/Red–Black Tree.
-- Chỉ cần tìm theo khóa, không cần thứ tự: hash map có thể phù hợp.
-- Dữ liệu gần như bất biến, cần tìm kiếm theo khoảng trên mảng: binary search trên mảng đã sắp xếp có thể đơn giản và locality tốt hơn.
-- Cần lấy phần tử ưu tiên lớn nhất/nhỏ nhất: heap phù hợp với thao tác ưu tiên, không thay thế BST cho mọi truy vấn theo khóa.
-- Cần truy vấn theo khoảng trên dữ liệu ngoài bộ nhớ: B-tree/B+ tree thường đáng cân nhắc.
+- Continuous inserts/deletes requiring height guarantees after every update: AVL/Red–Black Tree.
+- Only key lookup without ordering: a hash map may fit.
+- Nearly immutable data needing range/key lookups on arrays: binary search on a sorted array can be simpler with better locality.
+- Priority min/max extraction: a heap suits priority operations, not arbitrary key queries.
+- Range queries on out-of-memory data: B-tree/B+ tree are typically worth considering.
 
-Dựng BST từ dãy đã sắp xếp là một kỹ thuật xây chỉ mục, không phải lý do để mọi ứng dụng thay mảng hoặc hash map bằng BST.
+Building a BST from a sorted sequence is an indexing technique, not a reason for every application to replace arrays or hash maps with a BST.
 
-## 14. Bài tập tự luyện và gợi ý
+## 14. Practice Exercises and Hints
 
-**Bài 1 — Chọn gốc.** Dãy tăng nghiêm ngặt `[2, 4, 7, 9, 12, 15, 18]`. Chọn median làm gốc và vẽ hai mức tiếp theo.
+**Exercise 1 — Picking the Root.** Strictly increasing sequence `[2, 4, 7, 9, 12, 15, 18]`. Pick the median as root and draw the next two levels.
 
-*Gợi ý:* Gốc 9; trái từ `[2,4,7]` có gốc 4; phải từ `[12,15,18]` có gốc 15.
+*Hint:* Root 9; left from `[2,4,7]` has root 4; right from `[12,15,18]` has root 15.
 
-**Bài 2 — Đoạn nửa mở.** Với `lo=3`, `hi=8`, tính `mid` theo `lo+(hi-lo)//2`. Những chỉ số thuộc cây trái, gốc và cây phải là gì?
+**Exercise 2 — Half-Open Interval.** With `lo=3`, `hi=8`, compute `mid` via `lo+(hi-lo)//2`. Which indices belong to the left tree, root, and right tree?
 
-*Gợi ý:* `mid=5`; trái `[3,5)` gồm 3,4; gốc 5; phải `[6,8)` gồm 6,7.
+*Hint:* `mid=5`; left `[3,5)` has 3,4; root 5; right `[6,8)` has 6,7.
 
-**Bài 3 — Chứng minh BST.** Vì sao mọi khóa ở nửa trái của một dãy tăng nghiêm ngặt đều nhỏ hơn median, và mọi khóa ở nửa phải đều lớn hơn median?
+**Exercise 3 — Proving BST.** Why are all keys in the left half of a strictly increasing sequence smaller than the median, and all keys in the right half greater than the median?
 
-*Gợi ý:* Thứ tự tăng nghiêm ngặt bảo đảm mọi chỉ số nhỏ hơn `mid` có khóa nhỏ hơn `A[mid]`, và mọi chỉ số lớn hơn `mid` có khóa lớn hơn `A[mid]`.
+*Hint:* Strictly increasing order guarantees every index below `mid` has key smaller than `A[mid]`, and every index above `mid` has key greater than `A[mid]`.
 
-**Bài 4 — Độ cao.** Với `n=1.023` khóa, chiều cao theo số cạnh của cây dựng cân đối không vượt quá bao nhiêu theo cận `ceil(log2(n+1))-1`?
+**Exercise 4 — Height.** With `n=1,023` keys, at most how tall in edges is the balanced tree per the bound `ceil(log2(n+1))-1`?
 
-*Gợi ý:* `ceil(log2(1024))-1=10-1=9` cạnh.
+*Hint:* `ceil(log2(1024))-1=10-1=9` edges.
 
-**Bài 5 — Thời gian.** Vì sao dựng từ mảng đã sắp xếp mất `O(n)` thay vì `O(n log n)` dù có hai lời gọi đệ quy ở mỗi nút?
+**Exercise 5 — Time Complexity.** Why does building from a sorted array take `O(n)` rather than `O(n log n)` despite making two recursive calls per node?
 
-*Gợi ý:* Mỗi khóa trở thành gốc đúng một lần; tổng số lời gọi tạo nút là n, mỗi nút làm `O(1)` việc ngoài hai lời gọi con.
+*Hint:* Each key becomes a root once; total node-creating calls is n, with `O(1)` work per node outside the two child calls.
 
-**Bài 6 — Slicing.** Nếu mỗi lời gọi tạo `keys[:mid]` và `keys[mid + 1:]`, tại sao có thể tăng chi phí lên `O(n log n)`?
+**Exercise 6 — Slicing.** If each call creates `keys[:mid]` and `keys[mid + 1:]`, why can cost rise to `O(n log n)`?
 
-*Gợi ý:* Các phần tử được sao chép lại qua mỗi tầng chia; tổng số phần tử copy trên một tầng có thể `O(n)`, có `O(log n)` tầng.
+*Hint:* Elements are copied at each split level; total elements copied across one level can be `O(n)`, across `O(log n)` levels.
 
-**Bài 7 — Khóa trùng.** Một dãy gồm 100 khóa đều bằng 5. Vì sao không thể tạo BST nghiêm ngặt cân đối bằng cách đặt một số khóa 5 ở bên trái và số còn lại ở bên phải?
+**Exercise 7 — Duplicate Keys.** A sequence has 100 keys all equal to 5. Why can't you build a balanced strict BST by placing some 5s on the left and the rest on the right?
 
-*Gợi ý:* BST nghiêm ngặt yêu cầu mọi khóa trái < 5 và mọi khóa phải > 5; khóa bằng nhau vi phạm. Gộp count hoặc dùng khóa ghép.
+*Hint:* A strict BST requires all left keys < 5 and all right keys > 5; equal keys violate that. Aggregate `count` or use composite keys.
 
-**Bài 8 — BST không tự cân bằng.** Sau khi dựng cây cân đối từ `[1,2,3,4,5,6,7]`, chèn lần lượt `[8,9,10,11]` mà không xoay. Điều gì xảy ra với nhánh phải?
+**Exercise 8 — Non-Self-Balancing BST.** After building a balanced tree from `[1,2,3,4,5,6,7]`, insert `[8,9,10,11]` sequentially without rotations. What happens to the right branch?
 
-*Gợi ý:* Các khóa lớn hơn liên tiếp đi xuống phải, tạo nhánh dài và có thể làm chiều cao tăng tuyến tính theo số lần chèn.
+*Hint:* Consecutive larger keys descend right, forming a long branch and potentially increasing height linearly with insertions.
 
-**Bài 9 — Inorder.** Viết thứ tự inorder của BST có gốc 8, trái 3 (con 1 và 6), phải 12 (con 10 và 14).
+**Exercise 9 — Inorder.** Write the inorder sequence of a BST with root 8, left 3 (children 1 and 6), right 12 (children 10 and 14).
 
-*Gợi ý:* `[1,3,6,8,10,12,14]`.
+*Hint:* `[1,3,6,8,10,12,14]`.
 
-**Bài 10 — Linked list.** Vì sao tìm median bằng cách quét danh sách liên kết ở mỗi lời gọi đệ quy có thể tốn `O(n log n)`? Ý tưởng cursor inorder giảm còn `O(n)` thế nào?
+**Exercise 10 — Linked List.** Why can finding the median by scanning a linked list in every recursive call take `O(n log n)`? How does an inorder cursor reduce this to `O(n)`?
 
-*Gợi ý:* Mỗi tầng có thể quét tổng cộng O(n) nút; cursor chỉ đi tiến qua từng nút đúng một lần theo thứ tự inorder.
+*Hint:* Each level can scan `O(n)` nodes in total; the cursor steps forward through each node once in inorder order.
 
-**Bài 11 — Parent pointer.** Khi dựng cây trái của một nút `u`, parent của gốc cây trái phải là ai? Có cần đặt parent cho mọi hậu duệ lần nữa không?
+**Exercise 11 — Parent Pointer.** When building the left subtree of a node `u`, who should the `parent` of the left subtree's root be? Do you need to set `parent` on all descendants again?
 
-*Gợi ý:* Gốc cây trái trỏ parent về u; các hậu duệ đã được gán parent trong các lời gọi con của chính chúng.
+*Hint:* The left subtree's root points `parent` to `u`; descendants already received their `parent` inside their own recursive calls.
 
-**Bài 12 — Kiểm tra BST.** Vì sao chỉ so sánh `node.left.key < node.key` và `node.right.key > node.key` chưa đủ?
+**Exercise 12 — Validating BST.** Why is checking only `node.left.key < node.key` and `node.right.key > node.key` not enough?
 
-*Gợi ý:* Một hậu duệ sâu trong cây trái có thể lớn hơn gốc tổ tiên; cần truyền lower/upper bounds.
+*Hint:* A deep descendant in the left tree could be greater than an ancestor root; pass down lower/upper bounds.
 
-**Bài 13 — Đổi quy tắc median.** Với đoạn có số phần tử chẵn, chọn lower median thay upper median có còn cho chiều cao `O(log n)` không?
+**Exercise 13 — Changing the Median Rule.** For even-length segments, does picking the lower median instead of the upper median still give `O(log n)` height?
 
-*Gợi ý:* Có; hai nhánh vẫn chênh lệch tối đa một phần tử.
+*Hint:* Yes; both branches still differ by at most one element.
 
-**Bài 14 — Chọn cấu trúc.** Dữ liệu đã sắp xếp, chủ yếu đọc theo khoảng và ít cập nhật. Khi nào mảng đã sắp xếp có thể tốt hơn BST?
+**Exercise 14 — Choosing a Structure.** Data is already sorted, mostly read by range, and rarely updated. When can a sorted array outperform a BST?
 
-*Gợi ý:* Binary search `O(log n)`, dữ liệu liên tiếp có locality tốt và không cần cấp phát nút; BST hữu ích hơn khi cần cập nhật theo khóa với cấu trúc thứ tự phù hợp.
+*Hint:* Binary search is `O(log n)`, contiguous data has good locality, and no node allocations are needed; a BST is more useful when key-based updates with an ordered structure are needed.
 
-**Bài 15 — Cập nhật động.** Ứng dụng cần hàng triệu insert/delete và muốn cận `O(log n)` cho mỗi thao tác. Dựng BST cân đối một lần có đủ không?
+**Exercise 15 — Dynamic Updates.** An application needs millions of inserts/deletes and wants an `O(log n)` bound per operation. Is building a balanced BST once sufficient?
 
-*Gợi ý:* Không. Cần cây tự cân bằng như AVL/Red–Black Tree hoặc cơ chế rebuild có hợp đồng phù hợp.
+*Hint:* No. A self-balancing tree like AVL/Red–Black Tree or an explicit rebuild contract is needed.
 
 ---
 
-**Điểm cần nắm:** Với dãy khóa **tăng nghiêm ngặt**, chọn median làm gốc và lặp lại trên hai nửa tạo BST thỏa thứ tự trái–gốc–phải, có hai cây con chênh lệch kích thước tối đa một nút. Mỗi khóa được dùng đúng một lần nên dựng cây mất **`O(n)` thời gian**, cây kết quả có chiều cao **`O(log n)`** và bản đệ quy dùng **`O(log n)` call stack**. Dùng đoạn nửa mở và chỉ số để tránh slicing; nếu đầu vào là linked list, dùng cursor inorder để vẫn đạt `O(n)`. Xử lý khóa trùng theo hợp đồng rõ ràng, và nhớ rằng BST chỉ cân đối tại lúc dựng — muốn giữ cận logarithm sau cập nhật cần AVL, Red–Black Tree hoặc chiến lược cân bằng/rebuild riêng.
+**Key Points:** Given a **strictly increasing** key sequence, picking the median as root and repeating on both halves produces a BST obeying left–root–right order, with subtrees differing in size by at most one node. Each key is used once so building takes **`O(n)` time**, the resulting tree has height **`O(log n)`**, and the recursive version uses **`O(log n)` call stack**. Use half-open intervals and indices to avoid slicing; if input is a linked list, use an inorder cursor to keep `O(n)`. Handle duplicate keys under a clear contract, and remember the BST is only balanced at build time — preserving logarithmic bounds across updates requires AVL, Red–Black Trees, or an explicit balancing/rebuild strategy.

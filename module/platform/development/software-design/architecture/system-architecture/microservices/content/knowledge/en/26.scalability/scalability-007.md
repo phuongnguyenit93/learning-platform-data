@@ -1,96 +1,96 @@
-# Tự động mở rộng có độ trễ và chuẩn bị trước cho tải tăng trong Microservices
+# Autoscaling Lag and Pre-Warming for Traffic Surges in Microservices
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices → Khả năng mở rộng.
+> **Topic:** Software Design Architecture → System Architecture → Microservices → Scalability.
 >
-> **Câu hỏi trung tâm:** Autoscaling có thể bổ sung replica hoặc hạ tầng, nhưng không làm việc tức thời. Làm sao bảo đảm dịch vụ vẫn đáp ứng khi tải tăng nhanh hơn tốc độ phát hiện và cấp phát tài nguyên? Khi nào cần dự trữ công suất nóng, mở rộng theo lịch, dự đoán nhu cầu, làm ấm tài nguyên hoặc giới hạn tải?
+> **Central question:** Autoscaling can add replicas or infrastructure, yet it does not act instantaneously. How do you keep a service responsive when load rises faster than detection and provisioning speed? When do you need warm capacity reserves, scheduled scaling, demand forecasting, resource pre-warming, or load shedding?
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa **reactive autoscaling**, **scheduled/predictive scaling**, **provisioned headroom** và **overload protection**.
-2. Phân tích từng thành phần của độ trễ scale-up: thời gian thu thập metric, cửa sổ tính toán, vòng điều khiển, scheduler, node provisioning, image pull, khởi động ứng dụng, warm-up và cập nhật endpoint.
-3. Ước lượng số replica cần cho tải nền, đỉnh tải và tình huống mất node/AZ; xác định thời điểm phải bắt đầu scale trước đỉnh.
-4. Chọn tín hiệu HPA/KEDA hoặc metric tùy chỉnh phù hợp: CPU, memory, requests in flight, RPS, queue age, backlog và processing latency.
-5. Thiết kế chiến lược pre-scaling có giới hạn, tự hoàn nguyên, đo được hiệu quả và không làm dịch vụ phụ thuộc hoàn toàn vào dự báo.
-6. Kết hợp autoscaling với rate limiting, backpressure, bounded queues, retries, circuit breakers và graceful degradation.
-7. Kiểm tra khả năng mở rộng bằng load test có mô hình **ramp, spike, burst, steady peak và recovery**, không chỉ theo dõi replica count.
-8. Nhận diện các trường hợp autoscaling thất bại dù controller vẫn hoạt động: Pod Pending, thiếu quota, DB quá tải, metric trễ, readiness sai, connection storm và giới hạn node pool.
-9. Thiết lập dashboard/SLO, playbook và checklist triển khai cho dịch vụ có tải theo mùa, chiến dịch bán hàng hoặc tăng đột ngột.
+1. Explain the differences between **reactive autoscaling**, **scheduled/predictive scaling**, **provisioned headroom**, and **overload protection**.
+2. Break down every component of scale-up lag: metric collection time, evaluation windows, control loops, scheduling, node provisioning, image pulls, app startup, warm-up, and endpoint propagation.
+3. Estimate replica counts needed for baseline load, peak load, and node/AZ loss scenarios; determine when scaling must start ahead of peaks.
+4. Select appropriate HPA/KEDA or custom metrics: CPU, memory, requests in flight, RPS, queue age, backlog, and processing latency.
+5. Design pre-scaling strategies that are bounded, self-reverting, measurable, and do not make the service wholly dependent on forecasts.
+6. Combine autoscaling with rate limiting, backpressure, bounded queues, retries, circuit breakers, and graceful degradation.
+7. Verify scalability with load tests covering **ramp, spike, burst, steady peak, and recovery** profiles, rather than watching replica counts alone.
+8. Identify scenarios where autoscaling fails despite a working controller: Pending Pods, missing quotas, DB overload, stale metrics, flawed readiness, connection storms, and node pool limits.
+9. Establish dashboards/SLOs, playbooks, and deployment checklists for services with seasonal, campaign-driven, or spiky traffic.
 
-Các ngưỡng và cấu hình sau đây là **ví dụ có điều kiện**. Năng lực mỗi Pod, chu kỳ metric, đặc tính HPA, quyền node provisioner, startup behavior và các phiên bản Kubernetes phải được xác nhận trong hệ thống thực tế.
+The thresholds and configurations below are **conditional examples**. Single-Pod capacity, metric cycles, HPA traits, node provisioner permissions, startup behavior, and Kubernetes versions must be validated on your live system.
 
-## 2. Tình huống: traffic tăng nhanh, HPA phản ứng chậm
+## 2. Scenario: Traffic Surges Fast, HPA Reacts Slowly
 
-Giả sử Order Service phục vụ trung bình 500 requests/second (RPS), nhưng khi bắt đầu chương trình khuyến mãi lưu lượng tăng lên 3.000 RPS trong 30 giây.
+Suppose Order Service averages 500 requests/second (RPS), yet when a promotion starts, traffic jumps to 3,000 RPS within 30 seconds.
 
 ~~~text
 Traffic
-3.000 RPS │              ╭──────────────────────────
+3,000 RPS │              ╭──────────────────────────
           │             ╱
           │            ╱
   500 RPS ├───────────╯
-          └─────────────────────────────────────► thời gian
-                        T0: bắt đầu flash sale
+          └─────────────────────────────────────► time
+                        T0: flash sale starts
 
-Số Pod Ready
+Ready Pods
        30 │                               ╭──────
           │                          ╭────╯
        10 ├──────────────────────────╯
-          └─────────────────────────────────────► thời gian
-                        ↑ lag trước khi capacity tăng
+          └─────────────────────────────────────► time
+                        ↑ lag before capacity increases
 ~~~
 
-Autoscaler nhìn thấy CPU tăng, nhưng cần thời gian để:
+The autoscaler sees CPU climb, yet still needs time for:
 
-1. Metric pipeline ghi nhận CPU và truyền dữ liệu đến controller.
-2. Autoscaler tính desired replicas và cập nhật Deployment.
-3. Scheduler tìm node có đủ tài nguyên.
-4. Node pool tạo VM nếu cluster thiếu chỗ.
-5. Container runtime kéo image.
-6. Ứng dụng Spring Boot/JVM khởi động.
-7. App kết nối dependency, khởi tạo cache/connection pool, hoàn thành startup/readiness.
-8. Endpoint/service mesh/load balancer nhận biết Pod mới đủ điều kiện.
-9. Traffic thực tế được phân phối đến Pod mới.
+1. The metrics pipeline to record CPU and deliver data to the controller.
+2. The autoscaler to compute desired replicas and update the Deployment.
+3. The scheduler to find nodes with sufficient resources.
+4. The node pool to spin up VMs if the cluster lacks room.
+5. The container runtime to pull images.
+6. The Spring Boot/JVM application to boot.
+7. The app to connect to dependencies, initialize caches/connection pools, and pass startup/readiness.
+8. Endpoints/service mesh/load balancers to recognize the new Pod as eligible.
+9. Live traffic to actually route to the new Pod.
 
-Trong khoảng ấy, Pod cũ có thể bão hòa: p95/p99 tăng, request xếp hàng, timeout và retry làm tăng tải ngược lại. Nếu chỉ kiểm tra sau đỉnh và thấy HPA đã đạt 30 replicas, ta có thể bỏ qua thời gian hàng nghìn khách hàng đã bị lỗi.
+In the meantime, existing Pods can saturate: p95/p99 spikes, requests queue, timeouts and retries amplify incoming load further. Inspecting only after the peak and seeing HPA at 30 replicas misses the window during which thousands of customers failed.
 
-**Kết luận:** autoscaler là **bộ điều khiển có phản hồi và độ trễ**, không phải nguồn công suất tức thời. Phải thiết kế để **chịu được giai đoạn chờ scale** hoặc **bổ sung công suất trước khi tải đến**.
+**Conclusion:** an autoscaler is a **feedback controller with lag**, not an instant capacity source. Design to **survive the scaling wait window** or **provision capacity before load arrives**.
 
-## 3. Các lớp mở rộng và thời điểm capacity thật sự xuất hiện
+## 3. Scaling Layers and When Capacity Actually Appears
 
-### 3.1. Application replica scaling
+### 3.1. Application Replica Scaling
 
-Horizontal Pod Autoscaler (HPA) hoặc controller tương tự tăng số bản chạy của một service. Nếu node đã có CPU/memory/IP rảnh và image cached, Pod mới có thể Ready tương đối nhanh. Nếu app JVM mất thời gian khởi động và warm-up, độ trễ vẫn có thể đáng kể.
+Horizontal Pod Autoscaler (HPA) or a similar controller adds running replicas of a service. If nodes already have free CPU/memory/IPs and cached images, new Pods can become Ready relatively quickly. If a JVM app takes significant time to boot and warm up, lag can still be substantial.
 
-### 3.2. Node/cluster scaling
+### 3.2. Node/Cluster Scaling
 
-Cluster Autoscaler, node auto-provisioner hoặc hệ thống hạ tầng tương ứng bổ sung máy khi Pod không được schedule. Bước này có thể bao gồm tạo VM, boot OS, đăng ký node, cấu hình networking, daemonsets, storage/CSI và kéo image. Thường chậm hơn đơn thuần tạo Pod trên node có sẵn.
+Cluster Autoscaler, a node auto-provisioner, or equivalent infrastructure adds machines when Pods go unschedulable. This step can include creating VMs, booting the OS, registering nodes, configuring networking, daemonsets, storage/CSI, and pulling images. It is typically slower than placing Pods onto existing nodes.
 
-### 3.3. Database và dependency scaling
+### 3.3. Database and Dependency Scaling
 
-Thêm 20 Order Pods làm tăng số connection và downstream requests. Database, Redis, broker, Inventory hay Payment API không mặc định tăng công suất cùng lúc. Nếu DB là bottleneck thì thêm app Pod có thể làm DB quá tải nặng hơn.
+Adding 20 Order Pods increases connections and downstream calls. Databases, Redis, brokers, Inventory, or Payment APIs do not automatically scale in sync. If the DB is the bottleneck, adding app Pods can overload the DB further.
 
-### 3.4. Global/region/AZ capacity
+### 3.4. Global/Region/AZ Capacity
 
-Một số workload cần thêm node ở Availability Zone (AZ) còn khỏe, hoặc mở rộng region trước chiến dịch. Quota, loại VM, subnet IP và quota cloud có thể ngăn provisioning dù autoscaler đã yêu cầu đúng.
+Some workloads need extra nodes in healthy Availability Zones (AZs), or regional expansion ahead of campaigns. Quotas, VM families, subnet IPs, and cloud capacity can block provisioning even when the autoscaler requests correctly.
 
-### 3.5. Mốc “đã scale” đúng nghĩa
+### 3.5. What "Scaled" Truly Means
 
-Phân biệt:
+Distinguish:
 
-- **Desired:** controller đã muốn thêm replica.
-- **Scheduled:** Pod có node được chọn.
-- **Running:** container/process đã chạy.
-- **Ready:** Pod được phép nhận traffic theo readiness.
-- **Serving:** Pod thực sự xử lý request.
-- **Warm and productive:** Pod đã đủ cache/JIT/connections và xử lý ở throughput/latency mục tiêu.
+- **Desired:** controller wants more replicas.
+- **Scheduled:** Pod has an assigned node.
+- **Running:** container/process has started.
+- **Ready:** Pod is permitted to receive traffic per readiness.
+- **Serving:** Pod is actively handling requests.
+- **Warm and productive:** Pod has warmed caches/JIT/connections and operates at target throughput/latency.
 
-Đối với SLO của khách hàng, chỉ số quan trọng nhất là **năng lực phục vụ hữu ích**, không phải desired replicas hay số container Running.
+For customer SLOs, what matters is **useful serving capacity**, not desired replicas or Running containers.
 
-## 4. Phân rã độ trễ scale-up
+## 4. Decomposing Scale-Up Lag
 
-Có thể mô tả đơn giản:
+A simple model:
 
 ~~~text
 T_total = T_signal + T_decision + T_schedule
@@ -98,267 +98,266 @@ T_total = T_signal + T_decision + T_schedule
         + T_route
 ~~~
 
-Trong thực tế các pha có thể **chồng lấn**, nên tổng trên là mô hình ước lượng theo đường găng, không phải đẳng thức bắt buộc. Cách chính xác hơn là đo timestamp từ **tải bắt đầu tăng** tới lúc **capacity bổ sung có hiệu lực**.
+In practice phases can **overlap**, so this sum is a critical-path estimation model, not a strict equality. More accurately, measure timestamps from **when load starts rising** until **added capacity becomes effective**.
 
-| Thành phần | Dấu hiệu | Nguyên nhân thường gặp | Cách giảm |
+| Component | Symptom | Common Causes | How to Reduce |
 | --- | --- | --- | --- |
-| Thu thập tín hiệu | RPS/CPU tăng trước khi metrics phản ánh | Scrape interval, metric window, pipeline lag | Chọn metric và window phù hợp, đo age của sample |
-| Quyết định scale | Metric đã cao nhưng desired chưa tăng | Sync loop, tolerance, stabilization/policy | Tuning HPA behavior có kiểm soát |
-| Scheduling | Pod mới ở Pending | Thiếu node, affinity, spread, quota | Dự trữ node/IP, xem scheduler events |
-| Node provisioning | Node chưa xuất hiện | Capacity cloud, quota, boot/registration | Warm nodes, min node pool, quota preparation |
-| Image pull | Pod chờ pull | Image lớn, registry chậm, auth | Slim image, registry locality, pre-pull phù hợp |
-| App startup | Container Running nhưng chưa Ready | JVM boot, migration, startup probes | Tối ưu boot, tách migration, kiểm tra startup |
-| Warm-up | Ready nhưng latency xấu | Cache lạnh, JIT, DB pool, TLS | Controlled warm-up và readiness đúng |
-| Route propagation | Pod Ready nhưng RPS bằng 0 | Service endpoints, ingress/mesh cache, LB | Đo endpoint propagation và policy routing |
+| Signal collection | RPS/CPU rises before metrics reflect it | Scrape intervals, metric windows, pipeline lag | Choose suitable metrics/windows, measure sample age |
+| Scale decision | Metrics are high but desired has not risen | Sync loops, tolerance, stabilization/policies | Tune HPA behavior carefully |
+| Scheduling | New Pods stay Pending | Lack of nodes, affinity, spread, quotas | Reserve nodes/IPs, inspect scheduler events |
+| Node provisioning | Nodes do not appear | Cloud capacity, quotas, boot/registration | Warm nodes, min node pools, quota prep |
+| Image pull | Pods wait on pulls | Large images, slow registry, auth | Slim images, local registry, proper pre-pulling |
+| App startup | Container Running but not Ready | JVM boot, migrations, startup probes | Optimize boot, separate migrations, tune startup |
+| Warm-up | Ready but poor latency | Cold caches, JIT, DB pools, TLS | Controlled warm-up and proper readiness |
+| Route propagation | Pod Ready but RPS is 0 | Service endpoints, ingress/mesh caches, LB | Measure endpoint propagation and routing policies |
 
-**Không phỏng đoán tất cả các pha đều cộng tuần tự.** Thời gian node boot có thể bắt đầu khi nhiều Pod đã Pending; image có thể cache sẵn; traffic routing ở một số nền tảng gần như ngay sau readiness. Đo timing theo sự kiện là nguồn đúng cho chính hệ thống.
+**Do not assume all phases add sequentially.** Node boot can start while multiple Pods are Pending; images may be cached; traffic routing on some platforms reacts almost immediately after readiness. Timestamp telemetry is your source of truth.
 
-### 4.1. Ví dụ timeline
+### 4.1. Example Timeline
 
-Một sự cố giả định:
+A hypothetical incident:
 
 ~~~text
-T+00s  Traffic tăng đột ngột.
-T+20s  CPU/RPS metric phản ánh áp lực.
-T+35s  HPA tăng desired từ 10 → 24.
-T+40s  8 Pod schedule trên node có sẵn; 6 Pod Pending.
-T+65s  8 Pod mới Running; một phần đã Ready.
-T+90s  Node bổ sung join cluster.
-T+115s  6 Pod còn lại được schedule và start.
-T+135s  Toàn bộ Pod mới Ready.
-T+155s  Cache/connection warm-up và routing ổn định.
+T+00s  Traffic surges abruptly.
+T+20s  CPU/RPS metrics reflect pressure.
+T+35s  HPA raises desired from 10 → 24.
+T+40s  8 Pods schedule on existing nodes; 6 Pods Pending.
+T+65s  8 new Pods Running; some become Ready.
+T+90s  Additional node joins cluster.
+T+115s Remaining 6 Pods scheduled and started.
+T+135s All new Pods Ready.
+T+155s Cache/connection warm-up and routing stabilize.
 ~~~
 
-**Scale-up lag vận hành khoảng 155 giây** trong ví dụ này. Nếu spike chỉ kéo 45 giây, việc scale có thể chỉ đến sau đỉnh; HPA vẫn giúp phục hồi sau đó nhưng không bảo vệ người dùng trong khoảng tăng đột biến.
+**Operational scale-up lag is ~155 seconds** in this example. If a spike only lasts 45 seconds, scaling arrives after the peak; HPA still aids subsequent recovery, but fails to protect users during the surge.
 
-## 5. Reactive autoscaling và proactive scaling
+## 5. Reactive Autoscaling vs. Proactive Scaling
 
-| Cách tiếp cận | Dựa vào | Ưu điểm | Giới hạn |
+| Approach | Driven By | Pros | Limits |
 | --- | --- | --- | --- |
-| **Reactive** | CPU, queue, RPS, custom metric hiện tại | Tự điều chỉnh với tải không biết trước | Có độ trễ; có thể phản ứng sau khi lỗi xảy ra |
-| **Scheduled** | Lịch chiến dịch, batch, giờ cao điểm | Tạo capacity trước sự kiện đã biết | Sai lịch/không có chiến dịch vẫn tốn chi phí |
-| **Predictive** | Dự báo từ thời gian, tính mùa vụ, xu hướng | Chủ động trước tải lặp lại | Sai dự báo, concept drift, dữ liệu thiếu |
-| **Static headroom** | Dự trữ Pod/node chạy sẵn | Hấp thụ burst tức thì trong phạm vi dự trữ | Trả phí khi chưa sử dụng |
-| **Warm pool / warm nodes** | Hạ tầng được chuẩn bị sẵn hoặc gần sẵn | Giảm provisioning lag | Không phải zero lag; có chi phí vận hành |
-| **Traffic shaping** | Giới hạn admitted load | Bảo vệ core service khi thiếu capacity | Có request bị trì hoãn hoặc từ chối |
+| **Reactive** | Live CPU, queues, RPS, custom metrics | Adapts to unknown loads | Has lag; may react after errors occur |
+| **Scheduled** | Campaign calendars, batches, peak hours | Builds capacity before known events | Costs money if schedule is wrong or event canceled |
+| **Predictive** | Time-series, seasonality, trend forecasts | Proactive ahead of recurring loads | Forecast error, concept drift, missing data |
+| **Static headroom** | Pre-running spare Pods/nodes | Absorbs bursts instantly within reserve | Pays for idle resources |
+| **Warm pool / warm nodes** | Pre-staged or near-ready infrastructure | Cuts provisioning lag | Not zero lag; incurs operational cost |
+| **Traffic shaping** | Bounding admitted load | Protects core services when capacity lacks | Some requests delayed or rejected |
 
-Kiến trúc thực tế thường kết hợp: **headroom nền + autoscaling động + scheduled pre-scale cho đỉnh dự kiến + overload protection cho tình huống vượt dự báo**.
+Practical architectures typically combine: **baseline headroom + dynamic autoscaling + scheduled pre-scaling for known peaks + overload protection for demand exceeding forecasts**.
 
-### 5.1. Scheduled không có nghĩa bỏ reactive HPA
+### 5.1. Scheduled Does Not Replace Reactive HPA
 
-Nếu dự kiến sale lúc 20:00, có thể nâng minReplicas lúc 19:55 hoặc sớm hơn theo lead time đo được. Khi sale có traffic lớn hơn dự báo, HPA vẫn tăng tiếp trong maxReplicas; nếu sale nhỏ hơn, còn có cơ chế hạ minReplicas sau sự kiện.
+If a sale starts at 20:00, raise `minReplicas` at 19:55 or earlier based on measured lead time. If sale traffic beats forecasts, HPA still scales up within `maxReplicas`; if lower, policies lower `minReplicas` afterward.
 
-Scheduled pre-scaling tốt là **giới hạn nền tối thiểu trong khoảng thời gian xác định**, không khóa số replica tuyệt đối làm vô hiệu điều chỉnh theo tải.
+Good scheduled pre-scaling acts as **a minimum floor for a defined window**, rather than locking exact replica counts and disabling load-based adjustments.
 
-### 5.2. Predictive scaling cần fallback
+### 5.2. Predictive Scaling Needs Fallbacks
 
-Một mô hình forecast có thể nhận diện tải tăng mỗi tối hoặc mỗi thứ hai. Nhưng sự kiện flash sale bất ngờ, quảng cáo viral, outage vùng khác hoặc retry storm có thể khác dữ liệu lịch sử. Phải giữ reactive control, load shedding và an toàn quota.
+Forecasting models can spot recurring evening or Monday peaks. Yet unexpected flash sales, viral ads, cross-region failovers, or retry storms deviate from historical data. Keep reactive controls, load shedding, and quota guardrails intact.
 
-## 6. Nhu cầu đến và khả năng phục vụ
+## 6. Incoming Demand vs. Serving Capacity
 
-### 6.1. Offered, admitted và completed traffic
+### 6.1. Offered, Admitted, and Completed Traffic
 
-Dùng các khái niệm:
+Key terms:
 
-- **Offered load (λ):** tốc độ yêu cầu từ client hoặc producer đến hệ thống.
-- **Admitted load:** phần hệ thống quyết định tiếp nhận.
-- **Completed throughput (μ):** tốc độ xử lý xong với kết quả xác định.
-- **Rejected/throttled:** phần không được tiếp nhận vì policy hoặc quá tải.
-- **Backlog:** số yêu cầu/job đang chờ trong hàng đợi có giới hạn.
+- **Offered load (λ):** request rate arriving from clients or producers.
+- **Admitted load:** portion the system decides to accept.
+- **Completed throughput (μ):** rate of work finished with deterministic outcomes.
+- **Rejected/throttled:** portion turned away by policy or overload.
+- **Backlog:** requests/jobs waiting in bounded queues.
 
-Nếu λ tăng nhưng μ không tăng kịp, backlog và thời gian chờ có xu hướng tăng cho tới khi capacity bổ sung hoặc hệ thống áp dụng giới hạn tải.
+If λ rises while μ lags, backlogs and wait times grow until extra capacity arrives or load limits kick in.
 
-### 6.2. Ví dụ queue tăng trong lúc chờ scale
+### 6.2. Example Queue Growth While Waiting for Scale
 
-Giả sử producer gửi 1.000 messages/giây, trong khi worker chỉ hoàn thành 700 messages/giây. Nếu không drop và tốc độ giữ nguyên trong 120 giây:
+Suppose producers send 1,000 messages/second while workers complete only 700 messages/second. Assuming zero drops and constant rates for 120 seconds:
 
 ~~~text
-Backlog growth = (1.000 − 700) × 120 = 36.000 messages.
+Backlog growth = (1,000 − 700) × 120 = 36,000 messages.
 ~~~
 
-Nếu mỗi message phải hoàn thành trong 30 giây, chờ autoscaling 120 giây có thể không phù hợp dù backlog được xử lý hết sau đó. Cần **deadline SLO**, tăng baseline worker, giới hạn đầu vào hoặc xử lý ưu tiên.
+If every message must finish within 30 seconds, waiting 120 seconds for autoscaling violates requirements even if the backlog drains afterward. Use **deadline SLOs**, higher baseline workers, intake limits, or priority processing.
 
-Queue length không tự nói vấn đề nghiêm trọng đến mức nào; cần cả **oldest message age, throughput, retry/DLQ và giới hạn hoàn tất nghiệp vụ**.
+Queue length alone does not reveal severity; check **oldest message age, throughput, retries/DLQs, and business completion limits**.
 
-### 6.3. Little's Law và concurrency
+### 6.3. Little's Law and Concurrency
 
-Trong hệ thống tương đối ổn định:
+In a relatively stable system:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- \(L\): số công việc trong hệ thống trung bình.
-- \(\lambda\): throughput trung bình.
-- \(W\): thời gian trung bình mỗi công việc ở trong hệ thống.
+- $L$: average work items in the system.
+- $\lambda$: average throughput.
+- $W$: average time each item spends in the system.
 
-Nếu service hoàn thành 500 RPS, mean latency 0,2 giây:
+If a service completes 500 RPS with 0.2 s mean latency:
 
 \[
 L = 500 \times 0.2 = 100.
 \]
 
-Nếu latency tăng lên 0,8 giây nhưng throughput vẫn 500 RPS, concurrency kỳ vọng tăng lên khoảng 400. Khi thread/connection pool chỉ đủ 150, pending work và timeout có thể tăng nhanh.
+If latency rises to 0.8 s at constant 500 RPS, expected concurrency climbs to ~400. When thread/connection pools hold only 150, pending work and timeouts surge quickly.
 
-Công thức chỉ phản ánh **trung bình trong điều kiện ổn định**. Burst ngắn, retry, drop, queue vô hạn và response time tail cần quan sát thêm.
+The formula reflects **steady-state averages**. Short bursts, retries, drops, unbounded queues, and tail latency require separate observation.
 
-## 7. Lập kế hoạch capacity dựa trên SLO, không dựa vào CPU tối đa
+## 7. SLO-Based Capacity Planning, Not Max-CPU Planning
 
-Ví dụ Order Service đã load test:
+Suppose Order Service was load tested:
 
-- Một Pod có thể hoàn thành **200 RPS** trước khi p95 latency bắt đầu vượt mục tiêu.
-- Đội vận hành chọn mức sử dụng mục tiêu **70%** để có headroom.
-- Do đó công suất lập kế hoạch của một Pod là \(200 \times 0,70 = 140\) RPS.
-- Tải nền dự kiến 800 RPS, đỉnh dự kiến 2.000 RPS.
+- One Pod completes **200 RPS** before p95 latency begins breaching target.
+- Operations chooses a **70%** target utilization for headroom.
+- Planning capacity per Pod is therefore $200 \times 0.70 = 140$ RPS.
+- Expected baseline load is 800 RPS; expected peak is 2,000 RPS.
 
-### 7.1. Số Pod ở tải nền
+### 7.1. Pods for Baseline Load
 
 \[
 N_{\mathrm{base}}=\left\lceil \frac{800}{140} \right\rceil=6.
 \]
 
-### 7.2. Số Pod cho đỉnh dự kiến
+### 7.2. Pods for Expected Peak
 
 \[
-N_{\mathrm{peak}}=\left\lceil\frac{2.000}{140}\right\rceil=15.
+N_{\mathrm{peak}}=\left\lceil\frac{2,000}{140}\right\rceil=15.
 \]
 
-Như vậy nếu giữ đúng tải nền 6 Pod mà scale chỉ bắt đầu tại đỉnh, phải chờ bổ sung ít nhất 9 Pod trong thời gian service có thể bị bão hòa.
+Thus holding strictly 6 baseline Pods and only scaling once peak hits forces waiting on at least 9 extra Pods while the service saturates.
 
-### 7.3. Headroom cần thiết để chịu burst
+### 7.3. Headroom Required to Absorb Bursts
 
-Giả sử phải hấp thụ ngay một burst 1.500 RPS mà chưa có Pod mới Ready:
+Suppose you must immediately absorb a 1,500 RPS burst before new Pods become Ready:
 
 \[
-N_{\mathrm{warm}}=\left\lceil\frac{1.500}{140}\right\rceil=11.
+N_{\mathrm{warm}}=\left\lceil\frac{1,500}{140}\right\rceil=11.
 \]
 
-Giữ 11 Pod nóng giúp có khả năng đáp ứng burst ví dụ; HPA tăng lên 15+ khi tải tiếp tục cao. Nhưng cần xác nhận dependency đủ công suất, traffic không dồn bất thường, node capacity và điều kiện lỗi AZ.
+Keeping 11 warm Pods helps meet this burst example; HPA scales toward 15+ if high load persists. Still verify dependency capacity, even traffic distribution, node capacity, and AZ-failure conditions.
 
-### 7.4. Kịch bản mất một AZ
+### 7.4. Losing One AZ Scenario
 
-Nếu muốn phục vụ 2.000 RPS **ngay khi mất AZ lớn nhất** và mỗi Pod an toàn 140 RPS, cần ít nhất 15 Pod còn lại. Với ba AZ phân bố đều 8 Pod mỗi AZ:
+To serve 2,000 RPS **even when the largest AZ goes down**, with each Pod safely handling 140 RPS, at least 15 surviving Pods are needed. Across three evenly balanced AZs with 8 Pods each:
 
 ~~~text
 Total pods = 24
 Largest AZ = 8 pods
 After one AZ fails = 16 pods
-Safe capacity = 16 × 140 = 2.240 RPS
+Safe capacity = 16 × 140 = 2,240 RPS
 ~~~
 
-Đây chỉ là capacity của tầng Order theo giả định. DB, broker, ingress, Inventory và Payment cũng phải đáp ứng 2.000 RPS trong mô hình AZ failure. Không đồng nhất công suất Pod với công suất toàn chuỗi checkout.
+This covers Order tier capacity under assumptions. DB, broker, ingress, Inventory, and Payment must also sustain 2,000 RPS under AZ failure. Never equate Pod capacity with full checkout-chain capacity.
 
-### 7.5. Đừng tính capacity từ CPU 100%
+### 7.5. Do Not Size Capacity from 100% CPU
 
-Một Pod có thể chạm p95 latency SLO ở CPU 55% vì DB lock, remote call hay GC. Lấy throughput đo ở điều kiện **đạt SLO end-to-end và mức bền vững lâu dài**, không chỉ throughput tối đa khi latency/timeout đã xấu.
+A Pod can breach p95 latency SLO at 55% CPU due to DB locks, remote calls, or GC. Use throughput measured under **end-to-end SLO compliance and sustained operation**, not peak throughput when latency/timeouts have already degraded.
 
-## 8. Chọn thời điểm pre-scale dựa trên lead time
+## 8. Choosing Pre-Scale Timing from Lead Time
 
-Giả sử flash sale bắt đầu lúc 20:00. Quan sát thực tế:
+Suppose a flash sale starts at 20:00. Observed timings:
 
-| Pha | Thời gian ví dụ |
+| Phase | Example Duration |
 | --- | ---: |
-| HPA nhận biết và ra quyết định | 25 giây |
-| Schedule khi node còn chỗ | 10 giây |
-| Tạo node mới khi thiếu chỗ | 90 giây |
-| Khởi động app/container | 35 giây |
-| Warm-up cache/JIT/connection | 40 giây |
-| Propagation/route ổn định | 10 giây |
+| HPA detection and decision | 25 s |
+| Scheduling when nodes have room | 10 s |
+| Provisioning new nodes when full | 90 s |
+| App/container startup | 35 s |
+| Cache/JIT/connection warm-up | 40 s |
+| Propagation/route stabilization | 10 s |
 
-Một số bước chồng lấn, nhưng giả sử đo từ “scale requested” đến “Pod mới phục vụ ổn định” có thể đạt **120–180 giây** trong hoàn cảnh cần node mới. Pre-scaling nên bắt đầu **sớm hơn độ trễ đo được**, cộng thêm biên an toàn cho variance:
+Some steps overlap, yet suppose end-to-end measurement from "scale requested" to "new Pods serving steadily" reaches **120–180 seconds** when new nodes are needed. Pre-scaling should begin **earlier than measured lead time**, plus a safety margin for variance:
 
 ~~~text
 T_pre_scale_start
     ≤ T_expected_peak_start − (T_lead_p95 + T_safety_margin)
 ~~~
 
-Ví dụ \(T_{\mathrm{lead,p95}}=150s\), biên an toàn 90s: khởi động pre-scale muộn nhất **19:56** nếu peak đến 20:00.
+For example, $T_{\mathrm{lead,p95}}=150\text{s}$ and 90 s safety margin: start pre-scaling no later than **19:56** for a 20:00 peak.
 
-**Không tự lấy mốc 19:56 cho mọi sự kiện.** Cần đo p95/p99 lead time từ telemetry của môi trường thật, và nhận diện dependency/quota từng AZ.
+**Do not blindly reuse 19:56 for every event.** Measure p95/p99 lead time from live telemetry, and check per-AZ dependencies/quotas.
 
-### 8.1. Thời gian làm ấm là một phần của kế hoạch
+### 8.1. Warm-Up Time Is Part of the Plan
 
-Một Pod Ready sau 20 giây nhưng cần 90 giây để cache và JVM đạt hiệu suất ổn định. Nếu pre-scale quá sát giờ, số replica có vẻ đúng nhưng p95 vẫn xấu. Warm-up có thể gồm:
+A Pod passing Readiness in 20 seconds may still take 90 seconds for caches and JVM JIT to reach steady performance. Pre-scaling too close to the hour gives the right replica count on paper while p95 still suffers. Warm-up can include:
 
-- Nạp cache an toàn với tần suất có giới hạn.
-- Khởi tạo connection pool/HTTP client.
-- Chạy các request nội bộ có kiểm soát cho đường nóng.
-- Hoàn thành initialization/migrations hoặc configuration load.
-- Bảo đảm app có thể trả request nghiệp vụ theo SLO trước khi nhận full traffic.
+- Rate-limited, safe cache pre-loading.
+- Initializing connection pools/HTTP clients.
+- Running controlled internal requests along hot paths.
+- Completing initialization/migrations or configuration loads.
+- Ensuring the app can serve business requests within SLO before taking full traffic.
 
-Tránh “warm-up đồng loạt” làm DB/cache bị stampede. Readiness chỉ bật khi khả năng phục vụ cơ bản đạt, nhưng không yêu cầu tất cả cache phải đầy nếu như vậy làm rollout mắc kẹt.
+Avoid "synchronized warm-up storms" that stampede DBs/caches. Enable readiness once baseline serving capability is reached, without blocking rollouts on 100% cache fill if that risks deadlocking deployments.
 
-## 9. Reactive scaling: chọn tín hiệu nào?
+## 9. Reactive Scaling: Which Signal to Choose?
 
-### 9.1. CPU utilization
+### 9.1. CPU Utilization
 
-Ưu điểm: đo được ở nhiều runtime và có hỗ trợ HPA. Phù hợp khi throughput và CPU có tương quan khá tốt.
+Pros: measurable across runtimes and natively supported by HPA. Fits when throughput and CPU correlate well.
 
-Nhược điểm:
+Cons:
+- Services waiting on network or DB show low CPU while saturated.
+- CPU utilization in HPA depends on resource requests.
+- CPU throttling and GC can obscure behavior.
+- CPU rises after traffic has already piled onto Pods.
 
-- Service chờ network hoặc DB có CPU thấp nhưng đã bão hòa.
-- CPU utilization trong HPA phụ thuộc resource requests.
-- CPU throttling và GC có thể khiến behavior khó diễn giải.
-- CPU tăng sau khi traffic đã dồn vào Pod.
+CPU is a useful signal, **not a universal proxy for user health**.
 
-CPU là tín hiệu hữu ích, **không phải proxy chung cho sức khỏe người dùng**.
+### 9.2. Memory Usage
 
-### 9.2. Memory usage
+Memory does not always scale linearly with request load. JVMs often retain heap/caches after traffic drops; memory-based scaling may scale down very slowly or fail to reflect sudden demand.
 
-Memory là tín hiệu không phải lúc nào cũng có quan hệ tuyến tính với khả năng xử lý. JVM có thể giữ heap/caches dù traffic giảm; scale theo memory có thể rất chậm scale down hoặc không phản ánh tải tức thì.
-
-Bảo vệ OOM bằng requests/limits, heap tuning và monitoring, không chỉ bằng tăng replicas.
+Prevent OOMs via requests/limits, heap tuning, and monitoring, not replica scaling alone.
 
 ### 9.3. RPS
 
-RPS có thể dự báo tải trực tiếp hơn CPU đối với HTTP service. Nhưng cần đo:
+RPS predicts load more directly than CPU for HTTP services, yet requires measuring:
 
-- Offered RPS tại edge nếu muốn biết nhu cầu chưa được phục vụ.
-- Admitted/served RPS nếu muốn biết lượng được phân tới backend.
-- Per-operation cost vì cùng 1 RPS của checkout và health check không tương đương.
-- Retries vì outbound attempts có thể tăng nhanh hơn yêu cầu người dùng.
+- Offered RPS at the edge to see unserved demand.
+- Admitted/served RPS to see backend-routed volume.
+- Per-operation cost, since 1 RPS of checkout does not equal 1 RPS of health checks.
+- Retries, because outbound attempts can outpace user demand.
 
-Không scale chỉ từ RPS đến service sau khi rate limiter đã chặn phần lớn nhu cầu: dashboard nội bộ có thể “bình thường” trong lúc khách hàng bị 429.
+Do not scale solely on service-level RPS downstream of a rate limiter blocking most demand: internal dashboards look "normal" while customers receive 429s.
 
-### 9.4. In-flight requests / concurrency
+### 9.4. In-Flight Requests / Concurrency
 
-Số request đang xử lý hoặc outstanding requests phản ánh áp lực trực tiếp khi latency tăng. Hữu ích cho những service hạn chế bởi concurrency/thread pool, nhưng phải kết hợp timeout, queue và workload cost.
+Active or outstanding request counts reflect pressure directly when latency climbs. Useful for services bounded by concurrency/thread pools, though requiring paired timeouts, queues, and workload-cost awareness.
 
-Nếu traffic giảm do service đang từ chối nhiều request, in-flight có thể thấp dù trải nghiệm xấu; cần alert từ user-facing SLI.
+If traffic drops because the service rejects requests aggressively, in-flight may look low despite terrible user experience; pair with user-facing SLI alerts.
 
-### 9.5. Queue length và lag
+### 9.5. Queue Length and Lag
 
-Thích hợp cho worker. Nhưng queue length cần kết hợp:
+Suited to workers. Yet queue length must be combined with:
 
-- Publish/consume rate.
+- Publish/consume rates.
 - Processing time.
 - Oldest message age.
-- Number of active workers.
-- Deadlines và DLQ.
-- Consumer partition/ordering/quorum.
+- Active worker count.
+- Deadlines and DLQs.
+- Consumer partitions/ordering/quorums.
 
-Đặt mục tiêu concurrency quá cao có thể khiến database hoặc provider bị đánh sập. Queue depth tăng có thể do **downstream bị lỗi**, không do thiếu worker.
+Targeting overly high concurrency can crash databases or providers. Rising queue depth can reflect **a broken downstream**, not a shortage of workers.
 
-### 9.6. Latency và error rate
+### 9.6. Latency and Error Rate
 
-Latency/error là các **tín hiệu SLO và overload**, không mặc định là metric tốt nhất để scale trực tiếp. Nếu lỗi do config sai, tăng Pod không chữa được. Nếu latency do DB chung chậm, tăng Order Pods có thể làm DB càng chậm.
+Latency/errors are **SLO and overload signals**, rarely good direct scaling triggers by themselves. If errors stem from bad config, adding Pods fixes nothing. If latency comes from a slow shared DB, adding Order Pods slows the DB further.
 
-Dùng chúng làm điều kiện bảo vệ, alert và xác nhận hiệu quả scale; cần phân tích nguyên nhân trước khi cho controller tự tăng công suất theo lỗi.
+Use them as guardrails, alerts, and scaling validation; diagnose root cause before letting controllers auto-scale on errors.
 
-## 10. Kubernetes HPA: nguyên lý cần hiểu
+## 10. Kubernetes HPA: Principles to Understand
 
-HPA là controller định kỳ đọc metrics theo loại hỗ trợ, tính desired replicas cho scale target và điều chỉnh theo policies. Với metric utilization, ý tưởng gần đúng là:
+HPA is a controller that periodically polls supported metrics, computes desired replicas for a target, and applies policies. For utilization metrics, the rough idea is:
 
 \[
 desiredReplicas = \left\lceil currentReplicas \times
 \frac{currentMetricValue}{desiredMetricValue}\right\rceil.
 \]
 
-Công thức minh họa lý luận điều khiển. Implementation thực có tolerance, xử lý metric thiếu, startup behavior, giới hạn min/max và scale policies nên không nhất thiết cho kết quả đúng bằng phép tính tay.
+This formula illustrates control intuition. Real implementations include tolerance, missing-metric handling, startup delays, min/max caps, and scale policies, so outcomes do not always match manual math exactly.
 
-### 10.1. Cấu hình HPA ví dụ
+### 10.1. Example HPA Configuration
 
 ~~~yaml
 apiVersion: autoscaling/v2
@@ -398,30 +397,30 @@ spec:
           periodSeconds: 60
 ~~~
 
-Cách đọc:
+How to read this:
 
-- `minReplicas: 6` giữ số replica nền trong điều kiện controller và cluster hoạt động.
-- `maxReplicas: 40` là giới hạn desired, không là cam kết đủ node để chạy 40 Pod.
-- Target CPU 60% cần resource requests hợp lý.
-- Scale-up policy cho phép controller tăng nhanh theo các giới hạn đã khai báo; **không làm Pod mới Ready tức thì**.
-- Scale-down stabilization và rate policy giảm nguy cơ dao động khi tải sụt tạm thời.
-- Các số 6, 40, 60%, 300 giây là điểm khởi đầu minh họa; chỉ áp dụng khi phù hợp burst, latency/cost và dependency.
+- `minReplicas: 6` maintains baseline replicas while controller and cluster operate.
+- `maxReplicas: 40` caps desired count, without guaranteeing node room for 40 Pods.
+- 60% CPU target requires sensible resource requests.
+- Scale-up policies let the controller scale aggressively within declared bounds; **they do not make new Pods Ready instantly**.
+- Scale-down stabilization and rate limits curb oscillation during brief dips.
+- Values 6, 40, 60%, and 300 s are illustrative starting points; adjust for bursts, latency/cost, and dependencies.
 
-**Chú ý cấu hình đồng thời:** nếu hệ thống có scheduled controller thay đổi số replicas, HPA sẽ tiếp tục reconcile theo `minReplicas`/metrics. Nên có **một nguồn điều khiển rõ ràng** đối với desired/min replicas; tránh script cứ patch replicas nhưng HPA liên tục đưa về số khác.
+**Concurrent control warning:** if a scheduled controller patches replica counts, HPA keeps reconciling against `minReplicas`/metrics. Maintain **one clear source of control** for desired/min replicas; avoid scripts patching replicas while HPA keeps reverting them.
 
-### 10.2. Scaling policies không thay thế node capacity
+### 10.2. Scaling Policies Do Not Replace Node Capacity
 
-Ngay cả khi HPA desired tăng từ 6 lên 20 trong vài giây, scheduler vẫn có thể để 14 Pod Pending nếu thiếu CPU, memory, taints/tolerations, AZ hợp lệ hoặc IP addresses.
+Even when HPA desired jumps from 6 to 20 in seconds, the scheduler leaves 14 Pods Pending if CPU, memory, taints/tolerations, valid AZs, or IP addresses are exhausted.
 
-### 10.3. Tăng nhanh, giảm chậm
+### 10.3. Scale Up Fast, Scale Down Slowly
 
-Một chiến lược thông dụng là scale-up quyết đoán hơn để bảo vệ SLO và scale-down thận trọng để tránh flapping khi traffic dao động.
+A common strategy scales up decisively to protect SLOs and scales down cautiously to avoid flapping under noisy traffic.
 
-Tuy nhiên giảm quá chậm có thể tốn chi phí; tăng quá nhanh có thể vượt quota DB. Cần đo kết quả thực chứ không chỉ cấu hình policies đẹp.
+However, scaling down too slowly wastes money; scaling up too fast can breach DB quotas. Measure actual outcomes rather than trusting neat-looking policies.
 
-## 11. Kubernetes Deployment hỗ trợ scale-up có chất lượng
+## 11. Kubernetes Deployment Design for Quality Scale-Up
 
-Ví dụ triển khai một Java service trên nhiều AZ:
+Illustrative multi-AZ Java service deployment:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -483,63 +482,63 @@ spec:
             failureThreshold: 3
 ~~~
 
-Ở mức ý tưởng:
+Conceptually:
 
-- **Request resources:** scheduler dựa trên resource requests để đặt Pod, HPA CPU thường dùng utilization so với requests.
-- **Topology spread:** ưu tiên không dồn hết Pod vào một AZ, đồng thời ví dụ dùng `ScheduleAnyway` để không chặn scheduling khi một zone thiếu capacity.
-- **Startup probe:** cho app thời gian khởi động hợp lệ trước khi bị liveness xử lý quá sớm.
-- **Readiness:** chỉ đưa Pod vào lưu lượng sau khi chuẩn bị đủ theo policy.
-- **Rolling update:** có thể tạo tạm Pod vượt replica cũ; cần dự trữ tài nguyên cho maxSurge.
-- **Termination grace:** cho in-flight work cơ hội hoàn tất.
+- **Request resources:** scheduler places Pods by requests; HPA CPU typically measures utilization against requests.
+- **Topology spread:** avoids piling all Pods in one AZ, using `ScheduleAnyway` here to avoid blocking scheduling when one zone lacks capacity.
+- **Startup probe:** gives the app valid boot time before liveness kills it prematurely.
+- **Readiness:** admits Pods into traffic only after required initialization passes per policy.
+- **Rolling update:** temporarily creates extra Pods beyond old replica count; reserve capacity for `maxSurge`.
+- **Termination grace:** gives in-flight work a chance to finish.
 
-Các endpoint Actuator phải được bật trong app và đúng port. Không để liveness kiểm tra toàn bộ remote dependencies, vì một database outage có thể làm tất cả Pod restart đồng loạt.
+Actuator endpoints must be enabled on the right port. Never make liveness check remote dependencies, or a database outage can restart every Pod simultaneously.
 
-### 11.1. Readiness quá dễ dãi
+### 11.1. Overly Permissive Readiness
 
-Nếu readiness trả 200 ngay khi HTTP server khởi động nhưng cache/JIT chưa ấm, traffic bị đưa vào Pod cold khiến p95 tăng. Cần hiểu **Ready** và **warm capacity**. Có thể dùng progressive routing hoặc warm-up traffic trước khi Pod nhận full load.
+If readiness returns 200 as soon as the HTTP server binds while caches/JIT are cold, traffic hits cold Pods and spikes p95. Distinguish **Ready** from **warm capacity**. Use progressive traffic shifting or controlled warm-up before taking full load.
 
-### 11.2. Readiness quá chặt
+### 11.2. Overly Strict Readiness
 
-Nếu readiness chờ mọi dependency không thiết yếu đều hoàn hảo, một outage ở notification service khiến Order Pods NotReady dù checkout vẫn có thể chạy với degraded mode. Lúc scale, tất cả Pod mới mắc kẹt; cần định nghĩa dependency bắt buộc theo hợp đồng nghiệp vụ.
+If readiness checks every non-essential dependency, an outage in notification service turns Order Pods NotReady even when checkout could run in degraded mode. During scaling, all new Pods get stuck; define mandatory dependencies per business contract.
 
-### 11.3. Phân bố Pod và node cùng quan trọng
+### 11.3. Pod Distribution and Nodes Both Matter
 
-HPA tăng 12 Pod nhưng scheduler xếp cả Pod mới vào một node/AZ do constraints hoặc capacity. Mất node/AZ gây mất nhiều công suất hơn dự tính. Quan sát Ready replicas theo node/zone, không chỉ tổng số.
+HPA adds 12 Pods, yet the scheduler packs them onto one node/AZ due to constraints or capacity. Losing that node/AZ removes far more capacity than planned. Monitor Ready replicas per node/zone, not just total count.
 
-## 12. Scheduled pre-scaling cho sự kiện biết trước
+## 12. Scheduled Pre-Scaling for Known Events
 
-Giả sử flash sale bắt đầu lúc **20:00** và dự kiến kết thúc 22:00; lịch có sẵn từ sản phẩm/marketing.
+Suppose a flash sale starts at **20:00** and ends around 22:00; product/marketing provides the schedule.
 
-Một kế hoạch:
+A sample plan:
 
 ~~~text
-19:40  Kiểm tra health, quota, DB capacity và metric ingestion.
-19:50  Bắt đầu nâng warm replicas/nodes.
-19:55  Đủ Ready + warm capacity, chạy synthetic checks.
-20:00  Flash sale bắt đầu; HPA vẫn mở rộng khi cần.
-20:00–22:00  Quan sát SLO, traffic, queue age, saturation.
-22:15  Khi traffic ổn định, hạ minReplicas từng bước.
-22:30+ Theo dõi scale-down và connection draining.
+19:40  Verify health, quotas, DB capacity, and metrics ingestion.
+19:50  Start ramping warm replicas/nodes.
+19:55  Sufficient Ready + warm capacity; run synthetic checks.
+20:00  Flash sale begins; HPA remains free to scale higher.
+20:00–22:00  Monitor SLOs, traffic, queue age, saturation.
+22:15  Once traffic stabilizes, step down minReplicas.
+22:30+ Monitor scale-down and connection draining.
 ~~~
 
-Thời điểm chính xác cần dựa trên **lead time p95/p99** đã đo, không chọn 10 phút theo trực giác. Nếu node provisioning có thể mất 15 phút lúc cloud thiếu VM, phải chuẩn bị sớm hơn.
+Exact lead timing must come from measured **p95/p99 lead time**, not a 10-minute guess. If node provisioning takes 15 minutes during cloud VM shortages, start earlier.
 
-### 12.1. Thay đổi minReplicas có quản lý
+### 12.1. Managed `minReplicas` Adjustments
 
-Có nhiều cách:
+Options include:
 
-- Cấu hình theo GitOps/manifest với một schedule controller có ownership rõ.
-- Sử dụng tính năng scheduled scaling của nền tảng orchestration.
-- Dùng công cụ như KEDA Cron scaler nếu đã được cài và cấu hình phù hợp.
-- Dùng workflow nội bộ tăng min desired capacity theo lịch có kiểm toán và rollback.
+- GitOps/manifests controlled by a scheduled controller with clear ownership.
+- Native scheduled scaling features of the orchestration platform.
+- Tools like the KEDA Cron scaler if installed and configured properly.
+- Internal workflows raising minimum desired capacity on schedule with audit logs and rollback.
 
-**Tránh:** để một CronJob patch Deployment replicas trong khi HPA đồng thời điều khiển replicas mà không quản lý conflict. HPA có thể ghi đè hoặc gây dao động.
+**Avoid:** a CronJob patching Deployment `replicas` while HPA simultaneously manages `replicas` without conflict resolution. HPA will overwrite it or oscillate.
 
-### 12.2. KEDA Cron trigger như một ý tưởng
+### 12.2. KEDA Cron Trigger Concept
 
-Một số stack hỗ trợ Cron scaler để đặt **minimum desired replicas theo khung thời gian**, kết hợp các trigger còn lại. Cần xác định timezone, thời điểm bắt đầu/kết thúc, daylight-saving behavior nếu có, và semantics khi ngoài cửa sổ. Chi tiết CRD và version phải kiểm tra theo KEDA đang chạy.
+Some stacks support Cron scalers setting **minimum desired replicas per time window** alongside other triggers. Verify timezones, start/end boundaries, daylight-saving behavior if applicable, and out-of-window semantics. Confirm exact CRDs and versions against your running KEDA release.
 
-Ví dụ yêu cầu ở mức chính sách:
+Policy-level example:
 
 ~~~text
 Service: order-worker
@@ -552,24 +551,24 @@ After window:
     Return to normal minimum if metrics/SLO permit
 ~~~
 
-Khung thời gian trên chỉ là kế hoạch minh họa, không thay thế backup khi forecast sai.
+This schedule is an illustrative plan, not a substitute for backups when forecasts miss.
 
-### 12.3. Quên scale-down sau sự kiện
+### 12.3. Forgetting Scale-Down After the Event
 
-Scheduled scaling không có expiration/owner dễ làm số Pod/VM cao mãi sau sale, gây chi phí kéo dài. Cần có rollback, TTL/schedule kết thúc, approval, giám sát và xác nhận scale-down không làm job dở mất state.
+Scheduled scaling without expiration/ownership leaves high Pod/VM counts running after the sale, burning budget. Include rollbacks, TTL/end schedules, approvals, monitoring, and checks ensuring scale-down drops no active job state.
 
-## 13. Predictive scaling: dùng dự báo nhưng không tin tuyệt đối
+## 13. Predictive Scaling: Forecast, Don't Trust Blindly
 
-Dự báo có thể dựa vào:
+Forecasts can draw from:
 
-- Traffic lịch sử theo giờ/ngày/tuần.
-- Lịch chiến dịch, ngày lễ, thời điểm ra mắt sản phẩm.
-- Số lượng người đăng ký/thanh toán dự kiến.
-- Message arrival rate hoặc producer schedule.
-- Độ trễ tín hiệu leading indicators, ví dụ số lượt thêm vào giỏ tăng trước checkout.
-- Các chỉ báo kinh doanh đã được phê duyệt và kiểm soát dữ liệu.
+- Historical traffic by hour/day/week.
+- Campaign calendars, holidays, product launches.
+- Pre-registered/expected checkout users.
+- Message arrival rates or producer schedules.
+- Leading indicators, e.g., add-to-cart surges preceding checkout.
+- Approved, data-validated business signals.
 
-Có thể tính desired warm capacity:
+Compute desired warm capacity:
 
 \[
 N_{\mathrm{forecast}} =
@@ -577,213 +576,213 @@ N_{\mathrm{forecast}} =
 {C_{\mathrm{safe,pod}}} \right\rceil.
 \]
 
-Nếu dự báo peak là 1.800 RPS, safety factor 1,2 và Pod an toàn 140 RPS:
+If predicted peak is 1,800 RPS, safety factor 1.2, and safe Pod capacity 140 RPS:
 
 \[
-N_{\mathrm{forecast}} = \left\lceil 2.160/140 \right\rceil = 16.
+N_{\mathrm{forecast}} = \left\lceil 2,160/140 \right\rceil = 16.
 \]
 
-Nhưng cần chọn safety factor theo sai số forecast và chi phí, không mặc định 1,2.
+Choose safety factors from forecast error and cost, rather than defaulting to 1.2.
 
-### 13.1. Leading indicator
+### 13.1. Leading Indicators
 
-Một sự kiện “nhiều người đang xem sản phẩm” có thể báo trước lượt checkout vài phút. Nếu correlation ổn định, nó giúp scale Order trước checkout. Nhưng correlation có thể thay đổi do UI, chiến dịch hoặc bot; cần xác minh với số liệu thực.
+A spike in "users viewing products" can foreshadow checkout spikes minutes later. If correlation holds, it helps pre-scale Order ahead of checkout. Correlations shift with UI changes, campaigns, or bots; verify continuously against live metrics.
 
-### 13.2. Model drift và sự cố bất thường
+### 13.2. Model Drift and Anomalies
 
-Mẫu tải có thể đổi khi:
+Traffic patterns shift when:
 
-- Sản phẩm mở rộng sang thị trường mới.
-- Thêm endpoint nặng hoặc thay đổi business process.
-- Mất một region khiến traffic chuyển vùng.
-- API client thay retry policy.
-- Lượng bot/abuse tăng.
-- Cập nhật cách đo metric.
-- Thay phiên bản làm CPU/throughput mỗi Pod đổi.
+- Products expand to new markets.
+- Heavy endpoints are added or business flows change.
+- Regional outages shift traffic across regions.
+- API clients change retry policies.
+- Bot/abuse traffic spikes.
+- Metric collection changes.
+- Releases alter CPU/throughput per Pod.
 
-Cần theo dõi sai số dự báo, giới hạn max, và cơ chế reactive/load shedding khi forecast thấp hoặc cao hơn thực tế.
+Track forecast errors, cap maximum scale, and retain reactive scaling/load shedding when forecasts under- or over-shoot reality.
 
-### 13.3. Sai số hai chiều
+### 13.3. Two-Sided Errors
 
-- **Under-forecast:** thiếu capacity, queue/p99/error tăng.
-- **Over-forecast:** tăng chi phí, có thể chiếm node/DB connections và gây tác động tới service khác.
-- **Sai thời điểm:** đã scale đủ nhưng sau khi đỉnh đến, làm mục tiêu pre-scale thất bại.
+- **Under-forecast:** insufficient capacity; queues/p99/errors climb.
+- **Over-forecast:** wasted cost; may consume nodes/DB connections and starve other services.
+- **Bad timing:** enough scale arrives after the peak has passed, defeating pre-scaling.
 
-Đánh giá forecast bằng **capacity available before demand**, không chỉ bằng MAE/MAPE chung của RPS.
+Evaluate forecasts by **capacity available before demand**, not merely generic RPS MAE/MAPE.
 
-## 14. Warm capacity và warm pools
+## 14. Warm Capacity and Warm Pools
 
 ### 14.1. Warm Pods
 
-Giữ sẵn số Pod Ready lớn hơn nhu cầu bình thường. Đây là lựa chọn đơn giản nhất để hấp thụ burst ngắn, đặc biệt khi startup chậm.
+Keep more Ready Pods running than baseline demand requires. This is the simplest way to absorb short bursts, especially with slow startups.
 
-Trade-off: tốn CPU/memory và có thể tăng DB connections dù traffic chưa đến. Cần lựa chọn mức giữ nóng theo SLO và cost.
+Trade-off: consumes CPU/memory and may open DB connections before traffic arrives. Balance warm reserves by SLO and cost.
 
-### 14.2. Warm nodes
+### 14.2. Warm Nodes
 
-Giữ node có tài nguyên dự phòng để Pod được schedule ngay, không chờ VM boot. Có thể thực hiện bằng node pool min size, overprovisioning Pods có mức priority phù hợp hoặc cơ chế warm pool do hạ tầng hỗ trợ.
+Keep nodes with spare resources so Pods schedule immediately without VM boots. Implemented via node pool min size, low-priority overprovisioning placeholder Pods, or cloud warm-pool features.
 
-**Lưu ý:** một Pod chỉ Pending vì thiếu CPU có thể được schedule khi low-priority placeholder bị preempt; nhưng mọi logic priority/preemption phải kiểm soát việc gây ảnh hưởng workload khác. Đây là kỹ thuật cần vận hành cẩn thận.
+**Note:** a Pod Pending solely for CPU can schedule once low-priority placeholders are preempted, yet priority/preemption logic must avoid disrupting other workloads. Operate this technique carefully.
 
-### 14.3. Image caching
+### 14.3. Image Caching
 
-Đóng image gọn, giữ layer ổn định và đưa image tới registry gần cluster giúp giảm pull lag. Pre-pull image phải được cân nhắc về disk, security, image tag/digest và version; không chạy phiên bản cũ chỉ vì image đó đã cache.
+Keep images slim, layers stable, and registries close to the cluster to cut pull lag. Pre-pulling images requires managing disk, security, tags/digests, and versions—never run stale code just because an image was cached.
 
-### 14.4. Application warm-up
+### 14.4. Application Warm-Up
 
-Các công việc warm-up:
+Warm-up tasks:
 
 - JIT/class loading, framework initialization.
-- Connection pool tới DB/HTTP endpoint.
-- Cấu hình, routing tables và schema/serialization caches.
-- Kết nối broker và consumer subscription.
-- Cache dữ liệu nóng có giới hạn.
+- Connection pools to DB/HTTP endpoints.
+- Configs, routing tables, schema/serialization caches.
+- Broker connections and consumer subscriptions.
+- Bounded hot-data caches.
 - TLS/DNS initialization.
 
-Warm-up nên có **giới hạn concurrency** để tránh 100 Pod mới đồng loạt mở 30 kết nối DB, tạo 3.000 connections trước khi nhận request.
+Warm-up should **bound concurrency** so 100 new Pods do not simultaneously open 30 DB connections each, creating 3,000 connections before serving a single request.
 
-### 14.5. Lazy initialization không luôn có lợi
+### 14.5. Lazy Initialization Is Not Always Helpful
 
-Lazy init giảm startup time nhìn từ Kubernetes nhưng có thể dời độ trễ sang request đầu tiên. Nếu p99 SLO chặt, cần test **first-request latency**, pre-initialize đường nóng hoặc chỉ bật readiness sau mức tối thiểu phù hợp.
+Lazy init shrinks Kubernetes startup time by pushing latency onto the first live request. With tight p99 SLOs, test **first-request latency**, pre-initialize hot paths, or hold readiness until baseline readiness is met.
 
-## 15. Warm capacity không thể thay cho overload protection
+## 15. Warm Capacity Cannot Replace Overload Protection
 
-Dù pre-scale đúng, sự kiện ngoài dự báo có thể tăng 10 lần, hoặc database dùng chung bị suy giảm. Cần cơ chế bảo vệ:
+Even with accurate pre-scaling, unexpected events can jump 10x or a shared database can degrade. Keep protections:
 
-### 15.1. Rate limiting và admission control
+### 15.1. Rate Limiting and Admission Control
 
-Giới hạn lượng request vào hệ thống theo user, tenant, operation hoặc capacity hiện có. Phân biệt offered load và admitted load. Nếu gateway trả 429 nhiều, traffic ở Order có thể thấp nhưng user impact lớn; SLI phải tính đến từ chối quá tải theo hợp đồng.
+Cap incoming requests by user, tenant, operation, or live capacity. Distinguish offered load from admitted load. If the gateway returns heavy 429s, Order traffic looks low while user impact is huge; SLIs must reflect contractual rejections.
 
-### 15.2. Bounded queues và backpressure
+### 15.2. Bounded Queues and Backpressure
 
-Queue vô hạn cho cảm giác “không mất request” cho đến khi latency vượt SLA, memory tăng và hệ thống crash. Queue có giới hạn, deadline, DLQ và backpressure giúp giữ tài nguyên ổn định.
+Unbounded queues look like "zero dropped requests" until latency breaches SLAs, memory balloons, and processes crash. Bounded queues, deadlines, DLQs, and backpressure keep resources stable.
 
-### 15.3. Concurrency limit và bulkhead
+### 15.3. Concurrency Limits and Bulkheads
 
-Giới hạn outstanding calls tới DB/Payment. Nếu Payment chậm, không để toàn bộ thread và connection pool của Order bị chiếm. Có thể từ chối/degrade phần gọi phụ nếu contract cho phép.
+Cap outstanding calls to DB/Payment. If Payment slows, prevent it from consuming all Order threads and connection pools. Reject or degrade non-essential calls where contracts allow.
 
-### 15.4. Retry budget
+### 15.4. Retry Budgets
 
-Một retry được coi là **công việc mới** ở downstream. Khi capacity đã thiếu, retry 3 lần mỗi timeout có thể nhân tải và kéo dài sự cố. Retry có giới hạn, jitter, deadline và idempotency key bắt buộc đối với các side effect.
+Every retry counts as **new work** downstream. When capacity is scarce, 3 retries per timeout multiply load and prolong incidents. Enforce bounded retries with jitter, deadlines, and mandatory idempotency keys on side effects.
 
-### 15.5. Circuit Breaker và fallback
+### 15.5. Circuit Breakers and Fallbacks
 
-Circuit Breaker có thể tránh gửi tiếp request tới dependency đang hỏng. Fallback chỉ là thành công nếu đáp ứng contract nghiệp vụ; không trả HTTP 200 cho một kết quả quan trọng không được xác nhận và gọi là khỏe.
+Circuit breakers stop hammering failing dependencies. Fallbacks count as success only if they satisfy business contracts; never return HTTP 200 for an unconfirmed critical transaction and call it healthy.
 
-### 15.6. Ưu tiên tác vụ
+### 15.6. Task Prioritization
 
-Khi thiếu capacity, có thể ưu tiên checkout đã xác nhận hơn tác vụ gợi ý sản phẩm hoặc email marketing, nếu product contract cho phép. Cần tách queue/pool hoặc priority policies tránh starvation của tác vụ thấp ưu tiên.
+Under scarce capacity, prioritize confirmed checkouts over product recommendations or marketing emails if product contracts allow. Separate queues/pools or priority policies to prevent starving lower-priority work indefinitely.
 
-## 16. Không scale quá nhanh vượt khả năng dependency
+## 16. Do Not Scale Faster Than Dependencies Can Handle
 
-Giả sử mỗi Order Pod mở tối đa 30 DB connections. Với 10 Pod:
+Suppose each Order Pod opens up to 30 DB connections. With 10 Pods:
 
 ~~~text
 10 pods × 30 max connections = 300 theoretical connections.
 ~~~
 
-Nếu tăng lên 40 Pod:
+Scaling to 40 Pods:
 
 ~~~text
-40 × 30 = 1.200 potential connections.
+40 × 30 = 1,200 potential connections.
 ~~~
 
-Nhưng database chỉ cho phép khoảng 500 connections cho ứng dụng này. Scale-up có thể khiến connection acquire failure, timeout hoặc overload trước khi throughput tăng.
+Yet the database only grants ~500 connections to this app. Scaling up triggers connection acquisition failures, timeouts, or overload before throughput rises.
 
-Cần:
+Ensure:
 
-- Per-Pod pool limits được thiết kế theo tổng replica tối đa.
-- Connection proxy/pooling nếu phù hợp.
-- Giới hạn concurrency cho truy vấn tốn tài nguyên.
-- Quan sát DB active/pending connections và slow queries.
-- Đánh giá tỷ lệ cache miss khi Pod mới cold.
-- Scale dependency hoặc giảm công việc mỗi request.
-- Load test với replica và connection topology thực.
+- Per-Pod pool caps sized against maximum replica count.
+- Connection proxies/poolers where appropriate.
+- Concurrency caps on expensive queries.
+- Monitoring of DB active/pending connections and slow queries.
+- Assessment of cache miss surges when new Pods start cold.
+- Scaling dependencies or cutting work per request.
+- Load testing with real replica and connection topologies.
 
-**Autoscaling của một service cần có capacity budget cho toàn bộ dependency bắt buộc.**
+**Autoscaling a service requires a capacity budget across all mandatory dependencies.**
 
-### 16.1. Bottleneck dịch chuyển
+### 16.1. Shifting Bottlenecks
 
-Sau khi tăng Order Pods, bottleneck có thể chuyển từ CPU Order sang DB, rồi sang Inventory hoặc Payment quota. Tối ưu chỉ một tầng thường không giải quyết mục tiêu throughput end-to-end.
+After adding Order Pods, the bottleneck can shift from Order CPU to DB, then to Inventory or Payment quota. Optimizing a single tier rarely satisfies end-to-end throughput goals.
 
-### 16.2. Worker scale và partition limit
+### 16.2. Worker Scaling and Partition Limits
 
-Một Kafka consumer group có số partition hữu hạn; tăng consumer vượt số partition có thể tạo consumer idle, không tăng throughput. Với ordering hoặc single-threaded key processing, cần xem partition/key distribution thay vì chỉ tăng Pod.
+A Kafka consumer group has a fixed partition count; scaling consumers past partitions leaves idle consumers without adding throughput. For ordered or single-threaded per-key processing, inspect partition/key distributions rather than only adding Pods.
 
-### 16.3. Network và cloud quota
+### 16.3. Network and Cloud Quotas
 
-CPU còn rảnh không bảo đảm có đủ địa chỉ IP, ephemeral ports, NAT capacity, DNS throughput, disk IOPS hay quota API provider. Phải theo dõi các giới hạn cơ sở hạ tầng trong kịch bản peak.
+Spare CPU does not guarantee sufficient IP addresses, ephemeral ports, NAT capacity, DNS throughput, disk IOPS, or API provider quotas. Track infrastructure ceilings during peak scenarios.
 
-## 17. Rolling deployment cùng lúc với đỉnh tải
+## 17. Rolling Deployments Coinciding with Traffic Peaks
 
-Thời điểm sale cũng có thể trùng bản deploy. Rolling update tạo Pod V2, drain V1, trong khi autoscaler đang tăng số replicas. Các rủi ro:
+Sale windows can overlap deployments. Rolling updates spin up V2 Pods and drain V1 while the autoscaler adds replicas. Risks:
 
-- Pod V2 cold, chưa warm.
-- maxSurge cần thêm node capacity.
-- maxUnavailable làm giảm Pod Ready.
-- Mixed versions có API/schema không tương thích.
-- DB migration tạo lock đúng lúc traffic cao.
-- Cache invalidation tăng query load.
-- New version dùng CPU hoặc memory nhiều hơn version cũ.
+- V2 Pods start cold, unwarmed.
+- `maxSurge` demands extra node capacity.
+- `maxUnavailable` reduces Ready Pods.
+- Mixed versions carry incompatible APIs/schemas.
+- DB migrations acquire locks right at peak traffic.
+- Cache invalidations spike query loads.
+- New versions consume more CPU or memory than old ones.
 
-Khuyến nghị theo rủi ro:
+Risk-based recommendations:
 
-1. Tránh rollout thay đổi lớn sát sự kiện cực kỳ nhạy cảm nếu tổ chức có freeze policy.
-2. Hoàn tất pre-scaling và warm-up trước đỉnh.
-3. Canary V2 trên traffic đại diện, đo SLO.
-4. Đảm bảo rollouts giữ đủ available capacity.
-5. Không phụ thuộc việc scale-up tức thời để bù capacity bị rolling update rút khỏi.
-6. Có rollback plan không làm hỏng database schema/event compatibility.
+1. Avoid major rollouts right before highly sensitive events if your org uses freeze policies.
+2. Finish pre-scaling and warm-up ahead of peaks.
+3. Canary V2 on representative traffic and verify SLOs.
+4. Ensure rollouts preserve minimum available capacity.
+5. Do not rely on instant scale-up to replace capacity removed by a rolling update.
+6. Maintain a rollback plan that preserves database schema/event compatibility.
 
-**Không mặc định freeze deployment là giải pháp duy nhất.** Một bản vá bảo mật khẩn cấp có thể phải triển khai trong giờ cao điểm; khi đó cần kiểm soát capacity, rủi ro và giám sát chặt hơn.
+**Never treat deployment freezes as the only tool.** Urgent security patches may require peak-hour rollouts; manage capacity, risk, and monitoring tightly when doing so.
 
-## 18. Scale-down cũng có độ trễ và rủi ro
+## 18. Scale-Down Also Has Lag and Risk
 
-Sau đỉnh, CPU/RPS giảm. Nếu scale-down quá nhanh:
+After peaks, CPU/RPS falls. Scaling down too quickly risks:
 
-- Queue/job bất đồng bộ chưa hoàn tất.
-- Các request dài hoặc streaming đang chạy.
-- Cache vừa ấm bị loại rồi phải làm ấm lại nếu traffic tăng lần nữa.
-- LB còn gửi request đến Pod đang terminate.
-- HPA có thể oscillate khi tải dao động gần threshold.
-- KEDA/worker scale quá thấp làm backlog age tăng.
+- Interrupting unfinished async queues/jobs.
+- Killing active long requests or streams.
+- Evicting warm caches that must re-warm if traffic bounces back.
+- Load balancers still routing to terminating Pods.
+- HPA oscillating around thresholds.
+- KEDA/workers scaling too low and spiking backlog age.
 
-Vì vậy thường cần **cooldown/stabilization**, graceful shutdown, minReplicas thích hợp và kiểm tra lưu lượng/queue trước khi giảm.
+Therefore use **cooldowns/stabilization**, graceful shutdown, appropriate `minReplicas`, and traffic/queue checks before removing replicas.
 
-### 18.1. Cost versus availability
+### 18.1. Cost vs. Availability
 
-Giữ warm capacity lâu giúp giảm rủi ro nhưng tăng chi phí. Hãy đo:
+Keeping warm capacity longer lowers risk at higher cost. Measure:
 
-- Pod-hours/node-hours chi thêm cho headroom.
-- Error budget tiết kiệm được.
-- p95/p99 và rejected requests trong thời gian spike.
-- Số lần scale không cần thiết do forecast sai.
-- DB/redis connection cost hoặc cache usage.
-- Chi phí hạ tầng cross-zone.
+- Extra Pod-hours/node-hours spent on headroom.
+- Error budget preserved.
+- p95/p99 and rejected requests during spikes.
+- Unnecessary scaling events from bad forecasts.
+- DB/Redis connection costs or cache usage.
+- Cross-zone infrastructure costs.
 
-Một pre-scaling plan tốt cần **trước đỉnh đủ capacity, sau đỉnh hạ đúng lúc và không gây sự cố khi giảm**.
+A sound pre-scaling plan delivers **sufficient capacity before peaks, timely scale-down afterward, and zero disruption when removing replicas**.
 
-## 19. Quan sát toàn bộ hành trình scale-up
+## 19. Observing the Entire Scale-Up Journey
 
-Chỉ nhìn CPU và replica count không đủ. Một dashboard nên có:
+Watching CPU and replica counts alone is insufficient. A dashboard should cover:
 
-| Nhóm | Tín hiệu | Câu hỏi |
+| Group | Signals | Question |
 | --- | --- | --- |
-| User experience | Good request ratio, 5xx/429, p95/p99, business failures | Khách hàng có bị ảnh hưởng không? |
-| Demand | Offered RPS, checkout intent, producer rate | Nhu cầu thực tăng bao nhiêu? |
-| Supply | Desired/Current/Ready/Available Pods | Công suất mong muốn và đang dùng khác gì? |
-| Scheduling | Pending Pods, scheduler reason, AZ distribution | Thiếu tài nguyên hay constraint? |
-| Node | Node count/Ready, provisioning time, IP/quota | Hạ tầng mở rộng nhanh thế nào? |
-| Startup | Startup duration, image pull, readiness lag | Pod chậm ở pha nào? |
-| Warm-up | First-request latency, cache hit, DB connection acquisition | Pod Ready đã chịu tải tốt chưa? |
-| Runtime | CPU throttling, GC, threads, in-flight | Tài nguyên nào gần bão hòa? |
-| Dependencies | DB pool pending, broker lag, provider 429 | Nơi nào là bottleneck sau scale? |
-| Resilience | Retry attempts, circuit state, load shed rate | Scale-up có gây amplification không? |
-| Economy | Replicas/node-hours, unused capacity | Headroom có đang quá lớn không? |
+| User experience | Good request ratio, 5xx/429, p95/p99, business failures | Are customers impacted? |
+| Demand | Offered RPS, checkout intent, producer rate | How much did real demand grow? |
+| Supply | Desired/Current/Ready/Available Pods | How do desired and live capacity differ? |
+| Scheduling | Pending Pods, scheduler reasons, AZ distribution | Missing resources or constraints? |
+| Node | Node count/Ready, provisioning time, IP/quotas | How fast is infrastructure expanding? |
+| Startup | Startup duration, image pulls, readiness lag | Which boot phase is slow? |
+| Warm-up | First-request latency, cache hits, DB connection acquisition | Do Ready Pods handle load well? |
+| Runtime | CPU throttling, GC, threads, in-flight | Which resource nears saturation? |
+| Dependencies | DB pool pending, broker lag, provider 429s | Where is the post-scale bottleneck? |
+| Resilience | Retry attempts, circuit states, load shed rates | Did scale-up trigger amplification? |
+| Economy | Replicas/node-hours, unused capacity | Is headroom oversized? |
 
-### 19.1. Các thời điểm cần timestamp
+### 19.1. Key Timestamps to Record
 
-Ghi lại với mỗi scale-up:
+Record for every scale-up:
 
 ~~~text
 T0  demand threshold crossed
@@ -798,27 +797,27 @@ T8  first useful request served
 T9  observed throughput/latency stable
 ~~~
 
-Từ đó phân biệt:
+From these, isolate:
 
 - **Detection delay:** T1−T0.
 - **Controller delay:** T2−T1.
-- **Placement/provision delay:** T6−T2 theo đường đi phù hợp.
+- **Placement/provision delay:** T6−T2 along the relevant path.
 - **Warm-serving delay:** T9−T6.
 - **Total effective lead time:** T9−T0.
 
-Đừng chỉ tính từ HPA scale event tới Pod Running, vì đã bỏ qua detection lag và warm-up.
+Do not measure only from HPA scale event to Pod Running, which ignores detection lag and warm-up.
 
-### 19.2. Exemplars, logs và traces
+### 19.2. Exemplars, Logs, and Traces
 
-Metric giúp xác nhận ở quy mô lớn. Log/events của scheduler, HPA và node provisioner giúp hiểu tại sao chậm. Trace của các request p99 cao giúp định vị DB pool, cache misses hoặc downstream retries.
+Metrics confirm behavior at scale. Scheduler, HPA, and node provisioner logs/events explain why steps slowed down. Traces of high-p99 requests pinpoint DB pools, cache misses, or downstream retries.
 
-Không gắn requestId, userId hoặc raw URL vào metric labels có cardinality lớn; dùng trace/log có phân quyền cho định danh request.
+Never put `requestId`, `userId`, or raw URLs into high-cardinality metric labels; use access-controlled traces/logs for request-level identity.
 
-## 20. Ví dụ truy vấn PromQL
+## 20. Example PromQL Queries
 
-Tên metric ở đây là **minh họa**, phải đối chiếu exporter thực tế.
+Metric names here are **illustrative**; verify against actual exporters.
 
-### 20.1. RPS tại service
+### 20.1. Service-Level RPS
 
 ~~~promql
 sum(
@@ -829,9 +828,9 @@ sum(
 )
 ~~~
 
-Cần dùng offered RPS từ gateway để nhận biết nhu cầu bị rate limiting chặn trước service. Trong thời gian đỉnh rất ngắn, cửa sổ 5 phút làm mượt spike; có thể quan sát thêm 30s–1m tùy scrape interval và số mẫu.
+Use offered RPS at the gateway to spot demand blocked by rate limiting upstream of the service. During very short spikes, a 5-minute window smooths peaks; inspect 30s–1m windows depending on scrape interval and sample counts.
 
-### 20.2. HTTP 5xx ratio
+### 20.2. HTTP 5xx Ratio
 
 ~~~promql
 sum(rate(http_server_requests_seconds_count{
@@ -847,9 +846,9 @@ clamp_min(
 )
 ~~~
 
-Tử/mẫu phải cùng scope. Clamp tránh chia 0 nhưng không làm tỷ lệ có ý nghĩa khi request gần như không tồn tại; alert cần xử lý low traffic và missing metrics.
+Numerator/denominator must share the exact same scope. Clamping prevents division by zero, yet can make zero-traffic periods look meaningful; alerts must handle low traffic and missing metrics.
 
-### 20.3. Latency p95
+### 20.3. p95 Latency
 
 ~~~promql
 histogram_quantile(
@@ -862,11 +861,11 @@ histogram_quantile(
 )
 ~~~
 
-Query cần classic histogram bucket được bật. Kết quả ước tính theo phân phối gộp; không lấy trung bình p95 từng Pod. Nếu metric export theo native histogram hoặc namespace khác cần đổi truy vấn.
+Requires classic histogram buckets enabled. Result estimates over aggregated distributions; never average per-Pod p95s. If metrics export as native histograms or different namespaces, adapt queries accordingly.
 
-### 20.4. Desired vs Available Pods
+### 20.4. Desired vs. Available Pods
 
-Giả sử exporter Kubernetes có metric phù hợp:
+Assuming Kubernetes exporter provides matching metrics:
 
 ~~~promql
 kube_deployment_spec_replicas{
@@ -882,11 +881,11 @@ kube_deployment_status_replicas_available{
 }
 ~~~
 
-Gap lớn kéo dài sau scale cho thấy có vấn đề scheduling, startup, readiness hoặc node provisioning. Hãy đọc events của Pod/Node để phân loại.
+A prolonged wide gap after scaling indicates scheduling, startup, readiness, or node-provisioning issues. Inspect Pod/Node events to classify.
 
-### 20.5. Queue age và rate
+### 20.5. Queue Age and Rate
 
-Giả sử worker có custom metrics:
+Assuming custom worker metrics:
 
 ~~~promql
 queue_oldest_message_age_seconds{queue="order-events"}
@@ -898,313 +897,313 @@ sum(rate(queue_messages_processed_total{
 }[5m]))
 ~~~
 
-Hai tên `queue_*` trên là ví dụ cần instrument. Queue length/lag tăng không nói đủ khi không biết processing throughput và deadline.
+These `queue_*` names are illustrative and require instrumentation. Growing queue length/lag means little without processing throughput and deadlines.
 
-## 21. Cảnh báo khi autoscaling không bắt kịp
+## 21. Alerts When Autoscaling Falls Behind
 
-Một số quy tắc có thể hữu ích, sau khi hiệu chỉnh theo workload:
+Useful alert rules once calibrated to the workload:
 
-| Cảnh báo | Điều kiện gợi ý | Việc cần làm |
+| Alert | Suggested Condition | Action Needed |
 | --- | --- | --- |
-| User-facing SLO burn | Bad event ratio vượt ngưỡng SLO nhiều cửa sổ | Incident handling theo user impact |
-| Desired ≫ Available | Gap kéo dài quá lead time p95 dự kiến | Xem scheduler/node/quota/startup |
-| Pending Pods | Pods Pending với insufficient resources/constraints | Xem resource, IP, AZ, affinity |
-| Max replicas nhưng saturation cao | HPA chạm max và p95/error xấu | Kiểm tra capacity/dependency, load shed |
-| Node provisioning lag | VM/node chậm join cluster | Kiểm tra cloud capacity, quota, subnet |
-| Startup/warm-up regression | Pod Ready chậm hơn baseline | Xem image, JVM, cache, DB |
-| DB overload sau scale | Connection pending/timeout tăng theo replica | Giảm pool/requests, sửa DB bottleneck |
-| Queue deadline risk | Oldest message age tăng tới deadline | Tăng worker nếu downstream chịu được, hoặc backpressure |
-| Missing telemetry | Metric scrape/collector outage | Không tin biểu đồ “không thấy lỗi” |
-| Overprovisioning kéo dài | Warm replicas duy trì sau campaign | Kiểm tra lịch/cooldown và cost |
+| User-facing SLO burn | Bad event ratio breaches SLO across multiple windows | Handle incident by user impact |
+| Desired ≫ Available | Gap persists longer than expected p95 lead time | Inspect scheduler/nodes/quotas/startup |
+| Pending Pods | Pods Pending for insufficient resources/constraints | Inspect resources, IPs, AZs, affinity |
+| Max replicas with high saturation | HPA at max while p95/errors degrade | Check capacity/dependencies, shed load |
+| Node provisioning lag | VMs/nodes slow to join cluster | Check cloud capacity, quotas, subnets |
+| Startup/warm-up regression | Pods Ready slower than baseline | Inspect image, JVM, cache, DB |
+| DB overload post-scale | Connection pending/timeouts rise with replicas | Trim pools/requests, fix DB bottleneck |
+| Queue deadline risk | Oldest message age approaches deadline | Scale workers if safe, or apply backpressure |
+| Missing telemetry | Metric scrape/collector outage | Do not trust "zero error" charts |
+| Prolonged overprovisioning | Warm replicas left running post-campaign | Check schedules/cooldowns and cost |
 
-**Một alert phải chỉ ra hành động.** Không nên page chỉ vì CPU 70% trong vài phút nếu còn headroom và SLO vẫn tốt; đồng thời không đợi 5xx tăng mới phát hiện pending queue sát deadline.
+**Alerts must point to actions.** Do not page solely on 70% CPU for a few minutes if headroom remains and SLOs hold; equally, do not wait for 5xx spikes before noticing a queue nearing its deadline.
 
-## 22. Chiến lược theo loại workload
+## 22. Strategies by Workload Type
 
-### 22.1. User-facing synchronous API
+### 22.1. User-Facing Synchronous APIs
 
-Ưu tiên capacity có sẵn trước burst vì khách hàng có thời hạn chờ ngắn. Dùng:
+Prioritize pre-existing capacity ahead of bursts since users have short patience. Use:
 
-- MinReplicas hoặc warm capacity.
-- Autoscaling theo CPU/RPS/concurrency có kiểm chứng.
-- Readiness và startup tốt.
-- Admission control, timeout, retry budget.
-- Edge SLI, p95/p99 và 429/5xx observability.
-- Scheduled pre-scaling cho campaign biết trước.
+- `minReplicas` or warm capacity.
+- Validated CPU/RPS/concurrency autoscaling.
+- Sound readiness and startup probes.
+- Admission control, timeouts, retry budgets.
+- Edge SLIs, p95/p99, and 429/5xx observability.
+- Scheduled pre-scaling for known campaigns.
 
-### 22.2. Event-driven worker
+### 22.2. Event-Driven Workers
 
-Queue có thể buffer burst, miễn là deadline nghiệp vụ cho phép. Dùng:
+Queues can buffer bursts if business deadlines allow. Use:
 
-- Queue age/lag/arrival rate.
-- Consumer concurrency và partition limits.
-- HPA/KEDA theo metric phù hợp.
-- DLQ, retry, idempotency.
-- Scale-down có thời gian xử lý job.
-- Pre-warm worker trước batch lớn nếu backlog deadline chặt.
+- Queue age/lag/arrival rates.
+- Consumer concurrency and partition limits.
+- HPA/KEDA on fitting metrics.
+- DLQs, retries, idempotency.
+- Scale-down respecting active job completion.
+- Pre-warmed workers ahead of large batches with tight deadlines.
 
 ### 22.3. Batch/ETL
 
-Cần quan tâm completion deadline và giá/compute efficiency hơn HTTP latency. Có thể pre-provision node theo lịch và scale rộng khi job đến, nhưng phải giữ giới hạn DB/storage/network.
+Prioritize completion deadlines and compute cost efficiency over HTTP latency. Pre-provision scheduled nodes and scale wide when jobs land, while bounding DB/storage/network impact.
 
 ### 22.4. Streaming/gRPC/WebSocket
 
-Một instance giữ kết nối dài hạn có thể khó scale traffic bằng tăng replica sau khi connection đã được chọn. Phải thiết kế connection rebalance, reconnect/resume, per-connection capacity và connection draining.
+Instances holding long-lived connections struggle to rebalance load simply by adding replicas once connections exist. Design connection rebalancing, reconnect/resume, per-connection caps, and connection draining.
 
-### 22.5. Stateful service
+### 22.5. Stateful Services
 
-DB, broker và cache có thủ tục scale riêng: rebalance, leader election, replication, consistency, storage resizing. Không giả định có thể tăng throughput tuyến tính theo replica như một REST API stateless.
+DBs, brokers, and caches follow distinct scaling procedures: rebalancing, leader election, replication, consistency, storage resizing. Never assume linear replica scaling like a stateless REST API.
 
-## 23. Chương trình thử tải phải bộc lộ độ trễ scale
+## 23. Load Testing Must Expose Scale Lag
 
-Một bài load test chỉ tăng traffic rất từ từ trong 30 phút có thể khiến HPA luôn kịp và **che việc thiếu headroom cho burst thật**. Cần có nhiều hình dạng tải:
+A load test ramping traffic gently over 30 minutes lets HPA keep up easily and **hides missing headroom for real bursts**. Test multiple load shapes:
 
-| Kịch bản | Đặc điểm | Điều cần chứng minh |
+| Scenario | Characteristics | What It Must Prove |
 | --- | --- | --- |
-| Baseline | Tải nền ổn định | SLO và capacity nền |
-| Ramp | Tăng dần có kiểm soát | Ngưỡng HPA, chất lượng scale |
-| Spike | Tăng từ thấp lên cao trong vài giây | Warm capacity và load shedding |
-| Step | Tăng thêm một bậc rồi giữ lâu | Lead time và steady-state |
-| Sawtooth | Tải lên xuống liên tục | Autoscaling có flapping không |
-| Short burst | Đỉnh ngắn hơn thời gian scale-up | Có bảo vệ bằng headroom/queue không |
-| Sustained peak | Tải cao vài chục phút | Dependency capacity và cost |
-| Scale-down | Tải giảm nhanh | Không mất job, không terminate request |
-| AZ failure at peak | Mất capacity khi nhu cầu cao | Dự phòng N−1, routing, quota |
-| Dependency slowdown | DB/Payment chậm trong lúc scale | Không gây cascading/retry storm |
+| Baseline | Steady background load | Baseline SLOs and capacity |
+| Ramp | Controlled gradual rise | HPA thresholds, scaling smoothness |
+| Spike | Low to high within seconds | Warm capacity and load shedding |
+| Step | Step up and hold steady | Lead time and steady-state behavior |
+| Sawtooth | Repeatedly oscillating load | Absence of autoscaler flapping |
+| Short burst | Peak shorter than scale-up time | Headroom/queue protection |
+| Sustained peak | High load for tens of minutes | Dependency capacity and cost |
+| Scale-down | Sharp traffic drop | No lost jobs or severed requests |
+| AZ failure at peak | Capacity loss during high demand | N−1 reserve, routing, quotas |
+| Dependency slowdown | Slow DB/Payment during scale | No cascading/retry storms |
 
-### 23.1. Kịch bản flash sale
+### 23.1. Flash Sale Scenario
 
-Giả sử:
+Suppose:
 
-- Tải nền: 800 RPS.
-- Peak dự kiến: 2.000 RPS.
-- Một Pod đạt 140 RPS an toàn.
-- HPA từ 6 tới 40.
-- Lead time quan sát: 150 giây ở p95.
-- Campaign bắt đầu lúc 20:00.
+- Baseline load: 800 RPS.
+- Expected peak: 2,000 RPS.
+- One Pod handles 140 RPS safely.
+- HPA range: 6 to 40.
+- Observed lead time: 150 seconds at p95.
+- Campaign starts at 20:00.
 
-**Phương án A — Reactive only:** bắt đầu với 6 Pod, cho traffic đột ngột tăng 2.000 RPS; đo error/p99 trong 150 giây đầu.
+**Option A — Reactive only:** start with 6 Pods, abruptly jump to 2,000 RPS; measure errors/p99 during the first 150 seconds.
 
-**Phương án B — Pre-scale:** chuẩn bị ít nhất 15 Pod Ready và warm trước 20:00; giữ HPA có thể scale cao hơn nếu đỉnh vượt dự kiến.
+**Option B — Pre-scale:** prepare at least 15 Ready and warmed Pods before 20:00; leave HPA free to scale higher if demand exceeds forecast.
 
-**Phương án C — Pre-scale + overload controls:** như B, có rate limit, bounded queue, retry budget, mục tiêu chống cascading failure.
+**Option C — Pre-scale + overload controls:** like B, plus rate limits, bounded queues, and retry budgets to stop cascading failures.
 
-Đo cùng các SLI:
+Measure identical SLIs:
 
 - Good checkout ratio.
-- P95/p99 latency.
-- 429/5xx và queue oldest age.
+- p95/p99 latency.
+- 429/5xx and oldest queue age.
 - Effective Ready warm capacity.
 - DB active/pending connections.
-- Retry attempts/RPS downstream.
+- Downstream retry attempts/RPS.
 - Node-hours/cost.
 
-Không chỉ so sánh “số Pod cuối cùng”, vì điều quan trọng là **số request bị ảnh hưởng trước khi Pod mới phục vụ**.
+Never compare only "final Pod count," because what matters is **how many requests suffered before new Pods started serving**.
 
-### 23.2. Kịch bản thiếu node
+### 23.2. Node Shortage Scenario
 
-Để kiểm tra hạ tầng, thử trong môi trường được phép:
+To test infrastructure in an authorized environment:
 
-1. Bắt đầu với node pool gần đầy.
-2. Tăng desired replicas.
-3. Đo số Pod Pending, thời gian tạo node, quota errors.
-4. Ghi T_request_scale → T_node_ready → T_pod_ready → T_effective_capacity.
-5. So sánh với test có warm node pool.
-6. Kiểm tra topology spread và phân bố AZ.
+1. Start with a nearly full node pool.
+2. Raise desired replicas.
+3. Measure Pending Pods, node creation times, quota errors.
+4. Record `T_request_scale → T_node_ready → T_pod_ready → T_effective_capacity`.
+5. Compare against a test with a warm node pool.
+6. Verify topology spread and AZ distribution.
 
-Cần đảm bảo fault/load test không gây ảnh hưởng production ngoài phạm vi đã phê duyệt.
+Ensure fault/load tests never impact production beyond approved bounds.
 
-### 23.3. Kịch bản Pod cold và connection storm
+### 23.3. Cold Pods and Connection Storm Scenario
 
-Khởi động 20 Pod đồng thời, theo dõi DB connection, cache miss, JVM startup, first-request p99. Nếu DB bị nghẽn dù RPS chưa tăng, vấn đề nằm ở warm-up/cấu hình pool chứ không ở nhu cầu user thật.
+Start 20 Pods simultaneously and track DB connections, cache misses, JVM startup, and first-request p99. If the DB bottlenecks before user RPS rises, the flaw lies in warm-up/pool settings, not real user demand.
 
-## 24. Runbook khi tải tăng trước khi capacity bổ sung
+## 24. Runbook When Load Spikes Ahead of Capacity
 
-**Bước 1 — Xác nhận tình trạng:** offered RPS, admitted RPS, errors, p95/p99, queue age và thời điểm peak bắt đầu.
+**Step 1 — Confirm status:** offered RPS, admitted RPS, errors, p95/p99, queue age, and when the peak started.
 
-**Bước 2 — Định vị nút nghẽn:** CPU/throttling, in-flight requests, thread/DB pool pending, dependency timeout, broker lag. Không mặc định mọi lỗi là thiếu Pod.
+**Step 2 — Pinpoint the bottleneck:** CPU/throttling, in-flight requests, thread/DB pool pending, dependency timeouts, broker lag. Do not assume every failure means missing Pods.
 
-**Bước 3 — Đọc autoscaler:** desired/current/available replicas; có chạm maxReplicas, thiếu metric hay policy limit không?
+**Step 3 — Inspect the autoscaler:** desired/current/available replicas; did it hit `maxReplicas`, miss metrics, or hit policy limits?
 
-**Bước 4 — Đọc scheduler/node:** Pods Pending vì CPU/memory, zone constraints, taints, image pull, quota hay node autoscaler lag?
+**Step 4 — Inspect scheduler/nodes:** Pods Pending for CPU/memory, zone constraints, taints, image pulls, quotas, or node autoscaler lag?
 
-**Bước 5 — Bảo vệ hệ thống:** giới hạn admitted traffic, giảm retry amplification, ưu tiên nghiệp vụ trọng yếu và kích hoạt fallback được thiết kế nếu cần.
+**Step 5 — Protect the system:** cap admitted traffic, curb retry amplification, prioritize critical flows, and activate designed fallbacks if needed.
 
-**Bước 6 — Thêm capacity đúng tầng:** có thể tăng Pod/node nếu bottleneck ở compute; nếu DB là nút nghẽn phải xử lý DB/connections/throttling trước.
+**Step 6 — Add capacity at the right tier:** scale Pods/nodes if compute-bound; if DB-bound, address DB/connections/throttling first.
 
-**Bước 7 — Quan sát warm-up:** Pod mới Ready có thực sự phục vụ với latency đạt SLO không, có cache stampede hoặc DB connection storm không?
+**Step 7 — Monitor warm-up:** are newly Ready Pods serving within SLO latency, or triggering cache stampedes/DB connection storms?
 
-**Bước 8 — Ổn định và phục hồi:** error budget, p95/p99, backlog, old connections, DLQ, idempotency và kết quả nghiệp vụ.
+**Step 8 — Stabilize and recover:** error budgets, p95/p99, backlogs, stale connections, DLQs, idempotency, and business outcomes.
 
-**Bước 9 — Sau đỉnh:** giảm replica có kiểm soát, đảm bảo không làm mất job/in-flight request, trả capacity về mức hợp lý.
+**Step 9 — Post-peak:** scale down replicas safely without dropping jobs/in-flight requests, returning capacity to sensible levels.
 
-**Bước 10 — Postmortem:** so sánh peak thực với forecast, lead time thực với kế hoạch, thời gian thiếu capacity và biện pháp rút ngắn độ trễ/pre-scale.
+**Step 10 — Postmortem:** compare actual peak to forecast, actual lead time to plan, duration of capacity deficit, and actions to cut lag/improve pre-scaling.
 
-**Không sửa đồng thời quá nhiều policies** nếu có thể tránh; thay đổi HPA, node pool và retry cùng lúc dễ che root cause và gây dao động.
+**Avoid changing too many policies at once** when avoidable; tweaking HPA, node pools, and retries simultaneously obscures root causes and induces oscillation.
 
-## 25. Các tình huống dễ nhầm
+## 25. Easily Confused Situations
 
-### 25.1. HPA desired tăng nhanh nhưng vẫn lỗi
+### 25.1. HPA Desired Climbs Fast Yet Errors Persist
 
-Lý do có thể: Pod Pending, image pull, startup quá lâu, readiness không qua, cache cold, DB quá tải hoặc load balancer chưa route vào Pod mới.
+Possible reasons: Pending Pods, image pulls, slow startup, failing readiness, cold caches, overloaded DB, or load balancers not routing to new Pods yet.
 
-**Bài học:** desiredReplica là quyết định, không phải throughput bổ sung.
+**Lesson:** `desiredReplicas` is an intent, not added throughput.
 
-### 25.2. CPU thấp nhưng p99 cao
+### 25.2. Low CPU Yet High p99
 
-Service chờ DB hoặc Payment; tăng Pod không làm dependency nhanh hơn. Cần trace, DB pool pending, queue age và timeout metrics.
+The service waits on DB or Payment; adding Pods does not speed up dependencies. Inspect traces, DB pool pending, queue age, and timeout metrics.
 
-### 25.3. Scale lên rồi hệ thống chậm hơn
+### 25.3. Scaling Up Makes the System Slower
 
-Nhiều Pod mở connection, cache miss và retry cùng lúc; DB/NAT/provider quota trở thành bottleneck. Cần concurrency/pool budget và warm-up có kiểm soát.
+Many Pods open connections, miss caches, and retry simultaneously; DB/NAT/provider quotas bottleneck. Enforce concurrency/pool budgets and controlled warm-up.
 
-### 25.4. Scale không xảy ra khi traffic tăng
+### 25.4. No Scaling Happens When Traffic Rises
 
-Có thể metric không phản ánh offered demand vì gateway đang trả 429, CPU còn thấp vì blocked I/O, missing metrics hoặc HPA đã chạm max. Chọn tín hiệu theo bottleneck và user journey.
+Metrics may miss offered demand because the gateway returns 429s, CPU stays low under blocked I/O, metrics are missing, or HPA hit max. Pick signals matching the bottleneck and user journey.
 
-### 25.5. Replicas giảm khi backlog vẫn còn
+### 25.5. Replicas Drop While Backlog Remains
 
-Scale-down dựa trên CPU giảm dù consumer đang chờ một dependency chậm; job chưa hoàn tất. Cần queue age/deadline và chính sách drain.
+Scale-down triggers on low CPU while consumers wait on a slow dependency; jobs are still unfinished. Use queue age/deadlines and proper drain policies.
 
-### 25.6. Predictive model bỏ lỡ sự kiện mới
+### 25.6. Predictive Model Misses a New Event
 
-Dự báo dựa vào lịch sử chưa thấy chiến dịch mới, hoặc workload mix thay đổi. Giữ warm baseline, reactive fallback và overload controls.
+History-based forecasts have not seen the new campaign, or the workload mix shifted. Keep warm baselines, reactive fallbacks, and overload controls.
 
-### 25.7. Scheduled scaling sai timezone
+### 25.7. Scheduled Scaling Uses Wrong Timezone
 
-Controller interpret giờ UTC còn lịch marketing dùng giờ địa phương; capacity tăng sau sự kiện. Cần quản lý timezone, DST nếu áp dụng, calendar và kiểm tra lại schedule trước campaign.
+The controller reads UTC while marketing calendars use local time; capacity arrives after the event. Standardize timezones, DST rules if applicable, calendars, and pre-campaign schedule checks.
 
-### 25.8. Pod “Ready” quá sớm
+### 25.8. Pods Report "Ready" Too Early
 
-Startup probe qua nhưng JIT/cache còn cold; p99 xấu ở Pod mới. Đo first-request latency, warm capacity và progressive traffic.
+Startup probes pass while JIT/caches are cold; new Pods show terrible p99. Measure first-request latency, warm capacity, and progressive routing.
 
-### 25.9. Hard topology spread cản recovery
+### 25.9. Hard Topology Spread Blocks Recovery
 
-Khi một AZ unavailable, Pod mới Pending vì `DoNotSchedule` đòi cân bằng. Cần tính runbook để nới constraint có kiểm soát hoặc dự trữ đủ capacity ở những AZ còn lại.
+When one AZ goes down, new Pods stay Pending because `DoNotSchedule` demands balance. Maintain runbooks to relax constraints carefully or hold enough spare capacity in surviving AZs.
 
-### 25.10. Autoscale mà không có limit bảo vệ chi phí
+### 25.10. Autoscaling Without Cost Guardrails
 
-Một metric lỗi hoặc retry loop tăng desired tới mức rất lớn. Cần maxReplicas, budget/quota, alarm và kiểm soát upstream load.
+A faulty metric or retry loop drives desired replicas sky-high. Enforce `maxReplicas`, budgets/quotas, alarms, and upstream load controls.
 
-## 26. Bài tập thực hành
+## 26. Practical Exercises
 
-### Bài A — Tính replica
+### Exercise A — Calculating Replicas
 
-Một Pod đáp ứng 240 RPS trước khi p95 vượt SLO. Đội chọn target utilization tương đương 65% công suất đó. Tải nền 700 RPS và đỉnh 2.300 RPS.
+One Pod handles 240 RPS before p95 breaches SLO. The team chooses a target utilization of 65% of that capacity. Baseline load is 700 RPS and peak is 2,300 RPS.
 
-**Hỏi:** số replica kế hoạch tối thiểu là bao nhiêu ở nền và đỉnh?
+**Question:** what are minimum planned replicas at baseline and peak?
 
-**Hướng giải:** công suất an toàn mỗi Pod \(240\times0,65=156\) RPS. Nền \(\lceil700/156\rceil=5\). Đỉnh \(\lceil2300/156\rceil=15\). Còn phải xét dependency và N−1 failure.
+**Solution guide:** safe capacity per Pod $240\times0.65=156$ RPS. Baseline $\lceil700/156\rceil=5$. Peak $\lceil2300/156\rceil=15$. Dependencies and N−1 failure still require evaluation.
 
-### Bài B — Lead time
+### Exercise B — Lead Time
 
-Sale bắt đầu 20:00. Quan sát effective scale-up lead time p95 = 210 giây; cần thêm 90 giây safety margin.
+A sale starts at 20:00. Observed effective scale-up lead time p95 = 210 seconds; an extra 90-second safety margin is required.
 
-**Hỏi:** bắt đầu pre-scale muộn nhất khi nào?
+**Question:** when should pre-scaling start at the latest?
 
-**Hướng giải:** 210+90=300 giây, tức **19:55**. Nếu muốn có load test/synthetic check sau warm-up, cần thêm thời gian đó trước peak.
+**Solution guide:** 210 + 90 = 300 seconds, i.e., **19:55**. If post-warmup load tests/synthetic checks are needed, add that time before peak.
 
-### Bài C — Queue trong lúc chờ scale
+### Exercise C — Queue Growth During Scaling Wait
 
-Producer tăng từ 600 lên 1.200 messages/giây. Consumer đang phục vụ 800 messages/giây trong 2 phút đầu khi chờ scale.
+Producers jump from 600 to 1,200 messages/second. Consumers serve 800 messages/second during the first 2 minutes while scaling waits.
 
-**Hỏi:** backlog tăng khoảng bao nhiêu?
+**Question:** roughly how much does the backlog grow?
 
-**Hướng giải:** \((1200−800)\times120=48.000\) messages, nếu bỏ qua drop, retry và thay đổi throughput. Phải kiểm tra message age và SLA để biết mức ảnh hưởng.
+**Solution guide:** $(1200-800)\times120=48,000$ messages, ignoring drops, retries, and throughput changes. Check message age and SLAs to assess impact.
 
-### Bài D — DB connection budget
+### Exercise D — DB Connection Budget
 
-Mỗi Order Pod có maximum DB pool 25 connections; HPA max 50 pods; DB chỉ cho phép khoảng 600 connections cho Order.
+Each Order Pod has a max DB pool of 25 connections; HPA max is 50 pods; the DB only allows ~600 connections for Order.
 
-**Hỏi:** chuyện gì có thể xảy ra? Nên xem xét gì?
+**Question:** what can happen? What should be reviewed?
 
-**Hướng giải:** tối đa tiềm năng 1.250 connections vượt ngân sách 600. Cần điều chỉnh pool per Pod, proxy/pooling, concurrency, DB scaling hoặc giới hạn HPA trước khi bật scale 50 Pod.
+**Solution guide:** potential max 1,250 connections breaches the 600 budget. Adjust per-Pod pools, proxies/pooling, concurrency, DB scaling, or HPA limits before enabling 50 Pods.
 
-### Bài E — HPA không giúp I/O-bound service
+### Exercise E — HPA Does Not Help an I/O-Bound Service
 
-Order CPU 20% nhưng p99 tăng lên 8 giây; DB pool pending và active connections chạm max. HPA CPU không tăng replica.
+Order CPU is 20% while p99 spikes to 8 seconds; DB pool pending and active connections hit max. CPU HPA does not add replicas.
 
-**Hỏi:** có phải đặt CPU target xuống 10% là đúng?
+**Question:** is lowering the CPU target to 10% the right fix?
 
-**Hướng giải:** chưa. Xác minh DB là bottleneck; thêm Pod có thể mở thêm connection và làm xấu hơn. Đo DB acquire latency/lock contention, tối ưu truy vấn/pool và chọn capacity/metric phù hợp.
+**Solution guide:** not necessarily. Confirm whether the DB is the bottleneck; adding Pods may open more connections and worsen it. Measure DB acquire latency/lock contention, optimize queries/pools, and choose suitable capacity/metrics.
 
-### Bài F — Forecast sai
+### Exercise F — Wrong Forecast
 
-Dự báo cần 15 Pod, thực tế chỉ có 200 RPS. Hệ thống giữ 15 Pod thêm 12 giờ vì quên schedule hạ xuống.
+Forecast called for 15 Pods, yet live traffic was only 200 RPS. The system kept 15 Pods for 12 extra hours because scale-down was forgotten.
 
-**Hỏi:** cải tiến gì?
+**Question:** what improvements are needed?
 
-**Hướng giải:** schedule có end time, TTL/rollback, owner, scale-down stabilization theo metric và cost alert. Không khóa replica mãi sau chiến dịch.
+**Solution guide:** schedules with end times, TTL/rollback, owners, metric-based scale-down stabilization, and cost alerts. Never leave replicas locked high after campaigns.
 
-### Bài G — Startup nhanh nhưng throughput thấp
+### Exercise G — Fast Startup but Low Throughput
 
-Pod mới Ready trong 10 giây, nhưng 60 giây đầu mỗi Pod chỉ xử lý được 30% throughput bình thường.
+New Pods become Ready in 10 seconds, yet for the first 60 seconds each Pod handles only 30% of normal throughput.
 
-**Hỏi:** cần tính lead time ra sao?
+**Question:** how should lead time be calculated?
 
-**Hướng giải:** capacity bổ sung không thể tính đủ ngay lúc Ready. Cần đo T_ready→T_warm_productive, dùng progressive routing, warm-up và capacity model theo thời gian.
+**Solution guide:** added capacity cannot be counted in full immediately at Ready. Measure `T_ready → T_warm_productive`, use progressive routing, warm-up, and time-aware capacity modeling.
 
-### Bài H — Mất AZ tại đỉnh
+### Exercise H — Losing an AZ at Peak
 
-Ba AZ mỗi AZ có 6 Pod, mỗi Pod an toàn 140 RPS. Peak 2.000 RPS. Mất AZ lớn nhất.
+Three AZs each hold 6 Pods, each Pod safe at 140 RPS. Peak is 2,000 RPS. The largest AZ fails.
 
-**Hỏi:** còn đủ công suất app không?
+**Question:** is remaining app capacity sufficient?
 
-**Hướng giải:** còn 12 Pod × 140 = **1.680 RPS**, thiếu 320 RPS. Cần nhiều warm capacity hơn hoặc được phép giảm tải; HPA chỉ bù sau lag và chưa bảo đảm node ở AZ còn khỏe.
+**Solution guide:** remaining 12 Pods × 140 = **1,680 RPS**, short by 320 RPS. Either hold more warm capacity or permit load shedding; HPA reacts only after lag and does not guarantee nodes in surviving AZs.
 
-## 27. Checklist trước khi triển khai production
+## 27. Pre-Production Deployment Checklist
 
-### Năng lực và SLO
+### Capacity and SLOs
 
-- [ ] Đã định nghĩa user journey, SLI availability/latency và peak traffic mục tiêu.
-- [ ] Đã load test công suất **đạt SLO** trên mỗi Pod, không dùng CPU tối đa tùy ý.
-- [ ] Đã tính base, peak, burst và kịch bản mất Pod/node/AZ.
-- [ ] Đã đo effective scale-up lead time p95/p99, gồm warm-up và routing.
-- [ ] Có headroom đủ cho burst ngắn hơn lead time hoặc có overload policy rõ.
+- [ ] Defined user journeys, availability/latency SLIs, and target peak traffic.
+- [ ] Load tested **SLO-compliant** per-Pod capacity rather than arbitrary max CPU.
+- [ ] Calculated baseline, peak, burst, and Pod/node/AZ loss scenarios.
+- [ ] Measured effective p95/p99 scale-up lead time including warm-up and routing.
+- [ ] Maintained enough headroom for bursts shorter than lead time or clear overload policies.
 
 ### Autoscaling
 
-- [ ] Metric dùng cho HPA/KEDA phù hợp bottleneck; source và labels đã được xác nhận.
-- [ ] minReplicas/maxReplicas và scale policies có owner và lý do.
-- [ ] Node pool, subnet IP, CPU/memory quota đủ cho Pod mới.
-- [ ] Topology spread/affinity không làm Pod Pending ngoài dự kiến.
-- [ ] Startup/readiness/liveness và graceful termination được thử nghiệm.
-- [ ] Scale-down không làm mất job hoặc đóng kết nối đột ngột.
-- [ ] Có alert khi desired−available gap kéo dài.
+- [ ] HPA/KEDA metrics match bottlenecks; sources and labels verified.
+- [ ] `minReplicas`/`maxReplicas` and scale policies have owners and rationales.
+- [ ] Node pools, subnet IPs, CPU/memory quotas suffice for new Pods.
+- [ ] Topology spread/affinity do not leave Pods unexpectedly Pending.
+- [ ] Startup/readiness/liveness and graceful termination tested.
+- [ ] Scale-down neither drops jobs nor abruptly closes connections.
+- [ ] Alerts exist for prolonged `desired − available` gaps.
 
-### Chuẩn bị trước đỉnh
+### Pre-Peak Preparation
 
-- [ ] Lịch campaign và timezone đã được xác nhận.
-- [ ] Tính thời điểm pre-scale từ lead time quan sát và margin.
-- [ ] Warm Pods/nodes/image/cache/connection được thiết kế không gây stampede.
-- [ ] Scheduled controller không tranh quyền với HPA.
-- [ ] Reactive scaling vẫn hoạt động khi tải vượt forecast.
-- [ ] Có tự kết thúc schedule và hạ capacity khi traffic ổn định.
-- [ ] Đã đo chi phí headroom và tác động tới SLO.
+- [ ] Campaign schedules and timezones verified.
+- [ ] Pre-scale timing derived from observed lead times and margins.
+- [ ] Warm Pods/nodes/images/caches/connections designed without stampedes.
+- [ ] Scheduled controllers do not fight HPA over ownership.
+- [ ] Reactive scaling remains active if demand beats forecasts.
+- [ ] Automatic schedule expiration and post-peak scale-down configured.
+- [ ] Measured headroom cost and SLO impact.
 
-### Phụ thuộc và chống quá tải
+### Dependencies and Overload Protection
 
-- [ ] DB/broker/cache/provider có capacity budget khi app replica tăng.
-- [ ] DB pool maximum tính tới maxReplicas.
-- [ ] Có bounded queue, deadline, retries có giới hạn và backpressure.
-- [ ] Có rate limiting/load shedding và ưu tiên nghiệp vụ rõ khi vượt capacity.
-- [ ] Có idempotency cho retry thao tác có side effect.
-- [ ] Monitoring phát hiện dependency đang chậm thay vì tự động tăng Pod vô hạn.
+- [ ] DBs/brokers/caches/providers have capacity budgets as app replicas scale.
+- [ ] Max DB pools account for `maxReplicas`.
+- [ ] Bounded queues, deadlines, limited retries, and backpressure in place.
+- [ ] Rate limiting/load shedding and clear business priorities under overload.
+- [ ] Idempotency covers retried side-effecting operations.
+- [ ] Monitoring detects slow dependencies instead of endlessly scaling Pods.
 
-### Kiểm chứng và vận hành
+### Verification and Operations
 
-- [ ] Đã thử burst ngắn, ramp, sustained peak, scale-down và AZ failure.
-- [ ] Đo T0→T9 của quá trình scale-up, không chỉ số Pod Running.
-- [ ] Dashboard có offered/admitted RPS, 5xx/429, p95/p99, saturation, Ready/Available.
-- [ ] Theo dõi Pod Pending, image pull, node provisioning và warm-up latency.
-- [ ] Có runbook khi autoscaling trễ hoặc bị chặn bởi quota/dependency.
-- [ ] Đã diễn tập phản ứng: scale đúng tầng, load shedding, queue drain, rollback.
-- [ ] Có postmortem sau peak để cập nhật lead time và forecast error.
+- [ ] Tested short bursts, ramps, sustained peaks, scale-down, and AZ failures.
+- [ ] Measured `T0 → T9` across scale-up, not just Running Pod counts.
+- [ ] Dashboards track offered/admitted RPS, 5xx/429, p95/p99, saturation, Ready/Available.
+- [ ] Monitored Pending Pods, image pulls, node provisioning, and warm-up latency.
+- [ ] Runbooks exist when autoscaling lags or is blocked by quotas/dependencies.
+- [ ] Practiced responses: scaling the right tier, load shedding, queue draining, rollbacks.
+- [ ] Post-peak postmortems update lead times and forecast error margins.
 
-## 28. Tổng kết
+## 28. Summary
 
-**Tự động mở rộng có độ trễ** vì hệ thống phải đo tải, ra quyết định, cấp phát hạ tầng, khởi động và làm ấm ứng dụng trước khi Pod thực sự phục vụ thêm request. Một controller có thể hoạt động đúng mà user-facing SLO vẫn bị vi phạm trong khoảng chờ.
+**Autoscaling has lag** because systems must measure load, decide, provision infrastructure, boot, and warm up applications before Pods actually serve more requests. A controller can function as designed while user-facing SLOs breach during the wait window.
 
-Để phục vụ tải tăng mạnh, hãy **đo lead time thực**, **giữ warm capacity đủ cho burst**, **pre-scale trước thời điểm đã biết**, **duy trì reactive fallback** và **bảo vệ dependency bằng backpressure/rate limit/retry budget**. Khi tính số replica, luôn dùng throughput đạt SLO và xem capacity sau mất miền lỗi, không chỉ tổng replica ở trạng thái bình thường.
+To survive sharp surges, **measure true lead time**, **keep sufficient warm capacity for bursts**, **pre-scale ahead of known peaks**, **retain reactive fallbacks**, and **protect dependencies with backpressure, rate limits, and retry budgets**. When sizing replicas, always use SLO-compliant throughput and check surviving capacity after failure domains drop—never just normal-state total replicas.
 
-Thành công không được đo bằng “HPA đã lên 30 Pods”, mà bằng **đúng lúc khách hàng cần, hệ thống có đủ capacity hữu ích, latency/error vẫn đạt mục tiêu và không gây sự cố thứ cấp ở database, queue hoặc service khác**.
+Success is not measured by "HPA reached 30 Pods," but by **having enough useful capacity right when customers need it, keeping latency/errors on target, and avoiding secondary failures in databases, queues, or downstream services**.

@@ -1,23 +1,23 @@
-# Va chạm và giải quyết bằng chuỗi liên kết
+# Collisions and Resolution via Linked-List Separate Chaining
 
-Giả sử một hệ thống dùng bảng băm (*hash table*) để tra cứu `studentId → score`. Hệ thống tính vị trí bucket từ khóa rồi lưu bản ghi vào mảng. Nhưng nếu hai khóa khác nhau được ánh xạ tới **cùng vị trí**, bản ghi thứ hai sẽ đi đâu? **Không được ghi đè bản ghi thứ nhất**: hiện tượng này gọi là **va chạm băm (*hash collision*)**. Một cách xử lý là cho mỗi ô của mảng chứa **đầu một chuỗi liên kết**, và lưu nhiều cặp khóa–giá trị trong cùng bucket. Kỹ thuật ấy được gọi là **separate chaining** (giải quyết va chạm bằng chuỗi liên kết riêng).
+Suppose a system uses a **hash table** to look up `studentId → score`. The system computes a bucket index from the key and stores the record in an array. But if two different keys map to the **same position**, where does the second record go? **It must not overwrite the first record**: this phenomenon is called a **hash collision**. One way to handle it is to let each slot of the array hold the **head of a linked list**, storing multiple key–value pairs in the same bucket. That technique is called **separate chaining**.
 
-Bài thuộc chương **Bảng băm** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Trong lộ trình xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, người học cần hiểu **bất biến, thao tác và độ phức tạp thời gian/bộ nhớ** để chọn cấu trúc phù hợp. Nội dung dưới đây tập trung vào sự hình thành va chạm, cách giữ các khóa cùng bucket trong danh sách liên kết, thao tác tra cứu–chèn–cập nhật–xóa, hệ số tải, mở rộng/rehash và những đánh đổi thực tế.
+This lesson belongs to the **Hash Tables** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** course. Along the path of building foundations in arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, learners need to understand **invariants, operations, and time/memory complexity** to choose the right structure. The content below focuses on how collisions arise, how keys sharing a bucket are kept in a linked list, lookup–insert–update–delete operations, load factor, resizing/rehashing, and practical trade-offs.
 
-## 1. Từ khóa tới vị trí bucket
+## 1. From key to bucket position
 
-Một bảng băm với `m > 0` bucket thường có hai bước:
+A hash table with `m > 0` buckets typically has two steps:
 
-1. **Hàm băm `h(k)`** tạo ra một giá trị băm từ khóa `k`.
-2. **Hàm nén chỉ số** ánh xạ giá trị băm vào mảng bucket, ví dụ:
+1. **Hash function `h(k)`** produces a hash value from key `k`.
+2. **Index compression function** maps the hash value into the bucket array, for example:
 
 \[
 \operatorname{bucket}(k)=h(k)\bmod m.
 \]
 
-Khi `m = 5` và trong ví dụ đơn giản ta chọn `h(k) = k` với khóa nguyên không âm:
+When `m = 5` and in a simple example we choose `h(k) = k` for non-negative integer keys:
 
-| Khóa `k` | `h(k)` | `h(k) % 5` | Bucket |
+| Key `k` | `h(k)` | `h(k) % 5` | Bucket |
 | ---: | ---: | ---: | ---: |
 | 7 | 7 | 2 | 2 |
 | 12 | 12 | 2 | 2 |
@@ -25,45 +25,45 @@ Khi `m = 5` và trong ví dụ đơn giản ta chọn `h(k) = k` với khóa ngu
 | 8 | 8 | 3 | 3 |
 | 21 | 21 | 1 | 1 |
 
-Ba khóa `7`, `12`, `17` đều tới bucket `2`. **Chúng không bằng nhau**, nhưng cùng **chỉ số lưu trữ**.
+Three keys `7`, `12`, `17` all go to bucket `2`. **They are not equal**, yet they share the same **storage index**.
 
 ```text
                   h(k) % 5
-Khóa 7  ───────────┐
-Khóa 12 ───────────┼────────► bucket 2
-Khóa 17 ───────────┘
+Key 7   ───────────┐
+Key 12  ───────────┼────────► bucket 2
+Key 17  ───────────┘
 ```
 
-Có hai kiểu trùng cần phân biệt:
+There are two kinds of overlap to distinguish:
 
-- **Trùng giá trị băm:** `h(a) == h(b)` với `a != b`.
-- **Trùng bucket sau khi nén:** `h(a) % m == h(b) % m`, dù `h(a)` và `h(b)` có thể khác nhau.
+- **Equal hash values:** `h(a) == h(b)` with `a != b`.
+- **Equal buckets after compression:** `h(a) % m == h(b) % m`, even though `h(a)` and `h(b)` may differ.
 
-Cả hai đều có thể dẫn tới **va chạm bucket**. Một hàm băm trả về số nguyên rất lớn **không thể đảm bảo tránh va chạm** khi số bucket hữu hạn và không gian khóa lớn hơn số bucket (*nguyên lý Dirichlet/pigeonhole*).
+Both can lead to a **bucket collision**. A hash function returning very large integers **cannot guarantee avoiding collisions** when the number of buckets is finite and the key space is larger than the bucket count (*Dirichlet/pigeonhole principle*).
 
-### 1.1. Vì sao không thể coi bucket là một phần tử duy nhất?
+### 1.1. Why can a bucket not be treated as a single element?
 
-Nếu cài đặt:
+If you write:
 
 ```text
 index = hash(key) % m
 buckets[index] = (key, value)
 ```
 
-thì thêm `12` sau `7` sẽ **ghi đè** ô `2`; kết quả tra `7` bị mất dù chưa có thao tác xóa. Đây không còn là ánh xạ đúng. Cần **chính sách xử lý va chạm**: separate chaining, open addressing hoặc cách tổ chức khác. Bài này dùng separate chaining.
+then adding `12` after `7` will **overwrite** slot `2`; looking up `7` loses its data even though no deletion occurred. That is no longer a valid map. A **collision-handling policy** is required: separate chaining, open addressing, or another organization. This lesson uses separate chaining.
 
-### 1.2. Vai trò của so sánh khóa
+### 1.2. Role of key comparison
 
-Trong bucket có thể chứa nhiều khóa **khác nhau**. Khi tìm `k`, không thể chỉ dựa vào chỉ số bucket hay giá trị hash; phải tiếp tục so sánh **khóa thực tế** bằng quy tắc equality đã chọn. Nếu tìm `12` trong bucket `2`, ta không được trả nhầm giá trị của `7`.
+A bucket can hold multiple **different** keys. When searching for `k`, you cannot rely solely on the bucket index or hash value; you must continue comparing the **actual keys** using the chosen equality rule. When searching for `12` in bucket `2`, we must not mistakenly return `7`'s value.
 
-Hai khóa được xem là **bằng nhau theo map** không được xuất hiện thành hai entry độc lập; việc `put(k, newValue)` với khóa đã có là **cập nhật** entry đó, không phải thêm bản sao.
+Two keys considered **equal by the map** must not appear as two independent entries; calling `put(k, newValue)` on an existing key **updates** that entry rather than adding a duplicate.
 
-## 2. Separate chaining: mảng các đầu danh sách liên kết
+## 2. Separate chaining: an array of linked-list heads
 
-Với **separate chaining dùng danh sách liên kết đơn**, mỗi bucket lưu một tham chiếu tới **nút đầu danh sách** hoặc `null` nếu chưa có phần tử. Mỗi nút lưu `key`, `value` và `next`.
+With **separate chaining using singly linked lists**, each bucket stores a reference to the **first node of a list**, or `null` if empty. Each node stores `key`, `value`, and `next`.
 
 ```text
-    Mảng bucket, m = 5
+    Bucket array, m = 5
 
       ┌───────────────┐
  [0]  │ null          │
@@ -78,63 +78,63 @@ Với **separate chaining dùng danh sách liên kết đơn**, mỗi bucket lư
       └───────────────┘
 ```
 
-Ở bucket `2`, chuỗi `17 → 12 → 7` hình thành nếu lần lượt **thêm mới `7`, `12`, `17` vào đầu danh sách**. Thứ tự nút trong bucket **không quyết định** giá trị ánh xạ; điều cần giữ là mỗi entry đúng bucket và không có khóa trùng.
+In bucket `2`, the chain `17 → 12 → 7` forms if **`7`, `12`, `17` are inserted at the head of the list** in order. The order of nodes inside a bucket **does not determine** the mapping's meaning; what must hold is that each entry sits in the right bucket and no duplicate keys exist.
 
-### 2.1. Các thành phần cần lưu
+### 2.1. Components to store
 
-| Thành phần | Ý nghĩa | Chi phí |
+| Component | Meaning | Cost |
 | --- | --- | --- |
-| `buckets` | Mảng có `m` con trỏ đầu chuỗi | `O(m)` bộ nhớ |
-| `Node.key` | Khóa của entry | Theo kích thước khóa |
-| `Node.value` | Giá trị tương ứng | Theo cách lưu giá trị |
-| `Node.next` | Liên kết tới nút kế tiếp cùng bucket | Một tham chiếu mỗi nút |
-| `size = n` | Tổng **số entry**, không phải số bucket có dữ liệu | `O(1)` metadata |
+| `buckets` | Array of `m` chain-head pointers | `O(m)` memory |
+| `Node.key` | Key of the entry | Depends on key size |
+| `Node.value` | Corresponding value | Depends on value storage |
+| `Node.next` | Link to the next node in the same bucket | One reference per node |
+| `size = n` | Total **number of entries**, not number of non-empty buckets | `O(1)` metadata |
 
-Toàn bộ cấu trúc có **`n` nút** phân bố trong `m` bucket. Một bucket có thể rỗng hoặc chứa nhiều nút; kích thước chuỗi trong các bucket không cần bằng nhau.
+The entire structure has **`n` nodes** distributed across `m` buckets. A bucket can be empty or hold many nodes; chain lengths across buckets do not have to be equal.
 
-### 2.2. Chuỗi liên kết không phải điều bắt buộc của mọi “chaining”
+### 2.2. Linked lists are not mandatory for all "chaining"
 
-Thuật ngữ *separate chaining* chỉ ý tưởng mỗi bucket có một **container riêng cho các khóa va chạm**. Container đó có thể là danh sách liên kết, mảng nhỏ hoặc cây cân bằng. Bài này chọn **danh sách liên kết đơn** vì dễ thấy bất biến, thao tác và chi phí; không nên suy ra mọi hash map của một ngôn ngữ đều cài chính xác bằng nút `next`.
+The term *separate chaining* denotes the idea that each bucket has its own **separate container for colliding keys**. That container can be a linked list, a small array, or a balanced tree. This lesson picks a **singly linked list** because its invariants, operations, and costs are easy to see; do not infer that every language's hash map is implemented strictly with `next` nodes.
 
-## 3. Bất biến của bảng băm dùng chuỗi liên kết
+## 3. Invariants of a linked-list hash table
 
-Trước khi viết code, xác định điều phải đúng ở mọi trạng thái hợp lệ.
+Before writing code, specify what must hold in every valid state.
 
-1. **Dung lượng hợp lệ:** `m = len(buckets) > 0`.
-2. **Đúng bucket:** mọi nút `u` nằm trong chuỗi `buckets[i]` đều thỏa `bucket(u.key) == i`.
-3. **Không mất nút:** từ đầu mỗi chuỗi có thể duyệt tới mọi entry thuộc bucket ấy.
-4. **Không tạo vòng:** chuỗi liên kết đơn của từng bucket phải kết thúc ở `null`.
-5. **Khóa duy nhất:** hai nút khác nhau không được chứa khóa được coi là bằng nhau theo quy tắc của map.
-6. **Đúng số lượng:** `size` bằng **tổng số nút** trong tất cả chuỗi.
-7. **Tra cứu nhất quán:** khóa có mặt khi và chỉ khi tìm được **một nút có khóa bằng khóa tra** trong bucket được hàm băm chỉ định.
+1. **Valid capacity:** `m = len(buckets) > 0`.
+2. **Correct bucket:** every node `u` in chain `buckets[i]` satisfies `bucket(u.key) == i`.
+3. **No lost nodes:** traversing from each chain head reaches every entry belonging to that bucket.
+4. **No cycles:** each bucket's singly linked chain must terminate at `null`.
+5. **Unique keys:** two distinct nodes must not hold keys considered equal under the map's rules.
+6. **Accurate count:** `size` equals the **total number of nodes** across all chains.
+7. **Consistent lookup:** a key is present if and only if **a node with a matching key** is found in the bucket designated by the hash function.
 
-Một bất biến bổ sung, quan trọng với mọi hash map, là:
+An additional invariant, critical for every hash map, is:
 
 \[
 a = b \quad\Longrightarrow\quad h(a) = h(b).
 \]
 
-Hai khóa được xem là bằng nhau phải có hash bằng nhau. Chiều ngược lại **không đúng**: `h(a) == h(b)` **không** bắt buộc `a == b`. Khi dùng biểu thức `hash(k) % m`, phép so sánh khóa và hàm băm phải dùng các quy tắc tương thích.
+Two keys considered equal must have equal hashes. The converse **does not hold**: `h(a) == h(b)` **does not** require `a == b`. When using `hash(k) % m`, key comparison and hash function must use compatible rules.
 
-**Khóa không được thay đổi thuộc tính ảnh hưởng tới hash/equality khi đang nằm trong bảng**, trừ khi cấu trúc có cơ chế xóa–tính lại–chèn đúng cách. Nếu hash của khóa đổi, nút cũ có thể nằm ở bucket khác vị trí cần tìm, dù liên kết `next` vẫn tồn tại.
+**A key must not mutate properties affecting hash/equality while sitting in the table**, unless the structure has a proper remove–recompute–reinsert mechanism. If a key's hash changes, the old node may sit in a bucket different from where lookup searches, even though its `next` link still exists.
 
-### 3.1. Bất biến của bucket rỗng
+### 3.1. Invariant of an empty bucket
 
-Bucket rỗng có `buckets[i] = null`. Điều này **không đồng nghĩa cả bảng rỗng**: nhiều bucket khác vẫn có thể chứa entry. Bảng rỗng khi `size == 0`; nếu bất biến đúng thì tất cả đầu chuỗi đều là `null`.
+An empty bucket has `buckets[i] = null`. This **does not mean the entire table is empty**: other buckets may still hold entries. The table is empty when `size == 0`; if invariants hold, all chain heads are `null`.
 
 ```text
-Bảng m=4, size=0             Bảng m=4, size=2
+Table m=4, size=0            Table m=4, size=2
 [0] null                     [0] null
 [1] null                     [1] ─► [1] ─► [5] ─► null
 [2] null                     [2] null
 [3] null                     [3] null
 ```
 
-Chỉ nhìn `buckets[0] == null` không thể suy ra bảng rỗng. Tương tự, chỉ nhìn `buckets[i] != null` không cho biết bucket chứa **bao nhiêu** entry.
+Seeing `buckets[0] == null` alone cannot tell you the table is empty. Similarly, seeing `buckets[i] != null` does not tell you **how many** entries the bucket holds.
 
-## 4. Tìm kiếm: duyệt chuỗi ở đúng bucket
+## 4. Lookup: scanning the chain at the right bucket
 
-Với khóa `key`, tính `i = hash(key) % m`, sau đó duyệt `buckets[i]`:
+Given `key`, compute `i = hash(key) % m`, then traverse `buckets[i]`:
 
 ```text
 find(key):
@@ -147,25 +147,25 @@ find(key):
     return Missing
 ```
 
-Ví dụ tìm khóa `12` trong bucket `2`:
+Example looking up key `12` in bucket `2`:
 
 ```text
 buckets[2] ─► [17 | v17] ─► [12 | v12] ─► [7 | v7] ─► null
                   ≠12            =12
                                  ▲
-                               trả v12
+                              return v12
 ```
 
-Không được kết luận “có khóa” chỉ vì bucket không rỗng; bucket ấy có thể chứa các khóa khác. Và cần phân biệt **thiếu khóa** với **giá trị `None/null` hợp lệ**: nếu một entry có `value = None`, tìm kiếm phải báo `Present(None)`, không phải `Missing`.
+Do not conclude "key is present" just because the bucket is non-empty; that bucket may hold other keys. Also distinguish a **missing key** from a **valid `None/null` value**: if an entry has `value = None`, lookup must report `Present(None)`, not `Missing`.
 
-Nếu chuỗi bucket có `L` nút, tìm kiếm cần xem tối đa `L` nút; ngoài chi phí tính hash và so sánh khóa, thời gian là **`O(1+L)`**. Khi bucket rỗng, có thể kết luận không có khóa ngay sau khi xem đầu chuỗi.
+If the bucket chain has `L` nodes, lookup inspects at most `L` nodes; aside from hash computation and key comparison cost, time is **`O(1+L)`**. When a bucket is empty, absence is known immediately upon checking the head.
 
-## 5. Thêm mới và cập nhật giá trị
+## 5. Insertion and value update
 
-Để triển khai kiểu **map**, `put(key, value)` cần phân biệt:
+To implement a **map**, `put(key, value)` must distinguish:
 
-- **Khóa chưa có:** thêm **một nút mới** vào bucket tương ứng, `size` tăng 1.
-- **Khóa đã có:** cập nhật `node.value` của nút cũ; **không thêm nút**, `size` giữ nguyên.
+- **Key absent:** add **a new node** to the corresponding bucket; `size` increases by 1.
+- **Key already present:** update `node.value` on the existing node; **do not add a node**, `size` stays the same.
 
 ```text
 put(key, value):
@@ -184,9 +184,9 @@ put(key, value):
     return INSERTED
 ```
 
-Với danh sách liên kết đơn, **chèn nút đã được cấp phát vào đầu chuỗi** cần số lần gán tham chiếu hằng số. Nhưng nếu yêu cầu **không có khóa trùng**, ta vẫn phải **tìm khóa trước khi chèn**, mất `O(L)` ở bucket có `L` nút. Do đó không được nói mọi lần `put` có kiểm tra trùng đều `O(1)` trường hợp xấu nhất chỉ vì thao tác nối đầu danh sách là `O(1)`.
+With a singly linked list, **prepending an already-allocated node at the head** takes a constant number of pointer assignments. Yet if **no duplicate keys** are allowed, we still must **search for the key before inserting**, taking `O(L)` in a bucket with `L` nodes. Therefore, do not say every duplicate-checking `put` is `O(1)` worst case just because prepending to a linked list is `O(1)`.
 
-### 5.1. Ví dụ phân biệt thêm mới và cập nhật
+### 5.1. Example distinguishing insertion and update
 
 ```text
 m=5; bucket(7)=bucket(12)=bucket(17)=2
@@ -204,14 +204,14 @@ put(12, "B2")
 bucket[2]: [17:"C"] → [12:"B2"] → [7:"A"] → null; size=3
 ```
 
-Thao tác cuối **không** tạo thêm nút `12`, mà chỉ đổi giá trị từ `"B"` sang `"B2"`. Nếu cho phép hai nút khóa `12` cùng tồn tại, `find(12)` có thể trả kết quả phụ thuộc thứ tự duyệt và vi phạm ý nghĩa của map.
+The last operation **does not** create a second node `12`, instead changing the value from `"B"` to `"B2"`. Allowing two nodes with key `12` to coexist would make `find(12)` depend on traversal order and violate map semantics.
 
-## 6. Xóa entry: xử lý đúng đầu, giữa và cuối chuỗi
+## 6. Deleting an entry: handling head, middle, and tail properly
 
-Muốn xóa khóa `key`, ta tìm trong bucket tương ứng và giữ cả hai tham chiếu:
+To delete `key`, search the corresponding bucket while keeping two references:
 
-- `current`: nút đang xét.
-- `previous`: nút đứng ngay trước `current`, hoặc `null` nếu đang ở đầu chuỗi.
+- `current`: the node currently being inspected.
+- `previous`: the node immediately before `current`, or `null` at the head of the chain.
 
 ```text
 delete(key):
@@ -227,7 +227,7 @@ delete(key):
                 previous.next = current.next
 
             size = size - 1
-            tách current khỏi chuỗi; giải phóng nếu phù hợp quyền sở hữu
+            detach current from chain; free if ownership requires
             return DELETED
 
         previous = current
@@ -236,32 +236,32 @@ delete(key):
     return MISSING
 ```
 
-Các trường hợp cần chú ý:
+Cases to watch out for:
 
-| Trạng thái | Cập nhật liên kết | `size` |
+| State | Link update | `size` |
 | --- | --- | --- |
-| Bucket rỗng | Không sửa | Giữ nguyên |
-| Không có khóa cần xóa trong bucket | Không sửa | Giữ nguyên |
-| Xóa nút đầu | `buckets[i] = oldHead.next` | Giảm 1 |
-| Xóa nút giữa | `previous.next = current.next` | Giảm 1 |
-| Xóa nút cuối | `previous.next = null` (nếu không phải đầu) | Giảm 1 |
-| Xóa nút duy nhất | `buckets[i] = null` | Giảm 1 |
+| Empty bucket | Unchanged | Unchanged |
+| Key not in bucket | Unchanged | Unchanged |
+| Delete head node | `buckets[i] = oldHead.next` | Decrement by 1 |
+| Delete middle node | `previous.next = current.next` | Decrement by 1 |
+| Delete tail node | `previous.next = null` (if not head) | Decrement by 1 |
+| Delete sole node | `buckets[i] = null` | Decrement by 1 |
 
-Ví dụ, trước khi xóa `12`:
+For example, before deleting `12`:
 
 ```text
 buckets[2] → [17] → [12] → [7] → null
               ↑      ↑
            previous current
 
-Sau:       → [17] ────────→ [7] → null
+After:     → [17] ────────→ [7] → null
 ```
 
-Nếu chỉ giải phóng `current` mà không nối lại `previous.next`, danh sách có thể chứa **con trỏ treo** hoặc làm mất các nút phía sau. Nếu đặt nhầm `buckets[i]=current.next` khi xóa nút giữa, các nút trước đó sẽ biến mất khỏi đường duyệt.
+Freeing `current` without relinking `previous.next` can leave a **dangling pointer** or lose trailing nodes. Wrongly setting `buckets[i]=current.next` when deleting a middle node drops earlier nodes from the traversal path.
 
-## 7. Cài đặt minh họa bằng Python: bảng băm nguyên với linked-list buckets
+## 7. Python illustration: integer hash table with linked-list buckets
 
-Ví dụ dưới đây dùng **khóa nguyên `int` thực sự** (không nhận `bool`, dù trong Python `bool` kế thừa `int`) và chỉ số **`key % bucket_count`** để học rõ cơ chế va chạm. Nó không phải hash map tổng quát cho mọi loại khóa, cũng không phải hàm băm phù hợp chống đầu vào đối kháng. Giá trị được phép là **`None`**. Khi hệ số tải vượt `0.75`, bảng tăng gấp đôi số bucket rồi **rehash**.
+The example below uses **true `int` keys** (rejecting `bool`, even though `bool` inherits from `int` in Python) and index **`key % bucket_count`** to clearly study collisions. It is neither a general-purpose hash map for all key types nor a hash function suitable against adversarial inputs. **`None`** is allowed as a value. When the load factor exceeds `0.75`, the table doubles bucket count and **rehashes**.
 
 ```python
 class _Node:
@@ -274,7 +274,7 @@ class _Node:
 class ChainedHashMap:
     def __init__(self, bucket_count: int = 4):
         if type(bucket_count) is not int or bucket_count <= 0:
-            raise ValueError("bucket_count phải là số nguyên dương")
+            raise ValueError("bucket_count must be a positive integer")
         self._buckets = [None] * bucket_count
         self._size = 0
 
@@ -291,11 +291,11 @@ class ChainedHashMap:
 
     def _index(self, key: int):
         if type(key) is not int:
-            raise TypeError("ví dụ này chỉ nhận khóa int")
+            raise TypeError("this example only accepts int keys")
         return key % self.bucket_count
 
     def find(self, key: int):
-        """Trả (found, value) để phân biệt thiếu khóa với Present(None)."""
+        """Return (found, value) to distinguish missing key from Present(None)."""
         index = self._index(key)
         node = self._buckets[index]
         while node is not None:
@@ -305,25 +305,25 @@ class ChainedHashMap:
         return (False, None)
 
     def _rehash(self, new_count: int):
-        """Đổi số bucket, di chuyển nút bằng cách nối lại các next."""
+        """Change bucket count, relocating nodes by relinking next pointers."""
         if new_count <= 0:
-            raise ValueError("new_count phải dương")
+            raise ValueError("new_count must be positive")
         new_buckets = [None] * new_count
 
         for old_head in self._buckets:
             node = old_head
             while node is not None:
-                next_node = node.next    # Lưu đường đi cũ trước
+                next_node = node.next    # Save old path first
                 new_index = node.key % new_count
                 node.next = new_buckets[new_index]
                 new_buckets[new_index] = node
                 node = next_node
 
         self._buckets = new_buckets
-        # self._size giữ nguyên: không tạo/xóa entry.
+        # self._size stays unchanged: no entries created or deleted.
 
     def put(self, key: int, value):
-        """True nếu chèn khóa mới; False nếu cập nhật khóa đã có."""
+        """True if inserting a new key; False if updating an existing key."""
         index = self._index(key)
         node = self._buckets[index]
         while node is not None:
@@ -332,10 +332,10 @@ class ChainedHashMap:
                 return False
             node = node.next
 
-        # Dự trữ thêm bucket trước lần chèn gây vượt ngưỡng 0.75.
+        # Reserve more buckets before an insertion that exceeds 0.75.
         if self._size + 1 > 0.75 * self.bucket_count:
             self._rehash(self.bucket_count * 2)
-            index = self._index(key)      # Chỉ số có thể đã đổi!
+            index = self._index(key)      # Index may have changed!
 
         self._buckets[index] = _Node(
             key, value, self._buckets[index]
@@ -344,7 +344,7 @@ class ChainedHashMap:
         return True
 
     def delete(self, key: int):
-        """Trả (found, old_value); không được nhầm old_value=None."""
+        """Return (found, old_value); must not confuse old_value=None."""
         index = self._index(key)
         previous = None
         current = self._buckets[index]
@@ -366,7 +366,7 @@ class ChainedHashMap:
         return (False, None)
 
     def buckets_view(self):
-        """Chụp dữ liệu để học/kiểm thử, không trả nút nội bộ."""
+        """Snapshot data for learning/testing, without returning internal nodes."""
         result = []
         for head in self._buckets:
             chain = []
@@ -378,7 +378,7 @@ class ChainedHashMap:
         return result
 
     def validate(self):
-        """Kiểm tra bất biến: O(m+n); chỉ gọi khi debug/test."""
+        """Check invariants: O(m+n); call only during debug/test."""
         seen = set()
         count = 0
         m = self.bucket_count
@@ -391,14 +391,14 @@ class ChainedHashMap:
                 assert node.key not in seen
                 seen.add(node.key)
                 count += 1
-                assert count <= self._size  # Phát hiện chu trình/lệch size
+                assert count <= self._size  # Detect cycles or size mismatch
                 node = node.next
 
         assert count == self._size
         return True
 ```
 
-### 7.1. Chạy ví dụ có va chạm, khóa trùng và rehash
+### 7.1. Running the example with collisions, duplicate keys, and rehash
 
 ```python
 table = ChainedHashMap(bucket_count=4)
@@ -409,19 +409,19 @@ assert table.put(9, "C") is True
 assert len(table) == 3
 assert table.load_factor == 0.75
 
-# Cả 1, 5, 9 đều ở bucket 1 khi m=4.
+# 1, 5, and 9 are all in bucket 1 when m=4.
 assert table.buckets_view()[1] == [
     (9, "C"), (5, None), (1, "A")
 ]
 
-assert table.find(5) == (True, None)  # Có khóa, giá trị None
-assert table.find(13) == (False, None) # Chưa có khóa 13
+assert table.find(5) == (True, None)  # Key present, value None
+assert table.find(13) == (False, None) # Key 13 not present yet
 
-assert table.put(5, "B") is False     # Cập nhật, không tăng size
+assert table.put(5, "B") is False     # Update, does not increase size
 assert len(table) == 3
 assert table.find(5) == (True, "B")
 
-assert table.put(13, "D") is True    # 4/4 > 0.75: rehash thành m=8
+assert table.put(13, "D") is True    # 4/4 > 0.75: rehash to m=8
 assert table.bucket_count == 8
 assert len(table) == 4
 assert table.find(1) == (True, "A")
@@ -434,15 +434,15 @@ assert table.delete(5) == (False, None)
 assert table.find(5) == (False, None)
 assert table.validate()
 
-# Khóa âm cũng được Python % ánh xạ vào 0..m-1 khi m dương.
-assert table.put(-1, "âm") is True
-assert table.find(-1) == (True, "âm")
+# Negative keys are also mapped into 0..m-1 by Python % when m is positive.
+assert table.put(-1, "neg") is True
+assert table.find(-1) == (True, "neg")
 assert table.validate()
 ```
 
-Trong ví dụ, `put(13, "D")` **không thể dùng chỉ số cũ** sau resize: với `m=4` khóa `13` thuộc bucket `1`, nhưng khi `m=8` nó thuộc bucket `5`. Nên `put` tính lại `index` sau `_rehash`.
+In the example, `put(13, "D")` **cannot use the old index** after resizing: with `m=4` key `13` belongs to bucket `1`, whereas with `m=8` it belongs to bucket `5`. So `put` recomputes `index` after `_rehash`.
 
-### 7.2. Tại sao `_rehash` phải lưu `next_node` trước?
+### 7.2. Why must `_rehash` save `next_node` first?
 
 ```python
 next_node = node.next
@@ -451,98 +451,98 @@ new_buckets[new_index] = node
 node = next_node
 ```
 
-Nếu viết lại `node.next` trước khi lưu `next_node`, ta có thể **làm mất đường duyệt tới các nút còn lại của chuỗi cũ**. Đây là quy tắc quan trọng của thao tác tái liên kết danh sách đơn: **lưu tham chiếu tiếp theo trước khi sửa liên kết hiện tại**.
+If we overwrite `node.next` before saving `next_node`, we **lose the path to the remaining nodes in the old chain**. This is a key rule of singly linked list relinking: **save the next reference before mutating the current link**.
 
-Mã minh họa đã cấp phát **mảng bucket mới trước khi sửa nút cũ**, giúp xử lý đơn giản lỗi cấp phát mảng ban đầu. Nhưng nếu cho phép hàm hash tùy biến, hook của người dùng hoặc đa luồng, rehash có thể gặp ngoại lệ/tranh chấp trong quá trình di chuyển; cần thiết kế riêng mức bảo đảm ngoại lệ và đồng bộ. Không nên coi bản demo là một concurrent hash map.
+The illustrative code allocates **the new bucket array before altering old nodes**, keeping initial array-allocation failure handling simple. However, if custom hash functions, user hooks, or multithreading are allowed, rehashing can face exceptions or races mid-migration; exception safety and synchronization must be designed separately. Do not treat the demo as a concurrent hash map.
 
-## 8. Truy vết thủ công một bucket sau các thao tác
+## 8. Hand-tracing a bucket across operations
 
-Xét `m = 5`, `bucket(k)=k%5`, không resize trong chuỗi ví dụ dưới đây.
+Consider `m = 5`, `bucket(k)=k%5`, without resizing in the sequence below.
 
-| Bước | Thao tác | Chuỗi ở bucket 2 | Tổng `size` |
+| Step | Operation | Chain in bucket 2 | Total `size` |
 | ---: | --- | --- | ---: |
-| 0 | Khởi tạo | `null` | 0 |
+| 0 | Init | `null` | 0 |
 | 1 | `put(7,"A")` | `7:A` | 1 |
 | 2 | `put(12,"B")` | `12:B → 7:A` | 2 |
 | 3 | `put(17,"C")` | `17:C → 12:B → 7:A` | 3 |
-| 4 | `find(12)` | Không đổi; trả `B` | 3 |
+| 4 | `find(12)` | Unchanged; returns `B` | 3 |
 | 5 | `put(12,"B2")` | `17:C → 12:B2 → 7:A` | 3 |
 | 6 | `delete(12)` | `17:C → 7:A` | 2 |
 | 7 | `delete(17)` | `7:A` | 1 |
 | 8 | `delete(7)` | `null` | 0 |
 
-Điều này minh họa ba loại xóa: **nút giữa**, **nút đầu** và **nút duy nhất**. Mỗi bước cần thỏa `size` bằng tổng nút và không làm mất entry không liên quan.
+This illustrates all three deletion cases: **middle node**, **head node**, and **sole node**. Each step maintains `size` equal to total nodes and loses no unrelated entries.
 
-**Bài học từ biểu đồ:** `size` của map đếm **khóa duy nhất**; thao tác cập nhật `12` ở bước 5 không thay đổi `size`. Xóa khóa vắng mặt cũng không được giảm `size`.
+**Lesson from the trace:** a map's `size` counts **unique keys**; updating `12` in step 5 does not change `size`. Deleting an absent key must also not decrement `size`.
 
-## 9. Hệ số tải và độ dài chuỗi: `alpha = n/m`
+## 9. Load factor and chain length: `alpha = n/m`
 
-Ký hiệu:
+Notation:
 
-- `n`: số cặp khóa–giá trị đang lưu.
-- `m`: số bucket trong mảng.
-- `L_i`: số nút trong bucket `i`.
+- `n`: number of stored key–value pairs.
+- `m`: number of buckets in the array.
+- `L_i`: number of nodes in bucket `i`.
 
-**Hệ số tải** (*load factor*) của separate chaining là:
+The **load factor** of separate chaining is:
 
 \[
 \alpha = \frac{n}{m}.
 \]
 
-Vì `n = \sum_{i=0}^{m-1} L_i`, số nút **trung bình theo bucket** đúng bằng `alpha`. Đây là một **đẳng thức về trung bình số học**, dù các khóa phân bố tốt hay tệ. Nó **không** đảm bảo mọi bucket có đúng `alpha` phần tử.
+Since `n = \sum_{i=0}^{m-1} L_i`, the **arithmetic average** number of nodes per bucket is exactly `alpha`. This is an **arithmetic average identity**, whether keys are well or poorly distributed. It **does not** guarantee that every bucket holds exactly `alpha` elements.
 
-Ví dụ:
+Examples:
 
-| `n` | `m` | `alpha` | Diễn giải |
+| `n` | `m` | `alpha` | Interpretation |
 | ---: | ---: | ---: | --- |
-| 4 | 8 | 0,5 | Trung bình 0,5 nút mỗi bucket |
-| 12 | 8 | 1,5 | Trung bình 1,5 nút; **hợp lệ** với separate chaining |
-| 80 | 20 | 4 | Trung bình 4 nút, chuỗi thường dài hơn nếu hash phân bố hợp lý |
-| 80 | 80 | 1 | Trung bình 1 nút, **không** đồng nghĩa mọi bucket có đúng một nút |
+| 4 | 8 | 0.5 | Average 0.5 nodes per bucket |
+| 12 | 8 | 1.5 | Average 1.5 nodes; **valid** for separate chaining |
+| 80 | 20 | 4 | Average 4 nodes, chains typically longer if hash distributes reasonably |
+| 80 | 80 | 1 | Average 1 node, **does not** mean every bucket has exactly one node |
 
-**Separate chaining có thể có `alpha > 1`**, vì mỗi bucket giữ được nhiều nút. Khác với một số sơ đồ open addressing cần ô vật lý trống để chèn, chaining **không bị ràng buộc `n <= m`**. Dù vậy `alpha` lớn thường làm thao tác quét chuỗi tốn nhiều bước hơn.
+**Separate chaining can have `alpha > 1`**, because each bucket holds multiple nodes. Unlike open-addressing schemes requiring a free physical slot to insert, chaining **is not constrained by `n <= m`**. Even so, a large `alpha` generally makes chain scanning take more steps.
 
-### 9.1. Kỳ vọng độ dài chuỗi
+### 9.1. Expected chain length
 
-Nếu mỗi khóa được ánh xạ vào các bucket **gần độc lập và gần đồng đều**, độ dài chuỗi ở bucket một khóa được truy vấn thường cỡ `alpha` trung bình (có các chi tiết khác nhau giữa truy vấn thành công và không thành công).
+If each key maps to buckets **nearly independently and nearly uniformly**, chain length at a queried bucket is roughly `alpha` on average (with differences in detail between successful and unsuccessful queries).
 
-- **Tìm thất bại:** phải xem các nút trong bucket đích, khoảng `alpha` nút kỳ vọng nếu hash phân bố đều.
-- **Tìm thành công:** tìm một nút trong chuỗi của bucket, kỳ vọng vẫn cùng bậc `O(1+alpha)`, nhưng hệ số phụ thuộc thứ tự chèn và phân phối truy vấn.
-- **Chèn khóa mới:** nếu đã biết chắc khóa vắng mặt thì nối đầu là `O(1)`; nếu cần dò trùng thì có thêm phí tìm bucket.
-- **Xóa khóa:** phải tìm nút cần xóa và nối lại các tham chiếu, nên cùng bậc chi phí dò tìm.
+- **Unsuccessful lookup:** must check nodes in the target bucket, roughly `alpha` nodes in expectation if the hash distributes uniformly.
+- **Successful lookup:** searches for a node in the bucket's chain, still of order `O(1+alpha)` in expectation, with constants depending on insertion order and query distribution.
+- **Inserting a new key:** if the key is already known absent, prepending is `O(1)`; if duplicate detection is required, bucket traversal cost is added.
+- **Deleting a key:** must locate the node and relink references, so the same order of traversal cost applies.
 
-Giả thiết **băm đều** rất quan trọng. Nếu toàn bộ khóa dồn vào một bucket, dù `alpha` có thể ở mức chấp nhận được, chuỗi ấy vẫn có thể dài `n`.
+The **uniform hashing** assumption is critical. If all keys pile into one bucket, even when `alpha` is modest, that chain can still be `n` long.
 
-### 9.2. `alpha` thấp không chứng minh bảng an toàn trước va chạm
+### 9.2. A low `alpha` does not prove a table is safe from collisions
 
-Giả sử `m=1000`, `n=100`, nên `alpha=0,1`. Nếu các khóa được chọn để đều có `hash(key)%1000=7`, bucket `7` chứa **100 nút** dù có 999 bucket khác rỗng.
+Suppose `m=1000`, `n=100`, so `alpha=0.1`. If keys are chosen so all satisfy `hash(key)%1000=7`, bucket `7` holds **100 nodes** even though 999 other buckets are empty.
 
-Vì thế load factor là **chỉ số sức chứa trung bình**, không phải chứng chỉ mọi tra cứu `O(1)`. Chất lượng hàm băm, tập khóa và chiến lược xử lý đối kháng đều ảnh hưởng thời gian thực tế.
+Thus load factor is an **average capacity metric**, not a certificate of `O(1)` for every lookup. Hash function quality, key set, and adversarial defense strategy all shape actual runtime.
 
-## 10. Độ phức tạp: kỳ vọng so với trường hợp xấu nhất
+## 10. Complexity: expected vs. worst case
 
-Đặt `L` là độ dài chuỗi của bucket đang thao tác. Giả sử tính hash, so sánh khóa và cấp phát một nút có chi phí `O(1)` theo mô hình khóa kích thước cố định.
+Let `L` be the chain length of the bucket being operated on. Assume computing the hash, comparing keys, and allocating a node take `O(1)` under a fixed-size key model.
 
-| Thao tác | Với một bucket dài `L` | Kỳ vọng dưới băm đều | Xấu nhất khi va chạm cực đoan |
+| Operation | On a bucket of length `L` | Expected under uniform hashing | Worst case under extreme collisions |
 | --- | --- | --- | --- |
-| Tính chỉ số bucket | `O(1)` | `O(1)` | `O(1)` |
-| Tìm `find(key)` | `O(1+L)` | `O(1+alpha)` | `O(n)` |
-| `put` có kiểm tra khóa trùng | `O(1+L)` + phí resize nếu cần | `O(1+alpha)` khấu hao khi resize hình học | `O(n)` cho quét; resize có thể `O(m+n)` |
-| Chèn **đã biết chắc** khóa mới vào đầu | `O(1)` sau khi tính bucket | `O(1)` | `O(1)` không tính resize/cấp phát |
+| Compute bucket index | `O(1)` | `O(1)` | `O(1)` |
+| Lookup `find(key)` | `O(1+L)` | `O(1+alpha)` | `O(n)` |
+| Duplicate-checking `put` | `O(1+L)` + resize cost if needed | `O(1+alpha)` amortized under geometric resize | `O(n)` for scan; resize can be `O(m+n)` |
+| Insert **known-new** key at head | `O(1)` after computing bucket | `O(1)` | `O(1)` excluding resize/allocation |
 | `delete(key)` | `O(1+L)` | `O(1+alpha)` | `O(n)` |
-| Rehash toàn bảng tới `m'` bucket | `O(n+m')` | `O(n+m')` | `O(n+m')` nếu phân phối lại bằng thao tác nối đầu |
-| Duyệt mọi entry | `O(m+n)` nếu duyệt toàn bộ mảng bucket | `O(m+n)` | `O(m+n)` |
+| Rehash full table to `m'` buckets | `O(n+m')` | `O(n+m')` | `O(n+m')` when redistributing via head insertion |
+| Iterate all entries | `O(m+n)` if scanning entire bucket array | `O(m+n)` | `O(m+n)` |
 
-Nếu duy trì `alpha` không vượt một hằng số bằng resize phù hợp, các thao tác đơn lẻ thường được nói là **kỳ vọng `O(1)`** (và chèn có thể **khấu hao** do đôi khi rehash). Nhưng **không phải worst-case `O(1)`** khi các khóa có thể va chạm hàng loạt.
+If `alpha` is kept below a constant by suitable resizing, single operations are commonly described as **expected `O(1)`** (and insertion **amortized** due to occasional rehashes). Yet they are **not worst-case `O(1)`** when keys can collide en masse.
 
-**Lưu ý về chi phí khóa:** hash một chuỗi dài `s` có thể cần `O(|s|)` tùy API/cache hash; so sánh hai chuỗi dài cũng có thể mất thời gian theo độ dài chuỗi. Bảng ở trên cô lập chi phí xử lý **cấu trúc bucket** bằng giả định hash/equality có chi phí hằng số. Không được tự động đưa kết luận `O(1)` cho mọi khóa kích thước tùy ý.
+**Note on key cost:** hashing a long string `s` can take `O(|s|)` depending on API/hash caching; comparing two long strings can also take time proportional to string length. The table above isolates **bucket-structure** cost by assuming constant-cost hash/equality. Do not automatically generalize `O(1)` to arbitrarily sized keys.
 
-## 11. Resize và rehash: thay số bucket là phải tính lại chỉ số
+## 11. Resizing and rehashing: changing bucket count requires recomputing indices
 
-Một chính sách phổ biến là tăng mảng bucket khi `alpha` vượt ngưỡng, ví dụ `0,75`, `1` hoặc `2`, tùy thiết kế. **Không có một ngưỡng duy nhất cho mọi thư viện.** Riêng ví dụ Python ở mục 7 dùng `0.75` để có nhiều trường hợp minh họa.
+A common policy expands the bucket array when `alpha` crosses a threshold, e.g., `0.75`, `1`, or `2`, depending on design. **There is no single threshold across all libraries.** The Python example in Section 7 uses `0.75` to illustrate multiple cases clearly.
 
 ```text
-Trước: m=4
+Before: m=4
 bucket(1)=1, bucket(5)=1, bucket(9)=1
 
 [0] null
@@ -550,11 +550,11 @@ bucket(1)=1, bucket(5)=1, bucket(9)=1
 [2] null
 [3] null
 
-Sau khi m tăng lên 8:
+After m increases to 8:
 bucket(1)=1, bucket(5)=5, bucket(9)=1
 
 [0] null
-[1] 9 → 1 → null  (thứ tự có thể thay đổi)
+[1] 9 → 1 → null  (order may change)
 [2] null
 [3] null
 [4] null
@@ -563,209 +563,209 @@ bucket(1)=1, bucket(5)=5, bucket(9)=1
 [7] null
 ```
 
-Chỉ mở rộng mảng bucket mà **giữ nguyên các chuỗi cũ tại chỉ số cũ** là sai: vì `hash(key) % new_m` có thể khác `hash(key) % old_m`, phép `find` sau resize sẽ đến bucket mới và bỏ lỡ khóa.
+Merely expanding the bucket array while **leaving old chains at their old indices** is wrong: because `hash(key) % new_m` can differ from `hash(key) % old_m`, `find` after resize will go to the new bucket and miss the key.
 
-### 11.1. Quy trình rehash đúng
+### 11.1. Proper rehash procedure
 
-1. Cấp phát mảng `newBuckets` gồm `new_m` đầu chuỗi rỗng.
-2. Duyệt **tất cả** bucket cũ và mọi nút của từng chuỗi.
-3. Với mỗi nút, tính `newIndex = hash(node.key) % new_m`.
-4. Gắn nút vào chuỗi `newBuckets[newIndex]`, hoặc tạo bản sao tương đương tùy quản lý bộ nhớ.
-5. Khi mọi entry đã được chuyển đúng, thay mảng cũ bằng mảng mới; `size` giữ nguyên.
+1. Allocate `newBuckets` array of `new_m` empty chain heads.
+2. Traverse **every** old bucket and every node of each chain.
+3. For each node, compute `newIndex = hash(node.key) % new_m`.
+4. Attach the node to chain `newBuckets[newIndex]`, or make an equivalent copy per memory management.
+5. Once all entries are moved accurately, replace the old array with the new array; `size` stays unchanged.
 
-**Không cần bảo toàn thứ tự nút trong mỗi bucket** nếu hợp đồng map không hứa thứ tự lặp. Tuy nhiên, khi đối tượng/cấu trúc **có quy tắc iteration order**, việc rehash phải tôn trọng quy tắc riêng đó; không suy ra từ ví dụ separate chaining cơ bản.
+**Node order within each bucket need not be preserved** if the map contract does not promise iteration order. However, when an object/structure **promises a specific iteration order**, rehashing must respect that rule; do not deduce otherwise from basic separate chaining.
 
-### 11.2. Vì sao tổng chi phí chèn vẫn có thể thấp?
+### 11.2. Why can total insertion cost remain low?
 
-Nếu số bucket tăng xấp xỉ **gấp đôi** mỗi khi đạt ngưỡng tải cố định, các lần rehash trong một chuỗi `N` lần chèn khóa mới thường xảy ra tại các quy mô tăng theo cấp số nhân. Tổng số nút phải chuyển qua các lần rehash là:
+If bucket count roughly **doubles** whenever a fixed load threshold is reached, rehashes across a sequence of `N` new-key insertions occur at exponentially growing sizes. Total nodes moved across rehashes is:
 
 \[
 O(1+2+4+\cdots+N)=O(N).
 \]
 
-Vì vậy chi phí rehash **khấu hao** mỗi lần chèn là `O(1)` trong mô hình thông thường, nếu chi phí hash, di chuyển nút và cấp phát thích hợp. Điều này **không làm biến mất** chi phí `O(n+m')` của **một lần rehash**; cần quan tâm trong ứng dụng nhạy với độ trễ.
+Hence **amortized** rehash cost per insertion is `O(1)` in the usual model, given appropriate hashing, node-move, and allocation costs. This **does not eliminate** the `O(n+m')` cost of **a single rehash**; this matters in latency-sensitive applications.
 
-### 11.3. Thời gian và bộ nhớ đỉnh lúc resize
+### 11.3. Peak time and memory during resize
 
-Rehash thường dùng mảng bucket mới có `m'` ô, nên trong thời điểm chuyển đổi có thể tồn tại **cả mảng bucket cũ lẫn mới**. Chi phí bộ nhớ tăng tạm thời khoảng `O(m+m')` cho các con trỏ bucket, ngoài `O(n)` bộ nhớ nút. Nếu di chuyển bằng cách **nối lại nút** như ví dụ, không cần tạo bản sao tất cả payload. Nếu cấu trúc sao chép từng entry, bộ nhớ đỉnh có thể lớn hơn.
+Rehashing usually uses a new bucket array of `m'` slots, so during the transition **both old and new bucket arrays** may coexist. Memory temporarily rises by roughly `O(m+m')` for bucket pointers, in addition to `O(n)` node memory. Moving by **relinking nodes** as in our example avoids copying all payloads. If a structure copies each entry, peak memory can be higher.
 
-Với hệ thống chạy đồng thời, không thể để các luồng khác đi theo bucket đang bị relink mà không có cơ chế đồng bộ. Một số triển khai chuyên dụng dùng khóa, phân vùng, chuyển dần hoặc thuật toán không khóa có chứng minh riêng; đó là yêu cầu cao hơn ví dụ trong bài.
+In concurrent systems, other threads must not traverse buckets being relinked without synchronization. Specialized implementations use locks, striping, incremental migration, or lock-free algorithms with separate proofs; that goes well beyond the lesson's example.
 
-## 12. So sánh separate chaining với open addressing
+## 12. Comparing separate chaining with open addressing
 
-Va chạm không bắt buộc phải giải bằng danh sách liên kết. **Open addressing** (*địa chỉ mở*) đặt entry trực tiếp trong mảng bucket và tìm ô bằng một **chuỗi thăm dò** như tuyến tính, bậc hai hoặc băm kép.
+Collisions do not have to be solved with linked lists. **Open addressing** places entries directly in the bucket array and searches slots via a **probe sequence** such as linear, quadratic, or double hashing.
 
-| Tiêu chí | Separate chaining bằng linked list | Open addressing |
+| Criterion | Linked-list separate chaining | Open addressing |
 | --- | --- | --- |
-| Khi hai khóa cùng bucket | Giữ cả hai trong chuỗi của bucket | Thăm dò ô khác theo quy tắc |
-| `alpha=n/m` | Có thể **lớn hơn 1** | Thường phải nhỏ hơn 1 để còn ô trống (trừ biến thể đặc biệt) |
-| Xóa | Tháo nút khỏi chuỗi | Cần quản lý tombstone hoặc phục hồi đường dò đúng cách |
-| Cấp phát | Có thể cấp phát từng nút | Thường entry nằm ngay trong mảng ô |
-| Tính cục bộ bộ nhớ | Nút có thể rải rác, nhiều pointer chasing | Thường thuận lợi hơn cho cache khi thiết kế tốt |
-| Kích thước phụ | `O(m+n)`; mỗi nút mang thêm liên kết | Mảng bucket chứa entry và metadata |
-| Worst-case tra cứu | Có thể `O(n)` | Cũng có thể `O(n)` |
-| Resize | Phân phối lại các entry vào mảng bucket mới | Tái chèn/rehash entry theo chuỗi thăm dò của mảng mới |
+| When two keys share a bucket | Keep both in the bucket's chain | Probe other slots by rule |
+| `alpha=n/m` | Can **exceed 1** | Usually must be under 1 to keep free slots (aside from special variants) |
+| Deletion | Unlink node from chain | Must manage tombstones or properly repair probe paths |
+| Allocation | Can allocate per node | Entries usually sit directly inside the slot array |
+| Memory locality | Nodes may scatter, lots of pointer chasing | Often more cache-friendly when well designed |
+| Space overhead | `O(m+n)`; each node carries an extra link | Slot array holds entries and metadata |
+| Worst-case lookup | Can be `O(n)` | Can also be `O(n)` |
+| Resize | Redistribute entries into new bucket array | Reinsert/rehash entries along probe sequences of new array |
 
-Không nên kết luận “chaining luôn nhanh hơn” hoặc “open addressing luôn nhanh hơn”. Kết quả phụ thuộc kích thước khóa/giá trị, phân bố hash, thuật toán dò, tải, số lần xóa, bộ nhớ, cache và triển khai cụ thể.
+Never claim "chaining is always faster" or "open addressing is always faster". Outcomes depend on key/value sizes, hash distribution, probing algorithm, load, deletion frequency, memory, caches, and concrete implementation.
 
-**Điểm cốt lõi:** separate chaining xử lý collision bằng cách cho **mỗi bucket chứa một collection**, trong bài này là linked list. Open addressing xử lý collision bằng việc **chọn vị trí khác trong cùng mảng**.
+**Core distinction:** separate chaining resolves collisions by giving **each bucket a collection**, here a linked list. Open addressing resolves collisions by **picking another slot in the same array**.
 
-## 13. Chọn hàm băm và quy tắc bằng nhau cho khóa
+## 13. Choosing hash functions and key equality rules
 
-Một bảng băm chỉ đúng nếu các thành phần nhất quán:
+A hash table is only correct if its parts agree:
 
 ```text
-key ─► hash(key) ─► bucket index ─► duyệt chain ─► equals(node.key, key)
+key ─► hash(key) ─► bucket index ─► scan chain ─► equals(node.key, key)
 ```
 
-### 13.1. Quy tắc `equal ⇒ same hash`
+### 13.1. The `equal ⇒ same hash` rule
 
-Nếu `a` và `b` được map coi là bằng nhau nhưng `hash(a)` và `hash(b)` dẫn tới hai bucket khác nhau, `put(a,v)` rồi `find(b)` có thể **không tìm được** entry. Vì vậy:
+If `a` and `b` are treated as equal by the map yet `hash(a)` and `hash(b)` lead to different buckets, `put(a,v)` followed by `find(b)` can **fail to find** the entry. Therefore:
 
-> Nếu hai khóa bằng nhau theo comparator/equality dùng trong map, hàm hash phải cho cùng kết quả.
+> If two keys are equal under the map's comparator/equality, the hash function must return the same result.
 
-Ngược lại, hai khóa có cùng hash vẫn có thể **khác nhau**; đây là lý do luôn phải gọi `equals` trong chuỗi.
+Conversely, two keys with the same hash can still be **different**; this is why `equals` must always be checked along the chain.
 
-### 13.2. Khóa có thể thay đổi và vấn đề vị trí cũ
+### 13.2. Mutable keys and the stale-location problem
 
-Trong một số ngôn ngữ, khóa là đối tượng chứa nhiều trường. Nếu thay đổi trường tham gia `hash` hoặc `equals` sau khi thêm vào map, kết quả tra cứu có thể hỏng. Giải pháp phổ biến:
+In some languages, keys are multi-field objects. Mutating a field participating in `hash` or `equals` after adding to a map can break lookups. Common solutions:
 
-- Dùng khóa **bất biến** (*immutable*), như số nguyên hoặc chuỗi.
-- Nếu khóa cần thay đổi, **xóa entry bằng khóa cũ** rồi **chèn lại bằng khóa mới**, dưới cơ chế sở hữu và đồng bộ phù hợp.
-- Không tự sửa trực tiếp `node.key` nếu không rehash và xử lý nguy cơ trùng với khóa khác.
+- Use **immutable** keys, such as integers or strings.
+- If a key must change, **delete the entry under the old key** and **reinsert under the new key**, under proper ownership and synchronization.
+- Do not directly mutate `node.key` without rehashing and handling collision risks with other keys.
 
-### 13.3. Khóa chuỗi Unicode và chuẩn hóa
+### 13.3. Unicode string keys and normalization
 
-Hai chuỗi tiếng Việt có thể trông giống nhau nhưng dùng các dãy code point khác nhau, ví dụ một chữ có dấu được dựng sẵn và dạng base + dấu kết hợp. Nếu ứng dụng muốn chúng là **cùng một khóa logic**, hãy áp dụng **cùng chính sách chuẩn hóa Unicode** trước khi thêm và tìm. Không được chuẩn hóa khi tra mà không chuẩn hóa khi ghi hoặc ngược lại. Tương tự, so sánh không phân biệt hoa/thường phải được thiết kế đồng bộ với hàm hash.
+Two Vietnamese strings can look identical yet use different code-point sequences, such as a precomposed accented letter vs. base character plus combining mark. If the application wants them to be **the same logical key**, apply **the same Unicode normalization policy** before insertion and lookup. Do not normalize on lookup without normalizing on write, or vice versa. Similarly, case-insensitive comparison must be designed in lockstep with the hash function.
 
-Việc sử dụng một hàm hash tốt **không tự giải quyết ngữ nghĩa equality**; ngược lại, equality đúng vẫn không tự đảm bảo phân bố bucket đều.
+Using a good hash function **does not by itself resolve equality semantics**; conversely, right equality still does not guarantee uniform bucket distribution.
 
-## 14. An toàn trước đầu vào đối kháng và va chạm có chủ ý
+## 14. Safety against adversarial inputs and intentional collisions
 
-Với khóa thông thường phân bố tốt, average lookup của hash table có thể gần `O(1)`. Nhưng một tác nhân biết hoặc đoán được hàm hash có thể gửi **nhiều khóa khác nhau cùng bucket**. Khi đó chuỗi liên kết dài, thao tác có thể mất `O(n)`, và xử lý `n` lần chèn có kiểm tra trùng vào cùng một bucket có thể thành `O(n^2)` tổng thời gian.
+With normal well-distributed keys, hash table average lookup can be near `O(1)`. Yet an actor who knows or guesses the hash function can send **many distinct keys targeting the same bucket**. Chains then grow long, operations can cost `O(n)`, and processing `n` duplicate-checking inserts into one bucket can become `O(n^2)` total time.
 
-Ví dụ hàm băm minh họa `bucket(k)=k%5` có collision dễ tạo:
+The illustrative hash `bucket(k)=k%5` has easily crafted collisions:
 
 ```text
 0, 5, 10, 15, 20, 25, ...
-→ đều vào bucket 0
+→ all go to bucket 0
 ```
 
-Khi bảng băm nhận khóa từ người dùng không tin cậy, có thể cân nhắc:
+When a hash table accepts keys from untrusted users, consider:
 
-- **Hàm băm có seed ngẫu nhiên hoặc băm có khóa bí mật** để khó dự đoán va chạm, tùy môi trường và mô hình đe dọa.
-- **Giới hạn độ dài input, số lượng entry, thời gian xử lý** và theo dõi độ dài chain bất thường.
-- **Cấu trúc bucket chuyển sang cây cân bằng** khi chuỗi dài theo một ngưỡng thiết kế, với điều kiện so sánh khóa phù hợp; một số thư viện có cơ chế tương tự.
-- **Resize** để giảm `alpha` trong trường hợp bình thường, nhưng nhớ: **resize không loại được một tấn công khiến các khóa vẫn va chạm sau nén**.
+- **Random-seeded or secret-keyed hashing** to make collisions hard to predict, depending on environment and threat model.
+- **Limiting input lengths, entry counts, processing time**, and monitoring abnormal chain lengths.
+- **Bucket structures switching to balanced trees** when a chain exceeds a design threshold, given suitable key ordering; some libraries do something similar.
+- **Resizing** to reduce `alpha` in normal cases, while remembering: **resizing does not stop an attack whose keys still collide after compression**.
 
-Một hàm băm dùng cho hash table **không đồng nghĩa hàm băm mật mã**. Hash không dùng để che giấu mật khẩu hoặc xác minh chữ ký; ngược lại, các cơ chế chống hash-flooding nên được chọn theo yêu cầu an ninh thực tế, không dựa vào ví dụ số nguyên `k%m` ở phần học thuật.
+A hash function for a hash table **is not a cryptographic hash function**. Hashing does not hide passwords or verify signatures; conversely, hash-flooding defenses should match real security requirements, not the academic `k%m` integer example.
 
-## 15. Đánh đổi bộ nhớ, cache và vòng đời nút
+## 15. Trade-offs in memory, caching, and node lifecycle
 
-Separate chaining có một lợi thế là thao tác chèn/xóa sau khi đã tìm đúng vị trí thường chỉ thay đổi **một vài liên kết**. Tuy nhiên, nó trả phí:
+Separate chaining has the advantage that inserting or deleting once the location is found usually modifies only **a few links**. However, it pays costs:
 
-1. **Nhiều cấp phát nhỏ:** mỗi nút có thể là một object riêng; allocator phải quản lý nhiều vùng nhớ.
-2. **Chi phí con trỏ:** `next` tăng hằng số bộ nhớ trên mỗi entry, ngoài key/value và metadata object.
-3. **Tính cục bộ bộ nhớ kém hơn:** duyệt chain có thể nhảy tới nhiều vị trí RAM, gây cache miss so với mảng entry liền nhau.
-4. **Phân mảnh:** các nút cấp phát/xóa nhiều lần có thể làm bố trí bộ nhớ kém thuận lợi.
-5. **Tham chiếu và quyền sở hữu:** sau khi xóa, node không còn thuộc bảng; nếu code native giải phóng node rồi dùng lại con trỏ là *use-after-free*. Nếu không giải phóng khi cần, có thể rò rỉ.
+1. **Many small allocations:** each node can be a separate object; the allocator must manage many regions.
+2. **Pointer overhead:** `next` adds a memory constant per entry, besides key/value and object metadata.
+3. **Worse memory locality:** scanning a chain can jump across RAM addresses, causing cache misses compared to contiguous entry arrays.
+4. **Fragmentation:** repeated node allocation/deallocation can hurt memory layout.
+5. **References and ownership:** after deletion, a node no longer belongs to the table; in native code, freeing a node and reusing its pointer is *use-after-free*. Failing to free when needed leaks memory.
 
-Trong Python có garbage collector, sau khi tách node khỏi chain, node có thể tiếp tục sống nếu đối tượng khác còn tham chiếu tới nó. Việc gán `current.next = None` trong `delete` giúp nút bị tách **không giữ cả phần còn lại của chuỗi** nếu nó được tham chiếu bên ngoài. Trong C/C++, phải xác định rõ ai **sở hữu** và giải phóng node; đặt `buckets[i]=null` không tự `delete` các node đã bị mất đường truy cập.
+In Python with garbage collection, after detaching a node from a chain, the node can stay alive if another object still references it. Setting `current.next = None` in `delete` ensures the detached node **does not keep the rest of the chain alive** if referenced externally. In C/C++, clearly define who **owns** and frees nodes; setting `buckets[i]=null` does not automatically `delete` orphaned nodes.
 
-### 15.1. Tổng bộ nhớ
+### 15.1. Total memory
 
-Với `n` entry và `m` bucket:
+With `n` entries and `m` buckets:
 
 \[
 \operatorname{space}=O(m+n)
 \]
 
-chưa tính chi phí nội dung khóa và giá trị nếu chúng có kích thước thay đổi. Giữ `alpha=n/m` gần một hằng số dương theo chính sách resize thường dẫn tới `m=\Theta(n)` (sau giai đoạn khởi tạo và không tính các trường hợp biên nhỏ), nên tổng bộ nhớ có thể diễn đạt `O(n)` theo số entry, nhưng hằng số có thể đáng kể vì mảng bucket và node riêng.
+excluding key and value contents if they vary in size. Keeping `alpha=n/m` near a positive constant via resize policies usually leads to `m=\Theta(n)` (beyond initial small sizes and edge cases), so total memory can be expressed as `O(n)` in entry count, though constant factors can be significant due to bucket array and per-node overhead.
 
-### 15.2. Khi nào có thể chọn container bucket khác?
+### 15.2. When to choose another bucket container?
 
-- **Danh sách liên kết:** thao tác nối/tháo thuận tiện, nhưng pointer chasing.
-- **Mảng/vector nhỏ trong bucket:** có thể giảm cấp phát riêng và cải thiện cache; xóa phần tử có thể phải dịch.
-- **Cây cân bằng:** phù hợp khi muốn giảm chi phí truy vấn của chuỗi va chạm rất dài xuống gần `O(log L)`, nhưng tăng độ phức tạp triển khai và chi phí so sánh.
+- **Linked list:** convenient link/unlink operations, yet pointer chasing.
+- **Small array/vector per bucket:** can reduce individual allocations and improve cache locality; element removal may require shifting.
+- **Balanced tree:** suitable when wanting to reduce lookup cost on very long collision chains toward `O(log L)`, at the cost of implementation complexity and comparison requirements.
 
-Việc chọn container bucket không đổi ý tưởng **mảng bucket + nhiều entry trong cùng bucket**, nhưng ảnh hưởng cả chi phí thời gian, bộ nhớ và bất biến bên trong.
+Changing the bucket container preserves the **bucket array + multiple entries per bucket** idea, while altering time cost, memory cost, and internal invariants.
 
-## 16. Ứng dụng thực tế: ánh xạ bài nộp và tập khóa đã xử lý
+## 16. Practical applications: submission mapping and processed key sets
 
-### 16.1. Lưu trạng thái bài nộp theo ID
+### 16.1. Storing submission status by ID
 
-Một hệ thống chấm bài có thể duy trì `submissionId → result`:
+A grading system can maintain `submissionId → result`:
 
 ```text
-put(102, None)          # Đã có bài nộp, chưa có kết quả
-put(107, 0)             # Đã chấm được 0 điểm
+put(102, None)          # Submission received, not yet graded
+put(107, 0)             # Graded with score 0
 find(102) → Present(None)
 find(107) → Present(0)
 find(999) → Missing
 ```
 
-Nếu `102` và `107` trùng bucket, separate chaining phải giữ **cả hai node**. Khi cập nhật `102 → 9`, thao tác `put` cần tìm đúng node `102` trong chain và đổi value, không tạo khóa `102` thứ hai. **Không được gộp Missing với Present(None)** hoặc coi điểm `0` là vắng mặt.
+If `102` and `107` share a bucket, separate chaining must keep **both nodes**. When updating `102 → 9`, `put` must locate node `102` in the chain and update its value without creating a second key `102`. **Do not conflate Missing with Present(None)** or treat score `0` as absent.
 
-### 16.2. Hash set cũng có thể dùng chaining
+### 16.2. Hash sets can also use chaining
 
-Hash set chỉ cần lưu **khóa** chứ không có value riêng:
+A hash set only needs to store **keys** without a separate value:
 
 ```text
-contains(k): tìm trong chain của bucket(k)
-add(k):      nếu chưa có k, thêm node chứa k
-remove(k):   nếu có k, tháo node
+contains(k): search in chain of bucket(k)
+add(k):      if k absent, add node holding k
+remove(k):   if k present, unlink node
 ```
 
-Các bất biến về **đúng bucket, không trùng khóa, không tạo vòng và size bằng tổng node** vẫn được giữ. Khi bài toán chỉ cần đánh dấu đỉnh đã thăm trong BFS/DFS hoặc ID đã xử lý, một **set** thường diễn đạt ý định rõ hơn map `key → True`, trừ khi cần lưu thêm trạng thái đi kèm.
+The invariants of **right bucket, unique keys, no cycles, and size equal to node count** still hold. When a problem only needs to mark visited vertices in BFS/DFS or processed IDs, a **set** usually expresses intent clearer than a `key → True` map, unless extra state must be attached.
 
-### 16.3. Khi không nên chọn hash table
+### 16.3. When not to choose a hash table
 
-Nếu cần duyệt khóa theo thứ tự, tìm phần tử nhỏ nhất/lớn nhất hoặc truy vấn khoảng `[a,b]`, **cây tìm kiếm cân bằng** thường thích hợp hơn hash map thuần túy. Nếu dữ liệu có ít phần tử, mảng cặp khóa–giá trị có thể đơn giản và tiết kiệm hơn trong thực tế. Nếu cần thứ tự FIFO/LIFO, hãy dùng queue/stack tương ứng, không ép hash table giải quyết điều mà hợp đồng của nó không hỗ trợ.
+If you need sorted key iteration, minimum/maximum element queries, or range queries `[a,b]`, a **balanced search tree** is usually more suitable than a pure hash map. If data has very few elements, an array of key–value pairs can be simpler and more economical in practice. If FIFO/LIFO order is required, use a queue/stack accordingly rather than forcing a hash table to support something absent from its contract.
 
-## 17. Lỗi thường gặp
+## 17. Common mistakes
 
-1. **Ghi đè `buckets[i]` khi va chạm** mà không giữ liên kết tới nút cũ.
-2. **Dùng `hash(k)` như bằng chứng hai khóa bằng nhau**; hash trùng không đồng nghĩa equality trùng.
-3. **Không quét chuỗi trước khi chèn** khi map yêu cầu mỗi khóa duy nhất, tạo hai node cùng key.
-4. **Tăng `size` khi cập nhật giá trị** của một khóa đã có.
-5. **Giảm `size` khi xóa khóa không tồn tại**, khiến size không bằng tổng node.
-6. **Xóa đầu nhưng không đổi `buckets[i]`**, làm node đã xóa vẫn là đầu chuỗi.
-7. **Xóa giữa nhưng không nối lại `previous.next`**, làm mất các node phía sau.
-8. **Rehash chỉ mảng bucket, không tái phân phối nút** theo `new_m`.
-9. **Sửa `node.next` trước khi lưu node kế tiếp** khi rehash, khiến mất đường duyệt chuỗi cũ.
-10. **Tin rằng `alpha<1` đảm bảo không va chạm** hoặc đảm bảo mọi chain ngắn.
-11. **Khẳng định lookup `O(1)` worst-case** mà không nêu giả thiết hash đều hoặc biện pháp giới hạn độ dài bucket.
-12. **Dùng khóa có hash/equality thay đổi sau khi chèn**, khiến lookup đi sai bucket.
-13. **Nhầm `value=None` với khóa thiếu**, khiến `find` báo sai.
-14. **Không xử lý tài nguyên sau delete/clear**, dẫn tới giữ node lâu không cần thiết hoặc rò rỉ bộ nhớ.
-15. **Đưa ví dụ `key % m` vào ứng dụng nhận input đối kháng** mà không xem xét hash flooding.
-16. **Tự sửa chain từ ngoài lớp hash map**, khiến bất biến nội bộ không còn được bảo vệ.
+1. **Overwriting `buckets[i]` on collision** instead of keeping links to existing nodes.
+2. **Using `hash(k)` as proof two keys are equal**; matching hashes do not mean matching equality.
+3. **Failing to scan the chain before inserting** when a map requires unique keys, creating two nodes with the same key.
+4. **Incrementing `size` when updating the value** of an existing key.
+5. **Decrementing `size` when deleting a non-existent key**, making size differ from node count.
+6. **Deleting the head without updating `buckets[i]`**, leaving the deleted node as the chain head.
+7. **Deleting a middle node without relinking `previous.next`**, losing subsequent nodes.
+8. **Rehashing only the bucket array without redistributing nodes** under `new_m`.
+9. **Overwriting `node.next` before saving the next node** during rehash, losing the rest of the old chain.
+10. **Believing `alpha<1` guarantees zero collisions** or guarantees every chain is short.
+11. **Claiming `O(1)` worst-case lookup** without stating uniform-hash assumptions or bucket-length bounds.
+12. **Using keys whose hash/equality mutates after insertion**, sending lookups to the wrong bucket.
+13. **Confusing `value=None` with a missing key**, causing `find` to misreport.
+14. **Not releasing resources after delete/clear**, retaining nodes longer than needed or leaking memory.
+15. **Putting the `key % m` example into an application accepting adversarial input** without considering hash flooding.
+16. **Modifying chains directly from outside the hash map class**, leaving internal invariants unprotected.
 
-## 18. Kiểm thử các trường hợp biên
+## 18. Testing edge cases
 
-Đừng chỉ kiểm thử những khóa đi vào bucket khác nhau. Bộ kiểm thử tốt phải cố tình tạo **va chạm** rồi kiểm tra từng trường hợp:
+Do not test only keys landing in different buckets. A strong test suite intentionally triggers **collisions** and verifies each case:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Tìm khóa trên bảng rỗng | `Missing` |
-| Tìm khóa vắng mặt trong bucket không rỗng | `Missing`, không trả nhầm node khác |
-| Thêm nhiều khóa va chạm | Tất cả tìm lại được với value chính xác |
-| Chèn cùng khóa lần hai | Chỉ cập nhật value, `size` không đổi |
-| Lưu giá trị `None` | `find` trả `Present(None)`, không phải `Missing` |
-| Xóa đầu chain | Đầu bucket đổi sang node kế tiếp |
-| Xóa node giữa chain | Các node trước/sau vẫn liên kết đúng |
-| Xóa node cuối chain | `next` của node trước trở thành `null` |
-| Xóa node duy nhất | Bucket trở lại `null` |
-| Xóa khóa không có | Không thay đổi map và `size` |
-| Resize ngay khi vượt ngưỡng | Mọi khóa được tìm trong bucket mới, `size` giữ nguyên |
-| Khóa nguyên âm | Chỉ số trong `0..m-1` theo modulo của Python |
-| Tạo chuỗi collision dài | Không tạo vòng hoặc mất nút; độ trễ tăng có thể đo |
+| Lookup on empty table | `Missing` |
+| Lookup absent key in non-empty bucket | `Missing`, does not wrongly return another node |
+| Insert multiple colliding keys | All remain retrievable with exact values |
+| Insert same key a second time | Only updates value, `size` unchanged |
+| Store `None` value | `find` returns `Present(None)`, not `Missing` |
+| Delete chain head | Bucket head advances to next node |
+| Delete middle node | Preceding/following nodes stay properly linked |
+| Delete tail node | Previous node's `next` becomes `null` |
+| Delete sole node | Bucket returns to `null` |
+| Delete absent key | Map and `size` unchanged |
+| Resize right upon crossing threshold | All keys found in new buckets, `size` preserved |
+| Negative integer keys | Index in `0..m-1` under Python modulo |
+| Create long collision chain | No cycles or lost nodes; latency growth measurable |
 
-### 18.1. Một kiểm thử va chạm cố định
+### 18.1. A fixed collision test
 
 ```python
 table = ChainedHashMap(bucket_count=8)
-keys = [2, 10, 18, 26, 34]  # Tất cả có k % 8 == 2
+keys = [2, 10, 18, 26, 34]  # All satisfy k % 8 == 2
 
 for k in keys:
     assert table.put(k, k * 10)
@@ -775,7 +775,7 @@ assert len(table) == 5
 for k in keys:
     assert table.find(k) == (True, k * 10)
 
-# Xóa một nút giữa chuỗi, rồi xóa các nút còn lại.
+# Delete a middle node, then delete the remaining nodes.
 assert table.delete(18) == (True, 180)
 assert table.validate()
 
@@ -787,75 +787,75 @@ assert len(table) == 0
 assert all(chain == [] for chain in table.buckets_view())
 ```
 
-Thử nghiệm này đặt `size=5`, `m=8`, `alpha=0.625`, nên chưa có rehash vì ngưỡng trong code là `0.75`. Nó kiểm tra đúng các thao tác trên **một chain dài**. Kiểm thử rehash tách riêng giúp phát hiện các lỗi chuyển mảng bucket và sai chỉ số.
+This test sets `size=5`, `m=8`, `alpha=0.625`, so no rehash occurs since the code threshold is `0.75`. It tests operations cleanly on **a long chain**. Testing rehash separately helps catch bucket-migration and index bugs.
 
-### 18.2. Đối chiếu với mô hình tham chiếu
+### 18.2. Cross-checking against a reference model
 
-Trong Python, có thể dùng `dict` làm **mô hình oracle** cho bảng băm nguyên:
+In Python, `dict` can serve as an **oracle model** for an integer hash table:
 
 ```text
-1. Sinh ngẫu nhiên put(key, value), find(key), delete(key).
-2. Cập nhật dict tham chiếu theo cùng quy tắc.
-3. Sau mỗi bước so sánh (found, value), size và tất cả khóa.
-4. Gọi validate() để kiểm tra đúng bucket, không trùng khóa,
-   tổng node = size và không có chu trình.
+1. Randomly generate put(key, value), find(key), delete(key).
+2. Update reference dict under the same rules.
+3. After each step, compare (found, value), size, and all keys.
+4. Call validate() to verify right buckets, no duplicate keys,
+   total nodes = size, and no cycles.
 ```
 
-Nên cố ý dùng một tập khóa tạo va chạm theo modulo hiện tại, chèn/cập nhật/xóa `None`, thử số nguyên âm và kích hoạt nhiều lần resize. `validate()` cần quét toàn bộ `m+n` nên chỉ dùng trong test/debug; nếu gọi sau mọi `put` trong production, nó sẽ làm mất lợi ích tra cứu nhanh.
+Intentionally include a key set colliding under the current modulo, insert/update/delete `None`, try negative integers, and trigger multiple resizes. `validate()` scans the entire `m+n`, so call it only in tests/debugging; calling it after every `put` in production would erase fast lookup benefits.
 
-## 19. Bài tập tự luyện
+## 19. Practice exercises
 
-**Bài 1.** Với `m=7`, `h(k)=k`, các khóa `8, 15, 22, 9, 16` đi vào bucket nào? Nếu luôn chèn vào đầu chain, hãy vẽ mảng bucket sau khi thêm theo thứ tự trên.
+**Exercise 1.** With `m=7`, `h(k)=k`, which buckets do keys `8, 15, 22, 9, 16` go into? If always inserting at the head of a chain, draw the bucket array after adding them in that order.
 
-*Gợi ý:* `8,15,22` đều vào bucket `1`, còn `9,16` vào bucket `2`. Chuỗi ở bucket `1` từ đầu là `22→15→8`; bucket `2` là `16→9`.
+*Hint:* `8,15,22` all go to bucket `1`, while `9,16` go to bucket `2`. The chain in bucket `1` from head is `22→15→8`; bucket `2` is `16→9`.
 
-**Bài 2.** Bảng trên đã có khóa `15` với value `"B"`. Nếu thực hiện `put(15, "B2")`, `size` và chuỗi có thay đổi số nút không?
+**Exercise 2.** The table above already holds key `15` with value `"B"`. If `put(15, "B2")` executes, do `size` and the chain's node count change?
 
-*Gợi ý:* `size` không đổi; chỉ cập nhật value của node khóa `15`.
+*Hint:* `size` stays unchanged; only the value on key `15`'s node is updated.
 
-**Bài 3.** Một bucket là `K3 → K2 → K1 → null`. Hãy mô tả cập nhật liên kết khi xóa lần lượt (a) `K3`, (b) `K2` từ trạng thái ban đầu, (c) `K1` từ trạng thái ban đầu, (d) nút duy nhất.
+**Exercise 3.** A bucket is `K3 → K2 → K1 → null`. Describe the link updates when deleting from the initial state: (a) `K3`, (b) `K2`, (c) `K1`, (d) sole node.
 
-*Gợi ý:* Xóa đầu đổi head; xóa giữa/đuôi nối `previous.next` qua node cần xóa; xóa nút duy nhất đặt head thành `null`.
+*Hint:* Deleting head updates head; deleting middle/tail links `previous.next` past the deleted node; deleting sole node sets head to `null`.
 
-**Bài 4.** Tính load factor khi `n=18`, `m=6`. Chaining có hợp lệ không? Có kết luận mọi chain dài đúng 3 không?
+**Exercise 4.** Compute load factor when `n=18`, `m=6`. Is chaining valid? Can we conclude every chain has length 3?
 
-*Gợi ý:* `alpha=3`, chaining vẫn hợp lệ. Chỉ biết **trung bình** theo bucket, không biết phân bố từng bucket.
+*Hint:* `alpha=3`, chaining remains valid. That gives only the **average** per bucket, not each bucket's distribution.
 
-**Bài 5.** Với `m=4`, một entry `key=13` nằm ở bucket nào? Nếu rehash sang `m=8`, phải chuyển tới bucket nào? Vì sao chỉ thay kích thước mảng sẽ gây lỗi?
+**Exercise 5.** With `m=4`, which bucket does entry `key=13` sit in? If rehashed to `m=8`, which bucket must it move to? Why does resizing only the array fail?
 
-*Gợi ý:* `13%4=1`, `13%8=5`. `find` sau resize sẽ tìm ở bucket `5`, nên entry phải được đưa tới đó.
+*Hint:* `13%4=1`, `13%8=5`. `find` after resize searches bucket `5`, so the entry must be moved there.
 
-**Bài 6.** Giả sử `n=100`, `m=1000`, tất cả khóa va chạm vào bucket `7`. Thời gian tìm trong bucket ấy trường hợp xấu nhất là bao nhiêu? Việc tăng `m` có đảm bảo khắc phục không?
+**Exercise 6.** Suppose `n=100`, `m=1000`, and all keys collide in bucket `7`. What is the worst-case search time in that bucket? Does increasing `m` guarantee fixing it?
 
-*Gợi ý:* `O(n)` vì phải quét tới 100 node. Tăng `m` không đảm bảo khắc phục khi khóa tiếp tục va chạm trong cách nén mới; cần xem hash và mô hình đầu vào.
+*Hint:* `O(n)` because up to 100 nodes must be scanned. Increasing `m` does not guarantee fixing it if keys keep colliding under the new compression; inspect the hash and input model.
 
-**Bài 7.** Vì sao cần `old_next = node.next` trước khi relink một node sang `newBuckets` trong quá trình rehash?
+**Exercise 7.** Why is `old_next = node.next` needed before relinking a node into `newBuckets` during rehash?
 
-*Gợi ý:* Nếu thay `node.next` trước, con trỏ tới phần còn lại của chain cũ có thể mất, khiến một số entry không được chuyển.
+*Hint:* Replacing `node.next` first loses the pointer to the rest of the old chain, leaving some entries unmigrated.
 
-**Bài 8.** Thiết kế hàm `find(k)` cho phép lưu `None` làm value. Vì sao trả `None` trực tiếp không đủ?
+**Exercise 8.** Design `find(k)` allowing `None` to be stored as a value. Why is returning `None` directly insufficient?
 
-*Gợi ý:* Vì `Missing` và `Present(None)` phải khác nhau. Dùng `(found, value)` hoặc union `Missing | Present(value)`.
+*Hint:* Because `Missing` and `Present(None)` must be distinguishable. Use `(found, value)` or a union `Missing | Present(value)`.
 
-**Bài 9.** So sánh memory locality của linked-list chaining và open addressing khi số lượng phần tử lớn. Không biết trước đặc điểm khóa và số lần xóa, có thể khẳng định cái nào luôn nhanh hơn không?
+**Exercise 9.** Compare memory locality of linked-list chaining and open addressing when element count is large. Without knowing key traits and deletion frequency, can you claim one is always faster?
 
-*Gợi ý:* Linked list có thể gây pointer chasing; open addressing thường đặt dữ liệu gần nhau hơn. Nhưng chi phí collision, deletion, hash, resize và cache phụ thuộc workload; cần benchmark thực tế.
+*Hint:* Linked lists can cause pointer chasing; open addressing usually places data closer together. Yet collision, deletion, hashing, resize, and cache costs depend on workload; real benchmarks are needed.
 
-**Bài 10.** Một hệ thống nhận `username` Unicode làm khóa. Hai tên nhìn giống nhau có biểu diễn code point khác nhau. Cần quy định gì trước khi dùng hash map?
+**Exercise 10.** A system accepts Unicode `username` keys. Two visually identical names have different code-point representations. What must be specified before using a hash map?
 
-*Gợi ý:* Quy tắc chuẩn hóa và equality nhất quán với hash; chính sách chống ký tự đồng hình và xác thực là vấn đề riêng, không tự được giải quyết bởi hash.
+*Hint:* Normalization rules and equality consistent with hashing; homoglyph defense and authentication are separate concerns not solved automatically by hashing.
 
-## 20. Ghi nhớ trọng tâm
+## 20. Key takeaways
 
-- **Va chạm** xảy ra khi các khóa khác nhau ánh xạ vào **cùng bucket**; không đồng nghĩa các khóa bằng nhau.
-- **Separate chaining bằng linked list** lưu **một chuỗi nút ở mỗi bucket**; mỗi nút mang `key`, `value`, `next`.
-- **Bất biến chính:** mỗi khóa duy nhất, mọi nút nằm đúng bucket, chuỗi không có vòng, các entry truy cập được và `size` bằng tổng số nút.
-- **Tra cứu** vẫn phải so sánh khóa từng node trong bucket; `hash(a)==hash(b)` không bảo đảm `a==b`.
-- **Thêm mới** có thể nối đầu `O(1)` sau khi biết khóa vắng mặt, nhưng `put` của map phải tìm khóa trùng trước. **Cập nhật** khóa cũ không tăng `size`.
-- **Xóa** cần cập nhật đúng đầu chuỗi hoặc `previous.next`; xóa khóa vắng mặt không được làm đổi cấu trúc.
-- **Load factor** `alpha=n/m` là độ dài chain **trung bình theo bucket**; có thể lớn hơn 1 với chaining và không bảo đảm mọi chain đều ngắn.
-- Nếu hash phân bố đều và `alpha` được kiểm soát, tìm/chèn/xóa thường có thời gian **kỳ vọng `O(1)`**; trường hợp va chạm cực đoan vẫn có thể tới **`O(n)`**.
-- **Rehash** phải tính lại bucket của **mọi entry** theo số bucket mới; một lần rehash có chi phí `O(m'+n)`, nhưng có thể đạt chi phí khấu hao tốt khi tăng dung lượng hình học.
-- **Bộ nhớ** của chaining là `O(m+n)` cộng payload; chi phí linked list, cache locality, an toàn khóa và bảo vệ khỏi va chạm đối kháng đều ảnh hưởng lựa chọn.
+- **Collisions** occur when distinct keys map to the **same bucket**; they do not mean the keys are equal.
+- **Linked-list separate chaining** stores **a chain of nodes per bucket**; each node holds `key`, `value`, `next`.
+- **Main invariants:** unique keys, every node in the right bucket, acyclic chains, reachable entries, and `size` equals total node count.
+- **Lookup** must still compare keys at each node in the bucket; `hash(a)==hash(b)` does not guarantee `a==b`.
+- **Insertion** can prepend in `O(1)` once the key is known absent, yet a map's `put` must search for duplicate keys first. **Updating** an existing key does not increase `size`.
+- **Deletion** must update the chain head or `previous.next` properly; deleting an absent key must not alter the structure.
+- **Load factor** `alpha=n/m` is the **average** chain length per bucket; it can exceed 1 with chaining and does not guarantee every chain is short.
+- Under uniform hashing and controlled `alpha`, lookup/insert/delete typically run in **expected `O(1)`** time; extreme collisions can still reach **`O(n)`**.
+- **Rehashing** must recompute buckets for **every entry** under the new bucket count; one rehash costs `O(m'+n)`, yet geometric growth achieves good amortized cost.
+- **Memory** of chaining is `O(m+n)` plus payloads; linked-list overhead, cache locality, key stability, and adversarial collision defense all affect design choice.
 
-Khi đánh giá một bảng băm có va chạm, đừng dừng ở câu “hash table có `O(1)`”. Hãy hỏi **hàm băm phân bố khóa như thế nào, một bucket chứa bao nhiêu node, thao tác có phải tìm khóa trùng không, khi nào rehash và chuyện gì xảy ra ở trường hợp xấu nhất**. Chính những câu hỏi ấy giúp chuyển khái niệm hash table thành cấu trúc dữ liệu có bất biến rõ ràng và hiệu năng dự đoán được.
+When evaluating a hash table under collisions, do not stop at "hash tables are `O(1)`". Ask **how the hash spreads keys, how many nodes a bucket holds, whether operations must check duplicate keys, when rehashing happens, and what occurs in the worst case**. Those questions turn the hash table concept into a data structure with crisp invariants and predictable performance.

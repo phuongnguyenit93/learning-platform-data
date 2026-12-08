@@ -1,76 +1,76 @@
-# Độ đúng bộ phận, tính kết thúc và độ đúng toàn phần
+# Partial Correctness, Termination, and Total Correctness
 
-Một chương trình có thể trả về kết quả chính xác khi nó dừng, nhưng lại lặp vô hạn trên một số đầu vào. Một chương trình khác luôn dừng, nhưng đôi khi trả sai. Khi đánh giá thuật toán, **tính đúng của kết quả** và **khả năng hoàn tất phép tính** là hai yêu cầu độc lập cần được chứng minh.
+A program can return the exact right result when it halts, yet loop infinitely on some inputs. Another program always halts, yet sometimes returns wrong answers. When evaluating an algorithm, **correctness of results** and **ability to complete computation** are two independent requirements that must both be proven.
 
-Ví dụ, một hàm tính tổng từ 1 tới n có thể trả đúng \(\frac{n(n+1)}2\) với các đầu vào thử nghiệm. Điều đó chưa chứng minh rằng hàm không chạy mãi hoặc trả đúng với mọi n hợp lệ. Để giải quyết, khoa học máy tính tách ba khái niệm:
+For example, a function computing the sum from 1 to n may return \(\frac{n(n+1)}2\) rightly on test inputs. That does not prove the function never runs forever or returns rightly for every valid n. To address this, computer science separates three concepts:
 
-- **Độ đúng bộ phận (partial correctness):** Nếu chương trình bắt đầu ở trạng thái thỏa tiền điều kiện và **kết thúc bình thường**, trạng thái cuối thỏa hậu điều kiện.
-- **Tính kết thúc (termination):** Với đầu vào thuộc miền đã quy định, chương trình **không chạy vô hạn**; nó đạt một dạng kết thúc được đặc tả.
-- **Độ đúng toàn phần (total correctness):** Chương trình vừa **kết thúc** vừa **thỏa hậu điều kiện** trên toàn miền đầu vào được yêu cầu.
+- **Partial correctness:** If the program starts in a state satisfying the precondition and **terminates normally**, the final state satisfies the postcondition.
+- **Termination:** For inputs belonging to the prescribed domain, the program **does not run infinitely**; it reaches a specified form of termination.
+- **Total correctness:** The program both **terminates** and **satisfies the postcondition** across the entire required input domain.
 
-Bài học thuộc chương **Độ đúng chương trình**, nằm trong nền tảng khoa học máy tính: dùng logic, quy nạp, bất biến, hệ chuyển trạng thái và phân tích thuật toán để xây dựng phần mềm có hành vi dự đoán được. Các kỹ thuật được nối với chương trình trên hệ điều hành, thao tác trên cấu trúc dữ liệu, truy vấn dữ liệu và những hoạt động có thể thất bại hoặc không phản hồi.
+This lesson belongs to the **Program Correctness** chapter within computer science fundamentals: using logic, induction, invariants, state transition systems, and algorithm analysis to build software with predictable behavior. These techniques connect to programs running on operating systems, operations on data structures, data queries, and operations that may fail or become unresponsive.
 
-## 1. Bắt đầu bằng đặc tả: chương trình phải làm gì?
+## 1. Starting with a Specification: What Must the Program Do?
 
-Ta không thể nói một chương trình “đúng” nếu chưa chỉ rõ **đúng đối với yêu cầu nào**. Một đặc tả thường gồm:
+We cannot say a program is “correct” without specifying **correct with respect to which requirement**. A specification typically consists of:
 
-- **Tiền điều kiện** \(P\): thuộc tính của trạng thái và đầu vào trước khi chạy.
-- **Chương trình** \(C\): các câu lệnh hoặc quy tắc chuyển trạng thái.
-- **Hậu điều kiện** \(Q\): thuộc tính cần đúng khi chương trình hoàn thành bình thường.
-- **Quy ước kết thúc và lỗi:** trường hợp trả kết quả, trả trạng thái lỗi, ném ngoại lệ, timeout hoặc bị hủy.
+- **Precondition** \(P\): property of state and inputs before execution.
+- **Program** \(C\): statements or state transition rules.
+- **Postcondition** \(Q\): property that must hold when the program completes normally.
+- **Termination and error conventions:** returning a result, returning an error state, throwing an exception, timing out, or being canceled.
 
-Ví dụ, với thuật toán tìm ƯCLN, có thể chọn tiền điều kiện \(a,b\in\mathbb N_0\) và \(a+b>0\), hậu điều kiện là kết quả \(g\) thỏa \(g=\gcd(a,b)\). Nếu không nói rõ miền đầu vào, những trường hợp như số âm hoặc cặp \((0,0)\) có thể làm các bản hiện thực bất đồng về kết quả.
+For instance, for the GCD algorithm, one can choose precondition \(a,b\in\mathbb N_0\) and \(a+b>0\), and postcondition that result \(g\) satisfies \(g=\gcd(a,b)\). Without specifying the input domain, cases such as negative numbers or the pair \((0,0)\) can cause implementations to disagree on outcomes.
 
-### 1.1. Bộ ba Hoare
+### 1.1. Hoare Triples
 
-Ký pháp nền tảng của logic chương trình là **bộ ba Hoare**:
+The foundational notation of program logic is the **Hoare triple**:
 
 \[
 \{P\}\;C\;\{Q\}.
 \]
 
-Theo cách hiểu **độ đúng bộ phận** thông dụng, ký pháp này phát biểu:
+Under the common **partial correctness** interpretation, this notation states:
 
-> Với mọi trạng thái ban đầu thỏa \(P\), nếu thực thi \(C\) kết thúc bình thường thì trạng thái cuối thỏa \(Q\).
+> For every initial state satisfying \(P\), if execution of \(C\) terminates normally, then the final state satisfies \(Q\).
 
-Ví dụ:
+Example:
 
 \[
 \{x\geq0\}\quad y:=x+1\quad\{y>x\}.
 \]
 
-Trong mô hình số nguyên toán học, phép gán tăng x lên một đơn vị và lưu vào y nên hậu điều kiện đúng, miễn thao tác hoàn tất theo ngữ nghĩa đã xác định. Nếu triển khai bằng kiểu số nguyên cố định có thể tràn, chứng minh cần bổ sung giả định hoặc tiền điều kiện về giới hạn giá trị.
+In a mathematical integer model, the assignment increments x by one and stores it in y, so the postcondition holds provided the operation completes per defined semantics. If implemented with a fixed-width integer type that can overflow, the proof must add assumptions or preconditions on value bounds.
 
-**Bộ ba Hoare cho độ đúng bộ phận không tự nói chương trình có dừng hay không.** Khi muốn diễn đạt độ đúng toàn phần, một số tài liệu dùng ký pháp \(\models_{\mathrm{tot}}\{P\}C\{Q\}\), hoặc viết “bộ ba Hoare cùng chứng minh tính dừng”. Ký pháp có thể khác nhau; nội dung hai nghĩa phải được phân biệt.
+**A Hoare triple for partial correctness does not by itself say whether the program halts.** To express total correctness, some texts use \(\models_{\mathrm{tot}}\{P\}C\{Q\}\), or write “Hoare triple together with a termination proof”. Notations may vary; the two meanings must be distinguished.
 
-### 1.2. Đầu vào hợp lệ không có nghĩa mọi đầu vào
+### 1.2. Valid Inputs Do Not Mean All Inputs
 
-Một đặc tả có thể cố ý hạn chế miền đầu vào. Với hàm căn bậc hai số thực, tiền điều kiện \(x\geq0\) có thể hợp lý; với một hàm cần chia cho b, tiền điều kiện \(b\ne0\) là cần thiết.
+A specification may intentionally restrict the input domain. For a real square-root function, precondition \(x\geq0\) can be reasonable; for a function dividing by b, precondition \(b\ne0\) is necessary.
 
-Nếu đầu vào không thỏa \(P\), bộ ba \(\{P\}C\{Q\}\) **không đưa ra cam kết** về hành vi trên đầu vào ấy. Trong hệ thống thật, việc từ chối đầu vào, ném ngoại lệ hoặc trả mã lỗi cần được quy định bằng một đặc tả bổ sung, không được âm thầm xem là đã chứng minh đúng.
+If an input does not satisfy \(P\), the triple \(\{P\}C\{Q\}\) **makes no commitment** about behavior on that input. In real systems, rejecting input, throwing exceptions, or returning error codes must be governed by an additional specification, not silently treated as already proven correct.
 
-Cũng cần phân biệt **tiền điều kiện** với một lời hứa của bên gọi: nếu một API công khai có thể bị gọi với dữ liệu tùy ý, chương trình phải kiểm tra hoặc xử lý việc tiền điều kiện không được đáp ứng theo hợp đồng của API.
+One must also distinguish a **precondition** from a caller promise: if a public API can be called with arbitrary data, the program must validate or handle unmet preconditions according to the API contract.
 
-## 2. Ba khái niệm: phát biểu hình thức và so sánh
+## 2. Three Concepts: Formal Statement and Comparison
 
-Cho \(S\) là tập trạng thái, \(P,Q\subseteq S\). Giả sử thực thi chương trình \(C\) theo ngữ nghĩa đã chọn tạo ra những vết trạng thái, có thể kết thúc bình thường, gặp lỗi hoặc chạy vô hạn.
+Let \(S\) be the set of states, \(P,Q\subseteq S\). Suppose executing program \(C\) under chosen semantics produces state traces that may terminate normally, encounter an error, or run infinitely.
 
-### 2.1. Độ đúng bộ phận
+### 2.1. Partial Correctness
 
-**Độ đúng bộ phận** phát biểu:
+**Partial correctness** states:
 
 \[
 \forall s_0\in P,\quad
-\text{nếu một thực thi của }C\text{ từ }s_0
-\text{ kết thúc bình thường ở }s_f,
-\text{ thì }s_f\in Q.
+\text{if an execution of }C\text{ from }s_0
+\text{ terminates normally at }s_f,
+\text{ then }s_f\in Q.
 \]
 
-Nếu ngữ nghĩa cho phép nhiều cách thực thi (ví dụ lịch trình các luồng), yêu cầu áp dụng cho **mọi thực thi kết thúc bình thường** được xét, không chỉ một đường đi thuận lợi.
+If the semantics permits multiple executions (such as thread schedules), the requirement applies to **all normally terminating executions** under consideration, not just one favorable path.
 
-Một chương trình **có thể lặp vô hạn trên mọi đầu vào** mà vẫn thỏa một bộ ba Hoare về độ đúng bộ phận, bởi vì không có lần kết thúc bình thường nào vi phạm hậu điều kiện. Đây là tính chất logic của mệnh đề kéo theo, **không phải** bằng chứng rằng chương trình hữu ích.
+A program **can loop infinitely on every input** and still satisfy a partial-correctness Hoare triple, because no normal termination violates the postcondition. This is a logical property of implication, **not** evidence that the program is useful.
 
-Ví dụ trong ngôn ngữ giả mã:
+Example in pseudocode:
 
 ~~~text
 WHILE true DO
@@ -78,72 +78,72 @@ WHILE true DO
 END WHILE
 ~~~
 
-Theo mô hình lý tưởng với lệnh SKIP luôn thực thi được và điều kiện luôn đúng, chương trình không kết thúc. Vì vậy bộ ba độ đúng bộ phận \(\{\mathrm{true}\}\ C\ \{\mathrm{false}\}\) vẫn có thể đúng theo **ngữ nghĩa chỉ xét kết thúc bình thường**: không tồn tại trạng thái cuối để phản bác hậu điều kiện. Nhưng chương trình rõ ràng **không đúng toàn phần** với tiền điều kiện true.
+In an ideal model where SKIP always executes and the condition is always true, the program never terminates. Thus the partial-correctness triple \(\{\mathrm{true}\}\ C\ \{\mathrm{false}\}\) can hold under **semantics considering only normal termination**: no final state exists to refute the postcondition. Clearly, however, the program is **not totally correct** under precondition true.
 
-### 2.2. Tính kết thúc
+### 2.2. Termination
 
-**Tính kết thúc** của C trên tiền điều kiện P phát biểu:
+**Termination** of C under precondition P states:
 
 \[
 \forall s_0\in P,\quad
-\text{mọi thực thi được xét của }C\text{ đều hữu hạn}.
+\text{every considered execution of }C\text{ is finite}.
 \]
 
-Với chương trình tất định, mỗi đầu vào dẫn tới tối đa một vết, nên chỉ cần chứng minh vết ấy hữu hạn. Với chương trình phi tất định hoặc đồng thời, từ một trạng thái có thể có nhiều vết: muốn bảo đảm kết thúc theo nghĩa mạnh, phải loại trừ **mọi vết vô hạn** được mô hình cho phép, hoặc phát biểu rõ giả định công bằng khi áp dụng.
+For deterministic programs, each input leads to at most one trace, so we only need to prove that trace is finite. For nondeterministic or concurrent programs, multiple traces may arise from one state: to guarantee termination in a strong sense, one must rule out **all infinite traces** permitted by the model, or explicitly state fairness assumptions where applicable.
 
-**Hữu hạn không tự động đồng nghĩa thành công.** Một chương trình có thể ném ngoại lệ sau hai lệnh, bị hủy hoặc trả mã lỗi. Vì thế khi chứng minh độ đúng toàn phần, cần quy định chương trình phải **kết thúc bình thường với kết quả hợp lệ**, hay kết thúc theo một tập kết quả đã được đặc tả gồm cả lỗi.
+**Finiteness does not automatically mean success.** A program might throw an exception after two instructions, be canceled, or return an error code. Hence when proving total correctness, one must specify whether the program must **terminate normally with a valid result**, or terminate in a specified set of outcomes including errors.
 
-### 2.3. Độ đúng toàn phần
+### 2.3. Total Correctness
 
-Trong mô hình chương trình tuần tự, không xét lỗi bất thường ngoài đặc tả, ta có:
+In a sequential program model without unspecified abnormal errors, we have:
 
 \[
-\boxed{\text{Độ đúng toàn phần}
-=\text{Độ đúng bộ phận}+\text{Tính kết thúc bình thường}.}
+\boxed{\text{Total correctness}
+=\text{Partial correctness}+\text{Normal termination}.}
 \]
 
-Với mọi trạng thái ban đầu thỏa \(P\), chương trình phải kết thúc bình thường và trạng thái cuối thỏa \(Q\).
+For every initial state satisfying \(P\), the program must terminate normally and the final state must satisfy \(Q\).
 
-| Câu hỏi | Độ đúng bộ phận | Tính kết thúc | Độ đúng toàn phần |
+| Question | Partial correctness | Termination | Total correctness |
 | --- | --- | --- | --- |
-| Khi kết thúc, kết quả có đúng không? | Có, theo hậu điều kiện | Chưa nói | Có |
-| Trên mọi đầu vào hợp lệ có hoàn tất không? | Chưa bảo đảm | Có, theo loại kết thúc đã nêu | Có |
-| Có thể đúng dù lặp vô hạn? | Có | Không | Không |
-| Có thể đúng dù trả sai kết quả? | Không, nếu trả sai trên đầu vào hợp lệ | Có | Không |
-| Cần chứng minh điều gì? | Bảo toàn tính chất và hậu điều kiện | Tiến triển tới kết thúc | Cả hai phần |
+| When halting, is the result right? | Yes, per postcondition | Unspecified | Yes |
+| Does it complete on all valid inputs? | Not guaranteed | Yes, per stated termination kind | Yes |
+| Can it hold even if looping infinitely? | Yes | No | No |
+| Can it hold even if returning wrong result? | No, if returning wrong on valid input | Yes | No |
+| What must be proven? | Preservation of properties and postcondition | Progress toward termination | Both parts |
 
-### 2.4. Bốn tình huống tương phản
+### 2.4. Four Contrasting Scenarios
 
-1. **Luôn dừng, luôn đúng:** Với \(n\geq0\), trả \(n(n+1)/2\) trong mô hình số nguyên không giới hạn. Đây là ví dụ chương trình có thể đúng toàn phần nếu phép tính được hiện thực theo ngữ nghĩa thích hợp.
-2. **Dừng nhưng sai:** Với \(n\geq0\), trả 0 cho mọi n khi yêu cầu tổng từ 1 đến n. Hàm dừng nhưng vi phạm hậu điều kiện khi \(n>0\).
-3. **Đúng nếu dừng nhưng có thể không dừng:** Một vòng lặp tìm phần tử trong danh sách chỉ trả khi tìm thấy, không có nhánh kết thúc khi phần tử vắng mặt. Với tiền điều kiện không bảo đảm phần tử tồn tại, tính đúng bộ phận có thể đúng nhưng tính kết thúc sai.
-4. **Không dừng và cũng có thể trả sai:** Một chương trình có đường đi lặp vô hạn cho một số đầu vào, còn trên đầu vào khác kết thúc với giá trị sai. Không thỏa cả hai yêu cầu.
+1. **Always halts, always right:** For \(n\geq0\), returns \(n(n+1)/2\) in an unbounded integer model. This is an example of a program that can be totally correct if the computation is implemented under appropriate semantics.
+2. **Halts but wrong:** For \(n\geq0\), returns 0 for every n when asked for the sum from 1 to n. The function halts yet violates the postcondition when \(n>0\).
+3. **Right if it halts, yet may not halt:** A loop searching for an element in a list returns only when found, with no exit branch when absent. Under a precondition not guaranteeing existence, partial correctness may hold while termination fails.
+4. **Does not halt and can also return wrong:** A program has an infinite-loop path for some inputs and terminates with a wrong value on others. It satisfies neither requirement.
 
-Một chương trình **luôn dừng** chưa chắc có độ đúng bộ phận; một chương trình có độ đúng bộ phận chưa chắc dừng. Đây là hai trục kiểm chứng độc lập.
+A program that **always halts** is not necessarily partially correct; a partially correct program does not necessarily halt. These are two independent axes of verification.
 
-## 3. Vết thực thi và cách xem một chương trình như hệ chuyển trạng thái
+## 3. Execution Traces and Viewing a Program as a State Transition System
 
-Ta có thể mô tả một chương trình bằng **cấu hình** \(c=(pc,\sigma)\), với \(pc\) là vị trí điều khiển và \(\sigma\) là trạng thái các biến. Quan hệ:
+We can describe a program using a **configuration** \(c=(pc,\sigma)\), where \(pc\) is the control location and \(\sigma\) is the state of variables. The relation:
 
 \[
 c\longrightarrow c'
 \]
 
-biểu thị một bước thực thi. Vết là dãy:
+denotes a single execution step. A trace is a sequence:
 
 \[
 c_0\to c_1\to\cdots\to c_k
 \]
 
-nếu kết thúc sau k bước, hoặc:
+if it terminates after k steps, or:
 
 \[
 c_0\to c_1\to c_2\to\cdots
 \]
 
-nếu kéo dài vô hạn.
+if it extends infinitely.
 
-Trong ví dụ vòng lặp:
+In a loop example:
 
 ~~~python
 def count_to_three() -> int:
@@ -153,122 +153,122 @@ def count_to_three() -> int:
     return x
 ~~~
 
-Trạng thái tại **đầu vòng lặp** lần lượt có x bằng \(0,1,2,3\). Ở x=3, điều kiện sai nên chương trình kết thúc với kết quả 3.
+The state at the **start of the loop** has x equal to \(0,1,2,3\) in turn. At x=3, the condition becomes false so the program terminates with result 3.
 
-Nếu đổi phép cập nhật thành x -= 1, từ x=0 ta có dãy \(0,-1,-2,\ldots\). Điều kiện x<3 vẫn đúng, nên trong mô hình số nguyên toán học không giới hạn, chương trình không dừng. Mệnh đề “nếu trả về thì kết quả bằng 3” không bị phản bác vì lần thực thi đó không trả về; nhưng yêu cầu trả về 3 với mọi đầu vào đã bị vi phạm về **tính dừng**.
+If we change the update to x -= 1, starting from x=0 we get the sequence \(0,-1,-2,\ldots\). The condition x<3 remains true, so in an unbounded mathematical integer model, the program does not halt. The claim “if it returns, the result equals 3” is not refuted because that execution never returns; yet the requirement to return 3 for all inputs is violated regarding **termination**.
 
-### 3.1. Phân biệt trạng thái kết thúc với trạng thái bị kẹt
+### 3.1. Distinguishing Terminating States from Stuck States
 
-Không phải trạng thái **không có bước tiếp theo** nào cũng là kết thúc thành công. Một chương trình có thể bị kẹt vì lệnh không được định nghĩa, vì truy cập sai bộ nhớ hoặc vì lỗi kiểu.
+Not every state **with no next step** is a successful termination. A program can get stuck due to an undefined instruction, invalid memory access, or a type error.
 
-Khi mô hình hóa, nên tách:
-- \(F\): các trạng thái kết thúc bình thường.
-- \(E\): các trạng thái lỗi được mô hình hóa.
-- Những vết vô hạn: thực thi không kết thúc.
-- Trạng thái bị kẹt ngoài \(F\cup E\): mô hình hoặc chương trình có thể thiếu quy tắc.
+When modeling, one should separate:
+- \(F\): normal terminating states.
+- \(E\): modeled error states.
+- Infinite traces: non-terminating executions.
+- Stuck states outside \(F\cup E\): the model or program may be missing rules.
 
-Cần xác định hậu điều kiện áp dụng cho **F**, hay mô tả thêm các trường hợp thuộc E. Nếu chương trình “kết thúc” bằng ngoại lệ ngoài dự kiến, không được coi đó là chứng minh độ đúng toàn phần chỉ vì vết hữu hạn.
+One must determine whether the postcondition applies to **F**, or additionally describes cases in E. If a program “terminates” via an unexpected exception, that must not be treated as a total-correctness proof merely because the trace is finite.
 
-### 3.2. Với môi trường có nhiều lịch trình
+### 3.2. Environments with Multiple Schedules
 
-Nếu hai luồng cùng tác động lên bộ nhớ chia sẻ, có thể tồn tại những vết khác nhau từ cùng đầu vào. Khi đó, một chứng minh đúng toàn phần theo nghĩa “mọi vết đều hoàn tất và thỏa Q” cần xét **mọi lịch trình cho phép**. Nếu chỉ nói “cuối cùng sẽ được lập lịch”, phải ghi rõ giả định **fairness (công bằng)**; nếu không, một luồng có thể bị bỏ đói vô hạn trong mô hình.
+If two threads act on shared memory, different traces may exist from the same input. Then, a total-correctness proof meaning “every trace completes and satisfies Q” must consider **all permitted schedules**. If one only says “it will eventually be scheduled”, one must state a **fairness** assumption explicitly; otherwise, a thread can suffer infinite starvation in the model.
 
-Đối với hệ thống phục vụ lâu dài như máy chủ mạng, toàn bộ chương trình thường **được thiết kế để không kết thúc**. Đòi hỏi độ đúng toàn phần của “cả máy chủ” theo nghĩa kết thúc sẽ không phù hợp. Khi ấy, ta có thể đặc tả độ đúng của **từng yêu cầu**, tính an toàn của các trạng thái và tính tiến triển/phản hồi dưới giả định môi trường rõ ràng.
+For long-running services such as network servers, the entire program is often **designed not to terminate**. Requiring total correctness of “the entire server” in the sense of halting would be inappropriate. Instead, one can specify correctness of **individual requests**, safety of states, and progress/responsiveness under clear environmental assumptions.
 
-## 4. Bộ công cụ chứng minh: tiên đề và quy tắc Hoare
+## 4. Proof Toolkit: Hoare Axioms and Rules
 
-Logic Hoare cho phép phân rã lập luận đúng đắn theo cấu trúc chương trình. Những quy tắc cơ bản dưới đây dùng cho ngôn ngữ mệnh lệnh lý tưởng hóa, nơi phép gán và các biểu thức không tạo lỗi ngoài mô hình.
+Hoare logic lets us decompose correctness reasoning along program structure. The basic rules below apply to an idealized imperative language where assignments and expressions cause no out-of-model errors.
 
-### 4.1. Lệnh gán và phép thế
+### 4.1. Assignment and Substitution
 
-Quy tắc gán:
+Assignment rule:
 
 \[
 \{Q[x\leftarrow E]\}\ x:=E\ \{Q\}.
 \]
 
-\(Q[x\leftarrow E]\) có nghĩa là thay **mọi lần xuất hiện tự do** của biến x trong Q bằng biểu thức E, với quy tắc thế tránh bắt biến nếu dùng lượng từ. Ta chứng minh điều cần đúng *trước* phép gán bằng cách đi ngược từ hậu điều kiện.
+\(Q[x\leftarrow E]\) means replacing **every free occurrence** of variable x in Q with expression E, with capture-avoiding substitution if quantifiers are used. We prove what must hold *before* the assignment by working backward from the postcondition.
 
-Ví dụ muốn chứng minh sau **x := x + 1** thì x>0. Thay x bằng x+1 trong x>0 cho tiền điều kiện x+1>0, tương đương x>-1 trên số nguyên. Vậy:
+For example, suppose we want to prove that after **x := x + 1**, x>0 holds. Substituting x+1 for x in x>0 gives precondition x+1>0, equivalent to x>-1 over integers. Thus:
 
 \[
 \{x>-1\}\ x:=x+1\ \{x>0\}.
 \]
 
-Dấu x bên phải phép gán là giá trị **trước** bước thực thi; x ở hậu điều kiện là giá trị **sau** bước.
+The x on the right-hand side of assignment is the value **before** the execution step; the x in the postcondition is the value **after** the step.
 
-### 4.2. Lệnh rỗng, nối tiếp và rẽ nhánh
+### 4.2. Skip, Sequential Composition, and Branching
 
-**Lệnh rỗng (skip):**
+**Skip:**
 
 \[
 \{P\}\ skip\ \{P\}.
 \]
 
-**Nối tiếp:** Nếu \(\{P\}C_1\{R\}\) và \(\{R\}C_2\{Q\}\), thì:
+**Sequence:** If \(\{P\}C_1\{R\}\) and \(\{R\}C_2\{Q\}\), then:
 
 \[
 \{P\}\ C_1;C_2\ \{Q\}.
 \]
 
-**Rẽ nhánh:** Với lệnh **if B then C1 else C2**, để có hậu điều kiện Q, ta cần:
+**Branching:** For **if B then C1 else C2**, to obtain postcondition Q, we need:
 
 \[
 \{P\land B\}C_1\{Q\}
-\quad\text{và}\quad
+\quad\text{and}\quad
 \{P\land\neg B\}C_2\{Q\}.
 \]
 
-Chứng minh chỉ một nhánh chưa đủ; cả nhánh then và else đều phải được bao phủ nếu tiền điều kiện cho phép chúng xảy ra.
+Proving only one branch is insufficient; both then and else branches must be covered if the precondition allows them to occur.
 
-### 4.3. Quy tắc hệ quả
+### 4.3. Consequence Rule
 
-Nếu \(P\Rightarrow P'\), đã biết \(\{P'\}C\{Q'\}\), và \(Q'\Rightarrow Q\), thì suy ra:
+If \(P\Rightarrow P'\), we already know \(\{P'\}C\{Q'\}\), and \(Q'\Rightarrow Q\), then we deduce:
 
 \[
 \{P\}\ C\ \{Q\}.
 \]
 
-Ta có thể **làm mạnh tiền điều kiện** hoặc **làm yếu hậu điều kiện** của một bộ ba đúng. Không được tự đổi chiều của các phép kéo theo. Ví dụ biết chương trình đúng với x>0 không đủ để khẳng định nó đúng với mọi x≥0; nhưng nếu chứng minh đúng với mọi x≥0, có thể kết luận đúng trên miền hẹp hơn x>0.
+We can **strengthen the precondition** or **weaken the postcondition** of a valid triple. One must not reverse the direction of implications. For instance, knowing a program works for x>0 is not enough to claim it works for all x≥0; yet if proven for all x≥0, one can conclude it works on the narrower domain x>0.
 
-### 4.4. Bất biến và quy tắc while
+### 4.4. Invariants and the While Rule
 
-Một vòng lặp có dạng **while B do C**. Chọn mệnh đề \(I\), gọi là **bất biến vòng lặp**, sao cho:
+Consider a loop of the form **while B do C**. Choose a proposition \(I\), called a **loop invariant**, such that:
 
 \[
 \{I\land B\}\ C\ \{I\}.
 \]
 
-Khi đó quy tắc suy ra độ đúng bộ phận:
+Then the rule deduces partial correctness:
 
 \[
 \{I\}\ \text{while }B\text{ do }C\ \{I\land\neg B\}.
 \]
 
-Để áp dụng cho đặc tả \(\{P\}\ \text{while }B\text{ do }C\ \{Q\}\), cần thêm \(P\Rightarrow I\) và \((I\land\neg B)\Rightarrow Q\).
+To apply this to specification \(\{P\}\ \text{while }B\text{ do }C\ \{Q\}\), we additionally need \(P\Rightarrow I\) and \((I\land\neg B)\Rightarrow Q\).
 
-Bất biến là điều đúng **ở điểm kiểm tra của vòng lặp** (thường là đầu mỗi lượt), không nhất thiết đúng ở mọi lệnh nằm trong thân vòng lặp. Chứng minh bất biến gồm ba phần:
+An invariant is something that holds **at the loop check point** (usually the start of each iteration), not necessarily at every statement inside the loop body. Proving an invariant has three parts:
 
-1. **Khởi tạo:** \(P\Rightarrow I\).
-2. **Bảo toàn:** Mỗi lượt lặp bắt đầu với \(I\land B\) và kết thúc với I.
-3. **Khi thoát:** \(I\land\neg B\Rightarrow Q\).
+1. **Initialization:** \(P\Rightarrow I\).
+2. **Maintenance:** Each iteration starting with \(I\land B\) ends with I.
+3. **Upon exit:** \(I\land\neg B\Rightarrow Q\).
 
-Ba điều này chỉ bảo đảm **nếu vòng lặp thoát** thì Q đúng. Chúng chưa bảo đảm có lúc điều kiện B trở thành sai. Tính dừng cần một lập luận riêng.
+These three parts guarantee only that **if the loop exits**, then Q holds. They do not guarantee that condition B eventually becomes false. Termination requires a separate argument.
 
-## 5. Ví dụ đầy đủ: chứng minh chương trình tính tổng từ 1 đến n
+## 5. Complete Example: Proving a Program Computing the Sum from 1 to n
 
-Xét bài toán tính:
+Consider the problem of computing:
 
 \[
 S(n)=1+2+\cdots+n=\frac{n(n+1)}2,\qquad n\in\mathbb N_0.
 \]
 
-Mục tiêu: với mọi số nguyên \(n\geq0\), chương trình **kết thúc bình thường** và trả về đúng \(S(n)\).
+Goal: for every integer \(n\geq0\), the program **terminates normally** and returns \(S(n)\) accurately.
 
 ~~~python
 def sum_first_n(n: int) -> int:
     if n < 0:
-        raise ValueError("n phải không âm")
+        raise ValueError("n must be non-negative")
 
     i = 0
     total = 0
@@ -285,11 +285,11 @@ assert sum_first_n(1) == 1
 assert sum_first_n(4) == 10
 ~~~
 
-Hãy phân tích vòng lặp theo hai mục tiêu độc lập.
+Let us analyze the loop along two independent objectives.
 
-### 5.1. Độ đúng bộ phận: xây dựng bất biến
+### 5.1. Partial Correctness: Constructing the Invariant
 
-Ngay trước mỗi lần kiểm tra điều kiện **i < n**, ta chọn:
+Right before each check of **i < n**, choose:
 
 \[
 I:\quad 0\leq i\leq n
@@ -297,15 +297,15 @@ I:\quad 0\leq i\leq n
 total=\sum_{k=1}^{i}k=\frac{i(i+1)}2.
 \]
 
-**Cơ sở:** Sau hai lệnh gán, \(i=0\), \(total=0\). Với \(n\geq0\), ta có \(0\leq i\leq n\) và tổng rỗng bằng 0. Bất biến đúng.
+**Base case:** After the two assignments, \(i=0\), \(total=0\). With \(n\geq0\), we have \(0\leq i\leq n\) and the empty sum equals 0. The invariant holds.
 
-**Bảo toàn:** Giả sử I đúng và điều kiện i<n đúng. Vòng lặp gán:
+**Maintenance:** Suppose I holds and i<n holds. The loop assigns:
 
 \[
 i'=i+1,\qquad total'=total+i'.
 \]
 
-Vì i<n, suy ra \(i'\leq n\), đồng thời \(i'\geq1\). Từ công thức của I:
+Since i<n, it follows that \(i'\leq n\), and also \(i'\geq1\). From the formula in I:
 
 \[
 \begin{aligned}
@@ -316,33 +316,33 @@ total'
 \end{aligned}
 \]
 
-Do đó I đúng tại đầu lượt lặp tiếp theo.
+Thus I holds at the start of the next iteration.
 
-**Khi thoát:** Điều kiện i<n sai, tức i≥n. Kết hợp với bất biến i≤n suy ra i=n. Từ công thức của total trong I:
+**Upon exit:** Condition i<n is false, i.e., i≥n. Combined with invariant i≤n, we get i=n. From the formula for total in I:
 
 \[
 total=\frac{n(n+1)}2=S(n).
 \]
 
-Ta đã chứng minh: **nếu vòng lặp kết thúc bình thường, kết quả đúng**. Đó là độ đúng bộ phận.
+We have proven: **if the loop terminates normally, the result is right**. That is partial correctness.
 
-### 5.2. Tính kết thúc: hàm biến thiên
+### 5.2. Termination: Variant Function
 
-Đặt tại đầu mỗi vòng:
+At the start of each iteration, define:
 
 \[
 V=n-i.
 \]
 
-Theo bất biến, V là số nguyên không âm. Khi thân vòng chạy, điều kiện i<n cho \(V>0\). Sau một lượt:
+By the invariant, V is a non-negative integer. When the loop body executes, condition i<n gives \(V>0\). After one iteration:
 
 \[
 V'=n-(i+1)=V-1.
 \]
 
-V giảm nghiêm ngặt và không thể giảm vô hạn trong tập số nguyên không âm. Vì vậy có lúc điều kiện i<n sai và vòng lặp dừng.
+V decreases strictly and cannot decrease infinitely within the non-negative integers. Hence condition i<n eventually becomes false and the loop halts.
 
-**Kết luận độ đúng toàn phần:** Với \(n\geq0\) và phép cộng số nguyên có ngữ nghĩa toán học không tràn, chương trình kết thúc và trả \(n(n+1)/2\). Dạng khái niệm:
+**Total correctness conclusion:** For \(n\geq0\) and integer addition with non-overflowing mathematical semantics, the program terminates and returns \(n(n+1)/2\). Conceptually:
 
 \[
 \{n\in\mathbb N_0\}\quad
@@ -350,36 +350,36 @@ sum\_first\_n(n)\quad
 \{\text{result}=n(n+1)/2\},
 \]
 
-kèm theo **chứng minh kết thúc** ở trên.
+accompanied by the **termination proof** above.
 
-### 5.3. Phân tích độ phức tạp sau khi chứng minh
+### 5.3. Complexity Analysis After Proof
 
-Với n≥0, vòng lặp thực hiện đúng n lượt. Mỗi lượt có một số phép gán và phép toán cố định, nên trong mô hình chi phí đơn vị:
+For n≥0, the loop runs exactly n iterations. Each iteration has a fixed number of assignments and arithmetic operations, so in the unit-cost model:
 
-- Thời gian \(T(n)=\Theta(n+1)\); thông thường nói \(O(n)\) cho n lớn và n≥1.
-- Bộ nhớ phụ \(O(1)\) **ô số nguyên** (i, total).
+- Time \(T(n)=\Theta(n+1)\); commonly stated as \(O(n)\) for large n and n≥1.
+- Auxiliary memory \(O(1)\) **integer cells** (i, total).
 
-Nếu xét độ dài bit của số nguyên tùy ý, total có thể cần \(\Theta(\log(n+1))\) bit với n đủ lớn, và chi phí cộng không còn hằng số theo mô hình bit. Nếu dùng kiểu số nguyên 32 hoặc 64 bit, tổng có thể bị tràn cho n lớn; khi ấy chứng minh theo số nguyên toán học chưa đủ cho bản chương trình trên kiểu máy cố định.
+Considering bit length of arbitrary-precision integers, total may need \(\Theta(\log(n+1))\) bits for sufficiently large n, and addition cost is no longer constant in the bit model. Using 32-bit or 64-bit fixed integers, the sum may overflow for large n; then a proof over mathematical integers is insufficient for the fixed-machine-type program.
 
-**Độ đúng và độ phức tạp trả lời hai câu hỏi khác nhau:** Bất biến và hàm giảm chứng minh *đúng và dừng*; việc đếm số lượt và chi phí mỗi lượt mới chứng minh *chạy bao lâu*.
+**Correctness and complexity answer two different questions:** Invariants and decreasing functions prove *rightness and halting*; counting iterations and per-iteration cost proves *how long it runs*.
 
-## 6. Làm thế nào chứng minh một vòng lặp kết thúc?
+## 6. How to Prove a Loop Terminates
 
-Để chứng minh dừng, thường cần tìm một đại lượng cho biết chương trình còn bao xa mới đến điểm kết thúc. Đại lượng này gọi là **hàm biến thiên** (*loop variant*) hoặc **hàm xếp hạng** (*ranking function*).
+To prove halting, one usually finds a quantity showing how far the program remains from its stopping point. This quantity is called a **loop variant** or **ranking function**.
 
-### 6.1. Điều kiện của một hàm biến thiên số nguyên
+### 6.1. Conditions for an Integer Variant Function
 
-Với vòng lặp **while B do C**, một hàm \(V(s)\) trên trạng thái cần thỏa:
+For loop **while B do C**, a function \(V(s)\) on states must satisfy:
 
-1. **Bị chặn dưới:** Khi vòng lặp còn được phép tiếp tục, V nhận giá trị trong \(\mathbb N_0\) hoặc tập có thứ tự tốt khác.
-2. **Giảm nghiêm ngặt:** Mỗi lần thực hiện trọn một lượt lặp, từ trạng thái thỏa bất biến và B sang lần kiểm tra kế tiếp, \(V(s')<V(s)\).
-3. **Không bị phá bởi thân vòng:** Việc thực hiện các bước một lượt được định nghĩa và hoàn thành trong mô hình đã chọn; nếu thân vòng tự nó có thể chạy mãi thì cần chứng minh tính dừng của thân.
+1. **Bounded below:** Whenever the loop is still allowed to continue, V takes values in \(\mathbb N_0\) or another well-ordered set.
+2. **Strictly decreasing:** Upon completing each full iteration, from a state satisfying the invariant and B to the next check, \(V(s')<V(s)\).
+3. **Not broken by the loop body:** Executing the steps of one iteration is well-defined and completes in the chosen model; if the body itself could run forever, body termination must be proven.
 
-Không thể có dãy vô hạn các số nguyên không âm giảm nghiêm ngặt. Đó là nền tảng toán học của chứng minh kết thúc.
+There cannot be an infinite strictly decreasing sequence of non-negative integers. That is the mathematical foundation of termination proofs.
 
-### 6.2. Chỉ giảm là chưa đủ nếu không bị chặn dưới
+### 6.2. Decreasing Alone Is Insufficient Without a Lower Bound
 
-Xét:
+Consider:
 
 ~~~text
 x <- 0
@@ -388,7 +388,7 @@ WHILE true DO
 END WHILE
 ~~~
 
-Biểu thức \(V=x\) giảm sau mỗi lượt: 0, -1, -2, -3, ... Nhưng nó **không bị chặn dưới** trong các số nguyên, nên không thể suy ra kết thúc. Ngược lại, vòng lặp:
+The expression \(V=x\) decreases after each iteration: 0, -1, -2, -3, ... Yet it is **not bounded below** in the integers, so termination cannot be inferred. Conversely, the loop:
 
 ~~~text
 x <- 0
@@ -397,18 +397,18 @@ WHILE x < 10 DO
 END WHILE
 ~~~
 
-có \(V=10-x\), là số nguyên không âm trong khi còn lặp và giảm 1 mỗi lượt, nên kết thúc.
+has \(V=10-x\), which is a non-negative integer while looping and decreases by 1 per iteration, so it terminates.
 
-Việc một biến **tăng đều** không tự chứng minh dừng; phải có một **ranh giới hữu hạn** và phải biết điều kiện kết thúc tương thích với ranh giới đó.
+A variable **increasing steadily** does not automatically prove halting; there must be a **finite bound** and the stopping condition must align with that bound.
 
-### 6.3. Khi nhiều chỉ số lồng nhau: thứ tự từ điển
+### 6.3. Multiple Nested Indices: Lexicographic Order
 
-Có những thuật toán không có một bộ đếm đơn giản luôn giảm. Giả sử n,m là số nguyên không âm và chương trình duyệt một lưới n hàng, mỗi hàng m ô:
+Some algorithms do not have a single simple counter that always decreases. Suppose n,m are non-negative integers and a program traverses a grid of n rows, m cells each:
 
 ~~~python
 def visit_grid(n: int, m: int) -> int:
     if n < 0 or m < 0:
-        raise ValueError("kích thước không âm")
+        raise ValueError("dimensions must be non-negative")
 
     i = 0
     j = 0
@@ -429,45 +429,45 @@ assert visit_grid(2, 3) == 6
 assert visit_grid(3, 0) == 0
 ~~~
 
-Tại đầu vòng lặp luôn có \(0\leq i\leq n\) và \(0\leq j\leq m\). Khi i<n, chọn cặp:
+At the start of the loop we always have \(0\leq i\leq n\) and \(0\leq j\leq m\). When i<n, choose the pair:
 
 \[
 V(i,j)=(n-i,\ m-j)
 \]
 
-với thứ tự từ điển trên \(\mathbb N_0\times\mathbb N_0\).
+with lexicographic order on \(\mathbb N_0\times\mathbb N_0\).
 
-- Nếu j<m, thành phần đầu không đổi còn thành phần thứ hai giảm 1.
-- Nếu j=m, i tăng 1 và j đặt lại 0. Thành phần đầu giảm 1; dù thành phần thứ hai tăng trở lại m, **cả cặp vẫn giảm theo thứ tự từ điển**.
+- If j<m, the first component stays unchanged while the second decreases by 1.
+- If j=m, i increments by 1 and j resets to 0. The first component decreases by 1; even though the second increases back to m, **the pair still decreases lexicographically**.
 
-Thứ tự từ điển trên một tích hữu hạn các tập có thứ tự tốt vẫn có tính không chứa dãy giảm vô hạn. Do đó vòng lặp dừng. Một hàm số nguyên duy nhất cũng có thể dùng ở ví dụ này:
+Lexicographic order on a finite product of well-ordered sets still has no infinite descending chains. Hence the loop halts. A single integer function can also be used here:
 
 \[
 R=(n-i)(m+1)+(m-j).
 \]
 
-Ở mỗi bước thân vòng, R giảm đúng 1 khi i<n. Cả hai cách đều cho bằng chứng dừng, nhưng phải bảo đảm mọi giá trị và phép cập nhật dùng trong chứng minh đúng với mã.
+In each body step, R decreases by exactly 1 when i<n. Both approaches provide termination evidence, provided all values and updates used in the proof match the code.
 
-### 6.4. Hàm giảm không nhất thiết là một biến trong chương trình
+### 6.4. A Decreasing Quantity Need Not Be a Program Variable
 
-Một thuật toán đệ quy có thể giảm theo kích thước dữ liệu, một thuật toán trên cây có thể giảm theo chiều cao còn lại, một thuật toán tìm kiếm có thể giảm theo số lượng ứng viên. Hàm giảm chỉ cần **tính được từ trạng thái**, không nhất thiết được khai báo hoặc cập nhật trực tiếp trong mã.
+A recursive algorithm can decrease in data size, a tree algorithm in remaining height, a search algorithm in candidate count. The decreasing quantity only needs to be **computable from the state**, not necessarily declared or updated directly in code.
 
-Ví dụ tìm kiếm nhị phân có thể chọn \(V=hi-lo\), số vị trí còn ứng viên. Mỗi bước thu hẹp khoảng; nếu không chứng minh được rằng V giảm trong **cả hai nhánh**, thuật toán có nguy cơ lặp vô hạn.
+For example, binary search can choose \(V=hi-lo\), the number of remaining candidate positions. Each step shrinks the interval; unless V is proven to decrease in **both branches**, the algorithm risks infinite looping.
 
-## 7. Ví dụ thứ hai: thuật toán Euclid và đệ quy
+## 7. Second Example: Euclid's Algorithm and Recursion
 
-Thuật toán Euclid tìm ước chung lớn nhất bằng tính chất:
+Euclid's algorithm finds the greatest common divisor using the property:
 
 \[
-\gcd(a,b)=\gcd(b,a\bmod b)\quad\text{khi }b>0.
+\gcd(a,b)=\gcd(b,a\bmod b)\quad\text{when }b>0.
 \]
 
-Xét miền \(a,b\in\mathbb N_0\), \(a+b>0\). Bản vòng lặp:
+Consider domain \(a,b\in\mathbb N_0\), \(a+b>0\). Loop version:
 
 ~~~python
 def gcd_euclid(a: int, b: int) -> int:
     if a < 0 or b < 0 or (a == 0 and b == 0):
-        raise ValueError("a,b phải không âm và không cùng 0")
+        raise ValueError("a,b must be non-negative and not both 0")
 
     while b != 0:
         a, b = b, a % b
@@ -480,9 +480,9 @@ assert gcd_euclid(0, 7) == 7
 assert gcd_euclid(9, 0) == 9
 ~~~
 
-### 7.1. Bất biến để chứng minh độ đúng bộ phận
+### 7.1. Invariant to Prove Partial Correctness
 
-Gọi \(a_0,b_0\) là đầu vào ban đầu. Chọn:
+Let \(a_0,b_0\) be the initial inputs. Choose:
 
 \[
 I:\quad
@@ -490,36 +490,36 @@ a,b\in\mathbb N_0,\quad a+b>0,
 \quad \gcd(a,b)=\gcd(a_0,b_0).
 \]
 
-**Khởi tạo:** Rõ ràng đúng tại cặp \((a_0,b_0)\).
+**Initialization:** Clearly holds at \((a_0,b_0)\).
 
-**Bảo toàn:** Nếu b>0, cặp mới là \((b,r)\) với \(r=a\bmod b\), \(0\leq r<b\). Hai số a,b và b,r có cùng tập ước chung, nên cùng ƯCLN. Cặp mới có phần tử đầu b>0, vì vậy tổng vẫn dương.
+**Maintenance:** If b>0, the new pair is \((b,r)\) with \(r=a\bmod b\), \(0\leq r<b\). The pairs a,b and b,r share the same set of common divisors, hence the same GCD. The new pair has first element b>0, so the sum stays positive.
 
-**Khi thoát:** b=0 và a>0. Ta có:
+**Upon exit:** b=0 and a>0. We have:
 
 \[
 a=\gcd(a,0)=\gcd(a_0,b_0).
 \]
 
-Nếu dừng, kết quả trả về là đúng.
+If it halts, the returned result is right.
 
-### 7.2. Hàm giảm để chứng minh tính kết thúc
+### 7.2. Decreasing Quantity to Prove Termination
 
-Khi b>0, chọn \(V=b\). Sau bước chuyển, b' = a%b, thỏa:
+When b>0, choose \(V=b\). After the transition step, b' = a%b, satisfying:
 
 \[
 0\leq b'<b.
 \]
 
-V là số nguyên không âm và giảm nghiêm ngặt sau mỗi lượt. Vậy thuật toán dừng trên mọi đầu vào hợp lệ. Kết hợp với bất biến, thuật toán Euclid **đúng toàn phần** trên miền đã nêu.
+V is a non-negative integer and decreases strictly after each iteration. Thus the algorithm halts on all valid inputs. Combined with the invariant, Euclid's algorithm is **totally correct** on the stated domain.
 
-### 7.3. Chuyển sang đệ quy
+### 7.3. Converting to Recursion
 
-Cùng quy tắc có thể viết:
+The same rule can be written as:
 
 ~~~python
 def gcd_recursive(a: int, b: int) -> int:
     if a < 0 or b < 0 or (a == 0 and b == 0):
-        raise ValueError("a,b phải không âm và không cùng 0")
+        raise ValueError("a,b must be non-negative and not both 0")
     if b == 0:
         return a
     return gcd_recursive(b, a % b)
@@ -528,13 +528,13 @@ def gcd_recursive(a: int, b: int) -> int:
 assert gcd_recursive(48, 18) == 6
 ~~~
 
-Chứng minh đệ quy dùng **quy nạp mạnh** hoặc thứ tự tốt theo b: nếu b=0 thì trả a chính là ƯCLN; nếu b>0, gọi đệ quy với b'=a%b<b, nên giả thuyết quy nạp bảo đảm lời gọi con kết thúc với \(\gcd(b,a\bmod b)=\gcd(a,b)\).
+The recursion proof uses **strong induction** or well-ordering on b: if b=0, returning a gives the GCD; if b>0, the recursive call passes b'=a%b<b, so the inductive hypothesis guarantees the sub-call terminates with \(\gcd(b,a\bmod b)=\gcd(a,b)\).
 
-**Lưu ý giới hạn triển khai:** Bản đệ quy dùng ngăn xếp gọi hàm; trên hệ thống có giới hạn độ sâu lời gọi, cần xét miền đầu vào và tài nguyên. Chứng minh kết thúc trong mô hình toán học không tự bảo đảm một bản triển khai sẽ không hết stack, hết RAM hoặc bị dừng do môi trường.
+**Implementation limit note:** The recursive version uses the call stack; on systems with call-depth limits, one must consider input domain and resources. A termination proof in a mathematical model does not guarantee an implementation will not exhaust stack, run out of RAM, or be killed by the environment.
 
-## 8. Tìm kiếm nhị phân: đúng kết quả nhưng cũng phải giảm khoảng
+## 8. Binary Search: Right Output Yet Must Also Shrink the Interval
 
-Bài toán: cho dãy A có n phần tử sắp xếp không giảm, tìm **chỉ số đầu tiên** i có \(A[i]\geq x\), hoặc n nếu không có. Một bản vòng lặp:
+Problem: given array A of n elements sorted in non-decreasing order, find the **first index** i where \(A[i]\geq x\), or n if absent. A loop version:
 
 ~~~python
 def lower_bound(a: list[int], x: int) -> int:
@@ -555,7 +555,7 @@ assert lower_bound([2, 4, 4, 7], 9) == 4
 assert lower_bound([], 3) == 0
 ~~~
 
-Tiền điều kiện gồm dãy đã sắp xếp không giảm và quan hệ so sánh nhất quán. Bất biến tại đầu mỗi lượt:
+Preconditions include the array sorted non-decreasingly and a consistent comparison relation. Invariant at the start of each iteration:
 
 \[
 0\leq lo\leq hi\leq n;
@@ -565,47 +565,47 @@ Tiền điều kiện gồm dãy đã sắp xếp không giảm và quan hệ so
 \forall j\geq hi,\ j<n\Rightarrow A[j]\geq x.
 \]
 
-Khi \(A[mid]<x\), mọi phần tử từ lo đến mid đều nhỏ hơn x do dãy có thứ tự, nên lo có thể trở thành mid+1. Khi \(A[mid]\geq x\), tất cả phần tử từ mid trở về cuối đều đạt ngưỡng, nên hi có thể trở thành mid. Bất biến được bảo toàn. Tại lo=hi, hậu điều kiện lower bound được thỏa.
+When \(A[mid]<x\), all elements from lo to mid are smaller than x due to ordering, so lo can become mid+1. When \(A[mid]\geq x\), all elements from mid onward meet the threshold, so hi can become mid. The invariant is preserved. When lo=hi, the lower-bound postcondition is satisfied.
 
-**Hàm giảm:** \(V=hi-lo\). Khi lo<hi, mid nằm trong \([lo,hi)\). Nếu cập nhật lo=mid+1 thì lo tăng nghiêm ngặt; nếu hi=mid thì hi giảm nghiêm ngặt. Do đó V giảm trong cả hai nhánh và không âm: vòng lặp dừng.
+**Decreasing quantity:** \(V=hi-lo\). When lo<hi, mid lies in \([lo,hi)\). Updating lo=mid+1 strictly increases lo; setting hi=mid strictly decreases hi. Hence V decreases in both branches and stays non-negative: the loop halts.
 
-### 8.1. Một thay đổi nhỏ làm mất tính kết thúc
+### 8.1. A Small Change That Breaks Termination
 
-Nếu đổi nhánh thứ nhất thành:
+If we change the first branch to:
 
 ~~~python
-# Lỗi: có thể không làm lo tiến lên.
+# Bug: may fail to advance lo.
 if a[mid] < x:
     lo = mid
 else:
     hi = mid
 ~~~
 
-với A=[2], x=3, ta có lo=0, hi=1, mid=0, A[mid]<3. Sau bước cập nhật, lo vẫn 0 và hi vẫn 1. Trạng thái lặp lại vô hạn. Đây là lỗi **không giảm hàm biến thiên**, không phải lỗi hậu điều kiện phát sinh sau khi kết thúc.
+with A=[2], x=3, we get lo=0, hi=1, mid=0, A[mid]<3. After the update step, lo stays 0 and hi stays 1. The state repeats infinitely. This is a bug of **failing to decrease the variant function**, not a postcondition bug occurring after termination.
 
-Đây cũng là lý do “thuật toán được gọi là tìm kiếm nhị phân” không đủ để chứng minh dừng: phải kiểm tra **chính xác phép cập nhật biên trong bản mã đang xét**.
+This is also why “the algorithm is called binary search” is not enough to prove halting: one must inspect **exact boundary updates in the code under review**.
 
-## 9. Những trường hợp chương trình dừng mà vẫn chưa đúng toàn phần
+## 9. Cases Where a Program Halts Yet Is Not Totally Correct
 
-Trong ngôn ngữ lập trình thật, “dừng” có nhiều nghĩa. Một lệnh có thể trả kết quả bình thường, ném ngoại lệ, làm chương trình thoát vì lỗi, bị hệ điều hành chấm dứt hoặc mất kết nối với một dịch vụ khác. Khi chứng minh độ đúng toàn phần, phải quyết định **trường hợp nào được xem là kết thúc đáp ứng đặc tả**.
+In real programming languages, “halting” has multiple meanings. A statement can return normally, throw an exception, crash the program, be terminated by the OS, or lose connection to another service. When proving total correctness, one must decide **which cases count as specification-compliant termination**.
 
-### 9.1. Kết thúc bình thường và ngoại lệ
+### 9.1. Normal Termination and Exceptions
 
-Xét chương trình:
+Consider the program:
 
 ~~~python
 def reciprocal(x: float) -> float:
     return 1.0 / x
 ~~~
 
-Với x=0.0, Python ném **ZeroDivisionError**, không trả giá trị. Nếu tiền điều kiện là x≠0 và đầu vào là số thực hữu hạn thích hợp, ta có thể phân tích kết quả theo miền ấy. Nếu đặc tả nói “với mọi số thực x, hàm trả một số thực 1/x”, thì yêu cầu **không thỏa** vì tại x=0 kết quả 1/x không xác định.
+With x=0.0, Python raises **ZeroDivisionError**, returning no value. If the precondition is x≠0 and input is an appropriate finite floating-point number, we can analyze results on that domain. If the specification says “for every real number x, the function returns a real number 1/x”, the requirement is **not satisfied** because at x=0, 1/x is undefined.
 
-Một API có thể chọn đặc tả tổng quát khác: với x≠0 thì trả kết quả, với x=0 thì trả mã lỗi có cấu trúc. Khi đó, **hậu điều kiện** phải mô tả hai nhánh. Đây là cách biến “kết thúc bằng lỗi được dự kiến” thành một kết quả hợp lệ theo hợp đồng API, chứ không mặc nhiên gọi mọi ngoại lệ là đúng.
+An API can choose a more general specification: for x≠0 return the result, for x=0 return a structured error code. Then, the **postcondition** must describe both branches. This turns “terminating with an expected error” into a valid outcome under the API contract, rather than blindly calling every exception correct.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
-INPUT: số thực hữu hạn x
+INPUT: finite real number x
 
 IF x == 0:
     RETURN Error("DIVISION_BY_ZERO")
@@ -613,30 +613,30 @@ ELSE:
     RETURN Ok(1 / x)
 ~~~
 
-Để chứng minh đúng toàn phần, ta cần bảo đảm cả hai nhánh đều dừng, loại kết quả đúng với giá trị x và phép chia có ngữ nghĩa đã chọn. Với số thực dấu phẩy động, kết quả **xấp xỉ** theo chuẩn số học máy, không phải phép chia số thực chính xác toán học; hậu điều kiện cần tính đến điều đó nếu đây là yêu cầu của ứng dụng.
+To prove total correctness, we must ensure both branches halt, return the right result variant for x, and division follows the chosen semantics. With floating-point numbers, the result is an **approximation** under machine arithmetic standards, not exact mathematical real division; the postcondition must reflect this if required by the application.
 
-### 9.2. Tràn số và khác biệt kiểu dữ liệu
+### 9.2. Overflow and Data Type Differences
 
-Xét vòng lặp cộng từ 1 tới n. Chứng minh dùng đẳng thức:
+Consider the loop summing from 1 to n. The proof used the identity:
 
 \[
 total+i'= \frac{i(i+1)}2+(i+1).
 \]
 
-Trong số nguyên toán học, phép cộng không tràn. Nhưng với bộ đếm kiểu số nguyên 32 bit có giới hạn, tổng có thể vượt miền biểu diễn. Nếu phép tràn làm đổi giá trị, bất biến toán học có thể sai; nếu ngôn ngữ quy định tràn số nguyên có dấu là hành vi không xác định trong một số ngữ cảnh, thậm chí không có một phép chuyển xác định để áp dụng suy luận.
+In mathematical integers, addition never overflows. Yet with a bounded 32-bit integer counter, the sum can exceed the representable range. If overflow wraps or alters the value, the mathematical invariant can break; if the language defines signed integer overflow as undefined behavior in certain contexts, there may not even be a well-defined transition to reason about.
 
-Có thể xử lý bằng các cách:
+This can be handled by:
 
-- **Giới hạn tiền điều kiện:** Chỉ nhận n sao cho giá trị trung gian và kết quả nằm trong miền biểu diễn.
-- **Dùng kiểu rộng hơn:** Nhưng vẫn phải kiểm tra giá trị lớn nhất hợp lệ.
-- **Dùng số nguyên tùy ý:** Đổi mô hình chi phí bộ nhớ và phép toán.
-- **Phát hiện tràn:** Trả lỗi có kiểm soát thay vì tiếp tục với kết quả sai.
+- **Restricting the precondition:** Accept only n such that intermediate values and results stay within representable bounds.
+- **Using a wider type:** Still requires checking the maximum valid value.
+- **Using arbitrary-precision integers:** Changes memory and operation cost models.
+- **Detecting overflow:** Returning a controlled error instead of continuing with a wrong value.
 
-Bằng chứng toán học không sai; nó chỉ áp dụng trong **một mô hình khác** với mô hình thực thi có tràn số. Điều cần sửa là ánh xạ giữa đặc tả và chương trình.
+The mathematical proof is not wrong; it simply applies in **a different model** from an execution model with overflow. What must be fixed is the alignment between specification and program.
 
-### 9.3. Chương trình đã dừng nhưng hậu điều kiện không đúng
+### 9.3. Program Halted Yet Postcondition Is Wrong
 
-Một vòng lặp có thể dừng nhờ biến đếm nhưng cập nhật sai tổng:
+A loop can halt thanks to a counter while updating the sum wrongly:
 
 ~~~python
 def wrong_sum(n: int) -> int:
@@ -644,24 +644,24 @@ def wrong_sum(n: int) -> int:
     i = 0
     while i < n:
         i += 1
-        total += i - 1  # Sai: cộng từ 0 tới n-1.
+        total += i - 1  # Wrong: sums from 0 to n-1.
     return total
 
 
-assert wrong_sum(4) == 6  # Yêu cầu tính 1+2+3+4 là 10.
+assert wrong_sum(4) == 6  # Requirement to compute 1+2+3+4 is 10.
 ~~~
 
-Với n≥0, vòng lặp vẫn kết thúc sau n lượt, nên có tính dừng. Nhưng với n>1, kết quả khác tổng cần tính. Trong mô hình không xét ngoại lệ, chương trình **không thỏa độ đúng bộ phận** đối với hậu điều kiện đã cho vì tồn tại một thực thi kết thúc bình thường nhưng trả sai.
+For n≥0, the loop still ends after n iterations, so it has termination. Yet for n>1, the result differs from the required sum. In an exception-free model, the program **fails partial correctness** against the given postcondition because a normally terminating execution exists that returns a wrong answer.
 
-Dừng có thể chứng minh bằng một hàm giảm giống chương trình đúng. **Hàm giảm không chứng minh kết quả đúng**; nó chỉ chứng minh tiến triển tới kết thúc.
+Termination can be proven using the same decreasing function as a right program. **A decreasing function does not prove the result is right**; it proves only progress toward termination.
 
-## 10. Chương trình phi tất định, đồng thời và giả định công bằng
+## 10. Nondeterministic, Concurrent Programs and Fairness Assumptions
 
-Với chương trình tuần tự tất định, mỗi trạng thái ban đầu thường dẫn tới một vết thực thi. Nhưng ở hệ thống có nhiều luồng, lịch trình, I/O và sự kiện bên ngoài, có thể có **nhiều vết** từ cùng một trạng thái.
+For deterministic sequential programs, each initial state usually leads to one execution trace. In systems with multiple threads, schedulers, I/O, and external events, **multiple traces** can arise from the same state.
 
-### 10.1. Kết thúc trên một vết chưa đủ
+### 10.1. Halting on One Trace Is Not Enough
 
-Giả sử hệ có trạng thái START và hai lựa chọn:
+Suppose a system has state START and two choices:
 
 ~~~text
                   -> DONE
@@ -669,141 +669,141 @@ START -> CHOOSE --
                   -> CHOOSE
 ~~~
 
-Nếu từ CHOOSE có thể quay về CHOOSE mãi mãi, hệ có vết kết thúc ở DONE và vết vô hạn lặp tại CHOOSE. Khi yêu cầu “mọi thực thi đều kết thúc”, hệ **không thỏa tính kết thúc**, dù tồn tại một vết thành công.
+If CHOOSE can transition back to CHOOSE forever, the system has a trace halting at DONE and an infinite trace looping at CHOOSE. When requiring “every execution terminates”, the system **fails termination**, even though one successful trace exists.
 
-Trong kiểm thử, chỉ quan sát một vết đi tới DONE không chứng minh tính kết thúc theo mọi lịch trình. Phải xác định rõ lượng từ:
+In testing, observing one trace reaching DONE does not prove termination across all schedules. One must specify quantifiers clearly:
 
-- **May terminate:** tồn tại một vết kết thúc.
-- **Must terminate:** mọi vết được xét đều kết thúc.
+- **May terminate:** there exists a terminating trace.
+- **Must terminate:** every considered trace terminates.
 
-Độ đúng toàn phần theo nghĩa mạnh thường cần **must terminate**, không chỉ may terminate.
+Total correctness in the strong sense usually requires **must terminate**, not merely may terminate.
 
-### 10.2. Fairness không được tự giả định
+### 10.2. Fairness Must Not Be Assumed Implicitly
 
-Xét hai tác vụ A và B sẵn sàng chạy. Nếu bộ lập lịch luôn chọn A và bỏ qua B, B có thể không bao giờ hoàn tất dù mỗi bước của B đều hợp lệ và nếu được chạy đủ số bước thì nó sẽ kết thúc.
+Consider two tasks A and B ready to run. If the scheduler always picks A and ignores B, B may never finish even though every step of B is valid and given enough steps it would halt.
 
-Một chứng minh “B cuối cùng hoàn tất” có thể cần giả định:
+A proof that “B eventually completes” may require assuming:
 
-> Nếu một hành động của B liên tục được phép thực hiện, cuối cùng bộ lập lịch sẽ chọn hành động ấy.
+> If an action of B is continuously enabled, the scheduler will eventually select that action.
 
-Đây là một dạng **công bằng yếu (weak fairness)**; các định nghĩa công bằng mạnh hơn hoặc khác nhau phụ thuộc mô hình. Phải nêu rõ loại công bằng và chứng minh hệ thống thực thi đáp ứng nó, thay vì dùng từ “công bằng” như một cam kết không điều kiện.
+This is a form of **weak fairness**; stronger or different fairness definitions depend on the model. One must specify the kind of fairness and prove the execution system satisfies it, rather than treating “fair” as an unconditional guarantee.
 
-Một hệ có thể luôn **đảm bảo an toàn** nhưng không đảm bảo **tiến triển**: không sai trạng thái nhưng tác vụ nào đó không bao giờ hoàn tất. Điều này nối độ đúng bộ phận/tính kết thúc với sự khác biệt giữa **safety** và **liveness** trong hệ phân tán.
+A system can always **guarantee safety** yet fail to guarantee **liveness**: no bad state is reached, yet some task never finishes. This connects partial correctness/termination to the distinction between **safety** and **liveness** in distributed systems.
 
-### 10.3. Deadlock và livelock
+### 10.3. Deadlock and Livelock
 
-**Deadlock** là tình huống một số thành phần chờ nhau theo cách ngăn chúng tiến triển. **Livelock** là tình huống hệ liên tục thực hiện bước chuyển nhưng không tiến tới mục tiêu. Cả hai đều có thể làm thất bại yêu cầu “giao dịch cuối cùng hoàn tất”.
+**Deadlock** is a situation where components wait on each other in a way that prevents them from making progress. **Livelock** is a situation where the system continually takes transition steps without progressing toward its goal. Both can defeat the requirement that “a transaction eventually completes”.
 
-Ví dụ hai luồng giữ hai khóa theo thứ tự đối nghịch:
+Example of two threads holding two locks in opposite orders:
 
 ~~~text
-Luồng A: giữ khóa X, chờ khóa Y
-Luồng B: giữ khóa Y, chờ khóa X
+Thread A: holds lock X, waits for lock Y
+Thread B: holds lock Y, waits for lock X
 ~~~
 
-Nếu mô hình cho phép hai luồng cùng đạt trạng thái trên và không có hành động nào giải phóng khóa, hệ bị bế tắc. Một chứng minh độ đúng toàn phần của giao dịch dưới mọi lịch trình cần loại trừ hoặc có cách xử lý trạng thái ấy.
+If the model allows both threads to reach the state above with no action releasing a lock, the system deadlocks. A total-correctness proof for the transaction under all schedules must exclude or handle such states.
 
-Tuy nhiên, **một hệ thống đang chờ công việc mới không nhất thiết bị deadlock**. Máy chủ ở trạng thái IDLE thường là trạng thái hợp lệ. Đặc tả phải chỉ ra nghĩa của “tiến triển” đối với loại chương trình đang xét.
+However, **a system waiting for new work is not necessarily deadlocked**. A server in an IDLE state is usually valid. The specification must clarify what “progress” means for the type of program under consideration.
 
-### 10.4. Timeout và giao dịch đã thực hiện
+### 10.4. Timeouts and Already-Executed Transactions
 
-Giả sử một ứng dụng gửi yêu cầu chuyển tiền và đợi phản hồi. Sau 5 giây, ứng dụng hết timeout và trả lỗi. Có thể kết luận giao dịch ngân hàng chưa xảy ra không? **Không.** Yêu cầu có thể đã được xử lý nhưng phản hồi bị mất.
+Suppose an application sends a money-transfer request and waits for a response. After 5 seconds, the application times out and returns an error. Can we conclude the bank transaction never happened? **No.** The request may have been processed while the response was lost.
 
-Vì vậy, “hàm mạng đã dừng do timeout” không bảo đảm tính đúng của giao dịch theo hậu điều kiện “chỉ chuyển tiền khi nhận thành công”. Thiết kế thực tế cần mô tả trạng thái **kết quả chưa xác định**, mã giao dịch duy nhất, cơ chế đối soát và tính idempotent phù hợp.
+Thus, “the network call halted due to timeout” does not ensure transaction correctness under a postcondition of “transfer money only when success is received”. Practical designs require modeling an **undetermined outcome** state, unique transaction IDs, reconciliation mechanisms, and appropriate idempotency.
 
-Việc chứng minh đúng toàn phần cho tác vụ phân tán cần nêu giả định môi trường: mạng có thể mất gói vô hạn hay không, máy chủ có luôn phản hồi không, thao tác retry có thể thực hiện lại bao nhiêu lần, và điều gì được bảo đảm trong trường hợp lỗi.
+Proving total correctness for distributed tasks requires stating environmental assumptions: can the network drop packets infinitely, does the server always respond, how many retries are allowed, and what is guaranteed on failure.
 
-## 11. Tiền điều kiện yếu nhất và cách suy luận ngược
+## 11. Weakest Preconditions and Backward Reasoning
 
-Có khi ta biết trước **hậu điều kiện Q** và muốn suy ra **tiền điều kiện nào đủ để chương trình đạt Q**. Phương pháp này liên quan đến **weakest precondition (wp)** và **weakest liberal precondition (wlp)**.
+Sometimes we know the **postcondition Q** in advance and want to deduce **which precondition suffices for the program to achieve Q**. This approach involves **weakest precondition (wp)** and **weakest liberal precondition (wlp)**.
 
-### 11.1. Hai toán tử có ý nghĩa khác nhau
+### 11.1. Two Operators with Different Meanings
 
-Với chương trình C và hậu điều kiện Q:
+For program C and postcondition Q:
 
-- **wlp(C,Q):** Tập trạng thái bắt đầu sao cho **mọi thực thi kết thúc bình thường** đều thỏa Q. Nó gắn với độ đúng bộ phận; các vết không kết thúc có thể không phản bác wlp.
-- **wp(C,Q):** Tập trạng thái bắt đầu bảo đảm **kết thúc theo ngữ nghĩa được yêu cầu** và Q đúng. Nó gắn với độ đúng toàn phần.
+- **wlp(C,Q):** The set of initial states such that **every normally terminating execution** satisfies Q. It aligns with partial correctness; non-terminating traces do not refute wlp.
+- **wp(C,Q):** The set of initial states guaranteeing **termination per required semantics** and that Q holds. It aligns with total correctness.
 
-Trong những mô hình thông dụng không có lỗi bất thường:
+In common models without abnormal errors:
 
 \[
 wp(C,Q)\Rightarrow wlp(C,Q).
 \]
 
-Vì wp yêu cầu thêm tính dừng, nên tập trạng thái thỏa wp thường là **tập con** của tập trạng thái thỏa wlp.
+Because wp additionally requires halting, the set of states satisfying wp is usually a **subset** of states satisfying wlp.
 
-Ví dụ với chương trình **while true do skip**:
+Example with **while true do skip**:
 
-- wlp(C,Q) có thể là true, vì không có thực thi kết thúc bình thường nào làm Q sai.
-- wp(C,Q) là false, vì không có trạng thái đầu vào nào khiến vòng lặp ấy kết thúc.
+- wlp(C,Q) can be true, because no normally terminating execution makes Q false.
+- wp(C,Q) is false, because no initial state makes that loop terminate.
 
-Điều này làm rõ bằng công thức vì sao độ đúng bộ phận **không đồng nghĩa** độ đúng toàn phần.
+This makes clear by formula why partial correctness **does not equate to** total correctness.
 
-### 11.2. Tính tiền điều kiện yếu nhất cho phép gán
+### 11.2. Computing the Weakest Precondition for Assignment
 
-Giả sử yêu cầu hậu điều kiện x≥10 sau lệnh:
+Suppose postcondition x≥10 is required after the statement:
 
 ~~~text
 x <- 2 * x + 1
 ~~~
 
-Ta thế biểu thức vế phải vào Q:
+We substitute the right-hand side expression into Q:
 
 \[
 2x+1\geq10
 \iff
-x\geq4{,}5.
+x\geq4.5.
 \]
 
-Nếu x là số nguyên, tiền điều kiện tương đương \(x\geq5\). Trong mô hình phép gán luôn kết thúc và không tràn số, đó là tiền điều kiện yếu nhất bảo đảm hậu điều kiện. Nếu x là số nguyên cố định có thể tràn, công thức cần bổ sung điều kiện miền giá trị theo kiểu máy.
+If x is an integer, the equivalent precondition is \(x\geq5\). In a model where assignment always terminates and never overflows, this is the weakest precondition ensuring the postcondition. If x is a fixed-width integer that can overflow, the formula must add machine-type range constraints.
 
-### 11.3. Lệnh nối tiếp: đi từ phải sang trái
+### 11.3. Sequential Statements: Working Right to Left
 
-Cho chương trình:
+Given program:
 
 ~~~text
 x <- x + 2
 x <- 3 * x
 ~~~
 
-Cần hậu điều kiện x≥15. Bắt đầu từ lệnh thứ hai:
+Postcondition x≥15 is needed. Starting from the second statement:
 
 \[
 wp(x:=3x,\ x\geq15)\equiv x\geq5.
 \]
 
-Sau đó đi qua lệnh thứ nhất:
+Then stepping back through the first statement:
 
 \[
 wp(x:=x+2,\ x\geq5)\equiv x\geq3.
 \]
 
-Vậy dưới số học không tràn và phép gán luôn dừng, tiền điều kiện x≥3 bảo đảm kết quả cuối x≥15. Đây là ứng dụng trực tiếp của quy tắc gán và nối tiếp.
+Thus under non-overflowing arithmetic and always-terminating assignments, precondition x≥3 ensures final result x≥15. This is a direct application of the assignment and sequence rules.
 
-### 11.4. Với vòng lặp, khó khăn nằm ở bất biến và tính dừng
+### 11.4. With Loops, Difficulty Lies in Invariants and Termination
 
-Đối với lệnh while tổng quát, wp không thể luôn tính bằng một vài phép thế đơn giản. Ta thường phải tìm **bất biến** để chứng minh hậu điều kiện và **hàm giảm** để chứng minh kết thúc. Việc tìm bất biến hoặc hàm giảm cho một chương trình tùy ý có thể khó và không có thuật toán tổng quát luôn giải được cho mọi chương trình.
+For general while loops, wp cannot always be computed by a few simple substitutions. One must typically find an **invariant** to prove the postcondition and a **decreasing function** to prove termination. Finding invariants or decreasing functions for arbitrary programs can be hard, and no general algorithm always solves it for every program.
 
-Cách suy luận ngược giúp thiết kế tiền điều kiện và kiểm tra từng câu lệnh, nhưng nó không thay thế nhu cầu hiểu cấu trúc vòng lặp và ngữ nghĩa của ngôn ngữ.
+Backward reasoning helps design preconditions and verify individual statements, yet does not replace understanding loop structure and language semantics.
 
-## 12. Giới hạn lý thuyết: bài toán dừng
+## 12. Theoretical Limit: The Halting Problem
 
-Câu hỏi “chương trình có kết thúc không?” tưởng đơn giản, nhưng trong mô hình tính toán tổng quát nó có một giới hạn cơ bản: **không tồn tại thuật toán tổng quát luôn quyết định đúng tính dừng của mọi chương trình với mọi đầu vào**.
+The question “does a program terminate?” seems simple, yet in general computation models it has a fundamental limit: **no general algorithm exists that always correctly decides termination of every program on every input**.
 
-Đây là nội dung của **bài toán dừng (halting problem)**. Ta có thể phác họa ý tưởng phản chứng: giả sử tồn tại bộ quyết định H(P,x) luôn cho biết chương trình P có dừng trên đầu vào x không. Dùng H để xây dựng chương trình D khi nhận mã của chính nó sẽ **chạy mãi nếu H dự đoán dừng**, và **dừng nếu H dự đoán không dừng**. Cho D chạy trên chính mã của D dẫn tới mâu thuẫn. Vì vậy H tổng quát như giả định không thể tồn tại.
+This is the content of the **halting problem**. We can sketch the proof by contradiction: suppose a decider H(P,x) always tells whether program P halts on input x. Use H to construct program D which, given its own code, **runs forever if H predicts it halts**, and **halts if H predicts it does not halt**. Running D on D's own code leads to a contradiction. Hence such a general H cannot exist.
 
-Điều này **không có nghĩa** không thể chứng minh tính dừng trong thực tế. Nhiều vòng lặp, đệ quy và thuật toán có các hàm giảm đơn giản cho phép chứng minh chặt chẽ. Những công cụ kiểm chứng tự động cũng có thể giải quyết **lớp chương trình giới hạn** hoặc tìm được bằng chứng cho nhiều chương trình cụ thể, nhưng không thể vừa luôn kết thúc vừa quyết định đúng tất cả trường hợp tổng quát.
+This **does not mean** termination cannot be proven in practice. Many loops, recursions, and algorithms have simple decreasing functions allowing rigorous proofs. Automated verification tools can also decide **restricted classes of programs** or find proofs for many concrete programs, though they cannot both always halt and decide all general cases rightly.
 
-Cần phân biệt:
+One must distinguish:
 
-- **Không chứng minh được bằng công cụ đang dùng:** Có thể do thiếu bất biến hoặc giới hạn công cụ.
-- **Chưa biết chương trình có dừng không:** Chưa đủ bằng chứng.
-- **Chứng minh chương trình không dừng:** Có bằng chứng về vết vô hạn hoặc chu trình liên tục được cho phép.
-- **Bài toán dừng không quyết định được tổng quát:** Giới hạn toán học trên mọi chương trình, không phải kết luận về một hàm cụ thể.
+- **Unprovable by current tool:** May be due to missing invariants or tool limitations.
+- **Unknown whether program halts:** Insufficient evidence.
+- **Proven non-terminating:** Evidence of a permitted infinite trace or perpetual cycle.
+- **Halting problem undecidable in general:** Mathematical limit over all programs, not a conclusion about one specific function.
 
-### 12.1. Một vòng lặp không dừng có thể được chứng minh là không dừng
+### 12.1. A Non-Terminating Loop Can Be Proven Non-Terminating
 
-Xét:
+Consider:
 
 ~~~text
 x <- 0
@@ -812,19 +812,19 @@ WHILE x >= 0 DO
 END WHILE
 ~~~
 
-Trong **mô hình số nguyên toán học không giới hạn**, x luôn không âm và tăng 1; điều kiện luôn đúng nên vòng lặp vô hạn. Trong một ngôn ngữ có kiểu số nguyên hữu hạn, hành vi khi tràn có thể khác hoặc không được định nghĩa; không được áp dụng chứng minh trên \(\mathbb Z\) một cách mù quáng.
+In the **unbounded mathematical integer model**, x stays non-negative and increments by 1; the condition is always true, so the loop is infinite. In a language with finite integer types, overflow behavior may differ or be undefined; one must not blindly apply proofs over \(\mathbb Z\).
 
-Ta có thể chứng minh một chương trình cụ thể không dừng, dù không có thuật toán tổng quát luôn trả lời chính xác cho mọi chương trình.
+We can prove a specific program non-terminating, even though no general algorithm always answers rightly for every program.
 
-## 13. Kiểm thử, kiểm chứng và phạm vi của kết luận
+## 13. Testing, Verification, and Scope of Conclusions
 
-**Kiểm thử (testing)** chạy chương trình với một tập đầu vào hữu hạn. Nó rất hữu ích để phát hiện lỗi và xác nhận hành vi cụ thể, nhưng tự thân không chứng minh đúng toàn phần trên miền đầu vào vô hạn.
+**Testing** runs the program on a finite set of inputs. It is very useful for finding bugs and confirming concrete behavior, yet by itself does not prove total correctness over an infinite input domain.
 
-**Chứng minh (proof)** suy luận từ đặc tả, ngữ nghĩa và các tiên đề để khẳng định một thuộc tính với mọi đầu vào trong phạm vi giả định. Chứng minh có thể chặt chẽ hơn kiểm thử, nhưng nếu đặc tả sai hoặc mô hình bỏ sót lỗi phần cứng, dữ liệu thay đổi đồng thời, tràn số và hành vi của thư viện thì kết luận có thể không áp dụng cho bản triển khai thực tế.
+**Proof** reasons from specifications, semantics, and axioms to establish a property for all inputs within assumed bounds. A proof can be more rigorous than testing, yet if the specification is wrong or the model omits hardware errors, concurrent data mutation, integer overflow, and library behavior, the conclusion may not apply to the real implementation.
 
-### 13.1. Kiểm thử theo hợp đồng
+### 13.1. Contract-Based Testing
 
-Có thể viết một chương trình tham chiếu để kiểm tra kết quả của thuật toán tính tổng:
+One can write a reference program to check the results of the summation algorithm:
 
 ~~~python
 def reference_sum(n: int) -> int:
@@ -835,20 +835,20 @@ for n in range(0, 1000):
     assert sum_first_n(n) == reference_sum(n)
 ~~~
 
-Kiểm thử trên 1.000 đầu vào giúp tăng độ tin cậy, nhưng không phải bằng chứng cho mọi n. Một lỗi chỉ xuất hiện ở n rất lớn hoặc khi tràn số sẽ không bị phát hiện bởi bộ thử này.
+Testing on 1,000 inputs increases confidence, yet is not a proof for all n. A bug appearing only at very large n or upon overflow will go undetected by this suite.
 
-Cũng cần kiểm tra đầu vào không thuộc miền, ví dụ n<0, theo hợp đồng đã chọn. Với sum_first_n ở mục 5, chính sách là ném ValueError chứ không trả tổng.
+One must also test out-of-domain inputs, such as n<0, according to the chosen contract. For sum_first_n in Section 5, the policy is raising ValueError rather than returning a sum.
 
-### 13.2. Assert không tự động là một chứng minh
+### 13.2. Assert Is Not Automatically a Proof
 
-Một lệnh **assert** kiểm tra điều kiện tại thời điểm chương trình chạy. Nó có thể phát hiện bất biến sai ở trường hợp được quan sát, nhưng không thể đảm bảo bất biến luôn đúng trên **mọi** trạng thái có thể đạt tới chỉ vì kiểm tra không thất bại trong vài lần chạy.
+An **assert** statement checks a condition at runtime. It can catch a broken invariant in an observed case, yet cannot guarantee the invariant holds across **all** reachable states just because checks did not fail in a few runs.
 
-Có thể dùng assert để hỗ trợ phát triển, ví dụ:
+Asserts can support development, for example:
 
 ~~~python
 def sum_with_checks(n: int) -> int:
     if n < 0:
-        raise ValueError("n không âm")
+        raise ValueError("n must be non-negative")
     i = 0
     total = 0
 
@@ -862,155 +862,155 @@ def sum_with_checks(n: int) -> int:
     return total
 ~~~
 
-Những kiểm tra này phản ánh các mệnh đề trong chứng minh nhưng chỉ có ý nghĩa khi được thực thi. Trong Python, assert có thể bị vô hiệu hóa ở một số chế độ tối ưu hóa, vì vậy không dùng assert làm kiểm tra bảo mật hoặc xác thực đầu vào bắt buộc của ứng dụng.
+These checks reflect propositions in the proof yet only matter when executed. In Python, assert can be disabled under certain optimization modes, so do not use assert for security checks or mandatory application input validation.
 
-### 13.3. Ba mức bằng chứng thường kết hợp
+### 13.3. Three Levels of Evidence Commonly Combined
 
-| Cách làm | Đóng góp | Hạn chế |
+| Approach | Contribution | Limitation |
 | --- | --- | --- |
-| Ví dụ tính tay và vết thực thi | Giúp hiểu thuật toán, tìm lỗi điều kiện biên | Chỉ xét số trường hợp ít |
-| Kiểm thử tự động theo thuộc tính | Khám phá nhiều đầu vào, giảm lỗi hồi quy | Không bao phủ tất cả trạng thái một cách mặc định |
-| Chứng minh bất biến + hàm giảm | Bằng chứng tổng quát theo mô hình và tiền điều kiện | Phụ thuộc sự đúng của mô hình, giả định và chứng minh |
-| Kiểm chứng mô hình hữu hạn | Khám phá tất cả trạng thái trong mô hình hữu hạn đã xác định | Có thể bùng nổ trạng thái; mô hình có thể không đầy đủ |
-| Static analysis / formal verification | Có thể kiểm tra ràng buộc và tìm phản ví dụ tự động | Có thể không kết luận được hoặc yêu cầu chú giải thêm |
+| Hand calculation and trace tables | Clarifies algorithm, finds boundary bugs | Covers only a few cases |
+| Automated property-based testing | Explores many inputs, reduces regressions | Does not cover all states by default |
+| Invariant + variant proof | General evidence under model and preconditions | Depends on accuracy of model, assumptions, and proof |
+| Finite-state model checking | Explores all states in defined finite model | State explosion possible; model may be incomplete |
+| Static analysis / formal verification | Checks constraints and finds counterexamples automatically | May be inconclusive or require annotations |
 
-Bằng chứng tốt nhất thường kết hợp **đặc tả rõ ràng, chứng minh ở mức thuật toán và kiểm thử trên hiện thực**, thay vì chọn một phương pháp duy nhất rồi coi nó là tuyệt đối.
+The best evidence usually combines **clear specifications, algorithmic-level proofs, and implementation testing**, rather than relying on a single method as absolute.
 
-## 14. Liên hệ với các hệ thống thực tế
+## 14. Connections to Real Systems
 
-Trong môn nền tảng thuật toán, tính dừng thường được xét ở vòng lặp và đệ quy. Nhưng khi chuyển sang phần mềm thật, kết quả còn phụ thuộc hệ điều hành, mạng, cơ sở dữ liệu và nhiều thành phần ngoài mã nguồn. Cần xác định đâu là **phần thuật toán kiểm soát được** và đâu là **giả định về môi trường**.
+In foundational algorithms, termination is usually studied for loops and recursion. When moving to real software, outcomes also depend on the operating system, network, databases, and external components. One must separate **what the algorithm controls** from **environmental assumptions**.
 
-### 14.1. Đọc dữ liệu từ tệp: hết tệp hay đợi vô hạn?
+### 14.1. Reading from a File: End of File or Infinite Wait?
 
-Một chương trình đọc dữ liệu từ tệp hữu hạn có thể kết thúc khi gặp EOF nếu mỗi lần đọc tiến lên và không phát sinh lỗi không xử lý. Trong khi đó, chương trình đọc liên tục từ một socket có thể phải đợi đầu vào không giới hạn:
+A program reading from a finite file can halt upon reaching EOF if every read advances and no unhandled error arises. Meanwhile, a program reading continuously from a socket might wait indefinitely for input:
 
 ~~~text
 OPEN CONNECTION
-WHILE không có thông điệp kết thúc DO
+WHILE no end message DO
     RECEIVE NEXT MESSAGE
     PROCESS MESSAGE
 END WHILE
 ~~~
 
-Không thể chứng minh vòng lặp này kết thúc nếu **không có cam kết** rằng thông điệp kết thúc sẽ tới. Thậm chí, một lệnh RECEIVE có thể bị chặn lâu dài nếu không có timeout và kênh không đóng.
+One cannot prove this loop terminates without a **guarantee** that the end message will arrive. Worse, a RECEIVE call may block indefinitely if there is no timeout and the channel does not close.
 
-Muốn lập một hợp đồng có tính kết thúc cho một lần xử lý, có thể xác định:
+To establish a terminating contract for a single operation, one can specify:
 
-- Giới hạn kích thước thông điệp và số lần đọc.
-- Timeout của thao tác chờ, cùng ý nghĩa của kết quả timeout.
-- Cơ chế hủy hoặc đóng kết nối khi không đáp ứng điều kiện.
-- Bảo đảm từ runtime hoặc API về việc thao tác chờ có thực sự trả về khi timeout hay không.
+- Limits on message size and read count.
+- Timeout for waiting operations, along with the meaning of a timeout result.
+- Cancellation or connection-close mechanism when conditions are unmet.
+- Runtime or API guarantees on whether the wait truly returns upon timeout.
 
-Tuy nhiên, timeout chỉ đảm bảo một **cơ chế kết thúc ở phía gọi** theo điều kiện được cung cấp; nó không tự chứng minh rằng bên kia chưa thực hiện tác vụ. Với giao thức phân tán, kết thúc của lời gọi và tính đúng của tác vụ cần được đặc tả riêng.
+However, a timeout only ensures a **caller-side termination mechanism** under stated conditions; it does not prove the remote side has not performed the task. For distributed protocols, call termination and task correctness must be specified separately.
 
-### 14.2. Giao dịch cơ sở dữ liệu: hoàn tất và giữ bất biến
+### 14.2. Database Transactions: Completion and Preserving Invariants
 
-Giả sử có một nghiệp vụ chuyển một lượng tiền dương \(d\) giữa hai tài khoản, với tiền điều kiện số dư nguồn ít nhất bằng d. Một bất biến nghiệp vụ có thể là:
+Suppose a business operation transfers a positive amount \(d\) between two accounts, with precondition that source balance is at least d. A business invariant might be:
 
 \[
-balance_A+balance_B = \text{hằng số}
+balance_A+balance_B = \text{constant}
 \]
 
-trong các trạng thái được quan sát sau khi giao dịch hoàn tất, nếu mô hình không xét phí hay nguồn tiền bên ngoài.
+in states observed after transaction completion, if the model excludes fees or external money sources.
 
-Nếu chương trình cập nhật A rồi thất bại trước khi cập nhật B, tổng có thể thay đổi và không bảo toàn bất biến. Cơ chế **giao dịch nguyên tử** được thiết kế để chỉ cho phép các thay đổi liên quan được xác nhận cùng nhau hoặc hoàn tác theo ngữ nghĩa DB.
+If the program updates A and fails before updating B, the sum changes and violates the invariant. **Atomic transactions** are designed so related changes are either committed together or rolled back per DB semantics.
 
-Cần phân biệt:
+One must distinguish:
 
-- **Độ đúng bộ phận:** Nếu giao dịch được xác nhận thành công, số dư cuối phải phù hợp với tiền điều kiện và quy tắc chuyển tiền.
-- **Tính kết thúc:** Một yêu cầu giao dịch có được bảo đảm trả kết quả trong điều kiện nào, khi khóa có thể bị chờ và cơ sở dữ liệu có thể mất kết nối?
-- **Độ đúng toàn phần theo hợp đồng ứng dụng:** Với các giả định tài nguyên và môi trường đã nêu, mỗi yêu cầu cuối cùng trả một kết quả được phép như Success hoặc một Error xác định, và mọi thay đổi bền vững thỏa bất biến.
+- **Partial correctness:** If the transaction commits successfully, final balances must match preconditions and transfer rules.
+- **Termination:** Under what conditions is a transaction request guaranteed to return an outcome, given possible lock waits and database disconnections?
+- **Total correctness under application contract:** Given stated resource and environmental assumptions, each request eventually returns an allowed outcome such as Success or a defined Error, and all durable changes satisfy invariants.
 
-Một giao dịch trả lỗi có thể là kết quả **hợp lệ** nếu hợp đồng cho phép, nhưng không có nghĩa lệnh chuyển tiền đã “thành công”. Việc đặt tên trạng thái và hậu điều kiện phải rõ ràng để tránh nhầm lẫn.
+A transaction returning an error can be a **valid** outcome if the contract permits it, yet does not mean the transfer “succeeded”. Status naming and postconditions must be clear to avoid confusion.
 
-### 14.3. Đa luồng: mỗi luồng dừng chưa chắc toàn hệ tiến triển
+### 14.3. Multithreading: Each Thread Halting Does Not Ensure System Progress
 
-Trong hệ thống đồng thời, hai thao tác đơn lẻ đều hữu hạn nhưng có thể chờ nhau vô hạn qua khóa hoặc hàng đợi. Ví dụ A đợi tín hiệu của B, còn B đợi tín hiệu của A. Nếu cả hai đều đang đợi và không có tác nhân khác phát tín hiệu, không có bước tiến triển nào.
+In concurrent systems, two individual operations can each be finite yet wait on each other infinitely via locks or queues. For example, A waits for B's signal, and B waits for A's signal. If both are waiting and no other actor signals, no progress occurs.
 
-Chứng minh “mỗi phần thân vòng lặp chứa hữu hạn lệnh” không đủ để chứng minh hai luồng hoàn thành. Cần xác định lịch trình, phụ thuộc tài nguyên, thời gian chờ, điều kiện đánh thức và cơ chế hủy.
+Proving “each loop body contains finitely many instructions” does not suffice to prove two threads complete. One must specify schedules, resource dependencies, wait timeouts, wakeup conditions, and cancellation mechanisms.
 
-### 14.4. Tối ưu hóa có thể thay đổi bằng chứng
+### 14.4. Optimizations Can Alter Proofs
 
-Một thuật toán có thể được tối ưu bằng cách thay cấu trúc dữ liệu, bỏ kiểm tra, dùng bộ nhớ đệm hoặc chạy song song. Nếu những thay đổi chỉ cải thiện thời gian nhưng giữ nguyên tiền điều kiện, hậu điều kiện và ngữ nghĩa quan sát được, chương trình vẫn đáp ứng đặc tả. Nhưng không được tự suy rằng mọi tối ưu đều bảo toàn đúng đắn.
+An algorithm may be optimized by swapping data structures, removing checks, caching, or parallelizing. If changes only improve time while preserving preconditions, postconditions, and observable semantics, the program still meets the specification. Yet one must not assume every optimization preserves correctness.
 
-Ví dụ, chuyển vòng lặp cộng số thực sang thực hiện song song có thể làm thay đổi **thứ tự cộng**. Phép cộng dấu phẩy động không có tính kết hợp tuyệt đối theo cách số thực toán học, nên kết quả bit có thể khác. Nếu hậu điều kiện đòi hỏi kết quả chính xác đến từng bit, các chiến lược cộng khác nhau có thể không tương đương. Một đặc tả dung sai sai số có thể phù hợp hơn, tùy bài toán.
+For instance, parallelizing a floating-point summation loop can alter the **addition order**. Floating-point addition is not strictly associative like mathematical real addition, so bit-level results may differ. If the postcondition demands bit-exact results, different summation strategies may not be equivalent. An error-tolerance specification may be more appropriate depending on the problem.
 
-## 15. Quy trình thực hành chứng minh đúng toàn phần
+## 15. Practical Workflow for Proving Total Correctness
 
-Khi gặp một bài toán mới, nên làm theo trình tự có thể kiểm tra:
+When facing a new problem, follow a checkable sequence:
 
-1. **Phát biểu tập đầu vào.** Ghi rõ kiểu, miền giá trị, tính sắp xếp, dữ liệu có thể thay đổi đồng thời hay không.
-2. **Phát biểu hậu điều kiện.** Nêu đầu ra đúng và các bất biến của bộ nhớ, dữ liệu hoặc đối tượng. Phân biệt kết quả thành công với kết quả lỗi theo chính sách.
-3. **Chọn ngữ nghĩa thực thi.** Một bước gồm những gì? Số nguyên có tràn không? Phép đọc có thể chờ không? Có bao nhiêu lịch trình?
-4. **Nhận dạng điểm lặp hoặc đệ quy.** Xác định nơi cần bất biến và nơi cần lập luận giảm.
-5. **Tìm bất biến.** Nó phải đúng lúc bắt đầu, được mỗi lượt bảo toàn, và đủ mạnh để suy ra hậu điều kiện khi thoát.
-6. **Chứng minh độ đúng bộ phận.** Viết tách ba bước khởi tạo, bảo toàn và kết luận, không chỉ chạy thử vài số.
-7. **Tìm hàm giảm.** Chọn số lượng công việc còn lại, kích thước đầu vào, cặp thứ tự từ điển hoặc một độ đo trên tập có thứ tự tốt.
-8. **Chứng minh tính dừng.** Chỉ rõ độ đo luôn ở miền bị chặn dưới và giảm nghiêm ngặt trên **mọi nhánh** có thể tiếp tục; kiểm tra thân vòng hoặc lời gọi con hoàn tất.
-9. **Xử lý trạng thái lỗi và môi trường.** Nếu có ngoại lệ, timeout, tràn số hoặc hủy, mở rộng hậu điều kiện hoặc thu hẹp miền đầu vào theo hợp đồng.
-10. **Kết hợp hai kết quả.** Kết luận đúng toàn phần **chỉ** khi cả phần đúng kết quả và phần dừng đều đã có bằng chứng dưới cùng tập giả định.
-11. **Kiểm tra bản hiện thực.** Dùng ca biên, test tự động, phân tích kiểu số, dữ liệu lớn, lịch trình cạnh tranh và đọc lại cấu trúc điều kiện.
-12. **Ghi giới hạn của kết luận.** Ví dụ “đúng trên số nguyên toán học”, “đúng cho n≤N để tránh tràn”, hoặc “đáp ứng trong thời hạn nếu dịch vụ ngoài phản hồi theo giả định”.
+1. **State the input set.** Specify types, domains, sortedness, and whether data can change concurrently.
+2. **State the postcondition.** Describe right outputs and memory, data, or object invariants. Separate success outcomes from policy-defined error outcomes.
+3. **Choose execution semantics.** What constitutes one step? Can integers overflow? Can reads block? How many schedules exist?
+4. **Identify loops or recursion.** Locate where invariants and decreasing arguments are needed.
+5. **Find the invariant.** It must hold initially, be preserved by each iteration, and be strong enough to imply the postcondition upon exit.
+6. **Prove partial correctness.** Write out initialization, maintenance, and conclusion separately, rather than only testing a few numbers.
+7. **Find a decreasing function.** Choose remaining work, input size, lexicographic pairs, or a measure over a well-ordered set.
+8. **Prove termination.** Show the measure stays in a lower-bounded domain and strictly decreases along **every** continuing branch; check that body steps and sub-calls complete.
+9. **Handle error states and environment.** If exceptions, timeouts, overflows, or cancellations occur, extend the postcondition or narrow the input domain per contract.
+10. **Combine both results.** Conclude total correctness **only** when both result correctness and termination are proven under the same set of assumptions.
+11. **Inspect the implementation.** Use boundary cases, automated tests, numeric type analysis, large data, concurrent schedules, and re-read condition structures.
+12. **Document conclusion limits.** E.g., “correct on mathematical integers”, “correct for n≤N to avoid overflow”, or “responds within deadline if external service responds as assumed”.
 
-### 15.1. Mẫu báo cáo chứng minh ngắn
+### 15.1. Short Proof Report Template
 
 ~~~text
-Bài toán:
-    Mô tả kết quả mong muốn.
+Problem:
+    Description of desired outcome.
 
-Tiền điều kiện P:
-    Các điều kiện về đầu vào, bộ nhớ và môi trường.
+Precondition P:
+    Conditions on inputs, memory, and environment.
 
-Hậu điều kiện Q:
-    Khi kết thúc hợp lệ, các thuộc tính phải đúng.
+Postcondition Q:
+    Properties that must hold upon valid termination.
 
-Bất biến vòng lặp I:
-    Mệnh đề được duy trì tại điểm kiểm tra của vòng lặp.
+Loop invariant I:
+    Proposition maintained at the loop check point.
 
-Chứng minh I:
-    (1) P => I lúc bắt đầu.
-    (2) I và điều kiện lặp => sau thân vòng vẫn I.
-    (3) I và phủ định điều kiện lặp => Q.
+Proof of I:
+    (1) P => I at start.
+    (2) I and loop condition => I still holds after body.
+    (3) I and negated loop condition => Q.
 
-Hàm biến thiên V:
-    Một giá trị trên trạng thái thuộc tập có thứ tự tốt.
+Variant function V:
+    A state value belonging to a well-ordered set.
 
-Chứng minh dừng:
-    (1) V hợp lệ/bị chặn dưới trong khi vòng lặp chạy.
-    (2) V giảm nghiêm ngặt sau mọi lần lặp.
-    (3) Thân vòng và các thao tác liên quan hoàn thành.
+Termination proof:
+    (1) V is valid/bounded below while loop runs.
+    (2) V strictly decreases after every iteration.
+    (3) Loop body and related operations complete.
 
-Kết luận:
-    Độ đúng bộ phận: ...
-    Tính kết thúc: ...
-    Độ đúng toàn phần: ... trên miền P và giả định đã nêu.
+Conclusion:
+    Partial correctness: ...
+    Termination: ...
+    Total correctness: ... on domain P and stated assumptions.
 
-Rủi ro triển khai:
-    Tràn số, ngoại lệ, bộ nhớ, đồng thời, I/O, timeout...
+Implementation risks:
+    Overflow, exceptions, memory, concurrency, I/O, timeouts...
 ~~~
 
-## 16. Những ngộ nhận thường gặp
+## 16. Common Misconceptions
 
-| Khẳng định sai hoặc thiếu | Vấn đề | Cách suy luận đúng |
+| Wrong or incomplete claim | Problem | Sound reasoning |
 | --- | --- | --- |
-| “Chạy thử nhiều lần đúng thì chương trình đúng toàn phần” | Không bao phủ mọi đầu vào/lịch trình | Kết hợp kiểm thử với chứng minh tổng quát |
-| “Bộ ba Hoare luôn bảo đảm dừng” | Ký pháp bộ phận không bao hàm kết thúc | Thêm hàm giảm hoặc quy tắc tổng phần |
-| “Nếu chương trình không dừng, hậu điều kiện bị vi phạm” | Theo độ đúng bộ phận, hậu điều kiện chỉ xét khi kết thúc bình thường | Tách nghĩa bộ phận và toàn phần |
-| “Có bất biến nghĩa là vòng lặp dừng” | Bất biến có thể đúng mãi trong vòng lặp vô hạn | Cần chứng minh hàm giảm |
-| “Biến giảm mỗi lượt là đủ” | Có thể giảm mãi qua số nguyên âm | Chỉ rõ miền có thứ tự tốt/bị chặn dưới |
-| “Một nhánh làm độ đo giảm là đủ” | Nhánh khác có thể lặp mãi | Chứng minh trên mọi chuyển được phép |
-| “Trả ngoại lệ tức đã hoàn thành đúng” | Ngoại lệ có thể nằm ngoài hậu điều kiện | Định nghĩa rõ kết quả hợp lệ và chính sách lỗi |
-| “Luôn dừng nghĩa là luôn đúng” | Chương trình dừng có thể trả sai | Kiểm tra hậu điều kiện bằng bất biến |
-| “Thấy một vết kết thúc nghĩa là mọi vết kết thúc” | Hệ phi tất định có thể có vết vô hạn | Phân biệt may/must terminate |
-| “Có timeout thì giao dịch chắc chắn thất bại” | Kết quả phía máy chủ có thể chưa rõ | Thiết kế idempotency, đối soát và trạng thái chưa xác định |
-| “Chứng minh theo số nguyên toán học áp dụng ngay cho int của máy” | Tràn số và định dạng số có thể đổi ngữ nghĩa | Bổ sung ràng buộc kiểu và miền giá trị |
-| “Không có thuật toán giải bài toán dừng nên không chứng minh được vòng lặp nào” | Nhầm giới hạn tổng quát với trường hợp cụ thể | Dùng quy nạp, bất biến và hàm giảm cho bài toán có cấu trúc |
+| “Testing many runs works, so program is totally correct” | Does not cover all inputs/schedules | Combine testing with general proof |
+| “Hoare triples always guarantee halting” | Partial notation does not imply termination | Add decreasing function or total rule |
+| “If a program does not halt, postcondition is violated” | Under partial correctness, postcondition applies only to normal termination | Separate partial and total meanings |
+| “Having an invariant means the loop halts” | Invariant can hold forever in an infinite loop | Must prove decreasing function |
+| “Variable decreasing each iteration is enough” | May decrease forever through negative integers | Specify well-ordered/lower-bounded domain |
+| “One branch decreasing the measure is enough” | Another branch may loop forever | Prove across all permitted transitions |
+| “Throwing an exception means proper completion” | Exception may lie outside postcondition | Clearly define valid results and error policy |
+| “Always halting means always right” | Halting program can return wrong answer | Verify postcondition using invariant |
+| “Seeing one halting trace means all traces halt” | Nondeterministic systems can have infinite traces | Distinguish may/must terminate |
+| “Timeout means transaction definitely failed” | Server-side outcome may be unknown | Design idempotency, reconciliation, and undetermined states |
+| “Proof on mathematical integers applies directly to machine int” | Overflow and numeric formats can change semantics | Add type and range constraints |
+| “No algorithm solves the halting problem, so no loop can be proven” | Confuses general undecidability with concrete cases | Use induction, invariants, and variants for structured problems |
 
-## 17. Bài tập luyện tập và hướng giải
+## 17. Practice Exercises and Solution Guides
 
-### Bài tập 1 — Phân biệt ba thuộc tính
+### Exercise 1 — Distinguishing Three Properties
 
-Xét ba hàm giả mã trên đầu vào \(n\in\mathbb N_0\), hậu điều kiện là “trả \(n+1\)”:
+Consider three pseudocode functions on input \(n\in\mathbb N_0\), with postcondition “return \(n+1\)”:
 
 ~~~text
 A: RETURN n + 1
@@ -1020,19 +1020,19 @@ B: RETURN n + 2
 C: WHILE true DO SKIP END WHILE
 ~~~
 
-Hãy xác định với từng hàm: có độ đúng bộ phận không, có tính kết thúc không, có độ đúng toàn phần không?
+Determine for each function: is it partially correct, does it terminate, and is it totally correct?
 
-**Hướng giải:**
+**Solution guide:**
 
-- **A:** Đúng bộ phận, kết thúc và đúng toàn phần theo mô hình phép cộng không tràn.
-- **B:** Có kết thúc nhưng sai hậu điều kiện, nên không đúng bộ phận và không đúng toàn phần.
-- **C:** Không kết thúc. Theo ngữ nghĩa độ đúng bộ phận chỉ xét các lần kết thúc bình thường, C thỏa điều kiện một cách hiển nhiên vì không có trạng thái cuối; nhưng không đúng toàn phần.
+- **A:** Partially correct, terminates, and totally correct under non-overflowing addition.
+- **B:** Terminates yet fails postcondition, so neither partially nor totally correct.
+- **C:** Does not terminate. Under partial-correctness semantics examining only normal terminations, C satisfies the condition vacuously because no final state exists; yet it is not totally correct.
 
-Lưu ý không được suy rằng C “giải được bài toán”; nó không trả kết quả.
+Note that one must not conclude C “solves the problem”; it returns no result.
 
-### Bài tập 2 — Bất biến cho phép nhân bằng cộng lặp
+### Exercise 2 — Invariant for Multiplication by Repeated Addition
 
-Muốn tính tích \(a\cdot b\) với a,b là số nguyên không âm:
+To compute \(a\cdot b\) for non-negative integers a,b:
 
 ~~~text
 result <- 0
@@ -1044,31 +1044,31 @@ END WHILE
 RETURN result
 ~~~
 
-Hãy tìm bất biến, hàm giảm và hậu điều kiện.
+Find the invariant, decreasing function, and postcondition.
 
-**Gợi ý:** Bất biến \(0\leq i\leq b\) và \(result=a\,i\). Khởi tạo đúng vì i=0, result=0. Mỗi lượt tăng i và cộng a vào result nên quan hệ giữ nguyên. Khi thoát i=b, trả \(a b\). Hàm giảm \(V=b-i\) không âm và giảm 1; chương trình đúng toàn phần theo số học nguyên không tràn.
+**Hint:** Invariant \(0\leq i\leq b\) and \(result=a\,i\). Initialization holds as i=0, result=0. Each iteration increments i and adds a to result, preserving the relation. Upon exit i=b, returning \(a b\). Decreasing function \(V=b-i\) is non-negative and decreases by 1; the program is totally correct under non-overflowing integer arithmetic.
 
-### Bài tập 3 — Sai vì thiếu tính dừng
+### Exercise 3 — Bug Due to Missing Termination
 
-Một phiên bản tìm kiếm nhị phân gán **lo=mid** khi \(A[mid]<x\) và **hi=mid** ở nhánh còn lại. Hãy tìm dữ liệu khiến nó lặp mãi và giải thích bằng hàm biến thiên.
+A binary search variant assigns **lo=mid** when \(A[mid]<x\) and **hi=mid** in the other branch. Find an input causing it to loop forever and explain using a variant function.
 
-**Đáp án:** A=[2], x=3. Khởi đầu lo=0, hi=1, mid=0; vì 2<3 nên lo vẫn 0. \(V=hi-lo=1\) không giảm, trạng thái lặp mãi. Cần gán **lo=mid+1** ở nhánh này.
+**Answer:** A=[2], x=3. Initially lo=0, hi=1, mid=0; since 2<3, lo remains 0. \(V=hi-lo=1\) does not decrease, and the state repeats infinitely. One must assign **lo=mid+1** in this branch.
 
-### Bài tập 4 — Chứng minh Euclid
+### Exercise 4 — Proving Euclid
 
-Với đầu vào a=1071, b=462, liệt kê các cặp \((a,b)\) của thuật toán Euclid và giải thích hai bằng chứng độc lập.
+For inputs a=1071, b=462, list the pairs \((a,b)\) of Euclid's algorithm and explain the two independent proofs.
 
-**Đáp án:**
+**Answer:**
 
 \[
 (1071,462)\to(462,147)\to(147,21)\to(21,0).
 \]
 
-**Độ đúng bộ phận:** \(\gcd(a,b)\) được bảo toàn qua quy tắc \((a,b)\to(b,a\bmod b)\). **Tính kết thúc:** số b dương giảm xuống phần dư không âm nhỏ hơn b. Kết quả cuối là 21.
+**Partial correctness:** \(\gcd(a,b)\) is preserved by \((a,b)\to(b,a\bmod b)\). **Termination:** positive b decreases to a non-negative remainder smaller than b. Final result is 21.
 
-### Bài tập 5 — Không kết thúc dù một biến luôn giảm
+### Exercise 5 — Non-Termination Despite a Variable Always Decreasing
 
-Xét:
+Consider:
 
 ~~~text
 x <- 0
@@ -1077,30 +1077,30 @@ WHILE true DO
 END WHILE
 ~~~
 
-Tại sao x không phải hàm biến thiên chứng minh được tính dừng?
+Why is x not a variant function proving termination?
 
-**Đáp án:** x giảm nghiêm ngặt nhưng có thể nhận các giá trị 0,-2,-4,... và không bị chặn dưới. Điều kiện vòng lặp luôn true; chương trình không dừng trong mô hình số nguyên không giới hạn.
+**Answer:** x decreases strictly yet takes values 0,-2,-4,... and is not bounded below. The loop condition is always true; the program does not halt in the unbounded integer model.
 
-### Bài tập 6 — Lập hợp đồng cho phép chia
+### Exercise 6 — Writing a Contract for Division
 
-Thiết kế hàm chia hai số nguyên a,b, trả **Ok(q)** nếu b khác 0 và phép chia theo chính sách số học đã chọn được xác định, trả **Error(DIV_ZERO)** nếu b=0. Nêu tiền điều kiện và hậu điều kiện để có thể chứng minh đúng toàn phần.
+Design a function dividing two integers a,b, returning **Ok(q)** if b is nonzero and division under chosen arithmetic policy is defined, or returning **Error(DIV_ZERO)** if b=0. State preconditions and postconditions to allow a total-correctness proof.
 
-**Gợi ý:** Cần chọn chính xác phép chia là **chia lấy phần nguyên**, **chia số thực**, hay **chia hữu tỉ**. Với chia số nguyên, phải quy định cách làm tròn, độ chính xác, tràn số và lỗi trường hợp biên. Tiền điều kiện có thể giới hạn a,b vào miền biểu diễn an toàn; hậu điều kiện là một kiểu kết quả có hai trường hợp. Chứng minh cả hai nhánh đều hữu hạn và trả đúng dạng theo điều kiện.
+**Hint:** Choose whether division is **integer floor/truncating division**, **floating-point division**, or **rational division**. For integer division, specify rounding, precision, overflow, and edge-case errors. Preconditions can restrict a,b to safe representable ranges; postcondition is a two-case result type. Prove both branches are finite and return the right form per condition.
 
-### Bài tập 7 — Lập lịch phi tất định
+### Exercise 7 — Nondeterministic Scheduling
 
-Một tác vụ có thể hoàn tất trong 3 bước CPU nếu được chạy liên tục. Bộ lập lịch có thể không bao giờ chọn nó dù nó luôn ở trạng thái READY. Có thể kết luận tác vụ “luôn hoàn tất” từ việc chỉ có 3 bước CPU không?
+A task can finish in 3 CPU steps if run continuously. The scheduler might never pick it even though it stays READY. Can we conclude the task “always finishes” from the fact that it only takes 3 CPU steps?
 
-**Đáp án:** Không. Phải có giả định tiến triển của bộ lập lịch, ví dụ một dạng fairness bảo đảm tác vụ đang liên tục sẵn sàng cuối cùng sẽ được chạy đủ lần; nếu không, có thể có vết vô hạn trong đó tác vụ bị bỏ đói.
+**Answer:** No. One needs a scheduler progress assumption, such as a form of fairness ensuring a continuously ready task eventually runs enough times; otherwise, an infinite trace may exist where the task starves.
 
-### Bài tập 8 — Chứng minh một thuật toán duyệt mảng
+### Exercise 8 — Proving an Array Traversal Algorithm
 
-Cho mảng không rỗng A gồm n số nguyên, chương trình:
+Given a non-empty array A of n integers, program:
 
 ~~~python
 def minimum(a: list[int]) -> int:
     if not a:
-        raise ValueError("Yêu cầu mảng không rỗng")
+        raise ValueError("Non-empty array required")
     best = a[0]
     i = 1
 
@@ -1112,31 +1112,31 @@ def minimum(a: list[int]) -> int:
     return best
 ~~~
 
-Chỉ ra tiền điều kiện, hậu điều kiện, bất biến và hàm giảm.
+Identify the precondition, postcondition, invariant, and decreasing function.
 
-**Đáp án gợi ý:**
+**Suggested answer:**
 
-- Tiền điều kiện: n≥1, các phần tử là số nguyên so sánh được, mảng không thay đổi trong quá trình duyệt.
-- Hậu điều kiện: kết quả bằng \(\min\{A[0],\ldots,A[n-1]\}\).
-- Bất biến: \(1\leq i\leq n\) và **best là giá trị nhỏ nhất của đoạn A[0:i]**.
-- Khởi tạo: i=1, best=A[0] nên đúng.
-- Bảo toàn: phần tử mới A[i] có thể nhỏ hơn best, khi đó cập nhật; sau đó i tăng 1, nên best là min của đoạn dài hơn.
-- Thoát: i=n, best là min toàn mảng.
-- Hàm giảm: \(V=n-i\geq0\), giảm 1 sau mỗi lượt; vòng lặp dừng.
+- Precondition: n≥1, elements are comparable integers, array does not mutate during traversal.
+- Postcondition: result equals \(\min\{A[0],\ldots,A[n-1]\}\).
+- Invariant: \(1\leq i\leq n\) and **best is the minimum value of slice A[0:i]**.
+- Initialization: i=1, best=A[0], so true.
+- Maintenance: new element A[i] may be smaller than best, updating it; then i increments by 1, so best is the min of the longer prefix.
+- Exit: i=n, best is the min of the entire array.
+- Decreasing function: \(V=n-i\geq0\), decreases by 1 each iteration; loop halts.
 
-Đây là một bằng chứng đúng toàn phần cho thuật toán duyệt tìm min theo mô hình số nguyên toán học và truy cập danh sách hợp lệ.
+This is a total-correctness proof for minimum search under mathematical integers and valid list access.
 
-## 18. Tổng kết
+## 18. Summary
 
-Một chương trình có thể **đúng khi dừng nhưng không bao giờ dừng**; hoặc **luôn dừng nhưng trả kết quả sai**. Vì vậy:
+A program can be **right when it halts yet never halt**, or **always halt yet return wrong results**. Therefore:
 
 \[
-\boxed{\text{Độ đúng toàn phần}
-=\text{Độ đúng bộ phận}+\text{Tính kết thúc hợp lệ}.}
+\boxed{\text{Total correctness}
+=\text{Partial correctness}+\text{Valid termination}.}
 \]
 
-Bộ ba Hoare, bất biến và quy tắc chứng minh giúp xác lập rằng **khi chương trình hoàn tất thì kết quả thỏa đặc tả**. Hàm biến thiên trên một tập có thứ tự tốt giúp chứng minh vòng lặp hoặc đệ quy **không thể tiếp tục mãi**. Hai phần phải được chứng minh dưới cùng tiền điều kiện và mô hình thực thi.
+Hoare triples, invariants, and proof rules establish that **when a program completes, its result satisfies the specification**. Variant functions over a well-ordered set prove that loops or recursions **cannot continue forever**. Both parts must be proven under the same preconditions and execution model.
 
-Đối với chương trình thật, điều cần làm thêm là kiểm tra giới hạn kiểu số, lỗi ngoại lệ, tài nguyên, đa luồng, I/O và giả định môi trường. Một bằng chứng đúng trên số nguyên vô hạn không thay thế kiểm thử tràn số; một timeout của lời gọi mạng không tự quyết định trạng thái của giao dịch phía xa; một vết kết thúc thành công không chứng minh mọi lịch trình đều hoàn tất.
+For real programs, additional work is checking numeric type limits, exception handling, resources, multithreading, I/O, and environmental assumptions. A proof valid on unbounded integers does not replace overflow testing; a network call timeout does not determine remote transaction state; one successful halting trace does not prove all schedules complete.
 
-**Thói quen nên hình thành:** mỗi khi viết vòng lặp, đệ quy hoặc giao thức, hãy đặt hai câu hỏi riêng: **“Nếu hoàn thành, tại sao kết quả đúng?”** và **“Vì sao việc hoàn thành được bảo đảm?”** Trả lời có căn cứ cho cả hai là nền tảng để xây dựng thuật toán và hệ thống máy tính đáng tin cậy.
+**Habit to build:** whenever writing a loop, recursion, or protocol, ask two separate questions: **“If it completes, why is the result right?”** and **“Why is completion guaranteed?”** Having grounded answers to both is the foundation for building reliable algorithms and computer systems.

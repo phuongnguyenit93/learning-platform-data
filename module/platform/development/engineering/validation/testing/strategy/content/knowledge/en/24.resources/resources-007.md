@@ -1,732 +1,732 @@
-# Lập ngân sách công cụ, hạ tầng và dịch vụ bên ngoài
+# Budgeting for Tools, Infrastructure, and External Services
 
-Trong chiến lược kiểm thử `VALIDATION_TESTING_STRATEGY`, chất lượng kiểm thử phụ thuộc vào con người, phương pháp và cả nguồn lực kỹ thuật được cung cấp. Nhóm cần công cụ quản lý test, môi trường chạy ứng dụng, dữ liệu, pipeline CI/CD, thiết bị, dịch vụ tích hợp và đôi khi cả nhà cung cấp kiểm thử chuyên biệt. Nếu ngân sách không phản ánh đúng nhu cầu, nhóm có thể thiếu môi trường, phải chia sẻ tài nguyên gây xung đột, không đủ license hoặc bỏ qua những phép kiểm tra quan trọng vì chi phí phát sinh ngoài dự kiến.
+Within the `VALIDATION_TESTING_STRATEGY` test strategy, test quality depends on people, methodology, and the technical resources provided. Teams need test management tools, application runtime environments, data, CI/CD pipelines, devices, integration services, and sometimes specialized testing vendors. When budgets fail to reflect actual needs, teams may lack environments, contend over shared resources, run short on licenses, or skip critical checks because of unexpected costs.
 
-**Lập ngân sách công cụ, hạ tầng và dịch vụ bên ngoài** là quá trình xác định nhu cầu, ước lượng chi phí, lựa chọn phương án, phân bổ ngân sách, theo dõi sử dụng và điều chỉnh theo rủi ro cùng tiến độ sản phẩm. Mục tiêu là bảo đảm nguồn lực cần thiết cho hoạt động kiểm thử trong suốt vòng đời phát triển và vận hành, đồng thời giúp tổ chức hiểu rõ chi phí, trách nhiệm và giá trị nhận được.
+**Budgeting for tools, infrastructure, and external services** is the process of identifying needs, estimating costs, comparing options, allocating funds, tracking usage, and adjusting for risk and product progress. The goal is to ensure necessary resources remain available across development and operations while helping the organization understand costs, accountability, and received value.
 
-Ngân sách kiểm thử không nên chỉ là danh sách giá mua license. Cần xem xét tổng chi phí sở hữu (Total Cost of Ownership - TCO), gồm phí thuê bao, hạ tầng, lưu trữ, băng thông, tích hợp, bảo mật, quản trị, hỗ trợ, đào tạo, bảo trì và chi phí thoát khỏi nhà cung cấp. Một công cụ có giá mua thấp vẫn có thể tốn kém nếu khó tích hợp, cần nhiều thao tác thủ công hoặc không đáp ứng yêu cầu bảo mật.
+Testing budgets must not stop at license sticker prices. Account for Total Cost of Ownership (TCO), including subscriptions, infrastructure, storage, bandwidth, integration, security, administration, support, training, maintenance, and vendor exit costs. A tool with a low purchase price can still become expensive if it is hard to integrate, demands heavy manual work, or fails security requirements.
 
-## 1. Vì sao cần lập ngân sách nguồn lực kiểm thử?
+## 1. Why Budget Testing Resources?
 
-Kiểm thử cần được thực hiện xuyên suốt từ làm rõ yêu cầu, phát triển, tích hợp, phát hành đến giám sát sau triển khai. Mỗi giai đoạn có nhu cầu nguồn lực khác nhau. Ví dụ, kiểm thử đơn vị cần môi trường phát triển và công cụ phân tích; kiểm thử tích hợp cần database, broker và API sandbox; kiểm thử hiệu năng cần tài nguyên tính toán và dữ liệu đại diện; kiểm thử khả năng sử dụng có thể cần người tham gia và thiết bị; kiểm thử bảo mật có thể cần công cụ chuyên dụng hoặc dịch vụ chuyên gia.
+Testing runs continuously across requirement clarification, development, integration, release, and post-deployment monitoring. Each stage brings distinct resource needs. For example, unit testing needs dev environments and analysis tools; integration testing needs databases, brokers, and API sandboxes; performance testing needs compute capacity and representative data; usability testing may need participants and devices; security testing may need dedicated scanners or specialist services.
 
-Lập ngân sách giúp:
+Budgeting helps:
 
-- **Đảm bảo năng lực kiểm thử:** có đủ môi trường, công cụ, thiết bị và dịch vụ để thực hiện phạm vi đã cam kết.
-- **Lập kế hoạch sớm:** phát hiện chi phí license, hạ tầng hoặc nhà cung cấp cần phê duyệt trước khi đến mốc sử dụng.
-- **Kiểm soát tổng chi phí:** tránh chỉ tính giá mua ban đầu mà bỏ qua vận hành, lưu trữ, hỗ trợ và nâng cấp.
-- **Ưu tiên theo rủi ro:** tập trung tiền và năng lực vào các luồng có hậu quả lớn nếu không được kiểm tra.
-- **Giải thích quyết định đầu tư:** liên kết khoản chi với năng lực, bằng chứng chất lượng và mục tiêu sản phẩm.
-- **Dự báo và điều chỉnh:** nhận biết mức tiêu thụ tăng, license không sử dụng hoặc môi trường chạy vượt dự toán.
-- **Tuân thủ và quản trị:** bảo đảm mua sắm, dữ liệu, bảo mật, hợp đồng và quyền sử dụng được xử lý đúng quy trình.
+- **Ensure testing capacity:** maintain sufficient environments, tools, devices, and services to deliver committed scope.
+- **Plan early:** surface license, infrastructure, or vendor costs requiring approval ahead of usage milestones.
+- **Control total cost:** avoid counting only upfront purchase prices while overlooking operations, storage, support, and upgrades.
+- **Prioritize by risk:** direct funds and capacity toward flows with severe consequences if left untested.
+- **Justify investments:** link spending directly to capabilities, quality evidence, and product goals.
+- **Forecast and adjust:** catch rising consumption, unused licenses, or environments exceeding budget.
+- **Maintain compliance and governance:** ensure procurement, data handling, security, contracts, and usage rights follow proper processes.
 
-Ngân sách không thay thế quyết định kỹ thuật. Nó tạo ra giới hạn và lựa chọn có thể thảo luận; nhóm kỹ thuật cần giải thích rủi ro của việc giảm nguồn lực, còn người quản lý ngân sách cần hiểu tác động đến chất lượng và lịch phát hành.
+Budgets do not replace engineering decisions. They set boundaries and trade-offs for discussion; engineering must explain risks of cutting resources, while budget owners must understand impacts on quality and release timelines.
 
-## 2. Xác định phạm vi ngân sách
+## 2. Defining Budget Scope
 
-Trước khi ước lượng, cần xác định ngân sách dành cho sản phẩm, chương trình, dự án, nhóm hoặc một giai đoạn phát hành. Phạm vi càng rõ, khả năng tránh tính trùng hoặc bỏ sót càng cao.
+Before estimating, clarify whether the budget covers a product, program, project, team, or release phase. Clearer scope lowers the risk of double counting or omissions.
 
-### Phạm vi theo vòng đời
+### Lifecycle Scope
 
-Có thể lập ngân sách cho:
+Budgets may cover:
 
-- Khám phá yêu cầu, prototype và kiểm thử khả năng sử dụng.
-- Phát triển và kiểm thử đơn vị.
-- Kiểm thử component, API, contract và tích hợp.
-- Kiểm thử hệ thống, hồi quy và chấp nhận.
-- Kiểm thử hiệu năng, bảo mật, accessibility và tương thích.
-- CI/CD, môi trường staging, pre-production và kiểm tra sau triển khai.
-- Monitoring, observability, hỗ trợ và điều tra lỗi sau phát hành.
-- Bảo trì test suite, dữ liệu, môi trường và công cụ trong giai đoạn vận hành.
+- Requirement discovery, prototypes, and usability testing.
+- Development and unit testing.
+- Component, API, contract, and integration testing.
+- System, regression, and acceptance testing.
+- Performance, security, accessibility, and compatibility testing.
+- CI/CD, staging, pre-production environments, and post-deployment checks.
+- Monitoring, observability, support, and post-release defect investigation.
+- Maintenance of test suites, data, environments, and tools during operations.
 
-Không phải mọi khoản chi đều do nhóm QA trực tiếp sở hữu. Ví dụ, cloud platform có thể do nhóm hạ tầng quản lý, license IDE do bộ phận phát triển mua chung, còn dịch vụ kiểm thử xâm nhập do bộ phận bảo mật điều phối. Cần ghi rõ khoản nào thuộc ngân sách trực tiếp, khoản nào được chia sẻ và khoản nào do đơn vị khác chịu trách nhiệm.
+Not every expense sits directly under the QA team. For instance, the infrastructure team may manage the cloud platform, engineering may procure shared IDE licenses, and security may coordinate penetration testing. Explicitly note which expenses are direct, shared, or owned by other departments.
 
-### Phạm vi theo thời gian
+### Timeframe Scope
 
-Phân biệt:
+Distinguish:
 
-- **Chi phí một lần:** thiết lập ban đầu, tích hợp, di chuyển dữ liệu, thiết bị, tư vấn triển khai hoặc đào tạo ban đầu.
-- **Chi phí định kỳ:** thuê bao hàng tháng/năm, cloud usage, bảo trì, hỗ trợ, gia hạn chứng thư hoặc dịch vụ ngoài.
-- **Chi phí biến đổi:** tăng theo số người dùng, số test run, phút CI, số thiết bị, dung lượng lưu trữ, băng thông hoặc số giao dịch.
-- **Chi phí theo sự kiện:** kiểm thử tải trước release, đánh giá bảo mật định kỳ, kiểm thử xâm nhập hoặc hỗ trợ khẩn cấp.
+- **One-time costs:** initial setup, integration, data migration, hardware devices, implementation consulting, or initial training.
+- **Recurring costs:** monthly/annual subscriptions, cloud usage, maintenance, support, certificate renewals, or external services.
+- **Variable costs:** scaling with user counts, test runs, CI minutes, device counts, storage size, bandwidth, or transaction volumes.
+- **Event-driven costs:** pre-release load tests, periodic security assessments, penetration tests, or emergency support.
 
-Một dự án có thể có ngân sách đầu tư ban đầu và ngân sách vận hành sau khi bàn giao. Cần xác định ai nhận chi phí khi dự án chuyển sang giai đoạn vận hành để tránh công cụ được mua nhưng không có kinh phí gia hạn.
+A project may carry an initial investment budget and an ongoing operational budget post-handoff. Clarify who inherits costs when moving into operations so purchased tools do not lose renewal funding.
 
-### Xác định điều kiện và giả định
+### Document Conditions and Assumptions
 
-Ghi lại số nhóm, số người, số môi trường, tần suất release, thời lượng test, quy mô dữ liệu, số browser/thiết bị, yêu cầu lưu trữ và mức độ sẵn sàng dịch vụ. Đây là các giả định ảnh hưởng trực tiếp đến chi phí. Khi giả định thay đổi, dự toán cần được cập nhật.
+Record team counts, headcounts, environment counts, release cadence, test durations, data scale, browser/device counts, retention rules, and service availability targets. These assumptions directly drive costs. Whenever assumptions shift, update forecasts.
 
-## 3. Phân loại các nhóm chi phí
+## 3. Categorizing Cost Groups
 
-Một cấu trúc ngân sách dễ quản lý thường chia nguồn lực thành các nhóm. Cách phân loại có thể điều chỉnh theo mô hình kế toán và quy trình mua sắm của tổ chức.
+A manageable budget structure groups resources into clear categories. Categories can be adapted to fit organizational accounting and procurement practices.
 
-### Công cụ và license
+### Tools and Licenses
 
-Ví dụ:
+Examples:
 
-- Test management, test case repository và defect tracking.
-- API testing, browser automation và mobile automation.
-- Performance/load testing và service virtualization.
-- Static analysis, coverage, security scanning và dependency scanning.
-- Test data management, database tooling và synthetic data generation.
-- CI/CD platform, artifact repository và observability tooling.
-- Thiết bị kiểm thử, browser/device farm và license hệ điều hành hoặc phần mềm chuyên dụng.
+- Test management, test case repositories, and defect tracking.
+- API testing, browser automation, and mobile automation.
+- Performance/load testing and service virtualization.
+- Static analysis, code coverage, security scanning, and dependency scanning.
+- Test data management, database tooling, and synthetic data generation.
+- CI/CD platforms, artifact repositories, and observability tooling.
+- Test devices, browser/device farms, and OS or specialized software licenses.
 
-Các mô hình giá có thể tính theo người dùng, concurrent user, agent, project, repository, test execution, phút chạy, số request hoặc mức sử dụng. Cần xác định đơn vị tính và giới hạn của từng gói, không chỉ ghi giá niêm yết.
+Pricing models vary by named user, concurrent user, agent, project, repository, test execution, runtime minutes, request count, or metered usage. Verify billing units and tier limits—not just list prices.
 
-### Hạ tầng và môi trường
+### Infrastructure and Environments
 
-Các khoản có thể gồm:
+Items may include:
 
-- Máy ảo, container, Kubernetes cluster và compute runner.
-- Database, cache, message broker, object storage và backup.
-- Network, load balancer, NAT, IP, DNS và băng thông.
-- Môi trường dev/test/integration/staging/pre-production.
-- Thiết bị vật lý, điện, mạng và phòng lab.
-- Giám sát, logging, tracing, metrics và lưu trữ telemetry.
-- Khôi phục thảm họa, môi trường dự phòng và tài nguyên failover.
+- Virtual machines, containers, Kubernetes clusters, and compute runners.
+- Databases, caches, message brokers, object storage, and backups.
+- Networking, load balancers, NAT, IPs, DNS, and bandwidth.
+- Dev/test/integration/staging/pre-production environments.
+- Physical devices, power, networking, and hardware labs.
+- Monitoring, logging, tracing, metrics, and telemetry retention.
+- Disaster recovery, standby environments, and failover resources.
 
-Hạ tầng cloud thường có chi phí theo thời gian, dung lượng hoặc mức sử dụng. Môi trường chạy liên tục dù không được sử dụng có thể làm tăng chi phí đáng kể.
+Cloud infrastructure typically bills by time, capacity, or consumption. Idle environments left running continuously can inflate bills substantially.
 
-### Dịch vụ bên ngoài
+### External Services
 
-Ví dụ:
+Examples:
 
-- API sandbox của payment gateway, identity provider hoặc đối tác.
-- Dịch vụ email/SMS thử nghiệm, bản đồ, vận chuyển hoặc dữ liệu.
-- Browser/device cloud và test execution service.
-- Dịch vụ kiểm thử xâm nhập, đánh giá bảo mật hoặc accessibility.
-- Dịch vụ kiểm thử hiệu năng chuyên sâu hoặc tư vấn kiến trúc.
-- Dịch vụ dữ liệu tổng hợp, ẩn danh hoặc quản lý test data.
-- Hỗ trợ kỹ thuật, đào tạo và tư vấn từ nhà cung cấp.
+- API sandboxes for payment gateways, identity providers, or partners.
+- Test email/SMS, mapping, shipping, or data services.
+- Browser/device clouds and managed test execution services.
+- Penetration testing, security assessment, or accessibility audit services.
+- Specialized performance testing or architecture consulting.
+- Synthetic data, anonymization, or managed test data services.
+- Vendor technical support, training, and consulting.
 
-Cần phân biệt sandbox miễn phí với sandbox có giới hạn, môi trường production-like có tính phí và chi phí phát sinh khi vượt quota. Một API test có thể không thu phí theo tháng nhưng vẫn có giới hạn request, dữ liệu hoặc hỗ trợ.
+Distinguish free sandboxes from capped sandboxes, billable production-like environments, and overage charges. A test API without a monthly fee may still restrict request volume, data size, or support.
 
-### Nhân lực triển khai và vận hành nguồn lực
+### Staffing to Deploy and Operate Resources
 
-Chi phí nguồn lực còn gồm thời gian của nhân sự để:
+Resource costs also include staff time to:
 
-- Tích hợp và cấu hình công cụ.
-- Xây dựng pipeline, dashboard và môi trường.
-- Tạo dữ liệu, fixture và automation.
-- Quản lý license, quyền và hợp đồng.
-- Theo dõi sử dụng, tối ưu và xử lý sự cố.
-- Đào tạo người dùng và chuyển giao vận hành.
+- Integrate and configure tools.
+- Build pipelines, dashboards, and environments.
+- Create data, fixtures, and automation.
+- Manage licenses, access, and contracts.
+- Monitor usage, optimize spend, and troubleshoot failures.
+- Train users and hand over operations.
 
-Thời gian nhân sự có thể không nằm trong hóa đơn mua sắm, nhưng vẫn là chi phí thực tế cần xem xét khi so sánh phương án tự xây dựng với thuê dịch vụ.
+Staff time may not appear on vendor invoices, yet remains a real cost when comparing build vs. buy options.
 
-### Dự phòng và chi phí rủi ro
+### Contingency and Risk Reserves
 
-Ngân sách có thể cần khoản dự phòng cho thay đổi quy mô, phát sinh tích hợp, gia hạn, biến động tỷ giá, yêu cầu bảo mật hoặc một đợt kiểm thử bổ sung. Mức dự phòng cần dựa trên độ bất định và chính sách tài chính của tổ chức, không lấy một tỷ lệ tùy tiện cho mọi dự án.
+Budgets may need reserves for scale changes, integration surprises, renewals, currency fluctuations, security mandates, or extra test cycles. Size reserves according to uncertainty and organizational finance policies rather than picking an arbitrary percentage for every project.
 
-## 4. Thu thập nhu cầu trước khi ước lượng
+## 4. Gathering Requirements Before Estimating
 
-Ước lượng chính xác bắt đầu từ nhu cầu, không bắt đầu từ danh mục công cụ mà nhóm muốn mua.
+Accurate estimation starts from requirements, not from a shopping list of tools the team wants to buy.
 
-### Xác định mục tiêu kiểm thử
+### Define Testing Objectives
 
-Liệt kê loại bằng chứng cần có: kiểm tra chức năng, hồi quy, API, tương thích, hiệu năng, bảo mật, accessibility, khả năng phục hồi, kiểm thử chấp nhận hoặc giám sát. Với mỗi mục tiêu, xác định liệu công cụ hiện có đã đáp ứng chưa và khoảng trống nằm ở đâu.
+List required evidence types: functional, regression, API, compatibility, performance, security, accessibility, resilience, acceptance, or monitoring. For each objective, evaluate whether current tools suffice and where gaps remain.
 
-Ví dụ, nếu mục tiêu là chạy hồi quy giao diện trên nhiều browser, nhu cầu có thể gồm browser automation, browser binaries, runner song song, thiết bị và nơi lưu screenshot/video. Nếu mục tiêu là kiểm tra API bất đồng bộ, có thể cần broker test, schema registry hoặc simulator cùng công cụ truy vết message.
+For example, running UI regression across browsers may need browser automation, browser binaries, parallel runners, devices, and storage for screenshots/videos. Testing asynchronous APIs may require test brokers, schema registries, or simulators alongside message tracing tools.
 
-### Ước lượng quy mô sử dụng
+### Estimate Usage Scale
 
-Thu thập các dữ liệu như:
+Collect metrics such as:
 
-- Số tester, developer, reviewer và người cần quyền xem báo cáo.
-- Số test run mỗi ngày/tuần/tháng.
-- Thời gian chạy trung bình và mức song song cần thiết.
-- Số pipeline, repository, project và môi trường.
-- Số browser, thiết bị, OS và phiên bản cần hỗ trợ.
-- Dung lượng artifact, log, video, trace và báo cáo.
-- Số request đến sandbox/API và giới hạn quota.
-- Số lần đánh giá chuyên biệt trong năm.
+- Counts of testers, developers, reviewers, and report viewers.
+- Test runs per day/week/month.
+- Average runtime and required concurrency.
+- Counts of pipelines, repositories, projects, and environments.
+- Supported browsers, devices, OSes, and versions.
+- Storage volumes for artifacts, logs, videos, traces, and reports.
+- Request volumes to sandboxes/APIs and quota limits.
+- Number of specialized assessments per year.
 
-Không nên dùng số người hiện tại làm dự báo duy nhất nếu sản phẩm sắp mở rộng hoặc thêm nhóm. Hãy ước lượng theo giai đoạn và đưa giả định vào tài liệu.
+Do not base forecasts solely on current headcount if the product is scaling or adding teams. Estimate in phases and document assumptions.
 
-### Phỏng vấn các bên liên quan
+### Interview Stakeholders
 
-Trao đổi với QA/Test Lead, engineering, platform/DevOps, security, procurement, finance, product owner và vận hành. Mỗi nhóm có góc nhìn khác nhau: QA biết mục tiêu test; platform biết chi phí hạ tầng; security biết yêu cầu kiểm soát; procurement biết điều khoản mua sắm; finance biết cách ghi nhận và chu kỳ ngân sách.
+Consult QA/Test Leads, engineering, platform/DevOps, security, procurement, finance, product owners, and operations. Each brings a distinct view: QA knows test goals; platform knows infra costs; security knows control mandates; procurement knows contract terms; finance knows accounting rules and budget cycles.
 
-### Phân biệt nhu cầu bắt buộc và mong muốn
+### Separate Must-Haves from Nice-to-Haves
 
-Chia nhu cầu thành:
+Categorize needs into:
 
-- **Bắt buộc:** yêu cầu hợp đồng, bảo mật, pháp lý, vận hành hoặc điều kiện tối thiểu để kiểm thử rủi ro cao.
-- **Cần thiết:** giúp đạt mục tiêu chất lượng và giảm chi phí/rủi ro đáng kể.
-- **Có thể trì hoãn:** tiện ích hoặc năng lực nâng cao có thể bổ sung ở giai đoạn sau.
+- **Mandatory:** contractual, security, legal, or operational obligations, or minimum prerequisites to test high risks.
+- **Essential:** needed to achieve quality objectives and cut major costs/risks.
+- **Deferrable:** conveniences or advanced capabilities addable in a later phase.
 
-Không nên cắt một yêu cầu bảo mật hoặc khả năng khôi phục bắt buộc chỉ vì công cụ đó có giá cao. Cần tìm phương án thay thế đáp ứng cùng mục tiêu hoặc đưa rủi ro lên cấp có thẩm quyền.
+Never cut a mandatory security or recovery requirement merely because a tool is expensive. Find an alternative meeting the same goal or escalate the risk to authorized decision-makers.
 
-## 5. Ước lượng chi phí và tổng chi phí sở hữu (TCO)
+## 5. Estimating Costs and Total Cost of Ownership (TCO)
 
-Giá mua ban đầu chỉ là một phần. TCO giúp so sánh các lựa chọn trên cùng khoảng thời gian và phạm vi sử dụng.
+Upfront price is only one piece. TCO compares options across an identical timeframe and usage scope.
 
-### Cấu phần TCO
+### TCO Components
 
-Có thể mô hình hóa:
+Model it as:
 
-**TCO = Chi phí thiết lập + Chi phí thuê/mua + Chi phí sử dụng + Chi phí vận hành + Chi phí tích hợp/đào tạo + Chi phí hỗ trợ/bảo trì + Chi phí thoát hoặc chuyển đổi.**
+**TCO = Setup costs + Purchase/Subscription costs + Usage costs + Operating costs + Integration/Training costs + Support/Maintenance costs + Exit or Switching costs.**
 
-Trong đó:
+Where:
 
-- Chi phí thiết lập gồm cấu hình, migration, tích hợp SSO, pipeline và dữ liệu.
-- Chi phí thuê/mua gồm license, subscription hoặc phí theo gói.
-- Chi phí sử dụng gồm compute, storage, network, test minutes và API calls.
-- Chi phí vận hành gồm thời gian quản trị, giám sát, cập nhật và xử lý sự cố.
-- Chi phí hỗ trợ/bảo trì gồm support plan, nâng cấp và gia hạn.
-- Chi phí thoát gồm export dữ liệu, thay công cụ, chuyển test suite, chấm dứt hợp đồng hoặc đào tạo lại.
+- Setup costs cover configuration, migration, SSO integration, pipelines, and data setup.
+- Purchase/Subscription costs cover licenses, subscriptions, or tiered plans.
+- Usage costs cover compute, storage, network, test minutes, and API calls.
+- Operating costs cover staff time for administration, monitoring, updates, and troubleshooting.
+- Support/Maintenance costs cover support plans, upgrades, and renewals.
+- Exit costs cover data export, tool replacement, migrating test suites, contract termination, or retraining.
 
-TCO nên được tính trong một khoảng thời gian thống nhất, ví dụ 12, 24 hoặc 36 tháng tùy chu kỳ kế hoạch. Cần nêu rõ khoản nào là chi phí một lần và khoản nào lặp lại.
+Calculate TCO over a uniform horizon, such as 12, 24, or 36 months matching planning cycles. Distinguish one-time expenses from recurring expenses.
 
-### Mô hình ước lượng theo đơn vị sử dụng
+### Unit-Based Estimation Models
 
-Ví dụ các phép tính:
+Example calculations:
 
-- License theo người dùng: `số người dùng x giá mỗi người/tháng x số tháng`.
-- CI runner theo phút: `tổng phút chạy x giá mỗi phút`.
-- Storage: `dung lượng trung bình x giá mỗi GB/tháng x số tháng`.
-- Browser/device farm: `số phút thiết bị x đơn giá` hoặc gói concurrent session.
-- API sandbox: `số request vượt quota x phí mỗi request` cộng phí cố định nếu có.
-- Hỗ trợ chuyên gia: `số ngày công x đơn giá ngày công`.
+- Per-user license: `user count x price per user/month x months`.
+- CI runners by minute: `total execution minutes x price per minute`.
+- Storage: `average volume x price per GB/month x months`.
+- Browser/device farm: `device minutes x unit price` or concurrent session package.
+- API sandbox: `overage requests x fee per request` plus base fee if any.
+- Specialist support: `person-days x daily rate`.
 
-Phải kiểm tra đơn vị giá, mức tối thiểu, quota, phí vượt ngưỡng, thuế, tỷ giá và điều khoản tăng giá. Không so sánh hai báo giá nếu một bên tính theo concurrent user còn bên kia tính theo named user mà chưa quy đổi nhu cầu thực tế.
+Check pricing units, minimums, quotas, overage fees, taxes, exchange rates, and renewal price-escalation clauses. Never compare two quotes directly if one bills per concurrent user and the other per named user without normalizing against real demand.
 
-### Chi phí ẩn cần kiểm tra
+### Hidden Costs to Check
 
-- Thời gian đào tạo và onboarding.
-- Tích hợp với SSO, issue tracker, source control và CI/CD.
-- Giới hạn export dữ liệu hoặc API.
-- Chi phí lưu video, screenshot, trace và log dài hạn.
-- Phí hỗ trợ ngoài giờ hoặc hỗ trợ ưu tiên.
-- Nâng cấp bắt buộc, plugin trả phí và tính năng bảo mật cao cấp.
-- Chi phí duy trì test suite khi công cụ thay đổi.
-- Chi phí chuyển đổi khi hợp đồng kết thúc.
+- Training and onboarding time.
+- Integrations with SSO, issue trackers, source control, and CI/CD.
+- Data export or API limits.
+- Long-term storage costs for video, screenshots, traces, and logs.
+- After-hours or priority support surcharges.
+- Mandatory upgrades, paid plugins, and enterprise security tiers.
+- Cost of maintaining test suites as tools change.
+- Switching costs at contract end.
 
-### So sánh tự xây dựng và mua dịch vụ
+### Comparing Build vs. Buy
 
-Tự xây dựng có thể giảm phí license nhưng cần nhân lực phát triển, bảo trì, bảo mật, hỗ trợ và nâng cấp. Thuê dịch vụ có thể triển khai nhanh hơn nhưng tạo phụ thuộc nhà cung cấp, chi phí định kỳ và giới hạn kiểm soát. Cần so sánh TCO, thời gian đưa vào sử dụng, mức đáp ứng yêu cầu, khả năng tích hợp, bảo mật và chi phí thoát.
+Building in-house may save license fees yet demands engineering staff for development, maintenance, security, support, and upgrades. Buying a service deploys faster yet introduces vendor lock-in, recurring spend, and control limits. Compare TCO, time-to-value, requirement fit, integration capability, security, and exit costs.
 
-## 6. Lập ngân sách hạ tầng kiểm thử
+## 6. Budgeting Test Infrastructure
 
-Hạ tầng là một trong những khoản biến đổi mạnh theo quy mô, mức song song và thời gian chạy. Cần ước lượng theo workload thay vì chỉ chọn cấu hình máy chủ theo cảm tính.
+Infrastructure fluctuates heavily with scale, concurrency, and run duration. Estimate by workload rather than guessing server specs.
 
-### Môi trường cần thiết
+### Required Environments
 
-Một sản phẩm có thể cần:
+A product may need:
 
-- Dev/test environment cho kiểm tra nhanh.
-- Integration environment cho các thành phần và phụ thuộc.
-- Staging/pre-production gần với cấu hình production.
-- Performance environment có tài nguyên và dữ liệu đại diện.
-- Security testing environment được cô lập.
-- Sandbox hoặc mock services cho đối tác.
-- Environment phục vụ đào tạo, UAT hoặc demo.
+- Dev/test environment for fast checks.
+- Integration environment for components and dependencies.
+- Staging/pre-production closely matching production config.
+- Performance environment with representative compute and data.
+- Isolated security testing environment.
+- Partner sandboxes or mock services.
+- Training, UAT, or demo environments.
 
-Không phải mọi môi trường đều phải chạy liên tục. Có thể tạo theo nhu cầu, tắt ngoài giờ hoặc dùng ephemeral environment cho pull request nếu kiến trúc hỗ trợ.
+Not every environment must run 24/7. Spin environments up on demand, shut them down after hours, or use pull-request ephemeral environments where architecture permits.
 
-### Ước lượng compute
+### Estimating Compute
 
-Xác định số job chạy đồng thời, CPU/RAM trung bình và đỉnh, thời gian hoạt động, loại workload và thời gian chờ. Với test song song, số runner cần thiết phụ thuộc thời lượng test và thời gian phản hồi mong muốn.
+Determine concurrent jobs, average and peak CPU/RAM, uptime hours, workload types, and queue times. For parallel runs, runner counts depend on suite duration and target feedback time.
 
-Một ước lượng sơ bộ:
+A rough calculation:
 
-`Tổng runner-hours = số runner trung bình x số giờ hoạt động trong kỳ`.
+`Total runner-hours = average active runners x operating hours in period`.
 
-Ví dụ, 4 runner hoạt động trung bình 5 giờ/ngày trong 20 ngày làm việc tương đương 400 runner-hours/tháng. Đây là phép tính tải sử dụng, chưa phải chi phí; cần nhân với đơn giá và cộng thời gian khởi tạo, lưu trữ hoặc tài nguyên phụ trợ.
+For example, 4 runners averaging 5 hours/day over 20 working days equal 400 runner-hours/month. That measures utilization, not final cost; multiply by unit rates and add startup overhead, storage, and supporting resources.
 
-Không nên chọn runner quá lớn cho mọi test. Có thể tách pool theo workload: unit/API test nhẹ, browser test nặng, performance test chuyên biệt. Theo dõi thời gian chờ queue và mức sử dụng để quyết định tăng/giảm năng lực.
+Do not size huge runners for every test. Split runner pools by workload: lightweight unit/API tests, heavier browser tests, and dedicated performance tests. Track queue times and utilization to scale capacity up or down.
 
-### Ước lượng storage và network
+### Estimating Storage and Network
 
-Log, artifact, screenshot, video, trace, database snapshot và test data có thể tích lũy nhanh. Ước lượng theo:
+Logs, artifacts, screenshots, videos, traces, database snapshots, and test data grow rapidly. Estimate using:
 
-- Số build/test run trong kỳ.
-- Kích thước trung bình của artifact và report.
-- Dung lượng log/video mỗi lần chạy.
-- Retention theo loại dữ liệu.
-- Tỷ lệ tăng trưởng và bản sao lưu.
-- Băng thông giữa runner, cloud service, registry và môi trường.
+- Builds/test runs per period.
+- Average artifact and report sizes.
+- Log/video footprint per run.
+- Retention policies per data type.
+- Growth rates and backups.
+- Bandwidth across runners, cloud services, registries, and environments.
 
-Có thể ước lượng dung lượng lưu trung bình bằng `số lần chạy x dung lượng mỗi lần x thời gian lưu` khi dữ liệu được lưu theo chu kỳ; cần điều chỉnh nếu có compression, deduplication hoặc lifecycle tiering.
+Average storage can be approximated as `runs per period x size per run x retention period` for rolling retention; adjust for compression, deduplication, or lifecycle tiering.
 
-### Môi trường tạm thời và tự động tắt
+### Ephemeral Environments and Auto-Shutdown
 
-Ephemeral environment tạo theo nhánh hoặc pull request giúp giảm xung đột và có thể giảm chi phí nếu tự động hủy sau khi dùng. Cần tính cả thời gian tạo, migration, seed data và cleanup. Đặt TTL, owner tag và cảnh báo cho tài nguyên không có chủ sở hữu.
+Ephemeral environments per branch or pull request prevent collisions and cut spend when torn down automatically after use. Include time and cost for provisioning, migrations, data seeding, and cleanup. Enforce TTLs, owner tags, and alerts for unowned resources.
 
-Tắt môi trường ngoài giờ có thể tiết kiệm nhưng phải bảo đảm không làm gián đoạn test dài, backup hoặc lịch chạy nightly. Quy tắc tắt cần dựa trên trạng thái và lịch, không chỉ dựa vào thời gian im lặng.
+Shutting down after hours saves money yet must not interrupt long runs, backups, or nightly schedules. Trigger shutdowns using activity status and schedules, not idle time alone.
 
-### Kiểm soát chi phí cloud
+### Controlling Cloud Spend
 
-Thiết lập budget alert, quota, tagging, cost center và dashboard. Phân loại chi phí theo service, environment, team, project và loại workload. Theo dõi chi phí bất thường, tài nguyên nhàn rỗi, volume tồn đọng và log retention quá dài.
+Set budget alerts, quotas, tagging, cost centers, and dashboards. Break down costs by service, environment, team, project, and workload type. Watch for anomalous spikes, idle resources, orphaned volumes, and excessive log retention.
 
-## 7. Lập ngân sách công cụ và license
+## 7. Budgeting Tools and Licenses
 
-Trước khi mua công cụ, cần xác định người dùng, tính năng, cách tích hợp và mô hình cấp phép.
+Before buying tools, map users, features, integrations, and licensing models.
 
-### Xác định nhu cầu license
+### Define License Needs
 
-Ghi rõ:
+Specify:
 
-- Số named user và concurrent user.
-- Vai trò cần tạo/sửa test, thực thi, review hoặc chỉ xem báo cáo.
-- Số agent/runner hoặc parallel execution.
-- Số project/repository/workspace.
-- Số test run, API call, device minute hoặc storage quota.
-- Các tính năng nâng cao như SSO, audit, RBAC, private runner và data residency.
+- Named users and concurrent users.
+- Roles needing test authoring/editing, execution, review, or read-only reporting.
+- Agent/runner counts or parallel execution slots.
+- Project/repository/workspace counts.
+- Quotas for test runs, API calls, device minutes, or storage.
+- Enterprise capabilities such as SSO, audit logs, RBAC, private runners, and data residency.
 
-Có thể cấp license theo vai trò nếu nhà cung cấp hỗ trợ. Người chỉ xem dashboard có thể không cần license đầy đủ. Tuy nhiên, cần xác nhận điều khoản hợp đồng để tránh vi phạm khi dùng chung tài khoản hoặc chia sẻ credential.
+Assign role-based tiers where vendors support them. View-only dashboard consumers rarely need full author licenses. Confirm license terms so shared accounts or credential sharing never breach contracts.
 
-### Kiểm tra khả năng tích hợp
+### Verify Integration Compatibility
 
-Một công cụ có thể có nhiều tính năng nhưng không phù hợp nếu không tích hợp với hệ thống hiện tại. Đánh giá:
+A feature-rich tool fails if it cannot integrate into existing workflows. Evaluate:
 
-- Source control và pull request workflow.
-- CI/CD và artifact repository.
-- Issue/defect tracking và test management.
-- SSO, identity provider và role mapping.
-- API, webhook, export và reporting.
-- Log/metrics/observability platform.
-- Khả năng nhập/xuất dữ liệu khi chuyển đổi.
+- Source control and pull request workflows.
+- CI/CD and artifact repositories.
+- Issue/defect tracking and test management.
+- SSO, identity providers, and role mapping.
+- APIs, webhooks, exports, and reporting.
+- Log/metrics/observability platforms.
+- Data import/export capabilities when migrating.
 
-Ưu tiên thử nghiệm một luồng thực tế từ đầu đến cuối trước khi ký hợp đồng dài hạn. Một demo của nhà cung cấp không thay thế pilot trên quy trình của nhóm.
+Run an end-to-end pilot on a real team workflow before signing long-term contracts. Vendor demos do not substitute for piloting inside your own environment.
 
-### Quản lý license theo vòng đời
+### Lifecycle License Management
 
-- Ghi nhận owner, người dùng, loại license, ngày bắt đầu/kết thúc và cost center.
-- Review người dùng không hoạt động hoặc license trùng.
-- Thu hồi quyền khi nhân sự chuyển nhóm hoặc rời tổ chức.
-- Theo dõi mức sử dụng so với quota và điều khoản.
-- Đặt lịch nhắc gia hạn đủ sớm để đánh giá lựa chọn.
-- Lưu hợp đồng, hóa đơn và phê duyệt ở hệ thống được tổ chức chỉ định.
+- Track owner, assignees, license type, start/end dates, and cost center.
+- Audit inactive seats or duplicate licenses.
+- Revoke access when staff transfer teams or leave.
+- Monitor consumption against quotas and terms.
+- Set renewal reminders early enough to evaluate alternatives.
+- Store contracts, invoices, and approvals in the organization's designated system.
 
-Không nên giảm license chỉ dựa trên số lần đăng nhập. Một người có thể cần công cụ cho một đợt release hoặc hoạt động kiểm thử chuyên biệt. Cần xem lịch sử sử dụng, kế hoạch công việc và vai trò trước khi thu hồi.
+Do not reclaim licenses solely based on login frequency. Someone might need a specialized tool only once per release or quarterly security pass. Review usage history, upcoming work, and role before revoking.
 
-## 8. Đánh giá và dự toán dịch vụ bên ngoài
+## 8. Evaluating and Budgeting External Services
 
-Dịch vụ ngoài có thể cung cấp năng lực khó tự xây dựng, nhưng tạo phụ thuộc về chi phí, dữ liệu, tính sẵn sàng và hợp đồng.
+External services supply capabilities difficult to build internally, while introducing dependencies on cost, data handling, availability, and contracts.
 
-### Xác định phạm vi dịch vụ
+### Define Service Scope
 
-Với mỗi nhà cung cấp, ghi:
+For each vendor, record:
 
-- Mục đích và kết quả cần nhận.
-- Phạm vi kỹ thuật, môi trường và thời gian cung cấp.
-- Số lượng test, request, thiết bị, ngày công hoặc đơn vị tính.
-- Giới hạn sử dụng và cách tính phí vượt quota.
-- Mức hỗ trợ, thời gian phản hồi và lịch bảo trì.
-- Trách nhiệm của nhà cung cấp và của nhóm nội bộ.
-- Dữ liệu được gửi, xử lý, lưu và xóa như thế nào.
+- Purpose and expected deliverables.
+- Technical scope, environments, and service windows.
+- Units billed: tests, requests, devices, person-days, or flat rates.
+- Usage limits and overage pricing rules.
+- Support tiers, response SLAs, and maintenance schedules.
+- Responsibilities of the vendor vs. internal teams.
+- How data is transmitted, processed, stored, and deleted.
 
-Ví dụ, một dịch vụ browser cloud có thể tính theo phút session và mức song song; một đơn vị kiểm thử xâm nhập có thể tính theo ngày công, số ứng dụng và phạm vi retest; một API sandbox có thể giới hạn số giao dịch hoặc loại dữ liệu.
+For example, a browser cloud may bill by session minutes and concurrency; a penetration testing firm may bill by person-days, app count, and retest scope; an API sandbox may cap transaction counts or data types.
 
-### Đánh giá nhà cung cấp
+### Evaluate Vendors
 
-Xem xét:
+Assess:
 
-- Khả năng đáp ứng kỹ thuật và độ ổn định.
-- Bảo mật, quyền riêng tư, vị trí lưu dữ liệu và chứng nhận phù hợp.
-- SLA, support, escalation và lịch bảo trì.
-- Khả năng tích hợp, export và chuyển đổi.
-- Minh bạch giá, quota, phí vượt mức và điều khoản tăng giá.
-- Uy tín, năng lực hỗ trợ và rủi ro gián đoạn dịch vụ.
-- Quyền sở hữu dữ liệu, kết quả kiểm thử và tài liệu được tạo.
-- Điều khoản chấm dứt, xóa dữ liệu và hỗ trợ thoát.
+- Technical fit and service stability.
+- Security, privacy, data residency, and relevant certifications.
+- SLAs, support quality, escalation paths, and maintenance windows.
+- Integration, export, and portability capabilities.
+- Pricing transparency, quotas, overages, and price-hike terms.
+- Reputation, support capacity, and service disruption risks.
+- Ownership rights to test data, scripts, and generated artifacts.
+- Termination clauses, data deletion, and exit assistance.
 
-Đối với dịch vụ xử lý mã nguồn, log, dữ liệu khách hàng hoặc thông tin nhạy cảm, cần đánh giá bảo mật và pháp lý trước khi gửi dữ liệu. Không đưa dữ liệu thật vào dịch vụ ngoài chỉ vì gói dùng thử cho phép upload.
+For vendors handling source code, logs, customer records, or sensitive data, complete security and legal reviews before sending data. Never upload real customer data to external trials simply because a free tier lets you upload files.
 
-### Quản lý sandbox và quota
+### Manage Sandboxes and Quotas
 
-Ghi nhận môi trường sandbox có khác production ở điểm nào, dữ liệu giả lập nào được hỗ trợ và giới hạn nào có thể ảnh hưởng kết quả. Theo dõi quota và đặt giới hạn để test tự động không vô tình tạo nhiều request hoặc giao dịch ngoài dự kiến.
+Document how sandboxes differ from production, which simulated behaviors are supported, and which limits affect test outcomes. Monitor quotas and set rate caps so automated tests never accidentally trigger runaway requests or transactions.
 
-Nếu sandbox không ổn định, có thể dùng simulator cho test lặp lại và giữ một số test tích hợp thật theo lịch. Cần nêu rõ phần nào được chứng minh bằng simulator và phần nào được kiểm tra với nhà cung cấp.
+If a sandbox is unstable, use simulators for repetitive tests while retaining scheduled real-sandbox runs. Explicitly state which behaviors are proven via simulators versus live vendor endpoints.
 
-### Điều khoản và rủi ro nhà cung cấp
+### Contractual and Vendor Risks
 
-Hợp đồng cần làm rõ quyền sử dụng, bảo mật, dữ liệu, hỗ trợ, SLA, thay đổi API, thông báo chấm dứt, lưu trữ và xóa dữ liệu. Với dịch vụ quan trọng, đánh giá phương án dự phòng hoặc khả năng thay nhà cung cấp.
+Contracts must clarify usage rights, security, data handling, support, SLAs, API change notice, termination notice, retention, and deletion. For mission-critical services, establish fallback options or vendor replacement plans.
 
-## 9. Ưu tiên đầu tư theo rủi ro và giá trị
+## 9. Prioritizing Investments by Risk and Value
 
-Ngân sách thường có giới hạn. Không phải công cụ đắt nhất hoặc nhiều tính năng nhất luôn là lựa chọn tốt nhất. Cần liên kết khoản đầu tư với rủi ro được giảm, năng lực được bổ sung và chi phí vận hành.
+Budgets are usually capped. Neither the priciest tool nor the longest feature list automatically wins. Link every investment to reduced risk, gained capability, and operating cost.
 
-### Đánh giá rủi ro nếu không đầu tư
+### Assess the Risk of Not Investing
 
-Hỏi:
+Ask:
 
-- Rủi ro nào không thể kiểm tra nếu thiếu nguồn lực?
-- Hậu quả nếu lỗi không được phát hiện trước phát hành là gì?
-- Tần suất và mức độ sử dụng của năng lực này?
-- Có biện pháp thay thế thủ công hoặc công cụ hiện có không?
-- Biện pháp thay thế có tốn thời gian, dễ sai hoặc không đáp ứng quy định không?
+- Which risks go untested without this resource?
+- What happens if an escaped defect hits production?
+- How frequently and broadly will this capability be used?
+- Can manual workarounds or existing tools cover the gap?
+- Are workarounds slow, error-prone, or non-compliant?
 
-Ví dụ, nếu hệ thống xử lý thanh toán, thiếu sandbox hoặc khả năng mô phỏng lỗi có thể làm giảm bằng chứng về retry và idempotency. Nếu sản phẩm chỉ có một giao diện nội bộ ít rủi ro, đầu tư device farm lớn có thể chưa phải ưu tiên đầu tiên.
+For instance, in payment systems, lacking a sandbox or fault-injection capability weakens evidence for retry and idempotency logic. Conversely, for a low-risk internal portal, investing in a huge device farm rarely ranks first.
 
-### Ma trận ưu tiên
+### Prioritization Matrix
 
-| Mức ưu tiên | Đặc điểm | Cách xử lý ngân sách |
+| Priority | Characteristics | Budget Approach |
 |---|---|---|
-| Bắt buộc | Nghĩa vụ pháp lý/hợp đồng, bảo mật, an toàn hoặc điều kiện vận hành | Bảo đảm nguồn lực hoặc tìm phương án tương đương được phê duyệt |
-| Cao | Rủi ro nghiệp vụ lớn, phát hành thường xuyên, tiết kiệm thời gian đáng kể | Ưu tiên đầu tư và đo hiệu quả sau triển khai |
-| Trung bình | Cải thiện năng suất hoặc độ bao phủ nhưng có workaround chấp nhận được | Thử nghiệm/pilot, triển khai theo giai đoạn |
-| Thấp | Tiện ích, ít dùng hoặc chưa có bằng chứng về giá trị | Trì hoãn, dùng công cụ hiện có hoặc đánh giá lại sau |
+| Mandatory | Legal/contractual obligations, security, safety, or operational gates | Guarantee funding or obtain an approved equivalent control |
+| High | Major business risk, frequent releases, substantial time savings | Prioritize funding and measure post-rollout ROI |
+| Medium | Boosts productivity or coverage, with acceptable workarounds | Pilot first, deploy in phases |
+| Low | Convenience, rare usage, or unproven value | Defer, reuse existing tools, or revisit later |
 
-Mức ưu tiên phải được giải thích bằng rủi ro và mục tiêu. Không nên dùng điểm số tổng hợp để tự động loại bỏ yêu cầu bắt buộc.
+Justify priorities using risk and objectives. Never let a composite scoring sheet automatically drop mandatory compliance controls.
 
-### So sánh phương án
+### Compare Options
 
-Với mỗi nhu cầu, có thể so sánh:
+For each need, weigh:
 
-- Công cụ hiện có và khả năng mở rộng.
-- Mua license mới.
-- Dùng dịch vụ cloud theo mức sử dụng.
-- Tự xây dựng hoặc mở rộng công cụ nội bộ.
-- Thuê dịch vụ chuyên gia theo đợt.
-- Giảm phạm vi hoặc thay đổi lịch test, nếu rủi ro cho phép.
+- Existing tools and whether they can extend.
+- Purchasing new licenses.
+- Pay-as-you-go cloud services.
+- Building or extending internal tooling.
+- Hiring periodic specialist services.
+- Narrowing scope or shifting test cadence, if risk permits.
 
-So sánh theo TCO, thời gian triển khai, mức đáp ứng, độ tin cậy, bảo mật, khả năng mở rộng và khả năng thoát. Ghi rõ đánh đổi; không chỉ chọn phương án có chi phí trực tiếp thấp nhất.
+Compare across TCO, deployment speed, requirement fit, reliability, security, scalability, and exit flexibility. Document trade-offs instead of picking strictly by lowest sticker price.
 
-## 10. Xây dựng ngân sách theo giai đoạn
+## 10. Phased Budgeting Across the Product Lifecycle
 
-Ngân sách nên phản ánh lộ trình sản phẩm. Nhu cầu trong giai đoạn prototype khác với giai đoạn mở rộng người dùng và vận hành dài hạn.
+Budgets should track product maturity. Prototype-stage needs differ from high-scale production and long-term operations.
 
-### Giai đoạn khám phá và pilot
+### Discovery and Pilot Phase
 
-Ưu tiên chi phí thấp và thời hạn ngắn để xác minh nhu cầu:
+Favor low cost and short commitments to validate needs:
 
-- Dùng trial hoặc pilot có điều khoản rõ.
-- Tận dụng công cụ hiện có khi đáp ứng yêu cầu.
-- Thuê dịch vụ chuyên gia cho đánh giá cần kỹ năng hiếm.
-- Dựng môi trường nhỏ, có thể hủy sau pilot.
-- Xác định tiêu chí thành công và TCO dự kiến trước khi mở rộng.
+- Use trials or pilots with clear terms.
+- Leverage existing tools wherever sufficient.
+- Engage external specialists for rare skills.
+- Spin up small, tear-down-ready environments.
+- Define success criteria and projected TCO before scaling.
 
-Không đưa dữ liệu nhạy cảm vào trial nếu chưa đánh giá điều khoản bảo mật và quyền xử lý dữ liệu.
+Never feed sensitive data into trials without clearing security and data-processing terms.
 
-### Giai đoạn phát triển và tích hợp
+### Development and Integration Phase
 
-Ước lượng theo số nhóm, pipeline, test run, môi trường và mức song song. Xem xét chi phí CI runner, artifact, database, broker, test management, automation và sandbox.
+Estimate based on teams, pipelines, test runs, environments, and concurrency. Include CI runners, artifacts, databases, brokers, test management, automation, and sandboxes.
 
-### Giai đoạn release và nghiệm thu
+### Release and Acceptance Phase
 
-Có thể phát sinh chi phí tăng tạm thời cho môi trường staging gần production, kiểm thử hiệu năng, bảo mật, accessibility, browser/device matrix, hỗ trợ nhà cung cấp và retest.
+Account for temporary spikes in production-like staging compute, performance tests, security reviews, accessibility checks, browser/device matrices, vendor support, and retesting.
 
-### Giai đoạn vận hành
+### Operations Phase
 
-Lập ngân sách recurring cho license, cloud, logging, monitoring, backup, hỗ trợ, gia hạn, nâng cấp và kiểm tra định kỳ. Xác định owner và cost center sau khi dự án bàn giao.
+Budget recurring funds for licenses, cloud compute, logging, monitoring, backups, support, renewals, upgrades, and periodic audits. Assign owners and cost centers after project handoff.
 
-### Dự báo theo kịch bản
+### Scenario-Based Forecasting
 
-Nên lập ít nhất các kịch bản:
+Build at least these scenarios:
 
-- **Cơ sở:** quy mô và tần suất sử dụng theo kế hoạch hiện tại.
-- **Tăng trưởng:** số người dùng, test run, môi trường hoặc lưu lượng tăng.
-- **Tiết kiệm:** giảm tài nguyên nhàn rỗi, tối ưu retention hoặc chuyển sang gói phù hợp.
-- **Rủi ro:** release bị kéo dài, cần retest, nhà cung cấp tăng giá hoặc phát sinh đánh giá bảo mật.
+- **Baseline:** scale and cadence per current plan.
+- **Growth:** rising user counts, test runs, environments, or traffic.
+- **Optimization:** shutting down idle resources, tuning retention, or right-sizing plans.
+- **Risk:** prolonged releases, extra retests, vendor price hikes, or urgent security reviews.
 
-Kịch bản giúp nhận biết yếu tố nào làm chi phí biến động và mức dự phòng cần xem xét.
+Scenarios expose cost drivers and reveal appropriate contingency sizes.
 
-## 11. Mẫu bảng dự toán và công thức theo dõi
+## 11. Budget Template and Tracking Formulas
 
-Một bảng dự toán cơ bản có thể gồm các cột:
+A standard budget sheet can include these columns:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Cost ID | Mã khoản chi để truy vết |
-| Nhóm chi phí | Công cụ, compute, storage, dịch vụ, nhân lực, hỗ trợ |
-| Mục đích kiểm thử | Năng lực/rủi ro được hỗ trợ |
-| Nhà cung cấp/đơn vị sở hữu | Bên cung cấp hoặc nhóm quản lý |
-| Đơn vị tính | User-month, runner-hour, GB-month, request, day-rate... |
-| Khối lượng | Số lượng dự kiến |
-| Đơn giá | Giá theo báo giá/hợp đồng |
-| Tần suất/thời hạn | Một lần, tháng, năm hoặc theo sự kiện |
-| Chi phí dự kiến | Khối lượng x đơn giá, cộng khoản liên quan |
-| Cost center | Đơn vị chịu ngân sách |
-| Owner | Người chịu trách nhiệm |
-| Giả định/rủi ro | Điều kiện có thể làm thay đổi chi phí |
-| Trạng thái | Đề xuất, pilot, phê duyệt, đang dùng, gia hạn |
+| Cost ID | Unique identifier for traceability |
+| Cost Category | Tools, compute, storage, services, staffing, support |
+| Testing Purpose | Capability or risk supported |
+| Vendor / Owning Team | External supplier or internal managing team |
+| Billing Unit | User-month, runner-hour, GB-month, request, day-rate, etc. |
+| Volume | Projected quantity |
+| Unit Price | Quoted or contracted rate |
+| Frequency / Term | One-time, monthly, annual, or event-based |
+| Estimated Cost | Volume x unit price, plus associated fees |
+| Cost Center | Budget-holding unit |
+| Owner | Accountable person |
+| Assumptions / Risks | Conditions that could shift spend |
+| Status | Proposed, pilot, approved, active, renewing |
 
-### Công thức cơ bản
+### Basic Formulas
 
-`Chi phí kỳ = Khối lượng sử dụng trong kỳ x Đơn giá`.
+`Period cost = Usage volume in period x Unit price`.
 
-`Tổng dự toán = Chi phí một lần + Tổng chi phí định kỳ + Chi phí biến đổi + Dự phòng được phê duyệt`.
+`Total budget = One-time costs + Total recurring costs + Variable costs + Approved contingency`.
 
-`Chênh lệch = Chi phí thực tế - Ngân sách đã duyệt`.
+`Variance = Actual cost - Approved budget`.
 
-`Tỷ lệ chênh lệch (%) = (Chi phí thực tế - Ngân sách đã duyệt) / Ngân sách đã duyệt x 100%`.
+`Variance (%) = (Actual cost - Approved budget) / Approved budget x 100%`.
 
-Nếu ngân sách bằng 0 hoặc khoản chi mới chưa có ngân sách, cần báo cáo riêng thay vì tính tỷ lệ phần trăm gây hiểu nhầm.
+If approved budget is zero or an item is unbudgeted, report it separately rather than dividing by zero or producing misleading percentages.
 
-### Ví dụ dự toán minh họa
+### Illustrative Budget Example
 
-Giả sử một nhóm sản phẩm lập kế hoạch cho một quý. Các con số dưới đây chỉ minh họa cách tính, không phải báo giá thị trường:
+Suppose a product team plans one quarter. Figures below merely illustrate arithmetic, not market quotes:
 
-| Khoản mục | Khối lượng giả định | Đơn giá giả định | Dự toán kỳ |
+| Line Item | Assumed Volume | Assumed Unit Price | Period Estimate |
 |---|---:|---:|---:|
-| Test management | 12 user x 3 tháng | 18 USD/user/tháng | 648 USD |
-| CI runner | 400 runner-hour | 0.12 USD/giờ | 48 USD |
-| Browser/device cloud | 900 device-minute | 0.08 USD/phút | 72 USD |
-| Test environment compute | 2 môi trường x 3 tháng | 110 USD/môi trường/tháng | 660 USD |
-| Log và artifact storage | 300 GB-month | 0.04 USD/GB-tháng | 12 USD |
-| Security assessment | 4 ngày chuyên gia | 650 USD/ngày | 2,600 USD |
-| **Tổng minh họa** |  |  | **4,040 USD** |
+| Test management | 12 users x 3 months | 18 USD/user/month | 648 USD |
+| CI runners | 400 runner-hours | 0.12 USD/hour | 48 USD |
+| Browser/device cloud | 900 device-minutes | 0.08 USD/minute | 72 USD |
+| Test environment compute | 2 environments x 3 months | 110 USD/env/month | 660 USD |
+| Log and artifact storage | 300 GB-months | 0.04 USD/GB-month | 12 USD |
+| Security assessment | 4 specialist days | 650 USD/day | 2,600 USD |
+| **Illustrative Total** | | | **4,040 USD** |
 
-Trong ví dụ, chi phí đánh giá bảo mật là khoản theo sự kiện; các khoản còn lại có mô hình định kỳ hoặc theo mức sử dụng. Khi lập dự toán thật, cần thêm thuế, tỷ giá, phí tối thiểu, hỗ trợ, setup, retention và các điều khoản khác nếu áp dụng.
+Here, the security assessment is event-driven; the remaining lines follow recurring or metered usage. Real budgets must also add taxes, currency effects, minimum commitments, support, setup, retention, and applicable contract fees.
 
-## 12. Theo dõi ngân sách và kiểm soát chi phí thực tế
+## 12. Budget Tracking and Actual Cost Control
 
-Ngân sách chỉ hữu ích nếu được so sánh với mức sử dụng thực tế và dự báo được cập nhật.
+A budget only works when compared against actual consumption and updated forecasts.
 
-### Thiết lập cost ownership
+### Establish Cost Ownership
 
-Mỗi khoản chi cần có owner chịu trách nhiệm theo dõi, cost center và mục đích sử dụng. Với chi phí cloud dùng chung, xác định quy tắc phân bổ theo team, service, môi trường hoặc mức tiêu thụ.
+Every line item needs an owner accountable for tracking, a cost center, and a stated purpose. For shared cloud spend, define allocation rules by team, service, environment, or metered usage.
 
-### Theo dõi định kỳ
+### Periodic Tracking
 
-Theo tháng hoặc chu kỳ phù hợp, so sánh:
+Monthly or at appropriate intervals, compare:
 
-- Ngân sách đã duyệt và chi phí thực tế.
-- Dự toán đến cuối kỳ (forecast) và mức tiêu thụ hiện tại.
-- Sử dụng license so với số được cấp.
-- Runner-hours, queue time và mức sử dụng compute.
-- Storage growth, retention và chi phí log/artifact.
-- API calls, quota và phí vượt mức.
-- Tài nguyên không hoạt động hoặc không có owner.
+- Approved budget vs. actual spend.
+- End-of-period forecast vs. current run rate.
+- License utilization vs. allocated seats.
+- Runner-hours, queue times, and compute usage.
+- Storage growth, retention, and log/artifact spend.
+- API calls, quotas, and overage fees.
+- Idle or unowned resources.
 
-Không chỉ nhìn hóa đơn tổng. Phân tích theo nhãn và workload để biết khoản nào tăng, vì sao và ai có thể hành động.
+Do not read only the top-line invoice. Slice by tags and workloads to see what grew, why, and who can act.
 
-### Cảnh báo và ngưỡng kiểm soát
+### Alerts and Control Thresholds
 
-Có thể thiết lập cảnh báo khi tiêu thụ đạt một tỷ lệ ngân sách, khi tăng đột biến hoặc khi quota gần hết. Ngưỡng cần phù hợp với thời điểm trong kỳ và khả năng phản ứng. Cảnh báo quá nhiều hoặc không có owner sẽ mất tác dụng.
+Set alerts when spend hits budget thresholds, spikes unexpectedly, or approaches quota limits. Calibrate thresholds to period timing and response speed. Noisy alerts or ownerless alerts get ignored.
 
-### Quản lý thay đổi ngân sách
+### Managing Budget Changes
 
-Khi nhu cầu thay đổi, ghi lý do, tác động, lựa chọn thay thế và người phê duyệt. Ví dụ, thêm browser matrix có thể tăng device-minute; tăng retention có thể tăng storage; release kéo dài có thể cần thêm staging compute. Không nên để khoản chi phát sinh tự động mà không cập nhật forecast.
+When needs shift, document rationale, impact, alternatives, and approvers. For instance, expanding the browser matrix raises device-minutes; extending retention raises storage; slipping releases extend staging compute. Never let unbudgeted spend snowball without updating forecasts.
 
-### Review license và dịch vụ định kỳ
+### Periodic License and Service Reviews
 
-Trước gia hạn, đánh giá số người dùng thực tế, mức sử dụng tính năng, support, giá mới, điều khoản dữ liệu và khả năng thay thế. Đối với dịch vụ ít sử dụng, cân nhắc giảm gói hoặc chuyển sang pay-as-you-go nếu TCO phù hợp.
+Before renewals, check active user counts, feature utilization, support quality, new pricing, data terms, and substitutes. For lightly used services, evaluate downgrading tiers or switching to pay-as-you-go if TCO improves.
 
-## 13. Tối ưu chi phí mà vẫn bảo vệ chất lượng
+## 13. Optimizing Costs Without Compromising Quality
 
-Tối ưu chi phí không có nghĩa cắt giảm kiểm thử quan trọng. Cần loại bỏ lãng phí, cải thiện hiệu quả sử dụng và phân bổ test theo rủi ro.
+Cost optimization never means slashing critical tests. Eliminate waste, improve resource efficiency, and align tests with risk.
 
-### Tối ưu hạ tầng
+### Infrastructure Optimization
 
-- Tắt môi trường không dùng theo lịch hoặc TTL.
-- Dùng autoscaling và runner pool phù hợp với workload.
-- Chọn kích thước máy theo số liệu CPU/RAM thực tế.
-- Dọn volume, snapshot và artifact hết retention.
-- Dùng storage tier phù hợp cho dữ liệu ít truy cập.
-- Chạy test song song có kiểm soát để giảm thời gian mà không tạo quá nhiều tài nguyên nhàn rỗi.
-- Tách workload nhẹ và nặng để tránh cấp cấu hình lớn cho mọi job.
+- Shut down unused environments on schedules or TTLs.
+- Use autoscaling and workload-matched runner pools.
+- Right-size instances from actual CPU/RAM telemetry.
+- Purge expired volumes, snapshots, and artifacts past retention.
+- Use cheaper storage tiers for infrequently accessed data.
+- Parallelize tests safely to cut wall time without stranding idle compute.
+- Separate lightweight and heavy workloads so trivial jobs do not run on oversized hosts.
 
-### Tối ưu công cụ và license
+### Tool and License Optimization
 
-- Thu hồi license không còn sử dụng sau khi xác nhận nhu cầu.
-- Cấp quyền theo vai trò và mức sử dụng.
-- Hợp nhất công cụ có chức năng trùng lặp nếu không làm giảm khả năng kiểm soát.
-- Ưu tiên chuẩn mở và khả năng export để giảm lock-in.
-- Đàm phán gói theo số người dùng và mức sử dụng thực tế.
-- Tận dụng công cụ sẵn có nếu đáp ứng bảo mật, độ tin cậy và hỗ trợ.
+- Reclaim unused seats after confirming lack of upcoming need.
+- Assign role-based permissions matching actual usage.
+- Consolidate overlapping tools if control levels remain intact.
+- Favor open standards and exportable formats to curb lock-in.
+- Negotiate tiers around real seat counts and metered usage.
+- Reuse existing internal tools whenever security, reliability, and support suffice.
 
-### Tối ưu test execution
+### Test Execution Optimization
 
-- Chạy smoke và core nhanh ở các cổng thường xuyên.
-- Chạy extended theo lịch hoặc theo thay đổi có tác động.
-- Chuyển kiểm tra chi tiết xuống unit/API khi vẫn bảo vệ đúng hành vi.
-- Loại test trùng lặp sau khi xác minh có bằng chứng thay thế.
-- Giảm flaky test và thời gian chờ môi trường.
-- Dùng simulator cho kiểm tra lặp lại, đồng thời duy trì test với dịch vụ thật theo rủi ro.
+- Run fast smoke and core checks on frequent gates.
+- Run extended suites on schedules or change-impact triggers.
+- Shift granular rule checks down to unit/API layers where behavior remains protected.
+- Remove duplicate tests after verifying replacement evidence.
+- Cut flaky tests and environment wait times.
+- Use simulators for repetitive checks while keeping risk-based real-service verification.
 
-Không nên bỏ test bảo mật, phục hồi, giao dịch quan trọng hoặc yêu cầu bắt buộc chỉ để giảm phút CI. Nếu cần giảm phạm vi, phải đánh giá và chấp nhận rủi ro đúng thẩm quyền.
+Never drop security, resilience, critical transaction, or mandatory tests solely to trim CI minutes. Any scope reduction requires formal risk evaluation and authorized sign-off.
 
-### Tối ưu dữ liệu và log
+### Data and Log Optimization
 
-- Dùng dữ liệu tổng hợp và fixture tái sử dụng có kiểm soát.
-- Lưu report máy đọc được và log cần thiết; tránh lưu payload/video không cần thiết vô thời hạn.
-- Áp dụng retention khác nhau cho log debug, audit và release evidence.
-- Nén hoặc chuyển tầng lưu trữ khi phù hợp.
-- Giữ bằng chứng cần thiết cho kiểm toán, điều tra và rollback.
+- Use controlled synthetic data and reusable fixtures.
+- Retain machine-readable reports and needed logs; avoid storing redundant payloads/videos indefinitely.
+- Apply tiered retention across debug logs, audit trails, and release evidence.
+- Compress or move cold data to archival tiers where suitable.
+- Preserve evidence needed for audits, investigations, and rollbacks.
 
-## 14. Rủi ro tài chính, hợp đồng và bảo mật
+## 14. Financial, Contractual, and Security Risks
 
-Ngân sách công cụ và dịch vụ ngoài thường liên quan đến cam kết dài hạn và dữ liệu tổ chức. Cần đánh giá các rủi ro trước khi mua.
+Tool and external service budgets bring multi-year commitments and organizational data exposure. Assess risks before buying.
 
-### Rủi ro hợp đồng
+### Contractual Risks
 
-- Gia hạn tự động hoặc thời hạn thông báo chấm dứt.
-- Giá tăng sau giai đoạn dùng thử hoặc khi vượt quota.
-- Giới hạn số người dùng, project, API hoặc dữ liệu export.
-- SLA không phù hợp với nhu cầu kiểm thử hoặc hỗ trợ.
-- Phí hỗ trợ, triển khai, đào tạo và retest chưa được tính.
-- Điều khoản quyền sở hữu dữ liệu, test script và kết quả.
-- Khó chuyển đổi hoặc chi phí thoát cao.
+- Auto-renewal clauses or narrow termination notice windows.
+- Steep price hikes after trial periods or past quota caps.
+- Restrictions on seats, projects, API throughput, or data exports.
+- SLAs misaligned with testing urgency or support needs.
+- Omitted fees for support, onboarding, training, or retesting.
+- Ambiguous ownership of data, test scripts, and results.
+- High switching friction or punitive exit fees.
 
-### Rủi ro bảo mật và dữ liệu
+### Security and Data Risks
 
-- Dịch vụ lưu mã nguồn, log hoặc dữ liệu người dùng ở vị trí không phù hợp.
-- Tài khoản dùng chung hoặc quyền quá rộng.
-- Dữ liệu được dùng để huấn luyện hoặc chia sẻ theo điều khoản chưa được xem xét.
-- Secret hoặc token xuất hiện trong test artifact/log.
-- Không có cơ chế xóa dữ liệu sau khi kết thúc hợp đồng.
+- Storing source code, logs, or user data in unapproved regions.
+- Shared accounts or overly broad access permissions.
+- Unvetted terms allowing vendors to train models on or share uploaded data.
+- Secrets or tokens leaking into test artifacts/logs.
+- Missing mechanisms to purge data upon contract termination.
 
-Đưa security, privacy và procurement vào quy trình đánh giá khi dịch vụ xử lý dữ liệu hoặc có quyền truy cập hệ thống. Không tự ý ký hợp đồng, tạo tài khoản trả phí hoặc gửi dữ liệu thật qua nhà cung cấp ngoài quy trình được tổ chức phê duyệt.
+Involve security, privacy, and procurement whenever external services handle code, data, or system access. Never sign contracts, open paid accounts, or upload real data outside approved organizational processes.
 
-### Rủi ro phụ thuộc nhà cung cấp
+### Vendor Lock-In and Dependency Risks
 
-Đánh giá khả năng gián đoạn, thay đổi API, ngừng sản phẩm, thiếu hỗ trợ hoặc tăng giá. Với dịch vụ quan trọng, cần phương án dự phòng, dữ liệu có thể export, tài liệu tích hợp và kế hoạch thay thế.
+Evaluate risks of outages, breaking API changes, product sunsetting, weak support, or price hikes. For critical services, maintain fallback options, exportable data formats, integration docs, and replacement plans.
 
-## 15. Quản trị và quy trình phê duyệt ngân sách
+## 15. Governance and Budget Approval Workflows
 
-Quy trình cụ thể phụ thuộc tổ chức, nhưng cần có vai trò và bằng chứng rõ ràng.
+Exact steps vary by organization, yet roles and supporting evidence must remain explicit.
 
-### Các vai trò thường tham gia
+### Typical Participating Roles
 
-- **QA/Test Lead:** xác định nhu cầu kiểm thử, quy mô suite và khoảng trống năng lực.
-- **Engineering Lead:** xác nhận kiến trúc, tích hợp và tác động kỹ thuật.
-- **Platform/DevOps:** ước lượng hạ tầng, CI/CD, lưu trữ và vận hành.
-- **Security/Privacy:** đánh giá kiểm soát, dữ liệu và rủi ro nhà cung cấp.
-- **Procurement/Legal:** xem xét báo giá, điều khoản, SLA và hợp đồng.
-- **Finance:** kiểm tra ngân sách, cost center, thuế, tỷ giá và dự báo.
-- **Product Owner/Project Manager:** ưu tiên phạm vi, thời điểm và giá trị nghiệp vụ.
-- **Budget owner:** phê duyệt khoản chi theo thẩm quyền.
+- **QA/Test Lead:** defines testing needs, suite scale, and capability gaps.
+- **Engineering Lead:** validates architecture, integrations, and technical impact.
+- **Platform/DevOps:** estimates infrastructure, CI/CD, storage, and operations.
+- **Security/Privacy:** evaluates controls, data handling, and vendor risks.
+- **Procurement/Legal:** reviews quotes, terms, SLAs, and contracts.
+- **Finance:** checks budget availability, cost centers, taxes, FX, and forecasts.
+- **Product Owner/Project Manager:** prioritizes scope, timing, and business value.
+- **Budget Owner:** approves spend within delegated authority.
 
-Một người có thể giữ nhiều vai trò ở nhóm nhỏ, nhưng quyền đề xuất, review kỹ thuật và phê duyệt tài chính cần rõ.
+In small teams one person may wear multiple hats, yet proposal, technical review, and financial approval authorities must stay distinct.
 
-### Quy trình tham khảo
+### Reference Workflow
 
-1. Xác định mục tiêu và rủi ro cần hỗ trợ.
-2. Lập danh mục nguồn lực và giả định sử dụng.
-3. Thu thập báo giá, phương án thay thế và TCO.
-4. Đánh giá kỹ thuật, bảo mật, pháp lý và khả năng tích hợp.
-5. Lập dự toán theo giai đoạn và kịch bản.
-6. Trình budget owner phê duyệt.
-7. Mua sắm/thiết lập theo quy trình và cấp quyền tối thiểu.
-8. Theo dõi sử dụng, chi phí thực tế và forecast.
-9. Review định kỳ, điều chỉnh và chuẩn bị gia hạn/thoát dịch vụ.
+1. Identify goals and risks needing support.
+2. Catalog required resources and usage assumptions.
+3. Gather quotes, alternatives, and TCO models.
+4. Assess technical, security, legal, and integration feasibility.
+5. Build phased and scenario-based budgets.
+6. Submit to the budget owner for approval.
+7. Procure/provision through approved channels with least-privilege access.
+8. Track usage, actual spend, and updated forecasts.
+9. Conduct periodic reviews, tune allocations, and plan renewals/exits.
 
-### Hồ sơ cần lưu
+### Records to Retain
 
 - Business/technical justification.
-- Danh mục nhu cầu và tiêu chí chấp nhận công cụ/dịch vụ.
-- Báo giá và so sánh phương án.
-- TCO và giả định dự toán.
-- Đánh giá bảo mật, privacy và pháp lý khi áp dụng.
-- Phê duyệt ngân sách và cost center.
-- Hợp đồng, SLA, license entitlement và ngày gia hạn.
-- Hóa đơn, usage report và forecast.
-- Quyết định gia hạn, giảm gói hoặc chấm dứt.
+- Requirement list and tool/service acceptance criteria.
+- Quotes and option comparisons.
+- TCO models and budget assumptions.
+- Security, privacy, and legal assessments where applicable.
+- Budget approvals and cost centers.
+- Contracts, SLAs, license entitlements, and renewal dates.
+- Invoices, usage reports, and forecasts.
+- Decisions to renew, downgrade, or terminate.
 
-## 16. Ví dụ xuyên suốt: lập ngân sách kiểm thử cho nền tảng thương mại điện tử
+## 16. End-to-End Example: Testing Budget for an E-Commerce Platform
 
-Giả sử một nhóm chuẩn bị phát triển và vận hành nền tảng thương mại điện tử có đăng nhập, giỏ hàng, thanh toán, kho và vận chuyển. Nhóm có 10 tester/developer thường xuyên dùng công cụ, 3 môi trường chính và cần chạy hồi quy hàng ngày.
+Suppose a team builds and operates an e-commerce platform covering login, cart, checkout, inventory, and shipping. Ten testers/developers actively use tools, three primary environments exist, and daily regression runs are required.
 
-### Xác định nhu cầu
+### Identifying Needs
 
-- Test management và defect tracking để quản lý test case, kết quả và lỗi.
-- CI runner cho unit, API, integration và browser test.
-- PostgreSQL, Redis và message broker trong môi trường tích hợp.
-- Payment sandbox và API vận chuyển thử nghiệm.
-- Browser/device service để kiểm tra các nền tảng được hỗ trợ.
-- Logging/metrics/tracing để điều tra test và xác minh sau deploy.
-- Một đợt security assessment trước release lớn.
+- Test management and defect tracking for test cases, results, and bugs.
+- CI runners for unit, API, integration, and browser tests.
+- PostgreSQL, Redis, and message brokers in integration environments.
+- Payment sandbox and shipping test APIs.
+- Browser/device service to cover supported platforms.
+- Logging/metrics/tracing to investigate failures and verify post-deployment health.
+- One quarterly security assessment prior to major releases.
 
-### Phân loại mức ưu tiên
+### Prioritizing Needs
 
-| Nhu cầu | Rủi ro được giảm | Ưu tiên |
+| Need | Risk Mitigated | Priority |
 |---|---|---|
-| Payment sandbox | Giao dịch sai, retry trùng, trạng thái thanh toán không nhất quán | Bắt buộc/cao theo phạm vi sản phẩm |
-| CI runner | Phản hồi chậm, không đủ năng lực chạy hồi quy | Cao |
-| Database/broker test environment | Lỗi tích hợp và dữ liệu | Cao |
-| Test management | Mất truy vết và khó quản lý bằng chứng | Trung bình đến cao |
-| Browser/device cloud | Lỗi tương thích trên nền tảng người dùng | Theo ma trận hỗ trợ |
-| Security assessment | Lỗ hổng nghiêm trọng trước phát hành | Theo yêu cầu và rủi ro |
+| Payment sandbox | Wrong transactions, duplicate retries, inconsistent payment state | Mandatory/high per product scope |
+| CI runners | Slow feedback, insufficient regression throughput | High |
+| Database/broker test environment | Integration and data defects | High |
+| Test management | Lost traceability and weak evidence tracking | Medium to high |
+| Browser/device cloud | Compatibility failures on user platforms | Aligned to support matrix |
+| Security assessment | Severe vulnerabilities before release | Per requirements and risk |
 
-### Xem xét phương án
+### Evaluating Options
 
-Nhóm so sánh browser cloud trả theo phút với thiết bị nội bộ; CI runner cloud theo mức sử dụng với runner tự quản; test management SaaS với công cụ hiện có; sandbox nhà cung cấp với simulator cho test lặp lại. Mỗi phương án được so sánh theo TCO, khả năng tích hợp, bảo mật, độ ổn định, quota và khả năng export.
+The team compares pay-per-minute browser cloud against internal devices; cloud metered CI runners against self-hosted runners; SaaS test management against existing tools; vendor sandboxes against simulators for repetitive runs. Each option is weighed on TCO, integration fit, security, stability, quotas, and exportability.
 
-### Dự toán và theo dõi
+### Budgeting and Tracking
 
-Nhóm lập dự toán quý, ghi rõ số runner-hours, device-minutes, GB-month, số user-month và ngày công chuyên gia. Mỗi khoản có owner. Hàng tháng, nhóm so sánh actual với forecast, kiểm tra runner nhàn rỗi, storage growth, license không sử dụng và quota sandbox.
+The team prepares a quarterly budget specifying runner-hours, device-minutes, GB-months, user-months, and specialist person-days. Each line has an owner. Monthly, the team reconciles actuals against forecast, checks idle runners, storage growth, unused seats, and sandbox quotas.
 
-Nếu chi phí browser cloud tăng do extended regression chạy toàn bộ ma trận mỗi commit, nhóm có thể chuyển phần lớn ma trận sang nightly và release candidate, giữ smoke/core cho các browser trọng yếu ở PR. Quyết định phải bảo đảm các browser được hỗ trợ vẫn có lịch kiểm tra đủ thường xuyên và rủi ro được chấp nhận.
+If browser cloud spend jumps because full matrices run on every commit, the team can move full-matrix coverage to nightly and release-candidate builds while keeping core browser smoke checks on PRs. That decision must confirm supported browsers still run frequently enough and remaining risk is accepted.
 
-Nếu nhóm muốn giảm chi phí bằng cách bỏ security assessment, cần xem xét nghĩa vụ, rủi ro và phương án thay thế. Không nên tự loại bỏ yêu cầu bảo mật bắt buộc để cân bằng bảng ngân sách.
+If the team wants to cut costs by dropping the security assessment, obligations, risks, and substitutes must be reviewed. Never strip mandatory security requirements just to balance a spreadsheet.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-**Chỉ tính giá license.** Hạ tầng, tích hợp, hỗ trợ, đào tạo, vận hành và chi phí thoát có thể lớn hơn phí thuê bao. Tính TCO trong cùng một khoảng thời gian.
+**Counting only license prices.** Infrastructure, integration, support, training, operations, and exit costs can exceed subscription fees. Calculate TCO over an identical horizon.
 
-**Mua công cụ trước khi xác định nhu cầu.** Công cụ có nhiều tính năng nhưng không giải quyết khoảng trống thực tế. Bắt đầu từ mục tiêu kiểm thử, rủi ro và quy mô sử dụng.
+**Buying tools before defining needs.** Feature-heavy tools fail to fix real gaps. Start from testing goals, risks, and usage volume.
 
-**Ước lượng cloud theo cấu hình máy mà không đo workload.** Tài nguyên có thể quá lớn hoặc thiếu khi chạy song song. Dùng runner-hours, queue time, CPU/RAM, storage và network thực tế để dự báo.
+**Sizing cloud from hardware guesses instead of measured workloads.** Resources end up oversized or starved under concurrency. Forecast from actual runner-hours, queue times, CPU/RAM, storage, and network metrics.
 
-**Bỏ qua phí vượt quota.** Test tự động có thể tạo nhiều API call, device-minute hoặc storage hơn dự kiến. Xác định quota, cảnh báo và giới hạn trước khi vận hành.
+**Ignoring overage fees.** Automated tests can trigger unexpected API calls, device-minutes, or storage spikes. Set quotas, alerts, and hard limits before launch.
 
-**Không tính chi phí nhân lực quản trị.** Công cụ tự xây dựng hoặc SaaS đều cần tích hợp, cập nhật, phân quyền và hỗ trợ. Đưa thời gian nhân lực vào so sánh TCO.
+**Omitting administrative staffing cost.** Both in-house tools and SaaS demand integration, updates, access control, and support. Factor staff hours into TCO comparisons.
 
-**Gia hạn tự động mà không review.** License không dùng hoặc gói không còn phù hợp vẫn tiếp tục tính phí. Đặt lịch review trước thời hạn thông báo chấm dứt.
+**Letting contracts auto-renew without review.** Unused seats or mismatched tiers keep billing silently. Schedule reviews well ahead of termination notice deadlines.
 
-**Cắt giảm test quan trọng để đạt ngân sách.** Điều này có thể chuyển chi phí từ kiểm thử sang sự cố production. Đánh giá rủi ro và tìm cách tối ưu thực thi, môi trường hoặc công cụ trước.
+**Cutting critical tests to hit budget.** That merely shifts testing cost into production incidents. Assess risk and optimize execution, environments, or tooling first.
 
-**Không có owner cho chi phí dùng chung.** Không ai chịu trách nhiệm nên tài nguyên nhàn rỗi và chi phí tăng không được phát hiện. Gắn cost center, tag và owner.
+**No owner for shared costs.** Unowned spend lets idle instances and creeping bills go unchecked. Enforce cost centers, tags, and owners.
 
-**Không đánh giá dữ liệu nhà cung cấp xử lý.** Mã nguồn, log và dữ liệu khách hàng có thể bị lưu hoặc truy cập ngoài dự kiến. Đánh giá security/privacy trước khi sử dụng.
+**Failing to audit vendor data handling.** Source code, logs, and customer data may be stored or accessed improperly. Run security/privacy reviews before use.
 
-**Không có phương án thoát.** Dữ liệu, test script hoặc report bị khóa trong nền tảng có thể làm chi phí chuyển đổi cao. Kiểm tra export, API và quyền sở hữu dữ liệu trước khi ký.
+**No exit plan.** Data, scripts, or reports trapped inside a platform drive switching costs sky-high. Check exports, APIs, and data ownership before signing.
 
-## 18. Checklist lập và quản lý ngân sách nguồn lực kiểm thử
+## 18. Checklist for Building and Managing Testing Resource Budgets
 
-### Nhu cầu và phạm vi
+### Needs and Scope
 
-- [ ] Mục tiêu kiểm thử, rủi ro và năng lực cần có đã được xác định.
-- [ ] Phạm vi theo vòng đời, dự án và thời gian đã rõ.
-- [ ] Số người dùng, test run, runner, môi trường, thiết bị và dữ liệu được ước lượng.
-- [ ] Nhu cầu bắt buộc được phân biệt với nhu cầu có thể trì hoãn.
-- [ ] Khoản chi dùng chung và đơn vị chịu trách nhiệm đã được xác định.
+- [ ] Testing objectives, risks, and required capabilities are defined.
+- [ ] Scope across lifecycle, projects, and timeframes is clear.
+- [ ] User counts, test runs, runners, environments, devices, and data are estimated.
+- [ ] Mandatory needs are separated from deferrable wants.
+- [ ] Shared expenses and owning cost centers are identified.
 
-### Ước lượng và lựa chọn
+### Estimation and Selection
 
-- [ ] Có báo giá hoặc đơn giá với đơn vị tính và quota rõ.
-- [ ] TCO gồm setup, license, usage, vận hành, hỗ trợ và exit cost.
-- [ ] Có phương án hiện có, mua dịch vụ, tự xây dựng hoặc thay thế để so sánh.
-- [ ] Giả định, kịch bản và dự phòng được ghi nhận.
-- [ ] Khả năng tích hợp, mở rộng, export và lock-in được đánh giá.
+- [ ] Quotes or unit prices include clear billing units and quotas.
+- [ ] TCO includes setup, licenses, usage, operations, support, and exit costs.
+- [ ] Existing tools, SaaS, build-in-house, and substitute options are compared.
+- [ ] Assumptions, scenarios, and contingencies are documented.
+- [ ] Integration, scalability, exportability, and lock-in are evaluated.
 
-### Hạ tầng và dịch vụ ngoài
+### Infrastructure and External Services
 
-- [ ] Compute, storage, network, backup và môi trường được ước lượng theo workload.
-- [ ] Có cơ chế tắt tài nguyên nhàn rỗi, TTL và cảnh báo chi phí.
-- [ ] Quota, phí vượt mức, sandbox limit và SLA được hiểu rõ.
-- [ ] Security, privacy, data residency và hợp đồng được review khi cần.
-- [ ] Có owner và phương án dự phòng/thoát cho dịch vụ quan trọng.
+- [ ] Compute, storage, network, backups, and environments are sized by workload.
+- [ ] Idle shutdowns, TTLs, and cost alerts are configured.
+- [ ] Quotas, overage rules, sandbox limits, and SLAs are understood.
+- [ ] Security, privacy, data residency, and contracts are reviewed where needed.
+- [ ] Owners and fallback/exit plans exist for critical services.
 
-### Theo dõi và tối ưu
+### Tracking and Optimization
 
-- [ ] Mỗi khoản có owner, cost center và mục đích.
-- [ ] Actual, forecast và budget variance được review định kỳ.
-- [ ] License, runner, storage và dịch vụ được kiểm tra mức sử dụng.
-- [ ] Thay đổi ngân sách có lý do và phê duyệt.
-- [ ] Tối ưu chi phí không loại bỏ kiểm thử bắt buộc hoặc rủi ro quan trọng.
-- [ ] Gia hạn/chấm dứt được review trước thời hạn hợp đồng.
+- [ ] Every line item has an owner, cost center, and purpose.
+- [ ] Actuals, forecasts, and budget variances are reviewed regularly.
+- [ ] Seats, runners, storage, and services are audited for utilization.
+- [ ] Budget changes require documented rationale and approval.
+- [ ] Cost optimization never removes mandatory or high-risk tests.
+- [ ] Renewals/terminations are reviewed ahead of contract deadlines.
 
-## 19. Tự kiểm tra mức độ hiểu
+## 19. Self-Check Scenarios
 
-**Tình huống 1:** Một công cụ test management có giá thấp hơn đối thủ nhưng không hỗ trợ export test case và lịch sử kết quả ở định dạng dùng được. TCO và exit cost có thể cao. Cần kiểm tra khả năng export, API và quyền sở hữu dữ liệu trước khi quyết định.
+**Scenario 1:** A test management tool costs less than competitors yet lacks usable exports for test cases and run history. TCO and exit costs may soar. Verify exports, APIs, and data ownership before deciding.
 
-**Tình huống 2:** Cloud bill tăng mạnh vì môi trường staging chạy cả cuối tuần dù không có test. Cần phân tích usage, gắn owner/tag, đặt lịch hoặc TTL để tắt môi trường khi an toàn và bảo đảm không ảnh hưởng backup/nightly job.
+**Scenario 2:** Cloud bills spike because staging environments run all weekend with zero tests. Analyze usage, tag owners, and schedule shutdowns or TTLs safely without breaking backups or nightly jobs.
 
-**Tình huống 3:** Browser/device cloud tính theo phút. Nhóm chạy toàn bộ ma trận trên mỗi pull request, khiến chi phí vượt dự toán. Có thể giữ smoke/core trên nền tảng trọng yếu ở PR và chuyển ma trận rộng sang nightly/release candidate, sau khi đánh giá tần suất kiểm tra và rủi ro.
+**Scenario 3:** A browser/device cloud bills per minute. Running the full matrix on every PR blows past budget. Keep smoke/core checks on critical platforms per PR and shift the full matrix to nightly/release candidates after checking frequency and risk.
 
-**Tình huống 4:** Payment sandbox có quota thấp nhưng test tự động retry vô hạn khi timeout. Cần giới hạn retry, dùng idempotency và simulator cho các trường hợp lặp; đồng thời giữ kiểm tra sandbox theo lịch để xác nhận tích hợp thật.
+**Scenario 4:** A payment sandbox has tight quotas, yet automated tests retry endlessly on timeouts. Cap retries, test idempotency and repeat scenarios on simulators, and retain scheduled sandbox runs to verify live integration.
 
-**Tình huống 5:** Nhóm muốn chuyển log test lên dịch vụ SaaS miễn phí nhưng log chứa email khách hàng và token. Cần đánh giá dữ liệu, che thông tin, điều khoản xử lý và phê duyệt bảo mật trước khi upload.
+**Scenario 5:** A team wants to push test logs to a free SaaS viewer, yet logs contain customer emails and tokens. Inspect data, mask/redact sensitive fields, verify processing terms, and secure security approval before uploading.
 
-**Tình huống 6:** Một license chuyên dụng chỉ dùng trong đợt kiểm thử bảo mật mỗi quý. Không nên tự động thu hồi chỉ vì ít đăng nhập; hãy xem lịch sử sử dụng, lịch kiểm thử, quyền sở hữu và lựa chọn gói theo thời gian nếu có.
+**Scenario 6:** A specialized license is used only during quarterly security passes. Do not reclaim it automatically just for low login counts; review usage history, testing calendars, ownership, and time-boxed plan options.
 
-Khi lập ngân sách, hãy tự hỏi: **nguồn lực này hỗ trợ rủi ro hoặc năng lực nào, tổng chi phí trong suốt thời gian sử dụng là bao nhiêu, ai sở hữu và theo dõi khoản chi, và nếu không mua thì bằng chứng kiểm thử nào sẽ thiếu?** Trả lời rõ giúp ngân sách gắn với chất lượng sản phẩm thay vì chỉ là danh sách mua sắm.
+When budgeting, ask: **which risk or capability does this resource support, what is its full lifecycle cost, who owns and tracks the spend, and what testing evidence goes missing if we do not buy it?** Clear answers tie budgets directly to product quality rather than leaving them as mere shopping lists.
 
-## Kết luận
+## Conclusion
 
-Lập ngân sách công cụ, hạ tầng và dịch vụ bên ngoài cần bắt đầu từ mục tiêu kiểm thử, rủi ro và quy mô sử dụng. Nhóm cần phân loại chi phí một lần, định kỳ và biến đổi; tính TCO; ước lượng compute, storage, network, license và quota; đánh giá nhà cung cấp, bảo mật, hợp đồng và khả năng thoát; sau đó theo dõi actual, forecast và mức sử dụng. Khi mỗi khoản chi có owner, mục đích và bằng chứng giá trị, tổ chức có thể đầu tư đúng năng lực, kiểm soát chi phí và duy trì mức kiểm thử phù hợp trong suốt vòng đời sản phẩm.
+Budgeting for tools, infrastructure, and external services starts from testing goals, risks, and usage scale. Teams must separate one-time, recurring, and variable costs; compute TCO; size compute, storage, network, licenses, and quotas; evaluate vendors, security, contracts, and exit options; and monitor actuals, forecasts, and utilization. When every expense has an owner, clear purpose, and proven value, the organization invests in the right capabilities, controls spend, and sustains appropriate testing rigor across the product lifecycle.

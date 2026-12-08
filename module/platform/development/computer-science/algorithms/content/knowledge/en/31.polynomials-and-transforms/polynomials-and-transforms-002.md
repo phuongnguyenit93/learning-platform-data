@@ -1,21 +1,21 @@
-# Cộng, nhân đa thức và tích chập trực tiếp
+# Polynomial Addition, Multiplication, and Direct Convolution
 
-## 1. Đa thức là gì và vì sao cần thao tác trên hệ số?
+## 1. What Is a Polynomial and Why Operate on Coefficients?
 
-Một **đa thức một biến** trên các số nguyên có dạng:
+A **univariate polynomial** over the integers has the form:
 
 ~~~text
 P(x) = a[0] + a[1]*x + a[2]*x^2 + ... + a[d]*x^d
 ~~~
 
-Trong đó a[i] là **hệ số của x^i**, i là **bậc của hạng tử**, và d là **bậc của đa thức** nếu a[d] khác 0. Ví dụ:
+where `a[i]` is the **coefficient of `x^i`**, `i` is the **degree of the term**, and `d` is the **degree of the polynomial** if `a[d]` is non-zero. Example:
 
 ~~~text
 A(x) = 2 - x + 3*x^2
 B(x) = 4 + 5*x^2
 ~~~
 
-Ta lưu hai đa thức bằng dãy hệ số **theo bậc tăng dần**:
+We store the two polynomials as coefficient sequences in **ascending order of degree**:
 
 ~~~text
 A = [ 2, -1, 3 ]
@@ -24,55 +24,55 @@ B = [ 4,  0, 5 ]
      x^0 x^1 x^2
 ~~~
 
-Số 0 trong B ở vị trí 1 rất quan trọng: nó biểu thị **hệ số x bằng 0**, chứ không phải một hạng tử được phép xóa khỏi giữa dãy. Nếu bỏ hệ số 0 giữa dãy mà không đổi cấu trúc dữ liệu, bậc của những hệ số phía sau sẽ sai.
+The 0 at index 1 in B is essential: it represents a **zero coefficient for x**, not a term that can be deleted from the middle of the array. Removing an intermediate zero without changing the data structure shifts all subsequent exponents and makes them wrong.
 
-Trong thực hành thuật toán, cộng và nhân đa thức xuất hiện khi:
+In algorithmic practice, polynomial addition and multiplication appear when:
 
-- Kết hợp các biểu thức đại số, hàm sinh, truy hồi và quy hoạch động.
-- Đếm số cách tạo một tổng hoặc phân bố số lượng theo hệ số.
-- Tính **tích chập tuyến tính** của hai dãy số.
-- Xử lý dãy tín hiệu hữu hạn, nơi convolution có ý nghĩa kết hợp đóng góp từ các vị trí.
-- Làm bước nền trước những thuật toán nhân đa thức nhanh hơn như FFT/NTT.
+- Combining algebraic expressions, generating functions, recurrences, and dynamic programming transitions.
+- Counting ways to form a sum or tracking value distributions via coefficients.
+- Computing the **linear convolution** of two number sequences.
+- Processing finite discrete signals, where convolution combines contributions across positions.
+- Serving as the foundation for faster polynomial multiplication algorithms such as FFT/NTT.
 
-Mục tiêu của bài là hiểu và tự cài được phép cộng **O(n+m)** và phép nhân/tích chập trực tiếp **O(nm)**, chứng minh tính đúng, xử lý các trường hợp biên và biết khi nào cần kỹ thuật khác.
+The goal of this lesson is to understand and implement **O(n+m)** polynomial addition and **O(nm)** direct multiplication/convolution, prove correctness, handle edge cases, and know when to switch to faster techniques.
 
-### Phân biệt hệ số, bậc và độ dài
+### Distinguishing Coefficients, Degree, and Length
 
-Nếu mảng có n phần tử và hệ số cuối khác 0, bậc đa thức là **n−1**. Nếu cuối mảng có các số 0, độ dài mảng có thể lớn hơn bậc thực sự.
+If an array has n elements and its last coefficient is non-zero, the polynomial degree is **n−1**. If there are trailing zeros at the end of the array, the array length can exceed the true degree.
 
 ~~~text
-[5, 0, 2]       -> 5 + 2*x^2, bac 2
-[5, 0, 2, 0, 0] -> cung da thuc, bac van la 2
-[0, 0, 0]       -> da thuc khong
+[5, 0, 2]       -> 5 + 2*x^2, degree 2
+[5, 0, 2, 0, 0] -> same polynomial, degree is still 2
+[0, 0, 0]       -> zero polynomial
 ~~~
 
-Theo quy ước của bài:
+By convention in this lesson:
 
-- Đa thức không được biểu diễn **chuẩn hóa** bằng `[0]`.
-- Mảng rỗng `[]` khi đi vào phép cộng/nhân được hiểu là đa thức không; đầu ra toán học vẫn là `[0]`.
-- Các số 0 **ở cuối** có thể được loại khi chuẩn hóa. Các số 0 **ở giữa** không được xóa.
-- Bậc của đa thức không được quy ước là **−1** trong mã, để phân biệt với đa thức hằng khác 0 có bậc 0. Trong đại số, nhiều tài liệu dùng deg(0)=−∞; đây là một quy ước biểu diễn trong chương trình.
-- Hệ số trong bản Java đầu là số nguyên `long`; các phép tính dùng kiểm tra tràn. Nếu cần kết quả nguyên chính xác vượt 64-bit, dùng `BigInteger`.
+- The zero polynomial is represented in **canonical form** as `[0]`.
+- An empty array `[]` passed into addition/multiplication is treated as the zero polynomial; the mathematical output remains `[0]`.
+- **Trailing** zeros may be stripped during normalization. **Intermediate** zeros must never be deleted.
+- The degree of the zero polynomial is defined as **−1** in code to distinguish it from non-zero constant polynomials of degree 0. In algebra, many texts write deg(0)=−∞; −1 is a programmatic representation convention.
+- Coefficients in the initial Java version use `long` integers with overflow checks. If exact integer results exceeding 64 bits are needed, use `BigInteger`.
 
-## 2. Cộng hai đa thức theo từng bậc
+## 2. Adding Two Polynomials Term by Term
 
-Với:
+Given:
 
 ~~~text
 A(x) = SUM a[i]*x^i
 B(x) = SUM b[i]*x^i
 ~~~
 
-phép cộng có dạng:
+addition is defined as:
 
 ~~~text
 C(x) = A(x) + B(x)
 c[k] = a[k] + b[k]
 ~~~
 
-Nếu k vượt quá độ dài một dãy, ta coi hệ số tương ứng của dãy ấy bằng 0. Không có sự tương tác giữa các bậc khác nhau: **chỉ cộng những hệ số của cùng lũy thừa x^k**.
+If k exceeds the length of one sequence, its corresponding coefficient is treated as 0. Terms of different degrees do not interact: **only coefficients of the same power `x^k` are added**.
 
-Ví dụ:
+Example:
 
 ~~~text
 A(x) = 2 - x + 3*x^2
@@ -85,9 +85,9 @@ B = [4,  0, 5]
 C = [6, -1, 8]
 ~~~
 
-Nếu A dài n và B dài m, ta cần tối đa max(n,m) hệ số đầu ra.
+If A has length n and B has length m, at most max(n,m) output coefficients are needed.
 
-### Giả mã cộng
+### Addition Pseudocode
 
 ~~~text
 add(A,B):
@@ -105,28 +105,28 @@ add(A,B):
     return normalize(c)
 ~~~
 
-Thời gian **O(max(n,m)) = O(n+m)** theo độ dài đầu vào đã chuẩn hóa. Bộ nhớ cho đầu ra **O(max(n,m))**; nếu tính bản sao chuẩn hóa hai đầu vào, tổng bộ nhớ cấp phát có thể O(n+m).
+Time complexity is **O(max(n,m)) = O(n+m)** in the normalized input lengths. Output space is **O(max(n,m))**; counting normalized copies of both inputs, total allocated memory can be O(n+m).
 
-### Phép trừ
+### Subtraction
 
-Tương tự:
+Similarly:
 
 ~~~text
 D(x) = A(x) - B(x)
 d[k] = a[k] - b[k]
 ~~~
 
-Với hai đa thức mẫu:
+For the sample polynomials:
 
 ~~~text
 A - B = [ -2, -1, -2 ]
 ~~~
 
-Phép trừ không cần nhân chéo hệ số. Nếu dùng kiểu số nguyên cố định, **phép cộng và phép trừ đều có thể tràn**; kiểm tra bằng `Math.addExact` hoặc `Math.subtractExact` trong Java.
+Subtraction requires no cross-multiplication of coefficients. With fixed-width integers, **both addition and subtraction can overflow**; check with `Math.addExact` or `Math.subtractExact` in Java.
 
-### Cẩn thận với bậc của tổng
+### Watch Out for the Degree of a Sum
 
-Với A,B khác 0, bậc của A+B **không nhất thiết bằng** max(deg A,deg B), vì hệ số đầu có thể triệt tiêu.
+For non-zero A and B, the degree of `A+B` **does not necessarily equal** `max(deg A, deg B)`, because leading terms may cancel.
 
 ~~~text
 A(x) = 3*x^2 + x
@@ -134,45 +134,45 @@ B(x) = -3*x^2 + 4
 A+B  = x + 4
 ~~~
 
-Bậc của tổng giảm từ 2 xuống 1. Công thức đúng là:
+The degree drops from 2 to 1. The exact bound is:
 
 ~~~text
 deg(A+B) <= max(deg A, deg B)
 ~~~
 
-nếu cả hai vế được hiểu theo quy ước bậc của đa thức không phù hợp. Đó là một lý do để loại các hệ số 0 ở cuối sau khi tính.
+provided both sides follow a compatible convention for the degree of the zero polynomial. This is another reason to strip trailing zeros after computation.
 
-## 3. Nhân đa thức: từ quy tắc phân phối đến thuật toán
+## 3. Polynomial Multiplication: From Distributivity to Algorithm
 
-Ta nhân từng hạng tử của A với từng hạng tử của B:
+We multiply every term of A by every term of B:
 
 ~~~text
 A(x) = SUM_{i=0..n-1} a[i]*x^i
 B(x) = SUM_{j=0..m-1} b[j]*x^j
 ~~~
 
-Theo quy tắc phân phối:
+By the distributive law:
 
 ~~~text
 A(x)*B(x)
   = SUM_i SUM_j (a[i]*b[j]) * x^(i+j)
 ~~~
 
-Bậc của tích hai hạng tử là **i+j**, nên phần đóng góp của cặp hệ số a[i],b[j] phải được cộng vào **c[i+j]**:
+The degree of the product of two terms is **i+j**, so the contribution of `a[i],b[j]` must be added to **c[i+j]**:
 
 ~~~text
 c[i+j] += a[i]*b[j]
 ~~~
 
-Nếu A có n hệ số, B có m hệ số, chỉ số tích lớn nhất là:
+If A has n coefficients and B has m coefficients, the largest product index is:
 
 ~~~text
 (n-1) + (m-1) = n+m-2
 ~~~
 
-Do đó cần **n+m−1 vị trí hệ số** (nếu n,m đều ít nhất 1). Đây là kích thước của **tích chập tuyến tính đầy đủ**.
+Thus **n+m−1 coefficient slots** are needed (assuming n,m ≥ 1). This is the size of the **full linear convolution**.
 
-### Giả mã nhân trực tiếp
+### Direct Multiplication Pseudocode
 
 ~~~text
 multiply(A,B):
@@ -188,35 +188,35 @@ multiply(A,B):
     return normalize(c)
 ~~~
 
-Mỗi cặp (i,j) được xử lý đúng một lần. Có n·m cặp, nên thời gian **O(nm)**. Mảng kết quả dài n+m−1, nên bộ nhớ cho kết quả **O(n+m)**. Bản nhân này được gọi là **naive multiplication**, **schoolbook multiplication** hoặc **direct convolution**.
+Each pair `(i,j)` is processed once. There are n·m pairs, giving **O(nm)** time. The result array has length n+m−1, so result space is **O(n+m)**. This method is called **naive multiplication**, **schoolbook multiplication**, or **direct convolution**.
 
-### Lưu ý khi nhân với đa thức không
+### Note on Multiplying by the Zero Polynomial
 
-Nếu A hoặc B là đa thức không, tích cũng là đa thức không:
+If either A or B is the zero polynomial, the product is also the zero polynomial:
 
 ~~~text
 A(x) * 0 = 0
 0 * B(x) = 0
 ~~~
 
-Trong cách biểu diễn chuẩn hóa của bài, kết quả là `[0]` chứ không phải mảng có độ dài n+m−1 toàn số 0. Nếu một API riêng yêu cầu đầu ra cố định chiều dài, nó có thể giữ các số 0; cần ghi rõ khác biệt giữa **dãy hệ số có padding** và **đa thức chuẩn hóa**.
+In this lesson's canonical representation, the result is `[0]` rather than an array of n+m−1 zeros. If a separate API requires fixed-length output, it may retain trailing zeros; clearly distinguish between a **zero-padded coefficient sequence** and a **canonical polynomial**.
 
-## 4. Tích chập tuyến tính là gì?
+## 4. What Is Linear Convolution?
 
-Với hai dãy hữu hạn:
+Given two finite sequences:
 
 ~~~text
 a = [a[0], a[1], ..., a[n-1]]
 b = [b[0], b[1], ..., b[m-1]]
 ~~~
 
-**Tích chập tuyến tính rời rạc** c=a*b được định nghĩa:
+The **discrete linear convolution** `c=a*b` is defined as:
 
 ~~~text
 c[k] = SUM_{i} a[i] * b[k-i]
 ~~~
 
-trong đó các chỉ số ngoài miền hợp lệ được coi như hệ số 0. Viết giới hạn rõ ràng:
+where out-of-range indices are treated as 0. Written with explicit bounds:
 
 ~~~text
 c[k] =
@@ -225,27 +225,27 @@ c[k] =
 0 <= k <= n+m-2
 ~~~
 
-Đây **chính là công thức hệ số của tích đa thức**:
+This is **precisely the coefficient formula for the polynomial product**:
 
 ~~~text
 P_a(x) * P_b(x) = P_c(x)
 ~~~
 
-Vì thế:
+Therefore:
 
-- **Nhân đa thức theo hệ số** là một bài toán tích chập.
-- **Tích chập tuyến tính của hai dãy** có thể hiểu qua việc nhân hai đa thức có hệ số là các phần tử dãy.
-- Trong cả hai cách diễn giải, chỉ số c[k] thu nhận các cặp (i,j) với **i+j=k**.
+- **Polynomial multiplication by coefficients** is a convolution problem.
+- **Linear convolution of two sequences** can be understood as multiplying two polynomials whose coefficients are the sequence elements.
+- In both interpretations, `c[k]` collects all pairs `(i,j)` with **i+j=k**.
 
-Điểm quan trọng: convolution **không** phải phép nhân từng phần tử cùng vị trí.
+Crucial point: convolution is **not** element-wise (pointwise) multiplication.
 
 ~~~text
 a = [1, 2]
 b = [3, 4]
 
-nhan tung phan tu: [1*3, 2*4] = [3, 8]
+element-wise product: [1*3, 2*4] = [3, 8]
 
-tich chap tuyen tinh:
+linear convolution:
 c[0] = 1*3       = 3
 c[1] = 1*4 + 2*3 = 10
 c[2] = 2*4       = 8
@@ -253,11 +253,11 @@ c[2] = 2*4       = 8
 c = [3, 10, 8]
 ~~~
 
-Nhân từng phần tử và tích chập trả những đối tượng toán học khác nhau, kể cả độ dài kết quả cũng khác.
+Element-wise multiplication and convolution produce different mathematical objects, even having different output lengths.
 
-## 5. Ví dụ đầy đủ với hệ số âm và hệ số bằng 0
+## 5. Complete Example with Negative and Zero Coefficients
 
-Chọn:
+Choose:
 
 ~~~text
 A(x) = 2 - x + 3*x^2
@@ -267,7 +267,7 @@ a = [2, -1, 3]
 b = [4,  0, 5]
 ~~~
 
-Tính các tích hạng tử:
+Compute the term-by-term products:
 
 ~~~text
 2 * 4       =  8*x^0
@@ -283,9 +283,9 @@ Tính các tích hạng tử:
 3*x^2 * 5*x^2 = 15*x^4
 ~~~
 
-Đưa mỗi tích vào c[i+j]:
+Accumulate each product into `c[i+j]`:
 
-| Cặp i,j | a[i]·b[j] | Cộng vào |
+| Pair i,j | a[i]·b[j] | Added to |
 | --- | ---: | --- |
 | 0,0 | 8 | c[0] |
 | 0,1 | 0 | c[1] |
@@ -297,7 +297,7 @@ Tính các tích hạng tử:
 | 2,1 | 0 | c[3] |
 | 2,2 | 15 | c[4] |
 
-Kết quả:
+Result:
 
 ~~~text
 c[0] = 8
@@ -310,7 +310,7 @@ A(x)*B(x) = 8 - 4*x + 22*x^2 - 5*x^3 + 15*x^4
 c = [8, -4, 22, -5, 15]
 ~~~
 
-Có thể kiểm nhanh tại x=2:
+Quick sanity check at x=2:
 
 ~~~text
 A(2) = 2 - 2 + 3*4 = 12
@@ -322,13 +322,13 @@ C(2) = 8 - 8 + 22*4 - 5*8 + 15*16
      = 288
 ~~~
 
-Phép kiểm giá trị tại một điểm không phải chứng minh mọi hệ số đều đúng, nhưng rất hữu ích để phát hiện nhầm chỉ số hoặc dấu trong ví dụ.
+Checking at a single point does not prove every coefficient is right, but it is very effective for catching index or sign mistakes in hand traces.
 
-## 6. Hai cách cài trực tiếp: rải và gom
+## 6. Two Direct Implementations: Scatter and Gather
 
-Có hai cách viết cùng một phép tích chập tuyến tính.
+There are two ways to write the same linear convolution.
 
-### Cách 1: rải theo từng cặp đầu vào (scatter)
+### Approach 1: Scatter by Input Pairs
 
 ~~~text
 c = zeros(n+m-1)
@@ -338,9 +338,9 @@ for i in [0,n):
         c[i+j] += a[i]*b[j]
 ~~~
 
-Ưu điểm: trực tiếp từ quy tắc phân phối, dễ nhớ **i+j** là bậc cần cộng vào, hai vòng lặp đơn giản.
+Advantage: follows directly from distributivity, easy to remember that **i+j** is the target degree, simple nested loops.
 
-### Cách 2: gom theo từng hệ số đầu ra (gather)
+### Approach 2: Gather by Output Coefficient
 
 ~~~text
 for k in [0,n+m-1):
@@ -352,47 +352,47 @@ for k in [0,n+m-1):
         c[k] += a[i]*b[k-i]
 ~~~
 
-Ưu điểm: nhìn rõ c[k] là tổng mọi tích của những cặp có **chỉ số cộng thành k**. Cách này phù hợp khi chỉ cần một hệ số hoặc chỉ cần k hệ số thấp nhất.
+Advantage: makes it explicit that `c[k]` sums all pairs whose **indices add up to k**. Useful when only one coefficient or only the lowest k coefficients are needed.
 
-Hai cách đều O(nm) nếu tính toàn bộ kết quả. Trong bài Java, phép nhân sản xuất dùng **scatter**, còn bộ kiểm tra độc lập dùng **gather**. Đối chiếu hai thuật toán khác cấu trúc giúp phát hiện lỗi c[i+j] hoặc giới hạn vòng lặp.
+Both approaches take O(nm) time to compute the full product. In the Java program, production multiplication uses **scatter**, while the independent test oracle uses **gather**. Cross-checking two structurally different algorithms catches `c[i+j]` indexing or loop-bound bugs.
 
-### Chứng minh hai cách bằng nhau
+### Proof of Equivalence
 
-Mỗi cặp đầu vào (i,j) có duy nhất k=i+j. Vòng scatter cộng tích a[i]b[j] đúng vào c[k]. Vòng gather cố định k và chỉ xét i sao cho 0≤i<n, 0≤k−i<m; tức chính những cặp (i,j) với i+j=k. Vì hai cách cộng đúng cùng một tập số hạng (trong số học chính xác), kết quả toán học bằng nhau.
+Every input pair `(i,j)` has a unique sum `k=i+j`. The scatter loop adds `a[i]b[j]` into `c[k]`. The gather loop fixes `k` and iterates only over `i` satisfying `0≤i<n` and `0≤k−i<m`, which are precisely the pairs `(i,j)` with `i+j=k`. Because both add the exact same set of terms (in exact arithmetic), the mathematical results are identical.
 
-Với số thực dấu phẩy động, thứ tự cộng khác nhau có thể làm kết quả xấp xỉ khác nhau do làm tròn; điều này không mâu thuẫn với đẳng thức đại số.
+With floating-point numbers, different summation orders can yield slightly different rounded approximations; this does not contradict the algebraic identity.
 
-## 7. Độ dài kết quả, bậc và chuẩn hóa
+## 7. Result Length, Degree, and Normalization
 
-Giả sử A và B có bậc lần lượt dA và dB, đều **khác đa thức không**, và hệ số thuộc số nguyên (không có ước của 0):
+Suppose A and B have degrees `dA` and `dB`, are both **non-zero**, and have integer coefficients (no zero divisors):
 
 ~~~text
 deg(A*B) = deg(A) + deg(B)
 ~~~
 
-Vì hệ số đầu của tích là a[dA]·b[dB], tích của hai số nguyên khác 0 nên khác 0. Do đó bậc của tích đúng bằng tổng bậc.
+Because the leading coefficient of the product is `a[dA]·b[dB]`, a product of two non-zero integers, it is non-zero. Thus the product degree equals the sum of degrees.
 
-Nếu A,B được chuẩn hóa với độ dài n,m và đều khác 0:
+If normalized A and B have lengths n and m and are both non-zero:
 
 ~~~text
 length(A*B) = n + m - 1
 ~~~
 
-Đối với phép cộng:
+For addition:
 
 ~~~text
 deg(A+B) <= max(deg A,deg B)
 ~~~
 
-vì hệ số đầu có thể triệt tiêu.
+because leading terms can cancel.
 
-### Đa thức không là ngoại lệ
+### The Zero Polynomial Exception
 
-Bất kỳ đa thức nào nhân với 0 đều cho 0, không thể dùng deg(A*B)=deg(A)+deg(B) theo quy ước chương trình deg(0)=−1. Phải xét trường hợp không riêng.
+Any polynomial multiplied by 0 equals 0; you cannot apply `deg(A*B)=deg(A)+deg(B)` under the programmatic convention `deg(0)=−1`. Zero must be handled separately.
 
-### Nếu hệ số được lấy modulo một số
+### When Coefficients Are Reduced Modulo M
 
-Nhân hệ số modulo M vẫn dùng công thức c[i+j], nhưng **vành modulo M có thể có ước của 0 nếu M không nguyên tố**. Ví dụ modulo 6:
+Multiplying coefficients modulo M still uses the `c[i+j]` formula, but **the ring modulo M can have zero divisors when M is composite**. For example, modulo 6:
 
 ~~~text
 A(x) = 2*x
@@ -401,11 +401,11 @@ B(x) = 3*x
 A(x)*B(x) = 6*x^2 = 0 modulo 6
 ~~~
 
-Vì vậy đẳng thức về bậc của hai đa thức khác 0 **không đúng trong mọi vành có ước của 0**. Với hệ số nguyên bình thường hoặc một trường như modulo số nguyên tố, tính chất này giữ đúng (trừ trường hợp một đa thức là 0).
+Hence the degree-sum identity for non-zero polynomials **fails in rings with zero divisors**. Over ordinary integers or a field (such as modulo a prime), the property holds (excluding zero polynomials).
 
-### Chuẩn hóa hệ số
+### Coefficient Normalization
 
-Sau mỗi phép toán, có thể xóa các số 0 **ở cuối mảng** cho tới khi còn ít nhất một hệ số. Nếu mọi hệ số đều 0, trả `[0]`.
+After each operation, strip trailing zeros from the **end of the array** until at least one coefficient remains. If all coefficients are 0, return `[0]`.
 
 ~~~text
 normalize([3, 0, 2, 0, 0]) = [3, 0, 2]
@@ -413,27 +413,27 @@ normalize([0, 0, 0])       = [0]
 normalize([])              = [0]
 ~~~
 
-Chuẩn hóa làm việc so sánh hai đa thức dễ hơn và tránh nhiều phép nhân vô ích do bậc giả.
+Normalization simplifies equality comparisons and prevents wasted multiplications caused by spurious high-degree zeros.
 
-## 8. Độ phức tạp và chi phí bộ nhớ
+## 8. Complexity and Memory Cost
 
-Gọi n,m là **độ dài hệ số sau chuẩn hóa**.
+Let n and m be the **normalized coefficient lengths**.
 
-| Phép toán | Thời gian | Dung lượng đầu ra |
+| Operation | Time | Output space |
 | --- | --- | --- |
-| Chuẩn hóa mảng hệ số | O(n) trong mã sao chép | O(n) |
-| Cộng/trừ | O(max(n,m)) | O(max(n,m)) |
-| Nhân trực tiếp | O(nm) | O(n+m) |
-| Tính giá trị P(x) bằng Horner | O(n) | O(1) phụ |
-| Lấy k hệ số tích đầu (cách cắt sớm) | O(min(n,k)·min(m,k)) cận trên | O(k) |
+| Normalize coefficient array | O(n) when copying | O(n) |
+| Addition / subtraction | O(max(n,m)) | O(max(n,m)) |
+| Direct multiplication | O(nm) | O(n+m) |
+| Evaluate P(x) via Horner | O(n) | O(1) auxiliary |
+| First k product coefficients (early cutoff) | O(min(n,k)·min(m,k)) upper bound | O(k) |
 
-Cận nhân trực tiếp đếm đúng số cặp **n·m**. Cận chung cho nhân hai đa thức cùng độ dài n là O(n²). Nếu một đa thức có hệ số rất ít, chẳng hạn chỉ một số hằng, nhân trực tiếp có thể là O(n).
+The direct multiplication bound counts the exact **n·m** pairs. For two polynomials of equal length n, this is O(n²). If one polynomial is very short, such as a constant, direct multiplication is O(n).
 
-### Cấp phát kết quả đúng kích thước
+### Allocating the Exact Result Size
 
-Nếu chỉ cần tích chập đầy đủ, độ dài thô của kết quả bằng n+m−1. Không được ghi vào mảng có n phần tử nếu m>1, vì chỉ số lớn nhất có thể là n+m−2.
+For a full linear convolution, the unnormalized result length is `n+m−1`. Never write into an n-element array if `m>1`, because the highest index is `n+m−2`.
 
-Trong Java, tính kích thước bằng kiểu rộng hơn để tránh tràn phép cộng độ dài:
+In Java, compute the required size using a wider integer type to avoid length-addition overflow:
 
 ~~~java
 long needed = (long) n + m - 1;
@@ -443,31 +443,31 @@ if (needed > Integer.MAX_VALUE) {
 long[] result = new long[(int) needed];
 ~~~
 
-Kiểm kích thước không bảo đảm máy có đủ RAM; hệ thống có thể gặp `OutOfMemoryError` nếu cấp phát một mảng khổng lồ.
+Checking array size bounds does not guarantee sufficient RAM; allocating a massive array can still throw `OutOfMemoryError`.
 
-### Vì sao nhân O(nm) không phải luôn lựa chọn tốt nhất?
+### Why Isn't O(nm) Multiplication Always Optimal?
 
-Với n=m=1000, số cặp là một triệu, thường đủ dễ xử lý bằng vòng lặp đơn giản. Với n=m=100000, số cặp là mười tỷ, rất tốn CPU. Với bài lớn, cần cân nhắc thuật toán nhanh hơn như Karatsuba, FFT hoặc NTT tùy miền hệ số, giới hạn và độ chính xác.
+For n=m=1000, there are one million pairs, which is easily handled by a simple loop. For n=m=100000, there are ten billion pairs, which is CPU-prohibitive. For large inputs, consider faster algorithms such as Karatsuba, FFT, or NTT depending on coefficient domain, bounds, and precision requirements.
 
-Tuy vậy khi n,m nhỏ, nhân trực tiếp thường có ưu điểm **dễ chứng minh, dễ triển khai, không có rắc rối với làm tròn FFT**, và có thể làm oracle để kiểm thuật toán nhanh.
+However, when n and m are small, direct multiplication has the advantages of being **easy to prove, trivial to implement, free of FFT rounding issues**, and useful as an oracle to validate faster algorithms.
 
-## 9. Java 17: chương trình độc lập từ cộng đến tích chập
+## 9. Java 17: Standalone Program from Addition to Convolution
 
-Đoạn dưới đây là **một chương trình Java 17 biên dịch và chạy được**, gồm:
+Below is a **complete, compilable, runnable Java 17 program** including:
 
-- `normalize`: đưa đa thức về dạng chuẩn, cho mảng rỗng đại diện đầu vào bằng không.
-- `degree`: trả −1 cho đa thức không.
-- `add` và `subtract`: cộng/trừ từng hệ số.
-- `multiply`: nhân trực tiếp theo cặp i,j; cộng vào c[i+j].
-- `firstCoefficientsOfProduct`: tính đúng **k hệ số thấp nhất** với độ dài đầu ra cố định k, kể cả các số 0.
-- `evaluate`: tính P(x) bằng Horner.
-- `multiplyBig`: phiên bản tích chập dùng `BigInteger` để không tràn số nguyên 64-bit khi hệ số/result rất lớn.
-- `gatherReference`: oracle tính c[k] theo cách **gom**, độc lập với cách rải của `multiply`.
-- `verifySmallProducts`: so hai cách tính trên **14.400 cặp** đa thức có hệ số thuộc {−1,0,1}, mỗi độ dài từ 1 đến 4; kiểm thêm tính giao hoán.
+- `normalize`: canonicalizes a polynomial, treating an empty array as zero.
+- `degree`: returns −1 for the zero polynomial.
+- `add` and `subtract`: coefficient-wise addition/subtraction.
+- `multiply`: direct pairwise multiplication adding into `c[i+j]`.
+- `firstCoefficientsOfProduct`: computes the **lowest k coefficients** with fixed output length k, keeping trailing zeros.
+- `evaluate`: evaluates `P(x)` via Horner's method.
+- `multiplyBig`: convolution using `BigInteger` to avoid 64-bit integer overflow when coefficients or results are huge.
+- `gatherReference`: independent oracle computing `c[k]` via **gather**, decoupled from `multiply`'s scatter approach.
+- `verifySmallProducts`: compares both approaches across **14,400 pairs** of polynomials with coefficients in {−1,0,1} and lengths 1 to 4, also checking commutativity.
 
-Bản `long` dùng `Math.multiplyExact`, `Math.addExact`, `Math.subtractExact` để **ném lỗi khi phép toán vượt miền `long`**, không để số tràn lặng lẽ. Mã không sửa mảng đầu vào.
+The `long` implementation uses `Math.multiplyExact`, `Math.addExact`, and `Math.subtractExact` to **fail on `long` overflow** rather than wrap silently. The code never mutates input arrays.
 
-**Lưu toàn bộ vào tệp `PolynomialConvolutionDemo.java`:**
+**Save the entire code as `PolynomialConvolutionDemo.java`:**
 
 ~~~java
 import java.math.BigInteger;
@@ -730,14 +730,14 @@ public class PolynomialConvolutionDemo {
 }
 ~~~
 
-**Lệnh biên dịch và chạy:**
+**Compile and run commands:**
 
 ~~~bash
 javac PolynomialConvolutionDemo.java
 java PolynomialConvolutionDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 A = [2, -1, 3]
@@ -759,15 +759,15 @@ exact big = [18446744073709551614, 27670116110564327423, 3]
 tested small products = 14400
 ~~~
 
-### Diễn giải những con số trong stdout
+### Interpreting the Numbers in Stdout
 
-Tổng A+B dùng phép cộng hệ số cùng bậc, cho `[6,-1,8]`. Tích tạo năm hệ số `[8,-4,22,-5,15]` vì hai mảng đầu vào đều có độ dài 3. Bậc tích bằng 4.
+The sum `A+B` adds coefficients of equal degree, giving `[6,-1,8]`. The product has five coefficients `[8,-4,22,-5,15]` because both input arrays have length 3. The product degree is 4.
 
-Tích tại x=2 cho 288, đúng với A(2)·B(2)=12·24. Ví dụ `[1,2]*[3,4]` trả `[3,10,8]`, cho thấy kết quả không phải tích từng phần tử.
+The product evaluated at x=2 is 288, matching `A(2)·B(2)=12·24`. The example `[1,2]*[3,4]` returns `[3,10,8]`, confirming the result is not an element-wise product.
 
-Mảng `new long[0]` được chuẩn hóa thành `[0]`; nhân với A vẫn cho `[0]`. Hàm `degree` trả −1 cho đa thức không như đã quy ước.
+`new long[0]` normalizes to `[0]`; multiplying by A still yields `[0]`. `degree` returns −1 for the zero polynomial as specified.
 
-Với `hugeA=[Long.MAX_VALUE,1]` và `hugeB=[2,3]`, bản `long` ném `ArithmeticException` khi phép nhân hệ số vượt giới hạn. Bản `BigInteger` cho kết quả chính xác, không bị modulo 2^64 ngầm:
+For `hugeA=[Long.MAX_VALUE,1]` and `hugeB=[2,3]`, the `long` version throws `ArithmeticException` when a coefficient product overflows. The `BigInteger` version computes exact results without silent modulo 2^64 wraparound:
 
 ~~~text
 c[0] = 2*9223372036854775807
@@ -779,7 +779,7 @@ c[1] = 3*9223372036854775807 + 2
 c[2] = 3
 ~~~
 
-Số 14.400 bằng bình phương số lượng dãy hệ số độ dài 1..4 trên alphabet ba giá trị:
+The count 14,400 equals the square of the number of coefficient arrays of length 1..4 over a three-value alphabet:
 
 ~~~text
 countOfArrays = 3^1 + 3^2 + 3^3 + 3^4
@@ -789,35 +789,35 @@ countOfArrays = 3^1 + 3^2 + 3^3 + 3^4
 countOfPairs = 120 * 120 = 14400
 ~~~
 
-Mã so kết quả scatter/gather và cả A*B=B*A; nếu không khớp, nó ném AssertionError trước khi in dòng cuối.
+The code compares scatter against gather and also verifies `A*B=B*A`; any mismatch throws `AssertionError` before printing the final line.
 
-### Điểm cần biết về xử lý tràn số
+### Important Note on Overflow Handling
 
-Bản `long` dùng Math.multiplyExact và Math.addExact, nên có thể ném lỗi nếu **một kết quả trung gian** không vừa long, ngay cả khi sau đó có triệt tiêu khiến hệ số cuối vừa miền. Đây là lựa chọn **phát hiện rủi ro và fail-fast**, không phải thuật toán dùng số nguyên tùy ý. Nếu cần xử lý những đa thức có hệ số lớn/triệt tiêu mạnh một cách chính xác, dùng BigInteger ngay từ đầu cho các phép nhân và tích lũy.
+Because the `long` implementation uses `Math.multiplyExact` and `Math.addExact`, it can throw even if **an intermediate sum** overflows `long` despite later cancellations bringing the final coefficient back into range. This is a **fail-fast risk-detection** design, not arbitrary-precision arithmetic. If you need to handle polynomials with large coefficients and heavy cancellations accurately, use `BigInteger` from the start for multiplications and accumulations.
 
-Nếu cần kết quả theo modulo M, thực hiện phép cộng/nhân modulo một cách kiểm soát; không dựa vào overflow của long để thay cho toán học modulo M, trừ khi chứng minh đầy đủ các giả định và cách biểu diễn số của thuật toán cụ thể.
+If results are required modulo M, perform modular addition and multiplication in a controlled manner; do not rely on `long` overflow as a substitute for modulo M arithmetic unless every assumption and numeric representation of the specific algorithm is fully proven.
 
-## 10. Cắt sớm: chỉ tính những hệ số thấp nhất
+## 10. Early Cutoff: Computing Only the Lowest Coefficients
 
-Không phải bài nào cũng cần toàn bộ tích n+m−1 hệ số. Một số bài chỉ cần hệ số tới bậc K−1, ví dụ tính:
+Not every problem needs all `n+m−1` coefficients of the product. Some problems only need terms up to degree `K−1`, such as computing:
 
 ~~~text
 (A(x)*B(x)) modulo x^K
 ~~~
 
-Điều này có nghĩa là **giữ các hệ số của x^0,...,x^(K−1)** và bỏ các bậc cao hơn. Không phải phép lấy số dư của từng hệ số theo một số nguyên K.
+This means **retaining the coefficients of `x^0,...,x^(K−1)`** and discarding higher degrees. It is not taking the remainder of each coefficient modulo an integer K.
 
-Với tích mẫu:
+For our sample product:
 
 ~~~text
 A*B = [8,-4,22,-5,15]
 
 K=3 -> [8,-4,22]
 K=2 -> [8,-4]
-K=0 -> []  (khong co he so nao duoc yeu cau)
+K=0 -> []  (no coefficients requested)
 ~~~
 
-Trong `firstCoefficientsOfProduct`, chỉ cần cộng các cặp (i,j) thỏa **i+j<K**. Vì thế có thể bỏ phần vòng lặp j ở những bậc cao, tránh tính toàn bộ rồi cắt.
+In `firstCoefficientsOfProduct`, we only accumulate pairs `(i,j)` satisfying **i+j<K**. Thus we can skip the upper iterations of the inner `j` loop, avoiding computing the full product only to truncate it.
 
 ~~~text
 firstCoefficients(A,B,K):
@@ -830,19 +830,19 @@ firstCoefficients(A,B,K):
     return c
 ~~~
 
-API này trả **dãy k hệ số đầu có độ dài cố định K**. Nó có thể kết thúc bằng các số 0, khác với `multiply` trả đa thức đã chuẩn hóa.
+This API returns a **fixed-length K prefix array**. It may end in zeros, unlike `multiply` which returns a canonical normalized polynomial.
 
-### Giới hạn độ phức tạp
+### Complexity Bounds
 
-Số cặp được xét không vượt min(n,K)·min(m,K), và còn ít hơn nếu nhiều cặp có i+j≥K. Trường hợp n,m≥K, số cặp đúng bằng K(K+1)/2, nên cận là O(K²). Bộ nhớ đầu ra là O(K).
+The number of pairs processed is at most `min(n,K)·min(m,K)`, and even fewer when many pairs have `i+j≥K`. When `n,m≥K`, the exact number of pairs is `K(K+1)/2`, giving an O(K²) bound. Output space is O(K).
 
-Nếu K lớn hơn độ dài tích đầy đủ, các hệ số chưa tồn tại được coi bằng 0 để điền đủ chiều dài K. Đây là **zero padding**, không phải sinh thêm hạng tử toán học có đóng góp khác 0.
+If K exceeds the full product length, nonexistent higher-degree coefficients are treated as 0 to fill length K. This is **zero padding**, not generating non-zero mathematical contributions.
 
-## 11. Tích chập tuyến tính và tích chập vòng không giống nhau
+## 11. Linear Convolution and Circular Convolution Are Different
 
-Phép nhân đa thức trực tiếp ở bài này tạo **linear convolution** với các chỉ số từ 0 tới n+m−2. Một bài khác có thể yêu cầu **circular convolution** với độ dài chu kỳ L; khi đó những hệ số vượt L−1 được **quấn vòng** về chỉ số modulo L.
+The direct polynomial multiplication in this lesson produces **linear convolution** with indices from 0 to `n+m−2`. Other problems ask for **circular convolution** of period L; in that case, coefficients beyond `L−1` **wrap around** modulo L.
 
-Ví dụ:
+Example:
 
 ~~~text
 a = [1,2]
@@ -857,30 +857,30 @@ c[1] = linear[1]             = 10
 Result = [11,10]
 ~~~
 
-Tích chập vòng theo chu kỳ L tương ứng với giảm các số mũ theo quan hệ x^L=1, tức nhân đa thức **modulo x^L−1** trong ngữ cảnh hệ số thích hợp. Nó không giống **cắt các bậc từ L trở lên**:
+Circular convolution of period L corresponds to reducing exponents via `x^L=1`, i.e., multiplying polynomials **modulo `x^L−1`** in the appropriate coefficient ring. It is not the same as **truncating degrees L and higher**:
 
 ~~~text
 Linear prefix length 2 : [3,10]
 Circular length 2      : [11,10]
 ~~~
 
-Hai kết quả khác nhau vì circular convolution cộng đóng góp ở bậc 2 quay về bậc 0.
+The two results differ because circular convolution folds the degree-2 contribution back into degree 0.
 
-### Zero-padding và FFT
+### Zero-Padding and FFT
 
-Khi tính linear convolution bằng FFT, thường zero-pad tới chiều dài biến đổi **ít nhất n+m−1** để tránh hiện tượng quấn vòng vào miền kết quả. Nếu dùng chiều dài biến đổi quá ngắn, kết quả có thể thành circular convolution hoặc bị aliasing, không còn bằng nhân đa thức tuyến tính mong muốn.
+When computing linear convolution via FFT, you must zero-pad to a transform length of **at least `n+m−1`** to prevent wraparound into the result range. If the transform length is too short, the output becomes circular convolution or suffers from aliasing, no longer matching the desired linear polynomial product.
 
-Bản nhân trực tiếp trong bài không cần zero-padding theo kích thước FFT; nó cấp phát thẳng c dài n+m−1.
+Direct multiplication in this lesson does not need FFT-sized zero-padding; it allocates `c` directly with length `n+m−1`.
 
-### Cross-correlation là phép toán khác
+### Cross-Correlation Is a Different Operation
 
-**Cross-correlation** so độ giống nhau của hai dãy khi một dãy bị dịch chuyển; trong những quy ước thường gặp, một dãy được đảo chiều trước khi đưa về công thức convolution. Vì vậy đừng gọi tùy ý phép nhân từng phần tử, tích chập tuyến tính và tương quan chéo là một thao tác. Khi gặp đề xử lý tín hiệu, cần đọc rõ **công thức và chiều dịch** để tránh sai dấu/chỉ số.
+**Cross-correlation** measures the similarity of two sequences as one is shifted; in standard conventions, one sequence is reversed before applying the convolution formula. Do not casually treat element-wise multiplication, linear convolution, and cross-correlation as the same operation. In signal-processing tasks, read the **exact formula and shift direction** carefully to avoid sign or indexing mistakes.
 
-## 12. Dense và sparse: chọn cách biểu diễn phù hợp
+## 12. Dense vs. Sparse: Choosing the Right Representation
 
-Các mảng `long[]` dùng ở trên là **dense representation**: có một vị trí cho mọi bậc từ 0 tới d, kể cả hệ số bằng 0 ở giữa.
+The `long[]` arrays above are a **dense representation**: there is a slot for every degree from 0 to d, including intermediate zero coefficients.
 
-Ví dụ:
+Example:
 
 ~~~text
 P(x) = 7 + 0*x + 0*x^2 + 0*x^3 + 5*x^4
@@ -894,15 +894,15 @@ Sparse terms:
 
 ### Dense
 
-**Ưu điểm:** truy cập a[i] O(1), dễ cộng và nhân bằng vòng lặp, bộ nhớ liên tục, thường chạy nhanh khi đa thức tương đối dày đặc.
+**Pros:** O(1) access to `a[i]`, easy loop-based addition and multiplication, contiguous memory, typically fast when the polynomial is relatively dense.
 
-**Nhược điểm:** nếu bậc rất lớn nhưng chỉ vài hệ số khác 0, có thể tốn nhiều bộ nhớ và nhân vô ích với số 0.
+**Cons:** if the degree is huge with only a few non-zero coefficients, it wastes memory and performs useless multiplications by 0.
 
 ### Sparse
 
-Biểu diễn thành các cặp `(bậc, hệ số)` khác 0, có thể lưu trong map hoặc danh sách đã sắp thứ tự.
+Represented as `(degree, coefficient)` pairs for non-zero terms, stored in a map or sorted list.
 
-Khi nhân hai đa thức có tA và tB hạng tử khác 0:
+Multiplying two polynomials with `tA` and `tB` non-zero terms:
 
 ~~~text
 for (degreeA, coeffA) in nonzeroTerms(A):
@@ -910,73 +910,73 @@ for (degreeA, coeffA) in nonzeroTerms(A):
         result[degreeA+degreeB] += coeffA*coeffB
 ~~~
 
-Số cặp thực sự nhân là tA·tB; chi phí truy cập/cộng dồn map còn phụ thuộc cấu trúc dữ liệu (hash map kỳ vọng O(1), tree map O(log t) mỗi thao tác).
+The number of term pairs multiplied is `tA·tB`; map lookup/accumulation cost depends on the data structure (expected O(1) for a hash map, O(log t) per operation for a tree map).
 
-Phải loại các hệ số trở thành 0 do triệt tiêu sau khi gộp, để biểu diễn sparse thực sự chỉ lưu hạng tử khác 0.
+Terms that cancel to 0 after merging must be removed so that the sparse representation truly stores only non-zero terms.
 
-### Chọn theo yêu cầu
+### Choosing Based on Requirements
 
-- Đa thức bậc vừa, nhiều hệ số khác 0: dùng dense.
-- Đa thức bậc rất cao nhưng thưa: sparse thường tiết kiệm hơn.
-- Bài cho dãy hệ số trực tiếp: dense thường tự nhiên.
-- Bài chỉ yêu cầu vài hệ số mục tiêu: xem xét gather hoặc cắt sớm.
-- Bài cực lớn cần mọi hệ số: xem xét nhân nhanh, không tự dùng sparse nếu kết quả dày đặc.
+- Moderate degree, many non-zero coefficients: use dense.
+- Very high degree, few terms: sparse is usually more economical.
+- Input given directly as a coefficient array: dense is natural.
+- Only a few target output coefficients needed: consider gather or early cutoff.
+- Huge dense polynomials needing all coefficients: consider fast multiplication rather than sparse, because the product will likely be dense.
 
-## 13. Phép toán modulo, số thực và độ chính xác
+## 13. Modular Arithmetic, Floating Point, and Precision
 
-### Hệ số số nguyên tùy ý
+### Arbitrary-Precision Integer Coefficients
 
-Với `BigInteger`, các phép cộng/nhân số nguyên có kết quả chính xác và không tràn theo giới hạn 64-bit. Tuy nhiên một phép nhân hai BigInteger rất lớn không phải O(1) như một phép nhân long: chi phí còn phụ thuộc số chữ số của các hệ số. Vì thế thời gian O(nm) chỉ đếm số **cặp hệ số**; nếu hệ số là số lớn, cần nhân chi phí số học nhiều chữ số.
+With `BigInteger`, integer addition and multiplication yield exact results without 64-bit overflow. However, multiplying two huge `BigInteger` values is not O(1) like a `long` multiplication: cost depends on the digit length of the coefficients. Thus O(nm) only counts **coefficient pairs**; if coefficients are huge, multiply by the multi-precision arithmetic cost.
 
-### Hệ số theo modulo M
+### Coefficients Modulo M
 
-Nếu đề yêu cầu tất cả hệ số theo modulo M (M>0), phép toán trên hệ số là:
+If a problem requires all coefficients modulo M (M>0), the coefficient formula becomes:
 
 ~~~text
 c[k] = SUM_{i+j=k} a[i]*b[j] mod M
 ~~~
 
-Để tránh overflow, dùng phép nhân modulo an toàn với miền M được chọn, hoặc BigInteger/thuật toán chuyên biệt. Không được chỉ viết `long term=a[i]*b[j] % M` mà không chứng minh tích `a[i]*b[j]` vừa `long`.
+To avoid overflow, use safe modular multiplication for the chosen M range, or `BigInteger`/specialized modular arithmetic. Never write `long term=a[i]*b[j] % M` without proving `a[i]*b[j]` fits in a `long`.
 
-Chú ý số âm trong Java: toán tử `%` giữ dấu của toán hạng trái, nên để đưa về `[0,M−1]` cần chuẩn hóa số dư (ví dụ `Math.floorMod(value,M)` khi value đã nằm trong long hợp lệ). Vẫn phải kiểm chi phí và overflow của phép cộng modulo.
+Beware of negative numbers in Java: the `%` operator keeps the sign of the left operand, so normalizing remainders to `[0,M−1]` is required (e.g., `Math.floorMod(value,M)` when `value` is within `long`). Still check the cost and overflow risk of modular additions.
 
-### Hệ số số thực
+### Floating-Point Coefficients
 
-Dùng `double` cho hệ số thực có thể tích chập trực tiếp như trên, nhưng kết quả là xấp xỉ:
+Using `double` for real coefficients works with direct convolution as above, but results are approximate:
 
-- Thứ tự cộng có thể làm sai số làm tròn khác nhau.
-- Không nên dùng so sánh `==` cho mọi kết quả mong đợi là số thực.
-- Dùng sai số tuyệt đối/tương đối tùy miền giá trị.
-- Với độ dài lớn, FFT có thể nhanh hơn nhưng thêm sai số số học.
-- Nếu muốn kết quả nguyên chính xác, đừng mặc định FFT double luôn khôi phục mọi hệ số mà không có phân tích ràng buộc.
+- Summation order can change rounding errors.
+- Avoid exact `==` comparisons on expected floating-point results.
+- Use absolute/relative error tolerances suited to the value scale.
+- For large lengths, FFT is faster but introduces additional numerical error.
+- If exact integer results are required, do not assume double-based FFT will always recover every coefficient without a strict error bound analysis.
 
-## 14. Các tính chất đại số dùng để kiểm thử
+## 14. Algebraic Properties for Testing
 
-Trên hệ số nguyên hoặc một vành giao hoán có đơn vị, cộng và nhân đa thức thỏa:
+Over the integers or any commutative ring with unity, polynomial addition and multiplication satisfy:
 
 ~~~text
-A+B = B+A                (giao hoan phep cong)
-A*B = B*A                (giao hoan phep nhan)
-(A+B)+C = A+(B+C)        (ket hop phep cong)
-(A*B)*C = A*(B*C)        (ket hop phep nhan)
-A*(B+C) = A*B + A*C      (phan phoi)
+A+B = B+A                (commutativity of addition)
+A*B = B*A                (commutativity of multiplication)
+(A+B)+C = A+(B+C)        (associativity of addition)
+(A*B)*C = A*(B*C)        (associativity of multiplication)
+A*(B+C) = A*B + A*C      (distributivity)
 A+0 = A
 A*1 = A
 A*0 = 0
 ~~~
 
-Những tính chất này là **oracle định tính** rất hữu ích khi không có kết quả đã tính sẵn, dù không thay thế hoàn toàn so với một thuật toán độc lập.
+These properties serve as very useful **qualitative oracles** when precomputed results are unavailable, though they do not fully replace an independent algorithm.
 
-### Đánh giá đa thức tại một điểm
+### Evaluating a Polynomial at a Point
 
-Với x=t:
+At x=t:
 
 ~~~text
 (A+B)(t) = A(t) + B(t)
 (A*B)(t) = A(t) * B(t)
 ~~~
 
-Tính P(t) hiệu quả bằng **Horner**:
+Evaluate `P(t)` efficiently with **Horner's method**:
 
 ~~~text
 value = 0
@@ -984,15 +984,15 @@ for i from highest degree down to 0:
     value = value*t + a[i]
 ~~~
 
-Horner dùng O(n) phép toán và O(1) bộ nhớ phụ. Trên bài mẫu, A(2)=12, B(2)=24, (A*B)(2)=288. Đây là một phép đối chiếu quan trọng nhưng **không đủ một mình để chứng minh hai đa thức bằng nhau**: hai đa thức khác nhau vẫn có thể cùng giá trị tại một vài điểm.
+Horner uses O(n) operations and O(1) auxiliary space. In our example, `A(2)=12`, `B(2)=24`, `(A*B)(2)=288`. This is a valuable cross-check, though **insufficient by itself to prove polynomial equality**: two distinct polynomials can agree at several points.
 
-### Không giả định distributivity của số học tràn
+### Do Not Assume Distributivity Under Overflowing Arithmetic
 
-Khi dùng `Math.addExact` và `Math.multiplyExact`, một trong hai cách đặt ngoặc có thể ném overflow ở trung gian mặc dù giá trị toán học cuối cùng vừa long. Vì thế các kiểm thử đại số với `long` cần chọn hệ số/điểm nhỏ hoặc dùng BigInteger để không có sai khác do giới hạn biểu diễn.
+With `Math.addExact` and `Math.multiplyExact`, one grouping might throw an intermediate overflow even though the final mathematical value fits in a `long`. Therefore, algebraic property tests using `long` must use small coefficients/points or `BigInteger` to avoid spurious failures from representation limits.
 
-## 15. Kiểm thử chương trình bằng oracle độc lập
+## 15. Testing with an Independent Oracle
 
-### Một tập ca cố định
+### A Fixed Test Suite
 
 | A | B | A+B | A*B |
 | --- | --- | --- | --- |
@@ -1004,11 +1004,11 @@ Khi dùng `Math.addExact` và `Math.multiplyExact`, một trong hai cách đặt
 | [5] | [7] | [12] | [35] |
 | [0,0,3] | [0,2] | [0,2,3] | [0,0,0,6] |
 
-Đây là các ca kiểm cả hệ số âm, đa thức 0, hệ số 0 ở giữa, bậc tăng và triệt tiêu hệ số cao.
+These cases cover negative coefficients, zero polynomials, intermediate zeros, degree growth, and leading-term cancellation.
 
-### Oracle theo hệ số đầu ra
+### Output-Coefficient Oracle
 
-Một cách kiểm độc lập:
+An independent check:
 
 ~~~text
 for k=0..n+m-2:
@@ -1018,160 +1018,160 @@ for k=0..n+m-2:
     expected[k]=sum
 ~~~
 
-Nó sử dụng **gather**, trong khi thuật toán thực tế sử dụng **scatter**. Nếu hai cách độc lập khớp trên nhiều test, khả năng nhầm vị trí cộng dồn giảm đáng kể.
+This uses **gather**, while the production method uses **scatter**. When two independent algorithms agree across many tests, the chance of an indexing bug in accumulation drops dramatically.
 
-### Kiểm vét cạn trên đa thức rất nhỏ
+### Exhaustive Testing on Very Small Polynomials
 
-Chọn các hệ số từ tập {−1,0,1}, độ dài từ 1 đến 4.
+Choose coefficients from {−1,0,1} and lengths from 1 to 4.
 
-Số mảng có thể có:
+Number of possible arrays:
 
 ~~~text
 3^1+3^2+3^3+3^4 = 120
 ~~~
 
-Mỗi mảng được ghép với mọi mảng còn lại, cho:
+Pairing every array with every other yields:
 
 ~~~text
-120 * 120 = 14400 cap
+120 * 120 = 14400 pairs
 ~~~
 
-Java demo tính tích bằng scatter và bằng gather cho từng cặp, so mảng chuẩn hóa và còn kiểm **A*B=B*A**. Vì hệ số nhỏ, các phép tính đều vừa long. Mã in `tested small products = 14400` nếu tất cả ca vượt qua.
+The Java demo computes the product via both scatter and gather for each pair, compares the canonical arrays, and also verifies **A*B=B*A**. Because coefficients are tiny, all arithmetic fits safely in `long`. The program prints `tested small products = 14400` if all cases pass.
 
-### Property-based tests
+### Property-Based Tests
 
-1. `normalize` không thay đổi giá trị đa thức.
-2. `normalize(normalize(A))` giống `normalize(A)` (tính idempotent).
-3. `add(A,B)` và `multiply(A,B)` không sửa A hoặc B.
-4. `A+B=B+A`, `A*B=B*A` với miền hệ số an toàn.
-5. `A*(B+C)=A*B+A*C` khi không tràn.
+1. `normalize` does not change the polynomial's mathematical value.
+2. `normalize(normalize(A))` equals `normalize(A)` (idempotence).
+3. `add(A,B)` and `multiply(A,B)` do not mutate A or B.
+4. `A+B=B+A` and `A*B=B*A` over safe coefficient ranges.
+5. `A*(B+C)=A*B+A*C` when no overflow occurs.
 6. `A*0=0`, `A*1=A`, `A+0=A`.
-7. Bậc của tích hai đa thức nguyên khác 0 bằng tổng bậc.
-8. Độ dài biểu diễn chuẩn hóa không có số 0 ở cuối trừ khi toàn bộ là `[0]`.
-9. Hệ số c[k] khớp tổng trên tất cả cặp i+j=k.
-10. Tính tại x=t: `evaluate(multiply(A,B),t)` bằng tích `evaluate(A,t)*evaluate(B,t)` khi không tràn.
-11. `firstCoefficientsOfProduct(A,B,K)` khớp K giá trị đầu của tích đã zero-pad.
-12. Tích `long` và `BigInteger` khớp nếu mọi trung gian long vừa miền.
-13. Khi có hệ số lớn dẫn tới overflow, bản `long` phải ném lỗi chứ không âm thầm sai.
-14. Với dữ liệu ít hơn hai hệ số, xử lý các cận K=0,K=1 và mảng rỗng.
-15. Kết quả linear convolution có tối đa n+m−1 hệ số trước chuẩn hóa, không tự quấn vòng.
+7. The degree of the product of two non-zero integer polynomials equals the sum of their degrees.
+8. A normalized representation has no trailing zeros unless it is `[0]`.
+9. Coefficient `c[k]` matches the sum over all pairs `i+j=k`.
+10. Pointwise check at x=t: `evaluate(multiply(A,B),t)` equals `evaluate(A,t)*evaluate(B,t)` when overflow-free.
+11. `firstCoefficientsOfProduct(A,B,K)` matches the first K terms of the zero-padded product.
+12. `long` and `BigInteger` products match whenever all `long` intermediates fit in range.
+13. When large coefficients cause overflow, the `long` version throws rather than failing silently.
+14. Inputs with fewer than two coefficients, boundary K=0, K=1, and empty arrays are handled properly.
+15. Linear convolution produces at most `n+m−1` coefficients before normalization, without wrapping around.
 
-## 16. Những lỗi triển khai thường gặp
+## 16. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nhầm a[i] với hệ số x^(n−1−i) | Đảo thứ tự bậc | Ghi rõ ascending powers |
-| Xóa 0 ở giữa mảng | Các hệ số phía sau dịch bậc | Chỉ trim trailing zeros |
-| Cộng chéo bậc khác nhau | Sai A+B | Cộng a[k]+b[k] |
-| Nhân a[i]b[j] vào c[i] hoặc c[j] | Sai bậc tích | Dùng c[i+j] |
-| Cấp kết quả chỉ n phần tử | Thiếu bậc lớn | Cấp n+m−1 |
-| Khởi tạo c với giá trị rác | Tích bị cộng thêm dữ liệu cũ | Zero-fill |
-| Dùng phép gán c[i+j]=term | Ghi đè những đóng góp trước | Phải dùng `+=` |
-| Nhầm convolution với pointwise product | Sai độ dài và giá trị | Dùng tổng i+j=k |
-| Nhầm linear với circular convolution | Hệ số cao quấn về đầu | Chỉ wrap khi đề yêu cầu |
-| Lấy prefix nhưng vẫn ghi c[i+j] ngoài K | Tràn chỉ số | Chỉ duyệt i+j<K |
-| Không xử lý đa thức không | Bậc và độ dài sai | Chuẩn hóa `[0]` |
-| Quy ước mảng rỗng không nhất quán | Crash hoặc kết quả khác nhau | Công bố [] là đầu vào 0 |
-| Tưởng deg(A+B)=max luôn | Sai khi triệt tiêu | Dùng ≤ |
-| Tưởng deg(A*B) luôn cộng bậc | Sai với 0 hoặc vành có ước 0 | Nêu giả định |
-| Dùng `int` để tích các hệ số lớn | Overflow | `long` checked hoặc BigInteger |
-| Dùng `long` nhưng không kiểm tràn | Sai âm thầm | Math.multiplyExact/addExact |
-| Nghĩ long checked luôn nhận mọi kết quả vừa long | Trung gian vẫn có thể tràn | BigInteger nếu cần tính chính xác |
-| Cộng độ dài n+m bằng int khi rất lớn | Tràn khi cấp mảng | Tính kích thước bằng long |
-| Chia modulo khi tích đã overflow | Số dư sai | Modular multiplication an toàn |
-| Dùng `%` cho số âm rồi mặc định không âm | Hệ số âm không chuẩn hóa | floorMod/chuẩn hóa |
-| So double bằng `==` tuyệt đối | Test sai vì rounding | Sai số tuyệt đối/tương đối |
-| Xây BigInteger từ kết quả long đã tràn | Không khôi phục được giá trị đúng | Tính BigInteger từ đầu |
-| Tái chạy nhân O(nm) cho nhiều query giống nhau | Tốn CPU | Cache kết quả khi phù hợp |
-| Dùng FFT cho bài rất nhỏ | Tăng độ phức tạp code | Ưu tiên vòng lặp trực tiếp |
-| Không kiểm tên tệp/class Java | Không biên dịch được | Tên `PolynomialConvolutionDemo.java` |
+| Treating `a[i]` as coefficient of `x^(n−1−i)` | Reversed degree order | Specify ascending powers explicitly |
+| Deleting intermediate zeros | Shifts higher-degree coefficients | Trim only trailing zeros |
+| Adding mismatched degrees | Wrong `A+B` | Add `a[k]+b[k]` |
+| Accumulating `a[i]b[j]` into `c[i]` or `c[j]` | Wrong product exponents | Use `c[i+j]` |
+| Allocating only n elements for result | Truncates high degrees | Allocate `n+m−1` |
+| Uninitialized garbage in `c` | Corrupts product sums | Zero-fill |
+| Using `c[i+j]=term` instead of `+=` | Overwrites earlier contributions | Always use `+=` |
+| Confusing convolution with pointwise product | Wrong length and values | Sum over `i+j=k` |
+| Confusing linear and circular convolution | High terms wrap to the front | Wrap only when specified |
+| Computing prefix but writing `c[i+j]` past K | Array index out of bounds | Restrict loop to `i+j<K` |
+| Mishandling the zero polynomial | Wrong degree and length | Canonicalize to `[0]` |
+| Inconsistent empty-array convention | Crashes or mismatched outputs | Document `[]` as zero input |
+| Assuming `deg(A+B)=max` always | Fails on cancellation | Use `≤` |
+| Assuming `deg(A*B)` always adds degrees | Fails for 0 or rings with zero divisors | State assumptions |
+| Using `int` for large coefficient products | Silent overflow | Checked `long` or `BigInteger` |
+| Using `long` without overflow checks | Silent wraparound | `Math.multiplyExact`/`addExact` |
+| Assuming checked `long` succeeds whenever final answer fits | Intermediate sums can overflow | Use `BigInteger` for guaranteed exactness |
+| Computing `n+m` in `int` for huge lengths | Overflow during allocation | Compute size in `long` |
+| Taking `%` after product overflow | Wrong remainder | Safe modular multiplication |
+| Assuming `%` on negatives yields non-negative values | Unnormalized negative coefficients | `floorMod` / normalization |
+| Comparing `double` with exact `==` | Spurious test failures from rounding | Absolute/relative tolerance |
+| Constructing `BigInteger` from overflowed `long` | Unrecoverable corruption | Use `BigInteger` from the start |
+| Re-running O(nm) multiplication for repeated queries | Wasted CPU | Cache results when appropriate |
+| Using FFT for tiny inputs | Unnecessary code complexity | Prefer direct loops |
+| Mismatched Java filename/class name | Compilation failure | Name `PolynomialConvolutionDemo.java` |
 
-## 17. Khi nào dùng thuật toán nhân nhanh hơn?
+## 17. When to Use Faster Multiplication Algorithms?
 
-Nhân trực tiếp dễ hiểu và đáng tin cậy, nhưng O(nm) có thể chậm khi cả hai đa thức dài.
+Direct multiplication is easy to understand and reliable, but O(nm) becomes too slow when both polynomials are long.
 
-Các lựa chọn chuyên sâu:
+Advanced alternatives:
 
-- **Karatsuba:** chia đa thức thành phần thấp/cao, giảm số phép nhân con; độ phức tạp tiệm cận khoảng O(n^log2(3)) cho kích thước cân bằng và những giả định thường gặp.
-- **FFT:** biến nhân đa thức thành nhân điểm trên các giá trị biến đổi, thường O(N log N) cho hai dãy với N là độ dài biến đổi đủ lớn. Với số thực, phải xét sai số làm tròn.
-- **NTT:** biến đổi số học trên modulo đặc biệt, cho phép nhiều bài nhân modulo thực hiện chính xác, nhưng cần modulus/root of unity và giới hạn chiều dài phù hợp.
-- **Sparse convolution:** duyệt các cặp hệ số khác 0 nếu chúng hiếm; hiệu quả phụ thuộc số hạng và cấu trúc lưu.
+- **Karatsuba:** splits polynomials into low/high halves, reducing recursive sub-products; asymptotic complexity around `O(n^log2(3))` for balanced sizes under standard assumptions.
+- **FFT:** reduces polynomial multiplication to pointwise multiplication in the transform domain, typically O(N log N) for transform size N large enough to hold the product. With floating-point numbers, rounding error must be analyzed.
+- **NTT:** number-theoretic transform over a special modulus, enabling exact modular polynomial multiplication when a suitable modulus, root of unity, and length bound exist.
+- **Sparse convolution:** iterates over non-zero coefficient pairs when terms are rare; efficiency depends on term count and storage layout.
 
-Nếu một đa thức chỉ có vài hệ số khác 0 hoặc rất ngắn, nhân trực tiếp có thể vẫn tối ưu về thực tế. Chọn kỹ thuật dựa trên n,m, miền hệ số, yêu cầu chính xác, RAM và thời gian triển khai.
+If one polynomial has only a few non-zero terms or is very short, direct multiplication may still win in practice. Choose the technique based on n, m, coefficient domain, exactness requirements, RAM, and implementation budget.
 
-### Kỹ thuật không thay đổi định nghĩa
+### Technique Does Not Change the Definition
 
-Dù dùng schoolbook, FFT hay NTT, phép nhân đa thức tuyến tính vẫn có:
-
-~~~text
-c[k] = SUM_{i+j=k} a[i]*b[j]
-~~~
-
-Các kỹ thuật khác nhau chỉ thay **cách tính nhanh và chính xác hệ số**, không thay kết quả toán học mà đề yêu cầu.
-
-## 18. Bài tập thực hành
-
-1. Viết dạng mảng hệ số của P(x)=7−3x+2x³ theo bậc tăng.
-2. Giải thích vì sao hệ số x² bằng 0 vẫn phải giữ vị trí trong mảng dense.
-3. Chuẩn hóa `[4,0,2,0,0]`, `[0,0,0]` và `[]`.
-4. Tính A+B với A=[2,−1,3], B=[4,0,5].
-5. Tính A−B với cùng dữ liệu.
-6. Nhân bằng tay A*B và điền bảng i,j→c[i+j].
-7. Dùng công thức gather tính c[2] của tích mẫu, kiểm c[2]=22.
-8. Tính convolution tuyến tính của [1,2] và [3,4].
-9. Phân biệt convolution tuyến tính với nhân từng phần tử.
-10. Chứng minh kết quả nhân đầy đủ cần n+m−1 hệ số trước chuẩn hóa.
-11. Chứng minh nhân trực tiếp dùng n·m cặp hệ số.
-12. Viết phép cộng/trừ với quy ước đa thức không `[0]`.
-13. Viết phép nhân xử lý mảng đầu vào rỗng như đa thức không.
-14. Tính bậc của A+B khi hệ số đầu triệt tiêu.
-15. Chứng minh deg(A*B)=deg A+deg B cho hai đa thức nguyên khác 0.
-16. Tìm phản ví dụ của định lý bậc khi hệ số lấy modulo 6.
-17. Cài hàm lấy K hệ số thấp nhất của tích và kiểm K=0,1,3.
-18. So linear prefix length2 với circular convolution length2 trên [1,2] và [3,4].
-19. Dùng Horner kiểm (A*B)(2)=A(2)B(2)=288.
-20. Cài oracle gather độc lập và so với scatter cho 1000 cặp ngẫu nhiên nhỏ.
-21. Sinh toàn bộ 14.400 cặp đa thức hệ số {−1,0,1} độ dài 1..4, so kết quả.
-22. Thử hệ số Long.MAX_VALUE và quan sát Math.multiplyExact ném lỗi.
-23. Thay bộ tích lũy long bằng BigInteger, kiểm hệ số lớn.
-24. Giải thích vì sao có thể overflow ở trung gian dù tổng hệ số cuối vẫn vừa long.
-25. Viết phiên bản nhân số học modulo M với phép nhân modular an toàn.
-26. Cài sparse convolution bằng Map<Integer,BigInteger>.
-27. Đo số phép nhân khi đa thức rất thưa so với dense.
-28. Với n=m=50000, ước lượng số cặp nhân và lý do cần thuật toán nhanh.
-29. Tìm một bài đếm cách có đa thức sinh với hệ số là số cách; diễn giải phép nhân.
-30. Viết property test tính giao hoán/phân phối trên đa thức nhỏ.
-31. Thực hiện multiplication rồi trim trailing zeros; giải thích khi nào số 0 ở cuối xuất hiện.
-32. Mô tả điều kiện zero-padding của FFT để nhận linear convolution đúng.
-33. Giải thích tại sao vòng `for (j) c[i+j]=term` (thiếu cộng dồn) là sai.
-34. Thiết kế benchmark chọn giữa schoolbook và FFT/NTT mà không thay đổi độ chính xác yêu cầu.
-
-## 19. Checklist áp dụng
-
-- Dãy hệ số được lưu theo **bậc tăng hay giảm**?
-- Hệ số 0 **ở giữa** có được giữ nguyên không?
-- Đã xử lý `[0]`, mảng rỗng và trailing zeros nhất quán chưa?
-- Với cộng/trừ, có căn theo **cùng bậc** không?
-- Với nhân, có cộng mỗi a[i]b[j] vào **c[i+j]** không?
-- Đã cấp đủ **n+m−1** hệ số cho tích đầy đủ chưa?
-- Đã dùng `+=` chứ không ghi đè các đóng góp trước chưa?
-- Đề cần **linear convolution**, circular convolution hay chỉ prefix K?
-- Có kiểm tràn số và chọn `long`, `BigInteger` hoặc số học modulo phù hợp không?
-- Nếu dùng `double`, tiêu chí sai số đã rõ chưa?
-- Có tính đúng bậc sau khi hệ số đầu triệt tiêu không?
-- Nếu dùng dense, số hệ số 0 và độ dài có làm nhân tốn thời gian vô ích không?
-- Nếu kết quả rất lớn, đã xem xét FFT/NTT hoặc sparse chưa?
-- Có thử ví dụ hệ số âm, hệ số 0 giữa, đa thức hằng, đa thức không và ranh giới K=0 chưa?
-- Có đối chiếu với một oracle gather hoặc kiểm Horner tại vài điểm không?
-
-## 20. Tổng kết
-
-**Cộng đa thức** thực hiện theo từng bậc: c[k]=a[k]+b[k] và mất O(n+m) thời gian. **Nhân đa thức trực tiếp** dùng quy tắc phân phối: mỗi cặp hệ số a[i] và b[j] đóng góp a[i]b[j] vào c[i+j]. Gom lại theo bậc k ta được:
+Whether using schoolbook, FFT, or NTT, linear polynomial multiplication is still defined by:
 
 ~~~text
 c[k] = SUM_{i+j=k} a[i]*b[j]
 ~~~
 
-Đó là **tích chập tuyến tính rời rạc**, không phải nhân từng phần tử và không phải tích chập vòng. Với hai dãy độ dài n,m, phép nhân schoolbook xét n·m cặp, có **O(nm) thời gian** và **O(n+m) bộ nhớ đầu ra**. Ví dụ A=[2,−1,3], B=[4,0,5] cho tích `[8,−4,22,−5,15]` và (A*B)(2)=288.
+Different algorithms only change **how fast and accurately the coefficients are computed**, not the mathematical result required by the problem.
 
-Khi viết Java, hãy chốt quy ước **ascending coefficients**, chuẩn hóa đa thức không, giữ các số 0 ở giữa, cấp phát đúng n+m−1 và xử lý overflow. Nếu chỉ cần K hệ số thấp, giới hạn các cặp i+j<K. Nếu dữ liệu thưa, rất lớn hoặc cần xử lý modulo, lựa chọn sparse, BigInteger, FFT/NTT sẽ phụ thuộc yêu cầu cụ thể. Dù dùng cách tính nào, công thức tích chập theo **i+j=k** vẫn là nền tảng để hiểu, chứng minh và kiểm thử phép nhân đa thức.
+## 18. Practice Exercises
+
+1. Write the ascending coefficient array of `P(x)=7−3x+2x³`.
+2. Explain why a zero coefficient for `x²` must retain its slot in a dense array.
+3. Normalize `[4,0,2,0,0]`, `[0,0,0]`, and `[]`.
+4. Compute `A+B` for `A=[2,−1,3]`, `B=[4,0,5]`.
+5. Compute `A−B` for the same inputs.
+6. Multiply `A*B` by hand and fill out the `i,j→c[i+j]` table.
+7. Use the gather formula to compute `c[2]` of the sample product and verify `c[2]=22`.
+8. Compute the linear convolution of `[1,2]` and `[3,4]`.
+9. Contrast linear convolution with element-wise multiplication.
+10. Prove that a full product requires `n+m−1` coefficients prior to normalization.
+11. Prove that direct multiplication examines `n·m` coefficient pairs.
+12. Implement addition/subtraction under the `[0]` zero-polynomial convention.
+13. Implement multiplication treating empty input arrays as the zero polynomial.
+14. Compute the degree of `A+B` when leading terms cancel.
+15. Prove `deg(A*B)=deg A+deg B` for two non-zero integer polynomials.
+16. Find a counterexample to the degree-sum rule when coefficients are taken modulo 6.
+17. Implement a function returning the lowest K coefficients of a product and test `K=0,1,3`.
+18. Compare the length-2 linear prefix against length-2 circular convolution for `[1,2]` and `[3,4]`.
+19. Use Horner's method to verify `(A*B)(2)=A(2)B(2)=288`.
+20. Implement an independent gather oracle and compare it against scatter on 1,000 small random pairs.
+21. Exhaustively generate all 14,400 pairs of polynomials with coefficients in `{−1,0,1}` and lengths `1..4`, comparing outputs.
+22. Test with `Long.MAX_VALUE` coefficients and observe `Math.multiplyExact` throwing an exception.
+23. Replace `long` accumulators with `BigInteger` and verify large coefficients.
+24. Explain how intermediate overflow can occur even when the final coefficient fits in `long`.
+25. Write a modular multiplication version modulo M using safe modular multiplication.
+26. Implement sparse convolution using `Map<Integer,BigInteger>`.
+27. Measure the number of multiplications on a very sparse polynomial vs. a dense representation.
+28. For `n=m=50000`, estimate the number of multiplication pairs and explain why a faster algorithm is needed.
+29. Find a counting problem whose generating polynomial has coefficients equal to counts; interpret polynomial multiplication in that context.
+30. Write property tests for commutativity and distributivity on small polynomials.
+31. Implement multiplication followed by trailing-zero trimming; explain when trailing zeros appear.
+32. Describe the FFT zero-padding condition required to obtain true linear convolution.
+33. Explain why `for (j) c[i+j]=term` (missing accumulation) is buggy.
+34. Design a benchmark to choose a crossover threshold between schoolbook and FFT/NTT without compromising required precision.
+
+## 19. Implementation Checklist
+
+- Are coefficients stored in **ascending or descending** degree order?
+- Are **intermediate** zero coefficients preserved intact?
+- Are `[0]`, empty arrays, and trailing zeros handled consistently?
+- For addition/subtraction, are terms aligned by **matching degree**?
+- For multiplication, is every `a[i]b[j]` accumulated into **`c[i+j]`**?
+- Are **`n+m−1`** slots allocated for a full product?
+- Are you using `+=` rather than overwriting previous contributions?
+- Does the problem require **linear convolution**, circular convolution, or a length-K prefix?
+- Are overflow checks in place, and is `long`, `BigInteger`, or modular arithmetic chosen appropriately?
+- If using `double`, are error tolerances clearly defined?
+- Is degree recomputed properly after leading-term cancellation?
+- If using dense arrays, do many zeros and huge degrees cause wasted work?
+- If inputs are huge, have you considered FFT/NTT or sparse multiplication?
+- Have you tested negative coefficients, intermediate zeros, constants, the zero polynomial, and `K=0`?
+- Have you cross-checked against a gather oracle or Horner evaluation at test points?
+
+## 20. Summary
+
+**Polynomial addition** operates degree by degree: `c[k]=a[k]+b[k]` in O(n+m) time. **Direct polynomial multiplication** applies distributivity: every pair `a[i]` and `b[j]` contributes `a[i]b[j]` to `c[i+j]`. Grouping by output degree k gives:
+
+~~~text
+c[k] = SUM_{i+j=k} a[i]*b[j]
+~~~
+
+This is **discrete linear convolution**, distinct from both element-wise multiplication and circular convolution. For two sequences of lengths n and m, schoolbook multiplication evaluates `n·m` pairs in **O(nm) time** and **O(n+m) output space**. The example `A=[2,−1,3]`, `B=[4,0,5]` yields `[8,−4,22,−5,15]` with `(A*B)(2)=288`.
+
+When writing Java, lock in the **ascending coefficients** convention, canonicalize the zero polynomial, keep intermediate zeros, allocate `n+m−1` slots, and guard against overflow. If only the lowest K coefficients are needed, restrict loops to `i+j<K`. When data is sparse, huge, or modular, choose sparse structures, `BigInteger`, or FFT/NTT according to the constraints. Regardless of the acceleration method, the convolution identity over **i+j=k** remains the foundation for understanding, proving, and testing polynomial multiplication.

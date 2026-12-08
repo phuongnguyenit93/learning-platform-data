@@ -1,25 +1,25 @@
-# Build ngoại tuyến: điều kiện có đủ đầu vào trong bộ nhớ đệm
+# Offline Builds: Ensuring All Required Inputs Are in the Cache
 
-Một dự án Java thường tải thư viện, plugin và các thành phần build từ repository trên Internet hoặc repository nội bộ. Nhưng có lúc máy phát triển không có mạng, CI chạy trong mạng bị giới hạn, hoặc nhóm cần build trong môi trường cách ly. Khi đó, build chỉ có thể thành công nếu những đầu vào cần thiết đã có sẵn tại máy hoặc được cung cấp từ một nguồn cục bộ.
+A Java project typically downloads libraries, plugins, and build components from public repositories on the Internet or internal repositories. However, sometimes a developer machine has no network access, CI runs inside a restricted network, or a team needs to build in an isolated environment. In those situations, a build can only succeed if the necessary inputs are already present on the machine or supplied from a local source.
 
-**Build ngoại tuyến (offline build)** là quá trình chạy build tool mà không cần truy cập mạng để phân giải hoặc tải dependency. Maven và Gradle đều có chế độ offline, nhưng bật chế độ này không tự tạo ra những thư viện còn thiếu. Máy phải có đủ dependency, plugin, metadata và các thành phần cần thiết trong cache hoặc trong repository cục bộ.
+An **offline build** is the process of running a build tool without network access to resolve or download dependencies. Both Maven and Gradle provide an offline mode, yet enabling it does not magically produce missing libraries. The machine must already have sufficient dependencies, plugins, metadata, and required components in its cache or local repository.
 
-Bài học này giải thích điều kiện để build ngoại tuyến thành công, cách Maven và Gradle sử dụng cache, cách chuẩn bị máy trước khi mất mạng, những giới hạn của chế độ offline và cách chẩn đoán lỗi khi thiếu đầu vào.
+This lesson explains the prerequisites for a successful offline build, how Maven and Gradle use caches, how to prepare a machine before going offline, the limits of offline mode, and how to diagnose errors caused by missing inputs.
 
-## 1. Build ngoại tuyến là gì?
+## 1. What is an Offline Build?
 
-Trong một lần build thông thường, build tool có thể cần tải:
+During a normal build, a build tool may need to download:
 
-- Thư viện mà mã nguồn sử dụng.
-- Dependency bắc cầu của các thư viện đó.
-- Plugin build và dependency của plugin.
-- Maven extension hoặc Gradle plugin.
-- Metadata để tìm phiên bản phù hợp.
-- Các artifact cần cho biên dịch, kiểm thử và đóng gói.
+- Libraries used by source code.
+- Transitive dependencies of those libraries.
+- Build plugins and plugin dependencies.
+- Maven extensions or Gradle plugins.
+- Metadata to determine appropriate versions.
+- Artifacts needed for compiling, testing, and packaging.
 
-Khi bật chế độ offline, build tool không cố tải những thành phần còn thiếu từ repository từ xa. Nó chỉ có thể sử dụng những thành phần sẵn có trong cache hoặc nguồn cục bộ đã cấu hình.
+When offline mode is enabled, the build tool does not attempt to download missing components from remote repositories. It can only use components already present in caches or configured local sources.
 
-Ví dụ, dự án khai báo:
+For example, a project declares:
 
 ```groovy
 dependencies {
@@ -27,200 +27,200 @@ dependencies {
 }
 ```
 
-Nếu artifact commons-lang3 phiên bản 3.17.0 đã được tải về máy, build có thể dùng nó khi offline. Nếu máy chưa có artifact cần thiết, build tool không thể tự lấy từ Maven Central trong chế độ offline và build có thể thất bại.
+If version 3.17.0 of the commons-lang3 artifact has already been downloaded to the machine, the build can use it offline. If the machine lacks the required artifact, the build tool cannot fetch it from Maven Central in offline mode and the build may fail.
 
-Có thể hình dung:
+Conceptual view:
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu build"] --> B["Đọc build configuration"]
-    B --> C["Tìm dependency và plugin cần thiết"]
-    C --> D{"Đã có đủ trong cache hoặc nguồn cục bộ?"}
-    D -->|Có| E["Compile, test và package"]
-    D -->|Không| F["Báo thiếu đầu vào"]
-    E --> G["Build hoàn tất"]
+    A["Build request"] --> B["Read build configuration"]
+    B --> C["Locate required dependencies and plugins"]
+    C --> D{"All present in cache or local source?"}
+    D -->|Yes| E["Compile, test, and package"]
+    D -->|No| F["Report missing inputs"]
+    E --> G["Build completes"]
 ```
 
-Điều kiện quan trọng là **đủ đầu vào cho đúng quy trình build đang chạy**. Một máy có thể build được task compile nhưng vẫn không chạy được test hoặc package offline nếu plugin, test dependency hay artifact cần cho các bước đó chưa có sẵn.
+The critical condition is **having sufficient inputs for the specific build workflow being executed**. A machine might succeed at a compile task offline yet still fail at testing or packaging if plugins, test dependencies, or artifacts needed for those steps are not yet available.
 
-## 2. Cache là gì và lưu những gì?
+## 2. What is a Cache and What Does It Store?
 
-Cache là nơi build tool lưu lại những thành phần đã tải hoặc kết quả đã tạo để có thể sử dụng lại.
+A cache is where a build tool stores downloaded components or generated results so they can be reused.
 
-Với build ngoại tuyến, cần phân biệt ít nhất hai loại dữ liệu:
+For offline builds, distinguish at least two kinds of data:
 
-1. **Dependency cache:** lưu artifact và thông tin phân giải dependency như thư viện, plugin hoặc metadata repository.
-2. **Build output/cache:** lưu kết quả task hoặc các file được tạo trong quá trình build.
+1. **Dependency cache:** stores artifacts and dependency resolution data such as libraries, plugins, or repository metadata.
+2. **Build output/cache:** stores task results or files produced during a build.
 
-Hai loại cache phục vụ mục đích khác nhau. Có dependency cache không có nghĩa đã có kết quả biên dịch; có build output cũ cũng không có nghĩa dependency còn đủ để thực hiện một build sạch.
+These two caches serve different purposes. Having a dependency cache does not mean compilation outputs already exist; having old build outputs does not mean enough dependencies remain to run a clean build.
 
-### 2.1. Dependency cache
+### 2.1. Dependency Cache
 
-Dependency cache có thể chứa:
+A dependency cache can contain:
 
-- JAR hoặc archive của thư viện.
-- Metadata mô tả module và phiên bản.
-- Plugin và dependency của plugin.
-- Artifact của annotation processor.
-- Thông tin repository nơi artifact được tìm thấy.
+- Library JARs or archives.
+- Metadata describing modules and versions.
+- Plugins and plugin dependencies.
+- Annotation processor artifacts.
+- Information about the repository where artifacts were found.
 
-Khi build offline, build tool cần tìm thấy cả thông tin cần thiết để xác định dependency lẫn nội dung artifact mà task cần sử dụng.
+When building offline, the build tool needs to find both the information required to resolve dependencies and the artifact contents that tasks must consume.
 
-### 2.2. Build cache
+### 2.2. Build Cache
 
-Build cache lưu kết quả của task để có thể tái sử dụng khi các đầu vào tương ứng không đổi. Ví dụ, Gradle có thể tái sử dụng kết quả một task compile nếu đầu vào và điều kiện cache phù hợp.
+The build cache stores task outputs so they can be reused when corresponding inputs have not changed. For instance, Gradle can reuse a compile task output if inputs and cache conditions match.
 
-Build cache không thay thế dependency cache. Nếu một task cần thư viện để biên dịch mà thư viện chưa được tải, việc có kết quả task cũ trong build cache không đảm bảo toàn bộ quy trình có thể chạy offline.
+The build cache does not replace the dependency cache. If a task needs a library to compile and that library has not been downloaded, having an older task result in the build cache does not guarantee the entire workflow can run offline.
 
-### 2.3. Cache không phải nơi lưu toàn bộ dự án
+### 2.3. The Cache Does Not Store the Entire Project
 
-Các tệp thuộc mã nguồn, tài nguyên, cấu hình, script hoặc file dependency của dự án thường đến từ working tree hoặc một nguồn local đã khai báo. Chúng không nhất thiết nằm trong dependency cache.
+Files belonging to project source code, resources, configuration, scripts, or file dependencies generally come from the working tree or a declared local source. They do not necessarily reside in the dependency cache.
 
-Để build ngoại tuyến, repository làm việc cũng phải có đủ nội dung cần thiết. Nếu build dựa vào submodule chưa checkout, file được tạo từ một bước chuẩn bị chưa chạy hoặc một file nằm ngoài repository mà máy không có, dependency cache không thể bù đắp.
+To build offline, the working repository must also contain all required contents. If a build relies on an uninitialized submodule, files generated by an unrun preparation step, or files outside the repository that the machine lacks, the dependency cache cannot compensate.
 
-## 3. Điều kiện chung để build offline thành công
+## 3. General Prerequisites for a Successful Offline Build
 
-Một build ngoại tuyến thành công thường cần đáp ứng các điều kiện sau.
+A successful offline build generally requires meeting the following conditions.
 
-### 3.1. Đã có build tool distribution
+### 3.1. Build Tool Distribution Available
 
-Nếu dùng Maven hoặc Gradle Wrapper, bản phân phối mà wrapper yêu cầu phải được tải về và lưu trong cache trước đó.
+If using the Maven or Gradle Wrapper, the distribution required by the wrapper must already be downloaded and cached beforehand.
 
-Wrapper là bước khởi động build tool. Nó cần tìm thấy hoặc tải bản phân phối Maven/Gradle trước khi build tool có thể đọc tùy chọn offline.
+The wrapper is the bootstrapper for the build tool. It must locate or download the Maven/Gradle distribution before the build tool can even read the offline flag.
 
-Do đó, lệnh như:
+Therefore, a command like:
 
 ```bash
 ./gradlew --offline build
 ```
 
-vẫn có thể thất bại ngay từ bước wrapper nếu máy chưa có Gradle distribution tương ứng. Tùy chọn --offline được chuyển cho Gradle sau khi wrapper đã khởi động được Gradle.
+can still fail right at the wrapper step if the machine lacks the matching Gradle distribution. The --offline flag is passed to Gradle only after the wrapper has launched Gradle.
 
-Tương tự, Maven Wrapper cần có Maven distribution tương ứng trong cache. Nếu không, wrapper có thể cần truy cập URL distribution để tải Maven trước khi xử lý tùy chọn offline.
+Similarly, the Maven Wrapper needs the corresponding Maven distribution in its cache. Otherwise, the wrapper may need to access the distribution URL to download Maven before handling offline flags.
 
-### 3.2. Có JDK phù hợp
+### 3.2. Compatible JDK Available
 
-Maven hoặc Gradle cần JVM để chạy. Dự án còn có thể cần một JDK/toolchain cụ thể để biên dịch hoặc chạy test.
+Maven or Gradle needs a JVM to run. The project may also require a specific JDK/toolchain to compile or run tests.
 
-Cần kiểm tra:
+Check:
 
-- JDK dùng để khởi động build tool.
-- JDK mà dự án yêu cầu.
-- Java toolchain nếu build cấu hình toolchain riêng.
-- Compiler và runtime cần thiết cho các task.
+- The JDK used to launch the build tool.
+- The JDK required by the project.
+- Java toolchains if the build configures a dedicated toolchain.
+- Compilers and runtimes needed by tasks.
 
-JDK không tự động có mặt chỉ vì dependency JAR đã nằm trong cache. Nếu cấu hình toolchain yêu cầu tải một JDK mới nhưng máy offline chưa có JDK đó, build có thể thất bại.
+A JDK is not automatically present merely because dependency JARs are cached. If toolchain configuration requires downloading a new JDK and the offline machine lacks that JDK, the build may fail.
 
-### 3.3. Đã tải đủ dependency cần thiết
+### 3.3. All Required Dependencies Downloaded
 
-Không chỉ direct dependency mới cần có. Tất cả dependency bắc cầu được resolve trong configuration liên quan cũng cần sẵn sàng.
+Not only direct dependencies need to be present. Every transitive dependency resolved in the relevant configurations must also be ready.
 
-Ví dụ, compileClasspath có thể đã được tải đầy đủ nhưng runtimeClasspath hoặc testRuntimeClasspath vẫn còn thiếu thư viện. Khi chạy test offline, build có thể thất bại dù compile trước đó thành công.
+For example, compileClasspath may be fully downloaded while runtimeClasspath or testRuntimeClasspath still lacks libraries. When running tests offline, the build may fail even though compilation previously succeeded.
 
-### 3.4. Đã có plugin và dependency của plugin
+### 3.4. Plugins and Plugin Dependencies Available
 
-Build tool cần plugin để thực hiện một số bước như:
+Build tools require plugins to execute steps such as:
 
-- Biên dịch Java.
-- Chạy JUnit.
-- Tạo JAR hoặc WAR.
-- Tạo distribution.
-- Kiểm tra code hoặc tạo báo cáo.
-- Sinh mã nguồn.
+- Compiling Java.
+- Running JUnit.
+- Creating JARs or WARs.
+- Building distributions.
+- Checking code or generating reports.
+- Generating source code.
 
-Plugin có dependency riêng. Vì vậy, việc đã tải thư viện ứng dụng không đảm bảo plugin và toàn bộ dependency của plugin cũng đã có trong cache.
+Plugins have their own dependencies. Hence, downloading application libraries does not guarantee plugins and all of their dependencies are already in the cache.
 
-### 3.5. Đã chuẩn bị metadata và cấu hình cần thiết
+### 3.5. Required Metadata and Configuration Prepared
 
-Build tool có thể cần metadata repository để xác định module, phiên bản hoặc dependency bắc cầu. Dynamic version và version range đặc biệt phụ thuộc thông tin này.
+The build tool may need repository metadata to identify modules, versions, or transitive dependencies. Dynamic versions and version ranges depend particularly heavily on this information.
 
-Cấu hình repository, mirror, settings, proxy hoặc plugin management cũng phải hợp lệ. Offline mode không sửa cấu hình sai và cũng không tự tạo những file cấu hình cá nhân còn thiếu.
+Repository, mirror, settings, proxy, or plugin management configurations must also be valid. Offline mode does not repair misconfiguration and does not synthesize missing user configuration files.
 
-### 3.6. Các bước build không đòi hỏi dịch vụ mạng bên ngoài
+### 3.6. Build Steps Do Not Require External Network Services
 
-Một custom task có thể gọi API, tải file, truy vấn database hoặc lấy dữ liệu từ dịch vụ bên ngoài. Tùy chọn offline của Maven hoặc Gradle chủ yếu điều khiển việc phân giải dependency của build tool; nó không tự biến mọi task hoặc chương trình con thành một quy trình không dùng mạng.
+A custom task might call an API, download a file, query a database, or fetch data from an external service. Maven or Gradle's offline option primarily governs the build tool's dependency resolution; it does not automatically turn every task or child process into a network-free workflow.
 
-Nếu test cần database, message broker hoặc dịch vụ từ xa, những dịch vụ đó vẫn phải được cung cấp cục bộ hoặc được thay thế bằng test fixture phù hợp.
+If tests require a database, message broker, or remote service, those services must still be provided locally or replaced with appropriate test fixtures.
 
-## 4. Build offline bằng Gradle
+## 4. Building Offline with Gradle
 
-Gradle hỗ trợ chế độ offline bằng tùy chọn --offline.
+Gradle supports offline mode via the --offline flag.
 
-Ví dụ:
+Example:
 
 ```bash
 ./gradlew --offline clean build
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat --offline clean build
 ```
 
-Khi bật chế độ này, Gradle không truy cập repository từ xa để tìm hoặc tải dependency còn thiếu. Nó sử dụng dependency đã có trong cache. Nếu thiếu module hoặc artifact cần thiết, Gradle báo lỗi và build không thể tiếp tục theo cách bình thường.
+With this mode enabled, Gradle does not contact remote repositories to look up or download missing dependencies. It uses dependencies already in the cache. If a required module or artifact is missing, Gradle reports an error and cannot proceed normally.
 
-### 4.1. Gradle lưu dependency ở đâu?
+### 4.1. Where Does Gradle Store Dependencies?
 
-Gradle User Home thường nằm tại:
+Gradle User Home typically resides at:
 
 ```text
 Linux/macOS: ~/.gradle/
 Windows:     %USERPROFILE%\.gradle\
 ```
 
-Dependency cache thường nằm trong thư mục con caches/modules-2. Wrapper distribution cũng được lưu trong Gradle User Home, nhưng thuộc vùng cache riêng của wrapper.
+The dependency cache generally resides in the caches/modules-2 subdirectory. Wrapper distributions are also stored in Gradle User Home, in the wrapper's separate cache area.
 
-Có thể thay đổi Gradle User Home bằng biến môi trường GRADLE_USER_HOME hoặc tùy chọn tương ứng của môi trường. Vì vậy, nếu một máy có vẻ đã tải dependency nhưng build offline vẫn báo thiếu, hãy kiểm tra xem lần build trước và lần build hiện tại có đang dùng cùng Gradle User Home hay không.
+Gradle User Home can be changed via the GRADLE_USER_HOME environment variable or corresponding environment settings. Therefore, if a machine appears to have downloaded dependencies yet offline builds still report missing artifacts, check whether the previous build and current build use the same Gradle User Home.
 
-Không nên mặc định sao chép một thư mục cache tùy tiện từ máy khác rồi cho rằng nó sẽ hoạt động. Cache có thể gắn với metadata repository, phiên bản Gradle, trạng thái xác minh và môi trường cụ thể. Cách đáng tin cậy hơn là chuẩn bị cache bằng chính build tool và cấu hình của dự án.
+Do not blindly copy an arbitrary cache directory from another machine assuming it will work. Caches can be tied to repository metadata, Gradle versions, verification state, and environment specifics. A more reliable approach is preparing the cache using the build tool itself and the project's configuration.
 
-### 4.2. Gradle cần cache cho configuration nào?
+### 4.2. Which Configurations Does Gradle Need Cached?
 
-Một dự án Java thường có nhiều configuration:
+A Java project typically has multiple configurations:
 
-| Configuration | Dùng cho |
+| Configuration | Used For |
 |---|---|
-| compileClasspath | Biên dịch mã nguồn chính |
-| runtimeClasspath | Chạy ứng dụng |
-| testCompileClasspath | Biên dịch mã kiểm thử |
-| testRuntimeClasspath | Chạy kiểm thử |
-| annotationProcessor | Chạy annotation processor khi biên dịch |
-| Các configuration của plugin | Task do plugin cung cấp |
+| compileClasspath | Compiling main source code |
+| runtimeClasspath | Running the application |
+| testCompileClasspath | Compiling test code |
+| testRuntimeClasspath | Running tests |
+| annotationProcessor | Running annotation processors during compilation |
+| Plugin configurations | Tasks provided by plugins |
 
-Nếu chỉ chạy compile, Gradle có thể mới resolve compileClasspath và những configuration cần cho task đó. Khi chạy test hoặc một plugin task khác trong môi trường offline, các configuration chưa từng được resolve có thể thiếu artifact.
+If you run only compile, Gradle may have resolved only compileClasspath and configurations required by that task. When running tests or another plugin task offline, configurations that were never resolved may lack artifacts.
 
-Vì vậy, hãy chuẩn bị cache bằng những lệnh tương ứng với các tác vụ thật sự cần chạy offline, chẳng hạn build, test, integrationTest hoặc task đóng gói của dự án.
+Therefore, prepare the cache using commands matching the tasks that genuinely need to run offline, such as build, test, integrationTest, or project packaging tasks.
 
-### 4.3. Chuẩn bị Gradle cache khi còn mạng
+### 4.3. Preparing the Gradle Cache While Online
 
-Trên máy có mạng, từ repository và với JDK phù hợp, chạy các task mà môi trường offline sẽ cần:
+On a connected machine, using the intended repositories and JDK, run the tasks the offline environment will need:
 
 ```bash
 ./gradlew clean build
 ```
 
-Nếu dự án có task kiểm thử tích hợp hoặc task tạo distribution riêng, hãy chạy chúng trước:
+If the project has integration test tasks or separate distribution tasks, run them beforehand:
 
 ```bash
 ./gradlew test integrationTest distZip
 ```
 
-Tên task integrationTest chỉ là ví dụ; chỉ dùng task tồn tại trong build của dự án. Mục tiêu là để Gradle resolve các dependency và plugin thực tế được dùng bởi những task đó.
+The task name integrationTest is illustrative; use only tasks that exist in the project's build. The goal is to have Gradle resolve the actual dependencies and plugins used by those tasks.
 
-Sau khi chuẩn bị, thử lại chính lệnh cần dùng ở chế độ offline:
+After preparation, test the exact command needed in offline mode:
 
 ```bash
 ./gradlew --offline clean build
 ```
 
-Nếu build thành công, cache hiện tại đủ cho tập task và cấu hình đã được chạy trong lần thử đó. Điều này không chứng minh mọi task có thể có trong repository đều đã được chuẩn bị.
+If the build succeeds, the current cache is sufficient for the set of tasks and configurations executed during that test. This does not prove every possible task in the repository has been prepared.
 
-### 4.4. Plugin cũng phải có trong cache
+### 4.4. Plugins Must Also Be Cached
 
-Gradle có thể tải plugin từ Plugin Portal hoặc repository được cấu hình trong pluginManagement. Plugin và dependency của nó cũng cần được chuẩn bị trước.
+Gradle may download plugins from the Plugin Portal or repositories configured in pluginManagement. Plugins and their dependencies must also be prepared beforehand.
 
-Ví dụ:
+Example:
 
 ```groovy
 plugins {
@@ -229,13 +229,13 @@ plugins {
 }
 ```
 
-Nếu máy chưa từng resolve plugin cần thiết và không có plugin artifact trong cache, Gradle offline không thể tải plugin đó.
+If the machine has never resolved the required plugins and lacks plugin artifacts in the cache, offline Gradle cannot download those plugins.
 
-Ngoài plugin DSL, dự án có thể dùng buildscript dependencies hoặc convention plugin trong build-logic/included build. Các thành phần này cũng phải có sẵn khi build offline.
+Beyond the plugin DSL, a project may use buildscript dependencies or convention plugins in build-logic/included builds. Those components must also be available when building offline.
 
-### 4.5. Dynamic version khi offline
+### 4.5. Dynamic Versions When Offline
 
-Ví dụ:
+Example:
 
 ```groovy
 dependencies {
@@ -243,52 +243,52 @@ dependencies {
 }
 ```
 
-Khi có mạng, Gradle có thể tìm phiên bản phù hợp mới nhất theo metadata repository. Khi offline, nó không thể truy vấn repository để lấy thông tin mới. Gradle chỉ có thể sử dụng thông tin đã cache và lock state nếu dự án đã cấu hình locking.
+When online, Gradle can find the latest matching version using repository metadata. When offline, it cannot query repositories for updated info. Gradle can only rely on cached info and lock state if the project has configured locking.
 
-Đối với build cần tái lập, nên:
+For builds requiring reproducibility, you should:
 
-- Ưu tiên phiên bản cụ thể hoặc constraint rõ ràng.
-- Sử dụng dependency locking khi phù hợp.
-- Tránh phụ thuộc vào latest.release hoặc dynamic version trong build phát hành.
-- Cập nhật dependency có chủ đích khi đang có mạng và review lockfile.
+- Prefer explicit versions or clear constraints.
+- Use dependency locking where appropriate.
+- Avoid relying on latest.release or dynamic versions in release builds.
+- Update dependencies intentionally while online and review lockfiles.
 
-Lưu ý: dependency locking giúp giữ phiên bản đã chọn; nó không thay thế việc tải artifact. Nếu lockfile ghi phiên bản nhưng JAR tương ứng chưa có trong cache, Gradle offline vẫn không thể sử dụng nó.
+Note: dependency locking preserves selected versions; it does not replace downloading artifacts. If a lockfile records a version whose corresponding JAR is absent from the cache, offline Gradle still cannot use it.
 
-## 5. Build offline bằng Maven
+## 5. Building Offline with Maven
 
-Maven hỗ trợ chế độ offline bằng tùy chọn -o hoặc --offline.
+Maven supports offline mode via the -o or --offline option.
 
-Ví dụ:
+Example:
 
 ```bash
 ./mvnw --offline clean verify
 ```
 
-Hoặc:
+Or:
 
 ```bash
 ./mvnw -o clean package
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\mvnw.cmd -o clean verify
 ```
 
-Maven sử dụng local repository để lưu dependency, plugin và metadata đã tải. Mặc định, local repository thường nằm tại:
+Maven uses the local repository to store downloaded dependencies, plugins, and metadata. By default, the local repository resides at:
 
 ```text
 ~/.m2/repository
 ```
 
-Vị trí này có thể được thay đổi trong settings.xml hoặc qua cấu hình dòng lệnh. Nếu local repository được đặt ở vị trí khác, phải bảo đảm môi trường offline sử dụng đúng repository đã được chuẩn bị.
+This location can be changed in settings.xml or via command-line configuration. If the local repository is placed elsewhere, ensure the offline environment points to the prepared repository.
 
-### 5.1. Maven offline sử dụng local repository
+### 5.1. Offline Maven Uses the Local Repository
 
-Khi gọi Maven với -o, Maven không tải artifact còn thiếu từ repository từ xa. Nếu POM yêu cầu một dependency chưa có trong local repository, Maven có thể báo lỗi kiểu artifact không có sẵn ở chế độ offline.
+When invoking Maven with -o, Maven does not download missing artifacts from remote repositories. If a POM requires a dependency absent from the local repository, Maven reports an error indicating the artifact is unavailable in offline mode.
 
-Ví dụ POM:
+Example POM:
 
 ```xml
 <dependencies>
@@ -300,130 +300,130 @@ Ví dụ POM:
 </dependencies>
 ```
 
-Để build offline, artifact và các dependency cần thiết của nó phải có sẵn trong local repository.
+To build offline, the artifact and its required dependencies must already exist in the local repository.
 
-### 5.2. Plugin và goal Maven cũng cần được tải trước
+### 5.2. Maven Plugins and Goals Must Also Be Downloaded Ahead of Time
 
-Maven lifecycle sử dụng plugin để thực hiện compile, test, package và các bước khác. Ví dụ:
+The Maven lifecycle uses plugins to run compile, test, package, and other steps. Examples:
 
 - maven-compiler-plugin.
 - maven-surefire-plugin.
 - maven-resources-plugin.
 - maven-jar-plugin.
-- Plugin do dự án tự khai báo.
+- Project-declared plugins.
 
-Các plugin này có dependency riêng. Nếu máy chỉ tải dependency của ứng dụng nhưng chưa có plugin cần cho lifecycle, lệnh offline vẫn có thể thất bại.
+These plugins have their own dependencies. If a machine downloads only application dependencies without having the plugins needed for the lifecycle, offline commands can still fail.
 
-Vì vậy, chuẩn bị cache Maven bằng cách chạy đúng lifecycle hoặc goal mà môi trường offline sẽ cần, không chỉ tải các dependency khai báo trong phần dependencies.
+Therefore, prepare the Maven cache by running the exact lifecycle or goals the offline environment will need, not just downloading dependencies declared in the dependencies section.
 
-### 5.3. Chuẩn bị Maven local repository khi còn mạng
+### 5.3. Preparing the Maven Local Repository While Online
 
-Khi máy còn mạng, có thể chạy lifecycle đầy đủ:
+While online, you can run the full lifecycle:
 
 ```bash
 ./mvnw clean verify
 ```
 
-Nếu muốn đóng gói:
+If packaging is needed:
 
 ```bash
 ./mvnw clean package
 ```
 
-Maven Dependency Plugin có goal go-offline:
+The Maven Dependency Plugin provides the go-offline goal:
 
 ```bash
 ./mvnw dependency:go-offline
 ```
 
-Goal này giúp tải dependency của project và plugin cần thiết theo những gì plugin có thể xác định. Tuy nhiên, nó không phải bảo đảm tuyệt đối cho mọi goal tùy chỉnh, profile, plugin động hoặc tác vụ phát sinh dependency lúc thực thi.
+This goal helps download project dependencies and required plugins as far as the plugin can determine. However, it is not an absolute guarantee for all custom goals, profiles, dynamic plugins, or tasks that resolve dependencies at execution time.
 
-Cách xác nhận đáng tin cậy là chạy chính lệnh build dự kiến trong chế độ offline sau khi chuẩn bị cache:
+A reliable confirmation is running the exact intended build command in offline mode after preparing the cache:
 
 ```bash
 ./mvnw --offline clean verify
 ```
 
-Nếu CI cần chạy thêm một profile hoặc plugin goal khác, hãy chuẩn bị và thử offline với đúng profile/goal đó.
+If CI needs to run an additional profile or plugin goal, prepare and test offline using that exact profile/goal.
 
-### 5.4. Profile và settings
+### 5.4. Profiles and Settings
 
-Maven profile có thể thêm dependency hoặc plugin. Nếu profile chỉ được kích hoạt trong CI, máy phát triển cần chuẩn bị dependency tương ứng của profile đó.
+Maven profiles can add dependencies or plugins. If a profile is activated only in CI, the preparation machine must also populate dependencies for that profile.
 
-Ví dụ:
+Example:
 
 ```bash
 ./mvnw -Pproduction clean verify
 ```
 
-Nếu profile production bổ sung dependency hoặc plugin chưa được tải, build offline có thể thất bại.
+If the production profile adds uncached dependencies or plugins, offline builds may fail.
 
-Maven cũng có thể dùng user settings tại ~/.m2/settings.xml để khai báo mirror, server credentials hoặc local repository. Cấu hình settings cần tồn tại trong môi trường offline nếu build phụ thuộc vào nó. Credentials có thể không cần khi thực sự không truy cập mạng, nhưng mirror hoặc repository configuration vẫn có thể ảnh hưởng cách Maven tìm artifact cục bộ.
+Maven can also use user settings at ~/.m2/settings.xml to declare mirrors, server credentials, or the local repository path. Settings configuration must exist in the offline environment if the build relies on it. Credentials may not be needed when truly offline, yet mirror or repository configuration can still affect how Maven looks up local artifacts.
 
-## 6. Wrapper distribution là một đầu vào riêng
+## 6. Wrapper Distribution Is a Separate Input
 
-Một nhầm lẫn phổ biến là cho rằng chỉ cần thêm --offline hoặc -o vào lệnh wrapper thì lần chạy đầu tiên sẽ không cần mạng.
+A common misconception is thinking that simply adding --offline or -o to a wrapper command makes the first run network-free.
 
-Thực tế, trình tự khởi động gồm hai giai đoạn:
+In reality, startup has two stages:
 
-1. Wrapper tìm hoặc tải Maven/Gradle distribution.
-2. Sau khi build tool khởi chạy, Maven/Gradle mới xử lý chế độ offline cho dependency resolution.
+1. The wrapper locates or downloads the Maven/Gradle distribution.
+2. Once the build tool starts, Maven/Gradle handles offline mode for dependency resolution.
 
-Ví dụ:
+Example:
 
 ```bash
 ./gradlew --offline build
 ```
 
-Nếu Gradle distribution được cấu hình trong gradle-wrapper.properties chưa có trong cache, wrapper có thể cần tải distribution trước khi Gradle đọc tùy chọn --offline. Khi đó lệnh có thể thất bại vì không truy cập được URL phân phối.
+If the Gradle distribution configured in gradle-wrapper.properties is not yet cached, the wrapper may need to download the distribution before Gradle reads the --offline option. The command can then fail because the distribution URL is unreachable.
 
-Tương tự với Maven Wrapper và distributionUrl trong .mvn/wrapper/maven-wrapper.properties.
+The same applies to the Maven Wrapper and distributionUrl in .mvn/wrapper/maven-wrapper.properties.
 
-Để chuẩn bị offline:
+To prepare for offline use:
 
-- Chạy wrapper khi còn mạng ít nhất một lần với đúng phiên bản được khai báo.
-- Kiểm tra wrapper distribution đã được tải vào cache.
-- Đảm bảo JDK tương thích đã được cài.
-- Sau đó mới thử lệnh wrapper trong môi trường không có mạng.
+- Run the wrapper while online at least once with the exact declared version.
+- Verify the wrapper distribution has been downloaded into the cache.
+- Ensure a compatible JDK is installed.
+- Only then test the wrapper command in an offline environment.
 
-Nếu dùng Maven hoặc Gradle cài toàn hệ thống thay vì wrapper, distribution không cần được tải bởi wrapper, nhưng phiên bản công cụ vẫn phải được cài sẵn và tương thích với dự án.
+If using a system-wide Maven or Gradle installation rather than a wrapper, the distribution does not need to be downloaded by the wrapper, though the tool version must still be pre-installed and compatible with the project.
 
-## 7. Chuẩn bị máy cho một lần build offline
+## 7. Preparing a Machine for an Offline Build
 
-Một quy trình chuẩn bị có thể thực hiện khi máy còn mạng:
+A preparation workflow can be executed while the machine is online:
 
-1. Checkout đúng commit hoặc tag cần build.
-2. Cài JDK phù hợp.
-3. Chạy wrapper để tải đúng build tool distribution.
-4. Dùng đúng profile, project properties và settings sẽ sử dụng khi offline.
-5. Chạy các task compile, test và package cần thiết.
-6. Chạy thêm các plugin goal hoặc task tùy chỉnh mà pipeline yêu cầu.
-7. Kiểm tra toolchain và các thành phần được tải tự động.
-8. Ngắt mạng hoặc chuyển sang môi trường offline.
-9. Chạy lại đúng lệnh với tùy chọn offline.
-10. Ghi nhận kết quả và những dependency còn thiếu nếu có.
+1. Check out the exact commit or tag to build.
+2. Install the appropriate JDK.
+3. Run the wrapper to download the exact build tool distribution.
+4. Use the exact profiles, project properties, and settings that will be used offline.
+5. Run the required compile, test, and package tasks.
+6. Run any custom plugin goals or tasks required by the pipeline.
+7. Verify toolchains and automatically downloaded components.
+8. Disconnect from the network or switch to the offline environment.
+9. Re-run the exact same command with the offline flag.
+10. Record results and any missing dependencies if errors occur.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
-    A["Khi còn mạng"] --> B["Checkout đúng mã nguồn"]
-    B --> C["Cài JDK và chạy wrapper"]
-    C --> D["Resolve plugin và dependency"]
-    D --> E["Chạy đủ task/profile cần thiết"]
-    E --> F["Kiểm tra wrapper và toolchain"]
-    F --> G["Chuyển sang môi trường offline"]
-    G --> H["Chạy build với --offline hoặc -o"]
-    H --> I{"Build thành công?"}
-    I -->|Có| J["Ghi nhận bộ đầu vào đã chuẩn bị"]
-    I -->|Không| K["Xác định artifact hoặc cấu hình còn thiếu"]
+    A["While online"] --> B["Check out exact source"]
+    B --> C["Install JDK and run wrapper"]
+    C --> D["Resolve plugins and dependencies"]
+    D --> E["Run all required tasks/profiles"]
+    E --> F["Check wrapper and toolchain"]
+    F --> G["Switch to offline environment"]
+    G --> H["Run build with --offline or -o"]
+    H --> I{"Build succeeded?"}
+    I -->|Yes| J["Record prepared input set"]
+    I -->|No| K["Identify missing artifact or configuration"]
 ```
 
-Điểm quan trọng là chuẩn bị theo **đúng cấu hình và đúng tập task**. Chạy một task compile đơn giản không đảm bảo cache đủ cho integration test hoặc đóng gói distribution.
+The key is preparing with the **exact configuration and exact set of tasks**. Running a simple compile task does not ensure the cache is ready for integration tests or distribution packaging.
 
-## 8. Ví dụ: một dự án Gradle cần chạy test offline
+## 8. Example: A Gradle Project Running Tests Offline
 
-Giả sử build.gradle:
+Suppose build.gradle is:
 
 ```groovy
 plugins {
@@ -449,59 +449,59 @@ tasks.test {
 }
 ```
 
-Để chuẩn bị cache, khi có mạng chạy:
+To prepare the cache while online, run:
 
 ```bash
 ./gradlew clean test installDist
 ```
 
-Lệnh này giúp resolve dependency cho compile, runtime, test và các task distribution được thực hiện trong build.
+This command resolves dependencies for compile, runtime, test, and distribution tasks executed in the build.
 
-Khi chuyển sang offline, chạy:
+When switching offline, run:
 
 ```bash
 ./gradlew --offline clean test installDist
 ```
 
-Nếu lệnh thành công, các dependency và plugin cần cho tập task đó đã có sẵn trong cache hiện tại.
+If the command succeeds, dependencies and plugins required for that set of tasks are available in the current cache.
 
-Nếu chỉ chuẩn bị bằng:
+If you prepared only with:
 
 ```bash
 ./gradlew compileJava
 ```
 
-thì testRuntimeClasspath hoặc dependency cần cho distribution có thể chưa được tải. Lúc đó chạy test hoặc installDist offline có thể báo thiếu artifact.
+then testRuntimeClasspath or dependencies needed for distribution might not have been downloaded yet. Running test or installDist offline could then report missing artifacts.
 
-## 9. Ví dụ: một dự án Maven cần chạy verify offline
+## 9. Example: A Maven Project Running verify Offline
 
-Giả sử POM khai báo JUnit và plugin compiler/surefire phù hợp. Khi còn mạng, chạy:
+Suppose a POM declares JUnit and appropriate compiler/surefire plugins. While online, run:
 
 ```bash
 ./mvnw clean verify
 ```
 
-Nếu dự án có profile production hoặc plugin đóng gói bổ sung, chạy cả lệnh tương ứng:
+If the project has a production profile or extra packaging plugins, also run the corresponding command:
 
 ```bash
 ./mvnw -Pproduction clean verify
 ```
 
-Sau khi local repository được chuẩn bị, chuyển sang offline:
+Once the local repository is prepared, switch offline:
 
 ```bash
 ./mvnw --offline clean verify
 ```
 
-Nếu lệnh thất bại, đọc thông báo để xác định artifact thiếu là dependency của ứng dụng, plugin, plugin dependency hay thành phần khác.
+If the command fails, read the message to identify whether the missing artifact is an application dependency, plugin, plugin dependency, or another component.
 
-Không nên chỉ chạy dependency:go-offline rồi mặc định mọi profile và mọi goal đều đã sẵn sàng. Hãy chạy chính quy trình cần dùng để kiểm tra.
+Do not run only dependency:go-offline and assume every profile and goal is ready. Run the actual workflow you intend to use to verify.
 
-## 10. Offline mode không đồng nghĩa toàn bộ tiến trình không dùng mạng
+## 10. Offline Mode Does Not Mean the Entire Process Is Network-Free
 
-Tùy chọn offline của build tool chủ yếu ngăn build tool tải dependency từ repository từ xa. Nó không phải một sandbox mạng toàn hệ thống.
+A build tool's offline option mainly stops the build tool from downloading dependencies from remote repositories. It is not a system-wide network sandbox.
 
-Ví dụ, build.gradle có custom task:
+For example, build.gradle has a custom task:
 
 ```groovy
 tasks.register('downloadSchema') {
@@ -511,146 +511,145 @@ tasks.register('downloadSchema') {
 }
 ```
 
-Task tùy chỉnh có thể tự dùng HTTP client hoặc công cụ ngoài để truy cập mạng. Gradle --offline không nhất thiết chặn request đó.
+A custom task can invoke its own HTTP client or external tool to reach the network. Gradle --offline does not necessarily block that request.
 
-Tương tự, test có thể kết nối database, API hoặc message broker bên ngoài. Maven -o không tự chặn chương trình test truy cập dịch vụ.
+Similarly, tests might connect to external databases, APIs, or message brokers. Maven -o does not automatically block test processes from reaching services.
 
-Vì vậy cần phân biệt:
+Therefore, distinguish:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Build tool offline mode | Không tải dependency từ repository từ xa theo cơ chế resolution của build tool |
-| Môi trường không có mạng | Hệ điều hành hoặc network policy không cho tiến trình truy cập mạng |
-| Hermetic build | Build chỉ phụ thuộc vào các đầu vào đã khai báo và kiểm soát, không phụ thuộc trạng thái bên ngoài không xác định |
-| Reproducible build | Cùng đầu vào và môi trường được kiểm soát tạo ra kết quả tương đương hoặc giống nhau theo yêu cầu |
+| Build tool offline mode | Does not download dependencies from remote repositories via the build tool's resolution mechanism |
+| Network-isolated environment | Operating system or network policy blocks processes from accessing the network |
+| Hermetic build | A build depending strictly on declared and controlled inputs, independent of unspecified external state |
+| Reproducible build | Identical controlled inputs and environment yield equivalent or bit-for-bit identical outputs as required |
 
-Một build hermetic có thể cần sandbox hoặc network policy để ngăn custom task truy cập mạng. Offline mode hữu ích nhưng không tự bảo đảm tính hermetic.
+A hermetic build may require sandboxing or network policies to prevent custom tasks from accessing the network. Offline mode is helpful, yet does not by itself guarantee hermeticity.
 
-## 11. Những thứ thường bị quên khi chuẩn bị offline
+## 11. Things Commonly Forgotten When Preparing for Offline
 
-### 11.1. Dependency của test
+### 11.1. Test Dependencies
 
-Máy có thể compile thành công nhưng test thất bại vì chưa tải JUnit, Mockito, test engine hoặc dependency testRuntimeOnly.
+A machine may compile successfully yet fail tests because JUnit, Mockito, test engines, or testRuntimeOnly dependencies were not downloaded.
 
-### 11.2. Plugin build
+### 11.2. Build Plugins
 
-Compiler plugin, test plugin, packaging plugin, code generation plugin và dependency của chúng đều cần có sẵn.
+Compiler plugins, test plugins, packaging plugins, code generation plugins, and their dependencies all need to be available.
 
-### 11.3. Annotation processor
+### 11.3. Annotation Processors
 
-Các thư viện như processor sinh mã được resolve trong configuration riêng. Nếu chưa tải processor, compile offline có thể thất bại.
+Libraries such as code-generating processors resolve in a dedicated configuration. Without cached processors, offline compilation can fail.
 
-### 11.4. Dependency của build logic
+### 11.4. Build Logic Dependencies
 
-Gradle convention plugin, included build hoặc buildSrc có thể có dependency riêng. Maven extension cũng có thể cần artifact ngoài POM thông thường.
+Gradle convention plugins, included builds, or buildSrc can have their own dependencies. Maven extensions may also need artifacts beyond regular POM entries.
 
-### 11.5. Toolchain
+### 11.5. Toolchains
 
-Build có thể tự động tìm hoặc tải JDK theo cấu hình toolchain. Máy offline phải có JDK tương thích hoặc có cách cung cấp toolchain cục bộ.
+Builds may auto-locate or download JDKs per toolchain configuration. Offline machines must already have compatible JDKs or a way to supply toolchains locally.
 
-### 11.6. Profile và biến môi trường
+### 11.6. Profiles and Environment Variables
 
-Profile có thể thêm dependency, plugin hoặc task. Nếu offline chạy với profile khác lần chuẩn bị, cache có thể không đủ.
+Profiles can add dependencies, plugins, or tasks. If running offline with a different profile than used during preparation, the cache may be incomplete.
 
-### 11.7. File dependency và tài nguyên ngoài repository
+### 11.7. File Dependencies and External Resources
 
-Một build có thể tham chiếu file JAR cục bộ, schema, file sinh tự động hoặc thư mục nằm ngoài checkout. Những đầu vào này phải được cung cấp riêng.
+A build might reference local JAR files, schemas, generated files, or directories outside the checkout. Those inputs must be supplied separately.
 
-### 11.8. Submodule và Git LFS
+### 11.8. Submodules and Git LFS
 
-Nếu repository dùng Git submodule hoặc Git LFS, checkout có thể chưa chứa nội dung đầy đủ khi không có mạng. Các thành phần này cần được lấy trước hoặc cung cấp từ nguồn nội bộ.
+If a repository uses Git submodules or Git LFS, checkouts may lack full contents when offline. Those components must be fetched ahead of time or supplied from internal sources.
 
-## 12. Chẩn đoán lỗi offline
+## 12. Diagnosing Offline Failures
 
-Khi build offline thất bại, hãy xác định chính xác thành phần nào còn thiếu.
+When an offline build fails, identify exactly which component is missing.
 
-| Thông báo hoặc hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Message or Symptom | Possible Cause | Resolution Approach |
 |---|---|---|
-| Gradle không tìm thấy module trong cache | Dependency hoặc metadata chưa được tải | Khi còn mạng, resolve đúng configuration; sau đó thử offline lại |
-| Gradle không tìm thấy plugin | Plugin hoặc plugin dependency chưa có trong cache | Chạy các task có dùng plugin khi còn mạng |
-| Wrapper không tải được distribution | Maven/Gradle distribution chưa có trong wrapper cache | Chạy wrapper online trước hoặc cung cấp distribution cục bộ theo cấu hình được hỗ trợ |
-| Maven báo artifact chưa có trong local repository | Dependency hoặc plugin còn thiếu | Chạy đúng lifecycle/goal khi còn mạng |
-| Compile được nhưng test offline thất bại | Test dependency hoặc test plugin chưa được tải | Chạy test online để chuẩn bị test classpath |
-| Build báo không tìm thấy JDK/toolchain | JDK yêu cầu chưa có trên máy | Cài hoặc cung cấp JDK phù hợp trước khi offline |
-| Build vẫn cố gọi dịch vụ từ xa | Custom task hoặc test tự truy cập mạng | Chuẩn bị dịch vụ cục bộ hoặc điều chỉnh task/test cho môi trường offline |
-| Chỉ một profile build được offline | Profile khác có dependency hoặc plugin chưa cache | Chuẩn bị đúng profile và task cần dùng |
-| Máy khác có cache nhưng máy hiện tại không có | Cache thuộc user home hoặc máy khác | Chuẩn bị cache trên đúng máy/GRADLE_USER_HOME/local Maven repository cần dùng |
+| Gradle cannot find module in cache | Dependency or metadata not yet downloaded | While online, resolve the right configuration; then retest offline |
+| Gradle cannot find plugin | Plugin or plugin dependency absent from cache | Run tasks using that plugin while online |
+| Wrapper cannot download distribution | Maven/Gradle distribution absent from wrapper cache | Run wrapper online first or supply local distribution via supported config |
+| Maven reports artifact unavailable in local repository | Dependency or plugin missing | Run the exact lifecycle/goal while online |
+| Compiles fine, yet offline tests fail | Test dependencies or test plugins not downloaded | Run tests online to populate test classpaths |
+| Build reports missing JDK/toolchain | Required JDK not installed on machine | Install or supply appropriate JDK before going offline |
+| Build still tries to call a remote service | Custom task or test directly accesses network | Supply local service or adjust task/test for offline environment |
+| Only one profile builds offline | Other profile has uncached dependencies or plugins | Prepare the exact profile and tasks needed |
+| Another machine has cache, current machine does not | Cache belongs to another user home or machine | Prepare cache on the exact machine/GRADLE_USER_HOME/local Maven repository to be used |
 
-Đừng vội xóa cache khi gặp lỗi. Trước tiên hãy đọc tọa độ dependency, repository và configuration trong thông báo. Xóa cache có thể làm mất những artifact duy nhất đang có sẵn trên máy offline.
+Do not hastily delete the cache upon failure. First read the dependency coordinates, repository, and configuration in the message. Deleting the cache could wipe the only artifacts available on an offline machine.
 
-## 13. Dùng repository nội bộ khi nhiều máy cần build offline
+## 13. Using an Internal Repository When Many Machines Need Offline Builds
 
-Nếu nhiều máy trong nhóm cần build trong mạng hạn chế, việc sao chép cache cá nhân không phải lúc nào cũng thuận tiện. Một giải pháp có thể quản lý tập trung là dùng repository manager nội bộ hoặc mirror.
+If many machines in a team need to build on restricted networks, copying personal caches is not always practical. A centrally managed solution is an internal repository manager or mirror.
 
-Ví dụ:
+For example:
 
-- Maven dùng mirror trong settings.xml để chuyển yêu cầu tới repository nội bộ.
-- Gradle khai báo repository nội bộ trong settings hoặc build configuration.
-- CI tải dependency từ repository được quản lý và lưu cache theo chính sách.
-- Máy phát triển truy cập mirror trong mạng nội bộ thay vì Internet công cộng.
+- Maven uses a mirror in settings.xml to route requests to an internal repository.
+- Gradle declares an internal repository in settings or build configuration.
+- CI downloads dependencies from the managed repository and caches according to policy.
+- Developer machines access the mirror on the internal network instead of the public Internet.
 
-Repository nội bộ giúp nhiều máy lấy cùng artifact từ một nguồn được quản lý. Tuy nhiên, nếu môi trường thật sự không có kết nối tới cả repository nội bộ, dependency vẫn cần được cache hoặc cung cấp bằng phương thức chuyển giao ngoại tuyến.
+An internal repository lets multiple machines fetch identical artifacts from a governed source. However, if the environment is truly disconnected from even the internal repository, dependencies still need to be cached or delivered via offline transfer mechanisms.
 
-Không nên đưa credentials cá nhân vào URL repository hoặc commit vào build script. Hãy dùng cơ chế xác thực được bảo vệ trong settings hoặc secret store.
+Do not embed personal credentials in repository URLs or commit them to build scripts. Use protected authentication mechanisms in settings or secret stores.
 
-## 14. Những hiểu lầm thường gặp
+## 14. Common Misconceptions
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| Chỉ cần thêm --offline là build chắc chắn thành công | Các dependency, plugin và distribution cần thiết phải có sẵn |
-| Đã compile một lần thì test offline luôn chạy được | Test có thể cần configuration và dependency riêng |
-| Gradle build cache thay thế dependency cache | Build cache lưu kết quả task; dependency cache lưu artifact và metadata |
-| Wrapper tự có sẵn vì script đã nằm trong Git | Wrapper distribution có thể vẫn phải tải lần đầu |
-| Maven dependency:go-offline bảo đảm mọi task đều offline được | Goal này hữu ích nhưng không bảo đảm mọi plugin, profile và custom goal |
-| Offline mode chặn mọi kết nối mạng | Custom task, test hoặc chương trình con vẫn có thể truy cập mạng |
-| Có lockfile thì không cần tải dependency | Lockfile ghi phiên bản, không chứa nội dung JAR |
-| Sao chép cache từ máy khác luôn an toàn | Cache phụ thuộc công cụ, metadata, repository và môi trường; cần kiểm chứng |
-| Offline build đồng nghĩa reproducible build | Còn phải kiểm soát JDK, plugin, task input, file và môi trường |
+| Just adding --offline guarantees the build succeeds | Required dependencies, plugins, and distributions must already be present |
+| Compiling once means offline tests will always work | Tests may require separate configurations and dependencies |
+| Gradle build cache replaces dependency cache | Build cache stores task outputs; dependency cache stores artifacts and metadata |
+| The wrapper is automatically available because the script is in Git | The wrapper distribution may still need to be downloaded on first run |
+| Maven dependency:go-offline guarantees every task works offline | The goal is helpful, yet cannot guarantee every plugin, profile, and custom goal |
+| Offline mode blocks all network connections | Custom tasks, tests, or subprocesses can still access the network |
+| Having a lockfile removes the need to download dependencies | Lockfiles record versions; they do not contain JAR contents |
+| Copying cache from another machine is always safe | Caches depend on tools, metadata, repositories, and environments; verification is needed |
+| An offline build equals a reproducible build | JDKs, plugins, task inputs, files, and environment must still be controlled |
 
-## 15. Quy trình thực hành đề xuất
+## 15. Recommended Practical Workflow
 
-Đối với một dự án Java cần có khả năng build offline, nhóm có thể thống nhất quy trình sau:
+For a Java project that needs offline build capability, teams can standardize on this workflow:
 
-1. Commit Maven/Gradle Wrapper và cấu hình phiên bản rõ ràng.
-2. Ghi rõ JDK hoặc Java toolchain cần dùng.
-3. Pin phiên bản dependency quan trọng và cân nhắc dependency locking.
-4. Khi còn mạng, chạy đúng task, profile và plugin goal sẽ dùng trong môi trường offline.
-5. Chuẩn bị wrapper distribution, plugin, dependency chính, dependency test và toolchain.
-6. Kiểm tra file cấu hình người dùng, repository và các đầu vào ngoài mã nguồn.
-7. Thử lại cùng lệnh với --offline hoặc -o.
-8. Ghi lại các đầu vào còn thiếu và bổ sung quy trình chuẩn bị.
-9. Với CI, duy trì cache hoặc repository nội bộ theo chính sách của nhóm.
-10. Nếu yêu cầu không có kết nối mạng tuyệt đối, chạy trong môi trường sandbox/network policy để phát hiện task tự truy cập mạng.
+1. Commit Maven/Gradle Wrappers with explicit version configurations.
+2. Specify the required JDK or Java toolchain clearly.
+3. Pin critical dependency versions and consider dependency locking.
+4. While online, run the exact tasks, profiles, and plugin goals to be used offline.
+5. Prepare the wrapper distribution, plugins, main dependencies, test dependencies, and toolchains.
+6. Verify user configuration files, repositories, and external non-code inputs.
+7. Re-run the exact same command with --offline or -o.
+8. Record any missing inputs and update the preparation procedure.
+9. In CI, maintain caches or internal repositories per team policy.
+10. If strict zero-network isolation is required, run in a sandboxed/network-policy environment to catch tasks making direct network calls.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-- Build ngoại tuyến chỉ thành công khi mọi đầu vào cần thiết đã có trong cache hoặc nguồn cục bộ.
-- Gradle dùng --offline; Maven dùng -o hoặc --offline.
-- Dependency cache khác build cache: một bên lưu thư viện/metadata, bên kia lưu kết quả task.
-- Wrapper distribution phải có sẵn trước khi wrapper có thể khởi động build tool offline.
-- JDK, Java toolchain, plugin và dependency của plugin cũng là đầu vào cần chuẩn bị.
-- Compile, test, package và các profile khác nhau có thể cần những configuration dependency khác nhau.
-- Gradle nên được chuẩn bị bằng các task thực tế sẽ chạy offline.
-- Maven dependency:go-offline hữu ích nhưng cần xác nhận bằng chính lifecycle hoặc goal sẽ sử dụng.
-- Lockfile giữ phiên bản dependency nhưng không chứa artifact.
-- Offline mode không tự ngăn custom task hoặc test truy cập mạng.
-- Repository nội bộ có thể giúp nhiều máy chia sẻ artifact; môi trường hoàn toàn cách ly vẫn cần nguồn cục bộ.
-- Build offline là một bước hỗ trợ tính tái lập, nhưng không tự bảo đảm build hermetic hoặc reproducible.
+- Offline builds succeed only when every required input is already in the cache or local sources.
+- Gradle uses --offline; Maven uses -o or --offline.
+- Dependency caches differ from build caches: one stores libraries/metadata, while the other stores task outputs.
+- The wrapper distribution must be available before the wrapper can launch the build tool offline.
+- JDKs, Java toolchains, plugins, and plugin dependencies are also inputs requiring preparation.
+- Compile, test, package, and different profiles may require different dependency configurations.
+- Gradle should be prepared by running the actual tasks that will run offline.
+- Maven dependency:go-offline is helpful, yet must be verified by running the actual lifecycle or goals you intend to use.
+- Lockfiles pin dependency versions, yet do not contain artifacts.
+- Offline mode does not automatically prevent custom tasks or tests from accessing the network.
+- Internal repositories let multiple machines share artifacts; completely air-gapped environments still require local sources.
+- Offline builds support reproducibility, yet do not by themselves guarantee hermetic or reproducible builds.
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-1. Build ngoại tuyến là gì?
-2. Vì sao bật --offline không tự làm cho dependency còn thiếu xuất hiện?
-3. Dependency cache khác build cache như thế nào?
-4. Vì sao wrapper distribution phải được tải trước khi chạy Gradle hoặc Maven offline?
-5. Tại sao compile thành công chưa chứng minh test có thể chạy offline?
-6. Gradle dùng tùy chọn nào để bật offline mode?
-7. Maven dùng tùy chọn nào để chạy offline?
-8. dependency:go-offline có bảo đảm mọi plugin goal đều sẵn sàng không?
-9. Vì sao dependency locking không thay thế dependency cache?
-10. Offline mode có chặn custom task gọi API bên ngoài không?
-11. Những thành phần nào cần chuẩn bị ngoài thư viện ứng dụng?
-12. Làm thế nào để xác nhận một lệnh build cụ thể thật sự chạy được khi không có mạng?
+1. What is an offline build?
+2. Why doesn't enabling --offline make missing dependencies appear on their own?
+3. How does a dependency cache differ from a build cache?
+4. Why must the wrapper distribution be downloaded before running Gradle or Maven offline?
+5. Why does a successful compile not prove tests can run offline?
+6. Which flag does Gradle use to enable offline mode?
+7. Which flag does Maven use to run offline?
+8. Does dependency:go-offline guarantee all plugin goals are ready?
+9. Why does dependency locking not replace the dependency cache?
+10. Does offline mode block custom tasks from calling external APIs?
+11. What components need to be prepared beyond application libraries?
+12. How can you confirm a specific build command truly works without network access?
 
-Khi có thể xác định đầy đủ dependency, plugin, wrapper distribution, JDK và các đầu vào cần thiết cho một tập task cụ thể, bạn đã hiểu điều kiện để build Java ngoại tuyến thành công và cách chuẩn bị môi trường trước khi mất kết nối mạng.
-
+Once you can identify all dependencies, plugins, wrapper distributions, JDKs, and inputs required for a given set of tasks, you understand the prerequisites for successful offline Java builds and how to prepare your environment before losing network connectivity.

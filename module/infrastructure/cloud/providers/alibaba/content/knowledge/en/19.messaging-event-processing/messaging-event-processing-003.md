@@ -1,58 +1,58 @@
-# Thiết kế topic, queue, consumer group và subscription trên Alibaba Cloud
+# Designing Topics, Queues, Consumer Groups, and Subscriptions on Alibaba Cloud
 
-## 1. Bài toán: một đơn hàng, nhiều dịch vụ cần phản ứng khác nhau
+## 1. The problem: one order, multiple services that must react differently
 
-Ứng dụng Orders xây dựng trên Spring Boot, ECS/ACK, RDS/PolarDB và OSS cần xử lý những bước không nhất thiết phải thực hiện đồng bộ trong HTTP request: xác nhận thanh toán, giữ hàng, gửi email, cập nhật điểm thưởng, đồng bộ dữ liệu phân tích và phát thông báo vận chuyển. Nếu API checkout gọi trực tiếp từng service, một service gửi email chậm có thể kéo dài p95 latency, còn một lỗi tạm thời ở hệ thống báo cáo có thể làm ảnh hưởng đặt hàng.
+An Orders application built on Spring Boot, ECS/ACK, RDS/PolarDB, and OSS must perform steps that do not need to run synchronously inside the HTTP request: confirming payment, reserving stock, sending emails, updating loyalty points, syncing analytics data, and emitting shipping notifications. If the checkout API calls each service directly, a slow email service can inflate p95 latency, while a transient error in the reporting system could disrupt ordering.
 
-**Message queue và event-driven messaging** tách thời điểm phát sinh nghiệp vụ khỏi thời điểm xử lý downstream. Producer gửi một message/event vào hạ tầng trung gian; consumers nhận và xử lý độc lập theo hợp đồng. Tuy nhiên **topic, queue, consumer group và subscription** không phải bốn tên gọi của cùng một thứ: chọn sai có thể gây mất sự kiện với một số consumers, xử lý trùng, sai thứ tự, backlog kéo dài, hoặc tăng chi phí.
+**Message queues and event-driven messaging** decouple when a business event happens from when downstream processing runs. A producer sends a message/event to intermediate infrastructure; consumers receive and process it independently per contract. However, **topic, queue, consumer group, and subscription** are not four names for the same thing: choosing poorly can cause lost events for some consumers, duplicate processing, out-of-order updates, growing backlogs, or higher costs.
 
-Trong chương **Nhắn tin và xử lý sự kiện** của module **CLOUD_PROVIDERS_ALIBABA**, bài này dùng **ApsaraMQ for RocketMQ 5.x** làm trục chính để học consumer groups và subscriptions, sau đó so sánh với **Simple Message Queue (SMQ, formerly MNS)**, **ApsaraMQ for Kafka** và **EventBridge**. Các ví dụ liên hệ RDS/PolarDB (transaction/outbox), ACK/ECI/Function Compute (consumers), OSS (payload lớn), RAM/VPC, giám sát và FinOps. Không mặc định mọi chức năng của một sản phẩm có trong sản phẩm còn lại.
+In the **Messaging and Event Processing** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, this lesson uses **ApsaraMQ for RocketMQ 5.x** as the main axis for learning consumer groups and subscriptions, then compares it with **Simple Message Queue (SMQ, formerly MNS)**, **ApsaraMQ for Kafka**, and **EventBridge**. Examples connect to RDS/PolarDB (transactions/outbox), ACK/ECI/Function Compute (consumers), OSS (large payloads), RAM/VPC, monitoring, and FinOps. Do not assume every feature of one product exists in the others.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning objectives
 
-Sau bài này, học viên có thể:
+After this lesson, learners can:
 
-1. Giải thích đúng vai trò của **producer, topic, queue, partition, consumer, consumer group, subscription, message key, tag và message group**.
-2. Thiết kế **work queue** để scale workers và **pub/sub** để fan-out sang nhiều nhóm nghiệp vụ độc lập.
-3. Chọn giữa RocketMQ 5.x, SMQ/MNS, EventBridge và Kafka theo retention, ordering, replay, kết nối, vận hành và chi phí.
-4. Định nghĩa **topic boundaries** dựa trên bounded context, message type, throughput, retention và ownership; không tạo topic cho từng đơn hàng.
-5. Thiết kế **consumer groups** ổn định, tránh dùng chung group giữa email, inventory và analytics.
-6. Cấu hình subscription **TAG/SQL92**, hiểu sự khác biệt giữa lọc ở broker, routing bằng EventBridge rules và subscription của SMQ.
-7. Chọn **concurrent vs FIFO ordering** theo entity, xử lý message group hot và khả năng mở rộng.
-8. Thiết kế ACK/commit, retry, visibility timeout, DLQ, idempotency và transactional outbox an toàn.
-9. Đo backlog, consumer lag, oldest message age, throughput, end-to-end latency và xử lý re-drive có kiểm soát.
-10. Xây bài lab với ít nhất hai consumer groups độc lập, kiểm tra fan-out, scale-out, filter consistency và fault injection.
+1. Correctly explain the roles of **producer, topic, queue, partition, consumer, consumer group, subscription, message key, tag, and message group**.
+2. Design **work queues** to scale workers and **pub/sub** to fan out to multiple independent business groups.
+3. Choose among RocketMQ 5.x, SMQ/MNS, EventBridge, and Kafka by retention, ordering, replay, connectivity, operations, and cost.
+4. Define **topic boundaries** based on bounded context, message type, throughput, retention, and ownership; avoid creating a topic per order.
+5. Design stable **consumer groups**, avoiding sharing one group across email, inventory, and analytics.
+6. Configure **TAG/SQL92** subscriptions and understand differences among broker-side filtering, EventBridge rule routing, and SMQ subscriptions.
+7. Choose **concurrent vs FIFO ordering** per entity, handling hot message groups and scalability.
+8. Design safe ACK/commit, retries, visibility timeouts, DLQs, idempotency, and transactional outboxes.
+9. Measure backlog, consumer lag, oldest message age, throughput, end-to-end latency, and perform controlled redrives.
+10. Build a lab with at least two independent consumer groups, verifying fan-out, scale-out, filter consistency, and fault injection.
 
-**Nguyên tắc lõi:** *Một message có thể được giao nhiều lần, đến muộn hoặc bị xử lý lại sau lỗi.* Đúng nghiệp vụ đến từ **contract, consumer idempotency, transaction boundaries và quan sát**, không phải từ tên `queue` hoặc tuyên bố “exactly once” không có phạm vi.
+**Core principle:** *A message can be delivered multiple times, arrive late, or be reprocessed after failure.* Business correctness comes from **contracts, consumer idempotency, transaction boundaries, and observability**, not from naming something `queue` or unqualified "exactly-once" claims.
 
-## 2. Từ điển thực thể: phân biệt trước khi thiết kế
+## 2. Entity glossary: distinguish before designing
 
-| Thực thể | Vai trò | Ví dụ Orders | Không nhầm với |
+| Entity | Role | Orders example | Do not confuse with |
 | --- | --- | --- | --- |
-| **Producer** | Thành phần tạo và gửi message | `order-service` phát `OrderPaid` | Nơi lưu message |
-| **Topic** | Phân loại/địa chỉ publish trong broker, có message type theo sản phẩm | `orders_domain_events_v1` | Một DB table hoặc một consumer |
-| **Message** | Một event/command và metadata | `OrderPaid(orderId=1001)` | Transaction DB tự động |
-| **Queue** | Đơn vị chứa/phân phối message hoặc hàng đợi công việc | Queue nội bộ của RocketMQ topic; SMQ queue độc lập | Một consumer group |
-| **Partition** | Phân vùng log/ordering/concurrency trong Kafka | Kafka partition theo `orderId` | Một RocketMQ 5.x queue do user tự đặt |
-| **Consumer** | Process/thread/client nhận và xử lý | Một Pod `email-worker` | Consumer group logic |
-| **Consumer group** | Tập consumers chia nhau message và trạng thái tiến độ | `cg_email_notify_v1` có 3 Pods | Topic, tenant hoặc subscription riêng lẻ |
-| **Subscription** | Topic + filter/route cho nhóm hoặc endpoint | `cg_inventory` subscribe `OrderPaid` | Producer publish |
-| **Message key** | ID giúp tra cứu/dedup/partitioning tùy engine | `orderId=1001`, `eventId` | Unique key enforced bởi broker |
-| **Message group / sharding key** | Đơn vị thứ tự FIFO theo business entity | `orderId=1001` | Consumer group |
-| **Retry/DLQ** | Đường xử lý message thất bại | Thử lại email rồi chuyển DLQ | Transaction rollback của DB |
-| **Offset/ack/receipt** | Tiến độ tiêu thụ theo protocol | Kafka committed offset, RocketMQ ack, SMQ ReceiptHandle | Message ID của nghiệp vụ |
+| **Producer** | Component creating and sending messages | `order-service` emits `OrderPaid` | Message storage |
+| **Topic** | Publish category/address in the broker, with product-specific message type | `orders_domain_events_v1` | A DB table or a consumer |
+| **Message** | An event/command plus metadata | `OrderPaid(orderId=1001)` | Automatic DB transaction |
+| **Queue** | Storage/delivery unit or work queue | Internal queue of a RocketMQ topic; standalone SMQ queue | A consumer group |
+| **Partition** | Log/ordering/concurrency shard in Kafka | Kafka partition keyed by `orderId` | A user-configured RocketMQ 5.x queue |
+| **Consumer** | Process/thread/client receiving and processing | One `email-worker` Pod | Logical consumer group |
+| **Consumer group** | Set of consumers sharing messages and progress state | `cg_email_notify_v1` with 3 Pods | Topic, tenant, or individual subscription |
+| **Subscription** | Topic + filter/route for a group or endpoint | `cg_inventory` subscribes to `OrderPaid` | Producer publish |
+| **Message key** | ID for lookup/dedup/partitioning depending on engine | `orderId=1001`, `eventId` | Broker-enforced unique key |
+| **Message group / sharding key** | FIFO ordering unit per business entity | `orderId=1001` | Consumer group |
+| **Retry/DLQ** | Path for failed messages | Retry email then move to DLQ | DB transaction rollback |
+| **Offset/ack/receipt** | Protocol-level consumption progress | Kafka committed offset, RocketMQ ack, SMQ ReceiptHandle | Business message ID |
 
-**Tên `MessageGroup` trong RocketMQ FIFO không phải `ConsumerGroup`.** MessageGroup giữ thứ tự *theo một chuỗi sự kiện*; ConsumerGroup quyết định *dịch vụ nào được nhận và chia tải*. Nếu gán một MessageGroup cố định cho mọi đơn hàng, vô tình tạo nút cổ chai tuần tự.
+**`MessageGroup` in RocketMQ FIFO is not `ConsumerGroup`.** MessageGroup preserves order *within an event stream*; ConsumerGroup determines *which service receives messages and shares load*. Assigning one fixed MessageGroup to all orders inadvertently creates a sequential bottleneck.
 
-### 2.1. Domain event khác command
+### 2.1. Domain events differ from commands
 
-**Event** mô tả điều đã xảy ra: `OrderPaid`, `ShipmentCreated`. Một event có thể được nhiều hệ thống dùng độc lập. **Command** yêu cầu một hành động: `GenerateInvoice`, `SendEmail`. Command thường có owner/consumer đích rõ, tránh nhiều group cùng thực hiện một side effect không mong muốn.
+An **event** describes something that already happened: `OrderPaid`, `ShipmentCreated`. One event can be consumed independently by multiple systems. A **command** requests an action: `GenerateInvoice`, `SendEmail`. Commands typically have a clear owner/target consumer so multiple groups do not execute unintended duplicate side effects.
 
-Ví dụ `OrderPaid` có thể dẫn tới inventory reservation, loyalty update, analytics và notification; mỗi domain có consumer group khác nhau. Ngược lại `ChargeCustomer` không nên broadcast cho năm consumers cùng gọi cổng thanh toán.
+For instance, `OrderPaid` can trigger inventory reservation, loyalty updates, analytics, and notifications; each domain has its own consumer group. Conversely, `ChargeCustomer` must never be broadcast to five consumers all calling the payment gateway.
 
-## 3. Hai mô hình chính: competing consumers và publish/subscribe
+## 3. Two primary models: competing consumers and publish/subscribe
 
-### 3.1. Work queue: nhiều workers chia một tập công việc
+### 3.1. Work queue: multiple workers share one set of tasks
 
 ```mermaid
 flowchart LR
@@ -65,11 +65,11 @@ flowchart LR
     C3 --> OSS
 ```
 
-Trong queue model của **SMQ/MNS**, một message được một worker nhận để xử lý tại một thời điểm; message tạm **invisible** trong visibility timeout. Nếu worker xử lý xong phải **DeleteMessage theo ReceiptHandle**; nếu crash hoặc timeout trước delete, message có thể quay lại queue để worker khác nhận. **At-least-once** vẫn cho phép duplicate delivery, nên workers phải idempotent.
+In **SMQ/MNS**'s queue model, a message is received by one worker at a time and temporarily becomes **invisible** for the visibility timeout. Once finished, the worker must call **DeleteMessage with ReceiptHandle**; if it crashes or times out before deleting, the message can return to the queue for another worker. **At-least-once** still allows duplicate delivery, so workers must be idempotent.
 
-Work queue hợp với job nén ảnh, tạo PDF, chạy batch hoặc xử lý yêu cầu có một owner. Tăng số workers tăng capacity nếu queue/broker, OSS, RDS và downstream đủ sức; không đảm bảo mỗi worker có một message riêng 100% thời gian.
+Work queues suit image compression, PDF generation, batch jobs, or single-owner tasks. Adding workers increases capacity if the queue/broker, OSS, RDS, and downstreams can keep up; it does not guarantee every worker stays busy 100% of the time.
 
-### 3.2. Publish/subscribe: mỗi nghiệp vụ nhận bản logic riêng
+### 3.2. Publish/subscribe: each domain gets its own logical copy
 
 ```mermaid
 flowchart LR
@@ -82,73 +82,73 @@ flowchart LR
     G3 --> C["Loyalty worker"]
 ```
 
-Trong **RocketMQ CLUSTERING**, các consumers **trong cùng group** chia tập messages đã subscribe; các **group khác nhau** theo dõi tiến độ độc lập và đều có thể nhận cùng một event. Tăng từ một lên ba email Pods trong **cùng group** không gửi ba emails; nó chia tải. Tạo **ba group email khác nhau** có thể khiến cả ba nhóm đều gửi email nếu cùng logic, gây side effect trùng nghiệp vụ.
+In **RocketMQ CLUSTERING**, consumers **within the same group** split subscribed messages; **different groups** track progress independently and each can receive the same event. Scaling email Pods from one to three in **the same group** does not send three emails; it shares the load. Creating **three separate email groups** would cause all three groups to send emails if running the same logic, producing duplicate business side effects.
 
-### 3.3. Chọn theo nhu cầu
+### 3.3. Choosing by requirement
 
-| Câu hỏi | Nếu có | Thiết kế |
+| Question | If yes | Design |
 | --- | --- | --- |
-| Một job chỉ cần một processor tại một thời điểm? | Có | SMQ queue hoặc một RocketMQ consumer group |
-| Một event cần nhiều hệ thống xử lý độc lập? | Có | Topic + mỗi domain một group hoặc nhiều SMQ subscriptions |
-| Cần routing theo pattern source/type/subject? | Có | EventBridge event bus/rules/targets |
-| Cần lưu log events dài, replay offsets và Kafka ecosystem? | Có | ApsaraMQ for Kafka theo partition/retention |
-| Cần thứ tự theo order ID? | Có | RocketMQ FIFO MessageGroup hoặc SMQ FIFO MessageGroupId |
-| Cần một global order mọi events? | Hiếm | Đánh giá cost/throughput, serial bottleneck và failure blocking |
+| Does one job need only one processor at a time? | Yes | SMQ queue or a single RocketMQ consumer group |
+| Must one event be processed independently by multiple systems? | Yes | Topic + one group per domain or multiple SMQ subscriptions |
+| Need routing by source/type/subject patterns? | Yes | EventBridge event bus/rules/targets |
+| Need long event log retention, offset replay, and Kafka ecosystem? | Yes | ApsaraMQ for Kafka sized by partitions/retention |
+| Need ordering by order ID? | Yes | RocketMQ FIFO MessageGroup or SMQ FIFO MessageGroupId |
+| Need one global order across all events? | Rare | Evaluate cost/throughput, serial bottleneck, and failure blocking |
 
-**Không chọn một topic cho mỗi user, mỗi order hay mỗi task** trừ khi chính sản phẩm/feature cho phép một mô hình lightweight phù hợp và đã có quota/cleanup. Với số lượng entity lớn, dùng key/message group để phân luồng trong topic chung.
+**Never create a topic per user, order, or task** unless the product/feature explicitly offers a fitting lightweight model with managed quotas and cleanup. For high entity counts, use keys/message groups to partition streams inside a shared topic.
 
-## 4. Alibaba Cloud có nhiều loại topic và queue, không phải một API duy nhất
+## 4. Alibaba Cloud has multiple topic and queue types, not one uniform API
 
-| Dịch vụ | Topic | Queue / đơn vị song song | Group/subscription | Hợp với |
+| Service | Topic | Queue / parallelism unit | Group/subscription | Best for |
 | --- | --- | --- | --- | --- |
-| **ApsaraMQ for RocketMQ 5.x** | Top-level message category, gắn message type | Các queues nội bộ do dịch vụ quản lý trong 5.x | Consumer group + topic/filter subscription | Microservice events, FIFO/order, delay, transaction |
-| **Simple Message Queue (SMQ, formerly MNS)** | Topic model để fan-out | Queue model là tài nguyên riêng, pull+visibility | Topic subscriptions tới Queue/HTTP endpoint | Work queue đơn giản, fan-out service-to-service |
-| **ApsaraMQ for Kafka** | Append log topic | **Partitions** cấu hình/sizing theo edition | Consumer groups với offsets per partition | Stream/log pipelines, replay và Kafka clients |
-| **EventBridge** | Event bus, không dùng RocketMQ topic semantics | Routing qua event rules/targets/event streams | Rule pattern + targets | SaaS/cloud events, integration và event routing |
+| **ApsaraMQ for RocketMQ 5.x** | Top-level message category tied to message type | Service-managed internal queues in 5.x | Consumer group + topic/filter subscription | Microservice events, FIFO/order, delay, transactions |
+| **Simple Message Queue (SMQ, formerly MNS)** | Topic model for fan-out | Queue model is a separate resource, pull+visibility | Topic subscriptions to Queue/HTTP endpoints | Simple work queues, service-to-service fan-out |
+| **ApsaraMQ for Kafka** | Append log topic | **Partitions** sized/configured per edition | Consumer groups with per-partition offsets | Stream/log pipelines, replay, and Kafka clients |
+| **EventBridge** | Event bus, does not use RocketMQ topic semantics | Routing via event rules/targets/event streams | Rule patterns + targets | SaaS/cloud events, integration, and event routing |
 
-Một số tên Alibaba Cloud từng xuất hiện dưới tên **MNS**, **Simple Message Queue**, hoặc **Lightweight Message Queue** trong documentation/UI theo thời điểm. Dùng tên sản phẩm/Console cụ thể trong runbook, không suy ra chúng chia sẻ SDK, visibility hay retry policy.
+Several Alibaba Cloud names have appeared as **MNS**, **Simple Message Queue**, or **Lightweight Message Queue** in documentation/UI over time. Use exact product/Console names in runbooks and do not assume they share SDKs, visibility, or retry policies.
 
-### 4.1. Vì sao tập trung RocketMQ 5.x?
+### 4.1. Why focus on RocketMQ 5.x?
 
-RocketMQ 5.x có khái niệm rõ về **Topic**, **MessageQueue**, **ConsumerGroup**, **Subscription**, **message type** và retry. Trong bản Alibaba Cloud 5.x, tạo topic bằng Console/API và **không bật auto-create topic**; đồng thời **số queues của một topic do dịch vụ tự phân bổ**, không tự cấu hình/thay đổi bằng thao tác Console như một số ví dụ RocketMQ OSS/4.x. Đừng copy tài liệu 4.x rồi cố chỉnh queue count trên bản 5.x.
+RocketMQ 5.x clearly defines **Topic**, **MessageQueue**, **ConsumerGroup**, **Subscription**, **message type**, and retries. In Alibaba Cloud 5.x, topics are created via Console/API with **auto-create topic disabled**; meanwhile, **the queue count of a topic is allocated automatically by the service**, not manually configured/changed in the Console like some RocketMQ OSS/4.x examples. Do not copy 4.x docs and try to adjust queue counts on 5.x.
 
-### 4.2. Các hướng triển khai không thể tự hoán đổi
+### 4.2. Implementations are not freely interchangeable
 
-- **RocketMQ ConsumerGroup** có server-side consumption state, filters và retry policy theo group, không tương đương tên **SMQ queue**.
-- **SMQ topic subscription** gửi đến queue/HTTP endpoint; một SMQ queue có nhiều competing consumers nhưng **không có API tương đương RocketMQ consumer group trên cùng queue**.
-- **Kafka ConsumerGroup** quản lý offsets cho các partitions; tăng consumers quá số partitions thường không cải thiện song song.
-- **EventBridge rule** match event pattern và chuyển tới target; rule không phải durable message topic để arbitrary consumer group replay từ offset bất kỳ.
+- **RocketMQ ConsumerGroup** has server-side consumption state, filters, and per-group retry policies; it is not equivalent to an **SMQ queue** name.
+- **SMQ topic subscription** delivers to queue/HTTP endpoints; an SMQ queue supports competing consumers, yet **has no API equivalent to multiple RocketMQ consumer groups reading the same queue**.
+- **Kafka ConsumerGroup** manages partition offsets; adding more consumers than partitions generally does not improve parallelism.
+- **EventBridge rules** match event patterns and forward to targets; rules are not durable message topics for arbitrary consumer groups to replay from any offset.
 
-## 5. Thiết kế topic từ bounded context, không từ tên class Java
+## 5. Design topics from bounded contexts, not Java class names
 
-Topic là hợp đồng lâu dài giữa producer và consumers. Nếu thay mỗi version DTO trong code bằng một topic mới, số topic/phí/phụ thuộc sẽ phình nhanh. Ngược lại, dồn mọi sự kiện toàn doanh nghiệp vào một topic với full access cho mọi consumer lại khó phân quyền, ownership và theo dõi.
+A topic is a long-lived contract between producers and consumers. Creating a new topic for every DTO version in code explodes topic counts, costs, and coupling. Conversely, dumping every enterprise event into one topic with open access for every consumer hurts permissions, ownership, and observability.
 
-### 5.1. Câu hỏi cần trả lời trước khi tạo topic
+### 5.1. Questions to answer before creating a topic
 
-1. **Business owner** là team nào? Order, Payment, Inventory hay Shipping?
-2. **Event hay command**? Có cần fan-out không hay một handler chịu trách nhiệm duy nhất?
-3. **Message type**: normal, FIFO, delay hay transaction? RocketMQ 5.x **mỗi topic chỉ hỗ trợ một message type**.
-4. **Tần suất và kích thước**: peak TPS, message bytes, burst, retention và replay requirement?
-5. **Thứ tự theo entity** nào: orderId, shipmentId, merchantId? Có hot keys không?
-6. **Consumer audiences** và chính sách chia quyền: team riêng, tenant isolation, PII classification?
-7. **Contract**: schema/event type/version, correlation ID, immutable event ID và backward compatibility?
-8. **Failure policy**: retry, poison message, DLQ/quarantine, ownership re-drive?
-9. **Lifecycle**: dev/staging/prod isolation, dữ liệu cũ và deprecation của topics/groups?
+1. Which team is the **business owner**? Order, Payment, Inventory, or Shipping?
+2. **Event or command**? Is fan-out needed, or does a single handler own execution?
+3. **Message type**: normal, FIFO, delay, or transaction? In RocketMQ 5.x, **each topic supports only one message type**.
+4. **Frequency and size**: peak TPS, message bytes, bursts, retention, and replay requirements?
+5. **Entity ordering scope**: orderId, shipmentId, merchantId? Are there hot keys?
+6. **Consumer audiences** and access policies: separate teams, tenant isolation, PII classification?
+7. **Contract**: schema/event type/version, correlation ID, immutable event ID, and backward compatibility?
+8. **Failure policy**: retry, poison messages, DLQ/quarantine, re-drive ownership?
+9. **Lifecycle**: dev/staging/prod isolation, stale data, and topic/group deprecation?
 
-### 5.2. Một bộ tài nguyên ví dụ cho Orders
+### 5.2. Sample resource set for Orders
 
-| Resource đề xuất | Message type / mode | Producer | Consumer group hoặc subscription | Mục đích |
+| Proposed resource | Message type / mode | Producer | Consumer group or subscription | Purpose |
 | --- | --- | --- | --- | --- |
-| `orders_events_normal_v1` | RocketMQ NORMAL | order-service | `cg_analytics_v1`, `cg_email_v1` | Event thông báo độc lập, tải lớn |
-| `orders_state_fifo_v1` | RocketMQ FIFO | order-service | `cg_order_projection_v1` ordered | Xử lý các transition theo orderId |
-| `orders_followup_delay_v1` | RocketMQ DELAY | order-service | `cg_timeout_checker_v1` | Kiểm tra quá hạn thanh toán |
-| `inventory_commands_v1` | RocketMQ NORMAL hoặc FIFO theo nghiệp vụ | order-service | `cg_inventory_executor_v1` | Owner thực hiện giữ hàng |
-| `image_jobs_v1` | SMQ standard queue | upload API | Competing image workers | Resize ảnh, một công việc |
-| `catalog_updates_v1` | EventBridge bus/rule | OSS/source adapter | FC target, SMQ queue | Routing theo event type/pattern |
+| `orders_events_normal_v1` | RocketMQ NORMAL | order-service | `cg_analytics_v1`, `cg_email_v1` | Independent notification events, high load |
+| `orders_state_fifo_v1` | RocketMQ FIFO | order-service | `cg_order_projection_v1` ordered | Process state transitions by orderId |
+| `orders_followup_delay_v1` | RocketMQ DELAY | order-service | `cg_timeout_checker_v1` | Check unpaid order expiry |
+| `inventory_commands_v1` | RocketMQ NORMAL or FIFO per business | order-service | `cg_inventory_executor_v1` | Owner executing stock reservation |
+| `image_jobs_v1` | SMQ standard queue | upload API | Competing image workers | Image resizing, single task |
+| `catalog_updates_v1` | EventBridge bus/rule | OSS/source adapter | FC target, SMQ queue | Routing by event type/pattern |
 
-Các tên là **ví dụ**, không phải tài nguyên đã tồn tại; cần kiểm tra quy tắc tên, số lượng topic/group và chi phí của từng instance. Nếu schema version v2 chỉ thêm trường optional, thường có thể giữ topic và cập nhật contract, không nhất thiết tạo topic mới.
+Names are **examples**, not existing resources; verify naming rules, topic/group limits, and per-instance costs. If schema v2 only adds optional fields, you can usually keep the topic and evolve the contract without creating a new topic.
 
-### 5.3. Quy tắc đặt tên và versioning
+### 5.3. Naming and versioning conventions
 
 ```text
 <domain>_<event-category>_<message-type>_v<major-version>
@@ -160,29 +160,29 @@ cg_email_notify_v1
 cg_inventory_reserve_v1
 ```
 
-Không đưa user email, customer phone, access token hoặc số thẻ vào tên topic/group hoặc message keys. Thường không đưa tenant ID vào tên **topic cho từng tenant** trừ khi có isolation requirement và quota/chi phí cho phép; tenant được kiểm tra theo app auth + message attributes, không chỉ bằng string prefix.
+Never include user emails, customer phone numbers, access tokens, or card numbers in topic/group names or message keys. Generally avoid putting tenant IDs into **per-tenant topic names** unless isolation requirements and quotas/costs justify it; enforce tenant checks via app auth and message attributes rather than string prefixes alone.
 
-### 5.4. Topic granularity: quá rộng và quá hẹp
+### 5.4. Topic granularity: too broad vs too narrow
 
-| Thiết kế | Hệ quả | Hướng cải thiện |
+| Design | Consequence | Improvement |
 | --- | --- | --- |
-| Một topic `all_events` chứa toàn công ty | Khó ACL, quota, filtering, schema ownership | Tách theo bounded context, sensitivity và message type |
-| Một topic cho mỗi orderId | Topic explosion, vận hành/chi phí quá lớn | Một domain topic, đặt MessageGroup=orderId nếu FIFO |
-| Một topic trộn NORMAL và FIFO | RocketMQ 5.x message type mismatch | Tách topic theo message type |
-| Một topic cho email success/failure/marketing với chung group | Khó cô lập privacy/rate limit/SLAs | Tách nhóm nghiệp vụ, filters hoặc topic khi cần security boundary |
-| Thay tên topic mỗi sprint | Khó deploy rolling, consumers lag/offset mất liên kết | Version schema và deprecation có kế hoạch |
+| One company-wide `all_events` topic | Hard to manage ACLs, quotas, filtering, schema ownership | Split by bounded context, sensitivity, and message type |
+| One topic per `orderId` | Topic explosion, excessive ops/cost | One domain topic, set `MessageGroup=orderId` for FIFO |
+| One topic mixing NORMAL and FIFO | RocketMQ 5.x message type mismatch | Split topics by message type |
+| One topic for email success/failure/marketing sharing one group | Hard to isolate privacy/rate limits/SLAs | Separate business groups, filters, or topics for security boundaries |
+| Renaming topics every sprint | Breaks rolling deploys, disconnects lag/offsets | Version schemas and plan deprecations |
 
-## 6. Queue và partition: điều gì thật sự quyết định tính song song?
+## 6. Queues and partitions: what really determines parallelism?
 
-### 6.1. RocketMQ queue bên trong topic
+### 6.1. RocketMQ queues inside a topic
 
-Một **RocketMQ topic** lưu message trong một hoặc nhiều **MessageQueue** nội bộ. Queue là đơn vị lưu trữ và phân phối, nhưng **RocketMQ 5.x Alibaba Cloud phân bổ số queue tự động**; ở Console/API 5.x không được chọn queue count. Tài liệu OSS hoặc 4.x có hướng dẫn `readQueueNums/writeQueueNums` không áp nguyên trạng cho 5.x managed.
+A **RocketMQ topic** stores messages across one or more internal **MessageQueues**. Queues are the unit of storage and distribution, yet **Alibaba Cloud RocketMQ 5.x allocates queue count automatically**; Console/API 5.x does not expose manual queue counts. OSS or 4.x guides showing `readQueueNums/writeQueueNums` do not carry over directly to managed 5.x.
 
-Khi dùng **FIFO**, producer gắn **MessageGroup** để giữ thứ tự nhóm message cùng aggregate; các groups khác nhau có thể chạy song song. SDK gRPC 5.x (một số version Java/C++) có tối ưu xử lý nhiều MessageGroups trong một MessageQueue, vì vậy không đơn giản dùng công thức `max consumers = queue count` cho mọi mode/SDK.
+With **FIFO**, producers attach a **MessageGroup** to preserve ordering within the same aggregate; distinct groups can run concurrently. The 5.x gRPC SDK (certain Java/C++ versions) optimizes processing multiple MessageGroups within one MessageQueue, so do not assume the naive formula `max consumers = queue count` for every mode/SDK.
 
-### 6.2. Kafka partition
+### 6.2. Kafka partitions
 
-**Kafka topic** có số partitions cấu hình theo quota/edition. Mỗi partition là log có offsets theo thứ tự; consumer group phân phối partitions cho các members, vì vậy trong một consumer group nếu có **4 partitions và 10 consumers**, ở trạng thái ổn định thường có nhiều consumers idle cho topic đó. Cách chia depends on assignment, multi-topic subscriptions và sticky rebalances.
+A **Kafka topic** has a partition count configured within quotas/edition. Each partition is an ordered offset log; a consumer group distributes partitions across its members, so if a group has **4 partitions and 10 consumers**, several consumers stay idle for that topic at steady state. Distribution depends on assignment strategy, multi-topic subscriptions, and sticky rebalances.
 
 ```text
 Kafka topic: orders-events, 4 partitions
@@ -196,13 +196,13 @@ Consumer group cg-email, 2 consumers:
   Consumer E -> partition 1, 3
 ```
 
-Hai groups có **offsets riêng**, không chặn nhau; trong cùng group, mỗi partition tại một thời điểm có một owner consumer. Kafka ordering là **within partition**, không phải toàn topic. Đặt producer record key `orderId` để các events của cùng order cùng partition theo partitioner phù hợp, và kiểm tra tác động khi tăng partition count (mapping key có thể thay đổi).
+Both groups keep **separate offsets** without blocking each other; within one group, each partition has one owner consumer at a time. Kafka ordering holds **within a partition**, not across the whole topic. Set producer record key `orderId` so events for the same order share a partition via the partitioner, and assess impact before expanding partition count (key mapping can change).
 
-### 6.3. SMQ queue
+### 6.3. SMQ queues
 
-**SMQ queue** là tài nguyên độc lập cho competing workers, dùng `ReceiveMessage`, visibility timeout và `DeleteMessage`. Đây không phải Kafka partition log có offset để nhiều consumer groups đọc lại cùng queue. Nếu cần fan-out, dùng **SMQ topic + nhiều subscriptions tới các queues khác nhau**, rồi mỗi queue có bộ worker riêng.
+An **SMQ queue** is an independent resource for competing workers using `ReceiveMessage`, visibility timeout, and `DeleteMessage`. It is not a Kafka partition log with offsets for multiple consumer groups to replay from the same queue. For fan-out, use an **SMQ topic + multiple subscriptions to separate queues**, each with its own worker pool.
 
-### 6.4. Mở rộng đúng giới hạn
+### 6.4. Scaling within real bottlenecks
 
 ```text
 Processing capacity ≈ min(
@@ -214,13 +214,13 @@ Processing capacity ≈ min(
 )
 ```
 
-Đây là mô hình tư duy, không phải công thức benchmark chính xác. Tăng 20 Pods không có ích nếu tất cả chờ một MessageGroup FIFO hoặc destination RDS chỉ chịu 100 transactions/s. **Hot entity key** cần chiến lược riêng, không chỉ tăng consumer replicas.
+This is a mental model, not a precise benchmark formula. Adding 20 Pods does nothing if all work queues behind one FIFO MessageGroup or the destination RDS only handles 100 transactions/s. **Hot entity keys** require dedicated strategies, not just more consumer replicas.
 
-## 7. Thiết kế consumer group: mỗi nghiệp vụ một tiến độ độc lập
+## 7. Designing consumer groups: independent progress per business domain
 
-Trong **ApsaraMQ for RocketMQ 5.x**, **ConsumerGroup** là tài nguyên logic gồm nhiều consumers có chung subscription behavior và retry/delivery settings; group không phải một process. Group lưu tiến độ tiêu thụ theo subscription, giúp group khác xử lý độc lập và consumer restart tiếp tục theo chính sách broker.
+In **ApsaraMQ for RocketMQ 5.x**, a **ConsumerGroup** is a logical resource grouping consumers that share subscription behavior and retry/delivery settings; a group is not a single process. The group stores consumption progress per subscription, allowing other groups to process independently and restarted consumers to resume per broker policy.
 
-### 7.1. Đúng và sai khi mở rộng consumers
+### 7.1. Right and wrong ways to scale consumers
 
 ```text
 Topic: orders_events_normal_v1
@@ -229,47 +229,47 @@ Group cg_email_v1:
   Pod email-1
   Pod email-2
   Pod email-3
-  -> chia công việc email, không phát 3 emails trên mỗi event
+  -> shares email work; does NOT send 3 emails per event
 
 Group cg_analytics_v1:
   Pod analytics-1
-  -> nhận luồng events riêng, không dùng chung tiến độ cg_email
+  -> receives its own event stream, separate from cg_email progress
 ```
 
-**Anti-pattern:** hai dịch vụ `email-service` và `analytics-service` cùng cấu hình `cg_orders_v1`. Khi chúng join một group, broker coi chúng là các workers **thay thế nhau**. Event có thể đến analytics mà email không nhận, hoặc ngược lại. Muốn mỗi dịch vụ xử lý sự kiện, **tạo group khác nhau**.
+**Anti-pattern:** `email-service` and `analytics-service` both configured with `cg_orders_v1`. Joining the same group makes the broker treat them as **interchangeable** workers. An event might go to analytics without reaching email, or vice versa. To ensure each service processes events, **create distinct groups**.
 
-### 7.2. Quy tắc đặt group
+### 7.2. Group design rules
 
-| Tiêu chí | Khuyến nghị | Vì sao |
+| Criterion | Recommendation | Why |
 | --- | --- | --- |
-| Ranh giới chức năng | `cg_email_notify_v1`, `cg_inventory_projection_v1` | Mỗi domain độc lập backlog, retry, SLA |
-| Một deployment nhiều replicas | Cùng Group ID và cùng subscriptions | Scale-out đúng semantics |
-| Dev/staging/prod | Group riêng theo environment/instance | Không chia tiến độ và dữ liệu test |
-| Multiple versions rolling deploy | Giữ logic subscription tương thích | Tránh 2 versions subscribe filter khác nhau |
-| Failure policy | Group riêng cho workload có retry/ordering khác | Không ép email retry policy lên stock |
-| Security boundary | Resource policy/credential riêng khi cần | Group ID tự nó không cô lập data tenants |
+| Functional boundary | `cg_email_notify_v1`, `cg_inventory_projection_v1` | Each domain has independent backlog, retry, SLA |
+| One deployment, multiple replicas | Same Group ID and identical subscriptions | Scales out with right semantics |
+| Dev/staging/prod | Separate groups per environment/instance | Avoid sharing progress or test data |
+| Rolling deploy across versions | Keep subscription logic compatible | Prevent two versions subscribing to different filters |
+| Failure policy | Separate groups for differing retry/ordering needs | Avoid forcing email retry rules onto stock |
+| Security boundary | Separate resource policies/credentials when needed | A Group ID alone does not isolate tenant data |
 
-Group ID là **hợp đồng vận hành**: đổi Group ID có thể tạo tiến độ mới, ảnh hưởng vị trí bắt đầu consume của group mới. Không đổi group ID chỉ để sửa tên biến trong code.
+A Group ID is an **operational contract**: changing a Group ID creates new progress and affects where the new group starts consuming. Never rename a group ID just to tidy a variable name in code.
 
-### 7.3. Những thông số gắn với group trong RocketMQ 5.x
+### 7.3. Group-bound settings in RocketMQ 5.x
 
-Tài liệu RocketMQ 5.x nêu **delivery order** (Concurrent hoặc Ordered), **consumption retry policy** (max count, backoff/interval) và **consumption pattern** được quản lý ở group level theo mode mới. Một số thiết lập **không thể sửa sau khi tạo group**, ví dụ delivery order; khi cần đổi semantics có thể phải tạo group mới và lập kế hoạch tiến độ/rollout.
+RocketMQ 5.x docs specify that **delivery order** (Concurrent or Ordered), **consumption retry policy** (max count, backoff/interval), and **consumption pattern** are managed at the group level in the new model. Some settings **cannot be modified after group creation**, such as delivery order; changing semantics may require creating a new group and planning progress/rollout.
 
-**Tương thích SDK:** nếu dùng client Remoting 3.x/4.x hoặc SDK cũ với broker 5.x, retry/order settings có thể vẫn lấy từ **client side** chứ không phải group server-side. Kiểm tra protocol + SDK matrix trước khi kết luận Console policy đang được thực thi.
+**SDK compatibility:** if using legacy 3.x/4.x Remoting clients against a 5.x broker, retry/order settings may still come from the **client side** rather than server-side group settings. Check the protocol + SDK matrix before assuming Console policies are active.
 
-### 7.4. CLUSTERING và LITE_SELECTIVE
+### 7.4. CLUSTERING and LITE_SELECTIVE
 
-Mô hình thông thường **CLUSTERING** đòi **mọi consumer trong cùng group đăng ký giống hệt tập topics và filter expressions**. Một group có thể subscribe nhiều topics, nhưng tất cả members phải nhất quán.
+Standard **CLUSTERING** mode requires **every consumer in the same group to subscribe to the exact same set of topics and filter expressions**. A group can subscribe to multiple topics, provided all members stay consistent.
 
-RocketMQ 5.x còn có **Lite topic / LITE_SELECTIVE** cho lightweight topic model: members trong cùng group có thể subscribe các Lite topics khác nhau theo cơ chế riêng và yêu cầu **ordered delivery**. Đây là **ngoại lệ có phạm vi**, không phải lý do dùng subscriptions không nhất quán trên group CLUSTERING thông thường.
+RocketMQ 5.x also introduces **Lite topic / LITE_SELECTIVE** for lightweight topic models: members in the same group can subscribe to different Lite topics under its rules and require **ordered delivery**. This is a **scoped exception**, not a license to run inconsistent subscriptions on normal CLUSTERING groups.
 
-## 8. Subscription: topic nào, filter nào, ai được nhận?
+## 8. Subscriptions: which topic, which filter, who receives?
 
-**Subscription** là quan hệ giữa một consumer group và topic kèm filter để broker quyết định messages nào được gửi đến group; trong RocketMQ, subscription state cũng liên quan đến việc theo dõi tiến độ tiêu thụ của group. **Đừng nhầm subscription là tài khoản bảo mật**: broker-side filter không thay thế authorization và data access checks.
+A **Subscription** binds a consumer group to a topic plus a filter so the broker decides which messages go to that group; in RocketMQ, subscription state also ties into tracking group consumption progress. **Do not treat subscriptions as security boundaries**: broker-side filtering does not replace authorization and data access checks.
 
-### 8.1. TAG filtering: đơn giản và chi phí thấp
+### 8.1. TAG filtering: simple and low-cost
 
-Producer gắn một TAG như `ORDER_PAID`, `ORDER_CANCELLED`, `ORDER_CREATED`; consumer group subscribe tag cụ thể hoặc nhiều tags theo cú pháp được hỗ trợ. Tags được đánh giá trên broker để giảm traffic tới consumer không cần các message khác loại.
+Producers attach a TAG such as `ORDER_PAID`, `ORDER_CANCELLED`, `ORDER_CREATED`; consumer groups subscribe to a specific tag or multiple tags using supported syntax. Tags are evaluated on the broker to reduce traffic sent to consumers that do not need other message types.
 
 ```text
 Topic orders_events_normal_v1
@@ -279,57 +279,57 @@ Topic orders_events_normal_v1
 
 cg_email_v1 -> TAG ORDER_PAID
 cg_refund_audit_v1 -> TAG ORDER_CANCELLED
-cg_analytics_v1 -> TAG * (đọc tất cả business events hợp lệ)
+cg_analytics_v1 -> TAG * (reads all valid business events)
 ```
 
-**Không dùng TAG làm nguồn duy nhất cho business truth.** Payload cũng cần `eventType` và `schemaVersion` để consumer validate và hiểu hợp đồng; tags có thể bị cấu hình sai hoặc producer publish sai topic.
+**Do not use TAG as the sole source of business truth.** Payloads also need `eventType` and `schemaVersion` so consumers can validate and interpret contracts; tags can be misconfigured or producers can publish to the wrong topic.
 
-### 8.2. SQL92 filtering: kết hợp nhiều attributes
+### 8.2. SQL92 filtering: combining multiple attributes
 
-RocketMQ 5.x hỗ trợ **SQL92 filter** trên **user-defined message properties**, với điều kiện/mức hỗ trợ tùy SDK và instance:
+RocketMQ 5.x supports **SQL92 filtering** over **user-defined message properties**, subject to SDK and instance support:
 
 ```sql
--- Biểu thức filter minh họa, KHÔNG phải câu SELECT chạy trên RDS:
+-- Illustrative filter expression, NOT a SELECT query run on RDS:
 eventType = 'OrderPaid' AND region = 'vn-south'
 ```
 
-Producer phải khai báo đúng message properties (string/numeric types và casing) trước khi publish. Nếu có `region` trong JSON body nhưng **không gắn vào properties**, broker không thể tự đọc JSON body để áp filter kiểu trên. Kiểm tra cú pháp `AND/OR/IN/IS NULL`, restrictions và hiệu năng của phiên bản đang dùng trước khi triển khai.
+Producers must set those message properties explicitly (matching string/numeric types and casing) before publishing. If `region` lives inside the JSON body but is **not attached as a property**, the broker cannot parse the JSON body to apply such filters. Verify `AND/OR/IN/IS NULL` syntax, restrictions, and performance on your version before deploying.
 
-### 8.3. Lỗi subscription inconsistency cực kỳ nguy hiểm
+### 8.3. Dangerous subscription inconsistency bug
 
 ```text
-SAI: cùng cg_email_v1
+WRONG: same cg_email_v1
   Pod email-A -> orders_events_normal_v1, TAG=ORDER_PAID
   Pod email-B -> orders_events_normal_v1, TAG=ORDER_CREATED
 
-ĐÚNG: cùng cg_email_v1
+RIGHT: same cg_email_v1
   Pod email-A -> orders_events_normal_v1, TAG=ORDER_PAID
   Pod email-B -> orders_events_normal_v1, TAG=ORDER_PAID
 
-Nếu muốn 2 filters khác nhau:
-  cg_email_paid_v1 và cg_email_created_v1
+If 2 different filters are needed:
+  cg_email_paid_v1 and cg_email_created_v1
 ```
 
-Theo tài liệu Alibaba Cloud, subscriptions khác nhau trong **cùng CLUSTERING group** có thể gây tiêu thụ bất thường và bỏ lỡ messages. Khi rolling deployment, cả phiên bản cũ/mới phải có **cùng topic list và filter expressions** hoặc dùng migration group tách biệt. Kiểm tra **Group details → Subscriptions → View Distribution** khi nghi có mismatch.
+According to Alibaba Cloud documentation, mismatched subscriptions within **the same CLUSTERING group** can cause abnormal consumption and dropped messages. During rolling deployments, old and new versions must keep **the exact same topic list and filter expressions** or use a separate migration group. Check **Group details → Subscriptions → View Distribution** when suspecting a mismatch.
 
-### 8.4. Vì sao group A không nhận `OrderPaid` dù topic có message?
+### 8.4. Why isn't group A receiving `OrderPaid` even though the topic has messages?
 
-Các khả năng:
+Possible causes:
 
-- Group chưa subscribe topic, filter tag sai kiểu chữ hoặc property không tồn tại.
-- Group mới chưa có tiến độ/starting position mong muốn; không nhất thiết được replay mọi lịch sử từ lúc tạo topic.
-- Message đã hết retention hoặc chưa xuất hiện trong Region/instance đó.
-- Producer gửi sai message type/topic, lỗi send nhưng app không xử lý.
-- Một số consumers cùng group đăng ký filters khác nhau, gây inconsistency.
-- Group bị throttle, consumers offline, retry nhiều, message chưa được ack.
+- The group is not subscribed to the topic, the tag filter has a case mismatch, or a property does not exist.
+- A new group's initial progress/starting position may skip earlier events; it does not necessarily replay history from topic creation.
+- The message expired past retention or is in a different Region/instance.
+- The producer sent to the wrong message type/topic or ignored a send error.
+- Consumers in the same group registered different filters, causing inconsistency.
+- The group is throttled, consumers are offline, or retries/unacked deliveries stalled consumption.
 
-Hãy xác minh **trace theo MessageId/Keys**, producer send result, topic, group subscription, broker timestamps và lag, thay vì chỉ nhìn ứng dụng không có log rồi kết luận broker làm mất.
+Verify via **traces by MessageId/Keys**, producer send results, topic, group subscriptions, broker timestamps, and lag rather than seeing empty app logs and blaming the broker for dropping data.
 
-## 9. Subscription trong SMQ/MNS và EventBridge khác RocketMQ thế nào?
+## 9. How subscriptions in SMQ/MNS and EventBridge differ from RocketMQ
 
-### 9.1. SMQ topic subscriptions: fan-out đến queues hoặc HTTP
+### 9.1. SMQ topic subscriptions: fan-out to queues or HTTP
 
-SMQ **Topic Model** cho phép publish một message và tạo **mỗi subscription riêng** đến queue hoặc HTTP(S) endpoint, có **filtering tag** và retry policy cho việc push:
+SMQ's **Topic Model** publishes one message and creates **separate subscriptions** to queues or HTTP(S) endpoints, with **filtering tags** and push retry policies:
 
 ```mermaid
 flowchart TD
@@ -344,13 +344,13 @@ flowchart TD
     Q2 --> C2["Email workers"]
 ```
 
-Mỗi target queue có **visibility timeout/retention** riêng và competing workers. Nếu push vào queue thành công rồi consumer của queue thất bại, lỗi thuộc **giai đoạn nhận/xử lý queue**, không phải topic subscription push nữa.
+Each target queue has its own **visibility timeout/retention** and competing workers. If pushing to the queue succeeds and the queue consumer fails later, that failure belongs to **queue receive/processing**, no longer topic subscription push.
 
-**SMQ subscription filter tag** có phạm vi đơn giản hơn RocketMQ SQL92 và EventBridge event pattern. HTTP subscription cần **xác thực signature của push requests**, bảo vệ HTTPS, timeout, retry và tránh endpoint công khai vô kiểm soát. Đừng tạo một HTTP endpoint rồi tin payload vì “nó đến từ cloud”.
+**SMQ subscription filter tags** are simpler in scope than RocketMQ SQL92 and EventBridge event patterns. HTTP subscriptions require **verifying push request signatures**, HTTPS protection, timeouts, retries, and avoiding wide-open public endpoints. Never trust an HTTP payload just because "it came from the cloud."
 
 ### 9.2. EventBridge: event bus + rules + targets
 
-EventBridge sử dụng **event bus**, **event rules** và **targets**. Mỗi rule match **event pattern** (source, type, subject, content fields theo mode hỗ trợ) và chuyển event đến những targets được cấu hình như Function Compute, message queue hoặc HTTP. Tài liệu năm 2026 nêu mỗi rule hỗ trợ tới **5 targets** cùng Region trong những trường hợp được mô tả; dùng nhiều rules khi cần topology phức tạp.
+EventBridge uses **event buses**, **event rules**, and **targets**. Each rule matches an **event pattern** (source, type, subject, content fields by supported mode) and forwards events to configured targets such as Function Compute, message queues, or HTTP. 2026 docs specify each rule supports up to **5 targets** in the same Region in described modes; use multiple rules for more complex topologies.
 
 ```json
 {
@@ -366,25 +366,25 @@ EventBridge sử dụng **event bus**, **event rules** và **targets**. Mỗi ru
 }
 ```
 
-Đây là **CloudEvents-style event envelope minh họa**, không phải cấu hình EventBridge rule/payload yêu cầu copy nguyên trạng. **EventBridge event filtering** khác RocketMQ TAG/SQL92; khi chuyển sản phẩm phải thiết kế lại rules và kiểm tra những trường dùng làm pattern.
+This is an **illustrative CloudEvents-style event envelope**, not a literal EventBridge rule/payload config to copy verbatim. **EventBridge event filtering** differs from RocketMQ TAG/SQL92; when migrating products, redesign rules and verify the fields used in patterns.
 
-### 9.3. Chọn fan-out qua broker hay event bus?
+### 9.3. Choosing fan-out via broker or event bus?
 
-| Nhu cầu | RocketMQ topic + groups | SMQ topic + queues | EventBridge |
+| Requirement | RocketMQ topic + groups | SMQ topic + queues | EventBridge |
 | --- | --- | --- | --- |
-| Nhiều microservices tiêu thụ độc lập | Phù hợp | Phù hợp | Phù hợp cho routing |
-| Consumer group offset/backlog | Có theo RocketMQ | Mỗi queue giữ own visible/invisible messages | Tùy target, không có group offset như Kafka |
-| Ordered stream theo aggregate | FIFO MessageGroup | FIFO topic/queue MessageGroupId | Cần kiểm tra target/route, không mặc định strict order |
-| Broker TAG/SQL92 | Có, theo group/mode | Tag cơ bản | Event pattern |
-| HTTP destination trực tiếp | Thường qua app adapter/bridge | Có subscription HTTP push | Có targets theo rule |
-| Sai target và retry | Group retry/DLQ | Subscription push retry + queue retry | Rule/stream retry và DLQ theo mode |
-| Replay dữ liệu cũ | Theo retention, subscription tiến độ | Queue messages chưa xóa, topic retention riêng | Phụ thuộc event retention/archive/target, không là Kafka log |
+| Multiple microservices consuming independently | Suitable | Suitable | Suitable for routing |
+| Consumer group offset/backlog | Yes, RocketMQ-managed | Each queue holds own visible/invisible messages | Depends on target; no Kafka-style group offsets |
+| Ordered stream per aggregate | FIFO MessageGroup | FIFO topic/queue MessageGroupId | Check target/route; no strict order by default |
+| Broker TAG/SQL92 | Yes, by group/mode | Basic tag | Event pattern |
+| Direct HTTP destination | Usually via app adapter/bridge | HTTP push subscription | Rule targets |
+| Target failures and retries | Group retry/DLQ | Subscription push retry + queue retry | Rule/stream retry and DLQ by mode |
+| Replaying old data | By retention, subscription progress | Undeleted queue messages; separate topic retention | Depends on event retention/archive/target; not a Kafka log |
 
-## 10. Event contract: message key, headers, schema version và PII
+## 10. Event contract: message key, headers, schema version, and PII
 
-Hãy coi một message là một **API bất đồng bộ**. Nó phải có rõ **ai tạo**, **nội dung đã xảy ra**, **ID nghiệp vụ**, **schema version**, **correlation ID** và **thời gian sự kiện**, thay vì chỉ gửi string `"PAID"`.
+Treat a message as an **asynchronous API**. It must clearly carry **who produced it**, **what happened**, **business ID**, **schema version**, **correlation ID**, and **event time**, instead of just sending the string `"PAID"`.
 
-### 10.1. Envelope khuyến nghị
+### 10.1. Recommended envelope
 
 ```json
 {
@@ -406,86 +406,86 @@ Hãy coi một message là một **API bất đồng bộ**. Nó phải có rõ 
 }
 ```
 
-Đây là **JSON application envelope**, không phải bắt buộc của RocketMQ/SMQ/Kafka. `eventId` nên duy nhất và **ổn định khi producer retry**, `aggregateVersion` giúp phát hiện out-of-order, `correlationId` nối traces xuyên services. Không log payload chứa email, phone, card data hoặc AccessKey; event có thể xuất hiện trong broker traces, DLQ và audit.
+This is an **application JSON envelope**, not a mandatory format of RocketMQ/SMQ/Kafka. `eventId` should be unique and **stable across producer retries**, `aggregateVersion` detects out-of-order arrivals, and `correlationId` links traces across services. Do not put emails, phone numbers, card data, or AccessKeys in payloads; events may appear in broker traces, DLQs, and audits.
 
-### 10.2. Message key, TAG, property và MessageGroup là các trường khác nhau
+### 10.2. Message key, TAG, properties, and MessageGroup are distinct fields
 
-| Trường | Mục đích | Giá trị mẫu |
+| Field | Purpose | Sample value |
 | --- | --- | --- |
-| Broker message key / `Keys` | Truy tìm messages và join logs; không thay unique DB constraint | `evt-order-1001-paid-v1` |
-| TAG | Phân loại để broker-side filter | `ORDER_PAID` |
-| User properties | Filter SQL92 / routing attributes nếu hỗ trợ | `region=vn-south`, `schemaVersion=1` |
-| `MessageGroup` (FIFO) | Giữ thứ tự trong aggregate | `order:1001` |
+| Broker message key / `Keys` | Locate messages and join logs; does not replace DB unique constraint | `evt-order-1001-paid-v1` |
+| TAG | Classification for broker-side filtering | `ORDER_PAID` |
+| User properties | SQL92 filter / routing attributes if supported | `region=vn-south`, `schemaVersion=1` |
+| `MessageGroup` (FIFO) | Preserves order within an aggregate | `order:1001` |
 | Application `eventId` | Idempotency key | `evt-order-1001-paid-v1` |
-| `correlationId` | Phân tích trace end-to-end | `corr-checkout-1001` |
+| `correlationId` | End-to-end trace analysis | `corr-checkout-1001` |
 
-Broker `MessageId` có thể khác sau mỗi lần producer send retry, nên **không dùng MessageId duy nhất của broker làm toàn bộ business idempotency key** nếu cùng một event có thể được publish lại.
+A broker `MessageId` can change on each producer send retry, so **never rely solely on the broker's MessageId as your business idempotency key** if the same event can be republished.
 
-### 10.3. Tương thích schema
+### 10.3. Schema compatibility
 
-- Thêm **optional field** có default hợp lý thường giữ được backward compatibility; consumers cũ bỏ qua unknown fields.
-- Đổi `paidAmount` từ string decimal sang float hoặc đổi ý nghĩa gross → net là **breaking change** dù JSON parse vẫn thành công.
-- Đổi event name `OrderPaid` thành `PaymentCaptured` cần mapping/version/deprecation và rollout consumer hợp lý.
-- Cần chuẩn hóa `UTC` event time và timezone khi báo cáo theo địa phương.
-- Bỏ PII/token không cần thiết, ưu tiên IDs hoặc OSS object URI với quyền truy cập giới hạn khi payload lớn.
+- Adding an **optional field** with a sensible default typically preserves backward compatibility; older consumers ignore unknown fields.
+- Changing `paidAmount` from decimal string to float or changing gross → net semantics is a **breaking change** even if JSON still parses.
+- Renaming `OrderPaid` to `PaymentCaptured` requires mapping/versioning/deprecation and coordinated consumer rollouts.
+- Standardize on `UTC` event times and convert time zones only for local reporting.
+- Strip unnecessary PII/tokens; prefer IDs or scoped OSS object URIs for large payloads.
 
-## 11. FIFO ordering và cách chọn MessageGroup hợp lý
+## 11. FIFO ordering and choosing an appropriate MessageGroup
 
-Thứ tự **toàn bộ topic** và thứ tự **trên từng order** là hai yêu cầu rất khác nhau. Trong RocketMQ FIFO 5.x, producer gửi message đến topic loại **FIFO** với `MessageGroup`, consumer group cấu hình **Ordered Delivery**. Những messages **trong cùng MessageGroup** được xử lý theo thứ tự, trong khi các groups khác nhau có thể song song.
+**Topic-wide** ordering and **per-order** ordering are very different requirements. In RocketMQ 5.x FIFO, producers send to a **FIFO** topic with a `MessageGroup`, and the consumer group is configured for **Ordered Delivery**. Messages **within the same MessageGroup** are processed in order, while different groups can run in parallel.
 
 ```text
 MessageGroup "order:1001": Created -> Paid -> Shipped
 MessageGroup "order:1002": Created -> Cancelled
 
-Cần giữ:
-  Created(1001) trước Paid(1001) trước Shipped(1001)
-Không bắt buộc:
-  mọi event(1001) phải chạy trước mọi event(1002)
+Required:
+  Created(1001) before Paid(1001) before Shipped(1001)
+Not required:
+  all events(1001) must finish before any event(1002)
 ```
 
-### 11.1. Kiểu message RocketMQ 5.x phải khớp topic
+### 11.1. RocketMQ 5.x message type must match topic type
 
-| Topic type | Khi dùng | Điều cần lưu ý |
+| Topic type | When to use | Notes |
 | --- | --- | --- |
-| **NORMAL** | Events/commands không yêu cầu strict order | Ưu tiên throughput, concurrent consumption |
-| **FIFO** | State transitions theo aggregate key | Producer bắt buộc message group, group ordered delivery |
-| **DELAY** | Kiểm tra timeout, scheduled action | Không coi delay là timer chính xác tuyệt đối hoặc long-term scheduler |
-| **TRANSACTION** | Cần phối hợp local transaction và message publication theo RocketMQ protocol | Phải implement local transaction status check, không giống DB distributed 2PC tự động |
-| **LITE** | Lightweight topic model theo phiên bản hỗ trợ | Khác subscription CLUSTERING thường, có giới hạn riêng |
+| **NORMAL** | Events/commands without strict ordering requirements | Prioritizes throughput, concurrent consumption |
+| **FIFO** | State transitions per aggregate key | Producer must set message group; group ordered delivery |
+| **DELAY** | Timeout checks, scheduled actions | Not a sub-millisecond timer or long-term scheduler |
+| **TRANSACTION** | Coordinating local DB transactions and message publication via RocketMQ protocol | Must implement local transaction status checker; not automatic distributed 2PC SQL |
+| **LITE** | Lightweight topic model per supported version | Differs from standard CLUSTERING subscriptions, has distinct limits |
 
-**Không gửi FIFO hoặc DELAY message vào NORMAL topic** và kỳ vọng tính năng đặc biệt vẫn hoạt động. Tài liệu Alibaba Cloud nhấn mạnh mỗi topic chỉ hỗ trợ đúng message type; mismatch có thể gây lỗi hoặc mất semantics khi broker thay node/migration.
+**Never send FIFO or DELAY messages into a NORMAL topic** expecting special features to work. Alibaba Cloud docs stress that each topic supports only one message type; mismatches can cause errors or lost semantics during broker node changes/migrations.
 
-### 11.2. Hot MessageGroup tạo head-of-line blocking
+### 11.2. Hot MessageGroups create head-of-line blocking
 
-Nếu mọi inventory updates dùng `MessageGroup=inventory`, toàn bộ SKU bị dồn vào một chuỗi. Nếu một message thất bại và retry kéo dài, các messages sau trong cùng group có thể bị chặn theo ordering guarantee.
+If every inventory update uses `MessageGroup=inventory`, all SKUs queue behind a single serial stream. If one message fails and retries for minutes, all subsequent messages in that group wait behind the ordering guarantee.
 
-Chọn `MessageGroup=orderId` cho order state machine, `shipmentId` cho shipping transitions hoặc `skuId` cho SKU inventory stream **nếu thứ tự trong SKU là bắt buộc**. Nếu một SKU flash sale quá hot, cần cải tiến business (serialize qua queue, allocate stock buckets, idempotency) thay vì tùy ý tách key và phá thứ tự.
+Use `MessageGroup=orderId` for order state machines, `shipmentId` for shipping transitions, or `skuId` for SKU inventory streams **when per-SKU ordering is mandatory**. If one flash-sale SKU gets extremely hot, redesign the business flow (queue serialization, allocated stock buckets, idempotency) rather than arbitrarily splitting the key and breaking order.
 
-### 11.3. Thứ tự producer gửi và trạng thái thật
+### 11.3. Producer send order and true state
 
-Trong một nhóm, FIFO đảm bảo thứ tự theo **thứ tự broker nhận messages trong cùng group**, không tự sửa nếu hai producer đồng thời gửi `OrderCancelled` và `OrderPaid` sai business sequence. Producer/outbox phải có **aggregateVersion** hoặc nguồn trình tự xác thực, consumer kiểm tra transition `CREATED → PAID → SHIPPED`.
+Within a group, FIFO preserves the **order in which the broker receives messages for that group**; it cannot correct concurrent producers sending `OrderCancelled` and `OrderPaid` out of business order. Producers/outboxes need **`aggregateVersion`** or an authoritative sequencer, and consumers must enforce `CREATED → PAID → SHIPPED` transitions.
 
-Không dựa hoàn toàn vào broker FIFO để cưỡng chế các business invariants như “không giao hàng sau khi hủy”. State machine ở RDS/PolarDB vẫn phải reject illegal transitions.
+Never rely solely on broker FIFO to enforce business invariants like "do not ship after cancellation." The RDS/PolarDB state machine must still reject illegal transitions.
 
-### 11.4. SMQ FIFO cũng dùng MessageGroupId nhưng khác protocol
+### 11.4. SMQ FIFO also uses MessageGroupId but follows a different protocol
 
-SMQ có **FIFO queues/topics** khi phiên bản và Region hỗ trợ. Producer cần gắn `MessageGroupId`, sau khi một message trong group được nhận nhưng chưa confirm/delete, những messages tiếp theo cùng group bị chặn; các groups khác nhau được phục vụ song song. Không nhầm **SMQ `MessageGroupId`** với **RocketMQ `MessageGroup`** rồi reuse SDK parameters nguyên dạng.
+SMQ offers **FIFO queues/topics** in supported versions and Regions. Producers pass `MessageGroupId`; once a message in a group is received and not yet confirmed/deleted, subsequent messages in that group wait, while different groups run concurrently. Do not confuse **SMQ `MessageGroupId`** with **RocketMQ `MessageGroup`** or reuse SDK parameters verbatim.
 
-## 12. Publisher reliability: gửi message không được làm rơi transaction
+## 12. Publisher reliability: never drop events after a transaction
 
 ### 12.1. Dual-write problem
 
-Xét API thanh toán:
+Consider a payment API:
 
 ```text
-1. UPDATE orders SET status='PAID' trong RDS.
-2. COMMIT thành công.
-3. Producer gửi OrderPaid tới RocketMQ.
+1. UPDATE orders SET status='PAID' in RDS.
+2. COMMIT succeeds.
+3. Producer sends OrderPaid to RocketMQ.
 ```
 
-Nếu service crash giữa bước 2 và 3, DB đã lưu `PAID` nhưng không hề có event. Đổi thứ tự (gửi trước DB commit) lại tạo nguy cơ email/loyalty nhận sự kiện về một order cuối cùng bị rollback. **Broker gửi thành công và database commit thành công là hai hệ thống giao dịch khác nhau**, không thể đồng nhất bằng một `try/catch`.
+If the service crashes between steps 2 and 3, the DB records `PAID` yet no event ever exists. Reversing the order (sending before DB commit) risks notifying email/loyalty about an order that later rolls back. **Broker send success and database commit belong to two separate transactional systems** and cannot be unified with a `try/catch`.
 
-### 12.2. Transactional outbox: lựa chọn phổ biến với RDS/PolarDB
+### 12.2. Transactional outbox: the standard choice for RDS/PolarDB
 
 ```mermaid
 flowchart LR
@@ -498,10 +498,10 @@ flowchart LR
     CG --> INBOX["Consumer inbox/dedup ledger"]
 ```
 
-Trong **một transaction RDS**, ứng dụng vừa đổi trạng thái order, vừa ghi hàng `outbox_events`. Một dispatcher sau commit đọc outbox, publish tới broker, ghi nhận send result và retry khi lỗi. Cách này bảo đảm một business transaction thành công có **bản ghi event bền vững** để phát lại; nhưng dispatcher có thể publish trùng nếu crash sau broker ACK, trước khi đánh dấu outbox SENT. Vì vậy consumer **vẫn cần idempotency**.
+Within **one RDS transaction**, the app updates the order status and inserts an `outbox_events` row. Post-commit, a dispatcher reads the outbox, publishes to the broker, records the send result, and retries on failure. This guarantees every committed business transaction has a **durable event record** to emit; however, the dispatcher may publish duplicates if it crashes after the broker ACK and before marking the outbox row `SENT`. Therefore consumers **still require idempotency**.
 
 ```sql
--- MySQL mẫu, chỉ chạy trong lab có quyền.
+-- Sample MySQL; run only in an authorized lab.
 CREATE TABLE outbox_events (
   event_id VARCHAR(80) PRIMARY KEY,
   aggregate_id VARCHAR(80) NOT NULL,
@@ -519,7 +519,7 @@ UPDATE orders
 SET status='PAID'
 WHERE order_id=1001 AND status='CREATED';
 
--- Chỉ nếu affected_rows=1 và nguồn payment đã xác nhận.
+-- Only if affected_rows=1 and payment source is confirmed.
 INSERT INTO outbox_events
  (event_id,aggregate_id,event_type,schema_version,payload_json,created_at)
 VALUES
@@ -528,48 +528,48 @@ VALUES
 COMMIT;
 ```
 
-**Cảnh báo:** lệnh minh họa trên chưa kiểm tra `ROW_COUNT` trong SQL block hoặc xử lý request ID idempotency. Trong code thật, chỉ tạo outbox event khi business transition hợp lệ, với unique `event_id` ổn định. Nếu statement INSERT thất bại, transaction phải rollback chứ không commit thay đổi order riêng.
+**Warning:** this snippet does not check `ROW_COUNT` inside the SQL block or handle request-level idempotency keys. In real code, insert an outbox event only when the business transition is valid, using a stable unique `event_id`. If the INSERT fails, the transaction must roll back rather than committing the order update alone.
 
-### 12.3. Outbox worker, concurrency và ownership
+### 12.3. Outbox workers, concurrency, and ownership
 
 ```text
 DB txn commits order+outbox
- -> dispatcher claim pending rows with lease/row lock
- -> publish event with stable eventId to broker
- -> receive send ACK
- -> mark outbox SENT using conditional owner/version
- -> timeout/unknown outcome: retry same eventId, not create new event
+ -> dispatcher claims pending rows with lease/row lock
+ -> publishes event with stable eventId to broker
+ -> receives send ACK
+ -> marks outbox SENT using conditional owner/version
+ -> timeout/unknown outcome: retry same eventId, do not create new event
 ```
 
-Với nhiều dispatchers, cần cách **atomic claim / lease / fencing** để tránh tranh chấp. Có thể dùng polling theo batch hoặc CDC/outbox connector theo phương án được duyệt; tuyệt đối không dùng một `SELECT status='PENDING'` rồi nhiều workers đồng thời tự đánh dấu không transaction. Retention/outbox cleanup chỉ sau khi event đã publish và có chính sách re-drive/audit.
+With multiple dispatchers, use **atomic claims / leases / fencing** to prevent contention. You can use batched polling or an approved CDC/outbox connector; never use a plain `SELECT status='PENDING'` with multiple workers updating without locks. Clean up/retain outbox rows only after publishing and per redrive/audit policy.
 
-### 12.4. RocketMQ transactional messages: khác outbox như thế nào?
+### 12.4. RocketMQ transactional messages: how they differ from outbox
 
-RocketMQ 5.x hỗ trợ **TRANSACTION topic** với half messages, local transaction execution và transaction status checks theo protocol. Nó cho phép phối hợp trạng thái local transaction với quyết định commit/rollback message, nhưng **vẫn phải implement transaction checker, xử lý kết quả unknown, idempotency và monitoring**.
+RocketMQ 5.x supports **TRANSACTION topics** with half-messages, local transaction execution, and protocol-level transaction status checks. This coordinates local transaction state with committing/rolling back message visibility, yet **still requires implementing a transaction checker, handling unknown outcomes, idempotency, and monitoring**.
 
-| Phương án | Điểm mạnh | Đòi hỏi |
+| Approach | Strengths | Requirements |
 | --- | --- | --- |
-| Transactional outbox trong DB | Event record sống trong cùng DB transaction, dễ audit/rebuild | Dispatcher/CDC, cleanup, duplicate-safe consumers |
-| RocketMQ transactional message | Protocol broker hỗ trợ check local transaction status | Topic TRANSACTION, SDK đúng, transaction checker, test failover/unknown |
-| Gửi message sau DB commit không outbox | Đơn giản nhưng có lỗ hổng crash | Không nên dùng cho event quan trọng |
-| Gửi message trước DB commit | Có thể phát event cho transaction sau đó rollback | Không dùng cho OrderPaid/InventoryReserved quan trọng |
+| Transactional outbox in DB | Event record lives in the same DB transaction; easy to audit/rebuild | Dispatcher/CDC, cleanup, duplicate-safe consumers |
+| RocketMQ transactional message | Broker protocol checks local transaction status | TRANSACTION topic, matching SDK, transaction checker, failover/unknown testing |
+| Send message after DB commit without outbox | Simple, but has a crash loss window | Avoid for critical events |
+| Send message before DB commit | Can emit events for rolled-back transactions | Never use for critical OrderPaid/InventoryReserved |
 
-Không tuyên bố một trong hai cho “exactly-once end-to-end” nếu downstream gọi payment gateway hoặc gửi email mà không có idempotency riêng.
+Never claim "end-to-end exactly-once" from either approach if downstreams call payment gateways or send emails without their own idempotency.
 
-## 13. Consumer: nhận, xử lý, ack và retry như thế nào?
+## 13. Consumers: how receiving, processing, ACK, and retries work
 
-### 13.1. RocketMQ PushConsumer so với SimpleConsumer
+### 13.1. RocketMQ PushConsumer vs SimpleConsumer
 
-| Kiểu | Cách nhận | Xác nhận thành công | Cần lưu ý |
+| Type | How it receives | Success confirmation | Notes |
 | --- | --- | --- | --- |
-| **PushConsumer** (gRPC SDK) | SDK quản lý delivery và gọi message listener | Listener return success theo SDK semantics | Retry policy group, concurrency, exception handling |
-| **SimpleConsumer** | Ứng dụng chủ động nhận message/poll | Explicit ACK theo SDK sau khi xử lý | **Invisible duration** và đổi thời gian invisible khi cần |
-| **SMQ queue consumer** | `ReceiveMessage`/long polling | `DeleteMessage(ReceiptHandle)` | Visibility timeout, receipt handle thay đổi sau redelivery |
-| **Kafka consumer** | Poll partitions | Commit offset theo policy | Commit sau processing, rebalance, partition ownership |
+| **PushConsumer** (gRPC SDK) | SDK manages delivery and invokes message listener | Listener returns success per SDK semantics | Group retry policy, concurrency, exception handling |
+| **SimpleConsumer** | Application actively polls/receives messages | Explicit ACK via SDK after processing | **Invisible duration** and extending invisibility when needed |
+| **SMQ queue consumer** | `ReceiveMessage`/long polling | `DeleteMessage(ReceiptHandle)` | Visibility timeout; receipt handle changes on redelivery |
+| **Kafka consumer** | Polls partitions | Commits offset per policy | Commit after processing, rebalances, partition ownership |
 
-Trong RocketMQ 5.x gRPC, retry behavior/counters gắn group và loại consumer, nhưng **không lấy default của PushConsumer áp nguyên cho SimpleConsumer**. Với SDK cũ dùng Remoting protocol, client-side settings có thể chi phối, vì vậy luôn ghi rõ protocol/version trong runbook.
+In RocketMQ 5.x gRPC, retry behaviors/counters depend on the group and consumer type; **never apply PushConsumer defaults blindly to SimpleConsumer**. Legacy Remoting SDKs may obey client-side settings, so always document protocol and version in runbooks.
 
-### 13.2. SMQ visibility timeout là lease tạm thời, không phải xử lý đúng một lần
+### 13.2. SMQ visibility timeout is a temporary lease, not single execution
 
 ```mermaid
 sequenceDiagram
@@ -590,11 +590,11 @@ sequenceDiagram
     end
 ```
 
-Theo tài liệu SMQ 2026, queue visibility timeout cho phép khoảng **1–43.200 giây** (tối đa 12 giờ), mặc định phổ biến **30 giây**; long polling tối đa **30 giây**. Đặt visibility lớn hơn thời gian xử lý p99 có margin, và dùng **ChangeMessageVisibility** khi job lâu hơn dự kiến. Nhưng tăng timeout lên 12 giờ khiến message mắc kẹt lâu khi worker crash; cân bằng retry/recovery SLA.
+Per 2026 SMQ docs, queue visibility timeout ranges roughly **1–43,200 seconds** (up to 12 hours), commonly defaulting to **30 seconds**; long polling maxes at **30 seconds**. Set visibility larger than p99 processing time with margin, and call **ChangeMessageVisibility** when jobs run longer than expected. Avoid setting a 12-hour timeout indiscriminately, as a crashed worker stalls recovery for hours; balance retry/recovery SLA.
 
-**ReceiptHandle không giống MessageId.** Sau mỗi receive/redelivery, dùng ReceiptHandle hiện tại để delete; đừng lưu một handle cũ trong DB rồi nghĩ sẽ luôn hợp lệ.
+**ReceiptHandle is not MessageId.** After every receive/redelivery, delete using the current ReceiptHandle; never store an old handle in the DB assuming it remains valid forever.
 
-### 13.3. Quy tắc commit/ack
+### 13.3. Commit/ACK rule
 
 ```text
 on message:
@@ -605,45 +605,45 @@ on message:
   THEN ACK message
 ```
 
-**ACK trước business commit**: worker crash sau ack → event bị coi hoàn thành nhưng side effect chưa có. **Business commit trước ACK**: crash giữa hai bước → broker có thể redeliver; dedup/inbox giúp trả kết quả cũ. Trường hợp thứ hai an toàn hơn với thiết kế idempotent.
+**ACK before business commit:** worker crashes after ACK → broker treats event as done, but side effect is missing. **Business commit before ACK:** crash in between → broker redelivers; dedup/inbox skips or returns prior result. The second approach is safer when designed idempotently.
 
 ### 13.4. Retryable vs permanent errors
 
-| Loại | Ví dụ | Chiến lược |
+| Type | Examples | Strategy |
 | --- | --- | --- |
-| **Transient** | RDS deadlock, OSS 503, downstream 429 tạm thời | Retry có giới hạn, backoff+jitter |
-| **Permanent input** | Không có `orderId`, schema version không hỗ trợ | Quarantine/DLQ, thông báo owner; không retry storm |
-| **Business conflict** | Order đã CANCELLED, không được SHIPPED | Ghi business rejection và audit, không retry vô ích |
-| **Unknown outcome** | Timeout sau gọi payment/email | Query theo idempotency key, reconcile trước retry |
-| **Systemic outage** | Toàn DB down, toàn service bị throttle | Pause/poll chậm, circuit breaker và bảo vệ nguồn |
+| **Transient** | RDS deadlock, OSS 503, temporary downstream 429 | Bounded retries, backoff+jitter |
+| **Permanent input** | Missing `orderId`, unsupported schema version | Quarantine/DLQ, notify owner; avoid retry storm |
+| **Business conflict** | Order already CANCELLED, cannot mark SHIPPED | Record business rejection and audit; do not retry fruitlessly |
+| **Unknown outcome** | Timeout after calling payment/email | Query by idempotency key, reconcile before retrying |
+| **Systemic outage** | Entire DB down, entire service throttled | Pause/slow polling, circuit breaker, protect source |
 
-**Retry không phải rate limiter.** Với downstream overload, trả failure và để hàng triệu messages retry ngay có thể gây retry storm. Chủ động giảm concurrency/nhận messages, đặt backpressure và delay phù hợp theo broker semantics.
+**Retry is not a rate limiter.** Under downstream overload, returning failures to immediately retry millions of messages creates a retry storm. Proactively reduce concurrency/intake, apply backpressure, and tune delays per broker semantics.
 
-## 14. Retry, dead-letter topic và kiểm soát poison messages
+## 14. Retries, dead-letter topics, and controlling poison messages
 
 ### 14.1. RocketMQ 5.x group retry policy
 
-Trong RocketMQ 5.x, consumer group gRPC thường có **Maximum Retry Count** (mặc định được tài liệu nêu **16**), retry interval/backoff và tùy chọn **Retain Dead-letter Messages**. Theo tài liệu cập nhật giữa 2026, chức năng giữ DLQ **có thể mặc định tắt**, nghĩa là message vượt giới hạn có nguy cơ bị discard nếu không cấu hình đúng.
+In RocketMQ 5.x, gRPC consumer groups typically have **Maximum Retry Count** (documented default **16**), retry interval/backoff, and an option to **Retain Dead-letter Messages**. Per mid-2026 docs, DLQ retention **may be disabled by default**, meaning messages exceeding retries risk being discarded unless configured properly.
 
-Đối với consumer group:
+For consumer groups:
 
-1. Phân loại lỗi transient/permanent/ambiguous, xác định max attempts và tổng retry duration.
-2. Bật **retain dead-letter** theo policy trước khi Production.
-3. **Tạo dead-letter topic rõ ràng** theo yêu cầu RocketMQ 5.x managed, không giả định hệ thống auto-create. Chọn topic type được phép (NORMAL hoặc FIFO theo tài liệu).
-4. Gắn owner/quyền đọc DLQ và alert số message vào DLQ.
-5. Đặt re-drive/replay qua **một quy trình kiểm soát**, không làm vòng topic→DLQ→topic vô hạn.
+1. Classify transient/permanent/ambiguous errors; define max attempts and total retry span.
+2. Enable **retain dead-letter** per policy before Production.
+3. **Create the dead-letter topic explicitly** per managed RocketMQ 5.x requirements—do not assume auto-creation. Choose a permitted topic type (NORMAL or FIFO per docs).
+4. Assign an owner/read permissions on the DLQ and alert on DLQ inflow.
+5. Run redrive/replay via a **controlled workflow**, avoiding infinite topic → DLQ → topic loops.
 
-**Không dùng topic ban đầu làm dead-letter topic của chính nó.** Tài liệu RocketMQ mô tả việc trùng này có thể bị từ chối hoặc khiến message bị discard để tránh vòng retry.
+**Never set the original topic as its own dead-letter topic.** RocketMQ docs note such overlap may be rejected or cause messages to be discarded to prevent retry loops.
 
-### 14.2. EventBridge retry/DLQ không phải RocketMQ group retry
+### 14.2. EventBridge retry/DLQ is not RocketMQ group retry
 
-EventBridge **event streams** có retry delivery tới target theo **Backoff** hoặc **Exponential Decay** với fault tolerance policy. Theo tài liệu 03/2026, Backoff default tối đa **3 retries** cách nhau 10–20 giây; Exponential Decay có thể kéo dài tới **176 retries/1 ngày**. Khi hết retry, tùy policy có thể chuyển DLQ, chặn stream hoặc discard.
+EventBridge **event streams** support delivery retries to targets via **Backoff** or **Exponential Decay** with fault-tolerance policies. Per 03/2026 docs, Backoff defaults up to **3 retries** 10–20 seconds apart; Exponential Decay can extend up to **176 retries over 1 day**. Once exhausted, policies can route to DLQ, block the stream, or discard.
 
-Đây là **retry của EventBridge chuyển event tới target**. Nếu target là RocketMQ/SMQ queue và một app sau đó xử lý thất bại, đó là **retry của consumer downstream**, không phải EventBridge tự xử lý business operation.
+This is **EventBridge's retry for delivering events to targets**. If the target is a RocketMQ/SMQ queue and an application fails processing later, that is the **downstream consumer's retry**, not EventBridge retrying the business operation.
 
-### 14.3. SMQ queue DLQ và subscription delivery retry
+### 14.3. SMQ queue DLQ and subscription delivery retry
 
-SMQ queue có dead-letter policy theo loại queue, số lần receive và retention; queue consumers phải delete sau xử lý thành công. SMQ topic subscription tới HTTP/queue có **retry policy riêng khi push tới endpoint**. Một message có thể:
+SMQ queues have dead-letter policies based on queue type, receive count, and retention; queue consumers delete messages after succeeding. SMQ topic subscriptions to HTTP/queues have **their own push delivery retry policies**. A single message can experience:
 
 ```text
 SMQ Topic published
@@ -653,30 +653,30 @@ SMQ Topic published
   -> DeleteMessage OR queue DLQ policy
 ```
 
-Không gộp `subscription push retry` và `queue consumer redelivery` thành một counter chung. Khi debug, cần biết event thất bại **ở tầng nào**.
+Do not merge `subscription push retry` and `queue consumer redelivery` into one counter. When debugging, determine **which stage** failed.
 
 ### 14.4. Poison-message runbook
 
-1. Bắt eventId, topic, group, tag, schemaVersion, firstFailureAt và retry count.
-2. Phân loại lỗi do message data, consumer code, credentials hay downstream.
-3. Với lỗi permanent, **không cho retry vô hạn**; đưa tới DLQ/quarantine kèm sanitized error code.
-4. Nếu message đã gây side effect một phần, reconcile business ledger trước khi re-drive.
-5. Fix schema/code/permissions trong Staging; canary 1–5 messages trước.
-6. Re-drive theo rate limit và owner approval; giữ nguyên event ID để dedup khi cùng business effect.
-7. Audit bản gốc, quyết định của operator, outcome và số attempts; không xóa DLQ trước khi xác nhận.
+1. Capture `eventId`, topic, group, tag, `schemaVersion`, `firstFailureAt`, and retry count.
+2. Determine whether failure stems from message data, consumer code, credentials, or downstream.
+3. For permanent errors, **stop endless retries**; route to DLQ/quarantine with a sanitized error code.
+4. If the message caused partial side effects, reconcile the business ledger before redriving.
+5. Fix schema/code/permissions in Staging; canary 1–5 messages first.
+6. Redrive with rate limits and owner approval; preserve the original `eventId` to dedupe the same business effect.
+7. Audit the original record, operator decision, outcome, and attempts; never delete from DLQ before verifying.
 
-## 15. Idempotent consumer: một kết quả nghiệp vụ dù broker giao lặp
+## 15. Idempotent consumers: one business result despite duplicate broker deliveries
 
-### 15.1. Vì sao idempotency là yêu cầu bắt buộc?
+### 15.1. Why idempotency is mandatory
 
-Consumer xử lý `OrderPaid`, ghi loyalty points thành công nhưng timeout trước ACK. Broker redeliver và consumer chạy lại. Nếu mỗi lần cộng thêm 100 điểm, người dùng được **200 điểm** từ một thanh toán.
+A consumer processes `OrderPaid`, awards loyalty points successfully, and times out before ACK. The broker redelivers and the consumer runs again. If each run simply adds 100 points, the user gets **200 points** for one payment.
 
-**MessageId do broker cấp không đủ** để deduplicate cùng một business event có thể được producer publish lại. Dùng **eventId cố định**, hoặc business key `(aggregateId, aggregateVersion, effectType)` khi rõ semantics.
+**Broker-assigned MessageIds are insufficient** to deduplicate a logical business event that a producer may republish. Use a **fixed `eventId`**, or a business key `(aggregateId, aggregateVersion, effectType)` with clear semantics.
 
 ### 15.2. Durable inbox pattern
 
 ```sql
--- MySQL schema minh họa, chỉ chạy trên DB lab.
+-- Illustrative MySQL schema; run on lab DB only.
 CREATE TABLE processed_events (
   consumer_name VARCHAR(80) NOT NULL,
   event_id VARCHAR(80) NOT NULL,
@@ -687,7 +687,7 @@ CREATE TABLE processed_events (
 ) ENGINE=InnoDB;
 ```
 
-Trong một transaction RDS:
+Within one RDS transaction:
 
 ```text
 BEGIN
@@ -703,52 +703,52 @@ On duplicate PK:
   ACK the already-applied event
 ```
 
-**Không thực hiện `SELECT EXISTS` rồi `INSERT` không khóa**: hai consumer threads có thể cùng thấy chưa có và cùng cộng điểm. Để an toàn, dùng unique constraint + atomic transaction hoặc conditional writes. Với side effect **ngoài DB** như payment API/email, cần downstream idempotency key, transactional outbox/compensation hoặc reconciliation; local DB transaction không kéo theo external service.
+**Never run an unlocked `SELECT EXISTS` followed by `INSERT`**: two consumer threads can both see zero rows and both award points. Use a unique constraint + atomic transaction or conditional writes. For **off-DB** side effects like payment APIs/emails, use downstream idempotency keys, transactional outbox/compensation, or reconciliation; a local DB transaction does not cover external services.
 
-### 15.3. Idempotency khác ordering
+### 15.3. Idempotency differs from ordering
 
-Idempotency ngăn **xử lý trùng cùng event**. Ordering giải quyết **OrderPaid trước ShipmentCreated**. Cả hai đều cần; một consumer dedup tốt vẫn có thể áp `Shipped` trước `Paid` nếu message đến sai thứ tự. Dùng `aggregateVersion`, state machine và reconciliation để loại event cũ hoặc dừng xử lý khi thiếu bước.
+Idempotency prevents **processing the same event twice**. Ordering ensures **`OrderPaid` happens before `ShipmentCreated`**. Both are required; a properly deduplicating consumer could still apply `Shipped` before `Paid` if events arrive out of order. Use `aggregateVersion`, state machines, and reconciliation to reject stale events or pause on gaps.
 
-### 15.4. TTL cho inbox
+### 15.4. Inbox retention / TTL
 
-Retention của `processed_events` phải dài hơn **max broker retention + retry window + manual DLQ re-drive window** theo policy. Nếu xóa inbox sau 1 ngày nhưng DLQ được replay sau 2 tuần, cùng event có thể tạo lại side effect. Đặt retention đủ dài cho nghĩa vụ kiểm toán/tiền bạc, nhưng bảo vệ PII và costs; có thể giữ digest/tombstone lâu hơn payload raw.
+`processed_events` retention must exceed **max broker retention + retry window + manual DLQ redrive window** per policy. Deleting inbox rows after 1 day while replaying a DLQ 2 weeks later allows the same event to trigger duplicate side effects. Keep inbox retention long enough for audit/financial obligations while protecting PII and storage costs; digests/tombstones can outlive raw payloads.
 
-## 16. Replay, retention và offset: không phải broker nào cũng như Kafka
+## 16. Replay, retention, and offsets: not every broker behaves like Kafka
 
 ### 16.1. Kafka consumer offsets
 
-Trong Kafka, mỗi consumer group có **committed offset theo partition**. Khi consumer restart, resume từ offset; nếu group mới chưa có offset, vị trí bắt đầu phụ thuộc `auto.offset.reset` (`earliest`/`latest`) và chính sách/console cụ thể. Tài liệu ApsaraMQ for Kafka năm 2026 lưu ý có trường hợp mặc định **latest**: tạo group sau khi publish không có nghĩa nó sẽ nhận toàn bộ messages trước đó.
+In Kafka, each consumer group has **committed offsets per partition**. On restart, it resumes from its offset; if a new group has no offset, its start position depends on `auto.offset.reset` (`earliest`/`latest`) and instance/console policy. 2026 ApsaraMQ for Kafka docs note cases defaulting to **latest**: creating a group after publishing does not mean it will automatically read prior messages.
 
-**Offset commit sau khi xử lý thành công** để giảm mất business effects; commit trước xử lý có nguy cơ bỏ qua messages khi worker crash. Khi rebalancing, bảo vệ in-flight processing, partition ownership và state transfers. Reset offsets trên Production cần approval vì có thể **đọc trùng hoặc bỏ qua toàn bộ một khoảng lịch sử**.
+**Commit offsets after successful processing** to avoid losing business effects; committing beforehand risks skipping messages if a worker crashes. Protect in-flight processing, partition ownership, and state transfers during rebalances. Production offset resets require approval because they **re-read duplicates or skip an entire span of history**.
 
 ### 16.2. RocketMQ subscription progress
 
-RocketMQ group giữ tiến độ tiêu thụ theo subscription ở broker và hỗ trợ query/management phù hợp. **Không giả định group mới sẽ luôn bắt đầu từ earliest event còn retention**; phải kiểm tra semantics của group/client/config khi tạo, online status và message trace. Với các tính năng message query/resend/reset consumption progress, kiểm tra giới hạn instance/Region/SDK và tác động tới toàn group.
+RocketMQ groups maintain per-subscription consumption progress on the broker with query/management tools. **Do not assume a new group always starts from the earliest retained event**; verify group/client/config semantics upon creation, online status, and message traces. For message queries/resends/progress resets, check instance/Region/SDK limits and group-wide impact.
 
-### 16.3. SMQ queue không có offset replay như Kafka
+### 16.3. SMQ queues lack Kafka-style offset replay
 
-SMQ queue lưu messages tới khi bị delete hoặc hết retention/DLQ policy. Sau `DeleteMessage`, không có thao tác “reset consumer offset để nhận lại message” giống Kafka. Muốn re-drive dài hạn, cần lưu **business event ledger/OSS audit/outbox** để tái phát event nếu cần.
+SMQ queues hold messages until deleted or retention/DLQ policies expire. After `DeleteMessage`, there is no "reset consumer offset to re-receive" like Kafka. For long-term redrive, persist a **business event ledger/OSS audit/outbox** to re-emit events when needed.
 
-Theo **SMQ limits** tháng 05/2026, message retention của queue model có giới hạn được nêu **7 ngày**, còn topic model **1 ngày** trong cấu hình được mô tả; kích thước message tối đa thường **64 KB**. Đừng dựa vào các số này cho mọi loại FIFO/edition mà không kiểm tra console/limits hiện tại. Với data lớn, dùng **claim-check pattern**: message mang OSS object pointer, checksum, key ID và TTL/reference policy.
+Per **SMQ limits** (05/2026), queue-model retention maxes at **7 days**, topic-model **1 day** in described configurations, and max message size is typically **64 KB**. Do not rely on these numbers for every FIFO/edition type without checking current console limits. For larger data, use the **claim-check pattern**: messages carry an OSS object pointer, checksum, key ID, and TTL/reference policy.
 
-### 16.4. Retention khác recovery
+### 16.4. Retention differs from recovery
 
 ```text
-Broker retention = thời gian message tồn tại trong broker.
-DLQ retention = thời gian lỗi được giữ để triage.
-Inbox/outbox retention = thời gian business dedup/replay metadata được giữ.
-OSS audit/event store = nguồn durable riêng cho forensic/rebuild (nếu thiết kế).
+Broker retention = how long messages remain in the broker.
+DLQ retention = how long failed messages remain for triage.
+Inbox/outbox retention = how long dedup/replay metadata is kept.
+OSS audit/event store = separate durable source for forensics/rebuild (if designed).
 ```
 
-Nếu cần replay lịch sử nhiều tháng, đừng bắt queue ngắn hạn hoạt động như data lake. Lưu event journal hợp lệ trong OSS/MaxCompute hoặc Kafka log với retention được chấp thuận và chính sách kiểm soát PII.
+If multi-month historical replay is required, do not force a short-lived queue to act as a data lake. Store valid event journals in OSS/MaxCompute or Kafka logs under approved retention and PII controls.
 
-## 17. Tích hợp với Spring Boot, ACK và Function Compute
+## 17. Integrating with Spring Boot, ACK, and Function Compute
 
-### 17.1. Kiến trúc tham chiếu Orders
+### 17.1. Orders reference architecture
 
 ```mermaid
 flowchart TB
-    USER["Client / API Gateway / ALB"] --> ORD["Orders Service trên ACK"]
+    USER["Client / API Gateway / ALB"] --> ORD["Orders Service on ACK"]
     ORD --> DB[("RDS/PolarDB: orders + outbox")]
     DB --> DISP["Outbox Dispatcher Deployment"]
     DISP --> BROKER["ApsaraMQ RocketMQ 5.x"]
@@ -761,11 +761,11 @@ flowchart TB
     BROKER --> DLQ["Dead-letter topic + triage"]
 ```
 
-Đây là **fan-out thông qua nhiều consumer groups**, không phải ba workers dùng chung một group. Trong thiết kế cuối, có thể dùng một topic NORMAL cho events độc lập, một topic FIFO riêng cho projections cần strict per-order ordering, và một command topic riêng cho inventory. Không cố định toàn bộ công ty vào một topic duy nhất.
+This is **fan-out via multiple consumer groups**, not three workers sharing one group. In the final design, you might use one NORMAL topic for independent events, a separate FIFO topic for strict per-order projections, and a dedicated command topic for inventory. Avoid locking the entire company into a single topic.
 
-### 17.2. Producer Java 5.x gRPC SDK minh họa
+### 17.2. Illustrative RocketMQ 5.x Java gRPC SDK producer
 
-Ví dụ sau dựa trên hình thức **RocketMQ 5.x gRPC client Java** và cần dependency/version, endpoint và credentials đúng instance thực tế. Đây là **mẫu code có chủ đích rút gọn**, chưa thay thế module Spring Boot Production, tracing, batching hay outbox dispatcher:
+The example below uses the **RocketMQ 5.x Java gRPC client** shape and requires the matching dependency/version, endpoint, and credentials for your actual instance. This is an **intentionally condensed sample**, not a replacement for production Spring Boot modules, tracing, batching, or outbox dispatchers:
 
 ```java
 import org.apache.rocketmq.client.apis.ClientConfiguration;
@@ -807,46 +807,46 @@ public final class OrderEventPublisher {
 }
 ```
 
-**Ghi chú an toàn/khả năng chạy:** 
+**Safety/runnability notes:**
 
-- Chỉ tạo topic NORMAL này trước trên Console/API; **RocketMQ 5.x managed không hỗ trợ automatic topic creation**.
-- Tham chiếu version chính xác của `rocketmq-client-java` và yêu cầu credentials/TLS/VPC; tránh hardcode secret.
-- Trong Production, producer là **singleton/lifecycle-managed bean** và publisher đọc outbox events từ DB. Không tạo producer mới mỗi HTTP request.
-- `SendReceipt` chứng minh broker nhận message, **không** chứng minh cả ba consumer groups đã xử lý xong.
-- Log message ID và event ID; không log đầy đủ payment/PII trong body.
-- Nếu cần FIFO, dùng topic FIFO riêng và gắn `setMessageGroup("order:1001")` theo SDK hỗ trợ; không gửi ordered message vào NORMAL topic.
+- Create this NORMAL topic in Console/API beforehand; **managed RocketMQ 5.x does not support automatic topic creation**.
+- Use the exact `rocketmq-client-java` version and required credentials/TLS/VPC; never hardcode secrets.
+- In Production, the producer is a **singleton/lifecycle-managed bean** and a publisher reads outbox events from the DB. Never instantiate a new producer per HTTP request.
+- `SendReceipt` proves the broker accepted the message, **not** that all three consumer groups finished processing it.
+- Log the message ID and event ID; never log full payment/PII bodies.
+- For FIFO, use a separate FIFO topic and call `setMessageGroup("order:1001")` per SDK support; never send ordered messages to a NORMAL topic.
 
-### 17.3. Consumer side: pseudocode với durable inbox
+### 17.3. Consumer side: pseudocode with durable inbox
 
 ```java
-// Pseudocode: adapter RocketMQ PushConsumer -> business handler.
+// Pseudocode: RocketMQ PushConsumer adapter -> business handler.
 ConsumeResult onMessage(MessageView message) {
     Envelope event = parseValidate(message.getBody());
 
-    // Một transaction DB (unique constraint trên consumerName,eventId):
+    // One DB transaction (unique constraint on consumerName,eventId):
     Result result = inbox.executeOnce("cg_email_v1", event.eventId(), () -> {
-        // Chuẩn hóa input, tạo notification request theo business key.
-        // External email provider cũng cần idempotency/reconciliation policy.
+        // Normalize input, create notification request by business key.
+        // External email provider also needs idempotency/reconciliation policy.
         return notificationService.enqueueOnce(event.eventId(), event.data());
     });
 
     if (result.isCommittedOrAlreadyProcessed()) {
-        return ConsumeResult.SUCCESS; // ACK thông qua SDK listener semantics
+        return ConsumeResult.SUCCESS; // ACK via SDK listener semantics
     }
     if (result.isTransientFailure()) {
-        return ConsumeResult.FAILURE; // retry theo group policy
+        return ConsumeResult.FAILURE; // retry per group policy
     }
-    // Permanent input error: quarantine + audit trước khi ACK/handling policy.
+    // Permanent input error: quarantine + audit before ACK/handling policy.
     return handlePermanentFailure(event, result);
 }
 ```
 
-Đây **không phải code biên dịch độc lập**: các types `Envelope`, `inbox` và `notificationService` do ứng dụng xây dựng. Trong SDK thực, cần đăng ký topic filter và listener theo API phiên bản 5.x, khai báo group trước trong Console, quản lý lifecycle/close và quan sát listener errors.
+This **will not compile standalone**: `Envelope`, `inbox`, and `notificationService` are application-defined types. In the real SDK, register topic filters and listeners per 5.x API, pre-create the group in Console, manage lifecycle/close, and observe listener errors.
 
 ### 17.4. Spring Boot configuration skeleton
 
 ```yaml
-# application.yaml - config mẫu cho ứng dụng, KHÔNG phải YAML của Alibaba API.
+# application.yaml - sample application config, NOT an Alibaba API YAML.
 app:
   messaging:
     provider: rocketmq-5x
@@ -862,15 +862,15 @@ app:
     dead-letter-policy: retain-and-triage
 ```
 
-`max-inflight` và `dead-letter-policy` trong ví dụ là **cấu hình ứng dụng tự định nghĩa**, không tự biến thành tham số RocketMQ broker. Group retry, delivery order và DLQ retention phải cấu hình trên Alibaba Console/OpenAPI theo mode/SDK. Nếu chạy trên ACK, HPA/CPU scaling chỉ là một đầu vào; scale theo consumer lag/oldest age cần metrics adapter được phê duyệt.
+`max-inflight` and `dead-letter-policy` in this example are **application-defined settings**; they do not automatically configure RocketMQ broker parameters. Group retries, delivery order, and DLQ retention must be configured in the Alibaba Console/OpenAPI per mode/SDK. On ACK, CPU HPA is only one signal; scaling on consumer lag/oldest age requires an approved metrics adapter.
 
-### 17.5. Function Compute và ECI có nên làm consumer?
+### 17.5. Should Function Compute and ECI act as consumers?
 
-Function Compute phù hợp xử lý bất đồng bộ sau khi một event rule/trigger được dịch vụ hỗ trợ gọi. ECI hoặc ACK phù hợp long-running consumers có polling/batch, connection reuse và concurrency ổn định. **Không cho mọi request FC mở một vòng consumer vô hạn** nếu runtime có giới hạn invocation; hãy dùng connector/trigger chính thức hoặc consumer service trên ACK/ECS.
+Function Compute fits asynchronous processing invoked via a supported event rule/trigger. ECI or ACK fits long-running consumers needing continuous polling, batching, connection reuse, and steady concurrency. **Do not let every FC invocation spin up an infinite consumer loop** under invocation time limits; use official connectors/triggers or dedicated consumer services on ACK/ECS.
 
-## 18. Bảo mật và tách quyền: topic là tài nguyên, không phải boundary tenant tự động
+## 18. Security and least privilege: topics are resources, not automatic tenant boundaries
 
-### 18.1. Network và endpoint
+### 18.1. Network and endpoints
 
 ```text
 VPC orders-prod
@@ -883,35 +883,35 @@ Only approved ingress:
   Not: browser/client -> raw broker credentials
 ```
 
-Ưu tiên kết nối **VPC/internal endpoint** từ ECS/ACK khi được hỗ trợ. Khi dùng public endpoint hoặc cross-Region phải có lý do kinh doanh, bật authentication/TLS và kiểm tra bandwidth/egress. Trong direct SMQ HTTP push, endpoint là **HTTP(S) public-addressable** theo yêu cầu sản phẩm được mô tả; không nhận push từ Internet mà thiếu signature verification và WAF/rate limit.
+Prefer **VPC/internal endpoints** from ECS/ACK when supported. Public endpoints or cross-Region access require business justification, authentication/TLS, and egress/bandwidth checks. In direct SMQ HTTP push, the endpoint is **HTTP(S) publicly addressable** per product requirements; never accept Internet pushes without signature verification and WAF/rate limiting.
 
-### 18.2. Tách quyền theo chủ thể
+### 18.2. Separating permissions by principal
 
-| Chủ thể | Quyền cần | Không cấp |
+| Principal | Required permissions | Do not grant |
 | --- | --- | --- |
-| Orders producer | Publish vào `orders_events_normal_v1` | Create/Delete mọi topics hoặc consume PII topics |
-| Email consumer | Subscribe/consume group `cg_email` + relevant topic | Publish `OrderPaid` giả hoặc đọc inventory private topic |
-| Inventory consumer | Consume inventory command và DB transaction role | Toàn quyền RDS admin |
-| Analytics consumer | Consume normalized event có PII tối thiểu | Raw payment credential và unrestricted OSS bucket |
-| Operator | View message trace/lag/DLQ, re-drive theo approval | Xóa/overwrite arbitrary production topics không audit |
-| Platform admin | Topic/group lifecycle, VPC/RAM/quotas | Dùng quyền admin để chạy business worker |
+| Orders producer | Publish to `orders_events_normal_v1` | Create/Delete all topics or consume PII topics |
+| Email consumer | Subscribe/consume group `cg_email` + relevant topic | Publish fake `OrderPaid` or read private inventory topics |
+| Inventory consumer | Consume inventory commands and DB transaction role | Full RDS admin rights |
+| Analytics consumer | Consume normalized events with minimal PII | Raw payment credentials and unrestricted OSS buckets |
+| Operator | View message traces/lag/DLQ, approved redrives | Arbitrary unaudited deletion/overwriting of production topics |
+| Platform admin | Topic/group lifecycle, VPC/RAM/quotas | Using admin rights to run business workers |
 
-**RAM/API control plane** quyết định ai tạo/sửa instance, topic và group; **broker-level access/authentication** quyết định ai publish/subscribe, tùy sản phẩm/instance. Một Group ID được đặt tên `secure_payment` **không** tự chặn producer khác đọc/gửi. Phải gắn permission policies, security roles và subscription filter đúng mức.
+**RAM/API control plane** governs who creates/edits instances, topics, and groups; **broker-level access/authentication** governs who publishes/subscribes depending on product/instance. A Group ID named `secure_payment` **does not** stop other producers from reading/publishing. Enforce proper permission policies, security roles, and subscription filters.
 
-### 18.3. Cẩn thận khi đổi nhóm/subscription
+### 18.3. Caution when changing groups/subscriptions
 
-- Thay TAG filter trong một Pod nhưng không ở các Pods khác cùng group có thể làm mất event theo cơ chế consumption bất thường.
-- Thêm một consumer mới với tên group khác cần xem **starting progress** để tránh bỏ qua events có trước.
-- Không cho operator tùy ý sửa max retry count/delivery order mà không có change record; ordered delivery có thể là bất biến của group.
-- Nếu event payload chứa PII, broker trace/DLQ/logs/backups cũng có nguy cơ chứa PII, phải có chính sách retention và quyền xem riêng.
+- Changing a TAG filter on one Pod without updating peer Pods in the same group can drop events via inconsistent consumption.
+- Adding a new consumer with a different group name requires checking its **starting progress** to avoid missing prior events.
+- Do not let operators arbitrarily modify max retry count or delivery order without a change record; ordered delivery may be immutable on the group.
+- If event payloads contain PII, broker traces, DLQs, logs, and backups may also store PII—apply separate retention and read controls.
 
-### 18.4. Secrets và audit
+### 18.4. Secrets and auditing
 
-Đặt credentials trong Alibaba Cloud Secrets Manager/RAM Role hoặc Kubernetes Secret được mã hóa với RBAC (theo phương án authentication thực tế). Rotate định kỳ, kiểm tra clients reconnect không lỗi. Cần audit topic/group creation, permission changes, policy DLQ, offset reset, retry rule, change of endpoints và cleanup.
+Store credentials in Alibaba Cloud Secrets Manager/RAM Roles or encrypted Kubernetes Secrets with RBAC (matching the actual authentication mechanism). Rotate periodically and test error-free client reconnection. Audit topic/group creation, permission updates, DLQ policies, offset resets, retry rules, endpoint edits, and cleanup.
 
-## 19. Quan sát message flow: producer accepted chưa phải business completed
+## 19. Observing message flows: producer accepted ≠ business completed
 
-### 19.1. Chuỗi timestamp nên theo dõi
+### 19.1. Timestamp chain to track
 
 ```text
 businessCommittedAt
@@ -923,7 +923,7 @@ businessCommittedAt
  -> messageAckedAt
 ```
 
-Theo đó:
+Accordingly:
 
 ```text
 publish_delay = brokerAcceptedAt - businessCommittedAt
@@ -932,39 +932,39 @@ processing_latency = businessEffectCommittedAt - consumerReceivedAt
 end_to_end_latency = businessEffectCommittedAt - businessCommittedAt
 ```
 
-Đây là phép đo **application-observed timestamps**; cần đồng bộ clocks, UTC và xử lý trace sampling. Trong môi trường phân tán, chỉ lấy một timestamp từ broker để suy ra end-to-end SLA sẽ sai nếu outbox dispatcher đã chậm 10 phút.
+These are **application-observed timestamps**; ensure synchronized clocks, UTC, and trace sampling. In distributed systems, using only a broker timestamp to infer end-to-end SLA fails if the outbox dispatcher stalled for 10 minutes.
 
-### 19.2. Metrics cho RocketMQ 5.x
+### 19.2. RocketMQ 5.x metrics
 
-| Metrics | Tầng | Hành động khi bất thường |
+| Metric | Layer | Action when abnormal |
 | --- | --- | --- |
-| `SendMessageCountPerTopic` | Producer/topic | So source event rate; có publish drop không? |
-| `ThrottledSendRequestsPerTopic` | Broker/quota | Rà instance capacity, request bursts, message size |
-| `ReceiveMessageCountPerGidTopic` | Consumer group/topic | Group có online/subscribed và xử lý đều không? |
-| `ThrottledReceiveRequestsPerGidTopic` | Broker/quota | Backpressure, class/spec, consumer polling |
-| `ConsumerLagPerGidTopic` | Group/topic | Backlog tăng, consumers offline/slow? |
-| `ConsumerLagLatencyPerGidTopic` | Group/topic | **Tuổi backlog** tăng, nguy cơ vượt retention |
-| `SendDLQMessageCountPerGid` | Retry/DLQ | Poison messages hoặc lỗi downstream |
+| `SendMessageCountPerTopic` | Producer/topic | Compare against source event rate; any publish drops? |
+| `ThrottledSendRequestsPerTopic` | Broker/quota | Inspect instance capacity, request bursts, message size |
+| `ReceiveMessageCountPerGidTopic` | Consumer group/topic | Is group online/subscribed and processing evenly? |
+| `ThrottledReceiveRequestsPerGidTopic` | Broker/quota | Backpressure, instance tier/spec, consumer polling |
+| `ConsumerLagPerGidTopic` | Group/topic | Growing backlog, offline/slow consumers? |
+| `ConsumerLagLatencyPerGidTopic` | Group/topic | **Backlog age** growing; risk of exceeding retention |
+| `SendDLQMessageCountPerGid` | Retry/DLQ | Poison messages or downstream errors |
 | Message trace status | Per-message | Send, delivery, retry, timeout, dead-letter path |
-| Business effect count | Application DB | Số order/event được xử lý đúng và duy nhất |
+| Business effect count | Application DB | Count of orders/events processed accurately and uniquely |
 
-Alibaba Cloud có CloudMonitor/ARMS dashboards/alerts theo instance, topic, group, và message traces theo cấu hình. Trong RocketMQ 5.x, các số liệu TPS/bandwidth có thể **chuẩn hóa theo message 4 KB NORMAL** và tính hệ số với size/type; không quy đổi message count trực tiếp thành billable operations.
+Alibaba Cloud provides CloudMonitor/ARMS dashboards/alerts by instance, topic, group, and message traces per configuration. In RocketMQ 5.x, TPS/bandwidth figures may be **normalized to 4 KB NORMAL messages** with size/type multipliers; never convert raw message count directly into billable operations.
 
-### 19.3. Lag theo count và lag theo thời gian
+### 19.3. Count lag vs time lag
 
 ```text
 Kafka-style pending count ≈ log end offset - committed group offset
-RocketMQ group backlog: dùng metric do sản phẩm cung cấp cho topic/group
-SMQ queue depth: số available/invisible/delayed messages theo queue metrics
+RocketMQ group backlog: use product-provided metrics per topic/group
+SMQ queue depth: available/invisible/delayed message counts per queue metrics
 
-Oldest message age = now - timestamp của message chưa được xử lý lâu nhất
+Oldest message age = now - timestamp of oldest unprocessed message
 ```
 
-Chỉ số `pending=100` có thể nhẹ nếu mỗi message xử lý 1 ms, hoặc nghiêm trọng nếu mỗi message cần 30 phút. Vì vậy đặt alert theo **count + oldest age + processing errors + business freshness**. Với FIFO, **một poison message** có thể chặn messages phía sau cùng MessageGroup dù tổng backlog chưa lớn.
+`pending=100` is minor if each message takes 1 ms, yet severe if each takes 30 minutes. Alert on **count + oldest age + processing errors + business freshness**. With FIFO, **one poison message** can block trailing messages in the same MessageGroup even while total backlog looks small.
 
-### 19.4. Distributed tracing và correlation
+### 19.4. Distributed tracing and correlation
 
-Trong logs/traces, ghi **eventId**, business aggregateId (đã xử lý privacy), topic, group, messageKey, broker MessageId, attempt, partition/group nếu có, correlationId và downstream operation result. Không ghi full body của event nhạy cảm. Ví dụ:
+In logs/traces, record `eventId`, business `aggregateId` (privacy-sanitized), topic, group, `messageKey`, broker `MessageId`, attempt, partition/group if present, `correlationId`, and downstream operation outcome. Never log full bodies of sensitive events. Example:
 
 ```json
 {
@@ -980,13 +980,13 @@ Trong logs/traces, ghi **eventId**, business aggregateId (đã xử lý privacy)
 }
 ```
 
-**`ALREADY_PROCESSED` không phải lỗi** nếu lần retry trùng event đã xử lý xong; hệ thống nên ACK và tăng metric duplicate suppressed. Trong khi đó `payload_hash conflict` với cùng eventId là sự cố contract nghiêm trọng, không được im lặng ACK rồi bỏ qua.
+**`ALREADY_PROCESSED` is not an error** when a retry duplicates an already-completed event; ACK and increment a duplicate-suppressed metric. By contrast, a `payload_hash` conflict on the same `eventId` is a critical contract violation—never silently ACK and ignore it.
 
-## 20. Capacity planning và FinOps: mỗi group cũng tiêu thụ tài nguyên
+## 20. Capacity planning and FinOps: every group consumes resources
 
-### 20.1. Traffic nhân theo số groups và kích thước message
+### 20.1. Traffic multiplies by group count and message size
 
-Một topic nhận **10.000 messages/phút**, mỗi message kích thước **2 KiB**. Có ba groups độc lập, cả ba đều subscribe toàn bộ. Về logic:
+A topic ingests **10,000 messages/minute**, each **2 KiB**. Three independent groups each subscribe to the full stream. Logically:
 
 ```text
 Publish logical message count:       10,000 / minute
@@ -994,37 +994,37 @@ Expected delivered group messages:   30,000 / minute
 Data payload delivered (rough):      30,000 × 2 KiB ≈ 58.6 MiB / minute
 ```
 
-Con số tính payload thô, **không phải hóa đơn**; broker protocol, compression, retries, message types, fan-out implementation, discounts và các lớp service khác ảnh hưởng metering. Nếu một group dùng filter chỉ chọn 5% messages, group đó có ít deliveries hơn nhưng topic vẫn lưu/publish input gốc theo semantics sản phẩm.
+This computes raw payload volume, **not the bill**; broker protocol, compression, retries, message types, fan-out implementation, discounts, and service tiers all affect metering. If one group uses a filter matching only 5% of messages, that group receives fewer deliveries while the topic still stores/publishes all incoming messages per product semantics.
 
-### 20.2. Nhóm phí cần quan sát
+### 20.2. Cost categories to watch
 
-| Hạng mục | Phát sinh từ | Kiểm soát |
+| Category | Driven by | Controls |
 | --- | --- | --- |
-| RocketMQ instance/spec | Broker capacity, send/receive quota, instance hours | Sizing theo peak TPS, p99 latency và retry headroom |
-| RocketMQ topics/groups | Resource usage/fees theo edition và billing model | Tránh topic/group explosion, dọn unused resources |
-| Message size/type | Payload, NORMAL/FIFO/DELAY/TRANSACTION factors | Giữ payload nhỏ; không trộn toàn file vào message |
-| Retry/DLQ | Nhiều attempts, giữ data lâu, re-drive | Giới hạn retry, owner DLQ và cleanup theo retention |
-| SMQ | API requests, stored messages, deliveries/long polling | Batch, long polling, TTL và visibility phù hợp |
-| Kafka | Partitions, broker throughput, storage/retention, egress | Không tạo partitions thừa, chọn retention đúng |
-| EventBridge | Matched/delivered events, rules/targets, DLQ | Lọc sớm, tránh loop và trùng targets |
-| ECS/ACK/FC/ECI | Worker CPU, memory, invocation/duration, network | Autoscale theo backlog *có giới hạn* |
-| RDS/OSS/downstream | Transactions, reads/writes, storage, data transfer | Idempotency và batch, giới hạn connection pool |
-| Observability | Logs/traces/CloudMonitor/SLS/ARMS | Sampling/redaction/retention, không log full payload |
+| RocketMQ instance/spec | Broker capacity, send/receive quotas, instance hours | Size for peak TPS, p99 latency, and retry headroom |
+| RocketMQ topics/groups | Resource usage/fees by edition and billing model | Avoid topic/group explosion; clean up unused resources |
+| Message size/type | Payload, NORMAL/FIFO/DELAY/TRANSACTION factors | Keep payloads small; never embed full files in messages |
+| Retry/DLQ | Multiple attempts, long retention, redrives | Cap retries, assign DLQ owners, clean up per retention |
+| SMQ | API requests, stored messages, deliveries/long polling | Batching, long polling, appropriate TTL and visibility |
+| Kafka | Partitions, broker throughput, storage/retention, egress | Avoid excess partitions; right-size retention |
+| EventBridge | Matched/delivered events, rules/targets, DLQ | Filter early; avoid loops and redundant targets |
+| ECS/ACK/FC/ECI | Worker CPU, memory, invocations/duration, network | Autoscale on backlog *with upper bounds* |
+| RDS/OSS/downstream | Transactions, reads/writes, storage, data transfer | Idempotency and batching; cap connection pools |
+| Observability | Logs/traces/CloudMonitor/SLS/ARMS | Sampling/redaction/retention; never log full payloads |
 
-Không lấy một đơn giá USD chung cho tất cả Regions/editions. Tra **Alibaba Cloud Pricing Calculator** và billing rules của instance thật, bao gồm normalization của **message size và message type**, subscription/queue push requests, network/egress và phí downstream.
+Do not assume a single USD unit price across all Regions/editions. Check the **Alibaba Cloud Pricing Calculator** and actual instance billing rules, including **message size and message type** normalization, subscription/queue push requests, network/egress, and downstream fees.
 
 ### 20.3. Backlog drain estimate
 
-Nếu producer tạo 5.000 messages/s, consumer group xử lý 4.000/s, backlog tăng **1.000/s**. Sau 10 phút backlog tăng khoảng **600.000 messages**. Khi mở rộng để group xử lý 8.000/s mà producer vẫn 5.000/s:
+If producers generate 5,000 messages/s and a consumer group handles 4,000/s, backlog grows by **1,000/s**. After 10 minutes, backlog is roughly **600,000 messages**. When scaled so the group handles 8,000/s while producers remain at 5,000/s:
 
 ```text
 Net catch-up rate = 8,000 - 5,000 = 3,000 messages/s
 Estimated drain = 600,000 / 3,000 = 200 s
 ```
 
-Đây là ước lượng minh họa, chỉ đúng khi throughput ổn định và không có retries/poison head-of-line blocking. Nếu processing RDS chậm, tăng consumer Pods có thể làm target DB nghẽn và **drain thực tế chậm hơn**. Đặt max concurrency, HPA bounds và autoscale với guardrails thay vì luôn scale vô hạn.
+This is an illustrative estimate valid only under steady throughput without retries or poison head-of-line blocking. If RDS writes slow down, adding consumer Pods can bottleneck the target DB and **slow the actual drain**. Set max concurrency, HPA bounds, and guardrailed autoscaling instead of scaling unboundedly.
 
-### 20.4. Claim-check pattern cho payload lớn
+### 20.4. Claim-check pattern for large payloads
 
 ```text
 Producer uploads large document to private OSS bucket
@@ -1034,72 +1034,72 @@ Producer uploads large document to private OSS bucket
   -> OSS object retained for retry/DLQ/re-drive window
 ```
 
-Không nhét video/PDF/ảnh nhiều MB vào SMQ 64-KB queue payload. Dùng OSS pointer nhưng phải bảo đảm object còn tồn tại trong suốt retention/re-drive, tránh signed URL hết hạn, chặn cross-tenant path traversal và cấp quyền OSS least privilege.
+Never push multi-MB videos/PDFs/images into an SMQ 64-KB payload. Use OSS pointers while ensuring the object stays retained across the retry/redrive window, avoiding expired signed URLs, blocking cross-tenant path traversal, and granting least-privilege OSS permissions.
 
-## 21. Troubleshooting: group không nhận message, backlog tăng hoặc gửi trùng
+## 21. Troubleshooting: group receives nothing, backlog grows, or duplicates occur
 
-### 21.1. Cây chẩn đoán tổng quát
+### 21.1. General diagnostic tree
 
 ```mermaid
 flowchart TD
-    FAIL["Consumer báo không nhận hoặc xử lý chậm"] --> SEND{"Producer send accepted?"}
-    SEND -->|Không| PROD["Kiểm tra endpoint/auth/topic type/quota/error"]
-    SEND -->|Có| SUB{"Topic + group subscription đúng?"}
-    SUB -->|Không| FIXSUB["Kiểm tra TAG, SQL92, group mismatch, version"]
-    SUB -->|Có| ON{"Consumer online và kết nối?"}
-    ON -->|Không| CON["VPC, credentials, SDK, health/restart"]
-    ON -->|Có| LAG{"Lag/backlog tăng?"}
-    LAG -->|Có| PERF["Group capacity, FIFO hot group, DB/OSS bottleneck"]
-    LAG -->|Không| TRACE["Message trace, starting offset, retention, ack"]
-    PERF --> RETRY{"Retry/DLQ tăng?"}
-    RETRY -->|Có| POISON["Classify poison, fix, controlled re-drive"]
-    RETRY -->|Không| SCALE["Tune concurrency/quotas, test"]
+    FAIL["Consumer reports missing messages or slow processing"] --> SEND{"Producer send accepted?"}
+    SEND -->|No| PROD["Check endpoint/auth/topic type/quota/error"]
+    SEND -->|Yes| SUB{"Topic + group subscription correct?"}
+    SUB -->|No| FIXSUB["Check TAG, SQL92, group mismatch, version"]
+    SUB -->|Yes| ON{"Consumer online and connected?"}
+    ON -->|No| CON["VPC, credentials, SDK, health/restart"]
+    ON -->|Yes| LAG{"Lag/backlog growing?"}
+    LAG -->|Yes| PERF["Group capacity, FIFO hot group, DB/OSS bottleneck"]
+    LAG -->|No| TRACE["Message trace, starting offset, retention, ack"]
+    PERF --> RETRY{"Retry/DLQ increasing?"}
+    RETRY -->|Yes| POISON["Classify poison, fix, controlled re-drive"]
+    RETRY -->|No| SCALE["Tune concurrency/quotas, test"]
 ```
 
-### 21.2. Bảng sự cố và cách phản ứng
+### 21.2. Incident and remediation table
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/khắc phục |
+| Symptom | Possible cause | Check/remediation |
 | --- | --- | --- |
-| Producer `TopicNotFound` | Topic chưa tạo trên 5.x hoặc sai instance | Tạo topic đúng Region/instance, không dựa auto-create |
-| Producer gửi FIFO không thành công | Topic type NORMAL, thiếu MessageGroup | Tạo FIFO topic và set message group |
-| Email chỉ nhận một phần events | Email và analytics chung consumer group | Mỗi business owner một group |
-| Pods cùng group nhận event không đều/mất event | Subscription TAG/topic list khác giữa Pods | So `Group details → Subscriptions` cho từng client |
-| No messages dù topic có data | Group mới/offline, filter mismatch, retention/offset | Query trace, group progress, tag/property cases |
-| `CROSSSLOT` | Redis issue, không phải RocketMQ | Kiểm tra đúng sản phẩm, tránh trộn incident categories |
-| Lag count tăng dù consumers Running | Slow handler, retry, downstream DB/OSS throttling | Measure processing latency, inflight, target IO |
-| FIFO group stuck | Một message fail/retry chặn group | Tìm poison message, xem DLQ, sửa data/code |
-| Đã gửi một event nhưng có hai emails | Producer retry hoặc ACK ambiguous, thiếu inbox/provider key | Dedup `eventId` + downstream idempotency |
-| Nhiều messages vào DLQ | Permanent schema errors hoặc outage retry quá giới hạn | Quarantine, fix, canary re-drive |
-| Không có message trong DLQ dù retry hết | DLQ retention toggle disabled/missing topic | Kiểm tra group policy và dead-letter topic |
-| SMQ queue job được chạy hai lần | Visibility timeout hết trước DeleteMessage | Tăng/extend timeout hợp lý, idempotency |
-| SMQ queue job biến mất sau vài ngày | Message retention/TTL expired, DLQ policy | Durable journal/outbox và alert oldest age |
-| HTTP push từ SMQ bị lỗi | Endpoint không public reachable, signature/TLS/timeout | Fix endpoint và auth, xem push retry |
-| Kafka group không đọc events cũ | Offset mới `latest` hoặc retention hết | Review offset/reset policy, backup và business approval |
-| Hóa đơn tăng sau thêm groups | Mỗi group nhận logical copy, retries và size factor | So billable deliveries/size, nhóm không cần thiết |
+| Producer `TopicNotFound` | Topic not pre-created on 5.x or wrong instance | Create topic in target Region/instance; do not rely on auto-create |
+| Producer FIFO send fails | NORMAL topic type, missing MessageGroup | Create FIFO topic and set message group |
+| Email receives only partial events | Email and analytics share one consumer group | Dedicated group per business owner |
+| Pods in same group receive uneven/missing events | Different TAG/topic lists across Pods | Compare `Group details → Subscriptions` per client |
+| No messages despite data in topic | New/offline group, filter mismatch, retention/offset | Query trace, group progress, tag/property casing |
+| `CROSSSLOT` | Redis issue, not RocketMQ | Check the right product; avoid mixing incident categories |
+| Lag grows despite Running consumers | Slow handler, retries, downstream DB/OSS throttling | Measure processing latency, inflight, target IO |
+| FIFO group stuck | One failing/retrying message blocks the group | Find poison message, inspect DLQ, fix data/code |
+| One event sent yet two emails delivered | Producer retry or ambiguous ACK, missing inbox/provider key | Dedupe `eventId` + downstream idempotency |
+| Many messages entering DLQ | Permanent schema errors or outage exceeding max retries | Quarantine, fix, canary redrive |
+| No messages in DLQ after exhausting retries | DLQ retention toggle disabled/missing topic | Check group policy and dead-letter topic |
+| SMQ queue job executes twice | Visibility timeout expired before DeleteMessage | Increase/extend timeout appropriately, idempotency |
+| SMQ queue job vanishes after days | Message retention/TTL expired, DLQ policy | Durable journal/outbox and oldest-age alerts |
+| SMQ HTTP push fails | Endpoint not publicly reachable, signature/TLS/timeout | Fix endpoint and auth; check push retries |
+| Kafka group misses older events | New group `latest` offset or expired retention | Review offset/reset policy, backup, and business approval |
+| Bill spikes after adding groups | Each group receives logical copies, retries, and size factors | Audit billable deliveries/size and remove unnecessary groups |
 
-### 21.3. Runbook khi backlog gia tăng
+### 21.3. Runbook for growing backlogs
 
-1. Ghi **Region, instance ID, topic, group ID, event type, thời gian bắt đầu, consumer versions/SDK protocol**.
-2. Lấy metrics publish rate, consume success rate, pending count/age, retries, DLQ, client concurrency và downstream DB latencies.
-3. Nếu **producer rate > consumer rate**, xác định limit thực tế: broker quota, group ordering/hot MessageGroup, app CPU hoặc RDS connections.
-4. Nếu source/broker khỏe nhưng consumer đang lỗi schema, **không tăng replicas để retry hàng triệu messages cùng lỗi**. Freeze/điều tiết receive, dùng DLQ/quarantine rồi sửa.
-5. Nếu downstream bị 429/503, áp rate limit và backoff, có thể tạm pause consumer; theo dõi retention window để không mất khả năng khôi phục.
-6. Thử fix ở Staging/canary với messages được phép, kiểm tra business idempotency trước re-drive.
-7. Sau khi scale/fix, đo net drain rate, oldest message age, latency, DLQ ingress và business results.
-8. Ghi event IDs, query/trace IDs, version, việc đã làm, lỗi còn tồn và corrective action.
+1. Record **Region, instance ID, topic, group ID, event type, start time, consumer versions/SDK protocol**.
+2. Collect publish rate, consume success rate, pending count/age, retries, DLQ, client concurrency, and downstream DB latencies.
+3. If **producer rate > consumer rate**, identify the true limit: broker quota, group ordering/hot MessageGroup, app CPU, or RDS connections.
+4. If source/broker are healthy yet consumers fail on schema errors, **do not add replicas to hammer millions of failing messages**. Freeze/throttle intake, quarantine/DLQ, then fix.
+5. If downstream returns 429/503, enforce rate limits and backoff or temporarily pause consumers; watch the retention window to avoid data loss.
+6. Test fixes in Staging/canary with approved messages and verify business idempotency before redrive.
+7. After scaling/fixing, measure net drain rate, oldest message age, latency, DLQ ingress, and business outcomes.
+8. Log event IDs, query/trace IDs, versions, actions taken, remaining errors, and corrective actions.
 
-### 21.4. Khi nào không nên replay?
+### 21.4. When should you not replay?
 
-Nếu business effect đã thành công nhưng broker ACK mất, **không replay một lệnh charge/payment như mới**. Nếu event đã cũ và aggregate có version cao hơn, consumer nên reject/skip an toàn hoặc reconcile nguồn đúng. Nếu DLQ chứa payload PII đã hết retention policy, cần xử lý theo chính sách chứ không tự hồi sinh dữ liệu bị yêu cầu xóa.
+If a business effect already succeeded while the broker ACK was lost, **never replay a charge/payment command as new**. If an event is stale and the aggregate already holds a higher version, the consumer should safely reject/skip or reconcile against the authoritative source. If a DLQ holds PII payloads past deletion policy, handle per privacy policy rather than resurrecting deleted data.
 
-## 22. Bài thực hành: topic, consumer groups, subscription, FIFO và DLQ
+## 22. Hands-on lab: topics, consumer groups, subscriptions, FIFO, and DLQ
 
-### 22.1. Điều kiện môi trường
+### 22.1. Environment setup
 
-Tạo trong **account lab hoặc sandbox** có ngân sách/quota và quyền được cấp:
+Provision in a **lab or sandbox account** with approved budget, quotas, and permissions:
 
 ```text
-Region:                        Region do lab cấp
+Region:                        Lab-assigned Region
 RocketMQ instance:             5.x, gRPC SDK supported
 Topic NORMAL:                  orders_events_normal_lab
 Topic FIFO:                    orders_state_fifo_lab
@@ -1107,103 +1107,103 @@ Consumer groups:
   cg_email_lab                 concurrent
   cg_analytics_lab             concurrent
   cg_order_projection_lab      ordered
-Dead-letter topic:             orders_dlq_lab (NORMAL/FIFO theo policy hỗ trợ)
+Dead-letter topic:             orders_dlq_lab (NORMAL/FIFO per supported policy)
 Producer:                      Java CLI/Spring Boot test app
 Consumers:                     2 email Pods, 1 analytics Pod, 1 projection Pod
-Database:                      RDS/PolarDB lab hoặc in-memory mock có ghi rõ giới hạn
-Alternative lab:               SMQ topic + 2 subscriptions tới 2 queues
+Database:                      Lab RDS/PolarDB or clearly scoped in-memory mock
+Alternative lab:               SMQ topic + 2 subscriptions to 2 queues
 ```
 
-Không dùng tên/account/Region thật của Production nếu thiếu approval. Kiểm tra **topic message type**, quota, network và phí trước khi bật. Nếu không đủ quyền, làm thiết kế + simulation/expected results, **không ghi là đã triển khai thực tế**.
+Do not use real Production names/accounts/Regions without approval. Check **topic message type**, quotas, networking, and fees before enabling. If lacking permissions, produce the design + simulation/expected results; **never report hypothetical steps as actually executed**.
 
-### 22.2. Phần A — Tạo RocketMQ NORMAL topic và nhóm
+### 22.2. Part A — Create a RocketMQ NORMAL topic and groups
 
-1. Vào **ApsaraMQ for RocketMQ Console → Instances**, chọn instance RocketMQ 5.x lab.
-2. Vào **Topics → Create Topic**, tạo `orders_events_normal_lab`, chọn **NORMAL**, mô tả owner và schema.
-3. Vào **Groups → Create Group**, tạo `cg_email_lab` (Concurrent) và `cg_analytics_lab` (Concurrent), bật retry policy và giữ DLQ theo tùy chọn/billing thực tế.
-4. Cấu hình **subscription** cho email = tag `ORDER_PAID`, analytics = `*` hoặc filter phù hợp.
-5. Khởi động **hai email consumers cùng group** và một analytics consumer ở group khác. Đảm bảo tất cả email Pods có **chính xác cùng topic/filter**.
-6. Publish ba events: `OrderCreated(1001)`, `OrderPaid(1001)`, `OrderPaid(1002)`. Sử dụng eventId duy nhất, payload không chứa PII.
-7. **Kỳ vọng:** email group xử lý hai `OrderPaid` events (chia giữa hai Pods, không nhân hai), analytics group xử lý cả ba. Ghi broker message IDs và application event IDs.
+1. Open **ApsaraMQ for RocketMQ Console → Instances** and select the lab RocketMQ 5.x instance.
+2. Go to **Topics → Create Topic**, create `orders_events_normal_lab` as **NORMAL**, documenting owner and schema.
+3. Go to **Groups → Create Group**, create `cg_email_lab` (Concurrent) and `cg_analytics_lab` (Concurrent), configuring retry policies and DLQ retention per options/billing.
+4. Configure **subscriptions**: email = tag `ORDER_PAID`, analytics = `*` or matching filter.
+5. Start **two email consumers in the same group** and one analytics consumer in the other group. Ensure both email Pods use **the exact same topic/filter**.
+6. Publish three events: `OrderCreated(1001)`, `OrderPaid(1001)`, `OrderPaid(1002)`. Use unique `eventId`s and PII-free payloads.
+7. **Expected:** email group processes the two `OrderPaid` events (split across the two Pods, not doubled), while analytics group processes all three. Record broker message IDs and application event IDs.
 
-### 22.3. Phần B — Thử thêm replicas và group thứ ba
+### 22.3. Part B — Test adding replicas and a third group
 
-1. Tăng email Pods từ 2 lên 4; publish 100 events với rate limit thấp.
-2. Đo total deliveries của **group**, không cộng mỗi Pod rồi hiểu thành fan-out.
-3. Tạo group `cg_loyalty_lab` mới, subscribe `ORDER_PAID`; đánh giá **starting progress** và chỉ kỳ vọng nhận events mới theo cấu hình đã xác nhận.
-4. Ghi rõ vì sao không tạo `cg_email2_lab`, `cg_email3_lab` để “scale email”: chúng sẽ thành **những luồng độc lập**, tạo email trùng nếu cùng side effect.
+1. Scale email Pods from 2 to 4; publish 100 events at a low rate limit.
+2. Measure total deliveries for the **group**, not summing per-Pod expectations into fan-out.
+3. Create a new group `cg_loyalty_lab` subscribed to `ORDER_PAID`; evaluate **starting progress** and expect only new events per confirmed configuration.
+4. Document why you must not create `cg_email2_lab` and `cg_email3_lab` to "scale email": they become **independent streams**, sending duplicate emails if executing the same side effect.
 
-### 22.4. Phần C — Thử subscription consistency
+### 22.4. Part C — Test subscription consistency
 
-Trong **môi trường lab có thể dễ dàng khôi phục**, thay filter chỉ một email consumer sang `ORDER_CREATED` khi consumer khác giữ `ORDER_PAID`. Quan sát **group subscription details** và message consumption anomalies. **Dừng thí nghiệm ngay** sau khi có bằng chứng, khôi phục cả hai cùng filter.
+In a **recoverable lab environment**, change only one email consumer's filter to `ORDER_CREATED` while the other keeps `ORDER_PAID`. Inspect **group subscription details** and observe message consumption anomalies. **Stop the experiment immediately** after gathering evidence and restore matching filters on both.
 
-Nếu môi trường không cho thử cấu hình nguy cơ bỏ messages, trình bày **mẫu sai và expected diagnostic** qua `View Distribution`; không gây mất event thật để minh họa.
+If your environment prohibits testing configurations that risk dropping messages, document the **anti-pattern and expected diagnostic** via `View Distribution` without causing real event loss.
 
-### 22.5. Phần D — FIFO theo orderId
+### 22.5. Part D — FIFO by orderId
 
-1. Tạo topic `orders_state_fifo_lab` loại FIFO và group `cg_order_projection_lab` đặt **Ordered Delivery** theo console.
-2. Publish sequence `Created(1001) → Paid(1001) → Shipped(1001)` cùng `MessageGroup=order:1001`.
-3. Cùng lúc publish `Created(1002) → Cancelled(1002)` với `MessageGroup=order:1002`.
-4. Quan sát thứ tự trong **từng group**, không áp thứ tự toàn cục giữa hai orders.
-5. Tạo một lỗi transient trong projection của order 1001 (chỉ lab), kiểm tra retry/head-of-line blocking, xem order 1002 còn được tiến hành theo khả năng SDK/instance không.
-6. Trả lại handler khỏe; so aggregate versions/states ở bảng projection.
+1. Create `orders_state_fifo_lab` of type FIFO and group `cg_order_projection_lab` set to **Ordered Delivery** in the console.
+2. Publish `Created(1001) → Paid(1001) → Shipped(1001)` sequentially with `MessageGroup=order:1001`.
+3. Concurrently publish `Created(1002) → Cancelled(1002)` with `MessageGroup=order:1002`.
+4. Observe ordering **within each group** without enforcing global order across both orders.
+5. Inject a transient error in order 1001's projection (lab only); inspect retries/head-of-line blocking and verify whether order 1002 still progresses per SDK/instance capabilities.
+6. Restore healthy handling; check aggregate versions/states in the projection table.
 
-**Kỳ vọng:** thứ tự đối với cùng OrderID được giữ trong mode/SDK phù hợp, trong khi giữa hai orders có thể xen kẽ. Hãy chứng minh bằng timestamps/aggregateVersion, không khẳng định chỉ vì log console ngẫu nhiên có thứ tự đúng một lần.
+**Expected:** per-OrderID ordering holds under the proper mode/SDK, while different orders can interleave. Prove this with timestamps/`aggregateVersion`, not merely one lucky console log run.
 
-### 22.6. Phần E — Retry/DLQ và idempotency
+### 22.6. Part E — Retry/DLQ and idempotency
 
-1. Bật **Retain Dead-letter Messages** cho một group lab và tạo dead-letter topic đúng message type/policy.
-2. Tạo event `OrderPaid` có schemaVersion không hỗ trợ để consumer trả lỗi đúng kiểu (hoặc quarantine, tùy policy thí nghiệm).
-3. Giới hạn retry count nhỏ cho lab **nếu được phép** để tránh tốn thời gian/chi phí, xác nhận message vào DLQ khi hết attempts.
-4. Sửa consumer/schema validation, **canary re-drive một message** với owner approval.
-5. Gây lỗi **sau database commit nhưng trước broker ACK** bằng mô phỏng có kiểm soát; xác nhận inbox `(consumerName,eventId)` giữ một business effect duy nhất dù broker redeliver.
-6. Kiểm tra Group DLQ metrics, message trace và audit record. Không re-drive tự động toàn bộ DLQ.
+1. Enable **Retain Dead-letter Messages** on a lab group and create a dead-letter topic of matching type/policy.
+2. Publish an `OrderPaid` event with an unsupported `schemaVersion` so the consumer returns a matching failure (or quarantines per experiment policy).
+3. Reduce retry count in the lab **if permitted** to save time/cost, verifying the message moves to DLQ upon exhaustion.
+4. Fix consumer/schema validation and **canary-redrive one message** with owner approval.
+5. Simulate a crash **after database commit but before broker ACK** in a controlled test; confirm inbox `(consumerName, eventId)` preserves a single business effect despite broker redelivery.
+6. Inspect Group DLQ metrics, message traces, and audit records. Never automatically redrive the entire DLQ.
 
-### 22.7. Phần F — SMQ topic fan-out và competing consumers
+### 22.7. Part F — SMQ topic fan-out and competing consumers
 
-Nếu được cấp SMQ:
+If SMQ is provisioned:
 
-1. Tạo hai **SMQ standard queues** `email_jobs_lab` và `analytics_jobs_lab`.
-2. Tạo **SMQ topic** `orders_topic_lab`; lập hai **queue subscriptions**, mỗi subscription trỏ vào một queue riêng.
-3. Publish một event với filtering tag hợp lệ, xem nó xuất hiện ở cả hai queue theo subscription policy.
-4. Chạy hai workers cùng **email queue**; một worker `ReceiveMessage` và dùng **ReceiptHandle** để `DeleteMessage` sau business success.
-5. Trong lab, nhận một message rồi không delete cho đến hết visibility timeout; chứng minh nó có thể được giao lại.
-6. Bật idempotent processing theo eventId để không gửi email hai lần.
-7. Giải thích **SMQ topic subscription push** và **queue worker receive/delete** là hai stages; không gộp retry metrics.
+1. Create two **SMQ standard queues** `email_jobs_lab` and `analytics_jobs_lab`.
+2. Create an **SMQ topic** `orders_topic_lab`; create two **queue subscriptions**, each targeting a separate queue.
+3. Publish one event with a valid filtering tag and verify it appears in both queues per subscription policy.
+4. Run two workers on the **email queue**; one worker calls `ReceiveMessage` and uses **ReceiptHandle** to call `DeleteMessage` after business success.
+5. In the lab, receive a message and omit deletion until visibility timeout expires; prove it can be redelivered.
+6. Enable idempotent processing by `eventId` so emails are not sent twice.
+7. Explain why **SMQ topic subscription push** and **queue worker receive/delete** are two separate stages; never merge their retry metrics.
 
-### 22.8. Phần G — EventBridge rule (tùy chọn)
+### 22.8. Part G — EventBridge rule (optional)
 
-Tạo một event bus/rule trong lab: match `source=orders.application`, `type=OrderPaid`, target là queue/Function Compute được hỗ trợ. Đặt event schema và retry/DLQ policy, gửi event có ID duy nhất và xác nhận target nhận một lần về business effect (duplicate delivery vẫn phải được consumer xử lý).
+Create a lab event bus/rule matching `source=orders.application`, `type=OrderPaid`, targeting a supported queue/Function Compute. Define the event schema and retry/DLQ policy, send an event with a unique ID, and verify the target achieves one business effect (duplicate deliveries must still be handled by the consumer).
 
-Không tạo event rule vòng `EventBridge → queue → EventBridge` nếu không có điều kiện dừng; loop có thể tạo phí và backlog không giới hạn.
+Never create a cyclic `EventBridge → queue → EventBridge` rule without a termination condition; loops generate unbounded costs and backlogs.
 
-### 22.9. Ma trận nghiệm thu
+### 22.9. Acceptance matrix
 
-| Mã | Kịch bản | Điều kiện đạt |
+| Code | Scenario | Pass criteria |
 | --- | --- | --- |
-| T01 | Topic NORMAL | Topic đúng type/Region, producer có send ACK |
-| T02 | Same-group scale-out | Hai email Pods chia tải, không nhân event |
-| T03 | Cross-group fan-out | Email và analytics độc lập cùng nhận events phù hợp |
-| T04 | TAG filtering | Email chỉ nhận `ORDER_PAID`, analytics nhận phạm vi đã đăng ký |
-| T05 | Subscription consistency | Cùng group luôn cùng topic/filter; biết chẩn đoán mismatch |
-| T06 | New group | Hiểu starting progress và retention, không hứa replay toàn lịch sử |
-| T07 | FIFO setup | Topic FIFO, group ordered, producer có MessageGroup |
-| T08 | Per-order ordering | AggregateVersion tăng đúng trong từng order |
-| T09 | Parallel groups | Order 1002 không bị bắt buộc chờ toàn bộ 1001 |
-| T10 | Retry | Lỗi transient được retry có giới hạn/backoff |
-| T11 | DLQ | Poison event được retain trong dead-letter topic khi policy bật |
-| T12 | Idempotency | Duplicate delivery không tạo thêm business side effect |
-| T13 | Outbox | Commit RDS và event record cùng transaction |
-| T14 | Message trace | Tra theo eventId/MessageId/topic/group/attempt |
-| T15 | Lag monitoring | Có group backlog count/age và processing latency |
-| T16 | SMQ queue | Receive/visibility/DeleteMessage đúng ReceiptHandle |
-| T17 | SMQ pub/sub | Hai queue subscriptions nhận các bản logic độc lập |
-| T18 | SMQ redelivery | Không delete → message có thể quay lại; consumer dedup |
-| T19 | Security | Private connection, roles/secrets, không PII trong logs |
-| T20 | FinOps | Ước lượng deliveries theo số groups và retry/size |
-| T21 | Cleanup | Delete resources theo approval, không còn jobs/queues tính phí |
+| T01 | Topic NORMAL | Topic has right type/Region, producer gets send ACK |
+| T02 | Same-group scale-out | Two email Pods share load, no duplicate events |
+| T03 | Cross-group fan-out | Email and analytics independently receive matching events |
+| T04 | TAG filtering | Email gets `ORDER_PAID` only; analytics gets subscribed scope |
+| T05 | Subscription consistency | Same group keeps identical topic/filters; knows how to diagnose mismatch |
+| T06 | New group | Understands starting progress and retention; does not promise full history replay |
+| T07 | FIFO setup | FIFO topic, ordered group, producer sets MessageGroup |
+| T08 | Per-order ordering | `AggregateVersion` increases properly within each order |
+| T09 | Parallel groups | Order 1002 is not forced to wait on all of 1001 |
+| T10 | Retry | Transient errors retry with limits/backoff |
+| T11 | DLQ | Poison event is retained in dead-letter topic when policy enabled |
+| T12 | Idempotency | Duplicate delivery creates no extra business side effects |
+| T13 | Outbox | RDS commit and event record share one transaction |
+| T14 | Message trace | Traceable by eventId/MessageId/topic/group/attempt |
+| T15 | Lag monitoring | Captures group backlog count/age and processing latency |
+| T16 | SMQ queue | Receive/visibility/DeleteMessage uses valid ReceiptHandle |
+| T17 | SMQ pub/sub | Two queue subscriptions receive independent logical copies |
+| T18 | SMQ redelivery | No delete → message returns; consumer deduplicates |
+| T19 | Security | Private connectivity, roles/secrets, no PII in logs |
+| T20 | FinOps | Estimates deliveries by group count and retries/size |
+| T21 | Cleanup | Deletes resources per approval; no lingering billable queues/jobs |
 
-### 22.10. Báo cáo cần nộp
+### 22.10. Report to submit
 
 ```text
 Alibaba Cloud Region / instance / edition / SDK protocol:
@@ -1221,129 +1221,124 @@ Security check, rough cost categories and cleanup status:
 Unresolved risks / next actions:
 ```
 
-Các kết quả **kỳ vọng** trong bài không được trình bày như kết quả đã chạy thực tế. Nếu lab dùng RDS/OSS/FC có phí, xóa đúng tài nguyên sau khi xác nhận không còn business data hoặc retention phụ thuộc.
+**Expected** results in the guide must never be presented as actually executed test outputs. If the lab uses billable RDS/OSS/FC, delete resources cleanly once confirmed free of dependent business data or retention needs.
 
-## 23. Anti-pattern, quyết định thiết kế và checklist Production
+## 23. Anti-patterns, design decisions, and Production checklist
 
-### 23.1. Những anti-pattern thường gặp
+### 23.1. Common anti-patterns
 
-| Anti-pattern | Vì sao gây lỗi | Phương án thay thế |
+| Anti-pattern | Why it fails | Alternative |
 | --- | --- | --- |
-| Cả email, inventory và analytics dùng **cùng consumer group** | Các dịch vụ chia nhau message, không phải fan-out | Một group riêng cho mỗi business owner |
-| Mỗi Pod email một consumer group mới | Mỗi group xử lý toàn bộ event, gửi trùng email | Các replicas dùng cùng group và dedup/inbox |
-| Cùng group nhưng Pods có TAG khác nhau | Subscription inconsistency, bỏ lỡ messages | Đồng nhất topic/filter trên mọi member |
-| Tạo topic per order/user | Resource explosion, quota và chi phí | Domain topic + MessageGroup/key theo aggregate |
-| RocketMQ 5.x topic NORMAL nhận FIFO message | Type mismatch, mất ordering semantics | Topic FIFO và group ordered chuyên biệt |
-| Cố chỉnh queue count như RocketMQ OSS/4.x | 5.x managed không cho chọn queue count | Scale consumer/downstream và dùng MessageGroup granularity |
-| `MessageGroup=all-orders` | Toàn bộ stream tuần tự, một poison message chặn nhóm | MessageGroup=orderId nếu phù hợp |
-| Coi ordering=exactly-once | FIFO vẫn có retry/duplicate | Idempotent consumer + aggregateVersion |
-| Producer gửi trước/sau commit DB mà không outbox | Crash tạo event giả hoặc mất event thật | Transactional outbox hoặc RocketMQ transaction protocol đúng |
-| ACK broker trước business commit | Crash làm mất side effect | Commit/reconcile rồi mới ACK |
-| Retry `INCR`, payment, email vô điều kiện sau timeout | Ambiguous outcome gây double effect | Business idempotency + provider idempotency |
-| Rely on broker MessageId để dedup business event | Producer retry có thể tạo MessageId khác | Stable eventId trong payload/metadata |
-| Quên bật DLQ/retain policy | Poison message bị discard sau max retries | Group DLQ topic + alert + triage owner |
-| DLQ trả thẳng về original topic không rate limit | Loop retry làm tăng phí và backlog | Manual/canary re-drive có approval |
-| Xem `ConsumerLag=0` là business success | Message có thể đã ACK sai hoặc downstream lỗi | Business outcome và completeness reconciliation |
-| Đặt SMQ visibility timeout dưới thời gian xử lý p99 | Message redeliver khi worker còn đang chạy | Điều chỉnh timeout/extension và idempotency |
-| Dùng SMQ queue như Kafka log dài hạn | Delete/retention không cho replay từ offset | Durable journal/outbox/OSS nếu cần lịch sử |
-| Gửi payload nhiều MB vào queue | Vượt hạn mức, tốn phí/truyền | OSS claim-check pointer + version/checksum |
-| Một event chứa PII rồi cho mọi group đọc | Rò rỉ dữ liệu theo fan-out | Topic/security partition, masked payload, ACL |
-| Thêm consumer Pods vô hạn khi RDS overload | Tăng DB connections, hệ nguồn sập | Backpressure, bounded concurrency, rate limit |
-| Đổi group ID ngay trong rolling deploy | Starting progress và duplicate/missed work khó kiểm soát | Plan group migration và verify offsets/subscriptions |
+| Email, inventory, and analytics share **the same consumer group** | Services split messages instead of fanning out | One dedicated group per business owner |
+| Each email Pod creates a new consumer group | Every group processes every event, sending duplicate emails | Replicas share one group plus dedup/inbox |
+| Same group, Pods use different TAGs | Subscription inconsistency, dropped messages | Identical topics/filters on all members |
+| One topic per order/user | Resource explosion, quotas, and cost | Domain topic + per-aggregate MessageGroup/key |
+| RocketMQ 5.x NORMAL topic receives FIFO messages | Type mismatch, loses ordering semantics | Dedicated FIFO topic and ordered group |
+| Trying to configure queue count like RocketMQ OSS/4.x | Managed 5.x manages queue count automatically | Scale consumers/downstreams and tune MessageGroup granularity |
+| `MessageGroup=all-orders` | Entire stream serialized; one poison message stalls all | `MessageGroup=orderId` where appropriate |
+| Treating ordering as exactly-once | FIFO still has retries/duplicates | Idempotent consumer + `aggregateVersion` |
+| Producer sends before/after DB commit without outbox | Crashes emit phantom events or drop real ones | Transactional outbox or proper RocketMQ transaction protocol |
+| ACK broker before business commit | Crash drops side effect | Commit/reconcile then ACK |
+| Retrying `INCR`, payment, email unconditionally after timeout | Ambiguous outcome causes double effects | Business idempotency + provider idempotency |
+| Relying on broker MessageId to dedup business events | Producer retries can generate a different MessageId | Stable `eventId` in payload/metadata |
+| Forgetting to enable DLQ/retain policy | Poison messages discarded after max retries | Group DLQ topic + alert + triage owner |
+| Sending DLQ straight back to original topic without rate limits | Retry loop inflates fees and backlog | Manual/canary redrive with approval |
+| Treating `ConsumerLag=0` as business success | Messages may be mis-ACKed or downstream failed | Business outcomes and completeness reconciliation |
+| Setting SMQ visibility timeout below p99 processing time | Message redelivers while worker is still running | Tune/extend timeout and enforce idempotency |
+| Using SMQ queue as a long-term Kafka log | Deletion/retention prevents offset-based replay | Durable journal/outbox/OSS for history |
+| Sending multi-MB payloads into queues | Exceeds limits, increases transfer costs | OSS claim-check pointer + version/checksum |
+| One event with PII readable by every group | Data leakage via fan-out | Topic/security partitioning, masked payloads, ACLs |
+| Scaling consumer Pods infinitely when RDS is overloaded | Exhausts DB connections, crashes source | Backpressure, bounded concurrency, rate limiting |
+| Changing group ID mid-rolling-deploy | Uncontrolled starting progress and duplicate/missed work | Plan group migration and verify offsets/subscriptions |
 
-### 23.2. Cây quyết định nhanh
+### 23.2. Quick decision tree
 
 ```mermaid
 flowchart TD
-    START["Một công việc / sự kiện bất đồng bộ"] --> FAN{"Nhiều domain phải nhận độc lập?"}
-    FAN -->|Không| WORK{"Chỉ một processor, đơn giản?"}
-    WORK -->|Có| SMQ["SMQ Queue / một RocketMQ group"]
-    WORK -->|Không| RMQ["RocketMQ topic + domain group"]
-    FAN -->|Có| EVENT{"Chủ yếu routing cloud/SaaS theo event pattern?"}
-    EVENT -->|Có| EB["EventBridge bus + rules + targets"]
-    EVENT -->|Không| REPLAY{"Cần Kafka ecosystem/long log replay?"}
-    REPLAY -->|Có| KF["ApsaraMQ for Kafka"]
-    REPLAY -->|Không| PUB["RocketMQ groups / SMQ topic subscriptions"]
-    PUB --> ORD{"Cần thứ tự per-entity?"}
-    ORD -->|Có| FIFO["FIFO topic + MessageGroup phù hợp"]
-    ORD -->|Không| NORMAL["NORMAL topic + concurrent group"]
+    START["An asynchronous task or event"] --> FAN{"Must multiple domains receive it independently?"}
+    FAN -->|No| WORK{"Single processor, simple?"}
+    WORK -->|Yes| SMQ["SMQ Queue / one RocketMQ group"]
+    WORK -->|No| RMQ["RocketMQ topic + domain group"]
+    FAN -->|Yes| EVENT{"Primarily cloud/SaaS event-pattern routing?"}
+    EVENT -->|Yes| EB["EventBridge bus + rules + targets"]
+    EVENT -->|No| REPLAY{"Need Kafka ecosystem / long log replay?"}
+    REPLAY -->|Yes| KF["ApsaraMQ for Kafka"]
+    REPLAY -->|No| PUB["RocketMQ groups / SMQ topic subscriptions"]
+    PUB --> ORD{"Need per-entity ordering?"}
+    ORD -->|Yes| FIFO["FIFO topic + suitable MessageGroup"]
+    ORD -->|No| NORMAL["NORMAL topic + concurrent group"]
 ```
 
-Cây quyết định chỉ là **bước định hướng**, không thay đánh giá Region support, quota, security/data residency, SDK compatibility, cost hoặc SLO. Các lựa chọn có thể kết hợp: EventBridge route tới RocketMQ/SMQ, rồi consumers xử lý theo broker semantics; mỗi stage có retry, DLQ và observability riêng.
+This decision tree is only a **directional guide**; it does not replace evaluating Region support, quotas, security/data residency, SDK compatibility, costs, or SLOs. Choices can be combined: EventBridge routing to RocketMQ/SMQ, with consumers obeying broker semantics; each stage maintains its own retries, DLQ, and observability.
 
-### 23.3. Checklist trước khi đưa lên Production
+### 23.3. Pre-Production checklist
 
-- [ ] Chọn rõ **work queue** hay **pub/sub** và số nhóm nghiệp vụ cần nhận từng event.
-- [ ] Có kiến trúc producer → topic/queue → group/subscription → handler → DB/OSS.
-- [ ] Đã chọn đúng RocketMQ 5.x, SMQ, EventBridge hay Kafka; không trộn SDK/semantics.
-- [ ] Mỗi topic có owner, message type, retention, schema contract, quota, versioning và lifecycle.
-- [ ] Không tạo topic cho từng order/user; không trộn NORMAL/FIFO/DELAY/TRANSACTION trên cùng topic.
-- [ ] Mỗi nghiệp vụ có group độc lập; nhiều replicas của **cùng** nghiệp vụ có chung group.
-- [ ] Mọi members trong RocketMQ CLUSTERING group đăng ký **cùng tập topics/filters**.
-- [ ] Có kiểm thử TAG/SQL92 filtering, properties, casing và schema change rolling deployment.
-- [ ] Nếu FIFO, topic và group ordered đúng, MessageGroup granularity ổn định và không hot.
-- [ ] Có business eventId, schemaVersion, aggregateVersion, occurredAt và correlationId.
-- [ ] Đã ngăn dual-write bằng transactional outbox hoặc RocketMQ transactional protocol phù hợp.
-- [ ] Consumer ACK **sau** commit/reconcile và có durable inbox/unique constraint.
-- [ ] External side effects (payment/email/stock) có idempotency và xử lý ambiguous outcomes.
-- [ ] Retry max count/backoff/total deadline được đo; poison messages có DLQ/quarantine.
-- [ ] RocketMQ 5.x DLQ topic được tạo phù hợp, **Retain Dead-letter Messages** bật nếu bắt buộc.
-- [ ] SMQ visibility timeout/long polling phù hợp thời gian xử lý; delete bằng ReceiptHandle.
-- [ ] Kafka offset reset/commit/partition sizing được review nếu dùng Kafka.
-- [ ] EventBridge rule retry/DLQ được phân biệt khỏi retry của consumer ở queue/target.
-- [ ] Có runbook controlled replay, retention và cleanup của inbox/outbox/DLQ.
-- [ ] Private VPC connectivity, IAM/broker ACL, TLS/credentials, least privilege và secret rotation đầy đủ.
-- [ ] Event payload không chứa PII/token không cần thiết; có audit và masking trong logs/traces.
-- [ ] Có producer/consumer metrics, consumer lag **count + age**, retry/DLQ và business end-to-end SLA.
-- [ ] Bounded consumer concurrency/HPA scale; downstream DB/OSS limits không bị vượt.
-- [ ] Đã load test skewed MessageGroups, broker throttling, consumer crash và DLQ re-drive trong Staging.
-- [ ] Đã dự toán broker, số groups, message-size factors, retries, network, downstream và observability.
-- [ ] Có ownership cho topic/group deprecation và cleanup; không xóa tài nguyên khi còn consumers phụ thuộc.
+- [ ] Clearly distinguish **work queue** vs **pub/sub** and how many business groups need each event.
+- [ ] Architecture maps producer → topic/queue → group/subscription → handler → DB/OSS.
+- [ ] Selected RocketMQ 5.x, SMQ, EventBridge, or Kafka deliberately without mixing SDKs/semantics.
+- [ ] Every topic has an owner, message type, retention, schema contract, quota, versioning, and lifecycle.
+- [ ] No topic per order/user; no mixing NORMAL/FIFO/DELAY/TRANSACTION on one topic.
+- [ ] Each business domain has its own group; replicas of the **same** domain share a group.
+- [ ] All members of a RocketMQ CLUSTERING group register **the exact same topics/filters**.
+- [ ] Tested TAG/SQL92 filtering, properties, casing, and rolling schema deployments.
+- [ ] If FIFO, topic and group are ordered properly, with stable, non-hot MessageGroup granularity.
+- [ ] Payloads include business `eventId`, `schemaVersion`, `aggregateVersion`, `occurredAt`, and `correlationId`.
+- [ ] Dual-writes prevented via transactional outbox or compatible RocketMQ transactional protocol.
+- [ ] Consumer ACKs **after** commit/reconcile and uses a durable inbox/unique constraint.
+- [ ] External side effects (payment/email/stock) have idempotency and ambiguous-outcome handling.
+- [ ] Max retry counts/backoffs/deadlines measured; poison messages have DLQ/quarantine.
+- [ ] RocketMQ 5.x DLQ topic created appropriately with **Retain Dead-letter Messages** enabled if needed.
+- [ ] SMQ visibility timeout/long polling sized to processing; deletion uses `ReceiptHandle`.
+- [ ] Kafka offset resets/commits/partition sizing reviewed if using Kafka.
+- [ ] EventBridge rule retries/DLQ distinguished from downstream queue/target consumer retries.
+- [ ] Runbook covers controlled replay, retention, and cleanup of inbox/outbox/DLQ.
+- [ ] Private VPC connectivity, IAM/broker ACLs, TLS/credentials, least privilege, and secret rotation complete.
+- [ ] Event payloads omit unnecessary PII/tokens; logs/traces include auditing and masking.
+- [ ] Producer/consumer metrics, consumer lag **count + age**, retries/DLQ, and end-to-end business SLAs configured.
+- [ ] Bounded consumer concurrency/HPA scaling; downstream DB/OSS limits protected.
+- [ ] Load-tested skewed MessageGroups, broker throttling, consumer crashes, and DLQ redrive in Staging.
+- [ ] Estimated costs for broker, group count, message-size factors, retries, network, downstreams, and observability.
+- [ ] Ownership assigned for topic/group deprecation and cleanup; never delete resources while consumers still depend on them.
 
-## 24. Tài liệu Alibaba Cloud chính thức tham khảo
+## 24. Official Alibaba Cloud reference documentation
 
-Những trang sau thuộc tài liệu chính thức, đối chiếu các quy tắc sản phẩm được công bố trong **năm 2026**. Luôn kiểm tra **Region, instance edition, RocketMQ broker/SDK protocol, tài khoản/quota và phiên bản Console** trước khi áp dụng vào Production:
+The pages below belong to official documentation reflecting product rules published in **2026**. Always verify **Region, instance edition, RocketMQ broker/SDK protocol, account/quotas, and Console version** before applying to Production:
 
 ### 24.1. ApsaraMQ for RocketMQ 5.x
 
-- [Topics — định nghĩa và message type](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/topic) — Topic/MessageQueue, NORMAL/FIFO/DELAY/TRANSACTION/LITE.
-- [Manage topics](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/manage-topics) — tạo topic, kiểm soát message type, 5.x không cho cấu hình queue count qua Console/API (07/2026).
-- [Consumer groups](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumer-groups) — CLUSTERING, group delivery order, retries và consistency (03/2026).
+- [Topics — definitions and message types](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/topic) — Topic/MessageQueue, NORMAL/FIFO/DELAY/TRANSACTION/LITE.
+- [Manage topics](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/manage-topics) — creating topics, enforcing message types; 5.x does not allow manual queue count config via Console/API (07/2026).
+- [Consumer groups](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumer-groups) — CLUSTERING, group delivery order, retries, and consistency (03/2026).
 - [Subscriptions](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/subscriptions) — group → topic/filter, multiple topics/groups, LITE_SELECTIVE.
-- [Message filtering](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/message-filtering) — TAG và SQL92, filter mismatch.
+- [Message filtering](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/message-filtering) — TAG and SQL92, filter mismatches.
 - [Consumers](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumers) — PushConsumer/SimpleConsumer, SDK compatibility.
-- [Ordered messages](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/ordered-messages-1) — FIFO topic, MessageGroup và group delivery (03/2026).
-- [Normal messages](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/normal-messages) — decoupled delivery với concurrent consumption.
+- [Ordered messages](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/ordered-messages-1) — FIFO topics, MessageGroup, and group delivery (03/2026).
+- [Normal messages](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/normal-messages) — decoupled delivery with concurrent consumption.
 - [Consumption retries](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumption-retries) — group retry policy, Push/Simple differences.
-- [Dead-letter messages](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/dead-letter-messages) — retention toggle và DLQ topics (06/2026).
-- [Diagnose inconsistent subscriptions](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/troubleshooting-of-inconsistent-subscription-relationships-in-rocketmq) — View Distribution và client filters.
-- [CloudMonitor metrics and alerts](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/monitoring-and-alerting) — producer/consumer lag, throttling và DLQ (03/2026).
-- [RocketMQ dashboards](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/dashboards) — metrics chuẩn hóa message size/type.
-- [Message traces](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/message-traces) — trace theo message ID, group, retry và DLQ (06/2026).
+- [Dead-letter messages](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/dead-letter-messages) — retention toggle and DLQ topics (06/2026).
+- [Diagnose inconsistent subscriptions](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/troubleshooting-of-inconsistent-subscription-relationships-in-rocketmq) — View Distribution and client filters.
+- [CloudMonitor metrics and alerts](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/monitoring-and-alerting) — producer/consumer lag, throttling, and DLQ (03/2026).
+- [RocketMQ dashboards](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/dashboards) — normalized message size/type metrics.
+- [Message traces](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/message-traces) — trace by message ID, group, retry, and DLQ (06/2026).
 
 ### 24.2. Simple Message Queue (SMQ, formerly MNS)
 
-- [SMQ queue model](https://www.alibabacloud.com/help/en/mns/developer-reference/queue-queue) — queue, long polling, at-least-once và visibility (06/2026).
+- [SMQ queue model](https://www.alibabacloud.com/help/en/mns/developer-reference/queue-queue) — queues, long polling, at-least-once, and visibility (06/2026).
 - [SMQ queue getting started](https://www.alibabacloud.com/help/en/mns/getting-started/get-started-with-queues) — create/send/receive/delete.
-- [SMQ topic getting started](https://www.alibabacloud.com/help/en/mns/getting-started/get-started-with-topics) — topic fan-out và queue subscription (06/2026).
-- [SMQ subscriptions](https://www.alibabacloud.com/help/en/mns/create-a-subscription) — queue/HTTP push, tag filters, retry (08/2026).
-- [SMQ queue visibility](https://www.alibabacloud.com/help/en/mns/developer-reference/visible-messages) — visible/invisible lifecycle và timeout (03/2026).
-- [ChangeMessageVisibility](https://www.alibabacloud.com/help/en/mns/developer-reference/changemessagevisibility) — extend/adjust receive lease (03/2026).
-- [SMQ FIFO ordering](https://www.alibabacloud.com/help/en/mns/developer-reference/sequential-message) — FIFO queue/topic và MessageGroupId.
-- [SMQ product limits](https://www.alibabacloud.com/help/en/mns/product-overview/limits) — queue/topic retention, 64-KB payload và quotas (05/2026).
-- [SMQ HTTP push](https://www.alibabacloud.com/help/en/mns/user-guide/push-messages-to-an-http-server) — endpoint signature verification và delivery retry.
+- [SMQ topic getting started](https://www.alibabacloud.com/help/en/mns/getting-started/get-started-with-topics) — topic fan-out and queue subscriptions (06/2026).
+- [SMQ subscriptions](https://www.alibabacloud.com/help/en/mns/create-a-subscription) — queue/HTTP push, tag filters, retries (08/2026).
+- [SMQ queue visibility](https://www.alibabacloud.com/help/en/mns/developer-reference/visible-messages) — visible/invisible lifecycle and timeouts (03/2026).
+- [ChangeMessageVisibility](https://www.alibabacloud.com/help/en/mns/developer-reference/changemessagevisibility) — extending/adjusting receive lease (03/2026).
+- [SMQ FIFO ordering](https://www.alibabacloud.com/help/en/mns/developer-reference/sequential-message) — FIFO queue/topic and MessageGroupId.
+- [SMQ product limits](https://www.alibabacloud.com/help/en/mns/product-overview/limits) — queue/topic retention, 64-KB payload, and quotas (05/2026).
+- [SMQ HTTP push](https://www.alibabacloud.com/help/en/mns/user-guide/push-messages-to-an-http-server) — endpoint signature verification and delivery retries.
 
-### 24.3. EventBridge và Kafka
+### 24.3. EventBridge and Kafka
 
-- [EventBridge event rules](https://www.alibabacloud.com/help/en/eventbridge/user-guide/manage-event-rules) — event pattern, targets và routing (03/2026).
-- [EventBridge retry/DLQ](https://www.alibabacloud.com/help/en/eventbridge/user-guide/retry-and-dead-letter) — backoff, fault tolerance và DLQ của event streams (03/2026).
-- [ApsaraMQ for Kafka terms](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/product-overview/terms) — partitions, consumer offsets và accumulated messages.
-- [ApsaraMQ for Kafka FAQs](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/support/other-questions) — starting offsets của group mới và hành vi `latest` (09/2026).
-- [ApsaraMQ for Kafka topic/group/partition quotas](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/support/topic-group-and-partition-quotas-of-an-instance-purchased-by-topic) — quota gắn edition và pricing model lịch sử (03/2026).
+- [EventBridge event rules](https://www.alibabacloud.com/help/en/eventbridge/user-guide/manage-event-rules) — event patterns, targets, and routing (03/2026).
+- [EventBridge retry/DLQ](https://www.alibabacloud.com/help/en/eventbridge/user-guide/retry-and-dead-letter) — backoff, fault tolerance, and event stream DLQ (03/2026).
+- [ApsaraMQ for Kafka terms](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/product-overview/terms) — partitions, consumer offsets, and accumulated messages.
+- [ApsaraMQ for Kafka FAQs](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/support/other-questions) — new group starting offsets and `latest` behavior (09/2026).
+- [ApsaraMQ for Kafka topic/group/partition quotas](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/support/topic-group-and-partition-quotas-of-an-instance-purchased-by-topic) — edition-tied quotas and historical pricing model (03/2026).
 
-**Kết luận:** Thiết kế nhắn tin tốt bắt đầu từ *ai cần nhận một sự kiện, có cần thứ tự không, một message có thể được chạy lại thế nào và business effect được xác nhận ở đâu*. Topic tổ chức dòng dữ liệu; queue/partition tổ chức lưu trữ và song song; consumer group tách tiến độ của từng nghiệp vụ; subscription quyết định phạm vi nhận. Kết hợp **event contract, transactional outbox, idempotent consumers, retry/DLQ, quan sát lag và bảo mật** mới tạo được hệ thống đáng tin cậy trên Alibaba Cloud.
-
-
-
-
-
+**Conclusion:** Good messaging design starts from *who needs to receive an event, whether ordering is required, how a message can be replayed, and where business effects are confirmed*. Topics organize data streams; queues/partitions organize storage and parallelism; consumer groups isolate progress per domain; subscriptions define receiving scope. Only by combining **event contracts, transactional outbox, idempotent consumers, retry/DLQ, lag observability, and security** do you build a reliable system on Alibaba Cloud.

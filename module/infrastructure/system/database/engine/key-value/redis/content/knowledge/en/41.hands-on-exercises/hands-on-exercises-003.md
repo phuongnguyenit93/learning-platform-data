@@ -1,56 +1,56 @@
-# Xây bảng xếp hạng theo mùa bằng Sorted Set
+# Building a Seasonal Leaderboard with Sorted Sets
 
-Trong bài thực hành này, bạn xây bảng xếp hạng điểm tích lũy cho một trò chơi theo mùa. Người chơi nhận điểm qua các sự kiện, giao diện đọc top N hoặc vị trí của một người chơi, còn hệ thống phải ngừng nhận sự kiện mới khi mùa kết thúc.
+In this hands-on exercise, you build a cumulative-score leaderboard for a seasonal game. Players earn points through events, the UI reads the top N or a player's rank, and the system must stop accepting new events when the season ends.
 
-Sorted Set phù hợp vì mỗi member có một score và Redis duy trì thứ tự. Nhưng một sản phẩm hoàn chỉnh còn cần quy định hòa điểm, retry, thời điểm đóng mùa và lưu giữ dữ liệu. Chỉ có ZINCRBY và ZRANGE chưa giải quyết các quy tắc đó.
+Sorted Sets fit because each member has a score and Redis maintains ordering. However, a complete product also needs tie-breaking rules, retries, season close timing, and data retention. Using only ZINCRBY and ZRANGE does not solve those rules.
 
-Bài gồm một bước làm quen với lệnh, sau đó là mô hình mùa có Lua script để kiểm tra điều kiện và cập nhật mà không bị lệnh khác chen giữa. Ví dụ chạy trên Redis 7.0 trở lên; dùng một Redis lab riêng và redis-cli. Các đoạn Java là phần tích hợp với Lettuce, không yêu cầu framework.
+The exercise includes a warm-up step with commands, followed by a season model with Lua scripts to check conditions and update without other commands interleaving. Examples run on Redis 7.0 or higher; use a dedicated lab Redis and redis-cli. Java snippets are integration code with Lettuce, requiring no framework.
 
-## 1. Hợp đồng cần thực hiện
+## 1. Contract to Implement
 
-Chọn các quy tắc sau cho lab:
+Choose the following rules for the lab:
 
-| Quy tắc | Giá trị của bài |
+| Rule | Exercise Value |
 | --- | --- |
-| Điểm | Số nguyên dương được cộng dồn theo sự kiện |
-| Người chơi | ID ASCII gồm chữ, số, dấu gạch dưới hoặc gạch ngang |
-| Event ID | Duy nhất trong một mùa; retry phải giữ nguyên ID và nội dung |
-| Xếp hạng | Điểm cao đứng trước |
-| Hòa điểm | Theo thứ tự member đảo chiều mà Redis dùng khi đọc REV |
-| Chỉ số Redis | Bắt đầu từ 0 |
-| Hạng hiển thị | Chỉ số Redis + 1 |
-| Đóng mùa | Không nhận event mới khi CLOSED hoặc đã tới closeAtMs |
-| Retry event đã áp dụng | Trả kết quả cũ trong thời hạn receipt còn tồn tại, kể cả mùa vừa đóng |
-| Lưu giữ | Đến expiresAtMs cố định; không kéo dài mỗi lần có điểm mới |
+| Score | Positive integer accumulated per event |
+| Player | ASCII ID of letters, digits, underscores, or hyphens |
+| Event ID | Unique within a season; retries must keep the same ID and content |
+| Ranking | Higher score ranks first |
+| Tie-breaking | Reverse lexicographical member order used by Redis when reading REV |
+| Redis index | 0-based |
+| Display rank | Redis index + 1 |
+| Season close | Reject new events when CLOSED or when closeAtMs is reached |
+| Retry of applied event | Return the old result while the receipt remains, even if the season just closed |
+| Retention | Until fixed expiresAtMs; do not extend on each new score |
 
-Điểm tổng của một người chơi được giới hạn không quá 1.000.000.000.000; mỗi event cộng từ 1 đến 1.000.000 điểm. Đây là giới hạn do bài chọn để dễ kiểm soát, không phải giới hạn nghiệp vụ bắt buộc của Redis.
+A player's total score is capped at 1,000,000,000,000; each event adds from 1 to 1,000,000 points. These are limits chosen by the exercise for easy control, not mandatory Redis business limits.
 
-Không nhận điểm do client trò chơi tự khai rồi coi là đáng tin. Trong sản phẩm, một service được tin cậy cần xác minh event và xác định mùa. Lab giả định bước đó đã được thực hiện.
+Do not accept self-reported scores from the game client as trustworthy. In production, a trusted service must verify the event and determine the season. The lab assumes that step has already been performed.
 
-### Kết quả cuối bài
+### Final Deliverables
 
-Bạn cần chứng minh:
+You need to demonstrate:
 
-- Top N, điểm và hạng đúng, gồm trường hợp hòa điểm.
-- Event trùng không cộng điểm lần hai; tái dùng ID với nội dung khác bị từ chối.
-- Mùa cũ và mùa mới không dùng chung score.
-- Đóng mùa và cập nhật điểm được phân xử trên Redis theo thứ tự thực thi.
-- TTL có mốc cuối cố định, không biến thành thời gian sống tính lại từ event cuối.
-- Hiểu giới hạn khi mất dữ liệu, eviction hoặc có lỗi sau một phần thao tác.
+- Accurate top N, scores, and ranks, including tie-breaking cases.
+- Duplicate events do not add points twice; reusing an ID with different content is rejected.
+- Old and new seasons do not share scores.
+- Season closing and score updates are arbitrated on Redis in execution order.
+- TTL has a fixed end timestamp, not turning into a lifetime recalculated from the last event.
+- Understanding of limitations when data loss, eviction, or mid-operation errors occur.
 
-## 2. Chuẩn bị môi trường và cách chạy lệnh
+## 2. Environment Setup and Running Commands
 
-Dùng Redis lab tại 127.0.0.1:6379 trong các ví dụ. Nếu địa chỉ khác, thay tham số kết nối nhất quán. Với TLS/ACL, thêm tùy chọn đúng môi trường và nhập secret theo cơ chế được cấp; không đưa password vào file bài tập.
+Use the lab Redis at 127.0.0.1:6379 in the examples. If the address differs, replace connection parameters consistently. For TLS/ACL, add environment-appropriate options and supply secrets via the provided mechanism; do not put passwords into exercise files.
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 redis-cli -h 127.0.0.1 -p 6379 PING
 ~~~
 
-Kết quả mong đợi là PONG. Nếu môi trường dùng Cluster, dùng client/CLI có chế độ Cluster và giữ các key liên quan cùng slot. Bài không yêu cầu tạo hoặc thay đổi topology Cluster.
+The expected result is PONG. If the environment uses Cluster, use a Cluster-aware client/CLI and keep related keys in the same slot. The exercise does not require creating or modifying Cluster topology.
 
-Chuẩn bị một thư mục lab để lưu ba đoạn Lua bên dưới với các tên:
+Prepare a lab directory to save the three Lua snippets below under these names:
 
 ~~~text
 init-season.lua
@@ -58,19 +58,19 @@ add-score.lua
 close-season.lua
 ~~~
 
-Các file là mã ứng dụng của lab; Redis sẽ nhận nội dung qua SCRIPT LOAD. Không cần chép file vào máy Redis. Các lệnh dữ liệu chỉ dùng namespace của bài; không cần FLUSHDB hoặc FLUSHALL.
+These files are lab application code; Redis will receive their contents via SCRIPT LOAD. There is no need to copy files onto the Redis host. Data commands only use the exercise namespace; do not use FLUSHDB or FLUSHALL.
 
-Dùng season ID mới khi chạy lại, ví dụ season-lab-001 rồi season-lab-002. Không tái sử dụng ID của một mùa đã kết thúc để tránh trộn lịch sử.
+Use a new season ID when rerunning, for example season-lab-001 then season-lab-002. Do not reuse the ID of an ended season to avoid mixing history.
 
-## 3. Bước làm quen: Sorted Set biểu diễn bảng xếp hạng
+## 3. Warm-Up Step: Sorted Set Representing a Leaderboard
 
-Chỉ trong phần làm quen, dùng key độc lập:
+Only in this warm-up section, use an isolated key:
 
 ~~~text
 lab:leaderboard:basics
 ~~~
 
-Chạy trong redis-cli:
+Run in redis-cli:
 
 ~~~text
 ZADD lab:leaderboard:basics 120 p01 180 p02 180 p03 90 p04
@@ -82,26 +82,26 @@ ZCARD lab:leaderboard:basics
 EXPIRE lab:leaderboard:basics 900
 ~~~
 
-Kết quả logic:
+Logical results:
 
-| Hạng hiển thị | Member | Điểm |
+| Display Rank | Member | Score |
 | --- | --- | --- |
 | 1 | p01 | 200 |
 | 2 | p03 | 180 |
 | 3 | p02 | 180 |
 | 4 | p04 | 90 |
 
-ZADD tạo/cập nhật score của member; một member không xuất hiện thành hai dòng trong cùng Sorted Set. ZINCRBY cộng vào score và có thể tạo member chưa tồn tại. Xem [ZADD](https://redis.io/docs/latest/commands/zadd/) và [ZINCRBY](https://redis.io/docs/latest/commands/zincrby/).
+ZADD creates/updates a member's score; one member does not appear as two rows in the same Sorted Set. ZINCRBY adds to the score and can create a member that does not yet exist. See [ZADD](https://redis.io/docs/latest/commands/zadd/) and [ZINCRBY](https://redis.io/docs/latest/commands/zincrby/).
 
-ZRANGE với REV đọc giảm dần; stop là chỉ số bao gồm trong kết quả, nên 0 đến 2 trả tối đa ba member. Khi score bằng nhau, thứ tự member cũng đảo chiều; với các ID trong ví dụ, p03 đứng trước p02. Xem [ZRANGE](https://redis.io/docs/latest/commands/zrange/).
+ZRANGE with REV reads in descending order; stop is inclusive in the result, so 0 to 2 returns at most three members. When scores are tied, member order is also reversed; with the IDs in the example, p03 comes before p02. See [ZRANGE](https://redis.io/docs/latest/commands/zrange/).
 
-ZREVRANK p03 trả 1, không phải 2. Nó trả vị trí từ 0 theo thứ tự giảm dần; member không có thì trả nil. Xem [ZREVRANK](https://redis.io/docs/latest/commands/zrevrank/).
+ZREVRANK p03 returns 1, not 2. It returns the 0-based position in descending order; if the member is absent, it returns nil. See [ZREVRANK](https://redis.io/docs/latest/commands/zrevrank/).
 
-Phần còn lại không ghi trực tiếp bằng các lệnh trên vào bảng mùa. Mọi cập nhật mùa phải đi qua cổng kiểm tra chung.
+In the rest of the exercise, do not write directly to the season board with the commands above. All season updates must go through the shared validation gate.
 
-## 4. Thiết kế key và vòng đời mùa
+## 4. Key Design and Season Lifecycle
 
-Dùng các key sau:
+Use the following keys:
 
 ~~~text
 leaderboard:{season-lab-001}:meta
@@ -110,40 +110,40 @@ leaderboard:{season-lab-001}:event:e001
 leaderboard:{season-lab-001}:event:e002
 ~~~
 
-| Key | Kiểu | Nội dung |
+| Key | Type | Content |
 | --- | --- | --- |
 | meta | Hash | state, closeAtMs, expiresAtMs |
-| scores | Sorted Set | member = playerId, score = tổng điểm |
-| event:eventId | String | receipt chứa playerId, delta và score sau khi áp dụng event |
+| scores | Sorted Set | member = playerId, score = total score |
+| event:eventId | String | receipt containing playerId, delta, and score after applying the event |
 
-Phần trong ngoặc nhọn là hash tag. Các key của một mùa cùng slot, phục vụ script nhiều key khi dùng Cluster. Không đặt một tag chung cho mọi mùa vì có thể dồn toàn bộ tải vào một slot.
+The part inside the braces is a hash tag. Keys of one season share the same slot, supporting multi-key scripts when using Cluster. Do not place a single shared tag across all seasons, as that can concentrate all load onto one slot.
 
-Receipt là bằng chứng event đã được áp dụng trong thời hạn lab. Nó cũng cho phép phát hiện cùng event ID nhưng nội dung khác. Mỗi event một key dễ đọc và có TTL độc lập, nhưng tốn bộ nhớ theo số event chứ không chỉ số người chơi.
+A receipt is proof that an event has been applied within the lab retention window. It also allows detecting the same event ID with different content. One key per event is easy to read and has an independent TTL, but consumes memory proportional to the number of events rather than just the number of players.
 
-### Hai mốc thời gian khác nhau
+### Two Different Timestamps
 
 ~~~mermaid
 flowchart LR
-    A[Khởi tạo mùa] --> B[OPEN nhận event mới]
-    B --> C[closeAtMs hoặc đóng thủ công]
-    C --> D[Chỉ đọc và nhận diện retry cũ]
-    D --> E[expiresAtMs hết lưu giữ]
+    A[Initialize season] --> B[OPEN accepts new events]
+    B --> C[closeAtMs or manual close]
+    C --> D[Read-only and recognize old retries]
+    D --> E[expiresAtMs retention expires]
 ~~~
 
-Trong lab:
+In the lab:
 
 ~~~text
-closeAtMs   = thời gian Redis khi khởi tạo + 15 phút
-expiresAtMs = closeAtMs + 1 giờ
+closeAtMs   = Redis time at initialization + 15 minutes
+expiresAtMs = closeAtMs + 1 hour
 ~~~
 
-TTL phục vụ dọn dữ liệu, không phải cơ chế duy nhất để chặn ghi. Nếu scores tự hết hạn nhưng một service còn ZINCRBY trực tiếp, key có thể được tạo lại. Script phải kiểm tra meta và hạn nhận điểm trước.
+TTL serves data cleanup, not as the sole mechanism to block writes. If scores expire naturally but a service still calls ZINCRBY directly, the key can be recreated. The script must check meta and the scoring deadline first.
 
-TIME trả thời gian server gồm giây và phần microsecond. Script chuyển thành mili giây để dùng cùng các mốc. Xem [TIME](https://redis.io/docs/latest/commands/time/).
+TIME returns server time consisting of seconds and a microseconds part. The script converts this to milliseconds to use with the deadlines. See [TIME](https://redis.io/docs/latest/commands/time/).
 
-## 5. Khởi tạo mùa với thời hạn cố định
+## 5. Initializing a Season with a Fixed Expiration
 
-Lưu nội dung sau thành init-season.lua:
+Save the following as init-season.lua:
 
 ~~~lua
 -- KEYS[1] = meta
@@ -195,37 +195,37 @@ return {
 }
 ~~~
 
-Mùa rỗng chưa có key scores là bình thường. Không tạo một người chơi giả chỉ để key tồn tại. Script cập nhật đầu tiên sẽ tạo Sorted Set và đặt cùng expiresAtMs.
+An empty season not yet having a scores key is normal. Do not create a dummy player just so the key exists. The first update script will create the Sorted Set and set the same expiresAtMs.
 
-PEXPIREAT đặt thời điểm hết hạn tuyệt đối theo Unix timestamp mili giây. Dùng cùng mốc cho meta, scores và receipt giúp event mới không kéo dài thời gian lưu mùa. Xem [PEXPIREAT](https://redis.io/docs/latest/commands/pexpireat/).
+PEXPIREAT sets an absolute expiration time as a Unix timestamp in milliseconds. Using the same deadline for meta, scores, and receipts prevents new events from extending the season's retention period. See [PEXPIREAT](https://redis.io/docs/latest/commands/pexpireat/).
 
-Mã không cho phép khởi tạo lại khi meta hoặc scores đã tồn tại. Trong lab, season ID phải mới; trong sản phẩm cần danh mục mùa bền để không tái sử dụng ID sau khi mọi key Redis của mùa cũ đã hết hạn.
+The code disallows re-initializing when meta or scores already exist. In the lab, the season ID must be new; in production, a durable season catalog is needed so IDs are not reused after all Redis keys of an old season have expired.
 
-## 6. Cập nhật điểm và receipt trong một script
+## 6. Updating Score and Receipt in One Script
 
-### Vì sao không tách thành ba lời gọi ở Java?
+### Why Not Split into Three Calls in Java?
 
-Luồng sau có thể cộng trùng:
+The following flow can double-count:
 
 ~~~text
-GET receipt       -> chưa có
-ZINCRBY scores    -> đã cộng điểm
-SET receipt       -> chưa chạy vì client mất kết nối
-retry event       -> lại thấy chưa có receipt
+GET receipt       -> does not exist
+ZINCRBY scores    -> points added
+SET receipt       -> did not run because client disconnected
+retry event       -> still sees no receipt
 ~~~
 
-Ngoài ra, kiểm tra state rồi cộng bằng hai lời gọi riêng có thể bị thao tác đóng mùa chen giữa. Cần đặt kiểm tra và cập nhật vào một đơn vị thực thi không bị lệnh khác chen.
+In addition, checking state and adding points in two separate calls can be interleaved by a close-season operation. Validation and update must be placed into an execution unit that cannot be interleaved by other commands.
 
-Redis thực thi Lua script nguyên tử đối với các lệnh khác, nhưng script phải ngắn và có công việc giới hạn. Đây không phải transaction có rollback cho mọi lỗi. Xem [Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/).
+Redis executes Lua scripts atomically with respect to other commands, but scripts must be short and have bounded work. This is not a transaction with rollback for all errors. See [Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/).
 
 ### Script add-score.lua
 
 ~~~lua
 -- KEYS[1] = meta
 -- KEYS[2] = scores
--- KEYS[3] = receipt của eventId
+-- KEYS[3] = receipt of eventId
 -- ARGV[1] = playerId
--- ARGV[2] = delta, chuỗi số nguyên dương
+-- ARGV[2] = delta, positive integer string
 
 if #KEYS ~= 3 or #ARGV ~= 2 then
     return redis.error_reply('BAD_ARGUMENT_COUNT')
@@ -283,7 +283,7 @@ local deltaCanonical = string.format('%.0f', delta)
 local prefix = player .. '|' .. deltaCanonical .. '|'
 local receipt = redis.call('GET', KEYS[3])
 
--- Kiểm tra retry trước khi từ chối mùa đã đóng.
+-- Check retry before rejecting a closed season.
 if receipt then
     if string.sub(receipt, 1, #prefix) ~= prefix then
         return redis.error_reply('EVENT_CONFLICT')
@@ -316,7 +316,7 @@ if nextScore > 1000000000000 then
     return redis.error_reply('SCORE_LIMIT')
 end
 
--- Các kiểm tra dữ liệu dự kiến hoàn tất trước lệnh ghi đầu tiên.
+-- Expected data checks complete before the first write command.
 redis.call('ZINCRBY', KEYS[2], delta, player)
 local scoreCanonical = string.format('%.0f', nextScore)
 
@@ -327,21 +327,21 @@ redis.call('PEXPIREAT', KEYS[2], expiresAt)
 return {'APPLIED', scoreCanonical}
 ~~~
 
-Receipt chứa điểm sau event đó, không phải điểm hiện tại của người chơi. Nếu e001 đưa p01 lên 120 rồi e005 đưa lên 200, retry e001 trả DUPLICATE và 120, trong khi ZSCORE hiện tại vẫn là 200.
+The receipt holds the score after that event, not the player's current score. If e001 brings p01 to 120 and then e005 brings it to 200, retrying e001 returns DUPLICATE and 120, while the current ZSCORE remains 200.
 
-Các key và player/event ID phải do service tạo theo hợp đồng. Event ID cũng nên được kiểm tra độ dài và bộ ký tự tại service, ví dụ cùng quy tắc ASCII như player ID. Không nhận một đường dẫn receipt tùy ý từ người dùng.
+Keys and player/event IDs must be constructed by the service according to the contract. Event IDs should also be validated for length and character set at the service, for example using the same ASCII rules as player IDs. Do not accept an arbitrary receipt path from the user.
 
-### Giới hạn cần ghi vào thiết kế
+### Limitations to Document in the Design
 
-Script chống hai lần áp dụng cùng receipt trong điều kiện thực thi bình thường, khi receipt còn nguyên và mọi đường ghi tuân thủ script. Nó không chứng minh exactly-once qua mọi lỗi hạ tầng.
+The script prevents applying the same receipt twice under normal execution conditions, when the receipt is intact and all write paths follow the script. It does not prove exactly-once across all infrastructure failures.
 
-Lỗi runtime sau một lệnh ghi không tự rollback phần đã chạy. Vì vậy mã kiểm tra kiểu và dữ liệu trước khi ghi; vẫn cần giám sát lỗi tài nguyên và lưu event ở nguồn bền nếu phải đối soát sau crash/failover. Redis cũng không cung cấp rollback như cơ sở dữ liệu quan hệ cho nhóm lệnh lỗi. Xem [Transactions](https://redis.io/docs/latest/develop/using-commands/transactions/).
+A runtime error after a write command does not automatically roll back what already ran. That is why the code validates types and data before writing; you still must monitor resource errors and store events in a durable source if reconciliation is needed after crashes/failovers. Redis also does not provide relational-style rollback for a group of failing commands. See [Transactions](https://redis.io/docs/latest/develop/using-commands/transactions/).
 
-Nếu receipt bị eviction hoặc bị xóa trong khi scores còn, retry có thể cộng lại. Production cần chính sách lưu giữ phù hợp cho dữ liệu chống trùng, persistence/replication đáp ứng yêu cầu và nguồn event có thể đối soát. Không quảng bá lab này thành hệ thống thưởng tiền đã có bảo đảm tuyệt đối.
+If a receipt is evicted or deleted while scores remain, a retry can add points again. Production needs an appropriate retention policy for deduplication data, sufficient persistence/replication, and a reconcilable event source. Do not market this lab as a monetary-reward system with absolute guarantees.
 
-## 7. Đóng mùa mà không làm mất TTL
+## 7. Closing a Season Without Losing TTL
 
-Lưu close-season.lua:
+Save close-season.lua:
 
 ~~~lua
 -- KEYS[1] = meta
@@ -366,15 +366,15 @@ redis.call('HSET', KEYS[1], 'state', 'CLOSED')
 return {'CLOSED'}
 ~~~
 
-HSET đổi field state của Hash hiện có, giữ thời hạn key. Không dùng SET để thay toàn bộ meta bằng một String; làm vậy vừa sai kiểu vừa có thể thay đổi TTL theo cách không mong muốn.
+HSET changes the state field of the existing Hash, preserving the key's expiration. Do not use SET to replace the entire meta with a String; doing so both uses the wrong type and can alter TTL in unintended ways.
 
-Nếu add-score chạy trước thao tác đóng và đủ điều kiện thời gian, event được nhận. Nếu thao tác đóng chạy trước, event mới bị từ chối. Mốc quyết định ở đây là thứ tự thực thi và thời gian Redis kiểm tra, không phải thời điểm client bắt đầu HTTP request.
+If add-score runs before the close operation and satisfies the time condition, the event is accepted. If the close operation runs first, the new event is rejected. The deciding point here is execution order and the time Redis observes, not when the client started the HTTP request.
 
-Deadline và state là hai lớp kiểm tra. Dù tác vụ quản trị chưa đổi state sang CLOSED, event mới vẫn bị từ chối khi now đạt closeAtMs.
+Deadline and state are two validation layers. Even if an administrative task has not yet changed state to CLOSED, new events are still rejected when now reaches closeAtMs.
 
-## 8. Nạp script và tạo mùa lab
+## 8. Loading Scripts and Creating the Lab Season
 
-Trong PowerShell, ở thư mục có ba file Lua:
+In PowerShell, in the directory containing the three Lua files:
 
 ~~~powershell
 $initSha = (Get-Content -LiteralPath .\init-season.lua -Raw | redis-cli -h 127.0.0.1 -p 6379 --raw -x SCRIPT LOAD).Trim()
@@ -382,7 +382,7 @@ $addSha = (Get-Content -LiteralPath .\add-score.lua -Raw | redis-cli -h 127.0.0.
 $closeSha = (Get-Content -LiteralPath .\close-season.lua -Raw | redis-cli -h 127.0.0.1 -p 6379 --raw -x SCRIPT LOAD).Trim()
 
 if ($initSha -notmatch '^[0-9a-f]{40}$' -or $addSha -notmatch '^[0-9a-f]{40}$' -or $closeSha -notmatch '^[0-9a-f]{40}$') {
-    throw 'Không nhận được SHA script hợp lệ; kiểm tra kết nối và quyền.'
+    throw 'Did not receive valid script SHAs; check connection and permissions.'
 }
 
 $seasonId = 'season-lab-001'
@@ -393,7 +393,7 @@ $eventPrefix = 'leaderboard:{' + $seasonId + '}:event:'
 redis-cli -h 127.0.0.1 -p 6379 EVALSHA $initSha 2 $metaKey $scoreKey 900000 3600000
 ~~~
 
-Kết quả gồm CREATED, closeAtMs và expiresAtMs. Đọc lại metadata:
+The result contains CREATED, closeAtMs, and expiresAtMs. Read back metadata:
 
 ~~~powershell
 redis-cli -h 127.0.0.1 -p 6379 HGETALL $metaKey
@@ -401,13 +401,13 @@ redis-cli -h 127.0.0.1 -p 6379 PTTL $metaKey
 redis-cli -h 127.0.0.1 -p 6379 EXISTS $scoreKey
 ~~~
 
-EXISTS scores đang là 0 vì chưa có người chơi. Đây không phải lỗi khởi tạo.
+EXISTS scores is 0 because there are no players yet. This is not an initialization error.
 
-SCRIPT LOAD/EVALSHA liên quan script cache của server. Cache có thể không còn sau thay đổi tài nguyên hoặc failover; ứng dụng cần xử lý NOSCRIPT bằng cách nạp/chạy lại nội dung theo cơ chế client. SHA tồn tại trên một node không tự chứng minh mọi node khác đã có script.
+SCRIPT LOAD/EVALSHA involves the server's script cache. The cache may be gone after resource changes or failover; the application needs to handle NOSCRIPT by reloading/re-running the content via the client mechanism. A SHA existing on one node does not prove all other nodes already have the script.
 
-## 9. Áp dụng bộ event chuẩn
+## 9. Applying the Standard Event Set
 
-Chạy trước khi hết 15 phút; nếu đã quá hạn, tạo season ID mới thay vì sửa deadline của mùa cũ.
+Run before 15 minutes elapse; if expired, create a new season ID instead of editing the old season's deadline.
 
 ~~~powershell
 redis-cli -h 127.0.0.1 -p 6379 EVALSHA $addSha 3 $metaKey $scoreKey ($eventPrefix + 'e001') p01 120
@@ -417,7 +417,7 @@ redis-cli -h 127.0.0.1 -p 6379 EVALSHA $addSha 3 $metaKey $scoreKey ($eventPrefi
 redis-cli -h 127.0.0.1 -p 6379 EVALSHA $addSha 3 $metaKey $scoreKey ($eventPrefix + 'e005') p01 80
 ~~~
 
-Mỗi lần đầu trả APPLIED cùng điểm sau event. Điểm cuối:
+Each first call returns APPLIED along with the score after the event. Final scores:
 
 ~~~text
 p01 = 200
@@ -426,7 +426,7 @@ p03 = 180
 p04 = 90
 ~~~
 
-Kiểm tra:
+Verify:
 
 ~~~powershell
 redis-cli -h 127.0.0.1 -p 6379 ZRANGE $scoreKey 0 -1 REV WITHSCORES
@@ -435,9 +435,9 @@ redis-cli -h 127.0.0.1 -p 6379 ZREVRANK $scoreKey p03
 redis-cli -h 127.0.0.1 -p 6379 ZSCORE $scoreKey p01
 ~~~
 
-Kỳ vọng bốn người chơi, p03 có index 1 và p01 có 200 điểm.
+Expect four players, p03 at index 1, and p01 with 200 points.
 
-### Thử retry và xung đột ID
+### Testing Retries and ID Conflicts
 
 ~~~powershell
 redis-cli -h 127.0.0.1 -p 6379 EVALSHA $addSha 3 $metaKey $scoreKey ($eventPrefix + 'e001') p01 120
@@ -446,9 +446,9 @@ redis-cli -h 127.0.0.1 -p 6379 EVALSHA $addSha 3 $metaKey $scoreKey ($eventPrefi
 redis-cli -h 127.0.0.1 -p 6379 ZSCORE $scoreKey p01
 ~~~
 
-Lần retry trả DUPLICATE, 120; score hiện tại vẫn 200. Lần đổi delta trả EVENT_CONFLICT; score vẫn 200. Event ID không phải một khóa tùy chọn có thể phát sinh lại cho mỗi lần retry.
+The retry returns DUPLICATE, 120; the current score remains 200. The call with a modified delta returns EVENT_CONFLICT; the score remains 200. Event ID is not an optional key that can be regenerated on each retry.
 
-## 10. Top N, phân trang và vùng quanh người chơi
+## 10. Top N, Pagination, and Neighborhood Around a Player
 
 ### 10.1. Top N
 
@@ -456,22 +456,22 @@ Lần retry trả DUPLICATE, 120; score hiện tại vẫn 200. Lần đổi del
 ZRANGE leaderboard:{season-lab-001}:scores 0 2 REV WITHSCORES
 ~~~
 
-Với K phần tử, stop là K - 1. API cần kiểm tra K dương và đặt giới hạn tối đa, ví dụ lab chỉ cho 1 đến 100. Không cho người dùng yêu cầu top hàng triệu member trong một response.
+For K elements, stop is K - 1. The API must validate that K is positive and enforce a maximum cap, for example the lab allows only 1 to 100. Do not let users request millions of top members in one response.
 
-### 10.2. Phân trang theo rank
+### 10.2. Rank-Based Pagination
 
 ~~~text
-Trang 1, size 2: ZRANGE scores 0 1 REV WITHSCORES
-Trang 2, size 2: ZRANGE scores 2 3 REV WITHSCORES
+Page 1, size 2: ZRANGE scores 0 1 REV WITHSCORES
+Page 2, size 2: ZRANGE scores 2 3 REV WITHSCORES
 ~~~
 
-Các dòng trên là ký hiệu; thay scores bằng key đầy đủ. Offset được tính bằng pageIndex nhân pageSize, với pageIndex từ 0. Kiểm tra tràn số và giới hạn kích thước ở tầng API.
+The lines above are shorthand; replace scores with the full key. Offset is calculated as pageIndex multiplied by pageSize, with 0-based pageIndex. Validate against integer overflow and enforce size limits at the API layer.
 
-Khi điểm thay đổi giữa hai request, người chơi có thể di chuyển vị trí làm kết quả lặp hoặc bỏ qua. Phân trang theo index ở bảng đang biến động không cung cấp snapshot xuyên request. Với bảng mùa đã đóng và không còn đường ghi khác, kết quả ổn định hơn.
+When scores change between two requests, players can shift positions, causing duplicates or skipped entries in results. Index-based pagination on a mutating board does not provide cross-request snapshots. With a closed season board and no other write paths, results are more stable.
 
-### 10.3. Vị trí và vùng lân cận
+### 10.3. Position and Neighborhood
 
-Đầu tiên lấy ZREVRANK của người chơi. Với index r và bán kính d:
+First get the player's ZREVRANK. With index r and radius d:
 
 ~~~text
 start = max(0, r - d)
@@ -479,31 +479,31 @@ stop  = r + d
 ZRANGE scores start stop REV WITHSCORES
 ~~~
 
-Đây là tối đa 2d + 1 người, ít hơn gần đầu/cuối. Nếu ZREVRANK trả nil, trả trạng thái “chưa có điểm trong mùa”, không biến nil thành rank 1.
+This yields at most 2d + 1 players, fewer near the top/bottom. If ZREVRANK returns nil, return a "no score in this season yet" state; do not turn nil into rank 1.
 
-Nếu rank và range được lấy qua hai lời gọi riêng, dữ liệu có thể đổi ở giữa. Khi response cần nhất quán trong một lần đọc, đặt hai thao tác vào một script đọc ngắn hoặc chấp nhận rõ snapshot yếu của giao diện live.
+If rank and range are fetched across two separate calls, data can change in between. When a response needs single-read consistency, put both operations into a short read script or explicitly accept the weak snapshot of a live UI.
 
-### 10.4. Hạng đồng điểm theo kiểu thi đấu là yêu cầu khác
+### 10.4. Competition-Style Shared Tie Rank Is a Different Requirement
 
-Lab dùng vị trí thứ tự duy nhất. Nếu sản phẩm muốn hai người 180 điểm cùng hạng 2, có thể tính:
+The lab uses unique ordinal positions. If the product wants two players with 180 points to share rank 2, you can compute:
 
 ~~~text
-competitionRank = 1 + số người có score lớn hơn score hiện tại
+competitionRank = 1 + number of players with a score greater than the current score
 ~~~
 
-Ví dụ với score 180, dùng khoảng mở ở cận dưới:
+For example, with score 180, using an open lower bound:
 
 ~~~text
 ZCOUNT leaderboard:{season-lab-001}:scores (180 +inf
 ~~~
 
-Kết quả là 1, nên hạng thi đấu là 2. Nhưng thứ tự danh sách vẫn cần quy tắc hòa điểm. Không dùng cùng một trường rank để lúc thì biểu thị vị trí duy nhất, lúc thì biểu thị hạng thi đấu.
+The result is 1, so the competition rank is 2. However, list ordering still needs a tie-breaking rule. Do not use the same rank field to mean unique ordinal position at some times and competition rank at others.
 
-Nếu muốn “người đạt điểm trước đứng trước”, dữ liệu hiện tại chưa đủ. Cần thời điểm tie-break và một thiết kế thứ tự riêng; không tự cộng một phần thập phân tùy ý vào score rồi bỏ qua độ chính xác.
+If you want "whoever reached the score first ranks higher", the current data is not enough. You need a tie-break timestamp and a separate ordering design; do not arbitrarily add a fractional decimal part to the score and ignore precision.
 
-## 11. Đóng mùa, đọc kết quả và tạo mùa tiếp theo
+## 11. Closing the Season, Reading Results, and Creating the Next Season
 
-Đóng sớm mùa hiện tại:
+Close the current season early:
 
 ~~~powershell
 redis-cli -h 127.0.0.1 -p 6379 EVALSHA $closeSha 1 $metaKey
@@ -511,11 +511,11 @@ redis-cli -h 127.0.0.1 -p 6379 EVALSHA $addSha 3 $metaKey $scoreKey ($eventPrefi
 redis-cli -h 127.0.0.1 -p 6379 ZSCORE $scoreKey p04
 ~~~
 
-Event mới e006 bị SEASON_CLOSED; p04 vẫn 90. Thử lại e001 với đúng nội dung vẫn có thể trả DUPLICATE trong thời hạn receipt còn.
+New event e006 is rejected with SEASON_CLOSED; p04 remains 90. Retrying e001 with the exact same content can still return DUPLICATE while the receipt TTL remains.
 
-Gọi close script lần hai trả ALREADY_CLOSED. Đóng mùa không xóa bảng xếp hạng và không đẩy expiresAtMs ra xa hơn.
+Calling the close script a second time returns ALREADY_CLOSED. Closing the season does not delete the leaderboard and does not push expiresAtMs further out.
 
-Tạo mùa mới bằng ID khác:
+Create a new season with a different ID:
 
 ~~~powershell
 $nextSeasonId = 'season-lab-002'
@@ -527,13 +527,13 @@ redis-cli -h 127.0.0.1 -p 6379 ZCARD $nextScoreKey
 redis-cli -h 127.0.0.1 -p 6379 ZCARD $scoreKey
 ~~~
 
-Mùa mới có 0 người, mùa cũ vẫn có 4 người. Không đổi tên key cũ thành key mùa mới để “reset” vì sẽ mang theo dữ liệu và làm mờ lịch sử.
+The new season has 0 players; the old season still has 4 players. Do not rename the old key to the new season key to "reset", because that carries over data and blurs history.
 
-Danh mục mùa hiện hành, kết quả trao thưởng và lịch sử cần lưu dài có thể thuộc một hệ thống bền khác. TTL của bảng live không phải kho lưu trữ kết quả vĩnh viễn.
+The active season catalog, reward results, and long-term history can live in another durable system. The live board's TTL is not a permanent results archive.
 
-## 12. Xác minh TTL và deadline riêng biệt
+## 12. Verifying TTL and Separate Deadlines
 
-Đọc mốc tuyệt đối và TTL:
+Read the absolute deadline and TTLs:
 
 ~~~powershell
 redis-cli -h 127.0.0.1 -p 6379 HGET $metaKey expiresAtMs
@@ -542,22 +542,22 @@ redis-cli -h 127.0.0.1 -p 6379 PTTL $scoreKey
 redis-cli -h 127.0.0.1 -p 6379 PTTL ($eventPrefix + 'e001')
 ~~~
 
-Các TTL không cần bằng nhau từng mili giây vì các lệnh chạy ở các thời điểm khác nhau. Chúng cần cùng trỏ tới một deadline lưu giữ, trong sai số thời gian quan sát. Một retry không được làm TTL tăng trở lại thành “một giờ từ bây giờ”.
+The TTLs do not need to match to the exact millisecond because the commands run at different times. They must all point to the same retention deadline within the observation time margin. A retry must not push TTL back to "one hour from now".
 
-Để thử deadline nhanh, tạo season ID mới với duration 3000 ms và retention 60000 ms. Áp dụng một event trước hạn, đợi vượt closeAtMs rồi thử event mới. Không sửa đồng hồ hoặc cập nhật closeAtMs của mùa đang dùng để giả lập.
+To test the deadline quickly, create a new season ID with duration 3000 ms and retention 60000 ms. Apply one event before the deadline, wait past closeAtMs, and then try a new event. Do not alter the clock or edit closeAtMs of a live season to simulate this.
 
-Kết quả cần có:
+Required outcomes:
 
-- Sau closeAtMs, event mới bị từ chối dù field state có thể vẫn là OPEN.
-- Trong retention, vẫn đọc được kết quả đã có.
-- Sau expiresAtMs, mùa không còn được coi là mùa rỗng đang mở; thao tác cập nhật trả UNKNOWN_OR_EXPIRED_SEASON.
-- Việc đọc scores không tồn tại không đủ phân biệt mùa rỗng với mùa không hợp lệ; API cần tham chiếu meta hoặc danh mục mùa.
+- After closeAtMs, new events are rejected even though the state field may still be OPEN.
+- Within retention, existing results can still be read.
+- After expiresAtMs, the season is no longer treated as an open empty season; update operations return UNKNOWN_OR_EXPIRED_SEASON.
+- Reading a non-existent scores key is not enough to distinguish an empty season from an invalid season; the API must consult meta or the season catalog.
 
-## 13. Tích hợp Java bằng Lettuce
+## 13. Java Integration with Lettuce
 
-Phần quan trọng là service tạo key, giữ event ID ổn định và truyền mọi key vào KEYS. Không ghép key tùy ý trong Lua từ dữ liệu người dùng.
+The important part is that the service constructs keys, keeps event IDs stable, and passes all keys in KEYS. Do not assemble arbitrary keys in Lua from user data.
 
-Ví dụ phần gọi script, giả sử RedisCommands đã được tạo theo vòng đời ứng dụng:
+Example script invocation, assuming RedisCommands was created according to the application lifecycle:
 
 ~~~java
 import io.lettuce.core.ScriptOutputType;
@@ -619,89 +619,89 @@ public final class SeasonalLeaderboard {
 }
 ~~~
 
-Ví dụ dùng EVAL với nội dung để đơn giản hóa lab. Trong dịch vụ thật, có thể dùng cơ chế cache script của client hoặc EVALSHA cùng xử lý NOSCRIPT; không bỏ qua lỗi tải script.
+The example uses EVAL with the script body to keep the lab simple. In a real service, you can use the client's script caching mechanism or EVALSHA with NOSCRIPT handling; do not ignore script loading errors.
 
-Dùng RedisClient với endpoint standalone hoặc RedisClusterClient khi môi trường là Cluster. Với Cluster, loại API connection/commands cần tương ứng; logic key và script vẫn phải giữ cùng slot. Không chỉ đổi hostname rồi tiếp tục dùng kiểu client sai.
+Use RedisClient for standalone endpoints or RedisClusterClient when the environment is Cluster. With Cluster, the connection/commands API types must match; key and script logic must still stay in the same slot. Do not merely change the hostname and keep using the wrong client type.
 
-### Retry ở ranh giới ứng dụng
+### Retries at the Application Boundary
 
-Nếu timeout sau khi gửi script, kết quả có thể đã áp dụng. Lần thử lại phải dùng cùng seasonId, eventId, playerId và delta. Không tạo eventId mới trong catch block.
+If a timeout occurs after sending the script, the result may already have been applied. Retries must use the same seasonId, eventId, playerId, and delta. Do not generate a new eventId inside the catch block.
 
-EVENT_CONFLICT và SEASON_CLOSED là kết quả nghiệp vụ/cấu hình cần xử lý rõ, không retry vô hạn. Lỗi kết nối có thể retry theo deadline và số lần giới hạn, với những giới hạn bảo toàn receipt đã nêu.
+EVENT_CONFLICT and SEASON_CLOSED are business/configuration outcomes that must be handled explicitly, not retried infinitely. Connection errors can be retried within a bounded deadline and retry count, subject to the receipt-preservation limits noted above.
 
-Không tạo client mới trong mỗi add. Đóng connection/client theo vòng đời ứng dụng; secret/TLS và timeout cần cấu hình theo môi trường. Không cung cấp credential Redis cho client trò chơi để nó gọi ZINCRBY vượt qua cổng kiểm tra mùa.
+Do not create a new client inside each add call. Shut down connections/clients according to the application lifecycle; secrets/TLS and timeouts must be configured per environment. Do not give Redis credentials to the game client so it can call ZINCRBY bypassing the season gate.
 
-## 14. Kiểm chứng đồng thời và các trường hợp âm
+## 14. Concurrency Verification and Negative Cases
 
-Thực hiện trên một season mới đang OPEN, chưa gần deadline. Với mỗi phép thử, dùng ID event riêng và ghi cả status lẫn score cuối.
+Run on a new OPEN season not yet near its deadline. For each test, use distinct event IDs and record both status and final score.
 
-| Phép thử | Kết quả mong đợi trong điều kiện lab |
+| Test | Expected Result Under Lab Conditions |
 | --- | --- |
-| 100 event khác ID, mỗi event +1 cho p05 | Score p05 bằng 100 |
-| 100 lời gọi cùng một event +1 cho p06 | Một APPLIED, các lần còn lại DUPLICATE; score bằng 1 |
-| Cùng event ID, đổi player hoặc delta | EVENT_CONFLICT, không đổi score |
-| delta 0, âm, thập phân hoặc quá giới hạn | Bị từ chối trước ghi |
-| Player ID có dấu ngoặc hoặc ký tự ngoài hợp đồng | Bị từ chối |
-| Meta không có | UNKNOWN_OR_EXPIRED_SEASON, không tạo scores |
-| Key scores sai kiểu trong season fixture riêng | BAD_SCORES_TYPE, không tạo receipt |
-| Đóng mùa đồng thời với event mới | Event được nhận trước điểm đóng hoặc bị từ chối; không nhận event mới sau cổng đóng |
-| Retry event đã nhận sau khi đóng | DUPLICATE với score sau event cũ |
-| Mùa thứ hai | Không kế thừa score mùa thứ nhất |
+| 100 events with different IDs, each +1 for p05 | p05 score equals 100 |
+| 100 calls with the same event +1 for p06 | One APPLIED, remaining DUPLICATE; score equals 1 |
+| Same event ID, changed player or delta | EVENT_CONFLICT, score unchanged |
+| delta 0, negative, decimal, or over limit | Rejected before write |
+| Player ID with braces or out-of-contract characters | Rejected |
+| Missing meta | UNKNOWN_OR_EXPIRED_SEASON, scores not created |
+| Wrong-type scores key in a separate fixture season | BAD_SCORES_TYPE, receipt not created |
+| Closing season concurrently with new event | Event accepted before close point or rejected; no new events accepted after close gate |
+| Retry of accepted event after close | DUPLICATE with score after the old event |
+| Second season | Does not inherit first season's scores |
 
-Khi thử đồng thời, dùng executor có số worker giới hạn và chờ mọi Future hoàn tất. Đừng khởi tạo hàng nghìn connection để mô phỏng hàng nghìn event. Phân biệt số request đồng thời với số client/connection.
+When testing concurrency, use a bounded worker executor and await all Futures. Do not spin up thousands of connections to simulate thousands of events. Distinguish concurrent requests from number of clients/connections.
 
-Đối với thử sai kiểu, chỉ tạo key trong một season fixture mới. Không làm hỏng scores của mùa chính rồi quên khôi phục. Thử lỗi nhằm chứng minh các kiểm tra trước ghi, không nhằm khẳng định script rollback được mọi lỗi bất ngờ.
+For wrong-type tests, create keys only in a new fixture season. Do not corrupt the main season's scores key and forget to restore it. Error testing is meant to prove pre-write checks, not to claim the script rolls back arbitrary unexpected errors.
 
-Một bài kiểm chứng tốt cần kiểm tra dữ liệu cuối, không chỉ đếm response APPLIED. Nếu client timeout, response có thể thiếu trong khi score đã đổi; đọc receipt và đối chiếu nguồn event trước khi kết luận.
+A good verification checks final data, not just counting APPLIED responses. If a client times out, the response may be missing while the score already changed; read the receipt and reconcile against the event source before concluding.
 
-## 15. Độ chính xác, hiệu năng và quy mô
+## 15. Precision, Performance, and Scale
 
-### Số nguyên trong score double
+### Integers in Double Scores
 
-Sorted Set dùng score dạng double. Các số nguyên trong khoảng chính xác của IEEE 754 cần được tôn trọng; không ghép timestamp lớn với điểm bằng phép nhân tùy ý rồi giả định mọi số vẫn phân biệt được. Bài đặt giới hạn tổng 10^12 để ở xa giới hạn số nguyên chính xác 2^53. Tài liệu [ZADD về score](https://redis.io/docs/latest/commands/zadd/) mô tả phạm vi chính xác liên quan.
+Sorted Sets use double-precision floating-point scores. Integers within IEEE 754's exact integer range must be respected; do not pack a large timestamp together with points using arbitrary multiplication and assume every number remains distinguishable. The exercise sets a total cap of 10^12 to stay well below the 2^53 exact integer limit. The [ZADD documentation on scores](https://redis.io/docs/latest/commands/zadd/) describes the relevant exact range.
 
-Nếu cần điểm thập phân, chọn đơn vị nguyên như phần trăm điểm và quy định scale ở API. Chuyển đổi phải nhất quán; không parse chuỗi theo locale rồi tạo score khác nhau giữa các service.
+If fractional points are needed, choose an integer unit such as hundredths of a point and define the scale in the API. Conversions must be consistent; do not parse strings by locale and produce different scores across services.
 
-### Công việc đọc và ghi
+### Read and Write Work
 
-ZINCRBY và tra rank có chi phí theo log số member; đọc range còn phụ thuộc số phần tử trả về. Giới hạn top/page giúp giới hạn output. Đừng đọc toàn bộ bảng cho mỗi request rồi sắp xếp lại trong Java.
+ZINCRBY and rank lookups have cost logarithmic in the number of members; range reads also depend on the number of returned elements. Top/page caps help bound output. Do not read the entire board on every request and re-sort it in Java.
 
-Receipt có thể là phần tốn bộ nhớ lớn nhất nếu số event cao hơn nhiều số người chơi. Ước tính theo số event trong cửa sổ lưu giữ, kích thước key/value và overhead, không chỉ theo số member trong scores.
+Receipts can be the largest memory consumer if event count greatly exceeds player count. Estimate memory based on event count in the retention window, key/value size, and overhead, not just member count in scores.
 
-Một mùa nằm trong một hash slot để cập nhật nguyên tử nhiều key. Vì vậy một mùa cực nóng có thể trở thành giới hạn dù Cluster có nhiều shard. Phân chia bảng theo khu vực/hạng đấu là thay đổi sản phẩm cần định nghĩa cách tổng hợp, không phải tối ưu trong suốt cho một bảng toàn cầu.
+A season resides in a single hash slot for multi-key atomic updates. Therefore, an extremely hot season can become a bottleneck even when Cluster has many shards. Splitting boards by region/tier is a product change that requires defining aggregation rules, not a transparent optimization for a single global board.
 
-### Trao thưởng và snapshot cuối
+### Rewards and Final Snapshot
 
-Đóng cổng ghi giúp bảng ổn định nếu không có đường ghi khác. Việc đọc top rồi gọi hệ thống trao thưởng vẫn là hai hệ thống, không trở thành một transaction chỉ vì leaderboard nằm trong Redis.
+Closing the write gate stabilizes the board if there are no other write paths. Reading the top and calling a reward system are still two systems, not a single transaction just because the leaderboard lives in Redis.
 
-Lưu kết quả cuối và ID đợt trao thưởng ở nguồn bền; thực hiện trao thưởng với khả năng chống trùng và đối soát phù hợp. Không xóa bảng hoặc receipt ngay khi vừa bắt đầu phát thưởng.
+Save final results and the reward-batch ID in a durable source; issue rewards with proper deduplication and reconciliation. Do not delete the board or receipts right when reward distribution begins.
 
-## 16. Dọn lab và đầu ra cần nộp
+## 16. Lab Cleanup and Required Deliverables
 
-Để các key tự hết hạn theo TTL nếu không cần dọn sớm. Nếu dọn thủ công, chỉ dùng danh sách key chính xác của season fixture do bạn tạo; không quét/xóa toàn bộ Redis dùng chung và không dùng FLUSHDB.
+Let keys expire naturally by TTL if early cleanup is not needed. If cleaning up manually, use only the exact list of fixture season keys you created; do not scan/delete an entire shared Redis and do not use FLUSHDB.
 
-Phần basics có TTL 900 giây riêng. Những file Lua và báo cáo lab là tài liệu học tập, giữ lại để tái hiện kết quả.
+The basics section has its own 900-second TTL. The Lua files and lab report are study artifacts; keep them to reproduce results.
 
-Đầu ra của bài:
+Exercise deliverables:
 
-1. Sơ đồ key và giải thích hash tag theo mùa.
-2. Ba script cùng hợp đồng đầu vào/đầu ra.
-3. Bảng top cuối của bộ event chuẩn.
-4. Bằng chứng retry, conflict, đóng mùa và tách mùa mới.
-5. Kết quả kiểm tra TTL cùng deadline tuyệt đối.
-6. Kết quả thử đồng thời và các trường hợp âm.
-7. Một đoạn mô tả rõ giới hạn dữ liệu khi receipt bị mất hoặc failover mất ghi.
-8. Thiết kế nếu muốn đổi tie-break sang “đạt điểm trước thắng”.
+1. Key diagram and explanation of per-season hash tags.
+2. Three scripts with their input/output contracts.
+3. Final top table of the standard event set.
+4. Evidence of retry, conflict, season close, and new season isolation.
+5. TTL verification results with absolute deadlines.
+6. Concurrency test and negative case results.
+7. A clear paragraph describing data limitations when receipts are lost or failover drops a write.
+8. Design if changing tie-breaking to "who reached the score first wins".
 
-Các câu hỏi tự kiểm tra:
+Self-check questions:
 
-- Vì sao dùng ZADD với tổng điểm khác dùng ZINCRBY với delta?
-- p02 và p03 cùng 180 điểm nhưng hạng hiển thị trong lab khác nhau vì đâu?
-- Vì sao cần kiểm tra receipt trước khi từ chối mùa đã đóng?
-- Một receipt trả score 120 trong khi ZSCORE đang là 200 có phải lỗi không?
-- Vì sao đặt EXPIRE một giờ sau mỗi event không đáp ứng thời hạn lưu mùa cố định?
-- Khi key scores chưa tồn tại, làm sao phân biệt mùa rỗng với mùa đã hết hạn?
-- Lua nguyên tử khác rollback và exactly-once qua lỗi hạ tầng ở điểm nào?
-- Tại sao thêm nhiều shard không tự chia tải của một mùa đang cùng hash tag?
+- Why is using ZADD with total score different from using ZINCRBY with delta?
+- p02 and p03 both have 180 points, so why do their display ranks differ in the lab?
+- Why must receipts be checked before rejecting a closed season?
+- Is a receipt returning score 120 while ZSCORE is currently 200 an error?
+- Why does setting a 1-hour EXPIRE after each event fail to meet fixed season retention?
+- When the scores key does not exist yet, how do you distinguish an empty season from an expired season?
+- How does Lua atomicity differ from rollback and exactly-once across infrastructure failures?
+- Why does adding more shards not automatically split load for a season sharing one hash tag?
 
-Bảng xếp hạng hoàn chỉnh là sự kết hợp giữa Sorted Set và một hợp đồng cập nhật rõ ràng. Khi điểm, thứ tự, retry, deadline và lưu giữ được kiểm chứng cùng nhau, kết quả mới có thể được dùng nhất quán qua nhiều mùa.
+A complete leaderboard combines Sorted Sets with an explicit update contract. Only when scores, ordering, retries, deadlines, and retention are verified together can results be used consistently across multiple seasons.

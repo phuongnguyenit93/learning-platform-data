@@ -1,53 +1,53 @@
-# Bão thử lại, giới hạn thử lại và tính lũy đẳng
+# Retry Storms, Retry Bounds, and Idempotency
 
-Khi một dịch vụ phụ thuộc vào database, message broker hoặc API từ xa, lỗi tạm thời có thể xuất hiện do timeout, mất kết nối, giới hạn tốc độ hoặc một node đang khởi động lại. Thử lại (*retry*) giúp một thao tác có cơ hội thành công sau khi sự cố ngắn hạn qua đi. Nhưng nếu nhiều client cùng thử lại ngay lập tức, tải lên dịch vụ đang gặp sự cố sẽ tăng thêm. Hiện tượng đó có thể tạo thành **bão thử lại** (*retry storm*), làm sự cố nhỏ lan thành gián đoạn diện rộng.
+When a service depends on a database, message broker, or remote API, transient errors can arise from timeouts, dropped connections, rate limits, or a restarting node. Retrying gives an operation a chance to succeed once a brief glitch passes. However, if many clients retry immediately at the same time, load on the struggling service increases further. That phenomenon can escalate into a **retry storm**, turning a minor hiccup into a widespread outage.
 
-Một chính sách retry an toàn cần trả lời bốn câu hỏi: lỗi nào có thể thử lại, thử tối đa bao nhiêu lần, chờ bao lâu giữa các lần thử và làm thế nào để thao tác lặp không tạo side effect trùng. Trong Reactor, `retryWhen` kết hợp với `Retry` giúp biểu diễn chính sách thử lại ngay trong pipeline `Mono` hoặc `Flux`. Tính lũy đẳng (*idempotency*) ở tầng nghiệp vụ và lưu trữ bảo vệ hệ thống khi kết quả lần gọi trước không rõ ràng.
+A safe retry policy must answer four questions: which errors can be retried, how many times at most, how long to wait between attempts, and how to ensure repeated execution does not create duplicate side effects. In Reactor, `retryWhen` paired with `Retry` expresses retry policies directly inside a `Mono` or `Flux` pipeline. Business- and storage-level idempotency protects the system when the outcome of a prior call is indeterminate.
 
-Bài học thuộc chương **Hệ thống phản ứng** của module `REACTIVE_PROGRAMMING`, tập trung vào các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; đồng thời sử dụng `Mono`, `Flux`, operator, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java.
+This lesson belongs to the **Reactive Systems** chapter of the `REACTIVE_PROGRAMMING` module, focusing on asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; it also uses `Mono`, `Flux`, operators, schedulers, error handling, and pipeline testing in the Java ecosystem.
 
-## 1. Retry thực sự làm gì?
+## 1. What Does Retry Actually Do?
 
-Trong Reactor, retry không tiếp tục từ đúng vị trí đã lỗi. Khi nhận `onError`, operator retry đăng ký lại publisher upstream. Với một publisher cold được tạo theo subscription, thao tác nguồn thường được thực thi lại từ đầu.
+In Reactor, retry does not resume from the exact point of failure. Upon receiving `onError`, the retry operator resubscribes to the upstream Publisher. With a cold Publisher created per subscription, the source operation generally executes again from the beginning.
 
 ```java
 Mono<Profile> profile = profileClient.findById(profileId)
     .retry(2);
 ```
 
-Nếu lần gọi đầu tiên lỗi, `retry(2)` cho phép đăng ký lại tối đa hai lần. Tổng số lần thực thi có thể là ba: một lần ban đầu và hai lần retry. Nếu nguồn hoàn tất bình thường, retry không làm gì. Nếu nguồn phát lỗi sau khi đã phát một số phần tử, subscription mới có thể bắt đầu lại luồng và phát lại những phần tử trước đó.
+If the first call fails, `retry(2)` allows up to two resubscriptions. Total executions can be three: one initial attempt and two retries. If the source completes normally, retry does nothing. If the source errors after emitting some elements, a new subscription may restart the stream and re-emit those earlier elements.
 
-Điều này có hệ quả quan trọng với `Flux`: downstream có thể đã nhận một phần dữ liệu trước khi lỗi xảy ra. Khi retry đăng ký lại nguồn, những phần tử đó có thể xuất hiện lần nữa. Vì vậy, retry một luồng không đồng nghĩa với việc tiếp tục chính xác từ phần tử bị lỗi. Muốn tiếp tục từ checkpoint, ứng dụng phải lưu vị trí đã xử lý và tạo nguồn mới bắt đầu sau checkpoint đó.
+This has an important consequence for `Flux`: downstream may have already received partial data before the error occurred. When retry resubscribes to the source, those elements can appear again. Therefore, retrying a stream does not mean resuming cleanly from the failing element. To resume from a checkpoint, the application must persist the processed position and construct a new source starting after that checkpoint.
 
-### Phân biệt số lần thử và số lần retry
+### Distinguishing Attempt Count from Retry Count
 
-| Cấu hình | Số lần retry tối đa | Tổng số lần thử tối đa |
+| Configuration | Max Retries | Max Total Attempts |
 |---|---:|---:|
-| Không retry | 0 | 1 |
+| No retry | 0 | 1 |
 | `retry(1)` | 1 | 2 |
 | `retry(2)` | 2 | 3 |
 | `retry(3)` | 3 | 4 |
 
-Khi đặt tên cấu hình hoặc metric, hãy phân biệt `attempt` (một lần thực thi) với `retry` (một lần đăng ký lại). Cách gọi không rõ ràng dễ khiến giới hạn thực tế bị tính sai.
+When naming configurations or metrics, distinguish `attempt` (one execution) from `retry` (one resubscription). Ambiguous naming easily causes actual limits to be miscalculated.
 
-## 2. Không phải lỗi nào cũng nên retry
+## 2. Not Every Error Should Be Retried
 
-Retry chỉ hữu ích khi có khả năng lần thực thi tiếp theo thành công và việc thực thi lặp là an toàn. Một lỗi xác thực hoặc dữ liệu sai thường không tự biến mất sau 200 mili giây. Retry các lỗi đó chỉ tạo thêm tải và trì hoãn phản hồi cho caller.
+Retries are helpful only when the next execution is likely to succeed and repeated execution is safe. A validation error or malformed payload will not vanish after 200 milliseconds. Retrying those errors only adds load and delays feedback to the caller.
 
-Có thể phân loại lỗi theo hướng sau:
+Errors can be classified as follows:
 
-| Loại lỗi | Ví dụ | Chính sách thường phù hợp |
+| Error Category | Example | Typical Appropriate Policy |
 |---|---|---|
-| Tạm thời ở tầng kết nối | Connection reset, lỗi DNS thoáng qua, node vừa khởi động lại. | Có thể retry có giới hạn và backoff. |
-| Quá tải hoặc giới hạn tốc độ | HTTP 429, một số phản hồi 503. | Tuân thủ `Retry-After` nếu có, giảm concurrency và retry có giới hạn. |
-| Timeout với kết quả không rõ | Client hết thời gian chờ nhưng server có thể đã thực hiện thao tác. | Chỉ retry khi thao tác có tính lũy đẳng hoặc có idempotency key. |
-| Lỗi xác thực/phân quyền | HTTP 401 hoặc 403, token không hợp lệ. | Làm mới thông tin xác thực theo chính sách; không retry mù quáng. |
-| Lỗi dữ liệu/nghiệp vụ | Validation failure, trạng thái chuyển đổi không hợp lệ. | Trả lỗi hoặc xử lý theo quy tắc nghiệp vụ. |
-| Vi phạm constraint | Unique constraint, foreign key, dữ liệu không hợp lệ. | Thường không retry cùng payload; cần sửa dữ liệu hoặc xử lý xung đột. |
+| Transient connection-level | Connection reset, transient DNS failure, restarting node. | Bounded retry with backoff. |
+| Overload or rate limiting | HTTP 429, certain 503 responses. | Honor `Retry-After` if present, reduce concurrency, and retry with bounds. |
+| Timeout with indeterminate outcome | Client timed out, yet server may have executed the operation. | Retry only if the operation is idempotent or carries an idempotency key. |
+| Auth/permission failure | HTTP 401 or 403, invalid token. | Refresh credentials per policy; do not retry blindly. |
+| Data/business failure | Validation failure, invalid state transition. | Return error or handle according to business rules. |
+| Constraint violation | Unique constraint, foreign key, invalid data. | Typically do not retry the same payload; fix data or handle conflict. |
 
-Phân loại cần dựa trên loại exception, mã phản hồi và ngữ cảnh thao tác. Không nên retry mọi `RuntimeException` hoặc mọi `WebClientResponseException` bằng một predicate chung.
+Classification must be based on exception type, response code, and operation context. Do not retry every `RuntimeException` or every `WebClientResponseException` with a blanket predicate.
 
-### Chỉ retry lỗi được xác định là tạm thời
+### Retry Only Errors Classified as Transient
 
 ```java
 boolean isTransient(Throwable error) {
@@ -62,20 +62,20 @@ Mono<Inventory> loadInventory(String sku) {
 }
 ```
 
-Ví dụ chỉ minh họa cách lọc loại lỗi. Trong ứng dụng thật, cần xem xét exception cụ thể của HTTP client, database driver hoặc broker. Một `IOException` có thể là lỗi tạm thời, nhưng cũng có thể biểu thị một điều kiện không thể phục hồi. Predicate nên phản ánh hợp đồng của dependency.
+This example merely illustrates filtering by error type. In a real application, inspect the specific exceptions thrown by your HTTP client, database driver, or broker. An `IOException` may represent a transient fault, or it may indicate an unrecoverable condition. The predicate should reflect the dependency's contract.
 
-## 3. Giới hạn retry để tránh vòng lặp vô hạn
+## 3. Bounding Retries to Avoid Infinite Loops
 
-Retry không giới hạn có thể giữ request sống quá lâu, chiếm tài nguyên và làm dependency bị lỗi tiếp tục chịu tải. Với request tương tác, hãy đặt số lần retry tối đa và deadline tổng cho thao tác.
+Unbounded retries keep requests alive too long, tie up resources, and keep hammering a failing dependency. For interactive requests, set a maximum retry count and an overall operation deadline.
 
-`Retry.max(n)` giới hạn số lần retry sau lần thực thi đầu tiên:
+`Retry.max(n)` bounds retries after the initial execution:
 
 ```java
 Mono<Quote> quote = quoteClient.fetch(symbol)
     .retryWhen(Retry.max(2));
 ```
 
-`Retry.fixedDelay(n, delay)` chờ một khoảng cố định giữa các lần retry:
+`Retry.fixedDelay(n, delay)` waits a fixed interval between retries:
 
 ```java
 Mono<Quote> quote = quoteClient.fetch(symbol)
@@ -85,13 +85,13 @@ Mono<Quote> quote = quoteClient.fetch(symbol)
     ));
 ```
 
-Fixed delay đơn giản nhưng nhiều client có thể retry cùng thời điểm. Khi có hàng nghìn request cùng thất bại, các lần thử lại sẽ tạo thành những đợt tải đồng bộ. Đối với hệ thống phân tán, exponential backoff kết hợp jitter thường phù hợp hơn.
+Fixed delay is simple, but many clients may retry at the exact same instant. When thousands of requests fail together, retries create synchronized load spikes. For distributed systems, exponential backoff combined with jitter is usually more appropriate.
 
-### Tổng thời gian chờ cũng cần giới hạn
+### Total Wait Time Must Also Be Bounded
 
-Giả sử mỗi lần gọi có timeout 1 giây và chính sách cho phép ba lần retry. Chỉ riêng thời gian chờ thực thi có thể lên đến khoảng bốn giây, chưa tính backoff, lập lịch và thời gian xử lý khác. Nếu caller chỉ cho phép request tồn tại trong hai giây, chính sách đó không phù hợp.
+Suppose each call has a 1-second timeout and policy allows three retries. Execution wait time alone can reach roughly four seconds, excluding backoff, scheduling, and other processing. If the caller only allows the request to live for two seconds, that policy is misaligned.
 
-Có thể đặt timeout cho từng lần gọi và một timeout tổng cho toàn bộ chuỗi retry:
+You can set a per-attempt timeout and an overall timeout across the entire retry chain:
 
 ```java
 Mono<Quote> quote = Mono.defer(() ->
@@ -104,27 +104,27 @@ Mono<Quote> quote = Mono.defer(() ->
     .timeout(Duration.ofSeconds(2));
 ```
 
-Timeout nằm bên trong `defer` áp dụng cho từng lần gọi nguồn. Timeout bên ngoài giới hạn toàn bộ thời gian mà caller chờ chuỗi retry. Khi timeout tổng xảy ra, downstream nhận lỗi và hủy subscription upstream. Một client blocking không hỗ trợ cancellation vẫn có thể tiếp tục thực thi ở thread nền; hãy cấu hình timeout ngay tại HTTP client hoặc driver nếu có thể.
+The timeout inside `defer` applies to each source invocation. The outer timeout bounds total time the caller waits for the retry chain. When the overall timeout expires, downstream receives an error and cancels the upstream subscription. A blocking client that does not support cancellation may still keep running on a background thread; configure timeouts directly on the HTTP client or driver whenever possible.
 
-## 4. Exponential backoff và jitter
+## 4. Exponential Backoff and Jitter
 
-Exponential backoff tăng thời gian chờ sau mỗi lần thất bại. Một dạng đơn giản là:
+Exponential backoff increases the wait interval after each failure. A simple form is:
 
 \[
 d_n = \min(d_{max}, d_0 \times 2^n)
 \]
 
-Trong đó:
+Where:
 
-- `d0` là khoảng chờ ban đầu.
-- `n` là số thứ tự của lần retry.
-- `dmax` là giới hạn thời gian chờ tối đa.
+- `d0` is the initial wait interval.
+- `n` is the retry index.
+- `dmax` is the maximum wait interval cap.
 
-Ví dụ với `d0 = 100 ms` và `dmax = 2 s`, chuỗi thời gian chờ cơ sở có thể là 100 ms, 200 ms, 400 ms, 800 ms, 1.600 ms rồi giữ ở mức tối đa 2 giây.
+For example, with `d0 = 100 ms` and `dmax = 2 s`, the base wait sequence is 100 ms, 200 ms, 400 ms, 800 ms, 1,600 ms, and then capped at 2 seconds.
 
-Jitter thêm độ ngẫu nhiên vào khoảng chờ để các client không đồng loạt retry cùng thời điểm. Nếu tất cả client nhận lỗi tại cùng một thời điểm và đều chờ đúng 400 ms, chúng có thể cùng tạo một đợt request mới. Jitter phân tán thời điểm đó trong một khoảng rộng hơn.
+Jitter adds randomness to the wait interval so clients do not retry simultaneously. If all clients fail at the same moment and each waits exactly 400 ms, they will generate a synchronized burst of new requests together. Jitter spreads those moments across a wider window.
 
-Reactor hỗ trợ exponential backoff bằng `Retry.backoff`:
+Reactor supports exponential backoff via `Retry.backoff`:
 
 ```java
 Retry retryPolicy = Retry.backoff(
@@ -144,83 +144,83 @@ Mono<Inventory> inventory = inventoryClient.fetch(sku)
     .retryWhen(retryPolicy);
 ```
 
-`Retry.backoff(4, ...)` cho phép tối đa bốn lần retry sau lần đầu. `maxBackoff` giới hạn thời gian chờ cơ sở, `jitter` thêm độ lệch ngẫu nhiên và `filter` chỉ cho phép retry các lỗi đã phân loại. Callback `doBeforeRetry` phù hợp để ghi nhận metric hoặc log ngắn gọn; không nên thực hiện I/O blocking hoặc side effect nghiệp vụ trong callback này.
+`Retry.backoff(4, ...)` allows at most four retries after the initial attempt. `maxBackoff` caps the base delay, `jitter` adds randomized variance, and `filter` permits retries only for classified errors. The `doBeforeRetry` callback is suitable for recording metrics or concise logging; avoid blocking I/O or business side effects inside this callback.
 
-Jitter không thay thế giới hạn retry. Một chính sách có jitter nhưng retry vô hạn vẫn có thể tạo tải kéo dài. Cần kết hợp số lần thử tối đa, deadline, giới hạn concurrency và circuit breaker khi phù hợp.
+Jitter does not replace retry bounds. A policy with jitter but infinite retries can still produce sustained load. Combine maximum attempts, deadlines, concurrency limits, and circuit breakers where appropriate.
 
-## 5. Retry storm hình thành như thế nào?
+## 5. How Retry Storms Form
 
-Một retry storm thường bắt đầu khi dependency chậm hoặc lỗi. Client chờ timeout, retry ngay, làm lượng request tăng. Dependency vốn đang quá tải phải xử lý thêm các request lặp, khiến latency và tỷ lệ lỗi tăng hơn nữa. Nhiều client tiếp tục timeout và retry, tạo vòng phản hồi khuếch đại.
+A retry storm typically begins when a dependency slows down or errors. Clients hit timeouts and retry immediately, driving request volume up. The already overloaded dependency must process additional repeated requests, driving latency and error rates even higher. More clients time out and retry, creating an amplifying feedback loop.
 
 ```text
-Dependency bắt đầu chậm
+Dependency begins slowing down
           |
           v
-Request timeout ở nhiều client
+Requests time out across many clients
           |
           v
-Các client retry gần như đồng thời
+Clients retry nearly simultaneously
           |
           v
-Lượng request đến dependency tăng
+Request volume to dependency increases
           |
           v
-Dependency quá tải hơn, latency tăng
+Dependency becomes more overloaded, latency rises
           |
-          +-----------> timeout và retry tăng tiếp
+          +-----------> timeouts and retries keep increasing
 ```
 
-Những yếu tố làm bão retry nghiêm trọng hơn:
+Factors that worsen retry storms:
 
-- Retry ngay lập tức hoặc dùng fixed delay giống nhau cho mọi client.
-- Retry không giới hạn hoặc số lần retry quá cao.
-- Mỗi tầng service đều tự retry mà không chia sẻ deadline.
-- Không giới hạn số request đang hoạt động.
-- Retry cả lỗi validation, authentication hoặc lỗi không thể phục hồi.
-- Client retry thao tác ghi không có idempotency.
-- Không tôn trọng `Retry-After` hoặc tín hiệu quá tải từ dependency.
-- Tăng số lần retry để che giấu latency hoặc capacity issue kéo dài.
+- Retrying immediately or using identical fixed delays across all clients.
+- Unbounded retries or excessively high retry counts.
+- Every service tier retrying independently without sharing a deadline.
+- No limit on active in-flight requests.
+- Retrying validation, authentication, or unrecoverable errors.
+- Clients retrying write operations without idempotency.
+- Ignoring `Retry-After` or overload signals from dependencies.
+- Increasing retry counts to mask persistent latency or capacity issues.
 
-### Retry ở nhiều tầng có thể nhân số lần gọi
+### Multi-Tier Retries Can Multiply Call Counts
 
-Giả sử gateway cho phép tối đa ba lần retry và service downstream cũng cho phép tối đa ba lần retry. Mỗi tầng có thể thực hiện bốn lần thử tính cả lần đầu. Trong trường hợp xấu nhất, một request ban đầu có thể tạo ra đến 16 lần gọi ở tầng sâu hơn. Nếu có ba tầng với cùng chính sách, con số lý thuyết có thể tăng lên 64 lần.
+Suppose the gateway allows up to three retries and a downstream service also allows up to three retries. Each tier can make four attempts including the initial call. In the worst case, a single initial request can generate up to 16 calls at the deeper tier. Across three tiers with the same policy, the theoretical maximum rises to 64 calls.
 
-| Số tầng có retry | Tổng lần thử mỗi tầng | Số lần gọi tối đa ở dependency cuối |
+| Tiers with Retries | Total Attempts per Tier | Max Calls at Final Dependency |
 |---:|---:|---:|
 | 1 | 4 | 4 |
 | 2 | 4 | 16 |
 | 3 | 4 | 64 |
 
-Đây là phép nhân trong trường hợp mỗi lần thử ở tầng trên lại kích hoạt đầy đủ chính sách retry của tầng dưới. Trong thực tế, timeout, lỗi và nhánh xử lý có thể làm số lần khác đi. Dù vậy, ví dụ cho thấy retry độc lập ở nhiều tầng có thể khuếch đại tải rất nhanh.
+This multiplication occurs when each upper-tier attempt triggers the full retry policy of the lower tier. In practice, timeouts, errors, and branching may alter the exact count. Even so, the example shows how independent retries across tiers amplify load very quickly.
 
-Hãy quyết định tầng nào sở hữu retry cho một dependency. Nếu nhiều tầng phải retry, cần chia sẻ deadline, giới hạn số lần thử tổng và tránh nhân chính sách một cách vô tình.
+Decide which tier owns retries for a dependency. If multiple tiers must retry, share deadlines, bound total attempts, and avoid accidentally multiplying policies.
 
-## 6. Tính lũy đẳng: điều kiện để retry thao tác ghi an toàn
+## 6. Idempotency: The Condition for Safe Write Retries
 
-Một thao tác là lũy đẳng nếu thực hiện một lần hay nhiều lần với cùng đầu vào đều tạo ra cùng kết quả quan sát được.
+An operation is idempotent if executing it once or multiple times with the same input yields the same observable result.
 
 \[
 f(f(x)) = f(x)
 \]
 
-Ví dụ, đặt trạng thái đơn hàng thành `SHIPPED` có thể là lũy đẳng nếu thao tác chỉ ghi trạng thái đích và không tạo side effect mới mỗi lần. Ngược lại, thao tác “cộng thêm 100 điểm” không lũy đẳng: gọi hai lần sẽ cộng 200 điểm.
+For instance, setting an order status to `SHIPPED` can be idempotent if the operation merely writes the target state without generating new side effects each time. Conversely, "add 100 points" is not idempotent: calling it twice adds 200 points.
 
-| Thao tác | Có thể lũy đẳng? | Điều kiện |
+| Operation | Can Be Idempotent? | Condition |
 |---|---|---|
-| Đọc thông tin theo ID | Thường có. | Cùng điều kiện đọc và cùng snapshot dữ liệu cho cùng kết quả tại một thời điểm. |
-| Đặt trạng thái thành `CANCELLED` | Có thể. | Lệnh đặt trạng thái đích không phát sinh side effect lặp. |
-| Tạo đơn hàng mới | Không mặc định. | Cần idempotency key hoặc unique command ID. |
-| Trừ tồn kho 1 đơn vị | Không mặc định. | Cần ghi nhận command/event đã xử lý trong cùng transaction. |
-| Gửi email hoặc thông báo | Không mặc định. | Cần deduplication key ở hệ thống gửi hoặc một outbox có trạng thái gửi. |
-| Thanh toán thẻ | Không mặc định. | Dùng idempotency key do provider hỗ trợ và lưu kết quả tương ứng. |
+| Read data by ID | Usually yes. | Same read conditions and data snapshot yield the same result at a point in time. |
+| Set status to `CANCELLED` | Potentially. | Target-state command produces no repeated side effects. |
+| Create a new order | Not by default. | Requires an idempotency key or unique command ID. |
+| Decrement inventory by 1 unit | Not by default. | Must record processed command/event in the same transaction. |
+| Send email or notification | Not by default. | Requires a deduplication key at the sender or a stateful outbox. |
+| Charge credit card | Not by default. | Use a provider-supported idempotency key and store the corresponding result. |
 
-Retry một thao tác ghi sau timeout đặc biệt nguy hiểm vì client không biết server đã thực hiện hay chưa. Có thể server đã ghi database nhưng response bị mất trên mạng. Lần retry tiếp theo nếu tạo một giao dịch mới sẽ nhân đôi side effect.
+Retrying a write operation after a timeout is especially risky because the client does not know whether the server executed it. The server may have committed to the database while the response was lost on the network. If the next retry creates a new transaction, it duplicates the side effect.
 
-## 7. Idempotency key cho request có side effect
+## 7. Idempotency Keys for Requests with Side Effects
 
-Idempotency key là một định danh ổn định cho một ý định nghiệp vụ. Client tạo key một lần cho command, sau đó gửi lại cùng key ở mọi lần retry. Server lưu key cùng kết quả xử lý và trả lại kết quả cũ nếu nhận lại cùng command.
+An idempotency key is a stable identifier for a single business intent. The client generates the key once for the command, then resends the exact same key across all retries. The server stores the key along with the processing result and returns the previous result if the same command arrives again.
 
-Ví dụ client gửi lệnh thanh toán:
+Example client sending a payment command:
 
 ```java
 record PaymentCommand(
@@ -242,13 +242,13 @@ Mono<PaymentResult> charge(PaymentCommand command) {
 }
 ```
 
-`idempotencyKey` nằm trong command và được tái sử dụng qua mọi subscription. Không tạo key mới bên trong `Mono.defer`, vì mỗi lần retry sẽ chạy lại supplier; nếu key được tạo ở đó, mỗi lần thử trở thành một command mới và cơ chế deduplication không còn hiệu lực.
+`idempotencyKey` lives inside the command and is reused across all subscriptions. Do not generate a new key inside `Mono.defer`, because every retry re-invokes the supplier; if the key is generated there, every attempt becomes a new command and deduplication ceases to work.
 
-Với HTTP API, key thường được truyền qua header như `Idempotency-Key`. Server cần quy định thời gian lưu key, phạm vi unique, cách xử lý cùng key nhưng payload khác và cách trả kết quả khi request đầu vẫn đang được xử lý.
+For HTTP APIs, the key is typically sent in a header such as `Idempotency-Key`. The server must specify key retention duration, uniqueness scope, how to handle the same key with a different payload, and what to return while the initial request is still in progress.
 
-### Server phải lưu key và kết quả một cách nguyên tử
+### The Server Must Store Key and Result Atomically
 
-Một bảng idempotency có thể lưu:
+An idempotency table can store:
 
 ```sql
 CREATE TABLE idempotency_record (
@@ -260,24 +260,24 @@ CREATE TABLE idempotency_record (
 );
 ```
 
-Luồng xử lý khái quát:
+General processing flow:
 
-1. Nhận key và tính hash từ payload chuẩn hóa.
-2. Tạo bản ghi key trong transaction với ràng buộc unique.
-3. Nếu key đã tồn tại và hash giống nhau, trả lại kết quả đã lưu hoặc trạng thái đang xử lý.
-4. Nếu key đã tồn tại nhưng hash khác, từ chối vì cùng key đang được dùng cho một command khác.
-5. Thực hiện side effect nghiệp vụ.
-6. Lưu kết quả và đánh dấu command hoàn tất trong cùng transaction thích hợp.
+1. Receive key and compute hash from normalized payload.
+2. Insert key record in a transaction with a unique constraint.
+3. If key already exists and hash matches, return the stored result or an in-progress status.
+4. If key already exists with a different hash, reject because the same key is being reused for a different command.
+5. Execute the business side effect.
+6. Persist the result and mark the command complete within the appropriate transaction.
 
-Ràng buộc unique giúp hai request đồng thời dùng cùng key không cùng thực hiện side effect. Việc kiểm tra key và ghi kết quả phải được bảo vệ bằng transaction hoặc cơ chế đồng bộ tương đương. Chỉ kiểm tra bằng một câu `SELECT` rồi thực hiện thao tác ở ngoài transaction vẫn có race condition: hai request có thể cùng thấy key chưa tồn tại.
+A unique constraint prevents two concurrent requests using the same key from executing the side effect simultaneously. Checking the key and recording the result must be protected by a transaction or equivalent synchronization. Performing a `SELECT` check followed by an operation outside a transaction leaves a race condition: both requests can observe the key as absent.
 
-Nếu side effect nằm ở hệ thống bên ngoài database, transaction local không thể tự bảo đảm atomicity xuyên hai hệ thống. Khi đó cần provider hỗ trợ idempotency key, outbox/inbox, saga hoặc một giao thức phối hợp phù hợp.
+If the side effect resides in a system outside the database, a local transaction alone cannot guarantee atomicity across both systems. In that case, you need provider-level idempotency keys, outbox/inbox, a saga, or an appropriate coordination protocol.
 
-## 8. Deduplication cho consumer xử lý sự kiện
+## 8. Deduplication for Event Consumers
 
-Message broker thường cung cấp giao nhận at-least-once: một thông điệp có thể được giao lại nếu consumer xử lý xong nhưng chưa commit offset/ack trước khi crash. Consumer cần idempotent để sự kiện lặp không làm thay đổi kết quả hai lần.
+Message brokers commonly provide at-least-once delivery: a message can be redelivered if a consumer finishes processing yet crashes before committing the offset/ack. Consumers must be idempotent so repeated events do not apply state changes twice.
 
-Một mẫu inbox lưu `eventId` đã xử lý trong cùng transaction với cập nhật projection:
+An inbox pattern stores processed `eventId` values in the same transaction as projection updates:
 
 ```text
 BEGIN TRANSACTION
@@ -293,7 +293,7 @@ COMMIT
 ACK message only after transaction commits
 ```
 
-Ví dụ Java minh họa:
+Illustrative Java example:
 
 ```java
 Mono<Void> handle(OrderEvent event) {
@@ -310,15 +310,15 @@ Mono<Void> handle(OrderEvent event) {
 }
 ```
 
-Đoạn mã giả định `insertIfAbsent` thực hiện thao tác insert có ràng buộc unique và trả `true` khi bản ghi mới được tạo, `false` khi event đã tồn tại. Trong hệ thống thật, cách bắt unique conflict và cách triển khai `insertIfAbsent` phụ thuộc database. Acknowledge message chỉ nên thực hiện sau khi publisher transaction hoàn tất thành công.
+The snippet assumes `insertIfAbsent` performs a unique-constrained insert returning `true` when a new row is created and `false` when the event already exists. In real systems, unique conflict handling and `insertIfAbsent` implementation depend on the database. Acknowledge the message only after the transactional publisher completes successfully.
 
-Nếu consumer crash sau transaction commit nhưng trước acknowledgement, broker có thể giao lại event. Lần xử lý thứ hai, inbox phát hiện `eventId` đã tồn tại và bỏ qua side effect trùng, sau đó consumer có thể acknowledge. Đây là cách kết hợp at-least-once delivery với xử lý idempotent để đạt kết quả nghiệp vụ đáng tin cậy.
+If the consumer crashes after transaction commit but before acknowledgement, the broker can redeliver the event. On the second attempt, the inbox detects that `eventId` already exists and skips the duplicate side effect, allowing the consumer to acknowledge. This combines at-least-once delivery with idempotent processing for reliable business outcomes.
 
-## 9. Retry và tính lũy đẳng trong Reactor
+## 9. Retries and Idempotency in Reactor
 
-Một pipeline retry cần đặt operator quanh đúng phần công việc có thể chạy lại. Hãy tránh đặt retry quá rộng quanh cả chuỗi gồm nhiều side effect không liên quan.
+A retry pipeline must wrap the exact portion of work eligible for re-execution. Avoid placing a broad retry around a chain containing multiple unrelated side effects.
 
-Ví dụ chỉ retry lời gọi đọc dữ liệu:
+Example retrying only the read call:
 
 ```java
 Mono<Customer> customer = customerClient.findById(customerId)
@@ -331,9 +331,9 @@ Mono<OrderResult> result = customer
     .flatMap(value -> orderService.createFor(value));
 ```
 
-Ở đây lỗi trong `createFor` không bị retry bởi chính sách đặt trên publisher `customer`. Điều này tránh việc một lỗi ghi đơn hàng khiến lời gọi đọc customer bị thực thi lại một cách không cần thiết.
+Here, failures in `createFor` are not retried by the policy placed on the `customer` publisher. This prevents an order-write failure from unnecessarily re-executing the customer read call.
 
-Nếu đặt retry ở cuối:
+If retry is placed at the end:
 
 ```java
 Mono<OrderResult> risky = customerClient.findById(customerId)
@@ -341,11 +341,11 @@ Mono<OrderResult> risky = customerClient.findById(customerId)
     .retryWhen(retryPolicy);
 ```
 
-thì cả thao tác đọc customer và `createFor` đều có thể chạy lại. Nếu `createFor` không idempotent, đơn hàng có thể được tạo nhiều lần. Phạm vi retry nên càng hẹp càng tốt và bao quanh đúng thao tác được bảo vệ.
+then both the customer read and `createFor` can re-run. If `createFor` is not idempotent, orders may be created multiple times. Keep retry scope as narrow as possible around the protected operation.
 
-### `defer` để tạo một lần thử mới đúng thời điểm
+### `defer` to Construct a Fresh Attempt at the Right Time
 
-`Mono.defer` gọi supplier mỗi khi có subscription. Điều này hữu ích khi mỗi attempt cần tạo một request hoặc đọc trạng thái mới:
+`Mono.defer` invokes the supplier on every subscription. This is useful when each attempt needs to construct a new request or read fresh state:
 
 ```java
 Mono<Response> callRemote(Command command) {
@@ -354,11 +354,11 @@ Mono<Response> callRemote(Command command) {
 }
 ```
 
-Nhưng dữ liệu nhận diện command phải ổn định qua các lần thử. Hãy tạo idempotency key trước khi xây dựng publisher và giữ nguyên nó trong `Command`; `defer` chỉ nên tạo lại request attempt, không tạo ý định nghiệp vụ mới.
+However, command-identifying data must remain stable across attempts. Generate the idempotency key before building the Publisher and keep it constant inside `Command`; `defer` should only recreate the request attempt, not create a new business intent.
 
-## 10. Retry có thể làm lặp side effect nằm trước lỗi
+## 10. Retries Can Repeat Side Effects That Preceded an Error
 
-Một publisher có thể thực hiện side effect rồi mới phát lỗi. Ví dụ, server ghi dữ liệu thành công nhưng kết nối bị ngắt trước khi response về. Từ góc nhìn client, lần gọi thất bại; từ góc nhìn server, side effect đã hoàn tất.
+A Publisher can execute a side effect and fail afterward. For example, the server writes data successfully but the connection drops before the response returns. From the client's perspective, the call failed; from the server's perspective, the side effect completed.
 
 ```text
 Client                    Server
@@ -370,60 +370,60 @@ Client                    Server
   | timeout/error
   |
   |------ retry POST ------->|
-  |                          | side effect có thể lặp
+  |                          | side effect may repeat
 ```
 
-Đây là lý do không thể suy ra “server chưa làm gì” chỉ từ việc client nhận timeout. Retry phải được bảo vệ bằng idempotency key, unique command ID hoặc một thao tác vốn đã idempotent.
+This is why you cannot infer "the server did nothing" simply because the client received a timeout. Retries must be guarded by an idempotency key, a unique command ID, or an inherently idempotent operation.
 
-Không nên dùng `doOnSuccess` để ghi một side effect quan trọng rồi retry publisher bao quanh nó mà không có deduplication. Nếu callback được thực thi trước khi một lỗi downstream làm subscription retry lại, callback có thể chạy nhiều lần. Hãy đưa side effect vào một thao tác có tính lũy đẳng hoặc lưu trạng thái xử lý một cách nguyên tử.
+Do not use `doOnSuccess` to record a critical side effect and wrap it in a retry without deduplication. If the callback executes before a downstream error triggers subscription retry, the callback can run multiple times. Place side effects inside an idempotent operation or persist processing state atomically.
 
-## 11. Retry phối hợp với circuit breaker, bulkhead và rate limit
+## 11. Coordinating Retries with Circuit Breakers, Bulkheads, and Rate Limits
 
-Retry là một phần của khả năng phục hồi, không phải cơ chế duy nhất. Các mẫu khác giải quyết vấn đề liên quan:
+Retry is one component of resilience, not the sole mechanism. Related patterns solve complementary problems:
 
-| Mẫu | Vai trò | Khi hữu ích |
+| Pattern | Role | When Useful |
 |---|---|---|
-| Retry | Thử lại lỗi có khả năng tạm thời. | Sự cố ngắn, xác suất lần tiếp theo thành công. |
-| Circuit breaker | Tạm ngừng gọi dependency khi tỷ lệ lỗi vượt ngưỡng. | Dependency đang lỗi kéo dài hoặc quá tải. |
-| Bulkhead | Giới hạn tài nguyên/concurrency dành cho một dependency. | Tránh một dependency chiếm hết worker hoặc connection. |
-| Rate limiter | Giới hạn tốc độ request. | Bảo vệ quota hoặc capacity của dịch vụ đích. |
-| Timeout/deadline | Giới hạn thời gian chờ. | Tránh giữ request và tài nguyên quá lâu. |
-| Fallback | Trả kết quả thay thế khi dependency không khả dụng. | Nghiệp vụ cho phép dữ liệu cũ, cache hoặc kết quả suy giảm. |
+| Retry | Retries likely transient errors. | Brief glitches where the next attempt has a high chance of succeeding. |
+| Circuit breaker | Pauses calls to a dependency when failure rate exceeds threshold. | Dependency is experiencing prolonged failures or overload. |
+| Bulkhead | Caps resources/concurrency dedicated to a dependency. | Prevents one dependency from exhausting all workers or connections. |
+| Rate limiter | Caps request rate. | Protects target service quotas or capacity. |
+| Timeout/deadline | Caps waiting time. | Prevents holding requests and resources too long. |
+| Fallback | Returns an alternative result when a dependency is unavailable. | Business allows stale data, caches, or degraded results. |
 
-Một circuit breaker có thể ngăn retry tiếp tục đập vào dependency đang lỗi. Bulkhead giới hạn số lời gọi đồng thời. Rate limiter bảo vệ quota. Các mẫu này cần được phối hợp để retry không vượt quá deadline hoặc capacity.
+A circuit breaker prevents retries from continuously hammering a failing dependency. A bulkhead bounds concurrent calls. A rate limiter protects quotas. These patterns must work together so retries do not exceed deadlines or capacity.
 
-Nếu dùng resilience library như Resilience4j với Reactor, hãy xác định thứ tự decorator. Retry bên ngoài circuit breaker có thể tạo nhiều lần gọi đi qua breaker; circuit breaker bên ngoài retry có thể xem toàn bộ chuỗi retry như một lần gọi. Chọn thứ tự dựa trên metric và chính sách mong muốn, rồi kiểm thử hành vi khi breaker mở.
+When using a resilience library like Resilience4j with Reactor, define decorator ordering deliberately. Retries outside a circuit breaker can send multiple calls through the breaker; a circuit breaker outside retries treats the whole retry chain as one logical call. Pick the ordering matching your desired metrics and policy, and test behavior when the breaker opens.
 
-## 12. Tôn trọng `Retry-After` và tín hiệu quá tải
+## 12. Honoring `Retry-After` and Overload Signals
 
-Một số dịch vụ trả HTTP 429 hoặc 503 cùng header `Retry-After`. Header có thể biểu diễn số giây chờ hoặc thời điểm HTTP-date. Nếu dependency đưa ra thời gian chờ rõ ràng, client nên tuân thủ trong giới hạn deadline và chính sách retry của mình.
+Some services return HTTP 429 or 503 along with a `Retry-After` header. The header may specify wait seconds or an HTTP-date timestamp. When a dependency provides an explicit wait interval, the client should honor it within its own deadline and retry policy limits.
 
-Không nên retry ngay khi nhận 429. Điều đó khiến client tiếp tục vượt quota. Hãy:
+Do not retry immediately upon receiving 429. Doing so causes the client to keep exceeding quotas. Instead:
 
-- Đọc và parse `Retry-After` theo định dạng server gửi.
-- Giới hạn thời gian chờ tối đa theo deadline của request.
-- Thêm jitter nếu nhiều client có thể cùng nhận một thời điểm retry.
-- Giảm concurrency hoặc tốc độ gửi nếu quota tiếp tục bị vượt.
-- Ghi nhận metric số lần bị rate limit và thời gian chờ đã áp dụng.
+- Read and parse `Retry-After` in the format sent by the server.
+- Cap wait duration against the request deadline.
+- Add jitter if multiple clients may receive the same retry timestamp.
+- Reduce concurrency or sending rate if quotas continue to be exceeded.
+- Record metrics for rate-limit hits and applied wait durations.
 
-Nếu header yêu cầu chờ lâu hơn deadline của request, thường nên trả lỗi cho caller hoặc chuyển sang cơ chế xử lý nền thay vì giữ request mở vô thời hạn.
+If the header requests waiting longer than the request deadline, it is usually better to return an error to the caller or switch to background processing rather than keeping the request open indefinitely.
 
-## 13. Quan sát retry mà không tạo thêm tải
+## 13. Observing Retries Without Creating Extra Load
 
-Retry cần được đo lường. Nếu chỉ ghi log lỗi cuối cùng, đội vận hành có thể không thấy dependency đang thất bại nhiều lần trước khi một request thành công.
+Retries must be measured. If only the final failure is logged, operations teams may miss that a dependency is failing repeatedly before requests succeed.
 
-Các metric hữu ích:
+Useful metrics:
 
-- Số attempt và số retry theo dependency, operation và loại lỗi.
-- Tỷ lệ request thành công ngay lần đầu so với thành công sau retry.
-- Tỷ lệ retry exhaustion (đã dùng hết số lần thử).
-- Thời gian chờ backoff và tổng latency bao gồm retry.
-- Số request đang chờ, concurrency và queue size.
-- Số lần nhận HTTP 429/503 và phân bố `Retry-After`.
-- Tỷ lệ duplicate bị idempotency/inbox phát hiện.
-- Số lần circuit breaker mở và thời gian ở trạng thái open/half-open.
+- Attempt counts and retry counts by dependency, operation, and error type.
+- Rate of first-attempt success vs. success after retry.
+- Retry exhaustion rate (all attempts consumed).
+- Backoff wait durations and total latency including retries.
+- Waiting request counts, concurrency, and queue sizes.
+- HTTP 429/503 counts and `Retry-After` distribution.
+- Duplicate rate detected by idempotency/inbox.
+- Circuit breaker open counts and time spent in open/half-open states.
 
-Ví dụ ghi nhận trước mỗi lần retry:
+Example recording before each retry:
 
 ```java
 Retry policy = Retry.backoff(3, Duration.ofMillis(100))
@@ -438,15 +438,15 @@ Retry policy = Retry.backoff(3, Duration.ofMillis(100))
     ));
 ```
 
-Metric nên dùng nhãn có cardinality giới hạn. Không dùng request ID, user ID hoặc idempotency key làm tag metric vì số giá trị có thể tăng không giới hạn. Những định danh chi tiết có thể nằm trong log hoặc trace có kiểm soát.
+Metrics should use bounded-cardinality labels. Never use request IDs, user IDs, or idempotency keys as metric tags because distinct values can grow unboundedly. Detailed identifiers belong in controlled logs or traces.
 
-Log retry nên chứa dependency, operation, số lần retry, loại lỗi và thời gian chờ. Tránh ghi payload nhạy cảm hoặc token. Không log toàn bộ stack trace ở mọi lần retry nếu điều đó có thể tạo thêm áp lực I/O khi sự cố xảy ra; có thể ghi chi tiết ở lần cuối và dùng metric cho các lần trước.
+Retry logs should include dependency, operation, retry attempt number, error type, and wait duration. Avoid logging sensitive payloads or tokens. Avoid logging full stack traces on every retry if that creates extra I/O pressure during an incident; log full details on the final failure and use metrics for earlier attempts.
 
-## 14. Kiểm thử retry và backoff bằng thời gian ảo
+## 14. Testing Retries and Backoff with Virtual Time
 
-Không dùng `Thread.sleep` để kiểm tra backoff. Reactor Test cung cấp `StepVerifier.withVirtualTime` để tiến thời gian mà không phải chờ thật. Publisher phải được tạo bên trong supplier của `withVirtualTime` để scheduler ảo được cài đặt trước khi pipeline khởi tạo.
+Do not use `Thread.sleep` to test backoff. Reactor Test provides `StepVerifier.withVirtualTime` to advance time without real waiting. Publishers must be created inside the `withVirtualTime` supplier so the virtual scheduler is installed before pipeline initialization.
 
-Ví dụ kiểm thử hai lần thất bại rồi thành công:
+Example testing two failures followed by success:
 
 ```java
 AtomicInteger attempts = new AtomicInteger();
@@ -472,9 +472,9 @@ StepVerifier.withVirtualTime(() ->
 assertEquals(3, attempts.get());
 ```
 
-Với `jitter(0)`, thời gian chờ trong test có thể được kiểm soát xác định. Trong production, jitter nên được bật để phân tán retry. Thời gian ảo không điều khiển những scheduler tùy chỉnh hoặc client thật nằm ngoài scheduler được thay thế; hãy tiêm scheduler hoặc tách adapter để kiểm thử độc lập.
+With `jitter(0)`, wait intervals in tests can be controlled deterministically. In production, jitter should be enabled to spread retries. Virtual time does not control custom schedulers or real clients running outside replaced schedulers; inject schedulers or separate adapters for isolated testing.
 
-### Kiểm thử lỗi không được retry
+### Testing Non-Retryable Errors
 
 ```java
 AtomicInteger attempts = new AtomicInteger();
@@ -492,15 +492,15 @@ StepVerifier.create(invalidRequest)
 assertEquals(1, attempts.get());
 ```
 
-Test xác minh lỗi không thuộc nhóm tạm thời chỉ tạo một attempt. Khi viết test thực tế, predicate nên được dùng chung với code production để tránh test một chính sách khác với chính sách triển khai.
+The test verifies that a non-transient error results in only a single attempt. In real tests, share the predicate with production code so you do not test a different policy than what is deployed.
 
-### Kiểm thử retry exhaustion
+### Testing Retry Exhaustion
 
-Hãy kiểm tra lỗi cuối cùng sau khi đã hết số lần retry, loại exception mà caller nhận và metric retry exhaustion được cập nhật. Đừng chỉ xác minh rằng publisher phát lỗi; cần xác minh số attempt đúng với giới hạn cấu hình.
+Verify the final error after exhausting all retries, the exception type received by the caller, and updates to the retry exhaustion metric. Do not merely verify that the Publisher emits an error; verify that the attempt count matches the configured limit.
 
-## 15. Tình huống thực tế: cập nhật tồn kho qua API từ xa
+## 15. Real-World Scenario: Updating Inventory via Remote API
 
-Một dịch vụ đơn hàng cần giữ chỗ tồn kho qua API inventory. API có thể tạm thời trả 503 hoặc timeout. Command giữ chỗ có side effect, vì vậy mỗi đơn hàng cần một idempotency key ổn định.
+An order service needs to reserve inventory via an inventory API. The API can temporarily return 503 or time out. The reservation command has side effects, so each order requires a stable idempotency key.
 
 ```java
 record ReserveInventoryCommand(
@@ -532,32 +532,32 @@ Mono<Reservation> reserve(ReserveInventoryCommand command) {
 }
 ```
 
-Thiết kế có các đặc điểm:
+Design characteristics:
 
-1. Command mang key ổn định được tạo ở tầng gọi, không tạo key mới trong mỗi attempt.
-2. `Mono.defer` tạo request mới cho mỗi subscription retry.
-3. Timeout bên trong giới hạn từng lần gọi; timeout bên ngoài giới hạn toàn bộ thời gian chờ.
-4. Chỉ lỗi kết nối, timeout và service unavailable đã chọn mới được retry.
-5. Backoff tăng dần và jitter phân tán thời điểm gọi lại.
-6. API inventory phải lưu idempotency key và kết quả để request lặp không giữ tồn kho lần thứ hai.
+1. The command carries a stable key created at the calling layer, rather than generating a new key per attempt.
+2. `Mono.defer` constructs a fresh request on each retry subscription.
+3. The inner timeout caps each individual attempt; the outer timeout caps total wait time.
+4. Only selected connection, timeout, and service-unavailable errors are retried.
+5. Exponential backoff and jitter spread retry timing.
+6. The inventory API must persist the idempotency key and result so repeated requests do not reserve stock twice.
 
-Nếu API trả lỗi “insufficient stock”, đây là kết quả nghiệp vụ và không nên retry. Nếu API trả 429, cần bổ sung xử lý `Retry-After` và giới hạn quota. Nếu timeout xảy ra sau khi inventory đã giữ hàng nhưng response bị mất, lần thử tiếp theo với cùng key phải trả lại reservation đã tạo trước đó.
+If the API returns an "insufficient stock" error, that is a business outcome and should not be retried. If the API returns 429, add `Retry-After` handling and quota limits. If a timeout occurs after inventory has reserved stock yet the response was lost, the next attempt with the same key must return the previously created reservation.
 
-## 16. Checklist thiết kế retry an toàn
+## 16. Safe Retry Design Checklist
 
-- Xác định chính xác publisher nào được phép chạy lại; đặt retry quanh phạm vi nhỏ nhất cần thiết.
-- Phân loại lỗi tạm thời và lỗi vĩnh viễn bằng predicate rõ ràng.
-- Giới hạn số lần retry và tính tổng số attempt bao gồm lần đầu.
-- Dùng exponential backoff, max backoff và jitter để tránh retry đồng bộ.
-- Đặt timeout cho từng attempt và deadline tổng cho toàn chuỗi.
-- Tuân thủ `Retry-After` và tín hiệu rate limit trong giới hạn deadline.
-- Giới hạn concurrency, queue và số request đang hoạt động.
-- Tránh retry lặp ở nhiều tầng nếu không có ngân sách retry tổng.
-- Đảm bảo thao tác ghi idempotent hoặc dùng idempotency key ổn định.
-- Lưu idempotency key và kết quả nguyên tử; phát hiện cùng key nhưng payload khác.
-- Dùng inbox/deduplication cho consumer at-least-once và acknowledge sau khi lưu bền vững.
-- Không giả định timeout có nghĩa server chưa thực hiện side effect.
-- Theo dõi attempt, retry exhaustion, latency, duplicate và trạng thái circuit breaker.
-- Kiểm thử số lần gọi, lỗi không retry, retry exhaustion và backoff bằng thời gian ảo.
+- Identify exactly which Publisher may re-run; wrap retry around the smallest necessary scope.
+- Classify transient and permanent errors with an explicit predicate.
+- Bound retry counts and compute total attempts including the initial call.
+- Use exponential backoff, max backoff, and jitter to prevent synchronized retries.
+- Set per-attempt timeouts and an overall deadline for the entire chain.
+- Honor `Retry-After` and rate-limit signals within deadline bounds.
+- Cap concurrency, queues, and active in-flight requests.
+- Avoid stacked retries across tiers without a shared retry budget.
+- Ensure write operations are idempotent or carry a stable idempotency key.
+- Persist idempotency keys and outcomes atomically; reject same key with mismatched payload.
+- Use inbox/deduplication for at-least-once consumers and acknowledge after durable persistence.
+- Never assume a timeout means the server did not execute side effects.
+- Monitor attempts, retry exhaustion, latency, duplicates, and circuit breaker state.
+- Test call counts, non-retryable errors, retry exhaustion, and backoff using virtual time.
 
-Retry giúp hệ thống vượt qua lỗi tạm thời khi được giới hạn và đặt đúng chỗ. Backoff cùng jitter giảm nguy cơ nhiều client đồng loạt gọi lại dependency; deadline, concurrency và circuit breaker bảo vệ tài nguyên khi sự cố kéo dài. Tính lũy đẳng và idempotency key xử lý trường hợp kết quả lần gọi trước không rõ ràng, giúp request hoặc message được thử lại mà không nhân đôi side effect nghiệp vụ.
+Retries help systems weather transient failures when bounded and placed properly. Backoff with jitter lowers the risk of clients hammering dependencies simultaneously; deadlines, concurrency caps, and circuit breakers protect resources during prolonged incidents. Idempotency and idempotency keys resolve indeterminate prior-call outcomes, allowing requests or messages to be retried without duplicating business side effects.

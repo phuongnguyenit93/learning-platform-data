@@ -1,10 +1,10 @@
-# Maven Assembly Plugin: đóng gói ZIP, TAR và bộ phân phối ứng dụng Java
+# Maven Assembly Plugin: Packaging ZIP, TAR, and Java Application Distributions
 
-## 1. Tại sao cần một gói phân phối thay vì chỉ một JAR?
+## 1. Why Do We Need a Distribution Package Instead of Just a JAR?
 
-`mvn package` thường tạo JAR chứa class và resource của một project Java. Tuy nhiên, một người nhận ứng dụng có thể cần thêm những thư viện runtime, script khởi động, tài liệu cài đặt, cấu hình mẫu và thông tin bản phát hành. Nếu chỉ đưa cho họ `app.jar`, ứng dụng dùng dependency bên ngoài có thể không chạy dù đã build và test thành công.
+`mvn package` typically builds a JAR containing the classes and resources of a Java project. However, a recipient of the application may also need runtime libraries, startup scripts, installation guides, sample configs, and release notes. If you only hand them `app.jar`, an application using external dependencies can fail to run even though it built and passed tests.
 
-Một bộ phân phối có thể có cấu trúc:
+A distribution package might have this structure:
 
 ~~~text
 assembly-demo-1.0.0/
@@ -17,62 +17,62 @@ assembly-demo-1.0.0/
     └── commons-lang3-3.14.0.jar
 ~~~
 
-Người dùng giải nén một file ZIP hoặc TAR.GZ và chạy script tương ứng. Họ chỉ cần Java runtime đủ mới, không cần Maven hay source code để khởi động ứng dụng.
+Users extract a ZIP or TAR.GZ file and run the corresponding script. They only need a sufficiently recent Java runtime—neither Maven nor source code is needed to launch the application.
 
-**Maven Assembly Plugin** tạo gói như vậy bằng cách đọc **assembly descriptor**: một file XML quy định định dạng archive, các file/thư mục phải chép, các dependency Maven cần đưa vào, vị trí đích, quyền file và nhiều lựa chọn phân phối khác. Nó phù hợp để tạo **distribution**, không chỉ fat JAR.
+**Maven Assembly Plugin** produces such packages by reading an **assembly descriptor**: an XML file specifying archive formats, files/directories to copy, Maven dependencies to include, target paths, file permissions, and various distribution options. It is designed for building **distributions**, not merely fat JARs.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-1. Phân biệt binary JAR, uber-JAR và archive phân phối ZIP/TAR.
-2. Hiểu goal `assembly:single`, phase `package` và cách bind một execution vào Maven lifecycle.
-3. Biết cách sử dụng các descriptor dựng sẵn `bin`, `jar-with-dependencies`, `src` và `project`.
-4. Viết một descriptor riêng có `id`, `formats`, `includeBaseDirectory`, `fileSets`, `files` và `dependencySets`.
-5. Chọn định dạng `zip`, `tar`, `tar.gz`, biết ý nghĩa của file permissions và tên thư mục gốc.
-6. Tạo **dự án Maven 3.9.x / Java 17 / JUnit 5** hoàn chỉnh, dùng Assembly Plugin **3.8.0** và một dependency runtime thật.
-7. Đóng ứng dụng, Commons Lang 3, README, script Linux/macOS và Windows vào cả ZIP và TAR.GZ.
-8. Kiểm tra bằng `jar tf`, `tar -tzf`, giải nén, chạy smoke test và xác nhận stdout chính xác.
-9. Hiểu khi nào archive được **attach** để `mvn install`/`deploy` xử lý và hậu quả của `appendAssemblyId=false`.
-10. Chẩn đoán thiếu dependency, archive chứa nhầm files, build multi-module tạo gói trùng, JAR không chạy và rủi ro phát hành secrets.
+1. Distinguish binary JARs, uber-JARs, and ZIP/TAR distribution archives.
+2. Understand the `assembly:single` goal, the `package` phase, and how to bind an execution to the Maven lifecycle.
+3. Know how to use built-in descriptors `bin`, `jar-with-dependencies`, `src`, and `project`.
+4. Write a custom descriptor with `id`, `formats`, `includeBaseDirectory`, `fileSets`, `files`, and `dependencySets`.
+5. Choose among `zip`, `tar`, `tar.gz`, and understand file permissions and root directory naming.
+6. Build a complete **Maven 3.9.x / Java 17 / JUnit 5 project** using Assembly Plugin **3.8.0** and a real runtime dependency.
+7. Package the app, Commons Lang 3, README, and Linux/macOS and Windows scripts into both ZIP and TAR.GZ.
+8. Inspect with `jar tf`, `tar -tzf`, extract, run smoke tests, and verify exact stdout.
+9. Understand when archives get **attached** for `mvn install`/`deploy` and the effect of `appendAssemblyId=false`.
+10. Diagnose missing dependencies, archives containing wrong files, multi-module duplicate packages, non-runnable JARs, and risks of leaking secrets.
 
-Các version được ghim trong bài là **version ví dụ có thể tái hiện**, không phải tuyên bố luôn mới nhất.
+Versions pinned in this lesson are **reproducible example versions**, not claims of always being the latest.
 
-## 2. Phân biệt JAR, uber-JAR và distribution
+## 2. Distinguishing JAR, Uber-JAR, and Distribution
 
-| Loại | Nội dung | Ví dụ | Mục đích |
+| Type | Contents | Example | Purpose |
 | --- | --- | --- | --- |
-| Binary JAR | Class và resources của project | `assembly-demo-1.0.0.jar` | Java classpath, Maven dependency |
-| Uber/fat JAR | Class của project và dependency content được gộp | `app-all.jar` | Chạy một archive có nhiều classes |
-| Distribution ZIP | JAR, lib, scripts, tài liệu | `assembly-demo-1.0.0-dist.zip` | Phát hành đa nền tảng |
-| Distribution TAR.GZ | Cùng layout, trong TAR nén gzip | `assembly-demo-1.0.0-dist.tar.gz` | Phát hành cho Unix/Linux |
-| Source archive | Source tree và metadata cần thiết | `*-src.zip` | Người dùng tải source/project |
+| Binary JAR | Project's classes and resources | `assembly-demo-1.0.0.jar` | Java classpath, Maven dependency |
+| Uber/fat JAR | Project classes and merged dependency contents | `app-all.jar` | Running a single archive containing many classes |
+| Distribution ZIP | JAR, lib, scripts, docs | `assembly-demo-1.0.0-dist.zip` | Cross-platform release |
+| Distribution TAR.GZ | Same layout inside gzip-compressed TAR | `assembly-demo-1.0.0-dist.tar.gz` | Unix/Linux release |
+| Source archive | Source tree and required metadata | `*-src.zip` | Users downloading source/project |
 
-Maven **JAR Plugin** tạo JAR chính; Maven **Shade Plugin** có transformers/relocation để xử lý một số vấn đề khi gộp nhiều JAR; Maven **Assembly Plugin** thường tạo **bộ file** với cấu trúc tùy chỉnh. Assembly cũng có descriptor `jar-with-dependencies`, nhưng không thay thế toàn bộ khả năng của Shade.
+Maven **JAR Plugin** builds the main JAR; Maven **Shade Plugin** provides transformers/relocation to handle issues when merging multiple JARs; Maven **Assembly Plugin** typically creates a **bundle of files** with a custom layout. Assembly also has the `jar-with-dependencies` descriptor, yet it does not replace all of Shade's capabilities.
 
-Ứng dụng ví dụ thực sự sử dụng Commons Lang 3. Binary JAR không chứa class `StringUtils`, còn distribution chứa **Commons Lang JAR riêng** dưới `lib`. Script sẽ chạy:
+The example application genuinely uses Commons Lang 3. The binary JAR does not contain `StringUtils`, whereas the distribution contains a **separate Commons Lang JAR** under `lib`. The script runs:
 
 ~~~bash
 java -cp "lib/*" vn.example.assembly.App
 ~~~
 
-Classpath wildcard do Java launcher xử lý, cho phép nạp các file JAR trực tiếp trong `lib`. Không dùng `java -jar app.jar` rồi mong Java tự đoán vị trí tất cả dependency; manifest `Main-Class` không có nghĩa manifest đã cung cấp `Class-Path` cho chúng.
+The classpath wildcard is handled by the Java launcher, loading JAR files directly inside `lib`. Do not run `java -jar app.jar` expecting Java to guess where all dependencies live; having `Main-Class` in the manifest does not mean the manifest supplied `Class-Path` for them.
 
-## 3. Cách Assembly Plugin tham gia Maven lifecycle
+## 3. How Assembly Plugin Participates in the Maven Lifecycle
 
-Goal chính của plugin 3.8.0 là:
+The main goal of plugin 3.8.0 is:
 
 ~~~text
 org.apache.maven.plugins:maven-assembly-plugin:3.8.0:single
 ~~~
 
-Có thể gọi trực tiếp:
+It can be invoked directly:
 
 ~~~bash
 mvn assembly:single
 ~~~
 
-Nhưng nếu descriptor cần JAR do project vừa sinh, gọi goal đơn lẻ từ một checkout sạch có thể thiếu đầu vào. Với ứng dụng Java, lựa chọn thường đúng hơn là bind goal vào `package`:
+However, if the descriptor requires the JAR produced by the project, invoking the standalone goal from a clean checkout can miss inputs. For Java applications, binding the goal to `package` is usually better:
 
 ~~~text
 src/main/java  -> compile
@@ -90,12 +90,12 @@ src/test/java  -> test-compile -> Surefire tests
                           v                   v
                      ZIP distribution    TAR.GZ distribution
                                    |
-                         install/deploy nếu chạy đến phase đó
+                         install/deploy if run to those phases
 ~~~
 
-### 3.1. Plugin khai báo nhưng chưa chắc chạy
+### 3.1. Plugin Declared Yet Not Guaranteed to Run
 
-Chỉ khai:
+Merely declaring:
 
 ~~~xml
 <plugin>
@@ -105,9 +105,9 @@ Chỉ khai:
 </plugin>
 ~~~
 
-**không tự tạo ZIP/TAR trong mọi lệnh `mvn package`**. Cần có descriptor và một execution bind goal `single` vào lifecycle, hoặc gọi goal CLI khi đầu vào đã sẵn sàng.
+**does not automatically create a ZIP/TAR on every `mvn package`**. You need a descriptor and an execution binding goal `single` to the lifecycle, or invoke the CLI goal once inputs are ready.
 
-### 3.2. Cấu hình execution đúng
+### 3.2. Proper Execution Configuration
 
 ~~~xml
 <plugin>
@@ -131,11 +131,11 @@ Chỉ khai:
 </plugin>
 ~~~
 
-Đây là **plugin snippet**; POM runnable đầy đủ ở mục 7. `id=build-distribution` là ID của Maven execution, **không** phải classifier hay tên output. `goal=single` là goal `assembly:single`. Tên goal cũ `assembly:assembly` không nên dùng trong cấu hình hiện đại.
+This is a **plugin snippet**; the full runnable POM is in section 7. `id=build-distribution` is the Maven execution ID, **not** a classifier or output name. `goal=single` is the `assembly:single` goal. The legacy goal name `assembly:assembly` should not be used in modern configs.
 
-### 3.3. Một descriptor có thể tạo nhiều archive
+### 3.3. One Descriptor Can Produce Multiple Archives
 
-Mặc dù goal tên `single`, descriptor có thể khai:
+Although the goal is named `single`, a descriptor can declare:
 
 ~~~xml
 <formats>
@@ -144,20 +144,20 @@ Mặc dù goal tên `single`, descriptor có thể khai:
 </formats>
 ~~~
 
-Nó tạo hai archive từ cùng định nghĩa nội dung. `single` liên quan đến xử lý một assembly descriptor trong một lần goal execution, **không giới hạn một extension**.
+It creates two archives from the same content definition. `single` refers to processing assembly descriptors in a single goal execution, **not limiting output to one extension**.
 
-## 4. Descriptor dựng sẵn và khi nào cần tự viết
+## 4. Built-In Descriptors and When to Write a Custom One
 
-Assembly Plugin có bốn built-in descriptor references:
+Assembly Plugin provides four built-in descriptor references:
 
-| `descriptorRef` | Nội dung | Đầu ra phổ biến |
+| `descriptorRef` | Contents | Common Outputs |
 | --- | --- | --- |
-| `bin` | Project binary artifact, README/LICENSE/NOTICE và tài liệu nếu có | ZIP, TAR.GZ, TAR.BZ2 |
-| `jar-with-dependencies` | JAR với các dependency unpack vào archive | JAR |
-| `src` | Gói source tree | ZIP, TAR.GZ, TAR.BZ2 |
-| `project` | Gói project files phục vụ phân phối mã nguồn/build | ZIP, TAR.GZ, TAR.BZ2 |
+| `bin` | Project binary artifact, README/LICENSE/NOTICE, and docs if present | ZIP, TAR.GZ, TAR.BZ2 |
+| `jar-with-dependencies` | JAR with dependencies unpacked into the archive | JAR |
+| `src` | Source tree package | ZIP, TAR.GZ, TAR.BZ2 |
+| `project` | Project files package for source/build distribution | ZIP, TAR.GZ, TAR.BZ2 |
 
-Dùng một built-in descriptor:
+Using a built-in descriptor:
 
 ~~~xml
 <configuration>
@@ -167,25 +167,25 @@ Dùng một built-in descriptor:
 </configuration>
 ~~~
 
-Mẫu `bin` tiện để thử nhanh nhưng không mặc nhiên tạo cấu trúc `bin/run.sh`, `bin/run.cmd`, `lib/` đúng với hệ thống của bạn. Khi yêu cầu layout rõ ràng, một custom descriptor dễ bảo trì và kiểm thử hơn.
+The `bin` template is convenient for quick prototyping yet does not by default create your system's exact `bin/run.sh`, `bin/run.cmd`, `lib/` layout. When an explicit layout is required, a custom descriptor is easier to maintain and test.
 
-**Phân biệt:**
+**Distinction:**
 
-- `descriptorRefs/descriptorRef`: tên descriptor được đóng trong classpath plugin, ví dụ `bin`.
-- `descriptors/descriptor`: đường dẫn file descriptor bạn tự viết, ví dụ `src/assembly/distribution.xml`.
-- `descriptorSourceDirectory`: cách khác để tìm các descriptor files.
+- `descriptorRefs/descriptorRef`: name of a descriptor packaged on the plugin classpath, e.g., `bin`.
+- `descriptors/descriptor`: path to a descriptor file you wrote, e.g., `src/assembly/distribution.xml`.
+- `descriptorSourceDirectory`: another way to locate descriptor files.
 
-Trong project thực hành, chỉ dùng **`descriptors`**, tránh trộn ba cơ chế tìm file trong một demo.
+In the lab project, use only **`descriptors`**, avoiding mixing all three lookup mechanisms in one demo.
 
-### 4.1. Khi nào chọn Shade?
+### 4.1. When to Choose Shade?
 
-Built-in `jar-with-dependencies` giải nén libraries vào cùng một JAR. Nó thích hợp vài ứng dụng đơn giản, nhưng có thể gặp vấn đề với trùng resources, `META-INF/services`, signed JAR metadata hoặc class/package conflicts. Maven Shade Plugin cung cấp **resource transformers** và **relocation** để giải quyết những bài toán ấy.
+Built-in `jar-with-dependencies` unpacks libraries into a single JAR. It works for some simple applications, yet can run into issues with colliding resources, `META-INF/services`, signed JAR metadata, or class/package conflicts. Maven Shade Plugin provides **resource transformers** and **relocation** to solve those problems.
 
-Nếu mục tiêu của bạn là “một thư mục phân phối có thư viện riêng”, Assembly hợp lý. Nếu mục tiêu là “một JAR duy nhất chạy bằng `java -jar` có xử lý xung đột”, cần cân nhắc Shade hoặc plugin của framework.
+If your goal is "a distribution folder with separate libraries", Assembly fits naturally. If your goal is "a single JAR launched via `java -jar` with conflict handling", consider Shade or your framework's plugin.
 
-## 5. Các thành phần quan trọng trong assembly descriptor
+## 5. Key Elements in an Assembly Descriptor
 
-Custom descriptor có XML namespace/schema riêng của Maven Assembly, **không phải** schema `pom.xml`:
+A custom descriptor has Maven Assembly's own XML namespace/schema, **not** the `pom.xml` schema:
 
 ~~~xml
 <assembly xmlns="http://maven.apache.org/ASSEMBLY/2.2.0"
@@ -198,28 +198,28 @@ Custom descriptor có XML namespace/schema riêng của Maven Assembly, **không
         <format>tar.gz</format>
     </formats>
     <includeBaseDirectory>true</includeBaseDirectory>
-    <!-- Nội dung fileSets/dependencySets được bổ sung bên dưới -->
+    <!-- fileSets/dependencySets content added below -->
 </assembly>
 ~~~
 
-Đây là **khung XML minh họa**, chưa phải descriptor đầy đủ cho ứng dụng.
+This is an **illustrative XML skeleton**, not yet a complete descriptor for an application.
 
-| Node | Vai trò |
+| Node | Role |
 | --- | --- |
-| `id` | Định danh assembly, thường trở thành classifier và hậu tố file |
-| `formats` | Chọn một hoặc nhiều định dạng archive |
-| `includeBaseDirectory` | Giữ toàn bộ nội dung trong một thư mục top-level |
-| `baseDirectory` | Tùy chỉnh tên thư mục top-level |
-| `fileSets` | Sao chép nhóm file từ thư mục và các includes/excludes |
-| `files` | Sao chép một file cụ thể, có thể đặt lại tên |
-| `dependencySets` | Lấy các Maven dependencies theo scope/filters |
-| `moduleSets` | Gom artifact/source từ các module reactor |
-| `componentDescriptors` | Chia sẻ những phần descriptor dùng lại |
-| `containerDescriptorHandlers` | Xử lý một số nội dung descriptor cần hợp nhất |
+| `id` | Assembly identifier, typically becomes the classifier and filename suffix |
+| `formats` | Selects one or more archive formats |
+| `includeBaseDirectory` | Wraps all contents inside a top-level directory |
+| `baseDirectory` | Customizes the top-level directory name |
+| `fileSets` | Copies groups of files from directories with includes/excludes |
+| `files` | Copies a specific single file, optionally renaming it |
+| `dependencySets` | Pulls Maven dependencies by scope/filters |
+| `moduleSets` | Collects artifacts/sources from reactor modules |
+| `componentDescriptors` | Shares reusable descriptor parts |
+| `containerDescriptorHandlers` | Handles certain descriptor contents requiring merging |
 
-### 5.1. id, classifier và version là ba thứ khác
+### 5.1. id, classifier, and version Are Three Different Things
 
-Project POM khai:
+Project POM declares:
 
 ~~~text
 groupId    vn.example
@@ -227,30 +227,30 @@ artifactId assembly-demo
 version    1.0.0
 ~~~
 
-Descriptor khai:
+Descriptor declares:
 
 ~~~xml
 <id>dist</id>
 ~~~
 
-Khi `appendAssemblyId=true` (mặc định), archives sẽ được đặt tên:
+When `appendAssemblyId=true` (default), archives will be named:
 
 ~~~text
 assembly-demo-1.0.0-dist.zip
 assembly-demo-1.0.0-dist.tar.gz
 ~~~
 
-`dist` là assembly ID/classifier, không phải một version khác của project. Tên và tọa độ `vn.example:assembly-demo:1.0.0` vẫn giữ nguyên.
+`dist` is the assembly ID/classifier, not another version of the project. The project's name and coordinates `vn.example:assembly-demo:1.0.0` stay unchanged.
 
-### 5.2. Thư mục gốc của archive
+### 5.2. Root Directory of the Archive
 
-Khi có:
+With:
 
 ~~~xml
 <includeBaseDirectory>true</includeBaseDirectory>
 ~~~
 
-và không đặt `baseDirectory` riêng, plugin dùng mặc định `${project.build.finalName}` làm tên thư mục root, ví dụ `assembly-demo-1.0.0`. Do đó trong ZIP sẽ thấy:
+and no custom `baseDirectory`, the plugin defaults to `${project.build.finalName}` as the root directory name, e.g., `assembly-demo-1.0.0`. Thus inside the ZIP you will see:
 
 ~~~text
 assembly-demo-1.0.0/README.txt
@@ -258,11 +258,11 @@ assembly-demo-1.0.0/bin/run.sh
 assembly-demo-1.0.0/lib/assembly-demo-1.0.0.jar
 ~~~
 
-Điều này giúp giải nén không làm rải `bin`/`lib` trực tiếp vào thư mục hiện tại. Với `includeBaseDirectory=false`, các file có thể ở root archive; chỉ dùng khi hệ thống nhận file yêu cầu cách đóng gói ấy.
+This keeps extraction from scattering `bin`/`lib` directly into the current directory. With `includeBaseDirectory=false`, files sit at archive root; use that only when the receiving system expects that layout.
 
 ### 5.3. ZIP, TAR, TAR.GZ
 
-Trong descriptor có thể liệt kê:
+In the descriptor you can list:
 
 ~~~xml
 <formats>
@@ -272,16 +272,16 @@ Trong descriptor có thể liệt kê:
 </formats>
 ~~~
 
-- `zip`: thường thân thiện với Windows và công cụ nén phổ biến.
-- `tar`: archive Unix không nén.
-- `tar.gz`: TAR được gzip nén, phổ biến với hệ Linux/macOS.
-- `tar.bz2`, `tar.xz` và một số format khác được plugin hỗ trợ khi thực sự cần.
+- `zip`: generally friendly on Windows and common compression tools.
+- `tar`: uncompressed Unix archive.
+- `tar.gz`: gzip-compressed TAR, common on Linux/macOS systems.
+- `tar.bz2`, `tar.xz`, and certain other formats are supported by the plugin when genuinely needed.
 
-Bài thực hành tạo **ZIP và TAR.GZ**; nếu thêm `tar`, plugin tạo thêm `assembly-demo-1.0.0-dist.tar`. Khi kiểm tra file TAR không nén, dùng `tar -tf`; với TAR.GZ dùng `tar -tzf`. Nên kiểm tra khả năng giải nén ở các nền tảng thực tế trước khi chốt release format.
+The lab creates **ZIP and TAR.GZ**; if you add `tar`, the plugin also creates `assembly-demo-1.0.0-dist.tar`. To inspect an uncompressed TAR, use `tar -tf`; for TAR.GZ use `tar -tzf`. Test extraction on actual target platforms before finalizing release formats.
 
-## 6. fileSets, files và dependencySets khác nhau thế nào?
+## 6. How Do fileSets, files, and dependencySets Differ?
 
-### 6.1. fileSets: lấy files từ một thư mục
+### 6.1. fileSets: Gathering Files from a Directory
 
 ~~~xml
 <fileSet>
@@ -295,9 +295,9 @@ Bài thực hành tạo **ZIP và TAR.GZ**; nếu thêm `tar`, plugin tạo thê
 </fileSet>
 ~~~
 
-`directory` là đường dẫn **nguồn**. `outputDirectory` là vị trí **bên trong archive**. `includes/excludes` quy định file được chọn. `fileMode` là quyền dạng octal kiểu Unix, ví dụ `0755` để script có quyền thực thi phù hợp khi archive/unpack tool bảo toàn metadata.
+`directory` is the **source** path. `outputDirectory` is the destination **inside the archive**. `includes/excludes` select files. `fileMode` is Unix-style octal permissions, e.g. `0755` so scripts have execute permissions when the archive/unpack tool preserves metadata.
 
-### 6.2. files: một file riêng, có thể đổi tên
+### 6.2. files: A Single Specific File, Optionally Renamed
 
 ~~~xml
 <files>
@@ -310,9 +310,9 @@ Bài thực hành tạo **ZIP và TAR.GZ**; nếu thêm `tar`, plugin tạo thê
 </files>
 ~~~
 
-Đây là **trích đoạn minh họa**, không thuộc descriptor chính. Nếu thêm nó, `README.txt` được chép dưới tên `INSTALL.txt`. Nếu fileSet khác vẫn chép README, bạn có thể có **hai bản** trong archive.
+This is an **illustrative excerpt**, not part of the main descriptor. If added, `README.txt` is copied as `INSTALL.txt`. If another `fileSet` also copies README, you could end up with **two copies** in the archive.
 
-### 6.3. dependencySets: dựa vào Maven dependency graph
+### 6.3. dependencySets: Driven by the Maven Dependency Graph
 
 ~~~xml
 <dependencySets>
@@ -327,30 +327,30 @@ Bài thực hành tạo **ZIP và TAR.GZ**; nếu thêm `tar`, plugin tạo thê
 </dependencySets>
 ~~~
 
-- `scope=runtime`: lấy dependencies cần ở runtime classpath (phù hợp với compile/runtime), không lấy JUnit test-only.
-- `useProjectArtifact=false`: không tự thêm main project JAR vào dependencySet, vì ví dụ copy nó bằng fileSet riêng.
-- `useProjectAttachments=false`: không tự đưa attached archives của project vào `lib`.
-- `useTransitiveDependencies=true`: gồm transitives phù hợp khi một library cần library khác.
-- `unpack=false`: giữ từng dependency JAR riêng, không giải nén classes vào cùng thư mục.
+- `scope=runtime`: selects dependencies needed on the runtime classpath (covering compile/runtime), excluding test-only JUnit.
+- `useProjectArtifact=false`: does not automatically add the main project JAR to the `dependencySet`, since the example copies it via a separate `fileSet`.
+- `useProjectAttachments=false`: does not automatically pull attached project archives into `lib`.
+- `useTransitiveDependencies=true`: includes transitives needed when a library depends on other libraries.
+- `unpack=false`: keeps each dependency JAR intact rather than unpacking classes into the same directory.
 
-Nếu đặt `useProjectArtifact=true` trong dependencySet **đồng thời** dùng fileSet copy JAR chính đến cùng đường dẫn, có nguy cơ trùng entry. Chọn một cơ chế nhất quán cho artifact chính.
+If `useProjectArtifact=true` is set in `dependencySet` **at the same time** a `fileSet` copies the main JAR to the same path, duplicate entry collisions can occur. Pick one consistent mechanism for the main artifact.
 
-**Không hardcode đường dẫn `~/.m2/repository` để copy dependencies.** Maven Resolver đã biết chính xác version/classifier/scope và local repository có thể khác nhau trên máy dev, Windows và CI.
+**Do not hardcode `~/.m2/repository` paths to copy dependencies.** Maven Resolver already knows exact versions/classifiers/scopes, and the local repository path can differ across developer machines, Windows, and CI.
 
-### 6.4. Runtime vs test dependencies
+### 6.4. Runtime vs. Test Dependencies
 
-Trong project mẫu:
+In the sample project:
 
 ~~~text
-commons-lang3:3.14.0  -> dependency compile/runtime -> cần trong lib/
-junit-jupiter:5.11.4  -> dependency test            -> không cần trong lib/
+commons-lang3:3.14.0  -> compile/runtime dependency -> needed in lib/
+junit-jupiter:5.11.4  -> test dependency            -> not needed in lib/
 ~~~
 
-Đóng một JAR `junit-jupiter` vào bản phân phối runtime chỉ vì “thư viện đã tải về” là sai phạm vi. Nó làm tăng dung lượng, license surface và sự phức tạp classpath. Dùng `scope=runtime` và kiểm tra archive thật.
+Putting a `junit-jupiter` JAR into a runtime distribution merely because "the library was downloaded" is a scope mistake. It increases size, license surface, and classpath complexity. Use `scope=runtime` and inspect the actual archive.
 
-## 7. Dự án Java 17 hoàn chỉnh
+## 7. Complete Java 17 Project
 
-Tạo các file dưới thư mục `assembly-demo`:
+Create the files under `assembly-demo`:
 
 ~~~text
 assembly-demo/
@@ -366,11 +366,11 @@ assembly-demo/
             └── run.cmd
 ~~~
 
-Có **7 file** cần tạo: POM, App.java, AppTest.java, distribution.xml, README.txt, run.sh và run.cmd. Không tạo `target` thủ công; Maven sẽ sinh output khi build.
+There are **7 files** to create: POM, `App.java`, `AppTest.java`, `distribution.xml`, `README.txt`, `run.sh`, and `run.cmd`. Do not create `target` manually; Maven generates outputs on build.
 
-Yêu cầu môi trường: Maven **3.9.x**, JDK **17+**, khả năng tải Commons Lang, JUnit và plugin từ Maven repositories/mirror đã cấu hình.
+Environment requirements: Maven **3.9.x**, JDK **17+**, ability to fetch Commons Lang, JUnit, and plugins from configured Maven repositories/mirrors.
 
-### 7.1. pom.xml — cấu hình hoàn chỉnh
+### 7.1. pom.xml — Complete Configuration
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -453,14 +453,14 @@ Yêu cầu môi trường: Maven **3.9.x**, JDK **17+**, khả năng tải Commo
 </project>
 ~~~
 
-Giải thích thiết kế:
+Design notes:
 
-- `maven.compiler.release=17` yêu cầu bytecode/API Java 17.
-- `commons-lang3` là **runtime dependency thật**, được App gọi trực tiếp.
-- JUnit Jupiter chỉ scope `test`; Surefire chạy các bài kiểm thử trước khi package.
-- JAR Plugin tạo binary JAR có manifest `Main-Class` nhưng không tự gom dependency Commons Lang.
-- Assembly Plugin 3.8.0 bind `single` vào `package`, lấy cấu trúc gói từ descriptor.
-- `appendAssemblyId=true` giữ hậu tố `dist`; `attach=true` đăng ký archive phụ để install/deploy theo lifecycle.
+- `maven.compiler.release=17` targets Java 17 bytecode/API.
+- `commons-lang3` is a **real runtime dependency**, called directly by `App`.
+- JUnit Jupiter is scoped `test`; Surefire runs tests before packaging.
+- JAR Plugin produces the binary JAR with `Main-Class` manifest, without bundling Commons Lang.
+- Assembly Plugin 3.8.0 binds `single` to `package`, reading layout from the descriptor.
+- `appendAssemblyId=true` keeps the `dist` suffix; `attach=true` registers secondary archives for lifecycle `install`/`deploy`.
 
 ### 7.2. src/main/java/vn/example/assembly/App.java
 
@@ -489,7 +489,7 @@ public final class App {
 }
 ~~~
 
-App gọi `StringUtils.capitalize`, không chỉ import mà không sử dụng. Hàm `toLowerCase(Locale.ROOT)` khiến kết quả không phụ thuộc default locale của máy. Stdout **chính xác** khi app chạy với runtime classpath đầy đủ:
+`App` invokes `StringUtils.capitalize` rather than importing it unused. `toLowerCase(Locale.ROOT)` prevents output from varying by machine default locale. **Exact stdout** when the app runs with the full runtime classpath:
 
 ~~~text
 Maven Assembly: Distribution
@@ -531,9 +531,9 @@ class AppTest {
 }
 ~~~
 
-Với Maven Surefire/JUnit Jupiter đã khai, dự kiến **3 tests PASS**, 0 failures/errors. Những test classes và JUnit test dependency không cần xuất hiện trong `lib` của distribution.
+With Maven Surefire/JUnit Jupiter declared, **3 tests PASS** and 0 failures/errors are expected. Test classes and JUnit test dependencies should not appear in the distribution's `lib`.
 
-## 8. Descriptor hoàn chỉnh: src/assembly/distribution.xml
+## 8. Complete Descriptor: src/assembly/distribution.xml
 
 ~~~xml
 <assembly xmlns="http://maven.apache.org/ASSEMBLY/2.2.0"
@@ -592,21 +592,21 @@ Với Maven Surefire/JUnit Jupiter đã khai, dự kiến **3 tests PASS**, 0 fa
 </assembly>
 ~~~
 
-Đây là descriptor **runnable**, không phải XML minh họa thiếu mục. Cả ZIP và TAR.GZ có chung danh sách file, nhưng khác container format.
+This is a **runnable** descriptor, not an incomplete illustrative XML. Both ZIP and TAR.GZ share the exact same file list, differing only in container format.
 
-### 8.1. Kiểm tra từng nguồn vào archive
+### 8.1. Checking Each Input Into the Archive
 
-1. fileSet đầu đọc `target/assembly-demo-1.0.0.jar` và đặt ở `lib/`.
-2. fileSet thứ hai đọc `src/dist/bin/run.sh` và `run.cmd`, đặt ở `bin/`. Quyền `0755` phù hợp Unix executable script; quyền khôi phục từ ZIP phụ thuộc unpack tool.
-3. fileSet thứ ba đọc `src/dist/README.txt`, đặt ở thư mục root trong archive.
-4. dependencySet lấy Commons Lang 3 qua Maven dependency resolution và đặt ở `lib/`, không unpack. `useProjectArtifact=false` tránh thêm main JAR lần hai.
-5. Vì `scope=runtime`, JUnit `test` dependency không được chọn để đi theo ứng dụng.
+1. First `fileSet` reads `target/assembly-demo-1.0.0.jar` and places it in `lib/`.
+2. Second `fileSet` reads `src/dist/bin/run.sh` and `run.cmd`, placing them in `bin/`. Mode `0755` suits Unix executable scripts; preserving permissions from ZIP depends on the extraction tool.
+3. Third `fileSet` reads `src/dist/README.txt`, placing it at the archive's root directory.
+4. `dependencySet` pulls Commons Lang 3 via Maven dependency resolution into `lib/`, unpacked = false. `useProjectArtifact=false` avoids adding the main JAR twice.
+5. Because `scope=runtime`, the JUnit `test` dependency is not selected for the distribution.
 
-### 8.2. Không sao chép toàn bộ target
+### 8.2. Do Not Copy All of `target`
 
-**Sai cách** là khai một fileSet sao chép mọi thứ từ `${project.build.directory}` không giới hạn. Nó có thể đưa cả test reports, source output, JAR cũ hoặc chính archive được tạo vào archive; gói có thể phình to và mất ổn định.
+**Wrong approach:** declaring an unrestricted `fileSet` copying everything from `${project.build.directory}`. That can pull test reports, compiled class outputs, stale JARs, or even the archive itself into the archive; the bundle swells and becomes unstable.
 
-Đúng cách là dùng:
+The right approach is using:
 
 ~~~xml
 <includes>
@@ -614,9 +614,9 @@ Với Maven Surefire/JUnit Jupiter đã khai, dự kiến **3 tests PASS**, 0 fa
 </includes>
 ~~~
 
-để chọn đúng binary JAR. Tương tự, không chép cả thư mục project rồi lọc bằng danh sách exclude rất dài; nên **allowlist** những file được phép phát hành.
+to select the exact binary JAR. Similarly, do not copy the entire project directory and try to filter with a giant `excludes` list; **allowlist** the exact files permitted for release.
 
-## 9. Script Linux/macOS: src/dist/bin/run.sh
+## 9. Linux/macOS Script: src/dist/bin/run.sh
 
 ~~~sh
 #!/usr/bin/env sh
@@ -627,28 +627,28 @@ APP_HOME="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 exec java -cp "$APP_HOME/lib/*" vn.example.assembly.App "$@"
 ~~~
 
-Giải thích:
+Explanation:
 
-- `#!/usr/bin/env sh` sử dụng shell Unix-like.
-- `set -eu` giúp dừng khi command lỗi hoặc biến chưa khai (trong các trường hợp shell áp dụng).
-- Script tự tính `APP_HOME` là thư mục cha của `bin`, không phụ thuộc người dùng đứng ở đâu khi chạy.
-- `"$APP_HOME/lib/*"` được chuyển như một classpath argument; Java launcher xử lý wildcard các JAR trực tiếp trong `lib`.
-- `"$@"` chuyển arguments cho main; ví dụ hiện không dùng arguments.
-- `exec` thay process shell bằng Java process và giữ exit status.
+- `#!/usr/bin/env sh` uses a Unix-like shell.
+- `set -eu` stops on command failures or unset variables (where applicable in `sh`).
+- The script computes `APP_HOME` as the parent directory of `bin`, independent of where the user runs it from.
+- `"$APP_HOME/lib/*"` is passed as a single classpath argument; the Java launcher expands JARs directly inside `lib`.
+- `"$@"` forwards arguments to `main`; the example currently takes no arguments.
+- `exec` replaces the shell process with the Java process, preserving exit status.
 
-Script chỉ yêu cầu Java 17+ runtime có sẵn trên PATH. Nó không tự cài Java hay Maven.
+The script only requires a Java 17+ runtime on `PATH`. It does not install Java or Maven.
 
-### 9.1. Tại sao không hardcode đường dẫn tuyệt đối?
+### 9.1. Why Not Hardcode Absolute Paths?
 
-Nếu script ghi `/home/dev/build/target/...`, file phát hành không chạy được trên máy người nhận. Tính path dựa vào vị trí script làm distribution **portable** khi giải nén vào một thư mục bất kỳ, miễn đường dẫn có quyền đọc.
+If the script wrote `/home/dev/build/target/...`, the release file would fail on recipients' machines. Computing the path relative to script location makes the distribution **portable** when extracted to any readable directory.
 
-### 9.2. Tại sao phải quote classpath?
+### 9.2. Why Must the Classpath Be Quoted?
 
-Dấu nháy bảo toàn classpath argument nếu đường dẫn có dấu cách. Nếu shell tự mở rộng `*` trước khi gửi tới Java, argument có thể bị chia thành nhiều tên file; đặt `"$APP_HOME/lib/*"` giúp Java launcher chịu trách nhiệm tìm các JAR.
+Quotes preserve the classpath argument if directory paths contain spaces. If the shell expands `*` before invoking Java, the argument splits into multiple filenames; quoting `"$APP_HOME/lib/*"` lets the Java launcher resolve JARs itself.
 
-Wildcard `lib/*` không tự tìm mọi JAR trong thư mục con của `lib`. Với descriptor mẫu, các JAR nằm trực tiếp trong `lib` nên lệnh đúng.
+The `lib/*` wildcard does not search subdirectories under `lib`. With our sample descriptor, JARs sit directly inside `lib`, so the command works.
 
-## 10. Script Windows: src/dist/bin/run.cmd
+## 10. Windows Script: src/dist/bin/run.cmd
 
 ~~~bat
 @echo off
@@ -658,13 +658,13 @@ java -cp "%APP_HOME%\lib\*" vn.example.assembly.App %*
 exit /b %ERRORLEVEL%
 ~~~
 
-- `%~dp0` là thư mục chứa batch script.
-- `..` đưa về root distribution.
-- `lib\*` là classpath wildcard cho JAR ứng dụng và Commons Lang.
-- `%*` chuyển arguments từ batch script.
-- `exit /b %ERRORLEVEL%` trả exit code Java cho caller.
+- `%~dp0` is the directory containing the batch script.
+- `..` moves up to the distribution root.
+- `lib\*` is the classpath wildcard for the application JAR and Commons Lang.
+- `%*` forwards arguments passed to the batch script.
+- `exit /b %ERRORLEVEL%` returns Java's exit code to the caller.
 
-Đây là file CMD/batch, **không phải** PowerShell `.ps1`. Người dùng vẫn có thể gọi `run.cmd` từ PowerShell. Không nên viết một script Bash rồi chỉ đổi extension thành `.cmd` vì cú pháp không tương thích.
+This is a CMD/batch file, **not** a PowerShell `.ps1`. Users can still invoke `run.cmd` from PowerShell. Never write a Bash script and simply rename its extension to `.cmd`, as the syntax is incompatible.
 
 ## 11. README: src/dist/README.txt
 
@@ -692,13 +692,13 @@ Do not copy only the application JAR: it requires the other JARs
 in the lib directory.
 ~~~
 
-Đây là plain-text README hoàn chỉnh cho demo. Một release sản phẩm thật còn cần license/notice, hướng dẫn cài JDK, cách cấu hình, đường dẫn logs, phương án upgrade/rollback, support và checksum nếu chính sách yêu cầu.
+This is a complete plain-text README for the demo. A real production release also needs licenses/notices, JDK installation instructions, configuration docs, log paths, upgrade/rollback guidance, support info, and checksums if policy requires.
 
-Không đưa passwords, API keys, credentials hoặc private service endpoints vào README/script/descriptor.
+Do not place passwords, API keys, credentials, or private service endpoints in README/scripts/descriptors.
 
-## 12. Build và kiểm tra các file thật
+## 12. Building and Inspecting Real Files
 
-Tại thư mục `assembly-demo`:
+In the `assembly-demo` directory:
 
 ~~~bash
 java -version
@@ -706,7 +706,7 @@ mvn -version
 mvn clean package
 ~~~
 
-Kết quả mong đợi trong lifecycle:
+Expected lifecycle progression:
 
 ~~~text
 compile        -> App.class
@@ -719,7 +719,7 @@ package        -> maven-assembly-plugin:single
 BUILD SUCCESS
 ~~~
 
-Dòng trên là **sơ đồ**, không phải log Maven nguyên văn. Thư mục `target` sẽ có các file trọng tâm:
+The lines above are a **diagram**, not verbatim Maven logs. The `target` directory will contain key files:
 
 ~~~text
 target/
@@ -732,15 +732,15 @@ target/
     └── TEST-vn.example.assembly.AppTest.xml
 ~~~
 
-Maven có thể sinh thêm metadata/build output. Không coi cây này là danh sách duy nhất của mọi file bên trong `target`.
+Maven may generate additional metadata/build outputs. Do not treat this tree as an exhaustive list of every file inside `target`.
 
-### 12.1. Xem ZIP bằng JDK jar tool
+### 12.1. Inspecting ZIP with the JDK jar Tool
 
 ~~~bash
 jar tf target/assembly-demo-1.0.0-dist.zip
 ~~~
 
-Các entry quan trọng:
+Important entries:
 
 ~~~text
 assembly-demo-1.0.0/README.txt
@@ -750,44 +750,44 @@ assembly-demo-1.0.0/lib/assembly-demo-1.0.0.jar
 assembly-demo-1.0.0/lib/commons-lang3-3.14.0.jar
 ~~~
 
-`jar tf` có thể liệt kê ZIP vì JAR là archive dựa trên ZIP. Output thực tế có thể bao gồm directory entries và thứ tự khác; nội dung/đường dẫn logic mới là tiêu chí kiểm chứng.
+`jar tf` can list ZIP files because JAR is a ZIP-based archive. Actual output may include directory entries and different ordering; logical contents/paths are the verification criteria.
 
-**Không nên có** JUnit `junit-jupiter` trong `lib` vì nó là test-only dependency. Trong dự án lớn, vẫn cần kiểm tra toàn bộ libs do transitive dependencies hoặc profiles có thể ảnh hưởng.
+**JUnit `junit-jupiter` must not appear** in `lib` because it is a test-only dependency. In larger projects, still inspect all libraries since transitive dependencies or profiles can affect inclusion.
 
-### 12.2. Xem TAR.GZ
+### 12.2. Inspecting TAR.GZ
 
-Trên môi trường có tar:
+In an environment with `tar`:
 
 ~~~bash
 tar -tzf target/assembly-demo-1.0.0-dist.tar.gz
 ~~~
 
-Cấu trúc logic phải tương đương ZIP. Tool tar có thể hiển thị tiền tố đường dẫn hoặc folder entries khác công cụ ZIP. Đừng đòi hai danh sách text byte-for-byte giống nhau.
+Logical structure should match the ZIP. The `tar` tool may display path prefixes or directory entries differently from ZIP tools. Do not demand byte-for-byte identical text listings.
 
-Nếu thêm `<format>tar</format>` vào descriptor, lệnh kiểm tra TAR không nén là:
+If `<format>tar</format>` is added to the descriptor, the command to inspect uncompressed TAR is:
 
 ~~~bash
 tar -tf target/assembly-demo-1.0.0-dist.tar
 ~~~
 
-Không dùng option gzip `-z` với TAR không nén.
+Do not pass the gzip `-z` option on an uncompressed TAR.
 
-### 12.3. Xem binary JAR
+### 12.3. Inspecting the Binary JAR
 
 ~~~bash
 jar tf target/assembly-demo-1.0.0.jar
 ~~~
 
-Các mục quan trọng thường có:
+Expected main items:
 
 ~~~text
 META-INF/MANIFEST.MF
 vn/example/assembly/App.class
 ~~~
 
-Binary JAR **không bắt buộc chứa `StringUtils.class`**, vì Commons Lang được đặt trong JAR riêng ở `lib` distribution. Điều đó đúng với thiết kế không dùng Shade.
+The binary JAR **does not have to contain `StringUtils.class`**, because Commons Lang sits in its own JAR inside the distribution's `lib`. That matches a non-Shade design.
 
-## 13. Giải nén và chạy ZIP trên Linux/macOS
+## 13. Extracting and Running the ZIP on Linux/macOS
 
 ~~~bash
 mkdir -p target/unpacked
@@ -795,17 +795,17 @@ unzip target/assembly-demo-1.0.0-dist.zip -d target/unpacked
 sh target/unpacked/assembly-demo-1.0.0/bin/run.sh
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 Maven Assembly: Distribution
 ~~~
 
-Script tự định vị `lib`; người dùng không phải `cd` đến root trước khi chạy. `unzip` là công cụ hệ điều hành, không thuộc Maven/JDK; cần cài sẵn khi làm bước này.
+The script locates `lib` automatically; users do not have to `cd` to root before running. `unzip` is an OS utility outside Maven/JDK; ensure it is installed for this step.
 
-Nếu không có unzip, có thể dùng những công cụ ZIP khác tương thích để giải nén vào một thư mục sạch, sau đó chạy script tương tự.
+If `unzip` is absent, use any compatible ZIP tool to extract into a clean folder and run the script similarly.
 
-## 14. Giải TAR.GZ và chạy trên Linux/macOS
+## 14. Extracting TAR.GZ and Running on Linux/macOS
 
 ~~~bash
 mkdir -p target/unpacked-tar
@@ -819,15 +819,15 @@ Stdout:
 Maven Assembly: Distribution
 ~~~
 
-Điều này kiểm tra **nội dung thực tế của gói TAR.GZ**, thay vì chỉ thấy Maven tạo tên file có đuôi `tar.gz`.
+This tests the **actual contents of the TAR.GZ package**, rather than just seeing Maven produce a `.tar.gz` filename.
 
-### 14.1. Quyền thực thi của script
+### 14.1. Script Execute Permissions
 
-Descriptor đặt `fileMode=0755` cho fileSet `bin`. TAR có thể giữ quyền file kiểu Unix; ZIP và công cụ giải nén trên nhiều nền tảng không nhất thiết khôi phục execute bit giống nhau. Vì vậy bài dùng `sh .../run.sh`, không phụ thuộc script có execute bit.
+The descriptor sets `fileMode=0755` for the `bin` fileSet. TAR preserves Unix file permissions; ZIP and extraction tools across platforms do not necessarily restore execute bits identically. That is why the lesson uses `sh .../run.sh` instead of depending on the execute bit.
 
-Trong sản phẩm thật, nếu muốn chạy `./bin/run.sh`, kiểm tra chmod/permission **sau giải nén bằng đúng công cụ người dùng sẽ dùng**.
+In real products, if users will invoke `./bin/run.sh`, test chmod/permissions **after extracting with the exact tool users will run**.
 
-## 15. Giải ZIP trên Windows PowerShell
+## 15. Extracting ZIP on Windows PowerShell
 
 ~~~powershell
 Expand-Archive -LiteralPath '.\target\assembly-demo-1.0.0-dist.zip' -DestinationPath '.\target\unpacked' -Force
@@ -840,43 +840,43 @@ Stdout:
 Maven Assembly: Distribution
 ~~~
 
-`Expand-Archive` là PowerShell cmdlet; `&` gọi CMD script. Khi dùng Windows CMD trực tiếp, người dùng có thể vào distribution root rồi chạy `bin\run.cmd`.
+`Expand-Archive` is a PowerShell cmdlet; `&` invokes the CMD script. When using Windows CMD directly, users can navigate to the distribution root and run `bin\run.cmd`.
 
-Nếu script không tìm thấy Java, kiểm tra `java -version` trong **terminal đó**. JDK/Maven có trên máy build không bảo đảm runtime Java đã được cài trên máy nhận bản phân phối.
+If the script cannot find Java, run `java -version` in **that terminal**. Having JDK/Maven on the build machine does not guarantee a Java runtime is installed on the receiving machine.
 
-### 15.1. Smoke test không nên phụ thuộc Maven classpath
+### 15.1. Smoke Tests Should Not Depend on the Maven Classpath
 
-Để kiểm tra bằng Java trực tiếp, từ root project sau khi giải nén:
+To test with Java directly from the project root after extraction:
 
 ~~~bash
 java -cp "target/unpacked/assembly-demo-1.0.0/lib/*" vn.example.assembly.App
 ~~~
 
-Stdout phải như trên. Nếu lệnh này chạy được còn script fail, lỗi nhiều khả năng nằm ở cách script tính đường dẫn hoặc quoting. Nếu cả hai fail vì `StringUtils` không tìm thấy, hãy kiểm tra dependencySet và nội dung `lib`.
+Stdout should match above. If this command works while the script fails, the bug is likely in the script's path calculation or quoting. If both fail because `StringUtils` is missing, inspect `dependencySet` and `lib` contents.
 
-Một test chỉ gọi `mvn test` **không chứng minh** gói phân phối đủ libraries; Maven đã tự cung cấp dependency trên test classpath.
+A test running only `mvn test` **does not prove** the distribution package has all libraries; Maven supplied dependencies on the test classpath automatically.
 
-## 16. Assembly attach vào Maven install/deploy như thế nào?
+## 16. How Assembly Attaches to Maven install/deploy
 
-Assembly Plugin 3.8.0 có các tùy chọn:
+Assembly Plugin 3.8.0 has options:
 
 ~~~xml
 <appendAssemblyId>true</appendAssemblyId>
 <attach>true</attach>
 ~~~
 
-Cả hai mặc định true, nhưng POM mẫu khai tường minh để dễ học.
+Both default to `true`, though the sample POM specifies them explicitly for learning clarity.
 
-- `appendAssemblyId=true` giữ `-dist` trong tên output và classifier khi attach.
-- `attach=true` đăng ký generated archives là Maven **attached artifacts** của project.
+- `appendAssemblyId=true` retains `-dist` in the output filename and classifier when attaching.
+- `attach=true` registers generated archives as Maven **attached artifacts** of the project.
 
-Lệnh:
+Command:
 
 ~~~bash
 mvn clean install
 ~~~
 
-chạy qua `package` rồi `install`. Trong cùng một Maven invocation, Assembly goal tạo ZIP/TAR.GZ trước; Install Plugin có thể đưa artifact chính và attached archives vào local repository. Với local repo mặc định:
+runs through `package` then `install`. Within the same Maven invocation, Assembly creates the ZIP/TAR.GZ first; Install Plugin then copies the main artifact and attached archives to the local repository. In the default local repo:
 
 ~~~text
 ~/.m2/repository/vn/example/assembly-demo/1.0.0/
@@ -886,11 +886,11 @@ chạy qua `package` rồi `install`. Trong cùng một Maven invocation, Assemb
 └── assembly-demo-1.0.0-dist.tar.gz
 ~~~
 
-Thư mục có thể có thêm metadata/checksum và vị trí local repo có thể bị settings thay đổi. **Chỉ có file ZIP ở `target` chưa chứng minh nó đã được attach/install.** Cần kiểm tra output của đúng lần `install` và file tại repository tương ứng version.
+The directory may contain extra metadata/checksums, and local repo location may vary by settings. **Seeing the ZIP in `target` does not prove it was attached/installed.** Check the output of that `install` run and files in the repository for the corresponding version.
 
-### 16.1. Classifier không phải packaging chính
+### 16.1. Classifier Is Not Primary Packaging
 
-Biểu diễn tọa độ logic:
+Logical coordinate representation:
 
 ~~~text
 vn.example:assembly-demo:1.0.0:jar
@@ -898,95 +898,95 @@ vn.example:assembly-demo:1.0.0:zip:dist
 vn.example:assembly-demo:1.0.0:tar.gz:dist
 ~~~
 
-Hai artifact phụ có classifier `dist` và extension/type khác nhau. Chúng không phải dependency Java thông thường cần thêm vào `compile` classpath.
+Both secondary artifacts carry classifier `dist` and different extensions/types. They are not standard Java dependencies to put on a `compile` classpath.
 
-### 16.2. Cẩn thận với appendAssemblyId=false
+### 16.2. Be Careful with appendAssemblyId=false
 
-Nếu ghi:
+If you write:
 
 ~~~xml
 <appendAssemblyId>false</appendAssemblyId>
 ~~~
 
-plugin bỏ assembly ID khỏi tên và không tạo classifier như thông thường. Khi assembly có **cùng format với packaging chính**, kết quả có thể cạnh tranh/thay thế artifact chính. Với ZIP/TAR distribution, vẫn nên giữ `true` để phân biệt archive và tránh xung đột metadata.
+the plugin drops the assembly ID from the filename and creates an artifact **without a classifier** under this mechanism. When the assembly has the **same format as primary packaging**, the output can compete with or replace the main artifact. For ZIP/TAR distributions, keep `true` to distinguish archives and avoid metadata conflicts.
 
-### 16.3. Không cần deploy thật trong bài thực hành
+### 16.3. No Need to Actually Deploy in This Lab
 
 ~~~bash
 mvn clean deploy
 ~~~
 
-chạy lifecycle đến `deploy` và có thể xuất bản attached artifacts nếu project/repository đã cấu hình. Không chạy lệnh này vào repository tổ chức/Maven Central chỉ để thử, vì việc publish có thể tạo artifact tồn tại lâu dài và đòi credentials/quyền phù hợp.
+runs the lifecycle up to `deploy` and can publish attached artifacts if project/repository settings are configured. Do not run this against an organizational repository or Maven Central just to experiment, because publishing can create persistent artifacts and requires valid credentials/permissions.
 
-## 17. Các lỗi thường gặp với fileSets
+## 17. Common Mistakes with fileSets
 
-### 17.1. Chép cả thư mục target
+### 17.1. Copying the Entire `target` Directory
 
-Một fileSet không giới hạn từ `${project.build.directory}` có thể đưa vào archive: JAR cũ, Surefire reports, build intermediates, generated sources, thậm chí archive đang được tạo. Cách đúng là **định nghĩa allowlist**, ví dụ chỉ `${project.build.finalName}.jar`.
+An unrestricted `fileSet` from `${project.build.directory}` can dump into the archive: old JARs, Surefire reports, build intermediates, generated sources, even the archive currently being constructed. The right approach is **defining an allowlist**, e.g., only `${project.build.finalName}.jar`.
 
-### 17.2. Sai outputDirectory
+### 17.2. Wrong outputDirectory
 
-`outputDirectory` là đường dẫn tương đối **trong archive**. Nếu đặt thành `/absolute/path/on/ci/agent` một cách máy móc, nó không có ý nghĩa là copy file tới thư mục máy người dùng lúc giải nén. Hãy dùng tên đích rõ như `bin`, `lib`, `conf`, `docs`.
+`outputDirectory` is a relative path **inside the archive**. Setting it mechanically to `/absolute/path/on/ci/agent` does not copy files to a user machine directory on extraction. Use clear destination names like `bin`, `lib`, `conf`, `docs`.
 
-### 17.3. Chọn file bằng includes quá rộng
+### 17.3. Overly Broad Includes Patterns
 
-Pattern `**/*` dưới project root có thể đưa cả POM, source, build caches, test data, `.env` hoặc secret vào gói. Kiểm tra descriptor và nội dung archive trước khi publish; ưu tiên liệt kê trực tiếp những file hợp lệ.
+Pattern `**/*` under project root can sweep POMs, sources, build caches, test data, `.env` files, or secrets into the package. Review the descriptor and archive contents before publishing; prefer explicitly listing permitted files.
 
-### 17.4. Không phân biệt fileMode và directoryMode
+### 17.4. Confusing fileMode and directoryMode
 
-`fileMode=0755` điều khiển metadata quyền của file trong một fileSet; `directoryMode` có mục đích riêng cho directories. Không nên gán executable bit cho mọi JAR/README. Quyền metadata trong archive không thay thế filesystem/ACL policy của máy người dùng.
+`fileMode=0755` controls file permission metadata in a `fileSet`; `directoryMode` serves the corresponding role for directories. Do not grant execute bits to every JAR/README. Permission metadata inside archives does not override filesystem/ACL policies on the user's machine.
 
-## 18. Các lỗi thường gặp với dependencySets
+## 18. Common Mistakes with dependencySets
 
-### 18.1. Thiếu Commons Lang tại runtime
+### 18.1. Missing Commons Lang at Runtime
 
-Nếu bỏ dependencySet, `mvn test` có thể vẫn PASS vì Maven có Commons Lang trên test/compile classpath. Nhưng distribution chỉ còn app JAR; khi chạy `App.message`, có thể báo `NoClassDefFoundError: org/apache/commons/lang3/StringUtils`.
+If you omit `dependencySet`, `mvn test` can still PASS because Maven puts Commons Lang on the test/compile classpath. Yet the distribution only has the app JAR; calling `App.message` can throw `NoClassDefFoundError: org/apache/commons/lang3/StringUtils`.
 
-**Cách sửa:** kiểm tra `mvn dependency:tree`, descriptor `dependencySets` và các JAR trong `lib`, không cố thêm thư viện vào main class một cách thủ công.
+**Fix:** check `mvn dependency:tree`, the `dependencySets` descriptor, and JARs inside `lib`, rather than manually hacking libraries into the main artifact.
 
-### 18.2. Đưa nhầm JUnit vào runtime archive
+### 18.2. Accidentally Bundling JUnit into the Runtime Archive
 
-Nếu dependencySet scope quá rộng hoặc fileSet copy từ cache toàn bộ, `lib` có thể chứa JUnit dù ứng dụng không cần. Đặt `scope=runtime` và kiểm tra archive; đừng dùng `scope=test` cho gói người dùng cuối nếu không có lý do đặc biệt.
+If the `dependencySet` scope is too broad or a `fileSet` copies from a full cache, `lib` may end up with JUnit even though the app does not need it. Set `scope=runtime` and inspect the archive; avoid `scope=test` for end-user bundles unless specially justified.
 
-### 18.3. Duplicated project artifact
+### 18.3. Duplicated Project Artifact
 
-`useProjectArtifact` mặc định true trong dependencySet. Trong mẫu này ta **chủ động đặt false** vì main JAR đã được fileSet thêm vào `lib`. Nếu để true, có thể đưa project JAR vào archive hai lần hoặc tạo entry conflict. Chọn một cơ chế duy nhất.
+`useProjectArtifact` defaults to `true` in `dependencySet`. In this sample we **intentionally set it to `false`** because the main JAR was already placed into `lib` by a `fileSet`. Leaving it `true` can insert the project JAR twice or trigger an entry collision. Pick one single mechanism.
 
-### 18.4. Sai tên JAR
+### 18.4. Wrong JAR Filenames
 
-DependencySet sử dụng filename mapping của plugin. Khi có artifacts cùng artifactId/version classifier, cần đảm bảo mapping tạo tên duy nhất. Với dự án phức tạp, xem `outputFileNameMapping` để tránh collision trong `lib`; việc đổi tên file trong archive có thể yêu cầu sửa script/classpath nếu không dùng wildcard.
+`dependencySet` uses the plugin's filename mapping. When artifacts share `artifactId`/`version`/classifier patterns, ensure mapping yields unique names. In complex projects, inspect `outputFileNameMapping` to prevent collisions in `lib`; renaming files in the archive may require updating scripts/classpaths if not using a wildcard.
 
-## 19. ZIP/TAR khác nhau ngoài extension
+## 19. How ZIP and TAR Differ Beyond File Extensions
 
-| Vấn đề | ZIP | TAR | TAR.GZ |
+| Aspect | ZIP | TAR | TAR.GZ |
 | --- | --- | --- | --- |
-| Cấu trúc | Các entries trong ZIP | TAR entries | TAR entries được gzip nén |
-| Dung lượng | Nén theo ZIP | Không nén | Nén gzip |
-| Tool thường dùng | `unzip`, `jar tf`, PowerShell Expand-Archive | `tar -tf` | `tar -tzf` |
-| Unix permissions | Phụ thuộc archiver/unpacker | Có metadata kiểu Unix | Tương tự TAR |
-| Người dùng mục tiêu | Phổ biến trên Windows | Unix/tooling | Linux/macOS/Unix |
+| Structure | Entries inside ZIP | TAR entries | Gzip-compressed TAR entries |
+| Size | ZIP-compressed | Uncompressed | Gzip-compressed |
+| Common tools | `unzip`, `jar tf`, PowerShell `Expand-Archive` | `tar -tf` | `tar -tzf` |
+| Unix permissions | Depends on archiver/unpacker | Unix-style permission metadata | Same as TAR |
+| Target users | Common on Windows | Unix/tooling | Linux/macOS/Unix |
 
-Archive ZIP và TAR.GZ có thể chứa cùng nội dung logic nhưng bytes, headers và metadata khác nhau. Không đòi hai checksum giống nhau. Nên tạo checksum **riêng từng file**, giải nén vào thư mục sạch và chạy smoke test.
+ZIP and TAR.GZ archives can hold identical logical contents yet differ in bytes, headers, and metadata. Do not expect matching checksums. Compute checksums **individually per file**, extract into a clean directory, and run smoke tests.
 
-### 19.1. Long file paths trong TAR
+### 19.1. Long File Paths in TAR
 
-Assembly Plugin có tham số `tarLongFileMode`, cho phép các chế độ như `warn`, `fail`, `gnu`, `posix`. Khi distribution có nested paths dài và người nhận dùng công cụ tar hiện đại, có thể cân nhắc:
+Assembly Plugin has parameter `tarLongFileMode`, accepting modes such as `warn`, `fail`, `gnu`, `posix`. When distributions contain deep nested paths and recipients use modern `tar` tools, consider:
 
 ~~~xml
 <tarLongFileMode>posix</tarLongFileMode>
 ~~~
 
-Đây là snippet tùy chọn **trong Maven Assembly Plugin configuration**, không cần cho demo có đường dẫn ngắn. Phải kiểm tra compatibility với tool giải nén thực tế; đừng bật chỉ vì một cảnh báo chưa hiểu.
+This is an optional snippet **inside Maven Assembly Plugin configuration**, unnecessary for our short-path demo. Test compatibility with actual extraction tools rather than enabling it blindly for an unexamined warning.
 
-### 19.2. Line endings trong launcher
+### 19.2. Line Endings in Launchers
 
-Unix shell script dùng line endings phù hợp shell; Windows CMD script thường dùng CRLF nhưng nhiều công cụ vẫn xử lý LF. Assembly descriptor có tham số `lineEnding` trên fileSet/file. Khi phát hành đa OS, có thể tách fileSets cho `run.sh` và `run.cmd` để áp dụng `unix`/`dos` tương ứng, nếu môi trường build/source control yêu cầu. Demo để nội dung từ source files giữ nguyên, với các scripts đơn giản.
+Unix shell scripts need shell-compatible line endings; Windows CMD scripts commonly use CRLF though many tools handle LF too. Assembly descriptors provide `lineEnding` on `fileSet`/`file`. For cross-OS releases, you can separate `fileSets` for `run.sh` and `run.cmd` to apply `unix`/`dos` respectively if build/source control environments require it. Our demo preserves source file contents for the simple scripts.
 
-**Không bật text filtering** cho binary JAR/ZIP: nó có thể phá nội dung archive.
+**Never enable text filtering** on binary JARs/ZIPs: it can corrupt archive bytes.
 
-## 20. Filtering và dữ liệu nhạy cảm
+## 20. Filtering and Sensitive Data
 
-Assembly fileSet/file có tham số `filtered` để thay tokens trong **text resources** theo Maven/filter properties. Ví dụ **snippet tùy chọn, không nằm trong 7 file demo**:
+Assembly `fileSet`/`file` has parameter `filtered` to substitute tokens in **text resources** using Maven/filter properties. Example **optional snippet, not among the 7 demo files**:
 
 ~~~xml
 <fileSet>
@@ -999,33 +999,33 @@ Assembly fileSet/file có tham số `filtered` để thay tokens trong **text re
 </fileSet>
 ~~~
 
-Chỉ dùng khi nội dung file có token chủ đích và charset đúng. Không lọc images, certificates hoặc binary archives trừ khi plugin hỗ trợ/chỉ rõ loại file và quy trình đã được test.
+Use only when file contents have intentional tokens and proper charset. Do not filter images, certificates, or binary archives unless the plugin explicitly supports/targets those file types and the workflow is tested.
 
-**Không đưa secrets thật** vào files để phân phối: production DB passwords, cloud keys, API tokens, `.env`, private keys, log người dùng, internal hostnames nhạy cảm. Artifact sau khi publish có thể được cache và phân phối rất rộng. Nên dùng config templates không chứa secret; lúc deployment nhận bí mật từ CI/secret manager theo quyền hạn phù hợp.
+**Do not put real secrets** into distributed files: production DB passwords, cloud keys, API tokens, `.env`, private keys, user logs, sensitive internal hostnames. Once published, artifacts can be cached and distributed widely. Use secret-free config templates; inject secrets at deployment time via CI/secret managers under proper access controls.
 
-Cũng phải review `LICENSE`, `NOTICE` và OSS license obligations của các runtime dependencies. Plugin giúp copy libraries, **không tự đảm bảo** toàn bộ yêu cầu license đã được đáp ứng.
+Also review `LICENSE`, `NOTICE`, and OSS license obligations for runtime dependencies. The plugin copies libraries; **it does not automatically guarantee** every license requirement is satisfied.
 
-## 21. Khi nào nên dùng Assembly và khi nào nên dùng Shade?
+## 21. When to Use Assembly and When to Use Shade?
 
-Bảng quyết định:
+Decision table:
 
-| Nhu cầu | Công cụ phù hợp |
+| Need | Suitable Tool |
 | --- | --- |
-| Đóng class của project thành JAR | Maven JAR Plugin |
-| Tạo distribution chứa `bin`, `lib`, `README` | Maven Assembly Plugin |
-| Gộp class/deps và xử lý ServiceLoader, relocation | Maven Shade Plugin |
-| Built-in JAR gộp deps đơn giản | Assembly `jar-with-dependencies` |
-| Tạo runtime image kèm JDK modules | JDK `jlink` |
-| Tạo bản cài đặt OS/native launcher | JDK `jpackage`/installer tools |
-| Chạy trong container image | Container/OCI tooling |
+| Package project classes into a JAR | Maven JAR Plugin |
+| Create a distribution containing `bin`, `lib`, `README` | Maven Assembly Plugin |
+| Merge classes/deps and handle `ServiceLoader`, relocation | Maven Shade Plugin |
+| Simple built-in JAR bundling deps | Assembly `jar-with-dependencies` |
+| Build runtime image with JDK modules | JDK `jlink` |
+| Build OS installer/native launcher | JDK `jpackage`/installer tools |
+| Run inside a container image | Container/OCI tooling |
 
-Một dự án có thể kết hợp **Shade rồi Assembly**: Shade tạo uber-JAR, Assembly đóng nó cùng script và docs. Khi đó phải tránh dependency JAR bị đưa vào `lib` lần hai nếu chúng đã ở uber-JAR. Cần kiểm tra artifact thực tế được Assembly chọn và thứ tự lifecycle executions.
+A project can combine **Shade then Assembly**: Shade builds the uber-JAR, and Assembly bundles it with scripts and docs. In that setup, prevent dependency JARs from being added to `lib` a second time if already inside the uber-JAR. Verify the exact artifacts Assembly selects and lifecycle execution order.
 
-**Không coi Assembly và Shade là hai plugin tương đương** chỉ vì cả hai có thể tạo file `.jar`. Assembly mô tả **bộ phân phối**, Shade giải quyết **ghép class/resource**.
+**Do not treat Assembly and Shade as interchangeable plugins** just because both can produce a `.jar` file. Assembly describes **distribution packages**, while Shade solves **class/resource merging**.
 
-## 22. Multi-module và module sở hữu distribution
+## 22. Multi-Module Builds and the Distribution-Owning Module
 
-Một reactor có thể như sau:
+A reactor might look like:
 
 ~~~text
 platform-parent/
@@ -1035,112 +1035,112 @@ platform-parent/
 ├── cli/
 │   └── pom.xml             packaging=jar
 └── distribution/
-    └── pom.xml             packaging=pom hoặc jar
+    └── pom.xml             packaging=pom or jar
 ~~~
 
-Một distribution có thể cần các JAR của `core` và `cli`. Tuy nhiên, nếu bind Assembly Plugin execution ở parent rồi để **inherited** mặc định, goal có thể chạy ở nhiều child và sinh ra gói trùng/rỗng hoặc sai đường dẫn.
+A distribution may need JARs from both `core` and `cli`. However, if you bind an Assembly Plugin execution in the parent and leave it **inherited** by default, the goal can run in multiple child modules, creating duplicate/empty packages or wrong paths.
 
-Gợi ý:
+Recommendations:
 
-- Parent dùng `pluginManagement` để quản lý **version và cấu hình chung**, không mặc nhiên tạo output.
-- Chỉ module sở hữu distribution khai/bind `assembly:single`.
-- Có thể dùng `<inherited>false</inherited>` khi một execution không được truyền xuống child.
-- Dùng `dependencySets` hoặc `moduleSets` để lấy artifacts từ modules, sau khi đảm bảo chúng đã được package.
-- Kiểm tra `mvn help:effective-pom` của **đúng module** đang tạo distribution.
-- Đảm bảo artifacts đã có trong reactor/đúng build order trước khi assemble.
+- Parent uses `pluginManagement` to manage **versions and shared settings** without producing outputs automatically.
+- Only the distribution-owning module declares/binds `assembly:single`.
+- Set `<inherited>false</inherited>` when an execution must not propagate to child modules.
+- Use `dependencySets` or `moduleSets` to pull artifacts from modules once they are packaged.
+- Inspect `mvn help:effective-pom` on the **exact module** creating the distribution.
+- Ensure artifacts exist in the reactor in proper build order before assembling.
 
-Ví dụ:
+Example:
 
 ~~~bash
 mvn -pl :distribution -am package
 ~~~
 
-`-pl` chọn module theo artifactId, `-am` build thêm modules phụ thuộc trong reactor. Nhưng nếu một module không thật sự khai dependency relationship đến module khác, `-am` không tự tạo quan hệ build hoặc đảm bảo package input đúng. Thiết kế dependencies/modules rõ và tránh Assembly execution inherited không chủ đích.
+`-pl` selects the module by `artifactId`, and `-am` builds upstream dependent modules in the reactor. However, if a module does not genuinely declare a dependency relationship to another module, `-am` does not create build order or guarantee valid package inputs. Keep dependencies/modules explicit and avoid unintended inherited Assembly executions.
 
-### 22.1. Dùng moduleSets khi nào?
+### 22.1. When to Use moduleSets?
 
-`moduleSets` cho phép descriptor chọn project artifacts hoặc sources từ reactor. Nó hữu ích khi tạo một ZIP cấp hệ thống gồm nhiều module, nhưng cần lưu ý aggregator context, lifecycle phase và thứ tự module artifacts đã sẵn sàng. Đừng copy snippet moduleSets từ một tutorial khác mà không kiểm tra version/plugin và reactor layout thực tế.
+`moduleSets` lets descriptors select project artifacts or sources from the reactor. It is helpful for system-wide ZIPs spanning modules, yet requires attention to aggregator context, lifecycle phases, and when module artifacts become ready. Do not copy a `moduleSets` snippet from another tutorial without verifying plugin version and actual reactor layout.
 
-### 22.2. Tránh dùng chung output path khi build song song
+### 22.2. Avoid Shared Output Paths in Parallel Builds
 
-Hai module cùng ghi vào một thư mục `target/distribution` hoặc cùng tên archive có thể tranh chấp output, nhất là với parallel builds. Một module distribution chuyên trách hoặc một thư mục riêng theo module/build ID thường dễ kiểm chứng hơn.
+Two modules writing into the same `target/distribution` folder or same archive filename can race on output, especially under parallel builds. A dedicated distribution module or per-module/build-ID output directory is much easier to verify.
 
-## 23. Những tham số Assembly Plugin hay gặp
+## 23. Common Assembly Plugin Parameters
 
-| Tham số | Ý nghĩa | Cách dùng |
+| Parameter | Meaning | Usage |
 | --- | --- | --- |
-| `descriptors` | File XML custom | Dùng trong demo |
-| `descriptorRefs` | Descriptor dựng sẵn | Dùng `bin` hoặc `src` khi đủ |
-| `appendAssemblyId` | Có nối id/classifier vào output không | Giữ true cho distribution |
-| `attach` | Có gắn archive vào Maven project không | True để install/deploy |
-| `formats` | Các định dạng archive | Dùng khi cần thay qua profile |
-| `finalName` | Prefix filename trong `target` | Không đổi Maven coordinates ở repo |
-| `outputDirectory` | Nơi plugin ghi archives | Mặc định `target` |
-| `skipAssembly` | Bỏ qua goal Assembly | Dùng khi dev không cần dist |
-| `runOnlyAtExecutionRoot` | Điều khiển chạy ở execution root context | Cẩn thận multi-module |
-| `tarLongFileMode` | Cách xử lý path dài trong TAR | Chỉ chỉnh khi cần |
-| `dryRun` | Kiểm tra phần xử lý mà không tạo archive cuối | Debug cấu hình |
+| `descriptors` | Custom XML files | Used in the demo |
+| `descriptorRefs` | Predefined descriptors | Use `bin` or `src` when sufficient |
+| `appendAssemblyId` | Whether to append id/classifier to output | Keep `true` for distributions |
+| `attach` | Whether to attach archive to Maven project | `true` for `install`/`deploy` |
+| `formats` | Archive formats | Useful when overridden via profiles |
+| `finalName` | Filename prefix in `target` | Does not alter Maven coordinates in repos |
+| `outputDirectory` | Directory where plugin writes archives | Defaults to `target` |
+| `skipAssembly` | Skip the Assembly goal | Handy when dev builds don't need dist |
+| `runOnlyAtExecutionRoot` | Controls running only at execution root | Be careful in multi-module builds |
+| `tarLongFileMode` | How long paths are handled in TAR | Tune only when needed |
+| `dryRun` | Validate processing without creating final archive | Debug configurations |
 
-### 23.1. Skip assembly không skip tests
+### 23.1. Skipping Assembly Does Not Skip Tests
 
 ~~~bash
 mvn -Dassembly.skipAssembly=true package
 ~~~
 
-Trong Assembly Plugin 3.8.0, `assembly.skipAssembly` là property cho `skipAssembly`. Lệnh có thể tạo JAR chính và chạy test bình thường, nhưng không tạo ZIP/TAR distribution ở execution bị skip.
+In Assembly Plugin 3.8.0, `assembly.skipAssembly` is the property for `skipAssembly`. The command still builds the main JAR and runs tests normally, skipping only the ZIP/TAR distribution execution.
 
-Ngược lại:
+Conversely:
 
 ~~~bash
 mvn -DskipTests package
 ~~~
 
-thường vẫn tạo distribution, dù Surefire bỏ thực thi test. Không báo cáo “3 tests PASS” nếu đã dùng skip flag.
+still builds the distribution while Surefire skips running tests. Never report "3 tests PASS" when skip flags were used.
 
-### 23.2. Goal trực tiếp có thể sử dụng file stale
+### 23.2. Direct Goal Invocation Can Use Stale Files
 
 ~~~bash
 mvn assembly:single
 ~~~
 
-Goal không mặc nhiên chạy compile/test/package ở phía trước. Nếu JAR chính chưa có hoặc là output cũ, distribution có thể fail hoặc đóng nhầm version. Với demo, ưu tiên `mvn clean package` hoặc `mvn clean install` để bảo đảm lifecycle đầy đủ.
+This goal does not automatically run `compile`/`test`/`package` beforehand. If the main JAR does not exist yet or is stale, the distribution can fail or bundle an old version. For the demo, prefer `mvn clean package` or `mvn clean install` to guarantee the full lifecycle runs.
 
-Nếu Assembly đã bind ở `package`, gọi `mvn package assembly:single` có thể khiến Assembly goal chạy **hai lần** trong cùng command; không cần thiết.
+If Assembly is already bound to `package`, running `mvn package assembly:single` runs the Assembly goal **twice** in one command; unnecessary.
 
-## 24. Troubleshooting có hệ thống
+## 24. Systematic Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hành động |
+| Symptom | Possible Cause | Action |
 | --- | --- | --- |
-| `mvn package` không tạo ZIP/TAR | Không bind `single`/profile khác | Kiểm tra effective POM và log |
-| Không tìm thấy descriptor | File path/XML namespace sai | Kiểm tra `src/assembly/distribution.xml` |
-| Gói không có app JAR | fileSet input/include sai hoặc JAR chưa tạo | Xem `target` và package order |
-| Gói không có Commons Lang | dependencySet scope/selection sai | `mvn dependency:tree`, xem `lib` |
-| Có JUnit trong `lib` | Scope quá rộng hoặc copy thư mục cache | Chỉ chọn runtime dependencies |
-| Chạy báo `NoClassDefFoundError` | Thiếu libs hoặc script classpath sai | Dùng `jar tf`, `java -cp "lib/*" ...` |
-| `java -jar` không chạy dù có Main-Class | Binary JAR không chứa dependency | Dùng script phân phối hoặc Shade |
-| Script lỗi khi cwd khác | Relative lib path không tính từ script | Tính APP_HOME từ script location |
-| ZIP giải nén rải file trực tiếp | `includeBaseDirectory=false` | Chọn true khi cần root folder |
-| Script mất execute bit | ZIP extraction/tool khác | Chạy `sh bin/run.sh`/phục hồi chmod |
-| Có file test/log/secret trong gói | fileSet includes quá rộng | Dùng allowlist, pre-release scan |
-| Archive chứa chính output ZIP/TAR | Copy cả `target` | Chỉ include main JAR |
-| Tên file không có `-dist` | id hoặc `appendAssemblyId` khác | Xem descriptor/config |
-| ZIP tồn tại nhưng repository không có | attach false hoặc chưa install | `mvn clean install`, kiểm tra repo |
-| Version Commons Lang khác kỳ vọng | DependencyManagement/conflict | Effective POM/dependency tree |
-| TAR lỗi path dài | Path limit, tar mode/tool | Xem `tarLongFileMode` |
-| Multi-module tạo archive ở mọi child | Execution inherited từ parent | Bind đúng distribution module |
-| Build xanh nhưng tests chưa chạy | `-DskipTests` hoặc plugin config | Xem Surefire test count |
-| Không tải plugin/dependency | Maven repo/proxy/mirror | Xử lý dependency resolution trước |
+| `mvn package` produces no ZIP/TAR | `single` not bound / inactive profile | Check effective POM and logs |
+| Descriptor not found | Wrong file path/XML namespace | Verify `src/assembly/distribution.xml` |
+| Package misses app JAR | Wrong `fileSet` input/include or JAR not built yet | Check `target` and packaging order |
+| Package misses Commons Lang | Wrong `dependencySet` scope/selection | `mvn dependency:tree`, check `lib` |
+| JUnit appears in `lib` | Scope too broad or copied cache folder | Select only `runtime` dependencies |
+| Runtime throws `NoClassDefFoundError` | Missing libs or wrong script classpath | Use `jar tf`, `java -cp "lib/*" ...` |
+| `java -jar` fails despite `Main-Class` | Binary JAR lacks dependencies | Use distribution script or Shade |
+| Script fails outside root directory | Relative lib path depends on CWD | Compute `APP_HOME` from script location |
+| Extracted ZIP scatters files directly | `includeBaseDirectory=false` | Set `true` when a root folder is wanted |
+| Script loses execute bit | ZIP extraction/different tool | Run `sh bin/run.sh`/restore `chmod` |
+| Test/log/secret files inside package | Overly broad `fileSet` includes | Use allowlists, pre-release scans |
+| Archive contains its own output ZIP/TAR | Copied all of `target` | Include only the main JAR |
+| Filename lacks `-dist` | Different `id` or `appendAssemblyId` | Check descriptor/config |
+| ZIP exists yet absent from repository | `attach` false or `install` not run | `mvn clean install`, inspect repo |
+| Unexpected Commons Lang version | `dependencyManagement`/conflict | Effective POM/dependency tree |
+| TAR long-path error | Path limit, tar mode/tool | Inspect `tarLongFileMode` |
+| Multi-module builds archive in every child | Execution inherited from parent | Bind only in distribution module |
+| Green build yet tests never ran | `-DskipTests` or plugin config | Check Surefire test count |
+| Unable to download plugin/dependency | Maven repo/proxy/mirror issue | Fix dependency resolution first |
 
-### 24.1. Sáu bước điều tra
+### 24.1. Six Investigation Steps
 
-1. Ghi Maven command, Java/Maven versions, profiles và module.
-2. Xem `mvn help:effective-pom` để xác minh Assembly Plugin version, execution, descriptor.
-3. Kiểm tra log `maven-jar-plugin:jar` và `maven-assembly-plugin:single`, thứ tự và kết quả.
-4. Đọc descriptor `id/formats/fileSets/dependencySets`, đối chiếu đường dẫn source.
-5. Kiểm tra nội dung archive `jar tf`/`tar -tzf`, xác minh main JAR, runtime libs, scripts.
-6. Giải nén vào thư mục sạch và chạy smoke test trên Java runtime thật.
+1. Record Maven command, Java/Maven versions, active profiles, and module.
+2. Run `mvn help:effective-pom` to verify Assembly Plugin version, executions, and descriptor.
+3. Check `maven-jar-plugin:jar` and `maven-assembly-plugin:single` logs, ordering, and results.
+4. Read `id`/`formats`/`fileSets`/`dependencySets` in the descriptor and verify source paths.
+5. Inspect archive contents via `jar tf`/`tar -tzf`, confirming main JAR, runtime libs, and scripts.
+6. Extract into a clean directory and run a smoke test on a real Java runtime.
 
-Các lệnh hữu ích:
+Helpful commands:
 
 ~~~bash
 mvn help:effective-pom
@@ -1150,93 +1150,93 @@ jar tf target/assembly-demo-1.0.0-dist.zip
 tar -tzf target/assembly-demo-1.0.0-dist.tar.gz
 ~~~
 
-Nếu bật Maven debug `-X`, kiểm tra secrets/URLs nội bộ trong log trước khi chia sẻ.
+If enabling Maven debug `-X`, scrub internal secrets/URLs from logs before sharing.
 
-## 25. CI, release và an toàn artifact
+## 25. CI, Releases, and Artifact Safety
 
-Một pipeline hợp lý có thể phân lớp:
+A sound pipeline can separate stages:
 
-**Build/test:** `mvn clean test` chạy JUnit tests; riêng lệnh này chưa đến package và không tạo ZIP/TAR.
+**Build/test:** `mvn clean test` runs JUnit tests; this alone stops before `package` and builds no ZIP/TAR.
 
-**Package:** `mvn clean package` tạo main JAR và distribution archives, kiểm tra đúng file names, classifier, formats.
+**Package:** `mvn clean package` produces the main JAR and distribution archives, checking exact filenames, classifiers, and formats.
 
-**Archive QA:** liệt kê entries trong ZIP/TAR, đảm bảo không chứa test-only dependencies, files ngoài allowlist, secrets hoặc artifact version cũ.
+**Archive QA:** list entries in ZIP/TAR, confirming no test-only dependencies, out-of-allowlist files, secrets, or stale versions appear.
 
-**Smoke test:** giải nén ZIP/TAR, chạy script thật với Java 17+, không dùng Maven test classpath để “vô tình” che thiếu dependencies.
+**Smoke test:** extract ZIP/TAR and run the real script on Java 17+, without using the Maven test classpath to accidentally mask missing dependencies.
 
-**Install/staging:** kiểm tra main và attached artifacts đúng tọa độ/version. Chỉ deploy đến remote repository khi release policy cho phép và credentials đã cấu hình.
+**Install/staging:** verify main and attached artifacts have right coordinates/versions. Only deploy to remote repositories when release policy permits and credentials are properly configured.
 
 ### 25.1. Reproducibility
 
-Để tái tạo distribution, nên ghi lại revision, Maven/JDK versions, plugin versions, dependency graph, archive contents, test reports và checksums riêng cho ZIP/TAR.GZ. Metadata timestamps, file permissions và compression có thể ảnh hưởng bytes của archive; hai format **không có checksum giống nhau** ngay cả khi nội dung logic giống.
+To reproduce a distribution, record revision, Maven/JDK versions, plugin versions, dependency graph, archive contents, test reports, and individual checksums for ZIP/TAR.GZ. Metadata timestamps, file permissions, and compression affect archive bytes; the two formats **will not share identical checksums** even with identical logical contents.
 
-### 25.2. License và cấu hình
+### 25.2. Licenses and Configuration
 
-Bản phân phối runtime libraries có thể phát sinh nghĩa vụ license/NOTICE. Có pipeline rà soát OSS dependencies và SBOM theo policy. Không để credentials trong `.env`/config được filtered rồi đóng vào ZIP/TAR; người dùng tải archive có thể đọc nội dung, bất kể fileMode đặt gì.
+Distributing runtime libraries can incur license/`NOTICE` obligations. Maintain a pipeline reviewing OSS dependencies and SBOMs per policy. Never leave credentials inside filtered `.env`/config files packaged into ZIP/TAR; anyone downloading the archive can read them regardless of `fileMode`.
 
-## 26. Bài tập thực hành
+## 26. Hands-On Exercises
 
-**Bài A — Phân biệt artifact.** Giải thích sự khác nhau giữa JAR chính, `-dist.zip` và `-dist.tar.gz`. Tại sao cần Commons Lang JAR riêng?
+**Exercise A — Distinguishing artifacts.** Explain the differences among the main JAR, `-dist.zip`, and `-dist.tar.gz`. Why is a separate Commons Lang JAR needed?
 
-**Bài B — Dựng dự án.** Tạo đủ 7 file mục 7–11. Chạy `mvn clean package`, xác nhận 3 JUnit tests PASS và hai archives.
+**Exercise B — Building the project.** Create all 7 files from sections 7–11. Run `mvn clean package`, verify 3 JUnit tests PASS and both archives exist.
 
-**Bài C — Chọn đầu vào.** Chỉ ra fileSet nào chép main JAR, fileSet nào chép scripts, fileSet nào chép README và dependencySet nào chép Commons Lang.
+**Exercise C — Selecting inputs.** Identify which `fileSet` copies the main JAR, which copies scripts, which copies README, and which `dependencySet` copies Commons Lang.
 
-**Bài D — Kiểm tra ZIP.** Dùng `jar tf ...dist.zip` để tìm `lib/commons-lang3-3.14.0.jar`. Kiểm tra không có JUnit test dependencies ngoài ý muốn.
+**Exercise D — Inspecting ZIP.** Use `jar tf ...dist.zip` to locate `lib/commons-lang3-3.14.0.jar`. Verify no unintended JUnit test dependencies appear.
 
-**Bài E — Kiểm tra TAR.GZ.** Dùng `tar -tzf` và so sánh đường dẫn logic với ZIP. Vì sao format khác nhưng nội dung application cần giống nhau?
+**Exercise E — Inspecting TAR.GZ.** Run `tar -tzf` and compare logical paths with the ZIP. Why do formats differ while application contents must match?
 
-**Bài F — Smoke test.** Giải ZIP và chạy `run.sh`/`run.cmd` đúng hệ điều hành. Stdout phải chính xác `Maven Assembly: Distribution`.
+**Exercise F — Smoke test.** Extract the ZIP and run `run.sh`/`run.cmd` for your OS. Stdout must be exact `Maven Assembly: Distribution`.
 
-**Bài G — Thiếu dependency.** Trong một bản sao bài tập, bỏ dependencySet, build lại và giải nén vào thư mục sạch. Dự đoán lỗi lúc chạy rồi khôi phục descriptor.
+**Exercise G — Missing dependency.** In a copy of the exercise, remove `dependencySet`, rebuild, and extract into a clean directory. Predict the runtime error, then restore the descriptor.
 
-**Bài H — TAR không nén.** Thêm `<format>tar</format>`, build và dùng `tar -tf`. Vì sao `tar.gz` cần `-z` còn TAR thường không?
+**Exercise H — Uncompressed TAR.** Add `<format>tar</format>`, build, and inspect with `tar -tf`. Why does `tar.gz` use `-z` while plain TAR does not?
 
-**Bài I — Bỏ thư mục root.** Thử `includeBaseDirectory=false`, kiểm tra các paths trong ZIP. So sánh ảnh hưởng đến trải nghiệm giải nén.
+**Exercise I — Dropping the root folder.** Try `includeBaseDirectory=false` and inspect paths in the ZIP. Compare the extraction experience.
 
-**Bài J — Permissions.** Đọc `fileMode=0755` của scripts và `0644` của JAR/README. Vì sao ZIP extraction trên Windows/Linux có thể xử lý quyền khác nhau?
+**Exercise J — Permissions.** Review `fileMode=0755` on scripts and `0644` on JAR/README. Why can ZIP extraction on Windows/Linux treat permissions differently?
 
-**Bài K — Attached artifacts.** Chạy `mvn clean install` rồi tìm ZIP/TAR cùng version trong local repo. Nếu có file trong `target` nhưng không thấy trong repo, điều tra `attach` và lệnh install.
+**Exercise K — Attached artifacts.** Run `mvn clean install` and locate the ZIP/TAR for that version in the local repo. If files exist in `target` yet are absent from the repo, investigate `attach` and the `install` command.
 
-**Bài L — Assembly vs Shade.** Thiết kế thay thế khi yêu cầu chỉ một executable JAR không có `lib`, giải thích vấn đề `META-INF/services` và relocation.
+**Exercise L — Assembly vs. Shade.** Design an alternative when requirements demand a single executable JAR without `lib`, explaining `META-INF/services` and relocation issues.
 
-**Bài M — Multi-module.** Đề xuất module sở hữu distribution cho reactor `core` + `cli`. Vì sao không bind Assembly execution mặc định cho mọi module?
+**Exercise M — Multi-module.** Propose a distribution-owning module for a `core` + `cli` reactor. Why shouldn't an Assembly execution be bound by default for every module?
 
-**Bài N — Security review.** Một POM chép toàn bộ project root vào ZIP. Nêu file dễ lộ như `.env`, private key, logs hoặc source nội bộ và thay bằng allowlist.
+**Exercise N — Security review.** A POM copies the entire project root into a ZIP. List risky exposed files such as `.env`, private keys, logs, or internal sources and replace with an allowlist.
 
-**Bài O — CI gate.** Định nghĩa các bằng chứng cần thiết: 3 tests PASS, ZIP/TAR chứa libs/scripts, smoke test thành công, attached artifacts ở repository và checksum đúng.
+**Exercise O — CI gate.** Define required evidence: 3 tests PASS, ZIP/TAR containing libs/scripts, smoke test success, attached artifacts in repository, and valid checksums.
 
-## 27. Checklist cuối cùng
+## 27. Final Checklist
 
-- [ ] Biết sự khác nhau giữa binary JAR, fat JAR và distribution archive.
-- [ ] Chọn đúng Assembly Plugin 3.8.0 và goal `assembly:single`.
-- [ ] Bind goal vào `package` sau khi main JAR có thể được tạo.
-- [ ] Descriptor đúng namespace/schema, id và formats rõ ràng.
-- [ ] ZIP/TAR.GZ chứa một thư mục root theo chính sách.
-- [ ] fileSets chỉ copy JAR, scripts, README được phép.
-- [ ] dependencySets chỉ chọn runtime libraries và không trùng project JAR.
-- [ ] JUnit test-only libraries không lọt vào `lib`.
-- [ ] Scripts tự tìm đường dẫn `lib` từ vị trí chính chúng.
-- [ ] Quyền thực thi và line endings được kiểm tra trên nền tảng nhận.
-- [ ] `mvn clean package` chạy đủ tests và tạo mọi archive.
-- [ ] `jar tf` / `tar -tzf` xác nhận cấu trúc thực tế.
-- [ ] Smoke test chạy từ archive đã giải nén, không dựa vào Maven classpath.
-- [ ] `mvn clean install` xác nhận ZIP/TAR được attach đúng version.
-- [ ] Không lộ secret, logs, test reports hoặc file source ngoài chính sách.
-- [ ] License, NOTICE, checksums và SBOM được xử lý theo release policy.
-- [ ] Với multi-module, distribution có module owner rõ và không tạo archive trùng.
+- [ ] Know the differences among binary JAR, fat JAR, and distribution archive.
+- [ ] Selected Assembly Plugin 3.8.0 and goal `assembly:single`.
+- [ ] Bound the goal to `package` after the main JAR can be created.
+- [ ] Descriptor has proper namespace/schema, clear `id`, and explicit `formats`.
+- [ ] ZIP/TAR.GZ contain a single root directory per policy.
+- [ ] `fileSets` copy only permitted JAR, scripts, and README.
+- [ ] `dependencySets` select only runtime libraries without duplicating the project JAR.
+- [ ] JUnit test-only libraries do not enter `lib`.
+- [ ] Scripts resolve `lib` relative to their own location.
+- [ ] Execute permissions and line endings verified on receiving platforms.
+- [ ] `mvn clean package` runs all tests and creates all archives.
+- [ ] `jar tf` / `tar -tzf` confirm actual layout.
+- [ ] Smoke test runs from the extracted archive without relying on the Maven classpath.
+- [ ] `mvn clean install` confirms ZIP/TAR are attached under the right version.
+- [ ] No secrets, logs, test reports, or out-of-policy source files leaked.
+- [ ] Licenses, `NOTICE`, checksums, and SBOM handled per release policy.
+- [ ] In multi-module builds, distribution has a clear module owner with no duplicate archives.
 
-**Kết luận:** Maven Assembly Plugin mô tả **đóng gói file nào, vào thư mục nào, với định dạng nào**. `fileSets` chọn các file từ workspace, `dependencySets` chọn thư viện runtime theo Maven dependency graph, còn `assembly:single` tại `package` tạo ZIP/TAR. Một bộ phân phối chỉ đạt yêu cầu khi **giải nén được, tìm đủ dependency, chạy đúng trên runtime mục tiêu và không chứa dữ liệu ngoài phạm vi phát hành**.
+**Conclusion:** Maven Assembly Plugin specifies **which files to package, into which folders, and in which formats**. `fileSets` select files from the workspace, `dependencySets` select runtime libraries per the Maven dependency graph, and `assembly:single` at `package` produces ZIP/TAR outputs. A distribution meets standards only when it **extracts cleanly, locates all dependencies, runs properly on the target runtime, and contains nothing outside release scope**.
 
-## 28. Tài liệu chính thức
+## 28. Official Documentation
 
-- [Apache Maven Assembly Plugin — Introduction](https://maven.apache.org/plugins/maven-assembly-plugin/): mục đích plugin và goal chính.
-- [Apache Maven Assembly Plugin 3.8.0 — Usage](https://maven.apache.org/plugins/maven-assembly-plugin/usage.html): `descriptorRefs`/`descriptors`, `single` và phase package.
+- [Apache Maven Assembly Plugin — Introduction](https://maven.apache.org/plugins/maven-assembly-plugin/): plugin purpose and primary goal.
+- [Apache Maven Assembly Plugin 3.8.0 — Usage](https://maven.apache.org/plugins/maven-assembly-plugin/usage.html): `descriptorRefs`/`descriptors`, `single`, and the `package` phase.
 - [Apache Maven Assembly Plugin — assembly:single](https://maven.apache.org/plugins/maven-assembly-plugin/single-mojo.html): parameters `attach`, `appendAssemblyId`, `skipAssembly`, `formats`, `tarLongFileMode`.
 - [Apache Maven Assembly Plugin — Assembly Descriptor Format](https://maven.apache.org/plugins/maven-assembly-plugin/assembly.html): `id`, `fileSets`, `files`, `dependencySets`, `moduleSets`.
 - [Apache Maven Assembly Plugin — Predefined Assembly Descriptors](https://maven.apache.org/plugins/maven-assembly-plugin/descriptor-refs.html): `bin`, `jar-with-dependencies`, `src`, `project`.
 - [Apache Maven Assembly Plugin — Including and Excluding Artifacts](https://maven.apache.org/plugins/maven-assembly-plugin/examples/single/including-and-excluding-artifacts.html): dependency inclusion/exclusion, `useProjectArtifact`.
-- [Apache Maven Assembly Plugin — Multimodule Examples](https://maven.apache.org/plugins/maven-assembly-plugin/examples/multimodule/index.html): reactor modules và distribution.
-- [Apache Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): package/install/deploy.
-- [Apache Maven — Introduction to Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): Maven dependency scopes và transitive libraries.
-- [Java SE 17 — java Launcher](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): classpath wildcard và JVM options.
+- [Apache Maven Assembly Plugin — Multimodule Examples](https://maven.apache.org/plugins/maven-assembly-plugin/examples/multimodule/index.html): reactor modules and distributions.
+- [Apache Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): `package`/`install`/`deploy`.
+- [Apache Maven — Introduction to Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): Maven dependency scopes and transitive libraries.
+- [Java SE 17 — java Launcher](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): classpath wildcards and JVM options.

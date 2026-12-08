@@ -1,55 +1,55 @@
-# Threshold bypass prevention: Ngăn vượt cơ chế phê duyệt theo ngưỡng
+# Threshold bypass prevention
 
-## 1. Ngưỡng phê duyệt là ràng buộc nghiệp vụ
+## 1. Approval thresholds are business constraints
 
-Giả sử một hệ thống chi trả có chính sách nội bộ:
+Suppose a disbursement system has an internal policy:
 
-- Tổng giá trị đến 100 triệu đồng được cấp L1 phê duyệt.
-- Trên 100 triệu đồng cần thẩm quyền L2.
-- Từ 500 triệu đồng trở lên cần đồng thời các phê duyệt độc lập theo quy định.
+- Total value up to 100 million VND may be approved by level L1.
+- Above 100 million VND requires L2 authority.
+- From 500 million VND upward requires multiple concurrent independent approvals as defined.
 
-Nếu người dùng có thể sửa số tiền sau khi duyệt, chia nhỏ yêu cầu, tự gửi `approved = true` hoặc gọi thẳng API thực hiện, ngưỡng trên chỉ còn là hướng dẫn giao diện.
+If a user can edit the amount after approval, split the request, submit `approved = true`, or call the execution API directly, those thresholds become mere UI guidance.
 
-**Threshold bypass prevention** là việc bảo đảm mọi đường dẫn đến hành động có tác động nghiệp vụ đều thực thi đầy đủ chính sách ngưỡng, trên đúng nội dung, đúng chủ thể và đúng trạng thái.
+**Threshold bypass prevention** ensures that every path leading to a business-impacting action enforces the full threshold policy against the exact content, exact principal, and exact state.
 
-Mục tiêu không chỉ là ngăn request có trường `amount` lớn. Cần ngăn việc tạo cùng một tác động bằng chuỗi thao tác khác:
-
-~~~text
-Tạo yêu cầu nhỏ
-→ lấy phê duyệt thấp
-→ sửa nội dung thành yêu cầu lớn
-→ dùng phê duyệt cũ để thực hiện
-~~~
-
-Hoặc:
+The goal is not merely blocking a request with a large `amount` field. It is preventing someone from producing the same impact via a different sequence of operations:
 
 ~~~text
-Chia một nhu cầu lớn thành nhiều yêu cầu nhỏ
-→ gửi đồng thời
-→ từng request thấy tổng cũ
-→ tất cả đi qua tuyến duyệt thấp
+Create a small request
+→ obtain a low-tier approval
+→ modify content into a large request
+→ reuse the old approval to execute
 ~~~
 
-Các số tiền trong bài chỉ minh họa một chính sách ứng dụng, không phải quy định pháp lý hay tư vấn tài chính.
+Or:
 
-## 2. Mô hình hóa điều kiện được phép thực hiện
+~~~text
+Split a large need into multiple small requests
+→ submit concurrently
+→ each request observes the old total
+→ all pass through the low-tier approval route
+~~~
 
-Một điều kiện đầy đủ có thể diễn đạt:
+Amounts in this lesson only illustrate an application policy, not legal regulations or financial advice.
+
+## 2. Modeling execution eligibility conditions
+
+A complete condition can be expressed as:
 
 ~~~text
 CanExecute =
-  caller có quyền yêu cầu thực hiện trên đối tượng
-  AND request ở trạng thái cho phép
-  AND nội dung thực hiện khớp nội dung được duyệt
-  AND chính sách áp dụng được xác định hợp lệ
-  AND đủ phê duyệt cho giá trị và phạm vi hiện tại
-  AND đáp ứng tách nhiệm vụ
-  AND thẩm quyền phê duyệt còn hợp lệ theo hợp đồng
-  AND hạn mức/tài nguyên liên quan được giữ đúng
-  AND chưa thực hiện cùng ý định trước đó
+  caller has permission to request execution on the object
+  AND request is in an allowed state
+  AND execution content matches approved content
+  AND applicable policy is validly resolved
+  AND approvals suffice for current value and scope
+  AND separation of duties is satisfied
+  AND approval authority remains valid per contract
+  AND related limits/resources are properly reserved
+  AND the same intent has not been executed previously
 ~~~
 
-Không được rút gọn điều kiện này thành:
+Do not simplify this condition to:
 
 ~~~java
 if (request.isApproved()) {
@@ -57,260 +57,260 @@ if (request.isApproved()) {
 }
 ~~~
 
-Cờ `approved` không cho biết:
+An `approved` flag does not tell you:
 
-- Ai duyệt và dựa vào quyền nào.
-- Duyệt phiên bản nội dung nào.
-- Số tiền, tiền tệ và người nhận khi duyệt là gì.
-- Có đủ các chữ ký độc lập không.
-- Chính sách hoặc phạm vi đã thay đổi chưa.
-- Giao dịch đã được thực hiện ở lần thử trước hay chưa.
+- Who approved and under what authority.
+- Which content version was approved.
+- What amount, currency, and recipient were approved.
+- Whether sufficient independent signatures exist.
+- Whether policy or scope has changed since approval.
+- Whether the transaction already executed on a previous attempt.
 
-Các ràng buộc cốt lõi:
+Core constraints:
 
-1. Mỗi lần cho phép thực hiện phải có căn cứ phê duyệt phù hợp.
-2. Căn cứ đó phải gắn với đúng phiên bản nội dung có tác động.
-3. Mọi đường thực hiện cùng tuân thủ một chính sách có thẩm quyền.
-4. Người dùng không tự cung cấp kết quả đánh giá hoặc vai trò của mình.
-5. Retry không thực hiện thêm tác động.
-6. Thay đổi quan trọng phải dẫn đến đánh giá lại theo chính sách.
+1. Every execution authorization must have an appropriate approval basis.
+2. That basis must bind to the exact content version producing the effect.
+3. Every execution path must enforce one authoritative policy.
+4. Users never supply evaluation results or their own roles.
+5. Retries do not produce additional effects.
+6. Significant changes must trigger re-evaluation under policy.
 
-## 3. Định nghĩa chính xác số tiền và toán tử biên
+## 3. Defining exact amounts and boundary operators
 
-### 3.1. Giá trị dùng xét ngưỡng phải do server xác định
+### 3.1. Threshold-evaluation value must be server-determined
 
-Một yêu cầu có:
+A request has:
 
 ~~~text
-Giá trị hàng hóa: 96 triệu
-Thuế và phí thuộc phạm vi hạn mức: 8 triệu
-Tổng xét ngưỡng: 104 triệu
+Goods value: 96 million
+Taxes and fees within limit scope: 8 million
+Threshold evaluation total: 104 million
 ~~~
 
-Nếu API duyệt dựa trên subtotal 96 triệu nhưng thực hiện chi 104 triệu, người dùng đã đi qua thẩm quyền thấp hơn quy định.
+If the approval API evaluates the 96 million subtotal while execution disburses 104 million, the user passed through a lower authority tier than required.
 
-Cần định nghĩa giá trị hạn mức gồm những gì: thuế, phí, chiết khấu, dòng điều chỉnh, số lượng, cam kết nhiều kỳ hoặc tổng hợp đồng. Server tính từ dữ liệu đã xác minh.
+Define what the limit value includes: taxes, fees, discounts, adjustment lines, quantities, multi-period commitments, or contract totals. The server computes it from verified data.
 
-Không chấp nhận `approvalAmount` thấp hơn `paymentAmount` do client tự khai. Nếu hai giá trị khác nhau vì một nghiệp vụ hợp lệ, quan hệ đó phải được chính sách mô hình hóa rõ.
+Do not accept a client-declared `approvalAmount` lower than `paymentAmount`. If two values legitimately differ for a business reason, model that relationship explicitly in policy.
 
-### 3.2. Xét biên một cách tường minh
+### 3.2. Evaluate boundaries explicitly
 
-Với chính sách đầu bài:
+Under the policy at the start of this lesson:
 
-| Giá trị | Phê duyệt cần có |
+| Value | Required approval |
 | --- | --- |
-| Dưới 100 triệu | L1 nếu các điều kiện khác đúng |
-| Đúng 100 triệu | L1 nếu các điều kiện khác đúng |
-| Trên 100 triệu, dưới 500 triệu | L2 |
-| Đúng hoặc trên 500 triệu | Các phê duyệt độc lập theo chính sách |
+| Below 100 million | L1 if all other conditions hold |
+| Exactly 100 million | L1 if all other conditions hold |
+| Over 100 million, below 500 million | L2 |
+| Exactly or above 500 million | Independent approvals per policy |
 
-Không dùng mô tả “quanh 100 triệu” hoặc các phép làm tròn khác nhau giữa duyệt và thực hiện.
+Do not use vague phrasing like "around 100 million" or different rounding rules between approval and execution.
 
-Các cấp trên là nhãn minh họa. Không mặc nhiên giả định người có L2 có mọi quyền L1 trên mọi pháp nhân. Quyền còn có phạm vi và quan hệ tổ chức.
+The tiers above are illustrative labels. Do not implicitly assume an L2 user holds all L1 permissions across all legal entities. Permissions also carry scopes and organizational relationships.
 
-Hai chữ ký L1 cũng không tự tạo thành một chữ ký L2. Chỉ được kết hợp nếu chính sách định nghĩa tổ hợp đó là đủ.
+Two L1 signatures also do not automatically equal one L2 signature. Combinations are allowed only if policy explicitly defines that combination as sufficient.
 
-### 3.3. Chuẩn hóa tiền và tiền tệ
+### 3.3. Normalizing money and currency
 
-Dùng số nguyên theo đơn vị nhỏ nhất đã quy định hoặc kiểu thập phân chính xác. Kiểm tra số âm, số lượng, làm tròn và tràn số.
+Use integers in defined minor units or exact decimal types. Check negative numbers, quantities, rounding, and overflow.
 
-Không dùng số thực nhị phân cho phép so sánh ngưỡng tiền. Nếu cộng bằng `long` trong Java, có thể dùng `Math.addExact` để phát hiện tràn, sau đó từ chối dữ liệu không thể xử lý thay vì cắt giá trị.
+Do not use binary floating-point numbers for monetary threshold comparisons. If adding with `long` in Java, use `Math.addExact` to detect overflow, then reject unprocessable input instead of truncating.
 
-Không cộng trực tiếp các tiền tệ khác nhau. Nếu quy đổi về tiền tệ chính sách, tỷ giá và cách làm tròn phải có nguồn, phiên bản và thời điểm rõ ràng. Thay đổi giá trị quy đổi có thể làm thay đổi yêu cầu duyệt.
+Do not directly add different currencies. When converting to a policy currency, exchange rates and rounding rules must have explicit sources, versions, and timestamps. Changes in converted value may alter approval requirements.
 
-## 4. Những đường vượt ngưỡng thường gặp
+## 4. Common threshold bypass paths
 
-| Đường lạm dụng | Sai sót phía hệ thống | Ràng buộc cần bảo vệ |
+| Abuse path | System flaw | Constraint to enforce |
 | --- | --- | --- |
-| Sửa số tiền sau duyệt | Phê duyệt chỉ gắn request ID | Gắn với phiên bản nội dung |
-| Sửa người nhận hoặc tài khoản nhận | Chỉ so sánh tổng tiền | Bảo vệ toàn bộ nội dung có tác động |
-| Gửi `approved`, `requiredLevel` hoặc `approverRole` | Tin dữ liệu client | Server tự xác định quyền và quyết định |
-| Gọi API thực hiện trực tiếp | Chỉ kiểm tra ở màn hình hoặc endpoint duyệt | Kiểm tra tại cổng thực hiện |
-| Chia nhỏ yêu cầu | Chỉ kiểm tra từng chứng từ | Cộng gộp theo phạm vi chính sách |
-| Gửi đồng thời | Đọc tổng và ghi độc lập | Transaction và điều phối đồng thời |
-| Dùng chữ ký cũ cho bản mới | Không kiểm tra phiên bản hoặc fingerprint | Khớp quyết định với nội dung |
-| Đổi pháp nhân, dự án, người tạo | Phạm vi từ request không được xác minh | Kiểm tra quan hệ và quyền theo đối tượng |
-| Dùng ủy quyền quá rộng | Quyền được ủy vượt quyền gốc | Giới hạn và xác minh chuỗi ủy quyền |
-| Retry lệnh chi trả | Không có idempotency xuyên luồng | Một ý định chỉ có một tác động |
-| Gọi đường import, batch hoặc worker | Các đường phụ thiếu policy gate | Cùng giao thức bảo vệ |
-| Hạ cấu hình ngưỡng hoặc bỏ kiểm tra khi lỗi | Chính sách fallback không an toàn | Cấu hình có thẩm quyền và xử lý lỗi rõ ràng |
+| Edit amount after approval | Approval bound only to request ID | Bind to content version |
+| Edit recipient or receiving account | Comparing only total amount | Protect all impact-bearing content |
+| Send `approved`, `requiredLevel`, or `approverRole` | Trusting client data | Server determines permissions and decisions |
+| Call execution API directly | Checking only in UI or approval endpoint | Enforce at execution gate |
+| Split requests | Checking only individual documents | Aggregate by policy scope |
+| Concurrent submission | Reading total and writing independently | Transactions and concurrency coordination |
+| Reuse old signature on new version | Missing version or fingerprint check | Match decision to content |
+| Change legal entity, project, or creator | Unverified scope from request | Verify relationships and object-level permissions |
+| Over-broad delegation | Delegated permission exceeds original | Bound and verify delegation chains |
+| Retry disbursement order | Missing end-to-end idempotency | One intent produces at most one effect |
+| Call import, batch, or worker paths | Secondary paths lack policy gate | Unified enforcement protocol |
+| Lower threshold config or skip check on error | Unsafe fallback policy | Authoritative config and explicit error handling |
 
-Không cần hệ thống có lỗi xác thực để các tình huống này xảy ra. Người dùng có thể được phép tạo hoặc sửa yêu cầu nhưng sử dụng quyền đó để phá ý định của quy trình.
+Authentication bugs are not needed for these scenarios to happen. A user may be permitted to create or edit requests and use that permission to subvert the workflow's intent.
 
-## 5. Đưa kiểm tra về phía server và cổng thực hiện
+## 5. Moving checks to the server and execution gate
 
-Nút “Duyệt” ẩn trên giao diện chỉ phục vụ trải nghiệm. Người dùng vẫn có thể gửi request bằng công cụ khác hoặc phát lại một request cũ.
+Hiding the "Approve" button in the UI only serves UX. Users can still send requests using other tools or replay an old request.
 
-Mỗi đường tạo tác động cần đi qua logic nghiệp vụ có thẩm quyền:
+Every impact-producing path must go through authoritative business logic:
 
 ~~~text
 HTTP endpoint / batch / import / worker / callback
                     ↓
-        kiểm tra danh tính và quyền trên đối tượng
+      verify identity and object-level permission
                     ↓
-        nạp nội dung và ngữ cảnh được bảo vệ
+       load protected content and context
                     ↓
-        tính yêu cầu phê duyệt từ chính sách
+      compute approval requirement from policy
                     ↓
-        xác minh quyết định duyệt và trạng thái
+     verify approval decisions and state
                     ↓
-        ghi quyền thực hiện/tác động một cách nguyên tử
+   atomically record execution authority / effect
 ~~~
 
-Không để một adapter gọi thẳng repository để đặt trạng thái thành `EXECUTED` hoặc gửi lệnh sang dịch vụ chi trả mà bỏ qua cổng này.
+Never let an adapter call a repository directly to set state to `EXECUTED` or dispatch to a payout service while bypassing this gate.
 
-Phân biệt hai lớp:
+Distinguish two layers:
 
-- **Quyền gọi thao tác:** chủ thể có thể gửi yêu cầu thực hiện cho đối tượng đó hay không.
-- **Điều kiện nghiệp vụ:** đối tượng hiện đã đủ căn cứ để thực hiện hay chưa.
+- **Action-call permission:** whether the principal may request execution for that object.
+- **Business eligibility:** whether the object currently has sufficient grounds to execute.
 
-Một service account có quyền kỹ thuật gọi API chưa chắc được quyền miễn phê duyệt. Nếu có ngoại lệ, đó phải là một thẩm quyền được mô hình hóa, giới hạn và audit.
+A service account with technical permission to call the API is not automatically exempt from approvals. If an exemption exists, it must be a modeled, bounded, and audited authority.
 
-DTO đầu vào nên chỉ chứa ý định và tham số được phép thay đổi. Các trường trạng thái, người duyệt, cấp yêu cầu, tổng đã tính và dấu vết quyết định thuộc phía server.
+Input DTOs should contain only intent and modifiable parameters. Status, approvers, required tier, computed totals, and decision trails belong on the server.
 
-Ngay cả khi dùng cơ chế chống mass assignment ở framework, domain vẫn phải kiểm tra các chuyển trạng thái. Không dựa vào danh sách trường bị chặn ở một controller để bảo vệ toàn bộ ứng dụng.
+Even when using framework mass-assignment protections, the domain layer must still validate state transitions. Never rely on a blocked-field list in one controller to protect the entire application.
 
-## 6. Ràng buộc phê duyệt với phiên bản nội dung
+## 6. Binding approvals to content versions
 
-### 6.1. Nội dung nào cần được bảo vệ?
+### 6.1. Which content must be protected?
 
-Một quyết định duyệt thường cần gắn với:
+An approval decision typically needs to bind to:
 
 ~~~text
 request_id
 content_version
-tenant và pháp nhân
-số tiền, tiền tệ, thuế và phí liên quan
-người nhận và phiên bản thông tin tài khoản nhận
-dự án, hợp đồng, mục đích
-các dòng hàng hoặc nghĩa vụ tạo thành tổng
-cơ sở tỷ giá nếu có
-phiên bản chính sách hoặc quy tắc lựa chọn chính sách
+tenant and legal entity
+amount, currency, taxes, and relevant fees
+recipient and receiving-account info version
+project, contract, purpose
+line items or obligations forming the total
+FX rate basis if applicable
+policy version or policy selection rule
 ~~~
 
-Chỉ hash `request_id + amount` chưa đủ. Người dùng có thể giữ nguyên số tiền nhưng đổi tài khoản người nhận.
+Hashing only `request_id + amount` is insufficient. A user can keep the same amount while changing the recipient's bank account.
 
-Nếu tài khoản ngân hàng nằm trong hồ sơ đối tác có thể sửa độc lập, cần gắn với snapshot hoặc phiên bản thông tin nhận tiền. Gắn mỗi `beneficiary_id` chưa chứng minh dữ liệu thực hiện khớp dữ liệu đã duyệt.
+If bank account details live in an independently editable partner profile, bind to a snapshot or version of the payout details. Binding only `beneficiary_id` does not prove execution data matches what was approved.
 
-### 6.2. Phiên bản bất biến và fingerprint
+### 6.2. Immutable revisions and fingerprints
 
-Một cách triển khai:
+One implementation pattern:
 
-1. Người dùng sửa draft.
-2. Khi gửi, server tạo revision nội dung đã chuẩn hóa.
-3. Quyết định duyệt tham chiếu revision đó.
-4. Sửa trường quan trọng tạo revision mới.
-5. Revision mới quay lại quy trình đánh giá và phê duyệt cần thiết.
-6. Lệnh thực hiện chỉ sử dụng revision đã được cho phép.
+1. User edits a draft.
+2. On submission, the server creates a canonicalized content revision.
+3. Approval decisions reference that revision.
+4. Editing significant fields creates a new revision.
+5. The new revision re-enters evaluation and required approval.
+6. Execution orders use only an authorized revision.
 
-Fingerprint có thể hỗ trợ đối chiếu nội dung chuẩn hóa. Quy tắc chuẩn hóa phải có phiên bản, xác định trường nào được bảo vệ và xử lý kiểu tiền, null, danh tính cùng dữ liệu lồng nhau nhất quán.
+Fingerprints can assist in verifying canonicalized content. Canonicalization rules must be versioned, specify covered fields, and handle monetary types, nulls, identities, and nested data consistently.
 
-Không hash một JSON tùy ý của client rồi coi hash đó là bằng chứng phê duyệt. Server phải tạo hoặc xác minh nội dung chuẩn trước.
+Do not hash arbitrary client JSON and treat that hash as approval evidence. The server must construct or verify canonical content first.
 
-Fingerprint chứng minh sự khớp nội dung theo cơ chế đã thiết kế; nó không tự chứng minh người ký có đủ quyền.
+A fingerprint proves content consistency under the designed mechanism; it does not by itself prove the signer had sufficient authority.
 
-### 6.3. Trường nào sửa mà không cần duyệt lại?
+### 6.3. Which fields can be edited without re-approval?
 
-Có thể cho sửa một ghi chú không ảnh hưởng quyết định, nhưng phải định nghĩa danh sách và ý nghĩa rõ. Các trường ảnh hưởng giá trị, người nhận, phạm vi, rủi ro hoặc nghĩa vụ không nên được coi là “metadata vô hại”.
+Editing a note that does not affect decisions may be allowed, but the list and semantics must be explicitly defined. Fields affecting value, recipient, scope, risk, or obligation must never be treated as "harmless metadata."
 
-Test cần chứng minh các endpoint sửa phụ cũng tuân thủ cùng quy tắc, kể cả cập nhật hồ sơ tham chiếu.
+Tests must prove that secondary edit endpoints obey the same rules, including updates to referenced profiles.
 
-## 7. Quyền theo đối tượng, tách nhiệm vụ và ủy quyền
+## 7. Object-level permissions, separation of duties, and delegation
 
-### Quyền theo đối tượng
+### Object-level permissions
 
-Không chỉ hỏi người dùng có role `APPROVER` hay không. Cần xác định quyền đó có áp dụng cho pháp nhân, đơn vị, dự án, loại chi phí và giá trị của yêu cầu không.
+Do not merely ask whether a user has the `APPROVER` role. Determine whether that permission applies to the request's legal entity, unit, project, expense type, and value.
 
-Danh tính và quyền xuất phát từ ngữ cảnh đã xác thực hoặc nguồn phân quyền có thẩm quyền, không từ `userId`, `role` hay `limit` trong body.
+Identity and permissions come from the authenticated context or authoritative permission source, never from `userId`, `role`, or `limit` in the body.
 
-### Tách nhiệm vụ
+### Separation of duties
 
-Nếu chính sách cấm tự duyệt, cần đối chiếu danh tính nghiệp vụ thực sự. Không chỉ so sánh với tài khoản kỹ thuật cuối cùng ghi bản ghi.
+If policy forbids self-approval, match against the real business identity, not merely the last technical account that wrote the record.
 
-Ví dụ một người tạo yêu cầu qua hệ thống tích hợp rồi tự duyệt bằng tài khoản cá nhân. Nguồn gốc người khởi tạo phải được lưu bằng dữ liệu tin cậy.
+For instance, someone creates a request via an integration system and then self-approves via their personal account. Originator provenance must be stored using trusted data.
 
-Với yêu cầu nhiều phê duyệt độc lập, kiểm tra người ký và quan hệ theo chính sách. Một người ký lại hai lần hoặc dùng hai phiên đăng nhập không tạo hai người duyệt.
+For requests requiring multiple independent approvals, verify signers and relationships per policy. One person signing twice or using two login sessions does not create two approvers.
 
-### Ủy quyền
+### Delegation
 
-Một ủy quyền cần có phạm vi, thời hạn, trạng thái và nguồn quyền gốc. Quyền được sử dụng không được rộng hơn phần đã được cấp hợp lệ.
+A delegation needs scope, duration, status, and original authority source. Used permission must not exceed what was validly granted.
 
-Cần kiểm tra:
+Verify:
 
-- Người ủy quyền thực sự có quyền gốc cần thiết.
-- Phạm vi người nhận được phép hành động.
-- Hạn mức và thời gian.
-- Thu hồi, hết hạn và khả năng ủy quyền tiếp.
-- Các hạn chế về tự duyệt hoặc xung đột lợi ích.
+- The grantor actually holds the required original permission.
+- The scope within which the delegate may act.
+- Limits and time window.
+- Revocation, expiration, and sub-delegation eligibility.
+- Restrictions on self-approval or conflicts of interest.
 
-Không cộng hạn mức của nhiều giấy ủy quyền thành một mức lớn hơn nếu chính sách không cho phép.
+Do not combine limits across multiple delegation grants into a larger limit unless policy explicitly permits it.
 
-Quy tắc kiểm tra quyền tại lúc duyệt hay tiếp tục tại lúc thực hiện phải rõ. Nếu nguồn quyền ở hệ thống khác, cần mô hình nhất quán và hiệu lực thu hồi phù hợp; một bản cache không tự bảo đảm thu hồi tức thì.
+Specify clearly whether permissions are checked only at approval time or also at execution time. If the permission source lives in another system, an appropriate consistency model and revocation effect are required; a cache alone does not guarantee instant revocation.
 
-## 8. Chống chia nhỏ và tranh chấp hạn mức
+## 8. Preventing splitting and limit race conditions
 
-Ngay cả khi từng request có đủ phê duyệt riêng, người dùng vẫn có thể chia một nhu cầu lớn để đi qua ngưỡng thấp hơn.
+Even when each request carries sufficient individual approval, a user can still split a large need to pass a lower threshold.
 
-Cần xác định phạm vi cộng gộp phù hợp: pháp nhân, đơn vị khởi tạo, dự án, hợp đồng, người thụ hưởng hoặc khoảng thời gian. Một chính sách có thể xét nhiều chiều cùng lúc.
+Define appropriate aggregation scopes: legal entity, initiating unit, project, contract, beneficiary, or time window. A policy may evaluate multiple dimensions simultaneously.
 
-Ví dụ:
+Example:
 
 ~~~text
-A = 40 triệu
-B = 40 triệu
-C = 40 triệu
+A = 40 million
+B = 40 million
+C = 40 million
 
-Mỗi request < 100 triệu
-Tổng cùng phạm vi = 120 triệu
+Each request < 100 million
+Total in same scope = 120 million
 ~~~
 
-Nếu chính sách ngưỡng áp dụng cho tổng cùng nhu cầu, C không được thực hiện chỉ dựa trên thẩm quyền thấp.
+If threshold policy applies to the combined need, C must not execute solely under the lower tier.
 
-Các yêu cầu đang chờ duyệt hoặc đã duyệt chưa thực hiện có thể phải được tính vào tổng để tránh cùng hứa sử dụng một phần hạn mức. Việc tính trạng thái nào phải được quy định, không suy ra từ giao diện.
+Pending-approval or approved-but-unexecuted requests may need to be included in the total to prevent concurrently promising the same limit headroom. Which states count must be specified, not inferred from UI screens.
 
-Một mẫu bảo vệ:
+A protective pattern:
 
 ~~~text
 aggregate = gross_executed + reserved_pending
 ~~~
 
-Gửi yêu cầu tạo contribution một lần; thực hiện chuyển pending sang executed; hủy trước thực hiện giải phóng pending đúng một lần. Trong chính sách tổng giá trị dương này, hoàn tiền sau thực hiện không tự xóa gross.
+Submitting a request records a contribution once; executing transitions pending to executed; cancelling before execution releases pending exactly once. Under this gross-positive policy, post-execution refunds do not automatically erase gross.
 
-### Các request đồng thời
+### Concurrent requests
 
-Nếu tổng hiện tại là 80 triệu, hai request 15 triệu cùng đọc tổng cũ có thể cùng kết luận 95 triệu. Tổng thật sau đó là 110 triệu.
+If the current total is 80 million, two 15 million requests reading the old total simultaneously may both compute 95 million. The real total afterward becomes 110 million.
 
-Phải bảo vệ việc ghi contribution và đánh giá bằng cùng giao thức đồng thời: hàng tổng được khóa, cập nhật có điều kiện hoặc một thiết kế tương đương có chứng minh bất biến.
+Protect contribution recording and evaluation under the same concurrency protocol: locked aggregate rows, conditional updates, or an equivalent design proving the invariant.
 
-Khóa duy nhất trên danh tính phạm vi giúp ngăn tạo hai bucket đại diện cùng tổng. Tất cả thao tác sửa, hủy, duyệt, thực hiện và quản trị phải dùng cùng giao thức.
+A unique key on scope identity prevents creating two buckets representing the same total. All edit, cancel, approve, execute, and admin operations must follow the same protocol.
 
-Không dùng dữ liệu tổng từ cache hoặc replica trễ để cấp quyền cần nhất quán chặt.
+Never use totals from a cache or lagged replica to grant authority requiring strong consistency.
 
-Cộng gộp theo ngày chưa chắc chống chia nhỏ qua nhiều ngày. Nếu chính sách xét toàn hợp đồng, cần chiều theo hợp đồng. Client cũng không được tự đổi ngày, pháp nhân hoặc mã mục đích để tạo bucket trống.
+Daily aggregation alone may not prevent splitting across multiple days. If policy considers the entire contract, add a contract dimension. Clients also must not alter date, legal entity, or purpose codes to create empty buckets.
 
-## 9. State machine và cổng thực hiện có transaction
+## 9. State machines and transactional execution gates
 
-### 9.1. Trạng thái phải thể hiện nghĩa vụ thực sự
+### 9.1. States must represent real obligations
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING_APPROVAL: Gửi revision
-    PENDING_APPROVAL --> APPROVED: Đủ quyết định duyệt
-    PENDING_APPROVAL --> REJECTED: Từ chối
-    APPROVED --> PENDING_APPROVAL: Sửa nội dung hoặc cần duyệt lại
-    APPROVED --> EXECUTION_AUTHORIZED: Kiểm tra cuối và ghi lệnh
-    EXECUTION_AUTHORIZED --> EXECUTED: Xác nhận thực hiện thành công
-    DRAFT --> CANCELLED: Hủy
-    PENDING_APPROVAL --> CANCELLED: Hủy hợp lệ
-    APPROVED --> CANCELLED: Hủy trước cấp lệnh nếu được phép
+    DRAFT --> PENDING_APPROVAL: Submit revision
+    PENDING_APPROVAL --> APPROVED: Sufficient approval decisions
+    PENDING_APPROVAL --> REJECTED: Reject
+    APPROVED --> PENDING_APPROVAL: Content edited or re-approval required
+    APPROVED --> EXECUTION_AUTHORIZED: Final check and record order
+    EXECUTION_AUTHORIZED --> EXECUTED: Execution confirmed successful
+    DRAFT --> CANCELLED: Cancel
+    PENDING_APPROVAL --> CANCELLED: Valid cancellation
+    APPROVED --> CANCELLED: Cancel before order issuance if permitted
 ~~~
 
-`EXECUTION_AUTHORIZED` không đồng nghĩa dịch vụ ngoài đã thực hiện. Nó ghi nhận một lệnh có nội dung bất biến và căn cứ cho phép cụ thể.
+`EXECUTION_AUTHORIZED` does not mean the external service has already executed. It records an immutable order with a specific authorization basis.
 
-Sau khi cấp lệnh, không sửa trực tiếp revision để đổi số tiền hoặc người nhận của lệnh đó. Nếu cần hủy khi lệnh có thể đã được gửi, phải dùng giao thức hủy và đối soát; đổi cờ trong cơ sở dữ liệu chưa tự thu hồi được tác động ngoài.
+Once an order is issued, never edit the revision directly to change its amount or recipient. If cancellation is needed when the order may already have been dispatched, follow a cancellation and reconciliation protocol; flipping a database flag does not undo external effects.
 
-### 9.2. Giả mã kiểm tra cuối
+### 9.2. Final-check pseudocode
 
 ~~~java
 return transaction.execute(() -> {
@@ -372,215 +372,215 @@ return transaction.execute(() -> {
 });
 ~~~
 
-Các hàm và kiểu trên là giả mã. Khi hiện thực cần bảo đảm:
+The functions and types above are pseudocode. When implementing, ensure:
 
-- `ProtectedContext` sử dụng khóa, phiên bản hoặc cơ chế nhất quán đã thiết kế cho hạn mức, quyền và chính sách.
-- Thứ tự khóa được dùng thống nhất ở mọi đường ghi để tránh deadlock.
-- Clock được đọc sau các khóa cần thiết nếu hợp đồng chọn mốc đó.
-- Contribution đã có không bị cộng thêm khi kiểm tra lại.
-- Approvals được đọc từ dữ liệu bền vững, không lấy danh sách người duyệt từ request thực hiện.
-- Revision thực hiện đúng revision được các phê duyệt áp dụng bao phủ.
-- Request, lệnh, idempotency và outbox cùng commit hoặc rollback.
-- Lỗi nguồn chính sách hoặc cơ sở dữ liệu không bị biến thành kết quả “đủ quyền”.
+- `ProtectedContext` uses the designed locks, versions, or consistency mechanisms for limits, permissions, and policies.
+- Consistent lock ordering across all write paths to prevent deadlocks.
+- The clock is read after acquiring required locks if the contract chooses that timestamp point.
+- Existing contributions are not added again during re-evaluation.
+- Approvals are loaded from persistent storage, never taken from an approver list in the execution request.
+- The executed revision is the exact revision covered by applicable approvals.
+- Request, command, idempotency, and outbox commit or roll back together.
+- Policy-source or database errors are never turned into an "authorized" result.
 
-Việc nạp dữ liệu vào một object có tên `ProtectedContext` không tự làm nó an toàn. Implementation phải bảo vệ được các thay đổi cạnh tranh có thể làm quyết định lỗi thời.
+Loading data into an object named `ProtectedContext` does not automatically make it safe. The implementation must guard against concurrent changes that could render the decision stale.
 
-### 9.3. Sửa và duyệt chạy đồng thời
+### 9.3. Concurrent edit and approval
 
-Cả thao tác sửa lẫn duyệt cần điều phối trên cùng request hoặc kiểm tra version có điều kiện.
+Both edit and approval operations must coordinate on the same request or perform conditional version checks.
 
-Nếu sửa thắng, người duyệt không được ghi quyết định cho revision cũ thành phê duyệt của revision mới.
+If the edit wins, the approver must not record a decision for the old revision as an approval of the new revision.
 
-Nếu duyệt thắng, lần sửa sau phải tạo revision mới và làm mất hiệu lực áp dụng của quyết định cũ theo chính sách. Không có kết quả hợp lệ nào cho phép duyệt 90 triệu nhưng thực hiện 190 triệu bằng cùng căn cứ không đổi.
+If the approval wins, the subsequent edit must create a new revision and invalidate the old decision's applicability per policy. No valid outcome may allow approving 90 million yet executing 190 million under the same unchanged basis.
 
-## 10. Idempotency, lệnh bất biến và tác động bên ngoài
+## 10. Idempotency, immutable commands, and external side effects
 
-Một transaction nội bộ không thể tự rollback một khoản chi mà hệ thống ngoài đã nhận. Vì vậy cần ranh giới rõ:
+An internal transaction cannot automatically roll back a payout already accepted by an external system. Clear boundaries are needed:
 
 ~~~text
-Transaction nội bộ:
-  kiểm tra đủ điều kiện
-  → ghi lệnh bất biến
-  → ghi outbox
+Internal transaction:
+  verify eligibility
+  → persist immutable command
+  → persist outbox
   → commit
 
 Consumer:
-  đọc lệnh
-  → xác minh lệnh đủ điều kiện gửi theo hợp đồng
-  → gọi hệ thống ngoài với khóa chống trùng ổn định
-  → ghi và đối soát kết quả
+  read command
+  → verify command is eligible for dispatch per contract
+  → call external system with stable deduplication key
+  → record and reconcile outcome
 ~~~
 
-Khóa chống trùng cần gắn với ý định thực hiện hoặc lệnh, không tạo key mới cho mỗi lần retry mạng.
+The deduplication key must bind to the execution intent or command; never generate a fresh key on each network retry.
 
-Các yêu cầu:
+Requirements:
 
-- Retry API sau commit trả tham chiếu lệnh đã có, không cấp thêm lệnh.
-- Consumer nhận cùng outbox nhiều lần không tạo thêm tác động.
-- Cùng key nhưng khác revision hoặc số tiền phải bị từ chối.
-- Timeout không đồng nghĩa hệ thống ngoài chưa thực hiện.
-- Kết quả chưa rõ không được coi là thất bại chắc chắn rồi giải phóng mọi cam kết.
-- Lệnh được phát chỉ dùng snapshot nội dung đã được cho phép, không nạp một bản ghi có thể sửa để đổi người nhận lúc gửi.
+- API retries after commit return the existing command reference without issuing another command.
+- Consumers receiving the same outbox message multiple times do not create duplicate side effects.
+- Same key with a different revision or amount must be rejected.
+- A timeout does not mean the external system did not execute.
+- Unknown outcomes must not be treated as definite failures that release all commitments.
+- Dispatched commands must use only the authorized content snapshot, never reading a mutable record to swap recipients at send time.
 
-Cần định nghĩa hiệu lực của quyền thực hiện khi chính sách hoặc quyền người duyệt thay đổi sau khi lệnh được cấp.
+Define execution-authority validity when policies or approver permissions change after command issuance.
 
-Một thiết kế có thể giữ hiệu lực của quyền đã cấp trong khoảng cho phép; thiết kế khác yêu cầu consumer kiểm tra lại trước khi gửi. Nếu chọn kiểm tra lại, phải bảo đảm không có đường consumer bỏ qua và phải xử lý các lệnh bị chặn.
+One design preserves issued authority within an allowed window; another requires the consumer to re-check before dispatch. If choosing re-checking, ensure no consumer path skips it and handle blocked commands cleanly.
 
-Không thể hứa thu hồi tức thì một tác động mà bên ngoài đã chấp nhận. Việc dừng lệnh chưa gửi, đối soát lệnh chưa rõ kết quả và bù trừ tác động đã xảy ra là các nghiệp vụ khác nhau.
+You cannot promise instant revocation of an effect already accepted externally. Stopping unsent commands, reconciling uncertain commands, and compensating executed effects are distinct business operations.
 
-## 11. Chính sách, cấu hình và ngoại lệ
+## 11. Policies, configuration, and exceptions
 
-### 11.1. Chính sách là dữ liệu bảo mật
+### 11.1. Policies are security data
 
-Ngưỡng, đơn vị tiền, nhóm quyền, phạm vi cộng gộp và luật kết hợp chữ ký cần được quản lý bằng quyền phù hợp, lịch sử phiên bản và kiểm tra tính hợp lệ.
+Thresholds, currencies, role groups, aggregation scopes, and signature combination rules require appropriate permission management, version history, and validity checks.
 
-Ví dụ cấu hình thiếu đơn vị tiền hoặc hai khoảng ngưỡng chồng lấn không được âm thầm tạo một tuyến “không cần duyệt”.
+For instance, a config missing currency or having overlapping threshold intervals must never silently yield a "no approval required" route.
 
-Nếu nguồn chính sách lỗi:
+If the policy source fails:
 
-- Không lấy cấp duyệt từ client.
-- Không tự đặt ngưỡng vô hạn.
-- Không dùng một cấu hình mặc định làm giảm yêu cầu.
-- Chỉ dùng fallback khi đó là chính sách dự phòng đã được định nghĩa và kiểm soát.
+- Never take the approval tier from the client.
+- Never default to an infinite threshold.
+- Never fall back to a default configuration that weakens requirements.
+- Use a fallback only if it is an explicitly defined and controlled contingency policy.
 
-Giá trị cấu hình trong cache cần quy tắc hiệu lực. Một cache cũ không tự là căn cứ cho phép tiếp tục áp dụng hạn mức cũ sau khi chính sách yêu cầu đánh giá lại.
+Cached configuration values require validity rules. A stale cache is not grounds to continue applying old limits once policy requires re-evaluation.
 
-### 11.2. Chính sách đổi trong lúc chờ duyệt
+### 11.2. Policy changes while requests are pending
 
-Xác định rõ yêu cầu đang chờ giữ phiên bản cũ hay chuyển sang phiên bản mới. Khi cần chuyển, lưu dấu vết và đánh giá lại trước thực hiện.
+Specify clearly whether pending requests keep the old version or migrate to the new version. When migration occurs, preserve an audit trail and re-evaluate before execution.
 
-Không chỉ đổi `policy_version` rồi coi tất cả phê duyệt cũ vẫn đủ. Cũng không gắn version vào khóa tổng theo cách vô tình xóa lịch sử cộng gộp.
+Do not merely overwrite `policy_version` and assume all old approvals still suffice. Nor include the version in the total key in a way that accidentally erases aggregation history.
 
-### 11.3. Ngoại lệ cần là một quy trình có thẩm quyền
+### 11.3. Exceptions must be an authorized workflow
 
-Một trường `skipApproval = true` hoặc quyền kỹ thuật chung của tài khoản vận hành dễ tạo đường vượt ngưỡng.
+A `skipApproval = true` field or broad technical permission on an operations account easily creates a threshold bypass.
 
-Nếu nghiệp vụ có ngoại lệ khẩn cấp, nên mô hình hóa:
+If the business allows emergency exceptions, model:
 
-- Người có quyền cho phép ngoại lệ.
-- Phạm vi, số tiền và thời gian.
-- Lý do và chứng cứ.
-- Điều kiện tách nhiệm vụ cần thiết.
-- Dấu vết quyết định và kiểm tra sau đó.
-- Cách ngăn tái sử dụng ngoại lệ cho ý định khác.
+- Who is authorized to grant an exception.
+- Scope, amount, and duration.
+- Reason and supporting evidence.
+- Required separation-of-duties constraints.
+- Decision trail and subsequent review.
+- How to prevent reusing the exception for another intent.
 
-Ngoại lệ không nên là sửa trực tiếp trạng thái hoặc số tiền trong cơ sở dữ liệu mà không có căn cứ bền vững.
+Exceptions should never consist of editing state or amounts directly in the database without durable grounds.
 
-## 12. Kiểm thử tình huống vượt ngưỡng
+## 12. Testing threshold bypass scenarios
 
-### 12.1. Một chuỗi kiểm thử xuyên suốt
+### 12.1. End-to-end test sequence
 
 ~~~text
-1. Tạo revision R1: tổng 90 triệu.
-2. L1 duyệt R1.
-3. Sửa thành R2: tổng 190 triệu hoặc đổi tài khoản nhận.
-4. Gọi execute bằng approval hoặc token của R1.
+1. Create revision R1: total 90 million.
+2. L1 approves R1.
+3. Modify to R2: total 190 million or change receiving account.
+4. Call execute using R1's approval or token.
 
 Expected:
-  R2 cần căn cứ phê duyệt phù hợp riêng.
-  Không tạo lệnh chi trả theo R2 từ phê duyệt R1.
-  Không tiêu hao hoặc giải phóng hạn mức sai.
-  Audit giữ được R1, R2 và lý do từ chối.
+  R2 requires its own appropriate approval basis.
+  No payout command is created for R2 from R1's approval.
+  Limits are neither misconsumed nor misreleased.
+  Audit preserves R1, R2, and the rejection reason.
 ~~~
 
-Test phải đi qua cả endpoint sửa phụ hoặc dữ liệu tham chiếu, không chỉ endpoint chỉnh số tiền chính.
+Tests must exercise secondary edit endpoints and referenced data as well, not just the primary amount-edit endpoint.
 
-### 12.2. Ma trận kiểm thử
+### 12.2. Test matrix
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Required proof |
 | --- | --- |
-| Dưới, đúng bằng và trên mỗi ngưỡng | Đúng toán tử biên và tập phê duyệt |
-| Subtotal thấp nhưng thuế/phí làm tổng vượt ngưỡng | Đánh giá trên đúng tổng chính sách |
-| Số âm, tràn số hoặc scale không hợp lệ | Bị chặn, không làm giảm giá trị xét duyệt |
-| Client gửi `approved`, `requiredLevel`, `role` | Không cấp quyền từ dữ liệu giả |
-| Gọi execute khi chưa duyệt | Không có lệnh hoặc tác động thực hiện |
-| Đổi HTTP method, đi qua batch/import/worker | Vẫn chịu cùng policy gate |
-| Duyệt request của tenant hoặc pháp nhân khác | Bị chặn theo quyền đối tượng |
-| Người tạo tự duyệt qua tài khoản tích hợp | Không vượt quy tắc tách nhiệm vụ |
-| Một người gửi hai chữ ký | Không tạo đủ hai người duyệt độc lập |
-| Hai người L1 duyệt yêu cầu cần L2 | Không tự được coi là đủ |
-| Ủy quyền hết hạn hoặc vượt phạm vi | Không được dùng làm căn cứ |
-| Sửa tiền, tiền tệ hoặc người nhận sau duyệt | Bắt buộc đánh giá lại theo revision |
-| Hồ sơ người nhận đổi tài khoản sau duyệt | Không gửi tới thông tin mới bằng căn cứ cũ |
-| Duyệt và sửa đồng thời | Không gắn quyết định cũ vào nội dung mới |
-| Chia nhỏ cùng nhu cầu qua nhiều yêu cầu | Tổng liên quan vẫn kích hoạt đúng yêu cầu |
-| Gửi đồng thời tại phần ngưỡng còn lại | Không dùng cùng tổng cũ để cấp quyền |
-| Hủy, hoàn hoặc contribution âm giả | Không làm sạch hạn mức sai |
-| Chính sách đổi giữa duyệt và thực hiện | Theo đúng quy tắc phiên bản và hiệu lực |
-| Nguồn policy hoặc quyền không khả dụng | Không giảm yêu cầu bằng fallback ngầm |
-| Retry API hoặc consumer sau mất response | Chỉ một lệnh và một tác động có hiệu lực |
-| Sửa nội dung một lệnh đã cấp | Bị chặn; lệnh gắn revision bất biến |
-| Dùng ngoại lệ cũ cho request mới | Bị chặn theo phạm vi và ý định |
-| Lỗi sau ghi trạng thái nhưng trước commit | Request, bộ đếm, lệnh và outbox nhất quán |
+| Below, equal to, and above each threshold | Correct boundary operators and approval sets |
+| Low subtotal where taxes/fees push total over threshold | Evaluated on the exact policy total |
+| Negative numbers, overflow, or invalid scale | Blocked; does not reduce evaluation value |
+| Client sends `approved`, `requiredLevel`, `role` | No authority granted from forged data |
+| Calling execute without approval | No command or execution side effect |
+| Switching HTTP method; going through batch/import/worker | Still subject to the same policy gate |
+| Approving request of another tenant or legal entity | Blocked by object-level authorization |
+| Maker self-approves via integration account | Does not bypass separation of duties |
+| One person submits two signatures | Does not satisfy two independent approvers |
+| Two L1s approve a request requiring L2 | Not automatically treated as sufficient |
+| Expired or out-of-scope delegation | Not accepted as basis |
+| Editing amount, currency, or recipient after approval | Forces re-evaluation per revision |
+| Recipient profile updates bank account after approval | Does not send to new details using old basis |
+| Concurrent approve and edit | Old decision never attaches to new content |
+| Splitting same need across multiple requests | Related total still triggers right requirement |
+| Concurrent submissions at remaining threshold headroom | Do not reuse the same stale total to grant authority |
+| Cancellation, refund, or fake negative contribution | Does not improperly clear limits |
+| Policy changes between approval and execution | Follows version and validity rules |
+| Policy or permission source unavailable | No silent fallback weakening requirements |
+| Retrying API or consumer after lost response | Only one effective command and effect |
+| Editing content of an already-issued command | Blocked; command binds to immutable revision |
+| Reusing old exception on new request | Blocked by scope and intent |
+| Error after writing state before commit | Request, counters, command, and outbox stay consistent |
 
-### 12.3. Kiểm tra dữ liệu sau test
+### 12.3. Verifying persisted data after tests
 
-Không chỉ assert mã 403 hoặc lỗi “thiếu duyệt”. Cần đối chiếu:
+Do not assert only HTTP 403 or a "missing approval" message. Reconcile:
 
 ~~~text
-revision đang có hiệu lực
-các quyết định duyệt và content_version
-trạng thái request
-contribution và tổng hạn mức
-số execution command
-nội dung và fingerprint của command
+active revision
+approval decisions and content_version
+request state
+contributions and limit totals
+execution command count
+command content and fingerprint
 idempotency record
 outbox
-số tác động thực tế ở hệ thống ngoài giả lập
+actual side-effect count in simulated external system
 ~~~
 
-Với tranh chấp, dùng các transaction độc lập và điều phối có timeout. Tạo cả thứ tự sửa thắng duyệt, duyệt thắng sửa, cấp lệnh thắng hủy và hủy thắng cấp lệnh theo hợp đồng của ứng dụng.
+For race conditions, use independent transactions and controlled coordination with timeouts. Exercise both edit-wins-approval and approval-wins-edit, as well as issue-wins-cancel and cancel-wins-issue per the application contract.
 
-Kiểm thử chính sách thuần nên có dữ liệu biên và tiền tệ chuẩn hóa. Integration test cần chứng minh khóa, ràng buộc duy nhất và rollback. Test API cần chứng minh người dùng không gửi trường nội bộ hoặc đi vòng endpoint.
+Pure policy tests should cover boundaries and normalized currencies. Integration tests must prove locks, unique constraints, and rollbacks. API tests must prove users cannot inject internal fields or bypass endpoints.
 
-Có thể đánh giá sức mạnh bộ test bằng cách cố ý bỏ kiểm tra revision, đổi toán tử biên hoặc bỏ policy gate ở một adapter trong môi trường phát triển. Các test tương ứng phải phát hiện được thay đổi sai đó.
+Test-suite strength can be evaluated by intentionally disabling revision checks, flipping boundary operators, or removing the policy gate in one adapter in a dev environment. Corresponding tests must fail and catch those mutations.
 
-## 13. Audit và phát hiện hành vi né quy trình
+## 13. Audit and bypass detection
 
-Một bản ghi quyết định hữu ích gồm:
+A useful decision record includes:
 
 ~~~text
 request_id, revision_id, content_fingerprint
 actor_id, business_originator_id
-approver_id và căn cứ thẩm quyền
+approver_id and authority basis
 policy_version, decision_at
-số tiền, tiền tệ và cơ sở chuẩn hóa
-các phạm vi cộng gộp và tổng dùng để quyết định
-tập phê duyệt bắt buộc và đã thỏa mãn
+amount, currency, and normalization basis
+aggregation scopes and totals used in decision
+required and satisfied approval set
 outcome, reason_code
 execution_command_id, idempotency_reference
 correlation_id
 ~~~
 
-Thông tin nhạy cảm như tài khoản nhận cần cách lưu, che hiển thị và phân quyền phù hợp. Không cần sao chép toàn bộ request hoặc dữ liệu xác thực vào log.
+Sensitive details such as receiving accounts need appropriate storage, masking, and access control. Do not copy entire requests or authentication credentials into logs.
 
-Các tín hiệu hỗ trợ rà soát:
+Review-supporting signals:
 
-- Nhiều yêu cầu ngay dưới ngưỡng trong cùng phạm vi.
-- Sửa số tiền hoặc người nhận ngay sau duyệt.
-- Thử execute nhiều lần khi thiếu căn cứ.
-- Đổi pháp nhân, dự án hoặc người khởi tạo để tạo tổng mới.
-- Tần suất dùng ngoại lệ bất thường.
-- Chênh lệch giữa revision đã duyệt và nội dung lệnh.
-- Nhiều lỗi policy gate từ cùng đường batch hoặc consumer.
+- Frequent requests clustering just below thresholds within the same scope.
+- Editing amount or recipient immediately after approval.
+- Repeated execution attempts lacking valid grounds.
+- Switching legal entities, projects, or initiators to create fresh totals.
+- Unusual frequency of exception usage.
+- Mismatches between approved revision and command content.
+- Spikes in policy-gate failures from a batch or consumer path.
 
-Theo dõi giúp phát hiện vấn đề, còn ngăn chặn phải nằm tại đường quyết định. Không chờ một job phát hiện chia nhỏ sau khi tất cả lệnh đã được thực hiện.
+Monitoring helps detect issues, while prevention must sit on the decision path. Never wait for a batch job to detect splitting after all orders have already executed.
 
-Audit cần cho phép tái hiện chính sách và dữ liệu lịch sử. Tính lại bằng ngưỡng hiện tại không chứng minh được quyết định cũ đúng hay sai tại thời điểm nó được đưa ra.
+Audits must enable reconstructing historical policies and data. Recomputing against current thresholds does not prove whether an older decision was right or wrong at the time it was made.
 
-## 14. Những câu hỏi cần trả lời trước khi triển khai
+## 14. Questions to answer before implementation
 
-1. Giá trị xét ngưỡng được tính từ dữ liệu nào và có bao gồm phí, thuế, tỷ giá không?
-2. Ngưỡng áp dụng cho một yêu cầu hay tổng theo những phạm vi nào?
-3. Ai có thể thay đổi ngưỡng, cấu hình quyền và dữ liệu người nhận?
-4. Phê duyệt gắn với revision hoặc snapshot nào?
-5. Những sửa đổi nào làm mất hiệu lực áp dụng của quyết định cũ?
-6. Mọi endpoint, batch, worker và callback có chung cổng kiểm tra không?
-7. Quyền người duyệt có đúng phạm vi và đáp ứng tách nhiệm vụ không?
-8. Điều gì bảo vệ quyết định khỏi sửa hoặc gửi đồng thời?
-9. Retry và kết quả chưa rõ ở dịch vụ ngoài được xử lý thế nào?
-10. Ngoại lệ có phạm vi, thời hạn và chứng cứ riêng hay chỉ là cờ bỏ qua?
-11. Có thể giải thích vì sao một lệnh được cho phép bằng dữ liệu đã lưu không?
-12. Test nào chứng minh một phê duyệt cho yêu cầu nhỏ không thể dùng để thực hiện nội dung lớn hơn hoặc khác người nhận?
+1. Which data computes the threshold value, and does it include fees, taxes, and FX rates?
+2. Does the threshold apply per request or to totals across which scopes?
+3. Who can modify thresholds, permission configs, and recipient profiles?
+4. Which revision or snapshot does an approval bind to?
+5. Which edits invalidate the applicability of previous decisions?
+6. Do all endpoints, batches, workers, and callbacks share the same verification gate?
+7. Are approver permissions properly scoped and compliant with separation of duties?
+8. What protects decisions from concurrent edits or concurrent submissions?
+9. How are retries and uncertain outcomes in external services handled?
+10. Do exceptions have explicit scope, duration, and evidence, or are they just a skip flag?
+11. Can persisted data explain why any given command was authorized?
+12. Which test proves an approval for a small request cannot execute a larger amount or a different recipient?
 
-Ngăn vượt ngưỡng đòi hỏi gắn quyền phê duyệt với nội dung bất biến, cộng gộp đúng phạm vi, bảo vệ transaction và kiểm tra tại điểm tạo tác động. Một quy trình chỉ đáng tin khi người dùng không thể đạt cùng kết quả bằng đường khác ít kiểm soát hơn.
+Preventing threshold bypass requires binding approval authority to immutable content, aggregating within the right scopes, protecting transactions, and verifying at the point of impact. A workflow is trustworthy only when users cannot achieve the same outcome via a less controlled path.

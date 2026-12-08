@@ -1,46 +1,46 @@
-# Vì sao có thư viện khi biên dịch nhưng thiếu lúc chạy trong Maven?
+# Why is a library present at compile time yet missing at runtime in Maven?
 
-## 1. Hiện tượng: compile thành công nhưng chương trình không chạy
+## 1. Symptom: compilation succeeds yet the program fails to run
 
-Trong một dự án Java dùng Maven, bạn có thể gặp tình huống:
+In a Java project using Maven, you may encounter a situation where:
 
-- `mvn compile` hoặc `mvn clean package` báo `BUILD SUCCESS`.
-- IDE không gạch đỏ những dòng `import` của thư viện bên thứ ba.
-- Kiểm thử có thể vẫn chạy và đạt.
-- Nhưng khi gọi chương trình trên terminal hoặc đưa JAR sang một môi trường khác, JVM báo lỗi liên quan đến lớp của thư viện:
+- `mvn compile` or `mvn clean package` reports `BUILD SUCCESS`.
+- The IDE shows no red underlines on third-party library `import` statements.
+- Tests may even run and pass.
+- Yet when invoking the program from the terminal or deploying the JAR to another environment, the JVM reports an error related to a library class:
 
 ```text
 java.lang.NoClassDefFoundError: org/apache/commons/lang3/StringUtils
 ```
 
-Vì sao cùng một dự án lại “có thư viện khi biên dịch nhưng thiếu lúc chạy”?
+Why can the exact same project "have the library at compile time yet lack it at runtime"?
 
-**Biên dịch và thực thi dùng những classpath có mục đích khác nhau.** Maven có thể tải được JAR và đưa nó vào classpath của Java compiler, nhưng điều đó không có nghĩa JAR sẽ tự được nhúng vào artifact hoặc xuất hiện trên classpath của JVM lúc chạy.
+**Compilation and execution use classpaths with different purposes.** Maven can download a JAR and place it on the Java compiler's classpath, yet that does not mean the JAR is automatically embedded in the artifact or placed on the JVM's classpath at runtime.
 
-Có ít nhất hai nguyên nhân cơ bản cần phân biệt:
+There are at least two fundamental causes to distinguish:
 
-1. **Cách khởi chạy/đóng gói thiếu thư viện runtime:** dependency được khai báo `compile` đúng, nhưng bạn chỉ chạy `java -cp target/classes ...` hoặc chuyển một JAR “mỏng” (thin JAR) sang máy khác mà không kèm những JAR bên ngoài.
-2. **Phạm vi dependency không có ở runtime:** chẳng hạn `scope=provided` cho phép mã chính compile vì giả định môi trường chạy như application server/container sẽ cung cấp API/thư viện, nhưng khi chạy độc lập môi trường đó không có.
+1. **Launch/packaging omits runtime libraries:** the dependency is properly declared `compile`, yet you run only `java -cp target/classes ...` or copy a "thin JAR" to another machine without its external JARs.
+2. **Dependency scope is absent at runtime:** for example, `scope=provided` lets main code compile assuming an execution environment like an application server/container supplies the API/library, yet when run standalone that environment is absent.
 
-Các nguyên nhân khác gồm `scope=test` bị dùng sai, exclusion hoặc dependency bắc cầu bị thay đổi, version khác giữa build/runtime, classloader riêng của container, và cấu hình packaging/launch script.
+Other causes include misusing `scope=test`, altered exclusions or transitive dependencies, differing versions between build/runtime, container-specific classloaders, and packaging/launch-script configuration.
 
-**Quy tắc chẩn đoán:** trước khi sửa version hay scope, hãy xác định **lớp nào đang thiếu**, **classpath nào đã dùng khi compile**, **classpath nào được JVM dùng khi chạy**, và **artifact nào được đưa tới môi trường đích**.
+**Diagnostic rule:** before tweaking versions or scopes, identify **which class is missing**, **which classpath was used at compile time**, **which classpath the JVM uses at runtime**, and **which artifacts are delivered to the target environment**.
 
-## 2. Compile classpath khác runtime classpath như thế nào?
+## 2. How does the compile classpath differ from the runtime classpath?
 
-**Classpath** là tập đường dẫn thư mục và JAR dùng để tìm các lớp Java. Với Maven, cùng một POM có thể sinh ra các classpath khác nhau:
+**Classpath** is the set of directory and JAR paths used to locate Java classes. In Maven, the same POM produces different classpaths:
 
-| Ngữ cảnh | Mục đích | Những dependency thường thấy |
+| Context | Purpose | Typical dependencies included |
 | --- | --- | --- |
-| Main compile classpath | Compiler giải quyết import của `src/main/java` | `compile`, `provided`, `system` |
-| Main runtime classpath | JVM chạy chương trình chính | `compile` và `runtime` |
-| Test compile classpath | Biên dịch `src/test/java` | Mã chính, các dependency cần cho test, kể cả `test` và `provided` phù hợp |
-| Test runtime classpath | Chạy JUnit/test tools | Lớp chính, lớp test và dependencies cần để chạy test |
-| Plugin classpath | Chạy goal của Maven plugin | Dependency riêng của plugin, không đồng nghĩa dependency của ứng dụng |
+| Main compile classpath | Compiler resolves imports in `src/main/java` | `compile`, `provided`, `system` |
+| Main runtime classpath | JVM runs the main program | `compile` and `runtime` |
+| Test compile classpath | Compiles `src/test/java` | Main code, test-needed dependencies, including `test` and eligible `provided` |
+| Test runtime classpath | Runs JUnit/test tools | Main classes, test classes, and dependencies needed to run tests |
+| Plugin classpath | Runs Maven plugin goals | Plugin's own dependencies, not equivalent to application dependencies |
 
-Bảng mô tả cách xử lý thông thường của Maven 3.x. Từng plugin, application server hoặc cách đóng gói có thể thay đổi chi tiết classloader. Quan trọng nhất là **main compile**, **main runtime** và **test** không phải cùng một tập.
+The table describes standard Maven 3.x handling. Individual plugins, application servers, or packaging styles can alter classloader details. Crucially, **main compile**, **main runtime**, and **test** are not the same set.
 
-Luồng điển hình:
+Typical flow:
 
 ```text
 pom.xml
@@ -52,30 +52,30 @@ pom.xml
   |
   +--> mvn compile
   |       target/classes
-  |       classpath: A + B (+ system nếu có)
+  |       classpath: A + B (+ system if present)
   |
   +--> mvn test
   |       target/test-classes
-  |       classpath của test: A + B + C + D theo Maven
+  |       test classpath: A + B + C + D per Maven
   |
   +--> mvn package
   |       target/app.jar
-  |       JAR thường: lớp/tài nguyên chính của app,
-  |       không tự nhúng JAR của A, B, C, D
+  |       plain JAR: main app classes/resources,
+  |       does not auto-embed JARs of A, B, C, D
   |
-  +--> chạy app bằng classpath runtime đầy đủ
-          A + C được cung cấp, B không tự có,
-          D không dành cho runtime sản phẩm
+  +--> run app with full runtime classpath
+          A + C provided, B not automatically present,
+          D not meant for production runtime
 ```
 
-**Hai loại “thiếu thư viện” khác nhau**:
+**Two distinct kinds of "missing library"**:
 
-- Maven đã chọn A là dependency runtime, nhưng cách bạn gọi `java` không đưa A vào classpath → lỗi **khởi chạy/phân phối**.
-- Bạn khai báo B là `provided` nhưng JVM runtime thực tế không cung cấp B → lỗi **lựa chọn scope hoặc giả định môi trường**.
+- Maven selected A as a runtime dependency, yet how you invoked `java` left A off the classpath → **launch/distribution** error.
+- You declared B as `provided`, yet the actual JVM runtime does not supply B → **scope selection or environment assumption** error.
 
-## 3. Hiểu ý nghĩa các Maven scope
+## 3. Understanding Maven scopes
 
-Dependency có dạng:
+A dependency has the form:
 
 ```xml
 <dependency>
@@ -86,30 +86,30 @@ Dependency có dạng:
 </dependency>
 ```
 
-Đây là đoạn con của `<dependencies>` trong POM. Nếu bỏ hoàn toàn `<scope>`, mặc định Maven dùng `compile`.
+This is a child snippet of `<dependencies>` in the POM. If `<scope>` is omitted entirely, Maven defaults to `compile`.
 
-| Scope | Có khi compile mã chính? | Có trong runtime classpath Maven thông thường? | Ý nghĩa |
+| Scope | Present when compiling main code? | Present on Maven's normal runtime classpath? | Meaning |
 | --- | --- | --- | --- |
-| `compile` | Có | Có | Thư viện cần cả khi viết và chạy mã sản phẩm |
-| `provided` | Có | Không được Maven tự đưa vào runtime | Môi trường đích phải cung cấp |
-| `runtime` | Không trực tiếp | Có | Chỉ cần lúc chạy, ví dụ một implementation/driver |
-| `test` | Không | Không | Chỉ biên dịch/chạy mã kiểm thử |
-| `system` | Có bằng file JAR tại đường dẫn máy | Không được quản lý như runtime dependency thông thường | Cũ, khó tái lập, nên tránh |
-| `import` | Không | Không | Chỉ nhập BOM kiểu `pom` trong `dependencyManagement` |
+| `compile` | Yes | Yes | Library needed both when writing/compiling and running production code |
+| `provided` | Yes | Not automatically placed at runtime by Maven | Target environment must supply it |
+| `runtime` | Not directly | Yes | Needed only at execution, e.g., an implementation/driver |
+| `test` | No | No | Only for compiling/running test code |
+| `system` | Yes via JAR file at local machine path | Not managed as a normal runtime dependency | Legacy, poorly reproducible, avoid |
+| `import` | No | No | Only imports a `pom`-type BOM inside `dependencyManagement` |
 
-Trong những scope đó, **`provided` là ví dụ kinh điển** của tình huống *compile có mà runtime thiếu*. Nhưng **`compile` không bảo đảm một lệnh `java` độc lập có classpath đúng**. Maven có thể biết đường dẫn JAR mà JVM tự gọi bằng `java -cp ...` thì không.
+Among these scopes, **`provided` is the classic cause** of *present at compile time, missing at runtime*. However, **`compile` does not guarantee an isolated `java` command has the right classpath**. Maven knows the JAR paths, whereas `java -cp ...` invoked manually does not.
 
-### Trường hợp runtime có dùng để sửa lỗi không?
+### Can `runtime` scope fix the error?
 
-`runtime` được dùng khi mã chính không cần import lớp thư viện trong lúc biên dịch mà JVM cần implementation khi chạy; ví dụ một JDBC driver được nạp qua cơ chế dịch vụ và ứng dụng chỉ compile với `java.sql`. Nếu mã nguồn chính import trực tiếp `org.apache.commons.lang3.StringUtils`, chuyển Commons Lang sang `runtime` sẽ làm **compile thất bại**, không phải giải quyết vấn đề.
+`runtime` is used when main code does not need to import library classes at compile time while the JVM needs the implementation when running; for example, a JDBC driver loaded via service discovery while the app compiles against `java.sql`. If main source directly imports `org.apache.commons.lang3.StringUtils`, switching Commons Lang to `runtime` will make **compilation fail**, rather than solving the issue.
 
-Với API do server cung cấp, `provided` có thể đúng; nhưng nếu ứng dụng được phân phối như một chương trình Java độc lập, thông thường bạn cần `compile` hoặc cách cung cấp thư viện lúc chạy được chứng minh rõ ràng.
+For server-supplied APIs, `provided` may be right; however, if the application is distributed as a standalone Java program, you normally need `compile` or a clearly verified runtime provisioning mechanism.
 
-## 4. Ví dụ thực hành hoàn chỉnh: dependency compile nhưng JVM trực tiếp không thấy
+## 4. Complete hands-on example: `compile` dependency unseen by direct JVM launch
 
-Ta dùng Java 17, Apache Commons Lang và JUnit Jupiter để tái hiện tình huống một cách có kiểm soát. Không cần server, container hay dịch vụ ngoài.
+We use Java 17, Apache Commons Lang, and JUnit Jupiter to reproduce the scenario in a controlled way. No server, container, or external service is needed.
 
-Cấu trúc dự án:
+Project structure:
 
 ```text
 runtime-classpath-lab/
@@ -122,9 +122,9 @@ runtime-classpath-lab/
         └── GreetingServiceTest.java
 ```
 
-### 4.1. POM đầy đủ
+### 4.1. Complete POM
 
-Tệp `runtime-classpath-lab/pom.xml`:
+File `runtime-classpath-lab/pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -143,14 +143,14 @@ Tệp `runtime-classpath-lab/pom.xml`:
     </properties>
 
     <dependencies>
-        <!-- Code chính import lớp của Commons Lang -->
+        <!-- Main code imports Commons Lang classes -->
         <dependency>
             <groupId>org.apache.commons</groupId>
             <artifactId>commons-lang3</artifactId>
             <version>3.17.0</version>
         </dependency>
 
-        <!-- Chỉ dùng JUnit trong mã kiểm thử -->
+        <!-- JUnit used only in test code -->
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
@@ -181,16 +181,16 @@ Tệp `runtime-classpath-lab/pom.xml`:
 </project>
 ```
 
-Một số điều cần đọc đúng:
+Important points to read accurately:
 
-- Commons Lang có scope **`compile` mặc định**, nên Maven đưa nó vào main compile classpath và cả runtime classpath do Maven xây dựng.
-- JUnit Jupiter có scope `test`, chỉ phục vụ các bài kiểm thử.
-- Compiler Plugin cấu hình Java 17; Surefire chạy JUnit 5; Exec Maven Plugin cho phép chạy chương trình với classpath dependency mà Maven xác định.
-- Đây là **JAR thông thường**, không có cấu hình Shade/Assembly để nhúng các JAR bên ngoài.
+- Commons Lang has the default **`compile` scope**, so Maven puts it on both the main compile classpath and Maven's constructed runtime classpath.
+- JUnit Jupiter has `test` scope, serving only tests.
+- Compiler Plugin is configured for Java 17; Surefire runs JUnit 5; Exec Maven Plugin lets you run the program with the dependency classpath resolved by Maven.
+- This is a **plain JAR**, with no Shade/Assembly configuration to embed external JARs.
 
-### 4.2. Mã sản phẩm gọi Commons Lang
+### 4.2. Production code calling Commons Lang
 
-Tạo `src/main/java/dev/example/GreetingService.java`:
+Create `src/main/java/dev/example/GreetingService.java`:
 
 ```java
 package dev.example;
@@ -212,7 +212,7 @@ public final class GreetingService {
 }
 ```
 
-Tạo `src/main/java/dev/example/App.java`:
+Create `src/main/java/dev/example/App.java`:
 
 ```java
 package dev.example;
@@ -227,11 +227,11 @@ public final class App {
 }
 ```
 
-Chương trình sử dụng `StringUtils.isBlank` và `StringUtils.capitalize`, là các API của thư viện `commons-lang3`. JVM cần tìm thấy lớp `org.apache.commons.lang3.StringUtils` khi đường chạy đi đến các lệnh này.
+The program uses `StringUtils.isBlank` and `StringUtils.capitalize`, which are APIs from `commons-lang3`. The JVM must find `org.apache.commons.lang3.StringUtils` when execution reaches these calls.
 
-### 4.3. Kiểm thử JUnit
+### 4.3. JUnit tests
 
-Tạo `src/test/java/dev/example/GreetingServiceTest.java`:
+Create `src/test/java/dev/example/GreetingServiceTest.java`:
 
 ```java
 package dev.example;
@@ -260,18 +260,18 @@ class GreetingServiceTest {
 }
 ```
 
-Ba test chứng minh mã nguồn chính hoạt động khi JUnit/Surefire dùng classpath test đầy đủ. `StringUtils.isBlank(null)` trả về `true`, nên ca null không gây lỗi truy cập `name.strip()`.
+The three tests prove main source works when JUnit/Surefire uses a complete test classpath. `StringUtils.isBlank(null)` returns `true`, so the null case does not crash calling `name.strip()`.
 
-### 4.4. Bước một: compile và test đều thành công
+### 4.4. Step one: both compile and tests succeed
 
-Từ thư mục chứa `pom.xml`, với JDK 17+ và Maven:
+From the directory containing `pom.xml`, with JDK 17+ and Maven:
 
 ```bash
 mvn -version
 mvn clean verify
 ```
 
-Khi tải dependencies/plugins được và không có lỗi, Maven biên dịch, thực thi **3 test JUnit** và tạo các tệp điển hình:
+Assuming dependencies/plugins download cleanly and there are no errors, Maven compiles, runs **3 JUnit tests**, and creates typical files:
 
 ```text
 target/classes/dev/example/App.class
@@ -281,67 +281,67 @@ target/surefire-reports/
 target/runtime-classpath-lab-1.0.0-SNAPSHOT.jar
 ```
 
-Maven có JAR Commons Lang trong local repository, thường ở đường dẫn:
+Maven has the Commons Lang JAR in its local repository, typically at:
 
 ```text
 ~/.m2/repository/org/apache/commons/commons-lang3/3.17.0/commons-lang3-3.17.0.jar
 ```
 
-Nhưng **đừng cho rằng đường dẫn thực trên mọi máy đúng như trên**: một số dự án đặt `localRepository` trong settings, hoặc dùng `-Dmaven.repo.local`. Đường dẫn mẫu chỉ minh họa.
+However, **do not assume the actual path on every machine matches this exactly**: some setups set `localRepository` in settings or pass `-Dmaven.repo.local`. The sample path is illustrative only.
 
-### 4.5. Bước hai: cố ý chạy sai classpath
+### 4.5. Step two: intentionally running with the wrong classpath
 
-Chạy lệnh sau:
+Run the following command:
 
 ```bash
 java -cp target/classes dev.example.App
 ```
 
-Ở đây `-cp target/classes` chỉ đưa **lớp của dự án** vào classpath JVM; không có Commons Lang. Vì `GreetingService.greet` thực sự gọi `StringUtils`, JVM sẽ không giải quyết được lớp này và chương trình kết thúc lỗi. Dấu hiệu thường gặp trên stderr:
+Here `-cp target/classes` puts only **the project's own classes** on the JVM classpath; Commons Lang is absent. Because `GreetingService.greet` actually calls `StringUtils`, the JVM fails to resolve that class and terminates with an error. Typical symptom on stderr:
 
 ```text
 java.lang.NoClassDefFoundError: org/apache/commons/lang3/StringUtils
 ```
 
-Chi tiết stack trace, dòng `Caused by` và tiền tố thông báo phụ thuộc JDK/JVM; ta **không coi toàn bộ stderr là một chuỗi cố định**. Đây là lỗi dự kiến trong bài thực hành, không phải bằng chứng POM khai báo sai.
+Exact stack trace lines, `Caused by` chains, and message prefixes depend on the JDK/JVM; **do not treat the entire stderr text as a fixed string**. This is the expected failure in the exercise, not evidence of a broken POM declaration.
 
-**Phân tích:** Compiler tìm thấy Commons Lang trong compile classpath, còn lệnh `java` ở trên chỉ dùng `target/classes`. Hai classpath được cấu hình **khác nhau**, nên kết quả khác nhau dù không sửa một dòng mã nguồn.
+**Analysis:** The compiler found Commons Lang on the compile classpath, while the `java` command above used only `target/classes`. Two **different classpaths** were supplied, producing different outcomes without editing a single line of source code.
 
-### 4.6. Bước ba: chạy đúng qua Maven Exec Plugin
+### 4.6. Step three: running properly via Maven Exec Plugin
 
-Chạy:
+Run:
 
 ```bash
 mvn -q -Dexec.mainClass=dev.example.App exec:java
 ```
 
-Goal `exec:java` sử dụng runtime classpath của dự án theo cấu hình mặc định; nó đưa dependency `commons-lang3` scope `compile` vào môi trường chạy. **Stdout do ứng dụng tạo** là chính xác:
+The `exec:java` goal uses the project's runtime classpath by default; it places the `compile`-scoped `commons-lang3` dependency into the runtime environment. **Exact stdout produced by the application** is:
 
 ```text
 Xin chào, Maven!
 ```
 
-Có thể vẫn có log hoặc cảnh báo của Maven/launcher ngoài dòng stdout ứng dụng, tùy phiên bản và môi trường. Điểm quan sát là **cùng bytecode Java**, nhưng lần thứ hai classpath có thêm thư viện runtime.
+There may still be Maven/launcher logs or warnings beyond the application stdout line, depending on version and environment. What matters is that it is **the exact same Java bytecode**, yet the second run's classpath includes the runtime library.
 
-### 4.7. Rút ra từ thí nghiệm đầu tiên
+### 4.7. Takeaway from the first experiment
 
-Đừng đổi Commons Lang từ `compile` sang `provided` hoặc thêm nó vào scope `test` để chữa lỗi này: **scope trong POM ban đầu đã đúng**. Điều cần sửa là phương thức khởi chạy hoặc cách phân phối thư viện.
+Do not change Commons Lang from `compile` to `provided` or move it to `test` scope to fix this: **the scope in the original POM was already right**. What needs fixing is the launch method or how libraries are distributed.
 
-So sánh:
+Comparison:
 
-| Cách gọi | Commons Lang ở runtime classpath? | Kết quả |
+| Invocation | Commons Lang on runtime classpath? | Outcome |
 | --- | --- | --- |
-| `mvn clean verify` | Có khi Maven chạy test; compiler cũng có thư viện | Biên dịch/test thành công |
-| `java -cp target/classes dev.example.App` | Không | Có thể `NoClassDefFoundError` khi gọi `StringUtils` |
-| `mvn -q -Dexec.mainClass=dev.example.App exec:java` | Có theo runtime classpath Maven | In `Xin chào, Maven!` |
+| `mvn clean verify` | Yes when Maven runs tests; compiler also has the library | Compile/test succeeds |
+| `java -cp target/classes dev.example.App` | No | Can throw `NoClassDefFoundError` when calling `StringUtils` |
+| `mvn -q -Dexec.mainClass=dev.example.App exec:java` | Yes per Maven runtime classpath | Prints `Xin chào, Maven!` |
 
-## 5. Ví dụ thứ hai: scope provided cho phép compile nhưng runtime thiếu
+## 5. Second example: `provided` scope allows compilation while missing at runtime
 
-`provided` thường dùng khi thư viện hoặc API sẽ được **môi trường runtime bên ngoài cung cấp**, chẳng hạn Servlet API trong một servlet container phù hợp. Maven đưa dependency vào compile/test classpath để mã Java biên dịch, nhưng **không tự đưa nó vào runtime classpath của dự án**.
+`provided` is normally used when a library or API will be **supplied by an external runtime environment**, such as the Servlet API inside a compatible servlet container. Maven places the dependency on compile/test classpaths so Java code compiles, yet **does not automatically place it on the project's runtime classpath**.
 
-Có thể tự tái hiện bằng chính dự án ở mục 4, không cần server:
+You can reproduce this using the exact section 4 project, without needing a server:
 
-1. Tạm thời đổi khai báo Commons Lang trong POM thành:
+1. Temporarily change the Commons Lang declaration in the POM to:
 
 ```xml
 <dependency>
@@ -352,61 +352,61 @@ Có thể tự tái hiện bằng chính dự án ở mục 4, không cần serv
 </dependency>
 ```
 
-2. Chạy lại:
+2. Re-run:
 
 ```bash
 mvn clean verify
 ```
 
-Kết quả **vẫn có thể thành công, và với dự án bài thực hành phải có 3 test đạt**, bởi mã chính được compile với Commons Lang, và test classpath của Maven vẫn có dependency `provided`. Đây là một ví dụ điển hình khiến người học tưởng “test pass thì runtime chắc chắn đầy đủ”.
+This **can still succeed, and on the exercise project all 3 tests should pass**, because main code compiles against Commons Lang and Maven's test classpath still includes `provided` dependencies. This is a textbook case making learners think "if tests pass, runtime surely has everything."
 
-3. Chạy:
+3. Run:
 
 ```bash
 mvn -q -Dexec.mainClass=dev.example.App exec:java
 ```
 
-Lúc này Exec Maven Plugin mặc định dùng **runtime classpath**, vốn không bao gồm dependency `provided`. Mã gọi `StringUtils` sẽ thất bại khi không có thư viện đó ở classloader runtime. Lỗi thường thuộc nhóm `NoClassDefFoundError`, và Maven có thể bọc lỗi bằng thông báo của Exec Plugin.
+Here Exec Maven Plugin defaults to the **runtime classpath**, which excludes `provided` dependencies. Code calling `StringUtils` fails without that library on the runtime classloader. The error typically falls under `NoClassDefFoundError`, and Maven may wrap it in an Exec Plugin failure message.
 
-4. **Khôi phục scope `compile` (hoặc bỏ thẻ `<scope>`)** trong POM sau thí nghiệm, rồi chạy:
+4. **Restore `compile` scope (or remove `<scope>`)** in the POM after the experiment, then run:
 
 ```bash
 mvn clean verify
 mvn -q -Dexec.mainClass=dev.example.App exec:java
 ```
 
-Ứng dụng lại in:
+The application once again prints:
 
 ```text
 Xin chào, Maven!
 ```
 
-Vậy `provided` **không phải phiên bản nhẹ hơn của `compile`**. Nó là một cam kết kỹ thuật: *hệ thống chạy chương trình sẽ cung cấp dependency này*. Nếu cam kết không đúng, lớp tồn tại lúc biên dịch nhưng vắng lúc chạy.
+Thus `provided` **is not a lighter version of `compile`**. It is a technical commitment: *the system running the program will supply this dependency*. If that commitment is unmet, the class exists at compile time yet is missing at runtime.
 
-### 5.1. Khi nào provided là lựa chọn chính xác?
+### 5.1. When is `provided` the right choice?
 
-Một ứng dụng đóng gói WAR và chạy trên servlet container có thể dùng một Servlet API do container cung cấp, với scope `provided`. Khi đó việc không nhúng API vào WAR có thể đúng thiết kế, vì container đã cài đặt API ở runtime.
+An application packaged as a WAR and deployed on a servlet container can use a container-supplied Servlet API with `provided` scope. Not bundling that API in the WAR is then sound design, since the container installs the API at runtime.
 
-Tuy nhiên cần kiểm tra:
+However, verify:
 
-- Container thật sự cung cấp thư viện/API cần dùng không?
-- Version API mà mã biên dịch có tương thích runtime container không?
-- Application server có classloader riêng, ảnh hưởng gì tới thư viện không?
-- Ứng dụng chạy trực tiếp bằng `java -jar`, trên IDE, hay trong container đã cấu hình?
+- Does the container actually supply the required library/API?
+- Is the API version compiled against compatible with the container runtime?
+- Does the application server have a specific classloader affecting libraries?
+- Does the app run directly with `java -jar`, in an IDE, or inside a configured container?
 
-Không nên dùng `provided` cho thư viện ứng dụng cần nhưng môi trường đích **không có**. Với thư viện bên thứ ba như Commons Lang trong chương trình command-line độc lập, mặc định `compile` thường phù hợp hơn.
+Never use `provided` for libraries the app needs when the target environment **does not supply them**. For third-party libraries like Commons Lang in a standalone CLI program, default `compile` is usually more appropriate.
 
-## 6. JAR do Maven tạo có chứa dependencies hay không?
+## 6. Does the JAR built by Maven contain dependencies?
 
-Với POM chuẩn `<packaging>jar</packaging>`, Jar Plugin thường đóng gói **các lớp và tài nguyên ở `target/classes`**, không tự gộp JAR của tất cả dependencies vào sản phẩm.
+With a standard `<packaging>jar</packaging>` POM, the Jar Plugin typically packages **the classes and resources in `target/classes`**, without automatically bundling dependency JARs into the output.
 
-Quan sát:
+Observe:
 
 ```bash
 jar tf target/runtime-classpath-lab-1.0.0-SNAPSHOT.jar
 ```
 
-Với dự án mẫu, danh sách sẽ có những đường dẫn như:
+For the sample project, the listing includes paths like:
 
 ```text
 META-INF/MANIFEST.MF
@@ -414,116 +414,116 @@ dev/example/GreetingService.class
 dev/example/App.class
 ```
 
-Có thể có thêm `META-INF/maven/...` và metadata khác tùy plugin. Nhưng sẽ **không có** lớp `org/apache/commons/lang3/StringUtils.class` trong JAR thông thường. Không chứa `StringUtils.class` **không đồng nghĩa Maven chưa tải commons-lang3**.
+There may also be `META-INF/maven/...` and other metadata depending on plugins. However, there will **not** be `org/apache/commons/lang3/StringUtils.class` inside a standard JAR. Omitting `StringUtils.class` **does not mean Maven failed to download `commons-lang3`**.
 
-Khái niệm thường dùng:
+Common terminology:
 
-- **Thin JAR (JAR mỏng):** chứa code/resources của dự án, các thư viện khác cần được cung cấp riêng qua classpath.
-- **Uber/Fat JAR:** đóng nhiều dependencies vào một artifact hoặc cấu trúc đóng gói chuyên biệt. Cần cấu hình plugin, xử lý các xung đột tài nguyên/metadata/service loader và có thể chịu ràng buộc giấy phép.
+- **Thin JAR:** holds the project's own code/resources; external libraries must be supplied separately on the classpath.
+- **Uber/Fat JAR:** packs dependencies into one artifact or a specialized packaging structure. Requires plugin configuration, handling resource/metadata/service-loader collisions, and checking license constraints.
 
-Một ví dụ với Maven Shade Plugin là cấu hình `maven-shade-plugin` trong POM để tạo artifact chứa các dependencies thích hợp. Nhưng chỉ thêm `<packaging>jar</packaging>` **không tạo fat JAR**. Không phải mọi thư viện đều có thể “nhét vào JAR” mà không cần xem xét cách tải class/resource và giấy phép.
+An example with the Maven Shade Plugin is configuring `maven-shade-plugin` in the POM to build an artifact containing eligible dependencies. Yet `<packaging>jar</packaging>` alone **does not build a fat JAR**. Not every library can be "stuffed into a JAR" without reviewing class/resource loading and licensing.
 
-### 6.1. Vì sao `java -jar` có thể lỗi theo cách khác?
+### 6.1. Why can `java -jar` fail in a different way?
 
-`java -jar target/runtime-classpath-lab-1.0.0-SNAPSHOT.jar` có thể lỗi ngay vì JAR **không có `Main-Class` trong manifest**. Đây là một lỗi cấu hình điểm vào khác với thiếu dependency.
+`java -jar target/runtime-classpath-lab-1.0.0-SNAPSHOT.jar` can fail immediately because the JAR **lacks `Main-Class` in its manifest**. That is an entry-point configuration error distinct from a missing dependency.
 
-Ngay cả khi thêm `Main-Class: dev.example.App`, điều đó **không tự đóng Commons Lang vào JAR**. JVM dùng cơ chế classpath/manifest được cấu hình cho chế độ chạy JAR; chỉ biết điểm vào chưa đủ để tìm lớp bên ngoài.
+Even adding `Main-Class: dev.example.App` **does not automatically pack Commons Lang into the JAR**. The JVM uses the classpath/manifest rules configured for JAR execution; knowing the entry point alone is not enough to find external classes.
 
-Với bài mẫu, `exec:java` là cách đơn giản, không cần thay manifest, để chứng minh classpath do Maven phân giải hoạt động.
+For the sample exercise, `exec:java` is a simple way, without altering the manifest, to verify that Maven's resolved classpath works.
 
-## 7. Sửa vấn đề classpath khi cần chạy JVM trực tiếp
+## 7. Fixing classpath issues when launching the JVM directly
 
-Có ba chiến lược phổ biến:
+There are three common strategies:
 
-1. Dùng công cụ chạy biết dependency graph như Maven Exec Plugin trong lúc phát triển.
-2. Phân phối JAR chính cùng thư mục `lib/` chứa các runtime dependencies, rồi khai báo classpath đúng trong script chạy hoặc manifest khi phù hợp.
-3. Cấu hình một hình thức packaging có dependencies như Shade/Assembly hoặc cách đóng gói của framework, kiểm tra artifact và cơ chế khởi chạy trên môi trường đích.
+1. Use a dependency-graph-aware runner such as Maven Exec Plugin during development.
+2. Distribute the main JAR alongside a `lib/` folder containing runtime dependencies, specifying the right classpath in a launch script or manifest where appropriate.
+3. Configure a dependency-bundling packaging format like Shade/Assembly or a framework packager, verifying the artifact and launch mechanism on the target environment.
 
-### 7.1. Xây dựng runtime classpath bằng Maven Dependency Plugin
+### 7.1. Building the runtime classpath with Maven Dependency Plugin
 
-Maven Dependency Plugin có goal `build-classpath` để tạo chuỗi classpath từ các project dependencies. Với dự án mẫu, có thể chạy sau khi `mvn clean verify`:
+Maven Dependency Plugin has the `build-classpath` goal to generate a classpath string from project dependencies. For the sample project, you can run after `mvn clean verify`:
 
 ```bash
 mvn dependency:build-classpath -Dmdep.outputFile=target/dependency-classpath.txt -DincludeScope=runtime
 ```
 
-Khi dùng phiên bản Dependency Plugin hỗ trợ tham số `includeScope` tương ứng, mục đích là chỉ chọn tập dependency dành cho runtime (bao gồm các dependency `compile` phù hợp). Nếu môi trường có cách cấu hình plugin khác, đối chiếu tài liệu goal đang dùng; tránh đoán rằng mọi phiên bản plugin nhận mọi cờ giống nhau. Đường dẫn trong file là đường dẫn thực tới JAR trong local repository của máy.
+When using a Dependency Plugin version supporting the corresponding `includeScope` parameter, the goal selects the runtime dependency set (including eligible `compile` dependencies). If your environment uses a different plugin configuration, check the docs for that goal rather than assuming all plugin versions accept identical flags. Paths inside the file are actual paths to JARs in the machine's local repository.
 
-Trên Linux/macOS với Bash hoặc zsh, sau khi kiểm tra file được tạo:
+On Linux/macOS with Bash or zsh, after inspecting the generated file:
 
 ```bash
 java -cp "target/classes:$(cat target/dependency-classpath.txt)" dev.example.App
 ```
 
-Trên Windows PowerShell, dấu phân tách classpath là dấu chấm phẩy thay vì dấu hai chấm. Ví dụ:
+On Windows PowerShell, the classpath separator is a semicolon rather than a colon. For example:
 
 ```powershell
 $dependencies = (Get-Content -Raw target/dependency-classpath.txt).Trim()
 java -cp "target/classes;$dependencies" dev.example.App
 ```
 
-Cả hai ví dụ đều giả định file `dependency-classpath.txt` chứa những đường dẫn đầy đủ và hợp lệ cho hệ điều hành đang dùng. Không copy file classpath sinh trên Windows sang Linux rồi chạy nguyên xi vì ký tự phân tách/đường dẫn khác nhau.
+Both examples assume `dependency-classpath.txt` contains full, valid paths for the current OS. Do not copy a classpath file generated on Windows onto Linux and run it verbatim, as separators and paths differ.
 
-**Tại sao cách này thành công?** Thay vì chỉ có `target/classes`, classpath JVM còn chứa JAR Commons Lang mà dự án cần ở runtime. Scope `provided` (nếu bạn cố tình chuyển sang nó) vẫn không được tự đưa vào runtime classpath; điều đó đúng với ý nghĩa của provided.
+**Why does this succeed?** Instead of only `target/classes`, the JVM classpath now includes the Commons Lang JAR needed at runtime. `provided` scope (if you deliberately switched to it) is still omitted from the runtime classpath, consistent with the meaning of `provided`.
 
-### 7.2. Tránh ghép toàn bộ local repository
+### 7.2. Avoid adding the entire local repository
 
-Không dùng một lệnh wildcard đệ quy giả định mọi JAR trong `~/.m2/repository` đều thuộc ứng dụng. Local repository có cả plugin, dependency test, nhiều version và thư viện của những dự án khác. Đưa tất cả lên classpath có thể che giấu xung đột version hoặc khiến chương trình chạy được trên máy mình nhưng không thể tái lập nơi khác.
+Do not use a recursive wildcard assuming every JAR under `~/.m2/repository` belongs to the application. The local repository holds plugins, test dependencies, multiple versions, and libraries from unrelated projects. Putting all of them on the classpath can mask version conflicts or make the app run on your machine while failing elsewhere.
 
-Maven phải giải quyết dependency graph hiệu lực của **đúng dự án**, rồi runtime chỉ dùng các artifact liên quan.
+Maven must resolve the effective dependency graph of the **right project**, and runtime should receive only the relevant artifacts.
 
-## 8. Phân biệt NoClassDefFoundError, ClassNotFoundException và NoSuchMethodError
+## 8. Distinguishing `NoClassDefFoundError`, `ClassNotFoundException`, and `NoSuchMethodError`
 
-Một thông điệp lỗi giúp định hướng chẩn đoán:
+Error messages help steer diagnosis:
 
-| Lỗi | Ý nghĩa điển hình | Cách kiểm tra |
+| Error | Typical meaning | How to investigate |
 | --- | --- | --- |
-| `NoClassDefFoundError` | JVM cần một lớp khi giải quyết/liên kết mã nhưng không tìm/khởi tạo được định nghĩa lớp phù hợp | Tìm tên class trong lỗi và runtime classpath; xem `Caused by` |
-| `ClassNotFoundException` | Code/API tải lớp theo tên (ví dụ `Class.forName`) nhưng classloader không tìm thấy | Kiểm tra tên lớp, driver/provider và classloader |
-| `NoSuchMethodError` | Lớp được tìm thấy nhưng signature method mong đợi không có ở bản runtime | So sánh version compile/runtime và dependency mediation |
-| `NoSuchFieldError` | Field được code biên dịch nhắc tới không có trong định nghĩa lớp runtime | Kiểm tra JAR/version thực tế |
-| `UnsupportedClassVersionError` | Bytecode được biên dịch cho Java mới hơn JVM chạy | So sánh `java -version` với mục tiêu compiler |
-| `ExceptionInInitializerError` | Khởi tạo static class thất bại | Đọc nguyên nhân gốc; không tự quy hết về thiếu JAR |
+| `NoClassDefFoundError` | JVM needed a class when resolving/linking code, yet could not find/initialize a valid class definition | Check class name in the error and runtime classpath; read `Caused by` |
+| `ClassNotFoundException` | Code/API loads a class by name (e.g., `Class.forName`) and the classloader cannot find it | Check class name, driver/provider, and classloader |
+| `NoSuchMethodError` | Class was found, yet the expected method signature is absent in the runtime version | Compare compile/runtime versions and dependency mediation |
+| `NoSuchFieldError` | Field referenced by compiled code is absent in the runtime class definition | Check actual JAR/version |
+| `UnsupportedClassVersionError` | Bytecode was compiled for a newer Java version than the running JVM | Compare `java -version` with compiler target |
+| `ExceptionInInitializerError` | Static initialization of the class failed | Read the root cause; do not automatically blame a missing JAR |
 
-Không phải mọi `NoClassDefFoundError` đều đơn giản là “không tìm thấy file JAR”. Lớp có thể được tải qua classloader khác, bị lỗi khi khởi tạo tĩnh, hoặc thiếu một dependency gián tiếp của lớp đó. Stack trace và nguyên nhân sâu hơn (`Caused by`) mới giúp phân biệt.
+Not every `NoClassDefFoundError` is simply "JAR file not found." The class may be loaded by a different classloader, fail during static initialization, or miss an indirect dependency of its own. The stack trace and deeper causes (`Caused by`) distinguish them.
 
-### 8.1. Minh họa ClassNotFoundException
+### 8.1. Illustrating `ClassNotFoundException`
 
-Đoạn Java sau **chỉ minh họa một API**, không nằm trong chương trình thực hành chính:
+The Java snippet below **only illustrates an API** and is not part of the main exercise program:
 
 ```java
 try {
     Class.forName("org.apache.commons.lang3.StringUtils");
 } catch (ClassNotFoundException ex) {
-    System.err.println("Runtime không tìm thấy lớp theo tên");
+    System.err.println("Runtime could not find class by name");
 }
 ```
 
-Khi code gọi `Class.forName` với tên lớp không có trên classpath/classloader, API có thể ném `ClassNotFoundException`. Ngược lại, khi bytecode của một class khác tham chiếu trực tiếp lớp không còn ở runtime, `NoClassDefFoundError` là lỗi điển hình.
+When code calls `Class.forName` with a class name absent from the classpath/classloader, the API can throw `ClassNotFoundException`. Conversely, when another class's bytecode directly references a class absent at runtime, `NoClassDefFoundError` is the typical error.
 
-### 8.2. Class có mà method thiếu
+### 8.2. Class exists yet method is missing
 
-Nếu build dùng `commons-lang3` version X nhưng runtime chọn một JAR khác với API không tương thích, classloader có thể tìm thấy `StringUtils.class` nhưng khi gọi method mới sẽ gây `NoSuchMethodError`. Thêm thư viện ngẫu nhiên vào runtime classpath không chắc chữa đúng lỗi; cần biết JAR nào thực tế được nạp.
+If the build compiled against `commons-lang3` version X while runtime picks another JAR with an incompatible API, the classloader can find `StringUtils.class` yet throw `NoSuchMethodError` when calling a newer method. Adding random libraries to the runtime classpath will not reliably fix it; identify which JAR is actually loaded.
 
-## 9. Transitive dependencies: phụ thuộc bắc cầu có thể thiếu
+## 9. Transitive dependencies: indirect dependencies can go missing
 
-Giả sử POM ứng dụng có dependency trực tiếp A, còn A phụ thuộc B:
+Suppose the application POM has direct dependency A, and A depends on B:
 
 ```text
-Ứng dụng
+Application
   └── A (compile)
        └── B (compile)
 ```
 
-Maven bình thường có thể đưa B vào graph dependency runtime. Nhưng kết quả có thể thay đổi nếu:
+Maven normally brings B into the runtime dependency graph. However, the outcome can change if:
 
-- B được A khai báo ở scope không truyền sang consumer theo quy tắc Maven.
-- B là dependency `optional` ở thư viện A, nên consumer không tự nhận B.
-- Ứng dụng hoặc một dependency khai báo `<exclusions>` khiến B bị loại khỏi một nhánh graph.
-- Nhiều nhánh yêu cầu B với version khác nhau; Maven dùng luật mediation để chọn một version.
-- B tồn tại lúc compile trên IDE do cấu hình riêng nhưng không nằm trong runtime artifact/classpath cuối.
+- B is declared by A in a scope that does not propagate to consumers under Maven rules.
+- B is marked `optional` in library A, so consumers do not receive B automatically.
+- The application or a dependency declares `<exclusions>`, dropping B from a graph branch.
+- Multiple branches request B at different versions; Maven uses mediation rules to pick one version.
+- B exists at compile time in the IDE due to custom settings while missing from the final runtime artifact/classpath.
 
-Ví dụ exclusion trong POM (đây là **đoạn minh họa cú pháp**, các tọa độ `com.example` không phải thư viện phải tải):
+Example exclusion in a POM (this is a **syntax illustration snippet**; the `com.example` coordinates are not libraries to download):
 
 ```xml
 <dependency>
@@ -539,9 +539,9 @@ Ví dụ exclusion trong POM (đây là **đoạn minh họa cú pháp**, các t
 </dependency>
 ```
 
-Exclusion áp dụng theo cạnh phụ thuộc, không mặc định cấm artifact ở mọi nhánh. Khi loại một JAR mà thư viện A vẫn dùng lúc chạy, ứng dụng có thể thất bại mặc dù POM hợp lệ và code chính đã compile.
+Exclusions apply per dependency edge and do not by default ban the artifact across all branches. Removing a JAR that library A still uses at runtime can make the application fail even though the POM is valid and main code compiled cleanly.
 
-Cách tìm:
+How to check:
 
 ```bash
 mvn dependency:tree
@@ -549,56 +549,56 @@ mvn dependency:tree -Dincludes=org.apache.commons:commons-lang3
 mvn help:effective-pom
 ```
 
-Quan sát scope, version, các nhánh bắc cầu và phần quản lý version từ POM cha/BOM. Đừng cho rằng Maven “luôn chọn version mới nhất”; quy tắc lựa chọn phụ thuộc vào độ gần trong dependency graph và những khai báo quản lý version phù hợp.
+Inspect scopes, versions, transitive branches, and version management from parent POMs/BOMs. Never assume Maven "always picks the newest version"; selection depends on graph proximity and applicable version management declarations.
 
-## 10. Vì sao test pass nhưng production vẫn lỗi?
+## 10. Why do tests pass yet production still fails?
 
-Test runtime classpath được thiết kế để phục vụ test, nên có thể bao gồm:
+The test runtime classpath is constructed to serve tests, so it can include:
 
-- Các dependency compile/runtime của mã sản phẩm.
-- Các dependency `test` của JUnit, Mockito, AssertJ.
-- Một số dependency `provided` cần cho quá trình compile/test.
-- Các lớp test ở `target/test-classes`.
+- Production code's `compile`/`runtime` dependencies.
+- `test` dependencies like JUnit, Mockito, AssertJ.
+- Certain `provided` dependencies needed during compilation/testing.
+- Test classes in `target/test-classes`.
 
-Trong khi đó, môi trường production chỉ có những thứ **được đưa tới nơi chạy thực tế**. Vì thế:
+Meanwhile, the production environment contains only what is **delivered to the actual runtime**. Consequently:
 
-1. Một dependency `provided` có thể có trong test runtime nhưng vắng ở runtime của ứng dụng độc lập.
-2. IDE có thể tự bổ sung JAR từ cấu hình launch/test, trong khi Dockerfile hoặc script production quên đưa JAR vào.
-3. JAR Maven thông thường không tự chứa các dependency dù tests chạy với classpath Maven đầy đủ.
-4. Các lớp trợ giúp trong `src/test/java` hoặc tài nguyên `src/test/resources` không được đóng gói vào JAR chính theo mặc định.
-5. CI có thể dùng JDK hoặc version dependency khác máy local, dẫn tới lỗi linkage khi chạy.
+1. A `provided` dependency can exist in test runtime while missing from a standalone app's runtime.
+2. An IDE may automatically add JARs from launch/test configs, while a Dockerfile or production script forgets to include those JARs.
+3. Regular Maven JARs do not bundle dependencies even though tests run with Maven's full classpath.
+4. Helper classes in `src/test/java` or resources in `src/test/resources` are not packaged in the main JAR by default.
+5. CI or production may use a different JDK or dependency version than a local machine, causing runtime linkage errors.
 
-Bài kiểm tra đúng phải bao gồm cả **build/test** và **cách khởi chạy sản phẩm cuối cùng**. Chỉ kiểm tra `BUILD SUCCESS` ở phase `package` chưa đủ để chứng minh runtime closure (tập đầy đủ thư viện cần để chạy) đã được phân phối.
+Proper testing must cover both **build/tests** and **how the final product is launched**. Merely seeing `BUILD SUCCESS` at `package` does not prove the runtime closure (the full set of libraries needed to run) has been distributed.
 
-## 11. Container, ứng dụng web và classloader
+## 11. Containers, web applications, and classloaders
 
-Một nguyên nhân khó hơn xuất hiện khi cùng một artifact chạy trong các môi trường khác nhau:
+A subtler cause emerges when the same artifact runs across different environments:
 
-- Servlet container/app server thường có thư viện và classloader riêng. Một API được cung cấp bởi container có thể sử dụng `provided`.
-- Ứng dụng Spring Boot có plugin repackaging tạo executable JAR có cấu trúc và launcher riêng; không thể suy luận nội dung như Maven JAR chuẩn.
-- Maven Shade/Assembly có thể nhúng dependencies, nhưng cách merge tài nguyên/service definitions và xung đột tên lớp có thể làm runtime khác build.
-- Java Module System (JPMS) phân biệt classpath và module path; lỗi truy cập module hoặc thiếu module cũng có thể gây triệu chứng tương tự.
+- Servlet containers/app servers typically have their own libraries and classloaders. Container-supplied APIs can use `provided`.
+- Spring Boot applications have a repackaging plugin producing an executable JAR with its own internal layout and launcher; you cannot reason about its contents like a plain Maven JAR.
+- Maven Shade/Assembly can embed dependencies, yet resource/service-definition merging and class name collisions can make runtime behave differently from the build.
+- The Java Module System (JPMS) separates classpath and module path; module access errors or missing modules can cause similar symptoms.
 
-**Không sửa đồng loạt tất cả dependency thành `compile`** khi container có xung đột. Đôi khi cách giải là dùng đúng API version mà server cung cấp, thay đổi cấu hình classloader, hoặc tránh đóng hai bản thư viện không tương thích cùng lúc.
+**Do not blindly change every dependency to `compile`** when a container has conflicts. Sometimes the fix is matching the API version supplied by the server, adjusting classloader configuration, or avoiding packaging two incompatible versions simultaneously.
 
-Với một ứng dụng Java chạy độc lập, giả định an toàn hơn là **chính quy trình đóng gói/triển khai của ứng dụng phải đưa đến runtime tất cả các dependencies cần thiết**.
+For a standalone Java application, the safer assumption is that **the app's own packaging/deployment workflow must deliver all required dependencies to runtime**.
 
-## 12. Quy trình chẩn đoán từng bước
+## 12. Step-by-step diagnostic procedure
 
-Khi gặp lỗi “compile có nhưng chạy thiếu”, đi theo trình tự:
+When facing "available at compile time, missing at runtime," follow this sequence:
 
-### Bước 1: chụp đúng lỗi và cách gọi chương trình
+### Step 1: capture the exact error and launch command
 
-Ghi lại:
+Record:
 
-- Tên lớp/method được báo thiếu.
-- Dòng lệnh chạy thực tế: `java -cp`, `java -jar`, `mvn exec:java`, Docker ENTRYPOINT hay lệnh của application server.
-- JDK, working directory và toàn bộ nguồn cung cấp classpath.
-- Chuỗi `Caused by` đầy đủ nhưng **xóa bí mật** trước khi gửi log.
+- The missing class/method name.
+- The exact invocation command: `java -cp`, `java -jar`, `mvn exec:java`, Docker `ENTRYPOINT`, or application server command.
+- JDK, working directory, and every classpath source.
+- The full `Caused by` chain, **redacting secrets** before sharing logs.
 
-Một lỗi `no main manifest attribute` khác với thiếu thư viện; `UnsupportedClassVersionError` khác với không tìm thấy lớp.
+A `no main manifest attribute` error differs from a missing library; `UnsupportedClassVersionError` differs from a missing class.
 
-### Bước 2: xem Maven đã phân giải dependency chưa
+### Step 2: check whether Maven resolved the dependency
 
 ```bash
 mvn -version
@@ -606,101 +606,101 @@ mvn help:effective-pom
 mvn dependency:tree
 ```
 
-Xem tọa độ, version và scope đúng của thư viện chứa lớp bị báo thiếu. Nếu `mvn compile` đã thành công, có thể compiler đã có JAR này, nhưng vẫn cần biết đường dẫn nào Maven chọn.
+Check coordinates, version, and effective scope of the library containing the missing class. If `mvn compile` succeeded, the compiler had the JAR, yet you still need to confirm which path Maven selected.
 
-### Bước 3: kiểm tra scope có hợp với môi trường chạy không
+### Step 3: verify whether the scope matches the runtime environment
 
-- Mã chính import thư viện và cần nó trong chương trình độc lập → thường `compile`.
-- Mã chính không import driver nhưng cần implementation runtime → có thể `runtime`.
-- Server/container đã có API phù hợp → có thể `provided`, nhưng cần xác nhận runtime thực tế.
-- JUnit/Mockito chỉ dùng trong test → `test`.
+- Main code imports the library and needs it in a standalone program → usually `compile`.
+- Main code does not import the driver, yet needs a runtime implementation → possibly `runtime`.
+- Server/container already provides a compatible API → possibly `provided`, after verifying the real runtime.
+- JUnit/Mockito used only in tests → `test`.
 
-Nếu thư viện ở `provided` mà bạn không có server cung cấp, đây là lỗi phạm vi hoặc thiết kế phân phối.
+If a library is `provided` and no server supplies it, that is a scope or distribution design error.
 
-### Bước 4: kiểm tra nội dung artifact và thư mục đích
+### Step 4: inspect artifact contents and target directories
 
 ```bash
 mvn clean package
 jar tf target/runtime-classpath-lab-1.0.0-SNAPSHOT.jar
 ```
 
-Đừng chỉ thấy JAR chính rồi mặc định nó đã chứa các JAR bên ngoài. Nếu ứng dụng cần fat JAR, phải có cấu hình plugin và xác minh artifact được tạo.
+Do not see the main JAR and assume external JARs are inside. If the app needs a fat JAR, configure the packaging plugin and inspect the produced artifact.
 
-### Bước 5: thử chạy bằng classpath do Maven cung cấp
+### Step 5: try running with the classpath supplied by Maven
 
 ```bash
 mvn -q -Dexec.mainClass=dev.example.App exec:java
 ```
 
-Nếu Maven Exec chạy được còn `java -cp target/classes` thất bại, khác biệt nằm ở classpath khởi chạy. Nếu cả hai đều thất bại, kiểm tra scope `provided`, graph dependency, classloader và version thực tế.
+If Maven Exec succeeds while `java -cp target/classes` fails, the difference lies in the launch classpath. If both fail, inspect `provided` scope, the dependency graph, classloaders, and actual versions.
 
-### Bước 6: xác minh trên môi trường sạch
+### Step 6: verify in a clean environment
 
-Dùng máy/CI/container có JDK được yêu cầu, repository có thể truy cập và dữ liệu đầu vào đã kiểm soát. Chạy đúng script/phương thức dự định dùng khi triển khai. Đừng dựa vào JAR hoặc biến môi trường chỉ tồn tại trên máy lập trình viên.
+Use a machine/CI/container with the required JDK, reachable repositories, and controlled inputs. Run the exact script/method planned for deployment. Do not rely on JARs or environment variables present only on a developer's laptop.
 
-### Bước 7: sửa đúng tầng và chạy lại
+### Step 7: fix at the right layer and re-run
 
-- **Scope sai** → sửa POM, xem xét compatiblity/runtime server.
-- **Script JVM thiếu classpath** → cung cấp runtime libraries qua classpath hoặc packaging phù hợp.
-- **Dependency bắc cầu thiếu** → khai báo rõ dependency, sửa exclusion/optional khi hợp lý.
-- **Version không tương thích** → khóa/align dependency versions, kiểm tra graph và JAR runtime.
-- **Runtime không đủ Java version** → dùng JVM phù hợp hoặc compile với target được hỗ trợ.
+- **Wrong scope** → fix the POM, check compatibility/server runtime.
+- **JVM script lacks classpath** → supply runtime libraries via classpath or appropriate packaging.
+- **Missing transitive dependency** → declare explicitly, adjust exclusions/optional appropriately.
+- **Incompatible version** → pin/align dependency versions, inspect graph and runtime JARs.
+- **Insufficient runtime Java version** → use a matching JVM or compile for a supported target.
 
-Cuối cùng, chạy `mvn clean verify` **và** thử khởi chạy artifact theo đường triển khai thật.
+Finally, run `mvn clean verify` **and** launch the artifact through the real deployment path.
 
-## 13. Bảng lỗi thường gặp và hướng xử lý
+## 13. Common symptoms and remediation table
 
-| Triệu chứng | Chẩn đoán ưu tiên | Việc nên làm |
+| Symptom | First diagnosis | Recommended action |
 | --- | --- | --- |
-| `mvn compile` thành công, `java -cp target/classes ...` lỗi `NoClassDefFoundError` | JVM không có thư viện bên ngoài | Dùng runtime classpath đúng hoặc đóng gói phù hợp |
-| `mvn verify` pass, `mvn exec:java` thiếu thư viện | Dependency `provided`, runtime scope/classpath plugin hoặc classloader khác | Xem scope trong dependency tree, kiểm tra runtime thực |
-| `java -jar` báo `no main manifest attribute` | JAR không khai báo `Main-Class` | Cấu hình manifest/launcher, sau đó vẫn kiểm tra dependencies |
-| `java -jar` có Main-Class nhưng vẫn thiếu lớp | Chỉ khai báo entry point, chưa kèm runtime libraries | Thiết kế packaging/classpath thực tế |
-| Test chạy trên IDE nhưng lỗi khi deploy | IDE dùng classpath khác script/container | So sánh launcher, scope và JAR phân phối |
-| `ClassNotFoundException` với tên JDBC driver | Driver thiếu trên runtime classpath hoặc sai tên | Kiểm tra artifact driver scope `runtime` hoặc `compile` phù hợp |
-| `NoSuchMethodError` | JAR runtime khác API khi compile | Dùng dependency tree, kiểm tra version/JAR đang được nạp |
-| `UnsupportedClassVersionError` | Runtime JDK quá cũ | Dùng JDK đúng hoặc thay compiler release khi code/API cho phép |
-| `NoClassDefFoundError` sau lỗi static init | Lớp đã khởi tạo thất bại | Xem nguyên nhân gốc trong stack trace |
-| Commons Lang khai báo `provided` nhưng chạy CLI độc lập | Không có runtime nào cung cấp Commons Lang | Đổi về `compile` và dùng classpath đúng |
-| Thiếu test classes trong JAR chính | Packaging Java mặc định không đóng test classes | Không lấy test class làm runtime contract; tạo artifact chuyên biệt nếu cần |
-| Build khác nhau giữa local/CI | Cấu hình Maven/JDK/settings/cache khác | Cố định version, kiểm tra effective POM và quy trình chạy |
+| `mvn compile` succeeds, `java -cp target/classes ...` throws `NoClassDefFoundError` | JVM lacks external libraries | Supply proper runtime classpath or use appropriate packaging |
+| `mvn verify` passes, `mvn exec:java` misses a library | `provided` dependency, runtime scope/plugin classpath, or different classloader | Inspect scope in dependency tree, verify real runtime |
+| `java -jar` says `no main manifest attribute` | JAR lacks `Main-Class` | Configure manifest/launcher, then still check dependencies |
+| `java -jar` has `Main-Class` yet still misses classes | Only entry point was configured, without runtime libraries | Design actual packaging/classpath |
+| Tests run in IDE yet fail on deployment | IDE uses a different classpath than script/container | Compare launcher, scope, and distributed JARs |
+| `ClassNotFoundException` for JDBC driver name | Driver missing from runtime classpath or wrong class name | Verify driver artifact in `runtime` or `compile` scope as appropriate |
+| `NoSuchMethodError` | Runtime JAR differs in API from compile time | Check dependency tree, loaded version/JAR |
+| `UnsupportedClassVersionError` | Runtime JDK is too old | Use right JDK or adjust compiler release if code/API allows |
+| `NoClassDefFoundError` following static init error | Class failed during initialization | Read root cause in stack trace |
+| Commons Lang declared `provided` in standalone CLI app | No runtime supplies Commons Lang | Switch back to `compile` and use proper classpath |
+| Missing test classes in main JAR | Default Java packaging omits test classes | Never use test classes as a runtime contract; build a dedicated artifact if needed |
+| Build differs between local and CI | Different Maven/JDK/settings/cache | Pin versions, check effective POM and run procedure |
 
-**Không nên:**
-- Chép ngẫu nhiên JAR vào nhiều thư mục để “thử may”.
-- Đặt tất cả libraries thành `provided` nhằm giảm kích thước JAR.
-- Sửa chỉ để IDE chạy được, bỏ qua runtime CI/production.
-- Vô hiệu hóa kiểm thử hoặc ép build success khi artifact thực tế vẫn không chạy.
-- Commit nguyên toàn bộ `~/.m2/repository` vào Git như một cách quản lý classpath.
+**Avoid:**
+- Randomly copying JARs into multiple folders to "try your luck."
+- Marking all libraries `provided` to shrink JAR size.
+- Fixing things only so the IDE runs, ignoring CI/production runtime.
+- Disabling tests or forcing `BUILD SUCCESS` while the actual artifact still fails to run.
+- Committing all of `~/.m2/repository` into Git as a classpath management strategy.
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-1. Dùng dự án `runtime-classpath-lab` chạy `mvn clean verify`, tìm `App.class`, `GreetingService.class`, báo cáo 3 test và JAR sản phẩm.
-2. Chạy `java -cp target/classes dev.example.App`, ghi lại tên lớp thiếu. Tại sao compiler đã tìm thấy lớp đó nhưng JVM lại không?
-3. Chạy `mvn -q -Dexec.mainClass=dev.example.App exec:java`. Chứng minh ứng dụng in `Xin chào, Maven!` và nêu điều thay đổi giữa hai cách gọi.
-4. Kiểm tra `jar tf target/runtime-classpath-lab-1.0.0-SNAPSHOT.jar`; tìm Commons Lang bên trong. Vì sao không thấy `StringUtils.class` không có nghĩa Maven khai báo sai dependency?
-5. Đổi Commons Lang sang `<scope>provided</scope>`, chạy `mvn clean verify` và thử `exec:java`. Giải thích vì sao test pass còn runtime có thể thiếu thư viện. Sau đó khôi phục scope.
-6. So sánh `provided` với `runtime` và `test`. Scope nào hợp với một JDBC implementation chỉ được nạp lúc runtime? Scope nào hợp với JUnit?
-7. Dùng Maven Dependency Plugin tạo classpath runtime rồi chạy `java -cp` đúng theo hệ điều hành. Vì sao dùng classpath từ local repository của chính dự án tốt hơn quét mọi JAR dưới `~/.m2/repository`?
-8. Tạo tình huống một dependency bắc cầu B bị loại bằng `<exclusions>`. Khi nào dự án có thể vẫn compile mà chạy thiếu B? Nếu một nhánh khác đưa B vào thì exclusion có ngăn toàn bộ B không?
-9. Phân biệt ba thông báo `NoClassDefFoundError`, `ClassNotFoundException` và `NoSuchMethodError` bằng tên lớp/method xuất hiện trong stack trace và hướng kiểm tra tương ứng.
-10. Nêu một cách phân phối ứng dụng Java có dependencies để máy khác chạy được mà không phải biết local repository Maven trên máy lập trình viên.
+1. Using `runtime-classpath-lab`, run `mvn clean verify`, locate `App.class`, `GreetingService.class`, the 3-test report, and the product JAR.
+2. Run `java -cp target/classes dev.example.App`, and record the missing class name. Why did the compiler find that class while the JVM did not?
+3. Run `mvn -q -Dexec.mainClass=dev.example.App exec:java`. Verify the app prints `Xin chào, Maven!` and state what changed between the two invocations.
+4. Run `jar tf target/runtime-classpath-lab-1.0.0-SNAPSHOT.jar` to check for Commons Lang inside. Why does not seeing `StringUtils.class` not mean Maven declared the dependency wrongly?
+5. Change Commons Lang to `<scope>provided</scope>`, run `mvn clean verify`, and try `exec:java`. Explain why tests pass while runtime lacks the library. Then restore the scope.
+6. Compare `provided` with `runtime` and `test`. Which scope fits a JDBC implementation loaded only at runtime? Which fits JUnit?
+7. Use Maven Dependency Plugin to generate the runtime classpath and run `java -cp` for your OS. Why is using the project's own resolved classpath better than scanning all JARs under `~/.m2/repository`?
+8. Construct a scenario where a transitive dependency B is removed with `<exclusions>`. When can the project still compile yet fail at runtime lacking B? If another branch brings B in, does the exclusion block B everywhere?
+9. Distinguish `NoClassDefFoundError`, `ClassNotFoundException`, and `NoSuchMethodError` using the class/method names appearing in stack traces and the matching diagnostic steps.
+10. Describe one way to distribute a Java application with dependencies so another machine can run it without knowing about the Maven local repository on the developer's laptop.
 
-## 15. Tóm tắt
+## 15. Summary
 
-Một thư viện “có khi compile, thiếu lúc chạy” **không mâu thuẫn với Maven**. Compile classpath và runtime classpath được xây dựng cho hai nhiệm vụ khác nhau, còn sản phẩm `jar` Maven chuẩn thường chỉ chứa lớp/tài nguyên của chính dự án. Vì vậy phải phân biệt rõ:
+A library "present at compile time, missing at runtime" **does not contradict Maven**. The compile classpath and runtime classpath are constructed for two different jobs, and a standard Maven `jar` artifact normally contains only the project's own classes/resources. Therefore, clearly distinguish:
 
-- Dependency thực sự ở scope gì trong **effective POM**?
-- Maven đã phân giải nó vào **classpath nào**?
-- Runtime thực tế sử dụng **lệnh chạy, JDK và classloader nào**?
-- Artifact và những JAR đi kèm đã được **phân phối đầy đủ** chưa?
+- Which scope does the dependency actually have in the **effective POM**?
+- Which **classpath** did Maven resolve it into?
+- Which **launch command, JDK, and classloader** does the real runtime use?
+- Have the artifact and accompanying JARs been **distributed completely**?
 
-Đối với Java command-line độc lập, thử `mvn exec:java` để kiểm chứng runtime classpath của Maven, sau đó thiết kế launcher hoặc artifact phù hợp với môi trường đích. Đối với application server, kiểm chứng rằng các API `provided` thực sự có mặt ở container. Với lỗi version, xem dependency graph và runtime JAR, không chỉ tăng version trong POM rồi hy vọng.
+For standalone Java CLI apps, try `mvn exec:java` to verify Maven's runtime classpath, then design an appropriate launcher or artifact for the target environment. For application servers, verify that `provided` APIs actually exist on the container. For version errors, inspect the dependency graph and runtime JARs rather than blindly bumping a version in the POM and hoping.
 
-## 16. Tài liệu chính thức
+## 16. Official documentation
 
 - [Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
-- [Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
-- [Maven — Standard Directory Layout](https://maven.apache.org/guides/introduction/introduction-to-the-standard-directory-layout.html)
+- [Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-lifecycle.html)
+- [Maven — Standard Directory Layout](https://maven.apache.org/guides/introduction/introduction-to-standard-directory-layout.html)
 - [Maven Exec Plugin — java goal](https://www.mojohaus.org/exec-maven-plugin/java-mojo.html)
 - [Maven Dependency Plugin — build-classpath goal](https://maven.apache.org/plugins/maven-dependency-plugin/build-classpath-mojo.html)
 - [Maven JAR Plugin](https://maven.apache.org/plugins/maven-jar-plugin/)

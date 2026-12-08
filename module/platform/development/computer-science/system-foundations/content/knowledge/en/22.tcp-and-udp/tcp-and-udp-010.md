@@ -1,185 +1,185 @@
-# Nghẽn đầu hàng (head-of-line blocking), gộp gói nhỏ và ảnh hưởng đến độ trễ
+# Head-of-Line Blocking, Small Packet Coalescing, and Latency Impact
 
-Một ứng dụng gửi nhiều yêu cầu qua mạng có thể phải chờ dù một phần dữ liệu đã đến nơi. Một kết nối TCP có thể nhận được các đoạn dữ liệu phía sau nhưng ứng dụng vẫn chưa đọc được chúng vì một đoạn trước đó bị mất. Ở tình huống khác, ứng dụng gửi nhiều lần các mẩu dữ liệu rất nhỏ; hệ điều hành hoặc giao thức có thể trì hoãn hay gộp chúng để giảm chi phí xử lý, làm tăng thời gian chờ trước khi dữ liệu được truyền đi.
+An application sending multiple requests over a network may have to wait even though some data has already arrived. A TCP connection may receive later segments while the application still cannot read them because an earlier segment was lost. In another situation, an application performs many writes of very small data chunks; the operating system or protocol may delay or coalesce them to reduce processing overhead, increasing wait time before the data is transmitted.
 
-Hai hiện tượng này liên quan đến cách dữ liệu được xếp hàng, đóng gói, truyền, xác nhận và giao cho ứng dụng. Nghẽn đầu hàng (head-of-line blocking, viết tắt HOL) làm một đơn vị dữ liệu phải chờ đơn vị đứng trước. Gộp dữ liệu hoặc gói nhỏ có thể giảm overhead và tăng thông lượng, nhưng cũng có thể tạo thêm độ trễ. Hiểu rõ vị trí xảy ra hiện tượng giúp thiết kế giao thức, ứng dụng mạng và hệ thống phân tán phù hợp với yêu cầu thời gian đáp ứng.
+Both phenomena relate to how data is queued, encapsulated, transmitted, acknowledged, and delivered to applications. Head-of-line blocking (abbreviated HOL) forces a unit of data to wait behind a preceding unit. Coalescing data or small packets can reduce overhead and raise throughput, but it can also introduce latency. Understanding where these phenomena occur helps design protocols, network applications, and distributed systems aligned with response-time requirements.
 
-## 1. Độ trễ mạng hình thành ở nhiều lớp
+## 1. Network Latency Accumulates Across Multiple Layers
 
-Độ trễ đầu cuối là tổng hợp của nhiều khoảng thời gian. Một yêu cầu có thể phải chờ trong hàng đợi của ứng dụng, chờ hệ điều hành đưa dữ liệu xuống card mạng, chờ đường truyền, chờ thiết bị mạng chuyển tiếp, rồi chờ máy nhận xử lý và phản hồi.
+End-to-end latency is the sum of many time intervals. A request may wait in an application queue, wait for the OS to pass data to the NIC, wait for link transmission, wait for intermediate network devices to forward it, and wait for the receiving machine to process and respond.
 
-Các thành phần thường gặp gồm:
+Common components include:
 
-- **Độ trễ xử lý:** thời gian ứng dụng, kernel, card mạng hoặc thiết bị trung gian xử lý dữ liệu.
-- **Độ trễ xếp hàng:** thời gian dữ liệu chờ phía trước các gói hoặc tác vụ khác.
-- **Độ trễ truyền trên đường truyền:** thời gian đẩy số bit của một gói lên liên kết, phụ thuộc kích thước gói và tốc độ liên kết.
-- **Độ trễ lan truyền:** thời gian tín hiệu đi qua môi trường truyền, phụ thuộc khoảng cách và môi trường.
-- **Độ trễ giao thức:** thời gian chờ xác nhận, truyền lại, ghép thứ tự, timeout hoặc hoàn tất bắt tay.
+- **Processing delay:** time spent by the application, kernel, NIC, or intermediate devices processing data.
+- **Queuing delay:** time data waits behind other packets or tasks.
+- **Transmission delay:** time to push a packet's bits onto the link, depending on packet size and link speed.
+- **Propagation delay:** time for a signal to cross the physical medium, depending on distance and medium.
+- **Protocol delay:** time spent waiting for acknowledgments, retransmissions, reordering, timeouts, or handshake completion.
 
-Có thể mô tả đường đi khái quát như sau:
+The path can be outlined conceptually as:
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng gửi"] --> B["Hàng đợi socket và kernel"]
-    B --> C["Card mạng"]
-    C --> D["Mạng trung gian"]
-    D --> E["Card mạng nhận"]
-    E --> F["TCP/UDP và socket"]
-    F --> G["Ứng dụng nhận"]
+    A["Sending application"] --> B["Socket and kernel queues"]
+    B --> C["Sending NIC"]
+    C --> D["Intermediate network"]
+    D --> E["Receiving NIC"]
+    E --> F["TCP/UDP and socket"]
+    F --> G["Receiving application"]
 ~~~
 
-Một thao tác gửi trả về thành công thường chỉ có nghĩa dữ liệu đã được chấp nhận ở một lớp của máy gửi. Nó không chứng minh dữ liệu đã đi ra dây mạng, đến máy nhận hoặc được ứng dụng phía bên kia xử lý. Khi đo độ trễ, cần xác định rõ điểm bắt đầu và điểm kết thúc của phép đo.
+A send call returning success usually only means data was accepted at one layer on the sending machine. It does not prove data hit the wire, reached the receiver, or was processed by the remote application. When measuring latency, clearly define the measurement start and end points.
 
-## 2. Nghẽn đầu hàng là gì?
+## 2. What Is Head-of-Line Blocking?
 
-Nghẽn đầu hàng xảy ra khi một đơn vị dữ liệu hoặc công việc phía sau không thể tiếp tục dù bản thân nó đã sẵn sàng, vì đơn vị đứng trước chưa hoàn tất. Hiện tượng này có thể xuất hiện ở nhiều lớp:
+Head-of-line blocking occurs when a later unit of data or work cannot proceed even though it is ready, because an earlier unit has not finished. This phenomenon can happen at several layers:
 
-1. **Hàng đợi ứng dụng:** một tác vụ chậm ở đầu hàng làm các tác vụ sau phải chờ dù chúng độc lập.
-2. **Giao thức truyền tải:** dữ liệu đến sau bị giữ lại để bảo đảm thứ tự hoặc tính toàn vẹn của luồng.
-3. **Giao thức ứng dụng:** phản hồi hoặc thông điệp phải được xử lý theo thứ tự quy định.
-4. **Hàng đợi mạng:** một gói lớn hoặc luồng tải cao chiếm chỗ trong hàng đợi, làm các gói khác chờ.
+1. **Application queue:** a slow task at the head of a queue makes subsequent independent tasks wait.
+2. **Transport protocol:** later-arriving data is held back to guarantee stream order or integrity.
+3. **Application protocol:** responses or messages must be processed in a specified order.
+4. **Network queue:** a large packet or high-rate flow occupies queue space, delaying other packets.
 
-Không phải mọi độ trễ đều là HOL. Nếu tất cả dữ liệu cùng chậm vì đường truyền bận hoặc máy chủ xử lý quá tải, đó có thể là nghẽn mạng hoặc nghẽn xử lý. HOL có đặc điểm là một đơn vị bị chặn bởi một đơn vị cụ thể đứng trước nó.
+Not all latency is HOL. If all data slows down together due to a busy link or an overloaded server, that may be network congestion or processing saturation. HOL specifically describes a unit being blocked by a specific preceding unit.
 
-## 3. HOL trong TCP: thứ tự của luồng byte
+## 3. HOL in TCP: Byte Stream Ordering
 
-TCP cung cấp một luồng byte tin cậy và có thứ tự. Ứng dụng gửi byte vào socket; TCP chia luồng thành các segment để truyền. Ở phía nhận, TCP sắp xếp dữ liệu theo số thứ tự và chỉ giao cho ứng dụng một dải byte liên tục theo thứ tự.
+TCP provides a reliable, ordered byte stream. The application writes bytes to a socket; TCP divides the stream into segments for transmission. At the receiver, TCP orders data by sequence number and delivers only a contiguous in-order byte range to the application.
 
-Giả sử máy gửi truyền ba đoạn dữ liệu liên tiếp:
+Suppose the sender transmits three consecutive data chunks:
 
 ~~~text
-Thứ tự gửi:      [A] [B] [C]
-Đến máy nhận:    [A] [ ] [C]
+Send order:          [A] [B] [C]
+Arrived at receiver: [A] [ ] [C]
                            ^
-                    B bị mất trên đường truyền
+                    B lost in transit
 ~~~
 
-Máy nhận có thể đã nhận C và lưu tạm dữ liệu đó trong bộ đệm. Tuy nhiên, nếu B chưa được khôi phục, luồng byte vẫn có một khoảng trống. TCP không giao phần byte thuộc C cho ứng dụng trước khi byte bị thiếu được nhận và dải dữ liệu trở nên liên tục.
+The receiver may have received C and buffered it temporarily. However, until B is recovered, the byte stream still has a gap. TCP will not deliver C's bytes to the application before the missing bytes arrive and the byte range becomes contiguous.
 
-Đây là TCP head-of-line blocking. Nó xuất phát từ hợp đồng luồng byte có thứ tự của TCP, không phải vì TCP không thể nhận hoặc lưu các segment đến sai thứ tự.
+This is TCP head-of-line blocking. It stems from TCP's ordered byte-stream contract, not from an inability of TCP to receive or buffer out-of-order segments.
 
-### 3.1. ACK, retransmission và SACK
+### 3.1. ACK, Retransmission, and SACK
 
-TCP dùng số thứ tự và ACK để theo dõi dữ liệu đã nhận. ACK cộng dồn thường xác nhận rằng mọi byte trước số thứ tự được báo đã được nhận liên tục. Khi thiếu một đoạn, bên nhận có thể tiếp tục ACK số thứ tự đang chờ, cho bên gửi biết vẫn còn khoảng trống.
+TCP uses sequence numbers and ACKs to track received data. Cumulative ACKs normally confirm that all bytes before the reported sequence number were contiguously received. When a chunk is missing, the receiver can keep ACKing the expected sequence number, telling the sender a gap remains.
 
-Selective Acknowledgment (SACK), khi được hai bên hỗ trợ và thương lượng, cho phép bên nhận thông báo những dải dữ liệu không liên tục đã nhận. Thông tin này giúp bên gửi xác định phần nào cần truyền lại, giảm việc gửi lại dữ liệu đã đến. Tuy nhiên, SACK không thay đổi hợp đồng giao byte có thứ tự cho ứng dụng: phần dữ liệu phía sau khoảng trống vẫn chưa được giao vượt qua khoảng trống đó.
+Selective Acknowledgment (SACK), when supported and negotiated by both sides, lets the receiver report non-contiguous ranges received. This helps the sender pinpoint what to retransmit and avoid resending data that already arrived. However, SACK does not alter the ordered byte-delivery contract to the application: data after the gap still cannot be delivered past that gap.
 
-Bên gửi có thể phát hiện mất dữ liệu qua ACK lặp hoặc qua timeout truyền lại (retransmission timeout, RTO). Cơ chế phát hiện và khôi phục phụ thuộc trạng thái kết nối, thuật toán TCP và điều kiện mạng. Trong lúc chờ khôi phục, ứng dụng nhận có thể bị chặn dù một số byte phía sau đã đến.
+The sender can detect loss via duplicate ACKs or retransmission timeout (RTO). Detection and recovery mechanisms depend on connection state, TCP algorithm, and network conditions. While waiting for recovery, the receiving application can be blocked even though later bytes have arrived.
 
-### 3.2. Vì sao TCP HOL ảnh hưởng nhiều yêu cầu trên cùng kết nối?
+### 3.2. Why Does TCP HOL Affect Multiple Requests on One Connection?
 
-Một kết nối TCP chỉ cung cấp một luồng byte có thứ tự. Nếu một giao thức ứng dụng đặt nhiều thông điệp hoặc nhiều luồng logic lên cùng kết nối, mất một segment có thể làm chậm việc đọc phần dữ liệu đứng sau nó trong luồng TCP.
+One TCP connection provides only a single ordered byte stream. If an application protocol multiplexes multiple messages or logical streams onto one connection, losing one segment can delay reading later data in that TCP stream.
 
-Ví dụ, một trình duyệt hoặc client có thể gửi nhiều yêu cầu logic qua một kết nối. Nếu các phản hồi được ghép vào cùng luồng TCP, mất dữ liệu trong một phần luồng có thể trì hoãn việc giao dữ liệu sau đó, kể cả khi phần sau thuộc một yêu cầu khác.
+For example, a browser or client may send multiple logical requests over one connection. If responses are serialized into the same TCP stream, data loss in one part of the stream can delay delivery of subsequent data, even if that later data belongs to a different request.
 
-Tách nhiều kết nối TCP có thể giảm phạm vi một khoảng trống ảnh hưởng, nhưng tạo thêm chi phí kết nối, bắt tay, bộ nhớ, socket và cạnh tranh băng thông. Mở nhiều kết nối cũng không loại bỏ nghẽn ở đường truyền chung hoặc tại máy chủ.
+Opening separate TCP connections can narrow the blast radius of a gap, but adds connection overhead, handshakes, memory, sockets, and bandwidth competition. Opening many connections also does not eliminate congestion on shared links or at the server.
 
-## 4. HOL ở giao thức ứng dụng và các giao thức HTTP
+## 4. HOL in Application Protocols and HTTP Variants
 
-HOL không chỉ xuất hiện trong TCP. Giao thức ứng dụng có thể tự quy định thứ tự phản hồi hoặc thứ tự xử lý.
+HOL does not occur only in TCP. Application protocols can impose their own response or processing order.
 
 ### 4.1. HTTP/1.1
 
-Với mô hình một yêu cầu rồi chờ phản hồi trên một kết nối, yêu cầu sau thường phải đợi yêu cầu trước hoàn tất. HTTP/1.1 có hỗ trợ pipelining trong một số điều kiện, cho phép gửi nhiều yêu cầu mà không đợi từng phản hồi, nhưng phản hồi phải được trả theo thứ tự yêu cầu. Một phản hồi chậm ở đầu hàng có thể giữ các phản hồi sau lại.
+With a single-request-then-wait-for-response model on one connection, later requests must normally wait for earlier requests to complete. HTTP/1.1 supports pipelining under certain conditions, allowing multiple requests to be sent without waiting for each response, yet responses must still be returned in request order. A slow response at the head of the line holds back later responses.
 
-Trong thực tế, mức hỗ trợ pipelining của client, server và proxy không đồng đều. Trình duyệt thường dùng nhiều kết nối để tăng mức song song thay vì phụ thuộc vào pipelining trên một kết nối.
+In practice, pipelining support across clients, servers, and proxies is uneven. Browsers historically opened multiple connections to increase parallelism rather than relying on pipelining over one connection.
 
 ### 4.2. HTTP/2
 
-HTTP/2 đưa nhiều stream logic vào cùng một kết nối TCP. Các frame của những stream khác nhau có thể được xen kẽ trên kết nối, giúp nhiều yêu cầu cùng tiến triển ở tầng HTTP. Cách này giảm kiểu HOL do phải chờ một phản hồi HTTP/1.1 trước khi bắt đầu phản hồi tiếp theo.
+HTTP/2 places multiple logical streams inside a single TCP connection. Frames from different streams can be interleaved on the connection, allowing many requests to progress concurrently at the HTTP layer. This reduces the HTTP/1.1-style HOL caused by waiting for one response before starting the next.
 
-Tuy nhiên, tất cả frame HTTP/2 vẫn đi qua một luồng byte TCP có thứ tự. Nếu một segment TCP bị mất, dữ liệu sau khoảng trống không thể được giao lên tầng HTTP/2 cho đến khi TCP khôi phục phần thiếu. Vì vậy, mất gói ở tầng TCP có thể ảnh hưởng nhiều stream HTTP/2 cùng lúc. Đây là lý do HTTP/2 multiplexing không loại bỏ TCP HOL.
+However, all HTTP/2 frames still travel through a single ordered TCP byte stream. If a TCP segment is lost, data past the gap cannot be delivered up to HTTP/2 until TCP recovers the missing piece. Thus, TCP-layer packet loss can stall multiple HTTP/2 streams at once. This is why HTTP/2 multiplexing does not eliminate TCP HOL.
 
-### 4.3. HTTP/3 và QUIC
+### 4.3. HTTP/3 and QUIC
 
-HTTP/3 chạy trên QUIC, một giao thức truyền tải được triển khai ở không gian người dùng và thường chạy trên UDP. QUIC cung cấp truyền dữ liệu tin cậy, mã hóa và các stream có thứ tự riêng.
+HTTP/3 runs over QUIC, a transport protocol implemented in user space and typically layered over UDP. QUIC provides reliable transport, encryption, and independently ordered streams.
 
-Một stream QUIC có thứ tự byte riêng. Nếu mất dữ liệu thuộc một stream, phần dữ liệu phía sau trong chính stream đó phải chờ khôi phục khoảng trống. Nhưng dữ liệu của stream khác có thể được giao cho ứng dụng khi đã sẵn sàng, không cần chờ khoảng trống ở stream bị mất. Nhờ đó, QUIC giảm HOL giữa các stream so với việc multiplex tất cả dữ liệu trên một luồng byte TCP.
+Each QUIC stream has its own byte order. If data belonging to one stream is lost, subsequent data within that same stream must wait for gap recovery. Yet data belonging to other streams can be delivered to the application once ready, without waiting on the gap in the affected stream. Thus, QUIC reduces inter-stream HOL compared to multiplexing everything over one TCP byte stream.
 
-QUIC vẫn có điều khiển tắc nghẽn ở cấp kết nối và các gói bị mất vẫn cần được xử lý. Nếu nhiều stream cùng chia sẻ một kết nối, chúng vẫn cạnh tranh cửa sổ tắc nghẽn và tài nguyên đường truyền. QUIC giảm một dạng HOL cụ thể giữa các stream; nó không loại bỏ mọi độ trễ, mất gói hay nghẽn mạng.
+QUIC still has connection-level congestion control, and lost packets still require handling. If multiple streams share one connection, they still share the congestion window and link resources. QUIC mitigates one specific form of inter-stream HOL; it does not eliminate all latency, packet loss, or network congestion.
 
-| Cơ chế | Cách tổ chức dữ liệu | Ảnh hưởng khi mất dữ liệu |
+| Mechanism | Data Organization | Impact on Data Loss |
 |---|---|---|
-| TCP | Một luồng byte có thứ tự cho mỗi kết nối | Khoảng trống có thể chặn giao các byte phía sau trong cùng luồng |
-| HTTP/2 trên TCP | Nhiều stream HTTP/2 multiplex trên một kết nối TCP | Mất segment TCP có thể chặn dữ liệu của nhiều stream |
-| QUIC | Nhiều stream có thứ tự riêng trong một kết nối | Khoảng trống thường chặn stream bị ảnh hưởng; stream khác có thể tiếp tục |
-| UDP thuần | Các datagram độc lập, không bảo đảm thứ tự hay truyền lại | Mất một datagram không tự động chặn datagram sau ở tầng UDP |
+| TCP | One ordered byte stream per connection | A gap can block delivery of later bytes in the whole stream |
+| HTTP/2 over TCP | Multiple HTTP/2 streams multiplexed on one TCP connection | A lost TCP segment can block data across many streams |
+| QUIC | Multiple independently ordered streams in one connection | A gap typically blocks only the affected stream; others can proceed |
+| Raw UDP | Independent datagrams, no ordering or retransmission guarantees | Losing one datagram does not automatically block later datagrams at UDP layer |
 
-## 5. UDP và HOL
+## 5. UDP and HOL
 
-UDP cung cấp dịch vụ datagram. Mỗi lần gửi tạo một thông điệp datagram riêng; UDP không bảo đảm giao tin cậy, không bảo đảm thứ tự và không tự truyền lại datagram bị mất.
+UDP provides a datagram service. Each send creates a separate datagram message; UDP does not guarantee reliable delivery, ordering, or automatic retransmission of lost datagrams.
 
-Nếu datagram thứ hai bị mất nhưng datagram thứ ba đến được, UDP có thể giao datagram thứ ba cho ứng dụng mà không phải đợi datagram thứ hai. Theo nghĩa đó, UDP không có cơ chế HOL do thứ tự luồng byte như TCP.
+If the second datagram is lost while the third arrives, UDP can deliver the third datagram to the application without waiting for the second. In that sense, UDP has no transport-layer byte-stream-ordering HOL like TCP.
 
-Tuy nhiên, ứng dụng dùng UDP vẫn có thể tự tạo HOL:
+However, an application using UDP can still introduce HOL itself:
 
-- Ứng dụng gắn số thứ tự và chỉ xử lý thông điệp khi nhận đủ thứ tự.
-- Một giao thức tin cậy trên UDP giữ các thông điệp sau trong bộ đệm để chờ truyền lại thông điệp bị mất.
-- Một worker xử lý tuần tự các datagram; một tác vụ lâu làm các tác vụ sau chờ.
-- Ứng dụng chờ đủ nhiều mảnh của một thông điệp lớn trước khi xử lý, khiến mất một mảnh làm chậm toàn thông điệp.
+- The application attaches sequence numbers and processes messages only when all prior numbers arrive.
+- A reliable protocol built on UDP buffers later messages while waiting for a lost message to be retransmitted.
+- A worker processes datagrams sequentially; one long-running task stalls subsequent tasks.
+- The application waits for all fragments of a large message before processing, so losing one fragment stalls the whole message.
 
-UDP không tự động làm ứng dụng nhanh hơn TCP. Ứng dụng phải tự quyết định cách xử lý mất gói, trùng lặp, thứ tự, điều khiển tắc nghẽn và bảo vệ trước lưu lượng quá tải. Nếu bỏ qua những vấn đề đó, ứng dụng có thể giảm độ tin cậy hoặc gây ảnh hưởng xấu đến mạng.
+UDP does not automatically make an application faster than TCP. The application must decide how to handle packet loss, duplicates, ordering, congestion control, and overload protection. Ignoring those issues can degrade reliability or harm the network.
 
-## 6. Gói nhỏ và chi phí truyền tải
+## 6. Small Packets and Transmission Overhead
 
-Một ứng dụng có thể tạo nhiều lần gửi với payload rất nhỏ, ví dụ gửi từng ký tự, từng trường dữ liệu hoặc từng bản ghi. Mỗi gói mạng có phần header của các tầng giao thức. Khi payload nhỏ, tỷ lệ header so với dữ liệu hữu ích có thể cao.
+An application may perform many sends with tiny payloads, such as sending one character, one field, or one record at a time. Every network packet carries headers from protocol layers. When payload is tiny, header overhead relative to useful data can be high.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Payload | Giả định overhead header | Tỷ lệ header trên tổng byte |
+| Payload | Assumed Header Overhead | Header Ratio of Total Bytes |
 |---:|---:|---:|
-| 20 byte | 40 byte | 66,7% |
-| 100 byte | 40 byte | 28,6% |
-| 1.000 byte | 40 byte | 3,8% |
+| 20 bytes | 40 bytes | 66.7% |
+| 100 bytes | 40 bytes | 28.6% |
+| 1,000 bytes | 40 bytes | 3.8% |
 
-Bảng chỉ minh họa phép tính với giả định cố định 40 byte header; thực tế còn có Ethernet, TCP options, IP version, VLAN, tunnel và các lớp đóng gói khác. Không thể dùng tỷ lệ này như một con số chung cho mọi mạng.
+This table merely illustrates the arithmetic with a fixed 40-byte header assumption; reality also involves Ethernet, TCP options, IP version, VLANs, tunnels, and other encapsulation layers. You cannot apply these exact percentages as universal numbers across all networks.
 
-Nhiều gói nhỏ có thể làm tăng:
+Many small packets can increase:
 
-- Số lượng header cần truyền và xử lý.
-- Số lần xử lý gói ở kernel, card mạng và thiết bị trung gian.
-- Chi phí ngắt hoặc xử lý nhận, dù nhiều hệ thống dùng batching, interrupt moderation và cơ chế như NAPI để giảm chi phí này.
-- Áp lực lên bảng trạng thái, hàng đợi và bộ đệm.
-- Số lần gọi API hoặc chuyển ngữ cảnh nếu ứng dụng gửi từng mẩu nhỏ riêng biệt.
+- The number of headers transmitted and processed.
+- Packet processing calls in the kernel, NIC, and intermediate devices.
+- Interrupt or receive-processing costs, though many systems use batching, interrupt moderation, and mechanisms like NAPI to reduce this cost.
+- Pressure on state tables, queues, and buffers.
+- System call or context-switch counts if the application sends tiny chunks separately.
 
-Gói nhỏ không phải lúc nào cũng xấu. Với tương tác thời gian thực, gửi một thông điệp nhỏ ngay lập tức có thể tốt hơn chờ gom đủ một lô. Với dữ liệu khối lớn, gộp dữ liệu thường giúp giảm overhead và tăng hiệu quả sử dụng CPU, nhưng phải cân bằng với thời gian chờ.
+Small packets are not always bad. For real-time interaction, sending a small message immediately can be better than waiting to fill a batch. For bulk data, batching usually lowers overhead and improves CPU efficiency, though it must be balanced against wait latency.
 
-## 7. Gộp dữ liệu và gói nhỏ diễn ra ở đâu?
+## 7. Where Does Coalescing Happen?
 
-Cụm từ “gộp gói” có thể mô tả nhiều cơ chế khác nhau. Cần phân biệt gộp dữ liệu ở ứng dụng, gom lần gửi trong kernel và các kỹ thuật offload của card mạng.
+The phrase "packet coalescing" can describe several distinct mechanisms. Distinguish application-level batching, kernel send coalescing, and NIC offload techniques.
 
-### 7.1. Gộp ở tầng ứng dụng
+### 7.1. Application-Layer Batching
 
-Ứng dụng có thể gom nhiều bản ghi nhỏ thành một buffer rồi gửi một lần. Ví dụ, thay vì gửi từng trường của một bản ghi, ứng dụng tuần tự hóa cả thông điệp vào buffer rồi gọi send().
+An application can batch multiple small records into one buffer and send once. For instance, rather than sending each field of a record separately, the application serializes the whole message into a buffer and calls send().
 
-Cách này có thể giảm số lần gọi hệ thống và số lần xử lý ở các tầng dưới. Tuy nhiên, nếu ứng dụng chờ buffer đạt kích thước cố định trước khi gửi, bản ghi đầu tiên trong buffer phải chờ bản ghi sau. Có thể dùng một trong các chính sách:
+This reduces system calls and lower-layer processing calls. However, if the application waits for a buffer to reach a fixed size before sending, the first record in the buffer must wait for later records. Possible policies include:
 
-- Gửi khi buffer đạt ngưỡng kích thước.
-- Gửi khi hết một khoảng thời gian tối đa.
-- Gửi ngay khi gặp thông điệp có độ ưu tiên cao.
-- Gửi ngay khi ứng dụng chuyển sang trạng thái chờ phản hồi.
+- Flush when the buffer hits a size threshold.
+- Flush when a maximum time interval expires.
+- Flush immediately upon encountering a high-priority message.
+- Flush immediately when the application enters a wait-for-reply state.
 
-Chính sách kết hợp kích thước và timeout thường giúp giới hạn độ trễ tối đa trong khi vẫn tận dụng batching.
+Combining a size threshold with a timeout typically bounds maximum wait latency while still benefiting from batching.
 
-### 7.2. Gộp ở TCP: Nagle
+### 7.2. TCP Coalescing: Nagle
 
-Thuật toán Nagle được thiết kế để hạn chế việc gửi nhiều segment TCP rất nhỏ. Về khái quát, khi có dữ liệu nhỏ hơn MSS cần gửi trong lúc vẫn còn dữ liệu trước đó chưa được xác nhận, TCP có thể giữ dữ liệu nhỏ lại. Dữ liệu được gửi khi phần dữ liệu đang chờ được ACK hoặc khi đã có đủ dữ liệu để tạo segment lớn hơn theo điều kiện của thuật toán.
+Nagle's algorithm is designed to limit sending many very small TCP segments. Broadly, when data smaller than MSS needs to be sent while earlier sent data remains unacknowledged, TCP may hold the small data back. It transmits when the outstanding data is ACKed or when enough data accumulates to form a larger segment under the algorithm's rules.
 
-Nagle có thể giảm số segment nhỏ và overhead trên mạng. Nhưng với ứng dụng tương tác gửi một mẩu nhỏ rồi chờ phản hồi, thời gian chờ ACK có thể làm tăng độ trễ.
+Nagle can cut down small segments and network overhead. Yet for interactive apps that send a small chunk and wait for a reply, waiting for ACKs can increase latency.
 
-Nagle không có nghĩa TCP luôn gộp mọi lần write() thành một segment. Ranh giới lời gọi write()/send() không được bảo toàn như ranh giới thông điệp trong TCP. TCP là luồng byte; stack quyết định cách phân đoạn theo trạng thái, MSS, cửa sổ, dữ liệu sẵn có và chính sách của hệ thống.
+Nagle does not mean TCP always merges every write() into a single segment. write()/send() boundaries are not preserved as message boundaries in TCP. TCP is a byte stream; the stack decides segmentation based on state, MSS, windows, available data, and system policies.
 
-### 7.3. Delayed ACK và tương tác với Nagle
+### 7.3. Delayed ACK and Interaction with Nagle
 
-Delayed ACK là kỹ thuật bên nhận trì hoãn một ACK trong thời gian ngắn để có cơ hội xác nhận nhiều dữ liệu hơn hoặc kết hợp ACK với dữ liệu gửi ngược chiều. Nó giúp giảm số ACK trong một số tình huống.
+Delayed ACK is a technique where the receiver briefly delays an ACK to potentially acknowledge more data or piggyback the ACK onto reverse-direction traffic. It reduces ACK counts in certain cases.
 
-Nếu Nagle ở phía gửi giữ một mẩu dữ liệu nhỏ cho đến khi dữ liệu trước được ACK, trong khi bên nhận trì hoãn ACK, một số mẫu trao đổi có thể phát sinh khoảng chờ đáng kể. Đây là tương tác thường được gọi là Nagle/delayed-ACK interaction.
+If Nagle at the sender holds a small piece of data awaiting ACK of prior data while the receiver delays the ACK, certain exchange patterns can incur noticeable stalls. This is commonly called the Nagle/delayed-ACK interaction.
 
-Không có một thời gian trì hoãn cố định áp dụng cho mọi hệ điều hành. Timer, điều kiện gửi ACK, phiên bản kernel và trạng thái kết nối đều ảnh hưởng. Khi phân tích độ trễ, cần đo trên nền tảng thực tế thay vì giả định mọi ACK bị trì hoãn cùng một khoảng thời gian.
+There is no single fixed delay interval applying across all operating systems. Timers, ACK conditions, kernel versions, and connection state all matter. When analyzing latency, measure on the target platform rather than assuming every ACK is delayed by the exact same interval.
 
 ### 7.4. TCP_NODELAY
 
-Trên nhiều hệ thống Unix-like, ứng dụng có thể đặt tùy chọn TCP_NODELAY để tắt thuật toán Nagle cho socket TCP. Ví dụ:
+On many Unix-like systems, applications can set the TCP_NODELAY option to disable Nagle's algorithm on a TCP socket. Example:
 
 ~~~c
 #include <netinet/in.h>
@@ -189,171 +189,171 @@ Trên nhiều hệ thống Unix-like, ứng dụng có thể đặt tùy chọn 
 int enabled = 1;
 if (setsockopt(fd, IPPROTO_TCP, TCP_NODELAY,
                &enabled, sizeof(enabled)) == -1) {
-    /* Xử lý lỗi setsockopt. */
+    /* Handle setsockopt error. */
 }
 ~~~
 
-TCP_NODELAY phù hợp với một số ứng dụng tương tác nhạy với độ trễ, chẳng hạn giao thức gửi yêu cầu nhỏ và cần phản hồi ngay. Tuy nhiên:
+TCP_NODELAY suits latency-sensitive interactive applications, such as protocols sending small requests that need immediate responses. However:
 
-- Nó không biến TCP thành giao thức thông điệp.
-- Nó không bảo đảm mỗi lần send() tạo ra đúng một segment hoặc một gói IP.
-- Nó không tắt delayed ACK ở phía nhận.
-- Nó không giải quyết HOL do mất segment.
-- Nó có thể làm tăng số segment nhỏ, overhead và tải xử lý khi dùng thiếu cân nhắc.
+- It does not turn TCP into a message-oriented protocol.
+- It does not guarantee each send() produces exactly one segment or one IP packet.
+- It does not disable delayed ACKs at the receiver.
+- It does not solve HOL caused by lost segments.
+- It can increase small segments, overhead, and processing load if applied indiscriminately.
 
-Nên bật theo nhu cầu của ứng dụng hoặc loại socket sau khi đo kiểm, không nên mặc định bật cho mọi kết nối.
+Enable it per application or socket type after benchmarking, rather than enabling it blindly for every connection.
 
-### 7.5. TCP_CORK và MSG_MORE trên Linux
+### 7.5. TCP_CORK and MSG_MORE on Linux
 
-Linux cung cấp một số cơ chế riêng để điều khiển việc đẩy dữ liệu TCP:
+Linux provides specific mechanisms to control TCP data pushing:
 
-- TCP_CORK cho phép giữ dữ liệu lại để tạo segment đầy hơn trong một số tình huống, cho đến khi ứng dụng bỏ cork hoặc điều kiện hệ thống yêu cầu gửi.
-- MSG_MORE là gợi ý trong một lần gửi rằng ứng dụng còn dữ liệu sẽ gửi tiếp, giúp kernel trì hoãn việc đẩy dữ liệu trong một số trường hợp.
+- TCP_CORK holds data back to form fuller segments in certain scenarios until the application uncorks or system conditions require sending.
+- MSG_MORE hints on a send call that the application has more data coming soon, letting the kernel delay pushing data in certain cases.
 
-Đây là giao diện đặc thù Linux, không phải API POSIX di động. Chúng hữu ích trong một số mẫu gửi header và body hoặc nhiều phần dữ liệu liên tiếp, nhưng có thể gây độ trễ nếu ứng dụng quên bỏ cork hoặc không gửi phần tiếp theo như dự kiến. Phải đọc tài liệu nền tảng và đặt giới hạn thời gian phù hợp.
+These are Linux-specific interfaces, not portable POSIX APIs. They help in patterns like sending headers followed by a body or consecutive pieces, yet can add latency if the application forgets to uncork or fails to send the next piece as expected. Read platform documentation and apply appropriate timeouts.
 
-### 7.6. Gộp ở kernel và card mạng
+### 7.6. Coalescing in the Kernel and NIC
 
-Kernel và card mạng có thể dùng các cơ chế như TCP Segmentation Offload (TSO), Generic Segmentation Offload (GSO), Generic Receive Offload (GRO) hoặc Large Receive Offload (LRO). Các cơ chế này giảm chi phí xử lý bằng cách cho phép xử lý các khối dữ liệu lớn hơn ở một lớp, rồi phân đoạn hoặc gom nhận ở lớp thích hợp.
+Kernels and NICs can use mechanisms such as TCP Segmentation Offload (TSO), Generic Segmentation Offload (GSO), Generic Receive Offload (GRO), or Large Receive Offload (LRO). These reduce CPU cost by processing larger data blocks at one layer and segmenting or coalescing at the appropriate boundary.
 
-Các offload này không đồng nghĩa giao thức trên dây đã thay đổi. Ví dụ, khi TSO hoạt động, kernel có thể đưa một khối lớn xuống card mạng; card mạng phân đoạn thành các frame phù hợp với MTU khi truyền. Ở phía nhận, GRO có thể gom nhiều gói đã nhận thành một khối lớn hơn trước khi chuyển tiếp lên lớp cao hơn.
+These offloads do not mean the wire protocol changed. For instance, with TSO active, the kernel can hand a large chunk to the NIC; the NIC splits it into MTU-sized frames when transmitting. On receive, GRO can merge multiple incoming packets into a larger block before passing it up.
 
-Vì vậy, một bản chụp gói tại host có thể hiển thị đơn vị lớn hơn kích thước frame thực tế trên đường truyền. Vị trí capture và trạng thái offload ảnh hưởng đến những gì công cụ phân tích nhìn thấy. Khi cần xác nhận kích thước gói trên dây, nên capture ở một điểm phù hợp hoặc kiểm tra cấu hình offload.
+Consequently, a packet capture on a host may show units larger than actual wire frames. Capture location and offload state affect what analysis tools observe. When confirming actual on-the-wire packet sizes, capture at a suitable point or inspect offload settings.
 
-## 8. Kích thước MSS, MTU và phân mảnh
+## 8. MSS, MTU, and Fragmentation
 
-MTU là kích thước tối đa của gói ở một liên kết lớp 2 theo cấu hình liên kết đó. Với TCP, MSS là lượng dữ liệu TCP tối đa trong một segment, không bao gồm header TCP và IP. Hai bên thường trao đổi MSS trong quá trình bắt tay TCP; giá trị sử dụng còn phải phù hợp với đường truyền.
+MTU is the maximum packet size on a Layer 2 link per that link's configuration. For TCP, MSS is the maximum TCP payload in one segment, excluding TCP and IP headers. Both endpoints typically exchange MSS during the TCP handshake; the effective value must also suit the path.
 
-MSS không đồng nghĩa MTU. Với Ethernet MTU 1500 byte và IPv4 không có IP options, MSS TCP thường là 1460 byte vì phần header IPv4 và TCP cơ bản chiếm 40 byte. Với IPv6 cơ bản, header IPv6 và TCP cơ bản chiếm 60 byte, nên MSS thường là 1440 byte trong cùng giả định MTU 1500. TCP options, tunnel và các cơ chế khác có thể làm thay đổi lượng dữ liệu thực tế trong gói.
+MSS is not synonymous with MTU. With a 1500-byte Ethernet MTU and IPv4 without IP options, TCP MSS is typically 1460 bytes because basic IPv4 and TCP headers occupy 40 bytes. With basic IPv6, basic IPv6 and TCP headers occupy 60 bytes, so MSS is typically 1440 bytes under the same 1500-byte MTU assumption. TCP options, tunnels, and other mechanisms can alter actual payload space.
 
-Gửi payload quá lớn không có nghĩa TCP sẽ tạo một gói IP vượt MTU. TCP thường phân đoạn luồng theo MSS và điều kiện đường truyền. IP fragmentation là cơ chế ở lớp IP, có đặc điểm và rủi ro riêng; trong nhiều thiết kế mạng hiện đại, Path MTU Discovery được dùng để tránh phân mảnh trên đường đi.
+Sending an oversized payload does not mean TCP creates an IP packet exceeding MTU. TCP normally segments the stream per MSS and path conditions. IP fragmentation is an IP-layer mechanism with its own traits and risks; in many modern network designs, Path MTU Discovery is used to avoid fragmentation along the path.
 
-Khi gộp dữ liệu, cần tránh tạo thông điệp ứng dụng quá lớn rồi giả định nó tương ứng một gói duy nhất. TCP có thể chia thông điệp thành nhiều segment; UDP datagram lớn có thể bị phân mảnh IP hoặc bị loại nếu vượt giới hạn đường truyền. Với UDP, ứng dụng thường nên tránh datagram lớn dễ gây phân mảnh, đặc biệt khi không kiểm soát được đường truyền.
+When coalescing data, avoid crafting huge application messages assuming they map to a single packet. TCP can split messages across multiple segments; large UDP datagrams can suffer IP fragmentation or be dropped if exceeding path limits. With UDP, applications should generally avoid large datagrams prone to fragmentation, especially over uncontrolled paths.
 
-## 9. Ví dụ: chọn cách gửi cho hai kiểu ứng dụng
+## 9. Examples: Choosing Sending Strategies for Two Application Types
 
-### 9.1. Ứng dụng tương tác gửi thông điệp ngắn
+### 9.1. Interactive Application Sending Short Messages
 
-Một dịch vụ điều khiển gửi một lệnh ngắn và cần phản hồi nhanh. Nếu ứng dụng gửi lệnh rồi chờ phản hồi, việc gom lệnh vào buffer lớn có thể tạo thêm thời gian chờ không cần thiết. Sau khi đo và xác nhận Nagle gây ảnh hưởng, ứng dụng có thể cân nhắc TCP_NODELAY cho socket đó.
+A control service sends a short command and needs a fast reply. If the application sends a command and waits for a reply, buffering commands into a large buffer can add unnecessary wait time. After measuring and confirming Nagle contributes delay, the application can consider TCP_NODELAY for that socket.
 
-Điều này không loại bỏ độ trễ do RTT, xử lý máy chủ, mất gói hoặc hàng đợi mạng. Cần đo thời gian từ lúc ứng dụng tạo yêu cầu đến lúc nhận phản hồi, đồng thời ghi nhận các khoảng thời gian ở máy gửi và máy nhận.
+This does not eliminate latency from RTT, server processing, packet loss, or network queues. Measure total time from request creation to reply receipt, while also logging timestamps on both sender and receiver.
 
-### 9.2. Ứng dụng truyền nhiều bản ghi nhỏ
+### 9.2. Application Sending Many Small Telemetry Records
 
-Một dịch vụ gửi hàng nghìn bản ghi telemetry mỗi giây có thể gom nhiều bản ghi vào một buffer theo ngưỡng kích thước hoặc timeout ngắn. Cách này giảm số lần gọi send() và thường giảm số segment nhỏ.
+A service emitting thousands of telemetry records per second can batch multiple records into one buffer bounded by a size threshold or short timeout. This cuts send() calls and usually cuts small segments.
 
-Tuy nhiên, nếu chờ đủ một buffer lớn mới gửi, bản ghi đầu tiên có thể phải chờ lâu. Ứng dụng cần chọn ngưỡng sao cho đáp ứng mục tiêu latency percentile, ví dụ p95 hoặc p99, đồng thời đo throughput và CPU. Nếu một số bản ghi cần ưu tiên cao, có thể tách luồng hoặc gửi ngay theo chính sách rõ ràng.
+However, waiting for a large buffer delays the earliest records. Choose thresholds to meet latency percentiles such as p95 or p99 while measuring throughput and CPU. If certain records require high priority, separate their stream or flush immediately per clear policy.
 
-## 10. Cách đo và chẩn đoán HOL, gói nhỏ
+## 10. How to Measure and Diagnose HOL and Small Packets
 
-Để xác định nguyên nhân, cần quan sát cả thời gian ứng dụng lẫn hành vi giao thức. Chỉ nhìn số gói hoặc chỉ nhìn thời gian ping thường không đủ.
+To identify root cause, observe both application timings and protocol behavior. Looking only at packet counts or ping times is rarely enough.
 
-### 10.1. Đo ở tầng ứng dụng
+### 10.1. Measuring at the Application Layer
 
-Ghi timestamp ở các mốc:
+Record timestamps at milestones:
 
-- Khi ứng dụng tạo thông điệp.
-- Trước và sau lời gọi send()/write().
-- Khi máy nhận đọc được dữ liệu.
-- Khi máy nhận xử lý xong yêu cầu.
-- Khi máy gửi nhận được phản hồi và hoàn tất xử lý.
+- When the application creates the message.
+- Before and after send()/write() calls.
+- When the receiver reads the data.
+- When the receiver finishes processing the request.
+- When the sender receives the response and finishes handling it.
 
-Dùng đồng hồ đơn điệu để đo thời lượng trong cùng một máy. Không lấy hai timestamp từ hai máy rồi trừ trực tiếp nếu chưa đồng bộ đồng hồ và chưa tính sai số đồng bộ. Với phép đo đầu cuối giữa hai máy, RTT đo từ cùng một máy thường dễ diễn giải hơn.
+Use a monotonic clock for durations on the same machine. Do not subtract raw timestamps from two different machines without clock synchronization and accounting for clock skew. For end-to-end checks between two hosts, RTT measured from a single host is usually easier to interpret.
 
-Theo dõi nhiều percentile thay vì chỉ trung bình. HOL thường tạo đuôi độ trễ dài khi một số gói bị mất hoặc một tác vụ đầu hàng bị chậm.
+Track multiple percentiles rather than averages alone. HOL often creates long latency tails when a few packets are lost or one head-of-line task stalls.
 
-### 10.2. Quan sát TCP và socket trên Linux
+### 10.2. Observing TCP and Sockets on Linux
 
-Một số công cụ hữu ích:
+Useful tools:
 
 ~~~sh
 ss -ti
 sudo tcpdump -nn -ttt -i eth0 'tcp'
 ~~~
 
-- ss -ti hiển thị thông tin TCP mở rộng của socket, có thể gồm RTT ước lượng, retransmission và trạng thái điều khiển tắc nghẽn tùy kernel.
-- tcpdump có thể giúp quan sát sequence number, ACK, retransmission, kích thước segment và thời điểm gói đến tại điểm capture.
+- ss -ti displays extended TCP socket info, which may include estimated RTT, retransmissions, and congestion control state depending on the kernel.
+- tcpdump helps inspect sequence numbers, ACKs, retransmissions, segment sizes, and packet arrival deltas at the capture point.
 
-Khi đọc capture, cần nhớ rằng ACK lặp không phải lúc nào cũng chứng minh một segment đã mất; có thể có thay đổi đường đi hoặc gói đến sai thứ tự. Retransmission cũng cần được đối chiếu với sequence number và thời điểm. Capture tại host có thể chịu ảnh hưởng của TSO/GSO/GRO và không phản ánh chính xác từng frame trên dây.
+When reading captures, remember duplicate ACKs do not always prove a segment was lost; path shifts or out-of-order arrivals can also trigger them. Correlate retransmissions with sequence numbers and timestamps. Host captures can be affected by TSO/GSO/GRO and may not reflect exact wire frames.
 
-### 10.3. So sánh trước và sau khi thay đổi
+### 10.3. Comparing Before and After Changes
 
-Khi thử TCP_NODELAY hoặc thay đổi batching, giữ nguyên các điều kiện khác càng nhiều càng tốt. So sánh:
+When testing TCP_NODELAY or changing batching, hold other variables as steady as possible. Compare:
 
-- p50, p95 và p99 latency.
-- Throughput và số thông điệp mỗi giây.
-- Số segment/gói trên mỗi đơn vị dữ liệu hữu ích.
-- Tỷ lệ retransmission và số lần timeout.
-- CPU ở client, server và kernel.
-- Số lần gọi send()/write() và kích thước mỗi lần gửi.
-- Mức độ sử dụng bộ đệm và hàng đợi.
+- p50, p95, and p99 latency.
+- Throughput and messages per second.
+- Segments/packets per unit of useful data.
+- Retransmission rate and timeouts.
+- CPU on client, server, and kernel.
+- Number of send()/write() calls and size per write.
+- Buffer and queue utilization.
 
-Nếu latency giảm nhưng CPU và packet rate tăng mạnh, cần đánh giá trade-off theo mục tiêu dịch vụ. Nếu thay đổi không cải thiện latency, nguyên nhân có thể nằm ở RTT, xử lý ứng dụng, queueing, mất gói hoặc HOL ở một lớp khác.
+If latency drops while CPU and packet rates jump sharply, evaluate the trade-off against service goals. If the change does not improve latency, the cause may lie in RTT, app processing, queuing, packet loss, or HOL at another layer.
 
-## 11. Các cách giảm HOL và kiểm soát độ trễ
+## 11. Ways to Reduce HOL and Control Latency
 
-Không có một giải pháp duy nhất phù hợp mọi trường hợp. Trước hết phải xác định HOL xảy ra ở lớp nào.
+There is no single fix for every case. First identify which layer introduces HOL.
 
-### 11.1. Giảm HOL ở tầng ứng dụng
+### 11.1. Reducing HOL at the Application Layer
 
-- Không để một worker xử lý tuần tự các tác vụ độc lập nếu có thể xử lý song song an toàn.
-- Dùng hàng đợi riêng cho tác vụ có độ ưu tiên hoặc đặc tính thời gian khác nhau.
-- Đặt timeout và giới hạn số tác vụ chờ.
-- Tránh một thông điệp lỗi hoặc quá lớn chặn toàn bộ pipeline.
-- Tách các luồng công việc độc lập khi cần cô lập lỗi và độ trễ.
+- Avoid letting one worker process independent tasks sequentially if safe parallelism is possible.
+- Use separate queues for tasks with different priorities or timing profiles.
+- Set timeouts and cap queued task counts.
+- Prevent one malformed or oversized message from stalling the entire pipeline.
+- Isolate independent workstreams when fault and latency isolation is needed.
 
-Song song hóa cần bảo đảm thứ tự ở những nơi nghiệp vụ yêu cầu, tránh race condition và kiểm soát mức sử dụng CPU, bộ nhớ.
+Parallelization must preserve order where business logic requires it, prevent race conditions, and bound CPU and memory usage.
 
-### 11.2. Giảm tác động của TCP HOL
+### 11.2. Reducing TCP HOL Impact
 
-- Tránh mất gói bằng cách xử lý nguyên nhân nghẽn, lỗi liên kết và hàng đợi quá tải.
-- Dùng giao thức có multiplexing phù hợp với nhu cầu; hiểu rằng HTTP/2 vẫn chịu TCP HOL.
-- Cân nhắc HTTP/3/QUIC khi client, server và hạ tầng hỗ trợ, đồng thời đo lợi ích trên đường truyền thực tế.
-- Tránh mở quá nhiều kết nối TCP như một cách chữa HOL, vì có thể tăng tải và cạnh tranh tài nguyên.
-- Không coi SACK là cơ chế loại bỏ HOL; nó giúp khôi phục mất dữ liệu hiệu quả hơn.
+- Prevent packet loss by fixing congestion causes, link faults, and overloaded queues.
+- Choose a multiplexing protocol suited to your needs; recognize that HTTP/2 still suffers TCP HOL.
+- Consider HTTP/3/QUIC when client, server, and infrastructure support it, and measure actual gains on real paths.
+- Avoid opening excessive TCP connections as a cure-all for HOL, as it increases overhead and resource contention.
+- Do not view SACK as eliminating HOL; it makes recovering lost data more efficient.
 
-### 11.3. Chọn chính sách batching phù hợp
+### 11.3. Choosing Appropriate Batching Policies
 
-- Với luồng dữ liệu lớn, gom dữ liệu theo kích thước có thể giảm overhead.
-- Với ứng dụng tương tác, dùng ngưỡng thời gian ngắn hoặc gửi ngay các thông điệp cần phản hồi nhanh.
-- Giới hạn thời gian tối đa một bản ghi phải chờ trong buffer.
-- Tách dữ liệu ưu tiên cao khỏi batch nền nếu yêu cầu latency khác nhau.
-- Đo p95/p99 sau khi thay đổi, không chỉ đo thông lượng.
+- For large data streams, size-based batching can lower overhead.
+- For interactive apps, use short time thresholds or send latency-sensitive messages immediately.
+- Cap the maximum time a record waits in a buffer.
+- Separate high-priority data from background batches if latency targets differ.
+- Measure p95/p99 after changes, not just throughput.
 
-### 11.4. Chọn tùy chọn TCP có căn cứ
+### 11.4. Choosing TCP Options Based on Evidence
 
-TCP_NODELAY có thể hữu ích cho các thông điệp nhỏ nhạy với độ trễ. TCP_CORK hoặc MSG_MORE có thể hữu ích khi ứng dụng chủ động gửi nhiều phần liên tiếp và muốn kernel gom chúng. Các tùy chọn có tác động khác nhau, một số phụ thuộc nền tảng. Chỉ bật chúng ở nơi có số liệu chứng minh và có kiểm thử tải.
+TCP_NODELAY can help small, latency-sensitive messages. TCP_CORK or MSG_MORE can help when the application explicitly writes consecutive chunks and wants the kernel to coalesce them. Options have different trade-offs and some are platform-specific. Enable them only where metrics justify them and after load testing.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-- **TCP nhận dữ liệu sai thứ tự thì loại bỏ toàn bộ dữ liệu sau:** không chính xác. TCP có thể lưu các segment đến sai thứ tự, nhưng chưa giao byte vượt qua khoảng trống cho ứng dụng.
-- **SACK loại bỏ TCP HOL:** không đúng. SACK hỗ trợ phát hiện và khôi phục mất dữ liệu; TCP vẫn giao luồng byte theo thứ tự.
-- **HTTP/2 không có HOL:** HTTP/2 giảm HOL ở tầng HTTP so với mô hình phản hồi tuần tự, nhưng vẫn chịu HOL của một kết nối TCP.
-- **UDP không bao giờ có HOL:** UDP không tạo HOL do thứ tự luồng byte ở tầng truyền tải; ứng dụng hoặc giao thức xây trên UDP vẫn có thể tạo HOL.
-- **Mỗi lần write() tương ứng một gói TCP:** không đúng. TCP cung cấp luồng byte và có thể gộp hoặc chia dữ liệu độc lập với ranh giới lời gọi.
-- **TCP_NODELAY buộc gửi ngay một packet cho mỗi lần send():** không đúng. Nó tắt Nagle, nhưng không bảo đảm ánh xạ một-một giữa lời gọi ứng dụng và gói trên mạng.
-- **Gộp dữ liệu luôn tốt:** không đúng. Gộp giảm overhead nhưng có thể làm tăng thời gian chờ và tạo burst.
-- **Gói nhỏ luôn làm mạng chậm:** không đúng. Gói nhỏ có thể cần thiết cho tương tác; tác động phụ thuộc packet rate, tốc độ liên kết, tải CPU và yêu cầu độ trễ.
-- **Capture tại máy chủ luôn cho thấy đúng frame trên dây:** không đúng khi offload thay đổi cách dữ liệu được quan sát ở host.
+- **TCP discards all subsequent out-of-order data:** inaccurate. TCP can buffer out-of-order segments, though it holds back delivering bytes past a gap to the application.
+- **SACK eliminates TCP HOL:** incorrect. SACK aids loss detection and recovery; TCP still delivers an ordered byte stream.
+- **HTTP/2 has no HOL:** HTTP/2 reduces HTTP-layer HOL compared to sequential responses, yet still suffers single-TCP-connection HOL.
+- **UDP never has HOL:** UDP introduces no transport byte-stream HOL; applications or protocols built on UDP can still create HOL.
+- **Each write() corresponds to one TCP packet:** incorrect. TCP provides a byte stream and may coalesce or split data regardless of call boundaries.
+- **TCP_NODELAY forces one packet immediately per send():** incorrect. It disables Nagle, yet does not guarantee a one-to-one mapping between application calls and network packets.
+- **Coalescing data is always better:** incorrect. Coalescing cuts overhead but can raise wait latency and create bursts.
+- **Small packets always slow down the network:** incorrect. Small packets may be necessary for interactivity; impact depends on packet rate, link speed, CPU load, and latency targets.
+- **Host captures always show exact wire frames:** incorrect when offloads alter how data is observed on the host.
 
-## 13. Checklist thiết kế và vận hành
+## 13. Design and Operations Checklist
 
-Khi phân tích một ứng dụng có độ trễ cao, hãy kiểm tra:
+When analyzing a high-latency application, check:
 
-- [ ] Đã xác định HOL xảy ra ở hàng đợi ứng dụng, tầng truyền tải, giao thức ứng dụng hay hàng đợi mạng.
-- [ ] Đã xác định giao thức dùng TCP, UDP thuần hay giao thức khác xây trên UDP.
-- [ ] Đã kiểm tra mất gói, retransmission, RTT, ACK và trạng thái cửa sổ TCP.
-- [ ] Đã xem xét liệu nhiều stream logic có dùng chung một luồng TCP hay không.
-- [ ] Đã kiểm tra batching ở ứng dụng và thời gian tối đa dữ liệu chờ trong buffer.
-- [ ] Đã xác định Nagle, delayed ACK và tùy chọn socket có ảnh hưởng trong workload thực tế không.
-- [ ] Đã phân biệt TCP_NODELAY với các cơ chế Linux như TCP_CORK và MSG_MORE.
-- [ ] Đã xem xét MTU, MSS, tunnel và khả năng phân mảnh.
-- [ ] Đã tính đến TSO, GSO, GRO hoặc LRO khi phân tích packet capture.
-- [ ] Đã đo p50, p95, p99 latency cùng throughput, packet rate và CPU.
-- [ ] Đã kiểm thử dưới tải, có mất gói và trên đường truyền gần với môi trường triển khai.
+- [ ] Identified whether HOL occurs in application queues, transport layer, application protocol, or network queues.
+- [ ] Identified whether the protocol uses TCP, raw UDP, or another protocol built over UDP.
+- [ ] Checked packet loss, retransmissions, RTT, ACKs, and TCP window state.
+- [ ] Examined whether multiple logical streams share a single TCP stream.
+- [ ] Checked application-layer batching and maximum buffer wait time.
+- [ ] Determined whether Nagle, delayed ACK, and socket options affect the real workload.
+- [ ] Distinguished TCP_NODELAY from Linux-specific mechanisms like TCP_CORK and MSG_MORE.
+- [ ] Accounted for MTU, MSS, tunnels, and potential fragmentation.
+- [ ] Accounted for TSO, GSO, GRO, or LRO when analyzing packet captures.
+- [ ] Measured p50, p95, p99 latency alongside throughput, packet rate, and CPU.
+- [ ] Tested under load, packet loss, and path conditions close to deployment environments.
 
-## 14. Kết luận
+## 14. Summary
 
-HOL là hiện tượng một đơn vị dữ liệu hoặc công việc phải chờ đơn vị đứng trước, có thể xuất hiện ở ứng dụng, TCP, giao thức ứng dụng hoặc hàng đợi mạng. TCP bảo đảm luồng byte có thứ tự nên một khoảng trống do mất segment có thể chặn dữ liệu phía sau. UDP không áp đặt thứ tự ở tầng truyền tải, nhưng ứng dụng vẫn có thể tự tạo cơ chế chờ theo thứ tự. QUIC giảm HOL giữa các stream bằng cách duy trì thứ tự riêng cho từng stream, dù các stream vẫn chia sẻ tài nguyên và điều khiển tắc nghẽn của kết nối.
+HOL occurs when a unit of data or work must wait behind an earlier unit, and can appear in applications, TCP, application protocols, or network queues. Because TCP guarantees an ordered byte stream, a gap from a lost segment can stall subsequent data. UDP imposes no transport-layer ordering, though applications can introduce ordering waits themselves. QUIC reduces inter-stream HOL by maintaining independent ordering per stream, even though streams still share connection resources and congestion control.
 
-Gộp dữ liệu và gói nhỏ là một bài toán cân bằng. Batching, Nagle và các cơ chế offload có thể giảm số gói, overhead và chi phí xử lý; đổi lại, việc chờ gom dữ liệu có thể làm tăng độ trễ. Thiết kế tốt cần xác định đúng lớp gây chờ, chọn chính sách gửi phù hợp với đặc tính workload và đo đồng thời độ trễ, thông lượng, packet rate cùng tải xử lý.
+Data coalescing and small packets represent a trade-off. Batching, Nagle, and offloads can reduce packet counts, overhead, and CPU cost; conversely, waiting to coalesce can increase latency. Good design pinpoints the exact layer causing waiting, selects sending policies matched to workload characteristics, and measures latency, throughput, packet rate, and processing load together.

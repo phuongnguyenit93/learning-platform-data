@@ -1,18 +1,18 @@
-# Thứ tự tín hiệu không thay thế an toàn truy cập giữa nhiều luồng
+# Signal Ordering Does Not Replace Multithreaded Access Safety
 
-Reactive Streams yêu cầu các tín hiệu gửi đến cùng một subscriber phải được tuần tự hóa: hai callback của cùng subscription không được chồng lấn và tín hiệu sau phải có thứ tự quan sát phù hợp với tín hiệu trước. Quy tắc này giúp subscriber đọc được một chuỗi tín hiệu có trật tự. Tuy nhiên, nó không làm cho mọi dữ liệu mà ứng dụng chia sẻ giữa các thread trở nên an toàn.
+Reactive Streams requires signals delivered to the same subscriber to be serialized: two callbacks on the same subscription must not overlap, and later signals must observe updates from earlier signals in order. This rule helps a subscriber read an orderly sequence of signals. However, it does not make all data that an application shares across threads safe.
 
-Trong Reactor, một pipeline có thể chuyển việc thực thi qua nhiều scheduler, chạy nhiều publisher con đồng thời bằng flatMap, hoặc chia dữ liệu thành nhiều rail bằng parallel(). Mỗi subscriber vẫn phải nhận tín hiệu theo hợp đồng, nhưng các tác vụ bên trong những nhánh khác nhau, những subscription khác nhau hoặc các callback tự tạo có thể chạy đồng thời. Nếu chúng cùng đọc và ghi một đối tượng mutable, race condition vẫn có thể xảy ra.
+In Reactor, a pipeline can shift execution across multiple schedulers, run multiple inner publishers concurrently via flatMap, or split data into multiple rails via parallel(). Each subscriber must still receive signals according to the contract, yet tasks inside different branches, different subscriptions, or custom callbacks can run concurrently. If they read and write the same mutable object simultaneously, race conditions can still occur.
 
-Bài học này giải thích ranh giới giữa thứ tự tín hiệu và thread safety, cách nhận diện trạng thái dùng chung, và cách chọn dữ liệu bất biến, operator tuần tự, atomic variable hoặc cơ chế đồng bộ phù hợp.
+This lesson explains the boundary between signal ordering and thread safety, how to identify shared state, and how to choose immutable data, sequential operators, atomic variables, or appropriate synchronization mechanisms.
 
-## 1. Tuần tự hóa tín hiệu có ý nghĩa gì?
+## 1. What does signal serialization mean?
 
-Một subscriber Reactive Streams nhận tín hiệu qua các callback onSubscribe, onNext, onError và onComplete. Theo hợp đồng, các lời gọi tín hiệu tới cùng subscriber phải được tuần tự hóa. Nói cách khác, một callback không được chạy chồng lên callback khác của cùng subscriber; quan hệ thứ tự giữa các tín hiệu phải được duy trì.
+A Reactive Streams subscriber receives signals through the callbacks onSubscribe, onNext, onError, and onComplete. By contract, signal invocations on the same subscriber must be serialized. In other words, one callback must not run concurrently with another callback of the same subscriber; the ordering relationship between signals must be preserved.
 
-Trong định nghĩa của Reactive Streams, tín hiệu được xem là tuần tự khi các lời gọi không chồng lấn và có quan hệ happens-before. Vì vậy, nếu một subscriber cập nhật state chỉ được truy cập trong các callback tín hiệu của chính subscription đó, callback tiếp theo có thể quan sát các cập nhật trước. Bảo đảm này không tự mở rộng sang thread bên ngoài, subscription khác hoặc các inner task đang chạy đồng thời.
+In the Reactive Streams specification, signals are serialized when invocations are non-overlapping and have a happens-before relationship. Thus, if a subscriber updates state accessed only within the signal callbacks of that same subscription, the next callback can observe prior updates. This guarantee does not automatically extend to external threads, other subscriptions, or inner tasks running concurrently.
 
-Ví dụ một subscription có thể quan sát:
+For example, a subscription might observe:
 
     onSubscribe
        |
@@ -25,25 +25,25 @@ Ví dụ một subscription có thể quan sát:
        v
     onComplete
 
-Subscriber không phải xử lý đồng thời onNext(A) và onNext(B) của cùng subscription. Publisher có thể dùng nhiều thread nội bộ, nhưng phải bảo đảm các tín hiệu đi đến subscriber tuân thủ hợp đồng tuần tự.
+The subscriber does not have to handle onNext(A) and onNext(B) concurrently on the same subscription. A publisher may use multiple threads internally, but it must ensure signals arriving at the subscriber obey the serialization contract.
 
-Quy tắc này rất quan trọng cho logic nằm ngay trong callback của một subscriber. Nếu callback cập nhật một biến thuộc riêng subscription và không có tác vụ khác truy cập biến đó đồng thời, việc xử lý tuần tự giúp trạng thái tiến triển theo thứ tự tín hiệu.
+This rule is vital for logic residing directly inside a subscriber's callbacks. If a callback updates a variable belonging solely to the subscription and no other task accesses it concurrently, sequential delivery allows state to progress in signal order.
 
-Nhưng quy tắc chỉ nói về tín hiệu được gửi đến một subscriber. Nó không khẳng định rằng:
+Yet the rule speaks only about signals delivered to one subscriber. It does not claim that:
 
-- Tất cả operator trong pipeline luôn chạy trên một thread duy nhất.
-- Các inner publisher của flatMap thực thi tuần tự.
-- Nhiều subscriber cùng đăng ký một publisher sẽ dùng chung một thread.
-- Callback hoặc task do ứng dụng tự tạo sẽ được tuần tự hóa cùng tín hiệu.
-- Một đối tượng mutable được chia sẻ ra ngoài pipeline sẽ tự động an toàn.
+- All operators in a pipeline always run on a single thread.
+- Inner publishers of flatMap execute sequentially.
+- Multiple subscribers subscribing to the same publisher share a single thread.
+- Application-created callbacks or tasks are serialized with the signals.
+- A mutable object shared outside the pipeline is automatically safe.
 
-Đây là ranh giới cần giữ rõ khi thiết kế trạng thái trong ứng dụng reactive.
+This is the boundary to maintain clearly when designing state in reactive applications.
 
-## 2. Thứ tự tín hiệu và thread safety là hai thuộc tính khác nhau
+## 2. Signal ordering and thread safety are two distinct properties
 
-Thứ tự tín hiệu mô tả thứ tự và tính không chồng lấn của các callback mà một subscriber quan sát. Thread safety mô tả việc nhiều thread truy cập dữ liệu dùng chung mà không làm hỏng invariant hoặc tạo ra kết quả không nhất quán.
+Signal ordering describes the order and non-overlapping nature of callbacks observed by a subscriber. Thread safety describes multiple threads accessing shared data without corrupting invariants or producing inconsistent results.
 
-Một đoạn mã có thể nhận tín hiệu tuần tự nhưng vẫn không thread-safe nếu thread khác cùng sửa dữ liệu:
+Code can receive serialized signals and still not be thread-safe if another thread modifies the same data:
 
     List<String> sharedNames = new ArrayList<>();
 
@@ -52,12 +52,12 @@ Một đoạn mã có thể nhận tín hiệu tuần tự nhưng vẫn không t
 
     names.subscribe();
 
-    // Một thread khác cũng có thể sửa sharedNames tại đây.
+    // Another thread can also modify sharedNames here.
     sharedNames.add("external");
 
-Các callback của subscription có thể được tuần tự hóa, nhưng thread thực thi đoạn sharedNames.add("external") không thuộc hợp đồng tín hiệu của subscription. Hai thao tác có thể xảy ra đồng thời trên ArrayList, dẫn đến race condition hoặc trạng thái không mong muốn.
+The subscription callbacks may be serialized, but the thread executing sharedNames.add("external") is not part of the subscription's signal contract. Both operations can occur concurrently on the ArrayList, leading to a race condition or unexpected state.
 
-Ngay cả khi không có thread bên ngoài, nhiều subscription vào cùng publisher có thể chạy đồng thời:
+Even without an external thread, multiple subscriptions to the same publisher can run concurrently:
 
     Flux<String> source = nameSource
         .doOnNext(sharedNames::add);
@@ -65,23 +65,23 @@ Ngay cả khi không có thread bên ngoài, nhiều subscription vào cùng pub
     source.subscribe();
     source.subscribe();
 
-Hai subscription có vòng đời độc lập. Tín hiệu trong từng subscription được tuần tự hóa riêng, nhưng callback của subscriber thứ nhất có thể chạy đồng thời với callback của subscriber thứ hai. Cả hai cùng ghi vào một ArrayList nên cấu trúc này không an toàn.
+The two subscriptions have independent lifecycles. Signals within each subscription are serialized separately, but the first subscriber's callback can run concurrently with the second subscriber's callback. Both write to the same ArrayList, so this structure is unsafe.
 
-| Phạm vi truy cập | Điều hợp đồng bảo đảm | Rủi ro còn lại |
+| Access scope | What the contract guarantees | Remaining risk |
 |---|---|---|
-| Callback của cùng subscriber | Tín hiệu được tuần tự hóa | Thread khác ngoài subscription vẫn có thể truy cập cùng state |
-| Hai subscription khác nhau | Mỗi subscription có thứ tự tín hiệu riêng | Callback giữa hai subscription có thể chạy đồng thời |
-| Hai inner publisher trong flatMap | Tín hiệu downstream được điều phối theo hợp đồng | Công việc và side effect trong các inner publisher có thể chạy đồng thời |
-| Các rail của parallel() | Mỗi rail xử lý phần việc của nó | Nhiều rail có thể truy cập cùng đối tượng mutable |
-| Task tự tạo bằng executor hoặc scheduler | Không tự động thuộc chuỗi tín hiệu | Phải quản lý đồng bộ và vòng đời riêng |
+| Callbacks of the same subscriber | Signals are serialized | Other threads outside the subscription can still access the same state |
+| Two different subscriptions | Each subscription has its own signal ordering | Callbacks across the two subscriptions can run concurrently |
+| Two inner publishers in flatMap | Downstream signals are coordinated per contract | Work and side effects inside inner publishers can run concurrently |
+| Rails of parallel() | Each rail processes its share of work | Multiple rails can access the same mutable object |
+| Tasks created manually via executor or scheduler | Not automatically part of the signal chain | Must manage synchronization and lifecycle separately |
 
-## 3. Backpressure không phải cơ chế khóa dữ liệu
+## 3. Backpressure is not a data-locking mechanism
 
-Backpressure giới hạn số phần tử publisher được phép phát theo nhu cầu request(n) của subscriber. Nó giúp điều tiết tốc độ truyền dữ liệu và giới hạn lượng công việc được đưa xuống một ranh giới subscription.
+Backpressure bounds how many elements a publisher may emit based on the subscriber's request(n) demand. It regulates data flow rate and limits the amount of work pushed across a subscription boundary.
 
-Backpressure không khóa đối tượng, không bảo vệ cấu trúc dữ liệu và không làm thao tác read-modify-write trở thành nguyên tử.
+Backpressure does not lock objects, protect data structures, or make read-modify-write operations atomic.
 
-Ví dụ, dù subscriber chỉ yêu cầu một phần tử mỗi lần, hai subscription vẫn có thể cùng tăng một bộ đếm dùng chung:
+For example, even if a subscriber requests only one element at a time, two subscriptions can still increment a shared counter concurrently:
 
     AtomicInteger total = new AtomicInteger();
 
@@ -91,18 +91,18 @@ Ví dụ, dù subscriber chỉ yêu cầu một phần tử mỗi lần, hai sub
     counted.subscribe();
     counted.subscribe();
 
-Ở đây AtomicInteger làm phép tăng an toàn giữa các thread. Điều đó đến từ semantics của atomic variable, không phải từ backpressure. Nếu thay nó bằng int hoặc ArrayList dùng chung, việc giới hạn demand không tự sửa được race condition.
+Here AtomicInteger makes increments safe across threads. That comes from atomic variable semantics, not from backpressure. Replacing it with a shared int or ArrayList while limiting demand will not fix the race condition.
 
-Hãy chọn riêng hai cơ chế:
+Keep the two mechanisms separate:
 
-- Dùng backpressure để điều tiết số lượng và nhịp dữ liệu.
-- Dùng dữ liệu bất biến, ownership rõ ràng, atomic hoặc synchronization để bảo vệ trạng thái dùng chung.
+- Use backpressure to regulate data volume and pace.
+- Use immutable data, clear ownership, atomics, or synchronization to protect shared state.
 
-## 4. Scheduler có thể thay đổi thread thực thi
+## 4. Schedulers can change the execution thread
 
-Reactor dùng Scheduler để điều khiển nơi và thời điểm thực thi. Một pipeline có thể bắt đầu trên thread gọi subscribe, chuyển sang scheduler khác bằng publishOn, hoặc chuyển quá trình subscribe vào nguồn bằng subscribeOn.
+Reactor uses Scheduler to control where and when execution occurs. A pipeline can start on the thread calling subscribe, switch to another scheduler with publishOn, or move subscription into the source with subscribeOn.
 
-Ví dụ:
+For example:
 
     Flux<Result> results =
         source
@@ -110,23 +110,23 @@ Ví dụ:
             .publishOn(Schedulers.parallel())
             .map(this::calculate);
 
-Các toán tử trước publishOn xử lý theo thread thực thi upstream. Các toán tử sau publishOn xử lý tín hiệu downstream trên scheduler đã chọn. Với một subscription, Reactor vẫn bảo đảm tín hiệu downstream được tuần tự hóa, nhưng thread thực thi có thể khác thread phát nguồn.
+Operators before publishOn process on the upstream execution thread. Operators after publishOn process downstream signals on the chosen scheduler. For a single subscription, Reactor still guarantees downstream signals are serialized, though the execution thread may differ from the emitting thread.
 
-subscribeOn có tác động khác:
+subscribeOn has a different effect:
 
     Mono<Document> document =
         Mono.fromCallable(() -> blockingClient.load(id))
             .subscribeOn(Schedulers.boundedElastic());
 
-Nó điều khiển nơi subscription và nguồn bắt đầu thực thi. Nó không có nghĩa mọi operator ở mọi vị trí trong pipeline đều được chuyển sang một thread cố định.
+It controls where subscription and the source begin executing. It does not mean every operator at every point in the pipeline is pinned to one fixed thread.
 
-Một scheduler có pool nhiều thread không đồng nghĩa một subscription được xử lý đồng thời tại cùng một callback. Nhưng các subscription khác nhau và các tác vụ độc lập có thể dùng những thread khác nhau. Vì vậy, không dùng tên scheduler để suy ra rằng một đối tượng chia sẻ đã an toàn.
+A scheduler backed by a multi-thread pool does not mean a single subscription runs concurrently at the same callback. However, different subscriptions and independent tasks can use different threads. Therefore, do not infer from a scheduler's name that a shared object is safe.
 
-## 5. flatMap có thể chạy nhiều công việc con đồng thời
+## 5. flatMap can run multiple inner tasks concurrently
 
-flatMap chuyển mỗi phần tử nguồn thành một publisher con và cho phép các publisher con hoạt động đồng thời. Đây là cách hữu ích để tăng thông lượng khi gọi nhiều dịch vụ hoặc thực hiện I/O bất đồng bộ.
+flatMap turns each source element into an inner publisher and allows inner publishers to be active concurrently. This is a useful way to increase throughput when calling multiple services or performing asynchronous I/O.
 
-Ví dụ:
+For example:
 
     AtomicInteger completed = new AtomicInteger();
 
@@ -139,47 +139,47 @@ Ví dụ:
             8
         );
 
-Tham số 8 giới hạn số inner publisher được subscribe đồng thời. Các lời gọi remoteService.execute có thể hoàn tất trên những thread khác nhau. Mỗi nhánh có thể thực hiện callback doOnNext ở thread riêng.
+The argument 8 bounds how many inner publishers are subscribed concurrently. Calls to remoteService.execute may complete on different threads. Each branch can execute its doOnNext callback on a separate thread.
 
-Nếu thay AtomicInteger bằng một biến int dùng chung:
+If AtomicInteger is replaced with a shared int variable:
 
     int completed = 0;
 
-    // Không an toàn nếu nhiều inner publisher cập nhật đồng thời.
+    // Unsafe if multiple inner publishers update concurrently.
     Flux<Result> results =
         requests.flatMap(request ->
             remoteService.execute(request)
                 .doOnNext(result -> completed++)
         );
 
-thì thao tác completed++ không nguyên tử. Nó gồm đọc giá trị, cộng một và ghi lại. Hai thread có thể cùng đọc một giá trị rồi ghi cùng kết quả, làm mất một lần tăng.
+then completed++ is not atomic. It consists of reading the value, adding one, and writing it back. Two threads can read the same value and write back the same result, losing an increment.
 
-Giới hạn concurrency thấp hơn chỉ giảm số nhánh hoạt động đồng thời; nó không biến biến mutable thành thread-safe. Ngay cả concurrency bằng một cũng không bảo vệ state nếu một thread bên ngoài hoặc subscription khác cùng truy cập.
+Lowering the concurrency limit only reduces how many branches run simultaneously; it does not make a mutable variable thread-safe. Even a concurrency of one does not protect state if an external thread or another subscription accesses it too.
 
-## 6. flatMap, flatMapSequential và concatMap
+## 6. flatMap, flatMapSequential, and concatMap
 
-Các operator ghép publisher con có chính sách concurrency và thứ tự đầu ra khác nhau:
+Operators that merge inner publishers have different concurrency and output-ordering policies:
 
-| Operator | Thực thi inner publisher | Thứ tự đầu ra | Side effect trong inner |
+| Operator | Inner publisher execution | Output order | Side effects inside inner |
 |---|---|---|---|
-| flatMap | Có thể đồng thời | Theo thời điểm inner phát | Có thể chạy đồng thời |
-| flatMapSequential | Có thể đồng thời | Giữ thứ tự theo phần tử nguồn | Vẫn có thể chạy đồng thời |
-| concatMap | Tuần tự, chờ inner trước hoàn tất | Theo thứ tự nguồn | Không chồng lấn giữa các inner do operator này điều phối |
+| flatMap | Can run concurrently | In order inner signals emit | Can run concurrently |
+| flatMapSequential | Can run concurrently | Preserves source element order | Can still run concurrently |
+| concatMap | Sequential, waits for previous inner to complete | Follows source order | Non-overlapping across inners coordinated by this operator |
 
-Nếu nghiệp vụ yêu cầu cập nhật một state tuần tự theo từng phần tử, concatMap thường là lựa chọn rõ ràng:
+If business logic requires updating state sequentially per element, concatMap is usually the clear choice:
 
     Mono<Void> updateInOrder =
         events.concatMap(event ->
             stateRepository.apply(event)
         ).then();
 
-flatMapSequential giữ thứ tự phát kết quả downstream, nhưng các inner publisher vẫn có thể thực thi đồng thời. Không dùng nó như một khóa bảo vệ state mutable mà các inner publisher cùng sửa.
+flatMapSequential preserves downstream emission order, yet inner publishers can still execute concurrently. Do not use it as a lock protecting mutable state modified by inner publishers.
 
-concatMap cũng không bảo vệ state khỏi thread khác, subscription khác hoặc callback tự tạo. Nó chỉ tuần tự hóa việc xử lý inner publisher trong chuỗi mà operator quản lý.
+concatMap also does not protect state from other threads, other subscriptions, or manually spawned callbacks. It only serializes inner publisher processing within the chain that this operator manages.
 
-## 7. parallel() tạo nhiều rail thực thi
+## 7. parallel() creates multiple execution rails
 
-Reactor có thể chia một Flux thành nhiều rail để xử lý song song:
+Reactor can split a Flux into multiple rails for parallel processing:
 
     Flux<Integer> values =
         Flux.range(1, 100);
@@ -191,9 +191,9 @@ Reactor có thể chia một Flux thành nhiều rail để xử lý song song:
             .map(this::cpuIntensiveWork)
             .sequential();
 
-Các phần tử được phân phối qua nhiều rail; mỗi rail có thể chạy trên một worker khác nhau. Khi operator map thực hiện side effect lên một đối tượng dùng chung, các rail có thể truy cập đối tượng đó đồng thời.
+Elements are distributed across multiple rails; each rail can run on a different worker. When the map operator performs a side effect on a shared object, rails can access that object concurrently.
 
-Ví dụ không an toàn:
+Unsafe example:
 
     List<Integer> shared = new ArrayList<>();
 
@@ -205,9 +205,9 @@ Ví dụ không an toàn:
         .then()
         .subscribe();
 
-ArrayList không hỗ trợ nhiều thread thêm phần tử đồng thời. Việc gọi sequential() phía sau không thể làm cho các lần add đã xảy ra song song trở thành an toàn; operator này ghép các rail về một Flux ở phía sau nó.
+ArrayList does not support multiple threads adding elements concurrently. Calling sequential() afterward cannot make earlier parallel add calls safe; that operator merges rails back into one Flux downstream of it.
 
-Có thể tránh side effect dùng chung bằng cách giữ phép biến đổi thuần rồi thu thập kết quả sau khi đã ghép rail:
+You can avoid shared side effects by keeping transformations pure and collecting results after the rails are merged:
 
     Mono<List<Integer>> collected =
         Flux.range(1, 100)
@@ -217,11 +217,11 @@ Có thể tránh side effect dùng chung bằng cách giữ phép biến đổi 
             .sequential()
             .collectList();
 
-Trong ví dụ này, các phép tính trên từng phần tử chạy song song, còn việc thu thập vào danh sách được thực hiện ở downstream sau khi các rail đã được ghép. Nếu cần giữ thứ tự đầu vào, hãy chọn operator và chiến lược ghép phù hợp; parallel() không mặc định bảo toàn thứ tự phát ban đầu.
+In this example, per-element computations run in parallel, while collecting into a list happens downstream after the rails have been merged. If input order must be preserved, choose an appropriate operator and merging strategy; parallel() does not preserve original emission order by default.
 
-## 8. Dùng dữ liệu bất biến và phép biến đổi thuần
+## 8. Use immutable data and pure transformations
 
-Cách đơn giản nhất để giảm rủi ro chia sẻ state là không sửa đối tượng dùng chung. Thay vì cập nhật một object mutable, hãy tạo giá trị mới từ giá trị cũ:
+The simplest way to reduce shared-state risk is to avoid mutating shared objects. Instead of updating a mutable object, create a new value from the old one:
 
     record AccountState(
         String accountId,
@@ -240,9 +240,9 @@ Cách đơn giản nhất để giảm rủi ro chia sẻ state là không sửa
         );
     }
 
-Hàm apply nhận state và delta rồi trả về state mới. Nếu không có side effect và đầu vào không bị thay đổi, cùng một cặp đầu vào luôn tạo cùng kết quả. Ta có thể kiểm thử hàm độc lập và ghép nó vào pipeline.
+The apply function takes a state and a delta and returns a new state. With no side effects and unmodified inputs, the same pair of inputs always produces the same result. We can test the function independently and compose it into a pipeline.
 
-Với event stream cần tính trạng thái tích lũy, scan biểu diễn phép chuyển state theo từng tín hiệu:
+For event streams needing accumulated state, scan expresses the state transition per signal:
 
     Flux<AccountState> states =
         accountEvents.scan(
@@ -250,13 +250,13 @@ Với event stream cần tính trạng thái tích lũy, scan biểu diễn phé
             (state, event) -> apply(state, event.deltaCents())
         );
 
-Accumulator của scan được cập nhật theo thứ tự tín hiệu mà operator quan sát trong subscription. Nếu đặt scan sau một flatMap có inner publisher đồng thời, thứ tự state sẽ dựa trên thứ tự phần tử đi ra từ flatMap, không nhất thiết là thứ tự event ban đầu. Nếu nghiệp vụ yêu cầu thứ tự nguồn, cần giữ thứ tự trước khi cập nhật state, chẳng hạn dùng concatMap hoặc sắp xếp theo sequence có quy tắc rõ ràng.
+The scan accumulator updates in the order of signals observed by the operator in that subscription. If scan is placed after a flatMap with concurrent inner publishers, state order reflects the order elements leave flatMap, not necessarily the original event order. If business logic requires source order, preserve order before updating state, such as using concatMap or sorting with an explicit sequence rule.
 
-## 9. State riêng cho mỗi subscription
+## 9. Per-subscription state
 
-Một publisher có thể được subscribe nhiều lần. Nếu mỗi subscriber cần bộ đếm, accumulator hoặc buffer riêng, hãy tạo state trong phạm vi subscription thay vì giữ nó ở biến dùng chung lúc assembly.
+A publisher can be subscribed to multiple times. If each subscriber needs its own counter, accumulator, or buffer, create state within the subscription scope rather than keeping it in a shared assembly-time variable.
 
-Ví dụ:
+For example:
 
     Flux<Long> perSubscriberSequence =
         Flux.defer(() -> {
@@ -266,19 +266,19 @@ Ví dụ:
             );
         });
 
-Mỗi lần subscribe, defer tạo một AtomicLong mới. Các subscription không dùng chung bộ đếm.
+On each subscribe, defer creates a new AtomicLong. Subscriptions do not share the counter.
 
-Nếu state chỉ được cập nhật theo tín hiệu tuần tự trong một subscription, có thể dùng state local trong defer và phép biến đổi thuần mà không cần atomic. Atomic chỉ cần thiết khi state đó thực sự được truy cập từ nhiều thread đồng thời.
+If state is updated only along serialized signals within a single subscription, local state inside defer and pure transformations can be used without atomics. Atomics are only necessary when that state is genuinely accessed from multiple threads concurrently.
 
-Một cách khác là dùng Flux.generate khi mỗi subscription cần một bộ sinh state đồng bộ, hoặc scan khi state được suy ra từ chuỗi sự kiện. Chọn operator theo ngữ nghĩa của nguồn; đừng dùng một biến toàn cục chỉ để lưu state của một subscriber.
+Another option is Flux.generate when each subscription needs a synchronous stateful generator, or scan when state is derived from an event sequence. Choose operators matching source semantics; never use a global variable just to hold one subscriber's state.
 
-## 10. Khi nào cần Atomic, synchronized hoặc concurrent collection?
+## 10. When are Atomic, synchronized, or concurrent collections needed?
 
-Nếu state thật sự được chia sẻ giữa nhiều thread hoặc nhiều subscription, hãy chọn công cụ theo invariant cần bảo vệ.
+If state is genuinely shared across threads or subscriptions, choose tools matching the invariant to protect.
 
-### 10.1. Atomic variable cho một giá trị độc lập
+### 10.1. Atomic variables for an independent value
 
-AtomicInteger, AtomicLong và các lớp atomic khác cung cấp thao tác nguyên tử cho một biến:
+AtomicInteger, AtomicLong, and other atomic classes provide atomic operations for a single variable:
 
     AtomicLong processed = new AtomicLong();
 
@@ -287,13 +287,13 @@ AtomicInteger, AtomicLong và các lớp atomic khác cung cấp thao tác nguy�
             processed.incrementAndGet()
         );
 
-Phép tăng được phối hợp an toàn giữa các thread. Atomic phù hợp với bộ đếm, sequence đơn giản hoặc cập nhật một tham chiếu bằng compare-and-set.
+Increments are coordinated safely across threads. Atomics fit counters, simple sequences, or updating a single reference via compare-and-set.
 
-Atomic trên một field không tự bảo vệ invariant gồm nhiều field. Nếu cần cập nhật balance và version như một đơn vị nhất quán, hai atomic riêng biệt không bảo đảm cả cặp thay đổi cùng lúc.
+An atomic on one field does not automatically protect a multi-field invariant. If balance and version must update as a consistent unit, two separate atomics do not guarantee the pair changes together.
 
-### 10.2. synchronized hoặc Lock cho invariant nhiều thao tác
+### 10.2. synchronized or Lock for multi-operation invariants
 
-Khi nhiều thao tác phải được thực hiện như một đơn vị, dùng khóa:
+When multiple operations must execute as a single unit, use a lock:
 
     class SharedAccount {
         private long balanceCents;
@@ -313,22 +313,22 @@ Khi nhiều thao tác phải được thực hiện như một đơn vị, dùng
         }
     }
 
-Khóa bảo đảm cập nhật và đọc snapshot dùng cùng một vùng đồng bộ. Tuy nhiên, không giữ khóa trong lúc gọi I/O blocking hoặc chờ một publisher hoàn tất; điều đó có thể làm nghẽn thread và gây deadlock.
+The lock ensures updates and snapshot reads use the same synchronization region. However, do not hold locks while performing blocking I/O or awaiting a publisher; doing so can stall threads and cause deadlocks.
 
-### 10.3. Concurrent collection cho cấu trúc dùng chung
+### 10.3. Concurrent collections for shared structures
 
-Nếu nhiều thread cần thêm hoặc đọc phần tử, dùng cấu trúc phù hợp như ConcurrentHashMap, ConcurrentLinkedQueue hoặc một collection concurrent khác:
+If multiple threads need to insert or read elements, use an appropriate structure such as ConcurrentHashMap, ConcurrentLinkedQueue, or another concurrent collection:
 
     Queue<Event> observed = new ConcurrentLinkedQueue<>();
 
     Flux<Event> events =
         source.doOnNext(observed::offer);
 
-Concurrent collection bảo vệ thao tác cấu trúc của collection. Nếu giá trị bên trong map hoặc queue là object mutable, việc cập nhật object đó vẫn cần cơ chế an toàn riêng. Ví dụ, ConcurrentHashMap<String, AccountState> không tự làm cho một AccountState mutable trở nên thread-safe.
+Concurrent collections protect structural operations of the collection. If values stored inside the map or queue are mutable objects, updating those objects still requires its own safety mechanism. For example, ConcurrentHashMap<String, AccountState> does not automatically make a mutable AccountState thread-safe.
 
-### 10.4. volatile chỉ bảo đảm visibility
+### 10.4. volatile guarantees visibility only
 
-volatile giúp thread đọc nhìn thấy giá trị mới nhất được ghi theo quy tắc Java Memory Model. Nó không biến phép count++ thành nguyên tử và không bảo vệ invariant nhiều field.
+volatile ensures a reading thread sees the latest written value under Java Memory Model rules. It does not make count++ atomic and does not protect multi-field invariants.
 
     private volatile boolean stopped;
 
@@ -336,39 +336,39 @@ volatile giúp thread đọc nhìn thấy giá trị mới nhất được ghi t
         stopped = true;
     }
 
-Một cờ dừng đơn giản có thể dùng volatile. Nhưng nếu nhiều thread đồng thời tăng một counter, hãy dùng atomic hoặc khóa.
+A simple stop flag can use volatile. But if multiple threads concurrently increment a counter, use atomics or locks.
 
-## 11. Tránh chia sẻ side effect giữa các subscriber
+## 11. Avoid sharing side effects across subscribers
 
-Các operator side effect như doOnNext, doOnError và doFinally hữu ích để quan sát pipeline. Nhưng callback của chúng vẫn chạy trong ngữ cảnh thread và subscription nơi tín hiệu đi qua.
+Side-effect operators such as doOnNext, doOnError, and doFinally are useful for observing pipelines. Yet their callbacks still run in the thread and subscription context where the signal passes through.
 
-Ví dụ:
+For example:
 
     List<String> audit = new ArrayList<>();
 
     Flux<String> pipeline =
         source.doOnNext(audit::add);
 
-Nếu pipeline được subscribe từ nhiều nơi, nhiều subscription có thể ghi vào audit đồng thời. Có thể thay collection bằng concurrent collection nếu audit chỉ là quan sát trong bộ nhớ:
+If the pipeline is subscribed to from multiple places, multiple subscriptions can write to audit concurrently. The collection can be replaced with a concurrent collection if audit is purely in-memory observation:
 
     Queue<String> audit = new ConcurrentLinkedQueue<>();
 
-Tuy nhiên, nếu audit là dữ liệu nghiệp vụ phải được lưu bền vững, nên ghép thao tác ghi vào pipeline:
+However, if audit is business data that must be durably persisted, compose the write into the pipeline:
 
     Flux<Event> persisted =
         source.concatMap(event ->
             auditRepository.save(event).thenReturn(event)
         );
 
-concatMap tuần tự hóa các thao tác lưu trong subscription này. Nếu nhiều subscription cùng ghi vào kho dữ liệu, tính nhất quán vẫn cần được bảo vệ ở database bằng transaction, constraint hoặc khóa phù hợp.
+concatMap serializes save operations within this subscription. If multiple subscriptions write to the data store simultaneously, consistency must still be protected at the database via transactions, constraints, or appropriate locks.
 
-Đừng gọi subscribe() bên trong doOnNext để khởi chạy một side effect khác. Điều đó tạo subscription tách rời, làm mất khả năng phối hợp lỗi, cancellation và backpressure với pipeline chính.
+Do not call subscribe() inside doOnNext to launch another side effect. Doing so creates a detached subscription, losing error, cancellation, and backpressure coordination with the main pipeline.
 
-## 12. Chia sẻ publisher không có nghĩa chia sẻ state an toàn
+## 12. Sharing a publisher does not mean safe state sharing
 
-Các operator như share() hoặc publish().refCount() cho phép nhiều subscriber dùng chung một subscription upstream. Chúng giúp tránh tạo nhiều lần kết nối nguồn, nhưng không tự bảo vệ mọi object mà downstream dùng chung.
+Operators such as share() or publish().refCount() allow multiple subscribers to share a single upstream subscription. They avoid opening duplicate source connections, but do not automatically protect every object shared downstream.
 
-Ví dụ:
+For example:
 
     Flux<Event> sharedEvents =
         eventSource.events().share();
@@ -379,17 +379,17 @@ Ví dụ:
     sharedEvents
         .subscribe(this::writeMetrics);
 
-Mỗi subscriber có chuỗi callback riêng. Các subscriber khác nhau có thể được gọi trên thread khác nhau hoặc tại các thời điểm chồng lấn. Nếu cả hai cập nhật cùng một object mutable, object đó cần cơ chế bảo vệ riêng.
+Each subscriber has its own callback chain. Different subscribers can be invoked on different threads or at overlapping times. If both update the same mutable object, that object needs its own protection.
 
-Ngoài ra, một subscriber chậm hoặc hủy không nhất thiết có cùng tác động lên subscriber khác; hành vi cụ thể phụ thuộc operator chia sẻ và chính sách backpressure. Đừng dùng share() như một cơ chế đồng bộ state.
+Furthermore, a slow or cancelled subscriber does not necessarily have the same impact on other subscribers; exact behavior depends on the sharing operator and backpressure policy. Do not use share() as a state synchronization mechanism.
 
-## 13. Cancellation và race condition
+## 13. Cancellation and race conditions
 
-Cancellation có thể xảy ra đồng thời với một callback hoặc thao tác đang chạy. Khi subscriber gọi cancel() hoặc Reactor gọi dispose(), yêu cầu hủy được truyền ngược qua pipeline, nhưng một thao tác đã bắt đầu có thể vẫn hoàn tất.
+Cancellation can occur concurrently with an active callback or operation. When a subscriber calls cancel() or Reactor calls dispose(), the cancellation request propagates upstream through the pipeline, yet an already started operation may still finish.
 
-Ví dụ, một callback đang cập nhật trạng thái trong lúc một thread khác yêu cầu dừng component. Nếu cờ dừng được đọc và ghi từ nhiều thread, cần bảo đảm visibility bằng volatile, atomic hoặc khóa. Nếu callback còn ghi vào tài nguyên đã bị đóng, có thể tạo lỗi hoặc trạng thái không nhất quán.
+For example, a callback may be updating state while another thread requests stopping the component. If a stop flag is read and written from multiple threads, ensure visibility with volatile, atomics, or locks. If the callback writes to an already closed resource, it can cause errors or inconsistent state.
 
-Một mẫu đơn giản:
+A simple pattern:
 
     class EventHandler {
         private final AtomicBoolean stopped =
@@ -407,15 +407,15 @@ Một mẫu đơn giản:
         }
     }
 
-AtomicBoolean bảo đảm việc đọc/ghi cờ an toàn giữa các thread. Nếu cần bảo đảm không có process nào bắt đầu sau khi stop hoàn tất, kiểm tra cờ đơn thuần có thể chưa đủ vì race có thể xảy ra giữa lần đọc và lúc bắt đầu xử lý. Khi đó cần khóa hoặc một giao thức lifecycle chặt chẽ hơn để phối hợp việc bắt đầu và dừng.
+AtomicBoolean ensures safe cross-thread flag reads and writes. If you must guarantee no process starts after stop completes, a plain flag check may not suffice because a race can occur between reading the flag and starting work. In that case, a lock or stricter lifecycle protocol is needed to coordinate start and stop.
 
-Không dựa vào cancellation để thay thế quản lý tài nguyên. Hãy dùng using hoặc usingWhen cho tài nguyên gắn với subscription và thiết kế shutdown riêng cho component sở hữu state dùng chung.
+Do not rely on cancellation to replace resource management. Use using or usingWhen for subscription-bound resources, and design explicit shutdown for components owning shared state.
 
-## 14. Kiểm thử hành vi đa luồng
+## 14. Testing multithreaded behavior
 
-Kiểm thử concurrency nên tập trung vào invariant có ý nghĩa, thay vì chỉ kiểm tra một thứ tự log có thể thay đổi giữa các lần chạy.
+Concurrency testing should focus on meaningful invariants rather than checking a single log order that can vary between runs.
 
-Ví dụ kiểm tra bộ đếm atomic sau nhiều nhánh:
+Example checking an atomic counter after multiple branches:
 
     AtomicInteger count = new AtomicInteger();
 
@@ -431,11 +431,11 @@ Ví dụ kiểm tra bộ đếm atomic sau nhiều nhánh:
         .expectNext(1_000)
         .verifyComplete();
 
-AtomicInteger bảo vệ phép tăng khi nhiều rail chạy đồng thời. sequential() ghép rail trước khi tạo Mono đọc kết quả. Trong kiểm thử thực tế, hãy tránh đọc state trước khi pipeline hoàn tất.
+AtomicInteger protects increments while multiple rails execute concurrently. sequential() merges the rails before creating the Mono that reads the result. In real tests, avoid reading state before the pipeline completes.
 
-Nếu thay AtomicInteger bằng int[] hoặc một biến mutable không đồng bộ, test có thể đôi khi vẫn qua do lịch thực thi; điều đó không chứng minh mã an toàn. Race condition phụ thuộc thời điểm thread và có thể chỉ xuất hiện dưới tải hoặc trên máy khác.
+If AtomicInteger is replaced with an int[] or an unsynchronized mutable variable, the test might occasionally pass due to scheduling; that does not prove the code is safe. Race conditions depend on thread timing and may only surface under load or on another machine.
 
-Để kiểm thử state tuần tự, dùng concatMap và xác nhận thứ tự kết quả:
+To test sequential state, use concatMap and assert result order:
 
     StepVerifier.create(
             Flux.range(1, 3)
@@ -446,38 +446,38 @@ Nếu thay AtomicInteger bằng int[] hoặc một biến mutable không đồng
         .expectNext(10, 20, 30)
         .verifyComplete();
 
-Với logic nhiều thread phức tạp, bổ sung test lặp, stress test hoặc công cụ kiểm tra concurrency chuyên dụng. Tuy nhiên, trước hết hãy thiết kế state và ownership rõ ràng; test không thể biến một cấu trúc dữ liệu không an toàn thành an toàn.
+For complex multithreaded logic, add repeated tests, stress tests, or dedicated concurrency-testing tools. First and foremost, however, design state and ownership clearly; tests cannot turn an unsafe data structure into a safe one.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common misconceptions
 
-**Cho rằng callback tuần tự đồng nghĩa toàn pipeline chỉ có một thread.** Scheduler, inner publisher và subscription khác có thể thực thi trên thread khác nhau.
+**Assuming serialized callbacks mean the entire pipeline has only one thread.** Schedulers, inner publishers, and other subscriptions can run on different threads.
 
-**Cho rằng backpressure bảo vệ biến mutable.** Backpressure điều tiết số phần tử, không khóa hoặc đồng bộ bộ nhớ.
+**Assuming backpressure protects mutable variables.** Backpressure throttles element counts; it does not lock or synchronize memory.
 
-**Cho rằng flatMapSequential tuần tự hóa side effect.** Inner publisher vẫn có thể chạy đồng thời; operator chủ yếu giữ thứ tự phát kết quả.
+**Assuming flatMapSequential serializes side effects.** Inner publishers can still run concurrently; the operator mainly preserves output emission order.
 
-**Cho rằng sequential() sửa race đã xảy ra trong parallel().** Nó ghép rail ở vị trí được đặt; side effect phía trước vẫn có thể đã chạy đồng thời.
+**Assuming sequential() fixes races that already happened in parallel().** It merges rails at the point it is placed; upstream side effects may still have executed concurrently.
 
-**Dùng Atomic cho invariant nhiều field.** Atomic variable chỉ bảo vệ các thao tác được cung cấp trên biến đó. Dùng khóa hoặc một state immutable được thay thế nguyên tử khi cần cập nhật nhất quán nhiều giá trị.
+**Using Atomics for multi-field invariants.** An atomic variable only protects the operations provided on that variable. Use locks or an immutable state replaced atomically when multiple values must update consistently.
 
-**Dùng ConcurrentHashMap nhưng lưu value mutable.** Map bảo vệ cấu trúc map, không tự đồng bộ các thao tác trên object được lưu.
+**Using ConcurrentHashMap while storing mutable values.** The map protects map structure, not operations on the stored objects.
 
-**Chia sẻ một accumulator giữa nhiều subscriber.** Mỗi subscription có thể chạy đồng thời với subscription khác. Tạo state trong defer hoặc dùng một state store có cơ chế đồng bộ rõ ràng.
+**Sharing a single accumulator across multiple subscribers.** Each subscription can run concurrently with other subscriptions. Create state inside defer or use a state store with an explicit synchronization mechanism.
 
-**Giả định cancel làm callback đang chạy biến mất ngay.** Cancellation là yêu cầu dừng; tác vụ đã bắt đầu cần hợp tác và quản lý tài nguyên an toàn.
+**Assuming cancel makes running callbacks vanish immediately.** Cancellation is a request to stop; in-flight work must cooperate and manage resources safely.
 
-## 16. Checklist thiết kế state an toàn
+## 16. Safe state design checklist
 
-Trước khi thêm state hoặc side effect vào pipeline, hãy xác định:
+Before adding state or side effects to a pipeline, determine:
 
-1. Đối tượng này thuộc một subscription, một rail, một component hay toàn ứng dụng?
-2. Có bao nhiêu thread hoặc subscription có thể đọc/ghi nó cùng lúc?
-3. Tín hiệu tuần tự của cùng subscriber có đủ bảo vệ state hay còn truy cập từ bên ngoài?
-4. flatMap, parallel() hoặc nhiều subscription có tạo concurrency ở vị trí cập nhật không?
-5. Có thể thay state mutable bằng dữ liệu bất biến và phép biến đổi thuần không?
-6. Nếu state được chia sẻ, invariant cần atomic, khóa hay concurrent collection?
-7. Operator tuần tự nào phù hợp: concatMap, scan hay một state store riêng?
-8. Cancellation và shutdown có thể đua với callback đang chạy không?
-9. Test có xác nhận invariant cuối cùng thay vì dựa vào thứ tự thread ngẫu nhiên không?
+1. Does this object belong to a subscription, a rail, a component, or the entire application?
+2. How many threads or subscriptions can read/write it simultaneously?
+3. Are serialized signals of the same subscriber sufficient to protect the state, or is there external access?
+4. Do flatMap, parallel(), or multiple subscriptions introduce concurrency at the update point?
+5. Can mutable state be replaced with immutable data and pure transformations?
+6. If state is shared, does the invariant require atomics, locks, or a concurrent collection?
+7. Which sequential operator fits: concatMap, scan, or a dedicated state store?
+8. Can cancellation and shutdown race with an in-flight callback?
+9. Do tests verify final invariants instead of relying on incidental thread ordering?
 
-Thứ tự tín hiệu là một phần quan trọng của hợp đồng Reactive Streams, nhưng chỉ bảo đảm cách một subscriber quan sát tín hiệu trong subscription của nó. An toàn truy cập dữ liệu vẫn phụ thuộc vào phạm vi sở hữu state, số thread có thể truy cập và cơ chế đồng bộ được chọn. Khi kết hợp publisher tuần tự với state riêng, dữ liệu bất biến hoặc công cụ đồng bộ phù hợp, pipeline Reactor có thể tận dụng concurrency mà không làm sai lệch trạng thái nghiệp vụ.
+Signal ordering is a key part of the Reactive Streams contract, yet it only governs how a subscriber observes signals within its subscription. Data access safety still depends on state ownership scope, how many threads can access it, and the synchronization mechanism chosen. Combining sequential publishers with isolated state, immutable data, or appropriate synchronization tools allows Reactor pipelines to leverage concurrency without corrupting business state.

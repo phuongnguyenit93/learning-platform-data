@@ -1,28 +1,28 @@
-# Lựa chọn toán tử theo số đầu ra, trạng thái và tín hiệu kết thúc
+# Choosing Operators by Output Cardinality, State, and Terminal Signals
 
-Trong Reactor, một pipeline `Mono` hoặc `Flux` được tạo bằng cách nối các operator để biến đổi, lọc, kết hợp và điều khiển tín hiệu. Có nhiều operator cho kết quả trông giống nhau trong ví dụ đơn giản, nhưng khác nhau về số phần tử đầu ra, trạng thái nội bộ, thứ tự xử lý và cách xử lý khi nguồn hoàn tất hoặc phát lỗi. Chọn đúng operator giúp pipeline thể hiện rõ ý định nghiệp vụ và kiểm soát được chi phí bộ nhớ, concurrency cũng như vòng đời subscription.
+In Reactor, a `Mono` or `Flux` pipeline is constructed by chaining operators to transform, filter, combine, and control signals. Many operators produce results that look similar in simple examples, yet differ in output element count, internal state, processing order, and how they behave when the source completes or emits an error. Choosing the right operator helps the pipeline clearly express business intent and control memory cost, concurrency, and subscription lifecycle.
 
-Bài học thuộc module `REACTIVE_PROGRAMMING`, nơi người học thực hành các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; đồng thời sử dụng `Mono`, `Flux`, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Trọng tâm ở đây là đọc yêu cầu biến đổi theo ba câu hỏi: mỗi phần tử đầu vào tạo ra bao nhiêu đầu ra, operator có cần giữ trạng thái giữa các phần tử không, và điều gì xảy ra với các tín hiệu `onComplete`, `onError` hoặc cancel.
+This lesson belongs to the `REACTIVE_PROGRAMMING` module, where learners practice asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; they also use `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. The focus here is reading transformation requirements through three questions: how many outputs does each input element produce, does the operator need to retain state across elements, and what happens to `onComplete`, `onError`, or cancel signals.
 
-## 1. Đọc yêu cầu biến đổi trước khi chọn operator
+## 1. Reading Transformation Requirements Before Choosing an Operator
 
-Khi thiết kế một bước trong pipeline, hãy xác định số đầu ra có thể sinh ra từ một đầu vào và số đầu ra của cả luồng.
+When designing a step in a pipeline, determine how many outputs can be generated from a single input and how many outputs the entire stream produces.
 
-| Dạng biến đổi | Số đầu ra trên mỗi đầu vào | Operator thường gặp | Ví dụ nghiệp vụ |
+| Transformation Shape | Outputs per Input | Common Operators | Business Example |
 |---|---:|---|---|
-| Một thành một | Chính xác một nếu mapper chạy thành công | `map` | Chuẩn hóa một bản ghi thành DTO. |
-| Một thành không hoặc một | 0 hoặc 1 | `filter`, `handle` | Bỏ bản ghi không hợp lệ hoặc không đủ điều kiện. |
-| Một thành nhiều | 0 đến nhiều | `flatMap`, `concatMap`, `flatMapSequential` | Mỗi đơn hàng mở rộng thành nhiều dòng chi tiết. |
-| Nhiều thành một | Một kết quả tổng hợp sau khi nguồn hoàn tất | `reduce`, `collectList`, `count` | Tính tổng, gom danh sách hoặc đếm bản ghi. |
-| Nhiều thành nhiều theo nhóm | Một kết quả cho mỗi nhóm hoặc cửa sổ | `buffer`, `window`, `groupBy` | Xử lý theo lô, theo khoảng thời gian hoặc theo khóa. |
-| Chỉ quan sát | Không đổi số đầu ra | `doOnNext`, `doOnError`, `doFinally` | Ghi log, đo thời gian hoặc cập nhật metric. |
-| Chỉ chờ kết thúc | Bỏ các phần tử, giữ ý nghĩa hoàn tất/lỗi | `then`, `thenReturn`, `thenMany` | Chờ thao tác lưu xong rồi mới chạy bước tiếp theo. |
+| One-to-one | Exactly one if the mapper succeeds | `map` | Normalize a record into a DTO. |
+| One-to-zero-or-one | 0 or 1 | `filter`, `handle` | Drop invalid or ineligible records. |
+| One-to-many | 0 to many | `flatMap`, `concatMap`, `flatMapSequential` | Expand each order into multiple line items. |
+| Many-to-one | One aggregated result after source completes | `reduce`, `collectList`, `count` | Compute sum, collect list, or count records. |
+| Many-to-many by group | One result per group or window | `buffer`, `window`, `groupBy` | Process by batch, by time interval, or by key. |
+| Observation only | Does not change output count | `doOnNext`, `doOnError`, `doFinally` | Log, measure duration, or update metrics. |
+| Wait for completion only | Drops elements, preserves completion/error semantics | `then`, `thenReturn`, `thenMany` | Wait for a save to finish before running the next step. |
 
-Số đầu ra là một chiều phân loại hữu ích, nhưng chưa đủ để quyết định. Cần xem thêm operator có giữ dữ liệu giữa các lần gọi hay không, có chạy publisher con đồng thời không, và tín hiệu kết thúc có được truyền tiếp hay thay đổi.
+Output cardinality is a useful classification dimension, but it is not enough on its own to decide. You also need to check whether the operator retains data across invocations, runs inner publishers concurrently, and forwards or alters terminal signals.
 
-## 2. Một thành một: dùng `map` cho biến đổi đồng bộ
+## 2. One-to-One: Using `map` for Synchronous Transformations
 
-`map` nhận một giá trị `T` và biến đổi thành một giá trị `R`. Với mỗi `onNext` đầu vào, mapper tạo một giá trị đầu ra tương ứng. Operator không cần giữ trạng thái giữa các phần tử.
+`map` receives a value `T` and transforms it into a value `R`. For each incoming `onNext`, the mapper produces one corresponding output value. The operator does not need to keep state across elements.
 
 ```java
 Flux<Order> orders = orderRepository.findAll();
@@ -35,17 +35,17 @@ Flux<OrderSummary> summaries = orders
     ));
 ```
 
-Chọn `map` khi phép biến đổi hoàn tất ngay trong lời gọi mapper và không trả về một `Publisher` khác. Ví dụ gồm đổi kiểu dữ liệu, chuẩn hóa chuỗi, tính trường dẫn xuất hoặc tạo đối tượng đầu ra.
+Choose `map` when the transformation completes immediately inside the mapper call and does not return another `Publisher`. Examples include changing data types, normalizing strings, computing derived fields, or constructing output objects.
 
-`map` không chấp nhận giá trị `null` làm phần tử reactive. Nếu dữ liệu có thể không tồn tại, hãy biểu diễn trường hợp đó bằng `Mono.empty()`, `filter` hoặc một kiểu kết quả tường minh như `Optional` rồi xử lý tiếp. Không dùng `map` để gọi một API bất đồng bộ trả về `Mono` hoặc `Flux`, vì khi đó kết quả sẽ là publisher lồng nhau như `Flux<Mono<R>>`.
+`map` does not accept `null` as a reactive element. If data may be absent, represent that case with `Mono.empty()`, `filter`, or an explicit result type such as `Optional` and handle it further. Do not use `map` to call an asynchronous API returning `Mono` or `Flux`, because doing so produces nested publishers like `Flux<Mono<R>>`.
 
-Nếu mapper ném exception, lỗi được chuyển thành tín hiệu `onError` và pipeline kết thúc tại nhánh lỗi, trừ khi phía sau có operator phục hồi. `map` không tự bắt lỗi để tiếp tục với phần tử tiếp theo.
+If the mapper throws an exception, the error is turned into an `onError` signal and the pipeline terminates on that error branch, unless a recovery operator follows. `map` does not automatically catch errors to continue with the next element.
 
-## 3. Một thành không hoặc một: `filter` và `handle`
+## 3. One-to-Zero-or-One: `filter` and `handle`
 
-### `filter`: giữ hoặc loại bỏ phần tử
+### `filter`: keep or discard elements
 
-`filter` nhận một predicate. Nếu predicate trả về `true`, phần tử được chuyển xuống; nếu trả về `false`, phần tử bị loại bỏ. Một phần tử đầu vào vì vậy tạo ra không hoặc một phần tử đầu ra.
+`filter` takes a predicate. If the predicate returns `true`, the element is passed downstream; if it returns `false`, the element is discarded. One input element therefore produces zero or one output element.
 
 ```java
 Flux<Order> payableOrders = orders
@@ -53,13 +53,13 @@ Flux<Order> payableOrders = orders
     .filter(order -> order.status() == OrderStatus.CONFIRMED);
 ```
 
-`filter` phù hợp khi quyết định chỉ là giữ hay bỏ từng phần tử. Nó không giữ trạng thái nghiệp vụ giữa các phần tử. Nếu tất cả phần tử bị loại bỏ, downstream nhận `onComplete` mà không nhận `onNext` nào. Vì vậy, kết quả có thể là một `Flux` rỗng.
+`filter` is appropriate when the decision is simply to keep or drop each element. It does not retain business state across elements. If all elements are discarded, downstream receives `onComplete` without receiving any `onNext`. Consequently, the result can be an empty `Flux`.
 
-Đối với `Mono`, `filter` cũng có thể biến một `Mono` có giá trị thành `Mono.empty()` khi predicate không thỏa mãn. Hãy cân nhắc điều này nếu operator phía sau yêu cầu phải có dữ liệu.
+For `Mono`, `filter` can also turn a valued `Mono` into `Mono.empty()` when the predicate is not satisfied. Keep this in mind if subsequent operators require data to be present.
 
-### `handle`: lọc và biến đổi trong một bước
+### `handle`: filter and transform in one step
 
-`handle` kết hợp quyết định phát hoặc bỏ phần tử với việc biến đổi giá trị. Callback nhận giá trị đầu vào và một `SynchronousSink`; callback có thể gọi `next` tối đa một lần cho mỗi phần tử đầu vào, hoặc không gọi để bỏ phần tử đó. Callback cũng có thể kết thúc luồng hoặc phát lỗi.
+`handle` combines the decision to emit or drop an element with transforming the value. Its callback receives the input value and a `SynchronousSink`; the callback may call `next` at most once per input element, or not call it to drop that element. The callback may also complete the stream or emit an error.
 
 ```java
 Flux<ValidOrder> validOrders = orders.handle((order, sink) -> {
@@ -76,15 +76,15 @@ Flux<ValidOrder> validOrders = orders.handle((order, sink) -> {
 });
 ```
 
-Chọn `handle` khi logic trên mỗi phần tử có nhiều nhánh và cần vừa kiểm tra điều kiện vừa tạo giá trị mới. Nếu chỉ lọc, `filter` dễ đọc hơn; nếu chỉ biến đổi, `map` rõ ràng hơn. `handle` không phải cách phát nhiều phần tử từ một đầu vào. Khi một đầu vào cần tạo ra nhiều kết quả, dùng một operator flattening như `flatMap`.
+Choose `handle` when per-element logic has multiple branches and needs to both validate conditions and construct a new value. If only filtering, `filter` is easier to read; if only transforming, `map` is clearer. `handle` is not a way to emit multiple elements from one input. When one input must produce multiple results, use a flattening operator such as `flatMap`.
 
-## 4. Một thành nhiều: chọn cách flatten publisher con
+## 4. One-to-Many: Choosing How to Flatten Inner Publishers
 
-Khi phép biến đổi của một phần tử trả về `Publisher`, cần nối publisher con vào luồng chính. Đây là lúc dùng các operator như `flatMap`, `concatMap` hoặc `flatMapSequential`.
+When transforming an element returns a `Publisher`, you need to flatten the inner publisher into the main stream. This is when operators such as `flatMap`, `concatMap`, or `flatMapSequential` are used.
 
-### `flatMap`: xử lý publisher con đồng thời
+### `flatMap`: process inner publishers concurrently
 
-`flatMap` gọi mapper cho từng phần tử nguồn, đăng ký các publisher con và hợp nhất kết quả của chúng. Một phần tử nguồn có thể tạo ra không, một hoặc nhiều phần tử đầu ra. Các publisher con có thể hoạt động đồng thời, nên kết quả có thể xen kẽ theo thời điểm phát.
+`flatMap` invokes the mapper for each source element, subscribes to the inner publishers, and merges their results. One source element can produce zero, one, or many output elements. Inner publishers can run concurrently, so results may interleave by emission timing.
 
 ```java
 Flux<OrderLine> lines = orders.flatMap(order ->
@@ -92,23 +92,23 @@ Flux<OrderLine> lines = orders.flatMap(order ->
 );
 ```
 
-Nếu mỗi đơn hàng có nhiều dòng chi tiết, mỗi phần tử `Order` có thể tạo ra nhiều `OrderLine`. Nếu publisher con rỗng, phần tử nguồn đó không tạo ra đầu ra nào.
+If each order has multiple line items, each `Order` element can produce multiple `OrderLine` elements. If an inner publisher is empty, that source element produces no output.
 
-Có thể giới hạn số publisher con chạy đồng thời và lượng prefetch:
+You can cap the number of concurrently running inner publishers and the prefetch amount:
 
 ```java
 Flux<InventoryResult> checks = orders.flatMap(
     order -> inventoryClient.check(order),
-    8,  // concurrency tối đa
-    4   // prefetch từ mỗi publisher con
+    8,  // max concurrency
+    4   // prefetch from each inner publisher
 );
 ```
 
-`concurrency` giới hạn số publisher con đang được subscribe đồng thời. `prefetch` kiểm soát lượng phần tử yêu cầu trước từ mỗi publisher con. Hai tham số này ảnh hưởng đến thông lượng và lượng dữ liệu đang chờ; chúng không tự đặt giới hạn cho mọi hàng đợi bên ngoài pipeline.
+`concurrency` limits how many inner publishers are concurrently subscribed to. `prefetch` controls how many elements are requested ahead from each inner publisher. These two parameters affect throughput and in-flight queued data; they do not automatically bound every queue outside the pipeline.
 
-### `concatMap`: lần lượt xử lý và giữ thứ tự
+### `concatMap`: process sequentially and preserve order
 
-`concatMap` cũng ánh xạ mỗi phần tử thành một publisher con, nhưng chỉ xử lý publisher con hiện tại cho đến khi hoàn tất rồi mới chuyển sang phần tử nguồn tiếp theo. Kết quả giữ thứ tự theo nguồn.
+`concatMap` also maps each element to an inner publisher, but processes the current inner publisher until completion before moving to the next source element. Results preserve source order.
 
 ```java
 Flux<Receipt> receipts = orders.concatMap(order ->
@@ -116,11 +116,11 @@ Flux<Receipt> receipts = orders.concatMap(order ->
 );
 ```
 
-Chọn `concatMap` khi các thao tác phụ thuộc thứ tự hoặc không nên chạy đồng thời, chẳng hạn ghi tuần tự các thay đổi của cùng một tài khoản. Đổi lại, một publisher con chậm sẽ trì hoãn việc xử lý các phần tử nguồn phía sau.
+Choose `concatMap` when operations depend on order or must not run concurrently, such as sequentially writing changes to the same account. In return, a slow inner publisher delays processing subsequent source elements.
 
-### `flatMapSequential`: đồng thời nhưng giữ thứ tự nguồn
+### `flatMapSequential`: concurrent yet preserves source order
 
-`flatMapSequential` cho phép đăng ký và thực thi publisher con đồng thời, nhưng phát kết quả theo thứ tự của các phần tử nguồn. Nếu publisher con thứ hai hoàn tất trước publisher con thứ nhất, kết quả thứ hai có thể phải chờ trong bộ đệm.
+`flatMapSequential` allows subscribing to and executing inner publishers concurrently, while emitting results in the order of the source elements. If the second inner publisher finishes before the first inner publisher, the second result may have to wait in a buffer.
 
 ```java
 Flux<EnrichedOrder> enriched = orders.flatMapSequential(
@@ -130,11 +130,11 @@ Flux<EnrichedOrder> enriched = orders.flatMapSequential(
 );
 ```
 
-Chọn operator này khi cần tận dụng concurrency nhưng vẫn phải giữ thứ tự đầu ra. Hãy tính đến lượng dữ liệu có thể bị đệm khi một publisher con đầu tiên chậm hơn các publisher con phía sau.
+Choose this operator when you need concurrency while still preserving output order. Account for the amount of data that may be buffered when an earlier inner publisher is slower than later ones.
 
-### `switchMap`: chỉ giữ kết quả của yêu cầu mới nhất
+### `switchMap`: keep only the result of the latest request
 
-`switchMap` chuyển mỗi phần tử nguồn thành publisher con và chuyển sang publisher con mới nhất khi có phần tử nguồn mới. Subscription đến publisher con trước bị hủy. Các kết quả đến muộn từ publisher con cũ không còn được chuyển xuống.
+`switchMap` converts each source element into an inner publisher and switches to the newest inner publisher when a new source element arrives. The subscription to the previous inner publisher is cancelled. Late results from the old inner publisher are no longer forwarded downstream.
 
 ```java
 Flux<SearchResult> results = searchQueries
@@ -142,24 +142,24 @@ Flux<SearchResult> results = searchQueries
     .switchMap(query -> searchService.search(query));
 ```
 
-Đây là lựa chọn phù hợp cho tìm kiếm gợi ý khi người dùng tiếp tục nhập từ khóa: kết quả của truy vấn cũ không còn hữu ích sau khi có truy vấn mới. Không dùng `switchMap` cho các thao tác bắt buộc hoàn tất, chẳng hạn ghi giao dịch hoặc xử lý sự kiện kiểm toán, vì publisher con trước có thể bị hủy khi nguồn phát phần tử mới.
+This is a suitable choice for autocomplete search as the user keeps typing keywords: results from an old query are no longer useful once a newer query exists. Do not use `switchMap` for operations that must complete, such as recording transactions or processing audit events, because the previous inner publisher can be cancelled whenever the source emits a new element.
 
-### So sánh các operator flattening
+### Comparing Flattening Operators
 
-| Operator | Publisher con | Thứ tự kết quả | Tác động khi có phần tử nguồn mới |
+| Operator | Inner Publishers | Result Order | Effect When a New Source Element Arrives |
 |---|---|---|---|
-| `flatMap` | Có thể chạy đồng thời. | Theo thời điểm kết quả đến; có thể xen kẽ. | Tiếp tục đăng ký publisher con mới trong giới hạn concurrency. |
-| `concatMap` | Xử lý lần lượt. | Theo thứ tự nguồn. | Đợi publisher con trước hoàn tất. |
-| `flatMapSequential` | Có thể chạy đồng thời. | Theo thứ tự nguồn. | Có thể đệm kết quả đến sớm để chờ kết quả trước. |
-| `switchMap` | Chỉ publisher con mới nhất còn được theo dõi. | Theo publisher con hiện tại. | Hủy publisher con trước khi chuyển sang publisher con mới. |
+| `flatMap` | Can run concurrently. | By arrival timing; can interleave. | Continues subscribing to new inner publishers within concurrency limit. |
+| `concatMap` | Processed sequentially. | In source order. | Waits for the previous inner publisher to complete. |
+| `flatMapSequential` | Can run concurrently. | In source order. | May buffer early-arriving results while waiting for earlier ones. |
+| `switchMap` | Only the latest inner publisher remains active. | Follows the current inner publisher. | Cancels the previous inner publisher when switching to the new one. |
 
-## 5. Nhiều thành một: tổng hợp bằng `reduce`, `scan` và `collectList`
+## 5. Many-to-One: Aggregating with `reduce`, `scan`, and `collectList`
 
-Khi cần tổng hợp nhiều phần tử thành một kết quả, cần quyết định kết quả được phát liên tục hay chỉ sau khi nguồn hoàn tất.
+When aggregating multiple elements into a single result, decide whether results should be emitted continuously or only after the source completes.
 
-### `reduce`: chỉ phát kết quả cuối cùng
+### `reduce`: emit only the final result
 
-`reduce` kết hợp các phần tử nguồn bằng một accumulator và chỉ phát giá trị tích lũy cuối cùng khi nguồn hoàn tất.
+`reduce` combines source elements using an accumulator and emits only the final accumulated value when the source completes.
 
 ```java
 Mono<BigDecimal> total = orderLines
@@ -167,13 +167,13 @@ Mono<BigDecimal> total = orderLines
     .reduce(BigDecimal.ZERO, BigDecimal::add);
 ```
 
-Với overload có seed như trên, nguồn rỗng vẫn tạo ra một kết quả là seed (`BigDecimal.ZERO`). Nếu dùng `reduce(accumulator)` không có seed, nguồn rỗng tạo ra `Mono.empty()` vì không có phần tử nào để tích lũy.
+With the seeded overload above, an empty source still produces one result equal to the seed (`BigDecimal.ZERO`). With unseeded `reduce(accumulator)`, an empty source produces `Mono.empty()` because there are no elements to accumulate.
 
-`reduce` phù hợp khi downstream chỉ cần kết quả cuối cùng, ví dụ tổng tiền, giá trị lớn nhất hoặc một đối tượng thống kê cuối luồng. Vì phải chờ nguồn hoàn tất, nó không phát kết quả trung gian.
+`reduce` is suitable when downstream only needs the final result, such as a grand total, maximum value, or an end-of-stream summary object. Because it waits for the source to complete, it does not emit intermediate results.
 
-### `scan`: phát từng trạng thái tích lũy
+### `scan`: emit every accumulated state
 
-`scan` cũng dùng accumulator nhưng phát mỗi trạng thái tích lũy ngay khi được tính. Với overload có seed, seed được phát đầu tiên, sau đó là các giá trị tích lũy sau mỗi phần tử nguồn.
+`scan` also uses an accumulator, but emits each accumulated state as soon as it is computed. With the seeded overload, the seed is emitted first, followed by the accumulated values after each source element.
 
 ```java
 Flux<BigDecimal> runningTotals = orderLines
@@ -181,37 +181,37 @@ Flux<BigDecimal> runningTotals = orderLines
     .scan(BigDecimal.ZERO, BigDecimal::add);
 ```
 
-Nếu các subtotal lần lượt là `10`, `15`, `5`, kết quả `scan` là `0`, `10`, `25`, `30`. Đây là lựa chọn phù hợp khi giao diện cần hiển thị tổng đang tăng hoặc pipeline cần quan sát trạng thái tích lũy theo thời gian.
+If subtotals are `10`, `15`, `5` in order, `scan` emits `0`, `10`, `25`, `30`. This is the right choice when a UI needs to show a running total or a pipeline needs to observe accumulated state over time.
 
-### `collectList`: gom tất cả phần tử thành một danh sách
+### `collectList`: gather all elements into a list
 
-`collectList` thu thập mọi phần tử của `Flux` vào một `List` và phát danh sách đó dưới dạng `Mono<List<T>>` khi nguồn hoàn tất.
+`collectList` collects every element of a `Flux` into a `List` and emits that list as a `Mono<List<T>>` when the source completes.
 
 ```java
 Mono<List<OrderLine>> allLines = orderLines.collectList();
 ```
 
-Với nguồn rỗng, `collectList` phát một danh sách rỗng rồi hoàn tất. Vì vậy, nó khác với `reduce` không seed, vốn có thể hoàn tất mà không phát giá trị.
+On an empty source, `collectList` emits an empty list and completes. It therefore differs from unseeded `reduce`, which completes without emitting a value.
 
-`collectList` cần giữ tất cả phần tử trước khi phát kết quả. Không nên dùng trên luồng vô hạn hoặc luồng có kích thước không kiểm soát, vì danh sách sẽ tiếp tục tăng và tiêu thụ bộ nhớ. Với dữ liệu lớn, hãy xử lý theo batch bằng `buffer(n)` hoặc lưu/ghi theo từng phần.
+`collectList` must retain all elements before emitting a result. Do not use it on an infinite stream or an unboundedly large stream, because the list will keep growing and consuming memory. For large datasets, process in batches with `buffer(n)` or persist/write incrementally.
 
-### Chọn cách tổng hợp
+### Choosing an Aggregation Approach
 
-| Operator | Giá trị phát ra | Thời điểm phát | Nguồn rỗng |
+| Operator | Emitted Values | Emission Timing | Empty Source |
 |---|---|---|---|
-| `reduce(seed, accumulator)` | Một giá trị cuối | Khi nguồn hoàn tất | Phát seed. |
-| `reduce(accumulator)` | Tối đa một giá trị cuối | Khi nguồn hoàn tất | `Mono.empty()`. |
-| `scan(seed, accumulator)` | Seed và các trạng thái tích lũy | Sau từng bước tích lũy | Phát seed rồi hoàn tất. |
-| `collectList()` | Một danh sách chứa mọi phần tử | Khi nguồn hoàn tất | Phát danh sách rỗng. |
-| `count()` | Một số đếm | Khi nguồn hoàn tất | Phát `0`. |
+| `reduce(seed, accumulator)` | One final value | When source completes | Emits seed. |
+| `reduce(accumulator)` | At most one final value | When source completes | `Mono.empty()`. |
+| `scan(seed, accumulator)` | Seed and accumulated states | After each accumulation step | Emits seed then completes. |
+| `collectList()` | One list containing all elements | When source completes | Emits empty list. |
+| `count()` | One count | When source completes | Emits `0`. |
 
-## 6. Nhóm và chia lô: `buffer`, `window` và `groupBy`
+## 6. Grouping and Batching: `buffer`, `window`, and `groupBy`
 
-Khi cần xử lý nhiều phần tử theo nhóm, hãy chọn operator dựa trên dạng nhóm đầu ra.
+When multiple elements need to be processed in groups, choose an operator based on the output group representation.
 
-### `buffer`: gom phần tử thành collection
+### `buffer`: gather elements into collections
 
-`buffer(n)` thu thập tối đa `n` phần tử thành một danh sách rồi phát danh sách đó. Mỗi đầu ra là một collection, vì vậy số đầu ra thường ít hơn số phần tử đầu vào.
+`buffer(n)` collects up to `n` elements into a list and emits that list. Each output is a collection, so the number of outputs is typically smaller than the number of input elements.
 
 ```java
 Flux<List<Event>> batches = events.buffer(100);
@@ -219,11 +219,11 @@ Flux<List<Event>> batches = events.buffer(100);
 batches.concatMap(batch -> batchRepository.saveAll(batch));
 ```
 
-Với overload theo thời gian, `buffer(Duration)` gom phần tử trong một khoảng thời gian. Có thể kết hợp giới hạn kích thước và thời gian khi cần flush theo điều kiện nào đến trước. Cần cân nhắc phần tử còn lại ở cuối luồng: khi nguồn hoàn tất, buffer chưa đầy nhưng có phần tử vẫn được phát như một batch cuối.
+With time-based overloads, `buffer(Duration)` collects elements over a time interval. Size and time limits can be combined when flushing on whichever comes first is needed. Consider leftover elements at the end of the stream: when the source completes, a partially filled buffer with elements is still emitted as a final batch.
 
-### `window`: chia thành các luồng con
+### `window`: split into inner streams
 
-`window(n)` chia nguồn thành các `Flux` con, mỗi cửa sổ chứa tối đa `n` phần tử. Khác với `buffer`, phần tử đầu ra là một publisher con, không phải collection đã thu thập xong.
+`window(n)` splits the source into inner `Flux` streams, each window containing up to `n` elements. Unlike `buffer`, the output element is an inner publisher, not an already-collected collection.
 
 ```java
 Flux<Flux<Event>> windows = events.window(100);
@@ -233,11 +233,11 @@ windows.concatMap(window ->
 );
 ```
 
-`window` phù hợp khi cần xử lý từng nhóm bằng operator reactive mà không nhất thiết gom tất cả phần tử vào một collection ngay tại bước chia nhóm. Tuy nhiên, các cửa sổ vẫn cần được tiêu thụ; nếu tạo quá nhiều cửa sổ hoặc xử lý chúng đồng thời không giới hạn, pipeline vẫn có thể tích lũy công việc.
+`window` is suitable when each group should be processed using reactive operators without necessarily collecting all elements into a collection at the grouping step. However, windows still need to be consumed; creating too many windows or processing them concurrently without limits can still accumulate work.
 
-### `groupBy`: phân nhóm theo khóa
+### `groupBy`: group by key
 
-`groupBy` tạo một `GroupedFlux` cho mỗi khóa khác nhau. Ví dụ:
+`groupBy` creates a `GroupedFlux` for each distinct key. Example:
 
 ```java
 Flux<GroupedFlux<String, OrderEvent>> byCustomer =
@@ -248,62 +248,62 @@ byCustomer.flatMap(group ->
 );
 ```
 
-Mỗi nhóm có luồng riêng, cho phép xử lý tuần tự trong từng khách hàng trong khi các khách hàng khác có thể được xử lý đồng thời. Số khóa khác nhau có thể tăng lớn, nên cần kiểm soát số nhóm và cách tiêu thụ chúng. Không nên giữ mọi `GroupedFlux` vô thời hạn hoặc để một nhóm không được subscribe trong khi nguồn tiếp tục phát dữ liệu.
+Each group has its own stream, allowing sequential processing per customer while different customers can be processed concurrently. The number of distinct keys can grow large, so control the group count and how they are consumed. Do not hold every `GroupedFlux` indefinitely or leave a group unsubscribed while the source keeps emitting data.
 
-## 7. Chuyển đổi tín hiệu khi nguồn rỗng hoặc kết thúc
+## 7. Transforming Signals When the Source Is Empty or Terminates
 
-Một số operator được chọn không phải vì số đầu ra thông thường mà vì cách chúng xử lý trường hợp không có phần tử.
+Some operators are chosen not for ordinary output cardinality, but for how they handle the absence of elements.
 
-### `defaultIfEmpty`: cung cấp giá trị mặc định
+### `defaultIfEmpty`: provide a default value
 
-`defaultIfEmpty(value)` phát giá trị mặc định nếu nguồn hoàn tất mà không phát phần tử nào.
+`defaultIfEmpty(value)` emits a default value if the source completes without emitting any elements.
 
 ```java
 Mono<User> user = userRepository.findById(userId)
     .defaultIfEmpty(User.anonymous());
 ```
 
-Operator này chỉ xử lý trường hợp hoàn tất rỗng. Nếu repository phát `onError`, lỗi vẫn đi xuống downstream; `defaultIfEmpty` không phải cơ chế bắt lỗi.
+This operator only handles empty completion. If the repository emits `onError`, the error still propagates downstream; `defaultIfEmpty` is not an error-catching mechanism.
 
-### `switchIfEmpty`: chuyển sang nguồn thay thế
+### `switchIfEmpty`: switch to an alternative source
 
-`switchIfEmpty` subscribe vào publisher thay thế nếu nguồn ban đầu hoàn tất mà không có phần tử.
+`switchIfEmpty` subscribes to an alternative publisher if the original source completes with no elements.
 
 ```java
 Mono<Product> product = productRepository.findById(id)
     .switchIfEmpty(productApi.fetchById(id));
 ```
 
-Publisher thay thế chỉ được sử dụng khi nguồn đầu tiên rỗng. Nếu lời gọi API thay thế cần được tạo trễ, có thể bọc bằng `Mono.defer` để tránh thực thi sớm khi xây dựng pipeline.
+The alternative publisher is only used when the first source is empty. If the fallback API call needs to be created lazily, wrap it in `Mono.defer` to avoid eager execution during pipeline assembly.
 
-### `take`: giới hạn số phần tử và kết thúc sớm
+### `take`: limit element count and terminate early
 
-`take(n)` chỉ chuyển tối đa `n` phần tử đầu tiên rồi hoàn tất downstream. Khi đã nhận đủ số phần tử, operator hủy subscription upstream để ngừng yêu cầu thêm dữ liệu.
+`take(n)` forwards at most the first `n` elements and then completes downstream. Once enough elements have been received, the operator cancels the upstream subscription to stop requesting further data.
 
 ```java
 Flux<Event> firstEvents = eventSource.take(10);
 ```
 
-`take` hữu ích khi chỉ cần một mẫu hoặc một số lượng phần tử giới hạn. Hủy upstream là tín hiệu điều khiển từ downstream; nó không phải `onComplete` hay `onError` được gửi từ upstream. Cần bảo đảm nguồn có xử lý cancel để dừng tài nguyên và công việc nền.
+`take` is useful when only a sample or bounded number of elements is needed. Cancelling upstream is a control signal from downstream; it is neither `onComplete` nor `onError` sent from upstream. Ensure the source handles cancellation to stop resources and background work.
 
-## 8. Tín hiệu kết thúc: hoàn tất, lỗi và hủy
+## 8. Terminal Signals: Completion, Error, and Cancellation
 
-Reactive Streams định nghĩa một chuỗi tín hiệu gồm `onSubscribe`, không hoặc nhiều `onNext`, rồi tối đa một tín hiệu kết thúc là `onComplete` hoặc `onError`. Sau terminal signal, publisher không được gửi thêm tín hiệu dữ liệu cho subscription đó.
+Reactive Streams defines a signal sequence consisting of `onSubscribe`, zero or more `onNext` signals, and then at most one terminal signal: `onComplete` or `onError`. After a terminal signal, the publisher must not send any further data signals for that subscription.
 
-Cancel có vai trò khác: subscriber gọi `cancel()` trên subscription để yêu cầu dừng nhận dữ liệu. Cancel không phải terminal signal downstream; publisher cũng không gửi `onComplete` chỉ để xác nhận cancel. Trong Reactor, có thể quan sát các trường hợp kết thúc bằng các operator phù hợp.
+Cancel plays a different role: the subscriber calls `cancel()` on the subscription to request stopping data delivery. Cancel is not a downstream terminal signal; nor does the publisher send `onComplete` just to acknowledge cancellation. In Reactor, you can observe termination cases with appropriate operators.
 
-| Operator | Quan sát điều gì? | Có phục hồi luồng không? |
+| Operator | What It Observes | Does It Recover the Stream? |
 |---|---|---|
-| `doOnComplete` | Nguồn hoàn tất bình thường. | Không. |
-| `doOnError` | Nguồn phát lỗi. | Không. |
-| `doOnCancel` | Downstream hủy subscription. | Không. |
-| `doFinally` | Kết thúc bằng complete, error hoặc cancel. | Không. |
-| `onErrorMap` | Chuyển exception này thành exception khác. | Không, luồng vẫn lỗi. |
-| `onErrorResume` | Chuyển sang publisher dự phòng khi có lỗi. | Có thể tiếp tục bằng publisher thay thế. |
-| `onErrorReturn` | Thay lỗi bằng một giá trị dự phòng. | Có, nếu phát giá trị dự phòng thành công. |
-| `retry` | Đăng ký lại nguồn khi có lỗi. | Thử lại bằng một subscription mới. |
+| `doOnComplete` | Source completes normally. | No. |
+| `doOnError` | Source emits an error. | No. |
+| `doOnCancel` | Downstream cancels the subscription. | No. |
+| `doFinally` | Terminates via complete, error, or cancel. | No. |
+| `onErrorMap` | Converts one exception into another. | No, the stream still errors. |
+| `onErrorResume` | Switches to a fallback publisher on error. | Can continue via the alternative publisher. |
+| `onErrorReturn` | Replaces the error with a fallback value. | Yes, if emitting the fallback value succeeds. |
+| `retry` | Resubscribes to the source on error. | Retries using a new subscription. |
 
-Ví dụ quan sát vòng đời:
+Lifecycle observation example:
 
 ```java
 Flux<Event> observed = eventSource
@@ -313,47 +313,47 @@ Flux<Event> observed = eventSource
     .doFinally(signalType -> log.info("Finished with {}", signalType));
 ```
 
-`doFinally` hữu ích khi cần giải phóng hoặc ghi nhận trạng thái sau bất kỳ kiểu kết thúc nào. Nếu cần tháo tài nguyên thuộc về nguồn callback, nên đăng ký cleanup ngay tại nơi tạo nguồn, chẳng hạn `Flux.create` với `sink.onDispose`.
+`doFinally` is useful when releasing or recording state after any kind of termination. If you need to tear down resources belonging to a callback-based source, register cleanup right where the source is created, such as `Flux.create` with `sink.onDispose`.
 
-### `then`, `thenReturn` và `thenMany`: chỉ quan tâm việc hoàn tất
+### `then`, `thenReturn`, and `thenMany`: caring only about completion
 
-`then()` bỏ qua các phần tử nguồn và trả về `Mono<Void>` hoàn tất khi nguồn hoàn tất. Nếu nguồn lỗi, lỗi được truyền tiếp.
+`then()` ignores source elements and returns a `Mono<Void>` that completes when the source completes. If the source errors, the error is forwarded.
 
 ```java
 Mono<Void> saveAll = orderRepository.saveAll(events)
     .then();
 ```
 
-`thenReturn(value)` cũng bỏ qua các phần tử nguồn nhưng phát một giá trị cố định sau khi nguồn hoàn tất bình thường:
+`thenReturn(value)` also ignores source elements, but emits a fixed value after the source completes normally:
 
 ```java
 Mono<String> result = auditRepository.write(record)
     .thenReturn("AUDIT_RECORDED");
 ```
 
-`thenMany(publisher)` chờ nguồn trước hoàn tất rồi mới subscribe vào publisher tiếp theo:
+`thenMany(publisher)` waits for the preceding source to complete before subscribing to the next publisher:
 
 ```java
 Flux<Notification> notifications = auditRepository.write(record)
     .thenMany(notificationService.sendFor(record));
 ```
 
-Nếu nguồn trước phát lỗi, publisher phía sau không được subscribe trừ khi lỗi đã được phục hồi. Các operator `then...` hữu ích khi thứ tự hoàn tất quan trọng nhưng giá trị của bước trước không cần chuyển sang bước sau.
+If the preceding source emits an error, the subsequent publisher is not subscribed to unless the error has been recovered. The `then...` operators are useful when completion ordering matters, while values from the previous step do not need to pass to the next step.
 
-## 9. Xử lý lỗi: phân biệt quan sát, thay lỗi và thử lại
+## 9. Error Handling: Distinguishing Observation, Error Mapping, and Retry
 
-Lỗi là terminal signal. Operator được chọn quyết định lỗi được quan sát, chuyển đổi, thay bằng kết quả khác hay làm nguồn được đăng ký lại.
+An error is a terminal signal. The chosen operator determines whether the error is observed, transformed, replaced by another result, or triggers a resubscription to the source.
 
-### Quan sát lỗi không đồng nghĩa với phục hồi
+### Observing errors does not mean recovering
 
-`doOnError` dùng để ghi log hoặc cập nhật metric. Sau callback, lỗi vẫn đi xuống downstream:
+`doOnError` is used to log or update metrics. After the callback, the error still travels downstream:
 
 ```java
 Mono<Profile> profile = profileRepository.findById(id)
     .doOnError(error -> metrics.increment("profile.lookup.failed"));
 ```
 
-Nếu muốn thay loại exception nhưng vẫn giữ nhánh lỗi, dùng `onErrorMap`:
+If you want to change the exception type while keeping the error branch, use `onErrorMap`:
 
 ```java
 Mono<Profile> profile = profileRepository.findById(id)
@@ -361,9 +361,9 @@ Mono<Profile> profile = profileRepository.findById(id)
         error -> new ProfileLookupException(id, error));
 ```
 
-### Dùng publisher dự phòng khi có lỗi
+### Using a fallback publisher on error
 
-`onErrorResume` thay nguồn lỗi bằng một publisher khác:
+`onErrorResume` replaces the failing source with another publisher:
 
 ```java
 Mono<Profile> profile = profileRepository.findById(id)
@@ -371,11 +371,11 @@ Mono<Profile> profile = profileRepository.findById(id)
         error -> profileCache.findById(id));
 ```
 
-Publisher dự phòng phải phù hợp với kiểu kết quả và chính sách nghiệp vụ. Không nên chuyển mọi lỗi thành dữ liệu mặc định nếu điều đó che giấu lỗi xác thực, lỗi dữ liệu hoặc lỗi lập trình.
+The fallback publisher must match the result type and business policy. Do not turn every error into default data if doing so masks validation errors, data errors, or programming bugs.
 
-### `retry`: đăng ký lại nguồn
+### `retry`: resubscribe to the source
 
-`retry(n)` thử đăng ký lại upstream khi có lỗi, tối đa theo chính sách số lần được chỉ định. Đây là một lần thực thi mới của phần nguồn được retry. Vì vậy, tác dụng phụ trước khi lỗi có thể đã xảy ra và có thể lặp lại khi đăng ký lại.
+`retry(n)` attempts to resubscribe to upstream on error, up to the specified retry policy. This is a fresh execution of the retried source segment. Therefore, side effects before the error may already have occurred and may repeat upon resubscription.
 
 ```java
 Mono<PaymentStatus> status = paymentClient.check(paymentId)
@@ -383,27 +383,27 @@ Mono<PaymentStatus> status = paymentClient.check(paymentId)
         .filter(this::isTransientFailure));
 ```
 
-Chỉ retry những lỗi có khả năng tạm thời và cần cân nhắc tính idempotent của thao tác. Với thao tác ghi tiền hoặc tạo đơn hàng, hãy dùng idempotency key hoặc cơ chế đối soát để tránh thực hiện trùng khi không biết lần gọi trước đã được hệ thống ngoài xử lý đến đâu.
+Only retry errors that are likely transient, and consider the idempotency of the operation. For operations that debit funds or create orders, use idempotency keys or reconciliation mechanisms to avoid duplicate execution when it is uncertain how far the previous call got in an external system.
 
-### Empty và Error là hai trạng thái khác nhau
+### Empty and Error are two distinct states
 
-Một publisher hoàn tất mà không phát dữ liệu (`onComplete` không có `onNext`) không phải là lỗi. `defaultIfEmpty` và `switchIfEmpty` xử lý trường hợp rỗng; `onErrorResume` xử lý terminal error. Nếu trộn hai trường hợp, pipeline có thể trả kết quả dự phòng sai hoặc che giấu lỗi thật.
+A publisher completing without emitting data (`onComplete` without `onNext`) is not an error. `defaultIfEmpty` and `switchIfEmpty` handle the empty case; `onErrorResume` handles terminal errors. Mixing the two cases can cause a pipeline to return the wrong fallback result or hide real errors.
 
-## 10. Operator có trạng thái và operator không giữ trạng thái
+## 10. Stateful Operators vs. Stateless Operators
 
-Một tiêu chí khác là operator có phải lưu thông tin giữa các phần tử hay không.
+Another criterion is whether an operator must retain information across elements.
 
-| Nhóm | Ví dụ | Trạng thái được giữ | Điều cần chú ý |
+| Category | Examples | Retained State | Things to Watch Out For |
 |---|---|---|---|
-| Không trạng thái theo phần tử | `map`, `filter`, `handle` | Không cần lịch sử phần tử trước để xử lý phần tử hiện tại. | Thường dễ song song hóa ở các ranh giới phù hợp; mapper vẫn cần an toàn luồng nếu dùng trạng thái ngoài. |
-| Tích lũy | `scan`, `reduce`, `count` | Giá trị tích lũy hoặc bộ đếm. | `reduce` chờ nguồn hoàn tất; `scan` phát trạng thái từng bước. |
-| Khử trùng lặp | `distinct`, `distinctUntilChanged` | Tập khóa đã thấy hoặc giá trị trước đó. | Bộ nhớ có thể tăng theo số khóa khác nhau. |
-| Gom nhóm/buffer | `buffer`, `window`, `groupBy` | Phần tử đang chờ, nhóm hoặc cửa sổ đang mở. | Cần giới hạn kích thước, số nhóm và cách tiêu thụ. |
-| Kết hợp bất đồng bộ | `flatMap`, `flatMapSequential`, `switchMap` | Subscription con, concurrency và có thể cả kết quả đang chờ. | Cần xác định thứ tự, prefetch và chính sách cancel. |
+| Per-element stateless | `map`, `filter`, `handle` | Does not need previous element history to process the current element. | Often easy to parallelize at appropriate boundaries; mappers must still be thread-safe if accessing external state. |
+| Accumulating | `scan`, `reduce`, `count` | Accumulated value or counter. | `reduce` waits for source completion; `scan` emits step-by-step state. |
+| Deduplicating | `distinct`, `distinctUntilChanged` | Set of seen keys or the previous value. | Memory can grow with the number of distinct keys. |
+| Grouping/buffering | `buffer`, `window`, `groupBy` | Pending elements, open groups, or open windows. | Need bounds on size, group count, and consumption. |
+| Asynchronous composition | `flatMap`, `flatMapSequential`, `switchMap` | Inner subscriptions, concurrency, and possibly pending results. | Need to define ordering, prefetch, and cancellation policy. |
 
-### `distinct` và `distinctUntilChanged`
+### `distinct` and `distinctUntilChanged`
 
-`distinct()` chỉ chuyển xuống phần tử có khóa chưa xuất hiện trước đó trong phạm vi subscription. Nó cần theo dõi các khóa đã thấy, vì vậy bộ nhớ tăng theo số khóa khác nhau.
+`distinct()` forwards only elements whose key has not appeared previously within the subscription scope. It must track seen keys, so memory grows with the number of distinct keys.
 
 ```java
 Flux<String> uniqueCustomerIds = orderEvents
@@ -411,7 +411,7 @@ Flux<String> uniqueCustomerIds = orderEvents
     .distinct();
 ```
 
-`distinctUntilChanged()` chỉ loại bỏ phần tử lặp liên tiếp theo khóa hoặc phép so sánh. Nó chỉ cần nhớ giá trị/khóa trước đó:
+`distinctUntilChanged()` only removes elements repeated consecutively according to a key or comparator. It only needs to remember the immediately preceding value/key:
 
 ```java
 Flux<Status> statusChanges = orderEvents
@@ -419,11 +419,11 @@ Flux<Status> statusChanges = orderEvents
     .distinctUntilChanged();
 ```
 
-Với chuỗi trạng thái `NEW, NEW, PAID, PAID, SHIPPED`, `distinctUntilChanged` phát `NEW, PAID, SHIPPED`. `distinct` cũng chỉ phát mỗi giá trị khác nhau một lần trong toàn subscription, nên có thể bỏ một trạng thái hợp lệ nếu trạng thái đó xuất hiện lại sau một trạng thái khác. Chọn theo đúng định nghĩa trùng lặp của nghiệp vụ.
+For the status sequence `NEW, NEW, PAID, PAID, SHIPPED`, `distinctUntilChanged` emits `NEW, PAID, SHIPPED`. `distinct` also emits each distinct value only once across the entire subscription, so it could drop a valid status if that status reappears after a different status. Choose according to the business definition of duplicate.
 
-## 11. Kết hợp operator theo một ví dụ xuyên suốt
+## 11. Combining Operators in an End-to-End Example
 
-Giả sử một dịch vụ nhận sự kiện đơn hàng. Mỗi sự kiện cần được kiểm tra, tải thông tin khách hàng, tạo bản ghi kiểm toán và cuối cùng cập nhật trạng thái. Mỗi bước có cardinality và yêu cầu kết thúc khác nhau.
+Suppose a service receives order events. Each event must be validated, enriched with customer information, recorded in an audit log, and finally have its status updated. Each step has different cardinality and termination requirements.
 
 ```java
 Flux<OrderResult> results = orderEvents
@@ -442,48 +442,48 @@ Flux<OrderResult> results = orderEvents
     );
 ```
 
-Đọc pipeline theo từng bước:
+Reading the pipeline step by step:
 
-1. `filter` loại bỏ sự kiện thiếu `orderId`; mỗi sự kiện còn lại tạo tối đa một đầu ra.
-2. `distinct` loại bỏ `eventId` đã thấy trong subscription; operator giữ tập khóa để nhận biết trùng lặp.
-3. `flatMap` tải khách hàng bất đồng bộ với concurrency giới hạn; một sự kiện có thể không tạo đầu ra nếu lookup rỗng.
-4. `concatMap` thực hiện ghi kiểm toán rồi mới cập nhật đơn hàng cho từng phần tử theo thứ tự nguồn sau bước trước đó.
-5. `onErrorResume` chỉ phục hồi `RecoverableOrderException` bằng cách ghi nhận lỗi rồi chuyển thành publisher rỗng; các lỗi khác vẫn kết thúc pipeline.
+1. `filter` drops events missing `orderId`; each remaining event produces at most one output.
+2. `distinct` drops `eventId` values already seen in the subscription; the operator retains a key set to detect duplicates.
+3. `flatMap` loads the customer asynchronously with bounded concurrency; an event may produce no output if the lookup is empty.
+4. `concatMap` writes the audit entry and then updates the order for each element in the order emitted by the previous step.
+5. `onErrorResume` recovers only `RecoverableOrderException` by recording the error and turning it into an empty publisher; other errors still terminate the pipeline.
 
-Ví dụ giả định các phương thức trả về đúng kiểu `Mono`/`Flux` tương ứng và các kiểu domain đã được định nghĩa. Trong hệ thống thật, cần quyết định rõ `distinct` giữ khóa trong bao lâu, liệu thứ tự theo toàn bộ luồng có bắt buộc hay chỉ theo từng đơn hàng, và thao tác kiểm toán có idempotent khi retry hay không.
+The example assumes methods return the corresponding `Mono`/`Flux` types and that the domain types are already defined. In a real system, explicitly decide how long `distinct` retains keys, whether global ordering across the whole stream is required or only per order, and whether the audit operation is idempotent under retries.
 
-## 12. Quy trình chọn operator
+## 12. Operator Selection Process
 
-Trước khi viết pipeline, hãy đi theo trình tự sau:
+Before writing a pipeline, walk through this sequence:
 
-1. **Xác định cardinality:** một đầu vào tạo một, không hoặc một, nhiều, hay góp phần vào một kết quả tổng hợp?
-2. **Xác định trạng thái:** phép biến đổi chỉ nhìn phần tử hiện tại, hay cần nhớ giá trị trước, khóa đã thấy, bộ đếm hoặc nhóm đang mở?
-3. **Xác định thực thi:** publisher con có thể chạy đồng thời không? Kết quả có phải giữ thứ tự nguồn không? Có thể hủy công việc cũ khi có yêu cầu mới không?
-4. **Xác định empty:** nguồn rỗng là kết quả hợp lệ, cần giá trị mặc định, cần nguồn thay thế hay cần giữ `Mono.empty()`?
-5. **Xác định error:** lỗi chỉ cần quan sát, cần đổi loại, cần publisher dự phòng hay có thể retry an toàn?
-6. **Xác định terminal và cancel:** khi nguồn hoàn tất, lỗi hoặc subscriber hủy, tài nguyên nào cần đóng và publisher con nào cần dừng?
-7. **Xác định tài nguyên:** operator có buffer, prefetch, tập khóa hoặc danh sách tích lũy không? Cần giới hạn kích thước hoặc concurrency ở đâu?
+1. **Determine cardinality:** does one input produce one, zero-or-one, many, or contribute to an aggregated result?
+2. **Determine state:** does the transformation look only at the current element, or does it need to remember the previous value, seen keys, counters, or open groups?
+3. **Determine execution:** can inner publishers run concurrently? Must results preserve source order? Can older work be cancelled when a new request arrives?
+4. **Determine empty handling:** is an empty source a valid result, does it need a default value, an alternative source, or should `Mono.empty()` be preserved?
+5. **Determine error handling:** should errors only be observed, remapped, replaced by a fallback publisher, or safely retried?
+6. **Determine terminal signals and cancellation:** when the source completes, errors, or the subscriber cancels, which resources must be closed and which inner publishers must stop?
+7. **Determine resources:** does the operator hold buffers, prefetch, key sets, or accumulated lists? Where must size or concurrency limits be applied?
 
-Một số quy tắc chọn nhanh:
+A few quick selection rules:
 
-- Biến đổi đồng bộ một giá trị thành một giá trị: `map`.
-- Giữ hoặc bỏ từng phần tử: `filter`; cần logic phát có điều kiện và biến đổi cùng lúc: `handle`.
-- Gọi publisher con bất đồng bộ: `flatMap`; cần tuần tự: `concatMap`; cần đồng thời nhưng giữ thứ tự: `flatMapSequential`; chỉ cần kết quả mới nhất: `switchMap`.
-- Cần kết quả tích lũy cuối cùng: `reduce`; cần từng trạng thái tích lũy: `scan`; cần danh sách cuối: `collectList`.
-- Cần xử lý theo batch, cửa sổ hoặc khóa: `buffer`, `window`, `groupBy`.
-- Cần xử lý nguồn rỗng: `defaultIfEmpty` hoặc `switchIfEmpty`; cần xử lý lỗi: `onErrorResume`, `onErrorMap` hoặc `retry` theo ngữ nghĩa.
-- Chỉ cần chạy bước sau khi nguồn hoàn tất: `then`, `thenReturn` hoặc `thenMany`.
+- Synchronous one-value-to-one-value transformation: `map`.
+- Keep or drop individual elements: `filter`; need conditional emission and transformation together: `handle`.
+- Call asynchronous inner publishers: `flatMap`; need sequential execution: `concatMap`; need concurrency while preserving order: `flatMapSequential`; need only the latest result: `switchMap`.
+- Need final accumulated result: `reduce`; need each accumulated state: `scan`; need a final list: `collectList`.
+- Need batch, window, or keyed group processing: `buffer`, `window`, `groupBy`.
+- Need to handle empty sources: `defaultIfEmpty` or `switchIfEmpty`; need to handle errors: `onErrorResume`, `onErrorMap`, or `retry` according to semantics.
+- Only need to run the next step after the source completes: `then`, `thenReturn`, or `thenMany`.
 
-## 13. Kiểm thử cardinality và terminal signal
+## 13. Testing Cardinality and Terminal Signals
 
-`StepVerifier` giúp xác minh số phần tử đầu ra, thứ tự và tín hiệu kết thúc. Ví dụ kiểm tra `filter` có thể tạo luồng rỗng:
+`StepVerifier` helps verify output element counts, ordering, and terminal signals. Example testing that `filter` can produce an empty stream:
 
 ```java
 StepVerifier.create(Flux.just(2, 4, 6).filter(value -> value % 2 != 0))
     .verifyComplete();
 ```
 
-Kiểm tra `reduce` với seed trên nguồn rỗng:
+Testing seeded `reduce` on an empty source:
 
 ```java
 StepVerifier.create(Flux.<Integer>empty().reduce(0, Integer::sum))
@@ -491,7 +491,7 @@ StepVerifier.create(Flux.<Integer>empty().reduce(0, Integer::sum))
     .verifyComplete();
 ```
 
-Kiểm tra `collectList` trên nguồn rỗng:
+Testing `collectList` on an empty source:
 
 ```java
 StepVerifier.create(Flux.<Integer>empty().collectList())
@@ -499,7 +499,7 @@ StepVerifier.create(Flux.<Integer>empty().collectList())
     .verifyComplete();
 ```
 
-Kiểm tra lỗi được thay bằng publisher dự phòng:
+Testing an error replaced by a fallback publisher:
 
 ```java
 StepVerifier.create(
@@ -510,21 +510,21 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Kiểm thử một pipeline nên bao gồm các nhánh quan trọng, không chỉ trường hợp có dữ liệu bình thường:
+Testing a pipeline should cover important branches, not just normal data cases:
 
-- Có phần tử đầu vào và có đầu ra theo cardinality dự kiến.
-- Nguồn rỗng và tất cả phần tử bị lọc bỏ.
-- Mapper hoặc publisher con phát lỗi.
-- Publisher con hoàn tất rỗng.
-- Nhiều publisher con hoàn tất theo thứ tự khác nhau.
-- Cancel xảy ra khi còn publisher con hoặc dữ liệu đang chờ.
-- Buffer, nhóm hoặc danh sách tích lũy đạt giới hạn dự kiến.
-- Retry không lặp tác dụng phụ ngoài ý muốn.
+- Input elements present and producing outputs matching expected cardinality.
+- Empty source and all elements filtered out.
+- Mapper or inner publisher emitting an error.
+- Inner publisher completing empty.
+- Multiple inner publishers completing in different orders.
+- Cancellation occurring while inner publishers or data are pending.
+- Buffers, groups, or accumulated lists reaching expected bounds.
+- Retries not repeating unintended side effects.
 
-Khi kiểm tra operator có trạng thái, hãy xác minh trạng thái được khởi tạo lại cho mỗi subscription nếu đó là yêu cầu. Tránh đặt một mutable accumulator dùng chung bên ngoài pipeline rồi vô tình chia sẻ nó giữa nhiều subscriber.
+When testing stateful operators, verify that state is reinitialized for each subscription if required. Avoid placing a shared mutable accumulator outside the pipeline and accidentally sharing it across multiple subscribers.
 
-## 14. Kết luận thực hành
+## 14. Practical Conclusion
 
-Operator nên được chọn theo hợp đồng đầu ra mà bước nghiệp vụ cần cung cấp. Cardinality cho biết một phần tử có thể tạo ra bao nhiêu phần tử; trạng thái cho biết operator phải giữ dữ liệu nào giữa các lần phát; tín hiệu kết thúc cho biết pipeline tiếp tục, hoàn tất, phục hồi hay dừng khi nguồn rỗng, lỗi hoặc bị hủy.
+Operators should be chosen according to the output contract the business step must fulfill. Cardinality tells you how many elements a single element can produce; state tells you what data the operator must keep across emissions; terminal signals tell you whether the pipeline continues, completes, recovers, or stops when the source is empty, errors, or is cancelled.
 
-Khi ba khía cạnh này được xác định trước, việc chọn `map`, `filter`, `flatMap`, `reduce`, `scan`, `buffer`, `then` hay nhóm operator xử lý lỗi trở nên có cơ sở. Pipeline vì thế dễ đọc, dễ kiểm thử và dễ điều chỉnh concurrency, backpressure cùng tài nguyên khi chạy trong môi trường bất đồng bộ.
+When these three dimensions are determined upfront, choosing `map`, `filter`, `flatMap`, `reduce`, `scan`, `buffer`, `then`, or error-handling operators becomes well-founded. As a result, pipelines are easier to read, easier to test, and easier to tune for concurrency, backpressure, and resource usage when running in asynchronous environments.

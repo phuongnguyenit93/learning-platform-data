@@ -1,92 +1,92 @@
-# Vai trò của phân bố dữ liệu và chuỗi thao tác thực tế
+# The Role of Data Distribution and Real Operation Sequences
 
-Trong phân tích cấu trúc dữ liệu, câu hỏi “thao tác này mất O(1), O(log n) hay O(n)?” là điểm khởi đầu, chưa phải toàn bộ câu trả lời. Hai chương trình cùng dùng bảng băm, cùng có một triệu mục và cùng thực hiện một trăm nghìn thao tác vẫn có thể khác biệt rõ rệt về thời gian chạy, bộ nhớ và độ trễ. Lý do là **dữ liệu có hình dạng nào**, **truy cập phân bố ra sao**, **các thao tác diễn ra theo thứ tự nào** và **trạng thái cấu trúc thay đổi như thế nào**.
+In data structures analysis, asking "does this operation take O(1), O(log n), or O(n)?" is a starting point, not the whole answer. Two programs both using a hash table, storing one million items, and running one hundred thousand operations can still differ sharply in runtime, memory, and latency. The reason lies in **the shape of the data**, **how accesses are distributed**, **the order in which operations arrive**, and **how the structure's state evolves**.
 
-Bài học thuộc chương **Đặc tả và chi phí** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Ta dùng mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị để hiểu cách gắn đặc tả thao tác với phân tích thời gian/bộ nhớ, từ đó lựa chọn cấu trúc phù hợp với bài toán thực tế.
+This lesson belongs to the **Specifications and Costs** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. Using arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, we explore how to connect operation specifications with time/memory analysis to pick structures suited to real-world problems.
 
-## 1. Đặc tả thao tác phải đi trước lựa chọn cấu trúc
+## 1. Operation specifications come before choosing a structure
 
-**Đặc tả** cho biết cấu trúc phải làm được gì và điều kiện nào luôn phải đúng. **Phân tích chi phí** cho biết cần bao nhiêu công sức để thực hiện những việc đó dưới các giả định cụ thể.
+A **specification** states what a structure must do and which conditions must always hold. **Cost analysis** determines how much work those tasks require under explicit assumptions.
 
-Ví dụ, với một kho sản phẩm, “tìm sản phẩm” vẫn chưa phải đặc tả đủ rõ. Cần biết ta tìm **theo mã SKU chính xác**, **theo khoảng giá**, hay **theo thứ tự được thêm vào**. Một bảng băm thích hợp với truy cập theo khóa chính xác; cây tìm kiếm cân bằng hỗ trợ cả tìm theo khóa và truy vấn theo thứ tự; mảng thích hợp với truy cập theo vị trí và duyệt tuần tự.
+For instance, for a product catalog, "search for a product" is not yet clear enough. We must know whether we search **by exact SKU**, **by price range**, or **by insertion order**. A hash table fits exact-key access; a balanced search tree supports both key lookup and ordered queries; an array fits positional access and sequential scans.
 
-Các câu hỏi cần chốt:
+Key questions to lock down:
 
-1. **Tập thao tác:** tra cứu, thêm, xóa, cập nhật, duyệt, truy vấn khoảng, lấy min/max, lấy phần tử đầu/cuối, kiểm tra quan hệ…?
-2. **Bất biến:** khóa có duy nhất không; thứ tự có phải được bảo toàn không; cây có phải cân bằng không; heap có giữ quy tắc ưu tiên không?
-3. **Kích thước và phạm vi:** có bao nhiêu mục *n*, có bao nhiêu truy vấn *q*, số đỉnh *V* và cạnh *E* là bao nhiêu?
-4. **Phân bố và lịch sử:** khóa có trùng nhiều không; giá trị đã sắp xếp hay ngẫu nhiên; truy cập tập trung vào một số ít mục hay trải đều; thêm và xóa diễn ra theo đợt hay xen kẽ?
-5. **Mục tiêu hiệu năng:** cần tối ưu thời gian tổng, độ trễ từng thao tác, độ trễ cực đại, bộ nhớ đỉnh hay sự ổn định khi dữ liệu bất lợi?
+1. **Operation mix:** lookups, inserts, deletes, updates, traversals, range queries, min/max extraction, front/back access, relationship checks…?
+2. **Invariants:** are keys unique; must order be preserved; must a tree stay balanced; does a heap enforce priority rules?
+3. **Scale and scope:** how many items *n*, how many queries *q*, how many vertices *V* and edges *E*?
+4. **Distribution and history:** are keys heavily duplicated; do values arrive sorted or random; are accesses concentrated on a few items or spread evenly; do inserts and deletes occur in batches or interleaved?
+5. **Performance goals:** optimize total time, per-operation latency, tail/maximum latency, peak memory, or stability under adversarial data?
 
-Không phải lúc nào cũng cần mô tả phân bố bằng một mô hình xác suất phức tạp. Đếm tần suất thao tác, kích thước dữ liệu ở từng thời điểm và các đặc điểm nổi bật của dữ liệu thường đã giúp loại bỏ nhiều lựa chọn không phù hợp.
+A complex probabilistic model is not always necessary. Counting operation frequencies, data sizes over time, and prominent data traits often eliminates unsuitable candidates quickly.
 
-## 2. Phân biệt bốn khái niệm chi phí
+## 2. Distinguishing four cost concepts
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Trường hợp xấu nhất (worst case)** | Một thao tác có thể tệ đến mức nào trong những trạng thái/đầu vào được phép? | Tra cứu bảng băm có thể O(n) khi xảy ra nhiều xung đột, tùy cách xử lý. |
-| **Chi phí kỳ vọng (expected case)** | Trung bình theo mô hình ngẫu nhiên đã nêu thì sao? | Tra cứu bảng băm kỳ vọng O(1) nếu giả định phân bố băm phù hợp và hệ số tải được kiểm soát. |
-| **Chi phí phân bổ (amortized)** | Trong **cả chuỗi** thao tác, chi phí lớn thi thoảng có được bù bởi nhiều thao tác rẻ không? | Thêm vào cuối mảng động là O(1) phân bổ khi tăng dung lượng theo cấp số nhân. |
-| **Chi phí quan sát được** | Trên dữ liệu, mã cài đặt và phần cứng thực tế, độ trễ và bộ nhớ là bao nhiêu? | Cấu trúc mảng thường tận dụng tính liên tục bộ nhớ tốt hơn danh sách liên kết khi duyệt. |
+| **Worst case** | How bad can a single operation get across allowed states/inputs? | Hash table lookup can reach O(n) under heavy collisions, depending on collision handling. |
+| **Expected case** | What happens on average under the stated random model? | Hash table lookup is O(1) expected when hashing distributes well and load factor is controlled. |
+| **Amortized** | Across **the whole sequence** of operations, do cheap calls offset occasional costly ones? | Appending to a dynamic array is O(1) amortized under geometric capacity growth. |
+| **Observed cost** | On real data, code, and hardware, what are actual latency and memory? | Contiguous arrays generally benefit from better memory locality than linked lists when scanning. |
 
-Ba điểm dễ nhầm:
+Three common pitfalls:
 
-- **O(1) phân bổ không có nghĩa mỗi lần đều O(1).** Một lần tăng dung lượng mảng động vẫn có thể phải sao chép O(n) phần tử.
-- **O(1) kỳ vọng không phải bảo đảm cho mọi khóa.** Kết luận kỳ vọng chỉ đúng theo giả định về băm và dữ liệu/chiến lược ngẫu nhiên.
-- **Đếm thao tác như nhau không bảo đảm thời gian như nhau.** Vị trí chèn, kích thước hiện tại, tính cục bộ bộ nhớ và cách cài đặt đều có thể làm chi phí khác nhau.
+- **O(1) amortized does not mean O(1) every time.** Growing a dynamic array can still copy O(n) elements on one call.
+- **O(1) expected is not a guarantee for every key.** Expected bounds hold only under stated hashing and data/randomization assumptions.
+- **Equal operation counts do not guarantee equal runtimes.** Insertion position, current size, memory locality, and implementation details all alter actual cost.
 
-Giả sử một chuỗi có *m* thao tác. Nếu chi phí thao tác thứ *i* khi cấu trúc ở trạng thái *Sᵢ* là *cᵢ*, thì:
+Suppose a sequence has *m* operations. If the cost of the *i*-th operation when the structure is in state *Sᵢ* is *cᵢ*, then:
 
 \[
-T_{\text{total}}=\sum_{i=1}^{m}c_i(S_i,\text{đầu vào}_i),\qquad
+T_{\text{total}}=\sum_{i=1}^{m}c_i(S_i,\text{input}_i),\qquad
 \overline{T}=\frac{T_{\text{total}}}{m}.
 \]
 
-Đây là cách diễn đạt tổng chi phí của chuỗi; **không** phải công thức cho rằng mọi thao tác đều có cùng chi phí. Để đánh giá bộ nhớ cũng phải xét **mức sử dụng lớn nhất theo thời gian**, cùng phần dung lượng đã cấp phát nhưng chưa trả lại.
+This expresses total sequence cost; it is **not** a claim that every operation costs the same. For memory as well, inspect **peak usage over time**, plus allocated capacity not yet freed.
 
-## 3. “Phân bố dữ liệu” gồm những gì?
+## 3. What does "data distribution" include?
 
-Trong thực hành, cần tách **phân bố của các mục đang lưu** khỏi **phân bố của các yêu cầu truy cập**.
+In practice, separate **the distribution of stored items** from **the distribution of access requests**.
 
-### 3.1. Phân bố của dữ liệu được lưu
+### 3.1. Distribution of stored data
 
-- **Thứ tự:** khóa tăng dần, giảm dần, ngẫu nhiên hay được nhóm theo một thuộc tính. Đối với cây tìm kiếm nhị phân không tự cân bằng, **thứ tự chèn** quan trọng hơn việc chỉ biết tập khóa.
-- **Độ trùng lặp:** một triệu bản ghi nhưng chỉ có một nghìn khóa khác nhau? Cần xác định cấu trúc cho phép khóa trùng, ghi đè giá trị hay đếm tần suất.
-- **Mức độ trải rộng:** ID liên tiếp, ID rất thưa, chuỗi ngắn/dài, phân phối trọng số không đều… có thể ảnh hưởng đến cách mã hóa, kích thước và chi phí so sánh/băm.
-- **Hình dạng quan hệ:** trong đồ thị, số lượng cạnh và phân bố bậc đỉnh quyết định lượng công việc tại từng đỉnh khi duyệt danh sách kề.
-- **Mức độ biến động:** số mục ổn định, tăng liên tục hay thường xuyên tăng rồi co lại quyết định yêu cầu cấp phát và thu hồi bộ nhớ.
+- **Order:** ascending, descending, random, or grouped by an attribute. For an unbalanced binary search tree, **insertion order** matters more than knowing the key set alone.
+- **Duplication:** one million records across only one thousand distinct keys? Clarify whether the structure permits duplicate keys, overwrites values, or counts frequencies.
+- **Spread / domain:** contiguous IDs, sparse IDs, short/long strings, skewed weight distributions… all impact encoding, footprint, and comparison/hashing cost.
+- **Relationship shape:** in graphs, edge counts and vertex degree distributions dictate per-vertex work when scanning adjacency lists.
+- **Churn / volatility:** steady count, monotonic growth, or frequent growth and shrinkage shape allocation and reclamation needs.
 
-### 3.2. Phân bố của truy cập
+### 3.2. Distribution of accesses
 
-- **Đều:** mọi mục có xác suất được hỏi gần như nhau.
-- **Lệch (skewed):** một nhóm nhỏ khóa được đọc hoặc cập nhật rất thường xuyên; thường gọi là các khóa “nóng” (*hot keys*).
-- **Có tính cục bộ thời gian:** mục vừa truy cập có khả năng sớm được truy cập lại.
-- **Có tính cục bộ không gian:** sau khi xử lý mục ở vị trí *i*, chương trình thường xử lý vị trí *i + 1*.
-- **Có tương quan:** một lượt xem sản phẩm có thể dẫn đến truy cập nhiều sản phẩm liên quan trong đồ thị.
+- **Uniform:** every item has roughly equal probability of being queried.
+- **Skewed:** a tiny group of keys receives heavy reads or updates; commonly called **hot keys**.
+- **Temporal locality:** recently accessed items are likely to be accessed again soon.
+- **Spatial locality:** after accessing index *i*, code often accesses index *i + 1*.
+- **Correlated:** viewing one product may trigger lookups of related products in a graph.
 
-**Lưu ý quan trọng:** truy vấn tập trung vào một khóa nóng **không tự động làm tăng xung đột băm**. Xung đột là chuyện các **khóa khác nhau** được ánh xạ đến cùng vị trí/nhóm chứa. Tần suất truy cập cao vào một khóa có thể tác động đến cache, tranh chấp đồng thời hoặc độ nóng của vùng dữ liệu, nhưng phải đánh giá riêng.
+**Important note:** queries concentrating on a single hot key **do not automatically increase hash collisions**. Collisions occur when **different keys** map to the same slot/bucket. High query frequency on one key can affect caching, lock contention, or data-region heat, which must be evaluated separately.
 
-## 4. Phân bố tác động thế nào đến từng cấu trúc?
+## 4. How distributions affect each structure
 
-| Cấu trúc | Dữ liệu/chuỗi thao tác đáng chú ý | Hệ quả về chi phí |
+| Structure | Notable data/operation pattern | Cost consequence |
 | --- | --- | --- |
-| **Mảng, mảng động** | Truy cập theo chỉ mục, duyệt liên tiếp; chèn/xóa ở đầu hay giữa; tăng kích thước theo đợt | Truy cập chỉ mục O(1); chèn/xóa giữa thường O(n); thêm cuối O(1) phân bổ với chính sách tăng dung lượng thích hợp. |
-| **Danh sách liên kết** | Có sẵn tham chiếu tới nút cần sửa hay phải tìm từ đầu; cần chèn đầu/cuối thường xuyên | Chèn sau nút đã biết O(1) với danh sách đơn; tìm nút theo vị trí thường O(n). Thêm cuối O(1) nếu duy trì tham chiếu đuôi phù hợp. |
-| **Stack** | Số lượt push liên tiếp trước khi pop; độ sâu tối đa | Push/pop O(1) hoặc O(1) phân bổ tùy cài đặt; bộ nhớ phụ thuộc độ sâu và dung lượng cấp phát. |
-| **Queue/deque** | Dòng sự kiện liên tục hay các đợt dồn; kích thước hàng đợi cực đại | Enqueue/dequeue O(1) hoặc O(1) phân bổ với deque/mảng vòng phù hợp; phiên bản mảng phải dịch trái mỗi lần lấy đầu có thể O(n). |
-| **Bảng băm** | Chất lượng hàm băm, khóa trùng, hệ số tải, xung đột, lần mở rộng bảng | Tra cứu/chèn/xóa thường O(1) kỳ vọng theo giả định chuẩn; có thể O(n) trong tình huống bất lợi, và mở rộng bảng gây chi phí đột biến. |
-| **Cây tìm kiếm** | Thứ tự chèn, mức cân bằng, phân bố truy vấn theo khoảng | BST không cân bằng có thể cao O(n); cây cân bằng giữ chiều cao O(log n), hỗ trợ truy vấn có thứ tự. |
-| **Heap** | Mẫu ưu tiên được chèn, số lần lấy cực trị, kích thước hàng đợi ưu tiên | Với heap nhị phân, xem min/max O(1), thêm và lấy cực trị O(log n) trường hợp xấu; giá trị ưu tiên có thể ảnh hưởng số bước hoán đổi thực tế. |
-| **Đồ thị** | Số cạnh, bậc của từng đỉnh, mức độ dày đặc, số lần hỏi cạnh/duyệt láng giềng | Danh sách kề tốn O(V + E) bộ nhớ; BFS/DFS toàn đồ thị O(V + E); chi phí xử lý riêng một đỉnh có thể phụ thuộc bậc đỉnh. |
+| **Array, dynamic array** | Indexed reads, sequential scans; front/middle inserts/deletes; batched growth | Indexed access O(1); middle insert/delete typically O(n); end append O(1) amortized with suitable growth policy. |
+| **Linked list** | Whether node reference is already held vs. searching from head; frequent head/tail edits | Insert after known node O(1) in singly linked list; positional lookup typically O(n). Tail append O(1) if tail reference maintained. |
+| **Stack** | Consecutive pushes before pops; maximum depth | Push/pop O(1) or O(1) amortized depending on implementation; memory depends on peak depth and allocated capacity. |
+| **Queue/deque** | Continuous streams vs. bursty traffic; maximum queue length | Enqueue/dequeue O(1) or O(1) amortized with suitable deque/circular buffer; array queues shifting on front removal can take O(n). |
+| **Hash table** | Hash quality, duplicate keys, load factor, collisions, table expansions | Lookup/insert/delete typically O(1) expected under standard assumptions; can hit O(n) adversely, and resizing causes latency spikes. |
+| **Search tree** | Insertion order, balance state, range-query mix | Unbalanced BST can reach O(n) height; balanced trees keep O(log n) height and support ordered queries. |
+| **Heap** | Incoming priority pattern, extraction count, queue size | Binary heap peeks min/max in O(1), inserts/extracts in O(log n) worst case; priority values affect actual swap counts. |
+| **Graph** | Edge count, per-vertex degree, density, edge-check vs. neighbor-scan mix | Adjacency lists use O(V + E) memory; full-graph BFS/DFS is O(V + E); single-vertex work scales with vertex degree. |
 
-**Chi phí bộ nhớ và bất biến** cũng đổi theo lựa chọn: nút của danh sách liên kết cần tham chiếu bổ sung; bảng băm giữ dung lượng dự phòng; cây cân bằng giữ thông tin cấu trúc; heap giữ bất biến ưu tiên; đồ thị có thể chọn danh sách kề hoặc ma trận kề. Độ phức tạp trong bảng là mô hình thông dụng, không thay thế kiểm tra API cụ thể.
+**Memory costs and invariants** also vary by choice: linked-list nodes add pointers; hash tables reserve spare buckets; balanced trees store balance metadata; heaps enforce priority invariants; graphs choose between adjacency lists and matrices. Complexities in the table reflect standard models and do not replace checking concrete APIs.
 
-## 5. Trường hợp 1: cùng tập khóa, khác thứ tự chèn vào cây
+## 5. Case 1: same key set, different insertion orders into a tree
 
-Giả sử ta chèn các khóa **1, 2, 3, 4, 5** vào **cây tìm kiếm nhị phân (BST) không tự cân bằng**, mỗi khóa một lần.
+Suppose we insert keys **1, 2, 3, 4, 5** into an **unbalanced binary search tree (BST)** once each.
 
 ~~~text
-Chèn theo thứ tự 1, 2, 3, 4, 5:
+Insert in order 1, 2, 3, 4, 5:
 
 1
  \
@@ -98,112 +98,112 @@ Chèn theo thứ tự 1, 2, 3, 4, 5:
        \
         5
 
-Cây suy biến thành một đường dài.
+The tree degenerates into a long chain.
 ~~~
 
-Tập khóa không có gì bất thường; chính **chuỗi chèn theo thứ tự tăng dần** tạo ra cây cao. Nếu mỗi lần chèn khóa mới lớn hơn tất cả các khóa trước, thao tác thứ *k* phải lần qua *k − 1* nút. Với *n* khóa, tổng số lần so sánh trong mô hình này là:
+Nothing is strange about the key set itself; **ascending insertion order** produces the tall tree. Whenever each new key exceeds all prior keys, the *k*-th insertion walks past *k − 1* nodes. For *n* keys, total comparisons in this model are:
 
 \[
 0+1+2+\cdots+(n-1)=\frac{n(n-1)}{2}=\Theta(n^2).
 \]
 
-Chẳng hạn, với **10.000** khóa chèn tăng dần, tổng khoảng **49.995.000** lần so sánh với nút có sẵn theo cách cài đặt này. Đảo thứ tự chèn hay chèn ngẫu nhiên có thể cho cây nông hơn, nhưng BST không cân bằng **vẫn không bảo đảm** chiều cao O(log n) ở trường hợp xấu.
+For example, with **10,000** keys inserted in ascending order, this yields roughly **49,995,000** comparisons against existing nodes. Shuffling or random insertion yields a shallower tree, yet an unbalanced BST **still cannot guarantee** O(log n) height in the worst case.
 
-Với **AVL** hoặc **cây đỏ-đen** có cơ chế tái cân bằng, chiều cao được giữ ở O(log n), nên mỗi lần tìm/chèn/xóa thường có chặn trên O(log n) theo mô hình so sánh khóa; chèn *n* mục có tổng O(n log n).
+With **AVL** or **red–black trees**, rebalancing keeps height O(log n), giving every search/insert/delete an O(log n) upper bound under key comparisons; inserting *n* items totals O(n log n).
 
-**Bài học:** nếu nguồn dữ liệu thường đến theo mã tăng dần (ID sinh tuần tự, thời gian sự kiện), thứ tự thao tác là đặc điểm đầu vào quan trọng. Muốn tìm theo khoảng hoặc duyệt có thứ tự, cân nhắc cây cân bằng thay vì dựa vào BST không cân bằng.
+**Lesson:** when input naturally arrives in ascending order (sequential IDs, event timestamps), insertion order is a critical input property. If you need range queries or sorted traversal, choose a balanced tree rather than relying on an unbalanced BST.
 
-## 6. Trường hợp 2: dữ liệu có khóa nóng và lựa chọn cách tra cứu
+## 6. Case 2: data with hot keys and choosing a lookup strategy
 
-Giả sử một cửa hàng có **100.000 sản phẩm**. Hệ thống thực hiện **1.000** truy vấn chính xác theo SKU. Có hai lựa chọn:
+Suppose a store has **100,000 products** and runs **1,000** exact lookups by SKU. Two options:
 
-**A.** Lưu danh sách chưa sắp xếp, mỗi truy vấn quét từ đầu đến khi tìm thấy SKU.
+**A.** Store an unsorted list; each lookup scans from the front until finding the SKU.
 
-**B.** Dựng dictionary/bảng băm ánh xạ **SKU → sản phẩm**, sau đó tra cứu theo SKU.
+**B.** Build a dictionary/hash table mapping **SKU → product**, then look up by SKU.
 
-Nếu vị trí sản phẩm được truy vấn phân bố gần đều trên các vị trí và mọi truy vấn đều tìm thấy mục, mỗi lượt quét có thể cần trung bình khoảng **50.000** lần kiểm tra. Một nghìn lượt quét tương đương khoảng **50 triệu** lần kiểm tra. Với bảng băm có hàm băm/phân bố phù hợp, dựng bảng là O(n) kỳ vọng và **1.000** lượt tra cứu thêm khoảng O(1.000) kỳ vọng.
+If queried products sit roughly uniformly across positions and all queries succeed, each scan averages around **50,000** checks. One thousand scans mean roughly **50 million** checks. With a well-behaved hash table, building takes O(n) expected and **1,000** lookups add roughly O(1,000) expected.
 
-Đổi lại, phương án B cần **bộ nhớ cho cấu trúc chỉ mục** và công bảo trì khi thêm/xóa/đổi SKU. Nếu chỉ truy vấn **một lần**, thời gian và bộ nhớ dựng bảng băm có thể không đáng; quét một lượt có thể đủ. Đây là ví dụ vì sao **số lượng và thứ tự thao tác** phải nằm trong quyết định.
+In exchange, Option B requires **memory for the index structure** and maintenance on SKU additions, deletions, or edits. If querying **only once**, building a hash table may not pay off; a single scan suffices. This shows why **operation counts and order** belong in the decision.
 
-### Nếu 90% lượt truy vấn hỏi cùng một SKU?
+### What if 90% of queries ask for the same SKU?
 
-Khi truy cập lệch, số lần kiểm tra của cách quét còn phụ thuộc **vị trí của SKU nóng** trong danh sách. Đưa mục nóng lên đầu có thể giảm trung bình, nhưng cơ chế đổi thứ tự sẽ có chi phí và có thể không đáp ứng yêu cầu giữ thứ tự ban đầu. Bảng băm vẫn cần xử lý xung đột dựa vào **phân bố khóa khác nhau và hàm băm**, không dựa đơn thuần vào việc SKU nóng được hỏi nhiều.
+Under skewed access, linear-scan checks depend on **where the hot SKU sits** in the list. Moving hot items toward the front can lower the average, yet reordering adds overhead and may violate original-order requirements. A hash table still handles collisions based on **distinct keys and the hash function**, not simply because one SKU is queried heavily.
 
-Trong hệ thống nhiều luồng, một khóa nóng còn có thể tạo **tranh chấp cập nhật** nếu nhiều yêu cầu cùng sửa một bản ghi. Đây là vấn đề đồng thời và đồng bộ hóa, không tự giải quyết bằng việc đổi loại cấu trúc dữ liệu.
+In multi-threaded systems, a hot key can also cause **update contention** when many requests mutate the same record. That is a concurrency and synchronization concern, not solved merely by swapping data structures.
 
-## 7. Trường hợp 3: chuỗi thao tác làm lộ chi phí phân bổ
+## 7. Case 3: operation sequences revealing amortized costs
 
-Mảng động thường tăng dung lượng theo hệ số (ví dụ gấp đôi) khi đầy. Trong một lần mở rộng, nó phải cấp phát vùng chứa mới và sao chép những mục cũ:
+Dynamic arrays typically grow capacity geometrically (e.g., doubling) when full. During an expansion, they allocate a new buffer and copy old items:
 
 ~~~text
-Số mục | Dung lượng trước | Khi thêm tiếp
-   1   |        1         | cần mở rộng lên 2
-   2   |        2         | cần mở rộng lên 4
-   4   |        4         | cần mở rộng lên 8
-   8   |        8         | cần mở rộng lên 16
+Items | Previous capacity | On next append
+  1   |         1         | expand to 2
+  2   |         2         | expand to 4
+  4   |         4         | expand to 8
+  8   |         8         | expand to 16
 ~~~
 
-Giả sử bắt đầu với dung lượng 1 và gấp đôi khi đầy. Trong **n** lượt thêm cuối, tổng các mục bị sao chép do mở rộng có dạng:
+Starting from capacity 1 and doubling when full, across **n** end appends, total items copied during expansions follow:
 
 \[
 1+2+4+\cdots < 2n.
 \]
 
-Cộng với **n** thao tác ghi phần tử mới, tổng chi phí là O(n), tức **O(1) phân bổ mỗi lần thêm**, dù một lượt mở rộng riêng lẻ có thể tốn O(n).
+Plus **n** writes for the new elements, total cost is O(n), i.e., **O(1) amortized per append**, even though one individual expansion costs O(n).
 
-Kết luận này phụ thuộc **chính sách tăng dung lượng**. Nếu một mảng phải cấp phát lại và sao chép toàn bộ sau **mỗi** lần thêm, thì chuỗi **n** lượt thêm có thể tốn Θ(n²). Ngược lại, với cấu trúc tăng dung lượng theo cấp số nhân, muốn hạn chế độ trễ của từng lần thêm có thể cấp trước dung lượng phù hợp hoặc dùng cấu trúc khác nếu độ trễ cực đại là yêu cầu nghiêm ngặt.
+This depends on **the growth policy**. If an array reallocated and copied everything after **every** append, a sequence of **n** appends could take Θ(n²). Conversely, with geometric growth, if per-append latency spikes must be avoided, preallocate capacity upfront or pick another structure when strict peak latency matters.
 
-### Chuỗi push/pop và bộ nhớ đỉnh
+### Push/pop sequences and peak memory
 
-Xét hai chương trình đều có **50.000 push** và **50.000 pop** trên stack:
+Consider two programs both executing **50,000 pushes** and **50,000 pops** on a stack:
 
 ~~~text
-Chuỗi A: push × 50.000, sau đó pop × 50.000
-          Độ sâu tối đa = 50.000 phần tử.
+Sequence A: push × 50,000, then pop × 50,000
+            Maximum depth = 50,000 elements.
 
-Chuỗi B: lặp 50.000 lần { push; pop; }
-          Độ sâu tối đa = 1 phần tử.
+Sequence B: repeat 50,000 times { push; pop; }
+            Maximum depth = 1 element.
 ~~~
 
-Hai chuỗi có cùng số thao tác, nhưng **số phần tử đang sống tối đa** hoàn toàn khác. Với stack cấp phát động, bộ nhớ đã **đặt trước** có thể còn lớn sau một đợt tăng kích thước, tùy chính sách thu hẹp; phải phân biệt dung lượng cấp phát với số phần tử còn sống.
+Both sequences have the same operation counts, yet **maximum live element counts** differ dramatically. In a dynamically allocated stack, **reserved** memory can also remain large after a spike depending on shrink policy; distinguish allocated capacity from live items.
 
-Tình huống tương tự xảy ra ở **queue**: nếu yêu cầu đến nhanh hơn khả năng xử lý trong một khoảng thời gian, kích thước hàng đợi có thể tăng mạnh dù enqueue/dequeue đều O(1). Cần quan sát **độ dài hàng đợi cực đại**, độ trễ chờ và khả năng xử lý đột biến.
+A similar situation happens in **queues**: if requests arrive faster than they are processed for a period, queue length can surge even though enqueue and dequeue are O(1). Monitor **peak queue length**, wait latency, and burst handling.
 
-## 8. Trường hợp 4: đồ thị thưa, đồ thị dày và đỉnh bậc lớn
+## 8. Case 4: sparse graphs, dense graphs, and high-degree hubs
 
-Giả sử đồ thị có *V* đỉnh và *E* cạnh. Với **danh sách kề**, mỗi đỉnh lưu tập/danh sách các đỉnh kề:
+Suppose a graph has *V* vertices and *E* edges. With **adjacency lists**, each vertex stores a list/set of neighbors:
 
 ~~~text
-A: [B, C, D, E]    ← A có bậc 4
+A: [B, C, D, E]    ← A has degree 4
 B: [A]
 C: [A]
 D: [A]
 E: [A]
 ~~~
 
-Trong đồ thị này, việc liệt kê láng giềng của A tốn Θ(4), trong khi của B tốn Θ(1). Ở đồ thị lớn, vài **đỉnh trung tâm** có thể có bậc rất cao, dẫn đến độ trễ khác nhau theo truy vấn, dù BFS/DFS trên **toàn bộ** đồ thị vẫn có chặn trên O(V + E) nếu dùng danh sách kề và đánh dấu đã thăm phù hợp.
+Here listing A's neighbors takes Θ(4), whereas B's takes Θ(1). In large graphs, a few **hub vertices** can have huge degrees, causing variable per-vertex query latency even while full-graph BFS/DFS keeps an O(V + E) upper bound with adjacency lists and visited tracking.
 
-| Câu hỏi thường gặp | Danh sách kề | Ma trận kề |
+| Common question | Adjacency list | Adjacency matrix |
 | --- | --- | --- |
-| Bộ nhớ | O(V + E) | O(V²) |
-| Kiểm tra cạnh **u → v** | O(bậc(u)) nếu danh sách chưa lập chỉ mục; có thể O(1) kỳ vọng nếu tập băm kề | O(1) |
-| Liệt kê mọi láng giềng của **u** | O(bậc(u)) | O(V) |
-| Duyệt BFS/DFS toàn bộ đồ thị | O(V + E) | O(V²) |
+| Memory | O(V + E) | O(V²) |
+| Check edge **u → v** | O(deg(u)) if neighbor list unindexed; can be O(1) expected with neighbor hash sets | O(1) |
+| List all neighbors of **u** | O(deg(u)) | O(V) |
+| Full-graph BFS/DFS | O(V + E) | O(V²) |
 
-Các con số giả định truy cập trực tiếp đến đỉnh và thao tác trên danh sách/tập kề thông dụng. Với đồ thị **thưa** (*E* nhỏ so với *V²*), danh sách kề thường tiết kiệm bộ nhớ. Với đồ thị **dày**, phải kiểm tra rất nhiều cặp đỉnh và có đủ bộ nhớ, ma trận kề có thể thích hợp.
+These figures assume direct vertex lookup and standard neighbor list/set operations. For **sparse** graphs (*E* small relative to *V²*), adjacency lists save memory. For **dense** graphs with frequent pair checks and enough RAM, an adjacency matrix can fit well.
 
-Phân bố bậc còn ảnh hưởng cách chia việc: nếu 90% cạnh tập trung ở ít đỉnh, chia đồng đều số **đỉnh** cho các luồng không chắc chia đồng đều số **cạnh** cần xử lý. Khi đó nên đo tổng số cạnh được duyệt và tải thực tế của từng nhóm công việc.
+Degree distribution also affects parallel work partitioning: if 90% of edges attach to a handful of hubs, splitting **vertices** evenly across threads may leave **edge work** badly unbalanced. Measure edge counts traversed and actual worker load.
 
-## 9. Trường hợp 5: ưu tiên, trùng lặp và thứ tự trong heap
+## 9. Case 5: priorities, ties, and ordering in a heap
 
-**Binary heap** duy trì bất biến: với min-heap, **ưu tiên của cha không lớn hơn ưu tiên của con**. Vì hình dạng là cây nhị phân hoàn chỉnh và thường lưu trong mảng, chiều cao heap là O(log n).
+A **binary min-heap** preserves the invariant: **a parent's priority is no greater than its children's**. Because its shape is a nearly complete binary tree typically stored in an array, heap height is O(log n).
 
-- **peek** phần tử ưu tiên nhỏ nhất: O(1).
-- **push** một phần tử: O(log n) trường hợp xấu.
-- **pop** phần tử ưu tiên nhỏ nhất: O(log n) trường hợp xấu.
-- **heapify** từ *n* phần tử: O(n) theo thuật toán xây heap từ dưới lên.
+- **peek** lowest-priority-value item: O(1).
+- **push** an item: O(log n) worst case.
+- **pop** lowest-priority-value item: O(log n) worst case.
+- **heapify** from *n* items: O(n) via bottom-up construction.
 
-Phân bố mức ưu tiên ảnh hưởng tới **số lần so sánh/đổi chỗ thực tế**, nhưng không làm thay đổi chặn trên O(log n) của push/pop trong binary heap. Nếu nhiều mục có cùng mức ưu tiên, cấu trúc heap **không mặc nhiên bảo đảm ổn định theo thời điểm đến**. Muốn các tác vụ cùng ưu tiên được lấy theo FIFO, có thể sử dụng thêm **số thứ tự tăng dần** để phá hòa:
+Priority distribution affects **actual comparison and swap counts**, without altering the O(log n) worst-case bound of binary heap push/pop. When multiple items share the same priority, a standard heap **does not guarantee arrival-order stability**. To break ties FIFO among equal priorities, attach a **monotonically increasing sequence number**:
 
 ~~~python
 import heapq
@@ -219,55 +219,55 @@ def dequeue():
     priority, _, task = heapq.heappop(pending)
     return priority, task
 
-enqueue(2, "gửi hóa đơn")
-enqueue(1, "xử lý lỗi")
-enqueue(2, "lưu báo cáo")
+enqueue(2, "send invoice")
+enqueue(1, "handle error")
+enqueue(2, "save report")
 
-assert dequeue() == (1, "xử lý lỗi")
-assert dequeue() == (2, "gửi hóa đơn")
-assert dequeue() == (2, "lưu báo cáo")
+assert dequeue() == (1, "handle error")
+assert dequeue() == (2, "send invoice")
+assert dequeue() == (2, "save report")
 ~~~
 
-Ở đây, số thứ tự bảo đảm sự ổn định **trong các phần tử có cùng priority**, đồng thời tránh phải so sánh trực tiếp đối tượng **task**. Nếu chỉ lấy phần tử đến trước thì queue là đủ; nếu cần lấy theo ưu tiên, heap có ích dù mỗi lần lấy thường đắt hơn queue.
+Here the sequence counter guarantees stability **among equal-priority items** while avoiding direct comparisons between **task** objects. If strict arrival order is all you need, a plain queue suffices; when priority extraction is needed, a heap pays off even though extraction is costlier than a queue.
 
-## 10. Chuỗi thao tác và bất biến phải được đánh giá cùng nhau
+## 10. Operation sequences and invariants must be evaluated together
 
-Lựa chọn cấu trúc còn phụ thuộc các thay đổi mà một thao tác gây ra cho những thao tác kế tiếp.
+Structure selection also depends on how one operation affects subsequent operations.
 
-| Chuỗi thao tác | Điều gì thay đổi sau mỗi bước? | Cấu trúc cần xem xét |
+| Operation sequence | What changes after each step? | Structures to consider |
 | --- | --- | --- |
-| Thêm rồi truy cập ngẫu nhiên theo chỉ mục nhiều lần | Vị trí phần tử ổn định nếu chỉ thêm cuối | Mảng/mảng động. |
-| Chèn và xóa liên tục tại đầu | Các phần tử phải dịch chuyển trong mảng | Danh sách liên kết có head; deque thích hợp nếu cần thao tác ở hai đầu. |
-| Tìm theo ID lặp lại, ít thay đổi dữ liệu | Xây chỉ mục một lần rồi dùng nhiều lần | Bảng băm/map; bổ sung cấu trúc giữ thứ tự nếu cần truy vấn khoảng. |
-| Chèn dần các khóa tăng theo thời gian | BST thường có nguy cơ lệch nếu không cân bằng | Cây cân bằng hoặc cấu trúc khác theo đặc tả truy vấn. |
-| Ưu tiên thay đổi trong lúc chờ | Heap phải khôi phục bất biến và cần cơ chế cập nhật vị trí nếu muốn thay khóa trực tiếp | Heap có quản lý vị trí, hoặc chèn bản ghi ưu tiên mới và bỏ qua bản ghi cũ khi lấy theo chính sách phù hợp. |
-| Xóa đỉnh/cạnh rồi truy vấn quan hệ | Danh sách kề/ma trận phải phản ánh đồ thị mới; tập visited cũ có thể lỗi thời | Mô hình đồ thị hỗ trợ cập nhật và truy vấn tương ứng. |
+| Append then repeated random indexed access | Positions stay stable when appending only at end | Array / dynamic array. |
+| Continuous inserts and deletes at front | Plain arrays must shift elements | Linked list with head; deque if both ends are used. |
+| Repeated ID lookups, rare mutations | Build index once, query many times | Hash table/map; add an ordered structure if range queries are needed. |
+| Sequential insertion of time-increasing keys | Unbalanced BST risks skewing | Balanced tree or other structure matching query spec. |
+| Priorities mutate while waiting | Heap must restore invariant and locate items to adjust keys directly | Indexed heap with position tracking, or push updated entries and skip stale ones on pop per policy. |
+| Delete vertices/edges then query connectivity | Adjacency lists/matrices must reflect updates; old visited sets go stale | Graph model supporting required mutations and queries. |
 
-Ví dụ, nếu luôn muốn lấy phần tử thứ *k* của danh sách liên kết, dù chèn rất nhanh, các lần tìm theo vị trí có thể trở thành nút thắt O(n). Nếu chuyển sang mảng, chèn đầu có thể O(n). Không có lựa chọn “tối ưu mọi thao tác” nếu đặc tả đòi hỏi các thao tác với tính chất đối nghịch.
+For example, repeatedly reading the *k*-th item of a linked list turns positional lookups into an O(n) bottleneck despite fast inserts. Switching to an array makes front insertion O(n). No single structure optimizes everything if the specification demands conflicting capabilities.
 
-Với **queue cài bằng mảng vòng**, bất biến có thể gồm: **head** trỏ mục đầu hợp lệ, **size** đếm số phần tử, vị trí truy cập được tính theo modulo dung lượng. Thao tác dequeue chỉ cần dịch **head**, không dịch mọi phần tử. Ngược lại, một cách cài bằng mảng liên tục mà mỗi lần dequeue dịch tất cả phần tử còn lại sẽ có chi phí O(n) cho mỗi lần lấy đầu khi hàng đợi dài. Cùng tên cấu trúc “queue”, **cài đặt** khác nhau cho chi phí khác nhau.
+In a **circular-array queue**, invariants can include: **head** points to the valid front item, **size** counts active items, and slot indices wrap modulo capacity. Dequeuing merely advances **head** without shifting elements. By contrast, a contiguous-array queue that shifts every remaining element on each dequeue pays O(n) per front removal as the queue grows. Two implementations of the same "queue" name can have completely different costs.
 
-## 11. Từ mô tả công việc đến hồ sơ tải thực tế
+## 11. From job description to a real workload profile
 
-Trước khi chọn cấu trúc, nên lập một **hồ sơ tải** (*workload profile*) tối thiểu:
+Before choosing a structure, draft a minimal **workload profile**:
 
-| Chỉ số cần quan sát | Cách đo hoặc câu hỏi | Ý nghĩa |
+| Metric to observe | Measurement or question | Why it matters |
 | --- | --- | --- |
-| Tỷ lệ thao tác | Bao nhiêu % get, insert, delete, scan, min/max? | Thao tác chiếm đa số có thể quyết định tổng thời gian. |
-| Kích thước theo thời gian | *n* trung bình, *n* lớn nhất, tần suất tăng/giảm | Dự báo bộ nhớ, số lần mở rộng, độ sâu cây/heap. |
-| Độ trùng và số khóa riêng biệt | Có bao nhiêu mục, bao nhiêu khóa khác nhau? | Quyết định chính sách map, multimap, tập hợp hoặc đếm. |
-| Tần suất khóa nóng | 1%, 5%, 10% khóa phổ biến nhất nhận bao nhiêu truy vấn? | Thấy độ lệch truy cập, khả năng cache/tranh chấp. |
-| Thứ tự chèn | Tăng dần, theo thời gian, theo lô hay ngẫu nhiên? | Giải thích cây lệch, việc mở rộng, tải theo đợt. |
-| Phân bố vị trí thao tác | Chèn/xóa thường ở đầu, giữa hay cuối? | Phân biệt mảng, linked list, deque. |
-| Hình dạng đồ thị | *V*, *E*, phân bố bậc, độ dày đặc | Chọn biểu diễn và đánh giá độ trễ ở đỉnh bậc lớn. |
-| Độ trễ và bộ nhớ | Trung vị, p95/p99, cực đại, cấp phát, bộ nhớ đỉnh | Phát hiện đợt mở rộng và thao tác tốn kém hiếm gặp. |
+| Operation mix | What % are get, insert, delete, scan, min/max? | Dominant operations drive total runtime. |
+| Size over time | Average *n*, max *n*, growth/shrink frequency | Predicts RAM, expansions, tree/heap depth. |
+| Duplicates & distinct keys | How many total entries vs. distinct keys? | Guides map, multimap, set, or frequency counting. |
+| Hot-key concentration | What share of queries hits the top 1%, 5%, 10% keys? | Reveals skew, caching benefit, and lock contention. |
+| Insertion order | Ascending, chronological, batched, or random? | Explains tree skew, resizing, and batch spikes. |
+| Positional distribution | Are edits at front, middle, or back? | Separates array, linked list, and deque. |
+| Graph shape | *V*, *E*, degree distribution, density | Guides edge storage and reveals hub latency. |
+| Latency and memory | Median, p95/p99, max, allocations, peak RAM | Exposes resize pauses and rare costly calls. |
 
-Một đoạn Python đơn giản dưới đây **thống kê phân bố yêu cầu**, không giả vờ đo tốc độ của một cấu trúc:
+The short Python script below **summarizes a request distribution**, without pretending to benchmark a structure's speed:
 
 ~~~python
 from collections import Counter
 
-# Mỗi sự kiện gồm (thao_tác, khóa).
+# Each event is (operation, key).
 events = [
     ("put", "SP-01"),
     ("put", "SP-02"),
@@ -297,61 +297,61 @@ for op, key in events:
         present.discard(key)
     peak_distinct_keys = max(peak_distinct_keys, len(present))
 
-print("Tần suất thao tác:", counts)
-print("Tỷ lệ get vào khóa nóng nhất:", hot_share)
-print("Số khóa hiện diện tối đa:", peak_distinct_keys)
+print("Operation counts:", counts)
+print("Hottest key share of gets:", hot_share)
+print("Peak distinct keys present:", peak_distinct_keys)
 ~~~
 
-Đoạn mã giả định thao tác **put** tạo hoặc cập nhật một khóa duy nhất và **delete** xóa khóa nếu tồn tại. Với dữ liệu có bản ghi trùng khóa hoặc cấu trúc cho phép nhiều giá trị trên một khóa, cần thay cách đếm cho đúng đặc tả. Trên hệ thống thực, có thể đo thêm số lần di chuyển phần tử, số lần so sánh khóa, số lần rehash, chiều cao cây, độ dài hàng đợi và bậc của những đỉnh được duyệt.
+This code assumes **put** creates or updates a unique key and **delete** removes a key if present. For duplicate-key records or multimaps, adjust the counting logic to match the specification. In production systems, also track element shifts, key comparisons, rehashes, tree heights, queue depths, and degrees of traversed vertices.
 
-### Ma trận thử nghiệm để tránh kết luận thiên lệch
+### Test matrix to avoid biased conclusions
 
-Không chỉ benchmark trên một mảng sinh ngẫu nhiên. Hãy thử tối thiểu những kiểu tải **phù hợp với ứng dụng**:
+Never benchmark solely on one randomly shuffled array. Test at least the workload patterns **relevant to your application**:
 
-| Dữ liệu | Chuỗi thao tác | Điều cần kiểm tra |
+| Data shape | Operation sequence | What to check |
 | --- | --- | --- |
-| Khóa tăng dần và khóa xáo trộn | Chèn lần lượt, rồi tìm và xóa | BST có lệch không? Cây cân bằng có giữ giới hạn? |
-| Khóa phân tán và nhiều khóa dễ xung đột | Get/put theo khóa | Bảng băm xử lý collision và tăng dung lượng thế nào? |
-| Truy cập đều và truy cập khóa nóng | Lặp nhiều lượt get/update | Tác động đến thời gian thực, cache và tranh chấp nếu có đồng thời. |
-| Kích thước ổn định và tăng theo đợt | Thêm liên tục, xen kẽ thêm/xóa | Độ trễ đột biến, bộ nhớ cấp phát và khả năng thu hẹp. |
-| Đồ thị thưa và đồ thị có hub | Liệt kê láng giềng, tìm cạnh, BFS | Chi phí phụ thuộc bậc và kiểu lưu cạnh. |
-| Nhiều mục có ưu tiên bằng nhau | Enqueue/dequeue ưu tiên | Thứ tự hòa và chi phí cập nhật ưu tiên có đáp ứng đặc tả? |
+| Ascending keys vs. shuffled keys | Sequential insert, then search and delete | Does a BST skew? Does a balanced tree hold bounds? |
+| Well-spread keys vs. collision-prone keys | Keyed get/put | How does the hash table handle collisions and growth? |
+| Uniform access vs. hot-key access | Repeated get/update bursts | Impact on wall-clock time, caching, and contention under concurrency. |
+| Steady size vs. bursty growth | Continuous appends, interleaved insert/delete | Latency spikes, allocated RAM, and shrink behavior. |
+| Sparse graph vs. hub-heavy graph | List neighbors, check edges, BFS | Degree-driven cost and edge-storage trade-offs. |
+| Many tied priorities | Priority enqueue/dequeue | Tie-breaking order and priority-update costs against spec? |
 
-**Giữ công bằng khi đo:** dùng cùng tập thao tác có cùng kết quả quan sát được, định nghĩa rõ chi phí dựng chỉ mục, chạy đủ dữ liệu để thấy trường hợp đắt, đo cả thời gian và bộ nhớ. Phân biệt thời gian **khởi tạo**, **xử lý ổn định** và **dọn dẹp**; độ trễ p99 có thể quan trọng hơn trung bình trong dịch vụ nhạy với trễ.
+**Keep benchmarks fair:** compare sequences producing identical observable outcomes, account explicitly for index-build cost, run large enough inputs to trigger costly paths, and measure both time and memory. Separate **initialization**, **steady-state**, and **teardown** phases; p99 latency often matters more than mean latency in latency-sensitive services.
 
-## 12. Quy trình chọn cấu trúc từ phân bố và chuỗi thao tác
+## 12. Process for selecting a structure from distributions and operation sequences
 
-Giả sử bài toán là lưu hàng triệu sự kiện và thường hỏi “sự kiện có ID này là gì?”, đôi lúc cần “mọi sự kiện trong khoảng thời gian này”, và các sự kiện đến thành từng đợt:
+Suppose a problem stores millions of events, frequently asks "what is the event with this ID?", occasionally asks for "all events in this time window," and receives events in bursts:
 
-1. **Chốt đặc tả:** ID có duy nhất? Có cần thứ tự theo thời gian? Có cho cập nhật/xóa không?
-2. **Đo tải:** bao nhiêu truy vấn ID, bao nhiêu truy vấn khoảng, số sự kiện mỗi đợt, số mục tối đa?
-3. **Liệt kê ứng viên:** bảng băm theo ID để truy vấn chính xác; cây cân bằng hoặc mảng đã sắp xếp theo thời gian để hỏi khoảng; một cấu trúc có thể không phục vụ tốt cả hai loại truy vấn.
-4. **Ước lượng tổng chi phí:** dựng và bảo trì chỉ mục + các lượt truy vấn + chi phí cấp phát + bộ nhớ. Nếu giữ đồng thời nhiều cấu trúc, cần duy trì bất biến **cùng một sự kiện phải có mặt/được xóa nhất quán**.
-5. **Thử trên chuỗi đại diện:** khóa tăng dần, truy cập nóng, đợt ghi lớn, kích thước đạt ngưỡng mở rộng; kiểm tra cả thời gian trung bình và độ trễ đột biến.
-6. **Chọn theo mục tiêu thực:** ưu tiên sự ổn định nếu có yêu cầu độ trễ cứng; ưu tiên truy cập nhanh theo khóa nếu đó là phần lớn tải; ưu tiên biểu diễn gọn nếu bộ nhớ bị giới hạn.
+1. **Lock down the specification:** are IDs unique? Is chronological order needed? Are updates/deletes supported?
+2. **Measure the workload:** how many ID queries, how many range queries, batch sizes, maximum entries?
+3. **List candidates:** hash table by ID for exact lookups; balanced tree or sorted array by timestamp for range queries; one structure alone may not serve both well.
+4. **Estimate total cost:** index construction and maintenance + queries + allocations + memory. If maintaining two structures together, enforce the invariant that **an event is added/removed consistently in both**.
+5. **Test on representative sequences:** ascending keys, hot-key reads, large write bursts, sizes crossing resize thresholds; check both mean and spike latency.
+6. **Choose by real goals:** favor stability under hard latency bounds; favor fast key lookup if it dominates load; favor compact layouts if RAM is tight.
 
-Có thể dùng một sơ đồ quyết định ngắn:
+A concise decision guide:
 
 ~~~text
-Biết vị trí và truy cập ngẫu nhiên nhiều?  ──► Mảng
-Chèn/xóa sau nút đã biết thường xuyên?     ──► Danh sách liên kết
-Lấy vào sau ra trước?                       ──► Stack
-Lấy vào trước ra trước?                     ──► Queue/deque
-Tra cứu bằng khóa chính xác thường xuyên?  ──► Bảng băm
-Tìm theo thứ tự/khoảng, cập nhật liên tục? ──► Cây tìm kiếm cân bằng
-Lấy phần tử có ưu tiên cao/thấp nhất?       ──► Heap
-Duyệt quan hệ giữa các đối tượng?          ──► Đồ thị
+Known position & heavy random reads?          ──► Array
+Frequent insert/delete after a known node?    ──► Linked list
+Last-in, first-out retrieval?                 ──► Stack
+First-in, first-out retrieval?                ──► Queue/deque
+Frequent exact-key lookups?                   ──► Hash table
+Ordered/range queries with continuous edits?  ──► Balanced search tree
+Extracting highest/lowest priority item?      ──► Heap
+Traversing relationships among objects?       ──► Graph
 ~~~
 
-Sơ đồ trên là **gợi ý định hướng**, không thay thế đặc tả và đo đạc; một bài toán thực có thể cần kết hợp nhiều cấu trúc.
+This diagram is a **directional heuristic**, not a substitute for specification and benchmarking; real problems often combine multiple structures.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-1. Hai chương trình cùng thực hiện 100.000 lượt push và pop. Vì sao bộ nhớ tối đa có thể khác nhau rất lớn?
-2. Vì sao cùng tập khóa 1 đến 10.000, BST không cân bằng lại có hiệu năng khác nhau khi thay thứ tự chèn?
-3. Một SKU được đọc 80% số lượt truy vấn. Điều đó có đủ để kết luận bảng băm của hệ thống có nhiều xung đột không? Vì sao?
-4. Vì sao thêm cuối mảng động vừa có thể có **một lần O(n)**, vừa có thể đạt **O(1) phân bổ**?
-5. Nếu phần lớn truy vấn cần liệt kê láng giềng trong đồ thị thưa, nên cân nhắc kiểu lưu cạnh nào? Khi nào ma trận kề đáng xem xét?
-6. Nếu 1% yêu cầu mất 100 ms vì rehash hay mở rộng bộ nhớ nhưng phần còn lại dưới 1 ms, chỉ số trung bình đã phản ánh đủ trải nghiệm người dùng chưa?
+1. Two programs both execute 100,000 pushes and pops. Why can their peak memory differ enormously?
+2. Why does an unbalanced BST perform differently on the exact same keys `1..10,000` when insertion order changes?
+3. A single SKU receives 80% of all lookups. Is that enough to conclude the hash table suffers heavy collisions? Why or why not?
+4. How can appending to a dynamic array have **one O(n) call** while still achieving **O(1) amortized** cost?
+5. If most queries list neighbors in a sparse graph, which edge storage should you consider? When does an adjacency matrix merit consideration?
+6. If 1% of requests take 100 ms due to rehashing or buffer growth while the rest take under 1 ms, does average latency fully capture user experience?
 
-**Điểm cần nhớ:** chi phí của cấu trúc dữ liệu là thuộc tính của **cấu trúc + cài đặt + phân bố đầu vào + chuỗi thao tác + mục tiêu đo lường**. Độ phức tạp Big-O giúp xác định giới hạn và xu hướng tăng trưởng; còn phân bố dữ liệu, thứ tự thao tác, bất biến và đo lường thực tế quyết định cấu trúc nào phù hợp nhất với một bài toán cụ thể.
+**Key point to remember:** a data structure's cost is a joint property of **structure + implementation + input distribution + operation sequence + measurement objective**. Big-O bounds clarify limits and scaling trends; data distribution, operation order, invariants, and empirical measurements determine which structure fits a concrete problem best.

@@ -1,36 +1,36 @@
-# Theo dõi luồng gọi từ client đến ConcreteFactory và ConcreteProduct
+# Tracing the Call Flow from Client to ConcreteFactory and ConcreteProduct
 
-## 1. Mục tiêu của việc theo dõi luồng khởi tạo
+## 1. Goal of Tracing the Creation Flow
 
-Trong mẫu thiết kế **Abstract Factory**, client làm việc với một **abstract factory** để lấy các sản phẩm thuộc cùng một họ. Client không cần tự chọn lớp sản phẩm cụ thể cho từng lần tạo.
+In the **Abstract Factory** design pattern, a client works with an **abstract factory** to obtain products belonging to the same family. The client does not need to pick a concrete product class for each instantiation.
 
-Điều này tạo ra hai bước đa hình liên tiếp:
+This creates two consecutive polymorphic steps:
 
-1. Client gọi phương thức của **abstract factory**; tại thời điểm chạy, lời gọi được chuyển đến **concrete factory** đã được cấu hình.
-2. Client nhận sản phẩm qua **product interface**; khi gọi phương thức của sản phẩm, hành vi thực thi thuộc về **concrete product** được factory trả về.
+1. The client calls a method on the **abstract factory**; at runtime, the call is dispatched to the configured **concrete factory**.
+2. The client receives the product through a **product interface**; when calling a method on the product, the executing behavior belongs to the **concrete product** returned by the factory.
 
-Ví dụ một ứng dụng hỗ trợ giao diện **Light** và **Dark**. Mỗi họ có `Button` và `Checkbox`. Client `SettingsScreen` cần cả hai loại sản phẩm để dựng một màn hình cài đặt.
+For example, consider an application supporting **Light** and **Dark** themes. Each family has a `Button` and a `Checkbox`. The client `SettingsScreen` needs both product types to build a settings screen.
 
-Câu hỏi trọng tâm của bài học thuộc chương **Luồng khởi tạo** là:
+The central question of this lesson in the **Creation Flow** chapter is:
 
-> Từ lúc ứng dụng quyết định dùng Light hoặc Dark, những đối tượng nào nhận lời gọi, đối tượng nào thực sự được tạo ra và client sử dụng sản phẩm ấy như thế nào?
+> From the moment the application decides to use Light or Dark, which objects receive the calls, which objects are actually instantiated, and how does the client use those products?
 
-Sau bài này, bạn sẽ có thể đọc một sequence diagram, lần theo code Java, đặt breakpoint đúng vị trí và giải thích vì sao thay concrete factory có thể thay cả họ sản phẩm mà không phải sửa logic của client.
+After this lesson, you will be able to read a sequence diagram, trace through Java code, place breakpoints in the right spots, and explain why swapping a concrete factory can swap an entire product family without modifying client logic.
 
-## 2. Nhận diện các vai trò trước khi đọc trace
+## 2. Identifying Roles Before Reading the Trace
 
-| Vai trò | Thành phần trong ví dụ | Điều client biết |
+| Role | Component in the example | What the client knows |
 | --- | --- | --- |
-| **Client** | `SettingsScreen` | Phụ thuộc `UiFactory`, `Button`, `Checkbox` |
-| **AbstractFactory** | `UiFactory` | Công bố `createButton()` và `createCheckbox()` |
-| **ConcreteFactory** | `LightUiFactory` hoặc `DarkUiFactory` | Chọn lớp sản phẩm thuộc họ tương ứng |
-| **AbstractProduct** | `Button`, `Checkbox` | Công bố thao tác `render()` |
-| **ConcreteProduct** | `LightButton`, `LightCheckbox`, `DarkButton`, `DarkCheckbox` | Cung cấp hành vi render cụ thể |
-| **Composition root** | `main()` | Đọc cấu hình và tiêm concrete factory vào client |
+| **Client** | `SettingsScreen` | Depends on `UiFactory`, `Button`, `Checkbox` |
+| **AbstractFactory** | `UiFactory` | Declares `createButton()` and `createCheckbox()` |
+| **ConcreteFactory** | `LightUiFactory` or `DarkUiFactory` | Chooses product classes belonging to the corresponding family |
+| **AbstractProduct** | `Button`, `Checkbox` | Declares the `render()` operation |
+| **ConcreteProduct** | `LightButton`, `LightCheckbox`, `DarkButton`, `DarkCheckbox` | Provides concrete rendering behavior |
+| **Composition root** | `main()` | Reads configuration and injects the concrete factory into the client |
 
-**Composition root** là nơi lắp ráp các dependency của ứng dụng, thường tại bootstrap hoặc điểm cấu hình dependency injection (DI). Nó có thể biết các concrete class. Client nghiệp vụ vẫn chỉ làm việc với các abstraction.
+The **composition root** is where application dependencies are wired together, usually at bootstrap or the dependency injection (DI) configuration point. It is allowed to know concrete classes. Business clients still work only against abstractions.
 
-Sơ đồ các quan hệ về kiểu:
+Diagram of type relationships:
 
 ~~~mermaid
 classDiagram
@@ -61,27 +61,27 @@ classDiagram
     Button <|.. DarkButton
     Checkbox <|.. LightCheckbox
     Checkbox <|.. DarkCheckbox
-    SettingsScreen --> UiFactory : su dung
-    SettingsScreen --> Button : nhan qua interface
-    SettingsScreen --> Checkbox : nhan qua interface
-    LightUiFactory ..> LightButton : tao
-    LightUiFactory ..> LightCheckbox : tao
-    DarkUiFactory ..> DarkButton : tao
-    DarkUiFactory ..> DarkCheckbox : tao
+    SettingsScreen --> UiFactory : uses
+    SettingsScreen --> Button : receives via interface
+    SettingsScreen --> Checkbox : receives via interface
+    LightUiFactory ..> LightButton : creates
+    LightUiFactory ..> LightCheckbox : creates
+    DarkUiFactory ..> DarkButton : creates
+    DarkUiFactory ..> DarkCheckbox : creates
 ~~~
 
-Đường biểu diễn interface và dependency cho biết **ai có thể gọi ai**. Nó chưa thể hiện **thứ tự lời gọi khi chạy**. Để xem thứ tự, cần sequence diagram và bản ghi trace.
+Interface and dependency arrows show **who can call whom**. They do not show **runtime call order**. To see the order, a sequence diagram and trace log are needed.
 
-## 3. Luồng chạy chuẩn: chọn factory, tạo product, sử dụng product
+## 3. Standard Execution Flow: Select Factory, Create Product, Use Product
 
-Khi cấu hình là `light`, chuỗi sự kiện có thể được tách thành sáu bước.
+When the configuration is `light`, the sequence of events can be broken down into six steps.
 
-1. **Chọn họ:** `main()` tạo `LightUiFactory` và lưu tham chiếu đó dưới kiểu `UiFactory`.
-2. **Tiêm factory:** `main()` truyền factory vào constructor của `SettingsScreen`. Client lưu tham chiếu; chưa cần tạo Button hoặc Checkbox ngay.
-3. **Yêu cầu Button:** `SettingsScreen.show()` gọi `factory.createButton()`. Vì đối tượng runtime là `LightUiFactory`, Java thực thi phương thức `LightUiFactory.createButton()`.
-4. **Tạo và trả Button:** Concrete factory tạo `LightButton`, trả về cho client dưới kiểu `Button`.
-5. **Yêu cầu Checkbox:** Tương tự, `createCheckbox()` chạy trong `LightUiFactory`, tạo `LightCheckbox` và trả về dưới kiểu `Checkbox`.
-6. **Sử dụng sản phẩm:** Client gọi `button.render()` và `checkbox.render()`. Java chuyển các lời gọi này đến `LightButton.render()` và `LightCheckbox.render()`.
+1. **Select family:** `main()` creates `LightUiFactory` and stores that reference under the `UiFactory` type.
+2. **Inject factory:** `main()` passes the factory into `SettingsScreen`'s constructor. The client stores the reference; it does not need to create Button or Checkbox right away.
+3. **Request Button:** `SettingsScreen.show()` calls `factory.createButton()`. Because the runtime object is `LightUiFactory`, Java executes `LightUiFactory.createButton()`.
+4. **Create and return Button:** The concrete factory creates `LightButton` and returns it to the client as type `Button`.
+5. **Request Checkbox:** Similarly, `createCheckbox()` executes in `LightUiFactory`, creates `LightCheckbox`, and returns it as type `Checkbox`.
+6. **Use products:** The client calls `button.render()` and `checkbox.render()`. Java dispatches these calls to `LightButton.render()` and `LightCheckbox.render()`.
 
 ~~~mermaid
 sequenceDiagram
@@ -107,24 +107,24 @@ sequenceDiagram
     Factory-->>Client: Checkbox
     deactivate Factory
     Client->>Button: render()
-    Button-->>Client: hoàn tất render
+    Button-->>Client: render complete
     Client->>Checkbox: render()
-    Checkbox-->>Client: hoàn tất render
+    Checkbox-->>Client: render complete
 ~~~
 
-Chú ý sự khác nhau giữa **kiểu khai báo** và **kiểu thật khi chạy**:
+Notice the difference between **declared type** and **actual runtime type**:
 
-| Biểu thức tại client | Kiểu khai báo | Đối tượng thực tế khi chọn Light | Phương thức được thực thi |
+| Expression in client | Declared type | Actual object when Light is selected | Executed method |
 | --- | --- | --- | --- |
 | `factory` | `UiFactory` | `LightUiFactory` | `LightUiFactory.createButton/createCheckbox` |
 | `button` | `Button` | `LightButton` | `LightButton.render` |
 | `checkbox` | `Checkbox` | `LightCheckbox` | `LightCheckbox.render` |
 
-**Sản phẩm không bị biến thành interface.** Biến `button` chỉ có **kiểu tham chiếu** là `Button`; đối tượng trong bộ nhớ vẫn là `LightButton`. Đây là cách đa hình giúp client giữ nguyên code.
+**The product is not transformed into an interface.** The `button` variable merely has a **reference type** of `Button`; the object in memory is still `LightButton`. That is how polymorphism lets the client keep its code unchanged.
 
-## 4. Ví dụ Java chạy độc lập để quan sát các lời gọi
+## 4. Standalone Java Example to Observe the Calls
 
-Ví dụ sử dụng Java 17 trở lên, đặt toàn bộ code dưới đây trong một file `AbstractFactoryTraceDemo.java`. Các lệnh ghi log được đặt ngay tại điểm client yêu cầu sản phẩm và concrete factory tạo sản phẩm để dễ đối chiếu với sequence diagram.
+The example uses Java 17 or later, placing all of the code below in a single file `AbstractFactoryTraceDemo.java`. Log statements are placed right where the client requests products and where the concrete factory creates products, making it easy to cross-reference with the sequence diagram.
 
 ~~~java
 import java.util.Locale;
@@ -206,7 +206,7 @@ public final class AbstractFactoryTraceDemo {
         }
     }
 
-    // Client: chỉ phụ thuộc các interface
+    // Client: depends only on interfaces
     static final class SettingsScreen {
         private final UiFactory factory;
 
@@ -230,7 +230,7 @@ public final class AbstractFactoryTraceDemo {
         }
     }
 
-    // Composition root: được phép chọn implementation cụ thể
+    // Composition root: allowed to select concrete implementation
     public static void main(String[] args) {
         String mode = args.length == 0
             ? "light"
@@ -253,14 +253,14 @@ public final class AbstractFactoryTraceDemo {
 }
 ~~~
 
-Biên dịch và chạy trên máy có JDK 17+:
+Compile and run on a machine with JDK 17+:
 
 ~~~bash
 javac AbstractFactoryTraceDemo.java
 java AbstractFactoryTraceDemo light
 ~~~
 
-Kết quả dự kiến khi dùng Light:
+Expected output when using Light:
 
 ~~~text
 Bootstrap: selected LightUiFactory
@@ -275,34 +275,34 @@ Client: Checkbox.render()
 LightCheckbox: render()
 ~~~
 
-Kết quả này là **output dự kiến từ ví dụ**, chưa phải nhật ký thực thi được thu thập từ dự án của người học.
+This output is the **expected output from the example**, not an execution log collected from a learner's project.
 
-### Giải mã từng dòng log
+### Decoding Each Log Line
 
-| Log | Ai chủ động? | Ý nghĩa khi lần theo call stack |
+| Log | Who initiates? | Meaning when tracing the call stack |
 | --- | --- | --- |
-| `Bootstrap: selected LightUiFactory` | `main()` | Xác định concrete factory trước khi client chạy |
-| `Client: receives UiFactory` | Constructor của client | Client nhận dependency, không trực tiếp tạo concrete product |
-| `Client: createButton()` | Client | Chuẩn bị gọi qua `UiFactory` |
-| `LightUiFactory: new LightButton` | Concrete factory | Dynamic dispatch chọn đúng factory, rồi factory cấp phát product |
-| `Client: createCheckbox()` | Client | Tiếp tục yêu cầu loại sản phẩm thứ hai |
-| `LightUiFactory: new LightCheckbox` | Concrete factory | Tạo product cùng họ với Button |
-| `Client: Button.render()` | Client | Gọi phương thức qua `Button` |
-| `LightButton: render()` | Concrete product | Hành vi thật được chạy |
-| `Client: Checkbox.render()` | Client | Gọi phương thức qua `Checkbox` |
-| `LightCheckbox: render()` | Concrete product | Hành vi thật của Checkbox được chạy |
+| `Bootstrap: selected LightUiFactory` | `main()` | Determines the concrete factory before the client runs |
+| `Client: receives UiFactory` | Client constructor | Client receives its dependency without directly instantiating concrete products |
+| `Client: createButton()` | Client | Prepares to call through `UiFactory` |
+| `LightUiFactory: new LightButton` | Concrete factory | Dynamic dispatch selects the right factory, then the factory allocates the product |
+| `Client: createCheckbox()` | Client | Continues requesting the second product type |
+| `LightUiFactory: new LightCheckbox` | Concrete factory | Creates a product of the same family as Button |
+| `Client: Button.render()` | Client | Invokes method through `Button` |
+| `LightButton: render()` | Concrete product | Actual behavior executes |
+| `Client: Checkbox.render()` | Client | Invokes method through `Checkbox` |
+| `LightCheckbox: render()` | Concrete product | Actual behavior of Checkbox executes |
 
-Một điểm thường gây nhầm: dòng `Client: Button.render()` không phải lời gọi đến factory. Sau khi factory trả sản phẩm, client làm việc trực tiếp với **product interface**. Factory chỉ tham gia lần nữa nếu client cần yêu cầu thêm sản phẩm hoặc API thiết kế một bước tạo khác.
+A common point of confusion: the line `Client: Button.render()` is not a call to the factory. Once the factory returns the product, the client works directly with the **product interface**. The factory only participates again if the client requests additional products or the API designs another creation step.
 
-## 5. Chạy cùng client với họ Dark
+## 5. Running the Same Client with the Dark Family
 
-Thực hiện:
+Execute:
 
 ~~~bash
 java AbstractFactoryTraceDemo dark
 ~~~
 
-Output dự kiến:
+Expected output:
 
 ~~~text
 Bootstrap: selected DarkUiFactory
@@ -317,25 +317,25 @@ Client: Checkbox.render()
 DarkCheckbox: render()
 ~~~
 
-So sánh hai lần chạy:
+Comparing the two runs:
 
-| Vị trí trong luồng | Khi chọn Light | Khi chọn Dark |
+| Position in flow | When Light is selected | When Dark is selected |
 | --- | --- | --- |
-| Composition root | Tạo `LightUiFactory` | Tạo `DarkUiFactory` |
+| Composition root | Creates `LightUiFactory` | Creates `DarkUiFactory` |
 | `factory.createButton()` | `LightUiFactory.createButton()` | `DarkUiFactory.createButton()` |
-| Product trả về | `LightButton` | `DarkButton` |
+| Returned product | `LightButton` | `DarkButton` |
 | `factory.createCheckbox()` | `LightUiFactory.createCheckbox()` | `DarkUiFactory.createCheckbox()` |
-| Product trả về | `LightCheckbox` | `DarkCheckbox` |
+| Returned product | `LightCheckbox` | `DarkCheckbox` |
 | `button.render()` | `LightButton.render()` | `DarkButton.render()` |
 | `checkbox.render()` | `LightCheckbox.render()` | `DarkCheckbox.render()` |
 
-**Không cần sửa `SettingsScreen`.** Dòng `new SettingsScreen(factory).show()` và toàn bộ thân `show()` giữ nguyên. Chỉ có đối tượng factory được lắp vào ở composition root là khác.
+**No changes to `SettingsScreen` are needed.** The line `new SettingsScreen(factory).show()` and the entire body of `show()` stay the same. Only the factory object wired in at the composition root differs.
 
-Đây là lợi ích then chốt của Abstract Factory: thay một dependency có thể thay đồng bộ nhiều loại sản phẩm cùng họ.
+This is the key benefit of Abstract Factory: replacing one dependency can replace multiple product types of the same family in sync.
 
-## 6. Xác định chính xác điểm xảy ra dynamic dispatch
+## 6. Pinpointing Exactly Where Dynamic Dispatch Occurs
 
-Đọc đoạn code:
+Read this code snippet:
 
 ~~~java
 UiFactory factory = new DarkUiFactory();
@@ -343,62 +343,62 @@ Button button = factory.createButton();
 button.render();
 ~~~
 
-Ở dòng đầu, biến được khai báo với kiểu `UiFactory` nhưng tham chiếu đến một `DarkUiFactory`. Ở dòng thứ hai, `createButton()` là phương thức instance được override; Java chọn implementation dựa trên **đối tượng runtime** `DarkUiFactory`. Phương thức này thực thi `new DarkButton()` và trả tham chiếu kiểu `Button`.
+On the first line, the variable is declared with type `UiFactory` but references a `DarkUiFactory`. On the second line, `createButton()` is an overridden instance method; Java picks the implementation based on the **runtime object** `DarkUiFactory`. That method executes `new DarkButton()` and returns a reference of type `Button`.
 
-Dòng thứ ba tiếp tục dynamic dispatch trên **đối tượng runtime khác**: `DarkButton`. Java chạy `DarkButton.render()`.
+The third line performs another dynamic dispatch on a **different runtime object**: `DarkButton`. Java runs `DarkButton.render()`.
 
-Có thể hình dung thành hai nút quyết định:
+You can picture this as two decision nodes:
 
 ~~~mermaid
 flowchart TD
-    A["Client gọi factory.createButton()"] --> B{"Runtime factory là gì?"}
-    B -->|"LightUiFactory"| C["Tạo LightButton"]
-    B -->|"DarkUiFactory"| D["Tạo DarkButton"]
-    C --> E["Client nhận Button"]
+    A["Client calls factory.createButton()"] --> B{"What is the runtime factory?"}
+    B -->|"LightUiFactory"| C["Create LightButton"]
+    B -->|"DarkUiFactory"| D["Create DarkButton"]
+    C --> E["Client receives Button"]
     D --> E
-    E --> F["Client gọi button.render()"]
-    F --> G{"Runtime product là gì?"}
+    E --> F["Client calls button.render()"]
+    F --> G{"What is the runtime product?"}
     G -->|"LightButton"| H["LightButton.render()"]
     G -->|"DarkButton"| I["DarkButton.render()"]
 ~~~
 
-Đây là **hai điểm đa hình riêng biệt**, không phải factory tự chuyển tiếp mọi lời gọi thao tác sản phẩm. Nếu đang debug, bạn có thể thấy stack khi tạo product đi qua concrete factory; nhưng sau khi trả về, stack khi render thường đi trực tiếp từ client đến concrete product.
+These are **two separate polymorphic points**—the factory does not forward every product operation call itself. When debugging, you will see the stack pass through the concrete factory during product creation; once returned, the stack during rendering goes directly from the client to the concrete product.
 
-Lưu ý rằng `new DarkUiFactory()` tự nó không phải dynamic dispatch: đó là biểu thức khởi tạo cụ thể do composition root lựa chọn. Sự đa hình nằm ở các lời gọi phương thức trên biến kiểu interface.
+Note that `new DarkUiFactory()` itself is not dynamic dispatch: it is a concrete instantiation expression chosen by the composition root. Polymorphism lies in the method calls on interface-typed variables.
 
-## 7. Khi nào client gọi factory? Không có thứ tự cố định do pattern áp đặt
+## 7. When Does the Client Call the Factory? No Fixed Order Imposed by the Pattern
 
-Abstract Factory chỉ mô tả **họ sản phẩm và giao diện khởi tạo**. Pattern không yêu cầu mọi client luôn gọi `createButton()` trước `createCheckbox()`, cũng không buộc sản phẩm được tạo sớm hoặc mới hoàn toàn trong mỗi lời gọi.
+Abstract Factory only describes **product families and creation interfaces**. The pattern does not require every client to always call `createButton()` before `createCheckbox()`, nor does it force products to be created eagerly or as brand-new instances on every call.
 
-Có ba cách tổ chức thường gặp:
+There are three common ways to organize this:
 
-| Thời điểm tạo | Luồng gọi | Khi nào phù hợp |
+| Creation timing | Call flow | When appropriate |
 | --- | --- | --- |
-| **Eager** | Constructor client gọi các phương thức factory ngay khi client được dựng | Bộ sản phẩm nhỏ, luôn cần sử dụng |
-| **On demand** | Client gọi factory khi một thao tác cần sản phẩm | Tránh tạo sản phẩm chưa dùng |
-| **Cached/pooled** | Factory trả sản phẩm/handle có sẵn hoặc dùng lại | Phù hợp với một số sản phẩm không có state độc lập hoặc tài nguyên được quản lý đặc biệt |
+| **Eager** | Client constructor calls factory methods right when the client is built | Small product suite that is always needed |
+| **On demand** | Client calls the factory when an operation needs the product | Avoids creating unused products |
+| **Cached/pooled** | Factory returns an existing or reused product/handle | Suitable for certain products without independent state or specially managed resources |
 
-Trong ví dụ, `SettingsScreen` **nhận factory ở constructor nhưng tạo sản phẩm trong `show()`**. Vì vậy, việc truyền factory chưa sinh ra `LightButton` hoặc `DarkButton`.
+In the example, `SettingsScreen` **receives the factory in the constructor but creates products inside `show()`**. Thus, passing the factory does not yet instantiate `LightButton` or `DarkButton`.
 
-Nếu product cần giữ trạng thái qua nhiều lần render, client có thể lưu sản phẩm thành field và chỉ tạo một lần. Nếu đổi họ trong khi client vẫn giữ những field đó, sản phẩm cũ **không tự biến thành sản phẩm của họ mới**; ứng dụng phải xác định cách tái tạo hoặc thay toàn bộ bộ sản phẩm.
+If a product needs to retain state across multiple renders, the client can store the product in a field and create it only once. If the family is switched while the client still holds those fields, the old products **do not automatically turn into products of the new family**; the application must define how to recreate or replace the entire product suite.
 
-Không nên đưa ra kết luận “mỗi lần gọi factory đều có `new`” nếu contract của factory thực tế cho phép cache hoặc pool. Ví dụ dùng `new` để minh họa rõ đường đi, còn việc chia sẻ instance phải được quyết định từ yêu cầu nghiệp vụ và vòng đời.
+Do not conclude "every factory call runs `new`" if a real factory's contract allows caching or pooling. The example uses `new` to clearly illustrate the path, while instance sharing must be decided from business requirements and lifecycle.
 
-## 8. Bẫy trộn họ: client vượt qua ranh giới Abstract Factory
+## 8. Family-Mixing Trap: Client Bypasses the Abstract Factory Boundary
 
-Giả sử client gọi:
+Suppose the client calls:
 
 ~~~java
 UiFactory factory = new LightUiFactory();
 Button button = factory.createButton();
 
-// Cách viết cần tránh khi client phải dùng một họ nhất quán:
+// Style to avoid when the client must use a consistent family:
 Checkbox checkbox = new DarkCheckbox();
 ~~~
 
-Button thuộc Light nhưng Checkbox thuộc Dark. Dù cả hai đều đúng interface và có thể render riêng lẻ, giao diện có nguy cơ sai màu sắc, theme token hoặc tương tác không đồng bộ.
+The Button belongs to Light while the Checkbox belongs to Dark. Even though both satisfy their interfaces and can render individually, the UI risks mismatched colors, theme tokens, or out-of-sync interactions.
 
-Cách tổ chức đúng với yêu cầu cùng họ:
+The right way to organize this when the same family is required:
 
 ~~~java
 UiFactory factory = new LightUiFactory();
@@ -406,54 +406,54 @@ Button button = factory.createButton();
 Checkbox checkbox = factory.createCheckbox();
 ~~~
 
-Nhìn từ trace, các phương thức cấp phát cho hai loại sản phẩm đều phải đi qua **cùng một concrete factory được chọn** (hoặc qua một đối tượng factory/scope được định nghĩa là cùng họ). Nếu bạn thấy client vừa gọi `LightUiFactory.createButton()` vừa gọi `new DarkCheckbox()` thì đường tạo product đã bị tách khỏi hợp đồng họ sản phẩm.
+Seen from the trace, allocation calls for both product types must go through **the same selected concrete factory** (or through a factory/scope object defined as belonging to the same family). If you see a client calling both `LightUiFactory.createButton()` and `new DarkCheckbox()`, the product creation path has broken away from the product-family contract.
 
-Việc compiler cho phép gán `DarkCheckbox` vào biến `Checkbox` không đảm bảo nó phù hợp với **họ** mà client đang dùng. Type safety của interface và tính nhất quán họ là hai điều kiện khác nhau.
+The fact that the compiler allows assigning `DarkCheckbox` to a `Checkbox` variable does not guarantee it matches the **family** the client is using. Interface type safety and family consistency are two different conditions.
 
-## 9. Quan sát call stack bằng debugger
+## 9. Observing the Call Stack with a Debugger
 
-Khi đang học hoặc điều tra một lỗi tạo sản phẩm sai, đặt các breakpoint theo thứ tự sau:
+When learning or investigating a bug where the wrong product is created, set breakpoints in the following order:
 
-1. **`main()` hoặc cấu hình DI:** Xem concrete factory nào được chọn và được truyền cho client.
-2. **`SettingsScreen` constructor:** Xác nhận client giữ tham chiếu `UiFactory` nhận từ bên ngoài.
-3. **`SettingsScreen.show()` tại `factory.createButton()`:** Dùng Step Into để đi vào phương thức thực thi.
-4. **`LightUiFactory.createButton()` hoặc `DarkUiFactory.createButton()`:** Xác nhận dòng tạo và trả product.
-5. **Constructor của concrete product (nếu có):** Xem cấu hình/style/resource nào được cấp cho sản phẩm.
-6. **`button.render()` trong client:** Dùng Step Into một lần nữa để đến `LightButton.render()` hoặc `DarkButton.render()`.
-7. **`factory.createCheckbox()` và `checkbox.render()`:** Lặp lại, kiểm tra hai sản phẩm cùng họ.
+1. **`main()` or DI configuration:** Check which concrete factory is selected and passed to the client.
+2. **`SettingsScreen` constructor:** Confirm the client stores the `UiFactory` reference received from outside.
+3. **`SettingsScreen.show()` at `factory.createButton()`:** Use Step Into to enter the executing method.
+4. **`LightUiFactory.createButton()` or `DarkUiFactory.createButton()`:** Confirm the line that creates and returns the product.
+5. **Concrete product constructor (if any):** Inspect which configuration/style/resources are given to the product.
+6. **`button.render()` in the client:** Use Step Into again to reach `LightButton.render()` or `DarkButton.render()`.
+7. **`factory.createCheckbox()` and `checkbox.render()`:** Repeat and verify both products belong to the same family.
 
-Hai quan sát đặc biệt hữu ích:
+Two observations are especially helpful:
 
-- Khi đứng tại dòng `factory.createButton()`, xem **runtime class** của `factory`; kiểu biến `UiFactory` chưa nói factory đang là Light hay Dark.
-- Khi đứng tại dòng `button.render()`, xem **runtime class** của `button`; kiểu biến `Button` chưa nói concrete product đang được gọi.
+- When stopped at `factory.createButton()`, inspect the **runtime class** of `factory`; the `UiFactory` variable type does not tell whether the factory is Light or Dark.
+- When stopped at `button.render()`, inspect the **runtime class** of `button`; the `Button` variable type does not tell which concrete product is being invoked.
 
-Trong một debugger Java, có thể đánh giá `factory.getClass().getName()` và `button.getClass().getName()` chỉ để quan sát. Đây là thao tác hỗ trợ debug; tránh dùng reflection hay so tên class trong logic nghiệp vụ chỉ để xác định họ sản phẩm.
+In a Java debugger, you can evaluate `factory.getClass().getName()` and `button.getClass().getName()` strictly for observation. This is a debugging aid; avoid using reflection or comparing class names in business logic just to determine the product family.
 
-### Khi ứng dụng có dependency injection container
+### When the Application Uses a Dependency Injection Container
 
-DI container có thể thay `new LightUiFactory()` tại `main()` bằng một bước resolve dependency. Call graph vẫn là:
+A DI container may replace `new LightUiFactory()` in `main()` with a dependency resolution step. The call graph remains:
 
-`composition root / container → concrete factory được chọn → client nhận interface → factory method → concrete product → product method`.
+`composition root / container → selected concrete factory → client receives interface → factory method → concrete product → product method`.
 
-Hãy kiểm tra **binding** ở container, vì một cấu hình DI sai có thể chọn nhầm concrete factory trong khi tất cả lời gọi sau đó đều hợp lệ về kiểu.
+Inspect the **bindings** in the container, because an incorrect DI configuration can choose the wrong concrete factory while all subsequent calls remain type-valid.
 
-## 10. Theo dõi luồng trong ứng dụng thực bằng log
+## 10. Tracing the Flow in a Real Application with Logs
 
-`System.out.println` phù hợp để học, nhưng trong ứng dụng có nhiều request, task đồng thời hoặc nhiều màn hình, log cần đủ ngữ cảnh để ghép đúng các sự kiện thuộc cùng một luồng.
+`System.out.println` works well for learning, but in an application with multiple requests, concurrent tasks, or multiple screens, logs need enough context to correlate events belonging to the same flow.
 
-Một bản ghi hữu ích có thể gồm:
+A useful log record can include:
 
-| Trường | Ví dụ minh họa | Dùng để làm gì |
+| Field | Illustrative example | What it is used for |
 | --- | --- | --- |
-| `operationId` | `settings-42` | Ghép các dòng thuộc cùng lần dựng màn hình |
-| `selectedFamily` | `dark` | Xác định họ ứng dụng chọn ở composition root |
-| `factoryType` | `DarkUiFactory` | Phân biệt factory thực thi |
-| `productType` | `Button` | Biết phương thức tạo loại sản phẩm nào |
-| `productImplementation` | `DarkButton` | Kiểm tra lớp sản phẩm được trả về |
-| `event` | `create-start`, `create-success`, `render` | Đọc thứ tự và trạng thái của luồng |
-| `outcome` | `success` hoặc loại lỗi | Phân biệt tạo thành công với tạo thất bại |
+| `operationId` | `settings-42` | Correlate lines belonging to the same screen-building pass |
+| `selectedFamily` | `dark` | Identify which family the application selected at the composition root |
+| `factoryType` | `DarkUiFactory` | Distinguish which factory executed |
+| `productType` | `Button` | Know which product type's creation method was called |
+| `productImplementation` | `DarkButton` | Verify which product class was returned |
+| `event` | `create-start`, `create-success`, `render` | Read the order and status of the flow |
+| `outcome` | `success` or error type | Distinguish successful creation from failed creation |
 
-Ví dụ chuỗi sự kiện giả định:
+Example of a hypothetical event sequence:
 
 ~~~text
 op=settings-42 family=dark event=factory-selected factory=DarkUiFactory
@@ -465,13 +465,13 @@ op=settings-42 event=render product=Button impl=DarkButton
 op=settings-42 event=render product=Checkbox impl=DarkCheckbox
 ~~~
 
-Trong code production, dùng logger phù hợp, tránh ghi dữ liệu nhạy cảm của người dùng và cân nhắc độ ồn/performance. Log dùng để quan sát; nguồn quyết định correctness vẫn là hợp đồng của hệ thống và các bài kiểm thử.
+In production code, use a proper logger, avoid logging sensitive user data, and consider verbosity/performance. Logs are for observability; the source of truth for correctness remains the system's contracts and tests.
 
-Nếu factory mở tài nguyên hoặc gọi mạng bất đồng bộ, thêm thời điểm bắt đầu/kết thúc, correlation ID và thông tin lỗi. Khi đó **thứ tự hoàn tất** có thể khác **thứ tự bắt đầu**, nên không suy ra quan hệ nhân quả chỉ từ timestamp nếu thiếu correlation.
+If a factory opens resources or makes asynchronous network calls, add start/end timestamps, a correlation ID, and error details. In such cases, **completion order** may differ from **start order**, so do not infer causality from timestamps alone without correlation.
 
-## 11. Kiểm thử thứ tự lời gọi mà không phụ thuộc UI thật
+## 11. Testing Call Order Without Depending on Real UI
 
-Có thể viết một **recording factory** để xác nhận client yêu cầu đúng các sản phẩm, sau đó gọi đúng product interface. Ví dụ JUnit 5 dưới đây dùng lớp `AbstractFactoryTraceDemo` từ mục 4. Đặt test trong cùng package, trong file `AbstractFactoryTraceDemoTest.java`.
+You can write a **recording factory** to verify that the client requests the right products and then calls the right product interfaces. The JUnit 5 example below uses the `AbstractFactoryTraceDemo` class from section 4. Place the test in the same package, in `AbstractFactoryTraceDemoTest.java`.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -513,57 +513,57 @@ class AbstractFactoryTraceDemoTest {
 }
 ~~~
 
-Test này xác nhận **thứ tự cộng tác do client quyết định**, nhưng không chứng minh `LightUiFactory` thực sự tạo `LightButton`. Để kiểm tra nhánh khởi tạo thật, viết thêm test dùng **concrete factory** và kiểm tra kết quả quan sát được hoặc thuộc tính định danh họ theo hợp đồng của ứng dụng.
+This test verifies **the collaboration order dictated by the client**, but it does not prove that `LightUiFactory` actually creates `LightButton`. To verify the real instantiation branch, write additional tests using **concrete factories** and check observable outputs or family-identifying properties per the application's contract.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Trace test:** Client gửi lời gọi đúng thứ tự tới factory và product.
-- **Factory/product contract test:** Mỗi concrete factory trả sản phẩm đúng loại/họ; mỗi product thực hiện đúng hành vi interface.
-- **Integration test:** Cả họ sản phẩm cộng tác đúng khi chạy một luồng thực.
+- **Trace test:** The client sends calls in the expected order to the factory and products.
+- **Factory/product contract test:** Each concrete factory returns products of the right type/family; each product implements its interface behavior properly.
+- **Integration test:** The entire product family collaborates properly when running a real flow.
 
-Một trace trông hợp lý không tự chứng minh hoạt động nghiệp vụ đúng; nó chỉ cho thấy đường đi của lời gọi.
+A plausible-looking trace does not by itself prove business correctness; it only shows the path of calls.
 
-## 12. Chẩn đoán một số lỗi thường gặp qua trace
+## 12. Diagnosing Common Bugs Through the Trace
 
-| Triệu chứng | Vị trí cần kiểm tra | Câu hỏi chẩn đoán |
+| Symptom | Where to inspect | Diagnostic question |
 | --- | --- | --- |
-| Chọn Dark nhưng màn hình là Light | Composition root / DI binding | Runtime factory thật có phải `DarkUiFactory` không? |
-| Factory đúng nhưng Button sai họ | `createButton()` của concrete factory | Factory trả về lớp product nào? Có dùng config/cache cũ không? |
-| Button đúng họ nhưng Checkbox sai họ | `createCheckbox()` | Hai lời gọi có dùng cùng family context không? |
-| Không thấy product nào được tạo | Thời điểm client gọi factory | Client chỉ nhận factory hay đã gọi `show()`? Có lazy creation không? |
-| Product tạo được nhưng không render | Sau khi factory trả về | Client có gọi `render()`? Có nhánh điều kiện chặn không? |
-| Đổi cấu hình nhưng giao diện chưa đổi | Vòng đời của client/product | Client đang giữ tham chiếu product cũ hay factory cũ? |
-| Log nhiều request trộn vào nhau | Correlation ID | Các sự kiện đang thuộc cùng operation hay hai operation khác nhau? |
-| Client tự `new` product | Ranh giới abstraction | Vì sao client biết concrete class thay vì dùng factory? |
+| Dark is selected but screen is Light | Composition root / DI binding | Is the actual runtime factory `DarkUiFactory`? |
+| Right factory but wrong-family Button | `createButton()` of concrete factory | Which product class does the factory return? Is stale config/cache used? |
+| Right-family Button but wrong-family Checkbox | `createCheckbox()` | Do both calls use the same family context? |
+| No product seems to be created | When the client calls the factory | Did the client only receive the factory or was `show()` called? Is there lazy creation? |
+| Product is created but does not render | After the factory returns | Does the client call `render()`? Is a conditional branch blocking it? |
+| Config changed but UI did not update | Client/product lifecycle | Is the client holding old product references or an old factory? |
+| Logs from multiple requests are interleaved | Correlation ID | Do the events belong to the same operation or two different operations? |
+| Client calls `new` on product itself | Abstraction boundary | Why does the client know a concrete class instead of using the factory? |
 
-Một cách gỡ lỗi hiệu quả là khoanh vùng **lần chuyển giao đầu tiên không đúng với kỳ vọng**:
+An effective debugging technique is to isolate **the first handoff that deviates from expectations**:
 
-- Factory được chọn sai → kiểm tra cấu hình hoặc dependency injection.
-- Factory được chọn đúng nhưng product trả về sai → kiểm tra concrete factory hoặc cache.
-- Product trả về đúng nhưng thao tác sai → kiểm tra concrete product hoặc client.
-- Mọi lời gọi đơn lẻ đúng nhưng toàn màn hình sai → kiểm tra tính nhất quán họ và vòng đời sản phẩm.
+- Wrong factory selected → inspect configuration or dependency injection.
+- Right factory selected but wrong product returned → inspect the concrete factory or cache.
+- Right product returned but wrong operation behavior → inspect the concrete product or client.
+- Every individual call looks right but the overall screen is wrong → inspect family consistency and product lifecycle.
 
-## 13. Bài tập: lần theo luồng tạo tài liệu xuất báo cáo
+## 13. Exercise: Tracing the Report Export Document Creation Flow
 
-Giả sử ứng dụng xuất báo cáo hỗ trợ hai họ:
+Suppose a report-export application supports two families:
 
-- `PdfExportFactory` tạo `PdfHeader` và `PdfTable`.
-- `HtmlExportFactory` tạo `HtmlHeader` và `HtmlTable`.
-- Client `ReportPage` nhận `ExportFactory`, gọi `createHeader()`, `createTable()` rồi gọi `render()` trên mỗi sản phẩm.
+- `PdfExportFactory` creates `PdfHeader` and `PdfTable`.
+- `HtmlExportFactory` creates `HtmlHeader` and `HtmlTable`.
+- Client `ReportPage` receives `ExportFactory`, calls `createHeader()`, `createTable()`, and then calls `render()` on each product.
 
-Hãy tự thực hiện:
+Try doing these yourself:
 
-1. Vẽ sequence diagram của luồng khi bootstrap chọn `PdfExportFactory`.
-2. Viết trace dự kiến cho lần chạy PDF và HTML, chỉ đổi factory ở composition root.
-3. Đánh dấu hai điểm dynamic dispatch: lời gọi trên `ExportFactory` và lời gọi trên product interface.
-4. Dự đoán điều gì xảy ra nếu `PdfExportFactory.createTable()` trả về `HtmlTable`.
-5. Cho biết đặt breakpoint nào nếu config nói `pdf` nhưng client lại render `HtmlHeader`.
-6. Sửa thiết kế để client không cần gọi `new PdfHeader()` hoặc `new HtmlTable()`.
+1. Draw a sequence diagram of the flow when bootstrap selects `PdfExportFactory`.
+2. Write the expected trace for the PDF and HTML runs, changing only the factory at the composition root.
+3. Mark the two dynamic dispatch points: the call on `ExportFactory` and the calls on the product interfaces.
+4. Predict what happens if `PdfExportFactory.createTable()` returns `HtmlTable`.
+5. State where you would set breakpoints if the config says `pdf` but the client renders `HtmlHeader`.
+6. Fix a design so the client never needs to call `new PdfHeader()` or `new HtmlTable()`.
 
-**Gợi ý kiểm tra:** Ở nhánh PDF, client phải nhận lần lượt `PdfHeader`, `PdfTable`; ở nhánh HTML, nhận `HtmlHeader`, `HtmlTable`. Nếu header và table thuộc hai họ khác nhau, các interface vẫn có thể hợp lệ nhưng family invariant bị vi phạm. Nên kiểm tra từ composition root đến phương thức của concrete factory đã trả ra sản phẩm sai trước khi điều tra `render()`.
+**Verification hint:** On the PDF branch, the client should receive `PdfHeader` and `PdfTable` in turn; on the HTML branch, `HtmlHeader` and `HtmlTable`. If the header and table belong to different families, the interfaces may still compile and type-check, yet the family invariant is violated. Trace from the composition root down to the concrete factory method that returned the wrong product before investigating `render()`.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-Khi theo dõi luồng khởi tạo trong Abstract Factory, luôn phân biệt **ba vị trí**: nơi **chọn concrete factory**, nơi **client gọi abstract factory để yêu cầu product**, và nơi **client dùng product qua interface**. Một lời gọi factory method tạo hoặc cung cấp concrete product; lời gọi thao tác trên product sau đó được phân giải theo runtime type của product ấy.
+When tracing the creation flow in Abstract Factory, always distinguish **three locations**: where the **concrete factory is selected**, where the **client calls the abstract factory to request a product**, and where the **client uses the product through its interface**. A factory method call creates or supplies a concrete product; subsequent operation calls on that product are resolved according to the product's runtime type.
 
-Trong ví dụ Light/Dark, thay `LightUiFactory` bằng `DarkUiFactory` ở composition root khiến cùng một `SettingsScreen` nhận và sử dụng sản phẩm của họ khác. Sequence diagram, log và debugger giúp kiểm tra từng mắt xích; contract test và integration test giúp xác nhận những mắt xích đó thực hiện đúng hành vi mà hệ thống mong đợi.
+In the Light/Dark example, replacing `LightUiFactory` with `DarkUiFactory` at the composition root causes the very same `SettingsScreen` to receive and use products from a different family. Sequence diagrams, logs, and a debugger help inspect each link in the chain; contract tests and integration tests help confirm that those links perform the exact behavior the system expects.

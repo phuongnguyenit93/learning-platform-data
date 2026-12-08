@@ -1,56 +1,56 @@
-# Kiểm tra bảo toàn phần tử, thứ tự và tính nhất quán giữa các chỉ mục
+# Checking Element Preservation, Ordering, and Consistency Across Indices
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, ta học cách xây dựng và lựa chọn mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị dựa trên thao tác, bất biến cùng chi phí thời gian và bộ nhớ. Một cấu trúc dữ liệu có thể chạy đúng với vài ví dụ nhưng vẫn âm thầm làm mất phần tử, tạo phần tử trùng, đảo sai thứ tự hoặc để chỉ mục phụ trỏ đến bản ghi đã bị xóa.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, we learn how to build and select arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs based on operations, invariants, and time and memory costs. A data structure can work on a few examples while silently dropping elements, duplicating entries, corrupting order, or leaving secondary indices pointing to deleted records.
 
-Kiểm chứng cấu trúc dữ liệu vì thế cần nhiều hơn việc so sánh một kết quả mẫu. Ta phải xác định điều gì cần được bảo toàn sau mỗi thao tác, thứ tự nào phải được duy trì và các cách tra cứu khác nhau có còn mô tả cùng một tập dữ liệu hay không. Ba nhóm kiểm tra quan trọng là **bảo toàn phần tử**, **bảo toàn thứ tự** và **nhất quán giữa các chỉ mục**.
+Verifying data structures therefore requires more than checking one sample output. We must define what must be preserved after every operation, which ordering must be maintained, and whether different lookup paths still describe the exact same dataset. Three key verification pillars are **element preservation**, **order preservation**, and **cross-index consistency**.
 
-## 1. Bắt đầu từ hợp đồng và bất biến
+## 1. Start from Contracts and Invariants
 
-Trước khi viết kiểm thử, hãy mô tả hợp đồng của cấu trúc dữ liệu:
+Before writing tests, describe the data structure's contract:
 
-- Trạng thái hợp lệ của cấu trúc là gì?
-- Mỗi thao tác nhận đầu vào nào và trả về kết quả gì?
-- Thao tác được phép thay đổi phần nào của trạng thái?
-- Những thuộc tính nào phải đúng trước và sau thao tác?
-- Trường hợp phần tử không tồn tại, khóa trùng hoặc cấu trúc rỗng được xử lý thế nào?
+- What constitutes a valid state of the structure?
+- What inputs does each operation take and what results does it return?
+- Which portions of state may the operation mutate?
+- Which properties must hold before and after the operation?
+- How are missing elements, duplicate keys, or empty structures handled?
 
-**Bất biến** (invariant) là điều kiện phải luôn đúng đối với mọi trạng thái hợp lệ của cấu trúc. Ví dụ:
+An **invariant** is a condition that must always hold in every valid state of the structure. For example:
 
-- Mảng có **size** phần tử hợp lệ và **capacity** chỗ chứa thì **0 ≤ size ≤ capacity**.
-- Stack biểu diễn đúng thứ tự vào sau ra trước.
-- Queue trả phần tử theo thứ tự enqueue.
-- Cây tìm kiếm giữ quan hệ thứ tự giữa khóa của node và các cây con.
-- Heap giữ tính chất cha ưu tiên hơn hoặc bằng các con trong min-heap.
-- Chỉ mục phụ không chứa khóa trỏ đến bản ghi không tồn tại.
+- An array with `size` valid elements and `capacity` slots satisfies `0 ≤ size ≤ capacity`.
+- A stack preserves last-in, first-out order.
+- A queue returns elements in enqueue order.
+- A search tree maintains key ordering between each node and its subtrees.
+- A min-heap maintains parent priority no greater than its children.
+- A secondary index contains no keys pointing to non-existent records.
 
-Một thao tác đúng phải bắt đầu từ trạng thái hợp lệ và đưa cấu trúc đến trạng thái hợp lệ tiếp theo, đồng thời trả kết quả phù hợp với hợp đồng.
+A correct operation starts from a valid state, transitions to another valid state, and returns results conforming to the contract.
 
-Nên tách hai loại kiểm tra:
+Separate two verification checks:
 
-1. **Kiểm tra kết quả bên ngoài:** người dùng thấy đúng phần tử, đúng thứ tự và đúng giá trị trả về.
-2. **Kiểm tra trạng thái bên trong:** các con trỏ, kích thước, bucket, metadata và chỉ mục phụ vẫn thỏa bất biến.
+1. **External outcome checks:** callers see the right elements, order, and return values.
+2. **Internal state checks:** pointers, sizes, buckets, metadata, and secondary indices still obey invariants.
 
-Một cấu trúc có thể trả đúng kết quả trong một lần gọi nhưng để lại trạng thái nội bộ hỏng, khiến lỗi chỉ xuất hiện ở thao tác sau.
+A structure can return the right answer on one call while leaving internal state corrupted, exposing the bug only on a later operation.
 
-## 2. Bảo toàn phần tử là gì?
+## 2. What Is Element Preservation?
 
-Bảo toàn phần tử có nghĩa là một thao tác chỉ thêm, xóa, thay thế hoặc biến đổi phần tử theo đúng hợp đồng. Những phần tử không thuộc phạm vi thay đổi phải vẫn hiện diện với số lần xuất hiện thích hợp.
+Element preservation means an operation adds, removes, replaces, or transforms elements strictly per contract. Elements outside the scope of change must remain present with the proper multiplicity.
 
-Cần phân biệt **tập hợp** (set) và **đa tập hợp** (multiset):
+Distinguish **sets** from **multisets**:
 
-- Set chỉ quan tâm một giá trị có xuất hiện hay không; số lần xuất hiện không quan trọng.
-- Multiset quan tâm cả số lần xuất hiện của mỗi giá trị.
+- A set cares only whether a value appears; occurrence count does not matter.
+- A multiset tracks the multiplicity of every value.
 
-Ví dụ:
+For example:
 
 ~~~text
-Trước: [A, B, A, C]
-Sau khi sắp xếp đúng: [A, A, B, C]
+Before: [A, B, A, C]
+After proper sorting: [A, A, B, C]
 ~~~
 
-Hai dãy có cùng phần tử và số lần xuất hiện, dù vị trí đã thay đổi. Nếu chỉ so sánh set, ta sẽ không phát hiện trường hợp một phần tử A bị mất và một phần tử khác bị nhân đôi theo cách làm tập giá trị không đổi.
+Both sequences have the same elements and counts, even though positions changed. Comparing only sets would fail to notice if one `A` disappeared while another value was duplicated in a way that kept the unique value set unchanged.
 
-Một cách kiểm tra tổng quát là so sánh đa tập:
+A general check is comparing multisets:
 
 ~~~python
 from collections import Counter
@@ -61,54 +61,54 @@ after = ["A", "A", "B", "C"]
 assert Counter(before) == Counter(after)
 ~~~
 
-Cách này phù hợp khi các phần tử có thể băm được. Với bản ghi phức tạp hoặc không hashable, có thể so sánh theo ID duy nhất, chuẩn hóa thành tuple hoặc dùng bộ đếm theo khóa định danh.
+This works when elements are hashable. For complex or unhashable records, compare by unique ID, normalize to tuples, or count by identifying key.
 
-Không phải thao tác nào cũng phải bảo toàn toàn bộ phần tử. Cần xác định đúng quy tắc:
+Not every operation preserves all elements. Specify the exact rule:
 
-| Thao tác | Điều phải kiểm tra |
+| Operation | What Must Be Checked |
 |---|---|
-| Sắp xếp | Đa tập trước và sau bằng nhau |
-| Đảo mảng | Đa tập không đổi; thứ tự là đảo ngược |
-| Lọc theo điều kiện | Kết quả gồm đúng các phần tử thỏa điều kiện, giữ số lần xuất hiện |
-| Chèn | Kết quả gồm toàn bộ phần tử cũ và đúng một phần tử mới |
-| Xóa một phần tử | Chỉ giảm số lần xuất hiện của phần tử mục tiêu theo hợp đồng |
-| Cập nhật giá trị | ID hoặc danh tính bản ghi được giữ; trường thay đổi đúng như yêu cầu |
-| Hợp nhất hai tập dữ liệu | Mỗi phần tử xuất hiện đúng theo quy tắc trùng lặp đã chọn |
+| Sort | Pre- and post-multisets are equal |
+| Reverse array | Multiset unchanged; order is reversed |
+| Filter by predicate | Result contains exactly matching elements, preserving multiplicities |
+| Insert | Result contains all old elements plus exactly one new element |
+| Delete one element | Decrements count of only the target element per contract |
+| Update value | Record ID/identity preserved; only target fields changed as requested |
+| Merge two datasets | Each element appears per the chosen duplicate rule |
 
-Ví dụ, xóa một giá trị khỏi multiset thường chỉ xóa một lần xuất hiện; xóa khỏi set loại bỏ sự hiện diện của giá trị đó. Hai hợp đồng này khác nhau và phải được thể hiện rõ trong kiểm thử.
+For instance, removing a value from a multiset usually drops one occurrence; removing from a set eliminates its presence entirely. These two contracts differ and must be explicit in tests.
 
-## 3. Kiểm tra thứ tự sau thao tác
+## 3. Checking Ordering After Operations
 
-Thứ tự có thể là một phần của hợp đồng hoặc chỉ là đặc tính triển khai. Hãy xác định cấu trúc thuộc trường hợp nào trước khi kiểm thử.
+Ordering can be part of the contract or merely an implementation artifact. Determine which applies before testing.
 
-### Thứ tự tuyến tính
+### Linear Order
 
-Với mảng hoặc danh sách, thứ tự tuyến tính là vị trí trước/sau của các phần tử. Stack và queue cũng có quy tắc thứ tự riêng:
+For arrays or lists, linear order is the front-to-back sequence of elements. Stacks and queues also define specific ordering rules:
 
-- Stack: phần tử được push sau cùng phải được pop trước.
-- Queue: phần tử enqueue trước phải được dequeue trước.
-- Deque: thêm và lấy phần tử ở cả hai đầu theo quy tắc đã định nghĩa.
+- Stack: the last pushed element must be popped first.
+- Queue: the first enqueued element must be dequeued first.
+- Deque: elements are added and removed at either end per defined rules.
 
-Ví dụ, một queue nhận các phần tử A, B, C thì các lần dequeue thành công phải lần lượt trả A, B, C nếu không có thao tác xóa hoặc thay đổi khác.
+For example, a queue receiving A, B, C must return A, B, C across successful dequeues absent other removals or mutations.
 
-### Thứ tự sắp xếp
+### Sorted Order
 
-Với cấu trúc có thứ tự, cần kiểm tra quan hệ giữa các phần tử kề nhau. Nếu dãy được sắp xếp tăng dần theo hàm so sánh **less**, điều kiện là:
+For ordered structures, verify adjacent element relations. If a sequence is sorted ascending by comparator `less`, the condition is:
 
 ~~~python
 for i in range(1, len(values)):
     assert not less(values[i], values[i - 1])
 ~~~
 
-Điều kiện này kiểm tra không có phần tử nào đứng sau lại nhỏ hơn phần tử đứng trước theo comparator. Với thứ tự giảm dần, đảo hướng so sánh tương ứng.
+This verifies no later element is smaller than its predecessor under the comparator. For descending order, flip the comparison accordingly.
 
-Không nên mặc định mọi kiểu dữ liệu đều có thể so sánh bằng toán tử nhỏ hơn. Nếu cấu trúc nhận comparator tùy chỉnh, bộ kiểm tra phải dùng đúng comparator đó. Comparator cũng cần có quy tắc nhất quán; nếu kết quả so sánh thay đổi tùy thời điểm hoặc vi phạm tính bắc cầu, thứ tự của cây và thuật toán sắp xếp có thể không còn xác định.
+Never assume every type can be compared with `<`. If the structure accepts a custom comparator, tests must use that exact comparator. Comparators must also obey consistent rules; if comparison outcomes vary over time or violate transitivity, tree ordering and sorting become ill-defined.
 
-### Thứ tự ổn định
+### Stable Order
 
-Một thuật toán sắp xếp **ổn định** giữ nguyên thứ tự tương đối của các phần tử có khóa bằng nhau. Ví dụ, các đơn hàng cùng ngày vẫn giữ thứ tự ban đầu khi sắp xếp theo ngày.
+A **stable** sort preserves the relative order of elements with equal keys. For example, orders placed on the same day retain their original order when sorted by date.
 
-Để kiểm tra tính ổn định, có thể gắn chỉ số ban đầu vào mỗi phần tử:
+To test stability, tag each element with its initial index:
 
 ~~~python
 items = [
@@ -130,69 +130,69 @@ for i in range(1, len(result)):
         assert previous[1] < current[1]
 ~~~
 
-Chỉ kiểm tra ổn định khi hợp đồng yêu cầu. Một thuật toán sắp xếp không ổn định vẫn có thể hoàn toàn đúng nếu chỉ cam kết thứ tự theo khóa.
+Test stability only when promised by contract. An unstable sort is entirely valid if the contract guarantees only key order.
 
-## 4. Kiểm tra các cấu trúc cơ bản
+## 4. Checking Core Structures
 
-Mỗi cấu trúc có bất biến riêng. Kiểm tra chung về số phần tử nên đi cùng kiểm tra chuyên biệt cho cấu trúc đó.
+Each structure has distinct invariants. General element-count checks should pair with structure-specific checks.
 
-| Cấu trúc | Bất biến cần kiểm tra | Kiểm tra sau thao tác |
+| Structure | Invariants to Check | Post-Operation Checks |
 |---|---|---|
-| Mảng động | **0 ≤ size ≤ capacity**; các phần tử hợp lệ nằm trong vùng đã dùng | Chèn/xóa không mất phần tử; resize giữ nguyên thứ tự |
-| Danh sách liên kết | Liên kết next/prev hợp lệ; head/tail nhất quán; không có chu trình nếu không cho phép | Duyệt đủ node, đếm đúng size, node hai chiều trỏ ngược chính xác |
-| Stack | Thứ tự LIFO | Chuỗi pop khớp chuỗi push theo chiều ngược, bỏ qua phần tử đã xóa theo hợp đồng |
-| Queue | Thứ tự FIFO | Chuỗi dequeue khớp thứ tự enqueue |
-| Hash table | Mỗi khóa nằm ở vị trí/bucket phù hợp; không mất khóa khi resize | Tìm lại được mọi khóa; số lượng và quy tắc trùng lặp đúng |
-| Cây tìm kiếm | Quan hệ thứ tự đúng trên toàn cây; node không vi phạm quy tắc trùng khóa | Duyệt inorder có thứ tự; số node và liên kết đúng |
-| Heap | Cha thỏa quan hệ ưu tiên với từng con | Phần tử lấy liên tiếp theo thứ tự ưu tiên; số phần tử được bảo toàn |
-| Đồ thị | Danh sách kề và metadata tuân thủ quy ước có hướng/vô hướng | Mọi cạnh có đầu mút hợp lệ; cạnh đối xứng nếu đồ thị vô hướng |
+| Dynamic array | `0 ≤ size ≤ capacity`; valid elements lie in used range | Insert/delete drops no elements; resize preserves order |
+| Linked list | `next`/`prev` links valid; `head`/`tail` consistent; acyclic if disallowed | Traverse all nodes, verify count matches `size`, verify back links |
+| Stack | LIFO order | Pop sequence matches reversed push sequence, accounting for removals per contract |
+| Queue | FIFO order | Dequeue sequence matches enqueue order |
+| Hash table | Each key sits in its valid slot/bucket; no keys lost on resize | All keys remain reachable; count and duplicate rules hold |
+| Search tree | Ordering holds across entire tree; no node breaks duplicate rules | Inorder traversal is ordered; node counts and links are accurate |
+| Heap | Parent obeys priority relation with every child | Sequential extractions follow priority order; element count preserved |
+| Graph | Adjacency lists and metadata obey directed/undirected conventions | All edges have valid endpoints; symmetric edges if undirected |
 
-### Danh sách liên kết
+### Linked Lists
 
-Chỉ kiểm tra **head.next** hoặc **tail.prev** là chưa đủ. Với danh sách hai chiều, mỗi liên kết phải nhất quán ở cả hai hướng:
+Checking only `head.next` or `tail.prev` is insufficient. In a doubly linked list, every link must match in both directions:
 
-- Nếu **x.next = y** thì **y.prev = x**.
-- Nếu **x.prev = y** thì **y.next = x**.
-- **head.prev** và **tail.next** phải rỗng nếu danh sách không dùng sentinel.
-- Số node duyệt được phải bằng **size**.
-- Nếu danh sách không cho phép chu trình, duyệt phải kết thúc.
+- If `x.next = y`, then `y.prev = x`.
+- If `x.prev = y`, then `y.next = x`.
+- `head.prev` and `tail.next` must be null if no sentinel is used.
+- Traversed node count must equal `size`.
+- If cycles are disallowed, traversal must terminate.
 
-Có thể dùng thuật toán Floyd (slow/fast pointers) để phát hiện chu trình trong danh sách đơn với **O(n)** thời gian và **O(1)** bộ nhớ phụ.
+Floyd's algorithm (slow/fast pointers) detects cycles in a singly linked list in `O(n)` time and `O(1)` auxiliary space.
 
-### Cây tìm kiếm
+### Search Trees
 
-Không chỉ so sánh node với hai con trực tiếp. Một node sâu trong cây con trái phải nhỏ hơn mọi khóa ở tổ tiên có ràng buộc phía trên. Bộ kiểm tra nên truyền cận dưới và cận trên xuống đệ quy:
+Never compare a node only with its direct children. A node deep in the left subtree must remain smaller than every ancestor imposing an upper bound. Checkers should pass lower and upper bounds recursively:
 
 ~~~text
 validate(node, lower, upper):
-    nếu node rỗng:
-        trả về hợp lệ
+    if node is null:
+        return valid
 
-    nếu lower tồn tại và key(node) không lớn hơn lower:
-        báo lỗi
+    if lower exists and key(node) <= lower:
+        report error
 
-    nếu upper tồn tại và key(node) không nhỏ hơn upper:
-        báo lỗi
+    if upper exists and key(node) >= upper:
+        report error
 
-    kiểm tra cây trái với (lower, key(node))
-    kiểm tra cây phải với (key(node), upper)
+    check left subtree with (lower, key(node))
+    check right subtree with (key(node), upper)
 ~~~
 
-Đây là mô tả cho cây không cho phép khóa trùng. Nếu cây cho phép trùng, phải điều chỉnh cận và quy tắc đặt khóa trùng theo hợp đồng cụ thể.
+This describes a tree disallowing duplicate keys. If duplicates are permitted, adjust bounds and duplicate-placement checks to match the concrete contract.
 
-### Heap
+### Heaps
 
-Min-heap chỉ bảo đảm khóa ở cha không lớn hơn khóa ở các con. Nó không bảo đảm toàn bộ mảng được sắp xếp. Vì vậy, kiểm tra **values[i] ≤ values[i+1]** là sai với heap nói chung. Hãy kiểm tra từng cạnh cha-con theo công thức chỉ số hoặc theo liên kết node.
+A min-heap guarantees only that each parent key is no greater than its children's keys. It does not guarantee the backing array is sorted. Therefore, checking `values[i] ≤ values[i+1]` is wrong for heaps in general. Verify every parent-child edge via index arithmetic or node links.
 
-## 5. Đối chiếu với mô hình tham chiếu
+## 5. Differential Testing Against a Reference Model
 
-Một cách mạnh để kiểm chứng cấu trúc dữ liệu là so sánh nó với một mô hình đơn giản, dễ tin cậy hơn.
+A strong technique for verifying data structures is comparing against a simpler, more trustworthy reference model.
 
-Ví dụ, ta kiểm thử một hash set bằng Python set; kiểm thử một priority queue bằng cách lưu danh sách rồi lấy phần tử nhỏ nhất; kiểm thử một cây có thứ tự bằng một danh sách được sắp xếp lại sau mỗi thao tác.
+For instance, test a hash set against a Python `set`; test a priority queue by maintaining a list and scanning for the minimum; test an ordered tree against a list re-sorted after every operation.
 
-Mô hình tham chiếu không cần nhanh. Nó cần đơn giản và có ngữ nghĩa rõ ràng để làm chuẩn so sánh.
+Reference models need not be fast. They need simplicity and clear semantics to act as comparison baselines.
 
-Ví dụ, kiểm thử một cấu trúc multiset có các thao tác thêm, xóa một lần xuất hiện và đếm:
+For example, testing a multiset supporting `add`, `remove_one`, and `count`:
 
 ~~~python
 from collections import Counter
@@ -218,45 +218,45 @@ def remove_one(value):
     assert candidate.total_size() == sum(reference.values())
 ~~~
 
-**CandidateMultiset** là cấu trúc đang được kiểm thử. Sau mỗi thao tác, ta đối chiếu kết quả và kích thước với mô hình tham chiếu. Có thể bổ sung một phương thức xuất toàn bộ phần tử của candidate để so sánh **Counter** sau mỗi bước.
+`CandidateMultiset` is the structure under test. After every operation, we compare the outcome and total count against the reference model. You can add a method dumping all candidate elements to compare full `Counter`s after every step.
 
-Mô hình tham chiếu đặc biệt hữu ích khi thao tác có tương tác phức tạp. Một lỗi có thể chỉ xuất hiện sau chuỗi chèn, xóa, resize và tìm kiếm; kiểm tra từng lời gọi riêng lẻ có thể bỏ sót trạng thái hỏng tích lũy.
+Reference models shine when operations interact intricately. A bug may surface only after a chain of inserts, deletes, resizes, and lookups; testing calls in isolation misses accumulated corruption.
 
-## 6. Kiểm tra tính nhất quán giữa chỉ mục chính và chỉ mục phụ
+## 6. Checking Consistency Between Primary and Secondary Indices
 
-Một ứng dụng thường lưu dữ liệu gốc theo ID và duy trì nhiều chỉ mục để tra cứu theo SKU, email, danh mục, thời gian hoặc giá. Các chỉ mục là những góc nhìn khác nhau của cùng một tập bản ghi.
+Applications commonly store primary records by ID and maintain multiple indices for lookup by SKU, email, category, timestamp, or price. Indices are different views over the same underlying record set.
 
-Giả sử một catalog có:
+Suppose a catalog maintains:
 
-- **records**: ID → bản ghi gốc.
-- **by_sku**: SKU → ID.
-- **by_category**: danh mục → tập ID.
-- **by_price**: danh sách cặp (giá, ID) được sắp xếp.
+- `records`: ID → primary record.
+- `by_sku`: SKU → ID.
+- `by_category`: category → set of IDs.
+- `by_price`: sorted list of `(price, ID)` pairs.
 
-Ta cần giữ các quan hệ:
+We must uphold these relationships:
 
-1. Mỗi bản ghi trong **records** có đúng một SKU duy nhất và **by_sku** ánh xạ SKU về đúng ID.
-2. Mỗi ID trong **by_category** phải tồn tại trong **records**, đồng thời bản ghi phải thuộc đúng danh mục đó.
-3. Mỗi bản ghi phải xuất hiện đúng một lần trong **by_price** với giá hiện tại.
-4. **by_price** phải được sắp xếp theo (giá, ID) để thứ tự giữa các bản ghi cùng giá có quy tắc xác định.
+1. Every record in `records` has a unique SKU and `by_sku` maps that SKU back to the exact ID.
+2. Every ID in `by_category` exists in `records`, and that record belongs to that category.
+3. Every record appears exactly once in `by_price` with its current price.
+4. `by_price` is sorted by `(price, ID)` so tie-breaking among equal prices is deterministic.
 
-Có thể xây dựng bộ kiểm tra độc lập từ dữ liệu gốc:
+An independent checker can rebuild expected indices from primary data:
 
 ~~~python
 def validate_catalog(catalog):
     records = catalog.records
 
-    # Dựng lại chỉ mục SKU từ dữ liệu gốc.
+    # Rebuild SKU index from primary data.
     expected_by_sku = {
         record["sku"]: record_id
         for record_id, record in records.items()
     }
 
-    # Hợp đồng giả định SKU là duy nhất.
+    # Contract assumes SKUs are unique.
     assert len(expected_by_sku) == len(records)
     assert catalog.by_sku == expected_by_sku
 
-    # Dựng lại chỉ mục danh mục.
+    # Rebuild category index.
     expected_by_category = {}
     for record_id, record in records.items():
         category = record["category_id"]
@@ -269,7 +269,7 @@ def validate_catalog(catalog):
     }
     assert actual_by_category == expected_by_category
 
-    # Dựng lại danh sách giá có thứ tự.
+    # Rebuild ordered price list.
     expected_by_price = sorted(
         (record["price"], record_id)
         for record_id, record in records.items()
@@ -277,59 +277,59 @@ def validate_catalog(catalog):
     assert catalog.by_price == expected_by_price
 ~~~
 
-Bộ kiểm tra trên dùng dữ liệu **records** làm nguồn sự thật rồi dựng lại các chỉ mục mong đợi. So sánh toàn bộ cấu trúc giúp phát hiện cả hai chiều sai lệch:
+This validator treats `records` as the source of truth and reconstructs expected indices. Full structural comparisons catch discrepancies in both directions:
 
-- **Thiếu mục:** bản ghi tồn tại nhưng không xuất hiện trong chỉ mục.
-- **Mục mồ côi:** chỉ mục chứa ID không còn trong dữ liệu gốc.
-- **Mục sai khóa:** SKU hoặc giá trong chỉ mục không khớp bản ghi.
-- **Mục trùng:** cùng bản ghi xuất hiện nhiều lần trong một chỉ mục vốn yêu cầu duy nhất.
-- **Sai thứ tự:** các mục có đủ nhưng không được sắp xếp theo quy tắc.
+- **Missing entries:** a record exists yet is absent from an index.
+- **Orphan entries:** an index holds an ID no longer in primary data.
+- **Mismatched keys:** SKU or price in an index disagrees with the record.
+- **Duplicate entries:** the same record appears multiple times in a unique index.
+- **Wrong order:** entries are present yet out of sorted order.
 
-Trong hệ thống có khóa trùng, chỉ mục phải lưu danh sách hoặc tập ID cho mỗi khóa. Khi đó, bộ kiểm tra phải dựng lại đúng kiểu ánh xạ nhiều giá trị; không được dùng dictionary đơn giá trị rồi vô tình làm mất bản ghi trùng.
+Where duplicate keys are allowed, indices must store lists or sets of IDs per key. The validator must then reconstruct multi-valued mappings rather than using a single-valued dictionary that overwrites duplicates.
 
-## 7. Kiểm tra sau chèn, xóa và cập nhật
+## 7. Checking After Inserts, Deletes, and Updates
 
-Chỉ mục thường sai lệch khi một thao tác thay đổi dữ liệu gốc nhưng không cập nhật đầy đủ các góc nhìn phụ.
+Indices often drift when an operation updates primary data without updating all secondary views.
 
-Giả sử thêm một sản phẩm mới. Thao tác logic cần:
+Suppose a new product is added. Logical steps require:
 
-1. Kiểm tra ID và SKU chưa tồn tại nếu chúng được yêu cầu duy nhất.
-2. Thêm bản ghi vào **records**.
-3. Thêm SKU vào **by_sku**.
-4. Thêm ID vào nhóm của **by_category**.
-5. Chèn cặp (giá, ID) vào **by_price**.
+1. Check that ID and SKU do not already exist if required unique.
+2. Insert the record into `records`.
+3. Insert the SKU into `by_sku`.
+4. Add the ID to `by_category`.
+5. Insert `(price, ID)` into `by_price`.
 
-Xóa bản ghi phải loại bỏ các mục tương ứng khỏi mọi chỉ mục. Cập nhật SKU cần xóa khóa cũ và thêm khóa mới. Cập nhật giá cần loại bỏ cặp giá cũ rồi chèn cặp giá mới vào đúng vị trí.
+Deleting a record must purge corresponding entries from all indices. Updating an SKU must remove the old key and add the new key. Updating price must remove the old price pair and insert the new price pair in position.
 
-Một lỗi thường gặp là chỉ kiểm tra chiều từ bản ghi sang chỉ mục: mỗi bản ghi tìm được trong chỉ mục. Điều đó chưa phát hiện mục mồ côi. Hãy kiểm tra cả chiều ngược lại: mỗi ID trong chỉ mục có tồn tại và khớp dữ liệu gốc không.
+A common mistake is checking only from records to indices: verifying every record appears in each index. That misses orphan entries. Always verify the reverse direction too: every ID in an index exists and matches the primary record.
 
-### Cập nhật nhiều chỉ mục như một giao dịch
+### Updating Multiple Indices Transactionally
 
-Nếu thao tác cập nhật nhiều cấu trúc mà bị lỗi giữa chừng, dữ liệu có thể rơi vào trạng thái nửa cập nhật. Ví dụ, bản ghi đã đổi SKU nhưng **by_sku** vẫn giữ SKU cũ.
+If an update mutating multiple structures fails mid-way, data can end up half-updated. For example, a record changed its SKU while `by_sku` still points under the old SKU.
 
-Có một số chiến lược:
+Strategies include:
 
-- **Giao dịch:** cập nhật dữ liệu gốc và mọi chỉ mục trong cùng transaction; chỉ commit khi tất cả thay đổi thành công.
-- **Khóa:** bảo vệ toàn bộ vùng cập nhật bằng mutex để luồng khác không quan sát trạng thái trung gian.
-- **Rollback:** nếu một bước thất bại, hoàn tác các bước đã thực hiện.
-- **Copy-on-write:** tạo trạng thái mới đầy đủ rồi công bố một lần khi đã sẵn sàng.
-- **Tái dựng chỉ mục:** trong một số hệ thống, có thể dựng lại chỉ mục từ nguồn dữ liệu gốc sau sự cố.
+- **Transactions:** update primary data and all indices inside one transaction; commit only when all succeed.
+- **Locking:** guard the full update region with a mutex so other threads cannot see intermediate states.
+- **Rollback:** if a step fails, undo completed steps.
+- **Copy-on-write:** construct a complete new state and publish it atomically once ready.
+- **Index rebuild:** in some systems, rebuild indices from primary data after a fault.
 
-Chọn cơ chế nào phụ thuộc yêu cầu đồng thời, độ lớn dữ liệu và khả năng phục hồi. Dù dùng cơ chế nào, hợp đồng phải xác định liệu người đọc có thể nhìn thấy trạng thái trung gian hay không.
+Which mechanism fits depends on concurrency needs, data size, and recovery requirements. Regardless of mechanism, the contract must clarify whether readers may observe intermediate states.
 
-## 8. Property-based testing và chuỗi thao tác ngẫu nhiên
+## 8. Property-Based Testing and Random Operation Sequences
 
-Kiểm thử ví dụ cố định thường chỉ bao phủ một số trường hợp đã nghĩ đến. **Property-based testing** tạo nhiều đầu vào hoặc chuỗi thao tác để kiểm tra các thuộc tính tổng quát.
+Fixed-example tests cover only pre-imagined cases. **Property-based testing** generates diverse inputs or operation chains to verify general properties.
 
-Ví dụ, thay vì chỉ kiểm tra một lần sort với năm phần tử, ta tạo nhiều dãy gồm số âm, số dương, phần tử trùng và dãy rỗng. Các thuộc tính có thể gồm:
+For example, rather than testing sort once on five items, generate many arrays with negative numbers, positives, duplicates, and empty arrays. Properties can include:
 
-- Kết quả có cùng đa tập với đầu vào.
-- Kết quả được sắp xếp theo comparator.
-- Kích thước không đổi.
-- Sắp xếp hai lần cho cùng kết quả như một lần.
-- Sắp xếp một dãy đã sắp xếp không làm thay đổi nó.
+- Output has the same multiset as input.
+- Output is sorted per comparator.
+- Length stays unchanged.
+- Sorting twice produces the same result as sorting once.
+- Sorting an already sorted array leaves it unchanged.
 
-Một bài kiểm thử đơn giản có thể dùng bộ sinh dữ liệu có seed cố định:
+A simple test can use a fixed-seed generator:
 
 ~~~python
 import random
@@ -349,9 +349,9 @@ for _ in range(500):
     assert candidate_sort(result) == result
 ~~~
 
-Seed cố định giúp tái tạo lỗi. Khi tìm được một chuỗi thao tác làm cấu trúc hỏng, hãy lưu chuỗi đó thành một ca kiểm thử hồi quy.
+Fixed seeds make bugs reproducible. Once a sequence breaks a structure, save it as a regression test.
 
-Với cấu trúc trạng thái như hash table, cây hoặc queue, có thể sinh chuỗi lệnh:
+For stateful structures like hash tables, trees, or queues, generate command sequences:
 
 ~~~text
 insert(A)
@@ -364,111 +364,111 @@ remove(B)
 find(C)
 ~~~
 
-Sau mỗi thao tác, thực hiện ba việc:
+After each operation, do three things:
 
-1. So sánh kết quả trả về với mô hình tham chiếu.
-2. Kiểm tra bất biến nội bộ của cấu trúc.
-3. Kiểm tra tính nhất quán giữa các chỉ mục liên quan.
+1. Compare return values with the reference model.
+2. Check internal structure invariants.
+3. Check consistency across related indices.
 
-Kiểm tra sau mỗi bước giúp xác định chính xác thao tác đầu tiên làm trạng thái sai, thay vì chỉ phát hiện lỗi ở cuối một chuỗi dài.
+Per-step verification pinpoints the exact first operation that corrupted state, rather than discovering corruption at the end of a long chain.
 
-## 9. Metamorphic testing: kiểm tra quan hệ giữa nhiều lần chạy
+## 9. Metamorphic Testing: Checking Relations Across Multiple Runs
 
-Có những bài toán khó biết trước kết quả đúng cho mọi đầu vào. **Metamorphic testing** kiểm tra quan hệ phải đúng giữa kết quả của các đầu vào có liên hệ với nhau.
+Some problems make exact outputs hard to know beforehand for every input. **Metamorphic testing** checks relationships that must hold across outcomes of related inputs.
 
-Một số quan hệ hữu ích:
+Useful relations:
 
-| Phép biến đổi | Quan hệ cần đúng |
+| Transformation | Required Relation |
 |---|---|
-| Sắp xếp hai lần | Kết quả không đổi sau lần đầu |
-| Đảo dãy hai lần | Khôi phục dãy ban đầu |
-| Chèn rồi xóa cùng phần tử tại vị trí tương ứng | Khôi phục trạng thái ban đầu nếu không có tác động phụ |
-| Xây dựng lại chỉ mục từ dữ liệu gốc | Kết quả truy vấn trước và sau tương đương |
-| Resize hash table | Tập khóa và giá trị không đổi |
-| Duyệt inorder cây tìm kiếm | Cho cùng dãy khóa có thứ tự trước và sau thao tác cân bằng |
-| Hợp nhất hai tập rồi đếm | Tổng số lần xuất hiện khớp với quy tắc hợp nhất |
+| Sort twice | Result unchanged after the first sort |
+| Reverse sequence twice | Restores original sequence |
+| Insert then remove same element at matching position | Restores initial state absent side effects |
+| Rebuild indices from primary data | Pre- and post-rebuild query results match |
+| Resize hash table | Set of key-value pairs remains unchanged |
+| Inorder traversal of search tree | Produces identical sorted key sequence before and after rebalancing |
+| Merge two sets and count | Total occurrences match merge rules |
 
-Ví dụ, sau khi resize một hash table, vị trí bucket có thể thay đổi nhưng tập cặp khóa-giá trị phải giữ nguyên. Vì vậy, không nên kiểm tra rằng bucket ở cùng vị trí; hãy kiểm tra rằng mọi khóa vẫn tìm được và ánh xạ đến cùng giá trị.
+For example, after resizing a hash table, bucket locations may shift while the set of key-value pairs stays invariant. Therefore, do not assert buckets stay fixed; assert every key remains findable and maps to the exact same value.
 
-Metamorphic testing đặc biệt hữu ích khi có thể kiểm tra quan hệ nhưng không dễ viết một kết quả mong đợi độc lập cho mỗi trường hợp.
+Metamorphic testing is especially valuable when a relation is easy to check even when an independent oracle is hard to write per case.
 
-## 10. Kiểm tra số lượng, ID và dấu vết thao tác
+## 10. Checking Counts, IDs, and Operation Traces
 
-Đếm số phần tử là một kiểm tra cần thiết nhưng không đủ. Hai cấu trúc có thể cùng **size** nhưng chứa các phần tử khác nhau. Nên kết hợp:
+Counting elements is necessary yet insufficient. Two structures can share the same `size` while holding different elements. Combine:
 
-- **Kích thước:** số phần tử hiện có bằng số mong đợi.
-- **Đa tập ID:** mọi ID xuất hiện đúng số lần theo hợp đồng.
-- **Giá trị bản ghi:** các trường của từng ID khớp nguồn dữ liệu.
-- **Dấu vết thao tác:** kết quả trả về theo đúng thứ tự lịch sử.
+- **Size:** current count matches expected count.
+- **ID multiset:** every ID appears the exact contract count.
+- **Record values:** fields for each ID match primary data.
+- **Operation trace:** return values follow history order.
 
-Với queue, ghi lại các phần tử enqueue thành công rồi so sánh chuỗi dequeue. Với stack, so sánh chuỗi pop với thứ tự push đảo ngược. Với cây, so sánh dãy inorder với mô hình tham chiếu đã sắp xếp. Với hash table, so sánh toàn bộ ánh xạ khóa-giá trị sau một chuỗi thao tác.
+For queues, log successful enqueues and compare against the dequeue sequence. For stacks, compare pops against reversed pushes. For trees, compare inorder against a sorted reference model. For hash tables, compare the complete key-value mapping after an operation sequence.
 
-Nếu ID có thể được tái sử dụng sau khi xóa, cần định nghĩa cách phân biệt một đối tượng cũ và đối tượng mới. Một generation number hoặc ID không tái sử dụng có thể giúp kiểm thử phát hiện tham chiếu cũ.
+If IDs can be reused after deletion, define how old and new objects are distinguished. Generation numbers or non-reused IDs help tests catch stale references.
 
-## 11. Kiểm tra dữ liệu trùng và các trường hợp biên
+## 11. Testing Duplicates and Edge Cases
 
-Nhiều lỗi chỉ xuất hiện ở trường hợp biên:
+Many bugs emerge only at boundaries:
 
-- Cấu trúc rỗng.
-- Chỉ có một phần tử.
-- Nhiều phần tử có cùng khóa sắp xếp.
-- Chèn khóa nhỏ nhất hoặc lớn nhất.
-- Xóa phần tử đầu, cuối hoặc phần tử duy nhất.
-- Resize đúng lúc bảng gần đầy.
-- Xóa rồi chèn lại cùng khóa.
-- Khóa có giá trị rỗng, số 0 hoặc chuỗi Unicode.
-- Nhiều bản ghi dùng chung một thuộc tính không duy nhất.
-- Chỉ mục chứa nhiều mục cùng trỏ đến một bản ghi theo hợp đồng một-nhiều.
+- Empty structure.
+- Single element.
+- Many elements sharing the same sort key.
+- Inserting minimum or maximum keys.
+- Deleting the first, last, or sole element.
+- Resizing right as the table nears full.
+- Deleting then re-inserting the same key.
+- Keys with empty string, zero, or Unicode characters.
+- Multiple records sharing a non-unique attribute.
+- An index holding multiple entries pointing to records under a one-to-many contract.
 
-Hãy phân biệt **khóa duy nhất** và **thuộc tính không duy nhất**. Ví dụ, **user_id** có thể duy nhất, nhưng **city** không duy nhất. Chỉ mục **city → user_id** phải hỗ trợ nhiều ID trong cùng thành phố. Nếu dùng một ô đơn giá trị, bản ghi thêm sau có thể ghi đè bản ghi trước.
+Distinguish **unique keys** from **non-unique attributes**. For example, `user_id` may be unique while `city` is non-unique. A `city → user_id` index must support multiple IDs per city; using a single-value slot lets later records overwrite earlier ones.
 
-Khi kiểm tra dữ liệu trùng, cần xác định quy tắc so sánh. Hai chuỗi có thể giống nhau theo cách hiển thị nhưng khác biểu diễn Unicode; hai số thực có thể không bằng nhau chính xác do sai số. Hợp đồng phải quy định chuẩn hóa hoặc comparator trước khi kiểm thử.
+When testing duplicates, specify comparison rules. Two strings can look identical visually while differing in Unicode representation; two floats may differ slightly due to rounding. Contracts must define normalization or comparators before testing.
 
-## 12. Kiểm chứng tính nhất quán khi có truy cập đồng thời
+## 12. Verifying Consistency Under Concurrent Access
 
-Nếu cấu trúc được nhiều luồng sử dụng, kiểm tra chỉ mục cần xem xét thời điểm quan sát. Một thao tác cập nhật nhiều chỉ mục có thể tạo trạng thái trung gian; một bộ kiểm tra chạy đồng thời có thể đọc một nửa trạng thái cũ và một nửa trạng thái mới rồi báo lỗi giả, hoặc bỏ sót lỗi thật.
+If multiple threads use a structure, index checks must account for observation timing. An operation updating multiple indices can expose intermediate states; a concurrent checker may read half old state and half new state, triggering false failures or missing real bugs.
 
-Một số cách tổ chức:
+Approaches include:
 
-- Chạy bộ kiểm tra dưới cùng mutex bảo vệ cập nhật.
-- Tạo snapshot nhất quán rồi kiểm tra snapshot.
-- Dùng version counter: đọc phiên bản trước và sau khi quét; nếu phiên bản thay đổi hoặc đang ở trạng thái cập nhật, thử lại.
-- Dùng transaction snapshot nếu hệ thống lưu trữ hỗ trợ.
-- Tạm dừng writer trong môi trường kiểm thử để có trạng thái ổn định.
+- Running the checker under the same mutex protecting updates.
+- Taking a consistent snapshot and validating the snapshot.
+- Using a version counter: read version before and after scanning; if changed or mid-update, retry.
+- Using transaction snapshots if storage supports them.
+- Pausing writers in test environments to inspect quiescent state.
 
-Bộ kiểm tra đồng thời cũng cần phân biệt an toàn dữ liệu với tính đúng đắn logic. Không có data race chưa chắc chỉ mục nhất quán; các thao tác atomic riêng lẻ vẫn có thể tạo quan hệ sai giữa nhiều cấu trúc.
+Concurrency checkers must distinguish memory/data safety from logical consistency. Absence of data races does not guarantee cross-index consistency; individually atomic operations can still leave inconsistent relationships across structures.
 
-## 13. Chi phí và vị trí chạy bộ kiểm tra
+## 13. Cost and Placement of Verification Checks
 
-Một bộ kiểm tra đầy đủ thường phải duyệt toàn bộ cấu trúc và các chỉ mục, nên có thể tốn **O(n)** thời gian và bộ nhớ phụ. Ví dụ, dựng lại chỉ mục danh mục và so sánh với chỉ mục hiện tại cần xem qua mọi bản ghi.
+A full validator typically scans the entire structure and all indices, costing `O(n)` time and auxiliary memory. For instance, rebuilding a category index and comparing against the live index visits every record.
 
-Vì vậy, cần phân biệt:
+Distinguish accordingly:
 
-- **Kiểm tra đầy đủ:** chạy trong unit test, property test, debug build, migration hoặc sau khi phục hồi dữ liệu.
-- **Kiểm tra gia tăng:** chỉ kiểm tra vùng bị tác động bởi thao tác gần nhất.
-- **Kiểm tra lấy mẫu:** chọn một phần bản ghi để kiểm tra nhanh khi dữ liệu rất lớn; có thể bỏ sót lỗi ở phần không được lấy mẫu.
+- **Full checks:** run in unit tests, property tests, debug builds, migrations, or post-recovery verification.
+- **Incremental checks:** verify only regions touched by the latest operation.
+- **Sampled checks:** pick a subset of records for fast spot-checks on huge datasets; may miss bugs in unsampled portions.
 
-Không nên đưa một phép kiểm tra toàn bộ **O(n)** vào mỗi thao tác production có yêu cầu độ trễ thấp, trừ khi đó là chủ đích thiết kế. Có thể giữ assertion rẻ trong đường chạy thường xuyên và chạy validator đầy đủ ở thời điểm kiểm soát.
+Never put a full `O(n)` check on every low-latency production operation unless intentionally designed for it. Keep cheap assertions on hot paths and run full validators at controlled checkpoints.
 
-Bộ kiểm tra cũng nên độc lập với logic cập nhật. Nếu cả thao tác và validator dùng chung một hàm tính chỉ mục bị sai, chúng có thể cùng tạo ra và cùng chấp nhận một lỗi. Dựng lại kết quả từ nguồn dữ liệu gốc bằng một cách đơn giản khác giúp giảm nguy cơ này.
+Validators should also stay independent of update logic. If both the updater and validator share the same buggy indexing helper, both produce and accept the same error. Recomputing from primary data via a simpler method reduces that risk.
 
-## 14. Quy trình kiểm chứng thực tế
+## 14. Practical Verification Workflow
 
-Có thể áp dụng quy trình sau cho một cấu trúc dữ liệu hoặc một nhóm chỉ mục:
+Apply this workflow to a data structure or index group:
 
-1. **Viết hợp đồng.** Xác định thao tác, kết quả, quy tắc khóa trùng, thứ tự và hành vi với dữ liệu không tồn tại.
-2. **Liệt kê bất biến.** Ghi rõ điều kiện về size, con trỏ, thứ tự, heap property, quan hệ khóa và chỉ mục.
-3. **Tạo mô hình tham chiếu.** Dùng cấu trúc đơn giản, có ngữ nghĩa rõ ràng để mô phỏng các thao tác.
-4. **Kiểm tra bảo toàn.** So sánh đa tập hoặc tập ID trước/sau theo đúng hợp đồng của thao tác.
-5. **Kiểm tra thứ tự.** Dùng comparator chuẩn, kiểm tra FIFO/LIFO, sorted order và stability nếu được yêu cầu.
-6. **Dựng lại chỉ mục.** Tạo các ánh xạ mong đợi từ dữ liệu gốc rồi so sánh hai chiều với từng chỉ mục phụ.
-7. **Sinh chuỗi thao tác.** Kết hợp ca cố định, dữ liệu ngẫu nhiên có seed và các phép biến đổi metamorphic.
-8. **Kiểm tra trường hợp biên.** Bao gồm dữ liệu rỗng, trùng khóa, resize, xóa phần tử cuối và cập nhật nhiều trường.
-9. **Lưu lỗi thành regression test.** Thu nhỏ chuỗi thao tác gây lỗi và giữ nó để ngăn lỗi quay lại.
-10. **Đo chi phí validator.** Chọn kiểm tra đầy đủ, gia tăng hoặc lấy mẫu tùy vị trí thực thi.
+1. **Write the contract.** Specify operations, outputs, duplicate rules, ordering, and missing-key behavior.
+2. **List invariants.** Document size, pointers, ordering, heap properties, key relations, and index mappings.
+3. **Create a reference model.** Use a simple structure with unambiguous semantics to mirror operations.
+4. **Check preservation.** Compare pre/post multisets or ID sets per operation contract.
+5. **Check ordering.** Use the official comparator; verify FIFO/LIFO, sorted order, and stability if required.
+6. **Rebuild indices.** Derive expected mappings from primary data and compare bidirectionally against each secondary index.
+7. **Generate operation sequences.** Combine fixed examples, seeded random inputs, and metamorphic transformations.
+8. **Test edge cases.** Include empty data, duplicate keys, resizes, final-element deletions, and multi-field updates.
+9. **Save bugs as regression tests.** Shrink failing traces and retain them to prevent regressions.
+10. **Measure validator cost.** Pick full, incremental, or sampled checks per execution context.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Một cấu trúc dữ liệu đáng tin cậy phải giữ đúng những gì hợp đồng yêu cầu sau mọi thao tác: phần tử không bị mất hoặc nhân đôi ngoài ý muốn, thứ tự được duy trì theo quy tắc và mọi chỉ mục đều mô tả cùng một tập dữ liệu gốc.
+A trustworthy data structure upholds everything its contract promises after every operation: elements are neither dropped nor duplicated unexpectedly, ordering holds per rules, and all indices describe the exact same underlying dataset.
 
-Hãy kết hợp kiểm tra đa tập, kiểm tra thứ tự, validator bất biến, mô hình tham chiếu và kiểm tra hai chiều giữa chỉ mục chính/phụ. Property-based testing cùng chuỗi thao tác ngẫu nhiên giúp tìm lỗi tích lũy; metamorphic testing kiểm tra các quan hệ giữa nhiều lần chạy. Khi có cập nhật đồng thời, cần snapshot hoặc đồng bộ phù hợp để bộ kiểm tra quan sát một trạng thái nhất quán. Cách kiểm chứng có hệ thống giúp phát hiện sớm lỗi cấu trúc, bảo vệ dữ liệu và làm cho các quyết định lựa chọn cấu trúc dựa trên bằng chứng đáng tin cậy hơn.
+Combine multiset checks, ordering checks, invariant validators, reference models, and bidirectional checks between primary and secondary indices. Property-based testing with random operation sequences uncovers cumulative bugs; metamorphic testing verifies cross-run relations. Under concurrent updates, use snapshots or proper synchronization so checkers observe consistent states. Systematic verification surfaces structural bugs early, protects data integrity, and grounds data structure choices in reliable evidence.

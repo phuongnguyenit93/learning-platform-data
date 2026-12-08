@@ -1,45 +1,45 @@
-# Tổng hợp báo cáo HTML bằng `junitreport` và định dạng XML tương thích
+# Aggregating HTML Reports with `junitreport` and Compatible XML Formats
 
-Khi chạy kiểm thử tự động bằng Apache Ant, kết quả từng test có thể được ghi thành các file XML. Những file này phù hợp cho công cụ CI đọc máy, nhưng khó xem nhanh khi cần biết test nào thành công, test nào thất bại và lỗi xảy ra ở đâu. Task `<junitreport>` tổng hợp các file kết quả XML của JUnit thành báo cáo HTML để nhóm phát triển xem trong trình duyệt.
+When running automated tests with Apache Ant, individual test results can be written as XML files. These files are suitable for CI tools to parse by machine, but hard to scan quickly when needing to see which tests passed, which failed, and where errors occurred. The `<junitreport>` task aggregates JUnit XML result files into an HTML report for the development team to view in a browser.
 
-Để tạo báo cáo, cần hiểu hai bước riêng biệt:
+To generate the report, understand the two distinct steps:
 
-1. Task `<junit>` chạy test và ghi kết quả bằng XML formatter.
-2. Task `<junitreport>` đọc các XML đó, tổng hợp test suite và tạo HTML.
+1. The `<junit>` task runs tests and writes results using the XML formatter.
+2. The `<junitreport>` task reads those XML files, aggregates test suites, and generates HTML.
 
-`junitreport` không tự chạy test. Nếu không có file XML đầu vào đúng định dạng, task không thể tạo báo cáo có ý nghĩa.
+`junitreport` does not run tests itself. Without properly formatted input XML files, the task cannot produce a meaningful report.
 
-## 1. Luồng tạo báo cáo
+## 1. Report generation flow
 
-Một build kiểm thử thường có luồng như sau:
+A testing build typically has the following flow:
 
 ```text
-Mã nguồn test đã biên dịch
+Compiled test code
           |
           v
       <junit>
           |
           | formatter type="xml"
           v
-  XML cho từng test suite
+  XML per test suite
           |
           v
     <junitreport>
           |
-          +----> XML tổng hợp
+          +----> Aggregated XML
           |
           v
-    XSLT chuyển đổi
+    XSLT transformation
           |
           v
-       Báo cáo HTML
+       HTML report
 ```
 
-Thư mục XML và thư mục HTML nên được tách riêng. XML là dữ liệu đầu vào để công cụ xử lý; HTML là sản phẩm dành cho người đọc. Khi cần chạy lại test, có thể xóa thư mục XML cũ để tránh đưa kết quả từ lần chạy trước vào báo cáo mới.
+The XML directory and HTML directory should be kept separate. XML is input data for tools to process; HTML is a deliverable for human readers. When needing to rerun tests, you can delete the old XML directory to prevent results from a previous run from entering the new report.
 
-## 2. Tạo XML kết quả từ task `<junit>`
+## 2. Generating XML results from the `<junit>` task
 
-Task `<junit>` hỗ trợ formatter. Để ghi kết quả XML, khai báo `<formatter type="xml"/>`. Với `batchtest`, thuộc tính `todir` chỉ định thư mục lưu các file kết quả.
+The `<junit>` task supports formatters. To write XML results, declare `<formatter type="xml"/>`. With `batchtest`, the `todir` attribute specifies the directory storing result files.
 
 ```xml
 <project name="junit-report-example" default="test">
@@ -49,7 +49,7 @@ Task `<junit>` hỗ trợ formatter. Để ghi kết quả XML, khai báo `<form
     <property name="test.xml.dir" location="build/test-results"/>
 
     <target name="test">
-        <!-- Loại kết quả cũ để report chỉ chứa lần chạy hiện tại. -->
+        <!-- Remove old results so the report only includes the current run. -->
         <delete dir="${test.xml.dir}"/>
         <mkdir dir="${test.xml.dir}"/>
 
@@ -74,19 +74,19 @@ Task `<junit>` hỗ trợ formatter. Để ghi kết quả XML, khai báo `<form
 </project>
 ```
 
-Các điểm cần chú ý:
+Key points to note:
 
-- `formatter type="xml"` yêu cầu JUnit formatter ghi kết quả ở dạng XML.
-- `batchtest` chạy một nhóm test được chọn bằng fileset. Ví dụ trên tìm các file nguồn có tên kết thúc bằng `Test.java`; class đã biên dịch tương ứng phải có mặt trên classpath.
-- `todir` của `batchtest` là thư mục chứa kết quả XML. Với XML formatter mặc định, tên file thường có dạng `TEST-<tên-test-class>.xml`.
-- `fork="true"` chạy test trong JVM riêng, giúp tách trạng thái test khỏi JVM của Ant.
-- `haltonfailure="no"` cho phép target tiếp tục sau khi có test thất bại để báo cáo vẫn được tạo. Cần có bước kiểm soát kết quả sau khi report hoàn thành nếu build phải trả trạng thái thất bại.
+- `formatter type="xml"` tells the JUnit formatter to write results in XML format.
+- `batchtest` runs a group of tests selected by a fileset. The example above finds source files ending in `Test.java`; the corresponding compiled classes must be present on the classpath.
+- `todir` on `batchtest` is the directory holding XML results. With the default XML formatter, filenames typically take the form `TEST-<test-class-name>.xml`.
+- `fork="true"` runs tests in a separate JVM, isolating test state from Ant's JVM.
+- `haltonfailure="no"` allows the target to continue after test failures so reports are still generated. A result-checking step is needed after report completion if the build must return a failure status.
 
-Task JUnit là task tùy chọn của Ant. Môi trường chạy cần có phần hỗ trợ Ant JUnit và thư viện JUnit tương thích trong classpath phù hợp. Nếu Ant báo không nhận diện được task `junit`, hãy kiểm tra cài đặt task tùy chọn và classpath trước khi xem xét cấu hình test.
+The JUnit task is an Ant optional task. The execution environment needs Ant JUnit support and a compatible JUnit library on the appropriate classpath. If Ant reports that it does not recognize the `junit` task, check the optional task installation and classpath before inspecting test configuration.
 
-## 3. Tổng hợp XML và tạo HTML bằng `<junitreport>`
+## 3. Aggregating XML and generating HTML with `<junitreport>`
 
-Sau khi `<junit>` tạo các file XML, dùng `<junitreport>` để đọc chúng. Fileset bên trong `junitreport` xác định các file đầu vào; phần tử `<report>` chỉ định định dạng và thư mục HTML.
+After `<junit>` produces XML files, use `<junitreport>` to read them. A fileset inside `junitreport` specifies input files; the `<report>` element specifies the format and HTML directory.
 
 ```xml
 <project name="junit-report-example"
@@ -108,23 +108,23 @@ Sau khi `<junit>` tạo các file XML, dùng `<junitreport>` để đọc chúng
 </project>
 ```
 
-`junitreport` thực hiện hai công việc liên quan:
+`junitreport` performs two related tasks:
 
-1. Đọc các file XML được chọn và tạo dữ liệu tổng hợp trong thư mục `todir` của task.
-2. Dùng stylesheet XSLT để chuyển dữ liệu kết quả thành HTML trong `todir` của phần tử `<report>`.
+1. Reads the selected XML files and generates aggregated data in the task's `todir` directory.
+2. Uses XSLT stylesheets to transform the result data into HTML in the `<report>` element's `todir`.
 
-Hai thuộc tính `todir` có vai trò khác nhau. `junitreport todir` là nơi task lưu dữ liệu XML tổng hợp; `report todir` là nơi lưu trang HTML và các tài nguyên báo cáo. Đừng đặt nhầm chúng vào cùng một ý nghĩa.
+The two `todir` attributes serve different roles. `junitreport todir` is where the task stores aggregated XML data; `report todir` is where HTML pages and report assets are stored. Do not confuse them as having the same meaning.
 
-### Chọn dạng HTML
+### Choosing the HTML layout
 
-Thuộc tính `format` của `<report>` hỗ trợ hai dạng trình bày:
+The `format` attribute of `<report>` supports two presentation layouts:
 
-| Giá trị | Kết quả | Khi sử dụng |
+| Value | Output | When to use |
 |---|---|---|
-| `frames` | Báo cáo chia khung điều hướng và nội dung | Khi muốn duyệt suite, package và test từ các khung riêng |
-| `noframes` | Báo cáo HTML không dùng frames | Khi cần trang đơn giản hơn hoặc môi trường xem không thuận tiện với frames |
+| `frames` | Report split into navigation and content frames | When wanting to browse suites, packages, and tests in separate panes |
+| `noframes` | HTML report without frames | When needing a simpler page or viewing environments unfriendly to frames |
 
-Ví dụ tạo báo cáo không dùng frames:
+Example generating a report without frames:
 
 ```xml
 <junitreport todir="build/test-results">
@@ -135,7 +135,7 @@ Ví dụ tạo báo cáo không dùng frames:
 </junitreport>
 ```
 
-Nếu muốn thay đổi giao diện, có thể cung cấp thư mục stylesheet bằng thuộc tính `styledir` của `<report>`:
+If you want to customize the appearance, provide a stylesheet directory using the `styledir` attribute of `<report>`:
 
 ```xml
 <report format="frames"
@@ -143,13 +143,13 @@ Nếu muốn thay đổi giao diện, có thể cung cấp thư mục stylesheet
         styledir="config/junit-xsl"/>
 ```
 
-Thư mục stylesheet phải chứa các XSL mà kiểu báo cáo được chọn yêu cầu. Khi tự tùy chỉnh stylesheet, hãy bắt đầu từ stylesheet mặc định tương ứng với phiên bản Ant đang dùng và giữ nguyên cấu trúc XML mà stylesheet cần đọc.
+The stylesheet directory must contain the XSL files required by the selected report format. When customizing stylesheets, start from the default stylesheets matching the Ant version in use and preserve the XML structure that the stylesheets expect to read.
 
-## 4. Định dạng XML tương thích với JUnitReport
+## 4. XML format compatible with JUnitReport
 
-`junitreport` cần dữ liệu XML kết quả test theo cấu trúc mà bộ xử lý và stylesheet của Ant hiểu. Lựa chọn an toàn nhất là để task `<junit>` tạo file bằng `formatter type="xml"`; khi đó định dạng đầu ra được thiết kế để làm đầu vào cho `junitreport`.
+`junitreport` needs test result XML data structured in a way Ant's processor and stylesheets understand. The safest option is letting the `<junit>` task generate files via `formatter type="xml"`; the output format is then designed specifically as input for `junitreport`.
 
-Một file kết quả theo cấu trúc JUnit thường có phần tử gốc `<testsuite>`, các phần tử con `<testcase>` và thông tin lỗi trong `<failure>` hoặc `<error>`. Ví dụ rút gọn sau minh họa các thành phần quan trọng:
+A JUnit-structured result file typically has a `<testsuite>` root element, `<testcase>` child elements, and failure details inside `<failure>` or `<error>`. The abridged example below illustrates the key components:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -185,29 +185,29 @@ Một file kết quả theo cấu trúc JUnit thường có phần tử gốc `<
 </testsuite>
 ```
 
-Đây là ví dụ minh họa cấu trúc, không phải cam kết rằng mọi phiên bản test framework đều xuất XML giống hệt nhau. Các producer khác nhau có thể thêm hoặc bỏ thuộc tính, dùng phần tử gốc khác, hoặc biểu diễn trạng thái bỏ qua theo cách riêng. `junitreport` của Ant được thiết kế quanh XML do Ant JUnit formatter tạo ra; một file mang tên “JUnit XML” từ framework khác chưa chắc tương thích hoàn toàn.
+This is a structural illustration, not a guarantee that every test framework version emits identical XML. Different producers may add or omit attributes, use a different root element, or represent skipped states in their own way. Ant's `junitreport` is designed around XML produced by Ant's JUnit formatter; a file labeled "JUnit XML" from another framework may not be fully compatible.
 
-### Ý nghĩa của các phần tử chính
+### Meaning of key elements
 
-| Thành phần | Vai trò |
+| Element | Role |
 |---|---|
-| `testsuite` | Nhóm kết quả của một test class hoặc một suite; chứa thống kê tổng số test, failures, errors và thời gian |
-| `testcase` | Một test method, thường có `classname`, `name` và `time` |
-| `failure` | Test đã chạy nhưng assertion hoặc điều kiện mong đợi không đạt |
-| `error` | Test gặp lỗi thực thi ngoài kết quả assertion thông thường, ví dụ exception không được xử lý |
-| `properties` / `property` | Metadata môi trường hoặc cấu hình gắn với suite |
-| `system-out` | Nội dung stdout được test ghi lại nếu formatter hỗ trợ |
-| `system-err` | Nội dung stderr được test ghi lại nếu formatter hỗ trợ |
+| `testsuite` | Groups results of a test class or suite; holds total tests, failures, errors, and time stats |
+| `testcase` | One test method, typically with `classname`, `name`, and `time` |
+| `failure` | Test ran, but an assertion or expected condition did not hold |
+| `error` | Test encountered an execution error outside normal assertion outcomes, such as an unhandled exception |
+| `properties` / `property` | Environment or configuration metadata associated with the suite |
+| `system-out` | stdout content captured from the test if supported by the formatter |
+| `system-err` | stderr content captured from the test if supported by the formatter |
 
-Số liệu `tests`, `failures`, `errors` và thời gian phải nhất quán với các testcase được ghi. Nội dung XML phải well-formed: thẻ mở/đóng đúng cặp, ký tự đặc biệt được escape và giá trị thuộc tính nằm trong dấu nháy. Nếu chứa ký tự `<` hoặc `&` trong nội dung thông thường, hãy dùng `&lt;` hoặc `&amp;`; với nội dung văn bản nhiều dòng, có thể dùng CDATA khi phù hợp.
+`tests`, `failures`, `errors`, and time figures must be consistent with recorded testcases. XML content must be well-formed: opening/closing tags properly paired, special characters escaped, and attribute values quoted. When containing `<` or `&` in regular content, use `&lt;` or `&amp;`; for multi-line text content, CDATA can be used where appropriate.
 
-### Vì sao một XML hợp lệ vẫn có thể không tạo được báo cáo đúng?
+### Why can valid XML still fail to produce a proper report?
 
-XML well-formed chỉ chứng minh tài liệu có cú pháp XML hợp lệ. Nó không chứng minh cấu trúc test result đúng với những gì stylesheet của `junitreport` mong đợi. Một file XML tùy chỉnh có thể parse được nhưng không có `testsuite`, `testcase`, `failure` theo vị trí hoặc tên mà Ant cần. Khi tích hợp framework khác, hãy so sánh output thực tế của nó với output do Ant JUnit formatter tạo ra, sau đó thử report bằng một bộ test nhỏ trước khi đưa vào pipeline chính.
+Well-formed XML only proves the document has valid XML syntax. It does not prove the test result structure matches what `junitreport` stylesheets expect. A custom XML file may parse successfully yet lack `testsuite`, `testcase`, and `failure` in the positions or names Ant expects. When integrating another framework, compare its actual output against output generated by Ant's JUnit formatter, then test reporting with a small suite before putting it into the main pipeline.
 
-## 5. Ghép các bước thành một target hoàn chỉnh
+## 5. Combining steps into a complete target
 
-Ví dụ dưới đây chạy test, tạo HTML và vẫn đánh dấu build thất bại nếu test có lỗi. `failureproperty` và `errorproperty` cho phép giữ lại kết quả thất bại trong khi `haltonfailure="no"` để task không dừng trước bước tổng hợp báo cáo.
+The example below runs tests, generates HTML, and still marks the build failed if tests have errors. `failureproperty` and `errorproperty` allow capturing failure outcomes while `haltonfailure="no"` keeps the task from stopping before the report aggregation step.
 
 ```xml
 <project name="complete-junit-report" default="verify">
@@ -247,20 +247,20 @@ Ví dụ dưới đây chạy test, tạo HTML và vẫn đánh dấu build th�
             <report format="frames" todir="${test.html.dir}"/>
         </junitreport>
 
-        <!-- Giữ báo cáo để có thể xem trước khi build trả trạng thái thất bại. -->
+        <!-- Keep reports available for inspection before returning a failed build status. -->
         <fail if="tests.failed" message="JUnit tests failed; see ${test.html.dir}"/>
         <fail if="tests.errored" message="JUnit tests had errors; see ${test.html.dir}"/>
     </target>
 </project>
 ```
 
-Thứ tự rất quan trọng: chạy test trước, tổng hợp XML sau, cuối cùng mới đánh dấu build thất bại. Nếu đặt `fail` ngay sau `<junit>`, target có thể dừng trước khi `<junitreport>` được thực thi. Trong một pipeline lớn hơn, có thể tách `test`, `test-report` và `verify` thành các target riêng, nhưng cần bảo đảm target tạo report luôn được gọi sau khi XML đã có.
+Order is critical: run tests first, aggregate XML second, and finally mark the build as failed. If `fail` is placed right after `<junit>`, the target will stop before `<junitreport>` executes. In a larger pipeline, `test`, `test-report`, and `verify` can be split into separate targets, provided the report-generating target always runs after XML files exist.
 
-Nếu `<junit>` không tạo ra XML nào — chẳng hạn fileset không tìm thấy test — fileset của `junitreport` cũng sẽ không có đầu vào. Hãy kiểm tra số lượng test được chọn và các file thực tế trong `test.xml.dir` trước khi kết luận lỗi nằm ở XSLT.
+If `<junit>` produces no XML—for instance, the fileset finds no tests—`junitreport`'s fileset will also have no input. Check the number of selected tests and actual files in `test.xml.dir` before concluding the bug is in XSLT.
 
-## 6. Tổ chức thư mục và quản lý kết quả cũ
+## 6. Organizing directories and managing stale results
 
-Một cấu trúc thường dùng:
+A common structure:
 
 ```text
 build/
@@ -273,38 +273,38 @@ build/
         └── ... stylesheet assets ...
 ```
 
-Giữ XML và HTML ở hai thư mục riêng giúp dễ xác định dữ liệu đầu vào và sản phẩm cuối. Có thể lưu XML làm artifact CI để một công cụ khác đọc lại, còn HTML để người phát triển tải xuống hoặc xem trực tiếp.
+Keeping XML and HTML in two separate directories makes it easy to distinguish input data from the final deliverable. XML can be archived as a CI artifact for another tool to re-read, while HTML is for developers to download or view directly.
 
-Trước mỗi lần chạy mới, nên xóa thư mục XML đầu vào hoặc dùng thư mục riêng theo build number. Nếu chỉ ghi đè những file có tên trùng, các file XML còn sót từ test đã bị xóa hoặc đổi tên vẫn có thể được fileset chọn và xuất hiện trong báo cáo. Xóa thư mục HTML trước khi report cũng tránh giữ lại trang hoặc tài nguyên không còn được tạo trong lần chạy mới.
+Before each new run, delete the input XML directory or use a separate directory per build number. Simply overwriting identically named files leaves behind stale XML files from deleted or renamed tests, which can still be picked up by the fileset and appear in the report. Deleting the HTML directory before reporting also avoids keeping pages or assets no longer generated in the current run.
 
-Pattern của fileset phải khớp đúng file kết quả. Ví dụ `TEST-*.xml` phù hợp với tên do XML formatter của Ant thường tạo. Nếu dùng pattern rộng như `**/*.xml`, hãy bảo đảm thư mục không chứa XML cấu hình, XML tổng hợp cũ hoặc tài liệu không phải kết quả test.
+The fileset pattern must match the exact result files. For instance, `TEST-*.xml` matches names typically generated by Ant's XML formatter. If using a broad pattern like `**/*.xml`, ensure the directory does not contain configuration XMLs, old aggregated XMLs, or non-test-result documents.
 
-## 7. Lỗi thường gặp và cách xử lý
+## 7. Common errors and troubleshooting
 
-1. **`junitreport` không tìm thấy file đầu vào.** Kiểm tra `<formatter type="xml"/>`, `todir` của batchtest, và pattern trong fileset. Mở thư mục kết quả để xác nhận có file `TEST-*.xml`.
-2. **Task `<junit>` hoặc `<junitreport>` không được nhận diện.** Kiểm tra phần hỗ trợ Ant JUnit và classpath của Ant. Đảm bảo các JAR cần thiết đã được cài đặt ở nơi Ant nạp task tùy chọn.
-3. **Báo cáo không có test hoặc thống kê bằng không.** Có thể fileset test không chọn đúng source/class, XML đầu vào rỗng hoặc XML không chứa cấu trúc suite/testcase mà report cần. Kiểm tra file XML đầu vào trước khi xem HTML.
-4. **XML parse error.** Kiểm tra ký tự đặc biệt chưa escape, thẻ đóng thiếu, encoding và nội dung log được ghi trực tiếp vào XML. Nếu tạo XML thủ công, dùng XML writer thay vì nối chuỗi tùy tiện.
-5. **Có test cũ trong báo cáo.** Xóa thư mục XML trước khi chạy test hoặc tạo một thư mục đầu ra duy nhất cho mỗi lần build. Thu hẹp fileset để chỉ lấy XML kết quả hiện tại.
-6. **Test thất bại nên HTML không được tạo.** Kiểm tra `haltonfailure`. Nếu cần luôn tạo report, để JUnit task tiếp tục sau test failure, ghi nhận trạng thái bằng property rồi dùng `<fail>` sau bước `junitreport`.
-7. **Báo cáo HTML không có giao diện mong muốn.** Kiểm tra `format` (`frames` hoặc `noframes`), thư mục `todir` và stylesheet. Nếu dùng `styledir`, bảo đảm thư mục có các XSL cần thiết cho kiểu báo cáo.
-8. **XML từ framework khác không hiển thị đầy đủ.** “JUnit XML” là tên gọi chung cho nhiều biến thể output. So sánh cấu trúc thực tế với file do Ant XML formatter tạo, đặc biệt phần tử gốc, `testsuite`, `testcase`, `failure` và `error`.
-9. **Build báo thành công dù test có lỗi.** Nếu đặt `haltonfailure="no"` chỉ để tạo report, hãy thêm cơ chế kiểm tra sau report như `failureproperty`/`errorproperty` và `<fail>`. Việc tạo HTML thành công không có nghĩa test đã pass.
+1. **`junitreport` cannot find input files.** Check `<formatter type="xml"/>`, `todir` on batchtest, and the pattern in the fileset. Open the results directory to confirm `TEST-*.xml` files exist.
+2. **`<junit>` or `<junitreport>` task is not recognized.** Check Ant JUnit support and Ant's classpath. Ensure required JARs are installed where Ant loads optional tasks.
+3. **Report has no tests or zero statistics.** The test fileset may not select the right sources/classes, input XML is empty, or XML lacks the suite/testcase structure required by the report. Inspect input XML files before inspecting HTML.
+4. **XML parse error.** Check unescaped special characters, missing closing tags, encoding, and log content written directly into XML. If generating XML manually, use an XML writer instead of arbitrary string concatenation.
+5. **Old tests appear in the report.** Delete the XML directory before running tests or create a unique output directory for each build. Narrow the fileset to include only current result XMLs.
+6. **Tests fail so HTML is not generated.** Check `haltonfailure`. If reports must always be generated, let the JUnit task continue after test failures, record status with properties, and use `<fail>` after the `junitreport` step.
+7. **HTML report does not have the expected layout.** Check `format` (`frames` or `noframes`), the `todir` directory, and stylesheets. If using `styledir`, ensure the directory contains the XSL files required for the report layout.
+8. **XML from another framework does not display completely.** "JUnit XML" is a generic term covering many output variants. Compare its actual structure with files produced by Ant's XML formatter, especially the root element, `testsuite`, `testcase`, `failure`, and `error`.
+9. **Build reports success despite test errors.** If `haltonfailure="no"` was set only to generate reports, add a post-report check such as `failureproperty`/`errorproperty` and `<fail>`. Generating HTML successfully does not mean tests passed.
 
-## 8. Quy trình sử dụng trong CI
+## 8. CI usage workflow
 
-Để có kết quả dễ kiểm tra và ổn định giữa các lần build:
+To get verifiable and consistent results across builds:
 
-1. Biên dịch test và chuẩn bị classpath gồm code ứng dụng, test classes và JUnit.
-2. Xóa hoặc tạo mới thư mục XML kết quả cho lần chạy hiện tại.
-3. Chạy `<junit>` với XML formatter và chọn test bằng fileset rõ ràng.
-4. Xác nhận XML đầu vào đã được tạo; dùng pattern chỉ khớp các file kết quả.
-5. Chạy `<junitreport>` để tạo HTML và XML tổng hợp.
-6. Lưu thư mục HTML làm artifact cho người đọc; lưu XML nếu CI hoặc công cụ khác cần xử lý máy.
-7. Sau khi report đã tạo, đánh dấu build thất bại nếu có test failure hoặc error.
+1. Compile tests and prepare the classpath containing application code, test classes, and JUnit.
+2. Delete or create a fresh result XML directory for the current run.
+3. Run `<junit>` with the XML formatter and select tests via an explicit fileset.
+4. Confirm input XML files were generated; use a pattern matching only result files.
+5. Run `<junitreport>` to generate HTML and aggregated XML.
+6. Archive the HTML directory as an artifact for human readers; archive XML if CI or other tools need machine processing.
+7. After reports are generated, mark the build failed if any test failures or errors occurred.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Ant Manual — JUnit Task](https://ant.apache.org/manual/Tasks/junit.html): chạy test, batchtest, formatter XML và các thuộc tính kiểm soát kết quả.
-- [Apache Ant Manual — JUnitReport Task](https://ant.apache.org/manual/Tasks/junitreport.html): tổng hợp XML result files và tạo báo cáo HTML bằng XSLT.
-- [Apache Ant Manual — FileSet](https://ant.apache.org/manual/Types/fileset.html): chọn file XML đầu vào bằng include/exclude pattern.
+- [Apache Ant Manual — JUnit Task](https://ant.apache.org/manual/Tasks/junit.html): running tests, batchtest, XML formatter, and result-control attributes.
+- [Apache Ant Manual — JUnitReport Task](https://ant.apache.org/manual/Tasks/junitreport.html): aggregating XML result files and generating HTML reports using XSLT.
+- [Apache Ant Manual — FileSet](https://ant.apache.org/manual/Types/fileset.html): selecting input XML files using include/exclude patterns.

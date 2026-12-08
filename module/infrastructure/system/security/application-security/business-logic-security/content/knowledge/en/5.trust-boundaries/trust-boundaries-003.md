@@ -1,87 +1,87 @@
-# Ranh giới giữa các service — Service to service boundary
+# Service to service boundary
 
-## 1. Một request nội bộ vẫn cần căn cứ nghiệp vụ
+## 1. An internal request still needs a business basis
 
-Một hệ thống có nhiều service thường dùng kết nối bảo mật, danh tính workload hoặc token để kiểm chứng caller. Những cơ chế đó giúp biết service nào đang gọi. Chúng chưa trả lời đầy đủ service đó có được yêu cầu hành động này trên đơn hàng này hay không.
+A multi-service system often uses secure connections, workload identities, or tokens to verify the caller. Those mechanisms tell you which service is calling. They do not fully answer whether that service is allowed to request this action on this order.
 
-Ví dụ, `order-service` có thể được phép yêu cầu tạo thanh toán. Điều đó không có nghĩa nó được tự chọn bất kỳ tenant, số tiền hoặc kết quả phê duyệt nào rồi yêu cầu `payment-service` chấp nhận.
+For example, `order-service` may be permitted to request payment creation. That does not mean it can arbitrarily choose any tenant, amount, or approval outcome and demand that `payment-service` accept it.
 
-Ranh giới service–service là nơi một thành phần nhận yêu cầu hoặc khẳng định từ thành phần khác và quyết định có dùng nó làm căn cứ hay không.
+The service–service boundary is where one component receives a request or assertion from another component and decides whether to treat it as authoritative basis.
 
-> Quyền gọi một API và thẩm quyền khẳng định một sự thật nghiệp vụ là hai điều cần được xác định riêng.
+> Permission to call an API and authority to assert a business fact are two things that must be determined separately.
 
-Bài này thuộc chương **Trust Boundaries**, tập trung vào việc giữ business invariants khi dữ liệu và quyền đi qua các lời gọi đồng bộ, message, retry và những service có vai trò khác nhau.
+This lesson belongs to the **Trust Boundaries** chapter and focuses on preserving business invariants when data and authority cross synchronous calls, messages, retries, and services with distinct roles.
 
-Các mục tiêu học tập:
+Learning objectives:
 
-- Phân biệt danh tính service với danh tính người khởi tạo.
-- Xác định service nào có thẩm quyền với dữ kiện nào.
-- Gắn quyền, phê duyệt và báo giá với đúng đối tượng/phiên bản.
-- Thiết kế kiểm tra tại service sở hữu tác động.
-- Giữ bất biến khi có timeout, trùng message và thay đổi đồng thời.
+- Distinguish service identity from initiator identity.
+- Identify which service has authority over which facts.
+- Bind permissions, approvals, and quotes to the exact object/version.
+- Design checks at the service that owns the effect.
+- Preserve invariants under timeouts, duplicate messages, and concurrent changes.
 
-## 2. Ví dụ xuyên suốt: đơn hàng cần duyệt trước khi thanh toán
+## 2. Running example: order requiring approval before payment
 
-Một nền tảng mua hàng doanh nghiệp có:
+An enterprise purchasing platform has:
 
-| Service | Dữ kiện hoặc trạng thái có thẩm quyền |
+| Service | Authoritative facts or state |
 | --- | --- |
-| `order-service` | Đơn hàng, tenant sở hữu, nội dung và phiên bản nghiệp vụ. |
-| `pricing-service` | Báo giá được chấp nhận và điều kiện hiệu lực của báo giá. |
-| `approval-service` | Quyết định phê duyệt cho một nội dung, người duyệt và chính sách cụ thể. |
-| `payment-service` | Thao tác thanh toán, mã tương tác với bên ngoài và kết quả đã đối chiếu. |
-| Service quản lý quyền/tổ chức | Membership, grant hoặc dữ kiện tổ chức trong phạm vi được giao. |
+| `order-service` | Order, owning tenant, content, and business version. |
+| `pricing-service` | Accepted quote and quote validity conditions. |
+| `approval-service` | Approval decision for specific content, approver, and policy. |
+| `payment-service` | Payment operation, external interaction ID, and reconciled outcome. |
+| Permission/org service | Memberships, grants, or organizational facts within assigned scope. |
 
-API phục vụ người dùng có thể điều phối các lời gọi, nhưng không vì vậy trở thành nguồn có thẩm quyền cho mọi loại dữ kiện.
+A user-facing API may orchestrate calls, but does not thereby become the authoritative source for every type of fact.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> A[API / order-service]
+    U[User] --> A[API / order-service]
     A --> P[pricing-service]
     A --> V[approval-service]
     A --> M[payment-service]
-    M --> X[Bên thanh toán]
-    P --> Q[(Báo giá)]
-    V --> G[(Quyết định duyệt)]
+    M --> X[Payment provider]
+    P --> Q[(Quotes)]
+    V --> G[(Approval decisions)]
     M --> O[(Payment operation)]
 ```
 
-Một chính sách minh họa:
+An illustrative policy:
 
-1. Giá thanh toán phải thuộc báo giá được chấp nhận cho đúng nội dung.
-2. Đơn phải có phê duyệt còn được chấp nhận cho đúng phiên bản.
-3. Actor phải có quyền yêu cầu thanh toán trong tenant tương ứng.
-4. Mỗi nghĩa vụ thanh toán chỉ tạo một operation đang có hiệu lực theo mô hình.
-5. Sự kiện xác nhận thanh toán phải xuất phát từ nguồn và giao dịch phù hợp.
-6. Retry không tạo thêm nghĩa vụ thu tiền.
+1. Payment amount must belong to an accepted quote for the exact content.
+2. Order must have an active accepted approval for the exact version.
+3. Actor must have permission to request payment in the corresponding tenant.
+4. Each payment obligation creates only one active operation per the model.
+5. Payment confirmation events must come from the appropriate source and transaction.
+6. Retries must not create additional collection obligations.
 
-Các service có thể được tổ chức khác trong sản phẩm thật. Điều cần giữ là trách nhiệm và hợp đồng thẩm quyền phải rõ.
+Services may be organized differently in a real product. What must be preserved is clear responsibility and authority contracts.
 
-## 3. Bốn lớp kiểm tra tại một lời gọi
+## 3. Four verification layers on a call
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| Bảo vệ kênh truyền | Dữ liệu trao đổi được bảo vệ thế nào? | Kết nối đáp ứng cơ chế bảo mật của hạ tầng. |
-| Xác thực caller | Service nào đang gọi, trong môi trường nào? | Principal production của `order-service`. |
-| Phân quyền | Caller được thực hiện action nào, cho đối tượng/tenant nào? | Được yêu cầu thanh toán các đơn trong phạm vi hợp lệ. |
-| Hợp lệ nghiệp vụ | Yêu cầu có đúng trạng thái, phiên bản, bằng chứng và hạn mức không? | Báo giá và phê duyệt khớp phiên bản đơn. |
+| Channel protection | How is exchanged data protected? | Connection meets infrastructure security mechanisms. |
+| Caller authentication | Which service is calling, in which environment? | Production principal of `order-service`. |
+| Authorization | Which actions may the caller perform, for which object/tenant? | Allowed to request payment for orders in valid scope. |
+| Business validity | Does the request match state, version, evidence, and limits? | Quote and approval match the order version. |
 
-Một lớp không thay thế các lớp còn lại:
+One layer does not replace the others:
 
-- Kênh bảo mật không tự quyết định quyền trên đơn.
-- Token hợp lệ không làm mọi field trong body có thẩm quyền.
-- Scope `payment.initiate` không chứng minh đã được duyệt.
-- Phê duyệt đúng nội dung không thay quyền của người yêu cầu.
+- A secure channel does not decide permissions on an order.
+- A valid token does not make every field in the body authoritative.
+- A `payment.initiate` scope does not prove approval was granted.
+- Content approval does not replace the requester's permission.
 
-“Mạng nội bộ” cũng không phải một vai trò nghiệp vụ. Lỗi ở một service, credential bị lộ hoặc một đường gọi bị cấu hình rộng vẫn có thể tạo request nội bộ hợp lệ về mặt vận chuyển nhưng trái quy tắc.
+"Internal network" is also not a business role. A bug in a service, a leaked credential, or an overly broad call path can still produce an internal request that is valid at the transport layer yet violates business rules.
 
-## 4. Ai đang gọi và đang hành động cho ai?
+## 4. Who is calling and on whose behalf are they acting?
 
 ### 4.1. Service principal
 
-Service principal là danh tính kỹ thuật của thành phần gọi. Nó cần được nhận diện qua cơ chế xác thực đã được kiểm chứng, không từ một header như `X-Service-Name` mà mọi caller có thể tự đặt.
+A service principal is the technical identity of the calling component. It must be identified through a verified authentication mechanism, not from a header like `X-Service-Name` that any caller can set.
 
-Các thông tin thường liên quan:
+Typically relevant details:
 
 ```text
 callerServiceIdentity
@@ -91,99 +91,99 @@ allowedActions
 credentialReference
 ```
 
-Credential có thể được xoay mà danh tính nghiệp vụ của service không đổi. Không dùng secret hoặc token thô làm định danh trong audit hoặc khóa idempotency.
+Credentials can be rotated while the service's business identity remains unchanged. Do not use raw secrets or tokens as identifiers in audits or idempotency keys.
 
-### 4.2. Người khởi tạo và quyền ủy quyền
+### 4.2. Initiator and delegated authority
 
-Một lời gọi có thể mang ý nghĩa:
+A call may signify:
 
-- Service tự thực hiện nhiệm vụ được giao, như job gia hạn theo chính sách.
-- Service hành động thay một người dùng đã xác thực.
-- Service tiếp tục xử lý một lệnh đã được chấp nhận trước đó.
-- Service nhận và chuyển tiếp một báo cáo từ đối tác.
+- The service performing an assigned duty itself, such as a policy-based renewal job.
+- The service acting on behalf of an authenticated user.
+- The service continuing to process a previously accepted command.
+- The service receiving and forwarding a report from a partner.
 
-Cần xác định mô hình nào đang áp dụng. Nếu request bắt nguồn từ người dùng, `order-service` không nên biến quyền của mình thành quyền quản trị cho người dùng đó.
+Identify which model applies. If a request originates from a user, `order-service` must not turn its own privileges into administrative privileges for that user.
 
 ```text
-Người dùng U
+User U
     → order-service
     → payment-service
 
-Cần giữ:
-  service gọi = order-service
-  người khởi tạo = U, nếu đã được kiểm chứng
-  tenant và phạm vi được ủy quyền
-  hành động được phép
+Must preserve:
+  calling service = order-service
+  initiator = U, if verified
+  tenant and delegated scope
+  permitted action
 ```
 
-Một field `userId` hoặc `onBehalfOf` tự khai trong body chưa đủ chứng minh quyền ủy quyền. Cần cơ chế truyền/kiểm chứng context phù hợp hoặc quyết định phân quyền từ nguồn được chấp nhận.
+A self-declared `userId` or `onBehalfOf` field in the body is insufficient to prove delegation authority. An appropriate context propagation/verification mechanism or authorization decision from an accepted source is required.
 
-### 4.3. Hạn chế quyền theo đường đi
+### 4.3. Restricting authority along the call path
 
-Khi hành động dựa trên ủy quyền người dùng, quyền thực tế cần nằm trong phạm vi mà cả caller và sự ủy quyền cho phép, rồi tiếp tục chịu chính sách của service nhận.
+When acting based on user delegation, effective authority should remain within the scope allowed by both the caller and the delegation, and then remain subject to the receiving service's policy.
 
-Một service có quyền gọi kỹ thuật rộng không được dùng quyền đó để vượt giới hạn người khởi tạo.
+A service with broad technical calling privileges must not use those privileges to exceed the initiator's limits.
 
-Với tác vụ tự động không gắn người dùng, dùng quyền service dành cho nhiệm vụ đó và căn cứ nghiệp vụ tương ứng. Không giả mạo một user quản trị để làm cho mọi job vượt qua cùng một kiểm tra.
+For automated tasks not tied to a user, use the service privilege dedicated to that task and the corresponding business basis. Do not impersonate an admin user to let every job pass the same check.
 
-### 4.4. Header và token cần đúng ngữ cảnh
+### 4.4. Headers and tokens must match the right context
 
-Nếu hệ thống dùng header danh tính từ gateway hoặc proxy, các đường vào không đáng tin phải được xử lý để caller không tự đặt header đó. Service nhận cần biết nguồn nào được phép xác lập context, kể cả khi tồn tại đường gọi trực tiếp.
+If the system uses identity headers from a gateway or proxy, untrusted ingress paths must be handled so callers cannot forge those headers. The receiving service must know which source is authorized to establish context, even if direct call paths exist.
 
-Nếu dùng token, cần kiểm chứng các thuộc tính theo cơ chế đã chọn, như nguồn phát hành, đích sử dụng, hiệu lực và phạm vi. Một token dùng cho service A không tự được dùng cho service B chỉ vì cùng một hệ thống.
+If using tokens, verify attributes per the chosen mechanism, such as issuer, audience, validity, and scope. A token issued for service A is not automatically valid for service B simply because they belong to the same system.
 
-Correlation ID giúp truy vết, không phải danh tính hoặc bằng chứng phân quyền.
+Correlation IDs aid tracing, not identity or authorization evidence.
 
-## 5. Nguồn có thẩm quyền và quyền khẳng định dữ kiện
+## 5. Authoritative sources and authority to assert facts
 
-Một hợp đồng trust nên chỉ rõ từng dữ kiện:
+A trust contract should specify each fact clearly:
 
-| Khẳng định nhận được | Căn cứ có thể chấp nhận | Điều không đủ |
+| Assertion received | Acceptable basis | What is insufficient |
 | --- | --- | --- |
-| Đơn thuộc tenant T | Snapshot/bản ghi từ service sở hữu đơn, đúng định danh và phiên bản. | `tenantId` trong body của bất kỳ caller nào. |
-| Tổng tiền là X, loại tiền C | Báo giá hoặc phép tính được chính sách chấp nhận. | Tổng do client hoặc service không có thẩm quyền tự tính. |
-| Đơn đã duyệt | Quyết định đúng đối tượng, nội dung và chính sách từ nguồn phê duyệt. | `approved=true` do service điều phối gửi. |
-| Caller được hành động thay U | Context/ủy quyền được kiểm chứng trong đúng phạm vi. | Một mã user được chuyển tiếp nguyên trạng. |
-| Thanh toán đã thành công | Kết quả từ service sở hữu thanh toán, đã đối chiếu giao dịch. | Sự kiện cùng tên do producer không có thẩm quyền phát. |
+| Order belongs to tenant T | Snapshot/record from the order-owning service, matching ID and version. | `tenantId` in the body from any caller. |
+| Total is X, currency C | Quote or calculation accepted by policy. | Total computed by client or non-authoritative service. |
+| Order is approved | Decision matching object, content, and policy from approval source. | `approved=true` sent by orchestrating service. |
+| Caller may act for U | Verified context/delegation within the right scope. | A user ID forwarded verbatim. |
+| Payment succeeded | Outcome from payment-owning service, transaction reconciled. | Same-named event emitted by an unauthorized producer. |
 
-Có nhiều cách truyền căn cứ:
+There are multiple ways to pass basis:
 
-- Service nhận tự đọc từ API nguồn có thẩm quyền.
-- Caller gửi tham chiếu để service nhận xác minh.
-- Caller chuyển snapshot hoặc bằng chứng được nguồn phù hợp bảo vệ.
-- Service nhận duy trì projection từ luồng sự kiện được kiểm soát.
+- The receiving service reads directly from the authoritative source API.
+- The caller passes a reference for the receiving service to verify.
+- The caller passes a snapshot or evidence protected by an appropriate source.
+- The receiving service maintains a projection from a controlled event stream.
 
-Mỗi cách có giới hạn về độ mới, hiệu lực và thu hồi. Chọn cách nào thì phải công bố rõ hợp đồng đó.
+Each approach has limitations regarding freshness, validity, and revocation. Whichever approach is chosen, that contract must be explicitly stated.
 
-### 5.1. Bằng chứng có chữ ký vẫn cần kiểm tra nội dung
+### 5.1. Signed evidence still needs content verification
 
-Một bằng chứng được bảo vệ toàn vẹn vẫn cần khớp:
+Integrity-protected evidence must still match:
 
 ```text
-nguồn phát hành được chấp nhận
-đích/hành động được phép
+accepted issuer
+permitted audience/action
 tenant
-orderId và businessVersion
+orderId and businessVersion
 quoteId / approvalId
-amount và currency, nếu thuộc phạm vi quyết định
-thời hạn hiệu lực
-trạng thái thu hồi theo chính sách
+amount and currency, if within decision scope
+validity period
+revocation status per policy
 ```
 
-Chữ ký không chứng minh một giá trị đúng với thế giới thực nếu chính nguồn có thẩm quyền đã bị lạm dụng hoặc cung cấp sai. Thiết kế cần nêu giả định tin cậy và dùng phân tách nhiệm vụ/đối soát ở những nơi nghiệp vụ yêu cầu.
+A signature does not prove a value reflects reality if the authoritative source itself was abused or supplied wrong data. Designs must state trust assumptions and use separation of duties/reconciliation where the business requires.
 
-### 5.2. Dữ liệu đúng nguồn nhưng sai phiên bản vẫn nguy hiểm
+### 5.2. Right source but wrong version is still dangerous
 
-Giả sử:
+Suppose:
 
-1. Báo giá Q dành cho đơn phiên bản 7.
-2. Quyết định duyệt A cũng dành cho phiên bản 7.
-3. Đơn được sửa thành phiên bản 8.
-4. Caller gửi Q, A và mã đơn hiện tại để thanh toán.
+1. Quote Q is for order version 7.
+2. Approval decision A is also for version 7.
+3. The order is edited to version 8.
+4. The caller sends Q, A, and the current order ID for payment.
 
-Tất cả tham chiếu có thể tồn tại và đúng nguồn, nhưng tổ hợp không hợp lệ.
+All references may exist and come from the right sources, yet the combination is invalid.
 
-Service tạo tác động cần kiểm tra liên kết:
+The service creating the effect must verify linkages:
 
 ```text
 quote.orderId == order.id
@@ -196,17 +196,17 @@ quote.tenantId == order.tenantId
 approval.tenantId == order.tenantId
 ```
 
-Ngoài ra còn cần điều kiện hiệu lực và chính sách. So sánh các mã/phiên bản chưa chứng minh bản duyệt chưa bị thu hồi.
+Validity and policy conditions are also required. Comparing IDs/versions alone does not prove the approval has not been revoked.
 
-### 5.3. Đúng nguồn không luôn có nghĩa lấy giá mới nhất
+### 5.3. Right source does not always mean fetching the latest price
 
-Một báo giá đã chốt có thể là căn cứ đúng cho đơn, dù danh mục hiện tại đã đổi. Tự lấy giá mới nhất ở service thanh toán có thể khiến khách bị thu số tiền chưa được đồng ý.
+A locked quote may be the valid basis for an order even if the current catalog has changed. Automatically pulling the latest price in the payment service could charge the customer an amount they never agreed to.
 
-Cần định nghĩa quyền “khóa giá” của báo giá, thời hạn và quy tắc duyệt lại. Tính đúng phụ thuộc phiên bản được thỏa thuận, không chỉ độ mới của bản ghi.
+Define the quote's "price-lock" authority, expiration, and re-approval rules. Correctness depends on the agreed version, not merely the freshness of a record.
 
-## 6. Hợp đồng gọi service cần mang ý định có phạm vi
+## 6. Service call contracts must carry scoped intent
 
-Một command có thể chỉ chứa tham chiếu và phiên bản người gọi dự kiến:
+A command might contain only references and the caller's expected version:
 
 ```java
 record InitiatePaymentCommand(
@@ -218,9 +218,9 @@ record InitiatePaymentCommand(
 ) {}
 ```
 
-Context caller được tạo riêng từ cơ chế xác thực/ủy quyền. Command không được tự khai danh tính service hoặc trạng thái đã trả tiền.
+Caller context is constructed separately from authentication/authorization mechanisms. The command must not self-declare service identity or paid status.
 
-Ví dụ HTTP minh họa:
+Illustrative HTTP example:
 
 ```http
 POST /internal/payment-operations
@@ -235,38 +235,38 @@ Content-Type: application/json
 }
 ```
 
-Trong ví dụ, service thanh toán xác lập số tiền từ căn cứ được chấp nhận. Nếu API cho caller gửi số tiền để đối chiếu, giá trị đó vẫn cần được so với nguồn có thẩm quyền.
+In this example, the payment service establishes the amount from accepted basis. If the API allows the caller to send an amount for reconciliation, that value must still be checked against the authoritative source.
 
-Mỗi tham chiếu cần được kiểm tra quyền và liên kết. Chuyển từ gửi một boolean sang gửi một ID không tự tạo bảo đảm.
+Each reference must be checked for permissions and linkage. Switching from sending a boolean to sending an ID does not automatically create a guarantee.
 
-Một hợp đồng đầy đủ còn xác định:
+A complete contract also specifies:
 
-- Trạng thái nguồn cho phép gọi.
-- Chính sách phiên bản và hiệu lực bằng chứng.
-- Phạm vi operation ID/idempotency key.
-- Response là “đã tiếp nhận” hay “đã hoàn tất”.
-- Lỗi nào có thể retry và retry giữ nguyên định danh nào.
-- Hành vi khi kết quả chưa rõ hoặc nguồn xác minh không sẵn sàng.
+- Permitted source states for calling.
+- Version policy and evidence validity.
+- Operation ID / idempotency key scope.
+- Whether the response means "accepted" or "completed."
+- Which errors are retryable and which identifier retries must preserve.
+- Behavior when outcomes are uncertain or verification sources are unavailable.
 
-## 7. Kiểm tra tại service sở hữu tác động
+## 7. Verification at the service owning the effect
 
-Một gateway hoặc service điều phối có thể kiểm tra sớm để cải thiện trải nghiệm. Service tạo ra tác động vẫn cần thực thi hợp đồng quyền và nghiệp vụ của mình.
+A gateway or orchestrating service may check early to improve user experience. The service creating the effect still needs to enforce its authorization and business contract.
 
-Ví dụ, `payment-service` không nên chấp nhận mọi request chỉ vì chúng đi từ `order-service`. Nó cần xác định:
+For instance, `payment-service` should not accept every request merely because it comes from `order-service`. It must determine:
 
-1. Caller được phép yêu cầu loại thanh toán này.
-2. Ngữ cảnh người khởi tạo hoặc quyền service phù hợp.
-3. Đơn và tenant thuộc phạm vi được phép.
-4. Phiên bản, báo giá và phê duyệt khớp nhau.
-5. Có căn cứ còn hiệu lực cho tác động sắp tạo.
-6. Chưa có operation trái với bất biến.
-7. Trạng thái kết quả được ghi và phát đi nhất quán.
+1. The caller is allowed to request this type of payment.
+2. Initiator context or service authority is appropriate.
+3. Order and tenant are within permitted scope.
+4. Version, quote, and approval match one another.
+5. Valid basis exists for the effect about to be created.
+6. No existing operation violates the invariant.
+7. Resulting state is persisted and emitted consistently.
 
-Không nhất thiết lặp toàn bộ tính toán ở mọi service. Có thể chấp nhận quyết định từ một nguồn được giao thẩm quyền, nhưng service nhận phải kiểm tra nguồn, phạm vi và liên kết của quyết định đó.
+Repeating every calculation in every service is not strictly required. A decision from an authorized source can be accepted, provided the receiving service verifies the source, scope, and linkage of that decision.
 
-### 7.1. Đừng truyền một cờ “đã kiểm tra” qua cả chuỗi
+### 7.1. Do not pass an "already checked" flag down the entire chain
 
-Một payload như:
+A payload such as:
 
 ```json
 {
@@ -278,320 +278,320 @@ Một payload như:
 }
 ```
 
-không cho biết ai đã kiểm tra, kiểm tra gì, dựa trên phiên bản nào và còn hiệu lực không.
+does not say who checked, what was checked, based on which version, or whether it is still valid.
 
-Nếu mọi service tin cờ này, một lỗi ở đầu chuỗi có thể biến thành quyền tạo tác động ở cuối chuỗi. Thay vào đó cần tham chiếu/bằng chứng có nguồn và scope đủ rõ hoặc xác minh lại tại nguồn phù hợp.
+If every service trusts this flag, a bug at the start of the chain can become authority to create effects at the end of the chain. Instead, use references/evidence with explicit source and scope, or re-verify at the appropriate source.
 
-### 7.2. Quyền của service nhận không được bị caller chiếm dụng
+### 7.2. The receiving service's privileges must not be hijacked by the caller
 
-Một service có thể giữ credential tới database, kho dữ liệu hoặc bên thanh toán với quyền rộng. Khi nhận request, nó phải giới hạn tác động theo caller và command.
+A service may hold broad credentials to databases, data stores, or payment providers. When receiving a request, it must restrict the effect according to the caller and command.
 
-Đây là cách ngăn confused deputy: thành phần có quyền bị dùng làm công cụ thực hiện yêu cầu vượt quyền của bên gọi.
+This prevents confused deputy attacks: a privileged component being used as an instrument to execute out-of-scope requests for a caller.
 
-Không cho caller tự chọn tùy ý tài khoản đích, tenant, hành động hoặc nguồn dữ liệu chỉ vì service nhận có khả năng truy cập chúng.
+Do not let callers arbitrarily choose target accounts, tenants, actions, or data sources simply because the receiving service has access to them.
 
-## 8. TOCTOU qua nhiều service: đọc đúng vẫn có thể dùng sai
+## 8. Cross-service TOCTOU: reading validly can still be used invalidly
 
-Một lần kiểm tra từ xa có thể đúng tại thời điểm trả response, nhưng trạng thái thay đổi trước khi service khác tạo tác động.
+A remote check may be true when the response is returned, yet state changes before another service creates the effect.
 
 ```text
-T1: payment-service đọc approval còn hiệu lực.
-T2: approval-service thu hồi approval.
-T3: payment-service bắt đầu thanh toán theo dữ liệu T1.
+T1: payment-service reads active approval.
+T2: approval-service revokes approval.
+T3: payment-service initiates payment using T1 data.
 ```
 
-Một transaction trong database của payment-service không tự ngăn T2 ở database khác.
+A database transaction inside `payment-service` cannot prevent T2 in another database.
 
-### 8.1. Phải chọn ngữ nghĩa của quyết định
+### 8.1. Decision semantics must be chosen
 
-Các thiết kế có thể chọn những hợp đồng khác nhau:
+Designs may choose different contracts:
 
-| Hợp đồng | Ý nghĩa | Điều cần bảo vệ |
+| Contract | Meaning | What must be protected |
 | --- | --- | --- |
-| Snapshot có hiệu lực cho thao tác đã chấp nhận | Sau một mốc xác lập, quyết định được phép hoàn tất theo điều kiện đã chốt. | Mốc chấp nhận, phiên bản và phạm vi không bị thay đổi tùy ý. |
-| Quyền có thời hạn | Quyết định được dùng trong một khoảng và điều kiện đã định. | Thời hạn, ràng buộc đối tượng, replay và chính sách thu hồi. |
-| Xác nhận/tiêu thụ quyền tại nguồn | Nguồn có thẩm quyền ghi nhận quyền được dùng cho operation cụ thể. | Cấp/tiêu thụ nguyên tử và liên kết ổn định với operation. |
-| Một bên sở hữu bất biến cuối cùng | Thành phần có thẩm quyền quyết định và giữ trạng thái để ngăn xung đột. | Mọi đường tạo tác động phải đi qua bảo đảm đó. |
+| Valid snapshot for an accepted operation | After a commitment milestone, the decision may complete under locked terms. | Commitment milestone, version, and scope cannot be altered arbitrarily. |
+| Time-bounded authority | Decision is usable within a defined window and conditions. | Expiration, object binding, replay, and revocation policy. |
+| Confirm/consume authority at source | Authoritative source records that the authority is used for a specific operation. | Atomic grant/consumption and stable link to operation. |
+| Single owner of the final invariant | Authoritative component decides and holds state to prevent conflicts. | Every effect-creating path must go through that guarantee. |
 
-Các lựa chọn không có cùng bảo đảm về thu hồi. Không thể hứa “thu hồi có hiệu lực ngay ở mọi nơi” rồi chỉ dựa vào một snapshot hoặc cache chưa hết hạn.
+Options do not share the same revocation guarantees. One cannot promise "revocation takes effect everywhere immediately" while relying solely on an unexpired snapshot or cache.
 
-### 8.2. Quyền một lần cần trạng thái hoặc cơ chế tiêu thụ phù hợp
+### 8.2. Single-use authority requires state or appropriate consumption mechanism
 
-Một bằng chứng có chữ ký gắn với một operation không tự bảo đảm chỉ được dùng một lần. Bên nhận hoặc nguồn cấp cần ghi nhận việc sử dụng, có khóa nghiệp vụ hoặc cơ chế tương đương.
+Signed evidence tied to an operation does not by itself guarantee single use. The receiver or issuer must record usage, using a business key or equivalent mechanism.
 
-Nếu một quyết định chỉ cho phép thu một số tiền cho đơn phiên bản 7, phải giữ ràng buộc đó khi tạo operation, retry và nhận kết quả. Không cho dùng lại để thu cho phiên bản 8 hoặc tenant khác.
+If a decision only allows collecting an amount for order version 7, keep that binding across operation creation, retries, and result handling. Do not allow reuse to collect for version 8 or another tenant.
 
-### 8.3. Thời hạn có thể hết trong khi request đang chờ
+### 8.3. Expiration can occur while a request is in flight
 
-Cần xác định thời điểm đánh giá hiệu lực: khi nhận request, khi chấp nhận operation hay khi tạo tác động cuối cùng. Một request đến trước hạn nhưng chờ lâu chưa chắc được phép thực thi sau hạn.
+Define when validity is evaluated: upon request receipt, upon operation acceptance, or when creating the final effect. A request arriving before the deadline that waits in queue is not necessarily permitted to execute after the deadline.
 
-Chính sách cần phân biệt quyền được chốt cho một thao tác đã chấp nhận với yêu cầu phải còn hiệu lực tại thời điểm sử dụng. Tránh để hành vi này phụ thuộc ngẫu nhiên vào thời gian chờ thread hoặc transaction.
+Policy must distinguish authority locked for an accepted operation from requirements that must remain valid at time of use. Avoid letting this behavior depend randomly on thread wait or transaction times.
 
-## 9. Retry, timeout và một thao tác nghiệp vụ ổn định
+## 9. Retries, timeouts, and a stable business operation
 
-### 9.1. Một lời gọi có thể đã thành công trước khi timeout
+### 9.1. A call may have succeeded before timing out
 
 ```text
-order-service gửi yêu cầu.
-payment-service tạo operation và commit.
-Response bị mất.
-order-service retry.
+order-service sends request.
+payment-service creates operation and commits.
+Response is lost.
+order-service retries.
 ```
 
-Nếu retry tạo operation mới, client có thể bị thu hai lần.
+If a retry creates a new operation, the customer may be charged twice.
 
-Phạm vi idempotency cần được định nghĩa, ví dụ:
+Idempotency scope must be defined, for example:
 
 ```text
 (callerIntegration, tenantId, action, idempotencyKey)
 ```
 
-Cùng key và cùng nội dung nghiệp vụ phải gắn với cùng operation theo hợp đồng. Cùng key nhưng khác nội dung phải bị phát hiện.
+Same key and same business content must map to the same operation per contract. Same key with different content must be detected.
 
-Ngoài ra cần khóa nghiệp vụ, chẳng hạn nghĩa vụ thanh toán cho đúng đơn/phiên bản, vì caller có thể đổi key. Khóa phải phù hợp trường hợp trả nhiều đợt hoặc nhiều lần thử thanh toán nếu sản phẩm hỗ trợ.
+In addition, a business key is needed—such as the payment obligation for the exact order/version—because the caller can change the key. The key must accommodate installment payments or multiple payment attempts if supported by the product.
 
-### 9.2. Phân biệt operation và attempt
+### 9.2. Distinguish operation from attempt
 
-- **Business operation:** nghĩa vụ hoặc thao tác nghiệp vụ ổn định.
-- **Attempt:** một lần gửi/giao tiếp để thực hiện hoặc tìm kết quả của operation đó.
-- **Correlation ID:** giúp truy vết chuỗi xử lý.
-- **Message ID:** nhận diện thông điệp theo hợp đồng giao nhận.
+- **Business operation:** stable business obligation or operation.
+- **Attempt:** a single send/communication try to execute or query the outcome of that operation.
+- **Correlation ID:** aids tracing the processing chain.
+- **Message ID:** identifies a message per the messaging contract.
 
-Retry có thể có attempt/correlation ID khác mà vẫn thuộc cùng operation. Đổi tất cả định danh mỗi lần retry làm mất khả năng nhận ra tác động trùng.
+Retries may have different attempt/correlation IDs while still belonging to the same operation. Changing every identifier on every retry destroys the ability to recognize duplicate effects.
 
-### 9.3. Khử trùng và tạo operation cần được phối hợp
+### 9.3. Deduplication and operation creation must be coordinated
 
-Trong service sở hữu tác động:
+Inside the service owning the effect:
 
 ```text
-Bắt đầu transaction cục bộ.
-Kiểm tra/claim định danh yêu cầu với nội dung tương ứng.
-Xác định hoặc tạo operation theo khóa nghiệp vụ.
-Ghi trạng thái chấp nhận và căn cứ được dùng.
-Ghi outbox nếu cần gọi tiếp.
-Lưu kết quả idempotency.
+Begin local transaction.
+Check/claim request identifier with corresponding content.
+Find or create operation by business key.
+Record accepted state and used basis.
+Write outbox if downstream calls are needed.
+Save idempotency result.
 Commit.
 ```
 
-Nếu đánh dấu “đã xử lý” trước khi lưu operation ở bước không được bảo vệ, một lỗi giữa hai bước có thể làm mất tác động hợp lệ. Nếu chỉ ghi chống trùng sau khi gọi bên ngoài, lỗi giữa chừng có thể tạo tác động lặp.
+If marking "processed" before saving the operation in an unprotected step, a failure between steps can drop valid work. If recording deduplication only after calling an external party, a mid-flight failure can create duplicate effects.
 
-Trước khi trả kết quả đã lưu, cần kiểm tra quyền phù hợp. Biết một operation ID hoặc idempotency key không cấp quyền đọc giao dịch của tenant khác.
+Before returning a stored result, check appropriate permissions. Knowing an operation ID or idempotency key does not grant permission to read another tenant's transaction.
 
-### 9.4. Không dùng retry để bỏ qua thất bại nghiệp vụ
+### 9.4. Do not use retries to bypass business failures
 
-Timeout hoặc lỗi tạm thời có thể cần retry theo chính sách. Lỗi không có quyền, sai phiên bản hoặc phê duyệt không khớp cần được xử lý theo ý nghĩa nghiệp vụ, không gửi lại vô hạn với hy vọng lọt qua.
+Timeouts or transient errors may warrant retries per policy. Lack of permission, version mismatch, or approval mismatch must be handled according to business semantics, not retried endlessly in hopes of slipping through.
 
-Giới hạn retry và lưu lượng giúp bảo vệ năng lực. Chúng không thay thế quyền, trạng thái và khóa chống trùng.
+Retry limits and rate limits help protect capacity. They do not replace permissions, state, and deduplication keys.
 
-## 10. Ranh giới qua message broker và sự kiện
+## 10. Boundaries across message brokers and events
 
-Message broker tạo thêm một điểm trung chuyển. Xác thực được kết nối tới broker chưa chứng minh producer được phát mọi loại sự kiện nghiệp vụ.
+A message broker introduces another intermediary. Authenticating a connection to the broker does not prove a producer is authorized to emit every type of business event.
 
-Ví dụ, chỉ nguồn phê duyệt được chấp nhận mới có thẩm quyền khẳng định một quyết định `OrderApproved`. Một service gửi email không được tự phát sự kiện đó để mở bước thanh toán.
+For example, only an accepted approval source has authority to assert an `OrderApproved` decision. An email-sending service must not emit that event to unlock payment.
 
-Cần định nghĩa:
+Define:
 
-- Producer nào được gửi lệnh/sự kiện nào.
-- Consumer nào được đọc dữ liệu đó.
-- Nguồn và danh tính trong envelope được kiểm chứng bằng cách nào.
-- Schema, tenant, aggregate, phiên bản và phạm vi của message.
-- Hành vi khi trùng, chậm, sai thứ tự hoặc thiếu bước.
+- Which producer may send which commands/events.
+- Which consumer may read that data.
+- How source and identity in the envelope are verified.
+- Message schema, tenant, aggregate, version, and scope.
+- Behavior on duplicates, delays, out-of-order delivery, or missing steps.
 
-Một field `source="approval-service"` do mọi producer tự sửa chưa đủ chứng minh nguồn. Cơ chế vận chuyển, quyền phát hoặc bảo vệ thông điệp cần làm cho khẳng định nguồn có căn cứ.
+A field `source="approval-service"` editable by any producer is insufficient proof of origin. Transport mechanisms, publish permissions, or message protection must substantiate source assertions.
 
-### 10.1. Command khác event
+### 10.1. Commands differ from events
 
-**Command** yêu cầu thực hiện một hành động và có thể bị từ chối.
+A **Command** requests performing an action and can be rejected.
 
-**Event** mô tả điều đã xảy ra theo thẩm quyền của nguồn phát.
+An **Event** describes what has occurred under the authority of the emitting source.
 
-Đổi tên command thành một event có vẻ đã hoàn tất không cho phép bỏ kiểm tra. Consumer phải biết nguồn đó có quyền khẳng định sự thật hay chỉ đang báo một yêu cầu.
+Renaming a command into an event that sounds already completed does not permit skipping checks. Consumers must know whether that source has authority to assert a fact or is merely reporting a request.
 
-### 10.2. Outbox không tạo exactly-once toàn hệ thống
+### 10.2. Outbox does not create system-wide exactly-once delivery
 
-Outbox giúp ghi ý định phát message cùng transaction với dữ liệu cục bộ. Message vẫn có thể được gửi lại. Consumer cần idempotency và bất biến của chính nó.
+An outbox ensures message publication intent is written in the same transaction as local data. Messages can still be redelivered. Consumers need their own idempotency and invariants.
 
-Một event ID duy nhất cũng không ngăn hai event khác nhau cùng yêu cầu một tác động không được lặp. Bảo đảm cần đi tới định danh nghiệp vụ ở nơi tác động được tạo.
+A unique event ID also does not prevent two different events from requesting the same non-repeatable effect. Guarantees must reach the business identifier where the effect is created.
 
-### 10.3. Sự kiện cũ và trạng thái mới
+### 10.3. Stale events and newer state
 
-Một message thanh toán thành công có thể đến sau message khác do chậm trễ. Không nên chỉ gán trạng thái theo thứ tự nhận.
+A payment-succeeded message may arrive after another message due to delay. State should not be assigned solely by arrival order.
 
-Cần đối chiếu operation, phiên bản/cycle và mô hình trạng thái. Có thể ghi sự thật lịch sử mà không ghi lùi trạng thái hiện tại hoặc kích hoạt lại một tác động đã kết thúc.
+Reconcile against operation, version/cycle, and state model. Historical facts can be recorded without rolling back current state or reactivating a finished operation.
 
-Timestamp của producer không tự tạo thứ tự toàn phần giữa mọi service. Dùng phiên bản/sequence theo phạm vi có bảo đảm hoặc đối soát nguồn khi cần.
+Producer timestamps do not establish total ordering across services. Use guaranteed scoped versions/sequences or query authoritative sources when needed.
 
-## 11. Tác vụ nền và quyền thay đổi theo thời gian
+## 11. Background jobs and permissions changing over time
 
-Một job có thể được nhận khi người dùng còn quyền nhưng chạy sau khi membership hoặc thuê bao đã thay đổi.
+A job may be accepted while the user still holds permission yet execute after membership or subscription has changed.
 
-Hệ thống cần quyết định:
+The system must decide:
 
-- Quyền lúc chấp nhận có cho phép hoàn tất không?
-- Có phải kiểm tra lại trước tác động nhạy cảm không?
-- Ai được lấy kết quả sau khi job hoàn thành?
-- Quyền bị thu hồi ảnh hưởng tới retry thế nào?
+- Does permission at acceptance time allow completion?
+- Must permissions be re-checked before sensitive effects?
+- Who is allowed to retrieve results after job completion?
+- How does permission revocation affect retries?
 
-Lưu ngữ cảnh người khởi tạo và căn cứ chấp nhận giúp truy vết. Không nhất thiết phải giữ token người dùng gốc để dùng vô hạn; context tiếp tục xử lý cần có phạm vi và chính sách rõ.
+Storing initiator context and acceptance basis aids tracing. Retaining the original user token indefinitely is not strictly necessary; continuation context must have explicit scope and policy.
 
-Worker vẫn có danh tính service riêng. Nó không được biến mọi job đã vào queue thành lệnh của một superuser.
+A worker still has its own service identity. It must not turn every queued job into a superuser command.
 
-Nếu quyền hết hiệu lực trong thời gian chờ, có thể từ chối, đưa vào xem xét hoặc hoàn tất theo quyền đã chốt tùy nghiệp vụ. Hành vi phải là quyết định có chủ đích.
+If permission expires while queued, the system may reject, route for review, or complete per locked authority depending on business rules. The behavior must be an intentional decision.
 
-## 12. Lỗi phân tán, bù trừ và đối soát
+## 12. Distributed failures, compensation, and reconciliation
 
-Một quy trình có thể thành công ở service A nhưng chưa hoàn tất ở service B.
+A workflow may succeed in service A yet remain incomplete in service B.
 
-Ví dụ:
+For example:
 
 ```text
-Đã giữ ngân sách.
-Đã yêu cầu thanh toán.
-Chưa biết bên thanh toán đã thu tiền hay chưa.
-Tiến trình điều phối bị dừng.
+Budget reserved.
+Payment requested.
+Unknown whether payment provider collected funds.
+Orchestrator process stopped.
 ```
 
-Không được mặc định giải phóng mọi nguồn lực rồi tạo lại từ đầu nếu tác động ngoài có thể đã xảy ra.
+One must not assume all resources can be released and recreated from scratch if an external effect may already have occurred.
 
-### 12.1. Rollback không đi xuyên qua các service một cách tự động
+### 12.1. Rollback does not automatically span across services
 
-Rollback database của một service không hủy transaction đã commit ở service khác hoặc khoản tiền đã thu ở bên ngoài.
+Rolling back one service's database does not cancel a committed transaction in another service or funds already collected externally.
 
-Bù trừ là một hành động nghiệp vụ mới, như giải phóng giữ chỗ hoặc yêu cầu hoàn tiền. Nó có điều kiện, quyền và khả năng thất bại riêng.
+Compensation is a new business action, such as releasing a reservation or requesting a refund. It has its own preconditions, permissions, and failure modes.
 
-Một quy trình nhiều bước có thể cần phối hợp giao dịch cục bộ và bù trừ theo mô hình saga. Mô hình này không tự làm mọi bước có tính nguyên tử toàn cục.
+A multi-step workflow may need to coordinate local transactions and compensations via a saga model. That model does not automatically make all steps globally atomic.
 
-### 12.2. Đối soát theo operation và nguồn có thẩm quyền
+### 12.2. Reconciliation by operation and authoritative source
 
-Đối soát cần giúp xác định:
+Reconciliation should help determine:
 
-- Operation nào đã được chấp nhận.
-- Tác động nào đã xảy ra.
-- Sự kiện hoặc projection nào còn thiếu.
-- Có tác động trùng hoặc không có căn cứ không.
-- Hành động phục hồi nào an toàn theo trạng thái hiện tại.
+- Which operations were accepted.
+- Which effects actually occurred.
+- Which events or projections are missing.
+- Whether duplicate or ungrounded effects exist.
+- Which recovery action is safe given current state.
 
-Không tạo operation mới chỉ vì operation cũ đang chưa rõ. Giữ tham chiếu để truy vấn kết quả và xử lý chênh lệch.
+Do not create a new operation merely because an old operation is uncertain. Keep the reference to query outcomes and handle discrepancies.
 
-### 12.3. Thiếu căn cứ không phải giấy phép mở quyền
+### 12.3. Missing basis is not a license to grant access
 
-Nếu service phân quyền hoặc nguồn xác minh không sẵn sàng, không tự coi `approved=true` để giữ luồng chạy.
+If the authorization service or verification source is unavailable, do not default to `approved=true` to keep the flow running.
 
-Có thể dùng căn cứ đã kiểm chứng còn hiệu lực trong phạm vi chính sách, đưa yêu cầu vào chờ hoặc từ chối hành động chưa đủ căn cứ. Lựa chọn phụ thuộc mức rủi ro và hợp đồng hiệu lực đã thiết kế.
+Within policy scope, the system may use still-valid verified basis, queue the request, or reject actions lacking sufficient basis. The choice depends on risk level and the designed validity contract.
 
-Phân biệt “chưa được phép bắt đầu tác động mới” với “chưa biết kết quả tác động đã gửi”. Hai tình huống đòi hỏi hành vi khác nhau.
+Distinguish "not yet permitted to start a new effect" from "outcome of an already-sent effect is unknown." The two situations require different handling.
 
-## 13. Audit và dữ liệu đi qua ranh giới
+## 13. Auditing and data crossing the boundary
 
-Một quyết định tạo tác động cần nối được các thông tin:
+An effect-creating decision should connect:
 
 ```text
 callerServiceIdentity
-verifiedInitiator / delegationReference, nếu có
+verifiedInitiator / delegationReference, if any
 tenantId, orderId, businessVersion
 quoteId, approvalId, policyVersion
 businessOperationId, attemptId, messageId
 decision, reasonCode, serverTimestamp, correlationId
 ```
 
-Không phải mọi request đều cần ghi mọi field. Chọn dữ kiện đủ để giải thích quyết định và đối soát theo mức nhạy cảm.
+Not every request needs to log every field. Choose sufficient facts to explain decisions and reconcile according to sensitivity.
 
-Cần phân biệt field đã được kiểm chứng với field caller khai. Nếu lưu một user ID chỉ để truy vết nguồn báo cáo, không trình bày nó như danh tính đã được xác thực.
+Distinguish verified fields from caller-declared fields. If storing a user ID solely to trace a report source, do not present it as an authenticated identity.
 
-Tránh ghi token, secret hoặc payload chứa dữ liệu nhạy cảm không cần thiết. Một correlation ID có thể giúp nối log mà không sao chép toàn bộ request giữa các service.
+Avoid logging tokens, secrets, or unnecessary sensitive payloads. A correlation ID can link logs without duplicating entire requests across services.
 
-Phạm vi đọc cũng cần được bảo vệ. Service được phép tạo operation không tự có quyền đọc mọi hóa đơn, dữ liệu người dùng hoặc kết quả của tenant khác.
+Read scopes must also be protected. A service allowed to create operations does not automatically have permission to read all invoices, user data, or results of other tenants.
 
-API danh sách, tìm kiếm, export và tải kết quả phải chịu cùng chính sách dữ liệu phù hợp. Bảo vệ endpoint tạo nhưng mở endpoint tra cứu vẫn để lộ tài sản nghiệp vụ.
+Listing, search, export, and result-download APIs must be subject to appropriate data policies. Protecting creation endpoints while leaving lookup endpoints open still exposes business assets.
 
-## 14. Ma trận kiểm thử ranh giới service–service
+## 14. Service–service boundary test matrix
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to prove |
 | --- | --- |
-| Caller không được phép gọi chức năng | Không tạo operation hoặc phát lệnh tiếp theo. |
-| Token dành cho service/môi trường khác | Không được chấp nhận ngoài ngữ cảnh đã cấp. |
-| Giả service hoặc user bằng header/body | Không trở thành danh tính có quyền. |
-| Service có quyền nhưng user khởi tạo không đủ quyền | Không dùng quyền service để vượt phạm vi ủy quyền. |
-| Job tự động có scope riêng | Chỉ thực hiện đúng nhiệm vụ được cấp, không giả admin. |
-| Đơn tenant A kết hợp phê duyệt tenant B | Từ chối, không tạo tác động. |
-| Đơn phiên bản 8 dùng báo giá/phê duyệt phiên bản 7 | Không dùng căn cứ sai nội dung. |
-| Bằng chứng đúng nguồn nhưng sai đích/hết hiệu lực | Không chấp nhận chỉ vì kiểm chứng được nguồn. |
-| Giá hiện tại khác báo giá đã chốt | Thực hiện đúng chính sách giá và yêu cầu chấp thuận. |
-| Thu hồi giữa lúc đọc và tạo tác động | Hành vi khớp hợp đồng chốt quyền/thu hồi đã công bố. |
-| Hai request cùng key chạy đồng thời | Cùng operation theo hợp đồng, không có tác động lặp. |
-| Cùng key khác payload | Phát hiện xung đột, không ghi đè ý nghĩa cũ. |
-| Khác key nhưng cùng nghĩa vụ bị cấm lặp | Khóa nghiệp vụ và trạng thái vẫn ngăn nhân tác động. |
-| Commit thành công nhưng mất response | Retry truy lại cùng operation. |
-| Producer không có thẩm quyền phát event phê duyệt | Không được tạo sự thật nghiệp vụ ngoài quyền. |
-| Message trùng hoặc sai thứ tự | Không nhân tác động hoặc ghi lùi trạng thái sai quy tắc. |
-| Worker chạy sau thay đổi membership/grant | Tuân theo chính sách thời điểm xét quyền. |
-| Tác động ngoài thành công nhưng response bị mất | Giữ cùng operation và có đường đối soát. |
-| Nguồn xác minh tạm lỗi | Không tự nâng quyền hoặc bỏ bằng chứng bắt buộc. |
-| Tra cứu operation của tenant khác | Không lộ kết quả dù caller biết ID. |
+| Caller unauthorized for function | No operation created or downstream command emitted. |
+| Token for different service/environment | Rejected outside issued context. |
+| Spoof service or user via header/body | Does not become an authorized identity. |
+| Service authorized but initiating user lacks permission | Service privileges are not used to exceed delegation scope. |
+| Automated job with dedicated scope | Performs only granted task, does not impersonate admin. |
+| Tenant A order paired with tenant B approval | Rejected, no effect created. |
+| Version 8 order uses version 7 quote/approval | Does not use basis for wrong content. |
+| Evidence from right source but wrong audience/expired | Rejected even though source verified. |
+| Current price differs from locked quote | Follows pricing policy and approval requirements. |
+| Revoked between read and effect creation | Behavior matches published lock/revocation contract. |
+| Two requests with same key run concurrently | Same operation per contract, no duplicate effects. |
+| Same key, different payload | Conflict detected, old semantics not overwritten. |
+| Different key but same non-repeatable obligation | Business key and state still prevent duplicate effects. |
+| Commit succeeds but response lost | Retry retrieves the same operation. |
+| Unauthorized producer emits approval event | Does not create out-of-scope business truth. |
+| Duplicate or out-of-order message | Does not multiply effects or erroneously roll back state. |
+| Worker runs after membership/grant change | Follows authorization evaluation-time policy. |
+| External effect succeeds but response lost | Keeps same operation with reconciliation path. |
+| Verification source temporarily fails | Does not self-elevate or skip mandatory evidence. |
+| Look up operation of another tenant | Does not expose results even if caller knows ID. |
 
-### 14.1. Kiểm tra cả hợp đồng và bất biến
+### 14.1. Testing both contracts and invariants
 
-Contract test có thể giúp phát hiện thay đổi schema, trường bắt buộc và ý nghĩa response. Nó không tự chứng minh phân quyền hoặc tính đúng khi có cạnh tranh.
+Contract tests help detect schema changes, required fields, and response semantics. They do not prove authorization or correctness under concurrency.
 
-Kiểm thử tích hợp cần quan sát operation, outbox, inbox và tác động bên ngoài mô phỏng. Response `403` hoặc `409` chưa đủ nếu một message thanh toán đã được gửi trước khi hệ thống trả lỗi.
+Integration tests should observe operations, outbox, inbox, and simulated external effects. A `403` or `409` response is insufficient if a payment message was already sent before the error was returned.
 
-### 14.2. Tạo lỗi tại những điểm có ý nghĩa
+### 14.2. Injecting faults at meaningful points
 
-Mô phỏng:
+Simulate:
 
-1. Nguồn phê duyệt trả kết quả rồi quyền bị thu hồi.
-2. Service tạo operation commit nhưng response bị mất.
-3. Producer dừng sau commit nhưng trước khi gửi outbox.
-4. Consumer dừng sau áp dụng nhưng trước khi xác nhận message.
-5. Bên ngoài thực hiện thành công nhưng phản hồi timeout.
-6. Worker cũ tiếp tục chạy sau khi cấu hình/quyền đã thay đổi.
+1. Approval source returns result then permission is revoked.
+2. Service creates operation and commits, then response is lost.
+3. Producer crashes after commit before sending outbox.
+4. Consumer crashes after applying before acknowledging message.
+5. External provider succeeds but response times out.
+6. Old worker continues running after config/permission changes.
 
-Mỗi trường hợp cần một kết quả mong đợi theo hợp đồng. “Cuối cùng có retry” chưa đủ nếu retry có thể tạo thêm nghĩa vụ nghiệp vụ.
+Each case needs an expected outcome per contract. "Eventually retries" is insufficient if retries can create additional business obligations.
 
-### 14.3. Không chỉ kiểm thử từng service riêng lẻ
+### 14.3. Do not test only services in isolation
 
-Unit test có thể xác nhận một hàm policy trả đúng. Lỗi ranh giới thường nằm ở việc service A hiểu một field theo nghĩa khác service B, hoặc một giả định hiệu lực không được giữ qua bước kế tiếp.
+Unit tests can verify a policy function returns the right result. Boundary bugs often lie in service A interpreting a field differently from service B, or a validity assumption failing to hold across the next step.
 
-Cần kiểm tra luồng đại diện qua các ranh giới quan trọng, cùng các trường hợp từ chối và phục hồi. Những bất biến cục bộ liên quan tới database vẫn cần kiểm tra khóa, constraint và transaction ở mức thích hợp.
+Representative end-to-end flows across critical boundaries must be tested, including rejection and recovery cases. Local invariants involving the database still need testing of locks, constraints, and transactions at the appropriate level.
 
-## 15. Bài tập áp dụng
+## 15. Applied exercise
 
-Một hệ thống có luồng:
+A system has the flow:
 
 ```text
-API người dùng
+User API
     → order-service
     → payment-service
-    → bên thanh toán
+    → payment provider
 ```
 
-`payment-service` chỉ chấp nhận request từ mạng nội bộ, nhận `userId`, `tenantId`, `amount` và `approved=true` trong body. Khi timeout, `order-service` tạo một mã request mới rồi gửi lại. Message thanh toán thành công có thể được mọi producer nội bộ phát vào cùng một topic.
+`payment-service` accepts requests from the internal network and receives `userId`, `tenantId`, `amount`, and `approved=true` in the body. On timeout, `order-service` generates a new request ID and retries. Payment-succeeded messages can be published by any internal producer onto the same topic.
 
-Hãy thiết kế lại:
+Redesign it:
 
-1. Xác định danh tính service gọi, người khởi tạo và nguồn quyền của từng bên.
-2. Liệt kê service nào có thẩm quyền với đơn, báo giá, phê duyệt và kết quả thanh toán.
-3. Thay các cờ tự khai bằng tham chiếu/bằng chứng có phạm vi rõ.
-4. Gắn tenant, phiên bản, số tiền và loại tiền vào cùng một quyết định được chấp nhận.
-5. Định nghĩa operation ổn định qua retry và khóa nghiệp vụ chống tác động lặp.
-6. Chọn hợp đồng cho trường hợp phê duyệt bị thu hồi trước khi thanh toán được chấp nhận.
-7. Giới hạn thẩm quyền producer và kiểm tra message tại consumer.
-8. Viết một kiểm thử sai tenant, một kiểm thử sai phiên bản và một kiểm thử mất response sau commit.
+1. Identify calling service identity, initiator, and each party's source of authority.
+2. List which service has authority over orders, quotes, approvals, and payment outcomes.
+3. Replace self-declared flags with clearly scoped references/evidence.
+4. Bind tenant, version, amount, and currency into a single accepted decision.
+5. Define a stable operation across retries and a business key against duplicate effects.
+6. Choose a contract for when approval is revoked before payment is accepted.
+7. Restrict producer authority and verify messages at the consumer.
+8. Write one wrong-tenant test, one wrong-version test, and one post-commit lost-response test.
 
-Gợi ý tự đánh giá:
+Self-assessment hints:
 
-- Không có bước nào coi “nội bộ” là toàn quyền.
-- Service identity và user/delegation context có nguồn kiểm chứng riêng.
-- Service sở hữu tác động biết vì sao yêu cầu được phép.
-- Đúng nguồn nhưng sai đối tượng/phiên bản vẫn bị từ chối.
-- Retry và message trùng không tạo thêm tác động.
-- Kết quả chưa rõ có đường tra cứu/đối soát, không bị che bằng operation mới.
-- Yêu cầu về độ mới và thu hồi có cơ chế đáp ứng cụ thể.
+- No step treats "internal" as full authority.
+- Service identity and user/delegation context have distinct verification sources.
+- The service owning the effect knows why the request is permitted.
+- Valid source but wrong object/version is still rejected.
+- Retries and duplicate messages do not create extra effects.
+- Uncertain outcomes have a query/reconciliation path rather than being masked by a new operation.
+- Freshness and revocation requirements have concrete enforcement mechanisms.
 
-## 16. Những điểm cần ghi nhớ
+## 16. Key takeaways
 
-Ranh giới service–service cần một hợp đồng về **danh tính, quyền, thẩm quyền dữ liệu, đối tượng, phiên bản và thời hạn**. Service nhận chỉ nên dựa vào những khẳng định mà nguồn gửi được phép cung cấp trong phạm vi đó.
+The service–service boundary requires a contract covering **identity, permissions, data authority, objects, versions, and expiration**. A receiving service should rely only on assertions that the sending source is permitted to provide within that scope.
 
-Bảo vệ kênh và xác thực service là nền tảng. Phân quyền theo đối tượng, bằng chứng ràng buộc nội dung, state machine, operation ổn định và transaction cục bộ giữ cho ý nghĩa nghiệp vụ không bị mất qua nhiều bước.
+Channel protection and service authentication are foundational. Object-level authorization, content-bound evidence, state machines, stable operations, and local transactions prevent business meaning from being lost across multiple steps.
 
-Khi xử lý phân tán, cần diễn đạt chính xác điều đã biết: đã tiếp nhận, đã chấp nhận hay đã có tác động ngoài. Các hợp đồng retry, thu hồi, bù trừ và đối soát phải bảo toàn bất biến ngay cả khi từng lời gọi không hoàn tất theo thứ tự mong đợi.
+In distributed processing, accurately express what is known: received, accepted, or externally effected. Retry, revocation, compensation, and reconciliation contracts must preserve invariants even when individual calls do not complete in the expected order.

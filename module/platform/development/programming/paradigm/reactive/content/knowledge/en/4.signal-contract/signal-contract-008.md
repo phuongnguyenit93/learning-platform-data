@@ -1,49 +1,49 @@
-# Giá trị null và cách biểu diễn dữ liệu thiếu trong Reactive Streams
+# Null Values and Representing Missing Data in Reactive Streams
 
-Trong Java, **null** thường được dùng để biểu thị một giá trị chưa tồn tại. Cách biểu diễn này không phù hợp với hợp đồng tín hiệu của Reactive Streams: một luồng chỉ phát các phần tử dữ liệu khác **null**, hoặc kết thúc mà không phát phần tử nào. Vì vậy, khi đưa dữ liệu từ cơ sở dữ liệu, API hay mã Java cũ vào pipeline reactive, ta phải chuyển trạng thái thiếu dữ liệu thành một biểu diễn rõ ràng trước khi phát tín hiệu.
+In Java, **null** is commonly used to indicate a value that does not exist. This representation does not fit the Reactive Streams signal contract: a stream only emits non-**null** data elements, or terminates without emitting any elements. Therefore, when bringing data from databases, APIs, or legacy Java code into a reactive pipeline, you must convert the missing-data state into an explicit representation before emitting signals.
 
-Bài học này thuộc chương **Hợp đồng tín hiệu** của module **REACTIVE_PROGRAMMING**. Module tập trung vào tư duy reactive qua luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; các ví dụ sử dụng **Mono**, **Flux** và những toán tử của Project Reactor để làm rõ cách xử lý dữ liệu thiếu mà vẫn giữ đúng hợp đồng.
+This lesson belongs to the **Signal Contract** chapter of the **REACTIVE_PROGRAMMING** module. The module focuses on reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; the examples use **Mono**, **Flux**, and Project Reactor operators to illustrate how to handle missing data while keeping the contract intact.
 
-## Hợp đồng tín hiệu không có phần tử null
+## The signal contract prohibits null elements
 
-Một **Publisher<T>** giao tiếp với **Subscriber<T>** thông qua các tín hiệu:
+A **Publisher<T>** communicates with a **Subscriber<T>** through the following signals:
 
-1. **onSubscribe(subscription)** thông báo đăng ký.
-2. **onNext(value)** phát một phần tử dữ liệu; tín hiệu này có thể xuất hiện không lần nào hoặc nhiều lần.
-3. **onError(error)** kết thúc luồng bằng lỗi, hoặc **onComplete()** kết thúc luồng bình thường. Một trong hai tín hiệu kết thúc được gửi tối đa một lần và không có **onNext** nào theo sau.
+1. **onSubscribe(subscription)** notifies of subscription establishment.
+2. **onNext(value)** emits a data element; this signal may occur zero or more times.
+3. **onError(error)** terminates the stream with an error, or **onComplete()** terminates the stream normally. Either terminal signal is sent at most once, with no **onNext** following it.
 
-**null** không phải là một phần tử hợp lệ để gửi qua **onNext**. Quy tắc 2.13 của đặc tả Reactive Streams yêu cầu lời gọi phương thức tín hiệu có tham số **null** phải ném **NullPointerException**. Publisher tuân thủ hợp đồng vì thế không thể dùng **onNext(null)** để báo rằng dữ liệu không tồn tại.
+**null** is not a valid element to send through **onNext**. Rule 2.13 of the Reactive Streams specification requires that calling a signal method with a **null** argument must throw a **NullPointerException**. A contract-compliant Publisher therefore cannot use **onNext(null)** to indicate that data does not exist.
 
-Quy tắc này giúp mọi phần tử trong pipeline có ý nghĩa rõ ràng. Nếu một toán tử nhận được **null**, nó không cần đoán xem đó là dữ liệu hợp lệ, dữ liệu bị thiếu hay lỗi lập trình. Các thư viện reactive có thể kiểm tra và báo lỗi ngay tại ranh giới nơi giá trị **null** xuất hiện.
+This rule ensures every element in a pipeline has unambiguous meaning. When an operator receives a value, it does not have to guess whether **null** means valid data, missing data, or a programming error. Reactive libraries can validate and raise an error immediately at the boundary where **null** appears.
 
-Ví dụ sau không hợp lệ trong Reactor:
+The following example is invalid in Reactor:
 
 ~~~java
-Mono<String> name = Mono.just(null); // Ném NullPointerException
+Mono<String> name = Mono.just(null); // Throws NullPointerException
 ~~~
 
-**Mono.just** yêu cầu một giá trị khác **null** ngay khi tạo publisher. Tương tự, một hàm biến đổi trong **map** không được trả về **null**:
+**Mono.just** requires a non-**null** value right when creating the publisher. Likewise, a transformation function inside **map** must not return **null**:
 
 ~~~java
 Mono<String> normalized = Mono.just("  An  ")
-    .map(value -> null); // Pipeline kết thúc bằng NullPointerException
+    .map(value -> null); // Pipeline terminates with NullPointerException
 ~~~
 
-Nếu kết quả biến đổi không có dữ liệu, hãy biểu diễn trạng thái đó bằng **Mono.empty()** hoặc một kiểu dữ liệu tường minh như **Optional**, tùy theo ý nghĩa nghiệp vụ.
+If a transformation produces no data, represent that state with **Mono.empty()** or an explicit type such as **Optional**, depending on business semantics.
 
-## Phân biệt dữ liệu thiếu, luồng rỗng và lỗi
+## Distinguishing missing data, empty streams, and errors
 
-Ba tình huống dưới đây khác nhau về ý nghĩa và tín hiệu:
+The three cases below differ in meaning and signals:
 
-| Tình huống | Biểu diễn | Tín hiệu quan sát được |
+| Case | Representation | Observed signals |
 |---|---|---|
-| Có dữ liệu | **Mono.just(value)** hoặc phần tử trong **Flux** | **onNext(value)**, sau đó có thể là **onComplete** |
-| Không có kết quả theo nghiệp vụ | **Mono.empty()** | **onComplete**, không có **onNext** |
-| Không thể lấy kết quả do lỗi | **Mono.error(error)** | **onError(error)** |
+| Data is present | **Mono.just(value)** or element in **Flux** | **onNext(value)**, followed possibly by **onComplete** |
+| No result per business semantics | **Mono.empty()** | **onComplete**, no **onNext** |
+| Unable to retrieve result due to failure | **Mono.error(error)** | **onError(error)** |
 
-**Mono.empty()** không chứa một giá trị **null**. Nó là một publisher hoàn tất bình thường mà không phát phần tử nào. Với **Flux**, **Flux.empty()** cũng hoàn tất mà không phát phần tử; một **Flux** khác có thể phát nhiều phần tử khác **null** trước khi hoàn tất.
+**Mono.empty()** does not hold a **null** value. It is a publisher that completes normally without emitting any elements. For **Flux**, **Flux.empty()** also completes without emitting elements; another **Flux** may emit multiple non-**null** elements before completing.
 
-Ví dụ, tìm người dùng theo ID có thể trả về một trong hai kết quả:
+For example, looking up a user by ID can yield one of two outcomes:
 
 ~~~java
 Mono<User> findUser(String id) {
@@ -51,31 +51,31 @@ Mono<User> findUser(String id) {
 }
 ~~~
 
-Nếu không tìm thấy người dùng, repository có thể trả về **Mono.empty()**. Nếu truy vấn gặp sự cố, publisher phát **onError**. Không nên chuyển cả hai tình huống thành **null**, vì khi đó tầng gọi sẽ mất khả năng phân biệt “không tồn tại” và “không thể truy vấn”.
+If the user is not found, the repository can return **Mono.empty()**. If the query fails due to an error, the publisher emits **onError**. You should not collapse both cases into **null**, because the caller would lose the ability to distinguish "does not exist" from "could not query."
 
-Khi nghiệp vụ yêu cầu xem trường hợp không tìm thấy là lỗi, có thể chuyển trạng thái rỗng thành lỗi bằng **switchIfEmpty**:
+When business logic requires treating "not found" as an error, you can turn the empty state into an error using **switchIfEmpty**:
 
 ~~~java
 Mono<User> requiredUser = repository.findById(id)
     .switchIfEmpty(Mono.error(new UserNotFoundException(id)));
 ~~~
 
-Ngược lại, nếu không tìm thấy là một kết quả bình thường, hãy giữ **Mono.empty()** hoặc cung cấp giá trị thay thế bằng **defaultIfEmpty**:
+Conversely, if "not found" is a normal outcome, keep **Mono.empty()** or provide a fallback value using **defaultIfEmpty**:
 
 ~~~java
 Mono<String> displayName = repository.findDisplayName(id)
-    .defaultIfEmpty("Khách");
+    .defaultIfEmpty("Guest");
 ~~~
 
-Giá trị mặc định cũng phải khác **null**. Dùng **switchIfEmpty** khi cần chuyển sang một publisher khác, chẳng hạn gọi nguồn dự phòng; dùng **defaultIfEmpty** khi chỉ cần một giá trị thay thế trực tiếp.
+The default value must also be non-**null**. Use **switchIfEmpty** when you need to switch to another publisher, such as calling a fallback source; use **defaultIfEmpty** when you only need a direct fallback value.
 
-## Chuyển dữ liệu nullable thành publisher hợp lệ
+## Converting nullable data into a valid publisher
 
-Mã Java cũ hoặc API bên ngoài có thể trả về **null**. Hãy chuẩn hóa kết quả ngay tại ranh giới tích hợp, trước khi đưa nó vào các toán tử tiếp theo.
+Legacy Java code or external APIs may return **null**. Normalize the result right at the integration boundary, before passing it into downstream operators.
 
-### Dùng Mono.justOrEmpty
+### Using Mono.justOrEmpty
 
-Khi đã có một giá trị nullable, **Mono.justOrEmpty** chuyển giá trị khác **null** thành **Mono** có một phần tử và chuyển **null** thành **Mono.empty()**:
+When you already have a nullable value, **Mono.justOrEmpty** turns a non-**null** value into a single-element **Mono** and turns **null** into **Mono.empty()**:
 
 ~~~java
 String nickname = legacyUserService.findNickname(userId);
@@ -83,11 +83,11 @@ String nickname = legacyUserService.findNickname(userId);
 Mono<String> nicknameMono = Mono.justOrEmpty(nickname);
 ~~~
 
-Cách này phù hợp khi giá trị đã được tính sẵn. Lưu ý lời gọi **findNickname** ở ví dụ trên diễn ra ngay lúc tạo pipeline, vì Java đánh giá đối số trước khi gọi **justOrEmpty**.
+This approach fits when the value has already been computed. Note that calling **findNickname** in the example above occurs immediately when constructing the pipeline, because Java evaluates arguments before invoking **justOrEmpty**.
 
-### Dùng Mono.fromCallable cho lời gọi cần thực hiện khi subscribe
+### Using Mono.fromCallable for calls that should run upon subscription
 
-Nếu việc đọc dữ liệu cần được trì hoãn đến lúc subscribe, có thể dùng **fromCallable**:
+If reading data needs to be deferred until subscription time, you can use **fromCallable**:
 
 ~~~java
 Mono<User> userMono = Mono.fromCallable(
@@ -95,11 +95,11 @@ Mono<User> userMono = Mono.fromCallable(
 );
 ~~~
 
-Trong Reactor, nếu **Callable** trả về **null**, **Mono.fromCallable** hoàn tất rỗng. Nếu lời gọi ném exception, pipeline phát **onError**. Nhờ vậy, cả kết quả nullable lẫn lỗi đều được chuyển thành tín hiệu hợp lệ mà không phát **null**.
+In Reactor, if the **Callable** returns **null**, **Mono.fromCallable** completes empty. If the call throws an exception, the pipeline emits **onError**. Thus, both nullable results and errors are converted into valid signals without ever emitting **null**.
 
-### Dùng Optional khi trạng thái vắng mặt cần là dữ liệu
+### Using Optional when absence needs to be delivered as data
 
-Đôi khi tầng nghiệp vụ cần nhận một kết quả duy nhất để mô tả rõ rằng thao tác đã hoàn tất và không tìm thấy dữ liệu. Khi đó, có thể phát một **Optional.empty()** như một phần tử:
+Sometimes the business layer needs to receive a single result explicitly indicating that the operation completed and found no data. In that case, you can emit **Optional.empty()** as an element:
 
 ~~~java
 Mono<Optional<User>> userResult = Mono.fromSupplier(
@@ -107,7 +107,7 @@ Mono<Optional<User>> userResult = Mono.fromSupplier(
 );
 ~~~
 
-**Optional.empty()** là một đối tượng Java khác **null**, nên nó có thể được phát hợp lệ qua **onNext**. Cách biểu diễn này khác với **Mono.empty()**:
+**Optional.empty()** is a non-**null** Java object, so it can be validly emitted via **onNext**. This representation differs from **Mono.empty()**:
 
 ~~~java
 Mono<User> noSignal = Mono.empty();
@@ -116,9 +116,9 @@ Mono<Optional<User>> oneSignal =
     Mono.just(Optional.<User>empty());
 ~~~
 
-**noSignal** hoàn tất mà không phát phần tử. **oneSignal** phát đúng một phần tử là **Optional.empty()**, sau đó hoàn tất. Sự khác biệt này hữu ích khi một API cần phân biệt “không có kết quả được phát” với “đã phát kết quả và kết quả cho biết không có giá trị”.
+**noSignal** completes without emitting an element. **oneSignal** emits exactly one element—**Optional.empty()**—and then completes. This distinction is useful when an API needs to separate "no result was emitted" from "a result was emitted indicating no value."
 
-Hãy chú ý khi dùng **Mono.justOrEmpty** với **Optional**:
+Be careful when using **Mono.justOrEmpty** with **Optional**:
 
 ~~~java
 Mono<User> flattened = Mono.justOrEmpty(Optional.<User>empty());
@@ -126,19 +126,19 @@ Mono<Optional<User>> preserved =
     Mono.just(Optional.<User>empty());
 ~~~
 
-**justOrEmpty(Optional.empty())** chuyển thành **Mono.empty()** và không phát **Optional**. **just(Optional.empty())** giữ nguyên **Optional.empty()** như một phần tử. Chọn cách nào tùy vào hợp đồng mà tầng nhận dữ liệu cần.
+**justOrEmpty(Optional.empty())** becomes **Mono.empty()** and emits no **Optional**. **just(Optional.empty())** preserves **Optional.empty()** as an element. Choose whichever matches the contract required by the receiving layer.
 
-## Khi cần phân biệt thuộc tính không có, null tường minh và có giá trị
+## When you need to distinguish missing fields, explicit null, and present values
 
-**Optional<T>** biểu diễn hai trạng thái: có giá trị hoặc không có giá trị. Nhưng một số giao thức cần phân biệt ba trạng thái:
+**Optional<T>** represents two states: present or absent. However, some protocols need to distinguish three states:
 
-- **Missing:** thuộc tính không xuất hiện trong dữ liệu đầu vào.
-- **Explicit null:** thuộc tính có xuất hiện và được đặt thành **null**.
-- **Present:** thuộc tính có xuất hiện với một giá trị cụ thể.
+- **Missing:** the field does not appear in the input payload.
+- **Explicit null:** the field is present and explicitly set to **null**.
+- **Present:** the field is present with a specific value.
 
-Ví dụ, trong một yêu cầu cập nhật hồ sơ, thuộc tính **nickname** bị lược bỏ có thể mang nghĩa “giữ nguyên tên hiện tại”, còn **nickname: null** có thể mang nghĩa “xóa tên hiện tại”. Nếu chuyển cả hai thành **Optional.empty()**, thông tin nghiệp vụ quan trọng sẽ bị mất.
+For example, in a profile update request, omitting the **nickname** field might mean "keep the current nickname," whereas **nickname: null** might mean "clear the current nickname." If both are converted to **Optional.empty()**, important business information is lost.
 
-Có thể mô hình hóa ba trạng thái bằng một kiểu dữ liệu riêng. Ví dụ dưới đây dùng sealed interface và record của Java 17:
+You can model three states with a dedicated type. The example below uses a Java 17 sealed interface and records:
 
 ~~~java
 import java.util.Objects;
@@ -160,9 +160,9 @@ public sealed interface FieldValue<T>
 }
 ~~~
 
-Kiểu **Present** chủ động từ chối **null**. Vì cả ba trạng thái đều là các đối tượng khác **null**, chúng có thể được phát như những phần tử bình thường của Reactive Streams.
+The **Present** type actively rejects **null**. Because all three states are non-**null** objects, they can be emitted as normal Reactive Streams elements.
 
-Khi đọc một cây JSON bằng Jackson, có thể kiểm tra thuộc tính trước khi tạo phần tử:
+When reading a JSON tree with Jackson, you can inspect the field before constructing the element:
 
 ~~~java
 Mono<FieldValue<String>> nickname = Mono.fromSupplier(() -> {
@@ -179,23 +179,23 @@ Mono<FieldValue<String>> nickname = Mono.fromSupplier(() -> {
 });
 ~~~
 
-**Mono.fromSupplier** phát một **FieldValue** khác **null** cho cả ba trường hợp. Publisher chỉ hoàn tất rỗng nếu chính supplier không tạo ra phần tử theo cách xử lý riêng của nó; ở ví dụ này, mỗi nhánh đều trả về một đối tượng trạng thái. Tầng nghiệp vụ có thể xử lý từng trạng thái mà không cần dùng **null** làm tín hiệu ngầm.
+**Mono.fromSupplier** emits a non-**null** **FieldValue** in all three cases. The publisher only completes empty if the supplier itself produces no element under its own handling rules; in this example, every branch returns a state object. The business layer can handle each state without relying on **null** as an implicit signal.
 
-## Chọn toán tử theo ý nghĩa của dữ liệu thiếu
+## Choosing operators based on the meaning of missing data
 
-Các toán tử thường gặp có hành vi khác nhau khi upstream không phát phần tử:
+Common operators behave differently when upstream emits no elements:
 
-| Toán tử | Hành vi khi upstream rỗng | Trường hợp sử dụng |
+| Operator | Behavior when upstream is empty | Use case |
 |---|---|---|
-| **defaultIfEmpty(value)** | Phát giá trị mặc định rồi hoàn tất | Có giá trị dự phòng đơn giản |
-| **switchIfEmpty(publisher)** | Đăng ký publisher thay thế | Đọc nguồn dự phòng hoặc chuyển thành lỗi |
-| **filter(predicate)** | Nếu không phần tử nào vượt qua điều kiện, kết quả rỗng | Loại phần tử không thỏa điều kiện |
-| **flatMap(mapper)** | Mapper có thể trả về **Mono.empty()** | Một bước xử lý hợp lệ nhưng không tạo kết quả |
-| **onErrorResume(mapper)** | Chỉ chạy khi có **onError** | Phục hồi từ lỗi theo chính sách nghiệp vụ |
+| **defaultIfEmpty(value)** | Emits the default value then completes | A simple fallback value exists |
+| **switchIfEmpty(publisher)** | Subscribes to an alternate publisher | Query a fallback source or turn empty into an error |
+| **filter(predicate)** | If no elements pass the predicate, result is empty | Exclude elements that do not satisfy a condition |
+| **flatMap(mapper)** | Mapper may return **Mono.empty()** | A valid processing step that yields no result |
+| **onErrorResume(mapper)** | Runs only on **onError** | Recover from errors according to business policy |
 
-Không nên nhầm **onErrorResume** với **switchIfEmpty**. Một publisher rỗng đã hoàn tất bình thường nên không kích hoạt xử lý lỗi. Ngược lại, lỗi không tự biến thành một kết quả rỗng.
+Do not confuse **onErrorResume** with **switchIfEmpty**. An empty publisher completed normally, so it does not trigger error handling. Conversely, an error does not automatically turn into an empty result.
 
-Ví dụ, tìm tên hiển thị và dùng tên mặc định khi không có kết quả:
+For example, looking up a display name and falling back to a default name when none is present:
 
 ~~~java
 Mono<String> displayName = repository.findDisplayName(userId)
@@ -203,9 +203,9 @@ Mono<String> displayName = repository.findDisplayName(userId)
     .switchIfEmpty(Mono.defer(() -> settings.defaultDisplayName()));
 ~~~
 
-**filter** có thể làm cho publisher trở nên rỗng nếu tên là chuỗi trắng. **switchIfEmpty** khi đó đăng ký nguồn dự phòng. **Mono.defer** giúp chỉ tạo publisher dự phòng khi nhánh này thực sự được dùng.
+**filter** can make the publisher empty if the name is blank. **switchIfEmpty** then subscribes to the fallback source. **Mono.defer** ensures the fallback publisher is created only when that branch is actually used.
 
-Với **flatMap**, hãy trả về publisher rỗng nếu một bước xử lý không có kết quả:
+With **flatMap**, return an empty publisher if a processing step produces no result:
 
 ~~~java
 Mono<Profile> profile = repository.findUser(userId)
@@ -217,13 +217,13 @@ Mono<Profile> profile = repository.findUser(userId)
     });
 ~~~
 
-Ở đây, người dùng không hoạt động dẫn đến không có profile được phát. Nếu cần giữ lý do “không hoạt động” như dữ liệu để tầng sau xử lý, hãy phát một kiểu kết quả tường minh thay vì dùng **Mono.empty()**.
+Here, an inactive user results in no profile being emitted. If you need to preserve the "inactive" reason as data for downstream processing, emit an explicit result type instead of using **Mono.empty()**.
 
-**filter(Objects::nonNull)** không phải cách sửa một publisher đã vi phạm hợp đồng. Nếu upstream đã gọi **onNext(null)**, lỗi xảy ra tại ranh giới tín hiệu trước khi **filter** có cơ hội kiểm tra phần tử. Hãy chuẩn hóa dữ liệu nullable trước khi tạo publisher, bằng **justOrEmpty**, **fromCallable**, **Optional** hoặc một kiểu trạng thái riêng.
+**filter(Objects::nonNull)** is not a fix for a publisher that already violates the contract. If upstream called **onNext(null)**, the failure occurs at the signal boundary before **filter** ever has a chance to inspect the element. Normalize nullable data before creating or emitting from the publisher, using **justOrEmpty**, **fromCallable**, **Optional**, or a dedicated state type.
 
-## Kiểm thử sự khác biệt giữa rỗng và Optional.empty
+## Testing the difference between empty and Optional.empty
 
-**StepVerifier** của Reactor Test giúp kiểm tra chính xác số phần tử và tín hiệu kết thúc. Hai kiểm thử sau thể hiện hai hợp đồng khác nhau:
+**StepVerifier** from Reactor Test lets you assert exact element counts and terminal signals. The two tests below express two different contracts:
 
 ~~~java
 StepVerifier.create(Mono.<String>empty())
@@ -234,7 +234,7 @@ StepVerifier.create(Mono.just(Optional.<String>empty()))
     .verifyComplete();
 ~~~
 
-Kiểm thử thứ nhất xác nhận publisher hoàn tất mà không phát phần tử. Kiểm thử thứ hai xác nhận publisher phát một **Optional.empty()** rồi mới hoàn tất. Có thể kiểm tra thêm trường hợp dữ liệu nullable từ **Callable**:
+The first test asserts that the publisher completes without emitting an element. The second test asserts that the publisher emits an **Optional.empty()** before completing. You can also test nullable data returned from a **Callable**:
 
 ~~~java
 StepVerifier.create(
@@ -243,7 +243,7 @@ StepVerifier.create(
     .verifyComplete();
 ~~~
 
-Và kiểm tra rằng mapper trả về **null** bị báo lỗi:
+And test that a mapper returning **null** produces an error:
 
 ~~~java
 StepVerifier.create(
@@ -253,17 +253,17 @@ StepVerifier.create(
     .verify();
 ~~~
 
-Các kiểm thử này bảo vệ hợp đồng của pipeline ở những ranh giới dễ phát sinh lỗi: dữ liệu nullable từ mã cũ, phép biến đổi trả về **null**, và sự khác nhau giữa không phát phần tử với phát một đối tượng biểu diễn sự vắng mặt.
+These tests protect the pipeline's contract at common failure boundaries: nullable results from legacy code, transformations returning **null**, and the difference between emitting no element vs. emitting an object representing absence.
 
-## Nguyên tắc áp dụng trong pipeline thực tế
+## Guidelines for applying in production pipelines
 
-Khi thiết kế pipeline reactive, hãy xác định rõ ý nghĩa của việc thiếu dữ liệu trước khi chọn kiểu biểu diễn:
+When designing a reactive pipeline, clarify what missing data means before choosing a representation:
 
-1. Dùng **Mono.empty()** khi nghiệp vụ nói rằng không có kết quả và việc hoàn tất rỗng là đủ thông tin.
-2. Dùng **Mono.error(...)** khi thao tác thất bại hoặc dữ liệu không tồn tại phải được xem là lỗi.
-3. Dùng **Optional<T>** khi trạng thái có hoặc không có giá trị cần được phát như một phần tử dữ liệu.
-4. Dùng kiểu trạng thái riêng như **FieldValue<T>** khi cần giữ khác biệt giữa thuộc tính bị lược bỏ, thuộc tính null tường minh và thuộc tính có giá trị.
-5. Chuẩn hóa **null** ngay tại ranh giới với thư viện, API hoặc mã Java cũ; không để **null** đi sâu vào các toán tử.
-6. Kiểm thử cả số lượng phần tử lẫn tín hiệu kết thúc để bảo đảm pipeline giữ đúng ý nghĩa của dữ liệu.
+1. Use **Mono.empty()** when business logic says there is no result and empty completion conveys sufficient information.
+2. Use **Mono.error(...)** when an operation fails or the absence of data must be treated as an error.
+3. Use **Optional<T>** when presence or absence of a value must be emitted as a data element.
+4. Use a dedicated state type such as **FieldValue<T>** when you need to preserve the distinction between an omitted field, an explicit null field, and a valued field.
+5. Normalize **null** right at boundaries with libraries, APIs, or legacy Java code; do not let **null** enter operators.
+6. Test both element counts and terminal signals to ensure the pipeline preserves the intended data semantics.
 
-Trong Reactive Streams, dữ liệu thiếu được thể hiện bằng cấu trúc của luồng hoặc bằng một đối tượng miền khác **null**. Khi lựa chọn biểu diễn dựa trên ý nghĩa nghiệp vụ, Publisher và Subscriber có thể trao đổi dữ liệu nhất quán, các toán tử xử lý được trạng thái rỗng một cách dự đoán được, và lỗi thật sự vẫn được giữ riêng qua **onError**.
+In Reactive Streams, missing data is expressed through stream structure or a non-**null** domain object. When representations are chosen based on business semantics, Publisher and Subscriber exchange data consistently, operators handle empty states predictably, and genuine errors remain clearly separated via **onError**.

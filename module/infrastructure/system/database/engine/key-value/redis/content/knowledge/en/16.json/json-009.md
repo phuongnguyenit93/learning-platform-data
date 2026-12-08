@@ -1,92 +1,92 @@
-# Kết hợp JSON với chỉ mục tìm kiếm khi được hỗ trợ trong Redis
+# Combining JSON with Search Indexes When Supported in Redis
 
-## 1. Bài toán: biết key khác với tìm được tài liệu
+## 1. The Problem: Knowing a Key vs. Finding Documents
 
-Redis có thể lưu hồ sơ, sản phẩm và cấu hình dưới dạng JSON. Nếu ứng dụng **đã biết tên key**, việc đọc tài liệu khá trực tiếp: `JSON.GET product:p101 $`. Nhưng hệ thống thương mại điện tử còn cần câu hỏi khác:
+Redis can store profiles, products, and configurations as JSON. When an application **already knows the key name**, reading a document is straightforward: `JSON.GET product:p101 $`. However, an e-commerce system also needs to answer other questions:
 
-- Tìm **các bàn phím** có giá từ 500.000 đến 2.000.000 đồng.
-- Lọc sản phẩm theo **hãng**, trạng thái còn hàng và đặc điểm kỹ thuật.
-- Tìm văn bản trong **tên/mô tả**, sắp xếp theo giá hoặc điểm liên quan.
-- Đếm bao nhiêu sản phẩm thuộc từng hãng để phục vụ bộ lọc giao diện.
+- Find **keyboards** priced between 500,000 and 2,000,000 VND.
+- Filter products by **brand**, in-stock status, and technical specs.
+- Search text in **names/descriptions**, sorted by price or relevance score.
+- Count how many products belong to each brand to populate UI filter facets.
 
-Nếu chỉ lưu JSON dưới các key riêng, Redis không tự biết **key nào chứa `category = "keyboard"`**. Đọc từng key rồi parse JSON ở Java sẽ tốn nhiều round trip, bộ nhớ và CPU; duyệt `SCAN` tất cả key trong đường request không phải cách triển khai tìm kiếm có thể mở rộng.
+If JSON is stored solely under individual keys, Redis does not automatically know **which keys contain `category = "keyboard"`**. Reading every key and parsing JSON in Java burns many round trips, memory, and CPU; running `SCAN` across all keys on the request path is not a scalable search strategy.
 
-Khi bản phân phối Redis **có cả khả năng xử lý JSON và khả năng Search/Query Engine phù hợp**, ta có thể tạo **chỉ mục thứ cấp** (*secondary index*) trên các đường dẫn JSON được chọn. Redis Search nhận truy vấn theo trường và trả về các key/tài liệu khớp điều kiện mà không bắt ứng dụng quét toàn bộ kho.
+When a Redis distribution **supports both JSON processing and a compatible Search/Query Engine**, you can create a **secondary index** over selected JSON paths. Redis Search accepts field-based queries and returns matching keys/documents without forcing the application to scan the entire store.
 
-Bài này thuộc chương **JSON** của mô-đun Redis: kết hợp lưu trữ dữ liệu, thiết kế key, Java client, hiệu năng, Redis Cluster, TTL và an toàn. Nội dung chỉ áp dụng cho những môi trường **thực sự hỗ trợ JSON và tìm kiếm**; không mặc định Redis core nào cũng có `JSON.*` hay `FT.*`.
+This lesson belongs to the **JSON** chapter of the Redis module: combining data storage, key design, Java clients, performance, Redis Cluster, TTL, and security. The content applies only to environments **that actually support JSON and search**; never assume every core Redis instance has `JSON.*` or `FT.*`.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **RedisJSON**, **Redis Search/Query Engine**, và JSON text nằm trong String.
-2. Kiểm tra đúng tập lệnh, bản phân phối, phiên bản, ACL trước khi thiết kế index.
-3. Tạo index từ JSONPath bằng `FT.CREATE ... ON JSON ... SCHEMA`.
-4. Dùng `FT.SEARCH` để tìm theo TEXT, TAG, NUMERIC; sắp xếp, phân trang và chọn trường trả về.
-5. Hiểu thời điểm index được xây dựng/cập nhật, sự khác nhau giữa lookup bằng key và search.
-6. Quy hoạch schema, TTL, prefix, tenant, dữ liệu nhạy cảm, bộ nhớ và chiến lược rollback.
-7. Viết phần tích hợp Java/Jedis phù hợp với phiên bản và có cách fallback khi môi trường thiếu Search.
+1. Distinguish **RedisJSON**, **Redis Search/Query Engine**, and JSON text stored inside Strings.
+2. Verify the actual command set, distribution, version, and ACLs before designing an index.
+3. Create an index from JSONPaths using `FT.CREATE ... ON JSON ... SCHEMA`.
+4. Use `FT.SEARCH` to query by TEXT, TAG, and NUMERIC; sort, paginate, and project returned fields.
+5. Understand when indexes are built/updated and how key lookup differs from search.
+6. Plan schemas, TTL, prefixes, tenants, sensitive data, memory budgets, and rollback strategies.
+7. Write version-appropriate Java/Jedis integrations and plan fallbacks when Search is absent.
 
-## 2. Ba lớp dữ liệu và truy vấn cần tách biệt
+## 2. Three Data and Query Layers to Keep Separate
 
-Một hệ thống có thể có ba năng lực độc lập:
+A system may have three independent capabilities:
 
-| Lớp | Lệnh minh họa | Chức năng | Điều **không** tự có |
+| Layer | Example commands | Role | What it does **not** automatically provide |
 |---|---|---|---|
-| **String chứa JSON text** | `SET`, `GET` | Lưu byte của một JSON document | Server không hiểu JSONPath, không tự lập chỉ mục theo field |
-| **RedisJSON** | `JSON.SET`, `JSON.GET` | Lưu và cập nhật tài liệu bằng JSONPath | Không tự tạo index tìm tất cả key có giá/trạng thái phù hợp |
-| **Redis Search / Query Engine** | `FT.CREATE`, `FT.SEARCH`, `FT.AGGREGATE` | Tạo index, tìm/lọc/sắp xếp/tổng hợp các tài liệu | Không thay thế nguồn dữ liệu JSON, transaction nghiệp vụ hoặc kiểm soát quyền |
+| **String containing JSON text** | `SET`, `GET` | Stores bytes of a JSON document | Server does not understand JSONPath or auto-index by field |
+| **RedisJSON** | `JSON.SET`, `JSON.GET` | Stores and updates documents by JSONPath | Does not auto-index to find all keys matching price/status |
+| **Redis Search / Query Engine** | `FT.CREATE`, `FT.SEARCH`, `FT.AGGREGATE` | Creates indexes, searches/filters/sorts/aggregates documents | Does not replace primary JSON data, business transactions, or authorization |
 
-Ví dụ:
+Example:
 
 ~~~redis
 SET app:lab:products:text:p101 '{"name":"Ban phim","price":1490000}'
 TYPE app:lab:products:text:p101
 ~~~
 
-Đây là **Redis String**; dù dữ liệu đúng cú pháp JSON, `FT.CREATE ... ON JSON` không mặc nhiên chỉ mục hóa key String đó. Đối với Redis String/Hash, Search có cơ chế indexing thích hợp riêng ở môi trường hỗ trợ; nhưng **`ON JSON` được thiết kế để chỉ mục hóa tài liệu RedisJSON**, không phải mọi String chứa JSON.
+This is a **Redis String**; even though the payload is valid JSON syntax, `FT.CREATE ... ON JSON` does not automatically index that String key. For Redis Strings/Hashes, Search has its own appropriate indexing mechanisms where supported; however, **`ON JSON` is designed to index RedisJSON documents**, not arbitrary JSON-formatted Strings.
 
-Còn:
+Whereas:
 
 ~~~redis
 JSON.SET app:lab:products:p101 $ '{"name":"Ban phim","price":1490000}'
 JSON.GET app:lab:products:p101 $.price
 ~~~
 
-Đây là **RedisJSON document**. Các lệnh JSON giúp truy cập một key theo path, nhưng để tìm **tất cả sản phẩm có price trong một khoảng**, vẫn phải tạo index theo field khi Search được hỗ trợ.
+This is a **RedisJSON document**. JSON commands access a single key by path, yet finding **all products with price in a range** still requires creating a field index when Search is supported.
 
-### 2.1. Một index không phải bản sao dữ liệu nghiệp vụ
+### 2.1. An Index Is Not a Copy of Business Source-of-Truth Data
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng: JSON.SET / JSON.GET"] --> B[("Các key RedisJSON")]
-    B -->|"Các đường dẫn được chọn"| C[("Search index")]
-    D["Ứng dụng: FT.SEARCH"] --> C
-    C -->|"Danh sách tài liệu/key khớp"| D
-    D -->|"Đọc chi tiết theo key nếu cần"| B
+    A["Application: JSON.SET / JSON.GET"] --> B[("RedisJSON keys")]
+    B -->|"Selected paths"| C[("Search index")]
+    D["Application: FT.SEARCH"] --> C
+    C -->|"Matching keys/documents"| D
+    D -->|"Read full details by key if needed"| B
 ~~~
 
-Dữ liệu JSON là nơi chứa nội dung tài liệu. Index lưu **cấu trúc phục vụ truy vấn** (term, tag, numeric, metadata, v.v.) dựa trên những trường được cấu hình. Nếu cập nhật dữ liệu, index cần được duy trì theo cơ chế của engine.
+JSON data holds the document contents. The index stores **query-serving structures** (terms, tags, numerics, metadata, etc.) based on configured fields. When documents update, the index is maintained per the engine's mechanism.
 
-Điều này làm tăng hiệu quả tìm kiếm nhưng có chi phí thêm về RAM, CPU lúc ghi, thời gian xây index và độ phức tạp vận hành. **Không đánh chỉ mục mọi field chỉ vì có thể làm được.**
+This accelerates search at the expense of extra RAM, write-time CPU, index build time, and operational complexity. **Do not index every field simply because you can.**
 
-## 3. Điều kiện tiên quyết: phải có cả JSON lẫn Search
+## 3. Prerequisite: Both JSON and Search Must Be Present
 
-### 3.1. Không suy từ số phiên bản đơn lẻ
+### 3.1. Do Not Infer From Version Numbers Alone
 
-| Môi trường | Điều cần kiểm chứng |
+| Environment | What to verify |
 |---|---|
-| Redis core 6.x/7.x không nạp module | Thường không có RedisJSON và RediSearch chỉ bằng các lệnh lõi |
-| Redis 6.x/7.x có module RedisJSON + Search phù hợp | Cả lệnh `JSON.*` và `FT.*` có được nạp, cấp quyền và tương thích không? |
-| Redis Stack | Gói thường cung cấp JSON và Search; vẫn phải xác nhận endpoint đang chạy đúng image/gói |
-| Redis 8 hoặc gói Redis hiện đại tích hợp các khả năng này | Kiểm tra **các lệnh thực tế**; không suy rằng mọi build/provider/endpoint cùng tập tính năng |
-| Redis Cloud/Enterprise, managed Redis, Redis-compatible server | Phụ thuộc gói dịch vụ, cấu hình, phiên bản, ACL, topology và tập lệnh provider hỗ trợ |
+| Redis core 6.x/7.x without modules | Typically lacks RedisJSON and RediSearch with core commands alone |
+| Redis 6.x/7.x with compatible RedisJSON + Search modules | Are both `JSON.*` and `FT.*` loaded, permitted, and compatible? |
+| Redis Stack | Distribution usually bundles JSON and Search; still verify endpoint runs the right image/package |
+| Redis 8 or modern Redis bundles integrating these capabilities | Verify **actual commands**; never assume every build/provider/endpoint shares the same feature set |
+| Redis Cloud/Enterprise, managed Redis, Redis-compatible servers | Depends on service tier, config, version, ACLs, topology, and provider-supported commands |
 
-Trên một máy có thể tồn tại container Redis core và container Redis Stack ở các cổng khác nhau. Thấy `redis-server --version` trên host không chứng minh ứng dụng đang kết nối đúng server có Search.
+One host may run a core Redis container and a Redis Stack container on different ports. Seeing `redis-server --version` locally does not prove the application connects to the Search-enabled server.
 
-Tương tự, một phiên bản Jedis có API `ftSearch()` không thể tự bổ sung Search cho server. **Khả năng nằm ở endpoint Redis**, không nằm ở tên dependency.
+Similarly, a Jedis version exposing `ftSearch()` cannot add Search to the server. **Capabilities live on the Redis endpoint**, not in the dependency name.
 
-### 3.2. Quy trình capability check tối thiểu
+### 3.2. Minimal Capability Check Procedure
 
-Sau khi xác thực vào đúng endpoint bằng tài khoản tương ứng, trong `redis-cli` có thể kiểm tra:
+After authenticating to the exact endpoint with the corresponding account, inspect via `redis-cli`:
 
 ~~~redis
 PING
@@ -98,31 +98,31 @@ COMMAND INFO FT.SEARCH
 COMMAND INFO FT.AGGREGATE
 ~~~
 
-Nếu `COMMAND INFO` trả metadata cho một lệnh, điều đó cho thấy lệnh được đăng ký theo cơ chế introspection của server; **chưa chứng minh tài khoản hiện tại được phép sử dụng nó**. Nếu trả nil/null cho `FT.SEARCH`, có thể server không đăng ký lệnh hoặc endpoint/proxy không cung cấp tính năng đó.
+If `COMMAND INFO` returns metadata for a command, that indicates the command is registered per server introspection; **it still does not prove the current account is permitted to execute it**. Returning nil/null for `FT.SEARCH` suggests the server has not registered the command or the endpoint/proxy does not provide that feature.
 
-Nếu được phép xem module:
+If module listing is permitted:
 
 ~~~redis
 MODULE LIST
 ~~~
 
-Trong triển khai truyền thống, có thể thấy RedisJSON và Search qua module. Ở một số bản phân phối mới, cơ chế tích hợp khác với nạp module truyền thống, nên **không chỉ dựa vào `MODULE LIST`** để kết luận có/không có tính năng.
+In traditional deployments, RedisJSON and Search appear as modules. In some newer distributions, integration differs from traditional module loading, so **do not rely solely on `MODULE LIST`** to conclude features exist or are absent.
 
-Khi `INFO` hay `MODULE LIST` báo `NOPERM`, đây là dấu hiệu thiếu quyền introspection, **không phải** chứng cứ chắc chắn thiếu Search. Cần phân biệt `NOPERM` với `unknown command`.
+When `INFO` or `MODULE LIST` returns `NOPERM`, that indicates missing introspection permission, **not** definitive proof that Search is missing. Distinguish `NOPERM` from `unknown command`.
 
-**Chỉ thử `FT.CREATE` hay `JSON.SET` trên namespace được phép ghi**, không tạo index thử nghiệm trên prefix production của một hệ thống đang chạy.
+**Test `FT.CREATE` or `JSON.SET` only on a write-authorized namespace**—never create test indexes on production prefixes of a live system.
 
-### 3.3. Xác minh theo chức năng thực sự cần
+### 3.3. Verify the Exact Features You Actually Need
 
-Nếu ứng dụng chỉ tìm theo TAG và NUMERIC, kiểm tra `FT.CREATE`, `FT.SEARCH`, `FT.INFO` và JSONPath tương ứng. Nếu cần aggregation, vector search, geospatial hay text analyzer đặc biệt, phải kiểm tra **riêng** tính năng đó và phiên bản/giới hạn triển khai.
+If the application only queries by TAG and NUMERIC, verify `FT.CREATE`, `FT.SEARCH`, `FT.INFO`, and the corresponding JSONPaths. If aggregations, vector search, geospatial, or specialized text analyzers are needed, verify those features and version/deployment limits **separately**.
 
-Có RedisJSON không đồng nghĩa có Search. Có Search không đồng nghĩa hỗ trợ `ON JSON`, mọi cú pháp query hoặc mọi kiểu field mà bài toán cần. Tính năng tìm kiếm thay đổi theo phiên bản Redis Search/Query Engine.
+Having RedisJSON does not mean Search is present. Having Search does not mean `ON JSON`, every query syntax, or every field type required by your problem is supported. Search features vary across Redis Search/Query Engine versions.
 
-## 4. Dữ liệu ví dụ: danh mục sản phẩm
+## 4. Sample Data: Product Catalog
 
-Giả sử dùng RedisJSON để quản lý cache tài liệu sản phẩm. Ta cần tìm theo category, brand, price, stock và một số đặc điểm trong cấu trúc lồng nhau.
+Suppose we use RedisJSON to cache product documents. We need to search by category, brand, price, stock, and nested attributes.
 
-Các tài liệu mẫu:
+Sample document:
 
 ~~~json
 {
@@ -141,23 +141,23 @@ Các tài liệu mẫu:
 }
 ~~~
 
-Hợp đồng:
+Contract:
 
-| Field | Kiểu JSON | Vai trò | Cách index cân nhắc |
+| Field | JSON type | Role | Indexing choice to consider |
 |---|---|---|---|
-| `id` | String | ID ổn định, đi cùng key | Không nhất thiết index nếu đã lookup theo key |
-| `name` | String | Tìm kiếm từ khóa | `TEXT` |
-| `description` | String | Tìm kiếm toàn văn | `TEXT`, có thể tốn index RAM |
-| `category` | String | Lọc theo giá trị phân loại | `TAG` |
-| `brand` | String | Bộ lọc hãng | `TAG` |
-| `price` | Number | Lọc khoảng giá, sort theo giá | `NUMERIC SORTABLE` |
-| `stock` | Number | Lọc còn hàng | `NUMERIC` |
-| `specs.layout` | String | Lọc theo layout | `TAG` |
-| `tags` | Array of String | Nhãn đặc điểm | Có thể index qua JSONPath phù hợp khi engine hỗ trợ nhiều giá trị |
+| `id` | String | Stable ID matching key | Not strictly needed in index if already looked up by key |
+| `name` | String | Keyword search | `TEXT` |
+| `description` | String | Full-text search | `TEXT`, can consume significant index RAM |
+| `category` | String | Filter by category value | `TAG` |
+| `brand` | String | Brand filter | `TAG` |
+| `price` | Number | Price range filter, sort by price | `NUMERIC SORTABLE` |
+| `stock` | Number | In-stock filter | `NUMERIC` |
+| `specs.layout` | String | Filter by layout | `TAG` |
+| `tags` | Array of String | Feature labels | Can be indexed via appropriate JSONPath when engine supports multi-value |
 
-**Đơn vị giá là VND nguyên**, tránh các vấn đề số thập phân nhị phân khi biểu diễn tiền bằng float. Với nghiệp vụ tài chính hoặc thay đổi giá có kiểm toán, vẫn cần nguồn giao dịch và quy tắc cập nhật có thẩm quyền.
+**Price unit is whole VND**, avoiding binary floating-point issues when representing money as floats. For financial operations or audited price changes, still maintain an authoritative transaction source and update rules.
 
-### 4.1. Mẫu đặt tên key
+### 4.1. Key Naming Pattern
 
 ~~~text
 app:lab:products:p101
@@ -170,11 +170,11 @@ Search index:
 idx:lab:products:v1
 ~~~
 
-Dùng prefix riêng để index **chỉ** tài liệu trong namespace dự kiến. Key prefix không tự thực thi bảo mật theo tenant; muốn phân quyền, cần ACL, thiết kế namespace và kiểm tra quyền nghiệp vụ.
+Use a dedicated prefix so the index covers **only** documents in the intended namespace. Key prefixes do not enforce tenant security on their own; for isolation, use ACLs, namespace design, and business-layer authorization checks.
 
-## 5. Tạo dữ liệu JSON trong môi trường lab
+## 5. Creating JSON Data in the Lab Environment
 
-**Điều kiện:** Redis server có RedisJSON, tài khoản đủ quyền `JSON.SET` và key lab. Các lệnh sau dành cho **redis-cli ở chế độ tương tác**, nơi chuỗi JSON được đặt trong nháy đơn để không phải escape nhiều lớp theo shell.
+**Prerequisites:** Redis server with RedisJSON, account with `JSON.SET` permission on lab keys. The commands below are for **interactive `redis-cli` mode**, where JSON strings are wrapped in single quotes to avoid multi-layer shell escaping.
 
 ~~~redis
 JSON.SET app:lab:products:p101 $ '{"id":"p101","name":"Bàn phím cơ K87","description":"Bàn phím cơ cho lập trình","category":"keyboard","brand":"Aster","price":1490000,"stock":12,"specs":{"layout":"TKL","switch":"brown"},"tags":["mechanical","compact"]}'
@@ -184,7 +184,7 @@ JSON.SET app:lab:products:p104 $ '{"id":"p104","name":"Bàn phím cơ Pro75","de
 JSON.SET app:lab:products:p105 $ '{"id":"p105","name":"Màn hình 24 inch","description":"Màn hình văn phòng","category":"monitor","brand":"Nova","price":2790000,"stock":7,"specs":{"layout":"NA"},"tags":["office"]}'
 ~~~
 
-Thử đọc một field và cả tài liệu:
+Test reading a field and full document:
 
 ~~~redis
 JSON.GET app:lab:products:p101 $
@@ -192,240 +192,240 @@ JSON.GET app:lab:products:p101 $.price
 JSON.GET app:lab:products:p104 $.specs.layout
 ~~~
 
-Với đường dẫn JSONPath bắt đầu bằng `$`, phản hồi của `JSON.GET` có thể là **mảng các kết quả match**, ngay cả khi chỉ có một giá trị. Client phải parse đúng định dạng theo phiên bản.
+With `$`-prefixed JSONPath, `JSON.GET` replies can be **match arrays**, even for a single value. The client must parse the version-appropriate format.
 
-**Quan trọng:** tại thời điểm này, các key JSON **chưa tự động có chỉ mục tìm kiếm**. `JSON.GET` hoạt động không đồng nghĩa `FT.SEARCH` đã tìm thấy sản phẩm.
+**Important:** at this point, the JSON keys **do not yet have a search index**. Working `JSON.GET` does not mean `FT.SEARCH` can already find products.
 
-## 6. Tạo chỉ mục bằng FT.CREATE ON JSON
+## 6. Creating an Index with FT.CREATE ON JSON
 
-### 6.1. Cú pháp tổng quát
+### 6.1. General Syntax
 
-Mẫu phổ biến của Redis Search khi có hỗ trợ JSON:
+Common Redis Search pattern when JSON is supported:
 
 ~~~redis
 FT.CREATE index-name ON JSON PREFIX count prefix [prefix ...] SCHEMA path AS alias TYPE [options] ...
 ~~~
 
-Các thành phần:
+Components:
 
-- `index-name`: tên index, nên có namespace và phiên bản.
-- `ON JSON`: chỉ mục hóa tài liệu RedisJSON.
-- `PREFIX`: giới hạn nhóm tên key được index xét tới.
-- `SCHEMA`: khai báo các JSONPath cần lập chỉ mục, alias dùng trong query và kiểu index.
-- `TEXT`: tìm từ khóa/ngôn ngữ.
-- `TAG`: lọc theo nhãn/giá trị phân loại.
-- `NUMERIC`: lọc theo khoảng số.
-- `SORTABLE`: cho phép sắp xếp hiệu quả theo trường được khai báo; có chi phí bộ nhớ riêng.
+- `index-name`: index name, ideally namespaced and versioned.
+- `ON JSON`: indexes RedisJSON documents.
+- `PREFIX`: restricts the key prefixes included in the index.
+- `SCHEMA`: declares the JSONPaths to index, aliases used in queries, and index types.
+- `TEXT`: keyword/language search.
+- `TAG`: exact label/category filtering.
+- `NUMERIC`: numeric range filtering.
+- `SORTABLE`: enables efficient sorting on the declared field; incurs its own memory overhead.
 
-Các tùy chọn chính xác có thể khác theo phiên bản Search/Query Engine. Không gán kiểu index dựa chỉ vào kiểu JSON: field `price` là số nên dùng `NUMERIC`; `brand` là nhãn phân loại nên thường dùng `TAG` thay vì `TEXT`.
+Exact options may vary across Search/Query Engine versions. Do not pick index types solely from JSON types: `price` is numeric so it uses `NUMERIC`; `brand` is a categorical label so it usually uses `TAG` instead of `TEXT`.
 
-### 6.2. Index cho ví dụ sản phẩm
+### 6.2. Index for the Product Example
 
 ~~~redis
 FT.CREATE idx:lab:products:v1 ON JSON PREFIX 1 app:lab:products: SCHEMA $.name AS name TEXT $.description AS description TEXT $.category AS category TAG $.brand AS brand TAG $.price AS price NUMERIC SORTABLE $.stock AS stock NUMERIC $.specs.layout AS layout TAG
 ~~~
 
-Index trên có các tính chất:
+This index has the following properties:
 
-| Khai báo | Ý nghĩa khi truy vấn |
+| Declaration | Query usage |
 |---|---|
-| `$.name AS name TEXT` | Dùng `@name:...` để tìm từ trong tên |
-| `$.description AS description TEXT` | Dùng `@description:...` cho tìm kiếm toàn văn |
-| `$.category AS category TAG` | Dùng `@category:{keyboard}` để lọc phân loại |
-| `$.brand AS brand TAG` | Dùng `@brand:{Aster}` để lọc hãng |
-| `$.price AS price NUMERIC SORTABLE` | Dùng khoảng số `@price:[min max]` và `SORTBY price` |
-| `$.stock AS stock NUMERIC` | Dùng `@stock:[1 +inf]` để lọc hàng còn |
-| `$.specs.layout AS layout TAG` | Index một field JSON lồng nhau và tìm qua alias `layout` |
+| `$.name AS name TEXT` | Use `@name:...` to search words in name |
+| `$.description AS description TEXT` | Use `@description:...` for full-text search |
+| `$.category AS category TAG` | Use `@category:{keyboard}` for category filtering |
+| `$.brand AS brand TAG` | Use `@brand:{Aster}` for brand filtering |
+| `$.price AS price NUMERIC SORTABLE` | Use numeric range `@price:[min max]` and `SORTBY price` |
+| `$.stock AS stock NUMERIC` | Use `@stock:[1 +inf]` for in-stock filtering |
+| `$.specs.layout AS layout TAG` | Indexes a nested JSON field and queries via alias `layout` |
 
-**Alias** như `price`, `category` là tên field trong cú pháp Search, khác với đường dẫn JSONPath `$.price`, `$.category`. Nếu JSONPath thay đổi trong schema mới, phải quản lý version của index và client query.
+**Aliases** like `price` and `category` are field names in Search query syntax, distinct from JSONPaths `$.price` and `$.category`. If JSONPaths change in a new schema, version the index and client queries accordingly.
 
-Lệnh index tạo **index logic và cấu hình schema**. Nếu tài liệu đã tồn tại trước đó, engine có thể phải thực hiện quá trình quét/index ban đầu; với tập dữ liệu lớn, cần theo dõi tiến độ và không mặc định mọi tài liệu xuất hiện ngay tức thì trong Search. Nếu tạo index trước khi nạp dữ liệu, sẽ dễ quan sát các cập nhật phát sinh trong thí nghiệm.
+Creating the index defines the **logical index and schema config**. If matching documents already exist, the engine may perform an initial scan/backfill; for large datasets, monitor progress and do not assume all documents appear instantaneously in Search. Creating the index before loading data makes observing live updates easier in experiments.
 
-### 6.3. Theo dõi index sau khi tạo
+### 6.3. Inspecting the Index After Creation
 
 ~~~redis
 FT.INFO idx:lab:products:v1
 FT.SEARCH idx:lab:products:v1 "*" LIMIT 0 0 DIALECT 2
 ~~~
 
-`FT.INFO` cung cấp metadata/statistics phụ thuộc phiên bản, chẳng hạn số tài liệu đã index, trường schema, kích thước index và tiến độ index ban đầu nếu engine có báo cáo tương ứng.
+`FT.INFO` provides version-dependent metadata/statistics such as indexed document count, schema fields, index size, and initial indexing progress if reported by the engine.
 
-`FT.SEARCH ... "*" LIMIT 0 0` là cách yêu cầu **tổng số tài liệu khớp query** mà không trả danh sách bản ghi (theo cú pháp engine hỗ trợ). Kết quả chỉ phản ánh phạm vi của index và thời điểm xử lý query; không chứng minh số tài liệu nguồn đã hoàn toàn giống nhau khi đang có ghi/xóa song song.
+`FT.SEARCH ... "*" LIMIT 0 0` requests **only the total matching document count** without returning records (per supported engine syntax). The count reflects the index scope and query moment; it does not prove source documents are identical during concurrent writes/deletes.
 
-Nếu lệnh trả `Unknown Index name`, kiểm tra tên index, endpoint, ACL và việc index đã được tạo thành công chưa. **Không tạo lại index nhiều lần chỉ vì kết quả search ban đầu ít hơn kỳ vọng**; hãy kiểm tra tiến độ/indexing errors trước.
+If a command returns `Unknown Index name`, check the index name, endpoint, ACLs, and whether index creation succeeded. **Do not recreate the index repeatedly just because early search counts look low**; check indexing progress and errors first.
 
-## 7. FT.SEARCH theo TAG, NUMERIC và TEXT
+## 7. FT.SEARCH by TAG, NUMERIC, and TEXT
 
-### 7.1. Lọc theo TAG
+### 7.1. Filtering by TAG
 
-Muốn tìm những tài liệu thuộc category `keyboard`:
+To find documents in category `keyboard`:
 
 ~~~redis
 FT.SEARCH idx:lab:products:v1 "@category:{keyboard}" LIMIT 0 10 DIALECT 2
 ~~~
 
-Theo dữ liệu ví dụ và sau khi index đã nhận đủ tài liệu, tập ID logic phù hợp là **p101, p102, p104**. Thứ tự các kết quả **không được xem là thứ tự nghiệp vụ ổn định** nếu không chỉ định sort.
+Given the sample data and once indexing finishes, the logical matching IDs are **p101, p102, p104**. Result order **must not be assumed to be a stable business ordering** unless sorting is specified.
 
-`TAG` phù hợp với mã phân loại, hãng, trạng thái, nhãn đã chuẩn hóa. Cú pháp `@field:{value}` thể hiện lọc tag, khác cách tìm token của `TEXT`. Các ký tự đặc biệt trong tag cần escaping phù hợp với ngôn ngữ query; không ghép thẳng input người dùng chưa kiểm tra vào query string.
+`TAG` fits category codes, brands, statuses, and normalized labels. `@field:{value}` expresses tag filtering, distinct from `TEXT` tokenization. Special characters inside tags require escaping per the query language; never concatenate unvalidated user input directly into the query string.
 
-Ví dụ lọc hãng:
+Brand filter example:
 
 ~~~redis
 FT.SEARCH idx:lab:products:v1 "@brand:{Aster}" LIMIT 0 10 DIALECT 2
 ~~~
 
-Các sản phẩm dự kiến là p101, p103, p104.
+Expected products are p101, p103, p104.
 
-### 7.2. Kết hợp TAG với khoảng NUMERIC
+### 7.2. Combining TAG with NUMERIC Ranges
 
-Tìm bàn phím trong khoảng giá 0 đến 2.000.000 đồng, bao gồm hai biên:
+Find keyboards priced from 0 to 2,000,000 VND, inclusive:
 
 ~~~redis
 FT.SEARCH idx:lab:products:v1 "@category:{keyboard} @price:[0 2000000]" LIMIT 0 10 DIALECT 2
 ~~~
 
-Kết quả logic là **p101** và **p102**, vì p104 có giá 2.190.000 đồng.
+Logical results are **p101** and **p102**, since p104 costs 2,190,000 VND.
 
-Chỉ lấy sản phẩm còn hàng, dùng ngưỡng stock lớn hơn hoặc bằng 1:
+Return only in-stock products using stock >= 1:
 
 ~~~redis
 FT.SEARCH idx:lab:products:v1 "@category:{keyboard} @price:[0 2000000] @stock:[1 +inf]" LIMIT 0 10 DIALECT 2
 ~~~
 
-Theo dữ liệu mẫu, chỉ **p101** khớp điều kiện; p102 có stock bằng 0.
+In the sample data, only **p101** matches; p102 has stock 0.
 
-Cú pháp `[min max]` của Search dùng để lọc giá trị số. Không nhầm với `ZCOUNT` của Sorted Set: cả hai đều có cú pháp khoảng số, nhưng Search đếm/truy vấn các **tài liệu có field numeric được lập chỉ mục**, còn `ZCOUNT` làm việc trên score của một ZSet.
+Search's `[min max]` syntax filters numeric fields. Do not confuse it with Sorted Set's `ZCOUNT`: both share range syntax, but Search counts/queries **documents with indexed numeric fields**, whereas `ZCOUNT` operates on scores of a single ZSet.
 
-### 7.3. Biên đóng và biên mở cho numeric filter
+### 7.3. Inclusive and Exclusive Bounds for Numeric Filters
 
-Một số cú pháp Search thường dùng:
+Common Search range syntax:
 
-| Điều kiện | Ví dụ query |
+| Condition | Query example |
 |---|---|
-| Giá từ 1 triệu đến 2 triệu, tính cả biên | `@price:[1000000 2000000]` |
-| Giá lớn hơn 1 triệu | `@price:[(1000000 +inf]` |
-| Giá nhỏ hơn 2 triệu | `@price:[-inf (2000000]` |
-| Giá không âm | `@price:[0 +inf]` |
+| Price from 1M to 2M, inclusive | `@price:[1000000 2000000]` |
+| Price greater than 1M | `@price:[(1000000 +inf]` |
+| Price less than 2M | `@price:[-inf (2000000]` |
+| Non-negative price | `@price:[0 +inf]` |
 
-Ở cú pháp trên, dấu `(` **đứng ngay trước biên số** để biểu thị biên loại trừ. Không dùng dấu phẩy ngăn cách khoảng theo định dạng locale trong truy vấn; giá nên được lưu nhất quán theo **đơn vị số**.
+Here, `(` **immediately precedes the bound** to denote an exclusive boundary. Never use locale-formatted thousands commas in queries; store prices consistently as **numeric units**.
 
-Chẳng hạn:
+For instance:
 
 ~~~redis
 FT.SEARCH idx:lab:products:v1 "@price:[(1000000 2000000]" LIMIT 0 10 DIALECT 2
 ~~~
 
-Kết quả phù hợp với bộ mẫu có p101 (1.490.000 đồng). Nếu business yêu cầu giá trị tiền chính xác, nên dùng số nguyên đồng thay vì số thực lẻ và xây quy tắc scale khi cần.
+Matching the sample data yields p101 (1,490,000 VND). When business rules require exact currency precision, use whole integer dong rather than fractional floats and define scaling rules if needed.
 
-### 7.4. Tìm kiếm TEXT
+### 7.4. TEXT Search
 
-Lệnh tìm theo tên sản phẩm:
+Search by product name:
 
 ~~~redis
 FT.SEARCH idx:lab:products:v1 "@name:phím" LIMIT 0 10 DIALECT 2
 ~~~
 
-`TEXT` được xử lý bằng quy tắc phân tích token của Search (tokenization, case handling, stemming/stopwords, ngôn ngữ, dấu Unicode...) theo cấu hình và phiên bản. Không mặc định query “phim” không dấu sẽ luôn tìm được “phím” có dấu, hoặc mọi từ tiếng Việt được tách đúng như ứng dụng mong muốn.
+`TEXT` undergoes Search tokenization rules (tokenization, case folding, stemming/stopwords, language settings, Unicode diacritics, etc.) depending on configuration and version. Do not assume an unaccented query `"phim"` will always match accented `"phím"`, or that every Vietnamese compound word tokenizes as the application expects.
 
-Với tiếng Việt và nhiều ngôn ngữ, hãy tạo bộ test từ khóa thực tế: có dấu/không dấu, từ ghép, khoảng trắng, từ ngắn, chữ viết hoa, tên mã sản phẩm. Khi yêu cầu là tìm đúng **mã sản phẩm**, dùng một trường TAG hay lookup theo ID thường phù hợp hơn TEXT.
+For Vietnamese and multilingual text, build a realistic keyword test suite: accented/unaccented, compound words, spaces, short tokens, uppercase, and SKU codes. When the requirement is exact **product code** lookup, a `TAG` field or direct key lookup is usually more suitable than `TEXT`.
 
-### 7.5. TAG khác TEXT như thế nào?
+### 7.5. How Does TAG Differ From TEXT?
 
-| Nhu cầu | Kiểu field phù hợp | Ví dụ |
+| Requirement | Appropriate field type | Example |
 |---|---|---|
-| Lọc chính xác theo category | TAG | `@category:{keyboard}` |
-| Lọc hãng đã chuẩn hóa | TAG | `@brand:{Aster}` |
-| Tìm từ trong mô tả | TEXT | `@description:lap` (phụ thuộc tokenization và ngôn ngữ) |
-| Tìm theo khoảng giá | NUMERIC | `@price:[0 2000000]` |
-| Sắp xếp theo giá | NUMERIC + SORTABLE | `SORTBY price ASC` |
+| Exact filter by category | TAG | `@category:{keyboard}` |
+| Filter normalized brand | TAG | `@brand:{Aster}` |
+| Word search in descriptions | TEXT | `@description:lap` (depends on tokenization and language) |
+| Price range filter | NUMERIC | `@price:[0 2000000]` |
+| Sort by price | NUMERIC + SORTABLE | `SORTBY price ASC` |
 
-Không biến một field TAG thành TEXT chỉ để tránh escape ký tự; hai kiểu tạo **ngữ nghĩa tìm kiếm khác nhau**. Cũng không index cả TEXT và TAG cho mọi field nếu không có nhu cầu truy vấn tương ứng, vì index tốn bộ nhớ và công ghi.
+Never turn a TAG field into TEXT just to avoid escaping special characters; the two types produce **different search semantics**. Also avoid indexing a field as both TEXT and TAG unless both query modes are actually required, as indexes cost memory and write overhead.
 
-## 8. Sắp xếp, giới hạn kết quả và chọn trường trả về
+## 8. Sorting, Limiting Results, and Selecting Returned Fields
 
-### 8.1. Sort theo trường đã khai báo SORTABLE
+### 8.1. Sorting by a SORTABLE Field
 
 ~~~redis
 FT.SEARCH idx:lab:products:v1 "@category:{keyboard}" RETURN 3 $.name AS name $.price AS price $.brand AS brand SORTBY price ASC LIMIT 0 10 DIALECT 2
 ~~~
 
-Kết quả dự kiến theo giá tăng (khi dữ liệu đầy đủ, không có ghi đồng thời):
+Expected order by ascending price (when data is complete and no concurrent edits occur):
 
-1. p102 – 990.000 đồng.
-2. p101 – 1.490.000 đồng.
-3. p104 – 2.190.000 đồng.
+1. p102 – 990,000 VND.
+2. p101 – 1,490,000 VND.
+3. p104 – 2,190,000 VND.
 
-`RETURN` chọn các trường được trả về; số `3` là số biểu thức trường được yêu cầu. `AS` đặt alias trong phản hồi. `SORTBY price ASC` sử dụng field alias `price` được khai báo `SORTABLE` khi tạo index.
+`RETURN` selects fields to return; `3` is the count of requested field expressions. `AS` sets the alias in the response. `SORTBY price ASC` uses the `price` alias declared `SORTABLE` at index creation.
 
-Nếu hai sản phẩm có cùng giá, thứ tự giữa chúng không nhất thiết phù hợp với yêu cầu ổn định của API. Với trang kết quả cần thứ tự quyết định, thiết kế thêm tie-break hay chiến lược sort phù hợp với khả năng engine/phiên bản; không dựa vào thứ tự mặc định.
+If two products share the same price, tie ordering may not satisfy API stability requirements. For deterministic pagination, add tie-breakers or a sort strategy supported by your engine/version instead of relying on implicit ordering.
 
-### 8.2. LIMIT là phân trang, không phải bằng chứng snapshot
+### 8.2. LIMIT Is Pagination, Not a Snapshot Guarantee
 
 ~~~redis
 FT.SEARCH idx:lab:products:v1 "*" LIMIT 0 10 DIALECT 2
 FT.SEARCH idx:lab:products:v1 "*" LIMIT 10 10 DIALECT 2
 ~~~
 
-`LIMIT offset count` trả một cửa sổ kết quả. Đối với kho lớn, offset sâu có thể đắt và khó đảm bảo ổn định khi dữ liệu thay đổi giữa hai truy vấn. Nếu index cập nhật giá/stock trong khi phân trang, tài liệu có thể di chuyển vị trí, dẫn tới lặp/bỏ sót.
+`LIMIT offset count` returns a window of results. For large stores, deep offsets can be expensive and unstable if data changes between two queries. If prices or stock change while paging, documents can shift positions, causing duplicates or skipped entries.
 
-Cần giới hạn tối đa page size ở API, sắp xếp nhất quán khi cần và đánh giá chiến lược cursor/keyset hoặc snapshot theo khả năng của engine và yêu cầu nghiệp vụ.
+Cap maximum page size in the API, sort deterministically when needed, and evaluate cursor/keyset or snapshot strategies per engine capabilities and business needs.
 
-**Không chạy `FT.SEARCH idx "*"` không giới hạn** rồi tải toàn bộ hàng triệu tài liệu về Java để tự lọc. Đây là mục đích chính của một index: thu hẹp truy vấn và giới hạn dữ liệu trả về.
+**Never run unbounded `FT.SEARCH idx "*"`** to pull millions of documents into Java and filter locally. The entire point of an index is narrowing queries and bounding returned data.
 
-### 8.3. Trả ít field hơn giúp giảm network
+### 8.3. Returning Fewer Fields Reduces Network Traffic
 
-Nếu giao diện danh sách chỉ cần tên, giá và hãng, đừng lấy toàn bộ JSON chứa mô tả dài, thông số, dữ liệu nội bộ. Dùng `RETURN` với các path/field cần thiết, hoặc `NOCONTENT` khi chỉ cần danh sách key.
+If a listing view only needs name, price, and brand, do not return full JSON containing long descriptions, specs, and internal metadata. Use `RETURN` with only needed paths/fields, or `NOCONTENT` when only keys are needed.
 
-Trong thực tế, có thể tìm danh sách ID/key trước rồi `JSON.GET` chi tiết theo nhu cầu. Cách hai bước này có thêm round trip và có thể quan sát dữ liệu đổi giữa bước tìm và bước đọc; phải xác định yêu cầu nhất quán của API.
+In practice, you can fetch matching IDs/keys first and `JSON.GET` details as needed. This two-step pattern adds a round trip and can observe mutations between search and read; decide according to API consistency requirements.
 
-## 9. FT.AGGREGATE cho thống kê theo thuộc tính
+## 9. FT.AGGREGATE for Attribute Statistics
 
-Khi engine hỗ trợ, `FT.AGGREGATE` có thể tổng hợp tập tài liệu được index theo nhóm, thay vì tải dữ liệu về Java rồi tự phân nhóm.
+Where supported by the engine, `FT.AGGREGATE` groups and aggregates indexed documents server-side instead of pulling records into Java to group them.
 
-Ví dụ đếm số sản phẩm keyboard theo brand:
+Example counting keyboard products by brand:
 
 ~~~redis
 FT.AGGREGATE idx:lab:products:v1 "@category:{keyboard}" GROUPBY 1 @brand REDUCE COUNT 0 AS total DIALECT 2
 ~~~
 
-Theo dữ liệu mẫu, nhóm **Aster** có 2 sản phẩm (p101, p104), **Nova** có 1 (p102). Thứ tự nhóm trong phản hồi không nhất thiết cố định nếu không sort.
+On the sample data, **Aster** has 2 products (p101, p104) and **Nova** has 1 (p102). Group order in the reply is not fixed without sorting.
 
-Cần lưu ý:
+Keep in mind:
 
-- `FT.AGGREGATE` sử dụng những field và khả năng pipeline/aggregate mà engine hỗ trợ.
-- Aggregation **không tự bảo đảm toàn bộ dữ liệu nguồn bất biến** trong khi nhiều writer đang cập nhật tài liệu.
-- Tính toán trên rất nhiều tài liệu vẫn có chi phí; cân nhắc benchmark, giới hạn, cache và materialized result.
-- Metric cần chính xác làm nguồn quyết toán hoặc giới hạn cứng nên dùng dữ liệu/transaction có thẩm quyền, không chỉ dựa vào kết quả search index.
+- `FT.AGGREGATE` uses fields and pipeline/aggregation capabilities supported by the engine.
+- Aggregations **do not freeze source data** while concurrent writers mutate documents.
+- Computing over huge document sets still carries CPU/memory cost; consider benchmarking, limits, caching, and materialized results.
+- Metrics requiring strict accuracy for billing or hard quotas should rely on authoritative transactional stores, not solely search index results.
 
-Nếu môi trường không có `FT.AGGREGATE`, đừng suy từ việc `FT.SEARCH` hoạt động rằng aggregation nhất định khả dụng; phải kiểm tra riêng.
+If `FT.AGGREGATE` is unavailable in an environment, never assume `FT.SEARCH` working means aggregation works; verify separately.
 
-## 10. JSONPath lồng nhau và mảng nhiều giá trị
+## 10. Nested JSONPaths and Multi-Value Arrays
 
-### 10.1. Index field lồng nhau
+### 10.1. Indexing Nested Fields
 
-Đường dẫn:
+The path:
 
 ~~~text
 $.specs.layout
 ~~~
 
-đã được khai báo:
+was declared as:
 
 ~~~text
 $.specs.layout AS layout TAG
 ~~~
 
-Vì vậy có thể lọc layout:
+So layout can be filtered directly:
 
 ~~~redis
 FT.SEARCH idx:lab:products:v1 "@layout:{TKL}" LIMIT 0 10 DIALECT 2
 ~~~
 
-Dự kiến p101 khớp. Nếu một document thiếu `specs.layout`, việc field đó có được index hay bị bỏ qua phụ thuộc quy tắc lập chỉ mục của engine. Không mặc định field thiếu và giá trị null tương đương một tag rỗng.
+Expected match is p101. If a document lacks `specs.layout`, whether it is skipped or indexed depends on the engine's indexing rules. Do not assume missing fields or null values automatically behave like an empty tag.
 
-### 10.2. Mảng JSON
+### 10.2. JSON Arrays
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -433,44 +433,44 @@ Ví dụ:
 }
 ~~~
 
-Khi phiên bản Search hỗ trợ index nhiều giá trị từ JSONPath, có thể cân nhắc trường dạng:
+When your Search version supports indexing multiple values from JSONPath, you can consider a schema field like:
 
 ~~~text
 $.tags[*] AS tags TAG
 ~~~
 
-và truy vấn:
+and query:
 
 ~~~text
 @tags:{mechanical}
 ~~~
 
-Tuy nhiên, **index mảng, kiểu field nhiều giá trị và cách trả kết quả phụ thuộc phiên bản Search cùng DIALECT**. Cần kiểm thử trên endpoint thực tế và xem tài liệu phiên bản trước khi đưa schema nhiều giá trị vào production.
+However, **array indexing, multi-value field types, and return shapes depend on Search version and DIALECT**. Test against your actual endpoint and check version documentation before deploying multi-value schemas to production.
 
-Đừng thay index đang dùng bằng một schema mới chỉ vì muốn bổ sung `tags[*]`. Nên tạo version index khác trong migration, benchmark chi phí bộ nhớ, quan sát tài liệu cũ được index và kiểm chứng query.
+Never mutate an active index's schema casually just to add `tags[*]`. Create a new index version during migration, benchmark memory cost, monitor existing document backfilling, and verify queries.
 
-### 10.3. NULL, missing và kiểu dữ liệu không khớp
+### 10.3. NULL, Missing, and Mismatched Types
 
-JSON có thể chứa:
+JSON may contain:
 
 ~~~json
 {"price": null, "category": "keyboard"}
 ~~~
 
-hoặc thiếu hẳn `price`. Một field được khai báo `NUMERIC` không thể tự biến mọi giá trị null, chuỗi `"1.000.000"` hoặc object thành một số phù hợp. Index có thể bỏ qua/ghi lỗi tương ứng theo cơ chế engine.
+or omit `price` altogether. A `NUMERIC` field cannot turn `null`, formatted strings like `"1.000.000"`, or objects into valid numbers. The index may skip the field or record an indexing error per engine mechanics.
 
-Quy tắc nên được mô tả ở tầng nghiệp vụ:
+Enforce rules at the business layer:
 
-- `price` phải là JSON Number theo đơn vị VND, không là chuỗi có dấu phân cách hàng nghìn.
-- `category` phải là tag đã chuẩn hóa.
-- `stock` phải là số nguyên không âm nếu thể hiện lượng tồn kho.
-- Field thiếu và null phải có nghĩa rõ ràng; API không tự mặc định thành 0 khi điều đó sai nghiệp vụ.
+- `price` must be a JSON Number in VND, not a string with thousands separators.
+- `category` must be a normalized tag.
+- `stock` must be a non-negative integer if representing inventory count.
+- Missing fields and nulls must carry clear semantics; APIs should not default them to `0` if misleading to business logic.
 
-## 11. Cập nhật JSON và vòng đời của chỉ mục
+## 11. JSON Updates and Index Lifecycle
 
-### 11.1. Cập nhật một field đã index
+### 11.1. Updating an Indexed Field
 
-Thay đổi giá p101 trong lab:
+Update p101's price in the lab:
 
 ~~~redis
 JSON.SET app:lab:products:p101 $.price 1750000
@@ -478,51 +478,51 @@ JSON.GET app:lab:products:p101 $.price
 FT.SEARCH idx:lab:products:v1 "@category:{keyboard} @price:[1700000 1800000]" LIMIT 0 10 DIALECT 2
 ~~~
 
-Khi engine đã nhận cập nhật theo cơ chế triển khai, p101 phù hợp khoảng giá mới. Lưu ý lệnh cập nhật giá không tự tạo một sản phẩm mới; cùng key tiếp tục biểu diễn cùng thực thể.
+Once the engine applies the update per its implementation, p101 matches the new price range. Note that updating the price does not create a new product; the same key continues representing the same entity.
 
-Nếu tài liệu bị xóa:
+If a document is deleted:
 
 ~~~redis
 DEL app:lab:products:p103
 ~~~
 
-Index cũng phải phản ánh việc key nguồn không còn tồn tại theo cơ chế duy trì chỉ mục của engine. Cần kiểm chứng thời điểm kết quả Search thay đổi khi có tải, khởi tạo index, restart hoặc failover; không đưa ra cam kết read-after-write mạnh hơn mức engine và kiến trúc thực tế cung cấp.
+The index must also reflect that the source key no longer exists per the engine's index maintenance mechanism. Verify when Search results reflect changes under load, index initialization, restarts, or failovers; never promise stronger read-after-write guarantees than the actual engine and architecture deliver.
 
-### 11.2. Việc index dữ liệu có thể cần thời gian
+### 11.2. Initial Indexing Can Take Time
 
-Khi tạo index trên một prefix đã có rất nhiều tài liệu, engine có thể phải **index/backfill các key cũ** và thực hiện công việc nền. Trước khi xác nhận rollout xong, hãy theo dõi `FT.INFO` hoặc metric liên quan đến tiến độ/indexing errors (theo phiên bản).
+When creating an index over a prefix that already holds many documents, the engine may need to **scan/backfill existing keys** in the background. Before declaring rollout complete, inspect `FT.INFO` or progress/indexing-error metrics (per version).
 
-Không chỉ dựa vào số key từ `DBSIZE` để kết luận index thiếu dữ liệu: Redis database có nhiều loại key, còn index chỉ xét prefix và tài liệu phù hợp schema. Ngược lại, một index có số lượng tài liệu thấp hơn dự kiến có thể do tài liệu không đúng kiểu, prefix, path hoặc lỗi index, không chỉ do lag.
+Never compare index count solely against `DBSIZE` to claim data is missing: a Redis database holds many key types, while an index covers only matching prefixes and schema-valid documents. Conversely, an index count lower than expected may stem from wrong key types, prefixes, paths, or indexing errors—not just lag.
 
-### 11.3. Thay đổi schema index
+### 11.3. Changing the Index Schema
 
-Giả sử phiên bản mới cần index `$.rating AS rating NUMERIC`. Các cách cân nhắc:
+Suppose a new version needs `$.rating AS rating NUMERIC`. Options to consider:
 
-- Dùng lệnh mở rộng schema index nếu phiên bản Search hỗ trợ, với quy tắc reindex dữ liệu cũ đã được xác minh.
-- Hoặc **tạo index mới** `idx:lab:products:v2` với schema đầy đủ, để v1 còn phục vụ query trong lúc xây v2.
-- So sánh số tài liệu, truy vấn mẫu, độ trễ, RAM và error count trước khi chuyển ứng dụng sang v2.
-- Chuyển qua feature flag/config, duy trì đường rollback.
-- Xóa index cũ sau khi hết cửa sổ rollback và không còn client dùng nó.
+- Use schema-alter commands if supported by your Search version, with verified reindexing behavior for existing records.
+- Or **create a new index** `idx:lab:products:v2` with the complete schema so v1 keeps serving queries while v2 builds.
+- Compare document counts, sample queries, latency, RAM, and error counts before switching traffic to v2.
+- Switch via feature flag/config while preserving a rollback path.
+- Drop the old index after the rollback window closes and no clients depend on it.
 
-Không giả định `FT.ALTER` của mọi bản Search tự động backfill mọi field mới theo cùng một cách. Đối với migration quan trọng, kiểm thử trên bản phân phối thực tế; nhiều trường hợp xây lại index có kiểm soát dễ dự đoán hơn.
+Do not assume `FT.ALTER` in every Search version automatically backfills every new field identically. For critical migrations, test against your actual distribution; rebuilding a versioned index under control is often more predictable.
 
-### 11.4. Xóa index khác xóa tài liệu
+### 11.4. Dropping an Index Differs From Deleting Documents
 
-Khi muốn thu hồi chỉ mục thử nghiệm:
+To remove a test index:
 
 ~~~redis
 FT.DROPINDEX idx:lab:products:v1
 ~~~
 
-Ở những phiên bản Search hỗ trợ cú pháp này, **`FT.DROPINDEX` không kèm `DD`** nhằm xóa index mà không chủ ý xóa các document nguồn. Tùy môi trường, cần kiểm chứng hành vi cụ thể.
+In Search versions supporting this syntax, **`FT.DROPINDEX` without `DD`** deletes the index without intentionally deleting source documents. Verify exact behavior in your environment.
 
-**Tránh `FT.DROPINDEX index DD` nếu bạn chỉ muốn bỏ index**: tùy lệnh/phiên bản, tùy chọn `DD` yêu cầu xóa các document gắn với index, có thể làm mất dữ liệu thật. Chỉ dùng khi có kế hoạch xóa dữ liệu được phê duyệt và đã rà soát phạm vi key.
+**Avoid `FT.DROPINDEX index DD` if you only want to drop the index**: depending on command/version, `DD` instructs Redis to delete the documents associated with the index, risking real data loss. Use it only under an approved data-deletion plan after reviewing the key scope.
 
-Cũng không dùng `FLUSHDB`, `FLUSHALL` hoặc `KEYS *` để dọn một index thử nghiệm trên hệ thống chung.
+Likewise, never use `FLUSHDB`, `FLUSHALL`, or `KEYS *` to clean up a test index on a shared system.
 
-## 12. TTL và tính đúng của dữ liệu tìm kiếm
+## 12. TTL and Accuracy of Search Results
 
-JSON documents có thể có TTL ở **cấp key**:
+JSON documents can have **key-level** TTL:
 
 ~~~redis
 EXPIRE app:lab:products:p101 3600
@@ -530,38 +530,38 @@ TTL app:lab:products:p101
 JSON.GET app:lab:products:p101 $.price
 ~~~
 
-Nếu key hết hạn, tài liệu không còn là dữ liệu hiện hữu để truy vấn. Index phải được duy trì phù hợp với lifecycle của key; nhưng việc một kết quả Search xuất hiện ngay trước lúc TTL hết hạn không phải cam kết dữ liệu vẫn còn khi ứng dụng thực hiện `JSON.GET` sau đó.
+Once the key expires, the document is no longer present for querying. The index updates alongside key lifecycle; however, a document appearing in Search right before TTL expiry does not guarantee it still exists when the application runs `JSON.GET` moments later.
 
-Thiết kế API nên xử lý:
+API design should handle:
 
-1. Search trả một document/key.
-2. Key hết hạn hoặc bị cập nhật trước khi ứng dụng đọc chi tiết.
-3. `JSON.GET` trả nil hoặc value khác với lúc search.
-4. Ứng dụng xử lý như tình huống stale/missing theo hợp đồng, không coi là lỗi “Redis Search hỏng” ngay lập tức.
+1. Search returns a document/key.
+2. The key expires or changes before the application fetches details.
+3. `JSON.GET` returns nil or a newer value than Search saw.
+4. The application treats it as stale/missing per contract rather than immediately reporting “Redis Search is broken”.
 
-Nếu một catalog được cache và có thể tái dựng từ database, TTL ngắn có thể chấp nhận được. Nếu RedisJSON là **nguồn dữ liệu quan trọng**, cần xem xét lưu bền, backup, AOF/RDB, replication và failover, không chỉ index.
+If a catalog is a cache rebuildable from a database, short TTLs are fine. If RedisJSON is a **critical primary store**, address durability, backups, AOF/RDB, replication, and failover—not just indexing.
 
-**Đừng dùng Search index làm nguồn sự thật cho tồn kho khi nhiều đơn hàng cạnh tranh.** Tìm theo `@stock:[1 +inf]` chỉ phục vụ discovery; bước đặt hàng phải kiểm tra và trừ tồn kho bằng transaction nghiệp vụ có thẩm quyền.
+**Never use a Search index as the source of truth for inventory during concurrent checkout.** Querying `@stock:[1 +inf]` is only for discovery; actual ordering must check and decrement inventory in an authoritative business transaction.
 
-## 13. Redis Cluster, phân tán và multi-tenancy
+## 13. Redis Cluster, Distribution, and Multi-Tenancy
 
-### 13.1. JSON key và Search index không có cùng semantics như một transaction
+### 13.1. JSON Keys and Search Indexes Do Not Share Transaction Semantics
 
-`JSON.GET`/`JSON.SET` thường thao tác một key. Search index có thể truy vấn nhiều tài liệu trải trên nhiều key và, trong các bản phân phối Search có hỗ trợ clustering, có cơ chế tìm kiếm phân tán tương ứng.
+`JSON.GET`/`JSON.SET` typically operate on one key. A Search index queries across many documents and keys and, in Search distributions supporting clustering, uses its distributed search mechanism.
 
-**Không suy rằng một Redis Cluster chỉ vì hỗ trợ `JSON.GET` sẽ tự hỗ trợ index phân tán.** Cần kiểm tra bản phân phối, topology và cách triển khai Search/Query Engine ở môi trường thực tế.
+**Never assume a Redis Cluster supporting `JSON.GET` automatically supports distributed Search indexes.** Verify the distribution, topology, and Search/Query Engine deployment in your actual environment.
 
-Các lưu ý:
+Considerations:
 
-- Engine phải được triển khai tương thích với topology shard/cluster hiện có.
-- Các chỉ mục được quản lý theo cơ chế Search của bản phân phối, không đơn thuần là một Redis key để `GET`.
-- Tải tìm kiếm có thể phân tán hoặc tạo hotspot tùy dữ liệu, index, query và shard.
-- Khi failover/resharding, cần kiểm tra khả năng khôi phục index, thời gian sẵn sàng và tính đầy đủ của kết quả.
-- Dùng cùng client cluster/endpoint mà ứng dụng sẽ sử dụng; không thử trên node standalone rồi suy ra toàn cụm.
+- The engine must be deployed compatibly with the shard/cluster topology.
+- Indexes are managed by the distribution's Search subsystem, not as simple Redis keys you can `GET`.
+- Search load can either fan out or create hotspots depending on data, indexes, queries, and shards.
+- During failover/resharding, verify index recovery, availability time, and result completeness.
+- Test using the exact cluster client/endpoint the application will use; never test on standalone and extrapolate to a cluster.
 
-### 13.2. Prefix và tenant isolation
+### 13.2. Prefixes and Tenant Isolation
 
-Ví dụ tổ chức key:
+Example key organization:
 
 ~~~text
 app:tenant:t42:products:p101
@@ -569,33 +569,33 @@ app:tenant:t42:products:p102
 app:tenant:t77:products:p201
 ~~~
 
-Nếu tạo index với prefix `app:tenant:`, index có thể bao gồm tài liệu từ **nhiều tenant**. Lọc bằng field `tenantId` trong query có thể không đủ cho ranh giới bảo mật nếu ứng dụng quên filter, đặc biệt khi user có thể gửi query phức tạp.
+Creating an index with prefix `app:tenant:` includes documents from **multiple tenants**. Filtering by a `tenantId` field in queries may be insufficient as a security boundary if the application ever omits the filter, especially when users influence complex queries.
 
-Với dữ liệu cần cô lập mạnh, cân nhắc phân vùng namespace/index theo tenant, quyền lệnh/key, cơ chế authorization ở application gateway và database/network isolation theo yêu cầu. **Không dùng chỉ một điều kiện TAG trong query làm cơ chế bảo vệ duy nhất** cho dữ liệu nhạy cảm.
+For strict isolation, consider per-tenant namespaces/indexes, command/key permissions, application-gateway authorization, and database/network isolation as required. **Never rely on a single query TAG condition as the sole security boundary** for sensitive data.
 
-### 13.3. Không dùng query string làm ACL
+### 13.3. Never Use Query Strings as ACLs
 
-Đầu vào API có thể chứa ký tự đặc biệt của Search query language. Ví dụ một giá trị `category` chưa kiểm tra có thể thay đổi ý nghĩa biểu thức truy vấn nếu ghép thẳng:
+API inputs may contain Search query language special characters. For example, an unvalidated `category` string can alter query logic if concatenated directly:
 
 ~~~text
 query = "@category:{" + userInput + "}"
 ~~~
 
-Thay vào đó:
+Instead:
 
-- Áp dụng whitelist cho enum category/brand khi có thể.
-- Validate numeric min/max và giới hạn chúng theo nghiệp vụ.
-- Escape hoặc tham số hóa input theo API/query dialect mà engine/client hỗ trợ.
-- Áp dụng kiểm tra quyền tenant và quyền xem tài liệu **ngoài** query text.
-- Giới hạn độ dài query, số filter, page size và thời gian xử lý.
+- Apply allowlists for category/brand enums whenever possible.
+- Validate numeric min/max bounds against business limits.
+- Escape or parameterize inputs using APIs/query dialects supported by your engine/client.
+- Enforce tenant and document permissions **outside** the query text.
+- Bound query length, filter count, page size, and execution timeouts.
 
-Thậm chí query được escape đúng vẫn có thể gây tải lớn nếu cho phép wildcard rộng hoặc phân trang sâu. Phải kiểm soát cả tài nguyên, không chỉ cú pháp.
+Even properly escaped queries can impose heavy load if broad wildcards or deep pagination are allowed. Control resource consumption, not just syntax.
 
-## 14. Java/Jedis: tích hợp tìm kiếm có kiểm soát
+## 14. Java/Jedis: Controlled Search Integration
 
-### 14.1. Client Java phải có cả API và server capability
+### 14.1. Java Clients Require Both API Support and Server Capability
 
-Với Java, có thể dùng Jedis hoặc một thư viện Redis tương thích cung cấp các API Search. Chữ ký cụ thể thay đổi theo phiên bản; ví dụ sau dùng **mẫu API quen thuộc** của Jedis Search:
+In Java, you can use Jedis or a compatible Redis library offering Search APIs. Exact signatures change across versions; the example below uses a **familiar Jedis Search API pattern**:
 
 ~~~java
 import redis.clients.jedis.Jedis;
@@ -606,7 +606,7 @@ public class ProductSearchExample {
     private static final String INDEX = "idx:lab:products:v1";
 
     public static void main(String[] args) {
-        // Chỉ chạy khi Redis server thật sự hỗ trợ FT.SEARCH và đã tạo INDEX.
+        // Run only when Redis server supports FT.SEARCH and INDEX exists.
         try (Jedis jedis = new Jedis("127.0.0.1", 6379)) {
             String expression =
                 "@category:{keyboard} @price:[0 2000000] @stock:[1 +inf]";
@@ -615,26 +615,26 @@ public class ProductSearchExample {
             SearchResult result = jedis.ftSearch(INDEX, query);
 
             System.out.println("Matched: " + result.getTotalResults());
-            // Duyệt tài liệu theo API của Jedis version đang dùng,
-            // chỉ lấy field cần cho DTO, không mặc định mọi field luôn tồn tại.
+            // Iterate documents using your Jedis version's API,
+            // extract only fields needed for DTO, never assume all fields always exist.
         }
     }
 }
 ~~~
 
-**Lưu ý phiên bản:** package, overload, lớp `Query`, kiểu result và API trong Jedis có thể khác giữa các thế hệ thư viện. Đoạn trên minh họa luồng truy vấn, không phải một cam kết biên dịch cho mọi version. Cần đối chiếu dependency thực tế và chạy integration test với Redis có Search.
+**Version note:** packages, overloads, `Query` methods, result types, and Jedis APIs vary across library generations. This snippet shows the query flow, not a compilation guarantee across every version. Check your actual dependency and run integration tests against a Search-enabled Redis instance.
 
-Nếu server thiếu Search, thêm dependency có API `ftSearch` **không xử lý được** lỗi `unknown command 'FT.SEARCH'`.
+If the server lacks Search, adding a dependency with `ftSearch` **will not fix** `unknown command 'FT.SEARCH'`.
 
-### 14.2. Không ghép dữ liệu người dùng trực tiếp vào query
+### 14.2. Never Concatenate Raw User Data Into Queries
 
-Ví dụ ứng dụng nhận `category` và `maxPriceVnd`:
+Suppose the application receives `category` and `maxPriceVnd`:
 
 ~~~java
-String category = requestCategory; // Đầu vào từ API: phải validate.
+String category = requestCategory; // API input: must be validated.
 long maxPriceVnd = requestMaxPrice;
 
-// Chỉ dùng enum/whitelist có sẵn để tránh query injection.
+// Use enum/allowlist to prevent query injection.
 if (!java.util.Set.of("keyboard", "mouse", "monitor")
         .contains(category)) {
     throw new IllegalArgumentException("Invalid category");
@@ -648,13 +648,13 @@ String expression = "@category:{" + category
     + "} @price:[0 " + maxPriceVnd + "]";
 ~~~
 
-Mẫu whitelist giúp ví dụ đơn giản; với tìm kiếm TEXT tự do hoặc TAG có ký tự đặc biệt, phải dùng escape/parameter binding phù hợp engine/client, không áp dụng một quy tắc escape tự phát cho mọi trường.
+Allowlisting keeps this example simple; for free-form `TEXT` searches or `TAG` values with special characters, use engine/client-supported escaping or parameter binding instead of ad-hoc custom escaping rules.
 
-Nên giới hạn query complexity, timeout, page size, số lượng kết quả và log tránh dữ liệu nhạy cảm. Kết quả Search phải được kiểm soát quyền truy cập trước khi trả tới người dùng.
+Cap query complexity, timeouts, page sizes, and result counts, and keep sensitive data out of logs. Filter Search results through authorization checks before returning them to users.
 
-### 14.3. DTO và lớp truy cập dữ liệu
+### 14.3. DTOs and Data Access Layer
 
-Một kiến trúc Java hợp lý:
+A clean Java architecture:
 
 ~~~text
 ProductSearchService
@@ -672,44 +672,44 @@ ProductSearchService
     +-- returnPaginatedResponse()
 ~~~
 
-Nếu application chỉ cần danh sách sản phẩm, hãy tạo DTO tối thiểu như `id`, `name`, `price`. Không serialize toàn bộ dữ liệu nội bộ vào API chỉ vì index có field đó.
+If the application only needs a product summary list, construct a minimal DTO such as `id`, `name`, and `price`. Do not serialize internal fields into the API solely because the index contains them.
 
-Đối với product detail, có thể gọi `JSON.GET` theo key. Phải xử lý key không còn hoặc thay đổi trong khoảng giữa search và lookup.
+For product details, you can call `JSON.GET` by key. Handle keys that expired or changed between search and lookup.
 
-## 15. Khi thiếu JSON hoặc Search: phương án thay thế
+## 15. When JSON or Search Is Unavailable: Alternatives
 
-Không phải lúc nào cũng cần Search. Lựa chọn tùy khả năng server và mẫu truy cập:
+Search is not always necessary. Options depend on server capabilities and access patterns:
 
-| Khả năng thực tế | Phương án khả thi | Đánh đổi |
+| Actual capability | Viable option | Trade-offs |
 |---|---|---|
-| Chỉ có Redis core String | Lưu JSON text bằng `SET`/`GET`; tìm theo ID hoặc index riêng do ứng dụng quản lý | Không có tìm full-text theo field trên server |
-| Có Redis Hash | Lưu field phẳng; tạo Set/Sorted Set chỉ mục thủ công theo category/price khi thật sự cần | Phải duy trì tính nhất quán giữa data và secondary keys |
-| Có RedisJSON nhưng không Search | Dùng `JSON.SET`/`JSON.GET` theo key, tạo danh sách ID từ nguồn chính | Không có `FT.SEARCH` trên tài liệu |
-| Có Search nhưng không có `ON JSON` | Có thể index Hash khi bản phân phối hỗ trợ, hoặc chọn schema khác | Không dùng trực tiếp JSONPath như minh họa |
-| Có cả JSON và Search | Dùng `FT.CREATE ON JSON` với schema có kiểm soát | Tốn index RAM, CPU và chi phí vận hành |
-| Nhu cầu truy vấn/transaction phức tạp | Database/search engine phù hợp làm nguồn chính | Cần đồng bộ cache/search và quản trị dữ liệu |
+| Core Redis Strings only | Store JSON text via `SET`/`GET`; look up by ID or app-managed indexes | No server-side field full-text search |
+| Redis Hash available | Store flat fields; build manual Set/Sorted Set indexes by category/price only if truly needed | Must keep data and secondary index keys consistent |
+| RedisJSON without Search | Use `JSON.SET`/`JSON.GET` by key; retrieve ID lists from primary store | No `FT.SEARCH` over documents |
+| Search without `ON JSON` | Index Hashes if supported by distribution, or adjust schema | Cannot index JSONPaths directly as shown |
+| Both JSON and Search | Use `FT.CREATE ON JSON` with bounded schemas | Costs index RAM, CPU, and operational effort |
+| Complex query/transaction needs | Use an appropriate database/search engine as primary store | Requires cache/search sync and data governance |
 
-**Index thủ công trên Redis Set** ví dụ một Set `category:keyboard:product-ids` có thể trả các ID keyboard chính xác, nhưng filter giá sẽ phải dùng thêm Sorted Set hoặc hệ thống query khác. Mỗi lần update category/price phải cập nhật cả dữ liệu và chỉ mục, cần transaction hoặc reconciliation; Redis không tự đồng bộ những key thủ công đó.
+**Manual indexes on Redis Sets**, such as a Set `category:keyboard:product-ids`, can return keyboard IDs accurately, but price filtering requires an extra Sorted Set or another query mechanism. Every update to category/price must update both data and index keys via transactions or reconciliation; Redis does not keep manual index keys synchronized automatically.
 
-Nếu ứng dụng cần truy vấn rất nhiều điều kiện, facets, relevance ranking, ngôn ngữ đa dạng hoặc phân tích dữ liệu phức tạp, nên đánh giá công cụ tìm kiếm chuyên dụng hoặc database phù hợp thay vì cố mô phỏng đầy đủ bằng `SCAN`/Set.
+If the application requires complex multi-filter queries, facets, relevance ranking, rich multilingual analysis, or complex analytics, evaluate a dedicated search engine or database instead of emulating everything via `SCAN`/Sets.
 
-**Không chuyển sang quét `SCAN` toàn bộ key mỗi request** như một fallback âm thầm. Với dữ liệu lớn, cách này dễ gây p99 cao và phản hồi không nhất quán trong lúc key đang thay đổi.
+**Never fall back silently to `SCAN` across all keys on every request.** At scale, this produces high p99 latency and inconsistent results while keys mutate.
 
-## 16. Chi phí index, giám sát và benchmark
+## 16. Index Cost, Monitoring, and Benchmarking
 
-### 16.1. Vì sao Search cần thêm RAM?
+### 16.1. Why Does Search Consume Extra RAM?
 
-Một JSON document nhỏ có thể tạo nhiều mục index:
+A single small JSON document can generate many index entries:
 
-- TEXT: từ/token, posting lists và các thông tin liên quan.
-- TAG: ánh xạ tag → tập tài liệu.
-- NUMERIC: cấu trúc hỗ trợ truy vấn khoảng và sắp xếp.
-- SORTABLE: metadata/phần lưu cần cho sắp xếp.
-- Metadata của index, tài liệu và đường dẫn.
+- `TEXT`: terms/tokens, posting lists, and related structures.
+- `TAG`: tag → document set mappings.
+- `NUMERIC`: structures supporting range queries and sorting.
+- `SORTABLE`: extra metadata/storage needed for sorting.
+- Index, document, and path metadata.
 
-Do đó, chi phí tổng hệ thống không chỉ là byte JSON. Khi thêm index nhiều field, tổng RAM có thể tăng đáng kể so với chỉ lưu String JSON. Không có quy tắc cố định “index chỉ tốn 10% kích thước JSON” cho mọi workload.
+Thus total system memory is never just JSON bytes. Adding many indexed fields can increase total RAM substantially compared to storing String JSON alone. There is no universal rule like “an index only adds 10% of JSON size” across all workloads.
 
-Các phép đo hữu ích:
+Useful measurements:
 
 ~~~redis
 FT.INFO idx:lab:products:v1
@@ -719,64 +719,64 @@ INFO clients
 SLOWLOG GET 10
 ~~~
 
-`FT.INFO` cung cấp thống kê của index theo engine; `INFO memory` là bộ nhớ Redis instance; `SLOWLOG` ghi những lệnh vượt ngưỡng thời gian thực thi trên server, **không gồm** toàn bộ thời gian chờ pool/mạng phía Java.
+`FT.INFO` reports engine index statistics; `INFO memory` reports Redis instance memory; `SLOWLOG` records server commands exceeding the execution-time threshold, **excluding** Java connection-pool wait and network time.
 
-### 16.2. Benchmark theo workload thực tế
+### 16.2. Benchmarking Against Realistic Workloads
 
-| Nhóm chỉ số | Ví dụ kiểm tra |
+| Metric group | Example checks |
 |---|---|
-| Số tài liệu | 10.000, 100.000, 1.000.000 JSON docs với phân bố size đại diện |
-| Index size | RAM và metadata sau khi tạo schema tối thiểu, rồi thêm từng field |
-| Thời gian build | Thời gian index sẵn sàng, tiến độ và lỗi khi quét dữ liệu cũ |
-| Query latency | p50/p95/p99 cho TAG, NUMERIC, TEXT, sort, aggregate |
-| Chi phí ghi | Throughput/latency `JSON.SET` khi có và không có index |
-| Network | Bytes trả về với `RETURN` hẹp so với cả document |
-| TTL/lifecycle | Kết quả khi key hết hạn/xóa, write trong lúc tạo index |
-| Cluster | Phân bố query và dữ liệu theo shard, failover/resharding |
-| Resource limit | Memory pressure, eviction, timeout, slow query |
-| Độ chính xác | So sánh Search với nguồn dữ liệu thật, xử lý missing/error |
+| Document count | 10,000, 100,000, 1,000,000 JSON docs with representative size distribution |
+| Index size | RAM and metadata after creating minimal schema, then adding fields one by one |
+| Build time | Time until index ready, progress, and errors scanning existing data |
+| Query latency | p50/p95/p99 for TAG, NUMERIC, TEXT, sort, and aggregate |
+| Write cost | `JSON.SET` throughput/latency with vs. without the index |
+| Network | Bytes returned with narrow `RETURN` vs. full documents |
+| TTL/lifecycle | Behavior when keys expire/delete, or writes happen during index build |
+| Cluster | Query and data distribution across shards, failover/resharding |
+| Resource limits | Memory pressure, eviction, timeouts, slow queries |
+| Accuracy | Cross-check Search vs. primary data source, missing/error handling |
 
-Đo với cùng bộ dữ liệu và cùng query trên môi trường đại diện. Nếu thêm index giúp search từ vài giây xuống hàng chục mili giây nhưng làm chậm đáng kể các luồng ghi nóng, cần đánh giá **tổng workload**, không chỉ một con số latency đẹp.
+Benchmark with the same dataset and queries in a representative environment. If adding an index speeds up search from seconds to tens of milliseconds yet severely slows hot write paths, evaluate **the entire workload**, not one flattering latency number.
 
-### 16.3. Điều kiện để coi index “đã sẵn sàng”
+### 16.3. Criteria for Considering an Index “Ready”
 
-Một kế hoạch rollout có thể quy định:
+A rollout plan may require:
 
-1. Server và ACL hỗ trợ đầy đủ lệnh cần thiết.
-2. Index v2 đã được tạo, không còn công việc backfill đáng kể và không có indexing error chưa xử lý.
-3. Số tài liệu và query mẫu được đối chiếu với nguồn JSON/database.
-4. p95/p99, RAM, ghi/đọc và replication trong ngưỡng.
-5. Các truy vấn quan trọng (TAG/NUMERIC/TEXT, sort, JSONPath) có integration test PASS.
-6. Có feature flag chuyển query về index cũ hoặc phương án tạm khi thiếu khả năng.
-7. Kế hoạch rollback không yêu cầu xóa dữ liệu nguồn.
+1. Server and ACLs fully support all required commands.
+2. Index v2 is created, with no substantial backfill remaining and no unresolved indexing errors.
+3. Document counts and sample queries reconcile against JSON/database sources.
+4. p95/p99, RAM, read/write throughput, and replication stay within thresholds.
+5. Critical queries (TAG/NUMERIC/TEXT, sort, JSONPath) pass integration tests.
+6. A feature flag can switch queries back to the old index or interim fallback if capabilities are missing.
+7. The rollback plan does not require deleting source data.
 
-Không đồng nhất “lệnh `FT.CREATE` trả OK” với “index đã được xây đầy đủ và ứng dụng có thể dựa vào kết quả”.
+Never equate “`FT.CREATE` returned OK” with “the index is fully built and ready for production traffic”.
 
-## 17. Lỗi thường gặp và chẩn đoán
+## 17. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | Check |
 |---|---|---|
-| `unknown command 'FT.CREATE'` | Server không có Search hoặc nhầm endpoint/proxy | `COMMAND INFO FT.CREATE`, kiểm tra bản phân phối |
-| `unknown command 'JSON.SET'` | Server không hỗ trợ JSON | Kiểm tra JSON capability độc lập với Search |
-| `NOPERM` | ACL không cho phép lệnh/index/key | Kiểm tra chính sách quyền, không mặc định thiếu module |
-| `Unknown Index name` | Sai tên index, chưa tạo hoặc nối nhầm Redis | `FT.INFO`, endpoint và config ứng dụng |
-| Query trả 0 dù JSON.GET có dữ liệu | Prefix/index/schema/path sai, document chưa được index, lọc sai | `FT.INFO`, kiểm tra document và field type |
-| Search trả ít tài liệu hơn dự kiến khi vừa FT.CREATE | Index backfill chưa xong hoặc có lỗi index | Theo dõi tiến độ và index errors |
-| `@price:[...]` không khớp | Field chưa index NUMERIC, giá lưu dạng String/null, nhầm đơn vị | Kiểm tra JSON schema và index |
-| `@category:{...}` không khớp | TAG thiếu/khác chuẩn, special characters không escape | Kiểm tra alias, document, giá trị tag |
-| Tìm tiếng Việt có dấu không như kỳ vọng | Tokenization/normalization/analyzer không phù hợp | Test ngôn ngữ thực tế và cấu hình Search |
-| Kết quả phân trang trùng/thiếu | Sort không ổn định hoặc tài liệu cập nhật giữa các trang | Thiết kế sort/pagination và SLA consistency |
-| Key trong kết quả Search đã hết hạn khi GET | Race giữa search và đọc chi tiết | Xử lý nil/missing và refresh |
-| Index chiếm nhiều RAM | Quá nhiều field, TEXT dài, SORTABLE, nhiều index chồng nhau | `FT.INFO`, benchmark schema tối thiểu |
-| `FT.DROPINDEX ... DD` làm mất tài liệu | Dùng biến thể xóa kèm documents | Không dùng DD nếu chỉ cần bỏ index |
-| Staging chạy, production không | Khác image, gói tính năng, ACL hoặc topology | Capability check cho từng environment |
-| Kết quả trả dữ liệu tenant khác | Index/prefix quá rộng, thiếu authorization | Rà soát ranh giới tenant và quyền ở ứng dụng |
+| `unknown command 'FT.CREATE'` | Server lacks Search or wrong endpoint/proxy | `COMMAND INFO FT.CREATE`, check distribution |
+| `unknown command 'JSON.SET'` | Server lacks JSON support | Check JSON capability independently of Search |
+| `NOPERM` | ACL disallows command/index/key | Check permission policy; do not assume missing module |
+| `Unknown Index name` | Wrong index name, not created, or connected to wrong Redis | `FT.INFO`, endpoint, and app config |
+| Query returns 0 despite `JSON.GET` finding data | Wrong prefix/index/schema/path, document not indexed yet, wrong filter | `FT.INFO`, check document and field types |
+| Search returns fewer documents right after `FT.CREATE` | Backfill incomplete or indexing errors occurred | Monitor indexing progress and errors |
+| `@price:[...]` fails to match | Field not indexed NUMERIC, stored as String/null, wrong unit | Inspect JSON schema and index definition |
+| `@category:{...}` fails to match | Missing/non-normalized TAG, unescaped special characters | Check alias, document, and tag value |
+| Accented Vietnamese search behaves unexpectedly | Tokenization/normalization/analyzer mismatch | Test real Vietnamese terms and Search config |
+| Pagination duplicates/skips items | Unstable sort or documents mutated between pages | Design stable sort/pagination and consistency SLA |
+| Key from Search expired by the time `JSON.GET` runs | Race between search and detail lookup | Handle nil/missing and refresh |
+| Index consumes excessive RAM | Too many fields, long TEXT, SORTABLE, overlapping indexes | `FT.INFO`, benchmark minimal schema |
+| `FT.DROPINDEX ... DD` wipes documents | Used drop variant that deletes documents | Never pass `DD` when only removing the index |
+| Works in staging, fails in production | Different image, feature plan, ACLs, or topology | Run capability checks per environment |
+| Results leak another tenant's data | Overbroad index/prefix, missing authorization | Review tenant boundaries and app-layer permissions |
 
-## 18. Bài thực hành
+## 18. Hands-On Exercises
 
-Chỉ thực hiện trên Redis **dành riêng cho thực hành** và prefix `app:lab:`. Các bài có lệnh `FT.CREATE`/`FT.DROPINDEX` cần server có cả JSON và Search; không tự cài module hoặc bật tính năng trên production.
+Run only on a **dedicated practice Redis** and the `app:lab:` prefix. Exercises using `FT.CREATE`/`FT.DROPINDEX` require a server with both JSON and Search; never install modules or toggle features in production.
 
-### Bài 1 — Kiểm tra khả năng
+### Exercise 1 — Capability Check
 
 ~~~redis
 PING
@@ -788,15 +788,15 @@ COMMAND INFO FT.AGGREGATE
 MODULE LIST
 ~~~
 
-**Yêu cầu:** ghi lại lệnh nào hoạt động với tài khoản hiện tại và phân loại `unknown command`, `NOPERM`, server thiếu tính năng hay thiếu quyền introspection. Giải thích vì sao chỉ có `JSON.GET` chưa đủ chứng minh Search được hỗ trợ.
+**Task:** record which commands work for the current account and distinguish `unknown command`, `NOPERM`, missing server feature, and missing introspection permission. Explain why having `JSON.GET` alone does not prove Search is supported.
 
-### Bài 2 — Lưu JSON và tạo index
+### Exercise 2 — Store JSON and Create Index
 
-Dùng năm sản phẩm ở phần 5, sau đó tạo index `idx:lab:products:v1` bằng `FT.CREATE ... ON JSON` ở phần 6.
+Use the five products from Section 5, then create index `idx:lab:products:v1` with `FT.CREATE ... ON JSON` from Section 6.
 
-**Yêu cầu:** đọc `FT.INFO`, xác nhận index ghi nhận đủ tài liệu sau khi build ổn định. Giải thích tác dụng của `PREFIX`, `SCHEMA`, JSONPath, alias và `SORTABLE`.
+**Task:** inspect `FT.INFO` and verify the index registers all documents once build settles. Explain the roles of `PREFIX`, `SCHEMA`, JSONPath, alias, and `SORTABLE`.
 
-### Bài 3 — Lọc category và giá
+### Exercise 3 — Filter by Category and Price
 
 ~~~redis
 FT.SEARCH idx:lab:products:v1 "@category:{keyboard}" LIMIT 0 10 DIALECT 2
@@ -804,15 +804,15 @@ FT.SEARCH idx:lab:products:v1 "@category:{keyboard} @price:[0 2000000]" LIMIT 0 
 FT.SEARCH idx:lab:products:v1 "@category:{keyboard} @stock:[1 +inf]" LIMIT 0 10 DIALECT 2
 ~~~
 
-**Yêu cầu:** xác định các ID được trả về theo dữ liệu mẫu. Giải thích vì sao lọc bằng TAG/Numeric không cần tải mọi JSON về Java; so sánh với `JSON.GET` theo key.
+**Task:** identify the returned IDs on the sample data. Explain why filtering by TAG/Numeric avoids downloading all JSONs to Java; contrast with key-based `JSON.GET`.
 
-### Bài 4 — Sắp xếp và giới hạn phản hồi
+### Exercise 4 — Sorting and Limiting Responses
 
-Thực hiện query category keyboard có `SORTBY price ASC`, `LIMIT 0 2` và `RETURN` chỉ ba field name/price/brand.
+Run the keyboard category query with `SORTBY price ASC`, `LIMIT 0 2`, and `RETURN` for only name/price/brand.
 
-**Yêu cầu:** so sánh phản hồi với `FT.SEARCH` mặc định và ghi nhận vấn đề phân trang khi một sản phẩm đổi giá trong lúc truy vấn.
+**Task:** compare the reply with default `FT.SEARCH` and note the pagination hazard when a product changes price mid-query.
 
-### Bài 5 — Cập nhật JSON sau khi index
+### Exercise 5 — Updating JSON After Indexing
 
 ~~~redis
 JSON.SET app:lab:products:p101 $.price 1750000
@@ -820,11 +820,11 @@ FT.SEARCH idx:lab:products:v1 "@price:[1700000 1800000]" LIMIT 0 10 DIALECT 2
 JSON.GET app:lab:products:p101 $.price
 ~~~
 
-**Yêu cầu:** giải thích vì sao thay field JSON cần được phản ánh trong index; cách xử lý khi index mới đang backfill hoặc đã xảy ra race giữa query và lookup.
+**Task:** explain why JSON field updates must be reflected in the index, and how to handle an index still backfilling or races between query and lookup.
 
-### Bài 6 — Thiết kế index cho JSON lồng nhau
+### Exercise 6 — Designing an Index for Nested JSON
 
-Cho tài liệu:
+Given document:
 
 ~~~json
 {
@@ -837,37 +837,37 @@ Cho tài liệu:
 }
 ~~~
 
-Hãy chọn field TEXT/TAG/NUMERIC, alias và JSONPath phù hợp cho yêu cầu tìm theo tiêu đề, lọc cấp độ, khoảng giá và số người học tối thiểu. Nếu index tags array, trình bày điều kiện hỗ trợ multi-value của phiên bản và cách kiểm chứng.
+Choose appropriate TEXT/TAG/NUMERIC fields, aliases, and JSONPaths to support searching by title, filtering by level, price range, and minimum learners. If indexing the `tags` array, state the version's multi-value support requirements and how to verify them.
 
-### Bài 7 — Tình huống không hỗ trợ Search
+### Exercise 7 — Handling Missing Search Support
 
-Redis managed của dự án hỗ trợ `JSON.GET` nhưng trả `unknown command 'FT.SEARCH'`. Hãy đề xuất giải pháp dùng nguồn database/search engine hoặc index thủ công với Redis Set/Sorted Set cho query có phạm vi nhỏ.
+A project's managed Redis supports `JSON.GET` yet returns `unknown command 'FT.SEARCH'`. Propose solutions using a primary database/search engine or manual Redis Set/Sorted Set indexes for narrow-scope queries.
 
-**Yêu cầu:** nêu cách giữ dữ liệu và secondary index nhất quán, tránh `SCAN` toàn keyspace mỗi request, và không tự bật chức năng chưa được provider hỗ trợ.
+**Task:** describe how to keep data and secondary indexes consistent, avoid full-keyspace `SCAN` per request, and avoid attempting to enable features unsupported by the provider.
 
-### Bài 8 — Rollout schema v2 và rollback
+### Exercise 8 — Schema v2 Rollout and Rollback
 
-Cần thêm `rating`, thêm tag trong `tags[*]` và thay quy tắc tìm tiếng Việt. Hãy lập lộ trình tạo index v2, benchmark/index backfill, chạy canary, kiểm tra phân quyền tenant, đổi feature flag và thu hồi v1 bằng `FT.DROPINDEX` không kèm `DD`.
+You need to add `rating`, index tags inside `tags[*]`, and change Vietnamese text rules. Outline the roadmap to create index v2, benchmark/backfill, run canary traffic, verify tenant authorization, flip feature flags, and drop v1 using `FT.DROPINDEX` without `DD`.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Vì sao `JSON.GET key $.price` không đủ để tìm mọi key có giá dưới 2 triệu?
-2. RedisJSON và Redis Search có phải cùng một khả năng không? Khi nào cần cả hai?
-3. `FT.CREATE ... ON JSON` khác gì với việc `SET` chứa JSON text?
-4. Vai trò của `PREFIX`, `SCHEMA`, `AS` và `SORTABLE` là gì?
-5. Khi nào chọn field TAG, TEXT hoặc NUMERIC?
-6. `FT.SEARCH` có tự đảm bảo mọi tài liệu đang được backfill đều đã xuất hiện không?
-7. Cú pháp nào lọc `category = keyboard` và `price` trong khoảng 0–2 triệu?
-8. Vì sao giá VND nên lưu như số nguyên có đơn vị rõ ràng?
-9. `FT.SEARCH ... LIMIT` có bảo đảm phân trang ổn định khi giá/stock thay đổi không?
-10. Vì sao Search index không tự thực thi ranh giới tenant và quyền truy cập nghiệp vụ?
-11. Muốn index một trường lồng nhau như `specs.layout` cần khai báo gì?
-12. Trước khi index một JSON array nhiều giá trị, cần xác minh điều gì?
-13. Điều gì có thể xảy ra nếu key hết TTL sau khi Search nhưng trước `JSON.GET`?
-14. Redis Cluster core có JSON có đủ để khẳng định hỗ trợ Search phân tán không?
-15. `FT.DROPINDEX idx` khác gì với biến thể có `DD`?
-16. Vì sao chỉ số `redis_version` hoặc việc Jedis có API Search không chứng minh server hỗ trợ Search?
-17. Khi nào nên dùng database/search engine khác thay cho Redis Search?
-18. Những chỉ số nào cần đo khi thêm một index thứ cấp mới?
+1. Why is `JSON.GET key $.price` insufficient to find all keys priced under 2 million?
+2. Are RedisJSON and Redis Search the same capability? When do you need both?
+3. How does `FT.CREATE ... ON JSON` differ from storing JSON text via `SET`?
+4. What are the roles of `PREFIX`, `SCHEMA`, `AS`, and `SORTABLE`?
+5. When should you pick TAG, TEXT, or NUMERIC fields?
+6. Does `FT.SEARCH` guarantee all documents currently being backfilled already appear in results?
+7. What query syntax filters `category = keyboard` and `price` between 0 and 2 million?
+8. Why should VND prices be stored as integers with explicit units?
+9. Does `FT.SEARCH ... LIMIT` guarantee stable pagination when price/stock changes?
+10. Why don't Search indexes automatically enforce tenant boundaries and business access permissions?
+11. What declaration is required to index a nested field like `specs.layout`?
+12. Before indexing a multi-value JSON array, what must you verify?
+13. What can happen if a key's TTL expires after Search but before `JSON.GET`?
+14. Is having JSON in core Redis Cluster enough to claim distributed Search is supported?
+15. How does `FT.DROPINDEX idx` differ from the variant with `DD`?
+16. Why don't `redis_version` or Jedis having Search APIs prove the server supports Search?
+17. When should you use a dedicated database/search engine instead of Redis Search?
+18. Which metrics must be measured when adding a new secondary index?
 
-**Ghi nhớ:** RedisJSON giúp thao tác tài liệu **khi đã biết key**; Search/Query Engine giúp tìm **những key/tài liệu khớp điều kiện** thông qua index thứ cấp. Chỉ sử dụng `FT.CREATE ... ON JSON` khi **server, bản phân phối, quyền ACL và cú pháp được kiểm chứng**. Thiết kế index theo query thật, chọn đúng TEXT/TAG/NUMERIC, giới hạn prefix/tenant và phản hồi, kiểm soát chi phí RAM/ghi và vòng đời index. Search index không thay thế transaction, nguồn dữ liệu có thẩm quyền hoặc kiểm tra quyền; migration cần backfill, đối chiếu, feature flag và rollback không xóa tài liệu nguồn.
+**Key takeaway:** RedisJSON lets you manipulate documents **when you know the key**; Search/Query Engine lets you find **keys/documents matching criteria** via secondary indexes. Use `FT.CREATE ... ON JSON` only after **server, distribution, ACLs, and syntax are verified**. Design indexes around real queries, pick TEXT/TAG/NUMERIC appropriately, restrict prefixes/tenants and responses, budget RAM/write overhead, and manage index lifecycles. Search indexes do not replace transactions, authoritative data stores, or authorization checks; migrations require backfills, reconciliation, feature flags, and rollbacks that never delete source documents.

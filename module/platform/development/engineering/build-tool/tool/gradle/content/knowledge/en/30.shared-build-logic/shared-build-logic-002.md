@@ -1,47 +1,47 @@
-# Script plugin và giới hạn về kiểu, classpath, kiểm thử trong Gradle
+# Script Plugins and Their Limitations in Typing, Classpath, and Testing in Gradle
 
-## 1. Tổng quan: dùng lại build logic nhanh nhưng không phải plugin đóng gói hoàn chỉnh
+## 1. Overview: quick build logic reuse, not a fully packaged plugin
 
-Khi nhiều Java subprojects cùng phải dùng Java 17, encoding UTF-8, JUnit Platform, cùng quy tắc compiler và vài task tiện ích, cách đơn giản nhất là sao chép cùng một đoạn cấu hình vào nhiều file `build.gradle`. Tuy nhiên copy–paste gây **configuration drift**: module A được sửa nhưng module B dùng bản cũ; một rule có thể bị bỏ sót; CI và máy developer không còn đồng nhất.
+When multiple Java subprojects must all use Java 17, UTF-8 encoding, JUnit Platform, the same compiler rules, and a few utility tasks, the simplest approach is copying the same configuration snippet into multiple `build.gradle` files. However, copy-paste causes **configuration drift**: module A gets updated while module B uses the old copy; a rule can be missed; CI and developer machines are no longer consistent.
 
-Gradle cho phép tách đoạn Groovy DSL ra một file như `gradle/java-conventions.gradle` rồi áp dụng:
+Gradle allows extracting a Groovy DSL snippet into a file such as `gradle/java-conventions.gradle` and then applying it:
 
 ~~~groovy
 apply from: "$rootDir/gradle/java-conventions.gradle"
 ~~~
 
-File được áp dụng như trên gọi là **script plugin** hay **applied script plugin**. Nó phù hợp một đoạn build logic nhỏ, dùng trong cùng build hoặc để thử nhanh ý tưởng. Nhưng nó **không tương đương** với **precompiled script plugin** hoặc **binary plugin** về mặt định danh plugin, compile-time typing, classpath management, testing và khả năng tái sử dụng/đóng gói.
+A file applied this way is called a **script plugin** or **applied script plugin**. It suits a small piece of build logic used within the same build or for quickly testing an idea. However, it is **not equivalent** to a **precompiled script plugin** or a **binary plugin** in terms of plugin identity, compile-time typing, classpath management, testing, and reusability/packaging.
 
-Bài này thuộc nhóm **Build logic dùng chung** của **Build Tool Gradle**. Trọng tâm là ba giới hạn được nêu trong đề bài:
+This article belongs to the **Shared Build Logic** group of **Gradle Build Tool**. It focuses on the three limitations stated in the topic:
 
-- **Giới hạn về kiểu (typing):** Groovy DSL dynamic resolution, thiếu API/plugin extension type được đóng gói thành một hợp đồng ổn định; Kotlin DSL applied script plugins không nhận type-safe model accessors tự động.
-- **Giới hạn về classpath:** tập các plugin/classes có sẵn cho script phải đến từ Gradle API, plugin/buildscript resolution hoặc build logic đúng scope; dependency của Java application không tự trở thành dependency để biên dịch/chạy build script.
-- **Giới hạn về kiểm thử:** script plugin không mặc định là một project plugin có test suite/plugin-under-test classpath riêng; cần kiểm thử bằng Gradle build fixture hoặc chuyển sang convention/binary plugin và Gradle TestKit.
+- **Typing limitations:** Groovy DSL dynamic resolution, lacking an API/plugin extension type packaged into a stable contract; Kotlin DSL applied script plugins do not receive type-safe model accessors automatically.
+- **Classpath limitations:** the set of plugins/classes available to a script must come from the Gradle API, plugin/buildscript resolution, or properly scoped build logic; a Java application's dependencies do not automatically become dependencies for compiling/running build scripts.
+- **Testing limitations:** a script plugin is not by default a plugin project with its own test suite/plugin-under-test classpath; it must be tested using a Gradle build fixture or migrated to a convention/binary plugin with Gradle TestKit.
 
-Mục tiêu cuối bài: tạo được ví dụ Java 17 chạy thật với **hai modules**, dùng một script `apply from:` chung; hiểu thời điểm đánh giá script, phân biệt đường dẫn và scope, phát hiện classpath/type errors, viết test hồi quy cho build logic, rồi lựa chọn lúc nào nên chuyển sang precompiled convention plugin hoặc binary plugin.
+Goal by the end of the article: create a runnable Java 17 example with **two modules** sharing a common `apply from:` script; understand when the script is evaluated, distinguish paths and scopes, detect classpath/type errors, write regression tests for build logic, and decide when to migrate to a precompiled convention plugin or binary plugin.
 
-**Điều kiện môi trường:** Gradle Wrapper hợp lệ, Gradle version tương thích JDK 17, Java 17 toolchain có sẵn hoặc được cấp qua toolchain resolver, Maven Central truy cập được nếu dependencies chưa cache. Lệnh `./gradlew` dành cho Linux/macOS; PowerShell Windows thay bằng `.\gradlew.bat`. Các đoạn “trích đoạn” chỉ minh họa ý tưởng và không được coi là project hoàn chỉnh trừ khi ghi rõ.
+**Environment prerequisites:** a valid Gradle Wrapper, a Gradle version compatible with JDK 17, a Java 17 toolchain available or provisioned via a toolchain resolver, and Maven Central reachable if dependencies are not cached. `./gradlew` commands are for Linux/macOS; on Windows PowerShell, use `.\gradlew.bat`. Snippets labeled as excerpts only illustrate concepts and should not be treated as complete projects unless explicitly stated.
 
-## 2. Ba hình thức tái sử dụng build logic
+## 2. Three forms of build logic reuse
 
-| Tiêu chí | Script plugin `apply from:` | Precompiled script plugin | Binary plugin |
+| Criterion | Script plugin `apply from:` | Precompiled script plugin | Binary plugin |
 | --- | --- | --- | --- |
-| Nơi lưu | File `.gradle` hoặc `.gradle.kts` bất kỳ trong build | `buildSrc` hoặc included build như `build-logic/src/main/groovy`/`kotlin` | Plugin project chứa classes Java/Kotlin/Groovy |
-| Cách dùng | `apply from: '...'` | `plugins { id 'company.java-conventions' }` | `plugins { id 'company.java-conventions' }` |
-| Plugin ID độc lập | **Không** tự có chỉ vì tên file | Có, dựa trên tên script/package theo quy tắc | Có, đăng ký plugin ID qua metadata |
-| `plugins { }` bên trong file | **Không được hỗ trợ** | Có trong precompiled plugin script | Plugin class gọi `pluginManager.apply` |
-| Kiểu/libraries | DSL của script/classpath đang khả dụng; Groovy thường dynamic | Được Gradle biên dịch như plugin; build-logic classpath rõ hơn | Class/source compilation, public types/API được khai |
-| TestKit | Có thể black-box test file `apply from` bằng fixture | Có thể test plugin bằng ID trong build-logic test fixture | Có cơ chế plugin-under-test classpath/test lifecycle rõ |
-| Phát hành JAR/plugin | Không phải published plugin artifact | Có thể đóng gói, thường khuyến nghị dùng nội bộ | Phù hợp publish/chia sẻ giữa builds |
-| Nên chọn | One-off, chuyển tiếp, thử nghiệm nhỏ | Shared conventions nội bộ | Logic có type, extension, task custom, phân phối lâu dài |
+| Storage location | Any `.gradle` or `.gradle.kts` file in the build | `buildSrc` or included build like `build-logic/src/main/groovy`/`kotlin` | Plugin project containing Java/Kotlin/Groovy classes |
+| How it is applied | `apply from: '...'` | `plugins { id 'company.java-conventions' }` | `plugins { id 'company.java-conventions' }` |
+| Standalone Plugin ID | **Not** automatically created just from filename | Yes, derived from script name/package by convention | Yes, plugin ID registered via metadata |
+| `plugins { }` inside file | **Not supported** | Yes, inside precompiled plugin script | Plugin class calls `pluginManager.apply` |
+| Types/libraries | Script DSL/available classpath; Groovy is usually dynamic | Compiled by Gradle as a plugin; clearer build-logic classpath | Class/source compilation, declared public types/APIs |
+| TestKit | Can black-box test `apply from` file via fixture | Can test plugin by ID in build-logic test fixture | Clear plugin-under-test classpath/test lifecycle |
+| Publishing JAR/plugin | Not a published plugin artifact | Can be packaged, usually recommended for internal use | Suitable for publishing/sharing across builds |
+| When to choose | One-off, transitional, small experiments | Internal shared conventions | Logic with types, extensions, custom tasks, long-term distribution |
 
-**Quan trọng:** từ “script plugin” ở đây chỉ **applied script** `apply from:`, khác với **precompiled script plugin** có file đuôi `.gradle` nhưng nằm trong **plugin source set** và được Gradle biên dịch/đăng ký với ID. Một file `gradle/java-conventions.gradle` ở root **không tự trở thành** plugin ID `java-conventions`.
+**Important:** "script plugin" here refers to an **applied script** `apply from:`, distinct from a **precompiled script plugin** that has a `.gradle` extension but resides in a **plugin source set** and is compiled/registered by Gradle with an ID. A `gradle/java-conventions.gradle` file at the root **does not automatically become** plugin ID `java-conventions`.
 
-Tài liệu Gradle hiện đại đánh giá applied script plugins phù hợp tiện ích nhỏ/quick experiments hơn là nền tảng lâu dài cho production build logic phức tạp. Không có nghĩa mọi `apply from` đều “không chạy được”; vấn đề là maintainability, testing boundary, classpath và phát hiện lỗi càng khó khi logic lớn.
+Modern Gradle documentation views applied script plugins as suited for small utilities and quick experiments rather than a long-term foundation for complex production build logic. That does not mean every `apply from` "cannot run"; the issue is that maintainability, testing boundaries, classpath, and error detection become harder as logic grows.
 
-## 3. Cơ chế `apply from:` hoạt động ra sao?
+## 3. How does `apply from:` work?
 
-Xét:
+Consider:
 
 ~~~groovy
 // app/build.gradle
@@ -52,16 +52,16 @@ plugins {
 apply from: "$rootDir/gradle/java-conventions.gradle"
 ~~~
 
-Gradle đánh giá file được áp dụng như **một Gradle script gắn với target project**, ở đây là `:app`. Nội dung top-level của script dùng project model/context tương ứng để thêm tasks, cấu hình extension hoặc đăng ký callbacks. Nó không phải lời gọi một Java class method “copy/paste text” theo nghĩa lexical; Gradle biên dịch/evaluate script và áp cấu hình lên target.
+Gradle evaluates the applied file as **a Gradle script attached to the target project**, here `:app`. Top-level contents of the script use the corresponding project model/context to add tasks, configure extensions, or register callbacks. It is not a Java class method call or lexical "copy/paste text"; Gradle compiles/evaluates the script and applies its configuration to the target.
 
-### 3.1. Thời điểm configuration và execution
+### 3.1. Configuration and execution phases
 
-Hai giai đoạn chính:
+Two main phases:
 
-1. **Configuration:** Gradle đánh giá build scripts và applied scripts, đăng ký/configure tasks theo API. Trong các trường hợp Configuration Cache hit, phần cấu hình có thể được tái sử dụng thay vì đánh giá lại.
-2. **Execution:** Gradle chạy actions của các tasks được chọn theo task graph.
+1. **Configuration:** Gradle evaluates build scripts and applied scripts, registering/configuring tasks via APIs. On Configuration Cache hits, configuration work may be reused instead of re-evaluated.
+2. **Execution:** Gradle runs the actions of selected tasks according to the task graph.
 
-Ví dụ file applied script:
+Example applied script file:
 
 ~~~groovy
 tasks.register('sayFromScript') {
@@ -74,45 +74,45 @@ tasks.register('sayFromScript') {
 }
 ~~~
 
-Với target project, `tasks.register` cấu hình **một task provider** trong configuration phase. `logger.quiet(...)` nằm trong `doLast`, chỉ chạy khi task action thực thi. Không in log ở top-level chỉ để xác minh build luôn chạy: Configuration Cache có thể bỏ qua cấu hình trong lần sau.
+On the target project, `tasks.register` configures **a task provider** during the configuration phase. `logger.quiet(...)` is inside `doLast` and only runs when the task action executes. Do not print logs at the top level just to verify the build always runs: Configuration Cache may skip configuration on subsequent runs.
 
-Lệnh:
+Command:
 
 ~~~bash
 ./gradlew -q :app:sayFromScript
 ~~~
 
-dự kiến in:
+is expected to print:
 
 ~~~text
 script-plugin-ok
 ~~~
 
-Nếu cùng script được áp dụng ở `:core` và `:app`, hai project có **hai tasks riêng**: `:core:sayFromScript` và `:app:sayFromScript`. File chung chỉ mô tả **cùng quy ước**, không gộp task containers của modules.
+If the same script is applied in `:core` and `:app`, the two projects have **two separate tasks**: `:core:sayFromScript` and `:app:sayFromScript`. The shared file only describes **the same convention**, without merging the modules' task containers.
 
-### 3.2. Đường dẫn script: relative hay root?
+### 3.2. Script path: relative or root?
 
-Hai cú pháp phổ biến:
+Two common syntaxes:
 
 ~~~groovy
 apply from: 'gradle/java-conventions.gradle'
 ~~~
 
-và:
+and:
 
 ~~~groovy
 apply from: "$rootDir/gradle/java-conventions.gradle"
 ~~~
 
-Cú pháp thứ nhất dùng path tương đối theo cơ chế resolution của script/target context; trong multi-project build, nếu gọi trực tiếp ở `app/build.gradle` nó dễ trỏ tới location khác dự kiến. Cú pháp thứ hai chỉ rõ file nằm dưới root project, **phù hợp khi `:core` và `:app` dùng chung một file root/gradle**.
+The first syntax uses a relative path according to script/target context resolution; in a multi-project build, calling it directly in `app/build.gradle` can easily point to an unexpected location. The second syntax explicitly points to a file under the root project, **suitable when `:core` and `:app` share one file in root/gradle**.
 
-Đừng hard-code đường dẫn tuyệt đối như `C:\Users\dev\...` hoặc `/home/alice/...`: CI và máy đồng nghiệp sẽ không có path đó. Đừng dùng working directory hiện tại của shell làm hợp đồng; người dùng có thể chạy Wrapper từ nhiều thư mục.
+Do not hard-code absolute paths like `C:\Users\dev\...` or `/home/alice/...`: CI and teammates' machines will not have that path. Do not rely on the shell's current working directory as a contract; users can invoke the Wrapper from various directories.
 
-### 3.3. Scope nhận cấu hình
+### 3.3. Scope receiving configuration
 
-Script được `apply from` ở `:core` cấu hình `:core`, không tự áp dụng cho `:app`. Cần apply riêng trong từng module hoặc dùng convention plugin đúng scope.
+A script applied via `apply from` in `:core` configures `:core`; it does not automatically apply to `:app`. You must apply it separately in each module or use a properly scoped convention plugin.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 // core/build.gradle
@@ -130,13 +130,13 @@ plugins {
 apply from: "$rootDir/gradle/java-conventions.gradle"
 ~~~
 
-Hai file cùng tiêu thụ common script. Điều đó tốt hơn root script `subprojects { ... }` đụng trực tiếp mutable state của mọi subproject, nhưng khi lớn lên vẫn nên chuyển sang convention plugin để được type/classpath/test tooling đầy đủ.
+Both files consume the common script. This is better than a root `subprojects { ... }` script directly mutating every subproject's state, but as the build grows you should still migrate to a convention plugin to get full type/classpath/test tooling.
 
-### 3.4. Thứ tự áp dụng plugin quan trọng
+### 3.4. Plugin application order matters
 
-Nếu shared script cấu hình `java` extension, `JavaCompile` tasks hoặc `Test` tasks nhưng project chưa áp dụng Java plugin, model elements có thể chưa tồn tại.
+If a shared script configures the `java` extension, `JavaCompile` tasks, or `Test` tasks while the project has not yet applied the Java plugin, those model elements may not exist yet.
 
-Cách đơn giản: consumer build script áp dụng `java-library`/`application` trước khi `apply from`. Với script dùng ở nhiều loại project, có thể chờ Java plugin bằng:
+The simple approach: the consumer build script applies `java-library`/`application` before `apply from`. For scripts used across multiple project types, you can react to the Java plugin with:
 
 ~~~groovy
 pluginManager.withPlugin('java') {
@@ -146,28 +146,28 @@ pluginManager.withPlugin('java') {
 }
 ~~~
 
-`pluginManager.withPlugin('java')` đăng ký action cho sự kiện plugin `java` được áp dụng; nếu plugin đã áp dụng, callback có thể thực hiện ngay. `tasks.withType(...).configureEach` dùng configuration avoidance. Cách này tránh ép thực hiện `tasks.getByName('compileJava')` quá sớm.
+`pluginManager.withPlugin('java')` registers an action for when the `java` plugin is applied; if the plugin is already applied, the callback can execute immediately. `tasks.withType(...).configureEach` uses configuration avoidance. This avoids forcing early realization via `tasks.getByName('compileJava')`.
 
-Với project không có Java plugin, callback không cấu hình Java compile tasks. Nhưng nếu muốn **bắt buộc** module phải là Java, hãy apply plugin trong consumer hoặc fail với thông báo rõ ràng; không để chính sách áp dụng âm thầm sai loại project.
+For projects without the Java plugin, the callback does not configure Java compile tasks. However, if you want to **require** the module to be a Java project, apply the plugin in the consumer or fail with a clear message; do not let the policy silently skip the wrong project type.
 
-## 4. Những giới hạn về cú pháp plugin
+## 4. Limitations on plugin syntax
 
-### 4.1. Script plugin không dùng `plugins { }` DSL
+### 4.1. Script plugins cannot use the `plugins { }` DSL
 
-Đây là nội dung **không hợp lệ** trong file applied script:
+This is **invalid** inside an applied script file:
 
 ~~~groovy
-// KHÔNG dùng trong gradle/java-conventions.gradle áp bằng apply from:
+// DO NOT use inside gradle/java-conventions.gradle applied via apply from:
 plugins {
     id 'java-library'
 }
 ~~~
 
-Gradle `plugins { }` DSL được xử lý đặc biệt khi Gradle biên dịch/resolves plugin trong build scripts/precompiled scripts. Nó **không được phép trong applied script plugin**. Lỗi có thể chỉ đến việc plugins block chỉ được dùng ở những loại scripts phù hợp.
+Gradle's `plugins { }` DSL is handled specially when Gradle compiles/resolves plugins in build scripts and precompiled scripts. It is **not allowed in an applied script plugin**. Errors may indicate that the `plugins` block is only valid in appropriate script types.
 
-Hai chiến lược thay thế:
+Two alternative strategies:
 
-**A. Consumer khai plugin trong `build.gradle`**, applied script chỉ cấu hình:
+**A. Consumer declares the plugin in `build.gradle`**, and the applied script only configures it:
 
 ~~~groovy
 plugins {
@@ -177,29 +177,29 @@ plugins {
 apply from: "$rootDir/gradle/java-conventions.gradle"
 ~~~
 
-**B. Với core plugin đã nằm trong Gradle distribution**, applied script có thể dùng legacy application method:
+**B. For core plugins included in the Gradle distribution**, the applied script can use the legacy application method:
 
 ~~~groovy
 apply plugin: 'java-library'
 ~~~
 
-Tuy nhiên nếu script plugin bắt đầu áp nhiều plugins, quản lý third-party plugin versions, tạo extensions và custom tasks, đó là dấu hiệu nên chuyển sang **precompiled convention plugin** hoặc **binary plugin**.
+However, if a script plugin starts applying multiple plugins, managing third-party plugin versions, and creating extensions and custom tasks, that is a sign to switch to a **precompiled convention plugin** or **binary plugin**.
 
-### 4.2. `apply plugin:` không tương đương plugin resolution declaration
+### 4.2. `apply plugin:` is not a plugin resolution declaration
 
-Ví dụ:
+For example:
 
 ~~~groovy
 apply plugin: 'com.example.some-external-plugin'
 ~~~
 
-không khiến Gradle tự biết external plugin implementation version và nơi lấy JAR. Plugin phải **đã khả dụng trên classpath thích hợp** qua plugin/buildscript setup. Đây là nguyên nhân phổ biến của lỗi “Plugin with id ... not found”.
+does not automatically tell Gradle the external plugin implementation version or where to fetch the JAR. The plugin must **already be available on the appropriate classpath** via plugin/buildscript setup. This is a common cause of "Plugin with id ... not found" errors.
 
-Đối với third-party plugins, ưu tiên công khai version trong consumer build `plugins { id '...' version '...' }`, trong plugin management policy hoặc trong build-logic dependencies của convention plugin. Đừng copy một loạt `buildscript { repositories; dependencies }` riêng vào nhiều applied scripts rồi để mỗi script quyết định version của cùng plugin.
+For third-party plugins, prefer declaring versions in the consumer build `plugins { id '...' version '...' }`, in plugin management policy, or in the `build-logic` dependencies of a convention plugin. Do not copy `buildscript { repositories; dependencies }` blocks into multiple applied scripts and let each script decide the version of the same plugin.
 
-### 4.3. Precompiled script plugin thì khác
+### 4.3. Precompiled script plugins are different
 
-Trong build-logic convention plugin:
+In a `build-logic` convention plugin:
 
 ~~~groovy
 // build-logic/src/main/groovy/company.java-conventions.gradle
@@ -212,7 +212,7 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-File này **không được áp bằng `apply from:`** trong consumer. Nó nằm trong plugin source set được Gradle biên dịch và đăng ký ID, để consumer dùng:
+This file **is not applied via `apply from:`** in the consumer. It sits in the plugin source set compiled and registered with an ID by Gradle so consumers can use:
 
 ~~~groovy
 plugins {
@@ -220,13 +220,13 @@ plugins {
 }
 ~~~
 
-Hai đoạn có ngữ pháp giống Groovy DSL nhưng **lifecycle, packaging và classpath khác nhau**. Không di chuyển file applied script sang `build-logic/src/main/groovy` rồi giữ nguyên cả `apply from` và kỳ vọng có thêm plugin ID; cần thiết lập build-logic plugin project.
+Both snippets look like Groovy DSL syntax, but their **lifecycle, packaging, and classpath are different**. Do not move an applied script file into `build-logic/src/main/groovy` while keeping `apply from` and expecting a plugin ID as well; you need to set up the `build-logic` plugin project properly.
 
-## 5. Giới hạn về kiểu (types) và DSL
+## 5. Limitations on types and DSL
 
-### 5.1. Groovy dynamic resolution: tiện nhưng dễ lỗi runtime
+### 5.1. Groovy dynamic resolution: convenient but prone to runtime errors
 
-Trong Groovy DSL:
+In Groovy DSL:
 
 ~~~groovy
 tasks.withType(JavaCompile).configureEach {
@@ -234,30 +234,30 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-`JavaCompile` là Gradle task type, `options.encoding` là property được định nghĩa. Đây là cách tương đối rõ kiểu dù dùng Groovy.
+`JavaCompile` is a Gradle task type, and `options.encoding` is a defined property. This is relatively strongly typed even in Groovy.
 
-Nhưng nếu gõ sai:
+But if you make a typo:
 
 ~~~groovy
-// Sai tên property, chỉ để minh họa lỗi:
+// Wrong property name, to illustrate the error:
 tasks.withType(JavaCompile).configureEach {
     options.encodng = 'UTF-8'
 }
 ~~~
 
-Groovy có thể không phát hiện lỗi cho đến lúc callback được thực hiện trong configuration, dẫn đến `MissingPropertyException` hoặc lỗi DSL tương đương. Trong build lớn, lỗi có thể chỉ xuất hiện ở module dùng task/plugin tương ứng, không nhất thiết ở mọi `./gradlew help`.
+Groovy may not catch the error until the callback is executed during configuration, resulting in a `MissingPropertyException` or equivalent DSL error. In a large build, the error might only surface in a module that uses that task/plugin, not necessarily on every `./gradlew help`.
 
-**Cách giảm rủi ro ngay cả trước khi migration:** dùng task types như `JavaCompile`/`Test`, `tasks.named`/`configureEach`, Gradle public APIs và các test fixtures xác thực task properties. Tránh phụ thuộc vào dynamic methods chưa được document.
+**How to reduce risk even before migrating:** use task types like `JavaCompile`/`Test`, `tasks.named`/`configureEach`, Gradle public APIs, and test fixtures that verify task properties. Avoid relying on undocumented dynamic methods.
 
-### 5.2. Kotlin applied script không có type-safe model accessors
+### 5.2. Kotlin applied scripts lack type-safe model accessors
 
-Kotlin DSL được biết đến với `implementation(...)`, `java { ... }` và `tasks.test { ... }` type-safe accessors. Nhưng Gradle phân biệt:
+Kotlin DSL is known for `implementation(...)`, `java { ... }`, and `tasks.test { ... }` type-safe accessors. However, Gradle distinguishes:
 
-- **Main build script** có `plugins { }` được đánh giá tại thời điểm phù hợp: có type-safe accessors cho model elements từ plugins được apply ở plugins block.
-- **Precompiled script plugin**: cũng có cơ chế type-safe model accessors theo plugin source set và các quy tắc Gradle.
-- **Applied script plugin** `apply(from = "...gradle.kts")`: **không có type-safe model accessors tự động**.
+- **Main build script** with `plugins { }` evaluated at the appropriate time: gets type-safe accessors for model elements from plugins applied in the `plugins` block.
+- **Precompiled script plugin**: also gets type-safe model accessors per the plugin source set and Gradle rules.
+- **Applied script plugin** `apply(from = "...gradle.kts")`: **does not automatically get type-safe model accessors**.
 
-Ví dụ hướng xử lý bằng API có kiểu rõ trong **applied Kotlin script**, khi Java plugin đã được áp dụng và JavaPluginExtension type có sẵn:
+Example of using strongly typed APIs in an **applied Kotlin script** when the Java plugin has already been applied and the `JavaPluginExtension` type is available:
 
 ~~~kotlin
 import org.gradle.api.plugins.JavaPluginExtension
@@ -272,17 +272,17 @@ tasks.withType(JavaCompile::class.java).configureEach {
 }
 ~~~
 
-Đây là **đoạn minh họa Kotlin applied script**, không phải file `build.gradle.kts` hoàn chỉnh; consumer phải áp Java plugin trước và apply script đúng path. Nếu type cần import khác namespace, IDE/Gradle Kotlin compiler sẽ báo compile error; đừng “chữa” bằng một dynamic accessor vốn không tồn tại trong script plugin.
+This is an **illustrative Kotlin applied script snippet**, not a complete `build.gradle.kts` file; the consumer must apply the Java plugin first and apply the script at the right path. If a required type belongs to a different namespace, the IDE/Gradle Kotlin compiler will report a compile error; do not try to "fix" it with a dynamic accessor that does not exist in script plugins.
 
-### 5.3. Không có hợp đồng extension riêng chỉ nhờ tách file
+### 5.3. No dedicated extension contract just by splitting out a file
 
-Giả sử applied script đọc:
+Suppose an applied script reads:
 
 ~~~groovy
 def desiredJavaVersion = 17
 ~~~
 
-`desiredJavaVersion` là local script variable, **không phải** một extension mạnh kiểu do consumer sử dụng trong DSL. Nếu muốn mỗi module cấu hình:
+`desiredJavaVersion` is a local script variable, **not** a strongly typed extension for consumers to configure in DSL. If you want each module to configure:
 
 ~~~groovy
 teamJava {
@@ -291,14 +291,14 @@ teamJava {
 }
 ~~~
 
-nên định nghĩa một **extension class** có Gradle `Property<T>` hoặc `Provider<T>` rõ ràng trong plugin project, ví dụ binary plugin trong included build, rồi đăng ký với `extensions.create`. Groovy script vẫn có thể cấu hình extra properties hoặc tạo dynamic extension, nhưng thiếu một loại API ổn định có unit tests thường làm maintenance khó hơn.
+you should define an **extension class** with explicit Gradle `Property<T>` or `Provider<T>` properties in a plugin project, such as a binary plugin in an included build, and register it with `extensions.create`. Groovy scripts can still configure extra properties or create dynamic extensions, but lacking a stable typed API with unit tests usually makes maintenance harder.
 
-### 5.4. Custom Task types nên đặt ngoài script lớn
+### 5.4. Custom Task types should live outside large scripts
 
-Anti-pattern thường gặp:
+Common anti-pattern:
 
 ~~~groovy
-// Trích đoạn anti-pattern trong applied script:
+// Anti-pattern excerpt in an applied script:
 tasks.register('writeInfo') {
     doLast {
         file("$buildDir/info.txt").text = 'Hello'
@@ -306,13 +306,13 @@ tasks.register('writeInfo') {
 }
 ~~~
 
-Vấn đề: output được ghi từ action nhưng không được khai báo là `@OutputFile` hoặc task output; `file(...)`/`buildDir` truy cập project model trong execution có thể gây vấn đề với Configuration Cache trên Gradle hiện đại. Task cũng không có input `Property<String>`, không có cách kiểm thử riêng logic ghi file.
+Problems: the output is written by the action without being declared as `@OutputFile` or a task output; calling `file(...)`/`buildDir` accesses the project model during execution, which can break Configuration Cache in modern Gradle. The task also lacks a `Property<String>` input and has no isolated way to unit test the file-writing logic.
 
-Khi cần task thực sự tạo artifact, dùng custom type như:
+When you need a task that genuinely produces an artifact, use a custom type such as:
 
 ~~~java
-// Ví dụ task class Java trong binary/convention plugin project,
-// cần cấu hình plugin project và Gradle API để biên dịch.
+// Example Java task class in a binary/convention plugin project,
+// requiring plugin project and Gradle API configuration to compile.
 package org.example.buildlogic;
 
 import org.gradle.api.DefaultTask;
@@ -343,23 +343,23 @@ public abstract class WriteInfoTask extends DefaultTask {
 }
 ~~~
 
-Class trên là **một thành phần plugin**, không phải Java source của demo app. Nó có typed inputs/outputs để Gradle kiểm tra task history/cache behavior. Cần thêm đăng ký task kiểu `WriteInfoTask` trong plugin project và functional tests với Gradle TestKit; chỉ dán class vào `build.gradle` không tạo plugin published.
+The class above is **a plugin component**, not Java source for the demo app. It has typed inputs/outputs so Gradle can track task history and cache behavior. You also need to register the `WriteInfoTask` type in the plugin project and add functional tests with Gradle TestKit; simply pasting the class into `build.gradle` does not create a published plugin.
 
-**Cân nhắc cacheability:** `@CacheableTask` chỉ đúng khi task deterministic, không phụ thuộc vào thông tin undeclared hoặc external state; ví dụ ghi chính xác text vào file phù hợp. Nếu task có side effects mạng, timestamp hoặc secret, không gắn `@CacheableTask` bừa bãi.
+**Cacheability considerations:** `@CacheableTask` is only valid when the task is deterministic and does not depend on undeclared information or external state — for example, writing the exact text to the specified file. If the task has network side effects, timestamps, or secrets, do not blindly attach `@CacheableTask`.
 
-## 6. Classpath của build logic khác classpath Java application
+## 6. Build logic classpath differs from Java application classpath
 
-Đây là một trong những nguồn gây lỗi khó hiểu nhất.
+This is one of the most confusing sources of errors.
 
-| Classpath/nguồn | Chứa | Được dùng khi nào? |
+| Classpath/source | Contains | When is it used? |
 | --- | --- | --- |
-| **Gradle API / DSL** | `Project`, `Task`, `JavaCompile`, `Test` và API đi cùng distribution | Khi Gradle biên dịch/evaluate build logic |
-| **Buildscript/plugin classpath** | Implementation classes của Gradle plugins/build logic dependencies đã resolve đúng scope | Khi applied script muốn sử dụng plugin types/external classes |
-| **Java `compileClasspath`** | `implementation`/`api` dependencies và Java output phù hợp | Khi `compileJava` biên dịch mã sản phẩm |
-| **Java `runtimeClasspath`** | Main outputs và runtime libraries | Khi chương trình Java chạy |
-| **`testCompileClasspath`/`testRuntimeClasspath`** | JUnit API, engine/launcher, test classes, main output | Khi biên dịch/chạy JUnit tests |
+| **Gradle API / DSL** | `Project`, `Task`, `JavaCompile`, `Test`, and APIs shipped with the distribution | When Gradle compiles/evaluates build logic |
+| **Buildscript/plugin classpath** | Implementation classes of Gradle plugins/build logic dependencies resolved in the right scope | When applied scripts want to use plugin types/external classes |
+| **Java `compileClasspath`** | `implementation`/`api` dependencies and appropriate Java outputs | When `compileJava` compiles production code |
+| **Java `runtimeClasspath`** | Main outputs and runtime libraries | When the Java program runs |
+| **`testCompileClasspath`/`testRuntimeClasspath`** | JUnit API, engine/launcher, test classes, main output | When compiling/running JUnit tests |
 
-Ví dụ trong `app/build.gradle`:
+For example, in `app/build.gradle`:
 
 ~~~groovy
 dependencies {
@@ -367,18 +367,18 @@ dependencies {
 }
 ~~~
 
-Điều này làm `StringUtils` có thể import vào **Java source của app**, không có nghĩa applied script `gradle/java-conventions.gradle` được phép:
+This makes `StringUtils` importable in **the app's Java source**, not in the applied script `gradle/java-conventions.gradle`:
 
 ~~~groovy
-// Không giả định lớp này có trên buildscript classpath:
+// Do not assume this class is on the buildscript classpath:
 import org.apache.commons.lang3.StringUtils
 ~~~
 
-Classpath của code sản phẩm và Gradle script là hai scopes riêng. Nếu build logic thực sự cần gọi Commons Lang trong **configuration**, library đó cần được cung cấp như dependency của **build logic**, không nhét vào application `implementation` để “thử may”.
+Product code classpaths and Gradle script classpaths are two separate scopes. If build logic genuinely needs to call Commons Lang during **configuration**, that library must be provided as a **build logic** dependency, not crammed into application `implementation` to "try your luck."
 
-### 6.1. Tại sao core Gradle types thường có sẵn?
+### 6.1. Why are core Gradle types usually available?
 
-Gradle expose APIs như `Project`, `Task`, `JavaCompile`, `Test`, `Provider` hoặc `RegularFileProperty` cho build scripts. Vì thế nhiều Groovy script plugin đơn giản có thể dùng:
+Gradle exposes APIs such as `Project`, `Task`, `JavaCompile`, `Test`, `Provider`, and `RegularFileProperty` to build scripts. Hence many simple Groovy script plugins can use:
 
 ~~~groovy
 tasks.withType(JavaCompile).configureEach {
@@ -386,34 +386,34 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-mà không cần tự khai dependency Gradle API trong `app/build.gradle`. Nhưng một external plugin-specific type, ví dụ một task class do Spotless/SpotBugs hoặc một tool nội bộ tạo, **không phải** Gradle core type; khả dụng của nó phụ thuộc plugin/build logic classpath.
+without declaring a Gradle API dependency in `app/build.gradle`. However, an external plugin-specific type — such as a task class created by Spotless/SpotBugs or an internal tool — is **not** a Gradle core type; its availability depends on the plugin/build logic classpath.
 
-### 6.2. Plugin ID có thể apply không đồng nghĩa class import luôn thành công
+### 6.2. Being able to apply a Plugin ID does not mean class imports always succeed
 
-Hai hoạt động khác nhau:
+Two different operations:
 
-1. `pluginManager.apply('some.plugin.id')`: tìm plugin implementation theo ID đã có thể resolve, rồi áp dụng lên project.
-2. `import com.vendor.gradle.SomeExtension` hoặc `tasks.withType(SomeVendorTask)`: Groovy/Kotlin script compiler cần biết **class type** đó.
+1. `pluginManager.apply('some.plugin.id')`: looks up an already-resolvable plugin implementation by ID and applies it to the project.
+2. `import com.vendor.gradle.SomeExtension` or `tasks.withType(SomeVendorTask)`: the Groovy/Kotlin script compiler needs to know that **class type**.
 
-Có thể có trường hợp plugin được áp dụng từ consumer nhưng một applied script khác không compile được import type theo kỳ vọng vì script classpath/scope không được thiết kế rõ. Khi cần configure extension qua type, cách ổn định hơn là đưa plugin dependencies vào **precompiled/binary plugin project** và compile/test ở đó.
+There can be cases where a plugin is applied by the consumer, yet another applied script fails to compile importing the type as expected because the script classpath/scope was not designed clearly. When you need to configure an extension by type, a more stable approach is putting plugin dependencies in a **precompiled/binary plugin project** and compiling/testing there.
 
-### 6.3. Script `buildscript { }` không phải giải pháp dùng chung tốt nhất
+### 6.3. Script `buildscript { }` is not the best shared solution
 
-Gradle có legacy `buildscript { repositories { ... }; dependencies { classpath '...' } }` để cấu hình script classpath. Nó vẫn có use cases, nhưng trong một hệ thống nhiều script plugins, mỗi file tự resolve một version hoặc tự định nghĩa repositories có thể tạo:
+Gradle has legacy `buildscript { repositories { ... }; dependencies { classpath '...' } }` to configure the script classpath. It still has use cases, but in a system with many script plugins, having each file resolve a version or define repositories on its own can create:
 
-- Version conflicts của external Gradle plugin dependencies.
-- Mất khả năng review một nơi duy nhất.
-- Lỗi classloader/visibility khó tái hiện ở modules khác.
-- Configuration work không cần thiết và maintenance overhead.
-- Khả năng build khác nhau giữa CI và developer nếu versions không được pin.
+- Version conflicts among external Gradle plugin dependencies.
+- Loss of single-place reviewability.
+- Classloader/visibility errors that are hard to reproduce across modules.
+- Unnecessary configuration work and maintenance overhead.
+- Builds differing between CI and developer machines if versions are not pinned.
 
-Không khẳng định cứ dùng `buildscript` là sai; nhưng với shared quality/test conventions phức tạp, nên dùng plugin resolution policy ở `settings.gradle` và/hoặc **build-logic included build** với dependency declarations phù hợp.
+This does not mean every `buildscript` usage is wrong; however, for complex shared quality/test conventions, prefer a plugin resolution policy in `settings.gradle` and/or a **`build-logic` included build** with proper dependency declarations.
 
-### 6.4. External plugin trong precompiled convention plugin
+### 6.4. External plugins in precompiled convention plugins
 
-Với precompiled plugin trong `build-logic`, cách được Gradle document là khai external plugin implementation vào **dependencies của build-logic project**, sau đó apply plugin ID trong precompiled script mà **không đặt version tại đó**.
+For precompiled plugins in `build-logic`, the Gradle-documented pattern is declaring the external plugin implementation in the **`build-logic` project's dependencies**, then applying the plugin ID in the precompiled script **without specifying a version there**.
 
-Cấu trúc khái niệm:
+Conceptual structure:
 
 ~~~text
 build-logic/
@@ -422,25 +422,25 @@ build-logic/
     company.quality-conventions.gradle
 ~~~
 
-Với `build-logic/build.gradle`, plugin project pin version của external Gradle plugin trong `dependencies { implementation 'group:artifact:version' }` theo tài liệu vendor; trong `company.quality-conventions.gradle`, dùng `plugins { id 'vendor.plugin.id' }` không kèm `version`.
+In `build-logic/build.gradle`, the plugin project pins the external Gradle plugin's version in `dependencies { implementation 'group:artifact:version' }` per vendor docs; in `company.quality-conventions.gradle`, use `plugins { id 'vendor.plugin.id' }` without a `version`.
 
-Đây là **mô hình classpath của plugin project**, khác với Java application `implementation` trong consumer. Khi build-logic được tách riêng, Gradle biên dịch plugin script trên một classpath được quản lý và có thể thêm tests trước khi sử dụng.
+This is the **plugin project classpath model**, different from Java application `implementation` in a consumer. When `build-logic` is separated, Gradle compiles the plugin script against a managed classpath and allows adding tests before use.
 
-### 6.5. Version Catalog không tự giải quyết plugin implementation classpath
+### 6.5. Version Catalog does not automatically solve the plugin implementation classpath
 
-Version catalog hữu ích để chuẩn hóa versions/aliases; nó không tự khiến mọi applied script nhận thêm libraries vào script compiler classpath. Với precompiled plugin, các plugin aliases/`version` có giới hạn trong `plugins { }` block của precompiled script; đọc tài liệu Gradle/vender plugin để khai implementation dependency đúng chỗ.
+Version catalogs are useful for standardizing versions/aliases; they do not automatically give every applied script extra libraries on the script compiler classpath. For precompiled plugins, plugin aliases/`version` have limitations inside the `plugins { }` block of precompiled scripts; read Gradle/vendor plugin docs to declare implementation dependencies in the right place.
 
-Đừng sửa một `ClassNotFoundException` bằng cách chỉ tăng `implementation '...'` của Java app mà chưa xác định exception đến từ **build script** hay **Java runtime**.
+Do not fix a `ClassNotFoundException` by blindly adding to the Java app's `implementation '...'` before determining whether the exception comes from the **build script** or the **Java runtime**.
 
-## 7. Ví dụ hoàn chỉnh: hai Java 17 modules dùng chung script plugin
+## 7. Complete example: two Java 17 modules sharing a script plugin
 
-Để thực hành, ta tạo:
+To practice, we create:
 
-- `:core` — Java library có hàm chào.
-- `:app` — Java application phụ thuộc core và có `main`.
-- `gradle/java-conventions.gradle` — **applied script plugin** dùng chung cả hai modules, cấu hình toolchain, encoding, JUnit Platform và task quan sát.
+- `:core` — Java library with a greeting function.
+- `:app` — Java application depending on `:core` with `main`.
+- `gradle/java-conventions.gradle` — **applied script plugin** shared by both modules, configuring toolchain, encoding, JUnit Platform, and an inspection task.
 
-### 7.1. Cấu trúc project
+### 7.1. Project structure
 
 ~~~text
 script-plugin-lab/
@@ -464,7 +464,7 @@ script-plugin-lab/
         └── test/java/demo/app/MainTest.java
 ~~~
 
-Bốn file Gradle Wrapper phải được tạo bằng Gradle Wrapper thực sự. Người học không thể tạo các file rỗng để thay thế script/JAR của Wrapper. Nếu cần bootstrap, hãy chạy `gradle wrapper` trên máy đã cài Gradle distribution tương thích và kiểm `gradle-wrapper.properties`.
+The four Gradle Wrapper files must be generated by the actual Gradle Wrapper. Learners cannot create empty files to replace the Wrapper scripts/JAR. If bootstrapping is needed, run `gradle wrapper` on a machine with a compatible Gradle distribution installed and verify `gradle-wrapper.properties`.
 
 ### 7.2. Root `settings.gradle`
 
@@ -473,7 +473,7 @@ rootProject.name = 'script-plugin-lab'
 include 'core', 'app'
 ~~~
 
-Mỗi module có một `build.gradle` riêng. Root không cần một `build.gradle` phức tạp cho ví dụ; Gradle vẫn tạo multi-project build qua settings.
+Each module has its own `build.gradle`. The root does not need a complex `build.gradle` for this example; Gradle still creates a multi-project build via settings.
 
 ### 7.3. Applied script `gradle/java-conventions.gradle`
 
@@ -506,17 +506,17 @@ tasks.register('describeConventions') {
 }
 ~~~
 
-Giải thích từng phần:
+Line-by-line explanation:
 
-1. Không có `plugins { }`; file này được áp bằng `apply from`.
-2. `pluginManager.withPlugin('java')` cấu hình khi Java plugin đã được áp dụng bởi consumer. `java-library` và `application` đều mang vào Java plugin.
-3. `java.toolchain.languageVersion` chọn Java 17 cho các Gradle Java tasks hỗ trợ.
-4. `tasks.withType(JavaCompile).configureEach` cấu hình Java compile tasks mà không yêu cầu realize tất cả ngay.
-5. `tasks.withType(Test).configureEach` cấu hình test tasks hiện tại và tương lai của từng module để dùng JUnit Platform. JUnit dependencies vẫn phải được consumer khai riêng.
-6. `tasks.register('describeConventions')` tạo task quan sát trong **project đang apply**. `logger.quiet` in ở execution và hiển thị khi CLI dùng `-q`.
-7. Không có `afterEvaluate`, không resolve dependencies hay đọc/ghi file khi configuration. Đây là phần thiết kế giúp script ít gây side effects và dễ đoán hơn.
+1. No `plugins { }`; this file is applied via `apply from`.
+2. `pluginManager.withPlugin('java')` configures once the Java plugin has been applied by the consumer. Both `java-library` and `application` bring in the Java plugin.
+3. `java.toolchain.languageVersion` selects Java 17 for supported Gradle Java tasks.
+4. `tasks.withType(JavaCompile).configureEach` configures Java compile tasks without forcing immediate realization of all of them.
+5. `tasks.withType(Test).configureEach` configures existing and future test tasks in each module to use JUnit Platform. JUnit dependencies still must be declared by consumers separately.
+6. `tasks.register('describeConventions')` creates an inspection task in **the applying project**. `logger.quiet` prints during execution and appears even when CLI uses `-q`.
+7. No `afterEvaluate`, no resolving dependencies, and no reading/writing files during configuration. This design makes the script less side-effect-prone and more predictable.
 
-Một script plugin được áp vào cả hai modules nhưng vẫn có **hai task providers tách biệt**. Mỗi project chạy test của chính nó và dùng classpaths riêng.
+One script plugin applied to both modules still produces **two separate task providers**. Each project runs its own tests and uses its own classpaths.
 
 ### 7.4. `core/build.gradle`
 
@@ -537,9 +537,9 @@ dependencies {
 }
 ~~~
 
-`java-library` là core plugin; `apply from` đưa quy ước chung vào core; `testImplementation` cung cấp JUnit Jupiter API/engine theo dependency graph; `testRuntimeOnly` bảo đảm JUnit Platform Launcher có mặt tại test execution. Với Gradle 9+, khai Launcher rõ là thói quen an toàn.
+`java-library` is a core plugin; `apply from` brings the shared conventions into `core`; `testImplementation` supplies the JUnit Jupiter API/engine on the dependency graph; `testRuntimeOnly` ensures the JUnit Platform Launcher is present during test execution. On Gradle 9+, declaring the Launcher explicitly is a safe habit.
 
-Java 17 toolchain, UTF-8 và `useJUnitPlatform()` **không lặp lại** trong `core/build.gradle` vì chúng nằm trong shared script. Điều này cho phép so sánh trước/sau khi tách logic.
+Java 17 toolchain, UTF-8, and `useJUnitPlatform()` **are not repeated** in `core/build.gradle` because they reside in the shared script. This allows comparing before and after extracting logic.
 
 ### 7.5. `app/build.gradle`
 
@@ -566,9 +566,9 @@ application {
 }
 ~~~
 
-Application plugin tạo `run` task và áp dụng Java plugin. `implementation project(':core')` tạo project dependency đúng API/variant model, không phải thao tác copy thủ công core JAR. Shared script cấu hình Java 17/JUnit cho app như core.
+The Application plugin creates the `run` task and applies the Java plugin. `implementation project(':core')` creates a project dependency following the API/variant model rather than manually copying the core JAR. The shared script configures Java 17/JUnit for `app` just as it does for `core`.
 
-Không thêm `implementation project(':core')` vào chính core: sẽ tạo dependency ngược/vòng. Không khai `application` trong core nếu core là thư viện không có entry point.
+Do not add `implementation project(':core')` to `core` itself: that would create a self/circular dependency. Do not declare `application` in `core` if `core` is a library with no entry point.
 
 ### 7.6. `core/src/main/java/demo/core/Greeting.java`
 
@@ -589,7 +589,7 @@ public final class Greeting {
 }
 ~~~
 
-Đây là Java 17 source hoàn chỉnh. `strip()` có từ Java 11. Phương thức tĩnh `Greeting.message` xử lý khoảng trắng và `null`; chương trình không cần bất kỳ Maven library nào ngoài Java standard library.
+This is complete Java 17 source. `strip()` has existed since Java 11. The static method `Greeting.message` handles whitespace and `null`; the program requires no Maven libraries beyond the Java standard library.
 
 ### 7.7. `core/src/test/java/demo/core/GreetingTest.java`
 
@@ -618,7 +618,7 @@ class GreetingTest {
 }
 ~~~
 
-Core có ba JUnit Jupiter tests. `:core:test` thực thi tests của core khi task được chọn; không tự chạy `:app:test`. `useJUnitPlatform` được cấu hình bởi applied script, không có trong `core/build.gradle`.
+`core` has three JUnit Jupiter tests. `:core:test` runs core's tests when that task is selected; it does not automatically run `:app:test`. `useJUnitPlatform` is configured by the applied script, not present in `core/build.gradle`.
 
 ### 7.8. `app/src/main/java/demo/app/Main.java`
 
@@ -638,7 +638,7 @@ public final class Main {
 }
 ~~~
 
-`Main` import `demo.core.Greeting` từ project dependency `:core`. Khi chạy `:app:run`, Application plugin chuẩn bị production outputs của core/app trên runtime classpath.
+`Main` imports `demo.core.Greeting` from the `:core` project dependency. When running `:app:run`, the Application plugin places the production outputs of `core` and `app` on the runtime classpath.
 
 ### 7.9. `app/src/test/java/demo/app/MainTest.java`
 
@@ -658,26 +658,26 @@ class MainTest {
 }
 ~~~
 
-Đây là smoke test bảo đảm app test classpath thấy core library. Nó không cần tạo process riêng để kiểm `System.out`; app `main` sẽ được kiểm qua lệnh `run`.
+This is a smoke test ensuring the app test classpath sees the core library. It does not need to spawn a separate process to check `System.out`; app `main` will be verified via the `run` task.
 
-### 7.10. Lệnh thực hành và output đúng
+### 7.10. Practice commands and exact output
 
-Từ root `script-plugin-lab`:
+From the `script-plugin-lab` root:
 
 ~~~bash
 ./gradlew -q :core:describeConventions
 ./gradlew -q :app:describeConventions
 ~~~
 
-Mỗi lệnh in **một dòng**:
+Each command prints **one line**:
 
 ~~~text
 shared-script: Java 17 | UTF-8 | JUnit Platform
 ~~~
 
-Đó là marker do task action in, không phải log xuất hiện khi configuration. Cả core và app nhận cùng quy ước vì cả hai có `apply from`.
+This is a marker printed by the task action, not a log emitted during configuration. Both `core` and `app` receive the same conventions because both have `apply from`.
 
-Chạy tests:
+Run tests:
 
 ~~~bash
 ./gradlew :core:test
@@ -685,32 +685,32 @@ Chạy tests:
 ./gradlew test
 ~~~
 
-Với project đầy đủ, `:core:test` chạy 3 methods và `:app:test` chạy 1 method. Root task selector `test` chọn tests của cả hai subprojects, tổng cộng 4 methods trong demo. `:app:test` có thể kéo production tasks từ core để cung cấp compiled classes/JAR, nhưng không mặc định chạy `:core:test` chỉ vì project dependency.
+With the full project, `:core:test` runs 3 methods and `:app:test` runs 1 method. The root task selector `test` selects tests from both subprojects, totaling 4 methods in the demo. `:app:test` may trigger production tasks from `core` to supply compiled classes/JARs, but it does not run `:core:test` by default just because of the project dependency.
 
-Chạy ứng dụng:
+Run the application:
 
 ~~~bash
 ./gradlew -q :app:run
 ./gradlew -q :app:run --args="Lan"
 ~~~
 
-Stdout Java program lần lượt:
+Java program stdout respectively:
 
 ~~~text
 Xin chào, Gradle!
 ~~~
 
-và:
+and:
 
 ~~~text
 Xin chào, Lan!
 ~~~
 
-`-q` ẩn phần lớn Gradle lifecycle logs, không ẩn stdout của Java app. Khi muốn kiểm task graph, bỏ `-q` và thêm `--dry-run` hoặc `--info`.
+`-q` hides most Gradle lifecycle logs, not the Java app's stdout. When you want to inspect the task graph, omit `-q` and add `--dry-run` or `--info`.
 
-### 7.11. Kiểm bằng `javac` và `java` không qua Gradle
+### 7.11. Verifying with `javac` and `java` without Gradle
 
-Do main classes chỉ dùng Java standard library, trên Linux/macOS có thể thử thủ công:
+Because the main classes only use the Java standard library, on Linux/macOS you can test manually:
 
 ~~~bash
 mkdir -p manual-out/core manual-out/app
@@ -727,17 +727,17 @@ javac -encoding UTF-8 \
 java -cp "manual-out/core:manual-out/app" demo.app.Main Lan
 ~~~
 
-Stdout Java chính xác:
+Exact Java stdout:
 
 ~~~text
 Xin chào, Lan!
 ~~~
 
-Đây là phép kiểm API/classpath Java độc lập với Gradle. Nó **không** chứng minh applied script được thực thi, bởi `javac`/`java` không chạy Gradle tasks. Muốn kiểm shared build logic phải dùng `./gradlew :core:describeConventions`, `./gradlew :app:test` hoặc một Gradle TestKit fixture.
+This is a Gradle-independent check of the Java API/classpath. It **does not** prove the applied script was executed, because `javac`/`java` do not run Gradle tasks. To verify shared build logic, use `./gradlew :core:describeConventions`, `./gradlew :app:test`, or a Gradle TestKit fixture.
 
-Trên Windows PowerShell, tạo các thư mục output trước, đặt các tham số javac trên một dòng hoặc dùng line continuation phù hợp PowerShell, và dùng dấu `;` thay cho dấu `:` trong Java classpath.
+On Windows PowerShell, create the output directories first, put `javac` arguments on one line or use PowerShell-appropriate line continuation, and use `;` instead of `:` in the Java classpath.
 
-### 7.12. Kiểm task graph thật
+### 7.12. Inspecting the real task graph
 
 ~~~bash
 ./gradlew :core:tasks --all
@@ -748,32 +748,32 @@ Trên Windows PowerShell, tạo các thư mục output trước, đặt các tha
 ./gradlew :app:run --dry-run
 ~~~
 
-Bạn nên thấy task `describeConventions` ở cả hai modules. `--dry-run` chỉ lập graph chứ không thực thi test methods hoặc task actions. Đừng tuyên bố “JUnit pass” dựa trên một dry-run.
+You should see the `describeConventions` task in both modules. `--dry-run` only builds the graph without executing test methods or task actions. Never claim "JUnit passed" based on a dry-run.
 
-Để xem các lý do task chạy hoặc up-to-date:
+To see why tasks ran or were up-to-date:
 
 ~~~bash
 ./gradlew :core:test --info
 ./gradlew :app:test --info
 ~~~
 
-`UP-TO-DATE`, `NO-SOURCE` hoặc `FROM-CACHE` là kết quả tối ưu hóa hợp lệ theo task inputs/outputs; không chứng minh shared script bị bỏ qua. Nếu thay `java-conventions.gradle`, Gradle có thể cần tính lại configuration/inputs và tasks theo thay đổi; không suy mọi task action chắc chắn sẽ chạy lại.
+`UP-TO-DATE`, `NO-SOURCE`, or `FROM-CACHE` are valid optimization outcomes based on task inputs/outputs; they do not mean the shared script was skipped. If you modify `java-conventions.gradle`, Gradle may need to recompute configuration/inputs and tasks per the change; do not assume every task action will definitely re-execute.
 
-## 8. Kiểm thử script plugin: thử được nhưng chưa có project test tách biệt sẵn
+## 8. Testing a script plugin: testable, but lacks a built-in separate test project
 
-Một điểm cần phân biệt: **Java unit tests của app/core** kiểm mã sản phẩm; **functional tests của build logic** kiểm applied script có thật sự đăng ký/configure tasks như mong đợi không. Demo ở mục 7 chỉ chứa Java tests cho core/app, nên chưa bao phủ mọi cách script plugin có thể sai.
+One distinction to keep clear: **Java unit tests of app/core** test product code; **functional tests of build logic** verify whether the applied script actually registers/configures tasks as expected. The demo in section 7 only contains Java tests for core/app, so it does not cover every way a script plugin can break.
 
-Ví dụ một developer vô tình sửa:
+For example, suppose a developer accidentally edits:
 
 ~~~groovy
 options.encoding = 'UTF16'
 ~~~
 
-trong shared script. Java tests vẫn có thể compile tùy source, nên không bảo đảm báo lỗi policy. Cần test hoặc assertion riêng cho **build configuration**.
+in the shared script. Java tests might still compile depending on the source, so they do not guarantee catching a policy error. Separate tests or assertions are needed for **build configuration**.
 
-### 8.1. Manual smoke tests có mục tiêu
+### 8.1. Targeted manual smoke tests
 
-Kiểm tra riêng:
+Check individually:
 
 ~~~bash
 ./gradlew -q :core:describeConventions
@@ -782,27 +782,27 @@ Kiểm tra riêng:
 ./gradlew :app:test
 ~~~
 
-Chúng trả lời:
+These answer:
 
-- Shared script được apply vào cả hai modules hay không?
-- Task marker có tồn tại và thực thi đúng không?
-- Test task của từng module có cấu hình JUnit Platform không?
-- Java 17 compiler được cung cấp đúng hay không?
-- Khi thêm module mới, có quên `apply from` không?
+- Is the shared script applied to both modules?
+- Does the marker task exist and execute properly?
+- Are each module's test tasks configured with JUnit Platform?
+- Is the Java 17 compiler supplied properly?
+- When adding a new module, did anyone forget `apply from`?
 
-Nhưng chỉ smoke test bằng tay dễ bị quên trong PR; nên tự động hóa build logic tests khi policy trở nên quan trọng.
+However, manual smoke tests alone are easy to forget in PRs; automate build logic tests once policies become important.
 
-### 8.2. Gradle TestKit chạy một build fixture thật
+### 8.2. Gradle TestKit running a real build fixture
 
-Gradle TestKit có API `GradleRunner` để chạy Gradle trong thư mục fixture độc lập. Ta có thể copy một script plugin vào fixture, viết `settings.gradle`/`build.gradle` tối thiểu, gọi task rồi assert stdout/task outcome.
+Gradle TestKit provides the `GradleRunner` API to run Gradle in an isolated fixture directory. You can copy a script plugin into the fixture, write minimal `settings.gradle`/`build.gradle`, invoke tasks, and assert stdout/task outcomes.
 
-**Quan trọng:** thử một file `apply from` **không nhất thiết cần** `withPluginClasspath()`, vì chính fixture chứa file script. API `withPluginClasspath()` thường phục vụ plugin classes được build bằng `java-gradle-plugin` khi plugin-under-test được apply qua `plugins { id '...' }`; không giả định file applied script sẽ được inject tự động như một binary plugin.
+**Important:** testing an `apply from` file **does not necessarily require** `withPluginClasspath()`, because the fixture itself contains the script file. The `withPluginClasspath()` API normally serves plugin classes built with `java-gradle-plugin` when the plugin-under-test is applied via `plugins { id '...' }`; do not assume an applied script file is automatically injected like a binary plugin.
 
-Ví dụ dưới là **một TestKit test project tách biệt** với demo ở mục 7. Nó tự kiểm hành vi `apply from` mà không phụ thuộc source code core/app. Điều đó chứng minh ta **có thể** test applied script plugins, chỉ là không có packaging/test harness sẵn như plugin project.
+The example below is **a TestKit test project separate** from the demo in section 7. It verifies `apply from` behavior on its own without depending on core/app source code. This proves you **can** test applied script plugins — they just lack the built-in packaging/test harness of a plugin project.
 
-### 8.3. Project kiểm thử build logic
+### 8.3. Build logic test project
 
-Cây thư mục:
+Directory tree:
 
 ~~~text
 script-logic-tests/
@@ -848,7 +848,7 @@ tasks.named('test', Test) {
 }
 ~~~
 
-`gradleTestKit()` đưa TestKit APIs vào compile/test classpath của test project. Nó **không** tự cấu hình test framework; JUnit dependencies và `useJUnitPlatform()` vẫn cần thiết. TestKit fixture dùng một Gradle distribution tương ứng môi trường chạy TestKit hoặc được chỉ định rõ, nên cần quản lý Gradle version khi muốn test compatibility.
+`gradleTestKit()` puts the TestKit APIs on the test project's compile/test classpath. It **does not** configure a test framework automatically; JUnit dependencies and `useJUnitPlatform()` are still required. The TestKit fixture uses a Gradle distribution matching the TestKit runtime environment or explicitly specified, so manage the Gradle version when testing compatibility.
 
 ### 8.4. File `src/test/java/demo/logic/ScriptPluginFunctionalTest.java`
 
@@ -912,119 +912,119 @@ class ScriptPluginFunctionalTest {
 }
 ~~~
 
-Đây là Java 17/JUnit test **có thể biên dịch** trong test project phía trên. Nó tạo fixture Gradle source **trước khi GradleRunner chạy**, rồi assert:
+This is a Java 17/JUnit test that **compiles** in the test project above. It creates Gradle fixture sources **before `GradleRunner` runs**, then asserts:
 
-- Script `apply from` load đúng file.
-- Task `proof` được register.
-- Task execution in ra `script-ok`.
-- Task có outcome `SUCCESS`.
+- The `apply from` script loads the right file.
+- Task `proof` is registered.
+- Task execution prints `script-ok`.
+- The task outcome is `SUCCESS`.
 
-TestKit tự chạy một Gradle build thực tế khác với quá trình chạy JUnit test. Nếu muốn kiểm script **`java-conventions.gradle` thật** của demo, thay vì tự tạo fixture script đơn giản, test phải **copy source script thật** vào temp fixture hoặc thiết lập absolute/relative location chính xác và assert Java compiler options, task `Test` framework và desired toolchain.
+TestKit runs an actual Gradle build separate from the JUnit test process. If you want to test the demo's **real `java-conventions.gradle` script**, instead of creating a minimal inline fixture script, the test must **copy the real source script** into the temp fixture or configure an exact absolute/relative location and assert Java compiler options, `Test` task framework, and the desired toolchain.
 
-Khi chạy từ `script-logic-tests`:
+When running from `script-logic-tests`:
 
 ~~~bash
 ./gradlew test
 ~~~
 
-JUnit report của test project ở `build/reports/tests/test/index.html`. **Không khẳng định TestKit fixture này đã chạy demo core/app**: nó chỉ kiểm một applied script nhỏ đã được dựng trong test.
+The test project's JUnit report is at `build/reports/tests/test/index.html`. **Do not claim this TestKit fixture ran the core/app demo**: it only tests a small applied script constructed inside the test.
 
-### 8.5. Giới hạn test của applied script plugin so với plugin project
+### 8.5. Testing limitations of applied script plugins vs plugin projects
 
-| Vấn đề | Applied script | Precompiled/binary plugin |
+| Issue | Applied script | Precompiled/binary plugin |
 | --- | --- | --- |
-| Script source được đưa vào fixture | Cần path/copy file rõ ràng | Có plugin artifact/classpath và ID |
-| Assertion trên apply bằng ID | Không có plugin ID độc lập | Có |
-| Test unit với compiled plugin class | Không tách type project rõ tự nhiên | Có custom types/classes được compile độc lập |
-| TestKit `withPluginClasspath()` | Không tự inject file `apply from` | Thường hỗ trợ qua `java-gradle-plugin` và plugin-under-test metadata |
-| Dependency/plugin classpath | Cần setup fixture y như consumer | Plugin project khai dependency rõ |
-| Kiểm nhiều Gradle versions | Có thể chỉ định GradleRunner distribution nhưng fixture phải tương thích | Cũng có thể, phù hợp CI matrix rõ |
-| Test configuration cache | Phải kiểm task execution/configuration thực tế | Có thể thiết kế fixtures đặc thù và assertions |
+| Getting script source into fixture | Requires explicit path/file copy | Has plugin artifact/classpath and ID |
+| Assertions on applying by ID | No standalone plugin ID | Yes |
+| Unit testing compiled plugin classes | No natural separate typed project | Has independently compiled custom types/classes |
+| TestKit `withPluginClasspath()` | Does not auto-inject `apply from` files | Normally supported via `java-gradle-plugin` and plugin-under-test metadata |
+| Dependency/plugin classpath | Must set up fixture just like consumer | Plugin project declares dependencies explicitly |
+| Testing multiple Gradle versions | Can specify GradleRunner distribution, but fixture must stay compatible | Also possible, fits a clean CI matrix |
+| Testing configuration cache | Must test actual task execution/configuration | Can design targeted fixtures and assertions |
 
-TestKit không giúp “tự động biến script Groovy thành strongly typed plugin”. Nó chỉ chạy một build và quan sát behavior. Nếu logic có state, algorithm hoặc file transformations đủ phức tạp, tách custom types sang plugin project sẽ tạo cơ sở kiểm unit/functional tests tốt hơn.
+TestKit does not "automatically turn a Groovy script into a strongly typed plugin." It simply runs a build and observes behavior. When logic involves state, algorithms, or complex file transformations, extracting custom types into a plugin project gives a much better foundation for unit/functional tests.
 
-### 8.6. Chạy tests hai lần và kiểm Configuration Cache
+### 8.6. Running tests twice and checking Configuration Cache
 
-Một smoke test thực tế:
+A practical smoke test:
 
 ~~~bash
 ./gradlew :core:describeConventions --configuration-cache
 ./gradlew :core:describeConventions --configuration-cache
 ~~~
 
-Lần đầu có thể lưu configuration cache; lần hai có thể tái sử dụng nếu không thay đổi inputs và mọi build logic/tasks tương thích. Không hứa **luôn** có cache hit: Gradle version, state, thay đổi build script, file inputs hoặc plugins có thể invalidate cache.
+The first run can store the configuration cache; the second run can reuse it if no inputs changed and all build logic/tasks are compatible. There is **no guarantee** of a cache hit every time: Gradle version, state, build script edits, file inputs, or plugins can invalidate the cache.
 
-Script plugin `apply from` **không tự động làm Configuration Cache bị cấm**. Chính cách code trong script dùng Project/Task ở execution hoặc thực hiện side effects trong configuration mới có thể gây incompatibility. Do đó quan trọng hơn tên file là **tách configuration khỏi execution và khai inputs/outputs đúng**.
+`apply from` script plugins **do not automatically forbid Configuration Cache**. Rather, how code inside the script accesses `Project`/`Task` at execution time or performs side effects during configuration causes incompatibility. Therefore, **separating configuration from execution and declaring inputs/outputs properly** matters more than the file format.
 
-## 9. Những lỗi typing/classpath/test cần phân tích riêng
+## 9. Typing/classpath/testing errors to analyze individually
 
 ### 9.1. `Plugin with id ... not found`
 
-Nguyên nhân thường là external plugin chưa được resolve đúng, hoặc script plugin dùng `apply plugin:` khi plugin implementation không có trên classpath. Cần phân biệt:
+Common causes are an unresolved external plugin, or a script plugin using `apply plugin:` when the plugin implementation is not on the classpath. Distinguish:
 
-- `plugins { id 'external.id' version 'x.y.z' }` trong consumer main build file có cơ chế plugin resolution.
-- `apply plugin: 'external.id'` không tự khai version.
-- Precompiled plugin dùng external plugin cần dependency của plugin project và ID không kèm version trong precompiled script.
-- Binary plugin dùng `pluginManager.apply` cùng plugin implementation classpath phù hợp.
+- `plugins { id 'external.id' version 'x.y.z' }` in a consumer's main build file participates in plugin resolution.
+- `apply plugin: 'external.id'` does not declare a version by itself.
+- Precompiled plugins using external plugins need the dependency on the plugin project and the ID without a version in the precompiled script.
+- Binary plugins use `pluginManager.apply` with the appropriate plugin implementation classpath.
 
-Đừng thêm external plugin implementation vào `app.dependencies.implementation` vì mục đích đó sai classpath.
+Do not add external plugin implementations to `app.dependencies.implementation` because that targets the wrong classpath.
 
-### 9.2. `Could not find method java()` hoặc `unknown property options`
+### 9.2. `Could not find method java()` or `unknown property options`
 
-Nếu shared script gọi `java { ... }` trước khi Java plugin được apply, extension có thể chưa tồn tại. Dùng consumer `plugins { id 'java-library' }` hoặc `pluginManager.withPlugin('java')`. Nếu dùng `options` ở context không phải `JavaCompile` task, xem lại `tasks.withType(JavaCompile).configureEach` và dấu ngoặc Groovy.
+If a shared script calls `java { ... }` before the Java plugin is applied, the extension may not exist yet. Have the consumer declare `plugins { id 'java-library' }` or use `pluginManager.withPlugin('java')`. If `options` is referenced in a context that is not a `JavaCompile` task, check `tasks.withType(JavaCompile).configureEach` and Groovy closure braces.
 
-### 9.3. `Unresolved reference: java / implementation / test` trong Kotlin DSL applied script
+### 9.3. `Unresolved reference: java / implementation / test` in a Kotlin DSL applied script
 
-Kotlin applied script **không có type-safe accessors** như main build script. Dùng normal Gradle APIs, ví dụ `extensions.configure(JavaPluginExtension::class.java)`, `tasks.withType(JavaCompile::class.java)`, hoặc dependency configuration theo string name. Đừng copy snippet từ precompiled plugin sang applied Kotlin script mà không thay DSL.
+Kotlin applied scripts **do not have type-safe accessors** like main build scripts. Use standard Gradle APIs, such as `extensions.configure(JavaPluginExtension::class.java)`, `tasks.withType(JavaCompile::class.java)`, or dependency configurations by string name. Do not copy snippets from a precompiled plugin into an applied Kotlin script without adjusting the DSL.
 
-### 9.4. `MissingPropertyException` do dynamic Groovy
+### 9.4. `MissingPropertyException` from dynamic Groovy
 
-Sai tên property Groovy có thể fail khi callback được evaluate. Test tối thiểu một fixture có đúng plugin/model và kiểm property đang được cấu hình. Nếu callback được gọi chỉ ở một module nhất định, phải test module type đó; `./gradlew help` ở root chưa chắc chạm code path lỗi.
+A misspelled Groovy property name may fail only when the callback is evaluated. Test at least one fixture with the right plugin/model and check the configured property. If a callback is only triggered for a certain module type, test that module type; `./gradlew help` at the root may not touch the buggy code path.
 
-### 9.5. `NoClassDefFoundError` hoặc `ClassNotFoundException`
+### 9.5. `NoClassDefFoundError` or `ClassNotFoundException`
 
-Đầu tiên xác định stack trace ở **build configuration** hay **Java execution**:
+First determine whether the stack trace occurs during **build configuration** or **Java execution**:
 
-- Nếu build script không import được class, xem buildscript/plugin classpath.
-- Nếu Java source không import được class, xem `compileClasspath`.
-- Nếu Java runtime thiếu class, xem `runtimeClasspath`/`testRuntimeClasspath`.
-- Nếu class có ở một phiên bản plugin nhưng biến mất sau upgrade, xem Gradle/plugin compatibility và dependency conflicts.
+- If a build script cannot import a class, check the buildscript/plugin classpath.
+- If Java source cannot import a class, check `compileClasspath`.
+- If Java runtime lacks a class, check `runtimeClasspath`/`testRuntimeClasspath`.
+- If a class existed in one plugin version and disappeared after an upgrade, check Gradle/plugin compatibility and dependency conflicts.
 
-Không chữa tất cả bằng `--refresh-dependencies` hoặc xóa `~/.gradle`; cache không giải quyết sai dependency scope.
+Do not try to fix everything with `--refresh-dependencies` or deleting `~/.gradle`; caching does not fix a wrong dependency scope.
 
 ### 9.6. `Task with name 'test' not found`
 
-Một script áp vào project chưa có Java plugin nhưng gọi `tasks.named('test')` ngay sẽ fail. Có thể:
+A script applied to a project without the Java plugin that immediately calls `tasks.named('test')` will fail. Options:
 
-- Consumer áp plugin Java trước applied script.
-- Dùng `pluginManager.withPlugin('java')`.
-- Dùng `tasks.withType(Test).configureEach` để cấu hình Test tasks khi được tạo.
-- Kiểm plugin type; không phải mọi module (docs/root aggregator) đều có test task.
+- Have the consumer apply the Java plugin before the applied script.
+- Use `pluginManager.withPlugin('java')`.
+- Use `tasks.withType(Test).configureEach` to configure Test tasks as they are created.
+- Check the module type; not every module (docs/root aggregator) has a `test` task.
 
-### 9.7. Task được register nhưng chạy lại không đúng
+### 9.7. Task is registered but re-runs incorrectly
 
-Nếu task action tự đọc file hoặc environment mà không khai input, Gradle không có đủ dữ liệu để làm up-to-date/cache đúng. Nếu task đọc Project mutable state trong execution, Configuration Cache cũng có thể báo lỗi. Chuyển sang typed task `Property<T>`, `RegularFileProperty`, `@Input`/`@OutputFile` và Provider wiring.
+If a task action reads files or environment variables directly without declaring inputs, Gradle lacks enough information for accurate up-to-date/caching checks. If the task reads mutable `Project` state during execution, Configuration Cache can also error out. Switch to a typed task with `Property<T>`, `RegularFileProperty`, `@Input`/`@OutputFile`, and Provider wiring.
 
-### 9.8. CI pass dù shared logic bị xóa
+### 9.8. CI passes even though shared logic was removed
 
-Nếu test suite chỉ kiểm business Java tests, một chính sách compiler encoding/Checkstyle/feature gate có thể biến mất mà tests không fail. Bổ sung **build logic functional tests** hoặc assertions rõ về task types, plugin application, report config và artifact metadata. Một marker task như `describeConventions` kiểm “đã apply” nhưng chưa đủ để chứng minh **mọi quy ước** chính xác.
+If the test suite only runs business Java tests, a compiler encoding, Checkstyle, or feature-gate policy can disappear without tests failing. Add **build logic functional tests** or explicit assertions on task types, plugin application, report configuration, and artifact metadata. A marker task like `describeConventions` checks "it was applied," which is not enough to prove **all conventions** are accurate.
 
-## 10. Khi nào nên chuyển sang precompiled convention plugin?
+## 10. When should you migrate to a precompiled convention plugin?
 
-Các tín hiệu nên migration:
+Signals to migrate:
 
-1. Shared script được apply vào nhiều modules và có nhiều plugin/version dependencies.
-2. Build script chứa class/type imports của external plugins.
-3. Có custom extensions và tasks phải được consumers cấu hình có type.
-4. Các thay đổi shared logic cần review và automated regression tests.
-5. IDE khó refactor/đi tới định nghĩa, dynamic DSL lỗi muộn.
-6. Config cache/isolated projects hoặc performance tuning trở nên quan trọng.
-7. Muốn policy build logic có semver và khả năng tái sử dụng giữa builds.
-8. Lỗi build logic gây ảnh hưởng nhiều repos và cần kiểm thử trước phân phối.
+1. The shared script is applied across many modules and has multiple plugin/version dependencies.
+2. The build script contains class/type imports from external plugins.
+3. Custom extensions and tasks must be configured by consumers with type safety.
+4. Changes to shared logic require code review and automated regression tests.
+5. The IDE struggles with refactoring/go-to-definition, and dynamic DSL fails late.
+6. Configuration cache/isolated projects or performance tuning becomes important.
+7. You want semver for build logic policies and reusability across builds.
+8. Build logic bugs affect multiple repos and must be tested before distribution.
 
-### 10.1. Chuyển từ file `gradle/java-conventions.gradle` sang included build `build-logic`
+### 10.1. Migrating from `gradle/java-conventions.gradle` to included build `build-logic`
 
-Cấu trúc minh họa:
+Illustrative layout:
 
 ~~~text
 project/
@@ -1090,7 +1090,7 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-Consumer `core/build.gradle` sau migration:
+Consumer `core/build.gradle` after migration:
 
 ~~~groovy
 plugins {
@@ -1108,73 +1108,73 @@ dependencies {
 }
 ~~~
 
-Consumer `app/build.gradle` tương tự, thay application plugin và giữ `implementation project(':core')`/`mainClass`. **Xóa `apply from` cũ** khi precompiled plugin đã được áp bằng ID, tránh cấu hình trùng.
+Consumer `app/build.gradle` is similar, swapping in the `application` plugin and keeping `implementation project(':core')`/`mainClass`. **Remove the old `apply from`** once the precompiled plugin is applied by ID to avoid duplicate configuration.
 
-Những đoạn trên là **bộ khung migration**; với build-logic có external plugin dependencies hoặc source classes riêng, cần thêm `dependencies`/plugin metadata theo tài liệu Gradle. Không paste song song hai giải pháp vào một project đang chạy nếu chưa kiểm tính tương thích.
+The snippets above are a **migration skeleton**; if `build-logic` has external plugin dependencies or custom source classes, add `dependencies`/plugin metadata per Gradle documentation. Do not paste both approaches side by side into a running project without checking compatibility.
 
-### 10.2. Khác biệt về Groovy precompiled script plugin
+### 10.2. Specifics of Groovy precompiled script plugins
 
-Precompiled Groovy script plugin trong `src/main/groovy` có ID dựa trên tên file (ví dụ `company.java-conventions`). Theo hướng dẫn Gradle, **Groovy precompiled script plugins không dùng package declarations** như Kotlin counterpart; không thêm `package com.example` đầu file rồi hy vọng tạo plugin ID theo cách Kotlin.
+A precompiled Groovy script plugin in `src/main/groovy` derives its ID from its filename (for example, `company.java-conventions`). Per Gradle documentation, **Groovy precompiled script plugins do not use package declarations** the way their Kotlin counterparts do; do not add `package com.example` at the top of the file expecting Kotlin-style plugin ID derivation.
 
-Đối với external plugins, version được đưa vào dependencies của `build-logic`, không đặt `version 'x.y.z'` trong `plugins { }` của precompiled script. Cũng không dùng `apply false` ở precompiled plugin script; policy version đến từ plugin project classpath.
+For external plugins, the version goes in `build-logic` dependencies; do not put `version 'x.y.z'` inside `plugins { }` of a precompiled script. Likewise, do not use `apply false` in a precompiled plugin script; version policy comes from the plugin project's classpath.
 
-### 10.3. Khi nào binary plugin tốt hơn?
+### 10.3. When is a binary plugin better?
 
-Nếu chỉ cấu hình Java 17/JUnit, precompiled convention plugin thường đủ. Nếu bạn xây:
+If you are only configuring Java 17/JUnit, a precompiled convention plugin is usually enough. If you are building:
 
-- Custom Gradle task types với annotations/Providers.
-- DSL extension `companyQuality { strictMode.set(true) }`.
-- Verification rules, services, caching và lifecycle phức tạp.
-- Plugin cần publish thành JAR cho nhiều builds/teams.
-- Các unit tests ở cấp Java/Kotlin class và TestKit cross-version tests.
+- Custom Gradle task types with annotations/Providers.
+- A DSL extension like `companyQuality { strictMode.set(true) }`.
+- Complex verification rules, services, caching, and lifecycle logic.
+- A plugin that needs to be published as a JAR for multiple builds/teams.
+- Java/Kotlin class-level unit tests and TestKit cross-version tests.
 
-thì binary plugin phù hợp hơn. Nó được viết thành một class implements `Plugin<Project>`, build bằng Gradle plugin development plugin và đăng ký ID. Consumer vẫn có thể apply bằng `plugins { id '...' }` nhưng implementation được compile, test và publish như một artifact đúng nghĩa.
+then a binary plugin is a better fit. It is written as a class implementing `Plugin<Project>`, built with the Gradle plugin development plugin, and registered with an ID. Consumers still apply it with `plugins { id '...' }`, while the implementation is compiled, tested, and published as a proper artifact.
 
-### 10.4. Một lộ trình migration an toàn
+### 10.4. A safe migration roadmap
 
-1. **Đóng băng behavior**: lấy danh sách modules dùng `apply from`, plugins, tasks và expected compiler/test/report config.
-2. **Thêm smoke/functional tests** cho script plugin hiện tại.
-3. **Tạo included build `build-logic`** với precompiled script plugin.
-4. **Chuyển cấu hình bất biến trước**, như toolchain/encoding/test framework, không chuyển custom task phức tạp ngay.
-5. **Áp plugin mới trong một module**, bỏ `apply from` ở module đó, chạy `:module:build` và test configuration cache.
-6. **So sánh task graph và outputs** giữa trước/sau, không chỉ build success.
-7. **Mở rộng sang các modules khác** sau khi CI pass.
-8. **Tách custom typed tasks** sang binary classes nếu cần; bổ sung TestKit tests.
-9. **Gỡ file script cũ**, không để hai nguồn sự thật.
-10. **Document ownership/version policy** của build-logic để sau này nâng Gradle/plugins an toàn.
+1. **Freeze behavior**: inventory modules using `apply from`, plugins, tasks, and expected compiler/test/report configuration.
+2. **Add smoke/functional tests** for the current script plugin.
+3. **Create the `build-logic` included build** with the precompiled script plugin.
+4. **Move invariant configuration first**, such as toolchain/encoding/test framework, leaving complex custom tasks for later.
+5. **Apply the new plugin in one module**, remove `apply from` in that module, run `:module:build`, and test configuration cache.
+6. **Compare task graphs and outputs** before and after, not just build success.
+7. **Roll out to other modules** once CI passes.
+8. **Extract custom typed tasks** into binary classes if needed; add TestKit tests.
+9. **Remove the old script file** so there are not two sources of truth.
+10. **Document ownership/version policy** for `build-logic` so future Gradle/plugin upgrades are safe.
 
-Không migration chỉ vì “có file .gradle”; mức độ bảo trì thực tế, classpath complexity và nhu cầu test mới là tiêu chí lựa chọn.
+Do not migrate solely because "there is a `.gradle` file"; actual maintenance burden, classpath complexity, and testing needs are the right criteria.
 
-## 11. Anti-pattern cần tránh trong shared script
+## 11. Anti-patterns to avoid in shared scripts
 
-| Anti-pattern | Vấn đề | Hướng khắc phục |
+| Anti-pattern | Problem | Fix |
 | --- | --- | --- |
-| `plugins { }` trong `apply from` file | Không được hỗ trợ cho script plugin | Consumer `plugins { }` hoặc precompiled plugin |
-| Dùng `tasks.create`/`getByName` hàng loạt | Eager task realization | `tasks.register`, `named`, `configureEach` |
-| Dùng `allprojects/subprojects` đổi state chéo | Coupling cross-project, khó isolated projects | Convention plugin per module |
-| External plugin class import không có trên script classpath | Compile-time class not found | Build-logic dependencies/plugin classpath rõ |
-| Trộn `implementation` của app với buildscript classpath | Sai scope | Tách application vs build logic deps |
-| `afterEvaluate` để chữa plugin ordering | Khó dự đoán và phụ thuộc timing | `pluginManager.withPlugin`, Providers |
-| Gọi HTTP/file write ở top-level script | Side effects trong configuration | Typed tasks có inputs/outputs |
-| Tạo file bằng `doLast` mà không khai output | Up-to-date/cache sai | `@OutputFile`/`RegularFileProperty` |
-| Đọc `project` trong task action khi dùng Configuration Cache | Có thể không tương thích cache | Capture task inputs qua Providers |
-| Copy script nội bộ sang nhiều repos nhưng không pin version | Drift và thiếu review | Plugin artifact/convention versioned workflow |
-| Unit tests chỉ kiểm business code | Không kiểm build policy | GradleRunner functional fixtures |
-| Không có regression test cho migration | Behavior đổi âm thầm | So task graph, compiler options, outputs |
-| Plugin áp vào module chưa có Java | Không tìm `java` extension/task | Consumer apply plugin, `withPlugin` guard |
-| Cố tạo extension typed bằng `ext.someFlag` tùy ý | Khó validate/IDE refactor | Extension class dùng `Property<T>` |
-| Run `clean build` sau mọi thay đổi | Mất incremental benefits | Sửa input/output tracking |
+| `plugins { }` in an `apply from` file | Not supported in script plugins | Consumer `plugins { }` or precompiled plugin |
+| Calling `tasks.create`/`getByName` wholesale | Eager task realization | `tasks.register`, `named`, `configureEach` |
+| Using `allprojects/subprojects` to mutate state across projects | Cross-project coupling, hinders isolated projects | Per-module convention plugins |
+| Importing external plugin classes not on the script classpath | Compile-time class not found | Explicit `build-logic` dependencies/plugin classpath |
+| Mixing app `implementation` with buildscript classpath | Wrong scope | Separate application vs build logic deps |
+| `afterEvaluate` to patch plugin ordering | Hard to predict and timing-dependent | `pluginManager.withPlugin`, Providers |
+| Making HTTP calls/writing files at script top level | Side effects during configuration | Typed tasks with declared inputs/outputs |
+| Writing files in `doLast` without declaring outputs | Broken up-to-date/cache checks | `@OutputFile`/`RegularFileProperty` |
+| Reading `project` inside task action with Configuration Cache | Can break cache compatibility | Capture task inputs via Providers |
+| Copying internal scripts across repos without pinning versions | Drift and lack of review | Versioned plugin artifact/convention workflow |
+| Unit tests only checking business code | Build policy goes untested | `GradleRunner` functional fixtures |
+| No regression tests for migration | Behavior changes silently | Compare task graph, compiler options, outputs |
+| Applying plugin to a module without Java | `java` extension/task missing | Consumer applies plugin, or `withPlugin` guard |
+| Trying to build typed extensions with ad-hoc `ext.someFlag` | Hard to validate/IDE refactor | Extension class using `Property<T>` |
+| Running `clean build` after every change | Loses incremental build benefits | Fix input/output tracking |
 
-## 12. Cách chẩn đoán lỗi theo tầng
+## 12. Layer-by-layer error diagnosis
 
 ~~~text
-Lệnh chạy sai hay module nào fail?
+Wrong command or which module failed?
              |
              v
-Script plugin có được apply vào đúng project/path?
+Was the script plugin applied to the right project/path?
              |
              v
-Build fail ở configuration hay task execution?
+Did the build fail at configuration or task execution?
              |
     +--------+--------+
     |                 |
@@ -1188,16 +1188,16 @@ script classpath? configuration cache violation?
     +--------+--------+
              |
              v
-Đang lỗi Gradle build logic type/classpath hay Java app?
+Is it a Gradle build logic type/classpath error or Java app error?
              |
              v
 Minimal Gradle fixture + --stacktrace/--info
              |
              v
-Sửa API/plugin scope, thêm functional test hồi quy
+Fix API/plugin scope, add functional regression test
 ~~~
 
-Lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 ./gradlew :core:tasks --all
@@ -1208,98 +1208,98 @@ Lệnh hữu ích:
 ./gradlew :core:describeConventions --configuration-cache
 ~~~
 
-Để biết lỗi type nào, đọc **phần đầu tiên của stacktrace nơi script/class cụ thể bị lỗi**, không chỉ dòng cuối “BUILD FAILED”. Nếu exception liên quan build script compilation, kiểm Groovy/Kotlin DSL và plugin classpath; nếu liên quan `JavaCompile`, kiểm Java code/compileClasspath/toolchain; nếu liên quan test runtime, kiểm JUnit launcher/engine và `testRuntimeClasspath`.
+To tell what kind of error occurred, read **the first part of the stacktrace where the specific script/class failed**, not just the final "BUILD FAILED" line. If the exception involves build script compilation, check Groovy/Kotlin DSL and plugin classpath; if `JavaCompile`, check Java code/`compileClasspath`/toolchain; if test runtime, check JUnit launcher/engine and `testRuntimeClasspath`.
 
-## 13. Bài tập thực hành có đáp án
+## 13. Practice exercises with answers
 
-### Bài 1 — Nhận diện script plugin
+### Exercise 1 — Identifying a script plugin
 
-Một file `gradle/java-conventions.gradle` được dùng qua `apply from:`. Nó có plugin ID tự động `java-conventions` không? **Không.** ID tự động có trong precompiled script plugin/binary plugin được đăng ký đúng, không phải bất cứ file Groovy nào.
+A file `gradle/java-conventions.gradle` is used via `apply from:`. Does it automatically get a `java-conventions` plugin ID? **No.** Automatic IDs come from properly registered precompiled script plugins or binary plugins, not just any Groovy file.
 
-### Bài 2 — `plugins { }` đặt ở đâu?
+### Exercise 2 — Where does `plugins { }` go?
 
-Nếu muốn core áp Java Library plugin, đặt `plugins { id 'java-library' }` trong `core/build.gradle` hoặc chuyển shared logic thành precompiled plugin. Không đặt `plugins { }` trực tiếp trong script được `apply from`.
+If you want `core` to apply the Java Library plugin, put `plugins { id 'java-library' }` in `core/build.gradle` or convert the shared logic into a precompiled plugin. Do not place `plugins { }` directly inside a script applied via `apply from`.
 
-### Bài 3 — Lỗi type Groovy
+### Exercise 3 — Groovy typing error
 
-Người học viết `options.encodng = 'UTF-8'`. Vì sao có thể lỗi muộn? Vì Groovy DSL dynamic property resolution, task callback có thể chỉ được thực hiện khi task/type được cấu hình. Sửa thành `options.encoding` và bổ sung fixture test.
+A learner wrote `options.encodng = 'UTF-8'`. Why might this fail late? Because of Groovy DSL dynamic property resolution; the task callback might only execute when that task/type is configured. Fix it to `options.encoding` and add a fixture test.
 
-### Bài 4 — Kotlin applied script có `java { }` accessor không?
+### Exercise 4 — Does a Kotlin applied script have a `java { }` accessor?
 
-Không tự có type-safe model accessors. Khi cần, dùng `extensions.configure(JavaPluginExtension::class.java)`, typed task APIs và đảm bảo Java plugin đã apply trước. Đừng sao chép precompiled Kotlin script code mà không điều chỉnh.
+No automatic type-safe model accessors. When needed, use `extensions.configure(JavaPluginExtension::class.java)`, typed task APIs, and ensure the Java plugin is already applied. Do not copy precompiled Kotlin script code without adapting it.
 
-### Bài 5 — Tách application dependency và build logic dependency
+### Exercise 5 — Separating application dependencies and build logic dependencies
 
-`app.dependencies.implementation 'org.apache.commons:commons-lang3:3.17.0'` giúp Java app import Commons Lang. Nó có đưa Commons Lang lên Groovy script plugin classpath không? **Không, không mặc định.** Build logic cần dependency ở classpath buildscript/plugin build phù hợp.
+`app.dependencies.implementation 'org.apache.commons:commons-lang3:3.17.0'` lets the Java app import Commons Lang. Does it put Commons Lang onto the Groovy script plugin classpath? **No, not by default.** Build logic needs dependencies on the appropriate buildscript/plugin build classpath.
 
-### Bài 6 — Script được áp vào bao nhiêu module?
+### Exercise 6 — How many modules receive the script?
 
-Nếu cả core và app gọi `apply from: "$rootDir/gradle/java-conventions.gradle"`, sẽ có `:core:describeConventions` và `:app:describeConventions`. Không có một task chung duy nhất `:describeConventions` ở root trừ khi root cũng đăng ký.
+If both `core` and `app` call `apply from: "$rootDir/gradle/java-conventions.gradle"`, there will be `:core:describeConventions` and `:app:describeConventions`. There is no single shared `:describeConventions` task at the root unless the root also registers it.
 
-### Bài 7 — Shared script bị bỏ khỏi app
+### Exercise 7 — Removing the shared script from `app`
 
-Xóa `apply from` trong `app/build.gradle`, giữ core. `:app:describeConventions` không còn tồn tại, còn `:core:describeConventions` vẫn có. Đây là cách nhanh để chứng minh scope per project.
+Delete `apply from` in `app/build.gradle` while keeping it in `core`. `:app:describeConventions` ceases to exist, while `:core:describeConventions` remains. This is a quick way to verify per-project scope.
 
-### Bài 8 — Java test pass có chứng minh quality policy không?
+### Exercise 8 — Do passing Java tests prove quality policy?
 
-Không chắc. Java test kiểm hành vi Java code, có thể không assert Java compiler encoding, reporting rules hoặc registered tasks. Dùng functional tests của build logic để kiểm policy.
+Not necessarily. Java tests verify Java code behavior and may not assert Java compiler encoding, reporting rules, or registered tasks. Use build logic functional tests to verify policies.
 
-### Bài 9 — TestKit có cần `withPluginClasspath()` cho `apply from` không?
+### Exercise 9 — Does TestKit need `withPluginClasspath()` for `apply from`?
 
-Không nhất thiết. Nếu fixture tự tạo file `gradle/conventions.gradle` và build script `apply from` file đó, TestKit load script file qua Gradle runtime của fixture. `withPluginClasspath()` chuyên dùng để inject compiled plugin under test vào build trong trường hợp plugin có ID/classpath từ plugin project.
+Not necessarily. If the fixture creates `gradle/conventions.gradle` itself and the build script uses `apply from` on that file, TestKit loads the script file through the fixture's Gradle runtime. `withPluginClasspath()` is specifically for injecting a compiled plugin-under-test into the build when a plugin has an ID/classpath from a plugin project.
 
-### Bài 10 — Có nên đặt `doLast { file("$buildDir/report.txt").text = ... }` trong shared script?
+### Exercise 10 — Should you put `doLast { file("$buildDir/report.txt").text = ... }` in a shared script?
 
-Không nếu mong đợi caching/up-to-date/Configuration Cache mạnh. Tạo typed task với `@Input`, `@OutputFile` và Provider APIs, rồi kiểm bằng TestKit. Nếu chỉ là tiện ích one-off, ít nhất phải khai outputs và tránh đọc Project mutable state trong action.
+No, not if you expect reliable caching/up-to-date/Configuration Cache behavior. Create a typed task with `@Input`, `@OutputFile`, and Provider APIs, then test it with TestKit. If it is only a one-off utility, at minimum declare outputs and avoid reading mutable `Project` state inside the action.
 
-### Bài 11 — Khi nào nên dùng convention plugin?
+### Exercise 11 — When should you use a convention plugin?
 
-Khi cùng script được dùng rộng rãi, có plugin classpath deps, custom DSL/task types và cần functional tests/IDE refactoring. Precompiled script plugin phù hợp quy ước nội bộ; binary plugin hợp logic phức tạp/publishing.
+When the same script is used widely, has plugin classpath dependencies, custom DSL/task types, and requires functional tests/IDE refactoring. Precompiled script plugins suit internal conventions; binary plugins suit complex logic and publishing.
 
-### Bài 12 — Chạy hai lần với Configuration Cache
+### Exercise 12 — Running twice with Configuration Cache
 
-Chạy `./gradlew :core:describeConventions --configuration-cache` hai lần. Nếu lần sau cache hit, điều đó cho thấy configuration đã được tái sử dụng phù hợp; task action vẫn được chạy khi task được chọn, vì `describeConventions` không có declared outputs/up-to-date contract. Đừng in marker duy nhất trong configuration rồi kỳ vọng luôn thấy ở mọi lần gọi.
+Run `./gradlew :core:describeConventions --configuration-cache` twice. If the second run hits the cache, it shows configuration was properly reused; the task action still runs when the task is selected, because `describeConventions` has no declared outputs/up-to-date contract. Do not print a marker only during configuration and expect to see it on every invocation.
 
-### Bài 13 — Plugin ordering
+### Exercise 13 — Plugin ordering
 
-Shared script configure `java` extension nhưng một module không apply Java. Dùng `pluginManager.withPlugin('java')` hoặc bắt buộc consumer apply `java`/`java-library`/`application`. Không dùng `afterEvaluate` như giải pháp mặc định.
+A shared script configures the `java` extension, but a module has not applied Java. Use `pluginManager.withPlugin('java')` or require the consumer to apply `java`/`java-library`/`application`. Do not use `afterEvaluate` as a default solution.
 
-### Bài 14 — Quy trình migration
+### Exercise 14 — Migration workflow
 
-Chuyển `gradle/java-conventions.gradle` vào `build-logic/src/main/groovy/company.java-conventions.gradle`, cấu hình `groovy-gradle-plugin` và `pluginManagement.includeBuild`, rồi apply `id 'company.java-conventions'`. Cần **bỏ `apply from` cũ**, kiểm tasks/tests/output/Configuration Cache và thực hiện test hồi quy.
+Move `gradle/java-conventions.gradle` to `build-logic/src/main/groovy/company.java-conventions.gradle`, configure `groovy-gradle-plugin` and `pluginManagement.includeBuild`, and apply `id 'company.java-conventions'`. Be sure to **remove the old `apply from`**, check tasks/tests/output/Configuration Cache, and run regression tests.
 
-## 14. Checklist cuối bài
+## 14. End-of-article checklist
 
-1. Đã hiểu `apply from:` nạp script vào target project chứ không tự tạo plugin ID?
-2. Đã phân biệt script plugin, precompiled script plugin và binary plugin?
-3. Có biết `plugins { }` **không được dùng trong applied script**?
-4. Consumer có apply đúng plugins trước khi script cần model elements?
-5. Script dùng `pluginManager.withPlugin` khi cần cấu hình theo plugin timing?
-6. Đường dẫn root script có ổn định giữa modules, CI và developers?
-7. Đã phân biệt **Gradle buildscript/plugin classpath** với Java `implementation`/`testImplementation` classpaths?
-8. Với external Gradle plugin type, đã khai dependency đúng classpath và pin version?
-9. Có tránh suy Kotlin applied script có type-safe model accessors như main/precompiled scripts?
-10. Với Groovy dynamic DSL, có functional fixture test bắt lỗi property/task wiring?
-11. Có dùng `tasks.register`, `named` và `configureEach` thay vì eager APIs khi phù hợp?
-12. Không tạo file/network calls trong configuration nếu nên thuộc execution?
-13. Custom task có typed `Property<T>`, `@Input`, `@OutputFile`, task actions rõ ràng?
-14. Có test Java product code **và** functional test shared build logic?
-15. Đã hiểu TestKit fixture `apply from` khác plugin-under-test ID/classpath?
-16. Có phân biệt Configuration Cache với up-to-date checking và Build Cache?
-17. Khi script lớn, có lộ trình chuyển sang precompiled/binary plugin?
-18. Khi migration, có gỡ source cũ và kiểm hành vi cùng task graph trước/sau?
+1. Understood that `apply from:` loads a script into the target project without automatically creating a plugin ID?
+2. Distinguished script plugins, precompiled script plugins, and binary plugins?
+3. Know that `plugins { }` **cannot be used inside an applied script**?
+4. Do consumers apply required plugins before the script accesses their model elements?
+5. Does the script use `pluginManager.withPlugin` when configuring based on plugin timing?
+6. Is the root script path stable across modules, CI, and developers?
+7. Distinguished **Gradle buildscript/plugin classpath** from Java `implementation`/`testImplementation` classpaths?
+8. For external Gradle plugin types, declared dependencies on the right classpath and pinned versions?
+9. Avoided assuming Kotlin applied scripts have type-safe model accessors like main/precompiled scripts?
+10. For dynamic Groovy DSL, have a functional fixture test catching property/task wiring bugs?
+11. Using `tasks.register`, `named`, and `configureEach` instead of eager APIs where appropriate?
+12. No file creation/network calls during configuration when they belong in execution?
+13. Custom tasks have typed `Property<T>`, `@Input`, `@OutputFile`, and clear task actions?
+14. Testing both Java product code **and** functional tests for shared build logic?
+15. Understand how a TestKit `apply from` fixture differs from plugin-under-test ID/classpath?
+16. Distinguished Configuration Cache from up-to-date checking and Build Cache?
+17. Have a migration path to precompiled/binary plugins when the script grows?
+18. When migrating, removed the old source and verified behavior and task graphs before/after?
 
-## 15. Tài liệu Gradle chính thức
+## 15. Official Gradle documentation
 
-- [Gradle — Introduction to Plugins](https://docs.gradle.org/current/userguide/plugins.html): các loại plugin, ví dụ `apply from` và vị trí của applied script trong hệ sinh thái.
-- [Gradle — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): plugin application, `plugins { }` DSL và giới hạn trong script plugins.
-- [Gradle — Implementation Options for Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins.html): so sánh script, precompiled và binary plugin, khuyến nghị bảo trì.
-- [Gradle — Precompiled Script Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_precompiled.html): plugin ID, build-logic classpath, external plugin versions, Groovy/Kotlin conventions.
-- [Gradle — Sharing Build Logic](https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html): `buildSrc`, included build và convention plugins.
-- [Gradle — Kotlin DSL Primer](https://docs.gradle.org/current/userguide/kotlin_dsl.html): type-safe model accessors và ngoại lệ đối với applied scripts.
-- [Gradle — Testing Build Logic with TestKit](https://docs.gradle.org/current/userguide/test_kit.html): GradleRunner fixtures, outputs/outcomes, plugin classpath.
-- [Gradle — Testing Plugins](https://docs.gradle.org/current/userguide/testing_gradle_plugins.html): unit/functional testing và plugin development lifecycle.
+- [Gradle — Introduction to Plugins](https://docs.gradle.org/current/userguide/plugins.html): plugin types, `apply from` examples, and the role of applied scripts in the ecosystem.
+- [Gradle — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): plugin application, `plugins { }` DSL, and restrictions in script plugins.
+- [Gradle — Implementation Options for Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins.html): comparing script, precompiled, and binary plugins, maintainability recommendations.
+- [Gradle — Precompiled Script Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_precompiled.html): plugin IDs, build-logic classpath, external plugin versions, Groovy/Kotlin conventions.
+- [Gradle — Sharing Build Logic](https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html): `buildSrc`, included builds, and convention plugins.
+- [Gradle — Kotlin DSL Primer](https://docs.gradle.org/current/userguide/kotlin_dsl.html): type-safe model accessors and exceptions for applied scripts.
+- [Gradle — Testing Build Logic with TestKit](https://docs.gradle.org/current/userguide/test_kit.html): `GradleRunner` fixtures, outputs/outcomes, plugin classpath.
+- [Gradle — Testing Plugins](https://docs.gradle.org/current/userguide/testing_gradle_plugins.html): unit/functional testing and plugin development lifecycle.
 - [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `tasks.register`, `tasks.named`, `configureEach`.
-- [Gradle — Lazy Configuration](https://docs.gradle.org/current/userguide/lazy_configuration.html): `Property<T>`/`Provider<T>` và wiring.
+- [Gradle — Lazy Configuration](https://docs.gradle.org/current/userguide/lazy_configuration.html): `Property<T>`/`Provider<T>` and wiring.
 - [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration-time side effects, execution-time restrictions.
-- [Gradle — Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): typed task classes, inputs/outputs và task actions.
+- [Gradle — Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): typed task classes, inputs/outputs, and task actions.

@@ -1,103 +1,103 @@
-# Đóng Channel và giải quyết Promise đang chờ
+# Closing a Channel and Resolving Pending Promises
 
-Trong Netty, `Channel` đại diện cho một kết nối hoặc một endpoint mạng. Khi ứng dụng đóng `Channel`, các thao tác I/O đang chờ có thể kết thúc thành công, thất bại hoặc bị hủy do transport không còn hoạt động. Nếu ứng dụng chỉ gọi `close()` mà không quản lý những kết quả này, request có thể bị bỏ dở, Promise nghiệp vụ có thể chờ vô hạn và tài nguyên có thể không được giải phóng.
+In Netty, a `Channel` represents a connection or a network endpoint. When an application closes a `Channel`, pending I/O operations may finish successfully, fail, or be canceled because the transport is no longer active. If the application merely calls `close()` without managing these outcomes, requests can be left dangling, business Promises can wait forever, and resources may fail to be released.
 
-Bài học này giải thích vòng đời đóng `Channel`, cách Netty hoàn tất các `ChannelFuture` liên quan đến I/O, cách xử lý Promise do ứng dụng tự tạo và cách triển khai shutdown có thời hạn. Đây là một phần của vận hành và vòng đời trong module `RUNTIME_NETWORK_ENGINE_NETTY`, nơi client và server cần dừng kết nối có kiểm soát trong khi vẫn giữ EventLoop không bị chặn.
+This lesson explains the `Channel` closing lifecycle, how Netty completes I/O-related `ChannelFuture`s, how to handle application-created Promises, and how to implement bounded shutdown. It is part of operations and lifecycle in the `RUNTIME_NETWORK_ENGINE_NETTY` module, where clients and servers must stop connections cleanly while keeping EventLoops unblocked.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `Channel.close()`, `Channel.closeFuture()` và các sự kiện vòng đời trong pipeline.
-- Giải thích điều gì xảy ra với write đang chờ khi Channel bị đóng.
-- Nhận biết Promise do Netty quản lý và Promise do ứng dụng tự quản lý.
-- Hoàn tất Promise an toàn khi thao tác I/O và sự kiện đóng xảy ra đồng thời.
-- Thiết kế quy trình dừng nhận việc, chờ ghi dữ liệu trong một khoảng thời gian giới hạn rồi đóng Channel.
-- Tránh deadlock và tránh chặn EventLoop trong quá trình shutdown.
+- Distinguish `Channel.close()`, `Channel.closeFuture()`, and lifecycle events in the pipeline.
+- Explain what happens to pending writes when a Channel is closed.
+- Identify Promises managed by Netty versus Promises managed by the application.
+- Complete Promises safely when I/O operations and close events happen concurrently.
+- Design a procedure to stop accepting work, await writes for a bounded duration, and then close the Channel.
+- Avoid deadlocks and avoid blocking the EventLoop during shutdown.
 
-## 1. Đóng Channel là một chuyển đổi trạng thái bất đồng bộ
+## 1. Closing a Channel Is an Asynchronous State Transition
 
-Một Channel thường đi qua các trạng thái đăng ký với EventLoop, hoạt động và ngừng hoạt động. Với kết nối TCP, Channel thường trở thành active sau khi kết nối được thiết lập hoặc sau khi server accept kết nối. Khi transport bị đóng, Channel không còn active; sau đó Channel có thể được deregister khỏi EventLoop.
+A Channel typically moves through states of being registered with an EventLoop, active, and inactive. For a TCP connection, a Channel usually becomes active after the connection is established or after the server accepts the connection. When the transport closes, the Channel ceases to be active; afterward the Channel may be deregistered from the EventLoop.
 
-Các trạng thái này có ý nghĩa khác nhau:
+These states carry different meanings:
 
-| Trạng thái hoặc API | Ý nghĩa |
+| State or API | Meaning |
 |---|---|
-| `isOpen()` | Channel chưa bị đóng ở mức transport. |
-| `isActive()` | Channel đang ở trạng thái hoạt động theo định nghĩa của transport. Với TCP, điều này thường gắn với kết nối đã được thiết lập. |
-| `isRegistered()` | Channel đang được đăng ký với một EventLoop. |
-| `close()` | Yêu cầu Netty đóng Channel và trả về một `ChannelFuture` để theo dõi kết quả thao tác đóng. |
-| `closeFuture()` | Future vòng đời chỉ hoàn tất khi Channel thực sự đã đóng; thích hợp để quan sát việc đóng từ bất kỳ nơi nào trong ứng dụng. |
+| `isOpen()` | The Channel has not been closed at the transport level. |
+| `isActive()` | The Channel is active as defined by the transport. For TCP, this usually corresponds to an established connection. |
+| `isRegistered()` | The Channel is currently registered with an EventLoop. |
+| `close()` | Requests Netty to close the Channel and returns a `ChannelFuture` to track the close operation's outcome. |
+| `closeFuture()` | Lifecycle future that completes only once the Channel has actually closed; suitable for observing closure from anywhere in the application. |
 
-Không nên dùng một lần kiểm tra `isOpen()` hoặc `isActive()` như một bảo đảm rằng thao tác tiếp theo chắc chắn thành công. Trạng thái có thể thay đổi ngay sau lần kiểm tra, đặc biệt khi nhiều thread cùng gửi dữ liệu hoặc yêu cầu đóng Channel. Kết quả cuối cùng của thao tác phải được đọc từ Future tương ứng.
+Do not use a one-off check of `isOpen()` or `isActive()` as a guarantee that the next operation will succeed. State can change right after the check, especially when multiple threads concurrently send data or request Channel closure. The final outcome of an operation must be read from its corresponding Future.
 
-Ví dụ, `close()` không có nghĩa là thread gọi phương thức đã chờ đến khi socket đóng xong:
+For example, `close()` does not mean the calling thread waited until the socket finished closing:
 
 ```java
 ChannelFuture closeOperation = channel.close();
 
 closeOperation.addListener(future -> {
     if (future.isSuccess()) {
-        System.out.println("Channel đã đóng");
+        System.out.println("Channel closed");
     } else {
-        System.err.println("Đóng Channel thất bại: " + future.cause());
+        System.err.println("Failed to close Channel: " + future.cause());
     }
 });
 ```
 
-Listener được gọi khi thao tác đóng hoàn tất. Cách này giữ cho thread gọi không phải chờ đồng bộ.
+The listener is invoked once the close operation completes. This keeps the calling thread from waiting synchronously.
 
-## 2. Phân biệt các Future và sự kiện vòng đời
+## 2. Distinguishing Futures and Lifecycle Events
 
-Netty sử dụng Future và Promise để biểu diễn kết quả của thao tác bất đồng bộ. Future cho phép quan sát kết quả; Promise là dạng Future mà bên sở hữu có thể hoàn tất bằng `setSuccess`, `trySuccess`, `setFailure` hoặc `tryFailure`.
+Netty uses Futures and Promises to represent results of asynchronous operations. A Future lets you observe a result; a Promise is a Future that its owner can complete via `setSuccess`, `trySuccess`, `setFailure`, or `tryFailure`.
 
-| Thành phần | Vai trò khi Channel đóng |
+| Component | Role When Closing a Channel |
 |---|---|
-| `ChannelFuture` | Theo dõi một thao tác gắn với Channel, chẳng hạn `close()`, `writeAndFlush()` hoặc `connect()`. |
-| `ChannelPromise` | Promise gắn với Channel, thường được pipeline và transport dùng để báo kết quả thao tác I/O. |
-| `Promise<T>` | Promise tổng quát cho kết quả nghiệp vụ hoặc công việc do ứng dụng quản lý. |
-| `channel.closeFuture()` | Thông báo một lần rằng Channel đã đóng, kể cả khi việc đóng bắt đầu từ một thành phần khác. |
-| `channelInactive()` | Sự kiện pipeline báo Channel không còn active. |
-| `channelUnregistered()` | Sự kiện pipeline báo Channel đã được deregister khỏi EventLoop. |
+| `ChannelFuture` | Tracks an operation tied to a Channel, such as `close()`, `writeAndFlush()`, or `connect()`. |
+| `ChannelPromise` | Promise tied to a Channel, typically used by the pipeline and transport to report I/O results. |
+| `Promise<T>` | General-purpose Promise for business results or application-managed work. |
+| `channel.closeFuture()` | Notifies once that the Channel has closed, even when closure was initiated by another component. |
+| `channelInactive()` | Pipeline event notifying that the Channel is no longer active. |
+| `channelUnregistered()` | Pipeline event notifying that the Channel has been deregistered from its EventLoop. |
 
-`closeFuture()` và Future được trả về từ `close()` có liên hệ nhưng thể hiện hai mục đích khác nhau. Future từ `close()` theo dõi yêu cầu đóng cụ thể. `closeFuture()` là tín hiệu vòng đời để các thành phần khác đăng ký quan sát việc Channel đã đóng, kể cả khi một peer, transport hoặc thành phần quản lý khác khởi tạo việc đóng.
+`closeFuture()` and the Future returned from `close()` are related but express two different intents. The Future from `close()` tracks a specific close request. `closeFuture()` is a lifecycle signal for other components to subscribe to the Channel closing, even if a peer, transport, or another management component initiated the close.
 
-Các handler có thể dùng `channelInactive()` để dừng hoạt động gắn với kết nối, xóa trạng thái phiên hoặc thông báo cho tầng ứng dụng. `channelUnregistered()` phản ánh việc Channel rời EventLoop. Không nên xem hai sự kiện này là hai cách gọi thay thế cho `closeFuture()`: sự kiện pipeline phù hợp với logic nằm trong pipeline, còn Future phù hợp với thành phần quản lý vòng đời ở ngoài pipeline.
+Handlers can use `channelInactive()` to stop connection-bound activities, clear session state, or notify the application layer. `channelUnregistered()` reflects the Channel leaving the EventLoop. Do not treat these two events as drop-in replacements for `closeFuture()`: pipeline events suit logic inside the pipeline, whereas Futures suit lifecycle-management components outside the pipeline.
 
-## 3. Điều gì xảy ra với thao tác đang chờ?
+## 3. What Happens to Pending Operations?
 
-### 3.1. Write đang chờ
+### 3.1. Pending Writes
 
-Khi gọi `write()` hoặc `writeAndFlush()`, Netty trả về một `ChannelFuture`. Kết quả của Future cho biết thao tác ghi ở phía Netty đã hoàn tất hay thất bại. Dữ liệu có thể đang nằm trong outbound buffer, đang chờ transport ghi, hoặc đã được chuyển cho hệ điều hành.
+When calling `write()` or `writeAndFlush()`, Netty returns a `ChannelFuture`. The Future's result indicates whether the write succeeded or failed on Netty's side. Data may be sitting in the outbound buffer, waiting for transport write, or already handed to the OS.
 
-Nếu Channel đóng trước khi một write hoàn tất, Netty sẽ thất bại các thao tác ghi còn đang chờ mà transport không thể tiếp tục xử lý. Nguyên nhân thường gặp là `ClosedChannelException`; tùy transport và thời điểm xảy ra lỗi, nguyên nhân cụ thể có thể khác. Vì vậy, mọi write quan trọng cần có listener xử lý cả nhánh thành công và thất bại.
+If the Channel closes before a write completes, Netty fails pending write operations that the transport can no longer continue processing. A common cause is `ClosedChannelException`; depending on the transport and timing of the error, the specific cause may vary. Therefore, every important write needs a listener handling both success and failure branches.
 
 ```java
 ChannelFuture writeFuture = channel.writeAndFlush(message);
 
 writeFuture.addListener(future -> {
     if (future.isSuccess()) {
-        System.out.println("Dữ liệu đã được ghi qua transport");
+        System.out.println("Data was written via transport");
     } else {
         Throwable cause = future.cause();
-        System.err.println("Không thể hoàn tất write: " + cause);
+        System.err.println("Could not complete write: " + cause);
     }
 });
 ```
 
-Một write đã hoàn tất thành công sẽ không bị đổi ngược thành thất bại chỉ vì Channel đóng sau đó. Tuy nhiên, write thành công không chứng minh rằng ứng dụng ở đầu bên kia đã nhận, giải mã hoặc xử lý thông điệp. Với giao thức cần bảo đảm xử lý ở tầng ứng dụng, hãy dùng phản hồi hoặc acknowledgement của giao thức.
+A write that has already completed successfully will not be retroactively flipped to failure just because the Channel closes afterward. However, a successful write does not prove the application on the other end received, decoded, or processed the message. For protocols needing application-level processing guarantees, use protocol responses or acknowledgements.
 
-### 3.2. Những thao tác I/O khác
+### 3.2. Other I/O Operations
 
-Các thao tác bất đồng bộ khác như connect và bind có Future riêng. Với `writeAndFlush()`, Future trả về theo dõi thao tác ghi dữ liệu qua pipeline và transport; phương thức `flush()` riêng lẻ chỉ yêu cầu đẩy dữ liệu đã ghi xuống tầng tiếp theo và không trả về Future. Khi Channel hoặc transport không còn khả năng thực hiện một thao tác I/O, Future tương ứng sẽ báo thất bại. Thành phần gọi phải xử lý kết quả thay vì giả định rằng yêu cầu đã thành công chỉ vì phương thức trả về bình thường.
+Other asynchronous operations such as connect and bind have their own Futures. For `writeAndFlush()`, the returned Future tracks writing data through the pipeline and transport; the standalone `flush()` method only requests pushing already-written data down to the next layer and does not return a Future. When a Channel or transport can no longer perform an I/O operation, its corresponding Future reports failure. The caller must handle the result instead of assuming the request succeeded just because the method returned normally.
 
-### 3.3. Promise do ứng dụng tự tạo
+### 3.3. Application-Created Promises
 
-Netty có thể hoàn tất những Promise thuộc các thao tác mà Netty quản lý. Netty không tự biết ý nghĩa của một Promise nghiệp vụ do ứng dụng tạo ra, vì vậy việc đóng Channel không tự động hoàn tất mọi Promise như vậy.
+Netty can complete Promises belonging to operations Netty manages. Netty does not automatically know the meaning of a business Promise created by the application, so closing a Channel does not automatically complete every such Promise.
 
-Ví dụ, một request đang chờ phản hồi có thể giữ `Promise<Response>`. Nếu Channel đóng trước khi phản hồi đến, Promise này sẽ vẫn pending trừ khi ứng dụng chủ động hoàn tất nó. Đây là nguyên nhân phổ biến khiến request chờ vô hạn hoặc giữ tham chiếu đến session đã đóng.
+For example, a request waiting for a response may hold a `Promise<Response>`. If the Channel closes before the response arrives, this Promise remains pending unless the application actively completes it. This is a common cause of requests hanging indefinitely or retaining references to closed sessions.
 
-Có thể liên kết Promise nghiệp vụ với `closeFuture()`:
+A business Promise can be linked to `closeFuture()`:
 
 ```java
 import io.netty.channel.Channel;
@@ -116,56 +116,56 @@ static Promise<String> newPendingOperation(Channel channel) {
 }
 ```
 
-Khi thao tác nghiệp vụ nhận được kết quả, nó gọi `result.trySuccess(value)` hoặc `result.tryFailure(cause)`. Nếu Channel đóng trước, listener sẽ thử thất bại Promise. Hai nhánh có thể chạy gần như đồng thời, vì vậy cần dùng `trySuccess` và `tryFailure` để chỉ một nhánh thắng cuộc đua hoàn tất. Nếu dùng `setSuccess` hoặc `setFailure` trong tình huống có thể hoàn tất nhiều lần, thao tác thứ hai có thể ném lỗi do Promise đã hoàn tất.
+When the business operation receives a result, it calls `result.trySuccess(value)` or `result.tryFailure(cause)`. If the Channel closes first, the listener attempts to fail the Promise. Both paths can execute nearly simultaneously, so use `trySuccess` and `tryFailure` so only one branch wins the completion race. Using `setSuccess` or `setFailure` in situations where completion may be attempted multiple times can cause the second attempt to throw because the Promise is already complete.
 
-Listener đóng Channel chỉ là một đường hoàn tất. Ứng dụng vẫn cần định nghĩa rõ ai sở hữu Promise, nhánh timeout nào xử lý, nhánh phản hồi nào xử lý và tài nguyên liên quan được giải phóng ở đâu. Nếu Promise biểu diễn một thao tác có thể bị hủy, hãy xác định rõ việc đóng Channel có nghĩa là hủy thao tác hay chỉ làm thao tác không thể tiếp tục gửi/nhận dữ liệu.
+The Channel close listener is only one completion path. The application still needs to define clearly who owns the Promise, which timeout branch handles it, which response branch handles it, and where related resources are released. If the Promise represents a cancelable operation, clarify whether closing the Channel cancels the operation or merely prevents further sending/receiving on that connection.
 
-## 4. Quản lý cuộc đua giữa write và close
+## 4. Managing the Race Between Write and Close
 
-Một lỗi phổ biến xảy ra khi thread gửi dữ liệu kiểm tra `channel.isActive()`, sau đó một thread khác đóng Channel trước khi write được thực hiện. Kiểm tra trạng thái trước đó không loại bỏ được cuộc đua này.
+A common bug occurs when a sending thread checks `channel.isActive()`, and then another thread closes the Channel before the write executes. Checking state beforehand does not eliminate this race.
 
 ```java
-// Kiểm tra trạng thái không tạo ra bảo đảm cho lệnh write kế tiếp.
+// Checking state provides no guarantee for the subsequent write call.
 if (channel.isActive()) {
     channel.writeAndFlush(message);
 }
 ```
 
-Thiết kế đáng tin cậy hơn là tuần tự hóa quyết định gửi dữ liệu và bắt đầu shutdown trên EventLoop của Channel. Ví dụ, handler có thể chuyển trạng thái từ `OPEN` sang `CLOSING` trên EventLoop; mọi lệnh gửi cũng được đưa lên cùng EventLoop và chỉ được chấp nhận khi trạng thái vẫn là `OPEN`. Nhờ vậy, thứ tự giữa việc chấp nhận write và bắt đầu đóng được xác định rõ.
+A more reliable design is serializing send decisions and shutdown initiation on the Channel's EventLoop. For instance, a handler can transition state from `OPEN` to `CLOSING` on the EventLoop; every send request is also submitted to the same EventLoop and accepted only while state remains `OPEN`. Thus, the order between accepting a write and starting closure is strictly determined.
 
-Một mô hình trạng thái đơn giản:
+A simple state model:
 
 ```text
 OPEN
-  | bắt đầu shutdown, ngừng nhận write mới
+  | start shutdown, stop accepting new writes
   v
 CLOSING
-  | đã drain write hoặc hết thời hạn
+  | writes drained or deadline expired
   v
 CLOSED
 ```
 
-Trong trạng thái `CLOSING`, tầng gửi dữ liệu cần từ chối request mới hoặc trả lỗi rõ ràng cho caller. Nếu message đã được cấp phát và chưa chuyển quyền sở hữu cho pipeline, nhánh từ chối phải giải phóng message theo quy tắc reference counting. Khi đã gọi `write()` và chuyển message cho pipeline, phải tuân thủ quy tắc sở hữu của Netty và không tự giải phóng thêm một lần nếu pipeline đã tiếp nhận quyền sở hữu.
+In the `CLOSING` state, the sending layer must reject new requests or return an explicit error to the caller. If a message was allocated and ownership has not yet transferred to the pipeline, the rejection path must release the message per reference-counting rules. Once `write()` is called and the message is handed to the pipeline, adhere to Netty's ownership rules and do not release it an extra time if the pipeline has assumed ownership.
 
-`closeFuture()` có thể hoàn tất trước hoặc sau khi một thành phần nghiệp vụ nhận được callback riêng của nó. Vì vậy, listener phải có tính idempotent: việc dọn session, hủy timer hoặc hoàn tất Promise không được gây lỗi nếu cùng một đường dọn dẹp được gọi từ nhiều sự kiện.
+`closeFuture()` can complete before or after a business component receives its own callback. Therefore, listeners must be idempotent: cleaning up sessions, canceling timers, or completing Promises must not fail if the same cleanup path is invoked from multiple events.
 
-## 5. Đóng ngay và đóng có kiểm soát
+## 5. Immediate Close vs. Controlled Close
 
-Đóng ngay phù hợp khi kết nối đã lỗi, vi phạm giao thức hoặc cần ngắt khẩn cấp. Khi đó ứng dụng gọi `close()` và xử lý các Future thất bại.
+Immediate close fits when a connection has errored, violated protocol, or requires emergency termination. In that case, the application calls `close()` and handles the failed Futures.
 
-Shutdown có kiểm soát phù hợp khi server cần dừng nhận request mới nhưng muốn hoàn tất những write đã được chấp nhận. Quy trình thường gồm các bước:
+Controlled shutdown fits when the server must stop accepting new requests while wanting already-accepted writes to finish. The procedure typically consists of:
 
-1. Chuyển trạng thái ứng dụng sang `CLOSING` và ngừng nhận request hoặc write mới.
-2. Nếu giao thức có thông điệp kết thúc phiên, gửi thông điệp đó và theo dõi Future của write.
-3. Chờ các write đang chờ hoàn tất trong một thời hạn hữu hạn.
-4. Khi tất cả write hoàn tất, đóng Channel. Nếu hết thời hạn, đóng Channel để giải phóng transport và chấp nhận các thao tác còn lại thất bại.
-5. Dùng `closeFuture()` hoặc Future của thao tác đóng để xác nhận vòng đời Channel đã kết thúc, sau đó mới dọn trạng thái phiên và tiếp tục shutdown tài nguyên dùng chung.
+1. Transition application state to `CLOSING` and stop accepting new requests or writes.
+2. If the protocol has a session-termination message, send it and track the write Future.
+3. Wait for pending writes to complete within a bounded deadline.
+4. Once all writes finish, close the Channel. If the deadline expires, close the Channel to release the transport and accept that remaining operations fail.
+5. Use `closeFuture()` or the close operation's Future to confirm the Channel lifecycle has ended, and only then clean up session state and continue shutting down shared resources.
 
-Thời hạn là cần thiết vì peer có thể ngừng đọc, mạng có thể gặp sự cố hoặc một thao tác có thể không hoàn tất trong khoảng thời gian ứng dụng chấp nhận. Chờ vô hạn khiến shutdown của một Channel có thể giữ lại thread, buffer và tài nguyên của cả dịch vụ.
+A deadline is necessary because a peer may stop reading, the network may fail, or an operation may not finish within an application-acceptable window. Waiting forever lets a single Channel's shutdown pin threads, buffers, and resources for the entire service.
 
-## 6. Ví dụ: chờ write với deadline rồi đóng Channel
+## 6. Example: Wait for Writes with a Deadline Then Close Channel
 
-Ví dụ sau nhận một snapshot ổn định của các `ChannelFuture` write đã được chấp nhận. Trước khi gọi phương thức này, ứng dụng phải ngừng đưa write mới vào Channel. Công việc điều phối được chạy trên EventLoop để thứ tự giữa việc chờ và đóng được nhất quán.
+The example below accepts a stable snapshot of already-accepted write `ChannelFuture`s. Before calling this method, the application must stop submitting new writes to the Channel. Coordination runs on the EventLoop so ordering between waiting and closing remains consistent.
 
 ```java
 import io.netty.channel.Channel;
@@ -196,7 +196,7 @@ static void closeAfterPendingWrites(
         Promise<Void> allWrites = loop.newPromise();
         PromiseCombiner combiner = new PromiseCombiner(loop);
 
-        // pendingWrites phải là collection ổn định trong lúc tạo snapshot.
+        // pendingWrites must be a stable collection while snapshotting.
         for (ChannelFuture write : new ArrayList<>(pendingWrites)) {
             combiner.add(write);
         }
@@ -210,10 +210,10 @@ static void closeAfterPendingWrites(
 
             if (!done.isSuccess()) {
                 System.err.println(
-                    "Có write thất bại trong lúc shutdown: " + done.cause());
+                    "A write failed during shutdown: " + done.cause());
             }
 
-            // Đóng cả khi drain thành công lẫn khi có write thất bại.
+            // Close both when drain succeeds and when a write fails.
             channel.close();
         });
     };
@@ -226,15 +226,15 @@ static void closeAfterPendingWrites(
 }
 ```
 
-`PromiseCombiner` gom kết quả của các Future write vào một Promise tổng hợp. Khi tất cả Future đã hoàn tất, listener hủy deadline và đóng Channel. Nếu deadline chạy trước, Channel bị đóng ngay; các write còn pending sau đó sẽ được Netty báo kết quả thất bại nếu transport không thể tiếp tục. Listener tổng hợp vẫn có thể chạy sau đó và gọi `close()` thêm lần nữa; logic đóng cần chịu được việc gọi lặp.
+`PromiseCombiner` aggregates the results of write Futures into one composite Promise. When all Futures finish, the listener cancels the deadline and closes the Channel. If the deadline fires first, the Channel is closed immediately; pending writes afterward will be failed by Netty if the transport cannot proceed. The aggregate listener may still run later and call `close()` again; closing logic must tolerate repeated calls.
 
-Ví dụ này giả định `pendingWrites` chứa đúng các write đã được chấp nhận trước khi chuyển sang `CLOSING`, và collection không bị sửa đồng thời trong lúc tạo snapshot. Trong ứng dụng thực tế, nên duy trì danh sách write trên EventLoop hoặc tạo snapshot ngay tại nơi điều phối shutdown. Nếu producer vẫn gửi write mới sau khi snapshot được tạo, những write đó không nằm trong nhóm được drain.
+This example assumes `pendingWrites` contains only writes accepted prior to transitioning to `CLOSING`, and that the collection is not concurrently modified while snapshotting. In production applications, maintain the write list on the EventLoop or take the snapshot right at shutdown coordination. If producers keep sending new writes after the snapshot is taken, those writes are not part of the drained set.
 
-Với giao thức có thông điệp kết thúc, chỉ đưa Future của thông điệp kết thúc vào quy trình drain sau khi các thông điệp trước đó đã được xếp hàng theo đúng thứ tự giao thức. Đối với giao thức cần xác nhận xử lý từ peer, hãy chờ acknowledgement nghiệp vụ với deadline riêng; Future của write chỉ phản ánh kết quả ghi ở phía local.
+For protocols with a closing message, include the closing message's Future in the drain procedure only after preceding messages have been queued in proper protocol order. For protocols requiring processing confirmation from the peer, await the business acknowledgement with its own deadline; the write Future only reflects local write outcome.
 
-## 7. Theo dõi Channel đã đóng
+## 7. Tracking Closed Channels
 
-Một thành phần quản lý session có thể đăng ký listener trên `closeFuture()` ngay khi Channel được tạo hoặc được đưa vào registry:
+A session-management component can register a listener on `closeFuture()` as soon as a Channel is created or inserted into a registry:
 
 ```java
 channel.closeFuture().addListener(ignored -> {
@@ -244,45 +244,45 @@ channel.closeFuture().addListener(ignored -> {
 });
 ```
 
-Đoạn mã minh họa các trách nhiệm thường gặp: bỏ session khỏi registry, hủy timer và hoàn tất request còn chờ. Các hàm nghiệp vụ cần an toàn khi được gọi nhiều lần và không được chặn EventLoop. Nếu thao tác dọn dẹp cần truy cập database hoặc dịch vụ bên ngoài, hãy chuyển phần việc có khả năng chặn sang executor phù hợp; EventLoop chỉ nên thực hiện việc điều phối nhanh.
+This snippet illustrates common responsibilities: removing the session from the registry, canceling timers, and failing pending requests. Business helpers must be safe when called multiple times and must not block the EventLoop. If cleanup requires accessing a database or external service, offload potentially blocking work to an appropriate executor; the EventLoop should only perform fast coordination.
 
-Nếu quản lý nhiều Channel, `ChannelGroup` cung cấp cách đóng một nhóm Channel và theo dõi kết quả chung bằng `ChannelGroupFuture`. Đây là lựa chọn hữu ích cho server quản lý nhiều client, nhưng vẫn cần phối hợp với trạng thái ứng dụng để ngừng nhận request mới và hoàn tất các Promise nghiệp vụ.
+When managing multiple Channels, `ChannelGroup` provides a way to close a group of Channels and observe the combined result via `ChannelGroupFuture`. This is a helpful choice for servers managing multiple clients, though it still must coordinate with application state to stop accepting new requests and complete business Promises.
 
-## 8. Những lỗi cần tránh
+## 8. Mistakes to Avoid
 
-| Cách làm | Vấn đề | Cách xử lý |
+| Practice | Problem | Remedy |
 |---|---|---|
-| Gọi `close().sync()` bên trong handler hoặc EventLoop | Thread xử lý I/O có thể tự chờ công việc cần chính EventLoop đó thực hiện, gây deadlock hoặc treo xử lý. | Dùng listener; chỉ chờ đồng bộ từ thread điều phối bên ngoài khi thật sự cần. |
-| Chỉ kiểm tra `isActive()` rồi giả định write sẽ thành công | Channel có thể đóng ngay sau lần kiểm tra. | Xử lý Future của write và tuần tự hóa quyết định gửi/đóng. |
-| Không hoàn tất Promise nghiệp vụ khi Channel đóng | Caller chờ vô hạn và giữ tài nguyên. | Gắn Promise với `closeFuture()`, timeout hoặc cơ chế hủy rõ ràng. |
-| Xem write thành công là peer đã xử lý dữ liệu | Write Future không phải acknowledgement ở tầng ứng dụng. | Dùng phản hồi giao thức khi cần xác nhận xử lý. |
-| Chờ drain không có deadline | Shutdown có thể kéo dài vô hạn. | Đặt deadline và đóng Channel khi hết thời hạn. |
-| Dọn session từ nhiều listener mà không idempotent | Có thể xóa hoặc giải phóng cùng tài nguyên nhiều lần. | Dùng trạng thái vòng đời và các thao tác `try...` hoặc kiểm tra quyền sở hữu. |
-| Chạy I/O blocking trong listener | EventLoop bị chiếm dụng, ảnh hưởng các Channel khác dùng cùng EventLoop. | Chuyển công việc blocking sang executor chuyên dụng. |
+| Calling `close().sync()` inside a handler or EventLoop | The I/O thread may wait on work that the very same EventLoop must execute, causing deadlock or stalls. | Use listeners; wait synchronously only from an external coordinating thread when truly needed. |
+| Checking `isActive()` only and assuming write will succeed | The Channel can close right after the check. | Handle the write Future and serialize send/close decisions. |
+| Not completing business Promises when Channel closes | Callers wait forever and retain resources. | Tie Promises to `closeFuture()`, timeouts, or explicit cancellation mechanisms. |
+| Treating write success as peer having processed data | Write Future is not an application-level acknowledgement. | Use protocol responses when processing confirmation is required. |
+| Waiting for drain without a deadline | Shutdown can drag on indefinitely. | Set a deadline and close the Channel on expiration. |
+| Cleaning up session from multiple listeners without idempotency | May remove or release the same resource multiple times. | Use lifecycle states and `try...` operations or ownership checks. |
+| Running blocking I/O in listeners | EventLoop is occupied, affecting other Channels sharing the EventLoop. | Offload blocking work to a dedicated executor. |
 
-Không gọi `await()`, `sync()` hoặc thao tác blocking tương tự từ EventLoop. Listener của Future có thể được thực thi trên EventLoop, vì vậy nội dung listener cũng phải ngắn và không chờ một Future khác cần cùng EventLoop hoàn tất.
+Never call `await()`, `sync()`, or similar blocking operations from an EventLoop. Future listeners can run on the EventLoop, so listener bodies must also stay short and never wait on another Future that needs the same EventLoop to complete.
 
-## 9. Kiểm thử hành vi đóng
+## 9. Testing Closing Behavior
 
-`EmbeddedChannel` hữu ích để kiểm thử logic pipeline và vòng đời mà không cần mở socket thật. Khi kiểm thử, nên bao phủ ít nhất các trường hợp sau:
+`EmbeddedChannel` is useful for testing pipeline and lifecycle logic without opening real sockets. Tests should cover at least these cases:
 
-- Đóng Channel khi không có write đang chờ; xác nhận `closeFuture()` hoàn tất.
-- Đóng Channel khi write chưa hoàn tất; xác nhận caller nhận được kết quả thất bại hoặc kết quả cuối cùng phù hợp với trạng thái của write.
-- Tạo một Promise nghiệp vụ riêng, đóng Channel và xác nhận Promise chỉ hoàn tất khi logic của ứng dụng liên kết nó với `closeFuture()` được thực thi.
-- Cho phản hồi nghiệp vụ và sự kiện đóng xảy ra gần nhau; xác nhận chỉ một kết quả thắng và callback dọn dẹp không chạy phá hủy hai lần.
-- Kiểm thử deadline drain: khi Future write hoàn tất trước deadline thì timer được hủy; khi deadline đến trước thì Channel được đóng.
-- Xác nhận không có listener nào gọi `sync()` hoặc thực hiện công việc blocking trên EventLoop.
+- Close Channel with no pending writes; verify `closeFuture()` completes.
+- Close Channel while a write has not completed; verify the caller receives failure or a final result matching the write's state.
+- Create a custom business Promise, close the Channel, and verify the Promise completes only when application logic linking it to `closeFuture()` executes.
+- Trigger a business response and a close event close together; verify only one outcome wins and cleanup callbacks do not run destructively twice.
+- Test drain deadline: when write Futures finish before the deadline, the timer is canceled; when the deadline arrives first, the Channel is closed.
+- Verify no listener calls `sync()` or runs blocking work on the EventLoop.
 
-Khi kiểm thử message có reference counting, cần kiểm tra `refCnt()` và bảo đảm message được giải phóng đúng một lần ở mọi nhánh, kể cả khi write bị từ chối do Channel đã đóng. Sau mỗi bài kiểm thử `EmbeddedChannel`, giải phóng các message outbound còn lại bằng cơ chế cleanup phù hợp của test để tránh làm nhiễu các bài kiểm thử khác.
+When testing reference-counted messages, assert `refCnt()` and ensure messages are released exactly once across every branch, including when writes are rejected because the Channel is closed. After each `EmbeddedChannel` test, release any remaining outbound messages using proper test cleanup so other tests are not polluted.
 
-## 10. Bài tập vận dụng
+## 10. Practice Exercises
 
-1. Viết một handler có trạng thái `OPEN`, `CLOSING`, `CLOSED`. Khi nhận lệnh shutdown, handler chuyển sang `CLOSING` trên EventLoop và từ chối write mới.
-2. Tạo một Promise cho mỗi request đang chờ phản hồi. Khi `closeFuture()` hoàn tất, thất bại tất cả Promise còn pending bằng một nguyên nhân đóng kết nối phù hợp.
-3. Theo dõi các Future từ `writeAndFlush()`. Thực hiện shutdown có deadline và ghi log riêng cho write thất bại trước deadline với write bị thất bại do Channel đóng khi hết deadline.
-4. Viết kiểm thử cho cuộc đua giữa phản hồi và đóng Channel. Chứng minh Promise chỉ được hoàn tất một lần và registry không còn session sau khi Channel đóng.
-5. Với một giao thức có acknowledgement, so sánh thời điểm write Future thành công với thời điểm nhận acknowledgement. Giải thích vì sao hai tín hiệu này không thể thay thế nhau.
+1. Write a handler with states `OPEN`, `CLOSING`, `CLOSED`. Upon receiving a shutdown command, the handler transitions to `CLOSING` on the EventLoop and rejects new writes.
+2. Create one Promise per request awaiting response. When `closeFuture()` completes, fail all still-pending Promises with an appropriate connection-closed cause.
+3. Track Futures from `writeAndFlush()`. Implement bounded shutdown and log separately writes that failed before the deadline versus writes failed due to the Channel closing at deadline expiration.
+4. Write a test for the race between response arrival and Channel closure. Prove the Promise completes only once and the registry no longer contains the session after the Channel closes.
+5. For a protocol with acknowledgements, compare when the write Future succeeds versus when the acknowledgement arrives. Explain why these two signals cannot substitute for one another.
 
-## Kết luận
+## Conclusion
 
-Đóng Channel ảnh hưởng đến mọi thao tác I/O còn gắn với transport, nhưng không tự giải quyết toàn bộ công việc nghiệp vụ của ứng dụng. Hãy theo dõi Future của từng thao tác, liên kết Promise tự quản lý với vòng đời Channel, tuần tự hóa việc gửi và shutdown trên EventLoop, đồng thời đặt deadline cho quy trình drain. Khi đó, ứng dụng có thể dừng kết nối rõ ràng, giải phóng request đang chờ và giữ cho EventLoop tiếp tục xử lý các Channel còn hoạt động.
+Closing a Channel affects all I/O operations still attached to the transport, yet does not automatically resolve all application-level business work. Track individual operation Futures, link custom Promises to Channel lifecycle, serialize sends and shutdown on the EventLoop, and set deadlines for drain procedures. Doing so allows applications to stop connections cleanly, release pending requests, and keep the EventLoop free to serve remaining active Channels.

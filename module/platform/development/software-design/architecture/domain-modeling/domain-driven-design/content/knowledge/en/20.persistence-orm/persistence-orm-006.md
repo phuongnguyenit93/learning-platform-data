@@ -1,16 +1,16 @@
-# Lazy loading, proxy và ảnh hưởng đến equals, hashCode
+# Lazy Loading, Proxies, and Impact on equals and hashCode
 
-Trong ứng dụng Java dùng JPA/Hibernate, một entity có thể được tải theo cách trì hoãn (lazy loading). Thay vì đọc toàn bộ quan hệ ngay khi truy vấn, ORM có thể trả về một **proxy** hoặc collection wrapper đại diện cho dữ liệu chưa được nạp. Khi ứng dụng truy cập dữ liệu đó trong lúc persistence context còn hoạt động, Hibernate mới thực hiện truy vấn cần thiết.
+In Java applications using JPA/Hibernate, an entity can be loaded lazily (lazy loading). Instead of reading all relationships immediately when querying, the ORM may return a **proxy** or collection wrapper representing unpopulated data. When the application accesses that data while the persistence context is still active, Hibernate executes the necessary query.
 
-Cơ chế này giúp tránh tải một object graph lớn khi chỉ cần một phần dữ liệu. Tuy nhiên, proxy có thể làm lộ ra khác biệt giữa lớp thực tế và lớp proxy, giữa object đã nạp và object chưa nạp. Nếu `equals()` hoặc `hashCode()` dựa vào `getClass()`, field chưa khởi tạo, quan hệ lazy hoặc ID chỉ được sinh sau khi persist, các entity tưởng như giống nhau có thể không bằng nhau hoặc có hash code thay đổi theo thời gian.
+This mechanism avoids loading a large object graph when only part of the data is needed. However, proxies can expose differences between the actual class and the proxy class, and between loaded objects and unloaded objects. If `equals()` or `hashCode()` relies on `getClass()`, uninitialized fields, lazy relationships, or IDs generated only after persist, seemingly identical entities may fail equality checks or have hash codes that change over time.
 
-Bài viết giải thích cách lazy loading và proxy hoạt động, các lỗi thường gặp khi truy cập quan hệ, tác động đến equality/hash code và cách chọn chiến lược phù hợp cho entity trong mô hình DDD.
+This article explains how lazy loading and proxies work, common mistakes when accessing relationships, their impact on equality/hash code, and how to choose an appropriate strategy for entities in a DDD model.
 
-## 1. Lazy loading là gì?
+## 1. What Is Lazy Loading?
 
-Lazy loading là chiến lược chỉ tải một phần dữ liệu khi cần. Với JPA, quan hệ có thể được cấu hình `LAZY`; Hibernate thường tạo proxy cho quan hệ to-one hoặc collection wrapper cho quan hệ to-many.
+Lazy loading is a strategy that loads portions of data only when needed. In JPA, relationships can be configured as `LAZY`; Hibernate typically creates a proxy for to-one relationships or a collection wrapper for to-many relationships.
 
-Ví dụ một đơn hàng có khách hàng và nhiều dòng hàng:
+For example, an order has a customer and multiple order lines:
 
 ```java
 @Entity
@@ -26,117 +26,117 @@ public class OrderEntity {
 }
 ```
 
-Khi truy vấn `OrderEntity`, ORM có thể chỉ tải hàng trong bảng `orders`. Quan hệ `customer` có thể được biểu diễn bằng proxy và `lines` bằng collection wrapper chưa nạp phần tử. Khi gọi `order.getCustomer().getName()` hoặc duyệt `order.getLines()`, Hibernate có thể phát sinh SQL để tải dữ liệu.
+When querying `OrderEntity`, the ORM may load only the row from the `orders` table. The `customer` relationship may be represented by a proxy and `lines` by an uninitialized collection wrapper. When calling `order.getCustomer().getName()` or iterating over `order.getLines()`, Hibernate may issue SQL to load the data.
 
-### 1.1. EAGER và LAZY không chỉ là hai tùy chọn hiệu năng
+### 1.1. EAGER and LAZY are not merely two performance toggles
 
-- **EAGER:** quan hệ cần được tải theo yêu cầu của mapping khi entity được lấy. ORM có thể dùng join hoặc truy vấn bổ sung; EAGER không đảm bảo chỉ có một câu SQL.
-- **LAZY:** dữ liệu quan hệ có thể được trì hoãn cho đến khi truy cập. Cần một persistence context còn hoạt động để ORM tải dữ liệu nếu chưa được khởi tạo.
+- **EAGER:** the relationship must be loaded per the mapping when the entity is fetched. The ORM may use a join or additional queries; EAGER does not guarantee a single SQL statement.
+- **LAZY:** relationship data may be deferred until accessed. An active persistence context is required for the ORM to load the data if not yet initialized.
 
-`LAZY` không có nghĩa là “chắc chắn không tải”, và `EAGER` không có nghĩa là “luôn join”. Cách tải thực tế phụ thuộc mapping, query, fetch plan, provider và phiên bản ORM.
+`LAZY` does not mean "guaranteed not to load", and `EAGER` does not mean "always join". Actual loading depends on mapping, query, fetch plan, provider, and ORM version.
 
-Với JPA, `@ManyToOne` và `@OneToOne` mặc định EAGER theo đặc tả, còn `@OneToMany` và `@ManyToMany` mặc định LAZY. Nhiều nhóm chủ động khai báo fetch type và fetch plan để tránh phụ thuộc vào default. Với quan hệ to-one, dùng LAZY cần lưu ý khả năng hỗ trợ proxy/bytecode enhancement và hành vi cụ thể của provider.
+In JPA, `@ManyToOne` and `@OneToOne` default to EAGER per the specification, while `@OneToMany` and `@ManyToMany` default to LAZY. Many teams proactively declare fetch types and fetch plans to avoid relying on defaults. For to-one relationships, using LAZY requires noting proxy/bytecode enhancement support and provider-specific behavior.
 
-### 1.2. Vì sao cần lazy loading?
+### 1.2. Why is lazy loading needed?
 
-Giả sử một màn hình chỉ hiển thị mã đơn và trạng thái. Nếu mỗi lần tải đơn đều kéo theo khách hàng, địa chỉ, tất cả dòng hàng, lịch sử thanh toán và lịch sử giao hàng, hệ thống sẽ đọc nhiều dữ liệu hơn mức cần thiết.
+Suppose a screen only displays the order ID and status. If every order load pulled in the customer, addresses, all order lines, payment history, and delivery history, the system would read far more data than necessary.
 
-Lazy loading có thể giúp:
+Lazy loading can help:
 
-- Giảm số cột và quan hệ được tải khi không cần.
-- Tránh tạo object graph lớn không cần thiết.
-- Cho phép use case tải dữ liệu theo nhu cầu.
-- Giảm chi phí truy vấn ở những luồng chỉ dùng một phần aggregate.
+- Reduce the columns and relationships loaded when unnecessary.
+- Avoid building unnecessarily large object graphs.
+- Allow use cases to load data on demand.
+- Lower query overhead in flows that use only part of an aggregate.
 
-Nhưng lazy loading cũng có thể tạo ra nhiều truy vấn nhỏ nếu ứng dụng truy cập quan hệ trong vòng lặp. Vì vậy, cần thiết kế fetch plan theo use case thay vì coi lazy loading là giải pháp hiệu năng tự động.
+However, lazy loading can also generate many small queries if the application accesses relationships inside a loop. Therefore, design fetch plans per use case instead of treating lazy loading as an automatic performance solution.
 
-## 2. Proxy trong Hibernate hoạt động như thế nào?
+## 2. How Do Proxies Work in Hibernate?
 
-Proxy là một object đại diện cho entity chưa được nạp đầy đủ. Hibernate có thể tạo lớp proxy kế thừa entity class hoặc dùng cơ chế bytecode enhancement để trì hoãn tải dữ liệu. Proxy giữ thông tin định danh và biết cách tải trạng thái thật khi một thao tác cần dữ liệu chưa có.
+A proxy is an object representing an entity that has not yet been fully populated. Hibernate can generate a proxy subclass extending the entity class or use bytecode enhancement to defer loading data. The proxy holds identifier information and knows how to load real state when an operation needs missing data.
 
-Ví dụ:
+Example:
 
 ```java
 OrderEntity order = entityManager.find(OrderEntity.class, 100L);
 CustomerEntity customer = order.getCustomer();
 ```
 
-Tùy mapping và trạng thái persistence context, `customer` có thể là proxy. Việc lấy proxy chưa nhất thiết truy vấn toàn bộ hàng `customers`. Khi gọi một thuộc tính cần trạng thái thật, ORM mới khởi tạo proxy.
+Depending on mapping and persistence context state, `customer` may be a proxy. Obtaining the proxy does not necessarily query the entire `customers` row. Only when calling a property requiring real state does the ORM initialize the proxy.
 
-### 2.1. Proxy không nhất thiết có cùng class runtime với entity
+### 2.1. A proxy does not necessarily have the same runtime class as the entity
 
-Nếu entity class là `CustomerEntity`, object được trả về có thể có runtime class được Hibernate sinh ra, chẳng hạn một lớp con proxy. Vì thế:
+If the entity class is `CustomerEntity`, the returned object may have a Hibernate-generated runtime class, such as a proxy subclass. Consequently:
 
 ```java
 customer.getClass() == CustomerEntity.class
 ```
 
-có thể là `false`, dù object đại diện cho một `CustomerEntity` có định danh cụ thể.
+may evaluate to `false`, even though the object represents a `CustomerEntity` with a specific identifier.
 
-Đây là một trong những nguyên nhân khiến cách viết `equals()` bằng so sánh `getClass()` gặp vấn đề khi một bên là entity đã nạp và bên kia là proxy.
+This is one reason why implementing `equals()` with a `getClass()` comparison runs into trouble when one side is a loaded entity and the other is a proxy.
 
-### 2.2. Truy cập ID và truy cập trạng thái khác nhau
+### 2.2. Accessing ID vs. accessing state differs
 
-Proxy thường có thể cung cấp identifier mà không cần tải toàn bộ entity. Tuy nhiên, truy cập các thuộc tính khác có thể khởi tạo proxy và phát sinh SQL. Chi tiết phụ thuộc provider, access strategy, enhancement và cách khai báo identifier.
+A proxy can often supply its identifier without loading the whole entity. Accessing other attributes, however, may initialize the proxy and issue SQL. Exact details depend on the provider, access strategy, enhancement, and how the identifier is declared.
 
-Không nên giả định mọi getter đều miễn phí. Một phương thức tưởng như chỉ đọc có thể kích hoạt truy vấn nếu nó truy cập quan hệ lazy hoặc field chưa được nạp.
+Do not assume every getter is free. A seemingly read-only method can trigger a query if it accesses a lazy relationship or an unpopulated field.
 
-### 2.3. Collection wrapper cũng là proxy theo nghĩa thực dụng
+### 2.3. Collection wrappers are also proxies in practical terms
 
-Với `@OneToMany` hoặc `@ManyToMany`, Hibernate có thể thay `Set`/`List` thông thường bằng một implementation theo dõi trạng thái khởi tạo, dirty checking và thao tác persistence.
+For `@OneToMany` or `@ManyToMany`, Hibernate can replace a regular `Set`/`List` with an implementation that tracks initialization state, dirty checking, and persistence operations.
 
-Ví dụ:
+Example:
 
 ```java
 Set<OrderLineEntity> lines = order.getLines();
 ```
 
-Lấy tham chiếu collection chưa chắc đã tải các phần tử. Các thao tác như `size()`, `iterator()`, `contains()` hoặc duyệt collection có thể kích hoạt truy vấn, tùy loại collection và trạng thái đã nạp.
+Obtaining the collection reference does not necessarily load its elements. Operations such as `size()`, `iterator()`, `contains()`, or iterating over the collection may trigger a query, depending on collection type and loaded state.
 
-Vì collection wrapper thực hiện tracking, không nên thay thế hoặc sử dụng collection theo cách làm mất khả năng dirty checking mà ORM cần. Đồng thời, không nên để `equals()`/`hashCode()` của entity tự duyệt collection lazy.
+Because the collection wrapper performs tracking, do not replace or manipulate the collection in ways that break the dirty checking the ORM relies on. At the same time, never let an entity's `equals()`/`hashCode()` traverse lazy collections.
 
-## 3. Persistence context và vòng đời proxy
+## 3. Persistence Context and Proxy Lifecycle
 
-JPA persistence context quản lý các entity được load hoặc persist trong một đơn vị làm việc. Hibernate dùng context này để theo dõi identity, trạng thái và thay đổi của entity.
+The JPA persistence context manages entities loaded or persisted within a unit of work. Hibernate uses this context to track entity identity, state, and modifications.
 
-Một proxy chưa khởi tạo có thể tải dữ liệu khi persistence context còn mở. Nếu proxy được truy cập sau khi session/entity manager đã đóng, Hibernate không còn nơi thực hiện truy vấn.
+An uninitialized proxy can load data while the persistence context remains open. If the proxy is accessed after the session/entity manager is closed, Hibernate no longer has a way to execute the query.
 
 ### 3.1. LazyInitializationException
 
-Ví dụ:
+Example:
 
 ```java
 OrderEntity order = orderRepository.findById(100L).orElseThrow();
 entityManager.close();
 
-int lineCount = order.getLines().size(); // Có thể ném LazyInitializationException
+int lineCount = order.getLines().size(); // May throw LazyInitializationException
 ```
 
-Lỗi xảy ra vì collection chưa được khởi tạo, nhưng persistence context đã đóng. Đây không phải lỗi dữ liệu không tồn tại; nó là lỗi truy cập trạng thái lazy ngoài phạm vi persistence context.
+The error occurs because the collection has not been initialized, yet the persistence context has closed. This is not a missing-data error; it is an error from accessing lazy state outside the persistence context scope.
 
-### 3.2. Không giải quyết bằng cách bật EAGER cho mọi quan hệ
+### 3.2. Do not solve this by turning on EAGER for every relationship
 
-Đổi mọi quan hệ sang EAGER có thể làm lỗi lazy biến mất ở một luồng nhưng gây tải dữ liệu thừa, join phức tạp hoặc N+1 ở luồng khác. Hãy tải đúng dữ liệu mà use case cần trong transaction, rồi chuyển thành DTO/read model trước khi rời persistence boundary.
+Switching every relationship to EAGER may make a lazy error disappear in one flow while causing excessive data loading, complex joins, or N+1 queries in other flows. Load the exact data a use case needs within the transaction, then convert to a DTO/read model before leaving the persistence boundary.
 
-Các cách phổ biến:
+Common approaches:
 
-- JPQL `JOIN FETCH` cho một truy vấn cụ thể.
-- JPA EntityGraph để khai báo fetch plan theo use case.
-- Batch fetching hoặc subselect fetching tùy ORM và query pattern.
-- Projection chỉ lấy field cần hiển thị.
-- Application service hoàn thành việc đọc dữ liệu trong transaction rồi trả DTO thay vì trả entity có quan hệ lazy ra ngoài.
+- JPQL `JOIN FETCH` for a specific query.
+- JPA `EntityGraph` to declare a fetch plan per use case.
+- Batch fetching or subselect fetching depending on ORM and query pattern.
+- Projections selecting only the fields needed for display.
+- Having the application service finish reading data inside the transaction and return a DTO rather than returning entities with lazy relationships outside.
 
-### 3.3. Open Session in View không thay thế fetch design
+### 3.3. Open Session in View does not replace fetch design
 
-Open Session in View (OSIV) giữ persistence context mở trong suốt quá trình xử lý request web, cho phép view/serializer truy cập lazy association sau khi application service đã kết thúc. Điều này có thể che giấu lỗi lazy nhưng cũng khiến truy vấn database phát sinh ở tầng presentation và khó dự đoán.
+Open Session in View (OSIV) keeps the persistence context open throughout web request processing, allowing views/serializers to access lazy associations after the application service has finished. This can mask lazy errors, yet also causes database queries to fire in the presentation layer unpredictably.
 
-Một response JSON có thể vô tình kích hoạt nhiều truy vấn khi serializer duyệt quan hệ. Hãy chủ động xác định dữ liệu cần trả và tải nó trong query/application boundary. OSIV là một lựa chọn kiến trúc cần đánh giá, không phải cách thay thế cho fetch plan rõ ràng.
+A JSON response can inadvertently trigger numerous queries when a serializer traverses relationships. Proactively determine what data must be returned and load it within the query/application boundary. OSIV is an architectural choice requiring evaluation, not a substitute for an explicit fetch plan.
 
-## 4. N+1 query và tác động của lazy loading
+## 4. N+1 Queries and the Effect of Lazy Loading
 
-N+1 xảy ra khi ứng dụng tải N entity bằng một truy vấn, sau đó phát sinh thêm một truy vấn cho mỗi entity để tải quan hệ.
+N+1 occurs when the application loads N entities with one query and then triggers an additional query per entity to load a relationship.
 
-Ví dụ:
+Example:
 
 ```java
 List<OrderEntity> orders = orderRepository.findRecentOrders();
@@ -146,9 +146,9 @@ for (OrderEntity order : orders) {
 }
 ```
 
-Nếu truy vấn đầu lấy 50 đơn, truy cập `customer` có thể tạo thêm tối đa 50 truy vấn. Tổng số query là 1 + N.
+If the first query fetches 50 orders, accessing `customer` can generate up to 50 extra queries. Total queries equal 1 + N.
 
-### 4.1. Các cách xử lý
+### 4.1. Approaches to address it
 
 **Fetch join:**
 
@@ -180,29 +180,29 @@ public record OrderListItem(
 ) {}
 ```
 
-Với màn hình chỉ cần tên khách hàng và trạng thái đơn, projection thường hiệu quả hơn tải toàn bộ aggregate và quan hệ.
+For screens needing only the customer name and order status, a projection is usually more efficient than loading the entire aggregate and its relationships.
 
-### 4.2. Không fetch join bừa bãi collection khi phân trang
+### 4.2. Do not fetch-join collections indiscriminately when paginating
 
-Fetch join collection có thể nhân bản dòng kết quả theo số phần tử trong collection, khiến việc phân trang phức tạp hoặc không được database/provider thực hiện như mong muốn. Một cách tiếp cận là phân trang ID trước rồi tải chi tiết cần thiết trong truy vấn thứ hai, hoặc dùng projection/batch fetching.
+Fetch-joining a collection can duplicate result rows by the number of elements in the collection, complicating pagination or preventing the database/provider from executing it as intended. One approach is to paginate IDs first and load required details in a second query, or use projections/batch fetching.
 
-Hãy kiểm tra SQL thực tế và query plan. Một annotation không đảm bảo hiệu năng tốt nếu nó tải quá nhiều dữ liệu hoặc tạo kết quả nhân bản lớn.
+Inspect the actual SQL and query plan. An annotation does not guarantee good performance if it loads too much data or creates massive duplicate row sets.
 
-## 5. equals() và hashCode() trong Java
+## 5. `equals()` and `hashCode()` in Java
 
-`equals()` xác định hai object có được xem là bằng nhau theo semantics của class hay không. `hashCode()` cung cấp giá trị hash được các cấu trúc như `HashSet` và `HashMap` sử dụng.
+`equals()` determines whether two objects are considered equal under the class's semantics. `hashCode()` provides the hash value used by structures such as `HashSet` and `HashMap`.
 
-Hợp đồng Java yêu cầu:
+The Java contract requires:
 
-- Nếu `a.equals(b)` là `true`, thì `a.hashCode() == b.hashCode()` phải đúng.
-- Trong một lần thực thi, hash code phải ổn định khi thông tin dùng để so sánh không thay đổi.
-- `equals()` phải có tính phản xạ, đối xứng, bắc cầu, nhất quán và trả `false` với `null`.
+- If `a.equals(b)` is `true`, then `a.hashCode() == b.hashCode()` must hold.
+- Within a single execution, the hash code must remain stable while the information used in comparisons does not change.
+- `equals()` must be reflexive, symmetric, transitive, consistent, and return `false` for `null`.
 
-Với entity ORM, việc tuân thủ hợp đồng này khó hơn vì ID có thể được sinh sau khi persist, proxy có runtime class khác entity thật và quan hệ lazy có thể kích hoạt SQL.
+With ORM entities, upholding this contract is harder because IDs may be generated after persist, proxies have different runtime classes from the real entity, and lazy relationships can trigger SQL.
 
-## 6. Vì sao getClass() có thể làm equals sai với proxy?
+## 6. Why Can `getClass()` Break `equals` with Proxies?
 
-Một cách triển khai phổ biến:
+A common implementation:
 
 ```java
 @Override
@@ -214,13 +214,13 @@ public boolean equals(Object other) {
 }
 ```
 
-Khi `this` là `CustomerEntity` đã nạp và `other` là proxy subclass, `getClass()` trả về hai class khác nhau. Hai object đại diện cùng một hàng database nhưng `equals()` trả `false`.
+When `this` is a loaded `CustomerEntity` and `other` is a proxy subclass, `getClass()` returns two different classes. Two objects representing the same database row return `false` from `equals()`.
 
-Đây là vấn đề đặc thù khi so sánh class runtime trong môi trường proxy. Nó không có nghĩa `getClass()` luôn sai trong Java; nó có nghĩa implementation phải tính đến proxy và inheritance strategy của ORM.
+This is a specific issue when comparing runtime classes in a proxied environment. It does not mean `getClass()` is always wrong in Java; it means the implementation must account for proxies and the ORM's inheritance strategy.
 
-### 6.1. instanceof có thể giải quyết một phần, nhưng không phải lời giải phổ quát
+### 6.1. `instanceof` can help partially, but is not a universal fix
 
-Một số implementation dùng `instanceof`:
+Some implementations use `instanceof`:
 
 ```java
 if (!(other instanceof CustomerEntity that)) {
@@ -228,105 +228,105 @@ if (!(other instanceof CustomerEntity that)) {
 }
 ```
 
-Proxy subclass vẫn là một `CustomerEntity`, nên phép kiểm tra có thể hoạt động. Tuy nhiên, với entity inheritance, `instanceof` có thể coi hai subtype khác nhau là cùng kiểu cơ sở. Nếu domain yêu cầu phân biệt concrete subtype, cần chiến lược so sánh type nhất quán và proxy-aware.
+A proxy subclass is still a `CustomerEntity`, so the check can work. However, with entity inheritance, `instanceof` may treat two distinct subtypes as the same base type. If the domain requires distinguishing concrete subtypes, a consistent, proxy-aware type comparison strategy is needed.
 
-Không nên thay `getClass()` bằng `instanceof` một cách máy móc mà không xem xét entity inheritance, proxy provider và semantics định danh trong domain.
+Do not mechanically replace `getClass()` with `instanceof` without examining entity inheritance, the proxy provider, and domain identity semantics.
 
-### 6.2. Tránh gọi method làm khởi tạo proxy trong equals
+### 6.2. Avoid calling methods that initialize proxies inside `equals`
 
-Nếu `equals()` truy cập quan hệ lazy hoặc gọi getter có side effect tải dữ liệu, phép so sánh có thể phát sinh SQL hoặc ném `LazyInitializationException` khi session đóng.
+If `equals()` accesses lazy relationships or invokes getters with data-loading side effects, comparison can issue SQL or throw `LazyInitializationException` when the session is closed.
 
-`equals()` và `hashCode()` nên tránh:
+`equals()` and `hashCode()` should avoid:
 
-- Duyệt collection lazy.
-- So sánh toàn bộ object graph.
-- Gọi method tính toán cần truy cập database.
-- Dùng association hai chiều như `order.getCustomer().getOrders()`.
-- Dùng field mutable thay đổi theo vòng đời.
+- Traversing lazy collections.
+- Comparing the entire object graph.
+- Calling computed methods requiring database access.
+- Using bidirectional associations such as `order.getCustomer().getOrders()`.
+- Using mutable fields that change over the lifecycle.
 
-Equality của entity nên dựa vào định danh ổn định hoặc business key được chọn có chủ đích, không dựa vào mọi field của object.
+Entity equality should rest on a stable identifier or a deliberately chosen business key, not on every field of the object.
 
-## 7. ID được sinh sau khi persist và hashCode thay đổi
+## 7. IDs Generated After Persist and Changing `hashCode`
 
-Một vấn đề quan trọng khác là generated ID. Trước khi persist, entity có thể có `id == null`; sau khi insert, database/ORM gán ID.
+Another major issue is generated IDs. Before persist, an entity may have `id == null`; after insert, the database/ORM assigns an ID.
 
-Nếu `hashCode()` phụ thuộc trực tiếp vào ID, giá trị hash thay đổi sau khi entity đã được thêm vào `HashSet` hoặc dùng làm key trong `HashMap`.
+If `hashCode()` depends directly on the ID, the hash value changes after the entity has already been added to a `HashSet` or used as a key in a `HashMap`.
 
 ```java
 OrderEntity order = new OrderEntity(); // id = null
 Set<OrderEntity> orders = new HashSet<>();
 orders.add(order);
 
-entityManager.persist(order); // id được sinh
+entityManager.persist(order); // id is generated
 
-orders.contains(order); // Có thể trả false nếu hashCode đã đổi
+orders.contains(order); // May return false if hashCode changed
 ```
 
-`HashSet` đặt object vào bucket dựa trên hash code tại thời điểm add. Nếu hash code thay đổi, object nằm ở bucket cũ nhưng lookup tìm bucket mới.
+`HashSet` places an object into a bucket based on its hash code at insertion time. If the hash code changes, the object remains in the old bucket while lookup searches the new bucket.
 
-### 7.1. Không dùng field mutable làm hash key
+### 7.1. Do not use mutable fields as hash keys
 
-Ngoài ID được sinh muộn, các field như `status`, `updatedAt`, `name` hoặc quan hệ có thể thay đổi. Nếu chúng tham gia `hashCode()`, việc cập nhật entity sau khi thêm vào `HashSet` có thể làm hỏng khả năng tìm kiếm.
+Beyond late-generated IDs, fields such as `status`, `updatedAt`, `name`, or relationships can change. If they participate in `hashCode()`, updating the entity after inserting it into a `HashSet` can break lookup.
 
-Một nguyên tắc quan trọng: các thuộc tính dùng trong equality/hash code phải ổn định trong thời gian object được sử dụng làm key trong hash-based collection.
+An important principle: attributes used in equality/hash code must remain stable for as long as the object is used as a key in a hash-based collection.
 
-## 8. Chọn identity hay business key?
+## 8. Choosing Identity or Business Key?
 
-DDD phân biệt entity với value object. Entity có identity liên tục qua các thay đổi; value object được xác định bằng giá trị. Vì vậy, equality của entity thường dựa trên identity hoặc một business key thực sự ổn định, còn equality của value object dựa trên toàn bộ giá trị cấu thành.
+DDD distinguishes entities from value objects. Entities have continuous identity across changes; value objects are defined by value. Thus, entity equality typically relies on identity or a truly stable business key, whereas value object equality relies on all constituent values.
 
-### 8.1. So sánh theo generated database ID
+### 8.1. Comparing by generated database ID
 
-Ưu điểm:
+Advantages:
 
-- ID duy nhất trong phạm vi được xác định.
-- Hai instance được tải ở hai persistence context khác nhau có thể được nhận diện là cùng entity.
-- Không cần so sánh toàn bộ trạng thái mutable.
+- The ID is unique within its defined scope.
+- Two instances loaded in separate persistence contexts can be recognized as the same entity.
+- No need to compare all mutable state.
 
-Hạn chế:
+Limitations:
 
-- Entity mới chưa có ID.
-- ID có thể được gán muộn tùy generation strategy.
-- Cần xử lý proxy và inheritance.
-- Không nên coi hai entity mới có `id == null` là bằng nhau.
+- New entities do not yet have an ID.
+- The ID may be assigned late depending on generation strategy.
+- Proxies and inheritance must be handled.
+- Two new entities with `id == null` should not be considered equal.
 
-Một quy tắc thường dùng là hai entity khác reference chỉ bằng nhau khi cả hai có ID khác null và ID bằng nhau. Hai entity mới chưa có ID không bằng nhau, trừ khi cùng reference.
+A common rule is that two entities with different references are equal only when both have non-null IDs and those IDs are equal. Two new entities without IDs are not equal unless they are the same reference.
 
-### 8.2. So sánh theo natural/business key
+### 8.2. Comparing by natural/business key
 
-Business key là một thuộc tính hoặc tập thuộc tính có ý nghĩa nghiệp vụ và ổn định, ví dụ mã đăng ký quốc gia hoặc mã hợp đồng bất biến trong phạm vi domain.
+A business key is an attribute or set of attributes with business meaning and stability, such as a national registration number or an immutable contract code within the domain scope.
 
-Ưu điểm:
+Advantages:
 
-- Có thể xác định equality trước khi database sinh ID.
-- Hash code ổn định nếu key bất biến.
-- Phản ánh identity mà nghiệp vụ nhận biết.
+- Equality can be determined before the database generates an ID.
+- Hash code is stable if the key is immutable.
+- Reflects the identity recognized by the business.
 
-Rủi ro:
+Risks:
 
-- Key có thể không thực sự duy nhất.
-- Key có thể thay đổi theo chính sách hoặc sửa dữ liệu.
-- So sánh key có thể cần normalize và thống nhất case/format.
-- Một business key có thể chỉ duy nhất trong tenant hoặc bounded context, cần đưa scope vào equality.
+- The key may not truly be unique.
+- The key might change due to policy updates or data corrections.
+- Key comparison may require normalization and consistent casing/formatting.
+- A business key might be unique only per tenant or bounded context, requiring the scope in equality.
 
-Không dùng email, tên hiển thị hoặc số điện thoại làm business key bất biến nếu nghiệp vụ cho phép thay đổi chúng.
+Do not use email, display name, or phone number as an immutable business key if the business allows changing them.
 
-### 8.3. Dùng object identity mặc định
+### 8.3. Using default object identity
 
-Nếu ứng dụng chỉ so sánh entity trong cùng một persistence context và không cần nhận diện hai instance đại diện cùng hàng qua session khác nhau, implementation mặc định của `Object.equals()` có thể đủ. Đừng override equals/hashCode chỉ vì entity có ID.
+If the application only compares entities within a single persistence context and does not need to recognize two instances representing the same row across separate sessions, the default `Object.equals()` implementation may suffice. Do not override `equals`/`hashCode` solely because an entity has an ID.
 
-Khi entity đi qua nhiều persistence context, được detach/merge hoặc dùng trong Set/Map lâu dài, hãy xác định rõ semantics cần có rồi mới chọn implementation.
+When entities cross multiple persistence contexts, get detached/merged, or live in long-lived Sets/Maps, define the required semantics clearly before choosing an implementation.
 
-## 9. Chiến lược equals/hashCode thường dùng cho entity có generated ID
+## 9. Common `equals`/`hashCode` Strategy for Entities with Generated IDs
 
-Không có một implementation duy nhất phù hợp mọi ORM, inheritance mapping và ID strategy. Với entity đơn giản, không có entity inheritance phức tạp, một cách thường gặp là:
+No single implementation fits every ORM, inheritance mapping, and ID strategy. For a concrete entity without complex entity inheritance, a common approach is:
 
-- `equals()` trả true ngay nếu cùng reference.
-- Chỉ so sánh với cùng loại entity theo semantics đã chọn; proxy subclass phải được chấp nhận.
-- Hai object khác reference chỉ bằng nhau khi ID của cả hai đã được gán và bằng nhau.
-- `hashCode()` dùng giá trị ổn định trước và sau khi ID được gán.
-- Không truy cập association lazy.
+- `equals()` returns true immediately for the same reference.
+- Compare only against the same entity type per chosen semantics; proxy subclasses must be accepted.
+- Two objects with different references are equal only when both IDs are assigned and equal.
+- `hashCode()` returns a value that stays constant before and after ID assignment.
+- Never access lazy associations.
 
-Ví dụ minh họa cho một entity cụ thể, không có inheritance nghiệp vụ:
+Illustrative example for a concrete entity without domain inheritance:
 
 ```java
 @Entity
@@ -361,27 +361,27 @@ public class CustomerEntity {
 }
 ```
 
-`hashCode()` cố định theo entity class để không thay đổi khi ID được sinh. Proxy subclass vẫn dùng cùng giá trị hash được trả từ implementation này. Cách làm này có thể tạo nhiều collision vì mọi customer cùng class có cùng hash code; `HashSet` vẫn đúng về mặt hợp đồng nhưng hiệu năng có thể giảm khi tập hợp rất lớn.
+`hashCode()` is fixed by entity class so it does not change when the ID is generated. Proxy subclasses inherit and return the same hash value from this implementation. This approach can produce collisions because every customer of the same class shares the same hash code; `HashSet` remains contractually correct, though performance can degrade when collections grow very large.
 
-Đoạn mã chỉ minh họa chiến lược cho một entity cụ thể. Với inheritance, nhiều class proxy, composite ID hoặc provider khác Hibernate, cần kiểm chứng equality và hash code trên đúng mapping thực tế. Có thể cần một base class được thiết kế cẩn thận hoặc Hibernate-specific class resolution, nhưng việc dùng API ORM trong entity sẽ tạo coupling cần cân nhắc.
+This snippet only illustrates the strategy for a single concrete entity. With inheritance, multiple proxy classes, composite IDs, or providers other than Hibernate, verify equality and hash code against the actual mapping. A carefully designed base class or Hibernate-specific class resolution may be needed, keeping in mind that using ORM APIs inside an entity introduces coupling worth weighing.
 
-### 9.1. Vì sao không dùng `id.hashCode()` trực tiếp?
+### 9.1. Why not use `id.hashCode()` directly?
 
-Nếu ID null trước khi persist, implementation có thể trả một giá trị khác hoặc gây lỗi. Sau khi persist, hash code thay đổi. Điều này vi phạm yêu cầu ổn định khi entity đang nằm trong hash-based collection.
+If ID is null before persist, the implementation may return a different value or throw an error. After persist, the hash code changes. That violates stability when the entity resides in a hash-based collection.
 
-### 9.2. Vì sao không dùng `Objects.hash(id)`?
+### 9.2. Why not use `Objects.hash(id)`?
 
-`Objects.hash(id)` vẫn phụ thuộc vào ID. Nó không giải quyết vấn đề ID được sinh muộn; chỉ là cách viết gọn hơn.
+`Objects.hash(id)` still depends on the ID. It does not solve the late-generated ID issue; it is merely shorter syntax.
 
-### 9.3. Hash code cố định có làm Set sai không?
+### 9.3. Does a constant hash code make `Set` incorrect?
 
-Không. Hash-based collection dùng hash code để chọn bucket và dùng `equals()` để phân biệt phần tử. Nhiều object cùng hash code vẫn được lưu chính xác, chỉ có thể làm hiệu năng giảm khi collision nhiều.
+No. Hash-based collections use hash codes to pick a bucket and `equals()` to distinguish elements. Multiple objects sharing a hash code are still stored accurately; only performance can suffer under high collision rates.
 
-## 10. Chiến lược natural key
+## 10. Natural Key Strategy
 
-Nếu domain có một business key thực sự bất biến, đây thường là lựa chọn tốt cho equality.
+If the domain has a genuinely immutable business key, it is often a good choice for equality.
 
-Ví dụ một `CountryCode` value object có thể so sánh theo mã ISO đã chuẩn hóa. Với entity `TaxRegistration`, nếu mã đăng ký là duy nhất và không thể đổi trong phạm vi quốc gia, có thể dùng cặp `(countryCode, registrationNumber)` làm business key.
+For example, a `CountryCode` value object can compare by normalized ISO code. For a `TaxRegistration` entity, if the registration number is unique and immutable within a country, the pair `(countryCode, registrationNumber)` can serve as the business key.
 
 ```java
 @Override
@@ -398,13 +398,13 @@ public int hashCode() {
 }
 ```
 
-Ví dụ chỉ an toàn nếu hai thuộc tính là immutable, không lazy và đã được thiết lập trước khi object được đưa vào collection. Nếu chúng mutable hoặc có thể chưa được nạp ở proxy, cần chọn cách khác.
+This example is safe only if both attributes are immutable, non-lazy, and initialized before the object is placed into a collection. If they are mutable or might be unpopulated on a proxy, choose a different approach.
 
-Không nên gọi một business key là “natural” chỉ vì nó trông có vẻ duy nhất. Hãy xác nhận với domain expert rằng nó không đổi, có phạm vi uniqueness rõ và có ý nghĩa identity trong nghiệp vụ.
+Do not call a business key "natural" simply because it looks unique. Confirm with domain experts that it never changes, has clear uniqueness scope, and carries business identity meaning.
 
-## 11. Quan hệ hai chiều và vòng lặp equals/hashCode
+## 11. Bidirectional Relationships and `equals`/`hashCode` Cycles
 
-Một entity `Order` có thể tham chiếu `Customer`, còn `Customer` có collection `orders`. Nếu Lombok `@Data` hoặc implementation tự động đưa tất cả field vào `equals()`, `hashCode()` và `toString()`, việc so sánh có thể đi theo vòng:
+An `Order` entity may reference `Customer`, while `Customer` holds an `orders` collection. If Lombok `@Data` or an auto-generated implementation includes all fields in `equals()`, `hashCode()`, and `toString()`, comparisons can recurse endlessly:
 
 ```text
 Order.equals()
@@ -414,97 +414,97 @@ Order.equals()
               -> ...
 ```
 
-Điều này có thể gây recursion vô hạn, tải lazy collection ngoài ý muốn hoặc phát sinh hàng loạt truy vấn.
+This can cause infinite recursion, unintended lazy collection loading, or bursts of queries.
 
-### 11.1. Không đưa association vào equality
+### 11.1. Do not include associations in equality
 
-Equality của entity nên dựa vào identity hoặc business key, không dựa vào quan hệ hai chiều. Tránh đưa `@OneToMany`, `@ManyToMany` hoặc association lazy vào `equals()`/`hashCode()`.
+Entity equality should rely on identity or a business key, not bidirectional relationships. Avoid including `@OneToMany`, `@ManyToMany`, or lazy associations in `equals()`/`hashCode()`.
 
-### 11.2. Cẩn thận với Lombok `@Data`
+### 11.2. Be careful with Lombok `@Data`
 
-`@Data` sinh getter, setter, `equals()`, `hashCode()` và `toString()` dựa trên field theo cấu hình. Với JPA entity có quan hệ lazy và field mutable, đây thường không phải lựa chọn an toàn.
+`@Data` generates getters, setters, `equals()`, `hashCode()`, and `toString()` over fields based on configuration. For JPA entities with lazy relationships and mutable fields, it is usually not a safe choice.
 
-Có thể dùng `@Getter`/`@Setter` có chọn lọc, rồi tự định nghĩa equals/hashCode. Nếu dùng `@EqualsAndHashCode`, cần khai báo rõ field được đưa vào và kiểm thử với proxy, detached entity và entity mới.
+You can use `@Getter`/`@Setter` selectively and define `equals`/`hashCode` manually. If using `@EqualsAndHashCode`, explicitly specify included fields and test with proxies, detached entities, and new entities.
 
-### 11.3. toString cũng có thể kích hoạt lazy loading
+### 11.3. `toString` can also trigger lazy loading
 
-Logging một entity không nên vô tình duyệt toàn bộ quan hệ. `toString()` nên tránh association và dữ liệu nhạy cảm. Log ID hoặc business key cần thiết thay vì serialize object graph.
+Logging an entity should not accidentally traverse all relationships. `toString()` should avoid associations and sensitive data. Log the necessary ID or business key instead of serializing the object graph.
 
-## 12. Proxy, inheritance và equals đối xứng
+## 12. Proxies, Inheritance, and Symmetric `equals`
 
-Hợp đồng `equals()` yêu cầu đối xứng: nếu `a.equals(b)` là true thì `b.equals(a)` cũng phải true. Proxy và entity inheritance có thể làm điều này khó bảo đảm.
+The `equals()` contract requires symmetry: if `a.equals(b)` is true, `b.equals(a)` must also be true. Proxies and entity inheritance can make this tricky to uphold.
 
-Ví dụ, một class cơ sở `Payment` có các subtype `CardPayment` và `BankTransfer`. Nếu `Payment.equals()` dùng `instanceof Payment` và chỉ so sánh ID, hai subtype khác nhau có thể bị coi là bằng nhau. Nếu dùng `getClass()`, proxy subclass có thể bị xem là khác class.
+For example, a base class `Payment` has subtypes `CardPayment` and `BankTransfer`. If `Payment.equals()` uses `instanceof Payment` and compares only IDs, two different subtypes might be treated as equal. If it uses `getClass()`, a proxy subclass might be treated as a different class.
 
-Các hướng xử lý:
+Approaches:
 
-- Tránh entity inheritance nếu nó không phản ánh mô hình domain cần thiết.
-- Xác định equality theo aggregate/entity type và identity có phạm vi rõ.
-- Nếu cần phân biệt subtype, dùng chiến lược class resolution tương thích proxy và kiểm tra tính đối xứng.
-- Với Hibernate, có thể tham khảo API lấy persistent class từ proxy/lazy initializer; cần lưu ý một số cách lấy class có thể khởi tạo proxy và tạo truy vấn.
-- Không tự viết một `instanceof` tổng quát cho mọi hierarchy mà chưa kiểm tra semantics domain.
+- Avoid entity inheritance if it does not reflect a necessary domain model.
+- Define equality by aggregate/entity type and well-scoped identity.
+- If distinguishing subtypes is necessary, use a proxy-aware class resolution strategy and verify symmetry.
+- With Hibernate, APIs exist to extract the persistent class from a proxy/lazy initializer; note that some class resolution methods may initialize the proxy and trigger a query.
+- Never write a generic `instanceof` across an entire hierarchy without checking domain semantics.
 
-Trong nhiều hệ thống, tách các subtype thành aggregate/entity riêng hoặc dùng composition sẽ đơn giản hóa equality và persistence mapping hơn một hierarchy sâu.
+In many systems, separating subtypes into distinct aggregates/entities or using composition simplifies equality and persistence mapping compared to a deep hierarchy.
 
-## 13. Proxy và cách truy cập field trong entity
+## 13. Proxies and Field Access Inside Entities
 
-JPA cho phép access theo field hoặc property, tùy vị trí annotation và mapping. Với property access, ORM sử dụng getter/setter; với field access, ORM truy cập field theo cơ chế provider. Proxy subclass thường override method để intercept thao tác, còn bytecode enhancement có thể thay đổi cách tải thuộc tính.
+JPA allows field or property access depending on annotation placement and mapping. With property access, the ORM uses getters/setters; with field access, the ORM accesses fields via provider mechanisms. Proxy subclasses typically override methods to intercept calls, while bytecode enhancement can alter how attributes are loaded.
 
-Một implementation equality đọc trực tiếp field có thể hoạt động khác khi `this` hoặc `other` là proxy. Nếu dùng getter, getter identifier có thể được proxy xử lý mà không tải toàn bộ entity, nhưng không nên khái quát cho mọi field hoặc mọi provider.
+An equality implementation reading fields directly may behave differently when `this` or `other` is a proxy. If using getters, the identifier getter may be handled by the proxy without loading the full entity, though this should not be assumed universally across every field or provider.
 
-Hãy kiểm tra các trường hợp:
+Test the following cases:
 
-- Entity thường so sánh với entity thường.
-- Entity đã nạp so sánh với proxy chưa khởi tạo.
-- Proxy chưa khởi tạo so sánh với entity đã nạp.
-- Hai proxy đại diện cùng ID.
-- Hai entity mới chưa có ID.
-- Entity detached so sánh với entity được tải trong persistence context khác.
-- Subtype và superclass nếu có inheritance.
+- Regular entity compared with regular entity.
+- Loaded entity compared with uninitialized proxy.
+- Uninitialized proxy compared with loaded entity.
+- Two proxies representing the same ID.
+- Two new entities without IDs.
+- Detached entity compared with an entity loaded in another persistence context.
+- Subtype and superclass if inheritance is used.
 
-Test nên xác minh cả `a.equals(b)` và `b.equals(a)`, hash code và trạng thái khởi tạo của proxy sau phép so sánh.
+Tests should verify both `a.equals(b)` and `b.equals(a)`, hash codes, and the proxy's initialization state after comparison.
 
-## 14. Lazy loading trong DDD: domain model và persistence model
+## 14. Lazy Loading in DDD: Domain Model and Persistence Model
 
-Trong DDD, aggregate là ranh giới nhất quán và domain model biểu đạt hành vi nghiệp vụ. Proxy ORM là chi tiết persistence. Nếu entity domain bị phụ thuộc trực tiếp vào lazy proxy, việc gọi một phương thức domain có thể phát sinh truy vấn hoặc lỗi khi session đã đóng.
+In DDD, the aggregate is the consistency boundary and the domain model expresses business behavior. ORM proxies are persistence details. If domain entities depend directly on lazy proxies, invoking a domain method can trigger queries or fail once the session closes.
 
-Có hai hướng tổ chức thường gặp:
+There are two common organization options:
 
-### 14.1. Dùng JPA entity trực tiếp làm domain entity
+### 14.1. Using JPA entities directly as domain entities
 
-Hướng này giảm mapping và số class. Tuy nhiên, cần kỷ luật:
+This reduces mapping and class counts. However, it requires discipline:
 
-- Không để domain method truy cập quan hệ lazy ngoài fetch plan đã xác định.
-- Không để equals/hashCode/toString duyệt association.
-- Không trả entity ra API hoặc view sau khi transaction đóng.
-- Kiểm soát constructor, setter và proxy requirement của ORM.
-- Test hành vi với persistence context thật.
+- Do not let domain methods access lazy relationships outside the defined fetch plan.
+- Do not let `equals`/`hashCode`/`toString` traverse associations.
+- Do not return entities to the API or view after the transaction closes.
+- Control ORM constructor, setter, and proxy requirements.
+- Test behavior with a real persistence context.
 
-### 14.2. Tách persistence model khỏi domain model
+### 14.2. Separating the persistence model from the domain model
 
-Persistence adapter tải JPA entity, map sang domain aggregate thuần, application/domain thực hiện hành vi, sau đó mapper chuyển thay đổi về persistence model.
+The persistence adapter loads JPA entities, maps them to pure domain aggregates, application/domain code executes behavior, and the mapper converts changes back to the persistence model.
 
-Ưu điểm là domain không biết proxy, lazy collection hoặc annotation ORM. Đổi lại, nhóm phải duy trì mapper, quản lý thay đổi và cân nhắc chi phí tải graph.
+The benefit is that the domain knows nothing about proxies, lazy collections, or ORM annotations. In exchange, the team maintains mappers, manages change tracking, and weighs graph loading costs.
 
-Không có một lựa chọn đúng cho mọi dự án. Khi domain phức tạp và cần độc lập framework, tách model có thể đáng giá. Với ứng dụng CRUD đơn giản, dùng chung entity có thể hợp lý nếu ORM không làm méo mô hình.
+No single option fits every project. When domains are complex and framework independence is needed, separating models can be worthwhile. For simple CRUD applications, sharing entities can be reasonable if the ORM does not distort the model.
 
-## 15. Chiến lược thực hành an toàn
+## 15. Safe Practical Strategy
 
-Một bộ nguyên tắc thực tế:
+A practical set of principles:
 
-1. **Chọn identity có chủ đích.** Dùng object identity, generated ID hoặc immutable business key tùy semantics.
-2. **Không so sánh toàn bộ field.** Tránh mutable state và association lazy trong equals/hashCode.
-3. **Không để hash code đổi sau persist.** Đặc biệt khi ID được sinh muộn và entity có thể nằm trong Set/Map.
-4. **Xử lý proxy rõ ràng.** Tránh `getClass()` máy móc; `instanceof` cũng cần cân nhắc inheritance.
-5. **Không truy cập quan hệ lazy trong equality.** Equality nên nhanh, xác định và không tạo I/O.
-6. **Đừng dùng `@Data` cho entity JPA một cách mặc định.** Kiểm soát equals/hashCode/toString riêng.
-7. **Tải dữ liệu theo use case.** Fetch join, EntityGraph, batch fetching hoặc projection phù hợp.
-8. **Không trả entity lazy ra ngoài persistence boundary.** Chuyển thành DTO/read model trong transaction.
-9. **Kiểm thử trên ORM thực tế.** Proxy, ID generation và inheritance có thể khác nhau giữa provider/version.
+1. **Choose identity deliberately.** Use object identity, generated IDs, or immutable business keys depending on semantics.
+2. **Do not compare all fields.** Avoid mutable state and lazy associations in `equals`/`hashCode`.
+3. **Do not let hash codes change after persist.** Especially when IDs are late-generated and entities may sit in Sets/Maps.
+4. **Handle proxies explicitly.** Avoid mechanical `getClass()`; `instanceof` also requires considering inheritance.
+5. **Never access lazy relationships in equality.** Equality should be fast, deterministic, and free of I/O.
+6. **Do not use Lombok `@Data` on JPA entities by default.** Control `equals`/`hashCode`/`toString` explicitly.
+7. **Load data per use case.** Use fetch joins, EntityGraphs, batch fetching, or projections as appropriate.
+8. **Never let lazy entities escape the persistence boundary.** Convert to DTOs/read models inside the transaction.
+9. **Test on the real ORM.** Proxies, ID generation, and inheritance can vary across providers and versions.
 
-## 16. Bộ test mẫu cho equals/hashCode
+## 16. Sample Test Suite for `equals`/`hashCode`
 
-Với chiến lược generated ID, test cần bao gồm entity mới và entity đã có ID:
+With a generated ID strategy, tests must cover both new entities and entities with IDs:
 
 ```java
 class CustomerEntityEqualityTest {
@@ -535,7 +535,7 @@ class CustomerEntityEqualityTest {
 }
 ```
 
-Test trên là minh họa và cần điều chỉnh theo cách ID được gán trong dự án. Với proxy, cần integration test:
+The test above is illustrative and must be adapted to how IDs are assigned in your project. For proxies, integration tests are needed:
 
 ```java
 CustomerEntity loaded = entityManager.find(CustomerEntity.class, id);
@@ -548,74 +548,74 @@ assertTrue(proxy.equals(loaded));
 assertEquals(loaded.hashCode(), proxy.hashCode());
 ```
 
-Trong test thực tế, đảm bảo `proxy` chưa bị khởi tạo trước khi gọi equals nếu mục tiêu là kiểm tra proxy chưa nạp. Có thể kiểm tra trạng thái bằng API persistence phù hợp, ví dụ `PersistenceUnitUtil.isLoaded()` hoặc API Hibernate. Sau đó kiểm tra phép so sánh không gây truy vấn ngoài dự kiến.
+In real tests, verify that `proxy` is not yet initialized before calling `equals` if the goal is to test an uninitialized proxy. Status can be checked via appropriate persistence APIs, such as `PersistenceUnitUtil.isLoaded()` or Hibernate APIs. Then confirm the comparison does not trigger unexpected queries.
 
-### 16.1. Kiểm tra hash-based collection
+### 16.1. Testing hash-based collections
 
 ```java
 Set<CustomerEntity> customers = new HashSet<>();
 CustomerEntity customer = new CustomerEntity();
 customers.add(customer);
 
-// Sau khi persist và ID được gán:
+// After persist and ID assignment:
 assertTrue(customers.contains(customer));
 ```
 
-Nếu entity có hash code thay đổi sau persist, test này có thể thất bại. Hãy bổ sung test khi entity được detach, merge hoặc tải lại ở persistence context khác nếu hệ thống cần so sánh qua các context.
+If an entity's hash code changes after persist, this test can fail. Add tests when entities are detached, merged, or reloaded in a different persistence context if the system compares across contexts.
 
-## 17. Sai lầm thường gặp
+## 17. Common Mistakes
 
-**Cho rằng LAZY luôn nhanh hơn EAGER.** Lazy loading có thể tạo N+1 và nhiều round trip. Fetch plan phải theo use case và được đo bằng SQL thực tế.
+**Assuming LAZY is always faster than EAGER.** Lazy loading can cause N+1 and extra round trips. Fetch plans must match use cases and be measured via real SQL.
 
-**Bật EAGER để sửa LazyInitializationException.** Điều này có thể tải dữ liệu thừa ở mọi luồng. Hãy tải dữ liệu cần thiết trong transaction bằng fetch join, EntityGraph hoặc projection.
+**Turning on EAGER to fix `LazyInitializationException`.** This can load excessive data across all flows. Load required data inside the transaction using fetch joins, EntityGraphs, or projections.
 
-**So sánh `getClass()` mà không xét proxy.** Runtime class của proxy có thể khác entity class, làm hai object cùng identity không bằng nhau.
+**Comparing `getClass()` without considering proxies.** A proxy's runtime class can differ from the entity class, causing two objects with the same identity to fail equality.
 
-**Dùng `instanceof` mà không xét inheritance.** Hai subtype có thể bị coi là cùng loại nếu chỉ so sánh ID của base class.
+**Using `instanceof` without considering inheritance.** Two subtypes might be treated as the same type if only base class IDs are compared.
 
-**Dùng generated ID trực tiếp cho hashCode khi ID có thể null.** Hash code thay đổi sau persist và làm hỏng lookup trong `HashSet`/`HashMap`.
+**Using a generated ID directly in `hashCode` when ID can be null.** Hash codes change after persist and break `HashSet`/`HashMap` lookups.
 
-**Dùng tất cả field trong equals/hashCode.** Mutable field và association lazy khiến equality thay đổi hoặc phát sinh truy vấn.
+**Using all fields in `equals`/`hashCode`.** Mutable fields and lazy associations cause equality to shift or trigger queries.
 
-**Dùng Lombok `@Data` trên entity có quan hệ.** Generated equality và toString có thể duyệt object graph, gây recursion và N+1.
+**Using Lombok `@Data` on entities with relationships.** Generated equality and `toString` can traverse the object graph, causing recursion and N+1.
 
-**Cho rằng equals không thể gây database query.** Nếu implementation truy cập getter/association lazy, phép so sánh có thể khởi tạo proxy.
+**Assuming `equals` cannot cause database queries.** If the implementation accesses lazy getters/associations, comparison can initialize proxies.
 
-**Không kiểm thử với proxy thật.** Unit test tạo hai object Java thường không phát hiện khác biệt runtime class hoặc lazy initialization.
+**Failing to test with real proxies.** Unit tests constructing plain Java objects do not catch runtime class differences or lazy initialization issues.
 
-**Để entity ORM thoát khỏi persistence boundary.** Serializer hoặc UI có thể vô tình tải lazy association sau khi transaction đóng.
+**Letting ORM entities escape the persistence boundary.** Serializers or UIs can inadvertently load lazy associations after the transaction closes.
 
-## 18. Checklist thiết kế
+## 18. Design Checklist
 
-Trước khi hoàn tất mapping entity và equality, hãy kiểm tra:
+Before finalizing entity mapping and equality, verify:
 
-- Quan hệ nào cần LAZY và use case nào cần tải quan hệ đó?
-- Fetch plan có tránh N+1 và tải object graph thừa không?
-- Entity có bị trả ra ngoài khi persistence context đã đóng không?
-- Equality của entity dựa trên identity hay business key nào?
-- Business key có thật sự duy nhất, bất biến và không lazy không?
-- Nếu dùng generated ID, hai entity mới có bị coi nhầm là bằng nhau không?
-- Hash code có ổn định trước và sau khi ID được gán không?
-- `equals()` có xử lý proxy và entity inheritance theo semantics rõ ràng không?
-- `equals()`/`hashCode()` có tránh association và mutable field không?
-- `toString()` có tránh quan hệ lazy và dữ liệu nhạy cảm không?
-- Có dùng Lombok `@Data` hoặc generated equality cần rà soát không?
-- Test có bao gồm entity thường, proxy, detached entity và HashSet/HashMap không?
-- Test có xác minh phép so sánh không kích hoạt truy vấn ngoài dự kiến không?
+- Which relationships need LAZY and which use cases need those relationships loaded?
+- Does the fetch plan avoid N+1 and loading unnecessary object graphs?
+- Can entities be returned outside after the persistence context closes?
+- Is entity equality based on identity or a specific business key?
+- Is the business key genuinely unique, immutable, and non-lazy?
+- If using generated IDs, are two new entities prevented from being treated as equal?
+- Does the hash code remain stable before and after ID assignment?
+- Does `equals()` handle proxies and entity inheritance with clear semantics?
+- Do `equals()`/`hashCode()` avoid associations and mutable fields?
+- Does `toString()` avoid lazy relationships and sensitive data?
+- Is Lombok `@Data` or generated equality used and in need of review?
+- Do tests cover regular entities, proxies, detached entities, and `HashSet`/`HashMap`?
+- Do tests verify comparisons do not trigger unintended queries?
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Lazy loading là gì và Hibernate có thể dùng proxy để trì hoãn tải entity như thế nào?
-2. Vì sao runtime class của proxy có thể khác class entity được khai báo?
-3. LazyInitializationException xảy ra trong điều kiện nào?
-4. N+1 query phát sinh như thế nào khi truy cập quan hệ lazy trong vòng lặp?
-5. Vì sao `getClass()` trong equals có thể làm proxy và entity thật không bằng nhau?
-6. Tại sao thay `getClass()` bằng `instanceof` không giải quyết mọi trường hợp inheritance?
-7. Vì sao hashCode dựa trên generated ID có thể thay đổi sau persist và ảnh hưởng HashSet?
-8. Khi nào business key phù hợp hơn database ID để xác định equality?
-9. Vì sao không nên đưa collection lazy hoặc association hai chiều vào equals/hashCode?
-10. Những test nào cần có để xác minh equality với proxy chưa khởi tạo?
+1. What is lazy loading, and how can Hibernate use proxies to defer loading entities?
+2. Why can a proxy's runtime class differ from the declared entity class?
+3. Under what conditions does `LazyInitializationException` occur?
+4. How do N+1 queries arise when accessing lazy relationships inside a loop?
+5. Why can `getClass()` inside `equals` cause a proxy and a real entity to compare unequal?
+6. Why does replacing `getClass()` with `instanceof` not solve every inheritance scenario?
+7. Why can a `hashCode` based on a generated ID change after persist and affect `HashSet`?
+8. When is a business key better suited than a database ID for determining equality?
+9. Why should lazy collections or bidirectional associations not be included in `equals`/`hashCode`?
+10. What tests are needed to verify equality with an uninitialized proxy?
 
-## Kết luận
+## Conclusion
 
-Lazy loading và proxy giúp ORM trì hoãn việc tải dữ liệu, nhưng chúng làm cho entity có thể khác biệt về runtime class và trạng thái khởi tạo. Vì vậy, `equals()` và `hashCode()` cần dựa trên identity hoặc business key ổn định, không phụ thuộc association lazy hay field mutable. Với generated ID, phải tránh để hash code thay đổi sau persist; với proxy và inheritance, cần kiểm tra tính đối xứng và semantics loại entity trên ORM thực tế. Fetch plan nên được thiết kế theo use case, và entity lazy không nên thoát khỏi persistence boundary. Khi hiểu rõ các tương tác này, nhóm có thể dùng ORM mà vẫn giữ được hành vi entity nhất quán và mô hình miền dễ kiểm soát.
+Lazy loading and proxies allow an ORM to defer data loading, but they cause entities to vary in runtime class and initialization state. Consequently, `equals()` and `hashCode()` should rest on a stable identity or business key without depending on lazy associations or mutable fields. With generated IDs, avoid hash code changes after persist; with proxies and inheritance, verify symmetry and entity type semantics on the real ORM. Fetch plans should be tailored to use cases, and lazy entities should not escape the persistence boundary. Understanding these interactions lets teams use an ORM while maintaining consistent entity behavior and a controllable domain model.

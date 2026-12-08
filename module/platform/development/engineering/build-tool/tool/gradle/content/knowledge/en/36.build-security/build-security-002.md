@@ -1,18 +1,18 @@
-# Ranh giới tin cậy của pull request, plugin và repository bên ngoài trong Gradle
+# Trust Boundaries of Pull Requests, Plugins, and External Repositories in Gradle
 
-## 1. Build thành công chưa chứng minh build đáng tin
+## 1. A Successful Build Does Not Prove a Trusted Build
 
-Trong một dự án Java dùng Gradle, lệnh `./gradlew test`, `./gradlew build` hoặc `./gradlew publish` có thể thực thi mã từ **Gradle Wrapper**, `settings.gradle.kts`, `build.gradle.kts`, plugin implementation, `buildSrc`, included `build-logic`, Java annotation processor, custom code generator, scripts shell, test code và external tools. Một pull request (PR) chưa được review có thể thay đổi nhiều trong số đó.
+In a Java project using Gradle, `./gradlew test`, `./gradlew build`, or `./gradlew publish` can execute code from the **Gradle Wrapper**, `settings.gradle.kts`, `build.gradle.kts`, plugin implementations, `buildSrc`, included `build-logic`, Java annotation processors, custom code generators, shell scripts, test code, and external tools. An unreviewed pull request (PR) can modify many of these.
 
-**Ranh giới tin cậy (trust boundary)** là nơi dữ liệu hoặc mã từ nguồn ít đáng tin đi vào môi trường có nhiều quyền hơn. Ba ranh giới cần thiết kế rõ:
+A **trust boundary** is where data or code from a less-trusted source enters a higher-privilege environment. Three boundaries must be explicitly designed:
 
-1. **PR → CI runner:** tác giả PR có thể sửa code và build scripts; runner không được cung cấp signing keys, publish token hoặc quyền cloud không cần thiết.
-2. **Plugin/Wrapper → Gradle process:** plugin và Wrapper là executable code; version pin, kiểm tra checksum, review nguồn và isolation là các biện pháp bổ sung lẫn nhau.
-3. **Repository → dependency graph:** metadata, JAR, transitive dependency hoặc plugin artifact đến từ repository phải được giới hạn nguồn, verify integrity/provenance và đánh giá lỗ hổng.
+1. **PR → CI runner:** PR authors can modify code and build scripts; the runner must not be given signing keys, publish tokens, or unnecessary cloud permissions.
+2. **Plugin/Wrapper → Gradle process:** plugins and the Wrapper are executable code; version pinning, checksum verification, source review, and isolation are complementary controls.
+3. **Repository → dependency graph:** metadata, JARs, transitive dependencies, or plugin artifacts coming from repositories must have source restrictions, integrity/provenance verification, and vulnerability assessment.
 
-Mục tiêu của bài: biết **ai có quyền thay đổi một đầu vào**, **mã nào sẽ được thực thi**, **quyền nào mã đó nhận**, cách giữ untrusted PR ở môi trường ít đặc quyền và cách chỉ dùng approved artifacts trong release. Không có một cờ Gradle duy nhất thay thế authorization, code review hoặc runner sandbox.
+Goal of this lesson: know **who can modify an input**, **which code will execute**, **what privileges that code receives**, how to keep untrusted PRs in a low-privilege environment, and how to use only approved artifacts during release. No single Gradle flag replaces authorization, code review, or runner sandboxing.
 
-## 2. Mô hình đe dọa: dữ liệu từ đâu và đi qua đâu?
+## 2. Threat Model: Where Does Data Come From and Where Does It Flow?
 
 ~~~text
 External contributor / unreviewed PR
@@ -43,75 +43,75 @@ Trusted release build on protected ref
 Sign / publish / deploy with scoped credentials
 ~~~
 
-| Bề mặt | Người có thể tác động | Điều có thể bị ảnh hưởng | Kiểm soát |
+| Surface | Who can influence it | What can be affected | Control |
 | --- | --- | --- | --- |
-| PR sửa Java source/tests | PR author | Test execution, app behavior | Ephemeral CI, không secrets |
-| PR sửa `build.gradle.kts` | PR author | Arbitrary build-time execution | Code review, sandbox, token tối thiểu |
-| PR sửa `settings.gradle.kts` | PR author | Plugin & repository policy | Trusted CI constraints ngoài PR |
-| PR sửa Wrapper JAR/script | PR author | Mã chạy trước Gradle | Official checksum validation |
-| PR sửa version catalog/locks | PR author | Dependency versions | Lock/verification diff review |
-| PR sửa `verification-metadata.xml` | PR author | Trust anchors/hashes | Independent artifact/hash verification |
-| Third-party plugin | Publisher hoặc repo bị compromise | Gradle process, host secrets | Pin, verify, allowlist sources |
-| Maven package từ external repo | Publisher/upstream/repo | Compile/runtime code | Content filtering, integrity, scanning |
-| Internal group trên public registry | Attacker | Dependency confusion | `exclusiveContent` |
+| PR modifies Java source/tests | PR author | Test execution, app behavior | Ephemeral CI, no secrets |
+| PR modifies `build.gradle.kts` | PR author | Arbitrary build-time execution | Code review, sandbox, minimal token |
+| PR modifies `settings.gradle.kts` | PR author | Plugin & repository policy | Trusted CI constraints outside PR |
+| PR modifies Wrapper JAR/script | PR author | Code running before Gradle | Official checksum validation |
+| PR modifies version catalog/locks | PR author | Dependency versions | Lock/verification diff review |
+| PR modifies `verification-metadata.xml` | PR author | Trust anchors/hashes | Independent artifact/hash verification |
+| Third-party plugin | Compromised publisher or repo | Gradle process, host secrets | Pin, verify, allowlist sources |
+| Maven package from external repo | Publisher/upstream/repo | Compile/runtime code | Content filtering, integrity, scanning |
+| Internal group on public registry | Attacker | Dependency confusion | `exclusiveContent` |
 | PR-built artifact | Untrusted build process | Release supply chain | Rebuild protected ref |
 | Shared remote build cache | Cache write principal | Trusted task outputs | Cache trust partition, write ACL |
 | Persistent runner | PR code | Credentials/files/docker/cloud metadata | Isolated runner, no privileged mounts |
 | Privileged workflow trigger | Workflow context | `GITHUB_TOKEN`/OIDC | Permission minimization & ref controls |
 
-Cần phân biệt **integrity** (bytes đúng expected checksum), **provenance** (ai ký/tạo artifact), **vulnerability status** (có CVE đã biết), và **authorization** (mã được phép chạy ở đâu). Không thuật ngữ nào thay thế hoàn toàn thuật ngữ khác.
+Distinguish **integrity** (bytes match expected checksum), **provenance** (who signed/built the artifact), **vulnerability status** (whether known CVEs exist), and **authorization** (where code is allowed to run). None of these terms fully replaces another.
 
-## 3. Những file PR có thể dùng để thực thi mã build
+## 3. Files a PR Can Use to Execute Build Code
 
-Không chỉ `src/main/java`:
+Not just `src/main/java`:
 
 - `gradlew`/`gradlew.bat`: shell/batch scripts.
 - `gradle/wrapper/gradle-wrapper.jar`: Java executable.
 - `gradle/wrapper/gradle-wrapper.properties`: distribution URL/version/checksum.
 - `settings.gradle(.kts)`: settings plugins, plugin management, repository resolution.
-- `build.gradle(.kts)` root/subproject: plugin application, task configuration/actions.
-- `buildSrc/**`, `build-logic/**` và composite/included builds.
-- `gradle/libs.versions.toml`: plugin/dependency aliases và requested versions.
+- Root/subproject `build.gradle(.kts)`: plugin application, task configuration/actions.
+- `buildSrc/**`, `build-logic/**`, and composite/included builds.
+- `gradle/libs.versions.toml`: plugin/dependency aliases and requested versions.
 - `gradle/verification-metadata.xml`: checksum/signature trust metadata.
-- `gradle.lockfile` hoặc files dependency constraints.
+- `gradle.lockfile` or dependency constraint files.
 - `.github/workflows/**`, shell scripts, Dockerfiles, CI action definitions.
-- Tests, annotation processors, generated scripts và task inputs đã được execute.
+- Tests, annotation processors, generated scripts, and executed task inputs.
 
-Nếu một PR “chỉ thay dependency version” nhưng nâng plugin có quyền đọc environment, rủi ro xảy ra **ngay trong quá trình build**, không phải chỉ khi chạy production app.
+If a PR "only updates a dependency version" but bumps a plugin that can read the environment, the risk happens **during the build itself**, not only when running the production app.
 
-### 3.1. `./gradlew help` không phải chế độ kiểm tra an toàn
+### 3.1. `./gradlew help` Is Not a Safe Inspection Mode
 
-Dù task `help` không compile source, Gradle vẫn chạy Wrapper, xử lý initialization/settings, resolve/apply plugins và configure build theo nhu cầu. Một build script độc hại có thể làm việc trong configuration phase. IDE import/Gradle sync cũng có thể kích hoạt build logic. Vì vậy đừng chạy checkout lạ trên laptop có cloud credentials rồi nghĩ `help` chỉ đọc metadata.
+Although the `help` task does not compile sources, Gradle still runs the Wrapper, processes initialization/settings, resolves/applies plugins, and configures the build as needed. A malicious build script can act during the configuration phase. IDE import/Gradle sync can also trigger build logic. Therefore, do not run an unfamiliar checkout on a laptop holding cloud credentials thinking `help` only reads metadata.
 
-### 3.2. PR pass tests không có nghĩa PR không độc hại
+### 3.2. Passing PR Tests Does Not Mean the PR Is Benign
 
-Unit tests chỉ kiểm tra assertions đã viết. Chúng không chứng minh plugin không gửi network request, script không đọc secret hoặc generated JAR không bị chèn mã. Functional test và supply-chain review phải là các lớp kiểm tra riêng.
+Unit tests only check the assertions that were written. They do not prove a plugin did not send a network request, a script did not read secrets, or a generated JAR was not injected with code. Functional tests and supply-chain review must be separate verification layers.
 
-## 4. Ba mức tin cậy cho CI
+## 4. Three Trust Levels for CI
 
-| Mức | Nguồn | Quyền phù hợp |
+| Level | Source | Appropriate Privileges |
 | --- | --- | --- |
-| **Untrusted PR** | Fork PR hoặc source/build code chưa review | Read-only repo token, ephemeral sandbox, không signing/publishing/deploy secrets |
-| **Reviewed merge** | Commit đã qua code review và protected branch policy | Build, test, scan và chuẩn bị release |
-| **Privileged release** | Approved protected ref/tag và deployment environment | Short-lived scoped publish/deploy credentials, signing, provenance |
+| **Untrusted PR** | Fork PR or unreviewed source/build code | Read-only repo token, ephemeral sandbox, no signing/publishing/deploy secrets |
+| **Reviewed merge** | Commit that passed code review and protected branch policy | Build, test, scan, and prepare release |
+| **Privileged release** | Approved protected ref/tag and deployment environment | Short-lived scoped publish/deploy credentials, signing, provenance |
 
-Không có quy tắc “mọi PR đều như nhau”. Fork PR với trigger `pull_request` thường bị hạn chế secrets, nhưng PR từ branch cùng repository hoặc workflow trigger khác có thể có permission model khác. Hãy xét **trigger, checked-out ref, token scopes và runner environment**, không chỉ nhãn PR.
+There is no rule that "all PRs are identical." A fork PR with a `pull_request` trigger usually has restricted secrets, whereas a PR from a branch in the same repository or another workflow trigger may have a different permission model. Examine **the trigger, checked-out ref, token scopes, and runner environment**, not just the PR label.
 
-**Không tự nâng cấp quyền:** PR check xanh hoặc artifact được upload không phải giấy phép chạy nó trong release job có secrets.
+**Do not auto-escalate privileges:** a green PR check or uploaded artifact is not a license to execute it inside a release job that holds secrets.
 
-## 5. GitHub Actions: pull_request khác pull_request_target
+## 5. GitHub Actions: pull_request vs. pull_request_target
 
 | Event | Context | Security consequence |
 | --- | --- | --- |
-| `pull_request` | Thường check out PR merge commit theo action mặc định; fork restrictions | Phù hợp chạy tests trên untrusted PR với quyền thấp |
-| `pull_request_target` | Workflow thuộc base branch, có thể có quyền cao hơn | Không checkout/execute PR head trong privileged job |
-| `workflow_run` | Bước sau một workflow khác | Artifacts từ PR upstream vẫn untrusted |
-| `push` protected branch | Code đã merge | Có thể là đầu vào trusted release workflow |
-| `workflow_dispatch` | Manual invocation | Phải kiểm người, ref, environment và token quyền gì |
+| `pull_request` | Usually checks out PR merge commit by default action behavior; fork restrictions | Suitable for running tests on untrusted PRs with low privileges |
+| `pull_request_target` | Workflow belongs to base branch, can have elevated privileges | Do not check out/execute PR head in a privileged job |
+| `workflow_run` | Runs after another workflow | Artifacts from an upstream PR remain untrusted |
+| `push` protected branch | Merged code | Can feed a trusted release workflow |
+| `workflow_dispatch` | Manual invocation | Must check actor, ref, environment, and token permissions |
 
-GitHub Docs mô tả fork PR với `pull_request` thường có token read-only và không được đưa repository secrets theo mặc định, phụ thuộc repository/org policies. Nhưng một self-hosted runner có secrets ở file/env vẫn nguy hiểm; GitHub token restrictions không tự xóa secrets trên host.
+GitHub Docs note that fork PRs with `pull_request` generally receive a read-only token and do not receive repository secrets by default, subject to repository/org policies. However, a self-hosted runner with secrets in files/env is still dangerous; GitHub token restrictions do not automatically remove secrets on the host.
 
-### 5.1. Mẫu workflow kiểm tra PR có quyền tối thiểu
+### 5.1. Least-Privilege PR Check Workflow Template
 
 **File `.github/workflows/pr-check.yml`:**
 
@@ -149,25 +149,25 @@ jobs:
         run: ./gradlew --no-daemon test --stacktrace
 ~~~
 
-**Phạm vi:** mẫu học tập thể hiện quyền thấp, không phải bằng chứng toàn bộ organization đã an toàn. `@v4` là version tag; CI production nên pin actions vào **reviewed immutable commit SHA** và cập nhật có kiểm soát. Không đưa một SHA bịa vào tài liệu.
+**Scope:** this is an educational sample showing low privileges, not proof that an entire organization is secure. `@v4` is a version tag; production CI should pin actions to a **reviewed immutable commit SHA** and update them in a controlled manner. Do not put a fabricated SHA in documentation.
 
-Giải thích:
+Explanation:
 
-- `permissions: contents: read` thu hẹp `GITHUB_TOKEN`, không yêu cầu package write hoặc `id-token: write`.
-- `persist-credentials: false` giảm credential persistence trong checkout Git config.
-- Không cấp env/secrets để publish/deploy.
-- Gradle setup action có hỗ trợ Wrapper validation; xác minh chính phiên bản/action được sử dụng.
-- `cache-read-only: true` tránh job PR ghi setup-gradle cache trong mẫu này.
-- Hosted ephemeral runner được ưu tiên hơn một long-lived privileged self-hosted runner.
-- `timeout-minutes` giảm resource abuse nhưng không thay sandbox/egress policy.
+- `permissions: contents: read` narrows `GITHUB_TOKEN`, requiring neither package write nor `id-token: write`.
+- `persist-credentials: false` reduces credential persistence in the checkout Git config.
+- No publish/deploy env/secrets are provided.
+- The Gradle setup action supports Wrapper validation; verify the exact version/action used.
+- `cache-read-only: true` prevents the PR job from writing to the setup-gradle cache in this template.
+- Hosted ephemeral runners are preferred over long-lived privileged self-hosted runners.
+- `timeout-minutes` reduces resource abuse but does not replace sandboxing/egress policy.
 
-**Vẫn còn rủi ro:** PR có thể sửa Java/build logic mà `./gradlew test` thực thi. Sandbox và least privilege hạn chế hậu quả nếu code đó có hành vi không mong muốn; chúng không biến code PR thành trusted code.
+**Residual risk:** the PR can still modify Java/build logic executed by `./gradlew test`. Sandboxing and least privilege limit the blast radius if that code behaves unexpectedly; they do not turn PR code into trusted code.
 
-## 6. Vì sao pull_request_target + PR head là anti-pattern
+## 6. Why pull_request_target + PR Head Is an Anti-Pattern
 
-`pull_request_target` chạy từ base context và có thể được trao quyền comment/label/write hoặc secrets. Nếu job này checkout PR head/merge commit rồi chạy `./gradlew build`, `npm install` hoặc shell script từ PR, nó vừa vượt qua trust boundary.
+`pull_request_target` runs in the base context and may be granted comment/label/write permissions or secrets. If this job checks out the PR head/merge commit and then runs `./gradlew build`, `npm install`, or a shell script from the PR, it crosses the trust boundary.
 
-Một sơ đồ nguy hiểm:
+A dangerous flow:
 
 ~~~text
 pull_request_target (base workflow, privileged token)
@@ -179,19 +179,19 @@ pull_request_target (base workflow, privileged token)
      +--> secrets/token exposed to code from PR
 ~~~
 
-Không cần attacker sửa Java production source; chỉ cần thay settings/plugin/build script để tạo rủi ro.
+An attacker does not need to touch Java production sources; modifying settings/plugin/build scripts suffices to create the exposure.
 
-**Khuyến nghị:** dùng `pull_request` cho PR compilation/tests. Chỉ dùng `pull_request_target` khi thật sự cần thao tác metadata của PR trong base context; không download/execute PR code. PR title, branch name, body và labels vẫn là untrusted strings; không đưa chúng vào shell code mà thiếu safe quoting/validation.
+**Recommendation:** use `pull_request` for PR compilation/tests. Use `pull_request_target` only when genuinely needed to manipulate PR metadata in the base context; do not download/execute PR code. PR title, branch name, body, and labels are still untrusted strings; do not interpolate them into shell code without safe quoting/validation.
 
-### 6.1. Không ngộ nhận workflow file từ base có nghĩa “an toàn”
+### 6.1. Do Not Mistake "Workflow File from Base" for "Safe"
 
-Workflow có thể vẫn chạy PR-controlled shell scripts, Gradle plugin, jar, test binary hay artifact. Ranh giới nằm ở **thứ thực sự được thực thi và quyền process**, không chỉ ở file YAML được đọc từ branch nào.
+A workflow can still execute PR-controlled shell scripts, Gradle plugins, JARs, test binaries, or artifacts. The boundary lies in **what actually executes and process privileges**, not solely which branch the YAML file was read from.
 
-## 7. workflow_run và artifacts chưa được tin cậy
+## 7. workflow_run and Untrusted Artifacts
 
-Workflow downstream có thể chạy sau khi PR workflow kết thúc. Nếu downstream có privileges cao, nó **không được execute artifact/script** tải từ untrusted PR run.
+A downstream workflow can run after a PR workflow finishes. If the downstream job has elevated privileges, it **must not execute artifacts/scripts** downloaded from an untrusted PR run.
 
-Ví dụ:
+Example:
 
 ~~~text
 Untrusted pull_request job:
@@ -200,17 +200,17 @@ Untrusted pull_request job:
          v
 Privileged workflow_run:
     downloads report.zip
-    parses trusted?  <-- SAI nếu coi nội dung tự động trusted
-    executes script  <-- RỦI RO
+    parses trusted?  <-- WRONG if contents are automatically treated as trusted
+    executes script  <-- RISK
 ~~~
 
-Nếu cần tạo comment tổng kết PR, có thể lấy **data-only report** rồi parse an toàn, validate schema/run ID/size/content type, chống path traversal khi unzip, không chạy shell từ archive và không nhận filename/metadata PR làm command.
+If a PR summary comment is needed, retrieve a **data-only report** and parse it safely, validate schema/run ID/size/content type, prevent path traversal on unzip, never run shell commands from the archive, and never pass PR filenames/metadata as commands.
 
-**Release:** checkout protected commit/tag đã review và **rebuild artifact** trong trusted release context thay vì lấy PR JAR rồi ký/phát hành trực tiếp.
+**Release:** check out a reviewed protected commit/tag and **rebuild the artifact** in a trusted release context rather than taking a PR JAR and directly signing/releasing it.
 
-## 8. Gradle Wrapper là mã thực thi trước các biện pháp bên trong build
+## 8. The Gradle Wrapper Is Executable Code Before In-Build Controls
 
-Wrapper gồm:
+The Wrapper consists of:
 
 ~~~text
 gradlew
@@ -219,18 +219,18 @@ gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
 ~~~
 
-- Scripts `gradlew`/`gradlew.bat` chạy ngay khi gọi.
-- JAR Wrapper chạy trước `settings.gradle.kts`.
-- `distributionUrl` chỉ định distribution tải nếu cần.
-- `distributionSha256Sum` dùng để kiểm đúng bytes distribution ZIP tải về.
+- `gradlew`/`gradlew.bat` scripts run immediately upon invocation.
+- The Wrapper JAR runs before `settings.gradle.kts`.
+- `distributionUrl` specifies the distribution to download if needed.
+- `distributionSha256Sum` verifies the exact bytes of the downloaded distribution ZIP.
 
-Ba việc cần kiểm độc lập:
+Three things to verify independently:
 
-1. **Wrapper JAR** có SHA-256 thuộc bộ official Gradle releases?
-2. **Scripts và distribution URL** có khớp version/mirror HTTPS được duyệt?
-3. **Distribution checksum** có từ nguồn official độc lập và khớp ZIP đúng version?
+1. Does the **Wrapper JAR** SHA-256 belong to the official Gradle releases?
+2. Do the **scripts and distribution URL** match an approved version/HTTPS mirror?
+3. Is the **distribution checksum** from an independent official source and matching the exact ZIP version?
 
-### 8.1. Kiểm tra JAR mà không thực thi nó
+### 8.1. Checking the JAR Without Executing It
 
 Linux:
 
@@ -250,38 +250,38 @@ Windows PowerShell:
 (Get-FileHash gradle\wrapper\gradle-wrapper.jar -Algorithm SHA256).Hash.ToLower()
 ~~~
 
-Đối chiếu hash với <https://gradle.org/release-checksums/> **độc lập với PR**. Không coi “file checksum do chính PR thêm” là trusted source; người sửa JAR có thể thay cả hash trong PR.
+Compare the hash against <https://gradle.org/release-checksums/> **independently of the PR**. Do not treat a "checksum file added by the PR itself" as a trusted source; whoever modified the JAR could have updated the hash in the PR as well.
 
-### 8.2. distributionSha256Sum phải là SHA thực từ official release
+### 8.2. distributionSha256Sum Must Be the Real Official Release SHA
 
-Trong `gradle/wrapper/gradle-wrapper.properties`, cấu hình `distributionSha256Sum` bằng đủ **64 ký tự hex SHA-256** chính thức của đúng distribution ZIP (chú ý khác nhau giữa binary và all ZIP). Không tự đo artifact nghi bị thay rồi dùng hash đo được như nguồn chân lý.
+In `gradle/wrapper/gradle-wrapper.properties`, set `distributionSha256Sum` to the full official **64-character hex SHA-256** of the exact distribution ZIP (note the difference between binary and all ZIPs). Do not hash a suspect artifact and treat the measured hash as the source of truth.
 
-Theo Gradle Wrapper docs, verification được thực hiện khi distribution cần **download**; nếu cached distribution đã tồn tại, không nên suy nó được re-verify mỗi lần. Kiểm soát quyền ghi cache/GRADLE_USER_HOME và dùng runner fresh khi cần.
+According to the Gradle Wrapper docs, verification occurs when the distribution needs to be **downloaded**; if a cached distribution already exists, do not assume it is re-verified on every run. Control write permissions on the cache/GRADLE_USER_HOME and use fresh runners where needed.
 
-### 8.3. Đừng dùng Wrapper chưa verify để “tự regenerate”
+### 8.3. Do Not Use an Unverified Wrapper to "Self-Regenerate"
 
-Lệnh `./gradlew wrapper` đã thực thi script/JAR của checkout. Đừng chạy nó trên checkout nghi bị compromise để sửa Wrapper. Sử dụng trusted CI wrapper-validation action hoặc independent checksum tool trước, rồi mới dùng trusted Gradle để regenerate nếu cần.
+Running `./gradlew wrapper` already executes the checkout's script/JAR. Do not run it on a checkout suspected of compromise to fix the Wrapper. Use a trusted CI wrapper-validation action or an independent checksum tool first, and only then use a trusted Gradle installation to regenerate if needed.
 
-## 9. Plugin và build logic: thực thi từ rất nhiều nguồn
+## 9. Plugins and Build Logic: Execution from Many Sources
 
-| Nguồn | Điểm thực thi |
+| Source | Execution point |
 | --- | --- |
 | `settings.gradle.kts`, settings plugins | Initialization/settings evaluation |
-| Root/subproject `build.gradle.kts` | Build configuration và task actions |
-| External Gradle plugin | Khi được apply, khi task action chạy |
-| `buildSrc` | Build logic được compile/load vào build |
-| Included `build-logic`, convention plugins | Plugin build và implementation code |
+| Root/subproject `build.gradle.kts` | Build configuration and task actions |
+| External Gradle plugin | When applied, when task actions run |
+| `buildSrc` | Build logic compiled/loaded into the build |
+| Included `build-logic`, convention plugins | Plugin build and implementation code |
 | Init scripts | Global/user/CI initialization hook |
 | Annotation processor | Java compilation |
 | Test engine/tests | Gradle Test process |
 | Custom `JavaExec`/`Exec`/code generator | External JVM/process/tool |
-| Gradle Wrapper | Trước project build logic |
+| Gradle Wrapper | Before project build logic |
 
-Vì vậy một PR sửa plugin version/catalog/buildSrc có thể đưa mã chạy trên CI dù không có một thay đổi nào ở `src/main/java`.
+Thus, a PR modifying a plugin version/catalog/buildSrc can run code on CI without a single change in `src/main/java`.
 
-### 9.1. Plugin version pin chỉ là một lớp
+### 9.1. Plugin Version Pinning Is Only One Layer
 
-Plugin declaration như sau **là ví dụ notation, không phải plugin thật để cài**:
+A plugin declaration like the following **is example notation, not a real plugin to install**:
 
 ~~~kotlin
 plugins {
@@ -289,47 +289,47 @@ plugins {
 }
 ~~~
 
-Pin `2.3.0` làm resolution ổn định hơn dynamic version, nhưng không chứng minh publisher đáng tin hoặc JAR không bị tráo. Cần trusted plugin repositories, dependency verification và review permission của plugin.
+Pinning `2.3.0` makes resolution more stable than a dynamic version, but does not prove the publisher is trustworthy or that the JAR was not swapped. You need trusted plugin repositories, dependency verification, and review of the plugin's privileges.
 
-### 9.2. Plugin repository khác dependency repository
+### 9.2. Plugin Repositories Differ from Dependency Repositories
 
-`plugins { id(...) version(...) }` thường resolve qua `pluginManagement.repositories` và plugin marker artifacts. Library JARs trong `dependencies { ... }` resolve qua `dependencyResolutionManagement.repositories` hoặc project repositories theo policy. **Harden cả hai.** Không nghĩ có `mavenCentral()` là mọi plugin đều đã được quản lý an toàn.
+`plugins { id(...) version(...) }` typically resolves via `pluginManagement.repositories` and plugin marker artifacts. Library JARs in `dependencies { ... }` resolve via `dependencyResolutionManagement.repositories` or project repositories according to policy. **Harden both.** Do not assume having `mavenCentral()` means all plugins are already safely governed.
 
-## 10. Review PR thay đổi plugin, script và workflow
+## 10. Reviewing PRs That Modify Plugins, Scripts, and Workflows
 
-Checklist review tập trung:
+Focused review checklist:
 
-1. Xem mọi file khác ở `gradlew`, Wrapper JAR, `settings`, build scripts, `buildSrc`, `build-logic`, version catalogs, verification metadata, lockfiles và workflow YAML.
-2. Xác định plugin publisher/group/id/version, repo serving metadata/JAR.
-3. Kiểm tra có `Exec`, `ProcessBuilder`, remote scripts, dynamic version hoặc bất ngờ thêm Maven repository không.
-4. Kiểm tra internal group không bị hỏi public registry.
-5. Kiểm tra thay đổi keys/hashes của dependency verification có evidence độc lập.
-6. Xem CI permissions, `pull_request_target`, `workflow_run` và checkout ref.
-7. Xem đường PR artifacts đi vào trusted workflows.
-8. Kiểm tra remote cache write credentials, secrets trong env/Gradle user home.
-9. Chạy build trong unprivileged runner, không tự dùng laptop có production credentials.
-10. Với thay đổi security-sensitive, yêu cầu CODEOWNERS hoặc reviewer chuyên trách và cập nhật policy sau merge.
+1. Inspect all diffs in `gradlew`, Wrapper JAR, `settings`, build scripts, `buildSrc`, `build-logic`, version catalogs, verification metadata, lockfiles, and workflow YAML.
+2. Identify plugin publisher/group/id/version and the repo serving metadata/JARs.
+3. Check for `Exec`, `ProcessBuilder`, remote scripts, dynamic versions, or unexpected added Maven repositories.
+4. Verify internal groups are never queried on public registries.
+5. Verify changes to dependency verification keys/hashes have independent evidence.
+6. Inspect CI permissions, `pull_request_target`, `workflow_run`, and checkout ref.
+7. Trace how PR artifacts enter trusted workflows.
+8. Check remote cache write credentials and secrets in env/Gradle User Home.
+9. Run builds on an unprivileged runner, never on a laptop holding production credentials.
+10. For security-sensitive changes, require CODEOWNERS or dedicated reviewers and update policies after merge.
 
-PR “chỉ sửa dependency” có thể được tự động tạo bởi bot, nhưng bot identity không làm plugin hoặc artifact ngoài tự thành trusted.
+"Dependency-only" PRs may be generated automatically by bots, but bot identity does not make external plugins or artifacts automatically trusted.
 
-## 11. External repositories: repository nào được phép phục vụ artifact nào?
+## 11. External Repositories: Which Repository May Serve Which Artifact?
 
-Một Maven repository có thể trả về JAR, POM, Gradle Module Metadata hoặc transitive dependencies. Plugin repository có thể trả plugin marker và implementation binary. Mỗi URL là một **quyết định tin cậy**.
+A Maven repository can return JARs, POMs, Gradle Module Metadata, or transitive dependencies. A plugin repository can return plugin markers and implementation binaries. Every URL is a **trust decision**.
 
-Hai rủi ro tiêu biểu:
+Two typical risks:
 
-- **Dependency confusion:** một internal module (group/name) bị attacker publish lên public registry; Gradle resolve từ nguồn không mong đợi.
-- **Compromised upstream/mirror:** một artifact ở cùng coordinates bị tráo hoặc publisher bị compromise.
+- **Dependency confusion:** an internal module (group/name) is published by an attacker to a public registry; Gradle resolves from the unexpected source.
+- **Compromised upstream/mirror:** an artifact at the same coordinates is swapped or the publisher is compromised.
 
-Chỉ xếp internal repo lên đầu danh sách đôi khi không đủ để bảo đảm internal modules **không bao giờ** được hỏi từ public. Dùng repository content filtering hoặc `exclusiveContent` theo group.
+Merely placing the internal repo first in the list is sometimes insufficient to guarantee internal modules are **never** queried on public registries. Use repository content filtering or `exclusiveContent` by group.
 
-### 11.1. HTTPS là điều kiện cần, không phải chứng minh publisher
+### 11.1. HTTPS Is Necessary, Not Proof of Publisher
 
-Từ chối HTTP repositories hoặc `isAllowInsecureProtocol = true` trừ tình huống có security exception được kiểm soát; ưu tiên HTTPS proxy/mirror. TLS giảm nguy cơ can thiệp trên đường truyền nhưng không chứng minh artifact tương ứng thuộc release đã review.
+Reject HTTP repositories or `isAllowInsecureProtocol = true` except under a controlled security exception; prefer an HTTPS proxy/mirror. TLS reduces in-transit tampering risk but does not prove the artifact belongs to a reviewed release.
 
-## 12. Tập trung cấu hình repositories trong settings
+## 12. Centralizing Repository Configuration in Settings
 
-Một base settings Kotlin DSL dùng được cho dự án demo:
+A base Kotlin DSL settings file usable for the demo project:
 
 **`settings.gradle.kts`:**
 
@@ -352,18 +352,18 @@ dependencyResolutionManagement {
 rootProject.name = "secure-gradle-lab"
 ~~~
 
-- `pluginManagement.repositories` dùng cho plugin resolution.
-- `dependencyResolutionManagement.repositories` dùng cho libraries.
-- `FAIL_ON_PROJECT_REPOS` ngăn project/plugin tự thêm dependency repository ở project scope trái policy.
-- Application/Java plugins thuộc Gradle core, không cần thêm arbitrary plugin repo.
+- `pluginManagement.repositories` is for plugin resolution.
+- `dependencyResolutionManagement.repositories` is for libraries.
+- `FAIL_ON_PROJECT_REPOS` prevents projects/plugins from adding project-scoped dependency repositories against policy.
+- Application/Java plugins belong to Gradle core, requiring no arbitrary plugin repo.
 
-**Giới hạn bảo mật:** Nếu attacker kiểm soát PR chỉnh `settings.gradle.kts`, họ cũng có thể xóa `FAIL_ON_PROJECT_REPOS` hoặc thêm repo. Cấu hình này là hygiene của repo đã review, **không là immutable defense** chống code PR. Các giới hạn CI/egress/runner cần ở hạ tầng ngoài untrusted checkout.
+**Security limitation:** if an attacker controls a PR editing `settings.gradle.kts`, they can also remove `FAIL_ON_PROJECT_REPOS` or add repos. This setting is hygiene for a reviewed repo, **not an immutable defense** against PR code. CI/egress/runner restrictions must live in infrastructure outside the untrusted checkout.
 
-## 13. exclusiveContent cho internal group
+## 13. exclusiveContent for Internal Groups
 
-Khi tổ chức sở hữu internal group `com.acme.internal`, không để public registry nhận yêu cầu cho group đó.
+When an organization owns the internal group `com.acme.internal`, do not let public registries receive requests for that group.
 
-Một policy settings **minh họa**, chỉ dùng sau khi thay domain bằng repository nội bộ thật đã phê duyệt:
+An **illustrative** settings policy, to be used only after replacing the domain with a real approved internal repository:
 
 ~~~kotlin
 import org.gradle.api.credentials.PasswordCredentials
@@ -392,77 +392,77 @@ dependencyResolutionManagement {
 }
 ~~~
 
-Đoạn này là **phương án thay thế** cho `dependencyResolutionManagement` mục 12, không paste thêm cùng lúc. `repo.company.example` là domain minh họa; không có server/credentials tương ứng sẽ không resolve. Ưu tiên read-only repository credentials được cấp từ environment/secret manager hoặc Gradle credential APIs.
+This snippet is an **alternative** for `dependencyResolutionManagement` in Section 12, not to be pasted alongside it. `repo.company.example` is an illustrative domain; without a corresponding server/credentials it will not resolve. Prefer read-only repository credentials provided via environment/secret manager or Gradle credential APIs.
 
-**Khác biệt:**
+**Differences:**
 
-- `content { includeGroup(...) }` ở riêng một repo hạn chế những gì repo đó được phép phục vụ.
-- `exclusiveContent` còn loại các repositories khác khỏi việc serve coordinates khớp filter.
-- `includeGroupAndSubgroups` bao gồm group gốc và những subgroups như `com.acme.internal.api`.
+- `content { includeGroup(...) }` on a single repo restricts what that repo is allowed to serve.
+- `exclusiveContent` also excludes other repositories from serving coordinates matching the filter.
+- `includeGroupAndSubgroups` includes the root group and subgroups such as `com.acme.internal.api`.
 
-Policy này giảm dependency confusion và rò rỉ tên module nội bộ. Với plugin repositories có cơ chế tương tự nhưng ràng buộc riêng; `exclusiveContent` trong `pluginManagement` ảnh hưởng khả năng thêm repositories qua `buildscript`, cần đọc docs trước khi áp.
+This policy reduces dependency confusion and internal module name leakage. Plugin repositories have a similar mechanism with separate constraints; `exclusiveContent` in `pluginManagement` affects the ability to add repositories via `buildscript`, so read the docs before applying.
 
-### 13.1. Mirror nội bộ chưa phải trust anchor
+### 13.1. An Internal Mirror Is Not Automatically a Trust Anchor
 
-Mirror có thể cache cả artifacts compromised nếu không verify khi ingest. Hạn chế quyền publish, verify checksum/signature từ upstream independent source và audit mirror logs/ACL. Đừng tắt dependency verification chỉ vì URL của mirror là internal.
+A mirror can cache compromised artifacts if it does not verify on ingest. Restrict publish permissions, verify checksums/signatures from independent upstream sources, and audit mirror logs/ACLs. Do not disable dependency verification just because a mirror URL is internal.
 
-## 14. Dependency verification: checksum và chữ ký
+## 14. Dependency Verification: Checksums and Signatures
 
-Gradle hỗ trợ `gradle/verification-metadata.xml` để kiểm artifact từ dependency engine, bao gồm external libraries, metadata và plugins.
+Gradle supports `gradle/verification-metadata.xml` to verify artifacts from the dependency engine, including external libraries, metadata, and plugins.
 
-| Biện pháp | Trả lời câu hỏi | Chưa giải quyết |
+| Control | Answers | Leaves Unresolved |
 | --- | --- | --- |
-| SHA-256/SHA-512 checksum | Bytes có đúng fingerprint expected? | Ai là publisher đáng tin? |
-| PGP signature | Artifact có được ký bằng trusted key? | Mã đó có lỗ hổng hay hành vi xấu? |
-| Dependency locking | Resolved versions có đúng lock state? | Artifact bytes có bị tráo? |
-| Vulnerability scanning | Có CVE đã biết không? | Có mã độc chưa biết? |
-| Repository filtering | Module được lấy từ đúng nguồn? | Repo đó có tuyệt đối đáng tin? |
-| Artifact provenance/attestation | Ai, workflow, source nào tạo? | Code có được review đủ chưa? |
+| SHA-256/SHA-512 checksum | Do bytes match expected fingerprint? | Who is a trusted publisher? |
+| PGP signature | Was the artifact signed by a trusted key? | Does the code have vulnerabilities or malice? |
+| Dependency locking | Do resolved versions match lock state? | Were artifact bytes swapped? |
+| Vulnerability scanning | Are there known CVEs? | Is there unknown malware? |
+| Repository filtering | Was the module fetched from the right source? | Is that repo completely trustworthy? |
+| Artifact provenance/attestation | Who, what workflow, which source built it? | Was the code adequately reviewed? |
 
-**Checksum không phải xác thực danh tính.** Nếu chỉ ghi checksum của artifact bị attacker cung cấp, nó vẫn xác minh đúng bytes độc hại. Signature cũng chỉ hữu ích khi trusted key/publisher identity đã được kiểm tra.
+**A checksum is not identity authentication.** Recording the checksum of an attacker-supplied artifact still verifies those malicious bytes. Signatures are also only useful when the trusted key/publisher identity has been verified.
 
-### 14.1. Bootstrap verification metadata ở nguồn tin cậy
+### 14.1. Bootstrapping Verification Metadata from a Trusted Source
 
-Sau khi kiểm tra source/repositories/versions, trên **trusted protected branch**:
+After reviewing source/repositories/versions, on a **trusted protected branch**:
 
 ~~~bash
 ./gradlew --write-verification-metadata sha256,pgp build
 ~~~
 
-Gradle có thể sinh `gradle/verification-metadata.xml` gồm artifact fingerprints/keys được suy ra. Review kỹ:
+Gradle can generate `gradle/verification-metadata.xml` containing inferred artifact fingerprints/keys. Carefully review:
 
-- group:name:version và transitive dependencies;
-- plugin JAR/markers;
-- SHA-256 source/expected values;
-- trusted và ignored PGP keys;
-- modules chưa được resolve bởi task `build`;
-- khác biệt với file metadata commit trước;
-- nguồn repository và lý do cập nhật.
+- `group:name:version` and transitive dependencies;
+- plugin JARs/markers;
+- SHA-256 sources/expected values;
+- trusted and ignored PGP keys;
+- modules not resolved by the `build` task;
+- differences from the previously committed metadata file;
+- repository sources and reasons for updates.
 
-**Không chạy bootstrap rồi auto-accept kết quả PR.** Nếu dependency/repo đã bị compromise, lệnh bootstrap có thể lưu chính checksum của bytes độc hại. Cần kiểm nguồn độc lập cho artifacts quan trọng.
+**Do not run bootstrap and auto-accept the result in a PR.** If a dependency/repo is already compromised, the bootstrap command can store the checksum of the malicious bytes. Verify independent sources for critical artifacts.
 
-### 14.2. Khi verification fail
+### 14.2. When Verification Fails
 
-- Dừng build.
-- Ghi lại artifact coordinates, repo source và expected/actual fingerprint.
-- Kiểm tra official release, publisher, key và mirror/cache.
-- Không tắt verification hoặc đổi checksum thành giá trị vừa thấy để “green”.
-- Sau investigation và review mới cập nhật metadata.
-- Nếu nghi runner/token đã bị lộ, chuyển sang incident response và rotate credentials.
+- Stop the build.
+- Record artifact coordinates, repo source, and expected/actual fingerprints.
+- Check the official release, publisher, key, and mirror/cache.
+- Do not disable verification or change the checksum to the observed value just to get "green."
+- Update metadata only after investigation and review.
+- If a runner/token is suspected of exposure, switch to incident response and rotate credentials.
 
-### 14.3. Một ngoại lệ quan trọng trong composite build
+### 14.3. An Important Exception in Composite Builds
 
-Theo tài liệu Gradle, dependency verification của **current build invocation** có phạm vi global cho root, subprojects, `buildSrc` và included builds. Khi included build có file verification metadata riêng, file của current build được dùng cho composite invocation, thay vì mỗi included build tự áp một allowlist riêng.
+According to Gradle documentation, dependency verification of the **current build invocation** is global across root, subprojects, `buildSrc`, and included builds. When an included build has its own verification metadata file, the current build's file is used for the composite invocation rather than each included build applying its own separate allowlist.
 
-Điều này **khác** với `settings`/catalog/repositories nói chung vốn do từng included build tự định nghĩa. Khi include thêm `build-logic`, phải cập nhật trusted verification metadata của build đang chạy. Đây là ngoại lệ không nên bỏ qua khi review ranh giới tin cậy.
+This **differs** from `settings`/catalogs/repositories in general, which each included build defines on its own. When including `build-logic`, you must update the trusted verification metadata of the running build. This exception should not be overlooked when reviewing trust boundaries.
 
-### 14.4. Verification không phát hiện mọi CVE
+### 14.4. Verification Does Not Detect Every CVE
 
-Artifact đúng fingerprint vẫn có thể chứa lỗ hổng hoặc hành vi không mong muốn. Kết hợp software composition analysis (SCA), SBOM, vulnerability advisory monitoring, code review, license policy và update/release process.
+An artifact with the right fingerprint can still contain vulnerabilities or unwanted behavior. Combine it with software composition analysis (SCA), SBOMs, vulnerability advisory monitoring, code review, license policy, and an update/release process.
 
-## 15. Dependency locking giữ versions, không khóa bytes
+## 15. Dependency Locking Fixes Versions, Not Bytes
 
-Gradle hỗ trợ lock state cho resolvable configurations. Trong project cần áp dụng:
+Gradle supports lock state for resolvable configurations. In a project where this should apply:
 
 ~~~kotlin
 dependencyLocking {
@@ -470,23 +470,23 @@ dependencyLocking {
 }
 ~~~
 
-Trên trusted branch:
+On a trusted branch:
 
 ~~~bash
 ./gradlew dependencies --write-locks
 ~~~
 
-Review files `gradle.lockfile` và commit có chủ đích. Trong multi-project build, lệnh `dependencies` thường chỉ áp trên project được chọn; cần bảo đảm tất cả configurations quan trọng được resolve/locked. Dynamic selectors như `1.+` hoặc `latest.release` làm giảm reproducibility; khuyến nghị exact versions cho release.
+Review `gradle.lockfile` files and commit deliberately. In a multi-project build, `dependencies` normally applies only to the selected project; ensure all critical configurations are resolved/locked. Dynamic selectors like `1.+` or `latest.release` reduce reproducibility; exact versions are recommended for releases.
 
-### 15.1. Version catalog không phải lockfile
+### 15.1. Version Catalogs Are Not Lockfiles
 
-`gradle/libs.versions.toml` khai báo **requested versions**, nhưng dependency conflict resolution/platform constraints có thể chọn bản khác. Lockfiles ghi resolved versions; verification metadata ghi fingerprints/keys. Ba phần phục vụ mục đích khác nhau.
+`gradle/libs.versions.toml` declares **requested versions**, while dependency conflict resolution/platform constraints can select another version. Lockfiles record resolved versions; verification metadata records fingerprints/keys. The three serve different purposes.
 
-## 16. Ví dụ Java 17 chạy được không cần external build plugin
+## 16. Runnable Java 17 Example Requiring No External Build Plugins
 
-Demo `secure-gradle-lab` gồm Java CLI và một JUnit test. Chỉ dùng built-in Application plugin, Maven Central cho JUnit, không có secret hay publishing config.
+The `secure-gradle-lab` demo consists of a Java CLI and one JUnit test. It uses only the built-in Application plugin, Maven Central for JUnit, and no secrets or publishing config.
 
-### 16.1. Cấu trúc
+### 16.1. Structure
 
 ~~~text
 secure-gradle-lab/
@@ -502,7 +502,7 @@ secure-gradle-lab/
     └── test/java/demo/SafeGreetingTest.java
 ~~~
 
-Dùng `settings.gradle.kts` **ở mục 12**. Wrapper phải là official verified Wrapper phù hợp JDK/Gradle version; không tạo `gradlew` giả.
+Use `settings.gradle.kts` **from Section 12**. The Wrapper must be an official verified Wrapper compatible with the JDK/Gradle version; do not create a fake `gradlew`.
 
 ### 16.2. build.gradle.kts
 
@@ -534,7 +534,7 @@ application {
 }
 ~~~
 
-Giải thích: Java toolchain 17, JUnit chỉ ở test classpath, no release tasks, repo policy tại settings. JUnit versions là pinned versions cho **ví dụ**, không khẳng định latest. Nếu đã bật dependency verification nghiêm ngặt, cần metadata hợp lệ cho JUnit và các transitive modules trước khi test.
+Explanation: Java toolchain 17, JUnit on test classpath only, no release tasks, repo policy in settings. JUnit versions are pinned versions for the **example**, not claimed to be the latest. If strict dependency verification is enabled, valid metadata for JUnit and transitive modules is required before testing.
 
 ### 16.3. src/main/java/demo/SafeGreeting.java
 
@@ -577,7 +577,7 @@ class SafeGreetingTest {
 }
 ~~~
 
-### 16.5. Chạy Gradle
+### 16.5. Running Gradle
 
 Linux/macOS:
 
@@ -593,21 +593,21 @@ Windows PowerShell:
 .\gradlew.bat run --args="Ada" --quiet
 ~~~
 
-**Stdout từ Java Main:**
+**Stdout from Java Main:**
 
 ~~~text
 Hello, Ada!
 ~~~
 
-Không truyền args: `./gradlew run --quiet` cho dòng:
+With no args: `./gradlew run --quiet` produces:
 
 ~~~text
 Hello, Gradle!
 ~~~
 
-Gradle/JVM có thể có warnings/logs riêng. Hai dòng trên là kết quả của Java Main, không phải full Gradle console transcript.
+Gradle/JVM may emit separate warnings/logs. These two lines are the output of Java Main, not a full Gradle console transcript.
 
-### 16.6. Chạy trực tiếp Java 17 với javac/java
+### 16.6. Running Java 17 Directly with javac/java
 
 Linux/macOS:
 
@@ -626,19 +626,19 @@ javac --release 17 -encoding UTF-8 -d out src\main\java\demo\SafeGreeting.java
 java -cp out demo.SafeGreeting Ada
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Hello, Ada!
 ~~~
 
-Lệnh `javac/java` chứng minh Java source hoạt động độc lập. Nó **không** tải JUnit, chạy Gradle plugins, kiểm Wrapper integrity hoặc xác minh CI permissions. Đừng lấy nó làm bằng chứng security controls đã PASS.
+The `javac/java` commands prove the Java source works standalone. They **do not** download JUnit, run Gradle plugins, check Wrapper integrity, or verify CI permissions. Do not treat this as proof that security controls passed.
 
-## 17. Phân biệt build-time code với runtime library
+## 17. Distinguishing Build-Time Code from Runtime Libraries
 
-Một dependency `implementation("group:module:version")` có thể chỉ được load khi chương trình chạy; annotation processor, plugin hoặc test engine có thể **thực thi ngay lúc CI build**.
+An `implementation("group:module:version")` dependency may only be loaded when the program runs; an annotation processor, plugin, or test engine can **execute right during the CI build**.
 
-Ví dụ notation **minh họa, không có module có thật được bảo đảm**:
+**Illustrative** notation example, with no guarantee of a real module:
 
 ~~~kotlin
 dependencies {
@@ -646,75 +646,75 @@ dependencies {
 }
 ~~~
 
-Annotation processor chạy trong compiler context, nên phải review nguồn/publisher/versions/verification như plugin. Một test JAR có thể được load khi Test task chạy; không coi test-only dependencies là mặc định vô hại.
+An annotation processor runs in the compiler context, so its source/publisher/version/verification must be reviewed like a plugin. A test JAR can be loaded when the Test task runs; do not assume test-only dependencies are harmless by default.
 
-**Không dùng “compile thành công” làm bằng chứng processor/plugin không đọc env**. Process isolation, secrets availability và trusted source review là defense riêng.
+**Do not treat "compiled successfully" as proof a processor/plugin did not read env.** Process isolation, secret availability, and trusted source review are separate defenses.
 
-## 18. PR artifacts và release artifacts thuộc hai mức tin cậy
+## 18. PR Artifacts and Release Artifacts Belong to Two Trust Levels
 
-Một PR có thể build ra JAR hợp lệ và upload lên CI. Tuy nhiên:
+A PR can build a valid JAR and upload it to CI. However:
 
-- PR author có thể sửa mã Java mà artifact chứa.
-- PR author có thể sửa build logic/packaging.
-- PR author có thể sửa CI upload script và metadata.
-- Upload action không tự chứng minh source trust.
-- Unit tests PASS chỉ kiểm tra logic do tests xác định.
+- The PR author can modify the Java code the artifact contains.
+- The PR author can modify build logic/packaging.
+- The PR author can modify CI upload scripts and metadata.
+- An upload action does not automatically prove source trust.
+- Passing unit tests only checks logic defined by the tests.
 
-**Thiết kế release hợp lý:**
+**Sound release design:**
 
-1. PR CI ít quyền: compile/test/security scan.
-2. Required code-owner/security reviews nếu build logic/Wrapper/dependencies thay đổi.
-3. Merge vào protected branch.
-4. Trusted release workflow checkout verified commit.
-5. Build lại, verify dependencies/checksum, kiểm tests và SBOM/provenance.
-6. Publish/sign với short-lived scoped credentials và approval policy.
+1. Low-privilege PR CI: compile/test/security scan.
+2. Required code-owner/security reviews if build logic/Wrapper/dependencies change.
+3. Merge into a protected branch.
+4. Trusted release workflow checks out the verified commit.
+5. Rebuild, verify dependencies/checksums, check tests and SBOM/provenance.
+6. Publish/sign with short-lived scoped credentials and an approval policy.
 
-Nếu cần bảo đảm artifact bit-for-bit tái lập, thiết kế reproducible build và compare digests có thể bổ sung, nhưng không thay authorization.
+If bit-for-bit reproducibility is required, reproducible builds and digest comparison can be added, though they do not replace authorization.
 
-## 19. Remote Build Cache và Gradle User Home
+## 19. Remote Build Cache and Gradle User Home
 
-Remote Build Cache có thể phục vụ task outputs cho nhiều builds. Nếu PR runner có write access vào cùng trusted cache mà release job đọc, xuất hiện nguy cơ **cache poisoning** hoặc rò rỉ credentials.
+A Remote Build Cache can serve task outputs to multiple builds. If a PR runner has write access to the same trusted cache that a release job reads from, there is a risk of **cache poisoning** or credential leakage.
 
-Chính sách nên là:
+Policy should be:
 
-- PR job chỉ đọc approved cache hoặc dùng cache namespace riêng.
-- Trusted cache write chỉ từ protected branch/identity.
-- Remote cache write credentials không nằm trong untrusted job.
-- Outputs không chứa secrets hoặc hidden runtime state.
-- ACL/audit/integrity checks ở cache service.
-- Cache keys/input modeling được review; cache hit không tự là security attestation.
+- PR jobs only read an approved cache or use a separate cache namespace.
+- Trusted cache writes come only from protected branches/identities.
+- Remote cache write credentials are absent from untrusted jobs.
+- Outputs do not contain secrets or hidden runtime state.
+- ACL/audit/integrity checks on the cache service.
+- Cache keys/input modeling are reviewed; a cache hit is not by itself a security attestation.
 
-`GRADLE_USER_HOME`/`~/.gradle` có cached JARs, init scripts, repository metadata, global properties và đôi khi credentials. Không cho untrusted PR dùng chung persistent Gradle User Home của privileged job trên self-hosted runner.
+`GRADLE_USER_HOME`/`~/.gradle` holds cached JARs, init scripts, repository metadata, global properties, and sometimes credentials. Do not let untrusted PRs share a persistent Gradle User Home with privileged jobs on a self-hosted runner.
 
-**`--offline` không phải chế độ an toàn:** Gradle vẫn có thể execute malicious plugins đã nằm trong local cache. Nó chỉ hạn chế dependency resolution network.
+**`--offline` is not a safe mode:** Gradle can still execute malicious plugins already present in the local cache. It only restricts dependency resolution network access.
 
-## 20. Secrets: đặt quyền ở đúng chỗ
+## 20. Secrets: Placing Privileges in the Right Place
 
-Các nguồn secrets thường bị lộ:
+Common sources of secret exposure:
 
-- CI `env` và secret variables.
+- CI `env` and secret variables.
 - Gradle User Home `gradle.properties`.
 - Registry publishing credentials.
-- Signing keys hoặc cloud auth files.
+- Signing keys or cloud auth files.
 - SSH agent, Git credentials.
 - Docker socket/instance metadata.
-- Tokens trong CLI arguments/logs.
-- Build scans hoặc generated artifacts.
+- Tokens in CLI arguments/logs.
+- Build scans or generated artifacts.
 
-Khuyến nghị:
+Recommendations:
 
-1. PR job không có secrets publish/deploy/signing.
-2. Dependency resolution chỉ dùng read-only credentials nếu cần.
-3. Release credentials chỉ cấp ở privileged release workflow.
-4. Dùng short-lived OIDC với cloud trust policy giới hạn ref/environment khi phù hợp.
-5. Không commit password/API key vào build scripts, TOML hoặc source-controlled properties.
-6. Không in secrets qua logger/println/`--debug` hoặc artifact report.
-7. Không ghi secrets vào cacheable task outputs.
-8. Giữ runner ephemeral hoặc sandbox/VM với minimal filesystem/network access.
+1. PR jobs have no publish/deploy/signing secrets.
+2. Dependency resolution uses read-only credentials only if needed.
+3. Release credentials are granted only in the privileged release workflow.
+4. Use short-lived OIDC with cloud trust policies restricted by ref/environment where appropriate.
+5. Do not commit passwords/API keys to build scripts, TOML, or source-controlled properties.
+6. Do not print secrets via logger/println/`--debug` or artifact reports.
+7. Do not write secrets into cacheable task outputs.
+8. Keep runners ephemeral or in a sandbox/VM with minimal filesystem/network access.
 
-### 20.1. Provider APIs không thay quyền truy cập
+### 20.1. Provider APIs Do Not Change Access Privileges
 
-Trong Gradle Kotlin DSL, có thể dùng providers:
+In Gradle Kotlin DSL, you can use providers:
 
 ~~~kotlin
 val repositoryUser =
@@ -723,23 +723,23 @@ val repositoryPassword =
     providers.environmentVariable("REPO_READ_PASSWORD")
 ~~~
 
-Đây là **đoạn minh họa tạo Providers**; cần nối vào credential configuration hợp lệ khi dùng thực tế. Không in `repositoryPassword.get()`. Provider giúp lookup/configuration rõ hơn, nhưng nếu PR code thực thi trong process có env secret, nó **vẫn có thể đọc được secret**. Quyền thấp ở CI là lớp bảo vệ thực sự.
+This is an **illustrative snippet for creating Providers**; wire it into a valid credential configuration in real use. Do not print `repositoryPassword.get()`. Providers make lookup/configuration cleaner, but if PR code executes in a process with an env secret, it **can still read that secret**. Low CI privileges are the real safeguard.
 
-### 20.2. OIDC không an toàn nếu cấp cho untrusted code
+### 20.2. OIDC Is Not Safe If Granted to Untrusted Code
 
-Nếu PR job có `id-token: write` và cloud trust policy quá rộng, mã PR có thể yêu cầu token ngắn hạn rồi dùng quyền cloud. OIDC giảm nguy cơ static credentials khi cấu hình đúng, nhưng không làm mã PR đáng tin. Giới hạn OIDC claim theo protected branch/environment và chỉ cấp token trong trusted release context.
+If a PR job has `id-token: write` and the cloud trust policy is too broad, PR code can request a short-lived token and use cloud permissions. OIDC reduces static-credential risk when configured properly, but does not make PR code trustworthy. Restrict OIDC claims to protected branches/environments and issue tokens only in a trusted release context.
 
-## 21. BuildService và locks: quản lý contention, không tự tạo security boundary
+## 21. BuildService and Locks: Contention Management, Not a Security Boundary
 
-Gradle `BuildService` với `maxParallelUsages` có thể giới hạn số tasks **trong cùng invocation** sử dụng một resource, ví dụ license server hoặc một integration test database. Cơ chế ấy giúp tránh race/concurrency quá mức nhưng **không chặn PR code độc hại truy cập network hoặc secrets**.
+Gradle `BuildService` with `maxParallelUsages` can limit how many tasks **within the same invocation** use a resource, such as a license server or an integration test database. That mechanism avoids excessive race/concurrency issues, but **does not stop malicious PR code from accessing the network or secrets**.
 
-Một shared service ở Gradle được các tasks đăng ký `usesService`; nếu `maxParallelUsages=1`, Gradle điều phối các tasks dùng service theo hạn mức. Tuy nhiên, mã chưa tin cậy có thể không sử dụng service, và CI jobs khác không nằm trong invocation. Vì vậy resource scheduling **khác** authorization/security sandbox.
+Tasks register a shared Gradle service via `usesService`; if `maxParallelUsages=1`, Gradle schedules tasks using the service within that quota. However, untrusted code does not have to use the service, and other CI jobs are outside the invocation. Thus, resource scheduling **is not** authorization/security sandboxing.
 
-Tương tự, `maxParallelForks=1` có thể tránh flaky tests dùng DB chung, nhưng không bảo đảm test code không gửi request độc hại. Đừng coi task ordering hoặc worker caps là biện pháp chống supply-chain execution.
+Similarly, `maxParallelForks=1` can avoid flaky tests sharing a DB, but does not ensure test code does not send malicious requests. Do not treat task ordering or worker caps as a defense against supply-chain execution.
 
-## 22. Quan sát dependency graph sau khi đã cô lập checkout
+## 22. Inspecting the Dependency Graph After Isolating the Checkout
 
-Các lệnh giúp tìm resolved artifacts:
+Commands to inspect resolved artifacts:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -755,242 +755,242 @@ Windows PowerShell:
 .\gradlew.bat dependencyInsight --configuration testRuntimeClasspath --dependency junit-jupiter
 ~~~
 
-Báo cáo giúp hiểu resolved version/conflicts, nhưng **chính các lệnh này vẫn execute Wrapper/settings/plugin code**. Chỉ chạy trong môi trường tin cậy hoặc unprivileged sandbox, sau khi Wrapper được validate. `dependencyInsight` không kiểm malware/provenance; cần verification metadata/registry policy.
+These reports help explain resolved versions/conflicts, but **these commands themselves still execute Wrapper/settings/plugin code**. Run them only in a trusted environment or unprivileged sandbox, after validating the Wrapper. `dependencyInsight` does not check for malware/provenance; you need verification metadata/registry policy.
 
-### 22.1. Review Git diff build files
+### 22.1. Reviewing Git Diffs of Build Files
 
-Trong Git repo, so PR commit với trusted base để xem thay đổi script/workflow:
+In a Git repo, compare the PR commit against the trusted base to inspect script/workflow changes:
 
 ~~~bash
 git diff --name-status main...HEAD
 ~~~
 
-Lệnh là ví dụ khi `main` là base branch phù hợp và local refs đã cập nhật; không dùng mù quáng trên mọi repository. Đừng chỉ đọc tên file: xem content diff và checksum của binary Wrapper JAR. Nếu PR đổi branch protection/workflow permissions, cần reviewer có quyền đánh giá policy.
+This command is an example when `main` is the appropriate base branch and local refs are up to date; do not apply it blindly to every repository. Do not just read filenames: inspect content diffs and the checksum of the binary Wrapper JAR. If a PR changes branch protection/workflow permissions, require a reviewer authorized to evaluate policy.
 
-## 23. Những tình huống phải dừng và điều tra
+## 23. Situations Where You Must Stop and Investigate
 
-| Tín hiệu | Hành động an toàn |
+| Signal | Safe Action |
 | --- | --- |
-| Wrapper JAR không khớp checksum official | Không chạy Wrapper, xác minh source |
-| Distribution SHA mismatch | Dừng, kiểm upstream official checksum/mirror |
-| Repository HTTP hoặc URL lạ xuất hiện | Yêu cầu security review |
-| Internal package resolve từ public registry | Sửa `exclusiveContent`, đánh giá compromise |
-| Dependency verification fail | Điều tra artifact/key; không tắt verification |
-| PR tự thêm trusted PGP key/checksum không giải thích | Không auto-approve |
-| PR thêm plugin mới từ publisher chưa review | Pin source/version, kiểm plugin code và trust |
-| `pull_request_target` checkout PR head và chạy Gradle | Chặn privileged execution |
-| `workflow_run` chạy file từ artifact PR | Chặn hoặc chỉ parse data an toàn |
-| PR job dùng privileged self-hosted runner | Dời sang isolated runner |
-| PR có `packages: write`, `id-token: write` không cần | Thu hẹp permissions |
-| PR có remote cache release write credential | Tách cache/credential scopes |
-| Build logic đọc secret rồi gửi request | Điều tra incident và rotate tokens |
-| Build Scan/log chứa token | Revoke/rotate secret và chỉnh logging policy |
-| Artifact được release từ unreviewed PR output | Dừng release, rebuild protected ref |
+| Wrapper JAR does not match official checksum | Do not run the Wrapper; verify source |
+| Distribution SHA mismatch | Stop, check upstream official checksum/mirror |
+| HTTP repository or unfamiliar URL appears | Require security review |
+| Internal package resolves from public registry | Fix `exclusiveContent`, assess compromise |
+| Dependency verification fails | Investigate artifact/key; do not disable verification |
+| PR adds trusted PGP key/checksum without explanation | Do not auto-approve |
+| PR adds new plugin from unreviewed publisher | Pin source/version, inspect plugin code and trust |
+| `pull_request_target` checks out PR head and runs Gradle | Block privileged execution |
+| `workflow_run` executes file from PR artifact | Block or parse data safely only |
+| PR job uses privileged self-hosted runner | Move to an isolated runner |
+| PR has unnecessary `packages: write`, `id-token: write` | Narrow permissions |
+| PR has remote cache release write credentials | Separate cache/credential scopes |
+| Build logic reads a secret and sends a request | Investigate incident and rotate tokens |
+| Build Scan/log contains a token | Revoke/rotate secret and fix logging policy |
+| Artifact released from unreviewed PR output | Stop release, rebuild from protected ref |
 
-Không mặc định tác giả có ý xấu; nhiều lỗi đến từ cấu hình thiếu hiểu biết. Tuy nhiên, cần chặn vượt trust boundary **trước** khi xác minh.
+Do not assume malice by the author; many mistakes come from misconfiguration due to lack of awareness. Nevertheless, stop trust-boundary crossings **before** verification.
 
-## 24. Incident response khi nghi supply-chain compromise
+## 24. Incident Response When Supply-Chain Compromise Is Suspected
 
-Khi đã chạy một Wrapper/plugin/dependency đáng ngờ:
+Once a suspicious Wrapper/plugin/dependency has been executed:
 
-1. Dừng release/deploy và các pipelines sử dụng artifacts liên quan.
-2. Cô lập runner/CI host, giữ logs và evidence theo policy, tránh tiếp tục chạy mã nghi ngờ.
-3. Thu hồi hoặc rotate secrets, registry/cloud tokens có thể bị truy cập.
-4. Xác định commit/PR, plugin coordinates, Wrapper version, repository URLs và artifact hashes.
-5. Kiểm tra Gradle User Home, remote cache write, published artifacts và downstream consumers.
-6. Phân biệt artifact changed, trusted key issue, compromised publisher và security misconfiguration.
-7. Rebuild trên trusted fresh runner với verified source/dependencies.
-8. So digests/SBOM/provenance và quyết định thu hồi/phát hành lại nếu cần.
-9. Thông báo security owners/affected users theo incident policy.
-10. Bổ sung regression controls ở CI/runner/repository scope sau xử lý.
+1. Halt releases/deploys and pipelines using the related artifacts.
+2. Isolate the runner/CI host, preserve logs and evidence per policy, and avoid continuing to run suspected code.
+3. Revoke or rotate secrets and registry/cloud tokens that may have been accessed.
+4. Identify the commit/PR, plugin coordinates, Wrapper version, repository URLs, and artifact hashes.
+5. Inspect Gradle User Home, remote cache writes, published artifacts, and downstream consumers.
+6. Distinguish a changed artifact, trusted key issue, compromised publisher, and security misconfiguration.
+7. Rebuild on a trusted fresh runner with verified sources/dependencies.
+8. Compare digests/SBOM/provenance and decide whether to yank/re-release if necessary.
+9. Notify security owners/affected users per incident policy.
+10. Add regression controls at the CI/runner/repository scope afterward.
 
-Không xóa hết cache/host logs trước khi lưu evidence cần thiết cho investigation.
+Do not wipe all cache/host logs before preserving the evidence needed for investigation.
 
-## 25. Anti-patterns cần tránh
+## 25. Anti-Patterns to Avoid
 
-**A — “PR chạy test thôi nên an toàn.”** Test/build scripts vẫn là mã executable.
+**A — "The PR only runs tests so it is safe."** Test/build scripts are still executable code.
 
-**B — “Plugin chỉ là dòng cấu hình.”** Plugin chạy trong Gradle process.
+**B — "A plugin is just a configuration line."** Plugins execute inside the Gradle process.
 
-**C — “Checksum do PR ghi là trusted.”** Attacker có thể thay artifact và checksum cùng lúc.
+**C — "A checksum written by the PR is trusted."** An attacker can swap the artifact and checksum at the same time.
 
-**D — “HTTPS đủ để chứng minh artifact.”** Nó chỉ bảo vệ transport, không tự xác minh publisher/release identity.
+**D — "HTTPS is enough to prove an artifact."** It only protects transport; it does not verify publisher/release identity.
 
-**E — “Pin version là khóa bytes.”** Version và artifact content là hai lớp khác nhau.
+**E — "Pinning a version locks the bytes."** Version and artifact content are two different layers.
 
-**F — “Lockfile thay dependency verification.”** Lock ghi resolved versions, không SHA/signature.
+**F — "Lockfiles replace dependency verification."** Locks record resolved versions, not SHAs/signatures.
 
-**G — “Checksum đúng nên không cần CVE scan.”** Artifact hợp lệ vẫn có thể có lỗ hổng.
+**G — "The checksum matches so no CVE scan is needed."** A legitimate artifact can still have vulnerabilities.
 
-**H — “Đặt internal repo trước public là đủ.”** Dùng `exclusiveContent` cho internal group.
+**H — "Putting the internal repo before public is enough."** Use `exclusiveContent` for internal groups.
 
-**I — “FAIL_ON_PROJECT_REPOS bảo vệ cả khi PR sửa settings.”** PR có thể sửa chính policy file.
+**I — "`FAIL_ON_PROJECT_REPOS` protects even if a PR edits settings."** A PR can edit that policy file itself.
 
-**J — “pull_request_target chạy base workflow nên execute PR head an toàn.”** Đây là privilege-boundary violation.
+**J — "`pull_request_target` runs the base workflow so executing the PR head is safe."** That is a privilege-boundary violation.
 
-**K — “workflow_run artifact đã PASS nên được sign/publish.”** Artifact vẫn là untrusted input.
+**K — "The `workflow_run` artifact passed so it can be signed/published."** The artifact is still untrusted input.
 
-**L — “Runner self-hosted không có GitHub secrets nên không có secrets nào.”** Files/env/cloud metadata có thể chứa quyền riêng.
+**L — "A self-hosted runner has no GitHub secrets so it has no secrets."** Files/env/cloud metadata can still hold privileges.
 
-**M — “Build cache key chứng minh artifact trusted.”** Cần cache ACL, integrity và trust partition.
+**M — "A build cache key proves an artifact is trusted."** You need cache ACLs, integrity, and trust partitioning.
 
-**N — “--offline chặn code độc.”** Cached binary vẫn có thể chạy.
+**N — "`--offline` blocks malicious code."** Cached binaries can still run.
 
-**O — “Lệnh gradle help là read-only forensic.”** Wrapper/settings/plugins vẫn có thể thực thi.
+**O — "`gradle help` is a read-only forensic command."** Wrapper/settings/plugins can still execute.
 
-**P — “Có OIDC thì PR mã gì cũng chạy được.”** OIDC token vẫn có privileges khi cloud trust policy sai.
+**P — "With OIDC, any PR code can run."** OIDC tokens still grant privileges when the cloud trust policy is misconfigured.
 
-**Q — “Tắt verification cho CI xanh nhanh hơn.”** Bỏ integrity control thay vì điều tra.
+**Q — "Turn off verification to get CI green faster."** Removes an integrity control instead of investigating.
 
-**R — “Một commit đã merge thì mọi dependency mới chắc an toàn.”** Merge/review là authority boundary cần kết hợp repository controls/scanning.
+**R — "Once a commit is merged, any new dependency is surely safe."** Merge/review is an authority boundary that must be paired with repository controls/scanning.
 
-## 26. Bài tập có đáp án
+## 26. Exercises with Answers
 
-**Câu 1.** Vì sao `./gradlew help` không an toàn trên checkout chưa tin cậy có secrets?  
-**Đáp án:** Wrapper/settings/plugin có thể execute trước task action.
+**Q1.** Why is `./gradlew help` unsafe on an untrusted checkout that has secrets?  
+**Answer:** Wrapper/settings/plugins can execute before any task action.
 
-**Câu 2.** Wrapper JAR checksum nên so với nguồn nào?  
-**Đáp án:** official Gradle release checksums độc lập với PR.
+**Q2.** Against which source should the Wrapper JAR checksum be compared?  
+**Answer:** Official Gradle release checksums independent of the PR.
 
-**Câu 3.** `distributionSha256Sum` kiểm Wrapper JAR không?  
-**Đáp án:** không, kiểm distribution ZIP được download.
+**Q3.** Does `distributionSha256Sum` check the Wrapper JAR?  
+**Answer:** No, it checks the downloaded distribution ZIP.
 
-**Câu 4.** Nếu distribution đã cached, có thể mặc định nó được re-verified mọi invocation không?  
-**Đáp án:** không; phải quản lý cache/runner integrity.
+**Q4.** If a distribution is already cached, can you assume it is re-verified on every invocation?  
+**Answer:** No; cache/runner integrity must be managed.
 
-**Câu 5.** PR từ fork với `pull_request` thường có secrets không?  
-**Đáp án:** repository secrets thường bị withheld theo GitHub policy; vẫn phải kiểm permissions/runner environment.
+**Q5.** Do fork PRs with `pull_request` usually receive secrets?  
+**Answer:** Repository secrets are generally withheld per GitHub policy; still check permissions/runner environment.
 
-**Câu 6.** `pull_request_target` có thể build PR head trong privileged job không?  
-**Đáp án:** không nên; đó là rủi ro vượt trust boundary.
+**Q6.** Should `pull_request_target` build a PR head in a privileged job?  
+**Answer:** No; that risks crossing a trust boundary.
 
-**Câu 7.** Artifact PR từ `workflow_run` có tự trusted không?  
-**Đáp án:** không; xử lý như dữ liệu chưa tin cậy.
+**Q7.** Is a PR artifact from `workflow_run` automatically trusted?  
+**Answer:** No; treat it as untrusted data.
 
-**Câu 8.** `permissions: contents: read` có xóa cloud credentials khỏi self-hosted runner không?  
-**Đáp án:** không; phải cô lập runner.
+**Q8.** Does `permissions: contents: read` remove cloud credentials from a self-hosted runner?  
+**Answer:** No; the runner must be isolated.
 
-**Câu 9.** Java demo `SafeGreeting` in gì với Ada?  
-**Đáp án:** `Hello, Ada!`.
+**Q9.** What does the `SafeGreeting` Java demo print with `Ada`?  
+**Answer:** `Hello, Ada!`.
 
-**Câu 10.** Chạy `javac/java` thuần có verify Gradle plugin không?  
-**Đáp án:** không; chỉ thử Java source.
+**Q10.** Does running plain `javac/java` verify Gradle plugins?  
+**Answer:** No; it only tests Java source.
 
-**Câu 11.** Internal group bị attacker xuất bản trên public repo: control nào?  
-**Đáp án:** `exclusiveContent` giới hạn nguồn internal coordinates.
+**Q11.** An internal group is published by an attacker on a public repo: which control?  
+**Answer:** `exclusiveContent` restricts the source of internal coordinates.
 
-**Câu 12.** `includeGroupAndSubgroups` khác `includeGroup` thế nào?  
-**Đáp án:** còn bao gồm các subgroup hierarchy.
+**Q12.** How does `includeGroupAndSubgroups` differ from `includeGroup`?  
+**Answer:** It also includes the subgroup hierarchy.
 
-**Câu 13.** `FAIL_ON_PROJECT_REPOS` có đủ khi PR sửa chính settings không?  
-**Đáp án:** không; cần trusted infra policies ngoài checkout.
+**Q13.** Is `FAIL_ON_PROJECT_REPOS` enough when a PR edits `settings` itself?  
+**Answer:** No; trusted infra policies outside the checkout are needed.
 
-**Câu 14.** Một plugin version cố định có thể là malware không?  
-**Đáp án:** có; cần publisher review và artifact verification.
+**Q14.** Can a fixed plugin version be malware?  
+**Answer:** Yes; publisher review and artifact verification are required.
 
-**Câu 15.** Artifact đúng SHA-256 có thể vẫn có CVE không?  
-**Đáp án:** có; cần scanning.
+**Q15.** Can an artifact with a valid SHA-256 still have a CVE?  
+**Answer:** Yes; scanning is needed.
 
-**Câu 16.** Lockfile xác minh SHA của JAR không?  
-**Đáp án:** không; lock giữ versions.
+**Q16.** Does a lockfile verify a JAR's SHA?  
+**Answer:** No; locks hold versions.
 
-**Câu 17.** Vì sao không auto-accept verification metadata vừa bootstrap từ PR?  
-**Đáp án:** có thể ghi checksum của artifact đã compromise.
+**Q17.** Why not auto-accept verification metadata freshly bootstrapped from a PR?  
+**Answer:** It could record the checksum of a compromised artifact.
 
-**Câu 18.** `buildSrc` có được thực thi trong build không?  
-**Đáp án:** có, Gradle compile/load build logic trước tests.
+**Q18.** Is `buildSrc` executed during a build?  
+**Answer:** Yes, Gradle compiles/loads build logic before tests.
 
-**Câu 19.** Annotation processor có nguy cơ chạy mã trong CI không?  
-**Đáp án:** có, trong compiler context.
+**Q19.** Does an annotation processor pose a code-execution risk in CI?  
+**Answer:** Yes, in the compiler context.
 
-**Câu 20.** Root current build verification metadata có áp vào included builds không?  
-**Đáp án:** có theo Gradle composite verification rules.
+**Q20.** Does the root current build's verification metadata apply to included builds?  
+**Answer:** Yes, under Gradle composite verification rules.
 
-**Câu 21.** Version catalog alias bảo đảm resolved version đúng giá trị alias không?  
-**Đáp án:** không; resolution có thể chọn bản khác.
+**Q21.** Does a version catalog alias guarantee the resolved version matches the alias value?  
+**Answer:** No; resolution may pick a different version.
 
-**Câu 22.** Có nên đặt publish token vào PR workflow chỉ để test task `publish` dry-run?  
-**Đáp án:** không; tách release authorization.
+**Q22.** Should a publish token be placed in a PR workflow just to test a `publish` dry-run task?  
+**Answer:** No; separate release authorization.
 
-**Câu 23.** Remote Build Cache PR job nên có quyền ghi cache release không?  
-**Đáp án:** không; cần phân tách trust scopes/ACL.
+**Q23.** Should a Remote Build Cache PR job have write access to the release cache?  
+**Answer:** No; separate trust scopes/ACLs.
 
-**Câu 24.** `--offline` có làm cached plugin không chạy không?  
-**Đáp án:** không.
+**Q24.** Does `--offline` stop cached plugins from running?  
+**Answer:** No.
 
-**Câu 25.** `BuildService.maxParallelUsages` có sandbox PR khỏi cloud credentials không?  
-**Đáp án:** không; nó giới hạn concurrency, không cấp quyền.
+**Q25.** Does `BuildService.maxParallelUsages` sandbox a PR from cloud credentials?  
+**Answer:** No; it limits concurrency, not permissions.
 
-**Câu 26.** OIDC `id-token: write` có thể là rủi ro với PR code không?  
-**Đáp án:** có nếu trust policy cấp cloud privileges.
+**Q26.** Can OIDC `id-token: write` be risky with PR code?  
+**Answer:** Yes, if the trust policy grants cloud privileges.
 
-**Câu 27.** PR title/body có trusted trong privileged metadata workflow không?  
-**Đáp án:** không; phải escape/parse data đúng.
+**Q27.** Are PR title/body trusted in a privileged metadata workflow?  
+**Answer:** No; data must be escaped/parsed properly.
 
-**Câu 28.** Workflow release nên dùng artifact nào?  
-**Đáp án:** rebuild từ protected reviewed commit/tag bằng trusted runner.
+**Q28.** Which artifact should a release workflow use?  
+**Answer:** Rebuild from a protected reviewed commit/tag on a trusted runner.
 
-**Câu 29.** Một plugin repository khác Maven Central; nơi cấu hình?  
-**Đáp án:** `pluginManagement.repositories` tại settings.
+**Q29.** A plugin repository differs from Maven Central; where is it configured?  
+**Answer:** `pluginManagement.repositories` in settings.
 
-**Câu 30.** Build PASS với JUnit có chứng minh không lộ secrets?  
-**Đáp án:** không; tests không thay security controls.
+**Q30.** Does a passing JUnit build prove no secrets were leaked?  
+**Answer:** No; tests do not replace security controls.
 
-**Câu 31.** Runner chứa shared Docker socket có tự isolated chỉ vì chạy trong container không?  
-**Đáp án:** không; Docker socket có thể cấp quyền lên host.
+**Q31.** Is a runner holding a shared Docker socket automatically isolated just because it runs in a container?  
+**Answer:** No; the Docker socket can grant host-level privileges.
 
-**Câu 32.** Khi verification mismatch, có nên đổi checksum sang actual hash cho build xanh?  
-**Đáp án:** không; cần verify independent source và review.
+**Q32.** On a verification mismatch, should you change the checksum to the actual hash so the build turns green?  
+**Answer:** No; verify independent sources and review.
 
-## 27. Checklist bảo vệ build và release
+## 27. Checklist for Protecting Builds and Releases
 
-- [ ] PR code và build logic được coi untrusted trước review?
-- [ ] PR workflow dùng event/permissions phù hợp, read-only token?
-- [ ] Không truyền cloud/publish/sign secrets vào PR job?
-- [ ] Runner ephemeral hoặc sandbox không có persistent credentials?
-- [ ] Wrapper scripts/JAR được kiểm official checksum trước khi chạy?
-- [ ] Distribution URL HTTPS, version pin, `distributionSha256Sum` chính thức?
-- [ ] Plugin/version/catalog/buildSrc/build-logic diffs được review?
-- [ ] Plugin source/publisher/repository và transitive graph được xác minh?
-- [ ] Plugin management và dependency repository policy đều được quản lý?
-- [ ] Internal groups có `exclusiveContent`/equivalent?
-- [ ] `FAIL_ON_PROJECT_REPOS` ở trusted settings, không bị xem là immutable với PR?
-- [ ] Không dùng HTTP insecure repo để chữa resolution lỗi?
-- [ ] Dependency verification metadata được commit và reviewed?
-- [ ] Verification mismatch dẫn đến investigation, không tắt control?
-- [ ] Lockfiles đúng resolved graph, không nhầm với hash verification?
-- [ ] Có SCA/vulnerability scan, SBOM khi phù hợp?
-- [ ] `pull_request_target` không checkout/execute PR head?
-- [ ] `workflow_run` không execute PR artifacts?
-- [ ] PR artifacts không được ký/phát hành trực tiếp?
-- [ ] Actions trong production workflows pin reviewed immutable SHA?
-- [ ] Release rebuild từ protected branch/tag và có approval?
-- [ ] OIDC/environment secrets chỉ ở trusted release context?
-- [ ] PR jobs không được ghi privileged remote Build Cache?
-- [ ] Gradle User Home và runner filesystem không chia sẻ secrets?
-- [ ] External artifact outputs và downloaded archives được xử lý như untrusted data?
-- [ ] PR metadata/shell interpolation được parse/quote/validate đúng?
-- [ ] Security-sensitive changes có CODEOWNERS/reviewer chuyên trách?
-- [ ] Incident response, token rotation và cache invalidation policy sẵn sàng?
-- [ ] Functional tests và supply-chain controls được xác nhận độc lập?
+- [ ] Are PR code and build logic treated as untrusted before review?
+- [ ] Does the PR workflow use appropriate events/permissions and a read-only token?
+- [ ] Are cloud/publish/sign secrets omitted from PR jobs?
+- [ ] Are runners ephemeral or sandboxed without persistent credentials?
+- [ ] Are Wrapper scripts/JAR verified against official checksums before running?
+- [ ] Is the distribution URL HTTPS, version-pinned, with an official `distributionSha256Sum`?
+- [ ] Are plugin/version/catalog/buildSrc/build-logic diffs reviewed?
+- [ ] Are plugin sources/publishers/repositories and transitive graphs verified?
+- [ ] Are both plugin management and dependency repository policies governed?
+- [ ] Do internal groups have `exclusiveContent`/equivalent?
+- [ ] Is `FAIL_ON_PROJECT_REPOS` in trusted settings, and not treated as immutable against PRs?
+- [ ] Are insecure HTTP repos avoided rather than used to fix resolution errors?
+- [ ] Is dependency verification metadata committed and reviewed?
+- [ ] Do verification mismatches trigger investigation rather than disabling the control?
+- [ ] Are lockfiles used for the resolved graph, not confused with hash verification?
+- [ ] Are SCA/vulnerability scans and SBOMs used where appropriate?
+- [ ] Does `pull_request_target` avoid checking out/executing PR heads?
+- [ ] Does `workflow_run` avoid executing PR artifacts?
+- [ ] Are PR artifacts prevented from being signed/released directly?
+- [ ] Are actions in production workflows pinned to reviewed immutable SHAs?
+- [ ] Do releases rebuild from a protected branch/tag with approval?
+- [ ] Are OIDC/environment secrets limited to trusted release contexts?
+- [ ] Are PR jobs prevented from writing to privileged remote Build Caches?
+- [ ] Are Gradle User Home and runner filesystems prevented from sharing secrets?
+- [ ] Are external artifact outputs and downloaded archives handled as untrusted data?
+- [ ] Is PR metadata/shell interpolation properly parsed/quoted/validated?
+- [ ] Do security-sensitive changes require CODEOWNERS/dedicated reviewers?
+- [ ] Are incident response, token rotation, and cache invalidation policies ready?
+- [ ] Are functional tests and supply-chain controls verified independently?
 
-## 28. Tài liệu chính thức
+## 28. Official Documentation
 
-- [Gradle — Best Practices for Security](https://docs.gradle.org/current/userguide/best_practices_security.html): Wrapper JAR/distribution verification và security practices.
-- [Gradle — Securing the Build Tool](https://docs.gradle.org/current/userguide/securing_build_tool.html): untrusted checkout, Wrapper risk, IDE sync và build logic.
-- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): checksum, official JAR checks, distribution downloads.
-- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): checksum/PGP, metadata bootstrapping, included builds và errors.
-- [Gradle — Securing Dependencies](https://docs.gradle.org/current/userguide/securing_dependencies.html): integrity/provenance vs vulnerability.
-- [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): HTTPS, content filtering, `exclusiveContent` và dependency confusion.
-- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): resolved version lockfiles và cập nhật.
-- [Gradle — Centralizing Repositories](https://docs.gradle.org/current/userguide/centralizing_repositories.html): `dependencyResolutionManagement` và repository mode.
+- [Gradle — Best Practices for Security](https://docs.gradle.org/current/userguide/best_practices_security.html): Wrapper JAR/distribution verification and security practices.
+- [Gradle — Securing the Build Tool](https://docs.gradle.org/current/userguide/securing_build_tool.html): untrusted checkouts, Wrapper risk, IDE sync, and build logic.
+- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): checksums, official JAR checks, distribution downloads.
+- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): checksum/PGP, metadata bootstrapping, included builds, and errors.
+- [Gradle — Securing Dependencies](https://docs.gradle.org/current/userguide/securing_dependencies.html): integrity/provenance vs. vulnerability.
+- [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): HTTPS, content filtering, `exclusiveContent`, and dependency confusion.
+- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): resolved version lockfiles and updates.
+- [Gradle — Centralizing Repositories](https://docs.gradle.org/current/userguide/centralizing_repositories.html): `dependencyResolutionManagement` and repository mode.
 - [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): requested dependency/plugin aliases.
-- [Gradle — Plugin Management](https://docs.gradle.org/current/userguide/plugins_intermediate.html): plugin DSL và plugin resolution.
-- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): included builds và build boundaries.
-- [GitHub — Secure use reference](https://docs.github.com/en/actions/reference/security/secure-use): untrusted workflows, permissions và supply-chain risks.
-- [GitHub — Securely using pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target): privileged PR event và untrusted checkout.
-- [GitHub — Compromised runners](https://docs.github.com/en/actions/concepts/security/compromised-runners): fork restrictions, runner secrets và compromise.
+- [Gradle — Plugin Management](https://docs.gradle.org/current/userguide/plugins_intermediate.html): plugin DSL and plugin resolution.
+- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): included builds and build boundaries.
+- [GitHub — Secure use reference](https://docs.github.com/en/actions/reference/security/secure-use): untrusted workflows, permissions, and supply-chain risks.
+- [GitHub — Securely using pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target): privileged PR events and untrusted checkouts.
+- [GitHub — Compromised runners](https://docs.github.com/en/actions/concepts/security/compromised-runners): fork restrictions, runner secrets, and compromise.
 - [GitHub — Workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax): permissions, events, environment.
-- [Gradle — Official Release Checksums](https://gradle.org/release-checksums/): independent trusted SHA values cho Wrapper và Gradle distributions.
+- [Gradle — Official Release Checksums](https://gradle.org/release-checksums/): independent trusted SHA values for Wrapper and Gradle distributions.
 
-**Kết luận:** Gradle Wrapper, build scripts và plugins **có thể thực thi mã** trước khi Java tests bắt đầu. Vì vậy mã của PR chưa review phải chạy ở **runner ít quyền**, không được mang release credentials vào context ấy, và PR artifacts không tự trở thành trusted release. Với external repositories, dùng HTTPS/trusted source, `exclusiveContent` cho internal groups, pinned/locked versions, dependency verification và vulnerability scanning để kiểm soát cả nguồn lẫn nội dung artifact. Với GitHub Actions, tách `pull_request` read-only khỏi release workflow và không execute PR head trong `pull_request_target` hoặc artifact PR trong `workflow_run` có đặc quyền. **Trust boundary phải được thực thi bằng CI permissions, runner isolation, repository policy và independent review; một dòng BUILD SUCCESSFUL không đủ.**
+**Conclusion:** The Gradle Wrapper, build scripts, and plugins **can execute code** before Java tests start. Therefore, unreviewed PR code must run on a **low-privilege runner**, release credentials must not enter that context, and PR artifacts do not automatically become trusted releases. For external repositories, use HTTPS/trusted sources, `exclusiveContent` for internal groups, pinned/locked versions, dependency verification, and vulnerability scanning to govern both artifact sources and contents. With GitHub Actions, separate read-only `pull_request` workflows from release workflows, and never execute a PR head in `pull_request_target` or PR artifacts in a privileged `workflow_run`. **Trust boundaries must be enforced via CI permissions, runner isolation, repository policy, and independent review; a single `BUILD SUCCESSFUL` line is not enough.**

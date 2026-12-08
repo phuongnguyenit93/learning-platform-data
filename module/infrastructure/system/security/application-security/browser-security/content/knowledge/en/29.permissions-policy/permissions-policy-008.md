@@ -1,169 +1,169 @@
-# Policy audit: chẩn đoán, báo cáo vi phạm và kiểm thử tương thích Permissions Policy
+# Policy Audit: Diagnostics, Violation Reporting, and Permissions Policy Compatibility Testing
 
-> **Chương:** Permissions Policy  
-> **Phạm vi module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.  
-> **Trọng tâm bài:** chẩn đoán và xử lý lỗi cấu hình, báo cáo vi phạm và ma trận tương thích.
+> **Chapter:** Permissions Policy  
+> **Module Scope:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — analyzing security boundaries between the browser, origins, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms; practicing defenses against XSS, CSRF, and clickjacking using CSP, Trusted Types, security headers, and verifying real-world behavior.  
+> **Lesson Focus:** diagnosing and resolving misconfigurations, violation reporting, and compatibility matrices.
 
-**Permissions Policy** cho phép website giới hạn những tính năng trình duyệt mà document và nội dung nhúng được sử dụng, ví dụ geolocation, camera, microphone, fullscreen, clipboard hoặc screen capture. Policy được thiết lập chủ yếu bằng response header **Permissions-Policy** và có thể thu hẹp riêng từng iframe bằng thuộc tính **allow**.
+**Permissions Policy** enables websites to restrict which browser features a document and embedded content may use, such as geolocation, camera, microphone, fullscreen, clipboard, or screen capture. Policies are primarily set via the **Permissions-Policy** response header and can be narrowed per iframe via the **allow** attribute.
 
-Một policy có thể đúng cú pháp nhưng vẫn không có tác dụng như mong đợi vì header không xuất hiện trên response HTML cuối cùng, directive sai tên, origin không khớp, iframe thiếu allow, ancestor đã tắt feature, browser chưa hỗ trợ hoặc người dùng chưa cấp permission. Vì thế, audit phải theo dõi toàn bộ đường đi từ response header đến API thực tế.
+A policy can be syntactically valid yet fail to behave as expected because the header does not appear on the final HTML response, a directive has the wrong name, an origin does not match, an iframe lacks `allow`, an ancestor disabled the feature, the browser lacks support, or the user has not granted permission. Therefore, auditing must trace the entire path from the response header to the real API call.
 
-Bài này xây dựng quy trình điều tra theo lớp, cách đọc lỗi Console/Network, sử dụng **Permissions-Policy-Report-Only** và Reporting API khi browser hỗ trợ, thu thập báo cáo trong trang bằng ReportingObserver, xử lý khác biệt định dạng báo cáo, cùng ma trận tương thích để quyết định phần nào có thể dựa vào browser và phần nào cần fallback.
+This lesson establishes a layered investigation workflow, how to read Console/Network errors, using **Permissions-Policy-Report-Only** and the Reporting API where supported by browsers, collecting in-page reports with `ReportingObserver`, handling report payload differences, and a compatibility matrix to decide what can rely on the browser and what requires fallbacks.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Kiểm tra policy thực tế mà browser nhận từ response thay vì chỉ đọc cấu hình server.
-2. Phân biệt lỗi cú pháp header, lỗi feature identifier, allowlist, inheritance và iframe delegation.
-3. Chẩn đoán feature bị chặn bởi Permissions Policy hay bởi user permission, secure context, user activation hoặc thiết bị.
-4. Đọc thông báo Console, Network và trạng thái frame trong DevTools.
-5. Thiết lập Reporting-Endpoints cùng report-to cho policy vi phạm.
-6. Dùng Permissions-Policy-Report-Only để quan sát policy dự kiến mà chưa enforcement.
-7. Thu thập report bằng ReportingObserver và xử lý khác biệt payload giữa browser.
-8. Xây dựng ma trận kiểm thử theo browser, phiên bản, directive và ngữ cảnh iframe.
-9. Lập kế hoạch rollout, theo dõi, rollback và kiểm tra hồi quy cho policy.
-10. Thực hành audit trên hai origin localhost bằng Node.js.
+1. Inspect the actual policy the browser receives from responses rather than reading server config alone.
+2. Distinguish header syntax errors, feature identifier errors, allowlists, inheritance, and iframe delegation.
+3. Diagnose whether a feature is blocked by Permissions Policy or by user permission, secure context, user activation, or hardware.
+4. Read Console messages, Network details, and frame states in DevTools.
+5. Set up `Reporting-Endpoints` along with `report-to` for policy violations.
+6. Use `Permissions-Policy-Report-Only` to observe a candidate policy prior to enforcement.
+7. Collect reports with `ReportingObserver` and handle payload differences across browsers.
+8. Build a test matrix by browser, version, directive, and iframe context.
+9. Plan rollout, monitoring, rollback, and regression testing for policies.
+10. Practice auditing across two `localhost` origins using Node.js.
 
-## 1. Mô hình audit: policy được đánh giá ở nhiều lớp
+## 1. Audit Model: Policy Is Evaluated Across Multiple Layers
 
-### 1.1 Ba lớp cần kiểm tra
+### 1.1 Three Layers to Inspect
 
-Khi một API không hoạt động, đừng bắt đầu bằng việc sửa JavaScript. Hãy lần theo ba lớp:
+When an API fails to work, do not start by editing JavaScript. Trace three layers:
 
-| Lớp | Câu hỏi | Nơi kiểm tra |
+| Layer | Question | Where to Check |
 |---|---|---|
-| Policy của document | Response có gửi Permissions-Policy đúng không? | Network → document response headers |
-| Policy kế thừa/container | Parent, ancestor và iframe allow có cho phép origin hiện tại không? | DOM iframe, response của từng frame, DevTools frame policy |
-| Điều kiện của API | Browser, người dùng, secure context và user activation có cho phép không? | Console, Permissions API, API error và thiết bị |
+| Document policy | Does the response send the right `Permissions-Policy`? | Network → document response headers |
+| Inherited/container policy | Do parent, ancestors, and iframe `allow` permit the current origin? | Iframe DOM, each frame's response, DevTools frame policy |
+| API conditions | Do browser, user, secure context, and user activation allow it? | Console, Permissions API, API errors, and hardware |
 
-Một feature chỉ dùng được khi policy cho phép và các điều kiện riêng của API cũng thỏa mãn. Permissions Policy không cấp camera hoặc geolocation thay cho người dùng; nó chỉ cho phép hoặc ngăn document yêu cầu sử dụng feature.
+A feature is usable only when policy allows it and the API's own conditions are also satisfied. Permissions Policy does not grant camera or geolocation on behalf of the user; it only allows or prevents a document from requesting to use the feature.
 
-### 1.2 Quy trình điều tra chuẩn
+### 1.2 Standard Investigation Workflow
 
 ~~~text
-API không hoạt động
+API does not work
        |
        v
-1. Browser có hỗ trợ API và directive?
+1. Does the browser support the API and directive?
        |
        v
-2. Document có secure context / đúng user activation?
+2. Does the document have a secure context / proper user activation?
        |
        v
-3. Response HTML có Permissions-Policy?
+3. Does the HTML response have Permissions-Policy?
        |
        v
-4. Feature identifier và allowlist có hợp lệ?
+4. Are the feature identifier and allowlist valid?
        |
        v
-5. Tất cả ancestor có cho phép feature?
+5. Do all ancestors allow the feature?
        |
        v
-6. Iframe có allow đúng origin và redirect?
+6. Does the iframe have allow with the right origin and redirects?
        |
        v
-7. User permission / OS permission có cho phép?
+7. Do user permission / OS permissions allow it?
        |
        v
-8. Đối chiếu Console, Network và violation reports
+8. Cross-check Console, Network, and violation reports
 ~~~
 
-Ghi lại browser/version, URL document, frame URL, feature identifier, response header, kết quả API và thời điểm thử. Nếu không giữ đủ dữ liệu này, một lỗi chỉ tái hiện được trên một thiết bị sẽ rất khó phân loại.
+Record browser/version, document URL, frame URL, feature identifier, response header, API outcome, and test timestamp. Without keeping this data, an issue reproducible only on one device is very hard to triage.
 
-### 1.3 Phân biệt các cơ chế gần nhau
+### 1.3 Distinguishing Adjacent Mechanisms
 
-| Cơ chế | Kiểm soát |
+| Mechanism | Controls |
 |---|---|
-| Permissions Policy | Document/origin nào được sử dụng một browser feature |
-| Permissions API | Trạng thái permission mà browser báo cho website |
-| CSP frame-src | Trang cha được tải iframe từ nguồn nào |
-| CSP frame-ancestors | Những trang nào được phép nhúng document |
-| iframe sandbox | Những khả năng của document nhúng bị hạn chế |
-| Same-Origin Policy | Script có thể truy cập DOM/dữ liệu của origin khác hay không |
-| CORS | Script có được đọc response cross-origin hay không |
+| Permissions Policy | Which document/origin may use a browser feature |
+| Permissions API | Permission state the browser reports to the website |
+| CSP `frame-src` | From which sources the parent page may load iframes |
+| CSP `frame-ancestors` | Which pages are allowed to embed the document |
+| iframe `sandbox` | Which capabilities of the embedded document are restricted |
+| Same-Origin Policy | Whether scripts can access another origin's DOM/data |
+| CORS | Whether scripts may read cross-origin responses |
 
-Ví dụ, iframe có thể được phép dùng geolocation theo Permissions Policy nhưng vẫn không được trang cha đọc DOM do Same-Origin Policy. Ngược lại, CORS thành công không tự cấp camera hoặc microphone.
+For example, an iframe may be permitted to use geolocation under Permissions Policy yet still be prevented from having its DOM read by the parent page due to the Same-Origin Policy. Conversely, CORS success does not automatically grant camera or microphone.
 
-## 2. Kiểm tra response header thực tế
+## 2. Inspecting Actual Response Headers
 
-### 2.1 Xác minh trên document response
+### 2.1 Verifying on the Document Response
 
-Mở DevTools → Network, bật Preserve log nếu trang điều hướng hoặc có redirect, tải lại trang và chọn request loại Document. Kiểm tra Response Headers của response HTML cuối cùng.
+Open DevTools → Network, enable Preserve log if the page navigates or redirects, reload the page, and select the Document-type request. Inspect Response Headers on the final HTML response.
 
-Ví dụ policy:
+Example policy:
 
 ~~~http
 Permissions-Policy: geolocation=(self "https://maps.example.net"), camera=(), microphone=(), fullscreen=(self "https://video.example.net")
 ~~~
 
-Kiểm tra:
+Check:
 
-- Header có thực sự xuất hiện trên response document không?
-- Header có bị reverse proxy, CDN, load balancer hoặc framework xóa/ghi đè không?
-- Có response HTML khác cho route, locale, login hoặc error page không?
-- Service worker hoặc cache có đang trả HTML cũ không?
-- Có header trùng hoặc cấu hình khác nhau giữa staging và production không?
-- Tên directive và origin có đúng chính tả không?
+- Does the header actually appear on the document response?
+- Was the header stripped or overwritten by a reverse proxy, CDN, load balancer, or framework?
+- Are there separate HTML responses for routes, locales, login, or error pages?
+- Is a service worker or cache serving stale HTML?
+- Are there duplicate headers or differing configurations between staging and production?
+- Are directive names and origins spelled accurately?
 
-Đừng chỉ xem cấu hình Nginx, Node.js hoặc manifest. Browser chỉ xử lý header trên response mà nó thực sự nhận.
+Do not inspect only Nginx, Node.js, or manifest configs. The browser only processes headers on responses it actually receives.
 
-### 2.2 Header phải nằm trên response HTML cần áp dụng
+### 2.2 The Header Must Be on the HTML Response Where It Applies
 
-Đặt header trên file JavaScript, ảnh hoặc response API không tạo policy cho document đang sử dụng chúng. Header phải được gửi cùng response của document cần áp dụng policy. Mỗi iframe document có thể nhận policy riêng để giới hạn chính nó và các descendant.
+Placing the header on JavaScript files, images, or API responses does not create a policy for the document using them. The header must be sent with the response of the document to which the policy applies. Each iframe document can receive its own policy to restrict itself and its descendants.
 
-Nếu một route trả HTML qua nhiều tầng proxy, hãy kiểm tra response sau tất cả redirect và middleware. Một header chỉ được cấu hình ở một virtual host có thể không xuất hiện trên subdomain hoặc route khác.
+If a route returns HTML through multiple proxy tiers, inspect the response after all redirects and middleware. A header configured on only one virtual host may not appear on other subdomains or routes.
 
-### 2.3 Cú pháp Structured Headers
+### 2.3 Structured Headers Syntax
 
-Permissions-Policy dùng cú pháp structured header:
+`Permissions-Policy` uses structured header syntax:
 
 ~~~http
 Permissions-Policy: geolocation=(self "https://maps.example.net"), camera=(), microphone=()
 ~~~
 
-Các quy tắc quan trọng:
+Key rules:
 
-- Nhiều directive được phân tách bằng dấu phẩy.
-- Allowlist nằm trong ngoặc đơn.
-- Origin được đặt trong dấu nháy kép.
-- self là token, không đặt trong dấu nháy.
-- () có nghĩa là không cho origin nào sử dụng feature.
-- * cho phép mọi origin và chỉ dùng một mình trong allowlist.
-- report-to là tham số của từng directive, không phải một directive độc lập.
+- Multiple directives are separated by commas.
+- Allowlists are inside parentheses.
+- Origins are enclosed in double quotes.
+- `self` is a token, unquoted.
+- `()` means no origin is allowed to use the feature.
+- `*` allows all origins and is used alone in the allowlist.
+- `report-to` is a parameter of each directive, not a standalone directive.
 
-Ví dụ sai do dùng cú pháp Feature Policy cũ:
+Incorrect example using legacy Feature Policy syntax:
 
 ~~~http
 Permissions-Policy: geolocation 'self'; camera 'none'
 ~~~
 
-Cú pháp mới:
+New syntax:
 
 ~~~http
 Permissions-Policy: geolocation=(self), camera=()
 ~~~
 
-Header cũ Feature-Policy dùng cú pháp khác và đã được thay bằng Permissions-Policy. Không trộn hai cú pháp trong cùng cấu hình. Nếu cần hỗ trợ browser cũ, hãy kiểm tra hành vi thực tế và giữ fallback ở cấp ứng dụng; không giả định browser mới sẽ diễn giải header cũ.
+The legacy `Feature-Policy` header uses different syntax and has been replaced by `Permissions-Policy`. Do not mix the two syntaxes in the same configuration. If older browsers require support, verify actual behavior and keep application-level fallbacks; do not assume newer browsers will interpret the legacy header.
 
-### 2.4 Kiểm tra allowlist và origin
+### 2.4 Checking Allowlists and Origins
 
-Origin gồm scheme, host và port. Các giá trị sau là các origin khác nhau:
+An origin consists of scheme, host, and port. The following are different origins:
 
-- https://app.example.com
-- http://app.example.com
-- https://app.example.com:8443
-- https://maps.example.com
+- `https://app.example.com`
+- `http://app.example.com`
+- `https://app.example.com:8443`
+- `https://maps.example.com`
 
-Path không thuộc origin. Không ghi URL có path vào allowlist nếu directive yêu cầu origin.
+Paths are not part of an origin. Do not put URLs with paths in an allowlist when the directive requires an origin.
 
-Ví dụ:
+Example:
 
 ~~~http
 Permissions-Policy: geolocation=(self "https://maps.example.net")
 ~~~
 
-Origin trong iframe allow attribute có cú pháp khác:
+Origins in the iframe `allow` attribute use different syntax:
 
 ~~~html
 <iframe
@@ -172,55 +172,55 @@ Origin trong iframe allow attribute có cú pháp khác:
 </iframe>
 ~~~
 
-Trong HTML, origin cụ thể không đặt trong dấu nháy; các keyword đặc biệt như 'self', 'src' và 'none' có dấu nháy đơn. Không sao chép nguyên cú pháp header vào thuộc tính allow.
+In HTML, specific origins are unquoted; special keywords like `'self'`, `'src'`, and `'none'` use single quotes. Do not copy header syntax verbatim into the `allow` attribute.
 
-### 2.5 Default allowlist không giống nhau cho mọi feature
+### 2.5 Default Allowlists Differ Across Features
 
-Nếu directive không xuất hiện trong header, browser áp dụng default allowlist được định nghĩa cho feature đó. Giá trị mặc định có thể là self hoặc * tùy directive. Không kết luận rằng bỏ một feature khỏi header đồng nghĩa tắt feature đó.
+If a directive is absent from the header, the browser applies the default allowlist defined for that feature. The default value can be `self` or `*` depending on the directive. Do not conclude that omitting a feature from the header disables that feature.
 
-Khi audit các feature nhạy cảm, hãy khai báo rõ trạng thái mong muốn, ví dụ:
+When auditing sensitive features, explicitly declare the desired state, for example:
 
 ~~~http
 Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=(), display-capture=()
 ~~~
 
-Đối với feature cần dùng, liệt kê origin cụ thể. Kiểm tra trang tham chiếu của từng directive để biết default allowlist và browser support.
+For needed features, list specific origins. Check each directive's reference page for its default allowlist and browser support.
 
-## 3. Chẩn đoán lỗi theo triệu chứng
+## 3. Diagnosing Errors by Symptom
 
-### 3.1 Header không có tác dụng
+### 3.1 Header Has No Effect
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Feature vẫn hoạt động trên mọi iframe | Header không có trên document response hoặc browser không hỗ trợ header | Kiểm tra Network và ma trận tương thích |
-| Chỉ một số route bị giới hạn | Header chỉ áp dụng trên một nhóm route | Chuẩn hóa middleware/server config cho mọi response HTML |
-| Staging đúng, production sai | CDN/proxy xóa hoặc ghi đè header | So sánh response tại browser và origin server |
-| Header xuất hiện hai lần | Nhiều middleware/proxy cùng thêm policy | Chọn một nơi quản lý header, kiểm tra giá trị cuối |
-| Console không có violation | Browser không hỗ trợ báo cáo, API chưa được gọi hoặc feature không phát sinh report | Kiểm tra API thật, browser support và DevTools |
+| Feature still works in all iframes | Header missing on document response or browser does not support header | Check Network and compatibility matrix |
+| Only some routes are restricted | Header applied only to a subset of routes | Standardize middleware/server config across all HTML responses |
+| Staging works, production fails | CDN/proxy strips or overwrites header | Compare responses at browser and origin server |
+| Header appears twice | Multiple middleware/proxies emit policies | Pick one header owner, inspect final value |
+| Console has no violation | Browser lacks reporting support, API not called, or feature does not emit reports | Test real API, browser support, and DevTools |
 
-### 3.2 Directive không được nhận diện
+### 3.2 Directive Unrecognized
 
-Tên feature phải đúng identifier mà browser và specification hỗ trợ. Một API JavaScript và directive tương ứng không nhất thiết có tên giống nhau.
+The feature name must match the exact identifier supported by the browser and specification. A JavaScript API and its corresponding directive do not necessarily share the same name.
 
-Ví dụ:
+Examples:
 
-| API | Directive thường dùng |
+| API | Common Directive |
 |---|---|
-| navigator.geolocation | geolocation |
-| navigator.mediaDevices.getUserMedia() với video | camera |
-| navigator.mediaDevices.getUserMedia() với audio | microphone |
-| Element.requestFullscreen() | fullscreen |
-| Clipboard read | clipboard-read |
-| Clipboard write | clipboard-write |
-| Screen Capture API | display-capture |
+| `navigator.geolocation` | `geolocation` |
+| `navigator.mediaDevices.getUserMedia()` with video | `camera` |
+| `navigator.mediaDevices.getUserMedia()` with audio | `microphone` |
+| `Element.requestFullscreen()` | `fullscreen` |
+| Clipboard read | `clipboard-read` |
+| Clipboard write | `clipboard-write` |
+| Screen Capture API | `display-capture` |
 
-Không tự đặt directive như getUserMedia, screen-capture-api hoặc tên thư viện. Kiểm tra danh sách policy-controlled feature chính thức và support theo browser.
+Do not invent directives like `getUserMedia`, `screen-capture-api`, or library names. Check the official list of policy-controlled features and browser support.
 
-### 3.3 Header cho phép origin nhưng iframe vẫn bị chặn
+### 3.3 Header Allows Origin Yet iframe Remains Blocked
 
-Header là tập quyền tối đa có thể delegate. Iframe allow attribute thu hẹp quyền cho frame cụ thể. Cả hai cần cho phép origin.
+The header is the maximum set of permissions delegable. The iframe `allow` attribute narrows permissions for a specific frame. Both must allow the origin.
 
-Ví dụ header:
+Example header:
 
 ~~~http
 Permissions-Policy: geolocation=(self "https://maps.example.net")
@@ -235,11 +235,11 @@ Iframe:
 </iframe>
 ~~~
 
-Nếu thiếu allow attribute trên iframe cross-origin, feature có thể không được delegate dù origin đã có trong header. Nếu header chỉ cho self, allow attribute của iframe không thể mở quyền cho một origin khác.
+If the `allow` attribute is missing on a cross-origin iframe, the feature may not be delegated even though the origin is in the header. If the header allows `self` only, the iframe's `allow` attribute cannot grant permission to another origin.
 
-### 3.4 Child frame không thể bật lại feature đã bị ancestor tắt
+### 3.4 Child Frame Cannot Re-Enable a Feature Disabled by an Ancestor
 
-Ví dụ:
+Example:
 
 ~~~http
 Permissions-Policy: camera=()
@@ -252,40 +252,40 @@ Permissions-Policy: camera=()
 </iframe>
 ~~~
 
-Camera vẫn bị chặn. Policy bị tắt ở ancestor là giới hạn một chiều; child không thể nới lỏng policy đó.
+Camera remains blocked. A policy disabled at an ancestor is a one-way restriction; the child cannot relax that policy.
 
-Khi có nhiều tầng iframe, kiểm tra từng ancestor từ top-level document đến frame trực tiếp chứa API. Một ancestor bất kỳ có thể là nơi feature bị tắt.
+When there are multiple iframe levels, check every ancestor from the top-level document down to the frame directly containing the API. Any ancestor could be where the feature was disabled.
 
-### 3.5 Redirect làm origin không khớp
+### 3.5 Redirects Cause Origin Mismatches
 
-Nếu iframe ban đầu tải từ https://widget.example.net rồi redirect sang https://login.partner.example, policy có thể không được áp dụng cho origin đích nếu origin đó không được liệt kê.
+If an iframe initially loads from `https://widget.example.net` and then redirects to `https://login.partner.example`, the policy may not apply to the target origin if that origin is not listed.
 
-Kiểm tra redirect chain trong Network. Nếu luồng điều hướng là hợp lệ và cần feature, thêm origin đích một cách có chủ đích vào allowlist. Không dùng wildcard để che một redirect không rõ nguồn.
+Inspect the redirect chain in Network. If the navigation flow is legitimate and requires the feature, intentionally add the destination origin to the allowlist. Do not use a wildcard to mask an unclear redirect source.
 
-### 3.6 Feature được policy cho phép nhưng API vẫn lỗi
+### 3.6 Policy Allows the Feature Yet the API Still Errors
 
-Permissions Policy chỉ trả lời feature có được phép trong document hay không. Browser vẫn có thể từ chối vì:
+Permissions Policy only answers whether a feature is allowed in the document. The browser can still deny because:
 
-- Người dùng đã từ chối permission.
-- Hệ điều hành chưa cấp quyền cho browser.
-- Document không ở secure context.
-- API hoặc thiết bị không được hỗ trợ.
-- Thiếu user activation.
-- Thiết bị đang được ứng dụng khác sử dụng.
-- Quy tắc riêng của API hoặc browser đang áp dụng.
+- User denied permission.
+- OS has not granted permission to the browser.
+- Document is not in a secure context.
+- API or hardware is unsupported.
+- User activation is missing.
+- Device is currently in use by another application.
+- API-specific or browser-specific rules apply.
 
-Ví dụ NotAllowedError từ camera không chứng minh Permissions Policy là nguyên nhân. Hãy kiểm tra Console, permission state, secure context và thông báo API.
+For example, `NotAllowedError` from the camera does not prove Permissions Policy is the cause. Inspect Console, permission state, secure context, and API messages.
 
-### 3.7 Không nhầm Permissions API với Permissions Policy
+### 3.7 Do Not Confuse the Permissions API with Permissions Policy
 
-navigator.permissions.query() báo trạng thái permission mà browser quản lý, ví dụ granted, prompt hoặc denied khi descriptor được hỗ trợ. Nó không phải API chuẩn hóa để đọc toàn bộ allowlist của Permissions Policy.
+`navigator.permissions.query()` reports browser-managed permission state, such as `granted`, `prompt`, or `denied` when the descriptor is supported. It is not a standardized API for reading the full `Permissions-Policy` allowlist.
 
-Ví dụ:
+Example:
 
 ~~~js
 async function inspectGeolocationPermission() {
   if (!navigator.permissions?.query) {
-    return 'Permissions API không khả dụng';
+    return 'Permissions API unavailable';
   }
 
   try {
@@ -294,39 +294,39 @@ async function inspectGeolocationPermission() {
     });
     return result.state;
   } catch (error) {
-    return 'Không query được permission: ' + error.name;
+    return 'Unable to query permission: ' + error.name;
   }
 }
 ~~~
 
-Nếu trạng thái là granted, policy vẫn có thể chặn feature. Nếu trạng thái là denied, nguyên nhân có thể là user permission hoặc browser policy. Luôn phân biệt hai lớp.
+If the state is `granted`, policy can still block the feature. If the state is `denied`, the cause could be user permission or browser policy. Always distinguish the two layers.
 
-## 4. Kiểm tra policy bằng DevTools và JavaScript
+## 4. Inspecting Policies via DevTools and JavaScript
 
-### 4.1 Console và Network
+### 4.1 Console and Network
 
-Trong Console, tìm thông báo có cụm:
+In Console, look for messages containing:
 
-- Permissions policy violation
-- Tên feature như geolocation, camera, microphone
-- Thông tin frame hoặc nguồn script nếu browser cung cấp
-- Lỗi API như NotAllowedError, SecurityError
+- `Permissions policy violation`
+- Feature names such as `geolocation`, `camera`, `microphone`
+- Frame info or script source if provided by the browser
+- API errors such as `NotAllowedError`, `SecurityError`
 
-Trong Network, kiểm tra response HTML của top-level document và response của từng iframe. Kiểm tra Permissions-Policy, Permissions-Policy-Report-Only, Reporting-Endpoints và URL sau redirect.
+In Network, inspect the HTML response of the top-level document and responses of each iframe. Check `Permissions-Policy`, `Permissions-Policy-Report-Only`, `Reporting-Endpoints`, and post-redirect URLs.
 
-### 4.2 Application panel trong Chromium
+### 4.2 Application Panel in Chromium
 
-Trên Chrome/Edge, mở DevTools → Application → Frames. Chọn frame cần audit và xem danh sách feature được phép hoặc bị chặn nếu phiên bản DevTools cung cấp bảng này.
+On Chrome/Edge, open DevTools → Application → Frames. Select the frame to audit and view the list of allowed or blocked features if the DevTools version provides this table.
 
-Đối chiếu frame URL với allowlist. Một iframe có thể bị chặn bởi policy của parent ngay cả khi response của chính iframe không gửi header hạn chế.
+Cross-check the frame URL against the allowlist. An iframe can be blocked by a parent's policy even when the iframe's own response sends no restricting header.
 
-### 4.3 JavaScript introspection có giới hạn
+### 4.3 Limited JavaScript Introspection
 
-Specification mới mô tả document.permissionsPolicy và policy object với các method như allowsFeature(), features(), allowedFeatures() và getAllowlistForFeature(). Tuy nhiên, hỗ trợ browser chưa đồng đều.
+The newer specification describes `document.permissionsPolicy` and a policy object with methods such as `allowsFeature()`, `features()`, `allowedFeatures()`, and `getAllowlistForFeature()`. However, browser support is uneven.
 
-API cũ document.featurePolicy/FeaturePolicy là non-standard và deprecated. Không dùng nó làm cơ chế enforcement hoặc kiểm tra tương thích bắt buộc.
+The legacy API `document.featurePolicy`/`FeaturePolicy` is non-standard and deprecated. Do not use it as an enforcement mechanism or required compatibility check.
 
-Nếu dùng để hỗ trợ chẩn đoán trên browser đã xác minh:
+If used to assist diagnostics on verified browsers:
 
 ~~~js
 const policy = document.permissionsPolicy ?? document.featurePolicy;
@@ -334,13 +334,13 @@ const policy = document.permissionsPolicy ?? document.featurePolicy;
 if (policy?.allowsFeature) {
   console.log('Geolocation policy:', policy.allowsFeature('geolocation'));
 } else {
-  console.log('Không có API introspection policy trên browser này.');
+  console.log('No policy introspection API on this browser.');
 }
 ~~~
 
-Kết quả chỉ phản ánh policy trong context mà API hỗ trợ. Nó không xác nhận user permission, thiết bị, secure context hoặc user activation. Luôn kiểm tra hành vi API thật.
+The result reflects only policy in the context supported by the API. It does not confirm user permission, hardware, secure context, or user activation. Always test real API behavior.
 
-### 4.4 Feature detection không thay thế policy audit
+### 4.4 Feature Detection Does Not Replace Policy Audits
 
 ~~~js
 const capabilities = {
@@ -353,43 +353,43 @@ const capabilities = {
 console.table(capabilities);
 ~~~
 
-Feature detection chỉ cho biết API có được expose hay không. Nó không chứng minh API sẽ thành công. Một API có thể tồn tại nhưng bị policy hoặc user permission chặn khi gọi.
+Feature detection only indicates whether an API is exposed. It does not prove the API will succeed. An API can exist yet be blocked by policy or user permission when called.
 
-## 5. Báo cáo vi phạm bằng Reporting API
+## 5. Violation Reporting with the Reporting API
 
-### 5.1 Hai cách nhận báo cáo
+### 5.1 Two Ways to Receive Reports
 
-Permissions Policy violation có thể được quan sát theo hai cách:
+Permissions Policy violations can be observed in two ways:
 
-1. **Trong trang:** dùng ReportingObserver để nhận report mà browser đã tạo cho document.
-2. **Trên server:** cấu hình Reporting-Endpoints và tham số report-to để browser gửi report về endpoint.
+1. **In-page:** use `ReportingObserver` to receive reports generated by the browser for the document.
+2. **Server-side:** configure `Reporting-Endpoints` and the `report-to` parameter so the browser sends reports to an endpoint.
 
-Reporting API không phải cơ chế bảo đảm mọi browser đều gửi report. Khả năng tạo report, gửi endpoint và nhận trong trang có thể khác nhau theo browser/version. DevTools vẫn là công cụ kiểm tra chính khi reporting không được hỗ trợ.
+The Reporting API does not guarantee every browser sends reports. Capabilities to generate reports, deliver to endpoints, and receive them in-page can differ by browser/version. DevTools remains the primary inspection tool when reporting is unsupported.
 
-### 5.2 Khai báo endpoint
+### 5.2 Declaring Endpoints
 
-Ví dụ cấu hình endpoint tên pp:
+Example configuring an endpoint named `pp`:
 
 ~~~http
 Reporting-Endpoints: pp="https://app.example.com/reports/permissions-policy"
 ~~~
 
-Tên pp là endpoint identifier. URL là endpoint HTTPS nhận report. Endpoint nên có xác thực ở tầng mạng nếu phù hợp, rate limit, giới hạn body size và giám sát lỗi.
+`pp` is the endpoint identifier. The URL is the HTTPS endpoint receiving reports. The endpoint should have network-layer authentication where appropriate, rate limiting, body size limits, and error monitoring.
 
-### 5.3 Gắn endpoint vào directive
+### 5.3 Attaching an Endpoint to Directives
 
-Để nhận report cho các violation của policy enforcement:
+To receive reports for enforcement policy violations:
 
 ~~~http
 Reporting-Endpoints: pp="https://app.example.com/reports/permissions-policy"
 Permissions-Policy: geolocation=();report-to=pp, camera=();report-to=pp, microphone=();report-to=pp
 ~~~
 
-report-to là tham số của directive. Mỗi directive cần được gắn endpoint nếu muốn route report riêng. Có thể khai báo endpoint default để dùng làm nơi nhận mặc định khi browser hỗ trợ và không có endpoint riêng.
+`report-to` is a directive parameter. Each directive needs an endpoint attached if routing reports individually. A `default` endpoint can be declared as the default destination when supported by the browser and no dedicated endpoint is specified.
 
-### 5.4 Report-Only để thử policy dự kiến
+### 5.4 Report-Only to Test a Candidate Policy
 
-Ví dụ policy hiện tại cho phép geolocation trên same-origin, nhưng policy dự kiến muốn tắt:
+Suppose the current policy allows geolocation same-origin, while a candidate policy aims to disable it:
 
 ~~~http
 Reporting-Endpoints: pp="https://app.example.com/reports/permissions-policy"
@@ -397,35 +397,35 @@ Permissions-Policy: geolocation=(self), camera=(), microphone=()
 Permissions-Policy-Report-Only: geolocation=();report-to=pp
 ~~~
 
-Trong browser hỗ trợ, policy Report-Only không chặn feature chỉ vì policy thử nghiệm. Nếu hành vi vi phạm xảy ra, browser có thể tạo report với disposition là report. Policy enforcement hiện tại vẫn có hiệu lực; nếu enforcement đã chặn feature, report sẽ phản ánh disposition enforce.
+In supporting browsers, a Report-Only policy does not block the feature solely because of the test policy. If a violating action occurs, the browser can generate a report with disposition `report`. The current enforcement policy remains active; if enforcement already blocks the feature, reports will reflect disposition `enforce`.
 
-Dùng Report-Only để phát hiện luồng nào sẽ bị ảnh hưởng trước khi thay đổi policy thật. Nó không đảm bảo mọi browser gửi report và không thay thế kiểm thử trên các luồng nghiệp vụ.
+Use Report-Only to discover which flows would be affected before changing the live policy. It does not guarantee every browser sends reports and does not replace testing across business flows.
 
-### 5.5 Report-Only không phải một cách bật feature
+### 5.5 Report-Only Is Not a Way to Enable a Feature
 
-Nếu policy enforcement đặt camera=(), việc thêm Report-Only cho phép camera không thể bật lại camera. Report-Only chỉ quan sát policy thử nghiệm; policy enforcement và các ancestor vẫn là giới hạn thực tế.
+If the enforcement policy sets `camera=()`, adding a Report-Only policy allowing camera cannot re-enable camera. Report-Only only observes the candidate policy; enforcement policies and ancestors remain the real limits.
 
-Tương tự, nếu enforcement cho phép feature nhưng Report-Only cấm feature, browser có thể cho API tiếp tục hoạt động đồng thời gửi report về policy dự kiến. Đây là tình huống phù hợp để đánh giá migration.
+Similarly, if enforcement allows a feature while Report-Only forbids it, the browser can let the API continue working while sending reports for the candidate policy. This is the right scenario for evaluating migrations.
 
-### 5.6 Dạng report và trường dữ liệu
+### 5.6 Report Format and Data Fields
 
-Report type của Permissions Policy là permissions-policy-violation. Body có thể chứa:
+The report type for Permissions Policy is `permissions-policy-violation`. The body may contain:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| featureId | Identifier của feature bị vi phạm |
-| sourceFile | URL nguồn script nếu browser xác định được |
-| lineNumber | Dòng nguồn nếu có |
-| columnNumber | Cột nguồn nếu có |
-| disposition | enforce hoặc report |
-| allowAttribute | Giá trị allow của iframe trong potential violation report nếu có |
-| srcAttribute | Giá trị src của iframe trong potential violation report nếu có |
+| `featureId` | Identifier of the violated feature |
+| `sourceFile` | Script source URL if determinable by browser |
+| `lineNumber` | Source line if available |
+| `columnNumber` | Source column if available |
+| `disposition` | `enforce` or `report` |
+| `allowAttribute` | Iframe's `allow` value in potential violation reports if available |
+| `srcAttribute` | Iframe's `src` value in potential violation reports if available |
 
-Specification cũng định nghĩa potential-permissions-policy-violation cho tình huống có thể xác định iframe không được kế thừa quyền ngay khi container được xử lý. Hỗ trợ và thời điểm phát report có thể khác nhau; không giả định mọi browser gửi cả hai loại.
+The specification also defines `potential-permissions-policy-violation` for cases where it can be determined immediately when processing the container that an iframe does not inherit permission. Support and report emission timing may differ; do not assume every browser sends both types.
 
-Có một khác biệt serialization cần xử lý: MDN ghi nhận Chrome server-side report có thể dùng policyId thay cho featureId; report đọc qua ReportingObserver theo spec dùng featureId. Backend nên chấp nhận cả hai.
+There is a serialization difference to handle: MDN notes that Chrome server-side reports may use `policyId` instead of `featureId`; reports read via `ReportingObserver` per spec use `featureId`. The backend should accept both.
 
-### 5.7 Quan sát report trong trang
+### 5.7 Observing Reports In-Page
 
 ~~~js
 if ('ReportingObserver' in window) {
@@ -463,23 +463,23 @@ if ('ReportingObserver' in window) {
 }
 ~~~
 
-Đăng ký observer sớm trước khi code gọi feature. Observer chỉ quan sát report mà browser hỗ trợ và tạo ra; không dùng nó làm điều kiện duy nhất để cho phép hoặc từ chối API.
+Register the observer early before code calls the feature. The observer only watches reports supported and generated by the browser; do not use it as the sole condition for allowing or denying an API.
 
-### 5.8 Xử lý report ở server
+### 5.8 Handling Reports on the Server
 
-Endpoint cần:
+The endpoint must:
 
-- Chỉ nhận POST.
-- Giới hạn kích thước request body.
-- Chấp nhận batch JSON thay vì giả định một object đơn.
-- Chuẩn hóa featureId và policyId.
-- Ghi nhận disposition, URL document, sourceFile và browser/version khi có.
-- Giới hạn tần suất và chống spam.
-- Không render URL hoặc dữ liệu report bằng HTML sink.
-- Xóa query string hoặc thông tin nhạy cảm trước khi lưu nếu không cần.
-- Không coi report là bằng chứng chắc chắn về hành vi độc hại.
+- Accept POST only.
+- Limit request body size.
+- Accept JSON batches rather than assuming a single object.
+- Normalize `featureId` and `policyId`.
+- Record `disposition`, document URL, `sourceFile`, and browser/version when present.
+- Rate limit and prevent spam.
+- Never render URLs or report data into HTML sinks.
+- Strip query strings or sensitive information before storing if unneeded.
+- Never treat reports as definitive proof of malicious behavior.
 
-Ví dụ chuẩn hóa payload ở Node.js:
+Payload normalization example in Node.js:
 
 ~~~js
 function normalizePolicyReport(report) {
@@ -497,128 +497,128 @@ function normalizePolicyReport(report) {
 }
 ~~~
 
-Dữ liệu report do client gửi về không đáng tin cậy. Validate schema và độ dài từng field trước khi đưa vào log hoặc dashboard.
+Client-submitted report data is untrusted. Validate the schema and length of every field before logging or ingesting into dashboards.
 
-## 6. Ma trận tương thích browser
+## 6. Browser Compatibility Matrix
 
-### 6.1 Đọc ma trận đúng cách
+### 6.1 Reading the Matrix Correctly
 
-Permissions Policy không phải một tính năng đơn nhất có cùng mức hỗ trợ ở mọi nơi. Cần tách:
+Permissions Policy is not a single feature with uniform support everywhere. Separate:
 
-- Header Permissions-Policy có được browser xử lý không?
-- iframe allow có được parse và áp dụng không?
-- Directive cụ thể có được triển khai không?
-- Reporting-Only/ReportingObserver có được hỗ trợ không?
-- API được kiểm soát có hoạt động trên thiết bị và phiên bản đó không?
+- Does the browser process the `Permissions-Policy` header?
+- Is iframe `allow` parsed and applied?
+- Is the specific directive implemented?
+- Are Report-Only/`ReportingObserver` supported?
+- Does the controlled API work on that device and version?
 
-Bảng dưới đây là ảnh chụp tương thích theo tài liệu MDN và Can I Use được kiểm tra tháng 11-2026. Đây là ma trận định hướng cho các browser desktop/mobile phổ biến; trước release hãy kiểm tra lại đúng phiên bản runtime và feature directive của ứng dụng.
+The table below is a compatibility snapshot from MDN and Can I Use checked in November 2026. This is a directional matrix for common desktop/mobile browsers; before release, re-verify your application's exact runtime versions and feature directives.
 
-### 6.2 Ma trận tổng quan
+### 6.2 Overview Matrix
 
-| Browser family | Permissions-Policy header | iframe allow | Permissions-Policy-Report-Only / violation reporting |
+| Browser family | `Permissions-Policy` header | iframe `allow` | `Permissions-Policy-Report-Only` / violation reporting |
 |---|---|---|---|
-| Chrome / Chromium desktop | Có; Can I Use ghi nhận từ Chrome 85 | Thuộc tính iframe rộng rãi; directive cụ thể vẫn cần test | Có theo bảng tương thích từ Chrome 120 |
-| Edge desktop (Chromium) | Có; từ Edge 85 | Thuộc tính iframe rộng rãi; directive cụ thể vẫn cần test | Có theo bảng tương thích từ Edge 120 |
-| Opera desktop (Chromium) | Có; từ Opera 71 | Thuộc tính iframe rộng rãi; directive cụ thể vẫn cần test | Có theo bảng tương thích từ Opera 106 |
-| Samsung Internet | Có; từ phiên bản 14 | Cần kiểm tra từng feature trên runtime thiết bị | Có theo bảng tương thích từ phiên bản 25 |
-| Firefox desktop | Header không được hỗ trợ trong bảng tương thích hiện tại | Đừng suy ra enforcement đầy đủ chỉ từ việc attribute tồn tại | Report-Only và Permissions Policy violation reporting chưa được hỗ trợ trong bảng hiện tại |
-| Firefox Android | Header/reporting chưa được hỗ trợ trong bảng tương thích hiện tại | Kiểm thử API và frame thực tế | Report-Only/reporting chưa được hỗ trợ |
-| Safari macOS | Header không được hỗ trợ trong bảng tương thích hiện tại | Không dựa vào allow để enforcement nếu runtime không hỗ trợ policy | Report-Only/reporting chưa được hỗ trợ |
-| Safari iOS / WebView iOS | Header/reporting chưa được hỗ trợ trong bảng tương thích hiện tại | Phụ thuộc WebKit runtime; kiểm thử trên thiết bị thật | Report-Only/reporting chưa được hỗ trợ |
+| Chrome / Chromium desktop | Yes; Can I Use records from Chrome 85 | Iframe attribute widespread; specific directives still need testing | Yes per compatibility table from Chrome 120 |
+| Edge desktop (Chromium) | Yes; from Edge 85 | Iframe attribute widespread; specific directives still need testing | Yes per compatibility table from Edge 120 |
+| Opera desktop (Chromium) | Yes; from Opera 71 | Iframe attribute widespread; specific directives still need testing | Yes per compatibility table from Opera 106 |
+| Samsung Internet | Yes; from version 14 | Check individual features on device runtime | Yes per compatibility table from version 25 |
+| Firefox desktop | Header unsupported in current compatibility table | Do not infer full enforcement solely from attribute presence | Report-Only and Permissions Policy violation reporting unsupported in current table |
+| Firefox Android | Header/reporting unsupported in current compatibility table | Test real API and frames | Report-Only/reporting unsupported |
+| Safari macOS | Header unsupported in current compatibility table | Do not rely on `allow` for enforcement if runtime lacks policy support | Report-Only/reporting unsupported |
+| Safari iOS / WebView iOS | Header/reporting unsupported in current compatibility table | Depends on WebKit runtime; test on real devices | Report-Only/reporting unsupported |
 
-HTMLIFrameElement.allow là thuộc tính HTML đã được hỗ trợ rộng rãi trên nhiều browser từ lâu. Điều đó không đồng nghĩa mọi browser triển khai toàn bộ Permissions Policy header hoặc tất cả feature được đặt trong allow. Cần tách hỗ trợ cú pháp DOM với enforcement thực tế.
+`HTMLIFrameElement.allow` is an HTML attribute long supported across many browsers. That does not mean every browser implements the entire `Permissions-Policy` header or all features placed in `allow`. Separate DOM syntax support from actual enforcement.
 
-### 6.3 Các mốc tương thích cần nhớ
+### 6.3 Compatibility Milestones to Remember
 
-Theo bảng Can I Use được kiểm tra trong tháng 11-2026:
+Per Can I Use tables checked in November 2026:
 
-- Permissions-Policy header: Chrome 85+, Edge 85+, Opera 71+ và Samsung Internet 14+; Firefox và Safari chưa hỗ trợ trong dữ liệu hiện tại.
-- Permissions-Policy-Report-Only: Chrome 120+, Edge 120+, Opera 106+ và Samsung Internet 25+; Firefox/Safari chưa hỗ trợ trong dữ liệu hiện tại.
-- permissions-policy-violation report: hỗ trợ theo nhóm Chromium từ khoảng Chrome 120; Firefox/Safari chưa hỗ trợ trong bảng tương thích report.
-- document.featurePolicy: API cũ, non-standard/deprecated; không lấy nó làm tiêu chí hỗ trợ Permissions Policy chuẩn.
+- `Permissions-Policy` header: Chrome 85+, Edge 85+, Opera 71+, and Samsung Internet 14+; Firefox and Safari lack support in current data.
+- `Permissions-Policy-Report-Only`: Chrome 120+, Edge 120+, Opera 106+, and Samsung Internet 25+; Firefox/Safari lack support in current data.
+- `permissions-policy-violation` report: supported in Chromium group from around Chrome 120; Firefox/Safari lack support in report compatibility tables.
+- `document.featurePolicy`: legacy, non-standard/deprecated API; do not treat it as a standard Permissions Policy support criterion.
 
-Các mốc phiên bản có thể thay đổi khi browser phát hành mới hoặc dữ liệu tương thích được cập nhật. Kiểm tra MDN/Can I Use tại thời điểm release và thử trên browser thực tế của người dùng.
+Version milestones can change as new browsers release or compatibility data updates. Check MDN/Can I Use at release time and test on real user browsers.
 
-### 6.4 Ma trận theo capability
+### 6.4 Capability-Based Matrix
 
-| Capability | Dùng để | Khi thiếu hỗ trợ |
+| Capability | Used For | When Support Is Missing |
 |---|---|---|
-| Header enforcement | Giới hạn feature cho document và descendant | Không dựa vào header để bảo vệ browser không hỗ trợ; hạn chế tích hợp ở cấp ứng dụng và kiểm thử quyền mặc định |
-| iframe allow | Thu hẹp quyền cho từng frame | Không nhúng nội dung không tin cậy cần feature nhạy cảm nếu không thể kiểm soát bằng runtime |
-| Report-Only | Quan sát policy dự kiến trước enforcement | Dùng staging, DevTools, log API và test matrix thủ công |
-| Reporting-Endpoints | Gửi violation tới server | Dùng Console/ReportingObserver nếu có; không giả định endpoint nhận đủ report |
-| ReportingObserver | Thu thập report trong document | Dùng DevTools và server reporting; feature detection trước khi tạo observer |
-| Policy introspection | Đọc trạng thái policy qua JS | Không phụ thuộc API non-standard; kiểm tra header, frame chain và hành vi API |
-| Feature API | Camera/geolocation/fullscreen/... | Kiểm tra secure context, user permission, thiết bị, user activation và fallback |
+| Header enforcement | Restricting features for document and descendants | Do not rely on header to protect unsupported browsers; restrict integrations at app level and test default permissions |
+| iframe `allow` | Narrowing permissions per frame | Do not embed untrusted content needing sensitive features if runtime control is impossible |
+| Report-Only | Observing candidate policy before enforcement | Use staging, DevTools, API logging, and manual test matrix |
+| `Reporting-Endpoints` | Sending violations to server | Use Console/`ReportingObserver` if available; do not assume endpoints receive all reports |
+| `ReportingObserver` | Collecting reports in-document | Use DevTools and server reporting; feature detect before creating observer |
+| Policy introspection | Reading policy state via JS | Do not depend on non-standard APIs; check headers, frame chain, and API behavior |
+| Feature API | Camera/geolocation/fullscreen/... | Check secure context, user permission, device, user activation, and fallbacks |
 
-### 6.5 Không suy rộng hỗ trợ từ Chromium sang mọi browser
+### 6.5 Do Not Generalize Chromium Support to Every Browser
 
-Edge, Opera và Samsung Internet dựa trên Chromium nhưng có thể dùng phiên bản engine khác nhau hoặc có cấu hình riêng. WebView còn phụ thuộc phiên bản Android System WebView và ứng dụng host. Safari iOS phụ thuộc WebKit runtime của hệ điều hành.
+Edge, Opera, and Samsung Internet are Chromium-based yet may use different engine versions or custom configurations. WebView also depends on Android System WebView versions and the host app. Safari iOS depends on the OS WebKit runtime.
 
-Kiểm thử ma trận theo engine/version thực tế, không chỉ theo tên browser. Đặc biệt, nếu ứng dụng chạy trong WebView hoặc trình duyệt nhúng, hãy kiểm tra chính runtime mà người dùng đang sử dụng.
+Test the matrix by actual engine/version, not browser name alone. Especially if the application runs inside a WebView or embedded browser, test the exact runtime users run.
 
-## 7. Ma trận kiểm thử policy
+## 7. Policy Test Matrix
 
-### 7.1 Các tình huống tối thiểu
+### 7.1 Minimum Scenarios
 
-| ID | Header parent | iframe allow | User permission | Kết quả mong đợi trong browser hỗ trợ |
+| ID | Parent Header | iframe `allow` | User Permission | Expected Outcome in Supporting Browsers |
 |---|---|---|---|---|
-| P01 | geolocation=(self) | Không có iframe | Granted | Parent được phép gọi geolocation |
-| P02 | geolocation=(self "https://maps.example") | geolocation | Granted | Origin maps được delegate |
-| P03 | geolocation=(self) | geolocation trên iframe cross-origin | Granted | Child vẫn bị chặn vì origin không nằm trong superset |
-| P04 | geolocation=() | geolocation * | Granted | Child và parent đều bị chặn |
-| P05 | Cho phép origin widget | Thiếu allow | Granted | Cross-origin iframe không nhận quyền qua container policy |
-| P06 | Cho phép origin ban đầu | allow không liệt kê redirect target | Granted | Origin sau redirect không tự động nhận quyền |
-| P07 | Cho phép feature | Đúng | Denied | Policy cho phép nhưng user permission vẫn từ chối |
-| P08 | Cho phép feature | Đúng | Prompt | Browser có thể hỏi người dùng theo API |
-| P09 | Report-Only cấm, enforcement cho phép | Đúng | Granted | Feature tiếp tục hoạt động; report có disposition report nếu hỗ trợ |
-| P10 | Browser không hỗ trợ header | Bất kỳ | Granted | Không dựa vào header để enforcement; xác minh fallback |
-| P11 | Feature API không được browser hỗ trợ | Đúng | N/A | Feature detection báo không có API |
-| P12 | Ancestor tắt feature | Child cố bật lại | Granted | Child không thể bật lại feature |
+| P01 | `geolocation=(self)` | No iframe | Granted | Parent allowed to call geolocation |
+| P02 | `geolocation=(self "https://maps.example")` | `geolocation` | Granted | Maps origin is delegated |
+| P03 | `geolocation=(self)` | `geolocation` on cross-origin iframe | Granted | Child stays blocked because origin is outside superset |
+| P04 | `geolocation=()` | `geolocation *` | Granted | Both child and parent are blocked |
+| P05 | Allows widget origin | Missing `allow` | Granted | Cross-origin iframe does not receive permission via container policy |
+| P06 | Allows initial origin | `allow` omits redirect target | Granted | Post-redirect origin does not automatically receive permission |
+| P07 | Allows feature | Correct | Denied | Policy allows yet user permission still denies |
+| P08 | Allows feature | Correct | Prompt | Browser may prompt user per API |
+| P09 | Report-Only forbids, enforcement allows | Correct | Granted | Feature continues working; report has disposition `report` if supported |
+| P10 | Browser lacks header support | Any | Granted | Do not rely on header for enforcement; verify fallbacks |
+| P11 | Feature API unsupported by browser | Correct | N/A | Feature detection reports API unavailable |
+| P12 | Ancestor disables feature | Child tries to re-enable | Granted | Child cannot re-enable feature |
 
-### 7.2 Kiểm thử cả đường đi thành công và thất bại
+### 7.2 Test Both Success and Failure Paths
 
-Với mỗi feature, cần ít nhất các trường hợp:
+For each feature, include at least:
 
-- Feature được policy cho phép và user permission được cấp.
-- Feature bị policy chặn.
-- Feature được policy cho phép nhưng user permission bị từ chối.
-- API không tồn tại trên browser mục tiêu.
-- Iframe cùng origin và iframe cross-origin.
-- Redirect sang origin khác.
-- Report-Only và enforcement.
-- Trang tải trực tiếp và trang được nhúng nhiều tầng.
+- Feature allowed by policy and user permission granted.
+- Feature blocked by policy.
+- Feature allowed by policy yet user permission denied.
+- API absent on target browser.
+- Same-origin iframe and cross-origin iframe.
+- Redirect to another origin.
+- Report-Only and enforcement.
+- Directly loaded page and multi-level embedded page.
 
-Không dùng một lần thử camera thành công trên Chrome desktop để kết luận policy đúng trên Safari iOS hoặc Android WebView.
+Do not use one successful camera test on Chrome desktop to conclude the policy is right for Safari iOS or Android WebView.
 
-## 8. Quy trình rollout và xử lý hồi quy
+## 8. Rollout and Regression Handling Workflow
 
-### 8.1 Lập inventory trước khi thay đổi
+### 8.1 Build an Inventory Before Changing Anything
 
-Ghi lại:
+Record:
 
 - Feature identifier.
-- Document/route cần feature.
-- Origin nào cần quyền.
-- Iframe nào sử dụng feature.
-- Header hiện tại và allow attribute.
-- Browser/runtime cần hỗ trợ.
-- User permission và secure-context requirement.
-- Owner của tích hợp bên thứ ba.
+- Documents/routes needing the feature.
+- Which origins need permission.
+- Which iframes use the feature.
+- Current headers and `allow` attributes.
+- Browsers/runtimes needing support.
+- User permissions and secure-context requirements.
+- Third-party integration owners.
 
-Tìm mọi iframe và feature API trong source. Kết hợp tìm kiếm code với quan sát Network/Console vì script bên thứ ba có thể tạo iframe hoặc gọi API động.
+Find all iframes and feature APIs in source code. Combine code search with Network/Console observation because third-party scripts can create iframes or call APIs dynamically.
 
-### 8.2 Bắt đầu từ policy mong muốn, không từ danh sách lỗi
+### 8.2 Start from the Desired Policy, Not from Error Lists
 
-Xác định feature nào phải tắt mặc định và origin nào thực sự cần dùng. Ví dụ:
+Identify which features must be disabled by default and which origins genuinely need them. Example:
 
 ~~~http
 Permissions-Policy: camera=(), microphone=(), geolocation=(self "https://maps.example.net"), fullscreen=(self "https://video.example.net"), clipboard-read=(self), clipboard-write=(self)
 ~~~
 
-Đây là policy minh họa. Kiểm tra feature identifier và browser support trước khi áp dụng. Không đưa một origin vào allowlist chỉ vì report cho thấy nó từng gọi API.
+This is an illustrative policy. Check feature identifiers and browser support before applying. Do not add an origin to an allowlist simply because a report showed it once called an API.
 
-### 8.3 Chạy Report-Only ở staging
+### 8.3 Run Report-Only in Staging
 
 ~~~http
 Reporting-Endpoints: pp="https://app.example.com/reports/permissions-policy"
@@ -626,35 +626,35 @@ Permissions-Policy: camera=(), microphone=(), geolocation=(self "https://maps.ex
 Permissions-Policy-Report-Only: geolocation=();report-to=pp, camera=();report-to=pp, microphone=();report-to=pp
 ~~~
 
-Chạy các luồng login, thanh toán, upload, bản đồ, hội nghị, fullscreen và widget. Phân loại report theo feature, route, frame, origin và browser. Sửa policy hoặc ứng dụng theo nhu cầu thực tế.
+Exercise login, payment, upload, map, meeting, fullscreen, and widget flows. Triage reports by feature, route, frame, origin, and browser. Adjust policies or the application based on real requirements.
 
-### 8.4 Chuyển enforcement theo từng nhóm route
+### 8.4 Roll Out Enforcement by Route Group
 
-Không bật policy mới đồng loạt nếu ứng dụng có nhiều legacy route và tích hợp bên thứ ba. Chuyển từng nhóm route hoặc cohort người dùng, theo dõi lỗi API và tỷ lệ hoàn tất tác vụ. Nếu browser không hỗ trợ Report-Only, dùng staging và kiểm thử thủ công trước khi bật enforcement.
+Do not turn on a new policy everywhere at once if the application has many legacy routes and third-party integrations. Switch route groups or user cohorts incrementally, monitoring API errors and task completion rates. If a browser lacks Report-Only support, use staging and manual testing before enabling enforcement.
 
-### 8.5 Chuẩn bị rollback
+### 8.5 Prepare Rollback
 
-Trước khi phát hành, xác định:
+Before release, determine:
 
-- Header cũ có thể khôi phục nhanh ở đâu?
-- Route nào cần rollback riêng?
-- Làm sao nhận biết feature bị chặn làm hỏng luồng nghiệp vụ?
-- Có thể tắt tích hợp bên thứ ba bị lỗi không?
-- Có fallback UI khi browser không cho phép feature không?
+- Where can the old header be restored quickly?
+- Which routes need separate rollback?
+- How will you detect a blocked feature breaking a business flow?
+- Can a faulty third-party integration be turned off?
+- Is there a fallback UI when the browser disallows the feature?
 
-Rollback policy không thay thế sửa lỗi. Sau khi khôi phục chức năng, ghi lại nguyên nhân và lên lịch siết lại policy.
+Policy rollback does not replace fixing the bug. After restoring functionality, document the root cause and schedule tightening the policy again.
 
-## 9. Lab: audit Permissions Policy trên hai origin localhost
+## 9. Lab: Auditing Permissions Policy Across Two Localhost Origins
 
-Lab tạo parent ở port 3000 và iframe child ở port 3001. Hai port khác nhau tạo hai origin. Có ba chế độ:
+The lab creates a parent on port 3000 and a child iframe on port 3001. Different ports create two distinct origins. There are three modes:
 
-- allow: policy cho phép geolocation trên parent và child.
-- report: enforcement cho phép, Report-Only thử tắt geolocation.
-- enforce: enforcement tắt geolocation cho tất cả.
+- `allow`: policy permits geolocation on parent and child.
+- `report`: enforcement permits, Report-Only tests disabling geolocation.
+- `enforce`: enforcement disables geolocation for all.
 
-Lab dùng geolocation; browser có thể yêu cầu user permission. Chỉ cấp quyền nếu muốn thử. Không có dữ liệu vị trí được gửi tới server.
+The lab uses geolocation; the browser may prompt for user permission. Grant permission only if you want to test. No location data is sent to the server.
 
-### 9.1 Tạo file permissions-policy-lab.mjs
+### 9.1 Create `permissions-policy-lab.mjs`
 
 ~~~js
 import { createServer } from 'node:http';
@@ -666,13 +666,13 @@ if (!['allow', 'report', 'enforce'].includes(mode)) {
 
 const parentHtml = [
   '<!doctype html>',
-  '<html lang="vi">',
+  '<html lang="en">',
   '<head><meta charset="utf-8"><title>Permissions Policy audit</title></head>',
   '<body>',
   '<h1>Parent: localhost:3000</h1>',
   '<p>Mode: ' + mode + '</p>',
-  '<button id="geo" type="button">Thử geolocation ở parent</button>',
-  '<pre id="result">Chưa thử.</pre>',
+  '<button id="geo" type="button">Test geolocation in parent</button>',
+  '<pre id="result">Not tested yet.</pre>',
   '<iframe src="http://localhost:3001/child" title="Cross-origin child" ',
   'allow="geolocation" width="650" height="260"></iframe>',
   '<script>',
@@ -694,15 +694,15 @@ const parentHtml = [
   '  });',
   '  observer.observe();',
   '} else {',
-  '  console.log("ReportingObserver không được hỗ trợ.");',
+  '  console.log("ReportingObserver is not supported.");',
   '}',
   'document.querySelector("#geo").addEventListener("click", () => {',
   '  if (!navigator.geolocation) {',
-  '    result.textContent = "Geolocation API không khả dụng.";',
+  '    result.textContent = "Geolocation API unavailable.";',
   '    return;',
   '  }',
   '  navigator.geolocation.getCurrentPosition(',
-  '    () => { result.textContent = "Geolocation thành công; lab không hiển thị tọa độ."; },',
+  '    () => { result.textContent = "Geolocation succeeded; lab does not display coordinates."; },',
   '    error => { result.textContent = error.name + ": " + error.message; }',
   '  );',
   '});',
@@ -712,12 +712,12 @@ const parentHtml = [
 
 const childHtml = [
   '<!doctype html>',
-  '<html lang="vi">',
+  '<html lang="en">',
   '<head><meta charset="utf-8"><title>Child frame</title></head>',
   '<body>',
   '<h2>Child: localhost:3001</h2>',
-  '<button id="geo" type="button">Thử geolocation trong iframe</button>',
-  '<pre id="result">Chưa thử.</pre>',
+  '<button id="geo" type="button">Test geolocation in iframe</button>',
+  '<pre id="result">Not tested yet.</pre>',
   '<script>',
   'const result = document.querySelector("#result");',
   'if ("ReportingObserver" in window) {',
@@ -730,7 +730,7 @@ const childHtml = [
   '}',
   'document.querySelector("#geo").addEventListener("click", () => {',
   '  navigator.geolocation.getCurrentPosition(',
-  '    () => { result.textContent = "Geolocation thành công; không hiển thị tọa độ."; },',
+  '    () => { result.textContent = "Geolocation succeeded; coordinates not displayed."; },',
   '    error => { result.textContent = error.name + ": " + error.message; }',
   '  );',
   '});',
@@ -806,106 +806,106 @@ child.listen(3001, 'localhost', () => {
 });
 ~~~
 
-### 9.2 Chạy chế độ allow
+### 9.2 Run `allow` Mode
 
 ~~~bash
 node permissions-policy-lab.mjs
 ~~~
 
-Mặc định là report; để chạy allow trên PowerShell:
+The default is `report`; to run `allow` on PowerShell:
 
 ~~~powershell
 $env:PP_MODE = "allow"
 node permissions-policy-lab.mjs
 ~~~
 
-Mở http://localhost:3000. Header cho phép geolocation trên parent và origin child; iframe có allow="geolocation". Nhấn từng nút và xử lý prompt nếu browser hỏi.
+Open `http://localhost:3000`. The header permits geolocation on the parent and child origin; the iframe has `allow="geolocation"`. Click each button and handle prompts if the browser asks.
 
-### 9.3 Chạy chế độ report
+### 9.3 Run `report` Mode
 
-Dừng server rồi chạy:
+Stop the server and run:
 
 ~~~powershell
 $env:PP_MODE = "report"
 node permissions-policy-lab.mjs
 ~~~
 
-Enforcement vẫn cho geolocation, còn Report-Only thử cấm feature. Trong browser hỗ trợ, khi gọi API, quan sát report có disposition report trong Console và thử nhận payload ở terminal server.
+Enforcement still allows geolocation, while Report-Only tests forbidding the feature. In supporting browsers, when calling the API, observe reports with disposition `report` in Console and check for payloads arriving in the server terminal.
 
-Nếu endpoint report không được browser hỗ trợ hoặc bị chặn trên HTTP localhost, dùng Console/ReportingObserver và chạy lab trên HTTPS staging để kiểm tra Reporting-Endpoints. Không kết luận policy không hoạt động chỉ vì server chưa nhận report.
+If report endpoints are unsupported by the browser or blocked on HTTP `localhost`, use Console/`ReportingObserver` and run the lab over HTTPS staging to test `Reporting-Endpoints`. Do not conclude a policy is inactive solely because the server has not received a report.
 
-### 9.4 Chạy chế độ enforce
+### 9.4 Run `enforce` Mode
 
 ~~~powershell
 $env:PP_MODE = "enforce"
 node permissions-policy-lab.mjs
 ~~~
 
-Header đặt geolocation=(). Dù iframe vẫn có allow="geolocation", cả parent và child đều không thể bật lại feature. Quan sát Console, API error và report có disposition enforce nếu browser hỗ trợ.
+The header sets `geolocation=()`. Even though the iframe still has `allow="geolocation"`, neither parent nor child can re-enable the feature. Observe Console, API errors, and reports with disposition `enforce` if supported by the browser.
 
-### 9.5 Ma trận kết quả lab
+### 9.5 Lab Outcome Matrix
 
 | Mode | Parent | Child iframe | Report |
 |---|---|---|---|
-| allow | Policy cho phép; còn cần user permission | Được delegate qua header và allow | Không có report do policy này |
-| report | Enforcement cho phép; Report-Only thử cấm | Inherited policy có thể phát report khi gọi API | disposition=report nếu browser hỗ trợ |
-| enforce | Bị policy chặn | Bị ancestor policy chặn; allow không thể mở lại | disposition=enforce nếu browser hỗ trợ |
+| `allow` | Allowed by policy; still requires user permission | Delegated via header and `allow` | No report caused by this policy |
+| `report` | Enforcement allows; Report-Only tests forbidding | Inherited policy can emit reports when API is called | `disposition=report` if supported by browser |
+| `enforce` | Blocked by policy | Blocked by ancestor policy; `allow` cannot re-open | `disposition=enforce` if supported by browser |
 
-Sau lab, dừng cả hai server. Có thể thu hồi quyền geolocation của localhost trong cài đặt browser nếu muốn kiểm thử lại prompt.
+After the lab, stop both servers. You can revoke geolocation permission for `localhost` in browser settings if you want to test prompts again.
 
-## 10. Lỗi thường gặp khi triển khai reporting
+## 10. Common Errors When Deploying Reporting
 
-| Lỗi | Nguyên nhân | Cách sửa |
+| Mistake | Cause | Fix |
 |---|---|---|
-| Không nhận report ở server | Browser không hỗ trợ Reporting API hoặc endpoint không reachable | Kiểm tra compatibility, HTTPS, Reporting-Endpoints và Network |
-| ReportingObserver không tồn tại | Browser/runtime chưa hỗ trợ | Feature-detect và dùng DevTools |
-| Report không có featureId | Khác biệt serialization hoặc payload không đúng loại | Chấp nhận policyId như fallback |
-| Report-Only không chặn API | Hành vi đúng của chế độ report-only | Dùng enforcement header khi đã sẵn sàng |
-| Có report nhưng không biết iframe nào | Report body thiếu allow/src hoặc browser không cung cấp potential report | Gắn log theo frame URL, kiểm tra DOM và Network |
-| Endpoint bị quá tải | Lặp API call hoặc nhiều client gửi report | Rate limit, sampling và nhóm report theo feature |
-| Report chứa URL nhạy cảm | sourceFile/document URL có query hoặc identifier | Redact query string và giới hạn thời gian lưu |
-| Report không xuất hiện dù Console báo lỗi | Reporting API và Console là hai kênh riêng | Dùng cả Console và server reporting; không dựa vào một kênh |
+| No reports received on server | Browser lacks Reporting API support or endpoint unreachable | Check compatibility, HTTPS, `Reporting-Endpoints`, and Network |
+| `ReportingObserver` does not exist | Browser/runtime lacks support | Feature-detect and use DevTools |
+| Report lacks `featureId` | Serialization difference or wrong payload type | Accept `policyId` as fallback |
+| Report-Only does not block API | Expected behavior of report-only mode | Use enforcement header when ready |
+| Report arrives but unclear which iframe | Report body lacks `allow`/`src` or browser does not provide potential report | Log alongside frame URL, inspect DOM and Network |
+| Endpoint overloaded | Repeated API calls or many clients sending reports | Rate limit, sample, and group reports by feature |
+| Report contains sensitive URLs | `sourceFile`/document URL has query strings or identifiers | Redact query strings and limit retention |
+| No report appears despite Console error | Reporting API and Console are two separate channels | Use both Console and server reporting; do not rely on a single channel |
 
-## 11. Checklist Policy audit trước phát hành
+## 11. Pre-Release Policy Audit Checklist
 
-### Response và syntax
+### Response and Syntax
 
-- [ ] Kiểm tra response HTML cuối cùng trong Network.
-- [ ] Xác nhận header không bị CDN/proxy xóa hoặc ghi đè.
-- [ ] Dùng cú pháp Permissions-Policy structured header, không dùng Feature-Policy cũ.
-- [ ] Kiểm tra directive identifier và default allowlist của từng feature.
-- [ ] Không gửi allowlist wildcard nếu không có lý do.
+- [ ] Inspected the final HTML response in Network.
+- [ ] Confirmed headers are not stripped or overwritten by CDN/proxy.
+- [ ] Uses `Permissions-Policy` structured header syntax, not legacy `Feature-Policy`.
+- [ ] Verified directive identifiers and default allowlists for each feature.
+- [ ] Does not send wildcard allowlists without justification.
 
-### Iframe và inheritance
+### Iframe and Inheritance
 
-- [ ] Kiểm tra policy của mọi ancestor.
-- [ ] Header chứa superset origin được phép.
-- [ ] Iframe cross-origin có allow attribute đúng feature.
-- [ ] Kiểm tra origin chính xác gồm scheme/host/port.
-- [ ] Kiểm tra redirect và origin đích.
-- [ ] Xác minh sandbox, CSP frame-src và frame-ancestors độc lập.
+- [ ] Inspected policies of all ancestors.
+- [ ] Header contains superset of permitted origins.
+- [ ] Cross-origin iframes have `allow` attribute for the right features.
+- [ ] Checked exact origins including scheme/host/port.
+- [ ] Checked redirects and destination origins.
+- [ ] Verified `sandbox`, CSP `frame-src`, and `frame-ancestors` independently.
 
-### API và permission
+### API and Permissions
 
-- [ ] Kiểm tra secure context.
-- [ ] Feature detection API.
-- [ ] Kiểm tra user activation và document focus nếu API yêu cầu.
-- [ ] Phân biệt Permissions Policy với user permission/OS permission.
-- [ ] Xử lý NotAllowedError và fallback UX.
+- [ ] Verified secure context.
+- [ ] Feature-detected APIs.
+- [ ] Verified user activation and document focus if required by API.
+- [ ] Distinguished Permissions Policy from user permissions/OS permissions.
+- [ ] Handled `NotAllowedError` and fallback UX.
 
-### Reporting và compatibility
+### Reporting and Compatibility
 
-- [ ] Kiểm tra Reporting-Endpoints và report-to nếu browser hỗ trợ.
-- [ ] Chạy Report-Only trước enforcement.
-- [ ] Đăng ký ReportingObserver bằng feature detection.
-- [ ] Chuẩn hóa featureId/policyId và disposition.
-- [ ] Kiểm thử Chrome, Edge, Firefox, Safari và mobile/WebView mục tiêu.
-- [ ] Có test riêng cho từng feature directive, không suy rộng từ header parser.
-- [ ] Chuẩn bị fallback và rollback.
+- [ ] Verified `Reporting-Endpoints` and `report-to` if supported by browsers.
+- [ ] Ran Report-Only before enforcement.
+- [ ] Registered `ReportingObserver` with feature detection.
+- [ ] Normalized `featureId`/`policyId` and `disposition`.
+- [ ] Tested target Chrome, Edge, Firefox, Safari, and mobile/WebView runtimes.
+- [ ] Has separate tests for each feature directive rather than extrapolating from header parsers.
+- [ ] Prepared fallbacks and rollback.
 
-**Ghi nhớ:** Một policy chỉ được audit đầy đủ khi response header, inheritance, iframe allow, browser support và user permission đều được kiểm tra. Dùng DevTools để xác minh hành vi thật, Report-Only để quan sát trước enforcement khi có hỗ trợ, và ma trận browser để tránh dựa vào một implementation Chromium cho toàn bộ người dùng.
+**Takeaway:** A policy is only fully audited when response headers, inheritance, iframe `allow`, browser support, and user permissions are all verified. Use DevTools to verify real behavior, Report-Only to observe prior to enforcement where supported, and a browser matrix to avoid relying on a single Chromium implementation for all users.
 
-## Tài liệu tham khảo
+## References
 
 - [W3C — Permissions Policy (Working Draft, 26 October 2026)](https://www.w3.org/TR/permissions-policy/)
 - [MDN — Permissions Policy guide](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy)
@@ -917,4 +917,3 @@ Sau lab, dừng cả hai server. Có thể thu hồi quyền geolocation của l
 - [Can I Use — Permissions-Policy header](https://caniuse.com/mdn-http_headers_permissions-policy)
 - [Can I Use — Permissions-Policy-Report-Only](https://caniuse.com/mdn-http_headers_permissions-policy-report-only)
 - [Chrome for Developers — Control browser features with Permissions Policy](https://developer.chrome.com/docs/privacy-security/permissions-policy)
-

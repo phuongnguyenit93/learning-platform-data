@@ -1,23 +1,23 @@
-# Reject unknown field khi contract yêu cầu
+# Rejecting unknown fields when required by contract
 
-Một API thường công bố rõ những trường client được phép gửi trong request. Nếu hợp đồng của endpoint chỉ nhận `displayName` và `phoneNumber`, request có thêm `role`, `isAdmin` hoặc một trường viết sai như `phoneNubmer` cần được xử lý theo chính sách schema của API. Khi contract yêu cầu object đóng (closed schema), server phải từ chối field không được khai báo thay vì âm thầm bỏ qua hoặc bind nó vào model rộng hơn.
+An API typically publishes clearly which fields clients are allowed to send in a request. If an endpoint's contract accepts only `displayName` and `phoneNumber`, a request adding `role`, `isAdmin`, or a misspelled field like `phoneNubmer` must be handled according to the API's schema policy. When the contract requires a closed object (closed schema), the server must reject undeclared fields rather than silently ignoring them or binding them to a broader model.
 
-Việc reject unknown field giúp phát hiện lỗi tích hợp sớm, giảm nguy cơ mass assignment và tránh việc các lớp trong hệ thống hiểu payload khác nhau. Tuy nhiên, không phải mọi API đều nên từ chối mọi thuộc tính mở rộng: webhook có metadata mở, API proxy hoặc hợp đồng được thiết kế để forward extension có thể cần giữ field chưa biết. Quyết định phải được thể hiện rõ trong contract, áp dụng nhất quán và được kiểm thử.
+Rejecting unknown fields catches integration errors early, reduces mass assignment risk, and prevents different layers of the system from interpreting payloads differently. However, not every API should reject all extension properties: webhooks with open metadata, proxy APIs, or contracts designed to forward extensions may need to preserve unknown fields. The decision must be explicitly expressed in the contract, applied consistently, and tested.
 
-Trong API Security, validation dữ liệu đầu vào là một lớp bảo vệ ở ranh giới tin cậy. Nó bổ sung cho xác thực, phân quyền theo object/property và kiểm tra nghiệp vụ; nó không thay thế các lớp đó. Một field được schema chấp nhận vẫn có thể không được caller quyền thấp cập nhật.
+In API Security, input validation is a defense layer at the trust boundary. It complements authentication, object/property authorization, and business checks; it does not replace those layers. A field accepted by the schema may still be disallowed for updates by a low-privilege caller.
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-- Phân biệt unknown field, field sai kiểu và field đã biết nhưng caller không được phép sửa.
-- Quyết định khi nào contract cần đóng schema và từ chối field ngoài danh sách.
-- Mô tả quy tắc unknown field trong JSON Schema/OpenAPI.
-- Cấu hình Jackson/Spring để phát hiện field không được khai báo.
-- Xử lý nested object, array, PATCH và các kênh đầu vào khác một cách nhất quán.
-- Kiểm thử để chứng minh request sai contract không gây thay đổi dữ liệu hoặc side effect.
+- Distinguish unknown fields, fields with wrong types, and known fields that the caller is not allowed to modify.
+- Decide when a contract needs a closed schema and must reject out-of-list fields.
+- Describe unknown-field rules in JSON Schema/OpenAPI.
+- Configure Jackson/Spring to detect undeclared fields.
+- Handle nested objects, arrays, PATCH, and other input channels consistently.
+- Write tests proving non-conforming requests cause no data changes or side effects.
 
-## 1. Unknown field là gì?
+## 1. What is an unknown field?
 
-Unknown field là thuộc tính xuất hiện trong request nhưng không nằm trong schema mà endpoint chấp nhận. Ví dụ contract của `PATCH /api/me` chỉ định:
+An unknown field is a property appearing in a request that is not part of the schema accepted by the endpoint. For example, the contract for `PATCH /api/me` specifies:
 
 ```json
 {
@@ -26,7 +26,7 @@ Unknown field là thuộc tính xuất hiện trong request nhưng không nằm 
 }
 ```
 
-Request sau có một field không thuộc contract:
+The following request contains a field outside the contract:
 
 ```json
 {
@@ -36,31 +36,31 @@ Request sau có một field không thuộc contract:
 }
 ```
 
-Nếu API dùng closed schema, server trả lỗi validation cho `isAdmin` và không cập nhật hồ sơ. Nếu API dùng open schema, field bổ sung có thể được chấp nhận, bỏ qua hoặc lưu trong vùng extension tùy contract. Không nên để hành vi phụ thuộc tình cờ vào cấu hình serializer hoặc cách entity được khai báo.
+If the API uses a closed schema, the server returns a validation error for `isAdmin` and does not update the profile. If the API uses an open schema, extra fields may be accepted, ignored, or stored in an extension area depending on the contract. Behavior should never depend accidentally on serializer configuration or how entities are declared.
 
-### 1.1. Phân biệt ba trường hợp
+### 1.1. Distinguishing three cases
 
-| Trường hợp | Ví dụ | Câu hỏi cần xử lý |
+| Case | Example | Question to address |
 |---|---|---|
-| Unknown field | `phoneNubmer` không có trong schema | Endpoint có cho phép field mở rộng không? Nếu schema đóng thì từ chối |
-| Known field nhưng sai kiểu/giá trị | `quantity: "many"` khi cần số nguyên | Kiểu và miền giá trị có hợp lệ không? |
-| Field đã biết nhưng caller không được phép ghi | `role: "ADMIN"` trong model user | Caller có quyền cập nhật property này không? |
+| Unknown field | `phoneNubmer` not in schema | Does the endpoint allow extension fields? If closed schema, reject |
+| Known field with wrong type/value | `quantity: "many"` when integer expected | Are type and value domain valid? |
+| Known field the caller cannot write | `role: "ADMIN"` in user model | Does the caller have permission to update this property? |
 
-Một field có thể tồn tại trong domain model hoặc response model nhưng không thuộc request DTO của endpoint hiện tại. Ví dụ `role` là thuộc tính của user, nhưng `PATCH /api/me` chỉ nhận tên và số điện thoại. Từ góc nhìn request contract, `role` không được hỗ trợ ở endpoint đó và nên bị từ chối nếu schema đóng.
+A field may exist in the domain model or response model yet not belong to the request DTO of the current endpoint. For instance, `role` is a user attribute, but `PATCH /api/me` only accepts name and phone number. From the request contract's perspective, `role` is unsupported on that endpoint and should be rejected under a closed schema.
 
-Nếu field được khai báo trong request schema nhưng một số role không được phép cập nhật, đây là property authorization. Server cần kiểm tra quyền trên field đó, không thể chỉ dựa vào việc field có nằm trong schema.
+If a field is declared in the request schema yet certain roles are forbidden from updating it, that is property authorization. The server must enforce permissions on that field rather than relying solely on schema membership.
 
-## 2. Vì sao nên reject unknown field khi contract yêu cầu?
+## 2. Why reject unknown fields when required by contract?
 
-### 2.1. Phát hiện lỗi tích hợp thay vì âm thầm bỏ qua
+### 2.1. Catch integration errors instead of silently ignoring them
 
-Giả sử client gửi `deliveryAdressId` do viết sai tên trường. Nếu server bỏ qua field không biết, request có thể trả thành công nhưng đơn hàng được tạo mà không có địa chỉ giao. Client nghĩ dữ liệu đã được lưu; hệ thống phía sau lại xử lý với giá trị mặc định hoặc trạng thái không mong muốn.
+Suppose a client sends `deliveryAdressId` due to a typo. If the server ignores unknown fields, the request may return success while creating an order without a delivery address. The client believes data was saved; downstream systems proceed with defaults or unintended state.
 
-Từ chối field lạ làm lỗi lộ ra ngay tại ranh giới API, giúp developer sửa contract hoặc payload trước khi lỗi lan sang nghiệp vụ.
+Rejecting unknown fields surfaces errors immediately at the API boundary, helping developers fix contracts or payloads before errors propagate into business logic.
 
-### 2.2. Giảm nguy cơ mass assignment và over-posting
+### 2.2. Reduce mass assignment and over-posting risk
 
-Nếu request được bind trực tiếp vào entity có nhiều thuộc tính hơn DTO công khai, field do attacker tự thêm có thể lọt vào model:
+If a request is bound directly to an entity having more attributes than the public DTO, attacker-added fields can slip into the model:
 
 ```json
 {
@@ -71,45 +71,45 @@ Nếu request được bind trực tiếp vào entity có nhiều thuộc tính 
 }
 ```
 
-Reject unknown field là một lớp phòng vệ hữu ích khi những field này không thuộc request contract. Nhưng biện pháp chính vẫn là dùng DTO riêng, allowlist field được phép ghi và kiểm tra property authorization. Nếu entity hoặc DTO quá rộng và field đặc quyền được khai báo hợp lệ, cấu hình reject unknown field không ngăn được mass assignment.
+Rejecting unknown fields is a helpful defense layer when those fields are outside the request contract. Still, the primary defenses remain using dedicated DTOs, allowlisting writable fields, and enforcing property authorization. If an entity or DTO is overly broad and privileged fields are legally declared on it, unknown-field rejection will not stop mass assignment.
 
-### 2.3. Tránh các lớp hiểu payload khác nhau
+### 2.3. Prevent layers from interpreting payloads differently
 
-Trong hệ thống nhiều tầng, gateway, framework, service và message consumer có thể diễn giải cùng một JSON khác nhau. Một tầng bỏ qua field, tầng khác giữ field, tầng khác lại bind vào entity. Sự khác biệt này có thể tạo ra lỗi kiểm soát dữ liệu hoặc validation bypass.
+In multi-tier systems, the gateway, framework, service, and message consumers may interpret the same JSON differently. One layer drops a field, another keeps it, and another binds it into an entity. Such discrepancies can cause data control flaws or validation bypasses.
 
-Hợp đồng rõ ràng về unknown field giúp mọi tầng thống nhất: field nào được phép, field nào bị từ chối và lỗi được trả theo cấu trúc nào.
+An explicit unknown-field contract keeps all layers aligned on which fields are allowed, which are rejected, and how errors are structured.
 
-### 2.4. Không biến reject unknown thành quy tắc cứng cho mọi API
+### 2.4. Do not turn unknown-field rejection into a rigid rule for every API
 
-Có những contract cần mở rộng có chủ đích, ví dụ:
+Some contracts intentionally require extensibility, such as:
 
-- Webhook provider gửi metadata bổ sung mà consumer cần lưu nguyên trạng.
-- API proxy chuyển tiếp payload cho hệ thống đích mà không sở hữu toàn bộ schema.
-- Object có vùng `extensions` được thiết kế để plugin hoặc tenant mở rộng.
-- API nhận dữ liệu từ nhiều phiên bản client và contract cho phép field tùy chọn.
+- Webhook providers sending extra metadata that consumers must store verbatim.
+- Proxy APIs forwarding payloads to a target system without owning the full schema.
+- Objects with an `extensions` region designed for plugins or tenant customization.
+- APIs serving multiple client versions where the contract permits optional extra fields.
 
-Trong những trường hợp này, hãy mô hình hóa vùng mở rộng rõ ràng, giới hạn kích thước/độ sâu và quy định field nào được forward hoặc lưu. Không mở toàn bộ object chỉ để hỗ trợ một vài extension.
+In these cases, model extension regions explicitly, bound size and depth, and specify which fields are forwarded or stored. Do not leave the entire root object open just to support a few extensions.
 
-## 3. Quyết định closed schema hay open schema
+## 3. Deciding between closed schema and open schema
 
-Trước khi triển khai, nhóm API cần xác định contract của từng endpoint.
+Before implementation, the API team should determine the contract for each endpoint.
 
-| Loại request | Chính sách thường phù hợp | Lý do |
+| Request type | Usually appropriate policy | Rationale |
 |---|---|---|
-| Cập nhật hồ sơ với DTO cố định | Closed schema | Chỉ có một danh sách field được hỗ trợ |
-| Tạo đơn hàng | Closed schema | Field dư có thể ảnh hưởng giá, owner hoặc trạng thái |
-| Thay đổi quyền/quản trị | Closed schema và allowlist nghiêm ngặt | Tác động bảo mật cao |
-| Webhook có metadata mở theo provider | Schema lõi đóng, vùng metadata mở có giới hạn | Giữ extension cần thiết nhưng kiểm soát phần còn lại |
-| Proxy/forward payload | Theo contract của hệ thống đích, giới hạn rõ vùng opaque | Gateway không nên tự diễn giải payload không thuộc trách nhiệm |
-| JSON Patch | Cho phép đúng cấu trúc operation và path theo policy | Path/operation không hợp lệ phải bị từ chối |
+| Profile update with fixed DTO | Closed schema | Only a fixed list of fields is supported |
+| Order creation | Closed schema | Extra fields could affect price, owner, or status |
+| Permission/admin changes | Closed schema and strict allowlist | High security impact |
+| Webhooks with provider-defined open metadata | Closed core schema, bounded open metadata region | Preserves needed extensions while controlling the rest |
+| Proxy/forward payloads | Follow target system contract, clearly bound opaque regions | Gateway should not reinterpret payloads it does not own |
+| JSON Patch | Allow only valid operation structure and policy-approved paths | Invalid paths/operations must be rejected |
 
-Không nên chọn open schema chỉ vì muốn API “linh hoạt”. Mỗi field mở rộng làm tăng bề mặt cần parse, validate, lưu trữ, serialize, audit và phân quyền. Nếu cần extensibility, hãy tạo một property riêng như `metadata` hoặc `extensions` với quy tắc cụ thể thay vì chấp nhận mọi key ở cấp root.
+Do not choose an open schema merely to make the API "flexible." Every open field expands the surface requiring parsing, validation, storage, serialization, auditing, and authorization. If extensibility is needed, introduce a dedicated property like `metadata` or `extensions` with specific rules instead of accepting arbitrary keys at the root level.
 
-## 4. Khai báo contract trong JSON Schema và OpenAPI
+## 4. Declaring the contract in JSON Schema and OpenAPI
 
-JSON Schema hỗ trợ `additionalProperties` để quy định object có được phép chứa field không khai báo hay không. Với `additionalProperties: false`, object chỉ được chứa các property đã được mô tả trong schema đó.
+JSON Schema supports `additionalProperties` to specify whether an object may contain undeclared fields. With `additionalProperties: false`, the object may contain only properties explicitly described in that schema.
 
-Ví dụ JSON Schema:
+JSON Schema example:
 
 ```json
 {
@@ -131,11 +131,11 @@ Ví dụ JSON Schema:
 }
 ```
 
-Với schema này, request chứa `isAdmin` sẽ không hợp lệ. `additionalProperties: false` cần được đặt ở đúng object scope; nếu object có nested object thì mỗi schema con cũng cần định nghĩa chính sách riêng.
+Under this schema, a request containing `isAdmin` is invalid. `additionalProperties: false` must be placed in the right object scope; if an object has nested objects, each child schema must also define its own policy.
 
-### 4.1. Nested object và array
+### 4.1. Nested objects and arrays
 
-Ví dụ request có địa chỉ giao hàng:
+Example request with a shipping address:
 
 ```json
 {
@@ -147,7 +147,7 @@ Ví dụ request có địa chỉ giao hàng:
 }
 ```
 
-Nếu schema root đóng nhưng `deliveryAddress` không có schema con đóng, field `isVerified` vẫn có thể được chấp nhận. Cần khai báo `additionalProperties: false` trong từng object lồng nhau:
+If the root schema is closed but `deliveryAddress` lacks a closed child schema, `isVerified` could still be accepted. Declare `additionalProperties: false` in each nested object:
 
 ```json
 {
@@ -168,7 +168,7 @@ Nếu schema root đóng nhưng `deliveryAddress` không có schema con đóng, 
 }
 ```
 
-Với array, mỗi phần tử cũng cần schema:
+For arrays, each element also needs a schema:
 
 ```json
 {
@@ -186,17 +186,17 @@ Với array, mỗi phần tử cũng cần schema:
 }
 ```
 
-Không chỉ đóng object ngoài cùng. Unknown field trong nested object hoặc phần tử array cũng có thể mang dữ liệu đặc quyền.
+Do not close only the top-level object. Unknown fields inside nested objects or array elements can also carry privileged data.
 
-### 4.2. Lưu ý khi dùng `$ref`, `allOf` và schema composition
+### 4.2. Notes on `$ref`, `allOf`, and schema composition
 
-Với JSON Schema, `additionalProperties` chỉ xét các property được khai báo trong cùng schema object theo quy tắc đánh giá của từ khóa. Khi kết hợp nhiều schema bằng `allOf` hoặc `$ref`, việc đặt `additionalProperties: false` ở một nhánh có thể khiến property được khai báo ở nhánh khác bị coi là không hợp lệ.
+In JSON Schema, `additionalProperties` only considers properties declared within the same schema object according to the keyword's evaluation rules. When combining multiple schemas with `allOf` or `$ref`, placing `additionalProperties: false` on one branch can cause properties declared in another branch to be rejected.
 
-Với JSON Schema 2020-12, `unevaluatedProperties: false` có thể phù hợp hơn khi cần đóng object sau khi các nhánh schema đã được đánh giá. Cần kiểm tra validator thực tế và dialect đang sử dụng; không thay từ khóa một cách máy móc. Viết test cho schema đã resolve đầy đủ, không chỉ test từng fragment riêng.
+In JSON Schema 2020-12, `unevaluatedProperties: false` may be more appropriate when closing an object after all schema branches have been evaluated. Check your actual validator and schema dialect; do not swap keywords mechanically. Write tests against the fully resolved schema rather than testing fragments in isolation.
 
 ### 4.3. OpenAPI
 
-OpenAPI mô tả schema request/response để client sinh code và công cụ kiểm tra contract. Ví dụ OpenAPI 3.1 có thể dùng schema JSON Schema tương thích:
+OpenAPI describes request/response schemas for client code generation and contract validation. For example, OpenAPI 3.1 can use compatible JSON Schema definitions:
 
 ```yaml
 requestBody:
@@ -218,13 +218,13 @@ requestBody:
             maxLength: 20
 ```
 
-Với OpenAPI 3.0, `additionalProperties: false` cũng thường được dùng để biểu đạt object đóng, nhưng cần tuân theo subset/schema semantics của phiên bản. Contract phải được đồng bộ với runtime validation: tài liệu ghi closed schema nhưng server âm thầm bỏ qua field lạ là một dạng contract drift.
+In OpenAPI 3.0, `additionalProperties: false` is also commonly used to express closed objects, subject to that version's schema subset semantics. The contract must stay synchronized with runtime validation: documenting a closed schema while the server silently ignores unknown fields is contract drift.
 
-## 5. Cấu hình Jackson/Spring để từ chối unknown field
+## 5. Configuring Jackson/Spring to reject unknown fields
 
-Với Spring Boot và Jackson, có thể bật `FAIL_ON_UNKNOWN_PROPERTIES` để quá trình deserialize thất bại khi JSON chứa property không có trong target DTO.
+With Spring Boot and Jackson, `FAIL_ON_UNKNOWN_PROPERTIES` can be enabled so deserialization fails when JSON contains properties absent from the target DTO.
 
-Ví dụ cấu hình trong `application.yml`:
+Example configuration in `application.yml`:
 
 ```yaml
 spring:
@@ -233,7 +233,7 @@ spring:
       fail-on-unknown-properties: true
 ```
 
-Hoặc cấu hình `ObjectMapper` tương đương:
+Or equivalent `ObjectMapper` configuration:
 
 ```java
 @Bean
@@ -243,9 +243,9 @@ Jackson2ObjectMapperBuilderCustomizer strictUnknownFields() {
 }
 ```
 
-Tên property và cách áp dụng có thể phụ thuộc phiên bản Spring Boot/Jackson. Hãy xác minh `ObjectMapper` thực tế được dùng bởi HTTP message converter, đặc biệt khi ứng dụng có nhiều mapper hoặc cấu hình riêng cho một media type.
+Property names and application details may depend on the Spring Boot/Jackson version. Verify the actual `ObjectMapper` used by the HTTP message converters, especially when the application defines multiple mappers or custom media-type configurations.
 
-### 5.1. Dùng request DTO hẹp
+### 5.1. Use narrow request DTOs
 
 ```java
 public record UpdateProfileRequest(
@@ -265,11 +265,11 @@ public ProfileResponse updateProfile(
 }
 ```
 
-DTO này chỉ khai báo hai field. Nếu client gửi thêm `role`, Jackson có thể từ chối ngay ở bước deserialize trước khi controller được gọi. Service vẫn cần kiểm tra caller được phép sửa hồ sơ của mình và chỉ cập nhật các thuộc tính được DTO cho phép.
+This DTO declares only two fields. If the client also sends `role`, Jackson can reject it right at deserialization before the controller is invoked. The service must still verify that the caller is permitted to edit their own profile and update only the attributes permitted by the DTO.
 
-### 5.2. Tránh tắt strictness ở DTO nhạy cảm
+### 5.2. Avoid disabling strictness on sensitive DTOs
 
-Annotation sau yêu cầu Jackson bỏ qua unknown field:
+The following annotation tells Jackson to ignore unknown fields:
 
 ```java
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -279,76 +279,76 @@ public record UpdateProfileRequest(
 }
 ```
 
-Nếu contract yêu cầu reject unknown field, annotation này làm ngược chính sách. Tương tự, `@JsonAnySetter` có thể gom mọi field chưa biết vào một map; chỉ dùng khi contract có vùng extension được thiết kế rõ, có giới hạn và có validation riêng.
+If the contract requires rejecting unknown fields, this annotation contradicts the policy. Similarly, `@JsonAnySetter` can collect all unknown fields into a map; use it only when the contract has an explicitly designed extension area with clear bounds and separate validation.
 
-Không dùng entity làm `@RequestBody`. DTO riêng giúp field không được hỗ trợ không có đường bind trực tiếp vào persistence model, ngay cả khi một mapper hoặc cấu hình JSON bị thay đổi.
+Never use an entity as `@RequestBody`. Dedicated DTOs ensure unsupported fields have no direct binding path into the persistence model, even if a mapper or JSON setting changes.
 
-### 5.3. Cấu hình global hay theo endpoint?
+### 5.3. Global vs. per-endpoint configuration?
 
-Bật strict unknown-field toàn cục dễ tạo hành vi nhất quán nhưng có thể phá các endpoint vốn cần metadata mở hoặc webhook provider có extension. Nếu các contract khác nhau, có thể:
+Enabling strict unknown-field rejection globally produces consistent behavior, but it can break endpoints that legitimately need open metadata or webhook providers with extensions. If contracts differ across endpoints, you can:
 
-- Dùng mapper/reader riêng cho một boundary được xác định rõ.
-- Dùng validator JSON Schema theo endpoint/media type.
-- Đưa dữ liệu mở vào property `metadata` riêng và chỉ mở schema tại vị trí đó.
-- Tách webhook adapter khỏi DTO nghiệp vụ nội bộ.
+- Use dedicated mappers/readers for well-defined boundaries.
+- Enforce JSON Schema validators per endpoint or media type.
+- Isolate open data inside a dedicated `metadata` property and open the schema only there.
+- Separate webhook adapters from internal business DTOs.
 
-Tránh để controller tự parse JSON theo cách khác với HTTP converter của hệ thống. Một request không nên được kiểm tra ở gateway bằng closed schema nhưng lại được một đường internal khác deserialize theo open schema mà không có lý do.
+Avoid having controllers manually parse JSON differently from the system's HTTP converters. A request should not be checked by a closed schema at the gateway only to be deserialized with an open schema along an internal path without good reason.
 
-## 6. Unknown field trong PATCH và JSON Patch
+## 6. Unknown fields in PATCH and JSON Patch
 
-PATCH có nhiều định dạng và ngữ nghĩa khác nhau; cần xác định rõ contract.
+PATCH supports multiple formats and semantics; the contract must be explicit.
 
 ### 6.1. JSON Merge Patch
 
-Với `application/merge-patch+json`, client gửi các field muốn thay đổi. Field không xuất hiện thường có nghĩa là giữ nguyên; field có giá trị `null` thường mang nghĩa xóa property theo JSON Merge Patch (RFC 7396). Nếu schema endpoint đóng, field không khai báo vẫn phải bị từ chối.
+With `application/merge-patch+json`, the client sends fields to change. Omitted fields typically mean "keep unchanged," and `null` values typically mean "remove property" per JSON Merge Patch (RFC 7396). If the endpoint schema is closed, undeclared fields must still be rejected.
 
-Ví dụ contract chỉ cho đổi ghi chú:
+Example contract allowing only delivery note changes:
 
 ```http
 PATCH /api/orders/ORD-200
 Content-Type: application/merge-patch+json
 
 {
-  "deliveryNote": "Giao tại lễ tân",
+  "deliveryNote": "Leave at reception",
   "status": "COMPLETED"
 }
 ```
 
-Nếu `status` không thuộc schema patch, request phải thất bại và không thay đổi `deliveryNote` hoặc trạng thái. Không nên áp dụng phần hợp lệ trước rồi mới phát hiện field lạ và trả lỗi, trừ khi contract chủ động định nghĩa xử lý partial.
+If `status` is not part of the patch schema, the request must fail without modifying `deliveryNote` or status. Do not apply valid fields first and then fail upon encountering an unknown field unless the contract explicitly defines partial processing.
 
 ### 6.2. JSON Patch
 
-Với `application/json-patch+json` (RFC 6902), request là danh sách operation như `add`, `remove`, `replace`, `move`, `copy`, `test`. Schema cần giới hạn cấu trúc operation; policy cần allowlist path và operation được phép.
+With `application/json-patch+json` (RFC 6902), the request is a list of operations such as `add`, `remove`, `replace`, `move`, `copy`, and `test`. The schema must bound operation structure; the policy must allowlist permissible paths and operations.
 
-Ví dụ user chỉ được thay `/deliveryNote`:
+Example where the user may only replace `/deliveryNote`:
 
 ```json
 [
-  { "op": "replace", "path": "/deliveryNote", "value": "Giao tại lễ tân" },
+  { "op": "replace", "path": "/deliveryNote", "value": "Leave at reception" },
   { "op": "replace", "path": "/role", "value": "ADMIN" }
 ]
 ```
 
-`/role` có thể là path không được contract cho phép. Server phải từ chối toàn bộ patch theo hợp đồng và không để operation đầu tiên thay đổi dữ liệu trước khi operation thứ hai bị từ chối. Kiểm tra cả path escape, nested path, array index và operation `copy`/`move` vì chúng có thể đưa dữ liệu từ một property nhạy cảm sang property khác.
+`/role` may be disallowed by the contract. The server must reject the entire patch per contract and prevent the first operation from altering data before the second is rejected. Also check path escaping, nested paths, array indexes, and `copy`/`move` operations, as they can copy data from a sensitive property into another property.
 
-## 7. Các kênh đầu vào ngoài JSON body
+## 7. Input channels beyond the JSON body
 
-Unknown field không chỉ xuất hiện trong JSON object. Tùy endpoint, cần quy định rõ hành vi với:
+Unknown fields do not occur solely in JSON objects. Depending on the endpoint, define behavior clearly for:
 
-- **Query parameter:** `/orders?status=PAID&stauts=PAID`. Nhiều framework bỏ qua query parameter không được khai báo; nếu contract yêu cầu strict, cần allowlist tên tham số và kiểm tra trước khi truy vấn.
-- **Form/multipart:** từ chối field form dư nếu endpoint có schema cố định; giới hạn số part, tên field, kích thước và loại tệp.
-- **Header:** chỉ xử lý header được định nghĩa; không dùng custom header tùy ý làm nguồn quyền. Header tiêu chuẩn không liên quan có thể được proxy bỏ qua, nên contract cần xác định phần nào thuộc ứng dụng.
-- **Path parameter:** route template thường giới hạn cấu trúc, nhưng vẫn cần kiểm tra kiểu, định dạng và phạm vi ID.
-- **GraphQL:** schema validation từ chối field/argument không được khai báo trong operation; authorization vẫn phải được kiểm tra ở resolver cho object và property.
-- **Webhook/event:** phân biệt field lõi bắt buộc với vùng metadata mở theo contract của provider; xác minh chữ ký và nguồn trước khi xử lý.
+- **Query parameters:** `/orders?status=PAID&stauts=PAID`. Many frameworks ignore undeclared query parameters; if the contract requires strictness, allowlist parameter names and check them before querying.
+- **Form/multipart:** reject extra form fields if the endpoint has a fixed schema; bound part count, field names, sizes, and file types.
+- **Headers:** process only defined headers; never treat arbitrary custom headers as permission sources. Unrelated standard headers may be added by proxies, so the contract must identify which headers belong to the application.
+- **Path parameters:** route templates generally bound structure, yet type, format, and ID scope still require checking.
+- **GraphQL:** schema validation rejects undeclared fields/arguments in operations; authorization must still be checked in resolvers for objects and properties.
+- **Webhooks/events:** separate required core fields from open metadata regions per provider contract; verify signatures and sources before processing.
 
-Không nên cố áp một quy tắc “từ chối mọi thứ lạ” cho toàn bộ HTTP headers, vì nhiều header được thêm bởi proxy, tracing hoặc hạ tầng. Hãy đóng schema ở những vùng dữ liệu mà API thực sự sở hữu và diễn giải.
+Do not attempt a blanket "reject anything unknown" rule across all HTTP headers, because proxies, tracing, and infrastructure add many headers. Close schemas over the data regions the API actually owns and interprets.
 
-## 8. Xử lý lỗi khi gặp unknown field
+## 8. Error handling when unknown fields are encountered
 
-Khi request chứa field không được phép, API cần trả lỗi nhất quán, dễ sửa nhưng không tiết lộ dữ liệu nhạy cảm.
+When a request contains disallowed fields, the API must return a consistent, actionable error without leaking sensitive data.
 
-Ví dụ response:
+Example response:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -370,49 +370,49 @@ Cache-Control: no-store
 }
 ```
 
-`400 Bad Request` thường phù hợp khi body không đáp ứng cấu trúc contract. Một API có thể dùng `422 Unprocessable Content` cho validation nội dung nếu đó là quy ước nhất quán; điều quan trọng là tài liệu hóa và không dùng lẫn lộn khó đoán. Không trả lại giá trị field bị từ chối vì nó có thể chứa secret hoặc dữ liệu nhạy cảm.
+`400 Bad Request` is generally appropriate when the body violates contract structure. An API may use `422 Unprocessable Content` for semantic content validation if that is a consistent convention; the key is documenting it and avoiding unpredictable mixing. Never echo rejected field values because they may contain secrets or sensitive data.
 
-Thông báo lỗi nên chỉ ra đường dẫn field hoặc vị trí cần sửa nếu an toàn. Không đưa stack trace, tên class Java, câu SQL, danh sách property nội bộ hoặc thông tin của object khác vào response. Log nội bộ có thể ghi chi tiết hơn nhưng cần kiểm soát quyền truy cập và loại bỏ token/secret.
+Error messages should point to the field path or location to fix when safe. Do not include stack traces, Java class names, SQL statements, lists of internal properties, or details of other objects in the response. Internal logs can record more detail, provided access is controlled and tokens/secrets are stripped.
 
-## 9. Tương thích phiên bản và thay đổi contract
+## 9. Version compatibility and contract changes
 
-Reject unknown field làm contract chặt hơn, nhưng có hệ quả khi client và server được triển khai lệch phiên bản.
+Rejecting unknown fields tightens the contract, which has consequences when clients and servers deploy out of sync.
 
-Ví dụ server phiên bản mới thêm field `preferredLanguage` vào request. Client mới gửi field này tới server cũ đang dùng closed schema sẽ nhận lỗi unknown field. Vì vậy, cần có chiến lược triển khai:
+For example, a new server version adds `preferredLanguage` to a request. A newer client sending this field to an older server running a closed schema will receive an unknown-field error. Therefore, plan the rollout strategy:
 
-1. Xác định phiên bản contract và các client đang sử dụng.
-2. Nếu thêm field mới, triển khai server có khả năng nhận field trước khi client mới bắt đầu gửi.
-3. Chỉ bật client gửi field sau khi backend tương thích đã sẵn sàng.
-4. Với API có nhiều phiên bản, giữ schema riêng cho từng version và kiểm thử contract tương ứng.
-5. Nếu cần extension, thêm vùng mở có giới hạn thay vì mở toàn bộ request object.
+1. Identify contract versions and active clients.
+2. When adding a new field, deploy servers capable of accepting the field before new clients start sending it.
+3. Enable sending the field in clients only after compatible backends are ready.
+4. For multi-version APIs, maintain separate schemas per version and run corresponding contract tests.
+5. If extensibility is required, add a bounded open region instead of opening the entire request object.
 
-Đối với response, client thường nên chịu được field mới nếu contract quy định forward compatibility. Đây là quyết định khác với việc server nhận request. Có thể thiết kế server strict với request nhưng response extensible cho client, miễn là tài liệu nói rõ. Không nhầm lẫn giữa client phải bỏ qua response field mới và server phải chấp nhận mọi request field mới.
+For responses, clients should generally tolerate new fields if the contract specifies forward compatibility. That is a separate decision from server request handling. You can design a server that is strict on requests yet extensible on responses for clients, as long as documentation makes it explicit. Do not confuse the requirement that clients ignore new response fields with a requirement that servers accept arbitrary new request fields.
 
-Thay đổi một schema từ open sang closed có thể là breaking change nếu client trước đây gửi field mà server âm thầm bỏ qua. Cần kiểm tra log, telemetry hoặc contract test trước khi bật strict mode cho API đã tồn tại.
+Changing an existing schema from open to closed can be a breaking change if clients previously sent fields the server silently ignored. Check logs, telemetry, or contract tests before enabling strict mode on existing APIs.
 
-## 10. Kiểm thử reject unknown field
+## 10. Testing unknown-field rejection
 
-Test cần xác minh cả phản hồi lẫn trạng thái dữ liệu. Một response `400` không đủ nếu server đã thực hiện side effect trước khi validation thất bại.
+Tests must verify both the response and data state. Returning `400` is insufficient if the server already performed side effects before validation failed.
 
-| Tình huống | Payload | Kết quả mong đợi |
+| Scenario | Payload | Expected outcome |
 |---|---|---|
-| Body hợp lệ | Chỉ có field được khai báo | Chấp nhận nếu các validation khác đạt |
-| Field gõ sai | `phoneNubmer` | Từ chối closed schema |
-| Field đặc quyền | `isAdmin`, `role` | Từ chối nếu không thuộc request contract |
-| Field root dư | `debug: true` | Từ chối |
-| Field nested dư | `address.isVerified` | Từ chối nếu schema con đóng |
-| Field trong array | Một phần tử có `adminNote` | Từ chối theo schema phần tử |
-| Kiểu sai | `quantity: "two"` | Từ chối type validation |
-| Field bắt buộc thiếu | Thiếu `displayName` | Từ chối required validation |
-| JSON Patch path cấm | `replace /role` | Từ chối toàn bộ patch |
-| Query parameter lạ | `?stauts=PAID` | Từ chối nếu query contract strict |
-| Field lặp key | Hai key `role` trong cùng object | Parser xử lý theo chính sách duplicate-key rõ ràng |
-| Body quá lớn/quá sâu | Object lồng nhiều tầng hoặc payload lớn | Từ chối theo giới hạn parser/request |
-| Extension hợp lệ | Field trong `metadata` được phép mở | Chấp nhận theo schema extension và giới hạn |
+| Valid body | Only declared fields | Accepted if other validations pass |
+| Misspelled field | `phoneNubmer` | Rejected under closed schema |
+| Privileged field | `isAdmin`, `role` | Rejected if outside request contract |
+| Extra root field | `debug: true` | Rejected |
+| Extra nested field | `address.isVerified` | Rejected if child schema is closed |
+| Field inside array | An element has `adminNote` | Rejected per element schema |
+| Wrong type | `quantity: "two"` | Rejected by type validation |
+| Missing required field | Missing `displayName` | Rejected by required validation |
+| Forbidden JSON Patch path | `replace /role` | Entire patch rejected |
+| Unknown query parameter | `?stauts=PAID` | Rejected if query contract is strict |
+| Duplicate key | Two `role` keys in one object | Parser handles per explicit duplicate-key policy |
+| Oversized/too-deep body | Deeply nested object or huge payload | Rejected by parser/request limits |
+| Valid extension | Field inside allowed open `metadata` | Accepted per extension schema and bounds |
 
-### 10.1. Integration test với Spring Boot
+### 10.1. Integration test with Spring Boot
 
-Ví dụ contract `PATCH /api/me` chỉ chấp nhận `displayName` và `phoneNumber`, và chọn hành vi từ chối toàn bộ request nếu có unknown field:
+Suppose the `PATCH /api/me` contract accepts only `displayName` and `phoneNumber` and rejects the entire request when an unknown field is present:
 
 ```java
 @SpringBootTest
@@ -447,43 +447,43 @@ class UnknownFieldValidationIT {
 }
 ```
 
-Đây là ví dụ minh họa; fixture, principal và tên property cần khớp ứng dụng thực tế. Nếu controller dùng custom principal, test phải tạo đúng security context thay vì giả định `@WithMockUser` tự cung cấp tenant/user ID. Test cũng cần xác minh không phát event hoặc gọi dịch vụ ngoài trước khi request bị từ chối.
+This is an illustrative example; fixtures, principal setup, and property names must match the real application. If the controller uses a custom principal, tests must populate the proper security context rather than assuming `@WithMockUser` supplies tenant/user IDs. Tests must also verify no events are published or external services called when requests are rejected.
 
-### 10.2. Kiểm thử schema độc lập và contract test
+### 10.2. Standalone schema tests and contract tests
 
-Nếu dùng JSON Schema/OpenAPI validator, viết test trực tiếp cho schema và test tích hợp qua HTTP. Test trực tiếp giúp xác minh `additionalProperties: false` ở root, nested object, array và composition. Test qua HTTP giúp phát hiện runtime converter không dùng schema hoặc Jackson config như mong đợi.
+If using a JSON Schema/OpenAPI validator, write standalone tests for the schema alongside HTTP integration tests. Standalone tests verify `additionalProperties: false` on root, nested objects, arrays, and compositions. HTTP tests catch cases where runtime converters bypass the schema or Jackson configuration behaves unexpectedly.
 
-Contract test giữa client và server cần bao gồm payload từ các phiên bản client được hỗ trợ. Khi strictness thay đổi, chạy test tương thích trước khi rollout.
+Client-server contract tests should include payloads from all supported client versions. Whenever strictness changes, run compatibility tests before rollout.
 
-## 11. Giới hạn parser và các trường hợp biên
+## 11. Parser limits and edge cases
 
-Reject unknown field không thay thế giới hạn parser. Một JSON không có field lạ vẫn có thể gây tiêu tốn tài nguyên qua body quá lớn, chuỗi quá dài, object lồng sâu hoặc array rất lớn. Cần thêm:
+Rejecting unknown fields does not replace parser limits. A JSON payload with no unknown fields can still exhaust resources via oversized bodies, long strings, deep nesting, or huge arrays. Also enforce:
 
-- Giới hạn kích thước request body và số phần tử array.
-- Giới hạn độ sâu JSON, độ dài tên field và độ dài chuỗi.
-- Giới hạn số lượng field và số nested object.
-- Timeout đọc body và giới hạn upload.
-- Kiểm tra duplicate key nếu parser/contract yêu cầu object key duy nhất; tránh các tầng xử lý khác nhau khi cùng key xuất hiện nhiều lần.
-- Chuẩn hóa cách xử lý tên field/case/alias để không có hai tên cùng ánh xạ một property theo cách bất ngờ.
+- Request body size limits and array item limits.
+- JSON depth limits, field name length limits, and string length limits.
+- Field count and nested object count limits.
+- Body read timeouts and upload limits.
+- Duplicate key checks if the parser/contract requires unique object keys; avoid layers behaving differently when keys repeat.
+- Consistent handling of field casing/aliases so two names do not unexpectedly map to the same property.
 
-Ví dụ, `role`, `Role` và `ROLE` có thể được xử lý khác nhau tùy cấu hình case-insensitive hoặc alias của serializer. Không nên dựa vào việc parser mặc định phân biệt chữ hoa/thường nếu hệ thống bật chế độ khác. Test phải phản ánh chính xác cấu hình runtime.
+For instance, `role`, `Role`, and `ROLE` may be treated differently depending on case-insensitivity or serializer alias settings. Do not rely on default parser case sensitivity if another mode is enabled elsewhere. Tests must reflect exact runtime settings.
 
-## 12. Checklist trước khi phát hành
+## 12. Pre-release checklist
 
-- [ ] Contract endpoint xác định rõ object nào đóng và vùng nào được phép mở rộng.
-- [ ] Unknown field bị từ chối đúng theo chính sách, không phụ thuộc ngẫu nhiên vào serializer.
-- [ ] DTO request hẹp, tách khỏi entity và response model.
-- [ ] Field đặc quyền không xuất hiện trong request DTO thông thường; property authorization vẫn được kiểm tra cho field được khai báo.
-- [ ] Root, nested object và từng array item có schema phù hợp.
-- [ ] JSON Schema/OpenAPI và runtime validation đồng bộ.
-- [ ] `$ref`, `allOf` hoặc composition đã được kiểm thử với đúng validator/dialect.
-- [ ] PATCH/JSON Patch giới hạn operation và path; request bị từ chối không gây cập nhật một phần.
-- [ ] Query, form, multipart, GraphQL và webhook có contract riêng cho unknown field.
-- [ ] Error response nhất quán, không tiết lộ stack trace hoặc giá trị nhạy cảm.
-- [ ] Có giới hạn kích thước, độ sâu và số lượng phần tử của payload.
-- [ ] Có chiến lược tương thích phiên bản và rollout khi chuyển sang closed schema.
-- [ ] Test xác minh response, database và side effect sau request sai contract.
+- [ ] Endpoint contract clearly defines which objects are closed and which regions allow extensions.
+- [ ] Unknown fields are rejected per policy rather than depending accidentally on serializer behavior.
+- [ ] Request DTOs are narrow and separated from entities and response models.
+- [ ] Privileged fields do not appear in ordinary request DTOs; property authorization is still enforced on declared fields.
+- [ ] Root, nested objects, and individual array items all have appropriate schemas.
+- [ ] JSON Schema/OpenAPI and runtime validation are synchronized.
+- [ ] `$ref`, `allOf`, or compositions are tested with the actual validator/dialect.
+- [ ] PATCH/JSON Patch restrict operations and paths; rejected requests cause no partial updates.
+- [ ] Query, form, multipart, GraphQL, and webhooks have dedicated unknown-field contracts.
+- [ ] Error responses are consistent and do not expose stack traces or sensitive values.
+- [ ] Limits exist for payload size, depth, and element counts.
+- [ ] Version compatibility and rollout strategies exist before switching to a closed schema.
+- [ ] Tests verify responses, database state, and side effects after non-conforming requests.
 
-## Kết luận
+## Conclusion
 
-Reject unknown field là một quyết định của API contract. Khi endpoint dùng closed schema, server nên từ chối field không được khai báo ngay tại ranh giới đầu vào, trả lỗi nhất quán và bảo đảm không có thay đổi dữ liệu một phần. Kết hợp request DTO hẹp, JSON Schema/OpenAPI, cấu hình parser rõ ràng và test nested/PATCH/version compatibility giúp phát hiện lỗi tích hợp, giảm mass assignment và giữ các tầng trong hệ thống hiểu cùng một payload. Field được schema chấp nhận vẫn phải qua authorization và validation nghiệp vụ trước khi được sử dụng.
+Rejecting unknown fields is an API contract decision. When an endpoint uses a closed schema, the server should reject undeclared fields right at the input boundary, return consistent errors, and guarantee no partial data mutations occur. Combining narrow request DTOs, JSON Schema/OpenAPI definitions, explicit parser configuration, and tests covering nested objects, PATCH, and version compatibility catches integration errors, reduces mass assignment risk, and ensures all system layers interpret the same payload. Fields accepted by the schema must still pass authorization and business validation before being used.

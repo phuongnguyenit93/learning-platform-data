@@ -1,196 +1,196 @@
-# Kiểm chứng với chuyên gia
+# Validating with Domain Experts
 
-## Vì sao cần kiểm chứng miền với chuyên gia?
+## Why Validate the Domain with Experts?
 
-Khi xây dựng ngôn ngữ chuyên miền (domain-specific language, DSL), nhóm phát triển phải chuyển cách hiểu về một lĩnh vực thành khái niệm, quy tắc, cú pháp và ngữ nghĩa có thể được công cụ xử lý. Tài liệu hiện có, mô hình dữ liệu và trao đổi nội bộ cung cấp nhiều thông tin, nhưng chúng không phải lúc nào cũng phản ánh đầy đủ cách công việc thực sự diễn ra.
+When building a domain-specific language (DSL), the development team must translate its understanding of a field into concepts, rules, syntax, and semantics that tools can process. Existing documentation, data models, and internal discussions provide much information, yet they do not always fully reflect how the work actually takes place.
 
-Chuyên gia miền (domain expert) là người có kiến thức và kinh nghiệm sâu về lĩnh vực mà DSL hỗ trợ. Họ có thể là nhân viên nghiệp vụ, chuyên viên vận hành, kế toán, kỹ sư, nhà phân tích, chuyên gia tuân thủ hoặc người thường xuyên ra quyết định trong quy trình. Kiểm chứng với chuyên gia là quá trình đưa cách hiểu, mô hình và ví dụ của nhóm phát triển trở lại cho những người am hiểu lĩnh vực xem xét, xác nhận và điều chỉnh.
+A **domain expert** is someone with deep knowledge and experience in the field the DSL supports. They may be business staff, operations specialists, accountants, engineers, analysts, compliance specialists, or frequent decision-makers in the process. Validating with experts is the process of bringing the development team's understanding, models, and examples back to people who know the field intimately for review, confirmation, and adjustment.
 
-Hoạt động này giúp trả lời những câu hỏi cốt lõi:
+This activity helps answer core questions:
 
-- Nhóm đã hiểu đúng các khái niệm và thuật ngữ mà người trong miền sử dụng chưa?
-- Các đối tượng, vai trò, trạng thái và quan hệ trong mô hình có phản ánh công việc thực tế không?
-- Quy tắc nghiệp vụ có điều kiện, ngoại lệ và giới hạn nào chưa được ghi nhận?
-- Các ví dụ DSL có thể diễn đạt đúng những tình huống mà chuyên gia gặp trong thực tế không?
-- Cách diễn giải của công cụ có khớp với ý định của người viết DSL không?
+- Has the team accurately understood the concepts and terms used by people in the domain?
+- Do objects, roles, states, and relationships in the model reflect actual work?
+- Are there unrecorded conditions, exceptions, and limits in business rules?
+- Can DSL examples accurately express situations experts encounter in practice?
+- Does the tool's interpretation match the DSL author's intent?
 
-Nếu không kiểm chứng, nhóm có thể tạo ra một ngôn ngữ có cú pháp hợp lệ và chương trình thực thi ổn định nhưng lại mô hình hóa sai nghiệp vụ. Sai lệch này thường khó phát hiện khi chỉ kiểm tra mã nguồn hoặc kiểm thử kỹ thuật, bởi hệ thống có thể làm đúng theo một quy tắc đã được hiểu sai ngay từ đầu.
+Without validation, the team may produce a language with valid syntax and stable program execution that nevertheless models the business incorrectly. Such discrepancies are often hard to catch through code inspection or technical testing alone, because the system can faithfully execute a rule that was misunderstood from the start.
 
-## Ai nên tham gia kiểm chứng?
+## Who Should Participate in Validation?
 
-Không phải lúc nào một người cũng hiểu toàn bộ miền. Trong nhiều tổ chức, kiến thức được phân bố giữa các bộ phận và vai trò khác nhau. Vì vậy, cần xác định đúng người tham gia theo từng phần của mô hình và quy trình.
+One person does not always understand the entire domain. In many organizations, knowledge is distributed across different departments and roles. Therefore, select participants appropriate to each part of the model and workflow.
 
-Các nhóm người thường cần xem xét gồm:
+Groups commonly needed for review include:
 
-- **Người trực tiếp thực hiện công việc:** mô tả các bước thực tế, công cụ đang dùng, tình huống thường gặp và thao tác ngoại lệ.
-- **Người chịu trách nhiệm nghiệp vụ:** giải thích mục tiêu, chính sách, tiêu chí quyết định và kết quả mà tổ chức mong muốn.
-- **Người phê duyệt hoặc quản lý:** xác nhận thẩm quyền, giới hạn, trách nhiệm và những trường hợp cần phê duyệt.
-- **Chuyên gia tuân thủ, pháp lý hoặc kiểm soát:** làm rõ quy định bắt buộc, dấu vết kiểm toán, phân quyền và điều kiện không được vi phạm.
-- **Người vận hành hoặc hỗ trợ:** cung cấp thông tin về lỗi thực tế, quy trình khôi phục, xử lý ngoại lệ và yêu cầu giám sát.
-- **Người sử dụng DSL dự kiến:** đánh giá cách diễn đạt có dễ hiểu, đủ rõ và phù hợp với trình độ của người viết hay không.
+- **Frontline practitioners:** describe actual steps, tools currently used, common situations, and exception handling.
+- **Business owners:** explain goals, policies, decision criteria, and desired organizational outcomes.
+- **Approvers or managers:** confirm authority, limits, accountability, and cases requiring approval.
+- **Compliance, legal, or control experts:** clarify mandatory regulations, audit trails, segregation of duties, and non-negotiable constraints.
+- **Operations or support staff:** provide information on real incidents, recovery procedures, exception handling, and monitoring requirements.
+- **Intended DSL users:** evaluate whether expressions are readable, clear enough, and suited to the authors' skill level.
 
-Nhóm phát triển cũng cần có người điều phối buổi làm việc, người ghi nhận quyết định và người hiểu kiến trúc DSL để chuyển phản hồi thành thay đổi cụ thể. Những vai trò này có thể do một số thành viên kiêm nhiệm, nhưng trách nhiệm cần được xác định rõ.
+The development team also needs a session facilitator, a decision recorder, and someone who understands DSL architecture to turn feedback into concrete changes. Multiple roles may be shared by team members, provided responsibilities are clearly assigned.
 
-### Lập bản đồ chuyên gia theo chủ đề
+### Mapping Experts by Topic
 
-Trước khi tổ chức phiên kiểm chứng, hãy lập bảng thể hiện chủ đề nào cần xác nhận và ai có kiến thức phù hợp:
+Before organizing validation sessions, build a table mapping which topics need confirmation and who holds the appropriate knowledge:
 
-| Chủ đề cần xác nhận | Người phù hợp | Nội dung cần làm rõ |
+| Topic to Confirm | Appropriate Participants | Content to Clarify |
 |---|---|---|
-| Thuật ngữ và khái niệm | Chuyên viên nghiệp vụ, người dùng thường xuyên | Cách gọi, định nghĩa, từ đồng nghĩa và phạm vi sử dụng |
-| Luồng công việc | Người trực tiếp thực hiện, quản lý quy trình | Trình tự, điều kiện bắt đầu, kết quả và ngoại lệ |
-| Chính sách và giới hạn | Chủ sở hữu nghiệp vụ, bộ phận kiểm soát | Điều kiện hợp lệ, quyền hạn, ngưỡng và trường hợp bị cấm |
-| Dữ liệu và đơn vị | Chuyên gia dữ liệu, kế toán hoặc kỹ sư lĩnh vực | Ý nghĩa trường dữ liệu, đơn vị đo, độ chính xác và nguồn dữ liệu |
-| Vận hành và phục hồi | Người vận hành, hỗ trợ | Lỗi thường gặp, xử lý thủ công, thử lại và khôi phục |
-| Cách dùng DSL | Người dùng dự kiến, lập trình viên miền | Khả năng đọc, cách viết, thông báo lỗi và hỗ trợ công cụ |
+| Terminology and concepts | Business specialists, frequent users | Naming, definitions, synonyms, and usage scope |
+| Workflows | Frontline practitioners, process managers | Sequence, start conditions, outcomes, and exceptions |
+| Policies and limits | Business owners, control teams | Eligibility conditions, permissions, thresholds, and prohibited cases |
+| Data and units | Data specialists, accountants, or domain engineers | Field meanings, units of measure, precision, and data sources |
+| Operations and recovery | Operations and support staff | Common errors, manual workarounds, retries, and recovery |
+| DSL usability | Intended users, domain developers | Readability, authoring ergonomics, error messages, and tooling support |
 
-Việc lập bản đồ này tránh tình trạng chỉ hỏi một người có chức danh cao rồi xem ý kiến đó là đại diện cho mọi hoạt động. Người có thẩm quyền phê duyệt chính sách có thể không nắm hết các thao tác hàng ngày; ngược lại, người thực hiện quy trình có thể không biết những giới hạn pháp lý hoặc chính sách cấp tổ chức.
+Mapping prevents asking only a senior executive and treating their opinion as representative of every activity. Someone authorized to approve policy may not know day-to-day operational details; conversely, someone executing the workflow may not know legal restrictions or enterprise-level policies.
 
-## Chuẩn bị nội dung trước phiên kiểm chứng
+## Preparing Content Before Validation Sessions
 
-Một phiên làm việc hiệu quả cần có mục tiêu và tài liệu đủ cụ thể để chuyên gia có thể phản hồi. Không nên chỉ trình bày một sơ đồ lớn hoặc một danh sách thuật ngữ rồi hỏi chung rằng mô hình có đúng không.
+An effective session needs clear goals and materials concrete enough for experts to react to. Do not simply show a massive diagram or term list and ask generally whether the model is correct.
 
-Nhóm phát triển nên chuẩn bị:
+The development team should prepare:
 
-1. **Phạm vi miền:** mô tả phần công việc DSL sẽ hỗ trợ và những phần nằm ngoài phạm vi.
-2. **Bảng thuật ngữ:** liệt kê từ ngữ chuẩn, định nghĩa tạm thời, thuật ngữ gần nghĩa và câu hỏi còn mở.
-3. **Mô hình khái niệm:** thể hiện các đối tượng, vai trò, quan hệ, trạng thái và thuộc tính chính.
-4. **Mô tả quy trình:** ghi lại các bước, điều kiện, nhánh quyết định và kết quả.
-5. **Quy tắc nghiệp vụ:** nêu điều kiện, ngoại lệ, giới hạn, quyền hạn và hệ quả.
-6. **Ví dụ thực tế đã ẩn dữ liệu nhạy cảm:** chọn các trường hợp điển hình, trường hợp biên và trường hợp thất bại.
-7. **Biểu thức DSL thử nghiệm:** chuyển một số yêu cầu thành cú pháp dự kiến để chuyên gia có thể đọc và diễn giải.
-8. **Danh sách câu hỏi chưa giải quyết:** nêu rõ điều gì chưa chắc chắn, giả định nào đang được dùng và quyết định nào cần chuyên gia xác nhận.
+1. **Domain scope:** describe the work the DSL will support and what lies out of scope.
+2. **Glossary:** list canonical terms, tentative definitions, near-synonyms, and open questions.
+3. **Conceptual model:** show key objects, roles, relationships, states, and attributes.
+4. **Process descriptions:** record steps, conditions, decision branches, and outcomes.
+5. **Business rules:** state conditions, exceptions, limits, permissions, and consequences.
+6. **Anonymized real-world examples:** select typical cases, boundary cases, and failure cases.
+7. **Prototype DSL expressions:** translate several requirements into proposed syntax for experts to read and interpret.
+8. **List of unresolved questions:** explicitly state uncertainties, current assumptions, and decisions needing expert confirmation.
 
-Tài liệu nên thể hiện trạng thái của từng nội dung, chẳng hạn *đã xác nhận*, *đang đề xuất*, *chưa rõ* hoặc *có ý kiến khác nhau*. Nhờ đó, người tham gia không nhầm một giả định của nhóm phát triển với quy tắc đã được tổ chức phê duyệt.
+Materials should indicate the status of each item, such as *confirmed*, *proposed*, *unclear*, or *conflicting opinions*. That way, participants do not mistake a development team assumption for an organizationally approved rule.
 
-## Các phương pháp khai thác và kiểm chứng kiến thức
+## Methods for Eliciting and Validating Knowledge
 
-Không có một kỹ thuật duy nhất phù hợp cho mọi miền. Có thể kết hợp phỏng vấn, quan sát, hội thảo, rà soát tài liệu và diễn tập tình huống để có được bức tranh đầy đủ.
+No single technique fits every domain. Combine interviews, observation, workshops, document review, and scenario walkthroughs to obtain a complete picture.
 
-### Phỏng vấn chuyên gia
+### Expert Interviews
 
-Phỏng vấn giúp tìm hiểu cách chuyên gia suy nghĩ, ra quyết định và giải quyết tình huống. Câu hỏi nên gắn với công việc cụ thể thay vì chỉ hỏi về định nghĩa trừu tượng.
+Interviews help uncover how experts think, make decisions, and handle situations. Questions should connect to concrete work rather than asking only for abstract definitions.
 
-Ví dụ, thay vì hỏi “Đơn hàng hợp lệ là gì?”, có thể hỏi:
+For example, instead of asking "What is a valid order?", ask:
 
-- Hãy kể lại lần gần nhất anh/chị xử lý một đơn hàng.
-- Anh/chị kiểm tra những thông tin nào trước khi xác nhận?
-- Trường hợp nào khiến đơn hàng bị từ chối hoặc cần bổ sung dữ liệu?
-- Khi khách hàng thay đổi yêu cầu sau khi thanh toán, quy trình xử lý ra sao?
-- Có trường hợp nào quy tắc thông thường không được áp dụng không?
+- Walk me through the last time you processed an order.
+- What information do you check before confirming?
+- What cases cause an order to be rejected or require extra data?
+- When a customer modifies a request after payment, how is it handled?
+- Are there cases where the normal rule is not applied?
 
-Các câu hỏi theo tình huống thường giúp chuyên gia nhớ đến điều kiện và ngoại lệ cụ thể. Người phỏng vấn nên hỏi tiếp về lý do, dữ liệu đầu vào, kết quả và người chịu trách nhiệm ở từng bước.
+Scenario-based questions help experts recall specific conditions and exceptions. Interviewers should follow up on rationale, input data, outcomes, and accountable roles at each step.
 
-### Quan sát công việc thực tế
+### Observing Actual Work
 
-Quan sát cho phép nhóm thấy những thao tác và quyết định có thể không xuất hiện trong tài liệu. Người thực hiện đôi khi bỏ qua việc mô tả các bước đã trở thành thói quen, chẳng hạn kiểm tra một màn hình khác, hỏi đồng nghiệp hoặc xử lý thủ công khi hệ thống không đáp ứng.
+Observation lets the team see actions and decisions that may never appear in documentation. Practitioners sometimes omit describing habitual steps, such as checking another screen, asking a colleague, or handling things manually when the system falls short.
 
-Khi quan sát, cần ghi lại:
+When observing, record:
 
-- Sự kiện hoặc yêu cầu khởi đầu công việc.
-- Dữ liệu và công cụ mà người thực hiện sử dụng.
-- Các bước chính và nhánh quyết định.
-- Những thông tin được kiểm tra nhưng không thể hiện trên biểu mẫu.
-- Trường hợp phải dừng, chuyển cấp hoặc xử lý ngoài hệ thống.
-- Kết quả cuối cùng và cách xác nhận kết quả.
+- The event or request initiating the work.
+- Data and tools used by the practitioner.
+- Main steps and decision branches.
+- Information checked that is not shown on forms.
+- Cases requiring pauses, escalation, or off-system handling.
+- Final outcome and how it is verified.
 
-Việc quan sát cần tuân thủ quy định của tổ chức về quyền riêng tư, bảo mật và quyền truy cập dữ liệu. Ví dụ sử dụng trong tài liệu DSL nên được ẩn danh hoặc thay thế bằng dữ liệu giả khi có thông tin cá nhân hay bí mật kinh doanh.
+Observation must comply with organizational rules on privacy, security, and data access. Examples used in DSL documentation should be anonymized or replaced with synthetic data whenever personal information or business secrets appear.
 
-### Hội thảo mô hình hóa chung
+### Joint Modeling Workshops
 
-Hội thảo giúp nhiều vai trò cùng xây dựng hoặc xem xét một mô hình. Nhóm có thể dùng thẻ khái niệm, sơ đồ, bảng trạng thái hoặc các ví dụ trên màn hình để mọi người chỉ ra điểm chưa thống nhất.
+Workshops bring multiple roles together to build or review a model. The team can use concept cards, diagrams, state tables, or on-screen examples so everyone can point out discrepancies.
 
-Một cách làm hữu ích là yêu cầu mỗi người mô tả cùng một quy trình từ góc nhìn của mình, sau đó so sánh các mô tả. Khác biệt có thể cho thấy một quy tắc chưa rõ, một thuật ngữ đang được dùng theo nhiều nghĩa hoặc một ranh giới trách nhiệm chưa được xác định.
+A useful technique is asking each participant to describe the same process from their perspective, then comparing descriptions. Differences can reveal an unclear rule, a term used in multiple senses, or an undefined responsibility boundary.
 
-Người điều phối cần khuyến khích cả ý kiến trái chiều và ghi lại lý do. Mục tiêu không phải đạt đồng thuận thật nhanh mà là làm lộ ra những khác biệt có ảnh hưởng đến mô hình và cách DSL vận hành.
+The facilitator should encourage dissenting views and record reasons. The goal is not rapid consensus, but surfacing differences that impact the model and how the DSL operates.
 
-### Rà soát tài liệu và dữ liệu hiện có
+### Reviewing Existing Documents and Data
 
-Hợp đồng, biểu mẫu, quy trình vận hành, bảng tính, báo cáo, hướng dẫn nội bộ, nhật ký sự cố và cấu hình hệ thống cũ đều có thể cung cấp bằng chứng về thuật ngữ và quy tắc. Tuy nhiên, tài liệu có thể lỗi thời hoặc phản ánh cách triển khai cũ thay vì chính sách hiện hành.
+Contracts, forms, standard operating procedures, spreadsheets, reports, internal guides, incident logs, and legacy system configurations all provide evidence of terms and rules. However, documents can be outdated or reflect legacy implementations rather than current policy.
 
-Khi sử dụng tài liệu, cần hỏi ai tạo ra nó, khi nào được cập nhật, phạm vi áp dụng là gì và ai có thẩm quyền xác nhận. Đối chiếu tài liệu với cách làm thực tế giúp phát hiện chênh lệch giữa quy định trên giấy và hoạt động hàng ngày.
+When using documents, ask who created them, when they were updated, what scope they cover, and who has confirmation authority. Comparing documentation with actual practice exposes gaps between written rules and daily operations.
 
-### Diễn tập tình huống và ví dụ cụ thể
+### Scenario Walkthroughs and Concrete Examples
 
-Một mô hình thường dễ kiểm chứng hơn khi được đặt vào tình huống. Hãy chọn một trường hợp bình thường, một trường hợp có ngoại lệ và một trường hợp không hợp lệ. Đề nghị chuyên gia mô tả đầu vào, các quyết định, kết quả và lý do.
+A model is usually easier to validate when placed in a concrete scenario. Pick one normal case, one exception case, and one invalid case. Ask experts to describe inputs, decisions, outcomes, and rationale.
 
-Ví dụ với quy trình hoàn tiền:
+Example with a refund workflow:
 
-- Đơn hàng đã thanh toán và có một mặt hàng bị hỏng.
-- Đơn hàng mới chỉ được tạo nhưng chưa thu tiền.
-- Một phần tiền đã được hoàn trước đó và người dùng gửi thêm yêu cầu.
-- Người yêu cầu không có quyền phê duyệt hoàn tiền.
+- An order has been paid and one item arrived damaged.
+- An order was created but funds have not yet been captured.
+- A partial refund was issued earlier and the user submits another request.
+- The requester lacks permission to approve refunds.
 
-Qua các tình huống này, nhóm có thể xác định liệu thuật ngữ “hoàn tiền” có bao gồm việc hủy giao dịch chưa thu tiền hay không, cách tính số tiền còn được hoàn và ai có quyền thực hiện.
+Through these scenarios, the team can determine whether the term "refund" includes voiding an uncaptured transaction, how remaining refundable amounts are computed, and who has authority to act.
 
-## Kiểm chứng từ thuật ngữ đến quy tắc nghiệp vụ
+## Validating from Terminology to Business Rules
 
-Kiểm chứng nên diễn ra ở nhiều mức độ. Một thuật ngữ có thể nghe hợp lý nhưng vẫn chưa đủ rõ để trở thành thành phần của DSL. Cần đi từ định nghĩa, quan hệ, vòng đời đến điều kiện và hệ quả.
+Validation should occur across multiple levels. A term may sound reasonable yet remain too vague to become a DSL element. Progress from definitions, relationships, and lifecycles to conditions and consequences.
 
-### Xác nhận định nghĩa và cách sử dụng thuật ngữ
+### Confirming Definitions and Term Usage
 
-Với mỗi thuật ngữ quan trọng, hãy yêu cầu chuyên gia:
+For each important term, ask experts to:
 
-- Diễn giải bằng lời của họ.
-- Đưa ra ví dụ thuộc phạm vi thuật ngữ.
-- Nêu một trường hợp gần giống nhưng không thuộc phạm vi.
-- Xác định các từ khác đang được dùng thay thế.
-- Nêu rõ thuật ngữ có ý nghĩa khác trong bộ phận hoặc ngữ cảnh khác hay không.
+- Explain it in their own words.
+- Provide an example within the term's scope.
+- Name a similar case that does not belong within scope.
+- Identify alternative words currently used interchangeably.
+- Clarify whether the term means something else in another department or context.
 
-Ví dụ, nếu thuật ngữ là “khách hàng đang hoạt động”, cần hỏi tiêu chí cụ thể là có tài khoản chưa khóa, có đăng nhập gần đây hay có giao dịch trong một khoảng thời gian. Những cách hiểu này không thể tự động thay thế cho nhau.
+For instance, if the term is "active customer", ask for exact criteria—whether it means an unlocked account, a recent login, or a transaction within a given period. These interpretations cannot be treated as automatically interchangeable.
 
-### Xác nhận quan hệ giữa các khái niệm
+### Confirming Relationships Between Concepts
 
-Một mô hình miền thường chứa các quan hệ như một khách hàng có nhiều đơn hàng, một đơn hàng có nhiều dòng hàng, một khoản thanh toán gắn với một nghĩa vụ hoặc một chuyến giao hàng có nhiều điểm dừng.
+A domain model typically contains relationships such as a customer has many orders, an order has many order lines, a payment ties to an obligation, or a delivery trip has many stops.
 
-Hãy xác nhận:
+Confirm:
 
-- Một đối tượng có thể liên kết với bao nhiêu đối tượng khác?
-- Quan hệ có bắt buộc hay tùy chọn?
-- Khi một đối tượng bị xóa, đối tượng liên quan được xử lý thế nào?
-- Quan hệ có thay đổi theo trạng thái hoặc thời gian không?
-- Có trường hợp ngoại lệ nào làm thay đổi quy tắc thông thường không?
+- How many other objects can one object link to?
+- Is the relationship mandatory or optional?
+- When an object is deleted, how are related objects handled?
+- Does the relationship change by state or over time?
+- Are there exceptions that alter the normal rule?
 
-Các câu trả lời ảnh hưởng đến kiểu dữ liệu, cấu trúc tham chiếu, thao tác và kiểm tra hợp lệ trong DSL.
+These answers shape data types, reference structures, operations, and validation checks in the DSL.
 
-### Xác nhận trạng thái và chuyển trạng thái
+### Confirming States and State Transitions
 
-Tên trạng thái cần được gắn với điều kiện vào, điều kiện ra và hành động hợp lệ. Có thể sử dụng bảng chuyển trạng thái để chuyên gia xem xét:
+State names should be tied to entry conditions, exit conditions, and valid actions. State transition tables work well for expert review:
 
-| Trạng thái hiện tại | Sự kiện hoặc hành động | Trạng thái tiếp theo | Điều kiện cần xác nhận |
+| Current State | Event or Action | Next State | Condition to Confirm |
 |---|---|---|---|
-| `DRAFT` | Gửi đơn | `SUBMITTED` | Các trường bắt buộc đã đầy đủ |
-| `SUBMITTED` | Chấp nhận đơn | `CONFIRMED` | Đơn đáp ứng chính sách bán hàng |
-| `CONFIRMED` | Ghi nhận thanh toán | `PAID` | Thanh toán được xác nhận thành công |
-| `CONFIRMED` | Hủy đơn | `CANCELLED` | Chưa phát sinh điều kiện ngăn hủy |
-| `PAID` | Hoàn tất giao hàng | `DELIVERED` | Có xác nhận giao nhận phù hợp |
+| `DRAFT` | Submit order | `SUBMITTED` | Required fields are complete |
+| `SUBMITTED` | Accept order | `CONFIRMED` | Order satisfies sales policy |
+| `CONFIRMED` | Record payment | `PAID` | Payment confirmed successfully |
+| `CONFIRMED` | Cancel order | `CANCELLED` | No blocking condition against cancellation exists |
+| `PAID` | Complete delivery | `DELIVERED` | Valid delivery confirmation exists |
 
-Bảng trên chỉ là ví dụ khởi đầu. Chuyên gia cần xác nhận trạng thái, sự kiện và điều kiện thực tế. Có thể có thêm trạng thái chờ, thất bại, hoàn một phần, giao một phần hoặc tranh chấp. Cần làm rõ những chuyển tiếp nào không được phép và cách xử lý khi sự kiện đến sai thứ tự.
+The table above is only an initial example. Experts must confirm actual states, events, and conditions. Additional states such as pending, failed, partially refunded, partially delivered, or disputed may exist. Clarify which transitions are prohibited and how out-of-order events are handled.
 
-### Xác nhận điều kiện, ngoại lệ và giới hạn
+### Confirming Conditions, Exceptions, and Limits
 
-Một quy tắc nghiệp vụ cần có điều kiện áp dụng và hệ quả đủ rõ. Ví dụ “đơn hàng được miễn phí vận chuyển” phải được làm rõ theo khu vực, loại sản phẩm, giá trị đơn, hạng khách hàng, khối lượng hoặc chương trình đang áp dụng.
+A business rule needs clear applicability conditions and consequences. For example, "an order qualifies for free shipping" must be clarified by region, product category, order value, customer tier, weight, or active promotion.
 
-Đối với từng quy tắc, hãy hỏi:
+For each rule, ask:
 
-- Điều kiện nào phải đúng đồng thời và điều kiện nào chỉ cần một trong số đó đúng?
-- Giá trị biên có được chấp nhận không? Ví dụ tổng tiền bằng đúng ngưỡng tối thiểu.
-- Nếu thiếu dữ liệu thì xử lý thế nào?
-- Quy tắc có ngoại lệ theo vai trò, thời gian, khu vực hoặc loại giao dịch không?
-- Nếu hai quy tắc cùng áp dụng nhưng cho kết quả khác nhau, quy tắc nào ưu tiên?
-- Ai có quyền thay đổi hoặc ghi đè kết quả tự động?
+- Which conditions must hold simultaneously, and which require only one to hold?
+- Are boundary values accepted? For example, total equal to the minimum threshold.
+- If data is missing, how is it handled?
+- Does the rule have exceptions by role, time, region, or transaction type?
+- If two rules apply and produce conflicting outcomes, which rule takes precedence?
+- Who has authority to modify or override automated outcomes?
 
-Không nên biến một câu mô tả chung thành biểu thức DSL trước khi các điều kiện này được xác định.
+Do not turn a general descriptive sentence into a DSL expression before these conditions are pinned down.
 
-## Kiểm chứng biểu thức DSL với chuyên gia
+## Validating DSL Expressions with Experts
 
-Sau khi có mô hình miền và quy tắc ban đầu, nhóm có thể tạo các biểu thức DSL thử nghiệm. Đây là cách kiểm chứng quan trọng vì chuyên gia sẽ thấy ngôn ngữ dự kiến được dùng như thế nào, thay vì chỉ xem sơ đồ khái niệm.
+Once an initial domain model and rules exist, the team can draft prototype DSL expressions. This is a vital validation step because experts see how the language is meant to be used, rather than viewing only conceptual diagrams.
 
-### Yêu cầu chuyên gia diễn giải biểu thức
+### Asking Experts to Interpret Expressions
 
-Đưa một đoạn DSL cho chuyên gia đọc và hỏi họ hiểu hệ thống sẽ làm gì. Hãy so sánh cách diễn giải đó với ý định của người thiết kế. Nếu chuyên gia hiểu khác, cần xác định nguyên nhân nằm ở tên gọi, cấu trúc, toán tử, phạm vi áp dụng hay thiếu thông tin ngữ cảnh.
+Give experts a DSL snippet to read and ask what they think the system will do. Compare their interpretation with the designer's intent. If experts read it differently, determine whether the cause lies in naming, structure, operators, scope, or missing context.
 
-Ví dụ DSL giả định:
+Hypothetical DSL example:
 
 ```text
 RULE "Free shipping"
@@ -199,173 +199,173 @@ WHEN order.total >= 1000000
 THEN shipment.fee = 0
 ```
 
-Chuyên gia có thể đặt câu hỏi: `order.total` tính trước hay sau giảm giá? Có bao gồm thuế không? `VIP` được xác định tại thời điểm đặt hàng hay thời điểm giao? Đơn hàng có nhiều kiện thì tất cả đều miễn phí hay chỉ kiện đầu tiên? `shipment.fee` là phí của một lần giao hay tổng phí của đơn hàng?
+Experts might ask: is `order.total` calculated before or after discounts? Does it include tax? Is `VIP` checked at order placement or at delivery time? If an order has multiple packages, are all free or only the first? Is `shipment.fee` the fee per shipment or total shipping fee for the order?
 
-Những câu hỏi này cho thấy biểu thức ngắn gọn vẫn có thể chứa nhiều giả định ngầm. Nhóm cần làm rõ ngữ nghĩa, thêm thuật ngữ hoặc điều kiện cần thiết, và ghi lại quyết định vào đặc tả.
+These questions show that even a concise expression can hide implicit assumptions. The team must clarify semantics, add needed terms or conditions, and record decisions in the specification.
 
-### Yêu cầu chuyên gia viết hoặc sửa ví dụ
+### Asking Experts to Author or Revise Examples
 
-Cho chuyên gia mô tả một tình huống bằng ngôn ngữ của họ, sau đó cùng chuyển thành DSL. Cũng có thể đưa biểu thức hiện tại và yêu cầu họ chỉ ra phần khó hiểu hoặc không phản ánh cách làm thực tế.
+Have experts describe a scenario in their own words, then jointly translate it into the DSL. You can also present existing expressions and ask them to point out confusing parts or places that fail to reflect actual practice.
 
-Khi người dùng miền có thể tự đề xuất biểu thức mà không cần liên tục hỏi ý nghĩa từ khóa, đó là dấu hiệu từ vựng đang gần với tư duy của họ. Nếu họ thường xuyên phải giải thích lại bằng lời vì cú pháp gây hiểu nhầm, cần xem xét thiết kế biểu thức.
+When domain users can propose expressions themselves without constantly asking what keywords mean, that signals the vocabulary aligns closely with their mental model. If they repeatedly have to re-explain verbally because syntax misleads them, revisit the expression design.
 
-### Kiểm chứng cả trường hợp hợp lệ và không hợp lệ
+### Validating Both Valid and Invalid Cases
 
-Đừng chỉ trình bày ví dụ thành công. Chuyên gia cần xác nhận cách DSL phản ứng khi:
+Do not present only happy-path examples. Experts must confirm how the DSL responds when:
 
-- Thiếu một trường bắt buộc.
-- Giá trị nằm ngoài giới hạn.
-- Một đối tượng không ở trạng thái cho phép thao tác.
-- Người dùng không có quyền thực hiện hành động.
-- Hai quy tắc mâu thuẫn cùng được kích hoạt.
-- Dữ liệu đến trễ, trùng lặp hoặc sai thứ tự.
+- A required field is missing.
+- A value falls outside allowed limits.
+- An object is not in a state permitting the operation.
+- The user lacks permission to perform the action.
+- Two conflicting rules fire simultaneously.
+- Data arrives late, duplicated, or out of order.
 
-Thông báo lỗi cũng cần dùng thuật ngữ miền dễ hiểu. Ví dụ, “Không thể hoàn tiền vì số tiền yêu cầu vượt quá số tiền đã thu” thường hữu ích hơn một thông báo chỉ nói “Validation failed”.
+Error messages also need understandable domain terminology. For instance, "Cannot issue refund because requested amount exceeds collected amount" is far more helpful than a message saying only "Validation failed".
 
-## Một quy trình kiểm chứng theo vòng lặp
+## An Iterative Validation Process
 
-Kiểm chứng miền không nên là một buổi phê duyệt duy nhất ở cuối dự án. Khi mô hình và DSL phát triển, các giả định mới xuất hiện và phản hồi trước đó có thể cần được xem xét lại.
+Domain validation should not be a single sign-off meeting at the end of a project. As the model and DSL evolve, new assumptions surface and earlier feedback may need re-examination.
 
-Một vòng lặp thực tế có thể gồm:
+A practical loop can include:
 
-1. **Nêu giả thuyết:** ghi lại cách nhóm đang hiểu một thuật ngữ, quy trình hoặc quy tắc.
-2. **Chuẩn bị bằng chứng:** tập hợp tài liệu, ví dụ, sơ đồ hoặc biểu thức DSL liên quan.
-3. **Thảo luận với đúng chuyên gia:** đặt câu hỏi theo tình huống và yêu cầu họ giải thích lý do.
-4. **Ghi nhận phản hồi:** phân biệt phần xác nhận, phần cần sửa, phần chưa rõ và ý kiến còn mâu thuẫn.
-5. **Cập nhật mô hình và DSL:** sửa định nghĩa, quan hệ, quy tắc, cú pháp hoặc thông báo lỗi khi cần.
-6. **Đưa ví dụ đã xác nhận vào bộ kiểm thử:** dùng các trường hợp thực tế đã ẩn dữ liệu nhạy cảm làm ví dụ chuẩn.
-7. **Xác nhận lại thay đổi:** trình bày phiên bản đã cập nhật để chuyên gia xác nhận rằng ý nghĩa mong muốn được giữ đúng.
+1. **State hypotheses:** write down how the team currently understands a term, workflow, or rule.
+2. **Prepare evidence:** gather related documents, examples, diagrams, or DSL expressions.
+3. **Discuss with the right experts:** ask scenario-based questions and request explanations of rationale.
+4. **Record feedback:** distinguish confirmed items, items needing revision, unclear items, and conflicting opinions.
+5. **Update model and DSL:** revise definitions, relationships, rules, syntax, or error messages as needed.
+6. **Add confirmed examples to the test suite:** use anonymized real cases as baseline reference examples.
+7. **Re-confirm changes:** present the updated version so experts verify the intended meaning is preserved.
 
-Chu trình này có thể lặp lại cho từng phần nhỏ của miền. Những khái niệm ổn định có thể được xác nhận sớm; các quy tắc phức tạp hoặc còn tranh luận cần được theo dõi đến khi có quyết định phù hợp.
+This cycle can repeat for small slices of the domain. Stable concepts can be confirmed early; complex or debated rules should be tracked until an appropriate decision is reached.
 
-## Ghi nhận quyết định và quản lý ý kiến khác nhau
+## Recording Decisions and Managing Differing Opinions
 
-Không phải mọi câu hỏi đều có một câu trả lời ngay lập tức. Các chuyên gia có thể đưa ra ý kiến khác nhau vì họ làm việc ở các bộ phận, khu vực, phiên bản quy trình hoặc ngữ cảnh khác nhau. Không nên tự chọn một ý kiến chỉ vì nó dễ triển khai.
+Not every question has an immediate single answer. Experts may offer differing views because they work in different departments, regions, process versions, or contexts. Never pick one view simply because it is easier to implement.
 
-Với mỗi vấn đề chưa thống nhất, hãy ghi lại:
+For each unresolved issue, record:
 
-- Câu hỏi hoặc khái niệm đang tranh luận.
-- Các cách hiểu được đưa ra và người/nhóm đại diện.
-- Bằng chứng hoặc ví dụ hỗ trợ từng cách hiểu.
-- Phạm vi mà mỗi cách hiểu đang áp dụng.
-- Người hoặc vai trò có thẩm quyền quyết định.
-- Quyết định cuối cùng, lý do và ngày hiệu lực.
-- Ảnh hưởng đến mô hình, biểu thức DSL, dữ liệu và kiểm thử.
+- The question or concept under debate.
+- Proposed interpretations and representing individuals/groups.
+- Evidence or examples supporting each interpretation.
+- The scope where each interpretation applies.
+- The person or role with decision-making authority.
+- Final decision, rationale, and effective date.
+- Impact on the model, DSL expressions, data, and tests.
 
-Nếu các cách hiểu đều hợp lệ trong phạm vi riêng, giải pháp có thể là phân chia ngữ cảnh miền hoặc biểu diễn chúng thành các khái niệm khác nhau. Nếu tổ chức cần một quy tắc duy nhất, người có thẩm quyền nghiệp vụ phải quyết định và xác nhận chính sách. Nhóm phát triển không nên tự giải quyết tranh chấp nghiệp vụ bằng cách chọn cấu trúc dữ liệu thuận tiện nhất.
+If differing interpretations are each valid within their own scope, the solution may be splitting domain contexts or representing them as separate concepts. If the organization requires a single unified rule, the authorized business owner must decide and confirm the policy. The development team should not settle business disputes by picking the most convenient data structure.
 
-Một bản ghi quyết định ngắn có thể có dạng:
+A short decision record can take the form:
 
 ```text
-Vấn đề: Thời điểm xác định hạng khách hàng cho ưu đãi
-Các cách hiểu: Hạng tại lúc đặt hàng / hạng tại lúc thanh toán
-Phạm vi: Chương trình ưu đãi trực tuyến
-Quyết định: Dùng hạng tại thời điểm đơn hàng được xác nhận
-Lý do: Giữ mức ưu đãi ổn định trong suốt quá trình xử lý đơn
-Ảnh hưởng DSL: Quy tắc ưu đãi tham chiếu customer.segmentAtConfirmation
-Người xác nhận: Chủ sở hữu nghiệp vụ chương trình
+Issue: Timing for determining customer tier for promotions
+Interpretations: Tier at order placement / tier at payment
+Scope: Online promotion program
+Decision: Use tier at the time the order is confirmed
+Rationale: Keeps discount rate stable throughout order processing
+DSL impact: Promotion rule references customer.segmentAtConfirmation
+Confirmed by: Program business owner
 ```
 
-Đây là ví dụ minh họa về cách ghi quyết định; thông tin thực tế cần được tổ chức xác nhận.
+This is an illustrative example of recording a decision; actual details must be confirmed by the organization.
 
-## Chuyển phản hồi thành đặc tả và kiểm thử
+## Turning Feedback into Specifications and Tests
 
-Ý kiến của chuyên gia chỉ có giá trị lâu dài khi được chuyển thành thông tin mà nhóm phát triển và công cụ có thể sử dụng. Không nên để quyết định chỉ tồn tại trong ghi chú cuộc họp hoặc trí nhớ của một thành viên.
+Expert input carries lasting value only when turned into artifacts usable by the development team and tooling. Do not leave decisions trapped in meeting notes or one team member's memory.
 
-Tùy loại phản hồi, cần cập nhật một hoặc nhiều tài sản sau:
+Depending on the type of feedback, update one or more of the following assets:
 
-| Phản hồi từ chuyên gia | Nơi cần cập nhật |
+| Feedback from Experts | Where to Update |
 |---|---|
-| Tên gọi hoặc định nghĩa chưa chính xác | Bảng thuật ngữ miền |
-| Thiếu đối tượng hoặc quan hệ | Mô hình khái niệm hoặc mô hình dữ liệu |
-| Quy trình có nhánh hoặc trạng thái chưa được mô tả | Sơ đồ quy trình và mô hình trạng thái |
-| Điều kiện hoặc giới hạn mới | Đặc tả quy tắc nghiệp vụ |
-| Biểu thức gây hiểu nhầm | Cú pháp, ngữ nghĩa hoặc ví dụ DSL |
-| Trường hợp hợp lệ hoặc không hợp lệ mới | Bộ ví dụ chuẩn và bộ kiểm thử |
-| Quyền hạn hoặc yêu cầu kiểm toán | Mô hình vai trò, chính sách và đặc tả vận hành |
+| Inaccurate name or definition | Domain glossary |
+| Missing object or relationship | Conceptual model or data model |
+| Workflow has unmodeled branches or states | Process diagrams and state models |
+| New condition or limit | Business rule specification |
+| Misleading expression | DSL syntax, semantics, or examples |
+| New valid or invalid case | Reference example set and test suite |
+| Permission or audit requirement | Role model, policies, and operational spec |
 
-Mỗi quy tắc quan trọng nên có ví dụ minh họa đầu vào, kết quả mong đợi và lý do. Các ví dụ đã được chuyên gia xác nhận có thể trở thành kiểm thử chấp nhận (acceptance test) hoặc bộ kiểm thử đặc tả (specification test). Khi bộ thực thi DSL thay đổi, các kiểm thử này giúp phát hiện trường hợp hành vi kỹ thuật đã thay đổi so với quy tắc miền.
+Every critical rule should have illustrative inputs, expected outcomes, and rationale. Confirmed examples can become acceptance tests or specification tests. When the DSL runtime changes, these tests catch regressions where technical behavior drifts from domain rules.
 
-Ví dụ, một quy tắc hoàn tiền có thể được ghi thành các trường hợp:
+For example, a refund rule can be documented as cases:
 
-| Trường hợp | Điều kiện | Kết quả mong đợi |
+| Case | Condition | Expected Outcome |
 |---|---|---|
-| Hoàn một phần hợp lệ | Đã thu tiền, số tiền yêu cầu nhỏ hơn số tiền còn có thể hoàn | Chấp nhận yêu cầu |
-| Vượt số tiền còn lại | Số tiền yêu cầu lớn hơn số tiền còn có thể hoàn | Từ chối và nêu lý do |
-| Chưa thu tiền | Thanh toán chưa được ghi nhận thành công | Không tạo giao dịch hoàn tiền |
-| Không đủ quyền | Người yêu cầu không có quyền tạo hoặc phê duyệt | Từ chối theo chính sách phân quyền |
+| Valid partial refund | Funds captured, requested amount less than remaining refundable amount | Accept request |
+| Exceeds remaining amount | Requested amount exceeds remaining refundable amount | Reject and state reason |
+| Funds not captured | Payment not yet recorded as captured | Do not create refund transaction |
+| Insufficient permission | Requester lacks create or approve permission | Reject per authorization policy |
 
-Các kết quả cụ thể cần được chuyên gia xác nhận, đặc biệt là sự khác biệt giữa từ chối yêu cầu, đưa vào hàng chờ phê duyệt và cho phép xử lý thủ công.
+Specific outcomes must be confirmed by experts, especially the distinction between rejecting a request, routing to an approval queue, and allowing manual handling.
 
-## Đánh giá mức độ sẵn sàng của mô hình miền
+## Assessing Domain Model Readiness
 
-Không cần đợi mọi chi tiết của miền đều được biết mới có thể tiếp tục thiết kế DSL. Tuy nhiên, cần phân biệt phần đã được xác nhận với phần còn giả định và hiểu rõ rủi ro của từng điểm chưa rõ.
+You do not need to wait until every single domain detail is known before continuing DSL design. However, distinguish confirmed parts from remaining assumptions and understand the risk of each open point.
 
-Một chủ đề có thể được xem là đủ cơ sở để chuyển sang thiết kế chi tiết khi:
+A topic can be considered ready enough to move into detailed design when:
 
-- Thuật ngữ chính có định nghĩa và ngữ cảnh sử dụng rõ ràng.
-- Những người đại diện phù hợp đã xem xét mô hình và các ví dụ quan trọng.
-- Quan hệ, trạng thái và quy tắc chính đã được xác nhận hoặc có người chịu trách nhiệm quyết định.
-- Trường hợp ngoại lệ quan trọng đã được nêu và có cách xử lý dự kiến.
-- Các biểu thức DSL mẫu được chuyên gia diễn giải đúng với ý định.
-- Ý kiến khác nhau, giả định và vấn đề chưa giải quyết được ghi lại.
-- Có ví dụ hoặc tiêu chí chấp nhận để kiểm chứng hành vi của bộ thực thi.
+- Core terms have clear definitions and usage contexts.
+- Appropriate representatives have reviewed the model and key examples.
+- Primary relationships, states, and rules are confirmed or have an assigned decision owner.
+- Significant exception cases have been identified with planned handling.
+- Sample DSL expressions are interpreted by experts as intended.
+- Differing opinions, assumptions, and unresolved issues are documented.
+- Examples or acceptance criteria exist to verify runtime behavior.
 
-Đây không phải là danh sách để đánh dấu hình thức. Với miền có rủi ro cao, chẳng hạn thanh toán, y tế hoặc tuân thủ pháp luật, yêu cầu xác nhận và bằng chứng cần nghiêm ngặt hơn. Với một công cụ nội bộ có phạm vi hẹp, nhóm có thể chấp nhận một số giả định có kiểm soát và bổ sung dần trong quá trình sử dụng.
+This is not a bureaucratic checklist. For high-risk domains such as payments, healthcare, or regulatory compliance, confirmation and evidence standards must be stricter. For a narrow-scope internal tool, the team can accept controlled assumptions and refine them through usage.
 
-## Những sai lầm thường gặp khi kiểm chứng với chuyên gia
+## Common Mistakes When Validating with Experts
 
-### Chỉ hỏi chuyên gia xác nhận mô hình đã có
+### Only Asking Experts to Approve an Existing Model
 
-Nếu chỉ trình bày một mô hình hoàn chỉnh rồi hỏi “Có đúng không?”, chuyên gia thường khó nhận ra những giả định ẩn hoặc có xu hướng đồng ý với cách diễn đạt của nhóm phát triển. Hãy để họ kể lại tình huống, tự mô tả quy trình và diễn giải ví dụ bằng cách hiểu của mình.
+If you simply show a finished model and ask "Is this right?", experts often miss hidden assumptions or tend to agree with the development team's phrasing. Let them walk through scenarios, describe workflows themselves, and interpret examples in their own terms.
 
-### Chỉ làm việc với một người đại diện
+### Working with Only One Representative
 
-Một cá nhân có thể có kinh nghiệm sâu nhưng không đại diện cho tất cả vai trò và trường hợp. Hãy xác định các nhóm liên quan và kiểm chứng những phần giao nhau hoặc có tranh chấp với nhiều người phù hợp.
+One individual may have deep experience yet fail to represent all roles and cases. Identify stakeholder groups and validate overlapping or contested areas with multiple appropriate people.
 
-### Chỉ xem tài liệu mà không quan sát thực tế
+### Reviewing Only Documentation Without Observing Practice
 
-Quy trình chính thức có thể khác với cách công việc đang được thực hiện. Kết hợp tài liệu với phỏng vấn, quan sát và ví dụ sự cố để phát hiện bước ngầm, ngoại lệ và giải pháp tạm thời.
+Official procedures can differ from how work is actually done. Combine documents with interviews, observation, and incident examples to uncover hidden steps, exceptions, and workarounds.
 
-### Chỉ kiểm chứng trường hợp thành công
+### Validating Only Happy-Path Cases
 
-Trường hợp bình thường thường không bộc lộ hết quy tắc. Hãy hỏi về dữ liệu thiếu, trạng thái sai, quyền hạn không đủ, giao dịch trùng lặp, sự kiện đến muộn và những tình huống cần xử lý thủ công.
+Normal cases rarely reveal all rules. Ask about missing data, wrong states, insufficient permissions, duplicate transactions, late events, and situations requiring manual intervention.
 
-### Dùng thuật ngữ kỹ thuật để dẫn dắt câu trả lời
+### Using Technical Jargon to Lead Answers
 
-Nếu nhóm hỏi chuyên gia “Đối tượng này có phải aggregate root không?”, người được hỏi có thể không hiểu hoặc trả lời theo cách họ nghĩ nhóm muốn nghe. Nên hỏi về trách nhiệm, vòng đời, danh tính và quy tắc trước, rồi nhóm phát triển mới ánh xạ sang khái niệm kỹ thuật.
+If the team asks an expert "Is this object an aggregate root?", the respondent may not understand or may answer what they think the team wants to hear. Ask about responsibilities, lifecycle, identity, and rules first; then let developers map those to technical concepts.
 
-### Không ghi lại lý do và nguồn xác nhận
+### Failing to Record Rationale and Verification Sources
 
-Chỉ lưu kết quả cuối cùng sẽ khiến nhóm khó hiểu vì sao một quy tắc được chọn và liệu nó còn đúng khi chính sách thay đổi. Hãy lưu cả phạm vi, bằng chứng, người xác nhận và ảnh hưởng đến DSL.
+Saving only final conclusions makes it hard to understand why a rule was chosen and whether it still holds when policies change. Record scope, evidence, verifier, and DSL impact.
 
-### Xem mọi phản hồi là yêu cầu phải thêm cú pháp
+### Treating Every Comment as a Request for New Syntax
 
-Chuyên gia có thể đề xuất một cách diễn đạt tiện lợi cho một trường hợp đơn lẻ. Không phải đề xuất nào cũng cần trở thành từ khóa hoặc tính năng mới. Nhóm cần xác định nhu cầu có lặp lại, có thuộc phạm vi miền và có mang lại lợi ích cho người dùng DSL hay không.
+Experts may suggest a convenient phrasing for a single isolated case. Not every suggestion needs to become a new keyword or language feature. Determine whether the need recurs, belongs to the domain scope, and benefits DSL users broadly.
 
-## Ví dụ xuyên suốt: kiểm chứng DSL cho quy trình hoàn tiền
+## End-to-End Example: Validating a DSL for a Refund Workflow
 
-Giả sử nhóm đang xây dựng DSL cho hệ thống thương mại điện tử và muốn hỗ trợ mô tả quy tắc hoàn tiền. Nhóm bắt đầu với giả định rằng một đơn hàng đã thanh toán có thể được hoàn một phần hoặc toàn bộ.
+Suppose a team is building a DSL for an e-commerce system and wants to support describing refund rules. The team starts with the assumption that a paid order can be refunded partially or in full.
 
-### Bước 1: Xác định người cần hỏi
+### Step 1: Identify Who to Ask
 
-Nhóm mời nhân viên chăm sóc khách hàng, kế toán, người quản lý phê duyệt hoàn tiền và người vận hành cổng thanh toán. Mỗi người có góc nhìn khác nhau: lý do khách hàng yêu cầu, cách ghi nhận tiền, giới hạn thẩm quyền và trạng thái thực tế của giao dịch.
+The team invites customer support agents, accountants, refund approval managers, and payment gateway operators. Each holds a different perspective: customer request reasons, financial accounting, authority limits, and actual transaction status.
 
-### Bước 2: Thu thập tình huống
+### Step 2: Gather Scenarios
 
-Nhóm yêu cầu từng người kể về một yêu cầu hoàn tiền gần đây, gồm thời điểm nhận yêu cầu, dữ liệu cần kiểm tra, các bước phê duyệt và kết quả. Qua trao đổi, nhóm phát hiện rằng có trường hợp hoàn tiền do trả hàng, có trường hợp điều chỉnh giá và có trường hợp giao dịch thanh toán thất bại nhưng hệ thống đã ghi nhận nhầm.
+The team asks each person to recount a recent refund request, including request receipt time, checked data, approval steps, and outcome. Through discussion, the team discovers cases of refunds due to product returns, price adjustments, and failed payment transactions that the system had mistakenly recorded.
 
-### Bước 3: Làm rõ thuật ngữ
+### Step 3: Clarify Terminology
 
-Nhóm hỏi liệu “hoàn tiền” có bao gồm việc hủy một khoản thanh toán chưa được thu hay không. Kế toán phân biệt hoàn tiền với hủy giao dịch; người vận hành cổng thanh toán giải thích rằng hai thao tác có trạng thái và thời điểm xử lý khác nhau. Nhóm quyết định cần hai thuật ngữ riêng trong mô hình.
+The team asks whether "refund" includes cancelling an uncaptured payment. Accounting distinguishes refunding from voiding a transaction; gateway operators explain that the two operations involve different statuses and timing. The team decides two separate terms are needed in the model.
 
-### Bước 4: Làm rõ giới hạn
+### Step 4: Clarify Limits
 
-Nhóm đưa ra trường hợp khách hàng đã được hoàn một phần và tiếp tục yêu cầu hoàn thêm. Chuyên gia xác nhận số tiền có thể hoàn phải tính đến các khoản đã hoàn trước đó và những khoản phí không được hoàn theo chính sách. Nhóm ghi nhận quy tắc cùng nguồn xác nhận.
+The team presents a case where a customer already received a partial refund and requests another refund. Experts confirm the refundable amount must account for previously refunded amounts and fees that are non-refundable under policy. The team records the rule along with its confirmation source.
 
-### Bước 5: Thử biểu thức DSL
+### Step 5: Test DSL Expressions
 
-Nhóm đưa ra biểu thức giả định:
+The team proposes a hypothetical expression:
 
 ```text
 WHEN payment.status IS "CAPTURED"
@@ -373,31 +373,31 @@ WHEN payment.status IS "CAPTURED"
 THEN refund.create(request)
 ```
 
-Chuyên gia hỏi `remainingAmount` được tính tại thời điểm nào và điều gì xảy ra khi hai yêu cầu hoàn tiền được gửi gần như đồng thời. Nhóm bổ sung yêu cầu kiểm tra số tiền còn lại một cách nhất quán khi thực hiện giao dịch và xác định rõ trạng thái chờ xử lý.
+Experts ask at what point `remainingAmount` is calculated and what happens when two refund requests arrive almost simultaneously. The team adds a requirement to check remaining amount atomically during transaction execution and clearly defines pending status.
 
-### Bước 6: Chuyển thành ví dụ kiểm thử
+### Step 6: Convert into Test Examples
 
-Nhóm ghi lại các trường hợp đã được xác nhận: hoàn một phần, hoàn toàn bộ, yêu cầu vượt số tiền còn lại, thanh toán chưa được thu, giao dịch đang chờ và người dùng không đủ quyền. Những ví dụ này trở thành căn cứ để kiểm tra bộ thực thi DSL.
+The team records confirmed cases: partial refund, full refund, request exceeding remaining amount, uncaptured payment, pending transaction, and insufficient user permissions. These examples become the basis for testing the DSL runtime.
 
-Qua ví dụ, có thể thấy kiểm chứng với chuyên gia không chỉ giúp sửa tên gọi. Nó làm rõ cả khái niệm, quy trình, quy tắc, thời điểm áp dụng và hành vi cần được bảo đảm trong hệ thống.
+Through this example, it is clear that validating with experts does more than fix names. It clarifies concepts, workflows, rules, timing, and behaviors that must be guaranteed in the system.
 
-## Vai trò liên tục của chuyên gia sau khi DSL được đưa vào sử dụng
+## Ongoing Role of Experts After the DSL Enters Use
 
-Kiểm chứng không kết thúc khi DSL có phiên bản đầu tiên. Người dùng thực tế có thể phát hiện tình huống mới, quy định có thể thay đổi và tổ chức có thể mở rộng phạm vi hoạt động. Nhóm nên duy trì kênh ghi nhận phản hồi và quy trình xem xét thay đổi.
+Validation does not end once the DSL has its first release. Real users may encounter new situations, regulations may change, and the organization may expand scope. The team should maintain feedback channels and a change review process.
 
-Khi có yêu cầu mới, cần xác định đó là:
+When new requests arrive, determine whether each is:
 
-- Thuật ngữ mới hoặc cách hiểu mới của thuật ngữ hiện có.
-- Quy tắc mới trong phạm vi miền hiện tại.
-- Ngoại lệ chưa từng được mô hình hóa.
-- Nhu cầu thuộc một ngữ cảnh miền khác.
-- Vấn đề do cú pháp, tài liệu hoặc công cụ hỗ trợ DSL gây ra.
-- Lỗi trong cách bộ thực thi diễn giải một quy tắc đã được xác nhận.
+- A new term or a new interpretation of an existing term.
+- A new rule within the current domain scope.
+- A previously unmodeled exception.
+- A need belonging to a different domain context.
+- An issue caused by DSL syntax, documentation, or tooling.
+- A bug in how the runtime interprets an already-confirmed rule.
 
-Mỗi thay đổi có ảnh hưởng đến ngữ nghĩa nên được chuyên gia phù hợp xem xét trước khi phát hành. Cần lưu phiên bản đặc tả, ví dụ đã xác nhận và kiểm thử liên quan để người dùng hiểu biểu thức cũ sẽ được diễn giải như thế nào.
+Every change affecting semantics should be reviewed by appropriate experts before release. Maintain specification versions, confirmed examples, and related tests so users understand how older expressions will be interpreted.
 
-## Kết luận
+## Conclusion
 
-Kiểm chứng với chuyên gia là cầu nối giữa hiểu biết nghiệp vụ và thiết kế DSL. Nhóm phát triển cần đưa thuật ngữ, mô hình, quy trình, quy tắc và biểu thức mẫu đến đúng người có kiến thức để họ diễn giải, phản biện và xác nhận bằng tình huống thực tế.
+Validating with experts is the bridge between business understanding and DSL design. The development team must bring terms, models, workflows, rules, and sample expressions to the right knowledgeable people so they can interpret, challenge, and confirm them using real-world situations.
 
-Kết quả quan trọng của hoạt động này là một mô hình miền có căn cứ, các quyết định được ghi lại, những điểm chưa rõ được quản lý và các ví dụ có thể dùng để kiểm thử. Khi chuyên gia tham gia xuyên suốt quá trình, DSL có cơ hội phản ánh đúng cách lĩnh vực vận hành và giúp người dùng diễn đạt công việc bằng một ngôn ngữ nhất quán, dễ hiểu.
+The key outcomes of this activity are an evidence-grounded domain model, documented decisions, managed uncertainties, and examples usable for testing. When experts participate throughout the process, the DSL stands a strong chance of accurately reflecting how the field operates and helping users express their work in a consistent, understandable language.

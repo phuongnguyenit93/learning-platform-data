@@ -1,109 +1,109 @@
-# Thiết kế thông báo lỗi đủ rõ để xử lý
+# Designing Actionable Error Messages
 
-Một hệ thống đáng tin cậy không phải là hệ thống **không bao giờ gặp lỗi**. Mạng có thể gián đoạn, dữ liệu người dùng có thể không hợp lệ, hàng trong kho có thể hết và dịch vụ bên ngoài có thể phản hồi chậm. Điều quan trọng là khi lỗi xảy ra, hệ thống phải **phát hiện đúng, diễn đạt rõ, hỗ trợ xử lý và tránh làm tình hình tệ hơn**.
+A reliable system is not one that **never encounters errors**. Networks can drop, user input can be invalid, warehouse inventory can run out, and external services can respond slowly. What matters is that when errors occur, the system must **detect them accurately, express them clearly, support recovery, and avoid making matters worse**.
 
-Trong chương **Độ tin cậy** của `CODE_QUALITY_FUNDAMENTALS`, chúng ta tập trung vào **thiết kế thông báo lỗi đủ rõ để xử lý**. Chủ đề này gắn trực tiếp với mục tiêu hiểu những thuộc tính làm mã nguồn đáng tin cậy, dễ hiểu và dễ thay đổi: lỗi có thể xảy ra ở lúc chạy, nhưng cách mô tả và ghi nhận lỗi phải được thiết kế từ khi viết mã.
+In the **Reliability** chapter of `CODE_QUALITY_FUNDAMENTALS`, we focus on **designing error messages clear enough to act on**. This topic connects directly to the goal of understanding the attributes that make source code reliable, understandable, and easy to change: errors happen at runtime, but how they are described and recorded must be designed when writing the code.
 
-Sau bài này, bạn có thể phân biệt thông báo hướng tới người dùng, lập trình viên và nhân sự vận hành; thiết kế mã lỗi nhất quán; cung cấp hành động tiếp theo phù hợp; và viết mã Java chuyển một lỗi nghiệp vụ hoặc lỗi hạ tầng thành phản hồi an toàn, có thể truy vết.
+After this lesson, you will be able to distinguish messages aimed at end users, developers, and operations staff; design consistent error codes; provide appropriate next actions; and write Java code that translates a business or infrastructure error into a safe, traceable response.
 
-## 1. Thông báo lỗi là một phần của khả năng phục hồi
+## 1. Error Messages Are Part of Recoverability
 
-Xét hai thông báo xuất hiện khi khách hàng cố đặt thêm hàng:
+Consider two messages shown when a customer tries to order more items:
 
-> **Thông báo A:** Có lỗi xảy ra.
+> **Message A:** An error occurred.
 
-> **Thông báo B:** Sản phẩm bạn chọn hiện không đủ số lượng. Hãy giảm số lượng hoặc chọn sản phẩm khác. Mã hỗ trợ: `req-7d21`.
+> **Message B:** The product you selected does not currently have enough stock. Please reduce the quantity or choose another product. Support ID: `req-7d21`.
 
-Thông báo A cho biết có thất bại nhưng không giúp người dùng giải quyết. Thông báo B nêu tình huống, bước xử lý có thể thực hiện và mã giúp bộ phận hỗ trợ tìm đúng yêu cầu trong nhật ký.
+Message A indicates a failure occurred but does not help the user resolve it. Message B states the situation, possible next steps, and an identifier so support can locate the exact request in logs.
 
-Tuy nhiên, cùng một lỗi có thể cần **ba biểu diễn khác nhau**:
+However, the same error may require **three different representations**:
 
-| Đối tượng nhận thông tin | Họ cần biết gì? | Ví dụ |
+| Audience | What do they need to know? | Example |
 | --- | --- | --- |
-| **Người dùng cuối** | Điều gì không thể hoàn tất, cần làm gì tiếp theo, có cần liên hệ hỗ trợ không | “Sản phẩm không đủ số lượng. Vui lòng giảm số lượng.” |
-| **Mã gọi/API client** | Loại lỗi ổn định để xử lý bằng chương trình, HTTP status nếu dùng HTTP, dữ liệu cần thiết | `409`, `INSUFFICIENT_STOCK`, `correlationId` |
-| **Nhóm phát triển/vận hành** | Dịch vụ, thời điểm, luồng xử lý, nguyên nhân kỹ thuật, mức nghiêm trọng và mã truy vết | Log có `correlationId`, tên thao tác, loại exception và nguyên nhân an toàn để ghi |
+| **End user** | What could not complete, what to do next, whether to contact support | "Insufficient product quantity. Please reduce the quantity." |
+| **Calling code / API client** | Stable error type for programmatic handling, HTTP status if using HTTP, required fields | `409`, `INSUFFICIENT_STOCK`, `correlationId` |
+| **Development / operations team** | Service, timestamp, execution flow, technical cause, severity, and trace ID | Log with `correlationId`, operation name, exception type, and safe-to-log cause |
 
-**Thông báo rõ ràng không có nghĩa là đưa toàn bộ stack trace cho người dùng.** Người dùng cần hướng giải quyết; nhóm vận hành cần chứng cứ chẩn đoán. Hai nhu cầu nên được liên kết bằng mã truy vết nhưng có mức chi tiết khác nhau.
+**Clarity does not mean dumping the entire stack trace to the user.** Users need guidance; operations teams need diagnostic evidence. Both needs should be linked by a trace ID while maintaining different levels of detail.
 
-### Một thông báo đủ rõ gồm những gì?
+### What makes an error message clear enough?
 
-Một thông báo tốt thường trả lời được các câu hỏi sau, tùy đối tượng:
+A good message usually answers the following questions, depending on the audience:
 
-1. **Việc gì thất bại?** “Không thể giữ hàng”, “Không thể tải lịch sử đơn hàng”, “Không thể lưu hồ sơ”.
-2. **Nguyên nhân nào có thể chia sẻ một cách chắc chắn?** “Số lượng phải lớn hơn 0”, “Phiên đăng nhập đã hết hạn”, “Dịch vụ hiện chưa sẵn sàng”.
-3. **Người nhận nên làm gì?** Sửa trường nhập, thử sau, kiểm tra trạng thái hoặc liên hệ hỗ trợ.
-4. **Có thể truy vết không?** Một mã lỗi ổn định và, khi cần, mã yêu cầu giúp tra cứu sự cố.
-5. **Có an toàn không?** Không tiết lộ thông tin nhạy cảm, cấu trúc hệ thống hay chi tiết ngoài quyền người nhận.
+1. **What failed?** "Could not reserve stock", "Could not load order history", "Could not save profile".
+2. **What cause can be shared reliably?** "Quantity must be greater than 0", "Your session has expired", "The service is currently unavailable".
+3. **What should the recipient do?** Fix the input field, try later, check status, or contact support.
+4. **Is it traceable?** A stable error code and, when needed, a request ID to look up the incident.
+5. **Is it safe?** Does not expose sensitive data, system internals, or details beyond the recipient's permissions.
 
-Không phải lỗi nào cũng có thể giải thích chính xác ngay lúc phát hiện. Nếu nguyên nhân thực sự chưa được xác định, hãy diễn đạt đúng mức chắc chắn: “Không thể xác nhận kết quả, vui lòng kiểm tra trạng thái” thay vì khẳng định “Đơn hàng thất bại” khi thao tác có thể đã thành công ở hệ thống bên ngoài.
+Not every error can be explained precisely the moment it is detected. When the true cause is undetermined, express the appropriate level of certainty: "Unable to confirm result, please check status" rather than asserting "Order failed" when the operation may have succeeded in an external system.
 
-## 2. Phân biệt lỗi nghiệp vụ, lỗi đầu vào và lỗi kỹ thuật
+## 2. Distinguishing Business, Input, and Technical Errors
 
-Để người nhận biết nên xử lý thế nào, cần **phân loại lỗi theo bản chất**. Việc chỉ bắt mọi exception rồi trả “Có lỗi xảy ra” làm mất thông tin quyết định.
+For recipients to know how to react, **errors must be classified by their nature**. Catching every exception and returning "An error occurred" discards decision-making information.
 
-| Loại tình huống | Ví dụ | Phản hồi nên hướng tới |
+| Situation type | Examples | What the response should target |
 | --- | --- | --- |
-| **Đầu vào không hợp lệ** | Số lượng bằng 0, thiếu trường bắt buộc | Chỉ rõ trường hoặc quy tắc cần sửa; không gợi ý thử lại y nguyên |
-| **Không tìm thấy tài nguyên** | Mã sản phẩm không tồn tại | Cho biết tài nguyên không được tìm thấy nếu người gọi được phép biết điều đó |
-| **Xung đột trạng thái nghiệp vụ** | Số lượng yêu cầu vượt lượng hàng có thể giữ | Nêu điều kiện không được đáp ứng và bước thay thế hợp lý |
-| **Lỗi tạm thời của hạ tầng** | Kết nối kho dữ liệu bị gián đoạn | Cho biết tạm thời không thể xử lý; chỉ gợi ý thử lại nếu an toàn |
-| **Lỗi nội bộ ngoài dự kiến** | Lỗi lập trình, trạng thái không hợp lệ chưa được dự liệu | Thông báo chung, mã truy vết; ghi chi tiết để điều tra nội bộ |
+| **Invalid input** | Quantity equals 0, missing required field | Specify the field or rule to fix; do not suggest retrying unchanged |
+| **Resource not found** | Product code does not exist | State the resource was not found if the caller is permitted to know |
+| **Business state conflict** | Requested quantity exceeds reservable stock | State the unmet condition and reasonable alternatives |
+| **Temporary infrastructure error** | Data store connection disrupted | State temporarily unable to process; suggest retry only if safe |
+| **Unexpected internal error** | Programming bug, unanticipated invalid state | Generic message, trace ID; log details for internal investigation |
 
-Ví dụ đối với một API HTTP, ánh xạ thường gặp là:
+For an HTTP API, for example, common mappings include:
 
-- `400 Bad Request`: dữ liệu yêu cầu không hợp lệ theo hợp đồng API;
-- `404 Not Found`: tài nguyên được phép tra cứu không tồn tại;
-- `409 Conflict`: thao tác không thể hoàn thành vì trạng thái hiện tại, chẳng hạn hết hàng;
-- `503 Service Unavailable`: hệ thống phụ thuộc tạm thời không phục vụ được;
-- `500 Internal Server Error`: lỗi máy chủ ngoài dự kiến.
+- `400 Bad Request`: request data violates the API contract;
+- `404 Not Found`: a lookup-permitted resource does not exist;
+- `409 Conflict`: the operation cannot complete due to current state, e.g., out of stock;
+- `503 Service Unavailable`: a dependent system is temporarily unable to serve;
+- `500 Internal Server Error`: an unexpected server error.
 
-Đây là **ví dụ về quy ước thiết kế**, không phải bảng ánh xạ cứng cho mọi API. Một số hệ thống dùng `422 Unprocessable Content` cho một phần lỗi kiểm tra dữ liệu. Điều cần giữ nhất quán là **ý nghĩa của HTTP status, mã lỗi ứng dụng và hành động của client**.
+These are **examples of design conventions**, not a rigid mapping table for every API. Some systems use `422 Unprocessable Content` for part of data validation errors. What must remain consistent is the **meaning of the HTTP status, application error code, and client action**.
 
-Trong Java, exception là cơ chế báo hiệu lỗi cho mã gọi, còn HTTP response là cách diễn đạt lỗi tại **ranh giới giao tiếp**. Không nên để một exception kỹ thuật tự động quyết định mọi nội dung hiển thị cho người dùng.
+In Java, exceptions signal errors to calling code, while HTTP responses express errors at the **communication boundary**. Do not let a technical exception automatically dictate all text displayed to users.
 
-## 3. Thiết kế hợp đồng lỗi ổn định
+## 3. Designing a Stable Error Contract
 
-Một phản hồi lỗi có cấu trúc thường dễ duy trì hơn việc yêu cầu client phân tích câu chữ tiếng Việt:
+A structured error response is much easier to maintain than requiring clients to parse natural-language prose:
 
 ```json
 {
   "code": "INSUFFICIENT_STOCK",
-  "message": "Số lượng sản phẩm hiện không đủ. Vui lòng giảm số lượng.",
+  "message": "Insufficient product quantity available. Please reduce the quantity.",
   "correlationId": "req-7d21"
 }
 ```
 
-Trong đó:
+Where:
 
-- `code` là **định danh lỗi ổn định** dùng cho xử lý bằng chương trình, theo dõi hoặc tài liệu API;
-- `message` là **nội dung hướng đến con người**, có thể được dịch hoặc điều chỉnh cách diễn đạt;
-- `correlationId` liên kết phản hồi với log và trace của cùng yêu cầu, khi hệ thống có cơ chế truy vết.
+- `code` is a **stable error identifier** for programmatic handling, monitoring, or API documentation;
+- `message` is **human-facing text** that can be translated or rephrased;
+- `correlationId` links the response to logs and traces for the same request when tracing is in place.
 
-**Không nên buộc ứng dụng client so khớp chuỗi `message`** để biết có phải hết hàng hay không. Nếu câu chữ thay đổi, chức năng client có thể bị hỏng. Thay vào đó, client xử lý `code`; giao diện có thể chọn bản dịch phù hợp với người dùng.
+**Never force client applications to match the `message` string** to tell whether an item is out of stock. If wording changes, client functionality can break. Instead, clients inspect `code`; the UI can choose an appropriate translation for the user.
 
-Khi thiết kế `code`, nên tránh các tên mơ hồ như `ERROR_1` hoặc `UNKNOWN_FAIL` cho những trường hợp đã biết. Tên kiểu `INVALID_QUANTITY`, `INSUFFICIENT_STOCK` và `INVENTORY_TEMPORARILY_UNAVAILABLE` thường cho biết vấn đề rõ hơn. Nhưng đừng tạo một mã mới chỉ vì câu thông báo có thêm dấu chấm; mã ứng dụng nên phản ánh **loại lỗi thực sự mà client có thể phân biệt và xử lý**.
+When designing `code`, avoid vague names like `ERROR_1` or `UNKNOWN_FAIL` for known cases. Names such as `INVALID_QUANTITY`, `INSUFFICIENT_STOCK`, and `INVENTORY_TEMPORARILY_UNAVAILABLE` make the issue far clearer. Yet do not invent a new code just because punctuation changed in a sentence; application codes should reflect **actual error categories that clients can distinguish and handle**.
 
-Với lỗi kiểm tra dữ liệu, API có thể trả thông tin ở từng trường, chẳng hạn:
+For data validation errors, APIs can return per-field details, for example:
 
 ```json
 {
   "code": "VALIDATION_FAILED",
-  "message": "Vui lòng kiểm tra thông tin đã nhập.",
+  "message": "Please check the entered information.",
   "fieldErrors": {
-    "quantity": "Số lượng phải lớn hơn 0."
+    "quantity": "Quantity must be greater than 0."
   },
   "correlationId": "req-7d22"
 }
 ```
 
-Việc thêm `fieldErrors` làm hợp đồng phong phú hơn nhưng cũng đòi hỏi quy ước ổn định về tên trường, định dạng và phiên bản. Chỉ đưa ra các chi tiết giúp người gọi thực sự sửa được yêu cầu.
+Adding `fieldErrors` enriches the contract but also requires stable conventions for field names, formatting, and versioning. Include only details that actually help callers fix the request.
 
-## 4. Ví dụ Java: chuyển lỗi thành phản hồi rõ ràng tại biên API
+## 4. Java Example: Translating Errors into Clear Responses at the API Boundary
 
-Giả sử ứng dụng có chức năng giữ hàng trong kho. Lớp nghiệp vụ có thể phát sinh ba lỗi: mã sản phẩm không tồn tại, không đủ hàng hoặc hệ thống kho tạm thời không thể phản hồi.
+Suppose an application has a stock reservation feature. The business layer can raise three errors: product code not found, insufficient stock, or the inventory system is temporarily unresponsive.
 
-### 4.1. Cách xử lý kém hữu ích
+### 4.1. Unhelpful handling
 
 ```java
 final class StockEndpoint {
@@ -124,11 +124,11 @@ final class StockEndpoint {
 }
 ```
 
-Trong đoạn mã minh họa, `StockService` là một dịch vụ giả định có phương thức `reserve`. Với cách bắt exception này, người gọi không thể phân biệt nhập sai số lượng với hết hàng hay lỗi hạ tầng. Nhóm vận hành cũng không có thông tin hỗ trợ chẩn đoán, vì exception đã bị bỏ qua.
+In this illustrative snippet, `StockService` is a hypothetical service with a `reserve` method. With this catch block, callers cannot distinguish invalid quantity from out-of-stock or infrastructure failure. Operations also have no diagnostic clues because the exception was discarded.
 
-### 4.2. Xây dựng phản hồi và mã lỗi có chủ đích
+### 4.2. Building intentional responses and error codes
 
-Đoạn Java 17 dưới đây dùng một mô hình giản lược, độc lập với framework HTTP. Trong dự án thực tế, controller của Spring hoặc framework tương đương sẽ chuyển `HttpResult` thành HTTP response.
+The Java 17 code below uses a simplified model independent of any HTTP framework. In a real project, a Spring controller or equivalent would convert `HttpResult` into an HTTP response.
 
 ```java
 import java.util.Objects;
@@ -166,13 +166,13 @@ final class StockReservationEndpoint {
     }
 
     HttpResult reserve(ReserveRequest request, String correlationId) {
-        // correlationId phải được tạo hoặc kiểm tra ở lớp hạ tầng tin cậy.
+        // correlationId must be generated or validated at a trusted infrastructure layer.
         if (request == null
                 || request.sku() == null
                 || request.sku().isBlank()
                 || request.quantity() <= 0) {
             return error(400, "INVALID_REQUEST",
-                    "Mã sản phẩm phải có giá trị và số lượng phải lớn hơn 0.",
+                    "Product code is required and quantity must be greater than 0.",
                     correlationId);
         }
 
@@ -181,25 +181,25 @@ final class StockReservationEndpoint {
             return new HttpResult(204, null);
         } catch (UnknownProductException exception) {
             return error(404, "PRODUCT_NOT_FOUND",
-                    "Không tìm thấy sản phẩm được yêu cầu.",
+                    "The requested product was not found.",
                     correlationId);
         } catch (InsufficientStockException exception) {
             return error(409, "INSUFFICIENT_STOCK",
-                    "Sản phẩm không đủ số lượng. Vui lòng giảm số lượng.",
+                    "Insufficient product quantity. Please reduce the quantity.",
                     correlationId);
         } catch (InventoryUnavailableException exception) {
             LOG.log(Level.WARNING,
                     "Inventory unavailable; correlationId=" + correlationId,
                     exception);
             return error(503, "INVENTORY_TEMPORARILY_UNAVAILABLE",
-                    "Chưa thể xác nhận yêu cầu. Vui lòng kiểm tra trạng thái trước khi thử lại.",
+                    "Unable to confirm the request yet. Please check status before retrying.",
                     correlationId);
         } catch (RuntimeException exception) {
             LOG.log(Level.SEVERE,
                     "Unexpected reservation failure; correlationId=" + correlationId,
                     exception);
             return error(500, "INTERNAL_ERROR",
-                    "Không thể hoàn tất yêu cầu. Vui lòng liên hệ hỗ trợ nếu lỗi tiếp diễn.",
+                    "Unable to complete the request. Please contact support if the error persists.",
                     correlationId);
         }
     }
@@ -212,21 +212,21 @@ final class StockReservationEndpoint {
 }
 ```
 
-Ví dụ này minh họa nhiều quyết định thiết kế:
+This example illustrates several design decisions:
 
-1. **Lỗi đầu vào được trả lời tại nơi có đủ ngữ cảnh.** Không cần gọi kho khi SKU rỗng hoặc số lượng không hợp lệ.
-2. **Lỗi nghiệp vụ được phân biệt.** Không tìm thấy sản phẩm và không đủ hàng dẫn đến mã lỗi và hướng xử lý khác nhau.
-3. **Lỗi hạ tầng có thông báo thận trọng.** Nếu dịch vụ kho không phản hồi, ta chưa chắc thao tác giữ hàng đã thành công hay thất bại; không nên khẳng định kết quả.
-4. **Lỗi bất ngờ được ghi nhận.** Ranh giới API ghi exception để vận hành điều tra nhưng chỉ trả thông báo công khai an toàn.
-5. **Mã truy vết liên kết hai phía.** Nhân viên hỗ trợ có thể dùng `correlationId` để tìm log tương ứng.
+1. **Input errors are answered where context is sufficient.** There is no need to call inventory when SKU is blank or quantity is invalid.
+2. **Business errors are distinguished.** Unknown product and insufficient stock yield distinct error codes and handling guidance.
+3. **Infrastructure errors carry cautious messaging.** If the inventory service does not respond, we are not sure whether the reservation succeeded or failed; do not assert the outcome.
+4. **Unexpected errors are logged.** The API boundary logs the exception for operations to investigate while returning only a safe public message.
+5. **Trace IDs link both sides.** Support staff can use `correlationId` to look up the corresponding log.
 
-Đối với `204 No Content`, thực tế HTTP không gửi phần thân phản hồi. Việc dùng `null` ở `HttpResult.error()` ở đây chỉ nhằm biểu diễn “không có lỗi”; adapter HTTP phải phát ra phản hồi `204` không có body.
+For `204 No Content`, HTTP does not actually send a response body. Passing `null` to `HttpResult.error()` here merely represents "no error"; the HTTP adapter must emit a `204` response with no body.
 
-**Phạm vi của ví dụ:** Các exception chuyên biệt do `StockService` phát sinh theo hợp đồng của nó. Mã không trình bày cách dịch lỗi JDBC, HTTP hoặc timeout thành `InventoryUnavailableException`, cũng không triển khai idempotency hay giao dịch. Những vấn đề ấy phải được thiết kế ở lớp tương ứng. Bắt `RuntimeException` cuối cùng là một **hàng rào tại biên API** để trả phản hồi an toàn, không phải lời khuyên bắt và nuốt mọi exception ở từng lớp.
+**Scope of the example:** Specialized exceptions are thrown by `StockService` per its contract. The code does not show how JDBC, HTTP, or timeout failures are translated into `InventoryUnavailableException`, nor does it implement idempotency or transactions. Those concerns must be designed in their respective layers. Catching `RuntimeException` at the end acts as a **guardrail at the API boundary** to return a safe response, not advice to catch and swallow every exception at every layer.
 
-### 4.3. Kiểm tra hợp đồng lỗi bằng JUnit 5
+### 4.3. Testing the error contract with JUnit 5
 
-Thay thế `StockService` giúp kiểm tra cách endpoint trả lỗi mà không cần kết nối kho thật:
+Stubbing `StockService` lets us test how the endpoint returns errors without connecting to a real warehouse:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -248,7 +248,7 @@ class StockReservationEndpointTest {
 
         assertEquals(400, response.status());
         assertEquals("INVALID_REQUEST", response.error().code());
-        assertTrue(response.error().message().contains("lớn hơn 0"));
+        assertTrue(response.error().message().contains("greater than 0"));
         assertEquals("req-101", response.error().correlationId());
     }
 
@@ -281,59 +281,59 @@ class StockReservationEndpointTest {
 }
 ```
 
-Các kiểm thử trên áp dụng cho phiên bản ở mục 4.2, dùng JUnit 5 và kiểm tra hành vi phân loại lỗi ở biên API. Chúng **chưa chứng minh** việc giữ hàng thật diễn ra chính xác hoặc xử lý lỗi mạng an toàn. Cần thêm kiểm thử tích hợp cho adapter kho, giao dịch và luồng HTTP hoàn chỉnh.
+These tests apply to the version in section 4.2, using JUnit 5 to check error classification at the API boundary. They **do not prove** that real stock reservation works accurately or that network errors are handled safely. Integration tests are needed for the inventory adapter, transactions, and full HTTP flow.
 
-## 5. Thông báo lỗi rõ phải đi kèm hướng xử lý đúng
+## 5. Clear Error Messages Must Come with Correct Guidance
 
-Đưa ra một hành động sai có thể nguy hiểm hơn việc không đưa ra hành động nào. Chẳng hạn, client tự động gửi lại thao tác thanh toán sau timeout có thể tạo thanh toán trùng nếu hệ thống không bảo đảm tính idempotent.
+Suggesting a wrong action can be more dangerous than suggesting no action at all. For instance, a client automatically retrying a payment after a timeout can create duplicate charges if the system does not guarantee idempotency.
 
-| Tình huống | Hành động hợp lý | Điều cần tránh |
+| Situation | Reasonable action | What to avoid |
 | --- | --- | --- |
-| Thiếu trường bắt buộc | Sửa hoặc bổ sung trường được chỉ rõ | “Thử lại sau vài phút” |
-| Số lượng yêu cầu vượt hàng còn | Giảm số lượng, chọn sản phẩm khác hoặc kiểm tra tồn kho | “Gửi lại yêu cầu ngay” khi tồn kho chưa đổi |
-| Phiên đăng nhập hết hạn | Đăng nhập lại theo luồng được hỗ trợ | Hiển thị thông tin phiên hoặc token |
-| Dịch vụ tạm thời quá tải | Thông báo tạm thời chưa thể phục vụ; thử sau nếu thao tác an toàn | Retry vô hạn và đồng loạt, làm quá tải nặng thêm |
-| Kết quả thanh toán hoặc giữ hàng chưa rõ | Kiểm tra trạng thái giao dịch; dùng cơ chế idempotency nếu được hỗ trợ | Khẳng định thất bại hoặc gửi lại giao dịch mù quáng |
-| Lỗi nội bộ ngoài dự kiến | Cung cấp mã yêu cầu và đường hỗ trợ phù hợp | Đưa stack trace cho người dùng hoặc khuyên họ tự sửa server |
+| Missing required field | Fix or supply the specified field | "Try again in a few minutes" |
+| Requested quantity exceeds stock | Reduce quantity, pick another product, or check stock | "Resend the request right now" when stock has not changed |
+| Session expired | Sign in again via supported flow | Exposing session details or tokens |
+| Service temporarily overloaded | Notify temporary unavailability; retry later if safe | Unbounded simultaneous retries worsening overload |
+| Payment or reservation outcome unclear | Check transaction status; use idempotency if supported | Asserting failure or blindly resending the transaction |
+| Unexpected internal error | Provide request ID and proper support channel | Showing stack traces to users or telling them to fix the server |
 
-Với các API cho phép retry, đội ngũ cần thiết kế **giới hạn số lần thử, backoff và jitter** khi phù hợp, cùng một cơ chế bảo vệ khỏi thực hiện trùng thao tác. Header `Retry-After` chỉ nên được trả khi hệ thống có thông tin đáng tin cậy để hướng dẫn thời điểm thử lại.
+For APIs that permit retries, teams need **attempt limits, backoff, and jitter** as appropriate, along with protection against duplicate execution. The `Retry-After` header should only be returned when the system has reliable information to guide when to retry.
 
-Một thông báo như “Vui lòng thử lại” chỉ hợp lý khi **thử lại thực sự có cơ hội giúp ích và không tạo nguy cơ mới**.
+A message like "Please try again" is only reasonable when **retrying actually has a chance of helping and introduces no new risk**.
 
-## 6. Phân biệt thông tin cho người dùng và thông tin chẩn đoán
+## 6. Separating User Information from Diagnostic Information
 
-### 6.1. Thông báo công khai cần ngắn, cụ thể và an toàn
+### 6.1. Public messages must be concise, specific, and safe
 
-Một thông báo công khai tốt thường có cấu trúc:
+A good public message typically follows this structure:
 
-> **Không thể hoàn tất [thao tác].** [Lý do có thể chia sẻ và đã được xác minh]. [Bước xử lý phù hợp]. [Mã hỗ trợ nếu cần].
+> **Unable to complete [operation].** [Shareable, verified reason]. [Appropriate next step]. [Support ID if needed].
 
-Ví dụ:
+Examples:
 
-- “Không thể lưu hồ sơ. Trường số điện thoại chưa đúng định dạng. Vui lòng kiểm tra lại.”
-- “Không thể đặt hàng. Sản phẩm vừa hết. Vui lòng chọn số lượng khác.”
-- “Chưa thể xác nhận thanh toán. Vui lòng kiểm tra lịch sử giao dịch trước khi thử lại. Mã hỗ trợ: `req-2048`.”
+- "Unable to save profile. The phone number format is invalid. Please check and try again."
+- "Unable to place order. The product just ran out of stock. Please choose another quantity."
+- "Unable to confirm payment yet. Please check your transaction history before retrying. Support ID: `req-2048`."
 
-Tránh những kiểu diễn đạt thiếu giá trị:
+Avoid low-value phrasing:
 
-- “Error”, “Failed”, “Unknown exception”: không nói người nhận nên làm gì.
-- “Đã có lỗi ở dòng 217 của `PaymentJdbcRepository`”: bộc lộ chi tiết triển khai không giúp khách hàng.
-- “Lỗi do bạn nhập sai” khi vấn đề thực ra ở máy chủ: thiếu chính xác và gây mất tin tưởng.
-- “Đặt hàng thất bại” khi chỉ biết phía đối tác không trả lời: dễ dẫn tới thao tác trùng.
+- "Error", "Failed", "Unknown exception": does not tell the recipient what to do.
+- "Error at line 217 of `PaymentJdbcRepository`": leaks implementation details unhelpful to customers.
+- "Error due to your invalid input" when the fault is actually on the server: inaccurate and erodes trust.
+- "Order failed" when only knowing the partner did not respond: easily leads to duplicate actions.
 
-Không cần mọi thông báo đều dài. Một trường hợp xác thực đơn giản có thể chỉ cần “Số lượng phải lớn hơn 0” đặt ngay cạnh ô nhập.
+Not every message needs to be long. A simple validation case can just say "Quantity must be greater than 0" right next to the input field.
 
-### 6.2. Log nội bộ cần đủ ngữ cảnh để điều tra
+### 6.2. Internal logs need enough context to investigate
 
-Thông báo trên màn hình không thay thế cho log. Đối với lỗi quan trọng, dữ liệu vận hành thường cần:
+On-screen messages do not replace logs. For significant errors, operational data typically needs:
 
-- **Thời điểm, dịch vụ và thao tác:** lỗi xảy ra ở đâu, trong bước nào.
-- **Mã loại lỗi và mức độ:** giúp tổng hợp, cảnh báo và phân loại.
-- **`correlationId` hoặc `traceId`:** kết nối các bản ghi của cùng một yêu cầu qua nhiều dịch vụ.
-- **Thông tin ngữ cảnh không nhạy cảm:** tên thành phần phụ thuộc, trạng thái trả về, thời lượng hoặc tên bước xử lý.
-- **Nguyên nhân kỹ thuật:** exception và chuỗi nguyên nhân khi thích hợp và đã kiểm tra an toàn thông tin.
+- **Timestamp, service, and operation:** where and at which step the error occurred.
+- **Error type code and severity:** supports aggregation, alerting, and categorization.
+- **`correlationId` or `traceId`:** connects records of the same request across services.
+- **Non-sensitive context:** dependency name, return status, duration, or processing step name.
+- **Technical cause:** exception and cause chain when appropriate and vetted for data safety.
 
-Ví dụ bản ghi có cấu trúc:
+Example structured log entry:
 
 ```json
 {
@@ -347,39 +347,39 @@ Ví dụ bản ghi có cấu trúc:
 }
 ```
 
-Đây là **bản ghi minh họa**, không phải log sinh ra từ đoạn code ở trên. Trong hệ thống có logging tập trung, nên dùng trường có cấu trúc thay vì ghép tất cả vào một chuỗi khó tìm kiếm.
+This is an **illustrative log entry**, not output produced by the code above. In systems with centralized logging, use structured fields rather than concatenating everything into a hard-to-search string.
 
-**Đừng ghi mọi lỗi ở mức `ERROR`.** Nhập sai dữ liệu là một trường hợp thường gặp và có thể chỉ cần thống kê; lỗi nội bộ khiến nhiều yêu cầu thất bại cần được cảnh báo phù hợp. Đặt mức log dựa trên tác động và mục đích vận hành, đồng thời hạn chế tạo hàng nghìn bản ghi giống nhau khi lưu lượng tăng.
+**Do not log every error at `ERROR` level.** Invalid user input is routine and may only need metrics; internal errors failing many requests require appropriate alerting. Set log levels based on operational impact and purpose, while limiting floods of identical log entries under traffic spikes.
 
-### 6.3. Không tiết lộ dữ liệu nhạy cảm
+### 6.3. Never expose sensitive data
 
-Nội dung gửi ra ngoài hoặc ghi log cần tránh:
+Content sent externally or written to logs must avoid:
 
-- Mật khẩu, access token, API key, mã OTP, cookie phiên;
-- Thông tin thanh toán và dữ liệu cá nhân không cần thiết cho chẩn đoán;
-- Câu truy vấn chứa dữ liệu nhạy cảm, đường dẫn nội bộ, cấu hình bí mật;
-- Stack trace, thông điệp SQL hoặc thông báo của thư viện bên ngoài chưa được kiểm tra.
+- Passwords, access tokens, API keys, OTP codes, session cookies;
+- Payment details and personal data unnecessary for diagnosis;
+- Queries containing sensitive data, internal file paths, secret configurations;
+- Unvetted stack traces, SQL messages, or third-party library error strings.
 
-Một exception có thể chứa chuỗi kết nối hoặc dữ liệu đầu vào, nên **ghi nguyên exception không mặc nhiên an toàn**. Với môi trường yêu cầu bảo vệ dữ liệu, cần áp dụng quy tắc lọc, che dữ liệu và kiểm soát quyền đọc log. Khi có thể, ghi định danh kỹ thuật đã được phép sử dụng để liên kết sự kiện thay vì ghi toàn bộ nội dung yêu cầu.
+An exception message can contain connection strings or input values, so **logging raw exceptions is not safe by default**. In environments requiring data protection, apply filtering rules, masking, and log access controls. When possible, log approved technical identifiers to correlate events instead of logging full request payloads.
 
-`correlationId` cũng cần được **tạo hoặc xác thực tại lớp hạ tầng đáng tin cậy**, có định dạng và giới hạn độ dài. Không ghi thẳng một chuỗi không kiểm soát từ header do client gửi vào log, vì dữ liệu có thể gây nhầm lẫn hoặc làm hỏng định dạng log.
+`correlationId` must also be **generated or validated at a trusted infrastructure layer**, with strict format and length limits. Never write an unchecked client-supplied header string straight into logs, as untrusted input can cause confusion or log injection.
 
-## 7. Giữ nguyên nguyên nhân, tránh nuốt lỗi
+## 7. Preserving Cause, Avoiding Swallowed Errors
 
-Một thông báo hữu ích cần được tạo ở đúng cấp độ. Ví dụ, lớp repository biết kết nối bị timeout nhưng không hiểu người dùng nên giảm số lượng hàng hay đăng nhập lại. Lớp API biết ngữ cảnh thao tác và cách giao tiếp với client, nhưng có thể không biết chi tiết JDBC.
+A helpful message must be constructed at the right level. For example, the repository layer knows a connection timed out, yet does not know whether the user should reduce item quantity or sign in again. The API layer knows the operation context and how to communicate with the client, though it may not know JDBC specifics.
 
-Luồng xử lý lỗi nên giữ nguyên nhân qua các tầng cần thiết:
+The error-handling flow should preserve the cause across the necessary layers:
 
 ```mermaid
 flowchart TD
-    A[Hạ tầng gặp lỗi timeout] --> B[Adapter chuyển thành lỗi kho tạm thời]
-    B --> C[Service nghiệp vụ truyền lỗi phù hợp]
-    C --> D[API chuyển thành mã lỗi và thông báo an toàn]
-    D --> E[Client hướng dẫn người dùng]
-    D --> F[Log và trace phục vụ điều tra]
+    A[Infrastructure hits timeout] --> B[Adapter translates to temporary inventory error]
+    B --> C[Business service propagates appropriate error]
+    C --> D[API maps to error code and safe message]
+    D --> E[Client guides the user]
+    D --> F[Logs and traces support investigation]
 ```
 
-Trong Java, khi chuyển lỗi ở một tầng, có thể **giữ nguyên cause** để hỗ trợ truy vết:
+In Java, when translating an error at a layer, you can **preserve the cause** for traceability:
 
 ```java
 interface RemoteInventoryClient {
@@ -406,98 +406,97 @@ final class RemoteStockAdapter implements StockService {
 }
 ```
 
-Đoạn này sử dụng `StockService` và `InventoryUnavailableException` đã định nghĩa ở mục 4.2. Interface `RemoteInventoryClient` được rút gọn để minh họa thao tác I/O có thể ném `SocketTimeoutException`. Adapter giữ nguyên `cause`, chuyển lỗi về loại mà lớp API nhận biết. Khi đi qua ranh giới API, **không trả `getMessage()` của exception hạ tầng trực tiếp cho client**. Lý do là message nội bộ không được thiết kế như hợp đồng công khai và có thể chứa chi tiết không nên tiết lộ.
+This snippet uses `StockService` and `InventoryUnavailableException` defined in section 4.2. The `RemoteInventoryClient` interface is simplified to illustrate an I/O call that can throw `SocketTimeoutException`. The adapter preserves `cause`, converting the error into a type recognized by the API layer. When crossing the API boundary, **do not return an infrastructure exception's `getMessage()` directly to clients**. Internal messages are not designed as public contracts and may contain details that must not be exposed.
 
-Cần tránh hai kiểu lỗi phổ biến:
+Avoid two common mistakes:
 
-1. **Nuốt lỗi:** `catch (Exception e) { return null; }` khiến nơi gọi không biết null là kết quả hợp lệ hay thất bại.
-2. **Bọc lỗi vô nghĩa:** ném một exception mới nhưng bỏ hết thông tin nguyên nhân, rồi chỉ ghi “System failed”, khiến việc xác định điểm phát sinh lỗi khó khăn.
+1. **Swallowing errors:** `catch (Exception e) { return null; }` leaves callers unable to tell whether `null` is a valid result or a failure.
+2. **Meaningless wrapping:** throwing a new exception while discarding all cause info and only saying "System failed," making it hard to pinpoint where the error originated.
 
-Không phải lúc nào cũng nên bắt exception. Nếu tầng hiện tại **không có cách xử lý hoặc bổ sung ngữ cảnh hữu ích**, hãy để lỗi đi tới tầng chịu trách nhiệm. Khi bắt, hãy có lý do rõ: phục hồi, chuyển sang loại lỗi thích hợp, dọn tài nguyên hoặc ánh xạ phản hồi ở biên hệ thống.
+Not every exception should be caught everywhere. If the current layer **cannot handle it or add useful context**, let the error propagate to the responsible layer. When catching, have a clear reason: recovery, translation to an appropriate error type, resource cleanup, or mapping responses at the system boundary.
 
-## 8. Thiết kế thông báo phù hợp bối cảnh vận hành
+## 8. Designing Messages Fitted to Operational Context
 
-Một sản phẩm có thể có nhiều kênh nhận lỗi: biểu mẫu web, ứng dụng di động, API cho đối tác và công cụ nội bộ. Cùng một `code` có thể được hiển thị với cách diễn đạt khác nhau:
+A product may have multiple error-receiving channels: web forms, mobile apps, partner APIs, and internal tools. The same `code` can be presented with different wording:
 
-| Kênh | Cách thể hiện thích hợp |
+| Channel | Appropriate presentation |
 | --- | --- |
-| **Biểu mẫu web** | Thông báo ngay bên cạnh trường sai; giữ nguyên dữ liệu hợp lệ |
-| **Ứng dụng di động** | Diễn đạt ngắn và nút hành động cụ thể nếu có |
-| **API tích hợp** | HTTP status, mã lỗi ổn định, cấu trúc dữ liệu nhất quán và tài liệu xử lý |
-| **Công cụ hỗ trợ khách hàng** | Mã yêu cầu, trạng thái xử lý, thông tin cần kiểm tra, quyền truy cập phù hợp |
-| **Hệ thống giám sát** | Sự kiện có thể tổng hợp, biểu đồ tỷ lệ lỗi và cảnh báo theo mức độ ảnh hưởng |
+| **Web form** | Inline message next to the invalid field; preserve valid input |
+| **Mobile app** | Concise phrasing and concrete action button when available |
+| **Integration API** | HTTP status, stable error code, consistent payload structure, and handling docs |
+| **Customer support tool** | Request ID, processing status, verification details, proper access controls |
+| **Monitoring system** | Aggregatable events, error-rate charts, and impact-based alerts |
 
-Đừng lạm dụng thông báo lỗi kỹ thuật trong giao diện. Người dùng cuối không cần biết tên exception hoặc tầng kiến trúc. Nhưng cũng đừng làm chúng quá chung chung tới mức đội hỗ trợ chỉ có thể yêu cầu “Bạn thử lại xem”.
+Do not overuse technical error jargon in user interfaces. End users do not need to know exception names or architectural layers. At the same time, do not make messages so generic that support staff can only say "Try again."
 
-**Khả năng đọc và bảo trì:** Đặt quy tắc ánh xạ lỗi tại một số vị trí nhất quán, chẳng hạn controller advice hoặc error mapper, giúp tránh mỗi endpoint tự đặt chuỗi lỗi khác nhau. Hợp đồng lỗi cần có phiên bản hoặc nguyên tắc tương thích nếu hệ thống có nhiều client.
+**Readability and maintainability:** Placing error-mapping rules in a few consistent places—such as a controller advice or error mapper—prevents every endpoint from inventing its own error strings. Error contracts need versioning or compatibility rules when a system serves multiple clients.
 
-**Độ tin cậy:** Theo dõi tỷ lệ từng mã lỗi giúp phát hiện vấn đề. Ví dụ, tỷ lệ `INVENTORY_TEMPORARILY_UNAVAILABLE` đột ngột tăng có thể phản ánh lỗi phụ thuộc; tỷ lệ `INVALID_REQUEST` tăng sau khi cập nhật giao diện có thể phản ánh client đang gửi dữ liệu sai. Tuy nhiên, dữ liệu quan sát được cần đi kèm ngữ cảnh trước khi kết luận nguyên nhân.
+**Reliability:** Monitoring rates per error code helps spot problems. For example, a sudden spike in `INVENTORY_TEMPORARILY_UNAVAILABLE` can indicate a dependency outage; a jump in `INVALID_REQUEST` after a UI release can indicate the client is sending malformed data. Still, observed metrics require context before jumping to conclusions.
 
-**Khả năng phục hồi:** Có những lỗi nên được xử lý tự động bằng retry, circuit breaker hoặc fallback; có những lỗi cần người dùng sửa. Thông báo phải phản ánh **chiến lược xử lý thực tế đã hỗ trợ**, không chỉ liệt kê hành động nghe có vẻ tích cực.
+**Recoverability:** Some errors should be handled automatically via retries, circuit breakers, or fallbacks; others require user correction. Messages must reflect **the actual handling strategy supported**, not merely list optimistic-sounding actions.
 
-## 9. Checklist review cho một thông báo lỗi
+## 9. Review Checklist for an Error Message
 
-Khi code review, kiểm tra theo thứ tự:
+During code review, check in order:
 
-1. **Có phân biệt được loại lỗi không?** Client và người vận hành có nhận ra lỗi đầu vào, nghiệp vụ, hạ tầng hay lỗi ngoài dự kiến?
-2. **Lời nhắn có đúng sự thật không?** Có khẳng định quá mức khi kết quả thực tế chưa xác định?
-3. **Hành động tiếp theo có khả thi và an toàn không?** Người dùng có thể sửa gì? Retry có thể gây trùng giao dịch không?
-4. **Phản hồi có hợp đồng ổn định không?** `code`, HTTP status và các trường dữ liệu có ý nghĩa nhất quán?
-5. **Có thể truy vết không?** Có mã yêu cầu và bản ghi nội bộ đủ thông tin để tìm nguyên nhân?
-6. **Có bảo vệ dữ liệu không?** Có vô tình lộ stack trace, cấu hình, bí mật hoặc thông tin cá nhân?
-7. **Có kiểm thử các đường lỗi quan trọng không?** Kiểm thử giá trị biên, dữ liệu sai, timeout, trạng thái xung đột và lỗi bất ngờ theo mức rủi ro?
-8. **Có dễ thay đổi không?** Khi điều chỉnh câu chữ hoặc bổ sung bản dịch, client có tiếp tục xử lý đúng dựa trên mã lỗi?
+1. **Can the error type be distinguished?** Can clients and operators tell input, business, infrastructure, and unexpected errors apart?
+2. **Is the wording truthful?** Does it overclaim when the actual outcome is undetermined?
+3. **Is the next action feasible and safe?** What can the user fix? Could retrying cause duplicate transactions?
+4. **Does the response have a stable contract?** Do `code`, HTTP status, and payload fields carry consistent meaning?
+5. **Is it traceable?** Are there request IDs and internal records with enough detail to find the root cause?
+6. **Is data protected?** Could it accidentally leak stack traces, configs, secrets, or personal data?
+7. **Are critical error paths tested?** Do tests cover boundary values, invalid data, timeouts, conflicting states, and unexpected errors per risk level?
+8. **Is it easy to change?** When rewording text or adding translations, will clients keep working properly based on error codes?
 
-### Một tình huống để thảo luận
+### A scenario to discuss
 
-Một API thanh toán nhận yêu cầu, gửi tới nhà cung cấp và bị timeout trước khi nhận phản hồi. Mã hiện tại trả:
+A payment API receives a request, forwards it to a provider, and times out before receiving a response. The current code returns:
 
 ```json
 {
   "code": "PAYMENT_FAILED",
-  "message": "Thanh toán thất bại. Hãy bấm thanh toán lại."
+  "message": "Payment failed. Click to pay again."
 }
 ```
 
-**Vấn đề là gì?** Timeout không chứng minh nhà cung cấp chưa xử lý giao dịch. Nếu client làm theo thông báo, khách có nguy cơ gửi yêu cầu thanh toán thêm lần nữa. Cần xác định trạng thái bằng mã giao dịch hoặc cơ chế xác nhận được hệ thống hỗ trợ, đồng thời thiết kế idempotency nếu cho phép retry.
+**What is the problem?** A timeout does not prove the provider has not processed the transaction. If the client follows the message, the customer risks submitting another payment request. You must determine status via a transaction ID or supported verification mechanism, and design idempotency if retries are allowed.
 
-Một phản hồi thận trọng hơn có thể là:
+A more cautious response could be:
 
 ```json
 {
   "code": "PAYMENT_STATUS_UNKNOWN",
-  "message": "Chưa xác nhận được kết quả thanh toán. Vui lòng kiểm tra lịch sử giao dịch trước khi thử lại.",
+  "message": "Unable to confirm payment outcome yet. Please check your transaction history before retrying.",
   "correlationId": "req-8b91"
 }
 ```
 
-Phản hồi này chỉ an toàn về mặt thông tin; **nó không thay thế cơ chế xác minh giao dịch**. Cách xử lý đầy đủ còn phụ thuộc vào hợp đồng của nhà cung cấp thanh toán và kiến trúc hệ thống.
+This response is only informationally safe; **it does not replace a transaction verification mechanism**. Complete handling also depends on the payment provider's contract and system architecture.
 
-## 10. Tự kiểm tra hiểu bài
+## 10. Self-Check Questions
 
-**Câu 1.** Vì sao không nên trả trực tiếp `SQLException.getMessage()` cho người dùng?
+**Question 1.** Why should `SQLException.getMessage()` not be returned directly to users?
 
-*Gợi ý:* Thông điệp của thư viện có thể chứa cấu trúc hoặc dữ liệu nội bộ, không đảm bảo ổn định và thường không chỉ ra hành động phù hợp cho người dùng. Thông tin cần thiết nên được ghi an toàn ở kênh vận hành và ánh xạ sang mã lỗi công khai.
+*Hint:* Library messages can contain internal structure or data, are not guaranteed to be stable, and rarely indicate an appropriate user action. Necessary diagnostics should be logged safely on the operational channel and mapped to a public error code.
 
-**Câu 2.** Một API trả `400` cùng thông báo “Có lỗi xảy ra”. Người dùng vẫn không biết trường nào sai. Cần cải thiện gì?
+**Question 2.** An API returns `400` with the message "An error occurred". The user still does not know which field is wrong. What needs improvement?
 
-*Gợi ý:* Nêu quy tắc bị vi phạm, trường liên quan khi được phép chia sẻ, và cách sửa; cung cấp mã lỗi ổn định để client xử lý. `400` chỉ là phân loại HTTP, chưa đủ cho trải nghiệm người dùng.
+*Hint:* State the violated rule, the relevant field when shareable, and how to fix it; provide a stable error code for clients to handle. `400` is only an HTTP classification and insufficient for user experience.
 
-**Câu 3.** Tại sao `correlationId` hữu ích nhưng không nên cho phép client gửi tùy ý rồi ghi nguyên văn?
+**Question 3.** Why is `correlationId` useful, yet why should clients not be allowed to pass arbitrary strings that get logged verbatim?
 
-*Gợi ý:* Nó giúp nối phản hồi với log/trace. Giá trị không kiểm soát có thể gây nhiễu hoặc tấn công định dạng log, nên được tạo hoặc chuẩn hóa tại ranh giới tin cậy.
+*Hint:* It links responses to logs/traces. Uncontrolled values can cause confusion or log-format injection attacks, so it should be generated or normalized at a trust boundary.
 
-**Câu 4.** Khi hệ thống kho timeout, nên trả ngay “Không đủ hàng” hay “Chưa thể xác nhận yêu cầu”?
+**Question 4.** When the inventory system times out, should the response immediately say "Out of stock" or "Unable to confirm request yet"?
 
-*Gợi ý:* Trả thông báo phản ánh điều đã biết: timeout cho thấy thiếu xác nhận, không chứng minh hết hàng. Hướng dẫn kiểm tra trạng thái và chỉ retry nếu thiết kế bảo đảm an toàn.
+*Hint:* Return a message reflecting what is actually known: a timeout indicates missing confirmation, not proof of out-of-stock. Guide status checking and retry only if the design ensures safety.
 
-**Câu 5.** Vì sao kiểm thử chỉ xác nhận thông điệp chứa một câu chữ cố định có thể chưa đủ?
+**Question 5.** Why might tests that only assert a message contains a fixed phrase be insufficient?
 
-*Gợi ý:* Cần kiểm tra mã lỗi ổn định, trạng thái, dữ liệu hướng dẫn cần thiết và hành vi tại biên. Chuỗi diễn đạt có thể đổi theo ngôn ngữ; client nên dựa vào `code` thay vì phân tích `message`.
+*Hint:* You should verify stable error codes, statuses, required guidance fields, and boundary behavior. Text phrasing can change across languages; clients should rely on `code` rather than parsing `message`.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Thông báo lỗi tốt là một phần của thiết kế độ tin cậy.** Nó mô tả đúng trạng thái đã biết, giúp đúng đối tượng chọn bước xử lý phù hợp, cung cấp dấu vết để điều tra và không làm lộ dữ liệu nhạy cảm. Trong Java, hãy phân loại lỗi ở các tầng có đủ ngữ cảnh, giữ nguyên nhân kỹ thuật khi cần, và ánh xạ lỗi tại biên API sang hợp đồng ổn định, dễ kiểm thử.
+**Good error messages are part of reliability design.** They accurately describe known state, help the right audience choose the proper next step, provide trails for investigation, and never leak sensitive data. In Java, classify errors at layers with sufficient context, preserve technical causes when needed, and map errors at the API boundary to a stable, testable contract.
 
-Thông báo lỗi đủ rõ không tự ngăn được mọi sự cố, nhưng giúp người dùng không hành động sai, giúp nhóm vận hành tìm nguyên nhân nhanh hơn và giúp mã nguồn **đáng tin cậy, dễ hiểu, dễ thay đổi** khi hệ thống phát triển.
-
+Actionable error messages do not prevent every outage on their own, but they keep users from taking harmful actions, help operations find causes faster, and keep source code **reliable, understandable, and easy to change** as the system grows.

@@ -1,28 +1,28 @@
-# URL fragment trong navigation: cơ chế hoạt động, giới hạn và bảo mật
+# URL Fragment in Navigation: How It Works, Limits, and Security
 
-## 1. URL fragment là gì, và vì sao liên quan đến bảo mật trình duyệt?
+## 1. What Is a URL Fragment, and Why Does It Matter for Browser Security?
 
-Trong URL `https://shop.example.test/products/42#reviews`, phần `#reviews` được gọi là **URL fragment** (fragment identifier). Nó xuất hiện sau dấu `#` đầu tiên được dùng làm ký tự phân cách fragment và thường chỉ **một vị trí, một phần tài liệu hoặc một trạng thái được diễn giải ở phía client**.
+In the URL `https://shop.example.test/products/42#reviews`, the `#reviews` part is called the **URL fragment** (fragment identifier). It appears after the first `#` used as the fragment delimiter and typically denotes **a position, a document section, or client-side interpreted state**.
 
-Đây là thành phần quen thuộc của hành vi **navigation**: nhấp vào mục lục để cuộn tới một tiêu đề, mở tab bằng đường dẫn có `#tab=details`, hoặc dùng `#/orders` trong ứng dụng một trang (single-page application, SPA). Điểm bảo mật quan trọng là **fragment không thuộc định danh origin và không được gửi trong HTTP request-target thông thường**. Tuy nhiên, fragment vẫn hiện diện ở phía trình duyệt, có thể được JavaScript đọc, thay đổi và đôi khi chuyển thành request mới.
+It is a familiar part of **navigation** behavior: clicking a table of contents link to scroll to a heading, opening a tab via `#tab=details`, or using `#/orders` in a single-page application (SPA). The key security point is that **fragments are not part of the origin identifier and are not sent in standard HTTP request-targets**. Nevertheless, fragments remain present in the browser, can be read and modified by JavaScript, and can sometimes be turned into new requests.
 
-Bài học nằm trong chương **Navigation** của module `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`, tập trung vào **URL fragment** ở ranh giới giữa URL, trình duyệt, DOM, lịch sử điều hướng và ứng dụng web. Hiểu đúng ranh giới này hỗ trợ phân tích Same-Origin Policy (SOP), CORS, cookie; đồng thời tránh lỗi DOM XSS, luồng chuyển hướng không an toàn, rò rỉ token, sai sót xác thực và giao diện dễ bị lợi dụng.
+This lesson sits in the **Navigation** chapter of the `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` module, focusing on the **URL fragment** at the boundary between URLs, the browser, the DOM, navigation history, and web applications. Understanding this boundary properly supports analyzing Same-Origin Policy (SOP), CORS, and cookies, while helping avoid DOM XSS, unsafe redirect flows, token leakage, authentication flaws, and exploitable UI states.
 
-### Mục tiêu
+### Objectives
 
-Hoàn thành bài này, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Nhận diện fragment trong URL và phân biệt nó với path, query, origin.
-2. Giải thích tại sao fragment không được gửi trong HTTP request-target, nhưng vẫn có thể xuất hiện ở JavaScript và các hệ thống nhận dữ liệu do client chuyển tiếp.
-3. So sánh điều hướng tới `#id`, hash routing và History API.
-4. Dùng `location.hash`, `URL.hash`, `hashchange`, `history.pushState` và `history.replaceState` đúng mục đích.
-5. Xác định fragment là **dữ liệu không tin cậy**, có thể trở thành nguồn DOM XSS hoặc open redirect nếu xử lý sai.
-6. Thiết kế cách sử dụng fragment tránh chứa bí mật và không coi fragment là cơ chế phân quyền.
-7. Kiểm chứng hành vi bằng DevTools trong môi trường do mình kiểm soát.
+1. Identify the fragment in a URL and distinguish it from path, query, and origin.
+2. Explain why fragments are not sent in the HTTP request-target, yet can still reach JavaScript and systems receiving client-forwarded data.
+3. Compare navigating to `#id`, hash routing, and the History API.
+4. Use `location.hash`, `URL.hash`, `hashchange`, `history.pushState`, and `history.replaceState` for their intended purposes.
+5. Recognize fragments as **untrusted data** capable of becoming a DOM XSS or open redirect source if mishandled.
+6. Design fragment usage that avoids storing secrets and never treats fragments as authorization.
+7. Verify behavior using DevTools in a self-controlled environment.
 
-## 2. Fragment nằm ở đâu trong URL?
+## 2. Where Does the Fragment Sit in a URL?
 
-Ví dụ:
+Example:
 
 ~~~text
 https://shop.example.test:8443/docs/guide?lang=vi#installation
@@ -30,139 +30,139 @@ https://shop.example.test:8443/docs/guide?lang=vi#installation
     scheme           host       port   path       query    fragment
 ~~~
 
-Về mặt cú pháp, fragment bắt đầu sau dấu `#` phân cách. Bản thân dấu `#` là **delimiter**, không thuộc nội dung fragment.
+Syntactically, the fragment begins after the `#` delimiter. The `#` character itself is a **delimiter**, not part of the fragment value.
 
-| Thành phần | Giá trị trong ví dụ | Có thuộc origin? | Vai trò |
+| Component | Value in Example | Part of Origin? | Role |
 | --- | --- | --- | --- |
-| Scheme | `https` | **Có** | Giao thức URL. |
-| Host | `shop.example.test` | **Có** | Host được URL tham chiếu. |
-| Port | `8443` | **Có** | Cổng khác mặc định. |
-| Path | `/docs/guide` | Không | Đường dẫn tài nguyên trên origin. |
-| Query | `lang=vi` | Không | Thông số của tài nguyên/ứng dụng. |
-| Fragment | `installation` | **Không** | Phần hoặc trạng thái được xử lý phía client. |
+| Scheme | `https` | **Yes** | URL protocol. |
+| Host | `shop.example.test` | **Yes** | Host referenced by the URL. |
+| Port | `8443` | **Yes** | Non-default port. |
+| Path | `/docs/guide` | No | Resource path on the origin. |
+| Query | `lang=vi` | No | Resource/application parameters. |
+| Fragment | `installation` | **No** | Client-processed section or state. |
 
-Với HTTP(S), **origin = (scheme, host, port)**. Vì vậy hai URL sau **cùng origin**, dù fragment khác nhau:
+For HTTP(S), **origin = (scheme, host, port)**. Therefore, the following two URLs are **same-origin**, even though their fragments differ:
 
 ~~~text
 https://shop.example.test/account#profile
 https://shop.example.test/account#security
 ~~~
 
-Và hai URL sau **khác origin**, dù fragment giống nhau:
+And these two URLs are **cross-origin**, even though their fragments are identical:
 
 ~~~text
 https://shop.example.test/account#profile
 https://admin.example.test/account#profile
 ~~~
 
-### 2.1. Dấu `#` và chuỗi `%23` không giống nhau
+### 2.1. `#` and `%23` Are Not the Same
 
-Dấu `#` phân cách fragment **chỉ khi nó là ký tự phân cách chưa được mã hóa** trong cú pháp URL. Chuỗi `%23` là cách percent-encode dấu `#`, có thể nằm trong path, query hoặc fragment mà không tự tạo ra delimiter mới.
+`#` acts as a fragment delimiter **only when it appears as an unencoded separator** in URL syntax. `%23` is the percent-encoded form of `#`, which can appear inside a path, query, or fragment without introducing a new delimiter.
 
-So sánh:
+Compare:
 
 ~~~text
 https://example.test/search?q=a%23b
 https://example.test/search?q=a#b
 ~~~
 
-- URL thứ nhất có query `q=a%23b`, **không có fragment**.
-- URL thứ hai có query `q=a` và fragment `b`.
+- The first URL has query `q=a%23b` and **no fragment**.
+- The second URL has query `q=a` and fragment `b`.
 
-Nếu ứng dụng ghép chuỗi URL thủ công, nhầm lẫn này có thể khiến tham số bị cắt hoặc nội dung do người dùng kiểm soát vô tình trở thành fragment. Sử dụng `URL` và `URLSearchParams` để tạo/đọc URL sẽ giảm sai sót.
+If an application builds URLs via manual string concatenation, confusing the two can truncate parameters or turn user-controlled content into a fragment. Using `URL` and `URLSearchParams` to build and parse URLs reduces errors.
 
-### 2.2. Không coi fragment là một đoạn đường dẫn của máy chủ
+### 2.2. Do Not Treat a Fragment as a Server Path Segment
 
 ~~~text
 https://example.test/#/products/42
 ~~~
 
-Phần `/products/42` ở ví dụ này **nằm trong fragment**. Nó không phải path `/products/42` của HTTP request đến server. Máy chủ nhận URL cơ sở `/`, trừ khi JavaScript ứng dụng gửi thêm request từ nội dung hash.
+In this example, `/products/42` **sits inside the fragment**. It is not the `/products/42` path of an HTTP request to the server. The server receives the base URL `/`, unless application JavaScript explicitly sends an additional request derived from the hash.
 
-Đây là điểm thường gây lỗi khi cấu hình backend, analytics, cache hoặc phân quyền cho SPA dùng hash router.
+This is a frequent source of mistakes when configuring backends, analytics, caching, or authorization for SPAs using a hash router.
 
-## 3. Fragment được xử lý ở phía client khi tải trang
+## 3. Fragments Are Processed Client-Side on Page Load
 
-Hình dung người dùng mở:
+Imagine a user opens:
 
 ~~~text
 https://docs.example.test/guide#installation
 ~~~
 
-Luồng xử lý cơ bản:
+Basic processing flow:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant B as Trình duyệt
-    participant S as Máy chủ
+    participant U as User
+    participant B as Browser
+    participant S as Server
     participant D as DOM / JavaScript
-    U->>B: Mở /guide#installation
-    B->>S: GET /guide (không có #installation)
-    S-->>B: HTML của /guide
-    B->>D: Tạo tài liệu và xử lý fragment
-    D-->>B: Tìm đích điều hướng hoặc xử lý hash route
-    B-->>U: Hiển thị và cuộn / cập nhật giao diện
+    U->>B: Open /guide#installation
+    B->>S: GET /guide (without #installation)
+    S-->>B: HTML for /guide
+    B->>D: Create document and process fragment
+    D-->>B: Locate navigation target or handle hash route
+    B-->>U: Render and scroll / update UI
 ~~~
 
-Request HTTP thông thường không chứa fragment:
+Standard HTTP requests omit the fragment:
 
 ~~~http
 GET /guide HTTP/1.1
 Host: docs.example.test
 ~~~
 
-Điều này có những hệ quả thực tế:
+This has practical consequences:
 
-- Máy chủ HTTP thường **không nhận fragment trong request-target**, nên không thể dùng riêng nó để phân biệt resource `/guide#intro` và `/guide#advanced`.
-- Hai URL chỉ khác fragment có thể dùng **cùng phản hồi HTML** và cùng cache entry của tài nguyên HTTP cơ sở; hành vi hiển thị có thể khác do trình duyệt hoặc script.
-- Máy chủ có thể nhận biết fragment **gián tiếp** nếu JavaScript cố ý gửi nó trong body/query/header của một request khác.
-- Việc fragment không gửi trong HTTP request-target **không biến nó thành bí mật**: mã chạy trên trang vẫn có thể đọc nó.
-- Trong HTTP `Referer` thông thường, fragment được loại bỏ trước khi đưa vào header. Điều này không ngăn JavaScript, analytics, nội dung được chia sẻ hoặc trình duyệt mở rộng thu thập fragment bằng con đường khác.
+- HTTP servers generally **do not receive fragments in the request-target**, so they cannot rely on the fragment alone to distinguish `/guide#intro` from `/guide#advanced`.
+- Two URLs differing only by fragment can share the **same HTML response** and base HTTP cache entry; visible behavior may differ due to the browser or scripts.
+- Servers can learn about fragments **indirectly** if JavaScript deliberately forwards them in the body, query, or headers of another request.
+- Omitting the fragment from the HTTP request-target **does not make it a secret**: code running on the page can still read it.
+- In standard HTTP `Referer` headers, fragments are stripped before sending. This does not stop JavaScript, analytics, shared links, or browser extensions from capturing fragments via other channels.
 
-### 3.1. Tải trang mới khác với đổi fragment trên cùng trang
+### 3.1. Loading a New Page vs. Changing the Fragment on the Same Page
 
-Nếu người dùng điều hướng từ `https://docs.example.test/home` sang `https://docs.example.test/guide#installation`, trình duyệt có thể tải tài liệu `/guide` từ mạng hoặc cache như một navigation mới, rồi xử lý fragment.
+If a user navigates from `https://docs.example.test/home` to `https://docs.example.test/guide#installation`, the browser may load `/guide` from the network or cache as a new navigation and then process the fragment.
 
-Nếu đã ở `https://docs.example.test/guide#intro` và chỉ đổi thành `https://docs.example.test/guide#installation`, đây thường là **same-document navigation**. Trình duyệt có thể thêm mục vào lịch sử, cập nhật điểm cuộn hoặc thông báo sự kiện liên quan mà không tải lại HTML `/guide`.
+If already on `https://docs.example.test/guide#intro` and changing only to `https://docs.example.test/guide#installation`, this is normally a **same-document navigation**. The browser can add a history entry, update scroll position, or fire relevant events without reloading the HTML for `/guide`.
 
-Tuy vậy, **ứng dụng JavaScript có thể tự tạo request mạng** khi hash thay đổi. Do đó quan sát thêm request trong Network không chứng minh fragment đã được trình duyệt gửi trực tiếp trong request-target.
+However, **JavaScript apps can trigger their own network requests** when the hash changes. Thus, observing extra requests in Network does not prove the browser sent the fragment directly in the request-target.
 
-## 4. Những cách sử dụng fragment thường gặp
+## 4. Common Uses of Fragments
 
-| Dạng URL | Người xử lý chính | Ý nghĩa |
+| URL Pattern | Primary Handler | Meaning |
 | --- | --- | --- |
-| `/docs#install` | Trình duyệt | Đi tới phần tử có `id="install"` hoặc một đích điều hướng tương ứng. |
-| `/docs#chapter-3` | Trình duyệt | Điều hướng trong tài liệu dài. |
-| `/#/products/42` | JavaScript hash router | Tuyến phía client, không phải path của request ban đầu. |
-| `/#tab=reviews` | JavaScript ứng dụng | Chọn tab hoặc trạng thái hiển thị. |
-| `/#section?filter=active` | JavaScript ứng dụng | Quy ước riêng của ứng dụng; browser không mặc định phân tích thành query của server. |
-| `/article#:~:text=browser%20security` | Trình duyệt hỗ trợ text fragments | Chỉ định đoạn văn bản để điều hướng/đánh dấu theo cơ chế riêng của trình duyệt. |
+| `/docs#install` | Browser | Navigates to the element with `id="install"` or a matching navigation target. |
+| `/docs#chapter-3` | Browser | Navigates within a long document. |
+| `/#/products/42` | JavaScript hash router | Client-side route, not the initial HTTP request path. |
+| `/#tab=reviews` | Application JavaScript | Selects a UI tab or view state. |
+| `/#section?filter=active` | Application JavaScript | App-specific convention; browsers do not parse it as a server query by default. |
+| `/article#:~:text=browser%20security` | Browsers supporting text fragments | Identifies a text snippet to scroll to/highlight via a browser-specific mechanism. |
 
-Các ứng dụng có thể tự định nghĩa cấu trúc fragment. Trình duyệt **không** mặc định hiểu `#/orders` là đường dẫn API, `#token=...` là dữ liệu xác thực, hoặc `#tab=...` là trạng thái an toàn.
+Applications can define their own fragment syntax. Browsers do **not** inherently interpret `#/orders` as an API path, `#token=...` as authentication data, or `#tab=...` as trusted state.
 
-### 4.1. Anchor navigation truyền thống
+### 4.1. Traditional Anchor Navigation
 
 HTML:
 
 ~~~html
-<nav aria-label="Mục lục">
-  <a href="#overview">Tổng quan</a>
-  <a href="#examples">Ví dụ</a>
+<nav aria-label="Table of contents">
+  <a href="#overview">Overview</a>
+  <a href="#examples">Examples</a>
 </nav>
 
 <section id="overview">
-  <h2>Tổng quan</h2>
-  <p>Đây là phần giới thiệu.</p>
+  <h2>Overview</h2>
+  <p>This is the introduction.</p>
 </section>
 
 <section id="examples">
-  <h2>Ví dụ</h2>
-  <p>Đây là phần minh họa.</p>
+  <h2>Examples</h2>
+  <p>This is the demonstration section.</p>
 </section>
 ~~~
 
-Khi nhấp `href="#examples"`, browser thường điều hướng tới phần tử đích. Một selector CSS có thể áp dụng cho phần tử được đánh dấu làm target:
+When clicking `href="#examples"`, the browser normally navigates to the target element. A CSS selector can style the targeted element:
 
 ~~~css
 :target {
@@ -171,26 +171,26 @@ Khi nhấp `href="#examples"`, browser thường điều hướng tới phần t
 }
 ~~~
 
-`:target` là một cơ chế tạo trạng thái giao diện dựa trên fragment. Nó hữu ích cho mục lục, nhưng không phải chính sách phân quyền và không được dùng làm căn cứ duy nhất cho thao tác nhạy cảm.
+`:target` is a mechanism for creating fragment-driven UI states. It is useful for tables of contents, yet it is not an authorization policy and must never be used as the sole basis for sensitive actions.
 
-### 4.2. Hash routing trong SPA
+### 4.2. Hash Routing in SPAs
 
-Một SPA có thể dùng:
+An SPA might use:
 
 ~~~text
 https://app.example.test/#/dashboard
 https://app.example.test/#/settings
 ~~~
 
-Browser vẫn yêu cầu tài liệu `/` từ server khi mở trang. JavaScript đọc fragment rồi quyết định hiển thị màn hình nào.
+The browser still requests `/` from the server when opening the page. JavaScript reads the fragment and decides which view to display.
 
-Ưu điểm của hash routing: ứng dụng có thể chọn màn hình phía client mà không yêu cầu backend trả trang HTML ở từng path khi tải trực tiếp.
+Advantage of hash routing: the app can select client-side views without requiring the backend to serve HTML at every path on direct loads.
 
-Giới hạn: **route ẩn trong fragment không phải bảo vệ máy chủ**. Một ứng dụng hiển thị `#/admin` phải kiểm tra quyền quản trị ở backend đối với mọi dữ liệu/hành động, ngay cả nếu giao diện cố gắng ẩn route khỏi người dùng không có quyền.
+Limitation: **hiding a route in a fragment is not server-side protection**. An app displaying `#/admin` must enforce admin authorization on the backend for all data and actions, even if the UI hides the route from unprivileged users.
 
-## 5. Đọc và thay đổi fragment bằng JavaScript
+## 5. Reading and Modifying Fragments via JavaScript
 
-Web API cung cấp nhiều cách đọc URL. Ví dụ:
+Web APIs provide several ways to read URLs. Example:
 
 ~~~js
 const current = new URL(
@@ -207,51 +207,51 @@ console.log(current.href);
 // "https://shop.example.test/catalog?q=tablet#details"
 ~~~
 
-Trên tài liệu hiện tại:
+On the current document:
 
 ~~~js
-console.log(window.location.hash); // Ví dụ "#reviews"
-console.log(window.location.href); // Toàn bộ URL (với fragment thông thường)
+console.log(window.location.hash); // e.g. "#reviews"
+console.log(window.location.href); // Full URL (with standard fragment)
 ~~~
 
-Điểm dễ nhầm:
+Common pitfalls:
 
-- `URL.hash` và `location.hash` thường bắt đầu bằng `#` nếu có fragment không rỗng.
-- Ký tự percent-encoded có thể được giữ dưới dạng mã hóa khi đọc `hash`; **đừng giả định** đây là chuỗi đã được decode cho mọi ký tự.
-- Giá trị `hash === ""` không đủ để phân biệt chắc chắn URL **không có dấu #** với URL có fragment rỗng `#`; nếu việc này thực sự cần cho thiết kế, phải kiểm tra bằng API/quy tắc phù hợp.
-- `location.hash` là **dữ liệu do URL cung cấp**, có thể do người khác đặt trong liên kết gửi cho người dùng.
+- `URL.hash` and `location.hash` usually begin with `#` if a non-empty fragment is present.
+- Percent-encoded characters may remain encoded when reading `hash`; **do not assume** it is decoded for all characters.
+- `hash === ""` alone cannot reliably distinguish a URL **with no `#`** from one ending with an empty fragment `#`; if that distinction truly matters by design, check with appropriate APIs/rules.
+- `location.hash` is **URL-supplied data** that someone else may have set in a link sent to the user.
 
-### 5.1. Decode phải có giới hạn và xử lý lỗi
+### 5.1. Decoding Must Enforce Bounds and Error Handling
 
-Một ứng dụng có thể muốn chuyển fragment encoded thành văn bản:
+An app might want to convert an encoded fragment into text:
 
 ~~~js
 function readFragment(maxLength = 200) {
   const raw = window.location.hash.slice(1);
 
   if (raw.length > maxLength) {
-    return { ok: false, reason: "Fragment quá dài" };
+    return { ok: false, reason: "Fragment too long" };
   }
 
   try {
     return { ok: true, value: decodeURIComponent(raw) };
   } catch {
-    return { ok: false, reason: "Percent encoding không hợp lệ" };
+    return { ok: false, reason: "Invalid percent encoding" };
   }
 }
 ~~~
 
-Đây chỉ là bước đọc dữ liệu an toàn hơn trước khi xử lý. **Decode không phải sanitize và không bảo đảm dữ liệu an toàn để chèn vào HTML**. Với cú pháp route phức tạp, cần parser/validator theo định dạng ứng dụng đã định nghĩa.
+This only makes reading data safer before processing. **Decoding is not sanitization and does not make data safe to insert into HTML.** For complex route syntaxes, use a parser/validator matching the application's defined format.
 
-### 5.2. `location.hash` có thể tạo điều hướng
+### 5.2. `location.hash` Can Trigger Navigation
 
 ~~~js
 location.hash = "examples";
 ~~~
 
-Thao tác thường tạo cùng-document navigation tới `#examples`, có thể ảnh hưởng điểm cuộn, URL hiển thị và lịch sử trang. Nó không có nghĩa máy chủ nhận `GET /page#examples`.
+This operation typically performs a same-document navigation to `#examples`, which can affect scroll position, displayed URL, and page history. It does not mean the server receives `GET /page#examples`.
 
-Nếu muốn thay đổi fragment mà **thay thế** mục lịch sử hiện tại thay vì thêm mục mới, có thể dùng History API:
+To update the fragment by **replacing** the current history entry rather than adding a new one, use the History API:
 
 ~~~js
 const next = new URL(location.href);
@@ -259,11 +259,11 @@ next.hash = "examples";
 history.replaceState(history.state, "", next);
 ~~~
 
-History API có ràng buộc **same-origin** đối với URL mới; thay fragment qua `replaceState` không tự kích hoạt `hashchange`. Cần đồng bộ giao diện ứng dụng chủ động nếu dùng kỹ thuật này.
+The History API enforces a **same-origin** constraint on the new URL; changing the fragment via `replaceState` does not automatically fire `hashchange`. Synchronize the application UI explicitly when using this technique.
 
-## 6. `hashchange` và lịch sử điều hướng
+## 6. `hashchange` and Navigation History
 
-Sự kiện `hashchange` giúp ứng dụng phản ứng với thay đổi fragment trong các điều hướng phù hợp, ví dụ người dùng nhấp anchor hoặc script gán `location.hash`:
+The `hashchange` event lets applications react to fragment changes in eligible navigations, such as clicking an anchor or assigning `location.hash`:
 
 ~~~js
 function showFragment() {
@@ -272,89 +272,89 @@ function showFragment() {
 }
 
 window.addEventListener("hashchange", (event) => {
-  console.log("Từ:", event.oldURL);
-  console.log("Đến:", event.newURL);
+  console.log("From:", event.oldURL);
+  console.log("To:", event.newURL);
   showFragment();
 });
 
 showFragment();
 ~~~
 
-`event.oldURL` và `event.newURL` là địa chỉ URL liên quan đến việc thay đổi, có thể chứa fragment. Không ghi nguyên những URL này vào log/analytics nếu ứng dụng có khả năng chứa dữ liệu riêng tư trong URL.
+`event.oldURL` and `event.newURL` are URLs associated with the change and may include fragments. Do not record these full URLs into logs or analytics if the application can hold private data in URLs.
 
-### 6.1. Những điều `hashchange` không làm
+### 6.1. What `hashchange` Does Not Do
 
-| Thao tác | Có làm thay đổi URL không? | Có tự phát `hashchange` không? | Ghi chú |
+| Action | Changes URL? | Automatically Fires `hashchange`? | Notes |
 | --- | --- | --- | --- |
-| Nhấp `<a href="#section">` tới fragment mới | Có | Thường **có** | Có thể cuộn tới phần tử đích. |
-| Gán `location.hash = "section"` | Có | Thường **có** nếu fragment thực sự đổi | Có thể tạo mục lịch sử mới. |
-| `history.pushState(state, "", "#section")` | Có | **Không** | Ứng dụng phải tự cập nhật giao diện. |
-| `history.replaceState(state, "", "#section")` | Có | **Không** | Thay mục lịch sử hiện tại. |
-| Browser Back/Forward | Có thể | Phụ thuộc bước lịch sử được duyệt | Có thể phát các sự kiện lịch sử phù hợp, gồm `popstate` và/hoặc `hashchange` theo trường hợp. |
+| Clicking `<a href="#section">` to a new fragment | Yes | Usually **yes** | May scroll to the target element. |
+| Assigning `location.hash = "section"` | Yes | Usually **yes** if the fragment actually changes | May create a new history entry. |
+| `history.pushState(state, "", "#section")` | Yes | **No** | Application must update its UI explicitly. |
+| `history.replaceState(state, "", "#section")` | Yes | **No** | Replaces the current history entry. |
+| Browser Back/Forward | Possibly | Depends on traversed history step | May fire relevant history events, including `popstate` and/or `hashchange` depending on the case. |
 
-History API có các sự kiện/nguyên tắc khác với điều hướng hash truyền thống. Nếu thiết kế SPA kết hợp `hashchange` và `popstate`, phải có **một nguồn trạng thái rõ ràng** để tránh render hai lần hoặc bỏ sót cập nhật.
+The History API follows different events and rules from traditional hash navigation. If an SPA combines `hashchange` and `popstate`, maintain **a single clear source of truth** to avoid rendering twice or missing updates.
 
-### 6.2. Điều hướng fragment ảnh hưởng trải nghiệm người dùng
+### 6.2. Fragment Navigation Affects User Experience
 
-Browser có thể cuộn, cập nhật phần tử target, lưu các mục history và phục hồi vị trí cuộn khi người dùng đi Back/Forward. Những hành vi này còn phụ thuộc trình duyệt, nội dung được tải trễ, CSS và code ứng dụng.
+Browsers can scroll, update `:target` elements, store history entries, and restore scroll positions when navigating Back/Forward. Exact behavior also depends on the browser, lazy-loaded content, CSS, and app code.
 
-Một liên kết sâu (deep link) nên đưa người dùng tới vị trí đúng, ngay cả khi JavaScript không chạy, nếu tính năng có thể thực hiện bằng anchor HTML. Nếu cần state phức tạp, cân nhắc cách đồng bộ URL và UI sao cho Back/Forward hoạt động dự đoán được.
+A deep link should bring users to the right place even when JavaScript fails to run, if the feature can be built with standard HTML anchors. When complex state is needed, synchronize the URL and UI so Back/Forward behaves predictably.
 
-## 7. Fragment có thuộc SOP, CORS hay phạm vi cookie không?
+## 7. Do Fragments Belong to SOP, CORS, or Cookie Scope?
 
-**Không**: fragment không tham gia xác định origin hoặc site. Hai URL cùng scheme/host/port nhưng khác fragment vẫn **same-origin**, dù có thể hiển thị hai trạng thái UI khác nhau.
+**No**: fragments do not participate in determining origin or site. Two URLs sharing scheme/host/port with different fragments remain **same-origin**, even if they render different UI states.
 
-| Cơ chế | Fragment ảnh hưởng thế nào? |
+| Mechanism | How Does the Fragment Affect It? |
 | --- | --- |
-| SOP | Không tạo origin mới; giới hạn DOM và các quyền cross-origin vẫn theo origin, tài liệu và chính sách khác. |
-| CORS | Server kiểm tra origin gửi request; fragment của URL request không phải thành phần trong `Origin` header. |
-| Cookie | Không có thuộc tính phạm vi cookie theo fragment; cookie xét host/domain, path, `SameSite`, `Secure` và các quy tắc khác. |
-| `localStorage`/IndexedDB | Fragment không làm đổi origin lưu trữ; các chính sách partitioning khác có thể áp dụng. |
-| CSP | Các chính sách như `script-src`, `connect-src`, `frame-ancestors` áp dụng theo vai trò riêng; fragment không thay thế chúng. |
-| Authentication/authorization | Fragment không chứng minh danh tính hoặc quyền của người dùng; server phải kiểm tra request thật. |
+| SOP | Does not create a new origin; DOM limits and cross-origin privileges still follow origin, document, and other policies. |
+| CORS | Servers check the requesting origin; a request URL's fragment is not part of the `Origin` header. |
+| Cookies | There is no fragment-based cookie scope attribute; cookies evaluate host/domain, path, `SameSite`, `Secure`, and other rules. |
+| `localStorage`/IndexedDB | Fragments do not change storage origins; other partitioning policies may apply. |
+| CSP | Directives like `script-src`, `connect-src`, and `frame-ancestors` operate in their own roles; fragments do not replace them. |
+| Authentication/authorization | Fragments do not prove user identity or permissions; servers must verify actual requests. |
 
-Ví dụ hai URL:
+Consider two URLs:
 
 ~~~text
 https://app.example.test/#/user
 https://app.example.test/#/admin
 ~~~
 
-Có **cùng origin**. Nếu frontend tự coi người có `#/admin` là admin thì đó là lỗi logic. Người dùng hoàn toàn có thể sửa fragment trong address bar mà không cần xâm phạm SOP.
+They are **same-origin**. If the frontend treats anyone visiting `#/admin` as an administrator, that is a logic flaw. Any user can edit the fragment in the address bar without violating SOP.
 
-### 7.1. Fragment không bảo vệ request đổi trạng thái
+### 7.1. Fragments Do Not Protect State-Changing Requests
 
-Fragment bản thân nó không được gửi trong HTTP request-target, nhưng ứng dụng có thể đọc fragment để chọn hành động rồi gửi API request:
+A fragment is not sent in the HTTP request-target, yet an application can read the fragment to choose an action and issue an API request:
 
 ~~~js
-// Minh họa logic cần được bảo vệ đầy đủ ở server:
+// Illustration of logic that must be fully protected on the server:
 const route = location.hash.slice(1);
 
 if (route === "/delete-account") {
-  // Tuyệt đối không tự động gọi API nguy hiểm chỉ vì URL chứa hash.
+  // Never automatically invoke a dangerous API just because the URL contains a hash.
 }
 ~~~
 
-Một liên kết do bên ngoài gửi có thể khiến người dùng mở đúng hash route này. Với API nhạy cảm, cần yêu cầu tương tác/chủ đích phù hợp, xác thực, phân quyền và chống CSRF theo phương thức xác thực. **Không được dùng fragment để miễn trừ kiểm tra CSRF.**
+An externally supplied link can cause a user to open that exact hash route. Sensitive APIs require explicit user interaction/intent, authentication, authorization, and CSRF protection suited to the authentication method. **Never use fragments to bypass CSRF checks.**
 
-## 8. Ranh giới dữ liệu không tin cậy: DOM XSS từ `location.hash`
+## 8. Untrusted Data Boundary: DOM XSS from `location.hash`
 
-Một trong những lỗi bảo mật quan trọng nhất là **DOM-based XSS**: dữ liệu từ URL được JavaScript chuyển vào API có khả năng phân tích HTML hoặc thực thi mã.
+One of the most important security flaws is **DOM-based XSS**: URL-sourced data passed by JavaScript into an API capable of parsing HTML or executing code.
 
-Ví dụ **không an toàn**:
+**Insecure** example:
 
 ~~~html
 <div id="output"></div>
 <script>
   const fragment = decodeURIComponent(location.hash.slice(1));
   document.querySelector("#output").innerHTML =
-    "Bạn đang xem: " + fragment;
+    "You are viewing: " + fragment;
 </script>
 ~~~
 
-Nguồn dữ liệu là `location.hash` do người dùng/đường dẫn bên ngoài kiểm soát. Sink nguy hiểm là `innerHTML`, nơi giá trị chuỗi có thể biến thành markup với các hành vi không mong muốn. Do fragment không đi qua request HTTP ban đầu, bộ lọc hoặc log ở máy chủ có thể không nhìn thấy đầu vào gây lỗi.
+The data source is `location.hash`, controlled by users or external links. The dangerous sink is `innerHTML`, where string values can become markup with unintended behavior. Because fragments do not travel in the initial HTTP request, server-side filters or logs may never see the malicious input.
 
-Một cách xử lý phù hợp khi chỉ hiển thị chữ:
+An appropriate approach when displaying plain text:
 
 ~~~html
 <div id="output"></div>
@@ -362,71 +362,71 @@ Một cách xử lý phù hợp khi chỉ hiển thị chữ:
   const fragment = location.hash.slice(1);
 
   document.querySelector("#output").textContent =
-    "Bạn đang xem: " + fragment;
+    "You are viewing: " + fragment;
 </script>
 ~~~
 
-`textContent` xử lý nội dung như văn bản, tránh việc trình phân tích HTML biến chuỗi đầu vào thành nút DOM/script. Nếu cần decode/validate để hiển thị chuẩn hơn, làm trước và **vẫn kết thúc ở text sink an toàn**.
+`textContent` treats content as text, preventing the HTML parser from turning input strings into DOM nodes or scripts. If decoding or validation is needed for cleaner display, perform it first and **still finish at a safe text sink**.
 
-### 8.1. Phân biệt source, transformation và sink
+### 8.1. Distinguishing Source, Transformation, and Sink
 
 ~~~mermaid
 flowchart LR
-    A["Link của người ngoài<br/>#%3C...%3E"] --> B["location.hash<br/>SOURCE"]
+    A["External link<br/>#%3C...%3E"] --> B["location.hash<br/>SOURCE"]
     B --> C["slice / decode<br/>TRANSFORMATION"]
-    C --> D{"SINK nào?"}
-    D -->| "innerHTML" | E["HTML parsing<br/>có nguy cơ DOM XSS"]
-    D -->| "textContent" | F["Hiển thị văn bản<br/>an toàn hơn"]
+    C --> D{"Which SINK?"}
+    D -->| "innerHTML" | E["HTML parsing<br/>DOM XSS risk"]
+    D -->| "textContent" | F["Text rendering<br/>safer"]
 ~~~
 
-Đừng mặc định `decodeURIComponent`, `encodeURIComponent`, escape theo ngữ cảnh sai hoặc lọc vài ký tự là đủ phòng chống XSS. An toàn phụ thuộc **ngữ cảnh đầu ra**: HTML text, HTML attribute, URL, JavaScript, CSS và DOM API có đặc tính khác nhau.
+Do not assume `decodeURIComponent`, `encodeURIComponent`, context-mismatched escaping, or stripping a few characters prevents XSS. Safety depends on the **output context**: HTML text, HTML attributes, URLs, JavaScript, CSS, and DOM APIs each have distinct semantics.
 
-Khi ứng dụng thực sự cần hiển thị HTML do người dùng cung cấp, dùng thư viện sanitize có bảo trì và chính sách cho phép cụ thể; tránh tự viết bộ lọc với regex.
+When an app genuinely needs to render user-supplied HTML, use a maintained sanitizer library with an explicit allow-policy; avoid hand-rolling regex filters.
 
-### 8.2. CSP và Trusted Types hỗ trợ thế nào?
+### 8.2. How Do CSP and Trusted Types Help?
 
-**Content Security Policy (CSP)** có thể giới hạn nguồn script và những kiểu thực thi script không mong muốn:
+**Content Security Policy (CSP)** can restrict script sources and unwanted forms of script execution:
 
 ~~~http
-Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-{NONCE_MOI_RESPONSE}'; object-src 'none'; base-uri 'none'
+Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-{PER_RESPONSE_NONCE}'; object-src 'none'; base-uri 'none'
 ~~~
 
-Nonce phải được sinh an toàn cho từng HTML response và đặt trên script hợp lệ. Chính sách thực tế cần phù hợp resource ứng dụng. CSP hỗ trợ giảm rủi ro XSS nhưng không thay thế sửa sink DOM không an toàn.
+Nonces must be securely generated per HTML response and placed on legitimate scripts. Real-world policies must match application resources. CSP helps reduce XSS risk but does not replace fixing unsafe DOM sinks.
 
-**Trusted Types** giúp hạn chế truyền string tùy ý vào một số DOM injection sink trên những trình duyệt hỗ trợ:
+**Trusted Types** restricts passing arbitrary strings into certain DOM injection sinks in supporting browsers:
 
 ~~~http
 Content-Security-Policy: require-trusted-types-for 'script'; trusted-types appSanitizer
 ~~~
 
-Ứng dụng phải định nghĩa policy đúng và **thực hiện sanitize thật** đối với HTML nếu cần. Không tạo policy chỉ để gắn nhãn “trusted” cho mọi dữ liệu từ hash. Trusted Types không được hỗ trợ giống nhau ở mọi trình duyệt; dùng `textContent`, validation và sanitize vẫn là nền tảng.
+Applications must define policies properly and **actually sanitize** HTML when required. Never create a pass-through policy that simply labels raw hash data as “trusted.” Trusted Types support varies across browsers; using `textContent`, validation, and sanitization remains foundational.
 
-### 8.3. Fragment không tự là script
+### 8.3. Fragments Are Not Inherently Executable
 
-Việc mở `https://app.example.test/#...` không tự thực thi đoạn văn bản sau `#`. Rủi ro xuất hiện khi **mã của ứng dụng** diễn giải fragment theo cách không an toàn: đưa vào `innerHTML`, tạo JavaScript động, dùng làm URL điều hướng không kiểm tra hoặc xây request có tác dụng mạnh. Phân tích đúng điểm chuyển **dữ liệu → lệnh** giúp tránh kết luận sai về trình duyệt.
+Opening `https://app.example.test/#...` does not automatically execute text after `#`. Risk emerges when **application code** interprets the fragment unsafely: assigning to `innerHTML`, generating dynamic JavaScript, using it as an unchecked navigation URL, or triggering impactful requests. Analyzing the exact **data → command** boundary avoids wrong conclusions about the browser.
 
-## 9. Hash router an toàn: parse, giới hạn và phân quyền
+## 9. Secure Hash Routers: Parsing, Constraints, and Authorization
 
-Một hash router đơn giản có thể định nghĩa duy nhất các route được phép:
+A simple hash router can define an explicit set of permitted routes:
 
 ~~~html
 <nav>
-  <a href="#/">Trang chủ</a>
-  <a href="#/products">Sản phẩm</a>
-  <a href="#/orders">Đơn hàng</a>
+  <a href="#/">Home</a>
+  <a href="#/products">Products</a>
+  <a href="#/orders">Orders</a>
 </nav>
 <h1 id="page-title"></h1>
 
 <script>
   const pages = new Map([
-    ["/", "Trang chủ"],
-    ["/products", "Sản phẩm"],
-    ["/orders", "Đơn hàng"]
+    ["/", "Home"],
+    ["/products", "Products"],
+    ["/orders", "Orders"]
   ]);
 
   function renderFromHash() {
     const route = location.hash.slice(1) || "/";
-    const title = pages.get(route) ?? "Không tìm thấy trang";
+    const title = pages.get(route) ?? "Page not found";
 
     document.querySelector("#page-title").textContent = title;
   }
@@ -436,24 +436,24 @@ Một hash router đơn giản có thể định nghĩa duy nhất các route đ
 </script>
 ~~~
 
-Mẫu này có một số đặc tính tốt:
+This pattern has several good properties:
 
-- Chỉ chấp nhận route **nằm trong allowlist**.
-- Hiển thị dữ liệu bằng `textContent`, không ép chuỗi hash thành HTML.
-- Không xem `#/orders` là chứng chỉ người dùng được xem đơn hàng.
-- Nếu cần tải danh sách đơn hàng, backend kiểm tra **đúng người sở hữu**, kể cả khi người dùng thay fragment bằng tay.
+- Accepts only routes **present in the allowlist**.
+- Renders text via `textContent`, never parsing hash strings as HTML.
+- Does not treat `#/orders` as proof the user is authorized to view orders.
+- When fetching order lists, the backend verifies **resource ownership**, even if the user manually edits the fragment.
 
-Ứng dụng thực tế cần chuẩn hóa route, giới hạn độ dài, xử lý query nội bộ fragment một cách có cấu trúc, quản lý trạng thái Back/Forward và xử lý trạng thái tải/lỗi. Với các route nhạy cảm, cần xác thực và phân quyền **trên API**, không ở parser fragment.
+Real applications must normalize routes, cap lengths, parse internal fragment queries in a structured way, manage Back/Forward state, and handle loading/error states. For sensitive routes, enforce authentication and authorization **on the API**, not in the fragment parser.
 
-### 9.1. Nếu hash chứa tham số
+### 9.1. When the Hash Contains Parameters
 
-Một số router dùng:
+Some routers use:
 
 ~~~text
 #/products?sort=price&category=book
 ~~~
 
-Đây là **chuỗi thuộc fragment**, không phải `location.search`. Nếu muốn đọc tham số, ứng dụng phải parse theo quy ước:
+This is a **string inside the fragment**, not `location.search`. To read parameters, the app must parse it by convention:
 
 ~~~js
 const raw = location.hash.slice(1);
@@ -468,11 +468,11 @@ const sort = params.get("sort");
 console.log({ route, sort });
 ~~~
 
-`URLSearchParams` giúp parse tham số, nhưng **không tự xác nhận giá trị hợp lệ**. Ví dụ `sort` chỉ nên nhận một danh sách đã xác định như `price`, `newest`. Mọi dữ liệu được đưa vào request phải được backend kiểm tra độc lập.
+`URLSearchParams` parses parameters, yet **does not validate their values**. For example, `sort` should accept only a predefined list like `price` or `newest`. All data sent into requests must be validated independently by the backend.
 
-### 9.2. Không dùng fragment làm cơ chế khóa chức năng
+### 9.2. Never Use Fragments as a Feature Lock
 
-Mã kiểu sau là thiết kế sai:
+Code like the following is broken by design:
 
 ~~~js
 if (location.hash === "#/admin") {
@@ -481,27 +481,27 @@ if (location.hash === "#/admin") {
 }
 ~~~
 
-Fragment có thể bị người dùng sửa tự do. Nếu việc “cho phép xóa người dùng” chỉ xuất phát từ biến frontend, không có bảo vệ backend thì đây là **broken access control**, không phải lỗi SOP.
+Users can edit the fragment freely. If “allowing user deletion” rests only on a frontend flag without backend enforcement, that is **broken access control**, not an SOP issue.
 
-## 10. Open redirect và điều hướng dựa trên fragment
+## 10. Open Redirects and Fragment-Based Navigation
 
-Một ứng dụng có thể dùng fragment để chọn đích đến:
+An app might use the fragment to pick a destination:
 
 ~~~text
 https://app.example.test/redirect#https://other.test/
 ~~~
 
-**Anti-pattern:** lấy trực tiếp nội dung hash làm URL điều hướng:
+**Anti-pattern:** using raw hash contents directly as a navigation URL:
 
 ~~~js
-// Không an toàn nếu cho phép fragment điều khiển đích ngoài ý muốn:
+// Insecure if fragment is allowed to steer to unintended destinations:
 const destination = decodeURIComponent(location.hash.slice(1));
 location.assign(destination);
 ~~~
 
-Trong các luồng đăng nhập, thanh toán hoặc xác nhận, cách xử lý này có thể tạo **open redirect**, phishing và làm người dùng hiểu nhầm mình vẫn đi theo ứng dụng tin cậy. Ngoài URL ngoài, còn phải thận trọng với những scheme không phù hợp như `javascript:` hoặc `data:`.
+In login, payment, or confirmation flows, this handling creates **open redirects**, phishing risks, and misleads users into thinking they remain within a trusted application. Beyond external URLs, guard against unsafe schemes like `javascript:` or `data:`.
 
-Thiết kế tốt hơn: dùng **mã định danh nội bộ** và bảng route có sẵn:
+Better design: use **internal identifiers** and a predefined route table:
 
 ~~~js
 const destinations = new Map([
@@ -518,44 +518,44 @@ if (destination) {
 }
 ~~~
 
-Nếu nghiệp vụ thực sự cần điều hướng theo URL động, dùng `new URL(value, location.origin)`, kiểm tra scheme và **origin đích chính xác**, allowlist điểm đến được tin cậy, giới hạn đường dẫn và chỉ xử lý sau xác nhận người dùng khi phù hợp. Không kiểm tra bằng `includes("example.test")` hoặc `endsWith("example.test")` trên chuỗi tùy ý.
+If business logic genuinely requires dynamic URL navigation, use `new URL(value, location.origin)`, check scheme and **exact destination origin**, allowlist trusted targets, constrain paths, and proceed only after user confirmation when appropriate. Never validate arbitrary strings with `includes("example.test")` or `endsWith("example.test")`.
 
-### 10.1. Điều hướng có thể ảnh hưởng ngữ cảnh bảo mật khác
+### 10.1. Navigation Can Affect Other Security Contexts
 
-- Điều hướng đến một URL khác có thể đổi origin tài liệu, làm thay đổi quyền đọc DOM và storage.
-- Khi mở tab/window mới tới bên không tin cậy, cân nhắc `rel="noopener"` cho liên kết `target="_blank"` để hạn chế quan hệ `window.opener` và nguy cơ tabnabbing.
-- Có thể dùng CSP `navigate-to` nơi trình duyệt hỗ trợ, nhưng không nên xem là biện pháp duy nhất hoặc được hỗ trợ đồng đều. Logic kiểm tra đích đến vẫn phải đúng ở ứng dụng.
-- Header `frame-ancestors` chống trang ngoài nhúng trang được bảo vệ; nó không giải quyết trực tiếp open redirect do fragment.
+- Navigating to another URL can change the document origin, changing DOM and storage access privileges.
+- When opening new tabs/windows to untrusted sites, use `rel="noopener"` on `target="_blank"` links to limit `window.opener` and tabnabbing risk.
+- CSP `navigate-to` may be supported in some browsers, yet should not be treated as a sole or uniformly supported control. Destination validation must remain sound in application logic.
+- The `frame-ancestors` header prevents external pages from framing a protected page; it does not directly solve fragment-driven open redirects.
 
-## 11. Bảo mật dữ liệu: fragment không phải nơi cất bí mật
+## 11. Data Security: Fragments Are Not Secret Storage
 
-Vì fragment không nằm trong HTTP request-target và thường bị loại khỏi `Referer`, đôi khi người ta lầm tưởng `#token=...` là nơi lưu token an toàn.
+Because fragments are absent from the HTTP request-target and normally stripped from `Referer`, `#token=...` is sometimes mistakenly assumed to be a safe place for tokens.
 
-Sự thật cần xét toàn bộ vòng đời dữ liệu:
+In reality, consider the entire data lifecycle:
 
-| Nơi dữ liệu có thể xuất hiện | Fragment có thể bị lộ? | Ghi chú |
+| Where Data Can Appear | Can the Fragment Be Exposed? | Notes |
 | --- | --- | --- |
-| HTTP request-target đến origin đích | **Không**, theo hành vi HTTP thông thường | Nhưng JavaScript có thể gửi nội dung fragment trong một request khác. |
-| `Referer` header thông thường | Fragment bị loại | Không được suy ra bảo mật tuyệt đối. |
-| Thanh địa chỉ, URL được copy/chia sẻ | **Có** | Người nhận liên kết thấy fragment. |
-| JavaScript cùng môi trường trang | **Có** đối với fragment thông thường | Script bên thứ ba dạng `<script src>` có thể chạy trong origin của trang và đọc hash. |
-| Browser history và trạng thái khôi phục | Có thể | Hành vi lưu trữ/đồng bộ phụ thuộc trình duyệt, thiết bị, cài đặt. |
-| Analytics/error logging phía client | **Có nếu code thu thập** | `location.href` có thể bao gồm fragment; cần cấu hình loại bỏ dữ liệu nhạy cảm. |
-| Extension hoặc môi trường browser bị xâm phạm | Có thể | SOP không thay thế bảo vệ môi trường endpoint. |
+| HTTP request-target to target origin | **No**, under standard HTTP behavior | However, JavaScript can transmit fragment contents in another request. |
+| Standard `Referer` header | Fragment is stripped | Do not infer absolute secrecy. |
+| Address bar, copied/shared URLs | **Yes** | Link recipients see the fragment. |
+| Same-page JavaScript environment | **Yes** for standard fragments | Third-party `<script src>` tags run in the page's origin and can read the hash. |
+| Browser history and session restore | Possibly | Storage/sync behavior depends on browser, device, and settings. |
+| Client-side analytics/error logging | **Yes if collected by code** | `location.href` may include fragments; configure scrubbing for sensitive data. |
+| Browser extensions or compromised endpoint | Possibly | SOP does not replace endpoint security. |
 
-### 11.1. Bài học từ OAuth implicit flow
+### 11.1. Lessons from the OAuth Implicit Flow
 
-Trong một số luồng OAuth cũ, access token được trả về tại fragment trên redirect URI, ví dụ minh họa:
+In legacy OAuth flows, access tokens were returned in the redirect URI fragment, e.g.:
 
 ~~~text
 https://app.example.test/callback#access_token=...&token_type=Bearer
 ~~~
 
-Browser không tự gửi fragment ấy tới server nhận redirect, nhưng **JavaScript trong trang callback có thể đọc nó**. Điều này mở ra các rủi ro liên quan đến mã script trong trang, lịch sử URL, log phía client và sự phức tạp của luồng token.
+The browser does not send that fragment to the callback server automatically, yet **JavaScript on the callback page can read it**. This introduces risks involving in-page scripts, URL history, client-side logs, and token-flow complexity.
 
-Với ứng dụng hiện đại, thường ưu tiên **Authorization Code Flow với PKCE** theo kiến trúc OAuth phù hợp thay cho implicit flow. Các thông tin xác thực phải được xử lý theo mô hình bảo mật đã thiết kế, giới hạn thời gian sống/phạm vi và tránh hiện diện lâu trong URL hiển thị.
+Modern applications generally prefer the **Authorization Code Flow with PKCE** per appropriate OAuth architecture instead of the implicit flow. Credentials must be handled per the designed security model, with tight lifetime/scope and minimal presence in visible URLs.
 
-Nếu đã có một luồng hợp lệ nhận thông tin nhạy cảm trong fragment, ứng dụng cần xử lý một cách có kiểm soát và **xóa fragment khỏi URL hiển thị sớm** khi phù hợp:
+If an existing valid flow receives sensitive data in the fragment, handle it carefully and **remove the fragment from the visible URL promptly** when appropriate:
 
 ~~~js
 const clean = new URL(location.href);
@@ -563,82 +563,82 @@ clean.hash = "";
 history.replaceState(history.state, "", clean);
 ~~~
 
-Đây chỉ là thao tác giảm việc lưu/hiển thị fragment **sau thời điểm xử lý**; nó không đảo ngược rủi ro nếu một script đã đọc nội dung trước đó. Không dùng đoạn mã này như một giải pháp thay thế thiết kế xác thực an toàn.
+This only reduces subsequent storage/display **after processing**; it does not undo exposure if a script already read the value beforehand. Never treat this snippet as a replacement for secure authentication architecture.
 
-### 11.2. Không dùng fragment làm chứng thực backend
+### 11.2. Never Use Fragments as Backend Proof
 
-Backend không nhận fragment trong request-target của navigation thông thường. Vì vậy server **không** thể dựa vào việc trang đang ở `#admin` hoặc `#verified` để quyết định quyền. Nếu ứng dụng chủ động gửi nội dung fragment trong API request, server vẫn phải coi đó là **input không tin cậy**, không phải bằng chứng danh tính.
+Backends do not receive fragments in standard navigation request-targets. Therefore, the server **cannot** rely on a page being at `#admin` or `#verified` to grant permissions. Even if the application explicitly sends the fragment in an API request, the server must still treat it as **untrusted input**, never proof of identity.
 
-## 12. Fragment, referrer, lịch sử và telemetry
+## 12. Fragments, Referrers, History, and Telemetry
 
-Có ba lớp thường bị trộn lẫn:
+Three layers are frequently conflated:
 
-1. **HTTP URL mà server thấy:** thông thường không có fragment.
-2. **URL hiển thị trong trình duyệt và JS:** có thể bao gồm fragment.
-3. **Dữ liệu được JavaScript xuất sang hệ thống khác:** phụ thuộc code ứng dụng, có thể tự truyền fragment qua query, JSON body, analytics hoặc lỗi.
+1. **HTTP URL seen by the server:** normally lacks the fragment.
+2. **URL visible in the browser and JS:** may include the fragment.
+3. **Data exported by JavaScript to other systems:** depends on app code and may forward fragments via queries, JSON bodies, analytics, or error reports.
 
-Ví dụ không nên dùng nguyên trạng trong ứng dụng có token/PII trên URL:
+Example to avoid in apps whose URLs may carry tokens or PII:
 
 ~~~js
-// Không nên thu thập URL đầy đủ mà không xem xét dữ liệu riêng tư:
+// Avoid collecting full URLs without reviewing privacy exposure:
 const report = {
   url: location.href
 };
-// Gửi report cho analytics có thể vô tình gửi cả fragment.
+// Sending reports to analytics can inadvertently leak the fragment.
 ~~~
 
-Thay vào đó, chỉ ghi những trường phục vụ đo lường và đã được thiết kế an toàn:
+Instead, record only fields intended for telemetry and known to be safe:
 
 ~~~js
 const report = {
   pathname: location.pathname,
   action: "page-view"
-  // Không tự động thêm location.hash hoặc location.href.
+  // Do not automatically attach location.hash or location.href.
 };
 ~~~
 
-Ứng dụng có thể cần biết hash route phục vụ analytics, nhưng nên map thành **tên route có kiểm soát** như `"orders"` thay vì gửi toàn bộ fragment chứa dữ liệu do người dùng kiểm soát.
+If an app needs hash route names for analytics, map them to **controlled route names** such as `"orders"` instead of shipping raw user-controlled fragment strings.
 
-### 12.1. Redirect và fragment cần được kiểm tra trên browser thật
+### 12.1. Redirects and Fragments Should Be Tested in Real Browsers
 
-Một số quy tắc redirect HTTP có thể **kế thừa fragment từ URL trước** khi `Location` không chỉ định fragment mới. Do đó một luồng chuyển hướng có thể khiến fragment của URL ban đầu xuất hiện ở URL đích trên thanh địa chỉ dù request HTTP không trực tiếp gửi fragment. Hành vi cụ thể phải kiểm chứng theo URL/redirect chain thực tế.
+Some HTTP redirect rules can **preserve the fragment from the prior URL** when `Location` does not specify a new fragment. Consequently, a redirect flow can cause the initial URL's fragment to appear in the destination address bar even though HTTP requests did not send it directly. Verify exact behavior across real URL/redirect chains.
 
-Khi xây luồng login/logout hoặc chuyển trang, cần thiết kế rõ fragment được giữ, thay thế hay loại bỏ, và tránh chuyển tiếp bí mật sang trang ngoài ý muốn. Không giả định một phản hồi `302` đơn thuần sẽ xóa fragment cũ.
+When designing login/logout or redirect flows, specify whether fragments are preserved, replaced, or cleared, and avoid forwarding secrets to unintended pages. Never assume a plain `302` clears an existing fragment.
 
-## 13. Fragment và các biện pháp bảo vệ bổ sung
+## 13. Fragments and Complementary Defenses
 
-| Rủi ro hoặc yêu cầu | SOP giúp gì? | Lớp bảo vệ phù hợp |
+| Risk or Requirement | How Does SOP Help? | Appropriate Defensive Layers |
 | --- | --- | --- |
-| Link bên ngoài đặt fragment chứa markup | SOP không xác định dữ liệu này là tin cậy | API DOM an toàn, validation, sanitize đúng ngữ cảnh, CSP, Trusted Types. |
-| Hash route bật giao diện quản trị | Cùng origin dù hash đổi | Authentication và authorization ở backend, kiểm tra ownership từng API. |
-| Dùng hash làm đích redirect | Không kiểm soát URL do ứng dụng chọn | Allowlist đích, kiểm tra scheme/origin, confirmation khi cần. |
-| Fragment chứa token hoặc mã cá nhân | Fragment không gửi trong request-target | Thiết kế auth an toàn, tránh token trong URL, không log, giảm thời gian tồn tại. |
-| Trang bị nhúng và người dùng bị lừa click | SOP chặn nhiều kiểu đọc cross-origin nhưng không cấm nhúng tuyệt đối | CSP `frame-ancestors`, `X-Frame-Options` khi phù hợp, kiểm tra hành động nhạy cảm. |
-| Hash route gọi API cross-origin | SOP/CORS chi phối quyền đọc response trong browser | CORS cấu hình đúng, CSRF khi cần, authentication/authorization ở backend. |
-| Tích hợp iframe gửi thông điệp | SOP chặn đọc DOM trực tiếp | `postMessage` với `targetOrigin` cụ thể, kiểm tra `event.origin`, `event.source` và schema. |
-| Script CDN đọc fragment | Script thường chạy trong origin trang nhúng | Kiểm soát dependency, CSP, SRI và cách ly widget ít tin cậy. |
+| External link places markup in fragment | SOP does not treat this data as trusted | Safe DOM APIs, validation, context-aware sanitization, CSP, Trusted Types. |
+| Hash route displays admin UI | Same origin despite hash change | Backend authentication and authorization, per-API ownership checks. |
+| Hash used as redirect target | Does not constrain app-chosen URLs | Destination allowlist, scheme/origin checks, user confirmation when needed. |
+| Fragment carries token or personal code | Fragment is omitted from request-target | Secure auth design, keep tokens out of URLs, avoid logging, minimize lifetime. |
+| Page embedded to trick clicks | SOP blocks much cross-origin reading but does not unconditionally forbid framing | CSP `frame-ancestors`, `X-Frame-Options` where appropriate, validate sensitive actions. |
+| Hash route calls cross-origin API | SOP/CORS govern browser response reading | Proper CORS config, CSRF defenses as needed, backend auth/authorization. |
+| Embedded iframe exchanges messages | SOP blocks direct DOM access | `postMessage` with exact `targetOrigin`, verify `event.origin`, `event.source`, and schema. |
+| CDN script reads fragment | Scripts typically execute in the embedding page's origin | Dependency control, CSP, SRI, isolate low-trust widgets in iframes. |
 
-### 13.1. Hash khác với `postMessage`
+### 13.1. Hash vs. `postMessage`
 
-Từng có những kỹ thuật truyền trạng thái giữa các tài liệu bằng cách thay fragment URL của iframe. Với ứng dụng hiện đại, cần phân biệt:
+Historical techniques passed state between documents by changing an iframe's URL fragment. In modern applications, distinguish:
 
-- **Fragment:** một phần của URL; thường phục vụ navigation, anchor hoặc route nội bộ.
-- **`postMessage`:** API trao đổi thông điệp giữa các window/context, cho phép kiểm tra origin bên gửi và chọn origin đích.
+- **Fragment:** part of a URL; normally serves navigation, anchors, or internal routes.
+- **`postMessage`:** cross-window messaging API allowing sender origin verification and explicit target origin selection.
 
-Nếu hai tài liệu cross-origin cần giao tiếp, nên thiết kế giao thức `postMessage` nhỏ gọn, xác minh `event.origin`, `event.source` và schema, không dựa vào hash để truyền bí mật hoặc “vượt SOP”.
+If two cross-origin documents must communicate, design a compact `postMessage` protocol verifying `event.origin`, `event.source`, and schema rather than using hashes to pass secrets or “work around SOP.”
 
-## 14. Thực hành A — Quan sát fragment trong DevTools
+## 14. Lab A — Observing Fragments in DevTools
 
-Thực hiện trên một trang local hoặc staging do bạn kiểm soát. Một file HTML được phục vụ qua `http://localhost:3000` sẽ giúp dễ xem các sự kiện và Network; tránh dựa vào chính sách đặc biệt của `file:`.
+Perform this on a local or staging page you control. Serving an HTML file via `http://localhost:3000` makes events and Network logs easy to inspect; avoid relying on special `file:` policies.
 
-Tạo nội dung thử nghiệm:
+Create the test file:
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Thử nghiệm URL fragment</title>
+  <title>URL fragment experiment</title>
   <style>
     section { min-height: 50vh; padding: 1rem; }
     :target { outline: 2px solid; }
@@ -646,11 +646,11 @@ Tạo nội dung thử nghiệm:
 </head>
 <body>
   <nav>
-    <a href="#alpha">Mục Alpha</a>
-    <a href="#beta">Mục Beta</a>
+    <a href="#alpha">Section Alpha</a>
+    <a href="#beta">Section Beta</a>
   </nav>
 
-  <p>Fragment hiện tại: <output id="hash"></output></p>
+  <p>Current fragment: <output id="hash"></output></p>
   <section id="alpha"><h2>Alpha</h2></section>
   <section id="beta"><h2>Beta</h2></section>
 
@@ -670,32 +670,32 @@ Tạo nội dung thử nghiệm:
 </html>
 ~~~
 
-### Quan sát từng bước
+### Step-by-Step Observations
 
-1. Mở trang ở `http://localhost:3000/fragment-lab.html`.
-2. Bật **DevTools → Network**, chọn mục **Doc** nếu có và giữ log để quan sát.
-3. Nhấp **Mục Beta**; ghi nhận thanh địa chỉ có `#beta`, vị trí cuộn, sự kiện `hashchange`.
-4. Trong Network, kiểm tra không có request `GET /fragment-lab.html#beta`. Nếu có request tài liệu khác, kiểm tra script và điều hướng đã diễn ra.
-5. Tại Console, chạy `location.hash = "alpha"`, sau đó nhấn **Back** và **Forward** để quan sát history.
-6. So sánh `location.origin` và `location.href` trước/sau thay fragment.
+1. Open `http://localhost:3000/fragment-lab.html`.
+2. Open **DevTools → Network**, filter by **Doc** if available, and preserve logs.
+3. Click **Section Beta**; verify the address bar shows `#beta`, scroll position updates, and `hashchange` fires.
+4. In Network, confirm there is no `GET /fragment-lab.html#beta` request. If another document request appears, inspect scripts and navigation behavior.
+5. In Console, run `location.hash = "alpha"`, then press **Back** and **Forward** to observe history behavior.
+6. Compare `location.origin` and `location.href` before and after changing fragments.
 
-**Kết luận mong đợi:** Fragment có thể thay đổi điều hướng, URL và lịch sử phía client mà không làm thay đổi origin hoặc trở thành một phần HTTP request-target.
+**Expected conclusion:** Fragments can alter client-side navigation, URLs, and history without changing the origin or becoming part of the HTTP request-target.
 
-## 15. Thực hành B — Đối chiếu `hashchange` với History API
+## 15. Lab B — Comparing `hashchange` with the History API
 
-Dùng cùng trang thử ở mục 14. Trong Console:
+Using the same test page from Section 14, run in Console:
 
 ~~~js
 window.addEventListener("hashchange", () => {
-  console.log("Đã nhận hashchange");
+  console.log("Received hashchange");
 });
 
 location.hash = "alpha";
 ~~~
 
-Để quan sát chắc chắn, hãy bắt đầu từ một fragment **khác** `#alpha`; nếu gán cùng fragment hiện tại, hành vi có thể không tạo thay đổi đáng quan sát.
+To observe reliably, start from a fragment **other than** `#alpha`; assigning the current fragment may produce no observable change.
 
-Tiếp theo:
+Next:
 
 ~~~js
 const updated = new URL(location.href);
@@ -705,9 +705,9 @@ history.pushState({ demo: true }, "", updated);
 console.log(location.hash); // "#beta"
 ~~~
 
-Mặc dù URL đổi thành `#beta`, thao tác `pushState` **không tự phát `hashchange`**. Ứng dụng cần chủ động cập nhật UI dựa trên router state nếu muốn render tức thì.
+Even though the URL updates to `#beta`, `pushState` **does not automatically fire `hashchange`**. Applications must proactively update their UI from router state to render immediately.
 
-Thử tiếp:
+Next, test:
 
 ~~~js
 const current = new URL(location.href);
@@ -717,35 +717,35 @@ history.replaceState(history.state, "", current);
 console.log(location.hash); // "#alpha"
 ~~~
 
-`replaceState` thay thế mục lịch sử hiện tại, không phải thêm một mục mới. Khi dùng Back/Forward sau các thao tác, quan sát sự kiện history có thể khác so với chỉ thay `location.hash`.
+`replaceState` replaces the current history entry rather than appending a new one. When navigating Back/Forward afterward, observed history events may differ from changing `location.hash` directly.
 
-**Câu hỏi tự đánh giá:** Nếu router của bạn chỉ lắng nghe `hashchange` nhưng lại sử dụng `history.pushState` để đổi URL, có thể xuất hiện lỗi gì? — Giao diện có thể không đồng bộ ngay với URL mới.
+**Self-check question:** If your router only listens to `hashchange` while using `history.pushState` to update URLs, what bug can occur? — The UI may fail to sync immediately with the new URL.
 
-## 16. Thực hành C — Chứng minh fragment không gửi trong HTTP request
+## 16. Lab C — Proving Fragments Are Not Sent in HTTP Requests
 
-Chuẩn bị một HTTP server thử nghiệm ở `http://localhost:4000` trả phản hồi cho `GET /demo` và ghi lại request-target.
+Set up a test HTTP server at `http://localhost:4000` serving `GET /demo` and logging the request-target.
 
-Mở trực tiếp trên thanh địa chỉ:
+Open directly in the address bar:
 
 ~~~text
 http://localhost:4000/demo#private-note
 ~~~
 
-Kiểm tra request ở **Network** và log server:
+Inspect the request in **Network** and server logs:
 
 ~~~http
 GET /demo HTTP/1.1
 Host: localhost:4000
 ~~~
 
-Server không nhận `#private-note` qua request-target. Trong Console của trang `/demo`, có thể đọc:
+The server does not receive `#private-note` in the request-target. In the `/demo` Console, you can read:
 
 ~~~js
 console.log(location.pathname); // "/demo"
 console.log(location.hash);     // "#private-note"
 ~~~
 
-Tiếp theo, chỉ để minh họa việc **JavaScript có thể tự gửi fragment**, từ cùng trang thử gọi:
+Next, purely to demonstrate that **JavaScript can explicitly transmit fragments**, run on the same test page:
 
 ~~~js
 const fragment = location.hash.slice(1);
@@ -757,26 +757,26 @@ await fetch("/debug-fragment", {
 });
 ~~~
 
-Nếu endpoint `/debug-fragment` được máy chủ thử nghiệm triển khai, nó sẽ nhận chuỗi `private-note` do **code phía client chủ động gửi**, chứ không phải do trình duyệt tự đưa fragment vào request-target.
+If `/debug-fragment` is implemented on the test server, it receives `private-note` because **client-side code proactively sent it**, not because the browser included the fragment in the request-target.
 
-**Kết luận mong đợi:** Không có mâu thuẫn giữa hai quan sát “fragment không gửi trong navigation HTTP” và “máy chủ có thể nhận fragment do JavaScript gửi lại”. Đây là hai luồng dữ liệu khác nhau.
+**Expected conclusion:** There is no contradiction between “fragments are not sent in HTTP navigation” and “a server can receive a fragment forwarded by JavaScript.” These are two distinct data flows.
 
-## 17. Thực hành D — Phát hiện DOM XSS source/sink mà không cần chạy mã nguy hiểm
+## 17. Lab D — Spotting DOM XSS Sources/Sinks Without Executing Dangerous Code
 
-Trên trang thử của bạn, tạo:
+On your test page, create:
 
 ~~~html
 <div id="unsafe-demo"></div>
 <div id="safe-demo"></div>
 ~~~
 
-Sau đó dùng một fragment **chỉ chứa markup vô hại**:
+Then use a fragment **containing only benign markup**:
 
 ~~~text
 #%3Cb%3Ehello%3C%2Fb%3E
 ~~~
 
-Trong Console:
+In Console:
 
 ~~~js
 const value = decodeURIComponent(location.hash.slice(1));
@@ -785,16 +785,16 @@ document.querySelector("#unsafe-demo").innerHTML = value;
 document.querySelector("#safe-demo").textContent = value;
 ~~~
 
-Quan sát:
+Observations:
 
-- `innerHTML` tạo phần tử `<b>` và trình duyệt hiển thị chữ đậm, chứng tỏ dữ liệu đã được **diễn giải là HTML**.
-- `textContent` hiển thị chuỗi ký tự `<b>hello</b>`, không sinh phần tử HTML từ dữ liệu.
+- `innerHTML` creates a `<b>` element and renders bold text, proving the data was **interpreted as HTML**.
+- `textContent` displays the literal characters `<b>hello</b>` without generating HTML elements from the input.
 
-Đây là bằng chứng về **đường đi source → sink**, chưa cần chạy script tấn công. Trong ứng dụng thật, dữ liệu không tin cậy được đưa vào `innerHTML` có thể dẫn tới DOM XSS và cần sửa tại sink. Hãy ghi lại kết quả bằng ảnh DevTools Elements và không triển khai đoạn demo `innerHTML` lên production.
+This demonstrates the **source → sink path** without needing an exploit payload. In real applications, untrusted data reaching `innerHTML` can lead to DOM XSS and must be fixed at the sink. Capture the evidence via DevTools Elements and never deploy the `innerHTML` demo to production.
 
-## 18. Bài tập tình huống tổng hợp
+## 18. Comprehensive Scenario Exercise
 
-Một ứng dụng bán hàng có các URL:
+An e-commerce application uses these URLs:
 
 ~~~text
 https://shop.example.test/#/products/42
@@ -802,59 +802,59 @@ https://shop.example.test/#/account
 https://shop.example.test/#/admin
 ~~~
 
-Ứng dụng đọc `location.hash` để quyết định hiển thị màn hình, tải nội dung từ `https://api.example.test` và có thêm widget bên thứ ba.
+The app reads `location.hash` to decide which screen to render, fetches data from `https://api.example.test`, and embeds a third-party widget.
 
-Giả sử đội phát triển tạo ba quyết định:
+Suppose the development team makes three decisions:
 
-1. “Chỉ người có URL `#/admin` mới thấy nút quản trị; vậy ta có thể cho API tin rằng họ là admin.”
-2. “SOP sẽ ngăn mọi nguồn bên ngoài thay đổi fragment vì fragment nằm cùng origin.”
-3. “Token từ `#token=...` không xuất hiện ở server log; vậy nó an toàn với mọi script.”
+1. “Only users with the `#/admin` URL see the admin button; therefore the API can trust they are admins.”
+2. “SOP prevents any external source from altering the fragment because fragments stay within the same origin.”
+3. “Tokens in `#token=...` do not appear in server logs; therefore they are safe from all scripts.”
 
-**Phân tích:**
+**Analysis:**
 
-- **Quyết định 1 sai:** fragment do người dùng tự sửa được, không phải quyền. Backend phải xác thực và phân quyền từng request quản trị, đồng thời kiểm tra CSRF và nghiệp vụ khi cần.
-- **Quyết định 2 sai:** người ngoài có thể gửi liên kết tới trang chính với fragment do họ chọn; SOP không xác thực nội dung hash. Nếu code frontend render hash bằng `innerHTML` còn có nguy cơ DOM XSS.
-- **Quyết định 3 sai:** script chạy trong trang có thể đọc fragment; rủi ro tồn tại qua script bên thứ ba, analytics, URL được chia sẻ hoặc lịch sử. Mô hình xác thực nên tránh để token tồn tại trong fragment khi không cần thiết và chọn luồng an toàn hơn.
+- **Decision 1 is wrong:** users can modify fragments freely; fragments are not permissions. The backend must authenticate and authorize every administrative request, and check CSRF/business rules as needed.
+- **Decision 2 is wrong:** outsiders can send links to the main page with any chosen fragment; SOP does not validate hash content. If frontend code renders the hash via `innerHTML`, DOM XSS also arises.
+- **Decision 3 is wrong:** scripts running in the page can read fragments; exposure exists via third-party scripts, analytics, shared URLs, or history. Auth design should avoid placing tokens in fragments unnecessarily and choose safer flows.
 
-**Thiết kế đề xuất:** Hash router có route allowlist; render bằng API DOM an toàn; backend kiểm tra quyền; CORS cho đúng origin frontend; cookie cấu hình hợp lý, có chống CSRF khi dùng cookie phiên; CSP/Trusted Types/SRI cho rủi ro script; phân tách widget ít tin cậy bằng iframe nếu cần; và telemetry loại bỏ dữ liệu URL nhạy cảm.
+**Recommended design:** a hash router with an allowlist of routes; safe DOM rendering APIs; backend authorization checks; CORS configured for exact frontend origins; properly scoped cookies with CSRF defenses when using session cookies; CSP/Trusted Types/SRI for script risks; iframe isolation for low-trust widgets if needed; and telemetry scrubbing sensitive URL data.
 
-## 19. Checklist review URL fragment trong ứng dụng
+## 19. Application URL Fragment Review Checklist
 
-- [ ] Xác định chính xác đâu là path/query/fragment; không phân tích URL bằng cắt chuỗi tùy tiện.
-- [ ] Xác nhận backend **không dựa vào fragment** để định danh tài nguyên hoặc kiểm tra quyền.
-- [ ] Phân biệt `location.hash` do bên ngoài kiểm soát với dữ liệu tin cậy; giới hạn độ dài và parse theo schema.
-- [ ] Đối với text, dùng `textContent`; đối với HTML bắt buộc, dùng sanitize đúng ngữ cảnh.
-- [ ] Kiểm tra CSP, Trusted Types và nguồn script bên thứ ba có quyền đọc fragment.
-- [ ] Không để fragment điều khiển redirect tùy ý, nhất là đến scheme hoặc origin ngoài allowlist.
-- [ ] Tránh chứa token, mật khẩu, mã riêng tư trong fragment; rà soát browser history và telemetry.
-- [ ] Đảm bảo API vẫn kiểm tra authentication, authorization, CSRF và không tin vào hash route.
-- [ ] Nếu dùng hash router, kiểm tra sâu liên kết, tải lại trang, Back/Forward, `hashchange` và History API.
-- [ ] Đo hành vi bằng Network và Console: request-target không có hash; nếu server nhận hash, truy nguồn JavaScript đã chuyển tiếp nó.
-- [ ] Khi có iframe hoặc trang đối tác, kiểm tra `frame-ancestors`, `sandbox`, `postMessage` và chính sách nguồn script đúng chức năng.
-- [ ] Kiểm thử phân biệt `#`, `%23`, fragment mã hóa và giá trị không hợp lệ.
+- [ ] Clearly distinguish path, query, and fragment; never parse URLs with ad-hoc string slicing.
+- [ ] Confirm the backend **does not rely on fragments** to identify resources or check permissions.
+- [ ] Distinguish externally controlled `location.hash` from trusted data; bound length and parse against a schema.
+- [ ] Use `textContent` for text; when HTML is strictly necessary, apply context-appropriate sanitization.
+- [ ] Audit CSP, Trusted Types, and third-party scripts that can read fragments.
+- [ ] Never let fragments drive arbitrary redirects, especially to schemes or origins outside an allowlist.
+- [ ] Keep tokens, passwords, and private codes out of fragments; audit browser history and telemetry.
+- [ ] Ensure APIs enforce authentication, authorization, and CSRF independently of hash routes.
+- [ ] When using a hash router, test deep links, page reloads, Back/Forward, `hashchange`, and the History API.
+- [ ] Verify in Network and Console: request-targets lack hashes; if the server receives a hash, trace the JavaScript that forwarded it.
+- [ ] When iframes or partner pages are present, verify `frame-ancestors`, `sandbox`, `postMessage`, and script policies match requirements.
+- [ ] Test edge cases distinguishing `#`, `%23`, encoded fragments, and malformed values.
 
-### Những nhầm lẫn phổ biến
+### Common Misconceptions
 
-| Nhận định | Đánh giá | Giải thích |
+| Claim | Assessment | Explanation |
 | --- | --- | --- |
-| “`#section` làm đổi origin.” | **Sai** | Origin chỉ dựa vào scheme, host, port đối với HTTP(S). |
-| “Browser gửi `#section` trong HTTP request line.” | **Sai** | Fragment bị loại khỏi request-target thông thường. |
-| “Server hoàn toàn không thể thấy fragment.” | **Sai** | Script hoặc luồng khác có thể chủ động gửi lại fragment. |
-| “Fragment an toàn vì không nằm trong `Referer`.” | **Sai** | JavaScript, URL chia sẻ, history và telemetry vẫn có thể thấy. |
-| “Đổi `location.hash` luôn tải lại cả trang.” | **Sai** | Thường là same-document navigation. |
-| “`history.pushState` đổi hash thì `hashchange` tự chạy.” | **Sai** | API này không tự phát `hashchange`. |
-| “`#/admin` là vùng bảo mật riêng.” | **Sai** | Cùng origin và có thể sửa hash bằng tay. |
-| “`location.hash` không thể gây DOM XSS.” | **Sai** | Dữ liệu hash có thể đi vào sink HTML nguy hiểm. |
-| “`encodeURIComponent` tự đảm bảo không có XSS.” | **Sai** | An toàn phụ thuộc ngữ cảnh sử dụng và sink. |
-| “SOP không cho người khác gửi link với hash bất kỳ.” | **Sai** | Link ngoài có thể chọn fragment trong URL đích. |
-| “Iframe và trang chính cùng URL path nhưng khác hash nên bị SOP cách ly.” | **Sai** | Hash không định danh origin; việc cách ly cần cơ chế khác. |
+| “`#section` changes the origin.” | **False** | Origin depends only on scheme, host, and port for HTTP(S). |
+| “Browsers send `#section` on the HTTP request line.” | **False** | Fragments are omitted from standard request-targets. |
+| “Servers can never see fragments.” | **False** | Scripts or other flows can actively forward fragments. |
+| “Fragments are secret because they are omitted from `Referer`.” | **False** | JavaScript, shared URLs, history, and telemetry can still observe them. |
+| “Changing `location.hash` always reloads the whole page.” | **False** | It is normally a same-document navigation. |
+| “Changing the hash via `history.pushState` triggers `hashchange`.” | **False** | That API does not automatically fire `hashchange`. |
+| “`#/admin` is a separate security zone.” | **False** | Same origin, and the hash can be edited manually. |
+| “`location.hash` cannot cause DOM XSS.” | **False** | Hash data can flow into dangerous HTML sinks. |
+| “`encodeURIComponent` alone guarantees no XSS.” | **False** | Safety depends on output context and sink. |
+| “SOP stops outsiders from sending links with arbitrary hashes.” | **False** | External links can include any fragment on the target URL. |
+| “An iframe and parent sharing a path with different hashes are isolated by SOP.” | **False** | Hashes do not define origins; isolation requires separate mechanisms. |
 
-## 20. Tổng kết kiến thức
+## 20. Knowledge Summary
 
-Có ba nguyên tắc cần giữ khi phân tích URL fragment:
+Keep three principles in mind when analyzing URL fragments:
 
-1. **Fragment là thông tin điều hướng phía client:** nó có thể thay đổi điểm cuộn, trạng thái UI, hash route và lịch sử trình duyệt, nhưng không tham gia bộ ba origin và không xuất hiện trong HTTP request-target thông thường.
-2. **Fragment là input không tin cậy:** người dùng hoặc một liên kết bên ngoài có thể chọn giá trị hash. Chỉ cần một `innerHTML`, redirect không kiểm soát hoặc lời gọi API tự động thiếu kiểm tra là có thể chuyển input này thành lỗi bảo mật.
-3. **Không nhầm phạm vi trách nhiệm:** SOP/CORS quản lý những quyền đọc/trao đổi cross-origin trong trình duyệt; CSP và Trusted Types hỗ trợ giảm rủi ro thực thi code từ dữ liệu; cookie/CSRF và backend authentication/authorization bảo vệ phiên và quyền nghiệp vụ; security headers cho iframe/nhúng giải quyết ranh giới giao diện.
+1. **Fragments are client-side navigation metadata:** they can change scroll targets, UI state, hash routes, and browser history, yet do not participate in the origin tuple and do not appear in standard HTTP request-targets.
+2. **Fragments are untrusted input:** users or external links can choose hash values. A single `innerHTML`, unchecked redirect, or unverified automatic API call turns this input into a security flaw.
+3. **Do not confuse defensive scopes:** SOP/CORS govern cross-origin reading/sharing in the browser; CSP and Trusted Types mitigate code execution from data; cookies/CSRF and backend authentication/authorization protect sessions and business permissions; framing headers govern UI embedding boundaries.
 
-Khi phân tích bất kỳ ứng dụng nào có `#` trong URL, hãy hỏi: **ai có thể đặt fragment này, script nào đọc nó, nó được đưa vào sink hoặc request nào, và bước xác minh cuối cùng nằm ở đâu?** Trả lời được bốn câu hỏi đó giúp điều hướng hoạt động đúng mà vẫn giữ ranh giới bảo mật rõ ràng.
+Whenever inspecting an application with `#` in its URLs, ask: **who can set this fragment, which scripts read it, which sinks or requests receive it, and where is the final validation performed?** Answering those four questions keeps navigation working reliably while maintaining clear security boundaries.

@@ -1,236 +1,236 @@
-# Đánh giá sản phẩm bằng ví dụ nghiệp vụ, kiểm thử và quyết định kiến trúc
+# Evaluating a Product with Business Examples, Tests, and Architectural Decisions
 
-Một sản phẩm phần mềm có thể có nhiều tính năng, nhiều service và một bộ test lớn nhưng vẫn không giải quyết đúng vấn đề của doanh nghiệp. Ngược lại, một thay đổi nhỏ trong domain model có thể tạo ra tác động lớn nếu nó loại bỏ một điểm nghẽn quan trọng trong quy trình. Vì vậy, đánh giá sản phẩm theo Domain-Driven Design (DDD) cần kết nối ba loại bằng chứng: ví dụ nghiệp vụ cho biết hệ thống phải làm gì, kiểm thử chứng minh hành vi đó có được thực hiện ổn định hay không, và quyết định kiến trúc giải thích vì sao hệ thống được tổ chức theo cách hiện tại.
+A software product can have many features, many services, and a large test suite yet still fail to solve the business's real problem. Conversely, a small change in the domain model can make a huge impact if it removes a critical bottleneck in a workflow. Therefore, evaluating a product through Domain-Driven Design (DDD) requires connecting three kinds of evidence: business examples showing what the system must do, tests proving whether that behavior runs reliably, and architectural decisions explaining why the system is organized the way it is.
 
-Đánh giá không dừng ở việc xác nhận một endpoint trả về HTTP 200 hoặc một use case chạy qua. Nhóm cần biết khách hàng có hoàn thành được công việc không, quy tắc nghiệp vụ có được bảo vệ trong các tình huống biên không, dữ liệu giữa các Bounded Context có nhất quán theo mức đã cam kết không, và hệ thống có thể thay đổi mà không tạo rủi ro không chấp nhận được không.
+Evaluation does not stop at confirming an endpoint returns HTTP 200 or a use case passes through. The team must know whether customers can complete their job, whether business rules are protected in boundary situations, whether data across Bounded Contexts stays consistent to the committed degree, and whether the system can change without introducing unacceptable risk.
 
-Bài viết xây dựng một phương pháp thực hành tích hợp. Ta sẽ dùng ví dụ thương mại điện tử: khách chọn sản phẩm đang có khuyến mãi, đặt hàng, hệ thống giữ tồn kho và xử lý thanh toán; sau đó khách có thể hủy đơn hoặc yêu cầu hoàn tiền. Từ cùng một câu chuyện, ta xác định outcome, ví dụ cụ thể, ngôn ngữ chung, mô hình domain, ranh giới context, test ở nhiều tầng và các quyết định kiến trúc. Cuối cùng, ta lập một hồ sơ đánh giá có thể dùng trong review sản phẩm, refinement, release readiness và cải tiến liên tục.
+This article establishes an integrated practice method. We will use an e-commerce example: a customer selects a product on promotion, places an order, the system reserves stock and processes payment; afterward, the customer may cancel the order or request a refund. From the same story, we identify outcomes, concrete examples, Ubiquitous Language, domain models, context boundaries, multi-layer tests, and architectural decisions. Finally, we assemble an evaluation record usable in product reviews, refinement, release readiness, and continuous improvement.
 
-## 1. Đánh giá sản phẩm cần trả lời câu hỏi nào?
+## 1. What Questions Must Product Evaluation Answer?
 
-Một đánh giá hữu ích phải xem sản phẩm từ góc nhìn người sử dụng, nghiệp vụ và hệ thống kỹ thuật. Ba góc nhìn liên quan chặt chẽ nhưng không thể thay thế cho nhau.
+A useful evaluation inspects the product from user, business, and technical-system perspectives. These three views are tightly linked and cannot substitute for each other.
 
-### 1.1. Sản phẩm có tạo ra kết quả nghiệp vụ mong muốn không?
+### 1.1. Does the Product Deliver Desired Business Outcomes?
 
-Hãy bắt đầu bằng kết quả, không phải danh sách màn hình hoặc API. Ví dụ:
+Start with outcomes, not lists of screens or APIs. Examples:
 
-- Khách có thể mua được sản phẩm với mức giá đã được xác nhận.
-- Hệ thống không bán vượt số lượng có thể phân bổ.
-- Khách biết đơn đã được tiếp nhận, xác nhận hay đang chờ thanh toán.
-- Hủy đơn không làm mất dấu vết tài chính hoặc giải phóng nhầm tồn kho.
-- Nhân viên hỗ trợ có thể giải thích trạng thái đơn mà không phải truy vấn nhiều hệ thống thủ công.
+- Customers can buy products at confirmed prices.
+- The system never sells beyond allocatable stock.
+- Customers know whether an order is received, confirmed, or awaiting payment.
+- Cancellations do not lose financial trails or mis-release stock.
+- Support staff can explain order status without manually querying multiple systems.
 
-Các outcome này cần gắn với chỉ số có thể quan sát, chẳng hạn tỷ lệ checkout thành công, tỷ lệ giữ hàng thất bại, thời gian hoàn tiền, số lần can thiệp thủ công hoặc tỷ lệ đơn bị xử lý sai.
+These outcomes should attach to observable metrics, such as checkout completion rate, reservation failure rate, refund turnaround time, manual intervention count, or misprocessed order rate.
 
-### 1.2. Hành vi có đúng trong cả trường hợp bình thường và ngoại lệ không?
+### 1.2. Is Behavior Correct in Both Normal and Exceptional Cases?
 
-Happy path chỉ là một phần của sản phẩm. Các tình huống có giá trị đánh giá cao thường là:
+The happy path is only part of the product. High-value evaluation scenarios often include:
 
-- Hai khách cùng mua sản phẩm cuối cùng.
-- Giá hoặc khuyến mãi thay đổi giữa lúc thêm giỏ hàng và đặt đơn.
-- Payment gateway timeout nhưng có thể đã nhận yêu cầu.
-- Khách gửi lặp yêu cầu đặt đơn do mạng chậm.
-- Reservation hết hạn trong khi thanh toán đang xử lý.
-- Khách hủy đơn sau khi shipment đã được bàn giao.
-- Một phần đơn đã giao, phần còn lại chưa giao.
+- Two customers buying the last unit at the same time.
+- Prices or promotions changing between adding to cart and placing an order.
+- Payment gateway timing out when it may already have received the request.
+- Customer submitting duplicate order requests due to a slow network.
+- Reservation expiring while payment is still processing.
+- Customer cancelling an order after the shipment was handed off.
+- Part of an order delivered while the remainder is undelivered.
 
-Nếu sản phẩm chỉ hoạt động đúng khi mọi hệ thống phản hồi nhanh và theo đúng thứ tự, thiết kế chưa được đánh giá đầy đủ.
+If the product only works properly when every system responds fast and in exact order, the design has not been evaluated thoroughly.
 
-### 1.3. Kiến trúc có hỗ trợ thay đổi và vận hành không?
+### 1.3. Does the Architecture Support Change and Operations?
 
-Một sản phẩm cần được đánh giá cả khả năng tiến hóa:
+A product must also be evaluated on evolvability:
 
-- Quy tắc giá mới có thể thay đổi mà không sửa nhiều context không?
-- Ordering có phụ thuộc trực tiếp vào schema nội bộ của Inventory không?
-- Khi message bị gửi lại, projector hoặc consumer có xử lý an toàn không?
-- Khi một dịch vụ ngoài ngừng hoạt động, hệ thống có trạng thái phục hồi rõ không?
-- Có thể triển khai một thay đổi trong phạm vi nhỏ và rollback không?
-- Test có kiểm chứng đúng contract hay chỉ kiểm tra implementation hiện tại?
+- Can new pricing rules change without editing multiple contexts?
+- Does Ordering depend directly on Inventory's internal schema?
+- When messages are redelivered, do projectors or consumers handle them safely?
+- When an external service goes down, does the system have clear recovery states?
+- Can changes be deployed in narrow scopes and rolled back?
+- Do tests verify real contracts or only current implementation details?
 
-Kiến trúc tốt không phải kiến trúc có nhiều pattern nhất. Nó là kiến trúc có trade-off phù hợp với outcome, rủi ro và năng lực vận hành của sản phẩm.
+A good architecture is not the one with the most patterns. It is the one whose trade-offs match the product's outcomes, risks, and operational capabilities.
 
-## 2. Chọn một lát cắt nghiệp vụ để đánh giá
+## 2. Selecting a Business Slice to Evaluate
 
-Không nên cố đánh giá toàn bộ sản phẩm trong một lần. Hãy chọn một lát cắt dọc (vertical slice) có ý nghĩa với người dùng và đi qua đủ các lớp cần thiết.
+Do not try to evaluate the entire product at once. Choose a vertical slice that is meaningful to users and passes through all necessary layers.
 
-Ví dụ, lát cắt “đặt một đơn có khuyến mãi” có thể đi qua:
+For example, the “place an order with a promotion” slice may pass through:
 
-1. Màn hình checkout nhận thông tin giỏ hàng và địa chỉ.
-2. Ordering tiếp nhận yêu cầu tạo đơn.
-3. Pricing xác nhận báo giá và điều kiện khuyến mãi.
-4. Inventory kiểm tra và giữ số lượng.
-5. Payment thực hiện authorization hoặc capture theo chính sách.
-6. Ordering ghi nhận kết quả và công bố trạng thái đơn.
-7. Notification gửi thông tin cho khách.
+1. Checkout screen collects cart items and address.
+2. Ordering intakes the order creation request.
+3. Pricing confirms the quote and promotion eligibility.
+4. Inventory verifies and reserves quantities.
+5. Payment performs authorization or capture per policy.
+6. Ordering records the outcome and publishes order status.
+7. Notification sends details to the customer.
 
-Lát cắt này có đủ nghiệp vụ để đánh giá mô hình, nhưng vẫn có phạm vi cụ thể để kiểm thử và đo lường.
+This slice carries enough business logic to evaluate the model while staying focused enough to test and measure.
 
-### 2.1. Xác định actor và mục tiêu
+### 2.1. Identify Actors and Goals
 
-| Actor | Mục tiêu |
+| Actor | Goal |
 |---|---|
-| Khách hàng | Hoàn tất mua hàng với giá và điều kiện rõ ràng |
-| Ordering | Quản lý vòng đời Order |
-| Pricing | Cung cấp báo giá có hiệu lực |
-| Inventory | Bảo vệ số lượng có thể giữ |
-| Payment | Xác nhận và hoàn tiền theo trạng thái giao dịch |
-| Customer Support | Tra cứu và giải thích trạng thái đơn |
+| Customer | Complete purchase with clear prices and terms |
+| Ordering | Manage Order lifecycle |
+| Pricing | Supply valid price quotes |
+| Inventory | Protect reservable stock quantities |
+| Payment | Confirm and refund per transaction state |
+| Customer Support | Look up and explain order status |
 
-Actor không chỉ là con người. Một hệ thống khác hoặc một tiến trình nền cũng có thể kích hoạt hành vi.
+Actors are not just humans. Another system or background process can also trigger behavior.
 
-### 2.2. Viết outcome và tiêu chí quan sát
+### 2.2. Write Outcomes and Observable Criteria
 
-Ví dụ outcome:
+Example outcome:
 
-“Khách có thể đặt đơn với mức giá đã được xác nhận, và hệ thống chỉ xác nhận đơn khi các điều kiện bắt buộc về tồn kho và thanh toán đã được đáp ứng theo chính sách.”
+“Customers can place an order at a confirmed price, and the system only confirms the order when mandatory inventory and payment conditions are satisfied per policy.”
 
-Tiêu chí quan sát có thể gồm:
+Observable criteria can include:
 
-- Giá trong đơn là giá snapshot được chấp nhận tại thời điểm đặt.
-- Reservation thuộc đúng Order và có thời hạn.
-- Một request lặp không tạo hai đơn hoặc hai khoản thanh toán.
-- Trạng thái Order phản ánh đúng kết quả của workflow.
-- Có thể truy vết một yêu cầu qua các context bằng correlation ID.
-- Nếu một bước thất bại, hệ thống có trạng thái chờ, retry hoặc bù rõ ràng.
+- Order prices are snapshots accepted at placement time.
+- Reservations belong to the right Order and have an expiration.
+- Duplicate requests do not create two orders or two payments.
+- Order status accurately reflects workflow outcomes.
+- A request can be traced across contexts using a correlation ID.
+- If a step fails, the system has explicit waiting, retry, or compensation states.
 
-Tiêu chí cần được xác nhận với chuyên gia nghiệp vụ. Không tự suy ra rằng thanh toán phải capture trước hay sau khi giữ hàng; thứ tự đó phụ thuộc chính sách thực tế.
+Criteria must be confirmed with domain experts. Never assume whether payment captures before or after stock reservation; that sequence depends on actual policy.
 
-## 3. Biến câu chuyện thành ví dụ nghiệp vụ cụ thể
+## 3. Turning Stories into Concrete Business Examples
 
-Ví dụ nghiệp vụ (concrete example) mô tả dữ liệu, điều kiện, hành động và kết quả của một tình huống thật. Nó giúp chuyên gia và kỹ sư thảo luận về cùng một điều thay vì dùng các câu chung chung như “hệ thống phải xử lý khuyến mãi đúng”.
+A concrete example specifies data, conditions, actions, and outcomes for a real situation. It helps experts and engineers discuss the exact same thing instead of using vague phrases like “the system must handle promotions properly”.
 
-### 3.1. Ví dụ happy path
+### 3.1. Happy Path Example
 
-**Bối cảnh:** Khách hàng An đặt hai sản phẩm A, mỗi sản phẩm có giá niêm yết 200.000 đồng. Khuyến mãi hợp lệ giảm 10%. Phí giao hàng là 20.000 đồng. Kho có đủ số lượng và Payment chấp nhận authorization.
+**Context:** Customer An orders two units of product A, each listed at 200,000 VND. A valid promotion grants 10% off. Delivery fee is 20,000 VND. Inventory has sufficient quantity and Payment accepts authorization.
 
-**Hành động:** An xác nhận checkout với báo giá còn hiệu lực.
+**Action:** An confirms checkout with a valid quote.
 
-**Kết quả mong đợi:**
+**Expected Result:**
 
-- Pricing xác nhận giảm giá 40.000 đồng.
-- Tổng tiền trước giao hàng là 360.000 đồng.
-- Tổng thanh toán là 380.000 đồng.
-- Inventory giữ hai sản phẩm cho Order.
-- Payment authorization thành công.
-- Ordering chuyển đơn sang trạng thái đã xác nhận theo chính sách.
-- Khách nhận được mã đơn và thông tin trạng thái.
+- Pricing confirms a discount of 40,000 VND.
+- Pre-delivery subtotal is 360,000 VND.
+- Total payable is 380,000 VND.
+- Inventory reserves two units for the Order.
+- Payment authorization succeeds.
+- Ordering moves the order to confirmed status per policy.
+- Customer receives order ID and status information.
 
-Các con số ở đây là dữ liệu minh họa để làm rõ phép tính. Quy tắc làm tròn, cách tính thuế, phí giao hàng và thời điểm chốt giá phải được lấy từ chính sách của sản phẩm.
+These figures are illustrative data to clarify arithmetic. Rounding rules, tax calculations, delivery fees, and price-lock timing must come from product policy.
 
-### 3.2. Ví dụ ngoại lệ: chỉ còn một sản phẩm
+### 3.2. Exception Example: Only One Unit Remaining
 
-**Bối cảnh:** Hai khách cùng checkout sản phẩm cuối cùng trong kho.
+**Context:** Two customers check out the last unit of a product in stock simultaneously.
 
-**Hành động:** Hai yêu cầu giữ hàng được xử lý gần như đồng thời.
+**Action:** Both reservation requests are processed nearly concurrently.
 
-**Kết quả mong đợi:** Chỉ một reservation được chấp nhận. Yêu cầu còn lại nhận kết quả hết hàng hoặc không đủ số lượng; hệ thống không tạo hai đơn đã xác nhận dựa trên cùng một đơn vị tồn kho.
+**Expected Result:** Only one reservation is accepted. The other request receives an out-of-stock or insufficient-quantity outcome; the system never creates two confirmed orders backed by the same unit of inventory.
 
-Ví dụ này buộc nhóm xác định ai sở hữu số lượng có thể giữ và cơ chế concurrency nằm ở đâu. Một phép kiểm tra tồn kho bằng SELECT trước rồi INSERT sau có thể bị race condition nếu không có khóa hoặc constraint phù hợp.
+This example forces the team to determine who owns reservable quantities and where concurrency control lives. A stock check using `SELECT` followed by `INSERT` suffers from race conditions without suitable locking or constraints.
 
-### 3.3. Ví dụ ngoại lệ: payment timeout
+### 3.3. Exception Example: Payment Timeout
 
-**Bối cảnh:** Payment gateway nhận yêu cầu authorization nhưng client của hệ thống timeout trước khi nhận phản hồi.
+**Context:** The payment gateway receives an authorization request, but the system's client times out before receiving a response.
 
-**Hành động:** Application Service không biết chắc gateway đã xử lý hay chưa.
+**Action:** The Application Service cannot know for sure whether the gateway processed it.
 
-**Kết quả mong đợi:** Hệ thống không gửi một giao dịch mới với identity khác một cách mù quáng. Nó tra cứu hoặc retry bằng idempotency key theo contract của provider, ghi nhận trạng thái chưa xác định và chỉ chuyển Order theo kết quả được xác nhận.
+**Expected Result:** The system does not blindly send a new transaction with a different identity. It queries or retries using the idempotency key per provider contract, records an indeterminate state, and only transitions the Order based on confirmed outcomes.
 
-Timeout không đồng nghĩa giao dịch thất bại. Đây là một điểm quan trọng cần đưa vào ví dụ, test và quyết định kiến trúc.
+A timeout does not equate to a failed transaction. This is a critical point to include in examples, tests, and architectural decisions.
 
-### 3.4. Ví dụ ngoại lệ: hủy sau khi đã bàn giao
+### 3.4. Exception Example: Cancellation After Handoff
 
-**Bối cảnh:** Order đã được xác nhận và Shipment đã bàn giao cho hãng vận chuyển.
+**Context:** Order is confirmed and Shipment has been handed off to the carrier.
 
-**Hành động:** Khách yêu cầu hủy đơn.
+**Action:** Customer requests order cancellation.
 
-**Kết quả mong đợi:** Ordering đánh giá chính sách hủy; Shipping có thể từ chối lệnh dừng giao hoặc chuyển sang quy trình hoàn hàng. Payment xử lý hoàn tiền theo điều kiện thực tế. Hệ thống không giả vờ rằng mọi tác dụng phụ đã được đảo ngược tức thời.
+**Expected Result:** Ordering evaluates cancellation policy; Shipping may reject intercepting delivery or switch to a return workflow. Payment processes refunds according to actual conditions. The system does not pretend side effects were reversed instantaneously.
 
-Ví dụ này giúp phân biệt Order cancellation, shipment interception và return. Chúng có thể là những quy trình domain khác nhau.
+This example distinguishes Order cancellation, shipment interception, and returns. They may be distinct domain workflows.
 
-### 3.5. Dùng bảng ví dụ để thống nhất kỳ vọng
+### 3.5. Using an Example Table to Align Expectations
 
-| Mã | Tình huống | Điều kiện chính | Kết quả cần xác minh |
+| Code | Situation | Key Conditions | Result to Verify |
 |---|---|---|---|
-| EX-01 | Đặt đơn thành công | Báo giá còn hiệu lực, giữ hàng và payment thành công | Order được xác nhận đúng tổng tiền |
-| EX-02 | Hai khách tranh sản phẩm cuối | Cùng yêu cầu giữ một đơn vị cuối | Chỉ một reservation thành công |
-| EX-03 | Payment timeout | Kết quả provider chưa rõ | Không tạo giao dịch trùng; trạng thái chờ được quản lý |
-| EX-04 | Khuyến mãi hết hạn | Quote hết hiệu lực trước khi xác nhận | Không áp dụng giá cũ trái chính sách |
-| EX-05 | Hủy sau bàn giao | Shipment đã dispatch | Chuyển sang quy trình phù hợp, không giả lập rollback |
-| EX-06 | Gửi request lặp | Cùng idempotency key | Không tạo Order hoặc payment trùng |
+| EX-01 | Successful order | Valid quote, stock reserved, payment succeeded | Order confirmed with accurate total |
+| EX-02 | Two customers compete for last unit | Concurrent requests for final single unit | Only one reservation succeeds |
+| EX-03 | Payment timeout | Provider outcome unknown | No duplicate transaction; pending state managed |
+| EX-04 | Promotion expired | Quote expired before confirmation | Old price not applied against policy |
+| EX-05 | Cancel after handoff | Shipment already dispatched | Transition to proper workflow, no fake rollback |
+| EX-06 | Duplicate request sent | Same idempotency key | No duplicate Order or payment created |
 
-Một ví dụ tốt có thể trở thành tài liệu nghiệp vụ, tiêu chí acceptance và nguồn dữ liệu cho test. Khi quy tắc thay đổi, nhóm cập nhật ví dụ trước hoặc cùng lúc với code.
+Good examples become business documentation, acceptance criteria, and test data sources. When rules change, update examples before or alongside code.
 
-## 4. Dùng Ubiquitous Language để tránh đánh giá sai
+## 4. Using Ubiquitous Language to Avoid Misevaluation
 
-Nếu các bên dùng cùng một từ nhưng hiểu khác nhau, test có thể xác nhận một kết quả mà nghiệp vụ không mong muốn.
+If stakeholders use the same word with different meanings, tests might verify an outcome the business did not want.
 
-### 4.1. Phân biệt các trạng thái dễ bị gộp
+### 4.1. Distinguish Easily Conflated States
 
-Trong ví dụ thương mại điện tử:
+In the e-commerce example:
 
-- Order được tiếp nhận không đồng nghĩa đã được xác nhận.
-- Payment được authorize không đồng nghĩa đã capture.
-- Inventory có số lượng vật lý không đồng nghĩa có số lượng khả dụng để bán.
-- Reservation được tạo không đồng nghĩa hàng đã được đóng gói.
-- Shipment được dispatch không đồng nghĩa khách đã nhận hàng.
-- Order bị hủy không đồng nghĩa refund đã hoàn tất.
+- Order received does not mean order confirmed.
+- Payment authorized does not mean payment captured.
+- Physical inventory on hand does not mean quantity available to sell.
+- Reservation created does not mean goods have been packed.
+- Shipment dispatched does not mean customer received goods.
+- Order cancelled does not mean refund completed.
 
-Những phân biệt này cần xuất hiện trong glossary, model, event, API và test.
+These distinctions must appear in the glossary, models, events, APIs, and tests.
 
-### 4.2. Tạo glossary theo context
+### 4.2. Build a Context-Scoped Glossary
 
-| Thuật ngữ | Ordering | Inventory | Payment | Shipping |
+| Term | Ordering | Inventory | Payment | Shipping |
 |---|---|---|---|---|
-| Confirmed | Đơn thỏa điều kiện xác nhận | Không nhất thiết có nghĩa tương ứng | Không phải trạng thái payment | Không phải trạng thái shipment |
-| Reserved | Tham chiếu kết quả giữ hàng | Số lượng được giữ cho một mục đích | Không áp dụng | Có thể là dữ liệu cần giao |
-| Authorized | Trạng thái thanh toán được tham chiếu | Không áp dụng | Provider đã chấp thuận hạn mức/ủy quyền | Không áp dụng |
-| Dispatched | Có thể là mốc liên quan đến đơn | Không phải trạng thái tồn kho | Không áp dụng | Shipment đã được bàn giao/đưa đi theo định nghĩa |
+| Confirmed | Order meets confirmation conditions | Not necessarily equivalent meaning | Not a payment state | Not a shipment state |
+| Reserved | References reservation outcome | Quantity held for a purpose | Not applicable | May be data needed for delivery |
+| Authorized | Referenced payment status | Not applicable | Provider approved hold/authorization | Not applicable |
+| Dispatched | May be an order milestone | Not an inventory state | Not applicable | Shipment handed off/departed per definition |
 
-Cùng một từ có thể có nghĩa khác nhau giữa context. Không nên ép mọi context dùng một enum Status chung chỉ để thuận tiện mapping.
+The same word can mean different things across contexts. Do not force every context to use one shared `Status` enum just for mapping convenience.
 
-### 4.3. Dùng ví dụ để phát hiện ngôn ngữ mơ hồ
+### 4.3. Use Examples to Expose Ambiguous Language
 
-Nếu chuyên gia nói “đơn đã thanh toán”, hãy hỏi:
+If an expert says “the order is paid”, ask:
 
-- Gateway đã authorize hay capture?
-- Tiền đã được quyết toán chưa?
-- Có thể hoàn tiền không?
-- Đơn có thể bị hủy không?
-- Payment có thể thất bại sau khi Order đã được xác nhận không?
+- Has the gateway authorized or captured?
+- Have funds settled yet?
+- Can it be refunded?
+- Can the order still be cancelled?
+- Could payment still fail after the Order was confirmed?
 
-Câu trả lời quyết định model và test cần có những trạng thái nào.
+The answers dictate which states the model and tests must include.
 
-## 5. Từ ví dụ nghiệp vụ đến mô hình domain
+## 5. From Business Examples to the Domain Model
 
-Sau khi thống nhất ví dụ và thuật ngữ, nhóm xác định trách nhiệm, Entity, Value Object, Aggregate và Domain Event.
+After aligning on examples and terminology, identify responsibilities, Entities, Value Objects, Aggregates, and Domain Events.
 
-### 5.1. Phân chia trách nhiệm theo Bounded Context
+### 5.1. Partition Responsibilities by Bounded Context
 
-Một mô hình ban đầu có thể gồm:
+An initial model might include:
 
-- **Pricing Context:** ProductOffer, PriceQuote, Promotion và quy tắc áp dụng giá.
-- **Ordering Context:** Order, OrderLine, OrderStatus và quy tắc vòng đời đơn.
-- **Inventory Context:** StockItem, Reservation và quy tắc phân bổ số lượng.
-- **Payment Context:** Payment, Authorization, Capture, Refund và trạng thái giao dịch.
-- **Shipping Context:** Shipment, Tracking và quy trình giao nhận.
+- **Pricing Context:** `ProductOffer`, `PriceQuote`, `Promotion`, and price application rules.
+- **Ordering Context:** `Order`, `OrderLine`, `OrderStatus`, and order lifecycle rules.
+- **Inventory Context:** `StockItem`, `Reservation`, and quantity allocation rules.
+- **Payment Context:** `Payment`, `Authorization`, `Capture`, `Refund`, and transaction states.
+- **Shipping Context:** `Shipment`, `Tracking`, and delivery workflows.
 
-Đây là giả thuyết ranh giới, cần được xác nhận theo ownership và ngôn ngữ thực tế. Không phải cứ có một context là bắt buộc có một microservice hoặc database riêng.
+These are boundary hypotheses, subject to confirmation via real ownership and language. Having a context does not mandate having a separate microservice or database.
 
-### 5.2. Chọn Aggregate theo invariant
+### 5.2. Choose Aggregates by Invariant
 
-Ví dụ, Order Aggregate có thể bảo vệ:
+For instance, the Order Aggregate can protect:
 
-- Chỉ đơn ở trạng thái cho phép mới được đặt.
-- Không thêm hoặc sửa dòng hàng sau khi đơn đã được xác nhận, trừ các hành động được chính sách cho phép.
-- Tổng tiền trong Order khớp với các dòng và snapshot giá theo quy tắc.
-- Mỗi OrderLine thuộc đúng Order.
-- Hành vi hủy ghi nhận lý do và trạng thái hợp lệ.
+- Only orders in permitted states can be placed.
+- Do not add or edit lines after an order is confirmed, except via actions allowed by policy.
+- Total amount in Order matches lines and price snapshots per rules.
+- Each `OrderLine` belongs to the right Order.
+- Cancellation behavior records a valid reason and state.
 
-Inventory có thể có Aggregate riêng bảo vệ số lượng khả dụng và Reservation. Không nên để Ordering tự sửa số lượng kho trong database của Inventory.
+Inventory can have its own Aggregate protecting allocatable quantities and Reservations. Never let Ordering directly edit stock counts in Inventory's database.
 
-### 5.3. Dùng Value Object cho giá trị có ý nghĩa
+### 5.3. Use Value Objects for Meaningful Values
 
-Các kiểu có thể gồm:
+Types can include:
 
 ~~~java
 public record OrderId(UUID value) {}
@@ -245,28 +245,28 @@ public record Quantity(int value) {
 public record Money(BigDecimal amount, Currency currency) {}
 ~~~
 
-Trong code thực tế, Money cần quy tắc precision, rounding và phép toán giữa các currency. Ví dụ ngắn chỉ minh họa rằng kiểu domain giúp biểu đạt ý nghĩa và ngăn một số lỗi truyền nhầm dữ liệu.
+In production code, `Money` needs precision, rounding, and currency arithmetic rules. The short snippet simply illustrates how domain types express meaning and prevent certain mis-passed arguments.
 
-### 5.4. Domain Event ghi nhận sự việc đã xảy ra
+### 5.4. Domain Events Record Facts That Occurred
 
-Một số event trong luồng:
+Some events in the flow:
 
-- PriceQuoteAccepted.
-- StockReserved.
-- OrderPlaced.
-- PaymentAuthorized.
-- OrderConfirmed.
-- OrderCancelled.
-- RefundCompleted.
-- ShipmentDispatched.
+- `PriceQuoteAccepted`.
+- `StockReserved`.
+- `OrderPlaced`.
+- `PaymentAuthorized`.
+- `OrderConfirmed`.
+- `OrderCancelled`.
+- `RefundCompleted`.
+- `ShipmentDispatched`.
 
-Không phải mọi event đều cần tồn tại. Chỉ tạo event khi nó diễn đạt một sự kiện có ý nghĩa cho domain hoặc integration. Event phải có semantics rõ về thời điểm xảy ra, identity và version/schema nếu được công bố ra ngoài context.
+Not every event needs to exist. Create events only when they express a meaningful domain or integration occurrence. Events need clear semantics for occurrence timestamp, identity, and version/schema if published outside the context.
 
-## 6. Xác định Context Map và hợp đồng tích hợp
+## 6. Defining the Context Map and Integration Contracts
 
-Context Map mô tả quan hệ giữa các Bounded Context: bên nào cung cấp thông tin, bên nào tiêu thụ, contract được quản lý ra sao và mức phụ thuộc nào được chấp nhận.
+The Context Map describes relationships between Bounded Contexts: who supplies data, who consumes it, how contracts are governed, and what level of dependency is acceptable.
 
-### 6.1. Sơ đồ quan hệ sơ bộ
+### 6.1. Preliminary Relationship Diagram
 
 ~~~mermaid
 flowchart LR
@@ -279,88 +279,88 @@ flowchart LR
     S -->|"Shipment status event"| O
 ~~~
 
-Sơ đồ này không khẳng định mọi tương tác phải bất đồng bộ. Một quote có thể được lấy đồng bộ; reservation và payment có thể cần command/event tùy yêu cầu về thời gian phản hồi và consistency.
+This diagram does not assert every interaction must be asynchronous. A quote may be fetched synchronously; reservation and payment may use commands/events depending on latency and consistency requirements.
 
-### 6.2. Đánh giá contract thay vì chỉ đánh giá endpoint
+### 6.2. Evaluate Contracts Instead of Only Endpoints
 
-Với mỗi ranh giới, cần hỏi:
+For every boundary, ask:
 
-- Ai sở hữu dữ liệu và quy tắc?
-- Consumer có phụ thuộc vào class nội bộ của provider không?
-- Schema có version và chính sách tương thích không?
-- Có correlation ID và idempotency key không?
-- Timeout hoặc message trùng được xử lý thế nào?
-- Có thể thay đổi provider mà không buộc consumer sửa domain model không?
+- Who owns the data and rules?
+- Does the consumer depend on the provider's internal classes?
+- Does the schema have versions and compatibility policies?
+- Are correlation IDs and idempotency keys present?
+- How are timeouts or duplicate messages handled?
+- Can the provider change without forcing consumers to rewrite their domain model?
 
-Một contract rõ ràng giúp đánh giá được cả hành vi lẫn khả năng tiến hóa.
+A clear contract enables evaluating both behavior and evolvability.
 
-### 6.3. Dùng Anti-Corruption Layer khi semantics khác nhau
+### 6.3. Use Anti-Corruption Layers When Semantics Differ
 
-Ordering có thể dùng trạng thái Payment nội bộ như AwaitingAuthorization, Authorized và RefundPending. Payment provider có thể trả mã như PENDING, APPROVED, DECLINED hoặc UNKNOWN. Adapter chuyển đổi các mã ngoài thành khái niệm Payment của context tương ứng.
+Ordering might use internal Payment states like `AwaitingAuthorization`, `Authorized`, and `RefundPending`. A payment provider might return codes like `PENDING`, `APPROVED`, `DECLINED`, or `UNKNOWN`. An adapter translates external codes into the corresponding context's Payment concepts.
 
-Không nên để mã enum của nhà cung cấp lan vào Aggregate Order hoặc các context khác.
+Never let provider enum codes leak into the Order Aggregate or other contexts.
 
-## 7. Chuyển ví dụ thành Acceptance Criteria
+## 7. Turning Examples into Acceptance Criteria
 
-Acceptance Criteria mô tả điều kiện để một capability được chấp nhận từ góc nhìn người dùng và nghiệp vụ. Chúng cần cụ thể, có thể quan sát và không mô tả chi tiết implementation khi không cần thiết.
+Acceptance Criteria describe conditions for a capability to be accepted from user and business perspectives. They should be concrete, observable, and avoid unnecessary implementation details.
 
-### 7.1. Dùng Given–When–Then
+### 7.1. Using Given–When–Then
 
-Ví dụ đặt đơn:
-
-~~~gherkin
-Feature: Đặt đơn có khuyến mãi
-
-  Scenario: Đặt đơn khi báo giá và tồn kho còn hiệu lực
-    Given khách hàng có báo giá hợp lệ cho 2 sản phẩm
-    And báo giá đã bao gồm khuyến mãi được chấp nhận
-    And Inventory có thể giữ đủ số lượng
-    When khách hàng xác nhận đặt đơn
-    Then hệ thống tạo một Order
-    And Order lưu snapshot giá đã được chấp nhận
-    And Reservation được liên kết với Order
-    And khách hàng nhận được mã đơn và trạng thái phù hợp
-~~~
-
-Ví dụ payment timeout:
+Order placement example:
 
 ~~~gherkin
-Scenario: Payment timeout sau khi provider nhận yêu cầu
-  Given Order đang chờ kết quả thanh toán
-  And provider có thể đã nhận authorization request
-  When hệ thống không nhận được phản hồi trước timeout
-  Then Payment được ghi nhận ở trạng thái chưa xác định hoặc đang xử lý
-  And hệ thống không tạo một giao dịch mới với identity khác
-  And tiến trình tra cứu hoặc retry theo idempotency contract
+Feature: Place order with promotion
+
+  Scenario: Place order while quote and stock remain valid
+    Given the customer has a valid quote for 2 products
+    And the quote includes an accepted promotion
+    And Inventory can reserve sufficient quantities
+    When the customer confirms placing the order
+    Then the system creates an Order
+    And the Order stores the accepted price snapshot
+    And the Reservation is linked to the Order
+    And the customer receives the order ID and appropriate status
 ~~~
 
-Acceptance Criteria cần tránh các từ mơ hồ như “nhanh”, “đúng”, “thân thiện” nếu không có tiêu chí quan sát đi kèm.
+Payment timeout example:
 
-### 7.2. Thêm ví dụ biên và quy tắc từ chối
+~~~gherkin
+Scenario: Payment timeout after provider receives request
+  Given the Order is awaiting payment outcome
+  And the provider may have received the authorization request
+  When the system receives no response before timeout
+  Then Payment is recorded in an indeterminate or processing state
+  And the system does not create a new transaction with a different identity
+  And a lookup or retry runs per the idempotency contract
+~~~
 
-Mỗi capability quan trọng cần ít nhất một số ví dụ từ chối:
+Acceptance Criteria should avoid vague words like “fast”, “correct”, or “user-friendly” without accompanying observable criteria.
 
-- Quote hết hạn.
-- Số lượng không hợp lệ.
-- Khách không có quyền thao tác.
-- Order đã giao nên không thể hủy theo chính sách.
-- Reservation không còn hiệu lực.
-- Payment bị từ chối.
-- Idempotency key được dùng lại với payload khác.
+### 7.2. Add Boundary Examples and Rejection Rules
 
-Ví dụ từ chối giúp xác định lỗi là domain rejection, authorization failure, validation failure hay lỗi kỹ thuật.
+Each major capability needs at least several rejection examples:
 
-### 7.3. Acceptance Criteria không thay thế đặc tả chi tiết mọi quy tắc
+- Expired quote.
+- Invalid quantity.
+- Unauthorized customer action.
+- Dispatched Order cannot be cancelled per policy.
+- Reservation no longer valid.
+- Payment declined.
+- Idempotency key reused with a different payload.
 
-Một số quy tắc phức tạp cần decision table, state transition table hoặc policy specification. Ví dụ tính khuyến mãi có thể phụ thuộc nhóm khách, thời gian, kênh bán và số lượng. Hãy dùng hình thức diễn đạt phù hợp với độ phức tạp, nhưng giữ nguồn thuật ngữ và quyết định nhất quán.
+Rejection examples clarify whether an error is a domain rejection, authorization failure, validation failure, or technical error.
 
-## 8. Xây dựng chiến lược kiểm thử từ ví dụ
+### 7.3. Acceptance Criteria Do Not Replace Detailed Specifications for All Rules
 
-Không có một loại test nào đủ để đánh giá toàn bộ sản phẩm. Hãy ánh xạ mỗi ví dụ vào tầng test phù hợp, nơi có thể kiểm chứng hành vi với chi phí hợp lý.
+Some complex rules require decision tables, state transition tables, or policy specifications. For instance, promotion calculation might depend on customer tier, time window, sales channel, and quantity. Use a format matching the complexity while keeping terminology and decisions consistent.
 
-### 8.1. Unit Test cho Value Object và Aggregate
+## 8. Building a Testing Strategy from Examples
 
-Kiểm tra quy tắc thuần domain:
+No single test type can evaluate an entire product. Map each example to the appropriate test layer where behavior can be verified at reasonable cost.
+
+### 8.1. Unit Tests for Value Objects and Aggregates
+
+Verify pure domain rules:
 
 ~~~java
 @Test
@@ -374,309 +374,309 @@ void cannotCancelDeliveredOrder() {
 }
 ~~~
 
-Unit Test cần nhanh, độc lập với database, HTTP và broker. Nó phù hợp với invariant, phép tính và chuyển trạng thái.
+Unit tests must be fast and independent of databases, HTTP, and brokers. They fit invariants, calculations, and state transitions.
 
-### 8.2. Application Test cho điều phối
+### 8.2. Application Tests for Orchestration
 
-Dùng fake Repository và fake ports để kiểm tra use case:
+Use fake Repositories and fake ports to test use cases:
 
-- Tải đúng Order.
-- Gọi hành vi domain.
-- Lưu Aggregate khi thành công.
-- Không phát lệnh tích hợp khi domain từ chối.
-- Ghi command/event theo contract.
-- Xử lý quyền truy cập ở boundary.
+- Load the right `Order`.
+- Invoke domain behavior.
+- Save the Aggregate on success.
+- Do not emit integration commands when the domain rejects.
+- Record commands/events per contract.
+- Enforce authorization at boundaries.
 
-Test này không cần chứng minh SQL đúng; Repository Integration Test sẽ làm điều đó.
+These tests do not need to prove SQL correctness; Repository Integration Tests do that.
 
-### 8.3. Repository Integration Test cho persistence
+### 8.3. Repository Integration Tests for Persistence
 
-Dùng database engine phù hợp để kiểm tra:
+Use an appropriate database engine to verify:
 
-- Lưu và nạp lại Aggregate.
-- Identity và Value Object được bảo toàn.
-- Entity con và quan hệ được tái tạo.
-- Constraint và transaction hoạt động.
-- Optimistic locking phát hiện ghi đồng thời.
-- Query, sorting và pagination đúng.
+- Saving and reloading Aggregates.
+- Preserving Identity and Value Objects.
+- Reconstructing child entities and relationships.
+- Constraints and transactions working properly.
+- Optimistic locking detecting concurrent writes.
+- Accurate queries, sorting, and pagination.
 
-Với ORM, cần flush và clear persistence context trước khi xác minh rehydration để tránh đọc lại object trong bộ nhớ.
+With ORMs, flush and clear the persistence context before verifying rehydration so you do not read cached in-memory objects.
 
-### 8.4. Contract Test cho ranh giới context
+### 8.4. Contract Tests for Context Boundaries
 
-Kiểm tra consumer và provider hiểu cùng một contract:
+Verify consumers and providers agree on the same contract:
 
-- Field bắt buộc và tùy chọn.
-- Enum và schema version.
-- Semantics của trạng thái.
-- Idempotency và correlation.
-- Quy tắc tương thích khi thêm hoặc thay đổi field.
+- Required and optional fields.
+- Enums and schema versions.
+- State semantics.
+- Idempotency and correlation.
+- Compatibility rules when adding or changing fields.
 
-Contract Test đặc biệt hữu ích khi hai context được triển khai độc lập.
+Contract Tests are especially valuable when two contexts deploy independently.
 
-### 8.5. End-to-End Test cho luồng quan trọng
+### 8.5. End-to-End Tests for Critical Flows
 
-E2E kiểm tra đường đi qua hệ thống gần với người dùng thật: từ API/UI, application, database và tích hợp cần thiết đến kết quả cuối.
+E2E tests verify paths through the system close to real users: from API/UI, application, database, and required integrations through to final outcomes.
 
-Không cần viết E2E cho mọi nhánh nhỏ. Chọn một số luồng có giá trị cao như đặt đơn thành công, payment bị từ chối, hủy đơn và hoàn tiền. Các trường hợp chi tiết nên được kiểm tra ở unit, application và integration test để E2E không trở thành bộ test chậm và chập chờn.
+Do not write E2E tests for every minor branch. Choose high-value flows like successful checkout, payment declined, order cancellation, and refunds. Detailed cases belong in unit, application, and integration tests so the E2E suite stays fast and reliable.
 
-### 8.6. Test theo rủi ro và ví dụ
+### 8.6. Tests Mapped by Risk and Example
 
-| Ví dụ | Unit | Application | Integration | Contract/E2E |
+| Example | Unit | Application | Integration | Contract/E2E |
 |---|---|---|---|---|
-| Tính tổng tiền | Money/Price policy | Use case chọn quote | Mapping snapshot | Checkout E2E |
-| Giữ sản phẩm cuối | Invariant trong Inventory | Reservation workflow | Lock/constraint | Luồng mua cạnh tranh |
+| Total calculation | Money/Price policy | Use case picking quote | Snapshot mapping | Checkout E2E |
+| Reserve last unit | Inventory invariant | Reservation workflow | Locks/constraints | Concurrent buying flow |
 | Payment timeout | State transition | Retry/lookup policy | Provider adapter | Payment scenario |
-| Hủy sau dispatch | Cancellation policy | Saga orchestration | Outbox/inbox | Luồng hủy và hoàn hàng |
-| Request lặp | Idempotency domain rule nếu có | Command deduplication | Unique key/store | API retry scenario |
+| Cancel after dispatch | Cancellation policy | Saga orchestration | Outbox/inbox | Cancel and return flow |
+| Duplicate request | Domain idempotency rule if any | Command deduplication | Unique key/store | API retry scenario |
 
-Không phải mọi ô đều cần một test riêng. Bảng giúp chỉ ra bằng chứng cần có và tránh bỏ sót rủi ro ở ranh giới.
+Not every cell requires its own test. The table highlights necessary evidence and prevents blind spots at boundaries.
 
-## 9. Đánh giá chất lượng của bộ kiểm thử
+## 9. Evaluating Test Suite Quality
 
-Một bộ test lớn chưa chắc có giá trị nếu nó chỉ kiểm tra cấu trúc code hoặc không bao phủ các quyết định nghiệp vụ quan trọng.
+A large test suite is not automatically valuable if it only tests code structure or misses critical business decisions.
 
-### 9.1. Đánh giá theo ví dụ và rủi ro
+### 9.1. Evaluate Against Examples and Risk
 
-Với mỗi ví dụ quan trọng, ghi:
+For each critical example, record:
 
-- Có acceptance example chưa?
-- Quy tắc domain nào bảo vệ kết quả?
-- Có unit test cho invariant chưa?
-- Có integration test cho persistence hoặc transaction chưa?
-- Có contract test cho ranh giới không?
-- Có E2E cho hành trình quan trọng không?
-- Có metric/log để phát hiện lỗi sau release không?
+- Does an acceptance example exist?
+- Which domain rules protect the outcome?
+- Are there unit tests for invariants?
+- Are there integration tests for persistence or transactions?
+- Are there contract tests for boundaries?
+- Are there E2E tests for key journeys?
+- Are there metrics/logs to catch post-release defects?
 
-Khoảng trống trong ma trận cho biết nơi cần bổ sung bằng chứng.
+Gaps in this matrix reveal where additional evidence is needed.
 
-### 9.2. Tránh test implementation detail
+### 9.2. Avoid Testing Implementation Details
 
-Test không nên thất bại chỉ vì đổi tên private method hoặc thay cấu trúc class mà hành vi vẫn giữ nguyên. Ưu tiên quan sát qua public contract: kết quả, trạng thái, event, dữ liệu lưu và phản hồi của API.
+Tests should not break simply from renaming a private method or restructuring classes when behavior stays intact. Prefer observing via public contracts: return values, state, events, persisted data, and API responses.
 
-Một test kiểm tra chính xác thứ tự gọi mock có thể hữu ích khi thứ tự là contract. Nếu thứ tự chỉ là chi tiết nội bộ, assertion đó làm test mong manh.
+Testing exact mock call order can help when ordering is part of the contract. When ordering is purely an internal detail, such assertions make tests brittle.
 
-### 9.3. Dùng mutation testing có chọn lọc
+### 9.3. Use Mutation Testing Selectively
 
-Mutation testing thay đổi nhỏ code để xem test có phát hiện sai lệch hay không. Nếu bỏ một điều kiện quan trọng mà toàn bộ test vẫn xanh, có thể bộ test chưa bảo vệ quy tắc đó.
+Mutation testing introduces small code changes to check whether tests catch regressions. If removing an important condition leaves every test green, the suite may not protect that rule.
 
-Không cần đặt mục tiêu mutation score tuyệt đối cho toàn bộ codebase. Dùng kỹ thuật này ở domain policy, tính tiền, trạng thái và các quy tắc có hậu quả lớn.
+Do not chase a 100% mutation score across the whole codebase. Focus this technique on domain policies, financial calculations, states, and high-impact rules.
 
-### 9.4. Kiểm tra dữ liệu và test fixture
+### 9.4. Check Test Data and Fixtures
 
-Fixture cần có dữ liệu phân biệt đủ để kiểm tra filter, boundary và thứ tự. Không dùng một Order duy nhất cho mọi test query. Cố định Clock và dữ liệu thời gian khi quy tắc phụ thuộc thời điểm. Tạo Aggregate qua factory/domain API để fixture không bỏ qua invariant.
+Fixtures need distinct data sufficient to test filters, boundaries, and ordering. Do not reuse a single `Order` for every query test. Fix `Clock` and timestamps when rules depend on time. Construct Aggregates via factories/domain APIs so fixtures do not bypass invariants.
 
-### 9.5. Test phải có khả năng chạy lặp lại
+### 9.5. Tests Must Be Repeatable
 
-Kiểm tra tính ổn định:
+Verify stability:
 
-- Không phụ thuộc thứ tự test.
-- Không dùng dữ liệu dùng chung có thể bị test khác sửa.
-- Không chờ bằng sleep tùy tiện.
-- Có timeout hợp lý.
-- Có thể chạy trong CI.
-- Container và dependency được quản lý rõ.
-- Lỗi test có thông tin đủ để chẩn đoán.
+- Independent of test execution order.
+- No shared mutable state altered by other tests.
+- No arbitrary sleeps for synchronization.
+- Reasonable timeouts.
+- Runnable in CI.
+- Explicit management of containers and dependencies.
+- Failures output enough context to diagnose.
 
-## 10. Đưa ra quyết định kiến trúc từ bằng chứng
+## 10. Making Architectural Decisions from Evidence
 
-Quyết định kiến trúc nên trả lời một vấn đề cụ thể, nêu lựa chọn đã cân nhắc, trade-off và lý do. Không nên chọn pattern chỉ vì nó phổ biến.
+Architectural decisions should address a specific problem, state considered options, trade-offs, and rationale. Never pick a pattern just because it is popular.
 
-### 10.1. Mẫu ghi Architecture Decision Record
+### 10.1. Architecture Decision Record Template
 
-Một ADR tối thiểu có thể gồm:
+A minimal ADR may include:
 
-- **Context:** Vấn đề và bối cảnh nghiệp vụ/kỹ thuật.
-- **Decision:** Lựa chọn được chấp nhận.
-- **Alternatives:** Các phương án đã xem xét.
-- **Consequences:** Lợi ích, chi phí, rủi ro và điều phải vận hành.
-- **Evidence:** Ví dụ, test, metric hoặc giả định hỗ trợ.
-- **Review trigger:** Điều kiện khiến quyết định cần được xem xét lại.
+- **Context:** Problem and business/technical background.
+- **Decision:** Chosen option.
+- **Alternatives:** Options evaluated.
+- **Consequences:** Benefits, costs, risks, and operational obligations.
+- **Evidence:** Supporting examples, tests, metrics, or assumptions.
+- **Review trigger:** Conditions prompting re-evaluation of the decision.
 
-ADR là bản ghi quyết định, không phải tài liệu thiết kế dài thay cho code và test.
+An ADR is a record of a decision, not a lengthy design document substituting for code and tests.
 
-### 10.2. Ví dụ ADR: Modular Monolith trước Microservices
+### 10.2. Example ADR: Modular Monolith Before Microservices
 
-**Context:** Ordering, Pricing và Inventory hiện nằm trong một ứng dụng lớn. Các nhóm muốn thay đổi độc lập nhưng ranh giới domain và ownership dữ liệu chưa được kiểm chứng.
+**Context:** Ordering, Pricing, and Inventory currently sit inside one large application. Teams want independent change velocity, yet domain boundaries and data ownership are unverified.
 
-**Decision:** Tổ chức các Bounded Context thành module có contract rõ trong modular monolith trước; chưa tách deployment.
+**Decision:** Organize Bounded Contexts into modules with explicit contracts inside a modular monolith first; do not split deployments yet.
 
-**Alternatives:** Giữ cấu trúc package hiện tại; tách ngay thành microservices; dùng modular monolith và đánh giá lại sau pilot.
-
-**Consequences:**
-
-- Có thể thiết lập ownership và kiểm thử ranh giới mà chưa thêm chi phí vận hành phân tán.
-- Các module vẫn dùng chung process và có thể dùng transaction nội bộ khi phù hợp.
-- Cần ngăn truy cập trực tiếp database hoặc class nội bộ xuyên module.
-- Việc tách service sau này vẫn cần thiết kế contract, data ownership và consistency.
-
-**Evidence:** Nhiều thay đổi hiện tại chạm cùng bảng và class; chưa có nhu cầu scale hoặc deploy độc lập đủ mạnh; test hiện tại chưa bảo vệ context boundary.
-
-Quyết định này có thể được xem xét lại khi một context có nhu cầu triển khai, mở rộng hoặc ownership độc lập rõ ràng.
-
-### 10.3. Ví dụ ADR: Outbox cho tích hợp bất đồng bộ
-
-**Context:** Ordering cần công bố OrderPlaced. Nếu database commit nhưng publish message thất bại, consumer không nhận được sự kiện; nếu publish trước commit, consumer có thể xử lý một Order chưa tồn tại.
-
-**Decision:** Ghi Order và Outbox trong cùng database transaction; publisher gửi message sau commit.
-
-**Alternatives:** Publish trực tiếp trong transaction; dùng distributed transaction; dùng CDC; ghi Outbox và worker polling.
+**Alternatives:** Keep existing package layout; split immediately into microservices; use modular monolith and re-evaluate after pilot.
 
 **Consequences:**
 
-- Tránh khoảng hở giữa database commit và ý định publish.
-- Message có thể được gửi nhiều lần nên consumer phải idempotent.
-- Cần theo dõi backlog, retry và dead-letter.
-- Có thêm bảng, worker và vận hành publisher.
+- Ownership and boundary enforcement can be established without distributed operations overhead.
+- Modules share a process and can use internal transactions where appropriate.
+- Must prevent direct cross-module access to databases or internal classes.
+- Future service extraction will still require clean contracts, data ownership, and consistency design.
 
-**Evidence:** Test rollback chứng minh Order và Outbox cùng commit; test redelivery chứng minh consumer xử lý trùng an toàn.
+**Evidence:** Many current changes touch the same tables and classes; scaling or independent deploy pressure is not yet strong; existing tests do not protect context boundaries.
 
-### 10.4. Ví dụ ADR: Tính nhất quán của tồn kho
+This decision can be revisited when a context shows clear scaling, deployment, or independent ownership demands.
 
-**Context:** Hai yêu cầu có thể cùng mua đơn vị tồn kho cuối cùng. Một projection đọc chậm không đủ để quyết định reservation.
+### 10.3. Example ADR: Outbox for Asynchronous Integration
 
-**Decision:** Inventory là nguồn có thẩm quyền cho reservation; thao tác giữ hàng dùng transaction/locking hoặc cơ chế atomic phù hợp trong Inventory.
+**Context:** Ordering must publish `OrderPlaced`. If database commit succeeds while publishing fails, consumers miss the event; if published before commit, consumers may process a non-existent Order.
 
-**Alternatives:** Ordering tự đọc bảng kho; dùng cache; cập nhật số lượng bất đồng bộ mà không có reservation; gọi Inventory qua command.
+**Decision:** Persist Order and Outbox in the same database transaction; publisher dispatches messages after commit.
+
+**Alternatives:** Publish directly inside transaction; distributed transactions; CDC; Outbox with polling worker.
 
 **Consequences:**
 
-- Không để Ordering tự sửa số lượng kho.
-- Có thể phát sinh thời gian chờ khi gọi Inventory.
-- Cần idempotency cho yêu cầu giữ hàng và xử lý timeout.
-- Read model có thể trễ nhưng không được dùng thay nguồn có thẩm quyền cho quyết định giữ hàng.
+- Eliminates the gap between database commit and publication intent.
+- Messages can be sent more than once, so consumers must be idempotent.
+- Requires monitoring backlog, retries, and dead-lettering.
+- Adds an extra table, worker, and publisher operations.
 
-**Evidence:** Test concurrency xác minh chỉ một reservation thành công cho đơn vị cuối; contract test kiểm tra kết quả giữ hàng.
+**Evidence:** Rollback tests prove Order and Outbox commit/abort together; redelivery tests verify safe duplicate handling.
 
-## 11. Đánh giá các lựa chọn kiến trúc theo trade-off
+### 10.4. Example ADR: Inventory Consistency
 
-Mỗi lựa chọn cần được đánh giá theo outcome và rủi ro, không theo sở thích công nghệ.
+**Context:** Two requests can attempt to buy the final inventory unit concurrently. An eventually consistent read projection is insufficient to decide reservations.
 
-### 11.1. Modular Monolith hay Microservices?
+**Decision:** Inventory is the authoritative source for reservations; reserving uses transactions/locking or suitable atomic operations inside Inventory.
 
-| Tiêu chí | Modular Monolith | Microservices |
+**Alternatives:** Ordering reads inventory tables directly; caching; asynchronous count updates without reservations; commanding Inventory.
+
+**Consequences:**
+
+- Ordering never directly edits stock quantities.
+- Wait time may occur when calling Inventory.
+- Requires idempotency for reservation requests and timeout handling.
+- Read models may lag, never substituting for the authoritative source on reservation decisions.
+
+**Evidence:** Concurrency tests confirm only one reservation succeeds for the last unit; contract tests verify reservation outcomes.
+
+## 11. Evaluating Architectural Choices by Trade-Off
+
+Every choice must be judged by outcomes and risks, not tech preferences.
+
+### 11.1. Modular Monolith vs. Microservices?
+
+| Criterion | Modular Monolith | Microservices |
 |---|---|---|
-| Ranh giới domain | Có thể tách logic trong cùng ứng dụng | Cần contract qua network |
-| Transaction | Dễ dùng transaction trong một database | Thường cần consistency phân tán |
-| Triển khai | Một đơn vị hoặc một số đơn vị lớn | Có thể triển khai độc lập |
-| Vận hành | Ít thành phần phân tán hơn | Cần observability, retry, service discovery, security |
-| Phù hợp khi | Ranh giới đang được xác lập, đội nhỏ/vừa | Ownership và nhu cầu độc lập đã rõ |
+| Domain boundaries | Logical separation within one app | Network contracts required |
+| Transactions | Simple single-database transactions | Usually needs distributed consistency |
+| Deployment | Single unit or a few large units | Independently deployable |
+| Operations | Fewer distributed components | Needs observability, retries, service discovery, security |
+| Fits when | Boundaries still stabilizing, small/medium teams | Clear ownership and independence needs |
 
-Microservices không tự làm domain model tốt hơn. Nếu ranh giới sai, hệ thống chỉ chuyển coupling từ code thành network call.
+Microservices do not automatically improve a domain model. With wrong boundaries, a system just turns code coupling into network calls.
 
-### 11.2. Synchronous hay Asynchronous?
+### 11.2. Synchronous vs. Asynchronous?
 
-| Tiêu chí | Đồng bộ | Bất đồng bộ |
+| Criterion | Synchronous | Asynchronous |
 |---|---|---|
-| Phản hồi | Có kết quả ngay trong request nếu thành công | Thường trả accepted/pending |
-| Coupling thời gian | Caller phụ thuộc availability của callee | Producer và consumer tách thời gian |
-| Consistency | Có thể đọc kết quả tức thời theo contract | Thường có eventual consistency |
-| Lỗi | Timeout và lỗi lan truyền qua call chain | Retry, duplicate, ordering, DLQ |
-| Phù hợp | Tra cứu/ra quyết định cần kết quả tức thời | Workflow kéo dài hoặc xử lý nền |
+| Response | Immediate result within request if successful | Usually returns accepted/pending |
+| Temporal coupling | Caller depends on callee availability | Producer and consumer decoupled in time |
+| Consistency | Can read immediate outcome per contract | Usually eventual consistency |
+| Failures | Timeouts and errors propagate up call chains | Retries, duplicates, ordering, DLQ |
+| Fits | Lookups/decisions needing immediate answers | Long-running workflows or background work |
 
-Đừng dùng asynchronous chỉ để tránh một API chậm. Cần xác định trạng thái pending, idempotency và cách người dùng quan sát kết quả.
+Do not adopt asynchronous messaging merely to hide a slow API. You must still define pending states, idempotency, and how users observe results.
 
-### 11.3. Một mô hình ghi hay tách CQRS?
+### 11.3. Single Write Model vs. CQRS Split?
 
-CQRS hữu ích khi nhu cầu ghi và đọc có cấu trúc, tải hoặc consistency khác nhau đáng kể. Nếu sản phẩm nhỏ, một Repository và vài query đơn giản có thể đủ. Tách read model tạo thêm projector, lag, replay và vận hành; chỉ nên làm khi lợi ích đọc bù được chi phí đó.
+CQRS helps when write and read demands differ substantially in structure, load, or consistency. For small products, one Repository and simple queries suffice. Splitting read models adds projectors, lag, replay, and operational overhead; adopt it only when read benefits outweigh those costs.
 
-### 11.4. Database dùng chung hay database riêng?
+### 11.4. Shared Database vs. Separate Databases?
 
-Database riêng theo context có thể tăng ownership và giảm coupling, nhưng migration, reporting, data replication và vận hành phức tạp hơn. Database dùng chung vẫn có thể có module boundary nếu quyền truy cập bảng được kiểm soát. Đừng coi database-per-service là mục tiêu bắt buộc khi domain boundary chưa rõ.
+Separate databases per context strengthen ownership and lower coupling, yet complicate migrations, reporting, data replication, and operations. A shared database can still preserve module boundaries if table access is strictly controlled. Never treat database-per-service as a mandatory goal before domain boundaries are clear.
 
-### 11.5. Chọn theo bằng chứng
+### 11.5. Choose Based on Evidence
 
-Với mỗi quyết định, hãy chỉ ra:
+For every decision, specify:
 
-- Outcome nào được cải thiện?
-- Ví dụ nghiệp vụ nào chứng minh nhu cầu?
-- Test nào bảo vệ lựa chọn?
-- Metric nào cho thấy hệ thống đang hoạt động?
-- Chi phí vận hành mới là gì?
-- Điều kiện nào khiến quyết định cần xem xét lại?
+- Which outcome improves?
+- Which business example proves the need?
+- Which tests protect the choice?
+- Which metrics demonstrate the system works?
+- What new operational costs arise?
+- What triggers reconsidering the decision?
 
-Nếu không thể trả lời các câu hỏi này, quyết định có thể đang dựa quá nhiều vào xu hướng hoặc giả định.
+If you cannot answer these, the decision may rest too heavily on trends or assumptions.
 
-## 12. Kiểm tra các quality attribute và khả năng vận hành
+## 12. Checking Quality Attributes and Operability
 
-Đánh giá sản phẩm không chỉ kiểm tra chức năng. Các thuộc tính chất lượng cần gắn với tình huống sử dụng và mức chấp nhận cụ thể.
+Product evaluation checks more than functionality. Quality attributes must tie to concrete usage scenarios and acceptance thresholds.
 
 ### 12.1. Reliability
 
-Ví dụ: khi Payment provider timeout, hệ thống có tránh tạo giao dịch trùng và có thể tiếp tục tra cứu trạng thái không?
+Example: when the Payment provider times out, does the system avoid creating duplicate transactions and still allow status lookup?
 
-Bằng chứng:
+Evidence:
 
-- Test timeout và retry.
-- Idempotency key.
+- Timeout and retry tests.
+- Idempotency keys.
 - Outbox/inbox.
-- Metric retry và pending payment.
-- Runbook xử lý giao dịch chưa xác định.
+- Metrics for retries and pending payments.
+- Runbooks for indeterminate transactions.
 
 ### 12.2. Performance
 
-Ví dụ: trang lịch sử đơn với 20 dòng trên một trang có phản hồi trong giới hạn sản phẩm chấp nhận không?
+Example: does the order history page with 20 rows per page respond within the product's acceptable limits?
 
-Bằng chứng:
+Evidence:
 
-- Load test với dữ liệu đại diện.
-- Query plan và index.
-- Projection hoặc pagination nếu cần.
+- Load tests with representative data.
+- Query plans and indexes.
+- Projections or pagination if needed.
 - p95/p99 latency.
-- Số query và payload size.
+- Query counts and payload sizes.
 
-Không dùng một con số latency chung cho mọi endpoint. Xác định SLO theo hành trình và mức độ ảnh hưởng.
+Do not apply one generic latency target to every endpoint. Set SLOs per journey and impact level.
 
-### 12.3. Security và privacy
+### 12.3. Security and Privacy
 
-Ví dụ: khách A không thể đọc hoặc hủy Order của khách B chỉ bằng cách đổi Order ID.
+Example: customer A cannot view or cancel customer B's Order simply by swapping Order IDs.
 
-Bằng chứng:
+Evidence:
 
-- Authorization test theo đối tượng.
-- Audit trail cho thao tác nhạy cảm.
-- DTO allowlist.
-- Kiểm tra dữ liệu cá nhân trong log và event.
-- Chính sách lưu trữ/xóa dữ liệu.
+- Object-level authorization tests.
+- Audit trails for sensitive actions.
+- DTO allowlists.
+- Checks for personal data in logs and events.
+- Data retention/deletion policies.
 
 ### 12.4. Observability
 
-Ví dụ: từ một yêu cầu checkout, đội vận hành có thể truy vết Order, Reservation và Payment liên quan không?
+Example: from a single checkout request, can operations trace the linked Order, Reservation, and Payment?
 
-Bằng chứng:
+Evidence:
 
-- Correlation ID xuyên context.
+- Cross-context Correlation IDs.
 - Structured logs.
-- Trace các lời gọi quan trọng.
-- Metric về trạng thái workflow.
-- Dashboard và alert theo SLO.
+- Traces of key calls.
+- Workflow status metrics.
+- SLO-driven dashboards and alerts.
 
 ### 12.5. Evolvability
 
-Ví dụ: Pricing thay đổi cách tính khuyến mãi mà Ordering không cần biết cấu trúc nội bộ mới.
+Example: Pricing changes promotion calculations without Ordering needing to know the new internal structure.
 
-Bằng chứng:
+Evidence:
 
-- Contract test.
-- Module dependency rule.
-- ADR và migration plan.
-- Test bảo vệ semantics.
-- Số module/caller bị ảnh hưởng trong thay đổi thực tế.
+- Contract tests.
+- Module dependency rules.
+- ADRs and migration plans.
+- Tests protecting semantics.
+- Number of modules/callers affected in real changes.
 
-## 13. Dùng Architecture Fitness Functions để bảo vệ quyết định
+## 13. Using Architecture Fitness Functions to Protect Decisions
 
-Một quyết định kiến trúc sẽ mất tác dụng nếu code mới liên tục phá vỡ ranh giới. Fitness Function là kiểm tra tự động để phát hiện vi phạm các thuộc tính kiến trúc đã chọn.
+An architectural decision loses effectiveness if new code continually erodes boundaries. A Fitness Function is an automated check detecting violations of chosen architectural properties.
 
-Ví dụ:
+Examples:
 
-- Ordering không được import package persistence nội bộ của Inventory.
-- Domain module không được phụ thuộc Spring Web hoặc SDK của Payment provider.
-- Mọi message integration cần có event ID và schema version.
-- Consumer phải có cơ chế deduplication.
-- API công khai không được trả trực tiếp JPA Entity.
-- Các module chỉ truy cập dữ liệu qua contract đã công bố.
+- Ordering must not import Inventory's internal persistence packages.
+- Domain modules must not depend on Spring Web or Payment provider SDKs.
+- Every integration message must include an event ID and schema version.
+- Consumers must have deduplication mechanisms.
+- Public APIs must not return JPA Entities directly.
+- Modules access data solely through published contracts.
 
-Một kiểm tra dependency có thể dùng ArchUnit:
+Dependency checks can use ArchUnit:
 
 ~~~java
 @AnalyzeClasses(packages = "com.example")
@@ -691,208 +691,207 @@ class DomainArchitectureTest {
 }
 ~~~
 
-Rule này là ví dụ; package và chính sách thật cần điều chỉnh. Không nên cấm dependency chỉ vì muốn có một kiến trúc “sạch” trên giấy. Mỗi rule cần bảo vệ một ranh giới có ý nghĩa và có owner chịu trách nhiệm.
+This rule is illustrative; real packages and policies should be adjusted. Do not forbid dependencies merely for a “clean” diagram on paper. Every rule must protect a meaningful boundary and have a responsible owner.
 
-## 14. Hồ sơ đánh giá sản phẩm và quyết định release
+## 14. Product Evaluation Record and Release Decision
 
-Một phiên đánh giá nên tạo hồ sơ ngắn gọn nhưng có thể truy vết. Hồ sơ có thể dùng trong refinement, architecture review hoặc release readiness.
+An evaluation session should produce a concise yet traceable record. This record can serve refinement, architecture review, or release readiness.
 
-### 14.1. Mẫu Product Evaluation Record
+### 14.1. Product Evaluation Record Template
 
-| Mục | Nội dung cần ghi |
+| Item | Content to Record |
 |---|---|
-| Capability | Khả năng nghiệp vụ được đánh giá |
-| Outcome | Kết quả mong muốn cho người dùng/doanh nghiệp |
-| Actors | Người hoặc hệ thống tham gia |
-| Examples | Happy path, edge case, failure case |
-| Domain model | Entity, Value Object, Aggregate, Event liên quan |
-| Context boundary | Context sở hữu quy tắc và dữ liệu |
+| Capability | Business capability evaluated |
+| Outcome | Desired result for users/business |
+| Actors | Participating people or systems |
+| Examples | Happy path, edge cases, failure cases |
+| Domain model | Relevant Entities, Value Objects, Aggregates, Events |
+| Context boundary | Contexts owning rules and data |
 | Tests | Unit, application, integration, contract, E2E |
-| Architecture decisions | ADR và lựa chọn được chấp nhận |
+| Architecture decisions | ADRs and accepted options |
 | Quality attributes | Performance, reliability, security, observability |
-| Evidence | Test result, metric, trace, demo, dữ liệu |
-| Risks | Rủi ro còn lại và cách giảm thiểu |
-| Decision | Accept, accept with conditions, defer hoặc reject |
-| Owner | Người chịu trách nhiệm và thời điểm xem xét lại |
+| Evidence | Test results, metrics, traces, demos, data |
+| Risks | Remaining risks and mitigations |
+| Decision | Accept, accept with conditions, defer, or reject |
+| Owner | Responsible person and review timing |
 
-### 14.2. Không dùng một điểm tổng để che giấu rủi ro nghiêm trọng
+### 14.2. Never Hide Critical Risks Behind One Overall Score
 
-Có thể dùng thang điểm để so sánh, nhưng một lỗi bảo mật nghiêm trọng hoặc nguy cơ mất dữ liệu không thể được bù bằng điểm UX cao. Hãy tách:
+Rating scales help compare options, yet a critical security flaw or data loss risk cannot be offset by a high UX score. Separate:
 
-- Điều kiện bắt buộc (release gate).
-- Chất lượng có thể cải thiện sau release.
-- Rủi ro đã chấp nhận.
-- Vấn đề cần hoãn phát hành.
+- Mandatory conditions (release gates).
+- Qualities improvable post-release.
+- Accepted risks.
+- Issues requiring release deferral.
 
-### 14.3. Các dạng quyết định
+### 14.3. Decision Types
 
-- **Accept:** ví dụ quan trọng đã được xác minh và không còn rủi ro chặn.
-- **Accept with conditions:** có thể phát hành khi kèm guardrail, monitoring hoặc giới hạn rõ.
-- **Defer:** cần thêm bằng chứng, test hoặc quyết định nghiệp vụ.
-- **Reject:** giải pháp không đáp ứng outcome hoặc tạo rủi ro không chấp nhận được.
+- **Accept:** key examples verified with no blocking risks remaining.
+- **Accept with conditions:** releasable with clear guardrails, monitoring, or limits.
+- **Defer:** needs further evidence, tests, or business decisions.
+- **Reject:** solution fails to deliver the outcome or creates unacceptable risk.
 
-Ghi rõ người có thẩm quyền chấp nhận rủi ro. Đội kỹ thuật có thể cung cấp phân tích, nhưng không tự quyết định thay nghĩa vụ kinh doanh hoặc pháp lý.
+Explicitly record who holds authority to accept risk. Technical teams provide analysis, yet do not unilaterally accept business or legal liabilities.
 
-## 15. Quy trình thực hành đánh giá từ đầu đến cuối
+## 15. End-to-End Evaluation Practice Process
 
-Một quy trình có thể lặp lại cho mỗi capability:
+A repeatable process for every capability:
 
-1. **Chọn outcome.** Mô tả kết quả người dùng hoặc doanh nghiệp cần đạt.
-2. **Chọn lát cắt nghiệp vụ.** Giới hạn actor, trigger, dữ liệu và hệ thống liên quan.
-3. **Viết concrete examples.** Có happy path, trường hợp biên, lỗi và hành động lặp.
-4. **Thống nhất Ubiquitous Language.** Làm rõ từ mơ hồ và trạng thái gần giống nhau.
-5. **Mô hình hóa domain.** Xác định Entity, Value Object, Aggregate, invariant và Domain Event.
-6. **Xác định Bounded Context.** Ghi ownership, contract và Context Map.
-7. **Viết Acceptance Criteria.** Dùng Given–When–Then hoặc decision table phù hợp.
-8. **Ánh xạ ví dụ sang test.** Chọn unit, application, integration, contract và E2E theo rủi ro.
-9. **Đưa ra ADR.** Ghi context, decision, alternatives, consequences và evidence.
-10. **Đánh giá quality attributes.** Reliability, performance, security, observability và evolvability.
-11. **Chạy test và thu thập bằng chứng.** Gắn kết quả test, metric và trace với từng ví dụ.
-12. **Đánh giá rủi ro còn lại.** Phân biệt blocker, risk accepted và follow-up.
-13. **Ra quyết định.** Accept, accept with conditions, defer hoặc reject.
-14. **Theo dõi sau release.** So sánh outcome với baseline và xem lại ADR khi trigger xuất hiện.
+1. **Choose outcome.** Describe what users or the business need to achieve.
+2. **Select a business slice.** Scope actors, triggers, data, and participating systems.
+3. **Write concrete examples.** Cover happy paths, edge cases, failures, and duplicate actions.
+4. **Align Ubiquitous Language.** Clarify ambiguous terms and similar-looking states.
+5. **Model the domain.** Identify Entities, Value Objects, Aggregates, invariants, and Domain Events.
+6. **Define Bounded Contexts.** Document ownership, contracts, and the Context Map.
+7. **Write Acceptance Criteria.** Use Given–When–Then or decision tables as appropriate.
+8. **Map examples to tests.** Select unit, application, integration, contract, and E2E tests by risk.
+9. **Produce ADRs.** Document context, decision, alternatives, consequences, and evidence.
+10. **Evaluate quality attributes.** Reliability, performance, security, observability, and evolvability.
+11. **Run tests and collect evidence.** Link test results, metrics, and traces to each example.
+12. **Assess remaining risks.** Separate blockers, accepted risks, and follow-ups.
+13. **Make a decision.** Accept, accept with conditions, defer, or reject.
+14. **Monitor post-release.** Compare outcomes against baseline and revisit ADRs when triggers fire.
 
-## 16. Ví dụ tổng hợp: đánh giá capability checkout
+## 16. Comprehensive Example: Evaluating the Checkout Capability
 
-Giả sử sản phẩm chuẩn bị phát hành checkout mới có khuyến mãi và thanh toán bất đồng bộ.
+Suppose the product is preparing to release a new checkout supporting promotions and asynchronous payments.
 
-### 16.1. Outcome và ví dụ
+### 16.1. Outcome and Examples
 
-Outcome: khách đặt được đơn với giá minh bạch, không bán vượt tồn kho và có thể biết trạng thái thanh toán.
+Outcome: customers place orders with transparent pricing, without overselling inventory, and with visibility into payment status.
 
-Ví dụ cần kiểm tra:
+Examples to verify:
 
-- Quote hợp lệ và reservation thành công.
-- Quote hết hạn trước khi xác nhận.
-- Hai khách cùng giữ sản phẩm cuối.
-- Payment timeout nhưng provider đã nhận request.
-- Client retry cùng idempotency key.
-- Order bị hủy khi reservation đã tạo.
-- Payment được capture nhưng thông báo về Ordering đến chậm.
+- Valid quote and successful reservation.
+- Quote expires before confirmation.
+- Two customers reserve the last unit simultaneously.
+- Payment times out after provider received the request.
+- Client retries with the same idempotency key.
+- Order cancelled after reservation was created.
+- Payment captured, yet notification to Ordering arrives late.
 
-### 16.2. Domain và context
+### 16.2. Domain and Contexts
 
-- Pricing sở hữu quote và policy khuyến mãi.
-- Inventory sở hữu reservation.
-- Payment sở hữu trạng thái giao dịch.
-- Ordering sở hữu vòng đời đơn.
-- Checkout Application Use Case điều phối các bước theo chính sách đã thống nhất.
+- Pricing owns quotes and promotion policies.
+- Inventory owns reservations.
+- Payment owns transaction status.
+- Ordering owns order lifecycle.
+- Checkout Application Use Case orchestrates steps per agreed policies.
 
-Mỗi context có model và contract riêng. Ordering không sửa trực tiếp bảng Inventory hoặc Payment.
+Each context keeps its own model and contracts. Ordering never directly edits Inventory or Payment tables.
 
-### 16.3. Bằng chứng test
+### 16.3. Test Evidence
 
-| Rủi ro | Test cần có | Kết quả cần chứng minh |
+| Risk | Required Test | Result to Prove |
 |---|---|---|
-| Tính sai giá | Unit test Price Policy | Tổng tiền và rounding đúng |
-| Bán vượt tồn | Inventory concurrency integration test | Chỉ reservation hợp lệ được tạo |
-| Tạo đơn trùng | Application/integration idempotency test | Cùng key không tạo giao dịch mới |
-| Payment không rõ kết quả | Adapter contract test | Retry/lookup tuân thủ provider contract |
-| Message gửi lại | Consumer integration test | Xử lý duplicate an toàn |
-| Hủy giữa workflow | Saga test | Trạng thái và hành động bù đúng |
-| Khách xem đơn quá sớm | E2E/UX test | Trạng thái pending được diễn đạt rõ |
+| Price miscalculation | Price Policy unit test | Accurate totals and rounding |
+| Overselling stock | Inventory concurrency integration test | Only valid reservation created |
+| Duplicate orders | Application/integration idempotency test | Same key creates no new transaction |
+| Indeterminate payment | Adapter contract test | Retry/lookup obeys provider contract |
+| Redelivered messages | Consumer integration test | Duplicates handled safely |
+| Mid-workflow cancellation | Saga test | Correct state and compensating actions |
+| Customer views order too early | E2E/UX test | Pending status communicated clearly |
 
-### 16.4. Quyết định kiến trúc
+### 16.4. Architectural Decisions
 
-ADR có thể chọn:
+ADRs might choose:
 
-- Modular boundary giữa các context trước khi tách deployment.
-- Inventory giữ reservation bằng thao tác atomic.
-- Outbox cho event từ Ordering.
-- Payment adapter sử dụng idempotency key và trạng thái UNKNOWN/PENDING.
-- Saga theo dõi các bước bất đồng bộ.
-- Query model có thể trễ nhưng checkout response trả kết quả command rõ ràng.
+- Modular boundaries between contexts before splitting deployments.
+- Inventory holds reservations using atomic operations.
+- Outbox for events from Ordering.
+- Payment adapter uses idempotency keys and `UNKNOWN`/`PENDING` states.
+- Saga tracks asynchronous steps.
+- Query models may lag, yet checkout response returns clear command outcomes.
 
-Các lựa chọn này cần được kiểm chứng qua test và vận hành. Nếu volume hoặc yêu cầu triển khai độc lập thay đổi, ADR có thể được xem xét lại.
+These choices must be validated through tests and operations. If traffic volume or independent deployment needs shift, ADRs can be revisited.
 
-### 16.5. Quyết định phát hành
+### 16.5. Release Decision
 
-Không chỉ nhìn toàn bộ test đều xanh. Release review cần xem:
+Do not look solely at all tests passing. Release review checks:
 
-- Những ví dụ rủi ro cao có test phù hợp chưa?
-- Contract giữa các context có tương thích không?
-- Metric về reservation, payment pending và duplicate request có sẵn chưa?
-- Có runbook xử lý payment chưa xác định không?
-- Có rollback hoặc feature flag cho checkout mới không?
-- Support team có hiểu các trạng thái mới không?
+- Do high-risk examples have suitable tests?
+- Are cross-context contracts compatible?
+- Are metrics ready for reservations, pending payments, and duplicate requests?
+- Is there a runbook for indeterminate payments?
+- Is there a rollback plan or feature flag for the new checkout?
+- Does the support team understand the new states?
 
-Nếu payment timeout chưa có cách tra cứu trạng thái và có thể tạo giao dịch trùng, đó là blocker cần xử lý trước khi mở rộng traffic, dù happy path đang chạy tốt.
+If payment timeouts lack a status lookup path and can create duplicate transactions, that is a blocker to fix before scaling traffic—even if the happy path works smoothly.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-**Đánh giá theo số lượng tính năng.** Nhiều tính năng không chứng minh sản phẩm tạo ra outcome. Đánh giá theo công việc người dùng hoàn thành và kết quả đo được.
+**Evaluating by feature count.** Many features do not prove the product delivers outcomes. Evaluate by jobs users complete and measurable results.
 
-**Chỉ viết happy path.** Các lỗi concurrency, timeout, duplicate và trạng thái trung gian thường gây hậu quả lớn. Bổ sung ví dụ biên theo rủi ro.
+**Writing only happy paths.** Concurrency bugs, timeouts, duplicates, and intermediate states often cause major impact. Add risk-based boundary examples.
 
-**Viết test sau khi code xong mà không có ví dụ nghiệp vụ.** Test dễ xác nhận implementation hiện tại thay vì yêu cầu thật. Dùng concrete example làm nguồn cho acceptance và test.
+**Writing tests after coding without business examples.** Tests easily confirm current implementation rather than true requirements. Use concrete examples as the source for acceptance criteria and tests.
 
-**Dùng một enum Status cho nhiều context.** Trạng thái có semantics và vòng đời khác nhau. Định nghĩa model riêng và mapping qua contract.
+**Sharing one Status enum across multiple contexts.** States carry different semantics and lifecycles. Define separate models and map via contracts.
 
-**Dùng E2E để kiểm tra mọi thứ.** E2E chậm và khó chẩn đoán. Phân bổ kiểm thử theo ranh giới và rủi ro.
+**Using E2E for everything.** E2E tests are slow and hard to diagnose. Distribute testing by boundary and risk.
 
-**Mock mọi dependency trong Integration Test.** Test không còn xác minh persistence hoặc contract thật. Dùng database, broker hoặc provider simulator phù hợp ở các test cần thiết.
+**Mocking every dependency in Integration Tests.** Tests stop verifying real persistence or contracts. Use suitable databases, brokers, or provider simulators where needed.
 
-**Chọn microservices chỉ vì muốn scale.** Tách service khi ownership, contract và nhu cầu độc lập đủ rõ; nếu chưa, modular monolith có thể là bước hợp lý.
+**Choosing microservices just to scale.** Split services when ownership, contracts, and independence are clear; otherwise, a modular monolith can be a sensible step.
 
-**Dùng event cho mọi tương tác.** Eventual consistency và vận hành message có chi phí. Chọn đồng bộ hay bất đồng bộ theo yêu cầu nghiệp vụ.
+**Using events for every interaction.** Eventual consistency and message operations carry costs. Choose synchronous or asynchronous based on business requirements.
 
-**Ghi ADR mà không ghi trade-off.** Một quyết định không có hậu quả và điều kiện xem xét lại sẽ nhanh chóng mất ý nghĩa. Ghi alternatives và review trigger.
+**Writing ADRs without trade-offs.** Decisions lacking consequences and revisit triggers quickly lose meaning. Document alternatives and review triggers.
 
-**Đồng nhất test xanh với release an toàn.** Test không thể bao phủ mọi rủi ro. Kết hợp test với metric, monitoring, runbook và đánh giá rủi ro còn lại.
+**Equating green tests with a safe release.** Tests cannot cover every risk. Combine tests with metrics, monitoring, runbooks, and remaining-risk assessment.
 
-**Không đo outcome sau release.** Nếu không so sánh baseline, nhóm không biết quyết định kiến trúc có cải thiện sản phẩm hay không. Theo dõi chỉ số đã thống nhất.
+**Not measuring post-release outcomes.** Without comparing against a baseline, the team never knows whether architectural decisions improved the product. Track agreed indicators.
 
-## 18. Checklist đánh giá tích hợp
+## 18. Integrated Evaluation Checklist
 
-**Outcome và ví dụ**
+**Outcomes and Examples**
 
-- Outcome có mô tả giá trị cho người dùng/doanh nghiệp không?
-- Actor và trigger đã rõ chưa?
-- Có happy path, edge case, failure case và duplicate request chưa?
-- Kết quả có thể quan sát và đo được không?
-- Chuyên gia nghiệp vụ đã xác nhận semantics chưa?
+- Does the outcome describe value for users/business?
+- Are actors and triggers clear?
+- Are happy paths, edge cases, failure cases, and duplicate requests covered?
+- Are results observable and measurable?
+- Have domain experts confirmed semantics?
 
-**Domain và context**
+**Domain and Contexts**
 
-- Ubiquitous Language đã được thống nhất theo context chưa?
-- Entity, Value Object và Aggregate có invariant rõ không?
-- Domain Event mô tả sự việc đã xảy ra chưa?
-- Mỗi context có ownership dữ liệu và quy tắc không?
-- Context Map có thể hiện contract và phụ thuộc quan trọng không?
+- Is Ubiquitous Language aligned per context?
+- Do Entities, Value Objects, and Aggregates have clear invariants?
+- Do Domain Events describe facts that happened?
+- Does each context own its data and rules?
+- Does the Context Map show important contracts and dependencies?
 
-**Kiểm thử**
+**Testing**
 
-- Invariant có Unit Test không?
-- Use case có Application Test không?
-- Persistence và transaction có Integration Test không?
-- Context boundary có Contract Test không?
-- Luồng quan trọng có E2E không?
-- Test có kiểm tra duplicate, concurrency và timeout khi phù hợp không?
-- Test có ổn định và chạy được trong CI không?
+- Do invariants have Unit Tests?
+- Do use cases have Application Tests?
+- Do persistence and transactions have Integration Tests?
+- Do context boundaries have Contract Tests?
+- Do critical flows have E2E tests?
+- Do tests cover duplicates, concurrency, and timeouts where applicable?
+- Are tests stable and runnable in CI?
 
-**Quyết định kiến trúc**
+**Architectural Decisions**
 
-- Vấn đề và bối cảnh đã được mô tả chưa?
-- Alternatives và trade-off đã được cân nhắc chưa?
-- Decision có bằng chứng từ ví dụ/test/metric không?
-- Có xác định consistency, transaction và failure handling không?
-- Có review trigger và owner không?
-- Có fitness function bảo vệ ranh giới quan trọng không?
+- Are problems and context clearly described?
+- Have alternatives and trade-offs been weighed?
+- Do decisions have evidence from examples/tests/metrics?
+- Are consistency, transactions, and failure handling defined?
+- Are review triggers and owners assigned?
+- Do fitness functions guard critical boundaries?
 
-**Release và vận hành**
+**Release and Operations**
 
-- Release gate và rủi ro chấp nhận đã được phân biệt chưa?
-- Có baseline và metric theo dõi outcome không?
-- Có log, trace, correlation ID và alert phù hợp không?
-- Có runbook, retry, rollback hoặc feature flag khi cần không?
-- Nhóm hỗ trợ và người dùng hiểu trạng thái mới không?
-- Có lịch đánh giá lại sau release không?
+- Are release gates distinguished from accepted risks?
+- Are baselines and outcome metrics in place?
+- Are appropriate logs, traces, correlation IDs, and alerts ready?
+- Are runbooks, retries, rollbacks, or feature flags prepared if needed?
+- Do support teams and users understand new states?
+- Is a post-release review scheduled?
 
-## 19. Kết luận
+## 19. Conclusion
 
-Đánh giá sản phẩm bằng DDD cần kết nối ví dụ nghiệp vụ, kiểm thử và quyết định kiến trúc thành một chuỗi bằng chứng. Ví dụ cụ thể giúp làm rõ người dùng cần gì và quy tắc nào phải được bảo vệ. Ubiquitous Language và Bounded Context giúp xác định mô hình cùng ownership. Test ở nhiều tầng chứng minh hành vi và contract được thực hiện đúng. ADR giải thích trade-off và lý do chọn cách tổ chức hệ thống.
+Evaluating a product with DDD requires linking business examples, tests, and architectural decisions into one chain of evidence. Concrete examples clarify what users need and which rules must be protected. Ubiquitous Language and Bounded Contexts establish models and ownership. Multi-layered tests prove behaviors and contracts run accurately. ADRs explain trade-offs and why the system is structured as it is.
 
-Không có một kiến trúc hay bộ test phù hợp cho mọi sản phẩm. Modular monolith, microservices, synchronous call, event-driven workflow, CQRS hoặc một Repository đơn giản đều có thể đúng nếu chúng giải quyết vấn đề đã được xác nhận với chi phí chấp nhận được. Điều quan trọng là mỗi lựa chọn phải gắn với outcome, ví dụ rủi ro, bằng chứng kiểm thử và khả năng vận hành.
+No single architecture or test suite fits every product. Modular monoliths, microservices, synchronous calls, event-driven workflows, CQRS, or a simple Repository can all be right if they solve confirmed problems at acceptable cost. What matters is tying every choice to outcomes, risk examples, test evidence, and operability.
 
-Một buổi đánh giá tốt kết thúc bằng quyết định rõ: điều gì đã được chứng minh, điều gì còn là giả thuyết, rủi ro nào được chấp nhận, ai chịu trách nhiệm và khi nào cần xem xét lại. Nhờ vậy, DDD không chỉ là cách tổ chức class mà trở thành phương pháp giúp đội ngũ hiểu sản phẩm, bảo vệ quy tắc và đưa ra quyết định kiến trúc có cơ sở.
-
+A good evaluation session ends with a clear decision: what has been proven, what remains a hypothesis, which risks are accepted, who is accountable, and when to revisit. That turns DDD from mere class organization into a discipline helping teams understand products, protect rules, and make evidence-based architectural decisions.

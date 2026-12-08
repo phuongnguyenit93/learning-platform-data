@@ -1,39 +1,39 @@
-# Chi phí theo độ dài khóa và kích thước bảng chữ cái
+# Cost by Key Length and Alphabet Size
 
-**Trie** (*prefix tree*) lưu các khóa chuỗi theo đường đi qua từng ký tự. Mỗi cạnh biểu diễn một ký tự; đường từ gốc tới một nút biểu diễn một tiền tố (*prefix*). Vì vậy, tìm kiếm một khóa thường đi qua từng ký tự của khóa, thay vì so sánh toàn bộ khóa với nhiều khóa khác như trong cây tìm kiếm hoặc bảng băm.
+A **trie** (*prefix tree*) stores string keys along character-by-character paths. Each edge represents one character; a path from the root to a node represents a prefix. Consequently, searching for a key walks character by character rather than comparing the whole key against many other keys as in search trees or hash tables.
 
-Để phân tích chi phí trie chính xác, cần phân biệt ba đại lượng:
+To analyze trie cost accurately, three quantities must be distinguished:
 
-- **L**: độ dài của khóa hoặc truy vấn, tính theo đơn vị ký tự mà trie sử dụng.
-- **σ**: kích thước bảng chữ cái (*alphabet size*), tức số ký hiệu có thể xuất hiện.
-- **N**: số nút thực tế trong trie, tương ứng với số tiền tố phân biệt được lưu.
+- **L**: length of the key or query, measured in the character unit used by the trie.
+- **σ**: alphabet size, i.e., the number of symbols that can occur.
+- **N**: actual number of nodes in the trie, corresponding to the number of distinct prefixes stored.
 
-Thời gian tìm kiếm thường là O(L) khi mỗi bước chọn cạnh con trong O(1). Nhưng bộ nhớ có thể là O(Nσ) nếu mỗi nút cấp phát một mảng con cho toàn bộ bảng chữ cái, hoặc gần O(N) cạnh nếu chỉ lưu những nhánh thực sự tồn tại. Do đó, **kích thước bảng chữ cái ảnh hưởng mạnh tới cách biểu diễn và bộ nhớ, dù số bước đi theo một khóa vẫn chủ yếu phụ thuộc độ dài khóa**.
+Lookup time is typically O(L) when each step selects a child edge in O(1). Memory, however, can be O(Nσ) if each node allocates a child array for the whole alphabet, or close to O(N) edges if only actually occurring branches are stored. Therefore, **alphabet size strongly impacts representation and memory, even though the number of steps along a key still depends mainly on key length**.
 
-Bài thuộc chương **Trie và chỉ mục chuỗi** của học phần cấu trúc dữ liệu. Ta sẽ so sánh mảng con trực tiếp, bảng băm con và cấu trúc con có thứ tự; phân tích tìm kiếm, chèn, xóa, truy vấn tiền tố; rồi đối chiếu trie với hash table và cây tìm kiếm.
+This lesson belongs to the **Tries and String Indexes** chapter of the data structures module. We will compare dense child arrays, sparse child hash tables, and ordered child structures; analyze search, insert, delete, prefix queries, and enumerating keys with a common prefix; and contrast tries with hash tables and search trees.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt độ dài khóa L, kích thước bảng chữ cái σ và số nút trie N.
-- Giải thích vì sao tìm kiếm một khóa trong trie thường tốn O(L), không phụ thuộc trực tiếp vào số lượng khóa K.
-- Tính bộ nhớ của cách lưu con bằng mảng đặc và bằng bảng băm thưa.
-- Phân tích chi phí khi mỗi nút dùng mảng, hash map hoặc map có thứ tự.
-- Mô tả chi phí insert, search, delete, prefix search và liệt kê các khóa cùng tiền tố.
-- Giải thích ảnh hưởng của alphabet lớn, Unicode, chuẩn hóa và đơn vị ký tự.
-- So sánh trie với hash table, sorted array và balanced BST.
-- Chọn biểu diễn trie phù hợp với alphabet, mật độ nhánh, workload và giới hạn bộ nhớ.
+- Distinguish key length L, alphabet size σ, and trie node count N.
+- Explain why searching for a key in a trie typically takes O(L), independent of the direct key count K.
+- Compute memory usage for dense child arrays and sparse hash tables.
+- Analyze costs when each node uses an array, hash map, or ordered map.
+- Describe the costs of insert, search, delete, prefix search, and enumerating keys sharing a prefix.
+- Explain the impact of large alphabets, Unicode, normalization, and character units.
+- Compare tries with hash tables, sorted arrays, and balanced BSTs.
+- Select a trie representation suited to the alphabet, branching density, workload, and memory limits.
 
-## 1. Ba đại lượng không nên nhầm lẫn
+## 1. Three Quantities Not to Confuse
 
-Giả sử lưu các từ:
+Suppose we store the words:
 
 ~~~text
 to, tea, ted, ten, in, inn
 ~~~
 
-Trie dùng chung các tiền tố. Những từ bắt đầu bằng `te` chia sẻ hai cạnh đầu tiên; `in` và `inn` chia sẻ cạnh `i -> n`.
+A trie shares common prefixes. Words starting with `te` share the first two edges; `in` and `inn` share the edge `i -> n`.
 
 ~~~text
 (root)
@@ -48,71 +48,71 @@ Trie dùng chung các tiền tố. Những từ bắt đầu bằng `te` chia s�
           └── n*
 ~~~
 
-Dấu * đánh dấu nút kết thúc một khóa. Nút biểu diễn một tiền tố chưa chắc là một khóa hoàn chỉnh: chẳng hạn `te` là tiền tố của `tea`, `ted` và `ten` nhưng không nhất thiết được đánh dấu terminal.
+The * marks a node ending a key. A node representing a prefix is not necessarily a complete key: for example, `te` is a prefix of `tea`, `ted`, and `ten`, yet is not necessarily marked terminal.
 
-### Độ dài khóa L
+### Key Length L
 
-L là số ký hiệu phải đi qua cho một khóa. Với khóa `ten`, L=3 nếu trie đi theo ký tự Unicode code point hoặc ký tự ASCII đơn giản.
+L is the number of symbols traversed for a key. For the key `ten`, L=3 if the trie steps by Unicode code point or plain ASCII character.
 
-Trong phân tích thuật toán, L thường là độ dài truy vấn đang xét. Nếu tất cả khóa có độ dài tối đa L_max, ta có thể dùng L_max làm cận cho một thao tác.
+In algorithm analysis, L is typically the length of the query under consideration. If all keys have maximum length L_max, we can use L_max as a bound for an operation.
 
-### Kích thước bảng chữ cái σ
+### Alphabet Size σ
 
-σ là số ký hiệu có thể xuất hiện tại mỗi vị trí:
+σ is the number of symbols that can appear at each position:
 
-- Chữ thường tiếng Anh: σ=26.
-- Chữ cái ASCII: tối đa 128 mã, hoặc 256 giá trị byte nếu lưu byte.
-- Byte UTF-8: σ=256 giá trị có thể có.
-- Unicode code point: miền ký hiệu lớn hơn một triệu giá trị có thể, tùy quy ước loại trừ surrogate và ký tự chưa gán.
+- Lowercase English letters: σ=26.
+- ASCII characters: up to 128 codes, or 256 byte values if storing bytes.
+- UTF-8 bytes: σ=256 possible values.
+- Unicode code points: symbol space of over one million possible values, depending on conventions excluding surrogates and unassigned characters.
 
-Không phải mỗi nút đều có đủ σ nhánh. Gọi d_v là số con thực tế tại nút v; luôn có d_v ≤ σ.
+Not every node has all σ branches. Let d_v be the actual number of children at node v; always d_v ≤ σ.
 
-### Số nút N và số khóa K
+### Node Count N and Key Count K
 
-N là số nút được tạo bởi các tiền tố phân biệt, tính cả root. Nếu lưu K khóa có tổng độ dài ký hiệu là M, thì:
+N is the number of nodes created by distinct prefixes, including the root. If storing K keys with total symbol length M, then:
 
 \[
 N\le 1+M.
 \]
 
-Dấu bằng đạt được trong trường hợp gần như không có tiền tố chung giữa các khóa. Nếu nhiều khóa chia sẻ prefix dài, N nhỏ hơn đáng kể.
+Equality holds when keys share virtually no common prefixes. When many keys share long prefixes, N is considerably smaller.
 
-N không nhất thiết bằng K: một nút có thể là tiền tố của nhiều khóa, và một nút terminal có thể đồng thời có con.
+N does not necessarily equal K: one node can be a prefix of multiple keys, and a terminal node can simultaneously have children.
 
-## 2. Tại sao tìm kiếm thường là O(L)?
+## 2. Why Is Search Typically O(L)?
 
-Để tìm khóa `word`, bắt đầu ở root rồi lần lượt theo từng ký hiệu:
+To search for the key `word`, start at the root and follow each symbol sequentially:
 
-1. Đọc ký tự đầu tiên.
-2. Tìm cạnh tương ứng trong tập con của nút hiện tại.
-3. Đi tới nút con.
-4. Lặp lại cho tới khi hết L ký tự.
-5. Kiểm tra nút cuối có được đánh dấu terminal hay không.
+1. Read the first character.
+2. Find the corresponding edge in the current node's children.
+3. Move to the child node.
+4. Repeat until all L characters are processed.
+5. Check whether the final node is marked terminal.
 
-Nếu mỗi lần tìm cạnh tốn O(1), tổng thời gian là:
+If each edge lookup takes O(1), total time is:
 
 \[
 T_{\text{search}}(L)=O(L).
 \]
 
-Chi phí này không tăng theo K chỉ vì có thêm nhiều khóa trong trie. Nếu các khóa dài tối đa L, đường tìm kiếm vẫn chỉ đi qua tối đa L cạnh.
+This cost does not grow with K merely because more keys are added to the trie. If keys have length at most L, the search path still traverses at most L edges.
 
-### Vì sao vẫn phải kiểm tra terminal?
+### Why Must Terminal Still Be Checked?
 
-Giả sử trie lưu `carpet`. Đường `c -> a -> r` tồn tại, nhưng nếu không có khóa `car` được chèn thì nút `r` chưa chắc terminal. Truy vấn `car` có thể đi hết đường mà vẫn không phải khóa có trong tập.
+Suppose the trie stores `carpet`. The path `c -> a -> r` exists, yet if the key `car` was never inserted, node `r` is not necessarily terminal. A query for `car` can finish traversing the path and still not be a key in the set.
 
-Do đó, tìm kiếm chính xác cần hai điều kiện:
+Thus, exact search requires two conditions:
 
-- Tồn tại đường đi cho toàn bộ ký hiệu của khóa.
-- Nút cuối được đánh dấu kết thúc khóa.
+- A path exists for all symbols of the key.
+- The final node is marked as end-of-key.
 
-Kiểm tra prefix khác với kiểm tra exact key: prefix chỉ cần đường đi tồn tại, không bắt buộc nút cuối terminal.
+Checking a prefix differs from checking an exact key: a prefix only requires the path to exist, without requiring the final node to be terminal.
 
-## 3. Biểu diễn A: mảng con đặc (dense child array)
+## 3. Representation A: Dense Child Array
 
-Nếu alphabet cố định và nhỏ, mỗi nút có thể lưu một mảng σ vị trí con. Với alphabet chữ thường tiếng Anh, ánh xạ `a -> 0`, `b -> 1`, ..., `z -> 25`.
+If the alphabet is fixed and small, each node can store an array of σ child slots. For the lowercase English alphabet, map `a -> 0`, `b -> 1`, ..., `z -> 25`.
 
-Ví dụ:
+Example:
 
 ~~~text
 Alphabet a-z:
@@ -123,46 +123,46 @@ children[17] = child_for_r
 ...
 children[25] = child_for_z
 
-Nếu cạnh không tồn tại, slot tương ứng là `None`.
+If an edge does not exist, the corresponding slot is `None`.
 ~~~
 
-Mỗi ký tự được đổi thành chỉ số rồi truy cập trực tiếp:
+Each character is converted to an index and accessed directly:
 
 \[
 child=children[index(character)].
 \]
 
-Nếu phép ánh xạ ký tự sang index là O(1), tra một cạnh là O(1) worst-case. Vì vậy:
+If mapping a character to an index is O(1), looking up an edge is O(1) worst-case. Therefore:
 
 - Search: O(L).
-- Insert: O(Lσ) worst-case nếu mỗi nút mới phải khởi tạo mảng σ slot; với alphabet cố định như 26 chữ cái, σ là hằng số nên thường viết O(L).
-- Delete: O(L) để đi tới khóa và gỡ các liên kết trên đường đi; nếu implementation chủ động xóa/khởi tạo lại toàn bộ slot của từng mảng con, chi phí thu hồi có thể thêm O(Lσ).
-- Duyệt mọi nhánh của một nút: O(σ), kể cả các vị trí rỗng nếu phải quét toàn bộ mảng.
+- Insert: O(Lσ) worst-case if each new node must initialize a σ-slot array; for a fixed alphabet like 26 letters, σ is a constant so this is usually written O(L).
+- Delete: O(L) to walk to the key and clear links along the path; if the implementation actively clears/reinitializes all slots of each child array, reclamation cost can add O(Lσ).
+- Iterating all branches of a node: O(σ), including empty positions if scanning the entire array.
 
-### Bộ nhớ của mảng đặc
+### Space of a Dense Array
 
-Mỗi nút cấp σ ô con, dù chỉ có một hoặc hai nhánh thực sự tồn tại. Với N nút:
+Each node allocates σ child slots, even if only one or two branches actually exist. With N nodes:
 
 \[
 S_{\text{dense}}=O(N\sigma).
 \]
 
-Ví dụ, nếu σ=26 và mỗi nút chỉ có trung bình 2 cạnh thực tế, phần lớn ô con vẫn là `None`. Mảng đặc có thể nhanh và đơn giản nhưng lãng phí bộ nhớ khi trie thưa.
+For instance, if σ=26 and each node averages only 2 actual edges, most child slots remain `None`. A dense array can be fast and simple, yet wastes memory when the trie is sparse.
 
-Lưu ý: chi phí khởi tạo một mảng σ slot mới là O(σ) trong mô hình thông thường. Vì thế, phát biểu insert O(L) thường ngầm giả định σ cố định hoặc chi phí cấp phát mảng con được xem là hằng số.
+Note: initializing a new σ-slot array takes O(σ) in the standard model. Hence stating insert is O(L) implicitly assumes σ is fixed or child-array allocation is treated as constant time.
 
-### Khi nào phù hợp?
+### When Is It Suitable?
 
-- Alphabet nhỏ, cố định, chẳng hạn 26 chữ cái.
-- Nhiều nút có mật độ con cao.
-- Muốn truy cập cạnh nhanh và dự đoán được.
-- Bộ nhớ đủ lớn để cấp σ slot cho mỗi nút.
+- Small, fixed alphabet, such as 26 letters.
+- Many nodes with high child density.
+- Desire for fast, predictable edge access.
+- Enough memory to allocate σ slots per node.
 
-Với Unicode code point, cấp hơn một triệu slot cho mỗi nút là không thực tế; mảng đặc chỉ phù hợp khi ký hiệu đã được ánh xạ về một alphabet nhỏ.
+For Unicode code points, allocating over a million slots per node is impractical; dense arrays are only suitable when symbols have already been mapped to a small alphabet.
 
-## 4. Biểu diễn B: bảng băm con (sparse hash map)
+## 4. Representation B: Sparse Hash Map
 
-Thay vì cấp σ slot, mỗi nút chỉ lưu những cạnh đang tồn tại:
+Instead of allocating σ slots, each node stores only the edges that exist:
 
 ~~~text
 Node "c":
@@ -173,160 +173,160 @@ children = {
 }
 ~~~
 
-Mỗi nút có d_v entry, trong đó d_v là số con thực tế. Tra cạnh bằng hash map thường có thời gian O(1) kỳ vọng/amortized theo số cạnh của nút.
+Each node has d_v entries, where d_v is the actual child count. Looking up an edge in a hash map typically takes O(1) expected/amortized time in the node's edge count.
 
-Vì vậy, dưới giả định hash map hoạt động bình thường:
+Thus, assuming normal hash map behavior:
 
-- Search: O(L) kỳ vọng.
-- Insert: O(L) kỳ vọng.
-- Delete: O(L) kỳ vọng để tìm và dọn đường đi.
-- Duyệt các con: O(d_v) tại một nút, không phải O(σ).
+- Search: O(L) expected.
+- Insert: O(L) expected.
+- Delete: O(L) expected to find and prune the path.
+- Iterating children: O(d_v) at a node, not O(σ).
 
-Một bảng băm có thể có trường hợp xấu khi va chạm hash nhiều; khi cần cận worst-case xác định, phải xem hợp đồng của cấu trúc map cụ thể. Không nên trình bày O(1) kỳ vọng như một bảo đảm worst-case cho mọi triển khai.
+A hash table can suffer a poor worst case under heavy hash collisions; when deterministic worst-case bounds are required, check the contract of the specific map structure. Do not state O(1) expected as a worst-case guarantee across all implementations.
 
-### Bộ nhớ của bảng băm thưa
+### Space of a Sparse Hash Map
 
-Một trie dạng cây có N nút thì có đúng N−1 cạnh nếu không tính root như một cạnh. Mỗi cạnh lưu một ký hiệu và tham chiếu tới nút con:
+A tree-shaped trie with N nodes has exactly N−1 edges if not counting the root as an edge. Each edge stores a symbol and a reference to a child node:
 
 \[
 S_{\text{sparse}}=O(N+E)=O(N),
 \]
 
-với E=N−1.
+where E=N−1.
 
-Cận O(N) mô tả số nút và số cạnh; trong thực tế còn có overhead của dictionary/hash table tại từng nút, dung lượng bucket dư, object header và tham chiếu. Mỗi dictionary rỗng cũng có thể có chi phí riêng nếu implementation tạo nó cho mọi lá.
+The O(N) bound describes node and edge counts; in practice, there is also overhead for the dictionary/hash table at each node, spare bucket capacity, object headers, and references. An empty dictionary can also carry its own cost if the implementation creates one for every leaf.
 
-### Khi nào phù hợp?
+### When Is It Suitable?
 
-- Alphabet lớn hoặc thay đổi.
-- Trie thưa, mỗi nút chỉ có ít nhánh thực tế.
-- Cần thêm ký hiệu mà không cấp phát lại mảng lớn.
-- Chấp nhận chi phí hash table và độ phức tạp bộ nhớ của nhiều map nhỏ.
+- Large or changing alphabet.
+- Sparse trie where each node has only a few actual branches.
+- Need to add symbols without reallocating large arrays.
+- Hash table cost and memory complexity of many small maps are acceptable.
 
-## 5. Biểu diễn C: map con có thứ tự
+## 5. Representation C: Ordered Child Map
 
-Một số ứng dụng cần duyệt các nhánh theo thứ tự ký tự để liệt kê từ điển. Khi đó mỗi nút có thể dùng balanced map hoặc cấu trúc con đã sắp xếp.
+Some applications need to traverse branches in character order for lexicographical listing. Each node can then use a balanced map or sorted child structure.
 
-Nếu d_v là số con tại nút v:
+If d_v is the child count at node v:
 
-- Tìm cạnh bằng balanced map: O(log d_v).
-- Chèn/xóa cạnh: O(log d_v).
-- Duyệt các con theo thứ tự: O(d_v).
+- Edge lookup with a balanced map: O(log d_v).
+- Edge insert/delete: O(log d_v).
+- Ordered child traversal: O(d_v).
 
-Trên một đường dài L, chi phí tìm kiếm bị chặn bởi:
+Along a path of length L, lookup cost is bounded by:
 
 \[
-O\left(\sum_{v\text{ trên đường đi}}\log(d_v+1)\right)
+O\left(\sum_{v\text{ on path}}\log(d_v+1)\right)
 \le O(L\log(\sigma+1)).
 \]
 
-Nếu dùng sorted array thay cho balanced map, binary search cạnh tốn O(log d_v), nhưng chèn một con mới có thể phải dịch O(d_v) phần tử. Vì vậy cần phân biệt chi phí tìm cạnh và chi phí cập nhật cấu trúc con.
+If a sorted array is used instead of a balanced map, binary-searching an edge takes O(log d_v), yet inserting a new child may require shifting O(d_v) elements. Thus edge lookup cost must be distinguished from child-structure update cost.
 
-### So sánh ba cách lưu con
+### Comparing Three Child Storage Approaches
 
-| Biểu diễn | Tìm một cạnh | Chi phí thao tác theo khóa dài L | Bộ nhớ cấu trúc con |
+| Representation | Single Edge Lookup | Operation Cost for Key of Length L | Child Structure Space |
 |---|---:|---:|---:|
-| Mảng đặc σ slot | O(1) worst-case | O(L) search; O(Lσ) insert nếu phải khởi tạo slot mới | O(Nσ) |
-| Hash map thưa | O(1) kỳ vọng | O(L) kỳ vọng | O(N+E), có hash overhead |
-| Balanced map | O(log d_v) | O(L log(σ+1)) | O(N+E) cộng metadata |
-| Sorted array con | O(log d_v) | O(L log(σ+1)) | O(N+E); insert có thể O(d_v) |
+| Dense σ-slot array | O(1) worst-case | O(L) search; O(Lσ) insert if initializing new slots | O(Nσ) |
+| Sparse hash map | O(1) expected | O(L) expected | O(N+E), with hash overhead |
+| Balanced map | O(log d_v) | O(L log(σ+1)) | O(N+E) plus metadata |
+| Sorted child array | O(log d_v) | O(L log(σ+1)) | O(N+E); insert can be O(d_v) |
 
-Nếu chỉ cần exact lookup và alphabet nhỏ, mảng đặc đơn giản. Nếu alphabet lớn và trie thưa, hash map thường tiết kiệm bộ nhớ. Nếu cần liệt kê theo thứ tự hoặc muốn cận tìm cạnh có cấu trúc, map có thứ tự là lựa chọn đáng cân nhắc.
+If only exact lookup is needed and the alphabet is small, a dense array is simple. If the alphabet is large and the trie is sparse, a hash map usually saves memory. If ordered enumeration or structured edge lookup bounds are needed, an ordered map is worth considering.
 
-## 6. Chi phí insert và delete
+## 6. Insert and Delete Costs
 
 ### Insert
 
-Chèn một khóa dài L:
+Inserting a key of length L:
 
-1. Bắt đầu tại root.
-2. Với mỗi ký hiệu, tìm cạnh tương ứng.
-3. Nếu cạnh chưa tồn tại, tạo nút con.
-4. Đi tiếp tới cuối khóa.
-5. Đánh dấu nút cuối là terminal và lưu payload nếu có.
+1. Start at the root.
+2. For each symbol, find the corresponding edge.
+3. If the edge does not exist, create a child node.
+4. Continue to the end of the key.
+5. Mark the final node terminal and store any payload.
 
-Thời gian:
+Time:
 
 - Dense array: O(L) worst-case.
-- Sparse hash map: O(L) kỳ vọng.
-- Ordered child map: O(L log(σ+1)) worst-case theo cận đơn giản.
+- Sparse hash map: O(L) expected.
+- Ordered child map: O(L log(σ+1)) worst-case under the simple bound.
 
-Số nút mới được tạo phụ thuộc số prefix chưa tồn tại, không nhất thiết bằng L. Nếu khóa mới chia sẻ prefix dài với khóa cũ, chỉ cần tạo phần suffix còn thiếu.
+The number of new nodes created depends on the number of non-existent prefixes, not necessarily L. If a new key shares a long prefix with an existing key, only the missing suffix needs to be created.
 
 ### Delete
 
-Xóa một khóa:
+Deleting a key:
 
-1. Đi theo toàn bộ đường ký tự.
-2. Nếu đường không tồn tại hoặc nút cuối không terminal, không xóa gì.
-3. Bỏ đánh dấu terminal và payload.
-4. Đi ngược đường đã đi; xóa nút con nếu nó không terminal và không còn con.
-5. Dừng khi gặp nút còn được dùng bởi một khóa khác.
+1. Follow the entire character path.
+2. If the path does not exist or the final node is not terminal, delete nothing.
+3. Clear the terminal marker and payload.
+4. Walk backward along the traversed path; delete a child node if it is non-terminal and has no children.
+5. Stop upon encountering a node still used by another key.
 
-Chi phí đi và dọn đường tối đa O(L) nếu thao tác cạnh O(1), hoặc O(L log σ) với ordered map. Không được xóa toàn bộ prefix chung: ví dụ xóa `car` không được làm mất `cart`.
+Traversing and cleaning up the path costs at most O(L) if edge operations are O(1), or O(L log σ) with an ordered map. You must not delete an entire shared prefix: for example, deleting `car` must not remove `cart`.
 
-Trong implementation Python ở phần sau, thao tác delete giữ một danh sách đường đi gồm tối đa L cạnh, nên dùng O(L) bộ nhớ phụ trợ. Có thể dùng đệ quy thay cho danh sách này, nhưng khi đó call stack cũng có thể sâu O(L).
+In the Python implementation later, the delete operation maintains a path list of up to L edges, using O(L) auxiliary space. Recursion can replace this list, in which case the call stack can also reach depth O(L).
 
-### Vì sao cần terminal riêng?
+### Why Is a Separate Terminal Needed?
 
-Một nút có thể vừa kết thúc một khóa vừa có con. Ví dụ chèn cả `car` và `cart`: nút `r` phải terminal nhưng vẫn giữ cạnh `t`. Khi xóa `car`, nút `r` vẫn phải tồn tại để biểu diễn prefix của `cart`.
+A node can both end a key and have children. For example, inserting both `car` and `cart`: node `r` must be terminal while still keeping edge `t`. When deleting `car`, node `r` must remain to represent the prefix of `cart`.
 
-## 7. Chi phí truy vấn prefix và liệt kê kết quả
+## 7. Prefix Query and Result Enumeration Costs
 
-Trie được thiết kế đặc biệt tốt cho truy vấn prefix.
+Tries are specifically designed to excel at prefix queries.
 
-### Kiểm tra một prefix có đường đi hay không
+### Checking Whether a Prefix Has a Path
 
-`starts_with(prefix)` chỉ cần đi qua L ký hiệu. Nếu mọi cạnh tồn tại, trả về True:
+`starts_with(prefix)` only needs to traverse L symbols. If all edges exist, return True:
 
 \[
 T_{\text{prefix-exists}}=O(L).
 \]
 
-Không cần nút cuối terminal.
+The final node does not need to be terminal.
 
-### Liệt kê tất cả khóa bắt đầu bằng prefix
+### Listing All Keys Starting with a Prefix
 
-Đầu tiên, đi từ root tới nút biểu diễn prefix trong O(L). Sau đó duyệt cây con bên dưới nút đó để tìm các nút terminal.
+First, walk from the root to the node representing the prefix in O(L). Then traverse the subtree under that node to find terminal nodes.
 
-Gọi:
+Let:
 
-- V_p: số nút được thăm trong cây con prefix.
-- R: tổng số ký hiệu cần xuất ra trong tất cả khóa kết quả.
+- V_p: number of nodes visited in the prefix subtree.
+- R: total number of symbols to emit across all result keys.
 
-Chi phí có thể mô tả:
+The cost can be described as:
 
 \[
 O(L+V_p+R).
 \]
 
-V_p phụ thuộc kích thước cây con; R là chi phí tạo/ghi kết quả. Nếu có rất nhiều khóa cùng prefix, không thể trả tất cả trong O(L) vì bản thân output đã lớn.
+V_p depends on subtree size; R is the cost of constructing/writing results. If very many keys share a prefix, you cannot return them all in O(L) because the output itself is large.
 
-Nếu chỉ muốn **đếm** số khóa có prefix, có thể lưu metadata `subtree_terminal_count` ở mỗi nút. Khi insert/delete, cập nhật bộ đếm trên đường đi; truy vấn prefix sau khi tìm nút có thể trả count trong O(L). Đổi lại, mỗi cập nhật phải duy trì metadata và kiểm tra tính nhất quán.
+If you only want to **count** keys with a prefix, you can store `subtree_terminal_count` metadata at each node. During insert/delete, update the counter along the path; after locating the prefix node, a prefix query can return the count in O(L). In return, every update must maintain the metadata and verify consistency.
 
-### Liệt kê theo thứ tự từ điển
+### Lexicographical Enumeration
 
-Nếu children là mảng theo alphabet đã sắp hoặc ordered map, duyệt con theo thứ tự ký hiệu sẽ tạo thứ tự từ điển theo quy ước so sánh đã chọn. Với hash map thông thường, thứ tự duyệt không được mặc định là thứ tự từ điển; cần sắp các cạnh hoặc dùng cấu trúc có thứ tự.
+If `children` is a sorted alphabet array or an ordered map, iterating children in symbol order produces lexicographical order under the chosen comparison convention. With a standard hash map, traversal order is not lexicographical by default; you must sort edges or use an ordered structure.
 
-## 8. Số nút và bộ nhớ theo tổng độ dài khóa
+## 8. Node Count and Memory by Total Key Length
 
-Giả sử có K khóa và tổng độ dài là:
+Suppose there are K keys with total length:
 
 \[
 M=\sum_{j=1}^{K}|key_j|.
 \]
 
-Mỗi ký tự có thể tạo tối đa một nút mới, nên:
+Each character can create at most one new node, so:
 
 \[
 N\le 1+M.
 \]
 
-Nếu các khóa chia sẻ nhiều prefix, N giảm. Vì vậy bộ nhớ không chỉ phụ thuộc số lượng khóa K; nó phụ thuộc cấu trúc prefix chung.
+If keys share many prefixes, N decreases. Thus memory does not depend solely on key count K; it depends on the shared prefix structure.
 
-### Ví dụ chia sẻ prefix
+### Prefix Sharing Example
 
-Tập A:
+Set A:
 
 ~~~text
 car
@@ -335,9 +335,9 @@ care
 careful
 ~~~
 
-Các khóa chia sẻ prefix `car`, nên phần đầu của đường đi chỉ lưu một lần.
+The keys share the prefix `car`, so the beginning of the path is stored only once.
 
-Tập B:
+Set B:
 
 ~~~text
 ax
@@ -346,83 +346,83 @@ cz
 du
 ~~~
 
-Các khóa chia sẻ ít prefix hơn; số nút có thể gần tổng số ký tự cộng một.
+The keys share far fewer prefixes; the node count can approach the total character count plus one.
 
-### Công thức bộ nhớ gần đúng
+### Approximate Memory Formulas
 
-Với sparse trie:
+For a sparse trie:
 
 \[
 S=O(N+E+K_{\text{payload}}),
 \]
 
-trong đó E=N−1 và K_payload là phần lưu terminal/payload (nếu payload có kích thước riêng). Nếu bỏ qua payload, cận cấu trúc là O(N).
+where E=N−1 and K_payload is the terminal/payload storage (if payloads have separate size). Ignoring payloads, the structural bound is O(N).
 
-Với dense trie:
+For a dense trie:
 
 \[
 S=O(N\sigma).
 \]
 
-Hai công thức này cho thấy cùng một tập khóa có thể dùng lượng bộ nhớ rất khác tùy cách biểu diễn children. Một alphabet lớn khiến dense trie đắt hơn rất nhiều, kể cả khi mỗi nút chỉ có một hoặc hai nhánh.
+These two formulas show that the same key set can consume vastly different memory depending on how `children` is represented. A large alphabet makes a dense trie vastly more expensive, even when each node has only one or two branches.
 
-## 9. Ảnh hưởng của kích thước bảng chữ cái σ
+## 9. Impact of Alphabet Size σ
 
-σ ảnh hưởng tới trie ở ít nhất bốn khía cạnh:
+σ affects a trie in at least four ways:
 
-1. **Số slot nếu dùng dense array:** mỗi nút cần σ vị trí.
-2. **Số nhánh có thể có:** d_v không vượt σ.
-3. **Chi phí duyệt con:** dense array có thể quét σ slot; sparse map duyệt d_v entry.
-4. **Chi phí chuẩn hóa/mapping ký hiệu:** alphabet lớn có thể cần mã hóa ký hiệu thành ID hoặc dùng hash map.
+1. **Number of slots if using a dense array:** every node needs σ positions.
+2. **Possible branch count:** d_v cannot exceed σ.
+3. **Child iteration cost:** a dense array may scan σ slots; a sparse map iterates d_v entries.
+4. **Symbol normalization/mapping cost:** a large alphabet may require encoding symbols into IDs or using a hash map.
 
-### Ví dụ so sánh
+### Comparison Example
 
-Giả sử N=1.000.000 nút:
+Suppose N=1,000,000 nodes:
 
-| Alphabet | σ | Số slot dense theo cấp bậc |
+| Alphabet | σ | Dense Slots by Scale |
 |---|---:|---:|
-| Chữ thường a-z | 26 | 26.000.000 |
-| Byte | 256 | 256.000.000 |
-| Unicode code point (xấp xỉ miền scalar) | hơn 1.000.000 | Hơn 1.000.000.000.000 |
+| Lowercase a-z | 26 | 26,000,000 |
+| Byte | 256 | 256,000,000 |
+| Unicode code point (approx. scalar range) | over 1,000,000 | Over 1,000,000,000,000 |
 
-Bảng chỉ đếm số vị trí con lý thuyết, chưa nhân kích thước một tham chiếu và chưa tính overhead. Nó minh họa vì sao dense array không phù hợp với alphabet rất lớn.
+The table counts theoretical child positions only, without multiplying by reference size or adding overhead. It illustrates why dense arrays are unsuitable for very large alphabets.
 
-Trong thực tế, trie Unicode thường dùng map thưa, radix tree, byte-oriented trie hoặc một cách mã hóa ký hiệu khác. Không nên cấp mảng con theo toàn bộ miền Unicode cho mỗi nút.
+In practice, Unicode tries usually use sparse maps, radix trees, byte-oriented tries, or another symbol encoding. Do not allocate child arrays across the entire Unicode range for every node.
 
-## 10. Unicode: “độ dài ký tự” được tính như thế nào?
+## 10. Unicode: How Is "Character Length" Measured?
 
-Với văn bản, L không phải lúc nào cũng là số ký tự mà người dùng nhìn thấy.
+For text, L is not always the number of characters the user sees.
 
-Một chuỗi Unicode có thể được đo theo:
+A Unicode string can be measured by:
 
-- **Byte:** số byte trong encoding như UTF-8.
-- **Code point:** số mã Unicode trong chuỗi.
-- **Grapheme cluster:** đơn vị gần với ký tự hiển thị mà người dùng cảm nhận.
+- **Byte:** number of bytes in an encoding such as UTF-8.
+- **Code point:** number of Unicode code points in the string.
+- **Grapheme cluster:** unit close to the visible character perceived by the user.
 
-Một chữ có dấu có thể được biểu diễn bằng một code point dựng sẵn hoặc một chữ cái cộng dấu kết hợp. Hai chuỗi nhìn giống nhau có thể có biểu diễn code point khác nhau.
+An accented letter can be represented by one precomposed code point or a base letter plus a combining mark. Two visually identical strings can have different code point representations.
 
-Do đó, trước khi chèn/tìm kiếm, ứng dụng thường cần xác định:
+Therefore, before inserting or searching, an application typically needs to decide:
 
-- Có chuẩn hóa Unicode (ví dụ NFC) hay không.
-- Có chuyển chữ hoa/thường (case folding) hay không.
-- So sánh theo byte, code point hay grapheme.
-- Có loại bỏ dấu, khoảng trắng hoặc dấu câu hay không.
-- Quy tắc collation/ngôn ngữ nào được áp dụng.
+- Whether to normalize Unicode (e.g., NFC).
+- Whether to apply case folding.
+- Whether to compare by byte, code point, or grapheme.
+- Whether to strip diacritics, whitespace, or punctuation.
+- Which collation/language rules apply.
 
-### Độ phức tạp theo byte và theo code point
+### Complexity by Byte vs. by Code Point
 
-Nếu trie đi theo byte UTF-8, L là số byte; một ký tự hiển thị có thể chiếm nhiều cạnh. Nếu trie đi theo code point, L là số code point. Cả hai vẫn có thời gian O(L) theo đơn vị được chọn, nhưng L có giá trị khác nhau.
+If a trie walks UTF-8 bytes, L is the byte count; one visible character can span multiple edges. If a trie walks code points, L is the code point count. Both remain O(L) in the chosen unit, yet L takes different values.
 
-Không được so sánh hiệu năng hai implementation mà không nói rõ chúng dùng cùng đơn vị ký hiệu và cùng chính sách chuẩn hóa.
+Do not compare the performance of two implementations without specifying that they use the same symbol unit and the same normalization policy.
 
-## 11. Đường nén (radix trie) và ảnh hưởng tới chi phí
+## 11. Compressed Paths (Radix Trie) and Cost Impact
 
-Trie cơ bản có thể tạo nhiều nút chỉ có một con. **Radix tree** hoặc **compressed trie** nén một chuỗi cạnh đơn thành một nhãn cạnh dài hơn.
+A basic trie can create many single-child nodes. A **radix tree** or **compressed trie** compresses a chain of single edges into a longer edge label.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trie thường:
+Regular trie:
 
 (root) - c - a - r - t
 
@@ -431,31 +431,31 @@ Radix trie:
 (root) - "cart"
 ~~~
 
-Nén đường đơn làm giảm số node object và pointer, nhất là khi khóa dài và chia sẻ ít nhánh. Tuy nhiên, khi đi qua một cạnh mang nhãn dài, cần so sánh một đoạn ký tự:
+Compressing single paths reduces node objects and pointers, especially when keys are long and share few branches. However, traversing a long-labeled edge requires comparing a slice of characters:
 
-- Thời gian tìm kiếm vẫn O(L) vì tổng số ký hiệu được kiểm tra trên đường đi không vượt quá độ dài khóa cộng phần so sánh thất bại.
-- Bộ nhớ nút giảm; nhãn cạnh phải lưu chuỗi hoặc slice/offset.
-- Split một cạnh khi chèn khóa mới có thể cần tạo nút phân nhánh và chia nhãn.
-- Xóa có thể gộp các nút một-con để tiếp tục nén.
+- Search time remains O(L) because the total number of symbols checked along the path does not exceed key length plus the failing comparison.
+- Node memory shrinks; edge labels must store strings or slices/offsets.
+- Splitting an edge when inserting a new key may require creating a branching node and splitting the label.
+- Deletion may merge single-child nodes to stay compressed.
 
-Radix trie thay đổi layout và số nút, nhưng không làm mất vai trò của L. Kích thước alphabet vẫn ảnh hưởng cấu trúc lưu các nhánh tại nút phân nhánh.
+A radix trie changes the layout and node count, yet does not eliminate the role of L. Alphabet size still influences how branches are stored at branching nodes.
 
-## 12. Đối chiếu trie với hash table và balanced BST
+## 12. Comparing Tries with Hash Tables and Balanced BSTs
 
-| Cấu trúc | Exact lookup | Prefix query | Thứ tự từ điển | Bộ nhớ |
+| Structure | Exact Lookup | Prefix Query | Lexicographical Order | Memory |
 |---|---|---|---|---|
-| Trie | O(L) với cạnh O(1) | Tự nhiên, O(L + phần cây con/output) | Có nếu duyệt children có thứ tự | Phụ thuộc N, σ và cách lưu con |
-| Hash table | O(L) kỳ vọng để hash/so sánh chuỗi | Không tự nhiên; thường phải quét khóa | Không tự nhiên | O(K) entry cộng key/payload |
-| Balanced BST theo chuỗi | O(L log K) theo cận so sánh chuỗi | Có thể dùng range/prefix bound | Có qua inorder | O(K) nút cộng key/payload |
-| Sorted array | O(L log K) cho binary search chuỗi | Có thể binary search cận prefix | Có sẵn | O(K) entry cộng key/payload |
+| Trie | O(L) with O(1) edges | Natural, O(L + subtree/output) | Yes if traversing children in order | Depends on N, σ, and child storage |
+| Hash table | O(L) expected to hash/compare string | Not natural; usually must scan keys | Not natural | O(K) entries plus key/payload |
+| String Balanced BST | O(L log K) under string comparison bound | Can use range/prefix bounds | Yes via inorder | O(K) nodes plus key/payload |
+| Sorted array | O(L log K) for string binary search | Can binary search prefix bounds | Built-in | O(K) entries plus key/payload |
 
-Trie không nhất thiết ít bộ nhớ hơn hash table. Một khóa dài có thể tạo nhiều nút và cạnh. Trie thường đáng giá khi workload có nhiều prefix query, autocomplete, routing theo tiền tố hoặc chia sẻ prefix lớn.
+A trie does not necessarily use less memory than a hash table. A long key can create many nodes and edges. A trie is usually worthwhile when the workload has many prefix queries, autocomplete, prefix routing, or heavy prefix sharing.
 
-Hash table thường phù hợp khi chủ yếu cần exact lookup và không cần truy vấn prefix. Balanced BST hoặc sorted array hữu ích khi cần thứ tự toàn cục và range query theo khóa.
+Hash tables are typically suitable when mainly exact lookup is needed without prefix queries. Balanced BSTs or sorted arrays are useful when global ordering and key range queries are needed.
 
-## 13. Cài đặt Trie thưa bằng Python
+## 13. Python Sparse Trie Implementation
 
-Ví dụ sau dùng dictionary cho children. Đây là lựa chọn thưa: một nút chỉ lưu các ký tự có cạnh thực sự.
+The following example uses a dictionary for `children`. This is the sparse option: a node only stores characters that actually have edges.
 
 ~~~python
 from __future__ import annotations
@@ -526,7 +526,7 @@ class Trie:
 
         node.value = _MISSING
 
-        # Chỉ xóa nút không terminal và không còn con.
+        # Only delete nodes that are non-terminal and have no children.
         for parent, char, child in reversed(path):
             if child.value is not _MISSING or child.children:
                 break
@@ -552,121 +552,121 @@ assert trie.contains("cart")
 assert trie.contains("care")
 ~~~
 
-### Đọc mã theo bất biến
+### Reading the Code via Invariants
 
-- `children` chỉ chứa các cạnh thực sự tồn tại; không cấp σ slot cho mỗi nút.
-- `value` dùng sentinel `_MISSING` để phân biệt “không phải khóa” với payload hợp lệ là `None`.
-- `_walk` chỉ kiểm tra đường đi; nó không tự khẳng định nút cuối terminal.
-- `contains` kiểm tra cả đường đi và terminal marker.
-- `starts_with` chỉ cần đường đi tồn tại.
-- `delete` bỏ terminal marker trước, rồi chỉ prune nút không còn payload và không có con.
+- `children` holds only actually existing edges; σ slots are not allocated per node.
+- `value` uses sentinel `_MISSING` to distinguish "not a key" from a valid payload of `None`.
+- `_walk` only checks the path; it does not assert that the final node is terminal.
+- `contains` checks both the path and the terminal marker.
+- `starts_with` only requires the path to exist.
+- `delete` clears the terminal marker first, then prunes only nodes with no payload and no children.
 
-Ví dụ xóa `car` nhưng vẫn giữ `cart` và `care`. Các nút prefix chung không bị xóa khi còn được khóa khác sử dụng.
+The example deletes `car` while keeping `cart` and `care`. Shared prefix nodes are not removed while still used by other keys.
 
-Khóa rỗng (chuỗi độ dài 0) được biểu diễn bằng chính root: chèn khóa rỗng đánh dấu root là terminal; `starts_with("")` luôn đúng, còn exact lookup chuỗi rỗng phụ thuộc root có terminal hay không.
+The empty key (string of length 0) is represented by the root itself: inserting the empty key marks the root terminal; `starts_with("")` is always true, while exact lookup of the empty string depends on whether the root is terminal.
 
-## 14. Ước lượng chi phí theo workload
+## 14. Estimating Cost by Workload
 
-Không có một cách biểu diễn trie tốt nhất cho mọi workload. Hãy xem các câu hỏi sau:
+No single trie representation is best for every workload. Consider the following questions:
 
-| Workload | Lựa chọn thường phù hợp | Lý do |
+| Workload | Usually Suitable Choice | Reason |
 |---|---|---|
-| Alphabet nhỏ, lookup/insert nhiều | Dense array | Tra cạnh O(1), layout đơn giản |
-| Alphabet lớn, trie thưa | Sparse hash map | Chỉ lưu cạnh tồn tại |
-| Cần liệt kê prefix theo thứ tự | Ordered child map hoặc sorted children | Duyệt nhánh theo thứ tự |
-| Khóa dài, nhiều chuỗi một-con | Radix/compressed trie | Giảm node và pointer |
-| Chủ yếu exact lookup, không cần prefix | Hash table | Ít cấu trúc prefix riêng |
-| Cần thứ tự toàn cục và range query | Balanced BST hoặc sorted index | Hỗ trợ thứ tự khóa |
+| Small alphabet, heavy lookup/insert | Dense array | O(1) edge lookup, simple layout |
+| Large alphabet, sparse trie | Sparse hash map | Stores only existing edges |
+| Need ordered prefix listing | Ordered child map or sorted children | Traverses branches in order |
+| Long keys, many single-child chains | Radix/compressed trie | Reduces nodes and pointers |
+| Mainly exact lookup, no prefix needed | Hash table | Less dedicated prefix structure |
+| Need global ordering and range queries | Balanced BST or sorted index | Supports key ordering |
 
-### Mật độ nhánh quan trọng hơn σ đơn thuần
+### Branching Density Matters More Than σ Alone
 
-Hai trie có cùng σ có thể có bộ nhớ rất khác nếu d_v khác nhau:
+Two tries with the same σ can have very different memory usage if d_v differs:
 
-- Trie A có nhiều nút với d_v gần σ; dense array có thể hợp lý.
-- Trie B có hàng triệu nút nhưng mỗi nút chỉ có 1–2 con; sparse map thường tiết kiệm hơn.
+- Trie A has many nodes with d_v close to σ; a dense array may make sense.
+- Trie B has millions of nodes, each with only 1–2 children; a sparse map is usually more economical.
 
-Một chỉ số trực giác là tỷ lệ lấp đầy:
+An intuitive metric is the fill ratio:
 
 \[
 \rho=\frac{E}{N\sigma}.
 \]
 
-Với trie dạng cây, E=N−1, nên tỷ lệ này thường rất thấp khi σ lớn. Dense array phải dành chỗ cho những cạnh không tồn tại; sparse representation chỉ giữ E cạnh.
+For a tree-shaped trie, E=N−1, so this ratio is typically very low when σ is large. Dense arrays must reserve space for absent edges; sparse representations retain only E edges.
 
-ρ không tự quyết định lựa chọn vì còn có kích thước con trỏ, overhead hash map, cache locality và chi phí cấp phát. Nhưng nó giúp nhận ra trường hợp dense array lãng phí rõ rệt.
+ρ alone does not dictate the choice because pointer sizes, hash map overhead, cache locality, and allocation costs also matter. However, it helps spot cases where dense arrays waste memory dramatically.
 
-## 15. Các lỗi thường gặp
+## 15. Common Mistakes
 
-1. **Nhầm L với K:** độ dài khóa L quyết định số ký tự đi qua; K là số khóa được lưu.
-2. **Nhầm σ với N:** σ là alphabet size; N là số prefix/node thực tế.
-3. **Nói trie luôn O(L) mà không nêu cách lưu children:** dense array cho O(1) worst-case; hash map thường O(1) kỳ vọng; ordered map O(log d).
-4. **Bỏ qua terminal marker:** có đường đi chưa có nghĩa khóa đầy đủ tồn tại.
-5. **Dùng dense array cho Unicode:** mỗi nút sẽ cần quá nhiều slot.
-6. **Cho rằng sparse map không có overhead:** dictionary/hash table có bucket dư và metadata riêng.
-7. **Quên prefix chung làm giảm số nút:** N phụ thuộc các prefix phân biệt, không chỉ số khóa.
-8. **Xóa cả nhánh khi xóa một khóa:** có thể làm mất khóa khác dùng chung prefix.
-9. **Nhầm exact search với prefix search:** exact search cần terminal; prefix search chỉ cần đường đi.
-10. **Cho rằng trie tự trả kết quả prefix trong O(L):** cần duyệt cây con hoặc có metadata đếm được duy trì.
-11. **Quên chi phí output:** liệt kê k khóa dài tổng cộng R ký hiệu ít nhất phải tốn Ω(R).
-12. **Mặc định hash map luôn O(1) worst-case:** cần nói rõ kỳ vọng/amortized và giả định hashing.
-13. **Mặc định hash map duyệt theo từ điển:** thứ tự duyệt không phải hợp đồng từ điển.
-14. **Không xác định đơn vị Unicode:** byte, code point và grapheme có thể cho L khác nhau.
-15. **Bỏ qua chuẩn hóa Unicode:** chuỗi nhìn giống nhau có thể có biểu diễn khác.
-16. **Quên chi phí nén radix:** ít node hơn nhưng phải so sánh nhãn cạnh và split/merge nhãn khi cập nhật.
-17. **Dùng trie cho exact lookup mà không so sánh workload:** hash table có thể gọn hơn nếu không cần prefix.
-18. **Bỏ qua payload:** lưu record/value lớn có thể chiếm phần lớn bộ nhớ, vượt xa chi phí node.
+1. **Confusing L with K:** key length L determines the characters traversed; K is the number of stored keys.
+2. **Confusing σ with N:** σ is alphabet size; N is the actual prefix/node count.
+3. **Saying tries are always O(L) without stating how children are stored:** dense arrays give O(1) worst-case; hash maps typically give O(1) expected; ordered maps give O(log d).
+4. **Ignoring the terminal marker:** having a path does not mean the full key exists.
+5. **Using dense arrays for Unicode:** every node would need far too many slots.
+6. **Assuming sparse maps have zero overhead:** dictionaries/hash tables have spare buckets and metadata.
+7. **Forgetting that shared prefixes reduce node count:** N depends on distinct prefixes, not only key count.
+8. **Deleting an entire branch when deleting one key:** can lose other keys sharing the prefix.
+9. **Confusing exact search with prefix search:** exact search needs terminal; prefix search only needs a path.
+10. **Assuming tries return prefix results in O(L):** requires subtree traversal or maintained count metadata.
+11. **Forgetting output cost:** enumerating k keys totaling R symbols takes at least Ω(R).
+12. **Assuming hash maps are always O(1) worst-case:** specify expected/amortized and hashing assumptions.
+13. **Assuming hash maps iterate in lexicographical order:** iteration order is not a lexicographical contract.
+14. **Not specifying the Unicode unit:** byte, code point, and grapheme can give different L.
+15. **Ignoring Unicode normalization:** visually identical strings can have different encodings.
+16. **Forgetting radix compression cost:** fewer nodes, yet edge labels must be compared and split/merged on updates.
+17. **Using a trie for exact lookup without comparing workloads:** a hash table can be more compact if prefixes are unnecessary.
+18. **Ignoring payloads:** storing large records/values can dominate memory, far exceeding node costs.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Câu 1.** Phân biệt L, σ, N và K trong phân tích trie. Đại lượng nào chủ yếu quyết định số bước của exact search?
+**Question 1.** Distinguish L, σ, N, and K in trie analysis. Which quantity primarily determines the step count of exact search?
 
-**Câu 2.** Một trie lưu 10.000 khóa, mỗi khóa dài tối đa 20 ký hiệu. Vì sao exact search không cần duyệt 10.000 khóa?
+**Question 2.** A trie stores 10,000 keys, each up to 20 symbols long. Why does exact search not need to scan 10,000 keys?
 
-**Câu 3.** Với N=100.000 nút và σ=26, dense array cần cấp bao nhiêu slot con theo cận đơn giản? Chưa tính byte và overhead.
+**Question 3.** With N=100,000 nodes and σ=26, how many child slots does a dense array allocate under the simple bound? Exclude bytes and overhead.
 
-**Câu 4.** Một trie có N nút và là cây liên thông. Có bao nhiêu cạnh? Vì sao sparse child map lưu O(N) cạnh?
+**Question 4.** A trie has N nodes and is a connected tree. How many edges does it have? Why does a sparse child map store O(N) edges?
 
-**Câu 5.** Khi nào hash map con cho thời gian O(L) kỳ vọng? Vì sao không nên gọi đó là worst-case bảo đảm?
+**Question 5.** When does a child hash map give O(L) expected time? Why should it not be called a worst-case guarantee?
 
-**Câu 6.** Nếu mỗi nút dùng balanced map, cận đơn giản cho search khóa dài L là gì?
+**Question 6.** If each node uses a balanced map, what is the simple bound for searching a key of length L?
 
-**Câu 7.** Trie có đường đi cho `car` nhưng nút `r` không terminal. `contains("car")` và `starts_with("car")` trả gì?
+**Question 7.** A trie has a path for `car`, yet node `r` is not terminal. What do `contains("car")` and `starts_with("car")` return?
 
-**Câu 8.** Khi xóa `car` khỏi trie có `car`, `cart` và `care`, vì sao không được xóa nút `r`?
+**Question 8.** When deleting `car` from a trie containing `car`, `cart`, and `care`, why must node `r` not be deleted?
 
-**Câu 9.** Để liệt kê mọi khóa bắt đầu bằng prefix p, ngoài O(|p|) tìm nút prefix còn phải tính đến những chi phí nào?
+**Question 9.** To list all keys starting with prefix p, besides O(|p|) to find the prefix node, what other costs must be accounted for?
 
-**Câu 10.** Vì sao dense array có thể nhanh nhưng tốn bộ nhớ khi σ lớn và d_v nhỏ?
+**Question 10.** Why can dense arrays be fast yet memory-hungry when σ is large and d_v is small?
 
-**Câu 11.** Hai chuỗi Unicode nhìn giống nhau nhưng dùng cách mã hóa dấu khác nhau. Điều gì cần làm trước khi đưa chúng vào trie nếu muốn xem là cùng khóa?
+**Question 11.** Two Unicode strings look identical yet use different accent encodings. What must be done before putting them in a trie if they should be treated as the same key?
 
-**Câu 12.** So sánh trie và hash table khi workload chỉ có exact lookup với workload có nhiều prefix query.
+**Question 12.** Compare tries and hash tables when a workload has only exact lookups vs. when it has many prefix queries.
 
-**Câu 13.** Radix trie giảm loại overhead nào? Vì sao thời gian vẫn phụ thuộc tổng số ký hiệu L?
+**Question 13.** What kind of overhead does a radix trie reduce? Why does time still depend on total symbol length L?
 
-**Câu 14.** Nếu muốn đếm số khóa có prefix trong O(L), metadata nào có thể lưu ở mỗi nút và phải cập nhật khi nào?
+**Question 14.** If you want to count keys with a prefix in O(L), what metadata can be stored at each node and when must it be updated?
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. L là độ dài khóa/truy vấn; σ là số ký hiệu có thể có; N là số prefix/nút phân biệt; K là số khóa terminal. Exact search chủ yếu đi qua L ký hiệu.
-2. Search đi theo đúng một đường ký tự từ root, không so sánh lần lượt với từng khóa. Nếu mỗi cạnh được tra O(1), thời gian là O(L).
-3. **2.600.000 slot** (100.000 × 26).
-4. **N−1 cạnh**, vì cây liên thông có N nút có đúng N−1 cạnh. Sparse map chỉ lưu cạnh tồn tại nên O(N).
-5. Mỗi ký tự được tra trong hash map với chi phí O(1) kỳ vọng/amortized theo giả định hashing bình thường; va chạm xấu có thể làm chi phí lớn hơn.
-6. \(O(L\log(\sigma+1))\) theo cận đơn giản, hoặc tổng \(O(\sum \log(d_v+1))\) trên các nút của đường đi.
-7. `contains("car")` trả False vì chưa terminal; `starts_with("car")` trả True vì đường đi tồn tại.
-8. Nút `r` vẫn là prefix và có con `t`, `e` cho các khóa `cart` và `care`; chỉ bỏ terminal marker của `car`.
-9. Số nút được duyệt trong cây con, số khóa kết quả và tổng độ dài output; có thể mô tả O(L+V_p+R).
-10. Mỗi nút dành σ slot kể cả vị trí rỗng; khi σ lớn và chỉ có ít cạnh thực tế, phần lớn bộ nhớ bị lãng phí.
-11. Chuẩn hóa Unicode theo chính sách như NFC và xác định quy tắc case folding/collation trước khi insert/search.
-12. Hash table thường hợp cho exact lookup; trie tự nhiên hỗ trợ prefix, autocomplete và duyệt theo tiền tố nhưng có thể tốn node/pointer hơn.
-13. Radix trie gộp các đường một-con, giảm số node và pointer; vẫn phải so sánh các ký hiệu trên nhãn cạnh nên tổng công việc phụ thuộc L.
-14. Lưu số terminal trong cây con (`subtree_terminal_count`); cập nhật dọc đường insert/delete và đọc sau khi đi tới nút prefix.
+1. L is key/query length; σ is possible symbol count; N is distinct prefix/node count; K is terminal key count. Exact search mainly traverses L symbols.
+2. Search follows a single character path from the root rather than comparing against each key in turn. If each edge is looked up in O(1), time is O(L).
+3. **2,600,000 slots** (100,000 × 26).
+4. **N−1 edges**, since a connected tree with N nodes has exactly N−1 edges. A sparse map stores only existing edges, hence O(N).
+5. Each character is looked up in a hash map at O(1) expected/amortized cost under normal hashing assumptions; bad collisions can make cost higher.
+6. \(O(L\log(\sigma+1))\) under the simple bound, or the sum \(O(\sum \log(d_v+1))\) over nodes on the path.
+7. `contains("car")` returns False because it is not terminal; `starts_with("car")` returns True because the path exists.
+8. Node `r` is still a prefix and has children `t`, `e` for keys `cart` and `care`; only clear the terminal marker of `car`.
+9. The number of nodes visited in the subtree, the number of matching keys, and total output length; describable as O(L+V_p+R).
+10. Every node reserves σ slots including empty positions; when σ is large and few actual edges exist, most memory is wasted.
+11. Normalize Unicode per a policy like NFC and define case folding/collation rules before insert/search.
+12. Hash tables usually fit exact lookup; tries naturally support prefixes, autocomplete, and prefix traversal, though they may cost more nodes/pointers.
+13. Radix tries merge single-child paths, reducing node and pointer count; symbols along edge labels still need comparison, so total work depends on L.
+14. Store the number of terminals in the subtree (`subtree_terminal_count`); update along the insert/delete path and read after walking to the prefix node.
 
-## Ghi nhớ
+## Summary
 
-Độ dài khóa **L**, kích thước alphabet **σ**, số nút prefix **N** và số khóa **K** là các đại lượng khác nhau. Với cách tra cạnh O(1), exact search/insert/delete trên một khóa dài L thường O(L), nhưng cách lưu children quyết định bộ nhớ và chi phí thực tế.
+Key length **L**, alphabet size **σ**, prefix node count **N**, and key count **K** are distinct quantities. With O(1) edge lookup, exact search/insert/delete on a key of length L is typically O(L), yet how `children` is stored governs actual memory and operational cost.
 
-Dense array cho O(1) worst-case mỗi cạnh nhưng cần O(Nσ) slot. Sparse hash map chỉ lưu cạnh thực tế, có O(L) thời gian kỳ vọng và O(N+E)=O(N) cấu trúc cạnh, đổi lại có hash-table overhead. Ordered child map cho cận O(L log(σ+1)) và hỗ trợ duyệt nhánh theo thứ tự. Trie có prefix query tự nhiên; liệt kê kết quả còn phải duyệt cây con và trả output.
+Dense arrays yield O(1) worst-case per edge at the cost of O(Nσ) slots. Sparse hash maps store only actual edges, achieving O(L) expected time and O(N+E)=O(N) edge structure at the cost of hash-table overhead. Ordered child maps yield an O(L log(σ+1)) bound and support ordered branch traversal. Tries support prefix queries naturally; enumerating results still requires subtree traversal and emitting output.
 
-Với alphabet lớn hoặc Unicode, tránh cấp mảng con theo toàn bộ miền ký hiệu; chọn map thưa, radix trie hoặc cách mã hóa alphabet phù hợp. Luôn xác định đơn vị độ dài (byte, code point hay grapheme), chính sách chuẩn hóa và terminal marker. Hãy chọn biểu diễn theo **mật độ nhánh, kích thước alphabet, workload prefix và ngân sách bộ nhớ**, không chỉ dựa vào độ phức tạp O(L).
+For large alphabets or Unicode, avoid allocating child arrays across the entire symbol space; choose sparse maps, radix tries, or a suitable alphabet encoding. Always specify the length unit (byte, code point, or grapheme), normalization policy, and terminal marker. Choose a representation based on **branching density, alphabet size, prefix workload, and memory budget**, not just the O(L) complexity alone.

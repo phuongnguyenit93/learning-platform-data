@@ -1,77 +1,77 @@
-# Tiền điều kiện, hậu điều kiện và hợp đồng của lời giải
+# Preconditions, Postconditions, and Solution Contracts
 
-Một thuật toán có thể chạy không lỗi, trả về một giá trị có vẻ hợp lý, nhưng vẫn giải **sai bài toán**. Chẳng hạn, hàm tìm kiếm trả về “không tìm thấy” khi phần tử thực ra có trong danh sách; nguyên nhân không phải luôn nằm ở một dòng mã sai, mà có thể ở chỗ người viết hàm **ngầm giả định danh sách đã được sắp xếp**, còn người gọi lại không biết giả định ấy.
+An algorithm can run without errors, return a plausible-looking value, and still solve the **wrong problem**. For instance, a search function returns "not found" when the element is actually in the list; the cause does not always lie in a buggy line of code, but may lie in the function author **implicitly assuming the list was sorted**, while the caller did not know about that assumption.
 
-Để trao đổi rõ ràng giữa người đặt bài toán, người thiết kế và người triển khai, ta cần một **đặc tả (specification)**: lời mô tả có thể kiểm chứng về điều gì phải đúng trước khi thực hiện lời giải, điều gì được bảo đảm sau khi thực hiện và những trường hợp nào nằm ngoài phạm vi cam kết. Trong khoa học máy tính, cách diễn đạt này thường dùng **tiền điều kiện**, **hậu điều kiện**, **bất biến** và **hợp đồng**.
+To communicate clearly between the problem poser, designer, and implementer, we need a **specification**: a verifiable description of what must be true before executing the solution, what is guaranteed afterward, and which cases fall outside the committed scope. In computer science, this way of expressing things typically uses **preconditions**, **postconditions**, **invariants**, and **contracts**.
 
-Bài học thuộc chương *Bài toán và đặc tả*, đồng thời nối tư duy tính toán với logic, thuật toán, cấu trúc dữ liệu, độ phức tạp và cách chương trình tương tác với cơ sở dữ liệu, hệ điều hành, mạng. Mục tiêu không chỉ là viết lời giải đúng cho vài ví dụ, mà còn là **nêu được thế nào là đúng trước khi viết mã**.
+This lesson belongs to the *Problems and Specifications* chapter, while connecting computational thinking with logic, algorithms, data structures, complexity, and how programs interact with databases, operating systems, and networks. The goal is not merely to write solutions that work for a few examples, but to **state what "correct" means before writing code**.
 
-## 1. Từ yêu cầu mơ hồ đến đặc tả có thể kiểm tra
+## 1. From Vague Requirements to Testable Specifications
 
-Xét yêu cầu: “Viết hàm tìm vị trí của một số trong danh sách”.
+Consider the requirement: "Write a function to find the position of a number in a list."
 
-Yêu cầu đó chưa nói rõ:
+That requirement leaves unspecified:
 
-- Danh sách có được sắp xếp trước hay không?
-- Có được sửa danh sách đầu vào không?
-- Nếu số xuất hiện nhiều lần, trả về một vị trí bất kỳ hay vị trí đầu tiên?
-- Nếu không tìm thấy thì trả về gì?
-- Chỉ số bắt đầu từ 0 hay từ 1?
-- Hàm có cần hiệu quả với danh sách rất dài không?
+- Is the list sorted beforehand?
+- May the input list be modified?
+- If the number appears multiple times, return any position or the first position?
+- What should be returned if not found?
+- Does indexing start at 0 or 1?
+- Does the function need to be efficient for very long lists?
 
-Hai chương trình trả về vị trí khác nhau của cùng một phần tử trùng lặp có thể đều đúng, nếu đặc tả chỉ yêu cầu **một vị trí hợp lệ**. Ngược lại, nếu đặc tả yêu cầu **vị trí đầu tiên**, chỉ một trong hai có thể đúng. Vì vậy, không thể đánh giá kết quả của chương trình mà không biết **hợp đồng mà nó phải thực hiện**.
+Two programs returning different positions of the same duplicate element may both be correct if the specification only asks for **a valid position**. Conversely, if the specification asks for the **first position**, only one of them can be correct. Thus, you cannot evaluate a program's output without knowing the **contract it must fulfill**.
 
-Một đặc tả tối thiểu nên làm rõ bốn thành phần:
+A minimal specification should clarify four components:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ với tìm kiếm |
+| Component | Question to answer | Search example |
 | --- | --- | --- |
-| **Đầu vào và miền hợp lệ** | Lời giải nhận gì? Giá trị hoặc trạng thái nào được phép? | Danh sách số nguyên đã sắp tăng không nghiêm ngặt và số nguyên cần tìm. |
-| **Tiền điều kiện** | Phải đúng điều gì trước khi bắt đầu? | Các phần tử trong danh sách có thứ tự không giảm. |
-| **Hậu điều kiện** | Nếu hoàn thành theo hợp đồng, kết quả và trạng thái phải như thế nào? | Trả về một chỉ số đúng với số cần tìm, hoặc dấu hiệu không tìm thấy khi số đó vắng mặt. |
-| **Các cam kết bổ sung** | Có yêu cầu về thay đổi dữ liệu, lỗi, hiệu năng hoặc tài nguyên không? | Không sửa danh sách; thời gian tìm kiếm cấp logarit dưới các giả định phù hợp. |
+| **Input and validity domain** | What does the solution accept? Which values or states are allowed? | A list of integers sorted non-strictly ascending and a target integer. |
+| **Precondition** | What must be true before starting? | Elements in the list are in non-decreasing order. |
+| **Postcondition** | If completed per contract, what must the output and state be? | Returns a valid index matching the target, or a not-found indicator when absent. |
+| **Additional commitments** | Are there requirements on data mutation, errors, performance, or resources? | Do not modify the list; logarithmic search time under appropriate assumptions. |
 
-Từ đây có thể phân biệt **đặc tả** với **cài đặt**. “Dùng vòng lặp `while`, hai biến `left`, `right` và chia đôi đoạn tìm” mô tả *cách làm*. “Nếu danh sách có thứ tự, kết quả là một vị trí hợp lệ hoặc thông báo vắng mặt” mô tả *kết quả phải đạt*. Nhiều thuật toán có thể cùng thỏa một đặc tả.
+From here we can distinguish **specification** from **implementation**. "Use a `while` loop, two variables `left`, `right`, and halve the search range" describes *how to do it*. "If the list is ordered, the result is a valid index or an absence indicator" describes *the outcome to achieve*. Multiple algorithms can satisfy the same specification.
 
-## 2. Tiền điều kiện: lời giải được phép giả định điều gì?
+## 2. Preconditions: What May the Solution Assume?
 
-**Tiền điều kiện (precondition)** là một mệnh đề phải đúng về đầu vào hoặc trạng thái của hệ thống **trước** khi lời giải bắt đầu, để các bảo đảm theo hợp đồng có hiệu lực.
+A **precondition** is a proposition about the inputs or system state that must be true **before** the solution starts in order for the contractual guarantees to apply.
 
-Ví dụ, với phép chia số nguyên `divide(a, b)`, một tiền điều kiện tự nhiên là `b != 0`. Với phép tìm kiếm nhị phân, tiền điều kiện quan trọng là danh sách được sắp xếp theo cùng quan hệ thứ tự mà thuật toán dùng để so sánh.
+For example, for integer division `divide(a, b)`, a natural precondition is `b != 0`. For binary search, the key precondition is that the list is sorted according to the same ordering relation the algorithm uses for comparisons.
 
-Tiền điều kiện không nhất thiết chỉ nói về một tham số riêng lẻ; nó có thể mô tả **quan hệ giữa nhiều giá trị** hoặc trạng thái của cả hệ thống.
+A precondition need not refer to only a single parameter; it can describe **relationships among multiple values** or the state of the whole system.
 
-| Bài toán | Tiền điều kiện ví dụ | Vì sao cần? |
+| Problem | Example precondition | Why needed? |
 | --- | --- | --- |
-| Chia `a / b` | `b ≠ 0` | Phép chia cho 0 không xác định trong số học thông thường. |
-| Truy cập `a[i]` | `0 ≤ i < len(a)` | Chỉ số phải nằm trong phạm vi mảng. |
-| Tìm kiếm nhị phân | `a[0] ≤ a[1] ≤ ... ≤ a[n-1]` | Việc loại bỏ nửa khoảng dựa trên thứ tự. |
-| Rút tiền từ số dư | `amount > 0` và `balance ≥ amount` | Đảm bảo giao dịch thành công không tạo số dư âm theo quy tắc đã chọn. |
-| Duyệt một đồ thị | Mã đỉnh xuất phát tồn tại | Đảm bảo việc bắt đầu duyệt có ý nghĩa. |
+| Division `a / b` | `b ≠ 0` | Division by 0 is undefined in ordinary arithmetic. |
+| Access `a[i]` | `0 ≤ i < len(a)` | Index must lie within array bounds. |
+| Binary search | `a[0] ≤ a[1] ≤ ... ≤ a[n-1]` | Halving the search interval relies on ordering. |
+| Withdraw from balance | `amount > 0` and `balance ≥ amount` | Ensures a successful transaction does not create a negative balance under the chosen rules. |
+| Traverse a graph | Starting vertex ID exists | Ensures starting traversal is meaningful. |
 
-Một **tiền điều kiện yếu hơn** chấp nhận nhiều trạng thái đầu vào hơn. Ví dụ, yêu cầu “danh sách không rỗng” mạnh hơn yêu cầu “danh sách bất kỳ” vì nó loại bỏ trường hợp rỗng. Khi tạo thư viện dùng chung, nên cố gắng tránh đặt điều kiện **chặt hơn mức thuật toán thực sự cần**, bởi điều đó khiến hàm khó tái sử dụng.
+A **weaker precondition** accepts more input states. For instance, requiring a "non-empty list" is stronger than requiring "any list" because it excludes the empty case. When building a shared library, avoid imposing conditions **stricter than what the algorithm truly needs**, as doing so makes the function harder to reuse.
 
-Không nên nhầm tiền điều kiện với **điều mong ước**. Viết “người dùng luôn gửi dữ liệu đúng” không khiến dữ liệu tự nhiên trở nên hợp lệ. Nếu giá trị đến từ biểu mẫu, tệp hay mạng, hệ thống cần có chỗ thực hiện kiểm tra, chuyển đổi hoặc xử lý lỗi. Một hợp đồng chỉ đáng tin khi biết rõ **ai chịu trách nhiệm bảo đảm tiền điều kiện**.
+Do not confuse a precondition with **wishful thinking**. Writing "users always send valid data" does not automatically make data valid. If values arrive from a form, file, or network, the system needs a place to perform checks, conversions, or error handling. A contract is trustworthy only when it is clear **who is responsible for upholding the precondition**.
 
-## 3. Hậu điều kiện: lời giải phải bảo đảm điều gì?
+## 3. Postconditions: What Must the Solution Guarantee?
 
-**Hậu điều kiện (postcondition)** là mệnh đề phải đúng sau khi lời giải kết thúc thành công theo những điều kiện đã công bố. Nó có thể mô tả:
+A **postcondition** is a proposition that must be true after the solution completes successfully under the stated conditions. It can describe:
 
-1. **Giá trị trả về:** kết quả thuộc tập nào và thỏa quan hệ gì với đầu vào.
-2. **Trạng thái sau thực hiện:** dữ liệu nào đã đổi, dữ liệu nào giữ nguyên.
-3. **Tính chất bảo toàn:** ví dụ tổng tiền giữa hai tài khoản không đổi sau một lệnh chuyển tiền nội bộ thành công.
-4. **Các trường hợp kết quả khác nhau:** thành công, không tìm thấy, dữ liệu không hợp lệ hoặc thất bại theo nghiệp vụ.
+1. **Return value:** which set the result belongs to and what relationship it satisfies with the input.
+2. **Post-execution state:** which data changed and which data stayed unchanged.
+3. **Conservation properties:** for example, the sum of balances across two accounts does not change after a successful internal transfer.
+4. **Different outcome cases:** success, not found, invalid data, or business-rule failure.
 
-Ví dụ, với hàm thuần túy tính bình phương `square(x)`, ta có thể yêu cầu:
+For example, for a pure function computing squares `square(x)`, we can require:
 
 ```text
-Pre:  x là một số nguyên trong miền mà kiểu dữ liệu và phép nhân hỗ trợ an toàn
-Post: result = x * x
-Frame: x không bị thay đổi
+Pre:   x is an integer in a domain safely supported by the data type and multiplication
+Post:  result = x * x
+Frame: x is unchanged
 ```
 
-Để viết hậu điều kiện của thao tác làm thay đổi dữ liệu, thường cần phân biệt **trạng thái trước** và **trạng thái sau**. Có thể ký hiệu `balance_before` và `balance_after`, hoặc ký hiệu `B` và `B'`.
+To write postconditions for operations that mutate data, it is often necessary to distinguish **before-state** from **after-state**. One can write `balance_before` and `balance_after`, or `B` and `B'`.
 
-Ví dụ, thao tác rút số tiền `m` từ số dư `B` khi đủ tiền:
+For example, withdrawing amount `m` from balance `B` when funds are sufficient:
 
 \[
 P:\quad m>0 \land B\ge m
@@ -81,72 +81,72 @@ P:\quad m>0 \land B\ge m
 Q:\quad B'=B-m \land B'\ge 0.
 \]
 
-Mệnh đề `B' ≥ 0` là hệ quả của tiền điều kiện và công thức cập nhật, nhưng viết rõ giúp người đọc nhận ra **bất biến nghiệp vụ** cần được giữ. Nếu thao tác còn cập nhật lịch sử, hậu điều kiện phải nói thêm về bản ghi được thêm hoặc hiệu ứng được quan sát.
+The clause `B' ≥ 0` follows from the precondition and update formula, but stating it explicitly helps readers recognize the **business invariant** that must be preserved. If the operation also updates history, the postcondition must also state the added record or observable effect.
 
-### Điều gì **không** thay đổi cũng là một phần của hợp đồng
+### What Must **Not** Change Is Also Part of the Contract
 
-Giả sử `updateProfile(userId, displayName)` chỉ được phép đổi tên hiển thị. Dù kết quả trả về “Thành công”, một cài đặt vô tình xóa ảnh đại diện vẫn sai. Điều khoản như “các trường khác của hồ sơ không đổi” gọi là **điều kiện bảo toàn phần không liên quan (frame condition)**.
+Suppose `updateProfile(userId, displayName)` is only allowed to change the display name. Even if it returns "Success", an implementation that accidentally deletes the avatar is still wrong. A clause like "other profile fields remain unchanged" is called a **frame condition**.
 
-Hậu điều kiện chỉ nói “đã cập nhật tên” thường chưa đủ để cấm các tác dụng phụ khác. Trong hệ thống có cơ sở dữ liệu, tệp tin, bộ nhớ đệm hay giao tiếp mạng, cần xác định **phạm vi trạng thái** đang được cam kết bảo toàn.
+A postcondition stating only "updated name" is often insufficient to prohibit other side effects. In systems with databases, files, caches, or network communication, define the **scope of state** promised to be preserved.
 
-## 4. Hợp đồng của lời giải và bộ ba Hoare
+## 4. Solution Contracts and Hoare Triples
 
-Trong logic chương trình, một cách viết tiêu biểu là **bộ ba Hoare**:
+In program logic, a classic notation is the **Hoare triple**:
 
 \[
 \{P\}\;C\;\{Q\}
 \]
 
-Trong đó:
+Where:
 
-- `P` là tiền điều kiện, mệnh đề về trạng thái trước khi chạy.
-- `C` là câu lệnh, đoạn chương trình hoặc thuật toán.
-- `Q` là hậu điều kiện, mệnh đề về trạng thái sau khi chạy.
+- `P` is the precondition, a proposition about the state before running.
+- `C` is a statement, program segment, or algorithm.
+- `Q` is the postcondition, a proposition about the state after running.
 
-Cách hiểu cơ bản: **Nếu `P` đúng khi bắt đầu, và `C` kết thúc bình thường, thì `Q` phải đúng sau khi kết thúc.**
+Basic interpretation: **If `P` holds at the start, and `C` terminates normally, then `Q` must hold after termination.**
 
-Ví dụ:
+Example:
 
 \[
 \{x\ge0\}\quad y:=x+1\quad\{y>0\}
 \]
 
-Nếu `x` không âm, việc gán `y = x + 1` làm `y` dương trong mô hình số nguyên toán học. Khi hiện thực bằng kiểu số nguyên có giới hạn, ta phải tính thêm trường hợp **tràn số**; đây là một ví dụ tiền điều kiện phải được điều chỉnh để khớp với mô hình thực thi.
+If `x` is non-negative, assigning `y = x + 1` makes `y` positive in the mathematical integer model. When implementing with bounded integer types, **overflow** must also be accounted for; this is an example where the precondition must be adjusted to match the execution model.
 
-### Đúng một phần và đúng hoàn toàn
+### Partial and Total Correctness
 
-Hai khái niệm quan trọng:
+Two important concepts:
 
-- **Tính đúng một phần (partial correctness):** nếu chương trình kết thúc thì hậu điều kiện đúng. Nó chưa khẳng định chương trình chắc chắn sẽ kết thúc.
-- **Tính đúng hoàn toàn (total correctness):** với đầu vào thỏa tiền điều kiện, chương trình **kết thúc** và hậu điều kiện đúng.
+- **Partial correctness:** if the program terminates, the postcondition holds. It does not claim the program is guaranteed to terminate.
+- **Total correctness:** for inputs satisfying the precondition, the program **terminates** and the postcondition holds.
 
-Một vòng lặp vô hạn có thể không tạo ra kết quả sai, nhưng cũng không hoàn thành bài toán. Đối với thuật toán cần luôn trả lời, phải lập luận cả về **tính đúng** lẫn **tính kết thúc**.
+An infinite loop may never produce a wrong output, yet it never finishes solving the problem either. For algorithms expected to always answer, reason about both **correctness** and **termination**.
 
-Lưu ý: bộ ba Hoare đơn giản diễn tả hành vi kết thúc bình thường; nếu bài toán có ngoại lệ, lỗi I/O, thất bại mạng hoặc hủy thao tác, hợp đồng cần mở rộng để nói rõ các kết quả đó. Hợp đồng của hệ thống thực tế thường bao gồm nhiều nhánh hơn một mệnh đề `Q` duy nhất.
+Note: a simple Hoare triple expresses normal termination behavior; if the problem has exceptions, I/O errors, network failures, or operation cancellations, the contract must be extended to specify those outcomes. Real-world system contracts usually involve more branches than a single `Q` proposition.
 
-### Một cảnh báo logic: tiền điều kiện không được biến thành “lối thoát”
+### A Logical Pitfall: Preconditions Must Not Become an "Escape Hatch"
 
-Nếu tiền điều kiện **không thể thỏa mãn**, chẳng hạn `x > 10 ∧ x < 0`, thì phát biểu “với mọi đầu vào thỏa `P`, lời giải đúng” đúng một cách **rỗng**: không có đầu vào nào để thử. Một bản đặc tả kiểu này không giúp giải nhu cầu thực tế.
+If a precondition is **unsatisfiable**, such as `x > 10 ∧ x < 0`, then the statement "for all inputs satisfying `P`, the solution is correct" is **vacuously true**: there are no inputs to test. This kind of specification does not solve a real need.
 
-Tương tự, hậu điều kiện “kết quả là một giá trị nào đó” có thể quá yếu để phát hiện lời giải sai. Một hợp đồng tốt cần **miền đầu vào có ý nghĩa** và **hậu điều kiện đủ mạnh để phân biệt kết quả đúng với sai**.
+Similarly, a postcondition "the result is some value" can be too weak to catch wrong solutions. A good contract needs a **meaningful input domain** and a **postcondition strong enough to distinguish right results from wrong ones**.
 
-## 5. Ví dụ đầy đủ: tìm kiếm nhị phân
+## 5. Complete Example: Binary Search
 
-Tìm kiếm nhị phân là ví dụ điển hình cho thấy sự gắn kết giữa đặc tả, thuật toán, bất biến vòng lặp và độ phức tạp.
+Binary search is a classic example illustrating the tight link among specification, algorithm, loop invariant, and complexity.
 
-### 5.1. Phát biểu hợp đồng
+### 5.1. Stating the Contract
 
-Hàm `binary_search(a, target)` nhận một dãy số nguyên `a` và số nguyên `target`, trả về vị trí xuất hiện của `target` hoặc `-1`.
+The function `binary_search(a, target)` takes an integer sequence `a` and an integer `target`, returning an index where `target` appears or `-1`.
 
-**Tiền điều kiện:**
+**Precondition:**
 
 \[
 \forall i\in\{0,\ldots,n-2\}:\ a[i]\le a[i+1],
 \]
 
-với `n = len(a)`. Nghĩa là `a` được sắp **không giảm**. Danh sách rỗng và các phần tử trùng nhau **được phép**.
+with `n = len(a)`. That is, `a` is sorted in **non-decreasing** order. Empty lists and duplicate elements are **permitted**.
 
-**Hậu điều kiện:**
+**Postcondition:**
 
 \[
 \begin{aligned}
@@ -155,19 +155,19 @@ với `n = len(a)`. Nghĩa là `a` được sắp **không giảm**. Danh sách 
 \end{aligned}
 \]
 
-**Điều kiện bảo toàn:** danh sách `a` không bị sửa. **Quy tắc với trùng lặp:** trả về **một** vị trí hợp lệ, không bắt buộc là vị trí đầu tiên.
+**Frame condition:** list `a` is not modified. **Duplicate rule:** return **a** valid position, not necessarily the first position.
 
-Đây là hợp đồng đủ để kiểm tra nhiều cách cài đặt khác nhau. Nếu yêu cầu sản phẩm thay đổi thành “tìm vị trí xuất hiện **đầu tiên**”, hậu điều kiện phải thêm mệnh đề `∀i < result: a[i] ≠ target` với trường hợp tìm thấy, và thuật toán cũng cần chỉnh tương ứng.
+This contract is sufficient to check various implementations. If the product requirement changes to "find the **first** occurrence", the postcondition must add `∀i < result: a[i] ≠ target` for the found case, and the algorithm must be adjusted accordingly.
 
-### 5.2. Một cài đặt bằng Python
+### 5.2. A Python Implementation
 
 ```python
 def binary_search(a: list[int], target: int) -> int:
-    """Yêu cầu a đã sắp không giảm; trả về một vị trí hoặc -1.
+    """Requires a sorted non-decreasingly; returns an index or -1.
 
-    Không thay đổi a. Cho phép a rỗng và các phần tử trùng nhau.
+    Does not mutate a. Permits empty a and duplicate elements.
     """
-    left, right = 0, len(a)  # Khoảng tìm kiếm [left, right)
+    left, right = 0, len(a)  # Search interval [left, right)
 
     while left < right:
         mid = left + (right - left) // 2
@@ -182,88 +182,88 @@ def binary_search(a: list[int], target: int) -> int:
     return -1
 ```
 
-Giả sử `a = [2, 4, 4, 7, 9]`. Khi tìm `4`, thuật toán có thể trả về `2`; đây là kết quả hợp lệ dù `4` còn xuất hiện ở vị trí `1`. Khi tìm `6`, thuật toán loại lần lượt các khoảng không thể chứa `6` rồi trả về `-1`.
+Suppose `a = [2, 4, 4, 7, 9]`. When searching for `4`, the algorithm can return `2`; this is a valid result even though `4` also appears at index `1`. When searching for `6`, the algorithm successively eliminates intervals that cannot contain `6` and returns `-1`.
 
-Việc chọn cách biểu diễn `[left, right)` (bao gồm đầu trái, loại trừ đầu phải) có lợi vì ban đầu `right = len(a)` và độ dài khoảng là `right - left`. Đây là **chi tiết cài đặt**; bản thân hậu điều kiện không bắt người gọi phải biết cách chia khoảng.
+Choosing the half-open representation `[left, right)` (inclusive of left, exclusive of right) is convenient because initially `right = len(a)` and the interval length is `right - left`. This is an **implementation detail**; the postcondition itself does not require callers to know how the interval is split.
 
-### 5.3. Bất biến vòng lặp: điều gì luôn đúng trong quá trình chạy?
+### 5.3. Loop Invariant: What Always Holds During Execution?
 
-**Bất biến vòng lặp (loop invariant)** là mệnh đề đúng **trước mỗi lần kiểm tra điều kiện lặp** và được duy trì qua mỗi lần lặp. Đối với thuật toán trên, một bất biến thích hợp là:
+A **loop invariant** is a proposition that holds **before each loop condition check** and is preserved across every iteration. For the algorithm above, a suitable invariant is:
 
 1. `0 ≤ left ≤ right ≤ n`.
-2. Với mọi chỉ số nằm **ngoài** đoạn `[left, right)`, phần tử tại đó **không thể bằng** `target`:
+2. For every index **outside** `[left, right)`, the element there **cannot equal** `target`:
 
 \[
 \forall i\in[0,left)\cup[right,n):\ a[i]\ne target.
 \]
 
-Ta có thể lập luận qua ba bước:
+We can argue in three steps:
 
-**Khởi tạo.** Khi `left = 0` và `right = n`, khoảng tìm kiếm là toàn bộ danh sách; phần nằm ngoài khoảng rỗng nên bất biến đúng.
+**Initialization.** When `left = 0` and `right = n`, the search interval is the entire list; the outside region is empty, so the invariant holds.
 
-**Duy trì.** Nếu `a[mid] < target`, do dãy đã sắp không giảm, mọi vị trí từ `left` đến `mid` đều có giá trị nhỏ hơn `target`. Loại chúng bằng cách gán `left = mid + 1` là an toàn. Nếu `a[mid] > target`, mọi vị trí từ `mid` đến trước `right` đều lớn hơn `target`; gán `right = mid` là an toàn. Nếu bằng nhau, hàm trả về ngay chỉ số hợp lệ.
+**Maintenance.** If `a[mid] < target`, because the sequence is non-decreasing, all positions from `left` through `mid` have values smaller than `target`. Eliminating them by setting `left = mid + 1` is safe. If `a[mid] > target`, all positions from `mid` up to before `right` are greater than `target`; setting `right = mid` is safe. If equal, the function immediately returns a valid index.
 
-**Kết thúc.** Nếu không tìm thấy và vòng lặp kết thúc thì `left = right`, nên khoảng tìm kiếm rỗng. Bất biến nói rằng tất cả vị trí đều không chứa `target`, do đó trả về `-1` thỏa hậu điều kiện.
+**Termination.** If not found and the loop exits, then `left = right`, so the search interval is empty. The invariant states that no position contains `target`, so returning `-1` satisfies the postcondition.
 
-Để chứng minh **vòng lặp kết thúc**, xét đại lượng nguyên không âm `right - left`. Mỗi lần lặp không trả về, đại lượng này **giảm ít nhất 1**, nên vòng lặp không thể tiếp tục vô hạn.
+To prove **loop termination**, consider the non-negative integer `right - left`. In each iteration that does not return, this quantity **decreases by at least 1**, so the loop cannot continue forever.
 
-### 5.4. Độ phức tạp là một cam kết khác
+### 5.4. Complexity Is Another Commitment
 
-Mỗi lần lặp, thuật toán giữ lại không quá khoảng một nửa số phần tử đang xét, vì vậy số lần lặp là `O(log(n+1))`, tính cả trường hợp `n = 0`. Không dùng thêm mảng phụ, nên bộ nhớ phụ là `O(1)`.
+Each iteration keeps at most roughly half the remaining elements, so the number of iterations is `O(log(n+1))`, including the case `n = 0`. No auxiliary arrays are allocated, so auxiliary memory is `O(1)`.
 
-Các phát biểu trên có **giả định về mô hình tính toán**: truy cập `a[mid]` và so sánh hai phần tử có chi phí hằng số; ví dụ, `a` là mảng hoặc cấu trúc hỗ trợ truy cập theo chỉ số hiệu quả. Nếu dữ liệu nằm ở nguồn truy cập tuần tự hoặc ở dịch vụ từ xa, chi phí thực tế có thể khác nhiều. Độ phức tạp không thay thế được hậu điều kiện chức năng, và hậu điều kiện chức năng cũng không tự chứng minh được độ phức tạp.
+These statements carry **assumptions about the computation model**: accessing `a[mid]` and comparing two elements take constant time; for instance, `a` is an array or structure supporting efficient indexed access. If data resides in a sequential-access source or remote service, actual cost can differ markedly. Complexity does not replace functional postconditions, and functional postconditions do not prove complexity on their own.
 
-## 6. Phân biệt tiền điều kiện với kiểm tra dữ liệu và xử lý lỗi
+## 6. Distinguishing Preconditions from Data Validation and Error Handling
 
-Giả sử thư viện nội bộ có hàm tìm kiếm nhị phân. Hợp đồng có thể yêu cầu người gọi cung cấp dãy đã sắp xếp. Nhưng một **API công khai nhận dữ liệu từ người dùng** thường không thể chỉ giả định người dùng luôn tuân thủ.
+Suppose an internal library has a binary search function. The contract can require callers to supply a sorted sequence. However, a **public API receiving user input** usually cannot simply assume callers always comply.
 
-Có ít nhất ba lựa chọn thiết kế, mỗi lựa chọn mang hợp đồng khác nhau:
+There are at least three design options, each carrying a different contract:
 
-| Thiết kế | Tiền điều kiện hoặc hành vi | Đánh đổi |
+| Design | Precondition or behavior | Trade-off |
 | --- | --- | --- |
-| **Yêu cầu đầu vào đã sắp** | Người gọi phải giữ thứ tự; hàm tìm nhanh. | Đòi hỏi người gọi biết và bảo đảm điều kiện. |
-| **Kiểm tra thứ tự trước khi tìm** | Nếu chưa sắp, trả lỗi có mô tả; nếu đúng thì tìm. | Kiểm tra toàn dãy mất `O(n)`, làm thay đổi chi phí tổng. |
-| **Tự sắp trước khi tìm** | Hàm nhận dãy bất kỳ và tìm trên bản sao đã sắp. | Tốn thời gian/bộ nhớ cho sắp xếp; chỉ số trong bản sao không còn là chỉ số ban đầu. |
+| **Require sorted input** | Caller must maintain order; search is fast. | Requires callers to know and uphold the condition. |
+| **Validate order before searching** | If unsorted, return descriptive error; if sorted, search. | Checking the whole sequence takes `O(n)`, changing overall cost. |
+| **Sort automatically before searching** | Function accepts any sequence and searches a sorted copy. | Costs time/memory for sorting; indices in the copy are no longer original indices. |
 
-Lựa chọn thứ ba đặc biệt dễ gây lỗi hợp đồng: nếu người dùng cần **chỉ số trong danh sách ban đầu**, trả về chỉ số từ danh sách đã sắp là sai dù đã tìm đúng giá trị.
+The third option is particularly prone to contract bugs: if the user needs the **index in the original list**, returning an index from the sorted list is wrong even though the value was found.
 
-### Lỗi là một nhánh của đặc tả, không phải phần bị bỏ quên
+### Errors Are a Branch of the Specification, Not a Forgotten Afterthought
 
-Có hai cách phổ biến để mô tả dữ liệu không hợp lệ:
+There are two common ways to describe invalid data:
 
-**Cách A — tiền điều kiện thuộc trách nhiệm người gọi.**
+**Option A — precondition is the caller's responsibility.**
 
 ```text
 search_sorted(a, target)
-Pre:  a đã sắp không giảm
-Post: trả vị trí hợp lệ hoặc -1, không sửa a
-Nếu Pre không thỏa: hàm không cam kết kết quả theo hợp đồng này
+Pre:  a is sorted non-decreasingly
+Post: returns a valid index or -1, does not modify a
+If Pre is violated: the function makes no result guarantee under this contract
 ```
 
-**Cách B — hàm công bố cách xử lý đầu vào không hợp lệ.**
+**Option B — the function publishes how it handles invalid inputs.**
 
 ```text
 search_checked(a, target)
-Pre:  a là một danh sách số nguyên (không bắt buộc đã sắp)
+Pre:  a is a list of integers (not required to be sorted)
 Post:
-  - Nếu a đã sắp: trả vị trí hợp lệ hoặc -1
-  - Nếu a chưa sắp: trả lỗi UnsortedInput
-  - Không sửa a trong mọi trường hợp
+  - If a is sorted: returns a valid index or -1
+  - If a is unsorted: raises/returns UnsortedInput error
+  - Does not modify a in any case
 ```
 
-Không có lựa chọn nào luôn tốt hơn: chúng phục vụ **ranh giới trách nhiệm** khác nhau. Trong Python, câu lệnh `assert` có ích cho bất biến nội bộ và phát hiện lỗi khi phát triển, nhưng không nên xem là cơ chế duy nhất để kiểm tra dữ liệu không đáng tin, vì assertions có thể bị tắt khi chạy ở chế độ tối ưu. Kiểm tra nghiệp vụ cần được thực hiện bằng mã xử lý lỗi rõ ràng.
+Neither option is universally better: they serve different **responsibility boundaries**. In Python, `assert` statements are useful for internal invariants and catching bugs during development, but should not be relied on as the sole mechanism for validating untrusted data, because assertions can be disabled in optimized mode. Business validation should be implemented with explicit error-handling code.
 
-## 7. Hợp đồng cho thao tác có trạng thái: chuyển tiền
+## 7. Contracts for Stateful Operations: Money Transfers
 
-Hợp đồng của hàm thuần túy thường mô tả giá trị trả về. Hợp đồng của thao tác **ghi dữ liệu** phải mô tả thêm trạng thái hệ thống trước và sau, đồng thời xét tính đồng thời và khả năng lỗi.
+Pure function contracts usually describe return values. Contracts for **state-mutating** operations must also describe system state before and after, while addressing concurrency and failure possibilities.
 
-Giả sử dịch vụ `transfer(source, destination, amount)` chuyển tiền giữa hai tài khoản trong cùng hệ thống. Ta dùng số nguyên theo **đơn vị tiền nhỏ nhất** để tránh sai số nhị phân khi cộng trừ tiền; chi tiết đơn vị và phạm vi số phải được thống nhất từ đầu.
+Suppose a service `transfer(source, destination, amount)` transfers money between two accounts in the same system. We use integers in the **smallest currency unit** to avoid binary floating-point rounding errors; unit details and numeric bounds must be agreed on upfront.
 
-Đặt `B_s` và `B_d` là số dư trước thao tác; `B'_s` và `B'_d` là số dư sau thao tác; `m` là số tiền chuyển.
+Let `B_s` and `B_d` be balances before the operation; `B'_s` and `B'_d` be balances after; and `m` be the transfer amount.
 
-### 7.1. Điều kiện để chuyển tiền thành công
+### 7.1. Conditions for a Successful Transfer
 
-Một trường hợp thành công yêu cầu tài khoản nguồn và đích tồn tại, khác nhau, cùng loại tiền hỗ trợ, `m > 0` và `B_s ≥ m`. Khi thành công, hậu điều kiện có thể là:
+A successful case requires source and destination accounts to exist, be distinct, share a supported currency, `m > 0`, and `B_s ≥ m`. On success, the postcondition can be:
 
 \[
 B'_s=B_s-m,\qquad B'_d=B_d+m.
@@ -273,115 +273,115 @@ B'_s=B_s-m,\qquad B'_d=B_d+m.
 B'_s+B'_d=B_s+B_d.
 \]
 
-Ngoài ra, số dư các tài khoản không liên quan không đổi, và giao dịch được ghi nhận theo quy tắc kế toán của hệ thống. Đẳng thức tổng tiền là **bất biến bảo toàn** của ví dụ chuyển nội bộ này; nó sẽ cần sửa nếu nghiệp vụ có thu phí, đổi tiền hoặc phát sinh dòng tiền khác.
+In addition, balances of unrelated accounts remain unchanged, and the transaction is recorded per the system's accounting rules. The sum equality is a **conservation invariant** of this internal transfer example; it would need revision if business rules charge fees, convert currencies, or introduce external cash flows.
 
-### 7.2. Tiền không đủ là trường hợp hợp lệ cần xử lý
+### 7.2. Insufficient Funds Is a Valid Case to Handle
 
-Với API hướng tới người dùng, tốt hơn nên quy định rõ nhánh thất bại thay vì mặc nhiên yêu cầu người gọi đã kiểm tra đủ tiền. Hợp đồng minh họa:
+For user-facing APIs, it is better to specify the failure branch explicitly rather than implicitly requiring the caller to check sufficient funds beforehand. Illustrative contract:
 
-| Trường hợp | Kết quả được trả về | Trạng thái được phép thay đổi |
+| Case | Returned result | Permitted state change |
 | --- | --- | --- |
-| Đầu vào hợp lệ, đủ tiền, thao tác hoàn tất | `Success` | Trừ `m` ở nguồn và cộng `m` ở đích một cách nhất quán. |
-| Đầu vào hợp lệ nhưng không đủ tiền | `InsufficientFunds` | Không đổi số dư của các tài khoản. |
-| Mã tài khoản sai, chuyển cho chính mình hoặc số tiền không hợp lệ | `InvalidRequest` | Không đổi số dư của các tài khoản. |
+| Valid input, sufficient funds, operation completes | `Success` | Deduct `m` from source and credit `m` to destination consistently. |
+| Valid input, insufficient funds | `InsufficientFunds` | Account balances unchanged. |
+| Invalid account ID, self-transfer, or invalid amount | `InvalidRequest` | Account balances unchanged. |
 
-Việc phân biệt **trường hợp thành công** và **trường hợp lỗi nghiệp vụ** làm cho hợp đồng dễ sử dụng và kiểm thử. Nó cũng tránh một cách xử lý mơ hồ như âm thầm chuyển ít hơn số tiền được yêu cầu.
+Separating **success cases** from **business-error cases** makes the contract easier to use and test. It also avoids ambiguous handling such as silently transferring less than the requested amount.
 
-### 7.3. Hậu điều kiện phải giữ được khi hai yêu cầu chạy đồng thời
+### 7.3. Postconditions Must Hold Under Concurrent Requests
 
-Giả sử tài khoản có 100 đơn vị, đồng thời nhận hai yêu cầu chuyển đi 80 đơn vị. Nếu hai tiến trình đều đọc số dư 100 trước khi ghi, cả hai có thể nghĩ mình đủ tiền. Kiểm tra `B_s ≥ m` trong mã ứng dụng **không tự đảm bảo** bất biến khi có cạnh tranh ghi.
+Suppose an account has 100 units and concurrently receives two requests to transfer 80 units each. If both processes read balance 100 before writing, both may think funds are sufficient. Checking `B_s ≥ m` in application code **does not automatically preserve** the invariant under write contention.
 
-Ở mức cơ sở dữ liệu, hệ thống có thể cần **giao dịch (transaction)**, cơ chế khóa hoặc cập nhật có điều kiện đủ mạnh để tránh mất cập nhật và số dư âm. Tính đúng phải được xét trên các trạng thái có thể quan sát được trong môi trường đồng thời, không chỉ khi chạy tuần tự một lời gọi.
+At the database level, the system may need **transactions**, locking mechanisms, or conditional updates strong enough to prevent lost updates and negative balances. Correctness must be evaluated over observable states in a concurrent environment, not just single sequential invocations.
 
-Một sơ đồ trách nhiệm khái quát:
+A high-level responsibility diagram:
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu chuyển tiền] --> B{Đầu vào hợp lệ?}
-    B -- Không --> X[Trả InvalidRequest, giữ nguyên số dư]
-    B -- Có --> C[Bắt đầu thao tác giao dịch nhất quán]
-    C --> D{Đủ số dư khi thực hiện cập nhật?}
-    D -- Không --> E[Hủy thao tác, trả InsufficientFunds]
-    D -- Có --> F[Trừ nguồn và cộng đích]
-    F --> G{Lưu thay đổi thành công?}
-    G -- Có --> H[Hoàn tất, trả Success]
-    G -- Không --> I[Hủy theo cơ chế giao dịch hoặc báo lỗi phù hợp]
+    A[Receive transfer request] --> B{Valid input?}
+    B -- No --> X[Return InvalidRequest, keep balances unchanged]
+    B -- Yes --> C[Start consistent transaction operation]
+    C --> D{Sufficient balance at update time?}
+    D -- No --> E[Abort operation, return InsufficientFunds]
+    D -- Yes --> F[Debit source and credit destination]
+    F --> G{Changes saved successfully?}
+    G -- Yes --> H[Complete, return Success]
+    G -- No --> I[Roll back per transaction mechanism or report appropriate error]
 ```
 
-Sơ đồ minh họa **hợp đồng mong muốn**, không thay thế cho kiểm chứng tính nguyên tử và cơ chế cô lập của một hệ quản trị cụ thể.
+The diagram illustrates the **desired contract**, not a substitute for verifying atomicity and isolation mechanisms of a specific DBMS.
 
-### 7.4. Mạng có thể làm trạng thái kết quả trở nên không chắc chắn
+### 7.4. Networks Can Make Outcome Status Uncertain
 
-Giả sử máy chủ đã lưu giao dịch thành công nhưng **phản hồi bị mất**. Ứng dụng khách chỉ thấy hết thời gian chờ, không biết lệnh đã được thực hiện hay chưa. Vì vậy, không thể suy từ “timeout” thành “tiền chưa chuyển”.
+Suppose the server has saved the transaction successfully, but **the response is lost**. The client only sees a timeout and does not know whether the command executed. Therefore, "timeout" cannot be inferred as "money was not transferred."
 
-Một hợp đồng dịch vụ thường cần làm rõ cách **thử lại an toàn**, chẳng hạn chấp nhận khóa định danh yêu cầu (`idempotency key`) và cho phép tra cứu trạng thái giao dịch. Khả năng chống tạo lệnh trùng khi thử lại là một cam kết **xuyên qua API, lưu trữ và mạng**, không thể bảo đảm bằng mỗi hậu điều kiện của phép trừ `B_s - m`.
+A service contract often needs to specify **safe retries**, such as accepting a request identifier (`idempotency key`) and allowing transaction status lookup. Preventing duplicate commands on retry is a commitment **spanning API, storage, and network**, which cannot be guaranteed by the `B_s - m` postcondition alone.
 
-Đây là lý do khi chuyển từ thuật toán đơn lẻ sang hệ thống thực tế, đặc tả phải mở rộng cho kết quả lỗi, tác dụng phụ, đồng thời và trường hợp phản hồi không chắc chắn.
+This is why moving from an isolated algorithm to a real system requires extending specifications for error outcomes, side effects, concurrency, and uncertain responses.
 
-## 8. Bất biến: cầu nối từ hợp đồng tới lời giải
+## 8. Invariants: The Bridge from Contract to Solution
 
-**Bất biến (invariant)** là tính chất được duy trì tại những thời điểm được xác định rõ. Nó liên quan chặt chẽ tới tiền điều kiện và hậu điều kiện nhưng có phạm vi riêng:
+An **invariant** is a property maintained at clearly defined points in time. It relates closely to preconditions and postconditions, yet has its own scope:
 
-| Loại bất biến | Phạm vi giữ đúng | Ví dụ |
+| Invariant type | Scope where it holds | Example |
 | --- | --- | --- |
-| **Bất biến vòng lặp** | Trước mỗi lần kiểm tra điều kiện lặp, sau các bước duy trì. | Mọi vị trí ngoài khoảng tìm kiếm không chứa mục tiêu. |
-| **Bất biến cấu trúc dữ liệu** | Tại ranh giới các thao tác công khai trên cấu trúc. | Kích thước khai báo của tập hợp bằng số phần tử thực sự được quản lý. |
-| **Bất biến đối tượng / nghiệp vụ** | Ở các trạng thái hợp lệ được công bố. | Số dư không âm nếu sản phẩm cấm thấu chi. |
-| **Bất biến hệ thống** | Trong các trạng thái hoặc điểm quan sát được hợp đồng quy định. | Một giao dịch chuyển tiền đã hoàn tất không làm mất tiền giữa hai tài khoản nội bộ. |
+| **Loop invariant** | Before each loop condition check, after maintenance steps. | No index outside the search interval contains the target. |
+| **Data structure invariant** | At the boundaries of public operations on the structure. | Declared size of a set equals the number of elements actually managed. |
+| **Object / business invariant** | In published valid states. | Non-negative balance if the product forbids overdrafts. |
+| **System invariant** | At states or observation points specified by the contract. | A completed transfer does not lose money between two internal accounts. |
 
-Một bất biến không nhất thiết đúng ở **mọi thời điểm của từng lệnh máy**. Ví dụ, trong một transaction, hệ thống có thể thực hiện thao tác trừ rồi cộng trước khi commit. Điều quan trọng là các trạng thái trung gian đó có được lộ ra cho tiến trình khác và có thể dẫn đến cam kết bị vi phạm hay không. Vì thế, khi viết bất biến, nên nêu cả **ranh giới quan sát**.
+An invariant need not hold at **every single machine instruction**. For instance, inside a transaction, the system may debit first and credit second before committing. What matters is whether intermediate states are exposed to other processes and could lead to violating commitments. Therefore, when writing invariants, also specify the **observation boundary**.
 
-Một khuôn mẫu chứng minh vòng lặp thường là:
+A standard loop-proof template is:
 
-1. **Khởi tạo:** bất biến đúng trước vòng lặp đầu tiên.
-2. **Duy trì:** giả sử bất biến đúng trước một lượt, chứng minh nó vẫn đúng sau lượt đó.
-3. **Kết thúc:** kết hợp bất biến với điều kiện dừng để suy ra hậu điều kiện.
-4. **Tiến triển:** tìm một đại lượng có giới hạn dưới và giảm (hoặc tăng có giới hạn trên) qua mỗi lượt để lập luận việc kết thúc.
+1. **Initialization:** invariant holds before the first iteration.
+2. **Maintenance:** assuming the invariant holds before an iteration, show it still holds after that iteration.
+3. **Termination:** combine the invariant with the stopping condition to deduce the postcondition.
+4. **Progress:** find a lower-bounded quantity that decreases (or upper-bounded quantity that increases) each iteration to argue termination.
 
-Viết bất biến tốt giúp phát hiện lỗi lệch chỉ số, trường hợp rỗng, đếm trùng hoặc làm mất dữ liệu ngay từ khi thiết kế thuật toán.
+Writing good invariants helps detect off-by-one indexing bugs, empty cases, double counting, or lost data right during algorithm design.
 
-## 9. Ghép các hợp đồng để xây chương trình lớn
+## 9. Composing Contracts to Build Larger Programs
 
-Một hệ thống có nhiều thành phần: đọc yêu cầu, kiểm tra dữ liệu, xử lý nghiệp vụ, lưu kết quả và tạo phản hồi. Nếu mỗi phần có hợp đồng, việc ghép các phần trở nên dễ lập luận hơn.
+A system has multiple components: reading requests, validating data, executing business logic, saving results, and building responses. If each part has a contract, reasoning about their composition becomes much easier.
 
-Giả sử bước `parse_score(text)` bảo đảm: khi trả thành công, `score` là số nguyên trong đoạn `[0,100]`. Bước tiếp theo `grade(score)` yêu cầu tiền điều kiện `0 ≤ score ≤ 100` và trả về một mức đánh giá tương ứng với quy tắc đã định nghĩa.
+Suppose `parse_score(text)` guarantees: on success, `score` is an integer in `[0,100]`. The next step `grade(score)` requires precondition `0 ≤ score ≤ 100` and returns a rating under defined rules.
 
-Vì **hậu điều kiện thành công của bước đầu** bảo đảm **tiền điều kiện của bước sau**, hai bước có thể nối tiếp an toàn trên đường xử lý thành công. Nếu `parse_score` có thể trả lỗi, chương trình phải rẽ nhánh, không được gọi `grade` bằng một giá trị lỗi.
+Because the **success postcondition of the first step** guarantees the **precondition of the next step**, the two steps can be chained safely along the success path. If `parse_score` can return an error, the program must branch and must not call `grade` with an error value.
 
-Trong logic chương trình, nguyên lý ghép tuần tự có dạng:
+In program logic, the sequential composition rule has the form:
 
 \[
 \frac{\{P\}\ C_1\ \{R\}\qquad\{R\}\ C_2\ \{Q\}}
 {\{P\}\ C_1;C_2\ \{Q\}}.
 \]
 
-Điểm thực tế cần kiểm tra là: **bước trước có thực sự bảo đảm mọi điều bước sau cần không?**
+The practical check to make is: **does the preceding step genuinely guarantee everything the following step requires?**
 
-Chỉ có kiểu dữ liệu khớp nhau chưa đủ. Một hàm trả về `int` có thể sinh số `-1` để báo lỗi, trong khi hàm tiếp theo yêu cầu giá trị từ 0 đến 100. Các kiểu đại số (ví dụ `Success(value) | Error(reason)`), kiểu dữ liệu chặt hơn và bộ kiểm tra tĩnh có thể giúp làm rõ hợp đồng, nhưng không thay cho việc xác định ý nghĩa của giá trị.
+Matching data types alone is not enough. A function returning `int` might emit `-1` to signal an error, while the next function expects values from 0 to 100. Algebraic types (e.g., `Success(value) | Error(reason)`), stricter types, and static checkers can clarify contracts, yet they do not replace defining the meaning of values.
 
-## 10. Biến đặc tả thành kiểm thử
+## 10. Turning Specifications into Tests
 
-Đặc tả cho ta cơ sở để thiết kế **test case**, thay vì chỉ thử vài đầu vào tiện tay. Với tìm kiếm nhị phân, bảng kiểm tra theo hợp đồng có thể là:
+Specifications give us a basis for designing **test cases**, rather than trying a few convenient inputs. For binary search, a contract-based test table could be:
 
-| Đầu vào `a` | `target` | Điều cần kiểm tra |
+| Input `a` | `target` | What to check |
 | --- | ---: | --- |
-| `[]` | 3 | Trả `-1`, không truy cập chỉ số ngoài mảng. |
-| `[5]` | 5 | Trả `0`. |
-| `[5]` | 2 | Trả `-1`. |
-| `[2,4,4,7,9]` | 4 | Trả `1` **hoặc** `2`, không sửa mảng. |
-| `[2,4,4,7,9]` | 6 | Trả `-1`. |
-| `[-5,-1,0,8]` | -1 | Trả chỉ số `1`. |
-| `[9,2,5]` | 2 | **Không thuộc tiền điều kiện**; nếu cần xử lý phải bổ sung hợp đồng. |
+| `[]` | 3 | Return `-1`, no out-of-bounds access. |
+| `[5]` | 5 | Return `0`. |
+| `[5]` | 2 | Return `-1`. |
+| `[2,4,4,7,9]` | 4 | Return `1` **or** `2`, do not mutate array. |
+| `[2,4,4,7,9]` | 6 | Return `-1`. |
+| `[-5,-1,0,8]` | -1 | Return index `1`. |
+| `[9,2,5]` | 2 | **Outside precondition**; if handling is needed, extend contract. |
 
-Test tốt kiểm tra **mệnh đề hậu điều kiện** thay vì ghim một kết quả cụ thể khi hợp đồng cho phép nhiều kết quả. Ví dụ:
+Good tests check **postcondition propositions** instead of pinning one specific answer when the contract permits multiple outcomes. Example:
 
 ```python
 def check_search_contract(a: list[int], target: int) -> None:
-    # Chỉ dùng cho a đã được sắp không giảm.
+    # Only use for a sorted non-decreasingly.
     original = a.copy()
     result = binary_search(a, target)
 
-    assert a == original                         # Không thay đổi đầu vào
+    assert a == original                         # Does not mutate input
     if result == -1:
         assert all(value != target for value in a)
     else:
@@ -389,94 +389,94 @@ def check_search_contract(a: list[int], target: int) -> None:
         assert a[result] == target
 ```
 
-Có thể chạy kiểm tra này trên nhiều danh sách sinh ngẫu nhiên **được sắp xếp trước**, với mục tiêu có trong hoặc ngoài danh sách. Đó là một dạng **kiểm thử dựa trên thuộc tính (property-based testing)**. Cách này dễ phát hiện trường hợp biên hơn so với chỉ cố định vài đáp án, nhưng việc vượt qua các phép thử **không phải chứng minh hình thức** rằng thuật toán đúng cho mọi đầu vào.
+We can run this check across many randomly generated **pre-sorted** lists, with targets both inside and outside the list. This is a form of **property-based testing**. It catches edge cases more easily than hardcoding a few answers, though passing tests is **not a formal proof** that the algorithm is right for all inputs.
 
-Với thao tác chuyển tiền, cần các phép thử khác:
+For the transfer operation, different tests are needed:
 
-- Thành công: số dư nguồn giảm đúng số tiền, đích tăng đúng số tiền, tổng được bảo toàn.
-- Không đủ tiền hoặc đầu vào lỗi: trạng thái không đổi.
-- Hai yêu cầu tranh chấp số dư: không tạo trạng thái vi phạm bất biến.
-- Retry sau khi mất phản hồi: không tạo thêm giao dịch ngoài hợp đồng về định danh yêu cầu.
+- Success: source balance decreases by exact amount, destination increases by exact amount, sum is conserved.
+- Insufficient funds or invalid input: state unchanged.
+- Two requests contending for balance: do not produce a state violating invariants.
+- Retry after lost response: does not create extra transactions beyond the request-ID contract.
 
-Các thử nghiệm đồng thời và mạng cần môi trường/thiết lập phù hợp; một test đơn vị thuần túy khó xác nhận toàn bộ cam kết đó.
+Concurrency and network tests require appropriate setups/environments; a pure unit test can rarely verify all of those guarantees.
 
-## 11. Những lỗi đặc tả thường gặp
+## 11. Common Specification Mistakes
 
-### Lỗi 1: Viết điều kiện đầu vào quá yếu
+### Mistake 1: Writing preconditions that are too weak
 
-“Nhận một danh sách và tìm nhị phân” thiếu điều kiện **danh sách đã sắp**. Thuật toán có thể trả sai mà không có dấu hiệu rõ ràng. Cách khắc phục là phát biểu quan hệ thứ tự ngay trong hợp đồng.
+"Take a list and binary search it" omits the **sorted list** condition. The algorithm can return wrong results with no obvious warning. Fix this by stating the ordering relation directly in the contract.
 
-### Lỗi 2: Viết hậu điều kiện chỉ lặp lại tên hàm
+### Mistake 2: Writing postconditions that merely repeat the function name
 
-“`calculateAverage` trả về trung bình” không làm rõ có tính giá trị rỗng, dữ liệu thiếu hay trọng số không. Cách khắc phục là dùng công thức, miền hợp lệ và định nghĩa trường hợp biên.
+"`calculateAverage` returns the average" fails to clarify empty inputs, missing data, or weights. Fix this using formulas, validity domains, and edge-case definitions.
 
-### Lỗi 3: Không nêu điều kiện bảo toàn
+### Mistake 3: Omitting frame conditions
 
-“Tìm thấy dữ liệu” không có nghĩa được phép sắp xếp lại danh sách đầu vào. Cách khắc phục là bổ sung “không sửa dữ liệu đầu vào” hoặc công bố rõ thao tác có tác dụng phụ.
+"Find data" does not imply permission to re-sort the input list. Fix this by adding "do not mutate input data" or explicitly publishing side effects.
 
-### Lỗi 4: Nhầm kiểm thử với chứng minh
+### Mistake 4: Confusing testing with proof
 
-Một nghìn ví dụ đúng chưa đảm bảo đúng với mọi đầu vào. Cách khắc phục là kết hợp kiểm thử, bất biến, lập luận về trường hợp biên và chứng minh khi mức bảo đảm cần thiết.
+A thousand passing examples do not guarantee correctness for every input. Fix this by combining testing, invariants, edge-case reasoning, and proofs when higher assurance is required.
 
-### Lỗi 5: Bỏ qua chấm dứt và tài nguyên
+### Mistake 5: Ignoring termination and resources
 
-Chương trình có thể không bao giờ kết thúc, hoặc có kết quả đúng nhưng không chạy nổi với dữ liệu lớn. Cách khắc phục là nêu yêu cầu kết thúc và giới hạn hiệu năng/tài nguyên khi chúng là một phần của nhu cầu.
+A program can run forever, or produce right results yet fail to finish on large data. Fix this by stating termination requirements and performance/resource limits when they are part of the need.
 
-### Lỗi 6: Nghĩ rằng thành công ở một hàm bảo đảm thành công toàn hệ thống
+### Mistake 6: Thinking single-function success guarantees whole-system success
 
-Hai phép cộng trừ đúng không đảm bảo hai cập nhật cơ sở dữ liệu được lưu nguyên tử; máy chủ xử lý thành công cũng không đảm bảo khách nhận được phản hồi. Cách khắc phục là bổ sung hợp đồng ở **ranh giới cơ sở dữ liệu, tiến trình, mạng và giao diện** nơi xuất hiện rủi ro.
+Two correct additions/subtractions do not guarantee two database updates commit atomically; server processing success does not guarantee the client receives the response. Fix this by adding contracts at **database, process, network, and UI boundaries** where risks arise.
 
-## 12. Quy trình thực hành viết hợp đồng
+## 12. Practical Workflow for Writing Contracts
 
-Khi nhận một bài toán mới, có thể dùng quy trình sau:
+When given a new problem, you can follow this workflow:
 
-1. **Nêu mục tiêu:** kết quả cần tạo ra là gì, cho ai và có ý nghĩa thế nào?
-2. **Xác định trạng thái và miền dữ liệu:** đầu vào, đơn vị, phạm vi, cách biểu diễn, dữ liệu có thể rỗng/trùng/thiếu không?
-3. **Viết tiền điều kiện:** điều gì người gọi phải bảo đảm; điều gì hệ thống tự kiểm tra?
-4. **Viết hậu điều kiện theo từng kết quả:** thành công, không tìm thấy, lỗi nghiệp vụ, lỗi kỹ thuật; nêu rõ phần trạng thái không được đổi.
-5. **Định nghĩa bất biến:** những tính chất phải luôn được giữ ở các ranh giới đã xác định.
-6. **Lựa chọn thuật toán hoặc thiết kế:** chỉ sau khi đã biết phải đáp ứng những mệnh đề nào.
-7. **Lập luận về tính đúng và kết thúc:** dùng bất biến, trường hợp biên và đại lượng tiến triển khi phù hợp.
-8. **Kiểm tra bằng phản ví dụ:** đầu vào rỗng, trùng, sát biên, khối lượng lớn, lỗi mạng, truy cập đồng thời.
-9. **Ghi các cam kết phi chức năng:** thời gian, bộ nhớ, tính nhất quán, thời gian chờ hoặc độ mới dữ liệu nếu chúng ảnh hưởng việc chấp nhận lời giải.
+1. **State the goal:** what result must be produced, for whom, and what does it mean?
+2. **Define state and data domains:** inputs, units, ranges, representation, whether data can be empty/duplicate/missing?
+3. **Write preconditions:** what must callers guarantee; what does the system check itself?
+4. **Write postconditions per outcome:** success, not found, business error, technical error; specify state that must remain unchanged.
+5. **Define invariants:** properties that must always hold at defined boundaries.
+6. **Select algorithm or design:** only after knowing which propositions must be satisfied.
+7. **Reason about correctness and termination:** use invariants, edge cases, and progress variants where suitable.
+8. **Test with counterexamples:** empty inputs, duplicates, boundary values, high volume, network errors, concurrent access.
+9. **Record non-functional commitments:** time, memory, consistency, timeouts, or data freshness if they affect solution acceptance.
 
-Một mẫu hợp đồng ngắn có thể tái sử dụng:
+A reusable short contract template:
 
 ```text
-Tên thao tác:
-Mục đích:
-Đầu vào / kiểu / đơn vị:
-Tiền điều kiện:
-Kết quả thành công và hậu điều kiện:
-Kết quả thất bại và hậu điều kiện:
-Trạng thái / dữ liệu không được thay đổi:
-Bất biến cần bảo toàn:
-Giả định môi trường (nếu có):
-Giới hạn hiệu năng / tài nguyên (nếu có):
-Ví dụ biên và cách kiểm tra:
+Operation name:
+Purpose:
+Inputs / types / units:
+Preconditions:
+Success outcomes and postconditions:
+Failure outcomes and postconditions:
+State / data that must not change:
+Invariants to preserve:
+Environment assumptions (if any):
+Performance / resource limits (if any):
+Boundary examples and verification method:
 ```
 
-Không phải bài tập nhỏ nào cũng cần viết toàn bộ mẫu. Nhưng nếu bỏ một mục, nên là vì mục đó **không liên quan đến câu hỏi đang giải**, chứ không phải vì chưa nhận ra ràng buộc của bài toán.
+Not every small exercise needs the full template written out. However, if you skip a section, it should be because that section is **irrelevant to the question at hand**, not because you overlooked a constraint of the problem.
 
-## 13. Bài tập tự đánh giá
+## 13. Self-Assessment Exercises
 
-**Bài 1 — Tính trung bình.** Thiết kế hợp đồng cho `average(scores)`, trong đó `scores` là danh sách điểm từ 0 đến 10. Hãy xác định tiền điều kiện, hậu điều kiện và cách xử lý danh sách rỗng. Có thể chọn một trong hai cách: cấm danh sách rỗng bằng tiền điều kiện hoặc công bố kết quả lỗi khi rỗng. Chú ý đến số thực và độ chính xác mong đợi.
+**Exercise 1 — Computing an average.** Design a contract for `average(scores)`, where `scores` is a list of scores from 0 to 10. Define preconditions, postconditions, and empty-list handling. You may choose either approach: forbid empty lists via precondition or publish an error result when empty. Pay attention to floating-point numbers and expected precision.
 
-**Bài 2 — Tìm phần tử nhỏ nhất.** Với thuật toán duyệt danh sách để tìm giá trị nhỏ nhất, hãy viết bất biến vòng lặp cho biến lưu giá trị nhỏ nhất đã thấy. Cần tiền điều kiện nào nếu hàm chỉ trả về một số? Nếu muốn chấp nhận danh sách rỗng, thay hợp đồng thế nào?
+**Exercise 2 — Finding the minimum element.** For a list-scanning algorithm that finds the minimum value, write a loop invariant for the variable storing the smallest value seen so far. What precondition is needed if the function returns only a single number? If you want to accept empty lists, how does the contract change?
 
-**Bài 3 — Ghi danh sách việc cần làm.** Hàm `markDone(taskId)` có thể được gọi hai lần liên tiếp hoặc thử lại sau timeout. Thiết kế hậu điều kiện để việc đánh dấu hoàn thành không bị “đảo lại” do gửi yêu cầu trùng. Xác định hành vi khi mã công việc không tồn tại.
+**Exercise 3 — Marking a to-do item.** The function `markDone(taskId)` may be called twice in a row or retried after a timeout. Design postconditions so marking complete is not "toggled back" by duplicate requests. Define behavior when the task ID does not exist.
 
-**Bài 4 — Kết hợp hai thao tác.** Hàm `parseAge(text)` trả về số nguyên khi phân tích thành công; hàm `allowRegistration(age)` yêu cầu tuổi nằm trong đoạn từ 0 đến 120. Điều kiện “`parseAge` trả về số nguyên” đã đủ để gọi `allowRegistration` chưa? Cần tăng cường hợp đồng của bước nào hoặc bổ sung phép kiểm tra nào?
+**Exercise 4 — Composing two operations.** The function `parseAge(text)` returns an integer on successful parsing; `allowRegistration(age)` requires age in the interval from 0 to 120. Is the condition "`parseAge` returns an integer" sufficient to call `allowRegistration`? Which step's contract needs strengthening, or what extra check is needed?
 
-### Gợi ý đối chiếu
+### Reference Solutions
 
-- **Bài 1:** Nếu tiền điều kiện yêu cầu danh sách không rỗng, mọi điểm đều thuộc `[0,10]`; hậu điều kiện là tổng điểm chia số phần tử và không đổi danh sách. Nếu chấp nhận rỗng, nên trả một trạng thái lỗi/không có kết quả riêng thay vì chia cho 0. Đặc tả cần nói rõ sai số hoặc làm tròn nếu có.
-- **Bài 2:** Sau khi xử lý `k ≥ 1` phần tử, biến `best` bằng giá trị nhỏ nhất của `k` phần tử đầu. Nếu hàm chỉ trả về một giá trị, cần danh sách không rỗng; nếu chấp nhận rỗng, có thể trả `None` hoặc kết quả lỗi được định nghĩa.
-- **Bài 3:** Đánh dấu lại công việc đã hoàn thành vẫn giữ trạng thái hoàn thành; hai yêu cầu cùng định danh không được tạo các tác dụng phụ ngoài dự kiến. Trường hợp mã không tồn tại cần một kết quả lỗi được quy định.
-- **Bài 4:** Chưa đủ: số nguyên có thể âm hoặc lớn hơn 120. Cần bảo đảm `0 ≤ age ≤ 120` trước lời gọi thứ hai, bằng cách làm rõ hậu điều kiện của `parseAge` trên nhánh thành công hoặc bằng kiểm tra bổ sung.
+- **Exercise 1:** If preconditions require a non-empty list, all scores belong to `[0,10]`; postcondition is the sum of scores divided by count without mutating the list. If empty is permitted, return a dedicated error/no-result status instead of dividing by 0. The specification should state tolerance or rounding if applicable.
+- **Exercise 2:** After processing `k ≥ 1` elements, variable `best` equals the minimum of the first `k` elements. If the function returns only one value, a non-empty list is needed; if empty is permitted, return `None` or a defined error outcome.
+- **Exercise 3:** Re-marking an already completed task keeps it completed; two requests with the same ID must not produce unintended side effects. A non-existent ID requires a defined error result.
+- **Exercise 4:** Not sufficient: the integer could be negative or greater than 120. We must guarantee `0 ≤ age ≤ 120` before the second call, either by strengthening `parseAge`'s postcondition on the success branch or by adding an explicit check.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Tiền điều kiện** nói điều gì phải đúng *trước khi bắt đầu*; **hậu điều kiện** nói điều gì phải đúng *sau khi kết thúc theo hợp đồng*; **bất biến** giúp giải thích điều gì phải được duy trì *trong quá trình thực hiện hoặc tại các ranh giới quan sát được*. Hợp đồng tốt còn quy định những dữ liệu không được đổi, các trường hợp lỗi, và khi cần, cả giới hạn tài nguyên hoặc hành vi trong môi trường nhiều tiến trình.
+**Preconditions** state what must hold *before starting*; **postconditions** state what must hold *after completing per contract*; **invariants** help explain what must be maintained *during execution or at observable boundaries*. Good contracts also specify data that must remain unchanged, error cases, and when needed, resource limits or multi-process behavior.
 
-Khi xây dựng một lời giải, hãy viết hợp đồng đủ rõ để người khác có thể **phát hiện một cài đặt sai** mà không cần đoán ý định người viết. Chính sự rõ ràng ấy nối tư duy tính toán và logic với việc chứng minh thuật toán, kiểm thử chương trình và vận hành hệ thống tin cậy.
+When building a solution, write contracts clear enough that someone else can **spot a faulty implementation** without guessing the author's intent. That clarity connects computational thinking and logic to algorithm proofs, program testing, and reliable system operation.

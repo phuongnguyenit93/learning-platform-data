@@ -1,20 +1,20 @@
-# Mẫu Ant với dấu `*`, dấu `?` và dấu `**`
+# Ant Patterns with `*`, `?`, and `**`
 
-Trong Apache Ant, các task làm việc với tập tệp thường dùng **pattern** để chọn file theo tên và đường dẫn. Ba ký tự đại diện thường gặp là `*`, `?` và `**`. Chúng giúp build chọn mã nguồn, tài nguyên, file cấu hình, test hoặc đầu ra cần xử lý mà không phải liệt kê từng đường dẫn.
+In Apache Ant, tasks that operate on file collections commonly use **patterns** to select files by name and path. The three most common wildcards are `*`, `?`, and `**`. They allow a build to select source code, resources, configuration files, tests, or outputs to process without listing each path individually.
 
-Các pattern của Ant có cú pháp riêng, gần với glob của hệ thống file. Chúng không phải biểu thức chính quy (regular expression). Điểm quan trọng nhất là phân biệt wildcard trong một thành phần đường dẫn với wildcard có thể đi qua nhiều cấp thư mục:
+Ant patterns have their own syntax, similar to filesystem globs. They are not regular expressions. The most important distinction is between wildcards within a single path component and a wildcard that can span multiple directory levels:
 
-- `*` khớp với không hoặc nhiều ký tự trong một thành phần đường dẫn.
-- `?` khớp với đúng một ký tự trong một thành phần đường dẫn.
-- `**` khớp với không hoặc nhiều cấp thư mục.
+- `*` matches zero or more characters within a single path component.
+- `?` matches exactly one character within a single path component.
+- `**` matches zero or more directory levels.
 
-Ví dụ, `src/*.java` chọn các file Java nằm trực tiếp trong `src`; `src/**/*.java` chọn file Java ở các cấp bên dưới `src`, bao gồm cả file ngay trong `src` vì `**/` có thể khớp với không cấp thư mục nào.
+For example, `src/*.java` selects Java files directly inside `src`; `src/**/*.java` selects Java files at levels beneath `src`, including files directly inside `src` because `**/` can match zero directory levels.
 
-## 1. Pattern được dùng ở đâu trong Ant?
+## 1. Where Are Patterns Used in Ant?
 
-Pattern xuất hiện trong nhiều task và data type có chức năng chọn tệp. Phổ biến nhất là `FileSet`, thường được dùng bên trong `<copy>`, `<delete>`, `<jar>`, `<zip>`, `<javac>` hoặc các task khác nhận tập file.
+Patterns appear in many tasks and data types whose role is selecting files. The most common is `FileSet`, often used inside `<copy>`, `<delete>`, `<jar>`, `<zip>`, `<javac>`, or other tasks that accept file collections.
 
-Ví dụ:
+For example:
 
 ~~~xml
 <fileset dir="src/main/java">
@@ -23,9 +23,9 @@ Ví dụ:
 </fileset>
 ~~~
 
-`dir` là thư mục gốc để Ant quét. Các pattern trong `include` và `exclude` được so khớp với đường dẫn tương đối của từng file bên dưới thư mục đó.
+`dir` is the root directory that Ant scans. The patterns in `include` and `exclude` are matched against the relative path of each file beneath that directory.
 
-Có thể dùng thuộc tính `includes` và `excludes` ngay trên FileSet:
+You can use the `includes` and `excludes` attributes directly on the FileSet:
 
 ~~~xml
 <fileset dir="src/main/resources"
@@ -33,7 +33,7 @@ Có thể dùng thuộc tính `includes` và `excludes` ngay trên FileSet:
          excludes="**/local/**,**/*.secret.yml"/>
 ~~~
 
-Hoặc dùng các phần tử lồng nhau:
+Or use nested elements:
 
 ~~~xml
 <fileset dir="src/main/resources">
@@ -44,13 +44,13 @@ Hoặc dùng các phần tử lồng nhau:
 </fileset>
 ~~~
 
-Các include được kết hợp theo kiểu OR: file khớp với ít nhất một include thì đủ điều kiện được chọn. Các exclude cũng được kết hợp theo kiểu OR: chỉ cần khớp một exclude là file bị loại. Nếu một FileSet không khai báo include, Ant mặc định xem tất cả file trong base directory là ứng viên, sau đó áp dụng exclude và default excludes.
+Includes are combined with OR logic: a file matching at least one include is eligible for selection. Excludes are also combined with OR logic: matching a single exclude removes the file. If a FileSet declares no includes, Ant defaults to considering all files under the base directory as candidates, then applies excludes and default excludes.
 
-## 2. Dấu `*`: khớp không hoặc nhiều ký tự trong một thành phần đường dẫn
+## 2. `*`: Matching Zero or More Characters in a Single Path Component
 
-Dấu `*` đại diện cho không hoặc nhiều ký tự trong một path segment. Nó không tự đi xuyên qua dấu phân cách thư mục `/`.
+`*` represents zero or more characters within a single path segment. It does not cross the directory separator `/`.
 
-Ví dụ với thư mục:
+Consider this directory structure:
 
 ~~~text
 src/
@@ -62,25 +62,25 @@ src/
     └── OrderService.java
 ~~~
 
-Pattern:
+The pattern:
 
 ~~~text
 src/*.java
 ~~~
 
-chỉ chọn các file Java nằm trực tiếp trong `src`, chẳng hạn `App.java`, `AppTest.java` và `UserService.java`. Nó không chọn `src/service/UserService.java`, vì dấu `*` không vượt qua dấu `/` để đi vào thư mục con.
+only selects Java files located directly inside `src`, such as `App.java`, `AppTest.java`, and `UserService.java`. It does not select `src/service/UserService.java`, because `*` does not cross `/` to enter subdirectories.
 
-Một số pattern thường dùng:
+Some common patterns:
 
-| Pattern | Ý nghĩa |
+| Pattern | Meaning |
 |---|---|
-| `*.java` | File có phần mở rộng `.java` ngay dưới thư mục gốc của FileSet |
-| `App*.java` | File Java có tên bắt đầu bằng `App` trong thư mục gốc |
-| `*Test.java` | File Java kết thúc bằng `Test.java` trong thư mục gốc |
-| `config/*.yml` | File YAML nằm trực tiếp trong thư mục `config` |
-| `**/*Test.java` | File Java có tên kết thúc bằng `Test.java` ở mọi cấp thư mục |
+| `*.java` | Files with the `.java` extension directly under the FileSet root directory |
+| `App*.java` | Java files whose names start with `App` in the root directory |
+| `*Test.java` | Java files ending with `Test.java` in the root directory |
+| `config/*.yml` | YAML files directly inside the `config` directory |
+| `**/*Test.java` | Java files whose names end with `Test.java` at all directory levels |
 
-Ví dụ chọn các file cấu hình trực tiếp trong một thư mục:
+Example selecting configuration files directly in a directory:
 
 ~~~xml
 <fileset dir="config">
@@ -89,13 +89,13 @@ Ví dụ chọn các file cấu hình trực tiếp trong một thư mục:
 </fileset>
 ~~~
 
-Nếu file cấu hình nằm trong thư mục con như `config/database/dev.yml`, pattern `*.yml` không chọn được file đó. Cần dùng `**/*.yml` khi muốn quét nhiều cấp.
+If a configuration file lies in a subdirectory such as `config/database/dev.yml`, the pattern `*.yml` will not select it. You need `**/*.yml` when scanning across multiple levels.
 
-## 3. Dấu `?`: khớp đúng một ký tự
+## 3. `?`: Matching Exactly One Character
 
-Dấu `?` đại diện cho đúng một ký tự trong một thành phần đường dẫn. Nó hữu ích khi tên file có một vị trí thay đổi nhưng số ký tự ở vị trí đó đã biết.
+`?` represents exactly one character within a path component. It is useful when filenames have one varying position and the character count at that position is fixed.
 
-Ví dụ:
+For example:
 
 ~~~text
 reports/
@@ -106,30 +106,30 @@ reports/
 └── tests.xml
 ~~~
 
-Pattern:
+The pattern:
 
 ~~~text
 test?.xml
 ~~~
 
-chọn `test1.xml`, `test2.xml`, `testA.xml` và `tests.xml`. Nó không chọn `test10.xml` vì sau `test` có hai ký tự trước `.xml`; dấu `?` chỉ khớp đúng một ký tự.
+selects `test1.xml`, `test2.xml`, `testA.xml`, and `tests.xml`. It does not select `test10.xml` because there are two characters between `test` and `.xml`; `?` matches only a single character.
 
-Một số ví dụ:
+Some examples:
 
-| Pattern | Tên khớp | Tên không khớp |
+| Pattern | Matching Names | Non-Matching Names |
 |---|---|---|
 | `file?.txt` | `file1.txt`, `fileA.txt` | `file10.txt`, `file.txt` |
 | `app-?.jar` | `app-1.jar`, `app-a.jar` | `app-12.jar` |
 | `Test?.java` | `Test1.java`, `TestA.java` | `Test10.java` |
 | `config-??.yml` | `config-vi.yml`, `config-en.yml` | `config-v.yml`, `config-vie.yml` |
 
-`?` không có nghĩa là một ký tự tùy chọn. Nó yêu cầu phải có đúng một ký tự ở vị trí đó. Nếu muốn khớp không hoặc nhiều ký tự, hãy dùng `*`.
+`?` does not mean an optional character. It requires exactly one character at that position. If you want to match zero or more characters, use `*`.
 
-## 4. Dấu `**`: khớp không hoặc nhiều cấp thư mục
+## 4. `**`: Matching Zero or More Directory Levels
 
-Dấu `**` là wildcard đặc biệt cho đường dẫn: nó có thể khớp với không hoặc nhiều thư mục. Thông thường, nó được đặt thành một path segment riêng, thường đi kèm dấu `/` ở hai bên.
+`**` is a special path wildcard: it can match zero or more directories. Typically, it is placed as its own path segment, usually flanked by `/`.
 
-Ví dụ:
+For example:
 
 ~~~text
 src/
@@ -143,64 +143,64 @@ src/
         └── UserController.java
 ~~~
 
-Pattern:
+The pattern:
 
 ~~~text
 **/*.java
 ~~~
 
-chọn tất cả file `.java` bên dưới thư mục gốc, gồm `App.java`, `service/UserService.java`, `service/internal/Cache.java` và `web/controller/UserController.java`.
+selects all `.java` files beneath the root directory, including `App.java`, `service/UserService.java`, `service/internal/Cache.java`, and `web/controller/UserController.java`.
 
-Pattern:
+The pattern:
 
 ~~~text
 service/**/*.java
 ~~~
 
-chọn các file Java trong `service` và các cấp thư mục con của nó. Vì `**/` có thể khớp với không cấp thư mục nào, pattern này cũng chọn `service/UserService.java`, ngoài các file sâu hơn như `service/internal/Cache.java`.
+selects Java files in `service` and its subdirectories. Because `**/` can match zero directory levels, this pattern also selects `service/UserService.java`, in addition to deeper files like `service/internal/Cache.java`.
 
-Một số pattern thường gặp:
+Some common patterns:
 
-| Pattern | Ý nghĩa |
+| Pattern | Meaning |
 |---|---|
-| `**/*.java` | Mọi file Java ở tất cả cấp thư mục |
-| `src/**/*.xml` | File XML ở mọi cấp dưới `src` |
-| `**/test/**` | Nội dung nằm trong thư mục có tên `test` ở bất kỳ cấp nào |
-| `**/*Test.java` | File Java có tên kết thúc bằng `Test.java` ở mọi cấp |
-| `com/example/**` | Nội dung nằm dưới cây thư mục `com/example` |
-| `**` | Mọi đường dẫn file được quét trong base directory |
+| `**/*.java` | All Java files at all directory levels |
+| `src/**/*.xml` | XML files at all levels under `src` |
+| `**/test/**` | Content inside a directory named `test` at any level |
+| `**/*Test.java` | Java files ending with `Test.java` at all levels |
+| `com/example/**` | Content under the `com/example` directory tree |
+| `**` | Every file path scanned in the base directory |
 
-Khi chọn toàn bộ mã nguồn trong một dự án, pattern `**/*.java` thường phù hợp hơn `*.java` vì package Java thường được tổ chức thành nhiều thư mục con.
+When selecting all source code in a project, `**/*.java` is generally more appropriate than `*.java` because Java packages are typically organized into multiple subdirectories.
 
-## 5. Kết hợp `*`, `?` và `**`
+## 5. Combining `*`, `?`, and `**`
 
-Ba wildcard có thể xuất hiện trong cùng một pattern. Mỗi ký tự đảm nhiệm một phạm vi khác nhau.
+The three wildcards can appear in the same pattern, each covering a different scope.
 
-Ví dụ chọn các file test có tên gồm `Test`, một ký tự phiên bản và phần mở rộng `.java` trong mọi package:
+Example selecting test files whose names consist of `Test`, a single version character, and the `.java` extension in any package:
 
 ~~~text
 **/Test?.java
 ~~~
 
-Ví dụ chọn file cấu hình có tên bắt đầu bằng `application-`, tiếp theo là một hoặc nhiều ký tự, kết thúc bằng `.yml`, ở mọi thư mục:
+Example selecting configuration files starting with `application-`, followed by one or more characters, ending with `.yml`, in any directory:
 
 ~~~text
 **/application-*.yml
 ~~~
 
-Ví dụ chọn các file có hậu tố `-dev` hoặc `-prod` trong thư mục cấu hình, với một ký tự môi trường:
+Example selecting files with a `-dev` or `-prod`-like suffix in the config directory, using a single-character environment code:
 
 ~~~text
 config/*-?.yml
 ~~~
 
-Pattern không phải regular expression. Những cú pháp như `[0-9]`, nhóm `(...)`, phép OR `|` hay quantifier `{2,4}` không có ý nghĩa regex trong Ant file pattern. Nếu cần chọn theo điều kiện phức tạp hơn, hãy dùng selector, mapper hoặc task xử lý riêng phù hợp.
+Patterns are not regular expressions. Syntax such as `[0-9]`, groups `(...)`, OR operators `|`, or quantifiers `{2,4}` have no regex meaning in Ant file patterns. If you need to select based on more complex conditions, use an appropriate selector, mapper, or dedicated processing task.
 
-## 6. Đường dẫn được so khớp tương đối với `dir`
+## 6. Paths Are Matched Relative to `dir`
 
-Trong FileSet, pattern được so sánh với đường dẫn tương đối bên dưới `dir`, không phải với đường dẫn tuyệt đối trên máy.
+In a FileSet, patterns are compared against relative paths beneath `dir`, not against absolute paths on the machine.
 
-Ví dụ:
+For example:
 
 ~~~xml
 <fileset dir="project">
@@ -208,7 +208,7 @@ Ví dụ:
 </fileset>
 ~~~
 
-Với cấu trúc:
+With the layout:
 
 ~~~text
 project/
@@ -220,9 +220,9 @@ project/
     └── MainTest.java
 ~~~
 
-Pattern `src/**/*.java` được so với các đường dẫn tương đối `src/Main.java` và `src/service/UserService.java`. File `test/MainTest.java` không khớp vì nó nằm ngoài nhánh `src`.
+The pattern `src/**/*.java` is matched against the relative paths `src/Main.java` and `src/service/UserService.java`. The file `test/MainTest.java` does not match because it lies outside the `src` branch.
 
-Để chọn test, có thể dùng một FileSet khác:
+To select tests, you can use another FileSet:
 
 ~~~xml
 <fileset dir="project">
@@ -230,20 +230,20 @@ Pattern `src/**/*.java` được so với các đường dẫn tương đối `s
 </fileset>
 ~~~
 
-Khi viết pattern, luôn xác định base directory trước. Cùng một chuỗi pattern nhưng đặt trên hai `dir` khác nhau có thể chọn hai tập file hoàn toàn khác nhau.
+When writing patterns, always determine the base directory first. The exact same pattern string placed on two different `dir` roots can select two completely different sets of files.
 
-Ant sử dụng dấu `/` làm dấu phân cách trong pattern để build file dễ di chuyển giữa Windows, Linux và macOS. Hãy ưu tiên viết `src/**/*.java`, kể cả khi đang chạy trên Windows; không cần thay bằng dấu `\\` trong pattern.
+Ant uses `/` as the separator in patterns so buildfiles remain portable across Windows, Linux, and macOS. Prefer writing `src/**/*.java`, even when running on Windows; there is no need to replace it with `\\` in patterns.
 
-## 7. Include, exclude và thứ tự chọn file
+## 7. Include, Exclude, and Selection Order
 
-Một FileSet có thể có nhiều include và exclude. Cách hiểu thông thường:
+A FileSet can have multiple includes and excludes. The typical evaluation model is:
 
-1. Ant quét file bên dưới `dir`.
-2. Nếu có include pattern, file phải khớp ít nhất một include.
-3. File khớp bất kỳ exclude pattern nào sẽ bị loại.
-4. Default excludes được áp dụng nếu không tắt.
+1. Ant scans files beneath `dir`.
+2. If include patterns are present, a file must match at least one include.
+3. A file matching any exclude pattern is removed.
+4. Default excludes are applied unless disabled.
 
-Ví dụ chỉ lấy source Java trong `src`, bỏ source sinh tự động và file thử nghiệm:
+Example selecting only Java sources in `src`, omitting auto-generated sources and test files:
 
 ~~~xml
 <fileset dir="src">
@@ -253,9 +253,9 @@ Ví dụ chỉ lấy source Java trong `src`, bỏ source sinh tự động và 
 </fileset>
 ~~~
 
-Một file phải khớp `**/*.java` trước. Sau đó, file nằm trong thư mục `generated` hoặc có tên kết thúc bằng `Test.java` bị loại.
+A file must match `**/*.java` first. Then, files inside a `generated` directory or ending with `Test.java` are removed.
 
-Nếu cần dùng lại một nhóm pattern ở nhiều FileSet, có thể định nghĩa `patternset`:
+If you need to reuse a group of patterns across multiple FileSets, you can define a `patternset`:
 
 ~~~xml
 <patternset id="production.java.patterns">
@@ -273,13 +273,13 @@ Nếu cần dùng lại một nhóm pattern ở nhiều FileSet, có thể đị
 </fileset>
 ~~~
 
-Cả hai FileSet dùng chung quy tắc chọn file nhưng có thư mục gốc riêng. Thay đổi pattern trong một chỗ sẽ áp dụng cho cả hai.
+Both FileSets share the same file selection rules while having their own root directories. Changing a pattern in one place applies to both.
 
-### 7.1. Default excludes
+### 7.1. Default Excludes
 
-Ant có một nhóm default excludes để bỏ qua các tệp/thư mục thường không thuộc nội dung build, chẳng hạn metadata của hệ thống quản lý phiên bản hoặc file backup. Mặc định, FileSet áp dụng các default excludes này.
+Ant includes a group of default excludes to ignore files/directories that typically do not belong in build outputs, such as version control metadata or backup files. By default, FileSet applies these default excludes.
 
-Có thể điều khiển bằng thuộc tính `defaultexcludes`:
+You can control this via the `defaultexcludes` attribute:
 
 ~~~xml
 <fileset dir="workspace"
@@ -287,11 +287,11 @@ Có thể điều khiển bằng thuộc tính `defaultexcludes`:
          defaultexcludes="no"/>
 ~~~
 
-Chỉ tắt default excludes khi thật sự muốn đưa cả những file đó vào tập xử lý. Nếu không, giữ mặc định giúp tránh đóng gói `.git`, metadata SCM hoặc file tạm ngoài ý muốn.
+Only disable default excludes when you genuinely want to include those files in the processing set. Otherwise, keeping the default prevents unintentionally packaging `.git`, SCM metadata, or temporary files.
 
-### 7.2. Phân biệt hoa thường
+### 7.2. Case Sensitivity
 
-FileSet mặc định so khớp pattern có phân biệt chữ hoa và chữ thường. Có thể đặt `casesensitive="false"` khi cần hành vi không phân biệt hoa thường:
+FileSet performs case-sensitive pattern matching by default. You can set `casesensitive="false"` when case-insensitive behavior is needed:
 
 ~~~xml
 <fileset dir="config" casesensitive="false">
@@ -299,11 +299,11 @@ FileSet mặc định so khớp pattern có phân biệt chữ hoa và chữ th�
 </fileset>
 ~~~
 
-Nếu build chạy trên nhiều hệ điều hành, hãy chọn một quy tắc nhất quán. Hành vi của filesystem có thể khác nhau giữa các máy, nhưng thuộc tính `casesensitive` điều khiển phép so khớp pattern của Ant.
+If the build runs across multiple operating systems, choose a consistent rule. Filesystem behavior may vary between machines, while the `casesensitive` attribute controls Ant's pattern matching.
 
-## 8. Dùng pattern trong các task thực tế
+## 8. Using Patterns in Practical Tasks
 
-### 8.1. Chọn source để biên dịch
+### 8.1. Selecting Sources to Compile
 
 ~~~xml
 <target name="compile">
@@ -317,9 +317,9 @@ Nếu build chạy trên nhiều hệ điều hành, hãy chọn một quy tắc
 </target>
 ~~~
 
-Trong nhiều build, thuộc tính `srcdir` của `javac` kết hợp cơ chế tìm source riêng của task. Nếu cần pattern include/exclude phức tạp, hãy kiểm tra cấu hình `javac` đang dùng và có thể xác định source set qua nested source/path hoặc FileSet phù hợp với phiên bản Ant. Không phải task nào nhận Path cũng nhận trực tiếp FileSet; pattern phải đặt ở đúng nested element mà task hỗ trợ.
+In many builds, `javac`'s `srcdir` attribute integrates with the task's own source-finding mechanism. If complex include/exclude patterns are needed, inspect the `javac` configuration being used and optionally specify the source set via nested `src`/path elements or FileSets supported by your Ant version. Not every task that accepts a Path accepts a FileSet directly; patterns must be placed in the nested element supported by the task.
 
-### 8.2. Copy tài nguyên theo phần mở rộng
+### 8.2. Copying Resources by Extension
 
 ~~~xml
 <target name="copy-resources">
@@ -334,9 +334,9 @@ Trong nhiều build, thuộc tính `srcdir` của `javac` kết hợp cơ chế 
 </target>
 ~~~
 
-Task `copy` nhận FileSet, nên pattern quyết định chính xác tài nguyên nào được sao chép. Thư mục con được giữ theo cấu trúc tương đối dưới thư mục nguồn khi copy vào destination.
+The `copy` task accepts a FileSet, so the patterns determine exactly which resources are copied. Subdirectories are preserved according to their relative structure under the source directory when copied to the destination.
 
-### 8.3. Đóng gói JAR và loại bỏ file không mong muốn
+### 8.3. Packaging a JAR and Excluding Unwanted Files
 
 ~~~xml
 <target name="package">
@@ -350,39 +350,39 @@ Task `copy` nhận FileSet, nên pattern quyết định chính xác tài nguyê
 </target>
 ~~~
 
-Ở đây JAR chỉ chứa class và property resource được chọn. Các class test bị loại khỏi artifact phát hành. Trong dự án thực tế, cần bổ sung manifest, tài nguyên và thư viện theo cấu trúc đóng gói mà ứng dụng yêu cầu.
+Here the JAR only contains the selected classes and property resources. Test classes are excluded from the release artifact. In a real project, add the manifest, resources, and libraries according to the packaging structure required by the application.
 
-## 9. Phân biệt wildcard Ant với wildcard shell và regex
+## 9. Distinguishing Ant Wildcards from Shell Wildcards and Regex
 
-Cùng ký tự `*` có thể xuất hiện trong shell, Ant và regular expression, nhưng cách diễn giải không giống nhau.
+The same `*` character appears in shells, Ant, and regular expressions, but it is interpreted differently.
 
-| Ngữ cảnh | `*` | `?` | `**` |
+| Context | `*` | `?` | `**` |
 |---|---|---|---|
-| Ant file pattern | Không hoặc nhiều ký tự trong một path segment | Một ký tự trong một path segment | Không hoặc nhiều cấp thư mục |
-| Shell glob phổ biến | Không hoặc nhiều ký tự trong tên/path segment | Một ký tự | Tùy shell; có thể cần bật globstar |
-| Regular expression | Quantifier lặp ký tự/nhóm đứng trước | Quantifier tùy chọn cho ký tự/nhóm đứng trước | Hai quantifier `*` liên tiếp, không có ý nghĩa “mọi cấp thư mục” tự động |
+| Ant file pattern | Zero or more characters in one path segment | One character in one path segment | Zero or more directory levels |
+| Common shell glob | Zero or more characters in a name/path segment | One character | Depends on shell; may require enabling globstar |
+| Regular expression | Quantifier repeating the preceding char/group | Optional quantifier for the preceding char/group | Two consecutive `*` quantifiers; has no automatic "any directory level" meaning |
 
-Ví dụ, trong Ant `**/*.java` có nghĩa là file Java ở mọi cấp thư mục. Trong regular expression, chuỗi `**/*.java` không phải biểu thức hợp lệ theo ý nghĩa tương tự. Nếu cần dùng regex, hãy chọn task hoặc selector có hỗ trợ regex và đọc cú pháp riêng của nó.
+For instance, in Ant `**/*.java` means Java files at all directory levels. In a regular expression, the string `**/*.java` is not a valid expression with the same meaning. If you need regex, choose a task or selector that supports regex and follow its specific syntax.
 
-Cũng không nên phụ thuộc vào shell để mở rộng pattern khi truyền cho Ant. Pattern trong `build.xml` thường được Ant xử lý trực tiếp. Khi truyền pattern qua command line cho một task hoặc script, hãy kiểm tra shell có tự mở rộng wildcard trước khi chương trình nhận đối số hay không.
+Also avoid relying on the shell to expand patterns when passing arguments to Ant. Patterns inside `build.xml` are normally processed directly by Ant. When passing a pattern on the command line to a task or script, verify whether the shell expands wildcards before the program receives the arguments.
 
-## 10. Những lỗi thường gặp khi viết pattern
+## 10. Common Pattern Mistakes
 
-| Pattern hoặc cấu hình | Kết quả ngoài dự kiến | Cách điều chỉnh |
+| Pattern or Configuration | Unexpected Result | How to Adjust |
 |---|---|---|
-| `*.java` | Không lấy source trong package con | Dùng `**/*.java` |
-| `src/*.java` | Không lấy file trong `src/service/` | Dùng `src/**/*.java` |
-| `Test?.java` | Không khớp `Test10.java` | Dùng `Test*.java` nếu số ký tự có thể dài tùy ý |
-| `file?.xml` | Không khớp `file.xml` hoặc `file12.xml` | Dùng `file*.xml` nếu muốn 0 hoặc nhiều ký tự |
-| `**/generated/**` | Không loại thư mục có tên gần giống nhưng không đúng segment `generated` | Kiểm tra đường dẫn tương đối và vị trí segment |
-| Pattern dùng `\\` | Khó di chuyển giữa hệ điều hành hoặc không khớp như mong muốn | Dùng `/` trong Ant pattern |
-| Include đúng nhưng vẫn thiếu file | File bị exclude hoặc default excludes loại bỏ | Kiểm tra toàn bộ include/exclude và `defaultexcludes` |
-| Pattern khớp trên máy này nhưng không trên máy khác | Khác biệt chữ hoa/thường | Dùng quy tắc tên file thống nhất hoặc đặt `casesensitive` rõ ràng |
-| Dùng cú pháp `[0-9]` như regex | Ant không hiểu character class theo nghĩa regex | Dùng `?`/`*` hoặc selector/task hỗ trợ regex |
+| `*.java` | Misses sources in subpackages | Use `**/*.java` |
+| `src/*.java` | Misses files in `src/service/` | Use `src/**/*.java` |
+| `Test?.java` | Does not match `Test10.java` | Use `Test*.java` if the character count can vary |
+| `file?.xml` | Does not match `file.xml` or `file12.xml` | Use `file*.xml` if you want 0 or more characters |
+| `**/generated/**` | Does not exclude a directory with a similar name that isn't an exact `generated` segment | Check the relative path and segment position |
+| Pattern using `\\` | Less portable across OSes or fails to match as expected | Use `/` in Ant patterns |
+| Include is right, yet files are missing | Files are filtered out by excludes or default excludes | Check all includes/excludes and `defaultexcludes` |
+| Pattern matches on one machine but not another | Case differences | Use consistent filename conventions or explicitly set `casesensitive` |
+| Using `[0-9]` syntax like regex | Ant does not interpret character classes as regex | Use `?`/`*` or a selector/task supporting regex |
 
-## 11. Cách kiểm tra tập file được chọn
+## 11. Checking the Selected File Set
 
-Khi pattern phức tạp, hãy kiểm tra kết quả FileSet trước khi dùng nó để xóa, copy hoặc đóng gói. Có thể dùng `<pathconvert>` và `<path>` để in các đường dẫn được chọn:
+When patterns become complex, inspect the FileSet result before using it for deletion, copying, or packaging. You can use `<pathconvert>` and `<path>` to print the selected paths:
 
 ~~~xml
 <path id="selected.sources">
@@ -401,17 +401,17 @@ Khi pattern phức tạp, hãy kiểm tra kết quả FileSet trước khi dùng
 </target>
 ~~~
 
-`pathconvert` chuyển tập đường dẫn thành property dạng chuỗi để log. Với tập file lớn, log có thể dài; có thể dùng task `copy` tới thư mục tạm hoặc task kiểm tra phù hợp để xác nhận tập file. Trước khi áp dụng pattern vào `<delete>` hoặc thao tác phát hành, nên xác nhận base directory và danh sách file được chọn.
+`pathconvert` converts the path collection into a string property for logging. For large file sets, the log can be long; you can use a `copy` task to a temporary directory or an appropriate inspection task to verify the set. Before applying a pattern to `<delete>` or a release step, verify the base directory and the list of selected files.
 
-Một quy trình debug hiệu quả:
+An effective debugging workflow:
 
-1. In `dir` của FileSet hoặc property đường dẫn được dùng làm base.
-2. Bắt đầu bằng một include đơn giản như `**/*` để xác nhận Ant quét đúng thư mục.
-3. Thêm từng pattern include rồi kiểm tra kết quả.
-4. Thêm exclude sau khi include đã chọn đúng tập file.
-5. Kiểm tra default excludes và `casesensitive`.
-6. Chỉ sau khi tập file đúng mới dùng nó trong copy, delete, jar hoặc zip.
+1. Print the FileSet's `dir` or the path property used as the base.
+2. Start with a simple include such as `**/*` to confirm Ant is scanning the right directory.
+3. Add include patterns one by one and check the output.
+4. Add excludes after the includes select the right set of files.
+5. Check default excludes and `casesensitive`.
+6. Only use the file set in `copy`, `delete`, `jar`, or `zip` once it is verified.
 
-## Kết luận
+## Conclusion
 
-Trong Ant file pattern, `*` khớp không hoặc nhiều ký tự trong một path segment, `?` khớp đúng một ký tự, còn `**` khớp không hoặc nhiều cấp thư mục. Pattern được so khớp với đường dẫn tương đối bên dưới `dir` của FileSet; include chọn các file phù hợp, exclude loại file không mong muốn và default excludes có thể tiếp tục bỏ qua metadata thông dụng. Dùng `**/*.java` khi cần quét source ở mọi package, `*` và `?` cho các phần tên file trong một thư mục, và luôn kiểm tra tập file thực tế trước khi dùng pattern cho thao tác có ảnh hưởng như copy, delete hoặc đóng gói.
+In Ant file patterns, `*` matches zero or more characters in one path segment, `?` matches exactly one character, and `**` matches zero or more directory levels. Patterns are matched against relative paths beneath the FileSet's `dir`; includes select eligible files, excludes remove unwanted files, and default excludes can further filter out common metadata. Use `**/*.java` when scanning sources across all packages, `*` and `?` for filename parts within a directory, and always verify the actual file set before using a pattern in impactful operations such as copying, deleting, or packaging.

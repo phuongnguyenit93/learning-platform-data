@@ -1,10 +1,10 @@
-# Khóa phân tán, thời hạn thuê và vai trò của fencing token
+# Distributed Locks, Leases, and the Role of Fencing Tokens
 
-## 1. Bối cảnh: một khóa có thực sự ngăn được hai worker ghi dữ liệu?
+## 1. Context: Does a Lock Truly Stop Two Workers from Writing Data?
 
-Một hệ thống microservices thường có nhiều replica cùng đọc job, điều khiển một shard hoặc tái tạo dữ liệu chung. Một mutex nằm trong JVM chỉ đồng bộ các thread của tiến trình ấy; nó không kiểm soát Pod khác. Vì vậy nhóm phát triển có thể đặt khóa trong Redis, database hoặc hệ thống coordination để chỉ một worker nhận quyền xử lý một tài nguyên.
+A microservices system typically runs multiple replicas concurrently polling jobs, managing a shard, or rebuilding shared data. An in-JVM mutex only synchronizes threads within that single process; it does not control other Pods. Consequently, teams often place a lock in Redis, a database, or a coordination system so only one worker acquires the right to handle a resource.
 
-Ví dụ:
+Example:
 
 ~~~text
                   Scheduler / Queue
@@ -18,116 +18,116 @@ Ví dụ:
                    Shared Storage
 ~~~
 
-Điều khó nằm ở trường hợp tiến trình cũ **mất quyền nhưng vẫn chạy**:
+The difficulty arises when an old process **loses its right yet keeps running**:
 
-1. Worker A lấy khóa cho report-42 và bắt đầu tạo báo cáo.
-2. A bị tạm dừng lâu do GC, máy ảo bị suspend, CPU starvation hoặc mạng chậm.
-3. Khóa hết hạn nên coordinator cấp quyền cho B.
-4. B ghi kết quả báo cáo phiên mới.
-5. A tiếp tục chạy và ghi bản báo cáo cũ, có thể ghi đè kết quả B.
+1. Worker A acquires the lock for `report-42` and begins generating the report.
+2. A pauses for a long time due to GC, VM suspension, CPU starvation, or slow networking.
+3. The lock expires, so the coordinator grants ownership to B.
+4. B writes the newer version of the report.
+5. A resumes and writes its stale report, potentially overwriting B's result.
 
-Không nhất thiết coordinator cấp hai khóa hợp lệ cùng lúc; lỗi là **lệnh ghi của holder đã hết quyền vẫn được nơi lưu dữ liệu chấp nhận**.
+The coordinator did not necessarily grant two valid locks at the same time; the bug is that **a write from an expired holder was still accepted by the data store**.
 
-Để thiết kế đúng cần phân biệt:
+To design properly, distinguish:
 
-- **Distributed lock:** ai được bộ điều phối xem là owner.
-- **Lease:** quyền ấy tồn tại trong thời hạn bao lâu và được gia hạn thế nào.
-- **Owner token:** nhận diện đúng holder khi renew hoặc release.
-- **Fencing token:** số thế hệ quyền sở hữu, giúp sink phát hiện lệnh từ holder cũ.
-- **Idempotency/version/invariant:** các cơ chế bổ sung để bảo vệ dữ liệu và hiệu ứng nghiệp vụ.
+- **Distributed lock:** who the coordinator currently considers the owner.
+- **Lease:** how long that authority lasts and how it is renewed.
+- **Owner token:** identifies the exact holder during renewals or releases.
+- **Fencing token:** generation number of ownership, allowing the sink to detect commands from stale holders.
+- **Idempotency/version/invariant:** complementary mechanisms protecting data and business effects.
 
-Mục tiêu của bài học là biết **khi nào cần khóa phân tán, khóa không bảo đảm điều gì, và phải đặt cơ chế bảo vệ tại đâu** thay vì chỉ triển khai một đoạn SET NX rồi tin rằng hệ thống đã an toàn.
+The goal of this lesson is knowing **when a distributed lock is needed, what a lock does not guarantee, and where protection must live** rather than dropping in a `SET NX` snippet and assuming the system is safe.
 
-## 2. Bảng khái niệm
+## 2. Concept Glossary
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Local mutex | Khóa trong một process | synchronized hoặc ReentrantLock trong Java |
-| Distributed lock | Cơ chế phối hợp quyền giữa nhiều tiến trình | Chọn một leader xử lý một shard |
-| Lease | Quyền tạm thời có hạn hoặc gắn với phiên | Lease 15 giây, renew định kỳ |
-| Owner/session ID | Định danh duy nhất của một lần giữ quyền | UUID của holder |
-| Fencing token / epoch | Số thế hệ tăng đơn điệu khi cấp quyền mới | 105, 106, 107 |
-| Stale worker | Worker không còn quyền nhưng vẫn gửi lệnh | A thức dậy sau GC pause |
-| Lock coordinator | Nguồn quyết định cấp quyền | PostgreSQL, etcd, ZooKeeper hoặc lock service |
-| Sink / protected resource | Nơi cuối cùng chấp nhận thay đổi | Database, file store, service ghi dữ liệu |
-| CAS/version guard | Ghi có điều kiện dựa trên state/version | UPDATE WHERE version = 8 |
-| Idempotency key | Nhận diện thao tác logic để retry không lặp hiệu ứng | paymentAttemptId |
-| Cancellation | Tín hiệu yêu cầu worker dừng công việc | Context canceled |
-| Linearizability | Các thao tác có một thứ tự quan sát nhất quán theo contract | Atomic acquire dựa trên compare-and-set |
+| Local mutex | Lock within a single process | `synchronized` or `ReentrantLock` in Java |
+| Distributed lock | Mechanism coordinating authority across processes | Electing one leader to process a shard |
+| Lease | Temporary time-bounded or session-bound right | 15-second lease, renewed periodically |
+| Owner/session ID | Unique identifier of one ownership hold | Holder's UUID |
+| Fencing token / epoch | Monotonically increasing generation issued on new grants | 105, 106, 107 |
+| Stale worker | Worker that lost authority yet still sends commands | A waking up after a GC pause |
+| Lock coordinator | Authority deciding lock grants | PostgreSQL, etcd, ZooKeeper, or lock service |
+| Sink / protected resource | Final destination accepting mutations | Database, object store, write service |
+| CAS/version guard | Conditional write based on state/version | `UPDATE WHERE version = 8` |
+| Idempotency key | Identifies a logical operation so retries don't repeat effects | `paymentAttemptId` |
+| Cancellation | Signal asking a worker to stop work | Context canceled |
+| Linearizability | Operations share one consistent observable order per contract | Atomic acquire via compare-and-set |
 
-**Owner UUID không phải fencing token.** UUID giúp biết khóa đang thuộc ai nhưng không nói holder nào mới hơn. Fencing token có thứ tự tăng, nhưng token cũng vô ích nếu resource đích không thực thi kiểm tra.
+**An owner UUID is not a fencing token.** A UUID shows who owns the lock, not which holder is newer. Fencing tokens carry increasing order, yet even a token is useless if the target resource never enforces it.
 
-## 3. Khi nào nên sử dụng distributed lock?
+## 3. When Should Distributed Locks Be Used?
 
-Các tình huống có thể hưởng lợi:
+Situations that benefit:
 
-- Chọn một worker chạy job định kỳ cho mỗi tenant.
-- Chọn leader điều phối một shard hoặc một batch có nhiều bước.
-- Ngăn nhiều process đồng thời thực hiện migration hoặc rebuild cùng một index.
-- Giới hạn số coordinator cùng sở hữu một thiết bị hay một external integration.
-- Điều khiển chuyển giao trách nhiệm từ worker lỗi sang worker mới.
-- Tránh lặp thao tác tốn kém dù lặp đôi không gây sai dữ liệu.
+- Picking one worker to run a periodic job per tenant.
+- Electing a leader to coordinate a shard or a multi-step batch.
+- Preventing multiple processes from concurrently running a migration or rebuilding the same index.
+- Limiting how many coordinators simultaneously own a device or external integration.
+- Orchestrating handoff of responsibility from a failed worker to a new worker.
+- Avoiding duplicate expensive computations even if running twice does not corrupt data.
 
-Nhưng phân tán không có nghĩa mọi bài toán cần distributed lock. Nhiều trường hợp phù hợp hơn với các cơ chế sẵn có ở nguồn dữ liệu:
+However, distributed systems do not require distributed locks for every problem. Many cases fit mechanisms already built into the data source:
 
-| Yêu cầu | Phương án thường đơn giản hơn |
+| Requirement | Simpler Alternative |
 |---|---|
-| Không tạo hai Order cùng business key | UNIQUE constraint / idempotency key |
-| Cập nhật một row an toàn | Local transaction, atomic UPDATE, optimistic version |
-| Không bán vượt tồn kho | Reservation và invariant tại Inventory owner |
-| Chống xử lý trùng event | Inbox/ledger và business identity |
-| Chạy nhiều job độc lập trên queue | Consumer group + idempotent handler |
-| Cộng điểm hay số dư | Ledger append-only + atomic invariant |
-| Cập nhật document theo version | Compare-and-swap / If-Match |
-| Một cron chạy cùng cluster | Job controller có election/lease, đồng thời vẫn bảo vệ side effect |
+| Never create two Orders for one business key | `UNIQUE` constraint / idempotency key |
+| Update one row safely | Local transaction, atomic `UPDATE`, optimistic version |
+| Never oversell stock | Reservations and invariants at the Inventory owner |
+| Prevent duplicate event processing | Inbox/ledger and business identity |
+| Run independent jobs from a queue | Consumer group + idempotent handler |
+| Increment points or balances | Append-only ledger + atomic invariant |
+| Update a document by version | Compare-and-swap / `If-Match` |
+| Single cron execution across a cluster | Job controller with election/lease, plus protected side effects |
 
-Ví dụ Inventory có thể dùng câu UPDATE kèm WHERE quantity >= requested thay vì đặt một khóa Redis cho mỗi SKU. Distributed lock thêm network hop và tình huống lỗi mới; invariant database vẫn cần được bảo vệ.
+For example, Inventory can run `UPDATE ... WHERE quantity >= requested` instead of acquiring a Redis lock per SKU. Distributed locks add network hops and new failure modes; database invariants still require protection.
 
-## 4. Safety và liveness: đánh đổi nền tảng
+## 4. Safety and Liveness: Fundamental Trade-Offs
 
-**Safety:** không xảy ra kết quả bị cấm, chẳng hạn stale writer ghi đè state mới hoặc hai leader cùng commit thao tác mâu thuẫn.
+**Safety:** forbidden outcomes never happen, such as a stale writer overwriting newer state or two leaders committing conflicting operations.
 
-**Liveness:** hệ thống vẫn có thể tiếp tục sau khi worker chết, coordinator phục hồi hoặc lease hết hạn.
+**Liveness:** the system keeps making progress after a worker dies, a coordinator recovers, or a lease expires.
 
-Một khóa không bao giờ hết hạn có thể giữ quyền quá lâu khi owner chết, làm hệ thống không tiến triển. Lease cho phép cấp lại quyền, cải thiện liveness. Nhưng lease hết hạn **không tiêu diệt tiến trình cũ**, tạo yêu cầu safety mới.
-
-~~~text
-Lock vĩnh viễn:
-  + ít nguy cơ chuyển quyền khi owner chậm
-  - nguy cơ kẹt vĩnh viễn nếu holder crash
-
-Lease có TTL:
-  + holder chết -> quyền có thể chuyển
-  - holder pause -> thức dậy sau khi mất quyền
-  => cần bảo vệ hiệu ứng ở nơi ghi
-~~~
-
-Không có một TTL vừa bảo đảm mọi worker chậm không mất quyền vừa bảo đảm failover cực nhanh. Tính đúng đắn không được dựa trên giả định “GC chắc chắn ngắn hơn 5 giây”.
-
-## 5. Timeline stale worker
-
-Giả sử quyền dành cho resource report-42 có TTL 10 giây:
+A lock that never expires can hold authority forever if the owner dies, stalling progress. Leases enable reassigning ownership, improving liveness. Yet lease expiration **does not kill the old process**, creating new safety requirements.
 
 ~~~text
-t=0   A acquire thành công, lease epoch=41
-t=2   A bắt đầu tính toán
-t=3   A bị GC pause 15 giây
-t=10  Lease của A hết hạn ở coordinator
-t=11  B acquire mới, epoch=42
-t=13  B ghi kết quả mới
-t=18  A thức dậy, vẫn giữ object LeaseGrant(epoch=41)
-t=19  A gửi WRITE kết quả cũ
+Permanent lock:
+  + lower risk of losing ownership while owner is slow
+  - risk of permanent deadlock if holder crashes
+
+TTL-based lease:
+  + holder dies -> ownership can transfer
+  - holder pauses -> wakes up after losing authority
+  => requires protecting effects at the write sink
 ~~~
 
-Nếu Storage chỉ nhận PUT không có điều kiện, kết quả B bị ghi đè. Điều này không phủ nhận coordinator đã quản lý lease đúng; nó cho thấy **quyền không tự được thực thi ở sink**.
+No TTL can simultaneously guarantee no slow worker ever loses ownership and failovers happen instantaneously. Correctness must never rely on assuming "GC pauses are definitely under 5 seconds".
 
-Những nơi có thể gây pause không chỉ là GC: process bị suspend, container bị thiếu CPU, network partition, queue chờ, I/O block, client retry sau timeout, TCP packet đến trễ hay job chạy quá lâu.
+## 5. Stale Worker Timeline
 
-**Check lease trước khi write không đủ**: worker có thể kiểm tra đúng ở t=2 rồi pause đến t=18. Đây là race giữa lúc kiểm tra và lúc sử dụng quyền (TOCTOU). Để đạt safety cao, cần kiểm tra tại điểm commit trong một protocol có thứ tự đáng tin.
+Suppose ownership of `report-42` has a 10-second TTL:
 
-## 6. Lease: quyền tạm thời
+~~~text
+t=0   A acquires successfully, lease epoch=41
+t=2   A begins computing
+t=3   A hits a 15-second GC pause
+t=10  A's lease expires at the coordinator
+t=11  B acquires newly, epoch=42
+t=13  B writes new result
+t=18  A wakes up, still holding LeaseGrant(epoch=41)
+t=19  A sends WRITE with stale result
+~~~
 
-Lease thường có vòng đời:
+If Storage accepts an unconditional `PUT`, B's result gets overwritten. This does not mean the coordinator mishandled the lease; it shows **authority was not enforced at the sink**.
+
+Pauses come from more than GC: suspended processes, CPU-throttled containers, network partitions, queuing delays, blocking I/O, client retries after timeouts, delayed TCP packets, or jobs running overtime.
+
+**Checking the lease before writing is not enough:** a worker can check cleanly at `t=2` and pause until `t=18`. That is a race between check time and use time (TOCTOU). High safety requires checking at the commit point under a reliably ordered protocol.
+
+## 6. Leases: Temporary Ownership
+
+Leases usually follow a lifecycle:
 
 ~~~text
 NOT_OWNED
@@ -136,46 +136,46 @@ NOT_OWNED
    v
 OWNED (ownerId + epoch + expiry)
    |         |
-   |         +---- renew success -> tiếp tục OWNED
+   |         +---- renew success -> stay OWNED
    |
    +---- release ----------> NOT_OWNED
    |
    +---- expiry ----------- > NOT_OWNED
    |
-   +---- renew uncertain --> UNKNOWN -> hành động bảo thủ
+   +---- renew uncertain --> UNKNOWN -> conservative action
 ~~~
 
-Một worker có thể mất quyền mà không nhận được thông báo ngay. Vì vậy trạng thái phía client “tôi đã acquire” chỉ đúng tại thời điểm đã được cấp; không phải đặc quyền vĩnh viễn.
+A worker can lose ownership without being notified immediately. Thus client-side "I acquired it" was only true at grant time; it is not permanent privilege.
 
 ### 6.1. Acquire
 
-- Dùng khóa tài nguyên ổn định: tenant:42:report:daily hoặc shard:7.
-- Acquire phải là thao tác atomic; không tự SELECT rồi INSERT bằng hai bước tách rời.
-- Không cho hai tiến trình cùng lấy được quyền hợp lệ dưới failure model đã cam kết.
-- Trả owner/session ID mới cho mỗi lần cấp quyền.
-- Nếu dùng fencing, trả epoch **tăng đơn điệu** gắn với lần acquire thành công.
-- Có giới hạn thời gian chờ, retry/backoff và quan sát contention.
+- Use a stable resource key: `tenant:42:report:daily` or `shard:7`.
+- Acquire must be atomic; never do separate `SELECT` then `INSERT`.
+- Never let two processes both obtain valid ownership under the committed failure model.
+- Return a fresh owner/session ID on every grant.
+- If using fencing, return a **monotonically increasing** epoch bound to the successful acquire.
+- Enforce wait timeouts, retry/backoff, and contention observability.
 
 ### 6.2. Renew
 
-- Chỉ holder có **đúng owner ID và đúng epoch hiện hành** được renew.
-- Holder đã hết hạn không được gia hạn quyền cũ sau khi bên khác có thể acquire.
-- Khi renew timeout, kết quả có thể UNKNOWN: coordinator đã gia hạn nhưng response mất, hoặc chưa gia hạn.
-- Worker nên ngừng tạo side effect mới nếu không còn bằng chứng quyền hợp lệ.
-- Renewal interval phải được chọn theo số liệu network, GC, coordinator latency và TTL.
+- Only the holder with the **exact owner ID and current epoch** may renew.
+- An expired holder must never extend its old lease after another party may have acquired.
+- When renew times out, the outcome can be `UNKNOWN`: the coordinator may have renewed while the response was lost, or failed to renew.
+- Workers should stop initiating new side effects without proof of valid ownership.
+- Renewal intervals must be sized from network, GC, coordinator latency, and TTL data.
 
 ### 6.3. Release
 
-- Release cần so khớp owner/session và epoch; không xóa lock chỉ bằng tên key.
-- Nếu A hết hạn rồi B giữ quyền, release của A không được xóa quyền B.
-- Release là best effort; process crash vẫn phải được phục hồi bằng expiry/session cleanup.
-- Không tự coi release failure là quyền vẫn thuộc mình.
+- Release must match owner/session and epoch; never delete locks purely by key name.
+- If A expires and B takes ownership, A's release must never delete B's lock.
+- Release is best-effort; process crashes must still recover via expiry/session cleanup.
+- Never assume release failure means you still own the lock.
 
-## 7. Owner token khác fencing token ở đâu?
+## 7. How Do Owner Tokens Differ from Fencing Tokens?
 
-### 7.1. Owner token ngẫu nhiên
+### 7.1. Random Owner Tokens
 
-Ví dụ key Redis:
+Example Redis key:
 
 ~~~text
 key   = lock:report:42
@@ -183,20 +183,20 @@ value = 4f6a-...-9d8b (random UUID)
 TTL   = 15000 ms
 ~~~
 
-Giá trị owner giúp script release xác minh:
+The owner value lets a release script verify:
 
 ~~~text
-Nếu Redis value vẫn là UUID của A:
-    A có thể xóa key
-Nếu value đã là UUID của B:
-    A không được xóa key
+If Redis value is still A's UUID:
+    A may delete the key
+If value is now B's UUID:
+    A must not delete the key
 ~~~
 
-Nhưng UUID không biểu diễn thế hệ mới/cũ. Không thể hỏi một storage service “UUID 4f6a và UUID 81bc, cái nào phải có quyền ghi trước?” mà có đáp án dựa trên thứ tự.
+However, UUIDs do not represent newer/older generations. You cannot ask a storage service "Between UUID `4f6a` and UUID `81bc`, which one has newer write authority?" and get an ordered answer.
 
-### 7.2. Fencing token tăng đơn điệu
+### 7.2. Monotonically Increasing Fencing Tokens
 
-Coordinator cấp một số thế hệ:
+The coordinator issues a generation number:
 
 ~~~text
 Grant A -> token 41
@@ -204,7 +204,7 @@ Grant B -> token 42
 Grant C -> token 43
 ~~~
 
-Mỗi lệnh nguy hiểm mang token:
+Every risky command carries the token:
 
 ~~~text
 A -------- PUT(token=41) --------> Storage
@@ -212,22 +212,22 @@ B -------- PUT(token=42) --------> Storage
 A -------- PUT(token=41) --------> Storage (stale)
 ~~~
 
-Storage phải có quy tắc **chỉ chấp nhận thế hệ hợp lệ**. Nếu đã quan sát thế hệ 42 và đang bảo vệ state bằng 42, nó có thể từ chối 41. Token nên được cấp bởi nguồn đáng tin có tính chất thứ tự trong phạm vi resource, không tự tăng theo RAM mỗi worker.
+Storage must enforce **accepting only valid generations**. Once it has observed generation 42 and protects state at 42, it rejects 41. Tokens must come from a trusted source ordered within the resource's scope, never incremented locally in each worker's RAM.
 
-### 7.3. Quan trọng: max-token-seen không đồng nghĩa current-owner
+### 7.3. Critical: max-token-seen Is Not the Same as Current-Owner
 
-Nếu Storage lưu **token cao nhất từng nhận**, token 41 sẽ bị từ chối **sau khi** Storage đã nhận token 42. Nhưng nếu B vừa acquire 42 **chưa gửi bất kỳ write nào tới Storage**, A gửi token 41 trước, Storage vẫn có thể thấy token cao nhất là 40 và chấp nhận 41.
+If Storage stores **the highest token ever seen**, token 41 gets rejected **after** Storage receives token 42. Yet if B just acquired 42 and **has not sent any write to Storage yet**, and A sends token 41 first, Storage still sees highest token 40 and accepts 41.
 
-Vì vậy phải phân biệt hai contract:
+Thus two contracts must be distinguished:
 
-- **Monotonic fencing theo token đã quan sát:** lệnh cũ không thể ghi đè trạng thái đã được bảo vệ bởi thế hệ mới hơn mà sink đã thấy.
-- **Strict current lease authorization:** mọi ghi phải chứng minh token trùng quyền hiện hành ngay tại thời điểm quyết định ghi, kể cả khi holder mới chưa từng ghi.
+- **Monotonic fencing by observed token:** old commands cannot overwrite state already protected by a newer generation that the sink has seen.
+- **Strict current-lease authorization:** every write must prove its token matches the current active lease right at the write decision, even if the new holder has never written yet.
 
-Contract thứ hai cần sink kiểm tra **authoritative current epoch** trong một ranh giới atomic phù hợp, hoặc protocol chuyển quyền khiến sink biết epoch mới trước khi cho phép tác động. Đừng hứa strict exclusivity nếu chỉ lưu max-seen token.
+The second contract requires the sink to check an **authoritative current epoch** within an appropriate atomic boundary, or a handoff protocol informing the sink of the new epoch before allowing mutations. Never promise strict exclusivity if you only track max-seen tokens.
 
-## 8. Fencing enforcement trong database
+## 8. Fencing Enforcement in Databases
 
-Ví dụ một bảng kết quả báo cáo:
+Example report results table:
 
 ~~~sql
 CREATE TABLE report_results (
@@ -238,7 +238,7 @@ CREATE TABLE report_results (
 );
 ~~~
 
-Một cách kiểm tra token đã thấy:
+One way to check observed tokens:
 
 ~~~sql
 UPDATE report_results
@@ -249,44 +249,44 @@ WHERE report_id = :report_id
   AND :token >= last_fencing_token;
 ~~~
 
-Phải kiểm tra **affected rows**:
+Check **affected rows**:
 
-- 1 row: điều kiện token được đáp ứng, nhưng vẫn phải xét invariant/idempotency.
-- 0 row: có thể do token cũ hoặc record không tồn tại; cần xử lý lỗi rõ.
+- 1 row: token condition met, though invariants/idempotency still apply.
+- 0 rows: stale token or missing record; handle error explicitly.
 
-### 8.1. Dùng dấu > hay >=?
+### 8.1. Using > or >=?
 
-Nếu mỗi epoch chỉ có **một lần commit kết quả cuối**, có thể dùng token > last_token để chặn lặp. Nếu một epoch phải ghi nhiều bước, dùng >= có thể cần thiết, nhưng điều này **không ngăn lặp một thao tác** trong cùng epoch.
+If each epoch commits **only one final result**, `token > last_token` blocks duplicates too. If one epoch writes multiple steps, `>=` may be needed, yet it **does not prevent repeating an operation** inside the same epoch.
 
-Ví dụ hai lệnh trừ tồn cùng token 42 vẫn có thể trừ hai lần nếu retry sau timeout. Vì vậy:
+For instance, two stock-deduction commands with the same token 42 can still deduct twice on timeout retries. Hence:
 
-- **Fencing** trả lời “holder/phiên nào mới hơn?”
-- **Idempotency** trả lời “thao tác này đã được áp dụng chưa?”
-- **Version/CAS** trả lời “state nền tôi dựa vào còn mới không?”
-- **Domain invariant** trả lời “trạng thái này có hợp lệ không?”
+- **Fencing** answers "which holder/session is newer?"
+- **Idempotency** answers "has this operation already been applied?"
+- **Version/CAS** answers "is the baseline state I read still current?"
+- **Domain invariants** answer "is this state valid?"
 
-Các cơ chế bổ sung nhau.
+These mechanisms complement one another.
 
-### 8.2. Sink phải thực thi, không chỉ nhận header
+### 8.2. The Sink Must Enforce, Not Just Accept a Header
 
-Một header X-Fencing-Token là vô ích nếu handler chỉ log giá trị rồi UPDATE không điều kiện. Cần bảo vệ tại bước thay đổi state, tốt nhất là trong một transaction có ràng buộc phiên/epoch.
+An `X-Fencing-Token` header is useless if the handler only logs it and executes an unconditional `UPDATE`. Enforce it directly at state mutation, ideally inside a transaction constraining session/epoch.
 
-Nếu một batch script hoặc admin console bỏ qua check, bảo đảm safety bị phá. Rà soát **mọi đường ghi** tới cùng tài nguyên.
+If a batch script or admin console bypasses the check, safety guarantees break. Audit **every write path** touching the same resource.
 
-## 9. Redis SET NX PX: có ích nhưng chưa phải fencing
+## 9. Redis SET NX PX: Useful, Yet Not Fencing
 
-Ví dụ mẫu lock:
+Example lock pattern:
 
 ~~~redis
 SET lock:tenant-42:daily-report <random-owner-id> NX PX 15000
 ~~~
 
-- NX chỉ set nếu key chưa tồn tại.
-- PX 15000 đặt TTL 15 giây.
-- Owner ID ngẫu nhiên giúp release đúng holder.
-- SET thành công chứng minh acquire theo semantics của Redis instance/tập triển khai đang dùng.
+- `NX` sets only if the key does not exist.
+- `PX 15000` sets a 15-second TTL.
+- Random owner ID ensures only the holder releases.
+- Successful `SET` proves acquisition under the semantics of the active Redis instance/deployment.
 
-### 9.1. Release an toàn bằng Lua
+### 9.1. Safe Release with Lua
 
 ~~~lua
 -- KEYS[1]: lock key
@@ -297,9 +297,9 @@ end
 return 0
 ~~~
 
-So sánh và xóa atomically tại Redis. Nếu lock đã chuyển chủ, A không xóa được key B.
+Atomically compares and deletes inside Redis. If the lock changed owners, A cannot delete B's key.
 
-### 9.2. Renew an toàn bằng Lua
+### 9.2. Safe Renew with Lua
 
 ~~~lua
 -- KEYS[1]: lock key
@@ -311,40 +311,40 @@ end
 return 0
 ~~~
 
-Renew phải được xác nhận. Nếu RPC timeout, không biết chắc thao tác đã thành công hay chưa.
+Renewals must be confirmed. On RPC timeout, it is uncertain whether renewal succeeded.
 
-### 9.3. Giới hạn cần ghi rõ
+### 9.3. Limits to Document Explicitly
 
-Mẫu Redis trên:
+This Redis pattern:
 
-- **Không cung cấp fencing epoch tăng đơn điệu.**
-- Không tự chặn worker cũ ghi database sau TTL.
-- Không bao phủ transaction ở PostgreSQL hoặc external HTTP API.
-- Có rủi ro liên quan replication/failover nếu trạng thái lock chưa được sao chép bền vững trước khi primary chuyển.
-- Không tự bảo đảm exclusivity trong mọi network partition.
-- Không thay thế idempotency nghiệp vụ.
+- **Does not provide monotonically increasing fencing epochs.**
+- Does not stop an old worker from writing to a database after TTL.
+- Does not cover PostgreSQL transactions or external HTTP APIs.
+- Carries replication/failover risks if lock state is not durably replicated before primary failover.
+- Does not guarantee exclusivity across arbitrary network partitions.
+- Does not replace business idempotency.
 
-Nó có thể phù hợp với cache refresh hoặc job có thể chạy lại an toàn. Với thanh toán, số dư hoặc điều khiển thiết bị có hậu quả lớn, cần cơ chế mạnh hơn hoặc bảo vệ từ nguồn dữ liệu.
+It suits cache refreshes or safely rerunnable jobs. For payments, balances, or high-impact device control, use stronger mechanisms or data-source protections.
 
-### 9.4. Tại sao gọi INCR rồi SET NX chưa đủ?
+### 9.4. Why Calling INCR Then SET NX Is Insufficient
 
-Một ý tưởng là gọi Redis INCR để lấy token rồi thực hiện acquire. Nhưng nếu token được cấp **trước** khi lock thật sự thành công, worker thua cuộc vẫn có token cao hơn holder hiện hành. Nếu counter bị reset khi failover hoặc restore, token có thể giảm. Nếu sink không kiểm, con số cũng chẳng bảo vệ gì.
+One idea is calling Redis `INCR` to get a token and then acquiring. Yet if the token is issued **before** the lock actually succeeds, a losing worker holds a higher token than the current holder. If the counter resets on failover or restore, tokens can regress. If the sink never checks it, the number protects nothing.
 
-Muốn token dùng như fencing, cần chứng minh:
+For a token to serve as fencing, prove:
 
-1. Token gắn với **lần cấp quyền thành công**.
-2. Thứ tự cấp token có tính nhất quán phù hợp.
-3. Không tái sử dụng token sau crash, restore hoặc xóa/recreate resource.
-4. Sink dùng token trong thao tác ghi.
-5. Failure model của coordinator thực sự đáp ứng yêu cầu.
+1. Token binds to a **successful grant**.
+2. Token issuance order has appropriate consistency.
+3. Tokens are never reused after crashes, restores, or resource delete/recreate.
+4. Sinks enforce the token in write operations.
+5. The coordinator's failure model truly meets requirements.
 
-Đừng coi UUID, timestamp local hay counter RAM là fencing token đủ an toàn chỉ vì chúng “thường không trùng”.
+Never treat UUIDs, local timestamps, or in-memory counters as safe fencing tokens just because they "rarely collide".
 
-## 10. PostgreSQL lease row và epoch tăng nguyên tử
+## 10. PostgreSQL Lease Rows and Atomically Incrementing Epochs
 
-Nếu domain state và lock metadata cùng PostgreSQL, một database transaction có thể là công cụ tốt hơn một distributed lock tách riêng.
+If domain state and lock metadata live in PostgreSQL, a database transaction can be better than a separate distributed lock.
 
-### 10.1. Bảng lease
+### 10.1. Lease Table
 
 ~~~sql
 CREATE TABLE resource_leases (
@@ -355,7 +355,7 @@ CREATE TABLE resource_leases (
 );
 ~~~
 
-### 10.2. Acquire bằng UPSERT có điều kiện
+### 10.2. Acquire via Conditional UPSERT
 
 ~~~sql
 INSERT INTO resource_leases (
@@ -375,14 +375,14 @@ WHERE resource_leases.expires_at <= clock_timestamp()
 RETURNING resource_key, owner_id, lease_epoch, expires_at;
 ~~~
 
-- Có row RETURNING: acquire thành công và đã nhận epoch.
-- Không có row RETURNING: resource vẫn có lease hiệu lực; phải bỏ qua hoặc retry.
-- Nhờ unique key/row lock, quyết định cấp quyền và tăng epoch diễn ra theo transaction tại DB.
-- **Không xóa rồi recreate row** tùy tiện, vì sẽ reset epoch về 1.
-- Không đọc từ replica stale để quyết định owner.
-- PostgreSQL dùng clock_timestamp() là wall clock phía server: cần theo dõi clock drift/failover và giới hạn của TTL. Không nhầm với monotonic clock.
+- Row returned by `RETURNING`: acquire succeeded and received `lease_epoch`.
+- No row returned: resource still holds an active lease; skip or retry.
+- Thanks to unique key/row lock, grant decision and epoch increment happen transactionally at the DB.
+- **Never arbitrarily delete and recreate rows**, as that resets `lease_epoch` to 1.
+- Never read from a stale replica to determine ownership.
+- PostgreSQL `clock_timestamp()` uses the server's wall clock: monitor clock drift/failover and TTL limits. Do not confuse it with a monotonic clock.
 
-### 10.3. Renew đúng owner/epoch
+### 10.3. Renew Matching Owner/Epoch
 
 ~~~sql
 UPDATE resource_leases
@@ -394,9 +394,9 @@ WHERE resource_key = :resource_key
 RETURNING lease_epoch, expires_at;
 ~~~
 
-Không có row trả về nghĩa là caller không xác minh được mình còn quyền. Không renew chỉ dựa vào resource_key.
+Zero rows returned means the caller could not prove it still holds authority. Never renew by `resource_key` alone.
 
-### 10.4. Release đúng owner/epoch
+### 10.4. Release Matching Owner/Epoch
 
 ~~~sql
 UPDATE resource_leases
@@ -406,15 +406,15 @@ WHERE resource_key = :resource_key
   AND lease_epoch = :lease_epoch;
 ~~~
 
-Release của A không thể thay đổi lease do B nắm nếu epoch/owner đã đổi.
+A's release cannot alter B's lease once epoch/owner changed.
 
-### 10.5. Khi database failover
+### 10.5. When the Database Fails Over
 
-Cơ chế này phụ thuộc vào durability và topology PostgreSQL. Nếu failover làm mất một transaction acquire được trả success nhưng chưa replicate bền vững theo cấu hình, thứ tự quyền có thể không đạt contract bạn kỳ vọng. Hãy kiểm chứng sync replication, backup/restore, failover và cách xử lý in-flight requests trong hạ tầng thật.
+This depends on PostgreSQL durability and topology. If failover loses a committed acquire transaction that had not replicated synchronously per configuration, authority ordering may fail your contract. Verify sync replication, backup/restore, failover, and in-flight request handling in real infrastructure.
 
-## 11. Xác minh quyền ngay trong transaction ghi
+## 11. Verifying Authority Inside the Write Transaction
 
-Nếu resource_leases và business state cùng database, có thể giữ lease row lock trong transaction rất ngắn để kiểm **current owner**, rồi commit hiệu ứng.
+If `resource_leases` and business state share the same database, a very short transaction can hold a row lock on the lease to verify **current owner**, then commit the effect.
 
 ~~~sql
 BEGIN;
@@ -427,8 +427,8 @@ WHERE resource_key = :resource_key
   AND expires_at > clock_timestamp()
 FOR UPDATE;
 
--- Application phải xác minh SELECT trả đúng một row.
--- Nếu không: ROLLBACK và từ chối STALE/LEASE_LOST.
+-- Application must verify SELECT returned exactly one row.
+-- Otherwise: ROLLBACK and reject STALE/LEASE_LOST.
 
 UPDATE report_results
 SET payload = :payload,
@@ -437,23 +437,23 @@ SET payload = :payload,
 WHERE report_id = :resource_key
   AND last_fencing_token <= :lease_epoch;
 
--- Kiểm tra affected rows, business constraints và version.
+-- Check affected rows, business constraints, and versions.
 COMMIT;
 ~~~
 
-Điều quan trọng:
+Important points:
 
-- Acquire/renew/release trên cùng lease row sẽ phải tôn trọng row lock. Quyền không thể lặng lẽ chuyển giữa check và update nếu mọi bên dùng cùng protocol.
-- Không tính báo cáo 10 phút hoặc gọi HTTP bên ngoài khi đang giữ SELECT FOR UPDATE.
-- Ghi trong transaction ngắn, sau khi đã tính toán.
-- Nếu transaction chạy quá lâu, có thể qua expiry theo wall clock; cần giới hạn thời gian transaction và điều kiện nghiệp vụ. Row lock giúp serialize chuyển quyền, không tự hứa side effect hoàn tất trước một mốc wall-clock tuyệt đối.
-- Nếu nơi ghi là database khác hoặc cloud API, transaction tại DB điều phối **không atomic với side effect** đó.
+- Acquire/renew/release on the same lease row must respect the row lock. Ownership cannot silently change between check and update when all parties follow the same protocol.
+- Never compute a 10-minute report or call external HTTP APIs while holding `SELECT FOR UPDATE`.
+- Commit writes in a short transaction after computation finishes.
+- If a transaction runs too long, it can cross wall-clock expiry; bound transaction duration and business conditions. Row locks serialize ownership transfers; they do not promise side effects finish before an absolute wall-clock instant.
+- If the target store is another database or cloud API, a transaction in the coordinator DB **is not atomic with that external side effect**.
 
-Khi mọi state cùng một DB, đôi khi SELECT FOR UPDATE/optimistic version trực tiếp trên business row còn đơn giản hơn tạo resource_leases.
+When all state shares one DB, `SELECT FOR UPDATE` or optimistic versioning directly on business rows is often simpler than maintaining a separate `resource_leases` table.
 
-## 12. Sink ở hệ thống khác: cấp epoch chưa đủ
+## 12. Sinks in Other Systems: Issuing Epochs Is Not Enough
 
-Giả sử etcd cấp epoch nhưng worker ghi sang Object Storage hoặc một service khác:
+Suppose etcd issues epochs while workers write to Object Storage or another service:
 
 ~~~text
 Lease Authority                   Worker                   Storage
@@ -468,20 +468,20 @@ Lease Authority                   Worker                   Storage
      |                                           reject stale   |
 ~~~
 
-Các câu hỏi bắt buộc:
+Mandatory questions:
 
-1. Storage kiểm token bằng logic nào?
-2. Storage có cập nhật token và dữ liệu **atomically** không?
-3. Có một authoritative current epoch hoặc chỉ max token từng thấy?
-4. Có thể có stale request đến **sau acquire mới nhưng trước write mới** không?
-5. Nếu Storage có nhiều replica, các replica thống nhất về epoch thế nào?
-6. Có đường ghi trực tiếp nào bỏ qua token?
-7. Token có được ràng buộc resource identity và service authorization?
-8. Thao tác có thể được lặp trong cùng epoch không, và idempotency key ở đâu?
+1. With what logic does Storage validate the token?
+2. Does Storage update the token and data **atomically**?
+3. Is there an authoritative current epoch or only max-token-seen?
+4. Can a stale request arrive **after a new acquire yet before a new write**?
+5. If Storage has multiple replicas, how do replicas agree on the epoch?
+6. Is there any direct write path bypassing the token?
+7. Is the token bound to resource identity and service authorization?
+8. Can operations repeat within the same epoch, and where is the idempotency key?
 
-Nếu sink chỉ nhớ max-seen epoch, cần thừa nhận cửa sổ đã nêu. Nếu yêu cầu nghiêm ngặt, hãy dùng current-epoch check/protocol chuyển quyền có thứ tự và phối hợp với sink, hoặc serialize writes tại service owner.
+If the sink remembers only max-seen epoch, acknowledge the gap window noted earlier. If strictness is required, use current-epoch checks/ordered handoff protocols coordinated with the sink, or serialize writes at the owner service.
 
-### 12.1. Header truyền token qua API
+### 12.1. Passing Tokens via API Headers
 
 ~~~http
 PUT /internal/reports/report-42
@@ -494,21 +494,21 @@ Content-Type: application/json
 { "version": 19, "result": "ready" }
 ~~~
 
-X-Lease-Resource và X-Fencing-Epoch là ví dụ **header tự định nghĩa**. Service nhận phải xác thực caller, kiểm epoch thuộc resource đúng và kiểm business idempotency. Header do client bên ngoài tự gửi không được coi là giấy phép thực hiện ghi.
+`X-Lease-Resource` and `X-Fencing-Epoch` are **custom-defined header** examples. The receiving service must authenticate the caller, verify the epoch belongs to the right resource, and enforce business idempotency. Headers sent by untrusted external clients must never be treated as permission to write.
 
-## 13. etcd và ZooKeeper: coordination source
+## 13. etcd and ZooKeeper: Coordination Sources
 
 ### 13.1. etcd
 
-etcd cung cấp key-value, transaction/compare và revision với semantics nhất quán phù hợp cho nhiều bài toán điều phối. Thiết kế phải phân biệt:
+etcd provides key-value storage, transactions/compare operations, and revisions with consistency semantics suited for many coordination tasks. Designs must distinguish:
 
-- **Lease ID:** định danh cơ chế TTL/session của etcd.
-- **Revision:** số thứ tự thay đổi trong store theo semantics của etcd.
-- **Fencing epoch:** giá trị chọn theo một acquisition thành công, mang đến sink.
+- **Lease ID:** identifier of etcd's TTL/session mechanism.
+- **Revision:** change sequence number in the store per etcd semantics.
+- **Fencing epoch:** value derived from a successful acquisition, carried to the sink.
 
-Không mặc nhiên dùng lease ID như token tăng đơn điệu. Nếu chọn revision từ transaction acquire, cần bảo đảm token gắn chính xác với **grant thực sự**, không với một thao tác khác.
+Do not blindly use lease ID as a monotonically increasing token. If deriving `revision` from an acquire transaction, ensure the token binds precisely to **the actual grant**, not an unrelated operation.
 
-Pseudocode khái niệm:
+Conceptual pseudocode:
 
 ~~~text
 grant lease
@@ -522,65 +522,65 @@ txn:
 worker uses epoch in protected writes
 ~~~
 
-Code thật phụ thuộc thư viện/version và cách xác định revision. Cần kiểm tra consistency của read/txn, cách xử lý session expiry và failover.
+Real code depends on the library/version and how revisions are obtained. Verify read/txn consistency, session expiration handling, and failover behavior.
 
 ### 13.2. ZooKeeper
 
-ZooKeeper hỗ trợ ephemeral sequential nodes thường được dùng cho election/lock recipes. Sequence trong phạm vi parent có thể biểu diễn thứ tự thế hệ; ephemeral node mất khi session hết hạn.
+ZooKeeper supports ephemeral sequential nodes often used for election/lock recipes. Sequences under a parent node represent generation order; ephemeral nodes vanish when sessions expire.
 
-- Phải xử lý session expiration: worker cũ có thể vẫn đang chạy.
-- Không coi watch notification là bằng chứng đồng hồ worker đã dừng.
-- Không xóa/recreate namespace khiến số thứ tự mất tính đơn điệu nếu sink còn giữ epoch cũ.
-- Sử dụng recipe/library có xử lý lost watches, connection state và herd effects.
-- Đưa sequence/epoch tới nơi thực thi effect và kiểm tra ở đó.
+- Handle session expiration: stale workers may still be running.
+- Never treat watch notifications as proof that a worker's local timer stopped.
+- Never delete and recreate the namespace in a way that breaks monotonicity if sinks retain older epochs.
+- Use mature recipes/libraries handling lost watches, connection states, and herd effects.
+- Carry the sequence/epoch to the site executing the effect and enforce it there.
 
-Một coordination system trưởng thành giúp cấp quyền đáng tin hơn, nhưng không tự bảo vệ database khác nếu database bỏ qua token.
+A mature coordination system grants authority more reliably, yet still cannot protect another database if that database ignores tokens.
 
-## 14. Đồng hồ, TTL và gia hạn
+## 14. Clocks, TTLs, and Renewals
 
-### 14.1. Ai đo thời gian?
+### 14.1. Who Measures Time?
 
-Mỗi máy có thể lệch wall clock. Worker không nên tự quyết định lease còn sống chỉ vì giờ local nhỏ hơn timestamp do nó lưu. Coordinator/authority phải là nơi quyết định quyền có còn hiệu lực.
+Every machine's wall clock can drift. A worker should never self-declare a lease still valid merely because its local clock is earlier than a saved timestamp. The coordinator/authority must decide whether ownership remains valid.
 
-Trong tiến trình dùng System.nanoTime() để đo elapsed có thể phù hợp, nhưng nó không thay thế trạng thái lease ở coordinator.
+Within one process, `System.nanoTime()` suits measuring elapsed intervals, yet never replaces coordinator lease state.
 
-### 14.2. Đặt TTL và renew interval
+### 14.2. Sizing TTL and Renewal Intervals
 
-Một ví dụ minh họa:
+Illustrative example:
 
 ~~~text
-TTL:              15 giây
-Renew interval:    5 giây
-Work unit:         chia thành chunk nhỏ có checkpoint
-Network p99:       vài trăm mili giây
+TTL:              15 seconds
+Renew interval:    5 seconds
+Work unit:         split into small checkpointed chunks
+Network p99:       a few hundred milliseconds
 ~~~
 
-Không lấy ví dụ làm default production. Cần đo:
+Do not copy this example as production defaults. Measure:
 
-- GC pause và CPU starvation p99/p99.9.
-- Coordinator latency, failover và thời gian unavailable.
-- Network jitter, packet loss.
-- Thời gian phát hiện lease lost và dừng worker.
-- Chi phí failover khi TTL dài.
-- Tải renew khi hàng nghìn lease.
-- Lock hold duration và business operation latency.
+- GC pauses and CPU starvation p99/p99.9.
+- Coordinator latency, failovers, and unavailability windows.
+- Network jitter and packet loss.
+- Time to detect lost leases and halt workers.
+- Failover delay cost if TTL is long.
+- Renewal load across thousands of leases.
+- Lock hold duration and business operation latency.
 
-**TTL dài hơn giảm false expiry nhưng khiến recovery chậm; TTL ngắn hơn tăng liveness nhưng nhạy với pause.** Dù chọn TTL nào, cơ chế sink-side safety vẫn quan trọng.
+**Longer TTLs reduce false expirations yet slow recovery; shorter TTLs improve liveness yet are sensitive to pauses.** Regardless of TTL, sink-side safety remains essential.
 
-### 14.3. Renew trả timeout/UNKNOWN
+### 14.3. Renewal Returns Timeout/UNKNOWN
 
-Nếu worker gửi renew nhưng không nhận response, nó không biết chắc coordinator đã renew hay chưa. Chính sách bảo thủ:
+If a worker sends a renewal and gets no response, it cannot tell whether the coordinator renewed. Conservative policy:
 
-1. Không bắt đầu side effect mới.
-2. Thử xác minh ownership qua API đáng tin trong giới hạn.
-3. Nếu chưa xác nhận được, coi lease bị mất từ phía client.
-4. Ngừng việc mới/cancel công việc hợp tác.
-5. Để sink thực thi kiểm tra quyền ở bước commit.
-6. Cho hệ thống recovery tiếp nhận job qua checkpoint và idempotency.
+1. Do not start any new side effects.
+2. Attempt bounded ownership verification via a reliable API.
+3. If unconfirmed, treat the lease as lost client-side.
+4. Stop new work/cooperatively cancel ongoing work.
+5. Let the sink enforce authority at commit time.
+6. Let recovery hand the job off via checkpoints and idempotency.
 
-## 15. Java: mô hình LeaseGrant và ProtectedSink
+## 15. Java: LeaseGrant and ProtectedSink Models
 
-Ví dụ các interface tách cấp quyền và nơi thực hiện ghi:
+Interfaces separating authority grants from write sinks:
 
 ~~~java
 import java.time.Duration;
@@ -608,7 +608,7 @@ public interface ProtectedSink {
 }
 ~~~
 
-Ví dụ worker:
+Example worker:
 
 ~~~java
 public final class ReportWorker {
@@ -654,82 +654,82 @@ public final class ReportWorker {
 }
 ~~~
 
-Ví dụ chỉ thể hiện **contract cần có**:
+This example illustrates **the required contract only**:
 
-- Chưa triển khai heartbeat/renewal cho job dài.
-- computeReport là placeholder, không tạo báo cáo thật.
-- writeIfAuthorized **phải kiểm epoch và operation ID tại sink**; nếu chỉ ghi không điều kiện thì không an toàn.
-- Release phải so owner/epoch; lỗi release không đồng nghĩa có quyền tiếp tục.
-- Nếu cần strict current-owner checking, sink phải tham gia protocol phù hợp chứ không chỉ nhận epoch.
-- Retry cùng jobRunId cần business idempotency và trạng thái job bền vững.
+- It omits heartbeat/renewal for long jobs.
+- `computeReport` is a placeholder, not real report generation.
+- `writeIfAuthorized` **must check epoch and operation ID at the sink**; unconditional writes are unsafe.
+- Release must verify owner/epoch; release failure does not mean authority continues.
+- If strict current-owner checking is needed, the sink must participate in an appropriate protocol rather than merely receiving epochs.
+- Retrying the same `jobRunId` needs business idempotency and durable job state.
 
-Không nên đặt các lời gọi HTTP chậm trong một DB transaction giữ row lock; tính toán trước, chỉ commit trạng thái ngắn sau khi đã xác minh quyền.
+Avoid slow HTTP calls inside a DB transaction holding row locks; compute first, then commit state briefly after verifying authority.
 
-## 16. Leader election và zombie leader
+## 16. Leader Election and Zombie Leaders
 
-Một hệ thống dùng lock để chọn leader xử lý shard:
+A system uses locks to elect a leader for a shard:
 
 ~~~text
 Shard 7:
   Leader A (epoch 200)
        |
-       | mất session
+       | session lost
        v
   Leader B (epoch 201)
        |
-       | worker A thức dậy
+       | worker A wakes up
        v
-  A cố cập nhật checkpoint cũ
+  A tries to update old checkpoint
 ~~~
 
-Quy trình đúng:
+Proper flow:
 
-1. B được coordinator cấp quyền mới theo một authority đáng tin.
-2. B nhận epoch 201 và đọc checkpoint business bền vững.
-3. B xác định phần việc đã commit; phần chưa chắc chắn phải đối soát.
-4. Mọi commit lên shard mang epoch/operationId.
-5. Sink chặn stale requests của A theo semantics đã công bố.
-6. A ngừng tạo việc mới khi phát hiện session/renew failure.
-7. Một callback cũ từ A không được tự vượt qua phiên ownership mới.
+1. B receives new authority from a trusted coordinator.
+2. B receives epoch 201 and reads durable business checkpoints.
+3. B determines which work committed; uncertain work must be reconciled.
+4. Every commit to the shard carries `epoch`/`operationId`.
+5. Sink blocks A's stale requests per published semantics.
+6. A stops initiating new work upon detecting session/renewal failures.
+7. An old callback from A must never bypass the new ownership session.
 
-Nếu checkpoint chỉ nằm trong RAM A, B không biết phần nào đã hoàn thành. Cần business record/checkpoint và idempotency để takeover không nhân đôi side effect.
+If checkpoints live only in A's RAM, B cannot tell what completed. Durable business records/checkpoints and idempotency are required so takeovers do not duplicate side effects.
 
-## 17. Fencing và message queue
+## 17. Fencing and Message Queues
 
-Consumer group trong Kafka có thể chỉ gán một partition cho một member tại một thời điểm theo group assignment, nhưng một member **cũ** sau rebalance vẫn có thể tiếp tục chạy handler đang dang dở. Broker có thể redeliver khi chưa ACK/commit offset.
+A Kafka consumer group assigns each partition to at most one member at a time per group assignment, yet an **old** member after a rebalance can still be finishing an in-flight handler. Brokers can redeliver before ACK/offset commit.
 
-Vì vậy:
+Therefore:
 
-- Partition assignment không thay thế business idempotency.
-- Offset commit không atomic với database write theo mặc định.
-- Khi consumer mất assignment, dừng task mới và cancel task cũ khi có thể.
-- Nếu một partition owner điều khiển shared state, có thể cần generation/epoch tại sink.
-- Bảo vệ message processing bằng Inbox/ledger, unique key, transaction rồi ACK.
-- Với event cùng aggregate, đảm bảo ordering/version guard; fencing không tự giải quyết out-of-order deltas.
+- Partition assignments do not replace business idempotency.
+- Offset commits are not atomic with database writes by default.
+- When a consumer loses assignment, stop new tasks and cancel running tasks when possible.
+- If a partition owner drives shared state, generations/epochs at the sink may be needed.
+- Protect message processing with inboxes/ledgers, unique keys, transactions, and then ACK.
+- For events on the same aggregate, enforce ordering/version guards; fencing alone does not fix out-of-order deltas.
 
-Không thêm distributed lock cho mỗi message nếu broker + database unique constraint đã giải quyết bài toán. Mỗi lock thêm tải, latency và failure mode.
+Do not add a distributed lock per message when the broker + database unique constraint already solves the problem. Every lock adds load, latency, and failure modes.
 
-## 18. External API không hiểu token
+## 18. External APIs That Do Not Understand Tokens
 
-Giả sử worker cần charge qua một payment provider chỉ hỗ trợ POST /charge và không biết fencing epoch. A đã hết lease vẫn có thể gửi charge sau khi B takeover.
+Suppose a worker charges through a payment provider supporting only `POST /charge` with no awareness of fencing epochs. Expired A can still send a charge after B takes over.
 
-Thêm một header X-Fencing-Epoch chỉ hữu ích khi **provider hoặc một adapter có thẩm quyền thật sự kiểm tra nó**. Một adapter đơn giản check lease rồi gọi provider vẫn có race nếu quyền đổi giữa check và side effect.
+Adding an `X-Fencing-Epoch` header helps only when **the provider or an authoritative adapter genuinely enforces it**. An adapter that merely checks a lease and then calls the provider still has a race between check and external side effect.
 
-Cần thiết kế:
+Design required:
 
-- Một business operation ID ổn định cho charge.
-- Provider idempotency key khi được hỗ trợ.
-- API tra cứu kết quả khi request timeout nhưng provider đã commit.
-- Payment Service owner nắm ledger/trạng thái và serialize command phù hợp.
-- Reconciliation và compensation/void/refund theo nghiệp vụ.
-- Không retry với ID mới khi kết quả cũ đang UNKNOWN.
-- Kiểm tra quyền tại nơi chịu trách nhiệm ghi side effect hoặc một protocol serialization thật sự.
+- A stable business operation ID per charge.
+- Provider idempotency key when supported.
+- Outcome lookup API when requests time out after provider commit.
+- Payment Service owner holding the ledger/state and serializing commands properly.
+- Reconciliation and business-level compensation/void/refund.
+- Never retry with a new ID while the old outcome is `UNKNOWN`.
+- Authority checks at the point responsible for recording side effects or a true serialization protocol.
 
-**Lease không phải transaction với provider.** Nếu không thể đảm bảo không lặp và không thể đối soát, cần đánh giá lại khả năng của provider hoặc quy tắc nghiệp vụ.
+**A lease is not a transaction with the provider.** If deduplication and reconciliation are both impossible, re-evaluate provider capabilities or business rules.
 
-## 19. Khóa nhiều tài nguyên và deadlock
+## 19. Locking Multiple Resources and Deadlocks
 
-Ví dụ:
+Example:
 
 ~~~text
 Worker A:
@@ -741,54 +741,54 @@ Worker B:
   wait for lock:order
 ~~~
 
-Đây là một tình huống deadlock có thể xảy ra khi giữ hai distributed locks. Biện pháp:
+This is a deadlock scenario when holding two distributed locks. Mitigations:
 
-1. Giảm số khóa cần giữ cùng lúc.
-2. Áp thứ tự acquire cố định trên toàn hệ thống.
-3. Giới hạn wait time và total request deadline.
-4. Release đúng owner, kể cả khi một bước thất bại.
-5. Backoff có jitter, tránh contender đập liên tục.
-6. Không giữ lock khi gọi API bên ngoài chậm.
-7. Cân nhắc gom invariant về một domain owner/local transaction.
+1. Minimize the number of locks held simultaneously.
+2. Enforce a fixed global acquisition order.
+3. Bound wait times and overall request deadlines.
+4. Release matching owner even when a step fails.
+5. Use jittered backoff to avoid contenders hammering continuously.
+6. Never hold locks while calling slow external APIs.
+7. Consider consolidating invariants under one domain owner/local transaction.
 
-Fencing chỉ xử lý stale ownership ở sink, không giải quyết deadlock do thứ tự acquire sai.
+Fencing handles stale ownership at the sink; it does not prevent deadlocks from inconsistent acquisition ordering.
 
-## 20. Lock key: global, tenant, shard hay entity?
+## 20. Lock Keys: Global, Tenant, Shard, or Entity?
 
-Phạm vi lock quyết định throughput và rủi ro:
+Lock scope determines throughput and risk:
 
-| Phạm vi | Ưu điểm | Nhược điểm |
+| Scope | Pros | Cons |
 |---|---|---|
-| Global | Dễ hiểu, chỉ một công việc toàn hệ thống | Bottleneck và blast radius rộng |
-| Per tenant | Tenant độc lập có thể chạy song song | Cần định nghĩa tenant context đáng tin |
-| Per shard | Phù hợp leader/partition assignment | Cần di chuyển shard và epoch đúng |
-| Per entity | Độ song song lớn | Rất nhiều lock, contention coordinator |
-| Per job run | Chống hai worker chạy một đợt | Không nhất thiết bảo vệ cùng tài nguyên giữa nhiều đợt |
+| Global | Easy to reason about, one job system-wide | Bottleneck and wide blast radius |
+| Per tenant | Independent tenants run in parallel | Requires trusted tenant context |
+| Per shard | Fits leader/partition assignments | Needs proper shard migration and epochs |
+| Per entity | High parallelism | Many locks, coordinator contention |
+| Per job run | Stops two workers running one batch | Does not protect the same resource across runs |
 
-Chọn theo **invariant**, không theo sơ đồ class. Ví dụ hai đơn hàng cùng tiêu hạn mức tín dụng của một khách thì lock per-order không bảo vệ giới hạn tổng khách hàng. Có thể cần một nguồn dữ liệu chính có atomic constraint thay vì lock trên từng order.
+Choose by **invariant**, not class diagrams. For example, if two orders draw from one customer's credit limit, a per-order lock does not protect the customer's aggregate limit. You may need an authoritative data source with atomic constraints rather than per-order locks.
 
-## 21. Retention của epoch và vòng đời resource
+## 21. Epoch Retention and Resource Lifecycles
 
-Fencing yêu cầu số thế hệ không bị tái sử dụng trong phạm vi tài nguyên còn tồn tại lệnh cũ.
+Fencing requires generation numbers never to be reused while old commands for that resource may still exist.
 
-Nếu xóa resource_leases rồi tạo lại key cùng tên với epoch 1, một worker cũ giữ token 500 có thể bị đánh giá sai (hoặc người mới bị từ chối) nếu sink vẫn giữ metadata thế hệ cũ.
+If you delete `resource_leases` and recreate the same key starting at epoch 1, an old worker carrying token 500 can be misjudged (or the new worker rejected) if the sink still holds older generation metadata.
 
-Cần xác định:
+Determine:
 
-- Resource ID có được tái sử dụng hay không?
-- Epoch có cần tồn tại sau khi job hoàn thành?
-- Restore từ backup có làm quay ngược counter không?
-- Chuyển region/shard có đổi namespace epoch không?
-- Cần kết hợp epoch với một **incarnation ID** được quản lý bền vững không?
-- Sink lưu watermark/epoch bao lâu?
-- Lệnh đã enqueue trong broker/DLQ có thể xuất hiện lại sau nhiều tháng không?
-- Khi migrate coordinator, làm sao chứng minh thứ tự quyền mới nối tiếp quyền cũ?
+- Can resource IDs be reused?
+- Must epochs outlive job completion?
+- Could restoring from backup roll counters backward?
+- Does moving regions/shards change epoch namespaces?
+- Should epochs pair with a durably managed **incarnation ID**?
+- How long do sinks retain epoch watermarks?
+- Can queued commands in brokers/DLQs reappear months later?
+- When migrating coordinators, how do you prove new epochs follow old ones?
 
-Không chỉ xem TTL của lock key; hãy xem **vòng đời của command đang bay trong mạng, broker, retry queue và workflow**.
+Do not inspect only the lock key's TTL; inspect **the lifetime of commands in flight across networks, brokers, retry queues, and workflows**.
 
-## 22. Split-brain và network partition
+## 22. Split-Brain and Network Partitions
 
-Split-brain xảy ra khi hai bên cùng hoạt động như owner hợp lệ do hệ thống điều phối không thống nhất về quyền.
+Split-brain occurs when two sides both act as valid owners because the coordination system disagrees on authority.
 
 ~~~text
 Region A                 Region B
@@ -801,142 +801,142 @@ Worker A                 Worker B
              Storage
 ~~~
 
-Nếu hai coordinator độc lập cấp cùng epoch 100, sink không thể phân biệt bằng fencing. Điều kiện quan trọng:
+If two independent coordinators both issue epoch 100, fencing cannot distinguish them at the sink. Crucial conditions:
 
-- Một nguồn thẩm quyền logic cho thứ tự epoch.
-- Atomic grant và dữ liệu durable phù hợp.
-- Quorum/consensus khi thiết kế yêu cầu safety dưới partition.
-- Không đọc replica stale để cấp quyền.
-- Không tự khởi động counter mới sau failover/restore.
-- Quy tắc fail-closed khi không thể xác nhận quyền.
-- Kiểm tra authority ở cả đường ghi dữ liệu lẫn admin/batch paths.
+- One logical authority for epoch ordering.
+- Atomic grants and appropriately durable storage.
+- Quorum/consensus when the design requires safety under partitions.
+- Never read stale replicas to grant authority.
+- Never initialize fresh counters after failovers/restores.
+- Fail-closed rules when authority cannot be confirmed.
+- Enforce authority across both data write paths and admin/batch paths.
 
-Không có hệ thống distributed lock nào nên được tuyên bố tuyệt đối an toàn trong mọi fault model mà không nêu giả định. Đổi lấy availability, hệ thống có thể phải ngừng cấp quyền mới khi mất quorum.
+No distributed lock system should ever be claimed unconditionally safe across all fault models without stating its assumptions. Trading off availability, a system may have to stop granting new leases when quorum is lost.
 
-## 23. Thundering herd và fairness
+## 23. Thundering Herds and Fairness
 
-Khi lease hết hạn, nhiều contender cùng xin quyền có thể gây:
+When a lease expires, many contenders racing for authority can cause:
 
-- Thundering herd: hàng trăm worker wake cùng lúc.
-- Hot key: một resource bị tranh chấp liên tục.
-- Lock convoy: holder chậm khiến cả hàng đợi chờ.
-- Starvation: một worker không bao giờ acquire thành công.
-- Coordinator saturation do renew/poll dày đặc.
-- Livelock khi mọi worker retry đồng nhịp.
+- Thundering herd: hundreds of workers wake up simultaneously.
+- Hot key: one resource continuously contended.
+- Lock convoy: a slow holder stalls the entire queue.
+- Starvation: one worker never succeeds in acquiring.
+- Coordinator saturation from dense renewals/polls.
+- Livelock when workers retry in lockstep.
 
-Giải pháp:
+Mitigations:
 
-- Backoff có jitter.
-- Watch/notification thay polling nếu hệ thống hỗ trợ.
-- Giới hạn số contender và concurrency.
-- Chia theo tenant/shard nếu invariant cho phép.
+- Jittered backoff.
+- Watches/notifications instead of polling if supported.
+- Bound contenders and concurrency.
+- Partition by tenant/shard when invariants permit.
 - Short critical sections.
-- Đặt deadline cho acquire attempts.
-- Quan sát lock_wait_duration, success rate và số lần retries.
-- Chọn fairness policy nếu nghiệp vụ yêu cầu.
+- Set deadlines on acquire attempts.
+- Track `lock_wait_duration`, success rate, and retry counts.
+- Pick fairness policies if business requires.
 
-Không nên giảm TTL đến mức làm quá tải coordinator chỉ để trông như “failover nhanh hơn”.
+Never shrink TTLs so aggressively that you overload the coordinator just to look like "faster failover".
 
-## 24. Quan sát và cảnh báo
+## 24. Observability and Alerting
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| lock_acquire_success/failure | Theo dõi khả năng cấp quyền |
-| lock_wait_duration p95/p99 | Đánh giá contention |
-| lease_renew_failure | Phát hiện mất quyền hoặc network lỗi |
-| lease_expired_count | Theo dõi holder không renew kịp |
-| lease_remaining_at_commit | Nguy cơ commit sát expiry |
-| coordinator_unavailable_duration | Availability của authority |
-| fencing_stale_rejected_count | Số write cũ đã bị chặn |
-| stale_write_accepted_incidents | Vi phạm safety nghiêm trọng |
-| epoch_reuse/regression | Phát hiện token giảm hoặc trùng |
-| in_flight_work_after_loss | Zombie tasks vẫn chạy |
-| job_takeover_duration | Thời gian phục hồi sau holder chết |
-| business_duplicate_count | Kiểm chứng idempotency |
-| DB lock_wait/deadlocks | Tác động của row locks |
-| hot_resource_keys | Tìm resource bị tranh chấp lớn |
-| external_unknown_outcomes | Side effect cần đối soát |
+| `lock_acquire_success`/`failure` | Track grant ability |
+| `lock_wait_duration` p95/p99 | Assess contention |
+| `lease_renew_failure` | Detect lost authority or network faults |
+| `lease_expired_count` | Track holders failing to renew in time |
+| `lease_remaining_at_commit` | Risk of committing right near expiry |
+| `coordinator_unavailable_duration` | Authority availability |
+| `fencing_stale_rejected_count` | Number of stale writes blocked |
+| `stale_write_accepted_incidents` | Critical safety violations |
+| `epoch_reuse`/`regression` | Detect regressing or duplicate tokens |
+| `in_flight_work_after_loss` | Zombie tasks still executing |
+| `job_takeover_duration` | Recovery time after holder death |
+| `business_duplicate_count` | Verify idempotency |
+| DB `lock_wait`/`deadlocks` | Impact of row locks |
+| `hot_resource_keys` | Identify heavily contended resources |
+| `external_unknown_outcomes` | Side effects needing reconciliation |
 
-Các tên là ví dụ instrumentation nội bộ. Trong trace/log nên nối **resourceKey, owner/session ID, epoch, operationId, coordinator revision, write result và trace ID** với quyền truy cập hợp lệ. Không dùng raw customer ID, secret hoặc resource key có PII làm metric labels cardinality cao.
+Names are internal instrumentation examples. Correlate **resourceKey, owner/session ID, epoch, operationId, coordinator revision, write result, and trace ID** in authorized traces/logs. Never use raw customer IDs, secrets, or PII-bearing resource keys as high-cardinality metric labels.
 
-Cần phân biệt **stale write bị từ chối** (cơ chế phòng vệ hoạt động) với **stale write được chấp nhận** (sự cố an toàn).
+Distinguish **stale writes rejected** (defenses working) from **stale writes accepted** (safety incident).
 
-## 25. Ma trận kiểm thử
+## 25. Testing Matrix
 
-| Kịch bản | Cách dựng | Kỳ vọng |
+| Scenario | Setup | Expected Outcome |
 |---|---|---|
-| Hai worker acquire đồng thời | Barrier trước acquire | Chỉ một grant hợp lệ theo authority |
-| Holder crash | Kill A sau acquire | Lease hết, B tiếp nhận |
-| Pause dài hơn TTL | Pause A, B acquire và ghi | A không ghi đè trạng thái B |
-| Unlock trễ | A release sau khi B nắm quyền | Lock B không bị xóa |
-| Renew trễ | A renew sau expiry | Renew bị từ chối |
-| Renew response mất | Chặn response | Worker xử lý UNKNOWN bảo thủ |
-| Coordinator restart | Restart sau grant | Epoch không giảm/reuse |
-| Coordinator failover | Mô phỏng primary failover | Không cấp hai grant vi phạm contract |
-| Clock skew | Dịch clock test | Quan sát giới hạn, tránh worker tự quyết |
-| Reordered writes | Token 42 đến trước 41 | 41 bị từ chối sau 42 theo max-seen rule |
-| Grant mới chưa ghi | B acquire 42, A gửi 41 trước B ghi | Đánh giá strict current-epoch check |
-| Duplicate operation | Gửi cùng operationId hai lần | Chỉ một business effect |
-| Hai epoch cùng operation | Retry sau takeover | Business unique constraint chặn lặp |
-| Worker lease lost | Chặn renew giữa job | Dừng việc mới, checkpoint/recovery đúng |
-| DB commit rồi crash trước ACK | Redelivery message | Inbox/idempotency chặn duplicate |
-| External API timeout | Provider commit nhưng mất response | Đối soát, không gửi operation ID mới |
-| Bypass writer | Admin trực tiếp UPDATE | Quyền/enforcement chặn hoặc audit |
-| Multi-resource locks | A/B acquire đảo thứ tự | Timeout/backoff, không deadlock vô hạn |
-| High contention | Nhiều contender trên một key | Backoff, không overload authority |
+| Two workers acquire concurrently | Barrier before acquire | Only one valid grant per authority |
+| Holder crashes | Kill A after acquire | Lease expires, B takes over |
+| Pause longer than TTL | Pause A, B acquires and writes | A does not overwrite B's state |
+| Late unlock | A releases after B owns | B's lock is not deleted |
+| Late renew | A renews after expiry | Renew rejected |
+| Lost renew response | Drop response | Worker handles `UNKNOWN` conservatively |
+| Coordinator restart | Restart after grant | Epoch does not decrease/reuse |
+| Coordinator failover | Simulate primary failover | No two grants violate contract |
+| Clock skew | Shift test clocks | Observe limits; workers never self-decide |
+| Reordered writes | Token 42 arrives before 41 | 41 rejected after 42 per max-seen rule |
+| New grant has not written yet | B acquires 42, A sends 41 before B writes | Evaluate strict current-epoch check |
+| Duplicate operation | Send same `operationId` twice | Only one business effect |
+| Two epochs, same operation | Retry after takeover | Business unique constraint blocks duplicates |
+| Worker lease lost | Block renew mid-job | Stop new work; proper checkpoint/recovery |
+| DB commit then crash before ACK | Message redelivery | Inbox/idempotency blocks duplicate |
+| External API timeout | Provider commits yet response lost | Reconcile, never send new operation ID |
+| Bypass writer | Admin directly runs `UPDATE` | Permissions/enforcement block or audit |
+| Multi-resource locks | A/B acquire in opposite order | Timeout/backoff, no infinite deadlock |
+| High contention | Many contenders on one key | Backoff, no authority overload |
 
-Không chạy fault injection nguy hiểm trên production nếu không có kế hoạch bảo vệ. Với hệ thống chứa dữ liệu quan trọng, kiểm thử cả coordinator và **sink enforcement**, không chỉ hàm acquire thành công.
+Never run dangerous fault injection in production without safeguards. For critical data systems, test both the coordinator and **sink enforcement**, not merely that `acquire` returns true.
 
-## 26. Bài tập thực hành
+## 26. Practice Exercises
 
-### Bài 1: stale worker
+### Exercise 1: Stale Worker
 
-Lease TTL là 12 giây:
+Lease TTL is 12 seconds:
 
 ~~~text
-t=0   A acquire epoch=7
-t=4   A pause trong 20 giây
-t=12  Lease A hết
-t=13  B acquire epoch=8
-t=15  B ghi result token=8
-t=24  A thức dậy, gửi ghi token=7
+t=0   A acquires epoch=7
+t=4   A pauses for 20 seconds
+t=12  A's lease expires
+t=13  B acquires epoch=8
+t=15  B writes result token=8
+t=24  A wakes up, sends write token=7
 ~~~
 
-Hãy giải thích:
+Explain:
 
-1. Coordinator đã cấp hai lease hợp lệ cùng lúc chưa?
-2. Nếu Storage không kiểm token, điều gì có thể sai?
-3. Nếu Storage đã lưu maxToken=8, request token=7 phải ra sao?
-4. Nếu A release Redis key bằng DEL không kiểm owner thì rủi ro gì?
-5. Nếu A gửi request **sau t=13 nhưng trước write đầu của B**, một max-seen-token check có chắc từ chối không?
-6. Cần thiết kế bổ sung nào để có strict current owner authorization?
+1. Did the coordinator grant two valid leases simultaneously?
+2. If Storage does not check tokens, what can go wrong?
+3. If Storage already saved `maxToken=8`, what must happen to the `token=7` request?
+4. If A releases the Redis key via `DEL` without checking owner, what is the risk?
+5. If A sends its request **after t=13 yet before B's first write**, does a max-seen-token check guarantee rejection?
+6. What extra design is needed for strict current-owner authorization?
 
-### Bài 2: Redis vs database
+### Exercise 2: Redis vs. Database
 
-Một công ty dùng Redis SET NX PX để chặn hai cron cùng chạy, nhưng kết quả ghi vào PostgreSQL. Hãy:
+A company uses Redis `SET NX PX` to stop two crons from running together, writing results to PostgreSQL. Do the following:
 
-- Viết Lua compare-and-delete.
-- Đề xuất cách cấp fencing epoch phù hợp và không reset.
-- Giải thích tại sao owner UUID không phải fencing epoch.
-- Thiết kế điều kiện ghi phía database.
-- Nêu failure modes nếu Redis primary mất lock chưa replicated.
-- Đề xuất phương án chỉ dùng PostgreSQL row lock/CAS thay distributed lock.
-- So sánh chi phí mạng, isolation, vận hành và recovery.
+- Write a Lua compare-and-delete script.
+- Propose how to issue fencing epochs reliably without resets.
+- Explain why an owner UUID is not a fencing epoch.
+- Design the database-side write predicate.
+- List failure modes if the Redis primary loses an unreplicated lock.
+- Propose an approach using only PostgreSQL row locks/CAS instead of a distributed lock.
+- Compare network cost, isolation, operations, and recovery.
 
-### Bài 3: job dài
+### Exercise 3: Long Job
 
-Có tám replica cùng chạy daily export cho nhiều tenant; mỗi job mất tám phút. Thiết kế:
+Eight replicas run daily exports across many tenants; each job takes eight minutes. Design:
 
-1. Resource key và jobRunId.
-2. TTL và renewal theo số liệu.
-3. Checkpoint và takeover từ worker mới.
-4. Fencing cho manifest/object output.
-5. Idempotency khi upload/export và gửi notification.
-6. Hành vi khi renew timeout.
-7. Ba metrics và hai điều kiện dừng.
-8. Cách tránh mỗi tenant bị chặn bởi global lock không cần thiết.
+1. Resource key and `jobRunId`.
+2. Data-driven TTL and renewal interval.
+3. Checkpoints and takeover by a new worker.
+4. Fencing for manifest/object output.
+5. Idempotency when uploading/exporting and sending notifications.
+6. Behavior on renewal timeout.
+7. Three metrics and two stop conditions.
+8. How to prevent tenants from blocking each other under an unnecessary global lock.
 
-### Bài 4: tìm lỗi
+### Exercise 4: Spot the Bugs
 
 Pseudocode:
 
@@ -950,92 +950,92 @@ if (redis.setNx("lock", "locked", 15000)) {
 }
 ~~~
 
-Hãy tìm ít nhất sáu vấn đề: thiếu owner identity, release nhầm, không fencing, provider không tham gia transaction, charge có thể trùng sau timeout, không có operation ID, không đối soát, và Redis failover có thể làm mất trạng thái lock.
+Identify at least six flaws: missing owner identity, mistaken release, no fencing, provider outside transaction, duplicate charge possible after timeout, missing operation ID, missing reconciliation, and Redis failover potentially losing lock state.
 
-### Bài 5: bảo vệ write bằng transaction
+### Exercise 5: Protecting Writes via Transaction
 
-Thiết kế transaction PostgreSQL kiểm tra resource_leases với SELECT FOR UPDATE, xác minh owner/epoch/expiry, rồi cập nhật report_results có business version guard và commit. Giải thích vì sao một lần GET lease ngoài transaction rồi UPDATE không điều kiện không đủ.
+Design a PostgreSQL transaction checking `resource_leases` with `SELECT FOR UPDATE`, verifying owner/epoch/expiry, then updating `report_results` with a business version guard and committing. Explain why a `GET lease` outside the transaction followed by an unguarded `UPDATE` is insufficient.
 
-## 27. Mẫu hợp đồng lease/fencing
+## 27. Lease/Fencing Contract Template
 
 ~~~markdown
 # Distributed Lease Contract: <resource>
 
-## Phạm vi
-- Resource và business invariant:
-- Vì sao không dùng local transaction/CAS:
-- Những side effects cần bảo vệ:
+## Scope
+- Resource and business invariant:
+- Why local transactions/CAS are not used:
+- Side effects to protect:
 - Tenant/shard/job key:
 
 ## Coordinator
-- Công nghệ và deployment:
-- Failure model và consensus/replication:
+- Technology and deployment:
+- Failure model and consensus/replication:
 - Atomic acquire semantics:
 - Owner/session identity:
-- Cơ chế cấp fencing epoch:
-- Durability sau failover/restore:
+- Fencing epoch issuance mechanism:
+- Durability across failover/restore:
 - Current owner lookup consistency:
 
 ## Lease
-- TTL và renew interval:
-- Hành vi khi renew UNKNOWN:
-- Quy tắc conditional release:
+- TTL and renew interval:
+- Behavior on renew UNKNOWN:
+- Conditional release rules:
 - Local cancellation:
-- Backoff và contention policy:
+- Backoff and contention policy:
 
 ## Sink
 - Database/service/object store:
-- Kiểm max-seen hay current epoch:
-- Atomic enforcement ở đâu:
-- Cửa sổ stale write có thể còn:
+- Max-seen vs. current epoch check:
+- Where atomic enforcement occurs:
+- Potential remaining stale-write window:
 - Business CAS/idempotency:
-- Bypass writer và phân quyền:
+- Bypass writers and authorization:
 
 ## Recovery
-- Checkpoint bền vững:
+- Durable checkpoints:
 - Job operationId:
-- Quy trình tiếp nhận bởi owner mới:
+- Takeover procedure by new owner:
 - Unknown external outcomes:
-- Đối soát sau crash:
+- Crash reconciliation:
 - Owner, incident runbook:
 
 ## Validation
-- Test pause, network, failover:
-- Test delayed/reordered writes:
-- Metrics và alert:
-- Ngưỡng guardrail:
-- Ngày xem lại:
+- Pause, network, failover tests:
+- Delayed/reordered write tests:
+- Metrics and alerts:
+- Guardrail thresholds:
+- Review date:
 ~~~
 
-## 28. Checklist trước production
+## 28. Pre-Production Checklist
 
-- [ ] Có invariant thật cần quyền xử lý độc quyền.
-- [ ] Đã cân nhắc UNIQUE, CAS/version, local DB transaction và idempotency trước.
-- [ ] Resource key đúng độ hạt và ổn định.
-- [ ] Acquire atomic với nguồn quyền tin cậy.
-- [ ] Owner ID riêng cho mỗi lần cấp lease.
-- [ ] Renew/release kiểm đúng owner và epoch.
-- [ ] Lease TTL có căn cứ đo tải/GC/network, không chọn tùy ý.
-- [ ] Worker dừng việc mới khi mất hoặc không chắc về lease.
-- [ ] Đã xử lý pause vượt TTL, zombie worker và network partition.
-- [ ] Fencing token tăng đơn điệu theo lần acquire thành công.
-- [ ] Epoch không reset khi restart, restore hoặc resource recreate.
-- [ ] Sink thực thi token tại bước commit.
-- [ ] Đã phân biệt max-token-seen với strict current-epoch authorization.
-- [ ] Không có bypass write path không được kiểm soát.
-- [ ] Các command có idempotency/operation ID.
-- [ ] Invariant nghiệp vụ vẫn được bảo vệ tại nơi sở hữu dữ liệu.
-- [ ] External APIs có status lookup hoặc reconciliation.
-- [ ] Job dài có checkpoint và takeover policy.
-- [ ] Đã test lease expiry, renew timeout, release trễ và reordered write.
-- [ ] Đã test coordinator failover và DB/object storage failover.
-- [ ] Có metric, trace và runbook cho stale writer/split-brain.
-- [ ] Có owner chịu trách nhiệm review protocol và thay đổi TTL.
+- [ ] Genuine invariant requiring exclusive processing authority.
+- [ ] Considered `UNIQUE`, CAS/version, local DB transactions, and idempotency first.
+- [ ] Resource key has right granularity and stability.
+- [ ] Acquire is atomic against a trusted authority.
+- [ ] Distinct owner ID per lease grant.
+- [ ] Renew/release verify exact owner and epoch.
+- [ ] Lease TTL grounded in load/GC/network measurements, not arbitrary.
+- [ ] Worker stops new work when lease is lost or uncertain.
+- [ ] Handled pauses exceeding TTL, zombie workers, and network partitions.
+- [ ] Fencing token increases monotonically per successful acquire.
+- [ ] Epochs never reset on restart, restore, or resource recreate.
+- [ ] Sink enforces token at commit step.
+- [ ] Distinguished max-token-seen from strict current-epoch authorization.
+- [ ] No unchecked bypass write paths exist.
+- [ ] Commands carry idempotency/operation IDs.
+- [ ] Business invariants remain protected at the data owner.
+- [ ] External APIs have status lookups or reconciliation.
+- [ ] Long jobs have checkpoints and takeover policies.
+- [ ] Tested lease expiry, renew timeouts, late releases, and reordered writes.
+- [ ] Tested coordinator failover and DB/object-storage failover.
+- [ ] Metrics, traces, and runbooks exist for stale writers/split-brain.
+- [ ] An owner is assigned to review protocols and TTL changes.
 
-## 29. Ghi nhớ
+## 29. Key Takeaways
 
-**Distributed lock** phối hợp quyền giữa nhiều process. **Lease** cho phép quyền tự hết khi holder chết, giúp hệ thống còn tiến triển; nhưng không buộc worker cũ dừng ngay. Một worker bị pause có thể thức dậy sau khi đã mất quyền và gửi lệnh đến tài nguyên.
+**Distributed locks** coordinate ownership across multiple processes. **Leases** let ownership expire when a holder dies so the system keeps moving; however, they do not force the old worker to stop immediately. A paused worker can wake up after losing authority and send commands to the resource.
 
-**Fencing token** là thế hệ quyền tăng đơn điệu, được truyền tới sink để từ chối lệnh thuộc thế hệ cũ. Token phải được cấp theo một thứ tự đáng tin, không giảm sau failover và được **thực thi tại nơi ghi**. Kiểm max-token-seen bảo vệ chống lệnh cũ đến sau khi sink đã biết thế hệ mới, nhưng không tự bảo đảm mọi stale write đều bị cấm ngay từ giây phút quyền mới được cấp.
+**Fencing tokens** are monotonically increasing ownership generations passed to the sink to reject commands from stale generations. Tokens must be issued in a reliable order, never regress across failovers, and be **enforced at the write site**. Checking max-token-seen protects against stale commands arriving after the sink learns of the new generation, yet does not automatically forbid every stale write from the exact instant new authority is granted.
 
-Trong nghiệp vụ quan trọng, kết hợp lease/fencing với **idempotency, version/CAS, local transactions, checkpoint, quan sát và đối soát**. Mục tiêu không phải khiến worker không bao giờ chạy trùng; mục tiêu là để pause, retry hoặc chuyển quyền **không gây sai dữ liệu và tác dụng phụ không thể kiểm soát**.
+In critical workflows, combine leases/fencing with **idempotency, versions/CAS, local transactions, checkpoints, observability, and reconciliation**. The goal is not making it impossible for two workers to ever overlap; the goal is ensuring pauses, retries, or ownership handoffs **never corrupt data or trigger uncontrolled side effects**.

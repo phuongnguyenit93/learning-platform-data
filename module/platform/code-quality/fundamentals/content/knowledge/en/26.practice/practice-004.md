@@ -1,38 +1,38 @@
-# Giảm độ phức tạp của một đoạn xử lý có nhiều nhánh
+# Reducing Complexity in Multi-Branch Processing Logic
 
-## 1. Mục tiêu là làm luồng quyết định dễ hiểu và dễ kiểm chứng
+## 1. The Goal Is Making Decision Flow Easy to Understand and Verify
 
-Một đoạn xử lý có nhiều nhánh thường bắt đầu khá đơn giản: kiểm tra đầu vào, xác định trạng thái, áp dụng chính sách rồi trả kết quả. Sau nhiều lần bổ sung yêu cầu, các điều kiện lồng nhau xuất hiện, cùng một quy tắc được kiểm tra ở nhiều nơi và thứ tự các nhánh trở nên quan trọng. Người sửa có thể không biết một điều kiện mới nên đặt ở trên hay dưới, hoặc một thay đổi nhỏ có làm đổi kết quả của các trường hợp khác hay không.
+Multi-branch processing logic usually starts simply enough: validate inputs, inspect state, apply a policy, and return a result. After several rounds of feature additions, nested conditions creep in, the same rule gets checked in multiple places, and branch order becomes fragile. Maintainers can no longer tell whether a new condition belongs above or below existing ones, or whether a small edit alters outcomes for unrelated cases.
 
-Trong module `CODE_QUALITY_FUNDAMENTALS`, người học tìm hiểu **những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Thuộc chương **Thực hành**, bài này hướng dẫn cách **giảm độ phức tạp của một đoạn xử lý có nhiều nhánh** bằng cách làm rõ quy tắc, thứ tự ưu tiên và ranh giới trách nhiệm.
+In the `CODE_QUALITY_FUNDAMENTALS` module, learners study **the attributes that determine whether source code is reliable, understandable, and changeable**. Belonging to the **Practice** chapter, this lesson teaches how to **reduce complexity in multi-branch processing logic** by clarifying rules, precedence order, and responsibility boundaries.
 
-Mục tiêu không phải xóa càng nhiều `if` càng tốt hoặc ép mọi phương thức xuống một số dòng cố định. Một đoạn code có ít nhánh nhưng dùng nhiều trạng thái ngầm vẫn khó hiểu; một đoạn code có nhiều nhánh nhưng được tổ chức theo bảng quyết định rõ ràng có thể dễ kiểm tra hơn.
+The goal is not to delete as many `if` statements as possible or force every method under an arbitrary line count. Code with few branches that relies on hidden state is still hard to follow; code with many branches organized around an explicit decision table can be far easier to verify.
 
-Khi thực hành, hãy trả lời năm câu hỏi:
+While practicing, answer five questions:
 
-1. Những điều kiện nào thực sự quyết định kết quả?
-2. Các điều kiện có thứ tự ưu tiên hay có thể độc lập?
-3. Những tổ hợp đầu vào nào cần được kiểm thử?
-4. Có thể tách bước hoặc chính sách mà không che giấu luồng điều khiển không?
-5. Bằng chứng nào cho thấy refactor giữ nguyên hành vi đã được xác nhận?
+1. Which conditions actually determine the outcome?
+2. Do the conditions have a precedence order or are they independent?
+3. Which input combinations need to be tested?
+4. Can steps or policies be extracted without hiding control flow?
+5. What evidence shows the refactor preserves confirmed behavior?
 
-Sau bài học, bạn có thể nhận diện nhánh lồng nhau và điều kiện trùng lặp, chuyển các trường hợp kết thúc sớm thành guard clauses, dùng decision table để làm rõ ưu tiên, trích xuất predicate hoặc policy, viết test cho biên và tương tác quan trọng, đồng thời biết khi nào không nên áp dụng pattern phức tạp hơn.
+After this lesson, you will be able to spot nested branches and duplicated conditions, convert early-exit cases into guard clauses, use decision tables to clarify precedence, extract predicates or policies, write tests for boundaries and key interactions, and recognize when not to introduce heavier patterns.
 
-## 2. Độ phức tạp của nhánh đến từ đâu?
+## 2. Where Does Branch Complexity Come From?
 
-Một nhánh là một điểm mà chương trình chọn đường thực thi dựa trên điều kiện, ví dụ `if`, `else if`, `switch`, toán tử điều kiện hoặc điều kiện lặp. Nhiều nhánh không tự động là xấu. Vấn đề xuất hiện khi người đọc khó xác định:
+A branch is a point where execution selects a path based on a condition—such as `if`, `else if`, `switch`, conditional operators, or loop conditions. Having many branches is not automatically bad. Trouble starts when readers struggle to determine:
 
-- Điều kiện nào được đánh giá trước.
-- Nhánh nào có thể xảy ra đồng thời.
-- Nhánh nào loại trừ nhánh khác.
-- Điều kiện nào lặp lại với cách viết hơi khác.
-- Giá trị nào được gán ở từng đường đi.
-- Một thay đổi có thể làm ảnh hưởng các trường hợp nào.
-- Những đường đi nào đã có test bảo vệ.
+- Which condition is evaluated first.
+- Which branches can hold simultaneously.
+- Which branches mutually exclude others.
+- Which conditions are duplicated with slightly different phrasing.
+- Which value is assigned on each execution path.
+- Which cases a change might affect.
+- Which paths already have test protection.
 
-### 2.1. Nhánh lồng nhau làm tăng công suy luận
+### 2.1. Nested Branches Increase Cognitive Load
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 if (orderIsValid) {
@@ -54,124 +54,124 @@ if (orderIsValid) {
 }
 ```
 
-Để hiểu kết quả của `applyDiscount()`, người đọc phải nhớ toàn bộ điều kiện bên ngoài. Khi thêm một trạng thái như “cần kiểm tra thủ công”, việc đặt nhánh ở sai tầng có thể khiến trường hợp ấy bị bỏ qua hoặc bị xử lý hai lần.
+To understand why `applyDiscount()` runs, the reader must hold every outer condition in working memory. Adding a new state such as "manual review required" at the wrong nesting level can cause it to be skipped or processed twice.
 
-### 2.2. Nhiều điều kiện có thể tạo ra tổ hợp lớn
+### 2.2. Multiple Conditions Can Create Large Combinations
 
-Nếu có \(n\) điều kiện Boolean độc lập, về lý thuyết có thể có đến \(2^n\) tổ hợp đầu vào. Không phải tất cả tổ hợp đều hợp lệ hoặc đều cần một test riêng, nhưng con số này giải thích vì sao một phương thức lớn có thể nhanh chóng khó kiểm tra.
+With \(n\) independent Boolean conditions, there can theoretically be up to \(2^n\) input combinations. Not every combination is valid or needs a dedicated test, yet this exponential growth explains why a large method quickly becomes hard to verify.
 
-Ví dụ, sáu điều kiện Boolean có tối đa 64 tổ hợp. Nếu nghiệp vụ chỉ cho phép 12 tổ hợp, cần ghi rõ ràng buộc để người đọc và test không phải tự suy đoán.
+For example, six Boolean conditions yield up to 64 combinations. If business rules allow only 12 valid combinations, document those constraints explicitly so readers and tests do not have to guess.
 
-### 2.3. Điều kiện trùng lặp dễ lệch nhau
+### 2.3. Duplicated Conditions Drift Apart Easily
 
-Hai nhánh có thể cùng kiểm tra “khách hàng đủ điều kiện” nhưng một nơi dùng `>=`, nơi khác dùng `>`. Một thay đổi chính sách chỉ sửa một nhánh sẽ tạo hành vi không nhất quán.
+Two branches may both check "customer is eligible," with one using `>=` and the other using `>`. A policy update touching only one branch introduces inconsistent behavior.
 
-### 2.4. Thứ tự ưu tiên là một phần của nghiệp vụ
+### 2.4. Precedence Is Part of Business Logic
 
-Giả sử đơn hàng vừa bị đánh dấu rủi ro, vừa đang chờ thanh toán. Kết quả là “chờ thanh toán” hay “chuyển kiểm tra thủ công”? Không thể trả lời chỉ bằng cách đếm nhánh. Phải xác định quy tắc ưu tiên với người sở hữu nghiệp vụ và diễn đạt nó trong code, bảng quyết định hoặc test.
+Suppose an order is flagged for fraud risk while also awaiting payment. Should the outcome be "wait for payment" or "send for manual review"? Counting branches cannot answer that. You must confirm precedence with the business owner and express it in code, decision tables, or tests.
 
-## 3. Phân biệt cyclomatic complexity và cognitive complexity
+## 3. Distinguishing Cyclomatic Complexity From Cognitive Complexity
 
-Hai khái niệm thường được dùng để thảo luận độ phức tạp, nhưng chúng nhìn vào những khía cạnh khác nhau.
+These two concepts are often used when discussing complexity, yet they measure different aspects.
 
-| Khái niệm | Đo điều gì ở mức khái quát? | Điều cần nhớ |
+| Concept | What It Roughly Measures | Key Takeaway |
 | --- | --- | --- |
-| **Cyclomatic complexity** | Số đường đi độc lập về mặt cấu trúc điều khiển; thường được ước lượng từ số điểm quyết định cộng một | Gợi ý mức độ cần xem xét test đường đi, không đo trực tiếp khả năng hiểu |
-| **Cognitive complexity** | Mức khó theo dõi luồng điều khiển, đặc biệt khi có lồng nhau hoặc chuyển hướng suy nghĩ | Giúp nhận diện code khiến người đọc phải giữ nhiều ngữ cảnh |
-| **Số dòng / số nhánh** | Kích thước hoặc số cấu trúc nhìn thấy | Không đủ để kết luận chất lượng |
-| **Test coverage** | Phần code/nhánh được chạy theo cách công cụ định nghĩa | Không chứng minh assertion đủ mạnh hoặc mọi tổ hợp đã được xác minh |
+| **Cyclomatic complexity** | Number of linearly independent control-flow paths; commonly estimated as decision points plus one | Suggests how many path tests to consider; does not directly measure understandability |
+| **Cognitive complexity** | How hard it is to follow control flow, especially with nesting or flow breaks | Helps identify code that forces readers to juggle heavy context |
+| **Line / branch count** | Visible size or syntactic count | Insufficient on its own to judge quality |
+| **Test coverage** | Fraction of code/branches executed as defined by the tool | Does not prove assertions are strong or all combinations are verified |
 
-Cyclomatic complexity thường được mô tả bằng công thức:
+Cyclomatic complexity is commonly defined by the formula:
 
 \[
 M = E - N + 2P
 \]
 
-Trong đó \(E\) là số cạnh, \(N\) là số nút trong control-flow graph và \(P\) là số thành phần liên thông. Với một hàm đơn giản, cách ước lượng phổ biến là **một cộng với số điểm quyết định**. Công cụ khác nhau có thể xử lý các cấu trúc như `catch`, `case`, điều kiện Boolean và toán tử logic theo quy ước riêng.
+where \(E\) is the number of edges, \(N\) is the number of nodes in the control-flow graph, and \(P\) is the number of connected components. For a single simple function, the standard rule of thumb is **one plus the number of decision points**. Different tools may count `catch`, `case`, Boolean expressions, and logical operators under slightly different conventions.
 
-### 3.1. Guard clauses thường giảm lồng nhau, không nhất thiết giảm cyclomatic complexity
+### 3.1. Guard Clauses Usually Reduce Nesting, Not Necessarily Cyclomatic Complexity
 
-Chuyển một chuỗi điều kiện lồng nhau thành các lần trả về sớm có thể làm luồng dễ đọc hơn. Nhưng nếu số quyết định vẫn giữ nguyên, cyclomatic complexity của phương thức có thể không giảm. Đừng tuyên bố đã “giảm số đường đi” chỉ vì số cấp thụt lề ít hơn.
+Flattening nested conditions into early returns can make the flow much easier to read. Yet if the number of decisions stays unchanged, the method's cyclomatic complexity may stay the same. Never claim you "reduced the number of paths" simply because indentation depth decreased.
 
-### 3.2. Extract Method có thể làm một phương thức đơn giản hơn nhưng không xóa tổng độ phức tạp
+### 3.2. Extract Method Simplifies One Method Without Eliminating Total Complexity
 
-Tách logic sang một phương thức có tên rõ giúp người đọc tập trung vào một phần quyết định. Tuy nhiên, tổng số điều kiện trong hệ thống không tự biến mất. Nếu chỉ chuyển 20 nhánh sang một class khác để làm dashboard đẹp hơn, rủi ro nghiệp vụ vẫn còn.
+Extracting logic into a well-named method helps readers focus on one part of a decision. Still, total conditions in the system do not vanish. Moving 20 branches into another class merely to make a dashboard look nicer leaves the underlying business risk intact.
 
-### 3.3. Không tối ưu một con số riêng lẻ
+### 3.3. Do Not Optimize a Single Number in Isolation
 
-Một phương thức có complexity thấp nhưng gọi nhiều helper tên mơ hồ có thể khó hiểu hơn. Ngược lại, một hàm kiểm tra quyền truy cập có vài nhánh rõ ràng là cần thiết. Metric nên giúp tìm vùng cần review, không phải mục tiêu để cắt code máy móc.
+A method with low complexity that calls a dozen vaguely named helpers can be harder to read. Conversely, an access-control function with several crisp branches may be completely appropriate. Metrics should pinpoint areas for review, not drive mechanical code splitting.
 
-## 4. Trước khi refactor: xác định hợp đồng và thứ tự quyết định
+## 4. Before Refactoring: Define the Contract and Decision Order
 
-Trước khi thay đổi code có nhiều nhánh, hãy ghi lại:
+Before altering multi-branch code, write down:
 
-- Những trạng thái đầu vào có thể có.
-- Điều kiện nào là không hợp lệ.
-- Điều kiện nào ưu tiên cao hơn.
-- Những kết quả nào có thể trả về.
-- Nhánh nào có tác dụng phụ.
-- Exception nào thuộc hợp đồng.
-- Có trạng thái nào không được phép xuất hiện không.
-- Hành vi nào đã được xác nhận là đúng và hành vi nào đang là bug.
+- Possible input states.
+- Invalid conditions.
+- Higher-precedence conditions.
+- Possible return values.
+- Branches with side effects.
+- Exceptions belonging to the contract.
+- States that must never occur.
+- Confirmed correct behavior versus known bugs.
 
-Đừng xem implementation hiện tại là đặc tả tuyệt đối. Nếu code cũ có bug, test characterization có thể ghi nhận điều đang xảy ra, nhưng cần một quyết định riêng về hành vi đúng.
+Never treat the existing implementation as an infallible specification. If legacy code contains a bug, characterization tests can capture current behavior, while a separate decision defines the correct behavior.
 
-### 4.1. Ghi rõ thứ tự ưu tiên bằng lời
+### 4.1. State Precedence Explicitly in Prose
 
-Bài thực hành dùng ví dụ **định tuyến xử lý đơn hàng** với chính sách giả định sau:
+This exercise uses an **order-routing decision** with the following hypothetical policy:
 
-1. Tổng tiền không dương: từ chối vì đơn không hợp lệ.
-2. Đơn bị chặn bởi kiểm tra gian lận: từ chối vì rủi ro.
-3. Thanh toán bị từ chối: từ chối đơn.
-4. Thanh toán đang chờ: giữ đơn ở trạng thái chờ.
-5. Thanh toán đã được xác nhận nhưng cần xem xét gian lận: chuyển kiểm tra thủ công.
-6. Hết hàng: tạo backorder nếu được phép, nếu không thì từ chối.
-7. Có hàng và khách VIP chọn giao nhanh: giao ưu tiên.
-8. Có hàng và chọn giao nhanh: giao nhanh.
-9. Các trường hợp còn lại: giao tiêu chuẩn.
+1. Non-positive total amount: reject as an invalid order.
+2. Blocked by fraud check: reject due to risk.
+3. Payment declined: reject order.
+4. Payment pending: hold order in waiting state.
+5. Payment authorized but fraud review required: route to manual review.
+6. Out of stock: create backorder if permitted, otherwise reject.
+7. In stock and VIP customer selected expedited shipping: priority shipping.
+8. In stock and expedited shipping selected: expedited shipping.
+9. All remaining cases: standard shipping.
 
-**Quy tắc đầu tiên khớp sẽ quyết định kết quả.** Vì vậy, một đơn vừa bị chặn do gian lận vừa đang chờ thanh toán sẽ bị từ chối do rủi ro. Một đơn đang chờ thanh toán nhưng hết hàng vẫn ở trạng thái chờ thanh toán theo thứ tự đã xác nhận.
+**The first matching rule determines the outcome.** Therefore, an order that is both fraud-blocked and pending payment is rejected for fraud risk. An order pending payment that is also out of stock stays in wait-for-payment per the confirmed order.
 
-Đây là ưu tiên nghiệp vụ của ví dụ, không phải quy tắc phổ quát cho mọi hệ thống đặt hàng. Trong dự án thật, phải xác nhận thứ tự với người sở hữu nghiệp vụ.
+This precedence belongs to this example's business policy, not every ordering system universally. In real projects, confirm precedence with the business owner.
 
-### 4.2. Bảng quyết định làm rõ các trường hợp
+### 4.2. Decision Table Clarifies All Cases
 
-| Ưu tiên | Điều kiện | Kết quả |
+| Priority | Condition | Outcome |
 | ---: | --- | --- |
-| 1 | Tổng tiền ≤ 0 | `INVALID_ORDER` |
+| 1 | Total ≤ 0 | `INVALID_ORDER` |
 | 2 | Fraud = `BLOCKED` | `REJECT_FRAUD` |
 | 3 | Payment = `DECLINED` | `REJECT_PAYMENT` |
 | 4 | Payment = `PENDING` | `WAIT_FOR_PAYMENT` |
 | 5 | Fraud = `REVIEW` | `MANUAL_REVIEW` |
-| 6 | Inventory = `OUT_OF_STOCK` và cho phép backorder | `BACKORDER` |
-| 7 | Inventory = `OUT_OF_STOCK` và không cho phép backorder | `REJECT_OUT_OF_STOCK` |
-| 8 | VIP và giao nhanh | `PRIORITY_SHIPPING` |
-| 9 | Giao nhanh | `EXPEDITED_SHIPPING` |
-| 10 | Không có điều kiện nào ở trên | `STANDARD_SHIPPING` |
+| 6 | Inventory = `OUT_OF_STOCK` and backorder allowed | `BACKORDER` |
+| 7 | Inventory = `OUT_OF_STOCK` and backorder not allowed | `REJECT_OUT_OF_STOCK` |
+| 8 | VIP and expedited | `PRIORITY_SHIPPING` |
+| 9 | Expedited | `EXPEDITED_SHIPPING` |
+| 10 | None of the above | `STANDARD_SHIPPING` |
 
-Bảng này giúp reviewer phát hiện một thay đổi thứ tự ngoài ý muốn. Ví dụ, nếu nhánh hết hàng được đưa lên trước trạng thái thanh toán đang chờ, kết quả của một tổ hợp đầu vào sẽ đổi.
+This table helps reviewers spot unintended ordering shifts. For example, moving the out-of-stock branch above pending payment changes the outcome for that input combination.
 
-### 4.3. Phân biệt điều kiện loại trừ và điều kiện kết hợp
+### 4.3. Distinguish Mutually Exclusive Conditions From Combinable Ones
 
-Một số trạng thái loại trừ nhau theo kiểu dữ liệu: payment chỉ có một trạng thái tại một thời điểm. Những điều kiện khác có thể kết hợp: VIP và giao nhanh đều có thể đúng; fraud review và payment pending cũng có thể cùng xuất hiện. Test cần tập trung vào **các tương tác làm thay đổi kết quả**, không chỉ từng điều kiện đứng riêng.
+Some states are mutually exclusive by type: payment has only one status at a time. Other conditions combine freely: VIP and expedited can both be true; fraud review and pending payment can also co-occur. Tests must focus on **interactions that alter decisions**, not just single conditions in isolation.
 
-## 5. Đọc một đoạn xử lý lồng nhau và tìm điểm gây khó
+## 5. Reading Nested Logic and Locating Pain Points
 
-Hãy bắt đầu bằng việc gạch ra:
+Start by listing:
 
-1. Các điều kiện đầu vào.
-2. Các nhánh kết thúc.
-3. Các nhánh có thể lồng nhau.
-4. Các điều kiện lặp lại.
-5. Các đoạn có tác dụng phụ.
-6. Các quy tắc có thể đặt tên.
-7. Các đường đi chưa có test.
+1. Input conditions.
+2. Terminal branches.
+3. Potentially nested branches.
+4. Repeated conditions.
+5. Sections with side effects.
+6. Rules that deserve names.
+7. Untested paths.
 
-Một kỹ thuật hữu ích là viết mỗi nhánh thành câu tiếng Việt. Nếu phải dùng nhiều từ “nếu”, “trừ khi”, “trong trường hợp trước đó chưa...” để mô tả một kết quả, có thể quy tắc đang cần được tách hoặc đưa vào decision table.
+A practical technique is writing each branch as a plain sentence. If explaining one outcome requires chaining multiple "if", "unless", and "provided the earlier case wasn't..." clauses, the rule likely needs extraction or a decision table.
 
-### 5.1. Ví dụ code ban đầu
+### 5.1. Initial Code Example
 
-Đoạn dưới là phiên bản lồng nhau minh họa. Các kiểu dữ liệu sẽ được định nghĩa đầy đủ ở phần triển khai sau.
+Below is an illustrative nested version. Full data types are defined in the later implementation section.
 
 ```java
 Decision decide(OrderFacts facts) {
@@ -220,15 +220,15 @@ Decision decide(OrderFacts facts) {
 }
 ```
 
-Đoạn này vẫn có thể cho kết quả đúng theo bảng quyết định, nhưng cấu trúc buộc người đọc phải lần theo nhiều tầng. Nó cũng lặp kết quả `STANDARD_SHIPPING` ở hai nhánh khách hàng.
+This snippet can produce the exact results from the decision table, yet its structure forces readers through deep nesting. It also duplicates `STANDARD_SHIPPING` across both customer-tier branches.
 
-Không phải mọi `else` đều sai. Khi hai nhánh có cấu trúc đối xứng hoặc cần giữ một vùng tài nguyên, `else` có thể làm mối quan hệ rõ hơn. Trong ví dụ này, các trường hợp từ chối/chờ là những kết thúc sớm, nên có thể đưa lên đầu để làm phần xử lý bình thường nổi bật hơn.
+Not every `else` is wrong. When two branches are symmetric or share resource scope, `else` clarifies the relationship. In this example, rejections and waits are early exits, so lifting them to the top highlights the normal processing flow.
 
-## 6. Kỹ thuật thứ nhất: dùng guard clauses cho trường hợp kết thúc sớm
+## 6. Technique One: Use Guard Clauses for Early-Exit Cases
 
-**Guard clause** là điều kiện kiểm tra một trường hợp cần kết thúc sớm, thường trả về kết quả hoặc ném exception ngay. Kỹ thuật này hữu ích khi một số điều kiện loại trừ đường xử lý bình thường.
+A **guard clause** checks a condition requiring an early exit, usually returning a result or throwing an exception right away. It shines when specific checks rule out the normal processing path.
 
-Ví dụ:
+Example:
 
 ```java
 if (facts.totalCents() <= 0) {
@@ -242,29 +242,29 @@ if (facts.paymentStatus() == PaymentStatus.DECLINED) {
 }
 ```
 
-Người đọc thấy ngay những trường hợp không đi tiếp. Phần còn lại chỉ xử lý đơn hợp lệ qua các bước tiếp theo.
+Readers immediately see which cases stop early. Everything below handles valid orders moving forward.
 
-### 6.1. Giữ đúng thứ tự ưu tiên
+### 6.1. Preserve Exact Precedence Order
 
-Guard clauses không được sắp xếp theo sở thích hoặc theo điều kiện “trông quan trọng nhất”. Nếu bảng quyết định nói fraud block ưu tiên hơn payment pending, code phải giữ đúng thứ tự ấy.
+Guard clauses must not be reordered by personal taste or what "looks most important." If the decision table says fraud block takes priority over pending payment, code must preserve that order.
 
-Một cách review là so từng dòng guard với bảng ưu tiên và kiểm tra các tổ hợp có thể cùng đúng. Nếu hai điều kiện không thể cùng đúng theo kiểu dữ liệu, không cần tạo test tổ hợp giả tạo.
+One review technique is matching each guard line against the precedence table and checking co-occurring conditions. If two conditions cannot hold simultaneously by type, skip artificial combination tests.
 
-### 6.2. Tránh guard clause có side effect khó thấy
+### 6.2. Avoid Guard Clauses With Hidden Side Effects
 
-Một guard clause nên dễ đọc như “nếu điều kiện không hợp lệ thì trả kết quả”. Nếu nó đồng thời ghi database, phát event và thay đổi trạng thái dùng chung, người đọc có thể không thấy side effect xảy ra trước nhánh sau.
+A guard clause should read like "if condition is invalid, return result." If it simultaneously writes to the database, emits events, and mutates shared state, readers can miss side effects happening before later branches.
 
-Khi cần side effect, hãy đặt tên hành động rõ ràng và bảo vệ transaction. Ví dụ, kiểm tra đầu vào trước khi ghi; không di chuyển validation xuống sau thao tác ghi chỉ để tạo return sớm.
+When side effects are needed, name actions clearly and protect transactions. For example, validate inputs before writing; never move validation after a write just to create an early return.
 
-### 6.3. Không dùng return sớm nếu nó bỏ qua cleanup bắt buộc
+### 6.3. Never Return Early If Required Cleanup Is Skipped
 
-Nếu code đang giữ lock, mở stream hoặc cấp phát tài nguyên, phải bảo đảm mọi đường thoát đều giải phóng đúng cách. Java có thể dùng `try-with-resources`, `finally` hoặc abstraction quản lý tài nguyên. Guard clause không phải lý do để bỏ qua cleanup.
+If code holds a lock, open stream, or allocated resource, every exit path must release it properly. In Java, use `try-with-resources`, `finally`, or resource-managing abstractions. Guard clauses are never an excuse to leak resources.
 
-## 7. Kỹ thuật thứ hai: trích xuất điều kiện có ý nghĩa
+## 7. Technique Two: Extract Meaningful Conditions
 
-Một điều kiện phức tạp có thể được đặt tên để người đọc hiểu lý do của quyết định.
+A complex condition can be named so readers grasp why a decision happens.
 
-Trước:
+Before:
 
 ```java
 if (customer.tier() == VIP
@@ -275,7 +275,7 @@ if (customer.tier() == VIP
 }
 ```
 
-Sau:
+After:
 
 ```java
 if (qualifiesForPriorityHandling(customer, order)) {
@@ -283,64 +283,65 @@ if (qualifiesForPriorityHandling(customer, order)) {
 }
 ```
 
-Tên predicate nên diễn tả một mệnh đề có thể trả lời đúng/sai. Ví dụ:
+Predicate names should express a true/false proposition. Examples:
 
 - `isPaymentReady(...)`
 - `requiresManualReview(...)`
 - `canCreateBackorder(...)`
 - `qualifiesForPriorityHandling(...)`
 
-### 7.1. Predicate phải có nghĩa ổn định
+### 7.1. Predicates Must Have Stable Meaning
 
-Không đặt tên `isValid(...)` cho một điều kiện chỉ kiểm tra tồn kho. Tên quá rộng khiến caller tin rằng nhiều quy tắc khác đã được kiểm tra.
+Do not name a check `isValid(...)` if it only verifies inventory. An overly broad name misleads callers into thinking other rules were checked too.
 
-Nếu predicate đọc dữ liệu hoặc có side effect, tên nên nói rõ. Một hàm `hasAvailableStock(...)` nghe như truy vấn; nếu nó đồng thời giữ hàng, tên `reserveStockIfAvailable(...)` phù hợp hơn.
+If a predicate reads external data or causes side effects, its name must say so. `hasAvailableStock(...)` sounds like a query; if it also reserves stock, `reserveStockIfAvailable(...)` is far more honest.
 
-### 7.2. Không trích xuất một điều kiện đơn giản chỉ để tăng số method
+### 7.2. Do Not Extract Trivial Conditions Just to Multiply Methods
 
-`if (amount > 0)` thường không cần một method `isAmountPositive` nếu tên biến và ngữ cảnh đã rõ. Extract predicate hữu ích khi nó:
+`if (amount > 0)` rarely needs an `isAmountPositive` method when names and context are already clear. Extracting a predicate pays off when it:
 
-- Đại diện một quy tắc nghiệp vụ có tên.
-- Được dùng ở nhiều nơi với cùng hợp đồng.
-- Làm giảm một biểu thức dài khó kiểm tra.
-- Tạo điểm test riêng có giá trị.
-- Che giấu một chi tiết thấp hơn mức trừu tượng của caller.
+- Represents a named business rule.
+- Is reused across multiple places under the same contract.
+- Simplifies a long expression that is hard to inspect.
+- Creates a valuable independent test point.
+- Hides lower-level details from the caller's abstraction level.
 
-### 7.3. Không thay đổi thứ tự đánh giá nếu biểu thức có side effect
+### 7.3. Do Not Alter Evaluation Order If Expressions Have Side Effects
 
-Các điều kiện nên thuần và không gây tác dụng phụ. Nếu biểu thức gọi phương thức làm thay đổi trạng thái, chuyển nó vào helper có thể vô tình thay đổi số lần hoặc thứ tự gọi. Hãy tách việc truy vấn/trạng thái khỏi quyết định khi có thể.
+Conditions should be pure and side-effect free. If an expression invokes a state-changing method, moving it into a helper can accidentally alter how many times or in what order it runs. Separate queries/state inspection from decisions whenever possible.
 
-## 8. Kỹ thuật thứ ba: tách các chính sách độc lập
+## 8. Technique Three: Separate Independent Policies
 
-Nếu một đoạn xử lý quyết định nhiều chính sách khác nhau, có thể tách chúng thành hàm hoặc class nhỏ:
+If one processing block decides multiple distinct policies, split them into small functions or classes:
 
-- Quyết định thanh toán đã sẵn sàng chưa.
-- Quyết định cần kiểm tra gian lận không.
-- Quyết định có thể tạo backorder không.
-- Chọn phương thức vận chuyển.
+- Deciding whether payment is ready.
+- Deciding whether fraud review is needed.
+- Deciding whether a backorder can be created.
+- Selecting shipping method.
 
-Tách theo **lý do thay đổi** chứ không theo từng dòng code. Nếu chỉ có một hàm thuần nhỏ và một caller, method riêng có thể đủ; chưa cần Strategy, factory hoặc registry.
+Split by **reason to change**, not line by line. For a small pure function with a single caller, a private or package method suffices—no Strategy, factory, or registry is needed yet.
 
-### 8.1. Khi nào dùng switch hoặc decision table?
+### 8.1. When to Use Switch or a Decision Table?
 
-`switch` trên enum phù hợp khi một trạng thái có nhiều kết quả rõ ràng và các trường hợp có thể liệt kê đầy đủ. Decision table phù hợp khi kết quả phụ thuộc vào tổ hợp nhiều điều kiện và thứ tự ưu tiên cần được review.
+A `switch` on an enum fits when a single state maps cleanly to finite outcomes and cases can be enumerated exhaustively. A decision table fits when outcomes depend on combinations of multiple conditions and precedence requires review.
 
-Một bảng quyết định có thể trở thành test cases, tài liệu hoặc cấu hình. Nhưng nếu bảng chỉ là một spreadsheet không được đồng bộ với implementation, nó có thể nhanh chóng lỗi thời.
+A decision table can drive test cases, documentation, or configuration. However, if the table is merely an out-of-sync spreadsheet divorced from the implementation, it quickly becomes misleading.
 
-### 8.2. Khi nào dùng polymorphism hoặc Strategy?
+### 8.2. When to Use Polymorphism or Strategy?
 
-Cân nhắc Strategy khi các biến thể có **thuật toán khác nhau**, có thể thay đổi độc lập hoặc được chọn theo cấu hình/domain. Không dùng polymorphism chỉ để tránh một vài `if` trên enum. Một `switch` nhỏ, exhaustive và rõ có thể tốt hơn nhiều class chỉ chuyển tiếp.
+Consider Strategy when variants involve **distinct algorithms** that evolve independently or are selected by configuration/domain. Do not introduce polymorphism merely to eliminate a couple of `if`s on an enum. A concise, exhaustive `switch` is often cleaner than several forwarding classes.
 
-### 8.3. Khi nào dùng rule engine?
+### 8.3. When to Use a Rule Engine?
 
-Rule engine phù hợp khi số lượng rule lớn, thay đổi thường xuyên bởi nhóm nghiệp vụ, cần quản lý phiên bản hoặc giải thích quyết định. Nó mang theo chi phí mô hình hóa, debug, quan sát và kiểm thử. Với một quyết định 6–8 nhánh ổn định, code Java có tên rõ thường đơn giản hơn.
-+## 9. Refactor ví dụ: từ nhánh lồng nhau sang guard clauses
+A rule engine makes sense when there are many rules, updated frequently by business teams, needing independent versioning or decision explanations. It carries modeling, debugging, observability, and testing overhead. For a stable 6–8 branch decision, clearly named Java code is usually simpler.
 
-Ta giữ nguyên bảng ưu tiên đã xác nhận ở phần 4. Mục tiêu là làm các trường hợp kết thúc sớm hiện rõ ở đầu phương thức, rồi gom phần lựa chọn giao hàng vào đoạn cuối.
++## 9. Refactoring the Example: From Nested Branches to Guard Clauses
 
-### 9.1. Mô hình dữ liệu đầu vào
+We keep the confirmed precedence table from Section 4. The goal is surfacing early-exit cases at the top of the method and consolidating shipping selection at the end.
 
-Dùng enum thay cho chuỗi tùy ý giúp giới hạn trạng thái hợp lệ. Record gom các dữ kiện cần thiết vào một đối tượng có tên.
+### 9.1. Input Data Model
+
+Using enums instead of arbitrary strings restricts values to valid states. A record groups the required facts into one named object.
 
 ```java
 import java.util.Objects;
@@ -402,11 +403,11 @@ public final class OrderRoutingPolicy {
 }
 ```
 
-Trong ví dụ, tổng tiền không dương được biểu diễn thành kết quả `INVALID_ORDER` để cho thấy một nhánh nghiệp vụ. Các enum không nhận `null` vì record kiểm tra ngay tại biên tạo dữ liệu. Nếu dự án muốn `null` được hiểu là “chưa xác định”, cần mô hình hóa trạng thái đó thành enum riêng thay vì dùng null ngầm.
+In this example, a non-positive total maps to `INVALID_ORDER` to illustrate a business branch. Enums reject `null` because the record enforces non-null checks at construction time. If a project wants `null` to mean "unknown," model that state as an explicit enum value instead of relying on implicit nulls.
 
-### 9.2. Phương thức sau refactor
+### 9.2. Refactored Method
 
-Thêm phương thức sau vào class `OrderRoutingPolicy`:
+Add the following method to `OrderRoutingPolicy`:
 
 ```java
 public static Decision decide(OrderFacts facts) {
@@ -442,34 +443,34 @@ public static Decision decide(OrderFacts facts) {
 }
 ```
 
-Phương thức này làm rõ ba nhóm:
+This method highlights three clear groups:
 
-1. **Trường hợp dừng sớm:** dữ liệu không hợp lệ, rủi ro, thanh toán chưa hoàn tất hoặc cần review.
-2. **Tình huống tồn kho:** chỉ xử lý backorder sau khi các điều kiện ưu tiên cao hơn đã được loại trừ.
-3. **Lựa chọn giao hàng:** VIP giao nhanh, giao nhanh thông thường hoặc tiêu chuẩn.
+1. **Early exits:** invalid data, fraud risk, unfinished payment, or manual review.
+2. **Inventory handling:** backorder logic runs only after higher-priority checks are ruled out.
+3. **Shipping selection:** VIP expedited, regular expedited, or standard.
 
-### 9.3. Điều gì thay đổi và điều gì được giữ?
+### 9.3. What Changed and What Stayed the Same?
 
-| Khía cạnh | Trước | Sau |
+| Aspect | Before | After |
 | --- | --- | --- |
-| Thứ tự ưu tiên | Ẩn trong các tầng lồng nhau | Thể hiện theo thứ tự guard clauses |
-| Trường hợp kết thúc | Nằm sâu trong nhánh | Nằm ở đầu phương thức |
-| Quy tắc hết hàng | Lồng thêm một điều kiện backorder | Một nhánh có kết quả tường minh |
-| Giao hàng VIP | Lồng theo tier rồi expedited | Một predicate kết hợp có tên miền rõ |
-| Kết quả tiêu chuẩn | Lặp ở hai nhánh | Một kết quả mặc định ở cuối |
-| Tổng số điều kiện | Có các điểm quyết định tương ứng | Vẫn còn các điểm quyết định nghiệp vụ |
+| Precedence order | Buried in nested layers | Expressed by guard-clause order |
+| Terminal cases | Deep inside branches | At the top of the method |
+| Out-of-stock rule | Nested backorder condition | Single branch with explicit result |
+| VIP shipping | Nested tier then expedited | Combined domain-clear predicate |
+| Standard outcome | Duplicated across two branches | Single default at the end |
+| Total conditions | Corresponding decision points | Business decision points remain |
 
-Refactor này chủ yếu giảm **độ sâu lồng nhau và công theo dõi luồng**. Nó không loại bỏ các quy tắc, và không nên tuyên bố cyclomatic complexity đã giảm chỉ vì phương thức phẳng hơn.
+This refactor primarily reduces **nesting depth and tracking effort**. It does not eliminate rules, and you should not claim cyclomatic complexity dropped simply because the method is flatter.
 
-### 9.4. Không để nhánh mặc định che trạng thái chưa được mô hình hóa
+### 9.4. Do Not Let the Default Branch Mask Unmodeled States
 
-`STANDARD_SHIPPING` chỉ là kết quả mặc định khi mọi điều kiện trước đó đã được loại trừ. Nếu sau này thêm trạng thái `PAYMENT_UNKNOWN` hoặc `INVENTORY_CHECKING`, cần quyết định rõ vị trí và kết quả của nó. Đừng mặc định mọi trạng thái mới đều được giao tiêu chuẩn.
+`STANDARD_SHIPPING` is only the fallback when every preceding condition has been excluded. If `PAYMENT_UNKNOWN` or `INVENTORY_CHECKING` is added later, explicitly decide its placement and outcome. Never let new states fall silently into standard shipping.
 
-## 10. JUnit 5: kiểm thử kết quả, biên và thứ tự ưu tiên
+## 10. JUnit 5: Testing Outcomes, Boundaries, and Precedence
 
-Một bài test cho mỗi enum chưa đủ. Cần kiểm tra các tương tác có thể làm thay đổi kết quả do thứ tự ưu tiên.
+One test per enum value is not enough. You must test interactions where precedence changes the decision.
 
-Đặt test trong tệp `OrderRoutingPolicyTest.java`:
+Place tests in `OrderRoutingPolicyTest.java`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -641,17 +642,17 @@ class OrderRoutingPolicyTest {
 }
 ```
 
-Bộ test minh họa bao phủ các kết quả chính, giá trị không hợp lệ, nhánh hết hàng và những tổ hợp quan trọng liên quan đến ưu tiên. Các test dùng expected cố định từ bảng quyết định, không gọi chính implementation để tự tạo expected.
+This illustrative suite covers main outcomes, invalid values, out-of-stock branches, and key precedence combinations. Tests use fixed expected values from the decision table rather than invoking the implementation itself as an oracle.
 
-### 10.1. Vì sao cần test tương tác?
+### 10.1. Why Are Interaction Tests Necessary?
 
-Nếu chỉ test riêng `fraudStatus = BLOCKED` và riêng `paymentStatus = PENDING`, ta chưa biết kết quả khi cả hai cùng đúng. Test `fraudBlockTakesPriorityOverPendingPayment` bảo vệ chính sách ưu tiên. Test `waitsForPaymentBeforeConsideringStock` bảo vệ một ưu tiên khác.
+Testing `fraudStatus = BLOCKED` alone and `paymentStatus = PENDING` alone does not tell us what happens when both hold together. `fraudBlockTakesPriorityOverPendingPayment` protects that precedence policy. `waitsForPaymentBeforeConsideringStock` protects another precedence boundary.
 
-Không cần kiểm tra mọi tổ hợp tùy ý. Hãy chọn tổ hợp có khả năng làm đổi quyết định hoặc có hậu quả cao nếu thứ tự sai.
+You do not need to test every arbitrary combination. Choose combinations that can change the decision or carry high consequences if ordering breaks.
 
-### 10.2. Test null ở đúng ranh giới
+### 10.2. Testing Null at the Right Boundary
 
-Record `OrderFacts` kiểm tra enum null khi tạo đối tượng. Nếu muốn xác nhận điều đó, có thể thêm test:
+The `OrderFacts` record checks for null enums at construction. To verify that contract, add a test:
 
 ```java
 @Test
@@ -668,49 +669,49 @@ void rejectsNullPaymentStatusAtConstruction() {
 }
 ```
 
-Đây là kiểm tra hợp đồng tạo dữ liệu. Nó không thay thế validation ở HTTP/message boundary; lớp tiếp nhận vẫn cần chuyển đầu vào không hợp lệ thành phản hồi phù hợp.
+This verifies the data-construction contract. It does not replace HTTP/message-boundary validation; the ingress layer must still translate invalid inputs into appropriate responses.
 
-## 11. Chọn test theo rủi ro thay vì cố bao phủ mọi tổ hợp
+## 11. Risk-Based Testing Instead of Exhaustive Combinations
 
-Với nhiều điều kiện, số tổ hợp có thể tăng nhanh. Một chiến lược test hợp lý kết hợp:
+With many conditions, combinations grow fast. A balanced testing strategy combines:
 
-- **Branch coverage:** mỗi nhánh quan trọng đã được thực thi ít nhất một lần.
-- **Boundary tests:** giá trị ngay dưới, bằng và ngay trên ngưỡng.
-- **Decision/condition coverage:** từng quyết định và điều kiện thành phần được đánh giá cả đúng lẫn sai khi phù hợp.
-- **Pairwise testing:** kiểm tra các cặp giá trị khi nhiều yếu tố tương tác, đặc biệt với cấu hình lớn.
-- **Priority tests:** các trường hợp nhiều điều kiện cùng đúng để xác nhận thứ tự.
-- **Property-based tests:** kiểm tra các thuộc tính tổng quát trên nhiều dữ liệu sinh tự động.
-- **Integration tests:** xác nhận dữ liệu và trạng thái được truyền vào từ adapter thật.
+- **Branch coverage:** every important branch executes at least once.
+- **Boundary tests:** values just below, at, and just above thresholds.
+- **Decision/condition coverage:** each decision and component condition evaluates true and false where appropriate.
+- **Pairwise testing:** testing pairs of values when many factors interact, especially with large configurations.
+- **Priority tests:** cases where multiple conditions match simultaneously to verify precedence.
+- **Property-based tests:** verifying general properties across generated inputs.
+- **Integration tests:** confirming data and states passed from real adapters.
 
-### 11.1. Branch coverage không chứng minh mọi tổ hợp đã đúng
+### 11.1. Branch Coverage Does Not Prove All Combinations Are Right
 
-Một test có thể đi qua nhánh fraud block và một test khác đi qua nhánh payment pending, nhưng không kiểm tra khi hai trạng thái cùng xuất hiện. Nếu ưu tiên giữa chúng quan trọng, cần test kết hợp riêng.
+One test may hit the fraud-block branch and another the payment-pending branch without testing both together. Whenever precedence between them matters, add a dedicated combined test.
 
-### 11.2. Pairwise không đủ cho mọi rủi ro
+### 11.2. Pairwise Is Not Enough for Every Risk
 
-Pairwise testing đảm bảo mỗi cặp giá trị xuất hiện trong một số tổ hợp, giúp giảm số lượng test khi có nhiều tham số. Nhưng lỗi có thể chỉ xảy ra khi ba hoặc nhiều điều kiện cùng đúng. Với quy tắc thanh toán, phân quyền hoặc dữ liệu có hậu quả cao, hãy bổ sung tổ hợp rủi ro đã biết và các bất biến quan trọng.
+Pairwise testing ensures every pair of values appears across some combinations, keeping test counts manageable for many parameters. Yet bugs can trigger only when three or more conditions hold simultaneously. For payment rules, authorization, or high-impact data, add known high-risk combinations and critical invariants.
 
-### 11.3. Property-based test cho bất biến tổng quát
+### 11.3. Property-Based Tests for General Invariants
 
-Ví dụ, nếu mọi đơn có `totalCents <= 0` đều phải trả `INVALID_ORDER` bất kể các trạng thái khác, đây là một property có thể kiểm tra với nhiều tổ hợp. Tuy nhiên, test sinh dữ liệu phải tôn trọng mô hình đầu vào và giới hạn hợp lệ; dữ liệu null bị record chặn ngay từ constructor thì không thể được coi là đầu vào hợp lệ của `decide`.
+For example, if every order with `totalCents <= 0` must return `INVALID_ORDER` regardless of other states, that is a property testable across many combinations. However, data generators must respect the input model and valid ranges; null fields rejected at the record constructor cannot be treated as valid inputs to `decide`.
 
-## 12. Khi nào nên dùng decision table, switch, Strategy hoặc rule engine?
+## 12. When to Use Decision Tables, Switch, Strategy, or a Rule Engine
 
-Không có một kỹ thuật duy nhất phù hợp cho mọi đoạn code có nhiều nhánh.
+No single construct fits every multi-branch method.
 
-| Cấu trúc | Dùng khi | Cẩn trọng khi |
+| Construct | Use When | Watch Out For |
 | --- | --- | --- |
-| Guard clauses | Có các trường hợp kết thúc sớm và thứ tự ưu tiên rõ | Return sớm có thể bỏ qua cleanup hoặc side effect |
-| Extract predicate | Điều kiện dài có ý nghĩa nghiệp vụ | Helper tên chung chung hoặc chỉ chuyển một biểu thức tầm thường |
-| Extract policy | Các quy tắc có lý do thay đổi độc lập | Tách quá nhỏ làm người đọc phải nhảy nhiều nơi |
-| Switch trên enum | Một trạng thái phân nhánh theo tập giá trị hữu hạn | Kết hợp nhiều chiều điều kiện thành switch lồng nhau |
-| Decision table | Tổ hợp điều kiện và thứ tự ưu tiên cần được xem xét | Bảng không được đồng bộ với code/tests |
-| Strategy / polymorphism | Các biến thể có thuật toán khác nhau và thay đổi độc lập | Tạo nhiều class chỉ để tránh vài nhánh |
-| Rule engine | Nhiều rule động, có versioning/ownership riêng | Chi phí debug, giải thích và vận hành cao |
+| Guard clauses | Clear early-exit cases and precedence order | Early returns skipping cleanup or altering side effects |
+| Extract predicate | Long condition with clear business meaning | Vague helper names or extracting trivial expressions |
+| Extract policy | Rules with independent reasons to change | Over-fragmenting so readers jump across many places |
+| Switch on enum | Single state branching over finite values | Nesting switches across multiple dimensions |
+| Decision table | Combinations and precedence need review | Table drifting out of sync with code/tests |
+| Strategy / polymorphism | Variants have distinct algorithms evolving independently | Creating many classes just to avoid a few branches |
+| Rule engine | Many dynamic rules needing separate versioning/ownership | High debugging, explanation, and operational overhead |
 
-### 12.1. Ví dụ switch cho một chiều trạng thái
+### 12.1. Example Switch for One State Dimension
 
-`switch` trên enum phù hợp khi một trạng thái có nhiều kết quả rõ ràng và các trường hợp có thể liệt kê đầy đủ. Ví dụ Java 17:
+A `switch` on an enum works well when one state maps cleanly to finite outcomes and all cases can be listed exhaustively. Java 17 example:
 
 ```java
 import java.util.Optional;
@@ -724,164 +725,164 @@ Optional<Decision> paymentDecision(PaymentStatus status) {
 }
 ```
 
-Đoạn này chỉ minh họa switch expression exhaustive. Trong hệ thống thật, `AUTHORIZED` không nhất thiết đồng nghĩa giao tiêu chuẩn; nó chỉ có nghĩa chưa cần quyết định dựa trên payment status. Nếu cần biểu diễn “chưa có quyết định”, hãy dùng kiểu kết quả riêng như `Optional<Decision>` hoặc tách bước phân loại thành một enum nội bộ. Không để null trở thành trạng thái ngầm khó hiểu.
+This snippet illustrates an exhaustive switch expression. In a real system, `AUTHORIZED` does not necessarily mean standard shipping; it merely means payment status does not force an early decision. To represent "no decision yet," use an explicit result type such as `Optional<Decision>` or an internal classification enum. Never use `null` as an implicit, cryptic state.
 
-### 12.2. Khi nào tách thành nhiều bước?
+### 12.2. When to Split Into Multiple Steps
 
-Nếu một phương thức vừa xác thực dữ liệu, vừa đọc database, vừa quyết định chính sách và ghi kết quả, tách các bước theo ranh giới trách nhiệm có thể hữu ích. Tuy nhiên, phải giữ thứ tự và transaction. Không chuyển thao tác ghi ra ngoài transaction chỉ vì muốn method ngắn hơn.
+If one method validates input, queries the database, decides policy, and writes results, splitting steps along responsibility boundaries helps. Still, preserve ordering and transactions. Never move a write outside a transaction merely to shorten a method.
 
-### 12.3. Rule engine là một lựa chọn kiến trúc, không phải thuốc chữa mọi if
+### 12.3. A Rule Engine Is an Architectural Choice, Not a Cure-All for Ifs
 
-Rule engine có thể phù hợp khi business rules thay đổi độc lập, cần cấu hình/versioning, audit và giải thích quyết định. Với một tập điều kiện nhỏ, ổn định và được version cùng code, Java thuần thường dễ kiểm thử và vận hành hơn.
+A rule engine can fit when business rules change independently, require external configuration/versioning, auditing, and decision explanations. For a small, stable set of conditions versioned with the codebase, plain Java is usually easier to test and operate.
 
-## 13. Những sai lầm thường gặp khi giảm độ phức tạp
+## 13. Common Mistakes When Reducing Complexity
 
-| Sai lầm | Vì sao gây hại | Cách cải thiện |
+| Mistake | Why It Hurts | Better Approach |
 | --- | --- | --- |
-| Chỉ xóa `else` mà không ghi thứ tự ưu tiên | Có thể đổi kết quả khi nhiều điều kiện cùng đúng | Lập decision table và test precedence |
-| Đưa guard clause lên đầu theo cảm tính | Điều kiện ưu tiên thấp có thể che điều kiện quan trọng | Xác nhận thứ tự với chủ nghiệp vụ |
-| Gộp nhiều điều kiện thành một Boolean dài | Che mất lý do và tương tác của từng điều kiện | Đặt tên predicate theo quy tắc |
-| Tách mọi `if` thành method riêng | Tăng điểm nhảy, khó theo dõi | Chỉ tách điều kiện có ý nghĩa |
-| Dùng `switch` lồng nhau cho mọi chiều | Vẫn tạo tổ hợp và nesting lớn | Tách rule theo trách nhiệm hoặc dùng bảng |
-| Thêm Strategy cho một biến thể | Tăng class và wiring không cần thiết | Dùng enum/switch rõ khi phù hợp |
-| Chuyển nhánh thành cấu hình không kiểm soát | Lỗi chính sách khó review và version | Version hóa, validate và test cấu hình |
-| Dùng default cho trạng thái chưa biết | Trạng thái mới có thể bị xử lý như bình thường | Mô hình hóa UNKNOWN/PENDING tường minh |
-| Chỉ test từng nhánh riêng lẻ | Bỏ sót tương tác và thứ tự ưu tiên | Test các tổ hợp có ý nghĩa |
-| Tối ưu cyclomatic score | Có thể chỉ chuyển complexity sang helper | Đánh giá khả năng đọc và tổng rủi ro |
-| Dùng side effect trong predicate | Số lần/thứ tự gọi có thể thay đổi | Predicate thuần, hành động tách riêng |
-| Return sớm khi đang giữ tài nguyên | Bỏ qua cleanup hoặc commit cần thiết | try-with-resources/finally/transaction |
-| Trộn refactor với đổi nghiệp vụ | Khó biết test fail do cấu trúc hay quy tắc mới | Tách thay đổi hành vi và cấu trúc |
-| Viết test expected bằng chính hàm đang test | Test luôn xác nhận kết quả của chính implementation | Expected độc lập từ hợp đồng |
+| Removing `else` without recording precedence | Can alter outcomes when multiple conditions match | Build a decision table and test precedence |
+| Reordering guard clauses by intuition | Lower-priority checks may shadow critical ones | Confirm order with business owner |
+| Combining checks into one giant Boolean expression | Hides individual condition rationale and interactions | Name predicates after rules |
+| Extracting every `if` into its own method | Increases indirection, harder to trace | Extract only meaningful conditions |
+| Nesting `switch` across every dimension | Preserves combinatorial nesting | Split rules by responsibility or use a table |
+| Adding Strategy for a single variant | Adds unnecessary classes and wiring | Use clean enums/switches where appropriate |
+| Moving branches into unvalidated config | Policy bugs hard to review and version | Version, validate, and test configuration |
+| Using `default` for unknown states | New states may silently follow happy path | Model `UNKNOWN`/`PENDING` explicitly |
+| Testing only isolated branches | Misses interactions and precedence | Test meaningful combinations |
+| Chasing cyclomatic complexity scores | May just push complexity into helpers | Evaluate readability and overall risk |
+| Putting side effects in predicates | Call counts and order can shift | Keep predicates pure; separate actions |
+| Returning early while holding resources | Skips required cleanup or commits | Use `try-with-resources`/`finally`/transactions |
+| Mixing refactoring with business changes | Hard to tell if test failures mean regression or new rules | Separate behavioral and structural changes |
+| Computing test expecteds via the tested function | Tests always agree with the implementation | Use independent oracles from the contract |
 
-### 13.1. Tránh biểu thức Boolean phủ định kép
+### 13.1. Avoid Double-Negated Boolean Expressions
 
-Điều kiện như `if (!(!eligible || suspended))` khó đọc hơn cách diễn đạt trực tiếp. Nếu điều kiện có ý nghĩa nghiệp vụ, hãy đặt tên predicate hoặc viết lại biểu thức theo mệnh đề tích cực khi tương đương.
+Conditions like `if (!(!eligible || suspended))` are harder to read than direct phrasing. If a condition carries business meaning, name a predicate or rewrite it positively when logically equivalent.
 
-### 13.2. Đừng biến một phương thức thành danh sách return không có cấu trúc
+### 13.2. Do Not Turn a Method Into an Unstructured List of Returns
 
-Guard clauses giúp các trường hợp kết thúc sớm rõ ràng, nhưng nếu phương thức có 25 return nằm rải rác và không có nhóm ý nghĩa, người đọc vẫn khó theo dõi. Khi đó, hãy xem xét decision table, tách policy hoặc trả về kiểu kết quả mô tả trạng thái.
+Guard clauses clarify early exits, yet 25 scattered returns without logical grouping are still hard to follow. In those cases, consider a decision table, extracted policies, or returning a status-describing result type.
 
-## 14. Quy trình thực hành từng bước
+## 14. Step-by-Step Practice Process
 
-Một quy trình có thể áp dụng cho đoạn code hiện hữu:
+A workflow applicable to existing code:
 
-1. **Chọn một phương thức cụ thể:** xác định đầu vào, đầu ra và caller.
-2. **Viết hợp đồng bằng lời:** liệt kê trạng thái, trường hợp biên và thứ tự ưu tiên.
-3. **Tạo decision table:** một hàng cho mỗi kết quả hoặc rule ưu tiên.
-4. **Bổ sung test hiện trạng:** ghi nhận hành vi cần giữ và tách riêng bug đã biết.
-5. **Xác định nhánh kết thúc sớm:** validation, từ chối, chờ hoặc chuyển review.
-6. **Chuyển thành guard clauses:** giữ nguyên thứ tự đã xác nhận.
-7. **Đặt tên predicate:** chỉ trích xuất điều kiện có ý nghĩa.
-8. **Tách policy khi có lý do thay đổi độc lập:** tránh tạo abstraction thừa.
-9. **Viết test tương tác:** kiểm tra các điều kiện cùng đúng và nhánh có ưu tiên.
-10. **So sánh trước/sau:** kết quả, exception, side effect và số nơi cần hiểu.
-11. **Review diff:** bảo đảm không đổi hợp đồng ngoài mục tiêu.
-12. **Đo lại nếu cần:** dùng complexity metric như tín hiệu phụ, đồng thời xem thời gian review và lỗi hồi quy.
+1. **Pick a specific method:** identify inputs, outputs, and callers.
+2. **Write the contract in prose:** list states, boundaries, and precedence.
+3. **Create a decision table:** one row per outcome or precedence rule.
+4. **Add baseline tests:** capture behavior to keep and isolate known bugs.
+5. **Identify early exits:** validation, rejections, waits, or review routing.
+6. **Convert to guard clauses:** preserve confirmed order.
+7. **Name predicates:** extract only meaningful conditions.
+8. **Extract policies when reasons to change are independent:** avoid unnecessary abstractions.
+9. **Write interaction tests:** verify co-occurring conditions and precedence branches.
+10. **Compare before and after:** outputs, exceptions, side effects, and mental jumps.
+11. **Review the diff:** confirm no unintended contract changes.
+12. **Re-measure if needed:** use complexity metrics as secondary signals alongside review time and regression rates.
 
 ```mermaid
 flowchart TD
-    A[Chọn đoạn code nhiều nhánh] --> B[Viết hợp đồng và thứ tự ưu tiên]
-    B --> C[Lập decision table]
-    C --> D[Thêm test cho kết quả và tương tác]
-    D --> E[Chuyển các trường hợp kết thúc thành guard clauses]
-    E --> F[Trích xuất predicate hoặc policy có ý nghĩa]
-    F --> G[Chạy test và review side effects]
-    G --> H{Hành vi được giữ và luồng dễ hiểu hơn?}
-    H -->|Không| I[Điều tra thứ tự, test và ranh giới]
+    A[Select multi-branch code] --> B[Write contract and precedence]
+    B --> C[Build decision table]
+    C --> D[Add outcome and interaction tests]
+    D --> E[Convert early exits to guard clauses]
+    E --> F[Extract meaningful predicates or policies]
+    F --> G[Run tests and review side effects]
+    G --> H{Behavior preserved and flow clearer?}
+    H -->|No| I[Inspect order, tests, and boundaries]
     I --> E
-    H -->|Có| J[Hoàn tất thay đổi và ghi giới hạn còn lại]
+    H -->|Yes| J[Finish change and document remaining limits]
 ```
 
-### 14.1. Chia thay đổi để dễ review
+### 14.1. Split Changes for Easier Review
 
-Nếu cùng lúc đổi cấu trúc, sửa bug và thay chính sách, hãy tách commit hoặc pull request theo khả năng. Một trình tự thường dễ kiểm chứng là:
+When changing structure, fixing a bug, and updating policy at the same time, separate commits or pull requests where feasible. A clean, verifiable sequence is:
 
-- Thêm test mô tả hợp đồng đúng.
-- Sửa bug nếu có.
-- Refactor cấu trúc giữ nguyên hành vi đã được xác nhận.
-- Thêm policy mới trong một thay đổi nghiệp vụ riêng.
+- Add tests describing the right contract.
+- Fix any bug.
+- Refactor structure while preserving confirmed behavior.
+- Add new policy rules in a separate business change.
 
-### 14.2. Không cần chạy mọi loại test cho mọi refactor
+### 14.2. Do Not Run Every Test Type for Every Refactor
 
-Một hàm thuần có thể cần unit tests và compile. Một nhánh liên quan database transaction cần integration tests. Một quyết định quyền truy cập cần test security và caller. Chọn tầng test theo rủi ro, không chạy nhiều test không liên quan chỉ để làm pipeline dài.
+A pure function may only need unit tests and compilation. A branch touching database transactions needs integration tests. An access-control change needs security and caller tests. Choose test layers by risk rather than bloating pipelines with unrelated checks.
 
-## 15. Checklist review
+## 15. Review Checklist
 
-Khi review một thay đổi giảm độ phức tạp, hãy hỏi:
+When reviewing a complexity-reduction change, ask:
 
-1. Mục tiêu cụ thể là giảm nesting, trùng lặp, công hiểu hay nguy cơ sai?
-2. Hợp đồng và thứ tự ưu tiên đã được xác nhận chưa?
-3. Có trường hợp nào nhiều điều kiện cùng đúng không?
-4. Guard clauses có giữ đúng thứ tự và kết quả không?
-5. Predicate mới có tên diễn đạt đúng quy tắc không?
-6. Có side effect trong điều kiện hoặc helper không?
-7. Mọi đường thoát có giữ cleanup và transaction không?
-8. Trạng thái UNKNOWN/NULL có được mô hình hóa tường minh không?
-9. Decision table có khớp với implementation và test không?
-10. Test có expected độc lập và kiểm tra biên không?
-11. Các tương tác quan trọng có test precedence không?
-12. Có test nào khóa chặt helper/private implementation không cần thiết?
-13. Có tạo Strategy, factory hoặc rule engine quá sớm không?
-14. Cyclomatic/cognitive metric được diễn giải đúng giới hạn không?
-15. Có trộn bug fix hoặc thay đổi nghiệp vụ với refactor không?
-16. Caller, API và dữ liệu hiện hữu có bị ảnh hưởng không?
-17. Sau thay đổi, người đọc có hiểu luồng chính nhanh hơn không?
+1. Is the specific goal reducing nesting, duplication, mental load, or bug risk?
+2. Have the contract and precedence order been confirmed?
+3. Can multiple conditions be true at the same time?
+4. Do guard clauses preserve the right order and outcomes?
+5. Do new predicate names accurately state the rule?
+6. Are there side effects inside conditions or helpers?
+7. Do all exit paths preserve cleanup and transactions?
+8. Are `UNKNOWN`/`NULL` states modeled explicitly?
+9. Does the decision table match both implementation and tests?
+10. Do tests use independent expected values and check boundaries?
+11. Do critical interactions have precedence tests?
+12. Do any tests unnecessarily lock down private helpers/implementation details?
+13. Were Strategy, factories, or rule engines introduced prematurely?
+14. Are cyclomatic/cognitive metrics interpreted with their limits in mind?
+15. Are bug fixes or business changes mixed into the refactor?
+16. Are callers, APIs, and existing data affected?
+17. After the change, can readers follow the main flow faster?
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài 1 — Chuyển nhánh lồng nhau thành guard clauses
+### Exercise 1 — Converting Nested Branches Into Guard Clauses
 
-Một phương thức xử lý yêu cầu có các điều kiện: đầu vào sai, tài khoản bị khóa, thanh toán từ chối, thanh toán đang chờ, tồn kho thiếu và giao nhanh. Hãy viết bảng ưu tiên, sau đó chuyển đoạn code lồng nhau thành guard clauses. Tạo ít nhất hai test chứng minh thứ tự ưu tiên.
+A request handler checks: invalid input, locked account, declined payment, pending payment, insufficient stock, and expedited shipping. Write the precedence table, then flatten the nested code into guard clauses. Write at least two tests proving precedence order.
 
-### Bài 2 — Phát hiện điều kiện trùng lặp
+### Exercise 2 — Catching Duplicated Conditions
 
-Hai nhánh đều kiểm tra khách VIP và tổng tiền, nhưng một nơi dùng `>= 50000`, nhánh còn lại dùng `> 50000`. Hãy xác minh quy tắc đúng, tạo test dưới/bằng/trên ngưỡng và trích xuất predicate có tên rõ.
+Two branches both check VIP status and order total, yet one uses `>= 50000` and the other uses `> 50000`. Confirm the right rule, create below/at/above boundary tests, and extract a clearly named predicate.
 
-### Bài 3 — Chọn giữa switch và Strategy
+### Exercise 3 — Choosing Between Switch and Strategy
 
-Một hệ thống có ba cách tính phí giao hàng, mỗi cách có thuật toán và dữ liệu riêng, được chọn theo loại hợp đồng khách hàng. Hãy quyết định dùng switch hay Strategy. Nêu lý do, cách kiểm thử từng biến thể và cách thêm loại mới mà không tạo phụ thuộc vòng.
+A system has three shipping-fee calculations, each with distinct algorithms and data, selected by customer contract type. Decide between `switch` and Strategy. Explain your reasoning, how to test each variant, and how to add a new type without circular dependencies.
 
-### Bài 4 — Nhiều điều kiện kết hợp
+### Exercise 4 — Multiple Combined Conditions
 
-Một quyết định quyền truy cập phụ thuộc vai trò, trạng thái tài khoản, tenant và loại tài nguyên. Hãy lập decision table, phân biệt trạng thái loại trừ và kết hợp, chọn các test tương tác quan trọng và giải thích vì sao branch coverage riêng lẻ chưa đủ.
+An access-control decision depends on role, account status, tenant, and resource type. Build a decision table, distinguish exclusive from combinable states, pick key interaction tests, and explain why branch coverage alone is insufficient.
 
-### Bài 5 — Default branch che trạng thái mới
+### Exercise 5 — Default Branch Masking a New State
 
-Một enum được thêm `PAYMENT_UNKNOWN`, nhưng code mặc định mọi trạng thái chưa biết sang `APPROVED`. Hãy xác định rủi ro, thay đổi kiểu kết quả hoặc nhánh mặc định, và viết test bảo đảm trạng thái chưa xác định không được xem là thành công.
+An enum adds `PAYMENT_UNKNOWN`, yet the code defaults all unknown states to `APPROVED`. Identify the risk, change the result type or default branch, and write tests ensuring unknown states are not treated as approved.
 
-### Bài 6 — Guard clause bỏ qua cleanup
+### Exercise 6 — Guard Clause Skipping Cleanup
 
-Một phương thức mở file, lấy lock rồi có nhiều return sớm khi validation thất bại. Hãy xác định các đường thoát có thể làm rò tài nguyên, viết lại bằng try-with-resources/finally và thiết kế test xác nhận cleanup.
+A method opens a file, acquires a lock, and has several early returns when validation fails. Identify exit paths that leak resources, rewrite using `try-with-resources`/`finally`, and design tests confirming cleanup.
 
-### Bài 7 — Độ phức tạp giảm trên dashboard nhưng code khó đọc hơn
+### Exercise 7 — Dashboard Complexity Drops While Readability Worsens
 
-Một nhóm tách 15 helper, mỗi helper có một điều kiện, khiến complexity của method chính giảm nhưng người review phải mở nhiều file. Hãy đánh giá lợi ích thực, gộp những helper không có ý nghĩa và đề xuất tiêu chí review thay cho một con số duy nhất.
+A team extracts 15 helpers, each holding a single condition, lowering the main method's complexity score while forcing reviewers across multiple files. Evaluate the real benefit, inline meaningless helpers, and propose review criteria beyond a single metric.
 
-### Bài 8 — Thay đổi thứ tự ưu tiên
+### Exercise 8 — Changing Precedence Order
 
-Một đoạn code cũ xử lý fraud block trước payment pending. Một PR chuyển payment pending lên trước để “tránh từ chối nhầm”. Hãy xác định đây là refactor hay thay đổi nghiệp vụ, viết test cho tổ hợp cả hai trạng thái và nêu người cần xác nhận quyết định.
+Legacy code processes fraud block before pending payment. A PR moves pending payment ahead to "avoid false rejections." Determine whether this is a refactor or a business change, write a test for both states occurring together, and identify who must approve the decision.
 
-### Bài 9 — Tách predicate có side effect
+### Exercise 9 — Extracting a Predicate With Side Effects
 
-Một điều kiện gọi `reserveStock()` rồi kiểm tra kết quả trong biểu thức Boolean. Người sửa tách nó thành `hasStock()` nhưng vô tình gọi hai lần. Hãy phân tích thay đổi số lần side effect, đổi thiết kế thành query/command rõ ràng và viết test xác nhận chỉ reserve một lần.
+A condition calls `reserveStock()` and inspects the result in a Boolean expression. A maintainer extracts `hasStock()` and accidentally invokes it twice. Analyze the change in side-effect count, redesign into explicit query/command separation, and write tests confirming stock is reserved only once.
 
-### Bài 10 — Tối ưu test cho nhiều tổ hợp
+### Exercise 10 — Optimizing Tests Across Many Combinations
 
-Một phương thức có 5 enum và 3 Boolean, tạo ra rất nhiều tổ hợp. Hãy xác định tổ hợp không hợp lệ, dùng pairwise cho các tương tác thông thường, bổ sung test cho rủi ro cao và giải thích giới hạn của chiến lược giảm số test.
+A method has 5 enums and 3 Booleans, producing a huge number of combinations. Identify invalid combinations, use pairwise testing for ordinary interactions, add dedicated tests for high-risk cases, and explain the limits of test-reduction strategies.
 
-Với mỗi bài, hãy trình bày **hợp đồng → điều kiện và thứ tự → cấu trúc refactor → test cần có → rủi ro còn lại**.
+For each exercise, present: **contract → conditions & order → refactored structure → required tests → remaining risks**.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Giảm độ phức tạp là làm luồng quyết định dễ hiểu và kiểm chứng hơn**, không phải xóa mọi nhánh hoặc đạt một ngưỡng metric.
-- **Thứ tự ưu tiên là một phần của nghiệp vụ.** Trước khi chuyển nhánh, hãy viết rõ trường hợp nào thắng khi nhiều điều kiện cùng đúng.
-- **Guard clauses giảm nesting**, nhưng không nhất thiết giảm cyclomatic complexity hoặc số đường đi độc lập.
-- **Extract predicate khi điều kiện có ý nghĩa.** Tên phải mô tả đúng mệnh đề và không che giấu side effect.
-- **Tách policy theo lý do thay đổi.** Không tạo Strategy, factory hoặc rule engine nếu một switch/hàm thuần đã đủ rõ.
-- **Decision table giúp nhìn toàn bộ rule.** Nó cần được đồng bộ với code và test để không trở thành tài liệu lỗi thời.
-- **Test cả giá trị biên lẫn tương tác.** Branch coverage không chứng minh các tổ hợp ưu tiên đã đúng; pairwise cũng không bắt mọi lỗi nhiều chiều.
-- **Bảo vệ cleanup, transaction và side effect.** Return sớm không được làm thay đổi thứ tự ghi dữ liệu hoặc giải phóng tài nguyên.
-- **Tách refactor khỏi sửa bug và đổi nghiệp vụ.** Bằng chứng phải cho biết thay đổi nào giữ hành vi và thay đổi nào có chủ đích đổi kết quả.
-- **Đánh giá bằng khả năng hiểu và sửa.** Metric hỗ trợ review; tiêu chí cuối là người tiếp theo có thể dự đoán và kiểm chứng hành vi dễ dàng hơn.
+- **Reducing complexity means making decision flow easier to understand and verify**, not deleting every branch or hitting a metric target.
+- **Precedence is part of business logic.** Before moving branches, write down which condition wins when multiple match.
+- **Guard clauses reduce nesting**, though not necessarily cyclomatic complexity or independent path count.
+- **Extract predicates when conditions carry meaning.** Names must reflect the proposition and never hide side effects.
+- **Split policies by reason to change.** Avoid Strategy, factories, or rule engines when a clear switch or pure function suffices.
+- **Decision tables expose the full rule set.** Keep them synchronized with code and tests so they never become stale documentation.
+- **Test both boundaries and interactions.** Branch coverage does not prove precedence combinations; pairwise does not catch every multi-factor bug.
+- **Protect cleanup, transactions, and side effects.** Early returns must never alter write ordering or skip resource release.
+- **Separate refactoring from bug fixes and business changes.** Evidence must show which changes preserve behavior and which intentionally alter results.
+- **Judge by readability and modifiability.** Metrics assist reviews; the ultimate test is whether the next developer can predict and verify behavior effortlessly.
 
-Một đoạn xử lý nhiều nhánh trở nên dễ thay đổi khi **quy tắc được gọi tên, thứ tự được xác nhận, các trường hợp quan trọng có test và cấu trúc code cho thấy rõ đường đi**. Khi đó, người phát triển có thể bổ sung một điều kiện mới mà không phải lần theo một mê cung lồng nhau hoặc đoán xem nhánh nào sẽ thắng.
+Multi-branch logic becomes easy to change when **rules are named, ordering is confirmed, key cases have tests, and code structure makes paths obvious**. Developers can then add a new condition without navigating a nested maze or guessing which branch wins.

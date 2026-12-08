@@ -1,12 +1,12 @@
-# Nhiều bên đăng ký và việc phát sinh lặp lại tác vụ bên ngoài
+# Multiple Subscribers and Repeated Execution of External Operations
 
-## Vì sao nhiều subscription có thể tạo ra nhiều tác vụ?
+## Why Can Multiple Subscriptions Trigger Multiple Operations?
 
-Trong Reactor, `Mono` và `Flux` mô tả một nguồn dữ liệu cùng các bước xử lý. Khi một bên gọi `subscribe`, publisher thiết lập một subscription và pipeline bắt đầu thực thi theo hợp đồng Reactive Streams. Nếu cùng một publisher được nhiều subscriber đăng ký, nguồn có thể được thực thi nhiều lần.
+In Reactor, `Mono` and `Flux` describe a data source along with its processing steps. When a party calls `subscribe`, the publisher establishes a subscription and the pipeline begins executing according to the Reactive Streams contract. If the same publisher is subscribed to by multiple subscribers, the source may execute multiple times.
 
-Điều này đặc biệt quan trọng khi nguồn đại diện cho một tác vụ bên ngoài: truy vấn cơ sở dữ liệu, gọi HTTP, đọc file, gửi thông báo hoặc tạo giao dịch. Một pipeline có thể trông như một biến dùng chung trong Java, nhưng việc dùng chung tham chiếu publisher không đồng nghĩa với việc dùng chung một lần thực thi.
+This is especially important when the source represents an external operation: querying a database, making an HTTP call, reading a file, sending a notification, or creating a transaction. A pipeline may look like a shared variable in Java, but sharing a publisher reference does not mean sharing a single execution.
 
-Ví dụ:
+Example:
 
 ```java
 Mono<Product> product = Mono.defer(() -> productClient.findById(productId));
@@ -15,15 +15,15 @@ product.subscribe(this::showProduct);
 product.subscribe(this::writeAuditLog);
 ```
 
-Với nguồn cold như `Mono.defer`, mỗi lần đăng ký gọi lại supplier và tạo một lần thực thi mới. Đoạn mã trên có thể gửi hai request đến dịch vụ sản phẩm: một lần cho giao diện và một lần cho audit. Nếu lời gọi bên ngoài tốn chi phí, có side effect hoặc trả về dữ liệu thay đổi theo thời gian, việc lặp lại có thể gây tải thừa hoặc tạo kết quả không nhất quán.
+With a cold source like `Mono.defer`, each subscription re-invokes the supplier and creates a new execution. The snippet above can send two requests to the product service: once for the UI and once for auditing. If the external call is costly, has side effects, or returns data that changes over time, repeating it can cause unnecessary load or produce inconsistent results.
 
-Để hiểu hành vi này, cần phân biệt **publisher** với **subscription**. Publisher mô tả cách tạo và chuyển dữ liệu; subscription là một lần tham gia cụ thể vào luồng dữ liệu, có demand và trạng thái hủy riêng.
+To understand this behavior, distinguish **publisher** from **subscription**. A publisher describes how to produce and deliver data; a subscription is a specific participation in the data stream, with its own demand and cancellation state.
 
-## Nguồn cold: mỗi subscriber thường có một lần chạy riêng
+## Cold Sources: Each Subscriber Usually Has Its Own Run
 
-Nguồn cold chỉ bắt đầu tạo hoặc phát dữ liệu khi có subscription. Mỗi subscriber thường nhận một lần thực thi độc lập, bắt đầu từ đầu nguồn. Các nguồn thường gặp như `Mono.fromCallable`, `Mono.defer`, `Flux.defer`, `Flux.fromIterable` và `Flux.range` có hành vi cold.
+A cold source starts producing or emitting data only when there is a subscription. Each subscriber usually receives an independent execution, starting from the beginning of the source. Common sources such as `Mono.fromCallable`, `Mono.defer`, `Flux.defer`, `Flux.fromIterable`, and `Flux.range` exhibit cold behavior.
 
-`fromCallable` trì hoãn lời gọi hàm đến khi có subscription, nhưng không tự chia sẻ kết quả giữa các subscriber:
+`fromCallable` defers the function call until subscription, but does not automatically share the result across subscribers:
 
 ```java
 Mono<Account> account = Mono.fromCallable(
@@ -34,19 +34,19 @@ account.subscribe(this::updateScreen);
 account.subscribe(this::recordUsage);
 ```
 
-Nếu cả hai subscriber đăng ký, `loadAccount` có thể được gọi hai lần. Đây là đặc tính hữu ích khi mỗi subscriber cần một lần đọc độc lập, nhưng cần được nhận diện khi nguồn chứa side effect hoặc lời gọi I/O đắt đỏ.
+If both subscribers subscribe, `loadAccount` can be called twice. This is a useful property when each subscriber needs an independent read, but must be recognized when the source contains side effects or expensive I/O calls.
 
-`defer` cũng tạo nguồn theo từng subscription. Nó hữu ích khi cần đọc trạng thái mới hoặc xây dựng publisher phụ thuộc vào thời điểm đăng ký:
+`defer` also creates a source per subscription. It is useful when fresh state must be read or a publisher built based on subscription timing:
 
 ```java
 Mono<Quote> quote = Mono.defer(() -> pricingClient.fetchQuote(symbol));
 ```
 
-Mỗi subscriber gọi `fetchQuote` tại thời điểm đăng ký của mình. Nếu muốn các subscriber cùng nhận một kết quả của một lần gọi, cần chọn cơ chế chia sẻ hoặc lưu đệm phù hợp.
+Each subscriber calls `fetchQuote` at its own subscription time. If multiple subscribers should receive one result from a single call, choose an appropriate sharing or caching mechanism.
 
-### `just` và `defer` có thời điểm đánh giá khác nhau
+### `just` and `defer` Have Different Evaluation Times
 
-`Mono.just(value)` giữ lại giá trị đã được tính tại thời điểm tạo publisher. Biểu thức dùng để tạo `value` được Java đánh giá ngay lúc đó:
+`Mono.just(value)` retains a value computed when the publisher is created. The expression producing `value` is evaluated by Java right at that moment:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -54,9 +54,9 @@ import reactor.core.publisher.Mono;
 Mono<Config> captured = Mono.just(configService.load());
 ```
 
-Trong ví dụ này, `configService.load()` được gọi một lần khi dòng lệnh được thực thi. Các subscriber sau đó nhận cùng giá trị đã giữ lại trong `Mono`; đây không phải là chia sẻ một tác vụ I/O lazy mà là giữ một kết quả đã được tính trước.
+In this example, `configService.load()` is called once when the statement executes. Subsequent subscribers receive the same value retained in the `Mono`; this is not sharing a lazy I/O operation, but holding a precomputed result.
 
-Nếu cần trì hoãn và tạo publisher riêng cho mỗi subscriber, dùng `defer`:
+If you need to defer and create a separate publisher per subscriber, use `defer`:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -66,13 +66,13 @@ Mono<Config> freshPerSubscription = Mono.defer(
 );
 ```
 
-Mỗi subscription tạo publisher mới và gọi hàm tải cấu hình khi có nhu cầu. Vì vậy, việc chọn `just`, `fromCallable` hay `defer` ảnh hưởng trực tiếp đến thời điểm và số lần tác vụ được thực thi.
+Each subscription creates a new publisher and invokes the config-loading function on demand. Thus, choosing `just`, `fromCallable`, or `defer` directly determines when and how many times the operation executes.
 
-## Nhiều nhánh trong một pipeline và nhiều subscription độc lập
+## Multiple Branches in One Pipeline vs. Multiple Independent Subscriptions
 
-Không phải cứ có nhiều người nhận là nguồn luôn chạy nhiều lần. Nếu các nhánh được kết hợp trong cùng một pipeline, chúng có thể cùng thuộc một subscription. Tuy nhiên, cách ghép nhánh và loại publisher quyết định có bao nhiêu subscription đi ngược về nguồn.
+Having multiple recipients does not automatically mean the source runs multiple times. If branches are combined within the same pipeline, they can share a single subscription. However, how branches are composed and the publisher type determine how many subscriptions travel back to the source.
 
-Ví dụ, gọi `subscribe` hai lần tạo hai subscription độc lập:
+For instance, calling `subscribe` twice creates two independent subscriptions:
 
 ```java
 Flux<Event> events = eventClient.fetchRecentEvents();
@@ -81,7 +81,7 @@ events.subscribe(this::updateDashboard);
 events.subscribe(this::updateSearchIndex);
 ```
 
-Nếu `fetchRecentEvents()` trả về publisher cold, mỗi lần đăng ký có thể gọi dịch vụ một lần. Một cách tổ chức khác là ghép các hành động vào một pipeline duy nhất:
+If `fetchRecentEvents()` returns a cold publisher, each subscription may call the service once. Another way to organize this is to compose actions into a single pipeline:
 
 ```java
 eventClient.fetchRecentEvents()
@@ -90,17 +90,17 @@ eventClient.fetchRecentEvents()
     .subscribe();
 ```
 
-Trong trường hợp này, hai hành động quan sát cùng một tín hiệu trong một subscription. Cách này phù hợp nếu cả hai thao tác thực sự thuộc cùng một luồng xử lý và có thể thực hiện tuần tự trên cùng nhánh. Nếu một nhánh cần xử lý bất đồng bộ độc lập hoặc có chính sách lỗi riêng, hãy cân nhắc tổ chức bằng các toán tử kết hợp publisher, đồng thời xác định rõ thứ tự, concurrency và cách hủy.
+In this case, both actions observe the same signal within a single subscription. This works when both operations genuinely belong to the same processing stream and can execute sequentially on the same branch. If one branch needs independent asynchronous processing or a separate error policy, consider organizing via publisher-combining operators while clearly specifying order, concurrency, and cancellation.
 
-Không nên gọi `subscribe()` bên trong từng tầng service chỉ để kích hoạt công việc phụ. Làm như vậy tách pipeline khỏi caller, khiến caller khó phối hợp kết quả, lỗi và vòng đời. Hãy trả về `Mono` hoặc `Flux` để tầng gọi quyết định cách kết hợp và đăng ký subscription tại ranh giới sở hữu công việc.
+Do not call `subscribe()` inside each service layer just to trigger secondary work. Doing so detaches the pipeline from the caller, making it hard for the caller to coordinate results, errors, and lifecycles. Return `Mono` or `Flux` so the calling layer decides how to compose and subscribes at the boundary owning the work.
 
-## Chia sẻ một lần phát với nhiều subscriber
+## Sharing a Single Emission with Multiple Subscribers
 
-Khi nhiều subscriber cần cùng quan sát một nguồn đang phát, Reactor cung cấp các cơ chế multicast. Thay vì để mỗi subscriber tạo một subscription độc lập đến nguồn cold, một publisher có thể chia sẻ tín hiệu upstream cho nhiều subscriber downstream.
+When multiple subscribers need to observe an emitting source together, Reactor provides multicast mechanisms. Instead of letting each subscriber create an independent subscription to a cold source, one publisher can share upstream signals across multiple downstream subscribers.
 
-### `publish()` và `connect()`
+### `publish()` and `connect()`
 
-`publish()` chuyển một `Flux` thành `ConnectableFlux`. Publisher này chưa bắt đầu phát cho đến khi được kết nối bằng `connect()`. Nhờ đó, ứng dụng có thể đăng ký các subscriber trước rồi mới khởi động nguồn:
+`publish()` turns a `Flux` into a `ConnectableFlux`. This publisher does not begin emitting until connected via `connect()`. As a result, the application can register subscribers first and only then start the source:
 
 ```java
 import java.time.Duration;
@@ -112,19 +112,19 @@ ConnectableFlux<Long> sharedTicks = Flux.interval(Duration.ofMillis(300))
     .take(5)
     .publish();
 
-sharedTicks.subscribe(value -> System.out.println("Màn hình: " + value));
-sharedTicks.subscribe(value -> System.out.println("Giám sát: " + value));
+sharedTicks.subscribe(value -> System.out.println("Screen: " + value));
+sharedTicks.subscribe(value -> System.out.println("Monitor: " + value));
 
 Disposable connection = sharedTicks.connect();
 ```
 
-Hai subscriber được đăng ký trước khi `connect()` được gọi nên cùng nhận các tín hiệu từ một lần chạy của nguồn. `connect()` trả về `Disposable` đại diện cho kết nối upstream; có thể dùng handle này để ngắt kết nối khi thành phần sở hữu luồng không còn cần nó. Với nguồn hữu hạn trong ví dụ, nguồn tự hoàn tất sau năm phần tử.
+Both subscribers are registered before `connect()` is called, so both receive signals from a single run of the source. `connect()` returns a `Disposable` representing the upstream connection; this handle can be used to disconnect when the owning component no longer needs the stream. With the finite source in the example, the source completes on its own after five elements.
 
-`ConnectableFlux` cho phép kiểm soát thời điểm bắt đầu. Nó phù hợp khi cần bảo đảm các bên nhận đã sẵn sàng trước khi nguồn phát dữ liệu, chẳng hạn khi khởi động một luồng sự kiện dùng chung.
+`ConnectableFlux` allows controlling when emission starts. It fits cases where recipients must be guaranteed ready before the source emits data, such as starting a shared event stream.
 
 ### `autoConnect(n)`
 
-`autoConnect(n)` tự kết nối khi có đủ số subscriber tối thiểu. Ví dụ:
+`autoConnect(n)` connects automatically once a minimum number of subscribers are present. Example:
 
 ```java
 import java.time.Duration;
@@ -139,11 +139,11 @@ sharedAfterTwo.subscribe(value -> System.out.println("Consumer A: " + value));
 sharedAfterTwo.subscribe(value -> System.out.println("Consumer B: " + value));
 ```
 
-Nguồn bắt đầu khi subscriber thứ hai đăng ký. Các subscriber tham gia sau thời điểm kết nối không được phát lại những phần tử đã trôi qua; chúng chỉ nhận các tín hiệu từ thời điểm tham gia trở đi. `autoConnect` thích hợp khi kết nối được khởi động một lần và vòng đời nguồn được quản lý ở nơi khác. Với nguồn vô hạn, cần thiết kế rõ cách dừng kết nối; không nên để luồng sống lâu hơn thành phần sở hữu.
+The source starts when the second subscriber subscribes. Subscribers joining after the connection point do not get past elements replayed; they only receive signals from the moment they join onward. `autoConnect` is suitable when a connection is started once and the source lifecycle is managed elsewhere. For unbounded sources, explicitly design how to stop the connection; do not let a stream outlive its owning component.
 
-### `refCount(n)` và `share()`
+### `refCount(n)` and `share()`
 
-`refCount(n)` cũng tự kết nối khi số subscriber đạt ngưỡng, nhưng theo dõi số subscriber đang hoạt động và ngắt kết nối upstream khi số lượng giảm xuống dưới ngưỡng theo chính sách của toán tử. Đây là lựa chọn hữu ích khi vòng đời nguồn nên gắn với nhóm subscriber hiện tại.
+`refCount(n)` also auto-connects when the subscriber count reaches the threshold, but tracks active subscribers and disconnects upstream when the count drops below the threshold according to the operator's policy. This is a useful choice when the source lifecycle should be tied to the current group of subscribers.
 
 ```java
 Flux<Notification> notifications = notificationSource.events()
@@ -151,20 +151,20 @@ Flux<Notification> notifications = notificationSource.events()
     .refCount(1);
 ```
 
-Với ngưỡng `1`, nguồn được kết nối khi subscriber đầu tiên tham gia và bị ngắt khi subscriber cuối cùng hủy. Khi không còn subscriber, một subscriber mới có thể khiến nguồn được đăng ký lại; vì vậy, một lần gọi bên ngoài vẫn có thể lặp lại qua các chu kỳ kết nối khác nhau.
+With a threshold of `1`, the source connects when the first subscriber joins and disconnects when the last subscriber cancels. Once no subscribers remain, a new subscriber can cause the source to be re-subscribed; hence, an external call can still repeat across different connection cycles.
 
-`share()` là cách viết ngắn cho mô hình chia sẻ dựa trên `publish().refCount(1)` trong Reactor. Nó cho phép nhiều subscriber đang tham gia cùng quan sát một lần phát. Tuy nhiên, `share()` không lưu lịch sử để phát lại cho subscriber đến muộn. Nếu subscriber đầu tiên đã nhận một số phần tử trước khi subscriber thứ hai tham gia, subscriber thứ hai không tự động nhận lại các phần tử cũ.
+`share()` is shorthand for the sharing model based on `publish().refCount(1)` in Reactor. It allows multiple active subscribers to observe a single emission together. However, `share()` does not retain history to replay for late subscribers. If the first subscriber has already received several elements before the second subscriber joins, the second subscriber does not automatically receive those earlier elements.
 
-| Cơ chế | Khi bắt đầu nguồn | Khi subscriber rời đi | Subscriber đến muộn |
+| Mechanism | When the source starts | When subscribers leave | Late subscriber |
 |---|---|---|---|
-| `publish().connect()` | Khi gọi `connect()` | Kết nối được quản lý qua `Disposable` trả về từ `connect()` | Nhận các tín hiệu tiếp theo, không tự phát lại lịch sử |
-| `publish().autoConnect(n)` | Khi đủ `n` subscriber | Không tự ngắt chỉ vì số subscriber giảm; cần quản lý vòng đời kết nối | Nhận tín hiệu từ thời điểm tham gia |
-| `publish().refCount(n)` | Khi đạt ngưỡng `n` | Ngắt kết nối khi số subscriber giảm dưới ngưỡng theo chính sách ref-count | Nhận tín hiệu từ thời điểm tham gia |
-| `share()` | Khi subscriber đầu tiên tham gia | Ngắt upstream khi không còn subscriber đang tham gia | Không nhận lại tín hiệu đã phát trước khi tham gia |
+| `publish().connect()` | When `connect()` is called | Connection is managed via the `Disposable` returned by `connect()` | Receives subsequent signals, no automatic history replay |
+| `publish().autoConnect(n)` | When `n` subscribers are present | Does not automatically disconnect just because subscriber count drops; connection lifecycle must be managed | Receives signals from join time |
+| `publish().refCount(n)` | When threshold `n` is reached | Disconnects when subscriber count drops below threshold per ref-count policy | Receives signals from join time |
+| `share()` | When the first subscriber joins | Disconnects upstream when no active subscribers remain | Does not receive signals emitted before joining |
 
-## Chia sẻ kết quả đã có bằng `cache()`
+## Sharing Existing Results with `cache()`
 
-Chia sẻ trực tiếp một luồng đang phát khác với lưu kết quả để subscriber đến sau có thể nhận lại. `cache()` lưu tín hiệu đã phát và phát lại chúng cho subscriber mới. Với `Mono`, cơ chế này thường phù hợp để chia sẻ kết quả của một phép tính hoặc lời gọi bên ngoài:
+Directly sharing a live emitting stream differs from storing results so later subscribers can receive them again. `cache()` stores emitted signals and replays them to new subscribers. With `Mono`, this mechanism is often suitable for sharing the result of a computation or external call:
 
 ```java
 import java.time.Duration;
@@ -178,11 +178,11 @@ rate.subscribe(this::updateHeader);
 rate.subscribe(this::calculateTotal);
 ```
 
-Hai subscriber dùng chung kết quả được tạo bởi một lần subscription nguồn trong khoảng cache còn hiệu lực. Subscriber đến sau trong khoảng thời gian đó nhận lại tín hiệu đã cache mà không kích hoạt request mới. Khi TTL hết, một subscription tiếp theo có thể khởi tạo lần tải mới.
+Both subscribers share the result produced by a single source subscription while the cache remains valid. Later subscribers within that window receive the cached signal without triggering a new request. Once the TTL expires, a subsequent subscription can initiate a fresh load.
 
-Cache có thể giữ tín hiệu kết thúc, bao gồm giá trị, hoàn tất rỗng hoặc lỗi. Vì vậy, nếu một lần gọi thất bại, lỗi đó cũng có thể được phát lại cho các subscriber tiếp theo trong thời gian cache. Cần quyết định rõ có muốn cache lỗi hay muốn thử lại bằng cách đặt toán tử retry và cache đúng thứ tự.
+Cache can hold terminal signals, including a value, empty completion, or error. Therefore, if a call fails, that error may also be replayed to subsequent subscribers during the cache duration. Decide clearly whether to cache errors or retry by placing retry and cache operators in the right order.
 
-Ví dụ về thứ tự:
+Example of ordering:
 
 ```java
 Mono<Data> retryThenCache = source
@@ -194,41 +194,41 @@ Mono<Data> cacheThenRetry = source
     .retry(2);
 ```
 
-Ở cách thứ nhất, nguồn có cơ hội được đăng ký lại tối đa theo chính sách retry trước khi tín hiệu cuối cùng được cache. Ở cách thứ hai, `retry` đăng ký lại vào publisher cache; nếu cache đã lưu lỗi, nó có thể phát lại chính lỗi đó mà không chạy lại nguồn. Vị trí toán tử vì thế ảnh hưởng đến việc tác vụ bên ngoài có được thực hiện lại hay không.
+In the first approach, the source gets a chance to be re-subscribed up to the retry policy before the final signal is cached. In the second approach, `retry` re-subscribes to the cached publisher; if the cache has stored an error, it may replay that same error without re-running the source. Operator ordering therefore determines whether the external operation is re-executed.
 
-Với `Flux`, `cache()` có thể lưu nhiều phần tử đã phát để phát lại cho subscriber mới. Nếu nguồn là luồng dài hạn hoặc vô hạn, lưu toàn bộ lịch sử có thể làm bộ nhớ tăng liên tục. Hãy cân nhắc giới hạn số phần tử lưu, TTL hoặc chiến lược chia sẻ không lưu lịch sử như `share()`. Cache cũng cần được đặt trong đúng phạm vi dữ liệu: kết quả phụ thuộc người dùng, tenant, quyền truy cập hoặc tham số request không nên bị chia sẻ qua một cache toàn cục thiếu khóa phân vùng phù hợp.
+With `Flux`, `cache()` can retain many emitted elements to replay to new subscribers. If the source is long-lived or unbounded, storing the full history can cause unbounded memory growth. Consider bounding the number of stored elements, setting a TTL, or using a non-caching sharing strategy like `share()`. Caches must also be scoped to the right data boundary: results dependent on user, tenant, permissions, or request parameters must not be shared through a global cache lacking proper partition keys.
 
-## Chọn giữa chia sẻ và chạy lại
+## Choosing Between Sharing and Re-Running
 
-Không phải nguồn nào cũng nên chia sẻ. Nếu mỗi subscriber cần dữ liệu mới nhất tại thời điểm đăng ký, nguồn cold và subscription độc lập là lựa chọn đúng. Nếu nhiều bên cần quan sát cùng một sự kiện đang phát, `share` hoặc `publish` có thể phù hợp. Nếu nhiều bên cần cùng một kết quả đã tính và subscriber đến muộn cần nhận lại kết quả đó, `cache` có thể phù hợp.
+Not every source should be shared. If each subscriber needs the latest data at subscription time, a cold source with independent subscriptions is the right choice. If multiple parties need to observe the same ongoing event stream, `share` or `publish` may fit. If multiple parties need the same computed result and late subscribers must receive that result again, `cache` may fit.
 
-| Nhu cầu | Cách tiếp cận thường dùng | Điều cần cân nhắc |
+| Requirement | Common approach | Considerations |
 |---|---|---|
-| Mỗi subscriber cần lần đọc độc lập | Giữ nguồn cold (`defer`, `fromCallable`) | Số lần gọi dịch vụ tăng theo số subscription |
-| Nhiều subscriber cùng nghe một luồng sự kiện trực tiếp | `share()` hoặc `publish().refCount(...)` | Subscriber đến muộn bỏ lỡ tín hiệu đã phát |
-| Cần chờ đủ subscriber trước khi bắt đầu | `publish().autoConnect(n)` hoặc `refCount(n)` | Chọn chính sách ngắt kết nối và quản lý nguồn dài hạn |
-| Nhiều subscriber cần cùng một kết quả đã hoàn tất | `Mono.cache(...)` | Xác định TTL, cache lỗi và phạm vi dữ liệu |
-| Cần phát lại một phần lịch sử | `replay(...)` hoặc cache có giới hạn phù hợp | Giới hạn bộ nhớ và thời gian giữ lịch sử |
-| Tác vụ có side effect không được phép chạy trùng | Thiết kế idempotency và cơ chế điều phối ở tầng nghiệp vụ | Chia sẻ publisher không bảo đảm exactly-once trên toàn hệ thống |
+| Each subscriber needs an independent read | Keep source cold (`defer`, `fromCallable`) | Number of service calls grows with subscription count |
+| Multiple subscribers listen to one live event stream | `share()` or `publish().refCount(...)` | Late subscribers miss already-emitted signals |
+| Need to wait for enough subscribers before starting | `publish().autoConnect(n)` or `refCount(n)` | Choose disconnection policy and manage long-lived sources |
+| Multiple subscribers need the same completed result | `Mono.cache(...)` | Define TTL, error caching, and data scope |
+| Need to replay part of history | `replay(...)` or appropriately bounded cache | Bound memory and history retention duration |
+| Operation with side effects must not run twice | Design idempotency and coordination at the business layer | Publisher sharing does not guarantee system-wide exactly-once execution |
 
-## Chia sẻ publisher không bảo đảm tác vụ bên ngoài chỉ xảy ra đúng một lần
+## Publisher Sharing Does Not Guarantee External Operations Happen Exactly Once
 
-Các cơ chế `share`, `refCount` và `cache` điều khiển subscription trong phạm vi một publisher và một tiến trình đang chạy. Chúng không phải cơ chế giao dịch phân tán và không bảo đảm một side effect chỉ xảy ra một lần trên toàn hệ thống.
+`share`, `refCount`, and `cache` control subscriptions within the scope of one publisher and one running process. They are not distributed transaction mechanisms and do not guarantee that a side effect occurs only once across the entire system.
 
-Ví dụ, một request thanh toán có thể được gửi đi, nhưng kết nối bị ngắt trước khi client nhận được phản hồi. Nếu pipeline retry, nguồn có thể gửi request lần nữa. Tương tự, ứng dụng có thể khởi động lại, chạy trên nhiều instance hoặc tạo publisher mới; cache trong bộ nhớ của một instance không ngăn các instance khác thực hiện cùng tác vụ.
+For example, a payment request may be sent, but the connection drops before the client receives a response. If the pipeline retries, the source may send the request again. Similarly, the application may restart, run across multiple instances, or instantiate a new publisher; an in-memory cache on one instance does not prevent other instances from performing the same operation.
 
-Với side effect quan trọng, hãy dùng cơ chế ở tầng nghiệp vụ:
+For critical side effects, use business-layer mechanisms:
 
-- **Idempotency key:** gửi một khóa ổn định theo nghiệp vụ để hệ thống đích nhận diện các lần gửi lặp và trả về kết quả đã ghi nhận.
-- **Ràng buộc duy nhất hoặc bản ghi xử lý:** lưu định danh sự kiện/tác vụ với constraint phù hợp để tránh xử lý trùng khi nhiều worker cùng nhận.
-- **Transactional outbox hoặc inbox:** ghi nhận trạng thái nghiệp vụ và thông điệp cần phát trong một giao dịch phù hợp, sau đó xử lý việc gửi và khử trùng lặp có kiểm soát.
-- **Chính sách retry có giới hạn:** chỉ thử lại lỗi có thể phục hồi, đặt timeout và backoff, đồng thời bảo đảm thao tác có thể lặp an toàn.
+- **Idempotency key:** send a stable business key so the target system recognizes duplicate submissions and returns the recorded outcome.
+- **Unique constraints or processing records:** persist event/task identifiers with appropriate constraints to prevent duplicate processing when multiple workers receive the same item.
+- **Transactional outbox or inbox:** record business state and outbound messages in an appropriate transaction, then handle delivery and deduplication in a controlled way.
+- **Bounded retry policy:** retry only recoverable errors, configure timeouts and backoff, and ensure operations can be safely repeated.
 
-Chia sẻ publisher có thể giảm số subscription và tránh lặp lại một lần đọc trong một vòng đời cụ thể. Tính đúng đắn của side effect vẫn cần được bảo vệ bằng idempotency, trạng thái bền vững và quy tắc nghiệp vụ.
+Publisher sharing can reduce subscription counts and avoid repeating a read within a specific lifecycle. Correctness of side effects must still be protected by idempotency, durable state, and business rules.
 
-## Cách kiểm tra số lần subscription và tác vụ nguồn
+## How to Inspect Subscription Counts and Source Operations
 
-Khi nghi ngờ một lời gọi bên ngoài bị lặp, hãy quan sát vị trí subscription và nguồn. `doOnSubscribe` có thể ghi nhận số subscription đi qua một publisher; `defer` có thể giúp đặt log ngay tại thời điểm nguồn được tạo:
+When suspecting an external call is duplicated, observe subscription and source locations. `doOnSubscribe` can record how many subscriptions pass through a publisher; `defer` helps place logs right when the source is created:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -238,7 +238,7 @@ AtomicInteger sourceCalls = new AtomicInteger();
 
 Mono<String> source = Mono.defer(() -> {
     int call = sourceCalls.incrementAndGet();
-    System.out.println("Bắt đầu lần gọi nguồn " + call);
+    System.out.println("Starting source call " + call);
     return remoteClient.fetchValue();
 });
 
@@ -248,12 +248,12 @@ shared.subscribe(this::consumeA);
 shared.subscribe(this::consumeB);
 ```
 
-Với một publisher `Mono` được cache như trên, hai subscriber sử dụng cùng tín hiệu đã cache trong vòng đời cache của publisher. Bộ đếm giúp kiểm tra số lần supplier nguồn được gọi; trong ứng dụng thật, có thể kết hợp metric, trace ID và log ở adapter HTTP hoặc repository để đối chiếu số request thực tế.
+With a cached `Mono` publisher like this, both subscribers use the same cached signal within the publisher's cache lifecycle. The counter verifies how many times the source supplier is invoked; in a real application, combine metrics, trace IDs, and logs in HTTP adapters or repositories to cross-check actual request counts.
 
-Khi điều tra, cần phân biệt số lần tạo publisher, số lần subscribe, số lần gọi supplier và số lần request thực sự đến hệ thống ngoài. Bốn con số này không nhất thiết bằng nhau. Ví dụ, `Mono.just(remoteClient.fetch())` gọi phương thức ngay khi dựng publisher; `Mono.defer` gọi phương thức mỗi lần subscribe; `cache` có thể gộp nhiều subscriber vào một lần thực thi trong thời gian cache; retry có thể tạo thêm subscription upstream.
+When investigating, distinguish between the number of publisher creations, subscription counts, supplier invocations, and actual requests to external systems. These four numbers are not necessarily equal. For instance, `Mono.just(remoteClient.fetch())` invokes the method when building the publisher; `Mono.defer` invokes it per subscription; `cache` can coalesce multiple subscribers into one execution during the cache window; `retry` can create additional upstream subscriptions.
 
-## Nguyên tắc thiết kế
+## Design Principles
 
-Khi xây dựng pipeline có nhiều bên nhận, hãy xác định liệu mỗi bên cần một lần thực thi riêng hay cần cùng quan sát một lần phát. Đặt subscription tại tầng sở hữu vòng đời công việc, chọn `share`, `publish`, `refCount` hoặc `cache` theo yêu cầu về thời điểm kết nối và phát lại, rồi kiểm tra hành vi khi subscriber đến muộn hoặc hủy.
+When building pipelines with multiple recipients, determine whether each recipient needs a separate execution or needs to observe a single emission together. Place subscriptions at the layer owning the work lifecycle, choose `share`, `publish`, `refCount`, or `cache` based on connection timing and replay needs, and verify behavior when subscribers arrive late or cancel.
 
-Đối với lời gọi bên ngoài có side effect, hãy đánh giá cả retry, timeout, hủy và khả năng chạy nhiều instance. Chia sẻ publisher giúp kiểm soát việc thực thi trong một tiến trình; idempotency và lưu trạng thái bền vững bảo vệ tính đúng đắn của nghiệp vụ. Khi hai lớp trách nhiệm này được thiết kế rõ, ứng dụng reactive có thể phục vụ nhiều subscriber mà vẫn kiểm soát được chi phí I/O, dữ liệu phát lại và tác động của các lần thực thi lặp.
+For external calls with side effects, evaluate retries, timeouts, cancellation, and multi-instance execution as well. Publisher sharing helps control execution within a single process; idempotency and durable state persistence protect business correctness. When these two layers of responsibility are clearly designed, reactive applications can serve multiple subscribers while keeping I/O costs, replayed data, and repeated execution impacts under control.
